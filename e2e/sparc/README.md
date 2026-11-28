@@ -487,6 +487,16 @@ findings).
   empty CD drive on `ide2`, and `SHSUCDX /D` in the check. The MS-DOS 7.1 CD lives in the lab's
   floppy directory (`lab_dir: "floppy"` in its MEDIA entry). `tests/test_dos.py`; the DOS guide,
   "MS-DOS 5.00a, 3.31 and 7.1".
+- **MS-DOS 4.00 from Microsoft's source** (`msdos400`; `msdos4.py`, the DOS guide "MS-DOS 4.00 from
+  Microsoft's source"): GitHub's archive of microsoft/MS-DOS at `2d04cacc` (MIT), the 20 files a UTF-8
+  conversion damaged repaired by rules (`REPAIRS`, counts checked), built under FreeDOS 1.4 in QEMU
+  (HimemX from its package disks, the kernel low, `NMAKE -n` batch files per directory in the
+  release's order, a reboot with another `BUFFERS=` when the release's MASM fails or hangs), and
+  written to a bootable 1.44 MB floppy (`answer_media.fat12_image` with the built boot sector) that
+  comes out the same byte for byte; `lab.py media msdos400 --convert <FreeDOS 144m dir with the
+  archive>` (`answer_media.msdos400_build`). `dos4-install.py` installs it as `dos331-install.py`
+  does 3.31 (FDISK's menus, `FORMAT C: /S` with its volume label question, the copy); the first boot
+  and check as for 3.31 but with `MEM`. `tests/test_dos.py` (`MsDos4`) without the source.
 - **CI** (`.github/workflows/sparc-lab-dos.yml`, GitHub-hosted): the unit tests, then
   `tests/test_freedos.py` in the lab image: FreeDOS from the Actions cache (`fetch_media.py`, checked by
   sha256; `e2e/README.md`, "Downloaded media in the Actions cache"), installed from its seven
@@ -525,6 +535,18 @@ pve-manager 9.3.1+wsh1, the PVE container built `--no-cache` with `PACKAGES=repo
 | `pve_matrix.py install` for the three again (`boot-test` of the stored disks) | 3/3 passed | 48 s, 50 s, 74 s |
 | the same three in the lab's own QEMU (`lab.py run`, own disks) | passed; also a 1 GiB disk for MS-DOS 3.31: FDISK makes the partition, then `FORMAT C:` says "Invalid drive specification" (hence 0.5 GiB) | |
 | unit tests (`test_dos.py`, `test_targets.py`, `test_win3.py`, `test_stored_disks.py`, `test_vgatext.py`, `test_reactos.py`) | 237 passed, 2 skipped | 8 s |
+
+MS-DOS 4.00 built from Microsoft's source (published pve-qemu-kvm 11.1.3-4+wsh39, qemu-server
+9.2.24+wsh5, pve-manager 9.3.1+wsh1, the PVE container built `--no-cache` with `PACKAGES=repo`),
+2026-11-28:
+
+| Run | Result | Time |
+| --- | --- | --- |
+| `msdos4.py build` in the lab image, twice (starting from `BUFFERS=20`) | both passed after three attempts (`DCOPYSM.ASM` hung with 20 and 31); the 62 files of `CPY.BAT` and the floppy the same bytes both times | 1498 s, 1623 s |
+| `pve_matrix.py install --only install-msdos400` | passed: the floppy made by `lab.py media --convert` in the node (one attempt with `BUFFERS=42`, the pinned sha256), FDISK/`FORMAT C: /S`/copy, the CD-ROM drivers, `VER` 4.00, `MEM` 561K, `SHSUCDX /D` lists D:; idle 1.5% | 23.0 min (the floppy ~16 min; install 38 s, first boot 293 s, check 42 s) |
+| `pve_matrix.py install --only install-msdos400` again (`boot-test` of the stored disk) | passed | 49 s |
+| `dos4-install.py` in the lab's own QEMU | passed | 30 s |
+| a floppy of `IO.SYS`, `MSDOS.SYS`, `COMMAND.COM` from an early partial build | boots to "MS-DOS Version 4.00" | |
 
 The first `msdos71` run failed at the marker: its title made `ECHO title=...>>C:\WSHLAB.TXT` longer
 than DOS's 127-character command line, which cut it off as it was typed. The titles are shorter now,

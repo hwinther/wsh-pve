@@ -67,6 +67,7 @@ enabled", which includes telnet; root logins are allowed on the console only).
 | `win31` | Windows 3.1 on MS-DOS 6.22, as `wfw311` from its six disks | as `msdos622` | `msdos622-disk1.img` ... `-disk3.img`, `win31-disk1.img` ... `-disk6.img` (on `local:floppy/`) | none (VGA console; `WIN` starts Windows) | ~15 min |
 | `msdos500a` | MS-DOS 5.00a from its three 720 KB Setup floppies (SETUP without the Shell on startup), with FreeDOS's CD-ROM drivers (see the [DOS guide](/guides/dos/#ms-dos-500a-331-and-71)) | as `msdos622`, plus an empty CD drive on `ide2` | `msdos500a-disk1.img` ... `-disk3.img`, `freedos14-cdrom.img` (made from the FreeDOS disks, see "Media") (on `local:floppy/`) | none (VGA console) | ~7 min |
 | `msdos331` | MS-DOS 3.31 by hand from its one bootable disk (FDISK, `FORMAT C: /S`, the disk copied to `C:\DOS`), with FreeDOS's CD-ROM drivers and HimemX | as `msdos622` with a 0.5 GiB disk (3.31's FAT16 limit is 512 MB), plus an empty CD drive on `ide2` | `msdos331-disk1.img`, `freedos14-cdrom.img` (on `local:floppy/`) | none (VGA console) | ~7 min |
+| `msdos400` | MS-DOS 4.00 built from Microsoft's MIT-licensed source, by hand from its floppy (FDISK, `FORMAT C: /S`, the floppy copied to `C:\DOS`), with FreeDOS's CD-ROM drivers and HimemX (see the [DOS guide](/guides/dos/#ms-dos-400-from-microsofts-source)) | as `msdos622`, plus an empty CD drive on `ide2` | `msdos400-disk1.img` (built from the source, see "Media"), `freedos14-cdrom.img` (on `local:floppy/`) | none (VGA console) | ~7 min |
 | `msdos71` | MS-DOS 7.1 (Windows 98 SE's DOS, 7.10.1999) from its CD with its own setup: FAT32, its IDE CD-ROM driver and MSCDEX | as `msdos622` with a 4 GiB disk (one FAT32 partition), the CD on `ide2`, `boot: order=ide2;ide0` while installing | `msdos71-cd.iso` (on `local:iso/`) | none (VGA console) | ~7 min |
 | `reactos0416` | ReactOS 0.4.16, unattended from its CD (the open-source NT 5.2 workalike; see the [ReactOS guide](/guides/reactos/)) | i440fx, SeaBIOS, `qemu64`, TCG, 1024 MB, `ostype: wxp` with `tdf: 0` (no `-rtc driftfix=slew`), std VGA (1024x768x32), 4 GiB IDE disk, the CD on `ide2`, `rtl8139` (DHCP by ReactOS), `serial0` for the logon report; `--root-password`, `--hostname` and `--user` are refused (the answer file on the CD sets them) | `reactos0416-wshlab.iso` (made from `ReactOS-0.4.16-i386.iso`, see "Media") | `Administrator` / `wshlab`, logs on by itself (VGA console) | ~17 min |
 | `openbsd80-sun4u` | OpenBSD 8.0, all sets but X11 (base, comp, man, game), ntpd off | sun4u, OpenBIOS, 512 MB, serial console, 8 GiB blank disk on `ide0`, CD on `ide2`, sunhme; needs `pve-qemu-kvm` 11.1.3-2+wsh22 or later (OpenBIOS patch 0023) | `install80.iso` | `root` / `wshlab` | ~19 min |
@@ -528,6 +529,7 @@ this project; FreeDOS is freely redistributable (`FD14-FloppyEdition.zip`, the `
 | `msdos331-disk1.img` | 1474560 | `e78ad7cc47b84fa6fc00b576e46e6138b847c19d058229c53100bada92416f68` |
 | `msdos71-cd.iso` (`dos71cd.iso`, on `local:iso/`) | 9455616 | `522ab8d624ee31f295d51a90a721eb5817c5255abd4e0fd5f352dc5c7f80adaa` |
 | `freedos14-cdrom.img` (made from the FreeDOS disks, below) | 1474560 | `78ba1a1b3314e13b13aafa23a4bb4ea06cde6adb6962fa0cdd7607d579613afe` |
+| `msdos400-disk1.img` (built from Microsoft's MS-DOS source, below) | 1474560 | `b1d5c18196e0a0e75ad40314c2845d66be938d7f39dba16a62e7aed44aeac645` |
 
 The FreeDOS images (`freedos14-boot.img` = `x86BOOT.img`, `freedos14-diskN.img` = `x86DSK0N.img`)
 and their checksums are in `e2e/sparc/targets_dos.py`. `freedos14-cdrom.img`, the CD-ROM driver
@@ -537,6 +539,19 @@ and comes out with the checksum above:
 
 ```sh
 wsh-lab media msdos500a --convert /path/to/FD14-FloppyEdition/144m   # x86DSK01-06.img; into local:floppy/
+```
+
+`msdos400-disk1.img`, the install floppy of `msdos400`, is built from Microsoft's MS-DOS source
+(MIT licence) under FreeDOS in QEMU on the node: put GitHub's archive of the pinned commit,
+`MS-DOS-2d04cacc.tar.gz` (sha256 `a366c2528f1e3d33c85218bf02fb48cd8dd461ec36f36ca0917571c9e4231f96`),
+beside the FreeDOS images (`x86BOOT.img` and `x86DSK01-06.img`). Each input is checked, and the
+result must have the checksum above ([DOS guide](/guides/dos/#ms-dos-400-from-microsofts-source)):
+
+```sh
+cd /path/to/FD14-FloppyEdition/144m
+curl -L -o MS-DOS-2d04cacc.tar.gz \
+  https://codeload.github.com/microsoft/MS-DOS/tar.gz/2d04cacc5322951f187bb17e017c12920ac8ebe2
+wsh-lab media msdos400 --convert .    # ~15 min of QEMU; into local:floppy/
 ```
 
 Check what a node has:
