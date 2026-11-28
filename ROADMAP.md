@@ -170,6 +170,23 @@ come after that, not before.
 Nothing outside the open pull requests. Solaris 10 on sun4u (#294, #298) and Tribblix (#318) are
 merged; what is left of them is item 2 under "Next".
 
+- **MS-DOS 4.00 from Microsoft's MIT-licensed source** (DOS guide "MS-DOS 4.00 from Microsoft's
+  source (in progress)", `e2e/sparc/msdos4.py`). Done: the pinned commit (`2d04cacc`, the only one
+  with the 4.0 tree; its archive's sha256 in `msdos4.SOURCE`), the repair of the 20 files that a UTF-8
+  conversion damaged (rules per line, checked counts; tested without the source in
+  `tests/test_dos.py`), CRLF, the build disk, the FreeDOS build floppy (HimemX from the package
+  disks), NMAKE run per directory, and the bootable floppy writer (`answer_media.fat12_image` with a
+  boot sector). A floppy from the partial build (IO.SYS, MSDOS.SYS, COMMAND.COM, the built boot
+  sector) boots in QEMU to `MS-DOS Version 4.00`. Open: the release's MASM fails on some large sources when NMAKE starts it (EOF
+  errors, a null pointer assignment, hangs: `DOS\MACRO2.ASM`, `DOS\MKNODE.ASM`,
+  `CMD\DISKCOPY\DCOPYSM.ASM`), under FreeDOS and MS-DOS 6.22, but not when COMMAND.COM starts it
+  with 500-552K free; `NMAKE -n` batch files fix the DOS directory but can't list directories with
+  BUILDMSG's side-made `*.CL?` includes. Next to try: a small COM shim in front of MASM that closes
+  the file handles it inherits from NMAKE and then runs MASM.EXE (if the cause is the per-process
+  handle table), or `-n` after a first pass that makes the message includes; then reproducibility
+  (two builds), the floppy's sha256, the `msdos400` target (`dos4-install.py`: FDISK, `FORMAT C: /S`,
+  copy; first boot `CONFIG=plain` with the CD-ROM drivers) and a release asset for the floppy.
+
 ## Next, in this order
 
 1. **Idle on sparc64, what is left.** NetBSD, OpenBSD, Solaris 7-10, Tribblix and Linux idle on
@@ -238,7 +255,8 @@ merged; what is left of them is item 2 under "Next".
      the VGA does; reproduced on plain QEMU 11.1.3, `upstream/qemu-vga-ar-index-read.md`.
    - Next for DOS (`ne2k_isa` is on the ISA bus since #304: an ISA NIC needs no option ROM; for most
      guests `rtl8139` stays the better choice): MS-DOS 3.31, 5.00a and 7.1 are targets now
-     (`msdos331`, `msdos500a`, `msdos71`, with FreeDOS's CD-ROM drivers on the first two); left: 6.0
+     (`msdos331`, `msdos500a`, `msdos71`, with FreeDOS's CD-ROM drivers on the first two), 4.00
+     from Microsoft's source is in progress (above); left: 6.0
      and PC DOS 7; FreeDOS's CD-ROM drivers for `msdos622` too (one line in `targets_dos.py`, then
      `pve_matrix.py install --reinstall msdos622`: its stored disk has no drivers, so the boot test of
      it would fail; the Windows 3.x targets copy `msdos622`'s media and would need the same); the

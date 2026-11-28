@@ -809,27 +809,39 @@ def _fat12_table(entries, size):
     return bytes(fat)
 
 
-def fat12_image(files, label="WSHCDROM", serial=0x57534844):
+def fat12_image(files, label="WSHCDROM", serial=0x57534844, boot=None, attrs=None, date=None):
     """A 1.44 MB FAT12 floppy image with `files` ({8.3 name: bytes}) in its root, the same bytes for
-    the same files: fixed serial number, dates and order (as given), each file in consecutive clusters."""
+    the same files: fixed serial number, dates and order (as given), each file in consecutive clusters.
+    A bootable disk: `boot` is a 512-byte boot sector whose jump, OEM name and code are kept and whose
+    BPB is written for the 1.44 MB disk; its files come before the volume label (DOS's boot sector
+    wants IO.SYS and MSDOS.SYS as the first two entries, from cluster 2 on). `attrs`: {name: attribute}
+    (the others get 0x20, archive; system files 0x07), `date`: (FAT time, FAT date) of every entry."""
     bps, spt, heads, total, spf, nroot = 512, 18, 2, 2880, 9, 224
-    boot = bytearray(bps)
-    boot[0:3] = b"\xeb\x3c\x90"
-    boot[3:11] = b"WSHLAB  "
-    struct.pack_into("<HBHBHHBHHHII", boot, 11, bps, 1, 1, 2, nroot, total, 0xF0, spf, spt, heads, 0, 0)
-    struct.pack_into("<BBBI", boot, 36, 0, 0, 0x29, serial)
-    boot[43:54] = label.ljust(11).encode("ascii")
-    boot[54:62] = b"FAT12   "
-    boot[510:512] = b"\x55\xaa"
+    ftime, fdate = date or (_FAT_TIME, _FAT_DATE)
+    attrs = attrs or {}
+    if boot is None:
+        sector = bytearray(bps)
+        sector[0:3] = b"\xeb\x3c\x90"
+        sector[3:11] = b"WSHLAB  "
+    elif len(boot) != bps or boot[510:512] != b"\x55\xaa":
+        raise ValueError("the boot sector must be 512 bytes ending in 55 AA")
+    else:
+        sector = bytearray(boot)
+    struct.pack_into("<HBHBHHBHHHII", sector, 11, bps, 1, 1, 2, nroot, total, 0xF0, spf, spt, heads, 0, 0)
+    struct.pack_into("<BBBI", sector, 36, 0, 0, 0x29, serial)
+    sector[43:54] = label.ljust(11).encode("ascii")
+    sector[54:62] = b"FAT12   "
+    sector[510:512] = b"\x55\xaa"
     entries = [0xFF0, 0xFFF]
     root = bytearray(nroot * 32)
-    root[0:11] = label.ljust(11).encode("ascii")
-    root[11] = 0x08  # the volume label
-    struct.pack_into("<HH", root, 22, _FAT_TIME, _FAT_DATE)
-    data = bytearray()
     if len(files) + 1 > nroot:
         raise ValueError("too many files for the root directory")
-    for i, (name, body) in enumerate(files.items(), 1):
+    at = 0 if boot is None else len(files) * 32  # the volume label's entry
+    root[at:at + 11] = label.ljust(11).encode("ascii")
+    root[at + 11] = 0x08  # the volume label
+    struct.pack_into("<HH", root, at + 22, ftime, fdate)
+    data = bytearray()
+    for i, (name, body) in enumerate(files.items(), 1 if boot is None else 0):
         base, _, ext = name.partition(".")
         if not re.fullmatch(r"[A-Z0-9_]{1,8}", base) or not re.fullmatch(r"[A-Z0-9_]{0,3}", ext):
             raise ValueError(f"{name!r}: not an 8.3 name in capitals")
@@ -841,14 +853,14 @@ def fat12_image(files, label="WSHCDROM", serial=0x57534844):
             data += body.ljust(n * bps, b"\x00")
         e = bytearray(32)
         e[0:11] = (base.ljust(8) + ext.ljust(3)).encode("ascii")
-        e[11] = 0x20  # archive
-        struct.pack_into("<HHH", e, 14, _FAT_TIME, _FAT_DATE, _FAT_DATE)
-        struct.pack_into("<HHHI", e, 22, _FAT_TIME, _FAT_DATE, first, len(body))
+        e[11] = attrs.get(name, 0x20)  # archive
+        struct.pack_into("<HHH", e, 14, ftime, fdate, fdate)
+        struct.pack_into("<HHHI", e, 22, ftime, fdate, first, len(body))
         root[i * 32:i * 32 + 32] = e
     if len(entries) - 2 > total - 1 - 2 * spf - nroot * 32 // bps:
         raise ValueError("the files don't fit on a 1.44 MB floppy")
     fat = _fat12_table(entries, spf * bps)
-    return (bytes(boot) + fat * 2 + bytes(root) + bytes(data)).ljust(total * bps, b"\x00")
+    return (bytes(sector) + fat * 2 + bytes(root) + bytes(data)).ljust(total * bps, b"\x00")
 
 
 def slicer_members(parts, names):
@@ -892,3 +904,4 @@ def freedos_cdrom(files):
         out[name] = body
     out["README.TXT"] = FREEDOS_CDROM_README.replace("\n", "\r\n").encode("ascii")
     return fat12_image(out)
+

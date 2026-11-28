@@ -179,6 +179,75 @@ Lite-On's and another of OAK's); those are proprietary and the lab doesn't use t
 VIDE-CDD.SYS comes from its own CD. `msdos622` (and so Windows 3.x) doesn't get the FreeDOS drivers
 yet; see the roadmap.
 
+## MS-DOS 4.00 from Microsoft's source (in progress)
+
+In April 2024 Microsoft published the source of MS-DOS 4.00 under the MIT licence
+([github.com/microsoft/MS-DOS](https://github.com/microsoft/MS-DOS), `v4.0/src`, beside 1.25 and
+2.0). It comes with the tools it was built with (MASM, Microsoft C 5.10, LINK, NMAKE and the message
+tools), so it can be built again, and the result may be shared with the licence beside it. The goal
+is a lab target `msdos400` installed from a floppy built from that source; `e2e/sparc/msdos4.py` has
+the parts that work so far. There is no target yet: the build doesn't finish (below).
+
+**The source.** One commit has the 4.0 tree, `2d04cacc5322951f187bb17e017c12920ac8ebe2` (2024-04-25,
+"MZ is back!", still the head of `main`); nothing was fixed in it later. `msdos4.py` takes GitHub's
+archive of that commit, `MS-DOS-2d04cacc.tar.gz` (123,130,683 bytes, sha256
+`a366c2528f1e3d33c85218bf02fb48cd8dd461ec36f36ca0917571c9e4231f96`):
+
+```sh
+curl -L -o MS-DOS-2d04cacc.tar.gz \
+  https://codeload.github.com/microsoft/MS-DOS/tar.gz/2d04cacc5322951f187bb17e017c12920ac8ebe2
+python3 msdos4.py tree --source MS-DOS-2d04cacc.tar.gz --out v4.0    # the repaired tree, to read
+```
+
+**What is damaged in it, and the repair.** Before the release, 20 of the source files went through
+a conversion to UTF-8: their CP437 bytes (box drawing, `«`, `»`) were decoded as UTF-8, and every byte
+that wasn't valid UTF-8 became U+FFFD, so those bytes are gone from the repository. Most are in
+comments; the rest are in SELECT, the installer (the frames of its panels, the characters a path may
+contain, its list pointer), and in one assembly-time message of DISPLAY.SYS. `msdos4.py` repairs the
+tree: characters that did decode (a pair like `C4 BF`, "─┐", came through as U+013F) are encoded back
+to their bytes; each lost byte in a string the program uses is put back from its context (a frame's
+corners, sides and dividers, whose widths agree with the panel's own `PANELnn_W` arithmetic); the
+lost bytes in comments become `?`. Every rule must match the expected number of lines, and a lost
+byte outside a comment that no rule covers is an error. Two choices can't be checked against
+anything: the order of SELECT's eight border characters after the three that survived (taken as the
+frame's order around), and its pointer character (`»`, a guess). Git also stored the text files with
+LF line ends; they get DOS's CRLF back.
+
+**The build, so far.** `msdos4.py build` puts the repaired tree on a 128 MB FAT16 disk and boots
+FreeDOS 1.4's boot floppy (`x86BOOT.img` of the Floppy Edition) in QEMU (TCG, a Pentium, 16 MB) with
+an `FDAUTO.BAT` that sets the environment of the release's `SETENV.BAT` (with the include and library
+directories where the tree has them, `TOOLS\BLD\INC` and `TOOLS\BLD\LIB`), builds, runs the
+release's `CPY.BAT` from `SRC` and reports on COM1 (`CTTY COM1`: the serial log is the build log).
+The source files get a fixed 1988 date and the guest clock a later one, since NMAKE compares them.
+What was found on the way:
+
+- FreeDOS without an XMS driver leaves 493K, and MASM runs out of memory on IFSFUNC. With HimemX
+  (taken from the Floppy Edition's package disks and checked by sha256) FreeCOM swaps itself to XMS:
+  567K free. The kernel must stay low (no `DOS=HIGH`): a program loaded in the first 64K makes the
+  release's EXEPACKed NMAKE stop with "Packed file is corrupt".
+- Each nested NMAKE holds about 47K, so the batch file runs NMAKE in each directory itself, in the
+  release's order (57 directories, read from the makefiles), instead of the root `MAKEFILE`.
+- MESSAGES, MAPPER, BOOT, BIOS and DOS build: `IO.SYS` and `MSDOS.SYS` link. But MASM, started by
+  NMAKE, fails on some of the larger sources: "End of file encountered on input file" (`MKNODE.ASM`,
+  `MACRO2.ASM`), a plain `If (not sharef)` line taken for an include (`DIR2.ASM`), a null pointer
+  assignment, or a hang (`DCOPYSM.ASM` in DISKCOPY), under FreeDOS and under MS-DOS 6.22 alike (a copy
+  of the lab's `msdos622` disk as the build host). Started from a batch file by COMMAND.COM, MASM
+  assembles the same files with 500-552K free (with 485K it reports errors, with 573K it hangs).
+  Letting `NMAKE -n` write a directory's commands into a batch file and running that builds the DOS
+  directory cleanly, but `-n` can't list directories whose message includes (`*.CL?`) are made on the
+  side by BUILDMSG, which most of CMD has.
+
+What does work end to end: a floppy written by `msdos4.floppy` from this partial build (`IO.SYS`,
+`MSDOS.SYS`, `COMMAND.COM` and the boot sector, which EXE2BIN leaves at offset 7C00h of `MSBOOT.BIN`)
+boots in QEMU to "Microsoft(R) MS-DOS(R) Version 4.00", and `VER` prints "MS-DOS Version 4.00".
+
+**Planned.** Once every directory builds, `msdos4.py floppy` writes the bootable 1.44 MB install
+disk: MS-DOS 4.00's boot sector from the build (`MSBOOT.BIN` with the 1.44 MB BPB), `IO.SYS` and
+`MSDOS.SYS` first, `COMMAND.COM`, the programs of `CPY.BAT`, Microsoft's licence as `LICENSE.TXT` and
+a `README.TXT`, with fixed dates, serial and order, so that the same binaries give the same image and
+its sha256 can be pinned. The install would be done by hand like `msdos331`'s (FDISK, `FORMAT C: /S`,
+the floppy copied to `C:\DOS`), with the same first boot, CD-ROM driver and check.
+
 ## Idle
 
 DOS has no idle loop of its own: at the `C:\>` prompt it polls the keyboard and calls INT 28h ("DOS
