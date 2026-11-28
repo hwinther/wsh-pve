@@ -14,7 +14,8 @@ is in the repository or downloaded by the tests. A medium with `from` is made by
 medium in MEDIA (`convert`: "bin2352" = the 2048 data bytes of each 2352-byte raw CD sector) with
 `lab.py media <target> --convert <source>`, which checks the source's and the result's sha256; with
 `from` "files" ({name: (size, sha256)}) it is made from those files in a directory (`--convert <dir>`;
-`convert`: "openbsd-sets" = OpenBSD's sets on a CD, answer_media.openbsd_sets), each checked first.
+`convert`: "openbsd-sets" = OpenBSD's sets on a CD, answer_media.openbsd_sets; "freedos-cdrom" = the
+CD-ROM driver floppy for MS-DOS from FreeDOS 1.4's disks, answer_media.freedos_cdrom), each checked first.
 A `convert` in ISO_EDITS makes it from another CD by replacing a few small files in place
 ("reactos-unattend": the ReactOS CD with the lab's answer file, answer_media.reactos_unattend).
 
@@ -82,8 +83,9 @@ DEFAULT_ROOT_PASSWORD = "wshlab"  # public on purpose: these are throwaway lab V
 
 # MEDIA "from" conversions (install.convert_medium): name -> (input sector size, offset, output size)
 CONVERSIONS = {"bin2352": (2352, 16, 2048)}  # raw CD sectors (Mode 1): sync + header, 2048 data, EDC/ECC
-# MEDIA "from" with "files" (install.convert_files): name -> the function of answer_media that makes the CD
-FILE_CONVERSIONS = {"openbsd-sets": "openbsd_sets"}
+# MEDIA "from" with "files" (install.convert_files): name -> the function of answer_media that makes the
+# medium (a CD, or the MS-DOS targets' CD-ROM driver floppy from FreeDOS's disks)
+FILE_CONVERSIONS = {"openbsd-sets": "openbsd_sets", "freedos-cdrom": "freedos_cdrom"}
 # MEDIA "from" made by editing a few files of a CD in place (install.convert_iso_edit): name -> the
 # function of answer_media that returns {path on the CD: new contents} for answer_media.iso_replace
 ISO_EDITS = {"reactos-unattend": "reactos_unattend"}
@@ -1717,6 +1719,8 @@ def problems():
             out.append(f"{fname}: content {med['content']!r}")
         if len(med["sha256"]) != 64 or not med["size"]:
             out.append(f"{fname}: size and sha256 of the tested medium")
+        if med.get("lab_dir") not in (None, "floppy"):
+            out.append(f"{fname}: lab_dir is 'floppy' (the lab's floppy directory) or absent")
         if "from" in med and "files" in med["from"]:
             f = med["from"]
             if f.get("convert") not in FILE_CONVERSIONS or not f.get("dir") or not f["files"] or any(

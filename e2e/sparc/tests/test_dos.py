@@ -6,6 +6,7 @@ partition table and option ROMs (dos_tools.py), and the parsers of the first-meg
     cd e2e/sparc && python3 -m unittest -v tests/test_dos.py
 """
 import os
+import re
 import sys
 import threading
 import time
@@ -63,10 +64,67 @@ class Targets(unittest.TestCase):
                 self.assertEqual(t["media"][0].get("at", "start"), "start")
                 for med in t["media"]:
                     m = targets.MEDIA[med["name"]]
-                    self.assertEqual((m["content"], m["size"]), ("floppy", 1474560))
+                    self.assertEqual(m["content"], "floppy")
+                    self.assertIn(m["size"], (737280, 1474560))  # 720 KB (MS-DOS 5.00a) or 1.44 MB
                     self.assertEqual(med["drive"], "floppy0")
         names = [m["name"] for m in targets.TARGETS["msdos622"]["media"]]
         self.assertEqual(names, ["msdos622-disk1.img", "msdos622-disk2.img", "msdos622-disk3.img"])
+
+    def test_other_msdos_versions(self):
+        t5, t3, t7 = (targets.TARGETS[n] for n in ("msdos500a", "msdos331", "msdos71"))
+        for t in (t5, t3, t7):
+            self.assertEqual(t["status"], "automated")
+            self.assertEqual(t["firstboot"]["scenario"], "dos-firstboot.py")
+            self.assertEqual(t["check"]["scenario"], "dos-boot-disk.py")
+            self.assertEqual(t["check"]["vars"]["IDLE_BELOW"], targets_dos.IDLE_BELOW)
+        self.assertEqual([m.get("at") for m in t5["media"]],
+                         [None, r"MS-DOS 5\.0\s+Disk 2", r"MS-DOS 5\.0\s+Disk 3", "firstboot"])
+        self.assertEqual(targets.MEDIA["msdos500a-disk1.img"]["size"], 737280)
+        # the CD-ROM drivers: an empty CD drive, the driver floppy at the first boot, D: in the check
+        for t in (t5, t3):
+            self.assertEqual(t["profile"]["ide2"], "none,media=cdrom")
+            self.assertEqual(t["media"][-1], {"name": "freedos14-cdrom.img", "drive": "floppy0", "at": "firstboot"})
+            self.assertEqual(t["firstboot"]["vars"]["CD_DRIVERS"], "yes")
+            self.assertRegex("  Drives Assigned\nDrive  Driver   Unit\n  D:   CDROM1     0\n",
+                             t["check"]["vars"]["EXTRA_CHECK"])
+        self.assertNotIn("ide2", targets.TARGETS["msdos622"]["profile"])  # msdos622 and Windows 3.x unchanged
+        cd = targets.MEDIA["freedos14-cdrom.img"]
+        self.assertEqual(cd["from"]["convert"], "freedos-cdrom")
+        self.assertIn(cd["from"]["convert"], targets.FILE_CONVERSIONS)
+        self.assertEqual(sorted(cd["from"]["files"]), [f"x86DSK{n:02d}.img" for n in range(1, 7)])
+        # MS-DOS 3.31: FAT16 up to 512 MB (FDISK makes a larger partition that 3.31 can't use), no HIMEM, no MEM
+        self.assertEqual(t3["disk"]["size"], 0.5)
+        self.assertEqual(t3["firstboot"]["vars"]["CONFIG"], "plain")
+        self.assertEqual(t3["check"]["vars"]["MEM_COMMAND"], "CHKDSK")
+        # MS-DOS 7.1: from its CD on ide2, 4 GiB (FAT32), the setup's config kept, FAT32 and MSCDEX checked
+        self.assertEqual(t7["media"], [{"name": "msdos71-cd.iso", "drive": "ide2"}])
+        self.assertEqual(targets.MEDIA["msdos71-cd.iso"]["lab_dir"], "floppy")
+        self.assertEqual(t7["profile"]["boot"], "order=ide2;ide0")
+        self.assertEqual(t7["boot"], "ide0")
+        self.assertEqual(t7["disk"]["size"], 4)
+        self.assertEqual(t7["firstboot"]["vars"], {"FLAVOUR": "msdos", "KEEP_CONFIG": "yes", "DOSDIR": "C:\\DOS71"})
+        self.assertRegex("  Checking FAT32 drive freespace...\n    4,184,740 kilobytes total disk space\n"
+                         "MSCDEX is using the following memory:", t7["check"]["vars"]["EXTRA_CHECK"])
+        self.assertNotRegex("    1,048,000 kilobytes total disk space\nMSCDEX", t7["check"]["vars"]["EXTRA_CHECK"])
+
+    def test_marker_lines_fit_the_command_line(self):
+        # the first boot types the marker as `ECHO line>>C:\WSHLAB.TXT`; DOS's command line takes 127
+        # characters (the title is the longest line), and a longer one is cut off as it is typed
+        for name, t in targets.TARGETS.items():
+            if name in targets_dos.TARGETS and t["profile"].get("ostype") == "other":
+                with self.subTest(target=name):
+                    self.assertLessEqual(len(f"ECHO title={t['title']}>>C:\\WSHLAB.TXT"), 126)
+
+    def test_vm_params_cd_and_half_gib_disk(self):
+        a = types.SimpleNamespace(bridge="vmbr0", storage="local", vmid="130", name=None, target="msdos71")
+        t = targets.TARGETS["msdos71"]
+        p = install.vm_params(t, a, {"msdos71-cd.iso": "local:iso/msdos71-cd.iso"}, None)
+        self.assertEqual(p["ide2"], "local:iso/msdos71-cd.iso,media=cdrom")
+        self.assertEqual(p["ide0"], "local:4,format=raw")
+        self.assertNotIn("floppy0", p)
+        t = targets.TARGETS["msdos331"]
+        p = install.vm_params(t, a, {"msdos331-disk1.img": "local:floppy/msdos331-disk1.img"}, None)
+        self.assertEqual(p["ide0"], "local:0.5,format=raw")
 
     def test_vm_params_floppies_read_only(self):
         t = targets.TARGETS["msdos622"]
@@ -258,7 +316,16 @@ class Idle(unittest.TestCase):
         self.assertNotIn("C:\\DOS\\WSHIDLE.COM", self.fb.autoexec(v))
         v["IDLE"] = "none"
         self.assertNotIn("C:\\DOS\\WSHIDLE.COM", self.fb.autoexec(v))
-        self.assertEqual(self.fb.config(v), self.fb.CONFIGS["himem"])
+        self.assertEqual(self.fb.config(v), ["DEVICE=C:\\DOS\\HIMEM.SYS", "DOS=HIGH", "FILES=30", "BUFFERS=20"])
+
+    def test_firstboot_other_versions(self):
+        # MS-DOS 3.31: no HIMEM.SYS; MS-DOS 7.1: its files in C:\DOS71
+        v = {**self.fb.DEFAULTS, "CONFIG": "plain"}
+        self.assertEqual(self.fb.config(v), ["FILES=30", "BUFFERS=20"])
+        v = {**self.fb.DEFAULTS, "DOSDIR": "C:\\DOS71", "KEYBOARD": "no"}
+        self.assertEqual(self.fb.config(v)[0], "DEVICE=C:\\DOS71\\HIMEM.SYS")
+        self.assertEqual(self.fb.autoexec(v)[2:], ["PATH C:\\DOS71", "SET TEMP=C:\\DOS71",
+                                                   "KEYB NO,,C:\\DOS71\\KEYBOARD.SYS", "C:\\DOS71\\WSHIDLE.COM"])
 
     def test_debug_write(self):
         typed = []
@@ -386,6 +453,122 @@ class Matrix(unittest.TestCase):
         self.assertEqual([(r["kind"], r["start"], r["kb"]) for r in u["runs"]],
                          [("R", "C0000", 44), ("+", "CB000", 12), (".", "CE000", 104), ("+", "E8000", 32)])
         self.assertEqual((u["largest_unused_kb"], u["largest_ram_kb"]), (104, 32))
+
+
+def attr_screen(rows):
+    """A text screen from (text, attribute) runs per row: [[("text", 0x17), ...], ...]."""
+    cells = []
+    for runs in rows + [[]] * (25 - len(rows)):
+        row = [(ch, a) for text, a in runs for ch in text.encode("cp437")]
+        row += [(0x20, 0x17)] * (80 - len(row))
+        cells += row[:80]
+    raw = bytes(b for ch, a in cells for b in (ch, a))
+    info = vgatext.parse_bda(b"\x00" * 0x49 + b"\x03" + b"\x50\x00" + b"\x00" * 0x38 + b"\x18" + bytes(0x7B))
+    return vgatext.Screen(info, raw, True, 0xB8000)
+
+
+class OtherVersions(unittest.TestCase):
+    """What MS-DOS 5.00a, 3.31 and 7.1 need of the DOS helpers: SETUP's menu bar, DOS 3.x's prompt and
+    date/time questions, and the MS-DOS 7.1 setup's dialogue table."""
+
+    @classmethod
+    def setUpClass(cls):
+        import lab
+
+        sys.path.insert(0, os.path.join(HERE, "scenarios"))
+        import _dos
+
+        cls.dos = _dos
+        cls.dos71 = lab.load_scenario(os.path.join(HERE, "scenarios", "dos71-install.py"))
+
+    def test_menu_bar(self):
+        # MS-DOS 5's SETUP: the bar (0x70) and the key help on the last row share their colours
+        rows = [[("Microsoft(R) MS-DOS(R) Version 5.00", 0x17)]] + [[]] * 11
+        rows += [[("  | Install to   : C:\\DOS |", 0x17)], [("  | Run Shell on startup : YES |", 0x17)], [],
+                 [("  |", 0x17), (" The listed options are correct. ", 0x70), ("|", 0x17)]]
+        rows += [[]] * (24 - len(rows)) + [[("ENTER=Continue  F1=Help  F3=Exit", 0x70)]]
+        self.assertEqual(self.dos.selected(attr_screen(rows)), "The listed options are correct.")
+        self.assertIsNone(self.dos.selected(text_screen("C:\\>")))
+
+    def test_prompts(self):
+        rx = re.compile(self.dos.PROMPT)
+        for line in ("C:\\>", "A:\\>", "C:\\DOS>", "A>", "C>"):
+            self.assertRegex(line, rx)
+        for line in ("Press any key when ready . . .", "C:\\>DIR", "Enter choice: [1]"):
+            self.assertNotRegex(line, rx)
+        dt = re.compile(self.dos.DATE_TIME)
+        self.assertRegex("Enter new date (mm-dd-yy):", dt)
+        self.assertRegex("Enter new time:", dt)
+        self.assertNotRegex("Current date is Sat 11-28-2026", dt)
+
+    def test_dos71_dialogues(self):
+        names = [d[0] for d in self.dos71.DIALOGUES]
+        self.assertEqual(len(names), len(set(names)))
+        self.assertEqual(names[-1], "reboot")
+        self.assertIn("eject", self.dos71.DIALOGUES[-1][2])
+        for name, rx, keys in self.dos71.DIALOGUES:
+            re.compile(rx)
+            for k in keys:
+                with self.subTest(dialogue=name, key=k):
+                    self.assertRegex(k, r"^(ret|tab|1|eject|alt-[a-z])$")
+        # the batch file's own line behind later dialogues is not the partition check dialogue
+        first = next((n for n, rx, _ in self.dos71.DIALOGUES
+                      if re.search(rx, "   Setup will now check the partitions on your hard drives.")), None)
+        self.assertNotEqual(first, "check partitions")
+
+    def test_cdrom_config(self):
+        fb = __import__("lab").load_scenario(os.path.join(HERE, "scenarios", "dos-firstboot.py"))
+        v = {**fb.DEFAULTS, "CD_DRIVERS": "yes"}
+        self.assertEqual(fb.config(v)[-1], "DEVICE=C:\\DOS\\UDVD2.SYS /D:CDROM1")
+        self.assertEqual(fb.autoexec(v)[-2:], ["C:\\DOS\\SHSUCDX /D:CDROM1", "C:\\DOS\\WSHIDLE.COM"])
+        self.assertEqual(fb.cd_files(v), ["UDVD2.SYS", "SHSUCDX.COM"])
+        # MS-DOS 3.31: HimemX first, UDVD2 needs XMS
+        v["CONFIG"] = "plain"
+        self.assertEqual(fb.config(v), ["FILES=30", "BUFFERS=20", "DEVICE=C:\\DOS\\HIMEMX.EXE",
+                                        "DEVICE=C:\\DOS\\UDVD2.SYS /D:CDROM1"])
+        self.assertEqual(fb.cd_files(v), ["UDVD2.SYS", "SHSUCDX.COM", "HIMEMX.EXE"])
+        self.assertNotIn("UDVD2", " ".join(fb.config(fb.DEFAULTS)))
+
+
+class CdromFloppy(unittest.TestCase):
+    """answer_media's FAT12 floppy (written and read back), the SLICER archive search, and the CD-ROM
+    driver floppy's refusal of anything but FreeDOS's files, without FreeDOS's disks."""
+
+    def setUp(self):
+        import answer_media
+
+        self.am = answer_media
+
+    def test_fat12_round_trip(self):
+        files = {"A.TXT": b"hello\r\n", "BIG.BIN": bytes(range(256)) * 9, "EMPTY": b""}
+        img = self.am.fat12_image(files)
+        self.assertEqual(len(img), 1474560)
+        self.assertEqual(img, self.am.fat12_image(files))  # the same bytes every time
+        self.assertEqual(img[510:512], b"\x55\xaa")
+        self.assertEqual(self.am.fat12_files(img), files)
+        self.assertRaises(ValueError, self.am.fat12_image, {"lower.txt": b"x"})
+        self.assertRaises(ValueError, self.am.fat12_image, {"HUGE.BIN": bytes(1474560)})
+
+    def test_slicer_members(self):
+        import gzip
+        body = b"MZ" + bytes(range(200)) * 30
+        member = b"\x00\x05UDVD2.SYS\x00" + gzip.compress(body)
+        readme = b"README.TXT\x00" + gzip.compress(b"one") + b"README.TXT\x00" + gzip.compress(b"two")
+        # split across two parts, each with its header (01 00, length 8)
+        blob = member + readme
+        parts = [b"\x01\x00\x08\x00\x00\x00\x00\x00" + blob[:500], b"\x01\x00\x08\x00\x00\x00\x01\x00" + blob[500:]]
+        found = self.am.slicer_members(parts, ["UDVD2.SYS", "README.TXT", "MISSING.COM"])
+        self.assertEqual(found["UDVD2.SYS"], [body])
+        self.assertEqual(found["README.TXT"], [b"one", b"two"])
+        self.assertEqual(found["MISSING.COM"], [])
+
+    def test_freedos_cdrom_checks_the_files(self):
+        disk = self.am.fat12_image({"FREEDOS.SAF": b"\x01\x00\x08\x00\x00\x00\x00\x00nothing here"})
+        with self.assertRaises(ValueError) as e:
+            self.am.freedos_cdrom({"x86DSK01.img": disk})
+        self.assertIn("isn't in the FreeDOS archive", str(e.exception))
+        self.assertIn("UDVD2.SYS", self.am.FREEDOS_CDROM_FILES)
+        self.assertNotIn("\n\n\n", self.am.FREEDOS_CDROM_README)
 
 
 if __name__ == "__main__":

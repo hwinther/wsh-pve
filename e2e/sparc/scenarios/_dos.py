@@ -9,7 +9,8 @@ import time
 
 import lab
 
-PROMPT = r"^[A-Z]:\\[^>\n]*>$"  # C:\>, A:\>, C:\DOS> on the line the cursor is on
+# C:\>, A:\>, C:\DOS> on the line the cursor is on; DOS 3.x's default prompt (without $P) is A> or C>
+PROMPT = r"^[A-Z](?::\\[^>\n]*)?>$"
 
 # How DOS's BIOS keyboard buffer (15 keys) wants to be fed: a key held 50 ms, then a pause. The guest
 # reads the buffer from its idle loop, so under TCG and while it is busy with the disk a faster rate
@@ -19,8 +20,9 @@ HOLD_MS, DELAY_S = 50, 0.06
 
 def qemu_args(v, out):
     """A PC as the DOS targets' PVE profile builds it (targets_dos.X86_DOS), for the lab's own QEMU:
-    FLOPPY (A:), DISK (C:, raw; created with DISK_MB MiB if missing), DISK2 (D:), VGA, MEM, CPU,
-    ACCEL (tcg), OPTION_ROMS (comma-separated files for -option-rom), EXTRA (more arguments)."""
+    FLOPPY (A:), DISK (C:, raw; created with DISK_MB MiB if missing), DISK2 (D:), CDROM (an ISO on the
+    secondary master, as PVE's ide2), VGA, MEM, CPU, ACCEL (tcg), OPTION_ROMS (comma-separated files
+    for -option-rom), EXTRA (more arguments)."""
     args = [v.get("QEMU", "qemu-system-x86_64"), "-machine", f"pc,accel={v.get('ACCEL', 'tcg')}",
             "-cpu", v.get("CPU", "pentium"), "-m", str(v.get("MEM", "32")), "-vga", v.get("VGA", "std"),
             "-nodefaults", "-boot", f"order={v.get('BOOT', 'ac')}", "-net", "none"]
@@ -34,6 +36,8 @@ def qemu_args(v, out):
         args += ["-drive", f"if=ide,index=0,format=raw,file={disk}"]
     if v.get("DISK2"):
         args += ["-drive", f"if=ide,index=1,format=raw,file={v['DISK2']}"]
+    if v.get("CDROM"):
+        args += ["-drive", f"if=ide,index=2,media=cdrom,readonly=on,file={v['CDROM']}"]
     for rom in filter(None, v.get("OPTION_ROMS", "").split(",")):
         args += ["-option-rom", rom]
     return args + v.get("EXTRA", "").split()
@@ -153,6 +157,48 @@ def debug_write(m, path, data, debug="DEBUG"):
         raise AssertionError(f"DIR {path} doesn't list {len(data)} bytes:\n{listing}")
 
 
+def selected(s):
+    """The selected line of a SETUP-style menu: the text drawn in the least common attribute that
+    is on exactly one row (the bar), or None. The last row is left out: SETUP's key help there is
+    drawn in the bar's colours."""
+    if not s.text_mode:
+        return None
+    count, rows = {}, {}
+    for r, a in enumerate(s.attrs[:-1]):
+        for x in a:
+            count[x] = count.get(x, 0) + 1
+            rows.setdefault(x, set()).add(r)
+    for x in sorted(count, key=count.get):
+        if len(rows[x]) == 1:
+            r = next(iter(rows[x]))
+            text = "".join(ch for ch, y in zip(s.lines[r], s.attrs[r]) if y == x).strip()
+            if text:
+                return text
+    return None
+
+
+def select(m, pattern, key="down", tries=12):
+    """Move a menu's bar with `key` until the selected line (selected()) matches the regex, then press
+    Enter; at the end of the menu (the bar stays put) the other way. For menus that keep their place
+    between visits (MS-DOS 5's SETUP)."""
+    rx = re.compile(pattern)
+    seen = []
+    other = {"down": "up", "up": "down"}
+    for _ in range(tries):
+        time.sleep(0.5)
+        sel = selected(m.vga_screen())
+        if sel and rx.search(sel):
+            m.log(f"menu: {sel!r}")
+            m.fb_key("ret")
+            time.sleep(0.5)
+            return sel
+        if seen and sel == seen[-1]:
+            key = other.get(key, key)
+        seen.append(sel)
+        m.fb_key(key)
+    raise AssertionError(f"no menu line matching {pattern!r}; selected in turn: {seen}")
+
+
 def us_keyboard(m, layout):
     """With another layout loaded by KEYB, switch to the US layout (Ctrl-Alt-F1), so typed commands come
     out as sent."""
@@ -187,8 +233,31 @@ def wait_gone(m, pattern, timeout=120):
     raise lab.Timeout(f"{pattern!r} still on the screen after {timeout}s")
 
 
+DATE_TIME = r"^Enter new (date \(mm-dd-yy\)|time): ?$"
+
+
 def boot_to_prompt(m, timeout=300):
-    """From power-on to the DOS prompt of the installed system; returns the screen."""
-    s = at_prompt(m, timeout)
+    """From power-on to the DOS prompt of the installed system; returns the screen. DOS asks for the
+    date and the time when there is no AUTOEXEC.BAT (a bare DOS 3.x boot): Enter keeps the BIOS clock's."""
+    end = time.time() + timeout
+    while True:
+        i, s = m.vga_expect_any([PROMPT, DATE_TIME], timeout=max(1, end - time.time()), tail=1)
+        if i == 0:
+            break
+        m.log(f"DOS asks: {s.cursor_line().strip()!r}: Enter")
+        key(m, "ret")
+        wait_changed(m, s, timeout=30)
     m.log(f"at the prompt: {s.cursor_line()!r}")
     return s
+
+
+def wait_changed(m, before, timeout=30):
+    """Wait until the screen or the cursor differs from `before` (an answered prompt moved on)."""
+    end = time.time() + timeout
+    while time.time() < end:
+        s = m.vga_screen()
+        if s.text_mode and (s.text != before.text or s.cursor != before.cursor):
+            return s
+        m._check_alive()
+        time.sleep(0.3)
+    raise lab.Timeout(f"the screen stays as it was after {timeout}s:\n{before.text}")

@@ -294,9 +294,11 @@ def enable_floppy_content(storage="local"):
 
 def link_media(target, a):
     """The target's media into the `local` storage under their expected names, as links to --iso (CDs)
-    or --floppy (floppy images). A converted medium (MEDIA "from", e.g. the SunOS CD, OpenBSD 5.9's sets
-    CD from the release's directory) that isn't in --iso is made there from its source with `lab.py media
-    --convert`, as a user would, and kept."""
+    or --floppy (floppy images, and a CD whose MEDIA entry has "lab_dir": "floppy", such as MS-DOS 7.1's,
+    which the lab keeps with the DOS floppies). A converted medium (MEDIA "from", e.g. the SunOS CD,
+    OpenBSD 5.9's sets CD from the release's directory, the FreeDOS CD-ROM driver floppy from the FreeDOS
+    disks in --floppy) that isn't there is made from its source with `lab.py media --convert`, as a user
+    would, and kept."""
     for med in targets.TARGETS[target]["media"]:
         m = targets.MEDIA[med["name"]]
         if m["content"] == "floppy":
@@ -304,14 +306,15 @@ def link_media(target, a):
         d = ISO_DIR if m["content"] == "iso" else os.path.join(os.path.dirname(ISO_DIR), "floppy")
         os.makedirs(d, exist_ok=True)
         link = os.path.join(d, med["name"])
-        src = os.path.join(a.iso if m["content"] == "iso" else a.floppy, m["lab"])
+        root = a.floppy if m["content"] == "floppy" or m.get("lab_dir") == "floppy" else a.iso
+        src = os.path.join(root, m["lab"])
         if "from" in m and not os.path.isfile(src):
             if os.path.isfile(link) and not os.path.islink(link):
                 continue  # converted by an earlier case
             if os.path.lexists(link):
                 os.unlink(link)
             source = m["from"]["dir"] if "files" in m["from"] else targets.MEDIA[m["from"]["name"]]["lab"]
-            sh(sys.executable, os.path.join(HERE, "lab.py"), "media", target, "--convert", os.path.join(a.iso, source),
+            sh(sys.executable, os.path.join(HERE, "lab.py"), "media", target, "--convert", os.path.join(root, source),
                "--dir", d)
             continue
         if os.path.lexists(link):

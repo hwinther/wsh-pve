@@ -13,9 +13,11 @@ lab's answer file put in place of the release's (iso_replace, reactos_unattend; 
 Standard library only: the node needs no genisoimage, and tests/test_targets.py reads the image back
 with dos_tools.Iso.
 """
+import hashlib
 import os
 import re
 import struct
+import zlib
 
 SECTOR = 2048
 # ISO 9660 level 1 file names: 8.3, d-characters only
@@ -727,3 +729,166 @@ def reactos_unattend(hostname="REACTOS", password="wshlab", width=1024, height=7
             raise ValueError(f"ReactOS {what} {val!r}: 1-15 of A-Z a-z 0-9 -")
     text = REACTOS_UNATTEND.format(hostname=hostname, password=password, width=width, height=height, bpp=bpp)
     return {"/i386/unattend.inf": text.replace("\n", "\r\n").encode("ascii")}
+
+
+# --- The CD-ROM driver floppy for MS-DOS, from FreeDOS 1.4's disks ------------------------------------
+
+# What freedos_cdrom() takes out of FreeDOS 1.4's package archive: {name on the floppy: (name in the
+# archive, sha256)}. UDVD2 (Jack R. Ellis; "Free w/sources", no warranty), the IDE/SATA CD/DVD driver
+# that FreeDOS loads; SHSUCDX (Jason Hood, after John H. McCoy; freeware with sources), the MSCDEX
+# replacement; HimemX (GPL, Artistic licence and public domain), the XMS driver UDVD2 needs on MS-DOS
+# 3.31, which has no HIMEM.SYS; and the two drivers' documentation, which carries their terms.
+FREEDOS_CDROM_FILES = {
+    "UDVD2.SYS": ("UDVD2.SYS", "748a22d72e4245eb176ba6f6dd264a2ba571634d320fff19297791d5d1a57b5e"),
+    "SHSUCDX.COM": ("SHSUCDX.COM", "9db5ccd8cb731a731b953a5ca4b04537cbc2d772d392de4a7ea173080e6d6488"),
+    "HIMEMX.EXE": ("HIMEMX.EXE", "abd7a5f5cae2a3a34e577e20097076062dd9177bb754058b35d754537d32fbbd"),
+    "UDVD2.TXT": ("README.TXT", "92807d1c40c83becd073a640dbb3cc32d0704eb88590dab66facfa3ebaaa6c11"),
+    "SHSUCDX.TXT": ("SHSUCDX.TXT", "aefa139183185e4d782683e779d0e7e464bbc853b50f0a5606ac99d9944af207"),
+}
+FREEDOS_CDROM_README = """\
+CD-ROM drivers for MS-DOS, taken from the FreeDOS 1.4 Floppy Edition
+(FD14-FloppyEdition.zip, disks x86DSK01-06.img) by wsh-lab (lab.py media
+--convert): the files are as FreeDOS ships them, each checked by its sha256.
+
+UDVD2.SYS    UDVD2 2022-12-12, CD/DVD driver for IDE, SATA and PIO drives,
+             by Jack R. Ellis. Terms: UDVD2.TXT ("offered at no cost, as
+             is"); sources: https://gitlab.com/FreeDOS/drivers/udvd2
+SHSUCDX.COM  SHSUCDX 3.09, CD-ROM extender (in place of MSCDEX), by Jason
+             Hood after John H. McCoy. Freeware: SHSUCDX.TXT; sources:
+             https://github.com/adoxa/shsucd
+HIMEMX.EXE   HimemX 3.38, XMS driver (GPL, Artistic licence and public
+             domain): UDVD2 needs XMS, and MS-DOS 3.31 has no HIMEM.SYS.
+             Sources: https://github.com/Baron-von-Riedesel/HimemX
+
+CONFIG.SYS:   DEVICE=C:\\DOS\\UDVD2.SYS /D:CDROM1
+              (MS-DOS 3.31: DEVICE=C:\\DOS\\HIMEMX.EXE before it)
+AUTOEXEC.BAT: C:\\DOS\\SHSUCDX /D:CDROM1
+"""
+# 2025-04-02 14:30, the archive's date: every directory entry gets it, so the image is the same each time
+_FAT_TIME, _FAT_DATE = (14 << 11) | (30 << 5), ((2025 - 1980) << 9) | (4 << 5) | 2
+
+
+def fat12_files(img):
+    """{name: bytes} of the files in the root directory of a FAT12 floppy image (8.3 names, as
+    "NAME.EXT"); enough to read FreeDOS's disks, which keep everything in their root."""
+    bps, spc, reserved, nfats, nroot = struct.unpack_from("<HBHBH", img, 11)
+    spf = struct.unpack_from("<H", img, 22)[0]
+    fat = img[reserved * bps:(reserved + spf) * bps]
+    root = (reserved + nfats * spf) * bps
+    data = root + nroot * 32
+    out = {}
+    for i in range(nroot):
+        e = img[root + i * 32:root + i * 32 + 32]
+        if e[0] == 0:
+            break
+        if e[0] == 0xE5 or e[11] & 0x18:  # deleted, volume label or directory
+            continue
+        name = e[:8].decode("ascii").rstrip() + ("." + e[8:11].decode("ascii").rstrip()).rstrip(".")
+        cluster, size = struct.unpack_from("<H", e, 26)[0], struct.unpack_from("<I", e, 28)[0]
+        chunks = []
+        while 2 <= cluster < 0xFF0:
+            off = data + (cluster - 2) * spc * bps
+            chunks.append(img[off:off + spc * bps])
+            pair = struct.unpack_from("<H", fat, cluster * 3 // 2)[0]
+            cluster = pair >> 4 if cluster & 1 else pair & 0xFFF
+        out[name] = b"".join(chunks)[:size]
+    return out
+
+
+def _fat12_table(entries, size):
+    """The bytes of a FAT12 table of `size` bytes holding the 12-bit `entries`."""
+    fat = bytearray(size)
+    for c, v in enumerate(entries):
+        off = c * 3 // 2
+        if c & 1:
+            fat[off] |= (v & 0xF) << 4
+            fat[off + 1] = v >> 4
+        else:
+            fat[off] = v & 0xFF
+            fat[off + 1] |= v >> 8
+    return bytes(fat)
+
+
+def fat12_image(files, label="WSHCDROM", serial=0x57534844):
+    """A 1.44 MB FAT12 floppy image with `files` ({8.3 name: bytes}) in its root, the same bytes for
+    the same files: fixed serial number, dates and order (as given), each file in consecutive clusters."""
+    bps, spt, heads, total, spf, nroot = 512, 18, 2, 2880, 9, 224
+    boot = bytearray(bps)
+    boot[0:3] = b"\xeb\x3c\x90"
+    boot[3:11] = b"WSHLAB  "
+    struct.pack_into("<HBHBHHBHHHII", boot, 11, bps, 1, 1, 2, nroot, total, 0xF0, spf, spt, heads, 0, 0)
+    struct.pack_into("<BBBI", boot, 36, 0, 0, 0x29, serial)
+    boot[43:54] = label.ljust(11).encode("ascii")
+    boot[54:62] = b"FAT12   "
+    boot[510:512] = b"\x55\xaa"
+    entries = [0xFF0, 0xFFF]
+    root = bytearray(nroot * 32)
+    root[0:11] = label.ljust(11).encode("ascii")
+    root[11] = 0x08  # the volume label
+    struct.pack_into("<HH", root, 22, _FAT_TIME, _FAT_DATE)
+    data = bytearray()
+    if len(files) + 1 > nroot:
+        raise ValueError("too many files for the root directory")
+    for i, (name, body) in enumerate(files.items(), 1):
+        base, _, ext = name.partition(".")
+        if not re.fullmatch(r"[A-Z0-9_]{1,8}", base) or not re.fullmatch(r"[A-Z0-9_]{0,3}", ext):
+            raise ValueError(f"{name!r}: not an 8.3 name in capitals")
+        first = 0
+        if body:
+            n = -(-len(body) // bps)
+            first = len(entries)
+            entries += list(range(first + 1, first + n)) + [0xFFF]
+            data += body.ljust(n * bps, b"\x00")
+        e = bytearray(32)
+        e[0:11] = (base.ljust(8) + ext.ljust(3)).encode("ascii")
+        e[11] = 0x20  # archive
+        struct.pack_into("<HHH", e, 14, _FAT_TIME, _FAT_DATE, _FAT_DATE)
+        struct.pack_into("<HHHI", e, 22, _FAT_TIME, _FAT_DATE, first, len(body))
+        root[i * 32:i * 32 + 32] = e
+    if len(entries) - 2 > total - 1 - 2 * spf - nroot * 32 // bps:
+        raise ValueError("the files don't fit on a 1.44 MB floppy")
+    fat = _fat12_table(entries, spf * bps)
+    return (bytes(boot) + fat * 2 + bytes(root) + bytes(data)).ljust(total * bps, b"\x00")
+
+
+def slicer_members(parts, names):
+    """{name: [candidate contents]} for the files called `names` in a FreeDOS SLICER archive (parts:
+    the archive's files in order, freedos.saf then freedos.001 ...). Each part starts with a small
+    header (01 00, then its length as a 16-bit number); each file is stored as its name, a NUL and a
+    gzip stream. A name can occur in several packages (README.TXT): the caller picks by checksum."""
+    blob = b"".join(p[struct.unpack_from("<H", p, 2)[0]:] if p[:2] == b"\x01\x00" else p for p in parts)
+    out = {}
+    for name in names:
+        out[name] = []
+        for m in re.finditer(re.escape(name.encode("ascii")) + rb"\x00\x1f\x8b", blob):
+            d = zlib.decompressobj(31)  # gzip
+            try:
+                body = d.decompress(blob[m.end() - 2:m.end() - 2 + (1 << 20)])
+            except zlib.error:
+                continue
+            if d.eof:
+                out[name].append(body)
+    return out
+
+
+def freedos_cdrom(files):
+    """The CD-ROM driver floppy for the MS-DOS targets, from {FreeDOS 1.4 disk image name: bytes} (the
+    six package disks x86DSK01-06.img): UDVD2.SYS, SHSUCDX.COM, HIMEMX.EXE and the drivers' terms taken
+    out of FreeDOS's package archive (slicer_members), each checked against FREEDOS_CDROM_FILES, with a
+    README.TXT, on a 1.44 MB FAT12 image (fat12_image). Made on the node with `lab.py media <target>
+    --convert <FreeDOS floppy directory>`; FreeDOS is freely redistributable, and none of it is in the
+    repository."""
+    parts = []
+    for disk in sorted(files):
+        on_disk = fat12_files(files[disk])
+        parts += [on_disk[n] for n in sorted(on_disk, key=lambda n: (not n.endswith(".SAF"), n))
+                  if n.startswith("FREEDOS.")]
+    found = slicer_members(parts, {src for src, _ in FREEDOS_CDROM_FILES.values()})
+    out = {}
+    for name, (src, digest) in FREEDOS_CDROM_FILES.items():
+        body = next((b for b in found[src] if hashlib.sha256(b).hexdigest() == digest), None)
+        if body is None:
+            raise ValueError(f"{src} with sha256 {digest} isn't in the FreeDOS archive")
+        out[name] = body
+    out["README.TXT"] = FREEDOS_CDROM_README.replace("\n", "\r\n").encode("ascii")
+    return fat12_image(out)
