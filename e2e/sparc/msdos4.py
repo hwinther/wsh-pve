@@ -17,22 +17,17 @@ remaining lost bytes, which are all in comments, become "?". It also turns the a
 back into DOS's CRLF (git stored the text files with LF).
 
 `build` puts the tree on a FAT16 disk (mtools) and boots FreeDOS 1.4's boot floppy (x86BOOT.img
-from the Floppy Edition, free software) in QEMU with an FDAUTO.BAT that runs Microsoft's build
-(`NMAKE` in SRC with the environment of SETENV.BAT, the include and library directories where the
-release keeps them), copies the results with the release's CPY.BAT, reports on COM1 and powers off.
-The guest's clock is fixed (`-rtc base=`), so two builds give the same bytes. `floppy` writes the
-bootable 1.44 MB install disk: MS-DOS 4.00's boot sector from the build (MSBOOT.BIN with a 1.44 MB
-BPB), IO.SYS and MSDOS.SYS first, COMMAND.COM and the programs FLOPPY_FILES lists, Microsoft's
-LICENSE and a README; fixed dates, serial and order, so the same binaries give the same image.
-
-Status (work in progress): the repair and the floppy writer are done and tested; the build does not
-finish yet. MESSAGES, MAPPER, BOOT, BIOS and DOS (IO.SYS, MSDOS.SYS) build, but the release's MASM fails
-on some sources when NMAKE starts it ("End of file encountered on input file", a null pointer
-assignment, a hang: DOS\\MACRO2.ASM, DOS\\MKNODE.ASM, CMD\\DISKCOPY\\DCOPYSM.ASM), under FreeDOS and MS-DOS
-6.22 alike, while the same files assemble when COMMAND.COM starts MASM with 500-552K free (485K: errors,
-573K: a hang). BUILD_STEP's `NMAKE -n` batch files avoid it where NMAKE can list a directory's commands
-in advance, which the directories with generated message includes (*.CL?) don't allow. The roadmap has
-the next steps; there is no `msdos400` target until the build passes.
+from the Floppy Edition, free software, with HimemX from its package disks) in QEMU with an
+FDAUTO.BAT that sets the environment of SETENV.BAT (the include and library directories where the
+release keeps them) and works through the release's makefiles one directory at a time (make_steps):
+`NMAKE -n` writes each directory's commands into a batch file that runs them, the message includes
+first. The console is on COM1 (the build log); the release's CPY.BAT gathers the results. A command
+that fails or hangs (the release's MASM does, at some sizes of free memory: BUILD_BUFFERS) costs a
+reboot with another BUFFERS=, after its object is deleted. The guest's clock is fixed (`-rtc base=`).
+`floppy` writes the bootable 1.44 MB install disk: MS-DOS 4.00's boot sector from the build
+(MSBOOT.BIN with a 1.44 MB BPB), IO.SYS and MSDOS.SYS first, COMMAND.COM and the rest of CPY.BAT's
+files, Microsoft's LICENSE and a README; fixed dates, serial and order, so the same binaries give the
+same image (targets_dos.MEDIA["msdos400-disk1.img"] has its sha256).
 
 Runs where QEMU (qemu-system-i386, TCG) and mtools are: the lab image (e2e/sparc/Dockerfile) or a
 PVE node with wsh-lab. Nothing of Microsoft's is in this repository: the source is downloaded by the
@@ -550,7 +545,8 @@ def boot_sector(msboot):
 # failed attempt is not the end: build() deletes the object of the command that failed or hung and
 # boots again with another BUFFERS= (about 0.5K of free memory each), and `NMAKE -n` lists only what is
 # still to be made. The objects of the commands that did finish are the same bytes either way.
-BUILD_BUFFERS = [20, 31, 42, 53, 64, 75, 86, 97, 25, 36, 47, 58]
+# 42 first: with it the whole tree assembled in one go in the tests (20 and 31 hang on DCOPYSM.ASM)
+BUILD_BUFFERS = [42, 20, 31, 53, 64, 75, 86, 97, 25, 36, 47, 58]
 
 
 def build(tarball, freedos, out, work):

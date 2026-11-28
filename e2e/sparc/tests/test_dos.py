@@ -647,6 +647,21 @@ class MsDos4(unittest.TestCase):
         self.assertNotRegex("NMAKE : fatal error U1073: don't know how to make 'x.cla'", self.m4.BUILD_ERRORS)
         self.assertRegex("NMAKE : fatal error U1077: 'MASM' : return code 255", self.m4.BUILD_ERRORS)
 
+    def test_target(self):
+        t = targets.TARGETS["msdos400"]
+        self.assertEqual(t["status"], "automated")
+        self.assertEqual(t["install"]["scenario"], "dos4-install.py")
+        self.assertEqual(t["disk"]["size"], 1)  # DOS 4.00's FAT16 takes the whole 1 GiB
+        self.assertEqual(t["firstboot"]["vars"]["CONFIG"], "plain")  # no HIMEM.SYS in DOS 4.00
+        self.assertEqual(t["media"][0], {"name": "msdos400-disk1.img", "drive": "floppy0"})
+        med = targets.MEDIA["msdos400-disk1.img"]
+        self.assertEqual(med["from"]["convert"], "msdos400-build")
+        self.assertIn(med["from"]["convert"], targets.FILE_CONVERSIONS)
+        files = med["from"]["files"]
+        self.assertEqual(files[self.m4.SOURCE["name"]], (self.m4.SOURCE["size"], self.m4.SOURCE["sha256"]))
+        self.assertEqual(sorted(files), sorted([self.m4.SOURCE["name"]] + self.m4.FREEDOS_IMAGES))
+        self.assertEqual(files["x86BOOT.img"][1], targets.MEDIA["freedos14-boot.img"]["sha256"])
+
     def test_boot_sector(self):
         sector = b"\xeb\x3c\x90MSDOS4.0" + bytes(499) + b"\x55\xaa"
         self.assertEqual(self.m4.boot_sector(bytes(0x7C00) + sector), sector)  # EXE2BIN's ORG 7C00h image

@@ -905,3 +905,13 @@ def freedos_cdrom(files):
     out["README.TXT"] = FREEDOS_CDROM_README.replace("\n", "\r\n").encode("ascii")
     return fat12_image(out)
 
+
+
+# --- MS-DOS 4.00 from Microsoft's source ------------------------------------------------------------
+
+def msdos400_build(files):
+    """The msdos400 target's install floppy from {the MS-DOS source archive: bytes, FreeDOS 1.4's
+    x86BOOT.img and x86DSK01-06.img: bytes}: msdos4.make builds MS-DOS 4.00 in QEMU and writes the
+    floppy, the same bytes each time. `lab.py media msdos400 --convert <directory with them>`."""
+    import msdos4
+    return msdos4.make(files)

@@ -130,6 +130,23 @@ MEDIA["freedos14-cdrom.img"] = {
              "files": {f"x86DSK{n:02d}.img": (1474560, MEDIA[f"freedos14-disk{n}.img"]["sha256"])
                        for n in range(1, 7)}}}
 
+# MS-DOS 4.00 built from Microsoft's open-source release (MIT licence): msdos4.py builds it from GitHub's
+# archive of one commit (msdos4.SOURCE) under FreeDOS 1.4 in QEMU (the boot floppy, and HimemX from the
+# package disks) and writes the bootable install floppy, the same bytes on every build. `lab.py media
+# msdos400 --convert <dir>` does both, from the FreeDOS images' directory with the archive put beside
+# them; pve_matrix.py does it from --floppy ("dir"). The floppy may also be published: the MIT licence
+# allows it, and Microsoft's licence is on it.
+MEDIA["msdos400-disk1.img"] = {
+    "title": "MS-DOS 4.00 built from the MIT-licensed source release (1.44 MB, bootable)", "content": "floppy",
+    "size": 1474560, "sha256": "b1d5c18196e0a0e75ad40314c2845d66be938d7f39dba16a62e7aed44aeac645",
+    "lab": "msdos400-disk1.img",  # not on the lab host: made from "dir"
+    "from": {"convert": "msdos400-build", "dir": "freedos/14",
+             "files": {"MS-DOS-2d04cacc.tar.gz": (123130683,
+                                                  "a366c2528f1e3d33c85218bf02fb48cd8dd461ec36f36ca0917571c9e4231f96"),
+                       "x86BOOT.img": (1474560, MEDIA["freedos14-boot.img"]["sha256"]),
+                       **{f"x86DSK{n:02d}.img": (1474560, MEDIA[f"freedos14-disk{n}.img"]["sha256"])
+                          for n in range(1, 7)}}}}
+
 # The check fails when the guest idling at the prompt uses this much of a host core or more: with its idle
 # driver DOS takes 1-2% (MS-DOS: WSHIDLE.COM, which the first boot puts in AUTOEXEC.BAT; FreeDOS: FDAPM
 # APMDOS, which its installer puts in FDAUTO.BAT), without one 100%.
@@ -275,6 +292,19 @@ TARGETS["msdos331"] = _msdos(
     {"VERSION": r"MS-DOS Version 3\.31", "MEM_COMMAND": "CHKDSK"},
     # 6.9 min: install 61 s, first boot 292 s (WSHIDLE.COM typed in, the CD-ROM drivers copied), --check 43 s
     7, {"date": "2026-11-28", "packages": PACKAGES_2026_11_28_WSH39, "with": "--check"}, disk=0.5, cdrom=True)
+
+TARGETS["msdos400"] = _msdos(
+    "MS-DOS 4.00 built from the open-source release, by hand, CD-ROM driver (i440fx, SeaBIOS, Pentium)",
+    [{"name": "msdos400-disk1.img", "drive": "floppy0"}],
+    # FDISK (menus; the maximum size, active: the whole 1 GiB as one FAT16 partition), the restart,
+    # FORMAT C: /S (no volume label), the floppy copied to C:\DOS, Ctrl-Alt-Del to C>; DOS 4.00 has no
+    # HIMEM.SYS (CONFIG "plain"; HimemX from the CD-ROM driver floppy for UDVD2), MEM is there
+    {"scenario": "dos4-install.py", "vars": {}, "timeout": 1800},
+    {"CONFIG": "plain", "DEBUG": "C:\\DOS\\DEBUG"},
+    {"VERSION": r"MS-DOS Version 4\.00"},
+    # 6.6 min: install 38 s, first boot 293 s (WSHIDLE.COM typed in, the CD-ROM drivers copied), --check 42 s
+    # (and once the floppy, `lab.py media --convert`: about 15 min of QEMU)
+    7, {"date": "2026-11-28", "packages": PACKAGES_2026_11_28_WSH39, "with": "--check"}, cdrom=True)
 
 # MS-DOS 7.1 boots from its CD (ide2) with the disk second: the CD's menu starts the setup by itself after
 # 10 seconds, and after the install the lab leaves ide2 empty and boots ide0. A 4 GiB disk: the setup's
