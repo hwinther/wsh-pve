@@ -617,15 +617,35 @@ class MsDos4(unittest.TestCase):
                 "src/MESSAGES/MAKEFILE": b"all: usa-ms.idx\r\n\r\nusa-ms.idx: usa-ms.msg\r\n",
                 "src/CMD/MAKEFILE": b"all:\r\n\tcd command\r\n\t$(make)\r\n\tcd ..\\fdisk\r\n\t$(make)\r\n\tcd ..\r\n",
                 "src/CMD/COMMAND/MAKEFILE": b"all: command.com\r\n",
-                "src/CMD/FDISK/MAKEFILE": b"all: fdisk.exe\r\n",
+                "src/CMD/FDISK/MAKEFILE": b"all: fdisk.exe\r\n\r\nfdisk.ctl: fdisk.skl \\\r\n\tmakefile\r\n",
                 # a rule with a nested make among other commands is run as it is
                 "src/SELECT/MAKEFILE": b"all: select.exe\r\n\r\nx.obj:\r\n\tcd ..\\cmd\\fdisk\r\n\t$(make) b.obj\r\n",
                 "src/CPY.BAT": b"echo off\r\ncopy .\\bios\\io.sys %1\r\ncopy .\\cmd\\fdisk\\fdisk.exe %1\r\n"}
         self.assertEqual(self.m4.make_steps(tree), ["MESSAGES", "CMD/COMMAND", "CMD/FDISK", "SELECT"])
         bat = self.m4.build_bat(tree, "C", r"A:\FREEDOS\BIN")
-        self.assertIn("CD \\SRC\\CMD\\FDISK\nNMAKE\nIF ERRORLEVEL 1 GOTO FAILED\n", bat)
+        self.assertEqual(self.m4.message_targets(tree, "CMD/FDISK"), ["fdisk.ctl"])  # made from a .skl
+        self.assertEqual(self.m4.message_targets(tree, "CMD/COMMAND"), [])
+        # the message includes first, then the directory's commands, both through batch files
+        self.assertIn("CD \\SRC\\CMD\\FDISK\nIF EXIST fdisk.ctl GOTO MSG2_0\n"
+                      "ECHO @ECHO ON>C:\\STEP.BAT\nNMAKE -n fdisk.ctl >>C:\\STEP.BAT\n"
+                      "IF ERRORLEVEL 1 GOTO MSG2_0\nCALL C:\\STEP.BAT\n:MSG2_0\nCD \\SRC\\CMD\\FDISK\n"
+                      "ECHO @ECHO ON>C:\\STEP.BAT\nNMAKE -n >>C:\\STEP.BAT\n", bat)
+        self.assertIn("PROMPT $P$G\n", bat)  # the directory in front of each echoed command
         self.assertLess(bat.index("CD \\SRC\nIF NOT EXIST BIOS\\IO.SYS"), bat.index("CALL CPY.BAT C:\\OUT"))
         self.assertEqual(self.m4.cpy_files(tree), ["IO.SYS", "FDISK.EXE"])
+
+    def test_culprit_and_errors(self):
+        log = ("C:\\SRC\\DOS>masm -Mx -t  -I. -I..\\inc -I. fcb.asm,fcb.obj;\r\n ok\r\n"
+               "C:\\SRC\\DOS>masm -Mx -t  -I. -I..\\inc -I. mknode.asm,mknode.obj;\r\n"
+               "End of file encountered on input file\r\n")
+        self.assertEqual(self.m4.culprit(log), "SRC/DOS/mknode.obj")
+        self.assertRegex(log, self.m4.BUILD_ERRORS)
+        cl = "C:\\SRC\\CMD\\FC>cl -c -AS -Os -Zp  -I. -I..\\..\\h -Fofc.obj fc.c\r\n"
+        self.assertEqual(self.m4.culprit(cl), "SRC/CMD/FC/fc.obj")
+        self.assertIsNone(self.m4.culprit("C:\\SRC>link @msdos.lnk\r\n"))
+        # `NMAKE -n` on a directory it can't list is expected, a real NMAKE failure is not
+        self.assertNotRegex("NMAKE : fatal error U1073: don't know how to make 'x.cla'", self.m4.BUILD_ERRORS)
+        self.assertRegex("NMAKE : fatal error U1077: 'MASM' : return code 255", self.m4.BUILD_ERRORS)
 
     def test_boot_sector(self):
         sector = b"\xeb\x3c\x90MSDOS4.0" + bytes(499) + b"\x55\xaa"

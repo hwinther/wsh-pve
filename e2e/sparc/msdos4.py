@@ -230,17 +230,28 @@ SET LIB={d}:\SRC\TOOLS\BLD\LIB
 SET INIT={d}:\SRC\TOOLS
 SET INCLUDE={d}:\SRC\TOOLS\BLD\INC
 SET PATH={d}:\SRC\TOOLS;{dos}
+PROMPT $P$G
 MEM>{d}:\MEM.LOG
 CTTY COM1
 ECHO WSHBUILD start
 """
-# One directory: `NMAKE -n` writes its commands into STEP.BAT, which runs them. MASM started by NMAKE
-# itself fails on the big DOS sources ("End of file encountered on input file", a line taken for an
-# include, a null pointer assignment, or a hang; it gets fewer free file handles from NMAKE than from
-# COMMAND.COM), started from the batch file it doesn't. A directory whose makefile `-n` can't list
-# (files that a command makes on the side, such as BIOS's message includes) runs NMAKE itself.
+# One directory: first its message includes (the targets made from a .skl file: BUILDMSG and NOSRVBLD
+# write the *.CL? files beside the target, which NMAKE can't know of in advance), then `NMAKE -n` writes
+# the rest of its commands into STEP.BAT, which runs them with ECHO ON (each command in the log after
+# its directory, for build() to find the one that failed). The programs themselves run from the batch
+# file: started by NMAKE, MASM and NOSRVBLD fail more often (see build()). A directory that `-n` still
+# can't list runs NMAKE itself.
+BUILD_MSG = r"""CD \SRC\{dir}
+IF EXIST {target} GOTO MSG{n}
+ECHO @ECHO ON>{d}:\STEP.BAT
+NMAKE -n {target} >>{d}:\STEP.BAT
+IF ERRORLEVEL 1 GOTO MSG{n}
+CALL {d}:\STEP.BAT
+:MSG{n}
+"""
 BUILD_STEP = r"""CD \SRC\{dir}
-NMAKE -n >{d}:\STEP.BAT
+ECHO @ECHO ON>{d}:\STEP.BAT
+NMAKE -n >>{d}:\STEP.BAT
 IF ERRORLEVEL 1 GOTO REAL{n}
 CALL {d}:\STEP.BAT
 GOTO NEXT{n}
@@ -264,23 +275,41 @@ ECHO WSHBUILD failed
 
 
 # What a failed command leaves in the build log (MASM, LINK, CL, NMAKE, the C run-time)
-BUILD_ERRORS = (r"End of file encountered|Unresolved externals|\berror [ACLU]\d{4}|fatal error|run-time error R6\d{3}"
-                r"|Out of memory|Bad command or file name")
+# (U1073, "don't know how to make", is `NMAKE -n` on a directory it can't list: expected)
+BUILD_ERRORS = (r"End of file encountered|Unresolved externals|\berror [ACL]\d{4}|fatal error U(?!1073)\d{4}"
+                r"|run-time error R6\d{3}|Out of memory|Bad command or file ?name")  # COMMAND.COM, FreeCOM
+
+
+def message_targets(tree, d):
+    """The targets in directory `d`'s MAKEFILE that are made from a .skl file (message includes)."""
+    text = tree[f"src/{d}/MAKEFILE"].decode("ascii").replace("\r", "")
+    text = re.sub(r"\\\n", " ", text)  # continued lines
+    out = []
+    for m in re.finditer(r"(?m)^([A-Za-z0-9_$().\\-]+)\s*:([^\n]*)", text):
+        if m.group(1).lower().endswith((".ctl", ".cl1")) and re.search(r"\.skl\b", m.group(2), re.I):
+            out.append(m.group(1))
+    return out
 
 
 def build_bat(tree, d, dos, end=""):
-    steps = make_steps(tree)
-    return (BUILD_HEAD.format(d=d, dos=dos) + "".join(BUILD_STEP.format(dir=s.replace("/", "\\"), d=d, n=n) for n, s in enumerate(steps))
-            + BUILD_TAIL.format(d=d) + end)
+    body = ""
+    for n, s in enumerate(make_steps(tree)):
+        dirname = s.replace("/", "\\")
+        for i, target in enumerate(message_targets(tree, s)):
+            body += BUILD_MSG.format(dir=dirname, target=target, d=d, n=f"{n}_{i}")
+        body += BUILD_STEP.format(dir=dirname, d=d, n=n)
+    return BUILD_HEAD.format(d=d, dos=dos) + body + BUILD_TAIL.format(d=d) + end
+
+
 # FDCONFIG.SYS: HimemX (from FreeDOS's package disks; the boot floppy has no XMS driver), so that
 # FreeCOM swaps itself out to XMS: with the 493K that FreeDOS leaves without XMS, MASM runs out of memory
 # on IFSFUNC. The kernel stays low (no DOS=HIGH): with it in the HMA programs load in the first 64K, and
-# the release's EXEPACKed NMAKE stops with "Packed file is corrupt". FILES=60: with 30, MASM hangs on
-# DOS\DISK3.ASM under the nested NMAKEs (alone it assembles it), out of file handles. /METHOD:FAST: A20
-# through port 92 (HimemX otherwise picks "always on").
+# the release's EXEPACKed NMAKE stops with "Packed file is corrupt". FILES=60 for the system's file
+# table (each process still has its own 20 handles; NMAKE leaves its children the same 15 free that
+# COMMAND.COM does, measured). /METHOD:FAST: A20 through port 92 (HimemX otherwise picks "always on").
 BUILD_CONFIG = r"""DEVICE=A:\HIMEMX.EXE /METHOD:FAST
 FILES=60
-BUFFERS=20
+BUFFERS={buffers}
 LASTDRIVE=E
 SHELL=A:\FREEDOS\BIN\COMMAND.COM A:\FREEDOS\BIN /E:1024 /P=A:\FDAUTO.BAT
 """
@@ -351,13 +380,13 @@ def himemx(freedos):
     raise ValueError(f"{src} with sha256 {digest} isn't in the FreeDOS archive")
 
 
-def build_floppy(path, freedos, tree):
-    """FreeDOS 1.4's boot floppy with BUILD_CONFIG and build_bat() in place of its installer's start, and
-    HimemX."""
+def build_floppy(path, freedos, tree, buffers):
+    """FreeDOS 1.4's boot floppy with BUILD_CONFIG (BUFFERS=`buffers`) and build_bat() in place of its
+    installer's start, and HimemX."""
     with open(path, "wb") as f:
         f.write(freedos["x86BOOT.img"])
     with tempfile.TemporaryDirectory() as tmp:
-        for name, data in (("FDCONFIG.SYS", BUILD_CONFIG.replace("\n", "\r\n").encode("ascii")),
+        for name, data in (("FDCONFIG.SYS", BUILD_CONFIG.format(buffers=buffers).replace("\n", "\r\n").encode("ascii")),
                            ("FDAUTO.BAT", build_bat(tree, "C", r"A:\FREEDOS\BIN", "FDAPM POWEROFF\n")
                             .replace("\n", "\r\n").encode("ascii")),
                            ("HIMEMX.EXE", himemx(freedos))):
@@ -368,36 +397,65 @@ def build_floppy(path, freedos, tree):
         sh("mdel", "-i", path, "::/SETUP.BAT")
 
 
-def run_build(work, timeout=7200):
-    """Boot the build floppy with the build disk in QEMU (TCG) until FreeDOS powers off; the COM1 report."""
-    serial = os.path.join(work, "com1.log")
+# How long the build log may stay unchanged before build() takes the guest for hung (the longest
+# single command, CL on a big source under TCG, is well below it)
+STALL_S = 300
+
+
+def run_build(work, log, timeout=7200):
+    """Boot the build floppy with the build disk in QEMU (TCG) once, the console into `log` (COM1), until
+    the guest powers off or reports, the log shows a failed command (BUILD_ERRORS), or it stops growing
+    for STALL_S seconds. Returns "ok", "failed", "error" or "stall"."""
     args = ["qemu-system-i386", "-machine", "pc,accel=tcg", "-cpu", "pentium", "-m", "16", "-nodefaults",
             "-vga", "std", "-display", "none", "-net", "none", "-boot", "order=a", "-no-reboot",
             "-rtc", f"base={RTC_BASE},clock=vm",
             "-drive", f"if=floppy,index=0,format=raw,readonly=on,file={os.path.join(work, 'build-floppy.img')}",
             "-drive", f"if=ide,index=0,format=raw,file={os.path.join(work, 'build-disk.img')}",
-            "-chardev", f"file,id=com1,path={serial}", "-serial", "chardev:com1",
+            "-chardev", f"file,id=com1,path={log}", "-serial", "chardev:com1",
             # the human monitor, to look at a build that seems stuck: echo "screendump x.ppm" | socat - UNIX:...
             "-monitor", f"unix:{os.path.join(work, 'monitor.sock')},server=on,wait=off"]
-    t0 = time.time()
+    t0 = last = time.time()
     p = subprocess.Popen(args)
-    report = ""
-    # the guest powers off; also stop it once COM1 has the result (a guest that can't power off)
+    report, size, status = "", -1, None
     while p.poll() is None:
         time.sleep(5)
-        if os.path.exists(serial):
-            with open(serial, "rb") as f:
+        if os.path.exists(log):
+            with open(log, "rb") as f:
                 report = f.read().decode("ascii", "replace")
-        if re.search(r"WSHBUILD (ok|failed)|System halted", report):  # the second: FreeCOM gave up
-            time.sleep(10)
-            monitor(work, "quit")
+        if len(report) != size:
+            size, last = len(report), time.time()
+        m = re.search(r"WSHBUILD (ok|failed)|System halted", report)  # the last: FreeCOM gave up
+        if m:
+            status = "ok" if m.group(0) == "WSHBUILD ok" else "failed"
+        elif re.search(BUILD_ERRORS, report):
+            status = "error"
+        elif time.time() - last > STALL_S:
+            status = "stall"
         elif time.time() - t0 > timeout:
             monitor(work, "quit")
             raise RuntimeError(f"the build took more than {timeout} s")
+        if status:
+            time.sleep(10 if status in ("ok", "failed") else 0)
+            monitor(work, "quit")
+            break
     p.wait()
-    with open(serial, "rb") as f:
-        report = f.read().decode("ascii", "replace")
-    return report, time.time() - t0
+    return status or "failed"
+
+
+def culprit(report):
+    """The object file (path under the build disk's root) of the last MASM or CL command in a build
+    log written with ECHO ON and PROMPT $P$G: the one a failed or hung attempt left behind."""
+    last = None
+    for m in re.finditer(r"(?im)^[A-Z]:\\([^>\r\n]*)>\s*(masm|cl)\b([^\r\n]*)", report):
+        d, tool, rest = m.group(1), m.group(2).lower(), m.group(3)
+        if tool == "masm":
+            obj = re.search(r",\s*([^,;\s]+\.obj)", rest, re.I)
+        else:
+            obj = re.search(r"-Fo(\S+\.obj)", rest, re.I) or re.search(r"(\S+)\.c\b", rest, re.I)
+        if obj:
+            name = obj.group(1) if obj.group(1).lower().endswith(".obj") else obj.group(1) + ".obj"
+            last = "/".join(x for x in (d.replace("\\", "/"), name.replace("\\", "/")) if x)
+    return last
 
 
 def monitor(work, command):
@@ -412,13 +470,17 @@ def monitor(work, command):
         pass  # QEMU has gone already
 
 
-def read_back(work, out):
-    """C:\\OUT (as `out`/OUT), the boot sector, MEM's report and the build's console (BUILD.LOG, from
-    COM1) into `out`."""
+def read_back(work, out, attempts=1):
+    """C:\\OUT (as `out`/OUT), the boot sector, MEM's report and the build's console (BUILD.LOG: each
+    attempt's COM1 log, in order) into `out`."""
     img = f"{os.path.join(work, 'build-disk.img')}@@{63 * 512}"
     env = dict(os.environ, MTOOLS_SKIP_CHECK="1")
     os.makedirs(out, exist_ok=True)
-    shutil.copyfile(os.path.join(work, "com1.log"), os.path.join(out, "BUILD.LOG"))
+    with open(os.path.join(out, "BUILD.LOG"), "wb") as o:
+        for n in range(1, attempts + 1):
+            o.write(f"=== attempt {n}\r\n".encode("ascii"))
+            with open(os.path.join(work, f"com1-{n}.log"), "rb") as f:
+                o.write(f.read())
     for src in ("MEM.LOG", "SRC/BOOT/MSBOOT.BIN"):
         subprocess.run(["mcopy", "-n", "-i", img, f"::/{src}", os.path.join(out, os.path.basename(src))], env=env)
     subprocess.run(["mcopy", "-n", "-s", "-i", img, "::/OUT", out], env=env)
@@ -481,27 +543,50 @@ def boot_sector(msboot):
     return msboot[0x7C00:]
 
 
+# The release's MASM (and NOSRVBLD, both Microsoft C 5.1 programs) fail on a few sources at some sizes of
+# free memory and not at others, to the paragraph: "End of file encountered on input file", a line
+# taken for an include, a null pointer assignment, or a hang (DOS\MKNODE.ASM, DOS\MACRO2.ASM, DOS\DIR2.ASM,
+# CMD\DISKCOPY\DCOPYSM.ASM; the same files under FreeDOS and MS-DOS 6.22, alone or in the build). A
+# failed attempt is not the end: build() deletes the object of the command that failed or hung and
+# boots again with another BUFFERS= (about 0.5K of free memory each), and `NMAKE -n` lists only what is
+# still to be made. The objects of the commands that did finish are the same bytes either way.
+BUILD_BUFFERS = [20, 31, 42, 53, 64, 75, 86, 97, 25, 36, 47, 58]
+
+
 def build(tarball, freedos, out, work):
     """Build MS-DOS 4.00 from the source archive's bytes with FreeDOS's images ({name: bytes}) in `work`,
-    the results and logs read back into `out`; returns (COM1 report, seconds). Raises when it fails."""
+    the results and logs read back into `out` (BUILD.LOG: every attempt's console); returns (attempts,
+    seconds). Raises when it fails."""
     tree = source_tree(tarball)
     os.makedirs(work, exist_ok=True)
-    build_disk(os.path.join(work, "build-disk.img"), tree)
-    build_floppy(os.path.join(work, "build-floppy.img"), freedos, tree)
-    report, secs = run_build(work)
-    read_back(work, out)
+    disk = os.path.join(work, "build-disk.img")
+    build_disk(disk, tree)
+    t0, attempts, status = time.time(), [], None
+    img = f"{disk}@@{63 * 512}"
+    env = dict(os.environ, MTOOLS_SKIP_CHECK="1")
+    for n, buffers in enumerate(BUILD_BUFFERS, 1):
+        build_floppy(os.path.join(work, "build-floppy.img"), freedos, tree, buffers)
+        log = os.path.join(work, f"com1-{n}.log")
+        status = run_build(work, log)
+        with open(log, "rb") as f:
+            report = f.read().decode("ascii", "replace")
+        bad = culprit(report) if status in ("error", "stall", "failed") else None
+        attempts.append({"buffers": buffers, "status": status, "culprit": bad,
+                         "error": (re.search(BUILD_ERRORS, report) or [None])[0]})
+        print(f"attempt {n} (BUFFERS={buffers}): {status}" + (f", {bad}" if bad else ""), flush=True)
+        if status == "ok":
+            break
+        if bad:
+            subprocess.run(["mdel", "-i", img, f"::/{bad}"], env=env, stderr=subprocess.DEVNULL)
+    read_back(work, out, len(attempts))
     log = os.path.join(out, "BUILD.LOG")
-    if "WSHBUILD ok" not in report:
-        raise RuntimeError(f"the build failed (COM1: ...{report.strip()[-300:]!r}): see {log}")
-    # commands run from STEP.BAT don't stop the build when they fail: look for their errors
-    bad = re.search(BUILD_ERRORS, report)
-    if bad:
-        raise RuntimeError(f"the build log has {bad.group(0)!r}: see {log}")
+    if status != "ok":
+        raise RuntimeError(f"the build failed after {len(attempts)} attempts ({attempts[-1]}): see {log}")
     have = set(n.upper() for n in os.listdir(os.path.join(out, "OUT")))
     missing = [n for n in cpy_files(tree) if n not in have]
     if missing:
         raise RuntimeError(f"the build didn't make {', '.join(missing)}: see {log}")
-    return report, secs
+    return attempts, time.time() - t0
 
 
 def cpy_files(tree):
@@ -541,10 +626,10 @@ def cmd_build(a):
         for name in FREEDOS_IMAGES:
             with open(os.path.join(a.freedos, name), "rb") as f:
                 freedos[name] = f.read()
-        report, secs = build(tarball, freedos, a.out, work)
+        attempts, secs = build(tarball, freedos, a.out, work)
     except RuntimeError as e:
         sys.exit(str(e))
-    print(f"build: {secs:.0f} s in QEMU")
+    print(f"build: {secs:.0f} s in QEMU, {len(attempts)} attempt(s)")
     binaries, boot = read_binaries(a.out)
     img = floppy(binaries, boot, source_tree(tarball)["LICENSE"])
     dest = a.floppy or os.path.join(a.out, "msdos400-disk1.img")
