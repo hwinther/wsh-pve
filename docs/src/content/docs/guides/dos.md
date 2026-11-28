@@ -1,13 +1,13 @@
 ---
 title: DOS under Proxmox VE
-description: MS-DOS 6.22 and FreeDOS in a Proxmox VE VM with the WSH packages, from floppies by hand or with the lab, and what DOS gets of the first megabyte under SeaBIOS
+description: MS-DOS 3.31, 5.00a, 6.22 and 7.1 and FreeDOS in a Proxmox VE VM with the WSH packages, from floppies or CD by hand or with the lab, and what DOS gets of the first megabyte under SeaBIOS
 ---
 
 MS-DOS 6.22 installs from its three Setup floppies into an ordinary x86 VM. The WSH packages add
 what makes that comfortable: floppy images as a storage content type, two floppy drives per VM, the
 floppy drive in the boot order and live disk swaps (see [Floppy drives](/reference/floppy/)). This
-page is the recommended VM, the install by hand and with the lab, and what was measured about the
-memory between 640K and 1 MB.
+page is the recommended VM, the install by hand and with the lab (also MS-DOS 3.31, 5.00a and 7.1,
+and a CD-ROM driver), and what was measured about the memory between 640K and 1 MB.
 
 ## The VM
 
@@ -108,6 +108,76 @@ core at 100%, like DOS at its prompt. With `WSHIDLE.COM` loaded before `WIN` it 
 Manager took 2.5-2.8% of a core, against 100% in the same VM without the TSR (TCG, measured over 15 s,
 WfW 3.11 and Windows 3.1). Which of the TSR's two hooks Windows reaches when it has nothing to do (INT 28h
 or INT 2Fh AX=1680h) was not traced. The check also fails if Program Manager uses 25% of a core or more.
+
+## MS-DOS 5.00a, 3.31 and 7.1
+
+Three more MS-DOS versions are lab targets in the same VM as `msdos622` (i440fx, Pentium, 32 MB, std
+VGA, TCG), each with the idle driver, the marker and the same check (`VER`, the marker, `MEM`, idle
+below 25% of a core). Their media are user-provided like 6.22's: names, sizes and checksums are in
+[Lab install targets](/guides/lab-install/#media), and Microsoft's files are never part of this
+project.
+
+```sh
+wsh-lab install msdos500a --vmid 134 --check    # ~7 min, three 720 KB disks
+wsh-lab install msdos331 --vmid 135 --check     # ~7 min, one 1.44 MB disk, by hand
+wsh-lab install msdos71 --vmid 136 --check      # ~7 min, from its CD, FAT32
+```
+
+- **`msdos500a`, MS-DOS 5.00a.** Microsoft's generic set of three 3.5" 720 KB disks. QEMU's floppy
+  drive takes the 720 KB images as they are, also through PVE, and the 1.44 MB CD-ROM driver floppy
+  after them in the same drive. SETUP asks less than 6.22's: the settings, `C:\DOS`, whether to run
+  the MS-DOS Shell on startup (the lab says no, so the first boot ends at `C:\>`), "Allocate all free
+  hard disk space" (FDISK and FORMAT without a restart), Disk 2 and Disk 3. Its menus keep their
+  place between visits, so the scenario moves the bar until the highlighted line is the answer
+  (`_dos.select`). DOS 5's HIMEM.SYS (2.78) reports only 15 MB of the VM's 32 MB as XMS; nothing in
+  DOS needs more.
+- **`msdos331`, MS-DOS 3.31.** One bootable 1.44 MB disk and no SETUP, so the lab installs it as its
+  manual says: the disk boots to the date and time questions and `A>`, `FDISK` makes one primary
+  partition at the maximum size (it warns that it "may not be accessible by other DOS versions"),
+  restarts, `FORMAT C: /S`, `MD C:\DOS`, `COPY A:*.* C:\DOS`, the floppy out and Ctrl-Alt-Del. MS-DOS
+  3.31 handles FAT16 partitions up to 512 MB, so the target's disk is 0.5 GiB: on a 1 GiB disk FDISK
+  makes a partition that 3.31 itself can't use (`FORMAT C:` says "Invalid drive specification"). It
+  has no HIMEM.SYS and no `MEM`: `CONFIG.SYS` is `FILES` and `BUFFERS` only, and the check runs
+  `CHKDSK`, which reports the memory too. WSHIDLE.COM works on it unchanged: DOS 3.31 calls INT 28h
+  while COMMAND.COM waits for a key, as later versions do (1.4% of a core at the prompt).
+- **`msdos71`, MS-DOS 7.1.** The DOS of Windows 98 SE (`VER`: 7.10.1999) on a bootable CD with its own
+  setup (batch files under the GPL around Microsoft's files). The CD boots into a menu whose default,
+  after 10 seconds, starts the setup floppy image from the CD. Its dialogues are text-mode boxes;
+  the scenario recognises each by its text and answers with the button's hotkey (Alt and the red
+  letter). On the empty disk the setup creates one primary partition (GDISK: FAT32, the whole 4 GiB
+  disk) and restarts; then the MBR, `C:\DOS71`, a full installation, no AccessDOS, no Add-Ons, no
+  startup logo, no EMM386, its IDE CD-ROM driver (VIDE-CDD.SYS) and MSCDEX, its default programs
+  (SHARE, DOSLFN, CTMOUSE; no SMARTDRV). The lab keeps the setup's `CONFIG.SYS` and `AUTOEXEC.BAT`
+  and only adds WSHIDLE.COM. The check also runs `CHKDSK C:` (it must say "Checking FAT32" and more
+  than 2 GB) and `MEM /M MSCDEX`. After the install the CD drive is left empty, and MSCDEX makes it
+  D:.
+
+### CD-ROM drivers
+
+`msdos500a` and `msdos331` also get a CD-ROM driver, from FreeDOS rather than from Microsoft: UDVD2
+(the IDE/SATA CD/DVD driver FreeDOS loads; free with sources) and SHSUCDX (in place of MSCDEX;
+freeware with sources), and for MS-DOS 3.31 HimemX (the XMS driver UDVD2 needs; GPL). They come from
+the FreeDOS 1.4 Floppy Edition that the `freedos14` target already uses: `freedos14-cdrom.img` is a
+1.44 MB floppy made from its six package disks (`answer_media.freedos_cdrom`: the files taken out of
+FreeDOS's package archive and checked by their sha256, on an image that comes out the same byte for
+byte), with a `README.TXT` that says where each file comes from:
+
+```sh
+wsh-lab media msdos500a --convert /path/to/FD14-FloppyEdition/144m   # the directory with x86DSK01-06.img
+```
+
+The first boot inserts it, copies the drivers to `C:\DOS`, and adds `DEVICE=C:\DOS\UDVD2.SYS
+/D:CDROM1` to `CONFIG.SYS` (after `DEVICE=C:\DOS\HIMEMX.EXE` on 3.31) and `C:\DOS\SHSUCDX
+/D:CDROM1` to `AUTOEXEC.BAT`. The VM gets an empty CD drive (`ide2: none,media=cdrom`); put a CD
+in it and it is drive D:. The check runs `SHSUCDX /D`, which must list D:. UDVD2 reports QEMU's
+PIIX3 IDE as "BAD Controller" (it has no UltraDMA) and reads the drive in PIO mode; reading a CD
+works (tried with `DIR D:` on DOS 5 and 3.31).
+
+The disk that came with "MS-DOS 6.22 with CD-Rom Support" (a preinstalled VHD) uses CD1.SYS, the OAK
+Technology ATAPI driver (V340), with Microsoft's MSCDEX (CD2.SYS-CD4.SYS beside it are Mitsumi's,
+Lite-On's and another of OAK's); those are proprietary and the lab doesn't use them. MS-DOS 7.1's
+VIDE-CDD.SYS comes from its own CD. `msdos622` (and so Windows 3.x) doesn't get the FreeDOS drivers
+yet; see the roadmap.
 
 ## Idle
 

@@ -466,6 +466,27 @@ findings).
   then `WIN C:\WSHWIN.BAT`: the probe writes its environment, Program Manager is restored with
   Alt-Space R and found by OCR, the host CPU measured there, Alt-F4 Enter, `windir=C:\WINDOWS` in the
   probe's output, idle at the prompt again). `tests/test_win3.py`; the DOS guide, "Windows 3.x".
+- **Other MS-DOS versions** (`msdos500a`, `msdos331`, `msdos71`; `targets_dos._msdos`): `msdos622`'s
+  profile, first boot and check with their own media and install. `dos5-install.py` answers MS-DOS
+  5.00a's SETUP from three 720 KB disks (menus by their highlighted line, `_dos.select`; the Shell
+  on startup turned off; Disk 2 and 3 through the swapper). `dos331-install.py` installs MS-DOS 3.31
+  by hand from its one disk (date/time questions, `A>`, FDISK at the maximum size with its large
+  partition warning, the restart, `FORMAT C: /S`, `COPY A:*.* C:\DOS`, Ctrl-Alt-Del to `C>`; a 0.5
+  GiB disk, since 3.31 can't use the partition FDISK makes on 1 GiB); its first boot has no HIMEM
+  (`CONFIG=plain`) and starts DEBUG by its path (`DEBUG=C:\DOS\DEBUG`), its check runs `CHKDSK` for
+  `MEM` (`MEM_COMMAND`). `dos71-install.py` answers MS-DOS 7.1's CD setup (text-mode dialogues
+  recognised by their text, answered with Alt and the button's letter; GDISK's FAT32 partition and
+  a restart through the CD menu; the CD taken out before the last restart); the first boot keeps the
+  setup's `CONFIG.SYS`/`AUTOEXEC.BAT` (`KEEP_CONFIG=yes`, `DOSDIR=C:\DOS71`) and adds WSHIDLE.COM,
+  the check runs `CHKDSK C:` and `MEM /M MSCDEX` (`EXTRA_COMMANDS`/`EXTRA_CHECK`: FAT32, more than
+  2 GB, MSCDEX). `_dos.boot_to_prompt` answers DOS's date and time questions, and `PROMPT` takes
+  DOS 3.x's `A>`/`C>`. `msdos500a` and `msdos331` also get CD-ROM drivers from FreeDOS
+  (`CD_DRIVERS=yes`): `freedos14-cdrom.img` (`answer_media.freedos_cdrom`, made from the FreeDOS
+  1.4 disks with `lab.py media <target> --convert <dir>`, which `pve_matrix.py` does from
+  `--floppy`) with UDVD2, SHSUCDX and HimemX, inserted by the first boot (`at: "firstboot"`), an
+  empty CD drive on `ide2`, and `SHSUCDX /D` in the check. The MS-DOS 7.1 CD lives in the lab's
+  floppy directory (`lab_dir: "floppy"` in its MEDIA entry). `tests/test_dos.py`; the DOS guide,
+  "MS-DOS 5.00a, 3.31 and 7.1".
 - **CI** (`.github/workflows/sparc-lab-dos.yml`, GitHub-hosted): the unit tests, then
   `tests/test_freedos.py` in the lab image: FreeDOS from the Actions cache (`fetch_media.py`, checked by
   sha256; `e2e/README.md`, "Downloaded media in the Actions cache"), installed from its seven
@@ -492,6 +513,22 @@ pve-manager 9.3.1+wsh1, the PVE container built `--no-cache` with `PACKAGES=repo
 | `pve_matrix.py install --only install-wfw311` (`install wfw311 --check --export`) | passed: eight disks copied, `SETUP /H` without a dialogue (121 s in Windows), Program Manager by OCR, probe `windir=C:\WINDOWS`; host CPU 1.2% at the prompt, 2.8% at Program Manager, 1.5% back at the prompt | 18.0 min (install 41 s, first boot 881 s, check 110 s) |
 | `pve_matrix.py install --only install-win31` | passed as `wfw311` (22 s in Windows); 1.1% / 2.7% / 1.4% | 15.1 min (install 41 s, first boot 712 s, check 110 s) |
 | `boot-test wfw311` of the stored disk | passed | 1.9 min |
+
+MS-DOS 5.00a, 3.31 and 7.1 (published pve-qemu-kvm 11.1.3-4+wsh39, qemu-server 9.2.24+wsh5,
+pve-manager 9.3.1+wsh1, the PVE container built `--no-cache` with `PACKAGES=repo`), 2026-11-28:
+
+| Run | Result | Time |
+| --- | --- | --- |
+| `pve_matrix.py install --only install-msdos500a` | passed: the 720 KB disks through PVE, both swaps by the VGA swapper, `freedos14-cdrom.img` made from the FreeDOS disks and copied by the first boot, `SHSUCDX /D` lists D:; idle 1.1% | 7.0 min (install 36 s, first boot 317 s, check 41 s) |
+| `pve_matrix.py install --only install-msdos331` | passed: FDISK, `FORMAT C: /S`, the copy and Ctrl-Alt-Del on a 512 MB disk, HimemX then UDVD2 and SHSUCDX (D:), `CHKDSK` for memory; idle 1.3% | 6.9 min (install 61 s, first boot 292 s, check 43 s) |
+| `pve_matrix.py install --only install-msdos71` | passed: the CD's menu and setup (two passes, with its restart), FAT32 (`CHKDSK C:`: 4,184,740 KB, "Checking FAT32"), MSCDEX on the empty `ide2`; idle 1.1% | 6.8 min (install 104 s, first boot 214 s, check 67 s) |
+| `pve_matrix.py install` for the three again (`boot-test` of the stored disks) | 3/3 passed | 48 s, 50 s, 74 s |
+| the same three in the lab's own QEMU (`lab.py run`, own disks) | passed; also a 1 GiB disk for MS-DOS 3.31: FDISK makes the partition, then `FORMAT C:` says "Invalid drive specification" (hence 0.5 GiB) | |
+| unit tests (`test_dos.py`, `test_targets.py`, `test_win3.py`, `test_stored_disks.py`, `test_vgatext.py`, `test_reactos.py`) | 237 passed, 2 skipped | 8 s |
+
+The first `msdos71` run failed at the marker: its title made `ECHO title=...>>C:\WSHLAB.TXT` longer
+than DOS's 127-character command line, which cut it off as it was typed. The titles are shorter now,
+and `test_dos.py` checks that every DOS target's title line fits.
 | the same Windows phases under the lab's own QEMU, from the stored `msdos622` disk; Program Manager without `WSHIDLE.COM` (an ad-hoc scenario) | passed; 100% of a core at the prompt and at Program Manager without the TSR | |
 
 With the idle driver (published pve-qemu-kvm 11.1.3-2+wsh26, qemu-server 9.2.19+wsh2, pve-manager
