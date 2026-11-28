@@ -66,5 +66,7 @@ def run(m, v):
     out = _dos.run(m, "TYPE C:\\WSHLAB.TXT")
     m.vga_snap("the marker")
     first = v["MARKER"].splitlines()[0]
-    if first not in out:
+    # a marker longer than the screen has scrolled its first line off; write_file checked its size
+    if first not in out and not _dos.readback_scrolled([x.rstrip() for x in out.splitlines()],
+                                                       v["MARKER"].splitlines()):
         raise AssertionError(f"C:\\WSHLAB.TXT doesn't start with {first!r}:\n{out}")

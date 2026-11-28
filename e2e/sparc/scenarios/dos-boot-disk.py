@@ -1,6 +1,7 @@
 """Boot an installed DOS from its hard disk and check it: the prompt, `VER` (VERSION: a regex), the
-marker C:\\WSHLAB.TXT (CHECK: a regex it must contain) and `MEM` as evidence. With KEYBOARD other than
-us (a KEYB layout in AUTOEXEC.BAT) the US layout is switched on with Ctrl-Alt-F1 before typing.
+marker C:\\WSHLAB.TXT (CHECK: a regex it must contain; MARKER_COMMAND shows it, `TYPE` by default, a
+`FIND /V` for a marker longer than the screen) and `MEM` as evidence. With KEYBOARD other than us (a
+KEYB layout in AUTOEXEC.BAT) the US layout is switched on with Ctrl-Alt-F1 before typing.
 
 Then the guest idles at the prompt for IDLE seconds (15) and QEMU's host CPU use is recorded
 (`cpu_pct`, percent of one core). With IDLE_BELOW it must stay below that: the guest's idle driver
@@ -11,7 +12,7 @@ import time
 import _dos
 
 DEFAULTS = {"VERSION": r"(MS-DOS|FreeDOS)", "CHECK": r"(?m)^target=", "KEYBOARD": "us", "TIMEOUT": "300",
-            "IDLE": "15", "IDLE_BELOW": ""}
+            "IDLE": "15", "IDLE_BELOW": "", "MARKER_COMMAND": "TYPE C:\\WSHLAB.TXT"}
 
 
 def qemu_args(v, out):
@@ -26,7 +27,7 @@ def run(m, v):
     if not re.search(v["VERSION"], ver):
         raise AssertionError(f"VER printed {ver!r}, expected {v['VERSION']!r}")
     _dos.run(m, "CLS")
-    marker = _dos.run(m, "TYPE C:\\WSHLAB.TXT")
+    marker = _dos.run(m, v["MARKER_COMMAND"])
     m.vga_snap("the marker")
     if not re.search(v["CHECK"], marker):
         raise AssertionError(f"C:\\WSHLAB.TXT doesn't match {v['CHECK']!r}:\n{marker}")
