@@ -17,9 +17,17 @@ Runs inside the image of e2e/audio/Dockerfile (the e2e PVE node plus the guests)
 
 Guests (built by build-guests.sh, nothing installed):
   dos    FreeDOS 1.4's boot floppy with its FDCONFIG.SYS replaced so it runs AUDIO.BAT, which runs
-         AUDTEST.COM (audtest.asm): SB16 PCM 1000 Hz, OPL2 440 Hz, PC speaker 750 Hz, one after the
-         other, then ACPI power off. Each case expects the tones of the devices it attaches and the
-         absence of the others, so a combination shows which device made which sound.
+         AUDTEST.COM (audtest.asm): SB16 PCM 1000 Hz, OPL2 440 Hz, PC speaker 750 Hz, then the GUS
+         (551.25 Hz left, 1102.5 Hz right) and the CS4231A (800 Hz left, 1600 Hz right), one after
+         the other (a device that isn't there is skipped), then ACPI power off. Each case expects
+         the tones of the devices it attaches and the absence of the others, so a combination shows
+         which device made which sound. The GUS and CS4231A cases ("stereo") check each channel
+         alone: its own tone, lasting about as long as AUDTEST plays it, and none of the others.
+         QEMU's GUS put left on the right channel and right on the left until pve-qemu-kvm's
+         wsh/0192 (its mixer wrote each frame right first, QEMU's audio frames are left first).
+         Which order the QEMU under test has is probed without a guest (gus_order(): one voice
+         panned hard left, driven through the qtest protocol into a wav file), and the GUS case
+         expects that order: as programmed with the fix, swapped (with a note) without it.
   linux  Debian's kernel with an initramfs that loads one driver and plays a 660 Hz tone with aplay,
          then powers off; the console (ttyS0, a -serial file) says whether ALSA found the card.
 
@@ -55,6 +63,7 @@ import signal
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 import zipfile
 
@@ -76,6 +85,13 @@ FREEDOS_BOOT = targets_dos.MEDIA["freedos14-boot.img"]
 # What AUDTEST plays (audtest.asm) and what the Linux guest plays (build-guests.sh)
 SB16, OPL, SPK, LINUX = 1000, 440, 750, 660
 DOS_TONES = [SB16, OPL, SPK]
+# GUS: one 40-sample sine period in DRAM, voice 0 (left) at half a sample per 44.1 kHz frame,
+# voice 1 (right) at one; CS4231A: 16000 Hz square waves of 20 and 10 frames
+GUS_L, GUS_R = 44100 / 80, 44100 / 40
+CS_L, CS_R = 800, 1600
+DOS_ALL = DOS_TONES + [GUS_L, GUS_R, CS_L, CS_R]
+# how long a stereo case's tone must last: AUDTEST plays each for 22 BIOS ticks (1.21 s)
+STEREO_TONE_S = (0.9, 1.6)
 
 HDA_MODS = "snd-hda-codec-generic,snd-hda-intel"
 
@@ -91,6 +107,10 @@ CASES = [
     {"id": "dos-sb16-adlib-pcspk", "guest": "dos", "device": "sb16+adlib+pcspk",
      "machine_props": "pcspk-audiodev={a}",
      "args": ["-device", "sb16,audiodev={a}", "-device", "adlib,audiodev={a}"], "expect": DOS_TONES},
+    {"id": "dos-gus", "guest": "dos", "device": "gus", "args": ["-device", "gus,audiodev={a}"],
+     "expect": [GUS_L, GUS_R], "stereo": {"left": [GUS_L], "right": [GUS_R]}, "order": "gus"},
+    {"id": "dos-cs4231a", "guest": "dos", "device": "cs4231a", "args": ["-device", "cs4231a,audiodev={a}"],
+     "expect": [CS_L, CS_R], "stereo": {"left": [CS_L], "right": [CS_R]}},
     {"id": "linux-ac97", "guest": "linux", "device": "AC97", "mods": "snd-intel8x0",
      "args": ["-device", "AC97,audiodev={a}"], "expect": [LINUX]},
     {"id": "linux-es1370", "guest": "linux", "device": "ES1370", "mods": "snd-ens1370",
@@ -154,7 +174,7 @@ END_CASES = [
 PVE_WAV_STOP = "pve-wav-qm-stop"
 
 FDCONFIG = "SWITCHES=/N /F\r\nLASTDRIVE=Z\r\nFILES=20\r\nSHELL=\\FREEDOS\\BIN\\COMMAND.COM \\FREEDOS\\BIN /E:1024 /P=\\AUDIO.BAT\r\n"
-AUDIO_BAT = "@ECHO OFF\r\nSET BLASTER=A220 I5 D1 H5 T6\r\nAUDTEST SAP\r\n"
+AUDIO_BAT = "@ECHO OFF\r\nSET BLASTER=A220 I5 D1 H5 T6\r\nAUDTEST SAPGC\r\n"
 
 
 def log(*a):
@@ -180,6 +200,64 @@ def kvm_usable():
     return os.path.exists("/dev/kvm") and os.access("/dev/kvm", os.R_OK | os.W_OK)
 
 
+# QEMU's GUS mixed each frame right channel first until pve-qemu-kvm's wsh/0192, so a voice panned
+# left was heard on the right. The GUS case expects the order of the QEMU under test, probed without
+# a guest: the GF1 programmed through the qtest protocol (the port writes of wsh/0193's gus-test:
+# reset and run, 14 voices, a constant level in DRAM, voice 0 looping at full volume, pan 0), 300 ms
+# of virtual time into a wav file. Once every package the matrix runs has wsh/0192, the probe and
+# the swapped expectation go (ROADMAP).
+GUS_PROBE_PORTS = (
+    [(0x343, 0x4C), (0x345, 0x00), (0x343, 0x4C), (0x345, 0x03), (0x343, 0x0E), (0x345, 0xCD)]
+    + [w for a in range(17) for w in ((0x343, 0x43), (0x344, a), (0x345, 0), (0x343, 0x44), (0x345, 0),
+                                      (0x347, 0x40))]
+    + [(0x342, 0)]
+    + [w for reg, val in ((0x02, 0), (0x03, 0), (0x04, 0), (0x05, 16 << 9), (0x0A, 0), (0x0B, 0),
+                          (0x01, 1024), (0x09, 0xF000))
+       for w in ((0x343, reg), (0x344, val & 0xFF), (0x345, val >> 8))]
+    + [(0x343, 0x0D), (0x345, 0x03), (0x343, 0x0C), (0x345, 0x00), (0x343, 0x00), (0x345, 0x08)])
+_gus_order = None
+
+
+def gus_order():
+    """Where the installed QEMU's GUS puts a voice panned hard left: {"pan0": "left"} (as on a GF1:
+    wsh/0192), {"pan0": "right"} (swapped: QEMU without it) or {"pan0": None, "error": ...}.
+    Probed once per run."""
+    global _gus_order
+    if _gus_order is not None:
+        return _gus_order
+    res = {"pan0": None}
+    with tempfile.TemporaryDirectory() as tmp:
+        wav = os.path.join(tmp, "gus-probe.wav")
+        argv = [QEMU, "-machine", "pc,accel=qtest", "-nodefaults", "-display", "none", "-qtest", "stdio",
+                "-device", "gus,audiodev=a0", "-audiodev", f"wav,id=a0,path={wav}"]
+        try:
+            p = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                 text=True)
+            try:
+                for c in ([f"outb {port:#x} {val:#x}" for port, val in GUS_PROBE_PORTS]
+                          + ["clock_step 10000000"] * 30):
+                    p.stdin.write(c + "\n")
+                    p.stdin.flush()
+                    reply = p.stdout.readline()
+                    if not reply.startswith("OK"):
+                        raise RuntimeError(f"qtest {c!r}: {reply.strip() or 'no reply'}")
+            finally:
+                p.terminate()
+                err = p.communicate(timeout=20)[1]
+            _, ch, chans = wavcheck.read_channels(wav)
+            left = sum(1 for l, r in zip(*chans) if l and not r)
+            right = sum(1 for l, r in zip(*chans) if r and not l)
+            res.update({"frames_left_only": left, "frames_right_only": right})
+            if ch != 2 or (left > 0) == (right > 0):
+                res["error"] = f"{ch} channels, {left} frames left only, {right} right only; {err.strip()[:200]}"
+            else:
+                res["pan0"] = "left" if left else "right"
+        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as e:
+            res["error"] = str(e)[:300]
+    _gus_order = res
+    return res
+
+
 # ---------------------------------------------------------------------------------------------
 # inventory
 
@@ -193,6 +271,8 @@ def inventory():
         m = re.match(r'name "([^"]+)", bus ([^,]+)(?:, alias "([^"]+)")?(?:, desc "([^"]*)")?', line.strip())
         if m:
             inv["qemu_sound_devices"].append({"name": m[1], "bus": m[2], "alias": m[3], "desc": m[4]})
+    if any(d["name"] == "gus" for d in inv["qemu_sound_devices"]):
+        inv["gus_order"] = gus_order()
     out = sh(QEMU, "-audiodev", "help")
     inv["audiodev_drivers"] = [x.strip() for x in out.splitlines()[1:] if x.strip()]
     # pcspk-audiodev is an alias property that `-machine pc,help` doesn't list: start frozen with it
@@ -243,7 +323,7 @@ def freedos_boot_floppy():
 
 
 def make_dos_floppy(path):
-    """The FreeDOS boot floppy that runs AUDTEST SAP instead of the installer."""
+    """The FreeDOS boot floppy that runs AUDTEST SAPGC instead of the installer."""
     shutil.copyfile(freedos_boot_floppy(), path)
     env = dict(os.environ, MTOOLS_SKIP_CHECK="1")
     tmp = os.path.dirname(path)
@@ -307,10 +387,13 @@ def read_text(path):
 def judge(case, wav, serial, run):
     """The verdict of one run: the tones in the wav file and the guest's own report."""
     res = {"run": run, "notes": []}
-    absent = [t for t in (DOS_TONES if case["guest"] == "dos" else [LINUX]) if t not in case["expect"]]
+    absent = [t for t in (DOS_ALL if case["guest"] == "dos" else [LINUX]) if t not in case["expect"]]
     try:
         a = wavcheck.analyse(wav)
-        ok, reasons = wavcheck.check(a, case["expect"], absent)
+        if case.get("stereo"):
+            ok, reasons, res["tones_by_channel"] = judge_stereo(case, wav)
+        else:
+            ok, reasons = wavcheck.check(a, case["expect"], absent)
     except (OSError, ValueError) as e:
         a, ok, reasons = None, False, [f"no wav: {e}"]
     res["wav"] = a
@@ -331,7 +414,8 @@ def judge(case, wav, serial, run):
             res["notes"].append(f"guest: {m.group(0) if m else 'no AUDIOTEST line'}")
         res["notes"] += [n.group(1) for n in re.finditer(r"AUDIOTEST note: (.*)", text)]
     else:
-        res["guest_report"] = "; ".join(l.strip() for l in text.splitlines() if l.startswith(("SB16", "OPL2", "PC speaker", "AUDTEST"))) or None
+        res["guest_report"] = "; ".join(l.strip() for l in text.splitlines()
+                                        if l.startswith(("SB16", "OPL2", "PC speaker", "GUS", "CS4231A", "AUDTEST"))) or None
         if "AUDTEST: done" not in text:
             res["notes"].append("guest: AUDTEST did not finish")
             ok = False
@@ -339,6 +423,48 @@ def judge(case, wav, serial, run):
         res["notes"].append(f"no power off within {run['seconds']} s")
     res["ok"] = ok
     return res
+
+
+def stereo_check(want, chans):
+    """(ok, reasons): each channel of `want` ({"left": [Hz], ...}) analysed alone (chans: the
+    analyses by channel) has its own tones, about as long as AUDTEST plays them, and no other
+    DOS tone."""
+    ok, reasons = True, []
+    for chan, tones in want.items():
+        c_ok, c_reasons = wavcheck.check(chans[chan], tones, [t for t in DOS_ALL if t not in tones],
+                                         durations=STEREO_TONE_S)
+        ok = ok and c_ok
+        reasons += [f"{chan}: {r}" for r in c_reasons]
+    return ok, reasons
+
+
+def judge_stereo(case, wav):
+    """A "stereo" case: (ok, reasons, the tones found by channel). With "order": "gus" the channels
+    must come out in the order gus_order() found in the installed QEMU: as programmed with
+    pve-qemu-kvm's wsh/0192, swapped (with a note) without it. When the probe fails, either order
+    passes, with a note."""
+    chans = {c: wavcheck.analyse(wav, c) for c in case["stereo"]}
+    found = {c: [t["freq_hz"] for t in a["tones"]] for c, a in chans.items()}
+    if case.get("order") != "gus":
+        return (*stereo_check(case["stereo"], chans), found)
+    l, r = case["stereo"]["left"], case["stereo"]["right"]
+    swapped = {"left": r, "right": l}
+    order = gus_order()
+    if order["pan0"] == "left":
+        ok, reasons = stereo_check(case["stereo"], chans)
+        return ok, reasons + ["left and right as programmed (the installed QEMU's gus has wsh/0192)"], found
+    if order["pan0"] == "right":
+        ok, reasons = stereo_check(swapped, chans)
+        return ok, reasons + ["left and right swapped, as the installed QEMU's gus mixes them "
+                              "(right first; fixed by pve-qemu-kvm wsh/0192)"], found
+    ok, reasons = stereo_check(case["stereo"], chans)
+    s_ok, _ = stereo_check(swapped, chans)
+    note = f"gus order probe failed ({order.get('error')})"
+    if s_ok:
+        return True, [f"left and right swapped; {note}"], found
+    if ok:
+        return True, [f"left and right as programmed; {note}"], found
+    return False, reasons + [note], found
 
 
 # ---------------------------------------------------------------------------------------------
@@ -675,6 +801,8 @@ def run_pve_wav_stop(out):
 # summary
 
 def fmt_tones(r):
+    if r.get("tones_by_channel"):
+        return "; ".join(f"{c} {', '.join(f'{t:g}' for t in ts) or '-'}" for c, ts in r["tones_by_channel"].items())
     return ", ".join(f"{t:g}" for t in r.get("tones_found") or []) or "-"
 
 
