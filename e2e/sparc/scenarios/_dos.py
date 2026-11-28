@@ -108,8 +108,24 @@ def write_file(m, path, lines):
     out = run(m, f"TYPE {path}")
     got = [x.rstrip() for x in out.splitlines()]
     want = [x.rstrip() for x in lines]
-    if got[-len(want):] != want and "".join(got).replace(" ", "") != "".join(want).replace(" ", ""):
-        raise AssertionError(f"{path} reads back as {got!r}, expected {want!r}")
+    if got[-len(want):] == want or "".join(got).replace(" ", "") == "".join(want).replace(" ", ""):
+        return
+    if readback_scrolled(got, want):
+        # longer than the screen (the marker of a target with many media): the screen holds the
+        # file's end, and DIR must give the size ECHO wrote (each line and CR LF)
+        size = sum(len(x) + 2 for x in lines)
+        listing = run(m, f"DIR {path}").replace(",", "")
+        if re.search(rf"\b{size}\b", listing):
+            return
+        raise AssertionError(f"{path}: DIR doesn't list {size} bytes:\n{listing}")
+    raise AssertionError(f"{path} reads back as {got!r}, expected {want!r}")
+
+
+def readback_scrolled(got, want):
+    """Whether `got` (the screen after TYPE, wrapped at 80 columns) is the end of a file of the lines
+    `want` that scrolled off the top of the screen."""
+    flat_got, flat_want = "".join(got).replace(" ", ""), "".join(want).replace(" ", "")
+    return len(got) >= 20 and len(flat_got) >= 80 and flat_want.endswith(flat_got)
 
 
 DEBUG_PROMPT = r"^-$"

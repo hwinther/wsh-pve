@@ -456,6 +456,16 @@ findings).
   `FDAPM APMDOS`. `scenarios/dos-idle.py` measures it (host CPU at the prompt, the BIOS timer, a typed
   `ECHO`, `BUSY`: programs that count loop iterations, `dos_tools.py com --name busy|busyk`); numbers
   and the comparison with `POWER.EXE` in the DOS guide, "Idle".
+- **Windows 3.x** (`wfw311`, `win31`; `targets_dos._windows3`): `msdos622`'s profile, media and
+  install, then `win3-firstboot.py` (`dos-firstboot.py`, then the Windows floppies, which install.py
+  hands the first boot as SWAPS for the media with `at: "firstboot"`, inserted by the scenario and
+  copied with `COPY A:\*.* C:\WININST`, then `SETUP /H:` with the lab's settings file
+  (`_win3.settings()`: VGA, PS/2 mouse, `nonet`, `configfiles=save`, `endopt=exit`), followed on the
+  VGA (graphics mode, then the DOS prompt again), then `CONFIG.SYS`/`AUTOEXEC.BAT` with IFSHLP.SYS,
+  `STACKS` and `C:\WINDOWS` on the PATH, no SMARTDRV), and `win3-boot-disk.py` (`dos-boot-disk.py`,
+  then `WIN C:\WSHWIN.BAT`: the probe writes its environment, Program Manager is restored with
+  Alt-Space R and found by OCR, the host CPU measured there, Alt-F4 Enter, `windir=C:\WINDOWS` in the
+  probe's output, idle at the prompt again). `tests/test_win3.py`; the DOS guide, "Windows 3.x".
 - **CI** (`.github/workflows/sparc-lab-dos.yml`, GitHub-hosted): the unit tests, then
   `tests/test_freedos.py` in the lab image: FreeDOS from the Actions cache (`fetch_media.py`, checked by
   sha256; `e2e/README.md`, "Downloaded media in the Actions cache"), installed from its seven
@@ -473,6 +483,16 @@ Tested in the PVE test container on the lab host (TCG, published packages pve-qe
 | `pve_matrix.py install --only install-msdos622 --only install-freedos14` (rebased, PVE image from the branch) | 2/2 passed | 282 s, 678 s |
 | `pve_matrix.py pve` and `matrix.py smoke` on the rebased branch | 5/5 and 3/3 passed | |
 | the MCP server (`tests/test_mcp_server.py`, and `screen_text` on a FreeDOS guest under `lab.py serve`) | 6 tests passed; `method: vga-text`, 6 ms per call | |
+
+Windows 3.x on `msdos622` (published pve-qemu-kvm 11.1.3-4+wsh38, qemu-server 9.2.24+wsh5,
+pve-manager 9.3.1+wsh1, the PVE container built `--no-cache` with `PACKAGES=repo`), 2026-11-28:
+
+| Run | Result | Time |
+| --- | --- | --- |
+| `pve_matrix.py install --only install-wfw311` (`install wfw311 --check --export`) | passed: eight disks copied, `SETUP /H` without a dialogue (121 s in Windows), Program Manager by OCR, probe `windir=C:\WINDOWS`; host CPU 1.2% at the prompt, 2.8% at Program Manager, 1.5% back at the prompt | 18.0 min (install 41 s, first boot 881 s, check 110 s) |
+| `pve_matrix.py install --only install-win31` | passed as `wfw311` (22 s in Windows); 1.1% / 2.7% / 1.4% | 15.1 min (install 41 s, first boot 712 s, check 110 s) |
+| `boot-test wfw311` of the stored disk | passed | 1.9 min |
+| the same Windows phases under the lab's own QEMU, from the stored `msdos622` disk; Program Manager without `WSHIDLE.COM` (an ad-hoc scenario) | passed; 100% of a core at the prompt and at Program Manager without the TSR | |
 
 With the idle driver (published pve-qemu-kvm 11.1.3-2+wsh26, qemu-server 9.2.19+wsh2, pve-manager
 9.2.31+wsh4), 2026-11-20:

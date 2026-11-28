@@ -832,6 +832,18 @@ class MediaSwapper:
                 cursor = max(cursor, r["cursor"] - 400)  # a prompt split across two reads still matches
 
 
+def later_media(job):
+    """(at, drive, volume) of the target's media that aren't in their drives from the start."""
+    return [(med["at"], med["drive"], drive_volume(med["drive"], job.volids[med["name"]]).removesuffix(",media=cdrom"))
+            for med in job.target["media"] if med.get("at", "start") != "start"]
+
+
+def scenario_swaps(later, at):
+    """SWAPS for a scenario (scenarios/_dos.py, swaps()): the media with this `at` ("scenario": the
+    install's, "firstboot": the first boot's), in their order."""
+    return " ".join(f"{drive}={vol}" for when, drive, vol in later if when == at)
+
+
 class Scripted:
     """The installer answered on the console by a scenario (expect on the serial console or OCR of the
     framebuffer), then a first-boot scenario for the root password, the marker and the user."""
@@ -853,12 +865,11 @@ class Scripted:
         if t["install"].get("memory"):  # the install phase only (Job.finish sets the profile's again)
             run("qm", "set", job.a.vmid, "--memory", t["install"]["memory"])
             job.log(f"memory {t['install']['memory']} MB for the install phase")
-        later =[(med["at"], med["drive"], drive_volume(med["drive"], job.volids[med["name"]]).removesuffix(",media=cdrom"))
-                 for med in t["media"] if med.get("at", "start") != "start"]
-        swaps = [s for s in later if s[0] != "scenario"]
+        later = later_media(job)
+        swaps = [s for s in later if s[0] not in ("scenario", "firstboot")]
         # "at": "scenario": the scenario inserts them in this order itself (prompts that don't say
         # which disk they want, e.g. FreeDOS's "Insert diskette containing file ...")
-        v["SWAPS"] = " ".join(f"{drive}={vol}" for at, drive, vol in later if at == "scenario")
+        v["SWAPS"] = scenario_swaps(later, "scenario")
         # "retry_on": a failure that left the disk untouched (Solaris 10: a panic while the DVD boots)
         # gets one more try, its evidence in install-retry1/
         retry_on = t["install"].get("retry_on")
@@ -878,6 +889,8 @@ class Scripted:
              "USER": job.a.user or "", "USER_PASSWORD": job.user_password if job.a.user else "",
              "DATA_DISK": DATA_DISK_DEVICE if job.a.data_disk else "", "DATA_MOUNT": job.data_mount, **net_vars(job),
              "KEYBOARD": getattr(job.a, "keyboard", None) or "us", "NIC_NAME": job.nic}
+        # "at": "firstboot": media the first boot inserts itself (Windows 3.x on top of MS-DOS)
+        v["SWAPS"] = scenario_swaps(later_media(job), "firstboot")
         job.phase("firstboot", t["firstboot"]["scenario"], v, t["firstboot"]["timeout"])
 
     def check(self, job):

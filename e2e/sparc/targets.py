@@ -33,7 +33,8 @@ TARGETS: per target
   media      [{name, drive, ...}]: the media in MEDIA, each with the drive it goes into at the start
              (`at: "start"`, default) or, for multi-volume installs, `at: <regex>`: inserted into
              `drive` when the installer's console shows that prompt (install.MediaSwapper), or `at: "scenario"`:
-             handed to the install scenario in order (SWAPS) for prompts that name no disk.
+             handed to the install scenario in order (SWAPS) for prompts that name no disk, or
+             `at: "firstboot"`: handed to the first-boot scenario in order (SWAPS; Windows 3.x on MS-DOS)
              `as_disk: True`: the CD answers as a read-only disk (qemu-server's sparc32-only
              cd_as_disk=1, for the Solaris 2.4/2.5.1 installers); at the start only
   method     "scripted": the installer is answered on the console by `install` (a scenario, with

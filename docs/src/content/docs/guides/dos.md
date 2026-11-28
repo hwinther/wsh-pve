@@ -60,6 +60,55 @@ wsh-lab install msdos622 --vmid 131 --check --keyboard no    # adds KEYB NO to A
 DOS has no login: the VM's notes say so instead of a password. `freedos14` is the same for FreeDOS 1.4
 from its Floppy Edition (seven disks), which is also what the CI test installs.
 
+## Windows 3.x
+
+Two more targets put Windows on top of the `msdos622` install, in the same VM (std VGA, PS/2 mouse,
+32 MB, TCG): `wfw311` (Windows for Workgroups 3.11, eight Setup disks) and `win31` (Windows 3.1,
+six). Both need the MS-DOS floppies and the Windows ones on the floppy storage; the file names and
+checksums are in [Lab install targets](/guides/lab-install/#media). Microsoft's disks are never part
+of this project.
+
+```sh
+wsh-lab install wfw311 --vmid 132 --check     # ~18 min
+wsh-lab install win31 --vmid 133 --check      # ~15 min
+```
+
+What the first boot does after MS-DOS's (the idle driver, `CONFIG.SYS`, `AUTOEXEC.BAT`, the marker):
+
+- **The disks to the hard disk.** The scenario inserts each Windows floppy itself and copies it with
+  `COPY A:\*.* C:\WININST`; Setup then finds every disk in that one directory and asks for none.
+  `C:\WININST` stays, so adding a driver or a component later doesn't ask for floppies either
+  (point Windows Setup at `C:\WININST`).
+- **Batch setup.** `SETUP /H:C:\WININST\WSHLAB.SHH` reads its answers from a settings file the
+  scenario types in (`e2e/sparc/scenarios/_win3.py`, `settings()`): no System Configuration screen,
+  `machine=ibm_compatible`, `display=vga` (Windows' own VGA driver, 640x480 in 16 colours),
+  `mouse=ps2mouse`, `network=nonet`, the US keyboard, `C:\WINDOWS`, no printer, no tutorial, nothing
+  set up from the disk, `configfiles=save` and `endopt=exit`. Setup's DOS part and its graphical part
+  in Windows run without a single question, and Setup exits to the DOS prompt. Nothing is typed into
+  a dialogue and nothing needs OCR. WfW's graphical part takes about 2 minutes under TCG; Windows 3.1
+  copies most files from DOS and is in graphics mode for 15-25 seconds.
+- **CONFIG.SYS and AUTOEXEC.BAT.** With `configfiles=save` Setup writes its proposals to
+  `C:\WINDOWS\CONFIG.WIN` and `AUTOEXEC.WIN` (they go into the evidence). The first boot takes what
+  Windows needs from them: `DEVICE=C:\WINDOWS\IFSHLP.SYS` (WfW 3.11's 32-bit file access),
+  `STACKS=9,256` and `C:\WINDOWS` on the `PATH`. It leaves out SMARTDRV, which caches writes, so a
+  VM stopped from outside would lose them. Windows isn't started from `AUTOEXEC.BAT`: the VM boots to
+  `C:\>`, and `WIN` starts Windows.
+
+The check boots to the prompt and checks what `msdos622`'s does (`VER`, the marker, `MEM`, idle). Then it
+types `WIN C:\WSHWIN.BAT`. The probe `C:\WSHWIN.BAT` (written with `DEBUG` on the first boot) is
+`SET>C:\WSHWIN.TXT`: an MS-DOS program that Windows starts in a DOS box. Windows adds `windir` to the
+environment of what it starts, and to nothing else. Windows starts Program Manager minimized when
+WIN gets a program; the check restores it (Alt-Space, R), finds "Program Manager" on the framebuffer
+by OCR, checks the screen is 640x480 and not blank, and measures the host CPU. Then Alt-F4 and Enter
+end Windows. Back at the prompt, `C:\WSHWIN.TXT` must contain `windir=C:\WINDOWS`, and the VM must
+idle at the prompt again.
+
+**Idle under Windows.** Windows 3.x has no idle driver of its own: at Program Manager it keeps a host
+core at 100%, like DOS at its prompt. With `WSHIDLE.COM` loaded before `WIN` it idles as well: Program
+Manager took 2.5-2.8% of a core, against 100% in the same VM without the TSR (TCG, measured over 15 s,
+WfW 3.11 and Windows 3.1). Which of the TSR's two hooks Windows reaches when it has nothing to do (INT 28h
+or INT 2Fh AX=1680h) was not traced. The check also fails if Program Manager uses 25% of a core or more.
+
 ## Idle
 
 DOS has no idle loop of its own: at the `C:\>` prompt it polls the keyboard and calls INT 28h ("DOS

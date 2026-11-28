@@ -24,6 +24,9 @@ PACKAGES_2026_11_20 = {"pve-qemu-kvm": "11.1.3-2+wsh26", "qemu-server": "9.2.19+
 # the published packages of 2026-11-27 (ReactOS)
 PACKAGES_2026_11_27 = {"pve-qemu-kvm": "11.1.3-4+wsh37", "qemu-server": "9.2.24+wsh5",
                        "pve-manager": "9.3.1+wsh1"}
+# the published packages of 2026-11-28 (Windows 3.x)
+PACKAGES_2026_11_28 = {"pve-qemu-kvm": "11.1.3-4+wsh38", "qemu-server": "9.2.24+wsh5",
+                       "pve-manager": "9.3.1+wsh1"}
 
 X86_DOS = {"ostype": "other", "machine": "pc", "cpu": "pentium", "kvm": 0, "memory": 32, "balloon": 0,
            "tablet": 0, "vga": "std", "net0": "ne2k_pci", "boot": "order=floppy0;ide0"}
@@ -63,6 +66,33 @@ for _n, _sha in enumerate(["552f7cbb0625960c050a3e682a4d2121cc2ffdfa9dc9d592ccd4
         "title": f"FreeDOS 1.4 Floppy Edition, {'boot disk' if _n == 0 else f'disk {_n}'} (1.44 MB)",
         "content": "floppy", "size": 1474560, "sha256": _sha, "lab": f"freedos/14/{_src}",
         "zip": f"144m/{_src}"}
+
+# Windows for Workgroups 3.11 and Windows 3.1 (3.10.103), the retail 3.5" 1.44 MB Setup disks as raw
+# images: user-provided like MS-DOS's, never in the repository. "lab" is where the lab keeps them under
+# its floppy directory (the directory names as the images came, spaces and all); `lab.py media --dir`
+# finds them there, and pve_matrix.py links them into the node's floppy storage under their names here.
+WFW311_DIR = "windows/Microsoft Windows for Workgroups 3.11 (OEM) (3.5-1.44mb)"
+WIN31_DIR = "windows/Microsoft Windows 3.1 (3.10.103) (3.5)"
+for _n, _sha in enumerate(["e25b14977909417decc4f66552d0d9203e5e9fd7db218618045800689cd00b9a",
+                           "605ad983dd31ef67530932b73859d9dd66b7ff8c4b98e1a5b9b2969090e61260",
+                           "4cf217bd4d90c19810373ce220cb19ee179c47d65dd3381708be03f9c0fb3372",
+                           "99746e8858d100c8e7101f7b78f730cb96e235b10160f3c29d73c49bf843ab85",
+                           "89bf30cd8e3dbe0030f8765d7fabf2311169284b44e1b0c1e825a17b56e4d91a",
+                           "5b740ab651fba8326adc85162e144684de5419104d0e3f05e415badbde6b75c2",
+                           "68635c62f2664e9e53398a02305c22888a8d4ec720d05894d10b6b9a33f93fac",
+                           "454c5aa20389c02ce7f518923523e0579495f1672aa1d3fc755e37c03b117f9e"], 1):
+    MEDIA[f"wfw311-disk{_n}.img"] = {
+        "title": f"Windows for Workgroups 3.11 Disk {_n} (1.44 MB)", "content": "floppy", "size": 1474560,
+        "sha256": _sha, "lab": f"{WFW311_DIR}/Disk{_n:02d}.img"}
+for _n, _sha in enumerate(["86a56b7068993037ae950d0c81b29029b154e8c068c3f72f5e5e51a5833be8e2",
+                           "c8343fd2b8be589df1d3634cd73c7e6eb493e1009a7b58fdbaf856db113665c7",
+                           "1f5e2bd0d96d1aabd4e83690f208f4b0b637f029bf53c93f0823291fe1fb6f0f",
+                           "ba4f934f75b80d8e7652a077b49724db67c7daa5c529cc877cb91a32f99ae576",
+                           "4560f34f960b54bec30a4d8cd90c94fc4e6d1f45814c8659d1e5626afce9c8c3",
+                           "3747b2670dfbc5c5e91396853f372a1ffd6aa876e5af442518172bfb59a4ad15"], 1):
+    MEDIA[f"win31-disk{_n}.img"] = {
+        "title": f"Windows 3.1 Disk {_n} (1.44 MB)", "content": "floppy", "size": 1474560,
+        "sha256": _sha, "lab": f"{WIN31_DIR}/Disk{_n:02d}.img"}
 
 # The check fails when the guest idling at the prompt uses this much of a host core or more: with its idle
 # driver DOS takes 1-2% (MS-DOS: WSHIDLE.COM, which the first boot puts in AUTOEXEC.BAT; FreeDOS: FDAPM
@@ -121,6 +151,43 @@ TARGETS = {
         "tested": {"date": "2026-11-17", "packages": PACKAGES_2026_11_17, "with": "--check"},
     },
 }
+
+
+def _windows3(flavour, title, disks, minutes, tested):
+    r"""A Windows 3.x target: msdos622's install and first boot, then (still in the first boot, with the
+    Windows floppies it inserts itself: `at: "firstboot"`) the disks copied to C:\WININST and Windows'
+    batch setup (SETUP /H with the lab's settings file, scenarios/_win3.py) to VGA 640x480x16, PS/2
+    mouse, no network; the check starts Windows and proves it ran (scenarios/win3-boot-disk.py)."""
+    t = dict(TARGETS["msdos622"])
+    t.update({
+        "title": title,
+        "profile": dict(X86_DOS),
+        "media": list(TARGETS["msdos622"]["media"])
+                 + [{"name": f"{flavour}-disk{n}.img", "drive": "floppy0", "at": "firstboot"}
+                    for n in range(1, disks + 1)],
+        "firstboot": {"scenario": "win3-firstboot.py", "vars": {"FLAVOUR": "msdos", "WINDOWS": flavour},
+                      "timeout": 5400},
+        "check": {"scenario": "win3-boot-disk.py",
+                  # the marker's eleven or nine medium= lines scroll it off the screen: show the rest
+                  "vars": {"VERSION": r"MS-DOS Version 6\.22", "IDLE_BELOW": IDLE_BELOW, "WIN_IDLE_BELOW": IDLE_BELOW,
+                           "MARKER_COMMAND": 'FIND /V "medium=" C:\\WSHLAB.TXT'},
+                  "timeout": 1200},
+        "minutes": minutes,
+        "tested": tested,
+    })
+    return t
+
+
+TARGETS["wfw311"] = _windows3(
+    "wfw311", "Windows for Workgroups 3.11 on MS-DOS 6.22 (batch setup; i440fx, SeaBIOS, Pentium, std VGA)",
+    # 18.0 min: install 41 s, first boot 881 s (MS-DOS's 385 s, the disks copied 76 s, the settings
+    # file typed 147 s, SETUP 130 s of which 121 s in Windows), --check 110 s
+    8, 18, {"date": "2026-11-28", "packages": PACKAGES_2026_11_28, "with": "--check"})
+TARGETS["win31"] = _windows3(
+    "win31", "Windows 3.1 on MS-DOS 6.22 (batch setup; i440fx, SeaBIOS, Pentium, std VGA)",
+    # 15.1 min: install 41 s, first boot 712 s (MS-DOS's 355 s; SETUP 30 s, of which 22 s in Windows),
+    # --check 110 s
+    6, 15, {"date": "2026-11-28", "packages": PACKAGES_2026_11_28, "with": "--check"})
 
 
 # ReactOS 0.4.16 (GPL): the release CD as published (github.com/reactos/reactos/releases, tag

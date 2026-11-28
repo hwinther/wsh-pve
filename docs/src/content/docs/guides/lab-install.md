@@ -63,6 +63,8 @@ enabled", which includes telnet; root logins are allowed on the console only).
 | `sunos413-ss10` | SunOS 4.1.3 (Solaris 1.1), Programmer, suninstall's Quick install | SS-10, OpenBIOS, 256 MB (64 MB during the install), one CPU, otherwise as `sunos414-ss5`; needs `pve-qemu-kvm` 11.1.3-2+wsh31 or later | `Solaris_1.1.img` | `root` / `wshlab` | ~6 min |
 | `msdos622` | MS-DOS 6.22 from the three Setup floppies | i440fx, SeaBIOS, Pentium, TCG, 32 MB, std VGA, 1 GiB IDE disk, ne2k_pci (unused), floppy first in the boot order; idle driver `WSHIDLE.COM` | `msdos622-disk1.img` ... `-disk3.img` (on `local:floppy/`) | none (no password; VGA console) | ~8 min |
 | `freedos14` | FreeDOS 1.4, Floppy Edition, base install | as `msdos622` | `freedos14-boot.img`, `freedos14-disk1.img` ... `-disk6.img` (on `local:floppy/`) | none (VGA console) | ~11 min |
+| `wfw311` | Windows for Workgroups 3.11 on MS-DOS 6.22: `msdos622`, then Windows' batch setup (`SETUP /H`) from the eight disks copied to `C:\WININST`; VGA 640x480x16, PS/2 mouse, no network (see the [DOS guide](/guides/dos/#windows-3x)) | as `msdos622` | `msdos622-disk1.img` ... `-disk3.img`, `wfw311-disk1.img` ... `-disk8.img` (on `local:floppy/`) | none (VGA console; `WIN` starts Windows) | ~18 min |
+| `win31` | Windows 3.1 on MS-DOS 6.22, as `wfw311` from its six disks | as `msdos622` | `msdos622-disk1.img` ... `-disk3.img`, `win31-disk1.img` ... `-disk6.img` (on `local:floppy/`) | none (VGA console; `WIN` starts Windows) | ~15 min |
 | `reactos0416` | ReactOS 0.4.16, unattended from its CD (the open-source NT 5.2 workalike; see the [ReactOS guide](/guides/reactos/)) | i440fx, SeaBIOS, `qemu64`, TCG, 1024 MB, `ostype: wxp` with `tdf: 0` (no `-rtc driftfix=slew`), std VGA (1024x768x32), 4 GiB IDE disk, the CD on `ide2`, `rtl8139` (DHCP by ReactOS), `serial0` for the logon report; `--root-password`, `--hostname` and `--user` are refused (the answer file on the CD sets them) | `reactos0416-wshlab.iso` (made from `ReactOS-0.4.16-i386.iso`, see "Media") | `Administrator` / `wshlab`, logs on by itself (VGA console) | ~17 min |
 | `openbsd80-sun4u` | OpenBSD 8.0, all sets but X11 (base, comp, man, game), ntpd off | sun4u, OpenBIOS, 512 MB, serial console, 8 GiB blank disk on `ide0`, CD on `ide2`, sunhme; needs `pve-qemu-kvm` 11.1.3-2+wsh22 or later (OpenBIOS patch 0023) | `install80.iso` | `root` / `wshlab` | ~19 min |
 | `freebsd124-sun4u` | FreeBSD 12.4 (the last release with sparc64), kernel and base | sun4u, OpenBIOS, 512 MB, serial console, 8 GiB blank disk on `ide0`, CD on `ide2`, sunhme; needs OpenBIOS patches 0032 and 0033 (not in a package yet: reboot and power-off) | `FreeBSD-12.4-RELEASE-sparc64-disc1.iso` | `root` / `wshlab` | ~16 min |
@@ -490,7 +492,9 @@ in the table above. The answers (computer name `REACTOS`, Administrator password
 The DOS targets' floppy images go on a storage with the **Floppy image** content type (no storage
 has it until it is enabled: `pvesm set local --content iso,vztmpl,backup,floppy`, the whole list),
 through its **Floppy Images** tab or into `template/floppy/`. `lab.py media` says when the storage
-lacks the content type. The install attaches them read only. Microsoft's floppies are never part of
+lacks the content type. The install attaches them read only. `wfw311` and `win31` take the
+retail 3.5" 1.44 MB Setup disks of Windows for Workgroups 3.11 and Windows 3.1 (3.10.103) as raw
+images, in the order of their disk numbers. Microsoft's floppies are never part of
 this project; FreeDOS is freely redistributable (`FD14-FloppyEdition.zip`, the `144m/` images).
 
 | File name | Size (bytes) | sha256 |
@@ -499,6 +503,20 @@ this project; FreeDOS is freely redistributable (`FD14-FloppyEdition.zip`, the `
 | `msdos622-disk2.img` | 1474560 | `e1d48a415495a17d65316d5328a91d7df0910fb1e42b0b07e7dbf8a4b4df305a` |
 | `msdos622-disk3.img` | 1474560 | `52a3b4e7f5973c38f2517dbb20426bf5c8bd62f202e84a85d3d7283401d5e63c` |
 | `msdos622-supp.img` (Supplemental Disk, not used by the install) | 1474560 | `774ea0611b5602133f7719339294eb6936d1256bb534733ecdd9c9de47e57090` |
+| `wfw311-disk1.img` | 1474560 | `e25b14977909417decc4f66552d0d9203e5e9fd7db218618045800689cd00b9a` |
+| `wfw311-disk2.img` | 1474560 | `605ad983dd31ef67530932b73859d9dd66b7ff8c4b98e1a5b9b2969090e61260` |
+| `wfw311-disk3.img` | 1474560 | `4cf217bd4d90c19810373ce220cb19ee179c47d65dd3381708be03f9c0fb3372` |
+| `wfw311-disk4.img` | 1474560 | `99746e8858d100c8e7101f7b78f730cb96e235b10160f3c29d73c49bf843ab85` |
+| `wfw311-disk5.img` | 1474560 | `89bf30cd8e3dbe0030f8765d7fabf2311169284b44e1b0c1e825a17b56e4d91a` |
+| `wfw311-disk6.img` | 1474560 | `5b740ab651fba8326adc85162e144684de5419104d0e3f05e415badbde6b75c2` |
+| `wfw311-disk7.img` | 1474560 | `68635c62f2664e9e53398a02305c22888a8d4ec720d05894d10b6b9a33f93fac` |
+| `wfw311-disk8.img` | 1474560 | `454c5aa20389c02ce7f518923523e0579495f1672aa1d3fc755e37c03b117f9e` |
+| `win31-disk1.img` | 1474560 | `86a56b7068993037ae950d0c81b29029b154e8c068c3f72f5e5e51a5833be8e2` |
+| `win31-disk2.img` | 1474560 | `c8343fd2b8be589df1d3634cd73c7e6eb493e1009a7b58fdbaf856db113665c7` |
+| `win31-disk3.img` | 1474560 | `1f5e2bd0d96d1aabd4e83690f208f4b0b637f029bf53c93f0823291fe1fb6f0f` |
+| `win31-disk4.img` | 1474560 | `ba4f934f75b80d8e7652a077b49724db67c7daa5c529cc877cb91a32f99ae576` |
+| `win31-disk5.img` | 1474560 | `4560f34f960b54bec30a4d8cd90c94fc4e6d1f45814c8659d1e5626afce9c8c3` |
+| `win31-disk6.img` | 1474560 | `3747b2670dfbc5c5e91396853f372a1ffd6aa876e5af442518172bfb59a4ad15` |
 
 The FreeDOS images (`freedos14-boot.img` = `x86BOOT.img`, `freedos14-diskN.img` = `x86DSK0N.img`)
 and their checksums are in `e2e/sparc/targets_dos.py`.
@@ -875,7 +893,8 @@ on the node that runs it, so `--node` must name that node. The VMs need no netwo
 
 ## Licence keys
 
-None of the current targets needs one. Later targets that do (Windows) will read keys from a local
+None of the current targets needs one (Windows 3.x Setup asks for none). Later targets that do
+(Windows 95 and later) will read keys from a local
 file that is never committed, mask them in `result.json` (the lab masks every variable named
 `*_KEY`, `*_PASSWORD` or `*SECRET`) and type them only where the installer doesn't echo them, so
 they stay out of the logs and recordings.
