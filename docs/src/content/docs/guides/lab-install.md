@@ -65,6 +65,9 @@ enabled", which includes telnet; root logins are allowed on the console only).
 | `freedos14` | FreeDOS 1.4, Floppy Edition, base install | as `msdos622` | `freedos14-boot.img`, `freedos14-disk1.img` ... `-disk6.img` (on `local:floppy/`) | none (VGA console) | ~11 min |
 | `wfw311` | Windows for Workgroups 3.11 on MS-DOS 6.22: `msdos622`, then Windows' batch setup (`SETUP /H`) from the eight disks copied to `C:\WININST`; VGA 640x480x16, PS/2 mouse, no network (see the [DOS guide](/guides/dos/#windows-3x)) | as `msdos622` | `msdos622-disk1.img` ... `-disk3.img`, `wfw311-disk1.img` ... `-disk8.img` (on `local:floppy/`) | none (VGA console; `WIN` starts Windows) | ~18 min |
 | `win31` | Windows 3.1 on MS-DOS 6.22, as `wfw311` from its six disks | as `msdos622` | `msdos622-disk1.img` ... `-disk3.img`, `win31-disk1.img` ... `-disk6.img` (on `local:floppy/`) | none (VGA console; `WIN` starts Windows) | ~15 min |
+| `msdos500a` | MS-DOS 5.00a from its three 720 KB Setup floppies (SETUP without the Shell on startup), with FreeDOS's CD-ROM drivers (see the [DOS guide](/guides/dos/#ms-dos-500a-331-and-71)) | as `msdos622`, plus an empty CD drive on `ide2` | `msdos500a-disk1.img` ... `-disk3.img`, `freedos14-cdrom.img` (made from the FreeDOS disks, see "Media") (on `local:floppy/`) | none (VGA console) | ~7 min |
+| `msdos331` | MS-DOS 3.31 by hand from its one bootable disk (FDISK, `FORMAT C: /S`, the disk copied to `C:\DOS`), with FreeDOS's CD-ROM drivers and HimemX | as `msdos622` with a 0.5 GiB disk (3.31's FAT16 limit is 512 MB), plus an empty CD drive on `ide2` | `msdos331-disk1.img`, `freedos14-cdrom.img` (on `local:floppy/`) | none (VGA console) | ~7 min |
+| `msdos71` | MS-DOS 7.1 (Windows 98 SE's DOS, 7.10.1999) from its CD with its own setup: FAT32, its IDE CD-ROM driver and MSCDEX | as `msdos622` with a 4 GiB disk (one FAT32 partition), the CD on `ide2`, `boot: order=ide2;ide0` while installing | `msdos71-cd.iso` (on `local:iso/`) | none (VGA console) | ~7 min |
 | `reactos0416` | ReactOS 0.4.16, unattended from its CD (the open-source NT 5.2 workalike; see the [ReactOS guide](/guides/reactos/)) | i440fx, SeaBIOS, `qemu64`, TCG, 1024 MB, `ostype: wxp` with `tdf: 0` (no `-rtc driftfix=slew`), std VGA (1024x768x32), 4 GiB IDE disk, the CD on `ide2`, `rtl8139` (DHCP by ReactOS), `serial0` for the logon report; `--root-password`, `--hostname` and `--user` are refused (the answer file on the CD sets them) | `reactos0416-wshlab.iso` (made from `ReactOS-0.4.16-i386.iso`, see "Media") | `Administrator` / `wshlab`, logs on by itself (VGA console) | ~17 min |
 | `openbsd80-sun4u` | OpenBSD 8.0, all sets but X11 (base, comp, man, game), ntpd off | sun4u, OpenBIOS, 512 MB, serial console, 8 GiB blank disk on `ide0`, CD on `ide2`, sunhme; needs `pve-qemu-kvm` 11.1.3-2+wsh22 or later (OpenBIOS patch 0023) | `install80.iso` | `root` / `wshlab` | ~19 min |
 | `freebsd124-sun4u` | FreeBSD 12.4 (the last release with sparc64), kernel and base | sun4u, OpenBIOS, 512 MB, serial console, 8 GiB blank disk on `ide0`, CD on `ide2`, sunhme; needs OpenBIOS patches 0032 and 0033 (not in a package yet: reboot and power-off) | `FreeBSD-12.4-RELEASE-sparc64-disc1.iso` | `root` / `wshlab` | ~16 min |
@@ -494,7 +497,9 @@ has it until it is enabled: `pvesm set local --content iso,vztmpl,backup,floppy`
 through its **Floppy Images** tab or into `template/floppy/`. `lab.py media` says when the storage
 lacks the content type. The install attaches them read only. `wfw311` and `win31` take the
 retail 3.5" 1.44 MB Setup disks of Windows for Workgroups 3.11 and Windows 3.1 (3.10.103) as raw
-images, in the order of their disk numbers. Microsoft's floppies are never part of
+images, in the order of their disk numbers. `msdos500a` takes Microsoft's generic MS-DOS 5.00a set
+of three 3.5" 720 KB disks, `msdos331` the one bootable 1.44 MB disk of MS-DOS 3.31, and `msdos71`
+the MS-DOS 7.1 installation CD `dos71cd.iso` (on the ISO storage). Microsoft's floppies are never part of
 this project; FreeDOS is freely redistributable (`FD14-FloppyEdition.zip`, the `144m/` images).
 
 | File name | Size (bytes) | sha256 |
@@ -517,9 +522,22 @@ this project; FreeDOS is freely redistributable (`FD14-FloppyEdition.zip`, the `
 | `win31-disk4.img` | 1474560 | `ba4f934f75b80d8e7652a077b49724db67c7daa5c529cc877cb91a32f99ae576` |
 | `win31-disk5.img` | 1474560 | `4560f34f960b54bec30a4d8cd90c94fc4e6d1f45814c8659d1e5626afce9c8c3` |
 | `win31-disk6.img` | 1474560 | `3747b2670dfbc5c5e91396853f372a1ffd6aa876e5af442518172bfb59a4ad15` |
+| `msdos500a-disk1.img` (`DISK01.IMG`) | 737280 | `410ee98500c2f4a0061d1fc3581b1cb4b63f153719bf32cd228e992f9e4c50c7` |
+| `msdos500a-disk2.img` | 737280 | `d6f1b8411f62d9d8beaf7dc9d1b5518b7391d8b751804a48bdcde4974d15321b` |
+| `msdos500a-disk3.img` | 737280 | `92c1fa01d2618e46a192f83166d32fa37dabf544cd6255d0beada00952d0effd` |
+| `msdos331-disk1.img` | 1474560 | `e78ad7cc47b84fa6fc00b576e46e6138b847c19d058229c53100bada92416f68` |
+| `msdos71-cd.iso` (`dos71cd.iso`, on `local:iso/`) | 9455616 | `522ab8d624ee31f295d51a90a721eb5817c5255abd4e0fd5f352dc5c7f80adaa` |
+| `freedos14-cdrom.img` (made from the FreeDOS disks, below) | 1474560 | `78ba1a1b3314e13b13aafa23a4bb4ea06cde6adb6962fa0cdd7607d579613afe` |
 
 The FreeDOS images (`freedos14-boot.img` = `x86BOOT.img`, `freedos14-diskN.img` = `x86DSK0N.img`)
-and their checksums are in `e2e/sparc/targets_dos.py`.
+and their checksums are in `e2e/sparc/targets_dos.py`. `freedos14-cdrom.img`, the CD-ROM driver
+floppy of `msdos500a` and `msdos331` (FreeDOS's UDVD2, SHSUCDX and HimemX; the
+[DOS guide](/guides/dos/#cd-rom-drivers)), is made from the six package disks, each checked first,
+and comes out with the checksum above:
+
+```sh
+wsh-lab media msdos500a --convert /path/to/FD14-FloppyEdition/144m   # x86DSK01-06.img; into local:floppy/
+```
 
 Check what a node has:
 

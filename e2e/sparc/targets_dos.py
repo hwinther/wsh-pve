@@ -27,6 +27,8 @@ PACKAGES_2026_11_27 = {"pve-qemu-kvm": "11.1.3-4+wsh37", "qemu-server": "9.2.24+
 # the published packages of 2026-11-28 (Windows 3.x)
 PACKAGES_2026_11_28 = {"pve-qemu-kvm": "11.1.3-4+wsh38", "qemu-server": "9.2.24+wsh5",
                        "pve-manager": "9.3.1+wsh1"}
+# the published packages of 2026-11-28, later that day (MS-DOS 5.00a, 3.31 and 7.1)
+PACKAGES_2026_11_28_WSH39 = {**PACKAGES_2026_11_28, "pve-qemu-kvm": "11.1.3-4+wsh39"}
 
 X86_DOS = {"ostype": "other", "machine": "pc", "cpu": "pentium", "kvm": 0, "memory": 32, "balloon": 0,
            "tablet": 0, "vga": "std", "net0": "ne2k_pci", "boot": "order=floppy0;ide0"}
@@ -93,6 +95,40 @@ for _n, _sha in enumerate(["86a56b7068993037ae950d0c81b29029b154e8c068c3f72f5e5e
     MEDIA[f"win31-disk{_n}.img"] = {
         "title": f"Windows 3.1 Disk {_n} (1.44 MB)", "content": "floppy", "size": 1474560,
         "sha256": _sha, "lab": f"{WIN31_DIR}/Disk{_n:02d}.img"}
+
+# Older and newer MS-DOS versions, user-provided like 6.22's and never in the repository: MS-DOS 5.00a
+# (Microsoft's generic retail set, three 720 KB Setup disks), MS-DOS 3.31 (one bootable 1.44 MB disk, no
+# SETUP: installed by hand) and MS-DOS 7.1 (the DOS of Windows 98 SE on a bootable CD with its own
+# setup batch files, which lives in the lab's floppy directory like the others: "lab_dir").
+MSDOS500A_DIR = "msdos/Microsoft MS-DOS 5.00a (3.5-720k)"
+MSDOS331_DIR = "msdos/Microsoft DOS 3.31 (3.5)/Microsoft DOS 3.31 (3.5)"
+MSDOS71_DIR = "msdos/Microsoft DOS 7.1 (CD)"
+for _n, _sha in enumerate(["410ee98500c2f4a0061d1fc3581b1cb4b63f153719bf32cd228e992f9e4c50c7",
+                           "d6f1b8411f62d9d8beaf7dc9d1b5518b7391d8b751804a48bdcde4974d15321b",
+                           "92c1fa01d2618e46a192f83166d32fa37dabf544cd6255d0beada00952d0effd"], 1):
+    MEDIA[f"msdos500a-disk{_n}.img"] = {
+        "title": f"MS-DOS 5.00a Disk {_n} (720 KB{', bootable' if _n == 1 else ''})", "content": "floppy",
+        "size": 737280, "sha256": _sha, "lab": f"{MSDOS500A_DIR}/DISK{_n:02d}.IMG"}
+MEDIA["msdos331-disk1.img"] = {
+    "title": "MS-DOS 3.31 (1.44 MB, bootable)", "content": "floppy", "size": 1474560,
+    "sha256": "e78ad7cc47b84fa6fc00b576e46e6138b847c19d058229c53100bada92416f68", "lab": f"{MSDOS331_DIR}/Disk1.img"}
+MEDIA["msdos71-cd.iso"] = {
+    "title": "MS-DOS 7.1 installation CD (dos71cd.iso, bootable)", "content": "iso", "size": 9455616,
+    "sha256": "522ab8d624ee31f295d51a90a721eb5817c5255abd4e0fd5f352dc5c7f80adaa", "lab": f"{MSDOS71_DIR}/dos71cd.iso",
+    "lab_dir": "floppy"}
+
+# The CD-ROM driver floppy for the MS-DOS targets: FreeDOS 1.4's UDVD2.SYS (CD/DVD driver), SHSUCDX.COM
+# (in place of MSCDEX) and HIMEMX.EXE (XMS for UDVD2 on MS-DOS 3.31), taken out of the Floppy Edition's
+# package disks by answer_media.freedos_cdrom, each file checked by its sha256, on a FAT12 image that
+# comes out the same byte for byte. Made where it is needed with `lab.py media <target> --convert
+# <directory with x86DSK01-06.img>` (pve_matrix.py does it from --floppy); never in the repository.
+MEDIA["freedos14-cdrom.img"] = {
+    "title": "CD-ROM drivers for MS-DOS from FreeDOS 1.4 (UDVD2, SHSUCDX, HimemX; 1.44 MB)", "content": "floppy",
+    "size": 1474560, "sha256": "78ba1a1b3314e13b13aafa23a4bb4ea06cde6adb6962fa0cdd7607d579613afe",
+    "lab": "freedos14-cdrom.img",  # not on the lab host: made from "dir"
+    "from": {"convert": "freedos-cdrom", "dir": "freedos/14",
+             "files": {f"x86DSK{n:02d}.img": (1474560, MEDIA[f"freedos14-disk{n}.img"]["sha256"])
+                       for n in range(1, 7)}}}
 
 # The check fails when the guest idling at the prompt uses this much of a host core or more: with its idle
 # driver DOS takes 1-2% (MS-DOS: WSHIDLE.COM, which the first boot puts in AUTOEXEC.BAT; FreeDOS: FDAPM
@@ -188,6 +224,73 @@ TARGETS["win31"] = _windows3(
     # 15.1 min: install 41 s, first boot 712 s (MS-DOS's 355 s; SETUP 30 s, of which 22 s in Windows),
     # --check 110 s
     6, 15, {"date": "2026-11-28", "packages": PACKAGES_2026_11_28, "with": "--check"})
+
+
+def _msdos(title, media, install, firstboot, check, minutes, tested, disk=1, profile=None, cdrom=False):
+    """Another MS-DOS version as msdos622 has it (X86_DOS, a FAT disk on ide0, the first boot's known
+    CONFIG.SYS/AUTOEXEC.BAT with WSHIDLE.COM, the marker, the check's VER/marker/MEM/idle), with its own
+    media, install scenario and first-boot/check variables. `cdrom`: an empty CD drive on ide2 and
+    FreeDOS's CD-ROM drivers (the floppy freedos14-cdrom.img, which the first boot inserts itself:
+    CD_DRIVERS=yes in dos-firstboot.py); the check finds the drive as D: (`SHSUCDX /D`)."""
+    t = dict(TARGETS["msdos622"])
+    profile = dict(profile or X86_DOS)
+    firstboot, check, media = dict(firstboot), dict(check), list(media)
+    if cdrom:
+        profile["ide2"] = "none,media=cdrom"
+        media.append({"name": "freedos14-cdrom.img", "drive": "floppy0", "at": "firstboot"})
+        firstboot["CD_DRIVERS"] = "yes"
+        check.update({"EXTRA_COMMANDS": "SHSUCDX /D", "EXTRA_CHECK": r"(?m)^\s*D:\s+CDROM1\s+0\s*$"})
+    t.update({
+        "title": title,
+        "profile": profile,
+        "disk": {"bus": "ide0", "size": disk, "label": None},
+        "media": media,
+        "install": install,
+        "firstboot": {"scenario": "dos-firstboot.py", "vars": {"FLAVOUR": "msdos", **firstboot}, "timeout": 900},
+        "check": {"scenario": "dos-boot-disk.py", "vars": {"IDLE_BELOW": IDLE_BELOW, **check}, "timeout": 600},
+        "minutes": minutes,
+        "tested": tested,
+    })
+    return t
+
+
+TARGETS["msdos500a"] = _msdos(
+    "MS-DOS 5.00a from the three 720 KB Setup floppies, CD-ROM driver (i440fx, SeaBIOS, Pentium)",
+    [{"name": "msdos500a-disk1.img", "drive": "floppy0"},
+     {"name": "msdos500a-disk2.img", "drive": "floppy0", "at": r"MS-DOS 5\.0\s+Disk 2"},
+     {"name": "msdos500a-disk3.img", "drive": "floppy0", "at": r"MS-DOS 5\.0\s+Disk 3"}],
+    # SETUP: settings, C:\DOS without the Shell on startup, all free space allocated (FDISK, FORMAT, no
+    # restart), two disk swaps by the swapper, the floppy out, the first boot to C:\>
+    {"scenario": "dos5-install.py", "vars": {}, "timeout": 1800},
+    {}, {"VERSION": r"MS-DOS Version 5\.00"},
+    # 7.0 min: install 36 s, first boot 317 s (WSHIDLE.COM typed in, the CD-ROM drivers copied), --check 41 s
+    7, {"date": "2026-11-28", "packages": PACKAGES_2026_11_28_WSH39, "with": "--check"}, cdrom=True)
+TARGETS["msdos331"] = _msdos(
+    "MS-DOS 3.31 by hand from its one disk, 512 MB FAT16, CD-ROM driver (i440fx, SeaBIOS, Pentium)",
+    [{"name": "msdos331-disk1.img", "drive": "floppy0"}],
+    # FDISK (the maximum size: one 512 MB FAT16 partition, MS-DOS 3.31's limit), FORMAT C: /S, the disk
+    # copied to C:\DOS, Ctrl-Alt-Del to C>; no HIMEM.SYS (CONFIG "plain"), no MEM (CHKDSK shows memory)
+    {"scenario": "dos331-install.py", "vars": {}, "timeout": 1800},
+    {"CONFIG": "plain", "DEBUG": "C:\\DOS\\DEBUG"},
+    {"VERSION": r"MS-DOS Version 3\.31", "MEM_COMMAND": "CHKDSK"},
+    # 6.9 min: install 61 s, first boot 292 s (WSHIDLE.COM typed in, the CD-ROM drivers copied), --check 43 s
+    7, {"date": "2026-11-28", "packages": PACKAGES_2026_11_28_WSH39, "with": "--check"}, disk=0.5, cdrom=True)
+
+# MS-DOS 7.1 boots from its CD (ide2) with the disk second: the CD's menu starts the setup by itself after
+# 10 seconds, and after the install the lab leaves ide2 empty and boots ide0. A 4 GiB disk: the setup's
+# GDISK makes it one FAT32 partition, which the check proves (CHKDSK's "Checking FAT32", more than 2 GB).
+X86_DOS71 = {**X86_DOS, "boot": "order=ide2;ide0"}
+TARGETS["msdos71"] = _msdos(
+    "MS-DOS 7.1 from its CD with its own setup, FAT32, CD-ROM driver (i440fx, SeaBIOS, Pentium)",
+    [{"name": "msdos71-cd.iso", "drive": "ide2"}],
+    {"scenario": "dos71-install.py", "vars": {"DRIVE": "ide2"}, "timeout": 2400},
+    # the setup's own CONFIG.SYS/AUTOEXEC.BAT stay (VIDE-CDD.SYS and MSCDEX, no SMARTDRV): only
+    # WSHIDLE.COM is added
+    {"KEEP_CONFIG": "yes", "DOSDIR": "C:\\DOS71"},
+    {"VERSION": r"MS-DOS 7\.1 \[Version 7\.10\.1999\]", "EXTRA_COMMANDS": "CHKDSK C:;MEM /M MSCDEX",
+     "EXTRA_CHECK": r"Checking FAT32[\s\S]*\b[2-9],\d{3},\d{3} kilobytes total disk space[\s\S]*MSCDEX"},
+    # 6.8 min: install 104 s (the setup with its restart), first boot 214 s, --check 67 s (CHKDSK of 4 GB)
+    7, {"date": "2026-11-28", "packages": PACKAGES_2026_11_28_WSH39, "with": "--check"}, disk=4, profile=X86_DOS71)
 
 
 # ReactOS 0.4.16 (GPL): the release CD as published (github.com/reactos/reactos/releases, tag
