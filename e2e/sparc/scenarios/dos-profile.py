@@ -27,7 +27,8 @@ DEFAULTS = {"SOUND": "combo", "CDROM": "1", "MENU": "", "MENU_PROMPT": r"Enter a
 
 
 def qemu_args(v, out):
-    a = _dos.qemu_args({**v, "BOOT": "c", "DISK2": ""}, out)
+    # CDROM here is this scenario's flag for an empty drive (below), not _dos's ISO path
+    a = _dos.qemu_args({**v, "BOOT": "c", "DISK2": "", "CDROM": ""}, out)
     if v["GAMES"]:
         a += ["-drive", f"if=ide,index=1,format=raw,snapshot=on,file={v['GAMES']}"]
     if v["CDROM"] == "1":
