@@ -15,7 +15,8 @@ medium in MEDIA (`convert`: "bin2352" = the 2048 data bytes of each 2352-byte ra
 `lab.py media <target> --convert <source>`, which checks the source's and the result's sha256; with
 `from` "files" ({name: (size, sha256)}) it is made from those files in a directory (`--convert <dir>`;
 `convert`: "openbsd-sets" = OpenBSD's sets on a CD, answer_media.openbsd_sets; "freedos-cdrom" = the
-CD-ROM driver floppy for MS-DOS from FreeDOS 1.4's disks, answer_media.freedos_cdrom), each checked first.
+CD-ROM driver floppy for MS-DOS from FreeDOS 1.4's disks, answer_media.freedos_cdrom; "msdos400-build" =
+MS-DOS 4.00 built from Microsoft's source archive and its install floppy, msdos4.py), each checked first.
 A `convert` in ISO_EDITS makes it from another CD by replacing a few small files in place
 ("reactos-unattend": the ReactOS CD with the lab's answer file, answer_media.reactos_unattend).
 
@@ -84,8 +85,10 @@ DEFAULT_ROOT_PASSWORD = "wshlab"  # public on purpose: these are throwaway lab V
 # MEDIA "from" conversions (install.convert_medium): name -> (input sector size, offset, output size)
 CONVERSIONS = {"bin2352": (2352, 16, 2048)}  # raw CD sectors (Mode 1): sync + header, 2048 data, EDC/ECC
 # MEDIA "from" with "files" (install.convert_files): name -> the function of answer_media that makes the
-# medium (a CD, or the MS-DOS targets' CD-ROM driver floppy from FreeDOS's disks)
-FILE_CONVERSIONS = {"openbsd-sets": "openbsd_sets", "freedos-cdrom": "freedos_cdrom"}
+# medium (a CD, the MS-DOS targets' CD-ROM driver floppy from FreeDOS's disks, or MS-DOS 4.00's install
+# floppy built from Microsoft's source with FreeDOS: msdos4.py)
+FILE_CONVERSIONS = {"openbsd-sets": "openbsd_sets", "freedos-cdrom": "freedos_cdrom",
+                    "msdos400-build": "msdos400_build"}
 # MEDIA "from" made by editing a few files of a CD in place (install.convert_iso_edit): name -> the
 # function of answer_media that returns {path on the CD: new contents} for answer_media.iso_replace
 ISO_EDITS = {"reactos-unattend": "reactos_unattend"}

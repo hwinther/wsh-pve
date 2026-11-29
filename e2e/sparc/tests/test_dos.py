@@ -571,5 +571,133 @@ class CdromFloppy(unittest.TestCase):
         self.assertNotIn("\n\n\n", self.am.FREEDOS_CDROM_README)
 
 
+class MsDos4(unittest.TestCase):
+    """msdos4.py without Microsoft's source: the repair of the UTF-8-damaged files on lines like theirs,
+    CRLF, the build disk's partition table, the bootable floppy, and the msdos400 target."""
+
+    def setUp(self):
+        import answer_media
+        import msdos4
+
+        self.am, self.m4 = answer_media, msdos4
+
+    def test_comment_start(self):
+        self.assertEqual(self.m4._comment_start("\tDB 'a;b' ; c"), 10)
+        self.assertEqual(self.m4._comment_start("X DB \"'\",';' ;AN000;"), 13)
+        self.assertIsNone(self.m4._comment_start("\tMOV AX,BX"))
+
+    def test_repair_frames_and_comments(self):
+        L = "�"
+        lines = ["PANEL36 LABEL BYTE ;AN000;",
+                 f"\tDB   '{L}{L}{L}{L}Ŀ';AN000;",
+                 f"\tDB   '{L}   {L}';AN000;",
+                 f"\tDB   '{L}{L}{L}{L}Ĵ';AN000;",
+                 f"\tDB   '{L}{L}{L}{L}{L}';AN000;",
+                 f";\t{L}{L}{L}Ŀ a frame in a comment"]
+        rules = [r for r in self.m4.REPAIRS if r[0] == "SELECT/USA.INF"][:4]
+        saved = self.m4.REPAIRS
+        try:
+            self.m4.REPAIRS = [(n, p, f, c) for (n, p, f, _), c in zip(rules, (1, 1, 1, 1))]
+            out = self.m4.repair("SELECT/USA.INF", "\n".join(lines).encode("utf-8")).split(b"\n")
+        finally:
+            self.m4.REPAIRS = saved
+        self.assertEqual(out[1], b"\tDB   '\xda\xc4\xc4\xc4\xc4\xbf';AN000;")
+        self.assertEqual(out[2], b"\tDB   '\xb3   \xb3';AN000;")
+        self.assertEqual(out[3], b"\tDB   '\xc3\xc4\xc4\xc4\xc4\xb4';AN000;")
+        self.assertEqual(out[4], b"\tDB   '\xc0\xc4\xc4\xc4\xd9';AN000;")
+        # a lost byte in a comment: "?"; a character that did decode: its bytes again (C4 BF)
+        self.assertEqual(out[5], b";\t???\xc4\xbf a frame in a comment")
+        # a lost byte in code that no rule covers is an error, and so is a rule that doesn't match
+        self.assertRaises(ValueError, self.m4.repair, "SELECT/X.ASM", f"\tDB '{L}'".encode("utf-8"))
+        self.assertRaises(ValueError, self.m4.repair, "SELECT/SCROLL.ASM", b"; nothing here")
+
+    def test_make_steps_and_cpy(self):
+        tree = {"src/MAKEFILE": b"make\t=nmake\r\n\r\nall:\r\n\tcd messages\r\n\t$(make)\r\n\tcd ..\\cmd\r\n"
+                                b"\t$(make)\r\n        cd ..\\select\r\n        $(make)\r\n\tcd ..\r\n",
+                "src/MESSAGES/MAKEFILE": b"all: usa-ms.idx\r\n\r\nusa-ms.idx: usa-ms.msg\r\n",
+                "src/CMD/MAKEFILE": b"all:\r\n\tcd command\r\n\t$(make)\r\n\tcd ..\\fdisk\r\n\t$(make)\r\n\tcd ..\r\n",
+                "src/CMD/COMMAND/MAKEFILE": b"all: command.com\r\n",
+                "src/CMD/FDISK/MAKEFILE": b"all: fdisk.exe\r\n\r\nfdisk.ctl: fdisk.skl \\\r\n\tmakefile\r\n",
+                # a rule with a nested make among other commands is run as it is
+                "src/SELECT/MAKEFILE": b"all: select.exe\r\n\r\nx.obj:\r\n\tcd ..\\cmd\\fdisk\r\n\t$(make) b.obj\r\n",
+                "src/CPY.BAT": b"echo off\r\ncopy .\\bios\\io.sys %1\r\ncopy .\\cmd\\fdisk\\fdisk.exe %1\r\n"}
+        self.assertEqual(self.m4.make_steps(tree), ["MESSAGES", "CMD/COMMAND", "CMD/FDISK", "SELECT"])
+        bat = self.m4.build_bat(tree, "C", r"A:\FREEDOS\BIN")
+        self.assertEqual(self.m4.message_targets(tree, "CMD/FDISK"), ["fdisk.ctl"])  # made from a .skl
+        self.assertEqual(self.m4.message_targets(tree, "CMD/COMMAND"), [])
+        # the message includes first, then the directory's commands, both through batch files
+        self.assertIn("CD \\SRC\\CMD\\FDISK\nIF EXIST fdisk.ctl GOTO MSG2_0\n"
+                      "ECHO @ECHO ON>C:\\STEP.BAT\nNMAKE -n fdisk.ctl >>C:\\STEP.BAT\n"
+                      "IF ERRORLEVEL 1 GOTO MSG2_0\nCALL C:\\STEP.BAT\n:MSG2_0\nCD \\SRC\\CMD\\FDISK\n"
+                      "ECHO @ECHO ON>C:\\STEP.BAT\nNMAKE -n >>C:\\STEP.BAT\n", bat)
+        self.assertIn("PROMPT $P$G\n", bat)  # the directory in front of each echoed command
+        self.assertLess(bat.index("CD \\SRC\nIF NOT EXIST BIOS\\IO.SYS"), bat.index("CALL CPY.BAT C:\\OUT"))
+        self.assertEqual(self.m4.cpy_files(tree), ["IO.SYS", "FDISK.EXE"])
+
+    def test_culprit_and_errors(self):
+        log = ("C:\\SRC\\DOS>masm -Mx -t  -I. -I..\\inc -I. fcb.asm,fcb.obj;\r\n ok\r\n"
+               "C:\\SRC\\DOS>masm -Mx -t  -I. -I..\\inc -I. mknode.asm,mknode.obj;\r\n"
+               "End of file encountered on input file\r\n")
+        self.assertEqual(self.m4.culprit(log), "SRC/DOS/mknode.obj")
+        self.assertRegex(log, self.m4.BUILD_ERRORS)
+        cl = "C:\\SRC\\CMD\\FC>cl -c -AS -Os -Zp  -I. -I..\\..\\h -Fofc.obj fc.c\r\n"
+        self.assertEqual(self.m4.culprit(cl), "SRC/CMD/FC/fc.obj")
+        self.assertIsNone(self.m4.culprit("C:\\SRC>link @msdos.lnk\r\n"))
+        # `NMAKE -n` on a directory it can't list is expected, a real NMAKE failure is not
+        self.assertNotRegex("NMAKE : fatal error U1073: don't know how to make 'x.cla'", self.m4.BUILD_ERRORS)
+        self.assertRegex("NMAKE : fatal error U1077: 'MASM' : return code 255", self.m4.BUILD_ERRORS)
+
+    def test_target(self):
+        t = targets.TARGETS["msdos400"]
+        self.assertEqual(t["status"], "automated")
+        self.assertEqual(t["install"]["scenario"], "dos4-install.py")
+        self.assertEqual(t["disk"]["size"], 1)  # DOS 4.00's FAT16 takes the whole 1 GiB
+        self.assertEqual(t["firstboot"]["vars"]["CONFIG"], "plain")  # no HIMEM.SYS in DOS 4.00
+        self.assertEqual(t["media"][0], {"name": "msdos400-disk1.img", "drive": "floppy0"})
+        med = targets.MEDIA["msdos400-disk1.img"]
+        self.assertEqual(med["from"]["convert"], "msdos400-build")
+        self.assertIn(med["from"]["convert"], targets.FILE_CONVERSIONS)
+        files = med["from"]["files"]
+        self.assertEqual(files[self.m4.SOURCE["name"]], (self.m4.SOURCE["size"], self.m4.SOURCE["sha256"]))
+        self.assertEqual(sorted(files), sorted([self.m4.SOURCE["name"]] + self.m4.FREEDOS_IMAGES))
+        self.assertEqual(files["x86BOOT.img"][1], targets.MEDIA["freedos14-boot.img"]["sha256"])
+
+    def test_boot_sector(self):
+        sector = b"\xeb\x3c\x90MSDOS4.0" + bytes(499) + b"\x55\xaa"
+        self.assertEqual(self.m4.boot_sector(bytes(0x7C00) + sector), sector)  # EXE2BIN's ORG 7C00h image
+        self.assertRaises(ValueError, self.m4.boot_sector, sector)
+
+    def test_crlf(self):
+        self.assertEqual(self.m4.crlf(b"a\nb\r\nc\n"), b"a\r\nb\r\nc\r\n")
+
+    def test_mbr(self):
+        import struct
+        mbr = self.m4.mbr(128 * 2048)
+        self.assertEqual(len(mbr), 512)
+        self.assertEqual(mbr[510:], b"\x55\xaa")
+        self.assertEqual((mbr[446], mbr[450]), (0x80, 0x06))  # active, FAT16
+        self.assertEqual(struct.unpack_from("<II", mbr, 454), (63, 260 * 16 * 63 - 63))  # whole cylinders
+        self.assertEqual(mbr[451:454], bytes([15, (259 >> 2 & 0xC0) | 63, 259 & 0xFF]))  # ends at 259/15/63
+
+    def test_floppy(self):
+        boot = bytearray(512)
+        boot[0:3], boot[3:11], boot[62:64], boot[510:] = b"\xeb\x3c\x90", b"MSDOS4.0", b"\xfa\x33", b"\x55\xaa"
+        bins = {"IO.SYS": b"io" * 3000, "MSDOS.SYS": b"dos" * 3000, "COMMAND.COM": b"c" * 100, "FDISK.EXE": b"f"}
+        img = self.m4.floppy(bins, bytes(boot), b"MIT License\n")
+        self.assertEqual(img, self.m4.floppy(bins, bytes(boot), b"MIT License\n"))
+        self.assertEqual(img[3:11], b"MSDOS4.0")  # the boot sector's OEM name and code are kept
+        self.assertEqual(img[62:64], b"\xfa\x33")
+        self.assertEqual(img[19:21], (2880).to_bytes(2, "little"))  # its BPB is the 1.44 MB disk's
+        root = 512 * 19
+        self.assertEqual(img[root:root + 11], b"IO      SYS")  # first, then MSDOS.SYS (the boot sector wants that)
+        self.assertEqual(img[root + 26:root + 28], b"\x02\x00")  # from cluster 2
+        self.assertEqual(img[root + 11], 0x07)
+        self.assertEqual(img[root + 32:root + 43], b"MSDOS   SYS")
+        files = self.am.fat12_files(img)
+        self.assertEqual(files["LICENSE.TXT"], b"MIT License\r\n")
+        self.assertIn(self.m4.COMMIT.encode(), files["README.TXT"])
+        self.assertEqual(list(files)[:4], ["IO.SYS", "MSDOS.SYS", "COMMAND.COM", "FDISK.EXE"])
+
+
 if __name__ == "__main__":
     unittest.main()

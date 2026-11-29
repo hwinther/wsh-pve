@@ -179,6 +179,105 @@ Lite-On's and another of OAK's); those are proprietary and the lab doesn't use t
 VIDE-CDD.SYS comes from its own CD. `msdos622` (and so Windows 3.x) doesn't get the FreeDOS drivers
 yet; see the roadmap.
 
+## MS-DOS 4.00 from Microsoft's source
+
+In April 2024 Microsoft published the source of MS-DOS 4.00 under the MIT licence
+([github.com/microsoft/MS-DOS](https://github.com/microsoft/MS-DOS), `v4.0/src`, beside 1.25 and
+2.0). It comes with the tools it was built with (MASM, Microsoft C 5.10, LINK, NMAKE and the message
+tools), so it can be built again, and the result may be shared with the licence beside it. The lab
+builds it under FreeDOS in QEMU (`e2e/sparc/msdos4.py`), writes a bootable install floppy from the
+result, and installs it as the target `msdos400`, by hand like `msdos331`, with the same first boot,
+CD-ROM driver and check:
+
+```sh
+wsh-lab media msdos400 --convert /path/to/FD14-FloppyEdition/144m   # with MS-DOS-2d04cacc.tar.gz put there
+wsh-lab install msdos400 --vmid 137 --check                         # ~7 min
+```
+
+**The source.** One commit has the 4.0 tree, `2d04cacc5322951f187bb17e017c12920ac8ebe2` (2024-04-25,
+"MZ is back!", still the head of `main`); nothing was fixed in it later. The lab takes GitHub's
+archive of that commit, `MS-DOS-2d04cacc.tar.gz` (123,130,683 bytes, sha256
+`a366c2528f1e3d33c85218bf02fb48cd8dd461ec36f36ca0917571c9e4231f96`):
+
+```sh
+curl -L -o MS-DOS-2d04cacc.tar.gz \
+  https://codeload.github.com/microsoft/MS-DOS/tar.gz/2d04cacc5322951f187bb17e017c12920ac8ebe2
+python3 msdos4.py tree --source MS-DOS-2d04cacc.tar.gz --out v4.0    # the repaired tree, to read
+```
+
+**What is damaged in it, and the repair.** Before the release, 20 of the source files went through
+a conversion to UTF-8: their CP437 bytes (box drawing, `«`, `»`) were decoded as UTF-8, and every byte
+that wasn't valid UTF-8 became U+FFFD, so those bytes are gone from the repository. Most are in
+comments; the rest are in SELECT, the installer (the frames of its panels, the characters a path may
+contain, its list pointer), and in one assembly-time message of DISPLAY.SYS. `msdos4.py` repairs the
+tree: characters that did decode (a pair like `C4 BF`, "─┐", came through as U+013F) are encoded back
+to their bytes; each lost byte in a string the program uses is put back from its context (a frame's
+corners, sides and dividers, whose widths agree with the panel's own `PANELnn_W` arithmetic); the
+lost bytes in comments become `?`. Every rule must match the expected number of lines, and a lost
+byte outside a comment that no rule covers is an error. Two choices can't be checked against
+anything: the order of SELECT's eight border characters after the three that survived (taken as the
+frame's order around), and its pointer character (`»`, a guess). Git also stored the text files with
+LF line ends; they get DOS's CRLF back.
+
+**The build.** `msdos4.py build` puts the repaired tree on a 128 MB FAT16 disk and boots FreeDOS
+1.4's boot floppy (`x86BOOT.img` of the Floppy Edition, the one `freedos14` installs from) in QEMU
+(TCG, a Pentium, 16 MB), with HimemX from the Floppy Edition's package disks (checked by sha256) and
+an `FDAUTO.BAT` that sets the environment of the release's `SETENV.BAT` (with the include and library
+directories where the tree has them, `TOOLS\BLD\INC` and `TOOLS\BLD\LIB`) and works through the
+release's makefiles directory by directory, in their order, with the console on COM1 (`CTTY COM1`:
+the serial log is the build log). Then the release's `CPY.BAT` gathers its 62 files, and the script
+checks that each was made.
+
+```sh
+python3 msdos4.py build --source MS-DOS-2d04cacc.tar.gz --freedos /path/to/FD14-FloppyEdition/144m --out out/
+```
+
+The release's tools needed some care, all of it measured:
+
+- **Memory.** FreeDOS without an XMS driver leaves 493K, and MASM runs out of memory on IFSFUNC.
+  With HimemX, FreeCOM swaps itself to XMS (567K free). The kernel must stay low (no `DOS=HIGH`):
+  a program loaded in the first 64K makes the release's EXEPACKed NMAKE stop with "Packed file is
+  corrupt". Each NMAKE that runs another one holds about 47K, so the root `MAKEFILE` (and CMD's,
+  DEV's, MEMM's, which only change into each directory and run NMAKE) is followed by the script
+  instead of being run: 57 directories.
+- **No tool under NMAKE.** In each directory `NMAKE -n` writes the commands into a batch file, which
+  runs them (`ECHO ON` under `PROMPT $P$G`, so the log shows each command and its directory). The
+  message includes come first: BUILDMSG and NOSRVBLD write the `*.CL?` files beside their target,
+  which `-n` can't foresee, so the targets made from a `.skl` file are listed and run on their own
+  before the rest.
+- **MASM's sensitivity to free memory.** The release's MASM (and NOSRVBLD, both Microsoft C 5.1
+  programs) fail on a few sources at some sizes of free memory and not at others, to the paragraph:
+  "End of file encountered on input file", a plain `If (not sharef)` line taken for an include, a
+  null pointer assignment, or a hang (`DOS\MKNODE.ASM`, `DOS\MACRO2.ASM`, `DOS\DIR2.ASM`,
+  `CMD\DISKCOPY\DCOPYSM.ASM`), under FreeDOS and MS-DOS 6.22 alike, alone or in the build. File
+  handles aren't it (a probe showed the same 15 free under NMAKE as under COMMAND.COM). So a failed
+  or hung attempt (no log output for 300 s) isn't the end: the script deletes the object of the
+  command that failed, boots again with another `BUFFERS=` (about 0.5K less or more free memory),
+  and `NMAKE -n` lists only what is left. `DCOPYSM.ASM` hangs with `BUFFERS=20` and 31 and
+  assembles with 42, so the script starts with 42: the whole tree then builds in one attempt.
+
+The source files get a fixed 1988 date and the guest clock a later one (NMAKE compares them). Three
+builds gave the same bytes, all 62 files of `CPY.BAT` and the floppy: two with three attempts each
+(1498 s and 1623 s, starting from `BUFFERS=20`) and the `--convert` in the PVE test node with one
+(about 15 minutes on the lab host).
+
+**The floppy.** `msdos400-disk1.img` (1.44 MB) has MS-DOS 4.00's boot sector from the build (which
+EXE2BIN leaves at offset 7C00h of `MSBOOT.BIN`; the script writes the 1.44 MB disk's BPB into it),
+`IO.SYS` and `MSDOS.SYS` first (hidden, system, read only, from cluster 2 on), `COMMAND.COM`, the
+other files of `CPY.BAT` (SELECT, FDISK, FORMAT, SYS, MEM, CHKDSK, DEBUG, the drivers and code
+pages: 64 files, 1,095,597 bytes, 275K left), Microsoft's licence as `LICENSE.TXT` and a
+`README.TXT` that says where it comes from. Every file has the commit's date and the serial number
+is fixed, so the same binaries give the same image: sha256 `b1d5c18196e0a0e75ad40314c2845d66be938d7f39dba16a62e7aed44aeac645`. `lab.py media msdos400
+--convert` runs the build and checks that. The MIT licence allows publishing the floppy as it is.
+
+**The install** (`dos4-install.py`): the floppy boots to the date and time questions and `A>`;
+FDISK (menu-driven since 4.0) creates the primary DOS partition at the maximum size, active, and
+restarts; `FORMAT C: /S` (it asks for a volume label: none); `MD C:\DOS`, `COPY A:*.* C:\DOS`, the
+floppy out and Ctrl-Alt-Del. DOS 4.00 has FAT16 partitions up to 2 GB, so the 1 GiB disk is one
+partition. It has no HIMEM.SYS: the first boot writes `FILES` and `BUFFERS` only (`CONFIG=plain`, as
+for 3.31) and HimemX from the CD-ROM driver floppy for UDVD2; the check runs `MEM`, which 4.00 has.
+Through PVE with the published packages (pve-qemu-kvm 11.1.3-4+wsh39): the floppy built by `lab.py media --convert` in the PVE test node (one attempt, about 15 minutes, the checksum above), then the install in 38 s, the first boot in 293 s (WSHIDLE.COM typed in with the DEBUG built from the source, the CD-ROM drivers copied) and the check in 42 s: `VER` "MS-DOS Version 4.00", the marker, `MEM` (561K largest executable program), `SHSUCDX /D` lists D:, 1.5% of a host core at the prompt.
+
 ## Idle
 
 DOS has no idle loop of its own: at the `C:\>` prompt it polls the keyboard and calls INT 28h ("DOS
