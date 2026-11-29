@@ -1642,12 +1642,8 @@ static void sim_tick(float dt)
 
 		/* Opus Juggernaut Self-Healing CI & Quantized Raider Cloak */
 		if (u->type == UT_JUGGERNAUT && u->hp < u->max_hp * 6 / 10) {
-			static float heal_acc;
-			heal_acc += dt * 8.0f;
-			if (heal_acc >= 1.0f) {
-				u->hp += (int)heal_acc;
-				heal_acc -= (int)heal_acc;
-			}
+			/* 8 HP/s for each unit, from the match clock (no state shared between units or matches) */
+			u->hp += (int)(gs.time * 8.0f) - (int)((gs.time - dt) * 8.0f);
 		}
 		u->cloaked = (u->type == UT_STEALTH && u->reveal_t <= 0.0f) ? 1 : 0;
 
