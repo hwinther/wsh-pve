@@ -7,9 +7,12 @@ power off with `halt`. `lab.py install sunos414-ss5 --check` runs it (ROOT_PASSW
   ROOT_PASSWORD  root's password                                             (required)
   COMMANDS       run at /bin/sh's root prompt and recorded                   (uname, df, ifconfig)
   CHECK          a regex their output must contain, else the run fails       (none)
+  SOUND          1 = then play a 3 s 400 Hz tone to /dev/audio and check      (none)
+                 audio.wav after the power-off (_sound.py; SS-5 only)
 
 A disk whose first boot hasn't run (sys-config's questions) fails here: that is sunos-firstboot.py.
 """
+import _sound
 from _sparc32 import DEFAULTS as BASE, power_off, prom_boot, qemu_args as sparc32_args
 from _sunos4 import login
 
@@ -18,6 +21,7 @@ DEFAULTS = {**BASE, "VGA": "none", "BOOT": "c", "NO_CD": "1", "ROOT_PASSWORD": "
 
 
 def qemu_args(v, out):
+    _sound.prepare(v)
     return sparc32_args(v, out)
 
 
@@ -31,4 +35,7 @@ def run(m, v):
         m.expect(v["CHECK"], 120)
     m.quiet(5, 120)
     m.snap("system state")
+    played = _sound.play(m, v, "sunos") if _sound.enabled(v) else None
     power_off(m, "halt")
+    if played:
+        _sound.check(m, v, played)

@@ -3,3 +3,4 @@
 !proxmox-archive-keyring-trixie.gpg
 !repo/conf/wsh-pve.gpg.key
 !e2e/sparc/
+!e2e/audio/wavcheck.py

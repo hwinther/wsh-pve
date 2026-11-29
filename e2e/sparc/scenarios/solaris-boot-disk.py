@@ -12,6 +12,8 @@ come up.
                  after COMMANDS (the tty takes 256 characters a line)
   MORE_EXPECT    a regex per MORE_COMMANDS line, in the same order, that      (none)
                  its output must contain (an empty line: nothing)
+  SOUND          1 = after the commands, play a 3 s 400 Hz tone with audioplay  (none)
+                 and check audio.wav after the power-off (_sound.py; SS-5 only)
 
 The scenario boots whatever DISK holds and changes it (first-boot setup, logs): give it a copy.
 `lab.py install` checks a VM it installed with this scenario (ROOT_PASSWORD, COMMANDS `cat
@@ -21,6 +23,7 @@ Boot device: stock OpenBIOS since QEMU 9.2 has no `disk` alias ("No valid state 
 or init-program"), so prom_boot() types the full device path at the `0 >` prompt; the packaged
 OpenBIOS boots the disk by itself. The Sun PROMs boot target 3 with `boot disk`.
 """
+import _sound
 from _sparc32 import DEFAULTS as BASE, login, power_off, prom_boot, qemu_args as sparc32_args
 
 DEFAULTS = {**BASE, "VGA": "none", "BOOT": "c", "NO_CD": "1", "ROOT_PASSWORD": "", "CHECK": "",
@@ -28,6 +31,7 @@ DEFAULTS = {**BASE, "VGA": "none", "BOOT": "c", "NO_CD": "1", "ROOT_PASSWORD": "
 
 
 def qemu_args(v, out):
+    _sound.prepare(v)
     return sparc32_args(v, out)
 
 
@@ -55,4 +59,7 @@ def run(m, v):
         m.expect(r"\n#\s*$", 300)
     if more:
         m.snap("more checks")
+    played = _sound.play(m, v, "solaris") if _sound.enabled(v) else None
     power_off(m, "init 5")
+    if played:
+        _sound.check(m, v, played)

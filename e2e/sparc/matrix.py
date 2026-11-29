@@ -200,6 +200,41 @@ MATRICES = {
     ],
 }
 
+# The SS-5's CS4231 (scenarios/_sound.py, submodules/SPARC.md "Audio"): the boot scenarios with SOUND=1
+# play a 3 s 400 Hz u-law tone made in the guest (SunOS: cat to /dev/audio; Solaris: audioplay -v 100)
+# into a `wav` audiodev, and check the file after the power-off: one burst, 3 s, 400 Hz, every half
+# period 53-58 samples at 44.1 kHz (no sample lost or repeated), no gap, and the command back when the
+# sound has played. The disks are the install targets' stored disks (`lab.py install --check
+# --export`, root password targets.DEFAULT_ROOT_PASSWORD), on the serial console with `-vga none`;
+# with a framebuffer (the last cases) the display shares SBus level 5 with the codec through an OR
+# gate (pve-qemu wsh/0030). Solaris 8 and 9 play through their audio mixer (16-bit stereo at
+# 48 kHz) and wait for the codec's autocalibration bit, which QEMU never sets (submodules/SPARC.md,
+# "Audio"): their command ends ~1 s late, and Solaris 8 under OpenBIOS lost samples in one of three
+# runs.
+SOUND = {"SOUND": "1", "ROOT_PASSWORD": "wshlab"}
+MATRICES["sound"] = [
+    ("sound-sunos414-openbios-ss5", "sunos-boot-disk.py", "install-sunos414-ss5.raw", None, SOUND),
+    ("sound-sol26-openbios-ss5", "solaris-boot-disk.py", "install-sol26-ss5.raw", None, SOUND),
+    ("sound-sol26-ss5bin-ss5", "solaris-boot-disk.py", "install-sol26-ss5.raw", None, {**SOUND, "BIOS": "ss5.bin"}),
+    ("sound-sol251-openbios-ss5", "solaris-boot-disk.py", "install-sol251-ss5.raw", None, SOUND),
+    ("sound-sol251-ss5bin-ss5", "solaris-boot-disk.py", "install-sol251-ss5.raw", None, {**SOUND, "BIOS": "ss5.bin"}),
+    ("sound-sol7-openbios-ss5", "solaris-boot-disk.py", "install-sol7-ss5.raw", None, SOUND),
+    ("sound-sol8-openbios-ss5", "solaris-boot-disk.py", "install-sol8-ss5.raw", None, SOUND),
+    ("sound-sol8-ss5bin-ss5", "solaris-boot-disk.py", "install-sol8-ss5-prom.raw", None, {**SOUND, "BIOS": "ss5.bin"}),
+    ("sound-sol9-openbios-ss5", "solaris-boot-disk.py", "install-sol9-ss5.raw", None, SOUND),
+    # With a framebuffer (fb-display.py, OpenBIOS): the console goes to it, so PREPARE gives root a
+    # login on ttya first (solaris-tcx-packages.py, which boots with the CD; for the TCX also its
+    # packages from it), on the End User disk without a root password (SOL26). At dtlogin (X idle),
+    # on the CDE desktop with xsetroot repainting the root window and allocating colour cells while
+    # the tone plays (SOUND_LOAD=fill), and the same on the TCX at depth 8.
+    ("sound-sol26-cg3-openbios-ss5", "fb-display.py", SOL26, CD26,
+     {"SOUND": "1", "VGA": "cg3", "PREPARE": "1", "PKGS": "", "SHELL": "1"}),
+    ("sound-sol26-cg3-x-openbios-ss5", "fb-display.py", SOL26, CD26,
+     {"SOUND": "1", "VGA": "cg3", "PREPARE": "1", "PKGS": "", "X": "1", "SOUND_LOAD": "fill"}),
+    ("sound-sol26-tcx8-x-openbios-ss5", "fb-display.py", SOL26, CD26,
+     {"SOUND": "1", "VGA": "tcx", "RES": "1024x768x8", "PREPARE": "1", "X": "1", "SOUND_LOAD": "fill"}),
+]
+
 # sparc64 (sun4u, OpenBIOS, scenarios/_sparc64.py): disk and CD-ROM on the built-in IDE, sunhme, serial
 # console unless stated (submodules/SPARC.md, "sparc64"). The installed disk is in /mnt/os/disks on
 # the lab host: run with --disks /mnt/os/disks. The network cases need outside access (NET=user).
