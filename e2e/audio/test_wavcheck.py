@@ -1,7 +1,8 @@
 """wavcheck.py on generated files: levels, tones, a header without sizes (as QEMU writes it), the
 check against expected and absent tones, and the audio signature (e2e/wisp/audiosig.h: at each rate,
 resampled, swapped, mono, cut short, with gaps and a tail; with a C compiler, that the header makes
-what signature_frames() models). Standard library only.
+what signature_frames() models), and one square wave (the sparc32 guests' u-law tone: whole, lost
+and repeated samples, a gap, two bursts, a quieter end). Standard library only.
 
     python3 -m unittest -v test_wavcheck.py
 """
@@ -389,6 +390,96 @@ class Signature(unittest.TestCase):
                 out = subprocess.run([exe, str(rate)], check=True, capture_output=True, text=True).stdout
                 got = [tuple(map(int, line.split())) for line in out.splitlines()]
                 self.assertEqual(got, wavcheck.signature_frames(rate))
+
+
+# --- one square wave (the sparc32 guests' u-law tone, e2e/sparc/scenarios/_sound.py) ---------------
+
+def ulaw_tone(seconds=3.0, level=7932, drop=None, repeat=None, gap=None, end_level=None, end_samples=0):
+    """The guests' tone as the codec plays it: 8 kHz samples of +-level, 10 of each a period
+    (400 Hz), resampled to 44.1 kHz by QEMU's linear interpolation, the same on both channels.
+    `drop`/`repeat` lose or repeat the 8 kHz sample at that index, `gap` puts that many silent
+    8 kHz samples at the middle, `end_level` plays the last `end_samples` at that level."""
+    n = int(8000 * seconds)
+    s = [level if (i // 10) % 2 == 0 else -level for i in range(n)]
+    if end_level is not None:
+        s[n - end_samples:] = [end_level if x > 0 else -end_level for x in s[n - end_samples:]]
+    if drop is not None:
+        del s[drop]
+    if repeat is not None:
+        s.insert(repeat, s[repeat])
+    if gap:
+        s[n // 2:n // 2] = [0] * gap
+    return resample([(x, x) for x in s], 8000, RATE)
+
+
+class SquareWave(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="wavcheck-sq-")
+
+    def tearDown(self):
+        for n in os.listdir(self.dir):
+            os.unlink(os.path.join(self.dir, n))
+        os.rmdir(self.dir)
+
+    def measure(self, frames, sizes=False):
+        p = os.path.join(self.dir, f"{len(os.listdir(self.dir))}.wav")
+        write_stereo(p, frames, RATE, sizes=sizes)
+        return wavcheck.square_wave(p, 400)
+
+    def test_whole_tone(self):
+        r = self.measure(ulaw_tone())
+        w = r["wave"]
+        self.assertEqual((r["channels"], r["same_channels"], len(r["bursts"])), (2, True, 1))
+        self.assertAlmostEqual(w["duration_s"], 3.0, delta=0.001)
+        self.assertAlmostEqual(w["freq_hz"], 400.0, delta=0.1)
+        self.assertEqual((w["half_min"], w["half_max"]), (55, 56))
+        self.assertEqual(w["peak_dbfs"], -12.3)
+        self.assertLessEqual(w["max_gap_ms"], 0.05)  # a sample at a crossing
+        self.assertEqual(wavcheck.square_check(r, 3, -20), (True, []))
+
+    def test_sunos_level(self):
+        """SunOS 4.1.4's default play gain: -35 dBFS, enough for -45 but not for -20."""
+        r = self.measure(ulaw_tone(level=560))
+        self.assertTrue(wavcheck.square_check(r, 3, -45)[0])
+        self.assertEqual(wavcheck.square_check(r, 3, -20)[1], ["peak -35.3 dBFS, below -20"])
+
+    def test_lost_and_repeated_sample(self):
+        for kw in ({"drop": 12005}, {"repeat": 12005}):
+            with self.subTest(**kw):
+                ok, reasons = wavcheck.square_check(self.measure(ulaw_tone(**kw)), 3)
+                self.assertFalse(ok)
+                self.assertTrue(any("a lost or repeated sample" in x for x in reasons), reasons)
+
+    def test_gap(self):
+        r = self.measure(ulaw_tone(gap=40))
+        ok, reasons = wavcheck.square_check(r, 3)
+        self.assertFalse(ok)
+        self.assertTrue(any(x.startswith("a gap of 4.9 ms") for x in reasons), reasons)
+
+    def test_two_bursts_and_short(self):
+        frames = ulaw_tone(1.0) + quiet(RATE, 0.1) + ulaw_tone(0.5)
+        ok, reasons = wavcheck.square_check(self.measure(frames), 3)
+        self.assertFalse(ok)
+        self.assertRegex(reasons[0], r"^2 bursts of sound, not 1: 1 s at 0 s, 0\.5\d* s at 1\.1")
+        self.assertRegex(reasons[1], r"^1 s long, not 3 s$")
+
+    def test_quieter_end(self):
+        """audioplay puts the gain back before the last samples have played: they are part of the
+        tone (above SQ_QUIET of the peak), reported as low_end_ms."""
+        r = self.measure(ulaw_tone(end_level=560, end_samples=28))
+        self.assertAlmostEqual(r["wave"]["duration_s"], 3.0, delta=0.001)
+        self.assertAlmostEqual(r["wave"]["low_end_ms"], 3.5, delta=0.2)
+        self.assertEqual(r["wave"]["low_start_ms"], 0)
+        self.assertTrue(wavcheck.square_check(r, 3, -20)[0])
+
+    def test_silent(self):
+        self.assertEqual(wavcheck.square_check(self.measure(quiet(RATE, 1)), 3), (False, ["silent"]))
+
+    def test_cli(self):
+        p = os.path.join(self.dir, "t.wav")
+        write_stereo(p, ulaw_tone(), RATE, sizes=False)
+        self.assertEqual(wavcheck.main([p, "--square", "400", "--seconds", "3", "--min-peak", "-20"]), 0)
+        self.assertEqual(wavcheck.main([p, "--square", "440"]), 1)
 
 
 if __name__ == "__main__":

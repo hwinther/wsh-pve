@@ -1,0 +1,187 @@
+"""SOUND=1 in the sparc32 boot scenarios (sunos-boot-disk.py, solaris-boot-disk.py, and fb-display.py
+on its ttya shell with a framebuffer): play a tone through the SS-5's CS4231 from the logged-in
+guest and check what QEMU's `wav` audiodev recorded (submodules/SPARC.md, "Audio").
+
+The tone is made in the guest, since none of the installed disks has Sun's demo sounds: 3 s of a
+400 Hz square wave in 8 kHz u-law, 24,000 bytes, written by `nawk` (20 bytes a period, 0xa0 and 0x20,
++-7932). SunOS 4.1.x plays the raw bytes with `cat > /dev/audio` (8 kHz u-law mono is the device's
+default); Solaris 2.x gets a 24-byte `.au` header in front (Solaris's `/bin/sh` echo writes the NUL
+bytes) and plays it with `audioplay -v 100`, or with `cat` of the raw bytes to `/dev/audio` when
+there is no audioplay. The play command runs under `/usr/bin/time`. Neither cat nor audioplay
+returns before the sound has played: the driver drains on the last close (cat) or AUDIO_DRAIN
+(audioplay).
+
+Measured while the guest runs: the command's time on the host (from the Return that starts it to the
+next prompt) and in the guest (`time`'s `real`), how much sound the wav file held when the prompt
+came back, and the guest's interrupt counts per device over the tone (`vmstat -i`). After the guest has powered off, wavcheck.square_wave() measures the file (one
+burst of sound, its length, frequency, every half period, gaps, peak). The run fails when
+square_check() finds a problem, when the prompt came back before the sound had played or long after,
+or when the file held less than the tone at the prompt. The numbers go to result.json's metrics
+(sound_*).
+
+Variables:
+  SOUND           1 = play and check (sets AUDIO=wav)                               (none)
+  SOUND_GUEST     sunos | solaris: how the tone is made and played               (the scenario's)
+  SOUND_PLAYER    solaris: audioplay | cat                                       (audioplay, cat without it)
+  SOUND_MIN_PEAK  the lowest peak level the tone may have, dBFS                   (sunos -45, solaris -26)
+                  SunOS plays at its default play gain (-35 dBFS peak); audioplay -v 100 plays at
+                  the samples' own level on 2.5.1-7 (-12.3 dBFS) and through the audio mixer of
+                  8 and 9 (16-bit stereo at 48 kHz) at -20.0 dBFS; `cat` on Solaris at its default gain
+  SOUND_LATE_S    how long after the tone's end the prompt may come back, s       (1.5)
+"""
+import os
+import re
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+# wavcheck.py sits next to lab.py in the lab image and the wsh-lab package; in the repository it is
+# in e2e/audio
+for _d in (os.path.dirname(HERE), os.path.join(HERE, "..", "..", "audio")):
+    if os.path.isfile(os.path.join(_d, "wavcheck.py")) and _d not in sys.path:
+        sys.path.append(_d)
+import wavcheck  # noqa: E402
+
+FREQ = 400
+SECONDS = 3
+RATE = 8000
+BYTES = SECONDS * RATE  # u-law, one byte a sample
+PROMPT = r"\n#\s*$"
+# u-law 0xa0 = +7932, 0x20 (a space) = -7932: 10 of each make a 400 Hz period at 8 kHz
+TONE_CMD = ("nawk 'BEGIN{h=sprintf(\"%c\",160);for(i=0;i<10;i++){H=H h;L=L \" \"};"
+            f"for(i=0;i<{FREQ * SECONDS};i++)printf \"%s%s\",H,L}}' > /tmp/tone.u")
+# the .au header: ".snd", data offset 24, data size 24000, encoding 1 (8-bit u-law), 8000 Hz, 1 channel
+AU_HEADER = r".snd\0\0\0\030\0\0\0135\0300\0\0\0\01\0\0\037\0100\0\0\0\01\c"
+# the redirection inside `sh -c`: on `time`'s own command line `time` would hold /dev/audio open too,
+# and the device drains when its last user closes it, after `time` has printed (SunOS: 0.0 real)
+CAT = "/usr/bin/time sh -c 'cat /tmp/tone.u > /dev/audio'"
+MIN_PEAK = {"sunos": -45.0, "solaris": -26.0, "solaris-cat": -45.0}
+WAV_HEADER = 44
+
+
+def enabled(v):
+    return v.get("SOUND") == "1"
+
+
+def prepare(v):
+    """In qemu_args(): SOUND=1 records the codec into <out>/audio.wav."""
+    if enabled(v):
+        v["AUDIO"] = "wav"
+
+
+def wav_seconds(path):
+    """Seconds of sound in a wav file the backend is still writing (44.1 kHz stereo 16-bit)."""
+    try:
+        return max(0, os.path.getsize(path) - WAV_HEADER) / (44100 * 4)
+    except OSError:
+        return 0.0
+
+
+def shell(m, command, timeout=120):
+    """Type a command, wait for the prompt after it and return what it printed."""
+    m.send(command + "\r")
+    return m.expect(r"([\s\S]*?)" + PROMPT, timeout).group(1)
+
+
+def play(m, v, guest, background=None):
+    """Make the tone in the guest and play it; returns what the run measured (for check()).
+    `background`: a command started with `&` just before the tone and waited for after it (load
+    on another device while the codec plays; fb-display.py's X drawing)."""
+    guest = v.get("SOUND_GUEST") or guest
+    # past any prompt still unread: a marker the echo of its own command line doesn't match
+    m.send("echo SOUND-''READY\r")
+    m.expect(r"SOUND-READY", 60)
+    m.expect(PROMPT, 60)
+    out = shell(m, TONE_CMD + "; wc -c < /tmp/tone.u", 300)
+    size = re.search(r"^\s*(\d+)\s*$", out, re.M)
+    if not size or int(size.group(1)) != BYTES:
+        raise RuntimeError(f"the tone file is {size and size.group(1)} bytes, not {BYTES}: {out.strip()[-300:]}")
+    player = v.get("SOUND_PLAYER") or ""
+    if guest == "solaris":
+        if not player:
+            # the quotes keep the echo of the command line from matching
+            have = "HAVE-AUDIOPLAY" in shell(m, "test -x /usr/bin/audioplay && echo HAVE-''AUDIOPLAY")
+            player = "audioplay" if have else "cat"
+        if player == "audioplay":
+            out = shell(m, f"echo '{AU_HEADER}' > /tmp/tone.au; cat /tmp/tone.u >> /tmp/tone.au; wc -c < /tmp/tone.au")
+            if not re.search(rf"^\s*{BYTES + 24}\s*$", out, re.M):
+                raise RuntimeError(f"the .au file isn't {BYTES + 24} bytes: {out.strip()[-300:]}")
+            command = "/usr/bin/time audioplay -v 100 /tmp/tone.au"
+        else:
+            command = CAT
+    else:
+        player = "cat"
+        command = CAT
+    if background:
+        m.send(f"{background} &\r")
+        m.expect(PROMPT, 30)
+        bg_t0 = time.time()
+        time.sleep(1)  # running before the tone starts
+    intr0 = interrupts(m)
+    wav = os.path.join(m.out, "audio.wav")
+    before = wav_seconds(wav)
+    m.snap(f"sound: tone made, playing with {player}")
+    m.send(command)
+    time.sleep(0.5)  # the echo of the command line, before the clock starts
+    t0 = time.time()
+    m.send("\r")
+    printed = m.expect(r"([\s\S]*?)" + PROMPT, 120).group(1)
+    host_s = time.time() - t0
+    at_prompt = wav_seconds(wav) - before
+    real = re.search(r"real\s+([\d.:]+)|([\d.]+)\s+real", printed)
+    guest_s = None
+    if real:
+        val = real.group(1) or real.group(2)
+        guest_s = float(val.split(":")[-1]) + (60 * float(val.split(":")[0]) if ":" in val else 0)
+    m.log(f"sound: {command!r} took {host_s:.2f} s on the host, guest time {guest_s}, "
+          f"{at_prompt:.3f} s in the wav at the prompt")
+    m.snap("sound: played")
+    intr1 = interrupts(m)
+    intr = {k: n - intr0.get(k, 0) for k, n in intr1.items() if n - intr0.get(k, 0)}
+    m.log(f"sound: interrupts while it played (vmstat -i): {intr}")
+    m.metrics["sound_interrupts"] = intr
+    if background:
+        shell(m, "wait", 1800)
+        bg_s = round(time.time() - bg_t0, 1)
+        m.log(f"sound: the background command ran {bg_s} s (the tone started 1 s after it)")
+        m.metrics["sound_background_s"] = bg_s
+    played = {"guest": guest, "player": player, "command": command, "host_s": round(host_s, 2),
+              "guest_s": guest_s, "wav_at_prompt_s": round(at_prompt, 3), "before_s": round(before, 3)}
+    m.metrics.update({"sound_cmd_s": played["host_s"], "sound_guest_s": guest_s,
+                      "sound_wav_at_prompt_s": played["wav_at_prompt_s"]})
+    return played
+
+
+def interrupts(m):
+    """The guest's interrupt counts per device (`vmstat -i`: SunOS 4 and Solaris 2.x), {} without."""
+    out = shell(m, "vmstat -i")
+    return {d: int(n) for d, n in re.findall(r"^\s*(\w+)\s+(\d+)\s+\d+\s*$", out, re.M) if d.lower() != "total"}
+
+
+def check(m, v, played):
+    """After the guest has powered off: measure audio.wav and fail the run on a problem."""
+    wav = os.path.join(m.out, "audio.wav")
+    if not os.path.exists(wav):
+        raise RuntimeError("SOUND=1 but no audio.wav")
+    r = wavcheck.square_wave(wav, FREQ)
+    key = "solaris-cat" if played["guest"] == "solaris" and played["player"] == "cat" else played["guest"]
+    min_peak = float(v.get("SOUND_MIN_PEAK") or MIN_PEAK[key])
+    ok, reasons = wavcheck.square_check(r, SECONDS, min_peak)
+    late = float(v.get("SOUND_LATE_S") or 1.5)
+    w = r.get("wave") or {}
+    if w:
+        if played["host_s"] < w["duration_s"] - 0.1:
+            reasons.append(f"the command ended after {played['host_s']} s, before the {w['duration_s']} s of sound")
+        elif played["host_s"] > w["duration_s"] + late:
+            reasons.append(f"the command ended {played['host_s'] - w['duration_s']:.2f} s after the sound")
+        if played["wav_at_prompt_s"] < w["duration_s"] - 0.1:
+            reasons.append(f"only {played['wav_at_prompt_s']} s of sound in the file at the prompt")
+    m.metrics.update({"sound_seconds": w.get("duration_s"), "sound_hz": w.get("freq_hz"),
+                      "sound_half": f"{w.get('half_min')}-{w.get('half_max')}" if w else None,
+                      "sound_gap_ms": w.get("max_gap_ms"), "sound_peak_dbfs": w.get("peak_dbfs"),
+                      "sound_low_end_ms": w.get("low_end_ms"),
+                      "sound_bursts": len(r["bursts"])})
+    m.log(f"sound: {wav}: {r['channels']} channel(s) at {r['rate']} Hz, bursts {r['bursts']}, wave {w}")
+    if reasons:
+        raise RuntimeError("sound: " + "; ".join(reasons))
+    m.log("sound: ok")

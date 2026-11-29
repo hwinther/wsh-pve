@@ -924,7 +924,79 @@ backend that loads, in the order `dbus` and `spice` (only with those displays), 
 reset) prints ALSA errors and `Could not create a backend for voice 'cs4231'`. The SS-4 has the
 same codec and behaves the same.
 
-Measured in the lab (2026-11-18) with a `qemu-system-sparc` built from 0001-0033 and the patched
+Automated since 2026-11-29: `SOUND=1` on the lab's boot scenarios plays the tone described below
+from the logged-in guest and checks the `wav` file sample by sample after the run
+(`e2e/sparc/scenarios/_sound.py`, `e2e/audio/wavcheck.py --square`; e2e/sparc/README.md, "Sound"),
+and the `sound` matrix (`matrix.py sound`, manual in the `sparc lab` workflow) runs it on the
+install targets' stored SS-5 disks. Lab, 2026-11-29, the lab image with the published
+`pve-qemu-kvm` 11.1.3-4+wsh39 and its OpenBIOS, `-vga none` (serial console) unless stated, one run
+each unless stated. Command time on the host (Return to prompt) and in the guest (`time`'s `real`);
+in the wav (44.1 kHz stereo, both channels the same): length, frequency, the shortest and longest
+half period in samples (55.125 expected; a lost or repeated 8 kHz sample moves one by 5.5), peak:
+
+| Guest (stored disk) | Firmware | Display | Command (host / guest) | In the wav |
+| --- | --- | --- | --- | --- |
+| SunOS 4.1.4 (`sunos414-ss5`), `cat` | OpenBIOS | none | 3.05-3.17 s / 3.2 s | 3.000 s, 400.0 Hz, 55-56, -35.3 dBFS (2 runs) |
+| Solaris 2.6 (`sol26-ss5`), `audioplay` | OpenBIOS | none | 3.27-3.32 s / 3.2 s | 3.000 s, 400.0 Hz, 55-56, -12.3 dBFS, last 2.9 ms at the default gain (2 runs) |
+| Solaris 2.6 (`sol26-ss5`) | `ss5.bin` | none | 3.25 s / 3.2 s | the same, last 3.4 ms at the default gain |
+| Solaris 2.5.1 (`sol251-ss5`) | OpenBIOS | none | 3.30 s / 3.2 s | the same, last 1.9 ms |
+| Solaris 2.5.1 (`sol251-ss5`) | `ss5.bin` | none | 3.25 s / 3.2 s | the same, last 2.9 ms |
+| Solaris 7 (`sol7-ss5`) | OpenBIOS | none | 3.44 s / 3.3 s | the same, last 2.5 ms |
+| Solaris 8 (`sol8-ss5`) | OpenBIOS | none | 3.90-4.24 s / 3.8-4.1 s (4 runs); 4.78 s / 4.4 s (1 run) | 2.994 s, 400.0 Hz, 55-56, -20.0 dBFS (4 runs); **one run 2.863 s, half periods 23-56: samples lost** |
+| Solaris 8 (`sol8-ss5-prom`) | `ss5.bin` | none | 3.99 s / 3.9 s | 2.994 s, 400.0 Hz, 55-56, -20.0 dBFS |
+| Solaris 9 (`sol9-ss5`) | OpenBIOS | none | 3.84-3.92 s / 3.7-3.8 s | 2.994 s, 400.0 Hz, 55-56, -20.0 dBFS (2 runs) |
+| Solaris 2.6 End User (`sol26-enduser-installed.raw`), `fb-display.py` | OpenBIOS | cg3, at dtlogin | 3.29 s / 3.2 s | 3.000 s, 400.0 Hz, 55-56, -12.3 dBFS |
+| the same | OpenBIOS | cg3, CDE desktop, `xsetroot` drawing | 3.22-3.25 s / 3.1-3.2 s | the same (2 runs; last 1.3 and 7.4 ms at the default gain) |
+| the same, TCX packages added | OpenBIOS | TCX depth 8, CDE desktop, `xsetroot` drawing | 3.24 s / 3.2 s | the same |
+
+No run had a gap inside the tone (the longest quiet stretch is the one sample at a zero crossing),
+and the wav file held the whole tone (2.995 s of 2.9999) when the prompt came back. Three things
+the automation shows that the hand runs didn't:
+
+- `audioplay -v 100` (2.5.1 to 7) puts the play gain back when its drain returns, and the last
+  1.3-7.4 ms (10-60 samples; 2-3.5 ms in most runs, 7.4 ms with X drawing) of the tone play at the
+  default gain (-35 dBFS instead of -12.3): the drain returns while the codec still has those
+  samples to play. The real chip has a 16-sample FIFO, so some of this would happen there too; the
+  model's FIFO (0128) holds more. The check counts those samples as part of the tone (quiet is
+  below 2 % of the peak).
+- SunOS's `time cat file > /dev/audio` reported `0.0 real`: the redirection on `time`'s command line
+  keeps `/dev/audio` open in `time` too, and the device drains at the last close, after `time` has
+  printed. With the redirection inside `sh -c` `time` reports the 3.2 s.
+- Solaris 8 and 9 (SADA `audiocs`) work differently: they play through the audio mixer as 16-bit
+  big-endian stereo at 48 kHz (I8 `0xdc`; QEMU resamples to 44.1 kHz), at -20.0 dBFS with
+  `audioplay -v 100`, and their tone is 5.7 ms short (2.9943 s, every run; the half periods are
+  whole, so it is the mixer's end, not a gap). Their command takes 0.8-1.2 s longer than the tone,
+  and Solaris 8 under OpenBIOS lost samples in one run of five (2.863 s, half periods 23-56, 4.78 s
+  command time). Two model gaps, both traced (`cs4231_mem_*_dreg`, Solaris 8, OpenBIOS):
+  - I3 (right auxiliary #2 input) reads 0: QEMU's register stub marks it write only (`case 3:
+    // Write only`, from upstream). Solaris 8 writes `0x88`, reads it back ten times and logs
+    `audiocs0:Couldn't set value (... audio_4231.c, Line #1738 0x00 0x88)` and `audio may not work
+    correctly until it is stopped and restarted` at the first open (Solaris 8 and 9, both firmwares;
+    2.5.1-7 don't read back). The real chip reads I3 back.
+  - ACI (I11 bit 5, autocalibration in progress) is never set. Solaris 8 polls I11 for it 100,001
+    times (its timeout) at four points of one `audioplay` (around its I9 writes: before and after
+    PEN on and off), 400,008 reads in all, which is likely where the extra second goes; one of the
+    polls lies between PEN on and PEN off, and a slow one there would starve the playback (the run
+    that lost samples wasn't traced, so the link is a suspicion). QEMU's ISA `cs4231a` sets ACI for
+    a number of reads after MCE (`aci_counter`); the SBus model has nothing like it.
+  Both look small and would be the next free pve-qemu patch, `wsh/0194` (with a qtest): I3 stored
+  and read like the other registers, ACI set for a few reads after the mode change. Not started:
+  the CS4231 is LEMU-origin code (0028), and changes to it go to the LEMU maintainer first.
+
+**With a framebuffer** the sound is the same. With a cg3 or TCX the firmware gives Solaris the
+screen as its console, so a serial-only boot sees nothing after `switching to new context` (the
+boot scenarios time out there; it is not a hang). `fb-display.py SOUND=1` adds a root login on ttya
+first and plays from there: on the cg3 at dtlogin, on the CDE desktop with `xsetroot` repainting the
+root window and allocating colour cells in the background (10.6-10.7 s, the tone 1 s in), and the
+same on the TCX at depth 8. In a traced run (`cg3_write`, `cg3_read`, `slavio_set_irq`,
+`cs4231_play_*`) Solaris turned the cg3's retrace interrupt on 168 times during the run (control
+register `0xc0`), and between the tone's first and last buffer the cg3 interrupted three times
+(three status clears and three control writes `0x40` from its handler) while the codec raised its 4
+(`vmstat -i`: `audioc0` 4) on the same SBus level 5, which rose three times at the OR gate's output:
+no lost or repeated sample, no gap, no `interrupt not serviced`. Not tried: SunOS 4.1.4 with a
+framebuffer (its stored disk has no login on ttya), `ss5.bin` with a framebuffer.
+
+First measured by hand (2026-11-18) with a `qemu-system-sparc` built from 0001-0033 and the patched
 `openbios-sparc32`, `-audiodev wav` (44.1 kHz stereo; the lab variable `AUDIO=wav` does the same).
 The sound is a 3-second 400 Hz square wave of u-law bytes made in the guest with `nawk`: none of
 the installed disks has Sun's demo sounds (SunOS's Programmer install has no `/usr/demo/SOUND`,
@@ -940,10 +1012,9 @@ with a 24-byte `.au` header through `audioplay -v 100` on Solaris:
 | Solaris 2.5.1 | `ss5.bin` | 3.22 s | the same |
 
 No sample was lost or repeated, there were no gaps, and the command ends when the sound does. All
-runs had `-vga none` (the lab's serial console): sound with the cg3 or TCX interrupting on the same
-SBus level through the OR gate was not played. With a cg3 attached, Solaris 2.6 (OpenBIOS) booted
-with its console on the cg3, up to its first-boot questions. What was wrong on the way, and is
-fixed:
+runs had `-vga none` (the lab's serial console); the automated runs above add the cg3 and the TCX.
+With a cg3 attached, Solaris 2.6 (OpenBIOS) booted with its console on the cg3, up to its first-boot
+questions. What was wrong on the way, and is fixed:
 
 - With LEMU's interrupt (bit 9, processor level 5, which matches OpenBIOS's old `intr` 5) SunOS
   4.1.4 played, but Solaris 2.6 stopped after 1.02 s with `WARNING: processor level 3 SBus interrupt
@@ -1027,7 +1098,7 @@ sound has played and the APC runs to PMI. The trailing 40 bytes above are writte
 which may be why they are missing in some runs (not traced).
 
 Not done or not tested: capture (the capture pipe reads as empty, so a recording program gets no
-data); ADPCM (plays silence); Solaris 7 and later and NetBSD (not run); Sun's demo `.au` files and
+data); ADPCM (plays silence); NetBSD (not run); Sun's demo `.au` files and
 LEMU's `/usr/demo/SOUND/play` (not on our disks; LEMU measured `spacemusic.au` at 6.00 s, peak
 -5.2 dBFS); the host backends (`alsa`, `pa`, `pipewire`) on a real node: qemu-server emits them,
 the lab used only `wav` (the qtests `wav` and `none`).

@@ -156,6 +156,7 @@ docker run --rm -v /mnt/os/iso:/mnt/os/iso:ro -v /mnt/os/disks:/mnt/os/disks:ro 
 | `stopa` | `stop-a.py`: Stop-A on Solaris 2.6 at the console login (SS-5, SS-10, SS-20) and at dtlogin, then `boot` instead of `go`, the chord the wrong way round; SunOS 4.1.4, NetBSD 11.1 (its debugger, `c`), the firmware's own prompt; a break on a ttya console for Solaris 2.6, SunOS 4.1.4, NetBSD 11.1 and the firmware's prompt (needs pve-qemu `wsh/0141`); all OpenBIOS. Needs OpenBIOS with `openbios/patches/0008` (before it Stop-A powered the VM off) | ~30 min |
 | `solaris10` | (`pve_matrix.py solaris10` runs the same checks on a VM created through PVE) `sparc64-boot-cd.py GUEST=solaris10`: the Solaris 10 1/13 DVD on `sun4u` to the installer's first screen, the language and terminal questions answered on ttya, the IDE disk attached (`dad0`) without `Interrupt not seen after set_features`. **Needs the Sun DVD** `sol-10-u11-ga-sparc-dvd.iso` in `--iso` (Oracle's media, not in the repository) and a package with the patched `openbios-sparc64` and pve-qemu `wsh/0021`; with older packages it fails. `sol10-disk-sparc64` boots the installed disk `sol10-sun4u-installed.raw` (made by `solaris10-install-sparc64.py`, Sun software, lab host only) to `console login:` and checks `format`, the DHCP lease on `hme0` and a ping; the disk lives in `/mnt/os/disks`, so run this matrix with `disks_dir=/mnt/os/disks` | ~4 min + ~7 min |
 | `solaris10-install` | `solaris10-install-sparc64.py`: the whole Solaris 10 1/13 text install from the DVD to the IDE disk on `sun4u`, answered on ttya. Manual only, needs `--timeout 9000` (the workflow choice passes it). Through PVE: the install target `sol10-sun4u` ("The Solaris 10 install target") | ~80 min |
+| `sound` | The SS-5's CS4231 ("Sound"): `SOUND=1` on the stored disks of SunOS 4.1.4, Solaris 2.6 and 2.5.1 (OpenBIOS and `ss5.bin`), 7, 8 (both) and 9 (OpenBIOS), serial console; then `fb-display.py SOUND=1` with the 2.6 End User disk on the cg3 (at dtlogin, and on the CDE desktop with `xsetroot` drawing while the tone plays) and on the TCX at depth 8 (desktop and drawing). Manual only | ~35 min |
 
 `display` needs a `pve-qemu-kvm` with the cg3 patches (`submodules/SPARC.md`); with an older one
 every size but 1024x768 fails at QEMU's `Unsupported resolution` (1152x900: OpenBIOS faults).
@@ -2807,8 +2808,9 @@ every VM) doesn't show on SS-5 or SS-20.
 (`apt install wsh-lab`; the guide's "Install the lab on a node" is the user side):
 
 - **Contents:** `lab.py`, `recording.py`, `install.py`, `targets.py`, `sunlabel.py`, `mcp_server.py`,
-  `scenarios/*.py`, `tests/test_targets.py`, both requirements files and the asciinema player for the
-  run pages, in `/usr/share/wsh-lab/`; `/usr/bin/wsh-lab` (`lab.py`, `--version` reads
+  `scenarios/*.py`, `wavcheck.py` (from `e2e/audio`, for the scenarios' `SOUND=1`),
+  `tests/test_targets.py`, both requirements files and the asciinema player for the run pages, in
+  `/usr/share/wsh-lab/`; `/usr/bin/wsh-lab` (`lab.py`, `--version` reads
   `/usr/share/wsh-lab/VERSION`) and `/usr/bin/wsh-lab-mcp` (the MCP server, run from the venv that
   `wsh-lab-mcp --setup` makes; see "MCP server"); two man pages. `Architecture: all`; `Depends`
   only on Debian's `python3-pyte`, `python3-pil` and `fonts-dejavu-core`; `Suggests`
@@ -2980,6 +2982,73 @@ page.
 
 Keep the clips short and documentary (the recordings show Sun/Oracle software running): no licence
 keys, no media contents.
+
+## Sound
+
+`SOUND=1` on `sunos-boot-disk.py` and `solaris-boot-disk.py` plays a tone through the SS-5's CS4231
+after the login and checks what QEMU recorded (`scenarios/_sound.py`; the codec itself in
+`submodules/SPARC.md`, "Audio"). It sets `AUDIO=wav`, so the codec plays into `<out>/audio.wav`
+(44.1 kHz stereo; the `wav` backend writes only what the codec plays).
+
+- **The tone:** 3 s of a 400 Hz square wave in 8 kHz u-law (24,000 bytes, 10 bytes of `0xa0` and 10
+  of `0x20` a period, +-7932), written by `nawk` in the guest: no installed disk has Sun's demo
+  sounds. SunOS 4.1.x plays the raw bytes with `cat > /dev/audio` (the device's default format);
+  Solaris 2.x gets a 24-byte `.au` header (written with `/bin/sh`'s `echo`, which writes the NUL
+  bytes) and plays it with `audioplay -v 100`, or with `cat` when there is no `audioplay`
+  (`SOUND_PLAYER`). The command runs under `/usr/bin/time`, with the redirection inside `sh -c`: on
+  `time`'s own command line `time` holds `/dev/audio` open too, the device drains at its last close,
+  and SunOS's `time` printed `0.0 real`.
+- **Measured while the guest runs:** the command's time on the host (from the Return to the next
+  prompt) and in the guest (`real`), and how much sound `audio.wav` held when the prompt came back.
+- **Checked after the power-off** (`e2e/audio/wavcheck.py --square 400`, `square_wave()` and
+  `square_check()`): one burst of sound in the file, 3 s +- 20 ms, 400 Hz +- 1 %, every half period
+  within 2.5 samples of 55.125 (one 8 kHz sample lost or played twice moves one by 5.5 samples), no
+  quiet stretch over 2 ms inside it, both channels the same, a peak of at least `SOUND_MIN_PEAK`
+  dBFS (SunOS -45: it plays at its default play gain, -35.3 dBFS; Solaris -26: `audioplay -v 100`
+  plays the samples' own level on 2.5.1-7, -12.3 dBFS, and -20.0 dBFS through the audio mixer of 8
+  and 9), the command back no sooner than 0.1 s before the end of the sound and no later than
+  `SOUND_LATE_S` (1.5 s) after it, and at least the tone less 0.1 s in the file at the prompt. The
+  numbers go to `result.json` (`metrics`, `sound_*`).
+- **With a framebuffer** (`fb-display.py SOUND=1`, OpenBIOS): with a cg3 or TCX the firmware hands
+  Solaris the screen as its console, so the boot scenarios see nothing on ttya after `switching to
+  new context` (it looks like a hang and isn't; `submodules/SPARC.md`, "Audio"). `fb-display.py`
+  gets a root login on ttya first (`PREPARE=1`, `PKGS=` on the cg3, the TCX packages from the CD on
+  the TCX) and plays the tone there, at dtlogin (`SHELL=1`) or on the CDE desktop (`X=1`);
+  `SOUND_LOAD=fill` runs its `xsetroot` test (root window repaints and colour cells allocated, so X
+  loads the colour map) in the background while the tone plays. The display shares SBus level 5 with
+  the codec through an OR gate (pve-qemu `wsh/0030`); `vmstat -i` before and after the tone gives
+  the interrupts per device in between (`sound_interrupts`). `fb-display.py` ends QEMU with `quit`
+  instead of a power-off.
+
+The `sound` matrix (`matrix.py sound`, the `sparc lab` workflow's `sound` choice, manual) runs it on
+the install targets' stored SS-5 disks (`install-<target>.raw` in `--disks`, root password
+`wshlab`) and, with a framebuffer, the End User disk `sol26-enduser-installed.raw` (no root
+password, as `fb-display.py` expects), one sparse copy per case. Lab, 2026-11-29, the published
+`pve-qemu-kvm` 11.1.3-4+wsh39 (wav: length, frequency, shortest-longest half period in samples,
+peak):
+
+| Guest (stored disk) | Firmware | Display | Command (host / guest) | In the wav |
+| --- | --- | --- | --- | --- |
+| SunOS 4.1.4 (`sunos414-ss5`), `cat` | OpenBIOS | none | 3.05-3.17 s / 3.2 s | 3.000 s, 400.0 Hz, 55-56, -35.3 dBFS (2 runs) |
+| Solaris 2.6 (`sol26-ss5`), `audioplay` | OpenBIOS | none | 3.27-3.32 s / 3.2 s | 3.000 s, 400.0 Hz, 55-56, -12.3 dBFS, last 2.9 ms at the default gain (2 runs) |
+| Solaris 2.6 (`sol26-ss5`) | `ss5.bin` | none | 3.25 s / 3.2 s | the same, last 3.4 ms at the default gain |
+| Solaris 2.5.1 (`sol251-ss5`) | OpenBIOS | none | 3.30 s / 3.2 s | the same, last 1.9 ms |
+| Solaris 2.5.1 (`sol251-ss5`) | `ss5.bin` | none | 3.25 s / 3.2 s | the same, last 2.9 ms |
+| Solaris 7 (`sol7-ss5`) | OpenBIOS | none | 3.44 s / 3.3 s | the same, last 2.5 ms |
+| Solaris 8 (`sol8-ss5`) | OpenBIOS | none | 3.90-4.24 s / 3.8-4.1 s (4 runs); 4.78 s / 4.4 s (1 run) | 2.994 s, 400.0 Hz, 55-56, -20.0 dBFS (4 runs); **one run 2.863 s, half periods 23-56: samples lost** |
+| Solaris 8 (`sol8-ss5-prom`) | `ss5.bin` | none | 3.99 s / 3.9 s | 2.994 s, 400.0 Hz, 55-56, -20.0 dBFS |
+| Solaris 9 (`sol9-ss5`) | OpenBIOS | none | 3.84-3.92 s / 3.7-3.8 s | 2.994 s, 400.0 Hz, 55-56, -20.0 dBFS (2 runs) |
+| Solaris 2.6 End User (`sol26-enduser-installed.raw`), `fb-display.py` | OpenBIOS | cg3, at dtlogin | 3.29 s / 3.2 s | 3.000 s, 400.0 Hz, 55-56, -12.3 dBFS |
+| the same | OpenBIOS | cg3, CDE desktop, `xsetroot` drawing | 3.22-3.25 s / 3.1-3.2 s | the same (2 runs; last 1.3 and 7.4 ms at the default gain) |
+| the same, TCX packages added | OpenBIOS | TCX depth 8, CDE desktop, `xsetroot` drawing | 3.24 s / 3.2 s | the same |
+
+Run one by hand:
+
+```sh
+lab.py run scenarios/solaris-boot-disk.py --out /work/s1 --var DISK=/work/s1/disk.raw \
+  --var ROOT_PASSWORD=wshlab --var SOUND=1 [--var BIOS=ss5.bin] [--var VGA=cg3]
+python3 e2e/audio/wavcheck.py /work/s1/audio.wav --square 400 --seconds 3 --min-peak -20
+```
 
 ## Idle
 

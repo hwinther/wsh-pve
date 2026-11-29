@@ -27,6 +27,12 @@ cg3-display.py is the cg3 size check; this one compares the two framebuffers lik
   INPUT       1: a dtterm under the pointer, the pointer moved through the monitor (screenshots,
               reported only), a click, a command typed on the Sun keyboard that must run  (none)
   SETTLE      seconds to wait on the desktop before measuring                        (30)
+  SOUND       1: on the ttya shell (SHELL or X), play the 3 s 400 Hz tone through the SS-5's
+              CS4231 and check audio.wav after QEMU has quit (_sound.py): sound with the
+              framebuffer on the same SBus level (pve-qemu wsh/0030)                 (none)
+  SOUND_LOAD  with SOUND and X: an xb.sh test (fill: xsetroot repaints the root window and
+              allocates colour cells, so the X server loads the colour map) in the background
+              while the tone plays                                                   (none)
 Metrics (result.json): dtlogin_s (QEMU start to dtlogin), desktop_s (user name Return to dtwm and
 a still screen), depth, idle_cpu_pct, per test bench_<test>_s (median) and _cpu (QEMU % of a core),
 accel_<region> counts, soak_rounds, pointer_boxes, keyboard.
@@ -38,6 +44,7 @@ import subprocess
 import sys
 import time
 
+import _sound
 from _sparc32 import DEFAULTS as BASE, qemu_args as sparc32_args
 
 DEFAULTS = {**BASE, "CONSOLE": "fb", "RES": "1024x768", "BOOT": "c", "NO_CD": "1", "X": "", "PREPARE": "",
@@ -66,6 +73,7 @@ TESTS = ("text", "scroll", "fill", "windows")
 
 
 def qemu_args(v, out):
+    _sound.prepare(v)
     v["GUEST"] = "1" if v["DISK"] else ""  # sparc32_args fills DISK with a blank disk
     if v["PREPARE"] and v["DISK"]:
         lab = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lab.py")
@@ -285,7 +293,10 @@ def run(m, v):
     if not v["X"]:
         time.sleep(int(v["SETTLE"]))
         check(m, f"{v['SETTLE']}s after the login prompt", v)
+        played = _sound.play(m, v, "solaris") if _sound.enabled(v) else None
         m.stop()
+        if played:
+            _sound.check(m, v, played)
         return
     check(m, "dtlogin", v)
     m.metrics["desktop_s"] = round(x_login(m, v), 1)
@@ -300,8 +311,13 @@ def run(m, v):
     if int(v["IDLE"]):
         time.sleep(int(v["SETTLE"]))
         m.metrics["idle_cpu_pct"] = round(m.cpu_use(int(v["IDLE"])), 1)
-    if int(v["BENCH"]) or v["ACCEL"] or int(v["SOAK"]):
+    if int(v["BENCH"]) or v["ACCEL"] or int(v["SOAK"]) or (_sound.enabled(v) and v.get("SOUND_LOAD")):
         write_xb(m)
+    played = None
+    if _sound.enabled(v):
+        load = v.get("SOUND_LOAD")
+        played = _sound.play(m, v, "solaris", f"sh /tmp/xb.sh {load} >/dev/null 2>&1" if load else None)
+        check(m, "after the sound", v)
     if int(v["BENCH"]):
         results = {}
         for n in range(int(v["BENCH"])):
@@ -324,3 +340,5 @@ def run(m, v):
             raise AssertionError(f"X doesn't answer after the soak:\n{out}")
     sh(m, "sync; sync")
     m.stop()
+    if played:
+        _sound.check(m, v, played)

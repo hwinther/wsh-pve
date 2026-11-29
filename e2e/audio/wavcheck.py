@@ -24,6 +24,13 @@ checks a header against the expected format.
 checks the recording for N (default 1) copies of the audio signature (e2e/wisp/audiosig.h, played
 by wisp's `soundtest sig` and wshspace's `-audiotest`): 8 segments of 500 ms, triangle waves of
 400 + 100 k Hz on the left and 600 + 150 k Hz on the right in segment k, 4 s in all. See signatures().
+
+    python3 wavcheck.py out.wav --square 400 [--seconds 3] [--min-peak -45]
+
+checks one square wave played from start to end, sample by sample: its frequency, its length, every
+half period (a sample lost or played twice at the guest's rate makes one half period shorter or
+longer by rate/guest rate samples), no gap and nothing else in the file. See square_wave(); the
+sparc32 boot scenarios' SOUND=1 check (e2e/sparc/scenarios/_sound.py) uses it.
 """
 import argparse
 import json
@@ -416,6 +423,124 @@ def _quiet_both(ql, qr, a, b):
     return _quiet_runs([x and y for x, y in zip(ql[a:b], qr[a:b])], 0, b - a)
 
 
+# --- one square wave (the sparc32 guests' u-law tone) --------------------------------------------
+
+SQ_GAP_MS = 2.0       # the longest quiet stretch inside the wave
+SQ_BREAK_MS = 10.0    # quiet this long ends a burst of sound
+SQ_FREQ_TOL = 0.01    # the measured frequency against the expected one
+SQ_SECONDS_TOL = 0.02  # the length, in seconds
+SQ_HALF_TOL = 2.5     # a half period may be this many samples off rate / (2 x freq)
+SQ_QUIET = 0.02       # quiet: below this fraction of the recording's peak
+
+
+def square_wave(path, freq, channel=None):
+    """Measure one square wave of `freq` Hz in a recording (the channels mixed, or `channel`): the
+    bursts of sound in the file (sound with less than SQ_BREAK_MS of quiet in it; quiet is below
+    SQ_QUIET of the peak), and for the longest burst its start, length, frequency (from the first and last
+    zero crossing), the shortest and longest half period between them in samples, the longest quiet
+    stretch inside it, its peak level, and how long it is quieter than half its peak at its start and
+    end (`low_start_ms`, `low_end_ms`: Solaris's audioplay -v 100 puts the play gain back before the
+    codec has played its last samples). Whether the channels hold the same samples (`same_channels`:
+    the codec plays a mono voice on both). A dict; square_check() judges it."""
+    header = {}
+    rate, ch, chans = read_channels(path, header)
+    if channel is None:
+        s = [sum(f) / ch for f in zip(*chans)] if ch > 1 else chans[0]
+    else:
+        idx = CHANNELS.get(channel, channel)
+        if not isinstance(idx, int) or not 0 <= idx < ch:
+            raise ValueError(f"{path}: no channel {channel} in {ch} channel(s)")
+        s = chans[idx]
+    n = len(s)
+    out = {"file": path, "rate": rate, "channels": ch, "seconds": round(n / rate, 3) if rate else 0,
+           "header": header, "expect_hz": freq, "bursts": []}
+    if ch > 1:
+        out["same_channels"] = all(c == chans[0] for c in chans[1:])
+    peak = max((abs(x) for x in s), default=0.0)
+    out["peak_dbfs"] = round(dbfs(peak), 1)
+    if peak < 1.5 / 32768:
+        return out
+    thresh = max(1.5 / 32768, SQ_QUIET * peak)
+    loud = [abs(x) >= thresh for x in s]
+    brk = max(1, int(rate * SQ_BREAK_MS / 1000))
+    bursts, i = [], 0
+    while i < n:
+        if not loud[i]:
+            i += 1
+            continue
+        a, last, run = i, i, 0
+        while i < n and run < brk:
+            if loud[i]:
+                last, run = i, 0
+            else:
+                run += 1
+            i += 1
+        bursts.append((a, last + 1))
+    out["bursts"] = [{"start_s": round(a / rate, 4), "duration_s": round((b - a) / rate, 4)} for a, b in bursts]
+    a, b = max(bursts, key=lambda x: x[1] - x[0])
+    # zero crossings with hysteresis at half the peak (a square wave crosses it within a sample or two)
+    hyst, state, cross = 0.5 * peak, None, []
+    for k in range(a, b):
+        x = s[k]
+        if x > hyst and state is not True:
+            if state is False:
+                cross.append(k)
+            state = True
+        elif x < -hyst and state is not False:
+            if state is True:
+                cross.append(k)
+            state = False
+    halves = [y - x for x, y in zip(cross, cross[1:])]
+    gap, _ = _quiet_runs([not x for x in loud], a, b)
+    w = {"start_s": round(a / rate, 4), "duration_s": round((b - a) / rate, 4),
+         "max_gap_ms": round(1000 * gap / rate, 2), "half_periods": len(halves),
+         "peak_dbfs": round(dbfs(max(abs(x) for x in s[a:b])), 1)}
+    low = [abs(x) < 0.5 * peak for x in s[a:b]]
+    w["low_start_ms"] = round(1000 * next((k for k, q in enumerate(low) if not q), len(low)) / rate, 2)
+    w["low_end_ms"] = round(1000 * next((k for k, q in enumerate(reversed(low)) if not q), len(low)) / rate, 2)
+    if halves:
+        w["freq_hz"] = round(rate * len(halves) / (2 * (cross[-1] - cross[0])), 2)
+        w["half_min"], w["half_max"] = min(halves), max(halves)
+        hist = {}
+        for h in halves:
+            hist[h] = hist.get(h, 0) + 1
+        w["half_hist"] = {str(k): hist[k] for k in sorted(hist)}
+    out["wave"] = w
+    return out
+
+
+def square_check(r, seconds=None, min_peak=None, freq_tol=SQ_FREQ_TOL, seconds_tol=SQ_SECONDS_TOL,
+                 half_tol=SQ_HALF_TOL):
+    """(ok, reasons) for a square_wave() result: one burst of sound in the file; its frequency within
+    freq_tol of the expected; with `seconds` its length within seconds_tol; every half period within
+    half_tol samples of rate / (2 x freq) (a lost or repeated sample at 8 kHz moves one by 5.5 samples
+    at 44.1 kHz); no quiet stretch longer than SQ_GAP_MS inside it; with `min_peak` (dBFS) at least
+    that loud; with more than one channel the same samples on all of them."""
+    reasons = []
+    w = r.get("wave")
+    if not w:
+        return False, ["silent"]
+    if len(r["bursts"]) != 1:
+        reasons.append(f"{len(r['bursts'])} bursts of sound, not 1: "
+                       + ", ".join(f"{x['duration_s']:g} s at {x['start_s']:g} s" for x in r["bursts"][:6]))
+    f = r["expect_hz"]
+    if "freq_hz" not in w or abs(w["freq_hz"] - f) > freq_tol * f:
+        reasons.append(f"{w.get('freq_hz')} Hz, not {f:g} Hz")
+    if seconds is not None and abs(w["duration_s"] - seconds) > seconds_tol:
+        reasons.append(f"{w['duration_s']:g} s long, not {seconds:g} s")
+    half = r["rate"] / (2 * f)
+    if "half_min" in w and (w["half_min"] < half - half_tol or w["half_max"] > half + half_tol):
+        reasons.append(f"half periods {w['half_min']}-{w['half_max']} samples, not {half:g} +- {half_tol:g} "
+                       "(a lost or repeated sample)")
+    if w["max_gap_ms"] > SQ_GAP_MS:
+        reasons.append(f"a gap of {w['max_gap_ms']} ms")
+    if min_peak is not None and w["peak_dbfs"] < min_peak:
+        reasons.append(f"peak {w['peak_dbfs']} dBFS, below {min_peak:g}")
+    if r.get("same_channels") is False:
+        reasons.append("the channels differ")
+    return not reasons, reasons
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("wav")
@@ -426,7 +551,15 @@ def main(argv=None):
                    help="each expected tone must last MIN to MAX seconds")
     p.add_argument("--signature", type=int, nargs="?", const=1, metavar="N",
                    help="check for N copies of the audio signature (default 1) instead of tones")
+    p.add_argument("--square", type=float, metavar="HZ", help="check one square wave of HZ instead of tones")
+    p.add_argument("--seconds", type=float, help="with --square: its length")
+    p.add_argument("--min-peak", type=float, metavar="DBFS", help="with --square: its lowest peak level")
     a = p.parse_args(argv)
+    if a.square is not None:
+        r = square_wave(a.wav, a.square, a.channel)
+        r["ok"], r["reasons"] = square_check(r, a.seconds, a.min_peak)
+        print(json.dumps(r, indent=2))
+        return 0 if r["ok"] else 1
     if a.signature is not None:
         r = signatures(a.wav, a.signature)
         print(json.dumps(r, indent=2))

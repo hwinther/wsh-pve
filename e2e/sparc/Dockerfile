@@ -46,5 +46,8 @@ ENV LAB_FIRMWARE=/usr/share/kvm
 
 COPY --from=lmbench-peer /opt/lmbench-peer/ /opt/lmbench-peer/
 COPY e2e/sparc/ /lab/
+# wavcheck.py (e2e/audio) next to lab.py, as in the wsh-lab package: the SOUND=1 checks of the boot
+# scenarios (scenarios/_sound.py) analyse the guest's audio.wav with it
+COPY e2e/audio/wavcheck.py /lab/wavcheck.py
 WORKDIR /lab
 ENTRYPOINT ["python3", "/lab/lab.py"]
