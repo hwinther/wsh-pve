@@ -1484,7 +1484,9 @@ static void sim_tick(float dt)
 		if (s->u_active >= 0 && s->u_qcount[s->u_active] > 0) {
 			int ut = s->u_active;
 			if (!can_build_unit(t, ut)) {
-				s->u_qcount[ut] = 0;
+				/* Drop the whole batch: with one left, cancel_unit_prod refunds the progress
+				 * and moves the queue on to the next queued type */
+				s->u_qcount[ut] = 1;
 				cancel_unit_prod(t, ut);
 			} else {
 				float need = (float)uinfo[ut].cost - s->u_prog;
