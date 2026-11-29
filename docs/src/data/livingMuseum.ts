@@ -886,6 +886,326 @@ const scenarios: LivingMuseumScenario[] = [
     },
   },
   {
+    id: "msdos331-pc",
+    machine: "pc",
+    machineLabel: "x86 (i440fx)",
+    os: "msdos331",
+    osLabel: "MS-DOS 3.31",
+    osFamily: "MS-DOS",
+    blurb:
+      "An x86 VM (i440fx, SeaBIOS, Pentium, std VGA, 32 MB, TCG) with a 0.5 GiB disk (3.31's FAT16 " +
+      "limit): MS-DOS 3.31 installed by hand from its one bootable disk, as its manual says: FDISK, " +
+      "a restart, FORMAT C: /S and the disk copied to C:\\DOS; the first boot adds the idle driver, " +
+      "the marker and FreeDOS's CD-ROM drivers with HimemX; then the check boot with VER, the " +
+      "marker, CHKDSK and SHSUCDX /D. A frame a second, played ten times faster; the captions are " +
+      "the lab's steps. Recorded 2026-11-28 through PVE: 6.9 min in all (install 61 s, check 43 s).",
+    stages: [
+      {
+        label: "Install",
+        media: {
+          kind: "video",
+          src: "/recordings/msdos331-install.webm",
+          captions: "/recordings/msdos331-install.vtt",
+          poster: "/recordings/msdos331-install-poster.png",
+          width: 640,
+          height: 480,
+          caption: "MS-DOS 3.31 installed by hand from its one disk under PVE (time-lapse, 10x)",
+        },
+      },
+      {
+        label: "First boot",
+        media: {
+          kind: "video",
+          src: "/recordings/msdos331-boot.webm",
+          captions: "/recordings/msdos331-boot.vtt",
+          poster: "/recordings/msdos331-boot-poster.png",
+          width: 640,
+          height: 480,
+          caption: "MS-DOS 3.31 booting the installed disk under PVE (time-lapse, 10x)",
+        },
+      },
+    ],
+    tryIt: {
+      command: "wsh-lab install msdos331 --check",
+      note: "about 7 minutes; your own MS-DOS 3.31 disk and the CD-ROM driver floppy from `wsh-lab media msdos500a --convert` (lab-install.md; dos.md)",
+    },
+  },
+  {
+    id: "msdos400-pc",
+    machine: "pc",
+    machineLabel: "x86 (i440fx)",
+    os: "msdos400",
+    osLabel: "MS-DOS 4.00",
+    osFamily: "MS-DOS",
+    blurb:
+      "An x86 VM (i440fx, SeaBIOS, Pentium, std VGA, 32 MB, TCG): MS-DOS 4.00 built from " +
+      "Microsoft's MIT-licensed source (the lab builds it under FreeDOS in QEMU and writes a " +
+      "bootable floppy, which the media release also has), installed by hand like 3.31: FDISK, a " +
+      "restart, FORMAT C: /S and the floppy copied to C:\\DOS; the first boot adds the idle driver, " +
+      "the marker and FreeDOS's CD-ROM drivers; then the check boot with VER, the marker, MEM and " +
+      "SHSUCDX /D. A frame a second, played ten times faster; the captions are the lab's steps. " +
+      "Recorded 2026-11-28 through PVE: 6.6 min in all (install 38 s, check 42 s).",
+    stages: [
+      {
+        label: "Install",
+        media: {
+          kind: "video",
+          src: "/recordings/msdos400-install.webm",
+          captions: "/recordings/msdos400-install.vtt",
+          poster: "/recordings/msdos400-install-poster.png",
+          width: 640,
+          height: 480,
+          caption: "MS-DOS 4.00, built from Microsoft's source, installed by hand from its floppy under PVE (time-lapse, 10x)",
+        },
+      },
+      {
+        label: "First boot",
+        media: {
+          kind: "video",
+          src: "/recordings/msdos400-boot.webm",
+          captions: "/recordings/msdos400-boot.vtt",
+          poster: "/recordings/msdos400-boot-poster.png",
+          width: 640,
+          height: 480,
+          caption: "MS-DOS 4.00 booting the installed disk under PVE (time-lapse, 10x)",
+        },
+      },
+    ],
+    tryIt: {
+      command: "wsh-lab install msdos400 --check",
+      note: "about 7 minutes; the floppy from `wsh-lab media msdos400 --convert` (about 15 minutes of QEMU, from Microsoft's source and the FreeDOS disks) (lab-install.md; dos.md)",
+    },
+  },
+  {
+    id: "msdos500a-pc",
+    machine: "pc",
+    machineLabel: "x86 (i440fx)",
+    os: "msdos500a",
+    osLabel: "MS-DOS 5.00a",
+    osFamily: "MS-DOS",
+    blurb:
+      "An x86 VM (i440fx, SeaBIOS, Pentium, std VGA, 32 MB, TCG): MS-DOS 5.00a's SETUP from its " +
+      "three 720 KB disks on the VGA text screen (the settings, C:\\DOS without the Shell, all free " +
+      "hard disk space, the disk swaps through the PVE API); the first boot adds the idle driver, " +
+      "the marker and FreeDOS's CD-ROM drivers; then the check boot with VER, the marker, MEM and " +
+      "SHSUCDX /D. A frame a second, played ten times faster; the captions are the lab's steps. " +
+      "Recorded 2026-11-28 through PVE: 7.0 min in all (install 36 s, check 41 s).",
+    stages: [
+      {
+        label: "Install",
+        media: {
+          kind: "video",
+          src: "/recordings/msdos500a-install.webm",
+          captions: "/recordings/msdos500a-install.vtt",
+          poster: "/recordings/msdos500a-install-poster.png",
+          width: 640,
+          height: 480,
+          caption: "MS-DOS 5.00a SETUP from its three 720 KB disks under PVE (time-lapse, 10x)",
+        },
+      },
+      {
+        label: "First boot",
+        media: {
+          kind: "video",
+          src: "/recordings/msdos500a-boot.webm",
+          captions: "/recordings/msdos500a-boot.vtt",
+          poster: "/recordings/msdos500a-boot-poster.png",
+          width: 640,
+          height: 480,
+          caption: "MS-DOS 5.00a booting the installed disk under PVE (time-lapse, 10x)",
+        },
+      },
+    ],
+    tryIt: {
+      command: "wsh-lab install msdos500a --check",
+      note: "about 7 minutes; your own MS-DOS 5.00a disks and the CD-ROM driver floppy from `wsh-lab media msdos500a --convert` (lab-install.md; dos.md)",
+    },
+  },
+  {
+    id: "msdos622-pc",
+    machine: "pc",
+    machineLabel: "x86 (i440fx)",
+    os: "msdos622",
+    osLabel: "MS-DOS 6.22",
+    osFamily: "MS-DOS",
+    blurb:
+      "An x86 VM (i440fx, SeaBIOS, Pentium, std VGA, 32 MB, TCG): MS-DOS 6.22's SETUP from its " +
+      "three disks on the VGA text screen, read from the text buffer (FDISK with a restart, the " +
+      "settings, C:\\DOS, the disk swaps through the PVE API); the first boot writes CONFIG.SYS and " +
+      "AUTOEXEC.BAT with the idle driver and the marker; then the check boot with VER, the marker " +
+      "and MEM. A frame a second, played ten times faster; the captions are the lab's steps. " +
+      "Recorded 2026-11-20 through PVE: 7.5 min in all (install 79 s, check 44 s).",
+    stages: [
+      {
+        label: "Install",
+        media: {
+          kind: "video",
+          src: "/recordings/msdos622-install.webm",
+          captions: "/recordings/msdos622-install.vtt",
+          poster: "/recordings/msdos622-install-poster.png",
+          width: 720,
+          height: 400,
+          caption: "MS-DOS 6.22 SETUP from its three disks under PVE (time-lapse, 10x)",
+        },
+      },
+      {
+        label: "First boot",
+        media: {
+          kind: "video",
+          src: "/recordings/msdos622-boot.webm",
+          captions: "/recordings/msdos622-boot.vtt",
+          poster: "/recordings/msdos622-boot-poster.png",
+          width: 640,
+          height: 480,
+          caption: "MS-DOS 6.22 booting the installed disk under PVE (time-lapse, 10x)",
+        },
+      },
+    ],
+    tryIt: {
+      command: "wsh-lab install msdos622 --check",
+      note: "about 7.5 minutes; your own MS-DOS 6.22 disks; VGA console, no login password (lab-install.md; dos.md)",
+    },
+  },
+  {
+    id: "msdos71-pc",
+    machine: "pc",
+    machineLabel: "x86 (i440fx)",
+    os: "msdos71",
+    osLabel: "MS-DOS 7.1",
+    osFamily: "MS-DOS",
+    blurb:
+      "An x86 VM (i440fx, SeaBIOS, Pentium, std VGA, 32 MB, TCG) with a 4 GiB disk: MS-DOS 7.1, the " +
+      "DOS of Windows 98 SE, from its bootable CD with its own setup, each text-mode dialogue " +
+      "answered by its hotkey: one FAT32 partition and a restart, then C:\\DOS71, its IDE CD-ROM " +
+      "driver and MSCDEX; the first boot adds the idle driver and the marker; then the check boot " +
+      "with VER, the marker, MEM, CHKDSK C: and MEM /M MSCDEX. A frame a second, played ten times " +
+      "faster; the captions are the lab's steps. Recorded 2026-11-28 through PVE: 6.8 min in all " +
+      "(install 104 s, check 67 s).",
+    stages: [
+      {
+        label: "Install",
+        media: {
+          kind: "video",
+          src: "/recordings/msdos71-install.webm",
+          captions: "/recordings/msdos71-install.vtt",
+          poster: "/recordings/msdos71-install-poster.png",
+          width: 640,
+          height: 480,
+          caption: "MS-DOS 7.1 setup from its CD onto FAT32 under PVE (time-lapse, 10x)",
+        },
+      },
+      {
+        label: "First boot",
+        media: {
+          kind: "video",
+          src: "/recordings/msdos71-boot.webm",
+          captions: "/recordings/msdos71-boot.vtt",
+          poster: "/recordings/msdos71-boot-poster.png",
+          width: 640,
+          height: 480,
+          caption: "MS-DOS 7.1 booting the installed disk under PVE (time-lapse, 10x)",
+        },
+      },
+    ],
+    tryIt: {
+      command: "wsh-lab install msdos71 --check",
+      note: "about 7 minutes; your own MS-DOS 7.1 CD (lab-install.md; dos.md)",
+    },
+  },
+  {
+    id: "win31-pc",
+    machine: "pc",
+    machineLabel: "x86 (i440fx)",
+    os: "win31",
+    osLabel: "Windows 3.1",
+    osFamily: "Windows 3.x",
+    blurb:
+      "An x86 VM (i440fx, SeaBIOS, Pentium, std VGA, 32 MB, TCG) with Windows 3.1 on MS-DOS 6.22: " +
+      "after MS-DOS's SETUP (as on the MS-DOS 6.22 card), the first boot copies the six Windows " +
+      "disks to C:\\WININST and runs Windows' batch setup (SETUP /H) with a settings file the lab " +
+      "types in, so Setup asks nothing; the check boots to the prompt, starts Windows to Program " +
+      "Manager (found by OCR), ends it and checks a DOS box's output. A frame a second, played ten " +
+      "times faster; the captions are the lab's steps. Recorded 2026-11-28 through PVE: 15.1 min in " +
+      "all (Windows Setup's first boot 11.9 min, check 1.8 min).",
+    stages: [
+      {
+        label: "Install",
+        media: {
+          kind: "video",
+          src: "/recordings/win31-install.webm",
+          captions: "/recordings/win31-install.vtt",
+          poster: "/recordings/win31-install-poster.png",
+          width: 640,
+          height: 480,
+          caption: "Windows 3.1 batch setup on MS-DOS 6.22 under PVE (time-lapse, 10x)",
+        },
+      },
+      {
+        label: "First boot",
+        media: {
+          kind: "video",
+          src: "/recordings/win31-boot.webm",
+          captions: "/recordings/win31-boot.vtt",
+          poster: "/recordings/win31-boot-poster.png",
+          width: 640,
+          height: 480,
+          caption: "MS-DOS 6.22 booting, then Windows 3.1 to Program Manager, under PVE (time-lapse, 10x)",
+        },
+      },
+    ],
+    tryIt: {
+      command: "wsh-lab install win31 --check",
+      note: "about 15 minutes; your own MS-DOS 6.22 and Windows 3.1 disks; VGA console, `WIN` starts Windows (lab-install.md; dos.md)",
+    },
+  },
+  {
+    id: "wfw311-pc",
+    machine: "pc",
+    machineLabel: "x86 (i440fx)",
+    os: "wfw311",
+    osLabel: "Windows for Workgroups 3.11",
+    osFamily: "Windows 3.x",
+    blurb:
+      "An x86 VM (i440fx, SeaBIOS, Pentium, std VGA, 32 MB, TCG) with Windows for Workgroups 3.11 " +
+      "on MS-DOS 6.22: after MS-DOS's SETUP (as on the MS-DOS 6.22 card), the first boot copies the " +
+      "eight Windows disks to C:\\WININST and runs Windows' batch setup (SETUP /H, about 2 minutes " +
+      "in graphics mode) with a settings file the lab types in; the check boots to the prompt, " +
+      "starts Windows to Program Manager (found by OCR), ends it and checks a DOS box's output. A " +
+      "frame a second, played ten times faster; the captions are the lab's steps. Recorded " +
+      "2026-11-28 through PVE: 18.0 min in all (Windows Setup's first boot 14.7 min, check 1.8 " +
+      "min).",
+    stages: [
+      {
+        label: "Install",
+        media: {
+          kind: "video",
+          src: "/recordings/wfw311-install.webm",
+          captions: "/recordings/wfw311-install.vtt",
+          poster: "/recordings/wfw311-install-poster.png",
+          width: 640,
+          height: 480,
+          caption: "Windows for Workgroups 3.11 batch setup on MS-DOS 6.22 under PVE (time-lapse, 10x)",
+        },
+      },
+      {
+        label: "First boot",
+        media: {
+          kind: "video",
+          src: "/recordings/wfw311-boot.webm",
+          captions: "/recordings/wfw311-boot.vtt",
+          poster: "/recordings/wfw311-boot-poster.png",
+          width: 640,
+          height: 480,
+          caption: "MS-DOS 6.22 booting, then Windows for Workgroups 3.11 to Program Manager, under PVE (time-lapse, 10x)",
+        },
+      },
+    ],
+    tryIt: {
+      command: "wsh-lab install wfw311 --check",
+      note: "about 18 minutes; your own MS-DOS 6.22 and Windows for Workgroups 3.11 disks; VGA console, `WIN` starts Windows (lab-install.md; dos.md)",
+    },
+  },
+  {
     id: "sol23-ss5",
     machine: "ss5",
     machineLabel: "SPARCstation 5 (SS-5)",
