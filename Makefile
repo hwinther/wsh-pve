@@ -560,6 +560,24 @@ clean-qemu-3dfx:
 		sh -c "apt-get update -qq && apt-get install --no-install-recommends --assume-yes -qq gcc gcc-multilib binutils > /dev/null && bash /src/e2e/3dfx/keep/build-linux.sh /out $$lib"; \
 	ls -la build/wshkeep/*
 
+# wshcnc (e2e/3dfx/cnc), "Commit Wars" 3D RTS for 3dfx Glide 2/3 & OpenGL (Human vs Skirmish AI,
+# AI Token mining, LLM infrastructure buildings & AI Agent units), built into build/wshcnc/{windows,dos,linux}.
+.PHONY: 3dfx-cnc
+3dfx-cnc:
+	set -e; \
+	git submodule update --init submodules/qemu-3dfx; \
+	rm -rf build/wshcnc && mkdir -p build/wshcnc/windows build/wshcnc/dos build/wshcnc/linux; \
+	lib=""; [ ! -e build/linux-glide/libglide2x.so ] || lib=/src/build/linux-glide; \
+	$(DOCKER) run $(DOCKER_ARG) --rm -v $(CURRENT_DIR):/src:ro -v $(CURRENT_DIR)/build/wshcnc/windows:/out \
+		debian:$(DEBIAN_TAG) \
+		sh -c "apt-get update -qq && apt-get install --no-install-recommends --assume-yes -qq gcc-mingw-w64-i686 binutils-mingw-w64-i686 > /dev/null && sh /src/e2e/3dfx/cnc/build-win.sh /out"; \
+	$(DOCKER) run $(DOCKER_ARG) --rm -v $(CURRENT_DIR):/src:ro -v $(CURRENT_DIR)/build/wshcnc/dos:/out \
+		$(DJGPP_BUILD_IMAGE) sh /src/e2e/3dfx/cnc/build-dos.sh /out; \
+	$(DOCKER) run $(DOCKER_ARG) --rm -v $(CURRENT_DIR):/src:ro -v $(CURRENT_DIR)/build/wshcnc/linux:/out \
+		debian:$(DEBIAN_TAG) \
+		sh -c "apt-get update -qq && apt-get install --no-install-recommends --assume-yes -qq gcc gcc-multilib binutils > /dev/null && bash /src/e2e/3dfx/cnc/build-linux.sh /out $$lib"; \
+	ls -la build/wshcnc/*
+
 # The optional wsh-lab package (packages/wsh-lab): the sparc lab, Architecture: all, built from this
 # checkout in a plain Debian 13 image, into build/wsh-lab/; lintian runs at the end of the build. Its
 # version comes from git (packages/wsh-lab/version.sh), so it needs the full history and no changelog.
@@ -670,6 +688,7 @@ help:
 	@echo "  3dfx-space:              Build wshspace (Windows, DOS and Linux) into build/wshspace"
 	@echo "  3dfx-racer:              Build wshracer (Windows, DOS and Linux) into build/wshracer"
 	@echo "  3dfx-keep:               Build wshkeep (Windows, DOS and Linux) into build/wshkeep"
+	@echo "  3dfx-cnc:                Build wshcnc Commit Wars (Windows, DOS and Linux) into build/wshcnc"
 	@echo "  clean-qemu-3dfx:         Clean 3dfx-specific QEMU files"
 	@echo "  prepare-qemu-3dfx:       Initialize 3dfx submodule"
 	@echo "  restore-pve-qemu:        Restore pve-qemu to current head"
