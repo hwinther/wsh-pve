@@ -135,10 +135,13 @@ MEDIA["freedos14-cdrom.img"] = {
 # package disks) and writes the bootable install floppy, the same bytes on every build. `lab.py media
 # msdos400 --convert <dir>` does both, from the FreeDOS images' directory with the archive put beside
 # them; pve_matrix.py does it from --floppy ("dir"). The floppy may also be published: the MIT licence
-# allows it, and Microsoft's licence is on it.
+# allows it, and Microsoft's licence is on it. It is, as an asset of this repository's `media` release
+# ("url"): CI downloads it from there with fetch_media.py (msdos400.yml; tests/test_msdos4.py) instead of
+# building it, and msdos400.yml's weekly build job checks that the source still gives these bytes.
 MEDIA["msdos400-disk1.img"] = {
     "title": "MS-DOS 4.00 built from the MIT-licensed source release (1.44 MB, bootable)", "content": "floppy",
     "size": 1474560, "sha256": "b1d5c18196e0a0e75ad40314c2845d66be938d7f39dba16a62e7aed44aeac645",
+    "url": "https://github.com/hwinther/wsh-pve/releases/download/media/msdos400-disk1.img",
     "lab": "msdos400-disk1.img",  # not on the lab host: made from "dir"
     "from": {"convert": "msdos400-build", "dir": "freedos/14",
              "files": {"MS-DOS-2d04cacc.tar.gz": (123130683,
