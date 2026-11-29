@@ -112,6 +112,44 @@ static void mark_tty_hold(int idx, uint32_t now)
 	tty_until[idx] = now + 190000U;
 }
 
+/* Set once an evdev keyboard reports a key: TAB and F1..F6 then come from evdev, not the tty */
+static int ev_kbd;
+
+/* Next byte of a terminal escape sequence, or -1 when none follows within 2 ms */
+static int tty_byte(void)
+{
+	fd_set r;
+	struct timeval tv = {0, 2000};
+	unsigned char c;
+	FD_ZERO(&r);
+	FD_SET(0, &r);
+	if (select(1, &r, 0, 0, &tv) <= 0 || read(0, &c, 1) != 1)
+		return -1;
+	return c;
+}
+
+/* F1..F6 from the rest of an escape sequence after ESC and `intro` ('[' or 'O'), consuming it:
+ * ESC O P..S (xterm), ESC [ [ A..E (Linux console), ESC [ 11~..15~, 17~ (VT220); 0 for others */
+static int tty_fkey(int intro, int c)
+{
+	if (intro == 'O')
+		return c >= 'P' && c <= 'S' ? CKEY_F1 + (c - 'P') : 0;
+	if (c == '[') {
+		c = tty_byte();
+		return c >= 'A' && c <= 'E' ? CKEY_F1 + (c - 'A') : 0;
+	}
+	int n = 0;
+	for (int i = 0; i < 4 && c >= '0' && c <= '9'; i++) {
+		n = n * 10 + (c - '0');
+		c = tty_byte();
+	}
+	while (c >= 0 && !(c >= 0x40 && c <= 0x7e))
+		c = tty_byte();
+	if (c != '~')
+		return 0;
+	return n >= 11 && n <= 15 ? CKEY_F1 + (n - 11) : n == 17 ? CKEY_F6 : 0;
+}
+
 static void clamp_mouse(void)
 {
 	if (cur_mx < 0) cur_mx = 0;
@@ -143,6 +181,8 @@ static void pump_inputs(void)
 		while (read(ev_fds[i], &ev, sizeof(ev)) == (ssize_t)sizeof(ev)) {
 			if (ev.type == 1 && ev.code < 512) {
 				ev_key[ev.code] = (ev.val != 0);
+				if (ev.code < 0x100)
+					ev_kbd = 1;
 				if (ev.code == 0x110) cur_mb = ev.val ? (cur_mb | 1) : (cur_mb & ~1);
 				if (ev.code == 0x111) cur_mb = ev.val ? (cur_mb | 2) : (cur_mb & ~2);
 				if (ev.val == 1) {
@@ -183,16 +223,24 @@ static void pump_inputs(void)
 			tv.tv_sec = 0; tv.tv_usec = 2000;
 			if (select(1, &r, 0, 0, &tv) > 0) {
 				unsigned char seq[2] = {0, 0};
-				if (read(0, &seq[0], 1) == 1 && seq[0] == '[' && read(0, &seq[1], 1) == 1) {
-					if (seq[1] == 'A') { mark_tty_hold(0, now); push_key(CKEY_UP); continue; }
-					if (seq[1] == 'B') { mark_tty_hold(1, now); push_key(CKEY_DOWN); continue; }
-					if (seq[1] == 'D') { mark_tty_hold(2, now); push_key(CKEY_LEFT); continue; }
-					if (seq[1] == 'C') { mark_tty_hold(3, now); push_key(CKEY_RIGHT); continue; }
+				if (read(0, &seq[0], 1) == 1 && (seq[0] == '[' || seq[0] == 'O')) {
+					/* An escape sequence, never a lone ESC (which would quit the game) */
+					int c1 = tty_byte();
+					if (c1 == 'A') { mark_tty_hold(0, now); push_key(CKEY_UP); continue; }
+					if (c1 == 'B') { mark_tty_hold(1, now); push_key(CKEY_DOWN); continue; }
+					if (c1 == 'D') { mark_tty_hold(2, now); push_key(CKEY_LEFT); continue; }
+					if (c1 == 'C') { mark_tty_hold(3, now); push_key(CKEY_RIGHT); continue; }
+					int fk = c1 < 0 ? 0 : tty_fkey(seq[0], c1);
+					if (fk && !ev_kbd)
+						push_key(fk);
+					continue;
 				}
 			}
 			push_key(CKEY_ESC);
 			continue;
 		}
+		if (c == CKEY_TAB && ev_kbd)
+			continue;
 		if (c == 'w' || c == 'W') mark_tty_hold(0, now);
 		if (c == 's' || c == 'S') mark_tty_hold(1, now);
 		if (c == 'a' || c == 'A') mark_tty_hold(2, now);
