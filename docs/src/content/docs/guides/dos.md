@@ -278,6 +278,38 @@ partition. It has no HIMEM.SYS: the first boot writes `FILES` and `BUFFERS` only
 for 3.31) and HimemX from the CD-ROM driver floppy for UDVD2; the check runs `MEM`, which 4.00 has.
 Through PVE with the published packages (pve-qemu-kvm 11.1.3-4+wsh39): the floppy built by `lab.py media --convert` in the PVE test node (one attempt, about 15 minutes, the checksum above), then the install in 38 s, the first boot in 293 s (WSHIDLE.COM typed in with the DEBUG built from the source, the CD-ROM drivers copied) and the check in 42 s: `VER` "MS-DOS Version 4.00", the marker, `MEM` (561K largest executable program), `SHSUCDX /D` lists D:, 1.5% of a host core at the prompt.
 
+**In CI** (`.github/workflows/msdos400.yml`, GitHub-hosted, weekly and on pull requests that touch it).
+MS-DOS 4.00 is the one real Microsoft DOS that public CI may run; the other MS-DOS versions' media
+are private and stay in the lab. The floppy is published as `msdos400-disk1.img` in the repository's
+`media` release, and `fetch_media.py` downloads it and checks it against the sha256 above
+(`targets_dos.py` has the URL). `tests/test_msdos4.py` installs it with the lab's own QEMU (the
+published pve-qemu-kvm, TCG, not PVE), as `tests/test_freedos.py` installs FreeDOS, with the
+target's own scenarios, the CD-ROM driver floppy made from the FreeDOS zip, and an empty CD drive on
+the secondary master. Then the same harnesses as the FreeDOS jobs, given the installed disk instead
+of FreeDOS's floppy: the DOS audio cases (`audio_matrix.py qemu --only 'dos-*' --dos-disk`: SB16,
+AdLib, PC speaker, the three together, GUS, CS4231A) and the Glide test (`dos-test.sh --dos-disk`:
+`GLIDEDOS.EXE` and `GLID3DOS.EXE` through `GLIDE2X.DXE`/`GLIDE3X.DXE`, the demo, wshspace and wshdemo
+`-audiotest`, under no memory manager, HimemX, and HimemX with JEMM386), each booting a copy of the
+disk with its own `CONFIG.SYS` and `AUTOEXEC.BAT`. A weekly job builds the floppy from the source
+archive (from codeload.github.com, checked by size and sha256) and checks that it is still the
+published one. In the lab image on the lab host (TCG, pve-qemu-kvm 11.1.3-4+wsh39), 2026-11-29:
+
+| Run | Result | Time |
+| --- | --- | --- |
+| `tests/test_msdos4.py` | passed: `VER` 4.00, the marker, `MEM` (574K largest program, HimemX holding all 31 MB of extended memory), D: from SHSUCDX, idle 1.1% | 257 s (install 22 s, first boot 199 s, check 33 s) |
+| `audio_matrix.py qemu --only 'dos-*' --dos-disk` | 6/6 passed, the same tones as under FreeDOS | 36 s |
+| `dos_test.py --dos-disk` (KVM) | 3/3 profiles passed: Glide 2, Glide 3, the demo, both `-audiotest` recordings | 139 s |
+| `msdos4.py build` (the source fetched by `fetch_media.py`), then `fetch_media.py --check` | passed: one attempt (`BUFFERS=42`), the same sha256 as the published floppy | 694 s (691 s in QEMU; the download 6 s) |
+
+What runs on 4.00: everything those tests run. AUDTEST needs only DOS's program loader and
+`INT 21h`. The DJGPP programs run under FreeDOS's CWSDPMI r7 with no memory manager (raw memory
+through INT 15h), over HimemX's XMS, and as a VCPI client under JEMM386; HimemX, JEMM386 and FreeDOS's
+FDAPM (`POWEROFF`, for the end of each boot) all load and work on 4.00. What differs: 4.00's `MEM`
+has no XMS line (it shows "0 bytes available extended memory" once HimemX has taken it, which is
+what the Glide harness checks for the XMS profiles), `SHELL ... /P` runs `C:\AUTOEXEC.BAT` only
+(no `/P=file`), `SWITCHES=/N /F` doesn't exist yet, and `%ERRORLEVEL%` isn't a variable in 4.00's
+COMMAND.COM (the Glide batch file's "exit" lines are empty there; nothing reads them).
+
 ## Idle
 
 DOS has no idle loop of its own: at the `C:\>` prompt it polls the keyboard and calls INT 28h ("DOS

@@ -213,8 +213,8 @@ The test media that CI downloads from third-party mirrors, pinned by URL and che
 the repository's Actions cache: the Alpine virt CDs of the `boot` job (`pve/boot-media.sh`), the
 NetBSD CDs of `sparc-lab-netbsd.yml` (`sparc/targets.py`, fetched and checked by
 `sparc/fetch_media.py`), the fbDOOM and Freedoom archives of `wisp-boot.yml`
-(`wisp/doom/fetch.py`) and the FreeDOS 1.4 Floppy Edition zip of `3dfx-dos.yml`, `sparc-lab-dos.yml`
-and `audio-matrix.yml` (below). Only runs on main save them (push, schedule, dispatch); a pull request
+(`wisp/doom/fetch.py`) and the FreeDOS 1.4 Floppy Edition zip of `3dfx-dos.yml`, `sparc-lab-dos.yml`,
+`audio-matrix.yml` and `msdos400.yml` (below). Only runs on main save them (push, schedule, dispatch); a pull request
 restores main's entry (a pull request can read its base branch's caches) and never saves its own
 copy, so the 10 GB cache holds each medium once instead of once per pull request, and the mirrors
 see a download only when the cache has no entry. Each job restores the entry, then runs the fetch
@@ -229,7 +229,7 @@ after 7 days unused) downloads, checks and saves that medium. Its jobs must use 
 that changes a pin downloads the new medium on each run until it is merged and main has saved it.
 A new workflow that downloads media follows the same pattern and gets a job in `media-cache.yml`.
 
-The FreeDOS zip (`FD14-FloppyEdition.zip`) is one entry for its three workflows. Its URL, size and
+The FreeDOS zip (`FD14-FloppyEdition.zip`) is one entry for its four workflows. Its URL, size and
 sha256 are pinned once, in `sparc/targets_dos.py` (`FREEDOS_ZIP`): the lab test
 (`sparc/tests/test_freedos.py`), the 3dfx DOS harness (`3dfx/dos/dos_test.py`) and the audio matrix
 (`audio/audio_matrix.py`) import it, and their images carry `targets_dos.py` and `fetch_media.py` at
@@ -240,9 +240,16 @@ sha256, so a new pin is a new entry), restores `${{ runner.temp }}/freedos`, run
 `FREEDOS_ZIP` (`dos-test.sh --freedos-zip`; a read-only mount for the lab and the audio node). A
 harness checks a given `FREEDOS_ZIP` and never downloads over it; without one it downloads the pinned
 zip into its `FREEDOS_CACHE` as before. `sparc/tests/test_fetch_media.py` checks that the pin has no
-second copy and that the four workflows use the same key and path. `sparc-lab-dos.yml` runs on
+second copy and that the five workflows (with `media-cache.yml`) use the same key and path; a
+workflow with several jobs (`msdos400.yml`) restores the entry in each and saves it in one. `sparc-lab-dos.yml` runs on
 GitHub-hosted runners (no lab host media), on pull requests and by hand, so on main only a dispatch
 or `media-cache.yml` saves the entry.
+
+Two media of `msdos400.yml` stay out of the cache: the MS-DOS 4.00 install floppy comes from this
+repository's own `media` release (1.44 MB, checked against its sha256 in `sparc/targets_dos.py` by
+`fetch_media.py`), and the MS-DOS source archive (123 MB from codeload.github.com, pinned in
+`sparc/msdos4.py`, fetched and checked by `fetch_media.py` by its name) only feeds the weekly build
+job, whose entry would be evicted between runs.
 
 ## Running
 

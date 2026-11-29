@@ -554,6 +554,16 @@ curl -L -o MS-DOS-2d04cacc.tar.gz \
 wsh-lab media msdos400 --convert .    # ~15 min of QEMU; into local:floppy/
 ```
 
+The same floppy is published as an asset of the repository's `media` release, which is where CI takes
+it from (the `MS-DOS 4.00` workflow; a weekly job there builds it from the source and compares). To
+skip the build, download it and check the sha256 above:
+
+```sh
+curl -L -o /var/lib/vz/template/floppy/msdos400-disk1.img \
+  https://github.com/hwinther/wsh-pve/releases/download/media/msdos400-disk1.img
+sha256sum /var/lib/vz/template/floppy/msdos400-disk1.img
+```
+
 Check what a node has:
 
 ```sh
