@@ -80,8 +80,14 @@ int plat_key(void)
 void plat_poll_input(struct plat_input *in)
 {
 	pump();
+	/* Client pixels to game pixels: the Glide window covers the desktop, not cnc_view.w x h */
+	RECT rc;
 	in->mx = mouse_x;
 	in->my = mouse_y;
+	if (wnd && GetClientRect(wnd, &rc) && rc.right > 0 && rc.bottom > 0) {
+		in->mx = MulDiv(mouse_x, cnc_view.w, rc.right);
+		in->my = MulDiv(mouse_y, cnc_view.h, rc.bottom);
+	}
 	in->mb_l = (mouse_btn & 1) ? 1 : 0;
 	in->mb_r = (mouse_btn & 2) ? 1 : 0;
 	in->click_l = latch_cl;
