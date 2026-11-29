@@ -699,5 +699,46 @@ class MsDos4(unittest.TestCase):
         self.assertEqual(list(files)[:4], ["IO.SYS", "MSDOS.SYS", "COMMAND.COM", "FDISK.EXE"])
 
 
+class DiskGuests(unittest.TestCase):
+    """--dos-disk of the DOS Glide harness and the audio matrix (msdos400.yml): what they write onto an
+    installed MS-DOS's C: instead of the FreeDOS floppy's start-up files."""
+
+    @staticmethod
+    def harness(directory, module):
+        sys.path.insert(0, os.path.join(HERE, "..", *directory))
+        try:
+            return __import__(module)
+        finally:
+            sys.path.pop(0)
+
+    def test_glide_files(self):
+        dos_test = self.harness(("3dfx", "dos"), "dos_test")
+        args = types.SimpleNamespace(dos_disk="/out/c.raw", hold=5, bench=300, glide3=True, demo_bench=300,
+                                     demo_res=None, space_audio=True)
+        cfg = dos_test.disk_config("emm386", args).split("\r\n")
+        self.assertEqual(cfg, ["FILES=20", "DEVICE=C:\\GLIDE\\HIMEMX.EXE",
+                               "DEVICE=C:\\GLIDE\\JEMM386.EXE X=TEST NOVME NOINVLPG",
+                               "SHELL=C:\\COMMAND.COM C:\\ /E:1024 /P", ""])
+        bat = dos_test.glide_bat(args, "emm386").split("\r\n")
+        self.assertEqual(bat[:7], ["@ECHO OFF", "CTTY COM1", "ECHO glide.bat: start", "VER", "C:\\DOS\\MEM.EXE",
+                                   "C:\\GLIDE\\JEMM386.EXE", "C:"])
+        self.assertIn("SET LD_LIBRARY_PATH=C:/GLIDE", bat)
+        self.assertEqual(bat[-2:], ["C:\\GLIDE\\FDAPM.COM POWEROFF", ""])
+        self.assertFalse([x for x in bat if "A:" in x], bat)
+        # the FreeDOS floppy keeps its own paths
+        args.dos_disk = None
+        bat = dos_test.glide_bat(args, "none").split("\r\n")
+        self.assertIn("A:\\FREEDOS\\BIN\\MEM.EXE", bat)
+        self.assertNotIn("VER", bat)
+        self.assertEqual(bat[-2], "A:\\FREEDOS\\BIN\\FDAPM.COM POWEROFF")
+        self.assertEqual(dos_test.profile_lines("xms", args), ["DEVICE=A:\\GLIDE\\HIMEMX.EXE"])
+
+    def test_audio_files(self):
+        audio_matrix = self.harness(("audio",), "audio_matrix")
+        self.assertEqual(audio_matrix.DISK_CONFIG.split("\r\n"), ["FILES=20", "SHELL=C:\\COMMAND.COM C:\\ /E:1024 /P", ""])
+        self.assertIn("C:\\AUDTEST SAPGC", audio_matrix.DISK_AUTOEXEC.split("\r\n"))
+        self.assertIn("SET BLASTER=A220 I5 D1 H5 T6", audio_matrix.DISK_AUTOEXEC.split("\r\n"))
+
+
 if __name__ == "__main__":
     unittest.main()

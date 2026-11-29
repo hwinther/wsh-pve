@@ -9,7 +9,11 @@ Runs inside the image of e2e/audio/Dockerfile (the e2e PVE node plus the guests)
     python3 audio_matrix.py all --out /runs/audio            # the three, then summary.md
 
   --only ID[,ID]   run only these cases (see CASES / END_CASES / PVE_CASES / PVE_WAV_SERVER /
-                   PVE_WAV_STOP)
+                   PVE_WAV_STOP); an ID may be a shell pattern ('dos-*': every DOS case)
+  --dos-disk RAW   the DOS cases boot a copy of this installed DOS disk (raw, one FAT partition: the
+                   msdos400 target that e2e/sparc/tests/test_msdos4.py installs) instead of the FreeDOS
+                   floppy; only with `qemu` (see "Guests")
+  --dos-label TEXT what that disk is, for the summary (default: the file's name)
   FREEDOS_ZIP      the FreeDOS 1.4 Floppy Edition zip to use (CI: the one the workflow restored from
                    the Actions cache), checked against its pin and never downloaded over
   FREEDOS_CACHE    otherwise, where the pinned zip is downloaded to and kept (default
@@ -28,6 +32,11 @@ Guests (built by build-guests.sh, nothing installed):
          Which order the QEMU under test has is probed without a guest (gus_order(): one voice
          panned hard left, driven through the qtest protocol into a wav file), and the GUS case
          expects that order: as programmed with the fix, swapped (with a note) without it.
+  dos on an installed disk (--dos-disk): the same AUDTEST.COM on a copy of an installed DOS's hard
+         disk (MS-DOS 4.00 in CI, msdos400.yml), with its CONFIG.SYS and AUTOEXEC.BAT replaced by the
+         equivalent of the floppy's (SHELL /P runs AUTOEXEC.BAT, which runs AUDTEST SAPGC), booted
+         from the disk with snapshot=on (one copy for every case). AUDTEST needs nothing of DOS but
+         its program loader and INT 21h output, so the cases and their verdicts are the same.
   linux  Debian's kernel with an initramfs that loads one driver and plays a 660 Hz tone with aplay,
          then powers off; the console (ttyS0, a -serial file) says whether ALSA found the card.
 
@@ -53,6 +62,7 @@ wav, serial log and QEMU log (through PVE: showcmd.txt) in <out>/<case>/. Exit s
 that should pass fails.
 """
 import argparse
+import fnmatch
 import hashlib
 import json
 import os
@@ -175,6 +185,11 @@ PVE_WAV_STOP = "pve-wav-qm-stop"
 
 FDCONFIG = "SWITCHES=/N /F\r\nLASTDRIVE=Z\r\nFILES=20\r\nSHELL=\\FREEDOS\\BIN\\COMMAND.COM \\FREEDOS\\BIN /E:1024 /P=\\AUDIO.BAT\r\n"
 AUDIO_BAT = "@ECHO OFF\r\nSET BLASTER=A220 I5 D1 H5 T6\r\nAUDTEST SAPGC\r\n"
+# --dos-disk: an installed MS-DOS's C: (COMMAND.COM in the root, SHELL /P runs C:\AUTOEXEC.BAT)
+DISK_CONFIG = "FILES=20\r\nSHELL=C:\\COMMAND.COM C:\\ /E:1024 /P\r\n"
+DISK_AUTOEXEC = "@ECHO OFF\r\nSET BLASTER=A220 I5 D1 H5 T6\r\nC:\\AUDTEST SAPGC\r\n"
+# the installed disk the DOS cases boot instead of the floppy (main: --dos-disk), and its label
+DOS_DISK = {"src": None, "label": None}
 
 
 def log(*a):
@@ -337,8 +352,35 @@ def make_dos_floppy(path):
     return path
 
 
+def make_dos_disk(path):
+    """--dos-disk: a sparse copy of the installed disk with AUDTEST.COM, CONFIG.SYS and AUTOEXEC.BAT
+    written onto its C: (dos_profiles.Fat: mtools at the partition's offset)."""
+    import dos_profiles  # noqa: E402  (e2e/sparc next to this directory; not in the audio image)
+    if os.path.exists(path):
+        os.unlink(path)
+    subprocess.run(["cp", "--sparse=always", DOS_DISK["src"], path], check=True)
+    fat = dos_profiles.Fat(path)
+    fat.write("CONFIG.SYS", DISK_CONFIG.encode("ascii"))
+    fat.write("AUTOEXEC.BAT", DISK_AUTOEXEC.encode("ascii"))
+    with open(os.path.join(GUESTS, "AUDTEST.COM"), "rb") as f:
+        fat.write("AUDTEST.COM", f.read())
+    return path
+
+
+def make_dos_medium(out):
+    """What the DOS cases boot: the FreeDOS floppy, or with --dos-disk the prepared copy of the disk."""
+    if DOS_DISK["src"]:
+        return make_dos_disk(os.path.join(out, "audtest-disk.raw"))
+    return make_dos_floppy(os.path.join(out, "audtest-floppy.img"))
+
+
 def guest_args(case, out, floppy, serial):
-    """QEMU arguments of the guest (no machine, no audio)."""
+    """QEMU arguments of the guest (no machine, no audio); `floppy` is make_dos_medium's medium."""
+    if case["guest"] == "dos" and DOS_DISK["src"]:
+        # snapshot=on: the guest's writes go to a temporary file, so every case boots the same disk
+        return ["-cpu", "pentium", "-m", "32", "-vga", "std",
+                "-drive", f"if=ide,index=0,format=raw,file={floppy},snapshot=on", "-boot", "c",
+                "-serial", f"file:{serial}"]
     if case["guest"] == "dos":
         return ["-cpu", "pentium", "-m", "32", "-vga", "std",
                 "-drive", f"if=floppy,index=0,format=raw,file={floppy},readonly=on", "-boot", "a",
@@ -478,7 +520,7 @@ def run_direct(cases, out):
         d = os.path.join(out, case["id"])
         os.makedirs(d, exist_ok=True)
         if case["guest"] == "dos" and floppy is None:
-            floppy = make_dos_floppy(os.path.join(out, "audtest-floppy.img"))
+            floppy = make_dos_medium(out)
         wav, serial = os.path.join(d, "out.wav"), os.path.join(d, "serial.log")
         for p in (wav, serial):
             if os.path.exists(p):
@@ -494,7 +536,7 @@ def run_direct(cases, out):
         log(f"== {case['id']}")
         run = run_qemu(argv, guest_timeout(case, kvm and case["guest"] == "linux"), os.path.join(d, "qemu.log"))
         r = judge(case, wav, serial, run)
-        r.update({"id": case["id"], "path": "qemu", "guest": case["guest"], "device": case["device"],
+        r.update({"id": case["id"], "path": "qemu", "guest": dos_guest_name(case["guest"]), "device": case["device"],
                   "expect": case["expect"], "accel": accel})
         log(f"   {'ok ' if r['ok'] else 'FAIL'} tones {r['tones_found']} {'; '.join(r['notes'])}")
         results.append(r)
@@ -555,7 +597,7 @@ def judge_ending(case, wav, run):
 def run_endings(cases, out):
     """END_CASES: QEMU directly, ended by QMP quit, SIGTERM or SIGKILL while the DOS guest plays."""
     results = []
-    floppy = make_dos_floppy(os.path.join(out, "audtest-floppy.img")) if cases else None
+    floppy = make_dos_medium(out) if cases else None
     for case in cases:
         d = os.path.join(out, case["id"])
         os.makedirs(d, exist_ok=True)
@@ -601,7 +643,7 @@ def run_endings(cases, out):
         if code != case["exit"]:
             r["ok"] = False
             r["notes"].append(f"exit {code}, not {case['exit']}")
-        r.update({"id": case["id"], "path": "qemu", "guest": "dos", "device": "sb16+adlib+pcspk",
+        r.update({"id": case["id"], "path": "qemu", "guest": dos_guest_name("dos"), "device": "sb16+adlib+pcspk",
                   "expect": [], "accel": "tcg"})
         log(f"   {'ok ' if r['ok'] else 'FAIL'} {'; '.join(r['notes'])}")
         results.append(r)
@@ -800,6 +842,11 @@ def run_pve_wav_stop(out):
 # ---------------------------------------------------------------------------------------------
 # summary
 
+def dos_guest_name(guest):
+    """The guest column: "dos" (the FreeDOS floppy), or "dos (<label>)" with --dos-disk."""
+    return f"dos ({DOS_DISK['label']})" if guest == "dos" and DOS_DISK["src"] else guest
+
+
 def fmt_tones(r):
     if r.get("tones_by_channel"):
         return "; ".join(f"{c} {', '.join(f'{t:g}' for t in ts) or '-'}" for c, ts in r["tones_by_channel"].items())
@@ -807,7 +854,7 @@ def fmt_tones(r):
 
 
 def summary(inv, results):
-    lines = ["## x86 audio matrix", ""]
+    lines = ["## x86 audio matrix" + (f" (the DOS cases on {DOS_DISK['label']})" if DOS_DISK["src"] else ""), ""]
     if inv:
         p = inv["packages"]
         lines += [f"Packages: pve-qemu-kvm {p.get('pve-qemu-kvm')}, qemu-server {p.get('qemu-server')}, "
@@ -850,10 +897,18 @@ def main(argv=None):
     p.add_argument("what", choices=["inventory", "qemu", "pve", "all"])
     p.add_argument("--out", default="/tmp/audio-runs")
     p.add_argument("--only", default="", help="comma-separated case ids")
+    p.add_argument("--dos-disk", help="the DOS cases boot a copy of this installed DOS disk (raw), not the FreeDOS floppy")
+    p.add_argument("--dos-label", help="what --dos-disk is, for the summary (default: its file name)")
     a = p.parse_args(argv)
+    if a.dos_disk:
+        if a.what != "qemu":
+            p.error("--dos-disk goes with `qemu` only (PVE's cases attach the floppy)")
+        if not os.path.isfile(a.dos_disk):
+            p.error(f"--dos-disk: no file {a.dos_disk}")
+        DOS_DISK.update(src=os.path.abspath(a.dos_disk), label=a.dos_label or os.path.basename(a.dos_disk))
     os.makedirs(a.out, exist_ok=True)
     only = set(filter(None, a.only.split(",")))
-    pick = (lambda cs: [c for c in cs if not only or c["id"] in only])
+    pick = (lambda cs: [c for c in cs if not only or any(fnmatch.fnmatchcase(c["id"], o) for o in only)])
     path = os.path.join(a.out, "results.json")
     data = {"inventory": None, "results": []}
     if os.path.exists(path):

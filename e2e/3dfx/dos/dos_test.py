@@ -4,7 +4,7 @@ DOS wrappers GLIDE2X.DXE and GLIDE3X.DXE, end to end, with free software only.
 
     dos_test.py --drivers qemu-3dfx-drivers-<rev>.zip --bin DIR --out OUT \\
         [--profiles none,xms,emm386] [--accel auto|tcg|kvm] [--cpu pentium3] [--bench N] [--hold S] [--demo-bench N]
-        [--no-glide3] [--no-space-audio] [--pve VMID]
+        [--no-glide3] [--no-space-audio] [--pve VMID] [--dos-disk RAW [--dos-label TEXT]]
 
 The guest is the boot floppy of the FreeDOS 1.4 Floppy Edition (the zip given by FREEDOS_ZIP, or
 downloaded once into FREEDOS_CACHE; the pins are e2e/sparc/targets_dos.py's, downloaded and checked by
@@ -21,6 +21,15 @@ e2e/sparc/fetch_media.py), with mtools putting onto a copy of it:
     taken out of the Floppy Edition's package archive on its other six floppies (FreeDOS's SLICER
     format: each file a gzip stream after its name) and checked against the sha256 of the files a
     FreeDOS 1.4 installation from these floppies has.
+
+With --dos-disk the guest is an installed DOS instead (a raw hard disk with one FAT partition and an
+MS-DOS-style C:, COMMAND.COM in the root and C:\DOS\MEM.EXE: the msdos400 target, MS-DOS 4.00 built from
+Microsoft's MIT-licensed source, which e2e/sparc/tests/test_msdos4.py installs; msdos400.yml): each
+profile boots a sparse copy of it with CONFIG.SYS (the profile's drivers, SHELL ... /P) and AUTOEXEC.BAT
+(GLIDE.BAT's lines) written in place of the disk's own, the same files in C:\GLIDE, and FreeDOS's
+FDAPM.COM from the boot floppy for the power off. The FreeDOS zip is still needed for CWSDPMI, HIMEMX,
+JEMM386 and FDAPM. MS-DOS 4.00's MEM doesn't know XMS: an XMS driver shows there as no extended memory
+available (HIMEMX takes it all), which is how the profile is checked. Not with --pve.
 
 Profiles (--profiles, each one boot): none (no memory manager: CWSDPMI switches to protected mode
 itself, with raw/INT 15h memory), xms (HIMEMX: CWSDPMI over XMS), emm386 (HIMEMX and JEMM386 with
@@ -206,6 +215,17 @@ def freedos_files(cache, work):
     return boot, files
 
 
+def profile_lines(profile, args):
+    """The profile's CONFIG.SYS lines, its drivers in C:\GLIDE on --dos-disk."""
+    return [x.replace("A:\\GLIDE", "C:\\GLIDE") if args.dos_disk else x for x in PROFILES[profile]]
+
+
+def disk_config(profile, args):
+    """--dos-disk: CONFIG.SYS of an installed MS-DOS (no SWITCHES /N /F: DOS 4 doesn't have them)."""
+    lines = ["FILES=20"] + profile_lines(profile, args) + ["SHELL=C:\\COMMAND.COM C:\\ /E:1024 /P"]
+    return "\r\n".join(lines) + "\r\n"
+
+
 def fdconfig(profile):
     lines = ["SWITCHES=/N /F", "LASTDRIVE=Z", "FILES=20"] + PROFILES[profile]
     lines.append("SHELL=\\FREEDOS\\BIN\\COMMAND.COM \\FREEDOS\\BIN /E:1024 /P=\\GLIDE.BAT")
@@ -214,9 +234,13 @@ def fdconfig(profile):
 
 def glide_bat(args, profile):
     """COM1 gets the console; MEM (and JEMM386's status) say what the profile set up for CWSDPMI."""
-    status = ["A:\\GLIDE\\JEMM386.EXE"] if "JEMM386" in " ".join(PROFILES[profile]) else []
-    lines = ["@ECHO OFF", "CTTY COM1", "ECHO glide.bat: start", "A:\\FREEDOS\\BIN\\MEM.EXE", *status, "A:",
-             "CD \\GLIDE", "SET LD_LIBRARY_PATH=A:/GLIDE", f"GLIDEDOS.EXE hold={args.hold} bench={args.bench}",
+    # the floppy's FreeDOS, or (--dos-disk) the installed DOS's MEM and FDAPM.COM copied to C:\GLIDE
+    d = "C" if args.dos_disk else "A"
+    mem = "C:\\DOS\\MEM.EXE" if args.dos_disk else "A:\\FREEDOS\\BIN\\MEM.EXE"
+    status = [f"{d}:\\GLIDE\\JEMM386.EXE"] if "JEMM386" in " ".join(PROFILES[profile]) else []
+    ver = ["VER"] if args.dos_disk else []  # which DOS the disk booted, in the serial log
+    lines = ["@ECHO OFF", "CTTY COM1", "ECHO glide.bat: start", *ver, mem, *status, f"{d}:",
+             "CD \\GLIDE", f"SET LD_LIBRARY_PATH={d}:/GLIDE", f"GLIDEDOS.EXE hold={args.hold} bench={args.bench}",
              "ECHO glide.bat: exit %ERRORLEVEL%"]
     if args.glide3:
         # wait=3: DOS's text screen a while first, for the check after GLIDEDOS.EXE's window closed
@@ -231,21 +255,46 @@ def glide_bat(args, profile):
                   "ECHO glide.bat: space exit %ERRORLEVEL%"]
         if args.demo_bench > 0:
             lines += ["WSHDEMO.EXE -audiotest -nocom", "ECHO glide.bat: demo audio exit %ERRORLEVEL%"]
-    lines.append("A:\\FREEDOS\\BIN\\FDAPM.COM POWEROFF")
+    lines.append("C:\\GLIDE\\FDAPM.COM POWEROFF" if args.dos_disk else "A:\\FREEDOS\\BIN\\FDAPM.COM POWEROFF")
     return "\r\n".join(lines) + "\r\n"
 
 
+def fat_offset(raw):
+    """Byte offset of the first FAT partition in a raw disk's MBR (types 01, 04, 06, 0B, 0C, 0E)."""
+    with open(raw, "rb") as f:
+        mbr = f.read(512)
+    if mbr[510:512] == b"\x55\xaa":
+        for i in range(4):
+            e = mbr[446 + 16 * i:462 + 16 * i]
+            if e[4] in (0x01, 0x04, 0x06, 0x0B, 0x0C, 0x0E):
+                return int.from_bytes(e[8:12], "little") * 512
+    raise SystemExit(f"dos-test: {raw}: no FAT partition in the MBR")
+
+
 def make_floppy(path, boot, files, glidedos, dxe, dxe3, profile, args):
-    shutil.copyfile(boot, path)
-    os.chmod(path, 0o644)
+    """The boot floppy of the profile, or with --dos-disk a sparse copy of the installed disk (`path`)
+    with the same files on its C:."""
     tmp = os.path.dirname(path)
-    for name, text in (("FDCONFIG.SYS", fdconfig(profile)), ("GLIDE.BAT", glide_bat(args, profile))):
+    if args.dos_disk:
+        subprocess.run(["cp", "--sparse=always", args.dos_disk, path], check=True)
+        os.chmod(path, 0o644)
+        img = f"{path}@@{fat_offset(path)}"
+        texts = (("CONFIG.SYS", disk_config(profile, args)), ("AUTOEXEC.BAT", glide_bat(args, profile)))
+    else:
+        shutil.copyfile(boot, path)
+        os.chmod(path, 0o644)
+        img = path
+        texts = (("FDCONFIG.SYS", fdconfig(profile)), ("GLIDE.BAT", glide_bat(args, profile)))
+    for name, text in texts:
         p = os.path.join(tmp, name)
         with open(p, "w", newline="") as f:
             f.write(text)
-        mtools("mcopy", "-o", "-i", path, p, f"::/{name}")
-    mtools("mmd", "-i", path, "::/GLIDE")
+        mtools("mcopy", "-o", "-i", img, p, f"::/{name}")
+    mtools("mmd", "-i", img, "::/GLIDE")
     put = {"GLIDEDOS.EXE": glidedos, "GLIDE2X.DXE": dxe, **files}
+    if args.dos_disk:
+        put["FDAPM.COM"] = os.path.join(tmp, "FDAPM.COM")
+        mtools("mcopy", "-o", "-i", boot, "::/FREEDOS/BIN/FDAPM.COM", put["FDAPM.COM"])
     if args.glide3:
         put["GLID3DOS.EXE"] = os.path.join(args.bin, "GLID3DOS.EXE")
         put["GLIDE3X.DXE"] = dxe3
@@ -254,7 +303,7 @@ def make_floppy(path, boot, files, glidedos, dxe, dxe3, profile, args):
     if args.space_audio:
         put["WSHSPACE.EXE"] = os.path.join(args.bin, "WSHSPACE.EXE")
     for name, src in put.items():
-        mtools("mcopy", "-o", "-i", path, src, f"::/GLIDE/{name}")
+        mtools("mcopy", "-o", "-i", img, src, f"::/GLIDE/{name}")
     return {n: {"bytes": os.path.getsize(p), "sha256": sha256(p)} for n, p in put.items()}
 
 
@@ -313,10 +362,11 @@ class Serial:
 def qemu_command(args, floppy, serial, mon, vnc, accel, wav=None):
     """wav: a Sound Blaster 16 (QEMU's defaults: 220h, IRQ 5, DMA 1 and 5) recorded into this file."""
     sound = ["-device", "sb16,audiodev=snd0", "-audiodev", "wav,id=snd0,path=" + wav.replace(",", ",,")] if wav else []
+    boot = (["-drive", f"if=ide,index=0,format=raw,file={floppy}", "-boot", "c"] if args.dos_disk else
+            ["-drive", f"if=floppy,index=0,format=raw,file={floppy}", "-boot", "a"])
     return [args.qemu, "-machine", "pc", "-accel", accel, "-cpu", args.cpu, "-m", str(args.memory),
             "-nodefaults", "-vga", "std", "-display", "none", "-vnc", f"unix:{vnc}",
-            "-monitor", f"unix:{mon},server=on,wait=off", "-no-reboot",
-            "-drive", f"if=floppy,index=0,format=raw,file={floppy}", "-boot", "a",
+            "-monitor", f"unix:{mon},server=on,wait=off", "-no-reboot", *boot,
             "-serial", f"file:{serial}", *sound]
 
 
@@ -534,12 +584,12 @@ def run_profile(args, scene, profile, boot, files, dxe, dxe3, accel):
     d = os.path.join(args.out, profile)
     shutil.rmtree(d, ignore_errors=True)
     os.makedirs(d)
-    floppy = os.path.join(d, "glidedos.img")
+    floppy = os.path.join(d, "c.raw" if args.dos_disk else "glidedos.img")
     contents = make_floppy(floppy, boot, files, os.path.join(args.bin, "GLIDEDOS.EXE"), dxe, dxe3, profile, args)
     serial_path = os.path.join(d, "serial.log")
     open(serial_path, "wb").close()
     vm = (PveVm if args.pve else LocalVm)(args, d, floppy, serial_path, accel)
-    res = {"profile": profile, "config": PROFILES[profile], "floppy": contents, "verdict": None, "frame": None,
+    res = {"profile": profile, "config": profile_lines(profile, args), "floppy": contents, "verdict": None, "frame": None,
            "after": None, "bench": None}
     if args.glide3:
         res["glide3"] = {"verdict": None, "frame": None, "after": None, "bench": None}
@@ -549,7 +599,7 @@ def run_profile(args, scene, profile, boot, files, dxe, dxe3, accel):
         res["space_audio"] = {"audiotest": None, "verdict": None, "wav": None}
         if args.demo_bench > 0:
             res["demo_audio"] = {"audiotest": None, "verdict": None, "wav": None}
-    log(f"{profile}: booting FreeDOS ({'PVE VM ' + str(args.pve) if args.pve else 'QEMU'}, {accel}, cpu {args.cpu})")
+    log(f"{profile}: booting {args.dos_label} ({'PVE VM ' + str(args.pve) if args.pve else 'QEMU'}, {accel}, cpu {args.cpu})")
     t0 = time.monotonic()
     vm.start()
     serial = Serial(serial_path)
@@ -603,6 +653,8 @@ def run_profile(args, scene, profile, boot, files, dxe, dxe3, accel):
         res["powered_off"] = vm.finish()
     serial.poll()
     res["seconds"] = round(time.monotonic() - t0, 1)
+    if args.dos_disk and os.path.exists(floppy):
+        os.unlink(floppy)  # the disk copy (1 GiB sparse): the evidence is the logs and screendumps
     qlog = open(vm.qlog_path, errors="replace").read()
     res["offscreen"] = w3d.offscreen_stats(qlog)
     # the profile is what the guest has: XMS from HIMEMX, VCPI from JEMM386 (CWSDPMI then runs as a
@@ -611,6 +663,10 @@ def run_profile(args, scene, profile, boot, files, dxe, dxe3, accel):
     # (FreeDOS's MEM says "Extended (XMS)" without an XMS driver too, all of it used then)
     m = re.search(r"Extended \(XMS\)\s+[\d,]+K\s+[\d,]+K\s+([\d,]+)K", text)
     res["xms"] = bool(m and m.group(1).replace(",", "") != "0")
+    # MS-DOS 4.00's MEM (--dos-disk) has no XMS line: with HIMEMX no extended memory is left available
+    m4 = re.search(r"(\d+) bytes total extended memory\s+(\d+) bytes available extended memory", text)
+    if m4:
+        res["xms"] = int(m4.group(1)) > 0 and int(m4.group(2)) == 0
     res["vcpi"] = "VCPI is On" in text
     res["profile_ok"] = res["xms"] == (profile != "none") and res["vcpi"] == (profile == "emm386")
     res["passed"] = bool(res["verdict"] == "PASS" and res["frame"] and res["frame"]["ok"]
@@ -640,7 +696,7 @@ def run_profile(args, scene, profile, boot, files, dxe, dxe3, accel):
 
 
 def summary_md(info, results):
-    lines = ["## Glide from DOS (FreeDOS, GLIDE2X.DXE%s)" % (" and GLIDE3X.DXE" if any("glide3" in r for r in results) else ""), "",
+    lines = ["## Glide from DOS (%s, GLIDE2X.DXE%s)" % (info.get("guest", "FreeDOS"), " and GLIDE3X.DXE" if any("glide3" in r for r in results) else ""), "",
              f"{info['qemu_version']}; guest drivers {info['drivers']}; {info['accel']}, cpu {info['cpu']}"
              f"{', PVE VM ' + str(info['pve']) if info['pve'] else ''}", "",
              "| Profile | Memory | Result | Guest | Console frame | VGA after | Frames/s | Read ms |",
@@ -724,7 +780,17 @@ def main():
     ap.add_argument("--timeout", type=int, default=300)
     ap.add_argument("--qemu", default="/usr/bin/qemu-system-x86_64-3dfx")
     ap.add_argument("--pve", type=int, help="PVE starts the VM, with this VM ID")
+    ap.add_argument("--dos-disk", help="boot copies of this installed DOS disk (raw; MS-DOS 4.00) instead of the "
+                    "FreeDOS floppy")
+    ap.add_argument("--dos-label", help="what --dos-disk is, for the log and summary (default: its file name)")
     args = ap.parse_args()
+    if args.dos_disk:
+        if args.pve:
+            ap.error("--dos-disk doesn't go with --pve")
+        if not os.path.isfile(args.dos_disk):
+            ap.error(f"--dos-disk: no file {args.dos_disk}")
+        args.dos_disk = os.path.abspath(args.dos_disk)
+    args.dos_label = (args.dos_label or os.path.basename(args.dos_disk)) if args.dos_disk else "FreeDOS"
     profiles = [p.strip() for p in args.profiles.split(",") if p.strip()]
     for p in profiles:
         if p not in PROFILES:
@@ -772,7 +838,7 @@ def main():
         accel = "kvm" if os.access("/dev/kvm", os.R_OK | os.W_OK) else "tcg"
     info = {"qemu_version": version, "rev": rev, "drivers": os.path.basename(os.path.normpath(args.drivers)),
             "dxe_sha256": sha256(dxe), "dxe3_sha256": sha256(dxe3) if args.glide3 else None, "accel": accel,
-            "cpu": args.cpu, "pve": args.pve}
+            "cpu": args.cpu, "pve": args.pve, "guest": args.dos_label}
     log(f"{version}; GLIDE2X.DXE {info['dxe_sha256'][:12]}"
         f"{'; GLIDE3X.DXE ' + info['dxe3_sha256'][:12] if args.glide3 else ''}; profiles {', '.join(profiles)}")
     results = [run_profile(args, scene, p, boot, files, dxe, dxe3, accel) for p in profiles]
