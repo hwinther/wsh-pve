@@ -1,20 +1,24 @@
 #!/usr/bin/env python3
 """Download pinned media and check them: those of targets.MEDIA with a "url" (such as the NetBSD CDs) and
-the FreeDOS 1.4 Floppy Edition zip (targets_dos.FREEDOS_ZIP, by its file name FD14-FloppyEdition.zip).
+the FreeDOS 1.4 Floppy Edition zip (targets_dos.FREEDOS_ZIP, by its file name FD14-FloppyEdition.zip)
+and the MS-DOS source archive that msdos4.py builds MS-DOS 4.00 from (msdos4.SOURCE, by its name).
 
     python3 fetch_media.py DIR NAME [NAME ...]
     python3 fetch_media.py --key NAME
+    python3 fetch_media.py --check FILE NAME
 
 Each NAME ends up as DIR/NAME: kept when it is already the pinned medium (its size, sha256 and, where
 pinned, sha512), downloaded from its "url" otherwise (through NAME.part, so an interrupted download is
 never taken for the medium). Exit 1 when a medium doesn't match after the download, 2 for a name that
 has no pin with a URL. --key prints the Actions cache key of NAME: its "cache" name (or NAME) and the
-first 16 hex digits of its sha256, so a new pin is a new entry.
+first 16 hex digits of its sha256, so a new pin is a new entry. --check only compares FILE with the pin
+of NAME (exit 0 when it is the pinned medium, 1 when not), never downloads: msdos400.yml's build job
+checks the floppy it built from the source against the published one's pin.
 
 tests/test_netbsd.py and tests/test_freedos.py take their media from here, so do the 3dfx DOS test and
 the audio matrix (their images carry this file and targets_dos.py), and the workflows run it before the
 Actions cache is saved (sparc-lab-netbsd.yml, sparc-lab-dos.yml, 3dfx-dos.yml, audio-matrix.yml,
-media-cache.yml), so the cache only ever holds checked media. Standard library only: it runs on a
+msdos400.yml, media-cache.yml), so the cache only ever holds checked media. Standard library only: it runs on a
 GitHub-hosted runner without the lab image. targets.py is imported only for a name that isn't the
 FreeDOS zip, so the FreeDOS users need only this file and targets_dos.py.
 """
@@ -36,6 +40,9 @@ def medium(name):
     """The pin of `name` (url, size, sha256, maybe sha512 and cache), or None."""
     if name == FREEDOS_ZIP_NAME:
         return targets_dos.FREEDOS_ZIP
+    if name.startswith("MS-DOS-") and name.endswith(".tar.gz"):
+        import msdos4  # noqa: E402  (standard library only, like this file)
+        return msdos4.SOURCE if name == msdos4.SOURCE["name"] else None
     import targets  # noqa: E402  (the whole catalogue; not in the images that only need FreeDOS)
     return targets.MEDIA.get(name)
 
@@ -105,6 +112,17 @@ def downloadable(name):
 
 
 def main(argv):
+    if len(argv) == 3 and argv[0] == "--check":
+        if not medium(argv[2]):
+            print(f"fetch_media: {argv[2]}: no pin", file=sys.stderr)
+            return 2
+        try:
+            checked(argv[1], argv[2])
+        except RuntimeError as e:
+            print(f"fetch_media: {e}", file=sys.stderr)
+            return 1
+        print(f"{argv[1]}: the pinned {argv[2]} (sha256 {medium(argv[2])['sha256']}): ok", flush=True)
+        return 0
     if len(argv) == 2 and argv[0] == "--key":
         if not downloadable(argv[1]):
             print(f"fetch_media: {argv[1]}: not a downloadable pinned medium", file=sys.stderr)

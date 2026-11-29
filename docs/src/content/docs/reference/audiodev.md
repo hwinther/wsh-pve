@@ -154,7 +154,12 @@ Alternatively you can use the tcp, tcp4 or tcp6 protocol prefixes to connect to 
   PC speaker, then two tones at once on the GUS (a sine period in its DRAM, voice 0 at 551.25 Hz
   hard left, voice 1 at 1102.5 Hz hard right) and on the CS4231A (16-bit stereo square waves by
   DMA, 800 Hz left and 1600 Hz right), one after the other, then powers off through ACPI. A device
-  that isn't attached is detected as missing and skipped. No third-party drivers.
+  that isn't attached is detected as missing and skipped. No third-party drivers. The same DOS
+  cases run on MS-DOS 4.00 too (built from Microsoft's MIT-licensed source, the `MS-DOS 4.00`
+  workflow): `audio_matrix.py qemu --only 'dos-*' --dos-disk c.raw` boots copies of the disk that
+  `e2e/sparc/tests/test_msdos4.py` installed, with `AUDTEST SAPGC` in its `AUTOEXEC.BAT`, and every
+  case gives the same tones as under FreeDOS ([DOS guide](/guides/dos/#ms-dos-400-from-microsofts-source), "MS-DOS 4.00 from
+  Microsoft's source").
 - **Linux**: Debian's kernel and an initramfs with busybox, `aplay` and one sound driver; it unmutes
   the mixer, plays a 660 Hz tone, reports on the serial console and powers off. No install.
 - **The check**: the wav file must hold the expected tones (zero-crossing frequency within 4 %, RMS

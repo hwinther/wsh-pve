@@ -25,7 +25,7 @@ import targets_dos  # noqa: E402
 TOP = os.path.abspath(os.path.join(HERE, "..", ".."))
 ZIP = "FD14-FloppyEdition.zip"
 # The workflows that restore the FreeDOS zip, and media-cache.yml, which keeps main's entry
-FREEDOS_WORKFLOWS = ["3dfx-dos.yml", "sparc-lab-dos.yml", "audio-matrix.yml", "media-cache.yml"]
+FREEDOS_WORKFLOWS = ["3dfx-dos.yml", "sparc-lab-dos.yml", "audio-matrix.yml", "media-cache.yml", "msdos400.yml"]
 
 
 def read(*parts):
@@ -109,9 +109,40 @@ class FreedosPin(unittest.TestCase):
             for _, path, _key in freedos:
                 self.assertEqual(path, "${{ runner.temp }}/freedos", wf)
             if wf != "media-cache.yml":
-                self.assertEqual(sorted(b[0] for b in freedos), ["restore", "save"], wf)
+                # one save (main only); a workflow with several jobs restores it in each (msdos400.yml)
+                self.assertEqual([b[0] for b in freedos].count("save"), 1, wf)
+                self.assertIn("restore", [b[0] for b in freedos], wf)
                 self.assertIn("github.event_name != 'pull_request' && github.ref == 'refs/heads/main'"
                               " && steps.freedos-cache.outputs.cache-hit != 'true'", text, wf)
+
+
+class OtherPins(unittest.TestCase):
+    """The msdos400 floppy (published as a release asset) and the MS-DOS source archive that msdos4.py
+    builds it from: both downloadable by name, the source's pin is msdos4.SOURCE's."""
+
+    def test_msdos400_floppy_and_source(self):
+        import msdos4
+        import targets
+        floppy = fetch_media.medium("msdos400-disk1.img")
+        self.assertIs(floppy, targets.MEDIA["msdos400-disk1.img"])
+        self.assertEqual(floppy["url"], "https://github.com/hwinther/wsh-pve/releases/download/media/msdos400-disk1.img")
+        self.assertIs(fetch_media.medium(msdos4.SOURCE["name"]), msdos4.SOURCE)
+        self.assertIsNone(fetch_media.medium("MS-DOS-00000000.tar.gz"))
+        self.assertTrue(fetch_media.downloadable(msdos4.SOURCE["name"]))
+        # the build input in the floppy's "from" is the same archive
+        self.assertEqual(floppy["from"]["files"][msdos4.SOURCE["name"]], (msdos4.SOURCE["size"], msdos4.SOURCE["sha256"]))
+
+    def test_check_cli(self):
+        with tempfile.TemporaryDirectory() as d:
+            src, pin = fake_pin(d, b"a built floppy\n")
+            with mock.patch.object(fetch_media, "medium", lambda name: pin if name == "fake.img" else None):
+                with contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(fetch_media.main(["--check", src, "fake.img"]), 0)
+                with open(src, "ab") as f:
+                    f.write(b"x")
+                with contextlib.redirect_stderr(io.StringIO()):
+                    self.assertEqual(fetch_media.main(["--check", src, "fake.img"]), 1)
+                    self.assertEqual(fetch_media.main(["--check", src, "other.img"]), 2)
 
 
 class Harnesses(unittest.TestCase):

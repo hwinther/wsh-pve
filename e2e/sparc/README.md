@@ -500,7 +500,14 @@ findings).
 - **CI** (`.github/workflows/sparc-lab-dos.yml`, GitHub-hosted): the unit tests, then
   `tests/test_freedos.py` in the lab image: FreeDOS from the Actions cache (`fetch_media.py`, checked by
   sha256; `e2e/README.md`, "Downloaded media in the Actions cache"), installed from its seven
-  floppies, booted from the disk, marker and idle checked. No Microsoft media.
+  floppies, booted from the disk, marker and idle checked. No Microsoft media except MS-DOS 4.00
+  built from Microsoft's MIT-licensed source: `.github/workflows/msdos400.yml` downloads its floppy
+  from the repository's `media` release (`fetch_media.py`, the URL and sha256 in `targets_dos.py`),
+  installs it with `tests/test_msdos4.py` (the target's scenarios under the lab's own QEMU, the CD-ROM
+  driver floppy made from the FreeDOS zip; `MSDOS4_OUT` keeps the disk), then runs the DOS audio cases
+  (`e2e/audio/audio_matrix.py --dos-disk`) and the DOS Glide test (`e2e/3dfx/dos-test.sh --dos-disk`)
+  on copies of the installed disk, and weekly builds the floppy from the source and compares
+  (`fetch_media.py --check`; the DOS guide, "MS-DOS 4.00 from Microsoft's source", "In CI").
 
 Tested in the PVE test container on the lab host (TCG, published packages pve-qemu-kvm
 11.1.3-2+wsh11, qemu-server 9.2.15+wsh6, pve-manager 9.2.28+wsh4), 2026-11-17:

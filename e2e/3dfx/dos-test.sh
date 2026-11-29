@@ -25,6 +25,10 @@
 #                     same path. The program and the harness are copied in from the test image,
 #                     mtools is installed with apt
 #   --vmid N          the VM's ID with --pve (default 9397; must be free)
+#   --dos-disk RAW    boot copies of this installed DOS disk instead of the FreeDOS floppy (MS-DOS 4.00,
+#                     which e2e/sparc/tests/test_msdos4.py installs; msdos400.yml); not with --pve. The
+#                     FreeDOS zip is still used (CWSDPMI, HIMEMX, JEMM386, FDAPM)
+#   --dos-label TEXT  what --dos-disk is, for the log and summary (e.g. "MS-DOS 4.00")
 #
 # Harness options after --: --profiles none,xms,emm386 (default all three), --accel auto|tcg|kvm,
 # --cpu, --bench N, --hold S, --timeout S, --dxe FILE; see dos_test.py --help. /dev/kvm is passed to
@@ -34,6 +38,7 @@ set -euo pipefail
 
 top=$(cd "$(dirname "$0")/../.." && pwd)
 out="" qbin="" drivers="" fdzip="" image="wsh-3dfx-dos:local" build=1 docker=docker pve="" vmid=9397
+dosdisk="" doslabel=""
 die() { echo "dos-test.sh: $*" >&2; exit 2; }
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -46,6 +51,8 @@ while [ $# -gt 0 ]; do
         --docker) docker=${2:?}; shift 2 ;;
         --pve) pve=${2:?}; shift 2 ;;
         --vmid) vmid=${2:?}; shift 2 ;;
+        --dos-disk) dosdisk=${2:?}; shift 2 ;;
+        --dos-label) doslabel=${2:?}; shift 2 ;;
         --) shift; break ;;
         -h | --help) sed -n '2,/^set -euo/{/^set -euo/d;s/^# \{0,1\}//;p}' "$0"; exit 0 ;;
         *) die "unknown option '$1' (harness options go after --)" ;;
@@ -54,6 +61,8 @@ done
 [ -n "$out" ] || die "--out is required"
 [ -z "$qbin" ] || [ -x "$qbin" ] || die "no executable $qbin"
 [ -z "$fdzip" ] || [ -r "$fdzip" ] || die "no FreeDOS zip at $fdzip"
+[ -z "$dosdisk" ] || [ -r "$dosdisk" ] || die "no DOS disk at $dosdisk"
+[ -z "$dosdisk" ] || [ -z "$pve" ] || die "--dos-disk doesn't go with --pve"
 [ -f "$top/submodules/qemu-3dfx/wrappers/3dfx/dxe/glidedxe.c" ] \
     || die "submodules/qemu-3dfx isn't checked out (git submodule update --init submodules/qemu-3dfx)"
 mkdir -p "$out"
@@ -139,12 +148,18 @@ if [ -n "$fdzip" ]; then
     mounts+=(-v "$fdzip:/dos-in/freedos/$(basename "$fdzip"):ro")
     fdenv=(-e "FREEDOS_ZIP=/dos-in/freedos/$(basename "$fdzip")")
 fi
+diskargs=()
+if [ -n "$dosdisk" ]; then
+    dosdisk=$(cd "$(dirname "$dosdisk")" && pwd)/$(basename "$dosdisk")
+    mounts+=(-v "$dosdisk:/dos-in/dos-disk.raw:ro")
+    diskargs=(--dos-disk /dos-in/dos-disk.raw --dos-label "${doslabel:-$(basename "$dosdisk")}")
+fi
 devices=()
 [ ! -e /dev/kvm ] || devices=(--device /dev/kvm)
 status=0
 "$docker" run --rm "${devices[@]}" "${mounts[@]}" -e FREEDOS_CACHE=/dos-out/.freedos-cache "${fdenv[@]}" --entrypoint sh "$image" -c \
     "${install}exec python3 /w3d/e2e/3dfx/dos/dos_test.py --drivers \"/dos-in/$dname\" --bin /w3d/bin \
-    --out /dos-out \"\$@\"" dos-test "$@" || status=$?
+    --out /dos-out \"\$@\"" dos-test "${diskargs[@]}" "$@" || status=$?
 # the container wrote as root: the summary and logs readable for the caller (an artifact upload)
 "$docker" run --rm -v "$out:/dos-out" --entrypoint chmod "$image" -R a+rX /dos-out || true
 exit "$status"
