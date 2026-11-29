@@ -1026,6 +1026,158 @@ frame a second, played ten times faster; the captions are the lab's steps.
   caption="FreeDOS 1.4 booting the installed disk under PVE (time-lapse, 10x)"
 />
 
+### MS-DOS 3.31 to 7.1
+
+The same x86 VM as FreeDOS's (i440fx, SeaBIOS, Pentium, std VGA, 32 MB, TCG) with five MS-DOS
+versions, each `wsh-lab install <target> --check` through PVE: the install on the VGA text screen,
+read from the text buffer, with the disk swaps done through the PVE API; then the check boot from
+the hard disk with `VER`, the marker, `MEM` (`CHKDSK` on 3.31) and, where the target has one, the
+CD-ROM driver. MS-DOS 6.22 and 5.00a run their own SETUP, 3.31 and 4.00 are installed by hand as
+their manuals say (`FDISK`, `FORMAT C: /S`, the floppy copied to `C:\DOS`), 7.1 runs its CD's setup
+onto FAT32 (see the [DOS guide](/guides/dos/)). A frame a second, played ten times faster; the
+captions are the lab's steps. The media are the user's own, apart from MS-DOS 4.00's floppy, which
+the lab builds from Microsoft's MIT-licensed source. Recorded 2026-11-28 (6.22 on 2026-11-20); the
+whole run with its first boot took 6.6-7.5 min each (install 36-104 s, check 41-67 s).
+
+<LabVideo
+  src="/recordings/msdos331-install.webm"
+  captions="/recordings/msdos331-install.vtt"
+  poster="/recordings/msdos331-install-poster.png"
+  width={640}
+  height={480}
+  caption="MS-DOS 3.31 installed by hand from its one disk under PVE (time-lapse, 10x)"
+/>
+
+<LabVideo
+  src="/recordings/msdos331-boot.webm"
+  captions="/recordings/msdos331-boot.vtt"
+  poster="/recordings/msdos331-boot-poster.png"
+  width={640}
+  height={480}
+  caption="MS-DOS 3.31 booting the installed disk under PVE (time-lapse, 10x)"
+/>
+
+<LabVideo
+  src="/recordings/msdos400-install.webm"
+  captions="/recordings/msdos400-install.vtt"
+  poster="/recordings/msdos400-install-poster.png"
+  width={640}
+  height={480}
+  caption="MS-DOS 4.00, built from Microsoft's source, installed by hand from its floppy under PVE (time-lapse, 10x)"
+/>
+
+<LabVideo
+  src="/recordings/msdos400-boot.webm"
+  captions="/recordings/msdos400-boot.vtt"
+  poster="/recordings/msdos400-boot-poster.png"
+  width={640}
+  height={480}
+  caption="MS-DOS 4.00 booting the installed disk under PVE (time-lapse, 10x)"
+/>
+
+<LabVideo
+  src="/recordings/msdos500a-install.webm"
+  captions="/recordings/msdos500a-install.vtt"
+  poster="/recordings/msdos500a-install-poster.png"
+  width={640}
+  height={480}
+  caption="MS-DOS 5.00a SETUP from its three 720 KB disks under PVE (time-lapse, 10x)"
+/>
+
+<LabVideo
+  src="/recordings/msdos500a-boot.webm"
+  captions="/recordings/msdos500a-boot.vtt"
+  poster="/recordings/msdos500a-boot-poster.png"
+  width={640}
+  height={480}
+  caption="MS-DOS 5.00a booting the installed disk under PVE (time-lapse, 10x)"
+/>
+
+<LabVideo
+  src="/recordings/msdos622-install.webm"
+  captions="/recordings/msdos622-install.vtt"
+  poster="/recordings/msdos622-install-poster.png"
+  width={720}
+  height={400}
+  caption="MS-DOS 6.22 SETUP from its three disks under PVE (time-lapse, 10x)"
+/>
+
+<LabVideo
+  src="/recordings/msdos622-boot.webm"
+  captions="/recordings/msdos622-boot.vtt"
+  poster="/recordings/msdos622-boot-poster.png"
+  width={640}
+  height={480}
+  caption="MS-DOS 6.22 booting the installed disk under PVE (time-lapse, 10x)"
+/>
+
+<LabVideo
+  src="/recordings/msdos71-install.webm"
+  captions="/recordings/msdos71-install.vtt"
+  poster="/recordings/msdos71-install-poster.png"
+  width={640}
+  height={480}
+  caption="MS-DOS 7.1 setup from its CD onto FAT32 under PVE (time-lapse, 10x)"
+/>
+
+<LabVideo
+  src="/recordings/msdos71-boot.webm"
+  captions="/recordings/msdos71-boot.vtt"
+  poster="/recordings/msdos71-boot-poster.png"
+  width={640}
+  height={480}
+  caption="MS-DOS 7.1 booting the installed disk under PVE (time-lapse, 10x)"
+/>
+
+### Windows 3.1 and Windows for Workgroups 3.11
+
+`win31` and `wfw311` put Windows on top of the MS-DOS 6.22 install in the same VM. The first boot
+copies each Windows disk to `C:\WININST` and runs Windows' batch setup (`SETUP /H`) with a settings
+file the lab types in, so neither Setup's DOS part nor its graphical part asks anything; the check
+boots to the prompt, starts Windows to Program Manager (found on the framebuffer by OCR), ends it and
+checks the probe's output from a DOS box (see the [DOS guide](/guides/dos/#windows-3x)). The
+recordings are that first boot (MS-DOS's own install is as `msdos622`'s above) and the check. A
+frame a second, played ten times faster; the posters are a frame of Setup's graphical part and
+Program Manager. The disks are the user's own. Recorded 2026-11-28: Windows 3.1 15.1 min in all
+(Windows Setup's first boot 11.9 min, check 1.8 min), Windows for Workgroups 3.11 18.0 min (14.7 and
+1.8 min).
+
+<LabVideo
+  src="/recordings/win31-install.webm"
+  captions="/recordings/win31-install.vtt"
+  poster="/recordings/win31-install-poster.png"
+  width={640}
+  height={480}
+  caption="Windows 3.1 batch setup on MS-DOS 6.22 under PVE (time-lapse, 10x)"
+/>
+
+<LabVideo
+  src="/recordings/win31-boot.webm"
+  captions="/recordings/win31-boot.vtt"
+  poster="/recordings/win31-boot-poster.png"
+  width={640}
+  height={480}
+  caption="MS-DOS 6.22 booting, then Windows 3.1 to Program Manager, under PVE (time-lapse, 10x)"
+/>
+
+<LabVideo
+  src="/recordings/wfw311-install.webm"
+  captions="/recordings/wfw311-install.vtt"
+  poster="/recordings/wfw311-install-poster.png"
+  width={640}
+  height={480}
+  caption="Windows for Workgroups 3.11 batch setup on MS-DOS 6.22 under PVE (time-lapse, 10x)"
+/>
+
+<LabVideo
+  src="/recordings/wfw311-boot.webm"
+  captions="/recordings/wfw311-boot.vtt"
+  poster="/recordings/wfw311-boot-poster.png"
+  width={640}
+  height={480}
+  caption="MS-DOS 6.22 booting, then Windows for Workgroups 3.11 to Program Manager, under PVE (time-lapse, 10x)"
+/>
+
 ## wisp-netbsd on the other sun4m machines
 
 QEMU has eight sun4m machines; five of them never ran an install in the lab: the SPARCstation 4,

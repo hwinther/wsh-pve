@@ -1316,8 +1316,10 @@ merged; what is left of them is item 2 under "Next".
   9. *A living museum*: a page to pick a machine and OS (SunOS, Solaris 2.x, NetBSD, OpenBSD,
      Debian 4, Red Hat 6.2) and watch its install and first boot from the existing recordings. The
      page exists (guide "Living museum") and now has the sun4u boots (Solaris 9, Solaris 10,
-     Tribblix), aarch64 (Alpine, through Proxmox VE) and the wisp casts (SS-5, sun4u, pc) too; only
-     the NetBSD-on-sparc64-under-PVE cast stays out (no matching first boot).
+     Tribblix), aarch64 (Alpine, through Proxmox VE) and the wisp casts (SS-5, sun4u, pc) too, and on
+     the PC FreeDOS 1.4, ReactOS 0.4.16, MS-DOS 3.31/4.00/5.00a/6.22/7.1 and Windows 3.1 and for
+     Workgroups 3.11 (their videos in the `media` release only); only the NetBSD-on-sparc64-under-PVE
+     cast stays out (no matching first boot).
   10. *Doom on sparc*: fbDOOM on the cg3/TCX framebuffer, then in the browser through Wasm; needs the
      a libc under wisp (Buildroot with uClibc-ng). fbDOOM with Freedoom runs under wisp on SS-5 and
      sun4u (#473); the browser (Wasm) part is still open.
