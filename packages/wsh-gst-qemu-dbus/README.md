@@ -68,6 +68,17 @@ is the host's uid 100000; `docker run --security-opt seccomp=unconfined`, else s
 set up as qemu-server does for `dbus-display-uids: 100000`, and the ones that must stay out (uid
 200000, uid 100000 on a VM's bus that doesn't name it, a node user outside `wsh-display`).
 
+A bus that won't have the client (the socket's directory closed to its uid, or dbus-daemon
+dropping it right after it joined, which GLib reports only as `The connection is closed`) gives an
+error that says so and names the fix, with the uid as the node sees it (from `/proc/self/uid_map`):
+`the VM's D-Bus display bus refused this client (The connection is closed): uid 300000, as the
+node sees it, may not use it. Add it to the VM's dbus-display-uids on the node (qm set 100
+--dbus-display-uids 300000, then restart the VM; uids are separated by ';'), or run the client as
+root or a member of wsh-display on the node`. `qemudbussrc` and `qemudbusaudiosrc` start with the
+error `Can't listen to QEMU's D-Bus display: the VM's bus refused this client` (audio: `D-Bus
+audio`); with `reconnect=true` it is a warning once (then a `GST_WARNING` line a minute) and they
+keep trying, as for a VM that isn't running.
+
 The clients authenticate with `G_DBUS_CONNECTION_FLAGS_CROSS_NAMESPACE`: `AUTH EXTERNAL` without a
 uid, so the bus (and QEMU, on the listener's connection) takes the uid the kernel reports for the
 socket. In a user namespace the uid the client sees isn't that one, and the bus would refuse it.

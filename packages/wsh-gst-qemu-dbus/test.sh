@@ -35,7 +35,9 @@
 #      qemu-server's PVE::QemuServer::DBusDisplay (from the patch): qemu-dbus-input, qemudbussrc and
 #      qemudbusaudiosrc run as root of a user namespace whose root is the host's uid 100000 (unshare;
 #      needs docker run --security-opt seccomp=unconfined, else skipped) and get in; uid 200000,
-#      uid 100000 on VM 100's bus and a node user outside wsh-display are refused.
+#      uid 100000 on VM 100's bus and a node user outside wsh-display are refused, the refusals
+#      name the fix (qm set <vmid> --dbus-display-uids <uid>), and qemudbussrc and
+#      qemudbusaudiosrc say the bus refused them (an error, or with reconnect=true a warning).
 #
 # OUTDIR gets summary.txt, and per run the serial log, QEMU's screendump, the newest frame as PPM,
 # the WAV the audio pipeline wrote and the logs of the pipelines and the bridge. Exit 0 when every
@@ -420,6 +422,28 @@ EOF
 		userns 200000 qemu-dbus-input --quiet --timeout 2 --address "unix:path=$UBUS"
 	refused "uid 100000 on VM $VMID's bus (no dbus-display-uids)" refused-other-vm.txt \
 		userns 100000 qemu-dbus-input --quiet --timeout 2 --address "unix:path=$BUS"
+	# a refusal names the fix: the uid as the node sees it, qemu-server's option, the VM
+	hint() { # LOG TEXT: passes when the refusal in LOG has TEXT
+		if grep -qF -- "$2" "$OUT/userns/$1"; then
+			pass "unprivileged container: the refusal in userns/$1 names the fix ($2)"
+		else
+			fail "unprivileged container: the refusal in userns/$1 doesn't say '$2'"
+		fi
+	}
+	hint refused-200000.txt "qm set $UVMID --dbus-display-uids 200000"
+	hint refused-other-vm.txt "qm set $VMID --dbus-display-uids 100000"
+	# the elements: an error without reconnect, a warning (and waiting on) with reconnect=true
+	userns 100000 timeout 10 gst-launch-1.0 qemudbussrc address="unix:path=$BUS" timeout=2 \
+		! fakesink > "$OUT/userns/refused-video.txt" 2>&1 || true
+	hint refused-video.txt "Can't listen to QEMU's D-Bus display: the VM's bus refused this client"
+	hint refused-video.txt "qm set $VMID --dbus-display-uids 100000"
+	userns 100000 timeout 5 gst-launch-1.0 qemudbussrc address="unix:path=$BUS" reconnect=true \
+		! fakesink > "$OUT/userns/refused-video-reconnect.txt" 2>&1 || true
+	hint refused-video-reconnect.txt "WARNING: from element"
+	hint refused-video-reconnect.txt "qm set $VMID --dbus-display-uids 100000"
+	userns 100000 timeout 5 gst-launch-1.0 qemudbusaudiosrc address="unix:path=$BUS" reconnect=true \
+		! fakesink > "$OUT/userns/refused-audio-reconnect.txt" 2>&1 || true
+	hint refused-audio-reconnect.txt "Can't listen to QEMU's D-Bus audio: the VM's bus refused this client"
 	id outsider > /dev/null 2>&1 || useradd --system --no-create-home outsider
 	refused "a node user outside wsh-display" refused-outsider.txt \
 		setpriv --reuid=outsider --regid=outsider --init-groups \

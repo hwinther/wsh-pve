@@ -939,9 +939,14 @@ reconnect (GstQemuDBusSrc * src)
       ok = TRUE;
       break;
     }
-    /* the first failure, then one line a minute */
-    if (tries++ % (60000 / RECONNECT_INTERVAL_MS) == 0)
-      GST_INFO_OBJECT (src, "waiting for the VM on %s: %s", address, error->message);
+    /* the first failure, then one line a minute (a warning when the bus refuses us: the VM
+     * running won't help, only its dbus-display-uids) */
+    if (tries++ % (60000 / RECONNECT_INTERVAL_MS) == 0) {
+      if (qemudbus_error_is_refused (error))
+        GST_WARNING_OBJECT (src, "%s: %s", address, error->message);
+      else
+        GST_INFO_OBJECT (src, "waiting for the VM on %s: %s", address, error->message);
+    }
     g_error_free (error);
     until = g_get_monotonic_time () + RECONNECT_INTERVAL_MS * G_TIME_SPAN_MILLISECOND;
     while (!src->flushing && g_cond_wait_until (&src->cond, &src->lock, until));
@@ -983,8 +988,14 @@ gst_qemu_dbus_src_start (GstBaseSrc * bsrc)
   src->peer = listen_start (src, address, path,
       src->reconnect ? RECONNECT_TIMEOUT_MS : src->timeout * 1000, &error);
   if (!src->peer && src->reconnect) {
-    /* the VM isn't running (yet): create() waits for it */
-    GST_INFO_OBJECT (src, "waiting for the VM on %s: %s", address, error->message);
+    /* the VM isn't running (yet): create() waits for it. A bus that refuses us won't let us in
+     * when the VM runs either: said once as a warning, and create() keeps trying (the VM may be
+     * started again with dbus-display-uids) */
+    if (qemudbus_error_is_refused (error))
+      GST_ELEMENT_WARNING (src, RESOURCE, OPEN_READ, ("Can't listen to QEMU's D-Bus display: "
+              "the VM's bus refused this client"), ("%s, %s: %s", address, path, error->message));
+    else
+      GST_INFO_OBJECT (src, "waiting for the VM on %s: %s", address, error->message);
     g_error_free (error);
     g_mutex_lock (&src->lock);
     src->lost = TRUE;
@@ -994,7 +1005,8 @@ gst_qemu_dbus_src_start (GstBaseSrc * bsrc)
     return TRUE;
   }
   if (!src->peer) {
-    GST_ELEMENT_ERROR (src, RESOURCE, OPEN_READ, ("Can't listen to QEMU's D-Bus display"),
+    GST_ELEMENT_ERROR (src, RESOURCE, OPEN_READ, ("Can't listen to QEMU's D-Bus display%s",
+            qemudbus_error_is_refused (error) ? ": the VM's bus refused this client" : ""),
         ("%s, %s: %s", address, path, error->message));
     g_error_free (error);
     g_free (address);

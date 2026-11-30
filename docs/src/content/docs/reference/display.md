@@ -387,6 +387,22 @@ and a start (see [Streaming to Moonlight](#streaming-to-moonlight)): Wolf needn'
 that. Asked to stop, Wolf sometimes didn't exit (below, "Open issues"); the unit and `wolf-start`
 kill it after 15 seconds.
 
+`wolf-start` first checks that each VM's bus lets the container's root in (`wolf-config.py
+--check`: it joins the bus as `qemudbussrc` does). A VM that isn't running is only noted (its app
+waits for it). A bus that refuses the container (an unprivileged container whose root the VM's
+`dbus-display-uids` doesn't list, below) stops `wolf-start` with the VM, the uid as the node sees
+it (from the container's `/proc/self/uid_map`) and the fix, before Wolf is started or the unit is
+changed:
+
+```text
+wolf-config.py: VM 100: its D-Bus display bus (/srv/wsh-dbus-display/100.sock) refused uid 300000 on the node (this container's root): the bus closed the connection after authenticating it. The VM's dbus-display-uids doesn't list 300000. On the node, as root: qm set 100 --dbus-display-uids 300000 (uids separated by ';' if it lists others), then restart the VM (its bus's policy is written when it starts)
+wolf-start: not starting Wolf: a VM's bus refuses this container (above); fix it, or start with BUS_CHECK=warn to start anyway
+```
+
+Without that check Wolf starts, Moonlight lists the app and the session fails ("something went
+wrong"), with only `qemudbussrc`'s message in Wolf's log. `BUS_CHECK=warn` starts Wolf anyway (the
+other VMs stream); the unit (`wolf-start --exec`) only warns, in Wolf's log.
+
 - The bus directory goes to `/srv/wsh-dbus-display`, not `/run/...`: the container's systemd
   mounts its own `/run` over a bind mount there. The directory must exist when the container
   starts (a D-Bus VM started once since the node booted).
@@ -488,9 +504,16 @@ pct exec <ctid> -- env -i HOME=/root PATH=/usr/local/bin:/usr/bin:/bin wolf-star
   <ctid> -- sh -c 'mkdir -p /shared && chmod 1777 /shared'`, then `--shared
   /proc/$(lxc-info -n <ctid> -p -H)/root/shared` and an `--outdir` below it (made `0777` first, so
   the probe in the container may write there) with `--probe-outdir /shared/<name>`.
-- **Without `dbus-display-uids`** (a qemu-server older than the option): Wolf starts in the
-  unprivileged container, but `qemudbussrc` can't reach the socket (`Could not connect: Permission
-  denied` on `/run/wsh-dbus-display`, `root:wsh-display 0750`).
+- **Without `dbus-display-uids`** on the VM: when no running VM names the uid, the socket's
+  directory is closed to it (`Could not connect: Permission denied` on `/run/wsh-dbus-display`,
+  `root:wsh-display 0750`; so with a qemu-server older than the option); when another VM names it,
+  the directory lets it through and this VM's bus drops it right after it joined, which GLib reports
+  only as `The connection is closed`. Either way `wolf-start` refuses to start Wolf and names the
+  fix (above), and `qemudbussrc`, `qemudbusaudiosrc` and `qemu-dbus-input` (wsh-gst-qemu-dbus after
+  0.4) say the bus refused them: `Can't listen to QEMU's D-Bus display: the VM's bus refused
+  this client`, with `qm set <vmid> --dbus-display-uids <uid>` and the uid in the details (with
+  `reconnect=true`, which `wolf-config.py` sets, a warning, and the element keeps trying). Set the
+  option and restart the VM: its bus's policy is written when it starts.
 
 **A Moonlight client on the network.** Wolf listens on the container's address: TCP 47984 (HTTPS,
 pairing), 47989 (HTTP) and 48010 (RTSP), UDP 47999 (control), 48100 (video) and 48200 (audio), and

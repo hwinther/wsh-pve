@@ -499,9 +499,13 @@ try_reconnect (GstQemuDBusAudioSrc * src)
     src->n_reconnects++;
     GST_INFO_OBJECT (src, "listening on %s again", address);
   } else {
-    /* the first failure, then one line a minute */
-    if (src->n_tries++ % (60000 / RECONNECT_INTERVAL_MS) == 0)
-      GST_INFO_OBJECT (src, "waiting for the VM on %s: %s", address, error->message);
+    /* the first failure, then one line a minute (a warning when the bus refuses us) */
+    if (src->n_tries++ % (60000 / RECONNECT_INTERVAL_MS) == 0) {
+      if (qemudbus_error_is_refused (error))
+        GST_WARNING_OBJECT (src, "%s: %s", address, error->message);
+      else
+        GST_INFO_OBJECT (src, "waiting for the VM on %s: %s", address, error->message);
+    }
     g_error_free (error);
     src->retry_at = g_get_monotonic_time () + RECONNECT_INTERVAL_MS * G_TIME_SPAN_MILLISECOND;
   }
@@ -550,8 +554,13 @@ gst_qemu_dbus_audio_src_start (GstBaseSrc * bsrc)
   src->peer = listen_start (src, address,
       src->reconnect ? RECONNECT_TIMEOUT_MS : src->timeout * 1000, &error);
   if (!src->peer && src->reconnect) {
-    /* the VM isn't running (yet): create() keeps trying */
-    GST_INFO_OBJECT (src, "waiting for the VM on %s: %s", address, error->message);
+    /* the VM isn't running (yet): create() keeps trying (a bus that refuses us: said once as a
+     * warning, as in qemudbussrc) */
+    if (qemudbus_error_is_refused (error))
+      GST_ELEMENT_WARNING (src, RESOURCE, OPEN_READ, ("Can't listen to QEMU's D-Bus audio: "
+              "the VM's bus refused this client"), ("%s: %s", address, error->message));
+    else
+      GST_INFO_OBJECT (src, "waiting for the VM on %s: %s", address, error->message);
     g_error_free (error);
     g_mutex_lock (&src->lock);
     src->lost = TRUE;
@@ -562,9 +571,13 @@ gst_qemu_dbus_audio_src_start (GstBaseSrc * bsrc)
     return TRUE;
   }
   if (!src->peer) {
-    GST_ELEMENT_ERROR (src, RESOURCE, OPEN_READ, ("Can't listen to QEMU's D-Bus audio"),
-        ("%s: %s (is the VM's audio driver dbus, -audiodev dbus with -display dbus,audiodev=?)",
-            address, error->message));
+    if (qemudbus_error_is_refused (error))
+      GST_ELEMENT_ERROR (src, RESOURCE, OPEN_READ, ("Can't listen to QEMU's D-Bus audio: the "
+              "VM's bus refused this client"), ("%s: %s", address, error->message));
+    else
+      GST_ELEMENT_ERROR (src, RESOURCE, OPEN_READ, ("Can't listen to QEMU's D-Bus audio"),
+          ("%s: %s (is the VM's audio driver dbus, -audiodev dbus with -display dbus,audiodev=?)",
+              address, error->message));
     g_error_free (error);
     g_free (address);
     return FALSE;
