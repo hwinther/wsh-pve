@@ -16,6 +16,13 @@ on:
       # the demo's sound backends (shared with wshspace) and its -audiotest signal
       - "e2e/3dfx/audio/**"
       - "e2e/wisp/audiosig.h"
+      # the games, the header their Windows builds share, and their packaging
+      - "e2e/3dfx/space/**"
+      - "e2e/3dfx/racer/**"
+      - "e2e/3dfx/keep/**"
+      - "e2e/3dfx/cnc/**"
+      - "e2e/3dfx/win98/w3d.h"
+      - "e2e/3dfx/games/**"
       - ".github/workflows/build-3dfx-drivers.yml"
 
 permissions:
@@ -68,6 +75,14 @@ jobs:
       - name: Build the demo
         run: |
           sudo make 3dfx-demo DOCKER='docker' DOCKER_ARG='--user root'
+          sudo chown -R "$(id -u):$(id -g)" build
+
+      # wshspace, wshracer, wshkeep and wshcnc, each for Windows, DOS and Linux (linked against the
+      # library above), then the zip, the Linux tarball and the CD (e2e/3dfx/games/package.sh)
+      - name: Build and package the games
+        run: |
+          sudo make 3dfx-games DOCKER='docker' DOCKER_ARG='--user root'
+          sudo make 3dfx-games-package DOCKER='docker' DOCKER_ARG='--user root'
           sudo chown -R "$(id -u):$(id -g)" build
 
       - name: Package drivers
@@ -143,6 +158,14 @@ jobs:
           unzip -l "dist/${DPKG}.zip"
           tar -tvzf "dist/${DLPKG}.tar.gz"
 
+          # The games, packaged by the step before
+          for f in "wshgames-${QEMU3DFX_SHORT}.zip" "wshgames-linux-${QEMU3DFX_SHORT}.tar.gz" "wsh-games-${QEMU3DFX_SHORT}.iso"; do
+            [ -s "build/wshgames/$f" ] || { echo "::error::missing games artifact: build/wshgames/$f"; exit 1; }
+            cp "build/wshgames/$f" dist/
+          done
+          unzip -l "dist/wshgames-${QEMU3DFX_SHORT}.zip"
+          tar -tvzf "dist/wshgames-linux-${QEMU3DFX_SHORT}.tar.gz"
+
       - name: Create or update release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -171,15 +194,24 @@ jobs:
             "texture every frame, a frame-rate graph): \`WSHDEMO.EXE\` for Windows (Glide 2, Glide 3 or" \
             "OpenGL), \`DOS/WSHDEMO.EXE\` (GLIDE2X.DXE) and \`wshdemo\` for i386 Linux (libglide.so.2)," \
             "with \`-bench N\` and \`-check\` modes; see its README." \
+            "" \
+            "The four games (wshspace, wshracer, wshkeep and wshcnc) come as \`wshgames-${QEMU3DFX_SHORT}.zip\`" \
+            "(Windows and DOS), \`wshgames-linux-${QEMU3DFX_SHORT}.tar.gz\` (i386 Linux) and" \
+            "\`wsh-games-${QEMU3DFX_SHORT}.iso\` (all of them, to attach to a VM as a CD), built from wsh-pve" \
+            "${GITHUB_SHA}. They need the guest drivers above, which are not included; see their README." \
             > release-notes.md
+          ASSETS=("$ZIP" "$TGZ" "$DZIP" "$DTGZ" \
+            "dist/wshgames-${QEMU3DFX_SHORT}.zip" \
+            "dist/wshgames-linux-${QEMU3DFX_SHORT}.tar.gz" \
+            "dist/wsh-games-${QEMU3DFX_SHORT}.iso")
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$ZIP" "$TGZ" "$DZIP" "$DTGZ" --clobber
+            gh release upload "$TAG" "${ASSETS[@]}" --clobber
             gh release edit "$TAG" --notes-file release-notes.md
           else
             gh release create "$TAG" \
               --title "3dfx/Mesa drivers (${QEMU3DFX_SHORT})" \
               --notes-file release-notes.md \
-              "$ZIP" "$TGZ" "$DZIP" "$DTGZ"
+              "${ASSETS[@]}"
           fi
 
       - name: Upload build artifact
@@ -189,3 +221,4 @@ jobs:
           path: |
             dist/*.zip
             dist/*.tar.gz
+            dist/*.iso
