@@ -2365,6 +2365,247 @@ class PostInstall(unittest.TestCase):
         """solaris-boot-disk.py types MORE_COMMANDS one per line and expects MORE_EXPECT for each."""
         sc = lab.load_scenario(os.path.join(HERE, "scenarios", "solaris-boot-disk.py"))
         self.assertEqual((sc.DEFAULTS["MORE_COMMANDS"], sc.DEFAULTS["MORE_EXPECT"]), ("", ""))
+def pkg_args(**kw):
+    a = dict(target="sol26-ss5", packages="SUNWaudmo,SUNWxwoft", vga=None, dbus_display=False)
+    a.update(kw)
+    return types.SimpleNamespace(**a)
+
+
+class MediaPackagesAndVga(unittest.TestCase):
+    """--packages, --vga and --dbus-display (README.md, "Packages from the install CD" and "A
+    framebuffer after the install")."""
+
+    def test_catalogue(self):
+        self.assertEqual(targets.problems(), [])
+        for name, product in (("sol26-ss5", "Solaris_2.6/Product"), ("sol7-ss5", "Solaris_2.7/Product")):
+            t = targets.TARGETS[name]
+            self.assertEqual(t["os_packages"]["product"], product)
+            self.assertEqual(t["os_packages"]["medium"], t["media"][0]["name"])
+            self.assertEqual(t["media"][0]["drive"], "scsi6")
+            self.assertEqual(t["vga_after"], ["cg3"])
+
+    @unittest.skipUnless(os.path.exists(PATCH), "needs the repository's submodules/qemu-server.patch")
+    def test_vga_choices_are_sparc32_displays(self):
+        _, vga32, _ = qemu_server_profiles()
+        self.assertTrue(set(install.VGA_CHOICES) <= set(vga32), vga32)
+
+    def test_problems(self):
+        t = targets.TARGETS["sol26-ss5"]
+        saved = dict(t)
+        try:
+            t["vga_after"] = ["tcx", "std"]
+            t["os_packages"] = {**t["os_packages"], "tcx": []}
+            out = " ".join(targets.problems())
+            self.assertIn("vga_after 'std'", out)
+            self.assertIn("vga_after tcx needs os_packages", out)
+            t["os_packages"] = {**saved["os_packages"], "medium": "Sol7.399InstallationSparc.iso"}
+            self.assertIn("os_packages: a Solaris target's own medium", " ".join(targets.problems()))
+        finally:
+            t.clear()
+            t.update(saved)
+
+    def test_package_choice(self):
+        t = targets.TARGETS["sol26-ss5"]
+        self.assertEqual(install.package_choice(t, pkg_args()), ["SUNWaudmo", "SUNWxwoft"])
+        self.assertEqual(install.package_choice(t, pkg_args(packages=" SUNWaudmo , SUNWaudmo,")), ["SUNWaudmo"])
+        self.assertEqual(install.package_choice(t, pkg_args(packages=None)), [])
+        self.assertEqual(install.package_choice(t, pkg_args(packages=None, vga="cg3")), [])
+        # tcx brings its packages (the target's os_packages "tcx"), after the named ones, once each
+        self.assertEqual(install.package_choice(t, pkg_args(packages="SUNWaudmo,SUNWtcxu", vga="tcx")),
+                         ["SUNWaudmo", "SUNWtcxu", "SUNWtcx.m", "SUNWtcxow"])
+        self.assertEqual(install.package_choice(types.SimpleNamespace(), types.SimpleNamespace(target="x")), [])
+
+    def test_package_refusals(self):
+        t = targets.TARGETS["sol26-ss5"]
+        for kw, msg in ((dict(packages=""), "name one package or more"),
+                        (dict(packages=","), "name one package or more"),
+                        (dict(packages="SUNWaudmo,a;rm"), "not a package directory name"),
+                        (dict(packages="../x"), "not a package directory name"),
+                        (dict(packages="SUNWaudmo0123"), "not a package directory name"),
+                        (dict(packages=",".join(f"P{i}" for i in range(40))), "at most 32")):
+            with self.subTest(**kw), self.assertRaises(SystemExit) as e:
+                install.package_choice(t, pkg_args(**kw))
+            self.assertIn(msg, str(e.exception))
+        for target, kw in (("sol10-sun4u", {}), ("redhat62-ss5", {}), ("sol26-ss20", {}),
+                           ("sol251-ss5", dict(packages=None, vga="tcx"))):
+            with self.subTest(target=target), self.assertRaises(SystemExit) as e:
+                install.package_choice(targets.TARGETS[target], pkg_args(target=target, **kw))
+            self.assertIn("no tested way to add packages", str(e.exception))
+            self.assertIn("sol26-ss5, sol7-ss5", str(e.exception))
+
+    def test_vga(self):
+        t = targets.TARGETS["sol26-ss5"]
+        install.check_vga(t, pkg_args(vga="cg3"))
+        install.check_vga(t, pkg_args(vga="cg3", dbus_display=True))
+        install.check_vga(t, pkg_args())
+        for target, kw, msg in (("sol26-ss5", dict(vga="tcx"), "was tested with cg3 after the install"),
+                                ("sol26-ss20", dict(vga="cg3"), "its serial console only"),
+                                ("sol26-ss5", dict(dbus_display=True), "--dbus-display: only with --vga")):
+            with self.subTest(target=target, **kw), self.assertRaises(SystemExit) as e:
+                install.check_vga(targets.TARGETS[target], pkg_args(target=target, **kw))
+            self.assertIn(msg, str(e.exception))
+        self.assertEqual(install.vga_options(t, pkg_args()), {})
+        self.assertEqual(install.vga_options(t, pkg_args(vga="cg3")), {"vga": "cg3"})
+        self.assertEqual(install.vga_options(t, pkg_args(vga="tcx", dbus_display=True)),
+                         {"vga": "tcx,display=dbus", "audio0": "device=cs4231,driver=dbus"})
+        # the CS4231 only on the SS-5
+        ss20 = targets.TARGETS["sol26-ss20"]
+        self.assertEqual(install.vga_options(ss20, pkg_args(vga="cg3", dbus_display=True)), {"vga": "cg3,display=dbus"})
+
+    def test_cli(self):
+        import argparse
+        import contextlib
+        p = argparse.ArgumentParser()
+        install.add_commands(p.add_subparsers(dest="cmd"))
+        a = p.parse_args(["install", "sol26-ss5", "--vmid", "1", "--packages", "SUNWaudmo,SUNWxwoft", "--vga", "cg3",
+                          "--dbus-display"])
+        self.assertEqual((a.packages, a.vga, a.dbus_display), ("SUNWaudmo,SUNWxwoft", "cg3", True))
+        a = p.parse_args(["install", "sol26-ss5", "--vmid", "1"])
+        self.assertEqual((a.packages, a.vga, a.dbus_display), (None, None, False))
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+            p.parse_args(["install", "sol26-ss5", "--vmid", "1", "--vga", "std"])
+
+    def test_export_refuses(self):
+        with tempfile.TemporaryDirectory() as d:
+            a = types.SimpleNamespace(export=d, check=True, target="sol26-ss5", packages="SUNWaudmo", vga="cg3")
+            out = " ".join(install.export_problems(a))
+            self.assertIn("not one with --packages", out)
+            self.assertIn("not one with --vga", out)
+
+    def fake_job(self, **kw):
+        t = targets.TARGETS[kw.pop("target", "sol26-ss5")]
+        phases, logs = [], []
+
+        class Job:
+            target, root_password = t, "wshlab"
+            volids = {m["name"]: f"local:iso/{m['name']}" for m in t["media"]}
+            a = types.SimpleNamespace(vmid="9300", out="/x", **{**dict(vga=None, dbus_display=False), **kw})
+            packages = ["SUNWaudmo", "SUNWxwoft"]
+
+            def __init__(self, fail=None):
+                self.fail = fail
+
+            def phase(self, name, scenario, v, timeout, swaps=()):
+                phases.append((name, scenario, dict(v), timeout))
+                if self.fail == name:
+                    raise install.InstallFailed(f"{name}: stalled")
+
+            def log(self, msg):
+                logs.append(msg)
+        return Job, phases, logs
+
+    def test_cd_back_for_the_phase(self):
+        """The target's install CD goes back into its drive for the packages boot and out again, also
+        when the boot fails."""
+        media, calls = [], []
+        saved = lab.pve_set_medium, install.save_config, install.run
+        lab.pve_set_medium = lambda vmid, drive, volume: media.append((vmid, drive, volume))
+        install.save_config = lambda vmid, work: None
+        install.run = lambda *cmd, check=True: calls.append(cmd) or ""
+        try:
+            Job, phases, _ = self.fake_job()
+            install.MediaPackages().run(Job())
+            (name, scenario, v, timeout), = phases
+            self.assertEqual((name, scenario, timeout), ("packages", "solaris-packages.py", 2400))
+            self.assertEqual((v["PKGS"], v["PRODUCT"], v["CD"], v["ROOT_PASSWORD"]),
+                             ("SUNWaudmo SUNWxwoft", "Solaris_2.6/Product", "c0t6d0", "wshlab"))
+            self.assertEqual(media, [("9300", "scsi6", "local:iso/solaris_2.6_598_sparc.iso"), ("9300", "scsi6", "none")])
+            media.clear()
+            Job, phases, _ = self.fake_job(target="sol7-ss5")
+            with self.assertRaises(install.InstallFailed):
+                install.MediaPackages().run(Job(fail="packages"))
+            self.assertEqual(phases[0][2]["PRODUCT"], "Solaris_2.7/Product")
+            self.assertEqual(media[-1], ("9300", "scsi6", "none"))
+            self.assertEqual(calls, [])
+        finally:
+            lab.pve_set_medium, install.save_config, install.run = saved
+
+    def test_framebuffer_phases(self):
+        calls = []
+        saved = install.save_config, install.run
+        install.save_config = lambda vmid, work: None
+        install.run = lambda *cmd, check=True: calls.append(cmd) or ""
+        try:
+            Job, phases, _ = self.fake_job(vga="cg3", dbus_display=True)
+            install.Framebuffer().run(Job())
+            self.assertEqual([(p[0], p[1], p[2]["STEP"]) for p in phases],
+                             [("fbprepare", "solaris-framebuffer.py", "prepare"),
+                              ("framebuffer", "solaris-framebuffer.py", "boot")])
+            self.assertEqual(phases[1][2]["FB"], "cg3")
+            self.assertNotIn("VGA", phases[1][2])  # through PVE the VM's vga gives it (lab.pve_vars)
+            self.assertEqual(calls, [("qm", "set", "9300", "--vga", "cg3,display=dbus", "--audio0",
+                                      "device=cs4231,driver=dbus")])
+            calls.clear()
+            Job, phases, _ = self.fake_job(vga="cg3")
+            with self.assertRaises(install.InstallFailed):
+                install.Framebuffer().run(Job(fail="fbprepare"))
+            self.assertEqual(calls, [])  # the display stays serial when the preparing boot failed
+        finally:
+            install.save_config, install.run = saved
+
+    def test_checks(self):
+        """--check's lines for the packages: one console line each; the regexes match the guest's
+        answer, not the echoed command, nor a partial count."""
+        job = types.SimpleNamespace(packages=["SUNWaudmo", "SUNWxwoft", "SUNWtcx.m", "SUNWtcxow"])
+        v = install.media_package_checks(job)
+        cmds, rxs = v["MORE_COMMANDS"].split("\n"), v["MORE_EXPECT"].split("\n")
+        self.assertEqual(len(cmds), 2)
+        self.assertIn("for p in SUNWaudmo SUNWxwoft SUNWtcx SUNWtcxow;", cmds[0])
+        for cmd, rx, good in zip(cmds, rxs, ("packages: pkginfo knows 4 of 4", "packages: pkgchk passes 4 of 4")):
+            self.assertLess(len(cmd), 250)
+            self.assertTrue(re.search(rx, good + "\n"))
+            self.assertFalse(re.search(rx, "# " + cmd + "\n"))
+            self.assertFalse(re.search(rx, good.replace("4 of", "3 of") + "\n"))
+
+    def test_check_combines_with_post_install(self):
+        class Job:
+            target = targets.TARGETS["sol26-ss5"]
+            root_password, net = "wshlab", {"mode": "static"}
+            packages = ["SUNWaudmo"]
+            a = post_args(target="sol26-ss5", user=None, data_disk=2)
+            data_mount = "/usr/local"
+
+            def phase(self, name, scenario, v, timeout, swaps=()):
+                self.v = v
+        job = Job()
+        install.Scripted().check(job)
+        cmds, rxs = job.v["MORE_COMMANDS"].split("\n"), job.v["MORE_EXPECT"].split("\n")
+        self.assertEqual((len(cmds), len(rxs)), (5 + 2, 5 + 2))
+        self.assertIn("pkginfo knows 1 of 1", rxs[-2])
+
+    def test_marker_and_notes(self):
+        a = types.SimpleNamespace(target="sol26-ss5", root_password=None, user_password=None, user=None, hostname=None,
+                                  disk_size=None, data_disk=None, data_mount=None, post_install=None, local_env=False,
+                                  ip=None, netmask=None, gateway=None, dns=None, domain=None, vlan=None, bridge="vmbr0",
+                                  apt_proxy=None, packages="SUNWaudmo,SUNWxwoft", vga="cg3", dbus_display=True,
+                                  vmid="9300", out="/x")
+        job = install.Job(a)
+        marker = job.marker().splitlines()
+        self.assertIn("packages=SUNWaudmo,SUNWxwoft (from Solaris_2.6/Product)", marker)
+        self.assertIn("vga=cg3,display=dbus", marker)
+        self.assertFalse([line for line in marker if "'" in line])  # typed with echo '...'
+        notes = job.description()
+        self.assertIn("Packages: SUNWaudmo, SUNWxwoft (from the install CD, Solaris_2.6/Product)", notes)
+        self.assertIn("Console: the cg3 framebuffer in the VM's console (VNC and the D-Bus display)", notes)
+        a.vga = None
+        self.assertIn("Console: serial0 (qm terminal 9300)", install.Job(a).description())
+
+    def test_scenarios(self):
+        sc = lab.load_scenario(os.path.join(HERE, "scenarios", "solaris-packages.py"))
+        self.assertEqual(sc.PKG.pattern, install.PACKAGE.pattern)
+        self.assertEqual((sc.DEFAULTS["CD"], sc.DEFAULTS["PRODUCT"]), ("c0t6d0", "Solaris_2.6/Product"))
+        self.assertEqual(sc.base("SUNWtcx.m"), "SUNWtcx")
+        post = lab.load_scenario(os.path.join(HERE, "scenarios", "solaris-post-install.py"))
+        self.assertEqual(post.ADMIN_LINES, sc.PKGADD_ADMIN)
+        fb = lab.load_scenario(os.path.join(HERE, "scenarios", "solaris-framebuffer.py"))
+        self.assertEqual(fb.DRIVER, {"cg3": "cgthree", "tcx": "tcx"})
+        self.assertEqual(set(fb.DRIVER), set(install.VGA_CHOICES))
+        with self.assertRaises(SystemExit):
+            fb.qemu_args({**fb.DEFAULTS, "STEP": "boot"}, "/nonexistent")
+        for line in fb.TTYA_LOGIN_SCRIPT:
+            self.assertNotIn("'", line)  # typed with echo '...'
+
+
 class Debian40(unittest.TestCase):
     """debian40-ss5/-ss20: the unattended method with a preseed file (answer CD on scsi5, loaded by
     preseed/early_command), the network the netinst needs, --apt-proxy, the boot line's limits."""

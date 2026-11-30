@@ -76,6 +76,12 @@ TARGETS: per target
   matrix_needs  "apt_cache": `pve_matrix.py install` installs it only with an apt cache (--apt-cache /
              WSH_LAB_APT_CACHE), which it hands the guest as --apt-proxy through a pinhole on its
              node's vmbr0; without one it skips it as it would a matrix_skip target
+  os_packages  {medium, product, tcx, timeout}: `lab.py install --packages` adds packages from the
+             target's own install CD (`medium`, back in its drive for one boot after the first boot)
+             out of `product` (the package directory on its slice 0) with scenarios/solaris-packages.py;
+             `tcx`: the packages --vga tcx adds that way. Only where it was tested
+  vga_after  the framebuffers `lab.py install --vga` was tested with: installed on ttya as always,
+             then switched with a reconfigure boot (scenarios/solaris-framebuffer.py)
 """
 
 import re
@@ -456,6 +462,12 @@ SPARC32 = {"arch": "sparc", "bios": "openbios-sparc32", "ostype": "solaris", "ne
 SUN4U_SOLARIS = {"arch": "sparc64", "machine": "sun4u", "bios": "openbios-sparc64", "memory": 1024,
                  "ostype": "solaris", "net0": "sunhme", "serial0": "socket", "vga": "serial0"}
 
+# --packages from the install CD (os_packages): the product directory of each release's Software CD
+# and its TCX packages (SUNWtcx is per platform, SUNWtcx.m: solaris-tcx-packages.py)
+SOL26_PACKAGES = {"medium": "solaris_2.6_598_sparc.iso", "product": "Solaris_2.6/Product",
+                  "tcx": ["SUNWtcx.m", "SUNWtcxow", "SUNWtcxu"], "timeout": 2400}
+SOL7_PACKAGES = {**SOL26_PACKAGES, "medium": "Sol7.399InstallationSparc.iso", "product": "Solaris_2.7/Product"}
+
 SOLARIS_SCRIPTED = {
     "method": "scripted",
     # solaris-install-serial.py's defaults: End User System Support, auto-layout, Networked with a
@@ -598,6 +610,10 @@ TARGETS = {
         "hostname": "sol26-ss5",
         "minutes": 12,  # install 7, first boot 3, --check 2
         "tested": {"date": "2026-11-16", "packages": PACKAGES_2026_11_16, "with": "--check"},
+        # --packages SUNWaudmo,SUNWxwoft and --vga cg3: 2026-11-30, the lab's QEMU (README.md,
+        # "Packages from the install CD", "A framebuffer after the install")
+        "os_packages": SOL26_PACKAGES,
+        "vga_after": ["cg3"],
     },
     # An SS-5 install doesn't boot on SS-10/SS-20 (SPARC.md, "SS-10 and SS-20"): its own install.
     "sol26-ss20": {
@@ -781,6 +797,9 @@ TARGETS = {
         "net_modes": ["static"],  # DHCP not tried yet (the first boot writes the same files as for 2.6)
         "minutes": 11,  # install 6, first boot 3, --check 1.5
         "tested": {"date": "2026-11-17", "packages": PACKAGES_2026_11_17, "with": "--check"},
+        # --packages SUNWaudmo,SUNWxwoft and --vga cg3: 2026-11-30, the lab's QEMU
+        "os_packages": SOL7_PACKAGES,
+        "vga_after": ["cg3"],
     },
     "sol7-ss20": {
         **SOLARIS_SCRIPTED,
@@ -1744,6 +1763,16 @@ def problems():
         if med.get("local_only") and med.get("url"):
             out.append(f"{fname}: a local-only medium has no URL")
     for name, t in TARGETS.items():
+        op = t.get("os_packages")
+        solaris = t.get("firstboot", {}).get("scenario") == "solaris-firstboot.py"
+        if op and (not solaris or op.get("medium") not in {m["name"] for m in t.get("media", [])}
+                   or not re.fullmatch(r"Solaris_2\.\d/Product", op.get("product", ""))):
+            out.append(f"{name}: os_packages: a Solaris target's own medium and its Solaris_2.x/Product")
+        for fb in t.get("vga_after", []):
+            if fb not in ("cg3", "tcx") or not solaris or t.get("profile", {}).get("arch") != "sparc":
+                out.append(f"{name}: vga_after {fb!r}: cg3 or tcx on a sparc32 Solaris target")
+            elif fb == "tcx" and not (op and op.get("tcx")):
+                out.append(f"{name}: vga_after tcx needs os_packages with its tcx packages")
         for opt in t.get("net_refuse", {}):
             if opt not in ("dns", "domain", "gateway", "netmask"):
                 out.append(f"{name}: net_refuse {opt!r}")

@@ -15,15 +15,11 @@ ddxSUNWtcx.so.1, SUNWtcxu = the XGL pipeline) only when it finds a TCX at instal
               convenience: fb-display.py's checks run there); once per disk      (none)
 The disk is changed: give it a copy.
 """
-from _sparc32 import DEFAULTS as BASE, login, power_off, prom_boot, qemu_args as sparc32_args
+from _sparc32 import (DEFAULTS as BASE, PKGADD_ADMIN as ADMIN, TTYA_LOGIN_INITTAB, TTYA_LOGIN_SCRIPT, login,
+                      power_off, prom_boot, qemu_args as sparc32_args)
 
 DEFAULTS = {**BASE, "VGA": "none", "BOOT": "c", "PRODUCT": "Solaris_2.6/Product",
             "PKGS": "SUNWtcx.m SUNWtcxow SUNWtcxu", "TTYA_LOGIN": ""}
-
-# pkgadd without questions (Solaris 2.x admin file keys)
-ADMIN = ["mail=", "instance=overwrite", "partial=nocheck", "runlevel=nocheck", "idepend=nocheck",
-         "rdepend=nocheck", "space=nocheck", "setuid=nocheck", "conflict=nocheck", "action=nocheck",
-         "basedir=default"]
 
 
 def qemu_args(v, out):
@@ -60,10 +56,9 @@ def run(m, v):
         # A login on ttya only while the console is elsewhere (prtconf -F: the console framebuffer,
         # none when the console is on ttya), else it fights the console for the port. root may log
         # in only on the console (/etc/default/login CONSOLE=): allow it everywhere.
-        for line in ["#!/bin/sh", "/usr/sbin/prtconf -F >/dev/null 2>&1 || exec sleep 99999999",
-                     'exec /usr/lib/saf/ttymon -g -h -p "ttya login: " -d /dev/term/a -l 9600']:
+        for line in TTYA_LOGIN_SCRIPT:
             sh(m, "echo '" + line + "' >> /etc/ttya-login")
-        sh(m, "chmod 755 /etc/ttya-login; echo 'ta:234:respawn:/etc/ttya-login' >> /etc/inittab")
+        sh(m, f"chmod 755 /etc/ttya-login; echo '{TTYA_LOGIN_INITTAB}' >> /etc/inittab")
         sh(m, "sed 's/^CONSOLE=/#CONSOLE=/' /etc/default/login > /tmp/login && cp /tmp/login /etc/default/login")
     sh(m, "touch /reconfigure")
     power_off(m, "init 5")

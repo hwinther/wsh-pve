@@ -294,3 +294,20 @@ def power_off(m, command):
         m.stop()
         return
     m.wait_exit(300)
+
+
+# An SVR4 admin file for `pkgadd -n -a <file>` that asks nothing (Solaris 2.x keys): instances are
+# overwritten, no check stops the add, and each package goes where its own BASEDIR says
+# (basedir=default; SUNWaudmo's is /, so its files land in /usr/demo). solaris-post-install.py,
+# solaris-packages.py and solaris-tcx-packages.py use it.
+PKGADD_ADMIN = ["mail=", "instance=overwrite", "partial=nocheck", "runlevel=nocheck", "idepend=nocheck",
+                "rdepend=nocheck", "space=nocheck", "setuid=nocheck", "conflict=nocheck", "action=nocheck",
+                "basedir=default"]
+
+# A root login on ttya while the console is on a framebuffer (solaris-tcx-packages.py TTYA_LOGIN,
+# solaris-framebuffer.py): /etc/ttya-login runs ttymon on /dev/term/a only when `prtconf -F` names a
+# console framebuffer (with the console on ttya it would fight the console for the port), from
+# /etc/inittab, and /etc/default/login's CONSOLE= is commented out so root may log in there.
+TTYA_LOGIN_SCRIPT = ["#!/bin/sh", "/usr/sbin/prtconf -F >/dev/null 2>&1 || exec sleep 99999999",
+                     'exec /usr/lib/saf/ttymon -g -h -p "ttya login: " -d /dev/term/a -l 9600']
+TTYA_LOGIN_INITTAB = "ta:234:respawn:/etc/ttya-login"

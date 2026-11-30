@@ -3,7 +3,7 @@
     lab.py install sol26-ss5 --vmid 120 [--storage local] [--media-storage local] [--bridge vmbr0]
         [--name NAME] [--root-password PW] [--user NAME [--user-password PW]] [--hostname H] [--ip A]
         [--disk-size 3G|9G] [--data-disk GIB [--data-mount /data|/usr/local]]
-        [--post-install BUNDLE [--local-env]]
+        [--post-install BUNDLE [--local-env]] [--packages PKG[,PKG...]] [--vga cg3|tcx [--dbus-display]]
         [--check [--export DIR]] [--template] [--keep-on-failure] [--allow-untested-media] [--timeout S] [--out DIR]
     lab.py boot-test sol26-ss5 --disk /mnt/os/disks/install-sol26-ss5.raw --vmid 121 [--keep] [--out DIR]
     lab.py targets [--json]
@@ -16,8 +16,10 @@ through the API (`pvesh create`) with the target's profile, a disk (Sun-labelled
 needs it) and the media in their drives, (4) runs the install method (targets.py, "method") against
 it in attach mode (lab.run_scenario with --pve), (5) ejects the media, sets the boot order to the
 disk, boots once to set the root password, write /etc/wsh-lab-target and add the optional user, and
-powers off, (6) with --check boots again and logs in with the documented password and checks the
-marker, (7) writes the login details and target metadata into the VM's description, (8) with
+powers off, (5a) with --post-install and --packages adds packages (--packages: the target's own
+install CD back in its drive for one boot, MediaPackages), (6) with --check boots again and logs in
+with the documented password and checks the marker, (6a) with --vga moves the console to a
+framebuffer (Framebuffer: a reconfigure boot, /dev/fb, dtlogin), (7) writes the login details and target metadata into the VM's description, (8) with
 --template converts it to a template, and prints a summary. The evidence of every phase (serial log,
 steps with screenshots, recordings) is in --out. On a failure the VM is destroyed, or with
 --keep-on-failure stopped and kept with "FAILED" in its description; the exit code is 1.
@@ -313,6 +315,59 @@ def data_mount(a):
     return "/data"
 
 
+def package_choice(t, a):
+    """The packages --packages (and --vga tcx) add from the target's own install CD, in order, each
+    once: [] without them. Refuses (SystemExit) a target without a tested way (its "os_packages") and
+    names that can't be package directories."""
+    names = [x.strip() for x in (getattr(a, "packages", None) or "").split(",") if x.strip()]
+    if getattr(a, "packages", None) is not None and not names:
+        sys.exit("--packages: name one package or more (PKG[,PKG...])")
+    vga = getattr(a, "vga", None)
+    if not names and vga != "tcx":
+        return []
+    op = t.get("os_packages")
+    if not op:
+        opt = "--packages" if names else f"--vga {vga}"
+        sys.exit(f"{opt}: {a.target} has no tested way to add packages from its install media (targets that"
+                 f" have: {', '.join(n for n, x in targets.TARGETS.items() if x.get('os_packages'))})")
+    bad = [n for n in names if not PACKAGE.fullmatch(n)]
+    if bad:
+        sys.exit(f"--packages {','.join(bad)}: not a package directory name ({PACKAGE.pattern})")
+    if vga == "tcx":
+        names += op["tcx"]  # the TCX's kernel driver and X server (solaris-tcx-packages.py)
+    names = list(dict.fromkeys(names))
+    if len(names) > MAX_PACKAGES:
+        sys.exit(f"--packages: at most {MAX_PACKAGES} packages")
+    return names
+
+
+def check_vga(t, a):
+    """Refuses (SystemExit) --vga where the target wasn't tested with that framebuffer after its serial
+    install (its "vga_after"), and --dbus-display without --vga."""
+    vga = getattr(a, "vga", None)
+    if getattr(a, "dbus_display", False) and not vga:
+        sys.exit("--dbus-display: only with --vga (the D-Bus display shows the framebuffer)")
+    if not vga:
+        return
+    tested = t.get("vga_after") or []
+    if vga not in tested:
+        sys.exit(f"--vga {vga}: {a.target} was tested with " + (", ".join(tested) if tested else
+                 "its serial console only") + " after the install")
+
+
+def vga_options(t, a):
+    """The `qm set` options --vga (and --dbus-display) set after the install: {option: value}. The D-Bus
+    display also carries the sound where the machine has the CS4231 (SS-5)."""
+    vga = getattr(a, "vga", None)
+    if not vga:
+        return {}
+    dbus = getattr(a, "dbus_display", False)
+    opts = {"vga": f"{vga},display=dbus" if dbus else vga}
+    if dbus and t["profile"].get("machine") == "SS-5":
+        opts["audio0"] = "device=cs4231,driver=dbus"
+    return opts
+
+
 def check_post_install(a):
     """Refuses (SystemExit) --data-mount, --post-install and --local-env where they don't apply: the
     bundle only on the targets it was tested on, onto a data disk mounted on its BASEDIR and big
@@ -338,6 +393,12 @@ def check_post_install(a):
     if local_env and not b.get("shell"):
         sys.exit(f"--local-env: {bundle} brings no login shell")
 
+
+# --packages: SVR4 package directory names on the install CD (abbreviations of up to 9 characters, a
+# per-platform suffix like SUNWtcx.m); typed on the console, so nothing else
+PACKAGE = re.compile(r"[A-Za-z][A-Za-z0-9+-]{0,8}(\.[A-Za-z0-9]{1,4})?")
+MAX_PACKAGES = 32
+VGA_CHOICES = ("cg3", "tcx")  # --vga
 
 DEFAULT_IP, DEFAULT_NETMASK = "10.0.2.15", "255.255.255.0"
 DOMAIN = re.compile(r"(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?", re.I)
@@ -557,7 +618,8 @@ STORED_BY = "lab.py install --check --export (wsh-pve e2e/sparc)"
 # What the stored disk must be: the target's default install, so that the boot test can log in with
 # the default password and the check needs nothing but the first disk
 EXPORT_REFUSED = {"root_password": "--root-password", "user": "--user", "user_password": "--user-password",
-                  "data_disk": "--data-disk", "post_install": "--post-install", "template": "--template"}
+                  "data_disk": "--data-disk", "post_install": "--post-install", "packages": "--packages",
+                  "vga": "--vga", "template": "--template"}
 PACKAGES = ("pve-qemu-kvm", "qemu-server", "pve-manager", "wsh-lab")  # wsh-lab: None when run from a clone
 
 
@@ -735,7 +797,7 @@ def cmd_boot_test(a):
     for k, val in dict(root_password=None, user_password=None, user=None, hostname=meta.get("hostname"), ip=None,
                        netmask=None, gateway=None, dns=None, domain=None, vlan=None, apt_proxy=None, disk_size=None,
                        data_disk=None, data_mount=None, post_install=None, local_env=False, keyboard=None,
-                       timeout=None).items():
+                       timeout=None, packages=None, vga=None, dbus_display=False).items():
         setattr(a, k, getattr(a, k, val))
     a.boot_test = True  # no install: the Debian targets' net_require doesn't apply
     job = Job(a)
@@ -913,8 +975,11 @@ class Scripted:
             v["COMMANDS"] += f"; grep '^{job.a.user}:' /etc/passwd | cut -d: -f1,3-"
         if job.a.data_disk:
             v["COMMANDS"] += f"; prtvtoc /dev/rdsk/{DATA_DISK_DEVICE}s2; df -k {job.data_mount}"
-        if getattr(job.a, "post_install", None):
-            v.update(post_install_checks(job))
+        more = post_install_checks(job) if getattr(job.a, "post_install", None) else {}
+        if getattr(job, "packages", None):
+            pk = media_package_checks(job)
+            more = {k: "\n".join(x for x in (more.get(k), pk[k]) if x) for k in ("MORE_COMMANDS", "MORE_EXPECT")}
+        v.update(more)
         job.phase("check", t["check"]["scenario"], v, t["check"]["timeout"])
 
 
@@ -995,6 +1060,64 @@ def post_install_checks(job):
     return {"MORE_COMMANDS": "\n".join(c for c, _ in pairs), "MORE_EXPECT": "\n".join(rx for _, rx in pairs)}
 
 
+class MediaPackages:
+    """--packages (and the TCX packages of --vga tcx): after the first boot (and --post-install), the
+    target's install CD back in its drive for one more boot (emptied again whatever the boot did),
+    where scenarios/solaris-packages.py adds the packages from its product directory with `pkgadd -n`
+    onto their own BASEDIR and checks each with `pkginfo -q`."""
+
+    def run(self, job):
+        a, t = job.a, job.target
+        op = t["os_packages"]
+        med = next(m for m in t["media"] if m["name"] == op["medium"])
+        volid = job.volids[med["name"]]
+        try:
+            lab.pve_set_medium(a.vmid, med["drive"], volid)
+            job.log(f"packages {','.join(job.packages)}: {volid} in {med['drive']}")
+            save_config(a.vmid, a.out)
+            v = {"ROOT_PASSWORD": job.root_password, "PKGS": " ".join(job.packages), "PRODUCT": op["product"],
+                 "CD": f"c0t{med['drive'][4:]}d0"}
+            job.phase("packages", "solaris-packages.py", v, op["timeout"])
+        finally:
+            lab.pve_set_medium(a.vmid, med["drive"], "none")
+            job.log(f"packages: {med['drive']} emptied again")
+
+
+def media_package_checks(job):
+    """The --check boot's commands for --packages: pkginfo knows every package (by its instance name:
+    SUNWtcx.m is SUNWtcx) and pkgchk finds their files as the packages list them (editable files
+    aside, -n). One console line each."""
+    names = list(dict.fromkeys(p.split(".")[0] for p in job.packages))
+    n, words = len(names), " ".join(names)
+    return {"MORE_COMMANDS": "\n".join([
+        f"n=0; for p in {words}; do pkginfo -q $p && n=`expr $n + 1`; done; echo packages: pkginfo knows $n of {n}",
+        f"n=0; for p in {words}; do pkgchk -n $p >/dev/null 2>&1 && n=`expr $n + 1`; done;"
+        f" echo packages: pkgchk passes $n of {n}"]),
+        "MORE_EXPECT": "\n".join([rf"packages: pkginfo knows {n} of {n}\b", rf"packages: pkgchk passes {n} of {n}\b"])}
+
+
+FRAMEBUFFER_TIMEOUT = 2400  # the reconfigure boot, dtlogin, the shutdown
+
+
+class Framebuffer:
+    """--vga cg3|tcx: the install and the first boots run on ttya (`vga: serial0`: the installers are
+    driven there), then one boot on ttya (scenarios/solaris-framebuffer.py STEP=prepare: a temporary
+    root login on ttya, /reconfigure), the VM's display switched (`qm set --vga`; with --dbus-display
+    `display=dbus` and the CS4231's sound to the D-Bus client), and the reconfigure boot with the
+    console on the framebuffer (STEP=boot): /dev/fb (made by hand where the boot doesn't), dtlogin
+    up, the temporary login removed, `init 5`."""
+
+    def run(self, job):
+        a, t = job.a, job.target
+        v = {"ROOT_PASSWORD": job.root_password}
+        job.phase("fbprepare", "solaris-framebuffer.py", {**v, "STEP": "prepare"}, t["firstboot"]["timeout"])
+        opts = vga_options(t, a)
+        run("qm", "set", a.vmid, *[x for k, val in opts.items() for x in (f"--{k}", val)])
+        job.log("display: " + ", ".join(f"{k} {val}" for k, val in opts.items()))
+        save_config(a.vmid, a.out)
+        job.phase("framebuffer", "solaris-framebuffer.py", {**v, "STEP": "boot", "FB": a.vga}, FRAMEBUFFER_TIMEOUT)
+
+
 def net_vars(job):
     """The network for the first-boot scenario (solaris-firstboot.py)."""
     n = job.net
@@ -1010,6 +1133,8 @@ METHODS = {"scripted": Scripted, "unattended": Unattended}
 class Job:
     """One `lab.py install` run."""
 
+    packages = ()  # package_choice(); a Job made without __init__ (tests) has none
+
     def __init__(self, a):
         self.a = a
         self.target = targets.TARGETS[a.target]
@@ -1020,6 +1145,7 @@ class Job:
         self.data_mount = data_mount(a)
         self.net = network_choice(self.target, a)
         self.apt_proxy = apt_proxy_choice(self.target, getattr(a, "apt_proxy", None))
+        self.packages = package_choice(self.target, a)
         self.started = datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0)
         self.t0 = time.time()
         self.phases = []
@@ -1052,9 +1178,22 @@ class Job:
             lines.append(f"data_disk={DATA_DISK_DEVICE} {self.a.data_disk}G on {self.data_mount}")
         if getattr(self.a, "post_install", None):
             lines.append(f"post_install={self.a.post_install}" + (" local_env" if self.a.local_env else ""))
+        if self.packages:
+            lines.append(f"packages={','.join(self.packages)} (from {self.target['os_packages']['product']})")
+        if getattr(self.a, "vga", None):
+            lines.append(f"vga={vga_options(self.target, self.a)['vga']}")
         if self.a.user:
             lines.append(f"user={self.a.user}")
         return "\n".join(lines)
+
+    def console_text(self):
+        """Where the finished VM's console is: the target's (serial0), or with --vga the framebuffer."""
+        vga = getattr(self.a, "vga", None)
+        if not vga:
+            return self.target["login"]["console"].replace("<vmid>", str(self.a.vmid))
+        dbus = " and the D-Bus display" if getattr(self.a, "dbus_display", False) else ""
+        return (f"the {vga} framebuffer in the VM's console (VNC{dbus}) with dtlogin; serial0 has no login"
+                " (root logs in on the console only)")
 
     def disk_text(self):
         d = self.disk
@@ -1119,13 +1258,15 @@ class Job:
             lines.append("These passwords are public lab defaults (targets.py): change them before this VM is"
                          " reachable from anywhere untrusted.")
         lines += [
-            f"Console: {login['console'].replace('<vmid>', str(a.vmid))}",
+            f"Console: {self.console_text()}",
             f"Hostname: {self.hostname}",
             f"Network: {self.net_text()}",
             f"Disk: {self.disk_text()}" + (f"; data disk {DATA_DISK_DEVICE} ({DATA_DISK_BUS}) {a.data_disk} GiB on"
                                          f" {self.data_mount}" if a.data_disk else ""),
             f"Marker: {t.get('marker', '/etc/wsh-lab-target')}",
         ]
+        if self.packages:
+            lines.append(f"Packages: {', '.join(self.packages)} (from the install CD, {self.target['os_packages']['product']})")
         if getattr(a, "post_install", None):
             lines.append(f"Post-install: {a.post_install} ({targets.POST_INSTALL[a.post_install]['title']})"
                          + ("; PATH in /etc/profile, the user's login shell bash (root's stays /sbin/sh)"
@@ -1169,6 +1310,8 @@ def cmd_install(a):
         if not 1 <= a.data_disk <= 32:
             sys.exit("--data-disk takes 1-32 (GiB)")
     check_post_install(a)
+    package_choice(t, a)  # refuses --packages and --vga tcx where there is no tested way
+    check_vga(t, a)
     problems = export_problems(a)  # before the install: a refused export mustn't cost hours first
     if problems:
         sys.exit("\n".join(problems))
@@ -1216,8 +1359,12 @@ def cmd_install(a):
         method.firstboot(job)
         if a.post_install:
             PostInstall().run(job)
+        if job.packages:
+            MediaPackages().run(job)
         if a.check:
             method.check(job)
+        if a.vga:
+            Framebuffer().run(job)
         run("qm", "set", a.vmid, "--description", job.description())
         if getattr(a, "export", None):
             result["stored"] = export_disk(job)
@@ -1237,7 +1384,8 @@ def cmd_install(a):
                 destroy_vm(a.vmid)
                 job.log(f"VM {a.vmid} destroyed (--keep-on-failure keeps it)")
     result.update(elapsed=round(time.time() - job.t0, 1), phases=job.phases,
-                  media=[{k: r[k] for k in ("name", "volid", "size", "sha256", "state")} for r in job.media])
+                  media=[{k: r[k] for k in ("name", "volid", "size", "sha256", "state")} for r in job.media],
+                  packages=job.packages, vga=vga_options(t, a) or None)
     with open(os.path.join(a.out, "result.json"), "w", encoding="utf-8") as f:
         json.dump(result, f, indent=2)
     print(summary(job, result))
@@ -1260,7 +1408,7 @@ def summary(job, result):
                    if t["login"].get("password") is False else
                    f"   login:    {t['login']['user']} / {job.root_password}"
                    + (f", {a.user} / {job.user_password}" if a.user else "") + "  (public lab defaults)"),
-                  f"   console:  {t['login']['console'].replace('<vmid>', a.vmid)}",
+                  f"   console:  {job.console_text()}",
                   f"   hostname: {job.hostname}; marker {t.get('marker', '/etc/wsh-lab-target')}",
                   f"   network:  {job.net_text()}",
                   f"   start:    qm start {a.vmid}" + ("  (a template: clone it first)" if a.template else "")]
@@ -1284,6 +1432,10 @@ def cmd_targets(a):
             bundles = [b for b, p in targets.POST_INSTALL.items() if name in p["targets"]]
             if bundles:
                 print(f"{'':20} --post-install {' | '.join(bundles)} (with --data-disk; local media)")
+            if t.get("os_packages"):
+                print(f"{'':20} --packages PKG[,PKG...] (from {t['os_packages']['product']} on its install CD)")
+            if t.get("vga_after"):
+                print(f"{'':20} --vga {' | '.join(t['vga_after'])} [--dbus-display] (after the serial install)")
         else:
             print(f"{'':20} blocked: {t['blocked']}")
     print(f"\nlogin of an installed target: root / {targets.DEFAULT_ROOT_PASSWORD} unless --root-password"
@@ -1387,6 +1539,15 @@ def add_commands(sub):
     i.add_argument("--local-env", action="store_true",
                    help="with --post-install: /usr/local/bin and sbin on PATH (/etc/profile, the user's .profile), "
                         "MANPATH, and bash as --user's login shell (root keeps /sbin/sh)")
+    i.add_argument("--packages", metavar="PKG[,PKG...]",
+                   help="Solaris 2.6 and 7: after the first boot, add these packages from the target's own install CD"
+                        " (Solaris_2.x/Product) onto their own BASEDIR, e.g. SUNWaudmo,SUNWxwoft; --check verifies"
+                        " them with pkginfo and pkgchk")
+    i.add_argument("--vga", choices=VGA_CHOICES,
+                   help="Solaris 2.6 and 7 on the SS-5: install on the serial console, then switch the VM to this"
+                        " framebuffer with a reconfigure boot, /dev/fb and dtlogin (tcx adds its packages from the CD)")
+    i.add_argument("--dbus-display", action="store_true",
+                   help="with --vga: vga <type>,display=dbus (on the SS-5 also audio0 device=cs4231,driver=dbus)")
     i.add_argument("--check", action="store_true", help="boot once more, log in and check the marker")
     i.add_argument("--export", metavar="DIR",
                    help="with --check, when it passes: copy the first disk to DIR/install-<target>.raw (atomically,"
