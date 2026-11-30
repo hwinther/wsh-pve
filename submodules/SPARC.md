@@ -1366,7 +1366,7 @@ switches (fork, exec, pipe), on both machines.
   either. `pmc` is no longer needed to idle on SS-5.
 - More than one CPU for Solaris only with 0019 (before, it hangs), on SS-10/SS-20 with OpenBIOS, and
   only for parallel work: one job runs slower and every vCPU takes a host core even when idle ("SMP").
-  NetBSD's MP kernel works with 2 CPUs (not benchmarked).
+  NetBSD's MP kernel works with 2 and 4 CPUs (soaked in the `smp` matrix, "SMP"; not benchmarked).
 - RAM: 256 MB on SS-5 (QEMU's limit), up to 2048 MB on SS-10/SS-20 with OpenBIOS since `wsh/0143` and
   OpenBIOS 0040 (512 MB before; "More than 512 MB on SS-10 and SS-20"); 512 shows no speed benefit
   over 256 in this benchmark.
@@ -1462,6 +1462,28 @@ another (N x the 1-CPU time) divided by N copies at once on N CPUs:
   one boot each).
 - So more than one CPU pays only for guests that run several CPU-bound processes at once (builds,
   batch jobs); for one interactive user one CPU is faster and idles at 3% instead of 100% per vCPU.
+
+**NetBSD 11.1 `GENERIC.MP`** (`scenarios/netbsd-smp-soak.py`, the `smp` matrix cases
+`smp-netbsd111-ss20-2cpu` and `-4cpu`): the stored disk of the install target `netbsd111-sparc-ss20`
+(GENERIC, one CPU) boots once with the 11.1 CD attached, the scenario puts the CD's
+`sparc/binary/kernel/netbsd-GENERIC.MP.gz` in place as `/netbsd` and reboots (NetBSD's `reboot` goes
+back through OpenBIOS to the disk), then checks `hw.ncpu`, `cpu0: booting secondary processors`, the
+host CPU at the idle shell, and soaks: N + 1 shell loops (an `awk` loop, a `tar` of `/bin` through
+`gzip`/`gunzip` with its `cksum` checked, a 10 MB write with `sync`, a fork loop of `expr`) for
+`SOAK=600`, with a 64 MB write + `sync` and `hw.ncpu` from the console every 300 s, and every CPU's
+user + nice + sys share of `kern.cp_time.N` over the soak. SS-20, OpenBIOS, 256 MB, pve-qemu-kvm
+11.1.3-4+wsh39, the lab host otherwise idle when checked (2026-11-30):
+
+| CPUs | `hw.ncpu` | Idle, QEMU host CPU | Soak | Rounds (all loops) | `cksum` errors | 64 MB write + `sync` | Busy per CPU (`cp_time`) | QEMU during the soak | Result |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 2 | 2 | 5.2% of a core | 616 s | 316 | 0 | 8.5 s, 8.6 s | 89%, 98% | 194% | passed |
+| 4 | 4 | 11.4% (a first run 11.5%) | 620 s | 383 | 0 | 10.6 s, 11.9 s | 76%, 95%, 95%, 95% | 355% | passed |
+
+CPU 0 is the least busy: it takes the device interrupts, and interrupt time doesn't count as busy
+here. NetBSD idles through the APC with any number of CPUs (QEMU's `solaris-smp-idle` doesn't match
+it), so idle grows by a few percent per vCPU instead of a core per vCPU as with Solaris before 0023.
+The matrix cases fail above 10% (2 CPUs) and 20% (4 CPUs). A first 2-CPU run with `SOAK=120` passed
+too (66 rounds, idle 4.7%).
 
 **One CPU** loses nothing with 0019: `bench-disk.py` on SS-20 and SS-5 (OpenBIOS) with the binaries
 with and without it, one boot each, host load 1.0-2.0: Dhrystone 923.8 / 923.2 (SS-20) and 956.2 /
