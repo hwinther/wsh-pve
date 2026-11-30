@@ -74,6 +74,8 @@ the recordings (`serial.cast`, `serial.fast.cast` and, with a framebuffer, `fb.w
 | `cg3-display.py` | the cg3 at the size `RES` gives, console on the framebuffer: the PROM banner and, with `DISK`, Solaris to `console login:` (first-boot questions answered by OCR), each screenshot checked for that size and for not being blank | banner: seconds; disk: ~4 min |
 | `fb-display.py` | cg3 or TCX (`VGA`, `RES=1024x768x24` for TCX's 24-bit mode), console on the framebuffer: the banner, Solaris to its login prompt and, with `X=1`, dtlogin, a root login into CDE, the depth (`DEPTH`), the keyboard (`INPUT`), idle CPU (`IDLE`), a drawing benchmark (`BENCH`, `ACCEL` counts TCX's blitter writes) and a soak (`SOAK`); `EXPECT=console` checks why X doesn't start instead. Its checks run on a ttya shell, so the disk needs `PREPARE=1` (or `solaris-tcx-packages.py TTYA_LOGIN=1` first) | X: ~4-5 min; `BENCH=3`: ~8 min |
 | `fb-bell.py` | BEL on the cg3 console (keyboard and framebuffer): `7 emit` at the OpenBIOS prompt, then `GUEST` (`solaris`/`sunos4`: `boot disk:a -s`; `netbsd`: a root login) echoes a BEL in its shell, then three; the screenshots show whether the screen inverted and came back, OCR whether the shell answered. `EXPECT=hang` shows the hang of firmware without openbios 0026 (with `info registers`, `$tbr` and the firmware's tick count, `TICKS_SYM`); `LOOP=1` times the firmware's wait loop. Not in a matrix | ~2 min |
+| `solaris-packages.py` | adds `PKGS` from the install CD's `PRODUCT` directory to an installed Solaris (`pkgadd -n` with an admin file, each package's own BASEDIR), checks each with `pkginfo -q`, shuts down; `lab.py install --packages` | ~3 min for two small packages |
+| `solaris-framebuffer.py` | `STEP=prepare`: a temporary root login on ttya and `/reconfigure` on an installed Solaris (on ttya); `STEP=boot` (`VGA`/`CONSOLE=fb`): the reconfigure boot on the framebuffer, `/dev/fb` checked (linked by hand when missing), dtlogin on the screen, the temporary login removed; `lab.py install --vga` | ~2 min each |
 | `solaris-tcx-packages.py` | adds the TCX packages (SUNWtcx.m, SUNWtcxow, SUNWtcxu) to an installed Solaris from its CD and touches `/reconfigure`; `TTYA_LOGIN=1` also gives root a login on ttya while the console is on the framebuffer | ~3-4 min |
 | `idle.py` | boots an installed disk, logs in, then measures QEMU's host CPU use over `SECONDS` (`CPU_BELOW`/`CPU_ABOVE` set the limits), checks that the guest clock kept time, times a CPU-bound command (`BUSY`), the echo of `true` and ten `sleep 1`; the numbers go to `result.json` (`metrics`) | ~3-4 min |
 | `niagara-boot.py` | `-M niagara` (sun4v) with an OpenSPARC T1 firmware set the user supplies (`FW`, never in the image): OpenBoot's `ok`, with `DISK` the T1 archive's `disk.s10hw2` to a root shell and `init 5`, with `ISO` a Solaris 10 DVD to the text installer (`WALK` walks on through its screens); skipped (exit 0, `status` "skipped: ...") when the firmware isn't there. See `submodules/SPARC.md`, "sparc64: niagara (sun4v)" | `ok`: 1 s; disk: ~2 min; installer: ~4-5 min |
@@ -2761,6 +2763,70 @@ nor `~/.profile` was read (now `su - lab -c '$SHELL -l -c "which bash"'`). Not t
 disk with the post-install (the data disk is the same either way), DHCP, and a reboot of the
 finished VM by hand beyond the post-install and check boots, which both mount `/usr/local` from
 `/etc/vfstab`.
+
+### Packages from the install CD
+
+`--packages PKG[,PKG...]` adds packages from the target's own install CD on top of its software
+group (End User System Support leaves out, among others, `SUNWaudmo`, the audio demo programs and
+sounds, and `SUNWxwoft`, the optional X fonts). Targets offer it through `os_packages` in
+`targets.py` (the medium, its product directory `Solaris_2.x/Product`, the TCX packages for `--vga
+tcx`, the phase's timeout); only `sol26-ss5` and `sol7-ss5` have it, the others refuse the option
+before a VM is made. `install.package_choice()` checks the names (package directory names, at most
+32, each once).
+
+After the first boot (and `--post-install`) `install.MediaPackages` puts the install CD back into its
+drive (`scsi6`) for one boot and empties the drive again whatever that boot did.
+`solaris-packages.py` logs in, makes the drive's device nodes (`drvconfig; disks`: without them
+`mount` says `No such device` on a system whose first boot had no CD in the drive, which was the case
+in the lab), stops vold, mounts slice 0 by hand (`mount -F hsfs -o ro`), checks that each package is
+on the CD (`<pkg>/pkgmap`), runs `pkgadd -n -a <admin> -d <product> <pkg>` per package with the
+post-install's admin file (`_sparc32.PKGADD_ADMIN`, `basedir=default`: the package's own
+BASEDIR, so `SUNWaudmo` (BASEDIR `/`) lands in `/usr/demo` and `SUNWxwoft` in `/usr/openwin`), and
+`pkginfo -q` for each afterwards. Exit codes 0, 10 and 20 count as added; pkgadd's output is in
+`/var/sadm/wsh-lab-packages.log`. The marker gets `packages=<list> (from <product>)`, and `--check`
+runs `pkginfo -q` and `pkgchk -n` over the list (`install.media_package_checks()`, one console line
+each).
+
+### A framebuffer after the install
+
+`--vga cg3` (targets with `vga_after`: `sol26-ss5`, `sol7-ss5`) moves a finished install from the
+serial console to the cg3 (`install.Framebuffer`, `solaris-framebuffer.py`):
+
+1. `STEP=prepare`, still on ttya: a temporary root login on ttya for the next boot (the same
+   `/etc/ttya-login` and `inittab` entry as `solaris-tcx-packages.py TTYA_LOGIN=1`, now
+   `_sparc32.TTYA_LOGIN_SCRIPT`; `/etc/default/login` saved and its `CONSOLE=` commented out), and
+   `touch /reconfigure`.
+2. `qm set --vga cg3` (with `--dbus-display`: `cg3,display=dbus` and, on the SS-5, `audio0:
+   device=cs4231,driver=dbus`).
+3. `STEP=boot`: OpenBIOS puts its console on the framebuffer, the reconfigure boot runs there, and the
+   scenario logs in on the ttya login. `/dev/fb` must be a character device whose link names the
+   driver (`cgthree`); if the boot didn't make it, the scenario loads and links it by hand
+   (`modload`, `drvconfig -i cgthree; devlinks`, `ln -s fbs/cgthree0 /dev/fb`, dtlogin restarted;
+   metric `fb_link` says which). Then dtgreet must run, the screen must not be blank and OCR must find
+   dtlogin's "user name". The temporary login is removed, `/etc/default/login` restored
+   (`CONSOLE=/dev/console` checked), and `init 5` (its messages go to the framebuffer).
+
+On Solaris 2.6 under OpenBIOS the reconfigure boot alone makes `/dev/fb` (`/dev/fb ->
+/devices/iommu@0,10000000/sbus@0,10001000/cgthree@3,0:cgthree0`, and `/dev/fbs/cgthree0`;
+`cgthree0: resolution 1024 x 768` in `/var/adm/messages`), so the by-hand path wasn't needed there.
+It is kept for firmware where cgthree doesn't attach by itself (Solaris 2.5.1 on the SS-600MP's Sun
+PROM needed it by hand).
+
+`--vga tcx` is in the code (the TCX packages from `os_packages["tcx"]` through `--packages`) but no
+target lists `tcx` in `vga_after` yet: not tested. `--dbus-display` only writes the VM config; the
+lab runs its own QEMU, so it was not run through qemu-server.
+
+Tested 2026-11-30 in the lab (`labopts-lab` image: this branch's `e2e/sparc` on the lab image with
+pve-qemu-kvm 11.1.3-4+wsh39), with a test driver that runs install.py's own flow (`Scripted.install`,
+`firstboot`, `MediaPackages`, `check`, `Framebuffer`) against the lab's QEMU instead of a PVE VM (qm
+calls turned into the next phase's CD and `VGA`/`CONSOLE`; not in the repository). Not run through
+PVE (`lab.py install` on a node).
+
+| Run | Result | Time |
+| --- | --- | --- |
+| `sol26-ss5 --disk-size 9G --packages SUNWaudmo,SUNWxwoft --vga cg3 --check` | passed (install and first boot in one run; the packages boot failed with `mount: No such device`, fixed with `drvconfig; disks`, and the run went on from the packages phase on the same disk): both packages added; the check: `pkginfo knows 2 of 2`, `pkgchk passes 2 of 2`, 37 files in `/usr/demo/SOUND/sounds/*.au`, `SUNWaudmo` BASEDIR `/` and no `/usr/local/demo`, `SUNWxwoft` BASEDIR `/usr`; the cg3 boot: `/dev/fb` from the reconfigure boot, `Xsun` and `dtgreet` running, dtlogin's "Welcome to sol26-ss5" screenshot, `CONSOLE=/dev/console` again | install 422 s, first boot 215 s, packages 184 s, check 125 s, fbprepare 120 s, framebuffer 122 s (17.5 min) |
+| `sol7-ss5 --disk-size 9G --packages SUNWaudmo,SUNWxwoft --vga cg3 --check` | passed in one run (`SunOS sol7-ss5 5.7 Generic_106541-02`): the same checks as on 2.6 (`pkginfo knows 2 of 2`, `pkgchk passes 2 of 2`, 37 sounds in `/usr/demo/SOUND/sounds`, BASEDIRs `/` and `/usr`); the reconfigure boot made `/dev/fb` (`cgthree0: resolution 1024 x 768`), dtlogin "Welcome to sol7-ss5" | install 333 s, first boot 194 s, packages 154 s, check 108 s, fbprepare 104 s, framebuffer 103 s (16.6 min) |
+| the finished `sol26-ss5` disk booted once more (`cg3-display.py`, no ttya login any more) | passed: the banner and then dtlogin's "Please enter your user name" on the cg3, 69 s after QEMU's start | 1.2 min |
 
 ### Network
 

@@ -28,15 +28,13 @@ CD only; nothing from it is copied into the evidence beyond the console output.
 """
 import re
 
-from _sparc32 import DEFAULTS as BASE, login, power_off, prom_boot, qemu_args as sparc32_args
+from _sparc32 import DEFAULTS as BASE, PKGADD_ADMIN, login, power_off, prom_boot, qemu_args as sparc32_args
 
 DEFAULTS = {**BASE, "VGA": "none", "BOOT": "c", "NO_CD": "1", "ROOT_PASSWORD": "", "BUNDLE": "", "CD": "",
             "DIR": "", "DATA_DISK": "", "BASEDIR": "/usr/local", "USER": "", "LOCAL_ENV": "", "LOGIN_SHELL": ""}
 ADMIN = "/var/sadm/wsh-lab-admin"
 # pkgadd -a: nothing is asked; the packages go where their BASEDIR says (basedir=default)
-ADMIN_LINES = ["mail=", "instance=overwrite", "partial=nocheck", "runlevel=nocheck", "idepend=nocheck",
-               "rdepend=nocheck", "space=nocheck", "setuid=nocheck", "conflict=nocheck", "action=nocheck",
-               "basedir=default"]
+ADMIN_LINES = PKGADD_ADMIN
 
 
 def qemu_args(v, out):

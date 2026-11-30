@@ -653,7 +653,9 @@ Options: `--storage` (the VM's disk, `local`), `--media-storage` (`local`), `--b
 `--vlan`, `--ip` (an address or `dhcp`), `--netmask`, `--gateway`, `--dns`, `--domain` (see "Network"),
 `--name`, `--hostname`, `--disk-size` (`3G`, the default, or `9G`: see "Disk size"), `--data-disk GIB`
 (a second disk, mounted on `/data`, or `/usr/local` with `--data-mount /usr/local`; Solaris only),
-`--post-install sun26gnu` and `--local-env` (Solaris 2.6 and 7: see "Packages under /usr/local"), `--root-password`, `--user NAME` (and `--user-password`; a non-root
+`--post-install sun26gnu` and `--local-env` (Solaris 2.6 and 7: see "Packages under /usr/local"),
+`--packages PKG[,PKG...]` (`sol26-ss5`, `sol7-ss5`: see "Packages from the install CD"), `--vga cg3`
+and `--dbus-display` (`sol26-ss5`, `sol7-ss5`: see "A framebuffer after the install"), `--root-password`, `--user NAME` (and `--user-password`; a non-root
 user with its home under `/export/home`; SunOS 4.1.4: `/home/<host>`; NetBSD, Red Hat and Debian: `/home`), `--apt-proxy URL` (Debian 4.0: an HTTP proxy for the packages the installer fetches; also
 `WSH_LAB_APT_PROXY`), `--check` (boot once more, log in with the documented
 password and check the marker), `--template` (convert the finished VM to a template),
@@ -676,9 +678,15 @@ What it does:
    `/etc/wsh-lab-target`, adds the optional user, shuts down with `init 5`.
 6. With `--post-install`, boots once more with the package CD in a drive of its own, adds the
    packages to the data disk (and with `--local-env` sets up `PATH` and the user's shell), shuts
-   down and removes the drive (see "Packages under /usr/local").
-7. With `--check`, boots again, logs in as root with the password and checks the marker.
-8. Writes the login, console, host name, network, marker and media into the VM's notes
+   down and removes the drive (see "Packages under /usr/local"). With `--packages`, boots once more
+   with the install CD back in its drive and adds those packages from it (see "Packages from the
+   install CD").
+7. With `--check`, boots again, logs in as root with the password and checks the marker (and the
+   packages).
+8. With `--vga`, moves the console from the serial port to the framebuffer: one boot to prepare, the
+   VM's display switched, a reconfigure boot that must end at dtlogin (see "A framebuffer after the
+   install").
+9. Writes the login, console, host name, network, marker and media into the VM's notes
    (description), optionally converts it to a template, and prints a summary.
 
 While it runs the tool owns the VM's serial console: close `qm terminal` and the web console's
@@ -703,7 +711,7 @@ wsh-lab boot-test tribblix-m34-sun4u --disk /mnt/os/disks/install-tribblix-m34-s
 ```
 
 `--export` stores only the target's default install (it refuses `--root-password`, `--user`,
-`--data-disk`, `--post-install` and `--template`) and never replaces a file it didn't write itself.
+`--data-disk`, `--post-install`, `--packages`, `--vga` and `--template`) and never replaces a file it didn't write itself.
 `boot-test` takes `--storage`, `--bridge`, `--name`, `--out` and `--keep` (keep the VM, stopped).
 
 ## Disk size
@@ -798,6 +806,64 @@ Measured (2026-11-18, the PVE test container, other installs running at the same
 post-install boot took 6 to 7.5 minutes, 4 to 5 of them adding the packages; with `--check` the whole
 `sol26-ss20` install took 24.6 minutes, `sol26-ss5` 23.8, `sol7-ss20` 23.2 and `sol7-ss5` 21.7. `/usr/local` then
 holds 164 MB (`df -k`: 168050 KB used).
+
+### Packages from the install CD
+
+The software group the installer puts on (End User System Support) leaves out packages that are on
+the same CD, for example `SUNWaudmo` (the audio demo programs and their sound files) and
+`SUNWxwoft` (the optional X fonts, which SimCity among others needs). `--packages` adds them after
+the first boot, from the target's own install CD, so no other medium is needed:
+
+```sh
+wsh-lab install sol26-ss5 --vmid 120 --disk-size 9G --packages SUNWaudmo,SUNWxwoft --check
+```
+
+- Tested on `sol26-ss5` (from `Solaris_2.6/Product`) and `sol7-ss5` (`Solaris_2.7/Product`); other
+  targets refuse it before a VM is made. The names are the package directories on the CD (a
+  per-platform package by its directory, for example `SUNWtcx.m`); `ls` the CD's `Product`
+  directory to see what is there.
+- The CD goes back into its drive (`scsi6`) for one more boot and is ejected again, also when that
+  boot fails. Each package is added with `pkgadd -n` and an admin file, so nothing asks, onto the
+  package's own base directory: `SUNWaudmo` puts its files in `/usr/demo` (its sounds in
+  `/usr/demo/SOUND/sounds`), `SUNWxwoft` in `/usr/openwin`. pkgadd's output is in
+  `/var/sadm/wsh-lab-packages.log` in the guest. A package that isn't on the CD, fails to add or
+  isn't known to `pkginfo` afterwards fails the install.
+- The packages go into `/usr`, which has 57 MB (2.6) to 72 MB (7) free after the install on both
+  disk sizes; `SUNWaudmo` and `SUNWxwoft` together take about 7 MB.
+- The marker has a `packages=` line, and with `--check` the check boot also runs `pkginfo -q` and
+  `pkgchk -n` for each package.
+
+Measured in the lab (2026-11-30, the lab's own QEMU with the published `pve-qemu-kvm` 11.1.3-4+wsh39,
+not through PVE): the packages boot for `SUNWaudmo,SUNWxwoft` took 2.5 to 3 minutes on `sol7-ss5` and
+`sol26-ss5`; afterwards `/usr/demo/SOUND/sounds` holds 37 `.au` files.
+
+### A framebuffer after the install
+
+The installers are driven on the serial console, so every target installs with `vga: serial0`.
+`--vga cg3` switches the finished VM to the cg3 framebuffer, with the console and dtlogin on it:
+
+```sh
+wsh-lab install sol26-ss5 --vmid 120 --vga cg3 --check
+```
+
+After the install (and `--packages`, `--check`) the tool boots once more on the serial console to
+prepare (a temporary root login on the serial port, `touch /reconfigure`), sets the VM's `vga` to
+`cg3`, and boots again: a reconfigure boot that attaches the cg3 driver and makes `/dev/fb`. On the
+temporary serial login it checks that `/dev/fb` is the cg3 (and links it by hand, `drvconfig -i
+cgthree; devlinks`, where the boot didn't), waits for dtlogin on the framebuffer, removes the
+temporary login again (root logs in on the console only, as before) and shuts down. The VM then
+starts straight into dtlogin in the VM's console (VNC); the serial port has no login any more.
+
+- Tested on `sol26-ss5` and `sol7-ss5` with `cg3`; other targets and `tcx` are refused for now (the
+  TCX also needs its packages, which `--vga tcx` would add from the CD the way `--packages` does).
+- `--dbus-display` sets `vga: cg3,display=dbus` and `audio0: device=cs4231,driver=dbus`, so a
+  client of the D-Bus display gets the picture and the SS-5's sound (see the [display reference](/reference/display/#d-bus-display)).
+  It needs the D-Bus display set up on the node; the tool only writes the VM's config.
+- The notes' `Console:` line names the framebuffer, and the marker has a `vga=` line.
+
+Measured in the lab (2026-11-30, as above): on both `sol26-ss5` and `sol7-ss5` the reconfigure boot
+made `/dev/fb` by itself, the two extra boots took 3.5 to 4 minutes together, and the finished disk
+boots straight to dtlogin in about 70 seconds.
 
 ## Network
 
