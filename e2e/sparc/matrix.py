@@ -107,6 +107,13 @@ MATRICES = {
         # 2048 MB (pve-qemu wsh/0143, openbios 0040)
         ("smp-sol26-openbios-ss20-2cpu-2048m", "smp-soak.py", SOL26SS20, None,
          {**BENCH, "MACHINE": "SS-20", "SMP": "2", "SOAK": "600", "MEM": "2048"}),
+        # netbsd-smp-soak.py: the stored disk of the install target netbsd111-sparc-ss20 (root password
+        # targets.DEFAULT_ROOT_PASSWORD) with the CD's GENERIC.MP kernel put in place by the scenario;
+        # hw.ncpu, the idle host CPU (~5% of a core with 2 CPUs, ~12% with 4) and the soak with writes +
+        # sync (submodules/SPARC.md, "SMP")
+        *[(f"smp-netbsd111-ss20-{n}cpu", "netbsd-smp-soak.py", "install-netbsd111-sparc-ss20.raw",
+           "other-os/NetBSD-11.1-sparc.iso", {"ROOT_PASSWORD": "wshlab", "SMP": str(n), "SOAK": "600",
+            "CPU_BELOW": below}) for n, below in ((2, "10"), (4, "20"))],
     ],
     # cg3 sizes (needs a package with the cg3 patches): OpenBIOS banner and the 2.6 disk to its login
     # prompt with the console on the framebuffer, each screenshot checked for the size; the Sun PROM
