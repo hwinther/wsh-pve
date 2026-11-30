@@ -304,6 +304,27 @@ At the larger Glide resolutions every part passes `-check` from DOS too (640x480
 
 The tunnel is the slowest part: about 1500 triangles a frame, each `grDrawTriangle` a call through the FIFO. The Windows program hasn't been run in a Windows guest yet (Glide 2, Glide 3 and OpenGL through the wrappers are for the lab's Windows 98 harness). Its OpenGL part was run under Wine with Wine's own `OPENGL32.DLL` on the host's Mesa, not through the pass-through: it passes `-check` at all three resolutions there, which exercises the program's start-up without a C runtime, its WGL window and context, and the OpenGL backend.
 
+## Games
+
+Four small games of our own use the same pass-through. Each is one program that generates its textures, meshes and sound itself and has no data files: `wshspace` (space exploration and asteroid mining), `wshracer` (a hover racer), `wshkeep` (a dungeon crawler) and `wshcnc` (Commit Wars, real-time strategy). Like the other downloads for the pass-through, they are assets of the `qemu-3dfx-drivers-<shortsha>` release on the [releases page](https://github.com/hwinther/wsh-pve/releases). No package installs them: `wsh-openglide` has only the host libraries, `libglide2x.so` and `libglide3x.so`.
+
+| Asset | Contents |
+| --- | --- |
+| `wshgames-<shortsha>.zip` | one directory per game: the Windows 9x/ME/2000/XP program (`WSHSPACE.EXE` and so on: Glide 2, Glide 3 or OpenGL), the DOS program in `DOS` (Glide 2; all but wshspace also take `-api glide3`) and the game's README |
+| `wshgames-linux-<shortsha>.tar.gz` | the four i386 Linux programs (Glide 2 through `libglide.so.2`, glibc 2.0 or later) with their READMEs |
+| `wsh-games-<shortsha>.iso` | a CD with the zip's files in its root directory and the Linux programs in `LINUX`: ISO 9660 level 1 (8.3 names, for DOS), Joliet and Rock Ridge, volume name `WSHGAMES` |
+
+To use the CD in a VM, put the ISO on a storage with the **ISO image** content type and select it in the VM's CD/DVD drive. DOS also needs a CD-ROM driver and MSCDEX or SHSUCDX.
+
+The guest drivers are not included. Install the ones for the host binary's revision first, as [Installing the guest drivers](#installing-the-guest-drivers) says. Two cases need a copy of the game on the guest's hard disk, because a driver file can't be put next to the program on a CD:
+
+- **OpenGL on Windows**: copy the game and put qemu-3dfx's `OPENGL32.DLL` next to its EXE.
+- **DOS**: copy the game's `DOS` directory, put `GLIDE2X.DXE` (`GLIDE3X.DXE` for `-api glide3`) in it, and start the game from that directory. `CWSDPMI.EXE` must be there or on the `PATH`.
+
+On **Linux**, install `libglide.so.2` as in [Linux guests](#linux-guests) and run the program as root from a text console. `-hostgl` runs the Windows programs on the system's own OpenGL in a window, with no drivers and no 3DFX/Mesa option.
+
+A new build with the same qemu-3dfx pin replaces the files in the release. The `README` at the top of each asset has the wsh-pve commit it was built from. `make 3dfx-games 3dfx-games-package` builds them in a checkout into `build/wshgames`. Run `make 3dfx-linux-glide` first to link the Linux programs against that library, as CI does.
+
 ## How the host binary is built
 
 The 3dfx binary is built from the same QEMU tree as the rest of `pve-qemu-kvm` (Proxmox's patches and the WSH ones), plus qemu-3dfx's Glide and Mesa devices and a port of its QEMU patch (upstream's targets QEMU 9.2; the port is `submodules/pve-qemu-qemu-3dfx.patch` in wsh-pve). The host binary, the release notes and the `qemu-3dfx-drivers-<shortsha>` release of a build all name the commit the `qemu-3dfx` submodule is pinned to.

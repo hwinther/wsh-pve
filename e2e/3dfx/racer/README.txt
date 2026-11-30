@@ -41,6 +41,12 @@ into `build/wshracer/{windows,dos,linux}`:
      and screenshot generation without an X server.
 
 
+Download
+--------
+Published builds (all four games, as a zip, a Linux tarball and a CD image, wsh-games-<rev>.iso)
+are in the qemu-3dfx-drivers-<rev> releases: https://github.com/hwinther/wsh-pve/releases
+
+
 Circuits & Controls
 -------------------
 Four distinct procedural 3D spline circuits with superelevated banked turns,

@@ -27,6 +27,10 @@ Targets
   wshspace          i386 Linux (glibc 2.0+): Glide 2 through libglide.so.2; evdev + termios
                     input, OSS /dev/dsp stereo synth audio
 
+Download
+  Published builds (all four games, as a zip, a Linux tarball and a CD image, wsh-games-<rev>.iso)
+  are in the qemu-3dfx-drivers-<rev> releases: https://github.com/hwinther/wsh-pve/releases
+
 Controls
   Arrows / Mouse    Pitch & yaw (press V to toggle mouse flight on Windows/DOS)
   W / S             Increase / decrease forward thrust & brake (+ / - step throttle)

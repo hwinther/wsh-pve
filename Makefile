@@ -578,6 +578,22 @@ clean-qemu-3dfx:
 		sh -c "apt-get update -qq && apt-get install --no-install-recommends --assume-yes -qq gcc gcc-multilib binutils > /dev/null && bash /src/e2e/3dfx/cnc/build-linux.sh /out $$lib"; \
 	ls -la build/wshcnc/*
 
+# The four games above, and what the qemu-3dfx-drivers release has of them, into build/wshgames:
+# wshgames-<rev>.zip (Windows and DOS), wshgames-linux-<rev>.tar.gz and wsh-games-<rev>.iso (a CD of
+# both for VMs), where <rev> is the qemu-3dfx pin as in the drivers' names. 3dfx-games-package
+# packages what is in build/ (e2e/3dfx/games/package.sh, which checks the ISO) and builds nothing.
+.PHONY: 3dfx-games 3dfx-games-package
+3dfx-games: 3dfx-space 3dfx-racer 3dfx-keep 3dfx-cnc
+3dfx-games-package:
+	set -e; \
+	rev=$$(git -C submodules/qemu-3dfx rev-parse --short=7 HEAD); \
+	commit=$$(git rev-parse HEAD); \
+	mkdir -p build/wshgames; \
+	$(DOCKER) run $(DOCKER_ARG) --rm -v $(CURRENT_DIR):/src:ro -v $(CURRENT_DIR)/build/wshgames:/out \
+		debian:$(DEBIAN_TAG) \
+		sh -c "apt-get update -qq && apt-get install --no-install-recommends --assume-yes -qq zip genisoimage > /dev/null && bash /src/e2e/3dfx/games/package.sh $$rev $$commit /src/build /out"; \
+	ls -la build/wshgames
+
 # The optional wsh-lab package (packages/wsh-lab): the sparc lab, Architecture: all, built from this
 # checkout in a plain Debian 13 image, into build/wsh-lab/; lintian runs at the end of the build. Its
 # version comes from git (packages/wsh-lab/version.sh), so it needs the full history and no changelog.
