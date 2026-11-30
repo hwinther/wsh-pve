@@ -16,7 +16,8 @@
 # Environment (saved in /etc/default/wsh-wolf with the VMs): H264_ENCODER (auto or nvenc),
 # SCALER (auto, cuda or cpu), ASPECT (stretch or keep), SRC_PROPS (all three: see wolf-config.py),
 # BRIDGE_LOG, WOLF_LOG_LEVEL. Not saved: LOG (Wolf's log, default /var/log/wolf.log; the unit
-# appends to that file), BUS_DIR.
+# appends to that file), BUS_DIR, BUS_CHECK (warn: start even when a VM's bus refuses this
+# container, see below).
 #
 # Wolf, asked to stop, sometimes doesn't exit (it crashed in its exit path on a node, and its
 # crash handler then hung); a Wolf that is still there after STOP_TIMEOUT seconds is killed
@@ -108,6 +109,22 @@ case $1 in
 	;;
 esac
 
+apps=
+for vmid in "$@"; do
+	apps="$apps wsh-vm-$vmid=unix:path=$BUS_DIR/$vmid.sock"
+done
+# Each VM's bus must let this container's root in (an unprivileged container's root only with the
+# VM's dbus-display-uids, else qemudbussrc gets "The connection is closed"): wolf-config.py --check
+# names the VM and the fix. Starting, a bus that refuses stops wolf-start (BUS_CHECK=warn starts
+# Wolf anyway); the unit's --exec only warns, so the other VMs still stream. A VM that isn't
+# running is only noted (its app waits for it).
+# shellcheck disable=SC2086 # $apps is words without spaces
+if ! wolf-config.py --check $apps && [ "$mode" = start ] && [ "${BUS_CHECK:-}" != warn ]; then
+	echo "wolf-start: not starting Wolf: a VM's bus refuses this container (above); fix it, or" \
+		"start with BUS_CHECK=warn to start anyway" >&2
+	exit 1
+fi
+
 if [ "$mode" = start ] && have_unit; then
 	{
 		echo "# Written by wolf-start: the VMs Wolf streams (an app wsh-vm-<vmid> each) and its settings"
@@ -137,10 +154,6 @@ mkdir -p "$XDG_RUNTIME_DIR" /etc/wolf/cfg
 # Wolf won't start without a PulseAudio server to connect to (its apps here don't use it)
 pulseaudio --check 2> /dev/null ||
 	pulseaudio --daemonize=yes --exit-idle-time=-1 --log-target=syslog || true
-apps=
-for vmid in "$@"; do
-	apps="$apps wsh-vm-$vmid=unix:path=$BUS_DIR/$vmid.sock"
-done
 # GStreamer's CUDA elements (cudaupload, cudaconvertscale, cudacompositor: SCALER=cuda) compile
 # their kernels with NVIDIA's runtime compiler; Debian's libnvrtc12 has no libnvrtc.so link
 if [ -z "${GST_CUDA_NVRTC_LIBNAME:-}" ]; then

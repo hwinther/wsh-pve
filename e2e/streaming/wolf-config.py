@@ -2,6 +2,7 @@
 """Write a Wolf config.toml whose Moonlight apps are PVE VMs' D-Bus displays.
 
 usage: wolf-config.py DEFAULTS OUT APP [APP ...]
+       wolf-config.py --check APP [APP ...]
 
 DEFAULTS is Wolf's own default configuration (src/moonlight-server/state/default/
 config.include.toml in Wolf's source; the node image keeps it in /usr/local/share/wolf). Its
@@ -13,6 +14,13 @@ the profiles are replaced by one profile, the one Moonlight clients see, with an
                       container, where the node's /run/wsh-dbus-display is bind-mounted elsewhere)
 
 The clients Wolf paired (its [[paired_clients]] in an existing OUT) are kept.
+
+--check (wolf-start runs it before Wolf): whether each app's bus lets this process in. A bus that
+refuses it (the socket's directory closed to its uid, or dbus-daemon dropping the connection right
+after it joined: what qemudbussrc reports as "The connection is closed") is named with the fix,
+qm set VMID --dbus-display-uids UID, UID this process's uid as the node sees it (from
+/proc/self/uid_map: an unprivileged container's root is what its lxc.idmap maps 0 to). A bus that
+isn't there (the VM isn't running) is only noted: the apps wait for it. Exit 1 when a bus refused.
 
 Each app:
   - video: qemudbussrc (the console as raw video, reconnect=true: it follows the VM through a
@@ -39,8 +47,11 @@ Environment:
   SRC_PROPS     more properties for qemudbussrc (e.g. shared-map=false, render-node=...)
 """
 
+import errno
 import os
 import shutil
+import socket
+import struct
 import subprocess
 import sys
 import tomllib
@@ -105,6 +116,119 @@ def has_reconnect():
     return r.returncode != 0 or "reconnect" in r.stdout
 
 
+def host_uid():
+    """this process's uid as the node sees it: the outside of the /proc/self/uid_map range it is
+    in (an unprivileged container's root: what its lxc.idmap maps 0 to)"""
+    uid = os.geteuid()
+    try:
+        with open("/proc/self/uid_map") as f:
+            for line in f:
+                inside, outside, count = (int(x) for x in line.split())
+                if inside <= uid < inside + count:
+                    return outside + uid - inside
+    except (OSError, ValueError):
+        pass
+    return uid
+
+
+def dbus_hello():
+    """org.freedesktop.DBus.Hello, the first call on a bus, as a little-endian D-Bus message"""
+    fields = b""
+    for code, sig, value in ((1, b"o", "/org/freedesktop/DBus"), (2, b"s", "org.freedesktop.DBus"),
+                             (3, b"s", "Hello"), (6, b"s", "org.freedesktop.DBus")):
+        # a header field: a struct (8-aligned; the array starts at offset 16) of the code and a
+        # variant, its signature and then the string (4-aligned after those 4 bytes)
+        fields += b"\0" * (-len(fields) % 8)
+        v = value.encode()
+        fields += bytes([code, 1]) + sig + b"\0" + struct.pack("<I", len(v)) + v + b"\0"
+    msg = b"l\1\0\1" + struct.pack("<III", 0, 1, len(fields)) + fields
+    return msg + b"\0" * (-len(msg) % 8)
+
+
+def bus_admits(path, timeout=2.0):
+    """whether the bus on the socket at path lets this process in, joined as qemudbussrc joins it
+    (AUTH EXTERNAL without a uid, so the bus takes the kernel's, then Hello): (state, detail),
+    state "ok", "missing", "refused" or "unknown". dbus-daemon authenticates a uid its policy
+    doesn't admit, then closes the connection"""
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(timeout)
+    try:
+        try:
+            s.connect(path)
+        except OSError as e:
+            if e.errno in (errno.ENOENT, errno.ECONNREFUSED):
+                return "missing", e.strerror
+            if e.errno == errno.EACCES:
+                return "refused", f"can't reach the socket ({e.strerror})"
+            return "unknown", f"connect: {e.strerror}"
+        f = s.makefile("rwb", buffering=0)
+        f.write(b"\0AUTH EXTERNAL\r\n")
+        line = f.readline()
+        if line.startswith(b"DATA"):
+            f.write(b"DATA\r\n")
+            line = f.readline()
+        if not line:
+            return "refused", "the bus closed the connection while authenticating"
+        if not line.startswith(b"OK"):
+            answer = line.decode(errors="replace").strip()
+            return "refused", f"the bus rejected the authentication ({answer})"
+        f.write(b"BEGIN\r\n" + dbus_hello())
+        reply = s.recv(16)
+        if not reply:
+            return "refused", "the bus closed the connection after authenticating it"
+        if reply[1:2] == b"\3":
+            return "unknown", "the bus answered Hello with an error"
+        return "ok", ""
+    except socket.timeout:
+        return "unknown", f"no answer within {timeout:g} s"
+    except OSError as e:
+        if e.errno in (errno.ECONNRESET, errno.EPIPE):
+            return "refused", "the bus closed the connection"
+        return "unknown", e.strerror or str(e)
+    finally:
+        s.close()
+
+
+def app_address(spec):
+    """(title, D-Bus address) of an APP argument"""
+    title, _, target = spec.partition("=")
+    if target.isdigit():
+        return title, f"unix:path=/run/wsh-dbus-display/{target}.sock"
+    return title, target
+
+
+def check(specs):
+    """--check: 1 when a bus refused this process (the fix on stderr), else 0"""
+    uid = host_uid()
+    who = f"uid {uid} on the node"
+    if os.geteuid() == 0 and uid != 0:
+        who += " (this container's root)"
+    refused = 0
+    for spec in specs:
+        title, address = app_address(spec)
+        if not address.startswith("unix:path="):
+            continue
+        path = address[len("unix:path="):].split(",")[0]
+        name = os.path.basename(path)
+        vmid = name[:-5] if name.endswith(".sock") and name[:-5].isdigit() else None
+        vm = f"VM {vmid}" if vmid else title
+        state, detail = bus_admits(path)
+        if state == "refused":
+            refused = 1
+            print(f"wolf-config.py: {vm}: its D-Bus display bus ({path}) refused {who}: {detail}."
+                  f" The VM's dbus-display-uids doesn't list {uid}. On the node, as root: qm set"
+                  f" {vmid or '<vmid>'} --dbus-display-uids {uid} (uids separated by ';' if it"
+                  " lists others), then restart the VM (its bus's policy is written when it"
+                  " starts)", file=sys.stderr)
+        elif state == "missing":
+            print(f"wolf-config.py: {vm}: no D-Bus display bus at {path} ({detail}): the VM isn't"
+                  " running (or has no vga display=dbus); its app waits for it", file=sys.stderr)
+        elif state == "unknown":
+            print(f"wolf-config.py: {vm}: couldn't check its D-Bus display bus at {path}:"
+                  f" {detail}", file=sys.stderr)
+    return refused
+
+
 def toml_str(s):
     return '"' + s.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n") + '"'
 
@@ -142,6 +266,8 @@ def paired_clients(path):
 
 
 def main():
+    if len(sys.argv) >= 3 and sys.argv[1] == "--check":
+        return check(sys.argv[2:])
     if len(sys.argv) < 4:
         print(__doc__, file=sys.stderr)
         return 2
@@ -196,11 +322,7 @@ def main():
         # x264enc takes I420, nvh264enc NV12 (or RGB) in system memory
         video_params = VIDEO_PARAMS % ("NV12" if encoder == "nvenc" else "I420")
     for spec in sys.argv[3:]:
-        title, _, target = spec.partition("=")
-        if target.isdigit():
-            address = f"unix:path=/run/wsh-dbus-display/{target}.sock"
-        else:
-            address = target
+        title, address = app_address(spec)
         out += [
             "[[profiles.apps]]",
             f"title = {toml_str(title)}",

@@ -136,6 +136,17 @@ for spec in $RUNS; do
 		continue
 	fi
 
+	# wolf-config.py --check (wolf-start's): root gets onto the VM's bus; uid 200000 (outside
+	# wsh-display, no dbus-display-uids) is refused, with the fix named
+	if docker exec "$NODE" wolf-config.py --check wsh-vm-100=100 &&
+		! docker exec -u 200000 "$NODE" wolf-config.py --check wsh-vm-100=100 > "$OUT/$name/bus-check.txt" 2>&1 &&
+		grep -qF "qm set 100 --dbus-display-uids 200000" "$OUT/$name/bus-check.txt"; then
+		echo "PASS $name: bus-check: root admitted, uid 200000 refused with the fix named" | tee -a "$OUT/summary.txt"
+	else
+		echo "FAIL $name: bus-check: wolf-config.py --check (bus-check.txt)" | tee -a "$OUT/summary.txt"
+		failed=1
+	fi
+
 	# Pairing: the client shows a PIN, the operator enters it on the node (Wolf's API socket)
 	pin=$(od -An -N2 -tu2 /dev/urandom | awk '{ printf "%04d", $1 % 10000 }')
 	docker exec "$CLIENT" rm -rf /root/.cache/moonlight
