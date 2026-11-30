@@ -17,6 +17,8 @@
 
 #include <errno.h>
 #include <gio/gunixfdlist.h>
+#include <stdio.h>
+#include <string.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -53,11 +55,81 @@ qemudbus_resolve_address (const gchar * address, gint vmid)
   return NULL;
 }
 
+guint
+qemudbus_host_uid (void)
+{
+  uid_t uid = geteuid ();
+  gchar *map = NULL;
+  gchar **lines;
+  guint i, host = uid;
+
+  /* "inside outside count" per line; no file (no user namespaces): the uid is the host's */
+  if (!g_file_get_contents ("/proc/self/uid_map", &map, NULL, NULL))
+    return uid;
+  lines = g_strsplit (map, "\n", -1);
+  for (i = 0; lines[i]; i++) {
+    guint64 inside, outside, count;
+
+    if (sscanf (lines[i], "%" G_GUINT64_FORMAT " %" G_GUINT64_FORMAT " %" G_GUINT64_FORMAT,
+            &inside, &outside, &count) == 3 && uid >= inside && uid - inside < count) {
+      host = (guint) (outside + (uid - inside));
+      break;
+    }
+  }
+  g_strfreev (lines);
+  g_free (map);
+  return host;
+}
+
+/*
+ * The bus wouldn't have us: the socket's directory is closed to our uid (EACCES), or dbus-daemon
+ * closed the connection while we joined it (it drops a client whose uid its policy doesn't admit,
+ * after authenticating it: GLib then says only "The connection is closed"). Replaces *error with
+ * one that says so, with the uid the bus sees (the host's, from a container) and qemu-server's
+ * option that admits it. G_IO_ERROR_PERMISSION_DENIED (qemudbus_error_is_refused).
+ */
+static void
+refused_error (GError ** error, const gchar * address)
+{
+  GError *orig;
+  const gchar *base;
+  gchar *vmid = NULL;
+  guint uid = qemudbus_host_uid ();
+
+  if (!error || !*error)
+    return;
+  orig = *error;
+  /* qemu-server's socket: /run/wsh-dbus-display/<vmid>.sock (or bind-mounted elsewhere) */
+  base = strrchr (address, '/');
+  if (base && g_str_has_suffix (base, ".sock") && strlen (base) > 6) {
+    gsize n = strlen (base + 1) - 5;
+
+    vmid = g_strndup (base + 1, n);
+    if (strspn (vmid, "0123456789") != n)
+      g_clear_pointer (&vmid, g_free);
+  }
+  *error = g_error_new (G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED,
+      "the VM's D-Bus display bus refused this client (%s): uid %u, as the node sees it, may not "
+      "use it. Add it to the VM's dbus-display-uids on the node (qm set %s --dbus-display-uids "
+      "%u, then restart the VM; uids are separated by ';'), or run the client as root or a "
+      "member of wsh-display on the node", orig->message, uid, vmid ? vmid : "<vmid>", uid);
+  g_error_free (orig);
+  g_free (vmid);
+}
+
+gboolean
+qemudbus_error_is_refused (const GError * error)
+{
+  return g_error_matches (error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED);
+}
+
 GDBusConnection *
 qemudbus_connect (const gchar * address, guint timeout_ms, GCancellable * cancellable,
     GError ** error)
 {
   GDBusConnection *bus;
+  GError *err = NULL;
+  gboolean first = TRUE;
   gint64 deadline = g_get_monotonic_time () + (gint64) timeout_ms * 1000;
 
   /* CROSS_NAMESPACE: AUTH EXTERNAL without a uid, so the bus takes the one the kernel gives it.
@@ -65,9 +137,14 @@ qemudbus_connect (const gchar * address, guint timeout_ms, GCancellable * cancel
   bus = g_dbus_connection_new_for_address_sync (address,
       G_DBUS_CONNECTION_FLAGS_AUTHENTICATION_CLIENT |
       G_DBUS_CONNECTION_FLAGS_MESSAGE_BUS_CONNECTION |
-      G_DBUS_CONNECTION_FLAGS_CROSS_NAMESPACE, NULL, cancellable, error);
-  if (!bus)
+      G_DBUS_CONNECTION_FLAGS_CROSS_NAMESPACE, NULL, cancellable, &err);
+  if (!bus) {
+    if (g_error_matches (err, G_IO_ERROR, G_IO_ERROR_CLOSED) ||
+        g_error_matches (err, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED))
+      refused_error (&err, address);
+    g_propagate_error (error, err);
     return NULL;
+  }
   /* QEMU may still be starting (qemu-server starts the bus first) */
   for (;;) {
     GVariant *reply;
@@ -75,11 +152,16 @@ qemudbus_connect (const gchar * address, guint timeout_ms, GCancellable * cancel
 
     reply = g_dbus_connection_call_sync (bus, "org.freedesktop.DBus", "/org/freedesktop/DBus",
         "org.freedesktop.DBus", "NameHasOwner", g_variant_new ("(s)", QEMUDBUS_NAME),
-        G_VARIANT_TYPE ("(b)"), G_DBUS_CALL_FLAGS_NONE, -1, cancellable, error);
+        G_VARIANT_TYPE ("(b)"), G_DBUS_CALL_FLAGS_NONE, -1, cancellable, &err);
     if (!reply) {
+      /* closed at once, before the bus answered anything: it dropped us after Hello */
+      if (first && g_error_matches (err, G_IO_ERROR, G_IO_ERROR_CLOSED))
+        refused_error (&err, address);
+      g_propagate_error (error, err);
       g_object_unref (bus);
       return NULL;
     }
+    first = FALSE;
     g_variant_get (reply, "(b)", &owned);
     g_variant_unref (reply);
     if (owned)

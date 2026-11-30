@@ -47,9 +47,18 @@ QemuDBusPeer *qemudbus_peer_start (const QemuDBusPeerConfig * config, GError ** 
 /* Closes both connections (QEMU drops the listener) and joins the thread */
 void qemudbus_peer_stop (QemuDBusPeer * peer);
 
-/* Connects to the bus and waits up to timeout_ms for org.qemu on it (the input bridge too) */
+/* Connects to the bus and waits up to timeout_ms for org.qemu on it (the input bridge too).
+ * A bus that won't have this client (its policy doesn't admit our uid: in an unprivileged
+ * container, a VM whose dbus-display-uids doesn't list the container's root) gives an error that
+ * says so and names the fix; qemudbus_error_is_refused() tells it apart. */
 GDBusConnection *qemudbus_connect (const gchar * address, guint timeout_ms,
     GCancellable * cancellable, GError ** error);
+
+/* Whether an error of qemudbus_connect() (or qemudbus_peer_start()) is the bus refusing us */
+gboolean qemudbus_error_is_refused (const GError * error);
+
+/* Our uid as the bus sees it: the host's, in a user namespace (/proc/self/uid_map) */
+guint qemudbus_host_uid (void);
 
 G_END_DECLS
 
