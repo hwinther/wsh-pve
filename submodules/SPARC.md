@@ -496,7 +496,12 @@ QEMU's sun4m defaults to TCX; qemu-server passes `-vga cg3` unless `vga: tcx`, a
    back) `/dev/fb` still points at the old device: `/dev/fb: No such device or address`, `Graphics
    Adapter device /dev/fb is of unknown type`, no X. `touch /reconfigure` before the change (or `boot -r`
    once after it) fixes it; fresh lab disks don't show it because an install leaves `/reconfigure` for
-   the first boot.
+   the first boot. Under OpenBIOS on the SS-5 the reconfigure boot alone attaches `cgthree` and makes
+   `/dev/fb` on a system installed on the serial console (Solaris 2.6 and 7, 2026-11-30: `/dev/fb ->
+   /devices/.../cgthree@3,0:cgthree0` and `/dev/fbs/cgthree0`, dtlogin up; `lab.py install --vga cg3`,
+   e2e/sparc README "A framebuffer after the install"); nothing has to be linked by hand there, unlike
+   Solaris 2.5.1 on the SS-600MP's Sun PROM, where cgthree didn't attach and `/dev/fb` was made with
+   `drvconfig -i cgthree; devlinks` and `ln -s fbs/cgthree0 /dev/fb`.
 3. *TCX 24-bit under a Sun PROM stops QEMU.* `QEMU,tcx.bin` learns the depth from OpenBIOS words
    (`depth-bits`, `openbios-video-width`); under a Sun PROM it falls back to 8 bits and describes an 8-bit
    TCX (`tcx-8-bit`, the THC at offset 0x300000), while QEMU's 24-bit TCX has its THC at 0x301000 and
