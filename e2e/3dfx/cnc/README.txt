@@ -12,6 +12,11 @@ Factions
      Faster build & light agent speed, Overclock Coil copper arc tower, Quantized
      Raider cloaked stealth tank, and `kill -9` OOM strike superweapon.
 
+Download
+--------
+Published builds (all four games, as a zip, a Linux tarball and a CD image, wsh-games-<rev>.iso)
+are in the qemu-3dfx-drivers-<rev> releases: https://github.com/hwinther/wsh-pve/releases
+
 Controls
 --------
   Left-Click / Drag : Select unit, band-box squad, click Sidebar / Minimap

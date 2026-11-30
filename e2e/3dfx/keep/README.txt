@@ -37,6 +37,12 @@ This builds all three guest binaries into `build/wshkeep/`:
      simultaneous held keys, raw TTY fallback, and optional OSS `/dev/dsp` audio.
 
 
+Download
+--------
+Published builds (all four games, as a zip, a Linux tarball and a CD image, wsh-games-<rev>.iso)
+are in the qemu-3dfx-drivers-<rev> releases: https://github.com/hwinther/wsh-pve/releases
+
+
 Dungeon Floors & Gameplay
 -------------------------
 Explore 4 procedurally carved subterranean floors (looping deeper with rising
