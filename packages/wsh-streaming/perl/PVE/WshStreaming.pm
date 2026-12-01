@@ -203,32 +203,41 @@ sub have_udev_rule {
     return 0;
 }
 
+# A check's result: what is there when it passed, else what is missing, and the fix
+my sub check {
+    my ($id, $ok, $good, $bad, $fix) = @_;
+    return { id => $id, ok => $ok ? 1 : 0, text => $ok ? $good : $bad, fix => $fix };
+}
+
 # What every streaming container on this node needs
 sub node_checks {
     my $dir = bus_dir();
     my $uinput = uinput_path();
     return [
-        {
-            id => 'qemu-server',
-            text => "qemu-server has the D-Bus display and dbus-display-uids",
-            ok => have_dbus_display(),
-            fix => "Install the wsh-pve qemu-server and prefer it over Proxmox's (the setup"
+        check(
+            'qemu-server',
+            have_dbus_display(),
+            "qemu-server has the D-Bus display and dbus-display-uids",
+            "qemu-server lacks the D-Bus display or dbus-display-uids",
+            "Install the wsh-pve qemu-server and prefer it over Proxmox's (the setup"
                 . " guide, 'Keeping the patched packages').",
-        },
-        {
-            id => 'bus-dir',
-            text => "$dir exists",
-            ok => -d $dir ? 1 : 0,
-            fix => "It appears when the first VM with the D-Bus display starts after the node"
+        ),
+        check(
+            'bus-dir',
+            -d $dir,
+            "$dir exists",
+            "There is no directory $dir",
+            "It appears when the first VM with the D-Bus display starts after the node"
                 . " booted, and a streaming container needs it at its own start: start such a VM,"
                 . " then restart the container.",
-        },
-        {
-            id => 'uinput',
-            text => "$uinput exists (for Wolf's keyboard and mouse)",
-            ok => -c $uinput ? 1 : 0,
-            fix => "Load the kernel module on the node, as root: modprobe uinput",
-        },
+        ),
+        check(
+            'uinput',
+            -c $uinput,
+            "$uinput exists (for Wolf's keyboard and mouse)",
+            "There is no device $uinput, which Wolf's keyboard and mouse need",
+            "Load the kernel module on the node, as root: modprobe uinput",
+        ),
     ];
 }
 
@@ -247,23 +256,25 @@ my sub ct_checks {
         my $ranges = root_subids($type);
         my @missing = grep { !ranges_cover($ranges, $_->[2], $_->[3]) } @maps;
         my $lines = join(' and ', map { "root:$_->[2]:$_->[3]" } @missing);
-        push @checks, {
-            id => $type eq 'u' ? 'subuid' : 'subgid',
-            text => "$path lets root map the container's ids",
-            ok => @missing ? 0 : 1,
-            fix => @missing ? "Add to $path on the node, as root: $lines" : '',
-        };
+        push @checks, check(
+            $type eq 'u' ? 'subuid' : 'subgid',
+            !@missing,
+            "$path lets root map the container's ids",
+            "$path doesn't let root map all of the container's ids",
+            @missing ? "Add to $path on the node, as root: $lines" : '',
+        );
     }
 
-    push @checks, {
-        id => 'udev-rule',
-        text => "A udev rule gives Wolf's input devices to uid $uid",
-        ok => have_udev_rule($uid),
-        fix => "Without it the client's keyboard and mouse don't reach the VM. Put the rule from"
-            . " the display reference ('On a node') in "
-            . udev_rules_dir()
-            . " with OWNER=\"$uid\", then run: udevadm control --reload",
-    };
+    my $rules = udev_rules_dir();
+    push @checks, check(
+        'udev-rule',
+        have_udev_rule($uid),
+        "A udev rule gives Wolf's input devices to uid $uid",
+        "No udev rule in $rules gives Wolf's input devices to uid $uid",
+        "Without one the client's keyboard and mouse don't reach the VM. Put the rule from the"
+            . " display reference ('On a node') in $rules with OWNER=\"$uid\", then run:"
+            . " udevadm control --reload",
+    );
 
     return \@checks;
 }
@@ -367,32 +378,103 @@ my sub uses_dbus {
     return $settings->{errors}->@* ? 1 : 0;
 }
 
-# The issue of a VM whose bus refuses a container. The container's ID and uid are only named when
-# the user may see it.
-my sub refused_issue {
-    my ($level, $vmid, $ct, $next_uids) = @_;
+# Containers with the same uid, for a text. Their IDs and uid are only named when the user may see
+# them; a hidden container is never put together with others.
+my sub ct_text {
+    my (@cts) = @_;
+    return "a streaming container you may not see" if !$cts[0]->{visible};
+    my $ids = join(', ', map { $_->{ctid} } @cts);
+    return "container $ids (its root is uid $cts[0]->{uid} on the node)" if @cts == 1;
+    return "containers $ids (the root of each is uid $cts[0]->{uid} on the node, so all of them"
+        . " get access together)";
+}
 
-    my $who =
-        $ct->{visible}
-        ? "container $ct->{ctid} (its root is uid $ct->{uid} on the node)"
-        : "a streaming container you may not see";
+# The issue of a VM whose bus refuses all containers, and whose dbus-display-uids has none of their
+# uids ($cts, at least one). One container with access is enough, and 'qm set' replaces the whole
+# list: every command keeps the uids the VM has and adds one, and only one of them is to be run.
+my sub no_access_issue {
+    my ($vmid, $cts, $next_uids) = @_;
 
-    return issue(
-        $level,
-        "The VM's bus refuses $who: it was started before dbus-display-uids had the uid."
-            . " Stop and start the VM.",
-    ) if grep { $_ == $ct->{uid} } @$next_uids;
+    my %by_uid;
+    push $by_uid{ $_->{uid} }->@*, $_ for grep { $_->{visible} } @$cts;
+    my $hidden = grep { !$_->{visible} } @$cts;
 
-    my $fix = "Someone who may see the container can tell its uid.";
-    if ($ct->{visible}) {
-        my $value = join(';', sort { $a <=> $b } @$next_uids, $ct->{uid});
-        $fix = "On the node, as root: qm set $vmid --dbus-display-uids '$value',"
-            . " then stop and start the VM if it runs.";
+    my @choices;
+    for my $uid (sort { $a <=> $b } keys %by_uid) {
+        my %uids = map { $_ => 1 } @$next_uids, $uid;
+        my $value = join(';', sort { $a <=> $b } keys %uids);
+        push @choices,
+            [ct_text($by_uid{$uid}->@*), "qm set $vmid --dbus-display-uids '$value'"];
     }
-    return issue(
-        $level,
-        "The VM's bus refuses $who: dbus-display-uids doesn't have the uid. $fix",
-    );
+
+    if (@choices + $hidden == 1) {
+        my ($who, $command) = @choices ? $choices[0]->@* : ct_text($cts->[0]);
+        my $fix =
+            $command
+            ? "On the node, as root: $command, then stop and start the VM if it runs."
+            : "Someone who may see the container can tell its uid.";
+        return issue(
+            'error',
+            "The VM's bus refuses $who: dbus-display-uids doesn't have the uid. $fix",
+        );
+    }
+
+    my $text = "The VM's bus refuses "
+        . scalar(@$cts)
+        . " streaming containers: dbus-display-uids doesn't have their uids. One container with"
+        . " access is enough, so choose one.";
+    $text .=
+        " Run only its command, on the node as root, then stop and start the VM if it runs."
+        . " Each command replaces the whole list: it keeps the uids the list has now, but a"
+        . " second command would remove the uid the first one added."
+        if @choices;
+    $text .= "\nFor $_->[0]:\n$_->[1]" for @choices;
+    $text .= "\nContainers you may not see: $hidden. Someone who may see them can tell their uids."
+        if $hidden;
+    return issue('error', $text);
+}
+
+# The issues of a VM whose bus refuses the containers $refused and lets $allowed in
+my sub refused_issues {
+    my ($vmid, $refused, $allowed, $next_uids) = @_;
+
+    # a running VM's bus doesn't have uids that were added after its start
+    my %next = map { $_ => 1 } @$next_uids;
+    my @stale = grep { $next{ $_->{uid} } } @$refused;
+    my @missing = grep { !$next{ $_->{uid} } } @$refused;
+
+    my $level = @$allowed ? 'info' : 'error';
+    my @issues = map {
+        issue(
+            $level,
+            "The VM's bus refuses "
+                . ct_text($_)
+                . ": it was started before dbus-display-uids had the uid. Stop and start the VM.",
+        )
+    } @stale;
+
+    return @issues if !@missing;
+    return no_access_issue($vmid, \@missing, $next_uids) if !@$allowed && !@stale;
+
+    # One container with access is enough: no command for the others. One that only gets in as the
+    # node's root isn't recommended. It is only named if the user may see it, and nothing is said
+    # about the containers the user may not see.
+    my $why = "Another streaming container has access, and one is enough.";
+    my @seen = grep { $_->{visible} } @$allowed;
+    if (!@$allowed) {
+        $why = "Another streaming container gets access when the VM is stopped and started, and"
+            . " one is enough.";
+    } elsif (@seen && !grep { $_->{uid} != 0 } @seen) {
+        my $ids = join(', ', map { $_->{ctid} } @seen);
+        $why =
+            @seen == 1
+            ? "Container $ids has access, but only because its root is root on the node."
+            : "Containers $ids have access, but only because their root is root on the node.";
+        $why .= " That isn't recommended: an unprivileged container with a uid range of its own"
+            . " (lxc.idmap) is safer.";
+    }
+    push @issues, map { issue('info', "The VM's bus refuses " . ct_text($_) . ". $why") } @missing;
+    return @issues;
 }
 
 # One VM's row, or undef for a VM that has nothing to do with the D-Bus display (unless $all).
@@ -455,13 +537,11 @@ sub vm_row {
     my %lets_in = map { $_ => 1 } 0, @$bus_uids;
 
     my @known = grep { defined($_->{uid}) } @$cts;
+    my @allowed = grep { $lets_in{ $_->{uid} } } @known;
     my @refused = grep { !$lets_in{ $_->{uid} } } @known;
     if (@known) {
-        my $ok = @refused < @known;
-        $row->{'uid-ok'} = $ok ? 1 : 0;
-        # with several containers the VM may be meant for one of them only
-        my $level = $ok ? 'info' : 'error';
-        push @$issues, map { refused_issue($level, $vmid, $_, $next->{uids}) } @refused;
+        $row->{'uid-ok'} = @allowed ? 1 : 0;
+        push @$issues, refused_issues($vmid, \@refused, \@allowed, $next->{uids});
     }
 
     my $audio = $row->{audio};

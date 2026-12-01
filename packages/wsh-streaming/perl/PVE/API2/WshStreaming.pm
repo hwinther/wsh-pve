@@ -21,7 +21,10 @@ my $check_schema = {
         properties => {
             id => { type => 'string', description => "The check's name." },
             ok => { type => 'boolean', description => "Whether it passed." },
-            text => { type => 'string', description => "What is checked." },
+            text => {
+                type => 'string',
+                description => "What is there when it passed, else what is missing.",
+            },
             fix => { type => 'string', description => "What to do when it failed." },
         },
     },
@@ -37,7 +40,10 @@ my $issue_schema = {
                 enum => ['info', 'warning', 'error'],
                 description => "How serious it is.",
             },
-            text => { type => 'string', description => "What is wrong, and how to fix it." },
+            text => {
+                type => 'string',
+                description => "What is wrong, and how to fix it. It may have several lines.",
+            },
         },
     },
 };

@@ -43,7 +43,11 @@ my sub print_checks {
 
 my sub print_issues {
     my ($issues, $indent) = @_;
-    say_line("$indent$_->{level}: $_->{text}") for @$issues;
+    for my $issue (@$issues) {
+        my ($first, @more) = split(/\n/, $issue->{text});
+        say_line("$indent$issue->{level}: $first");
+        say_line("$indent  $_") for @more;
+    }
 }
 
 my sub print_status {

@@ -176,6 +176,69 @@ subtest 'ranges and rules on the node' => sub {
     unlink "$tmp/subuid";
 };
 
+subtest "the node's checks" => sub {
+    my ($dir, $uinput, $supported) = ("$tmp/bus", '/dev/null', 1);
+    no warnings 'redefine';
+    local *PVE::WshStreaming::bus_dir = sub { return $dir };
+    local *PVE::WshStreaming::uinput_path = sub { return $uinput };
+    local *PVE::WshStreaming::have_dbus_display = sub { return $supported };
+    my $checks = sub {
+        return [map { [$_->@{qw(id ok text)}] } PVE::WshStreaming::node_checks()->@*];
+    };
+    is_deeply(
+        $checks->(),
+        [
+            ['qemu-server', 1, 'qemu-server has the D-Bus display and dbus-display-uids'],
+            ['bus-dir', 1, "$tmp/bus exists"],
+            ['uinput', 1, "/dev/null exists (for Wolf's keyboard and mouse)"],
+        ],
+        'passed: what is there',
+    );
+    # a directory isn't the device
+    ($dir, $uinput, $supported) = ("$tmp/none", "$tmp/conf", 0);
+    is_deeply(
+        $checks->(),
+        [
+            ['qemu-server', 0, 'qemu-server lacks the D-Bus display or dbus-display-uids'],
+            ['bus-dir', 0, "There is no directory $tmp/none"],
+            [
+                'uinput',
+                0,
+                "There is no device $tmp/conf, which Wolf's keyboard and mouse need",
+            ],
+        ],
+        'failed: what is missing',
+    );
+};
+
+subtest "a container's checks" => sub {
+    local %ct_raw = (150 => "unprivileged: 1\n$mount$idmap");
+    my $texts = sub {
+        return [map { $_->{text} } PVE::WshStreaming::containers()->[0]->{checks}->@*];
+    };
+    is_deeply(
+        $texts->(),
+        [
+            "$tmp/subuid doesn't let root map all of the container's ids",
+            "$tmp/subgid doesn't let root map all of the container's ids",
+            "No udev rule in $tmp/rules gives Wolf's input devices to uid 300000",
+        ],
+        'failed: what is wrong',
+    );
+    write_file("sub${_}id", "root:300000:65536\n") for qw(u g);
+    write_file('rules/90-x.rules', "ATTRS{name}==\"Wolf *\", OWNER=\"300000\"\n");
+    is_deeply(
+        $texts->(),
+        [
+            "$tmp/subuid lets root map the container's ids",
+            "$tmp/subgid lets root map the container's ids",
+            "A udev rule gives Wolf's input devices to uid 300000",
+        ],
+        'passed: what is there',
+    );
+    unlink map { "$tmp/$_" } qw(subuid subgid rules/90-x.rules);
+};
+
 subtest 'containers' => sub {
     local %ct_raw = (
         150 => "hostname: wolf\nunprivileged: 1\n$mount$idmap",
@@ -289,9 +352,193 @@ subtest 'uids of a VM and its bus' => sub {
     $row = row("${dbus}dbus-display-uids: 300000\n", cts => [$ct150, $ct151]);
     is($row->{'uid-ok'}, 1, 'two containers, one let in');
     like(texts($row), qr/\Ainfo: .*refuses container 151[^\n]*\z/, 'the other is only a note');
-    $row = row($dbus, cts => [$ct150, $ct151]);
-    is($row->{'uid-ok'}, 0, 'two containers, none let in');
-    is(scalar(grep { $_->{level} eq 'error' } $row->{issues}->@*), 2, 'two errors');
+    unlike(texts($row), qr/qm set/, 'and needs no command');
+};
+
+# The suggested commands: one for each of the new uids ($new, in this order), each with all of the
+# VM's uids ($old) and exactly that new one, in numerical order and each once
+my sub commands_ok {
+    my ($row, $old, $new, $name) = @_;
+
+    my $text = texts($row);
+    my @values = $text =~ m/\bqm set 101 --dbus-display-uids '(\d+(?:;\d+)*)'/g;
+    my $count = () = $text =~ m/qm set/g;
+    is($count, scalar(@$new), "$name: commands");
+    is(scalar(@values), $count, "$name: each can be read");
+
+    my %is_old = map { $_ => 1 } @$old;
+    my @added;
+    for my $value (@values) {
+        my @uids = split(/;/, $value);
+        is_deeply(\@uids, PVE::QemuServer::DBusDisplay::parse_uids($value), "$name: sorted, once");
+        my %has = map { $_ => 1 } @uids;
+        is_deeply([grep { !$has{$_} } @$old], [], "$name: '$value' keeps the VM's uids");
+        my @add = grep { !$is_old{$_} } @uids;
+        is(scalar(@add), 1, "$name: '$value' adds one uid");
+        push @added, @add;
+    }
+    is_deeply(\@added, $new, "$name: the uids added");
+}
+
+my sub levels {
+    my ($row) = @_;
+    return [map { $_->{level} } $row->{issues}->@*];
+}
+
+subtest 'several containers' => sub {
+    my $ct152 = { ctid => 152, uid => 9000, visible => 1 };
+    my $ct153 = { ctid => 153, visible => 1 };
+    my $ct154 = { ctid => 154, uid => 300000, visible => 1 };
+    my $priv = { ctid => 160, uid => 0, visible => 1 };
+    my $hide = sub { return { $_[0]->%*, visible => 0 } };
+    my $with = sub { return "${dbus}dbus-display-uids: $_[0]\n" };
+
+    # none refused
+    commands_ok(row($dbus), [], [], 'no container');
+    commands_ok(row($with->('300000'), cts => [$ct150]), [300000], [], 'none refused');
+    my $row = row($with->('300000;400000'), cts => [$ct150, $ct151]);
+    is_deeply($row->{issues}, [], 'both let in: no issue');
+
+    # none let in
+    for my $old ([], [500000], [8, 9000000, 500000]) {
+        my $conf = @$old ? $with->(join(';', @$old)) : $dbus;
+        my $name = scalar(@$old) . ' uids before';
+
+        $row = row($conf, cts => [$ct150]);
+        is_deeply(levels($row), ['error'], "$name, one refused: an error");
+        commands_ok($row, $old, [300000], "$name, one refused");
+        unlike(texts($row), qr/choose/, 'nothing to choose');
+
+        $row = row($conf, cts => [$ct150, $ct151]);
+        is($row->{'uid-ok'}, 0, "$name, two refused");
+        is_deeply(levels($row), ['error'], 'one error for both');
+        commands_ok($row, $old, [300000, 400000], "$name, two refused");
+        like(
+            texts($row),
+            qr/refuses 2 streaming .* choose one\. Run only its command.* replaces the whole list/,
+            'one to choose, and why only one',
+        );
+        like(
+            texts($row),
+            qr/^For container 151 \(its root is uid 400000 on the node\):\nqm set 101 [^\n]*'$/m,
+            'each with its command on a line of its own',
+        );
+
+        $row = row($conf, cts => [$ct150, $ct151, $ct152]);
+        is_deeply(levels($row), ['error'], "$name, three refused: one error");
+        commands_ok($row, $old, [9000, 300000, 400000], "$name, three refused");
+    }
+    commands_ok(row($with->('7;7,500000'), cts => [$ct150]), [7, 500000], [300000], 'a uid twice');
+
+    # some let in: nothing to fix
+    $row = row($with->('300000;500000'), cts => [$ct150, $ct151, $ct152]);
+    is($row->{'uid-ok'}, 1, 'one of three let in');
+    is_deeply(levels($row), ['info', 'info'], 'the others are notes');
+    commands_ok($row, [300000, 500000], [], 'one of three let in');
+    like(
+        texts($row),
+        qr/container 151 \(.*\)\. Another streaming container has access, and one is enough\.$/m,
+        'and why',
+    );
+    $row = row($with->('9000;300000'), cts => [$ct150, $ct151, $ct152]);
+    is_deeply(levels($row), ['info'], 'two of three let in');
+    commands_ok($row, [9000, 300000], [], 'two of three let in');
+
+    # containers the user may not see are neither named nor is their uid given
+    my $hidden = qr/\b(?:150|151|160|300000|400000)\b/;
+    $row = row($with->('500000'), cts => [$hide->($ct150)]);
+    commands_ok($row, [500000], [], 'one refused, hidden');
+    $row = row($with->('500000'), cts => [$hide->($ct150), $hide->($ct151)]);
+    is_deeply(levels($row), ['error'], 'two refused, both hidden: one error');
+    commands_ok($row, [500000], [], 'two refused, both hidden');
+    like(texts($row), qr/refuses 2 streaming.*\nContainers you may not see: 2\./, 'only how many');
+    unlike(texts($row), qr/$hidden|Run only/, 'not named, and no command to run');
+    $row = row($with->('500000'), cts => [$hide->($ct150), $hide->($ct151), $ct152]);
+    commands_ok($row, [500000], [9000], 'three refused, two hidden');
+    like(texts($row), qr/choose one.*\nContainers you may not see: 2\./s, 'the two are counted');
+    unlike(texts($row), $hidden, 'but not named');
+    $row = row($with->('500000'), cts => [$hide->($ct150), $ct154]);
+    commands_ok($row, [500000], [300000], 'a hidden one with the uid of another');
+    unlike(texts($row), qr/\b150\b|together/, 'which is not told');
+    $row = row($with->('300000'), cts => [$hide->($ct150), $ct152]);
+    is_deeply(levels($row), ['info'], 'a hidden one is let in');
+    commands_ok($row, [300000], [], 'a hidden one is let in');
+    unlike(texts($row), $hidden, 'and not named');
+
+    # root on the node gets in everywhere, which isn't recommended
+    $row = row($with->('500000'), cts => [$priv]);
+    is_deeply([$row->{'uid-ok'}, $row->{issues}], [1, []], 'only a privileged one');
+    $row = row($with->('500000'), cts => [$ct150, $ct151, $priv]);
+    is($row->{'uid-ok'}, 1, 'a privileged one and two refused');
+    is_deeply(levels($row), ['info', 'info'], 'two notes');
+    commands_ok($row, [500000], [], 'a privileged one and two refused');
+    like(
+        texts($row),
+        qr/^info: .* Container 160 has access, but only because .* isn't recommended/,
+        'said not to be recommended',
+    );
+    unlike(texts($row), qr/is enough/, 'nor said to be enough');
+    $row = row($dbus, cts => [$ct150, $priv, { %$priv, ctid => 161 }]);
+    like(texts($row), qr/Containers 160, 161 have access, but only/, 'two privileged ones');
+    $row = row($with->('300000'), cts => [$ct150, $ct151, $priv]);
+    like(texts($row), qr/Another streaming container has access/, 'and one let in by its uid');
+    unlike(texts($row), qr/recommended/, 'without that note');
+    $row = row($dbus, cts => [$ct152, $hide->($priv)]);
+    is_deeply(levels($row), ['info'], 'a hidden privileged one');
+    commands_ok($row, [], [], 'a hidden privileged one');
+    unlike(texts($row), qr/\b160\b|root on the node|recommended|uid 0\b/, 'which is not told');
+
+    # an unknown uid can't be judged or added
+    $row = row($with->('500000'), cts => [$ct153]);
+    commands_ok($row, [500000], [], 'an unknown uid');
+    $row = row($with->('500000'), cts => [$ct150, $ct153]);
+    commands_ok($row, [500000], [300000], 'an unknown uid and one refused');
+    unlike(texts($row), qr/153|choose/, 'only the known one counts');
+
+    # the same uid twice: one command, which lets both in
+    $row = row($with->('500000'), cts => [$ct150, $ct154]);
+    is_deeply(levels($row), ['error'], 'two with the same uid: one error');
+    commands_ok($row, [500000], [300000], 'two with the same uid');
+    like(texts($row), qr/containers 150, 154 \(.* get access together\)/, 'both get access');
+    $row = row($with->('500000'), cts => [$ct150, $ct154, $ct151]);
+    commands_ok($row, [500000], [300000, 400000], 'and one with another uid');
+    like(texts($row), qr/^For containers 150, 154 \(.* access together\):$/m, 'said there too');
+    $row = row($with->('300000'), cts => [$ct150, $ct154]);
+    is_deeply([$row->{'uid-ok'}, $row->{issues}], [1, []], 'both let in by the uid');
+
+    # a running bus has the uids from its start
+    my $cts = [$ct150, $ct151];
+    $row = row($with->('500000'), running => 1, bus => [500000], cts => $cts);
+    commands_ok($row, [500000], [300000, 400000], 'running, two refused');
+    $row = row($with->('300000'), running => 1, bus => [], cts => $cts);
+    is_deeply(levels($row), ['error', 'info'], 'running, one was added since');
+    commands_ok($row, [300000], [], 'running, one was added since');
+    like(texts($row), qr/^error: .*container 150 .*started before .* Stop and start/, 'a restart');
+    like(
+        texts($row),
+        qr/^info: .*container 151 .* gets access when the VM is stopped and started/m,
+        'which is enough',
+    );
+    $row = row($with->('300000;400000'), running => 1, bus => [300000], cts => $cts);
+    is_deeply(levels($row), ['info'], 'running, another one was added since');
+    like(texts($row), qr/container 151 .*started before .* Stop and start/, 'with its own text');
+    $row = row($with->('300000'), running => 1, bus => [], cts => [$hide->($ct150), $ct152]);
+    is_deeply(levels($row), ['error', 'info'], 'a hidden one was added since');
+    unlike(texts($row), qr/$hidden|qm set/, 'not named, and no command');
+
+    # pending changes: the commands start from what the VM's next start uses
+    my $pending = $with->('500000') . "\n[PENDING]\n";
+    my %run = (running => 1, bus => [500000], cts => $cts);
+    $row = row("${pending}dbus-display-uids: 7;600000\n", %run);
+    like(texts($row), qr/^warning: Pending changes \(dbus-display-uids\)/, 'pending uids');
+    commands_ok($row, [7, 600000], [300000, 400000], 'pending uids');
+    $row = row("${pending}dbus-display-uids: 300000;500000\n", %run);
+    is_deeply(levels($row), ['warning', 'error', 'info'], "a container's uid is pending");
+    commands_ok($row, [300000, 500000], [], "a container's uid is pending");
+    $row = row("${pending}delete: dbus-display-uids\n", %run);
+    commands_ok($row, [], [300000, 400000], 'uids pending deletion');
+    $row = row("${pending}dbus-display-uids: 600000\n", cts => [$ct150]);
+    commands_ok($row, [600000], [300000], 'pending uids of a stopped VM');
 };
 
 subtest 'a running VM' => sub {
@@ -494,7 +741,11 @@ subtest "the command's text" => sub {
     my $status = $text->('status', call('root@pam', 'status'));
     like($status, qr/^\[ok\] qemu-server has the D-Bus display/m, 'a passed check');
     like($status, qr/^container 150 \(wolf\): stopped, unprivileged, root is uid 300000$/m, 'CT');
-    like($status, qr/^  \[!!\] .*subuid.*\n {7}Add to .*root:300000:65536$/m, 'a failed check');
+    like(
+        $status,
+        qr/^  \[!!\] .*subuid doesn't let root .*\n {7}Add to .*root:300000:65536$/m,
+        'a failed check',
+    );
     like($status, qr/^Wolf configuration: manual setup/m, "Wolf's configuration");
     like(
         $text->('status', { checks => [], containers => [], 'hidden-containers' => 0 }),
@@ -511,6 +762,16 @@ subtest "the command's text" => sub {
     );
     like($vms, qr/^  error: The VM's bus refuses container 150/m, 'and its issue');
     is($text->('vms', []), "no VM to show on this node\n", 'no VM');
+
+    $ct_raw{151} = "unprivileged: 1\n$mount";
+    $vms = $text->('vms', call('root@pam', 'vms'));
+    like($vms, qr/^  error: The VM's bus refuses 2 streaming containers/m, 'two containers');
+    like(
+        $vms,
+        qr/^    For container 150 [^\n]*:\n    qm set 101 --dbus-display-uids '300000'$/m,
+        'a line for each, indented',
+    );
+    unlike($vms, qr/\?/, 'no line end printed as a ?');
 };
 
 is(
