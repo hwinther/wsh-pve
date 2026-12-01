@@ -165,7 +165,7 @@ maintains the patches.
 | `0189-tests-qtest-test-the-SS-600MP-boot-PROM-s-NVRAM-conf` | `sun4m-ss600mp-test` case `prom-nvram` for 0188: with a firmware that isn't OpenBIOS (a file of zeros; nothing runs under qtest) the SS-600MP's NVRAM has the PROM's configuration area (the checksum right, `diag-switch?` and `auto-boot?` false, `skip-vme-loopback?` true, the defaults) and the IDPROM; OpenBIOS on the SS-600MP and the SS-20 with that firmware keep OpenBIOS's first partition; an NVRAM image that isn't blank is left alone but the IDPROM; 17 cases in the test; fails without 0188 | ours | not in QEMU |
 | `0190-target-sparc-let-the-SS-600MP-s-MXCC-stream-register` | Solaris 2.1-2.5.1 booted from the SS-600MP PROM (`boot cdrom`, with 0120-0188) hung right after the kernel's `WARNING: clock gained ... days`, the CPU in a two-instruction loop at PIL 0, nothing more on the console. The PROM's root node has `bcopy?` (a block copy engine; OpenBIOS's has none), so the kernel zeroes and copies pages with the MXCC's stream registers (ASI 2, SunOS's sun4m `mmu.h` names): it fills the stream data registers, writes a physical address to the stream destination (`0x01c0_0200`) or source register (`0x01c0_0100`), then loads that register until RDY (bit 63) is set. QEMU moves the block on the store but never answered a load of the two registers (0), so the kernel spun for ever. New CPU feature `mxcc-stream-rdy` (on no CPU model; hwdef field `mxcc_stream_rdy`, set on the SS-600MP only): a doubleword load of either register returns the address last written with RDY set. Other machines and the other MXCC registers are unchanged; no new state. The 2.1-2.5.1 CDs then boot to the installer's first question and install ("Sun's own SS-600MP boot PROM", item 13) | ours | not reported |
 | `0191-tests-qtest-test-the-MXCC-stream-registers-RDY-bit` | `sun4m-viking-diag-test` cases `stream/ss600mp`, `stream/ss10` and `stream/ss20` for 0190: a PROM built by the test fills the stream data registers, writes the destination register, reads it back, then the source register; the block reaches memory and comes back on every machine, both registers read the address with RDY on the SS-600MP and 0 on the SS-10 and SS-20; 10 cases in the test; the SS-600MP case fails without 0190 | ours | not in QEMU |
-| `0194-hw-audio-cs4231-read-back-the-index-register-I3` | I3 (right auxiliary #2 input) read 0 (marked write only in the original stub), so Solaris 8 and 9, which write `0x88` and check it, logged `audiocs0:Couldn't set value ... 0x00 0x88` at the first open. It reads back what was written, like the other registers; no new state (it was already stored, reset and migrated). No effect on the command time was measured, and none on the lost samples is shown ("Audio") | ours, on LEMU's CS4231 (0028); not sent to LEMU | not in QEMU (LEMU-origin code, not proposed) |
+| `0194-hw-audio-cs4231-read-back-the-index-register-I3` | I3 (right auxiliary #1 input) read 0 (marked write only in the original stub), so Solaris 8 and 9, which write `0x88` and check it, logged `audiocs0:Couldn't set value ... 0x00 0x88` at the first open. It reads back what was written, like the other registers; no new state (it was already stored, reset and migrated). No effect on the command time was measured, and none on the lost samples is shown ("Audio") | ours, on LEMU's CS4231 (0028); not sent to LEMU | not in QEMU (LEMU-origin code, not proposed) |
 | `0195-tests-qtest-test-reading-back-the-CS4231-s-I3` | `sun4m-cs4231-test` case `registers` for 0194: I2, I4 and I5 read back, I11 and I25 ignore writes, then I3 reads back with its neighbours unchanged, and a reset clears it; 11 cases in the test. Without 0194 it fails at I3, after the other checks, and the ten older cases pass | ours, on LEMU's CS4231; not sent to LEMU | not in QEMU |
 
 The ESCC, cg3, SunOS idle, `%fsr` (0026) and CS4231 sound (0028-0029) patches are by Antoni Sawicki, from [LEMU](https://github.com/tenox7/lemu), a QEMU
@@ -976,11 +976,11 @@ the automation shows that the hand runs didn't:
   printed. With the redirection inside `sh -c` `time` reports the 3.2 s.
 - Solaris 8 and 9 (SADA `audiocs`) work differently: they play through the audio mixer as 16-bit
   big-endian stereo at 48 kHz (I8 `0xdc`; QEMU resamples to 44.1 kHz), at -20.0 dBFS with
-  `audioplay -v 100`, and their tone is 5.7 ms short (2.9943 s, every run; the half periods are
-  whole, so it is the mixer's end, not a gap). Their command takes 0.8-1.2 s longer than the tone,
-  and Solaris 8 under OpenBIOS lost samples in one run of five (2.863 s, half periods 23-56, 4.78 s
-  command time). Those runs had the published package.
-  - *I3* (right auxiliary #2 input) read 0: QEMU's register stub marked it write only (`case 3:
+  `audioplay -v 100`, and their tone is 5.7 ms short (2.9943 s; the cause is in "Two plays, and write traces" below). Their
+  command takes 0.8-1.2 s longer than the tone, and Solaris 8 under OpenBIOS lost samples in one
+  run of five (2.863 s, half periods 23-56, 4.78 s command time). Those runs had the published
+  package.
+  - *I3* (right auxiliary #1 input) read 0: QEMU's register stub marked it write only (`case 3:
     // Write only`, from upstream). Solaris 8 and 9 write `0x88`, read it back and logged
     `audiocs0:Couldn't set value (... audio_4231.c, Line #1738 0x00 0x88)` and `audio may not work
     correctly until it is stopped and restarted` at the first open (2.5.1-7 don't read back). Fixed in
@@ -990,8 +990,8 @@ the automation shows that the hand runs didn't:
     `audiocs` driver (Solaris 8; not Solaris 9's). With ACI set after MCE, a traced run still made
     about 400,000 polling reads. In a lab build that also set PUR and ACI, the poll with PEN on ended
     early, but the command was still late. PUR and ACI are not in 0194 or 0195: neither has been
-    checked against the datasheet or hardware. **The cause of the delay and of the lost samples is
-    still open.**
+    checked against the datasheet or hardware. **The cause of the lost samples is still open**; for
+    the delay, see below.
 
   With and without the I3 fix (lab, 2026-11-30, QEMU 11.1.3 with the series to 0193 or to 0195, from
   the same tree and configure options; firmware from the published wsh39 package; Solaris 8, no
@@ -1017,6 +1017,57 @@ the automation shows that the hand runs didn't:
   an audio failure: no sound had been played). That lab
   build's lossy `ss5.bin` run (one of three that played) had no control and stays unexplained.
   `matrix.py sound` with the series to 0195 passed 12/12; Solaris 8 and 9 logged no message there.
+
+**Two plays, and write traces** (lab, 2026-12-01, the published pve-qemu-kvm 11.1.3-4+wsh39, without
+0194; OpenBIOS, 256 MB, serial console, `solaris-sound-plays.py`, a fresh copy of the stored disk for
+each boot; 16 runs in a fixed order, all of them finished, after 3 pilots that aren't counted;
+nothing was repeated or dropped). Other lab containers ran next to most of the runs, so the spread
+may include their load. The same tone and command as above; every value or the range:
+
+| Runs | Played | Command (host) | In the wav |
+| --- | --- | --- | --- |
+| Solaris 8, 5 boots, untraced | first play | 3.85-4.08 s | 2.9943 s, 55-56 (5 of 5) |
+| the same boots | second play, Return 2.66 s after the prompt | 3.46-3.64 s, 0.39-0.44 s faster in each boot | 2.9943 s, 55-56 (5 of 5) |
+| Solaris 9, 3 boots, untraced | first play | 3.92-4.13 s | 2.9943 s; **2.9886 s in 2 of 3** |
+| the same boots | second play | 3.52-3.65 s, 0.40-0.47 s faster in each boot | 2.9943 s; **2.9886 s in 1 of 3** |
+| Solaris 8, one play, traced and untraced alternating | 3 traced | 3.81, 3.95, 3.91 s | 2.9943 s, 55-56 (3 of 3) |
+| the same | 3 untraced | 4.04, 4.01, 3.84 s | 2.9943 s, 55-56 (3 of 3) |
+| Solaris 9, one play | 2 traced | 3.96, 3.93 s | 2.9943 s, 55-56 (2 of 2) |
+
+The traced and untraced times overlap. Three of each can only show a large effect of tracing, and
+no large one shows. The traces have the codec's and the APC's register writes, `cs4231_play_next` and
+`cs4231_play_empty` with `-msg timestamp=on`, but no reads: what a wait polls for is inferred.
+
+- *The 5.7 ms.* **Observed**, in all 5 traced runs (both guests): the driver writes the next address
+  and count (`0x38`, `0x3c`) twice before GO, with no `play_next`, zero count, reset or GO off in
+  between. The first `play_next` is the second buffer. **The model:** it has one next buffer, so the
+  second load replaces the first; the APC takes 1,096 bytes (274 stereo frames, 5.7 ms) less than the
+  576,000 that were loaded (3.000 s). So in our model the constant loss is the first buffer, not the
+  mixer's end, as this section said before. **Not known:** whether the real APC keeps the first
+  buffer too (a pair of loads before GO), and so whether a real SS-5 loses it. Untraced plays weren't
+  checked for this, but those without lost samples have the same length and edges (first and last half period 33-34 and 45
+  samples).
+- *The delay.* **Observed** in the traced runs: no codec or APC write before the first play (boot
+  included); then one gap of 0.29-0.30 s between two APC resets, and four times the driver selects
+  I11 and writes nothing for 0.087-0.128 s: twice before GO with PEN off, once at the end with
+  PEN on (from just before `cs4231_play_empty`), and once after the stop with PEN off. The four
+  waits in a run are nearly the same length (0.087-0.091 s in the fastest run, 0.110-0.128 s in
+  the others). The gap and the waits make up 0.65-0.79 s of the 0.81-0.96 s that the command takes
+  longer than the sound. The rest is 0.165-0.171 s: 0.084-0.091 s before the first write, about
+  0.06 s of other work before the sound starts, and 0.014-0.018 s from the last write to the
+  prompt. **Inferred:** the gap
+  is the 300 ms power-up sleep in the related public driver (SADA). The waits are its PUR polls.
+  They don't look like ACI waits: they follow stop-like writes, not an MCE change. But the driver version isn't shown
+  to be the same, and no read shows what they poll. The second play in E1 is faster by more than
+  that gap (0.39-0.47 s), so other first-use costs add to it. **Not known:** what a real SS-5 does
+  in those waits. Two come before anything has played since the resets, so PUR may not be set there
+  either.
+- *The lost samples.* **Observed:** no traced run lost sound in the middle of the tone, and no trace
+  shows a later overwrite, so the traces can't explain the loss. But **Solaris 9 lost one buffer in
+  3 of its 6 untraced plays** (2 of 3 boots; 1.0, 2.0 and 1.9 s into the tone; the length and the
+  half periods fit exactly one 274-frame buffer). Before this, the loss had only been seen with
+  Solaris 8, which lost nothing in these 10 plays. The guest's interrupt count for `audiocs` is the
+  same in lossy and normal boots. Too few runs for rates, and nothing shows what causes the loss.
 
 **Trap 0x29 early in a Solaris 8 boot** (SS-5, pc `f0041298`; lab, 2026-12-01, published
 pve-qemu-kvm 11.1.3-4+wsh39). **The cause is open.** Each boot started from a fresh copy of the
@@ -1057,15 +1108,22 @@ the lab build above. No setting is shown to change the rate. The four events are
   nearest symbols (the guest's own `nm`) are `sys_trap`+0x1c for the pc and `cyclic_fire`+8 for
   `%l1`, where a trap leaves the interrupted pc.
 - *What the source shows* (QEMU 11.1.3 with the series to 0193). With traps disabled, a data access
-  whose table walk fails doesn't trap: `sparc_cpu_tlb_fill()` maps its page to
-  `0xffffffffffff0000`. The access then fails there as a bus error (trap 0x29), and any trap while
-  traps are disabled stops QEMU. A bus error on a good translation, or an ASI access, would end the
-  same way; the address in the trace rules those out for the two traced crashes. Such a write alone
-  isn't fatal: the hung boot's trace below has some too (in no-fault mode, which also uses this
-  mapping, it doesn't trap). The address's low 12 bits are the guest's; that it is `fbe19fa4` comes
-  from `%l7`, not from the trace. The trace events show interrupts raised, not taken.
-- *Not known.* Why the page has no translation, and why only in some boots. A guess, not tested: a
-  data fault in `cyclic_fire` on a stack that had run into the unmapped page below it, then
+  whose translation fails doesn't trap: `sparc_cpu_tlb_fill()` maps its page to
+  `0xffffffffffff0000`. That happens when the table walk finds no valid entry or can't be done, and
+  also when the page is mapped but the access isn't permitted (here, a write): `get_physical_address()`
+  sets that address before the walk, and its permission check returns before the page's own address
+  is set. The access then fails there as a bus error (trap 0x29), and any trap while traps are
+  disabled stops QEMU. The mapping stays until the TLB drops it, so an earlier access may have made
+  it. So the traces show that a write went through such a mapping. They don't show that the page had
+  no translation. A bus error on a good translation, or an ASI access, would end the same way; the
+  address in the trace rules those out for the two traced crashes. Such a write alone isn't fatal:
+  the hung boot's trace below has some too (in no-fault mode, which also uses this mapping, it
+  doesn't trap). The address's low 12 bits are the guest's; that it is `fbe19fa4` comes from `%l7`,
+  not from the trace. The trace events show interrupts raised, not taken.
+- *Not known.* Whether the page has no translation or just can't be written, which access made the
+  mapping, and why only in some boots. The traces have neither the page table entry nor the fault
+  status. A guess, not tested: a data fault in `cyclic_fire` on a stack that had run into an
+  unmapped (or write-protected) page below it, then
   `sys_trap` storing its frame there (`%i6` is `fbe19fe0`, `%l7` 0xa8 lower, `%o6` `fbe1a360`). No
   crash was caught with `int`, so the traps before it are not known. Whether `wsh/0017` or any other
   change matters wasn't tested. Nothing links this to the crashes at `f00412f4` in this file: they
