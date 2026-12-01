@@ -351,8 +351,9 @@ def check_vga(t, a):
         return
     tested = t.get("vga_after") or []
     if vga not in tested:
+        others = ", ".join(n for n, x in targets.TARGETS.items() if vga in (x.get("vga_after") or []))
         sys.exit(f"--vga {vga}: {a.target} was tested with " + (", ".join(tested) if tested else
-                 "its serial console only") + " after the install")
+                 "its serial console only") + f" after the install (targets tested with {vga}: {others})")
 
 
 def vga_options(t, a):
@@ -1310,8 +1311,8 @@ def cmd_install(a):
         if not 1 <= a.data_disk <= 32:
             sys.exit("--data-disk takes 1-32 (GiB)")
     check_post_install(a)
-    package_choice(t, a)  # refuses --packages and --vga tcx where there is no tested way
-    check_vga(t, a)
+    check_vga(t, a)  # first: its refusal says which targets take the framebuffer
+    package_choice(t, a)  # refuses --packages where there is no tested way
     problems = export_problems(a)  # before the install: a refused export mustn't cost hours first
     if problems:
         sys.exit("\n".join(problems))
@@ -1544,7 +1545,7 @@ def add_commands(sub):
                         " (Solaris_2.x/Product) onto their own BASEDIR, e.g. SUNWaudmo,SUNWxwoft; --check verifies"
                         " them with pkginfo and pkgchk")
     i.add_argument("--vga", choices=VGA_CHOICES,
-                   help="Solaris 2.6 and 7 on the SS-5: install on the serial console, then switch the VM to this"
+                   help="Solaris 2.6 and 7: install on the serial console, then switch the VM to this"
                         " framebuffer with a reconfigure boot, /dev/fb and dtlogin (tcx adds its packages from the CD)")
     i.add_argument("--dbus-display", action="store_true",
                    help="with --vga: vga <type>,display=dbus (on the SS-5 also audio0 device=cs4231,driver=dbus)")

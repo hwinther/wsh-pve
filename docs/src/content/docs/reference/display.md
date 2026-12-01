@@ -925,7 +925,7 @@ checks the command qemu-server builds for an SS-5 with a cg3 and the CS4231 on t
 and that QEMU accepts it. The `wsh-gst-qemu-dbus` CI checks picture, sound, keyboard and mouse on
 an SS-5 running wisp ([Streaming sources](#streaming-sources-gstreamer)).
 
-**Not tested:** `--vga`, `--dbus-display` and `--packages` through PVE. `--vga cg3` and `--packages`
+**Not tested:** `--vga`, `--dbus-display` and `--packages` through PVE. `--vga` and `--packages`
 were tested in the lab's own QEMU; `--dbus-display` only has unit tests.
 
 ### Open issues seen on a node

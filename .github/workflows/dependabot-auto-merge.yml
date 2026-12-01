@@ -11,8 +11,9 @@ name: Dependabot auto-merge
 #                                          GITHUB_TOKEN only.
 #   check (workflow_run, see the list)     runs from main: if the PR still carries `automerge`,
 #                                          every check run on its head commit is done, none failed
-#                                          and at least one build/test check passed. GITHUB_TOKEN
-#                                          (read) only.
+#                                          and at least one build/test check passed. Cancelled
+#                                          runs that a successful run of the same workflow replaced
+#                                          don't count. GITHUB_TOKEN (read) only.
 #   merge (only when check found one)      in the main-only `devops-bot` environment: approve the
 #                                          checked commit and merge it as the wshno-devops-bot App
 #                                          (an App merge triggers the workflows on main; a
@@ -87,6 +88,7 @@ jobs:
     outputs:
       pr: ${{ steps.check.outputs.pr }}
     permissions:
+      actions: read
       checks: read
       pull-requests: read
     concurrency:
@@ -111,10 +113,27 @@ jobs:
           # on any failure. Skipped and neutral count as passed (e.g. e2e when the PR doesn't touch the
           # app), but at least one check other than the scanners/labellers must have succeeded, so a
           # repo without CI on that path never merges on the scanners alone.
-          read -r pending failed built < <(gh api "repos/$REPO/commits/$SHA/check-runs?per_page=100" --paginate             --jq '.check_runs[] | [.status, (.conclusion // ""), .name] | @tsv'             | awk -F'	' '
-                $1 != "completed" {p++}
-                $1 == "completed" && $2 !~ /^(success|skipped|neutral)$/ {f++}
-                $1 == "completed" && $2 == "success" && $3 !~ /^(zizmor|poutine|label|labeler|assign-author)$/ {b++}
+          #
+          # Dependabot opens a PR and labels it within seconds, so CI and E2E can start several times
+          # on one commit and cancel each other. The cancelled runs leave cancelled jobs behind, and
+          # failed ones from always() gates. Skip a cancelled run's checks, but only when the same
+          # workflow also SUCCEEDED for the same event on this commit: a queued run may have no checks
+          # yet and a skipped run tested nothing, so neither can replace it. Run IDs don't tell which
+          # run survived, and check names aren't unique across workflows.
+          superseded=$(gh api "repos/$REPO/actions/runs?head_sha=$SHA&per_page=100" --paginate \
+            --jq '.workflow_runs[] | [.workflow_id, .event, (.conclusion // "pending"), .check_suite_id] | @tsv' \
+            | awk '
+                $3 == "success" {ok[$1, $2] = 1}
+                $3 == "cancelled" {key[$4] = $1 SUBSEP $2}
+                END {for (suite in key) if (key[suite] in ok) printf "%s ", suite}')
+          read -r pending failed built < <(gh api "repos/$REPO/commits/$SHA/check-runs?per_page=100" --paginate \
+            --jq '.check_runs[] | [.check_suite.id, .status, (.conclusion // "pending"), .name] | @tsv' \
+            | awk -F'\t' -v superseded="$superseded" '
+                BEGIN {n = split(superseded, ids, " "); for (i = 1; i <= n; i++) skip[ids[i]] = 1}
+                $1 in skip {next}
+                $2 != "completed" {p++}
+                $2 == "completed" && $3 !~ /^(success|skipped|neutral)$/ {f++}
+                $2 == "completed" && $3 == "success" && $4 !~ /^(zizmor|poutine|label|labeler|assign-author)$/ {b++}
                 END {print p+0, f+0, b+0}')
           echo "PR #$pr at $SHA: $pending pending, $failed failed, $built build/test checks passed"
           if [ "$failed" -gt 0 ]; then

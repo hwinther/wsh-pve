@@ -98,6 +98,20 @@ them](/guides/sparc-recordings/#sunos-412-and-solaris-21-to-251-on-sparcserver-6
   the machine under any firmware: their kernel stops after its banner with `This hardware platform
   is not supported by this release of Solaris.` (it checks the machine's name, which both firmwares
   give correctly).
+- **A screen for Solaris 2.5.1:** an installed system needs one reconfigure boot for `cg3`: run
+  `touch /reconfigure` and `init 0` before you change Display, or type `boot disk -r` at `ok` once
+  after it. That makes `/dev/fb`, which stays; `openwin` then starts OpenWindows at 1024x768. `prtconf`
+  says `driver not attached` until something opens the framebuffer, which is normal. `tcx` (8-bit)
+  works the same way once `SUNWtcx.m`, `SUNWtcxow` and `SUNWtcxu` are added from `/Solaris_2.5.1` on the
+  CD. Tested in the lab, not through PVE.
+- **Shut Solaris down with `init 0`** and stop the VM at `ok`. Stop-A and `sync` is for a system that
+  can't be shut down: its panic (`panic: zero`) is expected, but while files were being written `sync`
+  gave up in the lab (`cannot sync -- giving up`) and left the disk no better than stopping the VM did,
+  so the next boot has to check it. Solaris 2.5.1 11/97 can then stop and ask for a manual `fsck`, even
+  if nothing was wrong before: as the lab installs it, its root file system has damage that normal
+  boots skip (also on the SS-5 and SS-20). If you can, copy the disk first. Then give the root password,
+  run `fsck -y` on each file system (`/dev/rdsk/c0t3d0s0`, `s6` and `s7` on a lab install), then `halt
+  -n`, and boot again. In the lab, every file synced two minutes before the stop was intact.
 - **Memory:** 4.1.2 boots with 256 MB to 2 GB; up to 1024 MB is allowed, the wizard presets 256.
 - **Console:** 4.1.2 was tested on the serial console (`vga: serial0`; its `getty` sends even
   parity in bit 7, so set your terminal to 7 bits). OpenBIOS also draws on cg3 and TCX. On a cg3

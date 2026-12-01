@@ -493,17 +493,20 @@ QEMU's sun4m defaults to TCX; qemu-server passes `-vga cg3` unless `vga: tcx`, a
    display :0...`). Fix: from the install CD, `pkgadd -d /cdrom/cdrom0/s0/Solaris_2.6/Product SUNWtcx.m
    SUNWtcxow SUNWtcxu` (SUNWtcx is per platform: `.m`; 2.5.1: `/cdrom/cdrom0/s0/Solaris_2.5.1`), then a
    reconfigure boot (the lab's `scenarios/solaris-tcx-packages.py`), or install with the TCX attached.
-2. *Switching without a reconfigure boot.* Solaris 2.6 creates the `/devices` nodes and the `/dev/fb`
-   link only on a reconfigure boot (`boot -r`, `touch /reconfigure`). After a switch from TCX to cg3 (or
+2. *Switching without a reconfigure boot.* Solaris 2.6 and 7 create the `/devices` nodes only on a
+   reconfigure boot (`boot -r`, `touch /reconfigure`). `/etc/rcS.d/S60devlinks` makes the `/dev/fb`
+   link again on every boot, but only if the console framebuffer's node exists. After a switch from TCX to cg3 (or
    back) `/dev/fb` still points at the old device: `/dev/fb: No such device or address`, `Graphics
    Adapter device /dev/fb is of unknown type`, no X. `touch /reconfigure` before the change (or `boot -r`
    once after it) fixes it; fresh lab disks don't show it because an install leaves `/reconfigure` for
    the first boot. Under OpenBIOS on the SS-5 the reconfigure boot alone attaches `cgthree` and makes
    `/dev/fb` on a system installed on the serial console (Solaris 2.6 and 7, 2026-11-30: `/dev/fb ->
    /devices/.../cgthree@3,0:cgthree0` and `/dev/fbs/cgthree0`, dtlogin up; `lab.py install --vga cg3`,
-   e2e/sparc README "A framebuffer after the install"); nothing has to be linked by hand there, unlike
-   Solaris 2.5.1 on the SS-600MP's Sun PROM, where cgthree didn't attach and `/dev/fb` was made with
-   `drvconfig -i cgthree; devlinks` and `ln -s fbs/cgthree0 /dev/fb`.
+   e2e/sparc README "A framebuffer after the install"); the same goes for `--vga tcx` with its
+   packages, and for both framebuffers on the SS-10 and SS-20 (2026-12-01, also with 2 CPUs; for which
+   TCX packages are needed, see the same README section). Nothing has to be linked by hand there, nor
+   with Solaris 2.5.1 on the SS-600MP's Sun PROM (2026-12-01: one reconfigure boot makes `/dev/fb`
+   for the cg3 and, with its packages, the TCX; "Framebuffers and shutdown on the SS-600MP").
 3. *TCX 24-bit under a Sun PROM stops QEMU.* `QEMU,tcx.bin` learns the depth from OpenBIOS words
    (`depth-bits`, `openbios-video-width`); under a Sun PROM it falls back to 8 bits and describes an 8-bit
    TCX (`tcx-8-bit`, the THC at offset 0x300000), while QEMU's 24-bit TCX has its THC at 0x301000 and
@@ -1010,9 +1013,71 @@ the automation shows that the hand runs didn't:
   about 4 s in, after the kernel banner: `Trap 0x29 (Data Access Error) while interrupts disabled`,
   pc `f0041298`. A `ss5.bin` run of the PUR + ACI lab build had stopped at the same place with the
   same register dump, so this crash can happen without 0194, PUR or ACI, and with either firmware.
-  Its cause and rate are open (it isn't an audio failure: no sound had been played). That lab
+  Its rate is measured below ("Trap 0x29 early in a Solaris 8 boot"), its cause is open (it isn't
+  an audio failure: no sound had been played). That lab
   build's lossy `ss5.bin` run (one of three that played) had no control and stays unexplained.
   `matrix.py sound` with the series to 0195 passed 12/12; Solaris 8 and 9 logged no message there.
+
+**Trap 0x29 early in a Solaris 8 boot** (SS-5, pc `f0041298`; lab, 2026-12-01, published
+pve-qemu-kvm 11.1.3-4+wsh39). **The cause is open.** Each boot started from a fresh copy of the
+stored disk (`install-sol8-ss5.raw` with OpenBIOS, `install-sol8-ss5-prom.raw` with `ss5.bin`) with
+the crashed run's QEMU arguments (256 MB, `AUDIO=wav`; only the output paths differ) unless the
+table says otherwise, and was stopped at `The system is coming up` (`solaris-boot-until.py`; after
+11-28 s, so later crashes don't show). Which disks the crashed series used is inferred from the host
+names its other runs printed (the crashed run printed none); there is no checksum to compare with.
+The numbers of boots were fixed before each series and no result was dropped or repeated. Exact 95%
+intervals; a hang counts as a boot without a crash:
+
+| Boots (the rows of a pair alternate) | Crashed |
+| --- | --- |
+| OpenBIOS | 3 of 150 (0.4-5.7%) |
+| `ss5.bin` | 0 of 150 (0-2.4%) |
+| OpenBIOS, traced: `-d int,invalid_mem,guest_errors` and 4 trace events | 0 of 150 (0-2.4%), one hang |
+| its untraced control | 1 of 150 (0.0-3.7%) |
+| OpenBIOS, the same trace without `int` | 2 of 120 (0.2-5.9%) |
+| its untraced control | 1 of 120 (0.0-4.6%) |
+| OpenBIOS, the container limited to half a CPU | 1 of 40 (0.1-13.2%) |
+| its untraced control | 0 of 40 (0-8.8%) |
+| OpenBIOS, `-icount shift=5` | 0 of 40 (0-8.8%) |
+| its untraced control | 0 of 40 (0-8.8%) |
+
+The untraced OpenBIOS boots with the default settings together: 5 of 500 (1.0%, 0.3-2.3%; added up
+afterwards, not planned). 3 of 150 against 0 of 150 doesn't show a difference between the firmwares
+(Fisher's exact test, two-sided: p = 0.25), and they ran different disks; `ss5.bin` did crash with
+the lab build above. No setting is shown to change the rate. The four events are
+`sun4m_cpu_interrupt`, `sun4m_iommu_bad_addr`, `sparc_mmu_ctrl_flush` and `slavio_timer_irq`.
+
+- *Observed.* All 8 crashes have the first one's register dump, all 42 values. They came 0.8 s after
+  the kernel banner (3.9 s with half a CPU). In the first series their banner times and the host's
+  load lie all over the range of the 150 OpenBIOS boots (ranks 17, 70 and 111; 3, 45 and 146).
+  Before most of its boots the check showed another lab container. Both crashes traced without
+  `int` end with the same events: `slavio_timer_irq`, `sun4m_cpu_interrupt` for level 14, then
+  `Invalid write at addr 0xFFFFFFFFFFFF0FA4, size 4` and the fatal error. `%l7` + 0x6c is
+  `fbe19fa4`, the same offset in its page. `%l0` looks like the PSR `sys_trap` saved (PIL 14). The
+  nearest symbols (the guest's own `nm`) are `sys_trap`+0x1c for the pc and `cyclic_fire`+8 for
+  `%l1`, where a trap leaves the interrupted pc.
+- *What the source shows* (QEMU 11.1.3 with the series to 0193). With traps disabled, a data access
+  whose table walk fails doesn't trap: `sparc_cpu_tlb_fill()` maps its page to
+  `0xffffffffffff0000`. The access then fails there as a bus error (trap 0x29), and any trap while
+  traps are disabled stops QEMU. A bus error on a good translation, or an ASI access, would end the
+  same way; the address in the trace rules those out for the two traced crashes. Such a write alone
+  isn't fatal: the hung boot's trace below has some too (in no-fault mode, which also uses this
+  mapping, it doesn't trap). The address's low 12 bits are the guest's; that it is `fbe19fa4` comes
+  from `%l7`, not from the trace. The trace events show interrupts raised, not taken.
+- *Not known.* Why the page has no translation, and why only in some boots. A guess, not tested: a
+  data fault in `cyclic_fire` on a stack that had run into the unmapped page below it, then
+  `sys_trap` storing its frame there (`%i6` is `fbe19fe0`, `%l7` 0xa8 lower, `%o6` `fbe1a360`). No
+  crash was caught with `int`, so the traps before it are not known. Whether `wsh/0017` or any other
+  change matters wasn't tested. Nothing links this to the crashes at `f00412f4` in this file: they
+  are in other setups, some with a known cause.
+- *The hang.* One boot traced with `int` printed the same 1041 bytes as the first crashed run and
+  nothing more in the 90 s after the banner. The CPU was still taking timer interrupts (of the last
+  300 traps, 203 at `f006dabc`). Only the last 50 MB of its trace were kept, not the start. Whether
+  it is related isn't known.
+
+Next: catch a crash with the traps before it, for example with a log that keeps only the last
+megabytes of `-d int` (it slowed the boot: the banner at 3.4 s instead of 3.0 s), and compare it
+with boots that pass. Only then try a change.
 
 **With a framebuffer** the sound is the same. With a cg3 or TCX the firmware gives Solaris the
 screen as its console, so a serial-only boot sees nothing after `switching to new context` (the
@@ -3019,6 +3084,156 @@ What it would take for the rest:
   `wsh/0188` Sun's 600MP PROM `ss600mp.bin`; one CPU, 1024 MB; "Supported profiles"); Solaris 2.6
   and later refuse the machine under any firmware, 2.1-2.5.1 install under `ss600mp.bin` with
   `wsh/0190` (no profile change needed).
+
+### Framebuffers and shutdown on the SS-600MP (Solaris 2.5.1, its own PROM, 2026-12-01)
+
+**Reported by hand (the owner, on PVE, not a controlled test).** A VM installed by
+`sol251-ss600mp-prom` on the serial console and switched to cg3: the PROM and the console were on
+the screen, but `prtconf` said `cgthree, instance #0 (driver not attached)`, `/dev/fbs` was empty and
+`/dev/fb` missing. After `modload`, `drvconfig -i cgthree; devlinks` and `ln -s fbs/cgthree0 /dev/fb`
+(which of them were needed wasn't recorded) `openwin` ran. Later Stop-A and `sync` at the PROM: a
+panic, and the next boot asked for a manual `fsck` with many questions; nothing seemed to be lost.
+Neither the panic nor the fsck output was kept, and whether the disk was consistent before isn't known.
+
+**Lab setup.** Published `pve-qemu-kvm` 11.1.3-4+wsh39 (`dpkg -V` clean, no other QEMU in `PATH`),
+`-M SS-600MP -bios ss600mp.bin`, 256 MB, one CPU; a Solaris 2.5.1 11/97 End User system installed on
+ttya with the scenarios of `sol251-ss600mp-prom` (`solaris-install-serial.py`,
+`solaris-firstboot.py`; not through PVE), kernel `Generic_103640-12`. Every start without an NVRAM
+image, so each begins with the same configuration (`wsh/0188`; `printenv`: `auto-boot?` and
+`diag-switch?` false, `boot-device` `ipi disk net`, `output-device` `screen`); `boot disk` is typed at
+`ok`. Disks with `cache=unsafe`: QEMU ends, the host doesn't, so this says nothing about a host that
+loses power. Scenarios: `solaris-fb-attach.py` and `solaris-stop.py` (`e2e/sparc/README.md`,
+"Framebuffer and shutdown tests"). With the console on the framebuffer the shell is a root login on
+ttya. It changes three files (`/etc/ttya-login`, a line in `/etc/inittab`, `CONSOLE=` in
+`/etc/default/login`) and finds the framebuffer with `prtconf -vp`, not `prtconf -F`, which could
+load the driver that is being tested.
+
+**cg3: one reconfigure boot is all it needs.** The driver is installed
+(`/platform/sun4m/kernel/drv/cgthree`, not `/kernel/drv`; major 30 in `name_to_major`, no line in
+`driver_aliases`: it binds by its node name), and the PROM's node is
+`/iommu@f,e0000000/sbus@f,e0001000/cgthree@2,0`.
+
+| Boot with the cg3 (a fresh copy each) | `/devices` node, `/dev/fbs/cgthree0`, `/dev/fb` | Driver right after the boot | X |
+| --- | --- | --- | --- |
+| normal (`boot disk`) | none of them | not loaded, `driver not attached` | not tried (no `/dev/fb`) |
+| `touch /reconfigure` on ttya before | all three (`/reconfigure` is gone, `Configuring the /devices directory`) | the same | yes |
+| `boot disk -r` (the PROM shows `File and args: -r`) | all three | the same | yes |
+| a normal boot after either | all three, still there | the same | yes |
+
+One run per row and disk (the `touch` case once more, without X, for the shutdown tests' base; the
+boots that ran X opened the node first), plus one more normal boot after the `touch` case that started
+`openwin` without opening the node. *Not attached* doesn't mean broken: after all 7 of these boots (1
+normal, 3 reconfigure, 3 normal after those) `/var/adm/messages` has `cgthree0: resolution 1024 x
+768`, and after the first boot of a disk with a cg3 only that boot can have put it there: the kernel
+attaches the driver early on (the console is the framebuffer). Afterwards it isn't loaded any more
+(presumably unloaded while nothing uses it; not shown). Opening the node (`: < /devices/...`) loads and
+attaches it again, and so does the X server by itself. On the disk without the node there is nothing to open. So the owner's manual steps weren't
+needed on this system: `touch /reconfigure` before the switch (or `boot disk -r` once after it) does
+it, and it lasts. The manual steps weren't tried one by one (a reconfigure boot works). `openwin`
+(OpenWindows 3.5.1) draws at 1024x768, 8 planes (`xdpyinfo`): `X`, `xinit`, `olwm`, `cmdtool`,
+`filemgr` and the Help Viewer. The End User system has no CDE, so there is no dtlogin.
+`solaris-framebuffer.py`'s by-hand fallback runs `modload /kernel/drv/cgthree`, a path that doesn't
+exist on 2.5.1, and it waits for dtlogin: it doesn't fit this system (not changed).
+
+**TCX (8-bit): the same.** qemu-server's profile allows it (no `displays` of its own; not changed). The
+PROM draws its banner and console on it, and its node is
+`/iommu@f,e0000000/sbus@f,e0001000/SUNW,tcx@2,800000` with `tcx-8-bit`. The system has no TCX driver:
+even after a reconfigure boot, `NOTICE: Can't find driver for console framebuffer` and no node. The
+CD has the packages in `/Solaris_2.5.1` (not `/Solaris_2.5.1/Product`);
+`solaris-tcx-packages.py CDROM_AS=hd PRODUCT=Solaris_2.5.1` added `SUNWtcx.m`, `SUNWtcxow` and
+`SUNWtcxu`. With them (one run each): a normal boot makes no node, `boot disk -r` makes the node,
+`/dev/fbs/tcx0` and `/dev/fb` and OpenWindows runs (1024x768), and a later normal boot keeps them and
+runs X. TCX at 24 bits wasn't tried.
+
+**Shutdown: in these runs a manual fsck took both the install's damage and a stop under load.**
+
+*A fresh install's `/` is already inconsistent.* A full `fsck -n` of the unmounted image (a second,
+read-only disk) right after the installer, before the first boot, finds on `/` (exit 36) and nothing
+on `/usr` and `/export/home` (exit 0):
+
+```
+UNREF DIR  I=23664  OWNER=root MODE=40755
+UNREF DIR  I=15618  OWNER=root MODE=40755
+UNREF DIRECTORY I=39, I=15618, I=23664
+FILE SYSTEM STATE IN SUPERBLOCK IS WRONG
+```
+
+`DIR I=... CONNECTED. PARENT WAS I=54657`, and inode 54657 is `/var/sadm/pkg/SUNWcsr`; what fsck
+connects to `lost+found` is patch backout data (`#15618/104560-01/undo.Z`) and an empty directory.
+The stored `sol251-ss5` (`ss5.bin`) and `sol251-ss20` (OpenBIOS) disks, installed on other machines and
+firmware, have the same kind of damage on `/` only (unreferenced directories, inode 15618 on all three
+disks; 54657 is `SUNWcsr` there too, but their old parents weren't looked up), so it isn't the
+SS-600MP or its PROM. The directories date from the install (the Maintenance Update is most of it),
+so its patch scripts are a plausible cause, but that is a guess: no install without the update, no real machine and no other QEMU was compared, so a fault in QEMU that all three machines
+share isn't ruled out. Solaris doesn't show it, because the superblock says `clean` or `stable` and a
+boot's `fsck -p` (preen) skips such a file system; `fsck -m` and the flags say nothing about it either.
+So for the tests below the base was made again: a copy of the installed system (with the ttya login
+and the cg3's `/dev/fb`), `fsck -y` twice on the unmounted copy, and a full `fsck -n` in a separate
+boot that had to exit 0 on all three file systems.
+
+*The runs.* Each case is a fresh copy of the same base with the same timings, on the cg3: boot, log in
+on ttya (with a load also `openwin`), 15 files of 0.2 MB on each of `/`, `/usr` and `/export/home` with
+their `cksum`s, `sync`, 60 s; with a load, a loop that writes a 417 KB file on each file system and
+removes the tenth-last; 60 s more; then the stop. `sync` is typed after Stop-A (QMP `send-key`) at
+`ok`; at the reset after the panic the VM is paused and its image copied before the next boot reads it.
+Every image a stop left got a full, read-only `fsck -n` (nothing of it mounted), and a copy of it was
+booted on ttya.
+
+| Base | Stop | Runs | File systems after the stop | Full `fsck -n` of the image | Next boot |
+| --- | --- | --- | --- | --- | --- |
+| repaired | `init 0`, idle | 3 | `/` stable, the others clean | nothing (exit 0) 3 of 3 | normal 3 of 3 |
+| repaired | Stop-A, `sync`, idle | 3 | all stable | nothing 3 of 3 | normal 3 of 3 |
+| repaired | hard stop, idle | 3 | all stable | nothing 3 of 3 | normal 3 of 3 |
+| repaired | Stop-A, `sync`, load | 3 | all active | findings on all three, 3 of 3 | preen repaired them by itself 3 of 3 |
+| repaired | hard stop, load | 3 | all active | findings on all three, 3 of 3 | preen repaired them by itself 3 of 3 |
+| as installed | `init 0`, Stop-A with `sync`, hard stop; idle | 1 each | as above | the install's damage on `/` only | normal (the check is skipped) 3 of 3 |
+| as installed | Stop-A, `sync`, load | 3 | all active | the same, and the install's damage | **manual fsck** 3 of 3 |
+| as installed | hard stop, load | 3 | all active | the same, and the install's damage | **manual fsck** 3 of 3 |
+
+- *The panic is `sync`'s own.* All 10 Stop-A runs (4 idle, 6 with a load) print `panic: zero` (no
+  trap), `syncing file systems...`, the page counts, `dumping to vp ..., offset ...`, `... total
+  pages, dump succeeded` and `rebooting...`; the PROM then boots the disk by itself (`Rebooting with
+  command:`), without `auto-boot?`. Idle: `syncing file systems... 1 done`,
+  3.6-4.8 s from `sync` to the reset. No `BAD TRAP` or data fault in any run's console. (From OCR of
+  the framebuffer, checked on one idle run's screenshot.)
+- *With a load `sync` gives up.* `syncing file systems... [52] 7 [52] [52] ... cannot sync -- giving
+  up` in all 6 runs (the number in brackets differs per run and doesn't fall), 50-71 s from `sync` to the
+  reset, and the file systems stay `active`. So Stop-A and `sync` left the disk no better than the
+  hard stop did: on the repaired base both left the same kinds of findings (unreferenced zero-length
+  files, `INCORRECT BLOCK COUNT`, `FREE BLK COUNT(S) WRONG IN SUPERBLK`). Why the count doesn't fall
+  (I/O that was under way when the machine stopped is one possibility) wasn't investigated, so whether
+  it is Solaris's normal behaviour or a bug in QEMU isn't known.
+- *The manual fsck reproduces the owner's symptom.* On the as-installed disk the next boot checks `/`,
+  which a stop under load left `active`, and preen stops at the install's damage:
+
+  ```
+  /dev/rdsk/c0t3d0s0: UNREF DIR  I=15618  OWNER=root MODE=40755
+  /dev/rdsk/c0t3d0s0: DIR I=15618 CONNECTED. PARENT WAS I=54657
+  /dev/rdsk/c0t3d0s0: LINK COUNT DIR I=15618  OWNER=root MODE=40755
+  /dev/rdsk/c0t3d0s0: LINK COUNT INCREASING
+  /dev/rdsk/c0t3d0s0: UNEXPECTED INCONSISTENCY; RUN fsck MANUALLY.
+  WARNING - Unable to repair the / filesystem. Run fsck
+  ```
+
+  In the maintenance shell `fsck -y` on the three file systems (after a `fsck -n` whose output was
+  kept; by then preen had already changed some of `/`, so the read-only check of the image is the true
+  state) fixed it, and the next boot was normal, 6 of 6. On the as-installed disk the hard stops under
+  load needed the manual fsck too, so it isn't particular to Stop-A or the PROM. The owner's disk
+  presumably had the same damage, but it wasn't checked.
+- *Files:* the 45 files written and synced about two minutes before the stop were all there with the
+  right `cksum` after every stop (after the manual fsck where there was one). Files of the write loop aren't a check: the newest ones (the
+  last seconds before the stop) have length 0, and the loop removes the older ones, so it can't show how
+  old a file has to be. `lost+found` on `/` holds the two directories fsck connected: on the repaired
+  base from the start, on the as-installed disks after the manual fsck. After the stops on the repaired
+  base nothing else was in it.
+
+Three runs can't show that a way of stopping is safe. What can be said: an idle `init 0` left nothing to
+repair in any of the runs on the repaired base; idle Stop-A with `sync` and an idle hard stop left
+nothing either; under a write load neither left a consistent disk (`init 0` under a load wasn't run).
+**Use `init 0` when you can.** A 2.5.1 11/97 system may ask for a manual fsck the first time a boot
+checks its `/`. To fix it beforehand, run `fsck -y` on the unmounted `/` from another system; that was
+done with the disk as a second disk of another 2.5.1 system, not from the CD, and the two directories
+end up in `lost+found`.
 
 ### SPARCstation LX with its own PROM (lab only)
 
