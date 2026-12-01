@@ -165,6 +165,8 @@ maintains the patches.
 | `0189-tests-qtest-test-the-SS-600MP-boot-PROM-s-NVRAM-conf` | `sun4m-ss600mp-test` case `prom-nvram` for 0188: with a firmware that isn't OpenBIOS (a file of zeros; nothing runs under qtest) the SS-600MP's NVRAM has the PROM's configuration area (the checksum right, `diag-switch?` and `auto-boot?` false, `skip-vme-loopback?` true, the defaults) and the IDPROM; OpenBIOS on the SS-600MP and the SS-20 with that firmware keep OpenBIOS's first partition; an NVRAM image that isn't blank is left alone but the IDPROM; 17 cases in the test; fails without 0188 | ours | not in QEMU |
 | `0190-target-sparc-let-the-SS-600MP-s-MXCC-stream-register` | Solaris 2.1-2.5.1 booted from the SS-600MP PROM (`boot cdrom`, with 0120-0188) hung right after the kernel's `WARNING: clock gained ... days`, the CPU in a two-instruction loop at PIL 0, nothing more on the console. The PROM's root node has `bcopy?` (a block copy engine; OpenBIOS's has none), so the kernel zeroes and copies pages with the MXCC's stream registers (ASI 2, SunOS's sun4m `mmu.h` names): it fills the stream data registers, writes a physical address to the stream destination (`0x01c0_0200`) or source register (`0x01c0_0100`), then loads that register until RDY (bit 63) is set. QEMU moves the block on the store but never answered a load of the two registers (0), so the kernel spun for ever. New CPU feature `mxcc-stream-rdy` (on no CPU model; hwdef field `mxcc_stream_rdy`, set on the SS-600MP only): a doubleword load of either register returns the address last written with RDY set. Other machines and the other MXCC registers are unchanged; no new state. The 2.1-2.5.1 CDs then boot to the installer's first question and install ("Sun's own SS-600MP boot PROM", item 13) | ours | not reported |
 | `0191-tests-qtest-test-the-MXCC-stream-registers-RDY-bit` | `sun4m-viking-diag-test` cases `stream/ss600mp`, `stream/ss10` and `stream/ss20` for 0190: a PROM built by the test fills the stream data registers, writes the destination register, reads it back, then the source register; the block reaches memory and comes back on every machine, both registers read the address with RDY on the SS-600MP and 0 on the SS-10 and SS-20; 10 cases in the test; the SS-600MP case fails without 0190 | ours | not in QEMU |
+| `0194-hw-audio-cs4231-read-back-the-index-register-I3` | I3 (right auxiliary #2 input) read 0 (marked write only in the original stub), so Solaris 8 and 9, which write `0x88` and check it, logged `audiocs0:Couldn't set value ... 0x00 0x88` at the first open. It reads back what was written, like the other registers; no new state (it was already stored, reset and migrated). No effect on the command time was measured, and none on the lost samples is shown ("Audio") | ours, on LEMU's CS4231 (0028); not sent to LEMU | not in QEMU (LEMU-origin code, not proposed) |
+| `0195-tests-qtest-test-reading-back-the-CS4231-s-I3` | `sun4m-cs4231-test` case `registers` for 0194: I2, I4 and I5 read back, I11 and I25 ignore writes, then I3 reads back with its neighbours unchanged, and a reset clears it; 11 cases in the test. Without 0194 it fails at I3, after the other checks, and the ten older cases pass | ours, on LEMU's CS4231; not sent to LEMU | not in QEMU |
 
 The ESCC, cg3, SunOS idle, `%fsr` (0026) and CS4231 sound (0028-0029) patches are by Antoni Sawicki, from [LEMU](https://github.com/tenox7/lemu), a QEMU
 fork for vintage machines (GPLv2, like QEMU). LEMU states that its code won't be sent to QEMU, so we
@@ -974,21 +976,43 @@ the automation shows that the hand runs didn't:
   `audioplay -v 100`, and their tone is 5.7 ms short (2.9943 s, every run; the half periods are
   whole, so it is the mixer's end, not a gap). Their command takes 0.8-1.2 s longer than the tone,
   and Solaris 8 under OpenBIOS lost samples in one run of five (2.863 s, half periods 23-56, 4.78 s
-  command time). Two model gaps, both traced (`cs4231_mem_*_dreg`, Solaris 8, OpenBIOS):
-  - I3 (right auxiliary #2 input) reads 0: QEMU's register stub marks it write only (`case 3:
-    // Write only`, from upstream). Solaris 8 writes `0x88`, reads it back ten times and logs
+  command time). Those runs had the published package.
+  - *I3* (right auxiliary #2 input) read 0: QEMU's register stub marked it write only (`case 3:
+    // Write only`, from upstream). Solaris 8 and 9 write `0x88`, read it back and logged
     `audiocs0:Couldn't set value (... audio_4231.c, Line #1738 0x00 0x88)` and `audio may not work
-    correctly until it is stopped and restarted` at the first open (Solaris 8 and 9, both firmwares;
-    2.5.1-7 don't read back). The real chip reads I3 back.
-  - ACI (I11 bit 5, autocalibration in progress) is never set. Solaris 8 polls I11 for it 100,001
-    times (its timeout) at four points of one `audioplay` (around its I9 writes: before and after
-    PEN on and off), 400,008 reads in all, which is likely where the extra second goes; one of the
-    polls lies between PEN on and PEN off, and a slow one there would starve the playback (the run
-    that lost samples wasn't traced, so the link is a suspicion). QEMU's ISA `cs4231a` sets ACI for
-    a number of reads after MCE (`aci_counter`); the SBus model has nothing like it.
-  Both look small and would be the next free pve-qemu patch, `wsh/0194` (with a qtest): I3 stored
-  and read like the other registers, ACI set for a few reads after the mode change. Not started:
-  the CS4231 is LEMU-origin code (0028), and changes to it go to the LEMU maintainer first.
+    correctly until it is stopped and restarted` at the first open (2.5.1-7 don't read back). Fixed in
+    `wsh/0194` (qtest 0195): it reads back what was written.
+  - *The long polls of I11 are not for ACI*, as this section first said. They wait for PUR (bit 6,
+    playback underrun). This comes from register traces and from disassembling the guest's loaded
+    `audiocs` driver (Solaris 8; not Solaris 9's). With ACI set after MCE, a traced run still made
+    about 400,000 polling reads. In a lab build that also set PUR and ACI, the poll with PEN on ended
+    early, but the command was still late. PUR and ACI are not in 0194 or 0195: neither has been
+    checked against the datasheet or hardware. **The cause of the delay and of the lost samples is
+    still open.**
+
+  With and without the I3 fix (lab, 2026-11-30, QEMU 11.1.3 with the series to 0193 or to 0195, from
+  the same tree and configure options; firmware from the published wsh39 package; Solaris 8, no
+  trace, a fresh disk copy each run, builds alternating, 5 runs per cell). Every run booted and
+  played the whole tone (2.994 s, half periods 55-56):
+
+  | Build | Firmware | `Couldn't set value` | Samples lost | Command (host) |
+  | --- | --- | --- | --- | --- |
+  | to 0193 | OpenBIOS | 5 of 5 | 0 of 5 | 3.90-4.03 s |
+  | to 0193 | `ss5.bin` | 5 of 5 | 0 of 5 | 3.86-4.03 s |
+  | to 0195 | OpenBIOS | 0 of 5 | 0 of 5 | 3.85-4.04 s |
+  | to 0195 | `ss5.bin` | 0 of 5 | 0 of 5 | 3.86-3.99 s |
+
+  I3 removes the message. It doesn't change the command time beyond the spread between runs, and it
+  isn't shown to affect the lost samples: nothing was lost with either build, and five runs per cell
+  can't tell a rate of one in five from zero. The published wsh39 binary, 5 runs per firmware right
+  after `matrix.py sound` (2026-12-01, not interleaved with the runs above), logged the message in all
+  9 runs that played and lost nothing in them (3.90-4.00 s). The tenth, under OpenBIOS, stopped QEMU
+  about 4 s in, after the kernel banner: `Trap 0x29 (Data Access Error) while interrupts disabled`,
+  pc `f0041298`. A `ss5.bin` run of the PUR + ACI lab build had stopped at the same place with the
+  same register dump, so this crash can happen without 0194, PUR or ACI, and with either firmware.
+  Its cause and rate are open (it isn't an audio failure: no sound had been played). That lab
+  build's lossy `ss5.bin` run (one of three that played) had no control and stays unexplained.
+  `matrix.py sound` with the series to 0195 passed 12/12; Solaris 8 and 9 logged no message there.
 
 **With a framebuffer** the sound is the same. With a cg3 or TCX the firmware gives Solaris the
 screen as its console, so a serial-only boot sees nothing after `switching to new context` (the

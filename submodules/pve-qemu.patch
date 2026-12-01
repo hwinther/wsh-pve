@@ -70,10 +70,10 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index bc240a0..bb33d89 100644
+index bc240a0..4af6917 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
-@@ -73,3 +73,148 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
+@@ -73,3 +73,150 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
  pve/0060-PVE-backup-vma-reader-fix-verbose-restore-of-disks-b.patch
  pve/0061-PVE-backup-vma-reader-keep-vmstate-data-at-its-offse.patch
  pve/0062-PVE-backup-pbs-process-chunks-in-parallel.patch
@@ -222,6 +222,8 @@ index bc240a0..bb33d89 100644
 +wsh/0191-tests-qtest-test-the-MXCC-stream-registers-RDY-bit.patch
 +wsh/0192-hw-audio-gus-put-the-left-channel-first-in-each-mixe.patch
 +wsh/0193-tests-qtest-test-the-stereo-order-of-the-GUS-output.patch
++wsh/0194-hw-audio-cs4231-read-back-the-index-register-I3.patch
++wsh/0195-tests-qtest-test-reading-back-the-CS4231-s-I3.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -29400,6 +29402,133 @@ index 0000000..2b2df5d
 +   (config_all_devices.has_key('CONFIG_I82801B11') ? ['i82801b11-test'] : []) +             \
 +   (config_all_devices.has_key('CONFIG_IOH3420') ? ['ioh3420-test'] : []) +                  \
 +   (config_all_devices.has_key('CONFIG_LPC_ICH9') ? ['lpc-ich9-test'] : []) +              \
+diff --git a/debian/patches/wsh/0194-hw-audio-cs4231-read-back-the-index-register-I3.patch b/debian/patches/wsh/0194-hw-audio-cs4231-read-back-the-index-register-I3.patch
+new file mode 100644
+index 0000000..c985b08
+--- /dev/null
++++ b/debian/patches/wsh/0194-hw-audio-cs4231-read-back-the-index-register-I3.patch
+@@ -0,0 +1,35 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] hw/audio/cs4231: read back the index register I3
++
++I3, the right auxiliary #2 input control, read as 0: the register read
++marked it write only, from the original stub. Solaris 8 and 9 write
++0x88 to it, read it back and log "audiocs0:Couldn't set value ... 0x00
++0x88" at the first open. It now reads back what was written, like I2
++and the other registers.
++
++The value was already stored, cleared by a reset and migrated with the
++other registers, so there is no new state. Nothing else changes.
++---
++ hw/audio/cs4231.c | 9 +--------
++ 1 file changed, 1 insertion(+), 8 deletions(-)
++
++diff --git a/hw/audio/cs4231.c b/hw/audio/cs4231.c
++index 19bd06a886..be1040a722 100644
++--- a/hw/audio/cs4231.c
+++++ b/hw/audio/cs4231.c
++@@ -704,14 +704,7 @@ static uint64_t cs_mem_read(void *opaque, hwaddr addr,
++     saddr = addr >> 2;
++     switch (saddr) {
++     case CS_IDR:
++-        switch (CS_RAP(s)) {
++-        case 3: // Write only
++-            ret = 0;
++-            break;
++-        default:
++-            ret = s->dregs[CS_RAP(s)];
++-            break;
++-        }
+++        ret = s->dregs[CS_RAP(s)];
++         trace_cs4231_mem_readl_dreg(CS_RAP(s), ret);
++         break;
++     case CS_CSR:
+diff --git a/debian/patches/wsh/0195-tests-qtest-test-reading-back-the-CS4231-s-I3.patch b/debian/patches/wsh/0195-tests-qtest-test-reading-back-the-CS4231-s-I3.patch
+new file mode 100644
+index 0000000..42bfc34
+--- /dev/null
++++ b/debian/patches/wsh/0195-tests-qtest-test-reading-back-the-CS4231-s-I3.patch
+@@ -0,0 +1,80 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test reading back the CS4231's I3
++
++registers: I2, I4 and I5 read back what was written, I11 and I25 ignore
++writes, as before; then I3 reads back what was written (0x88 is what
++Solaris 8 and 9 write and check), I2 and I4 keep their values, and a
++reset clears I2 and I3.
++
++Without the previous patch the case fails when it reads I3 back, after
++the checks of the other registers have passed.
++---
++ tests/qtest/sun4m-cs4231-test.c | 48 +++++++++++++++++++++++++++++++++
++ 1 file changed, 48 insertions(+)
++
++diff --git a/tests/qtest/sun4m-cs4231-test.c b/tests/qtest/sun4m-cs4231-test.c
++index 94427b898f..242ea6b9d8 100644
++--- a/tests/qtest/sun4m-cs4231-test.c
+++++ b/tests/qtest/sun4m-cs4231-test.c
++@@ -815,6 +815,53 @@ static void test_migrate_fifo(void)
++     unlink(path);
++ }
++ 
+++/*
+++ * Registers read back what was written, I3 (right auxiliary #2 input)
+++ * too: Solaris 8 and 9 write 0x88 to it and check. Its neighbours and the
+++ * read only registers come first, as they were before I3 could be read.
+++ */
+++#define CS_AUX2_L       2
+++#define CS_AUX2_R       3
+++#define CS_AUX1_L       4
+++#define CS_AUX1_R       5
+++#define CS_ESI          11
+++#define CS_VERSION      25
+++
+++static void test_registers(void)
+++{
+++    QTestState *qts = qtest_init("-machine SS-5,audiodev=snd0 "
+++                                 "-audiodev none,id=snd0");
+++    uint8_t ver = codec_read(qts, CS_VERSION);
+++
+++    /* The other auxiliary inputs read back, each its own value */
+++    codec_write(qts, CS_AUX2_L, 0x9f);
+++    codec_write(qts, CS_AUX1_L, 0x84);
+++    codec_write(qts, CS_AUX1_R, 0x85);
+++    g_assert_cmphex(codec_read(qts, CS_AUX2_L), ==, 0x9f);
+++    g_assert_cmphex(codec_read(qts, CS_AUX1_L), ==, 0x84);
+++    g_assert_cmphex(codec_read(qts, CS_AUX1_R), ==, 0x85);
+++
+++    /* I11 and I25 ignore writes */
+++    codec_write(qts, CS_ESI, 0xff);
+++    g_assert_cmphex(codec_read(qts, CS_ESI), ==, 0);
+++    codec_write(qts, CS_VERSION, ver ^ 0xff);
+++    g_assert_cmphex(codec_read(qts, CS_VERSION), ==, ver);
+++
+++    /* I3: what was written, and its neighbours keep theirs */
+++    codec_write(qts, CS_AUX2_R, 0x88);
+++    g_assert_cmphex(codec_read(qts, CS_AUX2_R), ==, 0x88);
+++    codec_write(qts, CS_AUX2_R, 0x1f);
+++    g_assert_cmphex(codec_read(qts, CS_AUX2_R), ==, 0x1f);
+++    g_assert_cmphex(codec_read(qts, CS_AUX2_L), ==, 0x9f);
+++    g_assert_cmphex(codec_read(qts, CS_AUX1_L), ==, 0x84);
+++
+++    /* A reset clears it, as it does the others */
+++    qtest_writel(qts, APC_CSR, 0x1);
+++    g_assert_cmphex(codec_read(qts, CS_AUX2_L), ==, 0);
+++    g_assert_cmphex(codec_read(qts, CS_AUX2_R), ==, 0);
+++    qtest_quit(qts);
+++}
+++
++ int main(int argc, char **argv)
++ {
++     g_test_init(&argc, &argv, NULL);
++@@ -829,6 +876,7 @@ int main(int argc, char **argv)
++     qtest_add_func("sun4m-cs4231/codec-int", test_codec_int);
++     qtest_add_func("sun4m-cs4231/mid-stop", test_mid_stop);
++     qtest_add_func("sun4m-cs4231/migrate-fifo", test_migrate_fifo);
+++    qtest_add_func("sun4m-cs4231/registers", test_registers);
++ 
++     return g_test_run();
++ }
 diff --git a/debian/pve-qemu-kvm.lintian-overrides b/debian/pve-qemu-kvm.lintian-overrides
 index 6fb5116..799c744 100644
 --- a/debian/pve-qemu-kvm.lintian-overrides
