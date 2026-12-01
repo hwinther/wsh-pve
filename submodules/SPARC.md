@@ -491,15 +491,18 @@ QEMU's sun4m defaults to TCX; qemu-server passes `-vga cg3` unless `vga: tcx`, a
    display :0...`). Fix: from the install CD, `pkgadd -d /cdrom/cdrom0/s0/Solaris_2.6/Product SUNWtcx.m
    SUNWtcxow SUNWtcxu` (SUNWtcx is per platform: `.m`; 2.5.1: `/cdrom/cdrom0/s0/Solaris_2.5.1`), then a
    reconfigure boot (the lab's `scenarios/solaris-tcx-packages.py`), or install with the TCX attached.
-2. *Switching without a reconfigure boot.* Solaris 2.6 creates the `/devices` nodes and the `/dev/fb`
-   link only on a reconfigure boot (`boot -r`, `touch /reconfigure`). After a switch from TCX to cg3 (or
+2. *Switching without a reconfigure boot.* Solaris 2.6 and 7 create the `/devices` nodes only on a
+   reconfigure boot (`boot -r`, `touch /reconfigure`). `/etc/rcS.d/S60devlinks` makes the `/dev/fb`
+   link again on every boot, but only if the console framebuffer's node exists. After a switch from TCX to cg3 (or
    back) `/dev/fb` still points at the old device: `/dev/fb: No such device or address`, `Graphics
    Adapter device /dev/fb is of unknown type`, no X. `touch /reconfigure` before the change (or `boot -r`
    once after it) fixes it; fresh lab disks don't show it because an install leaves `/reconfigure` for
    the first boot. Under OpenBIOS on the SS-5 the reconfigure boot alone attaches `cgthree` and makes
    `/dev/fb` on a system installed on the serial console (Solaris 2.6 and 7, 2026-11-30: `/dev/fb ->
    /devices/.../cgthree@3,0:cgthree0` and `/dev/fbs/cgthree0`, dtlogin up; `lab.py install --vga cg3`,
-   e2e/sparc README "A framebuffer after the install"); nothing has to be linked by hand there, unlike
+   e2e/sparc README "A framebuffer after the install"); the same goes for `--vga tcx` with its
+   packages, and for both framebuffers on the SS-10 and SS-20 (2026-12-01, also with 2 CPUs; for which
+   TCX packages are needed, see the same README section). Nothing has to be linked by hand there, unlike
    Solaris 2.5.1 on the SS-600MP's Sun PROM, where cgthree didn't attach and `/dev/fb` was made with
    `drvconfig -i cgthree; devlinks` and `ln -s fbs/cgthree0 /dev/fb`.
 3. *TCX 24-bit under a Sun PROM stops QEMU.* `QEMU,tcx.bin` learns the depth from OpenBIOS words

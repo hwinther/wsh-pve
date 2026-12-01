@@ -2770,8 +2770,8 @@ finished VM by hand beyond the post-install and check boots, which both mount `/
 group (End User System Support leaves out, among others, `SUNWaudmo`, the audio demo programs and
 sounds, and `SUNWxwoft`, the optional X fonts). Targets offer it through `os_packages` in
 `targets.py` (the medium, its product directory `Solaris_2.x/Product`, the TCX packages for `--vga
-tcx`, the phase's timeout); only `sol26-ss5` and `sol7-ss5` have it, the others refuse the option
-before a VM is made. `install.package_choice()` checks the names (package directory names, at most
+tcx`, the phase's timeout); the Solaris 2.6 and 7 targets on the SS-5, SS-10 and SS-20 have it, the
+others refuse the option before a VM is made. `install.package_choice()` checks the names (package directory names, at most
 32, each once).
 
 After the first boot (and `--post-install`) `install.MediaPackages` puts the install CD back into its
@@ -2789,8 +2789,9 @@ each).
 
 ### A framebuffer after the install
 
-`--vga cg3` (targets with `vga_after`: `sol26-ss5`, `sol7-ss5`) moves a finished install from the
-serial console to the cg3 (`install.Framebuffer`, `solaris-framebuffer.py`):
+`--vga cg3|tcx` (targets with `vga_after`: the Solaris 2.6 and 7 targets on the SS-5, SS-10 and
+SS-20) moves a finished install from the serial console to that framebuffer (`install.Framebuffer`,
+`solaris-framebuffer.py`; the names below are the cg3's):
 
 1. `STEP=prepare`, still on ttya: a temporary root login on ttya for the next boot (the same
    `/etc/ttya-login` and `inittab` entry as `solaris-tcx-packages.py TTYA_LOGIN=1`, now
@@ -2812,9 +2813,10 @@ On Solaris 2.6 under OpenBIOS the reconfigure boot alone makes `/dev/fb` (`/dev/
 It is kept for firmware where cgthree doesn't attach by itself (Solaris 2.5.1 on the SS-600MP's Sun
 PROM needed it by hand).
 
-`--vga tcx` is in the code (the TCX packages from `os_packages["tcx"]` through `--packages`) but no
-target lists `tcx` in `vga_after` yet: not tested. `--dbus-display` only writes the VM config; the
-lab runs its own QEMU, so it was not run through qemu-server.
+`--vga tcx` first adds the TCX packages (`os_packages["tcx"]`) through `MediaPackages`.
+`--dbus-display` only writes the VM config, with `audio0` only on the SS-5 (qemu-server refuses it on
+the SS-10 and SS-20; a unit test compares the two). The lab runs its own QEMU, so it was not run
+through qemu-server.
 
 Tested 2026-11-30 in the lab (`labopts-lab` image: this branch's `e2e/sparc` on the lab image with
 pve-qemu-kvm 11.1.3-4+wsh39), with a test driver that runs install.py's own flow (`Scripted.install`,
@@ -2827,6 +2829,42 @@ PVE (`lab.py install` on a node).
 | `sol26-ss5 --disk-size 9G --packages SUNWaudmo,SUNWxwoft --vga cg3 --check` | passed (install and first boot in one run; the packages boot failed with `mount: No such device`, fixed with `drvconfig; disks`, and the run went on from the packages phase on the same disk): both packages added; the check: `pkginfo knows 2 of 2`, `pkgchk passes 2 of 2`, 37 files in `/usr/demo/SOUND/sounds/*.au`, `SUNWaudmo` BASEDIR `/` and no `/usr/local/demo`, `SUNWxwoft` BASEDIR `/usr`; the cg3 boot: `/dev/fb` from the reconfigure boot, `Xsun` and `dtgreet` running, dtlogin's "Welcome to sol26-ss5" screenshot, `CONSOLE=/dev/console` again | install 422 s, first boot 215 s, packages 184 s, check 125 s, fbprepare 120 s, framebuffer 122 s (17.5 min) |
 | `sol7-ss5 --disk-size 9G --packages SUNWaudmo,SUNWxwoft --vga cg3 --check` | passed in one run (`SunOS sol7-ss5 5.7 Generic_106541-02`): the same checks as on 2.6 (`pkginfo knows 2 of 2`, `pkgchk passes 2 of 2`, 37 sounds in `/usr/demo/SOUND/sounds`, BASEDIRs `/` and `/usr`); the reconfigure boot made `/dev/fb` (`cgthree0: resolution 1024 x 768`), dtlogin "Welcome to sol7-ss5" | install 333 s, first boot 194 s, packages 154 s, check 108 s, fbprepare 104 s, framebuffer 103 s (16.6 min) |
 | the finished `sol26-ss5` disk booted once more (`cg3-display.py`, no ttya login any more) | passed: the banner and then dtlogin's "Please enter your user name" on the cg3, 69 s after QEMU's start | 1.2 min |
+
+Tested 2026-12-01 in the lab (OpenBIOS, pve-qemu-kvm 11.1.3-4+wsh39, not through PVE) with a similar
+driver (not in the repository), which runs each phase's VM in a container of its own. It started
+from copies of the stored `lab.py install --check --export` disks (3G), with a user added by
+`solaris-firstboot.py` for the checks, and ran `MediaPackages` (where there were packages), `check`
+and `Framebuffer` from install.py. Nothing was reinstalled. Then the finished disk booted normally,
+with nothing added on ttya: OCR checked the banner, the kernel's messages and dtlogin on the
+framebuffer, root logged in to CDE on the Sun keyboard, and over telnet the test checked `/dev/fb`,
+`psrinfo`, root's `dtwm` and `xdpyinfo`. `init 5` then had to end QEMU with exit code 0.
+
+| Targets | `--vga` | Runs | Normal boots per run | Result |
+| --- | --- | --- | --- | --- |
+| `sol26-ss5`, `sol7-ss5` | `tcx` | 2 each | 1 CPU | all 4 passed |
+| `sol26-ss10`, `sol26-ss20`, `sol7-ss10`, `sol7-ss20` | `cg3` | 2 each, the first with `--packages SUNWaudmo,SUNWxwoft` | 1 CPU, then 2 CPUs | all 8 passed |
+| the same four | `tcx` | 2 each | 1 CPU, then 2 CPUs | all 8 passed |
+
+In every run the reconfigure boot made `/dev/fb` by itself (`fb_link` `reconfigure`), and the desktop
+was 8-bit. From QEMU's start to dtlogin on a normal boot took 63-69 s on Solaris 2.6. On Solaris 7 it
+took 42-63 s, except for one boot (`sol7-ss20`, `tcx`, 2 CPUs) that took 100 s and still passed; why
+isn't known. Two runs per combination say nothing about a failure rate. The cg3 on the SS-5 wasn't
+tested again. Four CPUs, 9G disks and fresh installs with `--vga` on the new combinations weren't
+tested.
+
+Which TCX packages are needed, one probe each on the SS-5 (a copy of the stored disk with only these
+packages added, then the same framebuffer steps):
+
+| Packages | Solaris 2.6 | Solaris 7 |
+| --- | --- | --- |
+| none (as installed: no `tcx` driver, no `ddxSUNWtcx.so.1`) | no `/dev/fb`, also by hand | `NOTICE: Can't find driver for console framebuffer`, a console login but no dtlogin; no ttya login either, so the probe ended at its timeout and `/dev/fb` wasn't checked |
+| `SUNWtcx.m` | `/dev/fb` from the reconfigure boot, no X server (`Error loading module for /dev/fb`) | the same |
+| `SUNWtcx.m`, `SUNWtcxow` | dtlogin and root's CDE desktop, also on a normal boot | the same |
+
+`SUNWtcxu` (the XGL pipeline) is therefore not needed for the desktop, but `--vga tcx` installs it
+too. It depends on `SUNWxglrt`, which both installs already have. On both releases
+`/etc/rcS.d/S60devlinks` makes `/dev/fb` again on every boot, outside its reconfigure block, but only
+if the `/devices` node of the console framebuffer (`prtconf -F`) exists.
 
 ### Network
 
