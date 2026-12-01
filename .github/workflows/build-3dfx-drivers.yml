@@ -31,6 +31,16 @@ permissions:
   # for creating releases
   contents: write
 
+# Every run, push or dispatch from any ref, publishes to the release of its qemu-3dfx pin, so one
+# runs at a time. One group for all pins: the pin is only known after the checkout. Never cancelled,
+# which could leave half of the assets replaced. queue: max, as by default a newly queued run
+# replaces the waiting one, even when it is for an older commit (a rerun) or another pin. The queue
+# doesn't follow commit order; the release step checks that.
+concurrency:
+  group: "${{ github.workflow }}"
+  cancel-in-progress: false
+  queue: max
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -199,12 +209,37 @@ jobs:
             "(Windows and DOS), \`wshgames-linux-${QEMU3DFX_SHORT}.tar.gz\` (i386 Linux) and" \
             "\`wsh-games-${QEMU3DFX_SHORT}.iso\` (all of them, to attach to a VM as a CD), built from wsh-pve" \
             "${GITHUB_SHA}. They need the guest drivers above, which are not included; see their README." \
+            "" \
+            "<!-- wsh-pve-commit: ${GITHUB_SHA} -->" \
             > release-notes.md
           ASSETS=("$ZIP" "$TGZ" "$DZIP" "$DTGZ" \
             "dist/wshgames-${QEMU3DFX_SHORT}.zip" \
             "dist/wshgames-linux-${QEMU3DFX_SHORT}.tar.gz" \
             "dist/wsh-games-${QEMU3DFX_SHORT}.iso")
-          if gh release view "$TAG" >/dev/null 2>&1; then
+          if NOTES=$(gh release view "$TAG" --json body --jq .body 2>/dev/null); then
+            # Skip if the release is from a newer commit on main than this run's (a rerun, or runs
+            # out of order). Not a comparison with main's tip: a commit outside the paths above
+            # starts no run. The notes are written after the assets, so their marker names a
+            # complete upload. No valid marker (older or edited notes): publish, which writes it
+            # again. A failed git command fails the step before anything is replaced.
+            PUBLISHED=$(sed -nE 's/^<!-- wsh-pve-commit: ([0-9a-f]{40}) -->\r?$/\1/p' <<< "$NOTES")
+            if [[ "$PUBLISHED" =~ ^[0-9a-f]{40}$ ]]; then
+              if [ "$(git rev-parse --is-shallow-repository)" != false ]; then
+                echo "::error::comparing with the published commit needs the full history"
+                exit 1
+              fi
+              # No submodules: root has used qemu-3dfx's git directory (sudo make)
+              git fetch -q --no-tags --no-recurse-submodules origin refs/heads/main
+              # Main's commits that descend from this run's. A commit that isn't on main (a dispatch
+              # from a branch) is never among them, so main can always replace its assets.
+              NEWER=$(git rev-list --ancestry-path "${GITHUB_SHA}..FETCH_HEAD")
+              if grep -qxF "$PUBLISHED" <<< "$NEWER"; then
+                echo "::notice::${TAG} is already from ${PUBLISHED}, newer than ${GITHUB_SHA}: not published"
+                exit 0
+              fi
+            else
+              echo "::warning::${TAG}'s notes name no valid wsh-pve commit: publishing without comparing"
+            fi
             gh release upload "$TAG" "${ASSETS[@]}" --clobber
             gh release edit "$TAG" --notes-file release-notes.md
           else
