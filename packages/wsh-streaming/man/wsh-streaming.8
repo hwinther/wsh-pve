@@ -1,0 +1,41 @@
+.TH WSH-STREAMING 8 "" "wsh-streaming" "System Administration"
+.SH NAME
+wsh-streaming \- streaming status of a Proxmox VE node (Wolf and Moonlight)
+.SH SYNOPSIS
+.B wsh-streaming status
+.RB [ \-\-output\-format
+.IR FORMAT ]
+.br
+.B wsh-streaming vms
+.RB [ \-\-all ]
+.RB [ \-\-output\-format
+.IR FORMAT ]
+.br
+.B wsh-streaming help
+.SH DESCRIPTION
+.B wsh-streaming
+shows what the "Streaming" panel of this node shows in the web interface (the API calls below
+/nodes/{node}/wsh\-streaming). It changes nothing and needs root.
+.SH COMMANDS
+.TP
+.B status
+What the node lacks for streaming VMs with Wolf, and the streaming containers: those with the
+directory /run/wsh\-dbus\-display mounted, with the uid their root has on the node and what they
+lack there.
+.TP
+.B vms
+The VMs of this node with the D-Bus display (with
+.B \-\-all
+also the others, but no templates), and what keeps them from being streamed, such as a container's
+uid that isn't in the VM's dbus\-display\-uids.
+.SH OPTIONS
+.TP
+.BI \-\-output\-format " FORMAT"
+text (the default), json, json\-pretty or yaml.
+.SH NOTES
+Wolf's configuration (which VMs it streams) is set up by hand in the container. The node doesn't
+know it, and the command doesn't look into containers.
+.SH SEE ALSO
+.BR qm (1),
+.BR pct (1),
+https://debian.wshosting.no/reference/display/

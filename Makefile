@@ -654,6 +654,20 @@ wsh-gst-qemu-dbus:
 		-e WSH_GST_QEMU_DBUS_VERSION -e WSH_GST_QEMU_DBUS_COMMIT -e WSH_GST_QEMU_DBUS_EPOCH \
 		wsh-gst-qemu-dbus-build /src/packages/wsh-gst-qemu-dbus/build.sh /out
 
+# The optional wsh-streaming package (packages/wsh-streaming): the API of a node's Streaming panel
+# (Perl, Architecture: all), built in a plain Debian 13 image into build/wsh-streaming/ with lintian
+# at the end. Its version comes from git (packages/wsh-streaming/version.sh), so it needs the full
+# history and no changelog. packages/wsh-streaming/test.sh tests the result.
+.PHONY: wsh-streaming
+wsh-streaming:
+	$(Q)eval "$$(packages/wsh-streaming/version.sh | sed 's/^/export /')"; \
+	$(ECHO) "INFO: building wsh-streaming $$WSH_STREAMING_VERSION"; \
+	$(DOCKER) build -f packages/wsh-streaming/build.Dockerfile -t wsh-streaming-build packages/wsh-streaming && \
+	mkdir -p build/wsh-streaming && \
+	$(DOCKER) run --rm $(DOCKER_ARG) -v "$(CURRENT_DIR):/src:ro" -v "$(CURRENT_DIR)/build/wsh-streaming:/out" \
+		-e WSH_STREAMING_VERSION -e WSH_STREAMING_COMMIT -e WSH_STREAMING_EPOCH \
+		wsh-streaming-build /src/packages/wsh-streaming/build.sh /out
+
 .PHONY: repo-update
 repo-update:
 	$(Q)if [ $$(id -u) -eq 0 ]; then \
@@ -718,6 +732,7 @@ help:
 	@echo "  wsh-openglide:           Build the optional wsh-openglide package (Glide host libraries for 3dfx) into build/wsh-openglide"
 	@echo "  wsh-qemu-rdp:            Build the optional wsh-qemu-rdp package (RDP server for the D-Bus display) into build/wsh-qemu-rdp"
 	@echo "  wsh-gst-qemu-dbus:       Build the optional wsh-gst-qemu-dbus package (GStreamer sources and input bridge for the D-Bus display) into build/wsh-gst-qemu-dbus"
+	@echo "  wsh-streaming:           Build the optional wsh-streaming package (API of the Streaming panel) into build/wsh-streaming"
 	@echo ""
 	@echo "Variables:"
 	@echo "  VERBOSE:                 Set to 1 or 2 to enable verbose output"

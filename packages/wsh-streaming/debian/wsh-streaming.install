@@ -1,0 +1,2 @@
+bin/wsh-streaming usr/sbin
+perl/PVE usr/share/perl5
