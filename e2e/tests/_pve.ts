@@ -216,6 +216,19 @@ export async function qemuHasDbusRefresh(): Promise<boolean> {
   return installedHas('/usr/bin/qemu-system-x86_64', 'refresh-ms must be at most')
 }
 
+/**
+ * Whether the installed pve-manager has the node's Streaming panel (and mounts the API of
+ * wsh-streaming). TODO: remove with the skip once a pve-manager with it is published.
+ */
+export async function pveManagerHasStreamingPanel(): Promise<boolean> {
+  return installedHas('/usr/share/pve-manager/js/pvemanagerlib.js', 'pveNodeStreaming')
+}
+
+/** Whether the optional package wsh-streaming is installed. */
+export async function wshStreamingInstalled(): Promise<boolean> {
+  return (await pveExec(['test', '-e', '/usr/share/perl5/PVE/API2/WshStreaming.pm'])).code === 0
+}
+
 /** The VM's config file as pmxcfs stores it. */
 export async function vmConfFile(vmid: number): Promise<string> {
   const { code, output } = await pveExec(['cat', `/etc/pve/qemu-server/${vmid}.conf`])

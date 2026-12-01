@@ -7,10 +7,15 @@
 #
 # Build context: the repository root (for proxmox-archive-keyring-trixie.gpg and repo/conf).
 #
-#   PACKAGES=repo     install the WSH packages from the published apt repo (debian.wshosting.no)
+#   PACKAGES=repo     install the WSH packages from the published apt repo (debian.wshosting.no),
+#                     with the optional wsh-streaming once that has it
 #   PACKAGES=local    install the .deb files in e2e/pve/debs/ instead (the build-deb artifacts)
 #   PACKAGES=mixed    the published apt repo, with the .deb files in e2e/pve/debs/ installed over it
 #                     (e2e.yml's boot job: a pull request's qemu-server with the published rest)
+#
+# With local and mixed, wsh-streaming is only installed from e2e/pve/debs/. The repo's one needs
+# qemu-server >= 9.2.24+wsh3, which a qemu-server built with `make qemu-server` doesn't satisfy (it
+# has no +wsh suffix, which build-deb.yml adds), so the boot job's image couldn't be built.
 FROM debian:13
 
 ARG PVE_COMPONENT=pve-no-subscription
@@ -43,12 +48,13 @@ COPY e2e/pve/debs/ /tmp/debs/
 # the local .debs in the same transaction so their dependencies resolve from the repos; a .deb named by
 # its path is installed as it is, whatever the pin above prefers.
 RUN apt-get update \
-    && LOCAL_DEBS="" \
+    && LOCAL_DEBS="" OPTIONAL="" \
     && if [ "$PACKAGES" = local ] || [ "$PACKAGES" = mixed ]; then LOCAL_DEBS="$(ls /tmp/debs/*.deb)"; fi \
+    && if [ "$PACKAGES" = repo ] && apt-cache show wsh-streaming > /dev/null 2>&1; then OPTIONAL=wsh-streaming; fi \
     && apt-get install --no-install-recommends --assume-yes \
         systemd systemd-sysv dbus iproute2 curl procps \
         pve-cluster pve-manager qemu-server pve-qemu-kvm libpve-storage-perl proxmox-widget-toolkit \
-        $LOCAL_DEBS \
+        $LOCAL_DEBS $OPTIONAL \
     && rm -rf /var/lib/apt/lists/* /tmp/debs
 
 # Everything a container node doesn't need. Masking a unit that doesn't exist is harmless.

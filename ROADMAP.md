@@ -171,6 +171,7 @@ come after that, not before.
 | SS-5 CS4231: I3 reads back what was written, so Solaris 8 and 9 no longer log `audiocs0:Couldn't set value` (pve-qemu `wsh/0194`, qtest `wsh/0195`: `sun4m-cs4231-test` 11/11, the new case fails without 0194). Solaris 8, 5 runs per firmware and build: the message in 10 of 10 runs without it and 0 of 10 with it; the command times overlap, and no samples were lost either way (too few runs to settle a rate). `matrix.py sound` 12/12. The delay and the lost samples stay open (Known and not fixed) | in review | |
 | Install targets: `--packages PKG[,PKG...]` adds packages from the target's own install CD after the first boot (`pkgadd -n` from `Solaris_2.x/Product` onto each package's BASEDIR, the CD back in `scsi6` for that boot only, `pkginfo`/`pkgchk` in `--check`), and `--vga cg3` moves a serial install to the cg3 (a reconfigure boot makes `/dev/fb`, dtlogin checked over a temporary ttya login that is removed again; `--dbus-display` adds `display=dbus` and the CS4231's sound); `sol26-ss5` and `sol7-ss5` with `SUNWaudmo,SUNWxwoft` on the 9G disk, tested in the lab | branch `feat/lab-install-packages-vga` (not pushed) | |
 | A Solaris desktop on an SS-5 through Wolf and Moonlight, docs (display reference, "A Solaris desktop on an SS-5"). **By hand** (the owner, 2026-11-30, a PVE node): Solaris 2.6, OpenBIOS, 256 MB, `vga: cg3,display=dbus`, `audio0: device=cs4231,driver=dbus`, pve-qemu-kvm 11.1.3-4+wsh39, Wolf in an unprivileged container listed in `dbus-display-uids`; the owner reports that it worked well and that sound and mouse worked fine. One setup, one report, nothing measured. **Automated, without Wolf, Moonlight or Solaris:** `e2e/tests/dbus-display.spec.ts` (the SS-5's command with cg3 and CS4231, which QEMU accepts) and the `wsh-gst-qemu-dbus` CI (picture, sound, keyboard and mouse on an SS-5 running wisp). Not tested: other machines, guests and graphics cards; `lab.py install --vga`, `--dbus-display` and `--packages` through PVE | in review | |
+| Streaming panel, phase 1 (read only): a node's **Streaming** panel in pve-manager with the API of the new optional package `wsh-streaming` (`packages/wsh-streaming`, Perl; `/nodes/<node>/wsh-streaming` with `status` and `vms`, and the command `wsh-streaming`), which `PVE::API2::Nodes` mounts if it loads. It shows what the node lacks, the streaming containers (by the mount of `/run/wsh-dbus-display`) with their root's uid on the node, and each VM's D-Bus display and what keeps a container off its bus; `Sys.Audit` on the node, `VM.Audit` per VM and container. Wolf's configuration is shown as manual setup. It changes nothing, runs no command and doesn't look into containers. Unit tests against PVE's modules (`tests/streaming.t`), Playwright `streaming.spec.ts` (skipped without the panel or the package). Next phases: Later, "Streaming panel, phases 2 to 7" | in review | |
 
 ## In progress
 
@@ -1063,6 +1064,12 @@ merged; what is left of them is item 2 under "Next".
   client through qemu-rdp (stage 3b) or the GStreamer sources (stage 3c). Left open: whether a VNC
   console should get sound at all (QEMU's VNC audio extension, which noVNC doesn't implement), or
   whether the RDP and streaming paths cover it. Not started.
+- **Streaming panel, phases 2 to 7.** Phase 1 (the read-only panel) is in the table above. Not
+  started, and each needs the owner's decisions first (who may add VMs and pair clients, where
+  Wolf's state lives, how the container is made, privileged and several containers, NVIDIA): 2.
+  install `wsh-streaming` from the panel; 3. Wolf's container side as a package (`wsh-wolf`); 4. add
+  and remove VMs, and start, stop and restart Wolf; 5. pair Moonlight clients and show Wolf's log;
+  6. set up the container from the panel; 7. an overview of all nodes in the cluster.
 - **Mirror storage, after step 3.** Left open: a rename that also sets the drives of the VMs that use
   the old volume ID (now the window only lists them); `pvesm` subcommands for the two calls (`pvesh`
   works); rename and link on a storage with a description file by writing its entries (refused now;
