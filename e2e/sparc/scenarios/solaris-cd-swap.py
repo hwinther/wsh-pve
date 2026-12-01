@@ -10,8 +10,9 @@ pve_swap() does the same on a drive with the same node graph. The tray is open f
         --var ROOT_PASSWORD=... --var CD_A=a.iso --var CD_B=b.iso \
         --var "STEPS=wait 20; look; swap B; wait 20; look; volcheck; look"
 
-It records and asserts nothing about the guest's answer, so a pass says only that the steps ran; a
-command that hung is in result.json's metrics (`hung`). Each command goes to swap.jsonl, with every
+It's a diagnostic: it records and asserts nothing about the guest's answer, so a pass says only that
+the steps ran; a command that didn't return in time is in result.json's metrics (`hung`), with what
+it was (below). Each command goes to swap.jsonl, with every
 QMP command, event and the drive's state (tray, lock, node) before and after a swap. STEPS,
 separated by `;`:
 
@@ -23,18 +24,30 @@ separated by `;`:
   look              /etc/mnttab, ls -l /cdrom, /cdrom/cdrom0 and its id.txt, the last console messages
   volcheck          volcheck -v cdrom, then wait 5 seconds
   eject             eject cdrom in the guest
+  alive LABEL       whether the vold that ran at the login still exists (`kill -0` of its PID in the
+                    shell: no process is started)
   raw               the volume label at sector 16 read through /dev/rdsk (stop vold first)
   sh COMMAND        a command at the root prompt (no `;` in it)
   bg COMMAND        the same, not waited for
   trace EVENTS      turn trace events on (with a leading -, off) from here on, to trace.log
   regs              `info registers` 8 times, a second apart
+  hmp COMMAND       a monitor command
   tn COMMAND        a command as root through telnet (HOSTFWD)
 
 Variables: CD_A, CD_B, ... (the files; CD_A is in the drive at boot), ROOT_PASSWORD, STEPS,
 BOOT_STEPS (steps between the kernel's banner and the login: no shell yet), and _sparc32.py's. A
-command that doesn't return within SH_TIMEOUT seconds (60) is recorded as hung with the registers,
-`info block` and, with HOSTFWD, what a telnet session sees (ps, a read of the disk on target 3); then
-the scenario waits HANG_HOLD seconds (0; or until <out>/go exists) and goes on after a Control-C.
+command that doesn't return within SH_TIMEOUT seconds (60) gets SLOW_TIMEOUT (60) more, then a telnet
+login (HOSTFWD) looks for its process. `hung` says what it was:
+  slow         it returned within SLOW_TIMEOUT
+  lost login   the console is at its login prompt again (the scenario logs in again)
+  blocked      it didn't return, and ps in the telnet session still lists it
+  no telnet    it didn't return, and the telnet login failed or ps didn't answer
+  unclear      it didn't return, and ps doesn't list it (or there is no HOSTFWD)
+A command that returns without any output is none of these. After the last three the scenario
+records the registers, `info block` and what telnet logins see, without touching the console: one
+login per command (HANG_COMMANDS), each with a time limit. Then it waits HANG_HOLD seconds (0), or
+until <out>/go exists, and runs the steps of a file <out>/do when one turns up (renamed to do.N
+first; the console is taken, so use `tn`, `hmp` and the swaps), and goes on after a Control-C.
 HOSTFWD=<port> with NET=user forwards that port of the container's localhost to the guest's telnet
 (root's login there needs CONSOLE commented out in the guest's /etc/default/login). PERSIST=1 shuts
 the guest down at the end instead of stopping QEMU.
@@ -50,7 +63,8 @@ from _sparc32 import DEFAULTS as BASE, login, power_off, prom_boot, qemu_args as
 from lab import Timeout
 
 DEFAULTS = {**BASE, "VGA": "none", "BOOT": "c", "NO_CD": "1", "ROOT_PASSWORD": "", "STEPS": "",
-            "BOOT_STEPS": "", "SH_TIMEOUT": "60", "PERSIST": "", "HOSTFWD": "", "HANG_HOLD": "0"}
+            "BOOT_STEPS": "", "SH_TIMEOUT": "60", "SLOW_TIMEOUT": "60", "PERSIST": "", "HOSTFWD": "",
+            "HANG_HOLD": "0"}
 DRIVE = "scsi6"
 TOP, GROUP = f"drive-{DRIVE}", f"throttle-drive-{DRIVE}"
 
@@ -193,12 +207,16 @@ LOOK = ["grep cdrom /etc/mnttab", "ls -l /cdrom", "ls /cdrom/cdrom0/ | head -6",
 
 
 def telnet(port, password, commands, timeout=40):
-    """Log in as root through telnet and run the commands; returns the session's text (or the error)."""
-    text = bytearray()
+    """Log in as root through telnet and run the commands. Returns the session's text, the output of
+    each command that returned, and why it ended early: None, `no login: ...` or `no reply: ...`
+    (`closed` when the guest ended the session)."""
+    text, replies, state = bytearray(), [], "no login"
 
     def until(s, pattern, end):
         start = len(text)
         while pattern not in text[start:]:
+            if time.time() >= end:
+                raise OSError("timed out")
             s.settimeout(max(0.1, end - time.time()))
             data = s.recv(4096)
             if not data:
@@ -206,7 +224,9 @@ def telnet(port, password, commands, timeout=40):
             for m in re.finditer(rb"\xff([\xfb\xfd])(.)", data, re.S):  # WILL -> DONT, DO -> WONT
                 s.sendall(b"\xff" + (b"\xfe" if m.group(1) == b"\xfb" else b"\xfc") + m.group(2))
             text.extend(re.sub(rb"\xff[\xfb-\xfe].", b"", data, flags=re.S))
+        return bytes(text[start:])
 
+    error = None
     try:
         with socket.create_connection(("127.0.0.1", int(port)), 10) as s:
             until(s, b"login: ", time.time() + timeout)
@@ -214,22 +234,40 @@ def telnet(port, password, commands, timeout=40):
             until(s, b"assword:", time.time() + timeout)
             s.sendall(password.encode() + b"\r\0")
             until(s, b"# ", time.time() + timeout)
+            state = "no reply"
             for i, c in enumerate(commands):  # the quotes keep an echo of the line from matching
                 text.extend(f"\n$ {c}\n".encode())
                 s.sendall(f"{c}; echo O''K-{i}".encode() + b"\r\0")
-                until(s, f"OK-{i}".encode(), time.time() + timeout)
+                out = until(s, f"OK-{i}".encode(), time.time() + timeout)
+                replies.append(out.decode("latin-1").replace("\r", "").rsplit(f"OK-{i}", 1)[0])
     except OSError as e:
-        text.extend(f"\n[telnet: {type(e).__name__}: {e}]".encode())
-    return text.decode("latin-1").replace("\r", "")
+        error = f"{state}: {e or type(e).__name__}"
+        text.extend(f"\n[telnet: {error}]".encode())
+    return text.decode("latin-1").replace("\r", ""), replies, error
 
 
-# The disk first; the proc tools last, as they can wait for a process that is stuck in the kernel
-HANG_COMMANDS = ["PATH=/usr/sbin:/usr/bin:/usr/proc/bin", "export PATH",
-                 "dd if=/dev/rdsk/c0t3d0s2 of=/dev/null bs=64k count=20",
-                 "ps -elf | egrep 'WCHAN|vold|eject|volcheck|rmmount|mount'",
-                 "ps -efl | tail -25", "grep cdrom /etc/mnttab", "tail -8 /var/adm/messages",
-                 "for p in `ps -e | egrep 'eject|volcheck' | awk '{print $1}'`; do pstack $p; done",
-                 "for p in `ps -e | grep vold | awk '{print $1}'`; do pflags $p; pstack $p; done"]
+# `lim SECONDS COMMAND` runs the command in the background and prints its output and RC= when it is
+# done, or what there is after that time; `end PATTERN` then says `still running` and sends a SIGTERM
+# to the processes with PATTERN in ps. No line may be longer than the pty takes (256).
+LIM = ["PATH=/usr/sbin:/usr/bin:/usr/proc/bin; export PATH; f=/tmp/lim.$$",
+       "V=`ps -e | awk '$NF == \"vold\" {print $1}'`",
+       "lim() { t=$1; shift; (sh -c \"$*\" >$f 2>&1; echo RC=$? >>$f) & n=0; while [ $n -lt $t ]; do sleep 1; "
+       "grep RC= $f >/dev/null && break; n=`expr $n + 1`; done; cat $f; }",
+       "pids() { ps -ef | grep \"$1\" | grep -v grep | awk '{print $2}'; }",
+       "end() { grep RC= $f >/dev/null && return; echo still running: `pids $1`; kill `pids $1`; sleep 2; "
+       "echo after SIGTERM: `pids $1`; }"]
+# Each in its own login; {p}: the PID of the command that didn't return. The least disturbing first:
+# then reads of the disk on target 3 and the CD, then the proc tools, which stop a process for a
+# moment and can wait for one that is stuck in the kernel, and truss last.
+HANG_COMMANDS = [
+    ["ps -ef"], ["ps -elf"], ["echo vold is $V", "kill -0 $V"],
+    ["cat /etc/mnttab", "lim 10 mount", "end /usr/sbin/mount"],
+    ["tail -20 /var/adm/messages", "tail -5 /var/adm/vold.log"],
+    ["lim 20 dd if=/dev/rdsk/c0t3d0s2 of=/dev/null bs=64k count=20", "end c0t3d0s2"],
+    ["lim 20 dd if=/dev/rdsk/c0t6d0s2 of=/dev/null bs=64k count=20", "end c0t6d0s2"],
+    ["lim 10 pstack {p}", "end pstack"], ["lim 10 pflags $V", "end pflags"],
+    ["lim 10 pstack $V", "end pstack"], ["lim 10 pfiles $V", "end pfiles"],
+    ["lim 10 truss -f -p {p}", "end truss"], ["lim 10 truss -f -p $V", "end truss"]]
 
 
 class Guest:
@@ -238,20 +276,68 @@ class Guest:
         self.timeout = float(v["SH_TIMEOUT"])
         m.metrics["hung"] = []  # in result.json: "passed" says only that the steps ran
 
-    def hang(self, command):
+    def probe(self, command):
+        """What a command that isn't back is (the module's docstring), and its PID."""
+        m = self.m
+
+        def seen(pattern):
+            with m.cond:
+                return re.search(pattern, m.text[m.pos:])
+
+        done = rf"DONE-{self.n}-\d"
+        end = time.time() + float(self.v["SLOW_TIMEOUT"])
+        while time.time() < end:
+            if seen(done):
+                return "slow", None
+            if seen(r"console login:\s*$"):
+                return "lost login", None
+            time.sleep(1)
+        if not self.v["HOSTFWD"]:
+            return "unclear", None
+        text, replies, error = telnet(self.v["HOSTFWD"], self.v["ROOT_PASSWORD"], ["PATH=/usr/bin:$PATH", "ps -ef"])
+        self.log.write(probe=text, error=error)
+        if seen(done):  # in the meantime
+            return "slow", None
+        if error:
+            return "no telnet", None
+        for line in replies[1].splitlines():  # UID PID PPID C STIME TTY TIME CMD
+            found = re.match(r"\s*\S+\s+(\d+)\s.*\sconsole\s+\d+:\d\d\s+(.*)", line)
+            if found and found.group(2).strip() == command:
+                return "blocked", found.group(1)
+        return "unclear", None
+
+    def hang(self, pid):
         """Evidence of a command that didn't return, before anything is done to it."""
         m, log = self.m, self.log
-        m.snap(f"did not return: {command[:40]}")
         log.drive("hung")
+        log.write(status=log.qmp("query-status"), block=log.qmp("query-block"))
         step(m, self.v, log, self, "regs")
-        if self.v["HOSTFWD"]:
-            text = telnet(self.v["HOSTFWD"], self.v["ROOT_PASSWORD"], HANG_COMMANDS)
-            log.write(telnet=text)
-            m.log("telnet:\n    " + text.replace("\n", "\n    "))
-        end = time.time() + float(self.v["HANG_HOLD"])
+        for commands in HANG_COMMANDS if self.v["HOSTFWD"] else []:
+            if any("{p}" in c for c in commands) and not pid:
+                continue
+            commands = [c.replace("{p}", pid or "") for c in commands]
+            text, _, error = telnet(self.v["HOSTFWD"], self.v["ROOT_PASSWORD"], LIM + commands)
+            log.write(telnet=text, commands=commands, error=error)
+            m.log(f"telnet, {commands[0]}:\n    " + text.replace("\n", "\n    "))
+        log.drive("after the checks")
+        m.log("HANG: the evidence is taken, holding")
+        end, n, do = time.time() + float(self.v["HANG_HOLD"]), 0, os.path.join(m.out, "do")
         while time.time() < end and not os.path.exists(os.path.join(m.out, "go")):
+            if os.path.exists(do):
+                n += 1
+                os.rename(do, f"{do}.{n}")
+                with open(f"{do}.{n}", encoding="utf-8") as f:
+                    for text in steps(f.read()):
+                        step(m, self.v, log, self, text)
             time.sleep(1)
         log.drive("still hung")
+
+    def login(self):
+        login(self.m, password=self.v["ROOT_PASSWORD"])
+        self.m.snap("logged in")
+        self.sh("PATH=$PATH:/usr/sbin:/usr/bin")
+        self.sh("""VPID=`ps -e | awk '$NF == "vold" {print $1}'`""")
+        self.sh("echo vold is $VPID")
 
     def sh(self, command):
         """Run a command at the prompt; returns its output, or None when it didn't return in time."""
@@ -259,15 +345,24 @@ class Guest:
         t = time.time()
         # the quotes keep the echo of the command line from matching
         self.m.send(f"{command}; echo DO''NE-{self.n}-$?\r", delay=0.02)
+        done = rf"([\s\S]*?)DONE-{self.n}-(\d+)"
         try:
-            out = self.m.expect(rf"([\s\S]*?)DONE-{self.n}-(\d+)", self.timeout)
+            out = self.m.expect(done, self.timeout)
         except Timeout:
-            self.log.write(sh=command, hung=True, s=round(time.time() - t, 1))
-            self.m.log(f"HUNG: {command!r} did not return in {time.time() - t:.0f}s")
-            self.m.metrics["hung"].append(command)
-            self.hang(command)
-            self.m.key("ctrl-c")
-            return None
+            self.m.log(f"{command!r} did not return in {time.time() - t:.0f}s")
+            what, pid = self.probe(command)
+            self.log.write(sh=command, hung=what, pid=pid, s=round(time.time() - t, 1))
+            self.m.log(f"NOT BACK: {command!r}: {what}, PID {pid}, after {time.time() - t:.0f}s")
+            self.m.metrics["hung"].append({"command": command, "what": what, "pid": pid})
+            self.m.snap(f"{what}: {command[:40]}")
+            if what == "lost login":
+                self.login()
+                return None
+            if what != "slow":
+                self.hang(pid)
+                self.m.key("ctrl-c")
+                return None
+            out = self.m.expect(done, 5)
         text = out.group(1).split("-$?", 1)[-1].strip()
         self.log.write(sh=command, out=text, rc=int(out.group(2)), s=round(time.time() - t, 1))
         self.m.log(f"$ {command} -> {out.group(2)} ({time.time() - t:.1f}s)\n    " + text.replace("\n", "\n    "))
@@ -295,14 +390,18 @@ def step(m, v, log, guest, text):
     elif word == "eject":
         guest.sh("eject cdrom")
         log.drive("after eject")
+    elif word == "alive":
+        guest.sh("kill -0 $VPID")
     elif word == "raw":
         guest.sh("dd if=/dev/rdsk/c0t6d0s2 bs=2048 skip=16 count=1 | strings | head -4")
     elif word == "sh":
         guest.sh(rest)
     elif word == "tn":
-        text = telnet(v["HOSTFWD"], v["ROOT_PASSWORD"], [rest])
-        log.write(telnet=text)
+        text, _, error = telnet(v["HOSTFWD"], v["ROOT_PASSWORD"], [rest])
+        log.write(telnet=text, error=error)
         m.log("telnet:\n    " + text.replace("\n", "\n    "))
+    elif word == "hmp":
+        log.write(hmp=rest, out=log.hmp(rest))
     elif word == "bg":
         m.send(rest + "\r")
         time.sleep(1)
@@ -330,10 +429,7 @@ def run(m, v):
     m.expect(r"SunOS Release", 600)
     for text in steps(v["BOOT_STEPS"]):
         step(m, v, log, guest, text)
-    login(m, password=v["ROOT_PASSWORD"])
-    m.snap("logged in")
-    guest.sh("PATH=$PATH:/usr/sbin:/usr/bin")
-    guest.sh("ps -ef | grep vold")
+    guest.login()
     for text in steps(v["STEPS"]):
         step(m, v, log, guest, text)
     m.snap("end")
