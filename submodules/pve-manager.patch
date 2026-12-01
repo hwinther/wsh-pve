@@ -951,10 +951,10 @@ index 830e8542..df18012b 100644
                      iconCls: 'fa fa-retweet',
 diff --git a/www/manager6/node/Streaming.js b/www/manager6/node/Streaming.js
 new file mode 100644
-index 00000000..c81aec58
+index 00000000..139a182d
 --- /dev/null
 +++ b/www/manager6/node/Streaming.js
-@@ -0,0 +1,323 @@
+@@ -0,0 +1,338 @@
 +// What the node needs for streaming VMs with Wolf, its streaming containers, and the state of each
 +// VM's D-Bus display: read only, from the API of the optional package wsh-streaming.
 +Ext.define('PVE.node.Streaming', {
@@ -966,11 +966,15 @@ index 00000000..c81aec58
 +
 +    layout: 'fit',
 +
++    // the loading mask leaves the toolbar usable, too
++    maskElement: 'body',
++
 +    statics: {
-+        // a line with an icon; the text can come from a guest's configuration
++        // a text with an icon, maybe of several lines; it can come from a guest's configuration
 +        renderLine: function (state, text) {
 +            let icon = state === 'info' ? 'fa-info' : PVE.Utils.get_health_icon(state);
-+            return `<i class="fa fa-fw ${icon}"></i> ${Ext.htmlEncode(text)}`;
++            let html = Ext.htmlEncode(text).replace(/\n/g, '<br>');
++            return `<i class="fa fa-fw ${icon}"></i> ${html}`;
 +        },
 +
 +        renderIssues: function (issues) {
@@ -1010,8 +1014,15 @@ index 00000000..c81aec58
 +        ].join('<br>');
 +    },
 +
++    // The body doesn't scroll (#content does), so the mask covers all of it, but not the toolbar with
++    // the reload button. A static mask has no loading spinner.
 +    setMask: function (msg) {
-+        Proxmox.Utils.setErrorMask(this.down('#content'), msg);
++        let me = this;
++        if (msg) {
++            me.body.mask(msg, 'pve-static-mask');
++        } else {
++            me.body.unmask();
++        }
 +    },
 +
 +    reload: function () {
@@ -1025,7 +1036,7 @@ index 00000000..c81aec58
 +                url: `/nodes/${me.nodename}/wsh-streaming/${path}`,
 +                method: 'GET',
 +                params,
-+                waitMsgTarget: me.down('#content'),
++                waitMsgTarget: me,
 +                failure: function (response) {
 +                    if (me.destroyed || me.reloadId !== reloadId) {
 +                        return;
@@ -1108,6 +1119,8 @@ index 00000000..c81aec58
 +            xtype: 'container',
 +            itemId: 'content',
 +            scrollable: true,
++            // also breaks long names and uid lists in the tables' cells with cellWrap
++            style: 'overflow-wrap: anywhere;',
 +            layout: { type: 'vbox', align: 'stretch' },
 +            items: [
 +                {
@@ -1155,11 +1168,12 @@ index 00000000..c81aec58
 +                        sorters: 'ctid',
 +                    },
 +                    columns: [
-+                        { text: 'CT ID', dataIndex: 'ctid', width: 80 },
++                        { text: 'CT ID', dataIndex: 'ctid', width: 80, cellWrap: true },
 +                        {
 +                            text: gettext('Name'),
 +                            dataIndex: 'hostname',
 +                            width: 150,
++                            cellWrap: true,
 +                            renderer: Ext.htmlEncode,
 +                        },
 +                        {
@@ -1222,30 +1236,31 @@ index 00000000..c81aec58
 +                        sorters: 'vmid',
 +                    },
 +                    columns: [
-+                        { text: 'VMID', dataIndex: 'vmid', width: 80 },
++                        { text: 'VMID', dataIndex: 'vmid', width: 70, cellWrap: true },
 +                        {
 +                            text: gettext('Name'),
 +                            dataIndex: 'name',
-+                            width: 150,
++                            width: 120,
++                            cellWrap: true,
 +                            renderer: Ext.htmlEncode,
 +                        },
 +                        {
 +                            text: gettext('Running'),
 +                            dataIndex: 'running',
-+                            width: 80,
++                            width: 75,
 +                            renderer: Proxmox.Utils.format_boolean,
 +                        },
 +                        {
 +                            text: gettext('Display'),
 +                            dataIndex: 'display',
-+                            width: 100,
++                            width: 90,
 +                            renderer: (value, _md, { data }) =>
 +                                Ext.htmlEncode(data.gl ? `${value} (GL)` : value),
 +                        },
 +                        {
 +                            text: gettext('Audio'),
 +                            dataIndex: 'audio',
-+                            width: 80,
++                            width: 70,
 +                            renderer: (value) => Ext.htmlEncode(value ?? '-'),
 +                        },
 +                        {
@@ -1258,14 +1273,14 @@ index 00000000..c81aec58
 +                        {
 +                            text: gettext('Bus'),
 +                            dataIndex: 'socket',
-+                            width: 80,
++                            width: 55,
 +                            renderer: Proxmox.Utils.format_boolean,
 +                        },
 +                        {
 +                            text: gettext('Issues'),
 +                            dataIndex: 'issues',
 +                            flex: 1,
-+                            minWidth: 300,
++                            minWidth: 280,
 +                            cellWrap: true,
 +                            sortable: false,
 +                            renderer: (issues) => PVE.node.Streaming.renderIssues(issues),
