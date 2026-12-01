@@ -591,8 +591,10 @@ colour-map delay with no display refresh (README) can't happen there (from the c
 from QEMU's monitor (`mouse_move`) reaches the guest (the ESCC trace shows each 5-byte packet read by
 the kernel), but the X pointer doesn't move, on cg3 and TCX, OpenBIOS and `ss5.bin` alike, and reading
 `/dev/mouse` with dtlogin stopped gets nothing; so it's not a framebuffer matter, and it is open (not
-tried with a VNC client). The TCX hardware cursor is drawn where X put it (the screen centre); with no
-movement the X server never wrote the cursor position register.
+tried with a VNC client in these tests). The owner reports that the mouse worked through Moonlight on
+an SS-5 with a cg3 and Solaris 2.6 (2026-11-30, by hand; display reference, "A Solaris desktop on an
+SS-5"). Why the lab's test differs isn't known. The TCX hardware cursor is drawn where X put it (the
+screen centre); with no movement the X server never wrote the cursor position register.
 
 **Idle.** QEMU's host CPU with the CDE desktop idle for 60 s (`solaris-idle`, the lab's 0.5 s display
 refresh): TCX 8 4.4-8.8%, TCX 24 4.5-6.4%, cg3 4.2-9.5% of a core (4 measurements each, SS-5 and

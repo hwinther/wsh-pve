@@ -245,6 +245,10 @@ Details: `submodules/SPARC.md`, "Audio".
   `pve-qemu-kvm` later than 11.1.3-4+wsh17 (QEMU patch `wsh/0133`): with older packages the guest
   comes back from the saved state without interrupts (a silent console, no disk or network), and
   their saved states don't load into the newer QEMU. Live migration of a sparc VM is not tested.
+- **CD changes on Solaris, being investigated:** "right away" is when PVE applies the change; the
+  guest may not show the new CD. The owner reports that on one Solaris 2.6 VM (SS-5), Solaris showed
+  the wrong CD after one or two changes. After an eject and setting the ISO again, the owner thinks
+  Solaris hung while detecting or mounting the CD. This is unconfirmed, and the cause isn't known.
 - **Applied at the next start** (shown as pending): a new network model or MAC address, adding or
   removing a disk, memory, the number of CPUs. Nothing is hot-pluggable on SPARC: the lance is built into the machine,
   sun4u's IDE and PCI buses have no hotplug.
@@ -504,6 +508,12 @@ OpenBIOS. Keep **cg3** unless you want 24-bit colour:
 - **Switching** between cg3 and TCX on an installed Solaris: run `touch /reconfigure` before the change,
   or boot once with `boot -r`. Without that `/dev/fb` still points at the old framebuffer and the
   desktop doesn't start (`/dev/fb: No such device or address`).
+
+### Streaming the desktop to Moonlight
+
+An SS-5's cg3 desktop can be streamed to a Moonlight client through Wolf, with sound and mouse. The
+owner did this by hand with Solaris 2.6. For the steps, what was tested and the limits, see
+[A Solaris desktop on an SS-5](/reference/display/#a-solaris-desktop-on-an-ss-5).
 
 ### The bell on a framebuffer console
 
@@ -864,8 +874,11 @@ on sun4u".
 - SS-20 with `ss20_v2.25_rom`: Solaris 2.6 panics at boot (`BAD TRAP ... kernel read fault at
   addr=0x0`) with the console on a framebuffer (cg3 or TCX). Use a serial console with that
   firmware, or OpenBIOS.
-- Moving the mouse pointer in the Solaris desktop didn't work in the lab's tests (keyboard input
-  does); not yet checked from a VNC console.
+- Moving the mouse pointer in the Solaris desktop didn't work in the lab's tests, which move it from
+  QEMU's monitor (keyboard input does). The owner reports that it worked through Moonlight on an SS-5
+  with Solaris 2.6 ([tested by hand](/reference/display/#a-solaris-desktop-on-an-ss-5)), but was hard
+  to control on the graphical screen of an SS-600MP with Solaris 2.5.1. The machines and Solaris
+  versions differ, so this isn't a controlled comparison, and the cause isn't known.
 - NeXTSTEP 3.3 and OPENSTEP 4.2 hang during their install unless the VM has the [SCSI interrupt
   delay](#scsi-interrupt-delay-esp-irq-latency) on, and their installed disk boots only under
   `ss5.bin` (see [NeXTSTEP 3.3 and OPENSTEP 4.2](#nextstep-33-and-openstep-42)).
