@@ -3160,12 +3160,9 @@ FILE SYSTEM STATE IN SUPERBLOCK IS WRONG
 
 `DIR I=... CONNECTED. PARENT WAS I=54657`, and inode 54657 is `/var/sadm/pkg/SUNWcsr`; what fsck
 connects to `lost+found` is patch backout data (`#15618/104560-01/undo.Z`) and an empty directory.
-The stored `sol251-ss5` (`ss5.bin`) and `sol251-ss20` (OpenBIOS) disks, installed on other machines and
-firmware, have the same kind of damage on `/` only (unreferenced directories, inode 15618 on all three
-disks; 54657 is `SUNWcsr` there too, but their old parents weren't looked up), so it isn't the
-SS-600MP or its PROM. The directories date from the install (the Maintenance Update is most of it),
-so its patch scripts are a plausible cause, but that is a guess: no install without the update, no real machine and no other QEMU was compared, so a fault in QEMU that all three machines
-share isn't ruled out. Solaris doesn't show it, because the superblock says `clean` or `stable` and a
+The stored `sol251-ss5` (`ss5.bin`) and `sol251-ss20` (OpenBIOS) disks have it too, so it isn't only
+the SS-600MP or its PROM. The cause isn't known ("What the 2.5.1 11/97 install leaves on `/`", below).
+Solaris doesn't show it, because the superblock says `clean` or `stable` and a
 boot's `fsck -p` (preen) skips such a file system; `fsck -m` and the flags say nothing about it either.
 So for the tests below the base was made again: a copy of the installed system (with the ttya login
 and the cg3's `/dev/fb`), `fsck -y` twice on the unmounted copy, and a full `fsck -n` in a separate
@@ -3234,6 +3231,89 @@ nothing either; under a write load neither left a consistent disk (`init 0` unde
 checks its `/`. To fix it beforehand, run `fsck -y` on the unmounted `/` from another system; that was
 done with the disk as a second disk of another 2.5.1 system, not from the CD, and the two directories
 end up in `lost+found`.
+
+### What the 2.5.1 11/97 install leaves on `/` (sun4m, 2026-12-01)
+
+**Result: the cause isn't known.** Two fresh SS-5 installs left the same lost directories. In the second, the
+log of the disk writes QEMU accepted has the changes that make up the damage, so none of those writes had
+to be lost. It doesn't show which program made them, or whether the data was already wrong when QEMU
+accepted it: faults in the CPU, MMU or DMA emulation and a Solaris kernel bug aren't ruled out. Nothing
+was compared with real hardware. Lab only (not PVE): published
+pve-qemu-kvm 11.1.3-4+wsh39 (`dpkg -V` clean); the stored disks come from other builds (SS-5 wsh21,
+SS-20 wsh25, sun4u wsh12; the older hand-made disk's isn't known).
+
+*Which disks (observed).* A read-only `fsck -n` from another Solaris (2.5.1 for 2.1-2.5.1, 2.6 for 2.6,
+9 for 7-9; sun4u disks attached to the SS-5 over SCSI), nothing of the image mounted during the check, and
+a separate reader of the inodes and directory blocks:
+
+| Disks | `/` | Other installed UFS file systems |
+| --- | --- | --- |
+| 2.5.1 11/97: SS-600MP and two new SS-5 installs (before their first boot), an older hand-made disk (marked as mounted on `/a`, so probably not booted), stored SS-5 and SS-20 | exit 36 | 0 |
+| 2.5.1 11/97 sun4u (IDE); 2.1-2.5 and 2.6 (sun4m, and 2.6 on sun4u) | 0 | 0 |
+| 7, 8 and 9 (sun4m and sun4u) | 0 (7 sun4u with 7's own fsck: 9's stops with exit 39) | 0 |
+
+Solaris 8 also has an old mini-root left in its swap slice (fsck exits 36 or 39 there); it isn't an installed
+file system. Not checked: Solaris 10, Tribblix and SunOS 4. Sun4u also has another kernel and other packages,
+so that clean disk doesn't single out the ESP.
+
+*What is lost (observed).* On each damaged disk `SUNWcsr` (inode 54657) has lost two directories; both
+still have it as `..`:
+
+| | First | Second |
+| --- | --- | --- |
+| Inode | 15618, the old `save`, with `104560-01/undo.Z` (inodes 39 and 151 on the SS-600MP, 23595 and 23601 on the others; 31563-31642 bytes, the same on the stored SS-5 and SS-20) | 23664 (SS-20: 39055), empty |
+| Link count | 2 (3 would fit) | 1 |
+
+`SUNWcsr` has link count 5, where 3 fits. Its block holds `install` and `pkginfo`; the name `save` is left
+only in unused space. The inode times fall in the Maintenance Update: the first at its second install of
+104560-01 (now without backout data; the first install, before the update, kept some), the second at
+104628-05. That is from the patch records or logs, which weren't compared on the second new install. It is a
+correlation. Inode numbers are reused, so a number by itself doesn't identify a lost directory.
+
+*The log (observed).* The second install ran with QEMU's `blklogwrites` node on its disk (34,156 entries;
+the disk's `-drive` replaced by `file`, `raw` and `blklogwrites` nodes; scratch scripts, not in the repository).
+Replaying them onto the template's image gives exactly the final image (the whole 3 GiB compared). The method
+was checked before on a small run with known writes. In the log's order:
+
+1. Inode 15618 goes from link count 3 to 2, with a new ctime.
+2. `SUNWcsr`'s inode is written with new times, but its link count stays 4.
+3. Its directory block is written without `save`.
+4. 23664 is first logged as a directory with link count 1, and only then `SUNWcsr`'s link count goes to 5.
+   No write of that block has a second `save`.
+
+*Inference.* This fits `unlink(2)` of a directory as root, which by a search summary of its man page does
+no cleanup (the page itself wasn't read); the call wasn't seen. The order is that of the writes to the disk,
+not of the guest's operations, and the log has no times, reads or process names. It shows what QEMU accepted, not
+whether it was what the guest meant to write.
+
+*Scripts (read as text; binaries weren't looked into).* The CD's finish script installs 104560-01 and
+105256-01, then runs `install_mu`, which installs patches with `installpatch` (it runs `pkgadd`). No
+`unlink` was found in the eight `installpatch` copies that could be read, and the `rm -r` lines in the
+`SUNWcsr` scripts of 104560-01 and 103640-12 remove a patch's or a build directory, not `save` itself. The
+other patches' scripts and all of `install_mu` weren't read in full, so a script isn't ruled out. Whether the
+installer has a supported way to leave the update out isn't known, and no install without it was made.
+`installpatch[101]: SUNWcsr/save:  not found` is on the console of all three install runs looked at: probably a
+later patch's failed `cd` into the missing directory, so a sign of the damage rather than its cause.
+
+*Replays (negative).* On disposable copies, in the CD's miniroot on the SS-5 (`solaris-miniroot.py`),
+each audited afterwards:
+
+| Runs | What ran | `/` |
+| --- | --- | --- |
+| 2, and 1 under `truss` | 104560-01's `installpatch` as the update runs it, on a repaired disk with `save` put back and its package record edited. Of the trace, only lines naming `SUNWcsr`, `save` or `I-Lock` were read: no `unlink` of `save` | 0 |
+| 2 | the update's own `install_mu` command, on a repaired copy of an image taken while QEMU was paused as the update started; both patches ran | 0 |
+| 3 | controls: the same mounts without the command | 0 |
+
+This doesn't clear the update: the replays started from a shell, on repaired disks with normal mounts. In the
+images of the first new install taken while QEMU was paused, all three file systems have `fs_clean` 0xfe, the
+value `_solaris_fb.py` names `suspended`. What sets it, and whether it matters, isn't known. Those images
+miss the guest's unwritten data, so fsck findings in them are no evidence of damage by themselves.
+The first new install was paused for them, the second wasn't.
+
+*What to do.* Nothing new is recommended. `fsck -y` twice on the unmounted file systems, run from another 2.5.1 system, then a
+clean `fsck -n` in a separate boot: done on a copy of the stored SS-5 disk and on the paused image. Neither
+was booted afterwards. Next, if it is picked up: find the program in a real damaged install (a system call
+trace from inside the installer), and make an install without the update if there is a supported way.
 
 ### SPARCstation LX with its own PROM (lab only)
 
