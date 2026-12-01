@@ -1698,7 +1698,7 @@ int cnc_main(int argc, char **argv, const struct backend *be)
 						if (in.shift && bldg_is_fort(bt) && can_build_bldg(0, bt)) {
 							start_bldg_prod(0, bt);
 							gs.cursor_mode = MODE_PLACE;
-							set_toast("FORT LINE — KEEP PLACING (SHIFT)");
+							set_toast("FORT LINE - KEEP PLACING (SHIFT)");
 						} else {
 							gs.cursor_mode = MODE_NORMAL;
 						}

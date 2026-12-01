@@ -22,7 +22,8 @@ enum {
 	CAMP_LAYOUT_TUTORIAL = 1,
 	CAMP_LAYOUT_HOLDOUT = 2,
 	CAMP_LAYOUT_CAPTURE = 3,
-	CAMP_LAYOUT_AIRWAR = 4
+	CAMP_LAYOUT_AIRWAR = 4,
+	CAMP_LAYOUT_LABS = 5
 };
 
 struct camp_mission {
@@ -68,14 +69,14 @@ static const struct camp_mission camp_missions[CAMP_COUNT][CAMP_MISSIONS] = {
 		 CAMP_MID_B, CAMP_MID_U},
 		{"F3", "HOLD THE BRANCH",
 		 "SYNDICATE WAVES WILL PRESS YOUR SW CORNER.",
-		 "SURVIVE FOR 3:00 — WIPING THEM EARLY ALSO WINS.",
+		 "SURVIVE FOR 3:00 - WIPING THEM EARLY ALSO WINS.",
 		 "FORTIFY WITH GUARDRAILS BEFORE THE TIMER EXPIRES.",
 		 3, 128, 1, CAMP_OBJ_SURVIVE, 180, CAMP_LAYOUT_HOLDOUT, 0x46524f33U, 3600.0f, 3200.0f,
 		 CAMP_MID_B, CAMP_MID_U},
 		{"F4", "AIRGAP PROTOCOL",
 		 "ENEMY ORBITERS RAID FROM THE NORTHEAST.",
 		 "RAISE PACKET FILTER SAMS AND PUSH TO TOTAL WIPE.",
-		 "FULL TECH TREE AUTHORIZED — INCLUDING TIER-3.",
+		 "FULL TECH TREE AUTHORIZED - INCLUDING TIER-3.",
 		 5, 128, 2, CAMP_OBJ_WIPE, 0, CAMP_LAYOUT_AIRWAR, 0x46524f34U, 4200.0f, 4000.0f,
 		 CAMP_FULL_B, CAMP_FULL_U},
 	},
@@ -89,19 +90,19 @@ static const struct camp_mission camp_missions[CAMP_COUNT][CAMP_MISSIONS] = {
 		{"S2", "HOTFIX RAID",
 		 "ENGINEERS ARE YOUR PRIMARY WEAPON THIS OP.",
 		 "CAPTURE 2 ENEMY STRUCTURES VIA GIT MERGE --THEIRS.",
-		 "OR BURN THE BASE — EITHER PATH CLOSES THE TICKET.",
+		 "OR BURN THE BASE - EITHER PATH CLOSES THE TICKET.",
 		 2, 128, 1, CAMP_OBJ_CAPTURE, 2, CAMP_LAYOUT_CAPTURE, 0x53594e32U, 2600.0f, 2000.0f,
 		 CAMP_EARLY_B | CAMP_B(BT_FOUNDRY), CAMP_EARLY_U},
 		{"S3", "WEIGHT POISON",
 		 "LOCATE AND DESTROY ALL ENEMY WEIGHT LABS.",
 		 "WITHOUT THE LAB THEIR SUPERWEAPON STAYS COLD.",
 		 "IGNORE PERIPHERAL HARDENING IF TIME IS TIGHT.",
-		 4, 128, 1, CAMP_OBJ_KILL_TYPE, BT_LAB, CAMP_LAYOUT_STD, 0x53594e33U, 3400.0f, 3000.0f,
+		 4, 128, 1, CAMP_OBJ_KILL_TYPE, BT_LAB, CAMP_LAYOUT_LABS, 0x53594e33U, 3400.0f, 3000.0f,
 		 CAMP_MID_B | CAMP_B(BT_LAB), CAMP_MID_U | CAMP_U(UT_STEALTH) | CAMP_U(UT_JUGGERNAUT)},
 		{"S4", "KILL -9 FINALE",
 		 "FULL FRONTIER ARMY WITH AIR COVER AWAITS.",
 		 "FIELD QUANTIZED RAIDERS AND OVERCLOCK COILS.",
-		 "LEAVE NO PROCESS RUNNING — TOTAL WIPE REQUIRED.",
+		 "LEAVE NO PROCESS RUNNING - TOTAL WIPE REQUIRED.",
 		 5, 128, 2, CAMP_OBJ_WIPE, 0, CAMP_LAYOUT_AIRWAR, 0x53594e34U, 4200.0f, 4000.0f,
 		 CAMP_FULL_B, CAMP_FULL_U},
 	}
@@ -194,12 +195,23 @@ static void camp_layout_airwar(void)
 	place_building(0, BT_SAM, 22, N - 18, 0);
 	place_building(0, BT_SAM, 20, N - 24, 0);
 	place_building(1, BT_RADAR, N - 15, 10, 0);
-	place_building(1, BT_FOUNDRY, N - 22, 14, 0);
+	place_building(1, BT_FOUNDRY, N - 24, 14, 0); /* clear of the 3x3 hub at N - 20 */
 	spawn_unit(1, UT_ORBITER, (float)(N - 18) * CELL, 26.0f * CELL);
 	spawn_unit(1, UT_ORBITER, (float)(N - 14) * CELL, 28.0f * CELL);
 	spawn_unit(1, UT_ORBITER, (float)(N - 20) * CELL, 30.0f * CELL);
 	spawn_unit(0, UT_ORBITER, 26.0f * CELL, (float)(N - 22) * CELL);
 	gs.sides[1].ai_wave_t = 12.0f;
+}
+
+static void camp_layout_labs(void)
+{
+	int N = gs.map_n;
+	camp_place_std_bases();
+	/* The objective needs a lab from the start; the second rack powers it */
+	place_building(1, BT_RACK, N - 11, 14, 0);
+	place_building(1, BT_FOUNDRY, N - 24, 14, 0);
+	place_building(1, BT_RADAR, N - 15, 10, 0);
+	place_building(1, BT_LAB, N - 20, 10, 0);
 }
 
 static const char *camp_obj_label(int obj, int arg)
@@ -256,6 +268,7 @@ static void campaign_begin(int side, int mission_idx)
 	case CAMP_LAYOUT_HOLDOUT: camp_layout_holdout(); break;
 	case CAMP_LAYOUT_CAPTURE: camp_layout_capture(); break;
 	case CAMP_LAYOUT_AIRWAR: camp_layout_airwar(); break;
+	case CAMP_LAYOUT_LABS: camp_layout_labs(); break;
 	default: camp_place_std_bases(); break;
 	}
 

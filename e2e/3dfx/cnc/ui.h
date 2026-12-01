@@ -58,7 +58,7 @@ static const char *bldg_help(int bt)
 	switch (bt) {
 	case BT_RACK: return "PROVIDES COMPUTE POWER FOR THE BASE";
 	case BT_REFINERY: return "MINES TOKEN SHARDS (+ FREE SCRAPER RIG)";
-	case BT_SILO: return "EXTRA TOKEN STORAGE — AVOIDS WASTE";
+	case BT_SILO: return "EXTRA TOKEN STORAGE - AVOIDS WASTE";
 	case BT_CLI: return "TRAINS BOTS, SAPPERS & MERGE ENGINEERS";
 	case BT_FOUNDRY: return "BUILDS VEHICLES, SCRAPERS & HEAVY AGENTS";
 	case BT_RADAR: return "MAP SIGHT; UNLOCKS SAM, ORBITER & DEFENSES";
@@ -66,9 +66,9 @@ static const char *bldg_help(int bt)
 	case BT_TURRET: return "BASIC AUTO-TURRET VS GROUND AND AIR";
 	case BT_SPIRE: return "FRONTIER LASER TOWER (NEEDS FULL POWER)";
 	case BT_COIL: return "SYNDICATE ARC TOWER (NEEDS FULL POWER)";
-	case BT_WALL: return "SOLID WALL — BLOCKS ALL GROUND UNITS";
-	case BT_GATE: return "OPENS FOR ALLIES — BLOCKS ENEMIES";
-	case BT_SAM: return "ANTI-AIR BATTERY — PRIORITISES ORBITERS";
+	case BT_WALL: return "SOLID WALL - BLOCKS ALL GROUND UNITS";
+	case BT_GATE: return "OPENS FOR ALLIES - BLOCKS ENEMIES";
+	case BT_SAM: return "ANTI-AIR BATTERY - PRIORITISES ORBITERS";
 	default: return "BASE STRUCTURE";
 	}
 }
@@ -119,17 +119,17 @@ static int unit_in_tech_tree(int team, int ut)
 static const char *unit_help(int ut)
 {
 	switch (ut) {
-	case UT_BOT: return "CHEAP SCOUT INFANTRY — FAST & FRAGILE";
-	case UT_SAPPER: return "ROCKET INFANTRY — GOOD VS VEHICLES";
+	case UT_BOT: return "CHEAP SCOUT INFANTRY - FAST & FRAGILE";
+	case UT_SAPPER: return "ROCKET INFANTRY - GOOD VS VEHICLES";
 	case UT_ENGINEER: return "CAPTURES ENEMY BLDGS / FULLY REPAIRS ALLIES";
 	case UT_HARVESTER: return "AUTO-MINES SHARDS AND RETURNS TO REFINERY";
-	case UT_BUGGY: return "FAST RAIDER BUGGY — HARASS & SCOUT";
-	case UT_TANK: return "MAIN BATTLE TANK — CORE GROUND FORCE";
-	case UT_ARTY: return "LONG-RANGE SIEGE — KEEP IT BACK";
-	case UT_JUGGERNAUT: return "FRONTIER HEAVY — SELF-HEALS IN COMBAT";
-	case UT_STEALTH: return "SYNDICATE CLOAK TANK — AMBUSH STRIKES";
-	case UT_INIT_RIG: return "MOBILE HUB — SELECT + D TO DEPLOY";
-	case UT_ORBITER: return "FLYING SCOUT/RAIDER — IGNORES TERRAIN";
+	case UT_BUGGY: return "FAST RAIDER BUGGY - HARASS & SCOUT";
+	case UT_TANK: return "MAIN BATTLE TANK - CORE GROUND FORCE";
+	case UT_ARTY: return "LONG-RANGE SIEGE - KEEP IT BACK";
+	case UT_JUGGERNAUT: return "FRONTIER HEAVY - SELF-HEALS IN COMBAT";
+	case UT_STEALTH: return "SYNDICATE CLOAK TANK - AMBUSH STRIKES";
+	case UT_INIT_RIG: return "MOBILE HUB - SELECT + D TO DEPLOY";
+	case UT_ORBITER: return "FLYING SCOUT/RAIDER - IGNORES TERRAIN";
 	default: return "COMBAT AGENT";
 	}
 }
@@ -625,15 +625,15 @@ static void draw_selection_name_chip(int pteam, int check_mode)
 		cnc_fmt(line, sizeof(line), "%s%s", uinfo[un->type].short_name, rank);
 	} else if (n_u > 1 && n_b == 0) {
 		if (dom_n == n_u)
-			cnc_fmt(line, sizeof(line), "%d× %s", n_u, uinfo[dominant].short_name);
+			cnc_fmt(line, sizeof(line), "%dX %s", n_u, uinfo[dominant].short_name);
 		else
-			cnc_fmt(line, sizeof(line), "%d UNITS · %d× %s", n_u, dom_n, uinfo[dominant].short_name);
+			cnc_fmt(line, sizeof(line), "%d UNITS, %dX %s", n_u, dom_n, uinfo[dominant].short_name);
 	} else if (n_u == 0 && n_b == 1) {
 		cnc_fmt(line, sizeof(line), "%s", binfo[gs.bldgs[first_bid].type].short_name);
 	} else if (n_u == 0 && n_b > 1) {
 		cnc_fmt(line, sizeof(line), "%d STRUCTURES", n_b);
 	} else if (n_u > 0 && n_b > 0) {
-		cnc_fmt(line, sizeof(line), "%d UNITS · %d BLDGS", n_u, n_b);
+		cnc_fmt(line, sizeof(line), "%d UNITS, %d BLDGS", n_u, n_b);
 	}
 
 	/* Hover hint while pointing (only if nothing selected, or hover is a different target) */
@@ -859,9 +859,9 @@ static void draw_sidebar_and_hud(const char *api_name, float fps, int show_fps, 
 		str_copy(ui_lay.tip_title, ps->faction == FACTION_FRONTIER ? "GIT PUSH --FORCE" : "KILL -9 OOM STRIKE", sizeof(ui_lay.tip_title));
 		if (!ps->has_lab) {
 			str_copy(ui_lay.tip_stats, "REQ: WEIGHT LAB", sizeof(ui_lay.tip_stats));
-			str_copy(ui_lay.tip_desc, "MAP-WIDE SUPERWEAPON — BUILT AT THE LAB", sizeof(ui_lay.tip_desc));
+			str_copy(ui_lay.tip_desc, "MAP-WIDE SUPERWEAPON - BUILT AT THE LAB", sizeof(ui_lay.tip_desc));
 		} else if (ps->super_ready) {
-			str_copy(ui_lay.tip_stats, "READY — CLICK TARGET ON MAP", sizeof(ui_lay.tip_stats));
+			str_copy(ui_lay.tip_stats, "READY - CLICK TARGET ON MAP", sizeof(ui_lay.tip_stats));
 			str_copy(ui_lay.tip_desc, "DEVASTATING AREA STRIKE ON THE TARGET ZONE", sizeof(ui_lay.tip_desc));
 		} else {
 			cnc_fmt(ui_lay.tip_stats, sizeof(ui_lay.tip_stats), "CHARGING %d%%",
@@ -1196,6 +1196,36 @@ static int menu_btn(float x0, float y0, float x1, float y1, int mx, int my,
 	return hov;
 }
 
+/* Word-wrapped text at most max_w wide; returns the y below its last line */
+static float hud_text_wrap(float x, float y, float sc, float max_w, float line_h, uint32_t argb, const char *t)
+{
+	char line[72];
+	int max_c = (int)(max_w / (6.0f * sc));
+	if (max_c > (int)sizeof(line) - 1)
+		max_c = (int)sizeof(line) - 1;
+	if (max_c < 1)
+		max_c = 1;
+	while (*t) {
+		int n = 0, brk = 0;
+		while (t[n] && n < max_c) {
+			if (t[n] == ' ')
+				brk = n;
+			n++;
+		}
+		if (t[n] && t[n] != ' ' && brk > 0)
+			n = brk;
+		for (int i = 0; i < n; i++)
+			line[i] = t[i];
+		line[n] = 0;
+		hud_text(x, y, sc, argb, line);
+		y += line_h;
+		t += n;
+		while (*t == ' ')
+			t++;
+	}
+	return y;
+}
+
 static const char *map_title_by_id(int id)
 {
 	switch (((id - 1) % 5) + 1) {
@@ -1310,16 +1340,17 @@ static int skirmish_menu_ui(struct menu_cfg *mc, int mx, int my, int do_draw, in
 			hud_quad(rx, py0 + 70.0f * u, px1 - 16.0f * u, py1 - 70.0f * u, 0xff080e16U);
 			hud_box_outline(rx, py0 + 70.0f * u, px1 - 16.0f * u, py1 - 70.0f * u, 1.4f * u, fac_col);
 			hud_text(rx + 8.0f * u, py0 + 80.0f * u, ts * 0.95f, fac_col, sel->title);
-			hud_text(rx + 8.0f * u, py0 + 104.0f * u, ts * 0.78f, 0xffc8d6ecU, sel->brief1);
-			hud_text(rx + 8.0f * u, py0 + 122.0f * u, ts * 0.78f, 0xffc8d6ecU, sel->brief2);
-			hud_text(rx + 8.0f * u, py0 + 140.0f * u, ts * 0.78f, 0xffc8d6ecU, sel->brief3);
-			hud_text(rx + 8.0f * u, py0 + 168.0f * u, ts * 0.82f, 0xffffe488U,
-				 camp_obj_label(sel->obj, sel->obj_arg));
+			const char *brief[3] = {sel->brief1, sel->brief2, sel->brief3};
+			float tw = px1 - 16.0f * u - rx - 16.0f * u, ty = py0 + 104.0f * u;
+			for (int k = 0; k < 3; k++)
+				ty = hud_text_wrap(rx + 8.0f * u, ty, ts * 0.78f, tw, 12.0f * u, 0xffc8d6ecU, brief[k]) + 5.0f * u;
+			ty = hud_text_wrap(rx + 8.0f * u, ty + 5.0f * u, ts * 0.82f, tw, 12.0f * u, 0xffffe488U,
+					   camp_obj_label(sel->obj, sel->obj_arg)) + 8.0f * u;
 			cnc_fmt(buf, sizeof(buf), "MAP %d  |  AI %s", sel->map_id,
 				sel->ai_diff == 2 ? "HARD" : sel->ai_diff == 0 ? "EASY" : "NORMAL");
-			hud_text(rx + 8.0f * u, py0 + 190.0f * u, ts * 0.78f, 0xff7890b0U, buf);
+			hud_text(rx + 8.0f * u, ty, ts * 0.78f, 0xff7890b0U, buf);
 			cnc_fmt(buf, sizeof(buf), "PROGRESS %d/%d", camp_progress[mc->camp_side], CAMP_MISSIONS);
-			hud_text(rx + 8.0f * u, py0 + 208.0f * u, ts * 0.78f, 0xff98ffa8U, buf);
+			hud_text(rx + 8.0f * u, ty + 18.0f * u, ts * 0.78f, 0xff98ffa8U, buf);
 		}
 		float by0 = py1 - 54.0f * u, by1 = py1 - 14.0f * u;
 		if (gs.match_started) {
