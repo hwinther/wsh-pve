@@ -457,14 +457,17 @@ my sub refused_issues {
     return no_access_issue($vmid, \@missing, $next_uids) if !@$allowed && !@stale;
 
     # One container with access is enough: no command for the others. One that only gets in as the
-    # node's root isn't recommended. It is only named if the user may see it, and nothing is said
-    # about the containers the user may not see.
+    # node's root isn't recommended, which is only said of those the user may see. When the user
+    # may see none of those with access, the text is the same whatever they are, and doesn't say
+    # that one is enough: it may be the node's root.
     my $why = "Another streaming container has access, and one is enough.";
     my @seen = grep { $_->{visible} } @$allowed;
     if (!@$allowed) {
         $why = "Another streaming container gets access when the VM is stopped and started, and"
             . " one is enough.";
-    } elsif (@seen && !grep { $_->{uid} != 0 } @seen) {
+    } elsif (!@seen) {
+        $why = "A streaming container you may not see has access.";
+    } elsif (!grep { $_->{uid} != 0 } @seen) {
         my $ids = join(', ', map { $_->{ctid} } @seen);
         $why =
             @seen == 1

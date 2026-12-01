@@ -488,6 +488,42 @@ subtest 'several containers' => sub {
     commands_ok($row, [], [], 'a hidden privileged one');
     unlike(texts($row), qr/\b160\b|root on the node|recommended|uid 0\b/, 'which is not told');
 
+    # when all with access are hidden, the text doesn't tell which kind they are, nor that one is
+    # enough
+    my $neutral = "info: The VM's bus refuses container 152 (its root is uid 9000 on the node)."
+        . " A streaming container you may not see has access.";
+    my %all_hidden = (
+        'privileged' => [$hide->($priv)],
+        'unprivileged' => [$hide->($ct150)],
+        'of both kinds' => [$hide->($ct150), $hide->($priv)],
+    );
+    for my $kind (sort keys %all_hidden) {
+        $row = row($with->('300000'), cts => [$ct152, $all_hidden{$kind}->@*]);
+        is($row->{'uid-ok'}, 1, "only hidden ones have access, $kind");
+        is(texts($row), $neutral, 'the same text');
+    }
+    $row = row($with->('300000'), cts => [$hide->($ct152), $hide->($priv)]);
+    is(
+        texts($row),
+        "info: The VM's bus refuses a streaming container you may not see."
+            . " A streaming container you may not see has access.",
+        'the refused one is hidden, too',
+    );
+
+    # with a mix, the text only depends on those the user may see
+    for my $other ($hide->($priv), $hide->({ %$ct151, uid => 500000 })) {
+        $row = row($with->('300000;500000'), cts => [$ct152, $ct150, $other]);
+        is_deeply(levels($row), ['info'], 'a visible unprivileged one and a hidden one');
+        like(texts($row), qr/Another streaming container has access, and one is enough\.$/, 'why');
+        commands_ok($row, [300000, 500000], [], 'a visible unprivileged one and a hidden one');
+
+        $row = row($with->('500000'), cts => [$ct152, { %$priv, ctid => 161 }, $other]);
+        is_deeply(levels($row), ['info'], 'a visible privileged one and a hidden one');
+        like(texts($row), qr/Container 161 has access, but only .* isn't recommended/, 'why');
+        unlike(texts($row), qr/is enough|\b151\b|\b160\b/, 'nothing about the hidden one');
+        commands_ok($row, [500000], [], 'a visible privileged one and a hidden one');
+    }
+
     # an unknown uid can't be judged or added
     $row = row($with->('500000'), cts => [$ct153]);
     commands_ok($row, [500000], [], 'an unknown uid');
