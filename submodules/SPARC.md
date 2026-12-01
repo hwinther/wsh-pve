@@ -1013,9 +1013,71 @@ the automation shows that the hand runs didn't:
   about 4 s in, after the kernel banner: `Trap 0x29 (Data Access Error) while interrupts disabled`,
   pc `f0041298`. A `ss5.bin` run of the PUR + ACI lab build had stopped at the same place with the
   same register dump, so this crash can happen without 0194, PUR or ACI, and with either firmware.
-  Its cause and rate are open (it isn't an audio failure: no sound had been played). That lab
+  Its rate is measured below ("Trap 0x29 early in a Solaris 8 boot"), its cause is open (it isn't
+  an audio failure: no sound had been played). That lab
   build's lossy `ss5.bin` run (one of three that played) had no control and stays unexplained.
   `matrix.py sound` with the series to 0195 passed 12/12; Solaris 8 and 9 logged no message there.
+
+**Trap 0x29 early in a Solaris 8 boot** (SS-5, pc `f0041298`; lab, 2026-12-01, published
+pve-qemu-kvm 11.1.3-4+wsh39). **The cause is open.** Each boot started from a fresh copy of the
+stored disk (`install-sol8-ss5.raw` with OpenBIOS, `install-sol8-ss5-prom.raw` with `ss5.bin`) with
+the crashed run's QEMU arguments (256 MB, `AUDIO=wav`; only the output paths differ) unless the
+table says otherwise, and was stopped at `The system is coming up` (`solaris-boot-until.py`; after
+11-28 s, so later crashes don't show). Which disks the crashed series used is inferred from the host
+names its other runs printed (the crashed run printed none); there is no checksum to compare with.
+The numbers of boots were fixed before each series and no result was dropped or repeated. Exact 95%
+intervals; a hang counts as a boot without a crash:
+
+| Boots (the rows of a pair alternate) | Crashed |
+| --- | --- |
+| OpenBIOS | 3 of 150 (0.4-5.7%) |
+| `ss5.bin` | 0 of 150 (0-2.4%) |
+| OpenBIOS, traced: `-d int,invalid_mem,guest_errors` and 4 trace events | 0 of 150 (0-2.4%), one hang |
+| its untraced control | 1 of 150 (0.0-3.7%) |
+| OpenBIOS, the same trace without `int` | 2 of 120 (0.2-5.9%) |
+| its untraced control | 1 of 120 (0.0-4.6%) |
+| OpenBIOS, the container limited to half a CPU | 1 of 40 (0.1-13.2%) |
+| its untraced control | 0 of 40 (0-8.8%) |
+| OpenBIOS, `-icount shift=5` | 0 of 40 (0-8.8%) |
+| its untraced control | 0 of 40 (0-8.8%) |
+
+The untraced OpenBIOS boots with the default settings together: 5 of 500 (1.0%, 0.3-2.3%; added up
+afterwards, not planned). 3 of 150 against 0 of 150 doesn't show a difference between the firmwares
+(Fisher's exact test, two-sided: p = 0.25), and they ran different disks; `ss5.bin` did crash with
+the lab build above. No setting is shown to change the rate. The four events are
+`sun4m_cpu_interrupt`, `sun4m_iommu_bad_addr`, `sparc_mmu_ctrl_flush` and `slavio_timer_irq`.
+
+- *Observed.* All 8 crashes have the first one's register dump, all 42 values. They came 0.8 s after
+  the kernel banner (3.9 s with half a CPU). In the first series their banner times and the host's
+  load lie all over the range of the 150 OpenBIOS boots (ranks 17, 70 and 111; 3, 45 and 146).
+  Before most of its boots the check showed another lab container. Both crashes traced without
+  `int` end with the same events: `slavio_timer_irq`, `sun4m_cpu_interrupt` for level 14, then
+  `Invalid write at addr 0xFFFFFFFFFFFF0FA4, size 4` and the fatal error. `%l7` + 0x6c is
+  `fbe19fa4`, the same offset in its page. `%l0` looks like the PSR `sys_trap` saved (PIL 14). The
+  nearest symbols (the guest's own `nm`) are `sys_trap`+0x1c for the pc and `cyclic_fire`+8 for
+  `%l1`, where a trap leaves the interrupted pc.
+- *What the source shows* (QEMU 11.1.3 with the series to 0193). With traps disabled, a data access
+  whose table walk fails doesn't trap: `sparc_cpu_tlb_fill()` maps its page to
+  `0xffffffffffff0000`. The access then fails there as a bus error (trap 0x29), and any trap while
+  traps are disabled stops QEMU. A bus error on a good translation, or an ASI access, would end the
+  same way; the address in the trace rules those out for the two traced crashes. Such a write alone
+  isn't fatal: the hung boot's trace below has some too (in no-fault mode, which also uses this
+  mapping, it doesn't trap). The address's low 12 bits are the guest's; that it is `fbe19fa4` comes
+  from `%l7`, not from the trace. The trace events show interrupts raised, not taken.
+- *Not known.* Why the page has no translation, and why only in some boots. A guess, not tested: a
+  data fault in `cyclic_fire` on a stack that had run into the unmapped page below it, then
+  `sys_trap` storing its frame there (`%i6` is `fbe19fe0`, `%l7` 0xa8 lower, `%o6` `fbe1a360`). No
+  crash was caught with `int`, so the traps before it are not known. Whether `wsh/0017` or any other
+  change matters wasn't tested. Nothing links this to the crashes at `f00412f4` in this file: they
+  are in other setups, some with a known cause.
+- *The hang.* One boot traced with `int` printed the same 1041 bytes as the first crashed run and
+  nothing more in the 90 s after the banner. The CPU was still taking timer interrupts (of the last
+  300 traps, 203 at `f006dabc`). Only the last 50 MB of its trace were kept, not the start. Whether
+  it is related isn't known.
+
+Next: catch a crash with the traps before it, for example with a log that keeps only the last
+megabytes of `-d int` (it slowed the boot: the banner at 3.4 s instead of 3.0 s), and compare it
+with boots that pass. Only then try a change.
 
 **With a framebuffer** the sound is the same. With a cg3 or TCX the firmware gives Solaris the
 screen as its console, so a serial-only boot sees nothing after `switching to new context` (the
