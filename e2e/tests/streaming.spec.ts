@@ -20,6 +20,7 @@ import {
 
 const CTID = 9500
 const CT_UID = 300000
+const OTHER_CTID = 9501 // with PVE's default mapping
 const USER = 'e2e-streaming@pve'
 const USER_PASSWORD = 'e2e-streaming-password'
 const API = `/nodes/${NODE}/wsh-streaming`
@@ -28,6 +29,7 @@ interface Check {
   fix: string
   id: string
   ok: number
+  text: string
 }
 interface Issue {
   level: string
@@ -75,6 +77,68 @@ async function openPanel(page: Page) {
   await page.locator('.x-panel').getByText('Streaming', { exact: true }).first().click()
 }
 
+interface PanelWindow {
+  Ext: { ComponentQuery: { query: (selector: string) => { body: { dom: HTMLElement } }[] } }
+}
+
+/** The box of the panel without its toolbar: what a mask has to cover. */
+async function bodyBox(page: Page) {
+  return page.evaluate(() => {
+    const [panel] = (globalThis as unknown as PanelWindow).Ext.ComponentQuery.query('pveNodeStreaming')
+    if (!panel) throw new Error('no Streaming panel')
+    const { height, width, x, y } = panel.body.dom.getBoundingClientRect()
+    return { height, width, x, y }
+  })
+}
+
+/** The points all over the panel's body where something other than a mask would get a click. */
+async function unmasked(page: Page): Promise<string[]> {
+  return page.evaluate(
+    ({ height, width, x, y }) => {
+      const found: string[] = []
+      for (let i = 0; i <= 10; i++) {
+        for (let j = 0; j <= 10; j++) {
+          const px = x + 2 + ((width - 4) * i) / 10
+          const py = y + 2 + ((height - 4) * j) / 10
+          const el = document.elementFromPoint(px, py)
+          if (!el?.closest('.x-mask')) found.push(`${px},${py}: ${el?.className ?? 'nothing'}`)
+        }
+      }
+      return found
+    },
+    await bodyBox(page),
+  )
+}
+
+/** Whether anything on the page scrolls within half a second of the action. */
+async function scrollWhile(page: Page, action: () => Promise<void>): Promise<boolean> {
+  const result = page.evaluate(
+    () =>
+      new Promise<boolean>((resolve) => {
+        const scrolled = () => resolve(true)
+        document.addEventListener('scroll', scrolled, { capture: true, once: true })
+        setTimeout(() => {
+          document.removeEventListener('scroll', scrolled, { capture: true })
+          resolve(false)
+        }, 500)
+      }),
+  )
+  await action()
+  return result
+}
+
+/** The panel's elements that cut off their content, or that can be scrolled sideways. */
+async function cutOff(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const [panel] = (globalThis as unknown as PanelWindow).Ext.ComponentQuery.query('pveNodeStreaming')
+    if (!panel) throw new Error('no Streaming panel')
+    const selector = '.x-grid-cell-inner, .x-column-header-text, .x-column-header-text-inner, .x-grid-view, .x-scroller'
+    return [...panel.body.dom.querySelectorAll<HTMLElement>(selector)]
+      .filter((el) => el.offsetParent && el.scrollWidth > el.clientWidth && getComputedStyle(el).display !== 'inline')
+      .map((el) => `${el.className}: ${el.scrollWidth} > ${el.clientWidth}: ${el.textContent.slice(0, 80)}`)
+  })
+}
+
 const texts = (issues: Issue[]) => issues.map((i) => `${i.level}: ${i.text}`).join('\n')
 
 test.describe('the panel with answers made here', () => {
@@ -92,10 +156,34 @@ test.describe('the panel with answers made here', () => {
     'wolf-config': 'manual',
   }
 
+  // what pveproxy answers for a path without a method
+  const missing = { data: null, message: `Method 'GET ${API}/status' not implemented`, status: 501, success: 0 }
+  const tooOld = { data: { ...status, 'api-version': 0 }, success: 1 }
+  const denied = { data: null, message: 'Permission check failed', status: 403, success: 0 }
+
+  const container = (ctid: number) => ({
+    checks: ['subuid', 'subgid'].map((id) => ({ fix: `Add to /etc/${id}`, id, ok: 0, text: `/etc/${id} is wrong` })),
+    ctid,
+    hostname: `wolf-${ctid}`,
+    issues: [{ level: 'warning', text: 'Its root is root on the node' }],
+    running: 0,
+    uid: CT_UID,
+    unprivileged: 1,
+  })
+  const vm = (vmid: number, params: Partial<Row & { gl: number }> = {}) => ({
+    display: 'dbus',
+    gl: 0,
+    issues: [],
+    name: `vm-${vmid}`,
+    running: 0,
+    socket: 0,
+    uids: [],
+    vmid,
+    ...params,
+  })
+
   test('says how to install a missing wsh-streaming', async ({ page }) => {
-    // what pveproxy answers for a path without a method
-    const message = `Method 'GET ${API}/status' not implemented`
-    await answer(page, { data: null, message, status: 501, success: 0 })
+    await answer(page, missing)
     await openPanel(page)
     await expect(page.getByText(`wsh-streaming is not installed on node ${NODE}.`)).toBeVisible()
     await expect(page.getByText('apt install wsh-streaming')).toBeVisible()
@@ -104,16 +192,99 @@ test.describe('the panel with answers made here', () => {
   })
 
   test('says when wsh-streaming is too old', async ({ page }) => {
-    await answer(page, { data: { ...status, 'api-version': 0 }, success: 1 })
+    await answer(page, tooOld)
     await openPanel(page)
     await expect(page.getByText(`wsh-streaming on node ${NODE} is too old for this panel.`)).toBeVisible()
   })
 
   test('shows another error as it is', async ({ page }) => {
-    await answer(page, { data: null, message: 'Permission check failed', status: 403, success: 0 })
+    await answer(page, denied)
     await openPanel(page)
     await expect(page.getByText('Permission check failed (403)')).toBeVisible()
     await expect(page.getByText('is not installed')).toHaveCount(0)
+  })
+
+  const masks = [
+    { body: missing, name: 'missing package', text: 'wsh-streaming is not installed on node' },
+    { body: tooOld, name: 'too old package', text: 'is too old for this panel' },
+    { body: denied, name: 'other error', text: 'Permission check failed (403)' },
+  ]
+  for (const { body, name, text } of masks) {
+    test(`the mask covers a scrolled panel: ${name}`, async ({ page }) => {
+      const containers = Array.from({ length: 12 }, (_, i) => container(CTID + i))
+      const good = { data: { ...status, containers }, success: 1 }
+      const vms = { data: Array.from({ length: 12 }, (_, i) => vm(101 + i)), success: 1 }
+      await answer(page, good, vms)
+      await openPanel(page)
+
+      const last = page.locator('.x-grid-cell').filter({ hasText: 'vm-112' }).first()
+      const reload = page.getByRole('button', { exact: true, name: 'Reload' })
+      const area = await bodyBox(page)
+      await expect(last).toBeAttached()
+      await expect(last).not.toBeInViewport()
+      await page.mouse.move(area.x + area.width / 2, area.y + area.height / 2)
+      await page.mouse.wheel(0, 10_000)
+      await expect(last).toBeInViewport()
+
+      await answer(page, body, vms)
+      await reload.click()
+      const message = page.locator('.x-mask-msg-text:visible').filter({ hasText: text })
+      await expect(message).toBeInViewport({ ratio: 1 })
+      // no loading spinner
+      await expect(message).toHaveCSS('background-image', 'none')
+      expect(await unmasked(page)).toEqual([])
+
+      // what is under the mask can't be scrolled
+      const before = await last.boundingBox()
+      await page.mouse.move(area.x + area.width / 4, area.y + area.height / 4)
+      const scrolled = await scrollWhile(page, () => page.mouse.wheel(0, -10_000))
+      expect(scrolled).toBe(false)
+      expect(await last.boundingBox()).toEqual(before)
+
+      // and the toolbar can still be used
+      await answer(page, good, vms)
+      await reload.click()
+      await expect(message).toHaveCount(0)
+      await page.mouse.move(area.x + area.width / 2, area.y + area.height / 2)
+      await page.mouse.wheel(0, -10_000)
+      await expect(last).not.toBeInViewport()
+    })
+  }
+
+  test('the tables fit at 1400x900 and lose no text', async ({ page }) => {
+    await page.setViewportSize({ height: 900, width: 1400 })
+    const uids = Array.from({ length: 12 }, (_, i) => 100000 * (i + 1)).join(';')
+    const command = `qm set 999999999 --dbus-display-uids '${uids}'`
+    const issue = `The VM's bus refuses 2 streaming containers\nFor container ${CTID}:\n${command}`
+    const long = 'a'.repeat(60)
+    await answer(
+      page,
+      { data: { ...status, containers: [{ ...container(CTID), hostname: long }] }, success: 1 },
+      {
+        data: [
+          vm(999999999, {
+            audio: 'spice',
+            gl: 1,
+            issues: [{ level: 'error', text: issue }],
+            name: long,
+            'uid-ok': 0,
+          }),
+        ],
+        success: 1,
+      },
+    )
+    await openPanel(page)
+
+    const cell = page.locator('.x-grid-cell:visible').filter({ hasText: 'refuses 2 streaming' })
+    await expect(cell).toBeVisible()
+    expect(await cell.evaluate((el) => el.getBoundingClientRect().width)).toBeGreaterThanOrEqual(280)
+    // the lines of a text stay lines
+    expect((await cell.innerText()).split('\n')).toEqual(expect.arrayContaining([`For container ${CTID}:`, command]))
+    expect(await cutOff(page)).toEqual([])
+
+    // in a narrower window the tables scroll, and Issues keeps its width
+    await page.setViewportSize({ height: 900, width: 1000 })
+    await expect.poll(() => cell.evaluate((el) => el.getBoundingClientRect().width)).toBe(280)
   })
 
   test('escapes what comes from configurations', async ({ page }) => {
@@ -199,7 +370,7 @@ test.describe('with wsh-streaming', () => {
       if (status === 'running') await pveExec(['qm', 'stop', String(vmid), '--skiplock', '1'])
       await pve.delete(`/nodes/${NODE}/qemu/${vmid}?purge=1&destroy-unreferenced-disks=1`)
     }
-    await pveExec(['rm', '-f', `/etc/pve/lxc/${CTID}.conf`])
+    await pveExec(['rm', '-f', `/etc/pve/lxc/${CTID}.conf`, `/etc/pve/lxc/${OTHER_CTID}.conf`])
     const users = await pve.get<{ userid: string }[]>('/access/users')
     // goes with its ACL entries
     if (users.some(({ userid }) => userid === USER)) await pve.delete(`/access/users/${USER}`)
@@ -237,6 +408,7 @@ test.describe('with wsh-streaming', () => {
     // the container's node has none of the recipe's changes
     const subuid = status.containers[0]?.checks.find(({ id }) => id === 'subuid')
     expect(subuid?.ok).toBe(0)
+    expect(subuid?.text).toBe("/etc/subuid doesn't let root map all of the container's ids")
     expect(subuid?.fix).toContain(`root:${CT_UID}:65536`)
 
     const cli = await pveExec(['wsh-streaming', 'status'])
@@ -275,6 +447,42 @@ test.describe('with wsh-streaming', () => {
     const cli = await pveExec(['wsh-streaming', 'vms', '--output-format', 'json'])
     expect(cli.code, cli.output).toBe(0)
     expect(cli.output).toContain('streaming-uid')
+  })
+
+  test('suggests one command for each container, to run only one of', async ({ page }) => {
+    const { code, output } = await pveExec([
+      'sh',
+      '-c',
+      'printf "%s\\n" "$@" > /etc/pve/lxc/$0.conf',
+      String(OTHER_CTID),
+      'arch: amd64',
+      'hostname: wolf-other',
+      'memory: 512',
+      'ostype: debian',
+      'unprivileged: 1',
+      'lxc.mount.entry: /run/wsh-dbus-display srv/wsh-dbus-display none bind,create=dir 0 0',
+    ])
+    expect(code, output).toBe(0)
+    const vmid = await createVm({ 'dbus-display-uids': '500000', name: 'streaming-two', vga: 'std,display=dbus' })
+
+    const text = texts((await row(vmid)).issues)
+    expect(text).toContain('refuses 2 streaming containers')
+    expect(text).toContain('choose one')
+    const command = new RegExp(`^qm set ${vmid} --dbus-display-uids '([0-9;]+)'$`, 'gm')
+    expect([...text.matchAll(command)].map(([, uids]) => uids)).toEqual(['100000;500000', `${CT_UID};500000`])
+
+    await openPanel(page)
+    const cell = page.locator('.x-grid-cell:visible').filter({ hasText: 'refuses 2 streaming containers' })
+    await expect(cell).toBeVisible()
+    expect((await cell.innerText()).split('\n')).toContain(`qm set ${vmid} --dbus-display-uids '${CT_UID};500000'`)
+
+    // one of them is enough: the other container is only noted, without a command
+    const set = await pveExec(['qm', 'set', String(vmid), '--dbus-display-uids', `${CT_UID};500000`])
+    expect(set.code, set.output).toBe(0)
+    const after = await row(vmid)
+    expect(after['uid-ok']).toBe(1)
+    expect(texts(after.issues)).toMatch(new RegExp(`^info: .*refuses container ${OTHER_CTID} .* one is enough`, 'm'))
+    expect(texts(after.issues)).not.toContain('qm set')
   })
 
   test("a running VM's bus keeps the uids from its start", async () => {

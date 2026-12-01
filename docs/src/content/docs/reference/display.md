@@ -689,8 +689,8 @@ Without it the panel says so and shows this command. The same on the command lin
 API is `/nodes/<node>/wsh-streaming` (`status` and `vms`).
 
 - **Status**: whether qemu-server has the D-Bus display and `dbus-display-uids`, whether
-  `/run/wsh-dbus-display` and `/dev/uinput` exist, and what to do when not. Wolf's configuration is
-  always shown as manual setup.
+  `/run/wsh-dbus-display` and `/dev/uinput` exist, or what is missing and what to do. Wolf's
+  configuration is always shown as manual setup.
 - **Streaming containers**: the node's containers whose configuration bind-mounts
   `/run/wsh-dbus-display` (an `lxc.mount.entry` or a mount point), with the uid their root has on
   the node: what `lxc.idmap` maps 0 to, `100000` with PVE's default mapping, `0` for a privileged
@@ -701,8 +701,12 @@ API is `/nodes/<node>/wsh-streaming` (`status` and `vms`).
   templates are left out), whether the VM's bus is there and lets a container's uid in, and why not:
   a uid that isn't in `dbus-display-uids`, with the `qm set` command that adds it and keeps the
   others; a running VM whose bus was started before the uid was added; pending changes; a
-  configuration the VM can't start with; no sound. With several containers, one that can get in is
-  enough, and the others are only noted.
+  configuration the VM can't start with; no sound.
+- **Several containers**: one container with access to a VM is enough, and the others are only
+  noted, without a command. When none has access, choose one and run only its command: `qm set`
+  replaces the whole list, so a second command would remove the uid the first one added. Containers
+  with the same uid, such as all with PVE's default mapping (`100000`), get access together. A
+  privileged container always has access, as root on the node, which isn't recommended.
 - **Who sees what**: the calls need `Sys.Audit` on the node. They list only VMs and containers the
   user has `VM.Audit` on; of the other containers they only give the number, and don't name their
   IDs and uids.
