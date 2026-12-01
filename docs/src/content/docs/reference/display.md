@@ -670,8 +670,9 @@ QEMU's 30 ms refresh. The Windows 98 Glide guest of the next section through the
 container (Glide read back, x264, the probe on the loopback, `SRC_PROPS=shared-map=false`, see
 there): guest swap to decoded frame 26.1 ms median (20.8-34.7, 597 frames), 59.8 new guest
 frames a second, keys A, B, Z and the tablet exact, input to picture 42.0 ms, as in the privileged
-container. Not verified yet: a real Moonlight client on a PC, TV or phone (paired and
-streamed by moonlight-embedded's libraries only). A Glide guest: below.
+container. These runs were paired and streamed by moonlight-embedded's libraries only. The owner has
+since streamed [a Solaris desktop](#a-solaris-desktop-on-an-ss-5) to a Moonlight client by hand,
+without measuring anything. A Glide guest: below.
 
 ### A Windows 98 guest with Glide
 
@@ -817,6 +818,76 @@ The VM above was started with `qm start` and a qemu-server that didn't pass `acc
 binary, so "KVM" there was most likely TCG: QEMU picks TCG by default for a binary whose name
 doesn't end in `kvm` (see [KVM in the 3dfx guide](/guides/3dfx/#kvm)). Check a VM with `info kvm` in
 its monitor.
+
+### A Solaris desktop on an SS-5
+
+The sparc32 desktop of an SS-5 VM streams the same way, with picture, sound and mouse. You need:
+
+- A Wolf container set up as in [On a node](#on-a-node). An unprivileged one also needs the udev
+  rule described there for its keyboard and mouse.
+- An SS-5 VM with OpenBIOS and Solaris on a cg3. The SS-5 is the only sparc32 machine with sound
+  (the CS4231): qemu-server refuses `audio0` on the others. Sound there is covered in
+  [Sound on the SS-5](/guides/sparc/#sound-on-the-ss-5); Solaris 8 and 9 have known sound problems
+  (ROADMAP, "Known and not fixed").
+
+**A new VM** (`sol26-ss5` or `sol7-ss5`). The lab installs Solaris on the serial console, then sets
+`vga: cg3,display=dbus` and `audio0: device=cs4231,driver=dbus`. It does not set
+`dbus-display-uids`. `SUNWaudmo` (optional) adds the audio demo programs and sounds:
+
+```sh
+wsh-lab install sol26-ss5 --vmid <vmid> --disk-size 9G --vga cg3 --dbus-display --packages SUNWaudmo
+```
+
+**An installed VM** on the serial console or a TCX: run `touch /reconfigure` in Solaris as root,
+shut it down, and make the change with the VM stopped:
+
+```sh
+qm set <vmid> --vga cg3,display=dbus --audio0 device=cs4231,driver=dbus
+```
+
+In the lab, the reconfigure boot made `/dev/fb` on Solaris 2.6 and 7 under OpenBIOS (see
+[A framebuffer after the install](/guides/lab-install/#a-framebuffer-after-the-install)).
+
+**Start it**, on the node as root. The first command is only for an unprivileged container. `<uid>`
+is its root's uid on the node: `100000` with PVE's default mapping, or what its `lxc.idmap` maps 0
+to. The option replaces the VM's list, so include any uids already there, separated by `;` (in
+quotes):
+
+```sh
+qm set <vmid> --dbus-display-uids <uid>    # with the VM stopped
+qm start <vmid>
+pct exec <ctid> -- env -i HOME=/root PATH=/usr/local/bin:/usr/bin:/bin wolf-start <vmid>
+```
+
+- **The uid:** if the VM is already running, stop and start it after changing the option, because
+  its bus's policy is written when it starts. If the bus refuses the container, `wolf-start` names
+  the uid and the fix.
+- **The order:** the VM's socket exists only while the VM runs, so start the VM first if you want
+  `wolf-start` to check its bus. If the VM isn't running, `wolf-start` only says so, and the app
+  waits for it. The bus directory must exist when the container starts.
+- **Other VMs:** `wolf-start` replaces its list of VMs, so name every VM you want to stream. Each
+  time it starts Wolf it stops the running one first, which ends any open streams. Settings such as
+  `H264_ENCODER` aren't kept either, so set any you use again; none is needed here. Pairings are
+  kept.
+- **Console:** with a framebuffer, OpenBIOS gives Solaris the screen as its console instead of ttya,
+  so `serial0` normally has no login. Log in on the screen.
+- **Mouse:** the Sun mouse is relative, and SPARC VMs have no tablet. `wolf-input-bridge` passes
+  Moonlight's motion to `qemu-dbus-input`, which converts absolute positions to relative motion.
+
+**Tested by hand** (the owner, 30 November 2026, on a PVE node): Solaris 2.6 on an SS-5 with
+OpenBIOS, 256 MB and the cg3 and CS4231 settings above, pve-qemu-kvm 11.1.3-4+wsh39, and Wolf in an
+unprivileged container listed in `dbus-display-uids`. It was installed with `sol26-ss5` and switched
+to the cg3 by hand. The owner reports that the stream to a Moonlight client worked well, and that
+sound and mouse worked fine. This is one person's report on one setup: nothing was measured, and it
+says nothing about other machines, guests or graphics cards.
+
+**Tested automatically**, without Wolf, Moonlight or Solaris: `e2e/tests/dbus-display.spec.ts`
+checks the command qemu-server builds for an SS-5 with a cg3 and the CS4231 on the D-Bus display,
+and that QEMU accepts it. The `wsh-gst-qemu-dbus` CI checks picture, sound, keyboard and mouse on
+an SS-5 running wisp ([Streaming sources](#streaming-sources-gstreamer)).
+
+**Not tested:** `--vga`, `--dbus-display` and `--packages` through PVE. `--vga cg3` and `--packages`
+were tested in the lab's own QEMU; `--dbus-display` only has unit tests.
 
 ### Open issues seen on a node
 
