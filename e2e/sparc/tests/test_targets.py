@@ -45,7 +45,8 @@ def qemu_server_profiles():
         fw = {f: {"max-cpus": int(n), "cpu": cpu, "max-memory": int(mem) if mem else int(m[2])}
               for f, cpu, n, mem in re.findall(r"'([\w.-]+)' => \{ (?:cpu => '([\w-]+)', )?'max-cpus' => (\d+)"
                                                r"(?:, 'max-memory' => (\d+))? \}", m[3])}
-        s32[m[1]] = {"max-memory": int(m[2]), "firmware": fw}
+        audio = re.search(r"audio => '(\w+)'", m[3])  # the built-in sound chip audio0 takes, if any
+        s32[m[1]] = {"max-memory": int(m[2]), "firmware": fw, "audio": audio[1] if audio else None}
     vga32 = re.search(r"my \$sparc32_vga_types = \[qw\(([^)]*)\)\]", text)[1].split()
     block = perl_block(text, "+our $SPARC64_PROFILE = {")
     s64 = {"machine": re.search(r"machine => '(\w+)'", block)[1],
@@ -2377,12 +2378,17 @@ class MediaPackagesAndVga(unittest.TestCase):
 
     def test_catalogue(self):
         self.assertEqual(targets.problems(), [])
-        for name, product in (("sol26-ss5", "Solaris_2.6/Product"), ("sol7-ss5", "Solaris_2.7/Product")):
-            t = targets.TARGETS[name]
+        self.assertEqual([n for n, t in targets.TARGETS.items() if t.get("vga_after")],
+                         ["sol26-ss5", "sol26-ss20", "sol26-ss10", "sol7-ss5", "sol7-ss20", "sol7-ss10"])
+        for name, t in targets.TARGETS.items():
+            if not t.get("vga_after"):
+                continue
+            product = "Solaris_2.6/Product" if name.startswith("sol26-") else "Solaris_2.7/Product"
             self.assertEqual(t["os_packages"]["product"], product)
             self.assertEqual(t["os_packages"]["medium"], t["media"][0]["name"])
             self.assertEqual(t["media"][0]["drive"], "scsi6")
-            self.assertEqual(t["vga_after"], ["cg3"])
+            self.assertEqual(t["vga_after"], ["cg3", "tcx"])
+            self.assertEqual(t["os_packages"]["tcx"], ["SUNWtcx.m", "SUNWtcxow", "SUNWtcxu"])
 
     @unittest.skipUnless(os.path.exists(PATCH), "needs the repository's submodules/qemu-server.patch")
     def test_vga_choices_are_sparc32_displays(self):
@@ -2426,20 +2432,22 @@ class MediaPackagesAndVga(unittest.TestCase):
             with self.subTest(**kw), self.assertRaises(SystemExit) as e:
                 install.package_choice(t, pkg_args(**kw))
             self.assertIn(msg, str(e.exception))
-        for target, kw in (("sol10-sun4u", {}), ("redhat62-ss5", {}), ("sol26-ss20", {}),
+        for target, kw in (("sol10-sun4u", {}), ("redhat62-ss5", {}), ("sol8-ss20", {}),
                            ("sol251-ss5", dict(packages=None, vga="tcx"))):
             with self.subTest(target=target), self.assertRaises(SystemExit) as e:
                 install.package_choice(targets.TARGETS[target], pkg_args(target=target, **kw))
             self.assertIn("no tested way to add packages", str(e.exception))
-            self.assertIn("sol26-ss5, sol7-ss5", str(e.exception))
+            self.assertIn("sol26-ss5, sol26-ss20, sol26-ss10, sol7-ss5, sol7-ss20, sol7-ss10", str(e.exception))
 
     def test_vga(self):
         t = targets.TARGETS["sol26-ss5"]
         install.check_vga(t, pkg_args(vga="cg3"))
         install.check_vga(t, pkg_args(vga="cg3", dbus_display=True))
         install.check_vga(t, pkg_args())
-        for target, kw, msg in (("sol26-ss5", dict(vga="tcx"), "was tested with cg3 after the install"),
-                                ("sol26-ss20", dict(vga="cg3"), "its serial console only"),
+        tested = "sol26-ss5, sol26-ss20, sol26-ss10, sol7-ss5, sol7-ss20, sol7-ss10"
+        for target, kw, msg in (("sol8-ss20", dict(vga="cg3"), f"(targets tested with cg3: {tested})"),
+                                ("sol251-ss5", dict(vga="tcx"), f"(targets tested with tcx: {tested})"),
+                                ("sol9-ss5", dict(vga="tcx"), "its serial console only"),
                                 ("sol26-ss5", dict(dbus_display=True), "--dbus-display: only with --vga")):
             with self.subTest(target=target, **kw), self.assertRaises(SystemExit) as e:
                 install.check_vga(targets.TARGETS[target], pkg_args(target=target, **kw))
@@ -2448,9 +2456,23 @@ class MediaPackagesAndVga(unittest.TestCase):
         self.assertEqual(install.vga_options(t, pkg_args(vga="cg3")), {"vga": "cg3"})
         self.assertEqual(install.vga_options(t, pkg_args(vga="tcx", dbus_display=True)),
                          {"vga": "tcx,display=dbus", "audio0": "device=cs4231,driver=dbus"})
-        # the CS4231 only on the SS-5
-        ss20 = targets.TARGETS["sol26-ss20"]
-        self.assertEqual(install.vga_options(ss20, pkg_args(vga="cg3", dbus_display=True)), {"vga": "cg3,display=dbus"})
+        # the CS4231 only on the SS-5: no audio0 on the SS-10 and SS-20
+        for name in ("sol26-ss20", "sol26-ss10", "sol7-ss20", "sol7-ss10"):
+            for fb in ("cg3", "tcx"):
+                self.assertEqual(install.vga_options(targets.TARGETS[name], pkg_args(vga=fb, dbus_display=True)),
+                                 {"vga": f"{fb},display=dbus"})
+
+    @unittest.skipUnless(os.path.exists(PATCH), "needs the repository's submodules/qemu-server.patch")
+    def test_dbus_audio_as_qemu_server(self):
+        """--dbus-display sets audio0 exactly where qemu-server's profile has a sound chip (it refuses
+        audio0 on the other machines)."""
+        s32, _, _ = qemu_server_profiles()
+        self.assertEqual({m: p["audio"] for m, p in s32.items() if p["audio"]}, {"SS-5": "cs4231"})
+        for name, t in targets.TARGETS.items():
+            for fb in t.get("vga_after", []):
+                chip = s32[t["profile"]["machine"]]["audio"]
+                opts = install.vga_options(t, pkg_args(target=name, vga=fb, dbus_display=True))
+                self.assertEqual(opts.get("audio0"), chip and f"device={chip},driver=dbus", name)
 
     def test_cli(self):
         import argparse

@@ -654,8 +654,8 @@ Options: `--storage` (the VM's disk, `local`), `--media-storage` (`local`), `--b
 `--name`, `--hostname`, `--disk-size` (`3G`, the default, or `9G`: see "Disk size"), `--data-disk GIB`
 (a second disk, mounted on `/data`, or `/usr/local` with `--data-mount /usr/local`; Solaris only),
 `--post-install sun26gnu` and `--local-env` (Solaris 2.6 and 7: see "Packages under /usr/local"),
-`--packages PKG[,PKG...]` (`sol26-ss5`, `sol7-ss5`: see "Packages from the install CD"), `--vga cg3`
-and `--dbus-display` (`sol26-ss5`, `sol7-ss5`: see "A framebuffer after the install"), `--root-password`, `--user NAME` (and `--user-password`; a non-root
+`--packages PKG[,PKG...]` (Solaris 2.6 and 7: see "Packages from the install CD"), `--vga cg3` or
+`tcx` and `--dbus-display` (Solaris 2.6 and 7: see "A framebuffer after the install"), `--root-password`, `--user NAME` (and `--user-password`; a non-root
 user with its home under `/export/home`; SunOS 4.1.4: `/home/<host>`; NetBSD, Red Hat and Debian: `/home`), `--apt-proxy URL` (Debian 4.0: an HTTP proxy for the packages the installer fetches; also
 `WSH_LAB_APT_PROXY`), `--check` (boot once more, log in with the documented
 password and check the marker), `--template` (convert the finished VM to a template),
@@ -818,8 +818,9 @@ the first boot, from the target's own install CD, so no other medium is needed:
 wsh-lab install sol26-ss5 --vmid 120 --disk-size 9G --packages SUNWaudmo,SUNWxwoft --check
 ```
 
-- Tested on `sol26-ss5` (from `Solaris_2.6/Product`) and `sol7-ss5` (`Solaris_2.7/Product`); other
-  targets refuse it before a VM is made. The names are the package directories on the CD (a
+- Tested on the Solaris 2.6 targets `sol26-ss5`, `sol26-ss10` and `sol26-ss20` (from
+  `Solaris_2.6/Product`) and the Solaris 7 targets `sol7-ss5`, `sol7-ss10` and `sol7-ss20`
+  (`Solaris_2.7/Product`); other targets refuse it before a VM is made. The names are the package directories on the CD (a
   per-platform package by its directory, for example `SUNWtcx.m`); `ls` the CD's `Product`
   directory to see what is there.
 - The CD goes back into its drive (`scsi6`) for one more boot and is ejected again, also when that
@@ -840,7 +841,9 @@ not through PVE): the packages boot for `SUNWaudmo,SUNWxwoft` took 2.5 to 3 minu
 ### A framebuffer after the install
 
 The installers are driven on the serial console, so every target installs with `vga: serial0`.
-`--vga cg3` switches the finished VM to the cg3 framebuffer, with the console and dtlogin on it:
+`--vga cg3` or `--vga tcx` switches the finished VM to that framebuffer, with the console and
+dtlogin on it. cg3 is the better choice: TCX at 8 bits has nothing over it, and it draws text 4 to 8
+times slower (see [cg3 or TCX](/guides/sparc/#cg3-or-tcx)).
 
 ```sh
 wsh-lab install sol26-ss5 --vmid 120 --vga cg3 --check
@@ -848,22 +851,41 @@ wsh-lab install sol26-ss5 --vmid 120 --vga cg3 --check
 
 After the install (and `--packages`, `--check`) the tool boots once more on the serial console to
 prepare (a temporary root login on the serial port, `touch /reconfigure`), sets the VM's `vga` to
-`cg3`, and boots again: a reconfigure boot that attaches the cg3 driver and makes `/dev/fb`. On the
-temporary serial login it checks that `/dev/fb` is the cg3 (and links it by hand, `drvconfig -i
-cgthree; devlinks`, where the boot didn't), waits for dtlogin on the framebuffer, removes the
+the framebuffer, and boots again: a reconfigure boot that attaches its driver and makes `/dev/fb`. On
+the temporary serial login it checks that `/dev/fb` is that framebuffer (and links it by hand, for
+example `drvconfig -i cgthree; devlinks`, where the boot didn't), waits for dtlogin on the framebuffer, removes the
 temporary login again (root logs in on the console only, as before) and shuts down. The VM then
 starts straight into dtlogin in the VM's console (VNC); the serial port has no login any more.
 
-- Tested on `sol26-ss5` and `sol7-ss5` with `cg3`; other targets and `tcx` are refused for now (the
-  TCX also needs its packages, which `--vga tcx` would add from the CD the way `--packages` does).
-- `--dbus-display` sets `vga: cg3,display=dbus` and `audio0: device=cs4231,driver=dbus`, so a
-  client of the D-Bus display gets the picture and the SS-5's sound (see the [display reference](/reference/display/#d-bus-display)).
+- Tested with `cg3` and `tcx` on `sol26-ss5`, `sol26-ss10`, `sol26-ss20`, `sol7-ss5`, `sol7-ss10` and
+  `sol7-ss20` (all with OpenBIOS). Other targets are refused before a VM is made, and the message names
+  the ones that were tested.
+- `--vga tcx` adds Sun's TCX packages from the install CD in one more boot, the way `--packages` does:
+  `SUNWtcx.m` (the driver), `SUNWtcxow` (the X server's module) and `SUNWtcxu` (XGL). A system
+  installed on the serial console has none of them. Without any of them, or with the driver
+  alone, dtlogin doesn't start. The desktop doesn't need `SUNWtcxu`.
+- On the SS-10 and SS-20 the finished VM also runs with two CPUs (`qm set <vmid> --cores 2` with the
+  VM stopped; qemu-server takes up to four with OpenBIOS, only two were tested). The tool itself
+  installs with one.
+- `--dbus-display` sets `vga: <type>,display=dbus`, so a client of the D-Bus display gets the picture
+  (see the [display reference](/reference/display/#d-bus-display)). On the SS-5 it also sets `audio0:
+  device=cs4231,driver=dbus` for the sound. The SS-10 and SS-20 get the picture only: they have no
+  sound chip QEMU emulates, and qemu-server refuses `audio0` there.
   It needs the D-Bus display set up on the node; the tool only writes the VM's config.
 - The notes' `Console:` line names the framebuffer, and the marker has a `vga=` line.
 
 Measured in the lab (2026-11-30, as above): on both `sol26-ss5` and `sol7-ss5` the reconfigure boot
 made `/dev/fb` by itself, the two extra boots took 3.5 to 4 minutes together, and the finished disk
 boots straight to dtlogin in about 70 seconds.
+
+Tested in the lab (2026-12-01, the same QEMU, not through PVE): two runs each of `tcx` on both SS-5
+targets, and of `cg3` and `tcx` on the four SS-10 and SS-20 targets, all on copies of disks this tool
+had installed earlier (3G). Each run went through the tool's own `--check` and framebuffer steps, and
+the package boot where packages were added. Then came a normal boot with one CPU, and on the SS-10 and
+SS-20 another with two. Every normal boot had OpenBIOS and the kernel's messages on the framebuffer,
+`/dev/fb` on the right device, dtlogin, root's CDE desktop (8-bit) and a power-off with `init 5`. All
+20 runs passed, but two runs of a combination say nothing about how often it might fail. The TCX
+package boot took about 3 minutes. `--dbus-display` was checked by unit tests only.
 
 ## Network
 

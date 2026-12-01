@@ -610,10 +610,10 @@ TARGETS = {
         "hostname": "sol26-ss5",
         "minutes": 12,  # install 7, first boot 3, --check 2
         "tested": {"date": "2026-11-16", "packages": PACKAGES_2026_11_16, "with": "--check"},
-        # --packages SUNWaudmo,SUNWxwoft and --vga cg3: 2026-11-30, the lab's QEMU (README.md,
-        # "Packages from the install CD", "A framebuffer after the install")
+        # --packages SUNWaudmo,SUNWxwoft and --vga cg3: 2026-11-30, --vga tcx: 2026-12-01, the lab's
+        # QEMU (README.md, "Packages from the install CD", "A framebuffer after the install")
         "os_packages": SOL26_PACKAGES,
-        "vga_after": ["cg3"],
+        "vga_after": ["cg3", "tcx"],
     },
     # An SS-5 install doesn't boot on SS-10/SS-20 (SPARC.md, "SS-10 and SS-20"): its own install.
     "sol26-ss20": {
@@ -627,6 +627,9 @@ TARGETS = {
         "hostname": "sol26-ss20",
         "minutes": 12,  # install 7, first boot 3, --check 2
         "tested": {"date": "2026-11-16", "packages": PACKAGES_2026_11_16, "with": "--check --user lab --template"},
+        # --packages SUNWaudmo,SUNWxwoft, --vga cg3 and tcx: 2026-12-01, the lab's QEMU (1 and 2 CPUs)
+        "os_packages": SOL26_PACKAGES,
+        "vga_after": ["cg3", "tcx"],
     },
     # The SS-10 (OpenBIOS) runs the same install as the SS-20; its disk boots only on an SS-10
     "sol26-ss10": {
@@ -642,6 +645,9 @@ TARGETS = {
         # 15.6 min with four other guests on the host: install 9.4, first boot 3.8, --check 2
         "minutes": 16,
         "tested": {"date": "2026-11-19", "packages": PACKAGES_2026_11_19_WSH25, "with": "--check --export; boot-test"},
+        # --packages SUNWaudmo,SUNWxwoft, --vga cg3 and tcx: 2026-12-01, the lab's QEMU (1 and 2 CPUs)
+        "os_packages": SOL26_PACKAGES,
+        "vga_after": ["cg3", "tcx"],
     },
     # Its installer boots only from a CD that answers as a disk (scsi-hd): the CD-ROM gets qemu-server's
     # sparc32-only cd_as_disk=1 ("as_disk"). 2.5.1 boots under the Sun PROM (ss5.bin); its install
@@ -797,9 +803,9 @@ TARGETS = {
         "net_modes": ["static"],  # DHCP not tried yet (the first boot writes the same files as for 2.6)
         "minutes": 11,  # install 6, first boot 3, --check 1.5
         "tested": {"date": "2026-11-17", "packages": PACKAGES_2026_11_17, "with": "--check"},
-        # --packages SUNWaudmo,SUNWxwoft and --vga cg3: 2026-11-30, the lab's QEMU
+        # --packages SUNWaudmo,SUNWxwoft and --vga cg3: 2026-11-30, --vga tcx: 2026-12-01, the lab's QEMU
         "os_packages": SOL7_PACKAGES,
-        "vga_after": ["cg3"],
+        "vga_after": ["cg3", "tcx"],
     },
     "sol7-ss20": {
         **SOLARIS_SCRIPTED,
@@ -813,6 +819,9 @@ TARGETS = {
         "net_modes": ["static"],  # DHCP not tried yet (the first boot writes the same files as for 2.6)
         "minutes": 10,  # install 6, first boot 3, --check 1.5
         "tested": {"date": "2026-11-17", "packages": PACKAGES_2026_11_17, "with": "--check"},
+        # --packages SUNWaudmo,SUNWxwoft, --vga cg3 and tcx: 2026-12-01, the lab's QEMU (1 and 2 CPUs)
+        "os_packages": SOL7_PACKAGES,
+        "vga_after": ["cg3", "tcx"],
     },
     "sol7-ss10": {
         **SOLARIS_SCRIPTED,
@@ -828,6 +837,9 @@ TARGETS = {
         # boot-test of the stored disk 1.9 min
         "minutes": 12,
         "tested": {"date": "2026-11-19", "packages": PACKAGES_2026_11_19_WSH25, "with": "--check --export; boot-test"},
+        # --packages SUNWaudmo,SUNWxwoft, --vga cg3 and tcx: 2026-12-01, the lab's QEMU (1 and 2 CPUs)
+        "os_packages": SOL7_PACKAGES,
+        "vga_after": ["cg3", "tcx"],
     },
     # Web Start in command line mode (solaris-webstart-serial.py): the Installation CD copies a
     # mini-root to a swap slice and reboots into it; the two Software CDs go in when it asks
