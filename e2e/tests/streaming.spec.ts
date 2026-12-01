@@ -235,7 +235,7 @@ test.describe('with wsh-streaming', () => {
     expect(status.containers).toHaveLength(1)
     expect(status.containers[0]).toMatchObject({ ctid: CTID, hostname: 'wolf', running: 0, uid: CT_UID })
     // the container's node has none of the recipe's changes
-    const subuid = status.containers[0].checks.find(({ id }) => id === 'subuid')
+    const subuid = status.containers[0]?.checks.find(({ id }) => id === 'subuid')
     expect(subuid?.ok).toBe(0)
     expect(subuid?.fix).toContain(`root:${CT_UID}:65536`)
 
@@ -323,14 +323,14 @@ test.describe('with wsh-streaming', () => {
     let rows = await user.get<Row[]>(`${API}/vms?all=1`)
     expect(rows.map(({ name }) => name)).toEqual(['streaming-acl'])
     // refused, but the container is neither named nor its uid given
-    expect(rows[0]['uid-ok']).toBe(0)
-    expect(texts(rows[0].issues)).toContain('a streaming container you may not see')
-    expect(texts(rows[0].issues)).not.toMatch(new RegExp(`${CTID}|${CT_UID}`))
+    expect(rows[0]?.['uid-ok']).toBe(0)
+    expect(texts(rows[0]?.issues ?? [])).toContain('a streaming container you may not see')
+    expect(texts(rows[0]?.issues ?? [])).not.toMatch(new RegExp(`${CTID}|${CT_UID}`))
 
     await allow(`/vms/${CTID}`)
     expect((await user.get<Status>(`${API}/status`)).containers.map(({ ctid }) => ctid)).toEqual([CTID])
     rows = await user.get<Row[]>(`${API}/vms`)
-    expect(texts(rows[0].issues)).toContain(`container ${CTID}`)
+    expect(texts(rows[0]?.issues ?? [])).toContain(`container ${CTID}`)
   })
 
   test('the panel shows the container and the VMs', async ({ page }) => {
