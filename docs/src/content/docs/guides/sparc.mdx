@@ -98,6 +98,20 @@ them](/guides/sparc-recordings/#sunos-412-and-solaris-21-to-251-on-sparcserver-6
   the machine under any firmware: their kernel stops after its banner with `This hardware platform
   is not supported by this release of Solaris.` (it checks the machine's name, which both firmwares
   give correctly).
+- **A screen for Solaris 2.5.1:** an installed system needs one reconfigure boot for `cg3`: run
+  `touch /reconfigure` and `init 0` before you change Display, or type `boot disk -r` at `ok` once
+  after it. That makes `/dev/fb`, which stays; `openwin` then starts OpenWindows at 1024x768. `prtconf`
+  says `driver not attached` until something opens the framebuffer, which is normal. `tcx` (8-bit)
+  works the same way once `SUNWtcx.m`, `SUNWtcxow` and `SUNWtcxu` are added from `/Solaris_2.5.1` on the
+  CD. Tested in the lab, not through PVE.
+- **Shut Solaris down with `init 0`** and stop the VM at `ok`. Stop-A and `sync` is for a system that
+  can't be shut down: its panic (`panic: zero`) is expected, but while files were being written `sync`
+  gave up in the lab (`cannot sync -- giving up`) and left the disk no better than stopping the VM did,
+  so the next boot has to check it. Solaris 2.5.1 11/97 can then stop and ask for a manual `fsck`, even
+  if nothing was wrong before: as the lab installs it, its root file system has damage that normal
+  boots skip (also on the SS-5 and SS-20). If you can, copy the disk first. Then give the root password,
+  run `fsck -y` on each file system (`/dev/rdsk/c0t3d0s0`, `s6` and `s7` on a lab install), then `halt
+  -n`, and boot again. In the lab, every file synced two minutes before the stop was intact.
 - **Memory:** 4.1.2 boots with 256 MB to 2 GB; up to 1024 MB is allowed, the wizard presets 256.
 - **Console:** 4.1.2 was tested on the serial console (`vga: serial0`; its `getty` sends even
   parity in bit 7, so set your terminal to 7 bits). OpenBIOS also draws on cg3 and TCX. On a cg3
@@ -245,13 +259,44 @@ Details: `submodules/SPARC.md`, "Audio".
   `pve-qemu-kvm` later than 11.1.3-4+wsh17 (QEMU patch `wsh/0133`): with older packages the guest
   comes back from the saved state without interrupts (a silent console, no disk or network), and
   their saved states don't load into the newer QEMU. Live migration of a sparc VM is not tested.
-- **CD changes on Solaris, being investigated:** "right away" is when PVE applies the change; the
-  guest may not show the new CD. The owner reports that on one Solaris 2.6 VM (SS-5), Solaris showed
-  the wrong CD after one or two changes. After an eject and setting the ISO again, the owner thinks
-  Solaris hung while detecting or mounting the CD. This is unconfirmed, and the cause isn't known.
+- **CD changes on Solaris 2.6:** "right away" is when PVE applies the change. With a CD mounted, the
+  guest keeps the old mount, which can show the new CD's files under the old name or unreadable
+  files. Stop Solaris's volume manager (`vold`) around the change instead: see
+  [Changing a CD in Solaris 2.6](#changing-a-cd-in-solaris-26).
 - **Applied at the next start** (shown as pending): a new network model or MAC address, adding or
   removing a disk, memory, the number of CPUs. Nothing is hot-pluggable on SPARC: the lance is built into the machine,
   sun4u's IDE and PCI buses have no hotplug.
+
+### Changing a CD in Solaris 2.6
+
+As root, with every program and shell that uses the CD closed:
+
+1. `/etc/init.d/volmgt stop`
+2. Change the CD in PVE.
+3. `/etc/init.d/volmgt start`
+
+Don't rely on `eject cdrom` before the change and `volcheck` after it: `eject` often ends with `vold`
+gone, and then nothing mounts the new CD. If the CD is already wrong or missing, look for `vold` with
+`ps -ef | grep vold`:
+
+- **`vold` is running, but the old CD shows:** `/etc/init.d/volmgt stop`, then
+  `/etc/init.d/volmgt start`.
+- **`vold` is gone:** `/etc/init.d/volmgt stop`, `umount /vol`, then `/etc/init.d/volmgt start`.
+  `umount` prints an NFS "not responding" warning. Without it, `start` can't mount `/vol`.
+
+In the lab (SS-5, OpenBIOS, serial console, pve-qemu-kvm 11.1.3-4+wsh39, PVE's QMP commands replayed
+by `e2e/sparc/scenarios/solaris-cd-swap.py`):
+
+- The old mount stayed in 26 of 26 runs that changed a mounted CD. In the change that was traced,
+  Solaris saw the new disc and QEMU answered every command, but `vold` didn't mount it again.
+- After `eject` and a new CD, the CD was mounted in 13 of 45 runs. `vold` was confirmed gone in 21 of
+  the 31 runs that didn't mount it. With `truss` attached, `vold` crashed in 5 of 5 more runs, before
+  PVE's first command. Why isn't known: a Solaris bug, or an effect of QEMU's CPU or timing.
+- In the remaining run, `volcheck` and `eject` hung while the rest of the guest still answered. It
+  wasn't traced, so the cause isn't known. None of the steps above were tested on that hang.
+- The three steps gave the right CD in 6 of 6 changes, and each of the two repairs in 3 of 3.
+
+Not tested: PVE itself, CDE and its File Manager, a CD in use, other Solaris releases, real hardware.
 
 ## Installing SunOS / Solaris
 

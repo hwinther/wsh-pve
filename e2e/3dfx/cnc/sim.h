@@ -8,6 +8,7 @@
  *   - Autonomous Scraper Rig harvester state machine, Merge Engineer capture, Stealth & CI regen
  *   - Grid A* / waypoint pathfinding, turret tracking, projectiles, laser/arc beams & particles
  *   - Multi-difficulty Skirmish AI (base building, harvester defense, combined-arms waves & supers)
+ *   - Operations Campaign (2x4 scripted missions with briefings & alternate objectives)
  * Copyright 2026 WsHosting ENK, GPL-3.
  */
 #ifndef WSH_CNC_SIM_H
@@ -46,7 +47,9 @@ enum btype {
 	BT_SPIRE = 10,
 	BT_COIL = 11,
 	BT_WALL = 12,
-	BT_COUNT = 13,
+	BT_SAM = 13,
+	BT_GATE = 14,
+	BT_COUNT = 15,
 };
 
 enum utype {
@@ -60,7 +63,18 @@ enum utype {
 	UT_JUGGERNAUT = 7,
 	UT_STEALTH = 8,
 	UT_INIT_RIG = 9,
-	UT_COUNT = 10,
+	UT_ORBITER = 10,
+	UT_COUNT = 11,
+};
+
+enum {
+	ALERT_UNDER_ATK = 0,
+	ALERT_UNIT_LOST = 1,
+	ALERT_BLDG_LOST = 2,
+	ALERT_LOW_POWER = 3,
+	ALERT_HARV_ATK = 4,
+	ALERT_BASE_ATK = 5,
+	ALERT_COUNT = 6,
 };
 
 struct bldg_def {
@@ -68,22 +82,25 @@ struct bldg_def {
 	int size, cost, hp, power, storage, mesh;
 	float sight, range, rof;
 	int dmg;
+	uint8_t anti_air; /* 1 = prefers / specializes vs flying units */
 };
 
 static const struct bldg_def binfo[BT_COUNT] = {
-	{"NONE", "NONE", 1, 0, 1, 0, 0, 0, 0, 0, 0, 0},
-	{"MAIN HUB", "MAIN BRANCH HUB", 3, 1500, 1600, 30, 1000, MESH_HUB, 10.0f, 0, 0, 0},
-	{"GPU RACK", "GPU COMPUTE RACK", 2, 300, 650, 100, 0, MESH_RACK, 6.5f, 0, 0, 0},
-	{"REFINERY", "TOKEN REFINERY", 3, 1000, 1100, -30, 2000, MESH_REFINERY, 8.0f, 0, 0, 0},
-	{"SILO", "CONTEXT SILO", 1, 150, 380, -5, 1500, MESH_SILO, 5.0f, 0, 0, 0},
-	{"PROMPT CLI", "PROMPT CLI", 2, 400, 800, -20, 0, MESH_CLI, 7.5f, 0, 0, 0},
-	{"FOUNDRY", "AGENT FOUNDRY", 3, 1100, 1300, -40, 0, MESH_FOUNDRY, 8.5f, 0, 0, 0},
-	{"RADAR", "OBSERVABILITY ARRAY", 2, 700, 750, -40, 0, MESH_RADAR_BASE, 13.0f, 0, 0, 0},
-	{"WEIGHT LAB", "WEIGHT LAB", 2, 1300, 950, -60, 0, MESH_LAB, 9.0f, 0, 0, 0},
-	{"GUARDRAIL", "GUARDRAIL TURRET", 1, 450, 620, -15, 0, MESH_TURRET_BASE, 8.5f, 52.0f, 0.75f, 28},
-	{"SPIRE", "ALIGNMENT SPIRE", 1, 1100, 780, -60, 0, MESH_SPIRE, 10.0f, 74.0f, 2.50f, 165},
-	{"OVERCLOCK", "OVERCLOCK COIL", 1, 950, 720, -55, 0, MESH_COIL, 9.5f, 64.0f, 2.05f, 125},
-	{"AIRGAP", "AIRGAP WALL", 1, 75, 420, 0, 0, MESH_WALL, 3.5f, 0, 0, 0},
+	{"NONE", "NONE", 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0},
+	{"MAIN HUB", "MAIN BRANCH HUB", 3, 1500, 1600, 30, 1000, MESH_HUB, 10.0f, 0, 0, 0, 0},
+	{"GPU RACK", "GPU COMPUTE RACK", 2, 300, 650, 100, 0, MESH_RACK, 6.5f, 0, 0, 0, 0},
+	{"REFINERY", "TOKEN REFINERY", 3, 1000, 1100, -30, 2000, MESH_REFINERY, 8.0f, 0, 0, 0, 0},
+	{"SILO", "CONTEXT SILO", 1, 150, 380, -5, 1500, MESH_SILO, 5.0f, 0, 0, 0, 0},
+	{"PROMPT CLI", "PROMPT CLI", 2, 400, 800, -20, 0, MESH_CLI, 7.5f, 0, 0, 0, 0},
+	{"FOUNDRY", "AGENT FOUNDRY", 3, 1100, 1300, -40, 0, MESH_FOUNDRY, 8.5f, 0, 0, 0, 0},
+	{"RADAR", "OBSERVABILITY ARRAY", 2, 700, 750, -40, 0, MESH_RADAR_BASE, 13.0f, 0, 0, 0, 0},
+	{"WEIGHT LAB", "WEIGHT LAB", 2, 1300, 950, -60, 0, MESH_LAB, 9.0f, 0, 0, 0, 0},
+	{"GUARDRAIL", "GUARDRAIL TURRET", 1, 450, 620, -15, 0, MESH_TURRET_BASE, 8.5f, 52.0f, 0.75f, 28, 0},
+	{"SPIRE", "ALIGNMENT SPIRE", 1, 1100, 780, -60, 0, MESH_SPIRE, 10.0f, 74.0f, 2.50f, 165, 0},
+	{"OVERCLOCK", "OVERCLOCK COIL", 1, 950, 720, -55, 0, MESH_COIL, 9.5f, 64.0f, 2.05f, 125, 0},
+	{"AIRGAP", "AIRGAP WALL", 1, 75, 420, 0, 0, MESH_WALL, 3.5f, 0, 0, 0, 0},
+	{"SAM SITE", "PACKET FILTER SAM", 1, 650, 580, -25, 0, MESH_SAM, 10.0f, 78.0f, 0.55f, 42, 1},
+	{"FW GATE", "FIREWALL GATE", 1, 120, 380, 0, 0, MESH_GATE, 3.5f, 0, 0, 0, 0},
 };
 
 struct unit_def {
@@ -91,25 +108,27 @@ struct unit_def {
 	int cost, hp, from_foundry, mesh, turret_mesh;
 	float speed, rad, sight, range, rof;
 	int dmg, splash;
+	uint8_t air; /* 1 = flying (ignores ground pathing / buildings / crush) */
 };
 
 static const struct unit_def uinfo[UT_COUNT] = {
-	{"AUTOBOT", "AUTOCOMPLETE BOT", "FAST PULSE SCOUT", 120, 110, 0, MESH_BOT, 0, 18.5f, 1.4f, 7.5f, 34.0f, 0.55f, 14, 0},
-	{"SAPPER", "REGEX SAPPER", "ANTI-ARMOR ROCKET", 260, 145, 0, MESH_SAPPER, 0, 14.5f, 1.5f, 8.0f, 46.0f, 1.25f, 38, 1},
-	{"ENGINEER", "MERGE ENGINEER", "CAPTURES / REPAIRS", 450, 105, 0, MESH_ENGINEER, 0, 15.0f, 1.4f, 6.5f, 0.0f, 0.0f, 0, 0},
-	{"SCRAPER", "SCRAPER RIG", "MINES AI TOKENS", 900, 680, 1, MESH_HARVESTER, 0, 14.0f, 2.9f, 7.5f, 0.0f, 0.0f, 0, 0},
-	{"BUGGY", "HOTFIX BUGGY", "RAPID RAIDER", 420, 240, 1, MESH_BUGGY, MESH_BUGGY_GUN, 26.5f, 2.1f, 9.5f, 40.0f, 0.42f, 16, 0},
-	{"REFACTOR", "REFACTOR TANK", "MAIN BATTLE TANK", 750, 480, 1, MESH_TANK, MESH_TANK_TURRET, 17.5f, 2.6f, 8.5f, 52.0f, 1.35f, 52, 1},
-	{"INJECTOR", "PROMPT INJECTOR", "LONG-RANGE SIEGE", 850, 260, 1, MESH_ARTY, 0, 13.0f, 2.5f, 9.5f, 84.0f, 2.55f, 82, 2},
-	{"JUGGERNAUT", "OPUS JUGGERNAUT", "HEAVY + SELF-HEAL", 1500, 860, 1, MESH_JUGGERNAUT, MESH_JUGGERNAUT_TURRET, 12.5f, 3.2f, 9.5f, 60.0f, 1.45f, 96, 2},
-	{"RAIDER", "QUANTIZED RAIDER", "CLOAKED AMBUSH", 950, 340, 1, MESH_STEALTH, 0, 22.5f, 2.4f, 9.5f, 50.0f, 1.55f, 78, 1},
-	{"INIT RIG", "INIT RIG", "DEPLOYS MAIN HUB", 1600, 750, 1, MESH_INIT_RIG, 0, 12.0f, 3.1f, 8.5f, 0.0f, 0.0f, 0, 0},
+	{"AUTOBOT", "AUTOCOMPLETE BOT", "FAST PULSE SCOUT", 120, 110, 0, MESH_BOT, 0, 18.5f, 1.4f, 7.5f, 34.0f, 0.55f, 14, 0, 0},
+	{"SAPPER", "REGEX SAPPER", "ANTI-ARMOR ROCKET", 260, 145, 0, MESH_SAPPER, 0, 14.5f, 1.5f, 8.0f, 46.0f, 1.25f, 38, 1, 0},
+	{"ENGINEER", "MERGE ENGINEER", "CAPTURES / REPAIRS", 450, 105, 0, MESH_ENGINEER, 0, 15.0f, 1.4f, 6.5f, 0.0f, 0.0f, 0, 0, 0},
+	{"SCRAPER", "SCRAPER RIG", "MINES AI TOKENS", 900, 680, 1, MESH_HARVESTER, 0, 14.0f, 2.9f, 7.5f, 0.0f, 0.0f, 0, 0, 0},
+	{"BUGGY", "HOTFIX BUGGY", "RAPID RAIDER", 420, 240, 1, MESH_BUGGY, MESH_BUGGY_GUN, 26.5f, 2.1f, 9.5f, 40.0f, 0.42f, 16, 0, 0},
+	{"REFACTOR", "REFACTOR TANK", "MAIN BATTLE TANK", 750, 480, 1, MESH_TANK, MESH_TANK_TURRET, 17.5f, 2.6f, 8.5f, 52.0f, 1.35f, 52, 1, 0},
+	{"INJECTOR", "PROMPT INJECTOR", "LONG-RANGE SIEGE", 850, 260, 1, MESH_ARTY, 0, 13.0f, 2.5f, 9.5f, 84.0f, 2.55f, 82, 2, 0},
+	{"JUGGERNAUT", "OPUS JUGGERNAUT", "HEAVY + SELF-HEAL", 1500, 860, 1, MESH_JUGGERNAUT, MESH_JUGGERNAUT_TURRET, 12.5f, 3.2f, 9.5f, 60.0f, 1.45f, 96, 2, 0},
+	{"RAIDER", "QUANTIZED RAIDER", "CLOAKED AMBUSH", 950, 340, 1, MESH_STEALTH, 0, 22.5f, 2.4f, 9.5f, 50.0f, 1.55f, 78, 1, 0},
+	{"INIT RIG", "INIT RIG", "DEPLOYS MAIN HUB", 1600, 750, 1, MESH_INIT_RIG, 0, 12.0f, 3.1f, 8.5f, 0.0f, 0.0f, 0, 0, 0},
+	{"ORBITER", "INFERENCE ORBITER", "AIR SCOUT / RAIDER", 800, 220, 1, MESH_ORBITER, 0, 28.0f, 2.2f, 12.0f, 46.0f, 0.48f, 26, 0, 1},
 };
 
 struct bldg {
 	uint8_t active, team, type, selected, repairing;
 	int gx, gz, hp, max_hp;
-	float x, y, z, turret_yaw, cd, flash;
+	float x, y, z, turret_yaw, cd, flash, build_anim;
 	float rally_x, rally_z;
 };
 
@@ -125,8 +144,9 @@ enum {
 };
 
 struct unit {
-	uint8_t active, team, type, selected, group, cloaked;
+	uint8_t active, team, type, selected, group, cloaked, rank;
 	uint8_t order;
+	uint16_t xp;
 	int target_id;
 	int hp, max_hp;
 	int cargo, gem_cargo;
@@ -138,6 +158,7 @@ struct unit {
 
 struct proj {
 	uint8_t active, team, splash;
+	int16_t src_uid;
 	int dmg;
 	float x, y, z, tx, ty, tz, spd, arc, prog, dist;
 	uint32_t col;
@@ -172,7 +193,7 @@ struct side {
 	float super_prog;
 	int super_ready;
 	/* AI brain timers */
-	float ai_think_t, ai_wave_t;
+	float ai_think_t, ai_wave_t, ai_scout_t;
 	int ai_difficulty; /* 0=easy, 1=normal, 2=hard */
 };
 
@@ -181,6 +202,14 @@ static struct {
 	int victory, winner_team, player_ai, spec_team, auto_cam, classic_mouse;
 	uint32_t seed;
 	float time;
+	/* Operations Campaign runtime (0 camp_active = skirmish) */
+	int camp_active, camp_side, camp_mission, camp_obj, camp_obj_arg, camp_obj_count;
+	float camp_survive_left;
+	uint32_t camp_bmask, camp_umask;
+	int briefing_open;
+	char brief_title[48], brief_l1[72], brief_l2[72], brief_l3[72];
+	float alert_cd[ALERT_COUNT];
+	uint8_t was_low_power;
 	uint8_t ttype[MAX_MAP_N][MAX_MAP_N];
 	float hgt[MAX_MAP_N + 1][MAX_MAP_N + 1];
 	uint16_t shards[MAX_MAP_N][MAX_MAP_N];
@@ -198,9 +227,10 @@ static struct {
 	struct part parts[MAX_PARTS];
 
 	int mx, my, hover_gx, hover_gz;
-	int cursor_mode;
+	int hover_uid, hover_bid; /* battlefield hover under cursor (-1 = none) */
+	int cursor_mode, menu_open, match_started;
 	int drag_active, drag_x0, drag_y0;
-	float alert_x, alert_z;
+	float alert_x, alert_z, alert_ping_t;
 	char toast[64];
 	float toast_t;
 } gs;
@@ -286,6 +316,28 @@ static void set_toast(const char *msg)
 	}
 	gs.toast[i] = 0;
 	gs.toast_t = 3.2f;
+}
+
+/* Sound and toast alerts for the human player (cooldown so spam doesn't drown the UI) */
+static void player_alert(int kind, const char *msg, float wx, float wz)
+{
+	if (gs.player_ai || kind < 0 || kind >= ALERT_COUNT)
+		return;
+	if (gs.alert_cd[kind] > 0.0f)
+		return;
+	gs.alert_cd[kind] = (kind == ALERT_LOW_POWER) ? 14.0f : (kind == ALERT_UNIT_LOST) ? 3.2f : 5.0f;
+	set_toast(msg);
+	cnc_sfx(SFX_BUILD_READY);
+	if (wx >= 0.0f && wz >= 0.0f) {
+		gs.alert_x = wx;
+		gs.alert_z = wz;
+		gs.alert_ping_t = 3.4f;
+	}
+}
+
+static int unit_is_air(int ut)
+{
+	return ut >= 0 && ut < UT_COUNT && uinfo[ut].air;
 }
 
 static float tile_h(int gx, int gz)
@@ -375,17 +427,21 @@ static int can_build_bldg(int team, int bt)
 	const struct side *s = &gs.sides[team];
 	if (!s->has_hub)
 		return 0;
+	if (team == 0 && gs.camp_active && gs.camp_bmask && !(gs.camp_bmask & (1u << bt)))
+		return 0;
 	switch (bt) {
 	case BT_RACK: return 1;
 	case BT_REFINERY: return s->has_rack;
 	case BT_SILO: return s->has_ref;
 	case BT_CLI: return s->has_rack;
-	case BT_WALL: return 1;
+	case BT_WALL:
+	case BT_GATE: return 1;
 	case BT_TURRET: return s->has_cli;
 	case BT_FOUNDRY: return s->has_ref;
 	case BT_RADAR: return s->has_ref;
 	case BT_SPIRE: return s->faction == FACTION_FRONTIER && s->has_radar;
 	case BT_COIL: return s->faction == FACTION_SYNDICATE && s->has_radar;
+	case BT_SAM: return s->has_radar;
 	case BT_LAB: return s->has_foundry && s->has_radar;
 	default: return 0;
 	}
@@ -394,6 +450,8 @@ static int can_build_bldg(int team, int bt)
 static int can_build_unit(int team, int ut)
 {
 	const struct side *s = &gs.sides[team];
+	if (team == 0 && gs.camp_active && gs.camp_umask && !(gs.camp_umask & (1u << ut)))
+		return 0;
 	switch (ut) {
 	case UT_BOT:
 	case UT_SAPPER:
@@ -404,6 +462,7 @@ static int can_build_unit(int team, int ut)
 	case UT_TANK:
 		return s->has_foundry;
 	case UT_ARTY:
+	case UT_ORBITER:
 		return s->has_foundry && s->has_radar;
 	case UT_JUGGERNAUT:
 		return s->faction == FACTION_FRONTIER && s->has_foundry && s->has_lab;
@@ -416,6 +475,7 @@ static int can_build_unit(int team, int ut)
 	}
 }
 
+/* Strict passability (no buildings). Used for placement / exit clearance. */
 static int tile_passable(int gx, int gz)
 {
 	if (gx < 1 || gx >= gs.map_n - 1 || gz < 1 || gz >= gs.map_n - 1)
@@ -426,6 +486,28 @@ static int tile_passable(int gx, int gz)
 	if (gs.bldg_occ[gz][gx] >= 0)
 		return 0;
 	return 1;
+}
+
+/* Team-aware passability: friendly Firewall Gates are open, walls & enemy gates block. */
+static int tile_passable_for(int team, int gx, int gz)
+{
+	if (gx < 1 || gx >= gs.map_n - 1 || gz < 1 || gz >= gs.map_n - 1)
+		return 0;
+	uint8_t t = gs.ttype[gz][gx];
+	if (t == TT_WATER || t == TT_CLIFF)
+		return 0;
+	int bid = gs.bldg_occ[gz][gx];
+	if (bid < 0)
+		return 1;
+	const struct bldg *b = &gs.bldgs[bid];
+	if (b->active && b->type == BT_GATE && are_allies(team, b->team))
+		return 1;
+	return 0;
+}
+
+static int bldg_is_fort(int bt)
+{
+	return bt == BT_WALL || bt == BT_GATE;
 }
 
 static int tile_buildable(int team, int gx, int gz)
@@ -545,6 +627,7 @@ static int place_building(int team, int bt, int gx, int gz, int free_harv)
 			b->x = (gx + sz * 0.5f) * CELL;
 			b->z = (gz + sz * 0.5f) * CELL;
 			b->y = tile_h(gx + sz / 2, gz + sz / 2);
+			b->build_anim = (gs.time > 0.25f) ? 0.05f : 1.0f;
 			b->rally_x = b->x;
 			b->rally_z = (gz + sz + 1.5f) * CELL;
 			for (int dz = 0; dz < sz; dz++)
@@ -572,8 +655,15 @@ static void destroy_building(int idx)
 	spawn_explosion(b->x, b->y + 2.0f, b->z, 1.5f, 1);
 	cnc_sfx(SFX_EXPLODE);
 	int t = b->team;
+	float bx = b->x, bz = b->z;
+	int btype = b->type;
 	b->active = 0;
 	refresh_side_tech(t);
+	if (t == 0 && !gs.player_ai) {
+		char msg[64];
+		cnc_fmt(msg, sizeof(msg), "%s DESTROYED!", binfo[btype].short_name);
+		player_alert(ALERT_BLDG_LOST, msg, bx, bz);
+	}
 }
 
 /* Sow an AI Token Shard field around (cx, cz) */
@@ -927,9 +1017,17 @@ static void sim_init_match(int player_faction, int ai_diff, int map_id, uint32_t
 	sim_init_match_ex(player_faction, ai_diff, map_id, 128, 2, TEAM_MODE_FFA, seed, auto_play);
 }
 
+#include "campaign.h"
+
 /* --- Grid BFS Next-Waypoint Pathfinder (fast & deterministic around cliffs, rivers & buildings) --- */
 static void compute_waypoint(struct unit *un)
 {
+	/* Flying Inference Orbiters ignore terrain, water, cliffs and building footprints */
+	if (unit_is_air(un->type)) {
+		un->wp_x = un->goal_x;
+		un->wp_z = un->goal_z;
+		return;
+	}
 	int N = gs.map_n;
 	int sx = (int)(un->x / CELL), sz = (int)(un->z / CELL);
 	int tx = (int)(un->goal_x / CELL), tz = (int)(un->goal_z / CELL);
@@ -939,12 +1037,12 @@ static void compute_waypoint(struct unit *un)
 	if (tz >= N - 1) tz = N - 2;
 
 	/* If target tile is occupied (e.g. building or water), find nearest passable neighbor */
-	if (!tile_passable(tx, tz)) {
+	if (!tile_passable_for(un->team, tx, tz)) {
 		int found = 0;
 		for (int r = 1; r <= 5 && !found; r++) {
 			for (int dz = -r; dz <= r && !found; dz++) {
 				for (int dx = -r; dx <= r && !found; dx++) {
-					if (tile_passable(tx + dx, tz + dz)) {
+					if (tile_passable_for(un->team, tx + dx, tz + dz)) {
 						tx += dx, tz += dz;
 						found = 1;
 					}
@@ -966,7 +1064,7 @@ static void compute_waypoint(struct unit *un)
 		for (int s = 1; s <= steps; s++) {
 			int cx = sx + (int)(dx * s / steps);
 			int cz = sz + (int)(dz * s / steps);
-			if (!tile_passable(cx, cz)) {
+			if (!tile_passable_for(un->team, cx, cz)) {
 				clear = 0;
 				break;
 			}
@@ -1001,10 +1099,11 @@ static void compute_waypoint(struct unit *un)
 				continue;
 			if (dist[nz][nx] != -1)
 				continue;
-			if (!tile_passable(nx, nz) && !(nx == sx && nz == sz))
+			if (!tile_passable_for(un->team, nx, nz) && !(nx == sx && nz == sz))
 				continue;
 			/* Prevent diagonal corner-cutting across building/water corners */
-			if (d >= 4 && (!tile_passable(cx + dirs[d][0], cz) || !tile_passable(cx, cz + dirs[d][1])))
+			if (d >= 4 && (!tile_passable_for(un->team, cx + dirs[d][0], cz) ||
+					!tile_passable_for(un->team, cx, cz + dirs[d][1])))
 				continue;
 			dist[nz][nx] = (int16_t)nd;
 			q[qt++] = (uint16_t)(nz * N + nx);
@@ -1043,7 +1142,7 @@ static void fire_superweapon(int team, float wx, float wz)
 	s->super_ready = 0;
 	s->super_prog = 0.0f;
 	cnc_sfx(SFX_SUPER);
-	gs.alert_x = wx, gs.alert_z = wz;
+	gs.alert_x = wx, gs.alert_z = wz, gs.alert_ping_t = 3.6f;
 
 	uint32_t col = (s->faction == FACTION_FRONTIER) ? 0x58f8ffU : 0xff3868U;
 	float gy = terrain_y(wx, wz);
@@ -1083,20 +1182,67 @@ static void fire_superweapon(int team, float wx, float wz)
 	set_toast(s->faction == FACTION_FRONTIER ? "ORBITAL GIT PUSH --FORCE DEPLOYED!" : "KILL -9 OOM STRIKE DETONATED!");
 }
 
-/* --- Weapon Impact & Projectile Spawning --- */
-static void apply_damage_at(int atk_team, float x, float z, int dmg, int splash, int direct_u, int direct_b)
+/* --- Veterancy Promotion & Weapon Impact --- */
+static void award_unit_xp(int uid, int add_xp)
 {
+	if (uid < 0 || uid >= MAX_UNITS || !gs.units[uid].active || add_xp <= 0)
+		return;
+	struct unit *u = &gs.units[uid];
+	if (u->rank >= 2 || u->type == UT_HARVESTER || u->type == UT_ENGINEER || u->type == UT_INIT_RIG)
+		return;
+	int nxt = (int)u->xp + add_xp;
+	u->xp = (uint16_t)(nxt > 60000 ? 60000 : nxt);
+	int vet_th = uinfo[u->type].cost / 3 + 40;
+	int eli_th = uinfo[u->type].cost * 4 / 5 + 100;
+	int new_rank = (u->xp >= eli_th) ? 2 : (u->xp >= vet_th) ? 1 : 0;
+	if (new_rank > u->rank) {
+		u->rank = (uint8_t)new_rank;
+		int base_hp = uinfo[u->type].hp;
+		u->max_hp = new_rank >= 2 ? (base_hp * 14 / 10) : (base_hp * 12 / 10);
+		u->hp += u->max_hp * 3 / 10;
+		if (u->hp > u->max_hp)
+			u->hp = u->max_hp;
+		for (int k = 0; k < 10; k++) {
+			float a = k * (TAU / 10.0f);
+			spawn_part(u->x + cosf(a) * 2.0f, u->y + 2.2f, u->z + sinf(a) * 2.0f,
+				   cosf(a) * 3.5f, 9.0f + rndf() * 5.0f, sinf(a) * 3.5f,
+				   1.5f, 0.65f, 0xffdf48U, 1);
+		}
+		if (u->team == 0 && !gs.player_ai) {
+			char pmsg[64];
+			cnc_sfx(SFX_BUILD_READY);
+			cnc_fmt(pmsg, sizeof(pmsg), "%s PROMOTED TO %s!",
+				uinfo[u->type].short_name, new_rank >= 2 ? "ELITE" : "VETERAN");
+			set_toast(pmsg);
+		}
+	}
+}
+
+static void apply_damage_at(int atk_team, int atk_uid, float x, float z, int dmg, int splash, int direct_u, int direct_b)
+{
+	(void)atk_team;
+	if (atk_uid >= 0)
+		award_unit_xp(atk_uid, dmg / 8 + 1);
 	if (direct_u >= 0 && direct_u < MAX_UNITS && gs.units[direct_u].active) {
 		struct unit *u = &gs.units[direct_u];
 		u->hp -= dmg;
 		u->flash = 0.22f;
-		if (are_allies(0, u->team)) {
-			gs.alert_x = u->x, gs.alert_z = u->z;
+		if (u->team == 0 && !gs.player_ai) {
+			if (u->type == UT_HARVESTER)
+				player_alert(ALERT_HARV_ATK, "SCRAPER RIG UNDER ATTACK!", u->x, u->z);
+			else
+				player_alert(ALERT_UNDER_ATK, "UNIT UNDER ATTACK!", u->x, u->z);
 		}
-		/* Auto-return fire if idle! */
 		if (u->hp <= 0) {
-			spawn_explosion(u->x, u->y, u->z, uinfo[u->type].from_foundry ? 1.0f : 0.55f, uinfo[u->type].from_foundry);
-			if (uinfo[u->type].from_foundry)
+			award_unit_xp(atk_uid, uinfo[u->type].cost / 8 + 15);
+			if (u->team == 0 && !gs.player_ai) {
+				char msg[64];
+				cnc_fmt(msg, sizeof(msg), "%s LOST!", uinfo[u->type].short_name);
+				player_alert(ALERT_UNIT_LOST, msg, u->x, u->z);
+			}
+			spawn_explosion(u->x, u->y, u->z, uinfo[u->type].from_foundry || unit_is_air(u->type) ? 1.0f : 0.55f,
+					uinfo[u->type].from_foundry || unit_is_air(u->type));
+			if (uinfo[u->type].from_foundry || unit_is_air(u->type))
 				cnc_sfx(SFX_EXPLODE);
 			u->active = 0;
 		}
@@ -1104,11 +1250,16 @@ static void apply_damage_at(int atk_team, float x, float z, int dmg, int splash,
 		struct bldg *b = &gs.bldgs[direct_b];
 		b->hp -= dmg;
 		b->flash = 0.20f;
-		if (are_allies(0, b->team)) {
-			gs.alert_x = b->x, gs.alert_z = b->z;
+		if (b->team == 0 && !gs.player_ai) {
+			if (b->type == BT_HUB || b->type == BT_REFINERY || b->type == BT_FOUNDRY)
+				player_alert(ALERT_BASE_ATK, "BASE UNDER ATTACK!", b->x, b->z);
+			else
+				player_alert(ALERT_UNDER_ATK, "STRUCTURE UNDER ATTACK!", b->x, b->z);
 		}
-		if (b->hp <= 0)
+		if (b->hp <= 0) {
+			award_unit_xp(atk_uid, binfo[b->type].cost / 10 + 20);
 			destroy_building(direct_b);
+		}
 	}
 
 	if (splash > 0) {
@@ -1122,6 +1273,7 @@ static void apply_damage_at(int atk_team, float x, float z, int dmg, int splash,
 				gs.units[i].hp -= dmg / 2;
 				gs.units[i].flash = 0.18f;
 				if (gs.units[i].hp <= 0) {
+					award_unit_xp(atk_uid, uinfo[gs.units[i].type].cost / 10 + 10);
 					spawn_explosion(gs.units[i].x, gs.units[i].y, gs.units[i].z, 0.7f, 0);
 					gs.units[i].active = 0;
 				}
@@ -1130,7 +1282,7 @@ static void apply_damage_at(int atk_team, float x, float z, int dmg, int splash,
 	}
 }
 
-static void fire_projectile(int team, float x0, float y0, float z0, float tx, float ty, float tz,
+static void fire_projectile(int team, int src_uid, float x0, float y0, float z0, float tx, float ty, float tz,
 			    int dmg, int splash, float spd, float arc, uint32_t col)
 {
 	for (int i = 0; i < MAX_PROJS; i++) {
@@ -1138,7 +1290,7 @@ static void fire_projectile(int team, float x0, float y0, float z0, float tx, fl
 			float dx = tx - x0, dz = tz - z0;
 			float d = sqrtf(dx * dx + dz * dz);
 			if (d < 1.0f) d = 1.0f;
-			gs.projs[i] = (struct proj){1, (uint8_t)team, (uint8_t)splash, dmg,
+			gs.projs[i] = (struct proj){1, (uint8_t)team, (uint8_t)splash, (int16_t)src_uid, dmg,
 						    x0, y0, z0, tx, ty, tz, spd, arc, 0.0f, d, col};
 			return;
 		}
@@ -1235,6 +1387,23 @@ static int ai_count_unit(int team, int ut)
 	return c;
 }
 
+static int ai_fort_adjacent(int team, int gx, int gz)
+{
+	static const int d[4][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+	for (int k = 0; k < 4; k++) {
+		int nx = gx + d[k][0], nz = gz + d[k][1];
+		if (nx < 0 || nz < 0 || nx >= gs.map_n || nz >= gs.map_n)
+			continue;
+		int bid = gs.bldg_occ[nz][nx];
+		if (bid >= 0 && gs.bldgs[bid].active && gs.bldgs[bid].team == team &&
+		    (bldg_is_fort(gs.bldgs[bid].type) || gs.bldgs[bid].type == BT_TURRET ||
+		     gs.bldgs[bid].type == BT_SPIRE || gs.bldgs[bid].type == BT_COIL ||
+		     gs.bldgs[bid].type == BT_SAM))
+			return 1;
+	}
+	return 0;
+}
+
 static void ai_auto_place(int team, int bt)
 {
 	int N = gs.map_n;
@@ -1248,10 +1417,32 @@ static void ai_auto_place(int team, int bt)
 			break;
 		}
 	}
-	/* Bias defense towers toward map center! */
-	if (bt == BT_TURRET || bt == BT_SPIRE || bt == BT_COIL) {
+	/* Bias defense towers / fortifications toward map center! */
+	if (bt == BT_TURRET || bt == BT_SPIRE || bt == BT_COIL || bt == BT_SAM || bldg_is_fort(bt)) {
 		cx += (N / 2 - cx) / 5;
 		cz += (N / 2 - cz) / 5;
+	}
+	/* Walls/gates: prefer chaining onto existing fort line */
+	if (bldg_is_fort(bt)) {
+		for (int r = 2; r <= 16; r++) {
+			for (int dz = -r; dz <= r; dz++) {
+				for (int dx = -r; dx <= r; dx++) {
+					if (abs(dx) != r && abs(dz) != r)
+						continue;
+					int gx = cx + dx, gz = cz + dz;
+					if (!can_place_at(team, bt, gx, gz))
+						continue;
+					if (ai_count_bldg(team, BT_WALL) + ai_count_bldg(team, BT_GATE) > 0 &&
+					    !ai_fort_adjacent(team, gx, gz))
+						continue;
+					place_building(team, bt, gx, gz, 1);
+					gs.sides[team].b_queue = 0;
+					gs.sides[team].b_ready = 0;
+					gs.sides[team].b_prog = 0.0f;
+					return;
+				}
+			}
+		}
 	}
 	for (int r = 2; r <= 18; r++) {
 		for (int dz = -r; dz <= r; dz += 2) {
@@ -1282,14 +1473,53 @@ static int ai_pick_foe_team(int team)
 	return foes[rnd() % (uint32_t)nf];
 }
 
+static int ai_is_combat(int ut)
+{
+	return ut != UT_HARVESTER && ut != UT_INIT_RIG && ut != UT_ENGINEER;
+}
+
+static void ai_send_idle_combat(int team, float tx, float tz, int max_n, int include_air)
+{
+	int n = 0;
+	for (int i = 0; i < MAX_UNITS && n < max_n; i++) {
+		struct unit *u = &gs.units[i];
+		if (!u->active || u->team != team || !ai_is_combat(u->type))
+			continue;
+		if (!include_air && unit_is_air(u->type))
+			continue;
+		if (u->order != UORDER_IDLE && u->order != UORDER_MOVE)
+			continue;
+		u->order = UORDER_AMOVE;
+		u->goal_x = tx + (rndf() - 0.5f) * 16.0f;
+		u->goal_z = tz + (rndf() - 0.5f) * 16.0f;
+		u->repath_t = 0.0f;
+		n++;
+	}
+}
+
+static int ai_threat_near(int team, float wx, float wz, float rad)
+{
+	float r2 = rad * rad;
+	for (int i = 0; i < MAX_UNITS; i++) {
+		const struct unit *u = &gs.units[i];
+		if (!u->active || !are_enemies(team, u->team))
+			continue;
+		float dx = u->x - wx, dz = u->z - wz;
+		if (dx * dx + dz * dz < r2)
+			return 1;
+	}
+	return 0;
+}
+
 static void ai_tick(int team, float dt)
 {
 	struct side *s = &gs.sides[team];
 	s->ai_think_t -= dt;
 	s->ai_wave_t += dt;
+	s->ai_scout_t += dt;
 	if (s->ai_think_t > 0.0f)
 		return;
-	s->ai_think_t = (s->ai_difficulty == 2) ? 1.1f : (s->ai_difficulty == 0) ? 2.6f : 1.7f;
+	s->ai_think_t = (s->ai_difficulty == 2) ? 1.0f : (s->ai_difficulty == 0) ? 2.5f : 1.6f;
 
 	/* Auto-repair damaged buildings if rich */
 	if (s->tokens > 600.0f) {
@@ -1302,10 +1532,61 @@ static void ai_tick(int team, float dt)
 	if (s->b_ready && s->b_queue > 0)
 		ai_auto_place(team, s->b_queue);
 
+	/* --- Defend: escort harvesters & react when base is pressured --- */
+	{
+		float hub_x = -1.0f, hub_z = -1.0f;
+		for (int i = 0; i < MAX_BLDGS; i++) {
+			if (gs.bldgs[i].active && gs.bldgs[i].team == team && gs.bldgs[i].type == BT_HUB) {
+				hub_x = gs.bldgs[i].x, hub_z = gs.bldgs[i].z;
+				break;
+			}
+		}
+		if (hub_x >= 0.0f && ai_threat_near(team, hub_x, hub_z, 95.0f))
+			ai_send_idle_combat(team, hub_x, hub_z, s->ai_difficulty == 2 ? 6 : 4, 1);
+		for (int i = 0; i < MAX_UNITS; i++) {
+			const struct unit *h = &gs.units[i];
+			if (!h->active || h->team != team || h->type != UT_HARVESTER)
+				continue;
+			if (ai_threat_near(team, h->x, h->z, 55.0f))
+				ai_send_idle_combat(team, h->x, h->z, 3, 0);
+		}
+	}
+
+	/* Periodic scout: send Autobot / Orbiter toward mid or a foe corner */
+	if (s->ai_scout_t >= (s->ai_difficulty == 2 ? 22.0f : 34.0f)) {
+		s->ai_scout_t = 0.0f;
+		int foe = ai_pick_foe_team(team);
+		float tx = (gs.map_n * 0.5f) * CELL, tz = (gs.map_n * 0.5f) * CELL;
+		if (foe >= 0) {
+			for (int i = 0; i < MAX_BLDGS; i++) {
+				if (gs.bldgs[i].active && gs.bldgs[i].team == foe && gs.bldgs[i].type == BT_HUB) {
+					tx = gs.bldgs[i].x, tz = gs.bldgs[i].z;
+					break;
+				}
+			}
+		}
+		for (int i = 0; i < MAX_UNITS; i++) {
+			struct unit *u = &gs.units[i];
+			if (!u->active || u->team != team || u->order != UORDER_IDLE)
+				continue;
+			if (u->type == UT_BOT || u->type == UT_ORBITER || u->type == UT_BUGGY) {
+				u->order = UORDER_AMOVE;
+				u->goal_x = tx + (rndf() - 0.5f) * 40.0f;
+				u->goal_z = tz + (rndf() - 0.5f) * 40.0f;
+				u->repath_t = 0.0f;
+				break;
+			}
+		}
+	}
+
 	/* Choose next infrastructure structure to build */
 	if (s->b_queue == 0 && s->has_hub) {
 		int sig_def = (s->faction == FACTION_FRONTIER) ? BT_SPIRE : BT_COIL;
 		int want = 0;
+		int enemy_air = 0;
+		for (int i = 0; i < MAX_UNITS; i++)
+			if (gs.units[i].active && are_enemies(team, gs.units[i].team) && unit_is_air(gs.units[i].type))
+				enemy_air = 1;
 		if (s->power_out < s->power_use + 30)
 			want = BT_RACK;
 		else if (ai_count_bldg(team, BT_REFINERY) < 1)
@@ -1316,10 +1597,22 @@ static void ai_tick(int team, float dt)
 			want = BT_FOUNDRY;
 		else if (ai_count_bldg(team, BT_TURRET) < 2 && s->tokens > 500.0f)
 			want = BT_TURRET;
+		else if (ai_count_bldg(team, BT_TURRET) >= 1 && ai_count_bldg(team, BT_WALL) < 6 &&
+			 s->tokens > 350.0f && can_build_bldg(team, BT_WALL))
+			want = BT_WALL;
+		else if (ai_count_bldg(team, BT_WALL) >= 3 && ai_count_bldg(team, BT_GATE) < 1 &&
+			 s->tokens > 200.0f && can_build_bldg(team, BT_GATE))
+			want = BT_GATE;
 		else if (ai_count_bldg(team, BT_REFINERY) < 2 && s->tokens > 1050.0f)
 			want = BT_REFINERY;
 		else if (ai_count_bldg(team, BT_RADAR) < 1 && s->tokens > 700.0f)
 			want = BT_RADAR;
+		else if ((enemy_air || s->ai_difficulty >= 1) && ai_count_bldg(team, BT_SAM) < (enemy_air ? 3 : 1) &&
+			 can_build_bldg(team, BT_SAM) && s->tokens > 700.0f)
+			want = BT_SAM;
+		else if (ai_count_bldg(team, BT_WALL) < 10 && s->ai_difficulty >= 1 && s->tokens > 500.0f &&
+			 can_build_bldg(team, BT_WALL))
+			want = BT_WALL;
 		else if (ai_count_bldg(team, sig_def) < 3 && can_build_bldg(team, sig_def) && s->tokens > 1000.0f)
 			want = sig_def;
 		else if (ai_count_bldg(team, BT_LAB) < 1 && can_build_bldg(team, BT_LAB) && s->tokens > 1200.0f)
@@ -1332,24 +1625,27 @@ static void ai_tick(int team, float dt)
 			start_bldg_prod(team, want);
 	}
 
-	/* Queue AI Agents */
+	/* Queue AI Agents (harvesters first, then mixed arms + orbiters) */
 	int total_q = 0;
 	for (int i = 0; i < UT_COUNT; i++)
 		total_q += s->u_qcount[i];
 	if (total_q < 2) {
 		int harvs = ai_count_unit(team, UT_HARVESTER);
-		if (s->has_foundry && harvs < 3 && s->tokens > 650.0f) {
+		int want_harv = (s->ai_difficulty == 2) ? 4 : 3;
+		if (s->has_foundry && harvs < want_harv && s->tokens > 650.0f) {
 			queue_unit_prod(team, UT_HARVESTER, 1);
 		} else if (s->tokens > 380.0f) {
-			int r = (int)(rnd() % 10);
+			int r = (int)(rnd() % 12);
 			int t3 = (s->faction == FACTION_FRONTIER) ? UT_JUGGERNAUT : UT_STEALTH;
-			if (can_build_unit(team, t3) && r < 4 && s->tokens > 1000.0f)
+			if (can_build_unit(team, UT_ORBITER) && ai_count_unit(team, UT_ORBITER) < 2 && r < 3 && s->tokens > 850.0f)
+				queue_unit_prod(team, UT_ORBITER, 1);
+			else if (can_build_unit(team, t3) && r < 5 && s->tokens > 1000.0f)
 				queue_unit_prod(team, t3, 1);
-			else if (can_build_unit(team, UT_ARTY) && r == 4)
+			else if (can_build_unit(team, UT_ARTY) && r == 5)
 				queue_unit_prod(team, UT_ARTY, 1);
-			else if (can_build_unit(team, UT_TANK) && r < 8)
+			else if (can_build_unit(team, UT_TANK) && r < 9)
 				queue_unit_prod(team, UT_TANK, 1);
-			else if (can_build_unit(team, UT_BUGGY) && r == 8)
+			else if (can_build_unit(team, UT_BUGGY) && r == 9)
 				queue_unit_prod(team, UT_BUGGY, 1);
 			else if (s->has_cli)
 				queue_unit_prod(team, (r & 1) ? UT_SAPPER : UT_BOT, 1);
@@ -1374,10 +1670,10 @@ static void ai_tick(int team, float dt)
 	int ready_combat = 0;
 	for (int i = 0; i < MAX_UNITS; i++) {
 		const struct unit *u = &gs.units[i];
-		if (u->active && u->team == team && u->type != UT_HARVESTER && u->type != UT_INIT_RIG && u->order == UORDER_IDLE)
+		if (u->active && u->team == team && ai_is_combat(u->type) && u->order == UORDER_IDLE)
 			ready_combat++;
 	}
-	float wave_interval = (s->ai_difficulty == 2) ? 32.0f : (s->ai_difficulty == 0) ? 58.0f : 44.0f;
+	float wave_interval = (s->ai_difficulty == 2) ? 30.0f : (s->ai_difficulty == 0) ? 56.0f : 42.0f;
 	int wave_min = (s->ai_difficulty == 2) ? 4 : (s->ai_difficulty == 0) ? 3 : 4;
 	if (ready_combat >= wave_min && s->ai_wave_t >= wave_interval) {
 		s->ai_wave_t = 0.0f;
@@ -1402,15 +1698,7 @@ static void ai_tick(int team, float dt)
 				}
 			}
 		}
-		for (int i = 0; i < MAX_UNITS; i++) {
-			struct unit *u = &gs.units[i];
-			if (u->active && u->team == team && u->type != UT_HARVESTER && u->type != UT_INIT_RIG && u->order == UORDER_IDLE) {
-				u->order = UORDER_AMOVE;
-				u->goal_x = tx + (rndf() - 0.5f) * 18.0f;
-				u->goal_z = tz + (rndf() - 0.5f) * 18.0f;
-				u->repath_t = 0.0f;
-			}
-		}
+		ai_send_idle_combat(team, tx, tz, 99, 1);
 	}
 }
 
@@ -1421,6 +1709,14 @@ static void sim_tick(float dt)
 	gs.time += dt;
 	if (gs.toast_t > 0.0f)
 		gs.toast_t -= dt;
+	if (gs.alert_ping_t > 0.0f)
+		gs.alert_ping_t -= dt;
+	for (int e = 0; e < ALERT_COUNT; e++)
+		if (gs.alert_cd[e] > 0.0f)
+			gs.alert_cd[e] -= dt;
+	/* Freeze the battlefield while the mission briefing overlay is up */
+	if (gs.briefing_open)
+		return;
 
 	/* Regrow Token Shards slowly around Data Stream Vents */
 	gs.vent_t += dt;
@@ -1442,6 +1738,11 @@ static void sim_tick(float dt)
 		if (!s->active)
 			continue;
 		refresh_side_tech(t);
+		if (t == 0 && !gs.player_ai) {
+			if (s->low_power && !gs.was_low_power)
+				player_alert(ALERT_LOW_POWER, "LOW COMPUTE POWER - BUILD GPU RACKS!", -1.0f, -1.0f);
+			gs.was_low_power = (uint8_t)s->low_power;
+		}
 		if (s->tokens > (float)s->max_tokens)
 			s->tokens = (float)s->max_tokens;
 		/* Smooth rolling token counter! */
@@ -1565,6 +1866,18 @@ static void sim_tick(float dt)
 			b->flash -= dt;
 		if (b->cd > 0.0f)
 			b->cd -= dt;
+		if (b->build_anim < 1.0f) {
+			b->build_anim += dt * 0.95f;
+			if ((rnd() & 7) == 0) {
+				float hw = binfo[b->type].size * CELL * 0.45f;
+				spawn_part(b->x + (rndf() - 0.5f) * hw * 2.0f, b->y + 0.6f, b->z + (rndf() - 0.5f) * hw * 2.0f,
+					   (rndf() - 0.5f) * 3.0f, 5.5f + rndf() * 4.0f, (rndf() - 0.5f) * 3.0f,
+					   1.1f, 0.32f, 0x58f8ffU, 1);
+			}
+			if (b->build_anim >= 1.0f)
+				b->build_anim = 1.0f;
+			continue; /* still deploying! */
+		}
 
 		/* Active Repair */
 		if (b->repairing) {
@@ -1583,24 +1896,34 @@ static void sim_tick(float dt)
 			spawn_part(b->x + (rndf() - 0.5f) * 6.0f, b->y + 5.0f, b->z + (rndf() - 0.5f) * 6.0f,
 				   0.5f, 4.5f, 0.2f, 2.0f, 0.8f, 0x30343cU, 0);
 
-		/* Defense Towers */
+		/* Defense Towers (Guardrail, Spire, Coil, Packet Filter SAM) */
 		float rng = binfo[b->type].range;
 		if (rng > 1.0f) {
 			/* Alignment Spire & Overclock Coil require full Compute Power! */
 			if ((b->type == BT_SPIRE || b->type == BT_COIL) && gs.sides[b->team].low_power)
 				continue;
 			int best_u = -1;
-			float best_d2 = rng * rng;
+			float best_sc = 1e12f;
 			for (int u = 0; u < MAX_UNITS; u++) {
 				const struct unit *un = &gs.units[u];
 				if (!un->active || !are_enemies(b->team, un->team))
 					continue;
+				/* SAM specializes vs air; Guardrail can engage both; Spire/Coil prefer ground but can hit air */
+				if (binfo[b->type].anti_air && !unit_is_air(un->type))
+					continue;
 				float dx = un->x - b->x, dz = un->z - b->z;
 				float d2 = dx * dx + dz * dz;
+				if (d2 > rng * rng)
+					continue;
 				if (un->cloaked && d2 > 20.0f * 20.0f)
 					continue;
-				if (d2 < best_d2) {
-					best_d2 = d2;
+				float sc = d2;
+				if (binfo[b->type].anti_air && unit_is_air(un->type))
+					sc *= 0.35f; /* strongly prefer air */
+				else if (!binfo[b->type].anti_air && unit_is_air(un->type))
+					sc *= 1.35f; /* ground towers slightly prefer ground */
+				if (sc < best_sc) {
+					best_sc = sc;
 					best_u = u;
 				}
 			}
@@ -1610,18 +1933,25 @@ static void sim_tick(float dt)
 				combat_heat = 1.0f;
 				if (b->cd <= 0.0f) {
 					b->cd = binfo[b->type].rof;
+					int dmg = binfo[b->type].dmg;
+					if (binfo[b->type].anti_air && unit_is_air(tu->type))
+						dmg = dmg * 3 / 2;
 					if (b->type == BT_SPIRE) {
 						cnc_sfx(SFX_LASER);
 						spawn_beam(b->x, b->y + 14.2f, b->z, tu->x, tu->y + 1.8f, tu->z, 0.35f, 0xff3860U, 0);
-						apply_damage_at(b->team, tu->x, tu->z, binfo[b->type].dmg, 0, best_u, -1);
+						apply_damage_at(b->team, -1, tu->x, tu->z, dmg, 0, best_u, -1);
 					} else if (b->type == BT_COIL) {
 						cnc_sfx(SFX_ZAP);
 						spawn_beam(b->x, b->y + 13.4f, b->z, tu->x, tu->y + 1.8f, tu->z, 0.30f, 0x68f0ffU, 1);
-						apply_damage_at(b->team, tu->x, tu->z, binfo[b->type].dmg, 1, best_u, -1);
+						apply_damage_at(b->team, -1, tu->x, tu->z, dmg, 1, best_u, -1);
+					} else if (b->type == BT_SAM) {
+						cnc_sfx(SFX_GUN);
+						fire_projectile(b->team, -1, b->x, b->y + 6.5f, b->z, tu->x, tu->y + 1.0f, tu->z,
+								dmg, 0, 140.0f, 0.4f, 0x58ff98U);
 					} else {
 						cnc_sfx(SFX_CANNON);
-						fire_projectile(b->team, b->x, b->y + 4.0f, b->z, tu->x, tu->y + 1.5f, tu->z,
-								binfo[b->type].dmg, 0, 95.0f, 1.2f, 0xffdf68U);
+						fire_projectile(b->team, -1, b->x, b->y + 4.0f, b->z, tu->x, tu->y + 1.5f, tu->z,
+								dmg, 0, 95.0f, 1.2f, 0xffdf68U);
 					}
 				}
 			}
@@ -1640,8 +1970,13 @@ static void sim_tick(float dt)
 		if (u->reveal_t > 0.0f)
 			u->reveal_t -= dt;
 
-		/* Opus Juggernaut Self-Healing CI & Quantized Raider Cloak */
-		if (u->type == UT_JUGGERNAUT && u->hp < u->max_hp * 6 / 10) {
+		/* Opus Juggernaut Self-Healing CI, Elite Field Regen & Quantized Raider Cloak */
+		if (u->rank >= 2 && u->hp < u->max_hp) {
+			float rate = (u->type == UT_JUGGERNAUT) ? 14.0f : 10.0f;
+			u->hp += (int)(gs.time * rate) - (int)((gs.time - dt) * rate);
+			if (u->hp > u->max_hp)
+				u->hp = u->max_hp;
+		} else if (u->type == UT_JUGGERNAUT && u->hp < u->max_hp * 6 / 10) {
 			/* 8 HP/s for each unit, from the match clock (no state shared between units or matches) */
 			u->hp += (int)(gs.time * 8.0f) - (int)((gs.time - dt) * 8.0f);
 		}
@@ -1753,6 +2088,8 @@ static void sim_tick(float dt)
 						refresh_side_tech(old_t);
 						refresh_side_tech(u->team);
 						set_toast("GIT MERGE --THEIRS: ENEMY BUILDING CAPTURED!");
+						if (u->team == 0)
+							campaign_on_capture(old_t);
 					}
 					cnc_sfx(SFX_BUILD_READY);
 					u->active = 0;
@@ -1817,16 +2154,27 @@ static void sim_tick(float dt)
 					if (!uinfo[u->type].turret_mesh)
 						u->yaw = u->turret_yaw;
 					if (u->cd <= 0.0f) {
-						u->cd = uinfo[u->type].rof;
+						float rof_mul = u->rank >= 2 ? 0.72f : u->rank == 1 ? 0.85f : 1.0f;
+						int shot_dmg = uinfo[u->type].dmg;
+						if (u->rank >= 2)
+							shot_dmg = shot_dmg * 29 / 20;
+						else if (u->rank == 1)
+							shot_dmg = shot_dmg * 6 / 5;
+						int shot_spl = uinfo[u->type].splash;
+						if (u->rank >= 2 && shot_spl == 0 && uinfo[u->type].from_foundry)
+							shot_spl = 1;
+						u->cd = uinfo[u->type].rof * rof_mul;
 						u->reveal_t = 2.2f; /* uncloak on firing */
-						uint32_t pcol = u->type == UT_STEALTH ? 0xff4868U :
+						uint32_t pcol = u->rank >= 2 ? 0xffe858U :
+								u->type == UT_STEALTH ? 0xff4868U :
+								u->type == UT_ORBITER ? 0x68ffe0U :
 								u->type == UT_BOT || u->type == UT_BUGGY ? 0x58f8ffU : 0xffdf68U;
 						float arc = u->type == UT_ARTY ? 16.0f : u->type == UT_SAPPER ? 3.5f : 1.0f;
-						float pspd = u->type == UT_ARTY ? 54.0f : 92.0f;
-						cnc_sfx(u->type == UT_BOT || u->type == UT_BUGGY ? SFX_GUN : SFX_CANNON);
-						fire_projectile(u->team, u->x + sinf(u->turret_yaw) * 2.5f, u->y + 2.2f,
+						float pspd = u->type == UT_ARTY ? 54.0f : u->type == UT_ORBITER ? 110.0f : 92.0f;
+						cnc_sfx(u->type == UT_BOT || u->type == UT_BUGGY || u->type == UT_ORBITER ? SFX_GUN : SFX_CANNON);
+						fire_projectile(u->team, i, u->x + sinf(u->turret_yaw) * 2.5f, u->y + 2.2f,
 								u->z + cosf(u->turret_yaw) * 2.5f, tx, ty, tz,
-								uinfo[u->type].dmg, uinfo[u->type].splash, pspd, arc, pcol);
+								shot_dmg, shot_spl, pspd, arc, pcol);
 					}
 					if (u->order == UORDER_AMOVE || u->order == UORDER_ATTACK_U || u->order == UORDER_ATTACK_B)
 						continue; /* hold firing position while in range! */
@@ -1857,16 +2205,24 @@ static void sim_tick(float dt)
 				while (diff > PI) diff -= TAU;
 				while (diff < -PI) diff += TAU;
 				u->yaw += diff * (dt * 7.5f > 1.0f ? 1.0f : dt * 7.5f);
-				float spd = uinfo[u->type].speed;
+				float spd = uinfo[u->type].speed * (u->rank >= 2 ? 1.16f : u->rank == 1 ? 1.08f : 1.0f);
 				if (gs.sides[u->team].faction == FACTION_SYNDICATE && !uinfo[u->type].from_foundry)
 					spd *= 1.12f;
 				float nx = u->x + (wdx / wd) * spd * dt;
 				float nz = u->z + (wdz / wd) * spd * dt;
-				if (tile_passable((int)(nx / CELL), (int)(nz / CELL))) {
+				if (unit_is_air(u->type)) {
+					int N = gs.map_n;
+					float minw = 4.0f * CELL, maxw = (N - 4) * CELL;
+					if (nx < minw) nx = minw;
+					if (nx > maxw) nx = maxw;
+					if (nz < minw) nz = minw;
+					if (nz > maxw) nz = maxw;
 					u->x = nx, u->z = nz;
-				} else if (tile_passable((int)(nx / CELL), (int)(u->z / CELL))) {
+				} else if (tile_passable_for(u->team, (int)(nx / CELL), (int)(nz / CELL))) {
+					u->x = nx, u->z = nz;
+				} else if (tile_passable_for(u->team, (int)(nx / CELL), (int)(u->z / CELL))) {
 					u->x = nx;
-				} else if (tile_passable((int)(u->x / CELL), (int)(nz / CELL))) {
+				} else if (tile_passable_for(u->team, (int)(u->x / CELL), (int)(nz / CELL))) {
 					u->z = nz;
 				}
 			}
@@ -1875,22 +2231,28 @@ static void sim_tick(float dt)
 		}
 
 		/* Soft separation push between friendly/nearby units + heavy tank crush! */
+		int u_air = unit_is_air(u->type);
 		for (int j = i + 1; j < MAX_UNITS; j++) {
 			struct unit *o = &gs.units[j];
 			if (!o->active)
 				continue;
+			int o_air = unit_is_air(o->type);
+			if (u_air != o_air)
+				continue; /* air and ground don't collide */
 			float dx = o->x - u->x, dz = o->z - u->z;
 			float min_d = uinfo[u->type].rad + uinfo[o->type].rad;
 			float d2 = dx * dx + dz * dz;
 			if (d2 < min_d * min_d && d2 > 1e-4f) {
 				/* Heavy tracked vehicles crush enemy infantry bots on contact */
-				if (are_enemies(u->team, o->team)) {
+				if (!u_air && are_enemies(u->team, o->team)) {
 					if (uinfo[u->type].from_foundry && !uinfo[o->type].from_foundry && u->type != UT_BUGGY) {
+						award_unit_xp(i, 35);
 						o->hp = 0, o->active = 0;
 						spawn_explosion(o->x, o->y, o->z, 0.5f, 0);
 						continue;
 					}
 					if (uinfo[o->type].from_foundry && !uinfo[u->type].from_foundry && o->type != UT_BUGGY) {
+						award_unit_xp(j, 35);
 						u->hp = 0, u->active = 0;
 						spawn_explosion(u->x, u->y, u->z, 0.5f, 0);
 						break;
@@ -1899,15 +2261,15 @@ static void sim_tick(float dt)
 				float d = sqrtf(d2);
 				float push = (min_d - d) * 0.35f;
 				float px = (dx / d) * push, pz = (dz / d) * push;
-				if (tile_passable((int)((u->x - px) / CELL), (int)((u->z - pz) / CELL))) {
+				if (u_air || tile_passable_for(u->team, (int)((u->x - px) / CELL), (int)((u->z - pz) / CELL))) {
 					u->x -= px, u->z -= pz;
 				}
-				if (tile_passable((int)((o->x + px) / CELL), (int)((o->z + pz) / CELL))) {
+				if (o_air || tile_passable_for(o->team, (int)((o->x + px) / CELL), (int)((o->z + pz) / CELL))) {
 					o->x += px, o->z += pz;
 				}
 			}
 		}
-		u->y = terrain_y(u->x, u->z);
+		u->y = terrain_y(u->x, u->z) + (u_air ? 11.5f : 0.0f);
 	}
 	snd.combat = snd.combat * 0.96f + combat_heat * 0.04f;
 
@@ -1939,7 +2301,7 @@ static void sim_tick(float dt)
 						hit_b = bid;
 				}
 			}
-			apply_damage_at(p->team, p->tx, p->tz, p->dmg, p->splash, hit_u, hit_b);
+			apply_damage_at(p->team, p->src_uid, p->tx, p->tz, p->dmg, p->splash, hit_u, hit_b);
 			spawn_explosion(p->tx, p->ty, p->tz, p->splash ? 0.9f : 0.45f, p->splash >= 2);
 		} else if (p->arc > 2.0f && (rnd() & 3) == 0) {
 			float cx = p->x + (p->tx - p->x) * p->prog;
@@ -1969,10 +2331,13 @@ static void sim_tick(float dt)
 
 	/* 5. Update Fog of War & Check Victory / Defeat across 2..4 Teams (FFA & 2v2!) */
 	update_fow(0);
+	if (!gs.briefing_open)
+		campaign_tick_objectives(dt);
 	{
 		int cnt[MAX_TEAMS] = {0, 0, 0, 0};
+		int prev_victory = gs.victory;
 		for (int i = 0; i < MAX_BLDGS; i++)
-			if (gs.bldgs[i].active && gs.bldgs[i].type != BT_WALL && gs.bldgs[i].team < MAX_TEAMS)
+			if (gs.bldgs[i].active && !bldg_is_fort(gs.bldgs[i].type) && gs.bldgs[i].team < MAX_TEAMS)
 				cnt[gs.bldgs[i].team]++;
 		for (int i = 0; i < MAX_UNITS; i++)
 			if (gs.units[i].active && gs.units[i].team < MAX_TEAMS)
@@ -1987,7 +2352,7 @@ static void sim_tick(float dt)
 				}
 			}
 		}
-		if (gs.victory == 0) {
+		if (gs.victory == 0 && !gs.briefing_open) {
 			/* Find first surviving team and check if any enemy of it still lives */
 			int survivor = -1;
 			for (int t = 0; t < gs.num_teams; t++) {
@@ -2019,6 +2384,8 @@ static void sim_tick(float dt)
 				}
 			}
 		}
+		if (prev_victory == 0 && gs.victory > 0)
+			campaign_on_victory();
 	}
 }
 
