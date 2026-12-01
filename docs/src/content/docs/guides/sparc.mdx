@@ -283,6 +283,9 @@ gone, and then nothing mounts the new CD. If the CD is already wrong or missing,
   `/etc/init.d/volmgt start`.
 - **`vold` is gone:** `/etc/init.d/volmgt stop`, `umount /vol`, then `/etc/init.d/volmgt start`.
   `umount` prints an NFS "not responding" warning. Without it, `start` can't mount `/vol`.
+- **`eject` doesn't return and `vold` is still running:** `volmgt stop` and `start` don't help. In
+  the one hang where it was tried, `ls /vol/dev/aliases` as root from another login let the
+  `eject` finish. It then ejects the CD that is in the drive, also one changed in the meantime.
 
 In the lab (SS-5, OpenBIOS, serial console, pve-qemu-kvm 11.1.3-4+wsh39, PVE's QMP commands replayed
 by `e2e/sparc/scenarios/solaris-cd-swap.py`):
@@ -294,9 +297,18 @@ by `e2e/sparc/scenarios/solaris-cd-swap.py`):
   PVE's first command. Why isn't known: a Solaris bug, or an effect of QEMU's CPU or timing.
 - In the remaining run, `volcheck` and `eject` hung while the rest of the guest still answered. It
   wasn't traced, so the cause isn't known. None of the steps above were tested on that hang.
+- Later, 24 runs each of Solaris 2.6, 2.5.1 and 7 (one `eject`, then a new CD): the CD was mounted in
+  2, 1 and 3 runs. `eject` hung in one run on 7. In the others, `vold` was gone right after `eject`,
+  before PVE's first command. `eject` also hung on 2.6 in two other runs, one of them with the build
+  below (without a delay). In the other, which was traced, no disk or CD command was waiting: `vold`
+  was waiting for a message. Why isn't known.
+- With an unpublished QEMU build that only delays the end of the drive's eject command, on 2.6: no
+  delay, 2 of 24 mounted; 0.5 s and 2 s, 24 of 24 each. So it depends on timing. That doesn't show
+  whether the bug is in Solaris or in QEMU, or how a real drive behaves.
 - The three steps gave the right CD in 6 of 6 changes, and each of the two repairs in 3 of 3.
 
-Not tested: PVE itself, CDE and its File Manager, a CD in use, other Solaris releases, real hardware.
+Not tested: PVE itself, CDE and its File Manager, a CD in use, the three steps and the repairs on
+other Solaris releases, real hardware.
 
 ## Installing SunOS / Solaris
 
