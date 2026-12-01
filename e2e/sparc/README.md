@@ -78,6 +78,8 @@ the recordings (`serial.cast`, `serial.fast.cast` and, with a framebuffer, `fb.w
 | `solaris-framebuffer.py` | `STEP=prepare`: a temporary root login on ttya and `/reconfigure` on an installed Solaris (on ttya); `STEP=boot` (`VGA`/`CONSOLE=fb`): the reconfigure boot on the framebuffer, `/dev/fb` checked (linked by hand when missing), dtlogin on the screen, the temporary login removed; `lab.py install --vga` | ~2 min each |
 | `solaris-tcx-packages.py` | adds the TCX packages (SUNWtcx.m, SUNWtcxow, SUNWtcxu) to an installed Solaris from its CD and touches `/reconfigure`; `TTYA_LOGIN=1` also gives root a login on ttya while the console is on the framebuffer | ~3-4 min |
 | `solaris-cd-swap.py` | a diagnostic, in no matrix: swaps the CD of a running Solaris guest with the QMP commands and block nodes PVE uses (`STEPS` is the script, `CD_A`, `CD_B`... the ISOs) and records what the guest mounts and answers, the drive's tray and lock, and the QMP events in `swap.jsonl`. It doesn't check the guest's answer, so `passed` only means the steps ran; commands that didn't return are in `result.json` (`metrics`, `hung`) | ~2-4 min |
+| `solaris-fb-attach.py` | one boot of an installed Solaris per run (`STEP=serial` or, with `VGA`, `STEP=fb`), recording separately whether the framebuffer's driver is loaded and attached, its `/devices` node, `/dev/fbs` and `/dev/fb` exist, and (`X=1`) OpenWindows runs; see "Framebuffer and shutdown tests" | ~2-3 min |
+| `solaris-stop.py` | `STEP=stop`: `init 0`, Stop-A and `sync`, or QEMU stopped, idle or with openwin and a write load, and the image as it was left; `STEP=check`: the next boot of a copy (its checks, a manual `fsck`, the files written before the stop); `STEP=audit`: a full read-only `fsck -n` of an image (`REPAIR=1`: `fsck -y` first); see "Framebuffer and shutdown tests" | stop ~4-6 min, check and audit ~1.5 min |
 | `idle.py` | boots an installed disk, logs in, then measures QEMU's host CPU use over `SECONDS` (`CPU_BELOW`/`CPU_ABOVE` set the limits), checks that the guest clock kept time, times a CPU-bound command (`BUSY`), the echo of `true` and ten `sleep 1`; the numbers go to `result.json` (`metrics`) | ~3-4 min |
 | `niagara-boot.py` | `-M niagara` (sun4v) with an OpenSPARC T1 firmware set the user supplies (`FW`, never in the image): OpenBoot's `ok`, with `DISK` the T1 archive's `disk.s10hw2` to a root shell and `init 5`, with `ISO` a Solaris 10 DVD to the text installer (`WALK` walks on through its screens); skipped (exit 0, `status` "skipped: ...") when the firmware isn't there. See `submodules/SPARC.md`, "sparc64: niagara (sun4v)" | `ok`: 1 s; disk: ~2 min; installer: ~4-5 min |
 | `bench.py` | boots an installed Solaris disk, checks the CPUs `psrinfo` lists (`CPUS`, default `SMP`), then times boot to login, a `nawk` loop, `PARALLEL` copies of it at once (default `SMP`), a 64 MB write + `sync` and a raw read, with QEMU's host CPU use idle and during the parallel run; `SOAK` adds a load phase. `init 5` at the end | SS-5: ~5 min, SS-20: ~3 min |
@@ -2810,8 +2812,9 @@ serial console to the cg3 (`install.Framebuffer`, `solaris-framebuffer.py`):
 On Solaris 2.6 under OpenBIOS the reconfigure boot alone makes `/dev/fb` (`/dev/fb ->
 /devices/iommu@0,10000000/sbus@0,10001000/cgthree@3,0:cgthree0`, and `/dev/fbs/cgthree0`;
 `cgthree0: resolution 1024 x 768` in `/var/adm/messages`), so the by-hand path wasn't needed there.
-It is kept for firmware where cgthree doesn't attach by itself (Solaris 2.5.1 on the SS-600MP's Sun
-PROM needed it by hand).
+It is kept as a fallback, but no tested system needs it: Solaris 2.5.1 on the SS-600MP's Sun PROM
+also gets `/dev/fb` from one reconfigure boot (2026-12-01, "Framebuffer and shutdown tests"). Its
+`modload /kernel/drv/<driver>` isn't where 2.5.1 has cgthree (`/platform/sun4m/kernel/drv`).
 
 `--vga tcx` is in the code (the TCX packages from `os_packages["tcx"]` through `--packages`) but no
 target lists `tcx` in `vga_after` yet: not tested. `--dbus-display` only writes the VM config; the
@@ -2828,6 +2831,33 @@ PVE (`lab.py install` on a node).
 | `sol26-ss5 --disk-size 9G --packages SUNWaudmo,SUNWxwoft --vga cg3 --check` | passed (install and first boot in one run; the packages boot failed with `mount: No such device`, fixed with `drvconfig; disks`, and the run went on from the packages phase on the same disk): both packages added; the check: `pkginfo knows 2 of 2`, `pkgchk passes 2 of 2`, 37 files in `/usr/demo/SOUND/sounds/*.au`, `SUNWaudmo` BASEDIR `/` and no `/usr/local/demo`, `SUNWxwoft` BASEDIR `/usr`; the cg3 boot: `/dev/fb` from the reconfigure boot, `Xsun` and `dtgreet` running, dtlogin's "Welcome to sol26-ss5" screenshot, `CONSOLE=/dev/console` again | install 422 s, first boot 215 s, packages 184 s, check 125 s, fbprepare 120 s, framebuffer 122 s (17.5 min) |
 | `sol7-ss5 --disk-size 9G --packages SUNWaudmo,SUNWxwoft --vga cg3 --check` | passed in one run (`SunOS sol7-ss5 5.7 Generic_106541-02`): the same checks as on 2.6 (`pkginfo knows 2 of 2`, `pkgchk passes 2 of 2`, 37 sounds in `/usr/demo/SOUND/sounds`, BASEDIRs `/` and `/usr`); the reconfigure boot made `/dev/fb` (`cgthree0: resolution 1024 x 768`), dtlogin "Welcome to sol7-ss5" | install 333 s, first boot 194 s, packages 154 s, check 108 s, fbprepare 104 s, framebuffer 103 s (16.6 min) |
 | the finished `sol26-ss5` disk booted once more (`cg3-display.py`, no ttya login any more) | passed: the banner and then dtlogin's "Please enter your user name" on the cg3, 69 s after QEMU's start | 1.2 min |
+
+### Framebuffer and shutdown tests
+
+`solaris-fb-attach.py` and `solaris-stop.py` (shared code: `_solaris_fb.py`) repeat the tests in
+`submodules/SPARC.md`, "Framebuffers and shutdown on the SS-600MP". They are run by hand and aren't
+in a matrix: they need an installed disk (`sol251-ss600mp-prom`; none is stored) and the PROM image
+in `LAB_FIRMWARE`. Each run is one QEMU process; give each case its own copy of the disk. The variables
+are in their docstrings. For the SS-600MP: `MACHINE=SS-600MP BIOS=ss600mp.bin MEM=256`, and
+`NOGRAPHIC=1` on ttya (not with `STEP=fb` or `STEP=stop`).
+
+1. `solaris-fb-attach.py STEP=serial LOGIN=1` (with `RECONFIGURE=1` for `touch /reconfigure`) adds
+   the ttya login and records the driver's files; `STEP=fb VGA=cg3` (or `tcx`) is each boot on the
+   framebuffer: `BOOT_R=1` for `boot disk -r`, `OPEN=1` opens the nodes by hand, `X=1` starts
+   OpenWindows.
+2. `solaris-stop.py STEP=audit DISK2=<image>` on every base first, with any installed disk as `DISK`.
+   A superblock marked clean or stable isn't proof: 2.5.1 11/97 as installed has damage on `/` that its
+   boots skip. To make a consistent base, run it with `REPAIR=1 DISK2_RO=0` on a copy, then audit that
+   copy again.
+3. `STEP=stop VGA=cg3 METHOD=init0|stop-a|hard [LOAD=1] PRE=<image to make>` on a fresh copy of the
+   base (`LOAD=1` needs a working `/dev/fb`), then `STEP=audit DISK2=<PRE>` and, on a copy of PRE,
+   `STEP=check KNOWN=<the stop run's out>/known.txt`; after a manual fsck, `STEP=check` again on the same
+   copy. `METHOD=stop-a` pauses QEMU at the reset after the panic and copies the image before the next
+   boot changes it.
+
+`solaris-install-serial.py` uses `DISK` both for Solaris's device name (`c0t3d0`) and for the image:
+without `--pve` and `DISK` it creates the image `c0t3d0` in the current directory (move it; a path
+there would also be the installer's device name).
 
 ### Network
 
