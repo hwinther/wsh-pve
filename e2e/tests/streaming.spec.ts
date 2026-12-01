@@ -77,8 +77,17 @@ async function openPanel(page: Page) {
   await page.locator('.x-panel').getByText('Streaming', { exact: true }).first().click()
 }
 
+interface Column {
+  sort: (direction: string) => void
+  sortable: boolean
+  text: string
+}
+interface Panel {
+  body: { dom: HTMLElement }
+  query: (selector: string) => { getColumns: () => Column[] }[]
+}
 interface PanelWindow {
-  Ext: { ComponentQuery: { query: (selector: string) => { body: { dom: HTMLElement } }[] } }
+  Ext: { ComponentQuery: { query: (selector: string) => Panel[] } }
 }
 
 /** The box of the panel without its toolbar: what a mask has to cover. */
@@ -127,15 +136,32 @@ async function scrollWhile(page: Page, action: () => Promise<void>): Promise<boo
   return result
 }
 
-/** The panel's elements that cut off their content, or that can be scrolled sideways. */
+/**
+ * The panel's elements that cut off their content, or that can be scrolled sideways, with each
+ * column sorted both ways (the arrow takes space in its header).
+ */
 async function cutOff(page: Page): Promise<string[]> {
-  return page.evaluate(() => {
+  return page.evaluate(async () => {
     const [panel] = (globalThis as unknown as PanelWindow).Ext.ComponentQuery.query('pveNodeStreaming')
     if (!panel) throw new Error('no Streaming panel')
     const selector = '.x-grid-cell-inner, .x-column-header-text, .x-column-header-text-inner, .x-grid-view, .x-scroller'
-    return [...panel.body.dom.querySelectorAll<HTMLElement>(selector)]
-      .filter((el) => el.offsetParent && el.scrollWidth > el.clientWidth && getComputedStyle(el).display !== 'inline')
-      .map((el) => `${el.className}: ${el.scrollWidth} > ${el.clientWidth}: ${el.textContent.slice(0, 80)}`)
+    const find = (sorted: string) =>
+      [...panel.body.dom.querySelectorAll<HTMLElement>(selector)]
+        .filter((el) => el.offsetParent && el.scrollWidth > el.clientWidth && getComputedStyle(el).display !== 'inline')
+        .map(
+          (el) => `${sorted}: ${el.className}: ${el.scrollWidth} > ${el.clientWidth}: ${el.textContent.slice(0, 80)}`,
+        )
+    const found = find('as loaded')
+    const columns = panel.query('grid').flatMap((grid) => grid.getColumns().filter(({ sortable }) => sortable))
+    if (columns.length !== 12) throw new Error(`${columns.length} sortable columns`)
+    for (const column of columns) {
+      for (const direction of ['ASC', 'DESC']) {
+        column.sort(direction)
+        await new Promise((resolve) => setTimeout(resolve, 100))
+        found.push(...find(`${column.text} ${direction}`))
+      }
+    }
+    return found
   })
 }
 
@@ -218,7 +244,7 @@ test.describe('the panel with answers made here', () => {
       await openPanel(page)
 
       const last = page.locator('.x-grid-cell').filter({ hasText: 'vm-112' }).first()
-      const reload = page.getByRole('button', { exact: true, name: 'Reload' })
+      const reload = page.getByRole('button', { name: 'Reload' })
       const area = await bodyBox(page)
       await expect(last).toBeAttached()
       await expect(last).not.toBeInViewport()
@@ -251,15 +277,69 @@ test.describe('the panel with answers made here', () => {
     })
   }
 
+  test('the loading mask covers the panel, and only the newest reload changes it', async ({ page }) => {
+    await answer(page, missing)
+    // each status call waits for its answer
+    const calls: ((body: unknown) => Promise<void>)[] = []
+    await page.route(/\/api2\/extjs\/nodes\/[^/]+\/wsh-streaming\/status/, (route) => {
+      calls.push((json) => route.fulfill({ json }))
+    })
+    const reload = page.getByRole('button', { name: 'Reload' })
+    /** Clicks Reload and returns what answers its call. */
+    const startReload = async () => {
+      const { length } = calls
+      await reload.click()
+      await expect.poll(() => calls.length).toBe(length + 1)
+      return (json: unknown) => calls[length]?.(json)
+    }
+    const good = (ctid: number) => ({ data: { ...status, containers: [container(ctid)] }, success: 1 })
+    const covered = () => unmasked(page).then((points) => points.length === 0)
+    const error = page.locator('.x-mask-msg-text:visible').filter({ hasText: 'Permission check failed' })
+
+    await openPanel(page)
+    await expect.poll(() => calls.length).toBe(1)
+    await expect.poll(covered).toBe(true)
+
+    // an out of date answer changes nothing, and the mask stays until the newest one comes
+    const second = await startReload()
+    await calls[0]?.(good(CTID))
+    await expect(page.getByText(`wolf-${CTID}`)).toHaveCount(0)
+    expect(await covered()).toBe(true)
+    await second(good(CTID + 1))
+    await expect(page.getByText(`wolf-${CTID + 1}`)).toBeVisible()
+    await expect.poll(covered).toBe(false)
+
+    // after a failure only the error is left, also when an older reload ends later
+    const third = await startReload()
+    const fourth = await startReload()
+    await fourth(denied)
+    await expect(error).toBeVisible()
+    await third(good(CTID + 2))
+    await expect(page.locator('.x-mask:visible')).toHaveCount(1)
+    await expect(error).toBeVisible()
+    expect(await covered()).toBe(true)
+    await expect(page.getByText(`wolf-${CTID + 2}`)).toHaveCount(0)
+
+    // the error stays while the next reload loads, and nothing is left when that succeeds
+    const fifth = await startReload()
+    await expect(error).toBeVisible()
+    await fifth(good(CTID + 3))
+    await expect(page.getByText(`wolf-${CTID + 3}`)).toBeVisible()
+    await expect(page.locator('.x-mask:visible')).toHaveCount(0)
+    expect(await covered()).toBe(false)
+  })
+
   test('the tables fit at 1400x900 and lose no text', async ({ page }) => {
     await page.setViewportSize({ height: 900, width: 1400 })
     const uids = Array.from({ length: 12 }, (_, i) => 100000 * (i + 1)).join(';')
     const command = `qm set 999999999 --dbus-display-uids '${uids}'`
     const issue = `The VM's bus refuses 2 streaming containers\nFor container ${CTID}:\n${command}`
     const long = 'a'.repeat(60)
+    // enough for a vertical scrollbar, which makes the tables narrower
+    const others = Array.from({ length: 12 }, (_, i) => container(CTID + 1 + i))
     await answer(
       page,
-      { data: { ...status, containers: [{ ...container(CTID), hostname: long }] }, success: 1 },
+      { data: { ...status, containers: [{ ...container(CTID), hostname: long }, ...others] }, success: 1 },
       {
         data: [
           vm(999999999, {
@@ -277,14 +357,14 @@ test.describe('the panel with answers made here', () => {
 
     const cell = page.locator('.x-grid-cell:visible').filter({ hasText: 'refuses 2 streaming' })
     await expect(cell).toBeVisible()
-    expect(await cell.evaluate((el) => el.getBoundingClientRect().width)).toBeGreaterThanOrEqual(280)
+    expect(await cell.evaluate((el) => el.getBoundingClientRect().width)).toBeGreaterThanOrEqual(270)
     // the lines of a text stay lines
     expect((await cell.innerText()).split('\n')).toEqual(expect.arrayContaining([`For container ${CTID}:`, command]))
     expect(await cutOff(page)).toEqual([])
 
     // in a narrower window the tables scroll, and Issues keeps its width
     await page.setViewportSize({ height: 900, width: 1000 })
-    await expect.poll(() => cell.evaluate((el) => el.getBoundingClientRect().width)).toBe(280)
+    await expect.poll(() => cell.evaluate((el) => el.getBoundingClientRect().width)).toBe(270)
   })
 
   test('escapes what comes from configurations', async ({ page }) => {
@@ -546,7 +626,9 @@ test.describe('with wsh-streaming', () => {
     await createVm({ name: 'streaming-ui-plain', vga: 'std' })
     await openPanel(page)
 
-    const cell = (text: string) => page.locator('.x-grid-cell:visible').filter({ hasText: text })
+    // the resource tree has the VMs' names, too
+    const cell = (text: string) =>
+      page.locator('.x-grid-cell:visible:not(.x-grid-cell-treecolumn)').filter({ hasText: text })
     await expect(page.getByText('Manual setup (not managed by the node)')).toBeVisible()
     await expect(cell('wolf').first()).toBeVisible()
     await expect(cell(String(CT_UID)).first()).toBeVisible()
