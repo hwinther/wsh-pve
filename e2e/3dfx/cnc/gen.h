@@ -307,7 +307,10 @@ enum {
 	MESH_JUGGERNAUT = 26,
 	MESH_JUGGERNAUT_TURRET = 27,
 	MESH_STEALTH = 28,
-	MESH_COUNT = 29,
+	MESH_SAM = 29,
+	MESH_ORBITER = 30,
+	MESH_GATE = 31,
+	MESH_COUNT = 32,
 };
 
 enum { MFLAG_NONE = 0, MFLAG_TEAM = 1, MFLAG_GLOW = 2 };
@@ -676,6 +679,34 @@ static void build_meshes(void)
 	m_barrel(-0.55f, 1.65f, 0.5f, 4.1f, 0.20f, 0xff6858, MFLAG_GLOW);
 	m_barrel(0.55f, 1.65f, 0.5f, 4.1f, 0.20f, 0xff6858, MFLAG_GLOW);
 	end_mesh(MESH_STEALTH);
+
+	/* 29: MESH_SAM — Packet Filter SAM (anti-air battery) */
+	begin_mesh(MESH_SAM);
+	m_box(0.0f, 0.45f, 0.0f, 2.1f, 0.45f, 2.1f, 0x586070, 0);
+	m_frustum(0.0f, 0.9f, 3.4f, 0.0f, 1.35f, 0.85f, 6, 0xffffff, MFLAG_TEAM);
+	m_box(0.0f, 4.2f, 0.0f, 1.1f, 0.55f, 1.1f, 0xa8b4c4, 0);
+	m_barrel(-0.55f, 4.6f, 0.2f, 3.6f, 0.22f, 0x58ff98, MFLAG_GLOW);
+	m_barrel(0.55f, 4.6f, 0.2f, 3.6f, 0.22f, 0x58ff98, MFLAG_GLOW);
+	m_crystal(0.0f, 5.4f, 0.0f, 0.55f, 0.7f, 6, 0x48f8ff, MFLAG_GLOW);
+	end_mesh(MESH_SAM);
+
+	/* 30: MESH_ORBITER — Inference Orbiter (flying scout / raider) */
+	begin_mesh(MESH_ORBITER);
+	m_box(0.0f, 0.55f, 0.0f, 2.4f, 0.35f, 1.1f, 0xffffff, MFLAG_TEAM);   /* fuselage */
+	m_box(0.0f, 0.95f, -0.2f, 1.1f, 0.35f, 0.85f, 0xc8d4e4, 0);          /* cockpit canopy */
+	m_box(-2.6f, 0.45f, 0.0f, 1.35f, 0.12f, 0.55f, 0x6a7484, 0);         /* stub wings */
+	m_box(2.6f, 0.45f, 0.0f, 1.35f, 0.12f, 0.55f, 0x6a7484, 0);
+	m_crystal(0.0f, -0.35f, 0.0f, 0.7f, 0.45f, 6, 0x48f8ff, MFLAG_GLOW); /* underside thruster glow */
+	m_barrel(0.0f, 0.55f, 0.9f, 2.2f, 0.16f, 0xd8e4f4, 0);
+	end_mesh(MESH_ORBITER);
+
+	/* 31: MESH_GATE — Firewall Gate (opens for allies, blocks enemies) */
+	begin_mesh(MESH_GATE);
+	m_box(-3.2f, 2.2f, 0.0f, 1.0f, 2.2f, 4.2f, 0x8a929e, 0); /* left pillar */
+	m_box(3.2f, 2.2f, 0.0f, 1.0f, 2.2f, 4.2f, 0x8a929e, 0);  /* right pillar */
+	m_box(0.0f, 4.6f, 0.0f, 4.4f, 0.55f, 3.6f, 0xffffff, MFLAG_TEAM); /* lintel */
+	m_crystal(0.0f, 2.4f, 0.0f, 0.7f, 1.1f, 6, 0x48f8ff, MFLAG_GLOW); /* open portal glow */
+	end_mesh(MESH_GATE);
 }
 
 /* --- 126 BPM Industrial Synth-Rock RTS Soundtrack + Tactical Announcer/Combat SFX --- */

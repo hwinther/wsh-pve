@@ -271,10 +271,11 @@ static float fow_brightness(int gx, int gz, int check_mode)
 }
 
 static void render_battlefield(float world_t, const char *api_name, float fps,
-			       int show_hud, int show_fps, int cursor_type, int check_mode)
+			       int show_hud, int show_fps, int cursor_type, int check_mode,
+			       struct menu_cfg *menu_ptr)
 {
 	int N = gs.map_n;
-	cnc_view.vp_w = show_hud ? (cnc_view.w - sidebar_width(cnc_view.h)) : cnc_view.w;
+	cnc_view.vp_w = (show_hud && !menu_ptr) ? (cnc_view.w - sidebar_width(cnc_view.h)) : cnc_view.w;
 	uint32_t sky_fog = 0x0e1420U;
 	R->clear(sky_fog);
 	R->fog(320.0f, 650.0f, sky_fog);
@@ -400,6 +401,35 @@ static void render_battlefield(float world_t, const char *api_name, float fps,
 		}
 	}
 
+	/* Pass 3.5: Soft Projected 3D Ground Shadows beneath Buildings & Units */
+	if (!check_mode) {
+		set_state(TEX_FLARE, BLEND_ALPHA, DEPTH_RO, 0, 1, CLAMP_ALL, 0);
+		for (int i = 0; i < MAX_BLDGS; i++) {
+			const struct bldg *b = &gs.bldgs[i];
+			if (!b->active)
+				continue;
+			if (b->gx < gx0 - 3 || b->gx > gx1 + 3 || b->gz < gz0 - 3 || b->gz > gz1 + 3)
+				continue;
+			float fb = are_allies(0, b->team) ? 1.0f : fow_brightness(b->gx, b->gz, 0);
+			if (fb <= 0.1f)
+				continue;
+			float sr = binfo[b->type].size * 4.5f * (0.35f + 0.65f * b->build_anim);
+			draw_ground_shadow(b->x, b->y, b->z, sr, sr, 0.52f * fb);
+		}
+		for (int i = 0; i < MAX_UNITS; i++) {
+			const struct unit *u = &gs.units[i];
+			if (!u->active || u->cloaked)
+				continue;
+			int ugx = (int)(u->x / CELL), ugz = (int)(u->z / CELL);
+			if (ugx < gx0 - 2 || ugx > gx1 + 2 || ugz < gz0 - 2 || ugz > gz1 + 2)
+				continue;
+			if (!gs.player_ai && !are_allies(0, u->team) && fow_view_at(0, ugx, ugz) != FOW_VISIBLE)
+				continue;
+			float sr = uinfo[u->type].rad * 1.50f;
+			draw_ground_shadow(u->x, u->y, u->z, sr, sr, 0.46f);
+		}
+	}
+
 	/* Pass 4: LLM Interface Buildings & Defense Towers (TEX_BLDG) */
 	set_state(TEX_BLDG, BLEND_NONE, DEPTH_RW, 1, 1, CLAMP_WRAP, 0);
 	for (int i = 0; i < MAX_BLDGS; i++) {
@@ -414,12 +444,13 @@ static void render_battlefield(float world_t, const char *api_name, float fps,
 		uint32_t tcol = team_color_of(b->team);
 		uint32_t glow = (gs.sides[b->team].faction == FACTION_FRONTIER) ? 0x48f8ffU : 0xff5838U;
 		float fl = b->flash > 0.0f ? 1.0f : 0.0f;
-		draw_mesh_rts(binfo[b->type].mesh, b->x, b->y, b->z, 0.0f, 1.0f, tcol, glow, fb, fl, 1.0f);
+		float by = (b->build_anim < 1.0f) ? (b->y - (1.0f - b->build_anim) * 5.4f) : b->y;
+		draw_mesh_rts(binfo[b->type].mesh, b->x, by, b->z, 0.0f, 1.0f, tcol, glow, fb, fl, 1.0f);
 		if (b->type == BT_RADAR) {
 			float spin = check_mode ? 0.5f : world_t * 1.6f;
-			draw_mesh_rts(MESH_RADAR_DISH, b->x, b->y + 8.8f, b->z, spin, 1.0f, tcol, glow, fb, fl, 1.0f);
+			draw_mesh_rts(MESH_RADAR_DISH, b->x, by + 8.8f, b->z, spin, 1.0f, tcol, glow, fb, fl, 1.0f);
 		} else if (b->type == BT_TURRET) {
-			draw_mesh_rts(MESH_TURRET_GUN, b->x, b->y + 2.8f, b->z, b->turret_yaw, 1.0f, tcol, glow, fb, fl, 1.0f);
+			draw_mesh_rts(MESH_TURRET_GUN, b->x, by + 2.8f, b->z, b->turret_yaw, 1.0f, tcol, glow, fb, fl, 1.0f);
 		}
 	}
 
@@ -437,7 +468,8 @@ static void render_battlefield(float world_t, const char *api_name, float fps,
 		if (!gs.player_ai && !are_allies(0, u->team) && (fow_view_at(0, ugx, ugz) != FOW_VISIBLE || u->cloaked))
 			continue;
 		uint32_t tcol = team_color_of(u->team);
-		uint32_t glow = (gs.sides[u->team].faction == FACTION_FRONTIER) ? 0x48f8ffU : 0xff5838U;
+		uint32_t glow = (u->rank >= 2) ? 0xffdf40U :
+				(gs.sides[u->team].faction == FACTION_FRONTIER) ? 0x48f8ffU : 0xff5838U;
 		float fl = u->flash > 0.0f ? 1.0f : 0.0f;
 		draw_mesh_rts(uinfo[u->type].mesh, u->x, u->y, u->z, u->yaw, 1.0f, tcol, glow, 1.0f, fl, 1.0f);
 		if (uinfo[u->type].turret_mesh) {
@@ -511,11 +543,18 @@ static void render_battlefield(float world_t, const char *api_name, float fps,
 			draw_billboard(pt->x, pt->y, pt->z, pt->rad, pt->col, pt->life / pt->max_life);
 	}
 
-	/* Pass 7: 2D Battlefield Overlays + Classic Right Sidebar + Tactical Cursor */
-	draw_battlefield_overlays(gs.player_ai ? (gs.spec_team % gs.num_teams) : 0, check_mode);
-	if (show_hud)
-		draw_sidebar_and_hud(api_name, fps, show_fps, check_mode);
-	draw_rts_cursor(gs.mx, gs.my, cursor_type, check_mode);
+	/* Pass 7: 2D Battlefield Overlays + Classic Right Sidebar (or Skirmish Command Menu) + Cursor */
+	if (menu_ptr) {
+		skirmish_menu_ui(menu_ptr, gs.mx, gs.my, 1, 0);
+		draw_rts_cursor(gs.mx, gs.my, CURSOR_NORMAL, 0);
+	} else {
+		draw_battlefield_overlays(gs.player_ai ? (gs.spec_team % gs.num_teams) : 0, check_mode);
+		if (show_hud) {
+			draw_selection_name_chip(gs.player_ai ? (gs.spec_team % gs.num_teams) : 0, check_mode);
+			draw_sidebar_and_hud(api_name, fps, show_fps, check_mode);
+		}
+		draw_rts_cursor(gs.mx, gs.my, cursor_type, check_mode);
+	}
 	flush();
 }
 
@@ -798,12 +837,16 @@ static void setup_showcase_scene(int sc, float *cam_tx, float *cam_tz, float *ca
 		place_building(0, BT_LAB, 15, 100, 0);
 		place_building(0, BT_SPIRE, 24, 105, 0);
 		place_building(0, BT_TURRET, 24, 109, 0);
+		place_building(0, BT_SAM, 26, 107, 0);
 		int m1 = spawn_unit(0, UT_JUGGERNAUT, 22.5f * CELL, 107.0f * CELL);
 		int t1 = spawn_unit(0, UT_TANK, 20.5f * CELL, 106.0f * CELL);
 		int t2 = spawn_unit(0, UT_TANK, 24.0f * CELL, 107.5f * CELL);
-		if (m1 >= 0) gs.units[m1].selected = 1;
-		if (t1 >= 0) gs.units[t1].selected = 1;
+		int o1 = spawn_unit(0, UT_ORBITER, 27.5f * CELL, 104.0f * CELL);
+		if (o1 >= 0) gs.units[o1].selected = 1;
+		if (m1 >= 0) gs.units[m1].selected = 1, gs.units[m1].rank = 2;
+		if (t1 >= 0) gs.units[t1].selected = 1, gs.units[t1].rank = 1;
 		if (t2 >= 0) gs.units[t2].selected = 1;
+		gs.alert_x = 26.0f * CELL, gs.alert_z = 98.0f * CELL, gs.alert_ping_t = 3.2f;
 		for (int i = 0; i < MAX_UNITS; i++)
 			if (gs.units[i].active && gs.units[i].type == UT_HARVESTER && gs.units[i].team == 0)
 				gs.units[i].cargo = 560;
@@ -826,8 +869,11 @@ static void setup_showcase_scene(int sc, float *cam_tx, float *cam_tz, float *ca
 		place_building(0, BT_LAB, 18, 99, 0);
 		place_building(0, BT_COIL, 23, 104, 0);
 		place_building(0, BT_COIL, 25, 107, 0);
+		place_building(0, BT_SAM, 27, 105, 0);
 		int r1 = spawn_unit(0, UT_STEALTH, 21.5f * CELL, 105.5f * CELL);
 		int r2 = spawn_unit(0, UT_STEALTH, 23.0f * CELL, 106.0f * CELL);
+		spawn_unit(0, UT_ORBITER, 28.0f * CELL, 102.0f * CELL);
+		spawn_unit(1, UT_ORBITER, 30.5f * CELL, 100.5f * CELL);
 		if (r1 >= 0) gs.units[r1].cloaked = 1, gs.units[r1].selected = 1;
 		if (r2 >= 0) gs.units[r2].cloaked = 1, gs.units[r2].selected = 1;
 		spawn_unit(1, UT_TANK, 26.5f * CELL, 102.5f * CELL);
@@ -907,8 +953,10 @@ int cnc_main(int argc, char **argv, const struct backend *be)
 	int w = 800, h = 600, res_set = 0;
 	int check = 0, bench = 0, auto_mode = 0, sound_on = 1, hud_on = 1, audiotest = 0;
 	int hold_s = 0, wait_s = 0, time_lim = 0, scene_id = 0;
+	int quick_start = 0, force_menu = 0, cli_match_cfg = 0;
 	int start_faction = FACTION_FRONTIER, start_diff = 1, start_map = 1;
 	int start_map_n = 128, start_players = 2, start_team_mode = TEAM_MODE_FFA, players_explicit = 0;
+	int start_campaign = -1, start_mission = 0;
 	uint32_t seed = 0x434e4331U;
 	float gamma_v = 1.0f;
 
@@ -925,21 +973,30 @@ int cnc_main(int argc, char **argv, const struct backend *be)
 				bench = 1;
 		} else if (str_eq(a, "-auto") || str_eq(a, "-spectator")) {
 			auto_mode = 1;
+		} else if (str_eq(a, "-quick") || str_eq(a, "-nomenu")) {
+			quick_start = 1;
+		} else if (str_eq(a, "-menu")) {
+			force_menu = 1;
 		} else if (str_eq(a, "-classic")) {
 			gs.classic_mouse = 1;
 		} else if (str_eq(a, "-faction") && i + 1 < argc) {
 			const char *fv = argv[++i];
 			start_faction = (str_eq(fv, "syndicate") || str_eq(fv, "2")) ? FACTION_SYNDICATE : FACTION_FRONTIER;
+			cli_match_cfg = 1;
 		} else if (str_eq(a, "-diff") && i + 1 < argc) {
 			const char *dv = argv[++i];
 			start_diff = str_eq(dv, "easy") ? 0 : str_eq(dv, "hard") ? 2 : 1;
+			cli_match_cfg = 1;
 		} else if (str_eq(a, "-map") && i + 1 < argc) {
 			parse_int(argv[++i], &start_map);
+			cli_match_cfg = 1;
 		} else if (str_eq(a, "-size") && i + 1 < argc) {
 			parse_int(argv[++i], &start_map_n);
+			cli_match_cfg = 1;
 		} else if (str_eq(a, "-players") && i + 1 < argc) {
 			parse_int(argv[++i], &start_players);
 			players_explicit = 1;
+			cli_match_cfg = 1;
 		} else if (str_eq(a, "-teams") && i + 1 < argc) {
 			const char *tv = argv[++i];
 			if (str_eq(tv, "2v2") || str_eq(tv, "2")) {
@@ -949,6 +1006,7 @@ int cnc_main(int argc, char **argv, const struct backend *be)
 			} else {
 				start_team_mode = TEAM_MODE_FFA;
 			}
+			cli_match_cfg = 1;
 		} else if (str_eq(a, "-scene") && i + 1 < argc) {
 			parse_int(argv[++i], &scene_id);
 		} else if (str_eq(a, "-seed") && i + 1 < argc) {
@@ -973,6 +1031,18 @@ int cnc_main(int argc, char **argv, const struct backend *be)
 			i++;
 		} else if (str_eq(a, "-audiotest")) {
 			audiotest = 1;
+		} else if (str_eq(a, "-campaign") && i + 1 < argc) {
+			const char *cv = argv[++i];
+			start_campaign = (str_eq(cv, "syndicate") || str_eq(cv, "2") || str_eq(cv, "s")) ?
+					 CAMP_SYNDICATE : CAMP_FRONTIER;
+			cli_match_cfg = 1;
+			quick_start = 1;
+		} else if (str_eq(a, "-mission") && i + 1 < argc) {
+			parse_int(argv[++i], &start_mission);
+			if (start_mission < 1) start_mission = 1;
+			if (start_mission > CAMP_MISSIONS) start_mission = CAMP_MISSIONS;
+			start_mission -= 1; /* CLI is 1-based */
+			cli_match_cfg = 1;
 		}
 	}
 	/* Default to 640x480 when -check/-bench is run without explicit -res for harness parity */
@@ -1024,7 +1094,7 @@ int cnc_main(int argc, char **argv, const struct backend *be)
 	/* 1. Optional -check verification */
 	if (check) {
 		setup_check_scene();
-		render_battlefield(0.0f, be->name, 60.0f, 1, 0, CURSOR_NORMAL, 1);
+		render_battlefield(0.0f, be->name, 60.0f, 1, 0, CURSOR_NORMAL, 1, NULL);
 		if (!be->read()) {
 			cnc_log("CHECK part=battlefield FAIL backbuffer read failed");
 			rc = 1;
@@ -1066,7 +1136,7 @@ int cnc_main(int argc, char **argv, const struct backend *be)
 		uint32_t tb0 = plat_us();
 		for (int f = 0; f < bench; f++) {
 			sim_tick(1.0f / 30.0f);
-			render_battlefield(f * (1.0f / 60.0f), be->name, 60.0f, hud_on, 0, CURSOR_NORMAL, 0);
+			render_battlefield(f * (1.0f / 60.0f), be->name, 60.0f, hud_on, 0, CURSOR_NORMAL, 0, NULL);
 			be->swap(0);
 		}
 		double secs = (plat_us() - tb0) * 1e-6;
@@ -1081,12 +1151,33 @@ int cnc_main(int argc, char **argv, const struct backend *be)
 	}
 
 	/* 3. Interactive / Skirmish RTS Game Loop */
-	sim_init_match_ex(start_faction, start_diff, start_map, start_map_n, start_players, start_team_mode, seed, auto_mode);
+	int open_startup_menu = force_menu || (!quick_start && !auto_mode && scene_id == 0 && time_lim == 0 && !cli_match_cfg);
+	struct menu_cfg mcfg = {
+		start_faction, start_map, start_map_n, start_players, start_team_mode, start_diff, seed,
+		start_campaign >= 0 ? 1 : 0,
+		start_campaign >= 0 ? start_campaign :
+			(start_faction == FACTION_SYNDICATE ? CAMP_SYNDICATE : CAMP_FRONTIER),
+		start_mission
+	};
+	if (start_campaign >= 0 && !auto_mode && scene_id == 0) {
+		/* Unlock selected mission for CLI smoke / continue-from */
+		if (camp_progress[start_campaign] < start_mission + 1)
+			camp_progress[start_campaign] = start_mission + 1;
+		campaign_begin(start_campaign, start_mission);
+		gs.menu_open = 0;
+		gs.match_started = 1;
+		open_startup_menu = 0;
+	} else {
+		sim_init_match_ex(start_faction, start_diff, start_map, start_map_n, start_players, start_team_mode,
+				  seed, open_startup_menu ? 1 : auto_mode);
+		gs.menu_open = open_startup_menu ? 1 : 0;
+		gs.match_started = open_startup_menu ? 0 : 1;
+	}
 	float cam_tx = 18.0f * CELL, cam_tz = (float)(gs.map_n - 21) * CELL;
 	float cam_yaw = 0.0f, cam_pitch = -0.92f, cam_dist = auto_mode ? 156.0f : 118.0f;
 	if (scene_id >= 1 && scene_id <= 5)
 		setup_showcase_scene(scene_id, &cam_tx, &cam_tz, &cam_yaw, &cam_dist);
-	gs.mx = cnc_view.vp_w / 2;
+	gs.mx = open_startup_menu ? (cnc_view.w / 2) : (cnc_view.vp_w / 2);
 	gs.my = cnc_view.h / 2;
 
 	if (sound_on)
@@ -1123,6 +1214,146 @@ int cnc_main(int argc, char **argv, const struct backend *be)
 		gs.mx = in.mx < 0 ? 0 : in.mx >= cnc_view.w ? cnc_view.w - 1 : in.mx;
 		gs.my = in.my < 0 ? 0 : in.my >= cnc_view.h ? cnc_view.h - 1 : in.my;
 
+		/* Interactive Skirmish Command Menu Mode (Live 3D Backdrop + Tactical Setup) */
+		if (gs.menu_open) {
+			int menu_act = 0;
+			int mkey;
+			while ((mkey = plat_key()) != 0) {
+				if (mkey == CKEY_ESC) {
+					if (gs.match_started)
+						menu_act = 3;
+					else
+						menu_act = 4;
+				} else if (mkey == 'm' || mkey == 'M') {
+					if (gs.match_started)
+						menu_act = 3;
+				} else if (mkey == CKEY_ENTER) {
+					menu_act = (mcfg.mode == 1) ? 5 : 1;
+				} else if (mkey == 'p' || mkey == 'P') {
+					if (mcfg.mode == 0)
+						menu_act = 2;
+				} else if (mkey == 'f' || mkey == 'F') {
+					show_fps = !show_fps;
+				} else if (mkey == 'g' || mkey == 'G') {
+					gamma_v += 0.2f;
+					if (gamma_v > 1.85f) gamma_v = 1.0f;
+					be->gamma(gamma_v);
+				} else if (mkey == 'r' || mkey == 'R') {
+					for (int step = 1; step <= NRES; step++) {
+						int ni = (res_idx + step) % NRES;
+						if (!be->res_ok(RES[ni][0], RES[ni][1]))
+							continue;
+						be->close(0);
+						if (be->open(RES[ni][0], RES[ni][1]) == 0) {
+							res_idx = ni;
+							cnc_view.w = RES[ni][0], cnc_view.h = RES[ni][1];
+							cnc_view.vp_w = cnc_view.w - sidebar_width(cnc_view.h);
+							cnc_view.f = (float)(cnc_view.h * 0.866);
+							build_textures(be);
+							be->gamma(gamma_v);
+						} else {
+							be->open(cnc_view.w, cnc_view.h);
+							build_textures(be);
+						}
+						break;
+					}
+				}
+			}
+			if (in.click_l) {
+				int ca = skirmish_menu_ui(&mcfg, gs.mx, gs.my, 0, 1);
+				if (ca != 0)
+					menu_act = ca;
+			}
+			if (menu_act == 10) {
+				cnc_sfx(SFX_SELECT);
+				if (!gs.match_started) {
+					sim_init_match_ex(mcfg.faction, mcfg.diff, mcfg.map_id, mcfg.map_n,
+							  mcfg.players, mcfg.team_mode, mcfg.seed, 1);
+					gs.menu_open = 1;
+					gs.match_started = 0;
+				}
+			} else if (menu_act == 5) {
+				if (!camp_mission_unlocked(mcfg.camp_side, mcfg.camp_mission))
+					mcfg.camp_mission = 0;
+				campaign_begin(mcfg.camp_side, mcfg.camp_mission);
+				start_faction = mcfg.faction;
+				start_map = camp_missions[mcfg.camp_side][mcfg.camp_mission].map_id;
+				start_map_n = camp_missions[mcfg.camp_side][mcfg.camp_mission].map_n;
+				start_diff = camp_missions[mcfg.camp_side][mcfg.camp_mission].ai_diff;
+				start_players = 2;
+				start_team_mode = TEAM_MODE_FFA;
+				gs.menu_open = 0;
+				gs.match_started = 1;
+				cam_tx = 18.0f * CELL;
+				cam_tz = (float)(gs.map_n - 21) * CELL;
+				cam_yaw = 0.0f;
+				cam_dist = 118.0f;
+				cnc_sfx(SFX_PLACE);
+			} else if (menu_act == 1 || menu_act == 2) {
+				start_faction = mcfg.faction;
+				start_diff = mcfg.diff;
+				start_map = mcfg.map_id;
+				start_map_n = mcfg.map_n;
+				start_players = mcfg.players;
+				start_team_mode = mcfg.team_mode;
+				seed = mcfg.seed;
+				sim_init_match_ex(start_faction, start_diff, start_map, start_map_n,
+						  start_players, start_team_mode, seed, menu_act == 2 ? 1 : 0);
+				gs.menu_open = 0;
+				gs.match_started = 1;
+				cam_tx = 18.0f * CELL;
+				cam_tz = (float)(gs.map_n - 21) * CELL;
+				cam_yaw = 0.0f;
+				cam_dist = (menu_act == 2) ? 156.0f : 118.0f;
+				cnc_sfx(SFX_PLACE);
+			} else if (menu_act == 3) {
+				gs.menu_open = 0;
+				cnc_sfx(SFX_SELECT);
+			} else if (menu_act == 4) {
+				running = 0;
+			}
+			if (!running)
+				break;
+			if (gs.menu_open) {
+				if (!gs.match_started) {
+					float c_rad = gs.map_n * 0.16f * CELL;
+					float oy = world_t * 0.14f;
+					float otx = gs.map_n * 0.5f * CELL + cosf(oy) * c_rad;
+					float otz = gs.map_n * 0.5f * CELL + sinf(oy) * c_rad;
+					cam_setup(otx, terrain_y(otx, otz), otz, oy + 1.57f, -0.86f, 152.0f);
+					sim_tick(dt);
+				} else {
+					cam_setup(cam_tx, terrain_y(cam_tx, cam_tz), cam_tz, cam_yaw, cam_pitch, cam_dist);
+				}
+				if (sound_on)
+					plat_audio_tick();
+				render_battlefield(world_t, be->name, fps_smooth, 0, show_fps, CURSOR_NORMAL, 0, &mcfg);
+				be->swap(1);
+				continue;
+			}
+		}
+
+		/* Mission briefing gate — freeze input until acknowledged */
+		if (gs.briefing_open) {
+			int bkey;
+			while ((bkey = plat_key()) != 0) {
+				if (bkey == CKEY_ENTER || bkey == CKEY_ESC || bkey == ' ') {
+					gs.briefing_open = 0;
+					cnc_sfx(SFX_SELECT);
+				}
+			}
+			if (in.click_l || in.click_r) {
+				gs.briefing_open = 0;
+				cnc_sfx(SFX_SELECT);
+			}
+			cam_setup(cam_tx, terrain_y(cam_tx, cam_tz), cam_tz, cam_yaw, cam_pitch, cam_dist);
+			if (sound_on)
+				plat_audio_tick();
+			render_battlefield(world_t, be->name, fps_smooth, hud_on, show_fps, CURSOR_NORMAL, 0, NULL);
+			be->swap(1);
+			continue;
+		}
+
 		/* One-shot Hotkeys */
 		int key;
 		while ((key = plat_key()) != 0) {
@@ -1131,6 +1362,29 @@ int cnc_main(int argc, char **argv, const struct backend *be)
 					gs.cursor_mode = MODE_NORMAL;
 				else
 					running = 0;
+			} else if (key == CKEY_ENTER && gs.camp_active && gs.victory != 0) {
+				campaign_begin(gs.camp_side, gs.camp_mission);
+				cam_tx = 18.0f * CELL;
+				cam_tz = (float)(gs.map_n - 21) * CELL;
+				cnc_sfx(SFX_PLACE);
+			} else if (key == 'm' || key == 'M') {
+				mcfg.faction = start_faction;
+				mcfg.map_id = start_map;
+				mcfg.map_n = start_map_n;
+				mcfg.players = start_players;
+				mcfg.team_mode = start_team_mode;
+				mcfg.diff = start_diff;
+				if (gs.camp_active) {
+					mcfg.mode = 1;
+					mcfg.camp_side = gs.camp_side;
+					mcfg.camp_mission = gs.camp_mission;
+					if (gs.victory > 0 && gs.camp_mission + 1 < CAMP_MISSIONS &&
+					    camp_mission_unlocked(gs.camp_side, gs.camp_mission + 1))
+						mcfg.camp_mission = gs.camp_mission + 1;
+				}
+				gs.cursor_mode = MODE_NORMAL;
+				gs.menu_open = 1;
+				cnc_sfx(SFX_SELECT);
 			} else if (key == CKEY_F1) {
 				start_faction = FACTION_FRONTIER;
 				sim_init_match_ex(start_faction, start_diff, start_map, start_map_n, start_players, start_team_mode, seed ^ now, gs.player_ai);
@@ -1349,13 +1603,20 @@ int cnc_main(int argc, char **argv, const struct backend *be)
 
 		cam_setup(cam_tx, terrain_y(cam_tx, cam_tz), cam_tz, cam_yaw, cam_pitch, cam_dist);
 
-		/* Update hovered world tile for building placement preview */
+		/* Update hovered world tile + unit/building under cursor (for name hints) */
 		gs.hover_gx = -1, gs.hover_gz = -1;
+		gs.hover_uid = -1;
+		gs.hover_bid = -1;
 		float hwx = 0, hwz = 0;
 		if (gs.mx < cnc_view.vp_w && screen_to_plane(gs.mx, gs.my, 0.0f, &hwx, &hwz)) {
 			int sz = (gs.cursor_mode == MODE_PLACE && gs.sides[0].b_queue > 0) ? binfo[gs.sides[0].b_queue].size : 1;
 			gs.hover_gx = (int)(hwx / CELL) - sz / 2;
 			gs.hover_gz = (int)(hwz / CELL) - sz / 2;
+			if (!gs.menu_open && gs.cursor_mode == MODE_NORMAL && !gs.drag_active) {
+				gs.hover_uid = pick_unit_near_screen(gs.mx, gs.my, -1, -1);
+				if (gs.hover_uid < 0)
+					gs.hover_bid = pick_bldg_at_world(hwx, hwz);
+			}
 		}
 
 		/* Handle Mouse Clicks on Sidebar vs 3D Battlefield */
@@ -1378,15 +1639,35 @@ int cnc_main(int argc, char **argv, const struct backend *be)
 					gs.cursor_mode = MODE_SUPER;
 					set_toast("SELECT TARGET FOR SUPERWEAPON!");
 				} else if (uh.kind == 5) {
-					if (gs.sides[0].b_queue == uh.id && gs.sides[0].b_ready) {
+					int locked = 0;
+					for (int r = 0; r < ui_lay.n_bldg_btns; r++)
+						if (ui_lay.bldg_list[r] == uh.id) {
+							locked = ui_lay.bldg_locked[r];
+							break;
+						}
+					if (locked) {
+						set_toast(bldg_req(uh.id));
+						cnc_sfx(SFX_SELECT);
+					} else if (gs.sides[0].b_queue == uh.id && gs.sides[0].b_ready) {
 						gs.cursor_mode = MODE_PLACE;
 					} else {
 						start_bldg_prod(0, uh.id);
 						cnc_sfx(SFX_SELECT);
 					}
 				} else if (uh.kind == 6) {
-					queue_unit_prod(0, uh.id, in.shift ? 5 : 1);
-					cnc_sfx(SFX_SELECT);
+					int locked = 0;
+					for (int r = 0; r < ui_lay.n_unit_btns; r++)
+						if (ui_lay.unit_list[r] == uh.id) {
+							locked = ui_lay.unit_locked[r];
+							break;
+						}
+					if (locked) {
+						set_toast(unit_req(uh.id));
+						cnc_sfx(SFX_SELECT);
+					} else {
+						queue_unit_prod(0, uh.id, in.shift ? 5 : 1);
+						cnc_sfx(SFX_SELECT);
+					}
 				}
 			} else if (!gs.player_ai && in.click_r) {
 				if (uh.kind == 5 && gs.sides[0].b_queue == uh.id)
@@ -1413,7 +1694,14 @@ int cnc_main(int argc, char **argv, const struct backend *be)
 						gs.sides[0].b_queue = 0;
 						gs.sides[0].b_ready = 0;
 						gs.sides[0].b_prog = 0.0f;
-						gs.cursor_mode = MODE_NORMAL;
+						/* Shift+place wall/gate keeps chaining the fortification line */
+						if (in.shift && bldg_is_fort(bt) && can_build_bldg(0, bt)) {
+							start_bldg_prod(0, bt);
+							gs.cursor_mode = MODE_PLACE;
+							set_toast("FORT LINE — KEEP PLACING (SHIFT)");
+						} else {
+							gs.cursor_mode = MODE_NORMAL;
+						}
 						cnc_sfx(SFX_PLACE);
 					} else {
 						set_toast("CANNOT DEPLOY HERE!");
@@ -1512,7 +1800,7 @@ int cnc_main(int argc, char **argv, const struct backend *be)
 			plat_audio_tick();
 
 		int ctype = eval_cursor_type(gs.mx, gs.my);
-		render_battlefield(world_t, be->name, fps_smooth, hud_on, show_fps, ctype, 0);
+		render_battlefield(world_t, be->name, fps_smooth, hud_on, show_fps, ctype, 0, NULL);
 		be->swap(1);
 	}
 

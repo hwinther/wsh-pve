@@ -274,6 +274,23 @@ static void draw_mesh_rts(int id, float wx, float wy, float wz, float yaw, float
 	}
 }
 
+/* Soft dark ground-hugging shadow disc (projected slightly NE away from upper-SW sun) */
+static void draw_ground_shadow(float wx, float wy, float wz, float rx, float rz, float alpha)
+{
+	float cx = wx + 0.85f, cy = wy + 0.12f, cz = wz - 0.75f;
+	struct cvtx q[4];
+	float px[4] = {cx - rx, cx + rx, cx + rx, cx - rx};
+	float pz[4] = {cz - rz, cz - rz, cz + rz, cz + rz};
+	float us[4] = {0, 1, 1, 0}, vt[4] = {0, 0, 1, 1};
+	float a = alpha * 255.0f;
+	for (int k = 0; k < 4; k++) {
+		world_to_view(px[k], cy, pz[k], &q[k].vx, &q[k].vy, &q[k].vz);
+		q[k].r = 0.0f, q[k].g = 0.0f, q[k].b = 0.0f, q[k].a = a;
+		q[k].s = us[k], q[k].t = vt[k];
+	}
+	emit_view_poly(q, 4);
+}
+
 /* Camera-facing 3D billboard flare (explosions, muzzle flashes, smoke puffs) */
 static void draw_billboard(float wx, float wy, float wz, float rad, uint32_t rgb, float alpha)
 {
