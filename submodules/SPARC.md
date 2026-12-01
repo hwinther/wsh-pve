@@ -990,8 +990,8 @@ the automation shows that the hand runs didn't:
     `audiocs` driver (Solaris 8; not Solaris 9's). With ACI set after MCE, a traced run still made
     about 400,000 polling reads. In a lab build that also set PUR and ACI, the poll with PEN on ended
     early, but the command was still late. PUR and ACI are not in 0194 or 0195: neither has been
-    checked against the datasheet or hardware. **The cause of the lost samples is still open**; for
-    the delay, see below.
+    checked against the datasheet or hardware. For the lost samples (traced on Solaris 9) and the
+    delay, see below.
 
   With and without the I3 fix (lab, 2026-11-30, QEMU 11.1.3 with the series to 0193 or to 0195, from
   the same tree and configure options; firmware from the published wsh39 package; Solaris 8, no
@@ -1062,12 +1062,65 @@ no large one shows. The traces have the codec's and the APC's register writes, `
   that gap (0.39-0.47 s), so other first-use costs add to it. **Not known:** what a real SS-5 does
   in those waits. Two come before anything has played since the resets, so PUR may not be set there
   either.
-- *The lost samples.* **Observed:** no traced run lost sound in the middle of the tone, and no trace
-  shows a later overwrite, so the traces can't explain the loss. But **Solaris 9 lost one buffer in
+- *The lost samples* (traced later, below). **Observed:** none of these 5 traced runs lost sound in
+  the middle of the tone, and none of their traces shows a later overwrite, so they can't explain the loss. But **Solaris 9 lost one buffer in
   3 of its 6 untraced plays** (2 of 3 boots; 1.0, 2.0 and 1.9 s into the tone; the length and the
   half periods fit exactly one 274-frame buffer). Before this, the loss had only been seen with
   Solaris 8, which lost nothing in these 10 plays. The guest's interrupt count for `audiocs` is the
-  same in lossy and normal boots. Too few runs for rates, and nothing shows what causes the loss.
+  same in lossy and normal boots. Too few runs for rates, and nothing here shows what causes the loss.
+
+**Ten traced boots with two plays each** (lab, 2026-12-01, Solaris 9, measurement only). The same package, disk,
+firmware and scenario as above, and the same four trace events; compared with the earlier one-play
+traced runs, only the paths in QEMU's command line differ. No load was added on purpose, but another
+lab job's containers started or ended during or just around every run, so host load isn't controlled. 10 boots in a fixed order, 20 plays, after one pilot
+that isn't counted. The plan, the labels and the analysis were fixed before the first counted boot. No
+run was added, dropped or repeated. The two plays in a boot aren't independent, so these are counts,
+not a rate, and they can't be compared with the untraced runs or show whether tracing changes how
+often sound is lost.
+
+| | Plays | Buffers lost in the wav | Later overwrites in the trace |
+| --- | --- | --- | --- |
+| Clean (2.9943 s) | 14 | 0 | 0 |
+| Lossy (2.960-2.989 s) | 6, in 5 of the 10 boots | 20 (5, 1, 1, 3, 4 and 6) | 20 |
+
+In 4 of those boots the first play lost buffers, and in 2 the second (one boot in both). They came
+between 0.13 and 2.22 s into the play, and the ones in a play were within 0.13 s of each other.
+
+- *Observed, as planned.* In every play (clean or lossy) the guest loaded 526 buffers, 576,000 bytes.
+  The known pair before GO cost the usual 1,096 bytes. In each lossy play, the missing sound is as many
+  1,096-byte buffers as the trace shows overwritten later on. Every gap in the wav is at the same number of taken buffers
+  as an overwrite, and there are no other overwrites, no drops and no unloads. The bytes that the APC
+  took match the length of every wav to within 1.3 frames, so no buffer was lost after that. Every
+  lossy play had late loads (more than 0.5 ms after the codec ran dry, by its time rebuilt from the
+  `play_next` times) and a `cs4231_play_empty` before its end. No clean play had either: every load
+  there came at least 1.07 ms before the codec would have run dry. Both kinds show the same usual pace, 5.7 ms from one
+  `play_next` to the next load. The guest's `audiocs` interrupt count (1,050 for both plays) is the same
+  in every boot, as before.
+- *Observed, post hoc* (classified after the results). 19 of the 20 overwrites follow the same order.
+  The guest clears PI, `cs4231_play_empty` is traced, the guest loads a buffer, clears PMI (the only
+  one pending, from the CSR write's old value) and loads the next buffer over it. The second load
+  came 0.04-0.87 ms after the first, and the model took that one 0.2-51 ms later. The last one has no
+  `cs4231_play_empty` between the two takes: after a late load, PI is cleared and the next load
+  replaces it. All 20 came after the codec had run dry by that rebuilt time. One was only 0.36 ms late, which is within the
+  plan's +-0.5 ms where it doesn't say late or in time. Two more loads came after the codec had run dry and lost
+  nothing, because no second load came before they were taken. A late load alone didn't lose sound in those two.
+- *The model* (from its source). A load while the codec still plays is taken in the register write. After
+  the codec has run dry, it waits for the next audio callback, and another load before that replaces it
+  without an error. PMI also waits until an enabled PI is cleared, so when the guest is late, both its
+  interrupts and both its loads can come together, as in the 19.
+- *Inferred.* **In these plays our model lost the missing buffers: each was replaced by the next load before the model took it.**
+  That the guest's interrupt handler loads one buffer for each interrupt, whether the last one was
+  taken or not, fits the trace and the related public driver (SADA). Reads weren't traced, so the trace
+  doesn't show what the driver checked. Some takes came up to 51 ms after the load, well over the
+  audio callback's 10 ms period. That fits delays in QEMU's own timers as well as in the guest, but the
+  trace doesn't show the cause.
+- *Not known.* Why the loads came late: the guest, TCG, the host or its load. The
+  trace can't tell these apart. Whether the untraced losses (including Solaris 8's 2.863 s run) have
+  the same cause, though the three untraced Solaris 9 losses also fit buffer boundaries. Whether the
+  real APC holds one or two buffers, or how it handles a load this late, and so whether a real SS-5
+  would lose sound here. These runs tested no fix. The constant 5.7 ms is a separate loss, before
+  GO, in all 20 plays. It's another load that replaces one that hasn't been taken, but this
+  one doesn't need the guest to be late.
 
 **Trap 0x29 early in a Solaris 8 boot** (SS-5, pc `f0041298`; lab, 2026-12-01, published
 pve-qemu-kvm 11.1.3-4+wsh39). **The cause is open.** Each boot started from a fresh copy of the
