@@ -215,9 +215,8 @@ MATRICES = {
 # --export`, root password targets.DEFAULT_ROOT_PASSWORD), on the serial console with `-vga none`;
 # with a framebuffer (the last cases) the display shares SBus level 5 with the codec through an OR
 # gate (pve-qemu wsh/0030). Solaris 8 and 9 play through their audio mixer (16-bit stereo at
-# 48 kHz) and wait for the codec's autocalibration bit, which QEMU never sets (submodules/SPARC.md,
-# "Audio"): their command ends ~1 s late, and Solaris 8 under OpenBIOS lost samples in one of five
-# runs.
+# 48 kHz): their command ends ~1 s late, and Solaris 8 under OpenBIOS lost samples in one of five
+# runs; the cause of both is open (submodules/SPARC.md, "Audio").
 SOUND = {"SOUND": "1", "ROOT_PASSWORD": "wshlab"}
 MATRICES["sound"] = [
     ("sound-sunos414-openbios-ss5", "sunos-boot-disk.py", "install-sunos414-ss5.raw", None, SOUND),
