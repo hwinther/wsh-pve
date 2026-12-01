@@ -10,6 +10,7 @@ use warnings;
 
 use File::Temp qw(tempdir);
 use IO::Socket::UNIX;
+use JSON;
 use Socket qw(SOCK_STREAM);
 use Test::More;
 
@@ -397,7 +398,7 @@ subtest 'the API and its permissions' => sub {
     );
     local %vm_raw = (
         101 => $dbus,
-        102 => "name: second\nvga: std,display=dbus\n",
+        102 => "name: second\nvga: std,display=dbus\ndbus-display-uids: 500000\n",
         103 => "name: plain\nvga: std\n",
         104 => "${dbus}template: 1\n",
         105 => undef,
@@ -441,6 +442,10 @@ subtest 'the API and its permissions' => sub {
     is_deeply([map { $_->{ctid} } $status->{containers}->@*], [150], 'VM.Audit on one');
     is($status->{'hidden-containers'}, 1, 'one hidden');
     is(scalar(call('root@pam', 'status')->{containers}->@*), 2, 'root sees both');
+    # is_deeply() takes 150 and '150' for the same, but a client may not
+    my $json = JSON->new->canonical;
+    my $text = $json->encode(call('root@pam', 'status')->{containers});
+    like($text, qr/"ctid":150,.*"uid":300000,.*"ctid":151,/, 'numbers in the JSON of status');
 
     my $warned = '';
     local $SIG{__WARN__} = sub { $warned .= $_[0] };
@@ -452,6 +457,8 @@ subtest 'the API and its permissions' => sub {
     like(texts($vms->[0]), qr/container 150 /, 'the container the user may see is named');
     unlike(texts($vms->[0]), qr/151|400000/, 'the other one is not');
     is_deeply([map { $_->{vmid} } call('root@pam', 'vms')->@*], [101, 102], 'D-Bus VMs only');
+    $text = $json->encode(call('root@pam', 'vms')->[1]);
+    like($text, qr/"uids":\[500000\],"vmid":102\}/, 'and in the JSON of vms');
     is_deeply(
         [map { $_->{vmid} } call('root@pam', 'vms', all => 1)->@*],
         [101, 102, 103],

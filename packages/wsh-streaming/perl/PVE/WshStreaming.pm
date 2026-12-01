@@ -413,7 +413,7 @@ sub vm_row {
         running => $running ? 1 : 0,
         display => $now->{display},
         gl => $now->{gl},
-        uids => $now->{uids},
+        uids => [map { $_ + 0 } $now->{uids}->@*], # parse_uids() gives strings
         socket => $socket,
         issues => [],
     };

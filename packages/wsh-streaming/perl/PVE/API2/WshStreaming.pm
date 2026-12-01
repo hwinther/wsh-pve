@@ -49,7 +49,9 @@ my sub containers {
 
     my $cts = PVE::WshStreaming::containers();
     for my $ct (@$cts) {
-        $ct->{visible} = $rpcenv->check($authuser, "/vms/$ct->{ctid}", ['VM.Audit'], 1) ? 1 : 0;
+        # a copy: JSON gives a number that was used as text as a string
+        my $ctid = $ct->{ctid};
+        $ct->{visible} = $rpcenv->check($authuser, "/vms/$ctid", ['VM.Audit'], 1) ? 1 : 0;
     }
     return $cts;
 }
