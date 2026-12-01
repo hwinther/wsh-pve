@@ -951,7 +951,7 @@ index 830e8542..df18012b 100644
                      iconCls: 'fa fa-retweet',
 diff --git a/www/manager6/node/Streaming.js b/www/manager6/node/Streaming.js
 new file mode 100644
-index 00000000..139a182d
+index 00000000..52caa3b1
 --- /dev/null
 +++ b/www/manager6/node/Streaming.js
 @@ -0,0 +1,338 @@
@@ -1179,7 +1179,7 @@ index 00000000..139a182d
 +                        {
 +                            text: gettext('Running'),
 +                            dataIndex: 'running',
-+                            width: 80,
++                            width: 90,
 +                            renderer: Proxmox.Utils.format_boolean,
 +                        },
 +                        {
@@ -1191,7 +1191,7 @@ index 00000000..139a182d
 +                        {
 +                            text: gettext('Root UID on the node'),
 +                            dataIndex: 'uid',
-+                            width: 160,
++                            width: 168,
 +                            renderer: (value) => Ext.htmlEncode(value ?? Proxmox.Utils.unknownText),
 +                        },
 +                        {
@@ -1236,51 +1236,51 @@ index 00000000..139a182d
 +                        sorters: 'vmid',
 +                    },
 +                    columns: [
-+                        { text: 'VMID', dataIndex: 'vmid', width: 70, cellWrap: true },
++                        { text: 'VMID', dataIndex: 'vmid', width: 75, cellWrap: true },
 +                        {
 +                            text: gettext('Name'),
 +                            dataIndex: 'name',
-+                            width: 120,
++                            width: 110,
 +                            cellWrap: true,
 +                            renderer: Ext.htmlEncode,
 +                        },
 +                        {
 +                            text: gettext('Running'),
 +                            dataIndex: 'running',
-+                            width: 75,
++                            width: 88,
 +                            renderer: Proxmox.Utils.format_boolean,
 +                        },
 +                        {
 +                            text: gettext('Display'),
 +                            dataIndex: 'display',
-+                            width: 90,
++                            width: 85,
 +                            renderer: (value, _md, { data }) =>
 +                                Ext.htmlEncode(data.gl ? `${value} (GL)` : value),
 +                        },
 +                        {
 +                            text: gettext('Audio'),
 +                            dataIndex: 'audio',
-+                            width: 70,
++                            width: 73,
 +                            renderer: (value) => Ext.htmlEncode(value ?? '-'),
 +                        },
 +                        {
 +                            text: gettext('Container allowed'),
 +                            dataIndex: 'uid-ok',
-+                            width: 140,
++                            width: 144,
 +                            renderer: (value) =>
 +                                Ext.isDefined(value) ? Proxmox.Utils.format_boolean(value) : '-',
 +                        },
 +                        {
 +                            text: gettext('Bus'),
 +                            dataIndex: 'socket',
-+                            width: 55,
++                            width: 62,
 +                            renderer: Proxmox.Utils.format_boolean,
 +                        },
 +                        {
 +                            text: gettext('Issues'),
 +                            dataIndex: 'issues',
 +                            flex: 1,
-+                            minWidth: 280,
++                            minWidth: 270,
 +                            cellWrap: true,
 +                            sortable: false,
 +                            renderer: (issues) => PVE.node.Streaming.renderIssues(issues),
