@@ -1108,15 +1108,22 @@ the lab build above. No setting is shown to change the rate. The four events are
   nearest symbols (the guest's own `nm`) are `sys_trap`+0x1c for the pc and `cyclic_fire`+8 for
   `%l1`, where a trap leaves the interrupted pc.
 - *What the source shows* (QEMU 11.1.3 with the series to 0193). With traps disabled, a data access
-  whose table walk fails doesn't trap: `sparc_cpu_tlb_fill()` maps its page to
-  `0xffffffffffff0000`. The access then fails there as a bus error (trap 0x29), and any trap while
-  traps are disabled stops QEMU. A bus error on a good translation, or an ASI access, would end the
-  same way; the address in the trace rules those out for the two traced crashes. Such a write alone
-  isn't fatal: the hung boot's trace below has some too (in no-fault mode, which also uses this
-  mapping, it doesn't trap). The address's low 12 bits are the guest's; that it is `fbe19fa4` comes
-  from `%l7`, not from the trace. The trace events show interrupts raised, not taken.
-- *Not known.* Why the page has no translation, and why only in some boots. A guess, not tested: a
-  data fault in `cyclic_fire` on a stack that had run into the unmapped page below it, then
+  whose translation fails doesn't trap: `sparc_cpu_tlb_fill()` maps its page to
+  `0xffffffffffff0000`. That happens when the table walk finds no valid entry or can't be done, and
+  also when the page is mapped but the access isn't permitted (here, a write): `get_physical_address()`
+  sets that address before the walk, and its permission check returns before the page's own address
+  is set. The access then fails there as a bus error (trap 0x29), and any trap while traps are
+  disabled stops QEMU. The mapping stays until the TLB drops it, so an earlier access may have made
+  it. So the traces show that a write went through such a mapping. They don't show that the page had
+  no translation. A bus error on a good translation, or an ASI access, would end the same way; the
+  address in the trace rules those out for the two traced crashes. Such a write alone isn't fatal:
+  the hung boot's trace below has some too (in no-fault mode, which also uses this mapping, it
+  doesn't trap). The address's low 12 bits are the guest's; that it is `fbe19fa4` comes from `%l7`,
+  not from the trace. The trace events show interrupts raised, not taken.
+- *Not known.* Whether the page has no translation or just can't be written, which access made the
+  mapping, and why only in some boots. The traces have neither the page table entry nor the fault
+  status. A guess, not tested: a data fault in `cyclic_fire` on a stack that had run into an
+  unmapped (or write-protected) page below it, then
   `sys_trap` storing its frame there (`%i6` is `fbe19fe0`, `%l7` 0xa8 lower, `%o6` `fbe1a360`). No
   crash was caught with `int`, so the traps before it are not known. Whether `wsh/0017` or any other
   change matters wasn't tested. Nothing links this to the crashes at `f00412f4` in this file: they
