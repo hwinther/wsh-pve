@@ -329,6 +329,51 @@ test.describe('the panel with answers made here', () => {
     expect(await covered()).toBe(false)
   })
 
+  for (const all of [false, true]) {
+    test(`says why the table of VMs is empty, "Show all VMs" ${all ? 'on' : 'off'}`, async ({ page }) => {
+      const check = { fix: 'Install it', id: 'qemu-server', ok: 0, text: 'qemu-server is too old' }
+      const supported = { data: status, success: 1 }
+      const unsupported = { data: { ...status, checks: [check], supported: 0 }, success: 1 }
+      const none = page.getByText('No VM with the D-Bus display to show on this node')
+      const unchecked = page.getByText('Cannot check the VMs, see the failed check under Status')
+      const row = page.locator('.x-grid-cell:visible').filter({ hasText: 'vm-101' })
+      const reload = page.getByRole('button', { name: 'Reload' })
+
+      await answer(page, unsupported)
+      await openPanel(page)
+      await expect(page.getByText(check.text)).toBeVisible()
+      await page.getByLabel('Show all VMs').setChecked(all)
+      await reload.click()
+      await expect(unchecked).toBeVisible()
+      await expect(none).toHaveCount(0)
+
+      // the table stays empty, only its text changes
+      await answer(page, supported)
+      const vmsCall = page.waitForRequest(/\/wsh-streaming\/vms/)
+      await reload.click()
+      expect(new URL((await vmsCall).url()).searchParams.get('all')).toBe(all ? '1' : '0')
+      await expect(none).toBeVisible()
+      await expect(unchecked).toHaveCount(0)
+
+      await answer(page, unsupported)
+      await reload.click()
+      await expect(unchecked).toBeVisible()
+      await expect(none).toHaveCount(0)
+
+      // and the same when there were VMs in between
+      await answer(page, supported, { data: [vm(101)], success: 1 })
+      await reload.click()
+      await expect(row).toBeVisible()
+      await expect(unchecked).toHaveCount(0)
+
+      await answer(page, unsupported)
+      await reload.click()
+      await expect(unchecked).toBeVisible()
+      await expect(row).toHaveCount(0)
+      await expect(none).toHaveCount(0)
+    })
+  }
+
   test('the tables fit at 1400x900 and lose no text', async ({ page }) => {
     await page.setViewportSize({ height: 900, width: 1400 })
     const uids = Array.from({ length: 12 }, (_, i) => 100000 * (i + 1)).join(';')
