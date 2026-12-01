@@ -3080,7 +3080,7 @@ CD has the packages in `/Solaris_2.5.1` (not `/Solaris_2.5.1/Product`);
 `/dev/fbs/tcx0` and `/dev/fb` and OpenWindows runs (1024x768), and a later normal boot keeps them and
 runs X. TCX at 24 bits wasn't tried.
 
-**Shutdown: what decides about a manual fsck is the install, not the stop.**
+**Shutdown: in these runs a manual fsck took both the install's damage and a stop under load.**
 
 *A fresh install's `/` is already inconsistent.* A full `fsck -n` of the unmounted image (a second,
 read-only disk) right after the installer, before the first boot, finds on `/` (exit 36) and nothing
