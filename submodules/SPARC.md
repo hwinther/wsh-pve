@@ -990,8 +990,8 @@ the automation shows that the hand runs didn't:
     `audiocs` driver (Solaris 8; not Solaris 9's). With ACI set after MCE, a traced run still made
     about 400,000 polling reads. In a lab build that also set PUR and ACI, the poll with PEN on ended
     early, but the command was still late. PUR and ACI are not in 0194 or 0195: neither has been
-    checked against the datasheet or hardware. **The cause of the lost samples is still open**; for
-    the delay, see below.
+    checked against the datasheet or hardware. For the lost samples (traced on Solaris 9) and the
+    delay, see below.
 
   With and without the I3 fix (lab, 2026-11-30, QEMU 11.1.3 with the series to 0193 or to 0195, from
   the same tree and configure options; firmware from the published wsh39 package; Solaris 8, no
@@ -1062,12 +1062,65 @@ no large one shows. The traces have the codec's and the APC's register writes, `
   that gap (0.39-0.47 s), so other first-use costs add to it. **Not known:** what a real SS-5 does
   in those waits. Two come before anything has played since the resets, so PUR may not be set there
   either.
-- *The lost samples.* **Observed:** no traced run lost sound in the middle of the tone, and no trace
-  shows a later overwrite, so the traces can't explain the loss. But **Solaris 9 lost one buffer in
+- *The lost samples* (traced later, below). **Observed:** none of these 5 traced runs lost sound in
+  the middle of the tone, and none of their traces shows a later overwrite, so they can't explain the loss. But **Solaris 9 lost one buffer in
   3 of its 6 untraced plays** (2 of 3 boots; 1.0, 2.0 and 1.9 s into the tone; the length and the
   half periods fit exactly one 274-frame buffer). Before this, the loss had only been seen with
   Solaris 8, which lost nothing in these 10 plays. The guest's interrupt count for `audiocs` is the
-  same in lossy and normal boots. Too few runs for rates, and nothing shows what causes the loss.
+  same in lossy and normal boots. Too few runs for rates, and nothing here shows what causes the loss.
+
+**Ten traced boots with two plays each** (lab, 2026-12-01, Solaris 9, measurement only). The same package, disk,
+firmware and scenario as above, and the same four trace events; compared with the earlier one-play
+traced runs, only the paths in QEMU's command line differ. No load was added on purpose, but another
+lab job's containers started or ended during or just around every run, so host load isn't controlled. 10 boots in a fixed order, 20 plays, after one pilot
+that isn't counted. The plan, the labels and the analysis were fixed before the first counted boot. No
+run was added, dropped or repeated. The two plays in a boot aren't independent, so these are counts,
+not a rate, and they can't be compared with the untraced runs or show whether tracing changes how
+often sound is lost.
+
+| | Plays | Buffers lost in the wav | Later overwrites in the trace |
+| --- | --- | --- | --- |
+| Clean (2.9943 s) | 14 | 0 | 0 |
+| Lossy (2.960-2.989 s) | 6, in 5 of the 10 boots | 20 (5, 1, 1, 3, 4 and 6) | 20 |
+
+In 4 of those boots the first play lost buffers, and in 2 the second (one boot in both). They came
+between 0.13 and 2.22 s into the play, and the ones in a play were within 0.13 s of each other.
+
+- *Observed, as planned.* In every play (clean or lossy) the guest loaded 526 buffers, 576,000 bytes.
+  The known pair before GO cost the usual 1,096 bytes. In each lossy play, the missing sound is as many
+  1,096-byte buffers as the trace shows overwritten later on. Every gap in the wav is at the same number of taken buffers
+  as an overwrite, and there are no other overwrites, no drops and no unloads. The bytes that the APC
+  took match the length of every wav to within 1.3 frames, so no buffer was lost after that. Every
+  lossy play had late loads (more than 0.5 ms after the codec ran dry, by its time rebuilt from the
+  `play_next` times) and a `cs4231_play_empty` before its end. No clean play had either: every load
+  there came at least 1.07 ms before the codec would have run dry. Both kinds show the same usual pace, 5.7 ms from one
+  `play_next` to the next load. The guest's `audiocs` interrupt count (1,050 for both plays) is the same
+  in every boot, as before.
+- *Observed, post hoc* (classified after the results). 19 of the 20 overwrites follow the same order.
+  The guest clears PI, `cs4231_play_empty` is traced, the guest loads a buffer, clears PMI (the only
+  one pending, from the CSR write's old value) and loads the next buffer over it. The second load
+  came 0.04-0.87 ms after the first, and the model took that one 0.2-51 ms later. The last one has no
+  `cs4231_play_empty` between the two takes: after a late load, PI is cleared and the next load
+  replaces it. All 20 came after the codec had run dry by that rebuilt time. One was only 0.36 ms late, which is within the
+  plan's +-0.5 ms where it doesn't say late or in time. Two more loads came after the codec had run dry and lost
+  nothing, because no second load came before they were taken. A late load alone didn't lose sound in those two.
+- *The model* (from its source). A load while the codec still plays is taken in the register write. After
+  the codec has run dry, it waits for the next audio callback, and another load before that replaces it
+  without an error. PMI also waits until an enabled PI is cleared, so when the guest is late, both its
+  interrupts and both its loads can come together, as in the 19.
+- *Inferred.* **In these plays our model lost the missing buffers: each was replaced by the next load before the model took it.**
+  That the guest's interrupt handler loads one buffer for each interrupt, whether the last one was
+  taken or not, fits the trace and the related public driver (SADA). Reads weren't traced, so the trace
+  doesn't show what the driver checked. Some takes came up to 51 ms after the load, well over the
+  audio callback's 10 ms period. That fits delays in QEMU's own timers as well as in the guest, but the
+  trace doesn't show the cause.
+- *Not known.* Why the loads came late: the guest, TCG, the host or its load. The
+  trace can't tell these apart. Whether the untraced losses (including Solaris 8's 2.863 s run) have
+  the same cause, though the three untraced Solaris 9 losses also fit buffer boundaries. Whether the
+  real APC holds one or two buffers, or how it handles a load this late, and so whether a real SS-5
+  would lose sound here. These runs tested no fix. The constant 5.7 ms is a separate loss, before
+  GO, in all 20 plays. It's another load that replaces one that hasn't been taken, but this
+  one doesn't need the guest to be late.
 
 **Trap 0x29 early in a Solaris 8 boot** (SS-5, pc `f0041298`; lab, 2026-12-01, published
 pve-qemu-kvm 11.1.3-4+wsh39). **The cause is open.** Each boot started from a fresh copy of the
@@ -3218,12 +3271,9 @@ FILE SYSTEM STATE IN SUPERBLOCK IS WRONG
 
 `DIR I=... CONNECTED. PARENT WAS I=54657`, and inode 54657 is `/var/sadm/pkg/SUNWcsr`; what fsck
 connects to `lost+found` is patch backout data (`#15618/104560-01/undo.Z`) and an empty directory.
-The stored `sol251-ss5` (`ss5.bin`) and `sol251-ss20` (OpenBIOS) disks, installed on other machines and
-firmware, have the same kind of damage on `/` only (unreferenced directories, inode 15618 on all three
-disks; 54657 is `SUNWcsr` there too, but their old parents weren't looked up), so it isn't the
-SS-600MP or its PROM. The directories date from the install (the Maintenance Update is most of it),
-so its patch scripts are a plausible cause, but that is a guess: no install without the update, no real machine and no other QEMU was compared, so a fault in QEMU that all three machines
-share isn't ruled out. Solaris doesn't show it, because the superblock says `clean` or `stable` and a
+The stored `sol251-ss5` (`ss5.bin`) and `sol251-ss20` (OpenBIOS) disks have it too, so it isn't only
+the SS-600MP or its PROM. The cause isn't known ("What the 2.5.1 11/97 install leaves on `/`", below).
+Solaris doesn't show it, because the superblock says `clean` or `stable` and a
 boot's `fsck -p` (preen) skips such a file system; `fsck -m` and the flags say nothing about it either.
 So for the tests below the base was made again: a copy of the installed system (with the ttya login
 and the cg3's `/dev/fb`), `fsck -y` twice on the unmounted copy, and a full `fsck -n` in a separate
@@ -3292,6 +3342,89 @@ nothing either; under a write load neither left a consistent disk (`init 0` unde
 checks its `/`. To fix it beforehand, run `fsck -y` on the unmounted `/` from another system; that was
 done with the disk as a second disk of another 2.5.1 system, not from the CD, and the two directories
 end up in `lost+found`.
+
+### What the 2.5.1 11/97 install leaves on `/` (sun4m, 2026-12-01)
+
+**Result: the cause isn't known.** Two fresh SS-5 installs left the same lost directories. In the second, the
+log of the disk writes QEMU accepted has the changes that make up the damage, so none of those writes had
+to be lost. It doesn't show which program made them, or whether the data was already wrong when QEMU
+accepted it: faults in the CPU, MMU or DMA emulation and a Solaris kernel bug aren't ruled out. Nothing
+was compared with real hardware. Lab only (not PVE): published
+pve-qemu-kvm 11.1.3-4+wsh39 (`dpkg -V` clean); the stored disks come from other builds (SS-5 wsh21,
+SS-20 wsh25, sun4u wsh12; the older hand-made disk's isn't known).
+
+*Which disks (observed).* A read-only `fsck -n` from another Solaris (2.5.1 for 2.1-2.5.1, 2.6 for 2.6,
+9 for 7-9; sun4u disks attached to the SS-5 over SCSI), nothing of the image mounted during the check, and
+a separate reader of the inodes and directory blocks:
+
+| Disks | `/` | Other installed UFS file systems |
+| --- | --- | --- |
+| 2.5.1 11/97: SS-600MP and two new SS-5 installs (before their first boot), an older hand-made disk (marked as mounted on `/a`, so probably not booted), stored SS-5 and SS-20 | exit 36 | 0 |
+| 2.5.1 11/97 sun4u (IDE); 2.1-2.5 and 2.6 (sun4m, and 2.6 on sun4u) | 0 | 0 |
+| 7, 8 and 9 (sun4m and sun4u) | 0 (7 sun4u with 7's own fsck: 9's stops with exit 39) | 0 |
+
+Solaris 8 also has an old mini-root left in its swap slice (fsck exits 36 or 39 there); it isn't an installed
+file system. Not checked: Solaris 10, Tribblix and SunOS 4. Sun4u also has another kernel and other packages,
+so that clean disk doesn't single out the ESP.
+
+*What is lost (observed).* On each damaged disk `SUNWcsr` (inode 54657) has lost two directories; both
+still have it as `..`:
+
+| | First | Second |
+| --- | --- | --- |
+| Inode | 15618, the old `save`, with `104560-01/undo.Z` (inodes 39 and 151 on the SS-600MP, 23595 and 23601 on the others; 31563-31642 bytes, the same on the stored SS-5 and SS-20) | 23664 (SS-20: 39055), empty |
+| Link count | 2 (3 would fit) | 1 |
+
+`SUNWcsr` has link count 5, where 3 fits. Its block holds `install` and `pkginfo`; the name `save` is left
+only in unused space. The inode times fall in the Maintenance Update: the first at its second install of
+104560-01 (now without backout data; the first install, before the update, kept some), the second at
+104628-05. That is from the patch records or logs, which weren't compared on the second new install. It is a
+correlation. Inode numbers are reused, so a number by itself doesn't identify a lost directory.
+
+*The log (observed).* The second install ran with QEMU's `blklogwrites` node on its disk (34,156 entries;
+the disk's `-drive` replaced by `file`, `raw` and `blklogwrites` nodes; scratch scripts, not in the repository).
+Replaying them onto the template's image gives exactly the final image (the whole 3 GiB compared). The method
+was checked before on a small run with known writes. In the log's order:
+
+1. Inode 15618 goes from link count 3 to 2, with a new ctime.
+2. `SUNWcsr`'s inode is written with new times, but its link count stays 4.
+3. Its directory block is written without `save`.
+4. 23664 is first logged as a directory with link count 1, and only then `SUNWcsr`'s link count goes to 5.
+   No write of that block has a second `save`.
+
+*Inference.* This fits `unlink(2)` of a directory as root, which by a search summary of its man page does
+no cleanup (the page itself wasn't read); the call wasn't seen. The order is that of the writes to the disk,
+not of the guest's operations, and the log has no times, reads or process names. It shows what QEMU accepted, not
+whether it was what the guest meant to write.
+
+*Scripts (read as text; binaries weren't looked into).* The CD's finish script installs 104560-01 and
+105256-01, then runs `install_mu`, which installs patches with `installpatch` (it runs `pkgadd`). No
+`unlink` was found in the eight `installpatch` copies that could be read, and the `rm -r` lines in the
+`SUNWcsr` scripts of 104560-01 and 103640-12 remove a patch's or a build directory, not `save` itself. The
+other patches' scripts and all of `install_mu` weren't read in full, so a script isn't ruled out. Whether the
+installer has a supported way to leave the update out isn't known, and no install without it was made.
+`installpatch[101]: SUNWcsr/save:  not found` is on the console of all three install runs looked at: probably a
+later patch's failed `cd` into the missing directory, so a sign of the damage rather than its cause.
+
+*Replays (negative).* On disposable copies, in the CD's miniroot on the SS-5 (`solaris-miniroot.py`),
+each audited afterwards:
+
+| Runs | What ran | `/` |
+| --- | --- | --- |
+| 2, and 1 under `truss` | 104560-01's `installpatch` as the update runs it, on a repaired disk with `save` put back and its package record edited. Of the trace, only lines naming `SUNWcsr`, `save` or `I-Lock` were read: no `unlink` of `save` | 0 |
+| 2 | the update's own `install_mu` command, on a repaired copy of an image taken while QEMU was paused as the update started; both patches ran | 0 |
+| 3 | controls: the same mounts without the command | 0 |
+
+This doesn't clear the update: the replays started from a shell, on repaired disks with normal mounts. In the
+images of the first new install taken while QEMU was paused, all three file systems have `fs_clean` 0xfe, the
+value `_solaris_fb.py` names `suspended`. What sets it, and whether it matters, isn't known. Those images
+miss the guest's unwritten data, so fsck findings in them are no evidence of damage by themselves.
+The first new install was paused for them, the second wasn't.
+
+*What to do.* Nothing new is recommended. `fsck -y` twice on the unmounted file systems, run from another 2.5.1 system, then a
+clean `fsck -n` in a separate boot: done on a copy of the stored SS-5 disk and on the paused image. Neither
+was booted afterwards. Next, if it is picked up: find the program in a real damaged install (a system call
+trace from inside the installer), and make an install without the update if there is a supported way.
 
 ### SPARCstation LX with its own PROM (lab only)
 
