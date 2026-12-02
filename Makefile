@@ -37,7 +37,9 @@ DOCKER_TTY := $(if $(DEBUG_SHELL),-it,)
 
 QEMU_SERVER_FILES := PVE/QemuServer.pm PVE/QemuServer/Helpers.pm PVE/QemuServer/Drive.pm PVE/QemuServer/DriveDevice.pm PVE/QemuServer/Machine.pm PVE/QemuServer/PCI.pm PVE/QemuServer/USB.pm PVE/QemuServer/Network.pm PVE/QemuServer/Blockdev.pm PVE/QemuConfig.pm PVE/API2/Qemu.pm
 PVE_STORAGE_FILES := PVE/Storage.pm PVE/Storage/Plugin.pm PVE/Storage/DirPlugin.pm PVE/Storage/NFSPlugin.pm PVE/Storage/CIFSPlugin.pm PVE/Storage/BTRFSPlugin.pm PVE/Storage/CephFSPlugin.pm PVE/API2/Storage/Status.pm
-PVE_MANAGER_FILES := manager6/pvemanagerlib.js css/ext6-pve.css
+PVE_MANAGER_FILES := manager6/pvemanagerlib.js
+# The WSH colour themes, linked into proxmox-widget-toolkit's themes directory (pveproxy's /pwt/themes/)
+PVE_MANAGER_THEME_FILES := theme-wsh-light.css theme-wsh-dark.css theme-wsh-auto.css wsh-icons.css wsh-icons-dark.css
 PATCH_SUBMODULES := pve-manager pve-qemu qemu-server pve-storage
 CURRENT_DIR = $(shell pwd)
 BRANCH_NAME := local_patches
@@ -316,6 +318,20 @@ dev-links:
 			$(ECHO) "INFO: Creating symlink to $$symlink_path"; \
             ln -s "$(CURRENT_DIR)/submodules/pve-manager/www/$$item" "$$symlink_path"; \
         fi; \
+	done
+
+	$(Q)for item in $(PVE_MANAGER_THEME_FILES); do \
+		symlink_path="/usr/share/javascript/proxmox-widget-toolkit/themes/$$item"; \
+		if [ -L "$$symlink_path" ]; then \
+			$(ECHO) "INFO: $$symlink_path is already a symlink"; \
+		elif [ -e "$$symlink_path" ]; then \
+			$(ECHO) "INFO: $$symlink_path exists but is not a symlink"; \
+			rm -f "$$symlink_path"; \
+		fi; \
+		if [ ! -e "$$symlink_path" ]; then \
+			$(ECHO) "INFO: Creating symlink to $$symlink_path"; \
+			ln -s "$(CURRENT_DIR)/submodules/pve-manager/www/themes/$$item" "$$symlink_path"; \
+		fi; \
 	done
 
 .PHONY: dev
