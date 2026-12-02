@@ -1,0 +1,72 @@
+#!/usr/bin/make -f
+# The build tree is assembled by packages/wsh-wolf/build.sh: Wolf at the pinned commit with our
+# patches (wolf/), Boost's CMake source release (boost/), gst-interpipe (gst-interpipe/), each of
+# Wolf's FetchContent dependencies under deps/<FetchContent name>, third-party.txt, this debian/ and
+# a generated debian/changelog. Nothing is fetched here: CMake runs with
+# FETCHCONTENT_FULLY_DISCONNECTED, a FETCHCONTENT_SOURCE_DIR_<NAME> for each directory in deps/, and
+# policy CMP0170 (a dependency that isn't provided is an error, not an empty directory).
+#
+# The build is that of e2e/streaming/Dockerfile's wolf-build stage, with Debian's build flags
+# (without -g: there is no -dbgsym package) and private paths:
+#   1. Boost, static and position independent, the libraries Wolf uses, installed into
+#      debian/build/boost-root with the headers of the rest (Wolf's dependencies use some)
+#   2. Wolf against it (BoostConfig from CMAKE_PREFIX_PATH), static libraries, only the target wolf
+#   3. gst-interpipe with meson, its plugin into /usr/lib/wsh-wolf/gstreamer-1.0
+export DEB_BUILD_MAINT_OPTIONS = hardening=+all
+export DEB_CFLAGS_MAINT_STRIP = -g
+export DEB_CXXFLAGS_MAINT_STRIP = -g
+DPKG_EXPORT_BUILDFLAGS = 1
+include /usr/share/dpkg/buildflags.mk
+
+JOBS = $(patsubst parallel=%,%,$(filter parallel=%,$(DEB_BUILD_OPTIONS)))
+NINJA = ninja $(if $(JOBS),-j $(JOBS))
+B = $(CURDIR)/debian/build
+BOOST_LIBRARIES = log;container;locale;process;align;json;system;filesystem;thread;asio
+FETCHCONTENT_DIRS = $(foreach d,$(notdir $(wildcard $(CURDIR)/deps/*)),\
+	-DFETCHCONTENT_SOURCE_DIR_$(shell echo '$(d)' | tr '[:lower:]' '[:upper:]')=$(CURDIR)/deps/$(d))
+
+%:
+	dh $@
+
+override_dh_auto_configure:
+
+override_dh_auto_build:
+	cmake -S boost -B $(B)/boost -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
+		-DCMAKE_POSITION_INDEPENDENT_CODE=ON -DBOOST_ENABLE_PYTHON=OFF \
+		'-DBOOST_INCLUDE_LIBRARIES=$(BOOST_LIBRARIES)' -DCMAKE_INSTALL_PREFIX=$(B)/boost-root
+	$(NINJA) -C $(B)/boost
+	cmake --install $(B)/boost
+	for d in boost/libs/*/include boost/libs/*/*/include; do \
+		[ ! -d "$$d/boost" ] || cp -r --update=none "$$d/boost" $(B)/boost-root/include/ || exit 1; \
+	done
+	cmake -S wolf -B $(B)/wolf -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
+		-DBUILD_SHARED_LIBS=OFF -DADD_STACKTRACE_INFO=OFF -DBUILD_FAKE_UDEV_CLI=OFF \
+		-DBoost_USE_STATIC_LIBS=ON -DCMAKE_PREFIX_PATH=$(B)/boost-root \
+		-DFETCHCONTENT_FULLY_DISCONNECTED=ON -DCMAKE_POLICY_DEFAULT_CMP0170=NEW \
+		$(FETCHCONTENT_DIRS)
+	$(NINJA) -C $(B)/wolf wolf
+	meson setup $(B)/interpipe gst-interpipe --prefix=/usr --libdir=lib/wsh-wolf --buildtype=plain \
+		-Denable-gtk-doc=false -Dtests=disabled
+	$(NINJA) -C $(B)/interpipe
+
+# Wolf's tests are not built (BUILD_TESTING=OFF); packages/wsh-wolf/test.sh tests the package
+override_dh_auto_test:
+
+override_dh_auto_install:
+	install -D -m 0755 $(B)/wolf/src/moonlight-server/wolf debian/wsh-wolf/usr/lib/wsh-wolf/wolf
+	# Wolf's default configuration as its build generates it (a C++ raw string around the TOML);
+	# e2e/streaming/wolf-config.py reads it that way
+	install -D -m 0644 wolf/src/moonlight-server/state/default/config.include.toml \
+		debian/wsh-wolf/usr/share/wsh-wolf/config.include.toml
+	DESTDIR=$(CURDIR)/debian/wsh-wolf meson install -C $(B)/interpipe --no-rebuild
+
+override_dh_auto_clean:
+	rm -rf $(B)
+
+# dh_clean deletes files by name (*.orig, *-stamp, TAGS, ...) anywhere in the tree: not in the
+# fetched sources
+override_dh_clean:
+	dh_clean -Xboost/ -Xwolf/ -Xdeps/ -Xgst-interpipe/
+
+# Built without debug information (above): nothing for dwz
+override_dh_dwz:

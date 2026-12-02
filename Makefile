@@ -638,6 +638,22 @@ wsh-qemu-rdp:
 		-e WSH_QEMU_RDP_VERSION -e WSH_QEMU_RDP_COMMIT -e WSH_QEMU_RDP_EPOCH -e JOBS \
 		wsh-qemu-rdp-build /src/packages/wsh-qemu-rdp/build.sh /out
 
+# The optional wsh-wolf package (packages/wsh-wolf): Wolf, the Moonlight server of Games on Whales,
+# for the streaming container of a node, with static Boost and the interpipe elements, all at the
+# pins in packages/wsh-wolf/upstream.env (Wolf's FetchContent dependencies fetched ahead: the build
+# itself fetches nothing); built in a plain Debian 13 image into build/wsh-wolf/ with lintian at the
+# end. Its version comes from git (packages/wsh-wolf/version.sh), so it needs the full history and
+# no changelog. JOBS limits the parallel compile jobs. packages/wsh-wolf/test.sh tests the result.
+.PHONY: wsh-wolf
+wsh-wolf:
+	$(Q)eval "$$(packages/wsh-wolf/version.sh | sed 's/^/export /')"; \
+	$(ECHO) "INFO: building wsh-wolf $$WSH_WOLF_VERSION"; \
+	$(DOCKER) build -f packages/wsh-wolf/build.Dockerfile -t wsh-wolf-build packages/wsh-wolf && \
+	mkdir -p build/wsh-wolf && \
+	$(DOCKER) run --rm $(DOCKER_ARG) -v "$(CURRENT_DIR):/src:ro" -v "$(CURRENT_DIR)/build/wsh-wolf:/out" \
+		-e WSH_WOLF_VERSION -e WSH_WOLF_COMMIT -e WSH_WOLF_EPOCH -e JOBS \
+		wsh-wolf-build /src/packages/wsh-wolf/build.sh /out
+
 # The optional wsh-gst-qemu-dbus package (packages/wsh-gst-qemu-dbus): the GStreamer plugin qemudbus
 # (qemudbussrc, qemudbusaudiosrc: the picture and sound of a VM's D-Bus display) and the input
 # bridge qemu-dbus-input, for a streaming server on the node; our own code (C, meson), built in a
@@ -731,6 +747,7 @@ help:
 	@echo "  wsh-lab:                 Build the optional wsh-lab package (the sparc lab) into build/wsh-lab"
 	@echo "  wsh-openglide:           Build the optional wsh-openglide package (Glide host libraries for 3dfx) into build/wsh-openglide"
 	@echo "  wsh-qemu-rdp:            Build the optional wsh-qemu-rdp package (RDP server for the D-Bus display) into build/wsh-qemu-rdp"
+	@echo "  wsh-wolf:                Build the optional wsh-wolf package (Wolf, the Moonlight server, for a streaming container) into build/wsh-wolf"
 	@echo "  wsh-gst-qemu-dbus:       Build the optional wsh-gst-qemu-dbus package (GStreamer sources and input bridge for the D-Bus display) into build/wsh-gst-qemu-dbus"
 	@echo "  wsh-streaming:           Build the optional wsh-streaming package (API of the Streaming panel) into build/wsh-streaming"
 	@echo ""
