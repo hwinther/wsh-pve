@@ -3371,6 +3371,17 @@ checks its `/`. To fix it beforehand, run `fsck -y` on the unmounted `/` from an
 done with the disk as a second disk of another 2.5.1 system, not from the CD, and the two directories
 end up in `lost+found`.
 
+*For a controlled repeat (not run yet).* In the runs above, `LOAD=1` started OpenWindows and the write
+loop together, so they can't tell the two apart. `solaris-stop.py` now has separate `OPENWIN=1` and
+`WRITES=1` (`LOAD=1` is still both), `LOAD_STOP=<s>` (the loop killed that long before Stop-A, checked
+with `ps`, no `sync` of our own), `FRAMES_BEFORE=<s>`, `SNAPSHOTS=1` (`info registers`, `info
+blockstats` and `info qtree` before Stop-A, at `ok`, 20 s after `sync` and paused at the reset, plus the
+guest's `ps -ef` and the loop's progress just before Stop-A), `END_AT_RESET=1` (copy the image at the
+reset, record its superblocks, no next boot) and `RUN_ID` (hashes, package, commit and host data in
+`result.json`). `stop_runs.py` runs a fixed order of such runs and refuses anything outside it. All of
+it is off by default; nothing has been run with it yet (`e2e/sparc/README.md`, "Framebuffer and
+shutdown tests").
+
 ### What the 2.5.1 11/97 install leaves on `/` (sun4m, 2026-12-01)
 
 **Result: the cause isn't known.** Two fresh SS-5 installs left the same lost directories. In the second, the
