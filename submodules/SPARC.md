@@ -1118,9 +1118,66 @@ between 0.13 and 2.22 s into the play, and the ones in a play were within 0.13 s
   trace can't tell these apart. Whether the untraced losses (including Solaris 8's 2.863 s run) have
   the same cause, though the three untraced Solaris 9 losses also fit buffer boundaries. Whether the
   real APC holds one or two buffers, or how it handles a load this late, and so whether a real SS-5
-  would lose sound here. These runs tested no fix. The constant 5.7 ms is a separate loss, before
+  would lose sound here. These runs tested no fix; E5a below tested a change in the model. The constant 5.7 ms is a separate loss, before
   GO, in all 20 plays. It's another load that replaces one that hasn't been taken, but this
   one doesn't need the guest to be late.
+
+**Two loads before GO: a lab experiment (E5a, not in the series)** (lab, 2026-12-02; QEMU 11.1.3 with the
+series to 0193, built as a control and as the same built tree with one change to `hw/audio/cs4231.c`, so
+only that object differs). The change: when the current playback registers are empty and no PI is due, a
+nonzero next count moves the pair into them at once, so a second load waits in the next registers instead
+of replacing the first. Nothing starts, is fetched or raises PI before the codec asks for samples. PD stays
+clear and PMI is held back until that buffer starts, as for one waiting pair. A zero next count drops a
+moved buffer, and so does a zero current count. The buffer's PI is due "when the codec starts it", kept in
+the existing PI time, so there is no new migrated field (an older QEMU can't take a stream in that state).
+What the real APC does with two loads isn't known, so this shows only what the change does in our model.
+It is a test build, not a fix: nothing here is in the series.
+
+- *qtests* (lab only): 23 cases cover two loads before GO, before PEN, while paused, after a dry codec (in
+  the traced order: PI cleared, PMI, load, PMI cleared, load), a third load with both slots full, migration
+  with both loaded, a zero current count, and the stops, resets and pauses around them. The 14 that
+  describe the change (11, and 3 added later for a zero current count) fail on the control and on the
+  published wsh39 package with the same messages, and pass with it. All existing CS4231 and APC cases pass
+  on all three. Two known limits are cases of their own:
+  - With short buffers loaded at each PI, the buffer loaded at the pair's first PI is taken while the
+    second one's PI is due, and gets no PI of its own: 10 buffers played, 9 PIs.
+  - With buffers longer than the 50 ms taken ahead, a load at the first PI replaces the second buffer.
+    Before the change, the first one was lost.
+- *96 boots, builds alternating* (OpenBIOS unless stated, a fresh copy of the stored disk each boot, traced
+  except the matrix's other cases; the plan and the analysis were fixed before the first counted boot):
+
+| Guest | Boots (control / change) | Control | With the change |
+| --- | --- | --- | --- |
+| Solaris 9, two plays | 10 / 10 | 17 plays 2.9943 s; 3 plays lossy (3, 3 and 4 buffers replaced after late double loads, at exactly the positions where the wav is cut) | all 20 plays 3.000 s, nothing lost |
+| Solaris 8, one play | 10 / 10 | 10 plays 2.9943 s | 9 plays 3.000 s; one boot (`c02-t`) stopped QEMU with `Trap 0x29` (pc `f0041298`) after the kernel banner, before any sound |
+| Solaris 8, `ss5.bin` | 10 / 10 | 10 plays 2.9943 s | 10 plays 3.000 s |
+| SunOS 4.1.4 | 10 / 10 | all pass, 3.000 s | the same |
+| Solaris 2.5.1 and 2.6 (OpenBIOS and `ss5.bin`), 7, 2.6 with cg3, cg3 + X, TCX + X | 8 / 8 (once each) | all pass | all pass |
+
+- *Observed.* Under the control, all 40 Solaris 8 and 9 plays lost the 1,096-byte buffer of the pair
+  before GO. With the change, none of the 39 did: every play took all 526 buffers (576,000 bytes). In 5
+  of the changed plays (all Solaris 9) the guest's loads came after the codec had run dry, and 12 loads
+  waited behind another; all of them were taken. Under the control, the same pattern replaced buffers.
+  3 of 10 control boots and 0 of 10 changed boots lost sound in the middle of a tone (Solaris 9). Under
+  the control, PIs cleared equal buffers taken in every play. With the change the guest cleared fewer PIs
+  than buffers taken in every play: one fewer in 34 plays (none of them with late loads), 2, 2, 2, 5 and 6
+  fewer in the 5 plays with late double loads. That is the change's cost. SunOS 4.1.4 never had a load
+  waiting behind another, and its loads, takes and PIs are the same under both builds. One Solaris 8
+  control trace has a garbled line where the analysis also marks a later overwrite; its wav has only the
+  usual 1,096-byte loss.
+- *Inferred.* The one missing PI per play fits the first qtest limit (the buffer loaded at the pair's first
+  PI); the trace wasn't matched to it PI by PI. No play shows an effect of the missing PIs. The command
+  times (3.45-4.16 s) overlap between the builds; a difference there could come from the longer sound or
+  from the missing PIs.
+- *Counts, not rates.* 3 of 10 against 0 of 10 boots with lost sound is not a significant difference
+  (Fisher's exact test, two-sided, p = 0.21): ten boots can't settle a rate. The `Trap 0x29` boot is one
+  run and isn't interpreted here (the crash below, cause open).
+- *Builds.* Two fresh builds of the same tree differed in the SPARC translator: `scripts/decodetree.py`
+  orders generated lines by Python's hash seed, which the build doesn't fix. The changed build was
+  therefore made from the built control tree.
+- *Not known:* what real hardware does with two loads, whether the missing PIs matter to any guest (these
+  runs can't show what a guest that counts PIs would do), and the change's effect on guests not run here
+  (Linux, NetBSD). Whether to keep such a change at all is open.
 
 **Trap 0x29 early in a Solaris 8 boot** (SS-5, pc `f0041298`; lab, 2026-12-01, published
 pve-qemu-kvm 11.1.3-4+wsh39). **The cause is open.** Each boot started from a fresh copy of the
