@@ -12,10 +12,15 @@
 #                tablet (a virtio tablet as well, absolute, like PVE's default USB tablet)
 #   KERNEL       wisp's framebuffer kernel (default /kernels/kernel-fb-x86_64)
 #   VMID         the VM's id for the bus path (default 100)
+#   VM_NAME      the VM's name, QEMU's -name as qemu-server passes it (default wisp-e2e): the app
+#                is titled "<vmid> <name>" from the bus, as wolf-start's are
+#   WOLF_HOSTNAME  the host's name in Moonlight (default pve-e2e)
 # The guest's serial line and QMP are on TCP 4555 and 4556 for the harness in the client container.
 set -eu
 RUN=${RUN:-x86_64}
 VMID=${VMID:-100}
+VM_NAME=${VM_NAME:-wisp-e2e}
+export WOLF_HOSTNAME="${WOLF_HOSTNAME:-pve-e2e}"
 MOUSE=${MOUSE:-ps2}
 KERNEL=${KERNEL:-/kernels/kernel-fb-x86_64}
 BUS=/run/wsh-dbus-display/$VMID.sock
@@ -39,7 +44,7 @@ fi
 mouse=
 [ "$MOUSE" = ps2 ] || mouse="-device virtio-tablet-pci"
 # shellcheck disable=SC2086 # $mouse is words
-$qemu -M pc -m 128 -accel tcg -nodefaults -vga std -device AC97,audiodev=snd0 $mouse \
+$qemu -name "$VM_NAME" -M pc -m 128 -accel tcg -nodefaults -vga std -device AC97,audiodev=snd0 $mouse \
 	-kernel "$KERNEL" -append "console=ttyS0 wisp=shell" \
 	-audiodev dbus,id=snd0,out.frequency=48000 -display "$display" \
 	-serial tcp:0.0.0.0:4555,server=on,wait=off -qmp tcp:0.0.0.0:4556,server=on,wait=off \
@@ -49,7 +54,7 @@ log "QEMU ($qemu, $display) paused"
 # the bridge's log (when each input event left Wolf) where the harness reads it
 [ ! -d /shared ] || export BRIDGE_LOG=/shared/wolf-input-bridge.log
 [ "$RUN" != x86_64-egl ] || export SRC_PROPS=dmabuf-import=egl
-wolf-config.py /usr/local/share/wolf/config.include.toml /etc/wolf/cfg/config.toml "wsh-vm-$VMID=unix:path=$BUS"
+wolf-config.py /usr/local/share/wolf/config.include.toml /etc/wolf/cfg/config.toml "$VMID=unix:path=$BUS"
 export WOLF_CFG_FILE=/etc/wolf/cfg/config.toml WOLF_PRIVATE_KEY_FILE=/etc/wolf/cfg/key.pem \
 	WOLF_PRIVATE_CERT_FILE=/etc/wolf/cfg/cert.pem WOLF_USE_ZERO_COPY=FALSE WOLF_LOG_LEVEL=${WOLF_LOG_LEVEL:-INFO} \
 	WOLF_DOCKER_SOCKET=/nonexistent/docker.sock HOST_APPS_STATE_FOLDER=/etc/wolf GST_DEBUG=${GST_DEBUG:-2}

@@ -41,6 +41,8 @@ usage: stream3dfx.py --node HOST --keydir DIR --app NAME --outdir DIR --serial A
                      [--probe-prefix CMD --probe-outdir DIR] [--shared DIR] [--api glide2|glide3]
                      [--guest-fps N] [--secs S] [--rounds N] [--demo] [--name NAME] [--skip CHECKS]
 
+--app is the Moonlight app's title or the VM's id, as for stream3d.py.
+
 It imports stream3d.py (the same directory) for the serial line, QMP, the probe and the analysis.
 """
 

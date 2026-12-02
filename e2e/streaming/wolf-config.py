@@ -13,6 +13,14 @@ the profiles are replaced by one profile, the one Moonlight clients see, with an
   TITLE=unix:path=..  any other D-Bus address of a QEMU started with -display dbus (in a
                       container, where the node's /run/wsh-dbus-display is bind-mounted elsewhere)
 
+A TITLE that is a number is the VM's id (wolf-start's apps): the app is titled "<vmid> <name>"
+(e.g. "101 win98"), the name read from the VM's bus when the config is written (the Name property
+of org.qemu.Display1.VM, which QEMU fills from -name, which qemu-server sets to the VM's name, or
+vm<vmid> when it has none). A VM that isn't running, has no name or whose bus can't be read is
+titled "<vmid>" alone, and named on stderr. A VM renamed later keeps its title until the config is
+written again (Wolf's next start through wolf-start or wsh-wolf.service). Any other TITLE is used
+as it is.
+
 The clients Wolf paired (its [[paired_clients]] in an existing OUT) are kept.
 
 --check (wolf-start runs it before Wolf): whether each app's bus lets this process in. A bus that
@@ -34,6 +42,9 @@ Each app:
   - start_virtual_compositor and start_audio_server off: no Wayland compositor and no PulseAudio
 
 Environment:
+  WOLF_HOSTNAME the host's name in Moonlight (its host list and mDNS), e.g. the PVE node's name;
+                default wsh-pve. Control characters are dropped and it is cut to 63 bytes (the
+                limit of a DNS-SD instance name)
   H264_ENCODER  auto (default): the encoder Wolf picks (x264enc without a GPU), on I420 in system
                 memory; nvenc: nvh264enc with Wolf's NVENC settings
   SCALER        where the picture is scaled to the client's size and converted for the encoder:
@@ -54,6 +65,7 @@ import socket
 import struct
 import subprocess
 import sys
+import time
 import tomllib
 
 # qemudbussrc sends a buffer per change of the picture and nothing while it stands still, but
@@ -131,62 +143,282 @@ def host_uid():
     return uid
 
 
+def _pad(data, align):
+    return b"\0" * (-len(data) % align)
+
+
+def dbus_message(serial, fields, signature="", body=b"", kind=1):
+    """a little-endian D-Bus message: kind 1 a method call, 2 a method return; fields (code,
+    type, value) in order, type "o" or "s" (a string), "g" (a signature) or "u" (a uint32)"""
+    head = b""
+    for code, sig, value in fields + ([(8, "g", signature)] if signature else []):
+        # a header field: a struct (8-aligned; the array starts at offset 16) of the code and a
+        # variant, its signature and then the value (a string 4-aligned after those 4 bytes)
+        head += _pad(head, 8) + bytes([code, 1]) + sig.encode() + b"\0"
+        if sig == "u":
+            head += struct.pack("<I", value)
+        elif sig == "g":
+            head += bytes([len(value)]) + value.encode() + b"\0"
+        else:
+            v = value.encode()
+            head += struct.pack("<I", len(v)) + v + b"\0"
+    msg = b"l" + bytes([kind, 0, 1]) + struct.pack("<III", len(body), serial, len(head)) + head
+    return msg + _pad(msg, 8) + body
+
+
+def dbus_strings(*values):
+    """a body of D-Bus strings (signature "s" each)"""
+    body = b""
+    for value in values:
+        v = value.encode()
+        body += _pad(body, 4) + struct.pack("<I", len(v)) + v + b"\0"
+    return body
+
+
 def dbus_hello():
     """org.freedesktop.DBus.Hello, the first call on a bus, as a little-endian D-Bus message"""
-    fields = b""
-    for code, sig, value in ((1, b"o", "/org/freedesktop/DBus"), (2, b"s", "org.freedesktop.DBus"),
-                             (3, b"s", "Hello"), (6, b"s", "org.freedesktop.DBus")):
-        # a header field: a struct (8-aligned; the array starts at offset 16) of the code and a
-        # variant, its signature and then the string (4-aligned after those 4 bytes)
-        fields += b"\0" * (-len(fields) % 8)
-        v = value.encode()
-        fields += bytes([code, 1]) + sig + b"\0" + struct.pack("<I", len(v)) + v + b"\0"
-    msg = b"l\1\0\1" + struct.pack("<III", 0, 1, len(fields)) + fields
-    return msg + b"\0" * (-len(msg) % 8)
+    return dbus_message(1, [(1, "o", "/org/freedesktop/DBus"), (2, "s", "org.freedesktop.DBus"),
+                            (3, "s", "Hello"), (6, "s", "org.freedesktop.DBus")])
 
 
-def bus_admits(path, timeout=2.0):
-    """whether the bus on the socket at path lets this process in, joined as qemudbussrc joins it
-    (AUTH EXTERNAL without a uid, so the bus takes the kernel's, then Hello): (state, detail),
-    state "ok", "missing", "refused" or "unknown". dbus-daemon authenticates a uid its policy
-    doesn't admit, then closes the connection"""
+# QEMU's D-Bus display: org.qemu on the VM's bus, the VM's Name on /org/qemu/Display1/VM
+# (ui/dbus-display1.xml; ui/dbus.c sets it to -name's guest name, "QEMU <version>" without one)
+NAME_SERIAL = 2
+
+
+def get_vm_name():
+    """org.freedesktop.DBus.Properties.Get of org.qemu.Display1.VM's Name, serial NAME_SERIAL"""
+    return dbus_message(NAME_SERIAL, [(1, "o", "/org/qemu/Display1/VM"),
+                                      (2, "s", "org.freedesktop.DBus.Properties"),
+                                      (3, "s", "Get"), (6, "s", "org.qemu")],
+                        "ss", dbus_strings("org.qemu.Display1.VM", "Name"))
+
+
+def parse_message(buf):
+    """(kind, header fields {code: value}, body, endian, length) of the D-Bus message at the start
+    of buf, or None while buf holds less than one"""
+    if len(buf) < 16:
+        return None
+    endian = "<" if buf[0:1] == b"l" else ">"
+    body_len, _, fields_len = struct.unpack(endian + "III", buf[4:16])
+    start = 16 + fields_len + (-(16 + fields_len) % 8)
+    if len(buf) < start + body_len:
+        return None
+    fields, i = {}, 16
+    while i < 16 + fields_len:
+        i += -i % 8
+        code, sig_len = buf[i], buf[i + 1]
+        sig = buf[i + 2:i + 2 + sig_len].decode()
+        i += 3 + sig_len
+        if sig == "u":
+            i += -i % 4
+            fields[code] = struct.unpack(endian + "I", buf[i:i + 4])[0]
+            i += 4
+        elif sig == "g":
+            n = buf[i]
+            fields[code] = buf[i + 1:i + 1 + n].decode(errors="replace")
+            i += 2 + n
+        else:
+            i += -i % 4
+            n = struct.unpack(endian + "I", buf[i:i + 4])[0]
+            fields[code] = buf[i + 4:i + 4 + n].decode(errors="replace")
+            i += 5 + n
+    return buf[1], fields, buf[start:start + body_len], endian, start + body_len
+
+
+def variant_string(body, endian):
+    """the string in a body that is one variant of type "s" (a Properties.Get reply), else None"""
+    if len(body) < 3 or body[0] != 1 or body[1:2] != b"s":
+        return None
+    i = 4  # signature length, "s", NUL, then the string 4-aligned
+    if len(body) < i + 4:
+        return None
+    n = struct.unpack(endian + "I", body[i:i + 4])[0]
+    return body[i + 4:i + 4 + n].decode(errors="replace")
+
+
+class BusConn:
+    """lines (the authentication) and then D-Bus messages from a connected socket"""
+
+    def __init__(self, sock):
+        self.sock = sock
+        self.buf = b""
+
+    def _more(self):
+        data = self.sock.recv(4096)
+        self.buf += data
+        return bool(data)
+
+    def readline(self):
+        while b"\n" not in self.buf:
+            if not self._more():
+                line, self.buf = self.buf, b""
+                return line
+        line, _, self.buf = self.buf.partition(b"\n")
+        return line + b"\n"
+
+    def message(self):
+        """the next message, or None when the bus closed the connection"""
+        while True:
+            m = parse_message(self.buf)
+            if m:
+                self.buf = self.buf[m[4]:]
+                return m
+            if not self._more():
+                return None
+
+
+def bus_connect(path, timeout):
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     s.settimeout(timeout)
     try:
-        try:
-            s.connect(path)
-        except OSError as e:
-            if e.errno in (errno.ENOENT, errno.ECONNREFUSED):
-                return "missing", e.strerror
-            if e.errno == errno.EACCES:
-                return "refused", f"can't reach the socket ({e.strerror})"
-            return "unknown", f"connect: {e.strerror}"
-        f = s.makefile("rwb", buffering=0)
-        f.write(b"\0AUTH EXTERNAL\r\n")
-        line = f.readline()
+        s.connect(path)
+    except BaseException:
+        s.close()
+        raise
+    return s
+
+
+def bus_join(path, timeout=2.0, calls=b""):
+    """join the bus on the socket at path as qemudbussrc joins it (AUTH EXTERNAL without a uid,
+    so the bus takes the kernel's, then Hello), then send calls (messages from serial 2 on):
+    (state, detail, replies), state "ok", "missing", "refused" or "unknown", replies {serial:
+    (kind, fields, body, endian)} of the calls answered. dbus-daemon authenticates a uid its policy
+    doesn't admit, then closes the connection"""
+    try:
+        s = bus_connect(path, timeout)
+    except OSError as e:
+        if e.errno in (errno.ENOENT, errno.ECONNREFUSED):
+            return "missing", e.strerror, {}
+        if e.errno == errno.EACCES:
+            return "refused", f"can't reach the socket ({e.strerror})", {}
+        return "unknown", f"connect: {e.strerror or e}", {}
+    try:
+        conn = BusConn(s)
+        s.sendall(b"\0AUTH EXTERNAL\r\n")
+        line = conn.readline()
         if line.startswith(b"DATA"):
-            f.write(b"DATA\r\n")
-            line = f.readline()
+            s.sendall(b"DATA\r\n")
+            line = conn.readline()
         if not line:
-            return "refused", "the bus closed the connection while authenticating"
+            return "refused", "the bus closed the connection while authenticating", {}
         if not line.startswith(b"OK"):
             answer = line.decode(errors="replace").strip()
-            return "refused", f"the bus rejected the authentication ({answer})"
-        f.write(b"BEGIN\r\n" + dbus_hello())
-        reply = s.recv(16)
-        if not reply:
-            return "refused", "the bus closed the connection after authenticating it"
-        if reply[1:2] == b"\3":
-            return "unknown", "the bus answered Hello with an error"
-        return "ok", ""
+            return "refused", f"the bus rejected the authentication ({answer})", {}
+        s.sendall(b"BEGIN\r\n" + dbus_hello() + calls)
+        hello = conn.message()
+        if hello is None:
+            return "refused", "the bus closed the connection after authenticating it", {}
+        if hello[0] == 3:
+            return "unknown", "the bus answered Hello with an error", {}
+        replies, want = {}, set()
+        i = 0
+        while i < len(calls):
+            m = parse_message(calls[i:])
+            want.add(struct.unpack("<I", calls[i + 8:i + 12])[0])
+            i += m[4]
+        while want - set(replies):
+            m = conn.message()
+            if m is None:
+                break
+            if m[0] in (2, 3) and 5 in m[1]:
+                replies[m[1][5]] = m[:4]
+        return "ok", "", replies
     except socket.timeout:
-        return "unknown", f"no answer within {timeout:g} s"
+        return "unknown", f"no answer within {timeout:g} s", {}
     except OSError as e:
         if e.errno in (errno.ECONNRESET, errno.EPIPE):
-            return "refused", "the bus closed the connection"
-        return "unknown", e.strerror or str(e)
+            return "refused", "the bus closed the connection", {}
+        return "unknown", e.strerror or str(e), {}
     finally:
         s.close()
+
+
+def bus_admits(path, timeout=2.0):
+    """whether the bus on the socket at path lets this process in (bus_join): (state, detail)"""
+    return bus_join(path, timeout)[:2]
+
+
+def vm_name(path, timeout=2.0, tries=3, wait=0.3):
+    """(name, why) of the VM whose D-Bus display bus is on the socket at path: its Name as QEMU
+    exports it, or None and why not. A QEMU that has just started may not own org.qemu yet:
+    asked again up to tries times"""
+    for attempt in range(tries):
+        state, detail, replies = bus_join(path, timeout, get_vm_name())
+        if state == "missing":
+            return None, "the VM isn't running (no bus)"
+        if state != "ok":
+            return None, f"its bus: {detail}"
+        reply = replies.get(NAME_SERIAL)
+        if reply is None:
+            return None, "no answer to Properties.Get"
+        kind, fields, body, endian = reply
+        if kind == 2:
+            name = variant_string(body, endian)
+            return (name, "") if name is not None else (None, "Name isn't a string")
+        error = fields.get(4, "an error")
+        if error not in ("org.freedesktop.DBus.Error.ServiceUnknown",
+                         "org.freedesktop.DBus.Error.NameHasNoOwner") or attempt == tries - 1:
+            return None, f"Properties.Get answered {error}"
+        time.sleep(wait)
+    return None, "no answer"
+
+
+# A name for Moonlight's app list: PVE's names are DNS names (letters, digits, '-' and '.'), so
+# only another QEMU's -name can have more; anything else becomes '_', and a long one is cut
+NAME_MAX = 64
+
+
+def clean_name(name, vmid):
+    """the VM's name for its title, "" when it has none: qemu-server's vm<vmid> for a VM without
+    a name, or QEMU's "QEMU <version>" without -name (a PVE name has no space)"""
+    if not name or name == f"vm{vmid}" or name.startswith("QEMU "):
+        return ""
+    name = "".join(c if c.isalnum() or c in " .-_" else "_" for c in name)
+    return " ".join(name.split())[:NAME_MAX].strip()
+
+
+def vm_title(vmid, name):
+    """an app's title: "<vmid> <name>", or "<vmid>" without a name"""
+    name = clean_name(name, vmid)
+    return f"{vmid} {name}" if name else vmid
+
+
+def app_title(title, address, name_of=None):
+    """(title, why) of an app: a TITLE that is a VM's id becomes "<vmid> <name>" with the name
+    from the VM's bus (name_of(path)), or stays "<vmid>" with why it has no name; any other TITLE
+    stays as it is"""
+    if not title.isdigit():
+        return title, ""
+    if not address.startswith("unix:path="):
+        return title, "not a socket address"
+    name, why = (name_of or vm_name)(address[len("unix:path="):].split(",")[0])
+    if name is None:
+        return title, why
+    full = vm_title(title, name)
+    if full == title:
+        return title, f"no name (QEMU's Name is {name!r})"
+    return full, ""
+
+
+DEFAULT_HOSTNAME = "wsh-pve"
+HOSTNAME_MAX = 63  # bytes: a DNS-SD instance name (RFC 6763, 4.1.1), which Wolf announces
+
+
+def wolf_hostname(env):
+    """(host name, warning) from WOLF_HOSTNAME: control characters dropped, cut to HOSTNAME_MAX
+    bytes (not inside a character), DEFAULT_HOSTNAME when that leaves nothing"""
+    raw = env.get("WOLF_HOSTNAME") or ""
+    name = " ".join("".join(c for c in raw if c.isprintable()).split())
+    data = name.encode()
+    if len(data) > HOSTNAME_MAX:
+        name = data[:HOSTNAME_MAX].decode(errors="ignore").rstrip()
+    if not name:
+        return DEFAULT_HOSTNAME, (f"WOLF_HOSTNAME={raw!r} has no printable characters: using"
+                                  f" {DEFAULT_HOSTNAME}" if raw else "")
+    if name != raw:
+        return name, f"WOLF_HOSTNAME={raw!r}: using {name!r}"
+    return name, ""
 
 
 def app_address(spec):
@@ -279,9 +511,12 @@ def main():
         print(f"{sys.argv[1]}: no [gstreamer] section", file=sys.stderr)
         return 1
     gst = defaults[start:end if end > start else len(defaults)]
+    hostname, warning = wolf_hostname(os.environ)
+    if warning:
+        print(f"wolf-config.py: {warning}", file=sys.stderr)
     out = [
         '# Written by wolf-config.py: PVE VMs\' D-Bus displays as Moonlight apps',
-        'hostname = "wsh-pve"',
+        f"hostname = {toml_str(hostname)}",
         "config_version = 7",
         *([] if keep else ["paired_clients = []"]),
         "",
@@ -321,8 +556,14 @@ def main():
         repeat = REPEAT.format(borders="true" if aspect == "keep" else "false")
         # x264enc takes I420, nvh264enc NV12 (or RGB) in system memory
         video_params = VIDEO_PARAMS % ("NV12" if encoder == "nvenc" else "I420")
+    titles = []
     for spec in sys.argv[3:]:
         title, address = app_address(spec)
+        title, why = app_title(title, address)
+        if why:
+            print(f"wolf-config.py: VM {title}: titled {title!r}, without its name: {why} (read again at"
+                  " Wolf's next start)", file=sys.stderr)
+        titles.append(title)
         out += [
             "[[profiles.apps]]",
             f"title = {toml_str(title)}",
@@ -342,6 +583,7 @@ def main():
             f"source = {toml_str(f'qemudbusaudiosrc address={address}{reconnect}')}",
             "",
         ]
+    print(f"wolf-config.py: host {hostname!r}, apps: {', '.join(map(repr, titles))}", file=sys.stderr)
     out += keep
     with open(sys.argv[2], "w") as f:
         f.write("\n".join(out) + "\n" + gst)

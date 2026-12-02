@@ -55,6 +55,9 @@ jobs:
           persist-credentials: false
           fetch-depth: 0 # packages/wsh-gst-qemu-dbus/version.sh counts commits
 
+      - name: Unit tests (wolf-config.py)
+        run: python3 -m unittest discover -s e2e/streaming/tests -v
+
       - name: Build wsh-gst-qemu-dbus
         run: make wsh-gst-qemu-dbus DOCKER=docker
 

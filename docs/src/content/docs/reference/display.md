@@ -291,9 +291,9 @@ runner: wolf-input-bridge --address ...               (Moonlight's keyboard and 
   PulseAudio server to connect to, even though these apps don't use one, so one runs next to it.
 - **Files** (`e2e/streaming` in wsh-pve): `Dockerfile` (Wolf, moonlight-embedded and the probe
   client, all from source at pinned commits on Debian 13; its `ct` stage is a container template
-  for a node), `wolf-config.py` (writes Wolf's `config.toml` with an app per VM from Wolf's
-  defaults, keeping paired clients), `wolf-start` and `wsh-wolf.service` (PulseAudio and Wolf in
-  that container, started with it),
+  for a node), `wolf-config.py` (writes Wolf's `config.toml` with an app per VM, titled
+  `<vmid> <name>`, from Wolf's defaults, keeping paired clients; unit tests in `tests/`),
+  `wolf-start` and `wsh-wolf.service` (PulseAudio and Wolf in that container, started with it),
   `wolf-input-bridge`, `wolf-pair` (enters a client's PIN through Wolf's API socket), `node.sh`,
   `moonlight-probe.c`, `stream3d.py` and `test.sh`.
 
@@ -375,13 +375,22 @@ lxc.mount.entry: /dev/input dev/input none bind,create=dir 0 0
 lxc.cgroup2.devices.allow: c 13:* rwm
 EOF
 pct start <ctid>
-pct exec <ctid> -- wolf-start <vmid>              # PulseAudio, Wolf, the app "wsh-vm-<vmid>"
+pct exec <ctid> -- env WOLF_HOSTNAME="$(hostname)" wolf-start <vmid>   # PulseAudio, Wolf, the app "<vmid> <name>"
 ```
 
-`wolf-start <vmid> ...` saves the VMs and its settings (`H264_ENCODER`, `SCALER`, `ASPECT`,
-`SRC_PROPS`, below) in the container's `/etc/default/wsh-wolf` and enables and restarts
+Moonlight lists the host as `WOLF_HOSTNAME` names it: the node's name with the command above
+(`$(hostname)` is expanded by the node's shell, e.g. `pve1`), `wsh-pve` without it (the container
+can't see the node's name). Each VM is one app titled with its id and name, e.g. `101 win98`:
+`wolf-config.py` reads the name from the VM's D-Bus display bus when Wolf starts (QEMU's `-name`,
+which qemu-server sets to the VM's name). A VM that isn't running then, or has no name, is titled
+with its id alone (`101`), and Wolf's log names it. A VM renamed or started later keeps its title
+until Wolf's next start (`wolf-start` again, or `systemctl restart wsh-wolf` in the container).
+
+`wolf-start <vmid> ...` saves the VMs and its settings (`WOLF_HOSTNAME`, `H264_ENCODER`, `SCALER`,
+`ASPECT`, `SRC_PROPS`, below) in the container's `/etc/default/wsh-wolf` and enables and restarts
 `wsh-wolf.service`, so Wolf comes up with the container from then on with the same apps; run it
-again to change them (`wolf-start --stop` disables the unit). Wolf logs to `/var/log/wolf.log`
+again to change them, passing every setting you use again, `WOLF_HOSTNAME` too (one left out
+goes back to its default; `wolf-start --stop` disables the unit). Wolf logs to `/var/log/wolf.log`
 (appended to). The VMs needn't be running when Wolf starts, and an app follows its VM through a stop
 and a start (see [Streaming to Moonlight](#streaming-to-moonlight)): Wolf needn't be restarted for
 that. Asked to stop, Wolf sometimes didn't exit (below, "Open issues"); the unit and `wolf-start`
@@ -460,7 +469,7 @@ for d, dirs, files in os.walk(root):
 EOF
 pct unmount <ctid>
 pct start <ctid>
-pct exec <ctid> -- env -i HOME=/root PATH=/usr/local/bin:/usr/bin:/bin wolf-start <vmid>
+pct exec <ctid> -- env -i HOME=/root PATH=/usr/local/bin:/usr/bin:/bin WOLF_HOSTNAME="$(hostname)" wolf-start <vmid>
 ```
 
 - **Which uid**: the host uid of the container's root: what its `lxc.idmap` maps 0 to (`100000`
@@ -534,15 +543,19 @@ IN ACCEPT -p udp -dport 5353
 
 (the last for mDNS discovery only: a client can add the host by its address). To pair a client
 (Moonlight on a PC, TV or phone): add the host by the container's address (or pick it when mDNS
-finds it, named `wsh-pve`), select it, and Moonlight shows a four-digit PIN. Enter it on the node:
+finds it, named as `WOLF_HOSTNAME` says, e.g. `pve1`, or `wsh-pve`), select it, and Moonlight
+shows a four-digit PIN. Enter it on the node:
 
 ```sh
 pct exec <ctid> -- env -i HOME=/root PATH=/usr/local/bin:/usr/bin:/bin wolf-pair <pin>
 ```
 
 `wolf-pair` waits up to 60 seconds for the request and answers it; the client then lists one app
-per VM, `wsh-vm-<vmid>`. Pairings are kept in the container's `/etc/wolf/cfg/config.toml`, also
-when `wolf-start` runs again. Wolf starts with the container (`wsh-wolf.service`, enabled by the
+per VM, `<vmid> <name>` (e.g. `101 win98`; `<vmid>` alone for a VM that wasn't running when Wolf
+started). Pairings are kept in the container's `/etc/wolf/cfg/config.toml`, also when `wolf-start`
+runs again. Changing `WOLF_HOSTNAME` later should only rename the host in a paired client
+(Moonlight is thought to know a host by the `uniqueid` Wolf reports, not by its name; not
+verified with a real client), which may show the new name only after it next reaches Wolf. Wolf starts with the container (`wsh-wolf.service`, enabled by the
 first `wolf-start <vmid> ...`).
 
 **NVIDIA GPU: NVENC.** Add the GPU's devices and NVIDIA's libraries of the node's driver version
@@ -746,7 +759,7 @@ qm set <vmid> --vga std,memory=128,mesa=1,mesa-display=dbus --audio0 device=AC97
   --serial0 socket                       # or std,memory=128,mesa=1,display=dbus: Glide read back, no GL
 qm start <vmid>
 pct exec <ctid> -- env -i HOME=/root PATH=/usr/local/bin:/usr/bin:/bin H264_ENCODER=nvenc wolf-start <vmid>
-python3 stream3dfx.py --node 127.0.0.1 --keydir /root/.cache/moonlight --app wsh-vm-<vmid> \
+python3 stream3dfx.py --node 127.0.0.1 --keydir /root/.cache/moonlight --app <vmid> \
   --outdir <dir>/<name> --probe-outdir /shared/<name> --shared <dir> \
   --serial unix:/var/run/qemu-server/<vmid>.serial0 --qmp unix:/var/run/qemu-server/<vmid>.qmp \
   --probe-prefix "pct exec <ctid> -- env -i HOME=/root PATH=/usr/local/bin:/usr/bin:/bin" \
@@ -907,7 +920,8 @@ pct exec <ctid> -- env -i HOME=/root PATH=/usr/local/bin:/usr/bin:/bin wolf-star
   the uid and the fix.
 - **The order:** the VM's socket exists only while the VM runs, so start the VM first if you want
   `wolf-start` to check its bus. If the VM isn't running, `wolf-start` only says so, and the app
-  waits for it. The bus directory must exist when the container starts.
+  waits for it, titled with the VM's id alone until Wolf's next start (with the VM running, it gets
+  the VM's name). The bus directory must exist when the container starts.
 - **Other VMs:** `wolf-start` replaces its list of VMs, so name every VM you want to stream. Each
   time it starts Wolf it stops the running one first, which ends any open streams. Settings such as
   `H264_ENCODER` aren't kept either, so set any you use again; none is needed here. Pairings are
