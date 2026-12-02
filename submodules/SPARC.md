@@ -1144,6 +1144,8 @@ intervals; a hang counts as a boot without a crash:
 | its untraced control | 0 of 40 (0-8.8%) |
 | OpenBIOS, `-icount shift=5` | 0 of 40 (0-8.8%) |
 | its untraced control | 0 of 40 (0-8.8%) |
+| OpenBIOS, the narrow trace from the start and `int` from the banner (2026-12-01/02, below) | 0 of 400, 9 hangs |
+| its untraced control (two traced boots, then one control) | 1 of 200 |
 
 The untraced OpenBIOS boots with the default settings together: 5 of 500 (1.0%, 0.3-2.3%; added up
 afterwards, not planned). 3 of 150 against 0 of 150 doesn't show a difference between the firmwares
@@ -1181,14 +1183,40 @@ the lab build above. No setting is shown to change the rate. The four events are
   crash was caught with `int`, so the traps before it are not known. Whether `wsh/0017` or any other
   change matters wasn't tested. Nothing links this to the crashes at `f00412f4` in this file: they
   are in other setups, some with a known cause.
-- *The hang.* One boot traced with `int` printed the same 1041 bytes as the first crashed run and
-  nothing more in the 90 s after the banner. The CPU was still taking timer interrupts (of the last
-  300 traps, 203 at `f006dabc`). Only the last 50 MB of its trace were kept, not the start. Whether
-  it is related isn't known.
 
-Next: catch a crash with the traps before it, for example with a log that keeps only the last
-megabytes of `-d int` (it slowed the boot: the banner at 3.4 s instead of 3.0 s), and compare it
-with boots that pass. Only then try a change.
+*The search with `int` (2026-12-01/02).* `solaris-boot-until.py BANNER_HMP='log
+int,invalid_mem,guest_errors'` turns `int` on from the monitor at the banner, after the narrow trace
+from the start; `-D` went to a FIFO whose reader kept the first 64 MiB and the last 56-64 MiB on
+disk. Picked before the series by a rule fixed beforehand, from 10 boots each against 30 controls:
+the banner wasn't later, the time from the banner to the end of the early spinner (console byte
+1039) had a median of 0.90 s instead of 0.72 s; `int` from the start delayed the banner by 0.3 s.
+400 traced and 200 control boots in a fixed order (it could stop at 3 traced crashes; it didn't).
+Other lab jobs ran beside it, which is part of the conditions.
+
+- *Observed.* No traced boot crashed. One control did, with the known 42 values; untraced, so no
+  traps. The earlier untraced rate isn't known well (5 of 500, 0.3-2.3%, added up afterwards): no
+  crash in 400 boots has a chance of 1.8% at 1%, but about 30% at 0.3%. So `int` (or its slowdown)
+  may hide the crash, this setup may crash less, or it may be chance; which isn't known. A calibration control
+  crashed too (not counted). Passing traced boots ran their level 14 handler on stack page `fbe3b`.
+  In three passing logs the pipe was nearly full once, so QEMU may have waited there; no data lost.
+- *The hangs.* 9 traced boots and none of the controls hung (the comparison wasn't planned; it was
+  first looked at after 47 runs, and the series went on unchanged). In all 9 complete logs and in
+  the older hang's tail, the last trap from user mode is a `ta 8` at pc `0005a068` with `%g1` 0x1d,
+  right after one at `0005a554` with `%g1` 0x64. In the first three and the older one, looked at
+  closely: 1041 bytes of console, like the crashes (that doesn't link them: boots that pass print
+  nothing more for 11 s there either), and after that call only timer interrupts and window traps,
+  the interrupts all at `f006dabc` with ET=1 and PIL 0, until the run was stopped.
+  In SVR4 numbering as remembered (not checked against a header) these would be `pause()` and
+  `setcontext()`, after `sigaction(SIGCLD)`, `sigprocmask(SIG_UNBLOCK)`, an `exit()` elsewhere and
+  `waitsys()`/`wait()`: a lost wakeup is one reading, not shown (the log has no process ids,
+  signals or returns). A check of that order, fixed after the first three hangs, held for the next 6
+  hangs and 51 passing logs, but 2 passing boots had the same late order and passed, so the order
+  alone doesn't explain the hangs. Nothing here shows whether the guest, QEMU or the tracing is the
+  cause, or links the hangs to the crash.
+
+Next: the trace didn't catch a crash. What would answer it is a QEMU build that keeps the last few
+hundred traps (pc, npc, psr, wim, `%sp`) and, for the failing access, the page table walk and the
+permission check in memory, and prints them only on the fatal error; it isn't built.
 
 **With a framebuffer** the sound is the same. With a cg3 or TCX the firmware gives Solaris the
 screen as its console, so a serial-only boot sees nothing after `switching to new context` (the
