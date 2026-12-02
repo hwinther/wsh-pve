@@ -1,0 +1,47 @@
+Source: wsh-wolf
+Section: video
+Priority: optional
+Maintainer: WsHosting ENK <debian@wsh.no>
+Build-Depends: debhelper-compat (= 13),
+               cmake,
+               libcurl4-openssl-dev,
+               libdrm-dev,
+               libevdev-dev,
+               libglib2.0-dev,
+               libgstreamer-plugins-base1.0-dev,
+               libgstreamer1.0-dev,
+               libicu-dev,
+               libpci-dev,
+               libpulse-dev,
+               libssl-dev,
+               libudev-dev,
+               libunwind-dev,
+               libwayland-dev,
+               meson,
+               ninja-build,
+               pkgconf,
+               zlib1g-dev,
+Standards-Version: 4.7.2
+Rules-Requires-Root: no
+Homepage: https://github.com/games-on-whales/wolf
+Vcs-Browser: https://github.com/hwinther/wsh-pve/tree/main/packages/wsh-wolf
+Vcs-Git: https://github.com/hwinther/wsh-pve.git
+
+Package: wsh-wolf
+Architecture: any
+Depends: ${misc:Depends},
+         ${shlibs:Depends},
+Description: Wolf, a Moonlight streaming server, for a Proxmox VE container
+ Wolf from Games on Whales: a server for Moonlight clients (the GameStream
+ protocol) that streams GStreamer pipelines, built for the streaming container
+ of a wsh-pve node, where the pictures and sound come from VMs' D-Bus displays
+ (wsh-gst-qemu-dbus).
+ .
+ Wolf is in /usr/lib/wsh-wolf, built from a pinned commit with the wsh-pve
+ patches, with Boost and its other C++ dependencies linked in statically; the
+ GStreamer interpipe elements its pipelines use are on the private plugin path
+ /usr/lib/wsh-wolf/gstreamer-1.0, and Wolf's default configuration is in
+ /usr/share/wsh-wolf.
+ .
+ This first version holds Wolf only: the scripts and the unit that run it in
+ the container come in a later version.

@@ -1,0 +1,41 @@
+#!/bin/sh
+# The version of the wsh-wolf package at the checked-out commit, from git and the pinned Wolf
+# commit (upstream.env), printed as shell assignments (eval "$(packages/wsh-wolf/version.sh)"):
+#
+#   WSH_WOLF_VERSION=<v>+git<date>.<sha7>.wsh<N>   v: Wolf's release at the pin (WOLF_VERSION);
+#                                                  date and sha7: the pinned Wolf commit's; N:
+#                                                  commits on the path to HEAD that touch
+#                                                  packages/wsh-wolf
+#   WSH_WOLF_COMMIT=<sha>                          the newest of those wsh-pve commits
+#   WSH_WOLF_EPOCH=<unix time>                     its committer date (SOURCE_DATE_EPOCH)
+#
+# A newer pin raises the date (or Wolf's release) and every commit that changes the package adds one
+# to N, so on main (linear: squash merges) the version only goes up, and a later commit that leaves
+# the package alone gives the same version: the same package. A working tree with uncommitted
+# changes to it gets ".dirty" appended (local builds only). Needs the full history (fetch-depth: 0).
+set -eu
+cd "$(dirname "$0")/../.."
+INPUTS=packages/wsh-wolf
+
+if [ "$(git rev-parse --is-shallow-repository)" = true ]; then
+	echo "version.sh: a shallow clone can't count the commits (fetch the full history)" >&2
+	exit 1
+fi
+value_of() { sed -n "s/^$1=//p" "$INPUTS/upstream.env"; }
+upstream=$(value_of WOLF_COMMIT)
+date=$(value_of WOLF_DATE)
+wolf=$(value_of WOLF_VERSION)
+n=$(git rev-list --count HEAD -- "$INPUTS")
+commit=$(git log -1 --format=%H -- "$INPUTS")
+epoch=$(git log -1 --format=%ct -- "$INPUTS")
+if [ -z "$commit" ]; then  # not committed yet (a local build of a new package)
+	commit=$(git rev-parse HEAD)
+	epoch=$(git log -1 --format=%ct HEAD)
+fi
+version="$wolf+git$date.$(printf %.7s "$upstream").wsh$n"
+if [ -n "$(git status --porcelain -- "$INPUTS")" ]; then
+	version="$version.dirty"
+fi
+echo "WSH_WOLF_VERSION=$version"
+echo "WSH_WOLF_COMMIT=$commit"
+echo "WSH_WOLF_EPOCH=$epoch"

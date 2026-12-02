@@ -1,0 +1,176 @@
+name: wsh-wolf package
+
+# The optional wsh-wolf package (packages/wsh-wolf): Wolf, the Moonlight server of Games on Whales,
+# for the streaming container of a node, built from the pinned commit (packages/wsh-wolf/upstream.env)
+# with our patches, static Boost and the interpipe elements. build.sh fetches every source at its
+# pin, checks Wolf's FetchContent declarations against upstream.env, and builds with CMake
+# disconnected, so the build itself fetches nothing. Its version comes from git
+# (packages/wsh-wolf/version.sh, <Wolf release>+git<date>.<sha7>.wsh<N>).
+#
+# Pull requests (and by hand): build and lintian, then packages/wsh-wolf/test.sh in a clean
+# Debian 13 (the libraries are found, the interpipe elements load from the private plugin path),
+# and a second build of the same commit compared with the first (a report, not a check). Nothing is
+# published yet: the release jobs and the apt repository come with the package's scripts and unit.
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "packages/wsh-wolf/**"
+      - "e2e/streaming/wolf-no-compositor.patch"
+      - ".github/workflows/wsh-wolf.yml"
+
+permissions: {}
+
+# A newer push to a pull request replaces its running build
+concurrency:
+  group: "${{ github.workflow }} @ ${{ github.event.pull_request.head.label || github.head_ref || github.ref }}"
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    # Boost and Wolf from source: the first Wolf build took 15-30 minutes on the lab machine
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      sha256: ${{ steps.sha.outputs.sha256 }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # version.sh counts commits
+
+      - name: Version
+        id: version
+        run: |
+          set -euo pipefail
+          eval "$(packages/wsh-wolf/version.sh)"
+          echo "version=$WSH_WOLF_VERSION" | tee -a "$GITHUB_OUTPUT"
+
+      # Until e2e/streaming installs this package, it builds Wolf itself with its own copy of the
+      # patch: both must change the same code (the description above the diff may differ)
+      - name: The Wolf patch matches e2e/streaming's
+        run: |
+          set -euo pipefail
+          diff <(sed -n '/^diff --git /,$p' e2e/streaming/wolf-no-compositor.patch) \
+            <(sed -n '/^diff --git /,$p' packages/wsh-wolf/patches/0001-no-compositor.patch)
+
+      - name: Build (and lintian)
+        run: make wsh-wolf DOCKER=docker
+
+      - name: Checksum
+        id: sha
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          echo "sha256=$(sha256sum "build/wsh-wolf/wsh-wolf_${VERSION}_amd64.deb" | cut -d ' ' -f 1)" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Upload the package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wsh-wolf-deb
+          path: build/wsh-wolf/wsh-wolf_*_amd64.deb
+          if-no-files-found: error
+          retention-days: 14
+
+  rebuild:
+    name: Rebuild (reproducibility)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    outputs:
+      sha256: ${{ steps.sha.outputs.sha256 }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # version.sh counts commits
+
+      - name: Build
+        run: make wsh-wolf DOCKER=docker
+
+      - name: Checksum
+        id: sha
+        run: |
+          set -euo pipefail
+          echo "sha256=$(sha256sum build/wsh-wolf/wsh-wolf_*_amd64.deb | cut -d ' ' -f 1)" | tee -a "$GITHUB_OUTPUT"
+
+  reproducibility:
+    name: Reproducibility report
+    needs: [build, rebuild]
+    if: ${{ always() && needs.build.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Compare the two builds
+        env:
+          FIRST: ${{ needs.build.outputs.sha256 }}
+          SECOND: ${{ needs.rebuild.outputs.sha256 }}
+        run: |
+          {
+            echo '## wsh-wolf reproducibility'
+            echo
+            echo "first build:  \`$FIRST\`"
+            echo "second build: \`${SECOND:-none (the rebuild failed)}\`"
+            echo
+            if [ "$FIRST" = "$SECOND" ]; then echo 'The two builds are identical.'; else echo 'The two builds differ (reported, not a failure yet).'; fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          [ "$FIRST" = "$SECOND" ] || echo "::notice::the two wsh-wolf builds differ"
+
+  test:
+    name: Test (libraries, interpipe, configuration)
+    needs: [build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download the package
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: wsh-wolf-deb
+          path: ${{ runner.temp }}/deb
+
+      - name: Install and check
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"
+          docker run --rm -v "$PWD:/src:ro" -v "$RUNNER_TEMP/deb:/deb:ro" -v "$RUNNER_TEMP/out:/out" \
+            debian:trixie sh /src/packages/wsh-wolf/test.sh "/deb/wsh-wolf_${VERSION}_amd64.deb" /out
+
+      - name: Make the results readable
+        if: ${{ always() }}
+        run: sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/out"
+
+      - name: Summary
+        if: ${{ always() }}
+        run: |
+          if [ -f "$RUNNER_TEMP/out/summary.txt" ]; then
+            { echo '## wsh-wolf test'; echo; echo '```'; cat "$RUNNER_TEMP/out/summary.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload the results
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wsh-wolf-test
+          path: ${{ runner.temp }}/out
+          if-no-files-found: ignore
+          retention-days: 14
