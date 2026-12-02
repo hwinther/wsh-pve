@@ -35,6 +35,9 @@ usage: stream3d.py --node HOST --keydir DIR --app NAME --outdir DIR [--rounds N]
                    [--serial ADDR --qmp ADDR --start cont|reset]
                    [--probe-prefix CMD --probe-outdir DIR] [--shared DIR]
 
+--app is the Moonlight app's title or the VM's id (the probe picks the app wolf-config.py titled
+"<vmid> <name>" or "<vmid>").
+
 On a node (a VM from `qm start`, Wolf and the probe in a container), it runs on the node:
   --serial unix:/var/run/qemu-server/VMID.serial0 --qmp unix:/var/run/qemu-server/VMID.qmp
   --start reset --probe-prefix "pct exec CTID -- env HOME=/root PATH=/usr/local/bin:/usr/bin:/bin"

@@ -37,6 +37,8 @@
  *
  * usage: wsh-moonlight-probe [--width W] [--height H] [--fps F] [--bitrate KBPS] HOST KEYDIR APP OUTDIR
  *
+ * APP is the app's title, or a VM's id: the app wolf-config.py titled "<vmid> <name>" or "<vmid>".
+ *
  * KEYDIR holds the client's key and certificate from `moonlight pair` (moonlight-embedded keeps
  * them in ~/.cache/moonlight), so the host knows this client as the paired one.
  */
@@ -80,6 +82,19 @@ static void out(const char *fmt, ...)
 	va_end(ap);
 	fflush(stdout);
 	pthread_mutex_unlock(&out_lock);
+}
+
+/* whether an app titled title is the one asked for: the same title, or for a VM's id (digits
+ * only) "<vmid>" or "<vmid> <name>" */
+static int app_matches(const char *title, const char *want)
+{
+	size_t n = strlen(want);
+
+	if (!strcmp(title, want))
+		return 1;
+	if (!n || strspn(want, "0123456789") != n)
+		return 0;
+	return !strncmp(title, want, n) && title[n] == ' ';
 }
 
 /* Video */
@@ -489,7 +504,7 @@ int main(int argc, char **argv)
 	}
 	for (PAPP_LIST a = apps; a; a = a->next) {
 		out("app %d %s\n", a->id, a->name);
-		if (!strcmp(a->name, argv[optind + 2]))
+		if (app_id < 0 && app_matches(a->name, argv[optind + 2]))
 			app_id = a->id;
 	}
 	if (app_id < 0) {

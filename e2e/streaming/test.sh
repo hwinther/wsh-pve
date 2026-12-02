@@ -138,12 +138,21 @@ for spec in $RUNS; do
 
 	# wolf-config.py --check (wolf-start's): root gets onto the VM's bus; uid 200000 (outside
 	# wsh-display, no dbus-display-uids) is refused, with the fix named
-	if docker exec "$NODE" wolf-config.py --check wsh-vm-100=100 &&
-		! docker exec -u 200000 "$NODE" wolf-config.py --check wsh-vm-100=100 > "$OUT/$name/bus-check.txt" 2>&1 &&
+	if docker exec "$NODE" wolf-config.py --check 100=100 &&
+		! docker exec -u 200000 "$NODE" wolf-config.py --check 100=100 > "$OUT/$name/bus-check.txt" 2>&1 &&
 		grep -qF "qm set 100 --dbus-display-uids 200000" "$OUT/$name/bus-check.txt"; then
 		echo "PASS $name: bus-check: root admitted, uid 200000 refused with the fix named" | tee -a "$OUT/summary.txt"
 	else
 		echo "FAIL $name: bus-check: wolf-config.py --check (bus-check.txt)" | tee -a "$OUT/summary.txt"
+		failed=1
+	fi
+
+	# The host's name (node.sh's WOLF_HOSTNAME) in Wolf's serverinfo, what Moonlight shows
+	if docker exec "$NODE" curl -fsS "http://localhost:47989/serverinfo?uniqueid=0123456789ABCDEF" \
+		> "$OUT/$name/serverinfo.xml" 2>&1 && grep -q "<hostname>pve-e2e</hostname>" "$OUT/$name/serverinfo.xml"; then
+		echo "PASS $name: hostname: Wolf's serverinfo names the host pve-e2e (WOLF_HOSTNAME)" | tee -a "$OUT/summary.txt"
+	else
+		echo "FAIL $name: hostname: no <hostname>pve-e2e</hostname> in Wolf's serverinfo (serverinfo.xml)" | tee -a "$OUT/summary.txt"
 		failed=1
 	fi
 
@@ -163,11 +172,20 @@ for spec in $RUNS; do
 		continue
 	fi
 
+	# the app by the VM's id: the probe picks the app titled "100 <name>"
 	docker exec "$CLIENT" rm -rf "/out/$name"
 	docker exec "$CLIENT" python3 /usr/local/bin/stream3d.py --node node --keydir /root/.cache/moonlight \
-		--app wsh-vm-100 --outdir "/out/$name" --name "$name" --refresh-ms "$refresh" \
+		--app 100 --outdir "/out/$name" --name "$name" --refresh-ms "$refresh" \
 		--rounds "$ROUNDS" ${skip:+--skip "$skip"} || failed=1
 	docker cp "$CLIENT:/out/$name/." "$OUT/$name/"
+	# the app's title, "<vmid> <name>" with the name wolf-config.py read from the VM's bus (node.sh's
+	# -name, as qemu-server passes the VM's name)
+	if grep -qE "^app [0-9]+ 100 wisp-e2e$" "$OUT/$name/probe.log" 2> /dev/null; then
+		echo "PASS $name: app-title: Moonlight lists the VM as \"100 wisp-e2e\"" | tee -a "$OUT/summary.txt"
+	else
+		echo "FAIL $name: app-title: no app \"100 wisp-e2e\" in the probe's app list (probe.log)" | tee -a "$OUT/summary.txt"
+		failed=1
+	fi
 	docker exec "$CLIENT" sh -c 'cp /shared/screendump.ppm /out/ 2> /dev/null; rm -f /shared/screendump.ppm' || true
 	docker cp "$CLIENT:/out/screendump.ppm" "$OUT/$name/" 2> /dev/null || true
 	docker logs "$NODE" > "$OUT/$name/wolf.log" 2>&1 || true
