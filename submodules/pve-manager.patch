@@ -10,6 +10,32 @@ index 6c8b82e1..bf306414 100644
  	install -m 0644 vzdump-hook-script.pl $(DOCDIR)/examples/vzdump-hook-script.pl
  	install -m 0644 spice-example-sh $(DOCDIR)/examples/spice-example-sh
  	set -e && for i in $(SUBDIRS); do $(MAKE) -C $$i $@; done
+diff --git a/PVE/API2/Cluster.pm b/PVE/API2/Cluster.pm
+index a038b425..07f7cf9e 100644
+--- a/PVE/API2/Cluster.pm
++++ b/PVE/API2/Cluster.pm
+@@ -487,6 +487,12 @@ __PACKAGE__->register_method({
+                     type => "string",
+                     optional => 1,
+                 },
++                arch => {
++                    description => "The guest's architecture, when its config sets one"
++                        . " (for types 'qemu' and 'lxc').",
++                    type => "string",
++                    optional => 1,
++                },
+                 template => {
+                     description => "Determines if the guest is a template."
+                         . " (for types 'qemu' and 'lxc')",
+@@ -573,7 +579,7 @@ __PACKAGE__->register_method({
+         # we try to generate 'numbers' by using "$X + 0"
+         if (!$param->{type} || $param->{type} eq 'vm') {
+             # copied into the entry as they are, unlike 'meta', which only provides the identity
+-            my $prop_list = [qw(lock tags)];
++            my $prop_list = [qw(lock tags arch)]; # wsh-pve: arch, for the tree's architecture badge
+             my $props = PVE::Cluster::get_guest_config_properties([@$prop_list, 'meta']);
+ 
+             for my $vmid (sort keys %$idlist) {
 diff --git a/PVE/API2/Nodes.pm b/PVE/API2/Nodes.pm
 index aa35a696..f6fed22c 100644
 --- a/PVE/API2/Nodes.pm
@@ -55,6 +81,30 @@ index aa35a696..f6fed22c 100644
          return $result;
      },
  });
+diff --git a/PVE/Service/pveproxy.pm b/PVE/Service/pveproxy.pm
+index 724214db..bfbaa591 100755
+--- a/PVE/Service/pveproxy.pm
++++ b/PVE/Service/pveproxy.pm
+@@ -316,6 +316,19 @@ sub get_index {
+ 
+     $template->process("$dir/index.html.tpl", $vars, \$page) || die $template->error(), "\n";
+ 
++    # wsh-pve: with a WSH theme the console pages get its colours too. Their templates (novnc-pve,
++    # pve-xtermjs) load only their own files, so link ours (www/themes) before </head>; for xterm.js
++    # the script comes after util.js and before the deferred main.js, which reads its settings.
++    if (($novnc || $xtermjs) && $theme =~ m/^wsh-/) {
++        my $ver = "?ver=$version";
++        my $links =
++            $novnc
++            ? qq(<link rel="stylesheet" href="/pwt/themes/wsh-console-novnc.css$ver" />\n)
++            : qq(<link rel="stylesheet" href="/pwt/themes/wsh-console-xterm.css$ver" />\n)
++            . qq(<script src="/pwt/themes/wsh-console-xterm.js$ver"></script>\n);
++        $page =~ s|</head>|$links</head>|;
++    }
++
+     my $headers = HTTP::Headers->new(Content_Type => "text/html; charset=utf-8");
+     my $resp = HTTP::Response->new(200, "OK", $headers, $page);
+ 
 diff --git a/www/Makefile b/www/Makefile
 index a8cbbb8f..e0587c75 100644
 --- a/www/Makefile
@@ -131,10 +181,10 @@ index 36df8e9d..ab605518 100644
                  ) {
                      res.model = match_res[1].toLowerCase();
 diff --git a/www/manager6/Toolkit.js b/www/manager6/Toolkit.js
-index 2fea13e4..bc7b7403 100644
+index 2fea13e4..f653038e 100644
 --- a/www/manager6/Toolkit.js
 +++ b/www/manager6/Toolkit.js
-@@ -31,3 +31,17 @@ Ext.apply(Ext.form.field.VTypes, {
+@@ -31,3 +31,18 @@ Ext.apply(Ext.form.field.VTypes, {
      IP64FullRangeCIDRAddressText: gettext('Example') + ': 192.168.1.1/24 2001:DB8::42/64',
      IP64FullRangeCIDRAddressMask: /[A-Fa-f0-9.:/]/,
  });
@@ -145,6 +195,7 @@ index 2fea13e4..bc7b7403 100644
 +    'wsh-auto': 'WSH (auto)',
 +    'wsh-light': 'WSH (light)',
 +    'wsh-dark': 'WSH Dark',
++    'wsh-compact': 'WSH Compact',
 +});
 +
 +// The selector's items were made from theme_map when proxmoxlib.js was loaded.
@@ -421,6 +472,25 @@ index fc3667f5..9979962a 100644
                              'Ceph',
                          ),
                          ['pve-static-mask'],
+diff --git a/www/manager6/data/ResourceStore.js b/www/manager6/data/ResourceStore.js
+index 5cdeb1b4..7c4b9d54 100644
+--- a/www/manager6/data/ResourceStore.js
++++ b/www/manager6/data/ResourceStore.js
+@@ -343,6 +343,14 @@ Ext.define('PVE.data.ResourceStore', {
+                 sortable: true,
+                 width: 170,
+             },
++            // wsh-pve: the guest's architecture, when its config sets one
++            arch: {
++                header: gettext('Architecture'),
++                type: 'string',
++                hidden: true,
++                sortable: true,
++                width: 100,
++            },
+             tags: {
+                 header: gettext('Tags'),
+                 renderer: (value) => PVE.Utils.renderTags(value, PVE.UIOptions.tagOverrides),
 diff --git a/www/manager6/form/ContentTypeSelector.js b/www/manager6/form/ContentTypeSelector.js
 index 874bb3b6..3901af67 100644
 --- a/www/manager6/form/ContentTypeSelector.js
@@ -3147,6 +3217,30 @@ index c604cbab..f0ab34f7 100644
                  {
                      name: 'text',
                      convert: function (value, record) {
+diff --git a/www/manager6/tree/ResourceTree.js b/www/manager6/tree/ResourceTree.js
+index 5d96bffb..5eebed23 100644
+--- a/www/manager6/tree/ResourceTree.js
++++ b/www/manager6/tree/ResourceTree.js
+@@ -74,6 +74,11 @@ Ext.define('PVE.tree.ResourceTree', {
+                 }
+                 text = `<span>${status}${text}</span>`;
+                 text += PVE.Utils.renderTags(info.tags, PVE.UIOptions.tagOverrides);
++                // wsh-pve: an empty element for a guest that isn't x86; the WSH themes draw it as a
++                // badge (wsh-arch.css), the stock themes don't show it
++                if (info.arch && !['x86_64', 'i386', 'amd64'].includes(info.arch)) {
++                    text += `<span class="wsh-arch-badge" data-arch="${Ext.htmlEncode(info.arch)}"></span>`;
++                }
+ 
+                 if (info.id === 'root' && PVE.ClusterName) {
+                     text += ` (${PVE.ClusterName})`;
+@@ -343,6 +348,7 @@ Ext.define('PVE.tree.ResourceTree', {
+             'hastate',
+             'lock',
+             'tags',
++            'arch',
+         ];
+ 
+         // special case ids from the tag view, since they change the id in the state
 diff --git a/www/manager6/window/MediaVolumeEdit.js b/www/manager6/window/MediaVolumeEdit.js
 new file mode 100644
 index 00000000..95f53ff4
@@ -3514,18 +3608,22 @@ index a5fa1773..09682ce4 100644
  
 diff --git a/www/themes/Makefile b/www/themes/Makefile
 new file mode 100644
-index 00000000..ea791113
+index 00000000..0ca46eb7
 --- /dev/null
 +++ b/www/themes/Makefile
-@@ -0,0 +1,19 @@
+@@ -0,0 +1,23 @@
 +include ../../defines.mk
 +
 +# wsh-pve: the WSH colour themes. pveproxy serves /pwt/themes/ from proxmox-widget-toolkit's themes
 +# directory and loads theme-<PVEThemeCookie>.css from it, so they are installed there (next to
-+# proxmox-widget-toolkit's theme-proxmox-dark.css, which the dark ones import).
++# proxmox-widget-toolkit's theme-proxmox-dark.css, which the dark ones import). pveproxy also links
++# the wsh-console-* files into the noVNC and xterm.js console pages for a WSH theme.
 +THEMEDIR=$(DESTDIR)/usr/share/javascript/proxmox-widget-toolkit/themes
 +
-+THEMES= theme-wsh-light.css theme-wsh-dark.css theme-wsh-auto.css wsh-icons.css wsh-icons-dark.css
++THEMES= theme-wsh-light.css theme-wsh-dark.css theme-wsh-auto.css theme-wsh-compact.css \
++	wsh-accent.css wsh-accent-dark.css wsh-palette.css wsh-palette-dark.css wsh-icons.css \
++	wsh-icons-dark.css wsh-topbar.css wsh-status.css wsh-login.css wsh-arch.css wsh-dense.css \
++	wsh-console-novnc.css wsh-console-xterm.css wsh-console-xterm.js
 +
 +all:
 +
@@ -3539,41 +3637,1456 @@ index 00000000..ea791113
 +	rm -rf *~
 diff --git a/www/themes/theme-wsh-auto.css b/www/themes/theme-wsh-auto.css
 new file mode 100644
-index 00000000..59f7295d
+index 00000000..4107c8cb
 --- /dev/null
 +++ b/www/themes/theme-wsh-auto.css
-@@ -0,0 +1,7 @@
+@@ -0,0 +1,15 @@
 +/*
-+ * wsh-pve: "WSH (auto)" in Color Theme (cookie PVEThemeCookie=wsh-auto): the coloured icons on the
-+ * light or the dark look, after the browser's colour scheme, as stock "Default (auto)" does.
++ * wsh-pve: "WSH (auto)" in Color Theme (cookie PVEThemeCookie=wsh-auto): WSH (light) or WSH Dark
++ * after the browser's colour scheme, as stock "Default (auto)" does.
 + */
-+@import url("wsh-icons.css");
++@import url("wsh-accent.css");
 +@import url("theme-proxmox-dark.css") (prefers-color-scheme: dark);
++@import url("wsh-accent-dark.css") (prefers-color-scheme: dark);
++@import url("wsh-palette.css");
++@import url("wsh-palette-dark.css") (prefers-color-scheme: dark);
++@import url("wsh-icons.css");
 +@import url("wsh-icons-dark.css") (prefers-color-scheme: dark);
++@import url("wsh-topbar.css");
++@import url("wsh-status.css");
++@import url("wsh-login.css");
++@import url("wsh-arch.css");
+diff --git a/www/themes/theme-wsh-compact.css b/www/themes/theme-wsh-compact.css
+new file mode 100644
+index 00000000..0ef3771b
+--- /dev/null
++++ b/www/themes/theme-wsh-compact.css
+@@ -0,0 +1,6 @@
++/*
++ * wsh-pve: "WSH Compact" in Color Theme (cookie PVEThemeCookie=wsh-compact): WSH (auto) with the
++ * denser rows and smaller text of wsh-dense.css.
++ */
++@import url("theme-wsh-auto.css");
++@import url("wsh-dense.css");
 diff --git a/www/themes/theme-wsh-dark.css b/www/themes/theme-wsh-dark.css
 new file mode 100644
-index 00000000..f3e71832
+index 00000000..a9f4933e
 --- /dev/null
 +++ b/www/themes/theme-wsh-dark.css
-@@ -0,0 +1,7 @@
+@@ -0,0 +1,16 @@
 +/*
-+ * wsh-pve: "WSH Dark" in Color Theme (cookie PVEThemeCookie=wsh-dark): the stock dark theme of the
-+ * installed proxmox-widget-toolkit, the coloured icons and their dark layer.
++ * wsh-pve: "WSH Dark" in Color Theme (cookie PVEThemeCookie=wsh-dark). The light accent layer
++ * goes first, so the stock dark theme of the installed proxmox-widget-toolkit overrides it as it
++ * overrides the stock light CSS; the dark accent and the dark values of the other layers follow it.
 + */
++@import url("wsh-accent.css");
 +@import url("theme-proxmox-dark.css");
++@import url("wsh-accent-dark.css");
++@import url("wsh-palette.css");
++@import url("wsh-palette-dark.css");
 +@import url("wsh-icons.css");
 +@import url("wsh-icons-dark.css");
++@import url("wsh-topbar.css");
++@import url("wsh-status.css");
++@import url("wsh-login.css");
++@import url("wsh-arch.css");
 diff --git a/www/themes/theme-wsh-light.css b/www/themes/theme-wsh-light.css
 new file mode 100644
-index 00000000..fbf27758
+index 00000000..0b3f890b
 --- /dev/null
 +++ b/www/themes/theme-wsh-light.css
-@@ -0,0 +1,5 @@
+@@ -0,0 +1,13 @@
 +/*
 + * wsh-pve: "WSH (light)" in Color Theme (cookie PVEThemeCookie=wsh-light). pveproxy loads it after
-+ * the stock light (crisp) look; relative imports resolve in this directory (/pwt/themes/).
++ * the stock CSS (ExtJS crisp, ext6-pve.css, ext6-pmx.css); relative imports resolve in this
++ * directory (/pwt/themes/). Layers: accent (generated), colours, icons, top bar, status, login,
++ * architecture badges.
 + */
++@import url("wsh-accent.css");
++@import url("wsh-palette.css");
 +@import url("wsh-icons.css");
++@import url("wsh-topbar.css");
++@import url("wsh-status.css");
++@import url("wsh-login.css");
++@import url("wsh-arch.css");
+diff --git a/www/themes/wsh-accent-dark.css b/www/themes/wsh-accent-dark.css
+new file mode 100644
+index 00000000..45211ba2
+--- /dev/null
++++ b/www/themes/wsh-accent-dark.css
+@@ -0,0 +1,194 @@
++/*
++ * wsh-pve: the accent layer (dark) of the WSH colour themes (teal), GENERATED by scripts/wsh-theme-accent.py in
++ * wsh-pve from theme-proxmox-dark.css. Do not edit by hand; regenerate it after a pve-manager,
++ * proxmox-widget-toolkit or ExtJS update.
++ * Every Proxmox blue is changed to hue 176 at the same relative luminance; the strong tier is
++ * darkened until white text on it reaches WCAG AA.
++ */
++:root{--pwt-gauge-default:#026a63;--pwt-chart-primary:#026a63}
++.x-legend-container{background-color:#333}
++.x-legend-horizontal .x-legend-item{background-color:#333;color:#f2f2f2;border-top:solid 1px #1a1a1a;border-right:solid 1px #1a1a1a;border-bottom:solid 1px #1a1a1a}
++.x-legend-horizontal .x-legend-item:first-child{border-left:solid 1px #1a1a1a}
++.x-tool .x-mask{background-color:#333}
++.x-grid-icon-custom.running,.x-tree-icon-custom.running,.x-tree-icon-custom,.fa-database::before,.fa-tags::before,.fa-file-o::before,.fa-building::before,.x-action-col-icon::before,.fa-shield::before,.fa-file-text-o::before,.fa-clock-o::before,.x-tab-icon-el-default,.pve-icon-verify-lettering::after,.x-tree-icon-custom.lock-migrate::after,.x-grid-icon-custom.lock-migrate::after,.x-tree-icon-leaf:not(.x-tree-icon-custom)::before,.x-tree-icon-parent:not(.x-tree-icon-custom)::before,.x-tree-icon-parent-expanded:not(.x-tree-icon-custom)::before,.x-grid-filters-filtered-column .x-column-header-text::after{color:#e6e6e6}
++.pve-itype-icon-cpu .x-grid-cell-inner,.pve-itype-icon-cdrom .x-grid-cell-inner,.pve-itype-icon-memory .x-grid-cell-inner,.pve-itype-icon-pci .x-grid-cell-inner,.pve-itype-icon-serial .x-grid-cell-inner,.pve-itype-icon-die .x-grid-cell-inner,.pmx-itype-icon-processor .x-grid-cell-inner,.pmx-itype-icon-memory .x-grid-cell-inner,.pve-itype-icon-storage .x-grid-cell-inner,.x-tree-node-harddisk .x-grid-cell-inner,.x-grid-tree-node-expanded .x-tree-node-harddisk .x-grid-cell-inner{color:black}
++.x-keyboard-mode .pve-itype-icon-cpu.x-grid-item-focused,.x-keyboard-mode .pve-itype-icon-cdrom.x-grid-item-focused,.x-keyboard-mode .pve-itype-icon-memory.x-grid-item-focused,.x-keyboard-mode .pve-itype-icon-pci.x-grid-item-focused,.x-keyboard-mode .pve-itype-icon-serial.x-grid-item-focused,.x-keyboard-mode .pve-itype-icon-die.x-grid-item-focused,.x-keyboard-mode .pmx-itype-icon-processor.x-grid-item-focused,.x-keyboard-mode .pmx-itype-icon-memory.x-grid-item-focused,.x-keyboard-mode .pve-itype-icon-storage.x-grid-item-focused,.x-keyboard-mode .x-tree-node-harddisk.x-grid-item-focused,.x-keyboard-mode .x-grid-tree-node-expanded .x-tree-node-harddisk.x-grid-item-focused{background-color:#9e9e9e}
++.x-keyboard-mode .pve-itype-icon-cpu.x-grid-item-focused .x-grid-cell-inner::before,.x-keyboard-mode .pve-itype-icon-cdrom.x-grid-item-focused .x-grid-cell-inner::before,.x-keyboard-mode .pve-itype-icon-memory.x-grid-item-focused .x-grid-cell-inner::before,.x-keyboard-mode .pve-itype-icon-pci.x-grid-item-focused .x-grid-cell-inner::before,.x-keyboard-mode .pve-itype-icon-serial.x-grid-item-focused .x-grid-cell-inner::before,.x-keyboard-mode .pve-itype-icon-die.x-grid-item-focused .x-grid-cell-inner::before,.x-keyboard-mode .pmx-itype-icon-processor.x-grid-item-focused .x-grid-cell-inner::before,.x-keyboard-mode .pmx-itype-icon-memory.x-grid-item-focused .x-grid-cell-inner::before,.x-keyboard-mode .pve-itype-icon-storage.x-grid-item-focused .x-grid-cell-inner::before,.x-keyboard-mode .x-tree-node-harddisk.x-grid-item-focused .x-grid-cell-inner::before,.x-keyboard-mode .x-grid-tree-node-expanded .x-tree-node-harddisk.x-grid-item-focused .x-grid-cell-inner::before{border-color:#e69962}
++.x-tree-icon-custom,.x-grid-icon-custom{color:#e6e6e6}
++.x-tree-icon-custom::after,.x-grid-icon-custom::after{color:#e6e6e6;text-shadow:-1px 0 1px #262626}
++.x-tree-icon-custom.stopped,.x-tree-icon-custom.offline,.x-tree-icon-custom.unknown::after,.x-grid-icon-custom.stopped,.x-grid-icon-custom.offline,.x-grid-icon-custom.unknown::after{color:#8c8c8c}
++.x-tree-icon-custom.locked::after,.x-grid-icon-custom.locked::after{color:#e6e6e6}
++.x-tree-icon-custom.lxc::after,.x-tree-icon-custom.qemu::after,.x-grid-icon-custom.lxc::after,.x-grid-icon-custom.qemu::after{background-color:#262626;color:#e6e6e6}
++.pmx-tree-icon-custom::after{text-shadow:-1px 0 1px #262626}
++.pmx-tree-icon-custom.maintenance::before{color:#8c8c8c}
++.pmx-tree-icon-custom.maintenance::after{color:#e6e6e6}
++.x-treelist-item-icon.lxc::after,.x-treelist-item-icon.qemu::after{background-color:#262626;color:#e6e6e6}
++.x-grid-item .x-grid-icon-custom.lxc::after,.x-grid-item .x-grid-icon-custom.qemu::after{background-color:#262626}
++.x-grid-item-alt .x-grid-icon-custom.lxc::after,.x-grid-item-alt .x-grid-icon-custom.qemu::after{background-color:#1a1a1a}
++.x-treelist-item-selected .lxc::after,.x-treelist-item-selected .qemu::after{background-color:#026a63;text-shadow:-1px 0 1px #026a63}
++.x-grid-item-over .lxc::after,.x-grid-item-over .qemu::after,.x-treelist-item-over .lxc::after,.x-treelist-item-over .qemu::after,.x-grid-item-selected .lxc::after,.x-grid-item-selected .qemu::after,.x-keyboard-mode .x-grid-item-focused .lxc::after,.x-keyboard-mode .x-grid-item-focused .qemu::after{background-color:#595959 !important;text-shadow:-1px 0 1px #595959}
++.x-action-col-icon:hover::before,.x-action-col-icon:hover::after{text-shadow:-1px 0 1px #262626}
++.fa.black{color:#e6e6e6}
++.usage-wrapper{border:1px solid #e6e6e6}
++.usage-negative{background-color:transparent}
++.usage{background-color:#e6e6e6}
++.x-btn-default-small{background-color:#026a63;border-color:#026a63}
++.x-btn-default-small.x-btn-over,.x-keyboard-mode .x-btn-default-small.x-btn-focus{background-color:#037b73;border-color:#037b73}
++.x-btn-default-small.x-btn.x-btn-disabled{background-color:#026a63}
++.x-btn-default-small.x-btn.x-btn-pressed{background-color:#02524c;border-color:#026a63}
++.x-btn-default-toolbar-small{background-color:#404040;border-color:#595959}
++.x-btn-default-toolbar-small .x-btn-inner-default-toolbar-small{color:#f2f2f2}
++.x-btn-default-toolbar-small .x-btn-icon-el-default-toolbar-small{color:#f2f2f2}
++.x-btn-default-toolbar-small.x-btn-over,.x-keyboard-mode .x-btn-default-toolbar-small.x-btn-focus{background-color:#595959;border-color:#595959}
++.x-btn-default-toolbar-small.x-btn.x-btn-disabled{background-color:#404040}
++.x-btn-default-toolbar-small.x-btn.x-btn-menu-active,.x-btn-default-toolbar-small.x-btn.x-btn-pressed{background-color:#02524c;border-color:#026a63}
++.x-form-trigger-default{background-color:#333}
++.x-boundlist{background-color:#333;border-color:#333}
++.x-boundlist-item{background-color:#333;border-color:#333;color:#f2f2f2}
++.x-boundlist-selected{background-color:#474747}
++.x-boundlist-item-over{background-color:#595959}
++.x-form-display-field-default{color:#f2f2f2}
++.x-form-text-default{background-color:#333;color:#f2f2f2}
++.x-form-trigger-wrap-default{border-color:#333}
++.x-form-trigger-wrap-default.x-form-trigger-wrap-focus{border-color:#026660}
++.x-form-item-label-default{color:#f2f2f2}
++.x-form-spinner-default{background-color:#333}
++.x-form-cb-label-default{color:#e6e6e6}
++.x-fieldset-default{border-color:#404040}
++.x-column-header{border-color:#404040}
++.x-grid-item,.x-column-header-default,.x-grid-cell-row-numberer{color:#f2f2f2;background-color:#262626}
++.x-column-header-trigger{border-color:#666}
++.x-grid-cell-special{border-color:#404040}
++.x-grid-group-hd{background-color:#262626;border-color:#404040}
++.x-grid-group-title{color:#f2f2f2}
++.x-grid-header-ct{border:solid 1px #333;background-color:#333}
++.x-grid-item-alt{background-color:#1a1a1a}
++.x-grid-with-row-lines .x-grid-item{border-color:#404040;border-right:0}
++.x-grid-with-row-lines .x-grid-item:last-child{border-color:#404040}
++.x-grid-with-row-lines .x-grid-item:first-child{border-color:#404040}
++.x-grid-with-row-lines .x-grid-item.x-grid-item-over,.x-grid-with-row-lines .x-grid-item.x-grid-item-selected{background-color:#595959;border-color:#404040}
++.x-grid-with-row-lines .x-grid-item-selected+.x-grid-item,.x-grid-with-row-lines .x-grid-item-over+.x-grid-item{border-color:#404040}
++.x-grid-item-over,.x-grid-item-selected{background-color:#595959}
++.x-column-header-over,.x-column-header-open,.x-column-header-last .x-column-header-over .x-column-header-trigger{background-color:#4d4d4d}
++.x-column-header-sort-ASC,.x-column-header-sort-DESC{background-color:#0e3b38}
++.x-grid-row-summary .x-grid-cell,.x-grid-row-summary .x-grid-rowwrap,.x-grid-row-summary .x-grid-cell-rowbody{background-color:#262626 !important;border-color:#404040}
++.x-grid-with-col-lines .x-grid-cell,.x-grid-with-col-lines .x-grid-item-over .x-grid-cell,.x-grid-with-col-lines .x-grid-item-selected .x-grid-cell{border-color:#404040}
++.x-dd-drag-proxy{background-color:#1a1a1a;border-color:#404040;color:#f2f2f2}
++.x-keyboard-mode .x-grid-item-focused{background-color:#595959;color:#fff}
++.x-keyboard-mode .x-grid-item-focused .x-grid-cell-inner::before{border-color:#026a63}
++.x-keyboard-mode .x-column-header.x-column-header-focus{color:#f2f2f2}
++.x-keyboard-mode .x-column-header.x-column-header-focus .x-column-header-inner::after{border-color:#026a63}
++.x-keyboard-mode .proxmox-invalid-row .x-grid-item-focused{background-color:#521414}
++.x-grid-empty{background-color:#262626;color:#f2f2f2}
++.x-menu-default{border-color:#333}
++.x-menu-body-default{background-color:#333}
++.x-menu-header{background-color:#026a63}
++.x-menu-item-default.x-menu-item-separator{background-color:#333;border-color:#666}
++.x-menu-item-default.x-menu-item-focus,.x-menu-item-default.x-menu-item-active{background-color:#595959;color:#fff}
++.x-menu-item-text-default{color:#f2f2f2}
++.x-menu-item-icon-default{color:#e6e6e6}
++.x-menu-icon-separator-default{background-color:#333;border-color:#666}
++.x-panel-header-default{background-color:#333;border:none}
++.x-panel-header-default .x-tool-tool-el{background-color:transparent}
++.x-panel-header-title-default{color:#04c2b5}
++.x-panel-body-default{background-color:#262626;border-color:#404040;color:#f2f2f2}
++div[id^="pveResourceTree-"][id$="-body"]{border-color:#262626}
++.x-progress-default{background-color:#333}
++.x-progress-default .x-progress-bar-default{background-color:#026a63}
++.x-progress-default .x-progress-text{color:#f2f2f2}
++.x-progress.warning .x-progress-bar{background-color:var(--pwt-gauge-warn)}
++.x-progress.critical .x-progress-bar{background-color:var(--pwt-gauge-crit)}
++.x-splitter{background-color:#1a1a1a}
++.x-splitter-horizontal{background-color:#0d0d0d}
++.x-keyboard-mode .x-splitter-focus::after{border-color:#026a63}
++.x-tab-bar-default{background-color:#262626}
++.x-tab-default.x-tab-over{background-color:#02524c;border-color:#02524c}
++.x-tab-default.x-tab.x-tab-active{background-color:#037b73;border-color:#037b73}
++.x-tab-default.x-tab.x-tab-disabled{background-color:#262626;border-color:transparent;color:#f2f2f2}
++.x-keyboard-mode .x-tab-default.x-tab-focus,.x-keyboard-mode .x-tab-default.x-tab-focus.x-tab-over,.x-keyboard-mode .x-tab-default.x-tab-focus.x-tab-active{background-color:#026a63;border-color:#026a63}
++.x-tab-default-top{background-color:#262626;border-color:#262626}
++.x-tab-inner-default{color:#f2f2f2}
++.x-tip-default{background-color:#1a1a1a;border-color:#404040}
++.x-tip-body-default{color:#f2f2f2}
++.x-tip-form-invalid{background-color:#333;border-color:#404040}
++.x-tip-body-form-invalid{color:#f2f2f2}
++.x-toolbar{background-color:#262626}
++.x-toolbar-default{background-color:#262626;border-color:#404040}
++.x-toolbar-default.x-docked-top{border-color:#404040}
++.x-toolbar-default .x-toolbar-separator{border-color:#666}
++.x-toolbar-text-default{color:#f2f2f2}
++.x-treelist-item{background-color:#262626}
++.x-treelist-item-text,.x-treelist-item-icon,.x-treelist-row-over .x-treelist-item-icon,.x-treelist-row-over .x-treelist-item-text{color:#f2f2f2}
++.x-treelist-item-selected>.x-treelist-row{background-color:#026a63}
++.x-treelist-row-over{background-color:#595959}
++.x-treelist-pve-nav{background-color:#262626;border-color:#666}
++.x-tree-node-text>code{background-color:#1a1a1a}
++.x-window-default{background-color:#1a1a1a;border-color:transparent}
++.x-window-header-default{background-color:#262626;border-color:transparent}
++.x-window-header-default .x-mask{background-color:rgba(38,38,38,0.7)}
++.x-window-header-title-default{color:#04c2b5}
++.x-window-body-default{background-color:#262626;border-color:#404040;color:#f2f2f2}
++.x-window-ghost{background-color:#262626}
++.x-window-header-default .x-tool-img{background-color:transparent}
++.x-message-box .x-window-body{background-color:#333}
++.x-body{color:#f2f2f2;background-color:#1a1a1a}
++.x-viewport>.x-body{background-color:#1a1a1a}
++body.x-border-layout-ct,div.x-border-layout-ct{background-color:#1a1a1a}
++.x-mask{background-color:rgba(38,38,38,0.5)}
++.x-css-shadow{box-shadow:black 0 -1px 15px 5px !important}
++div[id^="versioninfo-"]+div[id^="panel-"]>div[id^="panel-"][id$="-bodyWrap"]>div,div.eol-notice+div[id^="panel-"]>div[id^="panel-"][id$="-bodyWrap"]>div{background-color:transparent;border-color:transparent}
++.x-fieldset-header-default>.x-fieldset-header-text{color:#f2f2f2}
++.proxmox-invalid-row{background-color:#521414}
++.proxmox-warning-row{background-color:#640}
++.proxmox-disabled-row td{color:#999}
++.pmx-hint{background-color:#640}
++.pmx-hint a{color:#97dbd6}
++.pmx-hint a:active{color:#04c2b5}
++.pmx-horizontal-separator{border-top:1px solid #404040}
++.pmx-journal-prio-7,.pmx-journal-reboot,.pmx-termlog-dim{color:#aaaaaa}
++.pmx-journal-prio-0,.pmx-journal-prio-1,.pmx-journal-prio-2,.pmx-journal-prio-3,.pmx-termlog-red{color:#ff7a7a}
++.pmx-journal-prio-4,.pmx-termlog-yellow{color:#ffb454}
++.proxmox-inline-button{background-color:#a6a6a6;border-color:#bfbfbf;color:#1a1a1a}
++.proxmox-inline-button.x-btn-over,.proxmox-inline-button.x-btn.x-btn-pressed.x-btn-default-toolbar-small,.x-keyboard-mode .proxmox-inline-button.x-btn-default-toolbar-small.x-btn-focus{background-color:#bfbfbf;border-color:#bfbfbf}
++.proxmox-inline-button .x-btn-inner,.proxmox-inline-button .x-btn-icon-el{color:#1a1a1a}
++.x-grid-row-loading,.x-treelist-item-loading .x-treelist-item-icon,.x-treelist-nav .x-treelist-item-loading .x-treelist-item-icon,.x-mask-msg-text,.x-grid-tree-loading .x-tree-icon{color:black}
++.x-keyboard-mode .x-grid-item-focused.x-grid-row-loading{background-color:#9e9e9e}
++.x-keyboard-mode .x-grid-item-focused.x-grid-row-loading .x-grid-cell-inner::before{border-color:#e69962 !important}
++.x-mask-msg{background-color:#333;border:solid 1px #404040}
++.pmx-md code{background-color:#1a1a1a}
++.pmx-md pre code{border-color:#404040}
++.pmx-md tbody tr td{border-color:#666}
++.pmx-md tbody tr:nth-of-type(2n){background-color:#1a1a1a}
++.pmx-md tbody tr:hover td{background-color:#4d4d4d}
++.pmx-md a{color:#04c2b5}
++.pmx-md a:active{color:#97dbd6}
++.proxmox-apt-repos .x-grid-group-hd{background-color:#1a1a1a;border-color:#404040}
++.proxmox-apt-repos .x-grid-group-title{color:#f2f2f2}
++:root{--pmg-spam-high-neg:#063e3a;--pmg-spam-mid-neg:#085b56;--pmg-spam-low-neg:#0b7972}
++.info-blue{color:#04c2b5 !important}
++.critical{color:#ff4d4d !important}
++tr.blocked,.x-keyboard-mode tr.blocked .x-grid-item-focused{background-color:#521414}
++tr.quarantine,.x-keyboard-mode tr.quarantine .x-grid-item-focused{background-color:#5c2c0a}
++tr.bounced,.x-keyboard-mode tr.bounced .x-grid-item-focused{background-color:#640}
++table.osds tr{border-color:#666}
++table.osds td{border-color:#666}
++.install-mask{background-color:#262626;color:#f2f2f2}
++.x-window.install-mask{box-shadow:black 0 -1px 5px 1px !important}
++div.monitor{border-color:#666}
++.pve-edit-tag.editable span{background-color:#333;color:#f2f2f2;border-color:#666}
++.proxmox-tags-full .proxmox-tag-light,.proxmox-tags-full .proxmox-tag-dark,.proxmox-tags-circle .proxmox-tag-light,.proxmox-tags-circle .proxmox-tag-dark{outline:1px solid rgba(51,51,51,0.3)}
++.pmx-termlog-green{color:#6fcf6f}
++.pmx-termlog-blue{color:#04c5b9}
++.pmx-termlog-magenta{color:#d39bf0}
++.pmx-termlog-cyan{color:#5fd0e0}
++.x-datepicker,.x-datepicker-column-header,.x-monthpicker{background-color:#262626;color:#f2f2f2;border-color:transparent}
++.x-datepicker-month .x-btn-over.x-btn-default-small{background-color:#595959}
++.x-monthpicker-months{border-color:#404040}
++.x-datepicker-header{background-color:#1a1a1a}
++.x-datepicker-cell,.x-monthpicker-item-inner{border-color:transparent}
++.x-datepicker-date,.x-monthpicker-item-inner{color:#f2f2f2}
++.x-datepicker-prevday .x-datepicker-date,.x-datepicker-nextday .x-datepicker-date{color:#999}
++.x-datepicker-footer,.x-monthpicker-buttons{background-color:#1a1a1a}
++.x-datepicker-selected div.x-datepicker-date,.x-monthpicker-item a.x-monthpicker-selected,a.x-monthpicker-item-inner:hover,div.x-datepicker-date:hover{background-color:#595959;color:#fff}
++.x-datepicker-disabled .x-datepicker-date{background-color:#1a1a1a}
++.x-datepicker-disabled div.x-datepicker-date:hover{background-color:#262626}
+diff --git a/www/themes/wsh-accent.css b/www/themes/wsh-accent.css
+new file mode 100644
+index 00000000..6f99ae61
+--- /dev/null
++++ b/www/themes/wsh-accent.css
+@@ -0,0 +1,990 @@
++/*
++ * wsh-pve: the accent layer (light) of the WSH colour themes (teal), GENERATED by scripts/wsh-theme-accent.py in
++ * wsh-pve from ExtJS crisp, ext6-pve.css and ext6-pmx.css. Do not edit by hand; regenerate it after a pve-manager,
++ * proxmox-widget-toolkit or ExtJS update.
++ * Every Proxmox blue is changed to hue 176 at the same relative luminance; the strong tier is
++ * darkened until white text on it reaches WCAG AA.
++ */
++.x-treelist{background-color:#fff}
++.x-treelist-toolstrip{background-color:#f8f8f8}
++.x-treelist-item-selected > .x-treelist-row{background-color:#b7e2df}
++.x-treelist-item-selected > .x-treelist-row-over{background-color:#b7e2df}
++.x-treelist-item-loading .x-treelist-item-icon{color:transparent}
++.x-treelist-item-icon,.x-treelist-item-tool{color:#cfcfcf}
++.x-treelist-item-expander{color:#cfcfcf}
++.x-treelist-item-text{color:#000}
++.x-treelist-item-floated > .x-treelist-row{background-color:#f8f8f8}
++.x-treelist-item-floated > .x-treelist-row-over{background-color:#f8f8f8}
++.x-treelist-item-floated > .x-treelist-row-over > * > .x-treelist-item-text{color:#000}
++.x-treelist-highlight-path .x-treelist-item-over > * > * > .x-treelist-item-icon{color:#cfcfcf}
++.x-treelist-highlight-path .x-treelist-item-over > * > * > .x-treelist-item-text{color:#000}
++.x-treelist-highlight-path .x-treelist-item-over > * > * > .x-treelist-item-expander{color:#cfcfcf}
++.x-treelist-row-over{background-color:#def1f0}
++.x-treelist-row-over > * > .x-treelist-item-icon{color:#cfcfcf}
++.x-treelist-row-over > * > .x-treelist-item-text{color:#000}
++.x-treelist-row-over > * > .x-treelist-item-expander{color:#cfcfcf}
++.x-treelist-nav{background-color:#32404e}
++.x-treelist-nav .x-treelist-toolstrip{background-color:#32404e}
++.x-treelist-nav .x-treelist-item-selected.x-treelist-item-tool{color:#f0f0f0;background-color:#0fafa5}
++.x-treelist-nav .x-treelist-item-selected > .x-treelist-row{background-color:#3f505f}
++.x-treelist-nav .x-treelist-item-tool-floated:after{background-color:#0fafa5}
++.x-treelist-nav .x-treelist-item-loading .x-treelist-item-icon{color:transparent}
++.x-treelist-nav .x-treelist-item-icon,.x-treelist-nav .x-treelist-item-tool{color:#adb3b8}
++.x-treelist-nav .x-treelist-item-expander{color:#adb3b8}
++.x-treelist-nav .x-treelist-item-text{color:#adb3b8}
++.x-treelist-nav .x-treelist-row-over:before{background-color:#037b73}
++.x-treelist-nav .x-treelist-item-selected > .x-treelist-row-over:before{background-color:#037b73}
++.x-treelist-nav .x-treelist-item-selected > .x-treelist-row:before{background-color:#037b73}
++.x-treelist-nav .x-treelist-item-floated > .x-treelist-row{background-color:#32404e}
++.x-treelist-nav .x-treelist-item-floated > .x-treelist-row-over{background-color:#32404e}
++.x-treelist-nav .x-treelist-item-floated > .x-treelist-row-over > * > .x-treelist-item-text{color:#adb3b8}
++.x-treelist-nav .x-treelist-item-expanded{background-color:#2c3845}
++.x-treelist-nav .x-treelist-highlight-path .x-treelist-item-over > * > * > .x-treelist-item-icon{color:#fff}
++.x-treelist-nav .x-treelist-highlight-path .x-treelist-item-over > * > * > .x-treelist-item-text{color:#fff}
++.x-treelist-nav .x-treelist-highlight-path .x-treelist-item-over > * > * > .x-treelist-item-expander{color:#fff}
++.x-treelist-nav .x-treelist-row-over{background-color:#4f606f}
++.x-treelist-nav .x-treelist-row-over > * > .x-treelist-item-icon{color:#fff}
++.x-treelist-nav .x-treelist-row-over > * > .x-treelist-item-text{color:#fff}
++.x-treelist-nav .x-treelist-row-over > * > .x-treelist-item-expander{color:#fff}
++.x-ie-shadow{background-color:#777}
++.x-mask{outline:none !important}
++.x-btn{outline:0}
++.x-segmented-button-item-horizontal.x-segmented-button-middle{border-left:0}
++.x-segmented-button-item-horizontal.x-segmented-button-last{border-left:0}
++.x-segmented-button-item-vertical.x-segmented-button-middle{border-top:0}
++.x-segmented-button-item-vertical.x-segmented-button-last{border-top:0}
++.x-panel{outline:none}
++.x-panel-header-plain,.x-panel-body-plain{border:0}
++.x-resizable-overlay{background-color:#fff}
++.x-window{outline:none}
++.x-form-text{border:0;background:repeat-x 0 0}
++.x-form-trigger.x-form-trigger-cmp{background:none;border:0}
++.x-form-cb{border:0}
++.x-form-cb::-moz-focus-inner{border:0}
++.x-form-cb-input{border:0}
++.x-keyboard-mode .x-view-item-focused{outline:1px dashed #037b73 !important}
++.x-datepicker-arrow{outline:none}
++.x-monthpicker-yearnav-button{outline:none}
++.x-form-file-input{border:0}
++.x-tagfield-input-field{border:0;background:none}
++.x-grid-row-table{border:0 none}
++.x-grid-item{outline:none}
++.x-grid-row{outline:none}
++.x-keyboard-mode .x-grid-cell-inner-action-col :focus{outline:1px solid #0f7b73}
++.x-keyboard-mode .x-grid-checkcolumn-cell-inner :focus{outline:1px solid #0f7b73}
++.x-grid-group-hd{outline:none}
++.x-menu{outline:none}
++.x-menu-item{border-color:transparent}
++.x-menu-item-link{outline:0}
++.x-grid-locking-body .x-grid-body{background:transparent}
++.x-keyboard-mode .x-grid-row-expander:focus{outline:1px solid #0f7b73}
++.x-grid-row-expander-spacer{border:0 none}
++.x-tab{outline:0}
++.x-tab-bar-plain{background:transparent !important}
++.x-mask{background-image:none;background-color:rgba(255, 255, 255, 0.7);border-color:transparent}
++.x-keyboard-mode .x-mask.x-focus{border-color:#037b73}
++.x-mask-msg{background:#e5e5e5}
++.x-mask-msg-inner{background-color:transparent;color:#666}
++.x-progress-default{background-color:#f5f5f5;border-color:#037b73}
++.x-progress-default .x-progress-bar-default{background-image:none;background-color:#b7e2df}
++.x-progress-default .x-progress-text{color:#666}
++.x-progress-default .x-progress-text-back{color:#666}
++.x-keyboard-mode .x-progress-default.x-progress-focus:after{border:0 solid #037b73}
++.x-btn-default-small{background-color:#0b7c74}
++.x-btn-default-small-mc{background-color:#0b7c74}
++.x-nbr .x-btn-default-small{background-color:transparent !important;box-shadow:none !important}
++.x-btn-default-small{border-color:#037b73}
++.x-btn-inner-default-small{color:#fff}
++.x-btn-icon-el-default-small{color:#fff}
++.x-ie8 .x-btn-icon-el-default-small.x-btn-glyph{color:#8dcfcb}
++.x-keyboard-mode .x-btn-focus.x-btn-default-small{background-image:none;background-color:#0b7c74;-webkit-box-shadow:#d1ebea 0 1px 0px 0 inset, #d1ebea 0 -1px 0px 0 inset, #d1ebea -1px 0 0px 0 inset, #d1ebea 1px 0 0px 0 inset;-moz-box-shadow:#d1ebea 0 1px 0px 0 inset, #d1ebea 0 -1px 0px 0 inset, #d1ebea -1px 0 0px 0 inset, #d1ebea 1px 0 0px 0 inset;box-shadow:#d1ebea 0 1px 0px 0 inset, #d1ebea 0 -1px 0px 0 inset, #d1ebea -1px 0 0px 0 inset, #d1ebea 1px 0 0px 0 inset}
++.x-keyboard-mode .x-btn-default-small.x-arrow-focus .x-btn-arrow-el{border:1px solid #d1ebea}
++.x-btn-over.x-btn-default-small{border-color:#037b73;background-image:none;background-color:#127a74}
++.x-keyboard-mode .x-btn-focus.x-btn-over.x-btn-default-small{-webkit-box-shadow:#d2eae8 0 1px 0px 0 inset, #d2eae8 0 -1px 0px 0 inset, #d2eae8 -1px 0 0px 0 inset, #d2eae8 1px 0 0px 0 inset;-moz-box-shadow:#d2eae8 0 1px 0px 0 inset, #d2eae8 0 -1px 0px 0 inset, #d2eae8 -1px 0 0px 0 inset, #d2eae8 1px 0 0px 0 inset;box-shadow:#d2eae8 0 1px 0px 0 inset, #d2eae8 0 -1px 0px 0 inset, #d2eae8 -1px 0 0px 0 inset, #d2eae8 1px 0 0px 0 inset}
++.x-btn.x-btn-menu-active.x-btn-default-small,.x-btn.x-btn-pressed.x-btn-default-small{border-color:#026761;background-image:none;background-color:#11756f}
++.x-keyboard-mode .x-btn-focus.x-btn-menu-active.x-btn-default-small,.x-keyboard-mode .x-btn-focus.x-btn-pressed.x-btn-default-small{-webkit-box-shadow:#d1e4e2 0 1px 0px 0 inset, #d1e4e2 0 -1px 0px 0 inset, #d1e4e2 -1px 0 0px 0 inset, #d1e4e2 1px 0 0px 0 inset;-moz-box-shadow:#d1e4e2 0 1px 0px 0 inset, #d1e4e2 0 -1px 0px 0 inset, #d1e4e2 -1px 0 0px 0 inset, #d1e4e2 1px 0 0px 0 inset;box-shadow:#d1e4e2 0 1px 0px 0 inset, #d1e4e2 0 -1px 0px 0 inset, #d1e4e2 -1px 0 0px 0 inset, #d1e4e2 1px 0 0px 0 inset}
++.x-btn.x-btn-disabled.x-btn-default-small{background-image:none;background-color:#0b7c74}
++.x-keyboard-mode .x-btn-focus .x-btn-default-small-mc{background-color:#0b7c74}
++.x-btn-over .x-btn-default-small-mc{background-color:#127a74}
++.x-keyboard-mode .x-btn-focus.x-btn-over .x-btn-default-small-mc{background-color:#127a74}
++.x-btn.x-btn-menu-active .x-btn-default-small-mc,.x-btn.x-btn-pressed .x-btn-default-small-mc{background-color:#11756f}
++.x-keyboard-mode .x-btn-focus.x-btn-menu-active .x-btn-default-small-mc,.x-keyboard-mode .x-btn-focus.x-btn-pressed .x-btn-default-small-mc{background-color:#11756f}
++.x-btn.x-btn-disabled .x-btn-default-small-mc{background-color:#0b7c74}
++.x-nbr .x-btn-default-small{background-image:none}
++.x-keyboard-mode .x-nbr .x-segmented-button-item.x-btn-focus.x-btn-default-small:after{border-color:#d1ebea}
++.x-keyboard-mode .x-nbr .x-segmented-button-item.x-btn-focus.x-btn-over.x-btn-default-small:after{border-color:#d2eae8}
++.x-keyboard-mode .x-nbr .x-segmented-button-item.x-btn-focus.x-btn-menu-active.x-btn-default-small:after,.x-keyboard-mode .x-nbr .x-segmented-button-item.x-btn-focus.x-btn-pressed.x-btn-default-small:after{border-color:#d1e4e2}
++.x-btn-default-medium{background-color:#0b7c74}
++.x-btn-default-medium-mc{background-color:#0b7c74}
++.x-nbr .x-btn-default-medium{background-color:transparent !important;box-shadow:none !important}
++.x-btn-default-medium{border-color:#037b73}
++.x-btn-inner-default-medium{color:#fff}
++.x-btn-icon-el-default-medium{color:#fff}
++.x-ie8 .x-btn-icon-el-default-medium.x-btn-glyph{color:#8dcfcb}
++.x-keyboard-mode .x-btn-focus.x-btn-default-medium{background-image:none;background-color:#0b7c74;-webkit-box-shadow:#d1ebea 0 1px 0px 0 inset, #d1ebea 0 -1px 0px 0 inset, #d1ebea -1px 0 0px 0 inset, #d1ebea 1px 0 0px 0 inset;-moz-box-shadow:#d1ebea 0 1px 0px 0 inset, #d1ebea 0 -1px 0px 0 inset, #d1ebea -1px 0 0px 0 inset, #d1ebea 1px 0 0px 0 inset;box-shadow:#d1ebea 0 1px 0px 0 inset, #d1ebea 0 -1px 0px 0 inset, #d1ebea -1px 0 0px 0 inset, #d1ebea 1px 0 0px 0 inset}
++.x-keyboard-mode .x-btn-default-medium.x-arrow-focus .x-btn-arrow-el{border:1px solid #d1ebea}
++.x-btn-over.x-btn-default-medium{border-color:#037b73;background-image:none;background-color:#127a74}
++.x-keyboard-mode .x-btn-focus.x-btn-over.x-btn-default-medium{-webkit-box-shadow:#d2eae8 0 1px 0px 0 inset, #d2eae8 0 -1px 0px 0 inset, #d2eae8 -1px 0 0px 0 inset, #d2eae8 1px 0 0px 0 inset;-moz-box-shadow:#d2eae8 0 1px 0px 0 inset, #d2eae8 0 -1px 0px 0 inset, #d2eae8 -1px 0 0px 0 inset, #d2eae8 1px 0 0px 0 inset;box-shadow:#d2eae8 0 1px 0px 0 inset, #d2eae8 0 -1px 0px 0 inset, #d2eae8 -1px 0 0px 0 inset, #d2eae8 1px 0 0px 0 inset}
++.x-btn.x-btn-menu-active.x-btn-default-medium,.x-btn.x-btn-pressed.x-btn-default-medium{border-color:#026761;background-image:none;background-color:#11756f}
++.x-keyboard-mode .x-btn-focus.x-btn-menu-active.x-btn-default-medium,.x-keyboard-mode .x-btn-focus.x-btn-pressed.x-btn-default-medium{-webkit-box-shadow:#d1e4e2 0 1px 0px 0 inset, #d1e4e2 0 -1px 0px 0 inset, #d1e4e2 -1px 0 0px 0 inset, #d1e4e2 1px 0 0px 0 inset;-moz-box-shadow:#d1e4e2 0 1px 0px 0 inset, #d1e4e2 0 -1px 0px 0 inset, #d1e4e2 -1px 0 0px 0 inset, #d1e4e2 1px 0 0px 0 inset;box-shadow:#d1e4e2 0 1px 0px 0 inset, #d1e4e2 0 -1px 0px 0 inset, #d1e4e2 -1px 0 0px 0 inset, #d1e4e2 1px 0 0px 0 inset}
++.x-btn.x-btn-disabled.x-btn-default-medium{background-image:none;background-color:#0b7c74}
++.x-keyboard-mode .x-btn-focus .x-btn-default-medium-mc{background-color:#0b7c74}
++.x-btn-over .x-btn-default-medium-mc{background-color:#127a74}
++.x-keyboard-mode .x-btn-focus.x-btn-over .x-btn-default-medium-mc{background-color:#127a74}
++.x-btn.x-btn-menu-active .x-btn-default-medium-mc,.x-btn.x-btn-pressed .x-btn-default-medium-mc{background-color:#11756f}
++.x-keyboard-mode .x-btn-focus.x-btn-menu-active .x-btn-default-medium-mc,.x-keyboard-mode .x-btn-focus.x-btn-pressed .x-btn-default-medium-mc{background-color:#11756f}
++.x-btn.x-btn-disabled .x-btn-default-medium-mc{background-color:#0b7c74}
++.x-nbr .x-btn-default-medium{background-image:none}
++.x-keyboard-mode .x-nbr .x-segmented-button-item.x-btn-focus.x-btn-default-medium:after{border-color:#d1ebea}
++.x-keyboard-mode .x-nbr .x-segmented-button-item.x-btn-focus.x-btn-over.x-btn-default-medium:after{border-color:#d2eae8}
++.x-keyboard-mode .x-nbr .x-segmented-button-item.x-btn-focus.x-btn-menu-active.x-btn-default-medium:after,.x-keyboard-mode .x-nbr .x-segmented-button-item.x-btn-focus.x-btn-pressed.x-btn-default-medium:after{border-color:#d1e4e2}
++.x-btn-default-large{background-color:#0b7c74}
++.x-btn-default-large-mc{background-color:#0b7c74}
++.x-nbr .x-btn-default-large{background-color:transparent !important;box-shadow:none !important}
++.x-btn-default-large{border-color:#037b73}
++.x-btn-inner-default-large{color:#fff}
++.x-btn-icon-el-default-large{color:#fff}
++.x-ie8 .x-btn-icon-el-default-large.x-btn-glyph{color:#8dcfcb}
++.x-keyboard-mode .x-btn-focus.x-btn-default-large{background-image:none;background-color:#0b7c74;-webkit-box-shadow:#d1ebea 0 1px 0px 0 inset, #d1ebea 0 -1px 0px 0 inset, #d1ebea -1px 0 0px 0 inset, #d1ebea 1px 0 0px 0 inset;-moz-box-shadow:#d1ebea 0 1px 0px 0 inset, #d1ebea 0 -1px 0px 0 inset, #d1ebea -1px 0 0px 0 inset, #d1ebea 1px 0 0px 0 inset;box-shadow:#d1ebea 0 1px 0px 0 inset, #d1ebea 0 -1px 0px 0 inset, #d1ebea -1px 0 0px 0 inset, #d1ebea 1px 0 0px 0 inset}
++.x-keyboard-mode .x-btn-default-large.x-arrow-focus .x-btn-arrow-el{border:1px solid #d1ebea}
++.x-btn-over.x-btn-default-large{border-color:#037b73;background-image:none;background-color:#127a74}
++.x-keyboard-mode .x-btn-focus.x-btn-over.x-btn-default-large{-webkit-box-shadow:#d2eae8 0 1px 0px 0 inset, #d2eae8 0 -1px 0px 0 inset, #d2eae8 -1px 0 0px 0 inset, #d2eae8 1px 0 0px 0 inset;-moz-box-shadow:#d2eae8 0 1px 0px 0 inset, #d2eae8 0 -1px 0px 0 inset, #d2eae8 -1px 0 0px 0 inset, #d2eae8 1px 0 0px 0 inset;box-shadow:#d2eae8 0 1px 0px 0 inset, #d2eae8 0 -1px 0px 0 inset, #d2eae8 -1px 0 0px 0 inset, #d2eae8 1px 0 0px 0 inset}
++.x-btn.x-btn-menu-active.x-btn-default-large,.x-btn.x-btn-pressed.x-btn-default-large{border-color:#026761;background-image:none;background-color:#11756f}
++.x-keyboard-mode .x-btn-focus.x-btn-menu-active.x-btn-default-large,.x-keyboard-mode .x-btn-focus.x-btn-pressed.x-btn-default-large{-webkit-box-shadow:#d1e4e2 0 1px 0px 0 inset, #d1e4e2 0 -1px 0px 0 inset, #d1e4e2 -1px 0 0px 0 inset, #d1e4e2 1px 0 0px 0 inset;-moz-box-shadow:#d1e4e2 0 1px 0px 0 inset, #d1e4e2 0 -1px 0px 0 inset, #d1e4e2 -1px 0 0px 0 inset, #d1e4e2 1px 0 0px 0 inset;box-shadow:#d1e4e2 0 1px 0px 0 inset, #d1e4e2 0 -1px 0px 0 inset, #d1e4e2 -1px 0 0px 0 inset, #d1e4e2 1px 0 0px 0 inset}
++.x-btn.x-btn-disabled.x-btn-default-large{background-image:none;background-color:#0b7c74}
++.x-keyboard-mode .x-btn-focus .x-btn-default-large-mc{background-color:#0b7c74}
++.x-btn-over .x-btn-default-large-mc{background-color:#127a74}
++.x-keyboard-mode .x-btn-focus.x-btn-over .x-btn-default-large-mc{background-color:#127a74}
++.x-btn.x-btn-menu-active .x-btn-default-large-mc,.x-btn.x-btn-pressed .x-btn-default-large-mc{background-color:#11756f}
++.x-keyboard-mode .x-btn-focus.x-btn-menu-active .x-btn-default-large-mc,.x-keyboard-mode .x-btn-focus.x-btn-pressed .x-btn-default-large-mc{background-color:#11756f}
++.x-btn.x-btn-disabled .x-btn-default-large-mc{background-color:#0b7c74}
++.x-nbr .x-btn-default-large{background-image:none}
++.x-keyboard-mode .x-nbr .x-segmented-button-item.x-btn-focus.x-btn-default-large:after{border-color:#d1ebea}
++.x-keyboard-mode .x-nbr .x-segmented-button-item.x-btn-focus.x-btn-over.x-btn-default-large:after{border-color:#d2eae8}
++.x-keyboard-mode .x-nbr .x-segmented-button-item.x-btn-focus.x-btn-menu-active.x-btn-default-large:after,.x-keyboard-mode .x-nbr .x-segmented-button-item.x-btn-focus.x-btn-pressed.x-btn-default-large:after{border-color:#d1e4e2}
++.x-btn-default-toolbar-small{background-color:#f5f5f5}
++.x-btn-default-toolbar-small-mc{background-color:#f5f5f5}
++.x-nbr .x-btn-default-toolbar-small{background-color:transparent !important;box-shadow:none !important}
++.x-btn-default-toolbar-small{border-color:#d8d8d8}
++.x-btn-inner-default-toolbar-small{color:#666}
++.x-btn-icon-el-default-toolbar-small{color:#666}
++.x-ie8 .x-btn-icon-el-default-toolbar-small.x-btn-glyph{color:#aeaeae}
++.x-keyboard-mode .x-btn-focus.x-btn-default-toolbar-small{background-image:none;background-color:#f5f5f5;-webkit-box-shadow:#0d7b74 0 1px 0px 0 inset, #0d7b74 0 -1px 0px 0 inset, #0d7b74 -1px 0 0px 0 inset, #0d7b74 1px 0 0px 0 inset;-moz-box-shadow:#0d7b74 0 1px 0px 0 inset, #0d7b74 0 -1px 0px 0 inset, #0d7b74 -1px 0 0px 0 inset, #0d7b74 1px 0 0px 0 inset;box-shadow:#0d7b74 0 1px 0px 0 inset, #0d7b74 0 -1px 0px 0 inset, #0d7b74 -1px 0 0px 0 inset, #0d7b74 1px 0 0px 0 inset}
++.x-keyboard-mode .x-btn-default-toolbar-small.x-arrow-focus .x-btn-arrow-el{border:1px solid #0d7b74}
++.x-btn-over.x-btn-default-toolbar-small{border-color:#cfcfcf;background-image:none;background-color:#ececec}
++.x-keyboard-mode .x-btn-focus.x-btn-over.x-btn-default-toolbar-small{-webkit-box-shadow:#0d7b74 0 1px 0px 0 inset, #0d7b74 0 -1px 0px 0 inset, #0d7b74 -1px 0 0px 0 inset, #0d7b74 1px 0 0px 0 inset;-moz-box-shadow:#0d7b74 0 1px 0px 0 inset, #0d7b74 0 -1px 0px 0 inset, #0d7b74 -1px 0 0px 0 inset, #0d7b74 1px 0 0px 0 inset;box-shadow:#0d7b74 0 1px 0px 0 inset, #0d7b74 0 -1px 0px 0 inset, #0d7b74 -1px 0 0px 0 inset, #0d7b74 1px 0 0px 0 inset}
++.x-btn.x-btn-menu-active.x-btn-default-toolbar-small,.x-btn.x-btn-pressed.x-btn-default-toolbar-small{border-color:#c7c7c7;background-image:none;background-color:#e2e2e2}
++.x-keyboard-mode .x-btn-focus.x-btn-menu-active.x-btn-default-toolbar-small,.x-keyboard-mode .x-btn-focus.x-btn-pressed.x-btn-default-toolbar-small{-webkit-box-shadow:#0d7b74 0 1px 0px 0 inset, #0d7b74 0 -1px 0px 0 inset, #0d7b74 -1px 0 0px 0 inset, #0d7b74 1px 0 0px 0 inset;-moz-box-shadow:#0d7b74 0 1px 0px 0 inset, #0d7b74 0 -1px 0px 0 inset, #0d7b74 -1px 0 0px 0 inset, #0d7b74 1px 0 0px 0 inset;box-shadow:#0d7b74 0 1px 0px 0 inset, #0d7b74 0 -1px 0px 0 inset, #0d7b74 -1px 0 0px 0 inset, #0d7b74 1px 0 0px 0 inset}
++.x-btn.x-btn-disabled.x-btn-default-toolbar-small{background-image:none;background-color:#f5f5f5}
++.x-keyboard-mode .x-btn-focus .x-btn-default-toolbar-small-mc{background-color:#f5f5f5}
++.x-btn-over .x-btn-default-toolbar-small-mc{background-color:#ececec}
++.x-keyboard-mode .x-btn-focus.x-btn-over .x-btn-default-toolbar-small-mc{background-color:#ececec}
++.x-btn.x-btn-menu-active .x-btn-default-toolbar-small-mc,.x-btn.x-btn-pressed .x-btn-default-toolbar-small-mc{background-color:#e2e2e2}
++.x-keyboard-mode .x-btn-focus.x-btn-menu-active .x-btn-default-toolbar-small-mc,.x-keyboard-mode .x-btn-focus.x-btn-pressed .x-btn-default-toolbar-small-mc{background-color:#e2e2e2}
++.x-btn.x-btn-disabled .x-btn-default-toolbar-small-mc{background-color:#f5f5f5}
++.x-nbr .x-btn-default-toolbar-small{background-image:none}
++.x-keyboard-mode .x-nbr .x-segmented-button-item.x-btn-focus.x-btn-default-toolbar-small:after{border-color:#0d7b74}
++.x-keyboard-mode .x-nbr .x-segmented-button-item.x-btn-focus.x-btn-over.x-btn-default-toolbar-small:after{border-color:#0d7b74}
++.x-keyboard-mode .x-nbr .x-segmented-button-item.x-btn-focus.x-btn-menu-active.x-btn-default-toolbar-small:after,.x-keyboard-mode .x-nbr .x-segmented-button-item.x-btn-focus.x-btn-pressed.x-btn-default-toolbar-small:after{border-color:#0d7b74}
++.x-btn-default-toolbar-medium{background-color:#f5f5f5}
++.x-btn-default-toolbar-medium-mc{background-color:#f5f5f5}
++.x-nbr .x-btn-default-toolbar-medium{background-color:transparent !important;box-shadow:none !important}
++.x-btn-default-toolbar-medium{border-color:#d8d8d8}
++.x-btn-inner-default-toolbar-medium{color:#666}
++.x-btn-icon-el-default-toolbar-medium{color:#666}
++.x-ie8 .x-btn-icon-el-default-toolbar-medium.x-btn-glyph{color:#aeaeae}
++.x-keyboard-mode .x-btn-focus.x-btn-default-toolbar-medium{background-image:none;background-color:#f5f5f5;-webkit-box-shadow:#0d7b74 0 1px 0px 0 inset, #0d7b74 0 -1px 0px 0 inset, #0d7b74 -1px 0 0px 0 inset, #0d7b74 1px 0 0px 0 inset;-moz-box-shadow:#0d7b74 0 1px 0px 0 inset, #0d7b74 0 -1px 0px 0 inset, #0d7b74 -1px 0 0px 0 inset, #0d7b74 1px 0 0px 0 inset;box-shadow:#0d7b74 0 1px 0px 0 inset, #0d7b74 0 -1px 0px 0 inset, #0d7b74 -1px 0 0px 0 inset, #0d7b74 1px 0 0px 0 inset}
++.x-keyboard-mode .x-btn-default-toolbar-medium.x-arrow-focus .x-btn-arrow-el{border:1px solid #0d7b74}
++.x-btn-over.x-btn-default-toolbar-medium{border-color:#cfcfcf;background-image:none;background-color:#ececec}
++.x-keyboard-mode .x-btn-focus.x-btn-over.x-btn-default-toolbar-medium{-webkit-box-shadow:#0d7b74 0 1px 0px 0 inset, #0d7b74 0 -1px 0px 0 inset, #0d7b74 -1px 0 0px 0 inset, #0d7b74 1px 0 0px 0 inset;-moz-box-shadow:#0d7b74 0 1px 0px 0 inset, #0d7b74 0 -1px 0px 0 inset, #0d7b74 -1px 0 0px 0 inset, #0d7b74 1px 0 0px 0 inset;box-shadow:#0d7b74 0 1px 0px 0 inset, #0d7b74 0 -1px 0px 0 inset, #0d7b74 -1px 0 0px 0 inset, #0d7b74 1px 0 0px 0 inset}
++.x-btn.x-btn-menu-active.x-btn-default-toolbar-medium,.x-btn.x-btn-pressed.x-btn-default-toolbar-medium{border-color:#c7c7c7;background-image:none;background-color:#e2e2e2}
++.x-keyboard-mode .x-btn-focus.x-btn-menu-active.x-btn-default-toolbar-medium,.x-keyboard-mode .x-btn-focus.x-btn-pressed.x-btn-default-toolbar-medium{-webkit-box-shadow:#0d7b74 0 1px 0px 0 inset, #0d7b74 0 -1px 0px 0 inset, #0d7b74 -1px 0 0px 0 inset, #0d7b74 1px 0 0px 0 inset;-moz-box-shadow:#0d7b74 0 1px 0px 0 inset, #0d7b74 0 -1px 0px 0 inset, #0d7b74 -1px 0 0px 0 inset, #0d7b74 1px 0 0px 0 inset;box-shadow:#0d7b74 0 1px 0px 0 inset, #0d7b74 0 -1px 0px 0 inset, #0d7b74 -1px 0 0px 0 inset, #0d7b74 1px 0 0px 0 inset}
++.x-btn.x-btn-disabled.x-btn-default-toolbar-medium{background-image:none;background-color:#f5f5f5}
++.x-keyboard-mode .x-btn-focus .x-btn-default-toolbar-medium-mc{background-color:#f5f5f5}
++.x-btn-over .x-btn-default-toolbar-medium-mc{background-color:#ececec}
++.x-keyboard-mode .x-btn-focus.x-btn-over .x-btn-default-toolbar-medium-mc{background-color:#ececec}
++.x-btn.x-btn-menu-active .x-btn-default-toolbar-medium-mc,.x-btn.x-btn-pressed .x-btn-default-toolbar-medium-mc{background-color:#e2e2e2}
++.x-keyboard-mode .x-btn-focus.x-btn-menu-active .x-btn-default-toolbar-medium-mc,.x-keyboard-mode .x-btn-focus.x-btn-pressed .x-btn-default-toolbar-medium-mc{background-color:#e2e2e2}
++.x-btn.x-btn-disabled .x-btn-default-toolbar-medium-mc{background-color:#f5f5f5}
++.x-nbr .x-btn-default-toolbar-medium{background-image:none}
++.x-keyboard-mode .x-nbr .x-segmented-button-item.x-btn-focus.x-btn-default-toolbar-medium:after{border-color:#0d7b74}
++.x-keyboard-mode .x-nbr .x-segmented-button-item.x-btn-focus.x-btn-over.x-btn-default-toolbar-medium:after{border-color:#0d7b74}
++.x-keyboard-mode .x-nbr .x-segmented-button-item.x-btn-focus.x-btn-menu-active.x-btn-default-toolbar-medium:after,.x-keyboard-mode .x-nbr .x-segmented-button-item.x-btn-focus.x-btn-pressed.x-btn-default-toolbar-medium:after{border-color:#0d7b74}
++.x-btn-default-toolbar-large{background-color:#f5f5f5}
++.x-btn-default-toolbar-large-mc{background-color:#f5f5f5}
++.x-nbr .x-btn-default-toolbar-large{background-color:transparent !important;box-shadow:none !important}
++.x-btn-default-toolbar-large{border-color:#d8d8d8}
++.x-btn-inner-default-toolbar-large{color:#666}
++.x-btn-icon-el-default-toolbar-large{color:#666}
++.x-ie8 .x-btn-icon-el-default-toolbar-large.x-btn-glyph{color:#aeaeae}
++.x-keyboard-mode .x-btn-focus.x-btn-default-toolbar-large{background-image:none;background-color:#f5f5f5;-webkit-box-shadow:#0d7b74 0 1px 0px 0 inset, #0d7b74 0 -1px 0px 0 inset, #0d7b74 -1px 0 0px 0 inset, #0d7b74 1px 0 0px 0 inset;-moz-box-shadow:#0d7b74 0 1px 0px 0 inset, #0d7b74 0 -1px 0px 0 inset, #0d7b74 -1px 0 0px 0 inset, #0d7b74 1px 0 0px 0 inset;box-shadow:#0d7b74 0 1px 0px 0 inset, #0d7b74 0 -1px 0px 0 inset, #0d7b74 -1px 0 0px 0 inset, #0d7b74 1px 0 0px 0 inset}
++.x-keyboard-mode .x-btn-default-toolbar-large.x-arrow-focus .x-btn-arrow-el{border:1px solid #0d7b74}
++.x-btn-over.x-btn-default-toolbar-large{border-color:#cfcfcf;background-image:none;background-color:#ececec}
++.x-keyboard-mode .x-btn-focus.x-btn-over.x-btn-default-toolbar-large{-webkit-box-shadow:#0d7b74 0 1px 0px 0 inset, #0d7b74 0 -1px 0px 0 inset, #0d7b74 -1px 0 0px 0 inset, #0d7b74 1px 0 0px 0 inset;-moz-box-shadow:#0d7b74 0 1px 0px 0 inset, #0d7b74 0 -1px 0px 0 inset, #0d7b74 -1px 0 0px 0 inset, #0d7b74 1px 0 0px 0 inset;box-shadow:#0d7b74 0 1px 0px 0 inset, #0d7b74 0 -1px 0px 0 inset, #0d7b74 -1px 0 0px 0 inset, #0d7b74 1px 0 0px 0 inset}
++.x-btn.x-btn-menu-active.x-btn-default-toolbar-large,.x-btn.x-btn-pressed.x-btn-default-toolbar-large{border-color:#c7c7c7;background-image:none;background-color:#e2e2e2}
++.x-keyboard-mode .x-btn-focus.x-btn-menu-active.x-btn-default-toolbar-large,.x-keyboard-mode .x-btn-focus.x-btn-pressed.x-btn-default-toolbar-large{-webkit-box-shadow:#0d7b74 0 1px 0px 0 inset, #0d7b74 0 -1px 0px 0 inset, #0d7b74 -1px 0 0px 0 inset, #0d7b74 1px 0 0px 0 inset;-moz-box-shadow:#0d7b74 0 1px 0px 0 inset, #0d7b74 0 -1px 0px 0 inset, #0d7b74 -1px 0 0px 0 inset, #0d7b74 1px 0 0px 0 inset;box-shadow:#0d7b74 0 1px 0px 0 inset, #0d7b74 0 -1px 0px 0 inset, #0d7b74 -1px 0 0px 0 inset, #0d7b74 1px 0 0px 0 inset}
++.x-btn.x-btn-disabled.x-btn-default-toolbar-large{background-image:none;background-color:#f5f5f5}
++.x-keyboard-mode .x-btn-focus .x-btn-default-toolbar-large-mc{background-color:#f5f5f5}
++.x-btn-over .x-btn-default-toolbar-large-mc{background-color:#ececec}
++.x-keyboard-mode .x-btn-focus.x-btn-over .x-btn-default-toolbar-large-mc{background-color:#ececec}
++.x-btn.x-btn-menu-active .x-btn-default-toolbar-large-mc,.x-btn.x-btn-pressed .x-btn-default-toolbar-large-mc{background-color:#e2e2e2}
++.x-keyboard-mode .x-btn-focus.x-btn-menu-active .x-btn-default-toolbar-large-mc,.x-keyboard-mode .x-btn-focus.x-btn-pressed .x-btn-default-toolbar-large-mc{background-color:#e2e2e2}
++.x-btn.x-btn-disabled .x-btn-default-toolbar-large-mc{background-color:#f5f5f5}
++.x-nbr .x-btn-default-toolbar-large{background-image:none}
++.x-keyboard-mode .x-nbr .x-segmented-button-item.x-btn-focus.x-btn-default-toolbar-large:after{border-color:#0d7b74}
++.x-keyboard-mode .x-nbr .x-segmented-button-item.x-btn-focus.x-btn-over.x-btn-default-toolbar-large:after{border-color:#0d7b74}
++.x-keyboard-mode .x-nbr .x-segmented-button-item.x-btn-focus.x-btn-menu-active.x-btn-default-toolbar-large:after,.x-keyboard-mode .x-nbr .x-segmented-button-item.x-btn-focus.x-btn-pressed.x-btn-default-toolbar-large:after{border-color:#0d7b74}
++.x-tool-tool-el{color:#037b73}
++.x-keyboard-mode .x-tool-focus{outline:1px solid #037b73}
++.x-ie .x-keyboard-mode .x-tool-focus,.x-ie10p .x-keyboard-mode .x-tool-focus,.x-edge .x-keyboard-mode .x-tool-focus{outline:none}
++.x-ie .x-keyboard-mode .x-tool-focus:after,.x-ie10p .x-keyboard-mode .x-tool-focus:after,.x-edge .x-keyboard-mode .x-tool-focus:after{border:1px solid #037b73}
++.x-splitter-active{background-color:#b4b4b4}
++.x-keyboard-mode .x-splitter-focus:after{border:1px solid #037b73}
++.x-toolbar-default .x-tool-img{background-color:#fff}
++.x-ie8 .x-box-scroller-toolbar-default{background-color:#fff}
++.x-toolbar-footer .x-tool-img{background-color:#e7e7e7}
++.x-ie8 .x-box-scroller-toolbar-footer{background-color:#e7e7e7}
++.x-panel-default{border-color:#f5f5f5}
++.x-panel-default.x-masked{border-color:#fcfcfc}
++.x-panel-header-default{border:1px solid #f5f5f5}
++.x-panel-header-default .x-tool-tool-el{background-color:#f5f5f5}
++.x-panel-header-title-default{color:#037b73}
++.x-keyboard-mode .x-panel-header-title-default.x-title-focus{outline:1px solid #037b73}
++.x-ie .x-keyboard-mode .x-panel-header-title-default.x-title-focus,.x-ie10p .x-keyboard-mode .x-panel-header-title-default.x-title-focus,.x-edge .x-keyboard-mode .x-panel-header-title-default.x-title-focus{outline:none}
++.x-ie .x-keyboard-mode .x-panel-header-title-default.x-title-focus:after,.x-ie10p .x-keyboard-mode .x-panel-header-title-default.x-title-focus:after,.x-edge .x-keyboard-mode .x-panel-header-title-default.x-title-focus:after{border:1px solid #037b73}
++.x-panel-header-title-default > .x-title-icon-wrap-default > .x-title-icon-default{color:#037b73}
++.x-ie8 .x-panel-header-title-default > .x-title-icon-wrap-default > .x-title-icon-default.x-title-glyph{color:#73c1bc}
++.x-panel-body-default{background:#fff;border-color:#cfcfcf;color:#000}
++.x-panel-header-default{background-image:none;background-color:#f5f5f5}
++.x-panel-header-default-vertical{background-image:none;background-color:#f5f5f5}
++.x-keyboard-mode .x-panel-header-default .x-tool-focus{outline:1px solid #037b73}
++.x-ie .x-keyboard-mode .x-panel-header-default .x-tool-focus,.x-ie10p .x-keyboard-mode .x-panel-header-default .x-tool-focus,.x-edge .x-keyboard-mode .x-panel-header-default .x-tool-focus{outline:none}
++.x-ie .x-keyboard-mode .x-panel-header-default .x-tool-focus:after,.x-ie10p .x-keyboard-mode .x-panel-header-default .x-tool-focus:after,.x-edge .x-keyboard-mode .x-panel-header-default .x-tool-focus:after{border:1px solid #037b73}
++.x-panel-default-outer-border-l{border-left-color:#f5f5f5 !important}
++.x-panel-default-outer-border-b{border-bottom-color:#f5f5f5 !important}
++.x-panel-default-outer-border-bl{border-bottom-color:#f5f5f5 !important;border-left-color:#f5f5f5 !important}
++.x-panel-default-outer-border-r{border-right-color:#f5f5f5 !important}
++.x-panel-default-outer-border-rl{border-right-color:#f5f5f5 !important;border-left-color:#f5f5f5 !important}
++.x-panel-default-outer-border-rb{border-right-color:#f5f5f5 !important;border-bottom-color:#f5f5f5 !important}
++.x-panel-default-outer-border-rbl{border-right-color:#f5f5f5 !important;border-bottom-color:#f5f5f5 !important;border-left-color:#f5f5f5 !important}
++.x-panel-default-outer-border-t{border-top-color:#f5f5f5 !important}
++.x-panel-default-outer-border-tl{border-top-color:#f5f5f5 !important;border-left-color:#f5f5f5 !important}
++.x-panel-default-outer-border-tb{border-top-color:#f5f5f5 !important;border-bottom-color:#f5f5f5 !important}
++.x-panel-default-outer-border-tbl{border-top-color:#f5f5f5 !important;border-bottom-color:#f5f5f5 !important;border-left-color:#f5f5f5 !important}
++.x-panel-default-outer-border-tr{border-top-color:#f5f5f5 !important;border-right-color:#f5f5f5 !important}
++.x-panel-default-outer-border-trl{border-top-color:#f5f5f5 !important;border-right-color:#f5f5f5 !important;border-left-color:#f5f5f5 !important}
++.x-panel-default-outer-border-trb{border-top-color:#f5f5f5 !important;border-right-color:#f5f5f5 !important;border-bottom-color:#f5f5f5 !important}
++.x-panel-default-outer-border-trbl{border-color:#f5f5f5 !important}
++.x-panel-default-framed{border-color:#f5f5f5}
++.x-panel-default-framed.x-masked{border-color:#fcfcfc}
++.x-panel-header-default-framed{border:1px solid #f5f5f5}
++.x-panel-header-default-framed .x-tool-tool-el{background-color:#f5f5f5}
++.x-panel-header-title-default-framed{color:#037b73}
++.x-keyboard-mode .x-panel-header-title-default-framed.x-title-focus{outline:1px solid #037b73}
++.x-ie .x-keyboard-mode .x-panel-header-title-default-framed.x-title-focus,.x-ie10p .x-keyboard-mode .x-panel-header-title-default-framed.x-title-focus,.x-edge .x-keyboard-mode .x-panel-header-title-default-framed.x-title-focus{outline:none}
++.x-ie .x-keyboard-mode .x-panel-header-title-default-framed.x-title-focus:after,.x-ie10p .x-keyboard-mode .x-panel-header-title-default-framed.x-title-focus:after,.x-edge .x-keyboard-mode .x-panel-header-title-default-framed.x-title-focus:after{border:1px solid #037b73}
++.x-panel-header-title-default-framed > .x-title-icon-wrap-default-framed > .x-title-icon-default-framed{color:#037b73}
++.x-ie8 .x-panel-header-title-default-framed > .x-title-icon-wrap-default-framed > .x-title-icon-default-framed.x-title-glyph{color:#73c1bc}
++.x-panel-body-default-framed{background:#fff;border-color:#cfcfcf;color:#000}
++.x-panel-default-framed{background-color:#fff}
++.x-panel-default-framed-mc{background-color:#fff}
++.x-nbr .x-panel-default-framed{background-color:transparent !important;box-shadow:none !important}
++.x-panel-header-default-framed-top{background-color:#f5f5f5}
++.x-panel-header-default-framed-top-mc{background-color:#f5f5f5}
++.x-nbr .x-panel-header-default-framed-top{background-color:transparent !important;box-shadow:none !important}
++.x-panel-header-default-framed-right{background-color:#f5f5f5}
++.x-panel-header-default-framed-right-mc{background-color:#f5f5f5}
++.x-nbr .x-panel-header-default-framed-right{background-color:transparent !important;box-shadow:none !important}
++.x-panel-header-default-framed-bottom{background-color:#f5f5f5}
++.x-panel-header-default-framed-bottom-mc{background-color:#f5f5f5}
++.x-nbr .x-panel-header-default-framed-bottom{background-color:transparent !important;box-shadow:none !important}
++.x-panel-header-default-framed-left{background-color:#f5f5f5}
++.x-panel-header-default-framed-left-mc{background-color:#f5f5f5}
++.x-nbr .x-panel-header-default-framed-left{background-color:transparent !important;box-shadow:none !important}
++.x-panel-header-default-framed-collapsed-top{background-color:#f5f5f5}
++.x-panel-header-default-framed-collapsed-top-mc{background-color:#f5f5f5}
++.x-nbr .x-panel-header-default-framed-collapsed-top{background-color:transparent !important;box-shadow:none !important}
++.x-panel-header-default-framed-collapsed-right{background-color:#f5f5f5}
++.x-panel-header-default-framed-collapsed-right-mc{background-color:#f5f5f5}
++.x-nbr .x-panel-header-default-framed-collapsed-right{background-color:transparent !important;box-shadow:none !important}
++.x-panel-header-default-framed-collapsed-bottom{background-color:#f5f5f5}
++.x-panel-header-default-framed-collapsed-bottom-mc{background-color:#f5f5f5}
++.x-nbr .x-panel-header-default-framed-collapsed-bottom{background-color:transparent !important;box-shadow:none !important}
++.x-panel-header-default-framed-collapsed-left{background-color:#f5f5f5}
++.x-panel-header-default-framed-collapsed-left-mc{background-color:#f5f5f5}
++.x-nbr .x-panel-header-default-framed-collapsed-left{background-color:transparent !important;box-shadow:none !important}
++.x-keyboard-mode .x-panel-header-default-framed .x-tool-focus{outline:1px solid #037b73}
++.x-ie .x-keyboard-mode .x-panel-header-default-framed .x-tool-focus,.x-ie10p .x-keyboard-mode .x-panel-header-default-framed .x-tool-focus,.x-edge .x-keyboard-mode .x-panel-header-default-framed .x-tool-focus{outline:none}
++.x-ie .x-keyboard-mode .x-panel-header-default-framed .x-tool-focus:after,.x-ie10p .x-keyboard-mode .x-panel-header-default-framed .x-tool-focus:after,.x-edge .x-keyboard-mode .x-panel-header-default-framed .x-tool-focus:after{border:1px solid #037b73}
++.x-panel-default-framed-outer-border-l{border-left-color:#f5f5f5 !important}
++.x-panel-default-framed-outer-border-b{border-bottom-color:#f5f5f5 !important}
++.x-panel-default-framed-outer-border-bl{border-bottom-color:#f5f5f5 !important;border-left-color:#f5f5f5 !important}
++.x-panel-default-framed-outer-border-r{border-right-color:#f5f5f5 !important}
++.x-panel-default-framed-outer-border-rl{border-right-color:#f5f5f5 !important;border-left-color:#f5f5f5 !important}
++.x-panel-default-framed-outer-border-rb{border-right-color:#f5f5f5 !important;border-bottom-color:#f5f5f5 !important}
++.x-panel-default-framed-outer-border-rbl{border-right-color:#f5f5f5 !important;border-bottom-color:#f5f5f5 !important;border-left-color:#f5f5f5 !important}
++.x-panel-default-framed-outer-border-t{border-top-color:#f5f5f5 !important}
++.x-panel-default-framed-outer-border-tl{border-top-color:#f5f5f5 !important;border-left-color:#f5f5f5 !important}
++.x-panel-default-framed-outer-border-tb{border-top-color:#f5f5f5 !important;border-bottom-color:#f5f5f5 !important}
++.x-panel-default-framed-outer-border-tbl{border-top-color:#f5f5f5 !important;border-bottom-color:#f5f5f5 !important;border-left-color:#f5f5f5 !important}
++.x-panel-default-framed-outer-border-tr{border-top-color:#f5f5f5 !important;border-right-color:#f5f5f5 !important}
++.x-panel-default-framed-outer-border-trl{border-top-color:#f5f5f5 !important;border-right-color:#f5f5f5 !important;border-left-color:#f5f5f5 !important}
++.x-panel-default-framed-outer-border-trb{border-top-color:#f5f5f5 !important;border-right-color:#f5f5f5 !important;border-bottom-color:#f5f5f5 !important}
++.x-panel-default-framed-outer-border-trbl{border-color:#f5f5f5 !important}
++.x-btn-group-default{border-color:#fff;box-shadow:#fff 0 1px 0px 0 inset, #fff 0 -1px 0px 0 inset, #fff -1px 0 0px 0 inset, #fff 1px 0 0px 0 inset}
++.x-btn-group-header-default{background:#fff}
++.x-btn-group-header-default .x-tool-img{background-color:#fff}
++.x-btn-group-header-title-default{color:#000}
++.x-btn-group-default-framed{background-color:#fff}
++.x-btn-group-default-framed-mc{background-color:#fff}
++.x-nbr .x-btn-group-default-framed{background-color:transparent !important;box-shadow:none !important}
++.x-btn-group-default-framed-notitle{background-color:#fff}
++.x-btn-group-default-framed-notitle-mc{background-color:#fff}
++.x-nbr .x-btn-group-default-framed-notitle{background-color:transparent !important;box-shadow:none !important}
++.x-btn-group-default-framed{border-color:#fff;box-shadow:#fff 0 1px 0px 0 inset, #fff 0 -1px 0px 0 inset, #fff -1px 0 0px 0 inset, #fff 1px 0 0px 0 inset}
++.x-btn-group-header-default-framed{background:#fff}
++.x-btn-group-header-default-framed .x-tool-img{background-color:#fff}
++.x-btn-group-header-title-default-framed{color:#000}
++.x-dashboard .x-panel-dd-spacer{border:2px dashed #77c6c0;background:#f6f6f6}
++.x-window-default{border-color:#f5f5f5}
++.x-window-default{background-color:#fff}
++.x-window-default-mc{background-color:#fff}
++.x-nbr .x-window-default{background-color:transparent !important;box-shadow:none !important}
++.x-window-body-default{border-color:#f5f5f5;background:#fff;color:#000}
++.x-window-header-default{border-color:#f5f5f5;background-color:#f5f5f5}
++.x-window-header-default .x-tool-img{background-color:#f5f5f5}
++.x-window-header-title-default{color:#037b73}
++.x-window-header-title-default > .x-title-icon-wrap-default > .x-title-icon-default{color:#037b73}
++.x-ie8 .x-window-header-title-default > .x-title-icon-wrap-default > .x-title-icon-default.x-title-glyph{color:#73c1bc}
++.x-window-header-default-top{background-color:#f5f5f5}
++.x-window-header-default-top-mc{background-color:#f5f5f5}
++.x-nbr .x-window-header-default-top{background-color:transparent !important;box-shadow:none !important}
++.x-window-header-default-right{background-color:#f5f5f5}
++.x-window-header-default-right-mc{background-color:#f5f5f5}
++.x-nbr .x-window-header-default-right{background-color:transparent !important;box-shadow:none !important}
++.x-window-header-default-bottom{background-color:#f5f5f5}
++.x-window-header-default-bottom-mc{background-color:#f5f5f5}
++.x-nbr .x-window-header-default-bottom{background-color:transparent !important;box-shadow:none !important}
++.x-window-header-default-left{background-color:#f5f5f5}
++.x-window-header-default-left-mc{background-color:#f5f5f5}
++.x-nbr .x-window-header-default-left{background-color:transparent !important;box-shadow:none !important}
++.x-window-header-default-collapsed-top{background-color:#f5f5f5}
++.x-window-header-default-collapsed-top-mc{background-color:#f5f5f5}
++.x-nbr .x-window-header-default-collapsed-top{background-color:transparent !important;box-shadow:none !important}
++.x-window-header-default-collapsed-right{background-color:#f5f5f5}
++.x-window-header-default-collapsed-right-mc{background-color:#f5f5f5}
++.x-nbr .x-window-header-default-collapsed-right{background-color:transparent !important;box-shadow:none !important}
++.x-window-header-default-collapsed-bottom{background-color:#f5f5f5}
++.x-window-header-default-collapsed-bottom-mc{background-color:#f5f5f5}
++.x-nbr .x-window-header-default-collapsed-bottom{background-color:transparent !important;box-shadow:none !important}
++.x-window-header-default-collapsed-left{background-color:#f5f5f5}
++.x-window-header-default-collapsed-left-mc{background-color:#f5f5f5}
++.x-nbr .x-window-header-default-collapsed-left{background-color:transparent !important;box-shadow:none !important}
++.x-window-header-default .x-window-header-icon{color:#037b73}
++.x-window-header-default .x-window-header-glyph{color:#037b73}
++.x-ie8 .x-window-header-default .x-window-header-glyph{color:#73c1bc}
++.x-keyboard-mode .x-window-header-default .x-tool-focus{outline:1px solid #037b73}
++.x-ie .x-keyboard-mode .x-window-header-default .x-tool-focus,.x-ie10p .x-keyboard-mode .x-window-header-default .x-tool-focus,.x-edge .x-keyboard-mode .x-window-header-default .x-tool-focus{outline:none}
++.x-ie .x-keyboard-mode .x-window-header-default .x-tool-focus:after,.x-ie10p .x-keyboard-mode .x-window-header-default .x-tool-focus:after,.x-edge .x-keyboard-mode .x-window-header-default .x-tool-focus:after{border:1px solid #037b73}
++.x-window-default-outer-border-l{border-left-color:#f5f5f5 !important}
++.x-window-default-outer-border-b{border-bottom-color:#f5f5f5 !important}
++.x-window-default-outer-border-bl{border-bottom-color:#f5f5f5 !important;border-left-color:#f5f5f5 !important}
++.x-window-default-outer-border-r{border-right-color:#f5f5f5 !important}
++.x-window-default-outer-border-rl{border-right-color:#f5f5f5 !important;border-left-color:#f5f5f5 !important}
++.x-window-default-outer-border-rb{border-right-color:#f5f5f5 !important;border-bottom-color:#f5f5f5 !important}
++.x-window-default-outer-border-rbl{border-right-color:#f5f5f5 !important;border-bottom-color:#f5f5f5 !important;border-left-color:#f5f5f5 !important}
++.x-window-default-outer-border-t{border-top-color:#f5f5f5 !important}
++.x-window-default-outer-border-tl{border-top-color:#f5f5f5 !important;border-left-color:#f5f5f5 !important}
++.x-window-default-outer-border-tb{border-top-color:#f5f5f5 !important;border-bottom-color:#f5f5f5 !important}
++.x-window-default-outer-border-tbl{border-top-color:#f5f5f5 !important;border-bottom-color:#f5f5f5 !important;border-left-color:#f5f5f5 !important}
++.x-window-default-outer-border-tr{border-top-color:#f5f5f5 !important;border-right-color:#f5f5f5 !important}
++.x-window-default-outer-border-trl{border-top-color:#f5f5f5 !important;border-right-color:#f5f5f5 !important;border-left-color:#f5f5f5 !important}
++.x-window-default-outer-border-trb{border-top-color:#f5f5f5 !important;border-right-color:#f5f5f5 !important;border-bottom-color:#f5f5f5 !important}
++.x-window-default-outer-border-trbl{border-color:#f5f5f5 !important}
++.x-window-body-plain{background-color:transparent}
++.x-form-item-label-default{color:#666}
++.x-form-invalid-under-default{color:#cf4c35;background:no-repeat 0 2px}
++.x-form-trigger-wrap-default{border-color:#cfcfcf}
++.x-form-trigger-wrap-default.x-form-trigger-wrap-focus{border-color:#0b7c74}
++.x-form-trigger-wrap-default.x-form-trigger-wrap-invalid{border-color:#cf4c35}
++.x-form-text-default{color:#000;background-color:#fff}
++.x-form-text-default.x-form-text-file{color:grey}
++.x-form-empty-field-default + .x-placeholder-label-default{color:grey}
++.x-form-text-default:-ms-input-placeholder{color:grey}
++.x-form-invalid-field-default{background-color:#fff}
++.x-message-box .x-window-body{background-color:#fff}
++.x-form-cb-label-default{color:#666}
++.x-form-invalid .x-form-item-body-default.x-form-checkboxgroup-body{border-color:#cf4c35}
++.x-fieldset-default{border:1px solid #cfcfcf}
++.x-fieldset-header-default > .x-fieldset-header-text{color:#000}
++.x-keyboard-mode .x-fieldset-header-tool-default.x-focus{outline:1px solid #0b7c74}
++.x-fieldset-default.x-fieldset-collapsed{border-left-color:transparent;border-right-color:transparent}
++.x-form-spinner-default{background-color:#fff}
++.x-boundlist{border-color:#e1e1e1;background:#fff}
++.x-boundlist-item{border-color:#fff;color:#000}
++.x-boundlist-selected{background:#b7e2df;border-color:#b7e2df}
++.x-boundlist-item-over{background:#d0ebea;border-color:#d0ebea}
++.x-datepicker{border-color:#e1e1e1;background-color:#fff}
++.x-datepicker-header{background-color:#f5f5f5}
++.x-datepicker-arrow{background-color:#f5f5f5}
++.x-datepicker-month{background:transparent}
++.x-datepicker-month .x-btn,.x-datepicker-month .x-btn .x-btn-tc,.x-datepicker-month .x-btn .x-btn-tl,.x-datepicker-month .x-btn .x-btn-tr,.x-datepicker-month .x-btn .x-btn-mc,.x-datepicker-month .x-btn .x-btn-ml,.x-datepicker-month .x-btn .x-btn-mr,.x-datepicker-month .x-btn .x-btn-bc,.x-datepicker-month .x-btn .x-btn-bl,.x-datepicker-month .x-btn .x-btn-br{background:transparent}
++.x-datepicker-month .x-btn-inner{color:#0b7c74}
++.x-datepicker-month .x-btn-over{border-color:transparent;background:transparent}
++.x-datepicker-month .x-btn.x-btn-pressed{border-color:transparent;background:transparent}
++.x-datepicker-column-header{color:#000;background-color:#fff}
++.x-datepicker-cell{border:1px solid #fff}
++.x-datepicker-date{color:#000}
++div.x-datepicker-date:hover{color:#000;background-color:#e7f5f5}
++.x-datepicker-selected{border-color:#0b7c74}
++.x-datepicker-selected div.x-datepicker-date{background-color:#d0ebea;color:#000}
++.x-datepicker-today{border-color:darkred}
++.x-datepicker-prevday .x-datepicker-date,.x-datepicker-nextday .x-datepicker-date{color:#bfbfbf}
++.x-datepicker-disabled .x-datepicker-date{background-color:#eee;color:grey}
++.x-datepicker-disabled div.x-datepicker-date:hover{background-color:#eee;color:grey}
++.x-datepicker-footer,.x-monthpicker-buttons{background-color:#f5f5f5}
++.x-monthpicker{border-color:#e1e1e1;background-color:#fff}
++.x-monthpicker-months{border-color:#e1e1e1}
++.x-monthpicker-item-inner{color:#000;border:1px solid #fff}
++a.x-monthpicker-item-inner:hover{color:#000;background-color:#e7f5f5}
++.x-monthpicker-item a.x-monthpicker-selected{background-color:#d0ebea;color:#000;border-color:#0b7c74}
++.x-monthpicker-yearnav-button{background-color:#fff}
++.x-form-display-field-default{color:#000}
++.x-keyboard-mode .x-form-display-field-default.x-field-form-focus{outline:1px solid #0b7c74}
++.x-ie .x-keyboard-mode .x-form-display-field-default.x-field-form-focus,.x-ie10p .x-keyboard-mode .x-form-display-field-default.x-field-form-focus,.x-edge .x-keyboard-mode .x-form-display-field-default.x-field-form-focus{outline:none}
++.x-ie .x-keyboard-mode .x-form-display-field-default.x-field-form-focus:after,.x-ie10p .x-keyboard-mode .x-form-display-field-default.x-field-form-focus:after,.x-edge .x-keyboard-mode .x-form-display-field-default.x-field-form-focus:after{border:1px solid #0b7c74}
++.x-tip-default{background-color:#e7f5f5}
++.x-tip-default-mc{background-color:#e7f5f5}
++.x-nbr .x-tip-default{background-color:transparent !important;box-shadow:none !important}
++.x-tip-default{background-color:#e7f5f5;border-color:#e1e1e1}
++.x-tip-default .x-tool-img{background-color:#e7f5f5}
++.x-tip-header-title-default{color:#000}
++.x-tip-body-default{color:#000}
++.x-tip-body-default a{color:#000}
++.x-tip-default .x-tip-anchor{border:10px solid transparent}
++.x-tip-default .x-tip-anchor:after{border:10px solid transparent}
++.x-tip-default .x-tip-anchor-top{border-bottom:10px solid #d4d4d4}
++.x-tip-default .x-tip-anchor-bottom{border-top:10px solid #d4d4d4}
++.x-tip-default .x-tip-anchor-left{border-right:10px solid #d4d4d4}
++.x-tip-default .x-tip-anchor-right{border-left:10px solid #d4d4d4}
++.x-tip-default .x-tip-anchor-top:after{border-bottom:10px solid #e7f5f5}
++.x-tip-default .x-tip-anchor-bottom:after{border-top:10px solid #e7f5f5}
++.x-tip-default .x-tip-anchor-left:after{border-right:10px solid #e7f5f5}
++.x-tip-default .x-tip-anchor-right:after{border-left:10px solid #e7f5f5}
++.x-tip-form-invalid{background-color:#e7f5f5}
++.x-tip-form-invalid-mc{background-color:#e7f5f5}
++.x-nbr .x-tip-form-invalid{background-color:transparent !important;box-shadow:none !important}
++.x-tip-form-invalid{background-color:#e7f5f5;border-color:#e1e1e1}
++.x-tip-form-invalid .x-tool-img{background-color:#e7f5f5}
++.x-tip-header-title-form-invalid{color:#000}
++.x-tip-body-form-invalid{color:#000}
++.x-tip-body-form-invalid a{color:#000}
++.x-tip-form-invalid .x-tip-anchor{border:10px solid transparent}
++.x-tip-form-invalid .x-tip-anchor:after{border:10px solid transparent}
++.x-tip-form-invalid .x-tip-anchor-top{border-bottom:10px solid #d4d4d4}
++.x-tip-form-invalid .x-tip-anchor-bottom{border-top:10px solid #d4d4d4}
++.x-tip-form-invalid .x-tip-anchor-left{border-right:10px solid #d4d4d4}
++.x-tip-form-invalid .x-tip-anchor-right{border-left:10px solid #d4d4d4}
++.x-tip-form-invalid .x-tip-anchor-top:after{border-bottom:10px solid #e7f5f5}
++.x-tip-form-invalid .x-tip-anchor-bottom:after{border-top:10px solid #e7f5f5}
++.x-tip-form-invalid .x-tip-anchor-left:after{border-right:10px solid #e7f5f5}
++.x-tip-form-invalid .x-tip-anchor-right:after{border-left:10px solid #e7f5f5}
++.x-tip-body-form-invalid{background:1px 1px no-repeat}
++.x-color-picker{background-color:#fff;border-color:#fff}
++.x-color-picker-item{border-color:#fff;background-color:#fff}
++a.x-color-picker-item:hover{border-color:#5bc6be;background-color:#e6e6e6}
++.x-color-picker-selected{border-color:#5bc6be;background-color:#e6e6e6}
++.x-color-picker-item-inner{border-color:#e1e1e1}
++.x-form-text-default .x-tagfield-item{background-color:#f5f5f5;border:1px solid #dcdcdc;color:#000}
++.x-form-text-default .x-tagfield-item:hover{background-color:#e4e4e4;border-color:#999;color:#000}
++.x-form-text-default .x-tagfield-item.x-tagfield-item-selected{background-color:#b9e7e3;border-color:#037b73;color:#000}
++.x-grid-body{background:#fff;border-color:#cfcfcf}
++.x-grid-empty{color:grey;background-color:#fff}
++.x-grid-item{color:#000;background-color:#fff}
++.x-grid-item-alt{background-color:#fafafa}
++.x-grid-item-over{color:#000;background-color:#def1f0}
++.x-grid-item-focused{outline:0}
++.x-keyboard-mode .x-grid-item-focused{color:#000}
++.x-keyboard-mode .x-grid-item-focused .x-grid-cell-inner:before{border:1px solid #0f7b73}
++.x-grid-item-selected{color:#000;background-color:#b7e2df}
++.x-grid-with-row-lines .x-grid-item{border-color:#cfcfcf}
++.x-grid-with-row-lines .x-grid-item:first-child{border-top-color:#fff}
++.x-grid-with-row-lines .x-grid-item.x-grid-item-over{border-color:#def1f0}
++.x-grid-with-row-lines .x-grid-item-over + .x-grid-item{border-top-color:#def1f0}
++.x-grid-with-row-lines .x-grid-item.x-grid-item-selected{border-color:#b7e2df}
++.x-grid-with-row-lines .x-grid-item-selected + .x-grid-item{border-top-color:#b7e2df}
++.x-grid-cell-special{border-color:#cfcfcf}
++.x-grid-row .x-grid-cell-selected{color:#000;background-color:#b7e2df}
++.x-grid-with-col-lines .x-grid-cell{border-color:#cfcfcf}
++.x-grid-with-col-lines .x-grid-item-over .x-grid-cell{border-color:#def1f0}
++.x-grid-with-col-lines .x-grid-item-selected .x-grid-cell{border-color:#b7e2df}
++.x-grid-resize-marker{background-color:#0f0f0f}
++.x-grid-drop-indicator{background-color:#77bc71}
++.x-grid-header-ct{border:1px solid #cfcfcf;border-bottom-color:#fff;background-color:#fff}
++.x-grid-header-ct-hidden{border-top:0 !important;border-bottom:0 !important}
++.x-grid-body{border-top-color:#cfcfcf}
++.x-column-header{border-right:1px solid #cfcfcf;color:#666;outline:0;background-color:#fff}
++.x-keyboard-mode .x-column-header.x-column-header-focus{color:#666}
++.x-keyboard-mode .x-column-header.x-column-header-focus .x-column-header-inner:after{border:1px solid #0c7b74}
++.x-column-header-over{background-image:none;background-color:#edf7f7}
++.x-column-header-sort-ASC,.x-column-header-sort-DESC{background-image:none;background-color:#edf7f7}
++.x-column-header-open{background-color:#edf7f7}
++.x-column-header-open .x-column-header-trigger{background-color:#deecec}
++.x-no-header-borders .x-column-header{border:0 none}
++.x-column-header-checkbox{border-color:#cfcfcf}
++.x-grid-cell-row-numberer{background-color:#fff}
++.x-btn-grid-cell-small{background-color:#0b7c74}
++.x-btn-grid-cell-small-mc{background-color:#0b7c74}
++.x-nbr .x-btn-grid-cell-small{background-color:transparent !important;box-shadow:none !important}
++.x-btn-grid-cell-small{border-color:#037b73}
++.x-btn-inner-grid-cell-small{color:#fff}
++.x-btn-icon-el-grid-cell-small{color:#fff}
++.x-ie8 .x-btn-icon-el-grid-cell-small.x-btn-glyph{color:#8dcfcb}
++.x-keyboard-mode .x-btn-focus.x-btn-grid-cell-small{background-image:none;background-color:#0b7c74}
++.x-btn-over.x-btn-grid-cell-small{border-color:#037b73;background-image:none;background-color:#127a74}
++.x-btn.x-btn-menu-active.x-btn-grid-cell-small,.x-btn.x-btn-pressed.x-btn-grid-cell-small{border-color:#026761;background-image:none;background-color:#11756f}
++.x-btn.x-btn-disabled.x-btn-grid-cell-small{background-image:none;background-color:#0b7c74}
++.x-keyboard-mode .x-btn-focus .x-btn-grid-cell-small-mc{background-color:#0b7c74}
++.x-btn-over .x-btn-grid-cell-small-mc{background-color:#127a74}
++.x-keyboard-mode .x-btn-focus.x-btn-over .x-btn-grid-cell-small-mc{background-color:#127a74}
++.x-btn.x-btn-menu-active .x-btn-grid-cell-small-mc,.x-btn.x-btn-pressed .x-btn-grid-cell-small-mc{background-color:#11756f}
++.x-keyboard-mode .x-btn-focus.x-btn-menu-active .x-btn-grid-cell-small-mc,.x-keyboard-mode .x-btn-focus.x-btn-pressed .x-btn-grid-cell-small-mc{background-color:#11756f}
++.x-btn.x-btn-disabled .x-btn-grid-cell-small-mc{background-color:#0b7c74}
++.x-nbr .x-btn-grid-cell-small{background-image:none}
++.x-grid-group-hd{border-color:#cfcfcf;background:#fff}
++.x-grid-group-title{color:#666}
++.x-docked-summary .x-grid-table{border:0 none}
++.x-grid-row-summary .x-grid-cell,.x-grid-row-summary .x-grid-rowwrap,.x-grid-row-summary .x-grid-cell-rowbody{border-color:#cfcfcf;background-color:#fff !important;border-top:1px solid #cfcfcf}
++.x-docked-summary .x-grid-item,.x-docked-summary .x-grid-row-summary .x-grid-cell{border-bottom:0 none;border-top:0 none}
++.x-menu-default{border-color:#e1e1e1}
++.x-menu-body-default{background:#fff}
++.x-menu-icon-separator-default{border-left:solid 1px #e1e1e1;background-color:#fff}
++.x-menu-item-default.x-menu-item-focus,.x-menu-item-default.x-menu-item-active{background-image:none;background-color:#d0ebea}
++.x-nlg .x-menu-item-default.x-menu-item-focus,.x-nlg .x-menu-item-default.x-menu-item-active{background:#d0ebea repeat-x left top}
++.x-menu-item-default.x-menu-item-separator{border-top:solid 1px #e1e1e1;background-color:#fff}
++.x-ie9m .x-menu-item-default.x-menu-item-disabled .x-menu-item-text-default{background-color:transparent}
++.x-menu-item-default .x-form-item-label{color:#000}
++.x-menu-item-text-default{color:#000}
++.x-menu-item-icon-default{color:grey}
++.x-ie8 .x-menu-item-icon-default.x-menu-item-glyph{color:silver}
++.x-menu-item-unchecked .x-menu-item-icon-default.x-menu-group-icon{background-image:none}
++.x-ie8 .x-box-scroller-menu-default{background-color:#fff}
++.x-menu-default-menubar{border-color:#e1e1e1}
++.x-menu-body-default-menubar{background:#fff}
++.x-menu-icon-separator-default-menubar{border-left:solid 1px #e1e1e1;background-color:#fff}
++.x-menu-item-default-menubar.x-menu-item-focus,.x-menu-item-default-menubar.x-menu-item-active{background-image:none;background-color:#d0ebea}
++.x-nlg .x-menu-item-default-menubar.x-menu-item-focus,.x-nlg .x-menu-item-default-menubar.x-menu-item-active{background:#d0ebea repeat-x left top}
++.x-menu-item-default-menubar.x-menu-item-separator{border-top:solid 1px #e1e1e1;background-color:#fff}
++.x-ie9m .x-menu-item-default-menubar.x-menu-item-disabled .x-menu-item-text-default-menubar{background-color:transparent}
++.x-menu-item-default-menubar .x-form-item-label{color:#000}
++.x-menu-item-text-default-menubar{color:#000}
++.x-menu-item-icon-default-menubar{color:grey}
++.x-ie8 .x-menu-item-icon-default-menubar.x-menu-item-glyph{color:silver}
++.x-menu-item-unchecked .x-menu-item-icon-default-menubar.x-menu-group-icon{background-image:none}
++.x-ie8 .x-box-scroller-menu-default-menubar{background-color:#fff}
++.x-grid-filters-icon{color:grey}
++.x-grid-locked-split .x-grid-inner-normal{border-left-color:#888}
++.x-grid-locking-body > .x-splitter{background-color:#cfcfcf}
++.x-grid-locking-body > .x-splitter-active{background-color:#b4b4b4}
++.x-grid-inner-locked{border-right-color:#888}
++.x-grid-scrollbar-clipper > .x-grid-view,.x-grid-scrollbar-clipper > .x-tree-view{background-color:#fff}
++.x-grid-scrollbar-clipper-locked,.x-grid-scrollbar-locked{border-color:#888}
++.x-grid-scroll-container{background-color:#fff}
++.x-grid-row-editor .x-panel-body{border-top:1px solid #e1e1e1 !important;border-bottom:1px solid #e1e1e1 !important;background-color:#deecec}
++.x-grid-row-editor-buttons-default-bottom{background-color:#deecec}
++.x-grid-row-editor-buttons-default-bottom-mc{background-color:#deecec}
++.x-nbr .x-grid-row-editor-buttons-default-bottom{background-color:transparent !important;box-shadow:none !important}
++.x-grid-row-editor-buttons-default-top{background-color:#deecec}
++.x-grid-row-editor-buttons-default-top-mc{background-color:#deecec}
++.x-nbr .x-grid-row-editor-buttons-default-top{background-color:transparent !important;box-shadow:none !important}
++.x-grid-row-editor-buttons{border-color:#e1e1e1}
++.x-ssm-extender-drag-handle{background-color:#037b73}
++.x-ssm-extender-mask{border:1px dotted #037b73}
++.x-accordion-layout-ct{background-color:#fff}
++.x-accordion-hd .x-panel-header-title{color:#037b73}
++.x-keyboard-mode .x-accordion-hd .x-panel-header-title.x-title-focus{outline:1px solid #037b73}
++.x-ie .x-keyboard-mode .x-accordion-hd .x-panel-header-title.x-title-focus,.x-ie10p .x-keyboard-mode .x-accordion-hd .x-panel-header-title.x-title-focus,.x-edge .x-keyboard-mode .x-accordion-hd .x-panel-header-title.x-title-focus{outline:none}
++.x-ie .x-keyboard-mode .x-accordion-hd .x-panel-header-title.x-title-focus:after,.x-ie10p .x-keyboard-mode .x-accordion-hd .x-panel-header-title.x-title-focus:after,.x-edge .x-keyboard-mode .x-accordion-hd .x-panel-header-title.x-title-focus:after{border:1px solid #037b73}
++.x-accordion-item .x-accordion-hd{background:#fff;border-color:#fff #cfcfcf #cfcfcf}
++.x-accordion-item .x-accordion-hd-sibling-expanded{border-top-color:#cfcfcf}
++.x-accordion-item .x-accordion-hd-last-collapsed{border-bottom-color:#fff}
++.x-accordion-hd .x-tool-tool-el{background-color:#fff;color:#037b73}
++.x-keyboard-mode .x-accordion-hd .x-tool-focus{outline:1px solid #037b73}
++.x-ie .x-keyboard-mode .x-accordion-hd .x-tool-focus,.x-ie10p .x-keyboard-mode .x-accordion-hd .x-tool-focus,.x-edge .x-keyboard-mode .x-accordion-hd .x-tool-focus{outline:none}
++.x-ie .x-keyboard-mode .x-accordion-hd .x-tool-focus:after,.x-ie10p .x-keyboard-mode .x-accordion-hd .x-tool-focus:after,.x-edge .x-keyboard-mode .x-accordion-hd .x-tool-focus:after{border:1px solid #037b73}
++.x-resizable-handle{background-color:#cfcfcf}
++.x-resizable-proxy{border:1px dashed #22625d}
++.x-tab-default-top{background-color:#f5f5f5}
++.x-tab-default-top-mc{background-color:#f5f5f5}
++.x-nbr .x-tab-default-top{background-color:transparent !important;box-shadow:none !important}
++.x-tab-default-bottom{background-color:#f5f5f5}
++.x-tab-default-bottom-mc{background-color:#f5f5f5}
++.x-nbr .x-tab-default-bottom{background-color:transparent !important;box-shadow:none !important}
++.x-tab-default-left{background-color:#f5f5f5}
++.x-tab-default-left-mc{background-color:#f5f5f5}
++.x-nbr .x-tab-default-left{background-color:transparent !important;box-shadow:none !important}
++.x-tab-default-right{background-color:#f5f5f5}
++.x-tab-default-right-mc{background-color:#f5f5f5}
++.x-nbr .x-tab-default-right{background-color:transparent !important;box-shadow:none !important}
++.x-tab-default{border-color:#f5f5f5}
++.x-keyboard-mode .x-tab-default-top.x-tab-focus{-webkit-box-shadow:#0b7c74 0 1px 0px 0 inset, #0b7c74 0 -1px 0px 0 inset, #0b7c74 -1px 0 0px 0 inset, #0b7c74 1px 0 0px 0 inset;-moz-box-shadow:#0b7c74 0 1px 0px 0 inset, #0b7c74 0 -1px 0px 0 inset, #0b7c74 -1px 0 0px 0 inset, #0b7c74 1px 0 0px 0 inset;box-shadow:#0b7c74 0 1px 0px 0 inset, #0b7c74 0 -1px 0px 0 inset, #0b7c74 -1px 0 0px 0 inset, #0b7c74 1px 0 0px 0 inset}
++.x-keyboard-mode .x-tab-default-top.x-tab-focus.x-tab-over{-webkit-box-shadow:#0b7c74 0 1px 0px 0 inset, #0b7c74 0 -1px 0px 0 inset, #0b7c74 -1px 0 0px 0 inset, #0b7c74 1px 0 0px 0 inset;-moz-box-shadow:#0b7c74 0 1px 0px 0 inset, #0b7c74 0 -1px 0px 0 inset, #0b7c74 -1px 0 0px 0 inset, #0b7c74 1px 0 0px 0 inset;box-shadow:#0b7c74 0 1px 0px 0 inset, #0b7c74 0 -1px 0px 0 inset, #0b7c74 -1px 0 0px 0 inset, #0b7c74 1px 0 0px 0 inset}
++.x-keyboard-mode .x-tab-default-top.x-tab-focus.x-tab-active{-webkit-box-shadow:#d1ebea 0 1px 0px 0 inset, #d1ebea 0 -1px 0px 0 inset, #d1ebea -1px 0 0px 0 inset, #d1ebea 1px 0 0px 0 inset;-moz-box-shadow:#d1ebea 0 1px 0px 0 inset, #d1ebea 0 -1px 0px 0 inset, #d1ebea -1px 0 0px 0 inset, #d1ebea 1px 0 0px 0 inset;box-shadow:#d1ebea 0 1px 0px 0 inset, #d1ebea 0 -1px 0px 0 inset, #d1ebea -1px 0 0px 0 inset, #d1ebea 1px 0 0px 0 inset}
++.x-keyboard-mode .x-tab-default-right.x-tab-focus{-webkit-box-shadow:#0b7c74 0 1px 0px 0 inset, #0b7c74 0 -1px 0px 0 inset, #0b7c74 -1px 0 0px 0 inset, #0b7c74 1px 0 0px 0 inset;-moz-box-shadow:#0b7c74 0 1px 0px 0 inset, #0b7c74 0 -1px 0px 0 inset, #0b7c74 -1px 0 0px 0 inset, #0b7c74 1px 0 0px 0 inset;box-shadow:#0b7c74 0 1px 0px 0 inset, #0b7c74 0 -1px 0px 0 inset, #0b7c74 -1px 0 0px 0 inset, #0b7c74 1px 0 0px 0 inset}
++.x-keyboard-mode .x-tab-default-right.x-tab-focus.x-tab-over{-webkit-box-shadow:#0b7c74 0 1px 0px 0 inset, #0b7c74 0 -1px 0px 0 inset, #0b7c74 -1px 0 0px 0 inset, #0b7c74 1px 0 0px 0 inset;-moz-box-shadow:#0b7c74 0 1px 0px 0 inset, #0b7c74 0 -1px 0px 0 inset, #0b7c74 -1px 0 0px 0 inset, #0b7c74 1px 0 0px 0 inset;box-shadow:#0b7c74 0 1px 0px 0 inset, #0b7c74 0 -1px 0px 0 inset, #0b7c74 -1px 0 0px 0 inset, #0b7c74 1px 0 0px 0 inset}
++.x-keyboard-mode .x-tab-default-right.x-tab-focus.x-tab-active{-webkit-box-shadow:#d1ebea 0 1px 0px 0 inset, #d1ebea 0 -1px 0px 0 inset, #d1ebea -1px 0 0px 0 inset, #d1ebea 1px 0 0px 0 inset;-moz-box-shadow:#d1ebea 0 1px 0px 0 inset, #d1ebea 0 -1px 0px 0 inset, #d1ebea -1px 0 0px 0 inset, #d1ebea 1px 0 0px 0 inset;box-shadow:#d1ebea 0 1px 0px 0 inset, #d1ebea 0 -1px 0px 0 inset, #d1ebea -1px 0 0px 0 inset, #d1ebea 1px 0 0px 0 inset}
++.x-keyboard-mode .x-tab-default-bottom.x-tab-focus{-webkit-box-shadow:#0b7c74 0 1px 0px 0 inset, #0b7c74 0 -1px 0px 0 inset, #0b7c74 -1px 0 0px 0 inset, #0b7c74 1px 0 0px 0 inset;-moz-box-shadow:#0b7c74 0 1px 0px 0 inset, #0b7c74 0 -1px 0px 0 inset, #0b7c74 -1px 0 0px 0 inset, #0b7c74 1px 0 0px 0 inset;box-shadow:#0b7c74 0 1px 0px 0 inset, #0b7c74 0 -1px 0px 0 inset, #0b7c74 -1px 0 0px 0 inset, #0b7c74 1px 0 0px 0 inset}
++.x-keyboard-mode .x-tab-default-bottom.x-tab-focus.x-tab-over{-webkit-box-shadow:#0b7c74 0 1px 0px 0 inset, #0b7c74 0 -1px 0px 0 inset, #0b7c74 -1px 0 0px 0 inset, #0b7c74 1px 0 0px 0 inset;-moz-box-shadow:#0b7c74 0 1px 0px 0 inset, #0b7c74 0 -1px 0px 0 inset, #0b7c74 -1px 0 0px 0 inset, #0b7c74 1px 0 0px 0 inset;box-shadow:#0b7c74 0 1px 0px 0 inset, #0b7c74 0 -1px 0px 0 inset, #0b7c74 -1px 0 0px 0 inset, #0b7c74 1px 0 0px 0 inset}
++.x-keyboard-mode .x-tab-default-bottom.x-tab-focus.x-tab-active{-webkit-box-shadow:#d1ebea 0 1px 0px 0 inset, #d1ebea 0 -1px 0px 0 inset, #d1ebea -1px 0 0px 0 inset, #d1ebea 1px 0 0px 0 inset;-moz-box-shadow:#d1ebea 0 1px 0px 0 inset, #d1ebea 0 -1px 0px 0 inset, #d1ebea -1px 0 0px 0 inset, #d1ebea 1px 0 0px 0 inset;box-shadow:#d1ebea 0 1px 0px 0 inset, #d1ebea 0 -1px 0px 0 inset, #d1ebea -1px 0 0px 0 inset, #d1ebea 1px 0 0px 0 inset}
++.x-keyboard-mode .x-tab-default-left.x-tab-focus{-webkit-box-shadow:#0b7c74 0 1px 0px 0 inset, #0b7c74 0 -1px 0px 0 inset, #0b7c74 -1px 0 0px 0 inset, #0b7c74 1px 0 0px 0 inset;-moz-box-shadow:#0b7c74 0 1px 0px 0 inset, #0b7c74 0 -1px 0px 0 inset, #0b7c74 -1px 0 0px 0 inset, #0b7c74 1px 0 0px 0 inset;box-shadow:#0b7c74 0 1px 0px 0 inset, #0b7c74 0 -1px 0px 0 inset, #0b7c74 -1px 0 0px 0 inset, #0b7c74 1px 0 0px 0 inset}
++.x-keyboard-mode .x-tab-default-left.x-tab-focus.x-tab-over{-webkit-box-shadow:#0b7c74 0 1px 0px 0 inset, #0b7c74 0 -1px 0px 0 inset, #0b7c74 -1px 0 0px 0 inset, #0b7c74 1px 0 0px 0 inset;-moz-box-shadow:#0b7c74 0 1px 0px 0 inset, #0b7c74 0 -1px 0px 0 inset, #0b7c74 -1px 0 0px 0 inset, #0b7c74 1px 0 0px 0 inset;box-shadow:#0b7c74 0 1px 0px 0 inset, #0b7c74 0 -1px 0px 0 inset, #0b7c74 -1px 0 0px 0 inset, #0b7c74 1px 0 0px 0 inset}
++.x-keyboard-mode .x-tab-default-left.x-tab-focus.x-tab-active{-webkit-box-shadow:#d1ebea 0 1px 0px 0 inset, #d1ebea 0 -1px 0px 0 inset, #d1ebea -1px 0 0px 0 inset, #d1ebea 1px 0 0px 0 inset;-moz-box-shadow:#d1ebea 0 1px 0px 0 inset, #d1ebea 0 -1px 0px 0 inset, #d1ebea -1px 0 0px 0 inset, #d1ebea 1px 0 0px 0 inset;box-shadow:#d1ebea 0 1px 0px 0 inset, #d1ebea 0 -1px 0px 0 inset, #d1ebea -1px 0 0px 0 inset, #d1ebea 1px 0 0px 0 inset}
++.x-tab-inner-default{color:#000}
++.x-tab-icon-el-default{color:#000}
++.x-ie8 .x-tab-icon-el-default.x-tab-glyph{color:#7b7b7b}
++.x-keyboard-mode .x-tab-focus.x-tab-default{border-color:#f5f5f5;background-color:#f5f5f5}
++.x-tab-over.x-tab-default{border-color:#c3e0df;background-color:#c3e0df}
++.x-keyboard-mode .x-tab-focus.x-tab-over.x-tab-default{border-color:#c3e0df;background-color:#c3e0df}
++.x-tab.x-tab-active.x-tab-default{border-color:#0b7c74;background-color:#0b7c74}
++.x-tab.x-tab-active.x-tab-default .x-tab-inner-default{color:#fff}
++.x-tab.x-tab-active.x-tab-default .x-tab-icon-el{color:#fff}
++.x-ie8 .x-tab.x-tab-active.x-tab-default .x-tab-icon-el{color:#8dcfcb}
++.x-keyboard-mode .x-tab-focus.x-tab-active.x-tab-default{border-color:#0b7c74;background-color:#0b7c74}
++.x-tab.x-tab-disabled.x-tab-default{border-color:#f5f5f5;background-color:#f5f5f5}
++.x-tab.x-tab-disabled.x-tab-default .x-tab-icon-el{color:#000}
++.x-ie8 .x-tab.x-tab-disabled.x-tab-default .x-tab-icon-el{color:#acacac}
++.x-nbr .x-tab-default{background-image:none}
++.x-tab-bar-default{background-color:#f5f5f5}
++.x-tab-bar-plain.x-tab-bar-default-horizontal{border-top-color:transparent;border-bottom-color:transparent}
++.x-tab-bar-plain.x-tab-bar-default-vertical{border-right-color:transparent;border-left-color:transparent}
++.x-tab-bar-plain .x-box-scroller-tab-bar-default{color:#cfcfcf}
++.x-box-scroller-tab-bar-default .x-ie8 .x-box-scroller-plain{background-color:#fff}
++.x-tree-icon{color:#cfcfcf}
++.x-tree-icon-custom{background-image:none}
++.x-tree-ddindicator{border-color:green}
++.x-grid-item-over .x-multiselector-remove{color:red}
++.x-toast-light .x-window-header{background-color:#fff}
++.x-toast-light .x-tool-img{background-color:#fff}
++.x-toast-light .x-window-body{background-color:transparent;border:0px solid white}
++.x-btn-plain-toolbar-small{background-color:transparent}
++.x-btn-plain-toolbar-small-mc{background-color:transparent}
++.x-nbr .x-btn-plain-toolbar-small{background-color:transparent !important;box-shadow:none !important}
++.x-btn-plain-toolbar-small{border-color:transparent}
++.x-btn-inner-plain-toolbar-small{color:#666}
++.x-btn-icon-el-plain-toolbar-small{color:#666}
++.x-ie8 .x-btn-icon-el-plain-toolbar-small.x-btn-glyph{color:#b3b3b3}
++.x-keyboard-mode .x-btn-focus.x-btn-plain-toolbar-small{background-image:none;background-color:transparent;-webkit-box-shadow:#0d7b74 0 1px 0px 0 inset, #0d7b74 0 -1px 0px 0 inset, #0d7b74 -1px 0 0px 0 inset, #0d7b74 1px 0 0px 0 inset;-moz-box-shadow:#0d7b74 0 1px 0px 0 inset, #0d7b74 0 -1px 0px 0 inset, #0d7b74 -1px 0 0px 0 inset, #0d7b74 1px 0 0px 0 inset;box-shadow:#0d7b74 0 1px 0px 0 inset, #0d7b74 0 -1px 0px 0 inset, #0d7b74 -1px 0 0px 0 inset, #0d7b74 1px 0 0px 0 inset}
++.x-keyboard-mode .x-btn-plain-toolbar-small.x-arrow-focus .x-btn-arrow-el{border:1px solid #0d7b74}
++.x-btn-over.x-btn-plain-toolbar-small{border-color:#cfcfcf;background-image:none;background-color:#ececec}
++.x-keyboard-mode .x-btn-focus.x-btn-over.x-btn-plain-toolbar-small{-webkit-box-shadow:#0d7b74 0 1px 0px 0 inset, #0d7b74 0 -1px 0px 0 inset, #0d7b74 -1px 0 0px 0 inset, #0d7b74 1px 0 0px 0 inset;-moz-box-shadow:#0d7b74 0 1px 0px 0 inset, #0d7b74 0 -1px 0px 0 inset, #0d7b74 -1px 0 0px 0 inset, #0d7b74 1px 0 0px 0 inset;box-shadow:#0d7b74 0 1px 0px 0 inset, #0d7b74 0 -1px 0px 0 inset, #0d7b74 -1px 0 0px 0 inset, #0d7b74 1px 0 0px 0 inset}
++.x-btn.x-btn-menu-active.x-btn-plain-toolbar-small,.x-btn.x-btn-pressed.x-btn-plain-toolbar-small{border-color:#c7c7c7;background-image:none;background-color:#e2e2e2}
++.x-keyboard-mode .x-btn-focus.x-btn-menu-active.x-btn-plain-toolbar-small,.x-keyboard-mode .x-btn-focus.x-btn-pressed.x-btn-plain-toolbar-small{-webkit-box-shadow:#0d7b74 0 1px 0px 0 inset, #0d7b74 0 -1px 0px 0 inset, #0d7b74 -1px 0 0px 0 inset, #0d7b74 1px 0 0px 0 inset;-moz-box-shadow:#0d7b74 0 1px 0px 0 inset, #0d7b74 0 -1px 0px 0 inset, #0d7b74 -1px 0 0px 0 inset, #0d7b74 1px 0 0px 0 inset;box-shadow:#0d7b74 0 1px 0px 0 inset, #0d7b74 0 -1px 0px 0 inset, #0d7b74 -1px 0 0px 0 inset, #0d7b74 1px 0 0px 0 inset}
++.x-btn.x-btn-disabled.x-btn-plain-toolbar-small{background-image:none;background-color:transparent}
++.x-keyboard-mode .x-btn-focus .x-btn-plain-toolbar-small-mc{background-color:transparent}
++.x-btn-over .x-btn-plain-toolbar-small-mc{background-color:#ececec}
++.x-keyboard-mode .x-btn-focus.x-btn-over .x-btn-plain-toolbar-small-mc{background-color:#ececec}
++.x-btn.x-btn-menu-active .x-btn-plain-toolbar-small-mc,.x-btn.x-btn-pressed .x-btn-plain-toolbar-small-mc{background-color:#e2e2e2}
++.x-keyboard-mode .x-btn-focus.x-btn-menu-active .x-btn-plain-toolbar-small-mc,.x-keyboard-mode .x-btn-focus.x-btn-pressed .x-btn-plain-toolbar-small-mc{background-color:#e2e2e2}
++.x-btn.x-btn-disabled .x-btn-plain-toolbar-small-mc{background-color:transparent}
++.x-nbr .x-btn-plain-toolbar-small{background-image:none}
++.x-keyboard-mode .x-nbr .x-segmented-button-item.x-btn-focus.x-btn-plain-toolbar-small:after{border-color:#0d7b74}
++.x-keyboard-mode .x-nbr .x-segmented-button-item.x-btn-focus.x-btn-over.x-btn-plain-toolbar-small:after{border-color:#0d7b74}
++.x-keyboard-mode .x-nbr .x-segmented-button-item.x-btn-focus.x-btn-menu-active.x-btn-plain-toolbar-small:after,.x-keyboard-mode .x-nbr .x-segmented-button-item.x-btn-focus.x-btn-pressed.x-btn-plain-toolbar-small:after{border-color:#0d7b74}
++.x-btn-plain-toolbar-medium{background-color:transparent}
++.x-btn-plain-toolbar-medium-mc{background-color:transparent}
++.x-nbr .x-btn-plain-toolbar-medium{background-color:transparent !important;box-shadow:none !important}
++.x-btn-plain-toolbar-medium{border-color:transparent}
++.x-btn-inner-plain-toolbar-medium{color:#666}
++.x-btn-icon-el-plain-toolbar-medium{color:#666}
++.x-ie8 .x-btn-icon-el-plain-toolbar-medium.x-btn-glyph{color:#b3b3b3}
++.x-keyboard-mode .x-btn-focus.x-btn-plain-toolbar-medium{background-image:none;background-color:transparent;-webkit-box-shadow:#0d7b74 0 1px 0px 0 inset, #0d7b74 0 -1px 0px 0 inset, #0d7b74 -1px 0 0px 0 inset, #0d7b74 1px 0 0px 0 inset;-moz-box-shadow:#0d7b74 0 1px 0px 0 inset, #0d7b74 0 -1px 0px 0 inset, #0d7b74 -1px 0 0px 0 inset, #0d7b74 1px 0 0px 0 inset;box-shadow:#0d7b74 0 1px 0px 0 inset, #0d7b74 0 -1px 0px 0 inset, #0d7b74 -1px 0 0px 0 inset, #0d7b74 1px 0 0px 0 inset}
++.x-keyboard-mode .x-btn-plain-toolbar-medium.x-arrow-focus .x-btn-arrow-el{border:1px solid #0d7b74}
++.x-btn-over.x-btn-plain-toolbar-medium{border-color:#cfcfcf;background-image:none;background-color:#ececec}
++.x-keyboard-mode .x-btn-focus.x-btn-over.x-btn-plain-toolbar-medium{-webkit-box-shadow:#0d7b74 0 1px 0px 0 inset, #0d7b74 0 -1px 0px 0 inset, #0d7b74 -1px 0 0px 0 inset, #0d7b74 1px 0 0px 0 inset;-moz-box-shadow:#0d7b74 0 1px 0px 0 inset, #0d7b74 0 -1px 0px 0 inset, #0d7b74 -1px 0 0px 0 inset, #0d7b74 1px 0 0px 0 inset;box-shadow:#0d7b74 0 1px 0px 0 inset, #0d7b74 0 -1px 0px 0 inset, #0d7b74 -1px 0 0px 0 inset, #0d7b74 1px 0 0px 0 inset}
++.x-btn.x-btn-menu-active.x-btn-plain-toolbar-medium,.x-btn.x-btn-pressed.x-btn-plain-toolbar-medium{border-color:#c7c7c7;background-image:none;background-color:#e2e2e2}
++.x-keyboard-mode .x-btn-focus.x-btn-menu-active.x-btn-plain-toolbar-medium,.x-keyboard-mode .x-btn-focus.x-btn-pressed.x-btn-plain-toolbar-medium{-webkit-box-shadow:#0d7b74 0 1px 0px 0 inset, #0d7b74 0 -1px 0px 0 inset, #0d7b74 -1px 0 0px 0 inset, #0d7b74 1px 0 0px 0 inset;-moz-box-shadow:#0d7b74 0 1px 0px 0 inset, #0d7b74 0 -1px 0px 0 inset, #0d7b74 -1px 0 0px 0 inset, #0d7b74 1px 0 0px 0 inset;box-shadow:#0d7b74 0 1px 0px 0 inset, #0d7b74 0 -1px 0px 0 inset, #0d7b74 -1px 0 0px 0 inset, #0d7b74 1px 0 0px 0 inset}
++.x-btn.x-btn-disabled.x-btn-plain-toolbar-medium{background-image:none;background-color:transparent}
++.x-keyboard-mode .x-btn-focus .x-btn-plain-toolbar-medium-mc{background-color:transparent}
++.x-btn-over .x-btn-plain-toolbar-medium-mc{background-color:#ececec}
++.x-keyboard-mode .x-btn-focus.x-btn-over .x-btn-plain-toolbar-medium-mc{background-color:#ececec}
++.x-btn.x-btn-menu-active .x-btn-plain-toolbar-medium-mc,.x-btn.x-btn-pressed .x-btn-plain-toolbar-medium-mc{background-color:#e2e2e2}
++.x-keyboard-mode .x-btn-focus.x-btn-menu-active .x-btn-plain-toolbar-medium-mc,.x-keyboard-mode .x-btn-focus.x-btn-pressed .x-btn-plain-toolbar-medium-mc{background-color:#e2e2e2}
++.x-btn.x-btn-disabled .x-btn-plain-toolbar-medium-mc{background-color:transparent}
++.x-nbr .x-btn-plain-toolbar-medium{background-image:none}
++.x-keyboard-mode .x-nbr .x-segmented-button-item.x-btn-focus.x-btn-plain-toolbar-medium:after{border-color:#0d7b74}
++.x-keyboard-mode .x-nbr .x-segmented-button-item.x-btn-focus.x-btn-over.x-btn-plain-toolbar-medium:after{border-color:#0d7b74}
++.x-keyboard-mode .x-nbr .x-segmented-button-item.x-btn-focus.x-btn-menu-active.x-btn-plain-toolbar-medium:after,.x-keyboard-mode .x-nbr .x-segmented-button-item.x-btn-focus.x-btn-pressed.x-btn-plain-toolbar-medium:after{border-color:#0d7b74}
++.x-btn-plain-toolbar-large{background-color:transparent}
++.x-btn-plain-toolbar-large-mc{background-color:transparent}
++.x-nbr .x-btn-plain-toolbar-large{background-color:transparent !important;box-shadow:none !important}
++.x-btn-plain-toolbar-large{border-color:transparent}
++.x-btn-inner-plain-toolbar-large{color:#666}
++.x-btn-icon-el-plain-toolbar-large{color:#666}
++.x-ie8 .x-btn-icon-el-plain-toolbar-large.x-btn-glyph{color:#b3b3b3}
++.x-keyboard-mode .x-btn-focus.x-btn-plain-toolbar-large{background-image:none;background-color:transparent;-webkit-box-shadow:#0d7b74 0 1px 0px 0 inset, #0d7b74 0 -1px 0px 0 inset, #0d7b74 -1px 0 0px 0 inset, #0d7b74 1px 0 0px 0 inset;-moz-box-shadow:#0d7b74 0 1px 0px 0 inset, #0d7b74 0 -1px 0px 0 inset, #0d7b74 -1px 0 0px 0 inset, #0d7b74 1px 0 0px 0 inset;box-shadow:#0d7b74 0 1px 0px 0 inset, #0d7b74 0 -1px 0px 0 inset, #0d7b74 -1px 0 0px 0 inset, #0d7b74 1px 0 0px 0 inset}
++.x-keyboard-mode .x-btn-plain-toolbar-large.x-arrow-focus .x-btn-arrow-el{border:1px solid #0d7b74}
++.x-btn-over.x-btn-plain-toolbar-large{border-color:#cfcfcf;background-image:none;background-color:#ececec}
++.x-keyboard-mode .x-btn-focus.x-btn-over.x-btn-plain-toolbar-large{-webkit-box-shadow:#0d7b74 0 1px 0px 0 inset, #0d7b74 0 -1px 0px 0 inset, #0d7b74 -1px 0 0px 0 inset, #0d7b74 1px 0 0px 0 inset;-moz-box-shadow:#0d7b74 0 1px 0px 0 inset, #0d7b74 0 -1px 0px 0 inset, #0d7b74 -1px 0 0px 0 inset, #0d7b74 1px 0 0px 0 inset;box-shadow:#0d7b74 0 1px 0px 0 inset, #0d7b74 0 -1px 0px 0 inset, #0d7b74 -1px 0 0px 0 inset, #0d7b74 1px 0 0px 0 inset}
++.x-btn.x-btn-menu-active.x-btn-plain-toolbar-large,.x-btn.x-btn-pressed.x-btn-plain-toolbar-large{border-color:#c7c7c7;background-image:none;background-color:#e2e2e2}
++.x-keyboard-mode .x-btn-focus.x-btn-menu-active.x-btn-plain-toolbar-large,.x-keyboard-mode .x-btn-focus.x-btn-pressed.x-btn-plain-toolbar-large{-webkit-box-shadow:#0d7b74 0 1px 0px 0 inset, #0d7b74 0 -1px 0px 0 inset, #0d7b74 -1px 0 0px 0 inset, #0d7b74 1px 0 0px 0 inset;-moz-box-shadow:#0d7b74 0 1px 0px 0 inset, #0d7b74 0 -1px 0px 0 inset, #0d7b74 -1px 0 0px 0 inset, #0d7b74 1px 0 0px 0 inset;box-shadow:#0d7b74 0 1px 0px 0 inset, #0d7b74 0 -1px 0px 0 inset, #0d7b74 -1px 0 0px 0 inset, #0d7b74 1px 0 0px 0 inset}
++.x-btn.x-btn-disabled.x-btn-plain-toolbar-large{background-image:none;background-color:transparent}
++.x-keyboard-mode .x-btn-focus .x-btn-plain-toolbar-large-mc{background-color:transparent}
++.x-btn-over .x-btn-plain-toolbar-large-mc{background-color:#ececec}
++.x-keyboard-mode .x-btn-focus.x-btn-over .x-btn-plain-toolbar-large-mc{background-color:#ececec}
++.x-btn.x-btn-menu-active .x-btn-plain-toolbar-large-mc,.x-btn.x-btn-pressed .x-btn-plain-toolbar-large-mc{background-color:#e2e2e2}
++.x-keyboard-mode .x-btn-focus.x-btn-menu-active .x-btn-plain-toolbar-large-mc,.x-keyboard-mode .x-btn-focus.x-btn-pressed .x-btn-plain-toolbar-large-mc{background-color:#e2e2e2}
++.x-btn.x-btn-disabled .x-btn-plain-toolbar-large-mc{background-color:transparent}
++.x-nbr .x-btn-plain-toolbar-large{background-image:none}
++.x-keyboard-mode .x-nbr .x-segmented-button-item.x-btn-focus.x-btn-plain-toolbar-large:after{border-color:#0d7b74}
++.x-keyboard-mode .x-nbr .x-segmented-button-item.x-btn-focus.x-btn-over.x-btn-plain-toolbar-large:after{border-color:#0d7b74}
++.x-keyboard-mode .x-nbr .x-segmented-button-item.x-btn-focus.x-btn-menu-active.x-btn-plain-toolbar-large:after,.x-keyboard-mode .x-nbr .x-segmented-button-item.x-btn-focus.x-btn-pressed.x-btn-plain-toolbar-large:after{border-color:#0d7b74}
++.x-btn-plain-toolbar-small-disabled .x-btn-icon-el,.x-btn-plain-toolbar-medium-disabled .x-btn-icon-el,.x-btn-plain-toolbar-large-disabled .x-btn-icon-el{background-color:#fff}
++.x-panel-light{border-color:#fff}
++.x-panel-light.x-masked{border-color:#fff}
++.x-panel-header-light{border:1px solid #fff}
++.x-panel-header-light .x-tool-tool-el{color:#000}
++.x-panel-header-light .x-tool-tool-el{background-color:#fff}
++.x-panel-header-title-light{color:#000}
++.x-keyboard-mode .x-panel-header-title-light.x-title-focus{outline:1px solid #037b73}
++.x-ie .x-keyboard-mode .x-panel-header-title-light.x-title-focus,.x-ie10p .x-keyboard-mode .x-panel-header-title-light.x-title-focus,.x-edge .x-keyboard-mode .x-panel-header-title-light.x-title-focus{outline:none}
++.x-ie .x-keyboard-mode .x-panel-header-title-light.x-title-focus:after,.x-ie10p .x-keyboard-mode .x-panel-header-title-light.x-title-focus:after,.x-edge .x-keyboard-mode .x-panel-header-title-light.x-title-focus:after{border:1px solid #037b73}
++.x-panel-header-title-light > .x-title-icon-wrap-light > .x-title-icon-light{color:#000}
++.x-ie8 .x-panel-header-title-light > .x-title-icon-wrap-light > .x-title-icon-light.x-title-glyph{color:grey}
++.x-panel-body-light{background:#fff;border-color:#cfcfcf;color:#000}
++.x-panel-header-light{background-image:none;background-color:#fff}
++.x-panel-header-light-vertical{background-image:none;background-color:#fff}
++.x-keyboard-mode .x-panel-header-light .x-tool-focus{outline:1px solid #037b73}
++.x-ie .x-keyboard-mode .x-panel-header-light .x-tool-focus,.x-ie10p .x-keyboard-mode .x-panel-header-light .x-tool-focus,.x-edge .x-keyboard-mode .x-panel-header-light .x-tool-focus{outline:none}
++.x-ie .x-keyboard-mode .x-panel-header-light .x-tool-focus:after,.x-ie10p .x-keyboard-mode .x-panel-header-light .x-tool-focus:after,.x-edge .x-keyboard-mode .x-panel-header-light .x-tool-focus:after{border:1px solid #037b73}
++.x-panel-light-outer-border-l{border-left-color:#fff !important}
++.x-panel-light-outer-border-b{border-bottom-color:#fff !important}
++.x-panel-light-outer-border-bl{border-bottom-color:#fff !important;border-left-color:#fff !important}
++.x-panel-light-outer-border-r{border-right-color:#fff !important}
++.x-panel-light-outer-border-rl{border-right-color:#fff !important;border-left-color:#fff !important}
++.x-panel-light-outer-border-rb{border-right-color:#fff !important;border-bottom-color:#fff !important}
++.x-panel-light-outer-border-rbl{border-right-color:#fff !important;border-bottom-color:#fff !important;border-left-color:#fff !important}
++.x-panel-light-outer-border-t{border-top-color:#fff !important}
++.x-panel-light-outer-border-tl{border-top-color:#fff !important;border-left-color:#fff !important}
++.x-panel-light-outer-border-tb{border-top-color:#fff !important;border-bottom-color:#fff !important}
++.x-panel-light-outer-border-tbl{border-top-color:#fff !important;border-bottom-color:#fff !important;border-left-color:#fff !important}
++.x-panel-light-outer-border-tr{border-top-color:#fff !important;border-right-color:#fff !important}
++.x-panel-light-outer-border-trl{border-top-color:#fff !important;border-right-color:#fff !important;border-left-color:#fff !important}
++.x-panel-light-outer-border-trb{border-top-color:#fff !important;border-right-color:#fff !important;border-bottom-color:#fff !important}
++.x-panel-light-outer-border-trbl{border-color:#fff !important}
++.x-panel-light-framed{border-color:#fff}
++.x-panel-light-framed.x-masked{border-color:#fff}
++.x-panel-header-light-framed{border:1px solid #fff}
++.x-panel-header-light-framed .x-tool-tool-el{color:#000}
++.x-panel-header-light-framed .x-tool-tool-el{background-color:#fff}
++.x-panel-header-title-light-framed{color:#000}
++.x-keyboard-mode .x-panel-header-title-light-framed.x-title-focus{outline:1px solid #037b73}
++.x-ie .x-keyboard-mode .x-panel-header-title-light-framed.x-title-focus,.x-ie10p .x-keyboard-mode .x-panel-header-title-light-framed.x-title-focus,.x-edge .x-keyboard-mode .x-panel-header-title-light-framed.x-title-focus{outline:none}
++.x-ie .x-keyboard-mode .x-panel-header-title-light-framed.x-title-focus:after,.x-ie10p .x-keyboard-mode .x-panel-header-title-light-framed.x-title-focus:after,.x-edge .x-keyboard-mode .x-panel-header-title-light-framed.x-title-focus:after{border:1px solid #037b73}
++.x-panel-header-title-light-framed > .x-title-icon-wrap-light-framed > .x-title-icon-light-framed{color:#000}
++.x-ie8 .x-panel-header-title-light-framed > .x-title-icon-wrap-light-framed > .x-title-icon-light-framed.x-title-glyph{color:grey}
++.x-panel-body-light-framed{background:#fff;border-color:#cfcfcf;color:#000}
++.x-panel-light-framed{background-color:#fff}
++.x-panel-light-framed-mc{background-color:#fff}
++.x-nbr .x-panel-light-framed{background-color:transparent !important;box-shadow:none !important}
++.x-panel-header-light-framed-top{background-color:#fff}
++.x-panel-header-light-framed-top-mc{background-color:#fff}
++.x-nbr .x-panel-header-light-framed-top{background-color:transparent !important;box-shadow:none !important}
++.x-panel-header-light-framed-right{background-color:#fff}
++.x-panel-header-light-framed-right-mc{background-color:#fff}
++.x-nbr .x-panel-header-light-framed-right{background-color:transparent !important;box-shadow:none !important}
++.x-panel-header-light-framed-bottom{background-color:#fff}
++.x-panel-header-light-framed-bottom-mc{background-color:#fff}
++.x-nbr .x-panel-header-light-framed-bottom{background-color:transparent !important;box-shadow:none !important}
++.x-panel-header-light-framed-left{background-color:#fff}
++.x-panel-header-light-framed-left-mc{background-color:#fff}
++.x-nbr .x-panel-header-light-framed-left{background-color:transparent !important;box-shadow:none !important}
++.x-panel-header-light-framed-collapsed-top{background-color:#fff}
++.x-panel-header-light-framed-collapsed-top-mc{background-color:#fff}
++.x-nbr .x-panel-header-light-framed-collapsed-top{background-color:transparent !important;box-shadow:none !important}
++.x-panel-header-light-framed-collapsed-right{background-color:#fff}
++.x-panel-header-light-framed-collapsed-right-mc{background-color:#fff}
++.x-nbr .x-panel-header-light-framed-collapsed-right{background-color:transparent !important;box-shadow:none !important}
++.x-panel-header-light-framed-collapsed-bottom{background-color:#fff}
++.x-panel-header-light-framed-collapsed-bottom-mc{background-color:#fff}
++.x-nbr .x-panel-header-light-framed-collapsed-bottom{background-color:transparent !important;box-shadow:none !important}
++.x-panel-header-light-framed-collapsed-left{background-color:#fff}
++.x-panel-header-light-framed-collapsed-left-mc{background-color:#fff}
++.x-nbr .x-panel-header-light-framed-collapsed-left{background-color:transparent !important;box-shadow:none !important}
++.x-keyboard-mode .x-panel-header-light-framed .x-tool-focus{outline:1px solid #037b73}
++.x-ie .x-keyboard-mode .x-panel-header-light-framed .x-tool-focus,.x-ie10p .x-keyboard-mode .x-panel-header-light-framed .x-tool-focus,.x-edge .x-keyboard-mode .x-panel-header-light-framed .x-tool-focus{outline:none}
++.x-ie .x-keyboard-mode .x-panel-header-light-framed .x-tool-focus:after,.x-ie10p .x-keyboard-mode .x-panel-header-light-framed .x-tool-focus:after,.x-edge .x-keyboard-mode .x-panel-header-light-framed .x-tool-focus:after{border:1px solid #037b73}
++.x-panel-light-framed-outer-border-l{border-left-color:#fff !important}
++.x-panel-light-framed-outer-border-b{border-bottom-color:#fff !important}
++.x-panel-light-framed-outer-border-bl{border-bottom-color:#fff !important;border-left-color:#fff !important}
++.x-panel-light-framed-outer-border-r{border-right-color:#fff !important}
++.x-panel-light-framed-outer-border-rl{border-right-color:#fff !important;border-left-color:#fff !important}
++.x-panel-light-framed-outer-border-rb{border-right-color:#fff !important;border-bottom-color:#fff !important}
++.x-panel-light-framed-outer-border-rbl{border-right-color:#fff !important;border-bottom-color:#fff !important;border-left-color:#fff !important}
++.x-panel-light-framed-outer-border-t{border-top-color:#fff !important}
++.x-panel-light-framed-outer-border-tl{border-top-color:#fff !important;border-left-color:#fff !important}
++.x-panel-light-framed-outer-border-tb{border-top-color:#fff !important;border-bottom-color:#fff !important}
++.x-panel-light-framed-outer-border-tbl{border-top-color:#fff !important;border-bottom-color:#fff !important;border-left-color:#fff !important}
++.x-panel-light-framed-outer-border-tr{border-top-color:#fff !important;border-right-color:#fff !important}
++.x-panel-light-framed-outer-border-trl{border-top-color:#fff !important;border-right-color:#fff !important;border-left-color:#fff !important}
++.x-panel-light-framed-outer-border-trb{border-top-color:#fff !important;border-right-color:#fff !important;border-bottom-color:#fff !important}
++.x-panel-light-framed-outer-border-trbl{border-color:#fff !important}
++.x-form-file-wrap .x-form-trigger-wrap{border:0}
++.x-form-file-wrap .x-form-trigger-wrap .x-form-text{border:1px solid;border-color:#cfcfcf}
++.x-form-file-wrap .x-form-trigger-wrap .x-form-text.x-form-invalid-field{border-color:#cf4c35}
++.x-grid-header-ct{border:1px solid #cfcfcf}
++.x-column-header-trigger{background-color:#edf7f7;border-left:1px solid #cfcfcf}
++.x-column-header-last .x-column-header-over .x-column-header-trigger{border-right:1px solid #cfcfcf}
++.x-btn-inner-default-toolbar-small{color:#000}
++.x-menu-header{color:#fff;background-color:#0b7c74}
++.x-css-shadow{box-shadow:rgb(136, 136, 136) 0px -1px 15px !important}
++.x-tree-icon-parent,
++.x-tree-icon-parent-expanded,
++.x-tree-icon-leaf{background:none;color:#555}
++.x-tree-icon-custom{color:#555}
++.x-grid-icon-custom{color:#555}
++.x-tree-icon-custom.running,
++.x-grid-icon-custom.running{color:#000}
++.x-tree-icon-custom.stopped,
++.x-grid-icon-custom.stopped,
++.x-tree-icon-custom.offline,
++.x-grid-icon-custom.offline{color:#cfcfcf}
++.x-tree-icon-custom:after,
++.x-grid-icon-custom:after{text-shadow:-1px 0px 2px #fff}
++.x-tree-icon-custom.online:after,
++.x-grid-icon-custom.online:after{color:#21bf4b}
++.x-tree-icon-custom.unknown:after,
++.x-grid-icon-custom.unknown:after{color:#888}
++.x-tree-icon-custom.running:after,
++.x-grid-icon-custom.running:after{color:#21bf4b}
++.x-tree-icon-custom.paused:after,
++.x-grid-icon-custom.paused:after{color:#cc8e00}
++.x-tree-icon-custom.suspended:after,
++.x-grid-icon-custom.suspended:after{color:#cc8e00}
++.x-tree-icon-custom.locked:after,
++.x-grid-icon-custom.locked:after{color:#000000}
++.x-tree-icon-custom.lock-backup:after,
++.x-grid-icon-custom.lock-backup:after{color:#000000}
++.x-tree-icon-custom.lock-migrate:after,
++.x-grid-icon-custom.lock-migrate:after{color:#000000}
++.x-tree-icon-custom.lock-suspending:after,
++.x-grid-icon-custom.lock-suspending:after{color:#cc8e00}
++.x-tree-icon-custom.lock-suspended:after,
++.x-grid-icon-custom.lock-suspended:after{color:#000000}
++.x-tree-icon-custom.ha-maintenance:after,
++.x-grid-icon-custom.ha-maintenance:after{color:#0b7c74}
++.x-tree-icon-custom.pending:after,
++.x-grid-icon-custom.pending:after,
++.x-tree-icon-custom.io-error:after,
++.x-grid-icon-custom.io-error:after,
++.x-tree-icon-custom.internal-error:after,
++.x-grid-icon-custom.internal-error:after,
++.x-tree-icon-custom.guest-panicked:after,
++.x-grid-icon-custom.guest-panicked:after{color:#ffcc00}
++.x-tree-icon-custom.error:after,
++.x-grid-icon-custom.error:after,
++.x-tree-icon-custom.offline:after,
++.x-grid-icon-custom.offline:after,
++.x-tree-icon-custom.ha-error:after,
++.x-grid-icon-custom.ha-error:after{color:#cc1800}
++.x-tree-icon-custom.lxc:after,
++.x-grid-icon-custom.lxc:after{background:#fff}
++.x-treelist-item-icon.lxc:after{background:#fff}
++.x-tree-icon-custom.qemu:after,
++.x-grid-icon-custom.qemu:after{background:#fff}
++.x-treelist-item-over .lxc:after,
++.x-grid-item-over .qemu:after,
++.x-grid-item-over .lxc:after{background-color:#def1f0;text-shadow:-1px 0px 2px #def1f0}
++.x-treelist-item-selected .lxc:after,
++.x-grid-item-selected .qemu:after,
++.x-grid-item-selected .lxc:after{background-color:#b7e2df;text-shadow:-1px 0px 2px #b7e2df}
++.x-button-reset:after{text-shadow:0 0 2px #fff}
++.proxmox-inline-button .x-btn-inner{color:black}
++.x-progress.critical .x-progress-bar{background-color:#ff8888}
++.x-progress.warning .x-progress-bar{background-color:#ffcc00}
++.x-treelist-pve-nav{background-color:#f5f5f5}
++.x-treelist-item-icon{color:#000}
++.x-treelist-item-text{color:#000}
++.x-treelist-row-over > * > .x-treelist-item-icon,
++.x-treelist-row-over > * > .x-treelist-item-text{color:#000}
++div.monitor{border:#cfcfcf solid 1px}
++table.osds td{border-right:1px solid #cfcfcf}
++table.osds td:last-of-type{border-right:0}
++table.osds tr{border-bottom:1px solid #cfcfcf}
++table.osds tr:last-of-type{border-bottom:0}
++.x-grid-filters-filtered-column .x-column-header-text:after{color:#555}
++.proxmox-invalid-row{background-color:#f3d6d7}
++.pve-static-mask div.x-mask-msg-text{background-image:none}
++.pve-toolbar-bg{background-color:#f5f5f5}
++.usage-wrapper{border:1px solid #555}
++.usage{background-color:#555}
++.install-mask{background-color:rgb(245, 245, 245);color:#000}
++.pve-edit-tag.editable span{background-color:#ffffff;border:1px solid #a8a8a8;color:#000}
++.pve-ceph-warning-action:hover{box-shadow:inset 0 0 0 2em rgba(127, 127, 127, 0.18)}
++.pve-ceph-status-busy{color:#0b7c74}
++.pmx-tag-tooltip{background-color:transparent}
++.pmx-hint{background-color:LightYellow}
++.proxmox-tags-circle :not(span.proxmox-tags-full) > .proxmox-tag-light,
++.proxmox-tags-circle :not(span.proxmox-tags-full) > .proxmox-tag-dark,
++.proxmox-tags-circle > .proxmox-tag-light,
++.proxmox-tags-circle > .proxmox-tag-dark{color:transparent !important}
++.proxmox-tags-dense :not(span.proxmox-tags-full) > .proxmox-tag-light,
++.proxmox-tags-dense :not(span.proxmox-tags-full) > .proxmox-tag-dark,
++.proxmox-tags-dense > .proxmox-tag-light,
++.proxmox-tags-dense > .proxmox-tag-dark{color:transparent !important}
++.proxmox-tags-full .proxmox-tag-light{color:#fff;background-color:#383838}
++.proxmox-tags-full .proxmox-tag-dark{color:#000;background-color:#f0f0f0}
++.x-window-header-default-top .x-mask{background-color:#f5f5f5b4}
++.proxmox-disabled-row,
++.proxmox-disabled-row td{color:#666665}
++.proxmox-invalid-row{background-color:#f3d6d7}
++.proxmox-warning-row{background-color:#f5e5d8}
++.proxmox-good-row{background-color:#21bf4b}
++.black{color:#000}
++.normal{color:#b7e2df}
++.faded{color:#cfcfcf}
++.good{color:#21bf4b}
++.warning{color:#fc0}
++.critical{color:#ff6c59}
++.info-blue{color:#0b7c74}
++.eol-notice a:visited{color:inherit}
++.x-progress.critical .x-progress-bar{background-color:#ff8888}
++.x-progress.warning .x-progress-bar{background-color:#ffcc00}
++.x-treelist-item-icon{color:#000}
++.x-tab-icon-el-default{color:#000}
++.x-grid-row-loading{background:no-repeat center center}
++.x-treelist-pve-nav{background-color:#f5f5f5}
++.x-tree-icon-custom:after{text-shadow:-1px 0px 2px #fff}
++.x-tree-icon-custom.internal-error:after{color:#ffcc00}
++.x-tree-node-text > code{background-color:#f5f5f5}
++.proxmox-apt-repos .x-grid-group-hd{color:#000000;background-color:#f5f5f5}
++.proxmox-apt-repos .x-grid-group-title{color:#333}
++.pmx-md code{background-color:#f5f5f5}
++.pmx-md pre code{border-left:3px solid #e0e0e0}
++.pmx-md blockquote{border-left:1px solid #666666}
++.pmx-md tbody td{border-bottom:1px solid #e0e0e0}
++.pmx-md tbody tr:nth-of-type(even){background-color:#f5f5f5}
++.pmx-md tbody tr:last-of-type td{border-bottom:1px solid #666666}
++.pmx-md tbody tr:hover td{background-color:#e0e0e0}
++.x-action-col-icon:hover:before,
++.x-action-col-icon:hover:after{text-shadow:1px 1px 1px #aaa}
++.x-action-col-icon:before{color:#555}
++.pmx-journal-prio-7,
++.pmx-termlog-dim{color:#767676}
++.pmx-journal-prio-0,
++.pmx-journal-prio-1,
++.pmx-journal-prio-2{color:#c0392b}
++.pmx-journal-prio-3,
++.pmx-termlog-red{color:#c0392b}
++.pmx-journal-prio-4,
++.pmx-termlog-yellow{color:#aa5500}
++.pmx-journal-reboot{border-top:1px solid currentColor;color:#767676}
++.pmx-horizontal-separator{border-top:1px solid #cfcfcf}
++.pmx-termlog-green{color:#1e7e34}
++.pmx-termlog-blue{color:#046f67}
++.pmx-termlog-magenta{color:#8e44ad}
++.pmx-termlog-cyan{color:#117a8b}
++.pmx-apt-history-command-toggle:focus-visible{outline:1px solid #0d7b74}
++.pmx-apt-history-changelogs details{border-bottom:1px solid rgba(128, 128, 128, 0.25)}
++.pmx-changelog-entry-header{border-bottom:1px solid rgba(128, 128, 128, 0.25)}
++.pmx-changelog-tag{background-color:rgba(128, 128, 128, 0.15)}
++.pmx-changelog-urgent{background-color:rgba(255, 152, 0, 0.3)}
+diff --git a/www/themes/wsh-arch.css b/www/themes/wsh-arch.css
+new file mode 100644
+index 00000000..b93270b7
+--- /dev/null
++++ b/www/themes/wsh-arch.css
+@@ -0,0 +1,22 @@
++/*
++ * wsh-pve: the architecture badge after a guest's name in the resource tree. The tree renders an
++ * empty <span class="wsh-arch-badge" data-arch="..."> for guests that aren't x86 (pve-manager,
++ * tree/ResourceTree.js); it stays invisible without a WSH theme. White text on each background
++ * >= 4.5:1 (also on a stopped guest's row: the badge is not dimmed with the name).
++ */
++.wsh-arch-badge::after {
++    content: attr(data-arch);
++    display: inline-block;
++    margin-left: 5px;
++    padding: 0 4px;
++    border-radius: 3px;
++    font-size: 9px;
++    font-weight: 700;
++    line-height: 13px;
++    letter-spacing: 0.04em;
++    vertical-align: 1px;
++    color: var(--wsh-arch-fg);
++    background: var(--wsh-accent);
++}
++.wsh-arch-badge[data-arch^="sparc"]::after { background: var(--wsh-arch-sparc); }
++.wsh-arch-badge:is([data-arch="aarch64"], [data-arch="arm64"], [data-arch="armhf"])::after { background: var(--wsh-arch-arm); }
+diff --git a/www/themes/wsh-console-novnc.css b/www/themes/wsh-console-novnc.css
+new file mode 100644
+index 00000000..15736841
+--- /dev/null
++++ b/www/themes/wsh-console-novnc.css
+@@ -0,0 +1,28 @@
++/*
++ * wsh-pve: the noVNC console page with a WSH theme. novnc-pve's page loads only its own CSS, so
++ * pveproxy adds a link to this file when the theme cookie is a WSH theme (PVE/Service/pveproxy.pm).
++ * White on #0b7c74: 5.06.
++ */
++:root {
++    --wsh-accent: #0b7c74;
++    --wsh-accent-hi: #14a99e;
++    --wsh-bar: #13302d;
++    --novnc-blue: #0b7c74;
++    --novnc-darkblue: #0a5c56;
++    --novnc-lightblue: #14a99e;
++}
++.noVNC_panel {
++    background: #1f2b2a;
++    border-top: 3px solid var(--wsh-accent);
++}
++#noVNC_control_bar,
++#noVNC_control_bar_handle,
++.noVNC_panel .noVNC_heading {
++    background: var(--wsh-bar);
++}
++#noVNC_control_bar { border-right: 3px solid var(--wsh-accent); }
++.noVNC_button.noVNC_selected { background: var(--wsh-accent); }
++:root:not(.noVNC_touch) .noVNC_button.noVNC_selected:hover { background: var(--wsh-accent-hi); }
++#pve_start_button,
++#noVNC_connect_button { background: var(--wsh-accent); }
++#noVNC_status.noVNC_status_normal { background: rgba(11, 124, 116, 0.92); }
+diff --git a/www/themes/wsh-console-xterm.css b/www/themes/wsh-console-xterm.css
+new file mode 100644
+index 00000000..b6b230f6
+--- /dev/null
++++ b/www/themes/wsh-console-xterm.css
+@@ -0,0 +1,11 @@
++/*
++ * wsh-pve: the xterm.js console page with a WSH theme (added by pveproxy, like
++ * wsh-console-novnc.css). The page frame matches the terminal background of wsh-console-xterm.js.
++ */
++html,
++body,
++.terminal { background-color: #0d1a19; }
++#wrap { border-top: 3px solid #0b7c74; }
++#status_bar.normal { background: rgba(11, 124, 116, 0.92); }
++#connect_btn,
++#connect_btn div { background: #0b7c74; }
+diff --git a/www/themes/wsh-console-xterm.js b/www/themes/wsh-console-xterm.js
+new file mode 100644
+index 00000000..92ee24b0
+--- /dev/null
++++ b/www/themes/wsh-console-xterm.js
+@@ -0,0 +1,39 @@
++// wsh-pve: the terminal colours of the xterm.js console page with a WSH theme. pve-xtermjs draws
++// on a canvas, so CSS can't recolour the text; its main.js builds the Terminal from
++// getTerminalSettings() (util.js), and this adds a theme to what that returns. pveproxy loads this
++// after util.js and before main.js (which is deferred). The ANSI colours keep their usual hues.
++(function () {
++    'use strict';
++    if (typeof getTerminalSettings !== 'function') {
++        return;
++    }
++    const orig = getTerminalSettings;
++    // eslint-disable-next-line no-global-assign
++    getTerminalSettings = function () {
++        const res = orig();
++        res.theme = {
++            background: '#0d1a19',
++            foreground: '#e3efee',
++            cursor: '#2dd4bf',
++            cursorAccent: '#0d1a19',
++            selectionBackground: 'rgba(45, 212, 191, 0.35)',
++            black: '#1b2b2a',
++            red: '#f87171',
++            green: '#4ade80',
++            yellow: '#facc15',
++            blue: '#60a5fa',
++            magenta: '#c084fc',
++            cyan: '#2dd4bf',
++            white: '#d4dedd',
++            brightBlack: '#5b6f6d',
++            brightRed: '#fca5a5',
++            brightGreen: '#86efac',
++            brightYellow: '#fde047',
++            brightBlue: '#93c5fd',
++            brightMagenta: '#d8b4fe',
++            brightCyan: '#5eead4',
++            brightWhite: '#ffffff',
++        };
++        return res;
++    };
++})();
+diff --git a/www/themes/wsh-dense.css b/www/themes/wsh-dense.css
+new file mode 100644
+index 00000000..4a48e370
+--- /dev/null
++++ b/www/themes/wsh-dense.css
+@@ -0,0 +1,52 @@
++/*
++ * wsh-pve: the denser view of "WSH Compact". Stock crisp: 13px text, grid and tree rows 24px,
++ * node/VM menu rows 32px. Here: 12px text, grid and tree rows about 20px, menu rows 23px.
++ * ExtJS measures many components from the CSS when it lays them out, so only font size, padding
++ * and line height change, never fixed heights. Toolbars, tab bars, column and panel headers keep
++ * their stock height (ExtJS sizes them).
++ */
++.x-grid-cell-inner,
++.x-tree-node-text,
++.x-grid-cell-inner-treecolumn,
++.x-form-display-field-default,
++.x-form-item-label-default,
++.x-form-field-default,
++.x-boundlist-item,
++.x-menu-item-text-default,
++.x-column-header-text {
++    font-size: 12px;
++}
++.x-grid-cell-inner {
++    padding-top: 2px;
++    padding-bottom: 2px;
++    line-height: 16px;
++}
++.x-grid-cell-inner-treecolumn {
++    padding-top: 1px;
++    padding-bottom: 1px;
++}
++/* crisp: icons 24px high with a margin of -5/-4 that swallows the cell padding; keep that pairing */
++.x-tree-elbow-img,
++.x-tree-icon,
++.x-tree-expander,
++.x-tree-checkbox {
++    height: 18px;
++    line-height: 18px;
++    margin-top: -1px;
++    margin-bottom: -1px;
++}
++.x-tree-icon { font-size: 14px; }
++/* node/VM menu: pmx sets a margin-top of 5px per row, crisp a line height of 24px */
++.x-treelist-row { margin-top: 1px; }
++.x-treelist-item-text,
++.x-treelist-item-icon::before,
++.x-treelist-item-tool::before,
++.x-treelist-item-expander {
++    line-height: 22px;
++    font-size: 12px;
++}
++.x-form-display-field-default {
++    line-height: 16px;
++    min-height: 18px;
++}
++.x-tab-inner-default { font-size: 12px; }
 diff --git a/www/themes/wsh-icons-dark.css b/www/themes/wsh-icons-dark.css
 new file mode 100644
 index 00000000..e80f57f9
@@ -3622,18 +5135,17 @@ index 00000000..e80f57f9
 +}
 diff --git a/www/themes/wsh-icons.css b/www/themes/wsh-icons.css
 new file mode 100644
-index 00000000..693ff83c
+index 00000000..496a434d
 --- /dev/null
 +++ b/www/themes/wsh-icons.css
-@@ -0,0 +1,139 @@
+@@ -0,0 +1,138 @@
 +/*
 + * wsh-pve: coloured icons, the base layer of the WSH colour themes.
 + *
 + * Not a theme of its own: pveproxy only loads files named theme-<cookie>.css, and the theme files
 + * (theme-wsh-light.css, theme-wsh-dark.css, theme-wsh-auto.css) import this file after the stock
 + * light (crisp) or dark (theme-proxmox-dark.css) look. wsh-icons-dark.css is its dark layer.
-+ * A later layer (an accent colour, a logo) goes into its own file, imported by the theme files
-+ * after this one.
++ * The other layers (accent, top bar, status, ...) are files of their own, imported next to it.
 + *
 + * The colours come from "Bringing life into theme: colorful icons" by regs01 on r/Proxmox:
 + * https://www.reddit.com/r/Proxmox/comments/1j509hi/bringing_life_into_theme_colorful_icons/
@@ -3765,3 +5277,176 @@ index 00000000..693ff83c
 +.fa-database       { color: #70a1c8 !important; }
 +
 +.fa-object-group   { color: #56bbe8 !important; }
+diff --git a/www/themes/wsh-login.css b/www/themes/wsh-login.css
+new file mode 100644
+index 00000000..513af898
+--- /dev/null
++++ b/www/themes/wsh-login.css
+@@ -0,0 +1,26 @@
++/*
++ * wsh-pve: the login page of the WSH themes. The login window is ExtJS over the empty workspace;
++ * its modal mask is the only .x-mask while a username field is shown, so :has() scopes this to it
++ * and other modal masks stay stock.
++ */
++body:has(.x-window input[name=username]) > .x-mask {
++    background:
++        radial-gradient(ellipse at 20% 15%, rgba(255, 255, 255, 0.1), transparent 55%),
++        linear-gradient(135deg, var(--wsh-login-a) 0%, var(--wsh-login-b) 100%);
++    opacity: 1;
++}
++
++body:has(.x-window input[name=username]) > .x-mask::after {
++    content: "WSH";
++    position: absolute;
++    right: 28px;
++    bottom: 20px;
++    font: 700 13px/1 sans-serif;
++    letter-spacing: 0.25em;
++    color: rgba(255, 255, 255, 0.55);
++}
++
++body:has(.x-window input[name=username]) .x-window {
++    box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
++    border-top: 3px solid var(--wsh-accent);
++}
+diff --git a/www/themes/wsh-palette-dark.css b/www/themes/wsh-palette-dark.css
+new file mode 100644
+index 00000000..0177bac9
+--- /dev/null
++++ b/www/themes/wsh-palette-dark.css
+@@ -0,0 +1,22 @@
++/*
++ * wsh-pve: the dark values of wsh-palette.css, loaded after theme-proxmox-dark.css. Contrast on
++ * the dark backgrounds: #f2f2f2 on --wsh-accent 4.59, --wsh-err on --wsh-err-row 5.17,
++ * --wsh-warn on #262626 9.07.
++ */
++:root {
++    --wsh-accent: #037b73;
++    --wsh-topbar-bg: #173b38;
++    --wsh-mark-bg: #037b73;
++    --wsh-mark-fg: #f2f2f2;
++    --wsh-login-a: #0b4f4a;
++    --wsh-login-b: #141414;
++
++    --wsh-ok: #4ade80;
++    --wsh-warn: #fbbf24;
++    --wsh-err: #f87171;
++    --wsh-off: #8c8c8c;
++    --wsh-off-text: #8f8f8f;
++    --wsh-dot-ring: #262626;
++    --wsh-err-row: #4a1717;
++    --wsh-warn-row: #4a3510;
++}
+diff --git a/www/themes/wsh-palette.css b/www/themes/wsh-palette.css
+new file mode 100644
+index 00000000..7f2e71b5
+--- /dev/null
++++ b/www/themes/wsh-palette.css
+@@ -0,0 +1,27 @@
++/*
++ * wsh-pve: the colours of the WSH theme layers (teal), light. wsh-palette-dark.css has the dark
++ * values. The accent layer itself (wsh-accent.css) is generated with the same hue; these are the
++ * colours the hand-written layers use. Contrast (WCAG): white on --wsh-accent 5.06,
++ * --wsh-off-text on white 4.74, --wsh-err on --wsh-err-row 5.6.
++ */
++:root {
++    --wsh-accent: #0b7c74;
++    --wsh-topbar-bg: #d3ecea;
++    --wsh-mark-bg: #0b7c74;
++    --wsh-mark-fg: #ffffff;
++    --wsh-login-a: #0b7c74;
++    --wsh-login-b: #063f3b;
++
++    --wsh-ok: #15803d;
++    --wsh-warn: #b45309;
++    --wsh-err: #a61b1b;
++    --wsh-off: #8a8a8a;
++    --wsh-off-text: #737373;
++    --wsh-dot-ring: #ffffff;
++    --wsh-err-row: #fbe3e3;
++    --wsh-warn-row: #fdf0dc;
++
++    --wsh-arch-fg: #ffffff;
++    --wsh-arch-sparc: #7c3aed;
++    --wsh-arch-arm: #0369a1;
++}
+diff --git a/www/themes/wsh-status.css b/www/themes/wsh-status.css
+new file mode 100644
+index 00000000..af39aa3a
+--- /dev/null
++++ b/www/themes/wsh-status.css
+@@ -0,0 +1,44 @@
++/*
++ * wsh-pve: clearer guest status in the resource tree, the guest grids and the task lists.
++ * Stock: a black icon with a small green play glyph when running, a light grey icon when stopped,
++ * a pale red row for a failed task. Here: a filled dot (green, grey, amber, red) and a dimmed or
++ * coloured name; a failed or warning task gets a bar and a coloured status text.
++ * Guests with a lock or HA maintenance keep the stock lock glyph.
++ */
++
++.x-tree-icon-custom:is(.running, .stopped, .paused, .suspended, .internal-error, .io-error, .guest-panicked):not(.locked, [class*="lock-"], .ha-maintenance)::after,
++.x-grid-icon-custom:is(.running, .stopped, .paused, .suspended, .internal-error, .io-error, .guest-panicked):not(.locked, [class*="lock-"], .ha-maintenance)::after {
++    content: "\f111"; /* fa-circle */
++    font-size: 8px;
++    left: -6px;
++    top: 2px;
++    color: var(--wsh-dot);
++    text-shadow: 0 0 0 var(--wsh-dot-ring), 0 0 2px var(--wsh-dot-ring), 0 0 2px var(--wsh-dot-ring);
++}
++
++:is(.x-tree-icon-custom, .x-grid-icon-custom).running { --wsh-dot: var(--wsh-ok); }
++:is(.x-tree-icon-custom, .x-grid-icon-custom).stopped { --wsh-dot: var(--wsh-off); }
++:is(.x-tree-icon-custom, .x-grid-icon-custom):is(.paused, .suspended) { --wsh-dot: var(--wsh-warn); }
++:is(.x-tree-icon-custom, .x-grid-icon-custom):is(.internal-error, .io-error, .guest-panicked) { --wsh-dot: var(--wsh-err); }
++
++/* the name follows the state: stopped guests dimmed, paused amber, errors red */
++.x-tree-icon-custom.stopped ~ .x-tree-node-text { color: var(--wsh-off-text); }
++.x-tree-icon-custom:is(.paused, .suspended) ~ .x-tree-node-text { color: var(--wsh-warn); }
++.x-tree-icon-custom:is(.internal-error, .io-error, .guest-panicked) ~ .x-tree-node-text { color: var(--wsh-err); }
++
++/*
++ * Task lists (bottom panel, Task History): a bar on the left, a stronger tint and a coloured
++ * status text (the status column is the second last; the last is the detail arrow).
++ */
++.x-grid-item.proxmox-invalid-row,
++.x-grid-item .proxmox-invalid-row {
++    background-color: var(--wsh-err-row);
++}
++.x-grid-item.proxmox-warning-row,
++.x-grid-item .proxmox-warning-row {
++    background-color: var(--wsh-warn-row);
++}
++.proxmox-invalid-row td:first-child { box-shadow: inset 3px 0 0 var(--wsh-err); }
++.proxmox-warning-row td:first-child { box-shadow: inset 3px 0 0 var(--wsh-warn); }
++.proxmox-invalid-row td:nth-last-child(2) .x-grid-cell-inner { color: var(--wsh-err); font-weight: 600; }
++.proxmox-warning-row td:nth-last-child(2) .x-grid-cell-inner { color: var(--wsh-warn); font-weight: 600; }
+diff --git a/www/themes/wsh-topbar.css b/www/themes/wsh-topbar.css
+new file mode 100644
+index 00000000..7ec003b9
+--- /dev/null
++++ b/www/themes/wsh-topbar.css
+@@ -0,0 +1,24 @@
++/*
++ * wsh-pve: the top bar of the WSH themes. A tinted band behind the header row and a "WSH" mark
++ * after the version text; the Proxmox logo is not touched. The header is an x-plain panel with a
++ * margin of "2 0 2 5"; the box-shadow spread fills that margin, so the band reaches the edges.
++ */
++.x-plain:has(> .x-plain-bodyWrap #versioninfo) {
++    background-color: var(--wsh-topbar-bg);
++    box-shadow: 0 0 0 5px var(--wsh-topbar-bg);
++}
++
++#versioninfo-innerCt::after {
++    content: "WSH";
++    display: inline-block;
++    margin-left: 8px;
++    padding: 0 6px;
++    border-radius: 3px;
++    background: var(--wsh-mark-bg);
++    color: var(--wsh-mark-fg);
++    font-weight: 700;
++    font-size: 10px;
++    line-height: 16px;
++    letter-spacing: 0.1em;
++    vertical-align: 1px;
++}

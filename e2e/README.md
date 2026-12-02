@@ -105,12 +105,16 @@ Playwright tests against a single-node Proxmox VE running in a container with th
   published one, or one from build-deb.yml: `make qemu-server` adds no `+wsh` suffix).
 
 - `tests/theme.spec.ts`: the WSH colour themes. Without a theme cookie the page and
-  `ext6-pve.css` are stock; the theme files are served from `/pwt/themes/`; Color Theme lists
-  **WSH (auto)**, **WSH (light)** and **WSH Dark** after the stock entries, applies one and shows it
-  again; each theme colours the icons over the stock light or dark background (on dark also the
-  "Bulk Actions" ellipsis and the glyphs the dark theme greys on `::before`); **WSH (auto)** follows
-  `prefers-color-scheme`; the login page has the theme. Skipped with a pve-manager without the
-  themes (up to 9.3.1+wsh2 the icons were in `ext6-pve.css` for everyone).
+  `ext6-pve.css` are stock (no top bar mark, stock accent, the architecture badge element empty);
+  the theme files are served from `/pwt/themes/`; Color Theme lists **WSH (auto)**,
+  **WSH (light)**, **WSH Dark** and **WSH Compact** after the stock entries, applies one and shows
+  it again; each theme colours the icons over the stock light or dark background (on dark also the
+  "Bulk Actions" ellipsis and the glyphs the dark theme greys on `::before`); the teal accent on a
+  selected row and a button, the top bar mark, the status dots of a running and a stopped guest; the
+  badge on an aarch64 guest and none on x86; **WSH Compact**'s lower tree rows; **WSH (auto)**
+  follows `prefers-color-scheme`; the login page has the theme; the console pages get the console
+  files only with a WSH theme. It creates guests 9600-9602 (one started under TCG). Skipped with a
+  pve-manager without the themes (up to 9.3.1+wsh2 the icons were in `ext6-pve.css` for everyone).
 
 - `streaming/test.sh` (not a Playwright spec; workflow `Streaming to Moonlight`): a Moonlight
   client streams a VM's D-Bus display through Wolf. It builds Wolf, moonlight-embedded and our
