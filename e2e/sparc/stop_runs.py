@@ -18,6 +18,10 @@ file's `vars`, then its arm's, then DISK (<runs>/<id>/disk.raw, removed after th
 may not set. The driver runs the runs whose directory doesn't exist yet, in the file's order, and stops
 after the last one or at the first refusal.
 
+Secrets (names ending in PASSWORD, _KEY or SECRET, as lab.py's SECRET_VARS) may not be in the file:
+`--secret-env ROOT_PASSWORD` takes that variable from the driver's environment variable of the same
+name, and driver.json and the --dry-run output show it as ***.
+
 Refused before anything starts (nothing written): a file that doesn't parse or check out, a sha256 that
 isn't --order-sha256, a missing base, --only <id> for a run that isn't listed, has run already or isn't
 the next one, a start between --quiet-start and --quiet-end (UTC), and a first run that would be
@@ -41,6 +45,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 RESERVED = ("DISK", "PRE", "BASE", "RUN_ID", "ARM", "FREE_FLOOR_GB")
 INTERRUPTED = 4  # result.json "code" of a run the driver refused (lab.py's codes are 0-3)
+SECRET = re.compile(r"(PASSWORD|_KEY|SECRET)$")  # as lab.py's SECRET_VARS
 
 
 class Refused(Exception):
@@ -79,6 +84,10 @@ def load_order(path):
         bad = sorted(set(vs) & set(RESERVED))
         if bad:
             raise Refused(f"{path}: {where} sets {', '.join(bad)}, which the driver sets")
+        secret = sorted(k for k in vs if SECRET.search(k))
+        if secret:
+            raise Refused(f"{path}: {where} sets {', '.join(secret)}: secrets come from --secret-env, "
+                          "never from the order file")
     seen = set()
     for r in runs:
         if not isinstance(r, dict) or set(r) - {"id", "arm", "block"} or "id" not in r or "arm" not in r:
@@ -143,12 +152,21 @@ def run_vars(order, run, a):
     out = os.path.join(a.runs, run["id"])
     return {**order["vars"], **order["arms"][run["arm"]], "DISK": os.path.join(out, "disk.raw"),
             "PRE": os.path.join(out, "pre.raw"), "BASE": a.base, "RUN_ID": run["id"], "ARM": run["arm"],
-            "FREE_FLOOR_GB": f"{a.free_floor_gb:g}"}
+            "FREE_FLOOR_GB": f"{a.free_floor_gb:g}", **{k: os.environ.get(k, "") for k in a.secret_env}}
 
 
 def command(order, run, a):
     cmd = [sys.executable, os.path.join(HERE, "lab.py"), "run", a.scenario, "--out", os.path.join(a.runs, run["id"])]
     return cmd + [x for k, val in run_vars(order, run, a).items() for x in ("--var", f"{k}={val}")]
+
+
+def shown(cmd):
+    """The command with the values of secret variables replaced, for driver.json and the log."""
+    out = []
+    for x in cmd:
+        k, eq, val = x.partition("=")
+        out.append(f"{k}=***" if eq and val and SECRET.search(k) else x)
+    return out
 
 
 def existing(path):
@@ -196,7 +214,7 @@ def run_one(order, run, a, digest, clock, runner, copier=sparse_copy):
     os.makedirs(out)
     cmd = command(order, run, a)
     info = {"run_id": run["id"], "arm": run["arm"], "block": run.get("block"), "order_sha256": digest,
-            "start_utc": utc(clock()), "command": cmd}
+            "start_utc": utc(clock()), "command": shown(cmd)}
     write_json(os.path.join(out, "driver.json"), info)
     copier(a.base, os.path.join(out, "disk.raw"))
     info["lab_exit"] = runner(cmd, out, a.timeout)
@@ -221,6 +239,11 @@ def drive(a, clock=None, free=None, runner=lab_run, copier=sparse_copy, timer=ti
             raise Refused(f"{a.order}: sha256 {digest}, not --order-sha256 {a.order_sha256}")
         if not os.path.isfile(a.base):
             raise Refused(f"base image {a.base} doesn't exist")
+        for k in a.secret_env:
+            if not SECRET.search(k):
+                raise Refused(f"--secret-env {k}: not a secret's name (PASSWORD, _KEY or SECRET at the end)")
+            if not os.environ.get(k):
+                raise Refused(f"--secret-env {k}: the environment variable {k} isn't set")
         todo = pending(order, done_ids(order, a.runs), a.only)
         if not todo:
             log("every run in the order file has a directory: nothing to do")
@@ -248,7 +271,7 @@ def drive(a, clock=None, free=None, runner=lab_run, copier=sparse_copy, timer=ti
             log(f"{run['id']}: interrupted: refused: {why}; not started after it: {rest}")
             return 1
         if a.dry_run:
-            log(f"{run['id']} (arm {run['arm']}): " + " ".join(command(order, run, a)))
+            log(f"{run['id']} (arm {run['arm']}): " + " ".join(shown(command(order, run, a))))
         else:
             info = run_one(order, run, a, digest, clock, runner, copier)
             log(f"{run['id']}: lab.py exit {info['lab_exit']}")
@@ -273,6 +296,8 @@ def parser():
     p.add_argument("--timeout", type=int, default=2400, help="seconds per run (2400)")
     p.add_argument("--keep-working-copy", action="store_true", help="keep <runs>/<id>/disk.raw after the run")
     p.add_argument("--dry-run", action="store_true", help="checks and commands only; nothing run or written")
+    p.add_argument("--secret-env", action="append", default=[], metavar="NAME",
+                   help="a secret variable (e.g. ROOT_PASSWORD) from the environment variable NAME; shown as ***")
     return p
 
 

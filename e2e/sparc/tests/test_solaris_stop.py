@@ -75,6 +75,9 @@ class Settings(unittest.TestCase):
 
     def test_load_progress(self):
         self.assertEqual(SC.load_progress("f123\nf122\nf121\n"), 123)
+        self.assertEqual(SC.load_progress("f293\nf294\nf288\n"), 294)  # mtime ties: any order (lab pilot)
+        self.assertEqual(SC.load_progress("f183  f184  f185  f192  f190\n"), 192)  # ls in columns (pilot-e2)
+        self.assertIsNone(SC.load_progress("/wshload/f12: No such file\n"))
         self.assertIsNone(SC.load_progress("wshload: No such file or directory\n"))
 
 
@@ -220,6 +223,86 @@ class StopA(unittest.TestCase):
     def test_reset_before_20_s(self):
         m = self.run_stop_a(4)
         self.assertEqual(m.metrics["snapshots"]["20 s after sync"], "left out: the reset came first")
+
+
+class Timeline(unittest.TestCase):
+    """plan_stop(): the steps before the stop count back from it, and none of them delays it."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.clock = FakeClock()
+        self.m = FakeQemu(tmp.name, self.clock, [], 99)
+        self.m.metrics = {}
+        self.later, self.console = [], []
+        saved = SC.time, SC.at, SC.guest_before, SC.stop_load, SC.ufs_states
+        self.addCleanup(lambda: setattr(SC, "time", saved[0]) or setattr(SC, "at", saved[1])
+                        or setattr(SC, "guest_before", saved[2]) or setattr(SC, "stop_load", saved[3])
+                        or setattr(SC, "ufs_states", saved[4]))
+        SC.time = self.clock
+        SC.at = lambda t, fn: self.later.append((t, fn)) or types.SimpleNamespace(is_alive=lambda: False)
+        SC.ufs_states = lambda image: {"s0": "active"}
+
+    def plan(self, guest_s, kill_s, **kw):
+        def guest(m, mounts, writes, deadline=None):
+            self.console.append(("guest", self.clock.t, deadline))
+            self.clock.t += guest_s
+
+        def kill(m, deadline):
+            self.console.append(("kill", self.clock.t, deadline))
+            self.clock.t += kill_s
+        SC.guest_before, SC.stop_load = guest, kill
+        v = stop_vars(SNAPSHOTS="1", WRITES="1", LOAD_STOP="10", FRAMES_BEFORE="5", DISK="d.raw", **kw)
+        t_stop = self.clock.t + 60
+        SC.plan_stop(self.m, v, SC.settings(v), ["/"], t_stop)
+        return t_stop
+
+    def test_steps_at_their_planned_times(self):
+        t_stop = self.plan(guest_s=8, kill_s=9.4)  # the pilot's durations
+        self.assertEqual(self.console, [("guest", t_stop - 25, t_stop - 10 - SC.GUEST_MARGIN),
+                                        ("kill", t_stop - 10, t_stop)])
+        self.assertLessEqual(self.clock.t, t_stop)  # the console is free again before the stop
+        self.assertEqual(sorted(t for t, _ in self.later), [t_stop - 5, t_stop - SC.MONITOR_LEAD])
+        tl = self.m.metrics["timeline"]
+        self.assertEqual((tl["guest before"]["planned_s"], tl["load stop"]["start_s"]), (35.0, 50.0))
+
+    def test_monitor_views_after_the_stop_are_left_out(self):
+        t_stop = self.plan(guest_s=1, kill_s=1)
+        before = [fn for t, fn in self.later if t == t_stop - SC.MONITOR_LEAD][0]
+        self.clock.t = t_stop + 1  # its thread started late
+        before()
+        self.assertEqual(len(self.m.metrics["snapshot_skipped"]), 3)
+        self.assertNotIn(("hmp", "info qtree"), self.m.calls)
+        self.assertIn("ufs_before_stop", self.m.metrics)  # the screenshot and superblocks still come
+
+    def test_snap_lead_checks(self):
+        for bad in ({"SNAP_LEAD": "10"}, {"SNAP_LEAD": "61"}, {"SNAPSHOTS": "", "SNAP_LEAD": "20"}):
+            with self.assertRaises(SystemExit, msg=bad):
+                SC.settings(stop_vars(**{"SNAPSHOTS": "1", "WRITES": "1", "LOAD_STOP": "10", **bad}))
+        self.assertEqual(SC.settings(stop_vars(SNAPSHOTS="1"))["snap_lead"], 25)
+        self.assertIsNone(SC.settings(stop_vars())["snap_lead"])
+
+
+class GuestBefore(unittest.TestCase):
+    def test_commands_past_the_deadline_are_left_out(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        clock, sent = FakeClock(), []
+        m = FakeMachine(tmp.name)
+        fb = sys.modules["_solaris_fb"]
+        saved = SC.time, fb.sh
+        self.addCleanup(lambda: setattr(SC, "time", saved[0]) or setattr(fb, "sh", saved[1]))
+        SC.time = clock
+
+        def sh(m, command, timeout=300):
+            sent.append(command)
+            clock.t += 2
+            return 0, "f7\nf9\nf8\n" if command.startswith("ls") else "ps"
+        fb.sh = sh
+        SC.guest_before(m, ["/", "/usr"], True, deadline=clock.t + 3)
+        self.assertEqual(sent, ["ps -ef", "ls /wshload"])  # the third would start past the deadline
+        self.assertEqual(m.metrics["load_progress"], {"/": 9, "/usr": None})
+        self.assertEqual(m.metrics["snapshot_skipped"], ["guest: ls /usr/wshload"])
 
 
 class RunData(unittest.TestCase):
@@ -392,6 +475,23 @@ class Driver(unittest.TestCase):
         for data in bad:
             with self.assertRaises(stop_runs.Refused, msg=data):
                 stop_runs.load_order(self.order(data))
+
+    def test_secrets_come_from_the_environment_and_are_not_written(self):
+        with self.assertRaises(stop_runs.Refused):
+            stop_runs.load_order(self.order({**ORDER, "vars": {**ORDER["vars"], "ROOT_PASSWORD": "x"}}))
+        os.environ.pop("ROOT_PASSWORD", None)
+        self.assertEqual(self.drive(self.args("--secret-env", "ROOT_PASSWORD"), [utc(22, 0)]), 2)  # unset
+        self.assertEqual(self.drive(self.args("--secret-env", "SETTLE"), [utc(22, 0)]), 2)  # not a secret
+        os.environ["ROOT_PASSWORD"] = "hunter2"
+        self.addCleanup(os.environ.pop, "ROOT_PASSWORD", None)
+        self.assertEqual(self.drive(self.args("--secret-env", "ROOT_PASSWORD", "--dry-run"), [utc(22, 0)]), 0)
+        self.assertEqual(self.drive(self.args("--secret-env", "ROOT_PASSWORD", "--only", "r01"), [utc(22, 0)]), 0)
+        self.assertIn("ROOT_PASSWORD=hunter2", self.ran[0][1])  # lab.py gets it
+        with open(os.path.join(self.runs, "r01", "driver.json"), encoding="utf-8") as f:
+            written = f.read()
+        self.assertNotIn("hunter2", written)
+        self.assertIn("ROOT_PASSWORD=***", written)
+        self.assertFalse(any("hunter2" in x for x in self.logs))
 
     def test_order_sha256(self):
         p = self.order()

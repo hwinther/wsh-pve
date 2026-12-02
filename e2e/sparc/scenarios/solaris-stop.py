@@ -42,10 +42,17 @@ For repeated, recorded runs of STEP=stop (stop_runs.py runs them in a fixed orde
   FRAMES_BEFORE  seconds: frames/ starts that long before the stop instead of at the boot, and with
                  METHOD=stop-a ends at the reset with one more frame (`-reset`)          (none)
   FRAMES_LIMIT   frames/ keeps at most this many                                  (900)
-  SNAPSHOTS      1 = `info registers`, `info blockstats` and `info qtree` into monitor.txt just before
+  SNAPSHOTS      1 = `info registers`, `info blockstats` and `info qtree` into monitor.txt 3 s before
                  the stop and, with METHOD=stop-a, at `ok`, 20 s after `sync` (left out when the reset
-                 came first) and paused at the reset; just before the stop also `ps -ef` and the
+                 came first) and paused at the reset; SNAP_LEAD s before the stop also `ps -ef` and the
                  loop's newest file on each file system into guest-before.txt
+  SNAP_LEAD      seconds before the stop that guest-before.txt starts: more than LOAD_STOP, at most
+                 SETTLE                                                            (25, with SNAPSHOTS)
+In a recorded run (any setting above) the stop comes at its planned time (SETTLE s after the loop's
+start): LOAD_STOP, FRAMES_BEFORE and the leads count back from it, and nothing delays it. The guest's
+commands that would start less than 3 s before the next step (the loop's kill, or the stop) and the
+monitor views that would start after the stop are left out and listed in the metrics
+(`snapshot_skipped`); `timeline` has each step's planned and actual time, `stop_a_late_s` the stop's.
   END_AT_RESET   1 = METHOD=stop-a ends at the reset: the image copied to PRE, then QEMU quits without
                  the next boot. With no reset within 900 s of `sync`: paused, `info registers` three
                  times (monitor.txt), the image copied to PRE, and the run fails
@@ -67,6 +74,7 @@ import os
 import re
 import shutil
 import subprocess
+import threading
 import time
 
 from _sparc32 import DEFAULTS as BASE_DEFAULTS, power_off, prom_boot, qemu_args as sparc32_args
@@ -76,12 +84,16 @@ from _solaris_fb import (MAINTENANCE, Frames, ask, prom_type, record, serial_log
 DEFAULTS = {**BASE_DEFAULTS, "VGA": "none", "BOOT": "c", "NO_CD": "1", "STEP": "", "METHOD": "", "LOAD": "",
             "ROOT_PASSWORD": "", "SETTLE": "60", "KNOWN_FILES": "15", "KNOWN": "", "PRE": "", "INODES": "", "REPAIR": "",
             "OPENWIN": "", "WRITES": "", "LOAD_STOP": "", "FRAMES_BEFORE": "", "FRAMES_LIMIT": "", "SNAPSHOTS": "",
-            "END_AT_RESET": "", "FREE_FLOOR_GB": "", "RUN_ID": "", "ARM": "", "BASE": ""}
+            "END_AT_RESET": "", "FREE_FLOOR_GB": "", "RUN_ID": "", "ARM": "", "BASE": "", "SNAP_LEAD": ""}
 LOAD_PARTS = "/usr/bin/vi /usr/bin/ksh"  # what each file of the write loop holds
 # the write loop and the cat it runs, in `ps -ef` (the brackets keep the grep itself out)
 PS_LOAD = "ps -ef | egrep '[w]shload|[c]at /usr/bin/vi'"
-STOP_ONLY = ("OPENWIN", "WRITES", "LOAD_STOP", "FRAMES_BEFORE", "FRAMES_LIMIT", "SNAPSHOTS", "END_AT_RESET")
+STOP_ONLY = ("OPENWIN", "WRITES", "LOAD_STOP", "FRAMES_BEFORE", "FRAMES_LIMIT", "SNAPSHOTS", "END_AT_RESET",
+             "SNAP_LEAD")
 PRE_BOOT = {}  # run data taken in qemu_args, before QEMU starts; run() puts it into the metrics
+SNAP_LEAD = 25  # default: guest-before.txt starts this long before the stop
+MONITOR_LEAD = 3  # the "before the stop" monitor views, screenshot and superblocks start this long before it
+GUEST_MARGIN = 3  # a guest command isn't started less than this before the next step (one takes ~1-3 s)
 
 
 def _flag(v, name, default=False):
@@ -131,6 +143,15 @@ def settings(v):
         raise SystemExit("END_AT_RESET=1 needs METHOD=stop-a")
     if s["frames_limit"] is None:
         s["frames_limit"] = 900
+    lead = _number(v, "SNAP_LEAD", 0, above=True)
+    if lead is not None and not s["snapshots"]:
+        raise SystemExit("SNAP_LEAD needs SNAPSHOTS=1")
+    s["snap_lead"] = (SNAP_LEAD if lead is None else lead) if s["snapshots"] else None
+    if s["snap_lead"] is not None:
+        if s["snap_lead"] > settle:
+            raise SystemExit(f"SNAP_LEAD={s['snap_lead']:g} can't be more than SETTLE={settle}")
+        if s["load_stop"] is not None and s["snap_lead"] <= s["load_stop"]:
+            raise SystemExit(f"SNAP_LEAD={s['snap_lead']:g} must be more than LOAD_STOP={v['LOAD_STOP']}")
     s["recorded"] = bool(s["load_stop"] is not None or s["frames_before"] is not None or v.get("FRAMES_LIMIT")
                          or s["snapshots"] or s["end_at_reset"] or s["run_data"])
     return s
@@ -302,11 +323,20 @@ def catch_events(m):
     return events
 
 
-def monitor(m, label, commands=("info registers", "info blockstats", "info qtree")):
-    """The monitor's read-only views into monitor.txt under `label`; the time goes to the metrics."""
+def skipped(m, what):
+    m.metrics.setdefault("snapshot_skipped", []).append(what)
+
+
+def monitor(m, label, commands=("info registers", "info blockstats", "info qtree"), deadline=None):
+    """The monitor's read-only views into monitor.txt under `label`; the time goes to the metrics. A view
+    that would start after `deadline` (time.time()) is left out and listed."""
     t = m.elapsed()
     parts = []
     for c in commands:
+        if deadline is not None and time.time() >= deadline:
+            parts.append(f"## {c}\n(left out: it would start after the stop)")
+            skipped(m, f"{label}: {c}")
+            continue
         try:
             out = m.hmp(c)
         except Exception as e:  # keep going: a missing view is recorded, not fatal
@@ -394,26 +424,101 @@ def stop_load(m, deadline):
 
 
 def load_progress(out):
-    """The loop's counter from the newest file name `ls -t` printed first (f<n>), or None."""
-    n = re.search(r"^f(\d+)\s*$", out, re.M)
-    return int(n.group(1)) if n else None
+    """The loop's counter: the highest f<n> in the listing, or None. Not `ls -t`'s first line: the
+    loop writes several files a second and the mtimes have 1 s resolution, so ties come out in any order.
+    `ls` on the ttya login prints several names a line, so every f<n> word counts."""
+    ns = [int(n) for n in re.findall(r"(?<!\S)f(\d+)(?!\S)", out)]
+    return max(ns) if ns else None
 
 
-def guest_before(m, mounts, writes):
-    """`ps -ef` and the loop's newest files per file system (their counter is the loop's progress)."""
-    ask(m, "guest-before.txt", ["ps -ef"])
+def guest_before(m, mounts, writes, deadline=None):
+    """`ps -ef` and the loop's files per file system (the highest counter is the loop's progress). A
+    command that would start after `deadline` (time.time()) is left out and listed."""
+    commands = [("ps -ef", None)] + ([(f"ls {path(mnt, 'wshload')}", mnt) for mnt in mounts] if writes else [])
+    progress = {}
+    for c, mnt in commands:
+        if deadline is not None and time.time() >= deadline:
+            record(m, "guest-before.txt", f"# {c}\n(left out: too close to the next step)")
+            skipped(m, f"guest: {c}")
+            if mnt:
+                progress[mnt] = None
+            continue
+        out = ask(m, "guest-before.txt", [c])
+        if mnt:
+            progress[mnt] = load_progress(out)
     if writes:
-        progress = {}
-        for mnt in mounts:
-            progress[mnt] = load_progress(ask(m, "guest-before.txt", [f"ls -t {path(mnt, 'wshload')} | head -3"]))
         m.metrics["load_progress"] = progress
 
 
-def stop_a(m, v, events, s, frames):
+def at(t, fn):
+    """fn() in a thread of its own from the time t (time.time()), so a busy console can't delay it."""
+    def go():
+        wait_until(t)
+        fn()
+    th = threading.Thread(target=go, daemon=True)
+    th.start()
+    return th
+
+
+def plan_stop(m, v, s, mounts, t_stop):
+    """A recorded run's steps before the stop, counted back from t_stop: guest-before.txt at SNAP_LEAD
+    (console), the loop's kill at LOAD_STOP (console), frames/ at FRAMES_BEFORE and the monitor views,
+    screenshot and superblocks at MONITOR_LEAD (each in a thread, `at`). Returns (frames holder, the
+    before-thread); the caller presses Stop-A at t_stop without waiting for anything."""
+    tl = m.metrics.setdefault("timeline", {})
+    t0 = time.time() - m.elapsed()  # time.time() of elapsed 0
+
+    def mark(step, planned, start, end=None):
+        tl[step] = {"planned_s": round(planned - t0, 1), "start_s": round(start - t0, 1)}
+        if end is not None:
+            tl[step]["end_s"] = round(end - t0, 1)
+
+    holder = {}
+    if s["frames_before"] is not None:
+        tf = t_stop - s["frames_before"]
+
+        def start_frames():
+            holder["frames"] = Frames(m, every=0.5, limit=s["frames_limit"])
+            mark("frames", tf, time.time())
+            m.metrics["frames_start_s"] = tl["frames"]["start_s"]
+        at(tf, start_frames)
+    tb = t_stop - MONITOR_LEAD
+
+    def before():
+        start = time.time()
+        try:
+            if s["snapshots"]:
+                monitor(m, "before the stop", deadline=t_stop)
+            m.snap(f"before the stop ({v['METHOD']})")
+            m.metrics["ufs_before_stop"] = ufs_states(v["DISK"])
+        except Exception as e:  # recorded; the stop goes on
+            m.metrics["before_error"] = f"{type(e).__name__}: {e}"
+        mark("before the stop", tb, start, time.time())
+    before_thread = at(tb, before)
+    console = []
+    if s["snap_lead"] is not None:
+        nxt = t_stop - (s["load_stop"] if s["load_stop"] is not None else 0)
+        console.append((t_stop - s["snap_lead"], "guest before",
+                        lambda: guest_before(m, mounts, s["writes"], deadline=nxt - GUEST_MARGIN)))
+    if s["load_stop"] is not None:
+        console.append((t_stop - s["load_stop"], "load stop", lambda: stop_load(m, t_stop)))
+    for planned, step, fn in sorted(console, key=lambda x: x[0]):
+        wait_until(planned)
+        start = time.time()
+        fn()
+        mark(step, planned, start, time.time())
+    return holder, before_thread
+
+
+def stop_a(m, v, events, s, frames, before=None):
     m.fb_key("stop", "a")
     if s["recorded"]:
         m.metrics["stop_a_s"] = round(m.elapsed(), 1)
+        if "stop_planned_s" in m.metrics:
+            m.metrics["stop_a_late_s"] = round(m.metrics["stop_a_s"] - m.metrics["stop_planned_s"], 1)
     time.sleep(5)
+    if before is not None:
+        before.join(30)  # the "before the stop" views are written before the ones at `ok`
     m.metrics["prom_pc"] = re.search(r"pc: ([0-9a-f]+)", m.hmp("info registers")).group(1)
     if s["snapshots"]:
         monitor(m, "at ok")
@@ -504,18 +609,18 @@ def stop(m, v):
         if s["recorded"]:
             m.metrics["load_start_s"] = round(m.elapsed(), 1)
     t_stop = time.time() + int(v["SETTLE"])
-    if s["load_stop"] is not None:
-        wait_until(t_stop - s["load_stop"])
-        stop_load(m, t_stop)
-    if s["frames_before"] is not None:
-        wait_until(t_stop - s["frames_before"])
-        frames = Frames(m, every=0.5, limit=s["frames_limit"])
-    wait_until(t_stop)
-    if s["snapshots"]:
-        guest_before(m, mounts, s["writes"])
-        monitor(m, "before the stop")
-    m.snap(f"before the stop ({v['METHOD']})")
-    m.metrics["ufs_before_stop"] = ufs_states(v["DISK"])
+    before = None
+    if s["recorded"]:  # everything before the stop counts back from t_stop, and nothing delays it
+        m.metrics["stop_planned_s"] = round(m.elapsed() + int(v["SETTLE"]), 1)
+        holder, before = plan_stop(m, v, s, mounts, t_stop)
+        wait_until(t_stop)
+        frames = holder.get("frames", frames)
+        if before.is_alive():
+            m.metrics["before_still_running_at_stop"] = True
+    else:
+        wait_until(t_stop)
+        m.snap(f"before the stop ({v['METHOD']})")
+        m.metrics["ufs_before_stop"] = ufs_states(v["DISK"])
     try:
         if v["METHOD"] == "init0":
             m.send("sync; init 0\r")
@@ -527,7 +632,7 @@ def stop(m, v):
             m.log("QEMU quits with the guest running")
             m.stop()
             copy_image(m, v, "hard stop")
-        elif stop_a(m, v, events, s, frames):
+        elif stop_a(m, v, events, s, frames, before):
             ttya_login(m, v)
             ask(m, "files.txt", ["grep -n 'panic\\|syncing\\|dump\\|fsck' /var/adm/messages | tail -20"])
             m.metrics["ufs_rebooted"] = ufs_states(v["DISK"])
