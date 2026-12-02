@@ -1,0 +1,8 @@
+#!/usr/bin/perl
+
+use strict;
+use warnings;
+
+use PVE::CLI::wsh_streaming;
+
+PVE::CLI::wsh_streaming->run_cli_handler();

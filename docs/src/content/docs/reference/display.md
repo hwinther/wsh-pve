@@ -674,6 +674,49 @@ container. These runs were paired and streamed by moonlight-embedded's libraries
 since streamed [a Solaris desktop](#a-solaris-desktop-on-an-ss-5) to a Moonlight client by hand,
 without measuring anything. A Glide guest: below.
 
+### Streaming panel
+
+A node's **Streaming** panel in the web UI (below Ceph) shows what the node still needs for the
+recipe above. It comes with pve-manager, and its data from the optional package `wsh-streaming`,
+which every node you want to see there needs, and also the node whose web interface you use:
+
+```sh
+apt install wsh-streaming
+```
+
+Without it the panel says so and shows this command. The same on the command line, as root:
+`wsh-streaming status` and `wsh-streaming vms` (`--all` for every VM, `--output-format json`). The
+API is `/nodes/<node>/wsh-streaming` (`status` and `vms`).
+
+- **Status**: whether qemu-server has the D-Bus display and `dbus-display-uids`, whether
+  `/run/wsh-dbus-display` and `/dev/uinput` exist, or what is missing and what to do. Wolf's
+  configuration is always shown as manual setup.
+- **Streaming containers**: the node's containers whose configuration bind-mounts
+  `/run/wsh-dbus-display` (an `lxc.mount.entry` or a mount point), with the uid their root has on
+  the node: what `lxc.idmap` maps 0 to, `100000` with PVE's default mapping, `0` for a privileged
+  one, or unknown when its `lxc.idmap` lines don't say. For an unprivileged one, the `/etc/subuid`
+  and `/etc/subgid` lines its `lxc.idmap` needs, and the udev rule for that uid in
+  `/etc/udev/rules.d`.
+- **Virtual machines**: this node's VMs with the D-Bus display (**Show all VMs** adds the others;
+  templates are left out), whether the VM's bus is there and lets a container's uid in, and why not:
+  a uid that isn't in `dbus-display-uids`, with the `qm set` command that adds it and keeps the
+  others; a running VM whose bus was started before the uid was added; pending changes; a
+  configuration the VM can't start with; no sound.
+- **Several containers**: one container with access to a VM is enough, and the others are only
+  noted, without a command. When none has access, choose one and run only its command: `qm set`
+  replaces the whole list, so a second command would remove the uid the first one added. Containers
+  with the same uid, such as all with PVE's default mapping (`100000`), get access together. A
+  privileged container always has access, as root on the node, which isn't recommended.
+- **Who sees what**: the calls need `Sys.Audit` on the node. They list only VMs and containers the
+  user has `VM.Audit` on; of the other containers they only give the number, and don't name their
+  IDs and uids.
+
+It only reads: it changes nothing on the node and starts no command, and it doesn't look into
+containers or connect to Wolf. So it can't tell whether Wolf runs or which VMs it streams, and it
+doesn't check the GPU, Wolf's ports or a container's firewall. It can't install `wsh-streaming`, set up
+a container, change a VM or pair a client: use the steps above for that. A container that doesn't
+have the directory in its configuration isn't found.
+
 ### A Windows 98 guest with Glide
 
 Stage 3f: a Windows 98 SE VM drawing through Glide (qemu-3dfx), streamed through Wolf in the

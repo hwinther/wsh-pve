@@ -1,0 +1,8 @@
+#!/usr/bin/make -f
+# The build tree is assembled by packages/wsh-streaming/build.sh, with a generated debian/changelog.
+# Nothing is compiled. The unit tests need PVE's modules, so test.sh runs them on the installed
+# package. No maintainer script: pve-manager's dpkg trigger on /usr/share/perl5/PVE reloads the API
+# daemons when the module comes or goes.
+
+%:
+	dh $@

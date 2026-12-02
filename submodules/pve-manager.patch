@@ -10,6 +10,51 @@ index 6c8b82e1..bf306414 100644
  	install -m 0644 vzdump-hook-script.pl $(DOCDIR)/examples/vzdump-hook-script.pl
  	install -m 0644 spice-example-sh $(DOCDIR)/examples/spice-example-sh
  	set -e && for i in $(SUBDIRS); do $(MAKE) -C $$i $@; done
+diff --git a/PVE/API2/Nodes.pm b/PVE/API2/Nodes.pm
+index aa35a696..f6fed22c 100644
+--- a/PVE/API2/Nodes.pm
++++ b/PVE/API2/Nodes.pm
+@@ -68,6 +68,17 @@ use PVE::API2::Subscription;
+ use PVE::API2::Tasks;
+ use PVE::API2::VZDump;
+ 
++# From the optional package wsh-streaming. A missing module is fine, and one that doesn't load must
++# not keep the API daemons from starting.
++my $have_wsh_streaming = eval {
++    require PVE::API2::WshStreaming;
++    1;
++};
++if (my $err = $@) {
++    warn "PVE::API2::WshStreaming not loaded: $err"
++        if $err !~ m!^Can't locate PVE/API2/WshStreaming\.pm in \@INC!;
++}
++
+ use base qw(PVE::RESTHandler);
+ 
+ my $verify_command_item_desc = {
+@@ -218,6 +229,13 @@ __PACKAGE__->register_method({
+     path => 'access-log',
+ });
+ 
++if ($have_wsh_streaming) {
++    __PACKAGE__->register_method({
++        subclass => "PVE::API2::WshStreaming",
++        path => 'wsh-streaming',
++    });
++}
++
+ __PACKAGE__->register_method({
+     name => 'index',
+     path => '',
+@@ -288,6 +306,8 @@ __PACKAGE__->register_method({
+             { name => 'wakeonlan' },
+         ];
+ 
++        push @$result, { name => 'wsh-streaming' } if $have_wsh_streaming;
++
+         return $result;
+     },
+ });
 diff --git a/www/css/ext6-pve.css b/www/css/ext6-pve.css
 index 91415c46..f38a9a3f 100644
 --- a/www/css/ext6-pve.css
@@ -137,7 +182,7 @@ index 91415c46..f38a9a3f 100644
 +
 +.fa-object-group           { color: #56bbe8 !important; }
 diff --git a/www/manager6/Makefile b/www/manager6/Makefile
-index cdf222a2..b570eacf 100644
+index cdf222a2..53092695 100644
 --- a/www/manager6/Makefile
 +++ b/www/manager6/Makefile
 @@ -98,6 +98,7 @@ JSSRC= 							\
@@ -156,7 +201,15 @@ index cdf222a2..b570eacf 100644
  	window/ScheduleSimulator.js			\
  	window/Wizard.js				\
  	window/GuestDiskReassign.js			\
-@@ -266,6 +268,7 @@ JSSRC= 							\
+@@ -256,6 +258,7 @@ JSSRC= 							\
+ 	node/NVMeOFControllers.js			\
+ 	node/SANLuns.js					\
+ 	node/StatusView.js				\
++	node/Streaming.js				\
+ 	node/Subscription.js				\
+ 	node/Summary.js					\
+ 	node/ZFS.js					\
+@@ -266,6 +269,7 @@ JSSRC= 							\
  	qemu/AudioEdit.js				\
  	qemu/BootOrderEdit.js				\
  	qemu/CDEdit.js					\
@@ -164,7 +217,7 @@ index cdf222a2..b570eacf 100644
  	qemu/CIDriveEdit.js				\
  	qemu/CloudInit.js				\
  	qemu/CmdMenu.js					\
-@@ -285,12 +288,14 @@ JSSRC= 							\
+@@ -285,12 +289,14 @@ JSSRC= 							\
  	qemu/Monitor.js					\
  	qemu/MultiHDEdit.js				\
  	qemu/NetworkEdit.js				\
@@ -879,6 +932,377 @@ index faeb530a..3cf5e0d6 100644
      ],
  
      allowedValuesPerCategory: PVE.qemu.Architecture.allowedMachines,
+diff --git a/www/manager6/node/Config.js b/www/manager6/node/Config.js
+index 830e8542..df18012b 100644
+--- a/www/manager6/node/Config.js
++++ b/www/manager6/node/Config.js
+@@ -468,6 +468,12 @@ Ext.define('PVE.node.Config', {
+                     groups: ['ceph'],
+                     itemId: 'ceph-pools',
+                 },
++                {
++                    xtype: 'pveNodeStreaming',
++                    title: gettext('Streaming'),
++                    iconCls: 'fa fa-gamepad',
++                    itemId: 'wsh-streaming',
++                },
+                 {
+                     xtype: 'pveReplicaView',
+                     iconCls: 'fa fa-retweet',
+diff --git a/www/manager6/node/Streaming.js b/www/manager6/node/Streaming.js
+new file mode 100644
+index 00000000..151813b4
+--- /dev/null
++++ b/www/manager6/node/Streaming.js
+@@ -0,0 +1,348 @@
++// What the node needs for streaming VMs with Wolf, its streaming containers, and the state of each
++// VM's D-Bus display: read only, from the API of the optional package wsh-streaming.
++Ext.define('PVE.node.Streaming', {
++    extend: 'Ext.panel.Panel',
++    xtype: 'pveNodeStreaming',
++
++    // the lowest 'api-version' (in the status call's result) the panel can use
++    requiredApiVersion: 1,
++
++    // why the table of VMs is empty
++    noVMsText: gettext('No VM with the D-Bus display to show on this node'),
++    uncheckedVMsText: gettext('Cannot check the VMs, see the failed check under Status'),
++
++    layout: 'fit',
++
++    // the loading mask leaves the toolbar usable, too
++    maskElement: 'body',
++
++    statics: {
++        // a text with an icon, maybe of several lines; it can come from a guest's configuration
++        renderLine: function (state, text) {
++            let icon = state === 'info' ? 'fa-info' : PVE.Utils.get_health_icon(state);
++            let html = Ext.htmlEncode(text).replace(/\n/g, '<br>');
++            return `<i class="fa fa-fw ${icon}"></i> ${html}`;
++        },
++
++        renderIssues: function (issues) {
++            let states = { info: 'info', warning: 'warning', error: 'critical' };
++            return (issues ?? [])
++                .map((issue) => PVE.node.Streaming.renderLine(states[issue.level], issue.text))
++                .join('<br>');
++        },
++
++        renderCheck: function (check) {
++            let line = PVE.node.Streaming.renderLine(check.ok ? 'good' : 'warning', check.text);
++            return check.ok ? line : `${line}<br>${Ext.htmlEncode(check.fix)}`;
++        },
++    },
++
++    notInstalledText: function () {
++        let me = this;
++        let node = Ext.htmlEncode(me.nodename);
++        return [
++            Ext.String.format(gettext('wsh-streaming is not installed on node {0}.'), node),
++            gettext('To install it, run this as root on the node:') +
++                ' <code>apt install wsh-streaming</code>',
++            gettext('The node whose web interface you use needs it too.'),
++            gettext('If it is installed, see the log of pveproxy and pvedaemon.'),
++        ].join('<br>');
++    },
++
++    tooOldText: function () {
++        let me = this;
++        return [
++            Ext.String.format(
++                gettext('wsh-streaming on node {0} is too old for this panel.'),
++                Ext.htmlEncode(me.nodename),
++            ),
++            gettext('To update it, run this as root on the node:') +
++                ' <code>apt update &amp;&amp; apt install wsh-streaming</code>',
++        ].join('<br>');
++    },
++
++    // The body doesn't scroll (#content does), so the mask covers all of it, but not the toolbar with
++    // the reload button. A static mask has no loading spinner.
++    setMask: function (msg) {
++        let me = this;
++        if (msg) {
++            me.body.mask(msg, 'pve-static-mask');
++        } else {
++            me.body.unmask();
++        }
++    },
++
++    reload: function () {
++        let me = this;
++
++        // only the newest reload may change the panel
++        let reloadId = (me.reloadId ?? 0) + 1;
++        me.reloadId = reloadId;
++        let request = (path, params, success) =>
++            Proxmox.Utils.API2Request({
++                url: `/nodes/${me.nodename}/wsh-streaming/${path}`,
++                method: 'GET',
++                params,
++                waitMsgTarget: me,
++                failure: function (response) {
++                    if (me.destroyed || me.reloadId !== reloadId) {
++                        return;
++                    }
++                    // 501: there is no such API path
++                    me.setMask(
++                        response.result?.status === 501
++                            ? me.notInstalledText()
++                            : response.htmlStatus,
++                    );
++                },
++                success: function (response) {
++                    if (!me.destroyed && me.reloadId === reloadId) {
++                        success(response.result.data);
++                    }
++                },
++            });
++
++        request('status', {}, (status) => {
++            if ((status['api-version'] ?? 0) < me.requiredApiVersion) {
++                me.setMask(me.tooOldText());
++                return;
++            }
++            me.setMask(false);
++            me.showStatus(status);
++            // setEmptyText also redraws a table that is empty already
++            let vmGrid = me.down('#vms');
++            if (!status.supported) {
++                vmGrid.setEmptyText(me.uncheckedVMsText);
++                vmGrid.getStore().removeAll();
++                return;
++            }
++            let all = me.down('#showall').getValue() ? 1 : 0;
++            request('vms', { all }, (vms) => {
++                vmGrid.setEmptyText(me.noVMsText);
++                vmGrid.getStore().loadData(vms);
++            });
++        });
++    },
++
++    showStatus: function (status) {
++        let me = this;
++
++        me.down('#checks').setHtml(
++            status.checks.map((check) => PVE.node.Streaming.renderCheck(check)).join('<br>'),
++        );
++
++        let hidden = status['hidden-containers'];
++        me.down('#hidden').setHidden(!hidden);
++        me.down('#hidden').setValue(hidden);
++        me.down('#wolf').setValue(
++            status['wolf-config'] === 'manual'
++                ? gettext('Manual setup (not managed by the node)')
++                : Proxmox.Utils.unknownText,
++        );
++
++        me.down('#containers').getStore().loadData(status.containers);
++    },
++
++    listeners: {
++        activate: function () {
++            this.reload();
++        },
++    },
++
++    initComponent: function () {
++        let me = this;
++
++        me.nodename = me.pveSelNode.data.node;
++        if (!me.nodename) {
++            throw 'no node name specified';
++        }
++
++        me.tbar = [
++            { text: gettext('Reload'), iconCls: 'fa fa-refresh', handler: () => me.reload() },
++            '->',
++            {
++                xtype: 'proxmoxcheckbox',
++                itemId: 'showall',
++                boxLabel: gettext('Show all VMs'),
++                listeners: { change: () => me.reload() },
++            },
++        ];
++
++        me.items = {
++            xtype: 'container',
++            itemId: 'content',
++            scrollable: true,
++            // also breaks long names and uid lists in the tables' cells with cellWrap
++            style: 'overflow-wrap: anywhere;',
++            layout: { type: 'vbox', align: 'stretch' },
++            items: [
++                {
++                    xtype: 'panel',
++                    title: gettext('Status'),
++                    border: false,
++                    bodyPadding: 10,
++                    items: [
++                        { xtype: 'component', itemId: 'checks' },
++                        {
++                            xtype: 'displayfield',
++                            itemId: 'wolf',
++                            fieldLabel: gettext('Wolf configuration'),
++                            labelWidth: 150,
++                        },
++                        {
++                            xtype: 'displayfield',
++                            itemId: 'hidden',
++                            hidden: true,
++                            fieldLabel: gettext('Containers without permission'),
++                            labelWidth: 200,
++                        },
++                    ],
++                },
++                {
++                    xtype: 'grid',
++                    itemId: 'containers',
++                    title: gettext('Streaming Containers'),
++                    border: false,
++                    viewConfig: {
++                        emptyText: gettext('No streaming container to show on this node'),
++                        deferEmptyText: false,
++                        enableTextSelection: true,
++                    },
++                    store: {
++                        fields: [
++                            'ctid',
++                            'hostname',
++                            'running',
++                            'unprivileged',
++                            'uid',
++                            'checks',
++                            'issues',
++                        ],
++                        sorters: 'ctid',
++                    },
++                    columns: [
++                        { text: 'CT ID', dataIndex: 'ctid', width: 80, cellWrap: true },
++                        {
++                            text: gettext('Name'),
++                            dataIndex: 'hostname',
++                            width: 150,
++                            cellWrap: true,
++                            renderer: Ext.htmlEncode,
++                        },
++                        {
++                            text: gettext('Running'),
++                            dataIndex: 'running',
++                            width: 90,
++                            renderer: Proxmox.Utils.format_boolean,
++                        },
++                        {
++                            text: gettext('Unprivileged'),
++                            dataIndex: 'unprivileged',
++                            width: 110,
++                            renderer: Proxmox.Utils.format_boolean,
++                        },
++                        {
++                            text: gettext('Root UID on the node'),
++                            dataIndex: 'uid',
++                            width: 168,
++                            renderer: (value) => Ext.htmlEncode(value ?? Proxmox.Utils.unknownText),
++                        },
++                        {
++                            text: gettext('Details'),
++                            dataIndex: 'checks',
++                            flex: 1,
++                            minWidth: 300,
++                            cellWrap: true,
++                            sortable: false,
++                            renderer: (checks, _md, { data }) =>
++                                [
++                                    ...checks.map((check) => PVE.node.Streaming.renderCheck(check)),
++                                    PVE.node.Streaming.renderIssues(data.issues),
++                                ]
++                                    .filter((line) => line)
++                                    .join('<br>'),
++                        },
++                    ],
++                },
++                {
++                    xtype: 'grid',
++                    itemId: 'vms',
++                    title: gettext('Virtual Machines'),
++                    border: false,
++                    viewConfig: {
++                        emptyText: me.noVMsText,
++                        deferEmptyText: false,
++                        enableTextSelection: true,
++                    },
++                    store: {
++                        fields: [
++                            'vmid',
++                            'name',
++                            'running',
++                            'display',
++                            'gl',
++                            'audio',
++                            'uid-ok',
++                            'socket',
++                            'issues',
++                        ],
++                        sorters: 'vmid',
++                    },
++                    columns: [
++                        { text: 'VMID', dataIndex: 'vmid', width: 75, cellWrap: true },
++                        {
++                            text: gettext('Name'),
++                            dataIndex: 'name',
++                            width: 110,
++                            cellWrap: true,
++                            renderer: Ext.htmlEncode,
++                        },
++                        {
++                            text: gettext('Running'),
++                            dataIndex: 'running',
++                            width: 88,
++                            renderer: Proxmox.Utils.format_boolean,
++                        },
++                        {
++                            text: gettext('Display'),
++                            dataIndex: 'display',
++                            width: 85,
++                            renderer: (value, _md, { data }) =>
++                                Ext.htmlEncode(data.gl ? `${value} (GL)` : value),
++                        },
++                        {
++                            text: gettext('Audio'),
++                            dataIndex: 'audio',
++                            width: 73,
++                            renderer: (value) => Ext.htmlEncode(value ?? '-'),
++                        },
++                        {
++                            text: gettext('Container allowed'),
++                            dataIndex: 'uid-ok',
++                            width: 144,
++                            renderer: (value) =>
++                                Ext.isDefined(value) ? Proxmox.Utils.format_boolean(value) : '-',
++                        },
++                        {
++                            text: gettext('Bus'),
++                            dataIndex: 'socket',
++                            width: 62,
++                            renderer: Proxmox.Utils.format_boolean,
++                        },
++                        {
++                            text: gettext('Issues'),
++                            dataIndex: 'issues',
++                            flex: 1,
++                            minWidth: 270,
++                            cellWrap: true,
++                            sortable: false,
++                            renderer: (issues) => PVE.node.Streaming.renderIssues(issues),
++                        },
++                    ],
++                },
++            ],
++        };
++
++        me.callParent();
++    },
++});
 diff --git a/www/manager6/qemu/Architecture.js b/www/manager6/qemu/Architecture.js
 index b8412b6f..1de00658 100644
 --- a/www/manager6/qemu/Architecture.js

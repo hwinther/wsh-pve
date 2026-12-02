@@ -69,6 +69,13 @@ const PACKAGE_DEFS = [
     releaseName: "wsh-gst-qemu-dbus",
     patch: null,
   },
+  // Optional, built by wsh-streaming.yml (the API of a node's Streaming panel): its version comes
+  // from git too, its release tags are wsh-streaming-<version>.
+  {
+    name: "wsh-streaming",
+    releaseName: "wsh-streaming",
+    patch: null,
+  },
 ];
 
 function parsePackagesFile(filePath) {
@@ -142,7 +149,7 @@ function main() {
       name,
       version,
       architecture:
-        repo?.architecture ?? (["pve-manager", "libpve-storage-perl", "wsh-lab"].includes(name) ? "all" : "amd64"),
+        repo?.architecture ?? (["pve-manager", "libpve-storage-perl", "wsh-lab", "wsh-streaming"].includes(name) ? "all" : "amd64"),
       suite: "stable",
       ...releaseInfo(releaseName, version),
     };

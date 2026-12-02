@@ -83,6 +83,8 @@ Run `make wsh-openglide` for the optional `wsh-openglide` package: OpenGLide fro
 
 Run `make wsh-qemu-rdp` for the optional `wsh-qemu-rdp` package: qemu-rdp from Marc-André Lureau's [qemu-display](https://gitlab.com/marcandre.lureau/qemu-display) at a pinned commit (its crates from crates.io), an RDP server with sound for a VM's D-Bus display, and the unit `wsh-qemu-rdp@<vmid>` (see [RDP (qemu-rdp)](https://debian.wshosting.no/reference/display/#rdp-qemu-rdp) and `packages/wsh-qemu-rdp/README.md`). The `wsh-qemu-rdp package` workflow builds it, serves an x86 and an SS-5 guest through it to FreeRDP and checks the login, picture, input and sound (`packages/wsh-qemu-rdp/test.sh`), and publishes it.
 
+Run `make wsh-streaming` for the optional `wsh-streaming` package: the read-only API behind a node's **Streaming** panel (the panel itself is in `submodules/pve-manager.patch`) and the command `wsh-streaming` (see [Streaming panel](https://debian.wshosting.no/reference/display/#streaming-panel)). It is `Architecture: all`; the `wsh-streaming package` workflow builds it, runs its unit tests against the published packages it depends on (`packages/wsh-streaming/test.sh`), and publishes it.
+
 Run `make 3dfx-drivers` to build the qemu-3dfx guest drivers (Windows/DOS), `make 3dfx-games 3dfx-games-package` for the four 3dfx games as a zip, a Linux tarball and a CD image (`e2e/3dfx/games`, `build/wshgames`), and `make pve-qemu-bundle` for the `pve-qemu-kvm` package with the 3dfx/Mesa pass-through binary (`qemu-system-x86_64-3dfx`, from `make pve-qemu-3dfx`).
 
 ### Optional extras

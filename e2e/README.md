@@ -93,6 +93,17 @@ Playwright tests against a single-node Proxmox VE running in a container with th
   `3dfx/test.sh` with `GLIDE_DISPLAY=dbus DBUS_PICTURE=vnc` checks the Glide and Mesa frames in the
   picture VNC serves next to `dbus,gl=on`.
 
+- `tests/streaming.spec.ts`: a node's Streaming panel and the API of the optional package
+  `wsh-streaming`. With answers made by the test: the masks for a missing and a too old package and
+  other errors (also on a scrolled panel), the tables' widths, and the escaping. With the package: a
+  streaming container that is only a configuration (LXC is masked here), the VMs' rows and issues,
+  the `qm set` commands for two containers, a real `qm start` whose bus keeps the uids from its
+  start, what a user without `Sys.Audit` or `VM.Audit` gets, `wsh-streaming status` and `vms`, and
+  the panel. Skipped with a pve-manager without the panel; the tests of the API also without the
+  package. `PACKAGES=repo` installs the package once it is published; with `local` and `mixed` put
+  its `.deb` (`make wsh-streaming`) in `pve/debs/`, with a qemu-server of at least 9.2.24+wsh3 (the
+  published one, or one from build-deb.yml: `make qemu-server` adds no `+wsh` suffix).
+
 - `streaming/test.sh` (not a Playwright spec; workflow `Streaming to Moonlight`): a Moonlight
   client streams a VM's D-Bus display through Wolf. It builds Wolf, moonlight-embedded and our
   measuring client from source, runs QEMU (the published pve-qemu-kvm, wisp's framebuffer kernel)
