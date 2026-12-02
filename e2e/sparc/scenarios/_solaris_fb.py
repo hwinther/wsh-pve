@@ -111,6 +111,15 @@ class Frames:
         self.stopped = True
         self.thread.join(10)
 
+    def save_now(self, tag):
+        """One more frame after stop(), changed or not, as NNNN-<seconds>s-<tag>.png (past the limit)."""
+        from PIL import Image
+
+        path = os.path.join(self.dir, f"{len(self.files):04d}-{self.m.elapsed():.0f}s-{tag}.png")
+        Image.open(self.m.screendump("_frames")).convert("RGB").save(path)
+        self.files.append(path)
+        return path
+
     def text(self, name="fb-console.txt"):
         self.stop()
         blocks = [f"=== {os.path.basename(p)}\n{self.m.fb_text(p)}" for p in self.files]
