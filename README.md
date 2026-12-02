@@ -85,6 +85,8 @@ Run `make wsh-qemu-rdp` for the optional `wsh-qemu-rdp` package: qemu-rdp from M
 
 Run `make wsh-streaming` for the optional `wsh-streaming` package: the read-only API behind a node's **Streaming** panel (the panel itself is in `submodules/pve-manager.patch`) and the command `wsh-streaming` (see [Streaming panel](https://debian.wshosting.no/reference/display/#streaming-panel)). It is `Architecture: all`; the `wsh-streaming package` workflow builds it, runs its unit tests against the published packages it depends on (`packages/wsh-streaming/test.sh`), and publishes it.
 
+The coloured icons of the web UI are a choice, not the default: user menu → **Color Theme** → **WSH (auto)**, **WSH (light)** or **WSH Dark** (per browser, as the stock themes). Without a choice the UI looks like stock PVE. The CSS is in `submodules/pve-manager.patch` (`www/themes/`); `pve-manager` installs it next to the stock dark theme in `proxmox-widget-toolkit`'s themes directory, where `pveproxy` looks for `theme-<cookie>.css`.
+
 Run `make 3dfx-drivers` to build the qemu-3dfx guest drivers (Windows/DOS), `make 3dfx-games 3dfx-games-package` for the four 3dfx games as a zip, a Linux tarball and a CD image (`e2e/3dfx/games`, `build/wshgames`), and `make pve-qemu-bundle` for the `pve-qemu-kvm` package with the 3dfx/Mesa pass-through binary (`qemu-system-x86_64-3dfx`, from `make pve-qemu-3dfx`).
 
 ### Optional extras

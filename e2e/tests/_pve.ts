@@ -224,6 +224,17 @@ export async function pveManagerHasStreamingPanel(): Promise<boolean> {
   return installedHas('/usr/share/pve-manager/js/pvemanagerlib.js', 'pveNodeStreaming')
 }
 
+/**
+ * Whether the installed pve-manager ships the WSH colour themes (in proxmox-widget-toolkit's themes
+ * directory) and offers them in Color Theme. TODO: remove with the skips once it is published.
+ */
+export async function pveManagerHasWshThemes(): Promise<boolean> {
+  return (
+    (await pveExec(['test', '-e', '/usr/share/javascript/proxmox-widget-toolkit/themes/theme-wsh-auto.css'])).code ===
+      0 && (await installedHas('/usr/share/pve-manager/js/pvemanagerlib.js', "'wsh-auto': 'WSH (auto)'"))
+  )
+}
+
 /** Whether the optional package wsh-streaming is installed. */
 export async function wshStreamingInstalled(): Promise<boolean> {
   return (await pveExec(['test', '-e', '/usr/share/perl5/PVE/API2/WshStreaming.pm'])).code === 0

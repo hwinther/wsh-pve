@@ -104,6 +104,14 @@ Playwright tests against a single-node Proxmox VE running in a container with th
   its `.deb` (`make wsh-streaming`) in `pve/debs/`, with a qemu-server of at least 9.2.24+wsh3 (the
   published one, or one from build-deb.yml: `make qemu-server` adds no `+wsh` suffix).
 
+- `tests/theme.spec.ts`: the WSH colour themes. Without a theme cookie the page and
+  `ext6-pve.css` are stock; the theme files are served from `/pwt/themes/`; Color Theme lists
+  **WSH (auto)**, **WSH (light)** and **WSH Dark** after the stock entries, applies one and shows it
+  again; each theme colours the icons over the stock light or dark background (on dark also the
+  "Bulk Actions" ellipsis and the glyphs the dark theme greys on `::before`); **WSH (auto)** follows
+  `prefers-color-scheme`; the login page has the theme. Skipped with a pve-manager without the
+  themes (up to 9.3.1+wsh2 the icons were in `ext6-pve.css` for everyone).
+
 - `streaming/test.sh` (not a Playwright spec; workflow `Streaming to Moonlight`): a Moonlight
   client streams a VM's D-Bus display through Wolf. It builds Wolf, moonlight-embedded and our
   measuring client from source, runs QEMU (the published pve-qemu-kvm, wisp's framebuffer kernel)

@@ -55,132 +55,17 @@ index aa35a696..f6fed22c 100644
          return $result;
      },
  });
-diff --git a/www/css/ext6-pve.css b/www/css/ext6-pve.css
-index 91415c46..f38a9a3f 100644
---- a/www/css/ext6-pve.css
-+++ b/www/css/ext6-pve.css
-@@ -727,3 +727,121 @@ table.osds td:first-of-type {
- .pmx-column-wrapped > div {
-     white-space: pre-wrap;
- }
-+
-+/*
-+Alternate theme test
-+https://www.reddit.com/r/Proxmox/comments/1j509hi/bringing_life_into_theme_colorful_icons/
-+https://www.reddit.com/user/regs01/
-+*/
-+
-+/* MIT or CC-PD */
-+
-+/* Top toolbar */
-+.fa-play           { color: #3bc72f !important; }
-+.fa-undo           { color: #2087fe !important; }
-+.fa-power-off      { color: #ed0909 !important; }
-+.fa-terminal       { color: #13b70e !important; }
-+.fa-ellipsis-v     { color: #343434 !important; }
-+.fa-question-circle { color: #0b97fd !important; }
-+.fa-window-restore { color: #feb40c !important; }
-+.fa-filter         { color: #3bc72f !important; }
-+.fa-pencil-square-o { color: #56bbe8 !important; }
-+
-+/* Node sidebar */
-+.fa-search         { color: #1384ff !important; }
-+:not(span, #button-1015-btnEl) > 
-+.fa-book           { color: #f42727 !important; }
-+.fa-sticky-note-o  { color: #d9cf07 !important; }
-+.fa-cloud          { color: #adaeae !important; }
-+.fa-gear,
-+.fa-cogs           { color: #09afe1 !important; }
-+.fa-refresh        { color: #1384ff !important; }
-+.fa-shield         { color: #5ed12b !important; }
-+.fa-hdd-o          { color: #8f9aae !important; }
-+.fa-floppy-o       { color: #0531cf !important; }
-+.fa-files-o,
-+.fa-retweet        { color: #9638d0 !important; }
-+.fa-history        { color: #3884d0 !important; }
-+.fa-list,
-+.fa-list-alt       { color: #c6c834 !important; }
-+.fa-support        { color: #ff1c1c !important; }
-+.fa-unlock         { color: #feb40c !important; }
-+.fa-eye            { color: #007ce4 !important; }
-+.fa-file-o         { color: #087cd8 !important; }
-+.fa-file-code-o    { color: #087cd8 !important; }
-+
-+.fa-exchange       { color: #5ed12b !important; }
-+.fa-certificate    { color: #fec634 !important; }
-+.fa-globe          { color: #087cd8 !important; }
-+.fa-clock-o        { color: #22bde0 !important; }
-+
-+.fa-square,
-+.fa-square-o       { color: #70a1c8 !important; }
-+.fa-folder         { color: #f4d216 !important; }
-+.fa-th-large       { color: #5288b2 !important; }
-+
-+:not(span, #button-1015-btnEl) > 
-+.fa-user,
-+.fa-user-o         { color: #5ed12b !important; }
-+.fa-key            { color: #fec634 !important; }
-+.fa-group,
-+.fa-users          { color: #007ce4 !important; }
-+.fa-tags           { color: #56bbe8 !important; }
-+.fa-male           { color: #f42727 !important; } 
-+.fa-address-book-o { color: #d9ca56 !important; }
-+
-+.fa-heartbeat      { color: #ed0909 !important; }  
-+.fa-bar-chart      { color: #56bbe8 !important; }  
-+.fa-folder-o       { color: #fec634 !important; }
-+.fa-bell-o         { color: #5ed12b !important; }
-+.fa-comments-o     { color: #0b97fd !important; }
-+.fa-map-signs      { color: #e26767 !important; }
-+
-+.fa-external-link  { color: #e26767 !important; }
-+.fa-list-ol        { color: #5ed12b !important; }
-+
-+.fa-microchip      { color: #fec634 !important; }
-+
-+.fa-info           { color: #007ce4 !important; }
-+
-+.fa-bolt           { color: #fec634 !important; }
-+
-+/* Content */
-+.pmx-itype-icon-memory::before, .pve-itype-icon-memory::before,
-+.pmx-itype-icon-processor::before, .pve-itype-icon-cpu::before
-+{ 
-+    content: '';
-+    position: absolute;
-+    background-image: inherit !important;
-+    background-size: inherit !important;
-+    background-position: inherit !important;
-+    background-repeat: no-repeat !important;
-+    left: 0px !important;
-+    top: 0px !important;
-+    width: 100% !important;
-+    height: 100% !important;
-+}  
-+
-+.pmx-itype-icon-memory::before,
-+.pve-itype-icon-memory::before 
-+{ filter: invert(0.4) sepia(1) saturate(2) hue-rotate(90deg) brightness(0.9); }
-+
-+.pmx-itype-icon-processor::before,
-+.pve-itype-icon-cpu::before 
-+{ filter: invert(0.4) sepia(1) saturate(2) hue-rotate(180deg) brightness(0.9); }  
-+
-+.fa-network-wired,
-+.fa-sdn { filter: invert(0.5) sepia(1) saturate(40) hue-rotate(100deg); }
-+.fa-ceph { filter: invert(0.5) sepia(1) saturate(40) hue-rotate(0deg); }
-+.pve-itype-treelist-item-icon-cdrom { filter: invert(0.5) sepia(0) saturate(40) hue-rotate(0deg); }
-+
-+/* Datacenter sidebar */
-+.fa-server         { color: #3564da !important; }
-+.fa-building       { color: #6035da !important; }
-+:not(span, #button-1015-btnEl) > 
-+.fa-desktop        { color: #56bbe8 } 
-+.fa-desktop.stopped { color: #c4c4c4 !important; }
-+.fa-th             { color: #28d118 !important; }
-+.fa-database       { color: #70a1c8 !important; }
-+
-+.fa-object-group           { color: #56bbe8 !important; }
+diff --git a/www/Makefile b/www/Makefile
+index a8cbbb8f..e0587c75 100644
+--- a/www/Makefile
++++ b/www/Makefile
+@@ -1,5 +1,5 @@
+ include ../defines.mk
+-SUBDIRS = images css manager6
++SUBDIRS = images css themes manager6
+ 
+ all:
+ 
 diff --git a/www/manager6/Makefile b/www/manager6/Makefile
 index cdf222a2..53092695 100644
 --- a/www/manager6/Makefile
@@ -245,6 +130,28 @@ index 36df8e9d..ab605518 100644
                      )) !== null
                  ) {
                      res.model = match_res[1].toLowerCase();
+diff --git a/www/manager6/Toolkit.js b/www/manager6/Toolkit.js
+index 2fea13e4..bc7b7403 100644
+--- a/www/manager6/Toolkit.js
++++ b/www/manager6/Toolkit.js
+@@ -31,3 +31,17 @@ Ext.apply(Ext.form.field.VTypes, {
+     IP64FullRangeCIDRAddressText: gettext('Example') + ': 192.168.1.1/24 2001:DB8::42/64',
+     IP64FullRangeCIDRAddressMask: /[A-Fa-f0-9.:/]/,
+ });
++
++// wsh-pve: the WSH colour themes in Color Theme. pveproxy loads theme-<cookie>.css from the widget
++// toolkit's themes directory, where pve-manager installs them (www/themes).
++Ext.apply(Proxmox.Utils.theme_map, {
++    'wsh-auto': 'WSH (auto)',
++    'wsh-light': 'WSH (light)',
++    'wsh-dark': 'WSH Dark',
++});
++
++// The selector's items were made from theme_map when proxmoxlib.js was loaded.
++Ext.define('PVE.form.ThemeSelector', {
++    override: 'Proxmox.form.ThemeSelector',
++    comboItems: Proxmox.Utils.theme_array(),
++});
 diff --git a/www/manager6/Utils.js b/www/manager6/Utils.js
 index fc3667f5..9979962a 100644
 --- a/www/manager6/Utils.js
@@ -3605,3 +3512,256 @@ index a5fa1773..09682ce4 100644
          vztmpl: ['.tar.gz', '.tar.xz', '.tar.zst'],
      },
  
+diff --git a/www/themes/Makefile b/www/themes/Makefile
+new file mode 100644
+index 00000000..ea791113
+--- /dev/null
++++ b/www/themes/Makefile
+@@ -0,0 +1,19 @@
++include ../../defines.mk
++
++# wsh-pve: the WSH colour themes. pveproxy serves /pwt/themes/ from proxmox-widget-toolkit's themes
++# directory and loads theme-<PVEThemeCookie>.css from it, so they are installed there (next to
++# proxmox-widget-toolkit's theme-proxmox-dark.css, which the dark ones import).
++THEMEDIR=$(DESTDIR)/usr/share/javascript/proxmox-widget-toolkit/themes
++
++THEMES= theme-wsh-light.css theme-wsh-dark.css theme-wsh-auto.css wsh-icons.css wsh-icons-dark.css
++
++all:
++
++.PHONY: install
++install: $(THEMES)
++	install -d $(THEMEDIR)
++	install -m 0644 $^ $(THEMEDIR)
++
++.PHONY: clean
++clean:
++	rm -rf *~
+diff --git a/www/themes/theme-wsh-auto.css b/www/themes/theme-wsh-auto.css
+new file mode 100644
+index 00000000..59f7295d
+--- /dev/null
++++ b/www/themes/theme-wsh-auto.css
+@@ -0,0 +1,7 @@
++/*
++ * wsh-pve: "WSH (auto)" in Color Theme (cookie PVEThemeCookie=wsh-auto): the coloured icons on the
++ * light or the dark look, after the browser's colour scheme, as stock "Default (auto)" does.
++ */
++@import url("wsh-icons.css");
++@import url("theme-proxmox-dark.css") (prefers-color-scheme: dark);
++@import url("wsh-icons-dark.css") (prefers-color-scheme: dark);
+diff --git a/www/themes/theme-wsh-dark.css b/www/themes/theme-wsh-dark.css
+new file mode 100644
+index 00000000..f3e71832
+--- /dev/null
++++ b/www/themes/theme-wsh-dark.css
+@@ -0,0 +1,7 @@
++/*
++ * wsh-pve: "WSH Dark" in Color Theme (cookie PVEThemeCookie=wsh-dark): the stock dark theme of the
++ * installed proxmox-widget-toolkit, the coloured icons and their dark layer.
++ */
++@import url("theme-proxmox-dark.css");
++@import url("wsh-icons.css");
++@import url("wsh-icons-dark.css");
+diff --git a/www/themes/theme-wsh-light.css b/www/themes/theme-wsh-light.css
+new file mode 100644
+index 00000000..fbf27758
+--- /dev/null
++++ b/www/themes/theme-wsh-light.css
+@@ -0,0 +1,5 @@
++/*
++ * wsh-pve: "WSH (light)" in Color Theme (cookie PVEThemeCookie=wsh-light). pveproxy loads it after
++ * the stock light (crisp) look; relative imports resolve in this directory (/pwt/themes/).
++ */
++@import url("wsh-icons.css");
+diff --git a/www/themes/wsh-icons-dark.css b/www/themes/wsh-icons-dark.css
+new file mode 100644
+index 00000000..e80f57f9
+--- /dev/null
++++ b/www/themes/wsh-icons-dark.css
+@@ -0,0 +1,40 @@
++/*
++ * wsh-pve: the dark layer of wsh-icons.css, imported after theme-proxmox-dark.css and
++ * wsh-icons.css by theme-wsh-dark.css, and by theme-wsh-auto.css when the browser prefers dark.
++ */
++
++/* Colours that are too dark on the dark background (#262626) */
++:root {
++    --wsh-icon-ellipsis: #c8c8c8; /* "Bulk Actions", "More" */
++    --wsh-icon-floppy: #4a7cf7;
++    --wsh-icon-server: #5b84f0;
++    --wsh-icon-building: #8c6cf0;
++}
++
++/*
++ * theme-proxmox-dark.css greys these glyphs on ::before, which beats the colour that wsh-icons.css
++ * sets on the element; let them take it, like their neighbours.
++ */
++.fa-database::before,
++.fa-tags::before,
++.fa-file-o::before,
++.fa-building::before,
++.fa-shield::before,
++.fa-clock-o::before {
++    color: inherit;
++}
++
++/*
++ * theme-proxmox-dark.css inverts the CPU and memory pictures (filter: invert(90%) on the element),
++ * which turns the tinted copy on top into its complementary colour. Invert the copy first, so the
++ * two inversions about cancel out and the tint looks as it does on the light theme.
++ */
++.pmx-itype-icon-memory::before,
++.pve-itype-icon-memory::before {
++    filter: invert(0.4) sepia(1) saturate(2) hue-rotate(90deg) brightness(0.9) invert(1);
++}
++
++.pmx-itype-icon-processor::before,
++.pve-itype-icon-cpu::before {
++    filter: invert(0.4) sepia(1) saturate(2) hue-rotate(180deg) brightness(0.9) invert(1);
++}
+diff --git a/www/themes/wsh-icons.css b/www/themes/wsh-icons.css
+new file mode 100644
+index 00000000..693ff83c
+--- /dev/null
++++ b/www/themes/wsh-icons.css
+@@ -0,0 +1,139 @@
++/*
++ * wsh-pve: coloured icons, the base layer of the WSH colour themes.
++ *
++ * Not a theme of its own: pveproxy only loads files named theme-<cookie>.css, and the theme files
++ * (theme-wsh-light.css, theme-wsh-dark.css, theme-wsh-auto.css) import this file after the stock
++ * light (crisp) or dark (theme-proxmox-dark.css) look. wsh-icons-dark.css is its dark layer.
++ * A later layer (an accent colour, a logo) goes into its own file, imported by the theme files
++ * after this one.
++ *
++ * The colours come from "Bringing life into theme: colorful icons" by regs01 on r/Proxmox:
++ * https://www.reddit.com/r/Proxmox/comments/1j509hi/bringing_life_into_theme_colorful_icons/
++ * https://www.reddit.com/user/regs01/
++ * Licence: MIT or CC-PD, as given by the author.
++ *
++ * The glyph colours keep !important: theme-proxmox-dark.css colours toolbar button icons with two
++ * classes (.x-btn-default-toolbar-small .x-btn-icon-el-default-toolbar-small), which a single icon
++ * class can't outweigh otherwise (Start, Shutdown, Shell, "Bulk Actions", Help lose their colour on
++ * WSH Dark without it). Nothing else here needs it.
++ * Colours that the dark layer changes are custom properties (--wsh-icon-*).
++ */
++
++:root {
++    --wsh-icon-ellipsis: #343434;
++    --wsh-icon-floppy: #0531cf;
++    --wsh-icon-server: #3564da;
++    --wsh-icon-building: #6035da;
++}
++
++/* Top toolbar */
++.fa-play           { color: #3bc72f !important; }
++.fa-undo           { color: #2087fe !important; }
++.fa-power-off      { color: #ed0909 !important; }
++.fa-terminal       { color: #13b70e !important; }
++.fa-ellipsis-v     { color: var(--wsh-icon-ellipsis) !important; }
++.fa-question-circle { color: #0b97fd !important; }
++.fa-window-restore { color: #feb40c !important; }
++.fa-filter         { color: #3bc72f !important; }
++.fa-pencil-square-o { color: #56bbe8 !important; }
++
++/*
++ * Book, user and desktop stay stock on buttons (Documentation, the user menu, Create VM), whose
++ * icon element sits in a span; they are coloured everywhere else (navigation, trees, grids).
++ */
++
++/* Node sidebar */
++.fa-search         { color: #1384ff !important; }
++:not(span) > .fa-book { color: #f42727 !important; }
++.fa-sticky-note-o  { color: #d9cf07 !important; }
++.fa-cloud          { color: #adaeae !important; }
++.fa-gear,
++.fa-cogs           { color: #09afe1 !important; }
++.fa-refresh        { color: #1384ff !important; }
++.fa-shield         { color: #5ed12b !important; }
++.fa-hdd-o          { color: #8f9aae !important; }
++.fa-floppy-o       { color: var(--wsh-icon-floppy) !important; }
++.fa-files-o,
++.fa-retweet        { color: #9638d0 !important; }
++.fa-history        { color: #3884d0 !important; }
++.fa-list,
++.fa-list-alt       { color: #c6c834 !important; }
++.fa-support        { color: #ff1c1c !important; }
++.fa-unlock         { color: #feb40c !important; }
++.fa-eye            { color: #007ce4 !important; }
++.fa-file-o         { color: #087cd8 !important; }
++.fa-file-code-o    { color: #087cd8 !important; }
++
++.fa-exchange       { color: #5ed12b !important; }
++.fa-certificate    { color: #fec634 !important; }
++.fa-globe          { color: #087cd8 !important; }
++.fa-clock-o        { color: #22bde0 !important; }
++
++.fa-square,
++.fa-square-o       { color: #70a1c8 !important; }
++.fa-folder         { color: #f4d216 !important; }
++.fa-th-large       { color: #5288b2 !important; }
++
++:not(span) > :is(.fa-user, .fa-user-o) { color: #5ed12b !important; }
++.fa-key            { color: #fec634 !important; }
++.fa-group,
++.fa-users          { color: #007ce4 !important; }
++.fa-tags           { color: #56bbe8 !important; }
++.fa-male           { color: #f42727 !important; }
++.fa-address-book-o { color: #d9ca56 !important; }
++
++.fa-heartbeat      { color: #ed0909 !important; }
++.fa-bar-chart      { color: #56bbe8 !important; }
++.fa-folder-o       { color: #fec634 !important; }
++.fa-bell-o         { color: #5ed12b !important; }
++.fa-comments-o     { color: #0b97fd !important; }
++.fa-map-signs      { color: #e26767 !important; }
++
++.fa-external-link  { color: #e26767 !important; }
++.fa-list-ol        { color: #5ed12b !important; }
++
++.fa-microchip      { color: #fec634 !important; }
++
++.fa-info           { color: #007ce4 !important; }
++
++.fa-bolt           { color: #fec634 !important; }
++
++/* Content: the CPU and memory pictures get a tinted copy on top (::before) */
++.pmx-itype-icon-memory::before, .pve-itype-icon-memory::before,
++.pmx-itype-icon-processor::before, .pve-itype-icon-cpu::before {
++    content: '';
++    position: absolute;
++    background-image: inherit;
++    background-size: inherit;
++    background-position: inherit;
++    background-repeat: no-repeat;
++    left: 0;
++    top: 0;
++    width: 100%;
++    height: 100%;
++}
++
++.pmx-itype-icon-memory::before,
++.pve-itype-icon-memory::before {
++    filter: invert(0.4) sepia(1) saturate(2) hue-rotate(90deg) brightness(0.9);
++}
++
++.pmx-itype-icon-processor::before,
++.pve-itype-icon-cpu::before {
++    filter: invert(0.4) sepia(1) saturate(2) hue-rotate(180deg) brightness(0.9);
++}
++
++.fa-network-wired,
++.fa-sdn { filter: invert(0.5) sepia(1) saturate(40) hue-rotate(100deg); }
++.fa-ceph { filter: invert(0.5) sepia(1) saturate(40) hue-rotate(0deg); }
++.pve-itype-treelist-item-icon-cdrom { filter: invert(0.5) sepia(0) saturate(40) hue-rotate(0deg); }
++
++/* Datacenter sidebar */
++.fa-server         { color: var(--wsh-icon-server) !important; }
++.fa-building       { color: var(--wsh-icon-building) !important; }
++:not(span) > .fa-desktop { color: #56bbe8; }
++.fa-desktop.stopped { color: #c4c4c4 !important; }
++.fa-th             { color: #28d118 !important; }
++.fa-database       { color: #70a1c8 !important; }
++
++.fa-object-group   { color: #56bbe8 !important; }
