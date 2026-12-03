@@ -3428,7 +3428,7 @@ checks its `/`. To fix it beforehand, run `fsck -y` on the unmounted `/` from an
 done with the disk as a second disk of another 2.5.1 system, not from the CD, and the two directories
 end up in `lost+found`.
 
-*For a controlled repeat (not run yet).* In the runs above, `LOAD=1` started OpenWindows and the write
+*For a controlled repeat (run 2026-12-02, below).* In the runs above, `LOAD=1` started OpenWindows and the write
 loop together, so they can't tell the two apart. `solaris-stop.py` now has separate `OPENWIN=1` and
 `WRITES=1` (`LOAD=1` is still both), `LOAD_STOP=<s>` (the loop killed that long before Stop-A, checked
 with `ps`, no `sync` of our own), `FRAMES_BEFORE=<s>`, `SNAPSHOTS=1` (`info registers`, `info
@@ -3436,8 +3436,147 @@ blockstats` and `info qtree` before Stop-A, at `ok`, 20 s after `sync` and pause
 guest's `ps -ef` and the loop's progress just before Stop-A), `END_AT_RESET=1` (copy the image at the
 reset, record its superblocks, no next boot) and `RUN_ID` (hashes, package, commit and host data in
 `result.json`). `stop_runs.py` runs a fixed order of such runs and refuses anything outside it. All of
-it is off by default; nothing has been run with it yet (`e2e/sparc/README.md`, "Framebuffer and
-shutdown tests").
+it is off by default (`e2e/sparc/README.md`, "Framebuffer and shutdown tests"); the runs made with it
+are in "Stop-A and `sync` under a write load", below.
+
+### Stop-A and `sync` under a write load: steps 1 and 2 (SS-600MP, Solaris 2.5.1, 2026-12-02)
+
+A planned follow-up to "Framebuffers and shutdown on the SS-600MP" above, which saw `cannot sync --
+giving up` in 6 of 6 Stop-A runs under a load. The plan was written and frozen before the first run:
+the run order (from a seed written down first), the outcome rules and the hashes of the base image,
+the PROM and the package. No run was added, dropped or repeated because of its result. Lab only (not
+PVE): published pve-qemu-kvm 11.1.3-4+wsh40 (`dpkg -V` clean, its QEMU binary hashed),
+`-M SS-600MP -bios ss600mp.bin`, 256 MB, one CPU, `cache=unsafe`, the cg3. Every run used a fresh
+sparse copy of a read-only base, repaired as in the section above, audited before step 1 with
+`fsck -n` exit 0 on all three file systems, and with the same hash at the start of every run (step 1)
+and before and after the series (step 2). Scenario `solaris-stop.py` with the recorded-run settings
+and `stop_runs.py` (`e2e/sparc/README.md`, "Framebuffer and shutdown tests").
+
+**Outcomes.** *Synced*: `done` in the sync text, and a read-only `fsck -n` audit of the image paused
+at the reset (`STEP=audit DISK2=<PRE>`) that covers `/`, `/usr` and `/export/home`, reaches each
+summary line and has no finding but the clean-state flag (`FILE SYSTEM STATE IN SUPERBLOCK IS WRONG`)
+and zero-size unreferenced regular files. This rule was revised after a pilot run, before step 1: the
+superblocks stay `active` even after a sync that printed `done`, so they can't decide it. *Gave up*:
+`cannot sync` in the text. *Crash*: another panic, `BAD TRAP` or QEMU ending. *Unclear*: the text and
+the audit disagree, the audit is incomplete or the frames can't be read. No outcome is merged into
+another.
+
+#### Step 1: which part of the load (25 runs)
+
+Five arms, five blocks with each arm once in a random order, 25 runs:
+
+| Arm | OpenWindows | Write loop | Loop stopped before Stop-A | What it asks |
+| --- | --- | --- | --- | --- |
+| A | no | no | n/a | idle control, as in the earlier runs |
+| B | yes | no | n/a | OpenWindows by itself |
+| C | no | yes | no | the writes by itself |
+| D | yes | yes | no | the original load |
+| E | yes | yes | 10 s (killed and checked with `ps`, no `sync` of our own) | writes that ended before the stop, otherwise as D |
+
+*Observed:*
+
+| Arm | Synced | Gave up | Crash | Unclear, interrupted, hang | Reset after `sync` |
+| --- | --- | --- | --- | --- | --- |
+| A | 5 of 5 (`1 done`) | 0 | 0 | 0 | 3.6-4.4 s |
+| B | 5 of 5 (`7 done`) | 0 | 0 | 0 | 3.4-4.4 s |
+| C | 0 of 5 | 5 | 0 | 0 | 52.0-69.5 s |
+| D | 0 of 5 | 5 | 0 | 0 | 37.0-70.9 s |
+| E | 0 of 5 | 1 | 4 | 0 | 54.2 s (gave up); 4.8-5.6 s (crash) |
+
+- Fisher's exact test, synced against not synced, two-sided: C against A and D against A each 0 of 5
+  against 5 of 5, p = 0.008, below 0.05 after a Holm correction for the three planned comparisons.
+  E against D (the third) can't separate them: neither synced in any run.
+- **The writes alone reproduce it:** arm C has no OpenWindows. OpenWindows alone (B) synced 5 of 5.
+- Every give-up has the earlier pattern: `syncing file systems... [n] m [n] [n] ... cannot sync --
+  giving up`, the number in brackets the same through all repeats in 10 of the 11 give-ups; in the
+  one E run that gave up it fell once, from 13 to 11, and then stayed. Their audits have `INCORRECT BLOCK COUNT`
+  and `FREE BLK COUNT(S) WRONG IN SUPERBLK` findings, as after a hard stop. The synced runs' audits
+  have only the allowed findings (the state flag on `/usr`; in B one zero-size unreferenced file on
+  `/`).
+- **Arm E's four crashes** print `panic: Data fault` right after `sync`, with no sync line, at the
+  same fault address in all four, and the reset comes 4.8-5.6 s after `sync`. Under the frozen rule
+  they are crashes, not give-ups, and they were not investigated.
+
+#### Step 2: QEMU's device side during the give-up (10 runs)
+
+Arm C (the smallest arm that gave up), 5 traced and 5 untraced runs, alternating in an order fixed
+beforehand. Both groups run QEMU with the same `-msg timestamp=on -D` and get the same 34 HMP
+`trace-event` commands 10 s before Stop-A (`on` in the traced group, `off` in the other), so the only
+difference is the logging (`TRACE_EVENTS`, `TRACE_ON`, `TRACE_LEAD`, `TRACE_CAP_MB` in
+`solaris-stop.py`). The events: the ESP's interrupt, command, phase and transfer events, the SCSI
+request events (`scsi_req_alloc`, `_dequeue`, `_cancel`, `_continue`), the DMA's interrupt and memory
+events with the ESC transfer, the slavio interrupt controller's set, check and mask events, the CPU's
+interrupt raise and lower and the slavio timer. The trace logs were 22.6-23.0 MB each, far below the
+1,000 MB cap; the untraced logs were empty; the commands took 0.03-0.04 s and none failed.
+
+*Observed:*
+
+| Group | Gave up | Unclear | Reset after `sync` |
+| --- | --- | --- | --- |
+| traced | 5 of 5 | 0 | 66.2-67.2 s |
+| untraced | 4 of 5 | 1 (t05) | 65.9-67.2 s |
+
+- **Traced and untraced alike** (Fisher p = 1.0). That shows no difference; it can't show that tracing
+  changes nothing.
+- **t05 is unclear under the frozen rule, not reclassified.** It printed `[13] 11 done`, the first
+  `done` in a writes arm, but its audit has `FREE BLK COUNT(S) WRONG IN SUPERBLK` on all three file
+  systems, which the rule doesn't allow.
+- **Every request completes and raises its interrupt.** In each traced run the requests allocated,
+  dequeued and completed (`esp_command_complete`) match per phase, and every completion is followed by
+  `esp_raise_irq`. The one `esp_command_complete_fail` per run is the first command after the dump
+  path's bus reset. No `scsi_req_cancel`, and no request was open at Stop-A, at `sync` or at the reset.
+- **The guest reads the interrupt register for every interrupt but the last one per run.**
+  `esp_lower_irq` comes only from a read of the ESP's interrupt register (RINTR), checked in QEMU
+  v11.1.3's `hw/scsi/esp.c` with our six patches to it (`wsh/0001`, `0038`, `0040`, `0177`, `0182`,
+  `0185`). The other reads come within 0.2 ms of the interrupt.
+- **The sequence.** The guest's I/O stops 0.4-0.7 s after Stop-A, then about 7 s idle at `ok`. After
+  `sync` 7-12 writes run within about 0.1 s, each completed and its interrupt read. The last one
+  completes and its interrupt goes up (CPU level 4), and then nothing reads RINTR for 66.2-67.1 s; no
+  SCSI command is sent for about 63 s of that, until the dump path's bus reset about 3.4 s before the
+  reset. Then RINTR is read and the dump's 264 commands run normally.
+- **Held off by the processor interrupt level, not by a mask.** During the stall the controller's
+  pending set never overlaps its disabled mask (the ESP's source is enabled); CPU levels 4, 10 (about
+  6,600 timer interrupts) and 12 are up. The one register sample in the stall, 20 s after `sync`,
+  shows PSR with PIL 12 (which blocks level 4) at pc `f0071d8c` (`f0071d80` twice), in all 9 give-ups
+  of step 2 and in every give-up of step 1. One sample per run: that PIL 12 lasts the whole stall is an
+  inference.
+- The last completion arrives about 70 us after the guest enables the ESP's mask bit again. That is
+  common earlier in the runs too, so it isn't enough by itself.
+
+#### A blind reading of the screens
+
+31 frames (21 from step 1, 10 from step 2) were read by someone without the run key (file names are
+run numbers) and compared with the recorded OCR. *Observed:* all 31 agree on the first bracket, the
+number after it and the ending (`done` or `giving up`). Every give-up shows 61 bracket groups; only
+r01 (arm E) changes its bracket number, once, from 13 to 11. `panic: zero` is on all 31. Five frames
+are byte-identical across runs (two of arm B with `7 done`, three of arm D with `[52] 7 ... giving
+up`), from different runs and file names: the emulation is deterministic enough to repeat a screen,
+so those aren't independent observations. Limits: the blinding is imperfect (the login time shows the
+step and the OpenWindows background hints at the arm), and the frames came from local copies whose
+lab-side hashes weren't checked again.
+
+#### Inferred
+
+The device side looks correct as far as these 34 events show: no lost request, no missing completion
+or interrupt, and no masked interrupt. What they show is consistent with Solaris's panic sync waiting
+for a disk interrupt that its own PIL 12 holds off, until it gives up. That is **not** shown to be a
+QEMU bug (a timing difference that only the guest is sensitive to isn't ruled out), and it is not
+shown that a real SS-600MP behaves the same: nothing was compared with real hardware.
+
+**Not verified:** what the guest waits for at `f0071d8c` (no disassembly or symbols were used); PIL 12
+for the whole stall (one sample per run); register reads other than RINTR, the interrupt controller's
+pending reads and the DMA's reset line (not traced); that tracing changes nothing (5 against 5 can't
+show it); that the rebuilt `esp.c` read for the check matches the packaged binary; the sync texts are
+OCR (checked on images for t02 and t05, and by the blind reading); step 2's setup (`-msg timestamp`,
+`-D` and the monitor commands, in both groups) may shift timing against step 1.
+
+**Open, each only with the owner's approval:**
+- arm E's `panic: Data fault` right after `sync` (4 of 5 runs with the loop stopped 10 s before);
+- the ESP's interrupt delay (`wsh/0040`, `machine: ...,esp-irq-latency=<us>`), to test the last
+  completion arriving just after the mask is enabled again;
+- what the guest waits for at that pc;
+- whether t05's free-block-count-only audit should count as synced (a rule change, so it would apply
+  to new runs only).
 
 ### What the 2.5.1 11/97 install leaves on `/` (sun4m, 2026-12-01)
 

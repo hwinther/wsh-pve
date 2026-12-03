@@ -336,6 +336,142 @@ class RunData(unittest.TestCase):
             self.assertIn("free_bytes_before_copy", m.metrics)
 
 
+EVENTS = "esp_raise_irq,esp_lower_irq,scsi_req_alloc"
+
+
+def trace_vars(**kw):
+    return stop_vars(**{"WRITES": "1", "TRACE_EVENTS": EVENTS, "TRACE_ON": "1", "TRACE_LEAD": "10", **kw})
+
+
+class TraceSettings(unittest.TestCase):
+    """TRACE_EVENTS, TRACE_ON, TRACE_LEAD and TRACE_CAP_MB: off by default, checked when set."""
+
+    def test_off_by_default(self):
+        s = SC.settings(stop_vars())
+        self.assertIsNone(s["trace"])
+        self.assertFalse(s["recorded"])
+        self.assertIsNone(SC.settings(stop_vars(LOAD="1"))["trace"])  # the earlier commands are unchanged
+
+    def test_traced_and_untraced(self):
+        on, off = SC.settings(trace_vars()), SC.settings(trace_vars(TRACE_ON="0"))
+        self.assertEqual(on["trace"], {"events": ["esp_raise_irq", "esp_lower_irq", "scsi_req_alloc"],
+                                       "on": True, "lead": 10.0, "cap": 1000e6})
+        self.assertEqual({**off["trace"], "on": True}, on["trace"])  # only the switch differs
+        self.assertFalse(off["trace"]["on"])
+        self.assertTrue(on["recorded"] and off["recorded"])
+        self.assertEqual(SC.settings(trace_vars(TRACE_CAP_MB="2.5"))["trace"]["cap"], 2.5e6)
+        self.assertEqual(SC.settings(trace_vars(TRACE_EVENTS="esp_raise_irq,,"))["trace"]["events"],
+                         ["esp_raise_irq"])
+
+    def test_refusals(self):
+        for bad in (dict(TRACE_EVENTS="esp_*"), dict(TRACE_EVENTS="ESP_RAISE_IRQ"),  # exact names only
+                    dict(TRACE_EVENTS="esp_raise_irq off"), dict(TRACE="esp_raise_irq"),
+                    dict(TRACE_ON=""), dict(TRACE_ON="yes"), dict(TRACE_ON="2"),
+                    dict(TRACE_LEAD=""), dict(TRACE_LEAD="0"), dict(TRACE_LEAD="-5"), dict(TRACE_LEAD="61"),
+                    dict(TRACE_LEAD="soon"), dict(TRACE_CAP_MB="0"), dict(TRACE_CAP_MB="-1")):
+            with self.assertRaises(SystemExit, msg=bad):
+                SC.settings(trace_vars(**bad))
+        for bad in (dict(TRACE_ON="1"), dict(TRACE_LEAD="10"), dict(TRACE_CAP_MB="100")):  # no TRACE_EVENTS
+            with self.assertRaises(SystemExit, msg=bad):
+                SC.settings(stop_vars(**bad))
+        for step in ("check", "audit"):  # STEP=stop only
+            with self.assertRaises(SystemExit, msg=step):
+                SC.settings({**trace_vars(), "STEP": step})
+
+    def test_qemu_args(self):
+        saved = SC.sparc32_args, dict(SC.PRE_BOOT)
+        self.addCleanup(lambda: setattr(SC, "sparc32_args", saved[0]) or SC.PRE_BOOT.update(saved[1]))
+        SC.sparc32_args = lambda v, out: ["-M", "SS-600MP"]
+        out = os.path.join("runs", "t01")
+        for v in (trace_vars(), trace_vars(TRACE_ON="0")):  # the same command line in both groups
+            self.assertEqual(SC.qemu_args(v, out)[2:], ["-msg", "timestamp=on", "-D", os.path.join(out, "trace.log")])
+        self.assertEqual(SC.qemu_args(stop_vars(), out), ["-M", "SS-600MP"])
+
+
+class StartTrace(unittest.TestCase):
+    """start_trace() against FakeQemu: the monitor commands, their time, errors and the size cap."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.clock = FakeClock()
+        self.m = FakeQemu(tmp.name, self.clock, [], 99)
+        self.marks, self.later = [], []
+        saved = SC.time, SC.at
+        self.addCleanup(lambda: setattr(SC, "time", saved[0]) or setattr(SC, "at", saved[1]))
+        SC.time = self.clock
+        SC.at = lambda t, fn: self.later.append((t, fn))
+
+    def start(self, log_bytes=None, cap=None, exited=False, **kw):
+        tr = SC.settings(trace_vars(**kw))["trace"]
+        if cap is not None:
+            tr["cap"] = cap
+        if log_bytes is not None:
+            with open(os.path.join(self.m.out, "trace.log"), "wb") as f:
+                f.write(b"x" * log_bytes)
+        if exited:
+            self.m.proc = types.SimpleNamespace(poll=lambda: 0)
+        t_stop = self.clock.t + 60
+        SC.start_trace(self.m, tr, t_stop, lambda *a: self.marks.append(a))
+        (t, go), = self.later
+        self.assertEqual(t, t_stop - 10)  # TRACE_LEAD before the stop
+        self.clock.t = t
+        go()
+        return [c[1] for c in self.m.calls if c[0] == "hmp"]
+
+    def test_traced_and_untraced_send_the_same_commands(self):
+        on = self.start(log_bytes=0, exited=True)
+        self.assertEqual(on, [f"trace-event {e} on" for e in EVENTS.split(",")])
+        info = self.m.metrics["trace"]
+        self.assertEqual((info["on"], info["events"], info["lead_s"], info["cap_bytes"]), (True, 3, 10.0, 10**9))
+        self.assertEqual(self.marks[0][0], "trace")
+        self.setUp()
+        off = self.start(log_bytes=0, exited=True, TRACE_ON="0")
+        self.assertEqual(off, [c.replace(" on", " off") for c in on])
+        self.assertFalse(self.m.metrics["trace"]["on"])
+
+    def test_monitor_answers_are_errors(self):
+        def hmp(command):
+            self.m.calls.append(("hmp", command))
+            if "esp_lower_irq" in command:
+                return "Error: no such event"
+            if "scsi_req_alloc" in command:
+                raise OSError("monitor gone")
+            return ""
+        self.m.hmp = hmp
+        self.start(log_bytes=0, exited=True)
+        errors = self.m.metrics["trace"]["errors"]
+        self.assertEqual(len(errors), 2)
+        self.assertTrue(errors[0].startswith("esp_lower_irq: Error"))
+        self.assertIn("OSError", errors[1])
+
+    def test_cap_turns_every_event_off(self):
+        sent = self.start(log_bytes=64, cap=64)
+        self.assertEqual(sent[-1], "trace-event * off")
+        self.assertIn("capped_at_s", self.m.metrics["trace"])
+
+    def test_below_the_cap_nothing_more(self):
+        sent = self.start(log_bytes=63, cap=64, exited=True)  # QEMU has ended: the watcher stops
+        self.assertNotIn("trace-event * off", sent)
+        self.assertNotIn("capped_at_s", self.m.metrics["trace"])
+
+    def test_no_log_no_watcher(self):
+        self.assertEqual(len(self.start()), 3)
+        self.assertNotIn("capped_at_s", self.m.metrics["trace"])
+
+    def test_plan_stop_schedules_it(self):
+        later = []
+        saved = SC.at, SC.ufs_states
+        self.addCleanup(lambda: setattr(SC, "at", saved[0]) or setattr(SC, "ufs_states", saved[1]))
+        SC.at = lambda t, fn: later.append(t) or types.SimpleNamespace(is_alive=lambda: False)
+        SC.ufs_states = lambda image: {}
+        v = trace_vars(DISK="d.raw")
+        t_stop = self.clock.t + 60
+        SC.plan_stop(self.m, v, SC.settings(v), ["/"], t_stop)
+        self.assertEqual(sorted(later), [t_stop - 10, t_stop - SC.MONITOR_LEAD])
+        self.assertEqual([c for c in self.m.calls if c[0] == "hmp"], [])  # nothing sent before its time
+
+
 def read_json(name):
     with open(name, encoding="utf-8") as f:
         return json.load(f)
