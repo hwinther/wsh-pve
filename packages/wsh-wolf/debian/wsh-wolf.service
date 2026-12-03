@@ -1,0 +1,59 @@
+# Wolf with one Moonlight app per PVE VM, in a node's streaming container: the VMs and settings in
+# /etc/wsh-wolf/wsh-wolf.conf, Wolf's state (paired clients, the server's certificate, the host
+# uuid) in /var/lib/wsh-wolf, its log in the journal. The apps follow their VMs through stops and
+# starts (the sources reconnect, wolf-input-bridge starts its qemu-dbus-input again), so Wolf
+# needn't be restarted for that; a change to the VMs or settings needs a restart.
+#
+# The postinst enables and starts it unless a hand-made Wolf is in the way (wsh-wolf-state
+# collision). Without VMs in the configuration the start is skipped (ExecCondition), not failed.
+[Unit]
+Description=Wolf: Moonlight apps for PVE VMs' D-Bus displays
+Documentation=https://debian.wshosting.no/reference/display/#streaming-to-moonlight
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=exec
+EnvironmentFile=-/etc/wsh-wolf/wsh-wolf.conf
+Environment=HOME=/var/lib/wsh-wolf
+ExecCondition=/usr/lib/wsh-wolf/wsh-wolf-run --has-vms
+ExecStart=/usr/lib/wsh-wolf/wsh-wolf-run
+WorkingDirectory=/var/lib/wsh-wolf
+StateDirectory=wsh-wolf
+StateDirectoryMode=0700
+RuntimeDirectory=wsh-wolf
+RuntimeDirectoryMode=0700
+UMask=0077
+Restart=on-failure
+RestartSec=5
+# Wolf stops its sessions on SIGTERM; one that hangs on its way out (seen on a node: a crash in
+# its exit path, then its crash handler hung) is killed after this, and so is PulseAudio
+KillMode=mixed
+TimeoutStopSec=15
+
+# Sandboxing. Wolf runs as root: a VM's D-Bus display bus admits the container's root (qemu-server's
+# dbus-display-uids names that uid), and Wolf needs the container's devices: /dev/uinput (the
+# client's keyboard and mice), /dev/input/event* (wolf-input-bridge reads them), /dev/dri/* and
+# /dev/nvidia* (NVENC, EGL, CUDA), /dev/udmabuf. So no PrivateDevices, DevicePolicy or
+# ProtectClock (each limits device access); the container's own device list (lxc.cgroup2) is the
+# limit. No MemoryDenyWriteExecute: GStreamer's ORC and NVIDIA's runtime compiler make code at run
+# time. The namespaces these options use need nesting=1 on the container (the documented recipes
+# set it).
+NoNewPrivileges=yes
+ProtectSystem=full
+ProtectHome=yes
+PrivateTmp=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=~CAP_SYS_MODULE CAP_SYS_RAWIO CAP_SYS_BOOT CAP_SYS_TIME CAP_SYS_PTRACE CAP_SYS_PACCT CAP_MKNOD CAP_LINUX_IMMUTABLE CAP_MAC_ADMIN CAP_MAC_OVERRIDE CAP_AUDIT_CONTROL CAP_WAKE_ALARM
+
+[Install]
+WantedBy=multi-user.target

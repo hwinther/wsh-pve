@@ -251,12 +251,15 @@ class Hostname(unittest.TestCase):
 class Config(unittest.TestCase):
     """main() with Wolf's defaults stood in: the TOML parses, titles and host name are there"""
 
-    def write(self, env, apps, name_of):
+    def write(self, env, apps, name_of, existing=None):
         with tempfile.TemporaryDirectory() as d:
             defaults = os.path.join(d, "defaults.toml")
             out = os.path.join(d, "config.toml")
             with open(defaults, "w") as f:
                 f.write('[gstreamer]\n[gstreamer.video]\ndefault_source = "x"\n')
+            if existing is not None:
+                with open(out, "w") as f:
+                    f.write(existing)
             argv = ["wolf-config.py", defaults, out, *apps]
             with mock.patch.object(sys, "argv", argv), mock.patch.dict(os.environ, env, clear=True), \
                     mock.patch.object(wc, "vm_name", name_of), \
@@ -284,6 +287,38 @@ class Config(unittest.TestCase):
         cfg, _ = self.write({}, ["101=101"], lambda p: ("win98", ""))
         self.assertEqual(cfg["hostname"], "wsh-pve")
         self.assertEqual(cfg["profiles"][0]["apps"][0]["title"], "101 win98")
+
+    def test_no_uuid_as_before(self):
+        cfg, _ = self.write({}, ["101=101"], lambda p: ("win98", ""))
+        self.assertNotIn("uuid", cfg)
+
+    def test_uuid_from_env(self):
+        cfg, _ = self.write({"WOLF_UUID": "0b6b1f4e-8d4c-4f43-9d1e-3c0f1f2a5b6c\n"}, ["101=101"],
+                            lambda p: ("win98", ""))
+        self.assertEqual(cfg["uuid"], "0b6b1f4e-8d4c-4f43-9d1e-3c0f1f2a5b6c")
+
+    def test_empty_uuid_from_env_is_kept_empty(self):
+        cfg, _ = self.write({"WOLF_UUID": ""}, ["101=101"], lambda p: ("win98", ""),
+                            existing='uuid = "something-else"\n')
+        self.assertEqual(cfg["uuid"], "")
+
+    def test_uuid_and_pairings_of_existing_config_kept(self):
+        existing = ('hostname = "old"\nuuid = "1d2c3b4a-0000-4000-8000-000000000001"\n'
+                    '[[paired_clients]]\nclient_cert = "CERT"\napp_state_folder = "1234"\n'
+                    '[paired_clients.settings]\nrun_uid = 1000\n')
+        cfg, _ = self.write({}, ["101=101"], lambda p: ("win98", ""), existing=existing)
+        self.assertEqual(cfg["uuid"], "1d2c3b4a-0000-4000-8000-000000000001")
+        self.assertEqual(cfg["paired_clients"][0]["client_cert"], "CERT")
+        self.assertEqual(cfg["paired_clients"][0]["settings"]["run_uid"], 1000)
+
+    def test_bridge_command(self):
+        cfg, _ = self.write({}, ["101=101"], lambda p: ("win98", ""))
+        self.assertTrue(cfg["profiles"][0]["apps"][0]["runner"]["run_cmd"].startswith(
+            "wolf-input-bridge --address unix:path=/run/wsh-dbus-display/101.sock"))
+        cfg, _ = self.write({"WOLF_INPUT_BRIDGE": "/usr/lib/wsh-wolf/wolf-input-bridge"}, ["101=101"],
+                            lambda p: ("win98", ""))
+        self.assertTrue(cfg["profiles"][0]["apps"][0]["runner"]["run_cmd"].startswith(
+            "/usr/lib/wsh-wolf/wolf-input-bridge --address "))
 
 
 if __name__ == "__main__":

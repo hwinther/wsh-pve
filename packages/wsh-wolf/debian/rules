@@ -59,6 +59,15 @@ override_dh_auto_install:
 	install -D -m 0644 wolf/src/moonlight-server/state/default/config.include.toml \
 		debian/wsh-wolf/usr/share/wsh-wolf/config.include.toml
 	DESTDIR=$(CURDIR)/debian/wsh-wolf meson install -C $(B)/interpipe --no-rebuild
+	# The scripts that run it (build.sh puts them in scripts/: the package's own and
+	# e2e/streaming's wolf-config.py, wolf-input-bridge and wolf-pair), private to the package, so
+	# that they never meet the hand-made copies in /usr/local/bin; the settings' template
+	for f in wsh-wolf-run wsh-wolf-state wolf-config.py wolf-input-bridge wolf-pair; do \
+		install -D -m 0755 scripts/$$f debian/wsh-wolf/usr/lib/wsh-wolf/$$f || exit 1; \
+	done
+	sed -i '1s|^#!/usr/bin/env python3$$|#!/usr/bin/python3|' \
+		debian/wsh-wolf/usr/lib/wsh-wolf/wolf-config.py debian/wsh-wolf/usr/lib/wsh-wolf/wolf-input-bridge
+	install -D -m 0644 scripts/wsh-wolf.conf debian/wsh-wolf/usr/share/wsh-wolf/wsh-wolf.conf
 
 override_dh_auto_clean:
 	rm -rf $(B)
@@ -70,3 +79,9 @@ override_dh_clean:
 
 # Built without debug information (above): nothing for dwz
 override_dh_dwz:
+
+# The unit only: debian/postinst, prerm and postrm enable, start, stop and purge it themselves,
+# since a hand-made Wolf's unit of the same name in /etc/systemd/system may be in the way (and is
+# then not the package's to enable, restart or stop: wsh-wolf-state collision)
+override_dh_installsystemd:
+	dh_installsystemd --no-scripts

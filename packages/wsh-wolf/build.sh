@@ -153,6 +153,13 @@ fi
 } > "$tree/third-party.txt"
 
 cp -r "$PKG/debian" "$tree/"
+# The scripts that run Wolf in the container (debian/rules installs them): the package's own and
+# those it shares with e2e/streaming (one copy of each in the repository)
+mkdir -p "$tree/scripts"
+cp "$PKG"/scripts/* "$tree/scripts/"
+for f in wolf-config.py wolf-input-bridge wolf-pair; do
+	cp "$SRC/e2e/streaming/$f" "$tree/scripts/"
+done
 # debhelper runs an executable config file: only debian/rules is one
 find "$tree/debian" -type f -exec chmod 644 {} +
 chmod 755 "$tree/debian/rules"

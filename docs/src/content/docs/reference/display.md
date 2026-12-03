@@ -558,6 +558,32 @@ runs again. Changing `WOLF_HOSTNAME` later should only rename the host in a pair
 verified with a real client), which may show the new name only after it next reaches Wolf. Wolf starts with the container (`wsh-wolf.service`, enabled by the
 first `wolf-start <vmid> ...`).
 
+**The `wsh-wolf` package (built and tested, not published yet).** The package puts Wolf and its
+scripts in `/usr/lib/wsh-wolf` (nothing in `/usr/local/bin` or `/usr/bin`) and runs it with
+`wsh-wolf.service`: the VMs and settings in `/etc/wsh-wolf/wsh-wolf.conf` (`WOLF_VMIDS="101 102"`,
+`WOLF_HOSTNAME`, `H264_ENCODER`, ...; `systemctl restart wsh-wolf` after a change; the unit doesn't
+start Wolf while no VM is listed), Wolf's state in `/var/lib/wsh-wolf` (`config.toml` with the
+paired clients, the server's `key.pem` and `cert.pem`, `uuid`), its log in the journal
+(`journalctl -u wsh-wolf`). Pair a client with `/usr/lib/wsh-wolf/wolf-pair <pin>`. The unit is
+sandboxed (read-only `/usr` and `/etc`, its own `/tmp`, no kernel tunables or modules) but may use
+every device the container has; the sandbox needs the container's `nesting=1`, which the recipes
+above set. Installed in a container set up as above, the package first copies the hand-made setup:
+`/etc/wolf/cfg/config.toml`, `key.pem` and `cert.pem` into `/var/lib/wsh-wolf` and
+`/etc/default/wsh-wolf` into `/etc/wsh-wolf/wsh-wolf.conf`, and keeps the host's uuid (empty, as
+`wolf-start`'s Wolf reported it), so paired clients stay paired; the originals are left as they
+are (`/var/lib/wsh-wolf/migration.log` lists what was copied). It is a copy made once: an upgrade
+leaves the package's state alone. While the hand-made `wsh-wolf.service` is in
+`/etc/systemd/system` (it takes the package's place) or its Wolf runs, the package neither enables
+nor starts its unit and prints how to switch:
+
+```sh
+wolf-start --stop
+mv /etc/systemd/system/wsh-wolf.service /etc/systemd/system/wsh-wolf.service.hand-made
+systemctl daemon-reload && systemctl enable --now wsh-wolf.service
+```
+
+Purging the package removes `/var/lib/wsh-wolf` and `/etc/wsh-wolf`, never the hand-made files.
+
 **NVIDIA GPU: NVENC.** Add the GPU's devices and NVIDIA's libraries of the node's driver version
 (here installed with NVIDIA's installer, not packages; copy them from the node), then start Wolf
 with NVENC:
