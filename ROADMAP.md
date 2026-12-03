@@ -1061,6 +1061,17 @@ merged; what is left of them is item 2 under "Next".
   KVM, and why. No CI job: the CD isn't in the Actions cache (fetch_media.py could pin the release
   zip as it does FreeDOS's).
 
+- **Stop-A and `sync` under a write load, after steps 1 and 2** (`submodules/SPARC.md`, "Stop-A and
+  `sync` under a write load"; "Known and not fixed"). Each needs the owner's approval first:
+  - arm E's `panic: Data fault` right after `sync` (4 of 5 runs with the write loop stopped 10 s
+    before Stop-A), not investigated;
+  - the ESP's interrupt delay (`wsh/0040`, `esp-irq-latency`) in the same arm-C runs: the last
+    completion comes about 70 us after the guest enables the ESP's mask bit again (common earlier in
+    the runs too, so not enough by itself);
+  - what the guest waits for at the pc of the stall;
+  - whether a `done` with only free-block-count findings (t05) should count as synced; a rule change,
+    for new runs only;
+  - step 3 of the plan (the arm that gave up and the idle arm on another machine, the SS-5 first).
 - **Hookscripts in the web UI** (from the old TODO.md). Add, change and remove a VM's `hookscript`
   (a snippet volume) in the VM's Options, instead of only through `qm set --hookscript`. Not started.
 - **Sound with the VNC console** (from the old TODO.md). noVNC has no audio channel; today sound reaches a
@@ -1374,7 +1385,7 @@ merged; what is left of them is item 2 under "Next".
 | OpenBIOS doesn't boot an installed NeXTSTEP/OPENSTEP disk | `Unhandled Exception 0x00000021` in NeXT's boot program before its banner; `ss5.bin` boots it (with `-v`: its boot graphics end in `Data Access Error` on the 8-bit TCX). Not diagnosed |
 | A disk installed on SS-5 does not boot on SS-10/SS-20 | Device paths differ; needs a repair from the CD's miniroot, not written or tested |
 | Solaris 2.5.1 11/97, as the lab installs it, has hidden damage on `/` (SS-5, SS-20, SS-600MP; the sun4u install is clean) | A full `fsck -n` of the unmounted `/` finds two directories lost from `SUNWcsr`, one with patch backout data. The superblock says clean, so it shows only after a stop under load, which then needs a manual fsck. Cause unknown: a log of the disk writes QEMU accepted in one install has the changes, so none of those writes had to be lost, but it doesn't show which program made them or rule out a fault before QEMU accepted them (CPU, MMU, DMA) or a Solaris kernel bug; replays of one patch step and of the Maintenance Update on prepared disks were clean. No real hardware and no install without the update was compared. `fsck -y` on the unmounted `/` fixes it (`submodules/SPARC.md`, "What the 2.5.1 11/97 install leaves on `/`") |
-| Stop-A and `sync` at the SS-600MP PROM with files being written: `cannot sync -- giving up` | 6 of 6 runs (idle: 4 of 4 synced). The file systems stay active, as after a hard stop. Not investigated: Solaris's own behaviour or QEMU's |
+| Stop-A and `sync` at the SS-600MP PROM with files being written: `cannot sync -- giving up` | 6 of 6 runs (idle: 4 of 4 synced). The file systems stay active, as after a hard stop. Steps 1 and 2 of a frozen plan (lab, 2026-12-02, published wsh40): the writes alone reproduce it (0 of 5 synced with the write loop alone, 0 of 5 with the original load, 5 of 5 idle and 5 of 5 with OpenWindows alone; Fisher p = 0.008 for each against idle), and with the loop stopped 10 s before Stop-A no run synced either (1 gave up, 4 a `panic: Data fault` right after `sync`). A trace of QEMU's device side in 5 runs (5 untraced alike: 4 gave up, 1 unclear) shows every request completed and its interrupt raised; the guest leaves the last interrupt unread for 66-67 s, while the one register sample shows PIL 12, which holds off the ESP's level 4. Inferred: consistent with Solaris's panic sync waiting for an interrupt its own PIL holds off; not shown to be a QEMU bug, and not compared with real hardware. Follow-ups under "Later" (`submodules/SPARC.md`, "Stop-A and `sync` under a write load") |
 | Solaris 2.5.1 and 2.6 idle on SS-10/SS-20/SS-5 only for the kernel builds in `SPARC.md` | A differently compiled idle loop is not recognised and spins as before |
 | sun4u idle only for the kernel builds in `SPARC.md` (NetBSD 9.3/11.1, OpenBSD 8.0, Solaris 7 3/99, 8 2/02 and 1/01, 9 9/05 and 10 1/13, Tribblix m34, Linux 6.1-7.3 as Debian and wisp build it, Debian 7's Linux 3.2) | A differently compiled idle loop is not recognised and spins as before (`-trace sparc64_idle_match` shows a match) |
 | Linux 3.2 (Debian 7) on sun4u is slow under TCG: the install takes about 85 minutes, a boot to `login:` 2.5 minutes | QEMU retranslates its code all the time: after the install `info jit` showed 1.2 million blocks with 0.19% of the hash table in use, 4 million invalidations and 23 flushes of the 1 GB code buffer (a boot fills it once or twice). Where the writes to code pages come from wasn't traced; it may also be behind the `dpkg-deb` soft lockups reported for Debian 12 on QEMU sun4u (`submodules/SPARC.md`, "Debian 7 on sun4u") |

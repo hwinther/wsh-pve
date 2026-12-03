@@ -63,6 +63,13 @@ monitor views that would start after the stop are left out and listed in the met
                  and the host at the start and at the end (load average, free space, the QEMU processes
                  and containers it can see, and what it can't)                           (none)
   BASE           the base image DISK was copied from (only read)                  (none)
+  TRACE_EVENTS   QEMU trace events (exact names, comma separated) for a traced/untraced pair of groups:
+                 QEMU gets `-msg timestamp=on -D <out>/trace.log`, and TRACE_LEAD s before the stop
+                 every event gets an HMP `trace-event <name> on` (TRACE_ON=1) or `... off` (TRACE_ON=0,
+                 the untraced group: the same monitor commands, nothing logged)                 (none)
+  TRACE_ON       1 = traced, 0 = untraced (needs TRACE_EVENTS)                                  (none)
+  TRACE_LEAD     seconds before the stop the trace-event commands start (needs TRACE_EVENTS)    (none)
+  TRACE_CAP_MB   MB (10^6 bytes) of trace.log after which every event is turned off      (1000)
 Evidence: files.txt, known.txt, boot.txt, fsck.txt, frames/ and fb-console.txt, result.json metrics;
 with the settings above also monitor.txt, guest-before.txt and guest-load-stop.txt.
 """
@@ -84,12 +91,13 @@ from _solaris_fb import (MAINTENANCE, Frames, ask, prom_type, record, serial_log
 DEFAULTS = {**BASE_DEFAULTS, "VGA": "none", "BOOT": "c", "NO_CD": "1", "STEP": "", "METHOD": "", "LOAD": "",
             "ROOT_PASSWORD": "", "SETTLE": "60", "KNOWN_FILES": "15", "KNOWN": "", "PRE": "", "INODES": "", "REPAIR": "",
             "OPENWIN": "", "WRITES": "", "LOAD_STOP": "", "FRAMES_BEFORE": "", "FRAMES_LIMIT": "", "SNAPSHOTS": "",
-            "END_AT_RESET": "", "FREE_FLOOR_GB": "", "RUN_ID": "", "ARM": "", "BASE": "", "SNAP_LEAD": ""}
+            "END_AT_RESET": "", "FREE_FLOOR_GB": "", "RUN_ID": "", "ARM": "", "BASE": "", "SNAP_LEAD": "",
+            "TRACE_EVENTS": "", "TRACE_ON": "", "TRACE_LEAD": "", "TRACE_CAP_MB": ""}
 LOAD_PARTS = "/usr/bin/vi /usr/bin/ksh"  # what each file of the write loop holds
 # the write loop and the cat it runs, in `ps -ef` (the brackets keep the grep itself out)
 PS_LOAD = "ps -ef | egrep '[w]shload|[c]at /usr/bin/vi'"
 STOP_ONLY = ("OPENWIN", "WRITES", "LOAD_STOP", "FRAMES_BEFORE", "FRAMES_LIMIT", "SNAPSHOTS", "END_AT_RESET",
-             "SNAP_LEAD")
+             "SNAP_LEAD", "TRACE_EVENTS", "TRACE_ON", "TRACE_LEAD", "TRACE_CAP_MB")
 PRE_BOOT = {}  # run data taken in qemu_args, before QEMU starts; run() puts it into the metrics
 SNAP_LEAD = 25  # default: guest-before.txt starts this long before the stop
 MONITOR_LEAD = 3  # the "before the stop" monitor views, screenshot and superblocks start this long before it
@@ -152,7 +160,25 @@ def settings(v):
             raise SystemExit(f"SNAP_LEAD={s['snap_lead']:g} can't be more than SETTLE={settle}")
         if s["load_stop"] is not None and s["snap_lead"] <= s["load_stop"]:
             raise SystemExit(f"SNAP_LEAD={s['snap_lead']:g} must be more than LOAD_STOP={v['LOAD_STOP']}")
-    s["recorded"] = bool(s["load_stop"] is not None or s["frames_before"] is not None or v.get("FRAMES_LIMIT")
+    events = [e for e in v.get("TRACE_EVENTS", "").split(",") if e]
+    if events:
+        bad = [e for e in events if not re.fullmatch(r"[a-z0-9_]+", e)]
+        if bad:
+            raise SystemExit(f"TRACE_EVENTS: exact event names only: {', '.join(bad)}")
+        if v.get("TRACE"):
+            raise SystemExit("TRACE_EVENTS and TRACE: one or the other")
+        if v.get("TRACE_ON", "") not in ("0", "1"):
+            raise SystemExit("TRACE_EVENTS needs TRACE_ON=1 (traced) or 0 (untraced)")
+        lead = _number(v, "TRACE_LEAD", 0, above=True)
+        if lead is None or lead > settle:
+            raise SystemExit("TRACE_EVENTS needs TRACE_LEAD, more than 0 and at most SETTLE")
+        s["trace"] = {"events": events, "on": v["TRACE_ON"] == "1", "lead": lead,
+                      "cap": (_number(v, "TRACE_CAP_MB", 0, above=True) or 1000) * 1e6}
+    elif v.get("TRACE_ON") or v.get("TRACE_LEAD") or v.get("TRACE_CAP_MB"):
+        raise SystemExit("TRACE_ON, TRACE_LEAD and TRACE_CAP_MB need TRACE_EVENTS")
+    else:
+        s["trace"] = None
+    s["recorded"] = bool(s["trace"] or s["load_stop"] is not None or s["frames_before"] is not None or v.get("FRAMES_LIMIT")
                          or s["snapshots"] or s["end_at_reset"] or s["run_data"])
     return s
 
@@ -167,6 +193,8 @@ def qemu_args(v, out):
     s = settings(v)
     v["CONSOLE"] = "fb" if v["STEP"] == "stop" else "serial"
     args = sparc32_args(v, out)
+    if s["trace"]:
+        args += ["-msg", "timestamp=on", "-D", os.path.join(out, "trace.log")]
     if s["run_data"]:
         PRE_BOOT.clear()
         PRE_BOOT.update(pre_boot_data(v))
@@ -482,6 +510,8 @@ def plan_stop(m, v, s, mounts, t_stop):
             mark("frames", tf, time.time())
             m.metrics["frames_start_s"] = tl["frames"]["start_s"]
         at(tf, start_frames)
+    if s["trace"]:
+        start_trace(m, s["trace"], t_stop, mark)
     tb = t_stop - MONITOR_LEAD
 
     def before():
@@ -508,6 +538,47 @@ def plan_stop(m, v, s, mounts, t_stop):
         fn()
         mark(step, planned, start, time.time())
     return holder, before_thread
+
+
+def start_trace(m, tr, t_stop, mark):
+    """At TRACE_LEAD before the stop: `trace-event <name> on` (or off, untraced) for every event, then a
+    watcher that turns every event off once trace.log reaches the cap. Both groups send the same commands."""
+    tt = t_stop - tr["lead"]
+    word = "on" if tr["on"] else "off"
+    info = m.metrics["trace"] = {"on": tr["on"], "events": len(tr["events"]), "lead_s": tr["lead"],
+                                 "cap_bytes": int(tr["cap"])}
+    log = os.path.join(m.out, "trace.log")
+
+    def go():
+        start = time.time()
+        errors = []
+        for ev in tr["events"]:
+            try:
+                out = m.hmp(f"trace-event {ev} {word}")
+                if out.strip():
+                    errors.append(f"{ev}: {out.strip()[:200]}")
+            except Exception as e:  # recorded; the stop goes on
+                errors.append(f"{ev}: {type(e).__name__}: {e}")
+        mark("trace", tt, start, time.time())
+        info["commands_s"] = round(time.time() - start, 2)
+        if errors:
+            info["errors"] = errors
+        while True:
+            time.sleep(0.5)
+            try:
+                size = os.path.getsize(log)
+            except OSError:
+                return
+            if size >= tr["cap"]:
+                try:
+                    m.hmp("trace-event * off")
+                    info["capped_at_s"] = round(m.elapsed(), 1)
+                except Exception as e:
+                    info["cap_error"] = f"{type(e).__name__}: {e}"
+                return
+            if getattr(m, "proc", None) is not None and m.proc.poll() is not None:
+                return
+    at(tt, go)
 
 
 def stop_a(m, v, events, s, frames, before=None):
@@ -740,3 +811,6 @@ def run(m, v):
                 r.setdefault("missing", []).append("pre_sha256: no PRE image")
             r["host_end"] = host_data(v)
     m.metrics["ufs_end"] = ufs_states(v["DISK"])
+    if v.get("TRACE_EVENTS") and "trace" in m.metrics:
+        log = os.path.join(m.out, "trace.log")
+        m.metrics["trace"]["bytes"] = os.path.getsize(log) if os.path.isfile(log) else None
