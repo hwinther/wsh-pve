@@ -192,6 +192,13 @@ rc=0
 (set -a && . "$CONF" && /usr/lib/wsh-wolf/wsh-wolf-run --has-vms) 2> /dev/null || rc=$?
 check "unit: the start condition skips the template's empty WOLF_VMIDS (exit $rc)" test "$rc" = 1
 
+# a Moonlight client's certificate (paired with the hand-made Wolf below) and another one (not
+# paired); server_fp needs one for the TLS handshake, also in the fresh checks
+for c in client other; do
+	openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj "/CN=NVIDIA GameStream Client" \
+		-keyout "$W/$c.key" -out "$W/$c.pem" 2> /dev/null
+done
+
 start_package_wolf "$OUT/wolf-fresh.log" 100
 if wolf_up "$W/fresh.xml"; then
 	pass "fresh: the package's Wolf answers serverinfo"
@@ -249,11 +256,6 @@ cat > /etc/default/wsh-wolf << 'EOF'
 WOLF_VMIDS="100"
 WOLF_HOSTNAME="pve-handmade"
 EOF
-# a Moonlight client's certificate (paired) and another one (not paired)
-for c in client other; do
-	openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj "/CN=NVIDIA GameStream Client" \
-		-keyout "$W/$c.key" -out "$W/$c.pem" 2> /dev/null
-done
 # the pairing as Wolf keeps it in its config; wolf-start's wolf-config.py keeps it when it writes
 # the config again
 {
