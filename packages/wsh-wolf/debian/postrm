@@ -1,0 +1,24 @@
+#!/bin/sh
+set -e
+
+case $1 in
+remove)
+	if [ -d /run/systemd/system ]; then
+		systemctl --system daemon-reload > /dev/null || true
+	fi
+	;;
+purge)
+	# The symlinks the postinst's deb-systemd-helper made (none while a hand-made unit was in
+	# the way), then the package's state and configuration: the paired clients, the server's
+	# certificate, the host uuid and the VMs and settings. Never the hand-made setup's files the
+	# state was migrated from (/etc/wolf, /etc/default/wsh-wolf), nor its unit.
+	if command -v deb-systemd-helper > /dev/null 2>&1; then
+		deb-systemd-helper purge wsh-wolf.service > /dev/null || true
+	fi
+	rm -rf /var/lib/wsh-wolf /etc/wsh-wolf
+	;;
+esac
+
+#DEBHELPER#
+
+exit 0

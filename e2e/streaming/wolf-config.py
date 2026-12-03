@@ -21,7 +21,10 @@ titled "<vmid>" alone, and named on stderr. A VM renamed later keeps its title u
 written again (Wolf's next start through wolf-start or wsh-wolf.service). Any other TITLE is used
 as it is.
 
-The clients Wolf paired (its [[paired_clients]] in an existing OUT) are kept.
+The clients Wolf paired (its [[paired_clients]] in an existing OUT) are kept, and so is the host's
+uuid (the uniqueid Moonlight clients know the host by): WOLF_UUID when it is set (also empty),
+else the uuid of an existing OUT, else none (Wolf then reports an empty uniqueid, as it always did
+for wolf-start's configurations).
 
 --check (wolf-start runs it before Wolf): whether each app's bus lets this process in. A bus that
 refuses it (the socket's directory closed to its uid, or dbus-daemon dropping the connection right
@@ -56,6 +59,10 @@ Environment:
   ASPECT        stretch (default): the picture fills the client's; keep: its aspect ratio is
                 kept, with black borders (a 4:3 guest on a 16:9 client)
   SRC_PROPS     more properties for qemudbussrc (e.g. shared-map=false, render-node=...)
+  WOLF_UUID     the host's uuid to write (the wsh-wolf package keeps it in /var/lib/wsh-wolf/uuid);
+                unset: the existing OUT's, if it has one
+  WOLF_INPUT_BRIDGE  the runner's command (default wolf-input-bridge, found on Wolf's PATH; the
+                wsh-wolf package's is /usr/lib/wsh-wolf/wolf-input-bridge)
 """
 
 import errno
@@ -477,6 +484,23 @@ def toml_value(v):
     raise ValueError(f"can't write {v!r}")
 
 
+def existing_uuid(path):
+    """the uuid of an existing config (None without one: no file, not TOML or no uuid key)"""
+    try:
+        with open(path, "rb") as f:
+            uuid = tomllib.load(f).get("uuid")
+    except (OSError, tomllib.TOMLDecodeError):
+        return None
+    return uuid if isinstance(uuid, str) else None
+
+
+def host_uuid(env, path):
+    """the uuid to write: WOLF_UUID when set (also empty), else the existing config's (or None)"""
+    if "WOLF_UUID" in env:
+        return env["WOLF_UUID"].strip()
+    return existing_uuid(path)
+
+
 def paired_clients(path):
     """the [[paired_clients]] of an existing config (Wolf writes them there when a client pairs),
     as TOML, so writing the config again keeps the pairings"""
@@ -505,6 +529,7 @@ def main():
         return 2
     defaults = open(sys.argv[1]).read()
     keep = paired_clients(sys.argv[2])
+    uuid = host_uuid(os.environ, sys.argv[2])
     start = defaults.find("[gstreamer]")
     end = defaults.rfind(")for_c++_include")
     if start < 0:
@@ -517,6 +542,7 @@ def main():
     out = [
         '# Written by wolf-config.py: PVE VMs\' D-Bus displays as Moonlight apps',
         f"hostname = {toml_str(hostname)}",
+        *([] if uuid is None else [f"uuid = {toml_str(uuid)}"]),
         "config_version = 7",
         *([] if keep else ["paired_clients = []"]),
         "",
@@ -525,6 +551,7 @@ def main():
         "",
     ]
     log = f" --log {os.environ['BRIDGE_LOG']}" if os.environ.get("BRIDGE_LOG") else ""
+    bridge = os.environ.get("WOLF_INPUT_BRIDGE") or "wolf-input-bridge"
     encoder = os.environ.get("H264_ENCODER", "auto")
     src_props = f" {os.environ['SRC_PROPS']}" if os.environ.get("SRC_PROPS") else ""
     if encoder != "auto" and encoder not in H264:
@@ -572,7 +599,7 @@ def main():
             "",
             "[profiles.apps.runner]",
             'type = "process"',
-            f"run_cmd = {toml_str('wolf-input-bridge --address ' + address + log)}",
+            f"run_cmd = {toml_str(bridge + ' --address ' + address + log)}",
             "",
             "[profiles.apps.video]",
             f"source = {toml_str(f'qemudbussrc address={address}{reconnect}{src_props} ! {repeat}')}",

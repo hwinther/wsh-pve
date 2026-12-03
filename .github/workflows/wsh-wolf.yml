@@ -7,10 +7,12 @@ name: wsh-wolf package
 # disconnected, so the build itself fetches nothing. Its version comes from git
 # (packages/wsh-wolf/version.sh, <Wolf release>+git<date>.<sha7>.wsh<N>).
 #
-# Pull requests (and by hand): build and lintian, then packages/wsh-wolf/test.sh in a clean
-# Debian 13 (the libraries are found, the interpipe elements load from the private plugin path),
-# and a second build of the same commit compared with the first (a report, not a check). Nothing is
-# published yet: the release jobs and the apt repository come with the package's scripts and unit.
+# Pull requests (and by hand): the state script's tests and shellcheck (no build), build and
+# lintian, then packages/wsh-wolf/test.sh in a clean Debian 13 (the libraries are found, the
+# interpipe elements load from the private plugin path; install, migration of a hand-made Wolf
+# setup with a paired client, Wolf run as the unit runs it, upgrade, purge), and a second build of
+# the same commit compared with the first (a report, not a check). Nothing is published yet: the
+# release jobs and the apt repository are a later slice (ROADMAP, Streaming panel, phase 3).
 
 on:
   workflow_dispatch:
@@ -20,6 +22,14 @@ on:
     paths:
       - "packages/wsh-wolf/**"
       - "e2e/streaming/wolf-no-compositor.patch"
+      # the scripts the package installs (build.sh copies them), and those test.sh's hand-made
+      # setup uses
+      - "e2e/streaming/wolf-config.py"
+      - "e2e/streaming/wolf-input-bridge"
+      - "e2e/streaming/wolf-pair"
+      - "e2e/streaming/wolf-start"
+      - "e2e/streaming/wsh-wolf.service"
+      - "e2e/streaming/tests/**"
       - ".github/workflows/wsh-wolf.yml"
 
 permissions: {}
@@ -30,6 +40,32 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  state:
+    name: State script and shellcheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: shellcheck
+        run: |
+          shellcheck --version
+          shellcheck -s sh packages/wsh-wolf/build.sh packages/wsh-wolf/test.sh packages/wsh-wolf/test-state.sh \
+            packages/wsh-wolf/scripts/wsh-wolf-run packages/wsh-wolf/scripts/wsh-wolf-state \
+            packages/wsh-wolf/debian/postinst packages/wsh-wolf/debian/prerm packages/wsh-wolf/debian/postrm \
+            e2e/streaming/wolf-pair e2e/streaming/wolf-start
+
+      - name: wsh-wolf-state (migration, idempotency, upgrade, collisions)
+        run: sh packages/wsh-wolf/test-state.sh
+
+      - name: wolf-config.py unit tests
+        run: python3 -m unittest discover -s e2e/streaming/tests -v
+
   build:
     name: Build
     runs-on: ubuntu-latest
@@ -129,10 +165,10 @@ jobs:
           [ "$FIRST" = "$SECOND" ] || echo "::notice::the two wsh-wolf builds differ"
 
   test:
-    name: Test (libraries, interpipe, configuration)
+    name: Test (libraries, interpipe, install, migration, Wolf, purge)
     needs: [build]
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     permissions:
       contents: read
     steps:

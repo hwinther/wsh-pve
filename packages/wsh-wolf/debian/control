@@ -31,6 +31,14 @@ Package: wsh-wolf
 Architecture: any
 Depends: ${misc:Depends},
          ${shlibs:Depends},
+         curl,
+         gstreamer1.0-plugins-base,
+         gstreamer1.0-plugins-good,
+         gstreamer1.0-plugins-ugly,
+         pulseaudio,
+         python3,
+Recommends: gstreamer1.0-tools,
+            wsh-gst-qemu-dbus,
 Description: Wolf, a Moonlight streaming server, for a Proxmox VE container
  Wolf from Games on Whales: a server for Moonlight clients (the GameStream
  protocol) that streams GStreamer pipelines, built for the streaming container
@@ -43,5 +51,10 @@ Description: Wolf, a Moonlight streaming server, for a Proxmox VE container
  /usr/lib/wsh-wolf/gstreamer-1.0, and Wolf's default configuration is in
  /usr/share/wsh-wolf.
  .
- This first version holds Wolf only: the scripts and the unit that run it in
- the container come in a later version.
+ The unit wsh-wolf.service runs Wolf with one Moonlight app per VM listed in
+ /etc/wsh-wolf/wsh-wolf.conf; Wolf's state (paired clients, the server's
+ certificate, the host's uuid) is in /var/lib/wsh-wolf. The first installation
+ copies a hand-made Wolf setup of the container (/etc/wolf/cfg and
+ /etc/default/wsh-wolf) into those places, so that paired clients stay paired,
+ and leaves the originals as they are; while that setup's own unit or Wolf is
+ still there, the package's unit is neither enabled nor started.

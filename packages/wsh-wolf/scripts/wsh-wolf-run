@@ -1,0 +1,95 @@
+#!/bin/sh
+# wsh-wolf-run [--has-vms]: wsh-wolf.service's ExecStart: PulseAudio and Wolf with one Moonlight
+# app per VM in WOLF_VMIDS (/etc/wsh-wolf/wsh-wolf.conf, the unit's EnvironmentFile), titled
+# "<vmid> <name>" (wolf-config.py). With --has-vms (the unit's ExecCondition): exit 0 when
+# WOLF_VMIDS names a VM, 1 when it is empty (systemd then skips the start, the unit isn't failed),
+# 255 when it holds something that isn't a VM id.
+#
+# Wolf's state is the package's, in STATE_DIRECTORY (/var/lib/wsh-wolf): config.toml (written
+# again at each start from Wolf's defaults in /usr/share/wsh-wolf, keeping the clients Wolf paired
+# and the uuid), key.pem and cert.pem (the server's certificate, which paired clients pinned; Wolf
+# makes them at its first start), uuid (the host's uniqueid in Moonlight, made or migrated by the
+# postinst, see wsh-wolf-state) and apps/ (HOST_APPS_STATE_FOLDER). Its sockets and GStreamer's
+# registry are in RUNTIME_DIRECTORY (/run/wsh-wolf); Wolf's API socket is /run/wsh-wolf/wolf.sock.
+# Only the package's own scripts are used (/usr/lib/wsh-wolf, PATH without /usr/local), never the
+# hand-made copies a streaming container may have in /usr/local/bin.
+set -eu
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+LIB=/usr/lib/wsh-wolf
+SHARE=/usr/share/wsh-wolf
+CONF=/etc/wsh-wolf/wsh-wolf.conf
+STATE=${STATE_DIRECTORY:-/var/lib/wsh-wolf}
+export XDG_RUNTIME_DIR="${RUNTIME_DIRECTORY:-/run/wsh-wolf}"
+BUS_DIR=${BUS_DIR:-/srv/wsh-dbus-display}
+
+has_vms_only=
+case ${1:-} in
+--has-vms) has_vms_only=1 ;;
+'') ;;
+*) echo "usage: wsh-wolf-run [--has-vms]" >&2; exit 2 ;;
+esac
+
+# shellcheck disable=SC2086 # WOLF_VMIDS is words
+set -- ${WOLF_VMIDS:-}
+for vmid in "$@"; do
+	case $vmid in
+	*[!0-9]*)
+		echo "wsh-wolf: '$vmid' in WOLF_VMIDS ($CONF) isn't a VM id" >&2
+		exit 255
+		;;
+	esac
+done
+if [ $# = 0 ]; then
+	echo "wsh-wolf: no VMs in WOLF_VMIDS ($CONF): Wolf isn't started" >&2
+	[ -n "$has_vms_only" ] && exit 1
+	exit 2
+fi
+[ -z "$has_vms_only" ] || exit 0
+
+mkdir -p "$STATE/apps" "$XDG_RUNTIME_DIR"
+# The postinst made the uuid (or kept the hand-made setup's); one that was removed is made again,
+# and paired clients then see a new host
+if [ ! -f "$STATE/uuid" ]; then
+	cat /proc/sys/kernel/random/uuid > "$STATE/uuid.new"
+	mv "$STATE/uuid.new" "$STATE/uuid"
+	echo "wsh-wolf: no $STATE/uuid: made a new one (Moonlight clients see a new host)" >&2
+fi
+WOLF_UUID=$(cat "$STATE/uuid")
+export WOLF_UUID
+
+# VMID=address: wolf-config.py titles the app "<vmid> <name>" from the VM's bus
+apps=
+for vmid in "$@"; do
+	apps="$apps $vmid=unix:path=$BUS_DIR/$vmid.sock"
+done
+# A VM's bus that refuses this container (an unprivileged container's root without the VM's
+# dbus-display-uids) is named with the fix; the other VMs still stream, so only a warning
+# shellcheck disable=SC2086 # $apps is words without spaces
+"$LIB/wolf-config.py" --check $apps || true
+
+# Wolf won't start without a PulseAudio server to connect to (its apps here don't use it)
+pulseaudio --check 2> /dev/null ||
+	pulseaudio --daemonize=yes --exit-idle-time=-1 --log-target=syslog || true
+# GStreamer's CUDA elements (SCALER=cuda) compile their kernels with NVIDIA's runtime compiler;
+# Debian's libnvrtc12 has no libnvrtc.so link
+if [ -z "${GST_CUDA_NVRTC_LIBNAME:-}" ]; then
+	for lib in /usr/lib/x86_64-linux-gnu/libnvrtc.so.1[0-9]*; do
+		[ -e "$lib" ] || continue
+		case ${lib##*/} in libnvrtc.so.[0-9][0-9]) export GST_CUDA_NVRTC_LIBNAME="${lib##*/}" ;; esac
+	done
+fi
+# A registry made again at each boot (the CUDA elements are only there when the GPU and libnvrtc
+# were found at the scan); the interpipe elements Wolf's pipelines use are on the package's
+# private plugin path
+export GST_REGISTRY="$XDG_RUNTIME_DIR/gstreamer-registry.bin"
+export GST_PLUGIN_PATH="$LIB/gstreamer-1.0${GST_PLUGIN_PATH:+:$GST_PLUGIN_PATH}"
+
+# shellcheck disable=SC2086 # $apps is words without spaces
+WOLF_INPUT_BRIDGE="$LIB/wolf-input-bridge" "$LIB/wolf-config.py" "$SHARE/config.include.toml" \
+	"$STATE/config.toml" $apps
+export WOLF_CFG_FILE="$STATE/config.toml" WOLF_PRIVATE_KEY_FILE="$STATE/key.pem" \
+	WOLF_PRIVATE_CERT_FILE="$STATE/cert.pem" WOLF_USE_ZERO_COPY=FALSE \
+	WOLF_LOG_LEVEL="${WOLF_LOG_LEVEL:-INFO}" WOLF_DOCKER_SOCKET=/nonexistent/docker.sock \
+	HOST_APPS_STATE_FOLDER="$STATE/apps"
+echo "wsh-wolf: starting Wolf, apps:$apps"
+exec "$LIB/wolf"

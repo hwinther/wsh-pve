@@ -1,0 +1,216 @@
+#!/bin/sh
+# wsh-wolf-state init | shadowed | foreign-wolf | collision: the wsh-wolf package's state, for its
+# maintainer scripts (and its tests).
+#
+#   init          Makes the package's state the first time the package is configured, and keeps
+#                 it untouched after that (upgrades, a reinstall after a remove): the state exists
+#                 once /var/lib/wsh-wolf/uuid does, which is written last. The first time, a
+#                 hand-made Wolf setup (e2e/streaming's wolf-start: /etc/wolf/cfg and
+#                 /etc/default/wsh-wolf) is migrated by copying, never moving or deleting:
+#                   /etc/wolf/cfg/config.toml   -> /var/lib/wsh-wolf/config.toml (paired clients)
+#                   /etc/wolf/cfg/key.pem       -> /var/lib/wsh-wolf/key.pem   (the server's
+#                   /etc/wolf/cfg/cert.pem      -> /var/lib/wsh-wolf/cert.pem   certificate)
+#                   /etc/default/wsh-wolf       -> /etc/wsh-wolf/wsh-wolf.conf (VMs, settings)
+#                 A file already at its destination is kept. The host's uuid (the uniqueid
+#                 Moonlight clients know the host by) is the migrated config.toml's: wolf-start's
+#                 configurations have none, so Wolf served an empty one, and that empty uuid is
+#                 kept so that paired clients still know the host. Without a hand-made setup the
+#                 uuid is a new random one and wsh-wolf.conf is the template (no VMs). What was
+#                 done is printed and appended to /var/lib/wsh-wolf/migration.log. Running it again
+#                 changes nothing.
+#   shadowed      Exit 0, saying why, when /etc/systemd/system/wsh-wolf.service is there: the
+#                 hand-made unit of the same name (or an admin's copy, or a mask), which systemd
+#                 takes instead of the package's /usr/lib/systemd/system/wsh-wolf.service.
+#   foreign-wolf  Exit 0, naming it, when a Wolf process runs that isn't the package's
+#                 /usr/lib/wsh-wolf/wolf (wolf-start's /usr/local/bin/wolf, which holds Wolf's
+#                 ports).
+#   collision     shadowed or foreign-wolf, with what to do to switch to the package's Wolf: the
+#                 postinst then neither enables nor starts wsh-wolf.service.
+#
+# For tests: ROOT stands for / (default empty), PROC for /proc, SHARE for /usr/share/wsh-wolf.
+set -eu
+ROOT=${ROOT:-}
+PROC=${PROC:-/proc}
+SHARE=${SHARE:-/usr/share/wsh-wolf}
+STATE=$ROOT/var/lib/wsh-wolf
+ETC=$ROOT/etc/wsh-wolf
+CONF=$ETC/wsh-wolf.conf
+OLD_CFG=$ROOT/etc/wolf/cfg
+OLD_DEFAULTS=$ROOT/etc/default/wsh-wolf
+UNIT_OVERRIDE=$ROOT/etc/systemd/system/wsh-wolf.service
+OUR_WOLF=/usr/lib/wsh-wolf/wolf
+
+log() {
+	echo "wsh-wolf: $*"
+	[ ! -d "$STATE" ] || echo "$(date -u '+%Y-%m-%dT%H:%M:%SZ') $*" >> "$STATE/migration.log"
+}
+
+die() {
+	echo "wsh-wolf: $*" >&2
+	exit 1
+}
+
+# copy SRC to DST (mode, owner and times kept) through DST.new, so that an interrupted copy is
+# never taken for a finished one
+copy() {
+	cp -p "$1" "$2.new"
+	mv "$2.new" "$2"
+}
+
+# the uuid in a Wolf config.toml: printed, exit 0; no uuid key: exit 1; unreadable: exit 2
+config_uuid() {
+	python3 - "$1" << 'EOF'
+import sys
+import tomllib
+
+try:
+    with open(sys.argv[1], "rb") as f:
+        uuid = tomllib.load(f).get("uuid")
+except (OSError, tomllib.TOMLDecodeError) as e:
+    print(e, file=sys.stderr)
+    sys.exit(2)
+if not isinstance(uuid, str):
+    sys.exit(1)
+print(uuid)
+EOF
+}
+
+new_uuid() {
+	if [ -r /proc/sys/kernel/random/uuid ]; then
+		cat /proc/sys/kernel/random/uuid
+	else
+		python3 -c 'import uuid; print(uuid.uuid4())'
+	fi
+}
+
+init() {
+	if [ -f "$STATE/uuid" ]; then
+		echo "wsh-wolf: keeping the state in $STATE (host uuid '$(cat "$STATE/uuid")')"
+		return 0
+	fi
+	mkdir -p "$STATE" "$ETC"
+	chmod 0700 "$STATE"
+	migrated=
+	for f in config.toml key.pem cert.pem; do
+		[ -f "$OLD_CFG/$f" ] || continue
+		migrated=1
+		if [ -e "$STATE/$f" ]; then
+			log "kept $STATE/$f (already there; $OLD_CFG/$f not copied)"
+		else
+			copy "$OLD_CFG/$f" "$STATE/$f"
+			log "copied $OLD_CFG/$f to $STATE/$f"
+		fi
+	done
+	if [ -f "$OLD_DEFAULTS" ]; then
+		migrated=1
+		if [ -e "$CONF" ]; then
+			log "kept $CONF (already there; $OLD_DEFAULTS not copied)"
+		else
+			{
+				echo "# Copied by the wsh-wolf package from $OLD_DEFAULTS (written by wolf-start) on"
+				echo "# $(date -u '+%Y-%m-%d'). The settings: /usr/share/wsh-wolf/wsh-wolf.conf"
+				cat "$OLD_DEFAULTS"
+			} > "$CONF.new"
+			chmod 0644 "$CONF.new"
+			mv "$CONF.new" "$CONF"
+			log "copied the VMs and settings of $OLD_DEFAULTS to $CONF"
+		fi
+	fi
+	if [ ! -e "$CONF" ]; then
+		cp "$SHARE/wsh-wolf.conf" "$CONF.new"
+		chmod 0644 "$CONF.new"
+		mv "$CONF.new" "$CONF"
+		log "wrote $CONF from the template (no VMs yet: set WOLF_VMIDS)"
+	fi
+
+	if [ -f "$STATE/config.toml" ]; then
+		rc=0
+		uuid=$(config_uuid "$STATE/config.toml") || rc=$?
+		case $rc in
+		0) log "kept the host uuid '$uuid' of $STATE/config.toml" ;;
+		1)
+			uuid=
+			log "kept the host's empty uuid: $STATE/config.toml has none (wolf-config.py of the" \
+				"hand-made setup wrote none), so Wolf reported an empty uniqueid, by which the" \
+				"paired Moonlight clients know this host"
+			;;
+		*) die "can't read $STATE/config.toml (above): fix or remove it, then run dpkg --configure -a" ;;
+		esac
+	else
+		uuid=$(new_uuid)
+		log "made a new host uuid '$uuid'"
+	fi
+	printf '%s\n' "$uuid" > "$STATE/uuid.new"
+	chmod 0644 "$STATE/uuid.new"
+	mv "$STATE/uuid.new" "$STATE/uuid"
+	if [ -n "$migrated" ]; then
+		log "migrated the hand-made Wolf setup; its files ($OLD_CFG, $OLD_DEFAULTS) are left as they were"
+	fi
+}
+
+shadowed() {
+	if [ -L "$UNIT_OVERRIDE" ] && [ "$(readlink "$UNIT_OVERRIDE")" = /dev/null ]; then
+		echo "wsh-wolf.service is masked ($UNIT_OVERRIDE)"
+		return 0
+	fi
+	if [ -e "$UNIT_OVERRIDE" ] || [ -L "$UNIT_OVERRIDE" ]; then
+		if grep -q wolf-start "$UNIT_OVERRIDE" 2> /dev/null; then
+			echo "the hand-made wsh-wolf.service ($UNIT_OVERRIDE, wolf-start's) is used instead of the package's"
+		else
+			echo "$UNIT_OVERRIDE is used instead of the package's wsh-wolf.service"
+		fi
+		return 0
+	fi
+	return 1
+}
+
+foreign_wolf() {
+	for d in "$PROC"/[0-9]*; do
+		[ "$(cat "$d/comm" 2> /dev/null)" = wolf ] || continue
+		# a zombie (killed, not reaped yet) holds nothing
+		case $(sed -n 's/^State:[[:space:]]*\([A-Za-z]\).*/\1/p' "$d/status" 2> /dev/null) in
+		Z | X) continue ;;
+		esac
+		exe=$(readlink "$d/exe" 2> /dev/null) || exe="an unknown executable"
+		case $exe in
+		"$OUR_WOLF" | "$OUR_WOLF (deleted)") continue ;;
+		esac
+		echo "a Wolf that isn't the package's runs (pid ${d##*/}, $exe)"
+		return 0
+	done
+	return 1
+}
+
+collision() {
+	if reason=$(shadowed); then
+		echo "wsh-wolf: not enabling or starting wsh-wolf.service: $reason."
+		case $reason in
+		*masked*)
+			echo "wsh-wolf: to use it: systemctl unmask wsh-wolf.service && systemctl enable --now wsh-wolf.service"
+			return 0
+			;;
+		esac
+		echo "wsh-wolf: the package's Wolf uses $ROOT/var/lib/wsh-wolf and $CONF; to switch to it:"
+		echo "  wolf-start --stop   # the hand-made Wolf, if it is wolf-start's"
+		echo "  mv $UNIT_OVERRIDE $UNIT_OVERRIDE.hand-made"
+		echo "  systemctl daemon-reload && systemctl enable --now wsh-wolf.service"
+		return 0
+	fi
+	if reason=$(foreign_wolf); then
+		echo "wsh-wolf: not enabling or starting wsh-wolf.service: $reason."
+		echo "wsh-wolf: stop it (wolf-start --stop), then: systemctl enable --now wsh-wolf.service"
+		return 0
+	fi
+	return 1
+}
+
+case ${1:-} in
+init) init ;;
+shadowed) shadowed ;;
+foreign-wolf) foreign_wolf ;;
+collision) collision ;;
+*)
+	echo "usage: wsh-wolf-state init | shadowed | foreign-wolf | collision" >&2
+	exit 2
+	;;
+esac

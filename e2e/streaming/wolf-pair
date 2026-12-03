@@ -5,9 +5,14 @@
 set -eu
 PIN=${1:?usage: wolf-pair PIN [SECONDS]}
 SECS=${2:-60}
-# wolf-start's socket: /run/wolf, not the caller's XDG_RUNTIME_DIR (`pct exec` passes the node
-# shell's /run/user/0 on, where there is no Wolf)
-SOCK=${WOLF_SOCKET_PATH:-/run/wolf/wolf.sock}
+# The wsh-wolf package's socket (/run/wsh-wolf) if it is there, else wolf-start's (/run/wolf), not
+# the caller's XDG_RUNTIME_DIR (`pct exec` passes the node shell's /run/user/0 on, where there is no
+# Wolf)
+SOCK=${WOLF_SOCKET_PATH:-}
+if [ -z "$SOCK" ]; then
+	SOCK=/run/wolf/wolf.sock
+	[ ! -S /run/wsh-wolf/wolf.sock ] || SOCK=/run/wsh-wolf/wolf.sock
+fi
 i=0
 while :; do
 	secret=$(curl -fsS --unix-socket "$SOCK" http://localhost/api/v1/pair/pending 2> /dev/null |

@@ -1,0 +1,15 @@
+#!/bin/sh
+set -e
+
+# The package's Wolf stops on a remove (an upgrade restarts it from the postinst instead). Not
+# when /etc/systemd/system/wsh-wolf.service is there: the unit of that name is then the hand-made
+# Wolf's, which is not this package's to stop.
+if [ -z "${DPKG_ROOT:-}" ] && [ "$1" = remove ] && [ -d /run/systemd/system ]; then
+	if ! /usr/lib/wsh-wolf/wsh-wolf-state shadowed > /dev/null; then
+		deb-systemd-invoke stop wsh-wolf.service > /dev/null || true
+	fi
+fi
+
+#DEBHELPER#
+
+exit 0

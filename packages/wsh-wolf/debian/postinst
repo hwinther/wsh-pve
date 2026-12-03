@@ -1,0 +1,40 @@
+#!/bin/sh
+set -e
+
+UNIT=wsh-wolf.service
+
+case $1 in
+configure | abort-upgrade | abort-deconfigure | abort-remove)
+	# The state, made (or migrated from a hand-made Wolf setup) the first time, kept after that
+	/usr/lib/wsh-wolf/wsh-wolf-state init
+
+	# The unit is enabled and started (restarted on an upgrade) like debhelper's own snippets do,
+	# unless a hand-made Wolf is in the way: its unit of the same name in /etc/systemd/system, or a
+	# Wolf process that isn't ours (wsh-wolf-state collision says which and how to switch). Without
+	# VMs in /etc/wsh-wolf/wsh-wolf.conf the unit's ExecCondition skips the start.
+	if /usr/lib/wsh-wolf/wsh-wolf-state collision; then
+		:
+	else
+		if command -v deb-systemd-helper > /dev/null; then
+			# was-enabled is true on a first install, so a new installation is enabled
+			if deb-systemd-helper --quiet was-enabled "$UNIT"; then
+				deb-systemd-helper enable "$UNIT" > /dev/null || true
+			else
+				deb-systemd-helper update-state "$UNIT" > /dev/null || true
+			fi
+		fi
+		if [ -z "${DPKG_ROOT:-}" ] && [ -d /run/systemd/system ]; then
+			systemctl --system daemon-reload > /dev/null || true
+			if [ -n "$2" ]; then
+				deb-systemd-invoke restart "$UNIT" > /dev/null || true
+			else
+				deb-systemd-invoke start "$UNIT" > /dev/null || true
+			fi
+		fi
+	fi
+	;;
+esac
+
+#DEBHELPER#
+
+exit 0

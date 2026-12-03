@@ -91,9 +91,11 @@ Copyright: Meta Platforms, Inc. and affiliates
 License: BSD-3-Clause
 Comment: zstd is dual-licensed (BSD-3-Clause or GPL-2.0); it is used here under BSD-3-Clause.
 
-Files: debian/*
+Files: debian/* scripts/*
 Copyright: 2026 WsHosting ENK
 License: GPL-3
+Comment: scripts/ holds the package's own scripts and e2e/streaming's wolf-config.py,
+ wolf-input-bridge and wolf-pair, all from wsh-pve.
 
 License: MIT
  Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
