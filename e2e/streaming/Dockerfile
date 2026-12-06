@@ -18,7 +18,7 @@
 #   client-build moonlight-embedded at MOONLIGHT_COMMIT (its moonlight-common-c submodule as
 #                pinned there) and wsh-moonlight-probe (moonlight-probe.c) on its libraries
 #   client       moonlight-embedded's `moonlight` (pairing), wsh-moonlight-probe and stream3d.py
-FROM debian:trixie@sha256:9c6e381421d0f48d1b8133e573f33c185ee16cbf505eda9c4a8a4791b25ea8a6 AS wolf-build
+FROM debian:trixie@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2 AS wolf-build
 ARG WOLF_COMMIT=db709cfd3f0f49dfd7d00495940119309692b535
 ARG MDNS_CPP_COMMIT=0d57ae3db73d94ab2e7ac0a799a9165c8a221c80
 ARG INTERPIPE_COMMIT=0c454917cb3cf4f2b2f2729f5f72a4dee072c7c9
@@ -69,7 +69,7 @@ RUN meson setup /build/interpipe --prefix=/usr -Denable-gtk-doc=false -Dtests=di
     && ninja -C /build/interpipe \
     && DESTDIR=/out meson install -C /build/interpipe
 
-FROM debian:trixie@sha256:9c6e381421d0f48d1b8133e573f33c185ee16cbf505eda9c4a8a4791b25ea8a6 AS client-build
+FROM debian:trixie@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2 AS client-build
 ARG MOONLIGHT_COMMIT=33142e58ebd576085a076f4ce24881d20b3c4ef5
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
@@ -93,7 +93,7 @@ RUN gcc -O2 -Wall -Wextra -Wno-unused-parameter -o /out/usr/local/bin/wsh-moonli
        -L/build/moonlight/libgamestream -lgamestream -lmoonlight-common \
        $(pkg-config --cflags --libs libavcodec libavutil libswscale opus) -lpthread -lm
 
-FROM debian:trixie@sha256:9c6e381421d0f48d1b8133e573f33c185ee16cbf505eda9c4a8a4791b25ea8a6 AS client
+FROM debian:trixie@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2 AS client
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
     && apt-get install --no-install-recommends --assume-yes ca-certificates libopus0 libexpat1 \
@@ -104,7 +104,7 @@ COPY --from=client-build /out/ /
 COPY --chmod=0755 stream3d.py /usr/local/bin/
 RUN ldconfig && moonlight --help > /dev/null 2>&1; ldd /usr/local/bin/moonlight /usr/local/bin/wsh-moonlight-probe | grep -v "=> /" | grep -q "not found" && exit 1 || true
 
-FROM debian:trixie@sha256:9c6e381421d0f48d1b8133e573f33c185ee16cbf505eda9c4a8a4791b25ea8a6 AS node
+FROM debian:trixie@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2 AS node
 ENV DEBIAN_FRONTEND=noninteractive
 COPY proxmox-archive-keyring-trixie.gpg /usr/share/keyrings/proxmox-archive-keyring.gpg
 COPY wsh-pve.gpg.key /tmp/wsh-pve.gpg.key
@@ -148,7 +148,7 @@ ENTRYPOINT ["/usr/local/bin/node.sh"]
 # can scale on the GPU), and the client for checks from inside the container, on systemd, with
 # wsh-wolf.service (enabled by the first `wolf-start VMID ...`). No QEMU: the VM runs on the node.
 # `docker export` of this image is the template.
-FROM debian:trixie@sha256:9c6e381421d0f48d1b8133e573f33c185ee16cbf505eda9c4a8a4791b25ea8a6 AS ct
+FROM debian:trixie@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2 AS ct
 ENV DEBIAN_FRONTEND=noninteractive
 COPY wsh-pve.gpg.key /tmp/wsh-pve.gpg.key
 RUN apt-get update \
