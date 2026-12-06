@@ -89,14 +89,24 @@ sha() { sha256sum "$1" | cut -d' ' -f1; }
 
 # Whether the build date in OpenBIOS image $1 (its banner: "Nov 16 2026 06:37") is within two days of
 # file $2, the QEMU binary of the same package. Appends to notes; sets status=no when it isn't.
+# OpenBIOS's Makefile.target passes date +'%b %e %Y %H:%M' through an unquoted echo, which collapses
+# the padding of %e: a build on the 1st to 9th of a month says "Dec 2 2026 23:16", so the day has one
+# or two digits. An image without a date that date(1) reads never counts as ours: `date -d ""` gives
+# today's midnight, which would pass for two days after any build.
 # shellcheck disable=SC2329
 check_built_with() {
     local image="$1" bin="$2" when ob_time pkg_time
-    when=$(grep -aoE '(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) [ 0-9][0-9] [0-9]{4} [0-9]{2}:[0-9]{2}' "$image" | head -n 1 || true)
-    ob_time=$(date -u -d "$when" +%s 2>/dev/null || echo 0)
-    pkg_time=$(stat -c %Y "$bin" 2>/dev/null || echo 0)
-    if [ "$ob_time" -eq 0 ] || [ "$pkg_time" -eq 0 ]; then
-        status=no notes+=("no build date in ${image##*/} or no ${bin##*/} to compare it with")
+    when=$(grep -aoE '(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) {1,2}[0-9]{1,2} [0-9]{4} [0-9]{2}:[0-9]{2}' "$image" | head -n 1 || true)
+    pkg_time=$(stat -c %Y "$bin" 2>/dev/null || true)
+    if [ -z "$when" ]; then
+        status=no notes+=("no build date in ${image##*/}")
+        return
+    fi
+    ob_time=$(date -u -d "$when" +%s 2>/dev/null || true)
+    if ! [[ "$ob_time" =~ ^[0-9]+$ ]] || [ "$ob_time" -eq 0 ]; then
+        status=no notes+=("unreadable build date '$when' in ${image##*/}")
+    elif ! [[ "$pkg_time" =~ ^[0-9]+$ ]] || [ "$pkg_time" -eq 0 ]; then
+        status=no notes+=("no ${bin##*/} to compare the build date of ${image##*/} with")
     elif [ $((pkg_time > ob_time ? pkg_time - ob_time : ob_time - pkg_time)) -gt $((2 * 86400)) ]; then
         status=no notes+=("${image##*/} built on $when, not with the package (QEMU's)")
     else
