@@ -128,7 +128,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Render badges
-        uses: hwinther/reusable-workflows/.github/actions/badges@9c35353ba10990931ef9a24642ff1d0ecf0b82f8 # v2.42.0
+        uses: hwinther/reusable-workflows/.github/actions/badges@cbbc76a3f65c54c8855aa785c6aba0841d3ae23b # v2.49.0
         with:
           quality_summary: ${{ steps.badge-data.outputs.summary }}
           custom: ${{ steps.badge-data.outputs.custom }}
