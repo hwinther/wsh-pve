@@ -306,6 +306,10 @@ SOL10_NET = {"NET": "user", "TIMEOUT": "1500",
 MATRICES["solaris10"] = [
     ("sol10-cd-sparc64", "sparc64-boot-cd.py", None, SOL10_DVD, {"GUEST": "solaris10", "MEM": "1024"}),
     ("sol10-disk-sparc64", "sparc64-boot-disk.py", SOL10_64, None, {"GUEST": "solaris10", "MEM": "1024", **SOL10_NET}),
+    # QMP set_link down and up 8 times at the installer's language menu (what qemu-server does when a
+    # running VM's bridge or VLAN tag changes): the console must answer after each. Hung after the
+    # first before pve-qemu wsh/0196 and wsh/0198
+    ("sol10-linktoggle-sparc64", "sparc64-link-toggle.py", None, SOL10_DVD, {"MEM": "1024"}),
 ]
 # The install itself (~80 min): not part of any scheduled run; needs --timeout 9000 (default 3600)
 MATRICES["solaris10-install"] = [

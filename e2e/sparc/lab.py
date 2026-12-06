@@ -73,7 +73,7 @@ class Qmp:
             if "event" not in msg:
                 return msg
 
-    def cmd(self, name, **args):
+    def cmd(self, name, /, **args):  # positional-only: set_link takes a "name" argument
         with self.lock:
             self.file.write(json.dumps({"execute": name, "arguments": args}).encode() + b"\n")
             self.file.flush()
@@ -797,7 +797,7 @@ class PveQmp:
         self.timeout = timeout
         self.lock = threading.Lock()
 
-    def cmd(self, name, **args):
+    def cmd(self, name, /, **args):  # positional-only: set_link takes a "name" argument
         end = time.time() + self.timeout
         with self.lock:
             while True:

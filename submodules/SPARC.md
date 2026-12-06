@@ -167,6 +167,10 @@ maintains the patches.
 | `0191-tests-qtest-test-the-MXCC-stream-registers-RDY-bit` | `sun4m-viking-diag-test` cases `stream/ss600mp`, `stream/ss10` and `stream/ss20` for 0190: a PROM built by the test fills the stream data registers, writes the destination register, reads it back, then the source register; the block reaches memory and comes back on every machine, both registers read the address with RDY on the SS-600MP and 0 on the SS-10 and SS-20; 10 cases in the test; the SS-600MP case fails without 0190 | ours | not in QEMU |
 | `0194-hw-audio-cs4231-read-back-the-index-register-I3` | I3 (right auxiliary #1 input) read 0 (marked write only in the original stub), so Solaris 8 and 9, which write `0x88` and check it, logged `audiocs0:Couldn't set value ... 0x00 0x88` at the first open. It reads back what was written, like the other registers; no new state (it was already stored, reset and migrated). No effect on the command time was measured, and none on the lost samples is shown ("Audio") | ours, on LEMU's CS4231 (0028); not sent to LEMU | not in QEMU (LEMU-origin code, not proposed) |
 | `0195-tests-qtest-test-reading-back-the-CS4231-s-I3` | `sun4m-cs4231-test` case `registers` for 0194: I2, I4 and I5 read back, I11 and I25 ignore writes, then I3 reads back with its neighbours unchanged, and a reset clears it; 11 cases in the test. Without 0194 it fails at I3, after the other checks, and the ten older cases pass | ours, on LEMU's CS4231; not sent to LEMU | not in QEMU |
+| `0196-hw-net-sunhme-show-the-MIF-interrupt-in-the-global-s` | A link change (QMP `set_link`, which qemu-server runs when a running VM's NIC gets another bridge or VLAN tag) sets the MIF status and, with the MIF interrupt unmasked, raises the sunhme's interrupt; the line counted MIFIRQ, but a read of the global status register returned only the stored bits and never showed it. Solaris 10's `hme` unmasks the MIF interrupt, found no cause, never read the MIF status that clears it, and after a run of such interrupts stopped clearing the request; the sabre, with its one request, then held back the serial console and the IDE controller for good. The read now shows MIFIRQ while the MIF status has an unmasked bit ("The hang after a NIC link change on sun4u") | ours | not fixed |
+| `0197-tests-qtest-test-the-sunhme-s-MIF-interrupt-on-a-lin` | `sun4u-sunhme-reset-test` cases `link-change-mif-irq` (set_link down and up with the MIF interrupt unmasked: the request, MIFIRQ in the global status, dropped by the MIF status read; fails without 0196) and `link-change-masked` (5 cases in all) | ours | not in QEMU |
+| `0198-hw-pci-host-sabre-keep-an-interrupt-state-per-ino` | The sabre kept one request until the guest cleared it, so one interrupt the guest didn't clear blocked every other (0135's Debian 13 case, Solaris 10 after a link change). Each ino now has its own state, as on the Psycho/Sabre: when the guest takes a vector (the CPU's new `ivec-taken` output, pulsed when the guest clears BUSY in its interrupt receive register) its ino is pending until cleared and the next ino may send; one vector is on its way at a time, as before. The inos take turns (the search started at ino 0, so a PCI line up again after every clear kept the console and the IDE out); a PCI clear register clears its own ino, not any of its slot; disabling an interrupt drops its pending state too; the CPU withdraws a lowered vector only if it is the one in its receive register. VMState `sabre` version 2 (adds the pending inos; version 1 streams still load) | ours | not fixed |
+| `0199-tests-qtest-test-the-sabre-s-interrupt-state-per-ino` | `sun4u-sabre-irq-test` cases `taken-sends-next`, `uncleared-blocks-only-itself`, `inos-take-turns` and `pci-disable-drops-pending` (9 cases in all; each fails without 0198); `console-after-both` now expects the console's request before the NIC's (in turn after ino 0x20) | ours | not in QEMU |
 
 The ESCC, cg3, SunOS idle, `%fsr` (0026) and CS4231 sound (0028-0029) patches are by Antoni Sawicki, from [LEMU](https://github.com/tenox7/lemu), a QEMU
 fork for vintage machines (GPLv2, like QEMU). LEMU states that its code won't be sent to QEMU, so we
@@ -6295,7 +6299,8 @@ updates the line. `wsh/0136` is the qtest (`sun4u-sunhme-reset-test`, 3 cases, t
 without 0135). The sabre's one-request-at-a-time model stays: any device that interrupts after its driver is
 gone can still hold back the others. Modelling the sabre's per-ino state as the hardware has it (and the
 CPU's NACK and the sabre's retry for a vector sent while the CPU is busy) would remove that, at the cost of a
-change in the sabre, the CPU's interrupt receive register and the migration stream; not attempted.
+change in the sabre, the CPU's interrupt receive register and the migration stream; not attempted then.
+Done since in `wsh/0198` ("The hang after a NIC link change on sun4u", below).
 **Results with the fix** (the same scenario, `qemu-system-sparc64` built from the series with 0135-0138,
 firmware from the published package; two more variants with frames sent to the guest from the host side
 every 2 ms through a `hostfwd` UDP port, so that one arrives after nearly every reset):
@@ -6316,6 +6321,75 @@ fixed runs traced with the sunhme events no NIC request was left uncleared after
 before (the known `qmp-test` `oob` failure), `sun4u-idle-test` 70/70 but over meson's 60 s timeout at that
 load (67 s alone), unrelated to these patches. Not run through PVE, and the original 9-boot power-off test
 was not repeated.
+
+
+### The hang after a NIC link change on sun4u (pve-qemu `wsh/0196`-`0199`, 2026-12-06)
+**Seen:** qemu-server runs QMP `set_link <net> off` and `on` when the bridge or the VLAN tag of a running
+VM's NIC changes (`qm set` on a running VM, the web UI's network edit). On sun4u with the sunhme, Solaris 10
+(the 1/13 DVD at its language menu, published pve-qemu-kvm 11.1.3-4+wsh41) hung after the first such
+change: the serial console and the IDE controller never got another interrupt, and only a reset brought
+the VM back. In the lab: hung at the first link change in 2 of 2 runs; the same boot without `set_link`
+answered at the menu 20 of 20 times.
+**Cause**, a chain of three:
+1. **sunhme** (`hw/net/sunhme.c`): a link change sets the MIF status register (to `0xffff`, the model doesn't
+   know the exact bits) and raises the interrupt when the MIF interrupt mask lets it through. Solaris's
+   `hme` unmasks it (Linux and NetBSD leave the reset mask, all masked). `sunhme_update_irq()` counts an
+   unmasked MIF bit as `MIFIRQ` (bit 23 of the global status) for the line, but a read of the global status
+   register returned only the stored bits, and `MIFIRQ` is never stored. The handler found no cause, never
+   read the MIF status (the read that clears it), and the line stayed up.
+2. **Solaris** claims nothing for that interrupt; after a run of unclaimed interrupts it stops clearing the
+   request (it leaves the ino pending, which on real hardware silences just that ino).
+3. **sabre** (`hw/pci-host/sabre.c`): it kept one request to the CPU and made the next only when the guest
+   cleared it (`wsh/0045` made PCI interrupts wait too, which they must as long as there is one request). So
+   the uncleared NIC request (ino 0x10) held back every other interrupt: the console (0x2b) and the IDE
+   controller (0x20). Before Solaris gave up, the NIC's line was up again after every clear, and the search
+   for the next request always started at ino 0, so the PCI inos won every time.
+**Fix:**
+- `wsh/0196`: a read of the global status register shows `MIFIRQ` while the MIF status has a bit its mask
+  doesn't mask (how the HME defines the bit). Solaris then reads the MIF status, the line drops and the
+  interrupt is claimed. `wsh/0197`: `sun4u-sunhme-reset-test` cases `link-change-mif-irq` and
+  `link-change-masked`.
+- `wsh/0198`: each ino has its own state, as on the Psycho/Sabre (idle, received, pending). The CPU gets an
+  output `ivec-taken`, pulsed when the guest clears BUSY in its interrupt receive register (every sun4u
+  guest does that as it takes the vector), wired to the sabre: the ino whose vector was taken becomes
+  pending and the next ino may send. A pending ino sends nothing until the guest writes its clear
+  register; one that is never cleared holds back only itself. One vector is still on its way at a time,
+  because QEMU's CPU drops a vector sent while BUSY is set where the hardware would NACK and the sabre
+  retry; a guest that clears a request without taking the vector (the qtests, which run no guest code) gets
+  the next one after the clear, as before. Also: the inos take turns (the search starts after the ino last
+  sent); a PCI clear register clears its own ino (it cleared any request of the ino's slot); disabling an
+  interrupt drops a pending request of it too (as `wsh/0137` does for the one on its way); and the CPU
+  withdraws a vector the sabre lowers only if that vector is the one in its receive register (with an ino
+  pending, the guest's clear of it would otherwise drop the next ino's vector waiting there). VMState
+  `sabre` version 2 adds the pending inos; a version 1 stream still loads, with none pending. `wsh/0199`:
+  `sun4u-sabre-irq-test` cases `taken-sends-next`, `uncleared-blocks-only-itself`, `inos-take-turns` and
+  `pci-disable-drops-pending`; `console-after-both` now expects the console before the NIC.
+Either fix alone ends this hang (the sunhme's interrupt is claimed; or an unclaimed one no longer blocks the
+others); both go in, as the sabre's model was the root of 0135's Debian 13 case as well.
+**Test:** `e2e/sparc/scenarios/sparc64-link-toggle.py` (matrix `solaris10`, case `sol10-linktoggle-sparc64`):
+the DVD to the language menu, then 8 rounds of typing at the menu, `set_link net0 off`, 1.5 s, `on`, and the
+menu's prompt required within 60 s.
+**Results** (lab, 2026-12-06; `qemu-system-sparc64` built from the series with `wsh/0196`-`0199` by
+`e2e/sparc/pr-qemu.sh`, firmware and everything else from the published pve-qemu-kvm 11.1.3-4+wsh41):
+
+| Run | Published wsh41 | With 0196-0199 |
+| --- | --- | --- |
+| `sparc64-link-toggle.py` (8 link changes) | failed: no prompt within 60 s after link change 1 | passed, 8 of 8 (234 s) |
+| matrix `solaris10`: DVD to the installer (IDE `dad0` without `Interrupt not seen`), installed disk (`format`, DHCP on `hme0`, ping), the link-change case | not run | 3/3 passed |
+| matrix `sparc64` (NetBSD 11.1/9.3, OpenBSD 8.0, Debian 12 CDs; NetBSD 11.1 install, disk with DHCP and an HTTP fetch, virtio, idle, reboot) | not run | 11/12 passed; `nb111-cd-vga-sparc64` failed (below) |
+| `nb111-cd-vga-sparc64` alone, interleaved | 3 of 3 failed | 3 of 3 failed |
+
+`nb111-cd-vga-sparc64` (the VGA console and a key typed with QMP `send-key`) fails with the published
+binary too, so it isn't these patches; not investigated here. qtests (built in the same tree): `sun4u-sabre-irq-test`
+9/9, `sun4u-sunhme-reset-test` 5/5, `sun4u-migration-test` 3/3, `sun4u-cmd646-test` 3/3,
+`sun4u-sabre-reset-test` 2/2, `sun4u-softint-test` 1/1, `sun4u-idprom-test` 5/5. Run against the
+published `qemu-system-sparc64`, `link-change-mif-irq` and the four new sabre cases fail (three of those because
+the published sabre has no `ivec-taken` input) and `console-after-both` fails on the new order; the other
+cases pass there as well. `meson test --suite qtest-sparc64`: 22 OK, 2 skipped, `qmp-test` fails as before (the PVE patches). Not run: through PVE (a `qm set` of the bridge on a running VM), Linux and
+the BSDs with a link change (their drivers leave the MIF interrupt masked), the installed OpenBSD, FreeBSD and Debian disks.
+**Not changed:** QEMU's CPU still drops a vector sent while BUSY is set (no NACK and retry); with the sabre
+sending only when the previous vector was taken or withdrawn, nothing sends one then. The MIF status is
+still set to `0xffff` on a link change (the real bits depend on the MIF's polling mode).
 
 ## sparc64: niagara (sun4v)
 
@@ -6762,7 +6836,8 @@ control) and with qemu-server's hotplug tests (`src/test/hotplug/sparc*.conf`):
 
 - **Live:** CD-ROM medium change, eject (`none`) and insert; net0's bridge, VLAN tag, `link_down`
   (Disconnect), rate limit and firewall (the tap is re-plugged on the host, the guest's link goes
-  down and up); disk resize; clone and move disk (blockdev-mirror); snapshot with and without RAM
+  down and up: qemu-server runs QMP `set_link` off and on, which hung Solaris 10 on sun4u until
+  pve-qemu `wsh/0196`-`0199`, "The hang after a NIC link change on sun4u"); disk resize; clone and move disk (blockdev-mirror); snapshot with and without RAM
   and rollback; backup in snapshot mode; `qm monitor`, `sendkey`, `suspend`/`resume`, `reset`,
   `shutdown`/`stop`, `status --verbose`.
 - **Pending until the next start:** a new NIC model or MAC (the lance is built in; sun4u's PCI
