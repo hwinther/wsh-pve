@@ -476,6 +476,17 @@ findings).
   then `WIN C:\WSHWIN.BAT`: the probe writes its environment, Program Manager is restored with
   Alt-Space R and found by OCR, the host CPU measured there, Alt-F4 Enter, `windir=C:\WINDOWS` in the
   probe's output, idle at the prompt again). `tests/test_win3.py`; the DOS guide, "Windows 3.x".
+- **Windows 3.x with WINVBE and WINUSB** (`win31-modern`, `wfw311-modern`; `targets_dos._windows3_modern`):
+  the Windows 3.x targets with `tablet: 1` and the retro driver pack's two floppies (`RETRO_DRIVERS`,
+  built by `make retro-drivers`) as further first-boot media. `win3-firstboot.py` with DRIVERS runs
+  WINVBE's `INSTALL /W:1024 /H:768 /D:16` and WINUSB's `INSTUSB /NOSOUND` from them
+  (`_win3.install_drivers()`, checking `SYSTEM.INI` and `CONFIG.SYS`), restarts and starts Windows once;
+  `win3-boot-disk.py` with WIN_SIZE, WIN_BPP and POINTER=tablet checks the screenshot size, the std
+  VGA's Bochs DISPI registers (`_win3.dispi()`: `query-pci`, `pmemsave` of BAR 2 + 0x500) and moves
+  the pointer with QMP `input-send-event` (absolute axes, to the USB tablet), finding the arrow at
+  each position in the screenshots (`_win3.pointer_check()`). In the lab's own QEMU: TABLET=1. `matrix_skip`
+  until the floppies are in the lab's floppy directory; the guide "Windows 3.x with a modern display
+  and pointer".
 - **Other MS-DOS versions** (`msdos500a`, `msdos331`, `msdos71`; `targets_dos._msdos`): `msdos622`'s
   profile, first boot and check with their own media and install. `dos5-install.py` answers MS-DOS
   5.00a's SETUP from three 720 KB disks (menus by their highlighted line, `_dos.select`; the Shell

@@ -158,5 +158,147 @@ class Scenarios(unittest.TestCase):
         self.assertTrue(re.search(ck.DEFAULTS["VERSION"], "MS-DOS Version 6.22"))
 
 
+MODERN = {"wfw311-modern": "wfw311", "win31-modern": "win31"}
+
+
+class Modern(unittest.TestCase):
+    """The `-modern` targets: Windows 3.x with the retro driver pack (WINVBE, WINUSB) on a USB tablet."""
+
+    def test_targets(self):
+        import targets_dos
+
+        drivers = [targets_dos.RETRO_DRIVERS[k]["name"] for k in ("winvbe", "winusb")]
+        for name, base in MODERN.items():
+            t, b = targets.TARGETS[name], targets.TARGETS[base]
+            with self.subTest(target=name):
+                self.assertIn(name, targets.automated())
+                self.assertEqual(t["profile"], {**b["profile"], "tablet": 1})
+                self.assertEqual(t["profile"]["vga"], "std")  # not bochs-display: DOS needs a VGA core
+                self.assertEqual(t["media"][:-2], b["media"])
+                self.assertEqual([(m["name"], m["drive"], m["at"]) for m in t["media"][-2:]],
+                                 [(n, "floppy0", "firstboot") for n in drivers])
+                self.assertEqual(t["firstboot"]["vars"], {**b["firstboot"]["vars"], "DRIVERS": " ".join(drivers),
+                                                          "MODE": "1024x768x16"})
+                self.assertEqual(t["check"]["vars"], {**b["check"]["vars"], "WIN_SIZE": "1024x768", "WIN_BPP": "16",
+                                                      "POINTER": "tablet"})
+                self.assertTrue(t["matrix_skip"])
+                self.assertNotIn("matrix_skip", b)
+        for key, d in targets_dos.RETRO_DRIVERS.items():
+            m = targets.MEDIA[d["name"]]
+            with self.subTest(medium=d["name"]):
+                self.assertRegex(d["commit"], r"^[0-9a-f]{40}$")
+                self.assertEqual(d["name"], f"{key}-{d['commit'][:7]}.img")
+                self.assertEqual((m["content"], m["size"], m["lab"]), ("floppy", 1474560, d["name"]))
+                self.assertEqual(m["url"], "https://github.com/hwinther/wsh-pve/releases/download/media/" + d["name"])
+
+    def test_pins_match_the_build(self):
+        import targets_dos
+
+        env = {}
+        with open(os.path.join(HERE, "..", "..", "retro-drivers", "upstream.env"), encoding="ascii") as f:
+            for line in f:
+                k, eq, val = line.strip().partition("=")
+                if eq and not k.startswith("#"):
+                    env[k] = val.strip('"')
+        for key in ("winvbe", "winusb"):
+            d = targets_dos.RETRO_DRIVERS[key]
+            with self.subTest(driver=key):
+                self.assertEqual(d["commit"], env[f"{key.upper()}_COMMIT"])
+                self.assertEqual(d["version"], env[f"{key.upper()}_VERSION"])
+        self.assertRegex(env["OW_SHA256"], r"^[0-9a-f]{64}$")
+
+    def test_firstboot_swaps(self):
+        later = install.later_media(job("win31-modern"))
+        fb = install.scenario_swaps(later, "firstboot").split()
+        self.assertEqual(len(fb), 8)
+        windows, drivers = _win3.split_swaps(_dos_swaps(fb), targets.TARGETS["win31-modern"]["firstboot"]["vars"]["DRIVERS"])
+        self.assertEqual([v for _, v in windows], [f"local:floppy/win31-disk{n}.img,ro=1" for n in range(1, 7)])
+        self.assertEqual([v.split("/")[-1] for _, v in drivers], ["winvbe-aca0a2c.img,ro=1", "winusb-931b07f.img,ro=1"])
+        self.assertEqual(_win3.split_swaps(_dos_swaps(fb[:6]), ""), (_dos_swaps(fb[:6]), []))
+
+    def test_driver_commands(self):
+        self.assertEqual(_win3.parse_mode("1024x768x16"), (1024, 768, 16))
+        self.assertEqual(_win3.parse_mode("800x600"), (800, 600, None))
+        with self.assertRaises(ValueError):
+            _win3.parse_mode("1024*768")
+        self.assertEqual(_win3.driver_command("local:floppy/winvbe-aca0a2c.img,ro=1", "1280x1024x32"),
+                         "A:\\INSTALL /W:1280 /H:1024 /D:32 /DIR:C:\\WINDOWS")
+        self.assertEqual(_win3.driver_command("/mnt/runs/x/winusb-931b07f.img", "1024x768x16"),
+                         "A:\\DOS\\INSTUSB /W:C:\\WINDOWS /NOSOUND")
+        with self.assertRaises(ValueError):
+            _win3.driver_command("win31-disk1.img", "1024x768x16")
+        for cmd in (_win3.driver_command("winvbe-x.img", "1024x768x16"), _win3.driver_command("winusb-x.img", "")):
+            self.assertLessEqual(len(cmd), 126)  # COMMAND.COM's line
+        sysini = "[boot]\r\ndisplay.drv=winvbe.drv\r\nmouse.drv=winmouse.drv\r\n[WINVBE]\r\nWidth=1024\r\n"
+        for key, checks in _win3.DRIVER_CHECKS.items():
+            for command, rx in checks:
+                with self.subTest(check=command):
+                    text = sysini if "SYSTEM.INI" in command else "DEVICE=C:\\WINDOWS\\WINUSB.SYS\r\n"
+                    self.assertRegex(text, rx)
+
+    def test_move_abs(self):
+        sent = []
+        m = types.SimpleNamespace(qmp=types.SimpleNamespace(cmd=lambda c, **kw: sent.append((c, kw))))
+        _win3.move_abs(m, 0, 0, (1024, 768))
+        _win3.move_abs(m, 1023, 767, (1024, 768))
+        _win3.move_abs(m, 512, 384, (1024, 768))
+        vals = [[e["data"]["value"] for e in kw["events"]] for c, kw in sent]
+        self.assertTrue(all(c == "input-send-event" for c, _ in sent))
+        self.assertEqual(vals[0], [16, 21])
+        # the device maps the value back to the pixel it was made from
+        for (x, y), (ax, ay) in zip([(0, 0), (1023, 767), (512, 384)], vals):
+            self.assertEqual((ax * 1024 // 0x8000, ay * 768 // 0x8000), (x, y))
+
+    def test_pointer_geometry(self):
+        from PIL import Image, ImageDraw
+
+        diff = Image.new("L", (1024, 768), 0)
+        draw = ImageDraw.Draw(diff)
+        for x, y in ((307, 499), (716, 230)):  # an arrow: its tip top-left, 12 x 19 pixels
+            draw.polygon([(x, y), (x, y + 18), (x + 11, y + 11)], fill=255)
+        self.assertEqual(_win3.pointer_tip(diff, 307, 499), (307, 499))
+        self.assertEqual(_win3.pointer_tip(diff, 716, 230), (716, 230))
+        self.assertIsNone(_win3.pointer_tip(diff, 100, 100))
+        self.assertIsNone(_win3.changed_outside(diff, [(307, 499), (716, 230)]))
+        draw.point((900, 50), fill=255)
+        self.assertEqual(_win3.changed_outside(diff, [(307, 499), (716, 230)]), (900, 50, 901, 51))
+
+    def test_dispi(self):
+        import struct
+
+        regs = struct.pack("<10H", 0xB0C5, 1024, 768, 16, 0x41, 0, 0, 0, 0, 0)
+        reads = []
+
+        def pmem(addr, size):
+            reads.append((addr, size))
+            return regs[:size]
+        pci = [{"devices": [{"id": {"vendor": 0x8086, "device": 0x7000}, "regions": []},
+                            {"id": {"vendor": 0x1234, "device": 0x1111},
+                             "regions": [{"bar": 0, "type": "memory", "address": 0xFD000000},
+                                         {"bar": 2, "type": "memory", "address": 0xFEBF0000}]}]}]
+        m = types.SimpleNamespace(qmp=types.SimpleNamespace(cmd=lambda c, **kw: pci), pmem=pmem)
+        self.assertEqual(_win3.dispi(m), {"id": 0xB0C5, "xres": 1024, "yres": 768, "bpp": 16, "enable": 0x41})
+        self.assertEqual(reads, [(0xFEBF0500, 20)])
+
+    def test_tablet_qemu_args(self):
+        import _dos
+
+        args = _dos.qemu_args({"DISK": os.devnull, "TABLET": "1", "SWAPS": "floppy0=a.img"}, ".")
+        self.assertIn("usb-tablet,id=tablet,bus=uhci.0,port=1", args)
+        self.assertIn("piix3-usb-uhci,id=uhci", args)
+        self.assertIn("if=floppy,index=0", args)  # an empty drive for the scenario's media
+        self.assertNotIn("usb-tablet,id=tablet,bus=uhci.0,port=1", _dos.qemu_args({"DISK": os.devnull}, "."))
+
+    def test_modern_scenarios(self):
+        fb = lab.load_scenario(os.path.join(HERE, "scenarios", "win3-firstboot.py"))
+        self.assertEqual((fb.DEFAULTS["DRIVERS"], fb.DEFAULTS["SETUP"], fb.DEFAULTS["MODE"]), ("", "yes", "1024x768x16"))
+        ck = lab.load_scenario(os.path.join(HERE, "scenarios", "win3-boot-disk.py"))
+        self.assertEqual((ck.DEFAULTS["WIN_SIZE"], ck.DEFAULTS["WIN_BPP"], ck.DEFAULTS["POINTER"]), ("640x480", "", ""))
+
+
+def _dos_swaps(items):
+    return [tuple(x.split("=", 1)) for x in items]
+
+
 if __name__ == "__main__":
     unittest.main()

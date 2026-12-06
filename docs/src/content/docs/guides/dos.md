@@ -109,6 +109,10 @@ Manager took 2.5-2.8% of a core, against 100% in the same VM without the TSR (TC
 WfW 3.11 and Windows 3.1). Which of the TSR's two hooks Windows reaches when it has nothing to do (INT 28h
 or INT 2Fh AX=1680h) was not traced. The check also fails if Program Manager uses 25% of a core or more.
 
+**Higher resolutions and an absolute pointer.** The `win31-modern` and `wfw311-modern` targets add
+WINVBE (1024x768 in 16 bpp on the standard VGA) and WINUSB (the USB tablet as an absolute pointer) from
+floppies built from source: [Windows 3.x with a modern display and pointer](/guides/windows3-modern/).
+
 ## MS-DOS 5.00a, 3.31 and 7.1
 
 Three more MS-DOS versions are lab targets in the same VM as `msdos622` (i440fx, Pentium, 32 MB, std

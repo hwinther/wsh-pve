@@ -9,8 +9,16 @@ one), but with WSHIDLE.COM loaded before WIN it idles too (2-3%). Then Alt-F4 an
 Back at the prompt the probe's output must show `windir=C:\\WINDOWS` (only Windows sets it), and the
 guest must idle again below IDLE_BELOW (`dos_cpu_pct_after`).
 
+With the retro driver pack (the `-modern` targets) the screenshots must be WIN_SIZE and, with WIN_BPP,
+the std VGA's Bochs DISPI registers must show that mode at that depth (_win3.check_display(): WINVBE
+drives the display, not Windows' VGA driver), and with POINTER=tablet the pointer is moved with
+absolute positions on the USB tablet (QMP input-send-event) while Program Manager is still minimized:
+the screenshots must show Windows' pointer at each position sent (_win3.pointer_check(): WINUSB's
+WINMOUSE.DRV takes the tablet's position).
+
 Variables: those of dos-boot-disk.py, PROGMAN ("Program Manager"), WIN_TIMEOUT (seconds from WIN to
-Program Manager; 600), WIN_IDLE_BELOW (percent of a core; empty: not checked).
+Program Manager; 600), WIN_IDLE_BELOW (percent of a core; empty: not checked), WIN_SIZE (WIDTHxHEIGHT;
+640x480: Windows' VGA driver), WIN_BPP (empty: not checked), POINTER (tablet; empty: not checked).
 """
 import os
 import re
@@ -23,7 +31,7 @@ import lab
 dos_boot_disk = lab.load_scenario(os.path.join(os.path.dirname(os.path.abspath(__file__)), "dos-boot-disk.py"))
 
 DEFAULTS = {**dos_boot_disk.DEFAULTS, "VERSION": r"MS-DOS Version 6\.22", "PROGMAN": r"Program\s*Manager",
-            "WIN_TIMEOUT": "600", "WIN_IDLE_BELOW": ""}
+            "WIN_TIMEOUT": "600", "WIN_IDLE_BELOW": "", "WIN_SIZE": "640x480", "WIN_BPP": "", "POINTER": ""}
 
 
 def qemu_args(v, out):
@@ -48,7 +56,14 @@ def run(m, v):
     s = m.vga_screen()
     if s.text_mode:
         raise AssertionError(f"in text mode after Windows started:\n{s.text}")
-    m.snap("Windows started: Program Manager minimized", fb=True, term=False)
+    w, h, _ = _win3.parse_mode(v["WIN_SIZE"])
+    step = m.snap("Windows started: Program Manager minimized", fb=True, term=False)
+    if v["WIN_BPP"]:
+        _win3.check_display(m, step.get("fb_png") or m.screendump("started"), (w, h), int(v["WIN_BPP"]))
+    if v["POINTER"] == "tablet":  # on the empty desktop: the arrow keeps its shape everywhere
+        _win3.pointer_check(m, (w, h))
+    elif v["POINTER"]:
+        raise ValueError(f"POINTER={v['POINTER']!r}: tablet or empty")
     for attempt in range(3):  # Alt-Space, R: restore it from its system menu, so its title is readable
         _dos.key(m, "alt-spc")
         time.sleep(2)
@@ -62,7 +77,7 @@ def run(m, v):
             _dos.key(m, "esc")
     m.metrics["windows_start_s"] = round(time.time() - t0)
     step = m.snap("Windows: Program Manager", fb=True, term=False)
-    m.fb_check(step.get("fb_png") or m.screendump("progman"), (640, 480))  # Windows' VGA driver
+    m.fb_check(step.get("fb_png") or m.screendump("progman"), (w, h))
     if float(v["IDLE"] or 0):
         pct = m.cpu_use(float(v["IDLE"]), below=v["WIN_IDLE_BELOW"] or None)
         m.metrics["windows_cpu_pct"] = round(pct, 1)

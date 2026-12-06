@@ -264,8 +264,19 @@ merged; what is left of them is item 2 under "Next".
      SETUPs the VGA text reader can answer; Windows 2.03 (Tandon OEM) needs 360K and 1.2 MB 5.25"
      images in the 1.44 MB drive, not tried. Windows 3.x on top of `msdos622` is done (`wfw311`,
      `win31`); left there: the network (WfW with an NE2000 driver on `ne2k_pci`, or `rtl8139` with
-     the drivers CD's `WFW311` driver), SVGA through a VBE driver (with the driver packs below), sound
-     (SB16), KVM instead of TCG.
+     the drivers CD's `WFW311` driver), sound (SB16), KVM instead of TCG. SVGA through a VBE driver
+     is in progress: the retro driver pack (`retro-drivers/`, `make retro-drivers`) builds ages2001's
+     GPL-3.0 WINVBE (VBE / Bochs DISPI display driver) and WINUSB (USB stack; `WINMOUSE.DRV` takes the
+     USB tablet's absolute position) from pinned commits into two floppies with no Microsoft file on
+     them, and `win31-modern` / `wfw311-modern` install them after Windows' setup and check
+     1024x768x16 (screenshot and DISPI registers) and the pointer (QMP `input-send-event`); guide
+     [Windows 3.x with a modern display and pointer](docs/src/content/docs/guides/windows3-modern.md).
+     Left: upload the floppies and their source tarballs to the `media` release and drop the targets'
+     `matrix_skip`; a CI job that rebuilds the pack and compares it with the pins (as `msdos400.yml`
+     does); Windows 9x with WINVBE (its 9x package needs a Mesa 7.8.2 build for the OpenGL DLLs) and
+     WINUSB's 9x files (a third floppy or a CD); an `OEMSETUP.INF` for Windows' own Setup that names
+     no Microsoft file; Windows 1.x/2.x targets with WINVBE's `WIN1X`/`WIN2X` drivers. Next after it
+     (step 2 of the retro drivers plan): SoftGPU on Windows 98 over qemu-3dfx.
    - Driver and patch packs: the owner's curated DOS and Windows 9x drivers and patches (the VBE
      display drivers among them) that the README and the guest operating systems guide mention. First
      sort out what may be published: much of it is proprietary, and what isn't gets a source and a

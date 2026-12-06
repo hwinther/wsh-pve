@@ -245,6 +245,70 @@ TARGETS["win31"] = _windows3(
     # --check 110 s
     6, 15, {"date": "2026-11-28", "packages": PACKAGES_2026_11_28, "with": "--check"})
 
+# The retro driver pack (retro-drivers/: built from source at the commits of retro-drivers/upstream.env,
+# GPL-3.0, no Microsoft file on it): WINVBE, the VBE / Bochs DISPI display driver, and WINUSB, the USB
+# stack whose WINMOUSE.DRV takes a USB tablet's absolute position, each on a 1.44 MB floppy that comes
+# out the same byte for byte (`make retro-drivers`; the DOS guide, "Windows 3.x with a modern display
+# and pointer"). Published as assets of this repository's `media` release ("url", next to their source
+# tarballs), from where pve_matrix.py and fetch_media.py take them when the lab's floppy directory
+# doesn't have them. PENDING: the sha256 values are placeholders until the first build of the pack
+# (`make retro-drivers`, build/retro-drivers/SHA256SUMS); fetch_media.py refuses the media
+# until then.
+RETRO_DRIVERS = {
+    "winvbe": {"name": "winvbe-aca0a2c.img", "version": "1.3", "commit": "aca0a2c602f393c73e80c328ceea1a1f67ceda41",
+               "sha256": "0000000000000000000000000000000000000000000000000000000000000001"},
+    "winusb": {"name": "winusb-931b07f.img", "version": "1.2", "commit": "931b07fed072d1234be0c9c70c0760d43a746722",
+               "sha256": "0000000000000000000000000000000000000000000000000000000000000002"},
+}
+_MEDIA_RELEASE = "https://github.com/hwinther/wsh-pve/releases/download/media/"
+for _key, _title in (("winvbe", "WINVBE {v} display driver for Windows 1.x-3.x (from source, 1.44 MB)"),
+                     ("winusb", "WINUSB {v} USB stack and tablet mouse driver for DOS, Windows 1.x-3.x (from source, 1.44 MB)")):
+    _d = RETRO_DRIVERS[_key]
+    MEDIA[_d["name"]] = {"title": _title.format(v=_d["version"]), "content": "floppy", "size": 1474560,
+                         "sha256": _d["sha256"], "url": _MEDIA_RELEASE + _d["name"], "lab": _d["name"],
+                         "cache": f"retro-drivers-{_key}"}
+
+# Windows 3.x with a modern display and pointer: the profile of the Windows 3.x targets plus a USB tablet
+# (qemu-server: a piix3-usb-uhci controller and usb-tablet on it), std VGA as before (16 MB of video
+# memory: QEMU's default; 1024x768 in 16 bpp takes 1.5 MB). Not bochs-display: it has no VGA core, and
+# DOS, SETUP's text part and full-screen MS-DOS boxes need one.
+X86_WIN3_MODERN = {**X86_DOS, "tablet": 1}
+# The mode the first boot sets with WINVBE's INSTALL and the check expects (width, height, bpp)
+WIN3_MODERN_MODE = (1024, 768, 16)
+
+
+def _windows3_modern(flavour, title, minutes, tested):
+    """A Windows 3.x target as _windows3() makes it, on X86_WIN3_MODERN, with the retro driver pack: the
+    first boot also inserts the WINVBE and WINUSB floppies after Windows' setup and runs their
+    installers (WINVBE's INSTALL at WIN3_MODERN_MODE, WINUSB's INSTUSB for C:\\WINDOWS), then starts
+    Windows once; the check expects that mode on the display (the Bochs DISPI registers and the
+    screenshot) and moves the pointer with absolute positions on the USB tablet
+    (scenarios/_win3.py, install_drivers(), dispi(), pointer_check())."""
+    t = _windows3(flavour, title, {"wfw311": 8, "win31": 6}[flavour], minutes, tested)
+    w, h, bpp = WIN3_MODERN_MODE
+    drivers = [RETRO_DRIVERS["winvbe"]["name"], RETRO_DRIVERS["winusb"]["name"]]
+    t.update({
+        "profile": dict(X86_WIN3_MODERN),
+        "media": list(t["media"]) + [{"name": n, "drive": "floppy0", "at": "firstboot"} for n in drivers],
+        "firstboot": {**t["firstboot"], "vars": {**t["firstboot"]["vars"], "DRIVERS": " ".join(drivers),
+                                                 "MODE": f"{w}x{h}x{bpp}"}},
+        "check": {**t["check"], "vars": {**t["check"]["vars"], "WIN_SIZE": f"{w}x{h}", "WIN_BPP": str(bpp),
+                                         "POINTER": "tablet"}},
+        # the floppies are published by hand (an upload to the media release); until the lab's floppy
+        # directory or the release has them, the weekly matrix leaves the install to a request
+        "matrix_skip": "needs the retro driver floppies (make retro-drivers, or the media release): installed"
+                       " on request",
+    })
+    return t
+
+
+TARGETS["wfw311-modern"] = _windows3_modern(
+    "wfw311", "WfW 3.11 on MS-DOS 6.22, WINVBE 1024x768x16 and WINUSB tablet (i440fx, std VGA, USB)",
+    25, None)
+TARGETS["win31-modern"] = _windows3_modern(
+    "win31", "Windows 3.1 on MS-DOS 6.22, WINVBE 1024x768x16 and WINUSB tablet (i440fx, std VGA, USB)",
+    22, None)
+
 
 def _msdos(title, media, install, firstboot, check, minutes, tested, disk=1, profile=None, cdrom=False):
     """Another MS-DOS version as msdos622 has it (X86_DOS, a FAT disk on ide0, the first boot's known
