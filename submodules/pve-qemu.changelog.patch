@@ -1,8 +1,15 @@
 diff --git a/debian/changelog b/debian/changelog
-index 9da9d72..fac33bd 100644
+index 9da9d72..787ab94 100644
 --- a/debian/changelog
 +++ b/debian/changelog
-@@ -1,10 +1,289 @@
+@@ -1,10 +1,296 @@
++pve-qemu-kvm (11.1.3-4+wsh42) trixie; urgency=medium
++
++  * fix(qemu): keep sun4u interrupts flowing after a NIC link change
++    (#637)
++
++ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Sun, 06 Dec 2026 22:12:11 +0000
++
 +pve-qemu-kvm (11.1.3-4+wsh41) trixie; urgency=medium
 +
 +  * fix(3dfx): refresh the drivers patch for qemu-3dfx 4776869 (#623)
