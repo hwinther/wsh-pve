@@ -70,10 +70,10 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index bc240a0..4af6917 100644
+index bc240a0..370ef6d 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
-@@ -73,3 +73,150 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
+@@ -73,3 +73,154 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
  pve/0060-PVE-backup-vma-reader-fix-verbose-restore-of-disks-b.patch
  pve/0061-PVE-backup-vma-reader-keep-vmstate-data-at-its-offse.patch
  pve/0062-PVE-backup-pbs-process-chunks-in-parallel.patch
@@ -224,6 +224,10 @@ index bc240a0..4af6917 100644
 +wsh/0193-tests-qtest-test-the-stereo-order-of-the-GUS-output.patch
 +wsh/0194-hw-audio-cs4231-read-back-the-index-register-I3.patch
 +wsh/0195-tests-qtest-test-reading-back-the-CS4231-s-I3.patch
++wsh/0196-hw-net-sunhme-show-the-MIF-interrupt-in-the-global-s.patch
++wsh/0197-tests-qtest-test-the-sunhme-s-MIF-interrupt-on-a-lin.patch
++wsh/0198-hw-pci-host-sabre-keep-an-interrupt-state-per-ino.patch
++wsh/0199-tests-qtest-test-the-sabre-s-interrupt-state-per-ino.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -29526,6 +29530,849 @@ index 0000000..42bfc34
 +     qtest_add_func("sun4m-cs4231/mid-stop", test_mid_stop);
 +     qtest_add_func("sun4m-cs4231/migrate-fifo", test_migrate_fifo);
 ++    qtest_add_func("sun4m-cs4231/registers", test_registers);
++ 
++     return g_test_run();
++ }
+diff --git a/debian/patches/wsh/0196-hw-net-sunhme-show-the-MIF-interrupt-in-the-global-s.patch b/debian/patches/wsh/0196-hw-net-sunhme-show-the-MIF-interrupt-in-the-global-s.patch
+new file mode 100644
+index 0000000..1552a6c
+--- /dev/null
++++ b/debian/patches/wsh/0196-hw-net-sunhme-show-the-MIF-interrupt-in-the-global-s.patch
+@@ -0,0 +1,66 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] hw/net/sunhme: show the MIF interrupt in the global status
++ register
++
++A link change (QMP set_link, which qemu-server runs when it changes the
++bridge or the VLAN tag of a running VM's NIC) sets the MIF status
++register, and with the MIF interrupt unmasked it raises the NIC's
++interrupt. sunhme_update_irq() counts an unmasked MIF status bit as
++MIFIRQ (bit 23 of the global status register) for the line, but a read
++of the global status register returned only what is stored there, and
++MIFIRQ never is. Solaris 10's hme driver unmasks the MIF interrupt; its
++handler found no cause in the global status, never read the MIF status
++(the read that clears it), and the line stayed up. After a run of
++interrupts without a cause Solaris stops clearing the request, and with
++the sabre keeping one request at a time the serial console and the IDE
++controller got no further interrupt: the guest hung after the first
++link change, until a reset.
++
++On the HME, MIFIRQ says that the MIF status has a bit the MIF interrupt
++mask doesn't mask, until the guest reads the MIF status. Add it to what
++a read of the global status register returns. Drivers that leave the MIF
++interrupt masked (its reset value; Linux and NetBSD do) see no change.
++The next patch adds qtest cases.
++---
++ hw/net/sunhme.c | 21 +++++++++++++++++++++
++ 1 file changed, 21 insertions(+)
++
++diff --git a/hw/net/sunhme.c b/hw/net/sunhme.c
++index 61b3c0b..74fd3c7 100644
++--- a/hw/net/sunhme.c
+++++ b/hw/net/sunhme.c
++@@ -213,6 +213,18 @@ static void sunhme_reset_rx(SunHMEState *s)
++     s->sebregs[HME_SEBI_RESET] &= ~HME_SEB_RESET_ERX;
++ }
++ 
+++/*
+++ * The MIF signals an interrupt while its status register has a bit that
+++ * its interrupt mask doesn't mask; the global status register shows that
+++ * as MIFIRQ, until the guest reads the MIF status (which clears it).
+++ */
+++static bool sunhme_mif_irq(SunHMEState *s)
+++{
+++    uint32_t mifmask = ~(s->mifregs[HME_MIFI_IMASK >> 2]) & 0xffff;
+++
+++    return s->mifregs[HME_MIFI_STAT >> 2] & mifmask;
+++}
+++
++ static void sunhme_update_irq(SunHMEState *s)
++ {
++     PCIDevice *d = PCI_DEVICE(s);
++@@ -294,6 +306,15 @@ static uint64_t sunhme_seb_read(void *opaque, hwaddr addr,
++ 
++     switch (addr) {
++     case HME_SEBI_STAT:
+++        /*
+++         * MIFIRQ comes from the MIF's status and mask, it isn't kept in
+++         * the register: without it here the guest found no cause for the
+++         * interrupt a link change raised, never read the MIF status that
+++         * would clear it, and the line stayed up.
+++         */
+++        if (sunhme_mif_irq(s)) {
+++            val |= HME_SEB_STAT_MIFIRQ;
+++        }
++         /* Autoclear status (except MIF) */
++         s->sebregs[HME_SEBI_STAT >> 2] &= HME_SEB_STAT_MIFIRQ;
++         sunhme_update_irq(s);
+diff --git a/debian/patches/wsh/0197-tests-qtest-test-the-sunhme-s-MIF-interrupt-on-a-lin.patch b/debian/patches/wsh/0197-tests-qtest-test-the-sunhme-s-MIF-interrupt-on-a-lin.patch
+new file mode 100644
+index 0000000..d1f67b8
+--- /dev/null
++++ b/debian/patches/wsh/0197-tests-qtest-test-the-sunhme-s-MIF-interrupt-on-a-lin.patch
+@@ -0,0 +1,114 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test the sunhme's MIF interrupt on a link change
++
++Two cases for the previous patch in sun4u-sunhme-reset-test (5 in all).
++link-change-mif-irq: with the MIF interrupt unmasked, set_link down and
++then up each raise the NIC's request, the global status shows MIFIRQ
++(also on a second read: it isn't cleared by that read), and the read of
++the MIF status drops MIFIRQ and the line. link-change-masked: with the
++MIF interrupt masked, as after a reset, a link change raises nothing.
++The first fails without the previous patch.
++---
++ tests/qtest/sun4u-sunhme-reset-test.c | 61 +++++++++++++++++++++++++++
++ 1 file changed, 61 insertions(+)
++
++diff --git a/tests/qtest/sun4u-sunhme-reset-test.c b/tests/qtest/sun4u-sunhme-reset-test.c
++index 1b16746..ab054b8 100644
++--- a/tests/qtest/sun4u-sunhme-reset-test.c
+++++ b/tests/qtest/sun4u-sunhme-reset-test.c
++@@ -15,6 +15,14 @@
++  * its DMA again (ERX configuration bit 0), and the reset drops the
++  * transmit and receive status that is still pending.
++  *
+++ * A link change (QMP set_link, which qemu-server runs when it changes a
+++ * running VM's bridge or VLAN tag) sets the MIF's status and, with the MIF
+++ * interrupt unmasked (Solaris unmasks it), raises the NIC's interrupt. The
+++ * global status register didn't show MIFIRQ, so Solaris's handler found
+++ * no cause, never read the MIF status that clears it, and the line stayed
+++ * up; the guest stopped clearing the request, and no other interrupt got
+++ * through.
+++ *
++  * Nothing runs on the CPU, so the test sets up what the firmware and the
++  * driver would: bus 2 behind the simba bridge at 00:01.0 (pciB), the NIC in
++  * its slot 0 (ino 0x10) with its registers in PCI memory, a receive ring in
++@@ -51,6 +59,7 @@
++ #define  SEB_RESET_ALL  0x3                 /* ETX and ERX */
++ #define SEB_STAT        0x0100              /* read clears all but MIF */
++ #define  STAT_RXTOHOST  0x10000
+++#define  STAT_MIFIRQ    0x800000
++ #define SEB_IMASK       0x0104
++ #define ERX_CFG         0x4000
++ #define  ERX_DMAENABLE  0x1                 /* ring of 32, no offset */
++@@ -58,6 +67,8 @@
++ #define MAC_RXCFG       0x630c
++ #define  RXCFG_ENABLE   0x1
++ #define  RXCFG_PMISC    0x40
+++#define MIF_IMASK       0x7014              /* reset value 0xffff: all masked */
+++#define MIF_STAT        0x7018              /* read clears it */
++ 
++ /* Receive ring and buffers in RAM; descriptors are little-endian */
++ #define RING            0x100000
++@@ -294,6 +305,52 @@ static void test_reset_drops_status(void)
++     teardown(qts);
++ }
++ 
+++static void set_link(QTestState *qts, bool up)
+++{
+++    qtest_qmp_assert_success(qts, "{ 'execute': 'set_link', 'arguments': "
+++                             "{ 'name': 'n0', 'up': %i } }", up);
+++}
+++
+++/*
+++ * A link change with the MIF interrupt unmasked: the NIC's request comes,
+++ * the global status shows MIFIRQ (so the driver reads the MIF status), and
+++ * the read of the MIF status drops the line; down and up again.
+++ */
+++static void test_link_change_mif_irq(void)
+++{
+++    QTestState *qts = setup();
+++    int i;
+++
+++    hme_write(qts, MIF_IMASK, 0);
+++    for (i = 0; i < 2; i++) {
+++        set_link(qts, i);
+++        g_assert_true(qtest_get_irq(qts, INO_NIC));
+++        g_assert_cmphex(hme_read(qts, SEB_STAT) & STAT_MIFIRQ, ==,
+++                        STAT_MIFIRQ);
+++        /* Reading the global status leaves MIFIRQ to the MIF status */
+++        g_assert_cmphex(hme_read(qts, SEB_STAT) & STAT_MIFIRQ, ==,
+++                        STAT_MIFIRQ);
+++        g_assert_cmphex(hme_read(qts, MIF_STAT), !=, 0);
+++        g_assert_cmphex(hme_read(qts, SEB_STAT) & STAT_MIFIRQ, ==, 0);
+++        /* The line is down: clearing the request brings no new one */
+++        g_assert_cmphex(handle(qts), ==, 0);
+++    }
+++    teardown(qts);
+++}
+++
+++/* With the MIF interrupt masked, as after a reset, a link change raises none */
+++static void test_link_change_masked(void)
+++{
+++    QTestState *qts = setup();
+++
+++    set_link(qts, false);
+++    g_assert_false(qtest_get_irq(qts, INO_NIC));
+++    g_assert_cmphex(hme_read(qts, SEB_STAT) & STAT_MIFIRQ, ==, 0);
+++    set_link(qts, true);
+++    g_assert_false(qtest_get_irq(qts, INO_NIC));
+++    teardown(qts);
+++}
+++
++ int main(int argc, char **argv)
++ {
++     g_test_init(&argc, &argv, NULL);
++@@ -303,6 +360,10 @@ int main(int argc, char **argv)
++                    test_no_rx_after_reset);
++     qtest_add_func("sun4u-sunhme-reset/reset-drops-status",
++                    test_reset_drops_status);
+++    qtest_add_func("sun4u-sunhme-reset/link-change-mif-irq",
+++                   test_link_change_mif_irq);
+++    qtest_add_func("sun4u-sunhme-reset/link-change-masked",
+++                   test_link_change_masked);
++ 
++     return g_test_run();
++ }
+diff --git a/debian/patches/wsh/0198-hw-pci-host-sabre-keep-an-interrupt-state-per-ino.patch b/debian/patches/wsh/0198-hw-pci-host-sabre-keep-an-interrupt-state-per-ino.patch
+new file mode 100644
+index 0000000..2052ae5
+--- /dev/null
++++ b/debian/patches/wsh/0198-hw-pci-host-sabre-keep-an-interrupt-state-per-ino.patch
+@@ -0,0 +1,431 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] hw/pci-host/sabre: keep an interrupt state per ino
++
++The sabre kept one interrupt request to the CPU (irq_request) and made
++the next one only when the guest cleared it. The guest takes the vector
++first and clears the request once its handler is done, so an interrupt
++the guest didn't clear blocked every other one. Solaris 10 leaves an
++interrupt uncleared after a run of interrupts that none of its handlers
++claims; the sunhme after a link change was one (the previous patches),
++and the serial console and the IDE controller then never got another
++interrupt. The Psycho and the Sabre keep a state per ino (idle,
++received, pending), so an ino the guest doesn't clear holds back only
++itself.
++
++Keep that state per ino. When the guest takes a vector (the CPU now
++signals ivec-taken when the guest clears BUSY in its interrupt receive
++register), its ino becomes pending and the next ino may send; a pending
++ino sends nothing until the guest writes its clear register. One vector
++is still on its way at a time, as the CPU takes one at a time and drops
++one sent while it is busy; a guest that clears a request without taking
++the vector (the qtests) gets the next one after the clear, as before.
++
++Also:
++- The inos take turns: the search for the next one starts after the ino
++  last sent. It always began at ino 0, so a PCI line that was up again
++  whenever the guest cleared it (the sunhme above, before Solaris gave
++  up on it) kept the serial console (0x2b) and the IDE controller (0x20)
++  out.
++- A PCI clear register clears its own ino; it cleared any request of the
++  ino's slot.
++- Disabling an interrupt drops a pending request of it too, as it does
++  for the vector on its way.
++- The CPU withdraws a vector the sabre lowers only when it is the one in
++  its receive register: with an ino pending, the guest's clear of it
++  dropped the next ino's vector waiting there.
++
++The "sabre" VMState goes to version 2 with the pending inos; a version 1
++stream still loads, with none pending. The next patch adds qtest cases.
++---
++ hw/pci-host/sabre.c         | 161 ++++++++++++++++++++++++------------
++ hw/pci-host/trace-events    |   1 +
++ hw/sparc64/sparc64.c        |  11 ++-
++ hw/sparc64/sun4u.c          |   3 +
++ include/hw/pci-host/sabre.h |   5 ++
++ target/sparc/cpu.h          |   5 ++
++ target/sparc/ldst_helper.c  |  11 ++-
++ 7 files changed, 140 insertions(+), 57 deletions(-)
++
++diff --git a/hw/pci-host/sabre.c b/hw/pci-host/sabre.c
++index 206562d..0aa47db 100644
++--- a/hw/pci-host/sabre.c
+++++ b/hw/pci-host/sabre.c
++@@ -61,49 +61,97 @@
++ 
++ #define NO_IRQ_REQUEST (MAX_IVEC + 1)
++ 
+++/*
+++ * Each ino has its own state, as in the Psycho and the Sabre (idle,
+++ * received, pending): an idle ino with its line up and its interrupt
+++ * enabled sends an interrupt vector to the CPU, and stays pending, sending
+++ * no other, until the guest writes its clear register. An ino the guest
+++ * doesn't clear holds back only itself.
+++ *
+++ * The CPU takes one vector at a time and drops one sent while it is busy,
+++ * where the hardware would be told to send it again. So one vector is on
+++ * its way at a time (irq_request), until the CPU tells that the guest took
+++ * it (ivec-taken, the guest clearing BUSY in its interrupt receive
+++ * register); from then on that ino is pending (ino_pending) and the next
+++ * vector may go. A guest that clears the request without taking the
+++ * vector (the qtests) gets the next one after the clear, as before.
+++ *
+++ * The ivec-irq line of an ino is up while its vector is on its way or
+++ * pending.
+++ */
+++static inline bool sabre_ino_waiting(SabreState *s, unsigned int ino)
+++{
+++    return s->irq_request == ino || (s->ino_pending & (1ULL << ino));
+++}
+++
+++static inline bool sabre_ino_enabled(SabreState *s, unsigned int ino)
+++{
+++    if (ino < 32) {
+++        return s->pci_irq_map[ino >> 2] & PBM_PCI_IMR_ENABLED;
+++    }
+++    return s->obio_irq_map[ino - 32] & PBM_PCI_IMR_ENABLED;
+++}
+++
++ static inline void sabre_set_request(SabreState *s, unsigned int irq_num)
++ {
++     trace_sabre_set_request(irq_num);
++     s->irq_request = irq_num;
+++    s->irq_last = irq_num;
++     qemu_set_irq(s->ivec_irqs[irq_num], 1);
++ }
++ 
++ static inline void sabre_check_irqs(SabreState *s)
++ {
++-    unsigned int i;
+++    uint64_t ready;
+++    unsigned int n;
++ 
++     /* Previous request is not acknowledged, resubmit */
++     if (s->irq_request != NO_IRQ_REQUEST) {
++         sabre_set_request(s, s->irq_request);
++         return;
++     }
++-    /* no request pending */
++-    if (s->pci_irq_in == 0ULL) {
+++    /* Lines up whose ino is idle */
+++    ready = s->pci_irq_in & ~s->ino_pending;
+++    if (ready == 0ULL) {
++         return;
++     }
++-    for (i = 0; i < 32; i++) {
++-        if (s->pci_irq_in & (1ULL << i)) {
++-            if (s->pci_irq_map[i >> 2] & PBM_PCI_IMR_ENABLED) {
++-                sabre_set_request(s, i);
++-                return;
++-            }
++-        }
++-    }
++-    for (i = 32; i < 64; i++) {
++-        if (s->pci_irq_in & (1ULL << i)) {
++-            if (s->obio_irq_map[i - 32] & PBM_PCI_IMR_ENABLED) {
++-                sabre_set_request(s, i);
++-                break;
++-            }
+++    /*
+++     * In turn, from the ino after the last one sent: the PCI inos used to
+++     * come first every time, so a PCI line that was up again whenever the
+++     * guest cleared it kept the serial console and the IDE controller out.
+++     */
+++    for (n = 1; n <= MAX_IVEC; n++) {
+++        unsigned int i = (s->irq_last + n) % MAX_IVEC;
+++
+++        if ((ready & (1ULL << i)) && sabre_ino_enabled(s, i)) {
+++            sabre_set_request(s, i);
+++            return;
++         }
++     }
++ }
++ 
+++/* The ino is idle again: its vector is no longer on its way or pending */
++ static inline void sabre_clear_request(SabreState *s, unsigned int irq_num)
++ {
++     trace_sabre_clear_request(irq_num);
++     qemu_set_irq(s->ivec_irqs[irq_num], 0);
++-    s->irq_request = NO_IRQ_REQUEST;
+++    if (s->irq_request == irq_num) {
+++        s->irq_request = NO_IRQ_REQUEST;
+++    }
+++    s->ino_pending &= ~(1ULL << irq_num);
+++}
+++
+++/* The guest took the vector on its way: that ino is pending, send the next */
+++static void sabre_ivec_taken(void *opaque, int n, int level)
+++{
+++    SabreState *s = opaque;
+++
+++    if (level && s->irq_request != NO_IRQ_REQUEST) {
+++        trace_sabre_ivec_taken(s->irq_request);
+++        s->ino_pending |= 1ULL << s->irq_request;
+++        s->irq_request = NO_IRQ_REQUEST;
+++        sabre_check_irqs(s);
+++    }
++ }
++ 
++ static AddressSpace *sabre_pci_dma_iommu(PCIBus *bus, void *opaque, int devfn)
++@@ -138,9 +186,14 @@ static void sabre_config_write(void *opaque, hwaddr addr,
++              * them goes when the guest disables the slot, as the guest
++              * won't clear the request of an interrupt it has disabled.
++              */
++-            if (s->irq_request < 32 && (s->irq_request >> 2) == slot
++-                && !(val & ~PBM_PCI_IMR_MASK)) {
++-                sabre_clear_request(s, s->irq_request);
+++            if (!(val & ~PBM_PCI_IMR_MASK)) {
+++                unsigned int ino;
+++
+++                for (ino = slot << 2; ino < (slot << 2) + 4; ino++) {
+++                    if (sabre_ino_waiting(s, ino)) {
+++                        sabre_clear_request(s, ino);
+++                    }
+++                }
++             }
++             sabre_check_irqs(s);
++         }
++@@ -150,7 +203,7 @@ static void sabre_config_write(void *opaque, hwaddr addr,
++             unsigned int ino = ((addr & 0xff) >> 3);
++             s->obio_irq_map[ino] &= PBM_PCI_IMR_MASK;
++             s->obio_irq_map[ino] |= val & ~PBM_PCI_IMR_MASK;
++-            if ((s->irq_request == (ino | 0x20))
+++            if (sabre_ino_waiting(s, ino | 0x20)
++                  && !(val & ~PBM_PCI_IMR_MASK)) {
++                 sabre_clear_request(s, ino | 0x20);
++             }
++@@ -159,9 +212,10 @@ static void sabre_config_write(void *opaque, hwaddr addr,
++         break;
++     case 0x1400 ... 0x14ff: /* PCI interrupt clear */
++         if (addr & 4) {
++-            unsigned int ino = (addr & 0xff) >> 5;
++-            if ((s->irq_request / 4)  == ino) {
++-                sabre_clear_request(s, s->irq_request);
+++            /* One register per ino (the slot's four inos are separate) */
+++            unsigned int ino = (addr & 0xff) >> 3;
+++            if (sabre_ino_waiting(s, ino)) {
+++                sabre_clear_request(s, ino);
++                 sabre_check_irqs(s);
++             }
++         }
++@@ -169,7 +223,7 @@ static void sabre_config_write(void *opaque, hwaddr addr,
++     case 0x1800 ... 0x1860: /* OBIO interrupt clear */
++         if (addr & 4) {
++             unsigned int ino = ((addr & 0xff) >> 3) | 0x20;
++-            if (s->irq_request == ino) {
+++            if (sabre_ino_waiting(s, ino)) {
++                 sabre_clear_request(s, ino);
++                 sabre_check_irqs(s);
++             }
++@@ -311,35 +365,24 @@ static void pci_sabre_set_irq(void *opaque, int irq_num, int level)
++ 
++     trace_sabre_pci_set_irq(irq_num, level);
++ 
++-    /* PCI IRQ map onto the first 32 INO.  */
++-    if (irq_num < 32) {
++-        if (level) {
++-            s->pci_irq_in |= 1ULL << irq_num;
++-            /*
++-             * One request at a time, as for the OBIO interrupts: replacing
++-             * a request the guest hasn't cleared yet loses one of the two.
++-             * A pending interrupt is requested when the guest clears the
++-             * current one (sabre_check_irqs()).
++-             */
++-            if ((s->irq_request == NO_IRQ_REQUEST)
++-                && (s->pci_irq_map[irq_num >> 2] & PBM_PCI_IMR_ENABLED)) {
++-                sabre_set_request(s, irq_num);
++-            }
++-        } else {
++-            s->pci_irq_in &= ~(1ULL << irq_num);
+++    /* PCI IRQ map onto the first 32 INO, OBIO IRQ onto the next 32.  */
+++    if (level) {
+++        if (irq_num >= 32) {
+++            trace_sabre_pci_set_obio_irq(irq_num, level);
+++        }
+++        s->pci_irq_in |= 1ULL << irq_num;
+++        /*
+++         * One vector on its way at a time: replacing one the CPU hasn't
+++         * taken yet loses one of the two. This one goes when that one is
+++         * taken or cleared (sabre_check_irqs()), unless its ino is pending.
+++         */
+++        if ((s->irq_request == NO_IRQ_REQUEST)
+++            && !(s->ino_pending & (1ULL << irq_num))
+++            && sabre_ino_enabled(s, irq_num)) {
+++            sabre_set_request(s, irq_num);
++         }
++     } else {
++-        /* OBIO IRQ map onto the next 32 INO.  */
++-        if (level) {
++-            trace_sabre_pci_set_obio_irq(irq_num, level);
++-            s->pci_irq_in |= 1ULL << irq_num;
++-            if ((s->irq_request == NO_IRQ_REQUEST)
++-                && (s->obio_irq_map[irq_num - 32] & PBM_PCI_IMR_ENABLED)) {
++-                sabre_set_request(s, irq_num);
++-            }
++-        } else {
++-            s->pci_irq_in &= ~(1ULL << irq_num);
++-        }
+++        s->pci_irq_in &= ~(1ULL << irq_num);
++     }
++ }
++ 
++@@ -358,6 +401,8 @@ static void sabre_reset(DeviceState *d)
++     }
++ 
++     s->irq_request = NO_IRQ_REQUEST;
+++    s->ino_pending = 0ULL;
+++    s->irq_last = MAX_IVEC - 1;
++     s->pci_irq_in = 0ULL;
++ 
++     /*
++@@ -441,7 +486,10 @@ static void sabre_init(Object *obj)
++     }
++     qdev_init_gpio_in_named(DEVICE(s), pci_sabre_set_irq, "pbm-irq", MAX_IVEC);
++     qdev_init_gpio_out_named(DEVICE(s), s->ivec_irqs, "ivec-irq", MAX_IVEC);
+++    qdev_init_gpio_in_named(DEVICE(s), sabre_ivec_taken, "ivec-taken", 1);
++     s->irq_request = NO_IRQ_REQUEST;
+++    s->ino_pending = 0ULL;
+++    s->irq_last = MAX_IVEC - 1;
++     s->pci_irq_in = 0ULL;
++ 
++     /* IOMMU */
++@@ -521,11 +569,13 @@ static char *sabre_ofw_unit_address(const SysBusDevice *dev)
++  * reset status. Without them a migrated machine had every interrupt mapping
++  * register disabled again (the guest's IMR writes were lost) and no
++  * interrupt from the on-board devices, the serial console among them,
++- * reached the CPU.
+++ * reached the CPU. Version 2 adds the pending inos; a version 1 stream
+++ * loads with none pending (its irq_request is the one vector it kept). The
+++ * ino last sent isn't migrated: it only says where the next search starts.
++  */
++ static const VMStateDescription vmstate_sabre = {
++     .name = "sabre",
++-    .version_id = 1,
+++    .version_id = 2,
++     .minimum_version_id = 1,
++     .fields = (const VMStateField[]) {
++         VMSTATE_UINT64(pci_irq_in, SabreState),
++@@ -536,6 +586,7 @@ static const VMStateDescription vmstate_sabre = {
++         VMSTATE_UINT32(irq_request, SabreState),
++         VMSTATE_UINT32(reset_control, SabreState),
++         VMSTATE_UINT32(nr_resets, SabreState),
+++        VMSTATE_UINT64_V(ino_pending, SabreState, 2),
++         VMSTATE_END_OF_LIST()
++     }
++ };
++diff --git a/hw/pci-host/trace-events b/hw/pci-host/trace-events
++index a6fd88c..f8347bf 100644
++--- a/hw/pci-host/trace-events
+++++ b/hw/pci-host/trace-events
++@@ -33,6 +33,7 @@ mv64361_reg_write(uint64_t addr, uint64_t val) "0x%"PRIx64" <- 0x%"PRIx64
++ # sabre.c
++ sabre_set_request(int irq_num) "request irq %d"
++ sabre_clear_request(int irq_num) "clear request irq %d"
+++sabre_ivec_taken(int irq_num) "irq %d taken, pending until cleared"
++ sabre_config_write(uint64_t addr, uint64_t val) "addr 0x%"PRIx64" val 0x%"PRIx64
++ sabre_config_read(uint64_t addr, uint64_t val) "addr 0x%"PRIx64" val 0x%"PRIx64
++ sabre_pci_config_write(uint64_t addr, uint64_t val) "addr 0x%"PRIx64" val 0x%"PRIx64
++diff --git a/hw/sparc64/sparc64.c b/hw/sparc64/sparc64.c
++index e2e686a..4cee730 100644
++--- a/hw/sparc64/sparc64.c
+++++ b/hw/sparc64/sparc64.c
++@@ -65,7 +65,14 @@ void sparc64_cpu_set_ivec_irq(void *opaque, int irq, int level)
++             cpu_interrupt(cs, CPU_INTERRUPT_HARD);
++         }
++     } else {
++-        if (env->ivec_status & 0x20) {
+++        /*
+++         * The sabre withdraws the vector when the guest clears or disables
+++         * its interrupt. Drop it only if it is the one waiting in the
+++         * receive register: the sabre keeps an interrupt pending after the
+++         * guest took its vector, and the next vector may be waiting there
+++         * by the time the guest clears the earlier one.
+++         */
+++        if ((env->ivec_status & 0x20) && (env->ivec_data[0] & 0x3f) == irq) {
++             trace_sparc64_cpu_ivec_lower_irq(irq);
++             cs = CPU(cpu);
++             env->ivec_status &= ~0x20;
++@@ -284,6 +291,8 @@ SPARCCPU *sparc64_cpu_devinit(const char *cpu_type, uint64_t prom_addr)
++     cpu = SPARC_CPU(object_new(cpu_type));
++     qdev_init_gpio_in_named(DEVICE(cpu), sparc64_cpu_set_ivec_irq,
++                             "ivec-irq", IVEC_MAX);
+++    qdev_init_gpio_out_named(DEVICE(cpu), &cpu->env.ivec_taken,
+++                             "ivec-taken", 1);
++     qdev_realize(DEVICE(cpu), NULL, &error_fatal);
++     env = &cpu->env;
++ 
++diff --git a/hw/sparc64/sun4u.c b/hw/sparc64/sun4u.c
++index d8c2062..b776a76 100644
++--- a/hw/sparc64/sun4u.c
+++++ b/hw/sparc64/sun4u.c
++@@ -660,6 +660,9 @@ static void sun4uv_init(MemoryRegion *address_space_mem,
++         qdev_connect_gpio_out_named(DEVICE(sabre), "ivec-irq", i,
++             qdev_get_gpio_in_named(DEVICE(cpu), "ivec-irq", i));
++     }
+++    /* The guest took the vector: the sabre may send the next one */
+++    qdev_connect_gpio_out_named(DEVICE(cpu), "ivec-taken", 0,
+++        qdev_get_gpio_in_named(DEVICE(sabre), "ivec-taken", 0));
++ 
++     pci_bus = PCI_HOST_BRIDGE(sabre)->bus;
++     pci_busA = pci_bridge_get_sec_bus(sabre->bridgeA);
++diff --git a/include/hw/pci-host/sabre.h b/include/hw/pci-host/sabre.h
++index d12de84..37fb93b 100644
++--- a/include/hw/pci-host/sabre.h
+++++ b/include/hw/pci-host/sabre.h
++@@ -42,7 +42,12 @@ struct SabreState {
++     uint32_t pci_err_irq_map[4];
++     uint32_t obio_irq_map[32];
++     qemu_irq ivec_irqs[MAX_IVEC];
+++    /* The ino whose vector is on its way to the CPU, not yet taken */
++     unsigned int irq_request;
+++    /* Inos whose vector the guest took and hasn't cleared yet */
+++    uint64_t ino_pending;
+++    /* The ino last sent; the next search starts after it */
+++    unsigned int irq_last;
++     uint32_t reset_control;
++     unsigned int nr_resets;
++ };
++diff --git a/target/sparc/cpu.h b/target/sparc/cpu.h
++index ae30ec5..3a500df 100644
++--- a/target/sparc/cpu.h
+++++ b/target/sparc/cpu.h
++@@ -615,6 +615,11 @@ struct CPUArchState {
++     int64_t idle_halt_since;    /* when the loop first found no work */
++     int64_t idle_halt_last;     /* when the loop last found no work */
++     bool idle_halted;           /* halted there (SPARC64_IDLE_NO_POLL) */
+++    /*
+++     * Pulsed when the guest takes the interrupt vector (clears BUSY in the
+++     * interrupt receive register): on sun4u the sabre may send the next
+++     */
+++    qemu_irq ivec_taken;
++ #endif
++ /* What helper_sparc64_idle() is told about the kernel (sparc64_idle.c) */
++ #define SPARC64_IDLE_TL1        1   /* it runs its idle loop at TL 1 */
++diff --git a/target/sparc/ldst_helper.c b/target/sparc/ldst_helper.c
++index 34b5a56..1a5ac91 100644
++--- a/target/sparc/ldst_helper.c
+++++ b/target/sparc/ldst_helper.c
++@@ -20,6 +20,7 @@
++ #include "qemu/osdep.h"
++ #include "qemu/log.h"
++ #include "qemu/main-loop.h"
+++#include "hw/core/irq.h"
++ #include "qemu/range.h"
++ #include "cpu.h"
++ #include "tcg/tcg.h"
++@@ -2146,7 +2147,15 @@ void helper_st_asi(CPUSPARCState *env, target_ulong addr, target_ulong val,
++         demap_tlb(env->dtlb, addr, "dmmu", env);
++         return;
++     case ASI_INTR_RECEIVE: /* Interrupt data receive */
++-        env->ivec_status = val & 0x20;
+++        {
+++            BQL_LOCK_GUARD();
+++            bool taken = (env->ivec_status & 0x20) && !(val & 0x20);
+++
+++            env->ivec_status = val & 0x20;
+++            if (taken && env->ivec_taken) {
+++                qemu_irq_pulse(env->ivec_taken);
+++            }
+++        }
++         return;
++     case ASI_SCRATCHPAD: /* UA2005 privileged scratchpad */
++         if (unlikely((addr >= 0x20) && (addr < 0x30))) {
+diff --git a/debian/patches/wsh/0199-tests-qtest-test-the-sabre-s-interrupt-state-per-ino.patch b/debian/patches/wsh/0199-tests-qtest-test-the-sabre-s-interrupt-state-per-ino.patch
+new file mode 100644
+index 0000000..b0f9e90
+--- /dev/null
++++ b/debian/patches/wsh/0199-tests-qtest-test-the-sabre-s-interrupt-state-per-ino.patch
+@@ -0,0 +1,208 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test the sabre's interrupt state per ino
++
++Four cases for the previous patch in sun4u-sabre-irq-test (9 in all),
++with the CPU's ivec-taken driven from the test. taken-sends-next: once
++the IDE controller's vector is taken, the NIC's goes while the IDE
++interrupt is still pending. uncleared-blocks-only-itself: the NIC's
++vector taken and never cleared, the console and the IDE controller get
++through three times each, and the NIC is sent again only after its
++clear. inos-take-turns: with the NIC's and the console's lines both
++staying up, each clear sends the other one, not the same ino again.
++pci-disable-drops-pending: disabling slot 4 drops the NIC's pending
++request. console-after-both now expects the console's request (0x2b)
++before the NIC's (0x10), in turn after the IDE controller's 0x20. All
++four fail without the previous patch.
++---
++ tests/qtest/sun4u-sabre-irq-test.c | 147 ++++++++++++++++++++++++++++-
++ 1 file changed, 143 insertions(+), 4 deletions(-)
++
++diff --git a/tests/qtest/sun4u-sabre-irq-test.c b/tests/qtest/sun4u-sabre-irq-test.c
++index 40ce842..9f31d3c 100644
++--- a/tests/qtest/sun4u-sabre-irq-test.c
+++++ b/tests/qtest/sun4u-sabre-irq-test.c
++@@ -19,6 +19,17 @@
++  * the sabre then waited for that clear forever and held back every other
++  * interrupt.
++  *
+++ * Each ino has its own state: once the guest has taken an ino's vector
+++ * (the CPU's ivec-taken, driven from the test here), that ino is pending
+++ * until the guest clears it and the next ino may send. The sabre used to
+++ * keep the one request until the guest cleared it, so an ino the guest
+++ * didn't clear blocked every other: Solaris 10 stops clearing an interrupt
+++ * that keeps coming without a cause (the sunhme after a link change), and
+++ * the serial console and the IDE controller never got another interrupt.
+++ * And the PCI inos were always searched first, so a PCI line that was up
+++ * again whenever the guest cleared it kept the others out; now the inos
+++ * take turns.
+++ *
++  * The sabre's interrupt lines are driven from the test, and its requests
++  * go to the test instead of the CPU.
++  *
++@@ -101,6 +112,13 @@ static bool requested(QTestState *qts, int ino)
++     return qtest_get_irq(qts, ino);
++ }
++ 
+++/* The CPU tells the sabre that the guest took the vector on its way */
+++static void taken(QTestState *qts)
+++{
+++    qtest_set_irq_in(qts, sabre, "ivec-taken", 0, 1);
+++    qtest_set_irq_in(qts, sabre, "ivec-taken", 0, 0);
+++}
+++
++ /*
++  * The guest handles a request: the device drops its line (the driver reads
++  * its status), then the guest clears the request.
++@@ -170,13 +188,14 @@ static void test_console_after_both(void)
++     g_assert_false(requested(qts, INO_NIC));
++     g_assert_false(requested(qts, INO_SER));
++ 
+++    /* In turn after ino 0x20: the console (0x2b), then the NIC (0x10) */
++     handle(qts, INO_HDD, OBIO_CLR_HDD);
++-    g_assert_true(requested(qts, INO_NIC));
++-    g_assert_false(requested(qts, INO_SER));
++-
++-    handle(qts, INO_NIC, PCI_CLR_NIC);
++     g_assert_true(requested(qts, INO_SER));
+++    g_assert_false(requested(qts, INO_NIC));
+++
++     handle(qts, INO_SER, OBIO_CLR_SER);
+++    g_assert_true(requested(qts, INO_NIC));
+++    handle(qts, INO_NIC, PCI_CLR_NIC);
++ 
++     qtest_quit(qts);
++ }
++@@ -234,6 +253,118 @@ static void test_pci_disable_other_slot(void)
++     qtest_quit(qts);
++ }
++ 
+++/*
+++ * Once the guest has taken the IDE controller's vector, the NIC's goes
+++ * while the IDE interrupt is still pending; each clear drops only its own.
+++ */
+++static void test_taken_sends_next(void)
+++{
+++    QTestState *qts = setup();
+++
+++    line(qts, INO_HDD, 1);
+++    line(qts, INO_NIC, 1);
+++    g_assert_true(requested(qts, INO_HDD));
+++    g_assert_false(requested(qts, INO_NIC));
+++
+++    taken(qts);
+++    g_assert_true(requested(qts, INO_HDD));
+++    g_assert_true(requested(qts, INO_NIC));
+++
+++    /* Nothing more to send: taking the NIC's vector changes nothing */
+++    taken(qts);
+++    handle(qts, INO_HDD, OBIO_CLR_HDD);
+++    g_assert_true(requested(qts, INO_NIC));
+++    handle(qts, INO_NIC, PCI_CLR_NIC);
+++
+++    qtest_quit(qts);
+++}
+++
+++/*
+++ * The guest took the NIC's vector and never clears it (Solaris 10 after a
+++ * run of interrupts without a cause): the console and the IDE controller
+++ * still get through, and the NIC isn't sent again while it is pending.
+++ */
+++static void test_uncleared_blocks_only_itself(void)
+++{
+++    QTestState *qts = setup();
+++    int i;
+++
+++    line(qts, INO_NIC, 1);
+++    g_assert_true(requested(qts, INO_NIC));
+++    taken(qts);
+++
+++    for (i = 0; i < 3; i++) {
+++        line(qts, INO_SER, 1);
+++        g_assert_true(requested(qts, INO_SER));
+++        taken(qts);
+++        handle(qts, INO_SER, OBIO_CLR_SER);
+++
+++        line(qts, INO_HDD, 1);
+++        g_assert_true(requested(qts, INO_HDD));
+++        taken(qts);
+++        handle(qts, INO_HDD, OBIO_CLR_HDD);
+++    }
+++    g_assert_true(requested(qts, INO_NIC));
+++
+++    /* Cleared at last with its line still up: it is sent again */
+++    qtest_writel(qts, PCI_CLR_NIC, 0);
+++    g_assert_true(requested(qts, INO_NIC));
+++    handle(qts, INO_NIC, PCI_CLR_NIC);
+++
+++    qtest_quit(qts);
+++}
+++
+++/*
+++ * The NIC's line stays up (an interrupt the guest finds no cause for, so it
+++ * clears the request with the line still up): the console's interrupt is
+++ * sent after the NIC's clear, not the NIC's again, and the other way round.
+++ */
+++static void test_inos_take_turns(void)
+++{
+++    QTestState *qts = setup();
+++    int i;
+++
+++    line(qts, INO_NIC, 1);
+++    line(qts, INO_SER, 1);
+++    g_assert_true(requested(qts, INO_NIC));
+++
+++    for (i = 0; i < 3; i++) {
+++        qtest_writel(qts, PCI_CLR_NIC, 0);
+++        g_assert_true(requested(qts, INO_SER));
+++        g_assert_false(requested(qts, INO_NIC));
+++
+++        qtest_writel(qts, OBIO_CLR_SER, 0);
+++        g_assert_true(requested(qts, INO_NIC));
+++        g_assert_false(requested(qts, INO_SER));
+++    }
+++    line(qts, INO_SER, 0);
+++    handle(qts, INO_NIC, PCI_CLR_NIC);
+++
+++    qtest_quit(qts);
+++}
+++
+++/*
+++ * Disabling the slot drops a pending request of its inos too (the guest
+++ * won't clear an interrupt it has disabled); enabled again with the line
+++ * still up, it is sent again.
+++ */
+++static void test_pci_disable_drops_pending(void)
+++{
+++    QTestState *qts = setup();
+++
+++    line(qts, INO_NIC, 1);
+++    taken(qts);
+++    g_assert_true(requested(qts, INO_NIC));
+++
+++    qtest_writel(qts, PCI_IMR_SLOT4, 0);
+++    g_assert_false(requested(qts, INO_NIC));
+++    qtest_writel(qts, PCI_IMR_SLOT4, IMR_ENABLED);
+++    g_assert_true(requested(qts, INO_NIC));
+++    handle(qts, INO_NIC, PCI_CLR_NIC);
+++
+++    qtest_quit(qts);
+++}
+++
++ int main(int argc, char **argv)
++ {
++     g_test_init(&argc, &argv, NULL);
++@@ -248,6 +379,14 @@ int main(int argc, char **argv)
++                    test_pci_disable_drops_request);
++     qtest_add_func("sun4u-sabre-irq/pci-disable-other-slot",
++                    test_pci_disable_other_slot);
+++    qtest_add_func("sun4u-sabre-irq/taken-sends-next",
+++                   test_taken_sends_next);
+++    qtest_add_func("sun4u-sabre-irq/uncleared-blocks-only-itself",
+++                   test_uncleared_blocks_only_itself);
+++    qtest_add_func("sun4u-sabre-irq/inos-take-turns",
+++                   test_inos_take_turns);
+++    qtest_add_func("sun4u-sabre-irq/pci-disable-drops-pending",
+++                   test_pci_disable_drops_pending);
 + 
 +     return g_test_run();
 + }
