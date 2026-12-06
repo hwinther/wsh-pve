@@ -22,7 +22,7 @@ concurrency:
 
 jobs:
   pr-build:
-    uses: hwinther/reusable-workflows/.github/workflows/pr-build.yml@299d9661714efa76411f254ee9f66643daf426ec # v2.40.1
+    uses: hwinther/reusable-workflows/.github/workflows/pr-build.yml@cbbc76a3f65c54c8855aa785c6aba0841d3ae23b # v2.49.0
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
     secrets: inherit
     with:

@@ -47,7 +47,7 @@ jobs:
     steps:
       - name: Changed files
         id: changed
-        uses: hwinther/reusable-workflows/.github/actions/changed-files@9c35353ba10990931ef9a24642ff1d0ecf0b82f8 # v2.42.0
+        uses: hwinther/reusable-workflows/.github/actions/changed-files@cbbc76a3f65c54c8855aa785c6aba0841d3ae23b # v2.49.0
         with:
           patterns: |
             ^e2e/
@@ -57,7 +57,7 @@ jobs:
 
       - name: Changed files (boot)
         id: boot
-        uses: hwinther/reusable-workflows/.github/actions/changed-files@9c35353ba10990931ef9a24642ff1d0ecf0b82f8 # v2.42.0
+        uses: hwinther/reusable-workflows/.github/actions/changed-files@cbbc76a3f65c54c8855aa785c6aba0841d3ae23b # v2.49.0
         with:
           patterns: |
             ^submodules/qemu-server\.patch$
@@ -71,7 +71,7 @@ jobs:
 
       - name: Changed files (boot, pve-manager)
         id: manager
-        uses: hwinther/reusable-workflows/.github/actions/changed-files@9c35353ba10990931ef9a24642ff1d0ecf0b82f8 # v2.42.0
+        uses: hwinther/reusable-workflows/.github/actions/changed-files@cbbc76a3f65c54c8855aa785c6aba0841d3ae23b # v2.49.0
         with:
           patterns: |
             ^submodules/pve-manager\.patch$
@@ -79,7 +79,7 @@ jobs:
 
       - name: Changed files (boot, QEMU)
         id: qemu
-        uses: hwinther/reusable-workflows/.github/actions/changed-files@9c35353ba10990931ef9a24642ff1d0ecf0b82f8 # v2.42.0
+        uses: hwinther/reusable-workflows/.github/actions/changed-files@cbbc76a3f65c54c8855aa785c6aba0841d3ae23b # v2.49.0
         with:
           patterns: |
             ^submodules/pve-qemu\.patch$
@@ -121,7 +121,7 @@ jobs:
       # The reusable workflow asks for `actions: read` (gh run download of the image artifact); a
       # caller has to grant at least what the called job asks for.
       actions: read
-    uses: hwinther/reusable-workflows/.github/workflows/playwright-e2e.yml@299d9661714efa76411f254ee9f66643daf426ec # v2.40.1
+    uses: hwinther/reusable-workflows/.github/workflows/playwright-e2e.yml@cbbc76a3f65c54c8855aa785c6aba0841d3ae23b # v2.49.0
     with:
       compose_file: e2e/docker-compose.e2e.yml
       playwright_working_directory: e2e
@@ -333,7 +333,7 @@ jobs:
       contents: read
       packages: write
       id-token: write
-    uses: hwinther/reusable-workflows/.github/workflows/quality-artifact.yml@d323062b90d0cb8e76889bc1762db348d90d5d08 # v2.41.3
+    uses: hwinther/reusable-workflows/.github/workflows/quality-artifact.yml@cbbc76a3f65c54c8855aa785c6aba0841d3ae23b # v2.49.0
     with:
       tags: |
         main-${{ github.sha }}
