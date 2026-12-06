@@ -7,7 +7,7 @@
 # amd64 only: VintageHive is published self-contained for linux-x64.
 
 # VintageHive, built from a pinned commit (https://github.com/FoxCouncil/VintageHive, MIT).
-FROM mcr.microsoft.com/dotnet/sdk:11.0@sha256:2794448a07118a6eaf00f29ab5d2bf44928517ce5ff86505a63a69230374f599 AS vintagehive
+FROM mcr.microsoft.com/dotnet/sdk:11.0@sha256:df45bb838cf806ad4436aac1bf2246187824dd6b87c7c6d08b35238a33a57112 AS vintagehive
 ARG VINTAGEHIVE_COMMIT=5c2d4f0e8526d54f5f4da3542344d11b7cd49285
 WORKDIR /src
 RUN git init -q . \
@@ -26,7 +26,7 @@ RUN dotnet publish VintageHive.csproj -c Release -r linux-x64 --self-contained t
  && cp LICENSE /out/LICENSE.VintageHive \
  && echo "$VINTAGEHIVE_COMMIT" > /out/VINTAGEHIVE_COMMIT
 
-FROM debian:13-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2
+FROM debian:13-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 LABEL org.opencontainers.image.source="https://github.com/hwinther/wsh-pve" \
       org.opencontainers.image.description="Retro net gateway: DHCP, DNS, filtered egress and the web of 1999 (VintageHive) for retro guests"
 ENV DEBIAN_FRONTEND=noninteractive

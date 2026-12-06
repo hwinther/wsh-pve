@@ -2,7 +2,7 @@
 # by digest (Dependabot bumps it), with debhelper, the package's build dependencies, git (the
 # upstream source is fetched at the pinned commit) and lintian. Build context: packages/wsh-openglide.
 #   docker build -f packages/wsh-openglide/build.Dockerfile -t wsh-openglide-build packages/wsh-openglide
-FROM debian:trixie@sha256:9c6e381421d0f48d1b8133e573f33c185ee16cbf505eda9c4a8a4791b25ea8a6
+FROM debian:trixie@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
     && apt-get install --no-install-recommends --assume-yes build-essential debhelper dpkg-dev \
