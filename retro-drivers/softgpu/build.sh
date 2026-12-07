@@ -160,6 +160,9 @@ for r in "vmdisp9x $VMDISP9X_COMMIT" "vmhal9x $VMHAL9X_COMMIT" "wine9x $WINE9X_C
 done
 mkdir -p "$S/wsh-pve-build"
 cp "$SG/Dockerfile" "$SG/build.sh" "$SG/check_media.py" "$SG/mkinf.py" "$SG/sginst.c" "$SG/upstream.env" "$S/wsh-pve-build/"
+# cp keeps the build context's modes, which depend on the checkout (a Windows client sends every file
+# as 0755): the same modes everywhere, so the tarball's (and the ISO's) bytes don't
+chmod 0644 "$S/wsh-pve-build/"*
 tar -C "$W/src" --sort=name --mtime="@$EPOCH" --owner=0 --group=0 --numeric-owner -cf - "$NAME-src" \
     | gzip -n -9 > "$OUT/$NAME-src.tar.gz"
 put "$OUT/$NAME-src.tar.gz" SOURCE/SG${V}SRC.TGZ

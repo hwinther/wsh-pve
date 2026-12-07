@@ -16,7 +16,7 @@ import struct
 # build's SHA256SUMS; a bump moves both)
 SOFTGPU_MEDIA = {
     "name": "softgpu-qemu3dfx-1.iso",
-    "sha256": "0d3e9fc64738ec8b442e9985d10b15cc26bce92ad595ecfa9f334952aaff1268",
+    "sha256": "3afc989a446f7d541aeb38892dc3efa2431cfe515e2394463121fdaeaef5551a",
     "url": "https://github.com/hwinther/wsh-pve/releases/download/media/softgpu-qemu3dfx-1.iso",
 }
 
