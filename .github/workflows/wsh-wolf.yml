@@ -12,8 +12,9 @@ name: wsh-wolf package
 # libraries are found, the interpipe elements load from the private plugin path; install,
 # migration of a hand-made Wolf setup with a paired client, Wolf run as the unit runs it, the
 # wsh-wolf command, upgrade, purge), and a second build of
-# the same commit compared with the first (a report, not a check). Nothing is published yet: the
-# release jobs and the apt repository are a later slice (ROADMAP, Streaming panel, phase 3).
+# the same commit compared with the first (a report, not a check). The streaming e2e
+# (streaming.yml) builds the package the same way and streams through it. Nothing is published yet:
+# the release jobs and the apt repository are a later slice (ROADMAP, Streaming panel, phase 3).
 
 on:
   workflow_dispatch:
@@ -22,14 +23,11 @@ on:
       - main
     paths:
       - "packages/wsh-wolf/**"
-      - "e2e/streaming/wolf-no-compositor.patch"
-      # the scripts the package installs (build.sh copies them), and those test.sh's hand-made
-      # setup uses
+      # the scripts the package installs (build.sh copies them; test.sh's hand-made setup uses
+      # them too)
       - "e2e/streaming/wolf-config.py"
       - "e2e/streaming/wolf-input-bridge"
       - "e2e/streaming/wolf-pair"
-      - "e2e/streaming/wolf-start"
-      - "e2e/streaming/wsh-wolf.service"
       - "e2e/streaming/tests/**"
       - ".github/workflows/wsh-wolf.yml"
 
@@ -59,7 +57,7 @@ jobs:
           shellcheck -s sh packages/wsh-wolf/build.sh packages/wsh-wolf/test.sh packages/wsh-wolf/test-state.sh \
             packages/wsh-wolf/scripts/wsh-wolf-run packages/wsh-wolf/scripts/wsh-wolf-state \
             packages/wsh-wolf/debian/postinst packages/wsh-wolf/debian/prerm packages/wsh-wolf/debian/postrm \
-            e2e/streaming/wolf-pair e2e/streaming/wolf-start
+            packages/wsh-wolf/tests/hand-made/wolf-start e2e/streaming/wolf-pair
 
       - name: wsh-wolf-state (migration, idempotency, upgrade, collisions)
         run: sh packages/wsh-wolf/test-state.sh
@@ -93,14 +91,6 @@ jobs:
           set -euo pipefail
           eval "$(packages/wsh-wolf/version.sh)"
           echo "version=$WSH_WOLF_VERSION" | tee -a "$GITHUB_OUTPUT"
-
-      # Until e2e/streaming installs this package, it builds Wolf itself with its own copy of the
-      # patch: both must change the same code (the description above the diff may differ)
-      - name: The Wolf patch matches e2e/streaming's
-        run: |
-          set -euo pipefail
-          diff <(sed -n '/^diff --git /,$p' e2e/streaming/wolf-no-compositor.patch) \
-            <(sed -n '/^diff --git /,$p' packages/wsh-wolf/patches/0001-no-compositor.patch)
 
       - name: Build (and lintian)
         run: make wsh-wolf DOCKER=docker

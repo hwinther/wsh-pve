@@ -6,7 +6,7 @@
 #   sh packages/wsh-wolf/test-state.sh
 #
 # Checks: a first installation without a hand-made setup (a new uuid, the template settings); the
-# migration of a hand-made setup (e2e/streaming's wolf-start: /etc/wolf/cfg and
+# migration of a hand-made setup (wolf-start, tests/hand-made: /etc/wolf/cfg and
 # /etc/default/wsh-wolf) by copying, its originals unchanged, its empty uuid kept, a uuid in its
 # config kept; running it again changes nothing (also after an interrupted run); an upgrade keeps
 # the state as it is; an unreadable config stops it; migrate takes the hand-made setup again after
@@ -79,7 +79,7 @@ EOF
 WOLF_VMIDS="100 101"
 WOLF_HOSTNAME="pve-handmade"
 EOF
-	cp "$HERE/../../e2e/streaming/wsh-wolf.service" "$1/etc/systemd/system/wsh-wolf.service"
+	cp "$HERE/tests/hand-made/wsh-wolf.service" "$1/etc/systemd/system/wsh-wolf.service"
 }
 
 echo "== a first installation, no hand-made setup"

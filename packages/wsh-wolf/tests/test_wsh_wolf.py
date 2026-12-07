@@ -262,7 +262,8 @@ class Status(Base):
     def test_handmade_in_the_way(self):
         handmade()
         os.makedirs(f"{ROOT}/etc/systemd/system")
-        shutil.copy(os.path.join(REPO, "e2e", "streaming", "wsh-wolf.service"),
+        shutil.copy(os.path.join(REPO, "packages", "wsh-wolf", "tests", "hand-made",
+                                 "wsh-wolf.service"),
                     f"{ROOT}/etc/systemd/system/wsh-wolf.service")
         state("init")
         proc(7, "wolf", "/usr/local/bin/wolf")

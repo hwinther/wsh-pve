@@ -16,9 +16,10 @@
 #    removes it and the unit's enable link. The command wsh-wolf (JSON): status without and with
 #    Wolf (the uuid, the VMs Wolf has apps for, the API answers), vms (no bus here), clients (none),
 #    pair without a request (fails, says why), new-uuid refused for a uuid that isn't empty.
-# 2. A hand-made setup as e2e/streaming's `ct` template has it: Wolf in /usr/local/bin (the
-#    package's binary copied there), wolf-start and its scripts from e2e/streaming, its unit
-#    wsh-wolf.service in /etc/systemd/system, /etc/default/wsh-wolf, and a Moonlight client paired
+# 2. A hand-made setup as e2e/streaming's `ct` template had it before it took the package: Wolf in
+#    /usr/local/bin (the package's binary copied there), wolf-start (tests/hand-made) and the
+#    scripts from e2e/streaming, its unit wsh-wolf.service (tests/hand-made) in
+#    /etc/systemd/system, /etc/default/wsh-wolf, and a Moonlight client paired
 #    (a client certificate in Wolf's config). wolf-start runs Wolf: its uniqueid, its server
 #    certificate and the paired client (HTTPS serverinfo with the client's certificate: PairStatus
 #    1, another certificate refused) are noted. The package installed while that Wolf runs: the
@@ -297,11 +298,12 @@ check "purge: $STATE and /etc/wsh-wolf are gone" test ! -e "$STATE" -a ! -e /etc
 check "purge: the enable link is gone" test ! -e "$ENABLED" -a ! -L "$ENABLED"
 
 step "2. A hand-made setup, migrated"
-for f in wolf-start wolf-config.py wolf-input-bridge wolf-pair; do
+install -m 0755 "$SRC/packages/wsh-wolf/tests/hand-made/wolf-start" /usr/local/bin/
+for f in wolf-config.py wolf-input-bridge wolf-pair; do
 	install -m 0755 "$SRC/e2e/streaming/$f" /usr/local/bin/
 done
 mkdir -p /etc/wolf/cfg /etc/default /etc/systemd/system
-install -m 0644 "$SRC/e2e/streaming/wsh-wolf.service" /etc/systemd/system/wsh-wolf.service
+install -m 0644 "$SRC/packages/wsh-wolf/tests/hand-made/wsh-wolf.service" /etc/systemd/system/wsh-wolf.service
 cat > /etc/default/wsh-wolf << 'EOF'
 # Written by wolf-start: the VMs Wolf streams (an app "<vmid> <name>" each) and its settings
 WOLF_VMIDS="100"

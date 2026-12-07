@@ -1,4 +1,8 @@
 #!/bin/sh
+# The hand-made Wolf setup that the streaming container template (e2e/streaming/Dockerfile's `ct`)
+# had before it took the wsh-wolf package, kept here as it was so that the package's tests
+# (test.sh, test-state.sh) can migrate it. Not installed by anything.
+#
 # wolf-start VMID [VMID ...] | --exec | --stop: in the streaming container on a node (the
 # Dockerfile's `ct` template), start PulseAudio and Wolf with one Moonlight app per VM, titled
 # "<vmid> <name>" with the VM's name read from its bus when Wolf starts, or "<vmid>" while the VM
