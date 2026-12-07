@@ -17,7 +17,10 @@ install-<target>.json, lab.py install --export) and per target either
     booted through PVE, the target's check (login, marker, state), the VM destroyed, or
   - skips it: a target with `matrix_skip` (too slow for the sparc lab job, or it needs more than the
     published packages) is installed only when --reinstall names it, and boot-tested once its disk exists;
-    a target with `matrix_needs: apt_cache` (Debian's netinst) is installed only with --apt-cache.
+    a target with `matrix_needs: apt_cache` (Debian's netinst) is installed only with --apt-cache;
+    a target whose firmware is a Sun PROM that isn't in FIRMWARE_DIR (ss600mp.bin, which no package
+    has: sparc-lab.yml installs it with wsh-sun-proms from WSH_LAB_PROM_DIR) is neither installed
+    nor boot-tested.
 A file under the stored disk's name that lab.py install didn't write fails the case (it is never replaced).
 
 --apt-cache HOST:PORT (or WSH_LAB_APT_CACHE): an apt cache (apt-cacher-ng) the node reaches. The guests
@@ -155,15 +158,31 @@ def reinstall_set(values):
 
 # (the summary shows 160 characters of a status)
 NO_APT_CACHE = "needs an apt cache for archive.debian.org (WSH_LAB_APT_CACHE or --apt-cache HOST:PORT)"
+# Where QEMU on the node looks for firmware (pve-qemu-kvm's data directory)
+FIRMWARE_DIR = "/usr/share/kvm"
 
 
-def plan(target, disks, reinstall=frozenset(), apt_cache=None):
+def missing_prom(target, firmware_dir=FIRMWARE_DIR):
+    """The target's firmware when it is a Sun PROM (any `bios` but OpenBIOS) that isn't in firmware_dir,
+    else None. pve-qemu-kvm has ss5.bin, ss10_v2.25_rom, ss20_v2.25_rom and lx.bin; ss600mp.bin comes
+    only from wsh-sun-proms, and without it `qm start` fails ("could not load prom")."""
+    bios = targets.TARGETS[target].get("profile", {}).get("bios")
+    if not bios or bios.startswith("openbios-") or os.path.isfile(os.path.join(firmware_dir, bios)):
+        return None
+    return bios
+
+
+def plan(target, disks, reinstall=frozenset(), apt_cache=None, firmware_dir=FIRMWARE_DIR):
     """What the install matrix does with a target: ("install" | "boot-test" | "skip" | "refuse", why)."""
     t = targets.TARGETS[target]
     try:
         meta = install.read_sidecar(disks, target)
     except install.InstallFailed as e:
         return "refuse", str(e)
+    prom = missing_prom(target, firmware_dir)
+    if prom:
+        return "skip", (f"needs the Sun PROM {prom} in {firmware_dir}, which no package has"
+                        " (wsh-sun-proms installs it: WSH_LAB_PROM_DIR)")
     no_cache = t.get("matrix_needs") == "apt_cache" and not apt_cache
     if target in reinstall:
         if no_cache:
@@ -322,6 +341,15 @@ def link_media(target, a):
         os.symlink(src, link)
 
 
+def last_line(path):
+    """The last non-empty line of a text file, or "" when there is none or no file."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return next((ln.strip() for ln in reversed(f.read().splitlines()) if ln.strip()), "")
+    except OSError:
+        return ""
+
+
 def run_step(name, label, out, a, cmd, timeout=None):
     """One lab.py run (a scenario or an install) with its output in <out>/lab.log; its result.json."""
     print(f"=== {name}: {' '.join(cmd)}", flush=True)
@@ -334,7 +362,8 @@ def run_step(name, label, out, a, cmd, timeout=None):
     except subprocess.TimeoutExpired:
         res = {"code": 1, "status": f"timed out after {timeout}s"}
     except (OSError, ValueError) as e:
-        res = {"code": 3, "status": f"no result.json ({e})"}
+        # lab.py died before it wrote one (a traceback): its last line says why, in the job log too
+        res = {"code": 3, "status": f"no result.json: {last_line(os.path.join(out, 'lab.log')) or e}"}
     res["scenario"] = label
     print(f"=== {name}: {label}: {res['status'].splitlines()[0]} ({res.get('elapsed', '?')}s)", flush=True)
     return res

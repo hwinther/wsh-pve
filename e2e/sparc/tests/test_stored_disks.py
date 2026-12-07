@@ -209,6 +209,38 @@ class MatrixPlan(unittest.TestCase):
             self.assertEqual(pve_matrix.plan(deb, d, {"all"})[0], "boot-test")
             self.assertEqual(pve_matrix.plan(deb, d, {"all"}, cache)[0], "install")
 
+    def test_plan_missing_prom(self):
+        """A target under a Sun PROM that isn't in the firmware directory (ss600mp.bin: no package has it)
+        is skipped, stored disk or not, also when --reinstall names it; OpenBIOS targets never are."""
+        prom = "sol22-ss600mp-prom"
+        self.assertEqual(targets.TARGETS[prom]["profile"]["bios"], "ss600mp.bin")
+        with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as fw:
+            self.assertEqual(pve_matrix.missing_prom(prom, fw), "ss600mp.bin")
+            self.assertIsNone(pve_matrix.missing_prom("sol26-ss5", fw))  # openbios-sparc32
+            self.assertIsNone(pve_matrix.missing_prom("msdos622", fw))  # no bios
+            action, why = pve_matrix.plan(prom, d, firmware_dir=fw)
+            self.assertEqual(action, "skip")
+            self.assertIn("ss600mp.bin", why)
+            self.assertIn("WSH_LAB_PROM_DIR", why)
+            self.assertEqual(pve_matrix.plan(prom, d, {prom}, firmware_dir=fw)[0], "skip")
+            self.assertEqual(pve_matrix.plan("sol26-ss5", d, firmware_dir=fw)[0], "install")
+            store(d, prom)
+            self.assertEqual(pve_matrix.plan(prom, d, firmware_dir=fw)[0], "skip")
+            open(os.path.join(fw, "ss600mp.bin"), "wb").close()
+            self.assertIsNone(pve_matrix.missing_prom(prom, fw))
+            self.assertEqual(pve_matrix.plan(prom, d, firmware_dir=fw)[0], "boot-test")
+
+    def test_no_result_status_names_the_error(self):
+        """When lab.py dies before result.json (a traceback), the status carries lab.log's last line."""
+        with tempfile.TemporaryDirectory() as d:
+            out = os.path.join(d, "1-boot-test")
+            a = types.SimpleNamespace(timeout=60)
+            cmd = [sys.executable, "-c", "import wavcheck_missing_module"]
+            res = pve_matrix.run_step("case", "boot-test x", out, a, cmd)
+            self.assertEqual(res["code"], 3)
+            self.assertIn("no result.json: ModuleNotFoundError", res["status"])
+            self.assertEqual(pve_matrix.last_line(os.path.join(d, "none.log")), "")
+
     def test_apt_cache_choice(self):
         self.assertIsNone(pve_matrix.apt_cache_choice(None))
         self.assertIsNone(pve_matrix.apt_cache_choice(" "))  # an unset workflow variable
