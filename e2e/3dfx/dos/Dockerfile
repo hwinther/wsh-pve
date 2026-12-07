@@ -50,7 +50,7 @@ RUN echo "packages: $WSH_PACKAGES" && gpg --dearmor < /tmp/wsh-pve.gpg.key > /us
     && apt-get install --no-install-recommends --assume-yes pve-qemu-kvm wsh-openglide \
     && rm -rf /var/lib/apt/lists/*
 COPY packages/wsh-openglide/tests/scene.h /w3d/packages/wsh-openglide/tests/scene.h
-COPY e2e/3dfx/win98/win98_test.py /w3d/e2e/3dfx/win98/win98_test.py
+COPY e2e/3dfx/win98/win98_test.py e2e/3dfx/win98/softgpu.py /w3d/e2e/3dfx/win98/
 COPY e2e/3dfx/dos/ /w3d/e2e/3dfx/dos/
 COPY e2e/sparc/targets_dos.py e2e/sparc/fetch_media.py /w3d/e2e/sparc/
 COPY e2e/audio/wavcheck.py /w3d/e2e/audio/wavcheck.py

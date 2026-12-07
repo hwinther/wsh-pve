@@ -4,6 +4,7 @@
 !repo/conf/wsh-pve.gpg.key
 !packages/wsh-openglide/tests/scene.h
 !e2e/3dfx/win98/win98_test.py
+!e2e/3dfx/win98/softgpu.py
 !e2e/3dfx/dos/
 !e2e/sparc/targets_dos.py
 !e2e/sparc/fetch_media.py
