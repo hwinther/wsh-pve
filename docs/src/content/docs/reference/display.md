@@ -386,8 +386,9 @@ WOLF_VMIDS="<vmid>"
 WOLF_HOSTNAME="$(hostname)"
 EOF
 pct push <ctid> /tmp/wsh-wolf.conf /etc/wsh-wolf/wsh-wolf.conf
-pct exec <ctid> -- /usr/lib/wsh-wolf/wolf-config.py --check <vmid>=unix:path=/srv/wsh-dbus-display/<vmid>.sock
+pct exec <ctid> -- wsh-wolf vms                 # the VMs in WOLF_VMIDS: does each bus let the container in?
 pct exec <ctid> -- systemctl restart wsh-wolf   # PulseAudio, Wolf, the app "<vmid> <name>"
+pct exec <ctid> -- wsh-wolf status              # what is still missing, each with what to do
 ```
 
 Moonlight lists the host as `WOLF_HOSTNAME` names it: the node's name with the command above
@@ -396,7 +397,8 @@ can't see the node's name). Each VM is one app titled with its id and name, e.g.
 `wolf-config.py` reads the name from the VM's D-Bus display bus when Wolf starts (QEMU's `-name`,
 which qemu-server sets to the VM's name). A VM that isn't running then, or has no name, is titled
 with its id alone (`101`), and Wolf's log names it. A VM renamed or started later keeps its title
-until Wolf's next start (`systemctl restart wsh-wolf` in the container).
+until Wolf's next start (`systemctl restart wsh-wolf` in the container; `wsh-wolf status` says
+when Wolf's apps differ from `WOLF_VMIDS`).
 
 The container's `/etc/wsh-wolf/wsh-wolf.conf` holds the VMs (`WOLF_VMIDS="101 102"`, separated by
 spaces) and the settings (`WOLF_HOSTNAME`, `H264_ENCODER`, `SCALER`, `ASPECT`, `SRC_PROPS`, below;
@@ -410,14 +412,16 @@ issues"); the unit kills it after 15 seconds. The host's uuid (the `uniqueid` Mo
 host by) is made at Wolf's first start in the container (`/var/lib/wsh-wolf/uuid`; the template has
 none, so that two containers made from it are two hosts to a client).
 
-`wolf-config.py --check` (above) tells whether each VM's bus lets the container's root in: it joins
-the bus as `qemudbussrc` does. A VM that isn't running is only noted (its app waits for it). A bus
-that refuses the container (an unprivileged container whose root the VM's `dbus-display-uids`
-doesn't list, below) is named with the uid as the node sees it (from the container's
-`/proc/self/uid_map`) and the fix:
+`wsh-wolf vms` (above) tells whether each VM's bus lets the container's root in: it joins the bus
+as `qemudbussrc` does, and reads the VM's name from it. A VM that isn't running is only noted (its
+app waits for it). A bus that refuses the container (an unprivileged container whose root the VM's
+`dbus-display-uids` doesn't list, below) is named with the uid as the node sees it (from the
+container's `/proc/self/uid_map`) and the fix:
 
 ```text
-wolf-config.py: VM 100: its D-Bus display bus (/srv/wsh-dbus-display/100.sock) refused uid 300000 on the node (this container's root): the bus closed the connection after authenticating it. The VM's dbus-display-uids doesn't list 300000. On the node, as root: qm set 100 --dbus-display-uids 300000 (uids separated by ';' if it lists others), then restart the VM (its bus's policy is written when it starts)
+  VMID  title                    bus      Wolf  issues
+   100  100                      refused  -     Its bus refused this container (uid 300000 on the node): the bus closed the connection after authenticating it. On the node, as root: qm set 100 --dbus-display-uids 300000 (uids separated by ';' if it lists others), then restart the VM
+   101  101 win98                ok       yes
 ```
 
 The unit runs the same check at each start and only warns, in Wolf's log, so that the other VMs
@@ -432,9 +436,10 @@ still stream. Without the check Wolf starts, Moonlight lists the app and the ses
   client's keys. The node's real keyboard and mouse are visible in the container too (it is
   privileged); the bridge takes only Wolf's devices.
 - When a Moonlight client pairs, it shows a PIN: `pct exec <ctid> -- wsh-wolf pair <pin>`.
-  Restarting Wolf (other VMs, another encoder) keeps the paired clients. `pct exec` passes the
-  node shell's environment on (`XDG_RUNTIME_DIR=/run/user/0` among it); `wsh-wolf` uses Wolf's
-  socket in `/run/wsh-wolf` whatever it says, and the unit never sees it.
+  Restarting Wolf (other VMs, another encoder) keeps the paired clients; `wsh-wolf clients` lists
+  them and `wsh-wolf unpair <client-id>` removes one. `pct exec` passes the node shell's
+  environment on (`XDG_RUNTIME_DIR=/run/user/0` among it); `wsh-wolf` uses Wolf's socket in
+  `/run/wsh-wolf` whatever it says, and the unit never sees it.
 - Moonlight reaches Wolf on TCP 47984, 47989 and 48010 and UDP 47999, 48100 and 48200 of the
   container's address.
 
@@ -481,8 +486,9 @@ EOF
 pct unmount <ctid>
 pct start <ctid>
 pct push <ctid> /tmp/wsh-wolf.conf /etc/wsh-wolf/wsh-wolf.conf     # written as for the privileged one
-pct exec <ctid> -- /usr/lib/wsh-wolf/wolf-config.py --check <vmid>=unix:path=/srv/wsh-dbus-display/<vmid>.sock
+pct exec <ctid> -- wsh-wolf vms
 pct exec <ctid> -- systemctl restart wsh-wolf
+pct exec <ctid> -- wsh-wolf status
 ```
 
 - **Which uid**: the host uid of the container's root: what its `lxc.idmap` maps 0 to (`100000`
@@ -530,7 +536,7 @@ pct exec <ctid> -- systemctl restart wsh-wolf
   directory is closed to it (`Could not connect: Permission denied` on `/run/wsh-dbus-display`,
   `root:wsh-display 0750`; so with a qemu-server older than the option); when another VM names it,
   the directory lets it through and this VM's bus drops it right after it joined, which GLib reports
-  only as `The connection is closed`. Either way `wolf-config.py --check` names the fix (above),
+  only as `The connection is closed`. Either way `wsh-wolf vms` names the fix (above),
   and `qemudbussrc`, `qemudbusaudiosrc` and `qemu-dbus-input` (wsh-gst-qemu-dbus after
   0.4) say the bus refused them: `Can't listen to QEMU's D-Bus display: the VM's bus refused
   this client`, with `qm set <vmid> --dbus-display-uids <uid>` and the uid in the details (with
@@ -566,10 +572,13 @@ pct exec <ctid> -- wsh-wolf pair <pin>
 `wsh-wolf pair` waits up to 60 seconds (`--timeout`) for the request and answers it; the client then lists one app
 per VM, `<vmid> <name>` (e.g. `101 win98`; `<vmid>` alone for a VM that wasn't running when Wolf
 started). Pairings are kept in the container's `/var/lib/wsh-wolf/config.toml`, also when Wolf
-restarts. Changing `WOLF_HOSTNAME` later should only rename the host in a paired client
-(Moonlight is thought to know a host by the `uniqueid` Wolf reports, not by its name; not
-verified with a real client), which may show the new name only after it next reaches Wolf. Wolf
-starts with the container (`wsh-wolf.service`, enabled in the template).
+restarts. `wsh-wolf clients` lists the paired clients by their client id (Wolf's, a hash of the
+client's certificate: Moonlight sends no name) and `wsh-wolf unpair <client-id>` removes one (its
+first digits are enough when no other id starts with them); that client must then pair again.
+Changing `WOLF_HOSTNAME` later should only rename the host in a paired client (Moonlight is
+thought to know a host by the `uniqueid` Wolf reports, not by its name; not verified with a real
+client), which may show the new name only after it next reaches Wolf. Wolf starts with the
+container (`wsh-wolf.service`, enabled in the template).
 
 **The `wsh-wolf` package (optional, in the apt repository; the `ct` template has it).** It goes
 into the streaming container, not onto the node: a Debian 13 container with the wsh-pve
@@ -609,6 +618,7 @@ nor starts its unit and prints how to switch:
 wolf-start --stop
 mv /etc/systemd/system/wsh-wolf.service /etc/systemd/system/wsh-wolf.service.hand-made
 systemctl daemon-reload && systemctl enable --now wsh-wolf.service
+wsh-wolf status          # the package's unit in use, Wolf running, the paired clients
 ```
 
 Purging the package removes `/var/lib/wsh-wolf` and `/etc/wsh-wolf`, never the hand-made files.
@@ -620,8 +630,9 @@ Purging the package removes `/var/lib/wsh-wolf` and `/etc/wsh-wolf`, never the h
 | --- | --- |
 | `wsh-wolf status` | The unit, whether a hand-made Wolf is in the way, whether the package's Wolf runs and answers on its API socket (`/run/wsh-wolf/wolf.sock`), the host's name and uuid, the VMs in `WOLF_VMIDS` and those Wolf has apps for (a restart is needed when they differ), the paired clients, what is missing (checks, each with what to do) and what else to know |
 | `wsh-wolf vms` | Each VM in `WOLF_VMIDS`: its name and whether its bus lets the container in, with the `qm set` command when it doesn't |
-| `wsh-wolf clients` | The clients Wolf paired and the pair requests that wait for a PIN |
+| `wsh-wolf clients` | The clients Wolf paired, each by its client id (Wolf's, a hash of the client's certificate: Moonlight sends no name), and the pair requests that wait for a PIN |
 | `wsh-wolf pair <pin> [--timeout S] [--client-ip IP]` | Waits up to 60 s (or `S`) for a pair request (the newest, or the one from `IP`) and answers it with the client's PIN |
+| `wsh-wolf unpair <client-id>` | Removes the paired client with that id (as `clients` lists it, or its first digits, at least 4, when no other id starts with them): Wolf forgets its certificate, also in its `config.toml`, and the client must pair again. A stream it has open isn't ended |
 | `wsh-wolf migrate [--restart]` | Takes the hand-made setup again, as the first installation did: each of `/etc/wolf/cfg/config.toml`, `key.pem`, `cert.pem` and `/etc/default/wsh-wolf` that is there replaces the package's file, and the uuid becomes the hand-made config's again (empty). The replaced files are kept in `/var/lib/wsh-wolf/before-migrate-<time>`; clients paired with the package's Wolf since are no longer paired. Refused while the package's Wolf runs, unless `--restart` (stopped for it, started again) |
 | `wsh-wolf new-uuid [--force] [--restart]` | A new random uuid for a host whose uuid is empty (migrated). Moonlight clients then see a new host and must add it again; Wolf keeps their pairing (the certificates). `--force` replaces a uuid that isn't empty. Wolf takes it when it next starts (`--restart`) |
 
@@ -672,7 +683,9 @@ each VM `{"vmid", "name", "title", "bus", "socket", "streamed", "issues"}`, with
 uid) or `unknown`, `name` `null` when the bus didn't give one, `streamed` whether Wolf has its app
 (`null` while Wolf isn't running); `invalid` lists words in `WOLF_VMIDS` that aren't VM ids.
 `clients`: `{"clients": [{"client-id", "app-state-folder"}], "pending": [{"client-ip"}]}`.
-`pair`: `{"paired": true, "client-ip"}`. `migrate`: `{"uuid", "backup", "restarted",
+`pair`: `{"paired": true, "client-ip"}`. `unpair`: `{"unpaired": true, "client-id",
+"app-state-folder"}` (an id no paired client has, or the first digits of several, is an error).
+`migrate`: `{"uuid", "backup", "restarted",
 "restart-needed", "log"}`. `new-uuid`: `{"uuid", "previous", "restarted", "restart-needed",
 "log"}`. `wsh-wolf --help` and `man wsh-wolf` have the rest.
 
@@ -690,6 +703,7 @@ pct exec <ctid> -- sh -c 'cd /usr/lib/x86_64-linux-gnu && for l in libcuda.so.1 
   libnvcuvid.so.1 libnvidia-ptxjitcompiler.so.1; do ln -sf ${l%.so.1}.so.<version> $l; done &&
   ln -sf libnvidia-nvvm.so.<version> libnvidia-nvvm.so.4 && ldconfig'
 pct exec <ctid> -- sh -c 'echo H264_ENCODER=\"nvenc\" >> /etc/wsh-wolf/wsh-wolf.conf && systemctl restart wsh-wolf'
+pct exec <ctid> -- wsh-wolf status
 ```
 
 Wolf doesn't pick NVENC by itself here: its NVIDIA pipeline also needs `cudaconvertscale`, which
@@ -899,7 +913,7 @@ python3 stream3dfx.py --node 127.0.0.1 --keydir /root/.cache/moonlight --app <vm
 `stream3dfx.py` and `stream3d.py` (it imports it) run on the node, where the VM's serial socket
 and QMP are; `<dir>` is bind-mounted into the container at `/shared` (the probe writes its frames
 and the client's sound there). The probe is paired in the container, on the loopback (`moonlight
-pair -pin <pin> 127.0.0.1` there, then `/usr/lib/wsh-wolf/wolf-pair <pin>`). `--enter-after` presses Enter in the
+pair -pin <pin> 127.0.0.1` there, then `wsh-wolf pair <pin>`). `--enter-after` presses Enter in the
 guest while `w3dstrm.exe` doesn't answer: the clone stopped at Windows' network logon dialog at
 every boot, and at the first boot with these devices at two new-hardware wizards (the PCI bridge
 and AC97 at its new address), which Enter took through. `--api glide3` uses Glide 3.
@@ -1042,13 +1056,13 @@ quotes):
 ```sh
 qm set <vmid> --dbus-display-uids <uid>    # with the VM stopped
 qm start <vmid>
-pct exec <ctid> -- /usr/lib/wsh-wolf/wolf-config.py --check <vmid>=unix:path=/srv/wsh-dbus-display/<vmid>.sock
-pct exec <ctid> -- systemctl restart wsh-wolf   # with <vmid> in WOLF_VMIDS of /etc/wsh-wolf/wsh-wolf.conf
+pct exec <ctid> -- wsh-wolf vms                 # with <vmid> in WOLF_VMIDS of /etc/wsh-wolf/wsh-wolf.conf
+pct exec <ctid> -- systemctl restart wsh-wolf
 ```
 
 - **The uid:** if the VM is already running, stop and start it after changing the option, because
-  its bus's policy is written when it starts. If the bus refuses the container, `wolf-config.py
-  --check` names the uid and the fix.
+  its bus's policy is written when it starts. If the bus refuses the container, `wsh-wolf vms`
+  names the uid and the fix.
 - **The order:** the VM's socket exists only while the VM runs, so start the VM first if you want
   to check its bus. If the VM isn't running, the check only says so, and the app waits for it,
   titled with the VM's id alone until Wolf's next start (with the VM running, it gets the VM's
