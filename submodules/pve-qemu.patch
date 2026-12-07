@@ -70,10 +70,10 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index bc240a0..370ef6d 100644
+index bc240a0..3bd9020 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
-@@ -73,3 +73,154 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
+@@ -73,3 +73,160 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
  pve/0060-PVE-backup-vma-reader-fix-verbose-restore-of-disks-b.patch
  pve/0061-PVE-backup-vma-reader-keep-vmstate-data-at-its-offse.patch
  pve/0062-PVE-backup-pbs-process-chunks-in-parallel.patch
@@ -228,6 +228,12 @@ index bc240a0..370ef6d 100644
 +wsh/0197-tests-qtest-test-the-sunhme-s-MIF-interrupt-on-a-lin.patch
 +wsh/0198-hw-pci-host-sabre-keep-an-interrupt-state-per-ino.patch
 +wsh/0199-tests-qtest-test-the-sabre-s-interrupt-state-per-ino.patch
++wsh/0200-hw-pci-host-sabre-check-the-interrupt-request-of-a-s.patch
++wsh/0201-tests-qtest-test-a-bad-sabre-interrupt-request-in-a-.patch
++wsh/0202-target-sparc-leave-no-trace-of-a-failed-look-at-the-.patch
++wsh/0203-tests-qtest-test-an-idle-word-without-a-mapping-on-s.patch
++wsh/0204-tests-qtest-leave-sun4u-sunhme-reset-test-out-on-win.patch
++wsh/0205-target-sparc-add-a-copyright-line-to-sparc64_idle.c.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -30376,6 +30382,496 @@ index 0000000..b0f9e90
 + 
 +     return g_test_run();
 + }
+diff --git a/debian/patches/wsh/0200-hw-pci-host-sabre-check-the-interrupt-request-of-a-s.patch b/debian/patches/wsh/0200-hw-pci-host-sabre-check-the-interrupt-request-of-a-s.patch
+new file mode 100644
+index 0000000..be44c37
+--- /dev/null
++++ b/debian/patches/wsh/0200-hw-pci-host-sabre-check-the-interrupt-request-of-a-s.patch
+@@ -0,0 +1,48 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] hw/pci-host/sabre: check the interrupt request of a saved
++ machine
++
++The sabre's outstanding interrupt request is an index into its 64
++interrupt lines, and it came from the migration stream as it was: a
++stream with another value made sabre_check_irqs() and
++sabre_clear_request() index past ivec_irqs[]. Accept only a line number
++or the value that says no request is outstanding.
++
++Tested: sparc64-softmmu and sparc-softmmu build on Linux; the sparc and
++sparc64 qtests pass (47 ok, 4 skipped).
++
++In this series the section is version 2, with the pending inos after
++the request; they are a mask of all 64 inos and need no check.
++
++Forwarded: https://github.com/tenox7/lemu/pull/19
++---
++ hw/pci-host/sabre.c | 12 ++++++++++++
++ 1 file changed, 12 insertions(+)
++
++diff --git a/hw/pci-host/sabre.c b/hw/pci-host/sabre.c
++index 0aa47db..7427c20 100644
++--- a/hw/pci-host/sabre.c
+++++ b/hw/pci-host/sabre.c
++@@ -573,10 +573,22 @@ static char *sabre_ofw_unit_address(const SysBusDevice *dev)
++  * loads with none pending (its irq_request is the one vector it kept). The
++  * ino last sent isn't migrated: it only says where the next search starts.
++  */
+++static int sabre_post_load(void *opaque, int version_id)
+++{
+++    SabreState *s = opaque;
+++
+++    /* irq_request is an index into ivec_irqs[] */
+++    if (s->irq_request >= MAX_IVEC && s->irq_request != NO_IRQ_REQUEST) {
+++        return -EINVAL;
+++    }
+++    return 0;
+++}
+++
++ static const VMStateDescription vmstate_sabre = {
++     .name = "sabre",
++     .version_id = 2,
++     .minimum_version_id = 1,
+++    .post_load = sabre_post_load,
++     .fields = (const VMStateField[]) {
++         VMSTATE_UINT64(pci_irq_in, SabreState),
++         VMSTATE_UINT32_ARRAY(pci_control, SabreState, 16),
+diff --git a/debian/patches/wsh/0201-tests-qtest-test-a-bad-sabre-interrupt-request-in-a-.patch b/debian/patches/wsh/0201-tests-qtest-test-a-bad-sabre-interrupt-request-in-a-.patch
+new file mode 100644
+index 0000000..e8a524b
+--- /dev/null
++++ b/debian/patches/wsh/0201-tests-qtest-test-a-bad-sabre-interrupt-request-in-a-.patch
+@@ -0,0 +1,158 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test a bad sabre interrupt request in a saved
++ machine
++
++Saves a sun4u machine to a file, writes the sabre's interrupt request
++in it and loads it: no request, 0x20 and 0x3f load, and the sabre then
++takes an interrupt; 0x40, 0x42 and 0xffffffff are refused.
++
++Tested: sun4u-migration-test passes (4 subtests). Without the check
++QEMU loads the file with 0x40 and dies of a segmentation fault at the
++next interrupt.
++
++In this series the section is version 2 (the pending inos come after
++the request, so its offset is the same); the test takes version 1 or 2.
++
++Forwarded: https://github.com/tenox7/lemu/pull/19
++---
++ tests/qtest/sun4u-migration-test.c | 115 +++++++++++++++++++++++++++++
++ 1 file changed, 115 insertions(+)
++
++diff --git a/tests/qtest/sun4u-migration-test.c b/tests/qtest/sun4u-migration-test.c
++index da15cbe..d20a976 100644
++--- a/tests/qtest/sun4u-migration-test.c
+++++ b/tests/qtest/sun4u-migration-test.c
++@@ -20,6 +20,7 @@
++ 
++ #include "qemu/osdep.h"
++ #include "libqtest.h"
+++#include "qemu/bswap.h"
++ #include "qobject/qdict.h"
++ #include "hw/pci/pci_regs.h"
++ 
++@@ -278,11 +279,125 @@ static void test_pci_config(void)
++     qtest_quit(dst);
++ }
++ 
+++/*
+++ * Where the sabre's interrupt request is in a saved machine: 248 bytes
+++ * into its section (pci_irq_in, pci_control[16], pci_irq_map[8],
+++ * pci_err_irq_map[4] and obio_irq_map[32] come first), after the
+++ * section's name, instance and version (2; 1 before the pending inos,
+++ * which come after it, were added). With no request outstanding it holds
+++ * NO_REQUEST.
+++ */
+++#define NO_REQUEST      0x41
+++#define REQUEST_OFFSET  (8 + 4 * (16 + 8 + 4 + 32))
+++
+++static uint8_t *find_request(uint8_t *buf, size_t len)
+++{
+++    static const char name[] = "sabre";
+++    const size_t nlen = sizeof(name) - 1;
+++    uint8_t *found = NULL;
+++    size_t i;
+++
+++    for (i = 0; i + nlen + 8 + REQUEST_OFFSET + 4 <= len; i++) {
+++        uint8_t *data = buf + i + nlen + 8;
+++
+++        if (!memcmp(buf + i, name, nlen) &&
+++            (ldl_be_p(data - 4) == 1 || ldl_be_p(data - 4) == 2) &&
+++            ldl_be_p(data + REQUEST_OFFSET) == NO_REQUEST) {
+++            g_assert_null(found);
+++            found = data + REQUEST_OFFSET;
+++        }
+++    }
+++    g_assert_nonnull(found);
+++    return found;
+++}
+++
+++/* Loads the file with the sabre's interrupt request set to request */
+++static bool load_request(const char *path, uint32_t request)
+++{
+++    g_autofree char *uri = g_strdup_printf("file:%s", path);
+++    g_autofree char *buf = NULL;
+++    QTestState *dst;
+++    uint8_t *field;
+++    bool loaded = false;
+++    gsize len;
+++    int i;
+++
+++    g_assert_true(g_file_get_contents(path, &buf, &len, NULL));
+++    field = find_request((uint8_t *)buf, len);
+++    stl_be_p(field, request);
+++    g_assert_true(g_file_set_contents(path, buf, len, NULL));
+++
+++    dst = qtest_init("-machine sun4u -nodefaults -incoming defer");
+++    qtest_qmp_assert_success(dst, "{'execute': 'migrate-incoming',"
+++                             " 'arguments': {'uri': %s,"
+++                             " 'exit-on-error': false}}", uri);
+++    for (i = 0; i < 3000; i++) {
+++        QDict *rsp = qtest_qmp_assert_success_ref(dst,
+++                                           "{'execute': 'query-migrate'}");
+++        const char *status = qdict_haskey(rsp, "status") ?
+++                             qdict_get_str(rsp, "status") : "";
+++        bool failed = !strcmp(status, "failed");
+++
+++        loaded = !strcmp(status, "completed");
+++        qobject_unref(rsp);
+++        if (loaded || failed) {
+++            break;
+++        }
+++        g_usleep(10 * 1000);
+++    }
+++    g_assert_cmpint(i, <, 3000);
+++    if (loaded) {
+++        /* The sabre drives the line of the request it was given */
+++        find_sabre(dst);
+++        qtest_irq_intercept_out_named(dst, sabre, "ivec-irq");
+++        qtest_writel(dst, OBIO_IMR_HDD, IMR_ENABLED);
+++        line(dst, INO_HDD, 1);
+++        line(dst, INO_HDD, 0);
+++        qtest_writel(dst, OBIO_CLR_HDD, 0);
+++    }
+++    qtest_quit(dst);
+++
+++    /* back to what find_request() looks for */
+++    stl_be_p(field, NO_REQUEST);
+++    g_assert_true(g_file_set_contents(path, buf, len, NULL));
+++    return loaded;
+++}
+++
+++/*
+++ * The interrupt request in a saved machine is an index into the sabre's 64
+++ * interrupt lines: a file with any other value, but for the one that says
+++ * no request is outstanding, is not loaded.
+++ */
+++static void test_sabre_bad_request(void)
+++{
+++    g_autofree char *path = NULL;
+++    g_autofree char *uri = NULL;
+++    QTestState *src;
+++    int fd;
+++
+++    fd = g_file_open_tmp("sun4u-migration-XXXXXX.mig", &path, NULL);
+++    g_assert_cmpint(fd, >=, 0);
+++    close(fd);
+++    uri = g_strdup_printf("file:%s", path);
+++    src = qtest_init("-machine sun4u -nodefaults");
+++    migrate_to_file(src, uri);
+++    qtest_quit(src);
+++
+++    g_assert_true(load_request(path, NO_REQUEST));
+++    g_assert_true(load_request(path, INO_HDD));
+++    g_assert_true(load_request(path, 0x3f));
+++    g_assert_false(load_request(path, 0x40));
+++    g_assert_false(load_request(path, NO_REQUEST + 1));
+++    g_assert_false(load_request(path, 0xffffffff));
+++    unlink(path);
+++}
+++
++ int main(int argc, char **argv)
++ {
++     g_test_init(&argc, &argv, NULL);
++ 
++     qtest_add_func("sun4u-migration/sabre", test_sabre);
+++    qtest_add_func("sun4u-migration/sabre-bad-request", test_sabre_bad_request);
++     qtest_add_func("sun4u-migration/iommu", test_iommu);
++     qtest_add_func("sun4u-migration/pci-config", test_pci_config);
++ 
+diff --git a/debian/patches/wsh/0202-target-sparc-leave-no-trace-of-a-failed-look-at-the-.patch b/debian/patches/wsh/0202-target-sparc-leave-no-trace-of-a-failed-look-at-the-.patch
+new file mode 100644
+index 0000000..0ab719b
+--- /dev/null
++++ b/debian/patches/wsh/0202-target-sparc-leave-no-trace-of-a-failed-look-at-the-.patch
+@@ -0,0 +1,64 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] target/sparc: leave no trace of a failed look at the idle
++ word on sun4u
++
++Where the word that says an idle loop has work is not mapped, the
++helper's probe has walked the guest's D-TLB, which records the miss as
++for a trap: the exception, and the D-MMU's tag access (for a protection
++fault the fault status and address too). No trap follows, so the
++exception stayed behind, and the guest took a D-MMU miss it had not
++caused the next time the CPU left its loop for something other than an
++interrupt. Put them back after a probe that fails.
++
++Tested: sparc64-softmmu and sparc-softmmu build on Linux; the sparc and
++sparc64 qtests pass (47 ok, 4 skipped).
++
++Forwarded: https://github.com/tenox7/lemu/pull/19
++---
++ target/sparc/sparc64_idle.c | 22 +++++++++++++++++++---
++ 1 file changed, 19 insertions(+), 3 deletions(-)
++
++diff --git a/target/sparc/sparc64_idle.c b/target/sparc/sparc64_idle.c
++index 079cf3a..23a6450 100644
++--- a/target/sparc/sparc64_idle.c
+++++ b/target/sparc/sparc64_idle.c
++@@ -146,10 +146,20 @@ static bool sparc64_idle_polled(CPUSPARCState *env)
++  * Read a 4- or 8-byte kernel word that the loop has just loaded; false if
++  * it is not mapped RAM. With one CPU nothing can take the TLB entry away
++  * between the load and here.
+++ *
+++ * A probe that finds no mapping has still walked the guest's TLB, which
+++ * records the miss or the fault as for a trap: the exception and the
+++ * D-MMU's tag access, fault status and fault address registers. No trap
+++ * follows here, so put them back.
++  */
++ static bool sparc64_idle_read(CPUSPARCState *env, target_ulong addr,
++                               int size, uint64_t *val)
++ {
+++    CPUState *cs = env_cpu(env);
+++    int32_t exception_index = cs->exception_index;
+++    uint64_t tag_access = env->dmmu.tag_access;
+++    uint64_t sfsr = env->dmmu.sfsr;
+++    uint64_t sfar = env->dmmu.sfar;
++     void *host;
++     int flags;
++ 
++@@ -157,9 +167,15 @@ static bool sparc64_idle_read(CPUSPARCState *env, target_ulong addr,
++         return false;
++     }
++     flags = probe_access_flags(env, addr, size, MMU_DATA_LOAD,
++-                               cpu_mmu_index(env_cpu(env), false), true,
++-                               &host, 0);
++-    if ((flags & TLB_INVALID_MASK) || !host) {
+++                               cpu_mmu_index(cs, false), true, &host, 0);
+++    if (flags & TLB_INVALID_MASK) {
+++        cs->exception_index = exception_index;
+++        env->dmmu.tag_access = tag_access;
+++        env->dmmu.sfsr = sfsr;
+++        env->dmmu.sfar = sfar;
+++        return false;
+++    }
+++    if (!host) {
++         return false;
++     }
++     *val = size == 8 ? ldq_be_p(host) : ldl_be_p(host);
+diff --git a/debian/patches/wsh/0203-tests-qtest-test-an-idle-word-without-a-mapping-on-s.patch b/debian/patches/wsh/0203-tests-qtest-test-an-idle-word-without-a-mapping-on-s.patch
+new file mode 100644
+index 0000000..39ac5df
+--- /dev/null
++++ b/debian/patches/wsh/0203-tests-qtest-test-an-idle-word-without-a-mapping-on-s.patch
+@@ -0,0 +1,133 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test an idle word without a mapping on sun4u
++
++NetBSD's idle loop with the D-MMU on and ci_want_resched at an address
++that has no mapping, and work after each call to cpu_idle(), so that
++the loop doesn't load the word itself. The machine is stopped and
++continued five times: the loop goes on and takes no trap.
++
++Tested: sun4u-idle-test passes (81 subtests). Without the fix the new
++case fails three times out of three: the guest takes a D-MMU miss
++(trap 0x68) at the first stop.
++
++Forwarded: https://github.com/tenox7/lemu/pull/19
++---
++ tests/qtest/sun4u-idle-test.c | 64 +++++++++++++++++++++++++++++++++++
++ 1 file changed, 64 insertions(+)
++
++diff --git a/tests/qtest/sun4u-idle-test.c b/tests/qtest/sun4u-idle-test.c
++index c11e6be..4415d18 100644
++--- a/tests/qtest/sun4u-idle-test.c
+++++ b/tests/qtest/sun4u-idle-test.c
++@@ -52,6 +52,7 @@
++ #define RAM_TI          0x860ULL        /* Linux's thread_info: %g6 */
++ #define RAM_TI_FLAGS    0x868ULL        /* its flags, TIF_NEED_RESCHED 8 */
++ #define RAM_TLB_TYPE    0x870ULL        /* Linux's tlb_type: 1, spitfire */
+++#define UNMAPPED        0x4000ULL       /* with the D-MMU on: no mapping */
++ 
++ /* PROM: reset at + 0x20, code at + 0x400, trap table at + 0x8000 */
++ #define PROM_BASE_HI    0x1fff0000      /* << 12 = 0x1fff0000000 */
++@@ -130,6 +131,7 @@ typedef struct IdleCase {
++     bool tick;          /* a tick interrupt every millisecond */
++     bool halts;
++     bool tl_up;         /* the loop one trap level above its kernel's */
+++    bool unmapped;      /* the D-MMU on and the word at an unmapped address */
++ } IdleCase;
++ 
++ /* The trap level a kernel idles at: FreeBSD's kernel runs at TL 1 */
++@@ -467,12 +469,29 @@ static char *write_prom(int k, const IdleCase *t)
++             code[n++] = arm_tick[i];
++         }
++     }
+++    if (t->unmapped) {
+++        /*
+++         * Page 0 mapped 1:1 for the kernel in a locked D-TLB entry, the
+++         * D-MMU on, and the word in the page at UNMAPPED
+++         */
+++        code[n++] = 0x82102030;                     /* mov 0x30, %g1 */
+++        code[n++] = 0xc0f04b00;                     /* stxa %g0, [%g1] 0x58 */
+++        code[n++] = 0x84102001;                     /* mov 1, %g2 */
+++        code[n++] = 0x8528b03f;                     /* sllx %g2, 63, %g2 */
+++        code[n++] = 0x8410a046;                     /* or %g2, 0x46, %g2 */
+++        code[n++] = 0xc4f00b80;                     /* stxa %g2, [%g0] 0x5c */
+++        code[n++] = 0x86102008;                     /* mov 8, %g3 */
+++        code[n++] = 0xc6f008a0;                     /* stxa %g3, [%g0] 0x45 */
+++        code[n++] = 0x29000000 | (UNMAPPED >> 10);  /* sethi %hi(..), %l4 */
+++        code[n++] = 0xac102001;                     /* mov 1, %l6 */
+++    }
++     code[n++] = 0x8f902000 | (kernel_tl(k) + t->tl_up); /* wrpr %g0, tl, %tl */
++     code[n++] = 0x91902000 | t->pil;                /* wrpr %g0, pil, %pil */
++     /* Then %g6 (thread_info) in the normal globals, with PSTATE.AG off */
++     code[n++] = 0x8d902000 | t->pstate;             /* wrpr .., %pstate */
++     code[n] = bcc_to(BA, CODE + n, LOOP); n++;
++     code[n++] = 0x8c102860;                         /*  mov 0x860, %g6 */
+++    g_assert_cmpint(n, <=, ARRAY_SIZE(code));
++     for (i = 0; i < n; i++) {
++         be[CODE + i] = code[i];
++     }
++@@ -486,6 +505,12 @@ static char *write_prom(int k, const IdleCase *t)
++     be[FUNC + 2] = 0xaa056001;                      /*  inc %l5 */
++     be[FUNC + 3] = 0x81c3e008;                      /* retl */
++     be[FUNC + 4] = 0x90102000;                      /*  mov 0, %o0 */
+++    if (t->unmapped) {
+++        /* runnable_p: 0 before the idle call, 1 after: no load of the word */
+++        be[FUNC + 3] = 0xac1da001;                  /* xor %l6, 1, %l6 */
+++        be[FUNC + 4] = 0x81c3e008;                  /* retl */
+++        be[FUNC + 5] = 0x90100016;                  /*  mov %l6, %o0 */
+++    }
++ 
++     /*
++      * Trap tables at TL 0 and TL>0: store the trap type (+ 0x200 at TL>0)
++@@ -580,6 +605,44 @@ static void test_idle(const void *data)
++     }
++ }
++ 
+++/*
+++ * NetBSD's loop with ci_want_resched at an address that has no mapping,
+++ * and work after each call to cpu_idle(), so that the loop never loads
+++ * the word itself. At the call QEMU looks at the word and finds no
+++ * mapping: it must leave the loop alone, and leave nothing of its look
+++ * behind. The guest takes no D-MMU miss, also not when the CPU next
+++ * leaves its loop for something other than an interrupt (a stop).
+++ */
+++static void test_probe_miss(void)
+++{
+++    static const IdleCase c = {
+++        "probe-miss", "sun4u", 0, PS_PEF_PRIV_IE, 0, false, false, false, true
+++    };
+++    g_autofree char *prom = write_prom(NETBSD, &c);
+++    gint64 end = g_get_monotonic_time() + 30 * G_TIME_SPAN_SECOND;
+++    QTestState *qts = qtest_initf("-machine sun4u -accel tcg -nodefaults "
+++                                  "-bios %s", prom);
+++    uint64_t rounds;
+++    int i;
+++
+++    while (qtest_readq(qts, RAM_ROUNDS) == 0) {
+++        g_assert_cmpint(g_get_monotonic_time(), <, end);
+++        g_usleep(1000);
+++    }
+++    for (i = 0; i < 5; i++) {
+++        qtest_qmp_assert_success(qts, "{'execute': 'stop'}");
+++        qtest_qmp_eventwait(qts, "STOP");
+++        rounds = qtest_readq(qts, RAM_ROUNDS);
+++        qtest_qmp_assert_success(qts, "{'execute': 'cont'}");
+++        qtest_qmp_eventwait(qts, "RESUME");
+++        g_usleep(20 * 1000);
+++        g_assert_cmphex(qtest_readq(qts, RAM_TRAP), ==, 0);
+++        g_assert_cmpuint(qtest_readq(qts, RAM_ROUNDS), >, rounds);
+++    }
+++    qtest_quit(qts);
+++    unlink(prom);
+++}
+++
++ #ifndef _WIN32
++ /* Read what QEMU has written to the FIFO */
++ static void drain(int fd)
++@@ -753,6 +816,7 @@ int main(int argc, char **argv)
++ #endif
++             }
++         }
+++        qtest_add_func("sun4u-idle/netbsd/probe-miss", test_probe_miss);
++     }
++ 
++     return g_test_run();
+diff --git a/debian/patches/wsh/0204-tests-qtest-leave-sun4u-sunhme-reset-test-out-on-win.patch b/debian/patches/wsh/0204-tests-qtest-leave-sun4u-sunhme-reset-test-out-on-win.patch
+new file mode 100644
+index 0000000..2e4162f
+--- /dev/null
++++ b/debian/patches/wsh/0204-tests-qtest-leave-sun4u-sunhme-reset-test-out-on-win.patch
+@@ -0,0 +1,28 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: leave sun4u-sunhme-reset-test out on windows
++
++It feeds the NIC through a socketpair() that QEMU inherits, which a
++mingw build doesn't have, as test-filter-buffer and its like.
++
++Tested: the sparc64 qtests on Linux still run it (3 subtests pass). Not
++built with mingw.
++
++Forwarded: https://github.com/tenox7/lemu/pull/19
++---
++ tests/qtest/meson.build | 3 +--
++ 1 file changed, 1 insertion(+), 2 deletions(-)
++
++diff --git a/tests/qtest/meson.build b/tests/qtest/meson.build
++index d204c8d..691d1b2 100644
++--- a/tests/qtest/meson.build
+++++ b/tests/qtest/meson.build
++@@ -233,8 +233,7 @@ qtests_sparc64 = \
++   ['prom-env-test', 'boot-serial-test', 'sun4u-cmd646-test',
++    'sun4u-idprom-test', 'sun4u-softint-test', 'sun4u-idle-test',
++    'sun4u-sabre-irq-test', 'sun4u-sabre-reset-test',
++-   'sun4u-migration-test',
++-   'sun4u-sunhme-reset-test']
+++   'sun4u-migration-test'] +   (host_os != 'windows' ? ['sun4u-sunhme-reset-test'] : [])
++ 
++ qtests_npcm7xx = \
++   ['npcm7xx_adc-test',
+diff --git a/debian/patches/wsh/0205-target-sparc-add-a-copyright-line-to-sparc64_idle.c.patch b/debian/patches/wsh/0205-target-sparc-add-a-copyright-line-to-sparc64_idle.c.patch
+new file mode 100644
+index 0000000..24ceb28
+--- /dev/null
++++ b/debian/patches/wsh/0205-target-sparc-add-a-copyright-line-to-sparc64_idle.c.patch
+@@ -0,0 +1,23 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] target/sparc: add a copyright line to sparc64_idle.c
++
++Tested: comment only.
++
++Forwarded: https://github.com/tenox7/lemu/pull/19
++---
++ target/sparc/sparc64_idle.c | 2 ++
++ 1 file changed, 2 insertions(+)
++
++diff --git a/target/sparc/sparc64_idle.c b/target/sparc/sparc64_idle.c
++index 23a6450..fad4dc8 100644
++--- a/target/sparc/sparc64_idle.c
+++++ b/target/sparc/sparc64_idle.c
++@@ -1,6 +1,8 @@
++ /*
++  * sun4u: halt the CPU in the idle loop of the guest kernel
++  *
+++ * Copyright (c) 2026 Hans Christian Winther-Sorensen <hc@wsh.no>
+++ *
++  * SPDX-License-Identifier: GPL-2.0-or-later
++  */
++ 
 diff --git a/debian/pve-qemu-kvm.lintian-overrides b/debian/pve-qemu-kvm.lintian-overrides
 index 6fb5116..799c744 100644
 --- a/debian/pve-qemu-kvm.lintian-overrides
