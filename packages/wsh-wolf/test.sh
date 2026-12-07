@@ -452,7 +452,10 @@ if wolf_up "$W/uuid-removed.xml"; then
 	ww "$W/clients-unpaired.json" clients
 	check "wsh-wolf unpair: wsh-wolf clients lists none" \
 		test "$ww_rc $(js "$W/clients-unpaired.json" 'len(d["clients"])')" = "0 0"
-	check "wsh-wolf unpair: Wolf removed it from its config.toml" no grep -q paired_clients "$STATE/config.toml"
+	grep paired_clients "$STATE/config.toml" > "$OUT/config-unpaired.txt" || true
+	# Wolf writes paired_clients = [] when none is left
+	check "wsh-wolf unpair: Wolf removed it from its config.toml" \
+		no grep -Eq '^[[:space:]]*\[\[[[:space:]]*paired_clients' "$STATE/config.toml"
 else
 	tail -30 "$OUT/wolf-uuid-removed.log"
 	fail "uuid removed: the package's Wolf doesn't answer serverinfo (wolf-uuid-removed.log)"
