@@ -171,6 +171,13 @@ maintains the patches.
 | `0197-tests-qtest-test-the-sunhme-s-MIF-interrupt-on-a-lin` | `sun4u-sunhme-reset-test` cases `link-change-mif-irq` (set_link down and up with the MIF interrupt unmasked: the request, MIFIRQ in the global status, dropped by the MIF status read; fails without 0196) and `link-change-masked` (5 cases in all) | ours | not in QEMU |
 | `0198-hw-pci-host-sabre-keep-an-interrupt-state-per-ino` | The sabre kept one request until the guest cleared it, so one interrupt the guest didn't clear blocked every other (0135's Debian 13 case, Solaris 10 after a link change). Each ino now has its own state, as on the Psycho/Sabre: when the guest takes a vector (the CPU's new `ivec-taken` output, pulsed when the guest clears BUSY in its interrupt receive register) its ino is pending until cleared and the next ino may send; one vector is on its way at a time, as before. The inos take turns (the search started at ino 0, so a PCI line up again after every clear kept the console and the IDE out); a PCI clear register clears its own ino, not any of its slot; disabling an interrupt drops its pending state too; the CPU withdraws a lowered vector only if it is the one in its receive register. VMState `sabre` version 2 (adds the pending inos; version 1 streams still load) | ours | not fixed |
 | `0199-tests-qtest-test-the-sabre-s-interrupt-state-per-ino` | `sun4u-sabre-irq-test` cases `taken-sends-next`, `uncleared-blocks-only-itself`, `inos-take-turns` and `pci-disable-drops-pending` (9 cases in all; each fails without 0198); `console-after-both` now expects the console's request before the NIC's (in turn after ino 0x20) | ours | not in QEMU |
+| `0200-hw-pci-host-sabre-check-the-interrupt-request-of-a-s` | The sabre's outstanding request (`irq_request`, an index into its 64 `ivec_irqs`) came from the migration stream unchecked: a stream with another value made `sabre_check_irqs()` and `sabre_clear_request()` index past the array (QEMU died of a segmentation fault at the next interrupt). A `post_load` accepts only an ino below 64 or `NO_IRQ_REQUEST` and fails the load otherwise. The other fields of section `sabre` need no check (masks of all 64 inos, register values that index nothing). From the LEMU review of the sun4u patches (`tenox/lemu#19`); there written on top of 0045's version 1 section, here on 0198's version 2 ("Review fixes for the sun4u patches in LEMU") | ours | not in QEMU |
+| `0201-tests-qtest-test-a-bad-sabre-interrupt-request-in-a-` | `sun4u-migration-test` case `sabre-bad-request` (4 cases in all): saves a machine to a file, writes the request in the `sabre` section (248 bytes in; 0198's pending inos come after it) and loads it: none, `0x20` and `0x3f` load and the sabre then takes an interrupt; `0x40`, `0x42` and `0xffffffff` are refused. Takes a version 1 or 2 section (LEMU's has version 1) | ours | not in QEMU |
+| `0202-target-sparc-leave-no-trace-of-a-failed-look-at-the-` | `wsh/0042`'s helper reads the idle loop's word with a probe of the guest's D-TLB; where the word wasn't mapped the probe still recorded the miss as for a trap (`exception_index`, the D-MMU's tag access, and for a protection fault its SFSR and SFAR). No trap followed, so the exception stayed behind and the guest took a D-MMU miss it hadn't caused the next time the CPU left the loop for something other than an interrupt. They are put back after a probe that fails. From the LEMU review | ours | not in QEMU |
+| `0203-tests-qtest-test-an-idle-word-without-a-mapping-on-s` | `sun4u-idle-test` case `netbsd/probe-miss`: NetBSD's loop with the D-MMU on, `ci_want_resched` unmapped and work after each `cpu_idle()`, stopped and continued five times; the loop goes on and takes no trap (fails without 0202 with trap `0x68` at the first stop) | ours | not in QEMU |
+| `0204-tests-qtest-leave-sun4u-sunhme-reset-test-out-on-win` | `sun4u-sunhme-reset-test` feeds the NIC through a `socketpair()` that QEMU inherits, which a mingw build doesn't have: built on POSIX hosts only, as `test-filter-buffer` and its like. From the LEMU review (LEMU builds on Windows) | ours | not in QEMU |
+| `0205-target-sparc-add-a-copyright-line-to-sparc64_idle.c` | A copyright line above the SPDX line of `target/sparc/sparc64_idle.c` (the owner's rule since 2026-12-07: new device models and larger new source files get one, test files keep only the SPDX line). As in LEMU | ours | not in QEMU |
+| `0206-target-sparc-add-a-copyright-line-to-solaris_idle.c` | The same line in `target/sparc/solaris_idle.c` (`wsh/0014`, ours, the same file in LEMU master) | ours | not in QEMU |
 
 The ESCC, cg3, SunOS idle, `%fsr` (0026) and CS4231 sound (0028-0029) patches are by Antoni Sawicki, from [LEMU](https://github.com/tenox7/lemu), a QEMU
 fork for vintage machines (GPLv2, like QEMU). LEMU states that its code won't be sent to QEMU, so we
@@ -6400,6 +6407,42 @@ the BSDs with a link change (their drivers leave the MIF interrupt masked), the 
 **Not changed:** QEMU's CPU still drops a vector sent while BUSY is set (no NACK and retry); with the sabre
 sending only when the previous vector was taken or withdrawn, nothing sends one then. The MIF status is
 still set to `0xffff` on a link change (the real bits depend on the MIF's polling mode).
+
+### Review fixes for the sun4u patches in LEMU (pve-qemu `wsh/0200`-`0206`, 2026-12-07)
+
+The sun4u idle, sabre and migration patches went to LEMU as `tenox/lemu#19`. The fixes from its review
+were written there first and are carried here so that both carry the same code:
+
+- `wsh/0200`: a `post_load` for section `sabre` refuses an outstanding request (`irq_request`) that is
+  neither an ino below 64 nor `NO_IRQ_REQUEST`; a stream with another value made `sabre_check_irqs()`,
+  `sabre_clear_request()` and (since `wsh/0198`) `sabre_ivec_taken()` index past the 64 interrupt lines or
+  shift past 64 bits. LEMU's version sits on 0045's version 1 section; here it is on `wsh/0198`'s version
+  2, with the same code. The other fields need no check: `pci_irq_in` and `ino_pending` are masks of all
+  64 inos, the interrupt map, PCI control and reset registers are only tested for bits and read back
+  (nothing indexes by their contents), and `nr_resets` is only compared with 0. `irq_last` isn't
+  migrated: after a load the next search starts at ino 0, which changes only which ready ino goes first.
+- `wsh/0201`: `sun4u-migration-test` case `sabre-bad-request`. It writes the request 248 bytes into the
+  saved `sabre` section (`wsh/0198`'s pending inos come after it, so the offset is the same) and takes a
+  version 1 or 2 section.
+- `wsh/0202`: `wsh/0042`'s helper reads the idle word through a probe of the guest's D-TLB; when the word
+  wasn't mapped the probe left the exception and the D-MMU's tag access (and for a protection fault its
+  SFSR and SFAR) as for a trap that never came, and the guest later took a D-MMU miss it hadn't caused.
+  They are put back after a probe that fails. `wsh/0203`: `sun4u-idle-test` case `netbsd/probe-miss`.
+- `wsh/0204`: `sun4u-sunhme-reset-test` is built on POSIX hosts only (it needs `socketpair()`).
+- `wsh/0205`: a copyright line in `target/sparc/sparc64_idle.c`, and `wsh/0206` the same in
+  `target/sparc/solaris_idle.c` (in LEMU master since its first port). New device models and larger new
+  source files get one from now on; test files keep only the SPDX line. `hw/sparc/sun4m_dbri.c` gets its line
+  when LEMU takes it (`tenox/lemu#20`); our copy is the same as that PR's today.
+
+**Results** (2026-12-07; `qemu-system-sparc` and `qemu-system-sparc64` built from the series to `wsh/0205`
+by `e2e/sparc/pr-qemu.sh`, all 232 patches applied with quilt and no fuzz; `wsh/0206`, a comment, was
+added later and checked to apply with `patch -F0`, 233 patches, not built): `meson test --suite qtest-sparc
+--suite qtest-sparc64`: 60 OK, 4 skipped, `qmp-test` fails on both targets as before (the PVE patches).
+`sun4u-migration-test` 4/4, `sun4u-idle-test` 81/81, `sun4u-sabre-irq-test` 9/9,
+`sun4u-sunhme-reset-test` 5/5. With `wsh/0200` reversed, `sabre-bad-request` kills QEMU with a
+segmentation fault (the load of `0x40` succeeds); with `wsh/0202` reversed, `netbsd/probe-miss` fails 3 of
+3 runs with trap `0x68` (D-MMU miss) recorded. Not run: the lab matrices and guests through PVE (the
+patches change only a load check and the idle helper's failure path), and a build on Windows.
 
 ### The PS/2 keyboard on sun4u after 0039 (OpenBIOS 0042, 2026-12-07)
 
