@@ -156,8 +156,8 @@ test.describe('WSH themes', () => {
   let pve: Pve
 
   test.beforeAll(async () => {
-    // also the stock test: up to 9.3.1+wsh2 the icons were in ext6-pve.css, for everyone
-    if (!(await pveManagerHasWshThemes())) return
+    // pve-manager has the themes since 9.3.1+wsh3; before it the icons were in ext6-pve.css, for everyone
+    expect(await pveManagerHasWshThemes(), 'the installed pve-manager has the WSH themes').toBe(true)
     api = await playwrightRequest.newContext({
       baseURL: process.env.PVE_URL ?? 'https://localhost:8006',
       ignoreHTTPSErrors: true,
@@ -170,11 +170,6 @@ test.describe('WSH themes', () => {
       await settled(pve, guest.vmid)
     }
     await pve.post(`/nodes/${NODE}/qemu/${RUNNING.vmid}/status/start`, {})
-  })
-
-  test.beforeEach(async () => {
-    // eslint-disable-next-line playwright/no-skipped-test -- until the published pve-manager has the themes
-    test.skip(!pve, 'the installed pve-manager has no WSH themes yet')
   })
 
   test.afterAll(async () => {
