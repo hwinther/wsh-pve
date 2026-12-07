@@ -184,6 +184,8 @@ and `wisp-netbsd-sparcbook.cast`. Recorded 2026-11-26 with the published pve-qem
   QEMU command lines, without QEMU.
 - `tests/test_init.py`: `init.c` built on a Linux host with glibc (not PID 1): its lines parse and
   its CRC is wisp's.
+- `tests/test_notice.py`: `notice.py` against a small fake NetBSD tree (the roff rendering, the
+  sections).
 
 `python3 -m unittest discover -s e2e/wisp-netbsd/tests`
 
@@ -209,6 +211,7 @@ runs, and dispatches on other branches, never publish.
 | `disk-sparc64.img` | sparc64 (NetBSD sparc64, sun4u) | `out/sparc64/disk.img`: Sun label, `bootblk`, an FFS file system with `ofwboot` and the kernel as `netbsd` | `qemu-system-sparc64 -M sun4u -drive file=disk-sparc64.img,format=raw,if=ide,index=0,snapshot=on -boot c` |
 | `kernel-x86_64` | x86_64 (NetBSD amd64) | the kernel with the memory-disk root and PID 1 inside | `qemu-system-x86_64 -M pc -kernel kernel-x86_64` (or `-M q35`), through the PVH entry |
 | `config-sparc32`, `-sparc64`, `-x86_64` | | the kernel configuration as built (`config/WISP.<machine>` with the ramdisk size) | |
+| `NOTICE-netbsd` | | the copyright notices and licences of what the files contain (see "License") | |
 | `VERSION` | | `format=1`, `netbsd=` (the NetBSD release), `arches=`, `commit=` (the commit built), `date=`, `tested-with=` (the pve-qemu-kvm version the boots ran on) | |
 | `SHA256SUMS` | | the SHA-256 of all of the above | |
 
@@ -250,5 +253,19 @@ say); the toolchain it builds is GCC and binutils (GPL). Nothing of NetBSD is st
 repository: the image downloads the source sets by checksum, and the kernels are built from them.
 The `wisp-netbsd` release carries kernels built that way, binaries of NetBSD's BSD-licensed
 sources; its `VERSION` names the commit, and with it the pinned source sets and configurations,
-they were built from.
+they were built from. Its `NOTICE-netbsd` carries the notices that go with them. `notice.py`
+writes it in each publishing job from the image's pinned NetBSD source tree, so it matches the
+release built:
+
+1. `sys/conf/copyright`, the notice the kernel prints at boot (The NetBSD Foundation, the
+   University of California);
+2. the NetBSD Foundation's 2-clause licence, as it heads `distrib/notes/common/legal.common`;
+3. `share/legal/COPYRIGHT`, the University of California's licence and the IEEE, ANSI and Open
+   Group permissions (NetBSD's `/usr/share/legal/COPYRIGHT`);
+4. `distrib/notes/common/legal.common` rendered to plain text: the acknowledgements and other
+   notices NetBSD's own release notes carry for its binaries (for all of NetBSD, so more than the
+   kernels and libc here contain);
+5. PID 1's licence: `init.c` is this repository's, under its GPL version 3 (`LICENSE`), with the
+   source at the commit in `VERSION`. libgcc, linked into PID 1, is GPL version 3 with the GCC
+   Runtime Library Exception.
 `init.c`, `build.sh`, `run.py` and the kernel configurations are this repository's.
