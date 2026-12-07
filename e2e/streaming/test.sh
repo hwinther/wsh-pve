@@ -250,14 +250,24 @@ if [ "${CT_CHECK:-1}" != 0 ]; then
 		# systemd as in a privileged PVE container: init with its own cgroup namespace
 		docker run -d --name "$CT" --privileged --cgroupns=private --tmpfs /run --tmpfs /run/lock \
 			--stop-signal SIGRTMIN+3 "$TAG-ct" /sbin/init > /dev/null
-		state=$(ct timeout 60 systemctl is-system-running --wait 2> /dev/null || true)
-		echo "ct: systemd is $state"
+		# until the boot is done (systemctl fails while systemd isn't up yet)
+		state=
+		for _ in $(seq 120); do
+			state=$(ct systemctl is-system-running 2> /dev/null || true)
+			case $state in running | degraded) break ;; esac
+			sleep 0.5
+		done
+		echo "ct: systemd is ${state:-not up}"
+		ct journalctl -b -u wsh-wolf.service --no-pager > "$OUT/ct/journal-boot.txt" 2>&1 || true
+		ct systemctl --failed --no-pager > "$OUT/ct/failed-units.txt" 2>&1 || true
 		if [ "$(ct systemctl is-enabled wsh-wolf.service 2> /dev/null)" = enabled ] &&
-			! ct systemctl is-failed --quiet wsh-wolf.service &&
-			ct journalctl -u wsh-wolf.service --no-pager 2> /dev/null | grep -q "no VMs in WOLF_VMIDS"; then
-			echo "PASS ct: wsh-wolf.service enabled, its start skipped while no VM is listed" | tee -a "$OUT/summary.txt"
+			[ "$(ct systemctl show -P ActiveState wsh-wolf.service 2> /dev/null)" = inactive ] &&
+			[ "$(ct systemctl show -P Result wsh-wolf.service 2> /dev/null)" != failed ] &&
+			grep -q "no VMs in WOLF_VMIDS" "$OUT/ct/journal-boot.txt"; then
+			echo "PASS ct: wsh-wolf.service enabled, its start skipped at boot while no VM is listed" | tee -a "$OUT/summary.txt"
 		else
-			echo "FAIL ct: wsh-wolf.service isn't enabled, or failed without VMs (ct/journal.txt)" | tee -a "$OUT/summary.txt"
+			echo "FAIL ct: wsh-wolf.service isn't enabled, or wasn't skipped without VMs at boot (systemd ${state:-not up}; ct/journal-boot.txt)" |
+				tee -a "$OUT/summary.txt"
 			failed=1
 		fi
 		if ct test ! -e /var/lib/wsh-wolf/uuid; then
