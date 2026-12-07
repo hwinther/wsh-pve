@@ -476,6 +476,17 @@ findings).
   then `WIN C:\WSHWIN.BAT`: the probe writes its environment, Program Manager is restored with
   Alt-Space R and found by OCR, the host CPU measured there, Alt-F4 Enter, `windir=C:\WINDOWS` in the
   probe's output, idle at the prompt again). `tests/test_win3.py`; the DOS guide, "Windows 3.x".
+- **Windows 3.x with WINVBE and WINUSB** (`win31-modern`, `wfw311-modern`; `targets_dos._windows3_modern`):
+  the Windows 3.x targets with `tablet: 1` and the retro driver pack's two floppies (`RETRO_DRIVERS`,
+  built by `make retro-drivers`) as further first-boot media. `win3-firstboot.py` with DRIVERS runs
+  WINVBE's `INSTALL /W:1024 /H:768 /D:16` and WINUSB's `INSTUSB /NOSOUND` from them
+  (`_win3.install_drivers()`, checking `SYSTEM.INI` and `CONFIG.SYS`), restarts and starts Windows once;
+  `win3-boot-disk.py` with WIN_SIZE, WIN_BPP and POINTER=tablet checks the screenshot size, the std
+  VGA's Bochs DISPI registers (`_win3.dispi()`: `query-pci`, `pmemsave` of BAR 2 + 0x500) and moves
+  the pointer with QMP `input-send-event` (absolute axes, to the USB tablet), finding the arrow at
+  each position in the screenshots (`_win3.pointer_check()`). In the lab's own QEMU: TABLET=1. The
+  floppies are assets of the `media` release and in the lab's floppy directory, so the weekly matrix
+  installs both targets; the guide "Windows 3.x with a modern display and pointer".
 - **Other MS-DOS versions** (`msdos500a`, `msdos331`, `msdos71`; `targets_dos._msdos`): `msdos622`'s
   profile, first boot and check with their own media and install. `dos5-install.py` answers MS-DOS
   5.00a's SETUP from three 720 KB disks (menus by their highlighted line, `_dos.select`; the Shell
@@ -540,6 +551,17 @@ pve-manager 9.3.1+wsh1, the PVE container built `--no-cache` with `PACKAGES=repo
 | `pve_matrix.py install --only install-wfw311` (`install wfw311 --check --export`) | passed: eight disks copied, `SETUP /H` without a dialogue (121 s in Windows), Program Manager by OCR, probe `windir=C:\WINDOWS`; host CPU 1.2% at the prompt, 2.8% at Program Manager, 1.5% back at the prompt | 18.0 min (install 41 s, first boot 881 s, check 110 s) |
 | `pve_matrix.py install --only install-win31` | passed as `wfw311` (22 s in Windows); 1.1% / 2.7% / 1.4% | 15.1 min (install 41 s, first boot 712 s, check 110 s) |
 | `boot-test wfw311` of the stored disk | passed | 1.9 min |
+
+Windows 3.x with WINVBE and WINUSB (the retro driver pack built by `make retro-drivers`, floppies
+`winvbe-aca0a2c.img` and `winusb-931b07f.img`), the lab's own QEMU (pve-qemu-kvm 11.1.3-4+wsh41, TCG,
+TABLET=1) on copies of the stored `win31` and `wfw311` disks, 2026-12-07:
+
+| Run | Result | Time |
+| --- | --- | --- |
+| `win3-firstboot.py` DOS=no SETUP=no DRIVERS=... (win31, wfw311) | passed: INSTALL /W:1024 /H:768 /D:16 and INSTUSB /NOSOUND unattended, `VddMode=1` added, restart with WINUSB.SYS, Windows at 1024x768x16 (screenshot, DISPI) | 110 s each |
+| `win3-boot-disk.py` WIN_SIZE=1024x768 WIN_BPP=16 POINTER=tablet (win31, wfw311) | passed: DISPI 1024x768x16 enabled, pointer tip exactly at each of three positions sent with `input-send-event`, Program Manager by OCR, probe `windir=C:\WINDOWS`; host CPU 4.2% / 5.7% / 6.4% (win31), 4.0% / 5.9% / 6.1% (wfw311) | 113 s each |
+| the same check without `VddMode=1` | failed: the probe's full-screen MS-DOS box ran, then a black text screen with DISPI off (the DOS guide's Windows 3.x modern page, "QEMU quirks") | |
+| `make retro-drivers` three times (one with `--no-cache`) | the same SHA256SUMS each time (after setting wrc's version resource date to 0) | about 2 min |
 
 MS-DOS 5.00a, 3.31 and 7.1 (published pve-qemu-kvm 11.1.3-4+wsh39, qemu-server 9.2.24+wsh5,
 pve-manager 9.3.1+wsh1, the PVE container built `--no-cache` with `PACKAGES=repo`), 2026-11-28:

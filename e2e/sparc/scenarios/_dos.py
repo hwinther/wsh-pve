@@ -22,12 +22,16 @@ def qemu_args(v, out):
     """A PC as the DOS targets' PVE profile builds it (targets_dos.X86_DOS), for the lab's own QEMU:
     FLOPPY (A:), DISK (C:, raw; created with DISK_MB MiB if missing), DISK2 (D:), CDROM (an ISO on the
     secondary master, as PVE's ide2), VGA, MEM, CPU, ACCEL (tcg), OPTION_ROMS (comma-separated files
-    for -option-rom), EXTRA (more arguments)."""
+    for -option-rom), TABLET (1: a USB tablet on a PIIX3 UHCI controller, as qemu-server's `tablet: 1`
+    gives a pc machine), EXTRA (more arguments). Without FLOPPY but with SWAPS the floppy drive starts
+    empty (the scenario inserts the media), unless EXTRA already has one."""
     args = [v.get("QEMU", "qemu-system-x86_64"), "-machine", f"pc,accel={v.get('ACCEL', 'tcg')}",
             "-cpu", v.get("CPU", "pentium"), "-m", str(v.get("MEM", "32")), "-vga", v.get("VGA", "std"),
             "-nodefaults", "-boot", f"order={v.get('BOOT', 'ac')}", "-net", "none"]
     if v.get("FLOPPY"):
         args += ["-drive", f"if=floppy,index=0,format=raw,readonly=on,file={v['FLOPPY']}"]
+    elif v.get("SWAPS") and "if=floppy" not in v.get("EXTRA", ""):
+        args += ["-drive", "if=floppy,index=0"]
     if v.get("DISK"):
         disk = v["DISK"]
         if not os.path.exists(disk):
@@ -38,6 +42,8 @@ def qemu_args(v, out):
         args += ["-drive", f"if=ide,index=1,format=raw,file={v['DISK2']}"]
     if v.get("CDROM"):
         args += ["-drive", f"if=ide,index=2,media=cdrom,readonly=on,file={v['CDROM']}"]
+    if v.get("TABLET", "0") not in ("", "0"):
+        args += ["-device", "piix3-usb-uhci,id=uhci", "-device", "usb-tablet,id=tablet,bus=uhci.0,port=1"]
     for rom in filter(None, v.get("OPTION_ROMS", "").split(",")):
         args += ["-option-rom", rom]
     return args + v.get("EXTRA", "").split()

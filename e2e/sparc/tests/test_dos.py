@@ -47,7 +47,8 @@ class Targets(unittest.TestCase):
                 self.assertEqual(p["machine"], "pc")  # i440fx; isapc isn't accepted by qemu-server
                 self.assertIn(p["cpu"], PVE_X86_CPUS)
                 self.assertLessEqual(int(p["memory"]), 64)  # HIMEM.SYS of DOS 6.22 handles 64 MB
-                self.assertEqual((p["balloon"], p["tablet"]), (0, 0))
+                # no USB tablet (DOS has no USB), except with the retro driver pack, whose WINUSB drives it
+                self.assertEqual((p["balloon"], p["tablet"]), (0, 1 if name.endswith("-modern") else 0))
                 self.assertIn(p["net0"], PVE_NICS)
                 self.assertNotEqual(p["net0"], "ne2k_isa")  # qemu-server puts it on the PCI bus: no start
                 self.assertTrue(p["boot"].startswith("order=floppy0;"))
