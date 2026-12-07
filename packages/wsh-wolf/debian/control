@@ -37,8 +37,10 @@ Depends: ${misc:Depends},
          gstreamer1.0-plugins-ugly,
          pulseaudio,
          python3,
-Recommends: gstreamer1.0-tools,
+Recommends: gstreamer1.0-plugins-bad,
+            gstreamer1.0-tools,
             wsh-gst-qemu-dbus,
+Suggests: libnvrtc12,
 Description: Wolf, a Moonlight streaming server, for a Proxmox VE container
  Wolf from Games on Whales: a server for Moonlight clients (the GameStream
  protocol) that streams GStreamer pipelines, built for the streaming container
