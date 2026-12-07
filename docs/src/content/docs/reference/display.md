@@ -603,6 +603,17 @@ pct exec <ctid> -- env H264_ENCODER=nvenc wolf-start <vmid>
 Wolf doesn't pick NVENC by itself here: its NVIDIA pipeline also needs `cudaconvertscale`, which
 needs the CUDA toolkit's runtime compiler (`libnvrtc`), not part of the driver. `H264_ENCODER=nvenc`
 gives the apps `nvh264enc` (Wolf's settings: CBR, zero latency, preset p1, ultra-low-latency tune).
+`nvh264enc` and the CUDA elements are GStreamer's `nvcodec` plugin, in `gstreamer1.0-plugins-bad`
+(the `ct` template has it; the `wsh-wolf` package recommends it).
+
+**NVENC with the `wsh-wolf` package in a container of its own** (a Debian 13 template, not the `ct`
+template) needs, besides the GPU's devices and NVIDIA's libraries above: `gstreamer1.0-plugins-bad`
+(a recommendation of the package, so installed unless recommendations are off) and Debian's
+`libnvrtc12` (non-free, only suggested; the command below). Then `H264_ENCODER="nvenc"` in
+`/etc/wsh-wolf/wsh-wolf.conf` and `systemctl restart wsh-wolf`; Wolf's log says `Using h264 encoder:
+nvcodec` and `wolf-config.py` `SCALER=cuda` (without `libnvrtc12`, NVENC with `SCALER=cpu`). Tested on a GTX 1080 node (driver 580.105.08) in a fresh
+unprivileged Debian 13 container. Debian 13's container template lists `contrib main` on its
+`Components:` line, so the command adds `non-free` to whatever is there.
 
 **Scaling on the GPU.** The guest's picture is often small (640x480, 800x600) and changes size with
 the guest's mode; the client wants its own (1920x1080, 2560x1440). Without the CUDA elements the
@@ -626,7 +637,7 @@ plugin registry in `/run/wolf`, so that it is made again at each start (a cached
 older scan found, without the CUDA elements):
 
 ```sh
-pct exec <ctid> -- sh -c 'sed -i "s/^Components: main$/Components: main non-free/" /etc/apt/sources.list.d/debian.sources && apt-get update && apt-get install -y --no-install-recommends libnvrtc12'
+pct exec <ctid> -- sh -c 'sed -i "/^Components:/{/non-free/!s/$/ non-free/}" /etc/apt/sources.list.d/debian.sources && apt-get update && apt-get install -y --no-install-recommends libnvrtc12'
 pct exec <ctid> -- env -i HOME=/root PATH=/usr/local/bin:/usr/bin:/bin H264_ENCODER=nvenc wolf-start <vmid>
 ```
 
