@@ -564,7 +564,7 @@ scripts in `/usr/lib/wsh-wolf` (nothing in `/usr/local/bin` or `/usr/bin`) and r
 `WOLF_HOSTNAME`, `H264_ENCODER`, ...; `systemctl restart wsh-wolf` after a change; the unit doesn't
 start Wolf while no VM is listed), Wolf's state in `/var/lib/wsh-wolf` (`config.toml` with the
 paired clients, the server's `key.pem` and `cert.pem`, `uuid`), its log in the journal
-(`journalctl -u wsh-wolf`). Pair a client with `/usr/lib/wsh-wolf/wolf-pair <pin>`. The unit is
+(`journalctl -u wsh-wolf`). Pair a client with `wsh-wolf pair <pin>` (below). The unit is
 sandboxed (read-only `/usr` and `/etc`, its own `/tmp`, no kernel tunables or modules) but may use
 every device the container has; the sandbox needs the container's `nesting=1`, which the recipes
 above set. Installed in a container set up as above, the package first copies the hand-made setup:
@@ -583,6 +583,69 @@ systemctl daemon-reload && systemctl enable --now wsh-wolf.service
 ```
 
 Purging the package removes `/var/lib/wsh-wolf` and `/etc/wsh-wolf`, never the hand-made files.
+
+**The `wsh-wolf` command** (in the package, as root in the container; from the node
+`pct exec <ctid> -- wsh-wolf status`) shows and changes the package's Wolf:
+
+| Command | What it does |
+| --- | --- |
+| `wsh-wolf status` | The unit, whether a hand-made Wolf is in the way, whether the package's Wolf runs and answers on its API socket (`/run/wsh-wolf/wolf.sock`), the host's name and uuid, the VMs in `WOLF_VMIDS` and those Wolf has apps for (a restart is needed when they differ), the paired clients, what is missing (checks, each with what to do) and what else to know |
+| `wsh-wolf vms` | Each VM in `WOLF_VMIDS`: its name and whether its bus lets the container in, with the `qm set` command when it doesn't |
+| `wsh-wolf clients` | The clients Wolf paired and the pair requests that wait for a PIN |
+| `wsh-wolf pair <pin> [--timeout S] [--client-ip IP]` | Waits up to 60 s (or `S`) for a pair request (the newest, or the one from `IP`) and answers it with the client's PIN |
+| `wsh-wolf migrate [--restart]` | Takes the hand-made setup again, as the first installation did: each of `/etc/wolf/cfg/config.toml`, `key.pem`, `cert.pem` and `/etc/default/wsh-wolf` that is there replaces the package's file, and the uuid becomes the hand-made config's again (empty). The replaced files are kept in `/var/lib/wsh-wolf/before-migrate-<time>`; clients paired with the package's Wolf since are no longer paired. Refused while the package's Wolf runs, unless `--restart` (stopped for it, started again) |
+| `wsh-wolf new-uuid [--force] [--restart]` | A new random uuid for a host whose uuid is empty (migrated). Moonlight clients then see a new host and must add it again; Wolf keeps their pairing (the certificates). `--force` replaces a uuid that isn't empty. Wolf takes it when it next starts (`--restart`) |
+
+`--output-format json` (or `json-pretty`) prints one JSON object, the form the node's Streaming
+panel will use; `text` is the default. Each object has `"api-version": 1`; a command that fails
+prints `{"api-version": 1, "error": "<text>"}` and exits 1. Fields are only added within an API
+version. `status`:
+
+```json
+{
+  "api-version": 1,
+  "version": "2026.11+git20261101.db709cf.wsh5",
+  "unit": { "name": "wsh-wolf.service", "active": "active", "enabled": "enabled" },
+  "collision": null,
+  "running": true,
+  "api": true,
+  "hostname": "pve1",
+  "uuid": "3f2a1b4c-5d6e-4f70-8192-a3b4c5d6e7f8",
+  "vmids": [101],
+  "streamed-vmids": [101],
+  "restart-needed": false,
+  "paired-clients": 1,
+  "pending-pairings": 0,
+  "hand-made": [],
+  "checks": [
+    { "id": "unit", "ok": true, "text": "The package's wsh-wolf.service is the one in use" },
+    { "id": "uinput", "ok": false, "text": "...", "fix": "..." }
+  ],
+  "issues": [{ "level": "info", "text": "..." }]
+}
+```
+
+- `unit`: `active` and `enabled` as `systemctl is-active` and `is-enabled` say, `unknown` without
+  systemd. `collision`: why the package's unit isn't the one in use (the hand-made unit of the
+  same name, a mask, or a hand-made Wolf that runs), else `null`.
+- `running`: the package's Wolf (`/usr/lib/wsh-wolf/wolf`) runs; `api`: its API socket answers.
+- `uuid`: the host's uuid (Moonlight's `uniqueid`), `""` for a migrated host, `null` without a
+  state. `streamed-vmids` and `paired-clients` come from Wolf's `config.toml` (`null` without one);
+  `restart-needed` is true when Wolf runs with other VMs than `vmids`. `pending-pairings` needs the
+  API (`null` without it). `hand-made`: the hand-made setup's files that are still there.
+- `checks` (`id`, `ok`, `text`, `fix` when it failed; the ids `unit`, `vms`, `wolf`, `uinput`,
+  `buses`) and `issues` (`level` `info`, `warning` or `error`, and `text`) are as in
+  `wsh-streaming`'s `status`.
+
+`vms`: `{"api-version": 1, "bus-dir": "/srv/wsh-dbus-display", "vms": [...], "invalid": [...]}`,
+each VM `{"vmid", "name", "title", "bus", "socket", "streamed", "issues"}`, with `bus` one of `ok`,
+`missing` (the VM isn't running), `refused` (its `dbus-display-uids` doesn't list the container's
+uid) or `unknown`, `name` `null` when the bus didn't give one, `streamed` whether Wolf has its app
+(`null` while Wolf isn't running); `invalid` lists words in `WOLF_VMIDS` that aren't VM ids.
+`clients`: `{"clients": [{"client-id", "app-state-folder"}], "pending": [{"client-ip"}]}`.
+`pair`: `{"paired": true, "client-ip"}`. `migrate`: `{"uuid", "backup", "restarted",
+"restart-needed", "log"}`. `new-uuid`: `{"uuid", "previous", "restarted", "restart-needed",
+"log"}`. `wsh-wolf --help` and `man wsh-wolf` have the rest.
 
 **NVIDIA GPU: NVENC.** Add the GPU's devices and NVIDIA's libraries of the node's driver version
 (here installed with NVIDIA's installer, not packages; copy them from the node), then start Wolf
@@ -762,7 +825,8 @@ API is `/nodes/<node>/wsh-streaming` (`status` and `vms`).
   IDs and uids.
 
 It only reads: it changes nothing on the node and starts no command, and it doesn't look into
-containers or connect to Wolf. So it can't tell whether Wolf runs or which VMs it streams, and it
+containers or connect to Wolf. So it can't tell whether Wolf runs or which VMs it streams (in a
+container with the `wsh-wolf` package, `wsh-wolf status` says that; the panel doesn't use it yet), and it
 doesn't check the GPU, Wolf's ports or a container's firewall. It can't install `wsh-streaming`, set up
 a container, change a VM or pair a client: use the steps above for that. A container that doesn't
 have the directory in its configuration isn't found.

@@ -7,10 +7,11 @@ name: wsh-wolf package
 # disconnected, so the build itself fetches nothing. Its version comes from git
 # (packages/wsh-wolf/version.sh, <Wolf release>+git<date>.<sha7>.wsh<N>).
 #
-# Pull requests (and by hand): the state script's tests and shellcheck (no build), build and
-# lintian, then packages/wsh-wolf/test.sh in a clean Debian 13 (the libraries are found, the
-# interpipe elements load from the private plugin path; install, migration of a hand-made Wolf
-# setup with a paired client, Wolf run as the unit runs it, upgrade, purge), and a second build of
+# Pull requests (and by hand): the state script's and the wsh-wolf command's tests and shellcheck
+# (no build), build and lintian, then packages/wsh-wolf/test.sh in a clean Debian 13 (the
+# libraries are found, the interpipe elements load from the private plugin path; install,
+# migration of a hand-made Wolf setup with a paired client, Wolf run as the unit runs it, the
+# wsh-wolf command, upgrade, purge), and a second build of
 # the same commit compared with the first (a report, not a check). Nothing is published yet: the
 # release jobs and the apt repository are a later slice (ROADMAP, Streaming panel, phase 3).
 
@@ -65,6 +66,9 @@ jobs:
 
       - name: wolf-config.py unit tests
         run: python3 -m unittest discover -s e2e/streaming/tests -v
+
+      - name: wsh-wolf command unit tests
+        run: python3 -m unittest discover -s packages/wsh-wolf/tests -v
 
   build:
     name: Build

@@ -13,7 +13,9 @@
 #    (wsh-wolf-run with its environment), answers serverinfo with that uuid as its uniqueid and
 #    makes its certificate in /var/lib/wsh-wolf; started again, the same uuid and certificate; an
 #    upgrade (the package installed again) leaves the state as it was; remove keeps it, purge
-#    removes it and the unit's enable link.
+#    removes it and the unit's enable link. The command wsh-wolf (JSON): status without and with
+#    Wolf (the uuid, the VMs Wolf has apps for, the API answers), vms (no bus here), clients (none),
+#    pair without a request (fails, says why), new-uuid refused for a uuid that isn't empty.
 # 2. A hand-made setup as e2e/streaming's `ct` template has it: Wolf in /usr/local/bin (the
 #    package's binary copied there), wolf-start and its scripts from e2e/streaming, its unit
 #    wsh-wolf.service in /etc/systemd/system, /etc/default/wsh-wolf, and a Moonlight client paired
@@ -24,7 +26,11 @@
 #    the empty uuid, says why it neither enables nor starts the unit and doesn't; the originals are
 #    unchanged. After wolf-start --stop, the package's Wolf (as the unit runs it) has the same
 #    uniqueid, host name and server certificate, and the client is still paired; so after a
-#    restart and an upgrade. Purge removes the package's state, never the hand-made files.
+#    restart and an upgrade. wsh-wolf status names the hand-made unit in the way, then lists the
+#    paired client; wsh-wolf new-uuid gives the migrated host a uuid, which Wolf then reports, the
+#    client still paired; wsh-wolf migrate takes the hand-made setup again (the empty uniqueid
+#    back, the client still paired, the package's files in a backup). Purge removes the package's
+#    state, never the hand-made files.
 #
 # Not here: Wolf under systemd itself (no systemd runs in the container: the unit's sandboxing
 # inside a PVE container), a stream (e2e/streaming), a GPU, a real Moonlight client.
@@ -84,6 +90,18 @@ file_fp() { openssl x509 -in "$1" -noout -fingerprint -sha256 2> /dev/null || ec
 sums() { for f in "$@"; do sha256sum "$f" 2> /dev/null || echo "missing $f"; done; }
 no_match() { ! grep -Eq "$1" "$2"; } # PATTERN FILE
 is_uuid() { printf '%s\n' "$1" | grep -Eq '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'; }
+# wsh-wolf ARGS with JSON output into FILE: its exit status in $ww_rc
+ww() { # FILE ARGS...
+	f=$1
+	shift
+	ww_rc=0
+	wsh-wolf "$@" --output-format json > "$f" 2> "$f.err" || ww_rc=$?
+}
+# a Python expression on a JSON file's object d, printed (UNREADABLE when it can't be)
+js() { # FILE EXPRESSION
+	python3 -c 'import json, sys; d = json.load(open(sys.argv[1])); print(eval(sys.argv[2]))' "$1" "$2" 2> /dev/null ||
+		echo UNREADABLE
+}
 foreign_wolf_is() { /usr/lib/wsh-wolf/wsh-wolf-state foreign-wolf | grep -q "$1"; } # EXE
 no_foreign_wolf() { ! /usr/lib/wsh-wolf/wsh-wolf-state foreign-wolf > /dev/null; }
 # the package's Wolf as wsh-wolf.service runs it: its EnvironmentFile, Environment= and the
@@ -171,6 +189,8 @@ fi
 for f in wsh-wolf-run wsh-wolf-state wolf-config.py wolf-input-bridge wolf-pair; do
 	check "scripts: /usr/lib/wsh-wolf/$f is installed and executable" test -x "/usr/lib/wsh-wolf/$f"
 done
+check "command: /usr/sbin/wsh-wolf is installed and executable" test -x /usr/sbin/wsh-wolf
+check "command: its manual page" test -f /usr/share/man/man8/wsh-wolf.8.gz
 check "scripts: the Python scripts run /usr/bin/python3" \
 	grep -qx '#!/usr/bin/python3' /usr/lib/wsh-wolf/wolf-config.py
 check "scripts: nothing installed into /usr/local or /usr/bin" no_match "^/usr/(local|bin)/" "$OUT/files.txt"
@@ -191,6 +211,23 @@ rc=0
 # shellcheck source=/dev/null # the settings: NAME="value" lines
 (set -a && . "$CONF" && /usr/lib/wsh-wolf/wsh-wolf-run --has-vms) 2> /dev/null || rc=$?
 check "unit: the start condition skips the template's empty WOLF_VMIDS (exit $rc)" test "$rc" = 1
+check "unit: after network.target, not network-online.target" \
+	grep -qx 'After=network.target' /usr/lib/systemd/system/wsh-wolf.service
+
+ww "$W/status.json" status
+check "wsh-wolf status: exit 0, api-version 1" test "$ww_rc/$(js "$W/status.json" 'd["api-version"]')" = 0/1
+check "wsh-wolf status: the host uuid" test "$(js "$W/status.json" 'd["uuid"]')" = "$uuid"
+check "wsh-wolf status: the package's version" \
+	test "$(js "$W/status.json" 'd["version"]')" = "$(dpkg-query -W -f '${Version}' wsh-wolf)"
+check "wsh-wolf status: Wolf not running, no VMs (a failed check each)" \
+	test "$(js "$W/status.json" '([d["running"]] + [c["id"] for c in d["checks"] if not c["ok"]])[:3]')" = "[False, 'vms', 'wolf']"
+check "wsh-wolf status: nothing in the way" test "$(js "$W/status.json" 'd["collision"]')" = None
+check "wsh-wolf status: text output" sh -c 'wsh-wolf status > /dev/null'
+ww "$W/new-uuid.json" new-uuid
+check "wsh-wolf new-uuid: refused for a uuid that isn't empty ($ww_rc)" test "$ww_rc" = 1
+check "wsh-wolf new-uuid: says --force" grep -q -- --force "$W/new-uuid.json"
+check "wsh-wolf new-uuid: the uuid unchanged" test "$(cat "$STATE/uuid")" = "$uuid"
+sed -i 's/^WOLF_VMIDS=""$/WOLF_VMIDS="100"/' "$CONF"
 
 # a Moonlight client's certificate (paired with the hand-made Wolf below) and another one (not
 # paired); server_fp needs one for the TLS handshake, also in the fresh checks
@@ -210,6 +247,20 @@ if wolf_up "$W/fresh.xml"; then
 	fp=$(file_fp "$STATE/cert.pem")
 	check "fresh: Wolf presents that certificate" test "$(server_fp)" = "$fp"
 	check "fresh: the config holds the uuid" grep -qx "uuid = \"$uuid\"" "$STATE/config.toml"
+	ww "$W/status-running.json" status
+	check "wsh-wolf status: Wolf runs and its API answers" \
+		test "$(js "$W/status-running.json" '[d["running"], d["api"], d["streamed-vmids"], d["restart-needed"]]')" = "[True, True, [100], False]"
+	check "wsh-wolf status: the wolf check passes" \
+		test "$(js "$W/status-running.json" '[c["ok"] for c in d["checks"] if c["id"] == "wolf"]')" = "[True]"
+	ww "$W/vms.json" vms
+	check "wsh-wolf vms: VM 100, no bus here" \
+		test "$ww_rc $(js "$W/vms.json" '[(v["vmid"], v["bus"], v["streamed"]) for v in d["vms"]]')" = "0 [(100, 'missing', True)]"
+	ww "$W/clients.json" clients
+	check "wsh-wolf clients: none paired, no requests" \
+		test "$ww_rc $(js "$W/clients.json" '[d["clients"], d["pending"]]')" = "0 [[], []]"
+	ww "$W/pair.json" pair 1234 --timeout 1
+	check "wsh-wolf pair: fails without a pair request ($ww_rc)" test "$ww_rc" = 1
+	check "wsh-wolf pair: says why" grep -q "no pair request within" "$W/pair.json"
 else
 	tail -30 "$OUT/wolf-fresh.log"
 	fail "fresh: the package's Wolf doesn't answer serverinfo (wolf-fresh.log)"
@@ -305,6 +356,11 @@ check "migrate: the postinst says it doesn't enable or start the unit (the hand-
 	grep -q "not enabling or starting wsh-wolf.service: the hand-made wsh-wolf.service" "$OUT/install-migrate.log"
 check "migrate: the unit isn't enabled" test ! -e "$ENABLED" -a ! -L "$ENABLED"
 check "migrate: wsh-wolf-state sees wolf-start's Wolf running" foreign_wolf_is /usr/local/bin/wolf
+ww "$W/status-migrated.json" status
+check "wsh-wolf status: names the hand-made unit in the way" \
+	grep -q "hand-made wsh-wolf.service" "$W/status-migrated.json"
+check "wsh-wolf status: the empty uuid, one paired client, the hand-made files" \
+	test "$(js "$W/status-migrated.json" '[d["uuid"], d["paired-clients"], len(d["hand-made"])]')" = "['', 1, 4]"
 
 env PATH="/usr/local/bin:$PATH" wolf-start --stop > /dev/null 2>&1 || true
 pkill -x pulseaudio 2> /dev/null || true
@@ -321,12 +377,52 @@ for run in migrated restarted; do
 		check "$run: the client paired with the hand-made Wolf is paired ($got)" test "$got" = PairStatus=1
 		got=$(pair_status "$W/other.pem" "$W/other.key")
 		check "$run: another client is refused ($got)" test "$got" = "HTTP 401"
+		ww "$W/clients-$run.json" clients
+		check "$run: wsh-wolf clients lists the paired client" \
+			test "$ww_rc $(js "$W/clients-$run.json" 'len(d["clients"])')" = "0 1"
 	else
 		tail -30 "$OUT/wolf-$run.log"
 		fail "$run: the package's Wolf doesn't answer serverinfo (wolf-$run.log)"
 	fi
 	stop_package_wolf
 done
+
+# a new uuid for the migrated host (its uuid is empty), then the hand-made setup taken again
+ww "$W/new-uuid-migrated.json" new-uuid
+new=$(js "$W/new-uuid-migrated.json" 'd["uuid"]')
+check "wsh-wolf new-uuid: a uuid for the migrated host ($new)" is_uuid "$new"
+check "wsh-wolf new-uuid: written to the state" test "$(cat "$STATE/uuid")" = "$new"
+start_package_wolf "$OUT/wolf-new-uuid.log"
+if wolf_up "$W/new-uuid.xml"; then
+	check "new uuid: Wolf reports it as its uniqueid" test "$(xml uniqueid "$W/new-uuid.xml")" = "$new"
+	check "new uuid: the same server certificate" test "$(server_fp)" = "$hm_fp"
+	got=$(pair_status "$W/client.pem" "$W/client.key")
+	check "new uuid: the client is still paired ($got)" test "$got" = PairStatus=1
+	ww "$W/migrate-running.json" migrate
+	check "wsh-wolf migrate: refused while the package's Wolf runs ($ww_rc)" test "$ww_rc" = 1
+else
+	tail -30 "$OUT/wolf-new-uuid.log"
+	fail "new uuid: the package's Wolf doesn't answer serverinfo (wolf-new-uuid.log)"
+fi
+stop_package_wolf
+ww "$W/migrate.json" migrate
+check "wsh-wolf migrate: takes the hand-made setup again ($ww_rc)" test "$ww_rc" = 0
+check "wsh-wolf migrate: the empty uuid again" test -f "$STATE/uuid" -a "$(cat "$STATE/uuid")" = ""
+backup=$(js "$W/migrate.json" 'd["backup"]')
+check "wsh-wolf migrate: the package's uuid in the backup ($backup)" test "$(cat "$backup/uuid" 2> /dev/null)" = "$new"
+for f in config.toml key.pem cert.pem; do
+	check "wsh-wolf migrate: $f is the hand-made one" cmp -s "/etc/wolf/cfg/$f" "$STATE/$f"
+done
+start_package_wolf "$OUT/wolf-migrated-again.log"
+if wolf_up "$W/again.xml"; then
+	check "migrated again: the hand-made Wolf's uniqueid" test "$(xml uniqueid "$W/again.xml")" = "$hm_uid"
+	got=$(pair_status "$W/client.pem" "$W/client.key")
+	check "migrated again: the client is paired ($got)" test "$got" = PairStatus=1
+else
+	tail -30 "$OUT/wolf-migrated-again.log"
+	fail "migrated again: the package's Wolf doesn't answer serverinfo (wolf-migrated-again.log)"
+fi
+stop_package_wolf
 
 before=$(sums "$STATE/uuid" "$STATE/key.pem" "$STATE/cert.pem" "$STATE/config.toml" "$CONF")
 dpkg -i "$DEB" > "$OUT/upgrade-migrated.log" 2>&1 || { tail -20 "$OUT/upgrade-migrated.log"; fail "upgrade: dpkg -i failed"; }
@@ -339,6 +435,7 @@ apt-get remove --assume-yes -q wsh-wolf > "$OUT/remove-migrated.log" 2>&1 || fai
 check "remove: the migrated state is kept" test -f "$STATE/uuid" -a -f "$STATE/config.toml"
 dpkg --purge wsh-wolf > "$OUT/purge-migrated.log" 2>&1 || fail "purge: dpkg --purge failed (purge-migrated.log)"
 check "purge: the package's state is gone" test ! -e "$STATE" -a ! -e /etc/wsh-wolf
+check "purge: wsh-wolf is gone" test ! -e /usr/sbin/wsh-wolf
 # shellcheck disable=SC2086 # $originals is paths without spaces
 check "purge: the hand-made files (config, key, certificate, settings, unit, Wolf) are untouched" \
 	test "$orig_sums" = "$(sums $originals 2> /dev/null)"

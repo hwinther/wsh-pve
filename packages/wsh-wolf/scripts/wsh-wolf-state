@@ -1,6 +1,6 @@
 #!/bin/sh
-# wsh-wolf-state init | shadowed | foreign-wolf | collision: the wsh-wolf package's state, for its
-# maintainer scripts (and its tests).
+# wsh-wolf-state init | migrate | new-uuid [--force] | shadowed | foreign-wolf | collision: the
+# wsh-wolf package's state, for its maintainer scripts, the command wsh-wolf (and its tests).
 #
 #   init          Makes the package's state the first time the package is configured, and keeps
 #                 it untouched after that (upgrades, a reinstall after a remove): the state exists
@@ -18,6 +18,15 @@
 #                 uuid is a new random one and wsh-wolf.conf is the template (no VMs). What was
 #                 done is printed and appended to /var/lib/wsh-wolf/migration.log. Running it again
 #                 changes nothing.
+#   migrate       Takes the hand-made setup again after that (wsh-wolf migrate, which stops the
+#                 package's Wolf first): each of its files above that is there replaces the
+#                 package's, and the uuid becomes the hand-made config.toml's again when that is
+#                 taken. The package's files it replaces are copied to BACKUP (default
+#                 /var/lib/wsh-wolf/before-migrate-<UTC time>) first; an unreadable hand-made
+#                 config stops it before anything is changed. Without a state yet: init.
+#   new-uuid      A new random host uuid, for a host whose uuid is empty (migrated): Moonlight
+#                 clients then see a new host. One that isn't empty is only replaced with
+#                 --force. Wolf takes it at its next start (wsh-wolf-run).
 #   shadowed      Exit 0, saying why, when /etc/systemd/system/wsh-wolf.service is there: the
 #                 hand-made unit of the same name (or an admin's copy, or a mask), which systemd
 #                 takes instead of the package's /usr/lib/systemd/system/wsh-wolf.service.
@@ -83,6 +92,24 @@ new_uuid() {
 	fi
 }
 
+# the hand-made setup's settings (wolf-start's /etc/default/wsh-wolf) as the package's
+conf_from_defaults() {
+	{
+		echo "# Copied by the wsh-wolf package from $OLD_DEFAULTS (written by wolf-start) on"
+		echo "# $(date -u '+%Y-%m-%d'). The settings: /usr/share/wsh-wolf/wsh-wolf.conf"
+		cat "$OLD_DEFAULTS"
+	} > "$CONF.new"
+	chmod 0644 "$CONF.new"
+	mv "$CONF.new" "$CONF"
+}
+
+# the uuid file, written last by init (the state exists once it is there)
+write_uuid() {
+	printf '%s\n' "$1" > "$STATE/uuid.new"
+	chmod 0644 "$STATE/uuid.new"
+	mv "$STATE/uuid.new" "$STATE/uuid"
+}
+
 init() {
 	if [ -f "$STATE/uuid" ]; then
 		echo "wsh-wolf: keeping the state in $STATE (host uuid '$(cat "$STATE/uuid")')"
@@ -106,13 +133,7 @@ init() {
 		if [ -e "$CONF" ]; then
 			log "kept $CONF (already there; $OLD_DEFAULTS not copied)"
 		else
-			{
-				echo "# Copied by the wsh-wolf package from $OLD_DEFAULTS (written by wolf-start) on"
-				echo "# $(date -u '+%Y-%m-%d'). The settings: /usr/share/wsh-wolf/wsh-wolf.conf"
-				cat "$OLD_DEFAULTS"
-			} > "$CONF.new"
-			chmod 0644 "$CONF.new"
-			mv "$CONF.new" "$CONF"
+			conf_from_defaults
 			log "copied the VMs and settings of $OLD_DEFAULTS to $CONF"
 		fi
 	fi
@@ -140,12 +161,63 @@ init() {
 		uuid=$(new_uuid)
 		log "made a new host uuid '$uuid'"
 	fi
-	printf '%s\n' "$uuid" > "$STATE/uuid.new"
-	chmod 0644 "$STATE/uuid.new"
-	mv "$STATE/uuid.new" "$STATE/uuid"
+	write_uuid "$uuid"
 	if [ -n "$migrated" ]; then
 		log "migrated the hand-made Wolf setup; its files ($OLD_CFG, $OLD_DEFAULTS) are left as they were"
 	fi
+}
+
+migrate() {
+	if [ ! -f "$STATE/uuid" ]; then
+		init
+		return
+	fi
+	if [ ! -f "$OLD_CFG/config.toml" ] && [ ! -f "$OLD_CFG/key.pem" ] && [ ! -f "$OLD_CFG/cert.pem" ] &&
+		[ ! -f "$OLD_DEFAULTS" ]; then
+		die "no hand-made Wolf setup to take ($OLD_CFG, $OLD_DEFAULTS)"
+	fi
+	# the hand-made config's uuid first: one that can't be read changes nothing
+	if [ -f "$OLD_CFG/config.toml" ]; then
+		rc=0
+		uuid=$(config_uuid "$OLD_CFG/config.toml") || rc=$?
+		case $rc in
+		0) ;;
+		1) uuid= ;;
+		*) die "can't read $OLD_CFG/config.toml (above): nothing was changed" ;;
+		esac
+	fi
+	backup=${BACKUP:-$STATE/before-migrate-$(date -u '+%Y%m%dT%H%M%SZ')}
+	mkdir -p "$backup"
+	chmod 0700 "$backup"
+	for f in config.toml key.pem cert.pem; do
+		[ -f "$OLD_CFG/$f" ] || continue
+		[ ! -e "$STATE/$f" ] || cp -p "$STATE/$f" "$backup/$f"
+		copy "$OLD_CFG/$f" "$STATE/$f"
+		log "copied $OLD_CFG/$f to $STATE/$f again"
+	done
+	if [ -f "$OLD_DEFAULTS" ]; then
+		[ ! -e "$CONF" ] || cp -p "$CONF" "$backup/wsh-wolf.conf"
+		mkdir -p "$ETC"
+		conf_from_defaults
+		log "copied the VMs and settings of $OLD_DEFAULTS to $CONF again"
+	fi
+	if [ -f "$OLD_CFG/config.toml" ]; then
+		cp -p "$STATE/uuid" "$backup/uuid"
+		write_uuid "$uuid"
+		log "the host uuid is $OLD_CFG/config.toml's again: '$uuid'"
+	fi
+	log "took the hand-made Wolf setup again; the package's files it replaced are in $backup"
+}
+
+renew_uuid() {
+	[ -f "$STATE/uuid" ] || die "no state in $STATE: dpkg --configure -a makes it"
+	old=$(cat "$STATE/uuid")
+	if [ -n "$old" ] && [ "${1:-}" != --force ]; then
+		die "the host has a uuid already ('$old'); --force replaces it (Moonlight clients must add the host again)"
+	fi
+	uuid=$(new_uuid)
+	write_uuid "$uuid"
+	log "made a new host uuid '$uuid' (was '$old'): Moonlight clients see a new host and must add it again"
 }
 
 shadowed() {
@@ -206,11 +278,13 @@ collision() {
 
 case ${1:-} in
 init) init ;;
+migrate) migrate ;;
+new-uuid) renew_uuid "${2:-}" ;;
 shadowed) shadowed ;;
 foreign-wolf) foreign_wolf ;;
 collision) collision ;;
 *)
-	echo "usage: wsh-wolf-state init | shadowed | foreign-wolf | collision" >&2
+	echo "usage: wsh-wolf-state init | migrate | new-uuid [--force] | shadowed | foreign-wolf | collision" >&2
 	exit 2
 	;;
 esac

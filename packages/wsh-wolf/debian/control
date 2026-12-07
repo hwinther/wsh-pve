@@ -60,3 +60,7 @@ Description: Wolf, a Moonlight streaming server, for a Proxmox VE container
  /etc/default/wsh-wolf) into those places, so that paired clients stay paired,
  and leaves the originals as they are; while that setup's own unit or Wolf is
  still there, the package's unit is neither enabled nor started.
+ .
+ The command wsh-wolf shows Wolf's state, its VMs and paired clients (also as
+ JSON, for the node's Streaming panel), pairs a Moonlight client by its PIN,
+ takes the hand-made setup again and gives a migrated host a new uuid.

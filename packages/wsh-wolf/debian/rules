@@ -68,6 +68,8 @@ override_dh_auto_install:
 	sed -i '1s|^#!/usr/bin/env python3$$|#!/usr/bin/python3|' \
 		debian/wsh-wolf/usr/lib/wsh-wolf/wolf-config.py debian/wsh-wolf/usr/lib/wsh-wolf/wolf-input-bridge
 	install -D -m 0644 scripts/wsh-wolf.conf debian/wsh-wolf/usr/share/wsh-wolf/wsh-wolf.conf
+	# The command for the node's Streaming panel and the admin (wsh-wolf status, vms, pair, ...)
+	install -D -m 0755 scripts/wsh-wolf debian/wsh-wolf/usr/sbin/wsh-wolf
 
 override_dh_auto_clean:
 	rm -rf $(B)
