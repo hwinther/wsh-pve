@@ -1,12 +1,13 @@
 # Stage 3d of the 3dfx/streaming plan: Moonlight to Wolf, with a VM's D-Bus display as Wolf's video
 # and audio source (e2e/streaming/test.sh builds and runs these images; see its header).
 #
-# Wolf is the wsh-wolf package (packages/wsh-wolf, built from source at its pins with its patches),
-# installed from the context's debs/; moonlight-embedded and our probe client are built here from
-# source at pinned commits on Debian 13. No prebuilt Wolf or Moonlight image or binary is used.
+# Wolf is the wsh-wolf package (packages/wsh-wolf, built from source at its pins with its patches):
+# the build in the context's debs/ when there is one, else the published package from the wsh-pve
+# apt repository; moonlight-embedded and our probe client are built here from source at pinned
+# commits on Debian 13. No prebuilt Wolf or Moonlight image or binary is used.
 # Build context: a directory test.sh assembles (this directory's files, the apt keyrings,
-# qemu-server's bus policy, and debs/ with the wsh-wolf package and optionally a wsh-gst-qemu-dbus
-# build).
+# qemu-server's bus policy, and debs/ with the wsh-wolf and wsh-gst-qemu-dbus builds test.sh was
+# given, if any; it may be empty).
 #
 #   node         a PVE node's streaming side in one container: the published pve-qemu-kvm and
 #                wsh-gst-qemu-dbus from the wsh-pve apt repository (or the build of
@@ -70,12 +71,14 @@ RUN apt-get update \
     && apt-get install --no-install-recommends --assume-yes pve-qemu-kvm wsh-gst-qemu-dbus dbus-daemon \
        gstreamer1.0-tools libegl1 libegl-mesa0 libgl1-mesa-dri procps \
     && rm -rf /var/lib/apt/lists/* /tmp/wsh-pve.gpg.key
-# The wsh-wolf package (test.sh builds it from the checkout, or takes WSH_WOLF_DEB), and a
-# wsh-gst-qemu-dbus build to test instead of the published one (test.sh: WSH_GST_DEB), if there is
-# one; their dependencies from the apt repositories
+# The wsh-wolf package: a build in debs/ (test.sh: WSH_WOLF_DEB) or else the published one from the
+# wsh-pve apt repository; and a wsh-gst-qemu-dbus build to test instead of the published one
+# (test.sh: WSH_GST_DEB), if there is one; their dependencies from the apt repositories
 COPY debs/ /tmp/debs/
-RUN apt-get update \
-    && apt-get install --no-install-recommends --assume-yes --allow-downgrades /tmp/debs/*.deb \
+RUN wolf=wsh-wolf \
+    && if ls /tmp/debs/wsh-wolf_*.deb > /dev/null 2>&1; then wolf=; fi \
+    && apt-get update \
+    && apt-get install --no-install-recommends --assume-yes --allow-downgrades $(ls /tmp/debs/*.deb 2> /dev/null) $wolf \
     && rm -rf /var/lib/apt/lists/* /tmp/debs \
     && dpkg-query -W wsh-wolf wsh-gst-qemu-dbus
 COPY dbus-display.conf /usr/share/qemu-server/dbus-display.conf
@@ -112,13 +115,16 @@ RUN apt-get update \
     && apt-get install --no-install-recommends --assume-yes libnvrtc12 \
     && rm -rf /var/lib/apt/lists/* /tmp/wsh-pve.gpg.key \
     && groupadd --system wsh-display
-# As in node: the wsh-wolf package and, if there is one, a wsh-gst-qemu-dbus build. Its postinst
-# enables wsh-wolf.service and makes the host's uuid; the uuid goes again, so that each container
-# made from the template gets its own (wsh-wolf-run makes it at Wolf's first start) instead of one
-# that every container shares (Moonlight clients know a host by it)
+# As in node: the wsh-wolf package (the build in debs/, or the published one) and, if there is one,
+# a wsh-gst-qemu-dbus build. Its postinst enables wsh-wolf.service and makes the host's uuid; the
+# uuid goes again, so that each container made from the template gets its own (wsh-wolf-run makes it
+# at Wolf's first start) instead of one that every container shares (Moonlight clients know a host
+# by it)
 COPY debs/ /tmp/debs/
-RUN apt-get update \
-    && apt-get install --no-install-recommends --assume-yes --allow-downgrades /tmp/debs/*.deb \
+RUN wolf=wsh-wolf \
+    && if ls /tmp/debs/wsh-wolf_*.deb > /dev/null 2>&1; then wolf=; fi \
+    && apt-get update \
+    && apt-get install --no-install-recommends --assume-yes --allow-downgrades $(ls /tmp/debs/*.deb 2> /dev/null) $wolf \
     && rm -rf /var/lib/apt/lists/* /tmp/debs \
     && dpkg-query -W wsh-wolf wsh-gst-qemu-dbus \
     && test -L /etc/systemd/system/multi-user.target.wants/wsh-wolf.service \

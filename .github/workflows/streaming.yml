@@ -1,9 +1,10 @@
 name: Streaming to Moonlight
 
 # Stage 3d of the 3dfx/streaming plan (e2e/streaming): a Moonlight client streams a VM's D-Bus
-# display through Wolf. Wolf is the wsh-wolf package built from this commit (the job "wsh-wolf
-# package", as wsh-wolf.yml builds it: Boost and Wolf from source, most of the run's time, handed to
-# the test as an artifact); e2e/streaming/test.sh installs it, builds moonlight-embedded and our
+# display through Wolf. Wolf is the wsh-wolf package: the published one from the wsh-pve apt
+# repository, or, when wsh-wolf.yml calls this workflow (workflow_call, on pull requests that change
+# the package), the build of that run, handed over as an artifact, so that the package is built
+# once per pull request. e2e/streaming/test.sh installs it, builds moonlight-embedded and our
 # measuring client from source at pinned commits, then runs the published pve-qemu-kvm with wisp's
 # framebuffer kernel and the package's Wolf, as its unit runs it (qemudbussrc -> x264enc,
 # qemudbusaudiosrc -> Opus, wolf-input-bridge -> qemu-dbus-input), in one container and
@@ -17,7 +18,10 @@ name: Streaming to Moonlight
 # the sources under test are this commit's, not the published ones.
 #
 # Not a required check (so the paths filter is fine): it runs for pull requests that change
-# e2e/streaming, the wsh-wolf or the wsh-gst-qemu-dbus package, and by hand.
+# e2e/streaming or the wsh-gst-qemu-dbus package, and by hand, with the published wsh-wolf. A pull
+# request that changes the wsh-wolf package's inputs (the paths of wsh-wolf.yml) is tested by
+# wsh-wolf.yml, which calls this workflow with its build; here the plan job then skips the test, so
+# it doesn't run a second time against the published package.
 
 on:
   workflow_dispatch:
@@ -30,50 +34,82 @@ on:
         description: "Latency samples per run"
         required: false
         default: "10"
+  workflow_call:
+    inputs:
+      wolf_artifact:
+        description: "The artifact of the calling run with the wsh-wolf package to test (wsh-wolf_*_amd64.deb)"
+        type: string
+        required: true
+      runs:
+        description: "RUNS for test.sh (ARCH:REFRESH_MS, spaces or commas)"
+        type: string
+        required: false
+        default: "x86_64:30 x86_64:8 x86_64-gl:30 x86_64-egl:30"
+      rounds:
+        description: "Latency samples per run"
+        type: string
+        required: false
+        default: "10"
   pull_request:
     branches:
       - main
     paths:
       - "e2e/streaming/**"
-      - "packages/wsh-wolf/**"
       - "packages/wsh-gst-qemu-dbus/**"
       - ".github/workflows/streaming.yml"
 
 permissions: {}
 
+# Called from wsh-wolf.yml, github.workflow is the caller's name: the group differs from the
+# caller's own (the same group would cancel the caller) and from a run of this workflow on the same
+# pull request.
 concurrency:
-  group: "${{ github.workflow }} @ ${{ github.event.pull_request.head.label || github.head_ref || github.ref }}"
+  group: "streaming (${{ github.workflow }}) @ ${{ github.event.pull_request.head.label || github.head_ref || github.ref }}"
   cancel-in-progress: true
 
 jobs:
-  wolf:
-    name: wsh-wolf package
+  plan:
+    name: Which wsh-wolf
     runs-on: ubuntu-latest
-    # Boost and Wolf from source (as in wsh-wolf.yml)
-    timeout-minutes: 90
+    timeout-minutes: 5
     permissions:
       contents: read
+    outputs:
+      wolf: ${{ steps.plan.outputs.wolf }}
     steps:
       - name: Checkout
+        if: ${{ !inputs.wolf_artifact && github.event_name == 'pull_request' }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0 # packages/wsh-wolf/version.sh counts commits
+          fetch-depth: 2 # the merge commit and its parents
 
-      - name: Build (and lintian)
-        run: make wsh-wolf DOCKER=docker
-
-      - name: Upload the package
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: streaming-wsh-wolf-deb
-          path: build/wsh-wolf/wsh-wolf_*_amd64.deb
-          if-no-files-found: error
-          retention-days: 14
+      # artifact: the caller's build; skip: a pull request that changes the package's inputs (keep
+      # the list in step with wsh-wolf.yml's paths), which wsh-wolf.yml tests with its build; apt:
+      # the published package
+      - name: Plan
+        id: plan
+        env:
+          ARTIFACT: ${{ inputs.wolf_artifact }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          if [ -n "$ARTIFACT" ]; then
+            wolf=artifact
+          elif [ "$EVENT" = pull_request ] && git diff --name-only HEAD^1 HEAD > "$RUNNER_TEMP/changed" &&
+            grep -E '^(packages/wsh-wolf/|e2e/streaming/(wolf-config\.py|wolf-input-bridge|wolf-pair|tests/)|\.github/workflows/wsh-wolf\.yml$)' \
+              "$RUNNER_TEMP/changed"; then
+            wolf=skip
+            echo "::notice::This pull request changes the wsh-wolf package: wsh-wolf.yml runs the streaming e2e with its build"
+          else
+            wolf=apt
+          fi
+          echo "wolf=$wolf" | tee -a "$GITHUB_OUTPUT"
 
   test:
     name: Moonlight to Wolf (x86 guest, software encoding)
-    needs: [wolf]
+    needs: [plan]
+    if: ${{ needs.plan.outputs.wolf != 'skip' }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     permissions:
@@ -92,9 +128,10 @@ jobs:
         run: make wsh-gst-qemu-dbus DOCKER=docker
 
       - name: Download the wsh-wolf package
+        if: ${{ needs.plan.outputs.wolf == 'artifact' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: streaming-wsh-wolf-deb
+          name: ${{ inputs.wolf_artifact }}
           path: ${{ runner.temp }}/wsh-wolf
 
       # Wolf makes its virtual keyboard and mice through /dev/uinput; the GL run needs /dev/udmabuf
@@ -119,11 +156,16 @@ jobs:
         env:
           RUNS: ${{ inputs.runs || 'x86_64:30 x86_64:8 x86_64-gl:30 x86_64-egl:30' }}
           ROUNDS: ${{ inputs.rounds || '10' }}
+          WOLF: ${{ needs.plan.outputs.wolf }}
         run: |
           set -euo pipefail
           WSH_GST_DEB=$(ls build/wsh-gst-qemu-dbus/wsh-gst-qemu-dbus_*_amd64.deb)
-          WSH_WOLF_DEB=$(ls "$RUNNER_TEMP"/wsh-wolf/wsh-wolf_*_amd64.deb)
-          export WSH_GST_DEB WSH_WOLF_DEB
+          export WSH_GST_DEB
+          # without WSH_WOLF_DEB the images install the published wsh-wolf
+          if [ "$WOLF" = artifact ]; then
+            WSH_WOLF_DEB=$(ls "$RUNNER_TEMP"/wsh-wolf/wsh-wolf_*_amd64.deb)
+            export WSH_WOLF_DEB
+          fi
           sh e2e/streaming/test.sh "$RUNNER_TEMP/out" "$RUNNER_TEMP/kernels"
 
       - name: Make the results readable

@@ -117,7 +117,9 @@ Playwright tests against a single-node Proxmox VE running in a container with th
   pve-manager without the themes (up to 9.3.1+wsh2 the icons were in `ext6-pve.css` for everyone).
 
 - `streaming/test.sh` (not a Playwright spec; workflow `Streaming to Moonlight`): a Moonlight
-  client streams a VM's D-Bus display through Wolf. It builds Wolf, moonlight-embedded and our
+  client streams a VM's D-Bus display through Wolf. Wolf is the `wsh-wolf` package (the published
+  one, or a build given in `WSH_WOLF_DEB`; `wsh-wolf.yml` runs it with its build on pull requests
+  that change the package). It builds moonlight-embedded and our
   measuring client from source, runs QEMU (the published pve-qemu-kvm, wisp's framebuffer kernel)
   and Wolf in one container and the client in another, pairs them, and checks and measures the
   picture, the latency from the guest's draw to the decoded frame, frame pacing against the D-Bus

@@ -76,6 +76,13 @@ const PACKAGE_DEFS = [
     releaseName: "wsh-streaming",
     patch: null,
   },
+  // Optional, built by wsh-wolf.yml (Wolf, the Moonlight server, for a node's streaming container):
+  // its version comes from git and Wolf's pin, its release tags are wsh-wolf-<version>.
+  {
+    name: "wsh-wolf",
+    releaseName: "wsh-wolf",
+    patch: null,
+  },
 ];
 
 function parsePackagesFile(filePath) {
