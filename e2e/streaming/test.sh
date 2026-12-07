@@ -123,7 +123,7 @@ else
 	(cd "$CTX/kernels" && grep ' kernel-fb-x86_64$' SHA256SUMS | sha256sum -c)
 fi
 
-step "Images (Wolf, moonlight-embedded and the probe from source)"
+step "Images (the wsh-wolf package; moonlight-embedded and the probe from source)"
 docker build --target node -t "$TAG-node" "$CTX"
 docker build --target client -t "$TAG-client" "$CTX"
 
