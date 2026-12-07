@@ -26,7 +26,7 @@ RUN echo "packages: $WSH_PACKAGES" && gpg --dearmor < /tmp/wsh-pve.gpg.key > /us
     && apt-get update \
     && apt-get install --no-install-recommends --assume-yes pve-qemu-kvm wsh-openglide \
     && rm -rf /var/lib/apt/lists/*
-COPY packages/wsh-openglide/tests/scene.h /w3d/packages/wsh-openglide/tests/scene.h
+COPY packages/wsh-openglide/tests/scene.h packages/wsh-openglide/tests/lfb2d.h /w3d/packages/wsh-openglide/tests/
 COPY e2e/3dfx/win98/ /w3d/e2e/3dfx/win98/
 COPY e2e/3dfx/demo/ /w3d/e2e/3dfx/demo/
 COPY e2e/3dfx/audio/ /w3d/e2e/3dfx/audio/

@@ -150,7 +150,7 @@ if [ -n "$pve" ]; then
     # (the image has PVE's enterprise repository too, which refuses a node without a subscription)
     in_pve sh -c 'rm -rf /root/w3d && mkdir -p /root/w3d'
     "$docker" run --rm --entrypoint tar "$image" -C /w3d -cf - bin | in_pve tar -xf - -C /root/w3d
-    (cd "$top" && tar -cf - e2e/3dfx/win98 packages/wsh-openglide/tests/scene.h) | in_pve tar -xf - -C /root/w3d
+    (cd "$top" && tar -cf - e2e/3dfx/win98 packages/wsh-openglide/tests/scene.h packages/wsh-openglide/tests/lfb2d.h) | in_pve tar -xf - -C /root/w3d
     in_pve sh -c 'command -v mcopy > /dev/null || { export DEBIAN_FRONTEND=noninteractive;
         apt-get update -qq 2>&1 | grep -v enterprise.proxmox.com; apt-get install --no-install-recommends --assume-yes -qq mtools > /dev/null; }'
     # This run's copy of the disk, made from the image (the template may be readable by root only)

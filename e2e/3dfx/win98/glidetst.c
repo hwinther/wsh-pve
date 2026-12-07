@@ -16,11 +16,21 @@
  *   GLIDE2: PASS | GLIDE2: FAIL <n> | GLIDE2: ERROR <what>, then GLIDE2: CLOSED
  *
  * (GLIDE3 for Glide 3). Exit status 0 PASS, 1 FAIL, 2 ERROR. See w3d.h for the output and the build.
+ *
+ * With the argument "lfb" (tags GLFB2 and GLFB3) it draws the LFB scene of
+ * packages/wsh-openglide/tests/lfb2d.h instead: a clip window with a triangle in it, and 2D parts
+ * written into the frame buffer around it with grLfbLock() in each write mode and
+ * grLfbWriteRegion(), the last one into the front buffer after the swap (what a game's menu does
+ * with its panels). It checks that scene's probes in its own reads and prints them as
+ * "PROBE x y rrggbb" before FRAME, for the host to check in the console. bench is at most 200
+ * frames there (each one locks the frame buffer ten times).
  * Copyright 2026 WsHosting ENK, GPL-3.
  */
 #include "w3d.h"
 #define printf w3d_printf
 #include "scene.h"
+#define LFB_CALL __stdcall
+#include "lfb2d.h"
 
 #include <stddef.h>
 
@@ -38,6 +48,7 @@ typedef void(__stdcall *fn_tri)(const void *, const void *, const void *);
 typedef uint32_t(__stdcall *fn_read)(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, void *);
 typedef void(__stdcall *fn_layout)(uint32_t, int32_t, uint32_t);
 typedef uint32_t(__stdcall *fn_close3)(uint32_t);
+typedef void(__stdcall *fn_clip)(uint32_t, uint32_t, uint32_t, uint32_t);
 
 static struct {
 	fn_v GlideInit, GlideShutdown, SstWinClose2;
@@ -48,10 +59,12 @@ static struct {
 	fn_read LfbReadRegion;
 	fn_layout VertexLayout;
 	fn_close3 SstWinClose3;
+	fn_clip ClipWindow;
 } gr;
+static struct lfb_api lfb_api;
 
 static HMODULE lib;
-static int glide3;
+static int glide3, lfb2d;
 static const char *dll;
 
 static void finish(const char *verdict, int status)
@@ -104,6 +117,18 @@ static void scene(void)
 	triangle(gouraud_tri, gouraud_rgb);
 }
 
+/* "lfb": the scene of lfb2d.h up to the swap: the clear, the clip window with its triangle, the 2D
+ * parts of the back buffer; the number of parts the wrapper refused */
+static int lfb_scene(void)
+{
+	gr.ClipWindow(0, 0, W, H);
+	gr.BufferClear(SCENE_CLEAR, 0xff, 0xffff);
+	gr.ClipWindow((uint32_t)lfb_clip[0], (uint32_t)lfb_clip[1], (uint32_t)lfb_clip[2], (uint32_t)lfb_clip[3]);
+	gr.BufferClear(LFB_CLIP_CLEAR, 0xff, 0xffff);
+	triangle(lfb_tri, lfb_tri_rgb);
+	return lfb_draw(&lfb_api, glide3, GR_BUFFER_BACKBUFFER);
+}
+
 static uint16_t lfb_queued[W * H], lfb_back[W * H], lfb_front[W * H], *lfb;
 static uint8_t lfb_px(int x, int y, int c)
 {
@@ -143,12 +168,15 @@ void WinMainCRTStartup(void)
 {
 	char verdict[64];
 	glide3 = w3d_arg_flag("glide3");
+	lfb2d = w3d_arg_flag("lfb");
 	int hold = w3d_arg_int("hold", 5), bench = w3d_arg_int("bench", 0), counted_front = w3d_arg_flag("front");
-	w3d_tag = glide3 ? "GLIDE3" : "GLIDE2";
+	if (lfb2d && bench > 200)
+		bench = 200;
+	w3d_tag = lfb2d ? (glide3 ? "GLFB3" : "GLFB2") : glide3 ? "GLIDE3" : "GLIDE2";
 	dll = glide3 ? "GLIDE3X.DLL" : "GLIDE2X.DLL";
 	w3d_com_hold();
-	w3d_printf("START %s, 640x480, hold %d s, bench %d frames (front-buffer read %s)", dll, hold, bench,
-		   counted_front ? "counted" : "reported");
+	w3d_printf("START %s, 640x480, %s, hold %d s, bench %d frames (front-buffer read %s)", dll,
+		   lfb2d ? "LFB scene" : "test scene", hold, bench, counted_front ? "counted" : "reported");
 
 	uint32_t t0 = w3d_ms();
 	lib = LoadLibraryA(dll);
@@ -171,6 +199,15 @@ void WinMainCRTStartup(void)
 	} else {
 		gr.SstWinClose2 = (fn_v)sym("grSstWinClose", 0);
 	}
+	if (lfb2d) {
+		gr.ClipWindow = (fn_clip)sym("grClipWindow", 16);
+		*(FARPROC *)&lfb_api.Lock = sym("grLfbLock", 24);
+		*(FARPROC *)&lfb_api.Unlock = sym("grLfbUnlock", 8);
+		if (glide3)
+			*(FARPROC *)&lfb_api.WriteRegion3 = sym("grLfbWriteRegion", 36);
+		else
+			*(FARPROC *)&lfb_api.WriteRegion2 = sym("grLfbWriteRegion", 32);
+	}
 
 	HWND wnd = game_window();
 	gr.GlideInit();
@@ -188,25 +225,30 @@ void WinMainCRTStartup(void)
 
 	/* Frame 1 is checked: its back buffer twice before the swap, the front buffer after it */
 	uint32_t queued_ok = 0, back_ok = 0, front_ok;
+	int failed = 0;
 	for (int frame = 0; frame < 2; frame++) {
-		scene();
+		if (lfb2d)
+			failed += lfb_scene();
+		else
+			scene();
 		if (frame == 1) {
 			queued_ok = gr.LfbReadRegion(GR_BUFFER_BACKBUFFER, 0, 0, W, H, W * 2, lfb_queued);
 			back_ok = gr.LfbReadRegion(GR_BUFFER_BACKBUFFER, 0, 0, W, H, W * 2, lfb_back);
 		}
 		gr.BufferSwap(1);
+		if (lfb2d)
+			failed += lfb_draw(&lfb_api, glide3, GR_BUFFER_FRONTBUFFER);
 	}
 	front_ok = gr.LfbReadRegion(GR_BUFFER_FRONTBUFFER, 0, 0, W, H, W * 2, lfb_front);
 
-	int failed = 0;
 	lfb = lfb_queued;
-	if (queued_ok && scene_check("guest LFB queue", lfb_px, 0))
+	if (queued_ok && (lfb2d ? lfb_check("guest LFB queue", lfb_px, 0, 0) : scene_check("guest LFB queue", lfb_px, 0)))
 		w3d_print_map("back buffer, read with calls queued", lfb_px, W, H);
 	lfb = lfb_back;
 	if (!back_ok) {
 		w3d_printf("FAIL grLfbReadRegion of the back buffer");
 		failed++;
-	} else if (scene_check("guest LFB back", lfb_px, 1)) {
+	} else if (lfb2d ? lfb_check("guest LFB back", lfb_px, 0, 1) : scene_check("guest LFB back", lfb_px, 1)) {
 		w3d_print_map("back buffer", lfb_px, W, H);
 		failed++;
 	}
@@ -214,8 +256,17 @@ void WinMainCRTStartup(void)
 	if (!front_ok) {
 		w3d_printf("%s grLfbReadRegion of the front buffer", counted_front ? "FAIL" : "info");
 		failed += counted_front;
+	} else if (lfb2d) {
+		failed += lfb_check("guest LFB front", lfb_px, 1, counted_front) != 0;
 	} else {
 		failed += scene_check("guest LFB front", lfb_px, counted_front) != 0;
+	}
+	if (lfb2d) {
+		/* the probes of the frame the console shows, for the host */
+		struct lfb_probe pr[LFB_NPROBES];
+		int n = lfb_probes(pr);
+		for (int i = 0; i < n; i++)
+			w3d_printf("PROBE %d %d %02x%02x%02x", pr[i].x, pr[i].y, pr[i].rgb[0], pr[i].rgb[1], pr[i].rgb[2]);
 	}
 
 	/* the frame stays in the console until the Glide window closes: the host checks it now */
@@ -224,7 +275,10 @@ void WinMainCRTStartup(void)
 	if (bench > 0) {
 		t0 = w3d_ms();
 		for (int frame = 0; frame < bench; frame++) {
-			scene();
+			if (lfb2d)
+				lfb_scene();
+			else
+				scene();
 			gr.BufferSwap(0);
 		}
 		uint32_t ms = w3d_ms() - t0, fps10 = w3d_fps10((uint32_t)bench, ms);

@@ -1,0 +1,110 @@
+LFB writes: in window coordinates, whatever the clip window; every 555/1555 pixel drawn
+
+grLfbUnlock() draws what the game wrote into the locked buffer as a textured quad. It drew it
+through the 3D state: grClipWindow() sets the viewport and the projection to the clip window, so
+with a clip window smaller than the screen everything written outside it was cut off. A game that
+draws its 3D view in a clip window and its 2D panels, pictures and labels around it through the LFB
+(a menu with a map in the middle) showed the view and black around it. Fog and the secondary
+colour (GL_COLOR_SUM, always on with EXT_secondary_color) stayed on for the quad too. The quad is
+now drawn with a viewport of the whole window and a projection of its own, without fog, colour sum
+and stencil, and with the scissor test only through the pixel pipeline (the clip window applies
+only there, as on a Voodoo). The projection also follows the lock's origin: rows written with
+GR_ORIGIN_LOWER_LEFT count from the bottom (they came out upside down).
+
+The 555 and 1555 write modes dropped every pixel whose top bit was clear (the alpha test keeps
+only the "drawn" texels). 555 has no alpha bit, and with the pixel pipeline off a Voodoo writes a
+1555 pixel whatever its alpha bit; only a 1555 write through the pixel pipeline drops it now.
+
+For wsh-pve (packages/wsh-openglide), against kjliew/qemu-xtra at the commit upstream.env pins,
+after 0005-ncc-texture-colors.patch.
+---
+diff --git i/openglide/grguLfb.cpp w/openglide/grguLfb.cpp
+index 1cd51b6..f96ca32 100644
+--- i/openglide/grguLfb.cpp
++++ w/openglide/grguLfb.cpp
+@@ -18,6 +18,9 @@
+ 
+ #define BLUE_SCREEN     (0x07FF)
+ 
++// The origin the write lock's rows count from (grLfbLock(): GR_ORIGIN_ANY is upper left)
++static GrOriginLocation_t DstOrigin = GR_ORIGIN_UPPER_LEFT;
++
+ //*************************************************
+ FX_ENTRY FxBool FX_CALL
+ grLfbLock( GrLock_t dwType, 
+@@ -40,6 +43,7 @@ grLfbLock( GrLock_t dwType,
+         Glide.DstBuffer.Buffer          = dwBuffer;
+         Glide.DstBuffer.WriteMode       = (dwWriteMode == GR_LFBWRITEMODE_ANY)? GR_LFBWRITEMODE_565:dwWriteMode;
+         Glide.DstBuffer.PixelPipeline   = bPixelPipeline;
++        DstOrigin = (dwOrigin == GR_ORIGIN_LOWER_LEFT)? GR_ORIGIN_LOWER_LEFT:GR_ORIGIN_UPPER_LEFT;
+ 
+         if (Glide.SrcBuffer.Lock && (Glide.SrcBuffer.Buffer == Glide.DstBuffer.Buffer))
+         {
+@@ -260,8 +264,13 @@ grLfbUnlock( GrLock_t dwType, GrBuffer_t dwBuffer )
+                         ( Glide.DstBuffer.Address[ ii ] & 0x0380 ) << 1  |
+                         ( Glide.DstBuffer.Address[ ii ] & 0x7C00 ) >> 7  |  // R
+                         ( Glide.DstBuffer.Address[ ii ] & 0x7000 ) >> 12;
+-                        OpenGL.tmpBuf[ jj ] |= ( Glide.DstBuffer.Address[ ii ] & 0x8000 )?
+-                            0:0xFF000000;                                   // A
++                        // A: 0 is drawn (the alpha test below). With the pixel pipeline off a
++                        // Voodoo writes every pixel, the 1555 alpha bit is only stored; 555 has no
++                        // alpha bit. Only a 1555 write through the pipeline drops a clear bit.
++                        OpenGL.tmpBuf[ jj ] |= ( Glide.DstBuffer.PixelPipeline &&
++                            ( ( Glide.DstBuffer.WriteMode == GR_LFBWRITEMODE_1555 ) ||
++                              ( Glide.DstBuffer.WriteMode == GR_LFBWRITEMODE_1555_DEPTH ) ) &&
++                            !( Glide.DstBuffer.Address[ ii ] & 0x8000 ) )? 0xFF000000:0;
+                         break;
+                     case GR_LFBWRITEMODE_565_DEPTH:
+                     case GR_LFBWRITEMODE_565:
+@@ -316,14 +325,38 @@ grLfbUnlock( GrLock_t dwType, GrBuffer_t dwBuffer )
+             FxU32 xsize = maxx - minx;
+             FxU32 ysize = maxy - miny;
+ 
+-            // Draw a textured quad
+-            glPushAttrib( GL_COLOR_BUFFER_BIT|GL_TEXTURE_BIT|GL_DEPTH_BUFFER_BIT );
++            // Draw a textured quad, in window coordinates: an LFB write goes straight into the
++            // frame buffer, not through the 3D state. grClipWindow() sets the viewport and the
++            // projection to the clip window (anything outside it was cut off: a game's 2D
++            // panels around its 3D view never showed), and fog and the secondary colour
++            // would tint it. The clip window applies only with the pixel pipeline (the
++            // scissor grClipWindow() set).
++            glPushAttrib( GL_COLOR_BUFFER_BIT|GL_TEXTURE_BIT|GL_DEPTH_BUFFER_BIT|GL_ENABLE_BIT|
++                          GL_VIEWPORT_BIT|GL_TRANSFORM_BIT|GL_CURRENT_BIT );
++            glViewport( OpenGL.WindowOffset, 0, OpenGL.WindowWidth, OpenGL.WindowHeight );
++            glMatrixMode( GL_PROJECTION );
++            glPushMatrix( );
++            glLoadIdentity( );
++            // the lock's row 0 at the top (upper left origin) or at the bottom (lower left)
++            if ( DstOrigin == GR_ORIGIN_LOWER_LEFT )
++                glOrtho( 0, Glide.WindowWidth, 0, Glide.WindowHeight, -1, 1 );
++            else
++                glOrtho( 0, Glide.WindowWidth, Glide.WindowHeight, 0, -1, 1 );
++            glMatrixMode( GL_MODELVIEW );
++            glPushMatrix( );
++            glLoadIdentity( );
+ 
+             glDisable( GL_BLEND );
++            glDisable( GL_FOG );
++            glDisable( GL_STENCIL_TEST );
++            if ( InternalConfig.EXT_secondary_color )
++                glDisable( GL_COLOR_SUM_EXT );
+             glEnable( GL_TEXTURE_2D );
+ 
+             if ( Glide.DstBuffer.PixelPipeline )
+                 glEnable( GL_SCISSOR_TEST );
++            else
++                glDisable( GL_SCISSOR_TEST );
+ 
+             glAlphaFunc( GL_EQUAL, 0.0f );
+             glEnable( GL_ALPHA_TEST );
+@@ -356,6 +389,10 @@ grLfbUnlock( GrLock_t dwType, GrBuffer_t dwBuffer )
+                 glVertex2f( (float)minx, (float)maxy );
+             glEnd( );
+ 
++            glMatrixMode( GL_PROJECTION );
++            glPopMatrix( );
++            glMatrixMode( GL_MODELVIEW );
++            glPopMatrix( );
+             glPopAttrib( );
+             glDrawBuffer( OGLBuffer( OpenGL.RenderBuffer ) );
+ 

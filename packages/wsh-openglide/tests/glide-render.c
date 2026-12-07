@@ -4,6 +4,7 @@
  *
  *   glide-render [--glide3] [--own-window | --egl [--dmabuf]] [--no-front] [--ppm FILE]
  *   glide-render --textures [--egl] [--ppm FILE]
+ *   glide-render --lfb [--glide3] [--egl] [--no-front] [--ppm FILE]
  *   glide-render --check-window WINDOW-ID [--ppm FILE]
  *   glide-render --check-ppm FILE
  *
@@ -45,6 +46,12 @@
  *     255), and the same texels again after another table is downloaded (they show the new
  *     table's colour: the hardware decodes with the table of the moment).
  *
+ * --lfb draws the LFB scene of lfb2d.h instead: a clip window with a triangle in it, then 2D parts
+ * written into the frame buffer the ways a game's menu writes its panels and bitmaps (grLfbLock()
+ * with each write mode, a lower-left origin, grLfbWriteRegion(), the front buffer after the swap),
+ * checked against that scene's probes in the back buffer before the swap (without the front-buffer
+ * part), in the front buffer after it, and in the window or getOffscreenFrame().
+ *
  * --check-window renders nothing: it checks the probes in an existing 640x480 window, such as the
  * SDL window of a VM whose guest draws the same scene through qemu-3dfx (e2e/3dfx). --check-ppm
  * checks them in a binary PPM (P6) of at least 640x480, such as QEMU's screendump of a VM's console
@@ -63,6 +70,7 @@
 #include <X11/Xutil.h>
 
 #include "scene.h"
+#include "lfb2d.h"
 
 /* qemu-3dfx glidewnd.c */
 #define WRAPPER_FLAG_WINDOWED 0x01
@@ -92,7 +100,9 @@ static struct {
 	void (*setConfigRes)(int, void *);
 	int (*getOffscreenSize)(int *, int *);
 	int (*getOffscreenFrame)(void *, int, int, int);
+	void (*ClipWindow)(uint32_t, uint32_t, uint32_t, uint32_t);
 } gr;
+static struct lfb_api lfb_api;
 
 static void *lib;
 static int glide3;
@@ -397,6 +407,18 @@ static void triangle(const float pos[3][2], const float rgb[3][3])
 		Vertex2 v[3] = {scene_vertex2(pos, rgb, 0), scene_vertex2(pos, rgb, 1), scene_vertex2(pos, rgb, 2)};
 		gr.DrawTriangle(&v[0], &v[1], &v[2]);
 	}
+}
+
+/* --lfb: the scene of lfb2d.h up to the swap: the clear, the clip window with its triangle, the 2D
+ * parts of the back buffer; the number of parts the library refused */
+static int lfb_scene(void)
+{
+	gr.ClipWindow(0, 0, W, H);
+	gr.BufferClear(SCENE_CLEAR, 0xff, 0xffff);
+	gr.ClipWindow((uint32_t)lfb_clip[0], (uint32_t)lfb_clip[1], (uint32_t)lfb_clip[2], (uint32_t)lfb_clip[3]);
+	gr.BufferClear(LFB_CLIP_CLEAR, 0xff, 0xffff);
+	triangle(lfb_tri, lfb_tri_rgb);
+	return lfb_draw(&lfb_api, glide3, GR_BUFFER_BACKBUFFER);
 }
 
 /* --check-window: the probes in another program's window */
@@ -799,7 +821,7 @@ static int check_dmabuf(void)
 
 int main(int argc, char **argv)
 {
-	int own_window = 0, no_front = 0, egl = 0, dmabuf = 0, textures = 0;
+	int own_window = 0, no_front = 0, egl = 0, dmabuf = 0, textures = 0, lfb2d = 0;
 	const char *ppm = NULL, *window_id = NULL, *check = NULL;
 	for (int i = 1; i < argc; i++) {
 		if (!strcmp(argv[i], "--glide3"))
@@ -814,6 +836,8 @@ int main(int argc, char **argv)
 			dmabuf = 1;
 		else if (!strcmp(argv[i], "--textures"))
 			textures = 1;
+		else if (!strcmp(argv[i], "--lfb"))
+			lfb2d = 1;
 		else if (!strcmp(argv[i], "--no-front"))
 			no_front = 1;
 		else if (!strcmp(argv[i], "--ppm") && i + 1 < argc)
@@ -824,9 +848,10 @@ int main(int argc, char **argv)
 			fprintf(stderr,
 				"usage: %s [--glide3] [--own-window | --egl] [--no-front] [--ppm FILE]\n"
 				"       %s --textures [--egl] [--ppm FILE]\n"
+				"       %s --lfb [--glide3] [--egl] [--no-front] [--ppm FILE]\n"
 				"       %s --check-window WINDOW-ID [--ppm FILE]\n"
 				"       %s --check-ppm FILE\n",
-				argv[0], argv[0], argv[0], argv[0]);
+				argv[0], argv[0], argv[0], argv[0], argv[0]);
 			return 2;
 		}
 	}
@@ -840,6 +865,10 @@ int main(int argc, char **argv)
 	}
 	if (textures && (glide3 || own_window || dmabuf)) {
 		fprintf(stderr, "--textures is a Glide 2 scene, in our window or offscreen\n");
+		return 2;
+	}
+	if (lfb2d && (textures || own_window || dmabuf)) {
+		fprintf(stderr, "--lfb is a scene of its own, in our window or offscreen\n");
 		return 2;
 	}
 	const char *soname = glide3 ? "libglide3x.so" : "libglide2x.so";
@@ -866,6 +895,15 @@ int main(int argc, char **argv)
 	}
 	if (textures)
 		texture_syms();
+	if (lfb2d) {
+		*(void **)&gr.ClipWindow = sym("grClipWindow", 1);
+		*(void **)&lfb_api.Lock = sym("grLfbLock", 1);
+		*(void **)&lfb_api.Unlock = sym("grLfbUnlock", 1);
+		if (glide3)
+			*(void **)&lfb_api.WriteRegion3 = sym("grLfbWriteRegion", 1);
+		else
+			*(void **)&lfb_api.WriteRegion2 = sym("grLfbWriteRegion", 1);
+	}
 	if (glide3) {
 		gr.VertexLayout = sym("grVertexLayout", 1);
 		gr.SstWinClose3 = sym("grSstWinClose", 1);
@@ -921,10 +959,13 @@ int main(int argc, char **argv)
 	 * buffer after it */
 	int failed = 0, back_ok = 0, front_ok;
 	for (int frame = 0; frame < 2; frame++) {
-		gr.BufferClear(SCENE_CLEAR, 0xff, 0xffff);
-		if (textures) {
+		if (lfb2d) {
+			failed += lfb_scene();
+		} else if (textures) {
+			gr.BufferClear(SCENE_CLEAR, 0xff, 0xffff);
 			texture_scene();
 		} else {
+			gr.BufferClear(SCENE_CLEAR, 0xff, 0xffff);
 			triangle(red_tri, red_rgb);
 			triangle(green_tri, green_rgb);
 			triangle(gouraud_tri, gouraud_rgb);
@@ -932,6 +973,8 @@ int main(int argc, char **argv)
 		if (frame == 1)
 			back_ok = gr.LfbReadRegion(GR_BUFFER_BACKBUFFER, 0, 0, W, H, W * 2, lfb_back);
 		gr.BufferSwap(1);
+		if (lfb2d)
+			failed += lfb_draw(&lfb_api, glide3, GR_BUFFER_FRONTBUFFER);
 	}
 	front_ok = gr.LfbReadRegion(GR_BUFFER_FRONTBUFFER, 0, 0, W, H, W * 2, lfb_front);
 
@@ -940,12 +983,17 @@ int main(int argc, char **argv)
 		fprintf(stderr, "FAIL: grLfbReadRegion of the back buffer\n");
 		failed++;
 	} else {
-		failed += textures ? texture_check("LFB back", lfb_px) : scene_check("LFB back", lfb_px, 1);
+		if (lfb2d)
+			failed += lfb_check("LFB back", lfb_px, 0, 1);
+		else
+			failed += textures ? texture_check("LFB back", lfb_px) : scene_check("LFB back", lfb_px, 1);
 	}
 	lfb = lfb_front;
 	if (!front_ok) {
 		fprintf(stderr, "%s: grLfbReadRegion of the front buffer\n", no_front ? "info" : "FAIL");
 		failed += !no_front;
+	} else if (lfb2d) {
+		failed += lfb_check("LFB front", lfb_px, 1, !no_front);
 	} else if (!textures) {
 		failed += scene_check("LFB front", lfb_px, !no_front);
 	}
@@ -967,7 +1015,10 @@ int main(int argc, char **argv)
 				for (int x = 0; x < W; x++)
 					for (int c = 0; c < 3; c++)
 						rgb_img[(y * W + x) * 3 + c] = bgrx[((H - 1 - y) * W + x) * 4 + 2 - c];
-			failed += textures ? texture_check("offscreen frame", rgb_px) : scene_check("offscreen frame", rgb_px, 1);
+			if (lfb2d)
+				failed += lfb_check("offscreen frame", rgb_px, 1, 1);
+			else
+				failed += textures ? texture_check("offscreen frame", rgb_px) : scene_check("offscreen frame", rgb_px, 1);
 			if (ppm)
 				write_rgb_ppm(ppm);
 			if (dmabuf)
@@ -980,7 +1031,10 @@ int main(int argc, char **argv)
 			fprintf(stderr, "FAIL: XGetImage\n");
 			failed++;
 		} else {
-			failed += textures ? texture_check("X11 window", x_px) : scene_check("X11 window", x_px, 1);
+			if (lfb2d)
+				failed += lfb_check("X11 window", x_px, 1, 1);
+			else
+				failed += textures ? texture_check("X11 window", x_px) : scene_check("X11 window", x_px, 1);
 			if (ppm)
 				write_ppm(ppm);
 		}

@@ -3,6 +3,7 @@
 !proxmox-archive-keyring-trixie.gpg
 !repo/conf/wsh-pve.gpg.key
 !packages/wsh-openglide/tests/scene.h
+!packages/wsh-openglide/tests/lfb2d.h
 !e2e/3dfx/win98/
 !e2e/3dfx/demo/
 !e2e/3dfx/audio/
