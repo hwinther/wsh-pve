@@ -9,8 +9,9 @@
 # again at each start from Wolf's defaults in /usr/share/wsh-wolf, keeping the clients Wolf paired
 # and the uuid), key.pem and cert.pem (the server's certificate, which paired clients pinned; Wolf
 # makes them at its first start), uuid (the host's uniqueid in Moonlight, made or migrated by the
-# postinst, see wsh-wolf-state) and apps/ (HOST_APPS_STATE_FOLDER). Its sockets and GStreamer's
-# registry are in RUNTIME_DIRECTORY (/run/wsh-wolf); Wolf's API socket is /run/wsh-wolf/wolf.sock.
+# postinst, or made at the first start, see wsh-wolf-state) and apps/ (HOST_APPS_STATE_FOLDER). Its
+# sockets and GStreamer's registry are in RUNTIME_DIRECTORY (/run/wsh-wolf); Wolf's API socket is
+# /run/wsh-wolf/wolf.sock.
 # Only the package's own scripts are used (/usr/lib/wsh-wolf, PATH without /usr/local), never the
 # hand-made copies a streaming container may have in /usr/local/bin.
 set -eu
@@ -47,13 +48,10 @@ fi
 [ -z "$has_vms_only" ] || exit 0
 
 mkdir -p "$STATE/apps" "$XDG_RUNTIME_DIR"
-# The postinst made the uuid (or kept the hand-made setup's); one that was removed is made again,
-# and paired clients then see a new host
-if [ ! -f "$STATE/uuid" ]; then
-	cat /proc/sys/kernel/random/uuid > "$STATE/uuid.new"
-	mv "$STATE/uuid.new" "$STATE/uuid"
-	echo "wsh-wolf: no $STATE/uuid: made a new one (Moonlight clients see a new host)" >&2
-fi
+# The postinst made the uuid (or kept the hand-made setup's); a container made from the ct template
+# (which has none on purpose) gets its own here, and so does a state whose uuid was removed. Only
+# when clients were paired does it say that they now see a new host
+sh "$LIB/wsh-wolf-state" start-uuid "$STATE" >&2
 WOLF_UUID=$(cat "$STATE/uuid")
 export WOLF_UUID
 

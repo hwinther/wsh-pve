@@ -1,11 +1,13 @@
 #!/bin/sh
-# wsh-wolf-state init | migrate | new-uuid [--force] | shadowed | foreign-wolf | collision: the
-# wsh-wolf package's state, for its maintainer scripts, the command wsh-wolf (and its tests).
+# wsh-wolf-state init | migrate | new-uuid [--force] | start-uuid [DIR] | shadowed | foreign-wolf |
+# collision: the wsh-wolf package's state, for its maintainer scripts, wsh-wolf-run, the command
+# wsh-wolf (and its tests).
 #
 #   init          Makes the package's state the first time the package is configured, and keeps
 #                 it untouched after that (upgrades, a reinstall after a remove): the state exists
 #                 once /var/lib/wsh-wolf/uuid does, which is written last. The first time, a
-#                 hand-made Wolf setup (e2e/streaming's wolf-start: /etc/wolf/cfg and
+#                 hand-made Wolf setup (wolf-start's, now packages/wsh-wolf/tests/hand-made in
+#                 wsh-pve, as the older ct template had it: /etc/wolf/cfg and
 #                 /etc/default/wsh-wolf) is migrated by copying, never moving or deleting:
 #                   /etc/wolf/cfg/config.toml   -> /var/lib/wsh-wolf/config.toml (paired clients)
 #                   /etc/wolf/cfg/key.pem       -> /var/lib/wsh-wolf/key.pem   (the server's
@@ -27,6 +29,11 @@
 #   new-uuid      A new random host uuid, for a host whose uuid is empty (migrated): Moonlight
 #                 clients then see a new host. One that isn't empty is only replaced with
 #                 --force. Wolf takes it at its next start (wsh-wolf-run).
+#   start-uuid    For wsh-wolf-run, before Wolf starts: makes the host's uuid in DIR (default
+#                 /var/lib/wsh-wolf) when there is none (a container made from the ct template,
+#                 which has none on purpose, or a uuid file that was removed), else keeps it (also
+#                 an empty one). Only when DIR/config.toml has paired clients does it say that
+#                 they now see a new host and must add it again.
 #   shadowed      Exit 0, saying why, when /etc/systemd/system/wsh-wolf.service is there: the
 #                 hand-made unit of the same name (or an admin's copy, or a mask), which systemd
 #                 takes instead of the package's /usr/lib/systemd/system/wsh-wolf.service.
@@ -220,6 +227,21 @@ renew_uuid() {
 	log "made a new host uuid '$uuid' (was '$old'): Moonlight clients see a new host and must add it again"
 }
 
+start_uuid() {
+	STATE=${1:-$STATE}
+	[ ! -f "$STATE/uuid" ] || return 0
+	mkdir -p "$STATE"
+	uuid=$(new_uuid)
+	write_uuid "$uuid"
+	# Wolf writes its pairings as [[paired_clients]] tables
+	if grep -Eq '^[[:space:]]*\[\[[[:space:]]*paired_clients[[:space:]]*\]\]' "$STATE/config.toml" 2> /dev/null; then
+		log "no $STATE/uuid: made a new host uuid '$uuid'; the clients paired before now see a" \
+			"new host and must add it again"
+	else
+		log "made the host uuid '$uuid' (no $STATE/uuid; no clients paired yet)"
+	fi
+}
+
 shadowed() {
 	if [ -L "$UNIT_OVERRIDE" ] && [ "$(readlink "$UNIT_OVERRIDE")" = /dev/null ]; then
 		echo "wsh-wolf.service is masked ($UNIT_OVERRIDE)"
@@ -280,11 +302,12 @@ case ${1:-} in
 init) init ;;
 migrate) migrate ;;
 new-uuid) renew_uuid "${2:-}" ;;
+start-uuid) start_uuid "${2:-}" ;;
 shadowed) shadowed ;;
 foreign-wolf) foreign_wolf ;;
 collision) collision ;;
 *)
-	echo "usage: wsh-wolf-state init | migrate | new-uuid [--force] | shadowed | foreign-wolf | collision" >&2
+	echo "usage: wsh-wolf-state init | migrate | new-uuid [--force] | start-uuid [DIR] | shadowed | foreign-wolf | collision" >&2
 	exit 2
 	;;
 esac
