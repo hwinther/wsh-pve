@@ -4,18 +4,26 @@
 #   e2e/streaming/test.sh OUTDIR [KERNELS]
 #
 # Needs only docker (also a remote one through DOCKER_HOST: nothing is bind-mounted from this
-# machine; files go in with `docker cp` and the build context) and the repository. Builds the
-# images of e2e/streaming/Dockerfile from source (Wolf, moonlight-embedded, our probe client; the
-# first build takes 15-30 minutes), then for each run in RUNS:
+# machine; files go in with `docker cp` and the build context) and the repository. Wolf is the
+# wsh-wolf package: WSH_WOLF_DEB (e.g. build/wsh-wolf/*.deb from `make wsh-wolf`, or the wsh-wolf
+# workflow's artifact), or else built here from the checkout as `make wsh-wolf` builds it (Boost and
+# Wolf from source: 15-30 minutes). Builds the images of e2e/streaming/Dockerfile (moonlight-embedded
+# and our probe client from source), then for each run in RUNS:
 #
 #   node container    the published pve-qemu-kvm with wisp's framebuffer kernel (KERNELS/
 #                     kernel-fb-x86_64, or the wisp-fb release's, checked against its SHA256SUMS),
 #                     -display dbus on a bus with qemu-server's policy, AC97 on -audiodev dbus,
-#                     a USB tablet; Wolf with that VM as its one Moonlight app: qemudbussrc ->
-#                     x264enc, qemudbusaudiosrc -> Opus, wolf-input-bridge -> qemu-dbus-input
+#                     a USB tablet; the package's Wolf, run as wsh-wolf.service runs it, with that
+#                     VM as its one Moonlight app: qemudbussrc -> x264enc, qemudbusaudiosrc ->
+#                     Opus, wolf-input-bridge -> qemu-dbus-input
 #   client container  moonlight-embedded pairs with Wolf (a random PIN, entered on the node
-#                     with wolf-pair as the operator would), then stream3d.py streams with
-#                     wsh-moonlight-probe and checks and measures (see stream3d.py)
+#                     with the package's wolf-pair as the operator would), then stream3d.py
+#                     streams with wsh-moonlight-probe and checks and measures (see stream3d.py)
+#
+# and then the `ct` template (CT_CHECK=0 skips it): built, booted with systemd (a privileged
+# container), wsh-wolf.service enabled and skipped without VMs, no host uuid in the template; with a
+# VM in /etc/wsh-wolf/wsh-wolf.conf the unit starts the package's Wolf, which answers serverinfo
+# with the uuid made at that first start.
 #
 # RUNS (default "x86_64:30 x86_64:16 x86_64:8", spaces or commas): ARCH:REFRESH_MS, where ARCH is x86_64 (std VGA,
 # the shared map), x86_64-gl (the 3dfx binary with -display dbus,gl=on, llvmpipe, dmabufs:
@@ -29,9 +37,11 @@
 # devices (EVIOCGRAB) so the host's own console doesn't see the test's keys. Without /dev/uinput
 # on the Docker host (NO_UINPUT=1 forces it) the keyboard and mouse checks are skipped.
 #
-# OUTDIR gets summary.txt and per run the probe's log (every frame with its times), the serial
-# log, Wolf's log, the bridge's log, the decoded frame and QEMU's screendump, the client's WAV.
-# Exit 0 when every check passes. ROUNDS (default 10): latency samples per run. WSH_GST_DEB: a
+# OUTDIR gets summary.txt, wsh-wolf-build.log (when the package is built here), ct/ (the template's
+# build log, its unit's journal and status, Wolf's serverinfo) and per run the probe's log (every
+# frame with its times), the serial log, Wolf's log, the bridge's log, the decoded frame and QEMU's
+# screendump, the client's WAV. Exit 0 when every check passes. ROUNDS (default 10): latency samples
+# per run. JOBS: the package build's parallel compile jobs (default: all CPUs). WSH_GST_DEB: a
 # wsh-gst-qemu-dbus package to test (e.g. build/wsh-gst-qemu-dbus/*.deb from `make
 # wsh-gst-qemu-dbus`) instead of the published one. GST_DEBUG goes to Wolf (wolf.log).
 set -eu
@@ -46,6 +56,8 @@ NET=$TAG-net-$ID
 VOL=$TAG-shared-$ID
 CLIENT=$TAG-client-$ID
 NODE=$TAG-node-$ID
+WOLFDEB=$TAG-wolfdeb-$ID
+CT=$TAG-ct-$ID
 mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd)
 : > "$OUT/summary.txt"
@@ -53,16 +65,38 @@ step() { printf '\n== %s\n' "$*"; }
 failed=0
 CTX=$(mktemp -d)
 cleanup() {
-	docker rm -f "$NODE" "$CLIENT" > /dev/null 2>&1 || true
+	docker rm -f "$NODE" "$CLIENT" "$WOLFDEB" "$CT" > /dev/null 2>&1 || true
 	docker network rm "$NET" > /dev/null 2>&1 || true
 	docker volume rm "$VOL" > /dev/null 2>&1 || true
 	rm -rf "$CTX"
 }
 trap cleanup EXIT
 
+# The wsh-wolf package from this checkout into DIR, as `make wsh-wolf` builds it (its build image,
+# packages/wsh-wolf/build.sh, the version from git), but without bind mounts, so that a remote
+# Docker works too: the package's directory and e2e/streaming (build.sh takes three scripts from
+# there) go in with `docker cp`, the package comes out the same way
+build_wolf_deb() { # DIR
+	eval "$(sh "$REPO/packages/wsh-wolf/version.sh")"
+	echo "wsh-wolf: building $WSH_WOLF_VERSION from the checkout (WSH_WOLF_DEB: a built one instead)"
+	docker build -f "$REPO/packages/wsh-wolf/build.Dockerfile" -t wsh-wolf-build "$REPO/packages/wsh-wolf"
+	docker rm -f "$WOLFDEB" > /dev/null 2>&1 || true
+	docker create --name "$WOLFDEB" -e SRC=/ -e WSH_WOLF_VERSION="$WSH_WOLF_VERSION" \
+		-e WSH_WOLF_COMMIT="$WSH_WOLF_COMMIT" -e WSH_WOLF_EPOCH="$WSH_WOLF_EPOCH" ${JOBS:+-e JOBS="$JOBS"} \
+		wsh-wolf-build sh /packages/wsh-wolf/build.sh /out > /dev/null
+	tar -C "$REPO" -cf - packages/wsh-wolf e2e/streaming | docker cp - "$WOLFDEB:/"
+	docker start -a "$WOLFDEB" > "$OUT/wsh-wolf-build.log" 2>&1 || {
+		tail -40 "$OUT/wsh-wolf-build.log"
+		echo "wsh-wolf: the package didn't build (wsh-wolf-build.log)" >&2
+		exit 1
+	}
+	docker cp "$WOLFDEB:/out/." "$1/"
+	docker rm "$WOLFDEB" > /dev/null
+	ls "$1"/wsh-wolf_*.deb > /dev/null
+}
+
 step "Build context"
-cp "$REPO"/e2e/streaming/Dockerfile "$REPO"/e2e/streaming/*.py "$REPO"/e2e/streaming/*.c "$REPO"/e2e/streaming/*.patch \
-	"$REPO"/e2e/streaming/wolf-input-bridge "$REPO"/e2e/streaming/wolf-pair "$REPO"/e2e/streaming/wolf-start "$REPO"/e2e/streaming/wsh-wolf.service "$REPO"/e2e/streaming/node.sh "$CTX/"
+cp "$REPO"/e2e/streaming/Dockerfile "$REPO"/e2e/streaming/*.py "$REPO"/e2e/streaming/*.c "$REPO"/e2e/streaming/node.sh "$CTX/"
 cp "$REPO/proxmox-archive-keyring-trixie.gpg" "$CTX/"
 cp "$REPO/repo/conf/wsh-pve.gpg.key" "$CTX/"
 # qemu-server's bus policy, as wsh-dbus-display@<vmid> uses it (from the qemu-server patch)
@@ -73,6 +107,12 @@ mkdir -p "$CTX/kernels" "$CTX/debs"
 if [ -n "${WSH_GST_DEB:-}" ]; then
 	cp "$WSH_GST_DEB" "$CTX/debs/"
 	echo "wsh-gst-qemu-dbus: $(basename "$WSH_GST_DEB") instead of the published package"
+fi
+if [ -n "${WSH_WOLF_DEB:-}" ]; then
+	cp "$WSH_WOLF_DEB" "$CTX/debs/"
+	echo "wsh-wolf: $(basename "$WSH_WOLF_DEB")"
+else
+	build_wolf_deb "$CTX/debs"
 fi
 if [ -n "$KERNELS" ]; then
 	cp "$KERNELS/kernel-fb-x86_64" "$CTX/kernels/"
@@ -136,10 +176,10 @@ for spec in $RUNS; do
 		continue
 	fi
 
-	# wolf-config.py --check (wolf-start's): root gets onto the VM's bus; uid 200000 (outside
+	# wolf-config.py --check (wsh-wolf-run runs it before Wolf): root gets onto the VM's bus; uid 200000 (outside
 	# wsh-display, no dbus-display-uids) is refused, with the fix named
-	if docker exec "$NODE" wolf-config.py --check 100=100 &&
-		! docker exec -u 200000 "$NODE" wolf-config.py --check 100=100 > "$OUT/$name/bus-check.txt" 2>&1 &&
+	if docker exec "$NODE" /usr/lib/wsh-wolf/wolf-config.py --check 100=100 &&
+		! docker exec -u 200000 "$NODE" /usr/lib/wsh-wolf/wolf-config.py --check 100=100 > "$OUT/$name/bus-check.txt" 2>&1 &&
 		grep -qF "qm set 100 --dbus-display-uids 200000" "$OUT/$name/bus-check.txt"; then
 		echo "PASS $name: bus-check: root admitted, uid 200000 refused with the fix named" | tee -a "$OUT/summary.txt"
 	else
@@ -161,7 +201,7 @@ for spec in $RUNS; do
 	docker exec "$CLIENT" rm -rf /root/.cache/moonlight
 	docker exec "$CLIENT" sh -c "moonlight pair -pin $pin node > /tmp/pair.log 2>&1" &
 	pair_pid=$!
-	if docker exec "$NODE" wolf-pair "$pin" 60 > /dev/null && wait "$pair_pid" &&
+	if docker exec "$NODE" /usr/lib/wsh-wolf/wolf-pair "$pin" 60 > /dev/null && wait "$pair_pid" &&
 		docker exec "$CLIENT" grep -q "Succesfully paired" /tmp/pair.log; then
 		echo "PASS $name: pair: moonlight-embedded paired with Wolf (PIN entered on the node)" | tee -a "$OUT/summary.txt"
 	else
@@ -195,6 +235,65 @@ for spec in $RUNS; do
 	cat "$OUT/$name/summary.txt" >> "$OUT/summary.txt" 2> /dev/null || true
 	docker rm -f "$NODE" > /dev/null
 done
+
+if [ "${CT_CHECK:-1}" != 0 ]; then
+	step "The ct template: the package's Wolf from its unit"
+	mkdir -p "$OUT/ct"
+	ct() { docker exec "$CT" "$@"; }
+	if ! docker build --target ct -t "$TAG-ct" "$CTX" > "$OUT/ct/build.log" 2>&1; then
+		tail -30 "$OUT/ct/build.log"
+		echo "FAIL ct: the template doesn't build (ct/build.log)" | tee -a "$OUT/summary.txt"
+		failed=1
+	else
+		echo "PASS ct: the template builds" | tee -a "$OUT/summary.txt"
+		docker rm -f "$CT" > /dev/null 2>&1 || true
+		# systemd as in a privileged PVE container: init with its own cgroup namespace
+		docker run -d --name "$CT" --privileged --cgroupns=private --tmpfs /run --tmpfs /run/lock \
+			--stop-signal SIGRTMIN+3 "$TAG-ct" /sbin/init > /dev/null
+		state=$(ct timeout 60 systemctl is-system-running --wait 2> /dev/null || true)
+		echo "ct: systemd is $state"
+		if [ "$(ct systemctl is-enabled wsh-wolf.service 2> /dev/null)" = enabled ] &&
+			! ct systemctl is-failed --quiet wsh-wolf.service &&
+			ct journalctl -u wsh-wolf.service --no-pager 2> /dev/null | grep -q "no VMs in WOLF_VMIDS"; then
+			echo "PASS ct: wsh-wolf.service enabled, its start skipped while no VM is listed" | tee -a "$OUT/summary.txt"
+		else
+			echo "FAIL ct: wsh-wolf.service isn't enabled, or failed without VMs (ct/journal.txt)" | tee -a "$OUT/summary.txt"
+			failed=1
+		fi
+		if ct test ! -e /var/lib/wsh-wolf/uuid; then
+			echo "PASS ct: no host uuid in the template (each container makes its own)" | tee -a "$OUT/summary.txt"
+		else
+			echo "FAIL ct: the template has a host uuid, which every container would share" | tee -a "$OUT/summary.txt"
+			failed=1
+		fi
+		# a VM whose bus isn't there (no node): wsh-wolf-run warns and Wolf starts, its app waiting
+		ct sed -i 's/^WOLF_VMIDS=.*/WOLF_VMIDS="100"/' /etc/wsh-wolf/wsh-wolf.conf
+		ct sh -c 'echo WOLF_HOSTNAME=\"pve-ct\" >> /etc/wsh-wolf/wsh-wolf.conf'
+		ct systemctl restart wsh-wolf.service || true
+		up=
+		for _ in $(seq 120); do
+			if ct curl -fsS "http://localhost:47989/serverinfo?uniqueid=0123456789ABCDEF" > "$OUT/ct/serverinfo.xml" 2> /dev/null; then
+				up=1
+				break
+			fi
+			sleep 0.5
+		done
+		uuid=$(ct cat /var/lib/wsh-wolf/uuid 2> /dev/null || true)
+		# shellcheck disable=SC2016 # expanded by the container's shell
+		exe=$(ct sh -c 'readlink "/proc/$(systemctl show -p MainPID --value wsh-wolf.service)/exe"' 2> /dev/null || true)
+		if [ -n "$up" ] && [ -n "$uuid" ] && grep -qF "<uniqueid>$uuid</uniqueid>" "$OUT/ct/serverinfo.xml" &&
+			grep -q "<hostname>pve-ct</hostname>" "$OUT/ct/serverinfo.xml" && [ "$exe" = /usr/lib/wsh-wolf/wolf ]; then
+			echo "PASS ct: wsh-wolf.service runs $exe, serverinfo with the host pve-ct and the new uuid $uuid" | tee -a "$OUT/summary.txt"
+		else
+			echo "FAIL ct: Wolf from wsh-wolf.service (up: ${up:-no}, uuid '$uuid', exe '$exe'; ct/journal.txt, ct/serverinfo.xml)" |
+				tee -a "$OUT/summary.txt"
+			failed=1
+		fi
+		ct journalctl -u wsh-wolf.service --no-pager > "$OUT/ct/journal.txt" 2>&1 || true
+		ct systemctl status wsh-wolf.service --no-pager > "$OUT/ct/status.txt" 2>&1 || true
+		docker rm -f "$CT" > /dev/null
+	fi
+fi
 
 step "Summary"
 cat "$OUT/summary.txt"

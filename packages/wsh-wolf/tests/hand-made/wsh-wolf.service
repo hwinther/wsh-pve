@@ -1,3 +1,6 @@
+# The hand-made unit of the setup the wsh-wolf package migrates (see wolf-start here), kept for the
+# package's tests. Not installed by anything.
+#
 # Wolf with one Moonlight app per PVE VM, in the streaming container (the Dockerfile's `ct`
 # template). `wolf-start VMID ...` writes the VMs and settings to /etc/default/wsh-wolf, enables
 # this unit and restarts it; from then on Wolf comes up with the container. The apps follow their

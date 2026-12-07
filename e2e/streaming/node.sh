@@ -1,7 +1,9 @@
 #!/bin/sh
 # The node side of e2e/streaming/test.sh, in one container: a VM's D-Bus display bus as qemu-server
 # makes it (wsh-dbus-display@<vmid>), QEMU with the D-Bus display as qemu-server starts it (paused;
-# the harness continues it), and Wolf with that VM as its Moonlight app (wolf-config.py).
+# the harness continues it), and the wsh-wolf package's Wolf with that VM as its Moonlight app, run
+# as wsh-wolf.service runs it (/usr/lib/wsh-wolf/wsh-wolf-run with the unit's environment; no
+# systemd in this container): its state in /var/lib/wsh-wolf, its API socket in /run/wsh-wolf.
 #
 # Environment:
 #   RUN          x86_64 (std VGA, the shared map), x86_64-gl (the 3dfx binary, -display
@@ -13,7 +15,7 @@
 #   KERNEL       wisp's framebuffer kernel (default /kernels/kernel-fb-x86_64)
 #   VMID         the VM's id for the bus path (default 100)
 #   VM_NAME      the VM's name, QEMU's -name as qemu-server passes it (default wisp-e2e): the app
-#                is titled "<vmid> <name>" from the bus, as wolf-start's are
+#                is titled "<vmid> <name>" from the bus, as the package's are
 #   WOLF_HOSTNAME  the host's name in Moonlight (default pve-e2e)
 # The guest's serial line and QMP are on TCP 4555 and 4556 for the harness in the client container.
 set -eu
@@ -24,8 +26,7 @@ export WOLF_HOSTNAME="${WOLF_HOSTNAME:-pve-e2e}"
 MOUSE=${MOUSE:-ps2}
 KERNEL=${KERNEL:-/kernels/kernel-fb-x86_64}
 BUS=/run/wsh-dbus-display/$VMID.sock
-export XDG_RUNTIME_DIR=/run/wolf
-mkdir -p "$XDG_RUNTIME_DIR" /etc/wolf/cfg /out
+mkdir -p /out
 log() { echo "node.sh: $*"; }
 
 install -d -m 0750 -g wsh-display /run/wsh-dbus-display
@@ -51,16 +52,16 @@ $qemu -name "$VM_NAME" -M pc -m 128 -accel tcg -nodefaults -vga std -device AC97
 	-S -daemonize -pidfile /run/qemu.pid > /out/qemu.log 2>&1 || { cat /out/qemu.log; exit 1; }
 log "QEMU ($qemu, $display) paused"
 
+# Wolf as wsh-wolf.service runs it: the settings the unit takes from /etc/wsh-wolf/wsh-wolf.conf
+# (here the environment; the bus directory where node.sh made it, not a container's
+# /srv/wsh-dbus-display), the unit's HOME, StateDirectory and RuntimeDirectory. wsh-wolf-run starts
+# PulseAudio (Wolf won't start without one), writes Wolf's config.toml with the VM's app
+# (wolf-config.py) and execs Wolf; Wolf's log is this container's (docker logs).
+export WOLF_VMIDS="$VMID" BUS_DIR="${BUS%/*}" HOME=/var/lib/wsh-wolf STATE_DIRECTORY=/var/lib/wsh-wolf \
+	RUNTIME_DIRECTORY=/run/wsh-wolf GST_DEBUG="${GST_DEBUG:-2}"
 # the bridge's log (when each input event left Wolf) where the harness reads it
 [ ! -d /shared ] || export BRIDGE_LOG=/shared/wolf-input-bridge.log
 [ "$RUN" != x86_64-egl ] || export SRC_PROPS=dmabuf-import=egl
-wolf-config.py /usr/local/share/wolf/config.include.toml /etc/wolf/cfg/config.toml "$VMID=unix:path=$BUS"
-export WOLF_CFG_FILE=/etc/wolf/cfg/config.toml WOLF_PRIVATE_KEY_FILE=/etc/wolf/cfg/key.pem \
-	WOLF_PRIVATE_CERT_FILE=/etc/wolf/cfg/cert.pem WOLF_USE_ZERO_COPY=FALSE WOLF_LOG_LEVEL=${WOLF_LOG_LEVEL:-INFO} \
-	WOLF_DOCKER_SOCKET=/nonexistent/docker.sock HOST_APPS_STATE_FOLDER=/etc/wolf GST_DEBUG=${GST_DEBUG:-2}
-# Wolf (at the pinned commit) crashes at start without a PulseAudio server (its PulseAudio router
-# subscribes on a null context); these apps use none (start_audio_server = false), but Wolf needs
-# one to connect to, as its own image runs one
-pulseaudio --daemonize=yes --exit-idle-time=-1 --log-target=stderr 2> /out/pulseaudio.log || true
-log "starting Wolf"
-exec wolf
+install -d -m 0700 "$STATE_DIRECTORY" "$RUNTIME_DIRECTORY"
+log "starting Wolf (wsh-wolf-run)"
+exec /usr/lib/wsh-wolf/wsh-wolf-run
