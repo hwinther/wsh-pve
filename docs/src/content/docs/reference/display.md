@@ -701,7 +701,7 @@ its own size goes to the GPU, and everything after it stays there:
 
 ```text
 qemudbussrc ... ! videoconvert ! cudaupload
-  ! cudacompositor background=black sink_0::width={width} sink_0::height={height}
+  ! cudacompositor sink_0::width={width} sink_0::height={height}
   ! video/x-raw(memory:CUDAMemory),width={width},height={height},framerate={fps}/1
   ! cudaconvertscale ! video/x-raw(memory:CUDAMemory),format=NV12,... ! nvh264enc ...
 ```
