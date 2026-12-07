@@ -735,7 +735,7 @@ index edd5ff1..8a697e6 100644
  int init_glide2x(const char *);
  void fini_glide2x(void);
 diff --git a/qemu-0/hw/3dfx/glidept_mm.c b/qemu-0/hw/3dfx/glidept_mm.c
-index 23bdc7d..2978c1f 100644
+index 23bdc7d..22cbaf3 100644
 --- a/qemu-0/hw/3dfx/glidept_mm.c
 +++ b/qemu-0/hw/3dfx/glidept_mm.c
 @@ -560,7 +560,7 @@ static void processArgs(GlidePTState *s)
@@ -782,7 +782,22 @@ index 23bdc7d..2978c1f 100644
                  snprintf(strFpsLimit, sizeof(strFpsLimit), ", FpsLimit [ %d FPS ]", glide_fpslimit());
  		s->lfbDev->origin = s->arg[4];
  		s->lfbDev->guestLfb = (s->FEnum == FEnum_grSstWinOpenExt)? s->arg[8]:s->arg[7];
-@@ -901,6 +906,8 @@ static void processFifo(GlidePTState *s)
+@@ -784,8 +789,12 @@ static void processFRet(GlidePTState *s)
+                     }
+                     else if (s->lfb_dirty & 0x01U) {
+                         s->lfb_dirty = 0;
+-                        if ((s->lfbDev->writeMode & 0x0EU) != 0x04)
+-                            wrReadRegion(s->lfbDev->grBuffer, 0, 0, s->lfb_w, s->lfb_h, 0x800, (uintptr_t)gLfb);
++                        /* Refill the guest's copy from the library's write buffer (OpenGLide's
++                         * QEMU path of grLfbReadRegion copies its "not written" pixels), for the
++                         * 32-bit write modes too (rows of 0x1000 there): without it the whole
++                         * copy went back at the unlock with stale or zero pixels, which drew
++                         * black over everything the guest hadn't written. */
++                        wrReadRegion(s->lfbDev->grBuffer, 0, 0, s->lfb_w, s->lfb_h, 0x800, (uintptr_t)gLfb);
+                     }
+                 }
+                 else {
+@@ -901,6 +910,8 @@ static void processFifo(GlidePTState *s)
              processArgs(s);
              doGlideFunc(s->FEnum, s->arg, s->parg, &s->FRet, s->lfbDev->emu211);
              processFRet(s);
@@ -791,7 +806,7 @@ index 23bdc7d..2978c1f 100644
              numData = (s->datacb & 0x03)? ((s->datacb >> 2) + 1):(s->datacb >> 2);
              i += numArgs;
              j += numData;
-@@ -998,6 +1005,7 @@ static void glidept_write(void *opaque, hwaddr addr, uint64_t val, unsigned size
+@@ -998,6 +1009,7 @@ static void glidept_write(void *opaque, hwaddr addr, uint64_t val, unsigned size
              processArgs(s);
              doGlideFunc(s->FEnum, s->arg, s->parg, &s->FRet, s->lfbDev->emu211);
              processFRet(s);
