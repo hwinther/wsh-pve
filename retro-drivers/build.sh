@@ -282,6 +282,9 @@ srctar() {  # srctar <out.tar.gz> <prefix> <repo> <commit> <epoch> <paths...>
     git -C "$repo" archive --format=tar --prefix="$prefix/" "$commit" -- "$@" | tar -x -C "$t"
     mkdir -p "$t/$prefix/wsh-pve-build"
     cp "$R/Dockerfile" "$R/build.sh" "$R/check_media.py" "$R/upstream.env" "$t/$prefix/wsh-pve-build/"
+    # cp keeps the build context's modes, which depend on the checkout (a Windows client sends every
+    # file as 0755): the same modes everywhere, so the tarball's bytes don't
+    chmod 0644 "$t/$prefix/wsh-pve-build/"*
     tar -C "$t" --sort=name --mtime="@$epoch" --owner=0 --group=0 --numeric-owner -cf - "$prefix" | gzip -n -9 > "$out"
 }
 srctar "$OUT/winvbe-$VBE-src.tar.gz" "winvbe-$VBE" /upstream/winvbe "$WINVBE_COMMIT" "$EPOCH_VBE" \

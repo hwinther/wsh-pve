@@ -285,14 +285,25 @@ merged; what is left of them is item 2 under "Next".
      `driver=wav`; `AC97`; the Sound Blaster emulation with a DOS game; WINAUDIO's CPU use (38-53% of a
      core at the DOS prompt under TCG, 37-57% in Windows with the emulation on; the `-audio` checks
      record it without a limit). WINDISK (32-bit disk access) was evaluated and left out: on the lab's
-     VM it skips the BIOS's IDE disk, and on AHCI no FastDisk use showed (the guide, "WINDISK"). Left: a full `lab.py install win31-modern --check` through PVE; a CI job that rebuilds the pack and compares it with the pins (as `msdos400.yml`
-     does); Windows 9x with WINVBE (its 9x package needs a Mesa 7.8.2 build for the OpenGL DLLs) and
+     VM it skips the BIOS's IDE disk, and on AHCI no FastDisk use showed (the guide, "WINDISK"). `retro-drivers.yml` (GitHub-hosted; weekly, on pull requests that touch
+     `retro-drivers/` or the pins, on dispatch) rebuilds the three floppies and the SoftGPU ISO, lists
+     them again with `check_media.py --list` and fails unless they are the pinned ones
+     (`retro-drivers/check_pins.py`); on dispatch with `check_release` it reports, without uploading,
+     whether the `media` release has each built file with the same sha256. Found while adding it: the
+     source tarballs (also the one on the SoftGPU ISO) carry the build scripts (`wsh-pve-build/`) with
+     the build context's file modes, so a build from a Windows client (every file 0755) and one from a
+     Linux checkout differed; build.sh now sets them to 0644, which moved the SoftGPU pin (only
+     `SOURCE\SG1SRC.TGZ` on the ISO changed; the floppies are unchanged). Left for the owner: upload
+     the three floppies' source tarballs again from a build of main (the release's differ: the build
+     scripts changed with WINAUDIO and now with the modes), and the SoftGPU ISO and its source
+     tarball (a lab copy of the old ISO no longer matches the pin).
+     Left: a full `lab.py install win31-modern --check` through PVE; Windows 9x with WINVBE (its 9x package needs a Mesa 7.8.2 build for the OpenGL DLLs) and
      WINUSB's 9x files (a third floppy or a CD); an `OEMSETUP.INF` for Windows' own Setup that names
      no Microsoft file; Windows 1.x/2.x targets with WINVBE's `WIN1X`/`WIN2X` drivers. Next after it
      (step 2 of the retro drivers plan): SoftGPU on Windows 98 over qemu-3dfx, in review (table row
      "SoftGPU on Windows 98 over qemu-3dfx"; 3dfx guide, "Direct3D and an OpenGL ICD in Windows 98").
-     Left there: the image as an asset of the `media` release and a CI job that rebuilds
-     it and compares it with the pin; Windows 95 and Me; a PVE path (`--pve`) for the SoftGPU tests.
+     Left there: the image as an asset of the `media` release (`retro-drivers.yml`
+     rebuilds it and compares it with the pin); Windows 95 and Me; a PVE path (`--pve`) for the SoftGPU tests.
    - Driver and patch packs: the owner's curated DOS and Windows 9x drivers and patches (the VBE
      display drivers among them) that the README and the guest operating systems guide mention. First
      sort out what may be published: much of it is proprietary, and what isn't gets a source and a
