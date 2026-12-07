@@ -552,6 +552,17 @@ pve-manager 9.3.1+wsh1, the PVE container built `--no-cache` with `PACKAGES=repo
 | `pve_matrix.py install --only install-win31` | passed as `wfw311` (22 s in Windows); 1.1% / 2.7% / 1.4% | 15.1 min (install 41 s, first boot 712 s, check 110 s) |
 | `boot-test wfw311` of the stored disk | passed | 1.9 min |
 
+Windows 3.x with WINVBE and WINUSB (the retro driver pack built by `make retro-drivers`, floppies
+`winvbe-aca0a2c.img` and `winusb-931b07f.img`), the lab's own QEMU (pve-qemu-kvm 11.1.3-4+wsh41, TCG,
+TABLET=1) on copies of the stored `win31` and `wfw311` disks, 2026-12-07:
+
+| Run | Result | Time |
+| --- | --- | --- |
+| `win3-firstboot.py` DOS=no SETUP=no DRIVERS=... (win31, wfw311) | passed: INSTALL /W:1024 /H:768 /D:16 and INSTUSB /NOSOUND unattended, `VddMode=1` added, restart with WINUSB.SYS, Windows at 1024x768x16 (screenshot, DISPI) | 110 s each |
+| `win3-boot-disk.py` WIN_SIZE=1024x768 WIN_BPP=16 POINTER=tablet (win31, wfw311) | passed: DISPI 1024x768x16 enabled, pointer tip exactly at each of three positions sent with `input-send-event`, Program Manager by OCR, probe `windir=C:\WINDOWS`; host CPU 4.2% / 5.7% / 6.4% (win31), 4.0% / 5.9% / 6.1% (wfw311) | 113 s each |
+| the same check without `VddMode=1` | failed: the probe's full-screen MS-DOS box ran, then a black text screen with DISPI off (the DOS guide's Windows 3.x modern page, "QEMU quirks") | |
+| `make retro-drivers` three times (one with `--no-cache`) | the same SHA256SUMS each time (after setting wrc's version resource date to 0) | about 2 min |
+
 MS-DOS 5.00a, 3.31 and 7.1 (published pve-qemu-kvm 11.1.3-4+wsh39, qemu-server 9.2.24+wsh5,
 pve-manager 9.3.1+wsh1, the PVE container built `--no-cache` with `PACKAGES=repo`), 2026-11-28:
 

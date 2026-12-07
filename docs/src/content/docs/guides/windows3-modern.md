@@ -62,7 +62,13 @@ From DOS, with Windows set up for VGA and not running:
 A:\INSTALL /W:1024 /H:768 /D:16 /DIR:C:\WINDOWS
 ```
 
-with the WINVBE floppy in A:, then with the WINUSB floppy:
+with the WINVBE floppy in A:, then, for full-screen MS-DOS boxes on QEMU (see [QEMU quirks](#qemu-quirks)):
+
+```bat
+ECHO VddMode=1>>C:\WINDOWS\SYSTEM.INI
+```
+
+and with the WINUSB floppy:
 
 ```bat
 A:\DOS\INSTUSB /W:C:\WINDOWS /NOSOUND
@@ -104,12 +110,37 @@ the `win31` check does, and in addition:
 Both targets have `matrix_skip` until the floppies are in the lab's floppy directory: the weekly
 install matrix installs them only on request (`--reinstall win31-modern`).
 
+### Measured
+
+The first boot's driver part and the check, in the lab's own QEMU (pve-qemu-kvm 11.1.3-4+wsh41, TCG,
+the profile above), on copies of the stored `win31` and `wfw311` disks, 2026-12-07:
+
+| Target | Driver part of the first boot | Check |
+| --- | --- | --- |
+| `win31-modern` | passed: INSTALL and INSTUSB unattended (about 16 s each), restart with WINUSB.SYS, Windows up at 1024x768x16 (DISPI enabled, 1024x768, 16 bpp) | passed: 1024x768x16 by screenshot and DISPI; pointer at (716,230), (460,652), (307,499): the arrow's tip exactly there (0 px off); Program Manager by OCR; host CPU 4.2% at the prompt, 5.7% at Program Manager |
+| `wfw311-modern` | passed, as `win31-modern` | passed, as `win31-modern`; 4.0% / 5.9% |
+
+Each run took about 4 minutes (first boot from the stored disk 110 s, check 113 s). The full install from
+the MS-DOS floppies (`wsh-lab install ... --check` on PVE) wasn't run for these targets yet.
+
 ## QEMU quirks
 
+- **Full-screen MS-DOS boxes and `VddMode`.** With WINVBE's default on QEMU's standard VGA (`VddMode`
+  0: `WINVBE.386` alone saves and restores the display), Windows 3.1 and WfW 3.11 came back from a
+  full-screen MS-DOS program (the check's probe) to a black text screen with the DISPI interface off;
+  the program itself had run. With `VddMode=1` in `SYSTEM.INI` `[WINVBE]` (the VDD tells the driver to
+  leave and set its mode, INT 2Fh 4001h/4002h) Windows' desktop comes back. The lab's first boot adds
+  that line after `INSTALL` (`_win3.WINVBE_SETTINGS`); by hand, add it to the end of `SYSTEM.INI`,
+  where `INSTALL` puts `[WINVBE]`. Seen under TCG; KVM not tried.
 - **SeaBIOS and USB devices.** WINUSB's manual: DOS boxes can close while SeaBIOS still drives a USB
-  keyboard or mouse it found at boot. The lab's VM keeps the PS/2 keyboard and has only the tablet on
-  USB; whether SeaBIOS takes the tablet for a boot mouse has not been checked yet. If DOS boxes close,
-  see WINUSB's manual (`/O`, `/NOPS2`).
+  keyboard or mouse it found at boot. With the lab's VM (PS/2 keyboard, only the tablet on USB) the
+  check's full-screen MS-DOS box ran and returned; other DOS programs weren't tried. If DOS boxes
+  close, see WINUSB's manual (`/O`, `/NOPS2`).
+- **INSTUSB and CD drives.** `INSTUSB` also adds `WINUCD.SYS` and `LASTDRIVE=Z` to `CONFIG.SYS` and
+  `MSCDEX /D:WINUCD01` to `AUTOEXEC.BAT` (for USB CD/DVD drives), and WINUSB.SYS reserves drive letters
+  for USB disks (`D:`, `E:`); the originals are kept as `CONFIG.WNU` and `AUTOEXEC.WNU`.
+- **Program Manager groups.** Both installers create their group at the next start of Windows; when
+  they run together, WINUSB's items can end up in the WINVBE group. Cosmetic.
 - **Video memory.** The largest mode is limited by the VGA's memory: width x height x bytes per pixel
   must fit (`vga: std,memory=<MB>`).
 - **TCG.** In 16 bpp at 1024x768 the screen has ten times the bytes of VGA's 640x480 in 4 bits per

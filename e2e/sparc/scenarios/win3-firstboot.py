@@ -22,7 +22,6 @@ earlier first boot). Own QEMU: DISK=<a copy of an installed msdos622 disk> SWAPS
 DRIVERS="winvbe-<c>.img winusb-<c>.img" SWAPS="floppy0=<dir>/winvbe-<c>.img floppy0=<dir>/winusb-<c>.img".
 """
 import os
-import time
 
 import _dos
 import _win3
@@ -96,7 +95,9 @@ def modern(m, v, drivers):
     m.vga_snap("WINVBE and WINUSB installed")
     m.fb_key("ctrl", "alt", "delete")
     m.log("Ctrl-Alt-Del: the restart loads WINUSB.SYS")
-    time.sleep(5)
+    # WINUSB.SYS's banner and its "USB active": the restart happened and the driver loaded (the prompt
+    # of the screen before the restart is never taken for the new one)
+    m.vga_expect(r"WINUSB: USB active", timeout=int(v["TIMEOUT"]))
     _dos.boot_to_prompt(m, int(v["TIMEOUT"]))
     m.vga_snap("restarted with WINUSB.SYS")
     _dos.run(m, "CLS")

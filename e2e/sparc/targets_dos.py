@@ -251,14 +251,13 @@ TARGETS["win31"] = _windows3(
 # out the same byte for byte (`make retro-drivers`; the DOS guide, "Windows 3.x with a modern display
 # and pointer"). Published as assets of this repository's `media` release ("url", next to their source
 # tarballs), from where pve_matrix.py and fetch_media.py take them when the lab's floppy directory
-# doesn't have them. PENDING: the sha256 values are placeholders until the first build of the pack
-# (`make retro-drivers`, build/retro-drivers/SHA256SUMS); fetch_media.py refuses the media
-# until then.
+# doesn't have them. The sha256 values are build/retro-drivers/SHA256SUMS of `make retro-drivers`
+# (the same in three builds, one without the Docker cache).
 RETRO_DRIVERS = {
     "winvbe": {"name": "winvbe-aca0a2c.img", "version": "1.3", "commit": "aca0a2c602f393c73e80c328ceea1a1f67ceda41",
-               "sha256": "0000000000000000000000000000000000000000000000000000000000000001"},
+               "sha256": "206b8a9d0accf30375b8091a2cfa07c9b901be348c6075657bdef89c6eb3858d"},
     "winusb": {"name": "winusb-931b07f.img", "version": "1.2", "commit": "931b07fed072d1234be0c9c70c0760d43a746722",
-               "sha256": "0000000000000000000000000000000000000000000000000000000000000002"},
+               "sha256": "91d025391f678de2a6ded7d2df172a12d6dfb022dedd9e9c404625e5983270ad"},
 }
 _MEDIA_RELEASE = "https://github.com/hwinther/wsh-pve/releases/download/media/"
 for _key, _title in (("winvbe", "WINVBE {v} display driver for Windows 1.x-3.x (from source, 1.44 MB)"),

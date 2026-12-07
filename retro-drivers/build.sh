@@ -71,9 +71,9 @@ put() {
 }
 # text <media dir> <path>: a text file from stdin, with DOS line ends
 text() {
-    mkdir -p "$(dirname "$2/$3")"
-    sed 's/\r$//; s/$/\r/' > "$2/$3"
-    echo "$3" >> "$2.list"
+    mkdir -p "$(dirname "$1/$2")"
+    sed 's/\r$//; s/$/\r/' > "$1/$2"
+    echo "$2" >> "$1.list"
 }
 crlf() { sed 's/\r$//; s/$/\r/' "$1"; }
 
@@ -177,6 +177,25 @@ Options and details: DOS\\MANUAL.TXT.
 Windows 95/98/ME (WIN9X folder of WINUSB's own release) are not on this disk.
 
 Licence: COPYING.TXT (GPL-3.0). Source: SOURCES.TXT.
+EOF
+
+# --- the build date out of the version resources -----------------------------------------------------
+# Open Watcom's wrc writes the time of the build into VS_FIXEDFILEINFO's dwFileDateMS/LS (WINVBE.DRV
+# for Windows 3.1): set it to 0, as Microsoft's rc leaves it, so the same inputs give the same bytes.
+python3 - "$V" "$U" <<'EOF'
+import os, struct, sys
+SIG = struct.pack("<I", 0xFEEF04BD)
+for root in sys.argv[1:]:
+    for d, _, files in os.walk(root):
+        for f in files:
+            p = os.path.join(d, f)
+            data = bytearray(open(p, "rb").read())
+            at = data.find(SIG)
+            while at >= 0:
+                data[at + 44:at + 52] = bytes(8)  # dwFileDateMS, dwFileDateLS
+                print(f"build.sh: {os.path.relpath(p, root)}: version resource date set to 0")
+                at = data.find(SIG, at + 4)
+            open(p, "wb").write(data)
 EOF
 
 # --- check, then the floppies and the sources -----------------------------------------------------

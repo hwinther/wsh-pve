@@ -195,8 +195,35 @@ def install_drivers(m, swaps, mode, drive="floppy0", timeout=600):
             got = _dos.run(m, check)
             if not re.search(rx, got):
                 raise AssertionError(f"after {command}: {check} printed {got!r}, expected {rx!r}")
+        if key == "winvbe":
+            winvbe_settings(m, WINVBE_SETTINGS)
         m.log(f"{key} installed")
     m.change_medium(drive, "none")
+
+
+# WINVBE settings the lab adds to SYSTEM.INI [WINVBE] after INSTALL. VddMode=1: WINVBE.386 tells the
+# driver to leave and set its mode around a full-screen MS-DOS box (INT 2Fh 4001h/4002h). WINVBE's
+# default on QEMU's std VGA (0, the VDD alone) came back from a full-screen DOS box to a black text
+# screen with the DISPI interface off (Windows 3.1, TCG; the DOS program had run); with 1 Windows'
+# desktop comes back from the shadow buffer.
+WINVBE_SETTINGS = {"VddMode": "1"}
+
+
+def winvbe_settings(m, settings):
+    """Append settings to [WINVBE] of SYSTEM.INI: INSTALL writes that section last (checked with FIND /N,
+    so an append can't land in another section), then check each is there."""
+    _dos.run(m, "CLS")
+    sections = re.findall(r"(?m)^\[\d+\](\[[^\]]+\])", _dos.run(m, f"FIND /N \"[\" {WINDIR}\\SYSTEM.INI"))
+    if not sections or sections[-1].upper() != "[WINVBE]":
+        raise AssertionError(f"[WINVBE] isn't the last section of SYSTEM.INI: {sections}")
+    for k, val in settings.items():
+        _dos.run(m, f"ECHO {k}={val}>>{WINDIR}\\SYSTEM.INI")
+    _dos.run(m, "CLS")
+    got = _dos.run(m, f"FIND /N \"=\" {WINDIR}\\SYSTEM.INI")
+    for k, val in settings.items():
+        if not re.search(rf"(?im)^\[\d+\]{k}={val}\s*$", got):
+            raise AssertionError(f"SYSTEM.INI has no {k}={val} after the append: {got[-400:]!r}")
+    m.metrics["winvbe_settings"] = dict(settings)
 
 
 # The Bochs DISPI registers of QEMU's std VGA (vendor 1234, device 1111) in its MMIO BAR (BAR 2, at

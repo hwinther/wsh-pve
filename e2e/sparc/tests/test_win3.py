@@ -236,6 +236,33 @@ class Modern(unittest.TestCase):
                     text = sysini if "SYSTEM.INI" in command else "DEVICE=C:\\WINDOWS\\WINUSB.SYS\r\n"
                     self.assertRegex(text, rx)
 
+    def test_winvbe_settings(self):
+        import _dos
+
+        typed = []
+
+        def run(m, command, **kw):
+            typed.append(command)
+            if command.startswith('FIND /N "["'):
+                return "---------- C:\\WINDOWS\\SYSTEM.INI\n[1][boot]\n[35][386Enh]\n[85][WINVBE]\n"
+            if command.startswith('FIND /N "="'):
+                return "[86]Width=1024\n[90]VddMode=1\n"
+            return ""
+
+        m = types.SimpleNamespace(metrics={})
+        orig, _dos.run = _dos.run, run
+        try:
+            _win3.winvbe_settings(m, {"VddMode": "1"})
+            self.assertIn("ECHO VddMode=1>>C:\\WINDOWS\\SYSTEM.INI", typed)
+            self.assertEqual(m.metrics["winvbe_settings"], {"VddMode": "1"})
+            # another section after [WINVBE]: an append would land there
+            _dos.run = lambda m, c, **kw: "[1][boot]\n[85][WINVBE]\n[90][extra]\n" if "[" in c else ""
+            with self.assertRaises(AssertionError):
+                _win3.winvbe_settings(m, {"VddMode": "1"})
+        finally:
+            _dos.run = orig
+        self.assertEqual(_win3.WINVBE_SETTINGS, {"VddMode": "1"})
+
     def test_move_abs(self):
         sent = []
         m = types.SimpleNamespace(qmp=types.SimpleNamespace(cmd=lambda c, **kw: sent.append((c, kw))))
