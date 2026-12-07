@@ -297,7 +297,7 @@ mounted read only:
 
 ```sh
 docker build -f e2e/pve/Dockerfile -t wsh-pve-e2e:local .
-docker build -f e2e/sparc/pve.Dockerfile -t wsh-pve-lab e2e/sparc
+docker build -f e2e/sparc/pve.Dockerfile -t wsh-pve-lab .  # context: the repository root (pve.Dockerfile.dockerignore)
 docker run -d --name pve-lab --hostname pve --privileged --tmpfs /run --tmpfs /run/lock \
   -v /mnt/os/iso:/mnt/os/iso:ro -v /mnt/os/disks:/mnt/os/disks:ro \
   -v /mnt/os/disks:/mnt/os/disks:ro -v /mnt/runs:/mnt/runs wsh-pve-lab

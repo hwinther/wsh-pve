@@ -1,0 +1,6 @@
+# Build context is the repository root (submodules included), so send only what the image uses.
+*
+!e2e/sparc/
+!e2e/audio/wavcheck.py
+!packages/wsh-lab/sun-proms/sun_proms.py
+!packages/wsh-lab/sun-proms/manifest.json

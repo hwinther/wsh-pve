@@ -158,7 +158,8 @@ jobs:
         run: |
           # --no-cache: the newest published qemu-server and pve-qemu-kvm
           docker build --pull --no-cache -f e2e/pve/Dockerfile -t "$IMAGE-pve" .
-          docker build -f e2e/sparc/pve.Dockerfile --build-arg PVE_IMAGE="$IMAGE-pve" -t "$IMAGE" e2e/sparc
+          # (context: the repository root, filtered by e2e/sparc/pve.Dockerfile.dockerignore)
+          docker build -f e2e/sparc/pve.Dockerfile --build-arg PVE_IMAGE="$IMAGE-pve" -t "$IMAGE" .
           docker run --rm --entrypoint dpkg-query "$IMAGE" -W qemu-server pve-qemu-kvm | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Run the ${{ env.MATRIX }} matrix on the PVE node
@@ -170,6 +171,11 @@ jobs:
           # (a variable works too, but the step's env shows its value); unset: the Debian targets
           # are skipped
           WSH_LAB_APT_CACHE: ${{ secrets.WSH_LAB_APT_CACHE || vars.WSH_LAB_APT_CACHE }}
+          # install: a directory on the runner host with Sun PROMs that no package has (ss600mp.bin, for
+          # the *-ss600mp-prom targets). Mounted read only into the node, where wsh-sun-proms installs
+          # the ones its manifest knows into /usr/share/kvm; unset or missing: those targets are skipped
+          # (pve_matrix.py). A secret like the apt cache, to keep the host's layout out of the log.
+          WSH_LAB_PROM_DIR: ${{ secrets.WSH_LAB_PROM_DIR || vars.WSH_LAB_PROM_DIR }}
         run: |
           # The bench disk's directory, only when it exists (the sol26-ss20-smp2 case imports it)
           bench=()
@@ -180,6 +186,12 @@ jobs:
           # The install floppies (the DOS targets), only when the directory exists
           if [ -d "$FLOPPY_DIR" ]; then
             bench+=(-v "$FLOPPY_DIR:$FLOPPY_DIR:ro")
+          fi
+          # The Sun PROMs no package has, only when the directory exists
+          proms=false
+          if [ -n "$WSH_LAB_PROM_DIR" ] && [ -d "$WSH_LAB_PROM_DIR" ]; then
+            bench+=(-v "$WSH_LAB_PROM_DIR:/mnt/sun-proms:ro")
+            proms=true
           fi
           # install stores each passing install's disk in DISKS_DIR (install-<target>.raw and .json,
           # nothing else) and boot-tests the stored ones; pve only reads it
@@ -200,6 +212,11 @@ jobs:
             docker exec "sparc-lab-${GITHUB_RUN_ID}" test -f /run/pve-e2e-ready && break
             sleep 5
           done
+          # Packaged PROMs stay (an identical one is "already there", a different one is refused)
+          if [ "$proms" = true ]; then
+            docker exec "sparc-lab-${GITHUB_RUN_ID}" python3 /opt/wsh-sun-proms/sun_proms.py install --source /mnt/sun-proms \
+              || echo "::warning::wsh-sun-proms didn't install every PROM; the targets that need a missing one are skipped"
+          fi
           # WSH_LAB_COMMIT: the commit the stored disks' sidecars name (lab_commit)
           # (-e NAME without a value: docker copies it from this step's environment, so the address
           # isn't on the command line)
