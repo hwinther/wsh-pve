@@ -1,0 +1,145 @@
+name: Retro driver media
+
+# Rebuilds the retro driver media from source and checks that they come out byte for byte as pinned:
+#
+# - floppies: `make retro-drivers` (retro-drivers/Dockerfile, build.sh): the WINVBE, WINUSB and WINAUDIO
+#   floppies, against RETRO_DRIVERS / MEDIA in e2e/sparc/targets_dos.py;
+# - softgpu: `make retro-drivers-softgpu` (retro-drivers/softgpu/): softgpu-qemu3dfx-<n>.iso, against
+#   SOFTGPU_MEDIA in e2e/3dfx/win98/softgpu.py.
+#
+# Each build already fails when its check_media.py finds a file on the media that it didn't build (a
+# Microsoft file or firmware); the job then lists the written media again with check_media.py --list
+# and compares that with the build's CONTENTS.txt, and retro-drivers/check_pins.py compares the media
+# with the pins (the same names, sizes and sha256; a bump of upstream.env that renames a medium fails
+# until the pin moves with it). The built media, their source tarballs, SHA256SUMS and CONTENTS.txt are
+# uploaded as an artifact.
+#
+# On dispatch with check_release, each job also reports whether the `media` release has every file
+# of the build's SHA256SUMS (the media and their source tarballs) and whether its sha256 is the built
+# one (check_pins.py --release). Report only: nothing is uploaded, and a missing or different asset
+# doesn't fail the run (the owner uploads the media by hand).
+#
+# GitHub-hosted, like msdos400.yml's build job: the sources are public commits (upstream.env) and the
+# toolchains are pinned by sha256 in the Dockerfiles. Without a Docker cache the floppies took 65-80 s
+# and the ISO 87-108 s on a 2026-12 test run on the self-hosted runner's Docker; a GitHub-hosted runner
+# is slower (not measured yet; the timeouts leave plenty of room).
+# Not a required check, so the paths filter is fine. Weekly as well, to notice an upstream commit or
+# a toolchain download that has gone or changed, or a Debian package update that changes the bytes.
+
+on:
+  workflow_dispatch:
+    inputs:
+      check_release:
+        description: "Also report whether the media release has each built file with the same sha256 (never uploads)"
+        type: boolean
+        default: false
+  schedule:
+    - cron: "41 6 * * 0"
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "retro-drivers/**"
+      - "e2e/sparc/targets_dos.py"
+      - "e2e/3dfx/win98/softgpu.py"
+      - ".github/workflows/retro-drivers.yml"
+
+permissions: {}
+
+concurrency:
+  group: "${{ github.workflow }} @ ${{ github.event.pull_request.head.label || github.head_ref || github.ref }}"
+  cancel-in-progress: true
+
+jobs:
+  floppies:
+    name: WINVBE, WINUSB and WINAUDIO floppies, same as pinned
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build the floppies (make retro-drivers)
+        id: build
+        run: make retro-drivers VERBOSE=1 DOCKER=docker
+
+      # mtools for check_media.py --list (the build has its own)
+      - name: List the floppies again (check_media.py --list) and compare with CONTENTS.txt
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -qq --no-install-recommends mtools
+          cd build/retro-drivers
+          mapfile -t imgs < <(awk '/\.img$/ {print $2}' SHA256SUMS)
+          python3 ../../retro-drivers/check_media.py --list "${imgs[@]}" > "$RUNNER_TEMP/CONTENTS.txt"
+          diff -u CONTENTS.txt "$RUNNER_TEMP/CONTENTS.txt"
+
+      - name: The floppies are the pinned ones (targets_dos.py)
+        run: python3 retro-drivers/check_pins.py floppies build/retro-drivers
+
+      - name: Compare with the media release (report only)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && inputs.check_release }}
+        # an unreadable release (exit 2) doesn't fail the job either
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          echo "### Floppies and the \`media\` release" >> "$GITHUB_STEP_SUMMARY"
+          python3 retro-drivers/check_pins.py --release floppies build/retro-drivers | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the floppies
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: retro-drivers
+          path: build/retro-drivers
+          retention-days: 14
+          if-no-files-found: error
+
+  softgpu:
+    name: SoftGPU ISO, same as pinned
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build the ISO (make retro-drivers-softgpu)
+        id: build
+        run: make retro-drivers-softgpu VERBOSE=1 DOCKER=docker
+
+      - name: List the ISO again (check_media.py --list) and compare with CONTENTS.txt
+        run: |
+          cd build/retro-drivers/softgpu
+          iso=$(awk '/\.iso$/ {print $2}' SHA256SUMS)
+          python3 ../../../retro-drivers/softgpu/check_media.py --list "$iso" > "$RUNNER_TEMP/CONTENTS.txt"
+          diff -u CONTENTS.txt "$RUNNER_TEMP/CONTENTS.txt"
+
+      - name: The ISO is the pinned one (softgpu.py)
+        run: python3 retro-drivers/check_pins.py softgpu build/retro-drivers/softgpu
+
+      - name: Compare with the media release (report only)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && inputs.check_release }}
+        # an unreadable release (exit 2) doesn't fail the job either
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          echo "### SoftGPU and the \`media\` release" >> "$GITHUB_STEP_SUMMARY"
+          python3 retro-drivers/check_pins.py --release softgpu build/retro-drivers/softgpu | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the ISO
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: retro-drivers-softgpu
+          path: build/retro-drivers/softgpu
+          retention-days: 14
+          if-no-files-found: error
