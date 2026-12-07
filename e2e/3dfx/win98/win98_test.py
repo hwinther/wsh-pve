@@ -66,6 +66,8 @@ import sys
 import time
 import zipfile
 
+import softgpu
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOP = os.path.normpath(os.path.join(HERE, "..", "..", ".."))
 SCENE_H = os.path.join(TOP, "packages", "wsh-openglide", "tests", "scene.h")
@@ -82,6 +84,13 @@ TESTS = {
     "demo-glide2": ("DEMOG2", "WSHDEMO.EXE", "-api glide2 -tag DEMOG2"),
     "demo-glide3": ("DEMOG3", "WSHDEMO.EXE", "-api glide3 -tag DEMOG3"),
     "demo-opengl": ("DEMOGL", "WSHDEMO.EXE", "-api opengl -tag DEMOGL"),
+    # SoftGPU over qemu-3dfx (--softgpu, softgpu.py), optional: Direct3D 9 and 8 and DirectDraw 7 /
+    # Direct3D 7 through WineD3D (WINED9.DLL, WINED8.DLL, WINEDD.DLL), OpenGL through Windows'
+    # OPENGL32.DLL and the ICD qmfxgl32.dll; from C:\WIN3DFX\SG (softgpu.GUEST_DIR)
+    "softgpu-d3d9": ("D3D9", "SG\\D3DTEST.EXE", "api=d3d9"),
+    "softgpu-d3d8": ("D3D8", "SG\\D3DTEST.EXE", "api=d3d8"),
+    "softgpu-ddraw7": ("DDRAW7", "SG\\D3DTEST.EXE", "api=ddraw7"),
+    "softgpu-opengl": ("GLICD", "SG\\GLTEST.EXE", "icd=1"),
 }
 DEMO_PARTS = ("cube", "tunnel", "plasma")
 # The guest drivers of a qemu-3dfx-drivers release and where they go on C:
@@ -94,7 +103,7 @@ DRIVERS = {
     "opengl32.dll": "WIN3DFX",
 }
 STARTUP = "WINDOWS/Start Menu/Programs/StartUp"
-LINE_RE = re.compile(r"^(W3DRUN|GLIDE2|GLIDE3|OPENGL|GLCTX|DEMOG2|DEMOG3|DEMOGL): (.*)$")
+LINE_RE = re.compile(r"^(W3DRUN|GLIDE2|GLIDE3|OPENGL|GLCTX|DEMOG2|DEMOG3|DEMOGL|D3D9|D3D8|DDRAW7|GLICD): (.*)$")
 
 
 def log(msg):
@@ -416,6 +425,10 @@ def is_demo(test):
     return test.startswith("demo-")
 
 
+def is_softgpu(test):
+    return test.startswith("softgpu-")
+
+
 def run_list(tests, hold, bench, timeout, delay, stay=False, gap=8, demo_bench=300):
     """RUN.TXT for w3drun.exe (CR LF lines): a pause of gap seconds between the programs, for the
     check that the console shows Windows again."""
@@ -446,6 +459,16 @@ def prepare_disk(args, raw, bindir, drivers_dir):
         exes.append("WSHDEMO.EXE")
     for exe in exes:
         fat.put(os.path.join(bindir, exe), f"WIN3DFX/{exe.upper()}")
+    if getattr(args, "softgpu_dir", None):
+        fat.mkdir(softgpu.GUEST_DIR)
+        for name in sorted(os.listdir(args.softgpu_dir)):
+            fat.put(os.path.join(args.softgpu_dir, name), f"{softgpu.GUEST_DIR}/{name}")
+        for exe in ("d3dtest.exe", "gltest.exe"):
+            fat.put(os.path.join(bindir, exe), f"{softgpu.GUEST_DIR}/{exe.upper()}")
+        for name in softgpu.SYSTEM_FILES:
+            dst = f"WINDOWS/SYSTEM/{name.upper()}"
+            report[dst] = "replaced" if fat.exists(dst) else "added"
+            fat.put(os.path.join(drivers_dir, name), dst)
     runtxt = os.path.join(args.private, "RUN.TXT")
     with open(runtxt, "w", newline="") as f:
         f.write(run_list(args.tests, args.hold, args.bench, args.test_timeout, args.delay, args.stay,
@@ -542,7 +565,7 @@ def select_tests(spec, display, binary):
     if spec != "auto":
         return [t.strip() for t in spec.split(",") if t.strip()]
     if display == "sdl":
-        return [t for t in TESTS if not is_demo(t)]
+        return [t for t in TESTS if not is_demo(t) and not is_softgpu(t)]
     tests = []
     if GLIDE_OFFSCREEN_MARK in binary:
         tests += ["glide2", "glide3"]
@@ -1151,6 +1174,7 @@ def run_vm(args, scene, raw):
             now = round(time.monotonic() - t_start, 1)
             log(f"[{now:7.1f}s] {tag}: {text}")
             if tag == "W3DRUN":
+                res.setdefault("w3drun", []).append(text)
                 if text.startswith("START"):
                     res["events"].append({"t": now, "what": "desktop (w3drun started)"})
                     res["boot_s"] = now
@@ -1177,6 +1201,10 @@ def run_vm(args, scene, raw):
                 r["probes"].append((int(m.group(1)), int(m.group(2)), m.group(3)))
             elif text.startswith("START"):
                 r["start_s"] = now
+            elif text.startswith("ADAPTER "):
+                r["adapter"] = text[8:]
+            elif text.startswith("GL_RENDERER "):
+                r["renderer"] = text[12:]
             elif text == "FRAME" and is_demo(t):
                 r["frame_s"] = now
                 time.sleep(1)
@@ -1198,6 +1226,13 @@ def run_vm(args, scene, raw):
                 time.sleep(0.5)
                 r["after"] = after_check(args, scene, mon, priv, t, desktop)
                 log(f"{t}: after the 3D window: {r['after']}")
+                # where QEMU's log stood once the program was gone: the offscreen windows QEMU
+                # reported before it are this test's and the earlier ones' (the SoftGPU check)
+                if not args.pve:
+                    try:
+                        r["qlog_at"] = os.path.getsize(os.path.join(out, "qemu.log"))
+                    except OSError:
+                        pass
             elif verdict_of(text):
                 r["guest"] = verdict_of(text)
         for t, due in list(held_due.items()):
@@ -1238,6 +1273,37 @@ def run_vm(args, scene, raw):
     return res
 
 
+def install_softgpu(args, scene, raw, fat):
+    """The first boot of a SoftGPU run: SGINST.EXE installs the media on the std VGA and Windows powers
+    off; then RUN.TXT goes back to the tests and DONE.TXT away, for the second boot. Its logs are in
+    <out>/softgpu-install, SGINST.EXE's own in <out>/sginst.log."""
+    runtxt = os.path.join(args.private, "RUN.TXT")
+    with open(runtxt, "w", newline="") as f:
+        f.write(softgpu.install_run_list(args.delay, args.test_timeout))
+    fat.put(runtxt, "WIN3DFX/RUN.TXT")
+    phase = argparse.Namespace(**vars(args))
+    phase.tests, phase.out = [], os.path.join(args.out, "softgpu-install")
+    os.makedirs(phase.out, exist_ok=True)
+    res = run_vm(phase, scene, raw)
+    args.cpu_used = phase.cpu_used
+    fat.get("WINDOWS/SGINST.LOG", os.path.join(args.out, "sginst.log"))
+    lines = list(res.get("w3drun", []))
+    # w3drun's lines are in its log on C: too (COM1 lost them after the first one in some runs)
+    guest_log = os.path.join(phase.out, "guest-log.txt")
+    if fat.get("WIN3DFX/LOG.TXT", guest_log):
+        with open(guest_log, errors="replace") as f:
+            lines += [m.group(2) for m in map(LINE_RE.match, f.read().splitlines()) if m and m.group(1) == "W3DRUN"]
+    info = {"install_status": softgpu.install_status(lines), "install_s": res["total_s"],
+            "install_end": res["status"], "powered_off": res["powered_off"] or "SHUTDOWN" in lines}
+    with open(runtxt, "w", newline="") as f:
+        f.write(run_list(args.tests, args.hold, args.bench, args.test_timeout, args.delay, args.stay,
+                         demo_bench=args.demo_bench))
+    fat.put(runtxt, "WIN3DFX/RUN.TXT")
+    fat.delete("WIN3DFX/DONE.TXT")
+    fat.delete("WIN3DFX/LOG.TXT")
+    return info
+
+
 def evaluate(res, tests):
     """Each test's verdict and the overall one."""
     all_ok = True
@@ -1256,6 +1322,8 @@ def evaluate(res, tests):
             failed = [p for p in DEMO_PARTS if not r["checks"].get(p, "").startswith("PASS")]
             if failed:
                 why.append("demo check failed or missing: " + ", ".join(failed))
+        if is_softgpu(t) and not r.get("passthrough_ok"):
+            why.append("not through qemu-3dfx: " + r.get("passthrough", "no check"))
         r["verdict"] = "PASS" if not why else "FAIL: " + "; ".join(why)
         all_ok &= not why
     return all_ok and res.get("accel_ok", True)
@@ -1298,6 +1366,13 @@ def summary_md(res, info):
                 dmabuf += f", double-buffered ({o['replaced']} held frames replaced)"
             lines.append(f"| {o['device']} | {o['open_s']} s | {o['swaps']} ({o['swaps_per_s']}/s) | {o['reads']} | "
                          f"{o['read_ms']} ms | {o['console_ms']} ms | {dmabuf} |")
+    if res.get("softgpu"):
+        sg = res["softgpu"]
+        lines += ["", f"SoftGPU: {sg['media']}, installed by SGINST.EXE (exit status {sg.get('install_status')}) in "
+                  f"{sg.get('install_s', '?')} s; pass-through: {res.get('passthrough', 'not checked')}", ""]
+        for t, r in res["tests"].items():
+            if r.get("adapter") or r.get("renderer"):
+                lines.append(f"- {t}: {'adapter ' + r['adapter'] if r.get('adapter') else 'GL_RENDERER ' + r['renderer']}")
     if res.get("display_timer_held"):
         lines += ["", f"QEMU kept a held OpenGL frame when the display timer fired {res['display_timer_held']} "
                   "time(s) (\"offscreen: no swap for ... the frame stays\")."]
@@ -1335,6 +1410,9 @@ def main(argv=None):
     ap.add_argument("--stay", action="store_true", help="leave Windows running after the tests (until --timeout)")
     ap.add_argument("--pve", type=int, metavar="VMID", help="run on this PVE node: PVE creates and starts the VM "
                     "with this (free) VMID (display vnc or egl)")
+    ap.add_argument("--softgpu", metavar="ISO|DIR", help="SoftGPU media (softgpu-qemu3dfx-<n>.iso of "
+                    "retro-drivers/softgpu, or its unpacked directory) for the softgpu-* tests: installed by "
+                    "SGINST.EXE in a first boot, the tests in a second")
     ap.add_argument("--in-place", action="store_true", help="--template is already this run's own copy (in "
                     "--private): prepare and boot it instead of copying it")
     args = ap.parse_args(argv)
@@ -1359,11 +1437,26 @@ def main(argv=None):
     for t in args.tests:
         if t not in TESTS:
             ap.error(f"unknown test {t} ({', '.join(TESTS)})")
+    sg_tests = [t for t in args.tests if is_softgpu(t)]
+    if sg_tests and len(sg_tests) != len(args.tests):
+        ap.error("the softgpu-* tests change the display driver: run them on their own")
+    if sg_tests and not args.softgpu:
+        ap.error("the softgpu-* tests need --softgpu")
     log(f"tests: {', '.join(args.tests)}")
     with open(SCENE_H) as f:
         scene = parse_scene(f.read())
     drv_dir = os.path.join(args.private, "drivers")
     drv_rev = unpack_drivers(args.drivers, drv_dir)
+    args.softgpu_dir = None
+    if sg_tests:
+        missing = [n for n in softgpu.SYSTEM_FILES if not os.path.exists(os.path.join(drv_dir, n))]
+        if missing:
+            log(f"ERROR: the guest drivers have no {', '.join(missing)} (qemu-3dfx-drivers before the ICD)")
+            return 2
+        args.softgpu_dir = os.path.join(args.private, "softgpu")
+        pin = softgpu.SOFTGPU_MEDIA["sha256"] if os.path.basename(args.softgpu) == softgpu.SOFTGPU_MEDIA["name"] else None
+        names = softgpu.unpack_media(args.softgpu, args.softgpu_dir, pin)
+        log(f"SoftGPU media {args.softgpu}: {', '.join(names)}")
     args.drivers_baseline = drivers_baseline(drv_dir)
     log(f"{version}; qemu-3dfx {rev}; guest drivers {drv_rev or 'unknown revision'}")
     if drv_rev and drv_rev != rev:
@@ -1390,7 +1483,30 @@ def main(argv=None):
     info["prepare_s"] = round(time.monotonic() - t0, 1)
     log(f"disk copy prepared in {info['prepare_s']} s: {files}")
 
+    sg_info = None
+    if sg_tests:
+        sg_info = install_softgpu(args, scene, raw, fat)
+        info["softgpu_install"] = sg_info
+        if sg_info.get("install_status") != 0:
+            log(f"ERROR: SoftGPU's install failed: {sg_info}")
+            with open(os.path.join(args.out, "summary.json"), "w") as f:
+                json.dump({"info": info}, f, indent=1)
+            return 1
     res = run_vm(args, scene, raw)
+    if sg_info:
+        res["softgpu"] = dict(sg_info, media=os.path.basename(args.softgpu))
+        # each test's own windows: those QEMU reported between the previous test's end and its own
+        with open(os.path.join(args.out, "qemu.log"), errors="replace", newline="") as f:
+            qlog = f.read()
+        at = 0
+        for t in sg_tests:
+            r = res["tests"][t]
+            end = r.get("qlog_at", len(qlog))
+            r["passthrough_ok"], r["passthrough"] = softgpu.passthrough_check(offscreen_stats(qlog[at:end]), 1)
+            at = end
+            log(f"{t}: pass-through: {r['passthrough']}")
+        res["passthrough_ok"] = all(res["tests"][t]["passthrough_ok"] for t in sg_tests)
+        res["passthrough"] = "; ".join(f"{t}: {res['tests'][t]['passthrough']}" for t in sg_tests)
     info["cpu"] = args.cpu_used
     if fat.get("WIN3DFX/LOG.TXT", os.path.join(args.out, "guest-log.txt")):
         log("the guest's C:\\WIN3DFX\\LOG.TXT is in guest-log.txt")

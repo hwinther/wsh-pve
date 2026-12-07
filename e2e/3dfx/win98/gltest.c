@@ -26,6 +26,12 @@
  * new context as above. Windows' GLU32.DLL is loaded from C:\WINDOWS\SYSTEM at run time; without it
  * that step is skipped.
  *
+ * With icd=1 (the harness's test softgpu-opengl, tag GLICD) it loads Windows' own OPENGL32.DLL from the
+ * system directory instead, as a game does that has no wrapper next to it: with SoftGPU's display
+ * driver (VMDisp9x) Windows' OPENGL32.DLL hands everything to the installable client driver the
+ * driver names, qemu-3dfx's qmfxgl32.dll. A GL_RENDERER of "GDI Generic" is Windows' own software
+ * renderer (no ICD): an error.
+ *
  * Exit status 0 PASS, 1 FAIL, 2 ERROR. See w3d.h for the output and the build. Copyright 2026
  * WsHosting ENK, GPL-3.
  */
@@ -254,9 +260,17 @@ void WinMainCRTStartup(void)
 {
 	char verdict[160];
 	int hold = w3d_arg_int("hold", 5), bench = w3d_arg_int("bench", 0), ctx2 = w3d_arg_int("ctx2", 0);
-	w3d_tag = ctx2 ? "GLCTX" : "OPENGL";
+	int icd = w3d_arg_int("icd", 0);
+	char glpath[MAX_PATH];
+	w3d_tag = icd ? "GLICD" : ctx2 ? "GLCTX" : "OPENGL";
 	w3d_com_hold();
-	w3d_printf("START OPENGL32.DLL from %s, 640x480, hold %d s, bench %d frames", W3D_DIR, hold, bench);
+	if (icd) {
+		GetSystemDirectoryA(glpath, sizeof(glpath) - 16);
+		lstrcatA(glpath, "\\OPENGL32.DLL");
+	} else {
+		lstrcpyA(glpath, "OPENGL32.DLL");
+	}
+	w3d_printf("START OPENGL32.DLL from %s, 640x480, hold %d s, bench %d frames", icd ? glpath : W3D_DIR, hold, bench);
 
 	/* The display to 640x480, as a full-screen game sets it: the pass-through's frame takes the size
 	 * of the guest's display */
@@ -288,8 +302,25 @@ void WinMainCRTStartup(void)
 	w3d_pump(200);
 	hdc = GetDC(wnd);
 
+	if (icd) {
+		/* What OPENGL32.DLL asks the display driver (escape OPENGL_GETINFO, 0x1101: version, driver
+		 * version, the name under OpenGLdrivers; an ANSI name on Windows 9x) and VMDisp9x's own
+		 * flags (escape OP_FBHDA_SETUP, 0x110b: FB_ACCEL_QEMU3DFX is 8), on the desktop's DC as
+		 * VMHAL9x asks them. Both 0: the display driver isn't VMDisp9x (Windows fell back to VGA). */
+		HDC dc = GetDC(NULL);
+		struct { DWORD ver, drv; char name[262]; } info;
+		const DWORD *hda = NULL;
+		memset(&info, 0, sizeof(info));
+		int got = ExtEscape(dc, 0x1101, 0, NULL, sizeof(info), (LPSTR)&info);
+		int got_hda = ExtEscape(dc, 0x110b, 0, NULL, sizeof(hda), (LPSTR)&hda);
+		ReleaseDC(NULL, dc);
+		info.name[sizeof(info.name) - 1] = 0;
+		w3d_printf("ICD: OPENGL_GETINFO %d: \"%s\" (version %lu.%lu); OP_FBHDA_SETUP %d: flags 0x%lx", got, info.name,
+			   info.ver, info.drv, got_hda, got_hda > 0 && hda ? hda[1] : 0);
+	}
+
 	uint32_t t0 = w3d_ms();
-	lib = LoadLibraryA("OPENGL32.DLL");
+	lib = LoadLibraryA(glpath);
 	if (!lib) {
 		wsprintfA(verdict, "ERROR LoadLibrary OPENGL32.DLL: error %lu (the wrapper refuses a host of another revision)",
 			  GetLastError());
@@ -298,7 +329,7 @@ void WinMainCRTStartup(void)
 	char path[MAX_PATH];
 	GetModuleFileNameA(lib, path, sizeof(path));
 	w3d_printf("loaded %s in %u ms", path, w3d_ms() - t0);
-	if (CharUpperA(path) && memcmp(path, W3D_DIR "\\", sizeof(W3D_DIR)))
+	if (!icd && CharUpperA(path) && memcmp(path, W3D_DIR "\\", sizeof(W3D_DIR)))
 		finish("ERROR Windows' own OPENGL32.DLL was loaded, not qemu-3dfx's wrapper next to the program", 2);
 
 	*(FARPROC *)&wgl.ChoosePixelFormat = sym("wglChoosePixelFormat");
@@ -351,6 +382,8 @@ void WinMainCRTStartup(void)
 		w3d_printf("GL_VENDOR %s", s);
 	if ((s = gl.GetString(GL_RENDERER)))
 		w3d_printf("GL_RENDERER %s", s);
+	if (icd && (!s || !lstrcmpA(s, "GDI Generic")))
+		finish("ERROR Windows' software OpenGL (GDI Generic), not the ICD: the display driver names no ICD", 2);
 	if ((s = gl.GetString(GL_VERSION)))
 		w3d_printf("GL_VERSION %s", s);
 

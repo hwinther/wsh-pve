@@ -26,6 +26,10 @@
 #                     are copied in from the test image, mtools is installed with apt, and --qemu-bin
 #                     and --openglide are installed in the container. Display vnc or egl only.
 #   --vmid N          the VM's ID with --pve (default 9398; must be free)
+#   --softgpu ISO     SoftGPU media for the softgpu-* tests (retro-drivers/softgpu's
+#                     softgpu-qemu3dfx-<n>.iso); "release" downloads the one win98/softgpu.py pins from
+#                     the media release and checks its sha256. Give the tests with
+#                     -- --tests softgpu-d3d9,softgpu-d3d8,softgpu-ddraw7,softgpu-opengl (local QEMU only)
 #
 # Harness options after --: --tests glide2,glide3,opengl (default auto; the demo's demo-glide2,
 # demo-glide3 and demo-opengl only when named), --display sdl (starts Xvfb)
@@ -38,7 +42,7 @@ set -euo pipefail
 
 top=$(cd "$(dirname "$0")/../.." && pwd)
 template="" out="" priv="" qbin="" drivers="" openglide="" image="wsh-3dfx-win98:local" build=1 docker=docker
-pve="" vmid=9398
+pve="" vmid=9398 softgpu=""
 die() { echo "win98-test.sh: $*" >&2; exit 2; }
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -53,6 +57,7 @@ while [ $# -gt 0 ]; do
         --docker) docker=${2:?}; shift 2 ;;
         --pve) pve=${2:?}; shift 2 ;;
         --vmid) vmid=${2:?}; shift 2 ;;
+        --softgpu) softgpu=${2:?}; shift 2 ;;
         --) shift; break ;;
         -h | --help) sed -n '2,/^set -euo/{/^set -euo/d;s/^# \{0,1\}//;p}' "$0"; exit 0 ;;
         *) die "unknown option '$1' (harness options go after --)" ;;
@@ -122,6 +127,24 @@ drivers=$(cd "$(dirname "$drivers")" && pwd)/$(basename "$drivers")
 mounts+=(-v "$drivers:/w3d-in/drivers.zip:ro")
 echo "qemu-3dfx $rev, guest drivers $(basename "$drivers")"
 
+sgarg=()
+if [ -n "$softgpu" ]; then
+    [ -z "$pve" ] || die "--softgpu runs with the harness's own QEMU, not --pve"
+    if [ "$softgpu" = release ]; then
+        pin() { python3 -c "import sys; sys.path.insert(0, '$top/e2e/3dfx/win98'); import softgpu; print(softgpu.SOFTGPU_MEDIA['$1'])"; }
+        name=$(pin name)
+        mkdir -p "$priv/release"
+        gh release download media -R hwinther/wsh-pve -p "$name" -D "$priv/release" --clobber
+        softgpu=$priv/release/$name
+        echo "$(pin sha256)  $softgpu" | sha256sum -c - > /dev/null || die "$name doesn't have the pinned sha256"
+    fi
+    [ -r "$softgpu" ] || die "no SoftGPU media at $softgpu"
+    softgpu=$(cd "$(dirname "$softgpu")" && pwd)/$(basename "$softgpu")
+    mounts+=(-v "$softgpu:/w3d-in/$(basename "$softgpu"):ro")
+    sgarg=(--softgpu "/w3d-in/$(basename "$softgpu")")
+    echo "SoftGPU media $(basename "$softgpu")"
+fi
+
 if [ -n "$pve" ]; then
     # The test programs from the image, the harness and the scene from this checkout; mtools from apt
     # (the image has PVE's enterprise repository too, which refuses a node without a subscription)
@@ -157,7 +180,7 @@ esac
 status=0
 "$docker" run --rm "${devices[@]}" "${mounts[@]}" --entrypoint sh "$image" -c \
     "$install${xvfb}exec python3 /w3d/e2e/3dfx/win98/win98_test.py --template /w3d-in/template.raw \
-    --drivers /w3d-in/drivers.zip --out /w3d-out --private /w3d-private \"\$@\"" win98-test "$@" || status=$?
+    --drivers /w3d-in/drivers.zip --out /w3d-out --private /w3d-private \"\$@\"" win98-test "${sgarg[@]}" "$@" || status=$?
 # the container wrote as root: the summary and logs readable for the caller (an artifact upload)
 "$docker" run --rm -v "$out:/w3d-out" --entrypoint chmod "$image" -R a+rX /w3d-out || true
 exit "$status"
