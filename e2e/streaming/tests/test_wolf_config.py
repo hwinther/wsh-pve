@@ -321,5 +321,13 @@ class Config(unittest.TestCase):
             "/usr/lib/wsh-wolf/wolf-input-bridge --address "))
 
 
+class CudaPipeline(unittest.TestCase):
+    # GStreamer 1.26's cudacompositor has no background property; naming one leaves the
+    # parsed source unlinked and the client sees a black picture
+    def test_no_background_on_cudacompositor(self):
+        self.assertIn("cudacompositor ", wc.REPEAT_CUDA)
+        self.assertNotIn("background", wc.REPEAT_CUDA)
+
+
 if __name__ == "__main__":
     unittest.main()

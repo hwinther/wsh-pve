@@ -90,9 +90,11 @@ REPEAT = (
 # (videoconvert passes it through unless cudaupload can't take its format, a 16-bit mode's
 # RGB16); cudacompositor scales it to the client's size (its pad's width and height, whatever
 # size comes in, so a mode change needs no renegotiation after it) and repeats the newest
-# picture at the client's frame rate, in CUDA memory, which nvh264enc takes as it is
+# picture at the client's frame rate, in CUDA memory, which nvh264enc takes as it is.
+# cudacompositor has no background property (GStreamer 1.26); its uncovered area is already
+# black. Naming one breaks gst_parse's link, so the source stops "not-linked": a black client.
 REPEAT_CUDA = (
-    "videoconvert ! cudaupload ! cudacompositor background=black sink_0::width={{width}}"
+    "videoconvert ! cudaupload ! cudacompositor sink_0::width={{width}}"
     " sink_0::height={{height}}{sizing} ! video/x-raw(memory:CUDAMemory), width={{width}},"
     " height={{height}}, framerate={{fps}}/1"
 )
