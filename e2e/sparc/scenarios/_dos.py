@@ -24,13 +24,13 @@ def qemu_args(v, out):
     secondary master, as PVE's ide2), VGA, MEM, CPU, ACCEL (tcg), OPTION_ROMS (comma-separated files
     for -option-rom), TABLET (1: a USB tablet on a PIIX3 UHCI controller, as qemu-server's `tablet: 1`
     gives a pc machine), EXTRA (more arguments). Without FLOPPY but with SWAPS the floppy drive starts
-    empty (the scenario inserts the media)."""
+    empty (the scenario inserts the media), unless EXTRA already has one."""
     args = [v.get("QEMU", "qemu-system-x86_64"), "-machine", f"pc,accel={v.get('ACCEL', 'tcg')}",
             "-cpu", v.get("CPU", "pentium"), "-m", str(v.get("MEM", "32")), "-vga", v.get("VGA", "std"),
             "-nodefaults", "-boot", f"order={v.get('BOOT', 'ac')}", "-net", "none"]
     if v.get("FLOPPY"):
         args += ["-drive", f"if=floppy,index=0,format=raw,readonly=on,file={v['FLOPPY']}"]
-    elif v.get("SWAPS"):
+    elif v.get("SWAPS") and "if=floppy" not in v.get("EXTRA", ""):
         args += ["-drive", "if=floppy,index=0"]
     if v.get("DISK"):
         disk = v["DISK"]

@@ -315,6 +315,10 @@ class Modern(unittest.TestCase):
         self.assertIn("usb-tablet,id=tablet,bus=uhci.0,port=1", args)
         self.assertIn("piix3-usb-uhci,id=uhci", args)
         self.assertIn("if=floppy,index=0", args)  # an empty drive for the scenario's media
+        # a caller that brings its own floppy drive in EXTRA (test_msdos4.py) gets no second one
+        own = _dos.qemu_args({"DISK": os.devnull, "SWAPS": "floppy0=a.img",
+                              "EXTRA": "-drive if=floppy,index=0,readonly=on"}, ".")
+        self.assertEqual(sum("if=floppy" in a for a in own), 1)
         self.assertNotIn("usb-tablet,id=tablet,bus=uhci.0,port=1", _dos.qemu_args({"DISK": os.devnull}, "."))
 
     def test_modern_scenarios(self):
