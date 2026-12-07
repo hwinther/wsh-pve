@@ -4858,7 +4858,16 @@ when idle wasn't looked at (their configuration isn't on the CDs).
 
 The guests 0042 covers, with the build with 0070-0072 (same runs, same host, `TRACE` shows their old
 layout matched): NetBSD 11.1 2.6%, NetBSD 9.3 2.5%, OpenBSD 8.0 4.3%, Solaris 9 3.1% (ten `sleep 1`
-10.1-10.3 s, clock drift 0.0 s); Solaris 10 and Tribblix weren't measured again. The installer kernels
+10.1-10.3 s, clock drift 0.0 s); Solaris 10 wasn't measured again. Tribblix m34 with the published
+pve-qemu-kvm 11.1.3-4+wsh42 (2026-12-07, lab image, the package's firmware, a copy of the stored
+`install-tribblix-m34-sun4u.raw`, 2048 MB, the lab README's Tribblix variables: `route:default` and
+`fmd` off, `zpool clear`, `rcm_daemon` killed; one run, other agents' jobs on the host):
+`-trace sparc64_idle_match` shows the layout 0042 already had (`Solaris idle loop: call at 0x10621c8`,
+the count 36 past the pointer at offset 208), 263 881 halts in the run; host CPU 20.6% over 60 s at the
+shell (21.8% on 2026-11-20), guest clock 62 s over 62.1 s, the awk job 16.4 s (18.6). Nothing new to
+recognise, so no new layout or qtest case: what is left is Tribblix's own work under emulation, as
+before. Not measured: Tribblix with `fmd` on since the 128 KB aggregation cap (the stored disk predates
+the cap and the run that would have set it with `mdb` was stopped), and `idle-halt=off` again. The installer kernels
 of NetBSD 9.3 and 11.1 and OpenBSD 8.0's `bsd.rd` (the CDs, `sparc64-boot-cd.py` with the trace) match
 the NetBSD and OpenBSD layouts as well.
 

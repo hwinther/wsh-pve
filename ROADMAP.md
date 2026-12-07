@@ -192,8 +192,9 @@ merged; what is left of them is item 2 under "Next".
 1. **Idle on sparc64, what is left.** NetBSD, OpenBSD, Solaris 7-10, Tribblix and Linux idle on
    sun4u (see Done: `wsh/0042`-`0044`, `wsh/0070`-`0072`). Not covered: other kernel builds than the
    ones in `SPARC.md` (each new one: `-trace sparc64_idle_match`, and if nothing matches, read its idle
-   loop and add a layout with a qtest case); Tribblix not measured again with `wsh/0070`-`0072`; and
-   sun4v/`niagara` (hypervisor `cpu_yield`), out of scope.
+   loop and add a layout with a qtest case); Tribblix with `fmd` on since the ZFS aggregation cap (measured
+   2026-12-07 with wsh42 and `fmd` off: the 0042 layout matches, 20.6%, as before; SPARC.md "Idle, more
+   guests"); and sun4v/`niagara` (hypervisor `cpu_yield`), out of scope.
 2. **Solaris and Tribblix on sun4u, what is left.** Both install through `lab.py install`
    (`sol251-sun4u`, `sol26-sun4u`, `sol7-sun4u` to `sol10-sun4u`, `tribblix-m34-sun4u`; 2.6 and 2.5.1
    with pve-qemu-kvm 11.1.3-4+wsh15 or later, openbios 0036-0039, Done). Open:
