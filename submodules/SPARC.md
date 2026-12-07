@@ -448,6 +448,7 @@ build date (within two days of the package's `qemu-system-sparc64`; QEMU 11.1.3'
 | `0034-sparc32-mark-the-cs4231-intr-as-an-sbus-interrupt-0x39` | Linux reads `intr` in the encoding of Sun's PROMs (`sun4m_build_device_irq()`: below 0x20 a software interrupt, 0x20-0x2f on-board, 0x30-0x3f SBus, the low four bits the processor level), so 0018's `intr` 9 was software interrupt 9: Linux 7.3 enabled that and left SBus level 5 masked in the system interrupt mask (`slavio_check_interrupts pending 0x0 disabled 0x7ff33f7f`, bit 11 set), `cs4231` stayed at 0 in `/proc/interrupts` and wisp's `soundtest` failed with EIO after the first buffer. Now `0x39`, as the SS-5's own PROM has it and as OpenBIOS already encodes the ESP (`0x24`). SunOS 4.1.4 takes the low four bits (`SUNW,CS42310 at SBus slot 4 0xc000000 pri 9 (sbus level 5)`) and Solaris 2.6 `interrupts` (still 5); both play. Linux also needs the codec's INT status bit, which QEMU's CS4231 doesn't set ("Audio", "Linux") | ours, not proposed upstream |
 | `0035-sparc64-give-the-ebus-8042-a-kdmouse-child` | The ebus `8042` has only its `kb_ps2` child (reg 0, no interrupts) and one interrupt. Linux's sparc i8042 probe (`i8042-sparcio.h`) needs a keyboard and a mouse child (`kdmouse` or `mouse`) and returns `-ENODEV`, so Linux has no PS/2 keyboard on sun4u; it also takes the keyboard child's translated address as the port base (data at + 0x60) and each child's first interrupt. New option `ps2-mouse?` (default false; `-prom-env ps2-mouse?=true`): the 8042 then gets a `kdmouse` child (reg 1), interrupts 1 and 2 on the 8042 and its children with an ebus `interrupt-map` entry for 2 to the sabre's mouse INO `0x2a` (QEMU's ISA IRQ 12), and `#size-cells` 1 with `ranges` mapping child address 0 to ebus `14,0` (without `ranges` Linux maps a child's reg 1:1, to physical 0). Off by default because Debian 7's Linux 3.2 panics in `sparc_i8042_probe()` once the probe succeeds (its sparc OF driver, also named `i8042`, takes the core's platform device); Debian 12/13 kernels print `Driver 'i8042' is already registered` and carry on without the keyboard. Linux 7.3 gets the keyboard with its OF driver renamed (`e2e/wisp/linux-patches/0001`). With the option false the tree is unchanged apart from the option in `/options`; with it true NetBSD 11.1 also takes the mouse interrupt (`pckbc0 at ebus0 addr 60-67 ipl 29 ipl 2a`) and Solaris 8-10 boot as before | ours, not proposed upstream |
 | `0041-sparc64-boot-the-bootspec-of-a-clients-reboot-after-the-reset` | Since 0030 the client interface `boot` service reset the machine but dropped the client's bootspec, so `reboot -- disk:b` (Solaris 8's mini-root), `reboot -- netbsd -v` or `reboot -- -s` booted `boot-device` with no arguments. The service now keeps the bootspec in a page of low RAM across the reset (taken before 0030's RAM clear, so once, and never after a power-on), and with `auto-boot?` true the firmware boots it (`Rebooting with command: boot <bootspec>`; a bootspec that names no device or alias is all arguments, with `boot-device` searched as usual). Generic part: the `(reboot-bootspec!)` and `reboot-command` defers, which keep the old behaviour elsewhere ("The reboot's boot string on sun4u") | not reported |
+| `0042-sparc64-give-the-ebus-8042-an-interrupt-for-each-port` | The ebus `8042` had one interrupt. NetBSD's `pckbc_ebus` wants one per port and, with fewer, attaches only when the root node is named `OpenBiosTeam,OpenBIOS` (it then takes QEMU's INOs itself); since 0039 names the root `SUNW,Ultra-5_10`, NetBSD 11.1 on sun4u attached no PS/2 keyboard (`pckbc0 at ebus0 addr 60-67 ipl 29: no intr 1`) and keys typed on a VGA console went nowhere (the lab case `nb111-cd-vga-sparc64`). The 8042 now always has interrupts 1 and 2, with an ebus `interrupt-map` entry for 2 to the sabre's INO `0x2a` (QEMU's ISA IRQ 12): the part of 0035 that `ps2-mouse?` gated, which now adds only the `kdmouse` child, the children's interrupts and reg, and `ranges`. Linux's probe reads the children, so it sees the tree as before ("The PS/2 keyboard on sun4u after 0039") | not reported |
 
 When QEMU updates `roms/openbios`, set `OPENBIOS_REF` to the new commit and check the patches.
 
@@ -6390,6 +6391,41 @@ the BSDs with a link change (their drivers leave the MIF interrupt masked), the 
 **Not changed:** QEMU's CPU still drops a vector sent while BUSY is set (no NACK and retry); with the sabre
 sending only when the previous vector was taken or withdrawn, nothing sends one then. The MIF status is
 still set to `0xffff` on a link change (the real bits depend on the MIF's polling mode).
+
+### The PS/2 keyboard on sun4u after 0039 (OpenBIOS 0042, 2026-12-07)
+
+**Seen:** the lab case `nb111-cd-vga-sparc64` (matrix `sparc64`: NetBSD 11.1's CD with `-vga std`, the
+console on the framebuffer, `b` and Return typed with QMP `send-key` at sysinst's language menu) failed
+since about 2026-11-28 (wsh37, wsh41, 3 of 3 runs each, with and without `wsh/0196`-`0199`): the menu
+never changed. Lab 2026-12-07, the lab image of the published pve-qemu-kvm 11.1.3-4+wsh42: failed again.
+**Cause:** with `-trace pckbd_*,ps2_*,ebus_isa_irq_handler` the keys reached QEMU's i8042 (`ps2_put_keycode`
+0x32, 0x5a) but ISA IRQ 1 never went up: the command byte was the firmware's 0x40 (interrupts off), and
+after the firmware's reset of the keyboard nothing read the controller again. The kernel had attached no
+keyboard: on the serial console (the same boot with `CONSOLE=serial`) it printed `pckbc0 at ebus0 addr
+60-67 ipl 29: no intr 1`. NetBSD's `pckbc_ebus` (`sys/arch/sparc64/dev/pckbc_ebus.c`) wants an interrupt
+per port; with fewer it attaches only when the root node's name is `OpenBiosTeam,OpenBIOS`, and then takes
+QEMU's INOs (0x29, 0x2a) itself. OpenBIOS's 8042 has always had one interrupt; OpenBIOS 0039 (2026-11-24)
+renamed the root node `SUNW,Ultra-5_10` for Solaris 2.5.1 and 2.6, and from then on NetBSD returned
+without attaching. Not QEMU, not the test, not NetBSD (its fallback is keyed on the old name). With
+`-prom-env ps2-mouse?=true` (0035: two interrupts and the mouse child) the case passed.
+**Fix:** OpenBIOS 0042 gives the 8042 interrupts 1 and 2 always, and the ebus an `interrupt-map` entry
+for 2 to the sabre's INO 0x2a (QEMU's ISA IRQ 12), the part of 0035 that `ps2-mouse?` gated; the option
+now adds only the `kdmouse` child, the children's interrupts and reg, `#size-cells` and `ranges` (what
+Linux's probe reads). Linux's probe looks at the children only, so with the option false it sees the
+tree as before. NetBSD now: `pckbc0 at ebus0 addr 60-67 ipl 29 ipl 2a: selftest ok`, `pckbd0 at pckbc0
+(kbd slot)`, `wskbd1 at pckbd0 mux 1`, `pms0 at pckbc0 (aux slot)`.
+**Results** (lab, 2026-12-07; the published wsh42 QEMU, `openbios-sparc64` built from `openbios/` with
+0001-0042 mounted over the package's):
+
+| Run | Package's firmware | With 0042 |
+| --- | --- | --- |
+| `nb111-cd-vga-sparc64` alone | failed (2 of 2) | passed (2 of 2: once alone, once in the matrix) |
+| matrix `sparc64` | | 12/12 passed |
+| matrix `solaris10` (DVD, installed disk with DHCP and ping, link changes) | | 3/3 passed |
+| Debian 7 (`install-debian7-sun4u.raw`, Linux 3.2, the kernel that panics with the mouse child) | | login and power-off; no `i8042` line, no trap |
+
+Not run: OpenBSD's, FreeBSD's, Solaris 2.5.1-9's and Tribblix's installed disks with 0042, and through PVE.
+The case keeps failing on packages without 0042.
 
 ## sparc64: niagara (sun4v)
 
