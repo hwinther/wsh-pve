@@ -12,7 +12,8 @@ SWAPS after the Windows disks), the drivers are installed last from those floppi
 (Ctrl-Alt-Del) so that WINUSB.SYS loads, and Windows is started once (`WIN`): it must come up in MODE
 (the screenshot and the display's DISPI registers), and this first start makes the WINVBE and WINUSB
 groups in Program Manager (their installers put that into WIN.INI), so the check finds a settled
-desktop. Then Windows is ended.
+desktop. Then Windows is ended. With WINAUDIO among the floppies (the `-audio` targets) its installer
+runs as well (INSTAUD); the restart loads WINAUDIO.SYS too.
 
 Variables: those of dos-firstboot.py, WINDOWS (wfw311 | win31), SWAPS, SETUP_TIMEOUT (seconds for
 SETUP; 3600), DRIVERS (empty: none), MODE (WIDTHxHEIGHTxBPP; 1024x768x16), WIN_TIMEOUT (600), SETUP
@@ -88,18 +89,19 @@ def setup(m, v, windows):
 
 
 def modern(m, v, drivers):
-    """The retro driver pack: install WINVBE and WINUSB, restart (WINUSB.SYS loads from CONFIG.SYS), and
-    start Windows once in the new mode."""
+    """The retro driver pack: install WINVBE and WINUSB (and WINAUDIO), restart (WINUSB.SYS and
+    WINAUDIO.SYS load from CONFIG.SYS), and start Windows once in the new mode."""
     _win3.install_drivers(m, drivers, v["MODE"])
+    names = [_win3.driver_key(vol).upper() for _, vol in drivers]
     _dos.run(m, "CLS")
-    m.vga_snap("WINVBE and WINUSB installed")
+    m.vga_snap(f"{', '.join(names)} installed")
     m.fb_key("ctrl", "alt", "delete")
-    m.log("Ctrl-Alt-Del: the restart loads WINUSB.SYS")
+    m.log("Ctrl-Alt-Del: the restart loads the DOS drivers")
     # WINUSB.SYS's banner and its "USB active": the restart happened and the driver loaded (the prompt
     # of the screen before the restart is never taken for the new one)
     m.vga_expect(r"WINUSB: USB active", timeout=int(v["TIMEOUT"]))
     _dos.boot_to_prompt(m, int(v["TIMEOUT"]))
-    m.vga_snap("restarted with WINUSB.SYS")
+    m.vga_snap("restarted with the DOS drivers")
     _dos.run(m, "CLS")
     _dos.type_text(m, "WIN\n")
     m.log("typed WIN")

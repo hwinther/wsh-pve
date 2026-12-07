@@ -486,7 +486,18 @@ findings).
   the pointer with QMP `input-send-event` (absolute axes, to the USB tablet), finding the arrow at
   each position in the screenshots (`_win3.pointer_check()`). In the lab's own QEMU: TABLET=1. The
   floppies are assets of the `media` release and in the lab's floppy directory, so the weekly matrix
-  installs both targets; the guide "Windows 3.x with a modern display and pointer".
+  installs both targets; the guide "Windows 3.x with a modern display, pointer and sound".
+- **Windows 3.x with WINAUDIO** (`win31-audio`, `wfw311-audio`; `targets_dos._windows3_audio`): the
+  `-modern` targets with `audio0: device=intel-hda,driver=wav` and the WINAUDIO floppy as one more
+  first-boot medium. `win3-firstboot.py` also runs `INSTAUD /W:C:\WINDOWS` (checking
+  `wave=winsound.drv` and `WINAUDIO.SYS`) and adds `[sounds]` SystemStart/SystemExit to `WIN.INI`
+  (`_win3.win_sounds()`); `win3-boot-disk.py` with SOUND=yes runs `AUDTEST` and `AUDTEST TONE 1000` in
+  DOS and expects the tone in the recording, then expects Windows' start sound between `WIN` and
+  Program Manager (`_win3.audtest()`, `sound_check()`, `wavcheck.py`). The recording is
+  `/var/run/qemu-server/<vmid>-audio0.wav` on PVE, `<out>/audio.wav` with the lab's own QEMU
+  (AUDIO0=intel-hda or AC97: the same device, codecs and PCI address as qemu-server's). The idle checks
+  record the host CPU use without a limit (WINAUDIO polls its core). `matrix_skip` until the floppy is
+  in the `media` release.
 - **Other MS-DOS versions** (`msdos500a`, `msdos331`, `msdos71`; `targets_dos._msdos`): `msdos622`'s
   profile, first boot and check with their own media and install. `dos5-install.py` answers MS-DOS
   5.00a's SETUP from three 720 KB disks (menus by their highlighted line, `_dos.select`; the Shell
@@ -562,6 +573,16 @@ TABLET=1) on copies of the stored `win31` and `wfw311` disks, 2026-12-07:
 | `win3-boot-disk.py` WIN_SIZE=1024x768 WIN_BPP=16 POINTER=tablet (win31, wfw311) | passed: DISPI 1024x768x16 enabled, pointer tip exactly at each of three positions sent with `input-send-event`, Program Manager by OCR, probe `windir=C:\WINDOWS`; host CPU 4.2% / 5.7% / 6.4% (win31), 4.0% / 5.9% / 6.1% (wfw311) | 113 s each |
 | the same check without `VddMode=1` | failed: the probe's full-screen MS-DOS box ran, then a black text screen with DISPI off (the DOS guide's Windows 3.x modern page, "QEMU quirks") | |
 | `make retro-drivers` three times (one with `--no-cache`) | the same SHA256SUMS each time (after setting wrc's version resource date to 0) | about 2 min |
+
+With WINAUDIO (floppy `winaudio-458786f.img`; the lab's own QEMU as above with AUDIO0=intel-hda, recorded
+by QEMU's wav backend), 2026-12-07:
+
+| Run | Result | Time |
+| --- | --- | --- |
+| `win3-firstboot.py` DOS=no SETUP=no DRIVERS=... with WINAUDIO (win31, wfw311) | passed: INSTALL, INSTUSB, INSTAUD unattended, `[sounds]` added to `WIN.INI`, restart with WINAUDIO.SYS (HD Audio at PCI 02:0c.0, 48000 Hz, Sound Blaster emulation), Windows at 1024x768x16 | 146 s each |
+| `win3-boot-disk.py` ... SOUND=yes (win31, wfw311) | passed: `AUDTEST TONE 1000` 999.8 Hz for 1.9 / 2.0 s, Windows' start sound 1.6 / 0.7 s of sound, DISPI and pointer as without WINAUDIO; host CPU 49% / 47% / 49% (win31), 39% / 57% / 50% (wfw311), not limited | 131-134 s |
+| the same check with `WINAUDIO.SYS /NOSB` or `/NOV86` (win31) | passed; host CPU 53% / 6% / 52% and 42% / 6% / 49% | |
+| `make retro-drivers` twice more with WINAUDIO (one with `--no-cache`) | the same SHA256SUMS; the WINVBE and WINUSB images unchanged | about 3 min |
 
 MS-DOS 5.00a, 3.31 and 7.1 (published pve-qemu-kvm 11.1.3-4+wsh39, qemu-server 9.2.24+wsh5,
 pve-manager 9.3.1+wsh1, the PVE container built `--no-cache` with `PACKAGES=repo`), 2026-11-28:

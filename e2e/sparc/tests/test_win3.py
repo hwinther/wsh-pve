@@ -201,7 +201,8 @@ class Modern(unittest.TestCase):
                 k, eq, val = line.strip().partition("=")
                 if eq and not k.startswith("#"):
                     env[k] = val.strip('"')
-        for key in ("winvbe", "winusb"):
+        self.assertEqual(sorted(targets_dos.RETRO_DRIVERS), sorted(_win3.DRIVER_KEYS))
+        for key in _win3.DRIVER_KEYS:
             d = targets_dos.RETRO_DRIVERS[key]
             with self.subTest(driver=key):
                 self.assertEqual(d["commit"], env[f"{key.upper()}_COMMIT"])
@@ -231,8 +232,8 @@ class Modern(unittest.TestCase):
         for cmd in (_win3.driver_command("winvbe-x.img", "1024x768x16"), _win3.driver_command("winusb-x.img", "")):
             self.assertLessEqual(len(cmd), 126)  # COMMAND.COM's line
         sysini = "[boot]\r\ndisplay.drv=winvbe.drv\r\nmouse.drv=winmouse.drv\r\n[WINVBE]\r\nWidth=1024\r\n"
-        for key, checks in _win3.DRIVER_CHECKS.items():
-            for command, rx in checks:
+        for key in ("winvbe", "winusb"):
+            for command, rx in _win3.DRIVER_CHECKS[key]:
                 with self.subTest(check=command):
                     text = sysini if "SYSTEM.INI" in command else "DEVICE=C:\\WINDOWS\\WINUSB.SYS\r\n"
                     self.assertRegex(text, rx)
@@ -326,6 +327,148 @@ class Modern(unittest.TestCase):
         self.assertEqual((fb.DEFAULTS["DRIVERS"], fb.DEFAULTS["SETUP"], fb.DEFAULTS["MODE"]), ("", "yes", "1024x768x16"))
         ck = lab.load_scenario(os.path.join(HERE, "scenarios", "win3-boot-disk.py"))
         self.assertEqual((ck.DEFAULTS["WIN_SIZE"], ck.DEFAULTS["WIN_BPP"], ck.DEFAULTS["POINTER"]), ("640x480", "", ""))
+
+
+AUDIO = {"wfw311-audio": "wfw311-modern", "win31-audio": "win31-modern"}
+
+
+class Audio(unittest.TestCase):
+    """The `-audio` targets: the `-modern` ones with WINAUDIO (HD Audio, recorded by QEMU's wav backend)
+    as well."""
+
+    def test_targets(self):
+        import targets_dos
+
+        d = targets_dos.RETRO_DRIVERS["winaudio"]
+        for name, base in AUDIO.items():
+            t, b = targets.TARGETS[name], targets.TARGETS[base]
+            with self.subTest(target=name):
+                self.assertIn(name, targets.automated())
+                self.assertEqual(t["profile"], {**b["profile"], "audio0": "device=intel-hda,driver=wav"})
+                self.assertEqual(t["media"][:-1], b["media"])
+                self.assertEqual(t["media"][-1], {"name": d["name"], "drive": "floppy0", "at": "firstboot"})
+                self.assertEqual(t["firstboot"]["vars"]["DRIVERS"].split(),
+                                 b["firstboot"]["vars"]["DRIVERS"].split() + [d["name"]])
+                # the idle checks have no limit (WINAUDIO polls its core): recorded only
+                self.assertEqual(t["check"]["vars"], {**b["check"]["vars"], "SOUND": "yes", "IDLE_BELOW": "",
+                                                      "WIN_IDLE_BELOW": ""})
+                # until the WINAUDIO floppy is in the media release
+                self.assertIn("matrix_skip", t)
+                self.assertGreater(t["minutes"], b["minutes"])
+        self.assertRegex(d["sha256"], r"^[0-9a-f]{64}$")
+        self.assertIn("WINAUDIO", targets.MEDIA[d["name"]]["title"])
+
+    def test_firstboot_swaps(self):
+        later = install.later_media(job("wfw311-audio"))
+        fb = install.scenario_swaps(later, "firstboot").split()
+        self.assertEqual(len(fb), 11)
+        windows, drivers = _win3.split_swaps(_dos_swaps(fb), targets.TARGETS["wfw311-audio"]["firstboot"]["vars"]["DRIVERS"])
+        self.assertEqual(len(windows), 8)
+        self.assertEqual([_win3.driver_key(v) for _, v in drivers], ["winvbe", "winusb", "winaudio"])
+
+    def test_driver_commands(self):
+        self.assertEqual(_win3.driver_command("local:floppy/winaudio-458786f.img,ro=1", ""),
+                         "A:\DOS\INSTAUD /W:C:\WINDOWS")
+        self.assertEqual(_win3.driver_key("local:floppy/winusb-931b07f.img,ro=1"), "winusb")
+        for volume in ("winaudiox.img", "/mnt/runs/x/windisk-e102549.img"):  # not <key>-<commit>.img of the pack
+            with self.assertRaises(ValueError):
+                _win3.driver_key(volume)
+        sysini = "[boot]\r\n[drivers]\r\nwave=winsound.drv\r\nmidi=winsound.drv\r\n"
+        config = "DEVICE=C:\DOS\HIMEM.SYS\r\nDEVICE=C:\WINDOWS\WINAUDIO.SYS\r\n"
+        for command, rx in _win3.DRIVER_CHECKS["winaudio"]:
+            with self.subTest(check=command):
+                self.assertRegex(sysini if "SYSTEM.INI" in command else config, rx)
+                self.assertLessEqual(len(command), 126)
+        self.assertNotRegex("wave=mmsound.drv\r\n", _win3.DRIVER_CHECKS["winaudio"][0][1])
+
+    def test_win_sounds(self):
+        import _dos
+
+        typed = []
+        wini = {"text": "[windows]\r\nBeep=yes\r\n"}
+
+        def run(m, command, **kw):
+            typed.append(command)
+            if command.startswith('FIND /I "[sounds]"'):
+                return "---------- C:\\WINDOWS\\WIN.INI\n" + ("[sounds]\n" if "[sounds]" in wini["text"] else "")
+            if command.startswith('FIND /I "System"'):
+                return "---------- C:\\WINDOWS\\WIN.INI\n" + "\n".join(
+                    x for x in wini["text"].splitlines() if x.lower().startswith("system"))
+            if command.startswith("ECHO "):
+                wini["text"] += command[5:].split(">>")[0] + "\r\n"
+            return ""
+
+        m = types.SimpleNamespace(metrics={}, log=lambda *a: None)
+        orig, _dos.run = _dos.run, run
+        try:
+            self.assertTrue(_win3.win_sounds(m, _win3.WIN_SOUNDS))
+            self.assertIn("ECHO [sounds]>>C:\\WINDOWS\\WIN.INI", typed)
+            self.assertIn("SystemStart=tada.wav,Windows Start", wini["text"])
+            self.assertFalse(_win3.win_sounds(m, _win3.WIN_SOUNDS))  # a second time: left alone
+            self.assertEqual(wini["text"].count("[sounds]"), 1)
+        finally:
+            _dos.run = orig
+        for line in [f"{k}={v}" for k, v in _win3.WIN_SOUNDS.items()]:
+            self.assertNotRegex(line, r"[<>|]")  # typed with ECHO
+
+    def test_audio0_args(self):
+        import _dos
+
+        hda = _dos.audio0_args("intel-hda", "/out/audio.wav")
+        self.assertIn("pci-bridge,id=pci.2,chassis_nr=2,bus=pci.0,addr=0x1f", hda)
+        self.assertIn("intel-hda,id=audiodev0,bus=pci.2,addr=0xc", hda)
+        self.assertIn("hda-micro,id=audiodev0-codec0,bus=audiodev0.0,cad=0,audiodev=wav-backend0", hda)
+        self.assertIn("hda-duplex,id=audiodev0-codec1,bus=audiodev0.0,cad=1,audiodev=wav-backend0", hda)
+        self.assertEqual(hda[-2:], ["-audiodev", "wav,id=wav-backend0,path=/out/audio.wav"])
+        self.assertIn("AC97,id=audiodev0,bus=pci.2,addr=0xc,audiodev=wav-backend0", _dos.audio0_args("AC97", "a.wav"))
+        with self.assertRaises(ValueError):
+            _dos.audio0_args("sb16", "a.wav")
+        args = _dos.qemu_args({"DISK": os.devnull, "AUDIO0": "intel-hda"}, "/runs/x")
+        self.assertIn("wav,id=wav-backend0,path=" + os.path.join("/runs/x", "audio.wav"), args)
+        self.assertFalse(any("audiodev" in a for a in _dos.qemu_args({"DISK": os.devnull}, ".")))
+
+    def test_wav_path(self):
+        m = types.SimpleNamespace(out="/runs/x")
+        self.assertEqual(_win3.wav_path(m, {"PVE_VMID": "131"}), "/var/run/qemu-server/131-audio0.wav")
+        self.assertEqual(_win3.wav_path(m, {}), os.path.join("/runs/x", "audio.wav"))
+
+    def test_sound_check(self):
+        import math
+        import struct
+        import tempfile
+
+        def wav(path, frames):
+            header = (b"RIFF" + bytes(4) + b"WAVEfmt " + struct.pack("<IHHIIHH", 16, 1, 2, 44100, 44100 * 4, 4, 16)
+                      + b"data" + bytes(4))
+            with open(path, "wb") as f:
+                f.write(header + b"".join(struct.pack("<hh", l, r) for l, r in frames))
+
+        silence = [(0, 0)] * 44100
+        # AUDTEST TONE: one second on the left alone, then one on both channels
+        tone = [(int(12000 * math.sin(2 * math.pi * 1000 * i / 44100)), 0 if i < 44100 else
+                 int(12000 * math.sin(2 * math.pi * 1000 * i / 44100))) for i in range(2 * 44100)]
+        with tempfile.TemporaryDirectory() as d:
+            m = types.SimpleNamespace(out=d, metrics={}, log=lambda *a: None)
+            path = os.path.join(d, "audio.wav")
+            wav(path, silence)
+            mark = _win3.wav_mark(path)
+            self.assertEqual(mark, 44 + 44100 * 4)
+            wav(path, silence + tone + silence[:4410])
+            r = _win3.sound_check(m, path, mark, "tone", tone=1000)
+            self.assertEqual([round(t["freq_hz"]) for t in r["tones"]], [1000])
+            self.assertEqual(m.metrics["sound"]["tone"]["recorded_s"], 2.1)
+            with self.assertRaises(AssertionError):  # the silence before the mark alone
+                _win3.sound_check(m, path, 44 + len(tone) * 4 + 44100 * 4, "after", tone=1000)
+            with self.assertRaises(AssertionError):
+                _win3.sound_check(m, path, mark + 4 * 44100 * 1, "half", tone=1000)  # 1.1 s: too short
+            self.assertGreaterEqual(_win3.sound_check(m, path, 0, "all", min_sound_s=1.5)["loud_s"], 1.5)
+            with self.assertRaises(AssertionError):
+                _win3.sound_check(m, path, 0, "all", min_sound_s=3)
+            self.assertEqual(_win3.wav_mark(os.path.join(d, "none.wav")), 0)
+
+    def test_scenario_defaults(self):
+        ck = lab.load_scenario(os.path.join(HERE, "scenarios", "win3-boot-disk.py"))
+        self.assertEqual(ck.DEFAULTS["SOUND"], "")
 
 
 def _dos_swaps(items):
