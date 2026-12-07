@@ -177,6 +177,7 @@ maintains the patches.
 | `0203-tests-qtest-test-an-idle-word-without-a-mapping-on-s` | `sun4u-idle-test` case `netbsd/probe-miss`: NetBSD's loop with the D-MMU on, `ci_want_resched` unmapped and work after each `cpu_idle()`, stopped and continued five times; the loop goes on and takes no trap (fails without 0202 with trap `0x68` at the first stop) | ours | not in QEMU |
 | `0204-tests-qtest-leave-sun4u-sunhme-reset-test-out-on-win` | `sun4u-sunhme-reset-test` feeds the NIC through a `socketpair()` that QEMU inherits, which a mingw build doesn't have: built on POSIX hosts only, as `test-filter-buffer` and its like. From the LEMU review (LEMU builds on Windows) | ours | not in QEMU |
 | `0205-target-sparc-add-a-copyright-line-to-sparc64_idle.c` | A copyright line above the SPDX line of `target/sparc/sparc64_idle.c` (the owner's rule since 2026-12-07: new device models and larger new source files get one, test files keep only the SPDX line). As in LEMU | ours | not in QEMU |
+| `0206-target-sparc-add-a-copyright-line-to-solaris_idle.c` | The same line in `target/sparc/solaris_idle.c` (`wsh/0014`, ours, the same file in LEMU master) | ours | not in QEMU |
 
 The ESCC, cg3, SunOS idle, `%fsr` (0026) and CS4231 sound (0028-0029) patches are by Antoni Sawicki, from [LEMU](https://github.com/tenox7/lemu), a QEMU
 fork for vintage machines (GPLv2, like QEMU). LEMU states that its code won't be sent to QEMU, so we
@@ -6407,7 +6408,7 @@ the BSDs with a link change (their drivers leave the MIF interrupt masked), the 
 sending only when the previous vector was taken or withdrawn, nothing sends one then. The MIF status is
 still set to `0xffff` on a link change (the real bits depend on the MIF's polling mode).
 
-### Review fixes for the sun4u patches in LEMU (pve-qemu `wsh/0200`-`0205`, 2026-12-07)
+### Review fixes for the sun4u patches in LEMU (pve-qemu `wsh/0200`-`0206`, 2026-12-07)
 
 The sun4u idle, sabre and migration patches went to LEMU as `tenox/lemu#19`. The fixes from its review
 were written there first and are carried here so that both carry the same code:
@@ -6428,12 +6429,14 @@ were written there first and are carried here so that both carry the same code:
   SFSR and SFAR) as for a trap that never came, and the guest later took a D-MMU miss it hadn't caused.
   They are put back after a probe that fails. `wsh/0203`: `sun4u-idle-test` case `netbsd/probe-miss`.
 - `wsh/0204`: `sun4u-sunhme-reset-test` is built on POSIX hosts only (it needs `socketpair()`).
-- `wsh/0205`: a copyright line in `target/sparc/sparc64_idle.c`. New device models and larger new source
-  files get one from now on; test files keep only the SPDX line. `hw/sparc/sun4m_dbri.c` gets its line
+- `wsh/0205`: a copyright line in `target/sparc/sparc64_idle.c`, and `wsh/0206` the same in
+  `target/sparc/solaris_idle.c` (in LEMU master since its first port). New device models and larger new
+  source files get one from now on; test files keep only the SPDX line. `hw/sparc/sun4m_dbri.c` gets its line
   when LEMU takes it (`tenox/lemu#20`); our copy is the same as that PR's today.
 
 **Results** (2026-12-07; `qemu-system-sparc` and `qemu-system-sparc64` built from the series to `wsh/0205`
-by `e2e/sparc/pr-qemu.sh`, all 232 patches applied with quilt and no fuzz): `meson test --suite qtest-sparc
+by `e2e/sparc/pr-qemu.sh`, all 232 patches applied with quilt and no fuzz; `wsh/0206`, a comment, was
+added later and checked to apply with `patch -F0`, 233 patches, not built): `meson test --suite qtest-sparc
 --suite qtest-sparc64`: 60 OK, 4 skipped, `qmp-test` fails on both targets as before (the PVE patches).
 `sun4u-migration-test` 4/4, `sun4u-idle-test` 81/81, `sun4u-sabre-irq-test` 9/9,
 `sun4u-sunhme-reset-test` 5/5. With `wsh/0200` reversed, `sabre-bad-request` kills QEMU with a

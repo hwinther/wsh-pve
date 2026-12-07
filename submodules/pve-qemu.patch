@@ -70,10 +70,10 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index bc240a0..3bd9020 100644
+index bc240a0..71ae59a 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
-@@ -73,3 +73,160 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
+@@ -73,3 +73,161 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
  pve/0060-PVE-backup-vma-reader-fix-verbose-restore-of-disks-b.patch
  pve/0061-PVE-backup-vma-reader-keep-vmstate-data-at-its-offse.patch
  pve/0062-PVE-backup-pbs-process-chunks-in-parallel.patch
@@ -234,6 +234,7 @@ index bc240a0..3bd9020 100644
 +wsh/0203-tests-qtest-test-an-idle-word-without-a-mapping-on-s.patch
 +wsh/0204-tests-qtest-leave-sun4u-sunhme-reset-test-out-on-win.patch
 +wsh/0205-target-sparc-add-a-copyright-line-to-sparc64_idle.c.patch
++wsh/0206-target-sparc-add-a-copyright-line-to-solaris_idle.c.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -30866,6 +30867,35 @@ index 0000000..24ceb28
 +@@ -1,6 +1,8 @@
 + /*
 +  * sun4u: halt the CPU in the idle loop of the guest kernel
++  *
+++ * Copyright (c) 2026 Hans Christian Winther-Sorensen <hc@wsh.no>
+++ *
++  * SPDX-License-Identifier: GPL-2.0-or-later
++  */
++ 
+diff --git a/debian/patches/wsh/0206-target-sparc-add-a-copyright-line-to-solaris_idle.c.patch b/debian/patches/wsh/0206-target-sparc-add-a-copyright-line-to-solaris_idle.c.patch
+new file mode 100644
+index 0000000..5d884c5
+--- /dev/null
++++ b/debian/patches/wsh/0206-target-sparc-add-a-copyright-line-to-solaris_idle.c.patch
+@@ -0,0 +1,23 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] target/sparc: add a copyright line to solaris_idle.c
++
++Tested: comment only.
++
++Forwarded: https://github.com/tenox7/lemu/pull/19
++---
++ target/sparc/solaris_idle.c | 2 ++
++ 1 file changed, 2 insertions(+)
++
++diff --git a/target/sparc/solaris_idle.c b/target/sparc/solaris_idle.c
++index fc9cb97..1b91af3 100644
++--- a/target/sparc/solaris_idle.c
+++++ b/target/sparc/solaris_idle.c
++@@ -1,6 +1,8 @@
++ /*
++  * Solaris 2.x on sun4m: halt the CPU in the idle loop
 +  *
 ++ * Copyright (c) 2026 Hans Christian Winther-Sorensen <hc@wsh.no>
 ++ *
