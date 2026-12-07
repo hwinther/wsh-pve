@@ -23,6 +23,11 @@ wsh-wolf \- Wolf of the wsh-wolf package in a streaming container: status, VMs, 
 .RB [ \-\-output\-format
 .IR FORMAT ]
 .br
+.B wsh-wolf unpair
+.I CLIENT-ID
+.RB [ \-\-output\-format
+.IR FORMAT ]
+.br
 .B wsh-wolf migrate
 .RB [ \-\-restart ]
 .RB [ \-\-output\-format
@@ -52,7 +57,8 @@ Each VM in WOLF_VMIDS: its name, and whether its D-Bus display bus lets this con
 why not (with the qm set command for the node).
 .TP
 .B clients
-The clients Wolf paired and the pair requests that wait for a PIN.
+The clients Wolf paired, each by its client id (Wolf's, a hash of the client's certificate:
+Moonlight sends no name), and the pair requests that wait for a PIN.
 .TP
 .BI pair " PIN"
 Waits up to
@@ -60,6 +66,15 @@ Waits up to
 (default 60) for a pair request (the newest, or the one from
 .IR IP )
 and answers it with the PIN the Moonlight client shows.
+.TP
+.BI unpair " CLIENT-ID"
+Removes the paired client
+.I CLIENT-ID
+(as
+.B clients
+lists it, or its first digits, at least 4, when no other client's id starts with them): Wolf
+forgets its certificate, also in its config.toml, and the client must pair again. A stream the
+client has open isn't ended.
 .TP
 .B migrate
 Takes the hand-made Wolf setup (/etc/wolf/cfg/config.toml, key.pem and cert.pem, and

@@ -103,7 +103,8 @@ def handmade():
 
 
 class FakeWolf:
-    """Wolf's API on a Unix socket: GET clients and pair/pending, POST pair/client"""
+    """Wolf's API on a Unix socket: GET clients and pair/pending, POST pair/client and
+    unpair/client (as Wolf answers them: 404 for a client it hasn't paired)"""
 
     def __init__(self, clients=(), pending=(), pair_answer=None):
         self.clients, self.pending = list(clients), list(pending)
@@ -134,7 +135,15 @@ class FakeWolf:
             def do_POST(self):
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 wolf.posts.append((self.path, body))
-                self.reply(wolf.pair_answer)
+                if self.path == "/api/v1/unpair/client":
+                    left = [c for c in wolf.clients if c["client_id"] != body.get("client_id")]
+                    if len(left) == len(wolf.clients):
+                        self.reply({"success": False, "error": "Client not found"}, 404)
+                    else:
+                        wolf.clients = left
+                        self.reply({"success": True})
+                else:
+                    self.reply(wolf.pair_answer)
 
         class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
             daemon_threads = True
@@ -417,6 +426,72 @@ class Pair(Base):
         rc, r = self.run_cli("pair", "1234")
         self.assertEqual(rc, 1)
         self.assertIn("didn't take the PIN", r["error"])
+
+
+class Unpair(Base):
+    IDS = ("12927186214380532451", "12927007641245510980", "8812674123906421557")
+
+    def wolf_with_clients(self):
+        self.wolf = FakeWolf(clients=[{"client_id": i, "app_state_folder": i, "settings": {}}
+                                      for i in self.IDS])
+
+    def test_by_id(self):
+        self.wolf_with_clients()
+        rc, r = self.run_cli("unpair", self.IDS[2])
+        self.assertEqual(rc, 0, r)
+        self.assertEqual(r, {"api-version": 1, "unpaired": True, "client-id": self.IDS[2],
+                             "app-state-folder": self.IDS[2]})
+        self.assertEqual(self.wolf.posts, [("/api/v1/unpair/client", {"client_id": self.IDS[2]})])
+        self.assertEqual([c["client-id"] for c in self.run_cli("clients")[1]["clients"]],
+                         list(self.IDS[:2]))
+
+    def test_by_first_digits(self):
+        self.wolf_with_clients()
+        rc, r = self.run_cli("unpair", "129270")
+        self.assertEqual(rc, 0, r)
+        self.assertEqual(r["client-id"], self.IDS[1])
+        self.assertEqual(self.wolf.posts, [("/api/v1/unpair/client", {"client_id": self.IDS[1]})])
+
+    def test_ambiguous_unknown_and_invalid(self):
+        self.wolf_with_clients()
+        rc, r = self.run_cli("unpair", "1292")
+        self.assertEqual(rc, 1)
+        self.assertIn("starts the ids of 2 paired clients", r["error"])
+        rc, r = self.run_cli("unpair", "4444")
+        self.assertEqual(rc, 1)
+        self.assertIn("no paired client 4444", r["error"])
+        for bad in ("123", "wisp", "12927186214380532451x"):
+            rc, r = self.run_cli("unpair", bad)
+            self.assertEqual(rc, 1)
+            self.assertIn("isn't a client id", r["error"])
+        self.assertEqual(self.wolf.posts, [])
+
+    def test_wolf_error(self):
+        # paired when listed, gone when asked (another unpair in between): Wolf's own error
+        self.wolf_with_clients()
+        real_api = ww.api
+
+        def api(path, body=None, timeout=5.0):
+            if path == "unpair/client":
+                self.wolf.clients = []
+            return real_api(path, body, timeout)
+
+        with mock.patch.object(ww, "api", api):
+            rc, r = self.run_cli("unpair", self.IDS[0])
+        self.assertEqual(rc, 1)
+        self.assertIn("HTTP 404: Client not found", r["error"])
+
+    def test_without_wolf(self):
+        rc, r = self.run_cli("unpair", self.IDS[0])
+        self.assertEqual(rc, 1)
+        self.assertIn("doesn't answer", r["error"])
+
+    def test_text_output(self):
+        self.wolf_with_clients()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(ww.main(["unpair", self.IDS[0]]), 0)
+        self.assertEqual(out.getvalue(), f"unpaired {self.IDS[0]}: that client must pair again\n")
 
 
 class Migrate(Base):
