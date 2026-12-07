@@ -1,8 +1,15 @@
 diff --git a/debian/changelog b/debian/changelog
-index 9da9d72..787ab94 100644
+index 9da9d72..db789d6 100644
 --- a/debian/changelog
 +++ b/debian/changelog
-@@ -1,10 +1,296 @@
+@@ -1,10 +1,303 @@
++pve-qemu-kvm (11.1.3-4+wsh43) trixie; urgency=medium
++
++  * fix(3dfx): draw Glide LFB writes outside the clip window and keep
++    unwritten pixels (#646)
++
++ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Mon, 07 Dec 2026 18:46:25 +0000
++
 +pve-qemu-kvm (11.1.3-4+wsh42) trixie; urgency=medium
 +
 +  * fix(qemu): keep sun4u interrupts flowing after a NIC link change
