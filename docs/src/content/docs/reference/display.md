@@ -356,8 +356,10 @@ NVIDIA's own driver): Wolf in a **privileged** container, and in an **unprivileg
 **The privileged container.** The template is `e2e/streaming/Dockerfile`'s `ct` stage (Debian 13
 with systemd, the `wsh-wolf` package with Wolf, its scripts and `wsh-wolf.service`,
 `wsh-gst-qemu-dbus`, x264, GStreamer's nvcodec, PulseAudio, and the probe client), exported with
-Docker. `e2e/streaming/test.sh` assembles the build context, with the package (built from the
-checkout, or `WSH_WOLF_DEB`) in its `debs/`, and builds and boots the template as its last check:
+Docker. `e2e/streaming/test.sh` assembles the build context and builds and boots the template as
+its last check. The template installs the published package from the apt repository, or a build
+that `test.sh` puts in the context's `debs/` (`WSH_WOLF_DEB=<file>`, or `WSH_WOLF_DEB=build` to
+build it from the checkout):
 
 ```sh
 docker build --target ct -t wsh-stream3d-ct <context>     # the context test.sh assembles
@@ -569,7 +571,20 @@ restarts. Changing `WOLF_HOSTNAME` later should only rename the host in a paired
 verified with a real client), which may show the new name only after it next reaches Wolf. Wolf
 starts with the container (`wsh-wolf.service`, enabled in the template).
 
-**The `wsh-wolf` package (built and tested, not published yet; the `ct` template has it).** The
+**The `wsh-wolf` package (optional, in the apt repository; the `ct` template has it).** It goes
+into the streaming container, not onto the node: a Debian 13 container with the wsh-pve
+repository set up as in [Setup](/guides/setup/) (the signing key and `wsh-pve.sources`; the
+`pve-qemu-kvm` pin isn't needed, QEMU runs on the node), then
+
+```sh
+apt update && apt install wsh-wolf     # in the container; PulseAudio and x264 come with it
+wsh-wolf status                        # what is missing, with what to do
+```
+
+An upgrade is `apt upgrade` in the container; it restarts `wsh-wolf.service` (open streams end). Each
+release is also a GitHub release `wsh-wolf-<version>` with the `.deb`. The version is
+`<Wolf release>+git<date>.<sha7>.wsh<N>`: Wolf's release and the date and commit of the Wolf
+source it is built from, and N, which every wsh-pve change to the package raises. The
 package puts Wolf and its scripts in `/usr/lib/wsh-wolf` (nothing in `/usr/local/bin` or
 `/usr/bin`) and runs it with
 `wsh-wolf.service`: the VMs and settings in `/etc/wsh-wolf/wsh-wolf.conf` (`WOLF_VMIDS="101 102"`,
