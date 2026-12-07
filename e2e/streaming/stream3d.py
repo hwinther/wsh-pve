@@ -59,6 +59,8 @@ import threading
 import time
 
 RESULTS = []
+# what the summary should show that isn't a check (NOTE lines; they don't fail the run)
+NOTES = []
 NAME = ""
 # wisp's prompt, coloured: wisp:x86_64> with ANSI escapes (no spaces in them)
 PROMPT = r"wisp\S*> "
@@ -76,6 +78,11 @@ def log(msg):
 def result(name, ok, detail):
     RESULTS.append((name, ok, detail))
     log(f"{'PASS' if ok else 'FAIL'} {name}: {detail}")
+
+
+def note(detail):
+    NOTES.append(detail)
+    log(f"NOTE {detail}")
 
 
 class Serial:
@@ -241,12 +248,29 @@ class Probe:
             return [f for f in self.frames if f[2] >= t]
 
     def close(self):
+        """quit: the probe stops the streams, prints its counts (`stopped`, with audio-ahead), then
+        quits the app on the host (Wolf's /cancel, `done`). A /cancel that Wolf doesn't answer
+        within 15 s (seen in CI: Wolf neither answered nor ended the app's runner) gets the probe
+        killed and a NOTE in the summary; the counts came before it"""
+        if self.proc.poll() is not None:
+            return self.proc.returncode
         try:
             self.send("quit")
-            return self.proc.wait(15)
+            code = self.proc.wait(15)
         except (BrokenPipeError, OSError, subprocess.TimeoutExpired):
             self.proc.kill()
+            with self.lock:
+                stopped = any(e[0] == "stopped" for e in self.events)
+            note(f"the probe was killed 15 s after quit: Wolf didn't answer /cancel (quitting the"
+                 f" app); {'the streams had stopped' if stopped else 'the streams had not stopped'}")
             return None
+        time.sleep(0.1)  # the reader thread may still be on the probe's last line
+        with self.lock:
+            done = next((e[2] for e in self.events if e[0] == "done"), None)
+        m = re.search(r"quit=(-?\d+) quit-ms=(\d+)", done or "")
+        if not m or m.group(1) != "0" or int(m.group(2)) > 5000:
+            note(f"quitting the app on the host (/cancel): {done or 'no answer'}")
+        return code
 
 
 def is_bars(colours, tol=70):
@@ -619,7 +643,8 @@ def main():
             onset = probe.wait_event("audio-onset", 1, n)
             time.sleep(1.0)
             probe.close()
-            # the probe prints it as it stops; its reader thread may still be on the way there
+            # in the probe's `stopped` line (after the streams stop, before the app is quit on the
+            # host); its reader thread may still be on the way there
             ahead = None
             deadline = time.time() + 3
             while ahead is None and time.time() < deadline:
@@ -653,6 +678,8 @@ def finish(out):
     with open(f"{out}/summary.txt", "a") as f:
         for n, ok, detail in RESULTS:
             f.write(f"{'PASS' if ok else 'FAIL'} {NAME}: {n}: {detail}\n")
+        for detail in NOTES:
+            f.write(f"NOTE {NAME}: {detail}\n")
     return 0 if RESULTS and all(ok for _, ok, _ in RESULTS) else 1
 
 
