@@ -352,8 +352,8 @@ class Audio(unittest.TestCase):
                 # the idle checks have no limit (WINAUDIO polls its core): recorded only
                 self.assertEqual(t["check"]["vars"], {**b["check"]["vars"], "SOUND": "yes", "IDLE_BELOW": "",
                                                       "WIN_IDLE_BELOW": ""})
-                # until the WINAUDIO floppy is in the media release
-                self.assertIn("matrix_skip", t)
+                # the floppy is in the media release, so the weekly matrix installs these too
+                self.assertNotIn("matrix_skip", t)
                 self.assertGreater(t["minutes"], b["minutes"])
         self.assertRegex(d["sha256"], r"^[0-9a-f]{64}$")
         self.assertIn("WINAUDIO", targets.MEDIA[d["name"]]["title"])

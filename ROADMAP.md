@@ -279,9 +279,8 @@ merged; what is left of them is item 2 under "Next".
      `src/firmware` (`check_media.py` rejects its names and bytes), and `win31-audio` /
      `wfw311-audio` add qemu-server's `audio0: device=intel-hda,driver=wav`, run `INSTAUD`, and check
      `AUDTEST TONE 1000` in DOS and Windows' start sound in the wav recording: both pass from the
-     stored disks in the lab's own QEMU. Left there: upload `winaudio-458786f.img` and the three
-     source tarballs (`make retro-drivers`; the WINVBE and WINUSB tarballs changed with the build
-     files) to the `media` release, then drop the targets' `matrix_skip`; a run on PVE with
+     stored disks in the lab's own QEMU. The WINAUDIO floppy and its source tarball are in the
+     `media` release and the targets are in the weekly matrix. Left there: a run on PVE with
      `driver=wav`; `AC97`; the Sound Blaster emulation with a DOS game; WINAUDIO's CPU use (38-53% of a
      core at the DOS prompt under TCG, 37-57% in Windows with the emulation on; the `-audio` checks
      record it without a limit). WINDISK (32-bit disk access) was evaluated and left out: on the lab's

@@ -496,8 +496,7 @@ findings).
   Program Manager (`_win3.audtest()`, `sound_check()`, `wavcheck.py`). The recording is
   `/var/run/qemu-server/<vmid>-audio0.wav` on PVE, `<out>/audio.wav` with the lab's own QEMU
   (AUDIO0=intel-hda or AC97: the same device, codecs and PCI address as qemu-server's). The idle checks
-  record the host CPU use without a limit (WINAUDIO polls its core). `matrix_skip` until the floppy is
-  in the `media` release.
+  record the host CPU use without a limit (WINAUDIO polls its core).
 - **Other MS-DOS versions** (`msdos500a`, `msdos331`, `msdos71`; `targets_dos._msdos`): `msdos622`'s
   profile, first boot and check with their own media and install. `dos5-install.py` answers MS-DOS
   5.00a's SETUP from three 720 KB disks (menus by their highlighted line, `_dos.select`; the Shell

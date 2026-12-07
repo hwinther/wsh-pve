@@ -332,7 +332,6 @@ def _windows3_audio(flavour, title, minutes, tested):
                                                  "DRIVERS": f"{t['firstboot']['vars']['DRIVERS']} {name}"}},
         "check": {**t["check"], "vars": {**t["check"]["vars"], "SOUND": "yes", "IDLE_BELOW": "",
                                          "WIN_IDLE_BELOW": ""}},
-        "matrix_skip": "the WINAUDIO floppy isn't in the media release yet",
     })
     return t
 

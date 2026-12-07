@@ -169,8 +169,8 @@ the wav recording:
 - **Windows.** What the recording got between `WIN` and Program Manager must hold at least 0.5 s of
   sound: Windows' start sound, played by `WINSOUND.DRV` through WINAUDIO's VxD.
 
-Until the WINAUDIO floppy is an asset of the `media` release the weekly matrix skips these two
-targets (`matrix_skip`).
+The WINAUDIO floppy and its source tarball are assets of the `media` release, so the weekly matrix
+installs these two targets like the others.
 
 ### Measured
 
