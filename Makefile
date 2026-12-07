@@ -258,6 +258,17 @@ openbios-sparc32:
 retro-drivers:
 	$(Q)$(ECHO) "INFO: Building the retro driver pack (WINVBE, WINUSB, WINAUDIO)"; 	mkdir -p build/retro-drivers; 	rm -f build/retro-drivers/*; 	$(DOCKER) build --output type=local,dest=build/retro-drivers -f retro-drivers/Dockerfile retro-drivers
 
+# SoftGPU for Windows 98 guests on qemu-3dfx: JHRobotics' VMDisp9x, VMHAL9x and Wine9x (WineD3D) built
+# from the commits pinned in retro-drivers/softgpu/upstream.env, with SGINST.EXE (our installer for the
+# std VGA), as softgpu-qemu3dfx-<n>.iso, its source tarball, SHA256SUMS and CONTENTS.txt in
+# build/retro-drivers/softgpu. No Microsoft file goes in (retro-drivers/softgpu/check_media.py).
+.PHONY: retro-drivers-softgpu
+retro-drivers-softgpu:
+	$(Q)$(ECHO) "INFO: Building the SoftGPU media (VMDisp9x, VMHAL9x, WineD3D)"; \
+	mkdir -p build/retro-drivers/softgpu; \
+	rm -f build/retro-drivers/softgpu/*; \
+	$(DOCKER) build --output type=local,dest=build/retro-drivers/softgpu -f retro-drivers/softgpu/Dockerfile retro-drivers/softgpu
+
 .PHONY: pve-qemu-bundle
 pve-qemu-bundle: restore-sparc openbios-sparc32 pve-qemu-3dfx pve-qemu
 	$(Q)$(ECHO) "INFO: Building qemu-bundle deb package"; \
@@ -766,6 +777,7 @@ help:
 	@echo "  restore-sparc:           Restore SPARC submodule"
 	@echo "  openbios-sparc32:        Build openbios-sparc32 and openbios-sparc64 with the patches in openbios/"
 	@echo "  retro-drivers:           Build the WINVBE, WINUSB and WINAUDIO floppies for Windows 3.x guests into build/retro-drivers"
+	@echo "  retro-drivers-softgpu:   Build the SoftGPU (WineD3D over qemu-3dfx) media for Windows 98 into build/retro-drivers/softgpu"
 	@echo "  apply-patches:           Apply patches to submodules"
 	@echo "  unapply-patches:         Remove patches from submodules"
 	@echo "  update-patches:          Update patch files from submodule changes"

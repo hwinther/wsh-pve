@@ -6,7 +6,10 @@
  *
  *   delay <s>                     wait (the desktop settles after the start-up items)
  *   run <timeout s> <program> [<arguments>]
- *                                 run it from C:\WIN3DFX and wait for it, at most <timeout> s
+ *                                 run it from C:\WIN3DFX and wait for it, at most <timeout> s; a
+ *                                 program in a subdirectory (SG\D3DTEST.EXE) runs in that
+ *                                 directory, so the DLLs of C:\WIN3DFX (qemu-3dfx's OPENGL32.DLL
+ *                                 wrapper) are not found before Windows' own
  *   shutdown | stay               power off at the end (the default), or leave Windows running
  *
  * and prints, with the tag W3DRUN:
@@ -54,15 +57,21 @@ static int to_int(const char *s)
 
 static int run(int timeout_s, const char *program, const char *args)
 {
-	char cmd[512];
+	char cmd[512], dir[MAX_PATH];
 	STARTUPINFOA si;
 	PROCESS_INFORMATION pi;
 	memset(&si, 0, sizeof(si));
 	si.cb = sizeof(si);
 	wsprintfA(cmd, "%s\\%s %s", W3D_DIR, program, args);
+	wsprintfA(dir, "%s\\%s", W3D_DIR, program);
+	for (int i = lstrlenA(dir) - 1; i > 0; i--)
+		if (dir[i] == '\\') {
+			dir[i] = 0;
+			break;
+		}
 	w3d_printf("RUN %s (timeout %d s)", cmd, timeout_s);
 	uint32_t t0 = w3d_ms();
-	if (!CreateProcessA(NULL, cmd, NULL, NULL, FALSE, 0, NULL, W3D_DIR, &si, &pi)) {
+	if (!CreateProcessA(NULL, cmd, NULL, NULL, FALSE, 0, NULL, dir, &si, &pi)) {
 		w3d_printf("EXIT %s error %lu 0", program, GetLastError());
 		return -1;
 	}
