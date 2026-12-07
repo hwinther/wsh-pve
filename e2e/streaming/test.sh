@@ -6,9 +6,11 @@
 # Needs only docker (also a remote one through DOCKER_HOST: nothing is bind-mounted from this
 # machine; files go in with `docker cp` and the build context) and the repository. Wolf is the
 # wsh-wolf package: WSH_WOLF_DEB (e.g. build/wsh-wolf/*.deb from `make wsh-wolf`, or the wsh-wolf
-# workflow's artifact), or else built here from the checkout as `make wsh-wolf` builds it (Boost and
-# Wolf from source: 15-30 minutes). Builds the images of e2e/streaming/Dockerfile (moonlight-embedded
-# and our probe client from source), then for each run in RUNS:
+# workflow's artifact); WSH_WOLF_DEB=build builds it here from the checkout as `make wsh-wolf` builds
+# it (Boost and Wolf from source: 15-30 minutes); without WSH_WOLF_DEB the images install the
+# published package from the wsh-pve apt repository (wsh-wolf.yml releases it). Builds the images of
+# e2e/streaming/Dockerfile (moonlight-embedded and our probe client from source), then for each run
+# in RUNS:
 #
 #   node container    the published pve-qemu-kvm with wisp's framebuffer kernel (KERNELS/
 #                     kernel-fb-x86_64, or the wisp-fb release's, checked against its SHA256SUMS),
@@ -37,7 +39,8 @@
 # devices (EVIOCGRAB) so the host's own console doesn't see the test's keys. Without /dev/uinput
 # on the Docker host (NO_UINPUT=1 forces it) the keyboard and mouse checks are skipped.
 #
-# OUTDIR gets summary.txt, wsh-wolf-build.log (when the package is built here), ct/ (the template's
+# OUTDIR gets summary.txt (its first line names the wsh-wolf version tested and where it came
+# from), wsh-wolf-build.log (when the package is built here), ct/ (the template's
 # build log, its unit's journal and status, Wolf's serverinfo) and per run the probe's log (every
 # frame with its times), the serial log, Wolf's log, the bridge's log, the decoded frame and QEMU's
 # screendump, the client's WAV. Exit 0 when every check passes. ROUNDS (default 10): latency samples
@@ -78,7 +81,7 @@ trap cleanup EXIT
 # there) go in with `docker cp`, the package comes out the same way
 build_wolf_deb() { # DIR
 	eval "$(sh "$REPO/packages/wsh-wolf/version.sh")"
-	echo "wsh-wolf: building $WSH_WOLF_VERSION from the checkout (WSH_WOLF_DEB: a built one instead)"
+	echo "wsh-wolf: building $WSH_WOLF_VERSION from the checkout (WSH_WOLF_DEB=<file>: a built one instead)"
 	docker build -f "$REPO/packages/wsh-wolf/build.Dockerfile" -t wsh-wolf-build "$REPO/packages/wsh-wolf"
 	docker rm -f "$WOLFDEB" > /dev/null 2>&1 || true
 	docker create --name "$WOLFDEB" -e SRC=/ -e WSH_WOLF_VERSION="$WSH_WOLF_VERSION" \
@@ -108,12 +111,21 @@ if [ -n "${WSH_GST_DEB:-}" ]; then
 	cp "$WSH_GST_DEB" "$CTX/debs/"
 	echo "wsh-gst-qemu-dbus: $(basename "$WSH_GST_DEB") instead of the published package"
 fi
-if [ -n "${WSH_WOLF_DEB:-}" ]; then
+case "${WSH_WOLF_DEB:-}" in
+"")
+	wolf_from="the wsh-pve apt repository"
+	echo "wsh-wolf: the published package (WSH_WOLF_DEB=<file> or WSH_WOLF_DEB=build for another)"
+	;;
+build)
+	wolf_from="built from the checkout"
+	build_wolf_deb "$CTX/debs"
+	;;
+*)
+	wolf_from="WSH_WOLF_DEB"
 	cp "$WSH_WOLF_DEB" "$CTX/debs/"
 	echo "wsh-wolf: $(basename "$WSH_WOLF_DEB")"
-else
-	build_wolf_deb "$CTX/debs"
-fi
+	;;
+esac
 if [ -n "$KERNELS" ]; then
 	cp "$KERNELS/kernel-fb-x86_64" "$CTX/kernels/"
 else
@@ -124,7 +136,14 @@ else
 fi
 
 step "Images (the wsh-wolf package; moonlight-embedded and the probe from source)"
-docker build --target node -t "$TAG-node" "$CTX"
+docker build --target node -t "$TAG-node" "$CTX" || {
+	[ -n "${WSH_WOLF_DEB:-}" ] ||
+		echo "test.sh: the node image doesn't build; if apt found no wsh-wolf (none released yet?), WSH_WOLF_DEB=build builds it from the checkout" >&2
+	exit 1
+}
+# shellcheck disable=SC2016 # dpkg-query's format, not the shell's
+wolf_version=$(docker run --rm --entrypoint dpkg-query "$TAG-node" -W -f '${Version}' wsh-wolf)
+echo "INFO wsh-wolf $wolf_version ($wolf_from)" | tee -a "$OUT/summary.txt"
 docker build --target client -t "$TAG-client" "$CTX"
 
 step "Network and client"
