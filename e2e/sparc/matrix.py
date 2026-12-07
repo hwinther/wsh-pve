@@ -257,7 +257,9 @@ MATRICES["sparc64"] = [
     ("ob80-cd-sparc64", "sparc64-boot-cd.py", None, OB80_CD64, {"GUEST": "openbsd"}),
     ("deb12-cd-sparc64", "sparc64-boot-cd.py", None, DEB12_CD64, {"GUEST": "debian"}),
     # -vga std with OpenBIOS's VGA driver; the keyboard is the i8042 PS/2 one (QMP send-key): on the
-    # framebuffer sysinst asks no terminal type, so pick German in its first menu and look for it
+    # framebuffer sysinst asks no terminal type, so pick German in its first menu and look for it.
+    # Needs openbios-sparc64 with patch 0042: NetBSD's pckbc_ebus attaches the keyboard only when the
+    # 8042 has an interrupt per port (submodules/SPARC.md, "The PS/2 keyboard on sun4u after 0039")
     ("nb111-cd-vga-sparc64", "sparc64-boot-cd.py", None, NB111_CD64,
      {"GUEST": "netbsd", "VGA": "std", "CONSOLE": "fb", "EXPECT": "Installation auf Deutsch", "TYPE": "b\r",
       "TYPE_EXPECT": "Festplatte|installieren"}),
