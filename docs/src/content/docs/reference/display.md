@@ -429,10 +429,10 @@ still stream. Without the check Wolf starts, Moonlight lists the app and the ses
   and `wolf-input-bridge` grabs them (EVIOCGRAB), so the node's own desktop doesn't get the
   client's keys. The node's real keyboard and mouse are visible in the container too (it is
   privileged); the bridge takes only Wolf's devices.
-- When a Moonlight client pairs, it shows a PIN: `pct exec <ctid> -- /usr/lib/wsh-wolf/wolf-pair
-  <pin>`. Restarting Wolf (other VMs, another encoder) keeps the paired clients. `pct exec` passes
-  the node shell's environment on (`XDG_RUNTIME_DIR=/run/user/0` among it); `wolf-pair` uses
-  Wolf's socket in `/run/wsh-wolf` whatever it says, and the unit never sees it.
+- When a Moonlight client pairs, it shows a PIN: `pct exec <ctid> -- wsh-wolf pair <pin>`.
+  Restarting Wolf (other VMs, another encoder) keeps the paired clients. `pct exec` passes the
+  node shell's environment on (`XDG_RUNTIME_DIR=/run/user/0` among it); `wsh-wolf` uses Wolf's
+  socket in `/run/wsh-wolf` whatever it says, and the unit never sees it.
 - Moonlight reaches Wolf on TCP 47984, 47989 and 48010 and UDP 47999, 48100 and 48200 of the
   container's address.
 
@@ -558,10 +558,10 @@ finds it, named as `WOLF_HOSTNAME` says, e.g. `pve1`, or `wsh-pve`), select it, 
 shows a four-digit PIN. Enter it on the node:
 
 ```sh
-pct exec <ctid> -- /usr/lib/wsh-wolf/wolf-pair <pin>
+pct exec <ctid> -- wsh-wolf pair <pin>
 ```
 
-`wolf-pair` waits up to 60 seconds for the request and answers it; the client then lists one app
+`wsh-wolf pair` waits up to 60 seconds (`--timeout`) for the request and answers it; the client then lists one app
 per VM, `<vmid> <name>` (e.g. `101 win98`; `<vmid>` alone for a VM that wasn't running when Wolf
 started). Pairings are kept in the container's `/var/lib/wsh-wolf/config.toml`, also when Wolf
 restarts. Changing `WOLF_HOSTNAME` later should only rename the host in a paired client
