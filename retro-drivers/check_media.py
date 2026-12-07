@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check the retro driver pack's staged floppies before they are written, and list the written ones.
 
-    check_media.py --upstream <WINVBE clone> <media dir> [<media dir> ...]
+    check_media.py --upstream <WINVBE clone> [--foreign <dir> ...] <media dir> [<media dir> ...]
     check_media.py --list <image> [<image> ...]
 
 The first form fails (exit 1) unless, for every media directory:
@@ -13,7 +13,12 @@ The first form fails (exit 1) unless, for every media directory:
     NONPNP folders that WINVBE's build doesn't make (the Microsoft files, whatever their name);
   - no directory named msfiles exists in the build tree (the stock bitmaps' source), and no display
     driver on the media has the bytes of WINVBE's prebuilt one for the same Windows, which carries
-    Microsoft's stock bitmaps (its README, "Building from source").
+    Microsoft's stock bitmaps (its README, "Building from source");
+  - no file has the name of a firmware binary or firmware licence of WINAUDIO's src/firmware (Intel
+    and Sound Open Firmware DSP images, a SoundWire codec's, their licence texts) or of a Microsoft
+    DOS / Windows file the installers on the media refer to (HIMEM.SYS, MSCDEX.EXE, ...), and none has
+    the bytes of any file under a --foreign directory (WINAUDIO's src/firmware and the WINDRVFW
+    folder of its prebuilt Windows 9x package: non-free binaries, whatever their name).
 
 The second form prints every file on each FAT image (mtools) with its size and sha256: CONTENTS.txt.
 Standard library and mtools only.
@@ -37,7 +42,16 @@ WINVBE_NAMES = {"WINVBE.DRV", "WINVBE.386", "WINVBECF.EXE", "WVBSYS.FON", "WVBFI
 FORBIDDEN = ["VDDVGA*.386", "WIN.CNF", "*.GR2", "*.GR3", "*.2GR", "*.3GR", "*.GRB", "*.3EX", "XLAT*.BIN",
              "WVBLOGO.*", "VGA*.DRV", "EGA*.DRV", "VGA*.DLL", "VGA*.FON", "EGA*.FON", "CGA*.FON", "8514*.FON",
              "HERC*.FON", "COUR*.FON", "HELV*.FON", "TMSR*.FON", "SSERIF*.FON", "SERIF*.FON", "SMALL*.FON",
-             "SYMBOL*.FON", "MODERN.FON", "ROMAN.FON", "SCRIPT.FON", "DOSAPP.FON", "APP850.FON", "DISK[0-9]"]
+             "SYMBOL*.FON", "MODERN.FON", "ROMAN.FON", "SCRIPT.FON", "DOSAPP.FON", "APP850.FON", "DISK[0-9]",
+             # WINAUDIO's src/firmware: Intel AVS / Sound Open Firmware DSP images, a Cirrus codec's
+             # firmware, their licence and notes texts (WINDRVFW of its Windows 9x package)
+             "*.RI", "DSPSKL.BIN", "CS42L43.BIN", "LICSOF.TXT", "LICSST.TXT", "LICCIRR.TXT", "FIRMWARE.TXT",
+             "WINDRVFW",
+             # Microsoft's DOS and Windows files that WINAUDIO's and WINUSB's installers name
+             # (CONFIG.SYS, AUTOEXEC.BAT, SYSTEM.INI lines), which only the guest's own DOS and Windows
+             # bring
+             "HIMEM.SYS", "EMM386.*", "MSCDEX.EXE", "SMARTDRV.*", "IFSHLP.SYS", "MMSYSTEM.DLL", "MMSOUND.DRV",
+             "SOUND.DRV", "MIDIMAP.*", "*.WAV", "*.MID"]
 
 
 def sha256(path):
@@ -79,6 +93,18 @@ def prebuilt_drivers(upstream):
     return out
 
 
+def foreign_files(dirs):
+    """sha256 -> path of every non-empty file under the --foreign directories (missing ones are skipped:
+    WINAUDIO's prebuilt WINDRVFW may go from a later commit)."""
+    out = {}
+    for base in dirs:
+        for rel in tree(base) if os.path.isdir(base) else []:
+            path = os.path.join(base, rel)
+            if os.path.getsize(path):
+                out[sha256(path)] = os.path.join(base, rel)
+    return out
+
+
 def check(media, foreign):
     problems = []
     with open(media + ".list", encoding="ascii") as f:
@@ -92,11 +118,11 @@ def check(media, foreign):
         problems.append(f"{media}/{missing}: staged but gone")
     for rel in got:
         name = os.path.basename(rel).upper()
-        if any(fnmatch.fnmatchcase(name, pat) for pat in FORBIDDEN):
-            problems.append(f"{media}/{rel}: the name of a Microsoft file")
+        if any(fnmatch.fnmatchcase(part, pat) for part in rel.upper().split("/") for pat in FORBIDDEN):
+            problems.append(f"{media}/{rel}: the name of a Microsoft file or a firmware binary")
         digest = sha256(os.path.join(media, rel))
         if digest in foreign:
-            problems.append(f"{media}/{rel}: the same bytes as WINVBE's {foreign[digest]}")
+            problems.append(f"{media}/{rel}: the same bytes as {foreign[digest]}")
         if name != os.path.basename(rel) or not all(
                 part and len(part.split(".")[0]) <= 8 and len(part.partition(".")[2]) <= 3
                 for part in rel.upper().split("/")):
@@ -125,15 +151,26 @@ def main(argv):
     if len(argv) < 3 or argv[0] != "--upstream":
         print(__doc__.strip(), file=sys.stderr)
         return 2
-    upstream, media_dirs = argv[1], argv[2:]
-    foreign = foreign_hashes(upstream)
+    upstream, rest, extra = argv[1], argv[2:], []
+    while len(rest) >= 2 and rest[0] == "--foreign":
+        extra.append(rest[1])
+        rest = rest[2:]
+    media_dirs = rest
+    if not media_dirs:
+        print(__doc__.strip(), file=sys.stderr)
+        return 2
+    foreign = {d: f"WINVBE's {p}" for d, p in foreign_hashes(upstream).items()}
     if not foreign:
         print(f"check_media: no Microsoft files found in {upstream}: not WINVBE's clone?", file=sys.stderr)
         return 1
+    firmware = foreign_files(extra)
+    if extra and not firmware:
+        print(f"check_media: no files in {', '.join(extra)}: not WINAUDIO's clone?", file=sys.stderr)
+        return 1
     problems = []
-    stock = prebuilt_drivers(upstream)
+    stock = {d: f"WINVBE's {p}" for d, p in prebuilt_drivers(upstream).items()}
     for media in media_dirs:
-        problems += check(media, {**foreign, **stock})
+        problems += check(media, {**foreign, **stock, **firmware})
     build_root = os.path.dirname(os.path.abspath(media_dirs[0]))
     for d, dirs, _ in os.walk(build_root):
         problems += [f"{os.path.join(d, x)}: an msfiles directory in the build tree" for x in dirs
@@ -143,7 +180,8 @@ def main(argv):
     if problems:
         return 1
     print(f"check_media: {', '.join(media_dirs)}: only staged files, none of the {len(foreign)} Microsoft"
-          " files of WINVBE's repository by name or bytes, no driver with stock bitmaps, no msfiles")
+          " files of WINVBE's repository by name or bytes, no driver with stock bitmaps, no msfiles"
+          + (f", none of the {len(firmware)} firmware files by name or bytes" if extra else ""))
     return 0
 
 

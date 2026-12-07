@@ -23,8 +23,9 @@ def qemu_args(v, out):
     FLOPPY (A:), DISK (C:, raw; created with DISK_MB MiB if missing), DISK2 (D:), CDROM (an ISO on the
     secondary master, as PVE's ide2), VGA, MEM, CPU, ACCEL (tcg), OPTION_ROMS (comma-separated files
     for -option-rom), TABLET (1: a USB tablet on a PIIX3 UHCI controller, as qemu-server's `tablet: 1`
-    gives a pc machine), EXTRA (more arguments). Without FLOPPY but with SWAPS the floppy drive starts
-    empty (the scenario inserts the media), unless EXTRA already has one."""
+    gives a pc machine), AUDIO0 (AC97 or intel-hda: qemu-server's `audio0: device=<it>,driver=wav`,
+    audio0_args(), recorded into <out>/audio.wav), EXTRA (more arguments). Without FLOPPY but with SWAPS
+    the floppy drive starts empty (the scenario inserts the media), unless EXTRA already has one."""
     args = [v.get("QEMU", "qemu-system-x86_64"), "-machine", f"pc,accel={v.get('ACCEL', 'tcg')}",
             "-cpu", v.get("CPU", "pentium"), "-m", str(v.get("MEM", "32")), "-vga", v.get("VGA", "std"),
             "-nodefaults", "-boot", f"order={v.get('BOOT', 'ac')}", "-net", "none"]
@@ -44,9 +45,35 @@ def qemu_args(v, out):
         args += ["-drive", f"if=ide,index=2,media=cdrom,readonly=on,file={v['CDROM']}"]
     if v.get("TABLET", "0") not in ("", "0"):
         args += ["-device", "piix3-usb-uhci,id=uhci", "-device", "usb-tablet,id=tablet,bus=uhci.0,port=1"]
+    if v.get("AUDIO0"):
+        args += audio0_args(v["AUDIO0"], os.path.join(out, "audio.wav"))
     for rom in filter(None, v.get("OPTION_ROMS", "").split(",")):
         args += ["-option-rom", rom]
     return args + v.get("EXTRA", "").split()
+
+
+# qemu-server's audio0 devices for x86, and where it puts them on a pc machine (PVE/QemuServer/PCI.pm):
+# behind the second of the two PCI bridges it always adds (pci.1 at 00:1e, pci.2 at 00:1f), slot 0x0c
+AUDIO0_DEVICES = ("AC97", "intel-hda")
+
+
+def audio0_args(device, wav):
+    """The QEMU arguments of qemu-server's `audio0: device=<device>,driver=wav` on machine pc, for the
+    lab's own QEMU: its two PCI bridges, the device at pci.2 slot 0x0c (intel-hda with its two codecs,
+    hda-micro at cad 0 and hda-duplex at cad 1, as qemu-server adds them) and a wav audiodev writing to
+    `wav`. The guest sees the device behind a bridge (bus 2), as on PVE."""
+    if device not in AUDIO0_DEVICES:
+        raise ValueError(f"AUDIO0={device!r}: one of {', '.join(AUDIO0_DEVICES)}")
+    a = "wav-backend0"
+    args = ["-device", "pci-bridge,id=pci.1,chassis_nr=1,bus=pci.0,addr=0x1e",
+            "-device", "pci-bridge,id=pci.2,chassis_nr=2,bus=pci.0,addr=0x1f"]
+    if device == "AC97":
+        args += ["-device", f"AC97,id=audiodev0,bus=pci.2,addr=0xc,audiodev={a}"]
+    else:
+        args += ["-device", f"{device},id=audiodev0,bus=pci.2,addr=0xc",
+                 "-device", f"hda-micro,id=audiodev0-codec0,bus=audiodev0.0,cad=0,audiodev={a}",
+                 "-device", f"hda-duplex,id=audiodev0-codec1,bus=audiodev0.0,cad=1,audiodev={a}"]
+    return args + ["-audiodev", f"wav,id={a},path={wav.replace(',', ',,')}"]
 
 
 def swaps(v):

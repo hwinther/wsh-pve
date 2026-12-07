@@ -9,6 +9,7 @@ that SETUP.INF and WINNET.INF on Disk 1 and Disk 6 define.
 """
 import os
 import re
+import sys
 import time
 
 import _dos
@@ -152,18 +153,31 @@ def parse_mode(mode):
     return int(got[1]), int(got[2]), int(got[3]) if got[3] else None
 
 
+# The retro driver pack's floppies by the start of their file names (targets_dos.RETRO_DRIVERS)
+DRIVER_KEYS = ("winvbe", "winusb", "winaudio")
+
+
+def driver_key(volume):
+    """Which driver floppy of the retro driver pack a volume is, by its file name: winvbe-*.img ->
+    "winvbe", ...; ValueError for anything else."""
+    name = re.split(r"[/:]", volume.split(",")[0])[-1].lower()
+    for key in DRIVER_KEYS:
+        if name.startswith(key + "-"):
+            return key
+    raise ValueError(f"{volume}: not a floppy of the retro driver pack")
+
+
 def driver_command(volume, mode):
     """The DOS command that installs a driver floppy of the retro driver pack from A: (by the floppy's
-    name: winvbe-*.img or winusb-*.img), and a regex the command's file check must find afterwards.
-    WINVBE: INSTALL at the mode, unattended, for C:\\WINDOWS; WINUSB: INSTUSB for C:\\WINDOWS only,
-    without its sound driver (the profile has no USB sound device)."""
-    name = re.split(r"[/:]", volume.split(",")[0])[-1].lower()
-    if name.startswith("winvbe"):
+    name, driver_key()). WINVBE: INSTALL at the mode, unattended, for C:\\WINDOWS; WINUSB: INSTUSB
+    for C:\\WINDOWS only, without its sound driver (the profile has no USB sound device); WINAUDIO:
+    INSTAUD for C:\\WINDOWS only (WINAUDIO.SYS, WINSOUND.DRV as wave/midi/aux driver, SET BLASTER)."""
+    key = driver_key(volume)
+    if key == "winvbe":
         w, h, bpp = parse_mode(mode)
         return f"A:\\INSTALL /W:{w} /H:{h} /D:{bpp or 16} /DIR:{WINDIR}"
-    if name.startswith("winusb"):
-        return f"A:\\DOS\\INSTUSB /W:{WINDIR} /NOSOUND"
-    raise ValueError(f"{volume}: not a floppy of the retro driver pack")
+    return {"winusb": f"A:\\DOS\\INSTUSB /W:{WINDIR} /NOSOUND",
+            "winaudio": f"A:\\DOS\\INSTAUD /W:{WINDIR}"}[key]
 
 
 # What the installers leave: (command whose output is checked, regex), per driver
@@ -172,6 +186,8 @@ DRIVER_CHECKS = {
                (f"FIND /I \"Width\" {WINDIR}\\SYSTEM.INI", r"(?im)^Width=\d+\s*$")],
     "winusb": [(f"FIND /I \"mouse.drv\" {WINDIR}\\SYSTEM.INI", r"(?im)^mouse\.drv=winmouse\.drv\s*$"),
                ("FIND /I \"WINUSB.SYS\" C:\\CONFIG.SYS", r"(?im)^DEVICE=.*\\WINUSB\.SYS")],
+    "winaudio": [(f"FIND /I \"wave=\" {WINDIR}\\SYSTEM.INI", r"(?im)^wave=winsound\.drv\s*$"),
+                 ("FIND /I \"WINAUDIO.SYS\" C:\\CONFIG.SYS", r"(?im)^DEVICE=.*\\WINAUDIO\.SYS")],
 }
 
 
@@ -189,7 +205,7 @@ def install_drivers(m, swaps, mode, drive="floppy0", timeout=600):
         out = _dos.run(m, command, timeout=timeout)
         m.metrics.setdefault("drivers", {})[command] = out
         m.vga_snap(f"{command}")
-        key = "winvbe" if "INSTALL" in command else "winusb"
+        key = driver_key(vol)
         for check, rx in DRIVER_CHECKS[key]:
             _dos.run(m, "CLS")
             got = _dos.run(m, check)
@@ -197,6 +213,8 @@ def install_drivers(m, swaps, mode, drive="floppy0", timeout=600):
                 raise AssertionError(f"after {command}: {check} printed {got!r}, expected {rx!r}")
         if key == "winvbe":
             winvbe_settings(m, WINVBE_SETTINGS)
+        if key == "winaudio":
+            win_sounds(m, WIN_SOUNDS)
         m.log(f"{key} installed")
     m.change_medium(drive, "none")
 
@@ -224,6 +242,32 @@ def winvbe_settings(m, settings):
         if not re.search(rf"(?im)^\[\d+\]{k}={val}\s*$", got):
             raise AssertionError(f"SYSTEM.INI has no {k}={val} after the append: {got[-400:]!r}")
     m.metrics["winvbe_settings"] = dict(settings)
+
+
+# Windows' start and exit sounds, which the lab adds to WIN.INI after INSTAUD: the batch setup leaves WIN.INI
+# without a [sounds] section, and Windows then plays nothing when it starts or ends. The files are Windows'
+# own (C:\\WINDOWS); only these lines are the lab's.
+WIN_SOUNDS = {"SystemStart": "tada.wav,Windows Start", "SystemExit": "chimes.wav,Windows Exit"}
+
+
+def win_sounds(m, sounds):
+    """Append a [sounds] section with `sounds` to WIN.INI unless it has one (FIND), then check the lines are
+    there. Returns whether it appended."""
+    ini = f"{WINDIR}\\WIN.INI"
+    _dos.run(m, "CLS")
+    if re.search(r"(?im)^\[sounds\]\s*$", _dos.run(m, f"FIND /I \"[sounds]\" {ini}")):
+        m.log("WIN.INI has a [sounds] section: left alone")
+        return False
+    _dos.run(m, f"ECHO [sounds]>>{ini}")
+    for k, val in sounds.items():
+        _dos.run(m, f"ECHO {k}={val}>>{ini}")
+    _dos.run(m, "CLS")
+    got = _dos.run(m, f"FIND /I \"System\" {ini}")
+    for k, val in sounds.items():
+        if not re.search(rf"(?im)^{k}={re.escape(val)}\s*$", got):
+            raise AssertionError(f"WIN.INI has no {k}={val} after the append: {got[-400:]!r}")
+    m.metrics["win_sounds"] = dict(sounds)
+    return True
 
 
 # The Bochs DISPI registers of QEMU's std VGA (vendor 1234, device 1111) in its MMIO BAR (BAR 2, at
@@ -344,6 +388,93 @@ def pointer_check(m, size, settle=2.0):
         before = after
     m.metrics["pointer"] = found
     return found
+
+
+# --- WINAUDIO: what QEMU's wav audiodev recorded --------------------------------------------------------
+# wavcheck.py: next to lab.py in the lab image and the wsh-lab package, in e2e/audio in the repository
+for _d in (os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+           os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "audio")):
+    if os.path.isfile(os.path.join(_d, "wavcheck.py")) and _d not in sys.path:
+        sys.path.append(_d)
+
+WAV_HEADER = 44  # QEMU's wav backend: a 44-byte header, then 16-bit stereo frames (4 bytes)
+# AUDTEST TONE <hz>: 2 s of a sine, the left channel alone first, then both (WINAUDIO's src/tools/audtest.c)
+TONE_HZ = 1000
+TONE_S = (1.5, 2.6)
+# Windows' start sound (WIN.INI [sounds] SystemStart: TADA.WAV on Windows 3.1 and WfW 3.11): at least this
+# much sound between WIN and Program Manager
+START_SOUND_S = 0.5
+
+
+def wav_path(m, v):
+    """Where the guest's sound goes: the VM's recording on a PVE node (qemu-server's driver=wav, a fixed
+    path in its runtime directory), else <out>/audio.wav of the lab's own QEMU (_dos.qemu_args, AUDIO0)."""
+    if v.get("PVE_VMID"):
+        return f"/var/run/qemu-server/{v['PVE_VMID']}-audio0.wav"
+    return os.path.join(m.out, "audio.wav")
+
+
+def wav_mark(path):
+    """The recording's size now (bytes; 0 without a file): where the sound of what follows starts."""
+    try:
+        return os.path.getsize(path)
+    except OSError:
+        return 0
+
+
+def wav_segment(path, start, dest):
+    """Write what the recording got after `start` (a wav_mark()) to `dest`, with the recording's header
+    (its sizes stay 0, as QEMU leaves them: wavcheck reads to the end). Returns its seconds."""
+    with open(path, "rb") as f:
+        header = f.read(WAV_HEADER)
+        start = max(start, WAV_HEADER)
+        f.seek(WAV_HEADER + (start - WAV_HEADER) // 4 * 4)
+        data = f.read()
+    data = data[:len(data) // 4 * 4]
+    with open(dest, "wb") as f:
+        f.write(header[:4] + bytes(4) + header[8:40] + bytes(4) + data)
+    return len(data) / (44100 * 4)
+
+
+def sound_check(m, path, start, name, tone=None, min_sound_s=None):
+    """Analyse the recording from `start` on (wav_segment() into <out>/<name>.wav, wavcheck.analyse()):
+    with `tone` (Hz) it must hold that tone, lasting TONE_S; with `min_sound_s` at least that many
+    seconds of sound. Returns the analysis; raises AssertionError otherwise."""
+    import wavcheck
+
+    seg = os.path.join(m.out, f"{name}.wav")
+    secs = wav_segment(path, start, seg)
+    r = wavcheck.analyse(seg)
+    m.log(f"sound {name}: {secs:.1f} s recorded, {r['loud_s']} s of it loud, tones "
+          f"{[(t['freq_hz'], t['duration_s']) for t in r['tones']]}")
+    m.metrics.setdefault("sound", {})[name] = {"recorded_s": round(secs, 2), "loud_s": r["loud_s"],
+                                               "rms_dbfs": r["rms_dbfs"], "tones": r["tones"]}
+    if tone:
+        ok, reasons = wavcheck.check(r, expect=[tone], durations=TONE_S)
+        if not ok:
+            raise AssertionError(f"{name}: no {tone} Hz tone of {TONE_S[0]}-{TONE_S[1]} s in the recording: "
+                                 f"{'; '.join(reasons)}")
+    if min_sound_s is not None and r["loud_s"] < min_sound_s:
+        raise AssertionError(f"{name}: {r['loud_s']} s of sound in the recording, expected at least "
+                             f"{min_sound_s} s")
+    return r
+
+
+def audtest(m, path, timeout=120):
+    """WINAUDIO from DOS: AUDTEST must list a sound device, and AUDTEST TONE must put TONE_HZ for about
+    two seconds into the recording."""
+    _dos.run(m, "CLS")
+    out = _dos.run(m, f"{WINDIR}\\AUDTEST", timeout=timeout)
+    m.metrics["audtest"] = out
+    m.vga_snap("AUDTEST: the sound devices")
+    if not re.search(r"(?m)^\s*\d+: .*\d+ Hz", out):
+        raise AssertionError(f"AUDTEST lists no sound device:\n{out}")
+    _dos.run(m, "CLS")
+    start = wav_mark(path)
+    out = _dos.run(m, f"{WINDIR}\\AUDTEST TONE {TONE_HZ}", timeout=timeout)
+    m.vga_snap(f"AUDTEST TONE {TONE_HZ}")
+    time.sleep(1)  # the wav backend writes behind the guest
+    return sound_check(m, path, start, "audtest-tone", tone=TONE_HZ)
 
 
 def exit_windows(m, timeout=180):

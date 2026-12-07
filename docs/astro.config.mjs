@@ -28,7 +28,7 @@ export default defineConfig({
             { label: "3DFX / Mesa passthrough", slug: "guides/3dfx" },
             { label: "Guest operating systems", slug: "guides/operating-systems" },
             { label: "DOS", slug: "guides/dos" },
-            { label: "Windows 3.x modern display", slug: "guides/windows3-modern" },
+            { label: "Windows 3.x display, pointer, sound", slug: "guides/windows3-modern" },
             { label: "ReactOS", slug: "guides/reactos" },
             { label: "Dial-up modem", slug: "guides/dialup" },
             { label: "Retro net", slug: "guides/retronet" },

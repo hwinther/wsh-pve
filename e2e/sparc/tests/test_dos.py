@@ -48,7 +48,9 @@ class Targets(unittest.TestCase):
                 self.assertIn(p["cpu"], PVE_X86_CPUS)
                 self.assertLessEqual(int(p["memory"]), 64)  # HIMEM.SYS of DOS 6.22 handles 64 MB
                 # no USB tablet (DOS has no USB), except with the retro driver pack, whose WINUSB drives it
-                self.assertEqual((p["balloon"], p["tablet"]), (0, 1 if name.endswith("-modern") else 0))
+                self.assertEqual((p["balloon"], p["tablet"]), (0, 1 if name.endswith(("-modern", "-audio")) else 0))
+                # a sound device only with WINAUDIO, recorded by QEMU's wav backend for the check
+                self.assertEqual(p.get("audio0"), "device=intel-hda,driver=wav" if name.endswith("-audio") else None)
                 self.assertIn(p["net0"], PVE_NICS)
                 self.assertNotEqual(p["net0"], "ne2k_isa")  # qemu-server puts it on the PCI bus: no start
                 self.assertTrue(p["boot"].startswith("order=floppy0;"))
@@ -363,6 +365,9 @@ class Idle(unittest.TestCase):
     def test_checks_idle(self):
         for name, t in targets_dos.TARGETS.items():
             with self.subTest(target=name):
+                if name.endswith("-audio"):  # WINAUDIO polls its core: the host CPU use is recorded only
+                    self.assertEqual((t["check"]["vars"]["IDLE_BELOW"], t["check"]["vars"]["WIN_IDLE_BELOW"]), ("", ""))
+                    continue
                 self.assertLess(float(t["check"]["vars"]["IDLE_BELOW"]), 50)
 
 

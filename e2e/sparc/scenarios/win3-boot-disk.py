@@ -16,9 +16,16 @@ absolute positions on the USB tablet (QMP input-send-event) while Program Manage
 the screenshots must show Windows' pointer at each position sent (_win3.pointer_check(): WINUSB's
 WINMOUSE.DRV takes the tablet's position).
 
+With WINAUDIO (the `-audio` targets, SOUND=yes and a sound device recorded by QEMU's wav backend: PVE's
+`audio0: ...,driver=wav`, or AUDIO0 with the lab's own QEMU) WINAUDIO's AUDTEST must list the device
+in DOS and AUDTEST TONE must put two seconds of 1000 Hz into the recording, and Windows' start sound
+(WINSOUND.DRV) must be in what the recording got between WIN and Program Manager (_win3.audtest(),
+sound_check()).
+
 Variables: those of dos-boot-disk.py, PROGMAN ("Program Manager"), WIN_TIMEOUT (seconds from WIN to
 Program Manager; 600), WIN_IDLE_BELOW (percent of a core; empty: not checked), WIN_SIZE (WIDTHxHEIGHT;
-640x480: Windows' VGA driver), WIN_BPP (empty: not checked), POINTER (tablet; empty: not checked).
+640x480: Windows' VGA driver), WIN_BPP (empty: not checked), POINTER (tablet; empty: not checked),
+SOUND (yes; empty: not checked).
 """
 import os
 import re
@@ -31,7 +38,8 @@ import lab
 dos_boot_disk = lab.load_scenario(os.path.join(os.path.dirname(os.path.abspath(__file__)), "dos-boot-disk.py"))
 
 DEFAULTS = {**dos_boot_disk.DEFAULTS, "VERSION": r"MS-DOS Version 6\.22", "PROGMAN": r"Program\s*Manager",
-            "WIN_TIMEOUT": "600", "WIN_IDLE_BELOW": "", "WIN_SIZE": "640x480", "WIN_BPP": "", "POINTER": ""}
+            "WIN_TIMEOUT": "600", "WIN_IDLE_BELOW": "", "WIN_SIZE": "640x480", "WIN_BPP": "", "POINTER": "",
+            "SOUND": ""}
 
 
 def qemu_args(v, out):
@@ -42,10 +50,14 @@ def run(m, v):
     dos_boot_disk.run(m, v)
     if "cpu_pct" in m.metrics:
         m.metrics["dos_cpu_pct"] = m.metrics["cpu_pct"]
+    wav = _win3.wav_path(m, v) if v["SOUND"] == "yes" else None
+    if wav:
+        _win3.audtest(m, wav)
     _dos.run(m, "CLS")
     _dos.run(m, f"IF EXIST {_win3.PROBE_OUT} DEL {_win3.PROBE_OUT}")
     command = f"WIN {_win3.PROBE}"
     _dos.type_text(m, command)
+    start = _win3.wav_mark(wav) if wav else 0
     _dos.type_text(m, "\n")
     t0 = time.time()
     m.log(f"typed {command}")
@@ -78,6 +90,8 @@ def run(m, v):
     m.metrics["windows_start_s"] = round(time.time() - t0)
     step = m.snap("Windows: Program Manager", fb=True, term=False)
     m.fb_check(step.get("fb_png") or m.screendump("progman"), (w, h))
+    if wav:
+        _win3.sound_check(m, wav, start, "windows-start", min_sound_s=_win3.START_SOUND_S)
     if float(v["IDLE"] or 0):
         pct = m.cpu_use(float(v["IDLE"]), below=v["WIN_IDLE_BELOW"] or None)
         m.metrics["windows_cpu_pct"] = round(pct, 1)

@@ -264,7 +264,7 @@ merged; what is left of them is item 2 under "Next".
      SETUPs the VGA text reader can answer; Windows 2.03 (Tandon OEM) needs 360K and 1.2 MB 5.25"
      images in the 1.44 MB drive, not tried. Windows 3.x on top of `msdos622` is done (`wfw311`,
      `win31`); left there: the network (WfW with an NE2000 driver on `ne2k_pci`, or `rtl8139` with
-     the drivers CD's `WFW311` driver), sound (SB16), KVM instead of TCG. SVGA through a VBE driver
+     the drivers CD's `WFW311` driver), KVM instead of TCG. SVGA through a VBE driver
      is in progress: the retro driver pack (`retro-drivers/`, `make retro-drivers`) builds ages2001's
      GPL-3.0 WINVBE (VBE / Bochs DISPI display driver) and WINUSB (USB stack; `WINMOUSE.DRV` takes the
      USB tablet's absolute position) from pinned commits into two floppies with no Microsoft file on
@@ -272,9 +272,19 @@ merged; what is left of them is item 2 under "Next".
      1024x768x16 (screenshot and DISPI registers) and the pointer (QMP `input-send-event`): both pass
      from the stored disks in the lab's own QEMU (reproducible floppies; WINVBE needs `VddMode=1` on
      QEMU for full-screen MS-DOS boxes, which the first boot sets); guide
-     [Windows 3.x with a modern display and pointer](docs/src/content/docs/guides/windows3-modern.md).
+     [Windows 3.x with a modern display, pointer and sound](docs/src/content/docs/guides/windows3-modern.md).
      The floppies and their source tarballs are assets of the `media` release, and the weekly
-     matrix installs both targets. Left: a full `lab.py install win31-modern --check` through PVE; a CI job that rebuilds the pack and compares it with the pins (as `msdos400.yml`
+     matrix installs both targets. Sound: the pack's third floppy is WINAUDIO (GPL-3.0, HD Audio /
+     AC'97, `WINSOUND.DRV`, Sound Blaster emulation for DOS), built without the DSP firmware in its
+     `src/firmware` (`check_media.py` rejects its names and bytes), and `win31-audio` /
+     `wfw311-audio` add qemu-server's `audio0: device=intel-hda,driver=wav`, run `INSTAUD`, and check
+     `AUDTEST TONE 1000` in DOS and Windows' start sound in the wav recording: both pass from the
+     stored disks in the lab's own QEMU. The WINAUDIO floppy and its source tarball are in the
+     `media` release and the targets are in the weekly matrix. Left there: a run on PVE with
+     `driver=wav`; `AC97`; the Sound Blaster emulation with a DOS game; WINAUDIO's CPU use (38-53% of a
+     core at the DOS prompt under TCG, 37-57% in Windows with the emulation on; the `-audio` checks
+     record it without a limit). WINDISK (32-bit disk access) was evaluated and left out: on the lab's
+     VM it skips the BIOS's IDE disk, and on AHCI no FastDisk use showed (the guide, "WINDISK"). Left: a full `lab.py install win31-modern --check` through PVE; a CI job that rebuilds the pack and compares it with the pins (as `msdos400.yml`
      does); Windows 9x with WINVBE (its 9x package needs a Mesa 7.8.2 build for the OpenGL DLLs) and
      WINUSB's 9x files (a third floppy or a CD); an `OEMSETUP.INF` for Windows' own Setup that names
      no Microsoft file; Windows 1.x/2.x targets with WINVBE's `WIN1X`/`WIN2X` drivers. Next after it

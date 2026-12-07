@@ -249,13 +249,14 @@ openbios-sparc32:
 		warn_extra_missing openbios-sparc64 "openbios-sparc64 failed to build, pve-qemu keeps QEMU's image"; \
 	fi
 
-# The retro driver pack for Windows 1.x-3.x guests: WINVBE (VBE / Bochs DISPI display driver) and WINUSB
-# (USB stack, absolute pointer on a USB tablet) built from the commits pinned in retro-drivers/upstream.env,
-# as two 1.44 MB floppies, their source tarballs, SHA256SUMS and CONTENTS.txt in build/retro-drivers.
+# The retro driver pack for DOS and Windows 1.x-3.x guests: WINVBE (VBE / Bochs DISPI display driver), WINUSB
+# (USB stack, absolute pointer on a USB tablet) and WINAUDIO (HD Audio / AC'97 sound) built from the commits
+# pinned in retro-drivers/upstream.env, as three 1.44 MB floppies, their source tarballs, SHA256SUMS and
+# CONTENTS.txt in build/retro-drivers.
 # No Microsoft file goes in (retro-drivers/check_media.py). Not part of the packages: lab media.
 .PHONY: retro-drivers
 retro-drivers:
-	$(Q)$(ECHO) "INFO: Building the retro driver pack (WINVBE, WINUSB)"; 	mkdir -p build/retro-drivers; 	rm -f build/retro-drivers/*; 	$(DOCKER) build --output type=local,dest=build/retro-drivers -f retro-drivers/Dockerfile retro-drivers
+	$(Q)$(ECHO) "INFO: Building the retro driver pack (WINVBE, WINUSB, WINAUDIO)"; 	mkdir -p build/retro-drivers; 	rm -f build/retro-drivers/*; 	$(DOCKER) build --output type=local,dest=build/retro-drivers -f retro-drivers/Dockerfile retro-drivers
 
 .PHONY: pve-qemu-bundle
 pve-qemu-bundle: restore-sparc openbios-sparc32 pve-qemu-3dfx pve-qemu
@@ -764,7 +765,7 @@ help:
 	@echo "  restore-pve-qemu:        Restore pve-qemu to current head"
 	@echo "  restore-sparc:           Restore SPARC submodule"
 	@echo "  openbios-sparc32:        Build openbios-sparc32 and openbios-sparc64 with the patches in openbios/"
-	@echo "  retro-drivers:           Build the WINVBE and WINUSB floppies for Windows 3.x guests into build/retro-drivers"
+	@echo "  retro-drivers:           Build the WINVBE, WINUSB and WINAUDIO floppies for Windows 3.x guests into build/retro-drivers"
 	@echo "  apply-patches:           Apply patches to submodules"
 	@echo "  unapply-patches:         Remove patches from submodules"
 	@echo "  update-patches:          Update patch files from submodule changes"

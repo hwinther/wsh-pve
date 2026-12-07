@@ -1,12 +1,13 @@
 #!/bin/sh
-# Build the retro driver pack inside retro-drivers/Dockerfile's image: WINVBE and WINUSB from the
-# pinned commits (upstream.env, cloned to /upstream/winvbe and /upstream/winusb), staged into one
-# directory tree per floppy, checked (check_media.py), and written to OUT:
+# Build the retro driver pack inside retro-drivers/Dockerfile's image: WINVBE, WINUSB and WINAUDIO from
+# the pinned commits (upstream.env, cloned to /upstream/<name>), staged into one directory tree per
+# floppy, checked (check_media.py), and written to OUT:
 #
 #   winvbe-<commit7>.img          1.44 MB FAT12: INSTALL.EXE, WIN31\, WIN30\, WIN2X\, WIN1X\, texts
 #   winusb-<commit7>.img          1.44 MB FAT12: DOS\ (INSTUSB.EXE, WINUSB.SYS ...), WIN3X\, texts
-#   winvbe-<commit7>-src.tar.gz   the corresponding source of the first (the commit's SRC/ and
-#   winusb-<commit7>-src.tar.gz   licence files, or src/ and the manuals, plus these build files)
+#   winaudio-<commit7>.img        1.44 MB FAT12: DOS\ (INSTAUD.EXE, WINAUDIO.SYS ...), WIN3X\, texts
+#   <name>-<commit7>-src.tar.gz   the corresponding source of each (the commit's SRC/ and licence
+#                                 files, or src/ and the manuals, plus these build files)
 #   SHA256SUMS, CONTENTS.txt      checksums; every file on each floppy with its size and sha256
 #
 # Usage (in the image): WATCOM=/opt/watcom sh /retro/build.sh /out
@@ -20,6 +21,7 @@ R=/retro
 export WATCOM TZ=UTC MTOOLS_SKIP_CHECK=1 MTOOLS_NO_VFAT=1
 VBE=$(printf %.7s "$WINVBE_COMMIT")
 USB=$(printf %.7s "$WINUSB_COMMIT")
+AUD=$(printf %.7s "$WINAUDIO_COMMIT")
 W=/work
 rm -rf "$W"
 mkdir -p "$W" "$OUT"
@@ -35,12 +37,22 @@ git -C /upstream/winvbe archive --format=tar --prefix=winvbe/ "$WINVBE_COMMIT" -
     | tar -x -C "$W"
 WINUSB_PATHS="LICENSE README.md MANUAL.md src"
 git -C /upstream/winusb archive --format=tar --prefix=winusb/ "$WINUSB_COMMIT" -- $WINUSB_PATHS | tar -x -C "$W"
+# WINAUDIO: src/ and the documentation, without src/firmware (Intel and Sound Open Firmware DSP and
+# SoundWire codec binaries under their own licences, which only its Windows 9x package carries)
+WINAUDIO_PATHS="LICENSE README.md MANUAL.md src"
+WINAUDIO_EXCLUDE=":(exclude)src/firmware"
+git -C /upstream/winaudio archive --format=tar --prefix=winaudio/ "$WINAUDIO_COMMIT" -- $WINAUDIO_PATHS $WINAUDIO_EXCLUDE \
+    | tar -x -C "$W"
 for d in WIN1X WIN2X WIN30 WIN31 WIN9X NT NONPNP msfiles SRC/msfiles; do
     if [ -e "$W/winvbe/$d" ]; then
         echo "build.sh: $W/winvbe/$d exists: the build must never see WINVBE's Microsoft files" >&2
         exit 1
     fi
 done
+if [ -e "$W/winaudio/src/firmware" ]; then
+    echo "build.sh: $W/winaudio/src/firmware exists: the firmware binaries never enter the build" >&2
+    exit 1
+fi
 
 # --- WINVBE: the Windows 1.x-3.x drivers, settings program, DOS installer, VxD and fonts ---------
 # Without msfiles/stock, tools/stockres.py gives the drivers WINVBE's own artwork (SRC/res).
@@ -59,6 +71,15 @@ done
 (
     cd "$W/winusb/src"
     OBJ="$W/winusb/obj" OUT="$W/winusb/bin" bash ./build.sh
+)
+
+# --- WINAUDIO: the same build.sh as WINUSB's (the WINDRV packages share it) ---------------------------
+# WINAUDIO's layout file lists WINDRVFW (the firmware directory) for WIN9X; without src/firmware it isn't
+# made, and oslayout.py fails on a missing entry: the line goes, in the build tree only.
+(
+    cd "$W/winaudio/src"
+    sed -i '/^WINDRVFW[[:space:]]/d' bin-layout.txt
+    OBJ="$W/winaudio/obj" OUT="$W/winaudio/bin" bash ./build.sh
 )
 
 # --- staging ---------------------------------------------------------------------------------------
@@ -110,6 +131,18 @@ crlf "$W/winusb/README.md" | text "$U" DOS/README.TXT
 crlf "$W/winusb/MANUAL.md" | text "$U" DOS/MANUAL.TXT
 crlf "$W/winusb/LICENSE" | text "$U" COPYING.TXT
 
+# WINAUDIO: DOS\ and WIN3X\ as in its own bin/ (INSTAUD takes the Windows files from the WIN3X folder
+# next to DOS), the manual also as WIN3X\WINAUDIO.TXT (the "Read Me" item of its Program Manager
+# group); not WIN9X\
+A="$W/media-winaudio"
+B="$W/winaudio/bin"
+for f in $(ls "$B/DOS" | sort); do put "$B/DOS/$f" "$A" "DOS/$f"; done
+for f in $(ls "$B/WIN3X" | sort); do put "$B/WIN3X/$f" "$A" "WIN3X/$f"; done
+crlf "$W/winaudio/README.md" | text "$A" DOS/README.TXT
+crlf "$W/winaudio/MANUAL.md" | text "$A" DOS/MANUAL.TXT
+crlf "$W/winaudio/MANUAL.md" | text "$A" WIN3X/WINAUDIO.TXT
+crlf "$W/winaudio/LICENSE" | text "$A" COPYING.TXT
+
 # --- the texts of this pack ------------------------------------------------------------------------
 OWB=$(echo "$OW_URL" | sed -n 's|.*/download/\([^/]*\)/.*|\1|p')
 TOOLS="Open Watcom v2 ($OWB, sha256 $OW_SHA256), $(nasm -v | head -1),
@@ -137,6 +170,8 @@ src_text WINVBE "$WINVBE_VERSION" "$WINVBE_URL" "$WINVBE_COMMIT" "SRC/ directory
     "winvbe-$VBE-src.tar.gz" | text "$V" SOURCES.TXT
 src_text WINUSB "$WINUSB_VERSION" "$WINUSB_URL" "$WINUSB_COMMIT" "src/ directory and documentation" \
     "winusb-$USB-src.tar.gz" | text "$U" SOURCES.TXT
+src_text WINAUDIO "$WINAUDIO_VERSION" "$WINAUDIO_URL" "$WINAUDIO_COMMIT" \
+    "src/ directory (without src/firmware) and documentation" "winaudio-$AUD-src.tar.gz" | text "$A" SOURCES.TXT
 
 text "$V" README.TXT <<EOF
 WINVBE $WINVBE_VERSION: VESA BIOS Extensions display driver for Windows 1.x to 3.11
@@ -179,10 +214,31 @@ Windows 95/98/ME (WIN9X folder of WINUSB's own release) are not on this disk.
 Licence: COPYING.TXT (GPL-3.0). Source: SOURCES.TXT.
 EOF
 
+text "$A" README.TXT <<EOF
+WINAUDIO $WINAUDIO_VERSION: sound driver for DOS and Windows 3.x (HD Audio, AC'97, Ensoniq AudioPCI:
+QEMU's intel-hda, AC97 and ES1370), from wsh-pve's retro driver pack: wave playback and recording, a
+General MIDI synthesizer and a mixer in Windows (WINSOUND.DRV, WINMIX.EXE), and a Sound Blaster 16
+emulation for DOS programs, in plain DOS and in MS-DOS boxes of Windows 3.x.
+
+From DOS (Windows not running):
+
+    A:\\DOS\\INSTAUD /W:C:\\WINDOWS
+
+copies the files into C:\\WINDOWS, adds WINAUDIO.SYS to CONFIG.SYS (after HIMEM.SYS), sets
+wave=, midi= and aux=winsound.drv in SYSTEM.INI and SET BLASTER in AUTOEXEC.BAT; restart the
+computer. A:\\DOS\\AUDTEST lists the sound devices, AUDTEST TONE plays a test tone. UNINAUD
+removes it. Options and details: DOS\\MANUAL.TXT.
+
+Not on this disk: the Windows 95/98/ME files (WIN9X folder of WINAUDIO's own release) and the
+Intel audio DSP firmware (WINDRVFW), which only notebooks with an Intel audio DSP need.
+
+Licence: COPYING.TXT (GPL-3.0). Source: SOURCES.TXT.
+EOF
+
 # --- the build date out of the version resources -----------------------------------------------------
 # Open Watcom's wrc writes the time of the build into VS_FIXEDFILEINFO's dwFileDateMS/LS (WINVBE.DRV
 # for Windows 3.1): set it to 0, as Microsoft's rc leaves it, so the same inputs give the same bytes.
-python3 - "$V" "$U" <<'EOF'
+python3 - "$V" "$U" "$A" <<'EOF'
 import os, struct, sys
 SIG = struct.pack("<I", 0xFEEF04BD)
 for root in sys.argv[1:]:
@@ -199,10 +255,12 @@ for root in sys.argv[1:]:
 EOF
 
 # --- check, then the floppies and the sources -----------------------------------------------------
-python3 "$R/check_media.py" --upstream /upstream/winvbe "$V" "$U"
+python3 "$R/check_media.py" --upstream /upstream/winvbe --foreign /upstream/winaudio/src/firmware \
+    --foreign /upstream/winaudio/bin/WIN9X/WINDRVFW "$V" "$U" "$A"
 
 EPOCH_VBE=$(git -C /upstream/winvbe show -s --format=%ct "$WINVBE_COMMIT")
 EPOCH_USB=$(git -C /upstream/winusb show -s --format=%ct "$WINUSB_COMMIT")
+EPOCH_AUD=$(git -C /upstream/winaudio show -s --format=%ct "$WINAUDIO_COMMIT")
 floppy() {  # floppy <image> <label> <serial> <tree> <epoch>
     img=$1; rm -f "$img"
     find "$4" -exec touch -h -d "@$5" {} +
@@ -216,6 +274,7 @@ floppy() {  # floppy <image> <label> <serial> <tree> <epoch>
 }
 floppy "$OUT/winvbe-$VBE.img" "WINVBE${WINVBE_VERSION%%.*}${WINVBE_VERSION#*.}" 57564245 "$V" "$EPOCH_VBE"
 floppy "$OUT/winusb-$USB.img" "WINUSB${WINUSB_VERSION%%.*}${WINUSB_VERSION#*.}" 57555342 "$U" "$EPOCH_USB"
+floppy "$OUT/winaudio-$AUD.img" "WINAUD${WINAUDIO_VERSION%%.*}${WINAUDIO_VERSION#*.}" 57415544 "$A" "$EPOCH_AUD"
 
 srctar() {  # srctar <out.tar.gz> <prefix> <repo> <commit> <epoch> <paths...>
     out=$1 prefix=$2 repo=$3 commit=$4 epoch=$5; shift 5
@@ -228,7 +287,14 @@ srctar() {  # srctar <out.tar.gz> <prefix> <repo> <commit> <epoch> <paths...>
 srctar "$OUT/winvbe-$VBE-src.tar.gz" "winvbe-$VBE" /upstream/winvbe "$WINVBE_COMMIT" "$EPOCH_VBE" \
     $WINVBE_PATHS $WINVBE_EXCLUDE
 srctar "$OUT/winusb-$USB-src.tar.gz" "winusb-$USB" /upstream/winusb "$WINUSB_COMMIT" "$EPOCH_USB" $WINUSB_PATHS
+srctar "$OUT/winaudio-$AUD-src.tar.gz" "winaudio-$AUD" /upstream/winaudio "$WINAUDIO_COMMIT" "$EPOCH_AUD" \
+    $WINAUDIO_PATHS $WINAUDIO_EXCLUDE
+if tar -tzf "$OUT/winaudio-$AUD-src.tar.gz" | grep -q "^winaudio-$AUD/src/firmware"; then
+    echo "build.sh: winaudio-$AUD-src.tar.gz has src/firmware" >&2
+    exit 1
+fi
 
-python3 "$R/check_media.py" --list "$OUT/winvbe-$VBE.img" "$OUT/winusb-$USB.img" > "$OUT/CONTENTS.txt"
-(cd "$OUT" && sha256sum winvbe-$VBE.img winusb-$USB.img winvbe-$VBE-src.tar.gz winusb-$USB-src.tar.gz > SHA256SUMS)
+IMGS="winvbe-$VBE.img winusb-$USB.img winaudio-$AUD.img"
+python3 "$R/check_media.py" --list $(for i in $IMGS; do echo "$OUT/$i"; done) > "$OUT/CONTENTS.txt"
+(cd "$OUT" && sha256sum $IMGS winvbe-$VBE-src.tar.gz winusb-$USB-src.tar.gz winaudio-$AUD-src.tar.gz > SHA256SUMS)
 cat "$OUT/CONTENTS.txt" "$OUT/SHA256SUMS"

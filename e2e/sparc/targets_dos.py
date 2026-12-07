@@ -246,22 +246,25 @@ TARGETS["win31"] = _windows3(
     6, 15, {"date": "2026-11-28", "packages": PACKAGES_2026_11_28, "with": "--check"})
 
 # The retro driver pack (retro-drivers/: built from source at the commits of retro-drivers/upstream.env,
-# GPL-3.0, no Microsoft file on it): WINVBE, the VBE / Bochs DISPI display driver, and WINUSB, the USB
-# stack whose WINMOUSE.DRV takes a USB tablet's absolute position, each on a 1.44 MB floppy that comes
-# out the same byte for byte (`make retro-drivers`; the DOS guide, "Windows 3.x with a modern display
-# and pointer"). Published as assets of this repository's `media` release ("url", next to their source
-# tarballs), from where pve_matrix.py and fetch_media.py take them when the lab's floppy directory
-# doesn't have them. The sha256 values are build/retro-drivers/SHA256SUMS of `make retro-drivers`
+# GPL-3.0, no Microsoft file on it): WINVBE, the VBE / Bochs DISPI display driver, WINUSB, the USB
+# stack whose WINMOUSE.DRV takes a USB tablet's absolute position, and WINAUDIO, the HD Audio / AC'97
+# sound driver, each on a 1.44 MB floppy that comes out the same byte for byte (`make retro-drivers`;
+# the DOS guide, "Windows 3.x with a modern display, pointer and sound"). Published as assets of this
+# repository's `media` release ("url", next to their source tarballs), from where pve_matrix.py and
+# fetch_media.py take them when the lab's floppy directory doesn't have them. The sha256 values are build/retro-drivers/SHA256SUMS of `make retro-drivers`
 # (the same in three builds, one without the Docker cache).
 RETRO_DRIVERS = {
     "winvbe": {"name": "winvbe-aca0a2c.img", "version": "1.3", "commit": "aca0a2c602f393c73e80c328ceea1a1f67ceda41",
                "sha256": "206b8a9d0accf30375b8091a2cfa07c9b901be348c6075657bdef89c6eb3858d"},
     "winusb": {"name": "winusb-931b07f.img", "version": "1.2", "commit": "931b07fed072d1234be0c9c70c0760d43a746722",
                "sha256": "91d025391f678de2a6ded7d2df172a12d6dfb022dedd9e9c404625e5983270ad"},
+    "winaudio": {"name": "winaudio-458786f.img", "version": "1.2", "commit": "458786f17a5b14663024793e09d912e65e3c7b85",
+                 "sha256": "75b4b1a89e33892b8e68588912e29fd16d45df14cfc9693cfc474d5be15b3537"},
 }
 _MEDIA_RELEASE = "https://github.com/hwinther/wsh-pve/releases/download/media/"
 for _key, _title in (("winvbe", "WINVBE {v} display driver for Windows 1.x-3.x (from source, 1.44 MB)"),
-                     ("winusb", "WINUSB {v} USB stack and tablet mouse driver for DOS, Windows 1.x-3.x (from source, 1.44 MB)")):
+                     ("winusb", "WINUSB {v} USB stack and tablet mouse driver for DOS, Windows 1.x-3.x (from source, 1.44 MB)"),
+                     ("winaudio", "WINAUDIO {v} HD Audio / AC'97 sound driver for DOS, Windows 3.x (from source, 1.44 MB)")):
     _d = RETRO_DRIVERS[_key]
     MEDIA[_d["name"]] = {"title": _title.format(v=_d["version"]), "content": "floppy", "size": 1474560,
                          "sha256": _d["sha256"], "url": _MEDIA_RELEASE + _d["name"], "lab": _d["name"],
@@ -303,6 +306,40 @@ TARGETS["wfw311-modern"] = _windows3_modern(
 TARGETS["win31-modern"] = _windows3_modern(
     "win31", "Windows 3.1 on MS-DOS 6.22, WINVBE 1024x768x16 and WINUSB tablet (i440fx, std VGA, USB)",
     22, None)
+
+# Windows 3.x with sound: the -modern profile plus qemu-server's HD Audio device (intel-hda with its
+# hda-micro and hda-duplex codecs, behind the second PCI bridge), recorded by QEMU's wav backend
+# (driver=wav: /var/run/qemu-server/<vmid>-audio0.wav on the node, which the check reads; the docs'
+# audiodev reference).
+X86_WIN3_AUDIO = {**X86_WIN3_MODERN, "audio0": "device=intel-hda,driver=wav"}
+
+
+def _windows3_audio(flavour, title, minutes, tested):
+    """A Windows 3.x target as _windows3_modern() makes it, on X86_WIN3_AUDIO, with WINAUDIO too: the
+    first boot also inserts its floppy and runs INSTAUD for C:\\WINDOWS (the restart loads
+    WINAUDIO.SYS); the check also plays WINAUDIO's test tone from DOS and expects it, and Windows'
+    start sound, in the recording (scenarios/_win3.py, audtest(), sound_check()). The idle checks
+    record the host CPU use but have no limit: WINAUDIO polls its core from the timer in DOS, switching
+    to protected mode each time (38-53% of a core under TCG, with /NOSB or /NOV86 as well), and with
+    its Sound Blaster emulation on (INSTAUD's default) Program Manager took 37-57% too (6% with
+    WINAUDIO.SYS /NOSB or /NOV86)."""
+    t = _windows3_modern(flavour, title, minutes, tested)
+    name = RETRO_DRIVERS["winaudio"]["name"]
+    t.update({
+        "profile": dict(X86_WIN3_AUDIO),
+        "media": list(t["media"]) + [{"name": name, "drive": "floppy0", "at": "firstboot"}],
+        "firstboot": {**t["firstboot"], "vars": {**t["firstboot"]["vars"],
+                                                 "DRIVERS": f"{t['firstboot']['vars']['DRIVERS']} {name}"}},
+        "check": {**t["check"], "vars": {**t["check"]["vars"], "SOUND": "yes", "IDLE_BELOW": "",
+                                         "WIN_IDLE_BELOW": ""}},
+    })
+    return t
+
+
+TARGETS["wfw311-audio"] = _windows3_audio(
+    "wfw311", "WfW 3.11 on MS-DOS 6.22 with WINVBE, WINUSB and WINAUDIO (HD Audio, recorded)", 26, None)
+TARGETS["win31-audio"] = _windows3_audio(
+    "win31", "Windows 3.1 on MS-DOS 6.22 with WINVBE, WINUSB and WINAUDIO (HD Audio, recorded)", 24, None)
 
 
 def _msdos(title, media, install, firstboot, check, minutes, tested, disk=1, profile=None, cdrom=False):
