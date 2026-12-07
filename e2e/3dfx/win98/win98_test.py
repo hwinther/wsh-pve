@@ -37,6 +37,12 @@ checks its own parts by reading them back ("CHECK part=<name> PASS"), prints the
 the probes of its held frame ("PROBE x y rrggbb"), which the harness checks in the console instead
 of the test scene's; such a test passes when all three parts passed too.
 
+The LFB tests are optional as well (--tests glide2-lfb, glide3-lfb; never in "auto"):
+glidetst.exe with "lfb" draws the LFB scene of packages/wsh-openglide/tests/lfb2d.h, 2D parts
+written into the frame buffer around a clip window the ways a game's menu writes its panels and
+bitmaps, and prints that scene's probes ("PROBE x y rrggbb"), which the harness checks in the
+console instead of the test scene's, as for the demo.
+
 With --pve VMID the harness runs on a PVE node (the e2e PVE container: e2e/3dfx/win98-test.sh --pve)
 and PVE starts the VM instead: `qm create` with the same devices (`cpu: pentium3`, `scsihw: lsi`,
 `vga: std,mesa=1`, with --display egl also `mesa-display=egl-headless`, an rtl8139 NIC, AC97, the
@@ -84,6 +90,9 @@ TESTS = {
     "demo-glide2": ("DEMOG2", "WSHDEMO.EXE", "-api glide2 -tag DEMOG2"),
     "demo-glide3": ("DEMOG3", "WSHDEMO.EXE", "-api glide3 -tag DEMOG3"),
     "demo-opengl": ("DEMOGL", "WSHDEMO.EXE", "-api opengl -tag DEMOGL"),
+    # the LFB scene (2D over 3D, lfb2d.h: glidetst.exe lfb), optional: --tests glide2-lfb,glide3-lfb
+    "glide2-lfb": ("GLFB2", "GLIDETST.EXE", "lfb"),
+    "glide3-lfb": ("GLFB3", "GLIDETST.EXE", "glide3 lfb"),
     # SoftGPU over qemu-3dfx (--softgpu, softgpu.py), optional: Direct3D 9 and 8 and DirectDraw 7 /
     # Direct3D 7 through WineD3D (WINED9.DLL, WINED8.DLL, WINEDD.DLL), OpenGL through Windows'
     # OPENGL32.DLL and the ICD qmfxgl32.dll; from C:\WIN3DFX\SG (softgpu.GUEST_DIR)
@@ -103,7 +112,8 @@ DRIVERS = {
     "opengl32.dll": "WIN3DFX",
 }
 STARTUP = "WINDOWS/Start Menu/Programs/StartUp"
-LINE_RE = re.compile(r"^(W3DRUN|GLIDE2|GLIDE3|OPENGL|GLCTX|DEMOG2|DEMOG3|DEMOGL|D3D9|D3D8|DDRAW7|GLICD): (.*)$")
+LINE_RE = re.compile(r"^(W3DRUN|GLIDE2|GLIDE3|GLFB2|GLFB3|OPENGL|GLCTX|DEMOG2|DEMOG3|DEMOGL|D3D9|D3D8|DDRAW7|GLICD): "
+                     r"(.*)$")
 
 
 def log(msg):
@@ -429,6 +439,15 @@ def is_softgpu(test):
     return test.startswith("softgpu-")
 
 
+def is_lfb(test):
+    return test.endswith("-lfb")
+
+
+def own_probes(test):
+    """The program prints the probes of its frame (PROBE x y rrggbb): the demo, the LFB scene."""
+    return is_demo(test) or is_lfb(test)
+
+
 def run_list(tests, hold, bench, timeout, delay, stay=False, gap=8, demo_bench=300):
     """RUN.TXT for w3drun.exe (CR LF lines): a pause of gap seconds between the programs, for the
     check that the console shows Windows again."""
@@ -565,7 +584,7 @@ def select_tests(spec, display, binary):
     if spec != "auto":
         return [t.strip() for t in spec.split(",") if t.strip()]
     if display == "sdl":
-        return [t for t in TESTS if not is_demo(t) and not is_softgpu(t)]
+        return [t for t in TESTS if not is_demo(t) and not is_softgpu(t) and not is_lfb(t)]
     tests = []
     if GLIDE_OFFSCREEN_MARK in binary:
         tests += ["glide2", "glide3"]
@@ -881,10 +900,11 @@ def frame_check(args, scene, mon, priv, name):
 
 
 def demo_frame_check(args, mon, priv, name, probes):
-    """The demo's held frame: the probes it printed for it ("PROBE x y rrggbb", in 640x480), in the
-    console (an SDL window shows the frame scaled to the window)."""
+    """The held frame of a program that prints its own probes (the demo, the LFB scene): those probes
+    ("PROBE x y rrggbb", in 640x480), in the console (an SDL window shows the frame scaled to the
+    window)."""
     if not probes:
-        return {"ok": False, "error": "the demo printed no probes"}
+        return {"ok": False, "error": "the program printed no probes"}
     img = capture(args, mon, os.path.join(priv, f"{name}-frame.ppm"))
     if not img:
         return {"ok": False, "error": "no capture"}
@@ -1162,7 +1182,7 @@ def run_vm(args, scene, raw):
     for t in args.tests:
         res["tests"][t] = {"tag": TESTS[t][0], "guest": None, "frame": None, "after": None, "bench": None,
                            "lines": []}
-        if is_demo(t):
+        if own_probes(t):
             res["tests"][t].update({"checks": {}, "parts_fps": {}, "probes": []})
     by_tag = {TESTS[t][0]: t for t in args.tests}
     desktop = None
@@ -1196,7 +1216,7 @@ def run_vm(args, scene, raw):
                 r["checks"][m.group(1)] = m.group(2) + m.group(3)
             elif is_demo(t) and DEMO_BENCH_RE.match(text):
                 r["parts_fps"][DEMO_BENCH_RE.match(text).group(1)] = float(DEMO_BENCH_RE.match(text).group(4))
-            elif is_demo(t) and DEMO_PROBE_RE.match(text):
+            elif own_probes(t) and DEMO_PROBE_RE.match(text):
                 m = DEMO_PROBE_RE.match(text)
                 r["probes"].append((int(m.group(1)), int(m.group(2)), m.group(3)))
             elif text.startswith("START"):
@@ -1205,12 +1225,17 @@ def run_vm(args, scene, raw):
                 r["adapter"] = text[8:]
             elif text.startswith("GL_RENDERER "):
                 r["renderer"] = text[12:]
-            elif text == "FRAME" and is_demo(t):
+            elif text == "FRAME" and own_probes(t):
                 r["frame_s"] = now
+                if is_lfb(t) and args.hold >= 6:
+                    held_due[t] = time.monotonic() + args.hold - 1.5
                 time.sleep(1)
                 r["frame"] = demo_frame_check(args, mon, priv, t, r["probes"])
-                log(f"{t}: the demo's held frame in the console: {'ok' if r['frame']['ok'] else 'NO'} "
+                log(f"{t}: its probes in the console: {'ok' if r['frame']['ok'] else 'NO'} "
                     f"({r['frame'].get('size', '')} {r['frame'].get('mismatches', r['frame'].get('error', ''))})")
+                for p in r["frame"].get("probes", []):
+                    if not p["ok"]:
+                        log(f"  ({p['x']},{p['y']}) got #{p['got']} want #{p['want']}")
             elif text == "FRAME":
                 r["frame_s"] = now
                 if args.hold >= 6:
@@ -1239,7 +1264,10 @@ def run_vm(args, scene, raw):
             if time.monotonic() >= due:
                 del held_due[t]
                 r = res["tests"][t]
-                h = r["held"] = frame_check(args, scene, mon, priv, f"{t}-held")
+                if own_probes(t):
+                    h = r["held"] = demo_frame_check(args, mon, priv, f"{t}-held", r["probes"])
+                else:
+                    h = r["held"] = frame_check(args, scene, mon, priv, f"{t}-held")
                 h["at_s"] = round(time.monotonic() - t_start - r["frame_s"], 1)
                 log(f"{t}: frame still in the console {h['at_s']} s after FRAME: "
                     f"{'ok' if h['ok'] else 'NO'} ({h.get('size', '')} {h.get('mismatches', '')})")
@@ -1387,7 +1415,8 @@ def main(argv=None):
     ap.add_argument("--private", required=True, help="the disk copy and the screendumps (stay on this host)")
     ap.add_argument("--tests", default="auto", help="glide2, glide3, opengl, opengl-ctx, separated by commas; auto: those the "
                     "binary can show headless (opengl needs the Mesa offscreen display) or all with --display sdl; "
-                    "the demo's demo-glide2, demo-glide3 and demo-opengl only when named")
+                    "the demo's demo-glide2, demo-glide3 and demo-opengl and the LFB scene's glide2-lfb and "
+                    "glide3-lfb only when named")
     ap.add_argument("--display", choices=("vnc", "egl", "sdl"), default="vnc")
     ap.add_argument("--accel", choices=("auto", "tcg", "kvm"), default="auto")
     ap.add_argument("--cpu", default="auto", help="QEMU -cpu; auto: pentium3, under TCG with SSE2-SSE4.2 and POPCNT "

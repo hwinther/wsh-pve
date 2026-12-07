@@ -292,6 +292,16 @@ class QemuLog(unittest.TestCase):
         self.assertEqual(w.select_tests("auto", "vnc", b"stage 0"), [])
         self.assertEqual(w.select_tests("auto", "sdl", b"stage 0"), ["glide2", "glide3", "opengl", "opengl-ctx"])
         self.assertEqual(w.select_tests("opengl, glide2", "vnc", b""), ["opengl", "glide2"])
+        # the LFB scene only when named
+        self.assertEqual(w.select_tests("glide2-lfb,glide3-lfb", "vnc", stage1), ["glide2-lfb", "glide3-lfb"])
+
+    def test_lfb_tests(self):
+        self.assertIn("run 120 GLIDETST.EXE glide3 lfb hold=9 bench=0\r\n", w.run_list(["glide3-lfb"], 9, 0, 120, 0))
+        self.assertTrue(w.own_probes("glide2-lfb") and w.own_probes("demo-glide2"))
+        self.assertFalse(w.own_probes("glide2"))
+        m = w.LINE_RE.match("GLFB3: PROBE 60 40 ffff00")
+        self.assertEqual(m.groups(), ("GLFB3", "PROBE 60 40 ffff00"))
+        self.assertTrue(w.DEMO_PROBE_RE.match(m.group(2)))
 
     def test_guest_cpu(self):
         self.assertEqual(w.guest_cpu("kvm"), "pentium3")

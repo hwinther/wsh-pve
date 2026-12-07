@@ -54,6 +54,15 @@ From wsh-openglide 0.9 the library does two things a Voodoo does that OpenGLide 
 
 The package test checks both (`glide-render --textures`). Both are in the host library only: install the new `wsh-openglide` and restart the VM (QEMU loads the library when the VM starts); the guest drivers stay as they are.
 
+From wsh-openglide 0.11 the library also writes 2D content into the frame buffer as a Voodoo does (`0006-lfb-write-window-coordinates.patch`). Games draw panels, pictures and text as bitmaps through the linear frame buffer (`grLfbLock`, `grLfbWriteRegion`), and OpenGLide drew those through the 3D state:
+
+- **The clip window**: everything written outside the current `grClipWindow` was cut off. A game that draws its 3D view in a clip window and its 2D panels around it, such as a 1998 Windows game's vehicle menu with the map in the middle, showed the map and black where the frame, the vehicle pictures and the player names belong. With the pixel pipeline off an LFB write ignores the clip window, as on the hardware.
+- **The 555 and 1555 write modes** dropped every pixel with the top bit clear (555 has no alpha bit, and a 1555 pixel is written whatever its alpha bit unless the pixel pipeline is on), and **a lower-left origin** came out upside down.
+
+The package test (`glide-render --lfb`) and the Windows 98 test (`glide2-lfb`, `glide3-lfb`, below) check this with a scene of 2D parts written each way around a clip window (`packages/wsh-openglide/tests/lfb2d.h`).
+
+The Windows 98 guest needs a fix in QEMU as well (`submodules/qemu-3dfx.patch`, `glidept_mm.c`): the guest writes into its own copy of the frame buffer, which glidept fills from the host when the guest locks it, and sends the whole copy back at the unlock. glidept skipped that fill for the 888 and 8888 write modes, so an unlock drew black over every pixel the guest hadn't written: the 3D scene and the clear around the 2D parts. pve-qemu-kvm builds after this fix fill the copy in every write mode.
+
 A game whose Glide calls all come out in QEMU's log as `WARN: Illegal <function> call blocked`, with no `grGlideInit` and no `grSstWinOpen` before them, never opened Glide: qemu-3dfx drops everything a game sends before `grGlideInit`, as there is no Glide window to draw into yet, and the screen stays black. A 1999 Windows game whose renderer (`3dfx.dll`) comes apart from its video module did that when its settings named the DirectDraw video module (`dmavideo.dll`) with the 3dfx renderer: only the Glide video module (`dmaglide.dll`) opens Glide. With the Glide one in the game's settings (the `videoname` value in its registry key) it opens Glide and runs.
 
 ## Where the Glide and OpenGL frames show
@@ -165,6 +174,8 @@ e2e/3dfx/win98-test.sh ... -- --display egl --hold 9                            
 e2e/3dfx/win98-test.sh ... --openglide build/wsh-openglide/wsh-openglide_<version>_amd64.deb  # a wsh-openglide of your own
 e2e/3dfx/win98-test.sh ... --pve wsh-pve-e2e -- --display egl                      # PVE starts the VM (qm start)
 ```
+
+The optional tests `glide2-lfb` and `glide3-lfb` (`-- --tests glide2-lfb,glide3-lfb`; never part of `auto`) run `glidetst.exe lfb`: the LFB scene of `packages/wsh-openglide/tests/lfb2d.h` instead of the test scene, a clip window with a triangle in it and 2D parts written around it with `grLfbLock` in each write mode (565, 555, 1555, 888, 8888, a lower-left origin), with `grLfbWriteRegion`, and into the front buffer after the swap, as a game's menu writes its panels. The program checks the scene in its own reads and prints its probes (`PROBE x y rrggbb`), which the harness checks in the console, as for the demo. They need a `wsh-openglide` of 0.11 or later on the host (see [Glide on the host](#glide-on-the-host-wsh-openglide)) and a pve-qemu-kvm with the glidept fill fix; with an older library every part outside the clip window is missing, and with an older QEMU the 3D scene under the 2D parts comes out black.
 
 The harness asks the running VM which accelerator it has (`info kvm` through the monitor, `query-kvm` through PVE's QMP socket) and puts it in the summary (`Accelerator: KVM (query-kvm: enabled)`, or TCG, with "no /dev/kvm on this host" when there is none). With `--accel kvm`, or `auto` on a host with `/dev/kvm`, a VM that runs in TCG fails the run; with `--pve` and a qemu-server that doesn't pass `accel=kvm` to the 3dfx binary yet (see [KVM](#kvm)) it is reported as known instead. The Playwright test `e2e/tests/3dfx-accel.spec.ts` checks the same through PVE: a `mesa=1` VM in KVM with the KVM option on and in TCG with `kvm: 0` (the KVM half only where the runner has `/dev/kvm`, which GitHub's hosted runners have).
 
