@@ -17,10 +17,12 @@
  *       fbtest's colour bars)
  *   audio-onset US / audio-quiet US
  *       the guest's sound started (a 5 ms packet louder than RMS 1000) or stopped
- *   done frames=N audio-bytes=N audio-packets=N audio-ahead=MS
- *       at the end; audio-ahead: how far the audio that had arrived ever ran ahead of the time
- *       since its first packet (the most audio that came at once, in ms of sound; a few ms for a
- *       steady stream)
+ *   stopped frames=N audio-bytes=N audio-packets=N audio-ahead=MS
+ *       the streams have stopped (after quit), before the app is quit on the host; audio-ahead:
+ *       how far the audio that had arrived ever ran ahead of the time since its first packet
+ *       (the most audio that came at once, in ms of sound; a few ms for a steady stream)
+ *   done quit=RET quit-ms=MS
+ *       at the end: quitting the app on the host (/cancel; RET 0 = done) and how long it took
  *   sent US CMD   an input command went to the host at US
  *   stage NAME / connected / terminated CODE / error TEXT
  *
@@ -528,8 +530,17 @@ int main(int argc, char **argv)
 	while (running)
 		usleep(20000);
 	LiStopConnection();
-	gs_quit_app(&server);
-	out("done frames=%lu audio-bytes=%u audio-packets=%llu audio-ahead=%.1f\n", frames, wav_bytes,
+	/* The streams are stopped and the counts final: report them now. Quitting the app on the host
+	 * (/cancel) is an HTTPS request without a timeout that Wolf answers only after its
+	 * StopStreamEvent handlers have returned, and that can take long; a harness that gives up on
+	 * it still has the counts. */
+	out("stopped frames=%lu audio-bytes=%u audio-packets=%llu audio-ahead=%.1f\n", frames, wav_bytes,
 	    audio_packets, audio_ahead_ms);
+	{
+		uint64_t t = now_us();
+
+		ret = gs_quit_app(&server);
+		out("done quit=%d quit-ms=%.0f\n", ret, (now_us() - t) / 1000.0);
+	}
 	return 0;
 }
