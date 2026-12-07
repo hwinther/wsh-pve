@@ -9,9 +9,12 @@
 # migration of a hand-made setup (e2e/streaming's wolf-start: /etc/wolf/cfg and
 # /etc/default/wsh-wolf) by copying, its originals unchanged, its empty uuid kept, a uuid in its
 # config kept; running it again changes nothing (also after an interrupted run); an upgrade keeps
-# the state as it is; an unreadable config stops it; the collision checks (the hand-made unit, a
-# mask, another Wolf process, the package's own Wolf and a zombie not counted). The package's
-# install, upgrade, purge and Wolf itself: test.sh.
+# the state as it is; an unreadable config stops it; migrate takes the hand-made setup again after
+# that (the package's files kept in a backup, an unreadable config changes nothing); new-uuid
+# replaces an empty uuid, and one that isn't only with --force; the collision checks (the
+# hand-made unit, a mask, another Wolf process, the package's own Wolf and a zombie not counted).
+# The command wsh-wolf: tests/test_wsh_wolf.py. The package's install, upgrade, purge and Wolf
+# itself: test.sh.
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
 STATE_SH="$HERE/scripts/wsh-wolf-state"
@@ -157,6 +160,60 @@ else
 fi
 check "broken: no uuid written" test ! -e "$r/var/lib/wsh-wolf/uuid"
 check "broken: says what to do" grep -q "dpkg --configure -a" "$work/broken.out"
+
+echo "== migrate: the hand-made setup taken again after the first installation"
+r=$work/again
+mkdir -p "$r/proc"
+state "$r" init > /dev/null
+s=$r/var/lib/wsh-wolf
+pkg_uuid=$(cat "$s/uuid")
+printf 'PACKAGE KEY\n' > "$s/key.pem"
+printf 'uuid = "%s"\n' "$pkg_uuid" > "$s/config.toml"
+pkg_conf=$(sha256sum < "$r/etc/wsh-wolf/wsh-wolf.conf")
+if state "$r" migrate > "$work/again-none.out" 2>&1; then
+	fail "again: migrate without a hand-made setup succeeded"
+else
+	pass "again: migrate without a hand-made setup fails"
+fi
+check "again: says there is nothing to take" grep -q "no hand-made Wolf setup to take" "$work/again-none.out"
+handmade "$r"
+orig=$(sums "$r/etc/wolf")
+BACKUP=$s/before-migrate-test state "$r" migrate > "$work/again.out"
+for f in config.toml key.pem cert.pem; do
+	check "again: $f taken" cmp -s "$r/etc/wolf/cfg/$f" "$s/$f"
+done
+check "again: the hand-made setup's empty uuid" test -f "$s/uuid" -a "$(cat "$s/uuid")" = ""
+check "again: wolf-start's VMs" grep -qx 'WOLF_VMIDS="100 101"' "$r/etc/wsh-wolf/wsh-wolf.conf"
+check "again: the package's uuid kept in the backup" test "$(cat "$s/before-migrate-test/uuid")" = "$pkg_uuid"
+check "again: the package's key kept in the backup" grep -qx 'PACKAGE KEY' "$s/before-migrate-test/key.pem"
+check "again: the package's settings kept in the backup" \
+	test "$pkg_conf" = "$(sha256sum < "$s/before-migrate-test/wsh-wolf.conf")"
+check "again: the backup is 0700" test "$(stat -c %a "$s/before-migrate-test")" = 700
+check "again: the originals in /etc/wolf are unchanged" test "$orig" = "$(sums "$r/etc/wolf")"
+check "again: logged" grep -q "took the hand-made Wolf setup again" "$s/migration.log"
+printf 'this is = = not toml\n' > "$r/etc/wolf/cfg/config.toml"
+before=$(sums "$s")
+if BACKUP=$s/before-migrate-broken state "$r" migrate > "$work/again-broken.out" 2>&1; then
+	fail "again: an unreadable hand-made config didn't stop migrate"
+else
+	pass "again: an unreadable hand-made config stops migrate"
+fi
+check "again: and nothing was changed" test "$before" = "$(sums "$s")"
+
+echo "== new-uuid"
+r=$work/again
+check "new-uuid: the empty uuid replaced" output_of "$work/new-uuid.out" state "$r" new-uuid
+uuid=$(cat "$r/var/lib/wsh-wolf/uuid")
+check "new-uuid: a random uuid ($uuid)" is_uuid "$uuid"
+check "new-uuid: says clients must add the host again" grep -q "must add it again" "$work/new-uuid.out"
+if state "$r" new-uuid > "$work/new-uuid-again.out" 2>&1; then
+	fail "new-uuid: replaced a uuid without --force"
+else
+	pass "new-uuid: refuses a uuid that isn't empty"
+fi
+check "new-uuid: the uuid unchanged" test "$(cat "$r/var/lib/wsh-wolf/uuid")" = "$uuid"
+check "new-uuid: --force replaces it" state "$r" new-uuid --force > /dev/null
+check "new-uuid: another uuid" test "$(cat "$r/var/lib/wsh-wolf/uuid")" != "$uuid"
 
 echo "== collisions"
 r=$work/migrate

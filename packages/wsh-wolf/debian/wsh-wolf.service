@@ -9,8 +9,10 @@
 [Unit]
 Description=Wolf: Moonlight apps for PVE VMs' D-Bus displays
 Documentation=https://debian.wshosting.no/reference/display/#streaming-to-moonlight
-After=network-online.target
-Wants=network-online.target
+# Not network-online.target, which waits until the container's network is configured
+# (networking.service, a DHCP lease) and can hold Wolf back at boot for as long as that takes:
+# Wolf listens on every address, so it needn't wait for one
+After=network.target
 
 [Service]
 Type=exec

@@ -1,0 +1,639 @@
+#!/usr/bin/python3
+"""wsh-wolf: the wsh-wolf package's Wolf in this container, for the node's Streaming panel and by
+hand, as root.
+
+usage: wsh-wolf status [--output-format FORMAT]
+       wsh-wolf vms [--output-format FORMAT]
+       wsh-wolf clients [--output-format FORMAT]
+       wsh-wolf pair PIN [--timeout SECONDS] [--client-ip IP] [--output-format FORMAT]
+       wsh-wolf migrate [--restart] [--output-format FORMAT]
+       wsh-wolf new-uuid [--force] [--restart] [--output-format FORMAT]
+
+  status    the unit, whether a hand-made Wolf is in the way, whether the package's Wolf runs and
+            answers on its API socket, the host's name and uuid, the VMs, the paired clients,
+            what is missing (checks) and what else to know (issues)
+  vms       each VM in WOLF_VMIDS: its name and whether its D-Bus display bus lets this
+            container in, or why not
+  clients   the clients Wolf paired and the pair requests waiting for a PIN (from Wolf's API)
+  pair      waits up to SECONDS (default 60) for a pair request (the newest, or the one from
+            --client-ip) and answers it with the PIN the Moonlight client shows
+  migrate   takes the hand-made Wolf setup (/etc/wolf/cfg, /etc/default/wsh-wolf) again, as the
+            first installation did: what it has replaces the package's state, which is kept in
+            /var/lib/wsh-wolf/before-migrate-<time>. Refused while the package's Wolf runs,
+            unless --restart (Wolf is stopped for it and started again)
+  new-uuid  a new random host uuid for a host whose uuid is empty (migrated from a hand-made
+            setup, whose Wolf reported an empty uniqueid). Moonlight clients then see a new host
+            and must add it again. --force replaces a uuid that isn't empty. Wolf takes it at its
+            next start: --restart restarts it
+
+FORMAT: text (the default), json or json-pretty. JSON (api-version 1, documented in the wsh-pve
+display reference) is one object; a command that fails prints {"api-version": 1, "error": TEXT}
+and exits 1. Usage errors exit 2.
+"""
+
+import argparse
+import http.client
+import importlib.util
+import json
+import os
+import re
+import socket
+import subprocess
+import sys
+import time
+import tomllib
+
+API_VERSION = 1
+
+# For tests: WSH_WOLF_ROOT stands for / (the state, the settings, the hand-made setup, the buses'
+# directory and /dev/uinput below it), WSH_WOLF_PROC for /proc, WSH_WOLF_LIB for /usr/lib/wsh-wolf,
+# WSH_WOLF_SHARE for /usr/share/wsh-wolf, WSH_WOLF_SYSTEMCTL for systemctl, WOLF_SOCKET_PATH for
+# Wolf's API socket
+ROOT = os.environ.get("WSH_WOLF_ROOT", "")
+PROC = os.environ.get("WSH_WOLF_PROC", "/proc")
+LIB = os.environ.get("WSH_WOLF_LIB", "/usr/lib/wsh-wolf")
+SHARE = os.environ.get("WSH_WOLF_SHARE", "/usr/share/wsh-wolf")
+SYSTEMCTL = os.environ.get("WSH_WOLF_SYSTEMCTL", "systemctl")
+SOCKET = os.environ.get("WOLF_SOCKET_PATH") or f"{ROOT}/run/wsh-wolf/wolf.sock"
+
+STATE = f"{ROOT}/var/lib/wsh-wolf"
+CONF = f"{ROOT}/etc/wsh-wolf/wsh-wolf.conf"
+OLD_CFG = f"{ROOT}/etc/wolf/cfg"
+OLD_DEFAULTS = f"{ROOT}/etc/default/wsh-wolf"
+UNIT = "wsh-wolf.service"
+OUR_WOLF = "/usr/lib/wsh-wolf/wolf"
+DEFAULT_BUS_DIR = "/srv/wsh-dbus-display"
+RESTART = f"systemctl restart {UNIT}"
+
+_wolf_config = None
+
+
+class Failure(Exception):
+    """a command that can't do what it was asked: its text is the error"""
+
+
+def wolf_config():
+    """the package's wolf-config.py as a module (its host name rules and bus checks)"""
+    global _wolf_config
+    if _wolf_config is None:
+        path = os.path.join(LIB, "wolf-config.py")
+        spec = importlib.util.spec_from_file_location("wolf_config", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _wolf_config = module
+    return _wolf_config
+
+
+# --- what is on disk -------------------------------------------------------------------------
+
+def read_settings(path=CONF):
+    """the settings file (systemd's EnvironmentFile: NAME="value" lines) as a dict; None when it
+    isn't there"""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            lines = f.read().splitlines()
+    except FileNotFoundError:
+        return None
+    settings = {}
+    for line in lines:
+        line = line.strip()
+        if not line or line.startswith(("#", ";")) or "=" not in line:
+            continue
+        name, _, value = line.partition("=")
+        name, value = name.strip(), value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+            value = value[1:-1]
+        settings[name] = value
+    return settings
+
+
+def parse_vmids(value):
+    """(VM ids, words that aren't one) of WOLF_VMIDS"""
+    ids, bad = [], []
+    for word in (value or "").split():
+        (ids if word.isdigit() else bad).append(int(word) if word.isdigit() else word)
+    return ids, bad
+
+
+def read_uuid():
+    """the host's uuid in the state (also empty), None without a state"""
+    try:
+        with open(f"{STATE}/uuid", encoding="utf-8") as f:
+            return f.read().strip()
+    except OSError:  # not there, or not root
+        return None
+
+
+def read_config():
+    """Wolf's config.toml as its last start wrote it (and Wolf since, for pairings): a dict, None
+    when there is none, or a string saying why it can't be read"""
+    try:
+        with open(f"{STATE}/config.toml", "rb") as f:
+            return tomllib.load(f)
+    except FileNotFoundError:
+        return None
+    except (OSError, tomllib.TOMLDecodeError) as e:
+        return f"{STATE}/config.toml: {e}"
+
+
+def config_vmids(config):
+    """the VMs of the apps in a config (titled "<vmid> <name>" or "<vmid>" by wolf-config.py)"""
+    ids = []
+    for profile in config.get("profiles", []):
+        for app in profile.get("apps", []):
+            first = str(app.get("title", "")).split(" ", 1)[0]
+            if first.isdigit() and int(first) not in ids:
+                ids.append(int(first))
+    return ids
+
+
+def handmade_files():
+    """the hand-made setup's files that `migrate` takes"""
+    files = [f"{OLD_CFG}/{f}" for f in ("config.toml", "key.pem", "cert.pem")]
+    return [f for f in files + [OLD_DEFAULTS] if os.path.isfile(f)]
+
+
+def our_wolf_pids():
+    """the package's Wolf processes that run (a zombie doesn't count)"""
+    pids = []
+    try:
+        entries = os.listdir(PROC)
+    except OSError:
+        return pids
+    for pid in entries:
+        if not pid.isdigit():
+            continue
+        try:
+            with open(f"{PROC}/{pid}/comm") as f:
+                if f.read().strip() != "wolf":
+                    continue
+            with open(f"{PROC}/{pid}/status") as f:
+                state = re.search(r"^State:\s*(\S)", f.read(), re.M)
+            if state and state.group(1) in "ZX":
+                continue
+            exe = os.readlink(f"{PROC}/{pid}/exe")
+        except OSError:
+            continue
+        if exe in (OUR_WOLF, f"{OUR_WOLF} (deleted)"):
+            pids.append(int(pid))
+    return sorted(pids)
+
+
+def state_script(*args, env=None):
+    """wsh-wolf-state ARGS: (exit status, its output lines)"""
+    full_env = dict(os.environ, ROOT=ROOT, PROC=PROC, SHARE=SHARE, **(env or {}))
+    r = subprocess.run(["sh", os.path.join(LIB, "wsh-wolf-state"), *args], env=full_env,
+                       capture_output=True, text=True)
+    lines = [line.removeprefix("wsh-wolf: ") for line in (r.stdout + r.stderr).splitlines()]
+    return r.returncode, [line for line in lines if line.strip()]
+
+
+def collision():
+    """why the package's unit isn't the one in use (a hand-made unit or Wolf in the way), or None"""
+    rc, lines = state_script("collision")
+    if rc != 0:
+        return None
+    reason = lines[0] if lines else "a hand-made Wolf is in the way"
+    return reason.removeprefix("not enabling or starting wsh-wolf.service: ").rstrip(".")
+
+
+def shadowed():
+    return state_script("shadowed")[0] == 0
+
+
+def have_systemd():
+    return os.path.isdir(f"{ROOT}/run/systemd/system")
+
+
+def systemctl(*args):
+    """systemctl ARGS: (exit status, its first line of output)"""
+    try:
+        r = subprocess.run([SYSTEMCTL, *args], capture_output=True, text=True)
+    except OSError as e:
+        return 127, str(e)
+    out = (r.stdout.strip() or r.stderr.strip()).splitlines()
+    return r.returncode, out[0] if out else ""
+
+
+def unit_state():
+    """the unit's ActiveState and enablement as systemctl names them, "unknown" without systemd"""
+    if not have_systemd():
+        return {"name": UNIT, "active": "unknown", "enabled": "unknown"}
+    return {"name": UNIT, "active": systemctl("is-active", UNIT)[1] or "unknown",
+            "enabled": systemctl("is-enabled", UNIT)[1] or "unknown"}
+
+
+def package_version():
+    try:
+        r = subprocess.run(["dpkg-query", "-W", "-f", "${Version}", "wsh-wolf"],
+                           capture_output=True, text=True)
+    except OSError:
+        return None
+    return (r.stdout.strip() or None) if r.returncode == 0 else None
+
+
+# --- Wolf's API ------------------------------------------------------------------------------
+
+class UnixHTTPConnection(http.client.HTTPConnection):
+    def __init__(self, path, timeout=5.0):
+        super().__init__("localhost", timeout=timeout)
+        self.path = path
+
+    def connect(self):
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        s.settimeout(self.timeout)
+        try:
+            s.connect(self.path)
+        except BaseException:
+            s.close()
+            raise
+        self.sock = s
+
+
+def api(path, body=None, timeout=5.0):
+    """a call to Wolf's API on its socket: the answer's JSON; Failure when it doesn't answer"""
+    conn = UnixHTTPConnection(SOCKET, timeout)
+    try:
+        if body is None:
+            conn.request("GET", f"/api/v1/{path}")
+        else:
+            conn.request("POST", f"/api/v1/{path}", json.dumps(body),
+                         {"Content-Type": "application/json"})
+        r = conn.getresponse()
+        data = r.read()
+    except (OSError, http.client.HTTPException) as e:
+        raise Failure(f"Wolf's API socket {SOCKET} doesn't answer ({e}): is wsh-wolf.service"
+                      " running?") from e
+    finally:
+        conn.close()
+    try:
+        answer = json.loads(data)
+    except ValueError as e:
+        raise Failure(f"Wolf's API answered {path} with something that isn't JSON"
+                      f" (HTTP {r.status})") from e
+    if r.status != 200 or not isinstance(answer, dict):
+        raise Failure(f"Wolf's API answered {path} with HTTP {r.status}: {data[:200]!r}")
+    return answer
+
+
+def api_or_none(path):
+    try:
+        return api(path, timeout=2.0)
+    except Failure:
+        return None
+
+
+# --- the commands ----------------------------------------------------------------------------
+
+def check(cid, ok, text, fix=""):
+    return {"id": cid, "ok": ok, "text": text, **({} if ok else {"fix": fix})}
+
+
+def issue(level, text):
+    return {"level": level, "text": text}
+
+
+def cmd_status(_args):
+    settings = read_settings()
+    uuid = read_uuid()
+    config = read_config()
+    vmids, bad = parse_vmids((settings or {}).get("WOLF_VMIDS"))
+    bus_dir = (settings or {}).get("BUS_DIR") or DEFAULT_BUS_DIR
+    hostname = wolf_config().wolf_hostname(settings or {})[0]
+    in_the_way = collision()
+    running = bool(our_wolf_pids())
+    pending = api_or_none("pair/pending") if running else None
+    handmade = handmade_files()
+    checks, issues = [], []
+
+    if uuid is None and os.path.isdir(STATE) and not os.access(STATE, os.R_OK | os.X_OK):
+        issues.append(issue("error", "wsh-wolf needs root: the state in /var/lib/wsh-wolf is"
+                                     " root's only"))
+    elif uuid is None:
+        issues.append(issue("error", f"The package has no state in {STATE.removeprefix(ROOT)}:"
+                                     " dpkg --configure -a (or installing the package again)"
+                                     " makes it"))
+
+    checks.append(check(
+        "unit", in_the_way is None,
+        f"The package's {UNIT} is the one in use" if in_the_way is None else
+        f"The package's Wolf isn't used: {in_the_way}",
+        "Stop the hand-made Wolf (wolf-start --stop), move its unit away (mv"
+        f" /etc/systemd/system/{UNIT} /etc/systemd/system/{UNIT}.hand-made), then systemctl"
+        f" daemon-reload && systemctl enable --now {UNIT}"))
+    if bad:
+        checks.append(check("vms", False, f"WOLF_VMIDS in {CONF.removeprefix(ROOT)} has words that"
+                                          f" aren't VM ids: {' '.join(bad)}",
+                            f"Set WOLF_VMIDS to VM ids separated by spaces, then {RESTART}"))
+    else:
+        checks.append(check("vms", bool(vmids),
+                            f"VMs to stream: {' '.join(map(str, vmids))}" if vmids else
+                            "No VMs to stream: the unit doesn't start Wolf",
+                            f"Set WOLF_VMIDS=\"<vmid> ...\" in {CONF.removeprefix(ROOT)}, then"
+                            f" {RESTART}"))
+    if running and pending is not None:
+        checks.append(check("wolf", True, "Wolf runs and answers on its API socket"))
+    elif running:
+        checks.append(check("wolf", False, f"Wolf runs, but its API socket {SOCKET} doesn't"
+                                           " answer", f"See journalctl -u {UNIT}; {RESTART}"))
+    else:
+        checks.append(check("wolf", False, "Wolf isn't running",
+                            f"systemctl start {UNIT}; see journalctl -u {UNIT}"
+                            if in_the_way is None else "Switch to the package's unit (above)"))
+    checks.append(check("uinput", os.path.exists(f"{ROOT}/dev/uinput"),
+                        "/dev/uinput is there (the client's keyboard and mice)",
+                        "Pass the node's /dev/uinput to the container (pct set <ctid> --devN"
+                        " /dev/uinput), see the wsh-pve display reference"))
+    checks.append(check("buses", os.path.isdir(f"{ROOT}{bus_dir}"),
+                        f"The VMs' D-Bus display buses' directory {bus_dir} is there",
+                        f"Bind-mount the node's /run/wsh-dbus-display at {bus_dir} (the"
+                        " container's lxc.mount.entry), or set BUS_DIR"))
+
+    streamed = None
+    paired = None
+    if isinstance(config, str):
+        issues.append(issue("error", f"Can't read Wolf's config: {config}"))
+    elif config is not None:
+        streamed = config_vmids(config)
+        paired = len(config.get("paired_clients", []))
+    restart_needed = running and streamed is not None and sorted(streamed) != sorted(vmids)
+    if restart_needed:
+        issues.append(issue("warning", "Wolf streams other VMs than WOLF_VMIDS lists (it reads"
+                                       f" them when it starts): {RESTART}"))
+    if uuid == "":
+        issues.append(issue("info", "The host's uuid is empty, as the hand-made Wolf reported it,"
+                                    " so that clients paired with it keep knowing the host. A new"
+                                    " one: wsh-wolf new-uuid --restart (Moonlight clients must add"
+                                    " the host again)"))
+    if handmade and uuid is not None:
+        issues.append(issue("info", "The hand-made Wolf setup is still there"
+                                    f" ({', '.join(f.removeprefix(ROOT) for f in handmade)});"
+                                    " wsh-wolf migrate takes its files again"))
+
+    return {
+        "api-version": API_VERSION,
+        "version": package_version(),
+        "unit": unit_state(),
+        "collision": in_the_way,
+        "running": running,
+        "api": pending is not None,
+        "hostname": hostname,
+        "uuid": uuid,
+        "vmids": vmids,
+        "streamed-vmids": streamed,
+        "restart-needed": restart_needed,
+        "paired-clients": paired,
+        "pending-pairings": None if pending is None else len(pending.get("requests", [])),
+        "hand-made": [f.removeprefix(ROOT) for f in handmade],
+        "checks": checks,
+        "issues": issues,
+    }
+
+
+def vm_entry(vmid, bus_dir, streamed, wc):
+    path = f"{ROOT}{bus_dir}/{vmid}.sock"
+    state, detail = wc.bus_admits(path)
+    name = None
+    issues = []
+    if state == "ok":
+        name, why = wc.vm_name(path)
+        if name is None:
+            issues.append(issue("info", f"No name from its bus ({why})"))
+    elif state == "missing":
+        issues.append(issue("info", "The VM isn't running (or has no vga display=dbus): its app"
+                                    " waits for its bus"))
+    elif state == "refused":
+        uid = wc.host_uid()
+        issues.append(issue("error", f"Its bus refused this container (uid {uid} on the node):"
+                                     f" {detail}. On the node, as root: qm set {vmid}"
+                                     f" --dbus-display-uids {uid} (uids separated by ';' if it"
+                                     " lists others), then restart the VM"))
+    else:
+        issues.append(issue("warning", f"Couldn't check its bus: {detail}"))
+    title = wc.vm_title(str(vmid), name) if name is not None else str(vmid)
+    in_wolf = None if streamed is None else vmid in streamed
+    if in_wolf is False:
+        issues.append(issue("warning", f"Wolf hasn't got its app yet: {RESTART}"))
+    return {"vmid": vmid, "name": name, "title": title, "bus": state,
+            "socket": path.removeprefix(ROOT), "streamed": in_wolf, "issues": issues}
+
+
+def cmd_vms(_args):
+    settings = read_settings() or {}
+    vmids, bad = parse_vmids(settings.get("WOLF_VMIDS"))
+    bus_dir = settings.get("BUS_DIR") or DEFAULT_BUS_DIR
+    config = read_config()
+    streamed = config_vmids(config) if isinstance(config, dict) and our_wolf_pids() else None
+    wc = wolf_config()
+    return {"api-version": API_VERSION, "bus-dir": bus_dir,
+            "vms": [vm_entry(vmid, bus_dir, streamed, wc) for vmid in vmids],
+            "invalid": bad}
+
+
+def cmd_clients(_args):
+    clients = api("clients").get("clients", [])
+    pending = api("pair/pending").get("requests", [])
+    return {"api-version": API_VERSION,
+            "clients": [{"client-id": str(c.get("client_id", "")),
+                         "app-state-folder": str(c.get("app_state_folder", ""))} for c in clients],
+            "pending": [{"client-ip": str(r.get("client_ip", ""))} for r in pending]}
+
+
+def cmd_pair(args):
+    if not re.fullmatch(r"[0-9]{4,8}", args.pin):
+        raise Failure(f"'{args.pin}' isn't a PIN (the 4 digits the Moonlight client shows)")
+    deadline = time.monotonic() + args.timeout
+    while True:
+        requests = api("pair/pending").get("requests", [])
+        if args.client_ip:
+            requests = [r for r in requests if r.get("client_ip") == args.client_ip]
+        if requests:
+            break
+        if time.monotonic() >= deadline:
+            raise Failure(f"no pair request{' from ' + args.client_ip if args.client_ip else ''}"
+                          f" within {args.timeout:g} s: select the host in Moonlight first")
+        time.sleep(0.2)
+    request = requests[-1]
+    answer = api("pair/client", {"pair_secret": request.get("pair_secret", ""), "pin": args.pin},
+                 timeout=max(10.0, args.timeout))
+    if not answer.get("success", False):
+        raise Failure(f"Wolf didn't take the PIN: {answer}")
+    return {"api-version": API_VERSION, "paired": True,
+            "client-ip": str(request.get("client_ip", ""))}
+
+
+def restartable():
+    """Failure unless systemd runs and the package's unit is the one of its name"""
+    if not have_systemd():
+        raise Failure("--restart needs systemd, which doesn't run here")
+    if shadowed():
+        raise Failure(f"--restart: /etc/systemd/system/{UNIT} is used instead of the package's"
+                      " unit, which isn't the package's to restart")
+
+
+def cmd_migrate(args):
+    if not handmade_files():
+        raise Failure(f"no hand-made Wolf setup to take ({OLD_CFG.removeprefix(ROOT)},"
+                      f" {OLD_DEFAULTS.removeprefix(ROOT)})")
+    running = bool(our_wolf_pids())
+    if running and not args.restart:
+        raise Failure("the package's Wolf runs, and it writes its config when a client pairs:"
+                      f" systemctl stop {UNIT} first, or use --restart")
+    if running:
+        restartable()
+        rc, out = systemctl("stop", UNIT)
+        if rc != 0:
+            raise Failure(f"systemctl stop {UNIT} failed: {out}")
+    backup = f"{STATE}/before-migrate-{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}"
+    rc, log = state_script("migrate", env={"BACKUP": backup})
+    started = False
+    if running:
+        started = systemctl("start", UNIT)[0] == 0
+    if rc != 0:
+        raise Failure("; ".join(log) or "wsh-wolf-state migrate failed")
+    return {"api-version": API_VERSION, "uuid": read_uuid(),
+            "backup": backup.removeprefix(ROOT) if os.path.isdir(backup) else None,
+            "restarted": started, "restart-needed": running and not started, "log": log}
+
+
+def cmd_new_uuid(args):
+    old = read_uuid()
+    if old is None:
+        raise Failure(f"no state in {STATE.removeprefix(ROOT)}: dpkg --configure -a makes it")
+    running = bool(our_wolf_pids())
+    if running and args.restart:
+        restartable()
+    rc, log = state_script("new-uuid", *(["--force"] if args.force else []))
+    if rc != 0:
+        raise Failure("; ".join(log) or "wsh-wolf-state new-uuid failed")
+    restarted = False
+    if running and args.restart:
+        rc, out = systemctl("restart", UNIT)
+        if rc != 0:
+            raise Failure(f"the new uuid is written, but systemctl restart {UNIT} failed: {out}")
+        restarted = True
+    return {"api-version": API_VERSION, "uuid": read_uuid(), "previous": old,
+            "restarted": restarted, "restart-needed": running and not restarted, "log": log}
+
+
+# --- text output -----------------------------------------------------------------------------
+
+def yes_no(value):
+    return "-" if value is None else ("yes" if value else "no")
+
+
+def text_issues(issues, indent=""):
+    return [f"{indent}{i['level']}: {i['text']}" for i in issues]
+
+
+def text_status(r):
+    unit = r["unit"]
+    lines = [
+        f"package:      wsh-wolf {r['version'] or '(not installed?)'}",
+        f"unit:         {unit['name']} {unit['active']}, {unit['enabled']}",
+        f"Wolf:         {'runs' if r['running'] else 'not running'}"
+        f"{', API answers' if r['api'] else ''}",
+        f"host name:    {r['hostname']}",
+        f"uuid:         {'(no state)' if r['uuid'] is None else repr(r['uuid'])}",
+        f"VMs:          {' '.join(map(str, r['vmids'])) or '(none)'}",
+    ]
+    if r["streamed-vmids"] is not None:
+        lines.append(f"Wolf's apps:  {' '.join(map(str, r['streamed-vmids'])) or '(none)'}"
+                     f"{' (restart needed)' if r['restart-needed'] else ''}")
+    lines.append(f"paired:       {'-' if r['paired-clients'] is None else r['paired-clients']}"
+                 f" client(s), {'-' if r['pending-pairings'] is None else r['pending-pairings']}"
+                 " pair request(s) waiting")
+    lines.append("checks:")
+    for c in r["checks"]:
+        lines.append(f"  {'OK  ' if c['ok'] else 'FAIL'} {c['text']}")
+        if not c["ok"]:
+            lines.append(f"       {c['fix']}")
+    if r["issues"]:
+        lines.append("issues:")
+        lines += text_issues(r["issues"], "  ")
+    return lines
+
+
+def text_vms(r):
+    lines = [f"{'VMID':>6}  {'title':<24} {'bus':<8} {'Wolf':<4}  issues"]
+    for vm in r["vms"]:
+        lines.append(f"{vm['vmid']:>6}  {vm['title']:<24} {vm['bus']:<8} {yes_no(vm['streamed']):<4}"
+                     f"  {'; '.join(i['text'] for i in vm['issues'])}")
+    if not r["vms"]:
+        lines.append("(no VMs in WOLF_VMIDS)")
+    if r["invalid"]:
+        lines.append(f"not VM ids in WOLF_VMIDS: {' '.join(r['invalid'])}")
+    return lines
+
+
+def text_clients(r):
+    lines = [f"paired: {c['client-id']} (app state {c['app-state-folder']})" for c in r["clients"]]
+    lines += [f"waiting for a PIN: {p['client-ip']}" for p in r["pending"]]
+    return lines or ["no paired clients, no pair requests"]
+
+
+def text_pair(r):
+    return [f"answered the pair request of {r['client-ip']}: the client should now be paired"]
+
+
+def text_change(r):
+    lines = list(r["log"])
+    if r.get("restarted"):
+        lines.append(f"restarted {UNIT}")
+    elif r.get("restart-needed"):
+        lines.append(f"Wolf runs: {RESTART} to use it")
+    return lines
+
+
+COMMANDS = {
+    "status": (cmd_status, text_status),
+    "vms": (cmd_vms, text_vms),
+    "clients": (cmd_clients, text_clients),
+    "pair": (cmd_pair, text_pair),
+    "migrate": (cmd_migrate, text_change),
+    "new-uuid": (cmd_new_uuid, text_change),
+}
+
+
+def parser():
+    p = argparse.ArgumentParser(prog="wsh-wolf", description=__doc__.split("\n\n")[0],
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--output-format", choices=["text", "json", "json-pretty"], default="text")
+    sub = p.add_subparsers(dest="command", required=True, metavar="COMMAND")
+    sub.add_parser("status", parents=[common], help="Wolf's state in this container")
+    sub.add_parser("vms", parents=[common], help="the VMs in WOLF_VMIDS and their buses")
+    sub.add_parser("clients", parents=[common], help="paired clients and waiting pair requests")
+    pair = sub.add_parser("pair", parents=[common], help="answer a pair request with its PIN")
+    pair.add_argument("pin")
+    pair.add_argument("--timeout", type=float, default=60.0, metavar="SECONDS")
+    pair.add_argument("--client-ip", metavar="IP")
+    migrate = sub.add_parser("migrate", parents=[common], help="take the hand-made setup again")
+    migrate.add_argument("--restart", action="store_true")
+    new = sub.add_parser("new-uuid", parents=[common], help="a new host uuid")
+    new.add_argument("--force", action="store_true")
+    new.add_argument("--restart", action="store_true")
+    return p
+
+
+def main(argv=None):
+    args = parser().parse_args(argv)
+    run, text = COMMANDS[args.command]
+    fmt = args.output_format
+    try:
+        result = run(args)
+        rc = 0
+    except Failure as e:
+        result, rc = {"api-version": API_VERSION, "error": str(e)}, 1
+    if fmt == "text":
+        if rc:
+            print(f"wsh-wolf: {result['error']}", file=sys.stderr)
+        else:
+            print("\n".join(text(result)))
+    else:
+        print(json.dumps(result, indent=2 if fmt == "json-pretty" else None))
+    return rc
+
+
+if __name__ == "__main__":
+    sys.exit(main())

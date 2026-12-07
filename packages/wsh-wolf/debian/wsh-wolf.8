@@ -1,0 +1,95 @@
+.TH WSH-WOLF 8 "" "wsh-wolf" "System Administration"
+.SH NAME
+wsh-wolf \- Wolf of the wsh-wolf package in a streaming container: status, VMs, pairing
+.SH SYNOPSIS
+.B wsh-wolf status
+.RB [ \-\-output\-format
+.IR FORMAT ]
+.br
+.B wsh-wolf vms
+.RB [ \-\-output\-format
+.IR FORMAT ]
+.br
+.B wsh-wolf clients
+.RB [ \-\-output\-format
+.IR FORMAT ]
+.br
+.B wsh-wolf pair
+.I PIN
+.RB [ \-\-timeout
+.IR SECONDS ]
+.RB [ \-\-client\-ip
+.IR IP ]
+.RB [ \-\-output\-format
+.IR FORMAT ]
+.br
+.B wsh-wolf migrate
+.RB [ \-\-restart ]
+.RB [ \-\-output\-format
+.IR FORMAT ]
+.br
+.B wsh-wolf new-uuid
+.RB [ \-\-force ]
+.RB [ \-\-restart ]
+.RB [ \-\-output\-format
+.IR FORMAT ]
+.SH DESCRIPTION
+.B wsh-wolf
+shows and changes the state of the Wolf that wsh\-wolf.service runs in this container, for the
+"Streaming" panel of the node and by hand (on the node:
+.BR "pct exec " \fICTID\fR " \-\- wsh-wolf status" ).
+It needs root.
+.SH COMMANDS
+.TP
+.B status
+The unit, whether a hand-made Wolf (its unit of the same name in /etc/systemd/system, or its
+process) is in the way, whether the package's Wolf runs and answers on its API socket
+/run/wsh\-wolf/wolf.sock, the host's name and uuid, the VMs in WOLF_VMIDS and those Wolf has
+apps for, the paired clients, what is missing and what else to know.
+.TP
+.B vms
+Each VM in WOLF_VMIDS: its name, and whether its D-Bus display bus lets this container in, or
+why not (with the qm set command for the node).
+.TP
+.B clients
+The clients Wolf paired and the pair requests that wait for a PIN.
+.TP
+.BI pair " PIN"
+Waits up to
+.I SECONDS
+(default 60) for a pair request (the newest, or the one from
+.IR IP )
+and answers it with the PIN the Moonlight client shows.
+.TP
+.B migrate
+Takes the hand-made Wolf setup (/etc/wolf/cfg/config.toml, key.pem and cert.pem, and
+/etc/default/wsh\-wolf) again, as the first installation of the package did: each of those files
+replaces the package's, and the host's uuid becomes that of the hand-made config again. The files
+it replaces are kept in /var/lib/wsh\-wolf/before\-migrate\-\fITIME\fR. Clients paired with the
+package's Wolf since are then no longer paired. Refused while the package's Wolf runs, unless
+.B \-\-restart
+(Wolf is stopped for it and started again).
+.TP
+.B new-uuid
+A new random uuid for a host whose uuid is empty (migrated from a hand-made setup, whose Wolf
+reported an empty uniqueid). Moonlight clients then see a new host and must add it again.
+.B \-\-force
+replaces a uuid that isn't empty. Wolf takes it when it next starts;
+.B \-\-restart
+restarts it.
+.SH OPTIONS
+.TP
+.BI \-\-output\-format " FORMAT"
+text (the default), json or json\-pretty. The JSON is described in the display reference of the
+wsh-pve documentation; a command that fails prints an object with an "error" and exits 1.
+.SH FILES
+.TP
+/etc/wsh\-wolf/wsh\-wolf.conf
+The VMs and settings.
+.TP
+/var/lib/wsh\-wolf
+Wolf's state: config.toml (the paired clients), key.pem and cert.pem, uuid, migration.log.
+.SH SEE ALSO
+.BR systemctl (1),
+.BR journalctl (1),
+https://debian.wshosting.no/reference/display/
