@@ -45,7 +45,8 @@ libraries fit), mount the binary there:
 The firmware still comes from the package (`LAB_FIRMWARE`). `qemu.cmd` doesn't show which binary
 ran; the version line in `qemu-system-sparc --version` does (a local build has no
 `pve-qemu-kvm_...` suffix). `pr-qemu.sh` and `pr-qemu.Dockerfile` do this for both sparc emulators
-and the OpenBIOS images of a pull request (see "Before merge" under "NetBSD install targets").
+and the OpenBIOS images of a pull request (see "Before merge" under "NetBSD install targets"). `lemu.sh` and
+`lemu.Dockerfile` do it for a branch of LEMU with its own firmware (see "LEMU branches").
 
 ## Run a scenario
 
@@ -166,6 +167,7 @@ docker run --rm -v /mnt/os/iso:/mnt/os/iso:ro -v /mnt/os/disks:/mnt/os/disks:ro 
 | `solaris10` | (`pve_matrix.py solaris10` runs the same checks on a VM created through PVE) `sparc64-boot-cd.py GUEST=solaris10`: the Solaris 10 1/13 DVD on `sun4u` to the installer's first screen, the language and terminal questions answered on ttya, the IDE disk attached (`dad0`) without `Interrupt not seen after set_features`. **Needs the Sun DVD** `sol-10-u11-ga-sparc-dvd.iso` in `--iso` (Oracle's media, not in the repository) and a package with the patched `openbios-sparc64` and pve-qemu `wsh/0021`; with older packages it fails. `sol10-linktoggle-sparc64` (`sparc64-link-toggle.py`): the DVD to the language menu, then eight link changes through QMP `set_link`, the console answering after each (needs pve-qemu `wsh/0196`-`wsh/0199`; wsh41 and older hang after the first). `sol10-disk-sparc64` boots the installed disk `sol10-sun4u-installed.raw` (made by `solaris10-install-sparc64.py`, Sun software, lab host only) to `console login:` and checks `format`, the DHCP lease on `hme0` and a ping; the disk lives in `/mnt/os/disks`, so run this matrix with `disks_dir=/mnt/os/disks` | ~4 min + ~5 min + ~7 min |
 | `solaris10-install` | `solaris10-install-sparc64.py`: the whole Solaris 10 1/13 text install from the DVD to the IDE disk on `sun4u`, answered on ttya. Manual only, needs `--timeout 9000` (the workflow choice passes it). Through PVE: the install target `sol10-sun4u` ("The Solaris 10 install target") | ~80 min |
 | `sound` | The SS-5's CS4231 ("Sound"): `SOUND=1` on the stored disks of SunOS 4.1.4, Solaris 2.6 and 2.5.1 (OpenBIOS and `ss5.bin`), 7, 8 (both) and 9 (OpenBIOS), serial console; then `fb-display.py SOUND=1` with the 2.6 End User disk on the cg3 (at dtlogin, and on the CDE desktop with `xsetroot` drawing while the tone plays) and on the TCX at depth 8 (desktop and drawing). Manual only | ~35 min |
+| `lemu-sun4u`, `lemu-sun4m` | A LEMU branch's build on the install targets' stored disks: boot, login, idle host CPU with the idle halt on and off (see "LEMU branches"); `sparc lab LEMU` runs them | ~25 min, ~12 min (with stock OpenBIOS) |
 
 `display` needs a `pve-qemu-kvm` with the cg3 patches (`submodules/SPARC.md`); with an older one
 every size but 1024x768 fails at QEMU's `Unsupported resolution` (1152x900: OpenBIOS faults).
@@ -191,6 +193,91 @@ bench disk exists (`bench_disk`), puts the table in the job summary, uploads eve
 as an artifact and removes its run directory. The artifact has every
 case's recordings (see "Recordings"): open a case's `index.html` from the downloaded artifact to play
 them.
+
+## LEMU branches
+
+`sparc lab LEMU` (`.github/workflows/sparc-lab-lemu.yml`) runs the lab's guest tests against a branch
+of LEMU, the owner's fork at [hwinther/lemu](https://github.com/hwinther/lemu), so that a LEMU pull
+request can say how Linux, Solaris and NetBSD boot on it. It is started by hand only
+(`workflow_dispatch`), with two inputs:
+
+- `branch`: a branch name in hwinther/lemu (e.g. `feat/sun4u-fixes`). The repository is fixed; the
+  name is checked (`git check-ref-format --branch`, letters, digits, `._/-`) and only
+  `refs/heads/<branch>` is fetched. No pull request numbers, no other repository.
+- `suite`: the lab's stored-disk cases, `sun4u` or `sun4m`.
+
+The jobs:
+
+1. **build** (GitHub-hosted): `lemu.sh` in the lab image builds `qemu-system-sparc` and
+   `qemu-system-sparc64` from the branch. LEMU is QEMU (11.1.9x) with its own additions, not the
+   pve-qemu tree: no quilt series. The subprojects keycodemapdb, berkeley-softfloat-3,
+   berkeley-testfloat-3 and dtc come from `meson subprojects download` at the revisions of the
+   tree's `subprojects/*.wrap`; configure runs with `--disable-werror` (gcc 14's
+   `-Wformat-truncation` in LEMU's `system/mcp-image.c`). The artifact `sparc-lemu` has the two
+   binaries, the branch's own `pc-bios` images `openbios-sparc32`, `openbios-sparc64`, `QEMU,tcx.bin`
+   and `QEMU,cgthree.bin`, and `versions.txt` (branch, commit, both `--version` lines, the sha256 of
+   the binaries and of each firmware file). `--version` says `wsh-lemu-<commit>`.
+2. **free** (GitHub-hosted, public media only): `lemu.Dockerfile` puts the build into the lab image
+   (binaries in `/usr/local/bin`, the four images over the package's in `LAB_FIRMWARE`), then the four
+   NetBSD install targets of `sparc lab NetBSD` (`tests/test_netbsd.py`) and the Debian 13 sparc64
+   netinst CD (pinned in `targets.MEDIA`) booted on sun4u to the installer's first question
+   (`sparc64-boot-cd.py GUEST=debian`): the free Linux boot on sun4u.
+3. **lab** (`[self-hosted, sparc-lab]`): `matrix.py lemu-<suite>` with the same image, on copies of
+   the install targets' stored disks in `/mnt/os/disks` (mounted read only). sun4u: NetBSD 11.1,
+   Debian 13, Debian 7, Solaris 10 and Solaris 9, each `<guest>-boot` (`sparc64-boot-disk.py`: login
+   prompt, login, commands, power-off), `<guest>-idle` (`sparc64-idle.py`, the idle halt on: below
+   10% of a core and the guest's loop in `sparc64_idle_match`) and `<guest>-noidle` (`-M
+   sun4u,idle-halt=off`: above 80%). sun4m (SS-5, OpenBIOS): Solaris 2.6 (boot, `solaris-idle` on and
+   off), NetBSD 11.1 (`idle.py`, which is also its boot and login; no option to turn its APC idle
+   off) and Red Hat 6.2 (boot). A boot that panics or whose firmware gives up fails at once (`FAIL`
+   in `_sparc64.login`) instead of waiting for its timeout.
+4. **summary** (GitHub-hosted): `lemu_summary.py report` writes one Markdown report into the run
+   summary and the `lemu-summary` artifact, for the owner to paste into the LEMU pull request: a row
+   per lab guest (boot, login, idle host CPU with the halt on and off), the free guests, `versions.txt`
+   and the firmware caveat.
+
+**Firmware.** Always the branch's own `pc-bios` images, never the lab's patched OpenBIOS: the run
+tests the branch as it is. Until LEMU carries our OpenBIOS patches that is stock OpenBIOS, so a guest
+that needs one of them fails. `matrix.LEMU_NEEDS` names the patch for each such guest; its boot case
+still runs (and is expected to fail), its idle cases are skipped with that reason, and the summary
+says "needs OpenBIOS patch NNNN". Drop a guest from `LEMU_NEEDS` once a LEMU branch carries the patch.
+
+**The sparc-lab runner and code from outside main.** `sparc-lab.yml` never runs pull request code on
+the self-hosted runner. The lab job here is a deliberate exception: the code is the owner's own fork,
+the run is started by hand, and the job runs only when `github.actor` and `github.triggering_actor`
+are the repository owner (anyone else's dispatch gets the build, the free guests and the summary, not
+the lab). A protected environment with the owner as required reviewer can be added on top (the
+workflow has a commented `environment:` line). The log is public and prints what the other matrices
+print (case names and the first line of each status), nothing more from the Solaris disks; the
+results artifact has the evidence of each case, as in `sparc-lab.yml`.
+
+By hand on the lab host, from the repository root (`<lemu>` a checkout of the branch):
+
+```sh
+docker build -f e2e/sparc/Dockerfile -t wsh-sparc-lab .
+docker run --rm -v "$PWD:/src" -v "<lemu>:/lemu" -w /src --entrypoint sh wsh-sparc-lab \
+  e2e/sparc/lemu.sh /lemu /tmp/lemu-build build/sparc-lemu
+mv build/sparc-lemu/bin/qemu-version.txt build/sparc-lemu/versions.txt   # any file does for a local image
+docker build -f e2e/sparc/lemu.Dockerfile -t wsh-sparc-lab:lemu build/sparc-lemu
+docker run --rm -v /mnt/os/disks:/mnt/os/disks:ro -v /mnt/runs:/mnt/runs --entrypoint python3 wsh-sparc-lab:lemu \
+  matrix.py lemu-sun4u --runs /mnt/runs/lemu1 --disks /mnt/os/disks
+docker run --rm -v /mnt/runs:/mnt/runs:ro --entrypoint python3 wsh-sparc-lab:lemu \
+  lemu_summary.py lab sun4u /mnt/runs/lemu1
+```
+
+Tried on the lab host (14 vCPUs; another agent's QEMU run or build alongside), 2026-12-07, the jobs'
+steps by hand with `feat/sun4u-fixes` at `5e6852da14` (QEMU 11.1.92, the branch's stock OpenBIOS
+built "Jun 29 2026"):
+
+| Run | Result | Time |
+| --- | --- | --- |
+| `lemu.sh` in the lab image | built; no library missing in the lab image (`ldd`), `lemu.Dockerfile` built, `-machine sun4u,help` lists `idle-halt` | 2 min |
+| `lemu-sun4u` | 6/9 passed, 6 skipped: NetBSD 11.1 and Debian 7 boot, log in and idle (2.9% and 0.1% of a core, `NetBSD idle loop` and `Linux 3.2 idle loop` traced; 100.5% and 100.0% with `idle-halt=off`). Debian 13: GRUB stops at `canonicalise devname failed` (needs 0009 and 0011, as in `submodules/SPARC.md`, "GRUB on OpenBIOS"); Solaris 10: the kernel loads, then `vfs_mountroot: cannot mount root` (the disk was installed under 0009/0011's device names, probably); Solaris 9: `BOP_ALLOC failed` (0003) | 25 min |
+| `lemu-sun4m` (same build) | 5/5 passed: Solaris 2.6 boot, idle 3.2% (`Solaris idle loop (2.6/7/8)` traced), 101.5% with `solaris-idle=off`; NetBSD 11.1 idle 3.0%; Red Hat 6.2 boot | 12 min |
+| free guests with the host's CDs | `netbsd93-sparc` and `netbsd111-sparc64` installs passed (4.4 and 8.7 min); the Debian 13 netinst CD reached `Choose a language` on sun4u in 55 s | |
+
+Not tried: the workflow itself on GitHub (it needs a dispatch on main), the build on a GitHub-hosted
+runner, `netbsd93-sparc64` and `netbsd93-sparc-ss20` with this build.
 
 ## Attach to a PVE VM
 

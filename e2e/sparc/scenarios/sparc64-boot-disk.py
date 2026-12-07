@@ -15,6 +15,8 @@ The guest changes the disk (logs, first-boot setup): give it a copy.
   BOOTS     how many times to start QEMU, log in and power off (each boot after the first is a new
             QEMU process on the same disk, as PVE starts a VM; its console goes to serial-bootN.raw)  (1)
   TIMEOUT   seconds from QEMU start to the login prompt          (900)
+  FAIL      a regex that fails the boot at once when it shows before the login prompt (a panic,
+            the firmware giving up)                               (none: wait TIMEOUT)
 
 Metrics (result.json): boot_s (QEMU start to the login prompt, per boot), poweroff_s (power-off
 command to QEMU's exit, per boot).

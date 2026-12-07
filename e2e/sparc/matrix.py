@@ -318,6 +318,72 @@ MATRICES["solaris10-install"] = [
     ("sol10-install-sparc64", "solaris10-install-sparc64.py", None, SOL10_DVD, {}),
 ]
 
+# A branch of LEMU, the owner's fork (sparc-lab-lemu.yml, README "LEMU branches"): the install
+# targets' stored disks (`lab.py install --check --export`, root password targets.DEFAULT_ROOT_PASSWORD)
+# under that branch's QEMU and its own firmware (lemu.Dockerfile). Per guest `<guest>-boot` (to the
+# login prompt, log in, power off), `<guest>-idle` (the host CPU of the idle guest with the idle halt
+# on, the default; the loop recognised in trace.log) and `<guest>-noidle` (the same with it off, where
+# the machine has the option). lemu_summary.py makes the table per guest from these names.
+# LEMU_NEEDS: guests that can't boot with stock OpenBIOS, LEMU's firmware until our patches are in
+# LEMU (openbios/patches, submodules/SPARC.md). Their boot case runs and is expected to fail; their
+# idle cases are skipped with the reason. Once a branch carries the patches, drop them from here.
+LEMU_PW = {"PASSWORD": "wshlab"}
+# What ends a boot early: a kernel panic or the firmware giving up (else the case waits its TIMEOUT)
+# (a panic at a line start or after a kernel timestamp: NetBSD's boot prints "ddb.onpanic: 1 -> 0")
+LEMU_FAIL = {"FAIL": r"(^|\] )panic(\[cpu| - kernel|: )|Kernel panic|BOP_ALLOC failed|Fast Data Access MMU Miss|"
+                     r"Unhandled Exception|Can't open boot device|No valid state has been set"}
+LEMU_NEEDS = {
+    # grub-install recorded the disk's OBP-style path, which only our firmware's tree has
+    # (submodules/SPARC.md, "GRUB on OpenBIOS")
+    "debian13-sun4u": "needs OpenBIOS patches 0009 and 0011 (GRUB: `canonicalise devname failed`, Unhandled Exception 0x30)",
+    # The kernel loads with LEMU's firmware (no `no nucleus hblk8`), then can't find its root disk,
+    # probably because the disk was installed under our firmware's device names (0009: pci@1f,0; 0011:
+    # the drives under the controller), as with Debian 13's GRUB. Not narrowed down (2026-12-07,
+    # feat/sun4u-fixes)
+    "sol10-sun4u": "needs OpenBIOS patches 0009 and 0011, probably (the disk installed under them panics: "
+                   "`vfs_mountroot: cannot mount root`)",
+    "sol9-sun4u": "needs OpenBIOS patch 0003 (`BOP_ALLOC failed`; also 0004-0011, 0024, 0025)",
+}
+# (guest, stored disk, GUEST of _sparc64.GUESTS, variables for every case, the idle cases' own, the
+# kernel name sparc64_idle_match logs)
+LEMU_SUN4U = [
+    ("netbsd111-sun4u", "install-netbsd111-sparc64.raw", "netbsd", {},
+     {"WAIT": "pkill makemandb; sleep 2"}, "NetBSD"),
+    # systemd under TCG: the login prompt 4-20 min after the kernel, and busy for a while after it
+    ("debian13-sun4u", "install-debian13-sun4u.raw", "debian", {"MEM": "1024", "TIMEOUT": "1800"},
+     {"SETTLE": "120"}, r"Linux( 3\.2)?"),
+    ("debian7-sun4u", "install-debian7-sun4u.raw", "debian", {}, {}, r"Linux 3\.2"),
+    ("sol10-sun4u", "install-sol10-sun4u.raw", "solaris10", {"MEM": "1024", "TIMEOUT": "1800"}, {}, "Solaris"),
+    ("sol9-sun4u", "install-sol9-sun4u.raw", "solaris", {"MEM": "1024", "TIMEOUT": "1800"}, {}, "Solaris"),
+]
+MATRICES["lemu-sun4u"] = [
+    case
+    for guest, disk, kind, every, idle, kernel in LEMU_SUN4U
+    for case in [
+        (f"{guest}-boot", "sparc64-boot-disk.py", disk, None, {"GUEST": kind, **LEMU_PW, **LEMU_FAIL, **every}),
+        (f"{guest}-idle", "sparc64-idle.py", disk, None,
+         {"GUEST": kind, **LEMU_PW, **LEMU_FAIL, **every, **idle, "CPU_BELOW": "10", "TRACE": "sparc64_idle_match",
+          "TRACE_EXPECT": f"{kernel} idle loop"}),
+        (f"{guest}-noidle", "sparc64-idle.py", disk, None,
+         {"GUEST": kind, **LEMU_PW, **LEMU_FAIL, **every, **idle, "MACHINE": "sun4u,idle-halt=off", "CPU_ABOVE": "80"}),
+    ]
+]
+# SS-5 with OpenBIOS: Solaris 2.6 (halted in its idle loop by solaris-idle, on by default), NetBSD 11.1
+# (idles through the APC: no option, so no -noidle case; its idle case is also its boot and login)
+# and Red Hat 6.2 (no idle halt for Linux on sun4m: the boot only)
+MATRICES["lemu-sun4m"] = [
+    ("sol26-ss5-boot", "solaris-boot-disk.py", "install-sol26-ss5.raw", None, {"ROOT_PASSWORD": "wshlab"}),
+    ("sol26-ss5-idle", "idle.py", "install-sol26-ss5.raw", None,
+     {**SOLARIS_IDLE, **LEMU_PW, "TRACE_EXPECT": r"Solaris idle loop \(2\.6"}),
+    ("sol26-ss5-noidle", "idle.py", "install-sol26-ss5.raw", None,
+     {**LEMU_PW, "MACHINE": "SS-5,solaris-idle=off", "CPU_ABOVE": "80"}),
+    ("netbsd111-ss5-idle", "idle.py", "install-netbsd111-sparc.raw", None,
+     {**LEMU_PW, "PROMPT": "login:", "CHECK": "dmesg | grep apc", "CHECK_EXPECT": "apc0 at", "CPU_BELOW": "10"}),
+    ("redhat62-ss5-boot", "redhat-boot-disk.py", "install-redhat62-ss5.raw", None, {"ROOT_PASSWORD": "wshlab"}),
+]
+# Cases not run, with the reason in the summary: the idle cases of the LEMU_NEEDS guests
+SKIP = {f"{g}-{kind}": reason for g, reason in LEMU_NEEDS.items() for kind in ("idle", "noidle")}
+
 # Left behind by a run but not evidence: the guest disk, QEMU's sockets, the display refresh buffer,
 # the frames of the framebuffer video (lab.py removes them once fb.webm is encoded). The recordings
 # (serial.cast, serial.fast.cast, fb.webm, fb.vtt) are evidence and stay.
@@ -395,8 +461,13 @@ def main():
     p.add_argument("--timeout", type=int, default=3600, help="seconds per case")
     a = p.parse_args()
 
-    rows, failed, bench = [], 0, {}
+    rows, failed, skipped, bench = [], 0, 0, {}
     for name, scenario, disk, iso, variables in MATRICES[a.matrix]:
+        if name in SKIP:
+            print(f"=== {name}: skipped: {SKIP[name]}", flush=True)
+            rows.append(f"| {name} | `{scenario}` | skip | 0s | {SKIP[name].replace('|', chr(92) + '|')} |")
+            skipped += 1
+            continue
         res = run_retrying(name, scenario, disk, iso, variables, a)
         failed += res["code"] != 0
         vs = " ".join(f"{k}={v}" for k, v in variables.items()).replace("|", "\\|")
@@ -409,7 +480,9 @@ def main():
             status += " (" + ", ".join(f"{k} {val}" for k, val in metrics.items()) + ")"
         rows.append(f"| {name} | {f'`{scenario}` {vs}'.strip()} | {'pass' if res['code'] == 0 else 'FAIL'} | "
                     f"{res['elapsed']:.0f}s | {status} |")
-    table = "\n".join([f"### sparc lab: {a.matrix} ({len(rows) - failed}/{len(rows)} passed)", "",
+    ran = len(rows) - skipped
+    head = f"### sparc lab: {a.matrix} ({ran - failed}/{ran} passed" + (f", {skipped} skipped)" if skipped else ")")
+    table = "\n".join([head, "",
                        "| Case | Scenario | Result | Time | Status |",
                        "| --- | --- | --- | --- | --- |", *rows])
     if any(bench.values()):  # one row per benchmark, one column per case
