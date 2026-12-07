@@ -11,8 +11,10 @@
 # config kept; running it again changes nothing (also after an interrupted run); an upgrade keeps
 # the state as it is; an unreadable config stops it; migrate takes the hand-made setup again after
 # that (the package's files kept in a backup, an unreadable config changes nothing); new-uuid
-# replaces an empty uuid, and one that isn't only with --force; the collision checks (the
-# hand-made unit, a mask, another Wolf process, the package's own Wolf and a zombie not counted).
+# replaces an empty uuid, and one that isn't only with --force; start-uuid (wsh-wolf-run) makes a
+# missing uuid and says that clients see a new host only when some were paired; the collision
+# checks (the hand-made unit, a mask, another Wolf process, the package's own Wolf and a zombie not
+# counted).
 # The command wsh-wolf: tests/test_wsh_wolf.py. The package's install, upgrade, purge and Wolf
 # itself: test.sh.
 set -eu
@@ -214,6 +216,33 @@ fi
 check "new-uuid: the uuid unchanged" test "$(cat "$r/var/lib/wsh-wolf/uuid")" = "$uuid"
 check "new-uuid: --force replaces it" state "$r" new-uuid --force > /dev/null
 check "new-uuid: another uuid" test "$(cat "$r/var/lib/wsh-wolf/uuid")" != "$uuid"
+
+echo "== start-uuid (wsh-wolf-run, before Wolf starts)"
+# a container made from the ct template: the package's state without a uuid, nothing paired
+r=$work/template
+state "$r" init > /dev/null
+s=$r/var/lib/wsh-wolf
+rm "$s/uuid" "$s/migration.log"
+check "start-uuid: makes the uuid the template hasn't" output_of "$work/start-uuid.out" state "$r" start-uuid
+uuid=$(cat "$s/uuid")
+check "start-uuid: a random uuid ($uuid)" is_uuid "$uuid"
+check "start-uuid: says no clients were paired yet" grep -q "no clients paired yet" "$work/start-uuid.out"
+check "start-uuid: says nothing of a new host" no grep -q "new host" "$work/start-uuid.out"
+check "start-uuid: logged" grep -q "made the host uuid" "$s/migration.log"
+check "start-uuid: keeps a uuid" output_of "$work/start-uuid-again.out" state "$r" start-uuid
+check "start-uuid: the same uuid" test "$(cat "$s/uuid")" = "$uuid"
+check "start-uuid: and says nothing" test ! -s "$work/start-uuid-again.out"
+# a state whose uuid was removed while Wolf had paired clients (DIR as wsh-wolf-run passes it)
+r=$work/again
+s=$r/var/lib/wsh-wolf
+rm "$s/uuid"
+check "start-uuid: paired clients, DIR given" output_of "$work/start-uuid-paired.out" state /nonexistent start-uuid "$s"
+check "start-uuid: a uuid in DIR" is_uuid "$(cat "$s/uuid")"
+check "start-uuid: says the paired clients see a new host" grep -q "now see a new host" "$work/start-uuid-paired.out"
+# an empty uuid (migrated) is kept
+r=$work/migrate
+check "start-uuid: keeps an empty uuid" output_of /dev/null state "$r" start-uuid
+check "start-uuid: still empty" test -f "$r/var/lib/wsh-wolf/uuid" -a "$(cat "$r/var/lib/wsh-wolf/uuid")" = ""
 
 echo "== collisions"
 r=$work/migrate

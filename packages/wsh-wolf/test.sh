@@ -30,8 +30,11 @@
 #    restart and an upgrade. wsh-wolf status names the hand-made unit in the way, then lists the
 #    paired client; wsh-wolf new-uuid gives the migrated host a uuid, which Wolf then reports, the
 #    client still paired; wsh-wolf migrate takes the hand-made setup again (the empty uniqueid
-#    back, the client still paired, the package's files in a backup). Purge removes the package's
-#    state, never the hand-made files.
+#    back, the client still paired, the package's files in a backup). With the uuid file removed,
+#    wsh-wolf-run makes one at the start and says that the paired client sees a new host;
+#    wsh-wolf unpair removes the client (an unknown id refused; the client refused after, gone
+#    from Wolf's config.toml); with the uuid removed again, no new host is mentioned (no clients
+#    paired). Purge removes the package's state, never the hand-made files.
 #
 # Not here: Wolf under systemd itself (no systemd runs in the container: the unit's sandboxing
 # inside a PVE container), a stream (e2e/streaming), a GPU, a real Moonlight client.
@@ -58,6 +61,7 @@ check() { # NAME COMMAND...: PASS when COMMAND succeeds
 	shift
 	if "$@"; then pass "$name"; else fail "$name"; fi
 }
+no() { ! "$@" > /dev/null; }
 mkdir -p "$OUT"
 : > "$OUT/summary.txt"
 W=$(mktemp -d)
@@ -423,6 +427,48 @@ if wolf_up "$W/again.xml"; then
 else
 	tail -30 "$OUT/wolf-migrated-again.log"
 	fail "migrated again: the package's Wolf doesn't answer serverinfo (wolf-migrated-again.log)"
+fi
+stop_package_wolf
+
+# the uuid removed while a client is paired: wsh-wolf-run makes one and says the client sees a new
+# host; then the client unpaired through wsh-wolf; the uuid removed again: made without that
+rm "$STATE/uuid"
+start_package_wolf "$OUT/wolf-uuid-removed.log"
+if wolf_up "$W/uuid-removed.xml"; then
+	removed=$(cat "$STATE/uuid")
+	check "uuid removed: a new one made at the start ($removed)" is_uuid "$removed"
+	check "uuid removed: Wolf reports it" test "$(xml uniqueid "$W/uuid-removed.xml")" = "$removed"
+	check "uuid removed: the log says the paired clients see a new host" \
+		grep -q "now see a new host" "$OUT/wolf-uuid-removed.log"
+	ww "$W/unpair-unknown.json" unpair 4444
+	check "wsh-wolf unpair: refuses a client id nobody has ($ww_rc)" test "$ww_rc" = 1
+	ww "$W/clients-unpair.json" clients
+	id=$(js "$W/clients-unpair.json" 'd["clients"][0]["client-id"]')
+	ww "$W/unpair.json" unpair "$id"
+	check "wsh-wolf unpair: unpairs the client $id ($ww_rc)" \
+		test "$ww_rc $(js "$W/unpair.json" 'd["client-id"]')" = "0 $id"
+	got=$(pair_status "$W/client.pem" "$W/client.key")
+	check "wsh-wolf unpair: the client is refused now ($got)" test "$got" = "HTTP 401"
+	ww "$W/clients-unpaired.json" clients
+	check "wsh-wolf unpair: wsh-wolf clients lists none" \
+		test "$ww_rc $(js "$W/clients-unpaired.json" 'len(d["clients"])')" = "0 0"
+	grep paired_clients "$STATE/config.toml" > "$OUT/config-unpaired.txt" || true
+	# Wolf writes paired_clients = [] when none is left
+	check "wsh-wolf unpair: Wolf removed it from its config.toml" \
+		no grep -Eq '^[[:space:]]*\[\[[[:space:]]*paired_clients' "$STATE/config.toml"
+else
+	tail -30 "$OUT/wolf-uuid-removed.log"
+	fail "uuid removed: the package's Wolf doesn't answer serverinfo (wolf-uuid-removed.log)"
+fi
+stop_package_wolf
+rm "$STATE/uuid"
+start_package_wolf "$OUT/wolf-uuid-unpaired.log"
+if wolf_up "$W/uuid-unpaired.xml"; then
+	check "no clients: the log says none were paired" grep -q "no clients paired yet" "$OUT/wolf-uuid-unpaired.log"
+	check "no clients: and nothing of a new host" no grep -q "new host" "$OUT/wolf-uuid-unpaired.log"
+else
+	tail -30 "$OUT/wolf-uuid-unpaired.log"
+	fail "no clients: the package's Wolf doesn't answer serverinfo (wolf-uuid-unpaired.log)"
 fi
 stop_package_wolf
 
