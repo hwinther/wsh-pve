@@ -1,5 +1,5 @@
-"""lemu_summary.py: the per-guest table from a lemu-* matrix run and the report around it, on made-up
-case directories (no QEMU)."""
+"""lemu_summary.py: the per-guest table from lemu-* matrix runs of a branch and master, and the report
+around it with the drift warning, on made-up case directories (no QEMU)."""
 import json
 import os
 import sys
@@ -12,6 +12,8 @@ sys.path.insert(0, HERE)
 import lemu_summary  # noqa: E402
 import matrix  # noqa: E402
 
+LOGIN = "[  10.0s] step 1: login prompt\n"
+
 
 def case(runs, name, code, status="passed", metrics=None, steps=""):
     d = os.path.join(runs, name)
@@ -20,6 +22,12 @@ def case(runs, name, code, status="passed", metrics=None, steps=""):
         json.dump({"code": code, "status": status, "metrics": metrics or {}}, f)
     with open(os.path.join(d, "steps.log"), "w", encoding="utf-8") as f:
         f.write(steps)
+
+
+def versions(role, ref, commit, drift="identical", fork="1" * 40, upstream="1" * 40):
+    return (f"role: {role}\nref: {ref}\ncommit: {commit}\nfirmware: aa  openbios-sparc64\n"
+            f"fork master: {fork} (hwinther/lemu)\nupstream master: {upstream} (tenox7/lemu)\n"
+            f"fork vs upstream: {drift}\n")
 
 
 class Matrices(unittest.TestCase):
@@ -37,38 +45,80 @@ class Matrices(unittest.TestCase):
 
 
 class LabTable(unittest.TestCase):
-    def test_rows(self):
-        with tempfile.TemporaryDirectory() as runs:
-            login = "[  10.0s] step 1: login prompt\n"
-            case(runs, "netbsd111-sun4u-boot", 0, steps=login)
-            case(runs, "netbsd111-sun4u-idle", 0, metrics={"cpu_pct": 4.2}, steps=login)
-            case(runs, "netbsd111-sun4u-noidle", 1, "error: AssertionError: host CPU use 50%\nscreen", {"cpu_pct": 50.0},
-                 login)
-            case(runs, "sol9-sun4u-boot", 3, "error: AssertionError: failure text before the login prompt")
-            table = lemu_summary.lab_table("sun4u", runs)
-        rows = {r.split(" | ")[0].strip("| "): r for r in table.splitlines()[2:]}
-        self.assertIn("| netbsd111-sun4u | yes | yes | 4.2% | 50.0% (**FAIL**) | noidle: error: AssertionError: host CPU "
-                      "use 50% |", table)
-        self.assertNotIn("screen", table)
-        self.assertIn("| **no** | **no** | skipped | skipped | needs OpenBIOS patch 0003", rows["sol9-sun4u"])
-        self.assertIn("| - | - | - | - |", rows["debian7-sun4u"])  # didn't run
-
-    def test_report(self):
+    def test_rows_per_ref(self):
         with tempfile.TemporaryDirectory() as d:
-            with open(os.path.join(d, "versions.txt"), "w", encoding="utf-8") as f:
-                f.write("branch: feat/x\ncommit: 0123456789abcdef\nfirmware: aa  openbios-sparc64\n")
+            branch, master = os.path.join(d, "branch"), os.path.join(d, "master")
+            case(branch, "netbsd111-sun4u-boot", 0, steps=LOGIN)
+            case(branch, "netbsd111-sun4u-idle", 0, metrics={"cpu_pct": 4.2}, steps=LOGIN)
+            case(branch, "netbsd111-sun4u-noidle", 1, "error: AssertionError: host CPU use 50%\nscreen",
+                 {"cpu_pct": 50.0}, LOGIN)
+            case(branch, "sol9-sun4u-boot", 3, "error: AssertionError: before the login prompt: panic")
+            case(master, "netbsd111-sun4u-boot", 0, steps=LOGIN)
+            case(master, "netbsd111-sun4u-idle", 1, "error: AssertionError: no 'NetBSD idle loop' in trace.log",
+                 {"cpu_pct": 99.0}, LOGIN)
+            table = lemu_summary.lab_table("sun4u", [("feat/x", branch), ("master", master)])
+        lines = table.splitlines()
+        self.assertIn("| Guest | Ref | Boot | Login |", lines[0])
+        body = lines[2:]
+        # each guest's rows together, the branch first
+        self.assertTrue(body[0].startswith("| netbsd111-sun4u | `feat/x` |"))
+        self.assertTrue(body[1].startswith("| netbsd111-sun4u | `master` |"))
+        self.assertIn("| yes | yes | 4.2% | 50.0% (**FAIL**) | noidle: error: AssertionError: host CPU use 50% |", body[0])
+        self.assertIn("| yes | yes | 99.0% (**FAIL**) | - |", body[1])
+        self.assertNotIn("screen", table)
+        sol9 = [r for r in body if r.startswith("| sol9-sun4u | `feat/x`")][0]
+        self.assertIn("| **no** | **no** | skipped | skipped | needs OpenBIOS patch 0003", sol9)
+        deb7 = [r for r in body if r.startswith("| debian7-sun4u | `master`")][0]
+        self.assertIn("| - | - | - | - |", deb7)  # didn't run
+        self.assertEqual(len(body), 2 * len(lemu_summary.guests("sun4u")))
+
+
+class Report(unittest.TestCase):
+    def report(self, files, lab=True):
+        with tempfile.TemporaryDirectory() as d:
+            paths = []
+            for name, text in files.items():
+                paths.append(os.path.join(d, name))
+                with open(paths[-1], "w", encoding="utf-8") as f:
+                    f.write(text)
             with open(os.path.join(d, "lab.md"), "w", encoding="utf-8") as f:
                 f.write("| Guest |\n")
             os.makedirs(os.path.join(d, "free"))
-            with open(os.path.join(d, "free", "netbsd93-sparc.json"), "w", encoding="utf-8") as f:
-                json.dump({"guest": "netbsd93-sparc", "test": "install", "result": "success", "status": ""}, f)
-            a = type("A", (), {"branch": "feat/x", "versions": os.path.join(d, "versions.txt"), "suite": "sun4u",
-                               "lab": os.path.join(d, "lab.md"), "free": os.path.join(d, "free")})
-            out = lemu_summary.report(a)
-        self.assertIn("`feat/x` at 0123456789ab", out)
+            for role in ("master", "branch"):
+                with open(os.path.join(d, "free", f"{role}-netbsd93-sparc.json"), "w", encoding="utf-8") as f:
+                    json.dump({"guest": "netbsd93-sparc", "role": role, "test": "install", "result": "success",
+                               "status": ""}, f)
+            a = type("A", (), {"branch": "feat/x", "versions": paths, "suite": "sun4u",
+                               "lab": os.path.join(d, "lab.md") if lab else None, "free": os.path.join(d, "free")})
+            return lemu_summary.report(a)
+
+    def test_in_sync(self):
+        out = self.report({"versions-branch.txt": versions("branch", "feat/x", "0123456789abcdef"),
+                           "versions-master.txt": versions("master", "master", "1" * 40)})
+        self.assertNotIn("WARNING", out)
+        self.assertTrue(out.startswith("## hwinther/lemu `feat/x` at 0123456789ab"))
+        self.assertIn("(the same commit)", out)
         self.assertIn("stock OpenBIOS", out)
-        self.assertIn("| netbsd93-sparc | install | pass |", out)
-        self.assertIn("firmware: aa  openbios-sparc64", out)
+        free = out.split("### Free guests")[1]
+        self.assertLess(free.index("| netbsd93-sparc | `feat/x` |"), free.index("| netbsd93-sparc | `master` |"))
+        builds = out.split("### Builds")[1]
+        self.assertLess(builds.index("ref: feat/x"), builds.index("ref: master"))
+
+    def test_drift_warning_first(self):
+        drift = dict(drift="behind 233, ahead 0", fork="3" * 40, upstream="7" * 40)
+        out = self.report({"versions-branch.txt": versions("branch", "feat/x", "0" * 40, **drift),
+                           "versions-master.txt": versions("master", "master", "3" * 40, **drift)})
+        first = out.splitlines()[:2]
+        self.assertEqual(first[0], "> [!WARNING]")
+        self.assertIn("233 commits behind and 0 ahead of tenox7/lemu master (777777777777): sync the fork before "
+                      "quoting this table", first[1])
+
+    def test_drift_not_counted(self):
+        out = self.report({"versions-master.txt": versions(
+            "master", "master", "3" * 40, drift="differs (not counted: the compare API failed)")}, lab=False)
+        self.assertTrue(out.startswith("> [!WARNING]"))
+        self.assertIn("different from (differs (not counted", out)
+        self.assertIn("## hwinther/lemu `feat/x` at 333333333333", out)
 
 
 if __name__ == "__main__":

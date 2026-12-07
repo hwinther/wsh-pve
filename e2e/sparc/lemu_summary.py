@@ -2,18 +2,21 @@
 """The summary of a LEMU branch's run (.github/workflows/sparc-lab-lemu.yml, README "LEMU branches"),
 in Markdown, for the owner to paste into the LEMU pull request.
 
-    lemu_summary.py lab <suite> <runs dir>
-    lemu_summary.py report --branch B --versions versions.txt [--suite S] [--lab lab.md] [--free DIR]
+    lemu_summary.py lab <suite> <label>=<runs dir> [<label>=<runs dir> ...]
+    lemu_summary.py report --branch B --versions V [V ...] [--suite S] [--lab lab.md] [--free DIR]
 
-`lab`: a row per guest from the cases of matrix.py's lemu-<suite> matrix in <runs dir> (their
-result.json and steps.log): booted to the login prompt, logged in, and the idle host CPU with the idle
-halt on (<guest>-idle) and off (<guest>-noidle). Guests in matrix.LEMU_NEEDS say which OpenBIOS patch
-they need. Only the first line of a failed case's status goes into the table, as in matrix.py's.
+`lab`: a row per guest and ref (the branch, then master, the baseline) from the cases of matrix.py's
+lemu-<suite> matrix in each runs dir (their result.json and steps.log): booted to the login prompt,
+logged in, and the idle host CPU with the idle halt on (<guest>-idle) and off (<guest>-noidle). The
+label is the ref's name. Guests in matrix.LEMU_NEEDS say which OpenBIOS patch they need. Only the
+first line of a failed case's status goes into the table, as in matrix.py's.
 
-`report`: the whole summary: the firmware caveat, the lab table (`lab`'s output, when the lab job ran),
-the free guests on GitHub-hosted runners (DIR: one <name>.json per job, {"guest", "test", "result",
-"status"}) and what was built (versions.txt: branch, commit, both --version lines, the sha256 of the
-binaries and of each firmware file).
+`report`: the whole summary: a warning first when the fork's master isn't tenox7/lemu's (the
+versions.txt lines "fork master", "upstream master", "fork vs upstream"), the firmware caveat, the lab
+table (`lab`'s output, when the lab job ran), the free guests on GitHub-hosted runners (DIR: one
+<role>-<name>.json per job, {"guest", "role", "test", "result", "status"}) and what was built (one
+versions.txt per ref: role, ref, commit, both --version lines, the sha256 of the binaries and of each
+firmware file, the two masters and the drift).
 
 Standard library only (and matrix.py): runs on a GitHub-hosted runner without the lab image.
 """
@@ -32,7 +35,8 @@ CAVEAT = ("**Firmware:** every guest ran with the branch's own `pc-bios` images 
           "lab's patched OpenBIOS (`openbios/patches` in hwinther/wsh-pve). A guest marked \"needs OpenBIOS "
           "patch NNNN\" doesn't boot with stock OpenBIOS (the kernel needs the fix, or its stored disk was "
           "installed under the patched firmware's device names) and is expected to fail until LEMU carries "
-          "that patch; its failure says nothing about this branch.")
+          "that patch; its failure says nothing about this branch. The master rows (the fork's master, its own "
+          "firmware) show whether a failure happens without the branch too.")
 IDLE_OFF = {"sun4u": "`-M sun4u,idle-halt=off`", "sun4m": "`-M SS-5,solaris-idle=off`"}
 
 
@@ -87,7 +91,7 @@ def idle_cell(res, name):
     return (f"{pct}% (**FAIL**)" if pct is not None else "**FAIL**")
 
 
-def lab_table(suite, runs):
+def lab_rows(suite, label, runs):
     rows = []
     for g, cases in guests(suite).items():
         results = {kind: load_case(runs, name) for kind, name in cases.items() if name not in matrix.SKIP}
@@ -101,31 +105,79 @@ def lab_table(suite, runs):
             note = "; ".join(f"{kind}: {first_line(r.get('status'))}" for kind, r in failed)
         on = idle_cell(results.get("idle"), cases["idle"]) if "idle" in cases else "-"
         off = idle_cell(results.get("noidle"), cases["noidle"]) if "noidle" in cases else "n/a"
-        rows.append(f"| {g} | {yes_no(booted)} | {yes_no(logged)} | {on} | {off} | {note} |")
+        rows.append((g, f"| {g} | `{label}` | {yes_no(booted)} | {yes_no(logged)} | {on} | {off} | {note} |"))
+    return rows
+
+
+def lab_table(suite, runs):
+    """runs: [(label, runs dir)], the branch first: the rows of each guest together, in that order."""
+    order = list(guests(suite))
+    rows = [r for label, d in runs for r in lab_rows(suite, label, d)]
+    rows.sort(key=lambda r: order.index(r[0]))  # stable: the refs keep their order within a guest
     return "\n".join([
-        f"| Guest | Boot | Login | Idle host CPU, idle halt on | Idle host CPU, {IDLE_OFF.get(suite, 'off')} | Notes |",
-        "| --- | --- | --- | --- | --- | --- |", *rows])
+        f"| Guest | Ref | Boot | Login | Idle host CPU, idle halt on | Idle host CPU, {IDLE_OFF.get(suite, 'off')} "
+        "| Notes |", "| --- | --- | --- | --- | --- | --- | --- |", *(r for _, r in rows)])
 
 
-def free_table(directory):
+def free_table(directory, labels=None):
+    """labels: role -> ref name (from versions.txt)."""
+    labels = labels or {}
     rows = []
-    for p in sorted(glob.glob(os.path.join(directory, "**", "*.json"), recursive=True)):
+    for p in glob.glob(os.path.join(directory, "**", "*.json"), recursive=True):
         try:
             r = json.loads(read(p))
         except (OSError, ValueError):
             continue
+        role = r.get("role", "")
         res = "pass" if r.get("result") == "success" else f"**{r.get('result', '?')}**"
-        rows.append(f"| {r.get('guest', '?')} | {r.get('test', '?')} | {res} | {first_line(r.get('status'))} |")
+        ref = labels.get(role, role or "?")
+        rows.append(((r.get("guest", "?"), role != "branch"),
+                     f"| {r.get('guest', '?')} | `{ref}` | {r.get('test', '?')} | {res} | {first_line(r.get('status'))} |"))
     if not rows:
         return "(no results)"
-    return "\n".join(["| Guest | Test | Result | Notes |", "| --- | --- | --- | --- |", *rows])
+    return "\n".join(["| Guest | Ref | Test | Result | Notes |", "| --- | --- | --- | --- | --- |",
+                      *(r for _, r in sorted(rows))])
+
+
+def field(text, key):
+    m = re.search(rf"^{re.escape(key)}: (.*)$", text, re.M)
+    return m.group(1).strip() if m else ""
+
+
+def drift_warning(versions):
+    """The warning for the top of the summary when the fork's master isn't tenox7/lemu's, else ""."""
+    text = next((v for v in versions.values() if field(v, "fork vs upstream")), "")
+    drift = field(text, "fork vs upstream")
+    if not drift or drift == "identical":
+        return ""
+    m = re.match(r"behind (\d+), ahead (\d+)", drift)
+    how = (f"{m.group(1)} commits behind and {m.group(2)} ahead of" if m else f"different from ({drift})")
+    return ("> [!WARNING]\n"
+            f"> **The fork's master (hwinther/lemu, {field(text, 'fork master').split()[0][:12]}) is {how} "
+            f"tenox7/lemu master ({field(text, 'upstream master').split()[0][:12]}): sync the fork before "
+            "quoting this table.** The master rows are the fork's master, not upstream's.")
 
 
 def report(a):
-    versions = read(a.versions).strip() if a.versions else "(no versions.txt)"
-    commit = re.search(r"^commit: (\w+)", versions, re.M)
-    out = [f"## hwinther/lemu `{a.branch}`" + (f" at {commit.group(1)[:12]}" if commit else "")
-           + " in the wsh-pve sparc lab", "", CAVEAT, ""]
+    versions = {}
+    for p in a.versions or []:
+        text = read(p).strip()
+        versions[field(text, "role") or os.path.basename(p)] = text
+    labels = {role: field(text, "ref") for role, text in versions.items()}
+    head = versions.get("branch") or versions.get("master") or ""
+    commit = field(head, "commit")
+    out = []
+    warning = drift_warning(versions)
+    if warning:
+        out += [warning, ""]
+    out += [f"## hwinther/lemu `{a.branch}`" + (f" at {commit[:12]}" if commit else "") + " in the wsh-pve sparc lab",
+            ""]
+    if head and field(head, "fork master"):
+        state = field(head, "fork vs upstream")
+        out += [f"Baseline: hwinther/lemu master at {field(head, 'fork master').split()[0][:12]}, tenox7/lemu master "
+                f"at {field(head, 'upstream master').split()[0][:12]} ({'the same commit' if state == 'identical' else state}).",
+                ""]
+    out += [CAVEAT, ""]
     if a.lab:
         lab = read(a.lab).strip() if os.path.isfile(a.lab) else "(the lab job left no table)"
         out += [f"### Installed guests ({a.suite}, stored disks, TCG)", "",
@@ -134,9 +186,13 @@ def report(a):
                 "guest's idle loop was recognised (trace event `sparc64_idle_match` or "
                 "`sparc_solaris_idle_match`).", "", lab, ""]
     if a.free:
-        out += ["### Free guests (GitHub-hosted runners, official media)", "", free_table(a.free), ""]
-    out += ["### Build", "", "```", versions, "```"]
-    return "\n".join(out) + "\n"
+        out += ["### Free guests (GitHub-hosted runners, official media)", "", free_table(a.free, labels), ""]
+    out += ["### Builds", ""]
+    for role in sorted(versions, key=lambda r: r != "branch"):
+        out += [f"`{labels.get(role) or role}`:", "", "```", versions[role], "```", ""]
+    if not versions:
+        out += ["(no versions.txt)", ""]
+    return "\n".join(out).rstrip("\n") + "\n"
 
 
 def main():
@@ -144,15 +200,18 @@ def main():
     sub = p.add_subparsers(dest="cmd", required=True)
     lab = sub.add_parser("lab")
     lab.add_argument("suite", choices=sorted(m[len("lemu-"):] for m in matrix.MATRICES if m.startswith("lemu-")))
-    lab.add_argument("runs")
+    lab.add_argument("runs", nargs="+", help="<label>=<runs dir>, the branch first")
     rep = sub.add_parser("report")
     rep.add_argument("--branch", required=True)
-    rep.add_argument("--versions")
+    rep.add_argument("--versions", nargs="+", help="each ref's versions.txt")
     rep.add_argument("--suite", default="")
     rep.add_argument("--lab", help="lab's output (Markdown file)")
     rep.add_argument("--free", help="directory of the free guests' <name>.json")
     a = p.parse_args()
-    print(lab_table(a.suite, a.runs) if a.cmd == "lab" else report(a))
+    if a.cmd == "lab":
+        print(lab_table(a.suite, [tuple(r.split("=", 1)) if "=" in r else (r, r) for r in a.runs]))
+    else:
+        print(report(a), end="")
 
 
 if __name__ == "__main__":

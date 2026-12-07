@@ -206,23 +206,38 @@ request can say how Linux, Solaris and NetBSD boot on it. It is started by hand 
   `refs/heads/<branch>` is fetched. No pull request numbers, no other repository.
 - `suite`: the lab's stored-disk cases, `sun4u` or `sun4m`.
 
+**The baseline.** Every run builds and tests two refs of hwinther/lemu, each with its own `pc-bios`
+images: the branch, and the fork's `master`. The summary has a row for each next to the other, so it
+shows whether a failure (say a guest that needs our OpenBIOS patches) happens on master too and so
+isn't the pull request's. With `branch=master` only master runs. The baseline is only meaningful when
+the fork's master is tenox7/lemu's: the **refs** job compares `git ls-remote` of both masters
+(nothing is fetched from tenox7/lemu) and, when they differ, counts the commits with GitHub's public
+compare API (`behind N, ahead M`). Both commits and the count go into each `versions.txt`; a drifted
+fork gets a warning in the job log and a `[!WARNING]` block as the summary's first lines ("the fork's
+master ... is N commits behind and M ahead of tenox7/lemu master: sync the fork before quoting this
+table"). It doesn't fail the run.
+
 The jobs:
 
-1. **build** (GitHub-hosted): `lemu.sh` in the lab image builds `qemu-system-sparc` and
-   `qemu-system-sparc64` from the branch. LEMU is QEMU (11.1.9x) with its own additions, not the
+1. **refs** (GitHub-hosted): checks the branch name, pins the branch and master to the commits
+   `git ls-remote` sees, and does the drift check above.
+2. **build** (GitHub-hosted, one job per ref): `lemu.sh` in the lab image builds `qemu-system-sparc`
+   and `qemu-system-sparc64` from the ref's pinned commit (fetched by its sha). LEMU is QEMU (11.1.9x) with its own additions, not the
    pve-qemu tree: no quilt series. The subprojects keycodemapdb, berkeley-softfloat-3,
    berkeley-testfloat-3 and dtc come from `meson subprojects download` at the revisions of the
    tree's `subprojects/*.wrap`; configure runs with `--disable-werror` (gcc 14's
-   `-Wformat-truncation` in LEMU's `system/mcp-image.c`). The artifact `sparc-lemu` has the two
-   binaries, the branch's own `pc-bios` images `openbios-sparc32`, `openbios-sparc64`, `QEMU,tcx.bin`
-   and `QEMU,cgthree.bin`, and `versions.txt` (branch, commit, both `--version` lines, the sha256 of
-   the binaries and of each firmware file). `--version` says `wsh-lemu-<commit>`.
-2. **free** (GitHub-hosted, public media only): `lemu.Dockerfile` puts the build into the lab image
+   `-Wformat-truncation` in LEMU's `system/mcp-image.c`). The artifact `sparc-lemu-<role>` has the two
+   binaries, the ref's own `pc-bios` images `openbios-sparc32`, `openbios-sparc64`, `QEMU,tcx.bin`
+   and `QEMU,cgthree.bin`, and `versions.txt` (role, ref, commit, both `--version` lines, the sha256
+   of the binaries and of each firmware file, the fork's and tenox7/lemu's master and the drift).
+   `--version` says `wsh-lemu-<commit>`.
+3. **free** (GitHub-hosted, public media only, each guest for each ref): `lemu.Dockerfile` puts the build into the lab image
    (binaries in `/usr/local/bin`, the four images over the package's in `LAB_FIRMWARE`), then the four
    NetBSD install targets of `sparc lab NetBSD` (`tests/test_netbsd.py`) and the Debian 13 sparc64
    netinst CD (pinned in `targets.MEDIA`) booted on sun4u to the installer's first question
    (`sparc64-boot-cd.py GUEST=debian`): the free Linux boot on sun4u.
-3. **lab** (`[self-hosted, sparc-lab]`): `matrix.py lemu-<suite>` with the same image, on copies of
+4. **lab** (`[self-hosted, sparc-lab]`): `matrix.py lemu-<suite>` for the branch and then for master,
+   each with its own image, on copies of
    the install targets' stored disks in `/mnt/os/disks` (mounted read only). sun4u: NetBSD 11.1,
    Debian 13, Debian 7, Solaris 10 and Solaris 9, each `<guest>-boot` (`sparc64-boot-disk.py`: login
    prompt, login, commands, power-off), `<guest>-idle` (`sparc64-idle.py`, the idle halt on: below
@@ -230,11 +245,14 @@ The jobs:
    sun4u,idle-halt=off`: above 80%). sun4m (SS-5, OpenBIOS): Solaris 2.6 (boot, `solaris-idle` on and
    off), NetBSD 11.1 (`idle.py`, which is also its boot and login; no option to turn its APC idle
    off) and Red Hat 6.2 (boot). A boot that panics or whose firmware gives up fails at once (`FAIL`
-   in `_sparc64.login`) instead of waiting for its timeout.
-4. **summary** (GitHub-hosted): `lemu_summary.py report` writes one Markdown report into the run
-   summary and the `lemu-summary` artifact, for the owner to paste into the LEMU pull request: a row
-   per lab guest (boot, login, idle host CPU with the halt on and off), the free guests, `versions.txt`
-   and the firmware caveat.
+   in `_sparc64.login`) instead of waiting for its timeout. With stock OpenBIOS one sun4u pass took
+   ~25 min and one sun4m pass ~12 min on the lab host (results below), so both refs take ~50 and
+   ~25 min plus the image builds, well inside the job's 240 minutes; guests that boot further once
+   LEMU has our patches (Debian 13, Solaris 9 and 10: about 15 more minutes per ref) still fit.
+5. **summary** (GitHub-hosted): `lemu_summary.py report` writes one Markdown report into the run
+   summary and the `lemu-summary` artifact, for the owner to paste into the LEMU pull request: the
+   drift warning when there is one, a row per lab guest and ref (boot, login, idle host CPU with the
+   halt on and off), the free guests per ref, each ref's `versions.txt` and the firmware caveat.
 
 **Firmware.** Always the branch's own `pc-bios` images, never the lab's patched OpenBIOS: the run
 tests the branch as it is. Until LEMU carries our OpenBIOS patches that is stock OpenBIOS, so a guest
@@ -262,7 +280,7 @@ docker build -f e2e/sparc/lemu.Dockerfile -t wsh-sparc-lab:lemu build/sparc-lemu
 docker run --rm -v /mnt/os/disks:/mnt/os/disks:ro -v /mnt/runs:/mnt/runs --entrypoint python3 wsh-sparc-lab:lemu \
   matrix.py lemu-sun4u --runs /mnt/runs/lemu1 --disks /mnt/os/disks
 docker run --rm -v /mnt/runs:/mnt/runs:ro --entrypoint python3 wsh-sparc-lab:lemu \
-  lemu_summary.py lab sun4u /mnt/runs/lemu1
+  lemu_summary.py lab sun4u feat/sun4u-fixes=/mnt/runs/lemu1   # and master=<its runs dir> for the baseline rows
 ```
 
 Tried on the lab host (14 vCPUs; another agent's QEMU run or build alongside), 2026-12-07, the jobs'

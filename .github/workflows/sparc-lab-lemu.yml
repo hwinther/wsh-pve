@@ -5,34 +5,44 @@ name: sparc lab LEMU
 # on it and say how it went". Started by hand only, with the branch name; the source is always that
 # repository (e2e/sparc/README.md, "LEMU branches").
 #
-# build: qemu-system-sparc and qemu-system-sparc64 from the branch (e2e/sparc/lemu.sh, in the lab
-# image so the libraries fit), with the branch's own pc-bios images (openbios-sparc32,
-# openbios-sparc64, QEMU,tcx.bin, QEMU,cgthree.bin) and versions.txt. The firmware is always the
-# branch's, never the lab's patched OpenBIOS: until LEMU carries our OpenBIOS patches that is stock
-# OpenBIOS, and a guest that needs one of them fails; matrix.py's LEMU_NEEDS names the patch and the
-# summary says so. e2e/sparc/lemu.Dockerfile puts the build into the lab image.
+# Two refs, each with its own build and its own firmware: the branch, and the fork's master as the
+# baseline, so the summary shows whether a failure happens on master too (then it isn't the pull
+# request's). With branch=master only master runs. The baseline is meant to be tenox7/lemu's master:
+# refs compares the two masters (git ls-remote, the public compare API; nothing is fetched from
+# tenox7/lemu) and the summary opens with a warning when the fork's master has drifted. A drifted
+# fork doesn't fail the run.
 #
-# free: on GitHub-hosted runners with public media only: the four NetBSD install targets of
+# build (one job per ref): qemu-system-sparc and qemu-system-sparc64 (e2e/sparc/lemu.sh, in the lab
+# image so the libraries fit), with the ref's own pc-bios images (openbios-sparc32, openbios-sparc64,
+# QEMU,tcx.bin, QEMU,cgthree.bin) and versions.txt. The firmware is always the ref's, never the lab's
+# patched OpenBIOS: until LEMU carries our OpenBIOS patches that is stock OpenBIOS, and a guest that
+# needs one of them fails; matrix.py's LEMU_NEEDS names the patch and the summary says so.
+# e2e/sparc/lemu.Dockerfile puts a build into the lab image.
+#
+# free (per ref): on GitHub-hosted runners with public media only: the four NetBSD install targets of
 # sparc-lab-netbsd.yml (11.1 and 9.3 on sun4u, 9.3 on an SS-5 and an SS-20) and the Debian 13 sparc64
 # netinst CD booted on sun4u to the installer's first question (the free Linux boot on sun4u).
 #
-# lab: on the sparc-lab runner, matrix.py lemu-<suite>: the install targets' stored disks booted to the
-# login prompt and logged in, and the idle host CPU with the idle halt on and off (sun4u: NetBSD 11.1,
-# Debian 13 and 7, Solaris 10 and 9; sun4m: Solaris 2.6, NetBSD 11.1 and Red Hat 6.2 on an SS-5), each
-# case on a copy of a read-only disk. A deliberate exception to "the sparc-lab runner never runs pull
-# request code" (sparc-lab.yml): the code is the owner's own fork, the run is started by hand, and the
-# job runs only when the owner started it (github.actor and github.triggering_actor). The log is
-# public: it prints what the other matrices print (case names, first status lines), nothing more from
-# the Solaris disks. A protected environment for this job is up to the owner (README).
+# lab: on the sparc-lab runner, matrix.py lemu-<suite> for the branch, then for master: the install
+# targets' stored disks booted to the login prompt and logged in, and the idle host CPU with the idle
+# halt on and off (sun4u: NetBSD 11.1, Debian 13 and 7, Solaris 10 and 9; sun4m: Solaris 2.6, NetBSD
+# 11.1 and Red Hat 6.2 on an SS-5), each case on a copy of a read-only disk. With stock OpenBIOS a
+# sun4u pass takes ~25 min and a sun4m one ~12 min, so both refs fit the job's limit with room for
+# guests that boot further once LEMU has the patches. A deliberate exception to "the sparc-lab runner
+# never runs pull request code" (sparc-lab.yml): the code is the owner's own fork, the run is started
+# by hand, and the job runs only when the owner started it (github.actor and github.triggering_actor).
+# The log is public: it prints what the other matrices print (case names, first status lines),
+# nothing more from the Solaris disks. A protected environment for this job is up to the owner (README).
 #
 # summary: one Markdown report (the run summary and the lemu-summary artifact) for the LEMU pull
-# request: a row per guest, the free guests, versions.txt and the firmware caveat.
+# request: the drift warning, a row per guest and ref, the free guests, each ref's versions.txt and the
+# firmware caveat.
 
 on:
   workflow_dispatch:
     inputs:
       branch:
-        description: "A branch of hwinther/lemu (e.g. feat/sun4u-fixes)"
+        description: "A branch of hwinther/lemu (e.g. feat/sun4u-fixes); master runs alongside as the baseline"
         required: true
         type: string
       suite:
@@ -52,18 +62,22 @@ concurrency:
 
 env:
   LEMU_REPO: https://github.com/hwinther/lemu.git
+  UPSTREAM_REPO: https://github.com/tenox7/lemu.git
 
 jobs:
-  build:
-    name: Build LEMU (sparc targets)
+  # The refs to build (pinned to the commits ls-remote sees now) and the fork's drift from upstream
+  refs:
     runs-on: ubuntu-latest
-    # On the lab host (14 vCPUs) the build took 2 min; a 4-vCPU runner is slower
-    timeout-minutes: 60
-    permissions:
-      contents: read
+    timeout-minutes: 5
+    permissions: {}
+    outputs:
+      refs: ${{ steps.refs.outputs.refs }}
+      roles: ${{ steps.refs.outputs.roles }}
+      fork_master: ${{ steps.drift.outputs.fork_master }}
+      upstream_master: ${{ steps.drift.outputs.upstream_master }}
+      drift: ${{ steps.drift.outputs.drift }}
     env:
       BRANCH: ${{ inputs.branch }}
-      OUT: build/sparc-lemu
     steps:
       # A branch name and nothing else: no options, no revision syntax, no other repository
       - name: Check the branch name
@@ -73,17 +87,82 @@ jobs:
             exit 1
           fi
 
+      - name: The fork's master and tenox7/lemu's
+        id: drift
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          fork=$(git ls-remote "$LEMU_REPO" refs/heads/master | cut -f1)
+          upstream=$(git ls-remote "$UPSTREAM_REPO" refs/heads/master | cut -f1)
+          [ -n "$fork" ] || { echo "::error::hwinther/lemu has no master"; exit 1; }
+          if [ "$fork" = "$upstream" ]; then
+            drift=identical
+          # (public data: with the job's token, else without one)
+          elif counts=$(gh api "repos/hwinther/lemu/compare/$upstream...$fork" --jq '"\(.behind_by) \(.ahead_by)"' 2>/dev/null ||
+                        curl -fsS "https://api.github.com/repos/hwinther/lemu/compare/$upstream...$fork" | jq -er '"\(.behind_by) \(.ahead_by)"'); then
+            read -r behind ahead <<< "$counts"
+            drift="behind $behind, ahead $ahead"
+          else
+            drift="differs (not counted: the compare API failed)"
+          fi
+          {
+            echo "fork_master=$fork"
+            echo "upstream_master=${upstream:-unknown}"
+            echo "drift=$drift"
+          } >> "$GITHUB_OUTPUT"
+          echo "hwinther/lemu master $fork, tenox7/lemu master ${upstream:-unknown}: $drift" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$drift" != identical ]; then
+            echo "::warning title=fork drift::hwinther/lemu master vs tenox7/lemu master: $drift. Sync the fork before quoting the baseline."
+          fi
+
+      - name: Refs
+        id: refs
+        env:
+          MASTER: ${{ steps.drift.outputs.fork_master }}
+        run: |
+          refs=$(jq -cn --arg ref master --arg sha "$MASTER" '[{role: "master", ref: $ref, sha: $sha}]')
+          if [ "$BRANCH" != master ]; then
+            sha=$(git ls-remote "$LEMU_REPO" "refs/heads/$BRANCH" | cut -f1)
+            [ -n "$sha" ] || { echo "::error title=branch::no such branch in hwinther/lemu"; exit 1; }
+            refs=$(jq -c --arg ref "$BRANCH" --arg sha "$sha" '[{role: "branch", ref: $ref, sha: $sha}] + .' <<< "$refs")
+          fi
+          echo "refs=$refs" >> "$GITHUB_OUTPUT"
+          echo "roles=$(jq -c 'map(.role)' <<< "$refs")" >> "$GITHUB_OUTPUT"
+          jq -r '.[] | "\(.role): \(.ref) at \(.sha)"' <<< "$refs" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  build:
+    name: Build LEMU ${{ matrix.ref }}
+    needs: [refs]
+    runs-on: ubuntu-latest
+    # On the lab host (14 vCPUs) a build took 2 min; a 4-vCPU runner is slower
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.refs.outputs.refs) }}
+    env:
+      ROLE: ${{ matrix.role }}
+      REF: ${{ matrix.ref }}
+      SHA: ${{ matrix.sha }}
+      FORK_MASTER: ${{ needs.refs.outputs.fork_master }}
+      UPSTREAM_MASTER: ${{ needs.refs.outputs.upstream_master }}
+      DRIFT: ${{ needs.refs.outputs.drift }}
+      OUT: build/sparc-lemu
+    steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Fetch the branch
+      # The commit refs saw, so both jobs and the summary name the same one
+      - name: Fetch ${{ matrix.ref }}
         run: |
           git init -q "$RUNNER_TEMP/lemu"
-          git -C "$RUNNER_TEMP/lemu" fetch -q --depth 1 --no-tags "$LEMU_REPO" "refs/heads/$BRANCH"
+          git -C "$RUNNER_TEMP/lemu" fetch -q --depth 1 --no-tags "$LEMU_REPO" "$SHA"
           git -C "$RUNNER_TEMP/lemu" checkout -q --detach FETCH_HEAD
-          echo "LEMU_COMMIT=$(git -C "$RUNNER_TEMP/lemu" rev-parse HEAD)" >> "$GITHUB_ENV"
+          [ "$(git -C "$RUNNER_TEMP/lemu" rev-parse HEAD)" = "$SHA" ]
 
       - name: Build the lab image
         run: docker build --pull -f e2e/sparc/Dockerfile -t wsh-sparc-lab .
@@ -91,7 +170,7 @@ jobs:
       - name: Build qemu-system-sparc and qemu-system-sparc64
         run: |
           mkdir -p "$OUT" "$RUNNER_TEMP/lemu-build"
-          docker run --rm -e JOBS="$(nproc)" -e PKGVERSION="wsh-lemu-${LEMU_COMMIT:0:12}" \
+          docker run --rm -e JOBS="$(nproc)" -e PKGVERSION="wsh-lemu-${SHA:0:12}" \
             -v "$PWD:/src" -v "$RUNNER_TEMP/lemu:/lemu" -v "$RUNNER_TEMP/lemu-build:/lemu-build" -w /src \
             --entrypoint sh wsh-sparc-lab e2e/sparc/lemu.sh /lemu /lemu-build "$OUT"
           sudo chown -R "$(id -u):$(id -g)" "$OUT"
@@ -99,35 +178,50 @@ jobs:
       - name: Record the versions
         run: |
           {
-            echo "branch: $BRANCH"
-            echo "commit: $LEMU_COMMIT"
+            echo "role: $ROLE"
+            echo "ref: $REF"
+            echo "commit: $SHA"
             sed 's/^/qemu: /' "$OUT/bin/qemu-version.txt"
             (cd "$OUT/bin" && sha256sum qemu-system-sparc qemu-system-sparc64 | sed 's/^/binary: /')
             (cd "$OUT/firmware" && sha256sum openbios-sparc32 openbios-sparc64 "QEMU,tcx.bin" "QEMU,cgthree.bin" | sed 's/^/firmware: /')
+            echo "fork master: $FORK_MASTER (hwinther/lemu)"
+            echo "upstream master: $UPSTREAM_MASTER (tenox7/lemu)"
+            echo "fork vs upstream: $DRIFT"
           } > "$OUT/versions.txt"
           rm "$OUT/bin/qemu-version.txt"
+          mkdir -p "$RUNNER_TEMP/versions"
+          cp "$OUT/versions.txt" "$RUNNER_TEMP/versions/versions-$ROLE.txt"
           { echo '```'; cat "$OUT/versions.txt"; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Pass the build on
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: sparc-lemu
+          name: sparc-lemu-${{ matrix.role }}
           path: build/sparc-lemu
           retention-days: 7
           if-no-files-found: error
 
+      - name: Pass versions.txt to the summary
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lemu-versions-${{ matrix.role }}
+          path: ${{ runner.temp }}/versions
+          retention-days: 30
+          if-no-files-found: error
+
   free:
-    name: Free guest (${{ matrix.name }})
-    needs: [build]
+    name: Free guest (${{ matrix.role }}, ${{ matrix.guest.name }})
+    needs: [refs, build]
     runs-on: ubuntu-latest
-    # The limits of sparc-lab-netbsd.yml; the Debian CD reaches its first question in ~5 min on the lab host
-    timeout-minutes: ${{ matrix.timeout }}
+    # The limits of sparc-lab-netbsd.yml; the Debian CD reaches its first question in ~1 min on the lab host
+    timeout-minutes: ${{ matrix.guest.timeout }}
     permissions:
       contents: read
     strategy:
       fail-fast: false
       matrix:
-        include:
+        role: ${{ fromJSON(needs.refs.outputs.roles) }}
+        guest:
           - { name: netbsd111-sparc64, test: install, medium: NetBSD-11.1-sparc64.iso, timeout: 60 }
           - { name: netbsd93-sparc64, test: install, medium: NetBSD-9.3-sparc64.iso, timeout: 90 }
           - { name: netbsd93-sparc, test: install, medium: NetBSD-9.3-sparc.iso, timeout: 45 }
@@ -145,8 +239,8 @@ jobs:
       - name: Cache key
         id: key
         env:
-          MEDIUM: ${{ matrix.medium }}
-          TEST: ${{ matrix.test }}
+          MEDIUM: ${{ matrix.guest.medium }}
+          TEST: ${{ matrix.guest.test }}
         run: |
           if [ "$TEST" = install ]; then
             echo "key=netbsd-cd-$MEDIUM" >> "$GITHUB_OUTPUT"
@@ -163,12 +257,13 @@ jobs:
 
       - name: Download and check the CD
         env:
-          MEDIUM: ${{ matrix.medium }}
+          MEDIUM: ${{ matrix.guest.medium }}
         run: python3 e2e/sparc/fetch_media.py "$RUNNER_TEMP/media" "$MEDIUM"
 
-      # Only the Debian CD, which no other workflow caches; from main only, like the others
+      # Only the Debian CD, which no other workflow caches; from main only, like the others, and from
+      # the master job only (one save per run)
       - name: Save the CD (main only)
-        if: ${{ matrix.test == 'cd-boot' && github.ref == 'refs/heads/main' && steps.cd-cache.outputs.cache-hit != 'true' }}
+        if: ${{ matrix.guest.test == 'cd-boot' && matrix.role == 'master' && github.ref == 'refs/heads/main' && steps.cd-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/media
@@ -177,7 +272,7 @@ jobs:
       - name: Download the build
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: sparc-lemu
+          name: sparc-lemu-${{ matrix.role }}
           path: ${{ runner.temp }}/sparc-lemu
 
       - name: Build the lab image with the LEMU build
@@ -186,11 +281,11 @@ jobs:
           docker build -f e2e/sparc/lemu.Dockerfile --build-arg LAB_IMAGE=wsh-sparc-lab -t wsh-sparc-lab:lemu \
             "$RUNNER_TEMP/sparc-lemu"
 
-      - name: Install ${{ matrix.name }} from its CD
+      - name: Install ${{ matrix.guest.name }} from its CD
         id: install
-        if: ${{ matrix.test == 'install' }}
+        if: ${{ matrix.guest.test == 'install' }}
         env:
-          TARGET: ${{ matrix.name }}
+          TARGET: ${{ matrix.guest.name }}
         run: |
           mkdir -p "$RUNNER_TEMP/out"
           docker run --rm -v "$RUNNER_TEMP/out:/out" -v "$RUNNER_TEMP/media:/cache" \
@@ -199,9 +294,9 @@ jobs:
 
       - name: Boot the Debian 13 netinst CD on sun4u
         id: cdboot
-        if: ${{ matrix.test == 'cd-boot' }}
+        if: ${{ matrix.guest.test == 'cd-boot' }}
         env:
-          MEDIUM: ${{ matrix.medium }}
+          MEDIUM: ${{ matrix.guest.medium }}
         run: |
           mkdir -p "$RUNNER_TEMP/out"
           docker run --rm -v "$RUNNER_TEMP/out:/out" -v "$RUNNER_TEMP/media:/cache:ro" \
@@ -211,28 +306,29 @@ jobs:
       - name: Record the result
         if: ${{ !cancelled() }}
         env:
-          NAME: ${{ matrix.name }}
-          TEST: ${{ matrix.test }}
+          NAME: ${{ matrix.guest.name }}
+          TEST: ${{ matrix.guest.test }}
+          ROLE: ${{ matrix.role }}
           RESULT: ${{ steps.install.outcome == 'skipped' && steps.cdboot.outcome || steps.install.outcome }}
         run: |
           mkdir -p "$RUNNER_TEMP/result"
           status=""
           if [ "$TEST" = cd-boot ] && [ -f "$RUNNER_TEMP/out/debian13-cd/result.json" ]; then
-            status=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["status"].splitlines()[0][:100])' \
-              "$RUNNER_TEMP/out/debian13-cd/result.json")
+            status=$(jq -r '.status | split("\n")[0] | .[0:100]' "$RUNNER_TEMP/out/debian13-cd/result.json")
           fi
           case "$TEST" in
             install) test="install from the CD, first boot, login (tests/test_netbsd.py)" ;;
             *) test="netinst CD to the installer's first question (sparc64-boot-cd.py)" ;;
           esac
-          jq -n --arg guest "$NAME" --arg test "$test" --arg result "$RESULT" --arg status "$status" \
-            '{guest: $guest, test: $test, result: $result, status: $status}' > "$RUNNER_TEMP/result/$NAME.json"
+          jq -n --arg guest "$NAME" --arg role "$ROLE" --arg test "$test" --arg result "$RESULT" --arg status "$status" \
+            '{guest: $guest, role: $role, test: $test, result: $result, status: $status}' \
+            > "$RUNNER_TEMP/result/$ROLE-$NAME.json"
 
       - name: Pass the result on
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: lemu-free-${{ matrix.name }}
+          name: lemu-free-${{ matrix.role }}-${{ matrix.guest.name }}
           path: ${{ runner.temp }}/result
           retention-days: 7
 
@@ -240,7 +336,7 @@ jobs:
         if: ${{ failure() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: lemu-free-evidence-${{ matrix.name }}
+          name: lemu-free-evidence-${{ matrix.role }}-${{ matrix.guest.name }}
           path: |
             ${{ runner.temp }}/out
             !${{ runner.temp }}/out/**/*.raw
@@ -249,17 +345,20 @@ jobs:
 
   lab:
     name: Lab (${{ inputs.suite }}, stored disks)
-    needs: [build]
+    needs: [refs, build]
     # The owner's own fork, started by the owner: see the comment at the top
     if: ${{ github.actor == github.repository_owner && github.triggering_actor == github.repository_owner }}
     runs-on: [self-hosted, Linux, X64, sparc-lab]
     # Suggested (the owner creates it, with the owner as required reviewer, before uncommenting):
     # environment: sparc-lab-lemu
+    # Both refs one after the other: with stock OpenBIOS ~25 min each for sun4u, ~12 for sun4m
     timeout-minutes: 240
     permissions:
       contents: read
     env:
       SUITE: ${{ inputs.suite }}
+      BRANCH: ${{ inputs.branch }}
+      ROLES: ${{ join(fromJSON(needs.refs.outputs.roles), ' ') }}
       DISKS_DIR: /mnt/os/disks
       RUN_DIR: /mnt/runs/gh-lemu-${{ github.run_id }}-${{ github.run_attempt }}
       IMAGE: wsh-sparc-lab:gh-lemu-${{ github.run_id }}
@@ -269,32 +368,50 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Download the build
+      # One directory per ref: sparc-lemu-branch, sparc-lemu-master
+      - name: Download the builds
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: sparc-lemu
-          path: ${{ runner.temp }}/sparc-lemu
+          pattern: sparc-lemu-*
+          path: ${{ runner.temp }}/builds
 
-      - name: Build the lab image with the LEMU build
+      - name: Build the lab images with the LEMU builds
         run: |
           docker build --pull -f e2e/sparc/Dockerfile -t "$IMAGE-base" .
-          docker build -f e2e/sparc/lemu.Dockerfile --build-arg LAB_IMAGE="$IMAGE-base" -t "$IMAGE" "$RUNNER_TEMP/sparc-lemu"
+          for role in $ROLES; do
+            docker build -f e2e/sparc/lemu.Dockerfile --build-arg LAB_IMAGE="$IMAGE-base" -t "$IMAGE-$role" \
+              "$RUNNER_TEMP/builds/sparc-lemu-$role"
+          done
 
       # Each case boots a sparse copy of its stored disk in its own directory (matrix.py); the disks
-      # are mounted read only
-      - name: Run the lemu-${{ inputs.suite }} matrix
+      # are mounted read only. Every ref runs even when one fails; the step fails if any case did.
+      - name: Run the lemu-${{ inputs.suite }} matrix for each ref
         run: |
-          docker run --rm --name "sparc-lab-lemu-${GITHUB_RUN_ID}" \
-            -v "$DISKS_DIR:$DISKS_DIR:ro" -v "$RUN_DIR:$RUN_DIR" \
-            --entrypoint python3 "$IMAGE" matrix.py "lemu-$SUITE" --runs "$RUN_DIR" --disks "$DISKS_DIR"
+          rc=0
+          for role in $ROLES; do
+            echo "::group::$role"
+            docker run --rm --name "sparc-lab-lemu-${GITHUB_RUN_ID}" \
+              -v "$DISKS_DIR:$DISKS_DIR:ro" -v "$RUN_DIR:$RUN_DIR" \
+              --entrypoint python3 "$IMAGE-$role" matrix.py "lemu-$SUITE" --runs "$RUN_DIR/$role" --disks "$DISKS_DIR" || rc=1
+            echo "::endgroup::"
+          done
+          exit "$rc"
 
       - name: Summary
         if: ${{ !cancelled() }}
         run: |
           mkdir -p "$RUNNER_TEMP/lab-summary"
-          docker run --rm -v "$RUN_DIR:$RUN_DIR:ro" --entrypoint python3 "$IMAGE" \
-            lemu_summary.py lab "$SUITE" "$RUN_DIR" > "$RUNNER_TEMP/lab-summary/lab.md" || true
-          cat "$RUN_DIR/summary.md" >> "$GITHUB_STEP_SUMMARY" || echo "no summary.md" >> "$GITHUB_STEP_SUMMARY"
+          runs=()
+          for role in $ROLES; do
+            label=master
+            [ "$role" = master ] || label="$BRANCH"
+            runs+=("$label=$RUN_DIR/$role")
+          done
+          docker run --rm -v "$RUN_DIR:$RUN_DIR:ro" --entrypoint python3 "$IMAGE-base" \
+            lemu_summary.py lab "$SUITE" "${runs[@]}" > "$RUNNER_TEMP/lab-summary/lab.md" || true
+          for role in $ROLES; do
+            { echo "#### $role"; cat "$RUN_DIR/$role/summary.md" || echo "no summary.md"; } >> "$GITHUB_STEP_SUMMARY"
+          done
 
       - name: Pass the summary on
         if: ${{ !cancelled() }}
@@ -306,7 +423,7 @@ jobs:
 
       - name: Make the results readable
         if: ${{ !cancelled() }}
-        run: docker run --rm -v "$RUN_DIR:/r" --entrypoint chmod "$IMAGE" -R a+rX /r || true
+        run: docker run --rm -v "$RUN_DIR:/r" --entrypoint chmod "$IMAGE-base" -R a+rX /r || true
 
       - name: Upload the results
         if: ${{ !cancelled() }}
@@ -325,14 +442,17 @@ jobs:
         if: ${{ always() }}
         run: |
           docker rm -f "sparc-lab-lemu-${GITHUB_RUN_ID}" 2>/dev/null || true
-          docker run --rm -v "$(dirname "$RUN_DIR"):/runs" --entrypoint rm "$IMAGE" -rf "/runs/$(basename "$RUN_DIR")" || true
-          docker image rm "$IMAGE" "$IMAGE-base" || true
+          docker run --rm -v "$(dirname "$RUN_DIR"):/runs" --entrypoint rm "$IMAGE-base" -rf "/runs/$(basename "$RUN_DIR")" || true
+          for role in $ROLES; do
+            docker image rm "$IMAGE-$role" || true
+          done
+          docker image rm "$IMAGE-base" || true
           docker builder prune -f --max-used-space 15GB || true
 
   summary:
     name: Summary for the LEMU pull request
-    needs: [build, free, lab]
-    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    needs: [refs, build, free, lab]
+    if: ${{ !cancelled() && needs.refs.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -347,11 +467,12 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Download the build
+      - name: Download each ref's versions.txt
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: sparc-lemu
-          path: ${{ runner.temp }}/sparc-lemu
+          pattern: lemu-versions-*
+          path: ${{ runner.temp }}/versions
+          merge-multiple: true
 
       - name: Download the free guests' results
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -376,7 +497,7 @@ jobs:
           fi
           mkdir -p "$RUNNER_TEMP/summary"
           python3 e2e/sparc/lemu_summary.py report --branch "$BRANCH" --suite "$SUITE" \
-            --versions "$RUNNER_TEMP/sparc-lemu/versions.txt" --free "$RUNNER_TEMP/free" "${lab[@]}" \
+            --versions "$RUNNER_TEMP"/versions/versions-*.txt --free "$RUNNER_TEMP/free" "${lab[@]}" \
             > "$RUNNER_TEMP/summary/summary.md"
           cat "$RUNNER_TEMP/summary/summary.md" >> "$GITHUB_STEP_SUMMARY"
 
