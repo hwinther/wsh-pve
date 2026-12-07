@@ -181,7 +181,8 @@ class Modern(unittest.TestCase):
                                                           "MODE": "1024x768x16"})
                 self.assertEqual(t["check"]["vars"], {**b["check"]["vars"], "WIN_SIZE": "1024x768", "WIN_BPP": "16",
                                                       "POINTER": "tablet"})
-                self.assertTrue(t["matrix_skip"])
+                # the floppies are in the media release, so the weekly matrix installs these like the base targets
+                self.assertNotIn("matrix_skip", t)
                 self.assertNotIn("matrix_skip", b)
         for key, d in targets_dos.RETRO_DRIVERS.items():
             m = targets.MEDIA[d["name"]]

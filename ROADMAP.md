@@ -273,9 +273,8 @@ merged; what is left of them is item 2 under "Next".
      from the stored disks in the lab's own QEMU (reproducible floppies; WINVBE needs `VddMode=1` on
      QEMU for full-screen MS-DOS boxes, which the first boot sets); guide
      [Windows 3.x with a modern display and pointer](docs/src/content/docs/guides/windows3-modern.md).
-     Left: a full `lab.py install win31-modern --check` through PVE; upload the floppies and their
-     source tarballs to the `media` release and drop the targets'
-     `matrix_skip`; a CI job that rebuilds the pack and compares it with the pins (as `msdos400.yml`
+     The floppies and their source tarballs are assets of the `media` release, and the weekly
+     matrix installs both targets. Left: a full `lab.py install win31-modern --check` through PVE; a CI job that rebuilds the pack and compares it with the pins (as `msdos400.yml`
      does); Windows 9x with WINVBE (its 9x package needs a Mesa 7.8.2 build for the OpenGL DLLs) and
      WINUSB's 9x files (a third floppy or a CD); an `OEMSETUP.INF` for Windows' own Setup that names
      no Microsoft file; Windows 1.x/2.x targets with WINVBE's `WIN1X`/`WIN2X` drivers. Next after it

@@ -293,10 +293,6 @@ def _windows3_modern(flavour, title, minutes, tested):
                                                  "MODE": f"{w}x{h}x{bpp}"}},
         "check": {**t["check"], "vars": {**t["check"]["vars"], "WIN_SIZE": f"{w}x{h}", "WIN_BPP": str(bpp),
                                          "POINTER": "tablet"}},
-        # the floppies are published by hand (an upload to the media release); until the lab's floppy
-        # directory or the release has them, the weekly matrix leaves the install to a request
-        "matrix_skip": "needs the retro driver floppies (make retro-drivers, or the media release): installed"
-                       " on request",
     })
     return t
 

@@ -107,8 +107,8 @@ the `win31` check does, and in addition:
   screen. Between two screenshots only the pointer may change, and the arrow's tip must be within 3
   pixels of the point sent. WINVBE draws the pointer into the frame buffer, so the screenshots show it.
 
-Both targets have `matrix_skip` until the floppies are in the lab's floppy directory: the weekly
-install matrix installs them only on request (`--reinstall win31-modern`).
+The floppies are assets of the `media` release and in the lab's floppy directory, so the weekly
+install matrix installs both targets like the other Windows 3.x targets.
 
 ### Measured
 
