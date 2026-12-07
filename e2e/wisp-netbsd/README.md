@@ -184,13 +184,56 @@ and `wisp-netbsd-sparcbook.cast`. Recorded 2026-11-26 with the published pve-qem
   QEMU command lines, without QEMU.
 - `tests/test_init.py`: `init.c` built on a Linux host with glibc (not PID 1): its lines parse and
   its CRC is wisp's.
+- `tests/test_notice.py`: `notice.py` against a small fake NetBSD tree (the roff rendering, the
+  sections).
 
 `python3 -m unittest discover -s e2e/wisp-netbsd/tests`
 
 `.github/workflows/wisp-netbsd.yml` builds and boots each architecture in a job of its own on a
 GitHub-hosted runner, on pull requests that touch wisp-netbsd (or wisp's `run.py`), on main and
-on dispatch. NetBSD's tools and libc are cached per architecture (keyed on the Dockerfile and
-`build.sh`), so a warm run builds only PID 1, the ramdisk and the kernel. Not a required check.
+on dispatch (a dispatch on `main` with `publish` also publishes the tested files, see "Prebuilt
+kernels: the wisp-netbsd release"). NetBSD's tools and libc are cached per architecture (keyed on
+the Dockerfile and `build.sh`), so a warm run builds only PID 1, the ramdisk and the kernel. Not a
+required check.
+
+## Prebuilt kernels: the wisp-netbsd release
+
+For consumers that boot wisp-netbsd without building NetBSD (a few minutes of tools per
+architecture and a 3.7 GB source tree), `.github/workflows/wisp-netbsd.yml` can publish the
+tested files. Dispatched by hand on `main` with `publish`, it builds and boots every architecture
+as on any other run, and only when all three jobs passed does the publish job replace the assets
+of the `wisp-netbsd` release (a prerelease; created on the first publish). Push and pull request
+runs, and dispatches on other branches, never publish.
+
+| Asset | Architecture | What | How it boots |
+| --- | --- | --- | --- |
+| `kernel-sparc32` | sparc32 (NetBSD sparc, sun4m) | the kernel with the memory-disk root and PID 1 inside | `qemu-system-sparc -M SS-5 -kernel kernel-sparc32` (any of the eight sun4m machines, OpenBIOS) |
+| `disk-sparc64.img` | sparc64 (NetBSD sparc64, sun4u) | `out/sparc64/disk.img`: Sun label, `bootblk`, an FFS file system with `ofwboot` and the kernel as `netbsd` | `qemu-system-sparc64 -M sun4u -drive file=disk-sparc64.img,format=raw,if=ide,index=0,snapshot=on -boot c` |
+| `kernel-x86_64` | x86_64 (NetBSD amd64) | the kernel with the memory-disk root and PID 1 inside | `qemu-system-x86_64 -M pc -kernel kernel-x86_64` (or `-M q35`), through the PVH entry |
+| `config-sparc32`, `-sparc64`, `-x86_64` | | the kernel configuration as built (`config/WISP.<machine>` with the ramdisk size) | |
+| `NOTICE-netbsd` | | the copyright notices and licences of what the files contain (see "License") | |
+| `VERSION` | | `format=1`, `netbsd=` (the NetBSD release), `arches=`, `commit=` (the commit built), `date=`, `tested-with=` (the pve-qemu-kvm version the boots ran on) | |
+| `SHA256SUMS` | | the SHA-256 of all of the above | |
+
+Each boots on the serial console with no `-append` (NetBSD takes its console from the firmware or
+the configuration); `run.py`'s `qemu_command()` has the full command lines (`-m 128`, `256` on
+sun4u, `-serial stdio -display none -no-reboot -nodefaults`). The sparc64 kernel is only in the
+disk image: OpenBIOS's sun4u `-kernel` starts Linux images only (see "Loading the kernel"). The
+release notes repeat `VERSION` and `SHA256SUMS`.
+
+The release is a prerelease whose assets each publishing run replaces under the same names, so the
+tag alone does not pin anything (and the `wisp-netbsd` tag stays on the commit of the first
+publish; `VERSION`'s `commit=` is the one built). Pin a download by its SHA-256: take the hashes
+from a `SHA256SUMS` you have checked once, keep them with the consumer, and check every download
+against them, so a later publish fails the check instead of changing what boots:
+
+```sh
+base=https://github.com/hwinther/wsh-pve/releases/download/wisp-netbsd
+curl -fsSLO "$base/SHA256SUMS" -O "$base/VERSION" -O "$base/kernel-sparc32" -O "$base/disk-sparc64.img" -O "$base/kernel-x86_64"
+sha256sum -c --ignore-missing SHA256SUMS            # the files match this release's list
+grep -F kernel-sparc32 SHA256SUMS                   # the hash to pin in the consumer
+echo "<pinned sha256>  kernel-sparc32" | sha256sum -c -   # what the consumer checks on every download
+```
 
 ## Next
 
@@ -208,4 +251,21 @@ on dispatch. NetBSD's tools and libc are cached per architecture (keyed on the D
 NetBSD's sources are under the BSD license (mostly 2-clause, some 3- and 4-clause, as the files
 say); the toolchain it builds is GCC and binutils (GPL). Nothing of NetBSD is stored in this
 repository: the image downloads the source sets by checksum, and the kernels are built from them.
+The `wisp-netbsd` release carries kernels built that way, binaries of NetBSD's BSD-licensed
+sources; its `VERSION` names the commit, and with it the pinned source sets and configurations,
+they were built from. Its `NOTICE-netbsd` carries the notices that go with them. `notice.py`
+writes it in each publishing job from the image's pinned NetBSD source tree, so it matches the
+release built:
+
+1. `sys/conf/copyright`, the notice the kernel prints at boot (The NetBSD Foundation, the
+   University of California);
+2. the NetBSD Foundation's 2-clause licence, as it heads `distrib/notes/common/legal.common`;
+3. `share/legal/COPYRIGHT`, the University of California's licence and the IEEE, ANSI and Open
+   Group permissions (NetBSD's `/usr/share/legal/COPYRIGHT`);
+4. `distrib/notes/common/legal.common` rendered to plain text: the acknowledgements and other
+   notices NetBSD's own release notes carry for its binaries (for all of NetBSD, so more than the
+   kernels and libc here contain);
+5. PID 1's licence: `init.c` is this repository's, under its GPL version 3 (`LICENSE`), with the
+   source at the commit in `VERSION`. libgcc, linked into PID 1, is GPL version 3 with the GCC
+   Runtime Library Exception.
 `init.c`, `build.sh`, `run.py` and the kernel configurations are this repository's.

@@ -12,9 +12,21 @@ name: Wisp NetBSD
 # lab host and more on a hosted runner, so each architecture is its own job. A warm run builds
 # only PID 1, the ramdisk and the kernel. Not a required check: a paths filter keeps it to pull
 # requests that touch wisp-netbsd, wisp's runner or this workflow.
+#
+# Dispatched on main with `publish`, and only when every architecture built and booted, the
+# publish job replaces the assets of the `wisp-netbsd` release (a prerelease) with the tested
+# files (e2e/wisp-netbsd/README.md, "Prebuilt kernels: the wisp-netbsd release"):
+# kernel-sparc32, disk-sparc64.img, kernel-x86_64, config-<arch>, NOTICE-netbsd (NetBSD's
+# copyright notices and licences, and PID 1's), VERSION and SHA256SUMS. Push and pull request runs
+# never publish.
 
 on:
   workflow_dispatch:
+    inputs:
+      publish:
+        description: "On main: replace the assets of the wisp-netbsd release with this run's tested files"
+        type: boolean
+        default: false
   pull_request:
     branches:
       - main
@@ -33,9 +45,11 @@ on:
 
 permissions: {}
 
+# A publishing run has a group of its own, so a push to main doesn't cancel it halfway through
+# the upload.
 concurrency:
-  group: '${{ github.workflow }} @ ${{ github.event.pull_request.head.label || github.head_ref || github.ref }}'
-  cancel-in-progress: true
+  group: "${{ github.workflow }} @ ${{ github.event.pull_request.head.label || github.head_ref || github.ref }}${{ inputs.publish && ' publish' || '' }}"
+  cancel-in-progress: ${{ !inputs.publish }}
 
 jobs:
   boot:
@@ -111,3 +125,120 @@ jobs:
             ${{ runner.temp }}/wisp-netbsd
             e2e/wisp-netbsd/out/${{ matrix.arch }}
           retention-days: 14
+
+      # The files a consumer boots, named per architecture, for the publish job: sparc32 and
+      # x86_64 boot the kernel with -kernel (the memory-disk root and PID 1 are inside it), sparc64
+      # boots disk.img (bootblk, ofwboot and the same kernel on a Sun-labelled FFS disk). Plus the
+      # kernel configuration as built, and the NetBSD release and pve-qemu-kvm version it booted on.
+      - name: Stage the release files
+        if: ${{ inputs.publish && github.ref == 'refs/heads/main' }}
+        run: |
+          out="e2e/wisp-netbsd/out/$ARCH"
+          stage="$RUNNER_TEMP/release"
+          mkdir -p "$stage"
+          if [ "$ARCH" = sparc64 ]; then
+            cp "$out/disk.img" "$stage/disk-$ARCH.img"
+          else
+            cp "$out/kernel" "$stage/kernel-$ARCH"
+          fi
+          cp "$out/config" "$stage/config-$ARCH"
+          release=$(sed -n 's/.*release=\([^ ]*\).*/\1/p' "$out/sizes")
+          qemu=$(docker run --rm "$IMAGE" dpkg-query -W -f '${Version}' pve-qemu-kvm)
+          printf 'release=%s\nqemu=%s\n' "$release" "$qemu" > "$stage/meta-$ARCH"
+          # The copyright notices and licences, from the image's pinned NetBSD sources (notice.py)
+          docker run --rm -v "$PWD:/repo:ro" "$IMAGE" \
+            python3 /repo/e2e/wisp-netbsd/notice.py --license /repo/LICENSE > "$stage/notice-$ARCH"
+          ls -l "$stage"
+
+      - name: Upload the release files
+        if: ${{ inputs.publish && github.ref == 'refs/heads/main' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wisp-netbsd-release-${{ matrix.arch }}
+          path: ${{ runner.temp }}/release/
+          retention-days: 14
+          if-no-files-found: error
+
+  # Only after every architecture built and booted (needs: fails when any matrix job failed).
+  publish:
+    needs: [boot]
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # gh release create/upload
+    steps:
+      - name: Download the release files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: wisp-netbsd-release-*
+          path: wisp-netbsd
+          merge-multiple: true
+
+      - name: Write VERSION and SHA256SUMS
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          cd wisp-netbsd || exit 1
+          ls -l
+          for f in kernel-sparc32 disk-sparc64.img kernel-x86_64 config-sparc32 config-sparc64 config-x86_64 \
+              meta-sparc32 meta-sparc64 meta-x86_64 notice-sparc32 notice-sparc64 notice-x86_64; do
+            test -s "$f" || { echo "::error::missing $f"; exit 1; }
+          done
+          # The three jobs' notices come from the same pinned sources: one NOTICE-netbsd
+          if ! cmp -s notice-sparc32 notice-sparc64 || ! cmp -s notice-sparc32 notice-x86_64; then
+            echo "::error::the architectures' notices differ"
+            exit 1
+          fi
+          mv notice-sparc32 NOTICE-netbsd
+          rm notice-sparc64 notice-x86_64
+          files="kernel-sparc32 disk-sparc64.img kernel-x86_64 config-sparc32 config-sparc64 config-x86_64 NOTICE-netbsd"
+          # One NetBSD release and one pve-qemu-kvm version across the three jobs
+          releases=$(sed -n 's/^release=//p' meta-* | sort -u)
+          qemus=$(sed -n 's/^qemu=//p' meta-* | sort -u)
+          if [ "$(printf '%s\n' "$releases" | wc -l)" -ne 1 ] || [ "$(printf '%s\n' "$qemus" | wc -l)" -ne 1 ]; then
+            echo "::error::the architectures disagree: release ${releases//$'\n'/, }; pve-qemu-kvm ${qemus//$'\n'/, }"
+            exit 1
+          fi
+          printf 'format=1\nnetbsd=%s\narches=sparc32 sparc64 x86_64\ncommit=%s\ndate=%s\ntested-with=pve-qemu-kvm %s\n' \
+            "$releases" "$SHA" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$qemus" > VERSION
+          rm meta-*
+          # shellcheck disable=SC2086 # $files is a list
+          sha256sum $files VERSION > SHA256SUMS
+          cat VERSION SHA256SUMS | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Publish to the wisp-netbsd release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          (cd wisp-netbsd && sha256sum -c SHA256SUMS)
+          printf '%s\n' \
+            "wisp-netbsd's kernels (e2e/wisp-netbsd/README.md): NetBSD memory-disk kernels with wisp's static PID 1" \
+            "inside, built from NetBSD's source sets and booted by \`.github/workflows/wisp-netbsd.yml\` from" \
+            "\`${SHA}\` before publishing (sparc32 on the eight sun4m machines, sparc64 on sun4u, x86_64 on pc and q35)." \
+            "" \
+            "- \`kernel-sparc32\`: \`qemu-system-sparc -M SS-5 -kernel kernel-sparc32\` (OpenBIOS), console on ttya" \
+            "- \`disk-sparc64.img\`: \`qemu-system-sparc64 -M sun4u -drive file=disk-sparc64.img,format=raw,if=ide,snapshot=on -boot c\`" \
+            "  (Sun label, NetBSD's bootblk and ofwboot, the kernel as \`netbsd\`), console on the EBus serial port" \
+            "- \`kernel-x86_64\`: \`qemu-system-x86_64 -M pc -kernel kernel-x86_64\` (PVH entry), console on com0" \
+            "- \`config-<arch>\`: the kernel configuration as built" \
+            "- \`NOTICE-netbsd\`: NetBSD's copyright notices and licences (the kernel's own notice, the NetBSD" \
+            "  Foundation's and the University of California's licences, the acknowledgements of NetBSD's release" \
+            "  notes, all from the pinned sources) and PID 1's licence (GPL-3.0, this repository's)" \
+            "" \
+            "This is a prerelease whose assets are replaced by each publishing run: pin a download by the" \
+            "SHA-256 below, not by the tag alone. The kernels are NetBSD (BSD licences, see NOTICE-netbsd)," \
+            "built from the release's source sets pinned by SHA-256 in \`e2e/wisp-netbsd/Dockerfile\` at that" \
+            "commit, with the configurations in \`e2e/wisp-netbsd/config\`; PID 1 (\`init.c\`) is this repository's." \
+            "" '```' "$(cat wisp-netbsd/VERSION)" "" "$(cat wisp-netbsd/SHA256SUMS)" '```' > release-notes.md
+          files=(wisp-netbsd/kernel-* wisp-netbsd/disk-*.img wisp-netbsd/config-* wisp-netbsd/NOTICE-netbsd \
+            wisp-netbsd/VERSION wisp-netbsd/SHA256SUMS)
+          if gh release view wisp-netbsd -R "$REPO" >/dev/null 2>&1; then
+            gh release edit wisp-netbsd -R "$REPO" --notes-file release-notes.md
+            gh release upload wisp-netbsd -R "$REPO" --clobber "${files[@]}"
+          else
+            gh release create wisp-netbsd -R "$REPO" --prerelease --title "wisp-netbsd kernels" \
+              --target "$SHA" --notes-file release-notes.md "${files[@]}"
+          fi
