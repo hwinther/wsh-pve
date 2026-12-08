@@ -728,11 +728,14 @@ repo-update:
 		echo "ERROR: This target must be run as root"; \
 		exit 1; \
 	fi; \
-	mkdir -p repo/db repo/dists repo/incoming repo/pool
+	mkdir -p repo/db repo/dists repo/incoming repo/pool repo/changelogs
 
 	# Note: do not push this image to a remote registry as it contains the gpg key
 	$(DOCKER) build . -t repo -f repo.Dockerfile --pull
-	$(DOCKER) run --rm -v ./repo:/opt/repo -w /opt/repo --env-file .gpg-password-env -i repo bash -c "cp /opt/repo-incoming/*.deb /opt/repo/incoming/ && expect /usr/local/bin/reprepro.exp -Vb . includedeb $(DEBIAN_TAG) /opt/repo/incoming/*.deb"
+	# repo-changelogs.sh then publishes the packages' changelogs under changelogs/ and adds the
+	# Changelogs field to the Release file (signed again), for apt-get changelog and the PVE UI.
+	# REPO_URL overrides the URL in it (default: URIs of repo/conf/wsh-pve.sources).
+	$(DOCKER) run --rm -v ./repo:/opt/repo -w /opt/repo --env-file .gpg-password-env $(if $(REPO_URL),-e REPO_URL=$(REPO_URL)) -i repo bash -c "cp /opt/repo-incoming/*.deb /opt/repo/incoming/ && expect /usr/local/bin/reprepro.exp -Vb . includedeb $(DEBIAN_TAG) /opt/repo/incoming/*.deb && repo-changelogs.sh /opt/repo"
 
 	# Interactive password prompt
 	# $(DOCKER) run --rm -v ./repo:/opt/repo -w /opt/repo -it repo bash -c "cp /opt/repo-incoming/*.deb /opt/repo/incoming/ && reprepro -Vb . includedeb $(DEBIAN_TAG) /opt/repo/incoming/*.deb"

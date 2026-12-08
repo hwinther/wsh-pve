@@ -19,4 +19,5 @@ RUN /usr/bin/echo -e "use-agent\npinentry-mode loopback" > "$HOME/.gnupg/gpg.con
 RUN /usr/bin/echo -e "allow-preset-passphrase\nallow-loopback-pinentry" > "$HOME/.gnupg/gpg-agent.conf"
 RUN gpg --list-keys
 COPY --chmod=755 scripts/reprepro.exp /usr/local/bin/reprepro.exp
+COPY --chmod=755 scripts/repo-changelogs.sh /usr/local/bin/repo-changelogs.sh
 CMD ["bash"]
