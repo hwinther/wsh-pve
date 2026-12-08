@@ -1116,7 +1116,8 @@ were tested in the lab's own QEMU; `--dbus-display` only has unit tests.
 ### Open issues seen on a node
 
 Seen while streaming a Windows 98 Glide VM through Wolf on a PVE node (November 2026). (a), (d)
-and (e) have changes in wsh-pve (not yet run on the node); (b) and (c) are not understood yet.
+and (e) have changes in wsh-pve (not yet run on the node); (b) is reproduced but not
+understood yet, (c) not understood yet.
 
 - **(a) Wolf's apps kept the old VM bus after a VM restart, and Wolf didn't start with its
   container.** After `qm stop` and `qm start` of the VM, `wolf-input-bridge` stayed connected to the
@@ -1128,9 +1129,37 @@ and (e) have changes in wsh-pve (not yet run on the node); (b) and (c) are not u
   [On a node](#on-a-node)). Tested in containers without Wolf (`packages/wsh-gst-qemu-dbus/test.sh`,
   and the bridge's restart loop against a VM stopped and started); not yet through Wolf and
   Moonlight on the node.
-- **(b) A Windows 98 guest with the USB tablet hung after its desktop loaded** while Moonlight sent
-  input early, twice, under TCG and under KVM. Whether the tablet is the cause is a suspicion only:
-  a run with `tablet: 0` (the PS/2 mouse) is being tested.
+- **(b) A Windows 98 guest with the USB tablet stops responding after its desktop loaded** while
+  Moonlight sends input early. Seen twice on the node, under TCG and KVM; reproduced on 2026-12-08
+  in the streaming e2e setup (pve-qemu-kvm wsh43; the operator's Windows 98 SE disk with the PVE
+  device set, UHCI at 00:01.2, `-display dbus`, Wolf, the probe client; `w3dstrm.exe` in the
+  StartUp folder answering `ping` on COM1 every 2 s for 60 s, a stall being no answer within 8 s or
+  no `w3dstrm.exe` within 240 s; input from the first second of the boot, the VM continued just
+  after the session started):
+
+  | | USB tablet | PS/2 mouse (`tablet: 0`) |
+  | --- | --- | --- |
+  | TCG, 50 positions/s, 5 relative moves/s, Shift 1/s, a left click every 3 s | 14 of 45 (one more: the pointer stopped following after 60 s of answers) | 0 of 22 |
+  | TCG, the same at 10 positions/s | 3 of 6 | |
+  | TCG, positions only (50/s) / Shift only / clicks only | 0 of 4 / 0 of 4 / 1 of 4 | |
+  | TCG, no input | 0 of 6 | |
+  | KVM, the 50/s mix | 0 of 12 | 0 of 10 |
+  | KVM, about 1000 motion events/s, wheel, keys, right and middle clicks | 3 of 8 | 0 of 4 |
+
+  A stall came 3-25 s after `w3dstrm.exe` started, while the rest of the StartUp folder and the
+  tray loaded. Most ended when the input stopped (KVM within 0.1 s, TCG 0-29 s); three of 14
+  checked stayed for 240 s. During a stall Windows still draws the pointer where the tablet puts it,
+  UHCI keeps the tablet's interrupt transfer in its schedule (active, NAK while nothing changes) and
+  completes a report for each new position; QEMU's monitor shows the CPU in VMM (`0028:c000xxxx`)
+  and 16-bit ring-3 code. The stalls that stay sit either in `hlt` at one ring-0 address with
+  interrupts on (the system idle: something waits for good) or in 16-bit ring-3 code; a stall in the
+  StartUp's full-screen DOS shortcut stayed in text mode. Every stalled run had mouse buttons in its
+  input. So the stalls need the tablet and the input, but QEMU's UHCI and HID model behave as the
+  traces should show: no QEMU change. Not narrowed further: which guest driver waits, and whether buttons alone do
+  it (too few runs per input kind). A USB mouse (`usb-mouse`) instead of the tablet starts Windows'
+  new-hardware wizard on this disk, so it wasn't compared; Windows 98 has no xHCI driver.
+  Until then, give such a VM `tablet: 0`; Moonlight's absolute positions then move the PS/2 mouse
+  by the difference (`qemu-dbus-input`).
 - **(c) A fatal exception 0E in VWIN32** when `WSHSPACE.EXE` was quit with Escape, under TCG. Not
   reproduced under KVM yet.
 - **(d) Scaling and conversion on the CPU.** With Moonlight at the client's native resolution, the
