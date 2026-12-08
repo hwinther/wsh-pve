@@ -9,6 +9,7 @@ The disk is changed: give it a copy. Only meaningful on an otherwise idle host.
 
   GUEST       netbsd | openbsd | debian | solaris10 (_sparc64.GUESTS), or tribblix (_tribblix.py: bash,
               init 5); the stored install-* disks take PASSWORD=wshlab
+  FAIL        a regex that fails the run at once when it shows before the login prompt  (none)
   CHECK       a command run after login; CHECK_EXPECT (regex) must be in its output  (none)
   WAIT        a command run after CHECK that ends what the guest still does after boot, or waits for
               it (TIMEOUT seconds), so that the guest is idle when measured: NetBSD's makemandb,

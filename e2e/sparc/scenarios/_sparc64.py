@@ -184,16 +184,29 @@ def shell(m, command, timeout=600):
 
 def login(m, v, timeout=900):
     """Wait for the login prompt (v["PROMPT"]) and log in as v["USER"]. A first-boot screen on the way
-    (v["FIRSTBOOT"], a regex; Solaris 10's keyboard layout question) is accepted with F2."""
+    (v["FIRSTBOOT"], a regex; Solaris 10's keyboard layout question) is accepted with F2. With
+    v["FAIL"] (a regex: a panic, the firmware giving up) on the console first, fail at once instead of
+    waiting `timeout` for a prompt that won't come."""
+    pats = [v["PROMPT"]] + ([v["FIRSTBOOT"]] if v.get("FIRSTBOOT") else []) + ([v["FAIL"]] if v.get("FAIL") else [])
     while True:
-        if not v.get("FIRSTBOOT") or m.expect_any([v["PROMPT"], v["FIRSTBOOT"]], timeout) == 0:
+        if len(pats) == 1:
+            m.expect(v["PROMPT"], timeout)
+            i = 0
+        else:
+            i = m.expect_any(pats, timeout)
+        if v.get("FAIL") and i == len(pats) - 1:
+            text, pos = m.text, m.pos  # the line the failure text is in
+            end = text.find("\n", pos)
+            line = text[text.rfind("\n", 0, pos) + 1:end if end >= 0 else len(text)].strip()
+            m.quiet(3, 60)
+            m.snap("failure before the login prompt")
+            raise AssertionError(f"before the login prompt: {line}")
+        if i == 0:
             break
         m.quiet(3, 120)
         time.sleep(3)  # keys typed while the screen is still drawn are lost
         m.snap("first-boot question")
         m.key("f2")
-    if not v.get("FIRSTBOOT"):
-        m.expect(v["PROMPT"], timeout)
     m.snap("login prompt")
     m.send(f"{v['USER']}\r")
     if v["PASSWORD"]:
