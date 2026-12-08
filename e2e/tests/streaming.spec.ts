@@ -461,11 +461,13 @@ test.describe('the panel with answers made here', () => {
 
   test.describe('managing Wolf', () => {
     const running = { ...container(CTID), running: 1 }
-    const wolf = (ctid: number, data: unknown) =>
-      new RegExp(`/api2/extjs/nodes/[^/]+/wsh-streaming/containers/${ctid}/${data}`)
+    // PATH under the container, with or without ExtJS's query string
+    const wolf = (ctid: number, path: string) =>
+      new RegExp(`/api2/extjs/nodes/[^/]+/wsh-streaming/containers/${ctid}/${path}(\\?|$)`)
     const upid = (type: string) => `UPID:${NODE}:0000ABCD:0001ABCD:675B0000:${type}:${CTID}:root@pam:`
     const cell = (page: Page, text: string) => page.locator('.x-grid-cell:visible').filter({ hasText: text })
-    const button = (page: Page, name: string) => page.getByRole('button', { exact: true, name })
+    // a toolbar button's name starts with its icon's character
+    const button = (page: Page, name: string) => page.getByRole('button', { name: new RegExp(`(^|\\s)${name}$`) })
 
     /** The panel as root@pam sees it ('can-manage'), with Wolf's state in the running container. */
     async function managed(
@@ -480,7 +482,7 @@ test.describe('the panel with answers made here', () => {
         { data: { ...status, 'can-manage': 1, containers: [running, container(CTID + 1)] }, success: 1 },
         { data: [vm(101), vm(102), vm(103, { display: 'vnc' })], success: 1 },
       )
-      await page.route(wolf(CTID, 'wolf$'), (route) =>
+      await page.route(wolf(CTID, 'wolf'), (route) =>
         route.request().method() === 'GET' ? route.fulfill({ json: wolfState }) : route.fallback(),
       )
       // a finished task, for the task's window
@@ -522,7 +524,7 @@ test.describe('the panel with answers made here', () => {
     })
 
     test("root sees Wolf's state and restarts it after a confirmation, with the task's log", async ({ page }) => {
-      const calls = await taskCall(page, wolf(CTID, 'wolf$'), 'wshwolfrestart')
+      const calls = await taskCall(page, wolf(CTID, 'wolf'), 'wshwolfrestart')
       await managed(page)
       await expect(page.getByText('With wsh-wolf in each container (below)')).toBeVisible()
       await expect(cell(page, 'Wolf runs').first()).toBeVisible()
@@ -549,7 +551,7 @@ test.describe('the panel with answers made here', () => {
     })
 
     test('root stops and starts Wolf; stop asks first', async ({ page }) => {
-      const calls = await taskCall(page, wolf(CTID, 'wolf$'), 'wshwolfstop')
+      const calls = await taskCall(page, wolf(CTID, 'wolf'), 'wshwolfstop')
       await managed(page)
       await cell(page, `wolf-${CTID}`).first().click()
       await button(page, 'Stop Wolf').click()
@@ -564,8 +566,8 @@ test.describe('the panel with answers made here', () => {
     })
 
     test('root adds a VM with the D-Bus display that Wolf has not got, and removes one it has', async ({ page }) => {
-      const added = await taskCall(page, wolf(CTID, 'vms$'), 'wshwolfaddvm')
-      const removed = await taskCall(page, wolf(CTID, 'vms/101$'), 'wshwolfrmvm')
+      const added = await taskCall(page, wolf(CTID, 'vms'), 'wshwolfaddvm')
+      const removed = await taskCall(page, wolf(CTID, 'vms/101'), 'wshwolfrmvm')
       await managed(page)
       await cell(page, `wolf-${CTID}`).first().click()
 
@@ -854,7 +856,7 @@ test.describe('with wsh-streaming', () => {
     await expect(cell('Container not running').first()).toBeVisible()
     await cell('wolf').first().click()
     for (const name of ['Start Wolf', 'Stop Wolf', 'Restart Wolf', 'Add VM', 'Remove VM']) {
-      await expect(page.getByRole('button', { exact: true, name })).toBeDisabled()
+      await expect(page.getByRole('button', { name: new RegExp(`(^|\\s)${name}$`) })).toBeDisabled()
     }
   })
 

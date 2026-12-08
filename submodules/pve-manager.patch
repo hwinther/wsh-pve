@@ -940,10 +940,10 @@ index 830e8542..df18012b 100644
                      iconCls: 'fa fa-retweet',
 diff --git a/www/manager6/node/Streaming.js b/www/manager6/node/Streaming.js
 new file mode 100644
-index 00000000..1a1760f1
+index 00000000..d1e092f2
 --- /dev/null
 +++ b/www/manager6/node/Streaming.js
-@@ -0,0 +1,595 @@
+@@ -0,0 +1,604 @@
 +// What the node needs for streaming VMs with Wolf, its streaming containers, and the state of each
 +// VM's D-Bus display, from the API of the optional package wsh-streaming. A user the API lets manage
 +// Wolf ('can-manage', only root@pam for now) also sees Wolf's state in each running container and can
@@ -984,7 +984,8 @@ index 00000000..1a1760f1
 +            return check.ok ? line : `${line}<br>${Ext.htmlEncode(check.fix)}`;
 +        },
 +
-+        // Wolf in a container, as its 'wsh-wolf status' says: undefined while it is asked
++        // Wolf in a container, as its 'wsh-wolf status' says (with 'error' when wsh-wolf failed):
++        // undefined while it is asked, 'failed' (HTML) when the call failed
 +        renderWolf: function (wolf, running) {
 +            let S = PVE.node.Streaming;
 +            if (!running) {
@@ -992,6 +993,10 @@ index 00000000..1a1760f1
 +            }
 +            if (wolf === undefined) {
 +                return Ext.htmlEncode(gettext('Loading...'));
++            }
++            if (wolf.failed !== undefined) {
++                let icon = PVE.Utils.get_health_icon('critical');
++                return `<i class="fa fa-fw ${icon}"></i> ${wolf.failed}`;
 +            }
 +            if (wolf.error !== undefined) {
 +                return S.renderLine('critical', wolf.error);
@@ -1172,7 +1177,8 @@ index 00000000..1a1760f1
 +                method: 'GET',
 +                failure: function (response) {
 +                    if (!me.destroyed && me.reloadId === reloadId) {
-+                        rec.set('wolf', { error: response.htmlStatus });
++                        // HTML already, with the status
++                        rec.set('wolf', { failed: response.htmlStatus });
 +                        changed();
 +                    }
 +                },
@@ -1374,7 +1380,10 @@ index 00000000..1a1760f1
 +                            '-',
 +                            wolfButton(gettext('Add VM'), 'fa fa-plus', {
 +                                enableFn: (rec) =>
-+                                    !!rec.data.running && !!rec.data.wolf && !rec.data.wolf.error,
++                                    !!rec.data.running &&
++                                    !!rec.data.wolf &&
++                                    !rec.data.wolf.error &&
++                                    !rec.data.wolf.failed,
 +                                handler: (_button, _event, rec) => me.addVM(rec.data),
 +                            }),
 +                            wolfButton(gettext('Remove VM'), 'fa fa-minus', {
