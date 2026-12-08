@@ -76,6 +76,13 @@ def guests(suite):
     return out
 
 
+def regression(suite):
+    """The guests of another machine that lemu-<suite> boots as a regression group (matrix.LEMU_REGRESSION:
+    sun4u's "sun4m regression", last in the matrix) -> the group's name, shown after the guest's."""
+    group, cases = matrix.LEMU_REGRESSION.get(suite, ("", []))
+    return {re.match(r"^(.+)-(boot|idle|noidle)$", name).group(1): group for name, *_ in cases}
+
+
 def yes_no(flags):
     if not flags:
         return "-"
@@ -111,7 +118,8 @@ def lab_rows(suite, label, runs):
             note = "; ".join(filter(None, [note, f"login retried once: {', '.join(retried)}"]))
         on = idle_cell(results.get("idle"), cases["idle"]) if "idle" in cases else "-"
         off = idle_cell(results.get("noidle"), cases["noidle"]) if "noidle" in cases else "n/a"
-        rows.append((g, f"| {g} | `{label}` | {yes_no(booted)} | {yes_no(logged)} | {on} | {off} | {note} |"))
+        name = f"{g} ({regression(suite)[g]})" if g in regression(suite) else g
+        rows.append((g, f"| {name} | `{label}` | {yes_no(booted)} | {yes_no(logged)} | {on} | {off} | {note} |"))
     return rows
 
 

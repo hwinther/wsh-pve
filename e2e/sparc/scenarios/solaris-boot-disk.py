@@ -12,6 +12,7 @@ come up.
                  after COMMANDS (the tty takes 256 characters a line)
   MORE_EXPECT    a regex per MORE_COMMANDS line, in the same order, that      (none)
                  its output must contain (an empty line: nothing)
+  LOGIN_TIMEOUT  seconds from the kernel banner to the login prompt          (1800)
   SOUND          1 = after the commands, play a 3 s 400 Hz tone with audioplay  (none)
                  and check audio.wav after the power-off (_sound.py; SS-5 only)
 
@@ -27,7 +28,8 @@ import _sound
 from _sparc32 import DEFAULTS as BASE, login, power_off, prom_boot, qemu_args as sparc32_args
 
 DEFAULTS = {**BASE, "VGA": "none", "BOOT": "c", "NO_CD": "1", "ROOT_PASSWORD": "", "CHECK": "",
-            "COMMANDS": "uname -a; prtconf | head -3; df -k; ifconfig -a", "MORE_COMMANDS": "", "MORE_EXPECT": ""}
+            "COMMANDS": "uname -a; prtconf | head -3; df -k; ifconfig -a", "MORE_COMMANDS": "", "MORE_EXPECT": "",
+            "LOGIN_TIMEOUT": "1800"}
 
 
 def qemu_args(v, out):
@@ -39,7 +41,7 @@ def run(m, v):
     prom_boot(m, v, "disk")
     m.expect(r"SunOS Release", 600)
     m.snap("kernel banner")
-    login(m, password=v["ROOT_PASSWORD"])
+    login(m, password=v["ROOT_PASSWORD"], timeout=int(v["LOGIN_TIMEOUT"]))
     m.send(v["COMMANDS"] + "\r")
     if v["CHECK"]:
         m.expect(v["CHECK"], 120)

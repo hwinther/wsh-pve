@@ -368,19 +368,38 @@ MATRICES["lemu-sun4u"] = [
          {"GUEST": kind, **LEMU_PW, **LEMU_FAIL, **every, **idle, "MACHINE": "sun4u,idle-halt=off", "CPU_ABOVE": "80"}),
     ]
 ]
-# SS-5 with OpenBIOS: Solaris 2.6 (halted in its idle loop by solaris-idle, on by default), NetBSD 11.1
-# (idles through the APC: no option, so no -noidle case; its idle case is also its boot and login)
-# and Red Hat 6.2 (no idle halt for Linux on sun4m: the boot only)
+# SS-5 with OpenBIOS (LEMU's stock one, no Sun PROM): boot to the login prompt, log in, power off.
+# Solaris 2.5.1 (installed under ss5.bin, boots under OpenBIOS as in the sound matrix), 2.6, 7, 8 (the
+# OpenBIOS install, not -prom) and 9, 256 MB, no CD. None of them needs one of our sparc32 OpenBIOS
+# patches on an SS-5 with a serial console (0001: prom_boot types the disk's path; 0018/0034: the
+# codec's interrupt, sound only; 0019-0022: Solaris 2.1-2.4; 0040: more than 512 MB; the rest: Stop-A,
+# framebuffers, other machines), so none is in LEMU_NEEDS. The login wait is cut from 30 to 5 min (a
+# stored disk has no first-boot questions; 1-2 min on the lab host), so a guest that a branch stops
+# before its login prompt costs ~16 min (kernel banner 10, login 5), not ~41: with all five stuck
+# there, both refs of a sun4u run still fit the lab job's 240 min.
+LEMU_SOL_SS5 = {"ROOT_PASSWORD": LEMU_PW["PASSWORD"], "LOGIN_TIMEOUT": "300"}
+LEMU_SUN4M_BOOTS = [
+    (f"{guest}-ss5-boot", "solaris-boot-disk.py", f"install-{guest}-ss5.raw", None, LEMU_SOL_SS5)
+    for guest in ("sol26", "sol251", "sol7", "sol8", "sol9")
+]
+# Solaris 2.6 also halted in its idle loop by solaris-idle (on by default) and spinning with it off,
+# NetBSD 11.1 (idles through the APC: no option, so no -noidle case; its idle case is also its boot
+# and login) and Red Hat 6.2 (no idle halt for Linux on sun4m: the boot only)
 MATRICES["lemu-sun4m"] = [
-    ("sol26-ss5-boot", "solaris-boot-disk.py", "install-sol26-ss5.raw", None, {"ROOT_PASSWORD": "wshlab"}),
+    LEMU_SUN4M_BOOTS[0],
     ("sol26-ss5-idle", "idle.py", "install-sol26-ss5.raw", None,
      {**SOLARIS_IDLE, **LEMU_PW, "TRACE_EXPECT": r"Solaris idle loop \(2\.6"}),
     ("sol26-ss5-noidle", "idle.py", "install-sol26-ss5.raw", None,
      {**LEMU_PW, "MACHINE": "SS-5,solaris-idle=off", "CPU_ABOVE": "80"}),
+    *LEMU_SUN4M_BOOTS[1:],
     ("netbsd111-ss5-idle", "idle.py", "install-netbsd111-sparc.raw", None,
      {**LEMU_PW, "PROMPT": "login:", "CHECK": "dmesg | grep apc", "CHECK_EXPECT": "apc0 at", "CPU_BELOW": "10"}),
     ("redhat62-ss5-boot", "redhat-boot-disk.py", "install-redhat62-ss5.raw", None, {"ROOT_PASSWORD": "wshlab"}),
 ]
+# A sun4u branch can break sun4m by accident (shared target/sparc, hw, the build): its suite ends with
+# the Solaris boots on the SS-5 as a "sun4m regression" group (~12 min a ref; lemu_summary.py labels it)
+LEMU_REGRESSION = {"sun4u": ("sun4m regression", LEMU_SUN4M_BOOTS)}
+MATRICES["lemu-sun4u"] += LEMU_SUN4M_BOOTS
 # Cases not run, with the reason in the summary: the idle cases of the LEMU_NEEDS guests
 SKIP = {f"{g}-{kind}": reason for g, reason in LEMU_NEEDS.items() for kind in ("idle", "noidle")}
 
