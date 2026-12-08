@@ -51,13 +51,42 @@ class Matrices(unittest.TestCase):
             self.assertEqual(variables["ROOT_PASSWORD"], matrix.LEMU_PW["PASSWORD"])
             self.assertNotIn("BIOS", variables)  # LEMU's own OpenBIOS: no Sun PROM
 
+    def test_sun4m_more_boots(self):
+        """SunOS 4.1.4 and the SuperSPARC machines: only in lemu-sun4m, each with the short login wait."""
+        sun4m = {name: rest for name, *rest in matrix.MATRICES["lemu-sun4m"]}
+        want = {"sunos414-ss5-boot": ("sunos-boot-disk.py", "install-sunos414-ss5.raw", "SS-5", "openbios-sparc32"),
+                "sol26-ss10-boot": ("solaris-boot-disk.py", "install-sol26-ss10.raw", "SS-10", "openbios-sparc32"),
+                "sol26-ss20-boot": ("solaris-boot-disk.py", "install-sol26-ss20.raw", "SS-20", "openbios-sparc32"),
+                "sol26-ss20prom-boot": ("solaris-boot-disk.py", matrix.SOL26SS20PROM, "SS-20", "ss20_v2.25_rom")}
+        sun4u = {name for name, *_ in matrix.MATRICES["lemu-sun4u"]}
+        for name, (scenario, disk, machine, bios) in want.items():
+            got, d, iso, variables = sun4m[name]
+            self.assertEqual((got, d, iso), (scenario, disk, None))
+            self.assertEqual(variables.get("MACHINE", "SS-5"), machine)
+            self.assertEqual(variables.get("BIOS", "openbios-sparc32"), bios)
+            self.assertEqual(variables["ROOT_PASSWORD"], matrix.LEMU_PW["PASSWORD"])
+            self.assertLessEqual(int(variables["LOGIN_TIMEOUT"]), 300)
+            self.assertNotIn(name, sun4u)
+        self.assertEqual(sun4m["sol26-ss20prom-boot"][3]["CPU"], "TI-SuperSparc-50")
+        self.assertEqual([g for g in lemu_summary.guests("sun4m") if g in ("sunos414-ss5", "sol26-ss10", "sol26-ss20",
+                                                                           "sol26-ss20prom")],
+                         ["sunos414-ss5", "sol26-ss10", "sol26-ss20", "sol26-ss20prom"])
+        with tempfile.TemporaryDirectory() as d:
+            case(d, "sunos414-ss5-boot", 0, steps=LOGIN)
+            case(d, "sol26-ss10-boot", 1, "error: TimeoutError: no 'console login:' within 300s\nscreen")
+            table = lemu_summary.lab_table("sun4m", [("feat/x", d)])
+        self.assertIn("| sunos414-ss5 | `feat/x` | yes | yes | - | n/a |  |", table)
+        self.assertIn("| sol26-ss10 | `feat/x` | **no** | **no** | - | n/a | boot: error: TimeoutError: no 'console "
+                      "login:' within 300s |", table)
+        self.assertIn("| sol26-ss20prom | `feat/x` | - | - | - | n/a |  |", table)
+
     def test_sun4m_regression_in_sun4u(self):
         group, cases = matrix.LEMU_REGRESSION["sun4u"]
         self.assertEqual(group, "sun4m regression")
         sun4u = matrix.MATRICES["lemu-sun4u"]
         self.assertEqual(sun4u[-len(cases):], cases)  # the group last
         self.assertEqual({c[0] for c in cases}, {n for n, *_ in matrix.MATRICES["lemu-sun4m"]
-                                                 if n.endswith("-boot") and n.startswith("sol")})
+                                                 if n.endswith("-ss5-boot") and n.startswith("sol")})
         self.assertEqual(lemu_summary.regression("sun4m"), {})
         with tempfile.TemporaryDirectory() as d:
             case(d, "sol8-ss5-boot", 0, steps=LOGIN)

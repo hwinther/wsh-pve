@@ -396,6 +396,29 @@ MATRICES["lemu-sun4m"] = [
      {**LEMU_PW, "PROMPT": "login:", "CHECK": "dmesg | grep apc", "CHECK_EXPECT": "apc0 at", "CPU_BELOW": "10"}),
     ("redhat62-ss5-boot", "redhat-boot-disk.py", "install-redhat62-ss5.raw", None, {"ROOT_PASSWORD": "wshlab"}),
 ]
+# More sparc32 CPU paths for branches that change every sparc32 CPU (fp exceptions, instruction
+# fetch across a context switch): SunOS 4.1.4 on the SS-5 (sunos-boot-disk.py on the stored disk of
+# sunos414-ss5: login prompt, login, halt), and Solaris 2.6 on the SuperSPARC machines, 256 MB, one
+# CPU: the stored disks of sol26-ss10 and sol26-ss20 (installed under our OpenBIOS) with LEMU's, and
+# the hand-made SS-20 PROM install (SOL26SS20PROM, no install target; its pending first boot, a
+# reconfiguration and the root password screen, runs in every case) with the Sun SS-20 PROM from the
+# lab image (LAB_FIRMWARE: lemu.Dockerfile keeps the package's Sun PROMs). Whether LEMU's stock
+# OpenBIOS boots the SS-10/SS-20 disks (installed under our firmware's device tree, as sol10-sun4u)
+# is open: none is in LEMU_NEEDS until a first run shows it. The same 5 min login wait as the SS-5
+# Solaris boots (SunOS: 3 min, it reaches its login prompt within a minute), so a stuck guest costs
+# ~13-16 min. A sun4m pass with these: ~22 + ~1.5 (SunOS) + 3 x ~2.5 min (the SS-20 PROM disk's first
+# boot ~2 more), ~33 min a ref; with all three SS-10/SS-20 boots stuck on both refs ~2 x (26 + 3 x 16)
+# = ~150 min, inside the lab job's 240. Not in the sun4u suite's regression group: its worst case,
+# all five SS-5 Solaris boots stuck on both refs, is ~2 x (25 + 5 x 16) = ~210 min already, and a
+# stuck SunOS boot (~13 min a ref) would leave no room for the image builds.
+LEMU_SUN4M_MORE = [
+    ("sunos414-ss5-boot", "sunos-boot-disk.py", "install-sunos414-ss5.raw", None,
+     {**LEMU_SOL_SS5, "LOGIN_TIMEOUT": "180"}),
+    ("sol26-ss10-boot", "solaris-boot-disk.py", "install-sol26-ss10.raw", None, {**LEMU_SOL_SS5, "MACHINE": "SS-10"}),
+    ("sol26-ss20-boot", "solaris-boot-disk.py", "install-sol26-ss20.raw", None, {**LEMU_SOL_SS5, "MACHINE": "SS-20"}),
+    ("sol26-ss20prom-boot", "solaris-boot-disk.py", SOL26SS20PROM, None, {**LEMU_SOL_SS5, **SS20PROM}),
+]
+MATRICES["lemu-sun4m"] += LEMU_SUN4M_MORE
 # A sun4u branch can break sun4m by accident (shared target/sparc, hw, the build): its suite ends with
 # the Solaris boots on the SS-5 as a "sun4m regression" group (~12 min a ref; lemu_summary.py labels it)
 LEMU_REGRESSION = {"sun4u": ("sun4m regression", LEMU_SUN4M_BOOTS)}
