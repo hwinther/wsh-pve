@@ -220,6 +220,10 @@ MATRICES = {
 SOUND = {"SOUND": "1", "ROOT_PASSWORD": "wshlab"}
 MATRICES["sound"] = [
     ("sound-sunos414-openbios-ss5", "sunos-boot-disk.py", "install-sunos414-ss5.raw", None, SOUND),
+    # SunOS's abort of a play: 12 s with `cat > /dev/audio`, Ctrl-C after 2 s, then the tone as
+    # above (SOUND_ABORT). The guest froze at the tone before pve-qemu wsh/0211.
+    ("sound-abort-sunos414-openbios-ss5", "sunos-boot-disk.py", "install-sunos414-ss5.raw", None,
+     {**SOUND, "SOUND_ABORT": "1"}),
     ("sound-sol26-openbios-ss5", "solaris-boot-disk.py", "install-sol26-ss5.raw", None, SOUND),
     ("sound-sol26-ss5bin-ss5", "solaris-boot-disk.py", "install-sol26-ss5.raw", None, {**SOUND, "BIOS": "ss5.bin"}),
     ("sound-sol251-openbios-ss5", "solaris-boot-disk.py", "install-sol251-ss5.raw", None, SOUND),

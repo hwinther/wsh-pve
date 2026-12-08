@@ -10,6 +10,8 @@ power off with `halt`. `lab.py install sunos414-ss5 --check` runs it (ROOT_PASSW
   LOGIN_TIMEOUT  seconds from the kernel banner to the login prompt          (900)
   SOUND          1 = then play a 3 s 400 Hz tone to /dev/audio and check      (none)
                  audio.wav after the power-off (_sound.py; SS-5 only)
+  SOUND_ABORT    1 = with SOUND, interrupt a long play with Ctrl-C before the  (none)
+                 tone (_sound.py)
 
 A disk whose first boot hasn't run (sys-config's questions) fails here: that is sunos-firstboot.py.
 """
