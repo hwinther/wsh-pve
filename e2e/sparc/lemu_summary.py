@@ -175,6 +175,10 @@ def drift_warning(versions):
 def report(a):
     versions = {}
     for p in a.versions or []:
+        # A ref whose build failed uploads no versions.txt, and with none at all the workflow's
+        # versions-*.txt glob comes through unexpanded
+        if not os.path.isfile(p):
+            continue
         text = read(p).strip()
         versions[field(text, "role") or os.path.basename(p)] = text
     labels = {role: field(text, "ref") for role, text in versions.items()}
@@ -205,7 +209,7 @@ def report(a):
     for role in sorted(versions, key=lambda r: r != "branch"):
         out += [f"`{labels.get(role) or role}`:", "", "```", versions[role], "```", ""]
     if not versions:
-        out += ["(no versions.txt)", ""]
+        out += ["(no versions.txt: no build finished, see the build jobs)", ""]
     return "\n".join(out).rstrip("\n") + "\n"
 
 

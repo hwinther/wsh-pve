@@ -187,5 +187,15 @@ class Report(unittest.TestCase):
         self.assertIn("## hwinther/lemu `feat/x` at 333333333333", out)
 
 
+    def test_no_build(self):
+        # Both builds failed: no versions.txt, and the workflow passes its glob unexpanded
+        with tempfile.TemporaryDirectory() as d:
+            a = type("A", (), {"branch": "feat/x", "suite": "sun4u", "lab": None,
+                               "versions": [os.path.join(d, "versions-*.txt")], "free": os.path.join(d, "free")})
+            out = lemu_summary.report(a)
+        self.assertTrue(out.startswith("## hwinther/lemu `feat/x` in the wsh-pve sparc lab"))
+        self.assertIn("no build finished", out)
+        self.assertIn("(no results)", out)
+
 if __name__ == "__main__":
     unittest.main()
