@@ -3362,6 +3362,15 @@ after the login and checks what QEMU recorded (`scenarios/_sound.py`; the codec 
   the codec through an OR gate (pve-qemu `wsh/0030`); `vmstat -i` before and after the tone gives
   the interrupts per device in between (`sound_interrupts`). `fb-display.py` ends QEMU with `quit`
   instead of a power-off.
+- **An interrupted play** (`SOUND_ABORT=1`, SunOS only; the `sound` matrix case
+  `sound-abort-sunos414-openbios-ss5`): before the tone, `cat` of 12 s of it to `/dev/audio` is
+  interrupted with Ctrl-C after `SOUND_ABORT_S` (2 s), then 0.5 s of u-law silence (`0xff`) plays;
+  each prompt must come back (20 s after the Ctrl-C), and the tone is then checked as above in
+  `audio-tone.wav`, the part of `audio.wav` from where it starts. The silence keeps the interrupted
+  play's last samples out of that part: the `wav` backend writes through stdio, so the file's size
+  lags what was played by up to 4 KiB. Before pve-qemu `wsh/0211` the guest froze at the silence, the
+  first play after the interrupt (`submodules/SPARC.md`, "Audio"); `sound_abort_prompt_s` in
+  `result.json` is the time from the Ctrl-C to the prompt.
 
 The `sound` matrix (`matrix.py sound`, the `sparc lab` workflow's `sound` choice, manual) runs it on
 the install targets' stored SS-5 disks (`install-<target>.raw` in `--disks`, root password

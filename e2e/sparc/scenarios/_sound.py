@@ -28,6 +28,14 @@ Variables:
                   the samples' own level on 2.5.1-7 (-12.3 dBFS) and through the audio mixer of
                   8 and 9 (16-bit stereo at 48 kHz) at -20.0 dBFS; `cat` on Solaris at its default gain
   SOUND_LATE_S    how long after the tone's end the prompt may come back, s       (1.5)
+  SOUND_ABORT     1 = SunOS only: before the tone, play 12 s of it (four copies) with
+                  `cat > /dev/audio` and interrupt that with Ctrl-C after SOUND_ABORT_S;
+                  the prompt must come back within 20 s; then 0.5 s of silence plays, and the
+                  tone must play and be checked as above (the file from where the tone starts,
+                  `audio-tone.wav`). SunOS aborts with the APC paused and its buffers loaded,
+                  then unmaps them: a model that kept them froze the guest at the next play
+                  (pve-qemu wsh/0211)                                             (none)
+  SOUND_ABORT_S   seconds of the long play before Ctrl-C                          (2)
 """
 import os
 import re
@@ -117,9 +125,18 @@ def play(m, v, guest, background=None):
         m.expect(PROMPT, 30)
         bg_t0 = time.time()
         time.sleep(1)  # running before the tone starts
+    abort_mode = v.get("SOUND_ABORT") == "1"
+    if abort_mode:
+        if guest != "sunos":
+            raise RuntimeError("SOUND_ABORT is for the SunOS guest")
+        abort(m, v)
     intr0 = interrupts(m)
     wav = os.path.join(m.out, "audio.wav")
     before = wav_seconds(wav)
+    skip = 0
+    if abort_mode and os.path.exists(wav):
+        # where the tone starts in the file, in whole frames (4 bytes)
+        skip = WAV_HEADER + (max(0, os.path.getsize(wav) - WAV_HEADER) // 4) * 4
     m.snap(f"sound: tone made, playing with {player}")
     m.send(command)
     time.sleep(0.5)  # the echo of the command line, before the clock starts
@@ -146,10 +163,41 @@ def play(m, v, guest, background=None):
         m.log(f"sound: the background command ran {bg_s} s (the tone started 1 s after it)")
         m.metrics["sound_background_s"] = bg_s
     played = {"guest": guest, "player": player, "command": command, "host_s": round(host_s, 2),
-              "guest_s": guest_s, "wav_at_prompt_s": round(at_prompt, 3), "before_s": round(before, 3)}
+              "guest_s": guest_s, "wav_at_prompt_s": round(at_prompt, 3), "before_s": round(before, 3),
+              "skip_bytes": skip}
     m.metrics.update({"sound_cmd_s": played["host_s"], "sound_guest_s": guest_s,
                       "sound_wav_at_prompt_s": played["wav_at_prompt_s"]})
     return played
+
+
+def abort(m, v):
+    """SOUND_ABORT=1: a play interrupted with Ctrl-C (SunOS's close drains, a signal aborts), then
+    half a second of u-law silence (0xff). The `wav` backend writes through stdio, so the file's size
+    lags what was played by up to a buffer (4 KiB, 23 ms); with the silence after the interrupted
+    play, the tone's part of the file starts in it, not in the interrupted play's last samples."""
+    shell(m, "cat /tmp/tone.u /tmp/tone.u /tmp/tone.u /tmp/tone.u > /tmp/long.u; "
+             "nawk 'BEGIN{for(i=0;i<4000;i++)printf \"%c\",255}' > /tmp/quiet.u")
+    m.snap("sound: interrupting a long play")
+    m.send("cat /tmp/long.u > /dev/audio\r")
+    time.sleep(float(v.get("SOUND_ABORT_S") or 2))
+    t0 = time.time()
+    m.send("\x03")
+    m.expect(PROMPT, 20)
+    s = round(time.time() - t0, 2)
+    m.log(f"sound: the prompt came back {s} s after Ctrl-C")
+    m.metrics["sound_abort_prompt_s"] = s
+    shell(m, "cat /tmp/quiet.u > /dev/audio")
+    time.sleep(0.5)  # the voice plays out what was taken and goes off: nothing more in the wav
+
+
+def wav_from(path, offset, out):
+    """A copy of the wav file `path` with the samples from byte `offset` on (the header's sizes
+    are 0 anyway); returns `out`."""
+    with open(path, "rb") as f:
+        data = f.read()
+    with open(out, "wb") as f:
+        f.write(data[:WAV_HEADER] + data[offset:])
+    return out
 
 
 def interrupts(m):
@@ -163,6 +211,9 @@ def check(m, v, played):
     wav = os.path.join(m.out, "audio.wav")
     if not os.path.exists(wav):
         raise RuntimeError("SOUND=1 but no audio.wav")
+    if played.get("skip_bytes"):
+        # SOUND_ABORT: the interrupted play is in the file before the tone
+        wav = wav_from(wav, played["skip_bytes"], os.path.join(m.out, "audio-tone.wav"))
     r = wavcheck.square_wave(wav, FREQ)
     key = "solaris-cat" if played["guest"] == "solaris" and played["player"] == "cat" else played["guest"]
     min_peak = float(v.get("SOUND_MIN_PEAK") or MIN_PEAK[key])
