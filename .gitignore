@@ -4,6 +4,7 @@ repo/db/*
 repo/dists/*
 repo/incoming/*
 repo/pool/*
+repo/changelogs/*
 repo-incoming/*
 docs/src/data/packages.json
 web/dist/
