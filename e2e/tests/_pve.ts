@@ -239,6 +239,22 @@ export async function pveManagerHasWshThemes(): Promise<boolean> {
   )
 }
 
+/**
+ * Whether the installed pve-manager's Streaming panel can manage Wolf in a container (phase 4).
+ * TODO: remove with the skips once a pve-manager with it is published.
+ */
+export async function pveManagerManagesWolf(): Promise<boolean> {
+  return installedHas('/usr/share/pve-manager/js/pvemanagerlib.js', 'wsh-streaming/containers/')
+}
+
+/**
+ * Whether the installed wsh-streaming has the calls that manage Wolf in a container (phase 4).
+ * TODO: remove with the skips once a wsh-streaming with them is published.
+ */
+export async function wshStreamingManagesWolf(): Promise<boolean> {
+  return installedHas('/usr/share/perl5/PVE/API2/WshStreaming.pm', 'may_manage_wolf')
+}
+
 /** Whether the optional package wsh-streaming is installed. */
 export async function wshStreamingInstalled(): Promise<boolean> {
   return (await pveExec(['test', '-e', '/usr/share/perl5/PVE/API2/WshStreaming.pm'])).code === 0

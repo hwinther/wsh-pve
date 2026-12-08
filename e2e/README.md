@@ -106,7 +106,8 @@ Playwright tests against a single-node Proxmox VE running in a container with th
   display and a container that isn't a streaming one refused), `wsh-streaming status` and `vms`, and
   the panel. Wolf itself can't be reached here (no running container): `e2e/streaming` tests
   `wsh-wolf`. Skipped with a pve-manager without the panel; the tests of the API also without the
-  package. `PACKAGES=repo` installs the package once it is published; with `local` and `mixed` put
+  package. The Wolf tests are skipped with a pve-manager or `wsh-streaming` that doesn't manage Wolf
+  yet (the published ones until phase 4 is released). `PACKAGES=repo` installs the package once it is published; with `local` and `mixed` put
   its `.deb` (`make wsh-streaming`) in `pve/debs/`, with a qemu-server of at least 9.2.24+wsh3 (the
   published one, or one from build-deb.yml: `make qemu-server` adds no `+wsh` suffix).
 

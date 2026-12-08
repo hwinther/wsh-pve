@@ -7,9 +7,11 @@ import {
   pveApi,
   pveExec,
   pveManagerHasStreamingPanel,
+  pveManagerManagesWolf,
   qemuHasDbusRefresh,
   vmConfFile,
   wshStreamingInstalled,
+  wshStreamingManagesWolf,
 } from './_pve'
 
 // The node's Streaming panel (pve-manager) and its read-only API (the optional package
@@ -460,6 +462,10 @@ test.describe('the panel with answers made here', () => {
   })
 
   test.describe('managing Wolf', () => {
+    test.beforeEach(async () => {
+      test.skip(!(await pveManagerManagesWolf()), "the installed pve-manager's panel doesn't manage Wolf yet")
+    })
+
     const running = { ...container(CTID), running: 1 }
     // PATH under the container, with or without ExtJS's query string
     const wolf = (ctid: number, path: string) =>
@@ -812,6 +818,7 @@ test.describe('with wsh-streaming', () => {
   })
 
   test('only root@pam may manage Wolf, and only in a running streaming container', async ({ request }) => {
+    test.skip(!(await wshStreamingManagesWolf()), "the installed wsh-streaming doesn't manage Wolf yet")
     const vmid = await createVm({ name: 'streaming-wolf', vga: 'std,display=dbus' })
     const plain = await createVm({ name: 'streaming-wolf-plain', vga: 'std' })
     // even with every privilege on everything
@@ -850,6 +857,10 @@ test.describe('with wsh-streaming', () => {
   })
 
   test('the panel shows root the Wolf buttons, for a stopped container disabled', async ({ page }) => {
+    test.skip(
+      !(await pveManagerManagesWolf()) || !(await wshStreamingManagesWolf()),
+      "the installed pve-manager's panel or wsh-streaming doesn't manage Wolf yet",
+    )
     await openPanel(page)
     const cell = (text: string) =>
       page.locator('.x-grid-cell:visible:not(.x-grid-cell-treecolumn)').filter({ hasText: text })
@@ -868,8 +879,11 @@ test.describe('with wsh-streaming', () => {
     // the resource tree has the VMs' names, too
     const cell = (text: string) =>
       page.locator('.x-grid-cell:visible:not(.x-grid-cell-treecolumn)').filter({ hasText: text })
-    // root may manage Wolf
-    await expect(page.getByText('With wsh-wolf in each container (below)')).toBeVisible()
+    // root may manage Wolf, with a panel and a wsh-streaming that can
+    const manages = (await pveManagerManagesWolf()) && (await wshStreamingManagesWolf())
+    await expect(
+      page.getByText(manages ? 'With wsh-wolf in each container (below)' : 'Manual setup (not managed by the node)'),
+    ).toBeVisible()
     await expect(cell('wolf').first()).toBeVisible()
     await expect(cell(String(CT_UID)).first()).toBeVisible()
     await expect(cell('streaming-ui').first()).toBeVisible()
