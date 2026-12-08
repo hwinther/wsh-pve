@@ -361,6 +361,22 @@ class Vms(Base):
         self.assertEqual(vms[102]["issues"], [])
         self.assertIsNone(vms[102]["streamed"])  # Wolf doesn't run
 
+    def test_denied_directory_is_not_a_listed_uid_problem(self):
+        self.fresh(vmids="100")
+        os.makedirs(f"{ROOT}/srv/wsh-dbus-display")
+        wc = ww.wolf_config()
+        denied = ("refused", "can't reach the socket (Permission denied)")
+        with mock.patch.object(wc, "bus_admits", lambda path, timeout=2.0: denied):
+            rc, r = self.run_cli("vms")
+        self.assertEqual(rc, 0)
+        vm = r["vms"][0]
+        self.assertEqual(vm["bus"], "refused")  # the JSON value is unchanged
+        text = vm["issues"][0]["text"]
+        self.assertEqual(vm["issues"][0]["level"], "error")
+        self.assertIn("may not be running", text)
+        self.assertIn("qm status 100", text)
+        self.assertIn("qm set 100 --dbus-display-uids", text)
+
     def test_streamed(self):
         self.fresh(vmids="100 101")
         write(f"{STATE}/config.toml", config_toml(["100 wisp"]), 0o600)

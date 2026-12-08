@@ -414,7 +414,10 @@ none, so that two containers made from it are two hosts to a client).
 
 `wsh-wolf vms` (above) tells whether each VM's bus lets the container's root in: it joins the bus
 as `qemudbussrc` does, and reads the VM's name from it. A VM that isn't running is only noted (its
-app waits for it). A bus that refuses the container (an unprivileged container whose root the VM's
+app waits for it) in a privileged container; in an unprivileged one the node closes the socket
+directory to the container's uid while no running VM names it, so a stopped VM shows as
+`refused` with an "access was denied" message that says the VM may not be running (check `qm
+status <vmid>` first) or doesn't list the uid. A bus that refuses the container (an unprivileged container whose root the VM's
 `dbus-display-uids` doesn't list, below) is named with the uid as the node sees it (from the
 container's `/proc/self/uid_map`) and the fix:
 
