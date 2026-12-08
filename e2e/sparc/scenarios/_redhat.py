@@ -11,8 +11,8 @@ import os
 import re
 import time
 
-import _sparc32
 import _login
+import _sparc32
 from lab import QemuDied
 
 DEFAULTS = {**_sparc32.DEFAULTS, "VGA": "none", "BOOT": "c", "KS_ISO": ""}

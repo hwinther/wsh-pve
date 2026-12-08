@@ -16,8 +16,8 @@ installer's shell is sh with `# `.
 import re
 import time
 
-import _netbsd
 import _login
+import _netbsd
 import _sparc64
 
 DEFAULTS = {**_sparc64.DEFAULTS, "NIC_NAME": "", "DISK_NAME": "", "TIMEOUT": "900"}

@@ -12,8 +12,8 @@ import os
 import re
 import time
 
-import _redhat
 import _login
+import _redhat
 import _sparc64
 from lab import QemuDied
 

@@ -13,8 +13,8 @@ import re
 import subprocess
 import time
 
-import _sparc32
 import _login
+import _sparc32
 import _sparc64
 from lab import QemuDied
 

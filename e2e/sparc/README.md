@@ -73,7 +73,10 @@ types the account and password through `scenarios/_login.py`. The password waits
 `Password:` before it turns echo off with TCSAFLUSH, which drops input already queued, so a password
 typed at once can lose its first character (echoed, then `Login incorrect`; seen on Red Hat 6.2 on
 sun4m). A login that ends at `Login incorrect` or at a new login prompt instead of the shell is tried
-once more, account and password. If the retry gets in, the run still passes, with `login_retried: 1`
+once more, account and password. A login prompt counts only when nothing follows it once the console
+has been quiet for 2 s (`_login.PROMPT_SETTLE`): the prompt patterns (`login: ?$`, `console login:`)
+also match "Last login: ..." or syslog's "<host> login: ROOT LOGIN ..." when the line has arrived
+only up to "login: ". If the retry gets in, the run still passes, with `login_retried: 1`
 in `result.json`'s `metrics` (so in the matrix summary's status column too), a note under the status
 in `index.html` and "login retried once" in `lemu_summary.py`'s notes; a second refusal fails the
 run. `tests/test_login.py` checks this on a scripted console.

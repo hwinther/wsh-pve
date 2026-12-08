@@ -15,8 +15,8 @@ built-in IDE, sunhme, serial console; README.md, "Debian GNU/Linux 7 on sun4u").
 import os
 import time
 
-import _redhat
 import _login
+import _redhat
 import _sparc32
 import _sparc64
 

@@ -19,6 +19,7 @@ import lab  # noqa: E402
 sys.modules.setdefault("lab", lab)
 
 import _login  # noqa: E402
+import _netbsd  # noqa: E402
 import _redhat  # noqa: E402
 import _sparc32  # noqa: E402
 
@@ -29,9 +30,10 @@ class FakeConsole:
     """Just enough of lab.Machine: the guest's answers come from `replies`, one per send() (None:
     no answer), and expect() consumes the text like Machine.expect()."""
 
-    def __init__(self, text="", replies=()):
+    def __init__(self, text="", replies=(), later=()):
         self.text, self.pos = text, 0
         self.replies = list(replies)
+        self.later = list(later)  # chunks that arrive one per sleep (the rest of a line cut short)
         self.sent, self.events, self.snaps = [], [], []
         self.metrics = {}
 
@@ -54,6 +56,10 @@ class FakeConsole:
         m = self.expect(alt, timeout, screen)
         return next(i for i in range(len(patterns)) if m.group(f"p{i}") is not None)
 
+    def tick(self):
+        if self.later and not self.replies:  # after the guest's last answer
+            self.text += self.later.pop(0)
+
     def snap(self, title, fb=True, term=True):
         self.snaps.append(title)
 
@@ -70,12 +76,16 @@ GOOD = "\r\nPassword: ", "\r\n[root@localhost /root]# "
 
 class Answer(unittest.TestCase):
     def setUp(self):
-        patcher = mock.patch.object(_login.time, "sleep", side_effect=lambda s: self.m.events.append(("sleep", s)))
+        patcher = mock.patch.object(_login.time, "sleep", side_effect=self.sleep)
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def run_login(self, replies, password=PW, **kw):
-        self.m = FakeConsole("localhost login: ", replies)
+    def sleep(self, seconds):
+        self.m.events.append(("sleep", seconds))
+        self.m.tick()
+
+    def run_login(self, replies, password=PW, later=(), **kw):
+        self.m = FakeConsole("localhost login: ", replies, later)
         self.m.expect(LOGIN)  # the caller's match of the first prompt
         return _login.answer(self.m, "root", password, SHELL, LOGIN, **kw)
 
@@ -107,6 +117,21 @@ class Answer(unittest.TestCase):
         self.assertEqual(self.run_login(replies), 0)
         self.assertEqual(self.m.metrics, {"login_retried": 1})
         self.assertEqual(self.m.snaps, ["login refused (a new login prompt), attempt 1"])
+
+    def test_last_login_cut_after_login(self):
+        # the shell's greeting arrives in pieces: the first ends right after "Last login: "
+        later = ("Tue Dec  8 07:18:11 2026 on constty\r\n", "NetBSD 9.3 (GENERIC)\r\n", "[root@localhost /root]# ")
+        self.assertEqual(self.run_login(("\r\nPassword: ", "\r\nLast login: "), later=later), 0)
+        self.assertEqual(self.m.sent, ["root\r", PW + "\r"])
+        self.assertNotIn("login_retried", self.m.metrics)
+        self.assertEqual(self.m.snaps, [])
+
+    def test_syslog_login_line_cut_after_login(self):
+        later = ("ROOT LOGIN (root) on tty constty\r\n", "[root@localhost /root]# ")
+        replies = ("\r\nPassword: ", "\r\nDec  8 07:19:24 localhost login: ")
+        self.assertEqual(self.run_login(replies, later=later), 0)
+        self.assertEqual(self.m.sent, ["root\r", PW + "\r"])
+        self.assertNotIn("login_retried", self.m.metrics)
 
     def test_refused_twice_fails(self):
         with self.assertRaisesRegex(AssertionError, r"refused twice \(Login incorrect\)"):
@@ -153,6 +178,16 @@ class GuestLogins(unittest.TestCase):
         _redhat.login(m, PW)
         self.assertEqual(m.metrics, {"login_retried": 1})
         self.assertEqual(m.sent, ["root\r", PW + "\r"] * 2)
+
+    def test_netbsd_last_login_split(self):
+        # the netbsd93-sparc first-boot check on PR #661: the greeting cut right after "login: "
+        m = FakeConsole("netbsd93-sparc login: ", ["\r\nPassword: ", "\r\nLast login: "],
+                        ["Tue Dec  8 07:18:11 2026 on constty\r\n", "netbsd93-sparc# "])
+        with mock.patch.object(_login.time, "sleep", side_effect=lambda s: m.tick()), \
+                mock.patch.object(_netbsd, "shell"):
+            _netbsd.login(m, PW)
+        self.assertEqual(m.sent, ["root\r", PW + "\r"])
+        self.assertNotIn("login_retried", m.metrics)
 
     def test_sparc32_new_password(self):
         m = FakeConsole("\r\nhost console login: ",

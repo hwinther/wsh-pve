@@ -8,7 +8,10 @@ them and answers `Login incorrect` (seen on Red Hat 6.2 on sun4m when a slower b
 So the password waits PASSWORD_DELAY after its prompt, and a login that ends at `Login incorrect` or
 at the next login prompt instead of the shell is tried once more, user and password. A retry that
 gets in is recorded as `login_retried: 1` in the run's metrics (result.json, the matrix summary, the
-LEMU summary's notes); a second refusal fails the run as before.
+LEMU summary's notes); a second refusal fails the run as before. A login prompt match counts as a
+refusal only when it is a fresh prompt (fresh_prompt(): nothing follows it once the console is
+quiet), so "Last login: ..." or syslog's "<host> login: ROOT LOGIN ..." cut off right after
+"login: " doesn't (the netbsd93-sparc first boot on PR #661).
 
 Standard library only: tests/test_login.py runs it against a scripted console.
 """
@@ -20,6 +23,13 @@ PASSWORD_DELAY = 1.0
 PASSWORD_PROMPT = r"[Pp]assword: ?$"
 INCORRECT = r"Login incorrect"
 ATTEMPTS = 2  # the first try and one retry
+# A login prompt pattern (`login: ?$`) also matches "login: " inside a line that is still arriving:
+# "Last login: <date>", syslog's "<host> login: ROOT LOGIN ...", cut off at the end of what has come
+# so far ($ matches there). A real prompt is the last thing on the console: it counts only when
+# nothing but white space follows it once the console has been quiet for PROMPT_SETTLE seconds.
+PROMPT_SETTLE = 2.0
+POLL = 0.5
+SETTLE_MAX = 30.0  # a console that never goes quiet: decide after this long
 
 
 def answer(m, user, password, ok, login_prompt, password_prompt=PASSWORD_PROMPT, timeout=120,
@@ -48,6 +58,9 @@ def answer(m, user, password, ok, login_prompt, password_prompt=PASSWORD_PROMPT,
             i = None
         if i is None:
             i = m.expect_any(ok + [INCORRECT, login_prompt], timeout)
+        while i == len(ok) + 1 and not fresh_prompt(m):
+            m.log("login: 'login:' inside a line, not a prompt; still waiting for the shell")
+            i = m.expect_any(ok + [INCORRECT, login_prompt], timeout)
         if i < len(ok):
             if attempt > 1:
                 m.metrics["login_retried"] = 1
@@ -62,3 +75,18 @@ def answer(m, user, password, ok, login_prompt, password_prompt=PASSWORD_PROMPT,
         m.log(f"login: {refused} instead of the shell; trying once more")
         time.sleep(1)
     raise AssertionError("unreachable")
+
+
+def fresh_prompt(m, settle=PROMPT_SETTLE):
+    """Whether the login prompt just matched (it ends at m.pos) is a prompt waiting for input: once the
+    console has been quiet for `settle` seconds (at most SETTLE_MAX), nothing but white space follows
+    it. Doesn't move m.pos: when it isn't a prompt, the caller keeps matching after it."""
+    quiet_polls, size = 0, len(m.text)
+    for _ in range(int(SETTLE_MAX / POLL)):
+        if quiet_polls * POLL >= settle:
+            break
+        time.sleep(POLL)
+        n = len(m.text)
+        quiet_polls = quiet_polls + 1 if n == size else 0
+        size = n
+    return not m.text[m.pos:].strip()
