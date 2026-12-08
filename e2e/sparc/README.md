@@ -181,7 +181,7 @@ docker run --rm -v /mnt/os/iso:/mnt/os/iso:ro -v /mnt/os/disks:/mnt/os/disks:ro 
 | `solaris10` | (`pve_matrix.py solaris10` runs the same checks on a VM created through PVE) `sparc64-boot-cd.py GUEST=solaris10`: the Solaris 10 1/13 DVD on `sun4u` to the installer's first screen, the language and terminal questions answered on ttya, the IDE disk attached (`dad0`) without `Interrupt not seen after set_features`. **Needs the Sun DVD** `sol-10-u11-ga-sparc-dvd.iso` in `--iso` (Oracle's media, not in the repository) and a package with the patched `openbios-sparc64` and pve-qemu `wsh/0021`; with older packages it fails. `sol10-linktoggle-sparc64` (`sparc64-link-toggle.py`): the DVD to the language menu, then eight link changes through QMP `set_link`, the console answering after each (needs pve-qemu `wsh/0196`-`wsh/0199`; wsh41 and older hang after the first). `sol10-disk-sparc64` boots the installed disk `sol10-sun4u-installed.raw` (made by `solaris10-install-sparc64.py`, Sun software, lab host only) to `console login:` and checks `format`, the DHCP lease on `hme0` and a ping; the disk lives in `/mnt/os/disks`, so run this matrix with `disks_dir=/mnt/os/disks` | ~4 min + ~5 min + ~7 min |
 | `solaris10-install` | `solaris10-install-sparc64.py`: the whole Solaris 10 1/13 text install from the DVD to the IDE disk on `sun4u`, answered on ttya. Manual only, needs `--timeout 9000` (the workflow choice passes it). Through PVE: the install target `sol10-sun4u` ("The Solaris 10 install target") | ~80 min |
 | `sound` | The SS-5's CS4231 ("Sound"): `SOUND=1` on the stored disks of SunOS 4.1.4, Solaris 2.6 and 2.5.1 (OpenBIOS and `ss5.bin`), 7, 8 (both) and 9 (OpenBIOS), serial console; then `fb-display.py SOUND=1` with the 2.6 End User disk on the cg3 (at dtlogin, and on the CDE desktop with `xsetroot` drawing while the tone plays) and on the TCX at depth 8 (desktop and drawing). Manual only | ~35 min |
-| `lemu-sun4u`, `lemu-sun4m` | A LEMU branch's build on the install targets' stored disks: boot, login, idle host CPU with the idle halt on and off (see "LEMU branches"); `sparc lab LEMU` runs them | ~25 min, ~12 min (with stock OpenBIOS) |
+| `lemu-sun4u`, `lemu-sun4m` | A LEMU branch's build on the install targets' stored disks: boot, login, idle host CPU with the idle halt on and off; `lemu-sun4u` ends with the SS-5 Solaris boots as a "sun4m regression" group (see "LEMU branches"); `sparc lab LEMU` runs them | ~37 min, ~22 min (with stock OpenBIOS) |
 
 `display` needs a `pve-qemu-kvm` with the cg3 patches (`submodules/SPARC.md`); with an older one
 every size but 1024x768 fails at QEMU's `Unsupported resolution` (1152x900: OpenBIOS faults).
@@ -257,12 +257,20 @@ The jobs:
    prompt, login, commands, power-off), `<guest>-idle` (`sparc64-idle.py`, the idle halt on: below
    10% of a core and the guest's loop in `sparc64_idle_match`) and `<guest>-noidle` (`-M
    sun4u,idle-halt=off`: above 80%). sun4m (SS-5, OpenBIOS): Solaris 2.6 (boot, `solaris-idle` on and
-   off), NetBSD 11.1 (`idle.py`, which is also its boot and login; no option to turn its APC idle
-   off) and Red Hat 6.2 (boot). A boot that panics or whose firmware gives up fails at once (`FAIL`
-   in `_sparc64.login`) instead of waiting for its timeout. With stock OpenBIOS one sun4u pass took
-   ~25 min and one sun4m pass ~12 min on the lab host (results below), so both refs take ~50 and
-   ~25 min plus the image builds, well inside the job's 240 minutes; guests that boot further once
-   LEMU has our patches (Debian 13, Solaris 9 and 10: about 15 more minutes per ref) still fit.
+   off), Solaris 2.5.1, 7, 8 and 9 (boot: `solaris-boot-disk.py` on `install-sol<N>-ss5.raw`, the
+   OpenBIOS installs, 256 MB, no CD), NetBSD 11.1 (`idle.py`, which is also its boot and login; no
+   option to turn its APC idle off) and Red Hat 6.2 (boot). The Solaris boots need none of our sparc32
+   OpenBIOS patches, so they aren't in `LEMU_NEEDS`. A boot that panics or whose firmware gives up
+   fails at once (`FAIL` in `_sparc64.login`) instead of waiting for its timeout; the SS-5 Solaris
+   boots wait 5 min for the login prompt after the kernel banner (`LOGIN_TIMEOUT`, 30 by default).
+   **sun4m regression:** a sun4u branch can break sun4m by accident (shared `target/sparc`, devices,
+   the build), so `lemu-sun4u` ends with the five SS-5 Solaris boots (`matrix.LEMU_REGRESSION`); the
+   summary names them `<guest> (sun4m regression)`, after the sun4u guests. With stock OpenBIOS one
+   sun4u pass took ~25 min and one sun4m pass ~12 min on the lab host (results below); the Solaris
+   boots add ~2-3 min each, so ~37 and ~22 min a ref, both refs ~75 and ~45 min plus the image
+   builds, well inside the job's 240 minutes. Guests that boot further once LEMU has our patches
+   (Debian 13, Solaris 9 and 10: about 15 more minutes per ref) still fit, and so do five SS-5 boots
+   stuck before their login prompt (~16 min each).
 5. **summary** (GitHub-hosted): `lemu_summary.py report` writes one Markdown report into the run
    summary and the `lemu-summary` artifact, for the owner to paste into the LEMU pull request: the
    drift warning when there is one, a row per lab guest and ref (boot, login, idle host CPU with the

@@ -43,6 +43,30 @@ class Matrices(unittest.TestCase):
             self.assertIn("needs OpenBIOS patch", matrix.LEMU_NEEDS[g])
             self.assertIn(f"{g}-idle", matrix.SKIP)
 
+    def test_sun4m_solaris_boots(self):
+        sun4m = {name: rest for name, *rest in matrix.MATRICES["lemu-sun4m"]}
+        for g in ("sol26", "sol251", "sol7", "sol8", "sol9"):
+            scenario, disk, iso, variables = sun4m[f"{g}-ss5-boot"]
+            self.assertEqual((scenario, disk, iso), ("solaris-boot-disk.py", f"install-{g}-ss5.raw", None))
+            self.assertEqual(variables["ROOT_PASSWORD"], matrix.LEMU_PW["PASSWORD"])
+            self.assertNotIn("BIOS", variables)  # LEMU's own OpenBIOS: no Sun PROM
+
+    def test_sun4m_regression_in_sun4u(self):
+        group, cases = matrix.LEMU_REGRESSION["sun4u"]
+        self.assertEqual(group, "sun4m regression")
+        sun4u = matrix.MATRICES["lemu-sun4u"]
+        self.assertEqual(sun4u[-len(cases):], cases)  # the group last
+        self.assertEqual({c[0] for c in cases}, {n for n, *_ in matrix.MATRICES["lemu-sun4m"]
+                                                 if n.endswith("-boot") and n.startswith("sol")})
+        self.assertEqual(lemu_summary.regression("sun4m"), {})
+        with tempfile.TemporaryDirectory() as d:
+            case(d, "sol8-ss5-boot", 0, steps=LOGIN)
+            table = lemu_summary.lab_table("sun4u", [("feat/x", d)])
+        rows = table.splitlines()[2:]
+        self.assertIn("| sol8-ss5 (sun4m regression) | `feat/x` | yes | yes | - | n/a |  |", rows)
+        self.assertTrue(rows[-1].startswith("| sol9-ss5 (sun4m regression) |"))
+        self.assertTrue(rows[0].startswith("| netbsd111-sun4u | `feat/x` |"))
+
 
 class LabTable(unittest.TestCase):
     def test_rows_per_ref(self):
