@@ -13,6 +13,7 @@ import re
 import time
 
 import _redhat
+import _login
 import _sparc64
 from lab import QemuDied
 
@@ -164,12 +165,8 @@ def login(m, password="", timeout=1800):
     m.expect(r"login: ?$", timeout)
     m.snap("login prompt")
     time.sleep(1)
-    m.send("root\r")
-    if password:
-        m.expect(r"Password: ?$", 60)
-        time.sleep(1.5)  # login prints the prompt before it turns echo off
-        m.send(password + "\r")
-    m.expect(PROMPT, 180)
+    # login prints the prompt before it turns echo off: 1.5 s, longer than _login's default
+    _login.answer(m, "root", password, PROMPT, r"login: ?$", timeout=180, password_delay=1.5)
     time.sleep(0.5)
     shell(m, "true")  # past the login messages
 

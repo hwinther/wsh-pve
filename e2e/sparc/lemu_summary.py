@@ -9,7 +9,9 @@ in Markdown, for the owner to paste into the LEMU pull request.
 lemu-<suite> matrix in each runs dir (their result.json and steps.log): booted to the login prompt,
 logged in, and the idle host CPU with the idle halt on (<guest>-idle) and off (<guest>-noidle). The
 label is the ref's name. Guests in matrix.LEMU_NEEDS say which OpenBIOS patch they need. Only the
-first line of a failed case's status goes into the table, as in matrix.py's.
+first line of a failed case's status goes into the table, as in matrix.py's. A passed case whose
+first login was refused and retried (`login_retried` in its metrics, scenarios/_login.py) is named in
+the notes.
 
 `report`: the whole summary: a warning first when the fork's master isn't tenox7/lemu's (the
 versions.txt lines "fork master", "upstream master", "fork vs upstream"), the firmware caveat, the lab
@@ -103,6 +105,10 @@ def lab_rows(suite, label, runs):
         if not note:
             failed = [(kind, r) for kind, r in results.items() if r is not None and r.get("code") != 0]
             note = "; ".join(f"{kind}: {first_line(r.get('status'))}" for kind, r in failed)
+        retried = [kind for kind, r in results.items()
+                   if r is not None and r.get("code") == 0 and (r.get("metrics") or {}).get("login_retried")]
+        if retried:  # passed, but the first login was refused (scenarios/_login.py)
+            note = "; ".join(filter(None, [note, f"login retried once: {', '.join(retried)}"]))
         on = idle_cell(results.get("idle"), cases["idle"]) if "idle" in cases else "-"
         off = idle_cell(results.get("noidle"), cases["noidle"]) if "noidle" in cases else "n/a"
         rows.append((g, f"| {g} | `{label}` | {yes_no(booted)} | {yes_no(logged)} | {on} | {off} | {note} |"))

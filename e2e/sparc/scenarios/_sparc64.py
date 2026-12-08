@@ -41,6 +41,8 @@ import shutil
 import subprocess
 import time
 
+import _login
+
 DEFAULTS = {
     "QEMU": "qemu-system-sparc64", "BIOS": "openbios-sparc64", "MACHINE": "sun4u", "MEM": "512",
     "SMP": "1", "CPU": "", "VGA": "", "CONSOLE": "serial", "ISO": "", "DISK": "", "TEMPLATE": "",
@@ -208,11 +210,7 @@ def login(m, v, timeout=900):
         m.snap("first-boot question")
         m.key("f2")
     m.snap("login prompt")
-    m.send(f"{v['USER']}\r")
-    if v["PASSWORD"]:
-        m.expect(r"[Pp]assword: ?$", 60)
-        m.send(f"{v['PASSWORD']}\r")
-    m.expect(r"[#$] ?$", 300)
+    _login.answer(m, v["USER"], v["PASSWORD"], r"[#$] ?$", v["PROMPT"], timeout=300)
     if v.get("LOGIN_SHELL"):  # a POSIX shell for the commands (FreeBSD's root has csh)
         m.send(v["LOGIN_SHELL"] + "\r")
         time.sleep(2)

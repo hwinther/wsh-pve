@@ -12,6 +12,7 @@ import re
 import time
 
 import _sparc32
+import _login
 from lab import QemuDied
 
 DEFAULTS = {**_sparc32.DEFAULTS, "VGA": "none", "BOOT": "c", "KS_ISO": ""}
@@ -75,11 +76,7 @@ def login(m, password="", timeout=900):
     """Wait for `login:` on ttyS0 and log in as root (`password`, none by default)."""
     m.expect(r"login: ?$", timeout)
     m.snap("login prompt")
-    m.send("root\r")
-    if password:
-        m.expect(r"Password: ?$", 60)
-        m.send(password + "\r")
-    m.expect(PROMPT, 120)
+    _login.answer(m, "root", password, PROMPT, r"login: ?$")
     shell(m, "true")  # past the login messages
 
 

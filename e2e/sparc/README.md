@@ -67,6 +67,17 @@ wrote to ttya), `qemu.cmd`, `qemu.stderr`, `NNN-ttya.{txt,png}` / `NNN-fb.png` p
 the recordings (`serial.cast`, `serial.fast.cast` and, with a framebuffer, `fb.webm` and `fb.vtt`; see
 "Recordings") and the guest disk.
 
+**Logging in.** Every guest's `login()` (`_redhat`, `_debian`, `_netbsd`, `_sparc32`, `_sparc64`...)
+types the account and password through `scenarios/_login.py`. The password waits
+`_login.PASSWORD_DELAY` (1 s; Debian's helpers pass 1.5 s) after its prompt: `login` prints
+`Password:` before it turns echo off with TCSAFLUSH, which drops input already queued, so a password
+typed at once can lose its first character (echoed, then `Login incorrect`; seen on Red Hat 6.2 on
+sun4m). A login that ends at `Login incorrect` or at a new login prompt instead of the shell is tried
+once more, account and password. If the retry gets in, the run still passes, with `login_retried: 1`
+in `result.json`'s `metrics` (so in the matrix summary's status column too), a note under the status
+in `index.html` and "login retried once" in `lemu_summary.py`'s notes; a second refusal fails the
+run. `tests/test_login.py` checks this on a scripted console.
+
 | Scenario | What it does | Time (11.1, one core) |
 | -------- | ------------ | --------------------- |
 | `solaris-install-serial.py` | Solaris 2.x initial install (End User) on ttya, ends powered off (2.3: at the PROM's `ok`, QEMU stopped) | 2.6: ~9 min; 2.5.1 (`CDROM_AS=hd BIOS=ss5.bin`): ~60 min, mostly its Maintenance Update; 2.4 (the same, through PVE): ~5 min; 2.5 (`CDROM_AS=hd`): ~5 min; 2.3 (`CDROM_AS=hd BIOS=ss5.bin`, Quick Install): ~6 min |
