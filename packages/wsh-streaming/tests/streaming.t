@@ -652,6 +652,7 @@ write_file('user.cfg', <<'EOF');
 user:node@pve:1:0:::::
 user:some@pve:1:0:::::
 user:guests@pve:1:0:::::
+user:admin@pve:1:0:::::
 role:NodeAudit:Sys.Audit:
 role:GuestAudit:VM.Audit:
 acl:1:/nodes/pve:node@pve:NodeAudit:
@@ -659,6 +660,7 @@ acl:1:/nodes/pve:some@pve:NodeAudit:
 acl:1:/vms/101:some@pve:GuestAudit:
 acl:1:/vms/150:some@pve:GuestAudit:
 acl:1:/vms:guests@pve:GuestAudit:
+acl:1:/:admin@pve:Administrator:
 EOF
 my $rpcenv = PVE::RPCEnvironment->init('cli');
 $rpcenv->init_request(userconfig => $usercfg);
@@ -725,6 +727,8 @@ subtest 'the API and its permissions' => sub {
     is_deeply([map { $_->{ctid} } $status->{containers}->@*], [150], 'VM.Audit on one');
     is($status->{'hidden-containers'}, 1, 'one hidden');
     is(scalar(call('root@pam', 'status')->{containers}->@*), 2, 'root sees both');
+    is(call('root@pam', 'status')->{'can-manage'}, 1, 'root may manage Wolf');
+    is(call('some@pve', 'status')->{'can-manage'}, 0, 'another user may not');
     # is_deeply() takes 150 and '150' for the same, but a client may not
     my $json = JSON->new->canonical;
     my $text = $json->encode(call('root@pam', 'status')->{containers});
@@ -757,6 +761,137 @@ subtest 'the API and its permissions' => sub {
     is($status->{supported}, 0, 'a qemu-server without the D-Bus display: not supported');
     is($status->{checks}->[0]->{ok}, 0, 'the check says so');
     is_deeply(call('root@pam', 'vms', all => 1), [], 'and no VMs');
+};
+
+subtest 'managing Wolf in a container: root@pam only' => sub {
+    local %ct_raw = (
+        150 => "hostname: wolf\nunprivileged: 1\n$mount$idmap",
+        152 => "hostname: plain\nunprivileged: 1\n$idmap",
+    );
+    local %vm_raw = (
+        101 => $dbus,
+        102 => "name: later\nvga: std\n[PENDING]\nvga: std,display=dbus\n",
+        103 => "name: plain\nvga: std\n",
+        104 => "${dbus}template: 1\n",
+    );
+    local %running = (150 => 1, 152 => 1);
+
+    # the container's wsh-wolf and the task, stood in for
+    my (@runs, $rc, $out, $err, $log);
+    no warnings 'redefine';
+    local *PVE::WshStreaming::run_wsh_wolf = sub {
+        my ($ctid, $args, %param) = @_;
+        push @runs, [$ctid, @$args];
+        $param{outfunc}->($_) for split(/\n/, $out);
+        $param{errfunc}->($_) for split(/\n/, $err);
+        return $rc;
+    };
+    local *PVE::RPCEnvironment::fork_worker = sub {
+        my ($self, $type, $id, $user, $code) = @_;
+        $log = '';
+        open(my $fh, '>', \$log) or die "$!\n";
+        my $stdout = select($fh);
+        eval { $code->() };
+        print "TASK ERROR: $@" if $@;
+        select($stdout);
+        close($fh);
+        return "UPID:pve:$type:$id:$user:";
+    };
+    my $reset = sub {
+        @runs = ();
+        ($rc, $out, $err, $log) = (0, '', '', undef);
+    };
+    $reset->();
+
+    my %calls = (
+        wolf_status => ['GET', 'containers/150/wolf', {}],
+        wolf_control => ['POST', 'containers/150/wolf', { action => 'restart' }],
+        add_vm => ['POST', 'containers/150/vms', { vmid => 101 }],
+        remove_vm => ['DELETE', 'containers/150/vms/101', {}],
+    );
+    for my $name (sort keys %calls) {
+        my ($method, $path, $param) = $calls{$name}->@*;
+        my ($handler, $info) = PVE::API2::WshStreaming->find_handler($method, $path, {});
+        is($info && $info->{name}, $name, "$method $path: $name");
+        is($info->{proxyto}, 'node', "$name: answered by the node");
+        ok($info->{protected}, "$name: run by pvedaemon");
+        my %param = (ctid => 150, ($name eq 'remove_vm' ? (vmid => 101) : ()), %$param);
+        for my $user ('node@pve', 'admin@pve', 'guests@pve') {
+            eval { call($user, $name, %param) };
+            my $e = $@;
+            like($e, qr/only root\@pam may manage Wolf/, "$name: refused to $user");
+            is(ref($e) && $e->{code}, 403, "$name: 403 for $user");
+        }
+    }
+    is_deeply(\@runs, [], 'nothing was run for them');
+
+    for my $ctid (999, 152) {
+        eval { call('root@pam', 'wolf_control', ctid => $ctid, action => 'start') };
+        like($@, qr/ctid: CT $ctid is not a streaming container on this node/, "CT $ctid refused");
+    }
+    $running{150} = 0;
+    eval { call('root@pam', 'add_vm', ctid => 150, vmid => 101) };
+    like($@, qr/ctid: CT 150 is not running/, 'a stopped container refused');
+    $running{150} = 1;
+    eval { call('root@pam', 'wolf_control', ctid => 150, action => 'reload') };
+    like($@, qr/action/, 'an unknown action refused');
+    my %bad_vm = (
+        199 => qr/VM 199 doesn't exist on this node/,
+        103 => qr/VM 103 has no D-Bus display/,
+        104 => qr/VM 104 is a template/,
+    );
+    for my $vmid (sort keys %bad_vm) {
+        eval { call('root@pam', 'add_vm', ctid => 150, vmid => $vmid) };
+        like($@, qr/vmid: $bad_vm{$vmid}/, "VM $vmid refused");
+    }
+    is_deeply(\@runs, [], 'and nothing was run');
+
+    for my $action (qw(start stop restart)) {
+        $reset->();
+        $out = "wsh-wolf.service: active, enabled";
+        my $upid = call('root@pam', 'wolf_control', ctid => 150, action => $action);
+        is($upid, "UPID:pve:wshwolf$action:150:root\@pam:", "$action: a task");
+        is_deeply(\@runs, [[150, $action]], "$action: wsh-wolf $action");
+        like($log, qr/^pct exec 150 -- wsh-wolf $action\nwsh-wolf.service: active/, "$action: logged");
+    }
+    is_deeply(
+        PVE::WshStreaming::wsh_wolf_command(150, 'restart'),
+        ['pct', 'exec', 150, '--', 'wsh-wolf', 'restart'],
+        'through pct exec',
+    );
+
+    $reset->();
+    call('root@pam', 'add_vm', ctid => 150, vmid => 101);
+    is_deeply(\@runs, [[150, 'add-vm', 101, '--restart']], 'add-vm');
+    $reset->();
+    call('root@pam', 'add_vm', ctid => 150, vmid => 102);
+    is_deeply(\@runs, [[150, 'add-vm', 102, '--restart']], 'a VM with the D-Bus display pending');
+    $reset->();
+    $rc = 1;
+    $err = "wsh-wolf: VM 101: Its bus refused this container";
+    call('root@pam', 'add_vm', ctid => 150, vmid => 101);
+    like($log, qr/Its bus refused.*\nTASK ERROR: wsh-wolf in CT 150 failed \(exit code 1\)/s,
+        'a failure fails the task, with what wsh-wolf said');
+    $reset->();
+    call('root@pam', 'remove_vm', ctid => 150, vmid => 199);
+    is_deeply(\@runs, [[150, 'remove-vm', 199, '--restart']], 'remove-vm, also of a VM that is gone');
+
+    $reset->();
+    $out = '{"api-version": 1, "running": true, "vmids": [101], "checks": []}';
+    is_deeply(
+        call('root@pam', 'wolf_status', ctid => 150),
+        { 'api-version' => 1, running => JSON::true, vmids => [101], checks => [] },
+        "Wolf's status",
+    );
+    is_deeply(\@runs, [[150, 'status', '--output-format', 'json']], 'from wsh-wolf status');
+    ($rc, $out) = (1, '{"api-version": 1, "error": "no state"}');
+    is(call('root@pam', 'wolf_status', ctid => 150)->{error}, 'no state', 'its error');
+    ($rc, $out, $err) = (127, '', 'lxc-attach: Failed to exec "wsh-wolf": No such file or directory');
+    eval { call('root@pam', 'wolf_status', ctid => 150) };
+    like($@, qr/wsh-wolf isn't installed in CT 150 .*Failed to exec/, 'without wsh-wolf');
+    ($rc, $out, $err) = (2, "usage: something\n", '');
+    eval { call('root@pam', 'wolf_status', ctid => 150) };
+    like($@, qr/gave no answer \(exit code 2\): usage: something/, 'an answer that is no JSON');
 };
 
 subtest "the command's text" => sub {

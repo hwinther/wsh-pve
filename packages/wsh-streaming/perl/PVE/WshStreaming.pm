@@ -4,10 +4,11 @@ package PVE::WshStreaming;
 # VMs to Moonlight with Wolf in a container: the streaming containers of this node, the uid their
 # root has on the node, what the node needs, and the state of each VM's D-Bus display.
 #
-# All of it is read only and comes from the node itself: the guests' configurations, the buses'
-# sockets and policies qemu-server made, /etc/subuid, /etc/subgid and the rules in
-# /etc/udev/rules.d. No command is run, and nothing in a container is read or talked to: its root
-# may put anything there (a symbolic link that resolves on the node, for one).
+# What it reads comes from the node itself: the guests' configurations, the buses' sockets and
+# policies qemu-server made, /etc/subuid, /etc/subgid and the rules in /etc/udev/rules.d. Nothing in
+# a container is read from the node: its root may put anything there (a symbolic link that resolves
+# on the node, for one). Only the calls that manage Wolf (root@pam only) run a command, the
+# container's wsh-wolf through pct exec, inside the container.
 
 use strict;
 use warnings;
@@ -17,6 +18,7 @@ use PVE::LXC::Config;
 use PVE::QemuConfig;
 use PVE::QemuServer;
 use PVE::QemuServer::Helpers;
+use PVE::Tools;
 
 # Raised when a method's result changes in a way the panel (pve-manager) has to know about
 use constant API_VERSION => 1;
@@ -328,6 +330,33 @@ sub containers {
     return \@res;
 }
 
+# The streaming container $ctid of this node (as containers() has it), running; dies saying why not
+sub streaming_container {
+    my ($ctid) = @_;
+
+    my ($ct) = grep { $_->{ctid} == $ctid } containers()->@*;
+    die "CT $ctid is not a streaming container on this node (its configuration doesn't mount "
+        . bus_dir() . ")
+"
+        if !$ct;
+    die "CT $ctid is not running
+" if !$ct->{running};
+    return $ct;
+}
+
+# The command line of the container's wsh-wolf with @args, run inside the container
+sub wsh_wolf_command {
+    my ($ctid, @args) = @_;
+    return ['pct', 'exec', $ctid, '--', 'wsh-wolf', @args];
+}
+
+# Runs the container's wsh-wolf with @$args (PVE::Tools::run_command's %param, noerr): its exit
+# status. A sub, so the tests can point it elsewhere.
+sub run_wsh_wolf {
+    my ($ctid, $args, %param) = @_;
+    return PVE::Tools::run_command(wsh_wolf_command($ctid, @$args), noerr => 1, %param);
+}
+
 # The options the D-Bus display depends on
 my @display_options = qw(vga audio0 dbus-display-uids);
 
@@ -556,6 +585,24 @@ sub vm_row {
     }
 
     return $row;
+}
+
+# A VM a streaming container's Wolf may get an app for: on this node, not a template, with the D-Bus
+# display now or at its next start. Dies saying why not.
+sub assert_streamable_vm {
+    my ($vmid) = @_;
+
+    die "VM $vmid doesn't exist on this node
+" if !vm_list()->{$vmid};
+    my $conf = vm_config($vmid);
+    die "VM $vmid is a template
+" if PVE::QemuConfig->is_template($conf);
+    my $now = display_settings($conf);
+    my $next = display_settings(next_config($conf));
+    die "VM $vmid has no D-Bus display (qm set $vmid --vga <type>,display=dbus)
+"
+        if $now->{display} ne 'dbus' && $next->{display} ne 'dbus';
+    return;
 }
 
 # The rows of this node's VMs for which $may_see->($vmid) is true, without the templates

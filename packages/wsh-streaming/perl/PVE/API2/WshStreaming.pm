@@ -1,11 +1,16 @@
 package PVE::API2::WshStreaming;
 
-# /nodes/{node}/wsh-streaming, the API of the node's "Streaming" panel: read only. pve-manager's
-# PVE::API2::Nodes mounts it when this package is installed. What it reads: PVE::WshStreaming.
+# /nodes/{node}/wsh-streaming, the API of the node's "Streaming" panel. pve-manager's
+# PVE::API2::Nodes mounts it when this package is installed. What it reads: PVE::WshStreaming. The
+# calls under containers/{ctid} look into a streaming container and change its Wolf through the
+# container's wsh-wolf command (the wsh-wolf package): only root@pam may use them for now.
 
 use strict;
 use warnings;
 
+use JSON;
+
+use PVE::Exception qw(raise_param_exc raise_perm_exc);
 use PVE::JSONSchema qw(get_standard_option);
 use PVE::RESTHandler;
 use PVE::RPCEnvironment;
@@ -47,6 +52,53 @@ my $issue_schema = {
         },
     },
 };
+
+# Who may look into a streaming container and change its Wolf (add and remove VMs, start, stop and
+# restart it): only root@pam for now, not a privilege, so that no role grants it by accident. The
+# one place to change when it becomes a privilege.
+sub may_manage_wolf {
+    my ($user) = @_;
+    return defined($user) && $user eq 'root@pam' ? 1 : 0;
+}
+
+my sub assert_may_manage_wolf {
+    my $user = PVE::RPCEnvironment::get()->get_user();
+    raise_perm_exc("only root\@pam may manage Wolf in a streaming container")
+        if !may_manage_wolf($user);
+}
+
+my $manage_permissions = {
+    description => "Only root\@pam, for now.",
+    user => 'all',
+};
+
+# The streaming container {ctid} that runs, else a parameter error
+my sub running_container {
+    my ($ctid) = @_;
+    my $ct = eval { PVE::WshStreaming::streaming_container($ctid) };
+    raise_param_exc({ ctid => $@ =~ s/\n$//r }) if $@;
+    return $ct;
+}
+
+# A task (UPID) that runs the container's wsh-wolf with @$args, its output in the task's log
+my sub wsh_wolf_task {
+    my ($ctid, $type, $args) = @_;
+
+    my $rpcenv = PVE::RPCEnvironment::get();
+    my $worker = sub {
+        print "pct exec $ctid -- wsh-wolf " . join(' ', @$args) . "\n";
+        my $rc = PVE::WshStreaming::run_wsh_wolf(
+            $ctid, $args,
+            outfunc => sub { print "$_[0]\n" },
+            errfunc => sub { print "$_[0]\n" },
+            timeout => 180,
+        );
+        die "wsh-wolf in CT $ctid failed (exit code $rc)\n" if $rc;
+    };
+    return $rpcenv->fork_worker($type, $ctid, $rpcenv->get_user(), $worker);
+}
+
+my $ctid_param = get_standard_option('pve-vmid', { description => "The streaming container's ID." });
 
 # The streaming containers, with 'visible' set on those the user may see
 my sub containers {
@@ -167,6 +219,11 @@ __PACKAGE__->register_method({
                 minimum => 0,
                 description => "How many streaming containers the user may not see.",
             },
+            'can-manage' => {
+                type => 'boolean',
+                description => "Whether the user may look into the streaming containers and"
+                    . " change their Wolf (the calls under containers/{ctid}).",
+            },
         },
     },
     code => sub {
@@ -182,6 +239,7 @@ __PACKAGE__->register_method({
             checks => PVE::WshStreaming::node_checks(),
             containers => \@visible,
             'hidden-containers' => scalar(@$cts) - scalar(@visible),
+            'can-manage' => may_manage_wolf(PVE::RPCEnvironment::get()->get_user()),
         };
     },
 });
@@ -264,6 +322,152 @@ __PACKAGE__->register_method({
         };
 
         return PVE::WshStreaming::vm_rows(containers(), $may_see, $param->{all});
+    },
+});
+
+__PACKAGE__->register_method({
+    name => 'wolf_status',
+    path => 'containers/{ctid}/wolf',
+    method => 'GET',
+    proxyto => 'node',
+    protected => 1,
+    permissions => $manage_permissions,
+    description => "The state of Wolf in a running streaming container: what its 'wsh-wolf status"
+        . " --output-format json' says (the wsh-wolf package; its JSON, api-version 1, is"
+        . " described in the wsh-pve display reference). A failure of wsh-wolf is an object with"
+        . " 'error'.",
+    parameters => {
+        additionalProperties => 0,
+        properties => {
+            node => get_standard_option('pve-node'),
+            ctid => $ctid_param,
+        },
+    },
+    returns => {
+        type => 'object',
+        additionalProperties => 1,
+        properties => {
+            'api-version' => { type => 'integer', description => "wsh-wolf's API version." },
+            error => { type => 'string', optional => 1, description => "Why wsh-wolf failed." },
+        },
+    },
+    code => sub {
+        my ($param) = @_;
+
+        assert_may_manage_wolf();
+        my $ctid = $param->{ctid};
+        running_container($ctid);
+
+        my ($out, $err) = ('', '');
+        my $rc = PVE::WshStreaming::run_wsh_wolf(
+            $ctid,
+            ['status', '--output-format', 'json'],
+            outfunc => sub { $out .= "$_[0]\n" },
+            errfunc => sub { $err .= "$_[0]\n" },
+            timeout => 30,
+        );
+        my $res = eval { decode_json($out) };
+        return $res if ref($res) eq 'HASH' && defined($res->{'api-version'});
+
+        my $said = $err =~ s/\s+$//r || $out =~ s/\s+$//r || 'nothing';
+        die "wsh-wolf isn't installed in CT $ctid (apt install wsh-wolf in the container): $said\n"
+            if $rc == 127 || $said =~ /No such file or directory|Failed to exec/;
+        die "wsh-wolf in CT $ctid gave no answer (exit code $rc): $said\n";
+    },
+});
+
+__PACKAGE__->register_method({
+    name => 'wolf_control',
+    path => 'containers/{ctid}/wolf',
+    method => 'POST',
+    proxyto => 'node',
+    protected => 1,
+    permissions => $manage_permissions,
+    description => "Start, stop or restart Wolf in a running streaming container (its wsh-wolf"
+        . " start, stop or restart). A restart or a stop ends open streams.",
+    parameters => {
+        additionalProperties => 0,
+        properties => {
+            node => get_standard_option('pve-node'),
+            ctid => $ctid_param,
+            action => {
+                type => 'string',
+                enum => ['start', 'stop', 'restart'],
+                description => "What to do.",
+            },
+        },
+    },
+    returns => { type => 'string', description => "The task's UPID." },
+    code => sub {
+        my ($param) = @_;
+
+        assert_may_manage_wolf();
+        my ($ctid, $action) = ($param->{ctid}, $param->{action});
+        running_container($ctid);
+        return wsh_wolf_task($ctid, "wshwolf$action", [$action]);
+    },
+});
+
+__PACKAGE__->register_method({
+    name => 'add_vm',
+    path => 'containers/{ctid}/vms',
+    method => 'POST',
+    proxyto => 'node',
+    protected => 1,
+    permissions => $manage_permissions,
+    description => "Let a running streaming container's Wolf stream a VM of this node (its"
+        . " wsh-wolf add-vm --restart): the VM's bus is checked from the container, and a bus that"
+        . " refuses the container fails the task with the 'qm set' command. Wolf is restarted"
+        . " (or started) when the VM is added, which ends open streams.",
+    parameters => {
+        additionalProperties => 0,
+        properties => {
+            node => get_standard_option('pve-node'),
+            ctid => $ctid_param,
+            vmid => get_standard_option('pve-vmid', { description => "The VM to stream." }),
+        },
+    },
+    returns => { type => 'string', description => "The task's UPID." },
+    code => sub {
+        my ($param) = @_;
+
+        assert_may_manage_wolf();
+        my ($ctid, $vmid) = ($param->{ctid}, $param->{vmid});
+        raise_param_exc({ vmid => "the installed qemu-server has no D-Bus display" })
+            if !PVE::WshStreaming::have_dbus_display();
+        eval { PVE::WshStreaming::assert_streamable_vm($vmid) };
+        raise_param_exc({ vmid => $@ =~ s/\n$//r }) if $@;
+        running_container($ctid);
+        return wsh_wolf_task($ctid, 'wshwolfaddvm', ['add-vm', $vmid, '--restart']);
+    },
+});
+
+__PACKAGE__->register_method({
+    name => 'remove_vm',
+    path => 'containers/{ctid}/vms/{vmid}',
+    method => 'DELETE',
+    proxyto => 'node',
+    protected => 1,
+    permissions => $manage_permissions,
+    description => "Stop streaming a VM from a running streaming container (its wsh-wolf"
+        . " remove-vm --restart). The VM needn't exist any more. Wolf is restarted when the VM was"
+        . " listed, which ends open streams.",
+    parameters => {
+        additionalProperties => 0,
+        properties => {
+            node => get_standard_option('pve-node'),
+            ctid => $ctid_param,
+            vmid => get_standard_option('pve-vmid', { description => "The VM." }),
+        },
+    },
+    returns => { type => 'string', description => "The task's UPID." },
+    code => sub {
+        my ($param) = @_;
+
+        assert_may_manage_wolf();
+        my ($ctid, $vmid) = ($param->{ctid}, $param->{vmid});
+        running_container($ctid);
+        return wsh_wolf_task($ctid, 'wshwolfrmvm', ['remove-vm', $vmid, '--restart']);
     },
 });
 

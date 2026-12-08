@@ -95,11 +95,17 @@ Playwright tests against a single-node Proxmox VE running in a container with th
 
 - `tests/streaming.spec.ts`: a node's Streaming panel and the API of the optional package
   `wsh-streaming`. With answers made by the test: the masks for a missing and a too old package and
-  other errors (also on a scrolled panel), the tables' widths, and the escaping. With the package: a
+  other errors (also on a scrolled panel), the tables' widths, the escaping, and managing Wolf (no
+  buttons, column or calls without `can-manage`; with it Wolf's state, start, stop and restart with
+  their confirmations, add and remove VM with the VMs to choose from, and the task's log). With the
+  package: a
   streaming container that is only a configuration (LXC is masked here), the VMs' rows and issues,
   the `qm set` commands for two containers, a real `qm start` whose bus keeps the uids from its
-  start, what a user without `Sys.Audit` or `VM.Audit` gets, `wsh-streaming status` and `vms`, and
-  the panel. Skipped with a pve-manager without the panel; the tests of the API also without the
+  start, what a user without `Sys.Audit` or `VM.Audit` gets, that only `root@pam` may manage Wolf
+  (403 for a user with every privilege; a stopped container, a missing VM, one without the D-Bus
+  display and a container that isn't a streaming one refused), `wsh-streaming status` and `vms`, and
+  the panel. Wolf itself can't be reached here (no running container): `e2e/streaming` tests
+  `wsh-wolf`. Skipped with a pve-manager without the panel; the tests of the API also without the
   package. `PACKAGES=repo` installs the package once it is published; with `local` and `mixed` put
   its `.deb` (`make wsh-streaming`) in `pve/debs/`, with a qemu-server of at least 9.2.24+wsh3 (the
   published one, or one from build-deb.yml: `make qemu-server` adds no `+wsh` suffix).

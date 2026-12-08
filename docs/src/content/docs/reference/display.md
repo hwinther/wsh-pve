@@ -639,7 +639,7 @@ Purging the package removes `/var/lib/wsh-wolf` and `/etc/wsh-wolf`, never the h
 | `wsh-wolf start`, `stop`, `restart` | `systemctl start`, `stop` or `restart wsh-wolf.service`, refused while a hand-made Wolf is in the way. The unit stays enabled, so a stopped Wolf starts again with the container |
 
 `--output-format json` (or `json-pretty`) prints one JSON object, the form the node's Streaming
-panel will use; `text` is the default. Each object has `"api-version": 1`; a command that fails
+panel uses; `text` is the default. Each object has `"api-version": 1`; a command that fails
 prints `{"api-version": 1, "error": "<text>"}` and exits 1. Fields are only added within an API
 version. `status`:
 
@@ -848,7 +848,8 @@ apt install wsh-streaming
 
 Without it the panel says so and shows this command. The same on the command line, as root:
 `wsh-streaming status` and `wsh-streaming vms` (`--all` for every VM, `--output-format json`). The
-API is `/nodes/<node>/wsh-streaming` (`status` and `vms`).
+API is `/nodes/<node>/wsh-streaming` (`status` and `vms`, and under `containers/<ctid>` the calls
+that manage Wolf, below).
 
 - **Status**: whether qemu-server has the D-Bus display and `dbus-display-uids`, whether
   `/run/wsh-dbus-display` and `/dev/uinput` exist, or what is missing and what to do. Wolf's
@@ -872,13 +873,31 @@ API is `/nodes/<node>/wsh-streaming` (`status` and `vms`).
 - **Who sees what**: the calls need `Sys.Audit` on the node. They list only VMs and containers the
   user has `VM.Audit` on; of the other containers they only give the number, and don't name their
   IDs and uids.
+- **Wolf in each container (root only)**: logged in as `root@pam`, the panel also shows Wolf's
+  state in each running streaming container with the `wsh-wolf` package (whether Wolf runs, its
+  VMs, what is missing), and the buttons above the containers act on the selected one: **Start
+  Wolf**, **Stop Wolf** and **Restart Wolf** (stop and restart ask first: open streams end), **Add
+  VM** (one of the node's VMs with the D-Bus display that Wolf hasn't got) and **Remove VM**. Each
+  runs the container's `wsh-wolf` (`start`, `stop`, `restart`, `add-vm <vmid> --restart`,
+  `remove-vm <vmid> --restart`) through `pct exec` as a task, whose log the panel shows; a VM whose
+  bus refuses the container fails the task with the `qm set` command. Only `root@pam` may do this
+  for now, not a privilege that a role could grant; other users, also with every privilege, see the
+  panel as before and get 403 from those calls.
 
-It only reads: it changes nothing on the node and starts no command, and it doesn't look into
-containers or connect to Wolf. So it can't tell whether Wolf runs or which VMs it streams (in a
-container with the `wsh-wolf` package, `wsh-wolf status` says that; the panel doesn't use it yet), and it
-doesn't check the GPU, Wolf's ports or a container's firewall. It can't install `wsh-streaming`, set up
-a container, change a VM or pair a client: use the steps above for that. A container that doesn't
-have the directory in its configuration isn't found.
+| Call | What it does |
+| --- | --- |
+| `GET containers/<ctid>/wolf` | What the container's `wsh-wolf status --output-format json` says |
+| `POST containers/<ctid>/wolf` (`action`: `start`, `stop`, `restart`) | `wsh-wolf <action>`, as a task |
+| `POST containers/<ctid>/vms` (`vmid`) | `wsh-wolf add-vm <vmid> --restart`, as a task. The VM must be on the node, not a template, with the D-Bus display (now or after its pending changes) |
+| `DELETE containers/<ctid>/vms/<vmid>` | `wsh-wolf remove-vm <vmid> --restart`, as a task (also for a VM that is gone) |
+
+The container must be a running streaming container of the node; `status` has `can-manage`, true
+for a user who may use these calls.
+
+Apart from those calls it only reads: it changes nothing on the node and doesn't look into
+containers. It doesn't check the GPU, Wolf's ports or a container's firewall. It can't install
+`wsh-streaming` or `wsh-wolf`, set up a container, change a VM or pair a client: use the steps above
+for that. A container that doesn't have the directory in its configuration isn't found.
 
 ### A Windows 98 guest with Glide
 

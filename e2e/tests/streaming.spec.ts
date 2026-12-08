@@ -458,6 +458,149 @@ test.describe('the panel with answers made here', () => {
     }
     await expect(page.locator('img.e2e-injected')).toHaveCount(0)
   })
+
+  test.describe('managing Wolf', () => {
+    const running = { ...container(CTID), running: 1 }
+    const wolf = (ctid: number, data: unknown) =>
+      new RegExp(`/api2/extjs/nodes/[^/]+/wsh-streaming/containers/${ctid}/${data}`)
+    const upid = (type: string) => `UPID:${NODE}:0000ABCD:0001ABCD:675B0000:${type}:${CTID}:root@pam:`
+    const cell = (page: Page, text: string) => page.locator('.x-grid-cell:visible').filter({ hasText: text })
+    const button = (page: Page, name: string) => page.getByRole('button', { exact: true, name })
+
+    /** The panel as root@pam sees it ('can-manage'), with Wolf's state in the running container. */
+    async function managed(
+      page: Page,
+      wolfState: unknown = {
+        data: { 'api-version': 1, checks: [], issues: [], running: true, vmids: [101] },
+        success: 1,
+      },
+    ) {
+      await answer(
+        page,
+        { data: { ...status, 'can-manage': 1, containers: [running, container(CTID + 1)] }, success: 1 },
+        { data: [vm(101), vm(102), vm(103, { display: 'vnc' })], success: 1 },
+      )
+      await page.route(wolf(CTID, 'wolf$'), (route) =>
+        route.request().method() === 'GET' ? route.fulfill({ json: wolfState }) : route.fallback(),
+      )
+      // a finished task, for the task's window
+      await page.route(/\/nodes\/[^/]+\/tasks\/[^/]+\/status/, (route) =>
+        route.fulfill({ json: { data: { exitstatus: 'OK', status: 'stopped', upid: 'x' }, success: 1 } }),
+      )
+      await page.route(/\/nodes\/[^/]+\/tasks\/[^/]+\/log/, (route) =>
+        route.fulfill({ json: { data: [{ n: 1, t: 'restarted wsh-wolf.service' }], success: 1, total: 1 } }),
+      )
+      await openPanel(page)
+    }
+
+    /** The POST, PUT or DELETE the panel sends to PATH: its method and form, answered with a task. */
+    async function taskCall(page: Page, path: RegExp, type: string) {
+      const calls: { form: string; method: string }[] = []
+      await page.route(path, (route) => {
+        if (route.request().method() === 'GET') return route.fallback()
+        calls.push({ form: route.request().postData() ?? '', method: route.request().method() })
+        return route.fulfill({ json: { data: upid(type), success: 1 } })
+      })
+      return calls
+    }
+
+    test('a user who may not manage Wolf gets no Wolf buttons or column, and no call', async ({ page }) => {
+      let asked = 0
+      await page.route(/\/wsh-streaming\/containers\//, (route) => {
+        asked++
+        return route.abort()
+      })
+      await answer(page, { data: { ...status, containers: [running] }, success: 1 })
+      await openPanel(page)
+      await expect(cell(page, `wolf-${CTID}`).first()).toBeVisible()
+      for (const name of ['Start Wolf', 'Stop Wolf', 'Restart Wolf', 'Add VM', 'Remove VM']) {
+        await expect(button(page, name)).toBeHidden()
+      }
+      await expect(page.locator('.x-column-header:visible').filter({ hasText: /^Wolf$/ })).toHaveCount(0)
+      await expect(page.getByText('Manual setup (not managed by the node)')).toBeVisible()
+      expect(asked).toBe(0)
+    })
+
+    test("root sees Wolf's state and restarts it after a confirmation, with the task's log", async ({ page }) => {
+      const calls = await taskCall(page, wolf(CTID, 'wolf$'), 'wshwolfrestart')
+      await managed(page)
+      await expect(page.getByText('With wsh-wolf in each container (below)')).toBeVisible()
+      await expect(cell(page, 'Wolf runs').first()).toBeVisible()
+      await expect(cell(page, 'VMs: 101').first()).toBeVisible()
+      await expect(cell(page, 'Container not running').first()).toBeVisible()
+
+      // nothing selected: nothing to do
+      await expect(button(page, 'Restart Wolf')).toBeDisabled()
+      await cell(page, `wolf-${CTID + 1}`)
+        .first()
+        .click()
+      await expect(button(page, 'Restart Wolf')).toBeDisabled() // not running
+      await cell(page, `wolf-${CTID}`).first().click()
+      await button(page, 'Restart Wolf').click()
+      await expect(page.getByText(`Restart Wolf in CT ${CTID}? Open streams end.`)).toBeVisible()
+      await button(page, 'No').click()
+      expect(calls).toEqual([])
+
+      await button(page, 'Restart Wolf').click()
+      await button(page, 'Yes').click()
+      await expect.poll(() => calls).toEqual([{ form: 'action=restart', method: 'POST' }])
+      await expect(page.getByText('restarted wsh-wolf.service')).toBeVisible()
+      await test.info().attach('streaming-wolf-task', { body: await page.screenshot(), contentType: 'image/png' })
+    })
+
+    test('root stops and starts Wolf; stop asks first', async ({ page }) => {
+      const calls = await taskCall(page, wolf(CTID, 'wolf$'), 'wshwolfstop')
+      await managed(page)
+      await cell(page, `wolf-${CTID}`).first().click()
+      await button(page, 'Stop Wolf').click()
+      await expect(page.getByText(`Stop Wolf in CT ${CTID}? Open streams end.`)).toBeVisible()
+      await button(page, 'Yes').click()
+      await expect.poll(() => calls.length).toBe(1)
+      await page.locator('.x-window:visible .x-tool-close').last().click()
+      await expect(cell(page, 'Wolf runs').first()).toBeVisible() // reloaded
+      await cell(page, `wolf-${CTID}`).first().click()
+      await button(page, 'Start Wolf').click() // no question
+      await expect.poll(() => calls.map(({ form }) => form)).toEqual(['action=stop', 'action=start'])
+    })
+
+    test('root adds a VM with the D-Bus display that Wolf has not got, and removes one it has', async ({ page }) => {
+      const added = await taskCall(page, wolf(CTID, 'vms$'), 'wshwolfaddvm')
+      const removed = await taskCall(page, wolf(CTID, 'vms/101$'), 'wshwolfrmvm')
+      await managed(page)
+      await cell(page, `wolf-${CTID}`).first().click()
+
+      await button(page, 'Add VM').click()
+      const dialog = page.locator('.x-window:visible').filter({ hasText: `Add a VM to Wolf in CT ${CTID}` })
+      await expect(dialog.getByText('open streams end')).toBeVisible()
+      await expect(dialog.getByRole('button', { name: 'Add' })).toBeDisabled()
+      await dialog.locator('.x-form-trigger').click()
+      const choices = page.locator('.x-boundlist-item:visible')
+      // 101 is Wolf's already, 103 has no D-Bus display
+      await expect(choices).toHaveText(['102 (vm-102)'])
+      await choices.first().click()
+      await dialog.getByRole('button', { name: 'Add' }).click()
+      await expect.poll(() => added).toEqual([{ form: 'vmid=102', method: 'POST' }])
+      await page.locator('.x-window:visible .x-tool-close').last().click()
+
+      await cell(page, `wolf-${CTID}`).first().click()
+      await button(page, 'Remove VM').click()
+      const remove = page.locator('.x-window:visible').filter({ hasText: `Remove a VM from Wolf in CT ${CTID}` })
+      await remove.locator('.x-form-trigger').click()
+      await expect(choices).toHaveText(['101'])
+      await choices.first().click()
+      await remove.getByRole('button', { name: 'Remove' }).click()
+      await expect.poll(() => removed.map(({ method }) => method)).toEqual(['DELETE'])
+    })
+
+    test("Wolf's errors are shown, and VMs are then neither added nor removed", async ({ page }) => {
+      await managed(page, { data: null, message: "wsh-wolf isn't installed in CT 9500", status: 500, success: 0 })
+      await expect(cell(page, "wsh-wolf isn't installed in CT 9500").first()).toBeVisible()
+      await cell(page, `wolf-${CTID}`).first().click()
+      await expect(button(page, 'Restart Wolf')).toBeEnabled()
+      await expect(button(page, 'Add VM')).toBeDisabled()
+      await expect(button(page, 'Remove VM')).toBeDisabled()
+    })
+  })
 })
 
 test('without wsh-streaming the API path does not exist and the node works', async () => {
@@ -666,6 +809,55 @@ test.describe('with wsh-streaming', () => {
     expect(texts(rows[0]?.issues ?? [])).toContain(`container ${CTID}`)
   })
 
+  test('only root@pam may manage Wolf, and only in a running streaming container', async ({ request }) => {
+    const vmid = await createVm({ name: 'streaming-wolf', vga: 'std,display=dbus' })
+    const plain = await createVm({ name: 'streaming-wolf-plain', vga: 'std' })
+    // even with every privilege on everything
+    await pve.post('/access/users', { password: USER_PASSWORD, userid: USER })
+    await pve.put('/access/acl', { path: '/', roles: 'Administrator', users: USER })
+    const user = await pveApi(request, { password: USER_PASSWORD, username: USER })
+    const calls: ['DELETE' | 'GET' | 'POST', string, Record<string, number | string>?][] = [
+      ['GET', `${API}/containers/${CTID}/wolf`],
+      ['POST', `${API}/containers/${CTID}/wolf`, { action: 'restart' }],
+      ['POST', `${API}/containers/${CTID}/vms`, { vmid }],
+      ['DELETE', `${API}/containers/${CTID}/vms/${vmid}`],
+    ]
+    for (const [method, path, form] of calls) {
+      const { message, status } = await user.refused(method, path, form)
+      expect(status, `${method} ${path}`).toBe(403)
+      expect(message).toContain('only root@pam may manage Wolf')
+    }
+    expect((await user.get<Status & { 'can-manage': number }>(`${API}/status`))['can-manage']).toBe(0)
+    expect((await pve.get<Status & { 'can-manage': number }>(`${API}/status`))['can-manage']).toBe(1)
+
+    // the container is only a configuration here: never running
+    for (const [method, path, form] of calls) {
+      const { message } = await pve.refused(method, path, form)
+      expect(message, `${method} ${path}`).toContain(`CT ${CTID} is not running`)
+    }
+    const refusals: [number, number, string][] = [
+      [CTID, 999_999_99, "doesn't exist on this node"],
+      [CTID, plain, 'has no D-Bus display'],
+      [OTHER_CTID, vmid, 'is not a streaming container on this node'],
+    ]
+    for (const [ctid, id, text] of refusals) {
+      const { message, status } = await pve.refused('POST', `${API}/containers/${ctid}/vms`, { vmid: id })
+      expect(status, text).toBe(400)
+      expect(message).toContain(text)
+    }
+  })
+
+  test('the panel shows root the Wolf buttons, for a stopped container disabled', async ({ page }) => {
+    await openPanel(page)
+    const cell = (text: string) =>
+      page.locator('.x-grid-cell:visible:not(.x-grid-cell-treecolumn)').filter({ hasText: text })
+    await expect(cell('Container not running').first()).toBeVisible()
+    await cell('wolf').first().click()
+    for (const name of ['Start Wolf', 'Stop Wolf', 'Restart Wolf', 'Add VM', 'Remove VM']) {
+      await expect(page.getByRole('button', { exact: true, name })).toBeDisabled()
+    }
+  })
+
   test('the panel shows the container and the VMs', async ({ page }) => {
     await createVm({ name: 'streaming-ui', vga: 'std,display=dbus' })
     await createVm({ name: 'streaming-ui-plain', vga: 'std' })
@@ -674,7 +866,8 @@ test.describe('with wsh-streaming', () => {
     // the resource tree has the VMs' names, too
     const cell = (text: string) =>
       page.locator('.x-grid-cell:visible:not(.x-grid-cell-treecolumn)').filter({ hasText: text })
-    await expect(page.getByText('Manual setup (not managed by the node)')).toBeVisible()
+    // root may manage Wolf
+    await expect(page.getByText('With wsh-wolf in each container (below)')).toBeVisible()
     await expect(cell('wolf').first()).toBeVisible()
     await expect(cell(String(CT_UID)).first()).toBeVisible()
     await expect(cell('streaming-ui').first()).toBeVisible()

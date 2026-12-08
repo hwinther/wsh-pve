@@ -16,8 +16,12 @@ export interface Pve {
   /** A synchronous PUT (a config update applied to a running VM right away). */
   put: <T>(path: string, form: Record<string, number | string>) => Promise<T>
   delete: (path: string) => Promise<void>
-  /** A POST/PUT expected to fail: its status and the error text (status line and body). */
-  refused: (method: 'POST' | 'PUT', path: string, form: Record<string, number | string>) => Promise<Refusal>
+  /** A call expected to fail: its status and the error text (status line and body). */
+  refused: (
+    method: 'DELETE' | 'GET' | 'POST' | 'PUT',
+    path: string,
+    form?: Record<string, number | string>,
+  ) => Promise<Refusal>
 }
 
 export interface Refusal {
