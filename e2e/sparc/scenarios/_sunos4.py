@@ -8,6 +8,7 @@ wait for that last character; they match the text before it and the screen title
 import re
 import time
 
+import _login
 from _sparc32 import ESP  # noqa: F401  (the scenarios boot by path)
 
 SHELL = r"\n#\s*$"  # /bin/sh's root prompt; root's csh prompt is "<host># "
@@ -98,9 +99,7 @@ def login(m, password, timeout=900):
     expansion would act on `!` in typed text)."""
     m.expect(r"login:\s*$", timeout)
     m.snap("login prompt")
-    m.send("root\r")
-    m.expect(r"Password:\s*$", 60)
-    m.send(password + "\r")
-    m.expect(r"#\s*$", 120)
+    _login.answer(m, "root", password, r"#\s*$", r"login:\s*$", password_prompt=r"Password:\s*$",
+                  password_optional=not password)
     m.send("/bin/sh\r")
     m.expect(SHELL, 60)

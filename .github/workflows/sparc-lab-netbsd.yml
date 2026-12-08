@@ -54,7 +54,7 @@ jobs:
             ^e2e/sparc/Dockerfile(\.dockerignore)?$
             ^e2e/sparc/(lab|install|mirror|recording|vgatext|targets|targets_dos|fetch_media)\.py$
             ^e2e/sparc/lab-requirements\.txt$
-            ^e2e/sparc/scenarios/(_netbsd|_sparc32|_sparc64|netbsd-[a-z0-9-]+)\.py$
+            ^e2e/sparc/scenarios/(_login|_netbsd|_sparc32|_sparc64|netbsd-[a-z0-9-]+)\.py$
             ^e2e/sparc/tests/test_netbsd\.py$
             ^\.github/workflows/sparc-lab-netbsd\.yml$
 
@@ -107,7 +107,7 @@ jobs:
 
       - name: Unit tests
         working-directory: e2e/sparc
-        run: python3 -m unittest -v tests/test_targets.py tests/test_stored_disks.py tests/test_lemu_summary.py
+        run: python3 -m unittest -v tests/test_targets.py tests/test_stored_disks.py tests/test_lemu_summary.py tests/test_login.py
 
   netbsd:
     name: NetBSD install (${{ matrix.target }})

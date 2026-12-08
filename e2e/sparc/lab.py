@@ -95,6 +95,9 @@ SERIAL_KEYS = {"enter": "\r", "esc": "\x1b", "tab": "\t", "space": " ", "backspa
                "up": "\x1b[A", "down": "\x1b[B", "right": "\x1b[C", "left": "\x1b[D",
                **{f"f{n}": f"\x1b{n}" for n in range(1, 10)}, "ctrl-c": "\x03", "ctrl-d": "\x04",
                "ctrl-n": "\x0e", "ctrl-p": "\x10", "ctrl-f": "\x06", "ctrl-b": "\x02"}
+# Metrics that mean "passed, but look": a line each under the status in index.html.
+REPORT_NOTES = {"login_retried": "login_retried: the first login was refused (Login incorrect) and the "
+                                 "retry got in (scenarios/_login.py)"}
 
 
 def new_terminal(cols=80, rows=24):
@@ -584,6 +587,8 @@ class Machine:
             rows.append(f"<section><h2>{s['n']}. {html.escape(s['title'])} <small>{s['t']}s {play}</small></h2>"
                         f"<div class=imgs>{imgs}</div></section>")
         st = f"<p class=status>{html.escape(status)}</p>" if status else ""
+        st += "".join(f"<p class=note>{html.escape(text)}</p>" for k, text in REPORT_NOTES.items()
+                      if self.metrics.get(k))
         st += recording.report_html(self.out, rec) if rec else ""
         with open(os.path.join(self.out, "index.html"), "w", encoding="utf-8") as f:
             f.write("<!doctype html><meta charset=utf-8><title>sparc lab run</title><style>"

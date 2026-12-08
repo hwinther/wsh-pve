@@ -16,6 +16,7 @@ installer's shell is sh with `# `.
 import re
 import time
 
+import _login
 import _netbsd
 import _sparc64
 
@@ -51,11 +52,7 @@ def login(m, password="", timeout=900):
     """Wait for `login:` on the console and log in as root (no Password prompt while root has none)."""
     m.expect(r"login: ?$", timeout)
     m.snap("login prompt")
-    m.send("root\r")
-    i = m.expect_any([r"Password: ?$", PROMPT], 120)
-    if i == 0:
-        m.send(password + "\r")
-        m.expect(PROMPT, 120)
+    _login.answer(m, "root", password, PROMPT, r"login: ?$", password_optional=True)
     shell(m, "true")  # past the login messages
 
 

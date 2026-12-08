@@ -15,6 +15,7 @@ built-in IDE, sunhme, serial console; README.md, "Debian GNU/Linux 7 on sun4u").
 import os
 import time
 
+import _login
 import _redhat
 import _sparc32
 import _sparc64
@@ -150,13 +151,8 @@ def login(m, password="", timeout=900):
     log in as root (`password`, none by default)."""
     m.expect(r"login: ?$", timeout)
     m.snap("login prompt")
-    m.send("root\r")
-    if password:
-        m.expect(r"Password: ?$", 60)
-        # login prints the prompt before it turns echo off: typed at once, the first character was
-        # echoed and the rest lost once ("Login incorrect")
-        time.sleep(1.5)
-        m.send(password + "\r")
-    m.expect(PROMPT, 120)
+    # login prints the prompt before it turns echo off: typed at once, the first character was
+    # echoed and the rest lost once ("Login incorrect"); 1.5 s, longer than _login's default
+    _login.answer(m, "root", password, PROMPT, r"login: ?$", password_delay=1.5)
     time.sleep(0.5)
     shell(m, "true")  # past the login messages

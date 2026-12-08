@@ -47,6 +47,7 @@ import re
 import shutil
 import subprocess
 
+import _login
 from lab import QemuDied
 
 DEFAULTS = {
@@ -258,18 +259,13 @@ def login(m, prompt=r"console login:", timeout=1800, password=""):
         if i == 1:
             i = m.expect_any([form, r"(?!)", prompt, old], timeout)
     m.snap("login prompt")
-    m.send("root\r")
-    if password:
-        m.expect(r"Password:\s*$", 60)
+    if _login.answer(m, "root", password, [r"#\s*$", r"New password:\s*$"], prompt,
+                     password_prompt=r"Password:\s*$") == 1:
+        m.snap("new password")
         m.send(password + "\r")
-        if m.expect_any([r"#\s*$", r"New password:\s*$"], 120) == 1:
-            m.snap("new password")
-            m.send(password + "\r")
-            m.expect(r"Re-enter new\s+password:\s*$", 60)
-            m.send(password + "\r")
-            m.expect(r"#\s*$", 120)
-        return
-    m.expect(r"#\s*$", 120)
+        m.expect(r"Re-enter new\s+password:\s*$", 60)
+        m.send(password + "\r")
+        m.expect(r"#\s*$", 120)
 
 
 def power_off(m, command):

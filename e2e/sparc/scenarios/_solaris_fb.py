@@ -7,6 +7,7 @@ import struct
 import threading
 import time
 
+import _login
 from _sparc32 import login, prom_boot
 
 # Like _sparc32.TTYA_LOGIN_SCRIPT, but it looks for the framebuffer in the PROM's device tree: `prtconf
@@ -53,11 +54,7 @@ def add_ttya_login(m):
 
 def ttya_login(m, v, timeout=1800):
     m.expect(r"ttya login:", timeout)
-    m.send("root\r")
-    if v["ROOT_PASSWORD"]:
-        m.expect(r"[Pp]assword:", 60)
-        m.send(v["ROOT_PASSWORD"] + "\r")
-    m.expect(r"#\s*$", 120)
+    _login.answer(m, "root", v["ROOT_PASSWORD"], r"#\s*$", r"ttya login:", password_prompt=r"[Pp]assword:")
     sh(m, "PS1='# '; export PS1")
 
 

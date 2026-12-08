@@ -72,6 +72,19 @@ class LabTable(unittest.TestCase):
         self.assertIn("| - | - | - | - |", deb7)  # didn't run
         self.assertEqual(len(body), 2 * len(lemu_summary.guests("sun4u")))
 
+    def test_login_retried_note(self):
+        with tempfile.TemporaryDirectory() as d:
+            runs = os.path.join(d, "branch")
+            case(runs, "netbsd111-sun4u-boot", 0, metrics={"login_retried": 1}, steps=LOGIN)
+            case(runs, "netbsd111-sun4u-idle", 0, metrics={"cpu_pct": 4.2}, steps=LOGIN)
+            case(runs, "netbsd111-sun4u-noidle", 1, "error: AssertionError: host CPU use 50%",
+                 {"cpu_pct": 50.0, "login_retried": 1}, LOGIN)
+            table = lemu_summary.lab_table("sun4u", [("feat/x", runs)])
+        row = [r for r in table.splitlines() if r.startswith("| netbsd111-sun4u |")][0]
+        # still a pass; only passed cases count as retried (a failed one has its status)
+        self.assertIn("| yes | yes | 4.2% | 50.0% (**FAIL**) | noidle: error: AssertionError: host CPU use 50%; "
+                      "login retried once: boot |", row)
+
 
 class Report(unittest.TestCase):
     def report(self, files, lab=True):

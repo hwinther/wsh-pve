@@ -11,6 +11,7 @@ import os
 import re
 import time
 
+import _login
 import _sparc32
 from lab import QemuDied
 
@@ -75,11 +76,7 @@ def login(m, password="", timeout=900):
     """Wait for `login:` on ttyS0 and log in as root (`password`, none by default)."""
     m.expect(r"login: ?$", timeout)
     m.snap("login prompt")
-    m.send("root\r")
-    if password:
-        m.expect(r"Password: ?$", 60)
-        m.send(password + "\r")
-    m.expect(PROMPT, 120)
+    _login.answer(m, "root", password, PROMPT, r"login: ?$")
     shell(m, "true")  # past the login messages
 
 

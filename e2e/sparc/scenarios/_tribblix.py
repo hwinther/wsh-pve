@@ -8,6 +8,7 @@ The install target's first boot gives root the lab password.
 import re
 import time
 
+import _login
 from _sparc64 import shell
 
 BANNER = r"Welcome to Tribblix"
@@ -34,11 +35,8 @@ def login(m, password, timeout):
         m.send("\r")
     m.quiet(3, 120)
     m.snap("login prompt")
-    m.send("root\r")
-    m.expect(r"[Pp]assword: ?$", 120)
-    m.send(password + "\r")
-    if m.expect_any([r"[#$] ?$", r"Login incorrect"], 300) == 1:
-        raise AssertionError("root's login was refused")
+    _login.answer(m, "root", password, r"[#$] ?$", LOGIN, timeout=300, password_timeout=120,
+                  password_optional=not password)
     time.sleep(2)
     # root's shell is bash, whose bracketed paste mode puts ESC [?2004l in front of each command's
     # output: shell() wants its marker at the start of a line
