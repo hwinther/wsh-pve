@@ -1,6 +1,6 @@
 .TH WSH-WOLF 8 "" "wsh-wolf" "System Administration"
 .SH NAME
-wsh-wolf \- Wolf of the wsh-wolf package in a streaming container: status, VMs, pairing
+wsh-wolf \- Wolf of the wsh-wolf package in a streaming container: status, VMs, pairing, control
 .SH SYNOPSIS
 .B wsh-wolf status
 .RB [ \-\-output\-format
@@ -36,6 +36,23 @@ wsh-wolf \- Wolf of the wsh-wolf package in a streaming container: status, VMs, 
 .B wsh-wolf new-uuid
 .RB [ \-\-force ]
 .RB [ \-\-restart ]
+.RB [ \-\-output\-format
+.IR FORMAT ]
+.br
+.B wsh-wolf add-vm
+.IR VMID ...
+.RB [ \-\-force ]
+.RB [ \-\-restart ]
+.RB [ \-\-output\-format
+.IR FORMAT ]
+.br
+.B wsh-wolf remove-vm
+.IR VMID ...
+.RB [ \-\-restart ]
+.RB [ \-\-output\-format
+.IR FORMAT ]
+.br
+.BR "wsh-wolf start" | stop | restart
 .RB [ \-\-output\-format
 .IR FORMAT ]
 .SH DESCRIPTION
@@ -92,6 +109,31 @@ reported an empty uniqueid). Moonlight clients then see a new host and must add 
 replaces a uuid that isn't empty. Wolf takes it when it next starts;
 .B \-\-restart
 restarts it.
+.TP
+.BI add-vm " VMID..."
+Adds the VMs to WOLF_VMIDS in /etc/wsh\-wolf/wsh\-wolf.conf. Only the line that sets it is
+written again (or one is added); comments and the other settings are kept, and the file is
+replaced in one step. Each VM's bus is checked first, as
+.B vms
+does: a bus that refuses this container stops it, with the qm set command for the node, and
+nothing is changed
+.RB ( \-\-force
+adds it anyway); a VM that isn't running is added, and its app waits for it. A VM already listed
+is only noted. Wolf reads WOLF_VMIDS when it starts:
+.B \-\-restart
+restarts it, or starts it when it doesn't run, which ends open streams.
+.TP
+.BI remove-vm " VMID..."
+Removes the VMs from WOLF_VMIDS; one that isn't listed is only noted.
+.B \-\-restart
+as for
+.BR add-vm ;
+with no VM left, Wolf is stopped and the unit doesn't start it.
+.TP
+.BR start ", " stop ", " restart
+systemctl start, stop or restart wsh\-wolf.service, refused while a hand-made Wolf is in the
+way. The unit stays enabled: a stopped Wolf starts again with the container. Without VMs in
+WOLF_VMIDS the unit doesn't start Wolf.
 .SH OPTIONS
 .TP
 .BI \-\-output\-format " FORMAT"

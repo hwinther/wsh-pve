@@ -9,6 +9,9 @@ usage: wsh-wolf status [--output-format FORMAT]
        wsh-wolf unpair CLIENT-ID [--output-format FORMAT]
        wsh-wolf migrate [--restart] [--output-format FORMAT]
        wsh-wolf new-uuid [--force] [--restart] [--output-format FORMAT]
+       wsh-wolf add-vm VMID... [--force] [--restart] [--output-format FORMAT]
+       wsh-wolf remove-vm VMID... [--restart] [--output-format FORMAT]
+       wsh-wolf start|stop|restart [--output-format FORMAT]
 
   status    the unit, whether a hand-made Wolf is in the way, whether the package's Wolf runs and
             answers on its API socket, the host's name and uuid, the VMs, the paired clients,
@@ -31,6 +34,17 @@ usage: wsh-wolf status [--output-format FORMAT]
             setup, whose Wolf reported an empty uniqueid). Moonlight clients then see a new host
             and must add it again. --force replaces a uuid that isn't empty. Wolf takes it at its
             next start: --restart restarts it
+  add-vm    adds the VMs to WOLF_VMIDS in /etc/wsh-wolf/wsh-wolf.conf (the other lines, comments
+            and settings kept; the file replaced in one step). Each VM's bus is checked first as
+            vms does: a bus that refuses this container stops it, with the qm set command for the
+            node (--force adds it anyway); a VM that isn't running is added (its app waits for it).
+            Wolf reads WOLF_VMIDS when it starts: --restart restarts it (or starts it), which ends
+            open streams
+  remove-vm removes the VMs from WOLF_VMIDS (one that isn't listed is only noted); --restart as
+            for add-vm (with no VM left, Wolf is stopped and the unit doesn't start it)
+  start, stop, restart
+            systemctl start, stop or restart wsh-wolf.service (refused while a hand-made Wolf is in
+            the way). The unit stays enabled: a stopped Wolf starts again with the container
 
 FORMAT: text (the default), json or json-pretty. JSON (api-version 1, documented in the wsh-pve
 display reference) is one object; a command that fails prints {"api-version": 1, "error": TEXT}
@@ -38,14 +52,18 @@ and exits 1. Usage errors exit 2.
 """
 
 import argparse
+import contextlib
+import fcntl
 import http.client
 import importlib.util
 import json
 import os
 import re
 import socket
+import stat
 import subprocess
 import sys
+import tempfile
 import time
 import tomllib
 
@@ -70,6 +88,8 @@ UNIT = "wsh-wolf.service"
 OUR_WOLF = "/usr/lib/wsh-wolf/wolf"
 DEFAULT_BUS_DIR = "/srv/wsh-dbus-display"
 RESTART = f"systemctl restart {UNIT}"
+LOCK = f"{ROOT}/run/lock/wsh-wolf.lock"
+VMIDS_LINE = re.compile(r"\s*WOLF_VMIDS\s*=")
 
 _wolf_config = None
 
@@ -557,6 +577,152 @@ def cmd_new_uuid(args):
             "restarted": restarted, "restart-needed": running and not restarted, "log": log}
 
 
+def controllable():
+    """Failure unless systemd runs and the package's unit is the one in use (no hand-made unit of
+    its name, no hand-made Wolf holding Wolf's ports)"""
+    if not have_systemd():
+        raise Failure(f"needs systemd, which doesn't run here, to control {UNIT}")
+    in_the_way = collision()
+    if in_the_way is not None:
+        raise Failure(f"the package's Wolf isn't used: {in_the_way}")
+
+
+@contextlib.contextmanager
+def conf_lock():
+    """one change to the settings at a time"""
+    os.makedirs(os.path.dirname(LOCK), exist_ok=True)
+    with open(LOCK, "a") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        yield
+
+
+def replace_file(path, text):
+    """writes TEXT to PATH in one step (a file next to it, renamed over it), with PATH's mode and
+    owner"""
+    st = os.stat(path)
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=f".{os.path.basename(path)}.")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+            f.flush()
+            os.fchmod(f.fileno(), stat.S_IMODE(st.st_mode))
+            with contextlib.suppress(PermissionError):
+                os.fchown(f.fileno(), st.st_uid, st.st_gid)
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
+    dfd = os.open(os.path.dirname(path), os.O_RDONLY)
+    try:
+        os.fsync(dfd)
+    finally:
+        os.close(dfd)
+
+
+def edit_vmids(change):
+    """WOLF_VMIDS changed by change(ids) -> new ids, under the lock: (before, after). Only the line
+    that sets it (the last one, which systemd takes) is written again, or one is added"""
+    conf = CONF.removeprefix(ROOT)
+    with conf_lock():
+        try:
+            with open(CONF, encoding="utf-8") as f:
+                text = f.read()
+        except FileNotFoundError as e:
+            raise Failure(f"no {conf}: dpkg --configure -a (or installing the package again) makes"
+                          " it") from e
+        ids, bad = parse_vmids(read_settings().get("WOLF_VMIDS"))
+        if bad:
+            raise Failure(f"WOLF_VMIDS in {conf} has words that aren't VM ids ({' '.join(bad)}):"
+                          " fix it by hand first")
+        new = change(list(ids))
+        if new == ids:
+            return ids, ids
+        line = f'WOLF_VMIDS="{" ".join(map(str, new))}"\n'
+        lines = text.splitlines(keepends=True)
+        found = [i for i, old in enumerate(lines) if VMIDS_LINE.match(old)]
+        if found:
+            lines[found[-1]] = line
+        else:
+            if lines and not lines[-1].endswith("\n"):
+                lines[-1] += "\n"
+            lines.append(line)
+        replace_file(CONF, "".join(lines))
+        return ids, new
+
+
+def vm_ids(words):
+    ids = []
+    for word in words:
+        if not re.fullmatch(r"[1-9][0-9]{0,8}", word):
+            raise Failure(f"'{word}' isn't a VM id")
+        if int(word) not in ids:
+            ids.append(int(word))
+    return ids
+
+
+def apply_change(before, after, restart):
+    """(restarted, restart-needed) after WOLF_VMIDS changed from before to after"""
+    if before == after:
+        return False, False
+    if restart:
+        rc, out = systemctl("restart", UNIT)
+        if rc != 0:
+            raise Failure(f"WOLF_VMIDS is written, but systemctl restart {UNIT} failed: {out}")
+        return True, False
+    return False, bool(our_wolf_pids())
+
+
+def cmd_add_vm(args):
+    wanted = vm_ids(args.vmid)
+    if args.restart:
+        controllable()
+    settings = read_settings() or {}
+    bus_dir = settings.get("BUS_DIR") or DEFAULT_BUS_DIR
+    wc = wolf_config()
+    entries = [vm_entry(vmid, bus_dir, None, wc) for vmid in wanted]
+    for entry in entries:
+        if entry["bus"] == "refused" and not args.force:
+            errors = [i["text"] for i in entry["issues"] if i["level"] == "error"]
+            raise Failure(f"VM {entry['vmid']}: {'; '.join(errors)}. Nothing was changed (--force"
+                          " adds it anyway)")
+    before, after = edit_vmids(lambda ids: ids + [v for v in wanted if v not in ids])
+    restarted, needed = apply_change(before, after, args.restart)
+    return {"api-version": API_VERSION, "vmids": after,
+            "added": [v for v in after if v not in before],
+            "unchanged": [v for v in wanted if v in before],
+            "vms": [e for e in entries if e["vmid"] not in before],
+            "restarted": restarted, "restart-needed": needed}
+
+
+def cmd_remove_vm(args):
+    wanted = vm_ids(args.vmid)
+    if args.restart:
+        controllable()
+    before, after = edit_vmids(lambda ids: [v for v in ids if v not in wanted])
+    restarted, needed = apply_change(before, after, args.restart)
+    return {"api-version": API_VERSION, "vmids": after,
+            "removed": [v for v in before if v not in after],
+            "unchanged": [v for v in wanted if v not in before],
+            "restarted": restarted, "restart-needed": needed}
+
+
+def cmd_unit(args):
+    controllable()
+    action = args.command
+    rc, out = systemctl(action, UNIT)
+    if rc != 0:
+        raise Failure(f"systemctl {action} {UNIT} failed: {out}; see journalctl -u {UNIT}")
+    vmids = parse_vmids((read_settings() or {}).get("WOLF_VMIDS"))[0]
+    issues = []
+    if action != "stop" and not vmids:
+        issues.append(issue("warning", "No VMs in WOLF_VMIDS: the unit doesn't start Wolf"
+                                       " (wsh-wolf add-vm VMID)"))
+    return {"api-version": API_VERSION, "action": action, "unit": unit_state(), "vmids": vmids,
+            "issues": issues}
+
+
 # --- text output -----------------------------------------------------------------------------
 
 def yes_no(value):
@@ -621,6 +787,26 @@ def text_unpair(r):
     return [f"unpaired {r['client-id']}: that client must pair again"]
 
 
+def text_vm_change(r):
+    lines = [f"added VM {e['title']}" + (f" ({'; '.join(i['text'] for i in e['issues'])})"
+                                         if e["issues"] else "")
+             for e in r.get("vms", []) if e["vmid"] in r.get("added", [])]
+    lines += [f"removed VM {v}" for v in r.get("removed", [])]
+    lines += [f"VM {v} was {'already' if 'added' in r else 'not'} in WOLF_VMIDS"
+              for v in r["unchanged"]]
+    lines.append(f"WOLF_VMIDS: {' '.join(map(str, r['vmids'])) or '(none)'}")
+    if r["restarted"]:
+        lines.append(f"restarted {UNIT}")
+    elif r["restart-needed"]:
+        lines.append(f"Wolf runs: {RESTART} (or --restart) to use it")
+    return lines
+
+
+def text_unit(r):
+    unit = r["unit"]
+    return [f"{UNIT}: {unit['active']}, {unit['enabled']}"] + text_issues(r["issues"])
+
+
 def text_change(r):
     lines = list(r["log"])
     if r.get("restarted"):
@@ -638,6 +824,11 @@ COMMANDS = {
     "unpair": (cmd_unpair, text_unpair),
     "migrate": (cmd_migrate, text_change),
     "new-uuid": (cmd_new_uuid, text_change),
+    "add-vm": (cmd_add_vm, text_vm_change),
+    "remove-vm": (cmd_remove_vm, text_vm_change),
+    "start": (cmd_unit, text_unit),
+    "stop": (cmd_unit, text_unit),
+    "restart": (cmd_unit, text_unit),
 }
 
 
@@ -661,6 +852,15 @@ def parser():
     new = sub.add_parser("new-uuid", parents=[common], help="a new host uuid")
     new.add_argument("--force", action="store_true")
     new.add_argument("--restart", action="store_true")
+    add = sub.add_parser("add-vm", parents=[common], help="add VMs to WOLF_VMIDS")
+    add.add_argument("vmid", nargs="+", metavar="VMID")
+    add.add_argument("--force", action="store_true")
+    add.add_argument("--restart", action="store_true")
+    remove = sub.add_parser("remove-vm", parents=[common], help="remove VMs from WOLF_VMIDS")
+    remove.add_argument("vmid", nargs="+", metavar="VMID")
+    remove.add_argument("--restart", action="store_true")
+    for action in ("start", "stop", "restart"):
+        sub.add_parser(action, parents=[common], help=f"systemctl {action} {UNIT}")
     return p
 
 
