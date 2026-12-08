@@ -70,10 +70,10 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index bc240a0..0a0b88e 100644
+index bc240a0..ab67f36 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
-@@ -73,3 +73,162 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
+@@ -73,3 +73,165 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
  pve/0060-PVE-backup-vma-reader-fix-verbose-restore-of-disks-b.patch
  pve/0061-PVE-backup-vma-reader-keep-vmstate-data-at-its-offse.patch
  pve/0062-PVE-backup-pbs-process-chunks-in-parallel.patch
@@ -236,6 +236,9 @@ index bc240a0..0a0b88e 100644
 +wsh/0205-target-sparc-add-a-copyright-line-to-sparc64_idle.c.patch
 +wsh/0206-target-sparc-add-a-copyright-line-to-solaris_idle.c.patch
 +wsh/0207-hw-audio-cs4231-free-the-interrupt-timer-with-the-de.patch
++wsh/0208-hw-timer-slavio_timer-start-the-user-timer-at-0-on-t.patch
++wsh/0209-tests-qtest-test-the-sun4m-user-timer-after-the-swit.patch
++wsh/0210-hw-sparc-sun4m-add-the-address-to-the-copyright-line.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -30955,6 +30958,148 @@ index 0000000..ff05172
 +     .class_init    = cs4231_class_init,
 + };
 + 
+diff --git a/debian/patches/wsh/0208-hw-timer-slavio_timer-start-the-user-timer-at-0-on-t.patch b/debian/patches/wsh/0208-hw-timer-slavio_timer-start-the-user-timer-at-0-on-t.patch
+new file mode 100644
+index 0000000..a4851cf
+--- /dev/null
++++ b/debian/patches/wsh/0208-hw-timer-slavio_timer-start-the-user-timer-at-0-on-t.patch
+@@ -0,0 +1,35 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] hw/timer/slavio_timer: start the user timer at 0 on the switch from counter mode
++
++The switch of a processor counter to user timer mode (a write to the
++timer configuration register) set the ptimer's limit with
++LIMIT_TO_PERIODS(), one period less than the user timer's range. The
++user timer's count is read with PERIODS_TO_USER() since "let the user
++timer reach its limit, keep all four mode bits", which takes the ptimer
++to count the ticks left exactly, so the counter read 0x200 and not 0
++right after the switch. The ptimer reloads from the same limit, so the
++counter also went on from 0x200 after it had wrapped at the limit.
++
++Set the limit with USER_TO_PERIODS() there, as the writes to the user
++counter do. The counter modes are unchanged.
++
++Tested: qtest sparc on Linux; the next patch adds the case.
++
++Forwarded: https://github.com/tenox7/lemu/pull/20
++---
++ hw/timer/slavio_timer.c | 2 +-
++ 1 file changed, 1 insertion(+), 1 deletion(-)
++
++diff --git a/hw/timer/slavio_timer.c b/hw/timer/slavio_timer.c
++index b13b10d869..e4a42f7fca 100644
++--- a/hw/timer/slavio_timer.c
+++++ b/hw/timer/slavio_timer.c
++@@ -401,7 +401,7 @@ static void slavio_timer_mem_writel(void *opaque, hwaddr addr,
++                         // user timer limit is always the same
++                         curr_timer->limit = TIMER_MAX_COUNT64;
++                         ptimer_set_limit(curr_timer->timer,
++-                                         LIMIT_TO_PERIODS(curr_timer->limit),
+++                                         USER_TO_PERIODS(curr_timer->limit),
++                                          1);
++                         // set this processors user timer bit in config
++                         // register
+diff --git a/debian/patches/wsh/0209-tests-qtest-test-the-sun4m-user-timer-after-the-swit.patch b/debian/patches/wsh/0209-tests-qtest-test-the-sun4m-user-timer-after-the-swit.patch
+new file mode 100644
+index 0000000..6da4c2b
+--- /dev/null
++++ b/debian/patches/wsh/0209-tests-qtest-test-the-sun4m-user-timer-after-the-swit.patch
+@@ -0,0 +1,64 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test the sun4m user timer after the switch from counter mode
++
++A processor counter that has counted for a while is switched to user
++timer mode: the user counter reads 0 and counts from there. Set one
++tick below its limit, it has the limit bit and reads one tick two ticks
++later, so it wrapped to 0. On the SS-600MP and the SS-10.
++
++Tested: fails without the previous patch (the counter reads 0x200 after
++the switch), passes with it.
++
++Forwarded: https://github.com/tenox7/lemu/pull/20
++---
++ tests/qtest/sun4m-slavio-timer-test.c | 25 +++++++++++++++++++++++++
++ 1 file changed, 25 insertions(+)
++
++diff --git a/tests/qtest/sun4m-slavio-timer-test.c b/tests/qtest/sun4m-slavio-timer-test.c
++index 4238218add..dc70eee290 100644
++--- a/tests/qtest/sun4m-slavio-timer-test.c
+++++ b/tests/qtest/sun4m-slavio-timer-test.c
++@@ -105,6 +105,28 @@ static void test_user_limit(const void *data)
++     qtest_quit(qts);
++ }
++ 
+++/*
+++ * The switch to user timer mode starts the counter at 0, whatever the
+++ * processor counter had counted, and so does the wrap at the limit.
+++ */
+++static void test_user_switch(const void *data)
+++{
+++    const char *machine = data;
+++    QTestState *qts = qtest_initf("-machine %s", machine);
+++
+++    qtest_clock_step(qts, 100 * TICK_NS);
+++    qtest_writel(qts, TIMER_CONFIG, 1);         /* CPU 0: user timer */
+++    g_assert_cmphex(user_count(qts), ==, 0);
+++    qtest_clock_step(qts, 4 * TICK_NS);
+++    g_assert_cmphex(user_count(qts), ==, 4 * TICK);
+++
+++    /* one tick below the limit: two ticks later it has wrapped to 0 */
+++    user_set(qts, 0x7ffffffffffffc00ULL);
+++    qtest_clock_step(qts, 2 * TICK_NS);
+++    g_assert_cmphex(user_count(qts), ==, (uint64_t)LIMIT_BIT << 32 | TICK);
+++    qtest_quit(qts);
+++}
+++
++ /* The system counter in counter mode is unchanged: limit, reached bit */
++ static void test_system_limit(const void *data)
++ {
++@@ -259,11 +281,14 @@ int main(int argc, char **argv)
++             g_strdup_printf("sun4m-slavio-timer/%s/config-bits", machines[i]);
++         g_autofree char *user =
++             g_strdup_printf("sun4m-slavio-timer/%s/user-limit", machines[i]);
+++        g_autofree char *mode =
+++            g_strdup_printf("sun4m-slavio-timer/%s/user-switch", machines[i]);
++         g_autofree char *sys =
++             g_strdup_printf("sun4m-slavio-timer/%s/system-limit", machines[i]);
++ 
++         qtest_add_data_func(config, machines[i], test_config_bits);
++         qtest_add_data_func(user, machines[i], test_user_limit);
+++        qtest_add_data_func(mode, machines[i], test_user_switch);
++         qtest_add_data_func(sys, machines[i], test_system_limit);
++     }
++ 
+diff --git a/debian/patches/wsh/0210-hw-sparc-sun4m-add-the-address-to-the-copyright-line.patch b/debian/patches/wsh/0210-hw-sparc-sun4m-add-the-address-to-the-copyright-line.patch
+new file mode 100644
+index 0000000..f2cb507
+--- /dev/null
++++ b/debian/patches/wsh/0210-hw-sparc-sun4m-add-the-address-to-the-copyright-line.patch
+@@ -0,0 +1,25 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] hw/sparc/sun4m: add the address to the copyright line of sun4m_dbri.c
++
++As in the other new files.
++
++Tested: comment only.
++
++Forwarded: https://github.com/tenox7/lemu/pull/20
++---
++ hw/sparc/sun4m_dbri.c | 2 +-
++ 1 file changed, 1 insertion(+), 1 deletion(-)
++
++diff --git a/hw/sparc/sun4m_dbri.c b/hw/sparc/sun4m_dbri.c
++index 0ce6afba11..8b651f3345 100644
++--- a/hw/sparc/sun4m_dbri.c
+++++ b/hw/sparc/sun4m_dbri.c
++@@ -21,7 +21,7 @@
++  * node "isdn-disabled", those pipes were never set up and the routine
++  * dereferenced a null pointer (BAD TRAP in module dbri, panic).
++  *
++- * Copyright (c) 2026 Hans Christian Winther-Sorensen
+++ * Copyright (c) 2026 Hans Christian Winther-Sorensen <hc@wsh.no>
++  *
++  * SPDX-License-Identifier: GPL-2.0-or-later
++  */
 diff --git a/debian/pve-qemu-kvm.lintian-overrides b/debian/pve-qemu-kvm.lintian-overrides
 index 6fb5116..799c744 100644
 --- a/debian/pve-qemu-kvm.lintian-overrides
