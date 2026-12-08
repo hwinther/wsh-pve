@@ -37,6 +37,10 @@ sudo apt full-upgrade
 
 After `apt update`, the packages listed above should appear as upgradable from the `trixie` suite.
 
+The repository publishes each package's changelog, so `apt changelog pve-qemu-kvm` and the
+**Changelog** button under **Node → Updates** show what changed in a `+wsh` build. Nodes that added
+the repository before the changelogs were published see them after their next `apt update`.
+
 ## Keeping the patched packages
 
 Each package is the upstream version with a `+wsh1` suffix, e.g. `9.2.24+wsh1`. apt counts that as

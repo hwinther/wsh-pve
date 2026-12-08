@@ -8,6 +8,16 @@ Prerequisites: docker or podman for building the repo, nginx or similar to host 
 4. Host the repo folder, optionally using the nginx/nginx-site.conf configuration file, an example command is at the bottom of the sh/ps1 files.
 
 Rerun step 2 when new packages come out.
+
+After reprepro, `make repo-update` runs `scripts/repo-changelogs.sh` in the same container: it writes
+each source package's Debian changelog from its deb to `changelogs/@CHANGEPATH@_changelog` (for
+example `changelogs/main/p/pve-qemu-kvm/pve-qemu-kvm_11.1.3-4+wsh48_changelog`, `lib*` sources
+under a four-letter prefix such as `main/libp/`, epochs dropped), adds
+`Changelogs: <repo URL>/changelogs/@CHANGEPATH@_changelog` to `dists/*/Release` and signs InRelease
+and Release.gpg again with the `SignWith` key and `SIGNING_PASSWORD`. That is what
+`apt-get changelog` and the PVE UI's Changelog button read. The repo URL is the `URIs` of
+`repo/conf/wsh-pve.sources`; set `REPO_URL` (`sudo make repo-update REPO_URL=http://host/path`) when
+hosting the repo elsewhere.
 TODO: automate this further in the future
 
 ## Old notes
