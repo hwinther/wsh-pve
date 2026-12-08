@@ -1144,10 +1144,14 @@ merged; what is left of them is item 2 under "Next".
   5. release jobs and the apt repository (merged, #650; the first release
   `wsh-wolf-2026.11-git20261101.db709cf.wsh15` exists, and the apt path of `e2e/streaming`, the
   `ct` template and a streaming container's install and upgrade of `wsh-wolf` was checked after the
-  merge, keeping the host uuid and the paired client); 6. the owner runs it on a node: the unit's
-  sandboxing in an unprivileged container (needs `nesting=1`; the privileged container is done),
-  `unpair` with a real Moonlight client, and a paired Moonlight client kept
-  through the migration; 7. several containers later.
+  merge, keeping the host uuid and the paired client); 6. the owner runs it on a node: the container the owner streamed
+  from was already unprivileged (uid-mapped, as the recipe says). The unit's sandboxing
+  (ProtectSystem, PrivateTmp, read-only `/usr` and `/etc`) was then checked in a second
+  unprivileged container with `nesting=1`: Wolf survived a VM stop and start (the bus came
+  back) and came back after a container restart with the same uuid. Still open: `unpair` with a
+  real Moonlight client, video, sound and input reconnecting inside a session after a VM
+  restart, a privileged container (not tried), and a paired Moonlight client kept through the
+  migration; 7. several containers later.
   Left from slice 4: the display reference's recipes still write `/etc/wsh-wolf/wsh-wolf.conf`
   and restart the unit by hand, which `wsh-wolf` has no command for until phase 4 (add and remove
   VMs, start, stop and restart Wolf).
@@ -1476,7 +1480,7 @@ merged; what is left of them is item 2 under "Next".
 | QEMU's sparc64 CPU drops an interrupt vector sent while BUSY is set (no NACK and retry by the sabre) | Since `wsh/0198` the sabre sends a vector only when the previous one was taken (the CPU's `ivec-taken`) or withdrawn, so nothing sends one while BUSY is set; a NACK/retry model would only matter for a second interrupt source (SMP cross-calls on sun4u, "Later"). (`submodules/SPARC.md`, "The hang after a NIC link change on sun4u") |
 | Install matrix: `install-msdos400` stops at `lab.py media` (`MS-DOS-2d04cacc.tar.gz` missing or not 123130683 bytes), every run since the target came (#582, 2026-11-29) | Runner state, not code: the MS-DOS source archive isn't next to the FreeDOS 1.4 disks in the lab's floppy directory (`freedos/14`). The owner puts it there (`fetch_media.py <dir> MS-DOS-2d04cacc.tar.gz` checks size and sha256). The `*-ss600mp-prom` targets are skipped until the secret or variable `WSH_LAB_PROM_DIR` names a runner directory with `ss600mp.bin` (Done, "Weekly install matrix 2026-12-06"). The monthly reinstall of 2026-12-05 (run 47542021429) hit its 720-minute limit and was cancelled; with `wavcheck` missing, every Solaris and SunOS install failed its check, which may explain part of it; not looked into |
 | sunhme: a link change sets the MIF status to `0xffff` | The real bits depend on the MIF's polling mode (which PHY register it polls and which bits changed); Solaris only needs a bit its mask lets through. Not modelled |
-| Streaming: after `qm stop`/`qm start` of a VM, `wolf-input-bridge` stays on the old VM bus, and Wolf doesn't start with its container | Changed (#567, merged): the bridge restarts `qemu-dbus-input`, which exits when the VM leaves the bus; the sources `reconnect=true`; `wsh-wolf.service`. Not yet run through Wolf on the node (display reference, "Open issues seen on a node", a) |
+| Streaming: after `qm stop`/`qm start` of a VM, `wolf-input-bridge` stays on the old VM bus, and Wolf doesn't start with its container | Changed (#567, merged): the bridge restarts `qemu-dbus-input`, which exits when the VM leaves the bus; the sources `reconnect=true`; `wsh-wolf.service`. On a node, Wolf survived a VM stop and start and the bus came back; reconnecting inside a session (video, sound, input) is not yet verified (display reference, "Open issues seen on a node", a) |
 | Streaming: a Windows 98 guest with `usb-tablet` hung after its desktop loaded while Moonlight sent input early | Twice, under TCG and KVM. The tablet is a suspicion, not a finding; a run with `tablet: 0` (PS/2 mouse) is being tested (same section, b) |
 | Windows 98: fatal exception 0E in VWIN32 when `WSHSPACE.EXE` was quit with Escape | Seen under TCG; not yet reproduced under KVM (same section, c) |
 | Streaming with NVENC: Wolf scales and converts on the CPU (`videoscale`, `videoconvertscale`) before `nvh264enc` at the client's native resolution | Changed (#567, merged; #649 dropped `cudacompositor`'s `background` property): `SCALER=cuda` (`cudaupload`, `cudacompositor`, `cudaconvertscale`) with `libnvrtc12` in the container; run on an NVIDIA GPU in a node's container, which found the `cudacompositor background` bug #649 fixed; the owner then streamed with picture, sound, 3D, pointer and keyboard working (same section, d) |

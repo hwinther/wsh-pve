@@ -454,7 +454,14 @@ def check(specs):
         vmid = name[:-5] if name.endswith(".sock") and name[:-5].isdigit() else None
         vm = f"VM {vmid}" if vmid else title
         state, detail = bus_admits(path)
-        if state == "refused":
+        if state == "refused" and detail.startswith("can't reach the socket"):
+            refused = 1
+            print(f"wolf-config.py: {vm}: access to its D-Bus display bus ({path}) was denied for"
+                  f" {who}: {detail}. The VM may not be running, or its dbus-display-uids doesn't"
+                  f" list {uid}. On the node, check qm status {vmid or '<vmid>'} first; if it runs:"
+                  f" qm set {vmid or '<vmid>'} --dbus-display-uids {uid} (uids separated by ';' if"
+                  " it lists others), then restart the VM", file=sys.stderr)
+        elif state == "refused":
             refused = 1
             print(f"wolf-config.py: {vm}: its D-Bus display bus ({path}) refused {who}: {detail}."
                   f" The VM's dbus-display-uids doesn't list {uid}. On the node, as root: qm set"

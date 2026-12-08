@@ -411,6 +411,16 @@ def vm_entry(vmid, bus_dir, streamed, wc):
     elif state == "missing":
         issues.append(issue("info", "The VM isn't running (or has no vga display=dbus): its app"
                                     " waits for its bus"))
+    elif state == "refused" and detail.startswith("can't reach the socket"):
+        # EACCES on the directory or socket: with no running VM naming this uid the node closes
+        # the directory to it, so a stopped VM looks the same as one that doesn't list the uid
+        uid = wc.host_uid()
+        issues.append(issue("error", f"Access to its bus was denied (uid {uid} on the node):"
+                                     f" {detail}. The VM may not be running, or its"
+                                     f" dbus-display-uids doesn't list {uid}. On the node, check"
+                                     f" qm status {vmid} first; if it runs: qm set {vmid}"
+                                     f" --dbus-display-uids {uid} (uids separated by ';' if it"
+                                     " lists others), then restart the VM"))
     elif state == "refused":
         uid = wc.host_uid()
         issues.append(issue("error", f"Its bus refused this container (uid {uid} on the node):"
