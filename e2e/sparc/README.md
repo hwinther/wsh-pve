@@ -182,6 +182,7 @@ docker run --rm -v /mnt/os/iso:/mnt/os/iso:ro -v /mnt/os/disks:/mnt/os/disks:ro 
 | `solaris10-install` | `solaris10-install-sparc64.py`: the whole Solaris 10 1/13 text install from the DVD to the IDE disk on `sun4u`, answered on ttya. Manual only, needs `--timeout 9000` (the workflow choice passes it). Through PVE: the install target `sol10-sun4u` ("The Solaris 10 install target") | ~80 min |
 | `sound` | The SS-5's CS4231 ("Sound"): `SOUND=1` on the stored disks of SunOS 4.1.4, Solaris 2.6 and 2.5.1 (OpenBIOS and `ss5.bin`), 7, 8 (both) and 9 (OpenBIOS), serial console; then `fb-display.py SOUND=1` with the 2.6 End User disk on the cg3 (at dtlogin, and on the CDE desktop with `xsetroot` drawing while the tone plays) and on the TCX at depth 8 (desktop and drawing). Manual only | ~35 min |
 | `lemu-sun4u`, `lemu-sun4m` | A LEMU branch's build on the install targets' stored disks: boot, login, idle host CPU with the idle halt on and off; `lemu-sun4m` also boots SunOS 4.1.4 on the SS-5 and Solaris 2.6 on SS-10, SS-20 and SS-20 with the Sun PROM; `lemu-sun4u` ends with the SS-5 Solaris boots as a "sun4m regression" group (see "LEMU branches"); `sparc lab LEMU` runs them | ~37 min, ~33 min (with stock OpenBIOS) |
+| `lemu-sun4m-audio` | A LEMU branch's build on the SS-5's CS4231: Solaris 8 and 9 (stock OpenBIOS) and Solaris 8 (`ss5.bin`) open `/dev/audio` once, failing on `Couldn't set value` (see "LEMU branches") | ~5 min |
 
 `display` needs a `pve-qemu-kvm` with the cg3 patches (`submodules/SPARC.md`); with an older one
 every size but 1024x768 fails at QEMU's `Unsupported resolution` (1152x900: OpenBIOS faults).
@@ -218,7 +219,8 @@ request can say how Linux, Solaris and NetBSD boot on it. It is started by hand 
 - `branch`: a branch name in hwinther/lemu (e.g. `feat/sun4u-fixes`). The repository is fixed; the
   name is checked (`git check-ref-format --branch`, letters, digits, `._/-`) and only
   `refs/heads/<branch>` is fetched. No pull request numbers, no other repository.
-- `suite`: the lab's stored-disk cases, `sun4u` or `sun4m`.
+- `suite`: the lab's stored-disk cases, `sun4u`, `sun4m` or `sun4m-audio` (the SS-5's CS4231, for
+  CS4231 branches; see **sun4m-audio** below).
 
 **The baseline.** Every run builds and tests two refs of hwinther/lemu, each with its own `pc-bios`
 images: the branch, and the fork's `master`. The summary has a row for each next to the other, so it
@@ -281,6 +283,23 @@ The jobs:
    stuck before their login prompt (~16 min each). The four `LEMU_SUN4M_MORE` boots add ~10 min to a
    sun4m pass (~33 min a ref); with the three SS-10/SS-20 boots stuck on both refs ~150 min. They stay
    out of the sun4u suite's regression group, where six stuck boots on both refs would not fit.
+   **sun4m-audio** (`matrix.py lemu-sun4m-audio`, chosen by hand, for CS4231 branches such as
+   `fix/cs4231-i3-readback`): Solaris 8 and 9 log `audiocs0:Couldn't set value (... 0x00 0x88)` on
+   the console at the first open of `/dev/audio` when the codec's I3 doesn't read back what was
+   written (pve-qemu `wsh/0194`). Three cases, `sol8-ss5-audio` and `sol9-ss5-audio` (the stored
+   OpenBIOS disks, the ref's stock OpenBIOS, whose `SUNW,CS4231` node Solaris attaches) and
+   `sol8-ss5prom-audio` (`install-sol8-ss5-prom.raw` with Sun's `ss5.bin` from the lab image), each
+   `solaris-boot-disk.py`: login, then `cat /dev/null > /dev/audio` (an open and a close, no
+   samples), and `SERIAL_FAIL="Couldn't set value"` fails the case when the console of that boot
+   has the message (the matched line is `serial_fail` in `result.json`'s metrics). The summary's
+   table for this suite has an "Audio open" column (none, **logged**, or - when the case stopped
+   before) instead of the idle ones. No tone is played: with LEMU master (`03fc1045ab90`) `audioplay`
+   hangs with no audio interrupt (`vmstat -i`) under both stock OpenBIOS and `ss5.bin`, so a play
+   would only time out; the open needs no interrupt and the guest powers off normally. Tried by
+   hand on the lab host (2026-12-08, `matrix.py lemu-sun4m-audio` in the lab image with each ref's
+   build and firmware): master 0/3 (the message in all three), `fix/cs4231-i3-readback`
+   (`820c1e231baf`) 3/3; `lemu_summary.py lab` shows none/**logged** per ref. 77-98 s a case, ~5 min
+   a ref.
 5. **summary** (GitHub-hosted): `lemu_summary.py report` writes one Markdown report into the run
    summary and the `lemu-summary` artifact, for the owner to paste into the LEMU pull request: the
    drift warning when there is one, a row per lab guest and ref (boot, login, idle host CPU with the

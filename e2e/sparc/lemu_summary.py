@@ -7,8 +7,10 @@ in Markdown, for the owner to paste into the LEMU pull request.
 
 `lab`: a row per guest and ref (the branch, then master, the baseline) from the cases of matrix.py's
 lemu-<suite> matrix in each runs dir (their result.json and steps.log): booted to the login prompt,
-logged in, and the idle host CPU with the idle halt on (<guest>-idle) and off (<guest>-noidle). The
-label is the ref's name. Guests in matrix.LEMU_NEEDS say which OpenBIOS patch they need. Only the
+logged in, and the idle host CPU with the idle halt on (<guest>-idle) and off (<guest>-noidle); in
+an audio suite (sun4m-audio, <guest>-audio cases) instead of the idle columns whether the first open
+of /dev/audio logged the CS4231 message (`serial_fail` in the case's metrics: the matched console
+line, "" when none). The label is the ref's name. Guests in matrix.LEMU_NEEDS say which OpenBIOS patch they need. Only the
 first line of a failed case's status goes into the table, as in matrix.py's. A passed case whose
 first login was refused and retried (`login_retried` in its metrics, scenarios/_login.py) is named in
 the notes.
@@ -40,6 +42,12 @@ CAVEAT = ("**Firmware:** every guest ran with the branch's own `pc-bios` images 
           "that patch; its failure says nothing about this branch. The master rows (the fork's master, its own "
           "firmware) show whether a failure happens without the branch too.")
 IDLE_OFF = {"sun4u": "`-M sun4u,idle-halt=off`", "sun4m": "`-M SS-5,solaris-idle=off`"}
+KINDS = r"^(.+)-(boot|idle|noidle|audio)$"
+AUDIO_TEXT = ("Boot: reached the login prompt; Login: logged in and ran its commands. Audio open: the case opened "
+              "`/dev/audio` once (no samples) and looked for Solaris 8/9's `audiocs0:Couldn't set value` on the "
+              "console (I3 not reading back what was written): \"none\" passes, \"**logged**\" fails, \"-\" not "
+              "checked (the case stopped before). No tone is played: on LEMU master `audioplay` hangs with either "
+              "firmware. `sol8-ss5prom` boots Sun's ss5.bin from the lab image, the others the ref's stock OpenBIOS.")
 
 
 def read(path):
@@ -71,7 +79,7 @@ def guests(suite):
     """The guests of lemu-<suite> in matrix order, each with its case names by kind (boot, idle, noidle)."""
     out = {}
     for name, *_ in matrix.MATRICES[f"lemu-{suite}"]:
-        g, kind = re.match(r"^(.+)-(boot|idle|noidle)$", name).groups()
+        g, kind = re.match(KINDS, name).groups()
         out.setdefault(g, {})[kind] = name
     return out
 
@@ -80,7 +88,19 @@ def regression(suite):
     """The guests of another machine that lemu-<suite> boots as a regression group (matrix.LEMU_REGRESSION:
     sun4u's "sun4m regression", last in the matrix) -> the group's name, shown after the guest's."""
     group, cases = matrix.LEMU_REGRESSION.get(suite, ("", []))
-    return {re.match(r"^(.+)-(boot|idle|noidle)$", name).group(1): group for name, *_ in cases}
+    return {re.match(KINDS, name).group(1): group for name, *_ in cases}
+
+
+def audio(suite):
+    """Whether lemu-<suite> has <guest>-audio cases: its table has an audio column, no idle ones."""
+    return f"lemu-{suite}" in matrix.MATRICES and any("audio" in cases for cases in guests(suite).values())
+
+
+def audio_cell(res):
+    """The first open of /dev/audio (solaris-boot-disk.py SERIAL_FAIL): none, logged, or - (not checked)."""
+    if res is None or "serial_fail" not in (res.get("metrics") or {}):
+        return "-"
+    return "**logged**" if res["metrics"]["serial_fail"] else "none"
 
 
 def yes_no(flags):
@@ -106,7 +126,7 @@ def lab_rows(suite, label, runs):
         results = {kind: load_case(runs, name) for kind, name in cases.items() if name not in matrix.SKIP}
         ran = [r for r in results.values() if r is not None]
         booted = [bool(re.search(r"step \d+: login prompt", r["steps_log"])) for r in ran]
-        logged = [r.get("code") == 0 or any(k in (r.get("metrics") or {}) for k in ("boot_s", "login_s", "cpu_pct"))
+        logged = [r.get("code") == 0 or any(k in (r.get("metrics") or {}) for k in ("boot_s", "login_s", "cpu_pct", "serial_fail"))
                   for r in ran]
         note = matrix.LEMU_NEEDS.get(g, "")
         if not note:
@@ -119,6 +139,10 @@ def lab_rows(suite, label, runs):
         on = idle_cell(results.get("idle"), cases["idle"]) if "idle" in cases else "-"
         off = idle_cell(results.get("noidle"), cases["noidle"]) if "noidle" in cases else "n/a"
         name = f"{g} ({regression(suite)[g]})" if g in regression(suite) else g
+        if audio(suite):
+            cell = audio_cell(results.get("audio")) if "audio" in cases else "-"
+            rows.append((g, f"| {name} | `{label}` | {yes_no(booted)} | {yes_no(logged)} | {cell} | {note} |"))
+            continue
         rows.append((g, f"| {name} | `{label}` | {yes_no(booted)} | {yes_no(logged)} | {on} | {off} | {note} |"))
     return rows
 
@@ -128,6 +152,9 @@ def lab_table(suite, runs):
     order = list(guests(suite))
     rows = [r for label, d in runs for r in lab_rows(suite, label, d)]
     rows.sort(key=lambda r: order.index(r[0]))  # stable: the refs keep their order within a guest
+    if audio(suite):
+        return "\n".join(["| Guest | Ref | Boot | Login | Audio open: `Couldn't set value` | Notes |",
+                          "| --- | --- | --- | --- | --- | --- |", *(r for _, r in rows)])
     return "\n".join([
         f"| Guest | Ref | Boot | Login | Idle host CPU, idle halt on | Idle host CPU, {IDLE_OFF.get(suite, 'off')} "
         "| Notes |", "| --- | --- | --- | --- | --- | --- | --- |", *(r for _, r in rows)])
@@ -198,11 +225,12 @@ def report(a):
     out += [CAVEAT, ""]
     if a.lab:
         lab = read(a.lab).strip() if os.path.isfile(a.lab) else "(the lab job left no table)"
-        out += [f"### Installed guests ({a.suite}, stored disks, TCG)", "",
+        text = AUDIO_TEXT if audio(a.suite) else (
                 "Boot: reached the login prompt; Login: logged in and ran its commands. Idle: QEMU's host CPU "
                 "in % of one core over 60 s of an idle guest; with the halt on the case also checks that the "
                 "guest's idle loop was recognised (trace event `sparc64_idle_match` or "
-                "`sparc_solaris_idle_match`).", "", lab, ""]
+                "`sparc_solaris_idle_match`).")
+        out += [f"### Installed guests ({a.suite}, stored disks, TCG)", "", text, "", lab, ""]
     if a.free:
         out += ["### Free guests (GitHub-hosted runners, official media)", "", free_table(a.free, labels), ""]
     out += ["### Builds", ""]
