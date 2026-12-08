@@ -381,14 +381,9 @@ lxc.mount.entry: /dev/input dev/input none bind,create=dir 0 0
 lxc.cgroup2.devices.allow: c 13:* rwm
 EOF
 pct start <ctid>
-cat > /tmp/wsh-wolf.conf <<EOF          # the VMs and settings (the template: /usr/share/wsh-wolf/wsh-wolf.conf)
-WOLF_VMIDS="<vmid>"
-WOLF_HOSTNAME="$(hostname)"
-EOF
-pct push <ctid> /tmp/wsh-wolf.conf /etc/wsh-wolf/wsh-wolf.conf
-pct exec <ctid> -- wsh-wolf vms                 # the VMs in WOLF_VMIDS: does each bus let the container in?
-pct exec <ctid> -- systemctl restart wsh-wolf   # PulseAudio, Wolf, the app "<vmid> <name>"
-pct exec <ctid> -- wsh-wolf status              # what is still missing, each with what to do
+pct exec <ctid> -- sed -i "s/^#WOLF_HOSTNAME=.*/WOLF_HOSTNAME=\"$(hostname)\"/" /etc/wsh-wolf/wsh-wolf.conf
+pct exec <ctid> -- wsh-wolf add-vm <vmid> --restart   # checks the VM's bus, adds it to WOLF_VMIDS, starts Wolf
+pct exec <ctid> -- wsh-wolf status                    # what is still missing, each with what to do
 ```
 
 Moonlight lists the host as `WOLF_HOSTNAME` names it: the node's name with the command above
@@ -397,14 +392,16 @@ can't see the node's name). Each VM is one app titled with its id and name, e.g.
 `wolf-config.py` reads the name from the VM's D-Bus display bus when Wolf starts (QEMU's `-name`,
 which qemu-server sets to the VM's name). A VM that isn't running then, or has no name, is titled
 with its id alone (`101`), and Wolf's log names it. A VM renamed or started later keeps its title
-until Wolf's next start (`systemctl restart wsh-wolf` in the container; `wsh-wolf status` says
+until Wolf's next start (`wsh-wolf restart` in the container; `wsh-wolf status` says
 when Wolf's apps differ from `WOLF_VMIDS`).
 
 The container's `/etc/wsh-wolf/wsh-wolf.conf` holds the VMs (`WOLF_VMIDS="101 102"`, separated by
-spaces) and the settings (`WOLF_HOSTNAME`, `H264_ENCODER`, `SCALER`, `ASPECT`, `SRC_PROPS`, below;
-the template `/usr/share/wsh-wolf/wsh-wolf.conf` describes each). `wsh-wolf.service` is enabled in
+spaces; `wsh-wolf add-vm` and `remove-vm` change it) and the settings (`WOLF_HOSTNAME`,
+`H264_ENCODER`, `SCALER`, `ASPECT`, `SRC_PROPS`, below; the template
+`/usr/share/wsh-wolf/wsh-wolf.conf` describes each). `wsh-wolf.service` is enabled in
 the template, so Wolf comes up with the container with those apps; it doesn't start Wolf while no VM
-is listed. After a change, `systemctl restart wsh-wolf` (a restart ends open streams). Wolf logs to
+is listed. After a change, `wsh-wolf restart` (`--restart` with `add-vm` and `remove-vm`; a restart
+ends open streams). Wolf logs to
 the journal (`journalctl -u wsh-wolf`). The VMs needn't be running when Wolf starts, and an app
 follows its VM through a stop and a start (see [Streaming to Moonlight](#streaming-to-moonlight)):
 Wolf needn't be restarted for that. Asked to stop, Wolf sometimes didn't exit (below, "Open
@@ -488,9 +485,8 @@ for d, dirs, files in os.walk(root):
 EOF
 pct unmount <ctid>
 pct start <ctid>
-pct push <ctid> /tmp/wsh-wolf.conf /etc/wsh-wolf/wsh-wolf.conf     # written as for the privileged one
-pct exec <ctid> -- wsh-wolf vms
-pct exec <ctid> -- systemctl restart wsh-wolf
+pct exec <ctid> -- sed -i "s/^#WOLF_HOSTNAME=.*/WOLF_HOSTNAME=\"$(hostname)\"/" /etc/wsh-wolf/wsh-wolf.conf
+pct exec <ctid> -- wsh-wolf add-vm <vmid> --restart   # refused, with the fix, until the VM's bus lets the container in
 pct exec <ctid> -- wsh-wolf status
 ```
 
@@ -600,7 +596,7 @@ source it is built from, and N, which every wsh-pve change to the package raises
 package puts Wolf and its scripts in `/usr/lib/wsh-wolf` (nothing in `/usr/local/bin` or
 `/usr/bin`) and runs it with
 `wsh-wolf.service`: the VMs and settings in `/etc/wsh-wolf/wsh-wolf.conf` (`WOLF_VMIDS="101 102"`,
-`WOLF_HOSTNAME`, `H264_ENCODER`, ...; `systemctl restart wsh-wolf` after a change; the unit doesn't
+`WOLF_HOSTNAME`, `H264_ENCODER`, ...; `wsh-wolf restart` after a change; the unit doesn't
 start Wolf while no VM is listed), Wolf's state in `/var/lib/wsh-wolf` (`config.toml` with the
 paired clients, the server's `key.pem` and `cert.pem`, `uuid`), its log in the journal
 (`journalctl -u wsh-wolf`). Pair a client with `wsh-wolf pair <pin>` (below). The unit is
@@ -638,9 +634,12 @@ Purging the package removes `/var/lib/wsh-wolf` and `/etc/wsh-wolf`, never the h
 | `wsh-wolf unpair <client-id>` | Removes the paired client with that id (as `clients` lists it, or its first digits, at least 4, when no other id starts with them): Wolf forgets its certificate, also in its `config.toml`, and the client must pair again. A stream it has open isn't ended |
 | `wsh-wolf migrate [--restart]` | Takes the hand-made setup again, as the first installation did: each of `/etc/wolf/cfg/config.toml`, `key.pem`, `cert.pem` and `/etc/default/wsh-wolf` that is there replaces the package's file, and the uuid becomes the hand-made config's again (empty). The replaced files are kept in `/var/lib/wsh-wolf/before-migrate-<time>`; clients paired with the package's Wolf since are no longer paired. Refused while the package's Wolf runs, unless `--restart` (stopped for it, started again) |
 | `wsh-wolf new-uuid [--force] [--restart]` | A new random uuid for a host whose uuid is empty (migrated). Moonlight clients then see a new host and must add it again; Wolf keeps their pairing (the certificates). `--force` replaces a uuid that isn't empty. Wolf takes it when it next starts (`--restart`) |
+| `wsh-wolf add-vm <vmid>... [--force] [--restart]` | Adds the VMs to `WOLF_VMIDS`: only that line of `wsh-wolf.conf` is written again (comments and the other settings kept, the file replaced in one step). Each VM's bus is checked first, as `vms` does: a bus that refuses the container stops it with the `qm set` command, and nothing is changed (`--force` adds it anyway); a VM that isn't running is added (its app waits for it). `--restart` restarts Wolf (or starts it) so that it has the new apps; a restart ends open streams |
+| `wsh-wolf remove-vm <vmid>... [--restart]` | Removes the VMs from `WOLF_VMIDS` (one that isn't listed is only noted); `--restart` as for `add-vm` (with no VM left, Wolf stops and the unit doesn't start it) |
+| `wsh-wolf start`, `stop`, `restart` | `systemctl start`, `stop` or `restart wsh-wolf.service`, refused while a hand-made Wolf is in the way. The unit stays enabled, so a stopped Wolf starts again with the container |
 
 `--output-format json` (or `json-pretty`) prints one JSON object, the form the node's Streaming
-panel will use; `text` is the default. Each object has `"api-version": 1`; a command that fails
+panel uses; `text` is the default. Each object has `"api-version": 1`; a command that fails
 prints `{"api-version": 1, "error": "<text>"}` and exits 1. Fields are only added within an API
 version. `status`:
 
@@ -690,7 +689,11 @@ uid) or `unknown`, `name` `null` when the bus didn't give one, `streamed` whethe
 "app-state-folder"}` (an id no paired client has, or the first digits of several, is an error).
 `migrate`: `{"uuid", "backup", "restarted",
 "restart-needed", "log"}`. `new-uuid`: `{"uuid", "previous", "restarted", "restart-needed",
-"log"}`. `wsh-wolf --help` and `man wsh-wolf` have the rest.
+"log"}`. `add-vm`: `{"vmids", "added", "unchanged", "vms", "restarted", "restart-needed"}`, with
+`vmids` the new `WOLF_VMIDS`, `unchanged` the VMs that were listed already, and `vms` the added VMs
+as `vms` lists them (a VM that isn't running has `bus` `missing`). `remove-vm`: `{"vmids",
+"removed", "unchanged", "restarted", "restart-needed"}` (`unchanged`: not listed). `start`, `stop`
+and `restart`: `{"action", "unit", "vmids", "issues"}`, `unit` as in `status`. `wsh-wolf --help` and `man wsh-wolf` have the rest.
 
 **NVIDIA GPU: NVENC.** Add the GPU's devices and NVIDIA's libraries of the node's driver version
 (here installed with NVIDIA's installer, not packages; copy them from the node), then start Wolf
@@ -705,7 +708,7 @@ done
 pct exec <ctid> -- sh -c 'cd /usr/lib/x86_64-linux-gnu && for l in libcuda.so.1 libnvidia-encode.so.1 \
   libnvcuvid.so.1 libnvidia-ptxjitcompiler.so.1; do ln -sf ${l%.so.1}.so.<version> $l; done &&
   ln -sf libnvidia-nvvm.so.<version> libnvidia-nvvm.so.4 && ldconfig'
-pct exec <ctid> -- sh -c 'echo H264_ENCODER=\"nvenc\" >> /etc/wsh-wolf/wsh-wolf.conf && systemctl restart wsh-wolf'
+pct exec <ctid> -- sh -c 'echo H264_ENCODER=\"nvenc\" >> /etc/wsh-wolf/wsh-wolf.conf && wsh-wolf restart'
 pct exec <ctid> -- wsh-wolf status
 ```
 
@@ -719,7 +722,7 @@ gives the apps `nvh264enc` (Wolf's settings: CBR, zero latency, preset p1, ultra
 template) needs, besides the GPU's devices and NVIDIA's libraries above: `gstreamer1.0-plugins-bad`
 (a recommendation of the package, so installed unless recommendations are off) and Debian's
 `libnvrtc12` (non-free, only suggested; the command below). Then `H264_ENCODER="nvenc"` in
-`/etc/wsh-wolf/wsh-wolf.conf` and `systemctl restart wsh-wolf`; Wolf's log says `Using h264 encoder:
+`/etc/wsh-wolf/wsh-wolf.conf` and `wsh-wolf restart`; Wolf's log says `Using h264 encoder:
 nvcodec` and `wolf-config.py` `SCALER=cuda` (without `libnvrtc12`, NVENC with `SCALER=cpu`). Tested on a GTX 1080 node (driver 580.105.08) in a fresh
 unprivileged Debian 13 container. Debian 13's container template lists `contrib main` on its
 `Components:` line, so the command adds `non-free` to whatever is there.
@@ -747,7 +750,7 @@ keeps what an older scan found, without the CUDA elements):
 
 ```sh
 pct exec <ctid> -- sh -c 'sed -i "/^Components:/{/non-free/!s/$/ non-free/}" /etc/apt/sources.list.d/debian.sources && apt-get update && apt-get install -y --no-install-recommends libnvrtc12'
-pct exec <ctid> -- systemctl restart wsh-wolf          # with H264_ENCODER="nvenc" in wsh-wolf.conf
+pct exec <ctid> -- wsh-wolf restart                    # with H264_ENCODER="nvenc" in wsh-wolf.conf
 ```
 
 `wolf-config.py` says which it picked (`SCALER=cuda` or `cpu`) in Wolf's log; `SCALER=cpu` keeps the
@@ -845,7 +848,8 @@ apt install wsh-streaming
 
 Without it the panel says so and shows this command. The same on the command line, as root:
 `wsh-streaming status` and `wsh-streaming vms` (`--all` for every VM, `--output-format json`). The
-API is `/nodes/<node>/wsh-streaming` (`status` and `vms`).
+API is `/nodes/<node>/wsh-streaming` (`status` and `vms`, and under `containers/<ctid>` the calls
+that manage Wolf, below).
 
 - **Status**: whether qemu-server has the D-Bus display and `dbus-display-uids`, whether
   `/run/wsh-dbus-display` and `/dev/uinput` exist, or what is missing and what to do. Wolf's
@@ -869,13 +873,31 @@ API is `/nodes/<node>/wsh-streaming` (`status` and `vms`).
 - **Who sees what**: the calls need `Sys.Audit` on the node. They list only VMs and containers the
   user has `VM.Audit` on; of the other containers they only give the number, and don't name their
   IDs and uids.
+- **Wolf in each container (root only)**: logged in as `root@pam`, the panel also shows Wolf's
+  state in each running streaming container with the `wsh-wolf` package (whether Wolf runs, its
+  VMs, what is missing), and the buttons above the containers act on the selected one: **Start
+  Wolf**, **Stop Wolf** and **Restart Wolf** (stop and restart ask first: open streams end), **Add
+  VM** (one of the node's VMs with the D-Bus display that Wolf hasn't got) and **Remove VM**. Each
+  runs the container's `wsh-wolf` (`start`, `stop`, `restart`, `add-vm <vmid> --restart`,
+  `remove-vm <vmid> --restart`) through `pct exec` as a task, whose log the panel shows; a VM whose
+  bus refuses the container fails the task with the `qm set` command. Only `root@pam` may do this
+  for now, not a privilege that a role could grant; other users, also with every privilege, see the
+  panel as before and get 403 from those calls.
 
-It only reads: it changes nothing on the node and starts no command, and it doesn't look into
-containers or connect to Wolf. So it can't tell whether Wolf runs or which VMs it streams (in a
-container with the `wsh-wolf` package, `wsh-wolf status` says that; the panel doesn't use it yet), and it
-doesn't check the GPU, Wolf's ports or a container's firewall. It can't install `wsh-streaming`, set up
-a container, change a VM or pair a client: use the steps above for that. A container that doesn't
-have the directory in its configuration isn't found.
+| Call | What it does |
+| --- | --- |
+| `GET containers/<ctid>/wolf` | What the container's `wsh-wolf status --output-format json` says |
+| `POST containers/<ctid>/wolf` (`action`: `start`, `stop`, `restart`) | `wsh-wolf <action>`, as a task |
+| `POST containers/<ctid>/vms` (`vmid`) | `wsh-wolf add-vm <vmid> --restart`, as a task. The VM must be on the node, not a template, with the D-Bus display (now or after its pending changes) |
+| `DELETE containers/<ctid>/vms/<vmid>` | `wsh-wolf remove-vm <vmid> --restart`, as a task (also for a VM that is gone) |
+
+The container must be a running streaming container of the node; `status` has `can-manage`, true
+for a user who may use these calls.
+
+Apart from those calls it only reads: it changes nothing on the node and doesn't look into
+containers. It doesn't check the GPU, Wolf's ports or a container's firewall. It can't install
+`wsh-streaming` or `wsh-wolf`, set up a container, change a VM or pair a client: use the steps above
+for that. A container that doesn't have the directory in its configuration isn't found.
 
 ### A Windows 98 guest with Glide
 
@@ -905,7 +927,7 @@ Then, on the node:
 qm set <vmid> --vga std,memory=128,mesa=1,mesa-display=dbus --audio0 device=AC97,driver=dbus \
   --serial0 socket                       # or std,memory=128,mesa=1,display=dbus: Glide read back, no GL
 qm start <vmid>
-pct exec <ctid> -- systemctl restart wsh-wolf   # WOLF_VMIDS="<vmid>" and H264_ENCODER="nvenc" in wsh-wolf.conf
+pct exec <ctid> -- wsh-wolf add-vm <vmid> --restart   # with H264_ENCODER="nvenc" in wsh-wolf.conf
 python3 stream3dfx.py --node 127.0.0.1 --keydir /root/.cache/moonlight --app <vmid> \
   --outdir <dir>/<name> --probe-outdir /shared/<name> --shared <dir> \
   --serial unix:/var/run/qemu-server/<vmid>.serial0 --qmp unix:/var/run/qemu-server/<vmid>.qmp \
@@ -931,7 +953,7 @@ QEMU sent one `ScanoutMap` for the 640x480 surface and then no `UpdateMap` while
 60 times a second (on pve-qemu-kvm 11.1.3-4+wsh29; the Windows desktop before it came as plain
 `Scanout`s). Without the map every swap came as a `Scanout` (240 in 4 s) and every check passed.
 Start Wolf for such a VM with `SRC_PROPS="shared-map=false"` in the container's
-`/etc/wsh-wolf/wsh-wolf.conf` and `systemctl restart wsh-wolf` (it applies to all the apps of that
+`/etc/wsh-wolf/wsh-wolf.conf` and `wsh-wolf restart` (it applies to all the apps of that
 Wolf; wisp's VGA picture streams either way).
 
 **A mode change and Wolf's compositor.** The first runs showed the 640x480 Glide picture unscaled in
@@ -1059,8 +1081,7 @@ quotes):
 ```sh
 qm set <vmid> --dbus-display-uids <uid>    # with the VM stopped
 qm start <vmid>
-pct exec <ctid> -- wsh-wolf vms                 # with <vmid> in WOLF_VMIDS of /etc/wsh-wolf/wsh-wolf.conf
-pct exec <ctid> -- systemctl restart wsh-wolf
+pct exec <ctid> -- wsh-wolf add-vm <vmid> --restart   # checks the bus, adds the VM, restarts Wolf
 ```
 
 - **The uid:** if the VM is already running, stop and start it after changing the option, because

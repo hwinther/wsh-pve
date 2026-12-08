@@ -19,7 +19,7 @@ Depends: libpve-access-control,
          qemu-server (>= 9.2.24+wsh3),
          ${misc:Depends},
          ${perl:Depends},
-Description: streaming status of a Proxmox VE node (Wolf and Moonlight), read only
+Description: streaming status of a Proxmox VE node (Wolf and Moonlight)
  With the wsh-pve packages, a Moonlight client can stream a VM's D-Bus display
  through Wolf in a container on the same node. This package adds the API behind
  the "Streaming" panel of a node in the wsh-pve pve-manager
@@ -30,5 +30,7 @@ Description: streaming status of a Proxmox VE node (Wolf and Moonlight), read on
  node, and for each VM with the D-Bus display whether its bus lets such a
  container in, with what to do when it doesn't.
  .
- Nothing is changed on the node, and nothing in a container is read. Wolf itself
- is set up by hand (see the display reference of the wsh-pve documentation).
+ Nothing is changed on the node. root@pam may also see and change Wolf in a
+ streaming container with the wsh-wolf package (its VMs; start, stop, restart),
+ through the container's wsh-wolf command. Setting up the container is done by
+ hand (see the display reference of the wsh-pve documentation).

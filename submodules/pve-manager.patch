@@ -204,7 +204,7 @@ index 2fea13e4..f653038e 100644
 +    comboItems: Proxmox.Utils.theme_array(),
 +});
 diff --git a/www/manager6/Utils.js b/www/manager6/Utils.js
-index fc3667f5..9979962a 100644
+index fc3667f5..b7e2307f 100644
 --- a/www/manager6/Utils.js
 +++ b/www/manager6/Utils.js
 @@ -145,7 +145,7 @@ Ext.define('PVE.Utils', {
@@ -472,6 +472,18 @@ index fc3667f5..9979962a 100644
                              'Ceph',
                          ),
                          ['pve-static-mask'],
+@@ -2308,6 +2479,11 @@ Ext.define('PVE.Utils', {
+             suspendall: ['', gettext('Suspend all VMs')],
+             unknownimgdel: ['', gettext('Destroy image from unknown guest')],
+             wipedisk: ['Device', gettext('Wipe Disk')],
++            wshwolfaddvm: ['CT', gettext('Wolf: Add VM')],
++            wshwolfrestart: ['CT', gettext('Wolf: Restart')],
++            wshwolfrmvm: ['CT', gettext('Wolf: Remove VM')],
++            wshwolfstart: ['CT', gettext('Wolf: Start')],
++            wshwolfstop: ['CT', gettext('Wolf: Stop')],
+             vncproxy: ['VM/CT', gettext('Console')],
+             vncshell: ['', gettext('Shell')],
+             vzclone: ['CT', gettext('Clone')],
 diff --git a/www/manager6/data/ResourceStore.js b/www/manager6/data/ResourceStore.js
 index 5cdeb1b4..7c4b9d54 100644
 --- a/www/manager6/data/ResourceStore.js
@@ -928,12 +940,14 @@ index 830e8542..df18012b 100644
                      iconCls: 'fa fa-retweet',
 diff --git a/www/manager6/node/Streaming.js b/www/manager6/node/Streaming.js
 new file mode 100644
-index 00000000..151813b4
+index 00000000..d1e092f2
 --- /dev/null
 +++ b/www/manager6/node/Streaming.js
-@@ -0,0 +1,348 @@
+@@ -0,0 +1,604 @@
 +// What the node needs for streaming VMs with Wolf, its streaming containers, and the state of each
-+// VM's D-Bus display: read only, from the API of the optional package wsh-streaming.
++// VM's D-Bus display, from the API of the optional package wsh-streaming. A user the API lets manage
++// Wolf ('can-manage', only root@pam for now) also sees Wolf's state in each running container and can
++// add and remove its VMs and start, stop and restart it (the container's wsh-wolf command).
 +Ext.define('PVE.node.Streaming', {
 +    extend: 'Ext.panel.Panel',
 +    xtype: 'pveNodeStreaming',
@@ -968,6 +982,36 @@ index 00000000..151813b4
 +        renderCheck: function (check) {
 +            let line = PVE.node.Streaming.renderLine(check.ok ? 'good' : 'warning', check.text);
 +            return check.ok ? line : `${line}<br>${Ext.htmlEncode(check.fix)}`;
++        },
++
++        // Wolf in a container, as its 'wsh-wolf status' says (with 'error' when wsh-wolf failed):
++        // undefined while it is asked, 'failed' (HTML) when the call failed
++        renderWolf: function (wolf, running) {
++            let S = PVE.node.Streaming;
++            if (!running) {
++                return Ext.htmlEncode(gettext('Container not running'));
++            }
++            if (wolf === undefined) {
++                return Ext.htmlEncode(gettext('Loading...'));
++            }
++            if (wolf.failed !== undefined) {
++                let icon = PVE.Utils.get_health_icon('critical');
++                return `<i class="fa fa-fw ${icon}"></i> ${wolf.failed}`;
++            }
++            if (wolf.error !== undefined) {
++                return S.renderLine('critical', wolf.error);
++            }
++            let vmids = (wolf.vmids ?? []).join(' ') || gettext('none');
++            let lines = [
++                S.renderLine(
++                    wolf.running ? 'good' : 'warning',
++                    wolf.running ? gettext('Wolf runs') : gettext('Wolf is not running'),
++                ),
++                Ext.htmlEncode(`${gettext('VMs')}: ${vmids}`),
++                ...(wolf.checks ?? []).filter((c) => !c.ok).map((c) => S.renderCheck(c)),
++                S.renderIssues(wolf.issues),
++            ];
++            return lines.filter((line) => line).join('<br>');
 +        },
 +    },
 +
@@ -1004,6 +1048,148 @@ index 00000000..151813b4
 +        } else {
 +            me.body.unmask();
 +        }
++    },
++
++    wolfUrl: function (ctid, path = 'wolf') {
++        let me = this;
++        return `/nodes/${me.nodename}/wsh-streaming/containers/${ctid}/${path}`;
++    },
++
++    // Runs a call that answers with a task (UPID), shows the task's log, and reloads after it
++    startTask: function (url, method, params) {
++        let me = this;
++        Proxmox.Utils.API2Request({
++            url,
++            method,
++            params,
++            waitMsgTarget: me,
++            failure: (response) => Ext.Msg.alert(gettext('Error'), response.htmlStatus),
++            success: function (response) {
++                Ext.create('Proxmox.window.TaskViewer', {
++                    autoShow: true,
++                    upid: response.result.data,
++                    listeners: { destroy: () => me.reload() },
++                });
++            },
++        });
++    },
++
++    // A window to pick one of the VMs (records of the VM table, or VM IDs)
++    pickVM: function (options) {
++        let data = options.vms.map((vm) =>
++            typeof vm === 'number'
++                ? { vmid: vm, text: `${vm}` }
++                : { vmid: vm.vmid, text: `${vm.vmid} (${vm.name})` },
++        );
++        let win = Ext.create('Ext.window.Window', {
++            title: options.title,
++            modal: true,
++            width: 450,
++            bodyPadding: 10,
++            layout: { type: 'vbox', align: 'stretch' },
++            items: [
++                {
++                    xtype: 'combobox',
++                    itemId: 'vmid',
++                    fieldLabel: gettext('VM'),
++                    store: { fields: ['vmid', 'text'], data },
++                    queryMode: 'local',
++                    displayField: 'text',
++                    valueField: 'vmid',
++                    editable: false,
++                    forceSelection: true,
++                    allowBlank: false,
++                    emptyText: data.length ? '' : gettext('No VM to choose'),
++                    listeners: {
++                        change: (field, value) => win.down('#ok').setDisabled(!value),
++                    },
++                },
++                {
++                    xtype: 'component',
++                    style: 'padding-top: 10px;',
++                    html: Ext.htmlEncode(options.note),
++                },
++            ],
++            buttons: [
++                {
++                    text: options.okText,
++                    itemId: 'ok',
++                    disabled: true,
++                    handler: function () {
++                        let vmid = win.down('#vmid').getValue();
++                        win.close();
++                        options.run(vmid);
++                    },
++                },
++            ],
++        });
++        win.show();
++    },
++
++    addVM: function (ct) {
++        let me = this;
++        let listed = ct.wolf?.vmids ?? [];
++        let vms = [];
++        me.down('#vms')
++            .getStore()
++            .each((rec) => {
++                if (rec.data.display === 'dbus' && !listed.includes(rec.data.vmid)) {
++                    vms.push(rec.data);
++                }
++            });
++        me.pickVM({
++            title: Ext.String.format(gettext('Add a VM to Wolf in CT {0}'), ct.ctid),
++            okText: gettext('Add'),
++            vms,
++            note: gettext(
++                "The VM's bus is checked from the container first. Wolf is then restarted (or" +
++                    ' started): open streams end.',
++            ),
++            run: (vmid) => me.startTask(me.wolfUrl(ct.ctid, 'vms'), 'POST', { vmid }),
++        });
++    },
++
++    removeVM: function (ct) {
++        let me = this;
++        me.pickVM({
++            title: Ext.String.format(gettext('Remove a VM from Wolf in CT {0}'), ct.ctid),
++            okText: gettext('Remove'),
++            vms: ct.wolf?.vmids ?? [],
++            note: gettext('Wolf is then restarted: open streams end.'),
++            run: (vmid) => me.startTask(me.wolfUrl(ct.ctid, `vms/${vmid}`), 'DELETE'),
++        });
++    },
++
++    // Asks each running container for Wolf's state
++    loadWolf: function (reloadId) {
++        let me = this;
++        let store = me.down('#containers').getStore();
++        let changed = () => {
++            let sm = me.down('#containers').getSelectionModel();
++            sm.fireEvent('selectionchange', sm, sm.getSelection());
++        };
++        store.each((rec) => {
++            if (!rec.data.running) {
++                return;
++            }
++            Proxmox.Utils.API2Request({
++                url: me.wolfUrl(rec.data.ctid),
++                method: 'GET',
++                failure: function (response) {
++                    if (!me.destroyed && me.reloadId === reloadId) {
++                        // HTML already, with the status
++                        rec.set('wolf', { failed: response.htmlStatus });
++                        changed();
++                    }
++                },
++                success: function (response) {
++                    if (!me.destroyed && me.reloadId === reloadId) {
++                        rec.set('wolf', response.result.data);
++                        changed();
++                    }
++                },
++            });
++        });
 +    },
 +
 +    reload: function () {
@@ -1043,6 +1229,9 @@ index 00000000..151813b4
 +            }
 +            me.setMask(false);
 +            me.showStatus(status);
++            if (status['can-manage']) {
++                me.loadWolf(reloadId);
++            }
 +            // setEmptyText also redraws a table that is empty already
 +            let vmGrid = me.down('#vms');
 +            if (!status.supported) {
@@ -1068,13 +1257,25 @@ index 00000000..151813b4
 +        let hidden = status['hidden-containers'];
 +        me.down('#hidden').setHidden(!hidden);
 +        me.down('#hidden').setValue(hidden);
-+        me.down('#wolf').setValue(
-+            status['wolf-config'] === 'manual'
-+                ? gettext('Manual setup (not managed by the node)')
-+                : Proxmox.Utils.unknownText,
-+        );
++        let canManage = !!status['can-manage'];
++        let wolfConfig = Proxmox.Utils.unknownText;
++        if (canManage) {
++            wolfConfig = gettext('With wsh-wolf in each container (below)');
++        } else if (status['wolf-config'] === 'manual') {
++            wolfConfig = gettext('Manual setup (not managed by the node)');
++        }
++        me.down('#wolf').setValue(wolfConfig);
 +
-+        me.down('#containers').getStore().loadData(status.containers);
++        let grid = me.down('#containers');
++        grid.down('#wolfbar').setHidden(!canManage);
++        grid.down('#wolfcolumn').setHidden(!canManage);
++        // keep the selected container selected
++        let selected = grid.getSelection()[0]?.data.ctid;
++        grid.getStore().loadData(status.containers);
++        let again = grid.getStore().findBy((rec) => rec.data.ctid === selected);
++        if (again >= 0) {
++            grid.getSelectionModel().select(again);
++        }
 +    },
 +
 +    listeners: {
@@ -1090,6 +1291,20 @@ index 00000000..151813b4
 +        if (!me.nodename) {
 +            throw 'no node name specified';
 +        }
++
++        let ctSelModel = Ext.create('Ext.selection.RowModel', {});
++        // a button for the selected container's Wolf
++        let wolfButton = (text, iconCls, config) => ({
++            xtype: 'proxmoxButton',
++            text,
++            iconCls,
++            selModel: ctSelModel,
++            disabled: true,
++            enableFn: (rec) => !!rec.data.running,
++            ...config,
++        });
++        let control = (action) => (_button, _event, rec) =>
++            me.startTask(me.wolfUrl(rec.data.ctid), 'POST', { action });
 +
 +        me.tbar = [
 +            { text: gettext('Reload'), iconCls: 'fa fa-refresh', handler: () => me.reload() },
@@ -1137,6 +1352,46 @@ index 00000000..151813b4
 +                    itemId: 'containers',
 +                    title: gettext('Streaming Containers'),
 +                    border: false,
++                    selModel: ctSelModel,
++                    tbar: {
++                        itemId: 'wolfbar',
++                        hidden: true,
++                        items: [
++                            wolfButton(gettext('Start Wolf'), 'fa fa-play', {
++                                handler: control('start'),
++                            }),
++                            wolfButton(gettext('Stop Wolf'), 'fa fa-stop', {
++                                dangerous: true,
++                                confirmMsg: (rec) =>
++                                    Ext.String.format(
++                                        gettext('Stop Wolf in CT {0}? Open streams end.'),
++                                        rec.data.ctid,
++                                    ),
++                                handler: control('stop'),
++                            }),
++                            wolfButton(gettext('Restart Wolf'), 'fa fa-refresh', {
++                                confirmMsg: (rec) =>
++                                    Ext.String.format(
++                                        gettext('Restart Wolf in CT {0}? Open streams end.'),
++                                        rec.data.ctid,
++                                    ),
++                                handler: control('restart'),
++                            }),
++                            '-',
++                            wolfButton(gettext('Add VM'), 'fa fa-plus', {
++                                enableFn: (rec) =>
++                                    !!rec.data.running &&
++                                    !!rec.data.wolf &&
++                                    !rec.data.wolf.error &&
++                                    !rec.data.wolf.failed,
++                                handler: (_button, _event, rec) => me.addVM(rec.data),
++                            }),
++                            wolfButton(gettext('Remove VM'), 'fa fa-minus', {
++                                enableFn: (rec) => !!rec.data.wolf?.vmids?.length,
++                                handler: (_button, _event, rec) => me.removeVM(rec.data),
++                            }),
++                        ],
++                    },
 +                    viewConfig: {
 +                        emptyText: gettext('No streaming container to show on this node'),
 +                        deferEmptyText: false,
@@ -1151,6 +1406,7 @@ index 00000000..151813b4
 +                            'uid',
 +                            'checks',
 +                            'issues',
++                            'wolf',
 +                        ],
 +                        sorters: 'ctid',
 +                    },
@@ -1195,6 +1451,18 @@ index 00000000..151813b4
 +                                ]
 +                                    .filter((line) => line)
 +                                    .join('<br>'),
++                        },
++                        {
++                            text: 'Wolf',
++                            itemId: 'wolfcolumn',
++                            dataIndex: 'wolf',
++                            hidden: true,
++                            hideable: false,
++                            width: 220,
++                            cellWrap: true,
++                            sortable: false,
++                            renderer: (wolf, _md, { data }) =>
++                                PVE.node.Streaming.renderWolf(wolf, data.running),
 +                        },
 +                    ],
 +                },

@@ -16,8 +16,12 @@ export interface Pve {
   /** A synchronous PUT (a config update applied to a running VM right away). */
   put: <T>(path: string, form: Record<string, number | string>) => Promise<T>
   delete: (path: string) => Promise<void>
-  /** A POST/PUT expected to fail: its status and the error text (status line and body). */
-  refused: (method: 'POST' | 'PUT', path: string, form: Record<string, number | string>) => Promise<Refusal>
+  /** A call expected to fail: its status and the error text (status line and body). */
+  refused: (
+    method: 'DELETE' | 'GET' | 'POST' | 'PUT',
+    path: string,
+    form?: Record<string, number | string>,
+  ) => Promise<Refusal>
 }
 
 export interface Refusal {
@@ -233,6 +237,22 @@ export async function pveManagerHasWshThemes(): Promise<boolean> {
     (await pveExec(['test', '-e', '/usr/share/javascript/proxmox-widget-toolkit/themes/theme-wsh-auto.css'])).code ===
       0 && (await installedHas('/usr/share/pve-manager/js/pvemanagerlib.js', "'wsh-auto': 'WSH (auto)'"))
   )
+}
+
+/**
+ * Whether the installed pve-manager's Streaming panel can manage Wolf in a container (phase 4).
+ * TODO: remove with the skips once a pve-manager with it is published.
+ */
+export async function pveManagerManagesWolf(): Promise<boolean> {
+  return installedHas('/usr/share/pve-manager/js/pvemanagerlib.js', 'wsh-streaming/containers/')
+}
+
+/**
+ * Whether the installed wsh-streaming has the calls that manage Wolf in a container (phase 4).
+ * TODO: remove with the skips once a wsh-streaming with them is published.
+ */
+export async function wshStreamingManagesWolf(): Promise<boolean> {
+  return installedHas('/usr/share/perl5/PVE/API2/WshStreaming.pm', 'may_manage_wolf')
 }
 
 /** Whether the optional package wsh-streaming is installed. */

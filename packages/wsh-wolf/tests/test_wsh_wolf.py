@@ -634,5 +634,209 @@ class NewUuid(Base):
         self.assertEqual(self.systemctl_calls(), [])
 
 
+def admits_but(refused=(), ok=()):
+    """a stand-in for wolf-config.py's bus_admits: these VMs' buses refuse, these admit, the
+    others are missing"""
+    def admits(path, timeout=2.0):
+        vmid = int(os.path.basename(path).split(".")[0])
+        if vmid in refused:
+            return "refused", "The connection is closed"
+        return ("ok", "") if vmid in ok else ("missing", "")
+    return admits
+
+
+class AddRemoveVm(Base):
+    def setUp(self):
+        super().setUp()
+        self.wc = ww.wolf_config()
+
+    def run_with_buses(self, *argv, refused=(), ok=()):
+        with mock.patch.object(self.wc, "bus_admits", admits_but(refused, ok)), \
+                mock.patch.object(self.wc, "vm_name", lambda path: ("wisp", "")):
+            return self.run_cli(*argv)
+
+    def vmids_lines(self):
+        return [line for line in read(CONF).splitlines() if line.startswith("WOLF_VMIDS=")]
+
+    def test_add_keeps_the_rest_of_the_file(self):
+        self.fresh(vmids="100")
+        before = read(CONF)
+        os.chmod(CONF, 0o640)
+        rc, r = self.run_with_buses("add-vm", "102", "101", "102", ok=(102,))
+        self.assertEqual(rc, 0, r)
+        self.assertEqual(r["vmids"], [100, 102, 101])
+        self.assertEqual(r["added"], [102, 101])
+        self.assertEqual(r["unchanged"], [])
+        vms = {vm["vmid"]: vm for vm in r["vms"]}
+        self.assertEqual(vms[102]["title"], "102 wisp")
+        self.assertEqual(vms[101]["bus"], "missing")
+        self.assertFalse(r["restarted"])
+        self.assertFalse(r["restart-needed"])  # Wolf doesn't run
+        # the template's empty line first, fresh()'s after it: only the last one (systemd's) changes
+        self.assertEqual(self.vmids_lines(), ['WOLF_VMIDS=""', 'WOLF_VMIDS="100 102 101"'])
+        self.assertEqual(read(CONF).replace('"100 102 101"', '"100"'), before)
+        self.assertEqual(oct(os.stat(CONF).st_mode & 0o777), "0o640")
+        self.assertEqual([f for f in os.listdir(os.path.dirname(CONF)) if f.startswith(".")], [])
+        self.assertEqual(ww.parse_vmids(ww.read_settings()["WOLF_VMIDS"]), ([100, 102, 101], []))
+        self.assertEqual(self.systemctl_calls(), [])
+
+    def test_add_without_a_vmids_line(self):
+        self.fresh(vmids="100")
+        write(CONF, "# only a comment\nWOLF_HOSTNAME=\"pve1\"")
+        rc, r = self.run_with_buses("add-vm", "100")
+        self.assertEqual(rc, 0, r)
+        self.assertEqual(read(CONF), '# only a comment\nWOLF_HOSTNAME="pve1"\nWOLF_VMIDS="100"\n')
+
+    def test_already_listed_changes_nothing(self):
+        self.fresh(vmids="100")
+        os.makedirs(f"{ROOT}/run/systemd/system")
+        mtime = os.stat(CONF).st_mtime_ns
+        rc, r = self.run_with_buses("add-vm", "100", "--restart")
+        self.assertEqual(rc, 0, r)
+        self.assertEqual((r["added"], r["unchanged"], r["vms"]), ([], [100], []))
+        self.assertFalse(r["restarted"])
+        self.assertEqual(os.stat(CONF).st_mtime_ns, mtime)
+        self.assertEqual(self.systemctl_calls(), [])
+
+    def test_refused_bus(self):
+        self.fresh(vmids="100")
+        before = read(CONF)
+        rc, r = self.run_with_buses("add-vm", "101", "102", refused=(102,))
+        self.assertEqual(rc, 1)
+        self.assertIn("VM 102: Its bus refused this container", r["error"])
+        self.assertIn("qm set 102 --dbus-display-uids", r["error"])
+        self.assertIn("--force", r["error"])
+        self.assertEqual(read(CONF), before)
+        rc, r = self.run_with_buses("add-vm", "101", "102", "--force", refused=(102,))
+        self.assertEqual(rc, 0, r)
+        self.assertEqual(r["vmids"], [100, 101, 102])
+        self.assertEqual({vm["vmid"]: vm["bus"] for vm in r["vms"]}, {101: "missing", 102: "refused"})
+
+    def test_bad_input(self):
+        self.fresh(vmids="100")
+        for word in ("win98", "0", "-1", "1234567890", "10 1"):
+            rc, r = self.run_with_buses("add-vm", word)
+            self.assertEqual(rc, 1, word)
+            self.assertIn("isn't a VM id", r["error"])
+        self.fresh(vmids="100 win98")
+        before = read(CONF)
+        for argv in (("add-vm", "101"), ("remove-vm", "100")):
+            rc, r = self.run_with_buses(*argv)
+            self.assertEqual(rc, 1)
+            self.assertIn("aren't VM ids (win98)", r["error"])
+        self.assertEqual(read(CONF), before)
+        os.unlink(CONF)
+        rc, r = self.run_with_buses("add-vm", "101")
+        self.assertEqual(rc, 1)
+        self.assertIn("no /etc/wsh-wolf/wsh-wolf.conf", r["error"])
+
+    def test_remove(self):
+        self.fresh(vmids="100 101 102")
+        rc, r = self.run_cli("remove-vm", "101", "103")
+        self.assertEqual(rc, 0, r)
+        self.assertEqual((r["vmids"], r["removed"], r["unchanged"]), ([100, 102], [101], [103]))
+        self.assertEqual(self.vmids_lines()[-1], 'WOLF_VMIDS="100 102"')
+        rc, r = self.run_cli("remove-vm", "100", "102")
+        self.assertEqual(r["vmids"], [])
+        self.assertEqual(self.vmids_lines()[-1], 'WOLF_VMIDS=""')
+
+    def test_running_wolf_and_restart(self):
+        self.fresh(vmids="100")
+        proc(42, "wolf", "/usr/lib/wsh-wolf/wolf")
+        rc, r = self.run_with_buses("add-vm", "101")
+        self.assertTrue(r["restart-needed"])
+        self.assertEqual(self.systemctl_calls(), [])
+        rc, r = self.run_cli("remove-vm", "101", "--restart")
+        self.assertEqual(rc, 1)  # no systemd here
+        self.assertIn("needs systemd", r["error"])
+        self.assertEqual(ww.read_settings()["WOLF_VMIDS"], "100 101")
+        os.makedirs(f"{ROOT}/run/systemd/system")
+        rc, r = self.run_cli("remove-vm", "101", "--restart")
+        self.assertEqual(rc, 0, r)
+        self.assertTrue(r["restarted"])
+        self.assertFalse(r["restart-needed"])
+        self.assertEqual(self.systemctl_calls(), ["restart wsh-wolf.service"])
+
+    def test_restart_refused_with_handmade_unit(self):
+        self.fresh(vmids="100")
+        os.makedirs(f"{ROOT}/run/systemd/system")
+        write(f"{ROOT}/etc/systemd/system/wsh-wolf.service", "[Service]\nExecStart=/usr/local/bin/wolf-start --exec\n")
+        before = read(CONF)
+        rc, r = self.run_with_buses("add-vm", "101", "--restart")
+        self.assertEqual(rc, 1)
+        self.assertIn("the package's Wolf isn't used", r["error"])
+        self.assertEqual(read(CONF), before)
+        self.assertEqual(self.systemctl_calls(), [])
+
+    def test_text_output(self):
+        self.fresh(vmids="100")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), \
+                mock.patch.object(self.wc, "bus_admits", admits_but(ok=(101,))), \
+                mock.patch.object(self.wc, "vm_name", lambda path: ("wisp", "")):
+            self.assertEqual(ww.main(["add-vm", "101", "100"]), 0)
+        self.assertEqual(out.getvalue().splitlines(),
+                         ["added VM 101 wisp", "VM 100 was already in WOLF_VMIDS",
+                          "WOLF_VMIDS: 100 101"])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(ww.main(["remove-vm", "100", "101", "102"]), 0)
+        self.assertEqual(out.getvalue().splitlines(),
+                         ["removed VM 100", "removed VM 101", "VM 102 was not in WOLF_VMIDS",
+                          "WOLF_VMIDS: (none)"])
+
+
+class Unit(Base):
+    def test_start_stop_restart(self):
+        self.fresh(vmids="100")
+        os.makedirs(f"{ROOT}/run/systemd/system")
+        for action in ("start", "stop", "restart"):
+            rc, r = self.run_cli(action)
+            self.assertEqual(rc, 0, r)
+            self.assertEqual(r["action"], action)
+            self.assertEqual(r["unit"], {"name": "wsh-wolf.service", "active": "active",
+                                         "enabled": "enabled"})
+            self.assertEqual(r["vmids"], [100])
+            self.assertEqual(r["issues"], [])
+        self.assertEqual(self.systemctl_calls(),
+                         ["start wsh-wolf.service", "is-active wsh-wolf.service",
+                          "is-enabled wsh-wolf.service", "stop wsh-wolf.service",
+                          "is-active wsh-wolf.service", "is-enabled wsh-wolf.service",
+                          "restart wsh-wolf.service", "is-active wsh-wolf.service",
+                          "is-enabled wsh-wolf.service"])
+
+    def test_no_vms(self):
+        self.fresh(vmids="")
+        os.makedirs(f"{ROOT}/run/systemd/system")
+        rc, r = self.run_cli("start")
+        self.assertEqual(rc, 0, r)
+        self.assertIn("doesn't start Wolf", r["issues"][0]["text"])
+        rc, r = self.run_cli("stop")
+        self.assertEqual(r["issues"], [])
+
+    def test_refused(self):
+        self.fresh()
+        rc, r = self.run_cli("start")
+        self.assertEqual(rc, 1)
+        self.assertIn("needs systemd", r["error"])
+        os.makedirs(f"{ROOT}/run/systemd/system")
+        proc(42, "wolf", "/usr/local/bin/wolf")  # a hand-made Wolf
+        rc, r = self.run_cli("restart")
+        self.assertEqual(rc, 1)
+        self.assertIn("the package's Wolf isn't used", r["error"])
+        self.assertEqual(self.systemctl_calls(), [])
+
+    def test_systemctl_fails(self):
+        self.fresh()
+        os.makedirs(f"{ROOT}/run/systemd/system")
+        failing = os.path.join(WORK, "systemctl-fails")
+        write(failing, "#!/bin/sh\necho 'Job for wsh-wolf.service failed.' >&2\nexit 1\n", 0o755)
+        with mock.patch.object(ww, "SYSTEMCTL", failing):
+            rc, r = self.run_cli("start")
+        self.assertEqual(rc, 1)
+        self.assertIn("systemctl start wsh-wolf.service failed: Job for wsh-wolf.service failed.",
+                      r["error"])
+
+
 if __name__ == "__main__":
     unittest.main()
