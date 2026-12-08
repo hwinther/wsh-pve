@@ -35,6 +35,31 @@ class Matrices(unittest.TestCase):
         for suite in ("sun4u", "sun4m"):
             for name, *_ in matrix.MATRICES[f"lemu-{suite}"]:
                 self.assertRegex(name, r"^.+-(boot|idle|noidle)$")
+        for name, *_ in matrix.MATRICES["lemu-sun4m-audio"]:
+            self.assertRegex(name, r"^.+-audio$")
+
+    def test_audio_suite(self):
+        """Solaris 8 and 9 on stock OpenBIOS and Solaris 8 on ss5.bin, each opening /dev/audio once with the
+        console check; the audio cases are only in this suite, and the other cases have no SERIAL_FAIL."""
+        audio = {name: rest for name, *rest in matrix.MATRICES["lemu-sun4m-audio"]}
+        want = {"sol8-ss5-audio": ("install-sol8-ss5.raw", "openbios-sparc32"),
+                "sol9-ss5-audio": ("install-sol9-ss5.raw", "openbios-sparc32"),
+                "sol8-ss5prom-audio": ("install-sol8-ss5-prom.raw", "ss5.bin")}
+        self.assertEqual(list(audio), list(want))
+        for name, (disk, bios) in want.items():
+            scenario, d, iso, variables = audio[name]
+            self.assertEqual((scenario, d, iso), ("solaris-boot-disk.py", disk, None))
+            self.assertEqual(variables.get("BIOS", "openbios-sparc32"), bios)
+            self.assertEqual(variables["SERIAL_FAIL"], "Couldn't set value")
+            self.assertIn("> /dev/audio", variables["MORE_COMMANDS"])
+            self.assertNotIn("SOUND", variables)  # no tone: it hangs on LEMU master
+            self.assertEqual(variables["ROOT_PASSWORD"], matrix.LEMU_PW["PASSWORD"])
+        for suite in ("sun4u", "sun4m"):
+            for name, _, _, _, variables in matrix.MATRICES[f"lemu-{suite}"]:
+                self.assertNotIn("SERIAL_FAIL", variables, name)
+        self.assertTrue(lemu_summary.audio("sun4m-audio"))
+        self.assertFalse(lemu_summary.audio("sun4m"))
+        self.assertFalse(lemu_summary.audio(""))
 
     def test_needs_are_guests(self):
         guests = lemu_summary.guests("sun4u")
@@ -125,6 +150,30 @@ class LabTable(unittest.TestCase):
         self.assertIn("| - | - | - | - |", deb7)  # didn't run
         self.assertEqual(len(body), 2 * len(lemu_summary.guests("sun4u")))
 
+    def test_audio_table(self):
+        msg = ("Dec  9 00:07:49 sol8-ss5 audiosup: NOTICE: audiocs0:Couldn't set value (../../sun/io/audio/sada/drv/"
+               "audiocs/audio_4231.c, Line #1738 0x00 0x88)")
+        with tempfile.TemporaryDirectory() as d:
+            branch, master = os.path.join(d, "branch"), os.path.join(d, "master")
+            case(branch, "sol8-ss5-audio", 0, metrics={"serial_fail": ""}, steps=LOGIN)
+            case(branch, "sol9-ss5-audio", 1, "timed out: no 'console login:' within 300s\nscreen")
+            case(master, "sol8-ss5-audio", 3, "error: RuntimeError: on the console: " + msg[msg.index("Couldn't"):],
+                 {"serial_fail": msg}, LOGIN)
+            case(master, "sol8-ss5prom-audio", 0, metrics={"serial_fail": ""}, steps=LOGIN)
+            table = lemu_summary.lab_table("sun4m-audio", [("fix/cs4231-i3-readback", branch), ("master", master)])
+        lines = table.splitlines()
+        self.assertEqual(lines[0], "| Guest | Ref | Boot | Login | Audio open: `Couldn't set value` | Notes |")
+        body = lines[2:]
+        self.assertEqual(len(body), 6)
+        self.assertEqual(body[0], "| sol8-ss5 | `fix/cs4231-i3-readback` | yes | yes | none |  |")
+        self.assertEqual(body[1], "| sol8-ss5 | `master` | yes | yes | **logged** | audio: error: RuntimeError: on the "
+                                  "console: Couldn't set value (../../sun/io/audio/sada/drv/audiocs/audio_4... |")
+        self.assertEqual(body[2], "| sol9-ss5 | `fix/cs4231-i3-readback` | **no** | **no** | - | audio: timed out: no "
+                                  "'console login:' within 300s |")
+        self.assertEqual(body[3], "| sol9-ss5 | `master` | - | - | - |  |")  # didn't run
+        self.assertEqual(body[5], "| sol8-ss5prom | `master` | yes | yes | none |  |")
+        self.assertNotIn("screen", table)
+
     def test_login_retried_note(self):
         with tempfile.TemporaryDirectory() as d:
             runs = os.path.join(d, "branch")
@@ -140,7 +189,7 @@ class LabTable(unittest.TestCase):
 
 
 class Report(unittest.TestCase):
-    def report(self, files, lab=True):
+    def report(self, files, lab=True, suite="sun4u"):
         with tempfile.TemporaryDirectory() as d:
             paths = []
             for name, text in files.items():
@@ -154,7 +203,7 @@ class Report(unittest.TestCase):
                 with open(os.path.join(d, "free", f"{role}-netbsd93-sparc.json"), "w", encoding="utf-8") as f:
                     json.dump({"guest": "netbsd93-sparc", "role": role, "test": "install", "result": "success",
                                "status": ""}, f)
-            a = type("A", (), {"branch": "feat/x", "versions": paths, "suite": "sun4u",
+            a = type("A", (), {"branch": "feat/x", "versions": paths, "suite": suite,
                                "lab": os.path.join(d, "lab.md") if lab else None, "free": os.path.join(d, "free")})
             return lemu_summary.report(a)
 
@@ -169,6 +218,14 @@ class Report(unittest.TestCase):
         self.assertLess(free.index("| netbsd93-sparc | `feat/x` |"), free.index("| netbsd93-sparc | `master` |"))
         builds = out.split("### Builds")[1]
         self.assertLess(builds.index("ref: feat/x"), builds.index("ref: master"))
+
+    def test_audio_text(self):
+        files = {"versions-master.txt": versions("master", "master", "1" * 40)}
+        out = self.report(files, suite="sun4m-audio")
+        self.assertIn("### Installed guests (sun4m-audio, stored disks, TCG)", out)
+        self.assertIn("Audio open: the case opened `/dev/audio` once", out)
+        self.assertNotIn("Idle: QEMU's host CPU", out)
+        self.assertIn("Idle: QEMU's host CPU", self.report(files, suite="sun4m"))
 
     def test_drift_warning_first(self):
         drift = dict(drift="behind 233, ahead 0", fork="3" * 40, upstream="7" * 40)

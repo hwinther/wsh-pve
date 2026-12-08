@@ -427,6 +427,24 @@ MATRICES["lemu-sun4m"] += LEMU_SUN4M_MORE
 # the Solaris boots on the SS-5 as a "sun4m regression" group (~12 min a ref; lemu_summary.py labels it)
 LEMU_REGRESSION = {"sun4u": ("sun4m regression", LEMU_SUN4M_BOOTS)}
 MATRICES["lemu-sun4u"] += LEMU_SUN4M_BOOTS
+# The SS-5's CS4231 on a LEMU branch (suite sun4m-audio, for CS4231 branches such as
+# fix/cs4231-i3-readback): Solaris 8 and 9 log `audiocs0:Couldn't set value (... 0x00 0x88)` at the
+# first open of /dev/audio when I3 doesn't read back what was written (pve-qemu wsh/0194). Each case
+# boots, logs in, opens the device once (`cat /dev/null > /dev/audio`, no samples) and fails when the
+# console has the message (SERIAL_FAIL). Solaris 8 and 9 on LEMU's stock OpenBIOS (its SUNW,CS4231
+# node) and Solaris 8 on Sun's ss5.bin (its own disk, installed under it; the PROM from the lab image).
+# No tone: on LEMU master (03fc1045ab90, 2026-12-08) `audioplay` hangs with no audio interrupt with
+# either firmware, so a play would only time out; the open needs no interrupt and the guest goes on
+# (`vmstat -i`: audiocs 0) and powers off. Lab by hand: master logs the message with both firmwares,
+# fix/cs4231-i3-readback (820c1e231baf) doesn't. ~2 min a case.
+LEMU_AUDIO_OPEN = {"MORE_COMMANDS": "cat /dev/null > /dev/audio; sleep 2; echo AUDIO-''OPENED",
+                   "MORE_EXPECT": "AUDIO-OPENED", "SERIAL_FAIL": "Couldn't set value"}
+MATRICES["lemu-sun4m-audio"] = [
+    ("sol8-ss5-audio", "solaris-boot-disk.py", "install-sol8-ss5.raw", None, {**LEMU_SOL_SS5, **LEMU_AUDIO_OPEN}),
+    ("sol9-ss5-audio", "solaris-boot-disk.py", "install-sol9-ss5.raw", None, {**LEMU_SOL_SS5, **LEMU_AUDIO_OPEN}),
+    ("sol8-ss5prom-audio", "solaris-boot-disk.py", "install-sol8-ss5-prom.raw", None,
+     {**LEMU_SOL_SS5, **LEMU_AUDIO_OPEN, "BIOS": "ss5.bin"}),
+]
 # Cases not run, with the reason in the summary: the idle cases of the LEMU_NEEDS guests
 SKIP = {f"{g}-{kind}": reason for g, reason in LEMU_NEEDS.items() for kind in ("idle", "noidle")}
 

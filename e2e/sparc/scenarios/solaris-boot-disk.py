@@ -15,6 +15,12 @@ come up.
   LOGIN_TIMEOUT  seconds from the kernel banner to the login prompt          (1800)
   SOUND          1 = after the commands, play a 3 s 400 Hz tone with audioplay  (none)
                  and check audio.wav after the power-off (_sound.py; SS-5 only)
+  SERIAL_FAIL    a regex: the run fails when the console of this boot has it  (none)
+                 by the end of the commands (and the tone); checked before the
+                 power-off, which still runs. The matched line (or "" when none)
+                 goes to result.json's metrics as `serial_fail`. The LEMU audio
+                 suite uses it for Solaris 8/9's `audiocs0:Couldn't set value`
+                 at the first open of /dev/audio (matrix.py lemu-sun4m-audio)
 
 The scenario boots whatever DISK holds and changes it (first-boot setup, logs): give it a copy.
 `lab.py install` checks a VM it installed with this scenario (ROOT_PASSWORD, COMMANDS `cat
@@ -24,17 +30,35 @@ Boot device: stock OpenBIOS since QEMU 9.2 has no `disk` alias ("No valid state 
 or init-program"), so prom_boot() types the full device path at the `0 >` prompt; the packaged
 OpenBIOS boots the disk by itself. The Sun PROMs boot target 3 with `boot disk`.
 """
+import re
+
 import _sound
 from _sparc32 import DEFAULTS as BASE, login, power_off, prom_boot, qemu_args as sparc32_args
 
 DEFAULTS = {**BASE, "VGA": "none", "BOOT": "c", "NO_CD": "1", "ROOT_PASSWORD": "", "CHECK": "",
             "COMMANDS": "uname -a; prtconf | head -3; df -k; ifconfig -a", "MORE_COMMANDS": "", "MORE_EXPECT": "",
-            "LOGIN_TIMEOUT": "1800"}
+            "LOGIN_TIMEOUT": "1800", "SERIAL_FAIL": ""}
 
 
 def qemu_args(v, out):
     _sound.prepare(v)
     return sparc32_args(v, out)
+
+
+def serial_fail(m, v):
+    """SERIAL_FAIL: the first console line of this boot that has the regex (metrics `serial_fail`, ""
+    when none), or None when the variable is empty (nothing recorded)."""
+    if not v.get("SERIAL_FAIL"):
+        return None
+    m.quiet(2, 60)  # a message the last command set off reaches the console
+    hit = re.search(v["SERIAL_FAIL"], m.text)
+    line = ""
+    if hit:
+        start = m.text.rfind("\n", 0, hit.start()) + 1
+        end = m.text.find("\n", hit.end())
+        line = m.text[start:end if end >= 0 else len(m.text)].strip()[:200]
+    m.metrics["serial_fail"] = line
+    return line
 
 
 def run(m, v):
@@ -62,6 +86,11 @@ def run(m, v):
     if more:
         m.snap("more checks")
     played = _sound.play(m, v, "solaris") if _sound.enabled(v) else None
+    failed = serial_fail(m, v)
     power_off(m, "init 5")
+    if failed:
+        # from the match on (the summaries keep 100 characters; the whole line is in the metrics)
+        hit = re.search(v["SERIAL_FAIL"], failed)
+        raise RuntimeError(f"on the console: {failed[hit.start() if hit else 0:]}")
     if played:
         _sound.check(m, v, played)

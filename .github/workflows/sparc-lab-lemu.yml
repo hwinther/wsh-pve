@@ -31,7 +31,11 @@ name: sparc lab LEMU
 # sun4u suite ends with the SS-5 Solaris boots as a "sun4m regression" group, since a sun4u change can
 # break sun4m too. With stock OpenBIOS a sun4u pass takes ~37 min (~25 + ~12 for the group) and a
 # sun4m one ~33 min, so both refs fit the job's limit with room for guests that boot further once
-# LEMU has the patches. A deliberate exception to "the sparc-lab runner
+# LEMU has the patches. The optional sun4m-audio suite is for CS4231 branches: Solaris 8 and 9 on the
+# SS-5 (stock OpenBIOS, and Solaris 8 on Sun's ss5.bin from the lab image) open /dev/audio once and
+# fail when the console has `audiocs0:Couldn't set value` (I3 not reading back what was written);
+# no tone is played, since playback hangs on LEMU master with either firmware. ~5 min a ref.
+# A deliberate exception to "the sparc-lab runner
 # never runs pull request code" (sparc-lab.yml): the code is the owner's own fork, the run is started
 # by hand, and the job runs only when the owner started it (github.actor and github.triggering_actor).
 # The log is public: it prints what the other matrices print (case names, first status lines),
@@ -49,11 +53,12 @@ on:
         required: true
         type: string
       suite:
-        description: "The lab's stored-disk cases: sun4u (sparc64, plus the SS-5 Solaris boots as a sun4m regression group) or sun4m (SS-5)"
+        description: "The lab's stored-disk cases: sun4u (sparc64, plus the SS-5 Solaris boots as a sun4m regression group), sun4m (SS-5) or sun4m-audio (the SS-5's CS4231: Solaris 8/9 open /dev/audio)"
         type: choice
         options:
           - sun4u
           - sun4m
+          - sun4m-audio
         default: sun4u
 
 permissions: {}
@@ -355,7 +360,7 @@ jobs:
     # Suggested (the owner creates it, with the owner as required reviewer, before uncommenting):
     # environment: sparc-lab-lemu
     # Both refs one after the other: with stock OpenBIOS ~37 min each for sun4u (with the sun4m
-    # regression group), ~33 for sun4m
+    # regression group), ~33 for sun4m, ~5 for sun4m-audio
     timeout-minutes: 240
     permissions:
       contents: read
