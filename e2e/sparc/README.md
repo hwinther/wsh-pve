@@ -183,7 +183,7 @@ docker run --rm -v /mnt/os/iso:/mnt/os/iso:ro -v /mnt/os/disks:/mnt/os/disks:ro 
 | `sound` | The SS-5's CS4231 ("Sound"): `SOUND=1` on the stored disks of SunOS 4.1.4, Solaris 2.6 and 2.5.1 (OpenBIOS and `ss5.bin`), 7, 8 (both) and 9 (OpenBIOS), serial console; then `fb-display.py SOUND=1` with the 2.6 End User disk on the cg3 (at dtlogin, and on the CDE desktop with `xsetroot` drawing while the tone plays) and on the TCX at depth 8 (desktop and drawing). Manual only | ~35 min |
 | `lemu-sun4u`, `lemu-sun4m` | A LEMU branch's build on the install targets' stored disks: boot, login, idle host CPU with the idle halt on and off; `lemu-sun4m` also boots SunOS 4.1.4 on the SS-5 and Solaris 2.6 on SS-10, SS-20 and SS-20 with the Sun PROM; `lemu-sun4u` ends with the SS-5 Solaris boots as a "sun4m regression" group (see "LEMU branches"); `sparc lab LEMU` runs them | ~37 min, ~33 min (with stock OpenBIOS) |
 | `lemu-sun4m-audio` | A LEMU branch's build on the SS-5's CS4231: Solaris 8 and 9 (stock OpenBIOS) and Solaris 8 (`ss5.bin`) open `/dev/audio` once, failing on `Couldn't set value` (see "LEMU branches") | ~5 min |
-| `lemu-sun4m-sound`, `lemu-sun4m-stopa` | A LEMU branch's build with the serial-console cases of `sound` (the tone played and checked) and the keyboard cases of `stopa` (no serial breaks); see "LEMU branches" | ~25 min, ~20 min (estimated) |
+| `lemu-sun4m-sound`, `lemu-sun4m-stopa` | A LEMU branch's build with the serial-console cases of `sound` (the tone played and checked) and all of `stopa` (keyboard and serial break); see "LEMU branches" | ~25 min, ~30 min (estimated) |
 
 `display` needs a `pve-qemu-kvm` with the cg3 patches (`submodules/SPARC.md`); with an older one
 every size but 1024x768 fails at QEMU's `Unsupported resolution` (1152x900: OpenBIOS faults).
@@ -309,9 +309,9 @@ The jobs:
    OpenBIOS and `ss5.bin`, 7, 8 on both, 9) with the 5 min login wait of the other LEMU suites (SunOS
    3 min); its framebuffer cases are left out, since they boot the install CD and the job mounts only
    the disks. A play that hangs (as `audioplay` did on LEMU master on 2026-12-08, with no audio
-   interrupt) fails after the scenario's 120 s. `stopa`'s keyboard cases, unchanged (they need OpenBIOS
-   0008; without it Stop-A powers the machine off); its serial-break cases are left out, since they
-   need pve-qemu `wsh/0141` in the ESCC and would hang on any LEMU ref without it. The summary shows
+   interrupt) fails after the scenario's 120 s. All of `stopa`, unchanged: Stop-A on the keyboard
+   needs OpenBIOS 0008 (without it Stop-A powers the machine off), a break on ttya also pve-qemu
+   `wsh/0141` in the ESCC (in LEMU master since `6dedf64c45`). The summary shows
    these two suites as a row per case and ref (pass, **FAIL** with the first status line, or - when
    the case didn't run; for a passed play the seconds its command took), with the text of
    `matrix.LEMU_PER_CASE` above the table.

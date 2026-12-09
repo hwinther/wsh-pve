@@ -63,7 +63,7 @@ class Matrices(unittest.TestCase):
 
     def test_sound_and_stopa_suites(self):
         """The serial-console sound cases with the short login wait (no CD: the lab job mounts only the disks),
-        and the Stop-A cases without the serial breaks (they need pve-qemu wsh/0141); a row per case."""
+        and all the Stop-A cases (LEMU has wsh/0141 for the serial breaks); a row per case."""
         sound = matrix.MATRICES["lemu-sun4m-sound"]
         self.assertEqual([c[0] for c in sound], [c[0] for c in matrix.MATRICES["sound"] if c[3] is None])
         self.assertIn("sound-sol8-openbios-ss5", [c[0] for c in sound])
@@ -73,9 +73,9 @@ class Matrices(unittest.TestCase):
             self.assertIn("LOGIN_TIMEOUT", variables)
         stopa = matrix.MATRICES["lemu-sun4m-stopa"]
         self.assertIn("stopa-sol26-console-openbios-ss5", [c[0] for c in stopa])
-        self.assertEqual(len(stopa), len(matrix.MATRICES["stopa"]) - 4)
+        self.assertEqual(stopa, matrix.MATRICES["stopa"])
+        self.assertIn("stopa-sol26-break-openbios-ss5", [c[0] for c in stopa])
         for name, scenario, disk, iso, variables in stopa:
-            self.assertNotIn("BREAK", variables, name)
             self.assertIsNone(iso, name)
         for suite in ("sun4m-sound", "sun4m-stopa"):
             self.assertTrue(lemu_summary.per_case(suite))

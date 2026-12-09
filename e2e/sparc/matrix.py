@@ -451,10 +451,9 @@ MATRICES["lemu-sun4m-audio"] = [
 # file and checked after the power-off), with the shorter login wait of the other LEMU suites; on LEMU
 # master (03fc1045ab90, 2026-12-08) `audioplay` hung with no audio interrupt, so such a play fails
 # after the scenario's 120 s wait. Left out: its framebuffer cases (they boot the install CD to
-# prepare a ttya login; the lab job mounts only the disks). sun4m-stopa: the keyboard cases of
-# `stopa`, unchanged; they need OpenBIOS 0008 (without it Stop-A powers the machine off). Left out:
-# its serial-break cases, which need pve-qemu wsh/0141 in the ESCC (without it the guest hangs in its
-# serial interrupt with any firmware, so they would only show that LEMU lacks 0141). lemu_summary.py
+# prepare a ttya login; the lab job mounts only the disks). sun4m-stopa: the whole `stopa` matrix,
+# unchanged: Stop-A on the keyboard needs OpenBIOS 0008 (without it Stop-A powers the machine off), a
+# break on ttya also pve-qemu wsh/0141 in the ESCC (LEMU master has it: 6dedf64c45). lemu_summary.py
 # shows these two suites as one row per case and ref (LEMU_PER_CASE: the text above the table).
 LEMU_LOGIN_WAIT = {"sunos-boot-disk.py": {"LOGIN_TIMEOUT": "180"},
                    "solaris-boot-disk.py": {"LOGIN_TIMEOUT": LEMU_SOL_SS5["LOGIN_TIMEOUT"]}}
@@ -462,7 +461,7 @@ MATRICES["lemu-sun4m-sound"] = [
     (name, scenario, disk, None, {**variables, **LEMU_LOGIN_WAIT[scenario]})
     for name, scenario, disk, cd, variables in MATRICES["sound"] if cd is None
 ]
-MATRICES["lemu-sun4m-stopa"] = [c for c in MATRICES["stopa"] if c[4].get("BREAK") != "1"]
+MATRICES["lemu-sun4m-stopa"] = list(MATRICES["stopa"])
 LEMU_PER_CASE = {
     "sun4m-sound": ("Each case boots its stored disk (SS-5, serial console, no framebuffer), logs in, makes a 3 s "
                     "400 Hz u-law tone and plays it (SunOS 4.1.4: `cat` to `/dev/audio`; Solaris: `audioplay -v "
@@ -477,9 +476,10 @@ LEMU_PER_CASE = {
                     "keyboard twice: the guest must stop at the firmware prompt with QEMU still running, and `go` "
                     "must resume it (`-boot`: `boot` resets and boots again). Solaris 2.6 at the console login "
                     "(SS-5, SS-10, SS-20) and at dtlogin, SunOS 4.1.4, NetBSD 11.1 (its debugger, `c`), the "
-                    "firmware's own prompt, and the chord the wrong way round (ignored). Needs OpenBIOS patch 0008; "
-                    "without it Stop-A powers the machine off. The serial-break cases of the lab's `stopa` matrix "
-                    "are not run: they need pve-qemu `wsh/0141` in the ESCC."),
+                    "firmware's own prompt, and the chord the wrong way round (ignored). `-break` cases send a break "
+                    "on a ttya console (QMP `chardev-send-break`) instead, which needs the ESCC fix of wsh-pve's "
+                    "pve-qemu `wsh/0141` (in LEMU since 6dedf64c45). Needs OpenBIOS patch 0008; without it Stop-A "
+                    "powers the machine off."),
 }
 # Cases not run, with the reason in the summary: the idle cases of the LEMU_NEEDS guests
 SKIP = {f"{g}-{kind}": reason for g, reason in LEMU_NEEDS.items() for kind in ("idle", "noidle")}
