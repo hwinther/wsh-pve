@@ -35,6 +35,10 @@ name: sparc lab LEMU
 # SS-5 (stock OpenBIOS, and Solaris 8 on Sun's ss5.bin from the lab image) open /dev/audio once and
 # fail when the console has `audiocs0:Couldn't set value` (I3 not reading back what was written);
 # no tone is played, since playback hangs on LEMU master with either firmware. ~5 min a ref.
+# sun4m-sound (playback: the lab's serial-console `sound` cases, a 3 s tone into a wav file, SunOS
+# 4.1.4 and Solaris 2.5.1-9, OpenBIOS and ss5.bin) and sun4m-stopa (Stop-A and `go` on the keyboard,
+# the lab's `stopa` cases without the serial breaks, which need pve-qemu wsh/0141) are for branches
+# that change the codec's interrupt or carry OpenBIOS 0008; the summary has a row per case and ref.
 # A deliberate exception to "the sparc-lab runner
 # never runs pull request code" (sparc-lab.yml): the code is the owner's own fork, the run is started
 # by hand, and the job runs only when the owner started it (github.actor and github.triggering_actor).
@@ -53,12 +57,14 @@ on:
         required: true
         type: string
       suite:
-        description: "The lab's stored-disk cases: sun4u (sparc64, plus the SS-5 Solaris boots as a sun4m regression group), sun4m (SS-5) or sun4m-audio (the SS-5's CS4231: Solaris 8/9 open /dev/audio)"
+        description: "The lab's stored-disk cases: sun4u (sparc64, plus the SS-5 Solaris boots as a sun4m regression group), sun4m (SS-5), sun4m-audio (the SS-5's CS4231: Solaris 8/9 open /dev/audio), sun4m-sound (a tone played and checked) or sun4m-stopa (Stop-A and go)"
         type: choice
         options:
           - sun4u
           - sun4m
           - sun4m-audio
+          - sun4m-sound
+          - sun4m-stopa
         default: sun4u
 
 permissions: {}
@@ -360,7 +366,8 @@ jobs:
     # Suggested (the owner creates it, with the owner as required reviewer, before uncommenting):
     # environment: sparc-lab-lemu
     # Both refs one after the other: with stock OpenBIOS ~37 min each for sun4u (with the sun4m
-    # regression group), ~33 for sun4m, ~5 for sun4m-audio
+    # regression group), ~33 for sun4m, ~5 for sun4m-audio; sun4m-sound ~25 and sun4m-stopa ~20
+    # (estimated from the lab's own matrices, not yet measured; a play that hangs adds 2 min a case)
     timeout-minutes: 240
     permissions:
       contents: read

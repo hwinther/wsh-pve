@@ -183,6 +183,7 @@ docker run --rm -v /mnt/os/iso:/mnt/os/iso:ro -v /mnt/os/disks:/mnt/os/disks:ro 
 | `sound` | The SS-5's CS4231 ("Sound"): `SOUND=1` on the stored disks of SunOS 4.1.4, Solaris 2.6 and 2.5.1 (OpenBIOS and `ss5.bin`), 7, 8 (both) and 9 (OpenBIOS), serial console; then `fb-display.py SOUND=1` with the 2.6 End User disk on the cg3 (at dtlogin, and on the CDE desktop with `xsetroot` drawing while the tone plays) and on the TCX at depth 8 (desktop and drawing). Manual only | ~35 min |
 | `lemu-sun4u`, `lemu-sun4m` | A LEMU branch's build on the install targets' stored disks: boot, login, idle host CPU with the idle halt on and off; `lemu-sun4m` also boots SunOS 4.1.4 on the SS-5 and Solaris 2.6 on SS-10, SS-20 and SS-20 with the Sun PROM; `lemu-sun4u` ends with the SS-5 Solaris boots as a "sun4m regression" group (see "LEMU branches"); `sparc lab LEMU` runs them | ~37 min, ~33 min (with stock OpenBIOS) |
 | `lemu-sun4m-audio` | A LEMU branch's build on the SS-5's CS4231: Solaris 8 and 9 (stock OpenBIOS) and Solaris 8 (`ss5.bin`) open `/dev/audio` once, failing on `Couldn't set value` (see "LEMU branches") | ~5 min |
+| `lemu-sun4m-sound`, `lemu-sun4m-stopa` | A LEMU branch's build with the serial-console cases of `sound` (the tone played and checked) and the keyboard cases of `stopa` (no serial breaks); see "LEMU branches" | ~25 min, ~20 min (estimated) |
 
 `display` needs a `pve-qemu-kvm` with the cg3 patches (`submodules/SPARC.md`); with an older one
 every size but 1024x768 fails at QEMU's `Unsupported resolution` (1152x900: OpenBIOS faults).
@@ -219,8 +220,9 @@ request can say how Linux, Solaris and NetBSD boot on it. It is started by hand 
 - `branch`: a branch name in hwinther/lemu (e.g. `feat/sun4u-fixes`). The repository is fixed; the
   name is checked (`git check-ref-format --branch`, letters, digits, `._/-`) and only
   `refs/heads/<branch>` is fetched. No pull request numbers, no other repository.
-- `suite`: the lab's stored-disk cases, `sun4u`, `sun4m` or `sun4m-audio` (the SS-5's CS4231, for
-  CS4231 branches; see **sun4m-audio** below).
+- `suite`: the lab's stored-disk cases, `sun4u`, `sun4m`, `sun4m-audio` (the SS-5's CS4231, for
+  CS4231 branches; see **sun4m-audio** below), `sun4m-sound` or `sun4m-stopa` (see
+  **sun4m-sound and sun4m-stopa** below).
 
 **The baseline.** Every run builds and tests two refs of hwinther/lemu, each with its own `pc-bios`
 images: the branch, and the fork's `master`. The summary has a row for each next to the other, so it
@@ -300,6 +302,19 @@ The jobs:
    build and firmware): master 0/3 (the message in all three), `fix/cs4231-i3-readback`
    (`820c1e231baf`) 3/3; `lemu_summary.py lab` shows none/**logged** per ref. 77-98 s a case, ~5 min
    a ref.
+   **sun4m-sound and sun4m-stopa** (`matrix.py lemu-sun4m-sound`, `lemu-sun4m-stopa`, chosen by hand,
+   for branches that change the codec's interrupt, such as its SBus level with OpenBIOS 0018/0034, or
+   that carry OpenBIOS 0008): the lab's own `sound` and `stopa` cases on the ref's build. `sound`'s
+   serial-console cases (SunOS 4.1.4 with and without the Ctrl-C abort; Solaris 2.6 and 2.5.1 on
+   OpenBIOS and `ss5.bin`, 7, 8 on both, 9) with the 5 min login wait of the other LEMU suites (SunOS
+   3 min); its framebuffer cases are left out, since they boot the install CD and the job mounts only
+   the disks. A play that hangs (as `audioplay` did on LEMU master on 2026-12-08, with no audio
+   interrupt) fails after the scenario's 120 s. `stopa`'s keyboard cases, unchanged (they need OpenBIOS
+   0008; without it Stop-A powers the machine off); its serial-break cases are left out, since they
+   need pve-qemu `wsh/0141` in the ESCC and would hang on any LEMU ref without it. The summary shows
+   these two suites as a row per case and ref (pass, **FAIL** with the first status line, or - when
+   the case didn't run; for a passed play the seconds its command took), with the text of
+   `matrix.LEMU_PER_CASE` above the table.
 5. **summary** (GitHub-hosted): `lemu_summary.py report` writes one Markdown report into the run
    summary and the `lemu-summary` artifact, for the owner to paste into the LEMU pull request: the
    drift warning when there is one, a row per lab guest and ref (boot, login, idle host CPU with the

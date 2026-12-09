@@ -445,6 +445,42 @@ MATRICES["lemu-sun4m-audio"] = [
     ("sol8-ss5prom-audio", "solaris-boot-disk.py", "install-sol8-ss5-prom.raw", None,
      {**LEMU_SOL_SS5, **LEMU_AUDIO_OPEN, "BIOS": "ss5.bin"}),
 ]
+# Playback and Stop-A on a LEMU branch (suites sun4m-sound and sun4m-stopa, chosen by hand), for
+# branches that change the CS4231's interrupt (its SBus level, OpenBIOS 0018/0034) or carry OpenBIOS
+# 0008. sun4m-sound: the serial-console cases of the `sound` matrix above (the tone played into a wav
+# file and checked after the power-off), with the shorter login wait of the other LEMU suites; on LEMU
+# master (03fc1045ab90, 2026-12-08) `audioplay` hung with no audio interrupt, so such a play fails
+# after the scenario's 120 s wait. Left out: its framebuffer cases (they boot the install CD to
+# prepare a ttya login; the lab job mounts only the disks). sun4m-stopa: the keyboard cases of
+# `stopa`, unchanged; they need OpenBIOS 0008 (without it Stop-A powers the machine off). Left out:
+# its serial-break cases, which need pve-qemu wsh/0141 in the ESCC (without it the guest hangs in its
+# serial interrupt with any firmware, so they would only show that LEMU lacks 0141). lemu_summary.py
+# shows these two suites as one row per case and ref (LEMU_PER_CASE: the text above the table).
+LEMU_LOGIN_WAIT = {"sunos-boot-disk.py": {"LOGIN_TIMEOUT": "180"},
+                   "solaris-boot-disk.py": {"LOGIN_TIMEOUT": LEMU_SOL_SS5["LOGIN_TIMEOUT"]}}
+MATRICES["lemu-sun4m-sound"] = [
+    (name, scenario, disk, None, {**variables, **LEMU_LOGIN_WAIT[scenario]})
+    for name, scenario, disk, cd, variables in MATRICES["sound"] if cd is None
+]
+MATRICES["lemu-sun4m-stopa"] = [c for c in MATRICES["stopa"] if c[4].get("BREAK") != "1"]
+LEMU_PER_CASE = {
+    "sun4m-sound": ("Each case boots its stored disk (SS-5, serial console, no framebuffer), logs in, makes a 3 s "
+                    "400 Hz u-law tone and plays it (SunOS 4.1.4: `cat` to `/dev/audio`; Solaris: `audioplay -v "
+                    "100`) into a `wav` audiodev, then powers off; it passes when the file has one burst of 3 s at "
+                    "400 Hz with no sample lost or repeated and no gap, and the command came back when the sound "
+                    "had played. `sound-abort-sunos414` first interrupts a 12 s play with Ctrl-C. `-ss5bin` cases "
+                    "boot Sun's ss5.bin from the lab image, the others the ref's stock OpenBIOS. A play that hangs "
+                    "(no audio interrupt) fails after 120 s. Solaris 8 and 9 play through their mixer and end ~1 s "
+                    "late; Solaris 8 under OpenBIOS lost samples in one of five runs on the lab's own build, so one "
+                    "failure there alone is not conclusive."),
+    "sun4m-stopa": ("Each case boots its disk with the ref's stock OpenBIOS and presses Stop-A (L1-A) on the Sun "
+                    "keyboard twice: the guest must stop at the firmware prompt with QEMU still running, and `go` "
+                    "must resume it (`-boot`: `boot` resets and boots again). Solaris 2.6 at the console login "
+                    "(SS-5, SS-10, SS-20) and at dtlogin, SunOS 4.1.4, NetBSD 11.1 (its debugger, `c`), the "
+                    "firmware's own prompt, and the chord the wrong way round (ignored). Needs OpenBIOS patch 0008; "
+                    "without it Stop-A powers the machine off. The serial-break cases of the lab's `stopa` matrix "
+                    "are not run: they need pve-qemu `wsh/0141` in the ESCC."),
+}
 # Cases not run, with the reason in the summary: the idle cases of the LEMU_NEEDS guests
 SKIP = {f"{g}-{kind}": reason for g, reason in LEMU_NEEDS.items() for kind in ("idle", "noidle")}
 

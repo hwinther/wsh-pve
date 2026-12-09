@@ -61,6 +61,27 @@ class Matrices(unittest.TestCase):
         self.assertFalse(lemu_summary.audio("sun4m"))
         self.assertFalse(lemu_summary.audio(""))
 
+    def test_sound_and_stopa_suites(self):
+        """The serial-console sound cases with the short login wait (no CD: the lab job mounts only the disks),
+        and the Stop-A cases without the serial breaks (they need pve-qemu wsh/0141); a row per case."""
+        sound = matrix.MATRICES["lemu-sun4m-sound"]
+        self.assertEqual([c[0] for c in sound], [c[0] for c in matrix.MATRICES["sound"] if c[3] is None])
+        self.assertIn("sound-sol8-openbios-ss5", [c[0] for c in sound])
+        for name, scenario, disk, iso, variables in sound:
+            self.assertIsNone(iso, name)
+            self.assertEqual(variables["SOUND"], "1")
+            self.assertIn("LOGIN_TIMEOUT", variables)
+        stopa = matrix.MATRICES["lemu-sun4m-stopa"]
+        self.assertIn("stopa-sol26-console-openbios-ss5", [c[0] for c in stopa])
+        self.assertEqual(len(stopa), len(matrix.MATRICES["stopa"]) - 4)
+        for name, scenario, disk, iso, variables in stopa:
+            self.assertNotIn("BREAK", variables, name)
+            self.assertIsNone(iso, name)
+        for suite in ("sun4m-sound", "sun4m-stopa"):
+            self.assertTrue(lemu_summary.per_case(suite))
+            self.assertFalse(lemu_summary.audio(suite))
+        self.assertFalse(lemu_summary.per_case("sun4m-audio"))
+
     def test_needs_are_guests(self):
         guests = lemu_summary.guests("sun4u")
         for g in matrix.LEMU_NEEDS:
@@ -174,6 +195,23 @@ class LabTable(unittest.TestCase):
         self.assertEqual(body[5], "| sol8-ss5prom | `master` | yes | yes | none |  |")
         self.assertNotIn("screen", table)
 
+    def test_per_case_table(self):
+        with tempfile.TemporaryDirectory() as d:
+            branch, master = os.path.join(d, "branch"), os.path.join(d, "master")
+            case(branch, "sound-sol8-openbios-ss5", 0, metrics={"sound_cmd_s": 4.1}, steps=LOGIN)
+            case(master, "sound-sol8-openbios-ss5", 1, "timed out: no prompt within 120s\nscreen", steps=LOGIN)
+            case(master, "sound-sunos414-openbios-ss5", 0, steps=LOGIN)
+            table = lemu_summary.lab_table("sun4m-sound", [("feat/openbios-sparc32", branch), ("master", master)])
+        lines = table.splitlines()
+        self.assertEqual(lines[0], "| Case | Ref | Result | Notes |")
+        body = lines[2:]
+        self.assertEqual(len(body), 2 * len(matrix.MATRICES["lemu-sun4m-sound"]))
+        self.assertEqual(body[0], "| sound-sunos414-openbios-ss5 | `feat/openbios-sparc32` | - |  |")
+        self.assertEqual(body[1], "| sound-sunos414-openbios-ss5 | `master` | pass |  |")
+        self.assertIn("| sound-sol8-openbios-ss5 | `feat/openbios-sparc32` | pass | play 4.1 s |", body)
+        self.assertIn("| sound-sol8-openbios-ss5 | `master` | **FAIL** | timed out: no prompt within 120s |", body)
+        self.assertNotIn("screen", table)
+
     def test_login_retried_note(self):
         with tempfile.TemporaryDirectory() as d:
             runs = os.path.join(d, "branch")
@@ -226,6 +264,13 @@ class Report(unittest.TestCase):
         self.assertIn("Audio open: the case opened `/dev/audio` once", out)
         self.assertNotIn("Idle: QEMU's host CPU", out)
         self.assertIn("Idle: QEMU's host CPU", self.report(files, suite="sun4m"))
+
+    def test_per_case_text(self):
+        files = {"versions-master.txt": versions("master", "master", "1" * 40)}
+        self.assertIn(matrix.LEMU_PER_CASE["sun4m-stopa"], self.report(files, suite="sun4m-stopa"))
+        out = self.report(files, suite="sun4m-sound")
+        self.assertIn("audioplay -v 100", out)
+        self.assertNotIn("Audio open:", out)
 
     def test_drift_warning_first(self):
         drift = dict(drift="behind 233, ahead 0", fork="3" * 40, upstream="7" * 40)
