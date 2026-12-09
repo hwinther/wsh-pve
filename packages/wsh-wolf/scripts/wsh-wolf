@@ -744,7 +744,9 @@ def text_status(r):
         f"uuid:         {'(no state)' if r['uuid'] is None else repr(r['uuid'])}",
         f"VMs:          {' '.join(map(str, r['vmids'])) or '(none)'}",
     ]
-    if r["streamed-vmids"] is not None:
+    # config.toml stays as Wolf's last start wrote it: its apps are Wolf's only while Wolf runs
+    # (the next start writes them from WOLF_VMIDS again)
+    if r["running"] and r["streamed-vmids"] is not None:
         lines.append(f"Wolf's apps:  {' '.join(map(str, r['streamed-vmids'])) or '(none)'}"
                      f"{' (restart needed)' if r['restart-needed'] else ''}")
     lines.append(f"paired:       {'-' if r['paired-clients'] is None else r['paired-clients']}"
