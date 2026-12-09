@@ -371,7 +371,7 @@ On the node, as root (`<vmid>` the VM, `<ctid>` the container):
 
 ```sh
 qm set <vmid> --vga std,display=dbus --audio0 device=AC97,driver=dbus
-qm start <vmid>              # qemu-server makes /run/wsh-dbus-display (kept from then on)
+qm start <vmid>              # the VM's bus in /run/wsh-dbus-display (qemu-server's tmpfiles.d makes it at boot)
 pct create <ctid> wsh-stream3d-ct.tar.gz --hostname wolf --unprivileged 0 --ostype debian \
   --rootfs local:4 --memory 1536 --cores 4 --features nesting=1 --net0 name=eth0,bridge=vmbr0,ip=dhcp \
   --dev0 /dev/uinput

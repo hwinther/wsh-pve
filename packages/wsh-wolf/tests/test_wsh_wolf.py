@@ -305,6 +305,27 @@ class Status(Base):
         self.assertIn("checks:", out.getvalue())
         self.assertIn("FAIL Wolf isn't running", out.getvalue())
 
+    def test_text_output_no_apps_while_stopped(self):
+        # a VM removed while Wolf was stopped (or before it stopped) stays in the config.toml of
+        # Wolf's last start: the text doesn't show those as Wolf's apps, the JSON keeps them
+        self.fresh(vmids="")
+        write(f"{STATE}/config.toml", config_toml(["9302 wisp"]), 0o600)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(ww.main(["status"]), 0)
+        self.assertNotIn("Wolf's apps", out.getvalue())
+        self.assertEqual(self.run_cli("status")[1]["streamed-vmids"], [9302])
+
+    def test_text_output_apps_while_running(self):
+        self.fresh(vmids="100")
+        write(f"{STATE}/config.toml", config_toml(["100 wisp"]), 0o600)
+        proc(42, "wolf", "/usr/lib/wsh-wolf/wolf")
+        self.wolf = FakeWolf()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(ww.main(["status"]), 0)
+        self.assertRegex(out.getvalue(), r"(?m)^Wolf's apps:  100$")
+
 
 class Vms(Base):
     def test_missing_refused_and_named(self):
