@@ -1,8 +1,15 @@
 diff --git a/debian/changelog b/debian/changelog
-index 3b036ceb..71c086b5 100644
+index 3b036ceb..2c0b353d 100644
 --- a/debian/changelog
 +++ b/debian/changelog
-@@ -1,10 +1,50 @@
+@@ -1,10 +1,57 @@
++qemu-server (9.2.24+wsh7) trixie; urgency=medium
++
++  * chore(qemu-server): drop the old TODOs in the X display path and the
++    cirrus docs (#671)
++
++ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Wed, 09 Dec 2026 07:31:27 +0000
++
 +qemu-server (9.2.24+wsh6) trixie; urgency=medium
 +
 +  * fix(qemu-server): make /run/wsh-dbus-display at boot so the Wolf LXC
