@@ -384,7 +384,8 @@ jobs:
         with:
           persist-credentials: false
 
-      # One directory per ref: sparc-lemu-branch, sparc-lemu-master
+      # One directory per ref: sparc-lemu-branch, sparc-lemu-master. With one ref (branch=master) the
+      # pattern matches one artifact, which download-artifact extracts into the path itself
       - name: Download the builds
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -395,8 +396,9 @@ jobs:
         run: |
           docker build --pull -f e2e/sparc/Dockerfile -t "$IMAGE-base" .
           for role in $ROLES; do
-            docker build -f e2e/sparc/lemu.Dockerfile --build-arg LAB_IMAGE="$IMAGE-base" -t "$IMAGE-$role" \
-              "$RUNNER_TEMP/builds/sparc-lemu-$role"
+            src="$RUNNER_TEMP/builds/sparc-lemu-$role"
+            [ -d "$src" ] || src="$RUNNER_TEMP/builds"
+            docker build -f e2e/sparc/lemu.Dockerfile --build-arg LAB_IMAGE="$IMAGE-base" -t "$IMAGE-$role" "$src"
           done
 
       # Each case boots a sparse copy of its stored disk in its own directory (matrix.py); the disks
