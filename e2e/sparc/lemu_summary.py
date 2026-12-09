@@ -13,7 +13,9 @@ of /dev/audio logged the CS4231 message (`serial_fail` in the case's metrics: th
 line, "" when none). The label is the ref's name. Guests in matrix.LEMU_NEEDS say which OpenBIOS patch they need. Only the
 first line of a failed case's status goes into the table, as in matrix.py's. A passed case whose
 first login was refused and retried (`login_retried` in its metrics, scenarios/_login.py) is named in
-the notes.
+the notes. The suites in matrix.LEMU_PER_CASE (sun4m-sound, sun4m-stopa: cases that aren't one
+guest's boot/idle set) get a row per case and ref instead: pass or FAIL and the first status line, and
+for a passed play the seconds its command took.
 
 `report`: the whole summary: a warning first when the fork's master isn't tenox7/lemu's (the
 versions.txt lines "fork master", "upstream master", "fork vs upstream"), the firmware caveat, the lab
@@ -75,6 +77,11 @@ def load_case(runs, name):
     return None
 
 
+def per_case(suite):
+    """Whether lemu-<suite> is shown as a row per case (matrix.LEMU_PER_CASE)."""
+    return suite in matrix.LEMU_PER_CASE
+
+
 def guests(suite):
     """The guests of lemu-<suite> in matrix order, each with its case names by kind (boot, idle, noidle)."""
     out = {}
@@ -93,7 +100,9 @@ def regression(suite):
 
 def audio(suite):
     """Whether lemu-<suite> has <guest>-audio cases: its table has an audio column, no idle ones."""
-    return f"lemu-{suite}" in matrix.MATRICES and any("audio" in cases for cases in guests(suite).values())
+    if f"lemu-{suite}" not in matrix.MATRICES or per_case(suite):
+        return False
+    return any("audio" in cases for cases in guests(suite).values())
 
 
 def audio_cell(res):
@@ -147,8 +156,28 @@ def lab_rows(suite, label, runs):
     return rows
 
 
+def case_rows(suite, label, runs):
+    """A row per case of a LEMU_PER_CASE suite: pass, FAIL (and the first status line) or - (didn't run)."""
+    rows = []
+    for name, *_ in matrix.MATRICES[f"lemu-{suite}"]:
+        res = load_case(runs, name)
+        if res is None:
+            result, note = "-", ""
+        elif res.get("code") == 0:
+            secs = (res.get("metrics") or {}).get("sound_cmd_s")
+            result, note = "pass", (f"play {secs} s" if secs is not None else "")
+        else:
+            result, note = "**FAIL**", first_line(res.get("status"))
+        rows.append((name, f"| {name} | `{label}` | {result} | {note} |"))
+    return rows
+
+
 def lab_table(suite, runs):
     """runs: [(label, runs dir)], the branch first: the rows of each guest together, in that order."""
+    if per_case(suite):
+        order = [name for name, *_ in matrix.MATRICES[f"lemu-{suite}"]]
+        rows = sorted((r for label, d in runs for r in case_rows(suite, label, d)), key=lambda r: order.index(r[0]))
+        return "\n".join(["| Case | Ref | Result | Notes |", "| --- | --- | --- | --- |", *(r for _, r in rows)])
     order = list(guests(suite))
     rows = [r for label, d in runs for r in lab_rows(suite, label, d)]
     rows.sort(key=lambda r: order.index(r[0]))  # stable: the refs keep their order within a guest
@@ -225,7 +254,7 @@ def report(a):
     out += [CAVEAT, ""]
     if a.lab:
         lab = read(a.lab).strip() if os.path.isfile(a.lab) else "(the lab job left no table)"
-        text = AUDIO_TEXT if audio(a.suite) else (
+        text = matrix.LEMU_PER_CASE[a.suite] if per_case(a.suite) else AUDIO_TEXT if audio(a.suite) else (
                 "Boot: reached the login prompt; Login: logged in and ran its commands. Idle: QEMU's host CPU "
                 "in % of one core over 60 s of an idle guest; with the halt on the case also checks that the "
                 "guest's idle loop was recognised (trace event `sparc64_idle_match` or "
