@@ -52,7 +52,7 @@ on:
         description: "The bench disk on the runner host (benchdisk; its directory is mounted read only)"
         default: /mnt/os/disks/bench-sol26.raw
       reinstall:
-        description: "install: targets to install again instead of boot-testing their stored disks (all, or names separated by commas; empty: install only the missing ones). Sets the job limit to 720 min"
+        description: "install: targets to install again instead of boot-testing their stored disks (all, or names separated by commas; empty: install only the missing ones). The install matrix's job limit is 720 min"
         default: ""
   # Schedules have no inputs: the matrix job maps each cron string (exactly as written here) to
   # MATRIX and REINSTALL, so a changed string has to change there too.
@@ -102,8 +102,10 @@ jobs:
     concurrency:
       group: "${{ github.workflow }}"
       cancel-in-progress: false
-    # A reinstall may take hours (Tribblix ~4.3 h on its own); everything else fits in 240 minutes
-    timeout-minutes: ${{ (github.event.schedule == '17 7 * * 6' || (inputs.reinstall != '' && inputs.matrix == 'install')) && 720 || 240 }}
+    # The install matrix gets 720 minutes: a reinstall may take hours (Tribblix ~4.3 h on its own), and
+    # so may installing the targets that have no stored disk yet, on top of boot-testing the rest (the
+    # boot tests alone take about 3 h). Everything else fits in 240 minutes.
+    timeout-minutes: ${{ (github.event.schedule == '17 7 * * 6' || github.event.schedule == '17 7 * * 0' || inputs.matrix == 'install') && 720 || 240 }}
     permissions:
       contents: read
     env:

@@ -1278,7 +1278,7 @@ TARGETS = {
     "tribblix-m34-sun4u": {
         "title": "Tribblix m34 SPARC (illumos) base install on sun4u (OpenBIOS, IDE disk, ZFS root)",
         "status": "automated",
-        "matrix_skip": "takes 3.5-4.3 h, too much of the sparc lab job's 240 minutes: installed on request"
+        "matrix_skip": "takes 3.5-4.3 h, too much on top of the weekly install matrix: installed on request"
                        " (--reinstall), its stored disk boot-tested otherwise (~26 min)",
         "method": "scripted",
         "profile": {"arch": "sparc64", "machine": "sun4u", "bios": "openbios-sparc64", "memory": 2048,
@@ -1468,8 +1468,8 @@ TARGETS = {
         # 177 min through PVE (install 166, first boot 6.4, --check 4.7), 154 min for the install with the
         # lab's own QEMU; the base system over the network is most of it
         "minutes": 177,
-        "matrix_skip": "takes 2.5-3 h (the base system over the network under TCG), too much of the sparc lab"
-                       " job's 240 minutes and left out of the monthly reinstall: installed on request (--reinstall),"
+        "matrix_skip": "takes 2.5-3 h (the base system over the network under TCG), too much on top of the"
+                       " weekly install matrix and left out of the monthly reinstall: installed on request (--reinstall),"
                        " its stored disk boot-tested otherwise (~5 min)",
         "tested": {"date": "2026-11-22", "packages": PACKAGES_2026_11_22_DEB13,
                    "with": "--check --gateway --dns --export; boot-test of the stored disk"},
