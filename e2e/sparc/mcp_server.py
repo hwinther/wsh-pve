@@ -5,7 +5,8 @@
 # ///
 """wsh-lab-mcp: an MCP server (stdio) that lets an AI assistant see and drive running VMs through the
 sparc lab (lab.py): the screen as an image or as text, keys and text, the serial console, waiting for a
-pattern. Only the VMs it is started with, and only a fixed set of operations.
+pattern, a PVE VM's sound (dbus_audio.py). Only the VMs it is started with, and only a fixed set of
+operations.
 
     mcp_server.py --vm 1006 [--vm 1010] [--tag mcp]       PVE VMs on this node (run it on the node)
     mcp_server.py --lab NAME=/runs/x                      a QEMU the lab runs (`lab.py serve --out /runs/x`)
@@ -34,6 +35,7 @@ from typing import Annotated, Any, Literal, Optional
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
+import dbus_audio  # noqa: E402  (next to this file; standard library only)
 import lab  # noqa: E402  (the lab next to this file)
 
 from mcp.server.mcpserver import MCPServer  # noqa: E402
@@ -50,6 +52,7 @@ CLICK_GAP = 0.08  # seconds between the clicks of a double click
 MAX_CPU_WINDOW = 120  # seconds per cpu_sample call
 MAX_CPU_SAMPLES = 24  # intervals reported per cpu_sample call
 MIN_CPU_INTERVAL = 0.25  # seconds: /proc counts CPU time in clock ticks (10 ms), so shorter intervals are noise
+MAX_AUDIO = 30  # seconds per audio_capture call (the analysis is pure Python: ~0.5 s of CPU per 10 s of sound)
 CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")  # what a guest's output may not carry into a result
 KEY_ALIASES = {"control": "ctrl", "ctl": "ctrl", "del": "delete", "enter": "ret", "return": "ret",
                "escape": "esc", "space": "spc", "bksp": "backspace", "pageup": "pgup", "pagedown": "pgdn",
@@ -330,6 +333,22 @@ class PveTarget:
     def release(self):
         return bool(self.console_obj and self.console_obj.release_serial())
 
+    def audio_bus(self):
+        """The D-Bus address of the VM's display bus, refused unless QEMU has an audiodev on it."""
+        pid = self.pid()
+        if pid is None:
+            raise ToolError(f"VM {self.id} is not running (this server doesn't start VMs)")
+        addr, audio = dbus_audio.qemu_audio_bus(pid)
+        if addr and audio:
+            return addr
+        c = self.config()
+        model = (c.get("audio0") or "").split(",")[0].replace("device=", "") or "<model>"
+        need = [] if addr else [f"--vga {(c.get('vga') or 'std').split(',')[0]},display=dbus"]
+        need.append(f"--audio0 device={model},driver=dbus")
+        raise ToolError(f"VM {self.id}'s QEMU has no {'audio on its ' if addr else ''}D-Bus display, which "
+                        f"audio_capture listens to. Its owner would run `qm set {self.id} {' '.join(need)}` "
+                        "(keeping the other options of those lines) and restart the VM; this server changes no config.")
+
     def stop_vm(self):
         r = subprocess.run(["qm", "stop", self.id], capture_output=True, text=True, timeout=120)
         if r.returncode:
@@ -411,6 +430,10 @@ class LabTarget:
 
     def release(self):
         return False
+
+    def audio_bus(self):
+        raise ToolError(f"lab VM {self.id}: audio_capture is for PVE VMs (the D-Bus display's audio). The lab "
+                        "records its own QEMU's sound into audio.wav (AUDIO=wav, SOUND=1; README \"Sound\").")
 
     def stop_vm(self):
         self.call("stop")
@@ -682,6 +705,30 @@ def build(srv):
                 return {"vm": t.id, "source": source, "matched": False, "text": clean(text)}
             time.sleep(1 if source == "terminal" else interval_s)
 
+    def audio_capture(vm: Vm, seconds: Annotated[float, Field(gt=0, le=MAX_AUDIO)] = 5,
+                      expect_hz: Annotated[Optional[float], Field(gt=0, le=24000, description=(
+                          "check one tone of this frequency (wavcheck's square-wave check: frequency, every "
+                          "half period, gaps, one burst)"))] = None,
+                      expect_s: Annotated[Optional[float], Field(gt=0, le=MAX_AUDIO, description=(
+                          "with expect_hz: the tone's length, s"))] = None,
+                      min_peak_dbfs: Annotated[Optional[float], Field(ge=-120, le=0, description=(
+                          "with expect_hz: the lowest peak level the tone may have"))] = None,
+                      keep_wav: Annotated[bool, Field(description=(
+                          "keep the recording as a wav file in the server's private directory on the node "
+                          "(removed when the server exits) and return its path"))] = False,
+                      ) -> dict[str, Any]:
+        """Record what a PVE VM plays for `seconds` (QEMU's D-Bus audio: the VM needs `audio0:
+        ...,driver=dbus` and `vga: ...,display=dbus`) and measure it: the stream's format, the guest
+        mixer's volume and mute, when PCM came, its level, loud seconds, tones, and the longest burst
+        as a square wave (frequency, half periods: a lost or repeated sample, gaps). QEMU sends nothing
+        while no voice plays. Listens next to a streaming client (Wolf) without taking its sound."""
+        t = srv.target(vm)
+        addr = t.audio_bus()
+        cap = dbus_audio.capture(addr, seconds)
+        wav = os.path.join(srv.work, f"{t.id}-audio-{time.strftime('%H%M%S')}.wav") if keep_wav else None
+        r = dbus_audio.analyse(cap, expect_hz, expect_s, min_peak_dbfs, wav)
+        return {"vm": t.id, "seconds": seconds, **r}
+
     add(list_vms, ro, "List allowed VMs")
     add(vm_status, ro, "VM status")
     add(cpu_sample, ro, "Sample host CPU use")
@@ -691,6 +738,8 @@ def build(srv):
                                      open_world_hint=False), "Read serial output")
     add(wait_for, ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=False,
                                   open_world_hint=False), "Wait for a pattern")
+    add(audio_capture, ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=False,
+                                       open_world_hint=False), "Record the VM's audio")
 
     # --- input -------------------------------------------------------------------------------------
     inp = ToolAnnotations(read_only_hint=False, destructive_hint=True, idempotent_hint=False,

@@ -101,12 +101,36 @@ class Keys(unittest.TestCase):
                               "--check"], capture_output=True, text=True, check=True).stdout
         tools = set(json.loads(out)["tools"])
         self.assertEqual(tools, {"list_vms", "vm_status", "screenshot", "screen_text", "serial_read", "wait_for",
-                                 "send_keys", "type_text", "serial_release", "mouse", "cpu_sample"})
+                                 "audio_capture", "send_keys", "type_text", "serial_release", "mouse", "cpu_sample"})
         out = subprocess.run([sys.executable, os.path.join(HERE, "mcp_server.py"), "--lab", "x=/nonexistent",
                               "--allow-reset", "--allow-hmp", "--check"], capture_output=True, text=True,
                              check=True).stdout
         self.assertTrue({"reset_vm", "hmp"} <= set(json.loads(out)["tools"]))
         self.assertNotIn("stop_vm", json.loads(out)["tools"])
+
+    def test_audio_bus(self):
+        """audio_capture's checks of a PVE VM's QEMU, with a made-up command line and config (no VM)."""
+        from unittest import mock
+
+        import mcp_server as s
+
+        t = s.PveTarget("9001", None)
+        t.conf = (time.time() + 60, {"vga": "cg3,display=dbus,mesa=0", "audio0": "device=cs4231,driver=none"})
+        with mock.patch.object(t, "pid", return_value=None):
+            with self.assertRaisesRegex(s.ToolError, "not running"):
+                t.audio_bus()
+        with mock.patch.object(t, "pid", return_value=4321):
+            bus = "unix:path=/run/wsh-dbus-display/9001.sock"
+            with mock.patch.object(s.dbus_audio, "qemu_audio_bus", return_value=(bus, True)):
+                self.assertEqual(t.audio_bus(), bus)
+            with mock.patch.object(s.dbus_audio, "qemu_audio_bus", return_value=(bus, False)):
+                with self.assertRaisesRegex(s.ToolError, r"no audio on its D-Bus display.*`qm set 9001 --audio0 "
+                                                         r"device=cs4231,driver=dbus`"):
+                    t.audio_bus()
+            with mock.patch.object(s.dbus_audio, "qemu_audio_bus", return_value=(None, False)):
+                with self.assertRaisesRegex(s.ToolError, r"`qm set 9001 --vga cg3,display=dbus --audio0 "
+                                                         r"device=cs4231,driver=dbus`"):
+                    t.audio_bus()
 
     def test_nothing_allowed_refuses_to_start(self):
         r = subprocess.run([sys.executable, os.path.join(HERE, "mcp_server.py")], capture_output=True, text=True)
@@ -396,6 +420,7 @@ class AlpineGuest(unittest.TestCase):
                 self.assertNotIn(absent, tools)
             self.assertTrue(tools["screenshot"].annotations.read_only_hint)
             self.assertTrue(tools["type_text"].annotations.destructive_hint)
+            self.assertTrue(tools["audio_capture"].annotations.read_only_hint)
 
             vms = (await call("list_vms")).structured_content["vms"]
             self.assertEqual([(v["vm"], v["kind"], v["arch"], v["display"], v["running"]) for v in vms],
@@ -480,6 +505,10 @@ class AlpineGuest(unittest.TestCase):
                 self.assertIn("isn't one this server may touch", res.content[0].text)
             res = await s.call_tool("hmp", {"vm": "alpine", "command": "info status"})
             self.assertTrue(res.is_error)
+            # audio_capture is for PVE VMs (the D-Bus display); a lab VM records into audio.wav
+            res = await s.call_tool("audio_capture", {"vm": "alpine", "seconds": 1})
+            self.assertTrue(res.is_error)
+            self.assertIn("audio.wav", res.content[0].text)
 
 
 if __name__ == "__main__":

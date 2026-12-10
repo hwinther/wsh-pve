@@ -3,7 +3,8 @@ name: sparc lab MCP server
 # The lab's MCP server (e2e/sparc/mcp_server.py) against a real guest: an Alpine x86_64 CD under
 # `lab.py serve`, driven over stdio by the MCP SDK's client (e2e/sparc/tests/test_mcp_server.py).
 # No Sun software and no media from the lab host: the test downloads its pinned Alpine ISO and checks
-# its sha256. Builds the lab image (the published pve-qemu-kvm) and the MCP layer on top of it.
+# its sha256. Builds the lab image (the published pve-qemu-kvm) and the MCP layer on top of it. The
+# audio capture's D-Bus client (e2e/sparc/tests/test_dbus_audio.py) runs against a fake bus and QEMU.
 
 on:
   workflow_dispatch:
@@ -12,6 +13,7 @@ on:
       - main
     paths:
       - "e2e/sparc/**"
+      - "e2e/audio/wavcheck.py"
       - ".github/workflows/sparc-lab-mcp.yml"
 
 permissions: {}
@@ -41,3 +43,7 @@ jobs:
       - name: Drive an Alpine guest through the MCP server
         run: |
           docker run --rm --entrypoint /opt/wsh-lab-mcp/bin/python wsh-lab-mcp -m unittest -v tests/test_mcp_server.py
+
+      - name: The audio capture's D-Bus client against a fake bus and QEMU
+        run: |
+          docker run --rm --entrypoint /opt/wsh-lab-mcp/bin/python wsh-lab-mcp -m unittest -v tests/test_dbus_audio.py
