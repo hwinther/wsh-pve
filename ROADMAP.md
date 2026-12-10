@@ -234,7 +234,7 @@ merged; what is left of them is item 2 under "Next".
      not reported; the installer phase took 38 minutes with the cap in the lab (48-64 before); the
      stored disk predates the cap until it is reinstalled;
      the live CD's package catalogue is older than its packages (a Tribblix issue); 257 minutes
-     through PVE, over the install matrix's 240-minute limit, so it stays out of it.
+     through PVE, too long for the weekly install matrix, so it stays out of it.
    Details: `submodules/SPARC.md`, "Solaris on sun4u" and "Tribblix on sun4u".
 3. **Solaris 10/11 on `niagara`: measured, parked as a demonstration.** Reproduced on the
    published 11.1.3 without a QEMU patch: Solaris 10 1/13 reaches its text installer ("Identify

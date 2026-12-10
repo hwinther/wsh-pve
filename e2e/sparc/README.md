@@ -1066,7 +1066,7 @@ again only when asked:
 
 `matrix_skip` thus marks the targets an unattended run shouldn't install: Tribblix (3.5-4.3 h) and
 `debian13-sun4u` (2.5-3 h, its packages fetched over the network, and only with the apt cache), both too
-much of the 240-minute job and left out of the monthly `--reinstall all` (720 minutes); they are
+much on top of the weekly run's boot tests and left out of the monthly `--reinstall all` (720 minutes); they are
 installed on request (`--reinstall <target>`), their stored disks boot-tested otherwise. `--export` accepts the network options, so a Debian disk can also be
 made by hand on a node with a route out (`lab.py install debian40-ss5 --vmid N --check --export
 /mnt/os/disks --gateway G --dns D`); the matrix boot-tests a stored disk without any network (the
@@ -1093,9 +1093,11 @@ evidence (the guest and its logs see only 10.0.2.2) and isn't in the repository;
 system keeps `Acquire::http::Proxy "http://10.0.2.2:3142"` in `/etc/apt/apt.conf` (harmless
 elsewhere: apt fails to connect). Without a cache the matrix skips the Debian targets (no stored
 disk) and changes nothing on `vmbr0`. The `sparc lab` workflow's `install` choice mounts `disks_dir` writable and has a
-`reinstall` input (empty by default: boot-test what is stored, install what is missing); any
-`reinstall` raises the job's limit from 240 to 720 minutes, so `reinstall=tribblix-m34-sun4u` makes
-a new Tribblix disk on the runner. The workflow runs `install` weekly (Sunday 07:17 UTC) and with
+`reinstall` input (empty by default: boot-test what is stored, install what is missing). The
+`install` job's limit is 720 minutes (other matrices 240), with or without `reinstall`: boot-testing
+every stored disk takes about 3 h, so a few missing targets installed in the same run went past
+240 minutes and the run was cancelled before its summary. `reinstall=tribblix-m34-sun4u` makes a new
+Tribblix disk on the runner. The workflow runs `install` weekly (Sunday 07:17 UTC) and with
 `reinstall=all` on the first Saturday of the month (07:17 UTC, 720 minutes). By hand on the node (or in the PVE test container):
 
 ```sh
@@ -2637,7 +2639,7 @@ Found on the way:
   | the netinst booted with the answer CD, `preseed_command preseed/late_command` in the installer's shell, old and new late command | old: cut at `printf '[Manager]`, `syntax error: unterminated quoted string`; new: whole, no error | 4 min each |
   | `install debian13-sun4u --vmid 9913 --check --gateway 10.0.2.2 --dns <a resolver>` (the PVE test container, `vmbr0` NATed out by hand) | passed; the installed disk has `/etc/systemd/system.conf.d/wsh-lab-tcg.conf` with both timeouts | 177.9 min (install 9972 s, first boot 359 s, check 328 s) |
 
-**In the matrix:** `matrix_skip` like Tribblix: neither the weekly install matrix (240 minutes) nor the
+**In the matrix:** `matrix_skip` like Tribblix: neither the weekly install matrix nor the
 monthly `--reinstall all` (720 minutes) installs it; it is installed on request (`pve_matrix.py install
 --reinstall debian13-sun4u`, which also needs the apt cache, `matrix_needs`), and otherwise the stored
 disk `install-debian13-sun4u.raw` (in `--disks`) is boot-tested, without any network.
