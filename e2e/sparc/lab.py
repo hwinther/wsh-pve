@@ -460,6 +460,30 @@ class Machine:
         """Press one key or a chord, e.g. fb_key("stop", "a") for Stop-A."""
         self.qmp.cmd("send-key", keys=[{"type": "qcode", "data": k} for k in qcodes], **{"hold-time": 100})
 
+    # --- the pointer (mcp_server.py's mouse tool) ------------------------------------------------------
+
+    def mice(self):
+        """The guest's pointing devices (QMP query-mice): [{"name", "index", "current", "absolute"}, ...].
+        The Sun mouse on the ESCC is relative; a USB tablet (PVE `tablet: 1`) is absolute."""
+        return self.qmp.cmd("query-mice") or []
+
+    def pointer(self, events):
+        """One batch of pointer events (QMP input-send-event), which QEMU syncs once at the end: one motion
+        or button change for the guest. Events: ["rel", "x"|"y", delta], ["abs", "x"|"y", 0-32767] or
+        ["btn", "left"|"middle"|"right", down]. A relative device gets one packet per batch, and the Sun
+        mouse clips each packet to +-127, so a long move is many small batches."""
+        out = []
+        for kind, what, value in events:
+            if kind in ("rel", "abs") and what in ("x", "y") and isinstance(value, int):
+                if kind == "abs" and not 0 <= value <= 0x7fff:
+                    raise ValueError(f"absolute {what} {value} outside 0-32767")
+                out.append({"type": kind, "data": {"axis": what, "value": value}})
+            elif kind == "btn" and what in ("left", "middle", "right") and isinstance(value, bool):
+                out.append({"type": "btn", "data": {"down": value, "button": what}})
+            else:
+                raise ValueError(f"not a pointer event: {[kind, what, value]!r}")
+        self.qmp.cmd("input-send-event", events=out)
+
     # --- the VGA text screen (x86 guests; vgatext.py) ------------------------------------------------
 
     def pmem(self, address, size):
