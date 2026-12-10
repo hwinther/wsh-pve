@@ -36,6 +36,8 @@ SS20PROM = {"MACHINE": "SS-20", "BIOS": "ss20_v2.25_rom", "CPU": "TI-SuperSparc-
 CD26, CD251 = "solaris_2.6_598_sparc.iso", "solaris_2.5.1_1197.iso"
 SOLARIS_IDLE = {"TRACE": "sparc_solaris_idle_match", "CPU_BELOW": "10"}
 SOLARIS_SMP_IDLE = {"TRACE": "sparc_solaris_idle_mp_match", "CPU_BELOW": "20"}
+REDHAT_IDLE = {"PROMPT": "login:", "PASSWORD": "wshlab"}
+LINUX_IDLE = {"TRACE": "sparc_linux_idle_match", "TRACE_EXPECT": "Linux 2.2 idle loop", "CPU_BELOW": "10"}
 # The sparc32 profiles (submodules/SPARC.md, "Supported profiles") and the 2.6 disk installed on each
 DISPLAY_PROFILES = [("openbios-ss5", {}), ("ss5bin-ss5", {"BIOS": "ss5.bin"}),
                     ("openbios-ss10", {"MACHINE": "SS-10"}), ("openbios-ss20", {"MACHINE": "SS-20"}),
@@ -178,6 +180,11 @@ MATRICES = {
         # NetBSD 11.1's apc driver writes register 0 only, as before the APC got its 16 bytes
         ("netbsd111-idle-ss5", "idle.py", NETBSD111, None,
          {"PROMPT": "login:", "CHECK": "dmesg | grep apc", "CHECK_EXPECT": "apc0 at", "CPU_BELOW": "10"}),
+        # Red Hat 6.2 (Linux 2.2.14, no APC driver): halted in sys_idle() by the linux-idle machine
+        # option (on by default, pve-qemu wsh/0215-0217), the stored disk of the install target
+        ("redhat62-idle-ss5", "idle.py", "install-redhat62-ss5.raw", None, {**REDHAT_IDLE, **LINUX_IDLE}),
+        ("redhat62-noidle-spins-ss5", "idle.py", "install-redhat62-ss5.raw", None,
+         {**REDHAT_IDLE, "MACHINE": "SS-5,linux-idle=off", "CPU_ABOVE": "80"}),
     ],
     # Stop-A (L1-A) on running guests (stop-a.py, two rounds each): QEMU stays up, the guest stops at
     # the firmware prompt and `go` resumes it; `boot` there resets and boots again. Needs
@@ -388,7 +395,8 @@ LEMU_SUN4M_BOOTS = [
 ]
 # Solaris 2.6 also halted in its idle loop by solaris-idle (on by default) and spinning with it off,
 # NetBSD 11.1 (idles through the APC: no option, so no -noidle case; its idle case is also its boot
-# and login) and Red Hat 6.2 (no idle halt for Linux on sun4m: the boot only)
+# and login) and Red Hat 6.2 (the boot only: LEMU has no idle halt for Linux 2.2 on sun4m, which
+# wsh-pve's pve-qemu wsh/0215-0217 add as the linux-idle option)
 MATRICES["lemu-sun4m"] = [
     LEMU_SUN4M_BOOTS[0],
     ("sol26-ss5-idle", "idle.py", "install-sol26-ss5.raw", None,

@@ -70,10 +70,10 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index bc240a0..d7e8bf4 100644
+index bc240a0..8109a2b 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
-@@ -73,3 +73,169 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
+@@ -73,3 +73,172 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
  pve/0060-PVE-backup-vma-reader-fix-verbose-restore-of-disks-b.patch
  pve/0061-PVE-backup-vma-reader-keep-vmstate-data-at-its-offse.patch
  pve/0062-PVE-backup-pbs-process-chunks-in-parallel.patch
@@ -243,6 +243,9 @@ index bc240a0..d7e8bf4 100644
 +wsh/0212-tests-qtest-test-SunOS-s-abort-of-a-paused-CS4231-pl.patch
 +wsh/0213-hw-audio-cs4231-stop-the-APC-with-EI-when-a-buffer-c.patch
 +wsh/0214-tests-qtest-test-a-CS4231-DMA-error.patch
++wsh/0215-target-sparc-halt-the-CPU-in-the-Linux-2.2-idle-loop.patch
++wsh/0216-hw-sparc-sun4m-add-the-linux-idle-option-on-by-defau.patch
++wsh/0217-tests-qtest-test-the-Linux-2.2-idle-halt-on-sun4m.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -31615,6 +31618,944 @@ index 0000000..e887b5c
 + 
 +     return g_test_run();
 + }
+diff --git a/debian/patches/wsh/0215-target-sparc-halt-the-CPU-in-the-Linux-2.2-idle-loop.patch b/debian/patches/wsh/0215-target-sparc-halt-the-CPU-in-the-Linux-2.2-idle-loop.patch
+new file mode 100644
+index 0000000..3cc9397
+--- /dev/null
++++ b/debian/patches/wsh/0215-target-sparc-halt-the-CPU-in-the-Linux-2.2-idle-loop.patch
+@@ -0,0 +1,537 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] target/sparc: halt the CPU in the Linux 2.2 idle loop on
++ sun4m
++
++Linux 2.2 has no APC driver on sun4m, so with one CPU its idle task
++spins in sys_idle(): check_pgt_cache(), schedule(), and again, at
++PIL 0. QEMU then keeps a host core busy while the guest idles (Red Hat
++6.2, kernel 2.2.14).
++
++The translator recognises the call of schedule() in that loop by the
++words around it: call, nop, call, nop, a backward ba, and an
++ld [%r + imm], %o0 in its delay slot, with cmp %o0, 1 / bne to the
++first call / nop at the branch's target (the sun4c test at the top of
++the loop; up to a page back, read outside the TB as kernel text). It
++then reads the start of schedule() (the call's target) and needs save,
++the tq_scheduler test as its first statement and the bh_mask/bh_active
++test after it, and takes the three addresses from them. If schedule()
++doesn't match, it traces sparc_linux_idle_unknown and leaves the loop
++alone.
++
++At the call the helper halts the CPU until the next interrupt when
++PSR.ET is set, PIL is 0, no hard interrupt is pending, the current
++task's (%g6) need_resched (offset 20) is 0, tq_scheduler is empty and
++bh_active & bh_mask is 0, after the loop has spun for 100 us. With one
++CPU only an interrupt makes new work: a woken task sets the idle
++task's need_resched through reschedule_idle(), and bottom halves and
++the task queue are checked here; at worst the CPU sleeps until the
++next clock tick.
++
++Red Hat 6.2's SMP kernel has another loop and is not matched.
++
++Tested: qtest sun4m-linux-idle-test (next patches); Red Hat 6.2 on an
++SS-5 at the login prompt: 3.1% of a host core, 96.5% with
++linux-idle=off, guest clock kept time; the match traced with the
++addresses of tq_scheduler, bh_mask and bh_active from System.map.
++
++Forwarded: no
++---
++ target/sparc/cpu.h        |   9 ++
++ target/sparc/helper.h     |   1 +
++ target/sparc/linux_idle.c | 271 ++++++++++++++++++++++++++++++++++++++
++ target/sparc/meson.build  |   1 +
++ target/sparc/trace-events |   5 +
++ target/sparc/translate.c  | 110 ++++++++++++++++
++ 6 files changed, 397 insertions(+)
++ create mode 100644 target/sparc/linux_idle.c
++
++diff --git a/target/sparc/cpu.h b/target/sparc/cpu.h
++index 3a500dfc..8396b493 100644
++--- a/target/sparc/cpu.h
+++++ b/target/sparc/cpu.h
++@@ -579,6 +579,10 @@ struct CPUArchState {
++     uint32_t *solaris_idle_nr;    /* host address of disp_nrunnable */
++     target_ulong solaris_idle_va; /* its address in the kernel */
++     QEMUTimer *solaris_idle_timer;
+++    /* Halt in the idle loop of Linux 2.2, see linux_idle.c */
+++    bool linux_idle;
+++    int64_t linux_idle_since;   /* when the loop first found no work */
+++    int64_t linux_idle_last;    /* when the loop last found no work */
++ #endif
++     float_status fp_status;
++ #if defined(TARGET_SPARC64)
++@@ -727,6 +731,11 @@ void cpu_put_psr_raw(CPUSPARCState *env1, target_ulong val);
++ void sparc_solaris_idle_mp_leave(CPUSPARCState *env);
++ void sparc_solaris_idle_mp_poke(CPUSPARCState *env);
++ void sparc_solaris_idle_mp_reset(CPUSPARCState *env);
+++/* linux_idle.c */
+++bool sparc_linux_idle_code(CPUSPARCState *env, target_ulong addr,
+++                           uint32_t *insn);
+++bool sparc_linux_idle_schedule(CPUSPARCState *env, target_ulong addr,
+++                               target_ulong *vars);
++ #endif
++ #ifdef TARGET_SPARC64
++ void cpu_change_pstate(CPUSPARCState *env1, uint32_t new_pstate);
++diff --git a/target/sparc/helper.h b/target/sparc/helper.h
++index 4440cf1a..2c575acc 100644
++--- a/target/sparc/helper.h
+++++ b/target/sparc/helper.h
++@@ -8,6 +8,7 @@ DEF_HELPER_1(power_down, void, env)
++ DEF_HELPER_5(sunos_idle, void, env, tl, tl, tl, tl)
++ DEF_HELPER_3(solaris_idle, void, env, tl, tl)
++ DEF_HELPER_3(solaris_idle_mp, void, env, tl, tl)
+++DEF_HELPER_6(linux_idle, void, env, tl, tl, tl, tl, tl)
++ #endif
++ #else
++ DEF_HELPER_FLAGS_2(wrpil, TCG_CALL_NO_RWG, void, env, tl)
++diff --git a/target/sparc/linux_idle.c b/target/sparc/linux_idle.c
++new file mode 100644
++index 00000000..f16ac971
++--- /dev/null
+++++ b/target/sparc/linux_idle.c
++@@ -0,0 +1,271 @@
+++/*
+++ * Linux 2.2 on sun4m: halt the CPU in the idle loop
+++ *
+++ * Copyright (c) 2026 Hans Christian Winther-Sorensen <hc@wsh.no>
+++ *
+++ * SPDX-License-Identifier: GPL-2.0-or-later
+++ */
+++
+++/*
+++ * Linux 2.2 never halts a sun4m CPU: it has no driver for the APC power
+++ * management register (apc_swift_idle() came with 2.4). With one CPU its
+++ * idle task (pid 0) enters sys_idle() through the idle system call and
+++ * stays there, at interrupt level 0:
+++ *
+++ *   for (;;) {
+++ *       if (ARCH_SUN4C_SUN4)
+++ *           ...                              the sun4c fault-rate check
+++ *       check_pgt_cache();
+++ *       schedule();                          <- the translator's hook
+++ *   }
+++ *
+++ * schedule() runs the scheduler task queue (tq_scheduler) and the pending
+++ * bottom halves, then picks a task; with nothing runnable it picks the
+++ * idle task again and returns. So the loop spins and keeps a host core
+++ * busy.
+++ *
+++ * The translator finds the call of schedule() by the words of the loop
+++ * around it (gen_linux_idle() in translate.c; the top of the loop is on
+++ * another page in Red Hat 6.2's kernel), and the addresses of
+++ * tq_scheduler, bh_active and bh_mask by the words at the start of
+++ * schedule() (sparc_linux_idle_schedule() below). At the call it calls
+++ * helper_linux_idle(), which halts the CPU until the next interrupt when
+++ * interrupts are enabled at level 0, none is pending, the idle task's
+++ * need_resched is 0, tq_scheduler is empty and no unmasked bottom half is
+++ * pending: then schedule() would only pick the idle task again.
+++ *
+++ * On a machine with one CPU only an interrupt handler can change that.
+++ * Waking a task (wake_up_process() -> reschedule_idle()) sets the idle
+++ * task's need_resched, as any task is better than the idle task, and
+++ * nothing clears it before the next schedule(). Bottom halves marked by
+++ * an interrupt run on the way back from it (ret_trap_entry); one marked
+++ * while they run waits in bh_active for schedule() or the next interrupt,
+++ * so the helper looks at it. The board turns this on only for one CPU.
+++ *
+++ * The CPU goes on at the call after the interrupt (the clock ticks at
+++ * 100 Hz), so schedule() runs, and with it everything the interrupt left.
+++ *
+++ * As in sunos_idle.c, the loop spins on for 100 us before the first halt,
+++ * as a disk request often completes that soon.
+++ */
+++
+++#include "qemu/osdep.h"
+++#include "qemu/timer.h"
+++#include "hw/core/cpu.h"
+++#include "cpu.h"
+++#include "accel/tcg/cpu-loop.h"
+++#include "exec/cpu-common.h"
+++#include "exec/helper-proto.h"
+++#include "qemu/rcu.h"
+++#include "system/memory.h"
+++#include "trace.h"
+++
+++/*
+++ * Spin on for this long after the loop first found no work. A round that
+++ * comes more than LINUX_IDLE_GAP_NS after the one before means that the
+++ * guest left the loop between them.
+++ */
+++#define LINUX_IDLE_POLL_NS  (100 * SCALE_US)
+++#define LINUX_IDLE_GAP_NS   (20 * SCALE_US)
+++
+++/*
+++ * need_resched is the sixth word of Linux 2.2's task_struct (the first
+++ * words are "hardcoded - don't touch" in <linux/sched.h>; the sparc trap
+++ * return code loads it at this offset), and %g6 holds the current task.
+++ */
+++#define LINUX_NEED_RESCHED  20
+++
+++static bool linux_idle_polled(CPUSPARCState *env)
+++{
+++    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+++
+++    if (now - env->linux_idle_last > LINUX_IDLE_GAP_NS) {
+++        env->linux_idle_since = now;
+++    }
+++    env->linux_idle_last = now;
+++    return now - env->linux_idle_since >= LINUX_IDLE_POLL_NS;
+++}
+++
+++/*
+++ * Read a 4-byte word of the kernel at addr, an instruction (code) or data;
+++ * false if it is not in RAM or ROM. A page table walk without side effects:
+++ * the TLB and the MMU's fault registers are left alone.
+++ */
+++static bool linux_idle_ldl(CPUSPARCState *env, target_ulong addr, bool code,
+++                           uint32_t *val)
+++{
+++    CPUState *cs = env_cpu(env);
+++    MemoryRegion *mr;
+++    hwaddr pa, xlat, len = 4;
+++
+++    if (addr & 3) {
+++        return false;
+++    }
+++    if (code || (env->mmuregs[0] & MMU_E)) {
+++        /*
+++         * This tries an instruction fetch first, which boot mode takes
+++         * from the PROM, as the CPU fetches code there
+++         */
+++        pa = sparc_cpu_get_phys_addr_debug(cs, addr);
+++        if (pa == -1) {
+++            return false;
+++        }
+++    } else {
+++        /* MMU off: data addresses are physical */
+++        pa = addr;
+++    }
+++    RCU_READ_LOCK_GUARD();
+++    mr = address_space_translate(cs->as, pa, &xlat, &len, false,
+++                                 MEMTXATTRS_UNSPECIFIED);
+++    if (!memory_region_is_ram(mr) || memory_region_is_ram_device(mr) ||
+++        len < 4) {
+++        return false;
+++    }
+++    *val = ldl_be_p(qemu_map_ram_ptr(mr->ram_block, xlat));
+++    return true;
+++}
+++
+++/* An instruction of the kernel, for the translator; false if not in RAM/ROM */
+++bool sparc_linux_idle_code(CPUSPARCState *env, target_ulong addr,
+++                           uint32_t *insn)
+++{
+++    return linux_idle_ldl(env, addr, true, insn);
+++}
+++
+++/*
+++ * The start of Linux 2.2's schedule() on sparc32, as gcc lays it out in Red
+++ * Hat 6.2's 2.2.14 kernels:
+++ *
+++ *        save  %sp, -frame, %sp
+++ *        sethi %hi(tq_scheduler), %a
+++ *        ld    [%a + lo], %x
+++ *        cmp   %x, 0                    if (tq_scheduler)
+++ *        bne   ...                          goto handle_tq_scheduler;
+++ *        ...                            the in_interrupt() check
+++ *        sethi %hi(bh_mask), %b
+++ *        sethi %hi(bh_active), %c
+++ *        ld    [%b + lo], %y
+++ *        ld    [%c + lo], %z
+++ *        andcc %y, %z, %g0              if (bh_mask & bh_active)
+++ *        bne   ...                          goto handle_bh;
+++ *
+++ * The bottom half test comes within the first LINUX_SCHED_WORDS words.
+++ * Registers, offsets and addresses are left out of the match, the code
+++ * checks that the words use the registers consistently. Which of the two
+++ * bottom half words is bh_mask does not matter for the test.
+++ */
+++#define LINUX_SCHED_WORDS   32
+++
+++#define INSN_RD(w)      extract32(w, 25, 5)
+++#define INSN_RS1(w)     extract32(w, 14, 5)
+++#define INSN_RS2(w)     extract32(w, 0, 5)
+++#define INSN_SIMM13(w)  sextract32(w, 0, 13)
+++/* save %sp, simm13, %sp */
+++#define IS_SAVE_SP(w)   (((w) & 0xffffe000) == 0x9de3a000)
+++/* sethi %hi(x), %rd, not a nop */
+++#define IS_SETHI(w)     (((w) & 0xc1c00000) == 0x01000000 && INSN_RD(w))
+++/* ld [%rs1 + simm13], %rd */
+++#define IS_LD_IMM(w)    (((w) & 0xc1f82000) == 0xc0002000)
+++/* cmp %rs1, 0 */
+++#define IS_CMP0(w)      (((w) & 0xfff83fff) == 0x80a02000)
+++/* andcc %rs1, %rs2, %g0 */
+++#define IS_ANDCC_G0(w)  (((w) & 0xfff83fe0) == 0x80880000)
+++/* bne disp22 */
+++#define IS_BNE(w)       (((w) & 0xffc00000) == 0x12800000)
+++
+++/* The address that sethi %hi(x), %r and ld [%r + lo] make */
+++static target_ulong linux_sched_addr(uint32_t sethi, uint32_t ld)
+++{
+++    return (extract32(sethi, 0, 22) << 10) + INSN_SIMM13(ld);
+++}
+++
+++/*
+++ * Recognise the start of schedule() at addr and take the addresses of
+++ * tq_scheduler and of the two bottom half words from it: vars[0] to [2].
+++ */
+++bool sparc_linux_idle_schedule(CPUSPARCState *env, target_ulong addr,
+++                               target_ulong *vars)
+++{
+++    uint32_t w[LINUX_SCHED_WORDS];
+++    int i;
+++
+++    for (i = 0; i < LINUX_SCHED_WORDS; i++) {
+++        if (!linux_idle_ldl(env, addr + 4 * i, true, &w[i])) {
+++            return false;
+++        }
+++    }
+++
+++    /* save; sethi %hi(tq_scheduler), %a; ld [%a + lo], %x; cmp %x, 0; bne */
+++    if (!IS_SAVE_SP(w[0]) || !IS_SETHI(w[1]) || !IS_LD_IMM(w[2]) ||
+++        INSN_RS1(w[2]) != INSN_RD(w[1]) || !IS_CMP0(w[3]) ||
+++        INSN_RS1(w[3]) != INSN_RD(w[2]) || !IS_BNE(w[4])) {
+++        return false;
+++    }
+++    vars[0] = linux_sched_addr(w[1], w[2]);
+++
+++    /* sethi %b; sethi %c; ld [%b or %c], %y; ld [the other], %z; andcc; bne */
+++    for (i = 5; i + 5 < LINUX_SCHED_WORDS; i++) {
+++        uint32_t s1 = w[i], s2 = w[i + 1], l1 = w[i + 2], l2 = w[i + 3];
+++        uint32_t a = w[i + 4];
+++        int b = INSN_RD(s1), c = INSN_RD(s2);
+++
+++        if (!IS_SETHI(s1) || !IS_SETHI(s2) || b == c ||
+++            !IS_LD_IMM(l1) || !IS_LD_IMM(l2) ||
+++            !IS_ANDCC_G0(a) || !IS_BNE(w[i + 5])) {
+++            continue;
+++        }
+++        /* The loads use one base each, and the andcc tests what they loaded */
+++        if (!((INSN_RS1(l1) == b && INSN_RS1(l2) == c) ||
+++              (INSN_RS1(l1) == c && INSN_RS1(l2) == b))) {
+++            continue;
+++        }
+++        if (INSN_RD(l1) == INSN_RD(l2) ||
+++            !((INSN_RS1(a) == INSN_RD(l1) && INSN_RS2(a) == INSN_RD(l2)) ||
+++              (INSN_RS1(a) == INSN_RD(l2) && INSN_RS2(a) == INSN_RD(l1)))) {
+++            continue;
+++        }
+++        /* The first load's base must still be what its sethi made */
+++        if (INSN_RD(l1) == INSN_RS1(l2)) {
+++            continue;
+++        }
+++        vars[1] = linux_sched_addr(INSN_RS1(l1) == b ? s1 : s2, l1);
+++        vars[2] = linux_sched_addr(INSN_RS1(l2) == b ? s1 : s2, l2);
+++        return true;
+++    }
+++    return false;
+++}
+++
+++/*
+++ * Linux is at the call of schedule() in its idle loop. Halt until the next
+++ * interrupt when schedule() has nothing to do, and go on at the call then.
+++ */
+++void HELPER(linux_idle)(CPUSPARCState *env, target_ulong pc,
+++                        target_ulong task, target_ulong tq,
+++                        target_ulong bh1, target_ulong bh2)
+++{
+++    CPUState *cs = env_cpu(env);
+++    uint32_t val, val2;
+++
+++    /* Interrupts are enabled and none is pending */
+++    if (!env->psret || env->psrpil ||
+++        cpu_test_interrupt(cs, CPU_INTERRUPT_HARD)) {
+++        return;
+++    }
+++    /* No task woken, no queued task and no bottom half to run */
+++    if (!linux_idle_ldl(env, task + LINUX_NEED_RESCHED, false, &val) || val ||
+++        !linux_idle_ldl(env, tq, false, &val) || val ||
+++        !linux_idle_ldl(env, bh1, false, &val) ||
+++        !linux_idle_ldl(env, bh2, false, &val2) || (val & val2)) {
+++        return;
+++    }
+++    if (!linux_idle_polled(env)) {
+++        return;
+++    }
+++
+++    trace_sparc_linux_idle(pc);
+++    env->pc = pc;
+++    env->npc = pc + 4;
+++    cs->halted = 1;
+++    cs->exception_index = EXCP_HLT;
+++    cpu_loop_exit(cs);
+++}
++diff --git a/target/sparc/meson.build b/target/sparc/meson.build
++index 598730ff..8355306b 100644
++--- a/target/sparc/meson.build
+++++ b/target/sparc/meson.build
++@@ -22,6 +22,7 @@ sparc_system_ss.add(files(
++ ))
++ sparc_system_ss.add(when: 'TARGET_SPARC', if_true: files('sunos_idle.c'))
++ sparc_system_ss.add(when: 'TARGET_SPARC', if_true: files('solaris_idle.c'))
+++sparc_system_ss.add(when: 'TARGET_SPARC', if_true: files('linux_idle.c'))
++ sparc_system_ss.add(when: 'TARGET_SPARC64', if_true: files('sparc64_idle.c'))
++ 
++ target_arch += {'sparc': sparc_ss}
++diff --git a/target/sparc/trace-events b/target/sparc/trace-events
++index c038477d..b1d36b71 100644
++--- a/target/sparc/trace-events
+++++ b/target/sparc/trace-events
++@@ -28,10 +28,15 @@ sparc_solaris_idle(uint32_t pc) "idle loop halt, go on at 0x%08x"
++ sparc_solaris_idle_mp(int cpu, uint32_t pc) "cpu %d: multiprocessor idle loop halt, go on at 0x%08x"
++ sparc_solaris_idle_mp_wake(int cpu, const char *why) "cpu %d: wake from the idle loop halt (%s)"
++ 
+++# linux_idle.c
+++sparc_linux_idle(uint32_t pc) "idle loop halt, go on at 0x%08x"
+++
++ # sparc64_idle.c
++ sparc64_idle(uint64_t pc) "idle loop halt, go on at 0x%"PRIx64
++ 
++ # translate.c
+++sparc_linux_idle_match(uint32_t pc, uint32_t schedule, uint32_t tq, uint32_t bh1, uint32_t bh2) "Linux 2.2 idle loop: schedule() call at 0x%08x to 0x%08x, tq_scheduler 0x%08x, bottom half words 0x%08x 0x%08x"
+++sparc_linux_idle_unknown(uint32_t pc, uint32_t schedule) "Linux 2.2 idle loop: schedule() call at 0x%08x to 0x%08x, not recognised there: no halt"
++ sparc64_idle_match(const char *kernel, uint64_t pc, int reg, int off, int off2) "%s idle loop: call at 0x%"PRIx64", the word that says there is work at register %d offset %d or at offset %d past the pointer there (-1: not a pointer)"
++ sparc_solaris_idle_mp_match(const char *kernel, uint32_t pc, int reg, int off) "Solaris multiprocessor idle loop (%s): disp_getwork call at 0x%08x, disp_nrunnable at register %d offset %d"
++ sparc_solaris_idle_match(const char *kernel, uint32_t pc, int reg, int off) "Solaris idle loop (%s): idle_cpu call at 0x%08x, disp_nrunnable at register %d offset %d"
++diff --git a/target/sparc/translate.c b/target/sparc/translate.c
++index 7eef12f9..f0f6ee19 100644
++--- a/target/sparc/translate.c
+++++ b/target/sparc/translate.c
++@@ -188,6 +188,7 @@ typedef struct DisasContext {
++     bool sunos_idle;
++     bool solaris_idle;
++     bool solaris_idle_mp;
+++    bool linux_idle;
++ #endif
++ #endif
++ 
++@@ -5780,6 +5781,8 @@ static void sparc_tr_init_disas_context(DisasContextBase *dcbase, CPUState *cs)
++                        !(tb_cflags(dc->base.tb) & CF_SINGLE_STEP);
++     dc->solaris_idle_mp = cpu_env(cs)->solaris_idle_mp && dc->supervisor &&
++                           !(tb_cflags(dc->base.tb) & CF_SINGLE_STEP);
+++    dc->linux_idle = cpu_env(cs)->linux_idle && dc->supervisor &&
+++                     !(tb_cflags(dc->base.tb) & CF_SINGLE_STEP);
++ # endif
++ #endif
++ #ifdef TARGET_SPARC64
++@@ -6172,6 +6175,109 @@ static void gen_solaris_idle_mp(DisasContext *dc, CPUSPARCState *env,
++         return;
++     }
++ }
+++
+++/*
+++ * Linux 2.2 calls schedule() from its idle loop in sys_idle() with one CPU;
+++ * see linux_idle.c. These are the words of that loop from the call of
+++ * check_pgt_cache() to the branch back to its top, and the three at the
+++ * top, as gcc lays them out in Red Hat 6.2's 2.2.14 kernels (the installed
+++ * one, its BOOT kernel and the install CD's):
+++ *
+++ *  top:   cmp   %o0, 1               sparc_cpu_model == sun4c
+++ *         bne   idle
+++ *          nop
+++ *         ...                        the sun4c fault-rate check
+++ *  idle:  call  check_pgt_cache
+++ *          nop
+++ *         call  schedule             <- here (w[LINUX_IDLE_CALL])
+++ *          nop
+++ *         b     top
+++ *          ld   [%r + lo], %o0       sparc_cpu_model again
+++ *
+++ * Addresses and the register of the load are left out. In Red Hat 6.2's
+++ * kernel the top is on the page before the call, so its words are read as
+++ * schedule()'s are, outside the TB (sparc_linux_idle_code()): kernel text
+++ * doesn't change while the kernel runs.
+++ */
+++static const uint32_t linux_idle_loop[][2] = {
+++    { 0x40000000, 0xc0000000 },     /* idle:  call  check_pgt_cache */
+++    { 0x01000000, 0xffffffff },     /*         nop */
+++    { 0x40000000, 0xc0000000 },     /*        call  schedule */
+++    { 0x01000000, 0xffffffff },     /*         nop */
+++    { 0x10a00000, 0xffe00000 },     /*        b     top (backwards) */
+++    { 0xd0002000, 0xfff82000 },     /*         ld   [%r + lo], %o0 */
+++};
+++#define LINUX_IDLE_CALL         2
+++#define LINUX_IDLE_BRANCH       4
+++
+++static const uint32_t linux_idle_top[][2] = {
+++    { 0x80a22001, 0xffffffff },     /* top:   cmp   %o0, 1 */
+++    { 0x12800000, 0xffc00000 },     /*        bne   idle */
+++    { 0x01000000, 0xffffffff },     /*         nop */
+++};
+++
+++/*
+++ * At a call, if it is the call of schedule() in the idle loop of Linux 2.2,
+++ * let helper_linux_idle() halt the CPU
+++ */
+++static void gen_linux_idle(DisasContext *dc, CPUSPARCState *env,
+++                           uint32_t insn)
+++{
+++    enum { LEN = ARRAY_SIZE(linux_idle_loop) };
+++    enum { TOP_LEN = ARRAY_SIZE(linux_idle_top) };
+++    target_ulong start = dc->pc - 4 * LINUX_IDLE_CALL;
+++    target_ulong branch = dc->pc + 4 * (LINUX_IDLE_BRANCH - LINUX_IDLE_CALL);
+++    target_ulong top, schedule, vars[3];
+++    uint32_t w[LEN], t[TOP_LEN];
+++    int i;
+++
+++    /* The call is not in a delay slot */
+++    if (dc->npc != dc->pc + 4) {
+++        return;
+++    }
+++    /* Off RAM, translator_ldl_end() would record these words as code */
+++    if (tb_page_addr0(dc->base.tb) == -1 ||
+++        !translator_is_same_page(&dc->base, start) ||
+++        !translator_is_same_page(&dc->base, start + 4 * (LEN - 1))) {
+++        return;
+++    }
+++    for (i = 0; i < LEN; i++) {
+++        w[i] = i == LINUX_IDLE_CALL ? insn :
+++               translator_ldl_end(env, &dc->base, start + 4 * i, MO_BE);
+++        if ((w[i] & linux_idle_loop[i][1]) != linux_idle_loop[i][0]) {
+++            return;
+++        }
+++    }
+++
+++    /* b top: the top, before the loop's end, says bne to the first call */
+++    top = branch + 4 * sextract32(w[LINUX_IDLE_BRANCH], 0, 22);
+++    if (top >= start || start - top > TARGET_PAGE_SIZE) {
+++        return;
+++    }
+++    for (i = 0; i < TOP_LEN; i++) {
+++        if (!sparc_linux_idle_code(env, top + 4 * i, &t[i]) ||
+++            (t[i] & linux_idle_top[i][1]) != linux_idle_top[i][0]) {
+++            return;
+++        }
+++    }
+++    if (top + 4 + 4 * sextract32(t[1], 0, 22) != start) {
+++        return;
+++    }
+++
+++    /* schedule(): where tq_scheduler and the bottom half words are */
+++    schedule = dc->pc + 4 * sextract32(insn, 0, 30);
+++    if (!sparc_linux_idle_schedule(env, schedule, vars)) {
+++        trace_sparc_linux_idle_unknown(dc->pc, schedule);
+++        return;
+++    }
+++    trace_sparc_linux_idle_match(dc->pc, schedule, vars[0], vars[1], vars[2]);
+++
+++    /* The helper reads the clock */
+++    translator_io_start(&dc->base);
+++    gen_helper_linux_idle(tcg_env, tcg_constant_tl(dc->pc),
+++                          gen_load_gpr(dc, 6), tcg_constant_tl(vars[0]),
+++                          tcg_constant_tl(vars[1]), tcg_constant_tl(vars[2]));
+++}
++ #endif
++ 
++ #if !defined(CONFIG_USER_ONLY) && defined(TARGET_SPARC64)
++@@ -6865,6 +6971,10 @@ static void sparc_tr_translate_insn(DisasContextBase *dcbase, CPUState *cs)
++         dc->solaris_idle_mp) {
++         gen_solaris_idle_mp(dc, cpu_env(cs), insn);
++     }
+++    if ((insn & SOLARIS_CALL_DISP_MASK) == SOLARIS_CALL_DISP &&
+++        dc->linux_idle) {
+++        gen_linux_idle(dc, cpu_env(cs), insn);
+++    }
++ #endif
++ #if !defined(CONFIG_USER_ONLY) && defined(TARGET_SPARC64)
++     /* call disp30, or call %rs1 (jmpl %rs1 + %g0 or + 0, %o7) */
+diff --git a/debian/patches/wsh/0216-hw-sparc-sun4m-add-the-linux-idle-option-on-by-defau.patch b/debian/patches/wsh/0216-hw-sparc-sun4m-add-the-linux-idle-option-on-by-defau.patch
+new file mode 100644
+index 0000000..e8bd991
+--- /dev/null
++++ b/debian/patches/wsh/0216-hw-sparc-sun4m-add-the-linux-idle-option-on-by-defau.patch
+@@ -0,0 +1,60 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] hw/sparc/sun4m: add the linux-idle option, on by default
++
++-M <sun4m machine>,linux-idle=on|off turns the Linux 2.2 idle halt of
++the previous patch on or off. On by default; off with -smp > 1, where
++a halted CPU would need a wake-up from the CPU that makes a task
++runnable.
++
++Tested: qtest sun4m-linux-idle-test (next patch), cases off and smp2.
++
++Forwarded: no
++---
++ hw/sparc/sun4m.c | 20 ++++++++++++++++++++
++ 1 file changed, 20 insertions(+)
++
++diff --git a/hw/sparc/sun4m.c b/hw/sparc/sun4m.c
++index da4a6e73..54eb1fe4 100644
++--- a/hw/sparc/sun4m.c
+++++ b/hw/sparc/sun4m.c
++@@ -1165,6 +1165,19 @@ static void sun4m_set_solaris_smp_idle(Object *obj, bool value, Error **errp)
++     sun4m_solaris_smp_idle = value;
++ }
++ 
+++/* Halt the CPU in the Linux 2.2 idle loop, see target/sparc/linux_idle.c */
+++static bool sun4m_linux_idle = true;
+++
+++static bool sun4m_get_linux_idle(Object *obj, Error **errp)
+++{
+++    return sun4m_linux_idle;
+++}
+++
+++static void sun4m_set_linux_idle(Object *obj, bool value, Error **errp)
+++{
+++    sun4m_linux_idle = value;
+++}
+++
++ /*
++  * On the SS-600MP a CPU store to the SBus that the SBus answers with an error
++  * acknowledge comes back as an M-to-S write error in the IOMMU's AFSR and
++@@ -1410,6 +1423,7 @@ static void sun4m_hw_init(MachineState *machine)
++         SPARC_CPU(cpus[i])->env.sunos_idle = sun4m_sunos_idle && smp_cpus == 1;
++         SPARC_CPU(cpus[i])->env.solaris_idle = sun4m_solaris_idle &&
++                                                smp_cpus == 1;
+++        SPARC_CPU(cpus[i])->env.linux_idle = sun4m_linux_idle && smp_cpus == 1;
++         /* That loop wakes a CPU when another queues work for it */
++         SPARC_CPU(cpus[i])->env.solaris_idle_mp = sun4m_solaris_smp_idle &&
++                                                   smp_cpus > 1;
++@@ -1838,6 +1852,12 @@ static void sun4m_machine_class_init(ObjectClass *oc, const void *data)
++     object_class_property_set_description(oc, "solaris-smp-idle",
++         "Halt idle CPUs of Solaris 2.5.1 to 9 with more than one CPU, "
++         "instead of spinning (default: on)");
+++
+++    object_class_property_add_bool(oc, "linux-idle", sun4m_get_linux_idle,
+++                                   sun4m_set_linux_idle);
+++    object_class_property_set_description(oc, "linux-idle",
+++        "Halt the CPU while Linux 2.2 is idle, instead of spinning "
+++        "(default: on)");
++ }
++ 
++ static void ss5_class_init(ObjectClass *oc, const void *data)
+diff --git a/debian/patches/wsh/0217-tests-qtest-test-the-Linux-2.2-idle-halt-on-sun4m.patch b/debian/patches/wsh/0217-tests-qtest-test-the-Linux-2.2-idle-halt-on-sun4m.patch
+new file mode 100644
+index 0000000..730b01c
+--- /dev/null
++++ b/debian/patches/wsh/0217-tests-qtest-test-the-Linux-2.2-idle-halt-on-sun4m.patch
+@@ -0,0 +1,323 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test the Linux 2.2 idle halt on sun4m
++
++A tiny boot PROM runs a loop laid out as Red Hat 6.2's sys_idle(),
++with a fake check_pgt_cache() that counts rounds in RAM and a fake
++schedule() that starts with the tq_scheduler and bottom-half tests.
++Idle (SS-5, SS-20, and with a pending but masked bottom half), the
++count must stop; it must keep going with linux-idle=off, need_resched
++set, tq_scheduler not empty, an unmasked bottom half pending, at PIL
++15, on an SS-20 with two CPUs, and with the loop's top or schedule()'s
++first test laid out otherwise. With the CPU counter-timer interrupting
++every 1 ms, each tick must wake the CPU and run its handler, and the
++loop must run far fewer rounds than with linux-idle=off. Any trap
++stops the test.
++
++The PROM word at need_resched's RAM address says 1: with the MMU off
++in boot mode an instruction fetch from there would read it, so the
++idle cases also check that the helper reads data from RAM.
++
++Tested: 12/12 pass; sun4m-solaris-idle-test, sun4m-solaris-smp-idle-test
++and sun4m-apc-test still pass.
++
++Forwarded: no
++---
++ tests/qtest/meson.build             |   1 +
++ tests/qtest/sun4m-linux-idle-test.c | 276 ++++++++++++++++++++++++++++
++ 2 files changed, 277 insertions(+)
++ create mode 100644 tests/qtest/sun4m-linux-idle-test.c
++
++diff --git a/tests/qtest/meson.build b/tests/qtest/meson.build
++index 691d1b2d..7f0a8fa4 100644
++--- a/tests/qtest/meson.build
+++++ b/tests/qtest/meson.build
++@@ -207,6 +207,7 @@ qtests_sparc = ['prom-env-test', 'm48t59-test', 'boot-serial-test',
++                 'sun4m-solaris-idle-test', 'sun4m-mmu-nofault-test',
++                 'sun4m-pil-delay-slot-test',
++                 'sun4m-solaris-smp-idle-test',
+++                'sun4m-linux-idle-test',
++                 'sun4m-fsr-rd-test',
++                 'sun4m-cs4231-test',
++                 'sun4m-esp-test',
++diff --git a/tests/qtest/sun4m-linux-idle-test.c b/tests/qtest/sun4m-linux-idle-test.c
++new file mode 100644
++index 00000000..1f9be15e
++--- /dev/null
+++++ b/tests/qtest/sun4m-linux-idle-test.c
++@@ -0,0 +1,276 @@
+++/*
+++ * QTest: halting the CPU in the Linux 2.2 idle loop on sun4m
+++ *
+++ * A boot PROM runs a loop laid out as the idle loop of Linux 2.2's
+++ * sys_idle() (Red Hat 6.2): it calls "check_pgt_cache", which counts the
+++ * rounds in RAM, and "schedule", whose first words test tq_scheduler and
+++ * bh_active & bh_mask as Linux 2.2's do. %g6 points to the task, whose
+++ * need_resched is at offset 20. With interrupts enabled at level 0, none
+++ * pending, need_resched 0, tq_scheduler empty and no unmasked bottom half,
+++ * QEMU halts the CPU at the call of schedule, and as no device interrupts,
+++ * the count stops. It must keep going with linux-idle=off, with
+++ * need_resched set, a task queued, a bottom half pending, at interrupt
+++ * level 15, with two CPUs, and when the loop or schedule is laid out
+++ * otherwise. With the CPU's counter-timer interrupting every millisecond
+++ * (level 14), each tick must wake the CPU, its handler must run and the
+++ * loop must go on, running far fewer rounds than with linux-idle=off.
+++ *
+++ * Copyright (c) 2026 Hans Christian Winther-Sorensen <hc@wsh.no>
+++ *
+++ * SPDX-License-Identifier: GPL-2.0-or-later
+++ */
+++
+++#include "qemu/osdep.h"
+++#include "libqtest.h"
+++#include "qemu/bswap.h"
+++
+++/* RAM: the task, the kernel variables and the test's counters */
+++#define RAM_TASK        0x1000ULL
+++#define RAM_TQ          (RAM_TASK + 0x44)       /* tq_scheduler */
+++#define RAM_BH_ACTIVE   (RAM_TASK + 0x48)
+++#define RAM_BH_MASK     (RAM_TASK + 0x4c)
+++#define RAM_ROUNDS      (RAM_TASK + 0x80)
+++#define RAM_TICKS       (RAM_TASK + 0x84)
+++#define RAM_TRAP        (RAM_TASK + 0x88)
+++#define PROM_WORDS      0x420           /* up to past PROM_DECOY */
+++#define PROM_DECOY      ((RAM_TASK + 20) / 4)   /* need_resched */
+++#define CODE            0x100           /* word index of the code */
+++#define TRAP_TICK       0x1e            /* interrupt level 14 */
+++
+++/* Word indexes in code[] */
+++enum {
+++    TICK_SETUP = 11,
+++    TOP = 24,
+++    IDLE = 28,
+++    CHECK_PGT_CACHE = 34,
+++    SCHEDULE = 40,
+++    SCHED_TQ_BNE = 44,
+++    SCHED_OUT = 53,
+++    TICK = 55,
+++};
+++
+++#define NOP             0x01000000
+++#define CALL(from, to)  (0x40000000 | (((to) - (from)) & 0x3fffffff))
+++#define BR(op, from, to) ((op) | (((to) - (from)) & 0x3fffff))
+++#define BNE             0x12800000
+++#define BE              0x02800000
+++#define BA              0x10800000
+++
+++typedef struct IdleCase {
+++    const char *name;
+++    const char *machine;
+++    uint32_t need_resched;
+++    uint32_t tq;
+++    uint32_t bh_active;
+++    uint32_t bh_mask;
+++    uint32_t psr;
+++    bool tick;          /* a counter-timer interrupt every millisecond */
+++    bool bad_top;       /* the top of the loop doesn't test sparc_cpu_model */
+++    bool bad_schedule;  /* schedule doesn't start with the tq_scheduler test */
+++    bool halts;
+++} IdleCase;
+++
+++/*
+++ * The PROM: a trap table whose entries store their trap type at RAM_TRAP
+++ * and stop, but for the tick, and at 0x400 the loop. It runs from reset:
+++ * MMU off, so instructions come from the PROM and data from RAM.
+++ */
+++static char *write_prom(const IdleCase *c)
+++{
+++    const uint32_t code[] = {
+++        0x0d000004,             /*        sethi %hi(0x1000), %g6   the task */
+++        0x31000004,             /*        sethi %hi(0x1000), %i0 */
+++        0x82102000 | c->need_resched, /*  mov   need_resched, %g1 */
+++        0xc221a014,             /*        st    %g1, [%g6 + 20] */
+++        0x82102000 | c->tq,     /*        mov   tq, %g1 */
+++        0xc2262044,             /*        st    %g1, [%i0 + 0x44] */
+++        0x82102000 | c->bh_active, /*     mov   bh_active, %g1 */
+++        0xc2262048,             /*        st    %g1, [%i0 + 0x48] */
+++        0x82102000 | c->bh_mask, /*       mov   bh_mask, %g1 */
+++        0xc226204c,             /*        st    %g1, [%i0 + 0x4c] */
+++        0x81902000,             /*        wr    %g0, 0, %wim */
+++        /* TICK_SETUP: the tick's 7 words, or nops */
+++        0x051c7840,             /*        sethi %hi(0x71e10000), %g2 */
+++        0x03200000,             /*        sethi %hi(0x80000000), %g1 */
+++        0xc220a008,             /*        st    %g1, [%g2 + 8]  enable */
+++        0x051c7400,             /*        sethi %hi(0x71d00000), %g2 */
+++        0x030003e8,             /*        sethi %hi(0xfa000), %g1 */
+++        0x82106200,             /*        or    %g1, 0x200, %g1  1 ms */
+++        0xc220a000,             /*        st    %g1, [%g2]  CPU 0 limit */
+++        0x81882000 | c->psr,    /*        wr    %g0, psr, %psr */
+++        NOP,
+++        NOP,
+++        NOP,
+++        0x2f000004,             /*        sethi %hi(0x1000), %l7 */
+++        0xd005e040,             /*        ld    [%l7 + 0x40], %o0 */
+++        /* TOP */
+++        c->bad_top ? 0x80a22002 : 0x80a22001, /* cmp %o0, 1 (or 2) */
+++        BR(BNE, TOP + 1, IDLE), /*        bne   idle */
+++        NOP,
+++        NOP,                    /*        the sun4c block */
+++        /* IDLE */
+++        CALL(IDLE, CHECK_PGT_CACHE), /*   call  check_pgt_cache */
+++        NOP,
+++        CALL(IDLE + 2, SCHEDULE), /*      call  schedule  <- the hook */
+++        NOP,
+++        BR(BA, IDLE + 4, TOP),  /*        b     top */
+++        0xd005e040,             /*         ld   [%l7 + 0x40], %o0 */
+++        /* CHECK_PGT_CACHE: count the round */
+++        0x09000004,             /*        sethi %hi(0x1000), %g4 */
+++        0xca012080,             /*        ld    [%g4 + 0x80], %g5 */
+++        0x8a016001,             /*        inc   %g5 */
+++        0xca212080,             /*        st    %g5, [%g4 + 0x80] */
+++        0x81c3e008,             /*        retl */
+++        NOP,
+++        /* SCHEDULE */
+++        0x9de3bf90,             /*        save  %sp, -112, %sp */
+++        0x13000004,             /*        sethi %hi(0x1000), %o1 */
+++        0xd0026044,             /*        ld    [%o1 + 0x44], %o0 */
+++        0x80a22000,             /*        cmp   %o0, 0  tq_scheduler */
+++        BR(c->bad_schedule ? BE : BNE, SCHED_TQ_BNE, SCHED_OUT),
+++        NOP,
+++        0x13000004,             /*        sethi %hi(0x1000), %o1 */
+++        0x15000004,             /*        sethi %hi(0x1000), %o2 */
+++        0xd602604c,             /*        ld    [%o1 + 0x4c], %o3  mask */
+++        0xd002a048,             /*        ld    [%o2 + 0x48], %o0  active */
+++        0x808ac008,             /*        andcc %o3, %o0, %g0 */
+++        BR(BNE, SCHED_TQ_BNE + 7, SCHED_OUT), /* bne out */
+++        NOP,
+++        /* SCHED_OUT */
+++        0x81c7e008,             /*        ret */
+++        0x81e80000,             /*         restore */
+++        /* TICK: count it, read the limit to clear the interrupt, return */
+++        0x27000004,             /*        sethi %hi(0x1000), %l3 */
+++        0xe804e084,             /*        ld    [%l3 + 0x84], %l4 */
+++        0xa8052001,             /*        inc   %l4 */
+++        0xe824e084,             /*        st    %l4, [%l3 + 0x84] */
+++        0x2b1c7400,             /*        sethi %hi(0x71d00000), %l5 */
+++        0xc0056000,             /*        ld    [%l5], %g0 */
+++        0x81c44000,             /*        jmp   %l1 */
+++        0x81cc8000,             /*         rett %l2 */
+++    };
+++    uint32_t be[PROM_WORDS] = { 0 };
+++    char *path = NULL;
+++    int fd, i;
+++
+++    g_assert_cmpint(ARRAY_SIZE(code), ==, TICK + 8);
+++
+++    /* Reset (trap 0): b 0x400 */
+++    be[0] = cpu_to_be32(BA | CODE);
+++    be[1] = cpu_to_be32(NOP);
+++    for (i = 1; i < CODE / 4; i++) {
+++        be[4 * i] = cpu_to_be32(0x03000004);     /* sethi %hi(0x1000), %g1 */
+++        be[4 * i + 1] = cpu_to_be32(0x84102000 | i);    /* mov i, %g2 */
+++        be[4 * i + 2] = cpu_to_be32(0xc4206088); /* st %g2, [%g1 + 0x88] */
+++        be[4 * i + 3] = cpu_to_be32(BA);         /* b . */
+++    }
+++    be[4 * TRAP_TICK] = cpu_to_be32(BR(BA, 4 * TRAP_TICK, CODE + TICK));
+++    be[4 * TRAP_TICK + 1] = cpu_to_be32(NOP);
+++    for (i = 0; i < ARRAY_SIZE(code); i++) {
+++        be[CODE + i] = cpu_to_be32(code[i]);
+++    }
+++    if (!c->tick) {
+++        for (i = TICK_SETUP; i < TICK_SETUP + 7; i++) {
+++            be[CODE + i] = cpu_to_be32(NOP);
+++        }
+++    }
+++    /*
+++     * The PROM word at the RAM address of need_resched says 1. With the
+++     * MMU off in boot mode an instruction fetch from there reads it, a data
+++     * load reads RAM: the idle helper must read RAM, like the kernel. (And
+++     * schedule's words are in the PROM only: it must read code from there.)
+++     */
+++    be[PROM_DECOY] = cpu_to_be32(1);
+++    fd = g_file_open_tmp("sun4m-linux-idle-prom-XXXXXX", &path, NULL);
+++    g_assert_cmpint(fd, >=, 0);
+++    g_assert_cmpint(write(fd, be, sizeof(be)), ==, sizeof(be));
+++    close(fd);
+++    return path;
+++}
+++
+++/* The loop's rounds and the ticks in 300 ms, once it has started */
+++static void run(const IdleCase *c, const char *machine, uint32_t *rounds,
+++                uint32_t *ticks)
+++{
+++    g_autofree char *prom = write_prom(c);
+++    gint64 end = g_get_monotonic_time() + 30 * G_TIME_SPAN_SECOND;
+++    QTestState *qts = qtest_initf("-machine %s -accel tcg -bios %s",
+++                                  machine, prom);
+++    uint32_t r0, k0;
+++
+++    while (qtest_readl(qts, RAM_ROUNDS) == 0) {
+++        g_assert_cmpint(g_get_monotonic_time(), <, end);
+++        g_usleep(1000);
+++    }
+++    g_usleep(300 * 1000);
+++    r0 = qtest_readl(qts, RAM_ROUNDS);
+++    k0 = qtest_readl(qts, RAM_TICKS);
+++    g_usleep(300 * 1000);
+++    *rounds = qtest_readl(qts, RAM_ROUNDS) - r0;
+++    *ticks = qtest_readl(qts, RAM_TICKS) - k0;
+++    g_assert_cmphex(qtest_readl(qts, RAM_TRAP), ==, 0);
+++    qtest_quit(qts);
+++    unlink(prom);
+++    g_test_message("%s: %" PRIu32 " rounds, %" PRIu32 " ticks in 300 ms",
+++                   machine, *rounds, *ticks);
+++}
+++
+++static void test_idle(const void *data)
+++{
+++    const IdleCase *c = data;
+++    uint32_t rounds, ticks, spin, spin_ticks;
+++
+++    run(c, c->machine, &rounds, &ticks);
+++    if (c->tick) {
+++        /*
+++         * ~300 ticks in 300 ms: each wakes the CPU, its handler runs and
+++         * the loop goes on, spinning 100 us before it halts again. Spinning
+++         * all the time, as with linux-idle=off, it runs many more rounds.
+++         */
+++        run(c, "SS-5,linux-idle=off", &spin, &spin_ticks);
+++        g_assert_cmpuint(ticks, >, 50);
+++        g_assert_cmpuint(spin_ticks, >, 50);
+++        g_assert_cmpuint(rounds, >, 0);
+++        g_assert_cmpuint(rounds * 3, <, spin);
+++    } else if (c->halts) {
+++        g_assert_cmpuint(rounds, ==, 0);
+++    } else {
+++        g_assert_cmpuint(rounds, >, 0);
+++    }
+++}
+++
+++#define PSR_S_ET        0xa0
+++#define PSR_S_ET_PIL15  0xfa0
+++
+++int main(int argc, char **argv)
+++{
+++    static const IdleCase cases[] = {
+++        { "idle", "SS-5", 0, 0, 0, 0, PSR_S_ET, .halts = true },
+++        { "idle-ss20", "SS-20", 0, 0, 0, 0, PSR_S_ET, .halts = true },
+++        /* a bottom half pending but masked: nothing to run */
+++        { "bh-masked", "SS-5", 0, 0, 1, 0, PSR_S_ET, .halts = true },
+++        { "off", "SS-5,linux-idle=off", 0, 0, 0, 0, PSR_S_ET },
+++        { "need-resched", "SS-5", 1, 0, 0, 0, PSR_S_ET },
+++        { "tq-scheduler", "SS-5", 0, 0x800, 0, 0, PSR_S_ET },
+++        { "bh", "SS-5", 0, 0, 1, 1, PSR_S_ET },
+++        { "pil15", "SS-5", 0, 0, 0, 0, PSR_S_ET_PIL15 },
+++        { "smp2", "SS-20 -smp 2", 0, 0, 0, 0, PSR_S_ET },
+++        { "other-top", "SS-5", 0, 0, 0, 0, PSR_S_ET, .bad_top = true },
+++        { "other-schedule", "SS-5", 0, 0, 0, 0, PSR_S_ET,
+++          .bad_schedule = true },
+++        { "tick", "SS-5", 0, 0, 0, 0, PSR_S_ET, .tick = true },
+++    };
+++    int i;
+++
+++    g_test_init(&argc, &argv, NULL);
+++
+++    if (qtest_has_accel("tcg")) {
+++        for (i = 0; i < ARRAY_SIZE(cases); i++) {
+++            g_autofree char *name =
+++                g_strdup_printf("sun4m-linux-idle/%s", cases[i].name);
+++            qtest_add_data_func(name, &cases[i], test_idle);
+++        }
+++    }
+++
+++    return g_test_run();
+++}
 diff --git a/debian/pve-qemu-kvm.lintian-overrides b/debian/pve-qemu-kvm.lintian-overrides
 index 6fb5116..799c744 100644
 --- a/debian/pve-qemu-kvm.lintian-overrides
