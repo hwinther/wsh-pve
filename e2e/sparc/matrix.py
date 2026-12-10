@@ -36,7 +36,6 @@ SS20PROM = {"MACHINE": "SS-20", "BIOS": "ss20_v2.25_rom", "CPU": "TI-SuperSparc-
 CD26, CD251 = "solaris_2.6_598_sparc.iso", "solaris_2.5.1_1197.iso"
 SOLARIS_IDLE = {"TRACE": "sparc_solaris_idle_match", "CPU_BELOW": "10"}
 SOLARIS_SMP_IDLE = {"TRACE": "sparc_solaris_idle_mp_match", "CPU_BELOW": "20"}
-REDHAT62 = "install-redhat62-ss5.raw"  # the install target redhat62-ss5 (README: "Red Hat Linux 6.2")
 REDHAT_IDLE = {"PROMPT": "login:", "PASSWORD": "wshlab"}
 LINUX_IDLE = {"TRACE": "sparc_linux_idle_match", "TRACE_EXPECT": "Linux 2.2 idle loop", "CPU_BELOW": "10"}
 # The sparc32 profiles (submodules/SPARC.md, "Supported profiles") and the 2.6 disk installed on each
@@ -183,8 +182,8 @@ MATRICES = {
          {"PROMPT": "login:", "CHECK": "dmesg | grep apc", "CHECK_EXPECT": "apc0 at", "CPU_BELOW": "10"}),
         # Red Hat 6.2 (Linux 2.2.14, no APC driver): halted in sys_idle() by the linux-idle machine
         # option (on by default, pve-qemu wsh/0215-0217), the stored disk of the install target
-        ("redhat62-idle-ss5", "idle.py", REDHAT62, None, {**REDHAT_IDLE, **LINUX_IDLE}),
-        ("redhat62-noidle-spins-ss5", "idle.py", REDHAT62, None,
+        ("redhat62-idle-ss5", "idle.py", "install-redhat62-ss5.raw", None, {**REDHAT_IDLE, **LINUX_IDLE}),
+        ("redhat62-noidle-spins-ss5", "idle.py", "install-redhat62-ss5.raw", None,
          {**REDHAT_IDLE, "MACHINE": "SS-5,linux-idle=off", "CPU_ABOVE": "80"}),
     ],
     # Stop-A (L1-A) on running guests (stop-a.py, two rounds each): QEMU stays up, the guest stops at
