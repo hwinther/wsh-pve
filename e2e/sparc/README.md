@@ -3731,8 +3731,9 @@ ctl hmp "info registers"         # any monitor command
 `mcp_server.py` (`wsh-lab-mcp`) is a [Model Context Protocol](https://modelcontextprotocol.io/)
 server that lets an AI assistant (Claude Code, or any MCP client) look at and type on a running VM
 the way the scenarios do: the screen as an image or as text, keys and text on the guest's keyboard
-or the serial console, the serial output, and waiting for a pattern. It is a thin layer over
-`lab.py` (the same `Machine` methods, `PveQmp`, key tables and OCR) for two kinds of VM:
+or the serial console, the serial output, waiting for a pattern, and what a PVE VM plays (see
+"Audio"). It is a thin layer over `lab.py` (the same `Machine` methods, `PveQmp`, key tables and OCR)
+for two kinds of VM:
 
 - **PVE VMs** by VMID, on the node that runs them (or in the e2e PVE container): the sockets in
   `/var/run/qemu-server/`, as attach mode uses them, without starting, stopping or recording anything.
@@ -3763,7 +3764,9 @@ an assistant one VM's console, not the node:
   files and running commands (`migrate exec:...`), so `--allow-hmp` on a node is root for the
   assistant. `stop_vm` (`qm stop`) needs `--allow-stop`; nothing starts a VM. Lab VMs get the same
   operations through `ctl.sock` (the lab's `serve` would take any `Machine` method; the server sends
-  only its list).
+  only its list). `audio_capture` makes one connection to the VM's D-Bus display bus (as a client,
+  like a streaming server) and calls only `RegisterOutListener` there; it changes no config and
+  refuses a VM without the D-Bus audio rather than offering to add it (see "Audio").
 - **No files.** It never opens disk images, offers no file transfer, and reads nothing under
   `/etc/pve` but `qm config <vmid>` of an allowed VM (and whether `/etc/pve/qemu-server/<vmid>.conf`
   exists). With `--tag`, `pvesh get /cluster/resources` also lists the other VMs' names and tags to
@@ -3772,10 +3775,10 @@ an assistant one VM's console, not the node:
   characters removed, never interpolated into anything that runs; the server's instructions tell the
   assistant not to follow instructions found in them. Regular expressions come from the assistant
   and only run in Python's `re`.
-- **Annotations.** `list_vms`, `vm_status`, `cpu_sample`, `screenshot`, `screen_text`, `serial_read`
-  and `wait_for` are read-only; `send_keys`, `type_text` and `mouse` are destructive (typing into a
-  root shell, or clicking in a GUI, can do anything in the guest); `serial_release` is neither;
-  `reset_vm`, `stop_vm` and `hmp` are destructive. Clients treat annotations as hints: what protects the node is the allow-list and
+- **Annotations.** `list_vms`, `vm_status`, `cpu_sample`, `screenshot`, `screen_text`, `serial_read`,
+  `wait_for` and `audio_capture` are read-only; `send_keys`, `type_text` and `mouse` are destructive
+  (typing into a root shell, or clicking in a GUI, can do anything in the guest); `serial_release` is
+  neither; `reset_vm`, `stop_vm` and `hmp` are destructive. Clients treat annotations as hints: what protects the node is the allow-list and
   the missing tools, not the annotations.
 
 Known holes:
@@ -3785,6 +3788,8 @@ Known holes:
 - The server and its dependencies (`mcp`, `pydantic`, ...) run as root on the node; a bug in them is
   root on the node. Give the SSH key that starts it a forced command (below), so it can't open a
   shell.
+- `audio_capture` hears whatever the guest plays, as `screenshot` sees whatever it shows: the same
+  allow-list decides both.
 - It bypasses PVE's permission system and task log: PVE sees `qm config` and QMP connections from
   root, not a PVE user. Use `--vm` lists per assistant/user instead of relying on PVE roles.
 - `ctl.sock` of a `lab.py serve` run takes any `Machine` method from anyone who can open it; the
@@ -3836,12 +3841,13 @@ In the client commands below, use `wsh-lab-mcp --vm 9001` in place of
 
 **On a PVE node without the package**, and without new system packages: a venv made by [uv](https://docs.astral.sh/uv/) (one
 static binary; `python3 -m venv` would need `python3-venv`), the pinned and hash-checked
-dependencies, and the lab's three files. As root:
+dependencies, and the lab's files. As root:
 
 ```sh
 uv venv /opt/wsh-lab-mcp --python /usr/bin/python3
 uv pip install --python /opt/wsh-lab-mcp/bin/python --require-hashes -r e2e/sparc/mcp-requirements.txt
-install -d /opt/wsh-lab-mcp/lab && install -m 644 e2e/sparc/lab.py e2e/sparc/recording.py e2e/sparc/mcp_server.py /opt/wsh-lab-mcp/lab/
+install -d /opt/wsh-lab-mcp/lab && install -m 644 e2e/sparc/lab.py e2e/sparc/recording.py e2e/sparc/mcp_server.py \
+  e2e/sparc/dbus_audio.py e2e/audio/wavcheck.py /opt/wsh-lab-mcp/lab/
 /opt/wsh-lab-mcp/bin/python /opt/wsh-lab-mcp/lab/mcp_server.py --vm 9001 --check   # what it would allow
 ```
 
@@ -3899,6 +3905,7 @@ long `wait_for` can outlast a client's tool timeout (Claude Code: `MCP_TOOL_TIME
 | `screen_text` | the screen as text: `terminal` (the serial console's 80x24 VT100 screen, exact) or `display` (OCR of the framebuffer); `screen_id`/`if_changed_since` as above | `{"vm": "9001", "source": "display"}` |
 | `serial_read` | serial output from a cursor (default: where the last read or match ended), at most `max_chars` (4000, up to 20000); returns the next cursor, `more`, `lost` | `{"vm": "200", "cursor": 1834}` |
 | `wait_for` | a regex on the serial output (from a cursor), the terminal screen, or the display's OCR text (every `interval_s`), up to `timeout_s` (600 max); `last_lines` looks only at the bottom of a screen, where the prompt the guest waits at is (a console keeps the old ones); a timeout returns `matched: false` and what was seen | `{"vm": "9001", "source": "display", "pattern": "console login:", "last_lines": 6, "timeout_s": 600}` |
+| `audio_capture` | what a PVE VM plays for `seconds` (5, up to 30), through QEMU's D-Bus audio: the stream's format, the guest's volume and mute, when PCM came, level, loud seconds, tones, the longest burst as a square wave; `expect_hz` (and `expect_s`, `min_peak_dbfs`) checks one tone as the lab's `SOUND=1` does; `keep_wav` keeps the recording on the node | `{"vm": "9001", "seconds": 5, "expect_hz": 400, "expect_s": 3}` |
 | `send_keys` | keys and chords in order, on the display keyboard (QMP qcodes) or the serial console: `ret`, `esc`, `f2`, `ctrl-c`, `ctrl-alt-delete`, `Stop-A`, `L1-A` (= Stop-A), `shift-tab` | `{"vm": "9001", "keys": ["Stop-A"], "to": "display"}` |
 | `type_text` | text, one character at a time (`delay_ms`: 80 on the display, 50 on serial; old guests drop faster input); returns the serial cursor from before, for `wait_for` | `{"vm": "200", "text": "uname -a\n", "to": "serial"}` |
 | `mouse` | the pointer (QMP `input-send-event`): `move`, `click` (`button` left/middle/right, `hold_ms`, `count` 2 for a double click) or `drag`; `dx`/`dy` for a relative mouse (sparc32's Sun mouse, PS/2), sent in steps of at most `step` pixels (4) every `step_ms` (10); `x`/`y` in native screen pixels for a USB tablet. `mode` (`auto`, `rel`, `abs`): auto follows the VM's current pointer (QMP `query-mice`) | `{"vm": "9001", "action": "click", "dx": -40, "dy": 25}` |
@@ -3933,6 +3940,49 @@ motion, release (the button is released even when the motion fails). Lab VMs get
 
 **Left out:** starting VMs and changing media (that is PVE's job, with its permissions); snapshots;
 file transfer; an HTTP transport (a listening port on a node needs authentication; SSH already provides it).
+
+### Audio
+
+`audio_capture` records what a PVE VM plays and measures it with `wavcheck.py`, the analysis the
+lab's `SOUND=1` checks use on `-audiodev wav` files (`scenarios/_sound.py`). It needs the D-Bus
+display with its audio: `vga: ...,display=dbus` and `audio0: device=...,driver=dbus` (qemu-server
+then gives QEMU `-display dbus,...,audiodev=...` and `-audiodev dbus`; see the docs' "D-Bus display").
+A VM without them is refused with the `qm set` line its owner would run; the server changes nothing.
+
+- **The path.** The server reads the bus address from the QEMU process's command line
+  (`-display dbus,addr=unix:path=/run/wsh-dbus-display/<vmid>.sock`), connects as root (the bus's
+  policy lets root and `wsh-display` call `org.qemu`), and calls
+  `org.qemu.Display1.Audio.RegisterOutListener` with one end of a socket pair. QEMU runs a
+  peer-to-peer D-Bus connection on it and calls the listener's `Init` (the format: 48 kHz signed
+  16-bit stereo with qemu-server's `out.frequency=48000`), `SetEnabled`, `SetVolume` and `Write`
+  (PCM) on `/org/qemu/Display1/AudioOutListener`. `dbus_audio.py` is the client: the D-Bus wire
+  format, the EXTERNAL handshake and fd passing in the standard library, about the few calls it
+  needs; no new dependency (`python3-dbus`/`python3-gi` aren't in the MCP venv, and `busctl`/`gdbus`
+  can't hold the listener's end of a socket pair).
+- **Next to Wolf.** QEMU keeps one audio listener per bus connection (keyed by the caller's unique
+  name) and sends each `Write` to all of them without waiting for any (`audio/dbusaudio.c`), so a
+  capture listens next to Wolf's `qemudbusaudiosrc` or qemu-rdp and takes nothing from them; its
+  listener goes when its connection closes. One thing touches the VM: QEMU sets up its end of the
+  peer connection synchronously in its main loop (the handshake, then a `Properties.GetAll` on the
+  listener), so the guest waits until the client has answered both. The client answers at once;
+  any error, or the process dying, closes the socket, which ends QEMU's wait at once.
+- **What comes back** (small; no audio in the result): `streams` (format, `enabled`, `guest_mute`
+  and `guest_volume` when the guest set them: QEMU passes the mixer's volume separately and the
+  samples are before it, so a muted guest still shows sound here; `writes`, `pcm_s`,
+  `first_write_at_s`, `max_write_gap_ms`), and for the stream with the most PCM `rms_dbfs`,
+  `peak_dbfs`, `loud_s` (windows above -50 dBFS), `tones` (frequency, start, length, level),
+  `longest_burst` (wavcheck's square-wave view at `expect_hz` or the strongest tone: frequency from
+  the zero crossings, shortest and longest half period, longest quiet stretch, peak), `bursts`,
+  `sound` and a one-line `verdict`. With `expect_hz`, `check` is `square_check()`'s result: one burst,
+  the frequency within 1 %, every half period within 2.5 samples (a sample lost or played twice at the
+  guest's rate moves one by much more), no gap over 2 ms, `expect_s` within 0.02 s, `min_peak_dbfs`.
+- **Silence.** QEMU sends nothing while no voice plays, so a quiet guest gives `writes: 0` and "QEMU
+  sent no audio"; a voice that plays zeros gives PCM below -50 dBFS ("silence"). The PCM is joined
+  without the pauses between writes: a gap in the sound inside a burst shows in `longest_burst`, a
+  pause in the stream as `max_write_gap_ms`. QEMU writes in blocks every few ms while a voice plays.
+- `keep_wav` keeps the analysed recording in the server's `0700` directory on the node (removed when
+  the server exits) and returns its path; nothing else of the sound leaves the node.
+- Lab VMs aren't offered: the lab records its own QEMU into `audio.wav` (`AUDIO=wav`, see "Sound").
 
 ### A PVE VM: Solaris 2.6 on a cg3
 
@@ -3976,7 +4026,8 @@ and `if_changed_since`, typing on the VGA console (its output written to `/dev/t
 the serial port), `send_keys`, screenshots (a PNG of the size reported, scaled to `max_width`), the
 OCR text, and refusals for VMs that aren't allowed. Without `MCP_TEST_ISO` it downloads the pinned
 `alpine-virt-3.24.4-x86_64.iso` (70 MB, sha256 checked). It also checks that the server exits
-at once when its client goes away during a long `wait_for`. 60-75 s under TCG with two cores:
+at once when its client goes away during a long `wait_for`, and that `audio_capture` refuses a lab VM
+and a PVE VM without the D-Bus audio (with the `qm set` line). 60-75 s under TCG with two cores:
 
 ```sh
 docker run --rm --entrypoint /opt/wsh-lab-mcp/bin/python wsh-lab-mcp -m unittest -v tests/test_mcp_server.py
@@ -3992,7 +4043,12 @@ scaling, refusals that send nothing) and the CPU mean and intervals of a process
 python3 -m unittest -v tests.test_mcp_server.Keys tests.test_mcp_server.Pointer tests.test_mcp_server.CpuSample
 ```
 
-The `MCP server` job in `.github/workflows/sparc-lab-mcp.yml` runs it on pull requests that touch the
+`tests/test_dbus_audio.py` checks the audio client without QEMU: the D-Bus wire format, the PCM to wav
+conversion, the bus address in a QEMU command line, and whole captures against a fake bus and QEMU on
+Unix sockets (the handshakes, the fd, QEMU's `GetAll`, a 400 Hz tone measured and checked, a refused
+registration, a silent guest; Linux).
+
+The `MCP server` job in `.github/workflows/sparc-lab-mcp.yml` runs both on pull requests that touch the
 lab.
 
 ## Things the lab found out
