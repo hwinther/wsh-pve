@@ -101,7 +101,7 @@ class Keys(unittest.TestCase):
                               "--check"], capture_output=True, text=True, check=True).stdout
         tools = set(json.loads(out)["tools"])
         self.assertEqual(tools, {"list_vms", "vm_status", "screenshot", "screen_text", "serial_read", "wait_for",
-                                 "send_keys", "type_text", "serial_release"})
+                                 "send_keys", "type_text", "serial_release", "mouse", "cpu_sample"})
         out = subprocess.run([sys.executable, os.path.join(HERE, "mcp_server.py"), "--lab", "x=/nonexistent",
                               "--allow-reset", "--allow-hmp", "--check"], capture_output=True, text=True,
                              check=True).stdout
@@ -112,6 +112,214 @@ class Keys(unittest.TestCase):
         r = subprocess.run([sys.executable, os.path.join(HERE, "mcp_server.py")], capture_output=True, text=True)
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("nothing allowed", r.stderr)
+
+
+SUN_MOUSE = [{"name": "QEMU Sun Mouse", "index": 0, "current": True, "absolute": False}]
+PC_TABLET = [{"name": "QEMU PS/2 Mouse", "index": 0, "current": False, "absolute": False},
+             {"name": "QEMU HID Tablet", "index": 1, "current": True, "absolute": True}]
+
+
+class FakeQmp:
+    """What lab.Machine sends over QMP, recorded; query-mice and query-status answered."""
+
+    def __init__(self, mice):
+        self.mice, self.sent = mice, []
+
+    def cmd(self, name, /, **args):
+        self.sent.append((name, args))
+        return {"query-mice": self.mice, "query-status": {"status": "running"}}.get(name, {})
+
+    def pointer_events(self):
+        return [a["events"] for n, a in self.sent if n == "input-send-event"]
+
+
+class FakeProc:
+    def __init__(self, pid):
+        self.pid = pid
+
+    def poll(self):
+        return None
+
+
+class FakeTarget:
+    """A VM as the tools see it (PveTarget/LabTarget): `call` goes to a real lab.Machine whose QMP is fake."""
+    kind = "pve"
+
+    def __init__(self, mice, screen=(1024, 768), display=True):
+        import lab
+        from PIL import Image
+
+        self.id, self.display, self.work = "9001", display, tempfile.mkdtemp(prefix="mcp-fake-")
+        self.m = lab.Machine.__new__(lab.Machine)
+        self.m.qmp, self.m.proc = FakeQmp(mice), FakeProc(4242)
+        self.png = os.path.join(self.work, "screen.png")
+        Image.new("RGB", screen).save(self.png)
+
+    def call(self, op, *args, **kw):
+        import mcp_server as s
+
+        if op not in s.OPS:
+            raise AssertionError(f"{op} isn't in OPS")
+        return getattr(self.m, op)(*args, **kw)
+
+    def has_display(self):
+        return self.display
+
+    def screendump(self):
+        return self.png
+
+
+def call_tool(target, name, **args):
+    """A tool called through the MCP server's own tool manager (argument validation included), with a fake
+    server whose only VM is `target`. Returns the structured result; a tool error raises ToolError."""
+    from types import SimpleNamespace
+
+    import mcp_server as s
+
+    srv = SimpleNamespace(a=SimpleNamespace(allow_reset=False, allow_stop=False, allow_hmp=False),
+                          target=lambda vm: target)
+    res = asyncio.run(s.build(srv).call_tool(name, args))
+    if getattr(res, "is_error", False):
+        raise s.ToolError(" ".join(getattr(c, "text", "") for c in res.content))
+    return res.structured_content
+
+
+class Pointer(unittest.TestCase):
+    """The mouse tool against fake QMP: the events it sends for a relative Sun mouse and an absolute tablet."""
+
+    def setUp(self):
+        self.addCleanup(lambda: [shutil.rmtree(t.work, ignore_errors=True) for t in getattr(self, "made", [])])
+        self.made = []
+
+    def vm(self, mice, **kw):
+        t = FakeTarget(mice, **kw)
+        self.made.append(t)
+        return t
+
+    def test_rel_steps(self):
+        import mcp_server as s
+
+        self.assertEqual(s.rel_steps(0, 0, 4), [])
+        for dx, dy, step in ((10, -6, 4), (-300, 7, 4), (127, 127, 127), (5, 0, 1)):
+            steps = s.rel_steps(dx, dy, step)
+            self.assertEqual((sum(a for a, _ in steps), sum(b for _, b in steps)), (dx, dy))
+            self.assertTrue(all(abs(a) <= step and abs(b) <= step for a, b in steps))
+
+    def test_abs_value(self):
+        import mcp_server as s
+
+        self.assertEqual(s.abs_value(0, 1024), 15)
+        self.assertEqual(s.abs_value(1023, 1024), 32751)
+        self.assertEqual(s.abs_value(512, 1024), 16399)
+
+    def test_sun_mouse_moves_in_small_relative_steps(self):
+        t = self.vm(SUN_MOUSE)
+        r = call_tool(t, "mouse", vm="9001", dx=10, dy=-6, step_ms=0)
+        self.assertEqual((r["mode"], r["pointer"], r["moved"], r["events"]), ("rel", "QEMU Sun Mouse", [10, -6], 3))
+        evs = t.m.qmp.pointer_events()
+        self.assertEqual(len(evs), 3)  # one input-send-event per step: the Sun mouse clips a packet to +-127
+        self.assertTrue(all(e["type"] == "rel" and abs(e["data"]["value"]) <= 4 for batch in evs for e in batch))
+        self.assertEqual(sum(e["data"]["value"] for b in evs for e in b if e["data"]["axis"] == "x"), 10)
+        self.assertEqual(sum(e["data"]["value"] for b in evs for e in b if e["data"]["axis"] == "y"), -6)
+
+    def test_sun_mouse_click_and_refusals(self):
+        t = self.vm(SUN_MOUSE)
+        r = call_tool(t, "mouse", vm="9001", action="click", button="middle", hold_ms=20)
+        self.assertEqual((r["clicks"], r["button"], r["events"]), (1, "middle", 2))
+        self.assertEqual(t.m.qmp.pointer_events(),
+                         [[{"type": "btn", "data": {"down": True, "button": "middle"}}],
+                          [{"type": "btn", "data": {"down": False, "button": "middle"}}]])
+        import mcp_server as s
+
+        with self.assertRaisesRegex(s.ToolError, "relative"):
+            call_tool(t, "mouse", vm="9001", x=10, y=10)
+        with self.assertRaisesRegex(s.ToolError, "no absolute pointer"):
+            call_tool(t, "mouse", vm="9001", x=10, y=10, mode="abs")
+        with self.assertRaisesRegex(s.ToolError, "needs dx/dy"):
+            call_tool(t, "mouse", vm="9001", action="drag")
+        with self.assertRaises(s.ToolError):  # outside the schema's range
+            call_tool(t, "mouse", vm="9001", dx=5000)
+        self.assertEqual(len(t.m.qmp.pointer_events()), 2)  # the refusals sent nothing
+
+    def test_drag_presses_moves_releases(self):
+        t = self.vm(SUN_MOUSE)
+        r = call_tool(t, "mouse", vm="9001", action="drag", dx=-8, step=4, step_ms=0, hold_ms=10)
+        evs = t.m.qmp.pointer_events()
+        self.assertEqual(r["events"], 4)
+        self.assertEqual(evs[0], [{"type": "btn", "data": {"down": True, "button": "left"}}])
+        self.assertEqual(evs[1:3], [[{"type": "rel", "data": {"axis": "x", "value": -4}}]] * 2)
+        self.assertEqual(evs[3], [{"type": "btn", "data": {"down": False, "button": "left"}}])
+
+    def test_tablet_absolute_double_click(self):
+        t = self.vm(PC_TABLET)
+        r = call_tool(t, "mouse", vm="9001", action="click", x=1023, y=0, button="right", count=2, hold_ms=10)
+        self.assertEqual((r["mode"], r["pointer"], r["at"], r["events"]), ("abs", "QEMU HID Tablet", [1023, 0], 5))
+        evs = t.m.qmp.pointer_events()
+        self.assertEqual(evs[0], [{"type": "abs", "data": {"axis": "x", "value": 32751}},
+                                  {"type": "abs", "data": {"axis": "y", "value": 21}}])
+        self.assertEqual([b[0]["data"]["down"] for b in evs[1:]], [True, False, True, False])
+        import mcp_server as s
+
+        with self.assertRaisesRegex(s.ToolError, "outside the 1024x768"):
+            call_tool(t, "mouse", vm="9001", x=1024, y=0)
+        with self.assertRaisesRegex(s.ToolError, "absolute"):
+            call_tool(t, "mouse", vm="9001", dx=5)
+
+    def test_tablet_vm_can_use_its_relative_mouse(self):
+        t = self.vm(PC_TABLET)
+        r = call_tool(t, "mouse", vm="9001", dx=3, mode="rel")
+        self.assertEqual((r["mode"], r["events"]), ("rel", 1))
+        self.assertEqual(t.m.qmp.pointer_events(), [[{"type": "rel", "data": {"axis": "x", "value": 3}}]])
+
+    def test_no_display_or_no_mouse(self):
+        import mcp_server as s
+
+        with self.assertRaisesRegex(s.ToolError, "no display"):
+            call_tool(self.vm(SUN_MOUSE, display=False), "mouse", vm="9001", dx=1)
+        with self.assertRaisesRegex(s.ToolError, "no pointing device"):
+            call_tool(self.vm([]), "mouse", vm="9001", dx=1)
+
+    def test_machine_pointer_takes_pointer_events_only(self):
+        t = self.vm(SUN_MOUSE)
+        for bad in (["key", "a", True], ["abs", "x", 40000], ["btn", "back", True], ["rel", "z", 1],
+                    ["rel", "x", "1"], ["btn", "left", 1]):
+            with self.assertRaises(ValueError):
+                t.m.pointer([bad])
+        self.assertEqual(t.m.qmp.sent, [])
+        self.assertEqual(t.m.mice(), SUN_MOUSE)
+
+
+class CpuSample(unittest.TestCase):
+    """cpu_sample against a fake QEMU process that uses half a core."""
+
+    def target(self):
+        t = FakeTarget(SUN_MOUSE)
+        self.addCleanup(shutil.rmtree, t.work, True)
+        t0 = time.monotonic()
+        t.m.cpu_seconds = lambda: 0.5 * (time.monotonic() - t0)
+        return t
+
+    def test_mean_and_samples(self):
+        r = call_tool(self.target(), "cpu_sample", vm="9001", seconds=1, samples=4)
+        self.assertEqual((len(r["samples_pct"]), r["interval_s"], r["state"], r["pid"]), (4, 0.25, "running", 4242))
+        self.assertAlmostEqual(r["mean_pct"], 50, delta=5)
+        self.assertTrue(r["min_pct"] <= r["mean_pct"] <= r["max_pct"])
+        self.assertAlmostEqual(r["seconds"], 1, delta=0.3)
+
+    def test_short_intervals_are_merged(self):
+        r = call_tool(self.target(), "cpu_sample", vm="9001", seconds=1, samples=24)
+        self.assertEqual(len(r["samples_pct"]), 4)  # at most one per 0.25 s
+
+    def test_limits_and_restart(self):
+        import mcp_server as s
+
+        t = self.target()
+        with self.assertRaises(s.ToolError):
+            call_tool(t, "cpu_sample", vm="9001", seconds=121)
+        pids = iter([1, 2])
+        t.m.status = lambda sample=0.5: {"running": True, "pid": next(pids), "state": "running"}
+        with self.assertRaisesRegex(s.ToolError, "restarted"):
+            call_tool(t, "cpu_sample", vm="9001", seconds=1, samples=1)
 
 
 class AlpineGuest(unittest.TestCase):

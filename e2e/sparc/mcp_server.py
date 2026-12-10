@@ -45,6 +45,11 @@ VERSION = "0.1.0"
 MAX_TYPE = 2000  # characters per type_text call
 MAX_KEYS = 64  # keys per send_keys call
 MAX_WAIT = 600  # seconds per wait_for call (clients have their own timeouts; call again to wait longer)
+MAX_MOVE = 4096  # pixels of pointer motion per mouse call, per axis
+CLICK_GAP = 0.08  # seconds between the clicks of a double click
+MAX_CPU_WINDOW = 120  # seconds per cpu_sample call
+MAX_CPU_SAMPLES = 24  # intervals reported per cpu_sample call
+MIN_CPU_INTERVAL = 0.25  # seconds: /proc counts CPU time in clock ticks (10 ms), so shorter intervals are noise
 CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")  # what a guest's output may not carry into a result
 KEY_ALIASES = {"control": "ctrl", "ctl": "ctrl", "del": "delete", "enter": "ret", "return": "ret",
                "escape": "esc", "space": "spc", "bksp": "backspace", "pageup": "pgup", "pagedown": "pgdn",
@@ -336,7 +341,7 @@ class PveTarget:
 
 # The Machine methods the tools call, the same for both kinds of VM (lab.py serve would take any).
 OPS = {"screendump", "vga_text", "fb_type", "fb_key", "send", "key", "screen_text", "serial_since", "serial_wait",
-           "serial_cursor", "status", "reset", "hmp", "stop"}
+           "serial_cursor", "status", "reset", "hmp", "stop", "mice", "pointer", "cpu_seconds"}
 
 
 class LabTarget:
@@ -574,6 +579,18 @@ def build(srv):
         st.update({"vm": t.id, "serial": t.info()["serial"]})
         return st
 
+    def cpu_sample(vm: Vm, seconds: Annotated[float, Field(ge=1, le=MAX_CPU_WINDOW, description=(
+                       "the window, s"))] = 10,
+                   samples: Annotated[int, Field(ge=1, le=MAX_CPU_SAMPLES, description=(
+                       "intervals in the window, each reported (fewer when an interval would be under "
+                       f"{MIN_CPU_INTERVAL} s)"))] = 10) -> dict[str, Any]:
+        """Host CPU use of the VM's QEMU process (all its threads, percent of one core: 100 = one host
+        core busy) averaged over a window of up to 120 s, with the use in each interval and its min and
+        max. For idle-loop work: does the guest, or its PROM at a prompt, spin a host core? vm_status
+        samples only half a second. Also returns the run state (a paused VM uses nothing)."""
+        t = srv.target(vm)
+        return {"vm": t.id, **sample_cpu(t, seconds, samples)}
+
     def screenshot(vm: Vm, max_width: MaxWidth = 1024, if_changed_since: SinceId = None) -> CallToolResult:
         """The VM's display (framebuffer, VGA) as a PNG image, via QMP screendump. Returns screen_id, a hash
         of the pixels: pass it as if_changed_since to poll cheaply."""
@@ -667,6 +684,7 @@ def build(srv):
 
     add(list_vms, ro, "List allowed VMs")
     add(vm_status, ro, "VM status")
+    add(cpu_sample, ro, "Sample host CPU use")
     add(screenshot, ro, "Screenshot")
     add(screen_text, ro, "Screen as text")
     add(serial_read, ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=False,
@@ -718,8 +736,45 @@ def build(srv):
         t = srv.target(vm)
         return {"vm": t.id, "released": t.release()}
 
+    def mouse(vm: Vm, action: Annotated[Literal["move", "click", "drag"], Field(description=(
+                  "move: motion only; click: optional motion, then press and release `button` `count` times; "
+                  "drag: press `button`, the motion, release"))] = "move",
+              dx: Annotated[Optional[int], Field(ge=-MAX_MOVE, le=MAX_MOVE, description=(
+                  "relative motion right, screen pixels before any guest scaling (rel mode)"))] = None,
+              dy: Annotated[Optional[int], Field(ge=-MAX_MOVE, le=MAX_MOVE, description=(
+                  "relative motion down (rel mode)"))] = None,
+              x: Annotated[Optional[int], Field(ge=0, le=MAX_MOVE, description=(
+                  "absolute target column in native screen pixels, as screenshot's width/height count them "
+                  "(abs mode)"))] = None,
+              y: Annotated[Optional[int], Field(ge=0, le=MAX_MOVE, description=(
+                  "absolute target row (abs mode)"))] = None,
+              button: Annotated[Literal["left", "middle", "right"], Field(description="for click and drag")] = "left",
+              hold_ms: Annotated[int, Field(ge=10, le=5000, description=(
+                  "click: how long the button stays down; drag: the pause after pressing and before "
+                  "releasing"))] = 100,
+              count: Annotated[int, Field(ge=1, le=3, description="click: 2 for a double click")] = 1,
+              mode: Annotated[Literal["auto", "rel", "abs"], Field(description=(
+                  "auto: what the VM's current pointer is (QMP query-mice): abs for a USB tablet (PVE "
+                  "`tablet: 1`), rel for a mouse (the Sun mouse of a sparc32 VM, PS/2). rel on a VM with a "
+                  "tablet moves its PS/2 mouse instead"))] = "auto",
+              step: Annotated[int, Field(ge=1, le=127, description=(
+                  "rel: the largest motion per event, pixels. Guests accelerate fast motion (X: by 2 above "
+                  "4 pixels per event, by default), so small steps keep dx/dy close to what moves on screen"))] = 4,
+              step_ms: Annotated[int, Field(ge=0, le=1000, description="pause between motion events, ms")] = 10,
+              ) -> dict[str, Any]:
+        """Move the guest's pointer and press its buttons (QMP input-send-event), on PVE and lab VMs. A
+        relative mouse (sparc32's Sun mouse, a PS/2 mouse) takes dx/dy: the guest decides where the
+        pointer ends up (acceleration, its own scaling), so take a screenshot to see it, and move by a
+        large negative dx/dy first to start from a corner. A USB tablet takes x/y, exact. Clicking is
+        input like typing: it can do anything the guest's GUI can."""
+        t = srv.target(vm)
+        if not t.has_display():
+            raise ToolError(f"VM {t.id} has no display (serial console only): no pointer to move")
+        return {"vm": t.id, **run_mouse(t, action, dx, dy, x, y, button, hold_ms, count, mode, step, step_ms)}
+
     add(send_keys, inp, "Send keys")
     add(type_text, inp, "Type text")
+    add(mouse, inp, "Mouse")
     add(serial_release, ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=True,
                                         open_world_hint=False), "Release the serial console")
 
@@ -781,6 +836,147 @@ def send_chord(t, qcodes, hold_ms):
     else:
         t.console().qmp.cmd("send-key", keys=[{"type": "qcode", "data": k} for k in qcodes],
                             **{"hold-time": hold_ms})
+
+
+# --- the pointer --------------------------------------------------------------------------------------
+
+def pointer_mode(t, mode):
+    """("rel" or "abs", the name of the guest's current pointer) for a mouse call. auto follows the current
+    pointer from QMP query-mice: QEMU sends absolute events to a tablet and relative ones to a mouse."""
+    mice = t.call("mice") or []
+    current = next((m for m in mice if m.get("current")), None)
+    name = (current or {}).get("name")
+    if not mice:
+        raise ToolError(f"VM {t.id} has no pointing device (QMP query-mice lists none)")
+    if mode == "auto":
+        return ("abs" if current and current.get("absolute") else "rel"), name
+    if not any(bool(m.get("absolute")) == (mode == "abs") for m in mice):
+        have = ", ".join(f"{m.get('name')} ({'absolute' if m.get('absolute') else 'relative'})" for m in mice)
+        raise ToolError(f"VM {t.id} has no {'absolute' if mode == 'abs' else 'relative'} pointer (it has: {have})")
+    return mode, name
+
+
+def rel_steps(dx, dy, step):
+    """A relative motion as steps of at most `step` pixels per axis, along a straight line."""
+    n = -(-max(abs(dx), abs(dy)) // step)  # ceil
+    out, px, py = [], 0, 0
+    for i in range(1, n + 1):
+        nx, ny = round(dx * i / n), round(dy * i / n)
+        out.append((nx - px, ny - py))
+        px, py = nx, ny
+    return out
+
+
+def abs_value(pixel, size):
+    """A pixel column or row as QEMU's absolute axis value (0-32767 across the screen), at the pixel's
+    centre: QEMU's own VNC server scales the same way (qemu_input_scale_axis)."""
+    return min(0x7fff, (2 * pixel + 1) * 0x7fff // (2 * size))
+
+
+def screen_size(t):
+    from PIL import Image
+
+    with Image.open(t.screendump()) as img:
+        return img.size
+
+
+def run_mouse(t, action, dx, dy, x, y, button, hold_ms, count, mode, step, step_ms):
+    """The mouse tool: check the arguments against the pointer mode, then send the events, one
+    input-send-event per motion step or button change."""
+    mode, name = pointer_mode(t, mode)
+    rel = dx is not None or dy is not None
+    absolute = x is not None or y is not None
+    if rel and absolute:
+        raise ToolError("give dx/dy (relative) or x/y (absolute), not both")
+    if mode == "rel" and absolute:
+        raise ToolError(f"the pointer of VM {t.id} is relative ({name}): move it by dx/dy and look with screenshot "
+                        "(mode='abs' only works with a tablet)")
+    if mode == "abs" and rel:
+        raise ToolError(f"the pointer of VM {t.id} is absolute ({name}): give x/y in screen pixels, or mode='rel' "
+                        "to move its relative mouse instead")
+    if absolute and (x is None or y is None):
+        raise ToolError("give both x and y")
+    if action in ("move", "drag") and not (rel or absolute):
+        raise ToolError(f"{action} needs dx/dy or x/y")
+
+    sent = 0
+
+    def events(evs):
+        nonlocal sent
+        t.call("pointer", evs)
+        sent += 1
+
+    def motion():
+        if rel:
+            for i, (sx, sy) in enumerate(rel_steps(dx or 0, dy or 0, step)):
+                if i:
+                    time.sleep(step_ms / 1000)
+                events([["rel", a, v] for a, v in (("x", sx), ("y", sy)) if v])
+            return
+        w, h = screen_size(t)
+        if x >= w or y >= h:
+            raise ToolError(f"({x}, {y}) is outside the {w}x{h} screen")
+        events([["abs", "x", abs_value(x, w)], ["abs", "y", abs_value(y, h)]])
+
+    def press(down):
+        events([["btn", button, down]])
+
+    if action == "move":
+        motion()
+    elif action == "click":
+        if rel or absolute:
+            motion()
+            time.sleep(0.05)
+        for i in range(count):
+            if i:
+                time.sleep(CLICK_GAP)
+            press(True)
+            time.sleep(hold_ms / 1000)
+            press(False)
+    else:  # drag
+        press(True)
+        time.sleep(hold_ms / 1000)
+        try:
+            motion()
+            time.sleep(hold_ms / 1000)
+        finally:
+            press(False)  # never leave the button down
+    out = {"mode": mode, "pointer": name, "action": action, "events": sent}
+    if rel:
+        out["moved"] = [dx or 0, dy or 0]
+    if absolute:
+        out["at"] = [x, y]
+    if action != "move":
+        out["button"] = button
+    if action == "click":
+        out["clicks"] = count
+    return out
+
+
+# --- host CPU use over a window -----------------------------------------------------------------------
+
+def sample_cpu(t, seconds, samples):
+    """QEMU's host CPU use over `seconds`, in `samples` intervals (Machine.cpu_seconds, utime + stime of all
+    its threads from /proc), percent of one core."""
+    samples = max(1, min(int(samples), int(seconds / MIN_CPU_INTERVAL)))
+    interval = seconds / samples
+    st = t.call("status", 0.1)
+    if not st.get("running"):
+        raise ToolError(f"VM {t.id} is not running")
+    c0 = c_start = t.call("cpu_seconds")
+    w0 = w_start = time.monotonic()
+    pcts = []
+    for i in range(samples):
+        time.sleep(max(0.0, w_start + interval * (i + 1) - time.monotonic()))
+        c, w = t.call("cpu_seconds"), time.monotonic()
+        pcts.append(round(100 * (c - c0) / (w - w0), 1))
+        c0, w0 = c, w
+    end = t.call("status", 0.1)
+    if end.get("pid") != st.get("pid"):
+        raise ToolError(f"VM {t.id}: QEMU was restarted during the window (pid {st.get('pid')} -> {end.get('pid')})")
+    return {"seconds": round(w0 - w_start, 2), "interval_s": round(interval, 3),
+            "mean_pct": round(100 * (c0 - c_start) / (w0 - w_start), 1), "min_pct": min(pcts), "max_pct": max(pcts),
+            "samples_pct": pcts, "state": st.get("state"), "state_after": end.get("state"), "pid": st.get("pid")}
 
 
 def main():

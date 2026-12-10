@@ -21,8 +21,8 @@ instead of repeated by hand.
   QEMU; `pve_matrix.py` creates VMs through the PVE API and runs scenarios against them, inside the
   e2e PVE node with the lab added (`pve.Dockerfile`). See "Attach to a PVE VM".
 - `mcp_server.py` lets an AI assistant see and drive a running VM (a PVE VM or a `lab.py serve`
-  QEMU) through MCP: screen, keys, serial console, waiting for a pattern. Optional, with its own
-  dependencies (`mcp-requirements.txt`, `mcp.Dockerfile`). See "MCP server".
+  QEMU) through MCP: screen, keys, mouse, serial console, waiting for a pattern, host CPU use.
+  Optional, with its own dependencies (`mcp-requirements.txt`, `mcp.Dockerfile`). See "MCP server".
 - `lab.py install <target>` (`install.py`, the catalogue in `targets.py`) installs a named target
   into a new PVE VM on a node: tested profile, media checked by name and sha256, the install driven
   by the scenarios in attach mode, a known root password and a marker file at the end. See "Install
@@ -3754,9 +3754,10 @@ an assistant one VM's console, not the node:
   the allowed VMs. `--vm` is the strict form; `--tag` delegates the decision to whoever may edit a
   VM's tags in PVE (`VM.Config.Options`).
 - **A fixed set of operations.** The QMP commands it sends are `screendump` (into the server's own
-  `0700` temporary directory), `send-key`, `query-status` and, only with `--allow-reset`,
-  `system_reset`. There is no QMP or monitor passthrough unless `--allow-hmp` adds the `hmp` tool,
-  which is annotated destructive: the human monitor can do anything QEMU can, including writing host
+  `0700` temporary directory), `send-key`, `input-send-event` (pointer motion and buttons only:
+  `lab.Machine.pointer` refuses any other event), `query-mice`, `query-status` and, only with
+  `--allow-reset`, `system_reset`. Host CPU use is read from `/proc/<pid>/stat` of the VM's QEMU.
+  There is no QMP or monitor passthrough unless `--allow-hmp` adds the `hmp` tool, which is annotated destructive: the human monitor can do anything QEMU can, including writing host
   files and running commands (`migrate exec:...`), so `--allow-hmp` on a node is root for the
   assistant. `stop_vm` (`qm stop`) needs `--allow-stop`; nothing starts a VM. Lab VMs get the same
   operations through `ctl.sock` (the lab's `serve` would take any `Machine` method; the server sends
@@ -3769,16 +3770,16 @@ an assistant one VM's console, not the node:
   characters removed, never interpolated into anything that runs; the server's instructions tell the
   assistant not to follow instructions found in them. Regular expressions come from the assistant
   and only run in Python's `re`.
-- **Annotations.** `list_vms`, `vm_status`, `screenshot`, `screen_text`, `serial_read` and `wait_for`
-  are read-only; `send_keys` and `type_text` are destructive (typing into a root shell can do
-  anything in the guest); `serial_release` is neither; `reset_vm`, `stop_vm` and `hmp` are
-  destructive. Clients treat annotations as hints: what protects the node is the allow-list and
+- **Annotations.** `list_vms`, `vm_status`, `cpu_sample`, `screenshot`, `screen_text`, `serial_read`
+  and `wait_for` are read-only; `send_keys`, `type_text` and `mouse` are destructive (typing into a
+  root shell, or clicking in a GUI, can do anything in the guest); `serial_release` is neither;
+  `reset_vm`, `stop_vm` and `hmp` are destructive. Clients treat annotations as hints: what protects the node is the allow-list and
   the missing tools, not the annotations.
 
 Known holes:
 
-- The keyboard is full control of the guest, and through it of whatever the guest can reach on the
-  network. Give the assistant a VM you would give a person at its console.
+- The keyboard (and the mouse) is full control of the guest, and through it of whatever the guest
+  can reach on the network. Give the assistant a VM you would give a person at its console.
 - The server and its dependencies (`mcp`, `pydantic`, ...) run as root on the node; a bug in them is
   root on the node. Give the SSH key that starts it a forced command (below), so it can't open a
   shell.
@@ -3891,12 +3892,14 @@ long `wait_for` can outlast a client's tool timeout (Claude Code: `MCP_TOOL_TIME
 | ---- | ------------ | ------- |
 | `list_vms` | the allowed VMs: running, arch, machine, display (`framebuffer`/`serial`), `vga`, serial port and who holds it | `{}` |
 | `vm_status` | QMP run state (`running`, `paused`, ...), host CPU use of the QEMU process over 0.5 s (% of one core), pid, serial state | `{"vm": "9001"}` |
+| `cpu_sample` | host CPU use of the QEMU process averaged over `seconds` (10; 1-120), with each of `samples` intervals (10; at most 24, none shorter than 0.25 s), min, max and the run state: does the guest, or its PROM at a prompt, spin a host core? | `{"vm": "9001", "seconds": 60, "samples": 12}` |
 | `screenshot` | the display as a PNG (QMP `screendump`), scaled to `max_width` (1024; 0 = native), with `screen_id`; `if_changed_since` returns no image when the screen hasn't changed | `{"vm": "9001", "max_width": 800, "if_changed_since": "3fa1c0..."}` |
 | `screen_text` | the screen as text: `terminal` (the serial console's 80x24 VT100 screen, exact) or `display` (OCR of the framebuffer); `screen_id`/`if_changed_since` as above | `{"vm": "9001", "source": "display"}` |
 | `serial_read` | serial output from a cursor (default: where the last read or match ended), at most `max_chars` (4000, up to 20000); returns the next cursor, `more`, `lost` | `{"vm": "200", "cursor": 1834}` |
 | `wait_for` | a regex on the serial output (from a cursor), the terminal screen, or the display's OCR text (every `interval_s`), up to `timeout_s` (600 max); `last_lines` looks only at the bottom of a screen, where the prompt the guest waits at is (a console keeps the old ones); a timeout returns `matched: false` and what was seen | `{"vm": "9001", "source": "display", "pattern": "console login:", "last_lines": 6, "timeout_s": 600}` |
 | `send_keys` | keys and chords in order, on the display keyboard (QMP qcodes) or the serial console: `ret`, `esc`, `f2`, `ctrl-c`, `ctrl-alt-delete`, `Stop-A`, `L1-A` (= Stop-A), `shift-tab` | `{"vm": "9001", "keys": ["Stop-A"], "to": "display"}` |
 | `type_text` | text, one character at a time (`delay_ms`: 80 on the display, 50 on serial; old guests drop faster input); returns the serial cursor from before, for `wait_for` | `{"vm": "200", "text": "uname -a\n", "to": "serial"}` |
+| `mouse` | the pointer (QMP `input-send-event`): `move`, `click` (`button` left/middle/right, `hold_ms`, `count` 2 for a double click) or `drag`; `dx`/`dy` for a relative mouse (sparc32's Sun mouse, PS/2), sent in steps of at most `step` pixels (4) every `step_ms` (10); `x`/`y` in native screen pixels for a USB tablet. `mode` (`auto`, `rel`, `abs`): auto follows the VM's current pointer (QMP `query-mice`) | `{"vm": "9001", "action": "click", "dx": -40, "dy": 25}` |
 | `serial_release` | give the serial socket back to `qm terminal`/the web console | `{"vm": "200"}` |
 | `reset_vm` | QMP `system_reset` (`--allow-reset`) | `{"vm": "9001"}` |
 | `stop_vm` | `qm stop` / QEMU quits (`--allow-stop`) | `{"vm": "9001"}` |
@@ -3913,10 +3916,21 @@ text consoles in a fixed font (OpenBIOS and the Solaris console on cg3/tcx, VGA 
 the usual confusions (OpenBIOS's `0 >` read as `o>`, `System` as `Sustem`, quotes); poor on GUIs (CDE, the
 OpenWindows installer), where the screenshot is the better tool. Match OCR with loose patterns.
 
-**Left out:** the mouse (the lab has no pointer support, and the Sun mouse is relative: positions
-would be guesses; the keyboard drives the PROM, the consoles and the text installer); starting VMs
-and changing media (that is PVE's job, with its permissions); snapshots; file transfer; an HTTP
-transport (a listening port on a node needs authentication; SSH already provides it).
+**The mouse:** `auto` picks the mode from the VM's current pointer in QMP `query-mice`, the device
+QEMU sends pointer events to: a USB tablet (PVE `tablet: 1` on x86) is absolute, so `x`/`y` land
+exactly (scaled to QEMU's 0-32767 axis from the screen size of a screendump, at the pixel's centre,
+as QEMU's VNC server does); anything else, such as the Sun mouse on a sparc32 VM's ESCC or a PS/2
+mouse, is relative. `mode: "rel"` on a VM with a tablet moves its PS/2 mouse instead. A relative
+mouse only moves by `dx`/`dy`: where the pointer ends up is the guest's business (X accelerates
+motion faster than its threshold, 4 pixels per event by default, by 2), so look with `screenshot`,
+and push it into a corner with a large negative move to start from a known place. Each step is its
+own `input-send-event`, because QEMU syncs a batch as one motion and the Sun mouse clips a packet
+to +-127. Buttons go down and up as separate events with `hold_ms` between them; a drag is press,
+motion, release (the button is released even when the motion fails). Lab VMs get the same through
+`Machine.mice` and `Machine.pointer` on `ctl.sock`.
+
+**Left out:** starting VMs and changing media (that is PVE's job, with its permissions); snapshots;
+file transfer; an HTTP transport (a listening port on a node needs authentication; SSH already provides it).
 
 ### A PVE VM: Solaris 2.6 on a cg3
 
@@ -3964,6 +3978,16 @@ at once when its client goes away during a long `wait_for`. 60-75 s under TCG wi
 
 ```sh
 docker run --rm --entrypoint /opt/wsh-lab-mcp/bin/python wsh-lab-mcp -m unittest -v tests/test_mcp_server.py
+```
+
+Its `Pointer` and `CpuSample` classes need no guest: they call `mouse` and `cpu_sample` through the
+server's own tool manager against a `lab.Machine` with a fake QMP, and check the events sent for a
+relative Sun mouse and an absolute tablet (steps of at most `step`, button down and up, axis
+scaling, refusals that send nothing) and the CPU mean and intervals of a process using half a core
+(about 11 s):
+
+```sh
+python3 -m unittest -v tests.test_mcp_server.Keys tests.test_mcp_server.Pointer tests.test_mcp_server.CpuSample
 ```
 
 The `MCP server` job in `.github/workflows/sparc-lab-mcp.yml` runs it on pull requests that touch the
