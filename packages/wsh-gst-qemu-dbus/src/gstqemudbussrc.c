@@ -29,8 +29,13 @@
  * doesn't: it keeps the last picture, connects again (every RECONNECT_INTERVAL_MS) until the VM
  * runs again (qemu-server gives a VM's next run a new bus on the same socket path), registers its
  * listener there and goes on with the new run's picture, renegotiating if its size changed. It
- * also starts while the VM isn't running, and waits for it. Downstream gets no buffer meanwhile
- * (a live compositor after it repeats the last one), so a stream survives a VM restart.
+ * also starts while the VM isn't running, and waits for it, so a stream survives a VM restart.
+ * Downstream gets one buffer meanwhile (a live compositor after it repeats it): the offline
+ * picture (offline-overlay, qemudbusoffline.c), the last buffer dimmed with red text that names
+ * the VM (org.qemu.Display1.VM's Name, read at each connect) and the time it went away, or a dark
+ * frame at the negotiated size (OFFLINE_WIDTH x OFFLINE_HEIGHT BGRx before any) when the element
+ * hasn't sent a picture yet. The new run's first picture replaces it. A reboot keeps QEMU and
+ * its connection, so it shows nothing then; a paused VM looks like a still one over D-Bus.
  *
  * Copyright 2026 WsHosting ENK. License: GPL-3 (see debian/copyright).
  */
@@ -40,6 +45,7 @@
 
 #include "gstqemudbussrc.h"
 #include "qemudbus.h"
+#include "qemudbusoffline.h"
 #ifdef HAVE_EGL
 #include "qemudbusgl.h"
 #endif
@@ -112,6 +118,8 @@ enum
   PROP_DMABUF_IMPORT,
   PROP_RENDER_NODE,
   PROP_RECONNECT,
+  PROP_OFFLINE_OVERLAY,
+  PROP_OFFLINE_TEXT,
   PROP_STATS,
 };
 
@@ -148,6 +156,11 @@ gst_qemu_dbus_dmabuf_import_get_type (void)
 #define DEFAULT_SHARED_MAP TRUE
 #define DEFAULT_DMABUF_IMPORT DMABUF_IMPORT_AUTO
 #define DEFAULT_RECONNECT FALSE
+#define DEFAULT_OFFLINE_OVERLAY TRUE
+
+/* the offline picture before the element has sent any: a dark frame of this size */
+#define OFFLINE_WIDTH 1024
+#define OFFLINE_HEIGHT 768
 
 /* reconnect=true: how often to try, and how long one try may wait for QEMU on the new bus (the
  * streaming thread tries, so this also bounds how long a state change can wait for it) */
@@ -180,6 +193,8 @@ struct _GstQemuDBusSrc
   DmabufImport dmabuf_import;
   gchar *render_node;
   gboolean reconnect;
+  gboolean offline_overlay;
+  gchar *offline_text;
 
   QemuDBusPeer *peer;
   GDBusNodeInfo *node;
@@ -189,6 +204,11 @@ struct _GstQemuDBusSrc
   gboolean flushing;
   gboolean eos;
   gboolean lost;                /* reconnect=true: QEMU went away (or wasn't there yet) */
+  GDateTime *lost_since;        /* and when, local time */
+  gboolean offline_shown;       /* the offline picture went out for this loss */
+  gchar *vm_name;               /* the VM's name, from the last connect */
+  GstBuffer *last_buf;          /* the last picture sent (the streaming thread) */
+  GstVideoInfo last_info;       /* and its layout */
 
   /* the console's picture, under lock */
   PictureKind kind;
@@ -222,7 +242,7 @@ struct _GstQemuDBusSrc
   guint64 n_scanout, n_update, n_map_scanout, n_map_update, n_dmabuf_scanout, n_dmabuf_update;
   guint64 n_dmabuf_unmapped, n_frames, n_dmabuf_egl, n_settle, n_settle_changed;
   gint64 dmabuf_us_total, dmabuf_us_max;        /* UpdateDMABUF: from its arrival to the reply */
-  guint64 n_reconnects;
+  guint64 n_reconnects, n_offline;
   gboolean warned_modifier;
 };
 
@@ -862,6 +882,8 @@ on_closed (gpointer user_data)
   if (src->reconnect) {
     GST_INFO_OBJECT (src, "QEMU closed the connection: waiting for the VM to run again");
     src->lost = TRUE;
+    g_clear_pointer (&src->lost_since, g_date_time_unref);
+    src->lost_since = g_date_time_new_now_local ();
   } else {
     GST_INFO_OBJECT (src, "QEMU closed the connection: end of stream");
     src->eos = TRUE;
@@ -933,6 +955,11 @@ reconnect (GstQemuDBusSrc * src)
     if (peer) {
       src->peer = peer;
       src->lost = FALSE;
+      src->offline_shown = FALSE;
+      if (qemudbus_peer_vm_name (peer)) {
+        g_free (src->vm_name);
+        src->vm_name = g_strdup (qemudbus_peer_vm_name (peer));
+      }
       src->n_reconnects++;
       GST_INFO_OBJECT (src, "listening on %s, %s again (shared map %s)", address, path,
           src->shared_map ? "offered" : "not offered");
@@ -973,6 +1000,10 @@ gst_qemu_dbus_src_start (GstBaseSrc * bsrc)
   picture_release (src);
   src->eos = FALSE;
   src->lost = FALSE;
+  src->offline_shown = FALSE;
+  g_clear_pointer (&src->lost_since, g_date_time_unref);
+  g_clear_pointer (&src->vm_name, g_free);
+  gst_clear_buffer (&src->last_buf);
   src->flushing = FALSE;
   src->have_info = FALSE;
   src->warned_modifier = FALSE;
@@ -981,7 +1012,7 @@ gst_qemu_dbus_src_start (GstBaseSrc * bsrc)
   src->n_dmabuf_scanout = src->n_dmabuf_update = src->n_dmabuf_unmapped = src->n_frames = 0;
   src->n_dmabuf_egl = src->n_settle = src->n_settle_changed = 0;
   src->dmabuf_us_total = src->dmabuf_us_max = 0;
-  src->n_reconnects = 0;
+  src->n_reconnects = src->n_offline = 0;
   g_mutex_unlock (&src->lock);
 
   path = console_path (src);
@@ -999,6 +1030,7 @@ gst_qemu_dbus_src_start (GstBaseSrc * bsrc)
     g_error_free (error);
     g_mutex_lock (&src->lock);
     src->lost = TRUE;
+    src->lost_since = g_date_time_new_now_local ();
     g_mutex_unlock (&src->lock);
     g_free (address);
     g_free (path);
@@ -1013,6 +1045,9 @@ gst_qemu_dbus_src_start (GstBaseSrc * bsrc)
     g_free (path);
     return FALSE;
   }
+  g_mutex_lock (&src->lock);
+  src->vm_name = g_strdup (qemudbus_peer_vm_name (src->peer));
+  g_mutex_unlock (&src->lock);
   GST_INFO_OBJECT (src, "listening on %s, %s (shared map %s)", address, path,
       src->shared_map ? "offered" : "not offered");
   g_free (address);
@@ -1028,12 +1063,13 @@ stats_string (GstQemuDBusSrc * src)
       G_GUINT64_FORMAT " dmabuf-updates=%" G_GUINT64_FORMAT " dmabuf-unread=%" G_GUINT64_FORMAT
       " dmabuf-egl-scanouts=%" G_GUINT64_FORMAT " egl-settle-reads=%" G_GUINT64_FORMAT
       "/%" G_GUINT64_FORMAT " dmabuf-reply-us=%" G_GINT64_FORMAT "/%" G_GINT64_FORMAT
-      " frames=%" G_GUINT64_FORMAT " reconnects=%" G_GUINT64_FORMAT,
+      " frames=%" G_GUINT64_FORMAT " reconnects=%" G_GUINT64_FORMAT " offline-pictures=%"
+      G_GUINT64_FORMAT,
       src->n_scanout, src->n_update, src->n_map_scanout, src->n_map_update,
       src->n_dmabuf_scanout, src->n_dmabuf_update, src->n_dmabuf_unmapped, src->n_dmabuf_egl,
       src->n_settle, src->n_settle_changed,
       src->n_dmabuf_update ? src->dmabuf_us_total / (gint64) src->n_dmabuf_update : 0,
-      src->dmabuf_us_max, src->n_frames, src->n_reconnects);
+      src->dmabuf_us_max, src->n_frames, src->n_reconnects, src->n_offline);
 }
 
 static gboolean
@@ -1048,6 +1084,8 @@ gst_qemu_dbus_src_stop (GstBaseSrc * bsrc)
   g_mutex_lock (&src->lock);
   stats = stats_string (src);
   picture_release (src);
+  gst_clear_buffer (&src->last_buf);
+  g_clear_pointer (&src->lost_since, g_date_time_unref);
   g_mutex_unlock (&src->lock);
 #ifdef HAVE_EGL
   /* the D-Bus thread is gone */
@@ -1118,6 +1156,92 @@ gst_qemu_dbus_src_get_caps (GstBaseSrc * bsrc, GstCaps * filter)
   return caps;
 }
 
+/* The VM's name for the offline picture (under lock): its Name from the last connect, else from
+ * vmid or the socket qemu-server names after it, else NULL ("The VM") */
+static gchar *
+offline_name (GstQemuDBusSrc * src)
+{
+  const gchar *base;
+
+  if (src->vm_name)
+    return g_strdup (src->vm_name);
+  if (src->vmid >= 0)
+    return g_strdup_printf ("VM %d", src->vmid);
+  base = src->address ? strrchr (src->address, '/') : NULL;
+  if (base && g_str_has_suffix (base, ".sock") && strlen (base) > 6
+      && strspn (base + 1, "0123456789") == strlen (base + 1) - 5)
+    return g_strdup_printf ("VM %.*s", (int) (strlen (base + 1) - 5), base + 1);
+  return NULL;
+}
+
+/*
+ * The offline picture (create(), called and returning with the lock held, which it drops while
+ * it sets caps): the last picture sent, dimmed, with the text; a dark frame at the negotiated
+ * caps when there is none, or at OFFLINE_WIDTH x OFFLINE_HEIGHT BGRx before any caps. NULL when
+ * downstream won't take those caps (the stream then waits for the VM as without the picture).
+ */
+static GstBuffer *
+offline_buffer (GstQemuDBusSrc * src)
+{
+  GstVideoFrame frame;
+  GstBuffer *buf;
+  gchar *name, *text;
+  gsize size;
+
+  if (!src->have_info) {
+    GstVideoInfo info;
+    GstCaps *caps;
+    gboolean ok;
+
+    gst_video_info_set_format (&info, GST_VIDEO_FORMAT_BGRx, OFFLINE_WIDTH, OFFLINE_HEIGHT);
+    GST_VIDEO_INFO_FPS_N (&info) = 0;
+    GST_VIDEO_INFO_FPS_D (&info) = 1;
+    caps = gst_video_info_to_caps (&info);
+    g_mutex_unlock (&src->lock);
+    GST_INFO_OBJECT (src, "no picture yet: the offline picture as %" GST_PTR_FORMAT, caps);
+    ok = gst_base_src_set_caps (GST_BASE_SRC (src), caps);
+    gst_caps_unref (caps);
+    g_mutex_lock (&src->lock);
+    if (!ok) {
+      GST_WARNING_OBJECT (src, "downstream doesn't take the offline picture's caps");
+      return NULL;
+    }
+    src->info = info;
+    src->have_info = TRUE;
+  }
+  size = GST_VIDEO_INFO_SIZE (&src->info);
+  buf = gst_buffer_new_allocate (NULL, size, NULL);
+  if (src->last_buf && gst_video_info_is_equal (&src->last_info, &src->info)
+      && gst_buffer_get_size (src->last_buf) == size) {
+    GstMapInfo map;
+
+    if (gst_buffer_map (src->last_buf, &map, GST_MAP_READ)) {
+      gst_buffer_fill (buf, 0, map.data, size);
+      gst_buffer_unmap (src->last_buf, &map);
+    } else {
+      gst_buffer_memset (buf, 0, 0, size);
+    }
+  } else {
+    gst_buffer_memset (buf, 0, 0, size);
+  }
+  if (!gst_video_frame_map (&frame, &src->info, buf, GST_MAP_WRITE)) {
+    gst_buffer_unref (buf);
+    return NULL;
+  }
+  name = offline_name (src);
+  text = qemudbus_offline_text (src->offline_text, name, src->lost_since);
+  if (!qemudbus_offline_draw (&frame, text))
+    GST_WARNING_OBJECT (src, "the offline text can't be drawn on %s",
+        gst_video_format_to_string (GST_VIDEO_INFO_FORMAT (&src->info)));
+  gst_video_frame_unmap (&frame);
+  /* one log line (test.sh counts them) */
+  g_strdelimit (text, "\n", '|');
+  GST_INFO_OBJECT (src, "the VM is gone: sent the offline picture (%s)", text);
+  g_free (text);
+  g_free (name);
+  return buf;
+}
+
 /* The caps follow the picture: set in create() once there is one */
 static gboolean
 gst_qemu_dbus_src_negotiate (GstBaseSrc * bsrc)
@@ -1147,6 +1271,20 @@ gst_qemu_dbus_src_create (GstPushSrc * psrc, GstBuffer ** outbuf)
       return GST_FLOW_FLUSHING;
     }
     if (src->lost && !src->dirty) {
+      /* once per loss: the offline picture, which downstream repeats while the VM is away */
+      if (src->offline_overlay && !src->offline_shown) {
+        GstBuffer *offline;
+
+        src->offline_shown = TRUE;
+        offline = offline_buffer (src);
+        if (offline) {
+          src->n_offline++;
+          g_mutex_unlock (&src->lock);
+          *outbuf = offline;
+          return GST_FLOW_OK;
+        }
+        continue;
+      }
       if (!reconnect (src)) {
         g_mutex_unlock (&src->lock);
         return GST_FLOW_FLUSHING;
@@ -1199,6 +1337,11 @@ gst_qemu_dbus_src_create (GstPushSrc * psrc, GstBuffer ** outbuf)
   gst_video_frame_unmap (&frame);
   src->dirty = FALSE;
   src->n_frames++;
+  /* kept for the offline picture (a reference: downstream only reads it) */
+  if (src->offline_overlay && src->reconnect) {
+    gst_buffer_replace (&src->last_buf, buf);
+    src->last_info = src->info;
+  }
   g_mutex_unlock (&src->lock);
 
   *outbuf = buf;
@@ -1240,6 +1383,15 @@ gst_qemu_dbus_src_set_property (GObject * object, guint prop_id, const GValue * 
     case PROP_RECONNECT:
       src->reconnect = g_value_get_boolean (value);
       break;
+    case PROP_OFFLINE_OVERLAY:
+      src->offline_overlay = g_value_get_boolean (value);
+      break;
+    case PROP_OFFLINE_TEXT:
+      g_free (src->offline_text);
+      src->offline_text = g_value_dup_string (value);
+      if (!src->offline_text)
+        src->offline_text = g_strdup (QEMUDBUS_OFFLINE_DEFAULT_TEXT);
+      break;
     default:
       G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
       break;
@@ -1277,6 +1429,12 @@ gst_qemu_dbus_src_get_property (GObject * object, guint prop_id, GValue * value,
     case PROP_RECONNECT:
       g_value_set_boolean (value, src->reconnect);
       break;
+    case PROP_OFFLINE_OVERLAY:
+      g_value_set_boolean (value, src->offline_overlay);
+      break;
+    case PROP_OFFLINE_TEXT:
+      g_value_set_string (value, src->offline_text);
+      break;
     case PROP_STATS:
       g_mutex_lock (&src->lock);
       g_value_take_string (value, stats_string (src));
@@ -1302,6 +1460,10 @@ gst_qemu_dbus_src_finalize (GObject * object)
   g_dbus_node_info_unref (src->node);
   g_free (src->address);
   g_free (src->render_node);
+  g_free (src->offline_text);
+  g_free (src->vm_name);
+  g_clear_pointer (&src->lost_since, g_date_time_unref);
+  gst_clear_buffer (&src->last_buf);
   g_mutex_clear (&src->lock);
   g_cond_clear (&src->cond);
   G_OBJECT_CLASS (parent_class)->finalize (object);
@@ -1358,6 +1520,18 @@ gst_qemu_dbus_src_class_init (GstQemuDBusSrcClass * klass)
           "When the VM stops, keep the last picture and wait for its next run instead of "
           "ending the stream (EOS); also start before the VM runs", DEFAULT_RECONNECT,
           G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS | GST_PARAM_MUTABLE_READY));
+  g_object_class_install_property (gobject_class, PROP_OFFLINE_OVERLAY,
+      g_param_spec_boolean ("offline-overlay", "Offline overlay",
+          "With reconnect=true, while the VM is away: send one picture that says so, the last "
+          "one dimmed with offline-text in red (a dark one before the first), which the new "
+          "run's first picture replaces", DEFAULT_OFFLINE_OVERLAY,
+          G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS | GST_PARAM_MUTABLE_READY));
+  g_object_class_install_property (gobject_class, PROP_OFFLINE_TEXT,
+      g_param_spec_string ("offline-text", "Offline text",
+          "The offline picture's text: %n the VM's name (QEMU's -name, read at each connect), "
+          "%t the local date and time it went away, %% a %, | a new line; printable ASCII",
+          QEMUDBUS_OFFLINE_DEFAULT_TEXT,
+          G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS | GST_PARAM_MUTABLE_READY));
   g_object_class_install_property (gobject_class, PROP_STATS,
       g_param_spec_string ("stats", "Statistics",
           "What QEMU sent and how many buffers went out", NULL,
@@ -1389,6 +1563,8 @@ gst_qemu_dbus_src_init (GstQemuDBusSrc * src)
   src->shared_map = DEFAULT_SHARED_MAP;
   src->dmabuf_import = DEFAULT_DMABUF_IMPORT;
   src->reconnect = DEFAULT_RECONNECT;
+  src->offline_overlay = DEFAULT_OFFLINE_OVERLAY;
+  src->offline_text = g_strdup (QEMUDBUS_OFFLINE_DEFAULT_TEXT);
   src->dmabuf_fd = -1;
   src->node = g_dbus_node_info_new_for_xml (LISTENER_XML, NULL);
   g_assert (src->node);

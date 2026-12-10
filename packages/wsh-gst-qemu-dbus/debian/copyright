@@ -9,6 +9,10 @@ Files: *
 Copyright: 2026 WsHosting ENK
 License: GPL-3
 
+Files: src/qemudbusoffline.c src/qemudbusoffline.h
+Copyright: 2026 Hans Christian Winther-Sorensen <hc@wsh.no>
+License: GPL-3
+
 License: GPL-3
  This program is free software: you can redistribute it and/or modify it under the terms of the GNU
  General Public License as published by the Free Software Foundation, version 3.

@@ -35,6 +35,7 @@ struct _QemuDBusPeer
 
   GDBusConnection *bus;
   GDBusConnection *conn;        /* the peer connection QEMU calls us on */
+  gchar *vm_name;               /* org.qemu.Display1.VM's Name, read at the setup */
   GArray *registrations;
   gulong closed_handler;
   GSource *timeout;
@@ -267,6 +268,27 @@ peer_timed_out (gpointer user_data)
   return G_SOURCE_REMOVE;
 }
 
+/* org.qemu.Display1.VM's Name on the bus (QEMU's -name: qemu-server gives it the VM's name), or
+ * NULL; on the peer's thread */
+static gchar *
+read_vm_name (GDBusConnection * bus, GCancellable * cancellable)
+{
+  GVariant *reply, *value;
+  gchar *name = NULL;
+
+  reply = g_dbus_connection_call_sync (bus, QEMUDBUS_NAME, "/org/qemu/Display1/VM",
+      "org.freedesktop.DBus.Properties", "Get", g_variant_new ("(ss)", "org.qemu.Display1.VM",
+          "Name"), G_VARIANT_TYPE ("(v)"), G_DBUS_CALL_FLAGS_NONE, 1000, cancellable, NULL);
+  if (!reply)
+    return NULL;
+  g_variant_get (reply, "(v)", &value);
+  if (g_variant_is_of_type (value, G_VARIANT_TYPE_STRING) && *g_variant_get_string (value, NULL))
+    name = g_variant_dup_string (value, NULL);
+  g_variant_unref (value);
+  g_variant_unref (reply);
+  return name;
+}
+
 /* On the peer's thread, its context the thread's default */
 static void
 peer_setup (QemuDBusPeer * peer)
@@ -283,6 +305,7 @@ peer_setup (QemuDBusPeer * peer)
     peer_finish (peer, error);
     return;
   }
+  peer->vm_name = read_vm_name (peer->bus, peer->cancellable);
   if (socketpair (AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sv) < 0) {
     peer_finish (peer, g_error_new (G_IO_ERROR, g_io_error_from_errno (errno),
             "socketpair: %s", g_strerror (errno)));
@@ -387,6 +410,12 @@ qemudbus_peer_start (const QemuDBusPeerConfig * config, GError ** error)
   return peer;
 }
 
+const gchar *
+qemudbus_peer_vm_name (QemuDBusPeer * peer)
+{
+  return peer ? peer->vm_name : NULL;
+}
+
 void
 qemudbus_peer_stop (QemuDBusPeer * peer)
 {
@@ -410,6 +439,7 @@ qemudbus_peer_stop (QemuDBusPeer * peer)
   g_free (peer->interface);
   g_free (peer->method);
   g_free (peer->listener_path);
+  g_free (peer->vm_name);
   g_clear_error (&peer->error);
   g_mutex_clear (&peer->lock);
   g_cond_clear (&peer->cond);
