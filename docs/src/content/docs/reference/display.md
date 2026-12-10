@@ -215,8 +215,15 @@ qemu-dbus-input --vmid 130                                                 # inp
   `reconnect=true` it doesn't: it keeps the last picture, tries every half second to listen on the
   VM's bus again (qemu-server gives the VM's next run a new bus on the same socket path), and goes
   on with the next run's picture (renegotiating if its size changed). It then also starts while the
-  VM isn't running and waits for it. Downstream gets no buffer meanwhile, so a live `compositor`
-  after it (as in Wolf's apps) repeats the last picture and a stream survives a VM restart.
+  VM isn't running and waits for it. Meanwhile downstream gets one buffer, the offline picture
+  (`offline-overlay=true`, the default): the last picture dimmed, with red text such as
+  `win98 is off - waiting for it to start` and the local time it went away (the name is QEMU's
+  `-name`, read from the VM's bus; `offline-text=` changes the text, `%n` the name, `%t` the time,
+  `|` a new line), or a dark 1024x768 frame when it has sent no picture yet. A live `compositor`
+  after it (as in Wolf's apps) repeats that until the next run's first picture replaces it, so a
+  stream survives a VM restart and the client can see that the VM is off. A reboot keeps QEMU and
+  its connection, so it shows no offline picture; a paused VM (`qm suspend`) can't be told from a
+  still picture over D-Bus and shows its last picture.
 - **`qemudbusaudiosrc`** gives the guest's playback as raw PCM as QEMU sends it (48 kHz signed
   16-bit stereo with qemu-server's audio driver `dbus`), in 10 ms buffers. QEMU passes the guest
   mixer's volume and mute separately; the element applies them (`apply-volume=false` passes the
@@ -276,7 +283,8 @@ runner: wolf-input-bridge --address ...               (Moonlight's keyboard and 
   [On a node](#on-a-node)).
 - **VM restarts**: the sources have `reconnect=true` and the bridge starts its `qemu-dbus-input`
   again when the VM comes back, so a stream (or a paused session, resumed) follows the VM through
-  `qm stop`/`qm start` or `qm reboot`; the client shows the last picture meanwhile.
+  `qm stop`/`qm start` or `qm reboot`. While the VM is stopped the client shows its last picture
+  dimmed, with "<name> is off - waiting for it to start" in red (`qemudbussrc`'s offline picture).
 - **Sound**: `qemudbusaudiosrc` (the VM needs `audio0: ...,driver=dbus`).
 - **Input**: Wolf turns the client's keyboard and mouse into virtual Linux input devices
   (`/dev/uinput`): "Wolf (virtual) keyboard" (Moonlight's Windows key codes already mapped to Linux

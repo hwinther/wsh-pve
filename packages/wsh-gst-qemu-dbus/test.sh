@@ -204,7 +204,7 @@ rvm_start() { # the bus, then QEMU (wisp's x86_64 framebuffer kernel, std VGA, A
 	rbus_pid=$!
 	for _ in $(seq 50); do [ -S "$RBUS" ] && break; sleep 0.1; done
 	qemu-system-x86_64 -M pc -m 128 -vga std -device AC97,audiodev=snd0 -accel tcg -nodefaults \
-		-kernel "$KERNELS/kernel-fb-x86_64" -append "console=ttyS0 wisp=shell" \
+		-name reconnect-vm -kernel "$KERNELS/kernel-fb-x86_64" -append "console=ttyS0 wisp=shell" \
 		-audiodev dbus,id=snd0,out.frequency=48000 -display "dbus,addr=unix:path=$RBUS,audiodev=snd0" \
 		-serial null -daemonize -pidfile "$RUN/reconnect.pid" >> "$ROUT/qemu.log" 2>&1
 }
@@ -229,6 +229,15 @@ wait_count() { # PATTERN FILE N SECONDS: until FILE has N lines with PATTERN
 newest_after() { # DIR STAMP: a frame in DIR newer than STAMP
 	[ -n "$(find "$1" -name 'f*.rgb' -newer "$2" 2> /dev/null | head -n 1)" ]
 }
+newest_index() { # DIR: the number of the newest frame in DIR (multifilesink's f%06d), or -1
+	f=$(find "$1" -maxdepth 1 -name 'f[0-9][0-9][0-9][0-9][0-9][0-9].rgb' -printf '%f\n' 2> /dev/null | sort | tail -n 1)
+	n=$(echo "${f#f}" | sed 's/\.rgb$//; s/^0*//')
+	if [ -n "$f" ]; then echo "${n:-0}"; else echo -1; fi
+}
+frame_path() { # DIR INDEX
+	printf '%s/f%06d.rgb' "$1" "$2"
+}
+OFFLINE_CHECK="python3 -I $SRC/packages/wsh-gst-qemu-dbus/tests/offline_frame.py"
 if [ ! -r "$KERNELS/kernel-fb-x86_64" ]; then
 	skip "reconnect: no $KERNELS/kernel-fb-x86_64"
 else
@@ -248,9 +257,18 @@ else
 	else
 		fail "reconnect: the elements didn't wait for the VM (see reconnect/video.log, audio.log)"
 	fi
+	# offline-overlay (on by default): before any picture, one dark 1024x768 frame that says the
+	# VM is off
+	if wait_count "sent the offline picture" "$ROUT/video.log" 1 15 && sleep 1 &&
+		[ "$(newest_index "$ROUT/frames")" = 0 ] &&
+		$OFFLINE_CHECK dark "$(frame_path "$ROUT/frames" 0)" $((1024 * 768 * 3)) > "$ROUT/offline-start.txt"; then
+		pass "reconnect: before the VM runs, one dark offline picture ($(cat "$ROUT/offline-start.txt"))"
+	else
+		fail "reconnect: no dark offline picture before the VM runs, or more than one frame (see reconnect/video.log, offline-start.txt)"
+	fi
 	rvm_start || fail "reconnect: QEMU didn't start (see reconnect/qemu.log)"
 	if wait_count "listening on .* again" "$ROUT/video.log" 1 30 && wait_count "listening on .* again" "$ROUT/audio.log" 1 30 &&
-		sleep 3 && [ -n "$(ls "$ROUT/frames")" ]; then
+		sleep 3 && [ "$(newest_index "$ROUT/frames")" -ge 1 ]; then
 		pass "reconnect: both listen to the VM's first run, frames come"
 	else
 		fail "reconnect: no listener on the first run, or no frame (see reconnect/video.log, audio.log)"
@@ -280,6 +298,19 @@ else
 	else
 		fail "reconnect: an element ended when the VM stopped (see reconnect/video.log, audio.log)"
 	fi
+	# one offline picture for the stop: the last frame dimmed, with the VM's name (QEMU's -name,
+	# read from its bus) and nothing after it
+	last=$(newest_index "$ROUT/frames")
+	sleep 1
+	if [ "$(count "sent the offline picture" "$ROUT/video.log")" = 2 ] &&
+		grep -q "sent the offline picture (reconnect-vm is off - waiting for it to start" "$ROUT/video.log" &&
+		[ "$last" -ge 2 ] && [ "$(newest_index "$ROUT/frames")" = "$last" ] &&
+		$OFFLINE_CHECK dimmed "$(frame_path "$ROUT/frames" "$last")" "$(frame_path "$ROUT/frames" $((last - 1)))" \
+			> "$ROUT/offline-stop.txt"; then
+		pass "reconnect: one offline picture when the VM stopped, the last frame dimmed ($(cat "$ROUT/offline-stop.txt"))"
+	else
+		fail "reconnect: no offline picture, more than one, or not the last frame dimmed (see reconnect/video.log, offline-stop.txt)"
+	fi
 	touch "$ROUT/restart.stamp"
 	sleep 1
 	rvm_start || fail "reconnect: QEMU didn't start (see reconnect/qemu.log)"
@@ -288,6 +319,12 @@ else
 		for _ in $(seq 150); do newest_after "$ROUT/frames" "$ROUT/restart.stamp" && ok=1 && break; sleep 0.1; done
 		if [ -n "$ok" ]; then
 			pass "reconnect: both listen to the VM's next run, and its frames come"
+			sleep 1
+			if $OFFLINE_CHECK not "$(frame_path "$ROUT/frames" "$(newest_index "$ROUT/frames")")" > "$ROUT/offline-after.txt"; then
+				pass "reconnect: the next run's frames replace the offline picture ($(cat "$ROUT/offline-after.txt"))"
+			else
+				fail "reconnect: the newest frame of the next run is still the offline picture (see reconnect/offline-after.txt)"
+			fi
 		else
 			fail "reconnect: listening to the next run, but no new frame (see reconnect/video.log)"
 		fi
@@ -300,7 +337,7 @@ else
 	wait "$rvideo" || rc_v=$?
 	wait "$raudio" || rc_a=$?
 	stats=$(grep -o 'stopped: .*' "$ROUT/video.log" | tail -n 1)
-	if [ "$rc_v" = 0 ] && [ "$rc_a" = 0 ] && echo "$stats" | grep -q 'reconnects=2'; then
+	if [ "$rc_v" = 0 ] && [ "$rc_a" = 0 ] && echo "$stats" | grep -q 'reconnects=2 offline-pictures=2'; then
 		pass "reconnect: both pipelines ended cleanly ($stats)"
 	else
 		fail "reconnect: pipelines exited $rc_v/$rc_a ($stats)"

@@ -28,7 +28,7 @@ add_project_arguments('-DHAVE_CONFIG_H', '-Wno-unused-parameter',
   '-Wno-missing-field-initializers', language : 'c')
 
 plugin_sources = ['src/plugin.c', 'src/gstqemudbussrc.c', 'src/gstqemudbusaudiosrc.c',
-  'src/qemudbus.c']
+  'src/qemudbus.c', 'src/qemudbusoffline.c']
 plugin_deps = [gst_dep, gstbase_dep, gstvideo_dep, gstaudio_dep, gio_dep, gio_unix_dep]
 if egl_dep.found() and glesv2_dep.found()
   plugin_sources += 'src/qemudbusgl.c'
@@ -48,3 +48,10 @@ executable('qemu-dbus-input',
   'src/qemu-dbus-input.c', 'src/qemudbus.c',
   dependencies : [glib_dep, gio_dep, gio_unix_dep],
   install : true)
+
+# The offline picture drawn on a frame of each format qemudbussrc gives (no QEMU needed: the
+# package build runs it; test.sh tests the element with a VM that stops and starts)
+test('offline-picture', executable('offline-test',
+  'tests/offline-test.c', 'src/qemudbusoffline.c',
+  include_directories : include_directories('src'),
+  dependencies : [gst_dep, gstvideo_dep]))

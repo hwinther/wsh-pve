@@ -44,6 +44,9 @@ typedef struct
  * handlers run on the peer's own thread until qemudbus_peer_stop().
  */
 QemuDBusPeer *qemudbus_peer_start (const QemuDBusPeerConfig * config, GError ** error);
+/* The VM's name (org.qemu.Display1.VM's Name, QEMU's -name), read when the peer was set up, or
+ * NULL; valid until qemudbus_peer_stop() */
+const gchar *qemudbus_peer_vm_name (QemuDBusPeer * peer);
 /* Closes both connections (QEMU drops the listener) and joins the thread */
 void qemudbus_peer_stop (QemuDBusPeer * peer);
 

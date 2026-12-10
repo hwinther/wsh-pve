@@ -24,6 +24,8 @@ trap 'rm -rf "$work"' EXIT
 tree="$work/wsh-gst-qemu-dbus-$WSH_GST_QEMU_DBUS_VERSION"
 mkdir "$tree"
 cp -r "$PKG/meson.build" "$PKG/meson.options" "$PKG/src" "$PKG/debian" "$PKG/README.md" "$tree/"
+mkdir "$tree/tests"
+cp "$PKG/tests/offline-test.c" "$tree/tests/"
 # debhelper runs an executable config file: only debian/rules is one
 find "$tree/debian" -type f -exec chmod 644 {} +
 chmod 755 "$tree/debian/rules"
