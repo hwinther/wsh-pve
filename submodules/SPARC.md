@@ -186,6 +186,9 @@ maintains the patches.
 | `0212-tests-qtest-test-SunOS-s-abort-of-a-paused-CS4231-pl` | `sun4m-cs4231-test` cases `pause-abort` (SunOS's order: one buffer playing and one loaded, pause, PMI cleared, counts read, PEN off, both pages unmapped, then PIE off, unpause, a new next buffer, PEN: the new buffer is taken within 20 ms with its PI, PMI 80-130 ms later, and the IOMMU reports no fault) and `pause-resume` (a pause with PEN on keeps the buffers: the next buffer's PI 30-50 ms after the resume, PMI 80-130 ms later). Tested: the series (241 patches) applies with quilt and no fuzz or offset for 0211-0214, `qemu-system-sparc` builds; without 0211 `pause-abort` fails (the IOMMU's interrupt is pending at the new buffer's PI; with 0213 alone: no PI, the APC stopped with EI), with it it passes; `pause-resume` passes with and without; all 195 cases of the 24 `sun4m-*-test` binaries pass with 0211-0214 | ours | not in QEMU |
 | `0213-hw-audio-cs4231-stop-the-APC-with-EI-when-a-buffer-c` | The APC ignored the result of its DMA reads: a buffer at an unmapped DVMA address was read again at every audio callback (each read raising the IOMMU's fault interrupt) and whatever was left in the stack buffer was played. A failed read now stops the playback DMA with EI (raised with EIE): the buffers and a PI or PMI still due are dropped, nothing of the failed read is played, what was taken before still plays. New trace event `cs4231_play_dma_error`. The real APC's answer to an SBus error isn't checked; with 0211 SunOS no longer gets here | ours | not in QEMU (LEMU-origin code, not proposed) |
 | `0214-tests-qtest-test-a-CS4231-DMA-error` | `sun4m-cs4231-test` case `dma-error`: a buffer at a DVMA address without a mapping, EIE on: EI within 20 ms with PM, PD and the count 0; the line goes when EI and PI are cleared; once the IOMMU's fault is cleared it stays clear for 100 ms and no PMI comes (the APC did not read the address again). 14 cases in all. Tested: fails without 0213 (no EI), passes with it | ours | not in QEMU |
+| `0215-target-sparc-halt-the-CPU-in-the-Linux-2.2-idle-loop` | Linux 2.2 (Red Hat 6.2) has no APC driver on sun4m and spins in `sys_idle()`, calling `schedule()` in a loop; the translator recognises that call by the loop around it and the start of `schedule()` (where it takes the addresses of `tq_scheduler`, `bh_active` and `bh_mask`), and halts the CPU there until the next interrupt when the idle task's `need_resched` is 0, `tq_scheduler` is empty, no unmasked bottom half is pending and interrupts are enabled at level 0 with none pending ("Idle", "Linux 2.2 idle loop") | ours | not in QEMU |
+| `0216-hw-sparc-sun4m-add-the-linux-idle-option-on-by-defau` | `-M <sun4m>,linux-idle=on\|off` for 0215, on by default, off with `-smp` > 1 | ours | not in QEMU |
+| `0217-tests-qtest-test-the-Linux-2.2-idle-halt-on-sun4m` | qtest `sun4m-linux-idle-test` for 0215-0216: a boot PROM with the loop and a `schedule()` laid out as Red Hat 6.2's must stop counting when idle (SS-5, SS-20, and with a pending but masked bottom half), and keep counting with `linux-idle=off`, `need_resched` set, `tq_scheduler` not empty, an unmasked bottom half pending, at PIL 15, with two CPUs, and with the loop's top or `schedule()`'s first test laid out otherwise; with the CPU counter-timer interrupting every 1 ms each tick must wake it and run its handler, and the loop must run far fewer rounds than with `linux-idle=off`; a decoy 1 in the PROM at `need_resched`'s RAM address checks that the helper reads data from RAM and code from the PROM with the MMU off. 12 cases | ours | not in QEMU |
 
 The ESCC, cg3, SunOS idle, `%fsr` (0026) and CS4231 sound (0028-0029) patches are by Antoni Sawicki, from [LEMU](https://github.com/tenox7/lemu), a QEMU
 fork for vintage machines (GPLv2, like QEMU). LEMU states that its code won't be sent to QEMU, so we
@@ -656,12 +659,13 @@ QEMU keeps a host core at 100% for a guest that spins in its idle loop. Which sp
 
 | Guest | Idles | How |
 | --- | --- | --- |
-| NetBSD 11.1, Linux | yes | their APC driver (`apc0 at sbus0 slot 4 offset 0xa000000`) writes register 0 of the power management node in the idle loop and QEMU halts the CPU until the next interrupt, with or without these patches. Linux not tested here |
+| NetBSD 11.1, Linux 2.4 and later | yes | their APC driver (`apc0 at sbus0 slot 4 offset 0xa000000`) writes register 0 of the power management node in the idle loop and QEMU halts the CPU until the next interrupt, with or without these patches. Linux not tested here |
 | NetBSD 9.3 | no | its GENERIC kernel has no APC driver (`power-management ... not configured`); neither have the install kernels of 9.3 and 11.1 |
 | Solaris 2.5.1-9 | yes | 0014-0015: QEMU recognises the call of `idle_cpu` in the kernel's idle loop and halts the CPU there (`solaris-idle`, on by default; `-M SS-20,solaris-idle=off` turns it off; off with `-smp` > 1). Any CPU module, SS-5 and SS-10/SS-20. `-trace sparc_solaris_idle_match` shows the match |
 | Solaris 2.5.1-9, 2-4 CPUs | yes | 0023-0024: QEMU recognises the call of `disp_getwork` in the multiprocessor idle loop and halts the CPU there until another CPU queues work for it, an interrupt or 10 ms (`solaris-smp-idle`, on by default; `-M SS-20,solaris-smp-idle=off` turns it off). SS-10/SS-20 with OpenBIOS. `-trace sparc_solaris_idle_mp_match` shows the match ("SMP") |
 | Solaris 2.6 + `pmc` | yes | also without 0014: the `pmc` driver (package `SUNWvygdr.m` on the 2.6 CD, not installed by default) lets the idle loop write APC register 0, SS-5 only; needs 0011. Steps below |
 | SunOS 4.1.4 | yes | 0012-0013: QEMU recognises the kernel's idle loop and halts the CPU there (`sunos-idle`, on by default; `-M SS-5,sunos-idle=off` turns it off; off with `-smp` > 1). `-trace sparc_sunos_idle_match` shows the match |
+| Red Hat Linux 6.2 (Linux 2.2.14) | yes | 0215-0216: Linux 2.2 has no APC driver (`apc_swift_idle()` came with 2.4; `dmesg` has no `apc`), so it spins in `sys_idle()`; QEMU recognises the call of `schedule()` there and halts the CPU (`linux-idle`, on by default; `-M SS-5,linux-idle=off` turns it off; off with `-smp` > 1). Red Hat 6.2's uniprocessor kernels only; its `kernel-smp` (not installed by default) has another loop and spins. `-trace sparc_linux_idle_match` shows the match ("Linux 2.2 idle loop") |
 | The boot PROM at its prompt (Sun's `ss5.bin`) | no | the PROM waits for a key by polling the keyboard and ttya in a loop, with no halt and no APC write, so the VM keeps a host core at 100% for as long as it stands at `ok` (seen 2026-12-10, `ss5.bin` on an SS-5) and until the kernel's own idle loop takes over. None of the idle options above applies before a kernel runs. The SS-10/SS-20 PROMs and OpenBIOS's `0 >` prompt are not measured. Possible fixes: OpenBIOS could write APC register 0 in its key wait loop (SS-5 only), and QEMU could recognise the Sun PROM's wait loop as it does SunOS's |
 
 **Solaris idle loop.** With one CPU, `idle()` (`uts/common/disp/disp.c`, in the platform `unix`) loops
@@ -709,6 +713,80 @@ node there, QEMU maps the device at `0xefa000000`, "XXX should not exist"; the S
 something that calls `pm_platform_power` would take a kernel patch per build (an `/etc/system` `set`
 of a raw address, or a loadable module built with a compiler the guest doesn't have). The viking
 module's sources (`cpu/vik*`) have no power-down or standby code.
+
+**Linux 2.2 idle loop.** With one CPU the idle task (pid 0) runs `cpu_idle()`, which calls the idle
+system call (`ta 0x10`, `%g1` = 210) for good; `sys_idle()` (`arch/sparc/kernel/process.c`) loops
+`for (;;) { if (ARCH_SUN4C_SUN4) <the sun4c fault-rate check>; check_pgt_cache(); schedule(); }` at
+PIL 0. `schedule()` first runs `tq_scheduler` and the pending bottom halves (`bh_active & bh_mask`),
+then picks a task, and with nothing runnable the idle task again. Disassembled from Red Hat 6.2's
+`vmlinux-2.2.14-5.0` (the installed kernel, the same on both install targets; `System.map` from
+`/boot`), its `kernel-BOOT` and the install CD's `boot/vmlinux32.gz`, all laid out the same:
+
+```
+top:   cmp   %o0, 1              f0013f70  sparc_cpu_model == sun4c
+       bne   idle
+        nop
+       ...                                 the sun4c block (rd/wr %psr, jiffies, sun4c_grow_kernel_ring)
+idle:  call  check_pgt_cache     f001400c
+        nop
+       call  schedule            f0014014  <- the hook
+        nop
+       b     top
+        ld   [%l7 + 0x344], %o0            sparc_cpu_model again
+schedule:
+       save  %sp, -112, %sp      f0027524
+       sethi %hi(tq_scheduler), %o1
+       ld    [%o1 + 0x318], %o0
+       cmp   %o0, 0
+       bne   handle_tq_scheduler
+       ...                                 in_interrupt() (9 words)
+       sethi %hi(bh_mask), %o1
+       sethi %hi(bh_active), %o2
+       ld    [%o1 + 0x26c], %o3
+       ld    [%o2 + 0x268], %o0
+       andcc %o3, %o0, %g0
+       bne   handle_bh
+```
+
+The translator matches the six words from the first call to the delay slot (calls, nops, a backward
+`b`, `ld [%r + imm], %o0`, on one page) and the three at the branch's target (`cmp %o0, 1`, `bne` to
+the first call, `nop`; at most a page back: in Red Hat 6.2's kernel the top is on the page before
+the calls, so these are read outside the translation block, as kernel text that doesn't change);
+then it reads `schedule()`'s first 32 words (the call's target, through
+the MMU without side effects) and needs `save`, the `tq_scheduler` test as its first statement, and the
+bottom-half test somewhere after it, with the registers used consistently; it takes the three
+addresses from them. If `schedule()` doesn't match, it traces `sparc_linux_idle_unknown` and leaves
+the loop alone. At the call the helper halts when PSR.ET is set, PIL is 0, no interrupt is pending,
+the current task's (`%g6`) `need_resched` (offset 20, fixed in 2.2's `task_struct`; the trap return
+code loads it there) is 0, `tq_scheduler` is NULL and `bh_active & bh_mask` is 0, after spinning
+100 us; the CPU goes on at the call after the next interrupt (at least the 100 Hz clock), so
+`schedule()` then runs. Why that is enough with one CPU: only an interrupt can make work, waking a
+task goes through `reschedule_idle()`, which sets the idle task's `need_resched` (any task's
+goodness beats the idle task's counter of -100; disassembled: `st %g2, [%i2 + 20]` with `%i2` =
+`%g6`), and nothing clears it before the next `schedule()`; interrupts return to the kernel without
+looking at `need_resched` (`ret_trap_lockless_ipi` checks it only on the way to user mode); bottom
+halves marked by an interrupt run on its way back (`ret_trap_entry` calls `do_bottom_half()`), and
+one marked while they run stays in `bh_active`, which the helper checks, as it checks
+`tq_scheduler`, which an interrupt can fill without waking anyone.
+
+Not matched: Red Hat 6.2's `kernel-smp` (`cpu_idle()` polls `need_resched` itself:
+`ld [%g6 + 20]; cmp; be; call schedule; call check_pgt_cache; b top`), which with more than one CPU
+would need wake-ups like `solaris-smp-idle`'s; with one CPU it spins as before. Other 2.2 builds
+(Debian's, other compilers) weren't available; one laid out otherwise spins as before. Linux 2.0 and
+2.4 and later have the APC driver (above).
+
+Measured 2026-12-10 (`matrix.py idle`, the cases `redhat62-idle-ss5` and
+`redhat62-noidle-spins-ss5`; SS-5, OpenBIOS, 256 MB, the stored disk of `redhat62-ss5`, at the
+login prompt over 60 s, on the lab runner with other jobs running):
+
+| | host CPU | guest clock over 62 s | `BUSY` | echo of `true` | 10 x `sleep 1` |
+| --- | --- | --- | --- | --- | --- |
+| `linux-idle` (default) | 3.1% of a core | 62 s | 0.8 s | 50 ms | 10.4 s |
+| `linux-idle=off` | 96.5% | 62 s | 2.4 s | 87 ms | 10.8 s |
+
+`-trace sparc_linux_idle_match` logged `schedule() call at 0xf0014014 to 0xf0027524,
+tq_scheduler 0xf0154718, bottom half words 0xf0157a6c 0xf0157a68`, the addresses of
+`tq_scheduler`, `bh_mask` and `bh_active` in that kernel's `System.map`.
 
 Solaris 2.6 + `pmc`, in the guest, from the 2.6 CD (not needed with 0014):
 
