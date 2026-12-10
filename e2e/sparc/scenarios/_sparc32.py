@@ -46,9 +46,10 @@ import os
 import re
 import shutil
 import subprocess
+import time
 
 import _login
-from lab import QemuDied
+from lab import QemuDied, Timeout
 
 DEFAULTS = {
     "QEMU": "qemu-system-sparc", "BIOS": "openbios-sparc32", "MACHINE": "SS-5", "MEM": "256",
@@ -157,16 +158,87 @@ def esp(v):
     return ESP_BY_MACHINE.get(v.get("MACHINE"), ESP)
 
 
+# What a Sun PROM (ss5.bin, the SS-10/SS-20/SS-600MP PROMs) prints on its way to `ok` with QEMU's
+# blank NVRAM. The keyboard comes from the banner line (`SPARCstation 5, Keyboard Present`,
+# `SPARCstation 20 MP (1 X 390Z50), No Keyboard`), not from the SS-20 POST's early "No Keyboard
+# Detected" warning, which it prints before the banner even with a keyboard.
+SUN_PROM_KEYBOARD = r",[ \t]*Keyboard Present"
+SUN_PROM_NO_KEYBOARD = r",[ \t]*No Keyboard"
+SUN_PROM_OK = r"\nok "
+# The PROM's default boot device is the network: `Boot device: /iommu/sbus/ledma@.../le@...`.
+SUN_PROM_NET_BOOT = r"Boot device: \S*\ble@"
+SUN_PROM_RARP_TIMEOUT = r"Timeout waiting for ARP/RARP packet"
+# How the network boot ends by itself on a QEMU whose lance fails the PROM's loopback test ("Wrong
+# packet length; expected 36, observed 64"): the PROM gives up on the device and prints `ok`.
+SUN_PROM_NET_FAILED = r"Wrong packet length|Can't open boot device"
+NET_FAIL_WAIT = 20  # seconds after `Boot device: ...le@` for that failure before Stop-A
+STOP_A_RETRY = 3  # more RARP timeouts after a Stop-A before it is pressed again
+
+
+def sun_prom_ok(m, timeout=600, also=()):
+    """Wait for a Sun PROM's `ok` after a power-on or reset. Returns (keyboard, i): keyboard is whether
+    the banner said `Keyboard Present` (True too when the banner was missed, e.g. attached late), i is
+    0 for `ok` or 1 + the index of the first of `also` (regexes such as the kernel banner of a system
+    the PROM boots by itself) seen instead.
+
+    With QEMU's blank NVRAM the PROM boots from the network. On a lance that fails the PROM's loopback
+    test the boot fails and the PROM stops at `ok` by itself; on one that passes it (as a real SS-5 or
+    SS-20 with a reset NVRAM would) the PROM waits for a RARP reply forever ("Timeout waiting for
+    ARP/RARP packet", over and over). So whichever comes first: when the network boot starts and
+    doesn't fail within NET_FAIL_WAIT seconds, or at the first RARP timeout, Stop-A (QMP `send-key`
+    stop + a) takes it to `ok`. A break on ttya doesn't: the PROM polls for it too rarely. Without a
+    keyboard (`-nographic`, `vga: serialN` through PVE) Stop-A has nowhere to go; the PROM then
+    stays in its network boot and this times out."""
+    deadline = time.monotonic() + timeout
+
+    def left():
+        return max(1, deadline - time.monotonic())
+
+    keyboard, banner, stops, since_stop = True, False, 0, 0
+    n = 1 + len(also)  # `ok` and `also` come first in each list: an index below n is the end
+    pats = [SUN_PROM_OK, *also, SUN_PROM_KEYBOARD, SUN_PROM_NO_KEYBOARD, SUN_PROM_NET_BOOT, SUN_PROM_RARP_TIMEOUT]
+    KBD, NO_KBD, NET_BOOT = n, n + 1, n + 2
+    while True:
+        if time.monotonic() > deadline:
+            raise Timeout(f"no `ok` from the Sun PROM within {timeout}s ({stops} Stop-A)")
+        i = m.expect_any(pats, left())
+        if i < n:
+            return keyboard, i
+        if i in (KBD, NO_KBD):
+            if not banner:  # the first banner of this boot counts
+                keyboard, banner = i == KBD, True
+            continue
+        if i == NET_BOOT:
+            if stops:
+                continue
+            try:
+                j = m.expect_any([SUN_PROM_OK, *also, SUN_PROM_NET_FAILED, SUN_PROM_RARP_TIMEOUT],
+                                 min(NET_FAIL_WAIT, left()))
+            except Timeout:
+                j = None
+            if j is not None and j < n:
+                return keyboard, j
+            if j == n:  # the loopback test failed: `ok` follows by itself
+                continue
+        elif stops and since_stop < STOP_A_RETRY:  # a RARP timeout printed before the Stop-A took
+            since_stop += 1
+            continue
+        m.snap("network boot: Stop-A")
+        m.fb_key("stop", "a")
+        stops, since_stop = stops + 1, 0
+        m.metrics["prom_stop_a"] = stops
+
+
 def prom_boot(m, v, target):
     """Get to the PROM prompt and boot `target` ("cdrom" or "disk"), with the console on ttya.
 
     OpenBIOS: its `cdrom` alias only finds a CD-ROM device, and stock OpenBIOS since QEMU 9.2 has no
     `disk` alias (the packaged one is fixed, and so was the one in 7.2: they boot the disk by
-    themselves), so anything else boots by device path at the `0 >` prompt. Sun PROMs: with a
-    keyboard ("Keyboard Present", the lab's own QEMU with -vga none) input stays on the keyboard
-    while output goes to ttya, so `ttya io` is typed on the keyboard first; without one ("No
-    Keyboard": QEMU's -nographic, which qemu-server passes for `vga: serialN`) the PROM reads ttya
-    already.
+    themselves), so anything else boots by device path at the `0 >` prompt. Sun PROMs: `ok` after
+    the network boot, by itself or with Stop-A (sun_prom_ok). With a keyboard (the banner line's
+    ", Keyboard Present", the lab's own QEMU with -vga none) input stays on the keyboard while
+    output goes to ttya, so `ttya io` is typed on the keyboard first; without one (", No Keyboard":
+    QEMU's -nographic, which qemu-server passes for `vga: serialN`) the PROM reads ttya already.
 
     A sun4u VM through PVE (ARCH sparc64, from lab.pve_vars; the Solaris 8/9 sun4u targets share these
     scenarios): qemu-server passes the boot device as `-boot order=c|d` and OpenBIOS boots it by
@@ -186,10 +258,7 @@ def prom_boot(m, v, target):
         path = f"{esp(v)}/sd@6,0:d" if target == "cdrom" else f"{esp(v)}/sd@3,0:a"
         m.send(f"boot {path}\r")
         return
-    seen = m.expect_any([r"Keyboard Present", r"No Keyboard", r"\nok "], 600)
-    keyboard = seen != 1  # the banner missed (attached late): as before, type `ttya io`
-    if seen != 2:
-        m.expect(r"\nok ", 600)
+    keyboard, _ = sun_prom_ok(m)
     m.snap("PROM prompt")
     if v["CONSOLE"] == "serial" and keyboard:
         m.fb_type("ttya io\r")

@@ -107,7 +107,7 @@ jobs:
 
       - name: Unit tests
         working-directory: e2e/sparc
-        run: python3 -m unittest -v tests/test_targets.py tests/test_stored_disks.py tests/test_lemu_summary.py tests/test_login.py tests/test_solaris_boot_disk.py
+        run: python3 -m unittest -v tests/test_targets.py tests/test_stored_disks.py tests/test_lemu_summary.py tests/test_login.py tests/test_solaris_boot_disk.py tests/test_sun_prom.py
 
   netbsd:
     name: NetBSD install (${{ matrix.target }})
