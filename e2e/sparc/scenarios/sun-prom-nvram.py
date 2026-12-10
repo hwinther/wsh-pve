@@ -27,7 +27,7 @@ SS-20 PROM through PVE".
 """
 import re
 
-from _sparc32 import DEFAULTS as BASE, login
+from _sparc32 import DEFAULTS as BASE, login, sun_prom_ok
 from lab import QemuDied
 
 DEFAULTS = {**BASE, "VGA": "none", "ROOT_PASSWORD": "", "CHECK": r"diag-switch\?=false"}
@@ -49,7 +49,7 @@ def no_panic(m, what):
 def prom_boots(m):
     """After a start or a reboot: True when the PROM boots by itself (the kernel banner comes), False
     when it stops at `ok`."""
-    return m.expect_any([r"\nok ", r"SunOS Release"], 600) == 1
+    return sun_prom_ok(m, 600, also=(r"SunOS Release",))[1] == 1
 
 
 def boot_to_login(m, v, what, reconfigure=False):

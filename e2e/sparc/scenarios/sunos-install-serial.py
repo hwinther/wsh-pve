@@ -22,7 +22,7 @@ miniroot's shell then never sees ttya.
 """
 import re
 
-from _sparc32 import DEFAULTS as BASE, esp, qemu_args as sparc32_args
+from _sparc32 import DEFAULTS as BASE, esp, qemu_args as sparc32_args, sun_prom_ok
 from _sunos4 import SHELL
 
 DEFAULTS = {**BASE, "VGA": "none", "BOOT": "c", "MEM": "64", "SOFTWARE": "Programmer"}
@@ -45,10 +45,10 @@ def prom(m, v, path, timeout=300):
         m.send(f"boot {esp(v)}{path}\r")
         return
     # A Sun PROM ignores -prom-env (QEMU's NVRAM fails its checksum): at power-on it tries its default
-    # boot device and stops at `ok`, but the miniroot's reboot string it boots by itself. With a
-    # keyboard its input stays there (prom_boot).
-    keyboard = m.expect_any([r"Keyboard Present", r"No Keyboard"], timeout) == 0
-    if m.expect_any([r"\nok ", r"SunOS Release 4\.1"], timeout) == 1:
+    # boot device (the network) and stops at `ok`, by itself or with Stop-A (sun_prom_ok), but the
+    # miniroot's reboot string it boots by itself. With a keyboard its input stays there (prom_boot).
+    keyboard, seen = sun_prom_ok(m, 2 * timeout, also=(r"SunOS Release 4\.1",))
+    if seen == 1:
         return
     m.snap("PROM prompt")
     if keyboard:
@@ -107,7 +107,7 @@ def run(m, v):
     # auto-boot? false: the reset stops at the prompt; power off there (the install phase ends)
     if not v["BIOS"].startswith("openbios"):
         # a Sun PROM: `ok` after its default boot device, or the installed system if it boots that
-        m.expect_any([r"\nok ", r"SunOS Release 4\.1"], 600)
+        sun_prom_ok(m, 600, also=(r"SunOS Release 4\.1",))
         m.snap("PROM prompt after the install")
         m.stop()
         return

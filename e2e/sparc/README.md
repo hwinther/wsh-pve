@@ -405,9 +405,9 @@ scenarios read as variables, between the scenario's `DEFAULTS` and `--var`: `ARC
 (`none` for `vga: serialN`), `BOOT=c` (qemu-server sets no boot device, so OpenBIOS tries the disk first and
 `prom_boot()` boots the CD at the `0 >` prompt), `CDROM_AS` (`hd` for a target 6 CD-ROM with
 `cd_as_disk=1` and a medium, or a target 6 disk without `media=cdrom`) and `REFRESH`. With a Sun
-PROM, `prom_boot()` types `ttya io` on the keyboard only when the banner says `Keyboard Present`:
-qemu-server starts a VM without a framebuffer with `-nographic`, which leaves the keyboard out, and
-the PROM (`No Keyboard`) reads ttya by itself. `solaris-install-serial.py` and `solaris-boot-disk.py` ran unchanged
+PROM, `prom_boot()` types `ttya io` on the keyboard only when the banner line says `, Keyboard Present`
+(not the SS-20 POST's earlier "No Keyboard Detected"): qemu-server starts a VM without a framebuffer
+with `-nographic`, which leaves the keyboard out, and the PROM (`, No Keyboard`) reads ttya by itself. `solaris-install-serial.py` and `solaris-boot-disk.py` ran unchanged
 against a PVE VM; `solaris-boot-cd.py`, `idle.py` and `bench.py` read only these variables but weren't
 run in attach mode; `cg3-display.py` needs `--var GUEST=1` or `GUEST=` (its `qemu_args()` sets it).
 `alpine-boot-cd.py` and `netbsd-boot-cd.py` are attach mode only.
@@ -4111,6 +4111,19 @@ lab.
   "Stop-A"). The `stopa` matrix's break cases need a pve-qemu-kvm with that patch.
 - **Sun PROM without a framebuffer** prints on ttya but reads the keyboard: `prom_boot()` types
   `ttya io` through send-key. `halt` ends at `ok` ("Program terminated") instead of powering off.
+- **Sun PROM network boot:** with QEMU's blank NVRAM the PROM boots from `le` first. QEMU's lance
+  fails the PROM's internal loopback test ("Wrong packet length; expected 36, observed 64"), so the
+  boot fails and the PROM stops at `ok` by itself. A lance model that passes the test leaves it
+  waiting for a RARP reply forever ("Timeout waiting for ARP/RARP packet", over and over), as a
+  real SS-5 or SS-20 with a reset NVRAM does. `_sparc32.sun_prom_ok()` (used by `prom_boot()`,
+  `sunos-install-serial.py` and `sun-prom-nvram.py`) takes whichever comes first: `ok`, or Stop-A
+  (send-key `stop` + `a`) when the network boot (`Boot device: .../le@...`) hasn't failed within
+  20 s or at the first RARP timeout (again after three more if the PROM keeps trying). A break on
+  ttya doesn't stop it, and without a keyboard (`-nographic`, `vga: serialN`) there is no Stop-A:
+  such a VM needs a lance that fails the test or an NVRAM whose boot device isn't the network.
+- **The keyboard comes from the banner line** (`SPARCstation 5, Keyboard Present`, `SPARCstation 20
+  MP (1 X 390Z50), No Keyboard`). The SS-20's POST prints an early "No Keyboard Detected" before
+  it even with a keyboard; the lab used to take that as no keyboard and skipped `ttya io`.
 - **With a framebuffer, the 2.6 installer is the OpenWindows GUI** (needs the mouse); without one
   (`VGA=none`) it is the text installer on ttya.
 - **cg3 sizes** (with the cg3 patches): OpenBIOS and Solaris 2.6 boot with the console on the
