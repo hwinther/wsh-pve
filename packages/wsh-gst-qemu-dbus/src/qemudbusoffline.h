@@ -14,6 +14,10 @@ G_BEGIN_DECLS
 
 /* The offline-text property's default: %n the VM's name, %t when it went away */
 #define QEMUDBUS_OFFLINE_DEFAULT_TEXT "%n is off - waiting for it to start|since %t"
+/* The refused-text property's default: the VM's bus refused the client (a container whose uid
+ * the VM's dbus-display-uids doesn't list) */
+#define QEMUDBUS_OFFLINE_REFUSED_TEXT \
+  "%n: its D-Bus display refused this container|check the VM's dbus-display-uids|since %t"
 
 /*
  * The text from format (NULL: the default): %n is name, %t the local time when (date and time),
