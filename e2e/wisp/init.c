@@ -765,6 +765,7 @@ static int smp_check(unsigned int loops, const char *prefix)
 	/* the kernel's CPU masks are arrays of unsigned long (bit 0 of word 0 is CPU 0) */
 	unsigned long mask[1024 / LONG_BITS], one[1024 / LONG_BITS];
 	int cpus[SMP_MAX], fds[SMP_MAX], n = 0, i, ok = 1, pinned = 1;
+	pid_t pids[SMP_MAX];
 	struct smp_result res[SMP_MAX];
 	unsigned long t0, t1;
 	char list[SMP_MAX * 24], *l = list;
@@ -780,9 +781,16 @@ static int smp_check(unsigned int loops, const char *prefix)
 	t0 = clock_ms(CLOCK_MONOTONIC);
 	for (i = 0; i < n; i++) {
 		fds[i] = -1;
+		pids[i] = -1;
 		if (pipe(p) != 0)
 			continue;
-		if (fork() == 0) {
+		pids[i] = fork();
+		if (pids[i] < 0) {
+			close(p[0]);
+			close(p[1]);
+			continue;
+		}
+		if (pids[i] == 0) {
 			struct smp_result r;
 			unsigned long c0;
 
@@ -821,8 +829,10 @@ static int smp_check(unsigned int loops, const char *prefix)
 		if (fds[i] >= 0)
 			close(fds[i]);
 	}
-	while (wait(NULL) > 0)
-		;
+	/* only our own workers: in PID 1 the VT shell is a child too, and wait() would block on it */
+	for (i = 0; i < n; i++)
+		while (pids[i] > 0 && waitpid(pids[i], NULL, 0) < 0 && errno == EINTR)
+			;
 	t1 = clock_ms(CLOCK_MONOTONIC);
 	*l = '\0';
 	for (i = 0; i < n; i++) {
