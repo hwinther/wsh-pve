@@ -1,8 +1,9 @@
 # fbDOOM build inputs
 
 Run `python3 e2e/wisp/doom/fetch.py DIRECTORY` with Python 3.11 or newer. It verifies new
-and cached archives before extracting only `freedoom1.wad`. The source, archives, executable
-and WAD are build products.
+and cached archives before extracting only `freedoom1.wad` and `freedoom2.wad` (Phase 1 and
+Phase 2, both in the one Freedoom archive). The source, archives, executables and WADs are build
+products.
 
 | Input | Pin | SHA-256 of the archive |
 | --- | --- | --- |
@@ -23,4 +24,6 @@ compiler. It applies the following diffs in order and links a stripped static bi
 | 07-fps-overlay | Count the frames shown per second (`CLOCK_MONOTONIC`) in `I_FinishUpdate` and, with `-fps` or the `` ` `` key (`KEY_GRAVE`, left of 1), draw the number with a 3x5 digit font in the frame's top-left corner after the frame is scaled into the framebuffer buffer (DOOM's 320x200 buffer is untouched), white on black: the nearest palette entries at 8 bpp, composed from the bitfields in truecolour. Print `fbdoom: fps N` once a second while it is on. |
 
 The [wisp timedemo instructions](../README.md#freedoom-framebuffer-timedemo) cover building
-the XZ squashfs data disk, booting and interpreting the measurements.
+the XZ squashfs data disk, booting and interpreting the measurements, and
+[the games disk](../README.md#the-games-disk) (`games.py`: fbDOOM for each architecture and both
+WADs on one reproducible image).

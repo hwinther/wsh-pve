@@ -513,7 +513,8 @@ i386's `init` over a 4 KiB page: 25,104 to 29,392 bytes (`size-budget.json` has 
 ## Freedoom framebuffer timedemo
 
 `doom.py` builds a raw squashfs disk with `mksquashfs -comp xz` (squashfs-tools).
-It contains the static `fbdoom` executable, `freedoom1.wad` and `demo.rsp`. QEMU
+It contains the static `fbdoom` executable, the game's WAD (`freedoom1.wad`, or `freedoom2.wad`
+with `--game freedoom2`, see "Freedoom: Phase 2") and `demo.rsp`. QEMU
 attaches it through ESP SCSI on SS-5 and IDE on pc and sun4u, with snapshot writes.
 The framebuffer tier inherits these disk drivers from tier 2 and adds the squashfs
 reader with XZ compression. Tier 2's raw disk checks need no filesystem.
@@ -623,6 +624,43 @@ docker exec "$vm" tar -C /wisp/out/doom -cf - . | tar -C "$w/out/doom" -xf -
 docker rm -f "$vm"
 docker image rm wispdoom-runner
 ```
+
+### Freedoom: Phase 2
+
+`doom.py --game freedoom2` runs Freedoom: Phase 2 (`freedoom2.wad`, a Doom II IWAD) instead of
+Phase 1, with the timedemo and with `--play`. Both WADs are in the one Freedoom 0.13.0 archive that
+`doom/fetch.py` pins, which extracts both. fbDOOM identifies the game by the IWAD's file name
+(`d_iwad.c`), so the WAD keeps its own name on the data disk: Phase 2 copied to `freedoom1.wad`
+would be taken for Phase 1 (`doom`, `retail` in that table), whose maps it doesn't have. Without `--game`, a `--wad` named
+`freedoom2.wad` selects Phase 2; a WAD named after the other game is refused. Without `--wad`, the
+WAD is extracted into `--cache` from Freedoom's release by the pin.
+
+The timedemo plays each WAD's `DEMO1`. Phase 2's is single-player on MAP03: a 10,670-byte lump
+with the 13-byte vanilla 1.9 header, 2,664 four-byte commands and the end marker (`DEMO2` and
+`DEMO4` are two-player demos, `DEMO3` has 197 bytes after its marker). `doom.demo_tics()` counts
+the commands the way `G_ReadDemoTiccmd` reads them, and `doom.py` checks the count against the
+expected one in `doom.GAMES` before booting. `--play --check` sends Esc, Enter, Enter for Phase 2:
+Doom II's New Game goes straight to the skill menu, without the episode menu. Serial shows
+`Freedoom: Phase 2` from fbDOOM's IWAD identification.
+
+Measured 2026-12-11 with Linux 7.3.4 and pve-qemu-kvm 11.1.3-4+wsh49 under TCG at 1x on a shared
+Docker host, each line one boot; every Phase 2 boot reported 2,664 gametics and every Phase 1 boot
+7,117:
+
+| Machine and display | Game | Disk | Realtics | FPS | Boot-to-start (s) |
+| --- | --- | --- | ---: | ---: | ---: |
+| pc std | Phase 2 | built by `doom.py` | 458, 405 | 203.58, 230.22 | 2.23, 2.00 |
+| pc std | Phase 2 | games disk | 456 | 204.47 | 1.90 |
+| pc std | Phase 1 | built by `doom.py`, games disk | 989, 887 | 251.87, 280.83 | 2.10, 1.87 |
+| SS-5 cg3 | Phase 2 | built by `doom.py` | 613, 600 | 152.10, 155.40 | 5.82, 5.95 |
+| SS-5 cg3 | Phase 2 | games disk | 591 | 157.77 | 5.70 |
+| SS-5 cg3 | Phase 1 | built by `doom.py`, games disk | 1503, 1489 | 165.73, 167.29 | 5.80, 5.71 |
+| sun4u std | Phase 2 | games disk | 1491 | 62.54 | 3.36 |
+
+`--play --check` with Phase 2 started a game on MAP01 (status bar with 50 ammo and 100% health)
+and quit with Backspace on pc (4x, from the games disk) and SS-5 cg3 (3x, from the games disk, and
+with `--fps` from a disk built by `doom.py`: `fbdoom: fps 70` at the title, the overlay toggled
+off and on).
 
 ## Play DOOM
 
@@ -766,6 +804,43 @@ framebuffer kernels and the executables, about 15 MB, that no action run uses. `
 unchanged and still reads kit formats 1 and 2. Freedoom's WAD is not in the release: Freedoom's
 BSD-3-Clause licence would allow it with its notice, but every consumer can fetch it from Freedoom's
 own release by the pinned URL and SHA-256 instead, so there is one copy less to keep in step.
+
+### The games disk
+
+`games.py` builds one data disk for every machine and both games: a read-only XZ squashfs with
+`fbdoom-<arch>` for each `--binary ARCH=PATH` given, `freedoom1.wad` and `freedoom2.wad` under their
+own names, three response files per game, Freedoom's licence (`COPYING-freedoom.txt`, from the
+archive) and a `README.txt` (how to start each game, the licences and where fbDOOM's source is, the
+SHA-256 of every other file). The WADs and the licence come from Freedoom's release by
+`doom/fetch.py`'s pin (`--cache`); `games.py` checks each WAD's `DEMO1` against `doom.GAMES`.
+
+| Response file | Starts |
+| --- | --- |
+| `<game>.rsp` | play from the title screen at the largest scale, `-nosound` |
+| `<game>-sound.rsp` | the same with `-nomusic` (OSS sound effects) |
+| `<game>-demo.rsp` | the `DEMO1` timedemo at 1x, `-nosound` |
+
+There is no launcher program: the kernel command line picks the executable and the response file,
+`wisp=run wisp_data=/dev/sda wisp_run=/data/fbdoom-<arch> -- @/data/<game>[-sound|-demo].rsp`, as
+for the single-game disk. `doom.py --disk` boots it instead of building a disk: the timedemo
+(`<game>-demo.rsp`, so no `--scale`, `--sound` or `--fps`) and `--play` (`<game>.rsp`, or
+`<game>-sound.rsp` with `--sound`).
+
+```sh
+python3 games.py --binary x86_64=/tmp/fbdoom-x86_64 --binary sparc32=/tmp/fbdoom-sparc32 \
+    --binary sparc64=/tmp/fbdoom-sparc64 --output out/games.squashfs
+python3 doom.py --arch sparc32 --display cg3 --game freedoom2 --disk out/games.squashfs
+python3 doom.py --arch x86_64 --game freedoom1 --play --disk out/games.squashfs
+```
+
+The image is reproducible: `mksquashfs -all-root -no-xattrs -root-mode 755` with
+`-mkfs-time` and `-all-time` at 0 (or `SOURCE_DATE_EPOCH`), modes set to 0755 for the executables
+and 0644 for the rest, and squashfs's own name order. Built twice from the same fbdoom executables
+(x86_64, sparc32 and sparc64, from the pinned commit and patches) with squashfs-tools 4.6.1, both
+images were 17,371,136 bytes with SHA-256
+`6805c3fc5d70fb230f0c456cad63af76c648d9440316cb7fd63c13cd475437b3`; the timedemos and play checks
+above ("Freedoom: Phase 2") booted that image. The digest depends on the executables, so it is a
+check for one build, not a pin.
 
 ### Doom in a PVE VM
 
