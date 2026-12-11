@@ -327,6 +327,44 @@ class Status(Base):
         self.assertRegex(out.getvalue(), r"(?m)^Wolf's apps:  100$")
 
 
+    def test_app_without_name_needs_a_restart(self):
+        # Wolf started while VM 101 had no bus, so its app is titled "101"; the VM runs now
+        self.fresh(vmids="100 101")
+        write(f"{STATE}/config.toml", config_toml(["100 wisp", "101"]), 0o600)
+        bus = f"{ROOT}/srv/wsh-dbus-display"
+        write(f"{bus}/100.sock", "")
+        write(f"{bus}/101.sock", "")
+        proc(42, "wolf", "/usr/lib/wsh-wolf/wolf")
+        wc = ww.wolf_config()
+        with mock.patch.object(wc, "bus_admits", lambda path, timeout=2.0: ("ok", "")),                 mock.patch.object(wc, "vm_name", lambda path: ("win98", "")):
+            rc, r = self.run_cli("status")
+        self.assertEqual(r["streamed-vmids"], [100, 101])
+        self.assertTrue(r["restart-needed"])
+        texts = [i["text"] for i in r["issues"]]
+        self.assertTrue(any("'101 win98'" in t and "systemctl restart" in t for t in texts), texts)
+        self.assertFalse(any("VM 100" in t for t in texts), texts)
+
+    def test_app_without_name_while_its_vm_is_off(self):
+        # no bus now either: a restart wouldn't name it, so no restart is asked for
+        self.fresh(vmids="100 101")
+        write(f"{STATE}/config.toml", config_toml(["100 wisp", "101"]), 0o600)
+        os.makedirs(f"{ROOT}/srv/wsh-dbus-display")
+        proc(42, "wolf", "/usr/lib/wsh-wolf/wolf")
+        rc, r = self.run_cli("status")
+        self.assertFalse(r["restart-needed"])
+        self.assertFalse(any("Moonlight shows" in i["text"] for i in r["issues"]))
+
+    def test_app_without_name_when_the_bus_gives_none(self):
+        self.fresh(vmids="101")
+        write(f"{STATE}/config.toml", config_toml(["101"]), 0o600)
+        write(f"{ROOT}/srv/wsh-dbus-display/101.sock", "")
+        proc(42, "wolf", "/usr/lib/wsh-wolf/wolf")
+        wc = ww.wolf_config()
+        with mock.patch.object(wc, "bus_admits", lambda path, timeout=2.0: ("ok", "")),                 mock.patch.object(wc, "vm_name", lambda path: (None, "no Name")):
+            rc, r = self.run_cli("status")
+        self.assertFalse(r["restart-needed"])
+
+
 class Vms(Base):
     def test_missing_refused_and_named(self):
         self.fresh(vmids="100 101 102")
@@ -407,6 +445,20 @@ class Vms(Base):
         self.assertTrue(vms[100]["streamed"])
         self.assertFalse(vms[101]["streamed"])
         self.assertTrue(any("systemctl restart" in i["text"] for i in vms[101]["issues"]))
+
+    def test_streamed_without_name(self):
+        self.fresh(vmids="100 101")
+        write(f"{STATE}/config.toml", config_toml(["100 wisp", "101"]), 0o600)
+        proc(42, "wolf", "/usr/lib/wsh-wolf/wolf")
+        wc = ww.wolf_config()
+        with mock.patch.object(wc, "bus_admits", lambda path, timeout=2.0: ("ok", "")),                 mock.patch.object(wc, "vm_name", lambda path: ("win98", "")):
+            rc, r = self.run_cli("vms")
+        vms = {vm["vmid"]: vm for vm in r["vms"]}
+        self.assertEqual(vms[101]["title"], "101 win98")
+        self.assertTrue(vms[101]["streamed"])
+        self.assertEqual(len(vms[101]["issues"]), 1)
+        self.assertIn("Moonlight shows its app as '101'", vms[101]["issues"][0]["text"])
+        self.assertEqual(vms[100]["issues"], [])  # Wolf has a name for it already
 
     def test_invalid(self):
         self.fresh(vmids="100 win98")
