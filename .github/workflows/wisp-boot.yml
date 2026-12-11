@@ -46,6 +46,9 @@ on:
     paths:
       - 'e2e/wisp/**'
       - 'e2e/audio/wavcheck.py'
+      - 'e2e/3dfx/demo/**'
+      - 'e2e/3dfx/soft/**'
+      - 'e2e/3dfx/audio/snd_oss.h'
       - '.github/workflows/wisp-boot.yml'
 
 permissions: {}
@@ -73,6 +76,9 @@ jobs:
           patterns: |
             ^e2e/wisp/
             ^e2e/audio/wavcheck\.py$
+            ^e2e/3dfx/demo/
+            ^e2e/3dfx/soft/
+            ^e2e/3dfx/audio/snd_oss\.h$
             ^submodules/pve-qemu\.patch$
             ^submodules/pve-qemu$
             ^\.github/workflows/wisp-boot\.yml$
@@ -322,6 +328,27 @@ jobs:
               sh --arch "$arch" "${options[@]}" --binary "/inputs/fbdoom-$arch" \
               --wad /inputs/freedoom1.wad --output /results | tee -a "$results/metrics.txt"
           done
+          cat "$results/metrics.txt" >> "$GITHUB_STEP_SUMMARY"
+
+      # wshdemo (e2e/3dfx/demo) through the software renderer (e2e/3dfx/soft), built against the
+      # kernels' own nolibc headers (out/<arch>/sysroot.tar.xz); wshdemo.py boots -check with a
+      # screendump of the frame (its probes checked on the screen too) and -audiotest recorded and
+      # checked by wavcheck.py, on the pc and the SS-5 (cg3); about a minute for both
+      - name: Run wshdemo on the framebuffer on pc and SS-5
+        run: |
+          set -o pipefail
+          results="$RUNNER_TEMP/wisp/wshdemo"
+          mkdir -p "$results"
+          mounts=(-v "$PWD/e2e:/e2e:ro" -v "$PWD/e2e/wisp:/wisp:ro" -v "$PWD/e2e/audio:/audio:ro" -v "$results:/results")
+          if [ "$QEMU_FROM" = pr ]; then
+            mounts+=(-v "$PWD/build/wisp-qemu:/qemu:ro")
+          fi
+          docker run --rm "${mounts[@]}" "$IMAGE" sh -ec '
+            for arch in x86_64 sparc32; do sh /e2e/3dfx/demo/build-wisp.sh "$arch" /results; done
+            export PATH=/qemu:$PATH
+            python3 wshdemo.py --arch x86_64 --binary /results/wshdemo-x86_64 --sound --output /results
+            python3 wshdemo.py --arch sparc32 --display cg3 --binary /results/wshdemo-sparc32 --sound --output /results' \
+            | tee "$results/metrics.txt"
           cat "$results/metrics.txt" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Capture and measure the soundtest tone and the audio signature

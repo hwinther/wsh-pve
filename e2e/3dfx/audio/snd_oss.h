@@ -4,15 +4,29 @@
  * program needs nothing newer than glibc 2.0 and no other library; silent without the device.
  * Included by the program's plat_linux.c (after <fcntl.h>, <sys/ioctl.h>, <unistd.h>), which defines
  * SND_MIX(pcm, frames, rate) to its mixer first. Copyright 2026 WsHosting ENK, GPL-3.
+ *
+ * Also for other Linux machines (wshdemo on wisp, e2e/3dfx/demo/plat_wisp.c), which include
+ * <linux/soundcard.h> first: its ioctl numbers are the machine's own (sparc encodes the direction
+ * differently), the numbers below are x86's. On a big-endian machine (sparc) the mixer's samples
+ * are swapped to little-endian: without the OSS emulation's conversion plugins (wisp has none)
+ * SETFMT takes AFMT_S16_BE even where the device then plays little-endian (AC97 on sun4u), and
+ * GETFMTS lists every format; both AC97 and the SS-5's CS4231 play AFMT_S16_LE. With
+ * SND_OSS_MIXER defined, the PCM and master volume go to 100 first, as wisp's soundtest and fbDOOM
+ * set them (on wisp nothing else sets the mixer).
  */
 #ifndef WSH_SND_OSS_H
 #define WSH_SND_OSS_H
 
+#ifndef SNDCTL_DSP_SPEED
 #define SNDCTL_DSP_SPEED       0xc0045002UL
 #define SNDCTL_DSP_SETFMT      0xc0045005UL
 #define SNDCTL_DSP_CHANNELS    0xc0045006UL
 #define SNDCTL_DSP_SETFRAGMENT 0xc004500aUL
 #define SNDCTL_DSP_GETOSPACE   0x8010500cUL
+#endif
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+#define SND_OSS_BE 1
+#endif
 
 static int dsp_fd = -1, dsp_rate = 22050;
 static uint32_t dsp_last_us;
@@ -29,6 +43,15 @@ void plat_audio_init(int enable)
 	int fmt = 0x10;            /* AFMT_S16_LE */
 	int ch = 2;
 	int rate = 22050;
+#ifdef SND_OSS_MIXER
+	int mixer = open("/dev/mixer", O_RDWR), level = 0x6464;
+	if (mixer >= 0) {
+		ioctl(mixer, SOUND_MIXER_WRITE_PCM, &level);
+		level = 0x6464;
+		ioctl(mixer, SOUND_MIXER_WRITE_VOLUME, &level);
+		close(mixer);
+	}
+#endif
 	ioctl(dsp_fd, SNDCTL_DSP_SETFRAGMENT, &frag);
 	if (ioctl(dsp_fd, SNDCTL_DSP_SETFMT, &fmt) < 0 || fmt != 0x10 ||
 	    ioctl(dsp_fd, SNDCTL_DSP_CHANNELS, &ch) < 0 || ch != 2 ||
@@ -66,6 +89,10 @@ void plat_audio_tick(void)
 	if (frames > 1024)
 		frames = 1024;
 	SND_MIX(dsp_buf, frames, dsp_rate);
+#ifdef SND_OSS_BE
+	for (int i = 0; i < frames * 2; i++)
+		dsp_buf[i] = (int16_t)(((uint16_t)dsp_buf[i] << 8) | ((uint16_t)dsp_buf[i] >> 8));
+#endif
 	ssize_t w = write(dsp_fd, dsp_buf, (size_t)frames * 4);
 	if (w > 0)
 		dsp_last_us = now;

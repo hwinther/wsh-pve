@@ -7,11 +7,14 @@
  * GLIDE3X.DLL) and be_gl.c (Windows OPENGL32.DLL). The platform front ends (plat_linux.c,
  * plat_dos.c, plat_win.c) provide the plat_* functions below and call demo_main(); plat_egl.c runs
  * the OpenGL backend on the host's Mesa, to check it without Windows. music.c is the music, which
- * the front ends play through e2e/3dfx/audio's sound backends.
+ * the front ends play through e2e/3dfx/audio's sound backends. Without 3D hardware, the software
+ * renderer of e2e/3dfx/soft implements struct backend and plat_wisp.c is its front end (wisp's
+ * framebuffer tier: pc, SS-5, sun4u and virt; build-wisp.sh).
  *
  * The core uses no C library: no stdio, no libm (Windows 98's MSVCRT.DLL is too old for mingw-w64,
  * so the Windows exe has none). The front ends provide memset/memcpy (the Windows one through
- * e2e/3dfx/win98/w3d.h). Everything is built for the Pentium (-march=pentium, x87 floating point).
+ * e2e/3dfx/win98/w3d.h). Everything is built for the Pentium (-march=pentium, x87 floating point),
+ * except the wisp builds; the core's one x87 instruction (fsqrt) is __builtin_sqrt elsewhere.
  * Copyright 2026 WsHosting ENK, GPL-3.
  */
 #ifndef WSH_DEMO_H

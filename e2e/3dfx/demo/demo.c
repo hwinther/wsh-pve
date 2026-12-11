@@ -64,9 +64,14 @@ static double m_cos(double x)
 }
 static double m_sqrt(double x)
 {
+#if defined(__i386__) || defined(__x86_64__)
 	double r;
 	__asm__("fsqrt" : "=t"(r) : "0"(x));
 	return r;
+#else
+	/* one instruction with -fno-math-errno (fsqrtd on sparc, fsqrt on aarch64), no libm */
+	return __builtin_sqrt(x);
+#endif
 }
 static int m_round(double x)
 {
