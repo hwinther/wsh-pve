@@ -83,9 +83,12 @@ qemudbus_host_uid (void)
 }
 
 /*
- * The bus wouldn't have us: the socket's directory is closed to our uid (EACCES), or dbus-daemon
- * closed the connection while we joined it (it drops a client whose uid its policy doesn't admit,
- * after authenticating it: GLib then says only "The connection is closed"). Replaces *error with
+ * The bus wouldn't have us: the socket's directory is closed to our uid (EACCES), or the bus
+ * didn't let us join once the socket was connected: it closed the connection or rejected us
+ * while authenticating, or right after (dbus-daemon drops a client whose uid its policy doesn't
+ * admit after authenticating it: GLib then says only "The connection is closed"). The same
+ * classes as bus_join() of e2e/streaming/wolf-config.py, where no socket or nobody listening on it
+ * (ENOENT, ECONNREFUSED) is a VM that isn't running. Replaces *error with
  * one that says so, with the uid the bus sees (the host's, from a container) and qemu-server's
  * option that admits it. G_IO_ERROR_PERMISSION_DENIED (qemudbus_error_is_refused).
  */
@@ -129,19 +132,35 @@ qemudbus_connect (const gchar * address, guint timeout_ms, GCancellable * cancel
     GError ** error)
 {
   GDBusConnection *bus;
+  GIOStream *stream;
   GError *err = NULL;
+  gchar *guid = NULL;
   gboolean first = TRUE;
   gint64 deadline = g_get_monotonic_time () + (gint64) timeout_ms * 1000;
 
+  /* the socket first, then the bus on it, so that a refusal can be told from a VM that isn't
+   * running: no socket or nobody on it (not found, connection refused) is the latter */
+  stream = g_dbus_address_get_stream_sync (address, &guid, cancellable, &err);
+  if (!stream) {
+    if (g_error_matches (err, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED))
+      refused_error (&err, address);
+    g_propagate_error (error, err);
+    return NULL;
+  }
   /* CROSS_NAMESPACE: AUTH EXTERNAL without a uid, so the bus takes the one the kernel gives it.
    * In an unprivileged container the uid we see (0) isn't the one the bus sees (100000). */
-  bus = g_dbus_connection_new_for_address_sync (address,
+  bus = g_dbus_connection_new_sync (stream, guid,
       G_DBUS_CONNECTION_FLAGS_AUTHENTICATION_CLIENT |
       G_DBUS_CONNECTION_FLAGS_MESSAGE_BUS_CONNECTION |
       G_DBUS_CONNECTION_FLAGS_CROSS_NAMESPACE, NULL, cancellable, &err);
+  g_object_unref (stream);
+  g_free (guid);
   if (!bus) {
-    if (g_error_matches (err, G_IO_ERROR, G_IO_ERROR_CLOSED) ||
-        g_error_matches (err, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED))
+    /* someone listens on the socket but didn't let us join: closed or rejected while
+     * authenticating (GLib: "Unexpected lack of content trying to read a line", or an
+     * unexpected answer) or at Hello ("The connection is closed") */
+    if (err->domain == G_IO_ERROR && err->code != G_IO_ERROR_CANCELLED
+        && err->code != G_IO_ERROR_TIMED_OUT)
       refused_error (&err, address);
     g_propagate_error (error, err);
     return NULL;
@@ -416,15 +435,29 @@ qemudbus_peer_vm_name (QemuDBusPeer * peer)
   return peer ? peer->vm_name : NULL;
 }
 
+static gboolean
+peer_quit (gpointer user_data)
+{
+  g_main_loop_quit (user_data);
+  return G_SOURCE_REMOVE;
+}
+
 void
 qemudbus_peer_stop (QemuDBusPeer * peer)
 {
+  GSource *quit;
   guint i;
 
   if (!peer)
     return;
   g_cancellable_cancel (peer->cancellable);
-  g_main_loop_quit (peer->loop);
+  /* the quit goes through the peer's context: when the setup failed at once (no socket), the
+   * thread may not have entered g_main_loop_run() yet, and a g_main_loop_quit() from here would
+   * be lost (the loop then runs for ever and the join never returns) */
+  quit = g_idle_source_new ();
+  g_source_set_callback (quit, peer_quit, peer->loop, NULL);
+  g_source_attach (quit, peer->context);
+  g_source_unref (quit);
   g_thread_join (peer->thread);
 
   g_main_loop_unref (peer->loop);

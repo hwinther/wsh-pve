@@ -467,6 +467,98 @@ class Vms(Base):
         self.assertEqual(r["invalid"], ["win98"])
 
 
+@contextlib.contextmanager
+def refusing_bus(path):
+    """a bus at path that closes each connection right away, as dbus-daemon does to a uid its
+    policy doesn't admit (the socket in SOCK_DIR, linked from path: socket paths are short)"""
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    short = os.path.join(SOCK_DIR, os.path.basename(path))
+    sock.bind(short)
+    sock.listen(4)
+    os.symlink(short, path)
+    stop = threading.Event()
+
+    def refuse():
+        sock.settimeout(0.2)
+        while not stop.is_set():
+            try:
+                conn, _ = sock.accept()
+                conn.close()
+            except OSError:
+                pass
+
+    t = threading.Thread(target=refuse, daemon=True)
+    t.start()
+    try:
+        yield
+    finally:
+        stop.set()
+        t.join()
+        sock.close()
+        os.unlink(short)
+        os.unlink(path)
+
+
+class StatusRefusedBuses(Base):
+    """status names a listed VM whose bus refuses this container, as vms does (issue #599: all
+    checks were OK while one VM's app could only show the offline picture)"""
+
+    def test_refused_missing_and_ok(self):
+        self.fresh(vmids="100 101 102")
+        bus = f"{ROOT}/srv/wsh-dbus-display"
+        os.makedirs(bus)
+        write(f"{bus}/102.sock", "")
+        wc = ww.wolf_config()
+        real_admits = wc.bus_admits
+        probed = []
+
+        def admits(path, timeout=2.0):
+            probed.append(os.path.basename(path))
+            return ("ok", "") if path.endswith("/102.sock") else real_admits(path, timeout)
+
+        with refusing_bus(f"{bus}/101.sock"), mock.patch.object(wc, "bus_admits", admits):
+            rc, r = self.run_cli("status")
+        self.assertEqual(rc, 0)
+        self.assertEqual(sorted(probed), ["101.sock", "102.sock"])  # 100 has no socket
+        refused = [i for i in r["issues"] if "dbus-display-uids" in i["text"]]
+        self.assertEqual(len(refused), 1, r["issues"])
+        self.assertEqual(refused[0]["level"], "error")
+        self.assertTrue(refused[0]["text"].startswith("VM 101: Its bus refused this container"),
+                        refused[0]["text"])
+        self.assertIn("qm set 101 --dbus-display-uids", refused[0]["text"])
+        # the same text as vms gives, after the VM's id
+        with refusing_bus(f"{bus}/101.sock"):
+            vms = {vm["vmid"]: vm for vm in self.run_cli("vms")[1]["vms"]}
+        self.assertEqual(refused[0]["text"], "VM 101: " + vms[101]["issues"][0]["text"])
+        # an issue, not a check: the checks stay as they were
+        self.assertTrue({c["id"]: c for c in r["checks"]}["buses"]["ok"])
+
+    def test_denied_socket(self):
+        self.fresh(vmids="100")
+        write(f"{ROOT}/srv/wsh-dbus-display/100.sock", "")
+        wc = ww.wolf_config()
+        denied = ("refused", "can't reach the socket (Permission denied)")
+        with mock.patch.object(wc, "bus_admits", lambda path, timeout=2.0: denied):
+            rc, r = self.run_cli("status")
+        texts = [i["text"] for i in r["issues"] if i["level"] == "error"]
+        self.assertEqual(len(texts), 1, r["issues"])
+        self.assertTrue(texts[0].startswith("VM 100: Access to its bus was denied"), texts[0])
+        self.assertIn("qm status 100", texts[0])
+
+    def test_no_socket_no_probe(self):
+        self.fresh(vmids="100 101")
+        os.makedirs(f"{ROOT}/srv/wsh-dbus-display")
+        wc = ww.wolf_config()
+
+        def admits(path, timeout=2.0):
+            raise AssertionError(f"probed {path}")
+
+        with mock.patch.object(wc, "bus_admits", admits):
+            rc, r = self.run_cli("status")
+        self.assertEqual(rc, 0)
+        self.assertFalse(any("dbus-display-uids" in i["text"] for i in r["issues"]), r["issues"])
+
+
 class Clients(Base):
     def test_clients_and_pending(self):
         self.wolf = FakeWolf(clients=[{"client_id": "123", "app_state_folder": "4242",

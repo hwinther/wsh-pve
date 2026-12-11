@@ -34,8 +34,12 @@
  * picture (offline-overlay, qemudbusoffline.c), the last buffer dimmed with red text that names
  * the VM (org.qemu.Display1.VM's Name, read at each connect) and the time it went away, or a dark
  * frame at the negotiated size (OFFLINE_WIDTH x OFFLINE_HEIGHT BGRx before any) when the element
- * hasn't sent a picture yet. The new run's first picture replaces it. A reboot keeps QEMU and
- * its connection, so it shows nothing then; a paused VM looks like a still one over D-Bus.
+ * hasn't sent a picture yet. A VM whose bus refuses this client (its socket is closed to our uid,
+ * or the bus drops us while we join it: dbus-display-uids doesn't list our uid) runs, so its
+ * picture says that instead (refused-text); when the answer changes while the element waits (the
+ * VM stopped, then started without our uid) it sends the picture again with the other text.
+ * The new run's first picture replaces it. A reboot keeps QEMU and its connection, so it shows
+ * nothing then; a paused VM looks like a still one over D-Bus.
  *
  * Copyright 2026 WsHosting ENK. License: GPL-3 (see debian/copyright).
  */
@@ -120,6 +124,7 @@ enum
   PROP_RECONNECT,
   PROP_OFFLINE_OVERLAY,
   PROP_OFFLINE_TEXT,
+  PROP_REFUSED_TEXT,
   PROP_STATS,
 };
 
@@ -195,6 +200,7 @@ struct _GstQemuDBusSrc
   gboolean reconnect;
   gboolean offline_overlay;
   gchar *offline_text;
+  gchar *refused_text;
 
   QemuDBusPeer *peer;
   GDBusNodeInfo *node;
@@ -206,6 +212,7 @@ struct _GstQemuDBusSrc
   gboolean lost;                /* reconnect=true: QEMU went away (or wasn't there yet) */
   GDateTime *lost_since;        /* and when, local time */
   gboolean offline_shown;       /* the offline picture went out for this loss */
+  gboolean refused;             /* and the last try: the VM's bus refused us (refused-text) */
   gchar *vm_name;               /* the VM's name, from the last connect */
   GstBuffer *last_buf;          /* the last picture sent (the streaming thread) */
   GstVideoInfo last_info;       /* and its layout */
@@ -882,6 +889,7 @@ on_closed (gpointer user_data)
   if (src->reconnect) {
     GST_INFO_OBJECT (src, "QEMU closed the connection: waiting for the VM to run again");
     src->lost = TRUE;
+    src->refused = FALSE;
     g_clear_pointer (&src->lost_since, g_date_time_unref);
     src->lost_since = g_date_time_new_now_local ();
   } else {
@@ -924,8 +932,11 @@ console_path (GstQemuDBusSrc * src)
 
 /*
  * reconnect=true, QEMU gone: drops the old connection and tries to listen on the VM's bus again
- * until that works (TRUE) or the element is flushing (FALSE). On the streaming thread, called and
- * returning with the lock held. The picture stays as it was until the new run sends its own.
+ * until that works (TRUE) or the element is flushing (FALSE). Also TRUE, still lost, when the
+ * bus's answer changed (it refuses us now, or no longer does) after the offline picture went out:
+ * create() sends it again with the other text, then calls this again. On the streaming thread,
+ * called and returning with the lock held. The picture stays as it was until the new run sends
+ * its own.
  */
 static gboolean
 reconnect (GstQemuDBusSrc * src)
@@ -956,6 +967,7 @@ reconnect (GstQemuDBusSrc * src)
       src->peer = peer;
       src->lost = FALSE;
       src->offline_shown = FALSE;
+      src->refused = FALSE;
       if (qemudbus_peer_vm_name (peer)) {
         g_free (src->vm_name);
         src->vm_name = g_strdup (qemudbus_peer_vm_name (peer));
@@ -965,6 +977,17 @@ reconnect (GstQemuDBusSrc * src)
           src->shared_map ? "offered" : "not offered");
       ok = TRUE;
       break;
+    }
+    if (qemudbus_error_is_refused (error) != src->refused) {
+      src->refused = !src->refused;
+      if (src->offline_overlay && src->offline_shown) {
+        /* the picture says the other thing: create() sends it again, and comes back here (whose
+         * first failure is then said) */
+        src->offline_shown = FALSE;
+        g_error_free (error);
+        ok = TRUE;
+        break;
+      }
     }
     /* the first failure, then one line a minute (a warning when the bus refuses us: the VM
      * running won't help, only its dbus-display-uids) */
@@ -1001,6 +1024,7 @@ gst_qemu_dbus_src_start (GstBaseSrc * bsrc)
   src->eos = FALSE;
   src->lost = FALSE;
   src->offline_shown = FALSE;
+  src->refused = FALSE;
   g_clear_pointer (&src->lost_since, g_date_time_unref);
   g_clear_pointer (&src->vm_name, g_free);
   gst_clear_buffer (&src->last_buf);
@@ -1027,9 +1051,10 @@ gst_qemu_dbus_src_start (GstBaseSrc * bsrc)
               "the VM's bus refused this client"), ("%s, %s: %s", address, path, error->message));
     else
       GST_INFO_OBJECT (src, "waiting for the VM on %s: %s", address, error->message);
-    g_error_free (error);
     g_mutex_lock (&src->lock);
     src->lost = TRUE;
+    src->refused = qemudbus_error_is_refused (error);
+    g_error_free (error);
     src->lost_since = g_date_time_new_now_local ();
     g_mutex_unlock (&src->lock);
     g_free (address);
@@ -1229,7 +1254,8 @@ offline_buffer (GstQemuDBusSrc * src)
     return NULL;
   }
   name = offline_name (src);
-  text = qemudbus_offline_text (src->offline_text, name, src->lost_since);
+  text = qemudbus_offline_text (src->refused ? src->refused_text : src->offline_text, name,
+      src->lost_since);
   if (!qemudbus_offline_draw (&frame, text))
     GST_WARNING_OBJECT (src, "the offline text can't be drawn on %s",
         gst_video_format_to_string (GST_VIDEO_INFO_FORMAT (&src->info)));
@@ -1392,6 +1418,12 @@ gst_qemu_dbus_src_set_property (GObject * object, guint prop_id, const GValue * 
       if (!src->offline_text)
         src->offline_text = g_strdup (QEMUDBUS_OFFLINE_DEFAULT_TEXT);
       break;
+    case PROP_REFUSED_TEXT:
+      g_free (src->refused_text);
+      src->refused_text = g_value_dup_string (value);
+      if (!src->refused_text)
+        src->refused_text = g_strdup (QEMUDBUS_OFFLINE_REFUSED_TEXT);
+      break;
     default:
       G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
       break;
@@ -1435,6 +1467,9 @@ gst_qemu_dbus_src_get_property (GObject * object, guint prop_id, GValue * value,
     case PROP_OFFLINE_TEXT:
       g_value_set_string (value, src->offline_text);
       break;
+    case PROP_REFUSED_TEXT:
+      g_value_set_string (value, src->refused_text);
+      break;
     case PROP_STATS:
       g_mutex_lock (&src->lock);
       g_value_take_string (value, stats_string (src));
@@ -1461,6 +1496,7 @@ gst_qemu_dbus_src_finalize (GObject * object)
   g_free (src->address);
   g_free (src->render_node);
   g_free (src->offline_text);
+  g_free (src->refused_text);
   g_free (src->vm_name);
   g_clear_pointer (&src->lost_since, g_date_time_unref);
   gst_clear_buffer (&src->last_buf);
@@ -1532,6 +1568,12 @@ gst_qemu_dbus_src_class_init (GstQemuDBusSrcClass * klass)
           "%t the local date and time it went away, %% a %, | a new line; printable ASCII",
           QEMUDBUS_OFFLINE_DEFAULT_TEXT,
           G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS | GST_PARAM_MUTABLE_READY));
+  g_object_class_install_property (gobject_class, PROP_REFUSED_TEXT,
+      g_param_spec_string ("refused-text", "Refused text",
+          "The offline picture's text when the VM's bus refuses this client (it runs, but its "
+          "dbus-display-uids doesn't list our uid): as offline-text",
+          QEMUDBUS_OFFLINE_REFUSED_TEXT,
+          G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS | GST_PARAM_MUTABLE_READY));
   g_object_class_install_property (gobject_class, PROP_STATS,
       g_param_spec_string ("stats", "Statistics",
           "What QEMU sent and how many buffers went out", NULL,
@@ -1565,6 +1607,7 @@ gst_qemu_dbus_src_init (GstQemuDBusSrc * src)
   src->reconnect = DEFAULT_RECONNECT;
   src->offline_overlay = DEFAULT_OFFLINE_OVERLAY;
   src->offline_text = g_strdup (QEMUDBUS_OFFLINE_DEFAULT_TEXT);
+  src->refused_text = g_strdup (QEMUDBUS_OFFLINE_REFUSED_TEXT);
   src->dmabuf_fd = -1;
   src->node = g_dbus_node_info_new_for_xml (LISTENER_XML, NULL);
   g_assert (src->node);

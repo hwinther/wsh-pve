@@ -38,7 +38,7 @@ endif
 
 plugins_dir = gst_dep.get_variable('pluginsdir')
 
-shared_library('gstqemudbus', plugin_sources,
+plugin = shared_library('gstqemudbus', plugin_sources,
   dependencies : plugin_deps,
   gnu_symbol_visibility : 'hidden',
   install : true,
@@ -55,3 +55,11 @@ test('offline-picture', executable('offline-test',
   'tests/offline-test.c', 'src/qemudbusoffline.c',
   include_directories : include_directories('src'),
   dependencies : [gst_dep, gstvideo_dep]))
+
+# qemudbussrc's offline picture says whether the VM is off or its bus refused the client, against
+# fake buses on Unix sockets (the built plugin, loaded by the test; no QEMU, no dbus-daemon)
+refused_test = executable('refused-test', 'tests/refused-test.c', dependencies : [gst_dep])
+foreach scenario : ['missing', 'stale', 'auth', 'hello', 'eacces', 'change', 'stop']
+  test('offline-text-' + scenario, refused_test, args : [plugin, scenario], depends : plugin,
+    timeout : 60)
+endforeach

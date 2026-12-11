@@ -37,7 +37,8 @@
 #      needs docker run --security-opt seccomp=unconfined, else skipped) and get in; uid 200000,
 #      uid 100000 on VM 100's bus and a node user outside wsh-display are refused, the refusals
 #      name the fix (qm set <vmid> --dbus-display-uids <uid>), and qemudbussrc and
-#      qemudbusaudiosrc say the bus refused them (an error, or with reconnect=true a warning).
+#      qemudbusaudiosrc say the bus refused them (an error, or with reconnect=true a warning, and
+#      qemudbussrc's offline picture says so instead of "is off").
 #
 # OUTDIR gets summary.txt, and per run the serial log, QEMU's screendump, the newest frame as PPM,
 # the WAV the audio pipeline wrote and the logs of the pipelines and the bridge. Exit 0 when every
@@ -474,9 +475,11 @@ EOF
 		! fakesink > "$OUT/userns/refused-video.txt" 2>&1 || true
 	hint refused-video.txt "Can't listen to QEMU's D-Bus display: the VM's bus refused this client"
 	hint refused-video.txt "qm set $VMID --dbus-display-uids 100000"
-	userns 100000 timeout 5 gst-launch-1.0 qemudbussrc address="unix:path=$BUS" reconnect=true \
+	userns 100000 env GST_DEBUG=qemudbussrc:4 GST_DEBUG_NO_COLOR=1 timeout 5 gst-launch-1.0 \
+		qemudbussrc address="unix:path=$BUS" reconnect=true \
 		! fakesink > "$OUT/userns/refused-video-reconnect.txt" 2>&1 || true
 	hint refused-video-reconnect.txt "WARNING: from element"
+	hint refused-video-reconnect.txt "sent the offline picture (VM $VMID: its D-Bus display refused this container"
 	hint refused-video-reconnect.txt "qm set $VMID --dbus-display-uids 100000"
 	userns 100000 timeout 5 gst-launch-1.0 qemudbusaudiosrc address="unix:path=$BUS" reconnect=true \
 		! fakesink > "$OUT/userns/refused-audio-reconnect.txt" 2>&1 || true
