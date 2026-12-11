@@ -681,7 +681,9 @@ version. `status`:
 - `running`: the package's Wolf (`/usr/lib/wsh-wolf/wolf`) runs; `api`: its API socket answers.
 - `uuid`: the host's uuid (Moonlight's `uniqueid`), `""` for a migrated host, `null` without a
   state. `streamed-vmids` and `paired-clients` come from Wolf's `config.toml` (`null` without one);
-  `restart-needed` is true when Wolf runs with other VMs than `vmids`. `pending-pairings` needs the
+  `restart-needed` is true when Wolf runs with other VMs than `vmids`, or when an app is titled with
+  its vmid alone (its VM had no bus when Wolf started) and the VM's bus gives a name now; an `info`
+  issue then names the title a restart gives. `pending-pairings` needs the
   API (`null` without it). `hand-made`: the hand-made setup's files that are still there.
 - `checks` (`id`, `ok`, `text`, `fix` when it failed; the ids `unit`, `vms`, `wolf`, `uinput`,
   `buses`) and `issues` (`level` `info`, `warning` or `error`, and `text`) are as in
