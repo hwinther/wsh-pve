@@ -59,7 +59,7 @@ test('offline-picture', executable('offline-test',
 # qemudbussrc's offline picture says whether the VM is off or its bus refused the client, against
 # fake buses on Unix sockets (the built plugin, loaded by the test; no QEMU, no dbus-daemon)
 refused_test = executable('refused-test', 'tests/refused-test.c', dependencies : [gst_dep])
-foreach scenario : ['missing', 'stale', 'auth', 'hello', 'eacces', 'change']
+foreach scenario : ['missing', 'stale', 'auth', 'hello', 'eacces', 'change', 'stop']
   test('offline-text-' + scenario, refused_test, args : [plugin, scenario], depends : plugin,
     timeout : 60)
 endforeach

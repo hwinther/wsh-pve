@@ -44,7 +44,7 @@ D-Bus covers the listener protocol in a few hundred lines, with no crates to ven
 | `debian/` | The packaging and the bridge's man page |
 | `test.sh`, `tests/stream_test.py` | The end-to-end test: wisp guests through the pipelines and the bridge (CI: `wsh-gst-qemu-dbus.yml`) |
 | `tests/offline-test.c` | The offline picture on a frame of each format (meson's test, run by the package build) |
-| `tests/refused-test.c` | The offline picture's text against fake buses: no socket or nobody on it is off; a socket closed to the client, or a bus that closes the connection while or after authenticating it, refused (meson's tests) |
+| `tests/refused-test.c` | The offline picture's text against fake buses: no socket or nobody on it is off; a socket closed to the client, or a bus that closes the connection while or after authenticating it, refused; a stop while it waits comes back at once (meson's tests) |
 | `tests/offline_frame.py` | Tells test.sh's frames apart: the dark or dimmed offline picture, or a real one |
 | `tests/gst-listener.py` | `qemudbussrc` in place of `e2e/3dfx/dbus-listener.py` (`DBUS_LISTENER=` in `e2e/3dfx/test.sh`) |
 

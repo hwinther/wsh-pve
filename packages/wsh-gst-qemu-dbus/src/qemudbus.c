@@ -435,15 +435,29 @@ qemudbus_peer_vm_name (QemuDBusPeer * peer)
   return peer ? peer->vm_name : NULL;
 }
 
+static gboolean
+peer_quit (gpointer user_data)
+{
+  g_main_loop_quit (user_data);
+  return G_SOURCE_REMOVE;
+}
+
 void
 qemudbus_peer_stop (QemuDBusPeer * peer)
 {
+  GSource *quit;
   guint i;
 
   if (!peer)
     return;
   g_cancellable_cancel (peer->cancellable);
-  g_main_loop_quit (peer->loop);
+  /* the quit goes through the peer's context: when the setup failed at once (no socket), the
+   * thread may not have entered g_main_loop_run() yet, and a g_main_loop_quit() from here would
+   * be lost (the loop then runs for ever and the join never returns) */
+  quit = g_idle_source_new ();
+  g_source_set_callback (quit, peer_quit, peer->loop, NULL);
+  g_source_attach (quit, peer->context);
+  g_source_unref (quit);
   g_thread_join (peer->thread);
 
   g_main_loop_unref (peer->loop);

@@ -17,6 +17,7 @@
  *   eacces   the socket's directory closed to the client (as root, the client drops to the uid
  *            65534 first): refused
  *   change   no socket, then one that refuses: off, then the picture again, refused
+ *   stop     no socket: the element, waiting for the VM, stops at once (three times)
  *
  * Exit 0 when the checks pass, 77 (meson: skipped) when the scenario can't be set up here.
  */
@@ -276,6 +277,44 @@ run (const gchar * path, guint n, gboolean * warned)
   return ended;
 }
 
+/*
+ * stop: qemudbussrc waiting for a VM that isn't running (retrying every half second) is set to
+ * NULL a few times after its offline picture; each stop must come back at once, not after a
+ * retry (a stop that lost its quit hung the join for ever)
+ */
+static void
+stop_while_waiting (const gchar * path)
+{
+  gchar *desc = g_strdup_printf ("qemudbussrc address=unix:path=%s reconnect=true ! "
+      "fakesink sync=false", path);
+  GstElement *pipeline = gst_parse_launch (desc, NULL);
+  guint round;
+
+  g_free (desc);
+  for (round = 0; round < 3; round++) {
+    gint64 until = g_get_monotonic_time () + 10 * G_TIME_SPAN_SECOND, t0;
+    guint before;
+
+    g_mutex_lock (&lock);
+    before = texts->len;
+    g_mutex_unlock (&lock);
+    gst_element_set_state (pipeline, GST_STATE_PLAYING);
+    g_mutex_lock (&lock);
+    while (texts->len == before && g_cond_wait_until (&cond, &lock, until));
+    g_mutex_unlock (&lock);
+    CHECK (texts->len > before, "round %u: no offline picture", round + 1);
+    /* into the retries */
+    g_usleep (700 * 1000);
+    t0 = g_get_monotonic_time ();
+    gst_element_set_state (pipeline, GST_STATE_NULL);
+    t0 = g_get_monotonic_time () - t0;
+    printf ("round %u: stopped in %" G_GINT64_FORMAT " ms\n", round + 1, t0 / 1000);
+    CHECK (t0 < 3 * G_TIME_SPAN_SECOND, "round %u: the stop took %" G_GINT64_FORMAT " ms",
+        round + 1, t0 / 1000);
+  }
+  gst_object_unref (pipeline);
+}
+
 /* the text of the i-th offline picture is name + what */
 static void
 expect (guint i, const gchar * name, const gchar * what)
@@ -306,6 +345,8 @@ main (int argc, char **argv)
     return 2;
   }
   scenario = argv[2];
+  /* line by line, so a run that meson kills still shows how far it got */
+  setvbuf (stdout, NULL, _IOLBF, 0);
   dir = g_dir_make_tmp ("refused-test-XXXXXX", &error);
   if (!dir) {
     printf ("FAIL a directory: %s\n", error->message);
@@ -315,7 +356,8 @@ main (int argc, char **argv)
   texts = g_ptr_array_new_with_free_func (g_free);
 
   /* the socket (and its fake bus) before the client */
-  if (!strcmp (scenario, "missing") || !strcmp (scenario, "change")) {
+  if (!strcmp (scenario, "missing") || !strcmp (scenario, "change")
+      || !strcmp (scenario, "stop")) {
     path = g_strdup_printf ("%s/100.sock", dir);
   } else if (!strcmp (scenario, "stale")) {
     path = g_strdup_printf ("%s/100.sock", dir);
@@ -371,7 +413,10 @@ main (int argc, char **argv)
     }
   }
 
-  if (!strcmp (scenario, "change")) {
+  if (!strcmp (scenario, "stop")) {
+    stop_while_waiting (path);
+    expect (0, "VM 100", OFF_TEXT);
+  } else if (!strcmp (scenario, "change")) {
     GThread *t = g_thread_new ("change", change_thread, path);
 
     run (path, 2, &warned);
