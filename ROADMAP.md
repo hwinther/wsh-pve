@@ -1436,6 +1436,39 @@ merged; what is left of them is item 2 under "Next".
   until wsh-openglide 0.11 and a pve-qemu-kvm with the glidept refill fix are published; then add
   them to `select_tests()`'s `auto` list (the weekly `3dfx-win98.yml` run) and check them with
   `--display egl` and through PVE (`--pve`) as well.
+- **The wsh games on wisp through a software renderer (plan, from a spike on 2026-12-11).**
+  wshdemo and the four games (wshspace, wshracer, wshkeep, wshcnc) draw only through Glide 2/3 or
+  OpenGL; wisp's framebuffer tier has `/dev/fb0` and nothing else. The spike (not merged) added
+  `be_soft.c` (triangles with a 1/w depth buffer, perspective-correct textures exact every 16
+  pixels, Gouraud times texture, point and bilinear sampling with one mip level per triangle, wrap
+  and clamp, linear fog, the core's three blend modes; integer per-pixel loops, one copy per
+  render state) behind the existing back-end contract, and `plat_wisp.c` (`write()` to `/dev/fb0`
+  at an integer scale, centred; a fixed 6x7x6 palette with 4x4 ordered dithering on 8-bit cg3 and
+  tcx, 16- and 32-bit truecolour; evdev and serial keys; OSS sound; `@file` arguments), built
+  static against the kernel's nolibc as wisp's PID 1 is. `-check` passed on pc and on the SS-5
+  (big-endian) at once. Measured under TCG, `-bench`, cube/tunnel/plasma: pc 67/30/46 frames/s
+  and SS-5 cg3 66/22/51 at 320x240 shown at 3x, SS-5 cg3 53/19/42 at 400x300 (2x), sun4u
+  21/12/19; pc under KVM 944/458/596. wshspace: 18 (pc) and 14 (SS-5) at 320x240, 12 at 400x300
+  on the SS-5. TCG on the lab host is much faster than a real microSPARC, so these say nothing
+  about real machines. Steps for the pull request (about 5-8 days):
+  1. One shared back end (`e2e/3dfx/soft/`) with a header shim per program, plus what the games
+     use beyond wshdemo: a read-only depth mode and clamping one texture axis.
+  2. Portable maths in the cores: the x87 `fsqrt` (every `gen.h`, `demo.c`) and `fpatan` (keep,
+     cnc) stay on x86 and become `__builtin_sqrt` and a small `atan2` elsewhere; check that the
+     music and the simulations give the same results on big-endian.
+  3. Per-program front ends: held keys and arrow keys from evdev (wshspace's own `KEY_UP` names
+     clash with the Linux input header), the mouse from evdev (wshcnc needs it), 16-bit
+     big-endian samples for OSS on sparc.
+  4. Defaults per machine: 320x240 or 400x300 at 2x on the SS-5 (the games' HUDs scale with
+     height/480 and are cramped below 300 lines; one wshspace `-check` probe is covered by HUD
+     text at 320x240).
+  5. The programs on the games data disk next to fbDOOM (`e2e/wisp/games.py`, #682), started by
+     `wisp_run=`; tests like `doom.py`'s: `-check` and a QMP screenshot on pc and SS-5 cg3 in
+     `wisp-boot.yml`, the disk in a release (see #682's notes on shipping it).
+  6. Optional, for the SS-5: fixed-point triangle setup, culling and faster dithering (the tunnel
+     and wshspace were the slow cases, not profiled).
+  Not covered by the spike: keyboard and sound in a real session, sparc64 wshspace, aarch64.
+
 - **wisp on more architectures:** riscv64, tested with Debian's QEMU since
   the package doesn't build `riscv64-softmmu`.
 - **wisp on the ESP32-S31 (idea):** Espressif's first chip with a paging MMU (Sv32) and up to 16 MB
