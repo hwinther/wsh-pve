@@ -721,7 +721,7 @@ other `--disk-size` is refused with the tested ones named. Both are the lab's di
 byte (the label and its backup copies), written by the tool, so no template is needed:
 
 | `--disk-size` | Image | Label (as `format` names it) | Template |
-| --- | --- | --- | --- |
+| --- | --- | --- | --- | --- |
 | `3G` (default) | 3 GiB | `SUN2.9G cyl 2734 alt 2 hd 21 sec 99` (2775 MB usable) | `sparc-SUN2.9G.raw.template.xz` |
 | `9G` | 8 GiB | `QEmu8G cyl 16202 alt 2 hd 16 sec 60` (7594 MB usable) | `sparc-Qemu9G.raw.template.xz` |
 
@@ -730,7 +730,7 @@ from cylinder 0, where OpenBIOS boots it), then swap, `/usr`, and gives the rest
 On a 9G disk (`sol26-ss5`, measured):
 
 | Slice | Mount | Size | Used after the install |
-| --- | --- | --- | --- |
+| --- | --- | --- | --- | --- |
 | 0 | `/` | 80 MB | 22 MB |
 | 1 | swap | 148 MB | |
 | 6 | `/usr` | 233 MB | 153 MB (57 MB free) |
@@ -982,15 +982,17 @@ wsh-lab wisp-vm x86_64 --vmid 900 --start           # the wisp shell on the seri
 wsh-lab wisp-vm sparc64 --vmid 901 --tier fb        # the framebuffer kernel; the shell stays on serial
 wsh-lab wisp-vm sparc32 --vmid 902 --doom --start   # Freedoom: Console in the web UI to play
 wsh-lab wisp-vm aarch64 --doom --fps                # the next free VMID, the FPS overlay on
+wsh-lab wisp-vm x86_64 --doom --game freedoom2 --sound --start          # Phase 2 with sound effects
+wsh-lab wisp-vm x86_64 --doom --sound --display dbus --dbus-display-uids 100000   # for Wolf/Moonlight
 wsh-lab wisp-vm stop --vmid 902                     # also start, destroy
 ```
 
-| Architecture | Profile | DOOM display and keyboard | Data disk |
-| --- | --- | --- | --- |
-| `x86_64` | pc, 256 MB, KVM when the node has it | `vga: std`, the PS/2 keyboard | `ide0` |
-| `sparc32` | SS-5, OpenBIOS, 128 MB | `vga: cg3` (`--display tcx`), the Sun keyboard | `scsi0` |
-| `sparc64` | sun4u, OpenBIOS, 256 MB | `vga: std`, the PS/2 keyboard and mouse (`-prom-env` in `args`) | `ide0` |
-| `aarch64` | virt, 256 MB, virtio-scsi | `vga: std`, a virtio keyboard (in `args`) | `scsi0` |
+| Architecture | Profile | DOOM display and keyboard | Data disk | `--sound` |
+| --- | --- | --- | --- | --- |
+| `x86_64` | pc, 256 MB, KVM when the node has it | `vga: std`, the PS/2 keyboard | `ide0` | `AC97` |
+| `sparc32` | SS-5, OpenBIOS, 128 MB | `vga: cg3` (`--display tcx`), the Sun keyboard | `scsi0` | `cs4231` (pve-qemu-kvm 11.1.3-4+wsh12 or later) |
+| `sparc64` | sun4u, OpenBIOS, 256 MB | `vga: std`, the PS/2 keyboard and mouse (`-prom-env` in `args`) | `ide0` | refused (no `audio0` on sun4u) |
+| `aarch64` | virt, 256 MB, virtio-scsi | `vga: std`, a virtio keyboard (in `args`) | `scsi0` | `AC97` |
 
 On sun4u, Linux can use the machine's PS/2 keyboard and mouse only when OpenBIOS has the option
 `ps2-mouse?` set. qemu-server has no setting for OpenBIOS variables, so `wisp-vm` puts
@@ -1005,18 +1007,37 @@ by default because Debian 7's Linux 3.2 panics with it, so don't copy the line i
   commands, `poweroff` stops the VM.
 - **`--tier fb`**: `kernel-fb` from the `wisp-fb` release with the framebuffer on the noVNC Console;
   the shell is on serial (`fbtest`, `mandel fb` and `keytest` draw on and read from the Console).
-- **`--doom`**: `kernel-fb` and fbdoom from `wisp-fb`, `freedoom1.wad` from Freedoom's 0.13.0
-  release, and a squashfs data disk with the three of them, imported to `--storage` (`local`) as the
-  VM's first disk. It needs `mksquashfs`: `apt install squashfs-tools`. The game starts at the title
-  screen: Console, then the keyboard (arrows, Ctrl to fire, space to open). `` ` `` toggles the FPS
-  overlay, Backspace quits and the VM powers off.
+- **`--doom`**: `kernel-fb` and fbdoom from `wisp-fb`, `freedoom1.wad` and `freedoom2.wad` from
+  Freedoom's 0.13.0 release, and the games disk of `e2e/wisp/games.py` for the VM's architecture
+  (`fbdoom-<arch>`, both WADs, a play, sound and timedemo response file per game, Freedoom's licence
+  and a `README.txt`), imported to `--storage` (`local`) as the VM's first disk. It needs
+  `mksquashfs`: `apt install squashfs-tools`. `--game` picks the game on the kernel command line:
+  `freedoom1` (Phase 1, the default) or `freedoom2` (Phase 2). The game starts at the title screen:
+  Console, then the keyboard (arrows, Ctrl to fire, space to open). `` ` `` toggles the FPS overlay
+  (`--fps` starts with it on), Backspace quits and the VM powers off.
+- **`--sound`** (with `--tier fb` or `--doom`): the machine's sound device as `audio0` (`AC97` on pc
+  and virt, the SS-5's built-in `cs4231`; qemu-server allows no `audio0` on sun4u, so sparc64 refuses
+  it), and fbDOOM starts with the game's sound response file: `-nomusic` instead of `-nosound`, the
+  sound effects through OSS (`/dev/dsp`), no music. The noVNC console carries no sound, and
+  `driver=spice` needs a SPICE display (QEMU refuses to start: `Cannot use spice audio without
+  -spice`), so the driver is `none` unless the VM has the D-Bus display (then `dbus`);
+  `--audio-driver` picks another one: `wav` records to `/var/run/qemu-server/<vmid>-audio0.wav`, `pa`,
+  `pipewire` or `alsa` play on the node. In the shell (`--tier fb`), `soundtest` plays a tone.
+- **`--display dbus`** (with `--tier fb` or `--doom`; `--display tcx,dbus` on the SS-5 with the TCX):
+  QEMU's D-Bus display next to the VNC console, `vga: <model>,display=dbus`, for a streaming server on
+  the node such as Wolf (Moonlight) or qemu-rdp, with the sound on the same bus (`audio0:
+  ...,driver=dbus`) when `--sound` is given. `--dbus-display-uids UIDS` (comma separated) sets the VM's
+  `dbus-display-uids`, the host uids besides root and `wsh-display` that may use the VM's bus, such as
+  the root uid of an unprivileged streaming container (see the
+  [display reference](/reference/display/#d-bus-display)).
 
 Every download is checked: the kit against its `.sha256`, the `wisp-fb` files against the release's
 `SHA256SUMS`, the Freedoom archive against the SHA-256 pinned in the tool (the same as
 `e2e/wisp/doom/fetch.py`). They are kept in `/var/lib/wsh-lab/wisp` (`--dir`) and reused while
 their checksums match; each VM boots its own copy of the kernel (`/var/lib/wsh-lab/wisp/vm-<vmid>/`),
 so a newer release doesn't change an existing VM. `--kit-from`, `--fb-from` and `--wad` take a local
-directory or file instead of a download (for a node without internet access).
+directory or file instead of a download (for a node without internet access; `--wad` is a local copy
+of `freedoom-0.13.0.zip`, checked against the pin, as the games disk needs both WADs and the licence).
 
 `wisp-vm` refuses a VMID that exists already, and `start`, `stop` and `destroy` act only on VMs with
 its tag (`wsh-lab-wisp`); `destroy` removes the VM, its data disk and its kernel copy. The files live

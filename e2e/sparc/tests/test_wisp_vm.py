@@ -1,7 +1,8 @@
 """`wsh-lab wisp-vm` (wisp_vm.py) without a PVE node: the VM options per architecture, the kernel command
-line and `args`, the SHA-256 checked downloads from a local directory laid out like the releases, the
-data disk (with squashfs-tools), the refusals (an existing VMID, a VM it didn't make, another node).
-Standard library only, no network:
+line and `args`, sound (audio0) and the D-Bus display, the SHA-256 checked downloads from a local
+directory laid out like the releases, the games disk (with squashfs-tools; its layout against
+e2e/wisp/games.py when the repository is there), the refusals (an existing VMID, a VM it didn't make,
+another node). Standard library only, no network:
 
     cd e2e/sparc && python3 -m unittest -v tests/test_wisp_vm.py
 """
@@ -26,7 +27,8 @@ sys.path.insert(0, HERE)
 
 import wisp_vm  # noqa: E402
 
-FETCH_PY = os.path.join(HERE, "..", "wisp", "doom", "fetch.py")
+WISP = os.path.join(HERE, "..", "wisp")
+FETCH_PY = os.path.join(WISP, "doom", "fetch.py")
 
 
 def digest(data):
@@ -112,8 +114,97 @@ class Params(unittest.TestCase):
         words = shlex.split(wisp_vm.vm_args("sparc32", "/var/lib/wsh-lab/wisp/vm-9/kernel", doom=True))
         self.assertEqual(words[:3], ["-kernel", "/var/lib/wsh-lab/wisp/vm-9/kernel", "-append"])
         self.assertEqual(words[3], "console=ttyS0 panic=-1 quiet wisp=run wisp_data=/dev/sda "
-                                   "wisp_run=/data/fbdoom -- @/data/play.rsp")
-        self.assertEqual(wisp_vm.response(fps=True).split(), ["-iwad", "/data/freedoom1.wad", "-nosound", "-fps"])
+                                   "wisp_run=/data/fbdoom-sparc32 -- @/data/freedoom1.rsp")
+        line = wisp_vm.append_line("x86_64", doom=True, game="freedoom2", sound=True, fps=True)
+        self.assertTrue(line.endswith("wisp_run=/data/fbdoom-x86_64 -- @/data/freedoom2-sound.rsp -fps"), line)
+        p = wisp_vm.vm_params("aarch64", 1, "/k", doom=True, game="freedoom2", disk="/d")
+        self.assertIn("@/data/freedoom2.rsp", p["args"])
+        self.assertIn("Freedoom: Phase 2", p["description"])
+
+    def test_response_files(self):
+        files = wisp_vm.response_files()
+        self.assertEqual(sorted(files), sorted(f"{g}{s}.rsp" for g in ("freedoom1", "freedoom2")
+                                               for s in ("", "-sound", "-demo")))
+        self.assertEqual(files["freedoom1.rsp"].split(), ["-iwad", "/data/freedoom1.wad", "-nosound"])
+        self.assertEqual(files["freedoom2-sound.rsp"].split(), ["-iwad", "/data/freedoom2.wad", "-nomusic"])
+        self.assertEqual(files["freedoom2-demo.rsp"].split(),
+                         ["-iwad", "/data/freedoom2.wad", "-nosound", "-scaling", "1", "-timedemo", "demo1"])
+
+
+class Sound(unittest.TestCase):
+    def test_audio0_per_machine(self):
+        pc = wisp_vm.vm_params("x86_64", 1, "/k", doom=True, disk="/d", sound=True, kvm=False)
+        # without the D-Bus display the driver is none: noVNC has no sound, spice needs a SPICE display
+        self.assertEqual(pc["audio0"], "device=AC97,driver=none")
+        self.assertIn("@/data/freedoom1-sound.rsp", pc["args"])
+        virt = wisp_vm.vm_params("aarch64", 1, "/k", fb=True, sound=True)
+        self.assertEqual(virt["audio0"], "device=AC97,driver=none")
+        # SS-5: its built-in CS4231
+        ss5 = wisp_vm.vm_params("sparc32", 1, "/k", doom=True, disk="/d", sound=True)
+        self.assertEqual(ss5["audio0"], "device=cs4231,driver=none")
+        with self.assertRaisesRegex(wisp_vm.WispError, "spice needs a SPICE display"):
+            wisp_vm.vm_params("x86_64", 1, "/k", fb=True, sound=True, audio_driver="spice", kvm=False)
+        self.assertEqual(wisp_vm.vm_params("sparc32", 1, "/k", fb=True, sound=True, audio_driver="wav")["audio0"],
+                         "device=cs4231,driver=wav")
+        # qemu-server refuses audio0 on sun4u
+        with self.assertRaisesRegex(wisp_vm.WispError, "no audio0 on sun4u"):
+            wisp_vm.vm_params("sparc64", 1, "/k", doom=True, disk="/d", sound=True, ps2=False)
+
+    def test_no_sound_by_default(self):
+        for arch in wisp_vm.ARCHES:
+            with self.subTest(arch=arch):
+                p = wisp_vm.vm_params(arch, 1, "/k", doom=True, disk="/d", kvm=False, ps2=False)
+                self.assertNotIn("audio0", p)
+                self.assertNotIn("dbus-display-uids", p)
+                self.assertNotIn("display=", p["vga"])
+                self.assertIn("@/data/freedoom1.rsp", p["args"])
+                self.assertNotIn("-sound.rsp", p["args"])
+
+    def test_refusals(self):
+        with self.assertRaisesRegex(wisp_vm.WispError, "need a framebuffer"):
+            wisp_vm.vm_params("x86_64", 1, "/k", sound=True, kvm=False)
+        with self.assertRaisesRegex(wisp_vm.WispError, "--audio-driver needs --sound"):
+            wisp_vm.vm_params("x86_64", 1, "/k", fb=True, audio_driver="wav", kvm=False)
+        with self.assertRaisesRegex(wisp_vm.WispError, "needs the D-Bus display"):
+            wisp_vm.vm_params("x86_64", 1, "/k", fb=True, sound=True, audio_driver="dbus", kvm=False)
+        with self.assertRaisesRegex(wisp_vm.WispError, "one of"):
+            wisp_vm.audio_option("x86_64", driver="oss")
+
+
+class DbusDisplay(unittest.TestCase):
+    def test_vga_and_audio(self):
+        p = wisp_vm.vm_params("x86_64", 1, "/k", doom=True, disk="/d", display="dbus", sound=True,
+                              uids="200000", kvm=False)
+        self.assertEqual(p["vga"], "std,display=dbus")
+        self.assertEqual(p["audio0"], "device=AC97,driver=dbus")
+        self.assertEqual(p["dbus-display-uids"], "200000")
+        ss5 = wisp_vm.vm_params("sparc32", 1, "/k", fb=True, display="tcx,dbus", sound=True)
+        self.assertEqual((ss5["vga"], ss5["audio0"]), ("tcx,display=dbus", "device=cs4231,driver=dbus"))
+        self.assertEqual(wisp_vm.vm_params("sparc32", 1, "/k", fb=True, display="dbus")["vga"], "cg3,display=dbus")
+        # sun4u: the D-Bus display without sound
+        self.assertEqual(wisp_vm.vm_params("sparc64", 1, "/k", fb=True, display="dbus", ps2=False)["vga"],
+                         "std,display=dbus")
+        # another driver with the D-Bus display, when asked
+        self.assertEqual(wisp_vm.vm_params("x86_64", 1, "/k", fb=True, display="dbus", sound=True,
+                                           audio_driver="wav", kvm=False)["audio0"], "device=AC97,driver=wav")
+
+    def test_uids(self):
+        self.assertEqual(wisp_vm.parse_uids("100000, 200000;5"), "100000;200000;5")
+        with self.assertRaisesRegex(wisp_vm.WispError, "not a uid"):
+            wisp_vm.parse_uids("root")
+        with self.assertRaisesRegex(wisp_vm.WispError, "needs the D-Bus display"):
+            wisp_vm.vm_params("x86_64", 1, "/k", fb=True, uids="100000", kvm=False)
+        with self.assertRaisesRegex(wisp_vm.WispError, "need a framebuffer"):
+            wisp_vm.vm_params("x86_64", 1, "/k", display="dbus", kvm=False)
+
+    def test_display_words(self):
+        self.assertEqual(wisp_vm.parse_display("sparc32", None), ("cg3", False))
+        self.assertEqual(wisp_vm.parse_display("sparc32", "dbus,tcx"), ("tcx", True))
+        for bad in ("cg3,tcx", "dbus,dbus"):
+            with self.subTest(display=bad), self.assertRaisesRegex(wisp_vm.WispError, "one model"):
+                wisp_vm.parse_display("sparc32", bad)
+        with self.assertRaisesRegex(wisp_vm.WispError, "display vga"):
+            wisp_vm.parse_display("x86_64", "vga")
 
 
 class Downloads(unittest.TestCase):
@@ -163,14 +254,20 @@ class Downloads(unittest.TestCase):
         with self.assertRaisesRegex(wisp_vm.WispError, "not a sha256sum line"):
             wisp_vm.parse_sums("abc  file\n")
 
-    def test_wad_zip_must_match_the_pin(self):
+    def test_freedoom_zip_must_match_the_pin(self):
         archive = os.path.join(self.tmp, "freedoom-0.13.0.zip")
         with zipfile.ZipFile(archive, "w") as z:
-            z.writestr("freedoom-0.13.0/freedoom1.wad", b"IWAD")
+            for name in ("freedoom1.wad", "freedoom2.wad", "COPYING.txt"):
+                z.writestr(f"freedoom-0.13.0/{name}", name.encode())
         with self.assertRaisesRegex(wisp_vm.WispError, "SHA-256 mismatch"):
-            wisp_vm.fetch_wad(self.dir, archive)
+            wisp_vm.fetch_freedoom(self.dir, archive)
         with mock.patch.object(wisp_vm, "FREEDOOM_SHA", digest(read(archive))):
-            self.assertEqual(read(wisp_vm.fetch_wad(self.dir, archive)), b"IWAD")
+            paths = wisp_vm.fetch_freedoom(self.dir, archive)
+        self.assertEqual(sorted(paths), ["COPYING.txt", "freedoom1.wad", "freedoom2.wad"])
+        for name, path in paths.items():
+            self.assertEqual(read(path), name.encode())
+        with self.assertRaisesRegex(wisp_vm.WispError, "needs both WADs"):
+            wisp_vm.fetch_freedoom(self.dir, os.path.join(self.tmp, "freedoom1.wad"))
 
     @unittest.skipUnless(os.path.exists(FETCH_PY), "needs the repository's e2e/wisp/doom/fetch.py")
     def test_freedoom_pin_matches_fetch_py(self):
@@ -180,20 +277,82 @@ class Downloads(unittest.TestCase):
 
 
 @unittest.skipUnless(shutil.which("mksquashfs") and shutil.which("unsquashfs"), "requires squashfs-tools")
-class DataDisk(unittest.TestCase):
+class GamesDisk(unittest.TestCase):
+    def build(self, tmp, name="work"):
+        freedoom = {}
+        for n in ("fbdoom", "freedoom1.wad", "freedoom2.wad", "COPYING.txt"):
+            freedoom[n] = os.path.join(tmp, n)
+            with open(freedoom[n], "wb") as f:
+                f.write(n.encode())
+        work = os.path.join(tmp, name)
+        os.makedirs(work)
+        return wisp_vm.build_disk(work, "sparc32", freedoom.pop("fbdoom"), freedoom)
+
     def test_contents(self):
         with tempfile.TemporaryDirectory() as tmp:
-            for name, data in (("fbdoom", b"ELF"), ("wad", b"IWAD")):
-                with open(os.path.join(tmp, name), "wb") as f:
-                    f.write(data)
-            work = os.path.join(tmp, "work")
-            os.makedirs(work)
-            disk = wisp_vm.build_disk(work, os.path.join(tmp, "fbdoom"), os.path.join(tmp, "wad"), fps=True)
+            disk = self.build(tmp)
             out = os.path.join(tmp, "x")
             subprocess.run(["unsquashfs", "-no-progress", "-d", out, disk], check=True, stdout=subprocess.DEVNULL)
-            self.assertEqual(sorted(os.listdir(out)), ["fbdoom", "freedoom1.wad", "play.rsp"])
-            self.assertEqual(os.stat(os.path.join(out, "fbdoom")).st_mode & 0o777, 0o755)
-            self.assertIn("-fps", read(os.path.join(out, "play.rsp"), "r").split())
+            self.assertEqual(sorted(os.listdir(out)),
+                             sorted(["fbdoom-sparc32", "freedoom1.wad", "freedoom2.wad", "COPYING-freedoom.txt",
+                                     "README.txt"] + list(wisp_vm.response_files())))
+            self.assertEqual(os.stat(os.path.join(out, "fbdoom-sparc32")).st_mode & 0o777, 0o755)
+            self.assertEqual(os.stat(os.path.join(out, "freedoom2.wad")).st_mode & 0o777, 0o644)
+            self.assertEqual(read(os.path.join(out, "freedoom2.wad")), b"freedoom2.wad")
+            self.assertEqual(read(os.path.join(out, "COPYING-freedoom.txt")), b"COPYING.txt")
+            self.assertEqual(read(os.path.join(out, "freedoom2-sound.rsp"), "r").split()[2], "-nomusic")
+            about = read(os.path.join(out, "README.txt"), "r")
+            self.assertIn("wisp_run=/data/fbdoom-sparc32", about)
+            self.assertIn(f"{digest(b'freedoom1.wad')}  freedoom1.wad", about)
+            self.assertIn("Freedoom: Phase 2: the same with sound effects (OSS)", about)
+
+    def test_reproducible(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            first, second = self.build(tmp, "a"), self.build(tmp, "b")
+            self.assertEqual(read(first), read(second))
+
+
+def load_wisp():
+    """e2e/wisp's games and doom modules, when the repository is there (not in the package)."""
+    if not os.path.exists(os.path.join(WISP, "games.py")):
+        return None
+    sys.path.insert(0, os.path.abspath(WISP))
+    try:
+        import doom
+        import games
+    except ImportError:
+        return None
+    finally:
+        sys.path.remove(os.path.abspath(WISP))
+    return games, doom
+
+
+class SameAsGamesPy(unittest.TestCase):
+    """The games disk wisp-vm builds is the one of e2e/wisp/games.py (which the package doesn't ship)."""
+
+    def setUp(self):
+        loaded = load_wisp()
+        if not loaded:
+            self.skipTest("needs the repository's e2e/wisp (games.py, doom.py)")
+        self.games, self.doom = loaded
+
+    def test_layout(self):
+        self.assertEqual((wisp_vm.LICENCE, wisp_vm.ABOUT), (self.games.LICENCE, self.games.ABOUT))
+        self.assertEqual({g: t for g, (_, t) in wisp_vm.GAMES.items()}, self.games.TITLES)
+        self.assertEqual({g: w for g, (w, _) in wisp_vm.GAMES.items()},
+                         {g: game.wad for g, game in self.doom.GAMES.items()})
+        self.assertEqual([(s, what) for s, what, _ in wisp_vm.MODES], [(s, what) for s, what, _ in self.games.MODES])
+
+    def test_response_files(self):
+        want = {f"{game}{suffix}.rsp": self.doom.response(game=game, **words)
+                for game in self.doom.GAMES for suffix, _, words in self.games.MODES}
+        self.assertEqual(wisp_vm.response_files(), want)
+
+    def test_machines(self):
+        import run as wisp_run  # e2e/wisp/run.py, imported by games
+        for arch in wisp_vm.ARCHES:
+            with self.subTest(arch=arch):
+                self.assertEqual(wisp_vm.MACHINES[arch]["profile"]["machine"], wisp_run.ARCHES[arch][1][1])
 
 
 class Refusals(unittest.TestCase):
@@ -201,7 +360,8 @@ class Refusals(unittest.TestCase):
         a = argparse.Namespace(what="x86_64", arch="x86_64", vmid=900, tier="shell", doom=False, fps=False,
                                display=None, node=None, storage="local", name=None, start=False,
                                dir=tempfile.gettempdir(), kit_from="/nonexistent", fb_from="/nonexistent",
-                               wad=None)
+                               wad=None, game="freedoom1", sound=False, audio_driver=None,
+                               dbus_display_uids=None)
         for k, v in kw.items():
             setattr(a, k, v)
         return a
@@ -218,6 +378,17 @@ class Refusals(unittest.TestCase):
                 mock.patch.object(wisp_vm, "node", return_value="pve1"):
             with self.assertRaisesRegex(wisp_vm.WispError, "run wisp-vm on that node"):
                 wisp_vm.create(self.args(node="pve2"))
+
+    def test_options_checked_before_downloads(self):
+        with mock.patch.object(wisp_vm, "vm_exists", return_value=False), \
+                mock.patch.object(wisp_vm, "fetch_fb") as fetch_fb, \
+                mock.patch.object(wisp_vm, "run") as run:
+            with self.assertRaisesRegex(wisp_vm.WispError, "no audio0 on sun4u"):
+                wisp_vm.create(self.args(what="sparc64", arch="sparc64", doom=True, sound=True))
+            with self.assertRaisesRegex(wisp_vm.WispError, "needs the D-Bus display"):
+                wisp_vm.create(self.args(doom=True, dbus_display_uids="100000"))
+            fetch_fb.assert_not_called()
+            run.assert_not_called()
 
     def test_actions_only_on_tagged_vms(self):
         conf = "name: something\ntags: production;web\n"
@@ -239,6 +410,14 @@ class Refusals(unittest.TestCase):
         wisp_vm.add_commands(sub)
         a = p.parse_args(["wisp-vm", "sparc32", "--doom", "--vmid", "902", "--display", "tcx"])
         self.assertEqual((a.what, a.doom, a.vmid, a.display), ("sparc32", True, 902, "tcx"))
+        self.assertEqual((a.game, a.sound, a.audio_driver, a.dbus_display_uids), ("freedoom1", False, None, None))
+        a = p.parse_args(["wisp-vm", "x86_64", "--doom", "--game", "freedoom2", "--sound", "--display", "dbus",
+                          "--dbus-display-uids", "100000", "--audio-driver", "dbus"])
+        self.assertEqual((a.game, a.sound, a.display, a.dbus_display_uids, a.audio_driver),
+                         ("freedoom2", True, "dbus", "100000", "dbus"))
+        for bad in (["--game", "doom2"], ["--audio-driver", "oss"]):
+            with self.subTest(bad=bad), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                p.parse_args(["wisp-vm", "x86_64", "--doom"] + bad)
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             p.parse_args(["wisp-vm", "mips"])
         self.assertTrue(re.search(r"wisp-vm", p.format_help()))

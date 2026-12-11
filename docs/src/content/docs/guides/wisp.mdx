@@ -323,12 +323,16 @@ On a node with the wsh-lab package (as root):
 ```sh
 apt install squashfs-tools
 wsh-lab wisp-vm sparc32 --doom --start
+wsh-lab wisp-vm x86_64 --doom --game freedoom2 --sound --display dbus --start   # Phase 2, sound on D-Bus
 ```
 
 Then open the VM's Console in the web UI and play. `wsh-lab wisp-vm` creates the VM with the
 machine's PVE profile (pc, SS-5 with OpenBIOS, sun4u or virt), the framebuffer as the noVNC console,
-the kernel in `args` and the game on a read-only squashfs disk; `wsh-lab wisp-vm destroy --vmid N`
-removes it again. Without `--doom` it makes a wisp shell VM instead. Details in
+the kernel in `args` and the games on a read-only squashfs disk (the games disk: both Freedoom games,
+`--game` picks one); `wsh-lab wisp-vm destroy --vmid N` removes it again. `--sound` adds the
+machine's sound device (not on sun4u) and starts fbDOOM with its sound effects; noVNC carries no
+sound, so listen through the D-Bus display (`--display dbus`, for Wolf or qemu-rdp) or another
+`--audio-driver`. Without `--doom` it makes a wisp shell VM instead. Details in
 [Lab install targets](../lab-install/#wisp-in-a-vm-wisp-vm).
 
 ### The FPS overlay
