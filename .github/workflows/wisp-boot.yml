@@ -136,7 +136,10 @@ jobs:
     needs: [changes, arm-sdk]
     if: ${{ needs.changes.outputs.wisp == 'true' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # A kernel cache miss (a change to init.c or a config) builds every kernel (about 45 min),
+    # and a change to this file also builds QEMU (about 7 min): with the boots and the games
+    # runs that is past an hour. A run with cached kernels takes about 10 min.
+    timeout-minutes: 90
     permissions:
       contents: read # checkout
     env:
