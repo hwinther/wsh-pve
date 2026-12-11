@@ -11,5 +11,6 @@ include /usr/share/dpkg/pkg-info.mk
 override_dh_auto_configure:
 	dh_auto_configure -- -Dpackage_version=$(DEB_VERSION_UPSTREAM) -Degl=enabled
 
-# meson's tests: the offline picture only. The plugin and the bridge need a running QEMU;
-# packages/wsh-gst-qemu-dbus/test.sh tests them
+# meson's tests: the offline picture, and its text against fake buses (off or refused). The
+# plugin's picture, sound and the bridge need a running QEMU; packages/wsh-gst-qemu-dbus/test.sh
+# tests them

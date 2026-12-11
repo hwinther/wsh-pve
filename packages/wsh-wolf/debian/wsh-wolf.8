@@ -67,7 +67,8 @@ It needs root.
 The unit, whether a hand-made Wolf (its unit of the same name in /etc/systemd/system, or its
 process) is in the way, whether the package's Wolf runs and answers on its API socket
 /run/wsh\-wolf/wolf.sock, the host's name and uuid, the VMs in WOLF_VMIDS and those Wolf has
-apps for, the paired clients, what is missing and what else to know.
+apps for, the paired clients, what is missing and what else to know (also each VM in
+WOLF_VMIDS whose bus is there and refuses this container, with the qm set command).
 .TP
 .B vms
 Each VM in WOLF_VMIDS: its name, and whether its D-Bus display bus lets this container in, or

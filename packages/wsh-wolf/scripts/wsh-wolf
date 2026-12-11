@@ -15,7 +15,8 @@ usage: wsh-wolf status [--output-format FORMAT]
 
   status    the unit, whether a hand-made Wolf is in the way, whether the package's Wolf runs and
             answers on its API socket, the host's name and uuid, the VMs, the paired clients,
-            what is missing (checks) and what else to know (issues)
+            what is missing (checks) and what else to know (issues: also each running VM whose
+            bus refuses this container)
   vms       each VM in WOLF_VMIDS: its name and whether its D-Bus display bus lets this
             container in, or why not
   clients   the clients Wolf paired, each by its client id (Wolf's: a hash of the client's
@@ -352,6 +353,42 @@ def issue(level, text):
     return {"level": level, "text": text}
 
 
+def refusal_issue(vmid, detail, wc):
+    """the error for VM vmid whose bus refused this container (bus_admits' state "refused", with
+    its detail), with the fix on the node"""
+    uid = wc.host_uid()
+    if detail.startswith("can't reach the socket"):
+        # EACCES on the directory or socket: with no running VM naming this uid the node closes
+        # the directory to it, so a stopped VM looks the same as one that doesn't list the uid
+        return issue("error", f"Access to its bus was denied (uid {uid} on the node): {detail}."
+                              f" The VM may not be running, or its dbus-display-uids doesn't list"
+                              f" {uid}. On the node, check qm status {vmid} first; if it runs: qm"
+                              f" set {vmid} --dbus-display-uids {uid} (uids separated by ';' if it"
+                              " lists others), then restart the VM")
+    return issue("error", f"Its bus refused this container (uid {uid} on the node): {detail}. On"
+                          f" the node, as root: qm set {vmid} --dbus-display-uids {uid} (uids"
+                          " separated by ';' if it lists others), then restart the VM")
+
+
+def refused_buses(vmids, bus_dir):
+    """the issues of the VMs in vmids whose bus is there and refuses this container (as
+    `wsh-wolf vms` says them, with the VM's id first). Only sockets that exist are tried, so a VM
+    that isn't running costs nothing; a directory closed to this container (no running VM lists
+    its uid) hides them all, and a stopped VM can't be told from a refusing one then: `vms` says
+    that"""
+    wc = wolf_config()
+    found = []
+    for vmid in vmids:
+        path = f"{ROOT}{bus_dir}/{vmid}.sock"
+        if not os.path.exists(path):
+            continue
+        state, detail = wc.bus_admits(path, timeout=1.0)
+        if state == "refused":
+            i = refusal_issue(vmid, detail, wc)
+            found.append(issue(i["level"], f"VM {vmid}: {i['text']}"))
+    return found
+
+
 def cmd_status(_args):
     settings = read_settings()
     uuid = read_uuid()
@@ -407,6 +444,8 @@ def cmd_status(_args):
                         f"The VMs' D-Bus display buses' directory {bus_dir} is there",
                         f"Bind-mount the node's /run/wsh-dbus-display at {bus_dir} (the"
                         " container's lxc.mount.entry), or set BUS_DIR"))
+    # a listed VM whose bus refuses this container: its app shows only the offline picture
+    issues += refused_buses(vmids, bus_dir)
 
     streamed = None
     paired = None
@@ -467,22 +506,8 @@ def vm_entry(vmid, bus_dir, streamed, wc, wolf_titles=None):
     elif state == "missing":
         issues.append(issue("info", "The VM isn't running (or has no vga display=dbus): its app"
                                     " waits for its bus"))
-    elif state == "refused" and detail.startswith("can't reach the socket"):
-        # EACCES on the directory or socket: with no running VM naming this uid the node closes
-        # the directory to it, so a stopped VM looks the same as one that doesn't list the uid
-        uid = wc.host_uid()
-        issues.append(issue("error", f"Access to its bus was denied (uid {uid} on the node):"
-                                     f" {detail}. The VM may not be running, or its"
-                                     f" dbus-display-uids doesn't list {uid}. On the node, check"
-                                     f" qm status {vmid} first; if it runs: qm set {vmid}"
-                                     f" --dbus-display-uids {uid} (uids separated by ';' if it"
-                                     " lists others), then restart the VM"))
     elif state == "refused":
-        uid = wc.host_uid()
-        issues.append(issue("error", f"Its bus refused this container (uid {uid} on the node):"
-                                     f" {detail}. On the node, as root: qm set {vmid}"
-                                     f" --dbus-display-uids {uid} (uids separated by ';' if it"
-                                     " lists others), then restart the VM"))
+        issues.append(refusal_issue(vmid, detail, wc))
     else:
         issues.append(issue("warning", f"Couldn't check its bus: {detail}"))
     title = wc.vm_title(str(vmid), name) if name is not None else str(vmid)
