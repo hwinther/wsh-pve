@@ -3,20 +3,34 @@
     wsh-lab wisp-vm x86_64 --vmid 900                 the wisp shell (the wisp-test kit's kernel) on serial
     wsh-lab wisp-vm sparc32 --vmid 901 --tier fb      the framebuffer kernel, the shell still on serial
     wsh-lab wisp-vm sparc32 --vmid 902 --doom --start Freedoom in fbDOOM: Console in the web UI to play
+    wsh-lab wisp-vm x86_64 --doom --game freedoom2 --sound --start         Phase 2 with sound effects
+    wsh-lab wisp-vm x86_64 --doom --sound --display dbus --dbus-display-uids 100000   for a streaming server
     wsh-lab wisp-vm stop|start|destroy --vmid 902
 
 It downloads the published files with SHA-256 checks into a directory of its own (/var/lib/wsh-lab/wisp):
 the `wisp-test-kit` release (the tier-1 kernels), the `wisp-fb` release (kernel-fb and the static fbdoom
 per architecture) and Freedoom's own release (by the pinned URL and SHA-256 of e2e/wisp/doom/fetch.py).
---doom builds the squashfs data disk (fbdoom, freedoom1.wad, play.rsp; needs squashfs-tools) and imports
-it as the VM's first disk; the kernel is booted with `args: -kernel ... -append ...` (root only, as for
-the lab's prom_env), from a copy kept per VM, so a later release doesn't change an existing VM.
+--doom builds the games disk of e2e/wisp/games.py for the VM's architecture (needs squashfs-tools): a
+squashfs with fbdoom-<arch>, freedoom1.wad and freedoom2.wad, a play, sound and timedemo response file per
+game, Freedoom's licence and a README.txt. It is imported as the VM's first disk, and --game picks the game
+(freedoom1, the default, or freedoom2) on the kernel command line. The kernel is booted with
+`args: -kernel ... -append ...` (root only, as for the lab's prom_env), from a copy kept per VM, so a later
+release doesn't change an existing VM.
 
 The VM uses the machine's PVE profile: pc (x86_64), SS-5 with OpenBIOS (sparc32), sun4u (sparc64) and virt
 (aarch64). The shell VM has `vga: serial0`, so the web UI's Console is the serial shell; --tier fb and
 --doom have the machine's framebuffer (std, cg3 or tcx) on the noVNC Console and its keyboard (virt: a
 virtio keyboard; sun4u: its PS/2 keyboard and mouse through `-prom-env ps2-mouse?=true` in `args` when the
 node's openbios-sparc64 has that option, pve-qemu-kvm 11.1.3-4+wsh15 and later, else a virtio keyboard).
+
+--sound gives a framebuffer VM the machine's sound device (`audio0`: AC97 on pc and virt, the SS-5's
+built-in cs4231; qemu-server has no audio0 on sun4u) and starts fbDOOM with the sound response file
+(`-nomusic`: OSS sound effects, no music). The audio driver is `dbus` with the D-Bus display, else `none`
+(the noVNC console carries no sound, and `spice` needs a SPICE display); --audio-driver picks another one
+(`wav`, `pa`, ...). --display dbus (or MODEL,dbus) adds QEMU's D-Bus display next to the VNC console
+(`vga: <model>,display=dbus`), for a streaming server on the node such as Wolf; --dbus-display-uids lets
+the uids of an unprivileged container (its root uid on the node) use the VM's bus.
+
 It never touches an existing VMID, and stop/start/destroy only act on VMs it made (tag wsh-lab-wisp).
 """
 import hashlib
@@ -35,7 +49,7 @@ import zipfile
 
 RELEASES = "https://github.com/hwinther/wsh-pve/releases/download"
 KIT = "wisp-test-kit.tar.xz"
-# Freedoom Phase 1, as e2e/wisp/doom/fetch.py pins it (tests/test_wisp_vm.py checks they agree)
+# Freedoom 0.13.0, as e2e/wisp/doom/fetch.py pins it (tests/test_wisp_vm.py checks they agree)
 FREEDOOM_VERSION = "0.13.0"
 FREEDOOM_URL = (f"https://github.com/freedoom/freedoom/releases/download/v{FREEDOOM_VERSION}/"
                 f"freedoom-{FREEDOOM_VERSION}.zip")
@@ -51,27 +65,48 @@ ACTIONS = ("start", "stop", "destroy")
 PS2_OPTION = "ps2-mouse?"
 SPARC64_FIRMWARE = "/usr/share/kvm/openbios-sparc64"
 
+# The games disk, laid out as e2e/wisp/games.py lays it out (tests/test_wisp_vm.py checks they agree):
+# per game its WAD (under its own name: fbDOOM identifies the game by it) and title, and the response files
+# of a game: suffix, what it starts, (sound, timedemo)
+GAMES = {"freedoom1": ("freedoom1.wad", "Freedoom: Phase 1"),
+         "freedoom2": ("freedoom2.wad", "Freedoom: Phase 2")}
+MODES = (
+    ("", "play from the title screen at the largest scale, no sound", (False, False)),
+    ("-sound", "the same with sound effects (OSS)", (True, False)),
+    ("-demo", "the DEMO1 timedemo at 1x, no sound (prints 'timed N gametics')", (False, True)),
+)
+LICENCE = "COPYING-freedoom.txt"
+ABOUT = "README.txt"
+
 # Per architecture: the PVE profile (pvesh create options without disk and display), the kernel console,
 # the framebuffer displays the profile takes (the first is the default), the data disk's drive (the
-# guest's first disk, sda), the extra QEMU devices for the keyboard and, on sun4u, whether the machine's
-# PS/2 keyboard and mouse can take their place (PS2_OPTION, when the firmware has it).
+# guest's first disk, sda), the extra QEMU devices for the keyboard, the sound device qemu-server's
+# audio0 takes there (None: no audio0) and, on sun4u, whether the machine's PS/2 keyboard and mouse can
+# take the keyboard's place (PS2_OPTION, when the firmware has it).
 MACHINES = {
     "x86_64": {"profile": {"ostype": "l26", "machine": "pc", "memory": 256, "cores": 1},
-               "console": "ttyS0", "displays": ("std",), "disk": "ide0", "devices": ()},
+               "console": "ttyS0", "displays": ("std",), "disk": "ide0", "devices": (), "audio": "AC97"},
     "sparc32": {"profile": {"arch": "sparc", "machine": "SS-5", "bios": "openbios-sparc32", "memory": 128,
                             "ostype": "other"},
-                "console": "ttyS0", "displays": ("cg3", "tcx"), "disk": "scsi0", "devices": ()},
+                "console": "ttyS0", "displays": ("cg3", "tcx"), "disk": "scsi0", "devices": (),
+                # the SS-5's built-in CS4231 (playback needs pve-qemu-kvm 11.1.3-4+wsh12 or later)
+                "audio": "cs4231"},
     "sparc64": {"profile": {"arch": "sparc64", "machine": "sun4u", "bios": "openbios-sparc64", "memory": 256,
                             "ostype": "other"},
                 "console": "ttyS0", "displays": ("std",), "disk": "ide0",
                 # the EBus 8042's PS/2 keyboard and mouse with PS2_OPTION; with older firmware Linux
                 # can't use them (no mouse child): a virtio keyboard on PCI instead
-                "devices": ("virtio-keyboard-pci",), "ps2": True},
+                "devices": ("virtio-keyboard-pci",), "ps2": True,
+                # kernel-fb drives AC97 on sun4u, but qemu-server refuses audio0 there
+                "audio": None},
     "aarch64": {"profile": {"arch": "aarch64", "machine": "virt", "memory": 256, "cores": 1,
                             "ostype": "l26", "scsihw": "virtio-scsi-pci"},
                 "console": "ttyAMA0", "displays": ("std",), "disk": "scsi0",
-                "devices": ("virtio-keyboard-pci",)},
+                "devices": ("virtio-keyboard-pci",), "audio": "AC97"},
 }
+# qemu-server's audio0 drivers that need no SPICE display (`wav` records to
+# /var/run/qemu-server/<vmid>-audio0.wav; `dbus` needs the D-Bus display)
+AUDIO_DRIVERS = ("none", "wav", "alsa", "pa", "pipewire", "dbus")
 
 
 class WispError(Exception):
@@ -163,51 +198,104 @@ def fetch_fb(source, directory, arch, doom=False):
     return paths
 
 
-def fetch_wad(directory, source=None):
-    """freedoom1.wad from Freedoom's release (pinned URL and SHA-256), or from a local zip/WAD."""
+def fetch_freedoom(directory, source=None):
+    """{name: path} of freedoom1.wad, freedoom2.wad and COPYING.txt (Freedoom's licence), from Freedoom's
+    release by the pinned URL and SHA-256, or from a local copy of that zip (checked the same)."""
     dest = os.path.join(directory, "freedoom")
-    zip_name = os.path.basename(FREEDOOM_URL)
     if source and not source.endswith(".zip"):
-        return source  # a WAD the user already has
+        raise WispError(f"--wad {source}: the games disk needs both WADs and the licence, "
+                        f"give a local freedoom-{FREEDOOM_VERSION}.zip")
     if source:
         archive = fetch(os.path.dirname(os.path.abspath(source)), os.path.basename(source), dest, FREEDOOM_SHA)
     else:
-        archive = fetch(os.path.dirname(FREEDOOM_URL), zip_name, dest, FREEDOOM_SHA)
-    wad = os.path.join(dest, "freedoom1.wad")
-    with zipfile.ZipFile(archive) as z, z.open(f"freedoom-{FREEDOOM_VERSION}/freedoom1.wad") as src:
-        with open(wad, "wb") as out:
-            shutil.copyfileobj(src, out)
-    return wad
+        archive = fetch(os.path.dirname(FREEDOOM_URL), os.path.basename(FREEDOOM_URL), dest, FREEDOOM_SHA)
+    paths = {}
+    with zipfile.ZipFile(archive) as z:
+        for name in [wad for wad, _ in GAMES.values()] + ["COPYING.txt"]:
+            paths[name] = os.path.join(dest, name)
+            with z.open(f"freedoom-{FREEDOOM_VERSION}/{name}") as src, open(paths[name], "wb") as out:
+                shutil.copyfileobj(src, out)
+    return paths
 
 
-def response(fps=False, sound=False):
-    """fbDOOM's arguments on the data disk (play from the title screen at the largest scale)."""
-    return " ".join(["-iwad", "/data/freedoom1.wad", "-nomusic" if sound else "-nosound"]
-                    + (["-fps"] if fps else [])) + "\n"
+def response(game="freedoom1", sound=False, demo=False):
+    """fbDOOM's arguments in a response file of the games disk (as doom.response() writes them): play from
+    the title screen at the largest scale, or the DEMO1 timedemo at 1x."""
+    words = ["-iwad", f"/data/{GAMES[game][0]}", "-nomusic" if sound else "-nosound"]
+    if demo:
+        words += ["-scaling", "1", "-timedemo", "demo1"]
+    return " ".join(words) + "\n"
 
 
-def build_disk(work, fbdoom, wad, fps=False):
-    """The squashfs data disk: /fbdoom, /freedoom1.wad, /play.rsp."""
+def response_files():
+    """{file name: contents} of the games disk's response files."""
+    return {f"{game}{suffix}.rsp": response(game, *words) for game in GAMES for suffix, _, words in MODES}
+
+
+def about(root, arch):
+    """README.txt of the disk: how to start each game, the licences, the SHA-256 of every other file."""
+    lines = [
+        "wisp games disk (made by wsh-lab wisp-vm, laid out as e2e/wisp/games.py lays it out)",
+        "",
+        "wisp's framebuffer kernel (kernel-fb) mounts this disk read-only on /data and runs a game:",
+        "",
+        f"    wisp=run wisp_data=/dev/sda wisp_run=/data/fbdoom-{arch} -- @/data/<response file>",
+        "",
+        f"Executables: fbdoom-{arch} ({MACHINES[arch]['profile']['machine']})",
+        "",
+        "Response files:",
+    ]
+    for game, (_, title) in GAMES.items():
+        for suffix, what, _ in MODES:
+            lines.append(f"    {game}{suffix}.rsp  {title}: {what}")
+    lines += [
+        "",
+        "Backspace quits (PID 1 powers the machine off), ` toggles the FPS overlay.",
+        "",
+        "fbDOOM is GPL-2.0: https://github.com/maximevince/fbDOOM with the patches in",
+        "e2e/wisp/doom/patches of https://github.com/hwinther/wsh-pve, built by e2e/wisp/doom/build.sh",
+        "(fbdoom-source.tar.gz in the wisp-fb release).",
+        f"Freedoom {FREEDOOM_VERSION} is BSD-3-Clause, https://freedoom.github.io/: {LICENCE}.",
+        "",
+        "SHA-256:",
+    ]
+    lines += [f"{sha256(os.path.join(root, name))}  {name}" for name in sorted(os.listdir(root)) if name != ABOUT]
+    return "\n".join(lines) + "\n"
+
+
+def build_disk(work, arch, fbdoom, freedoom):
+    """The games disk for `arch` (an XZ squashfs, the same flags as games.py: reproducible): fbdoom-<arch>,
+    the WADs, the response files, Freedoom's licence and README.txt. `freedoom` is fetch_freedoom()'s."""
     if not shutil.which("mksquashfs"):
         raise WispError("--doom builds a squashfs data disk with mksquashfs: apt install squashfs-tools")
     root = os.path.join(work, "data")
     os.makedirs(root)
-    shutil.copyfile(fbdoom, os.path.join(root, "fbdoom"))
-    os.chmod(os.path.join(root, "fbdoom"), 0o755)
-    shutil.copyfile(wad, os.path.join(root, "freedoom1.wad"))
-    with open(os.path.join(root, "play.rsp"), "w", encoding="ascii") as f:
-        f.write(response(fps))
-    disk = os.path.join(work, "doom.squashfs")
-    run("mksquashfs", root, disk, "-comp", "xz", "-no-xattrs", "-all-root", "-noappend", "-quiet",
-        "-no-progress")
+    shutil.copyfile(fbdoom, os.path.join(root, f"fbdoom-{arch}"))
+    for wad, _ in GAMES.values():
+        shutil.copyfile(freedoom[wad], os.path.join(root, wad))
+    for name, text in response_files().items():
+        with open(os.path.join(root, name), "w", encoding="ascii", newline="\n") as f:
+            f.write(text)
+    shutil.copyfile(freedoom["COPYING.txt"], os.path.join(root, LICENCE))
+    with open(os.path.join(root, ABOUT), "w", encoding="utf-8", newline="\n") as f:
+        f.write(about(root, arch))
+    for name in os.listdir(root):
+        os.chmod(os.path.join(root, name), 0o755 if name.startswith("fbdoom-") else 0o644)
+    disk = os.path.join(work, "games.squashfs")
+    epoch = str(int(os.environ.get("SOURCE_DATE_EPOCH", "0")))
+    run("mksquashfs", root, disk, "-comp", "xz", "-no-xattrs", "-all-root", "-mkfs-time", epoch,
+        "-all-time", epoch, "-root-mode", "755", "-noappend", "-quiet", "-no-progress")
     return disk
 
 
-def append_line(arch, doom=False):
-    """The kernel command line: the shell on serial, or fbDOOM from the data disk."""
+def append_line(arch, doom=False, game="freedoom1", sound=False, fps=False):
+    """The kernel command line: the shell on serial, or fbDOOM from the games disk (the game's play
+    response file, with sound its -sound one; -fps after it, as PID 1 passes what follows `--` on)."""
     line = f"console={MACHINES[arch]['console']} panic=-1"
     if doom:
-        return line + " quiet wisp=run wisp_data=/dev/sda wisp_run=/data/fbdoom -- @/data/play.rsp"
+        rsp = f"{game}{'-sound' if sound else ''}.rsp"
+        return (line + f" quiet wisp=run wisp_data=/dev/sda wisp_run=/data/fbdoom-{arch} -- @/data/{rsp}"
+                + (" -fps" if fps else ""))
     return line + " wisp=shell"
 
 
@@ -221,10 +309,10 @@ def firmware_has_ps2(path=None):
         return False
 
 
-def vm_args(arch, kernel, doom=False, fb=False, ps2=False):
+def vm_args(arch, kernel, doom=False, fb=False, ps2=False, game="freedoom1", sound=False, fps=False):
     """The VM's `args`: -kernel and -append, and for the framebuffer the keyboard: sun4u's PS/2 keyboard
     and mouse with `ps2` (the OpenBIOS option), else the extra device where the machine needs one."""
-    words = ["-kernel", kernel, "-append", append_line(arch, doom)]
+    words = ["-kernel", kernel, "-append", append_line(arch, doom, game, sound, fps)]
     if fb or doom:
         if ps2 and MACHINES[arch].get("ps2"):
             words += ["-prom-env", f"{PS2_OPTION}=true"]
@@ -240,29 +328,80 @@ def ps2_input(arch, fb, doom=False):
     return bool(MACHINES[arch].get("ps2")) and (fb or doom) and firmware_has_ps2()
 
 
+def parse_display(arch, display):
+    """(model, dbus) from --display: a framebuffer model of the machine, `dbus`, or both (`tcx,dbus`)."""
+    m = MACHINES[arch]
+    words = [w for w in (display or "").split(",") if w]
+    dbus = "dbus" in words
+    models = [w for w in words if w != "dbus"]
+    if len(models) > 1 or words.count("dbus") > 1:
+        raise WispError(f"--display {display}: one model and/or dbus")
+    model = models[0] if models else m["displays"][0]
+    if model not in m["displays"]:
+        raise WispError(f"{arch}: display {model} isn't one of {', '.join(m['displays'])} (or dbus)")
+    return model, dbus
+
+
+def parse_uids(uids):
+    """qemu-server's dbus-display-uids (`uid;uid`) from a comma or semicolon separated list."""
+    words = [w for w in re.split(r"[;, ]+", uids or "") if w]
+    for w in words:
+        if not re.fullmatch(r"\d+", w):
+            raise WispError(f"--dbus-display-uids: {w!r} is not a uid")
+    return ";".join(words)
+
+
+def audio_option(arch, dbus=False, driver=None):
+    """qemu-server's audio0 for the machine's sound device: the driver `driver`, by default dbus with the
+    D-Bus display, else none (the device is there, the sound goes nowhere: noVNC carries none, and spice
+    needs a SPICE display, which the framebuffers aren't)."""
+    m = MACHINES[arch]
+    if not m["audio"]:
+        raise WispError(f"{arch}: --sound: qemu-server has no audio0 on {m['profile']['machine']}")
+    if driver is None:
+        driver = "dbus" if dbus else "none"
+    if driver not in AUDIO_DRIVERS:
+        raise WispError(f"--audio-driver {driver}: one of {', '.join(AUDIO_DRIVERS)} (spice needs a SPICE "
+                        "display)")
+    if driver == "dbus" and not dbus:
+        raise WispError("--audio-driver dbus needs the D-Bus display (--display dbus)")
+    return f"device={m['audio']},driver={driver}"
+
+
 def vm_params(arch, vmid, kernel, display=None, fb=False, doom=False, disk=None, storage="local",
-              name=None, kvm=None, ps2=None):
+              name=None, kvm=None, ps2=None, game="freedoom1", sound=False, fps=False, audio_driver=None,
+              uids=None):
     """The options for `pvesh create /nodes/<node>/qemu` (`ps2` None: ps2_input())."""
     m = MACHINES[arch]
     if ps2 is None:
         ps2 = ps2_input(arch, fb, doom)
     p = dict(m["profile"])
+    dbus = False
     if fb or doom:
-        display = display or m["displays"][0]
-        if display not in m["displays"]:
-            raise WispError(f"{arch}: display {display} isn't one of {', '.join(m['displays'])}")
-        p["vga"] = display
+        model, dbus = parse_display(arch, display)
+        p["vga"] = f"{model},display=dbus" if dbus else model
     else:
+        if display or sound or uids:
+            raise WispError("--display, --sound and --dbus-display-uids need a framebuffer (--tier fb or --doom)")
         p["vga"] = "serial0"  # the web UI's Console is the serial shell
+    if sound:
+        p["audio0"] = audio_option(arch, dbus, audio_driver)
+    elif audio_driver:
+        raise WispError("--audio-driver needs --sound")
+    if uids:
+        if not dbus:
+            raise WispError("--dbus-display-uids needs the D-Bus display (--display dbus)")
+        p["dbus-display-uids"] = parse_uids(uids)
     p["serial0"] = "socket"
     if arch == "x86_64":
         p["kvm"] = 1 if (os.path.exists("/dev/kvm") if kvm is None else kvm) else 0
     if disk:
         p[m["disk"]] = f"{storage}:0,import-from={disk},format=raw"
     kind = "doom" if doom else "fb" if fb else "shell"
+    what = f"{GAMES[game][1]} in fbDOOM" if doom else f"wisp {kind}"
     p.update(vmid=vmid, name=name or f"wisp-{arch.replace('_', '-')}-{kind}", tags=TAG,
-             description=f"wisp {kind} VM ({arch}), made by wsh-lab wisp-vm",
-             args=vm_args(arch, kernel, doom, fb, ps2))
+             description=f"{what} VM ({arch}{', sound' if sound else ''}), made by wsh-lab wisp-vm",
+             args=vm_args(arch, kernel, doom, fb, ps2, game, sound, fps))
     return p
 
 
@@ -297,6 +436,9 @@ def create(a):
         raise WispError(f"--node {a.node}: run wisp-vm on that node (the kernel and disk are files on the node "
                         f"running it, {node()})")
     fb = a.tier == "fb" or a.doom
+    # the options' checks before any download
+    vm_params(a.arch, a.vmid, "/", a.display, fb, a.doom, None, a.storage, a.name, ps2=False, game=a.game,
+              sound=a.sound, fps=a.fps, audio_driver=a.audio_driver, uids=a.dbus_display_uids)
     directory = a.dir
     if fb:
         files = fetch_fb(a.fb_from, directory, a.arch, a.doom)
@@ -314,25 +456,28 @@ def create(a):
             shutil.copyfile(kernel, vm_kernel)
             disk = None
             if a.doom:
-                wad = fetch_wad(directory, a.wad)
-                disk = build_disk(work, files[1], wad, a.fps)
-                print(f"data disk: fbdoom, freedoom1.wad, play.rsp ({os.path.getsize(disk)} bytes)")
+                disk = build_disk(work, a.arch, files[1], fetch_freedoom(directory, a.wad))
+                print(f"games disk: fbdoom-{a.arch}, freedoom1.wad, freedoom2.wad, response files "
+                      f"({os.path.getsize(disk)} bytes)")
             ps2 = ps2_input(a.arch, fb)
             if MACHINES[a.arch].get("ps2") and fb and not ps2:
                 print(f"{SPARC64_FIRMWARE} has no {PS2_OPTION} option (pve-qemu-kvm older than 11.1.3-4+wsh15): "
                       "a virtio keyboard instead of the PS/2 keyboard and mouse")
             params = vm_params(a.arch, a.vmid, vm_kernel, a.display, fb, a.doom, disk, a.storage, a.name,
-                               ps2=ps2)
+                               ps2=ps2, game=a.game, sound=a.sound, fps=a.fps, audio_driver=a.audio_driver,
+                               uids=a.dbus_display_uids)
             run("pvesh", "create", f"/nodes/{node()}/qemu", *[x for k, v in params.items() for x in (f"--{k}", v)])
         except BaseException:
             shutil.rmtree(vm_dir, ignore_errors=True)
             raise
-    print(f"VM {a.vmid} ({params['name']}) created: vga {params['vga']}, args {params['args']}")
+    extra = "".join(f", {k} {params[k]}" for k in ("audio0", "dbus-display-uids") if k in params)
+    print(f"VM {a.vmid} ({params['name']}) created: vga {params['vga']}{extra}, args {params['args']}")
     if a.start:
         run("qm", "start", a.vmid)
         print(f"VM {a.vmid} started")
     if a.doom:
-        print("Console (noVNC) in the web UI to play; ` toggles the FPS overlay, Backspace quits and powers off")
+        print(f"Console (noVNC) in the web UI to play {GAMES[a.game][1]}; ` toggles the FPS overlay, "
+              "Backspace quits and powers off")
     elif fb:
         print(f"the shell is on serial (qm terminal {a.vmid}, or xterm.js); the framebuffer on the Console")
     else:
@@ -377,9 +522,23 @@ def add_commands(sub):
     w.add_argument("--vmid", type=int, help="the new VM's ID (default: the next free one); the VM for an action")
     w.add_argument("--tier", choices=("shell", "fb"), default="shell",
                    help="shell: the kit's tier-1 kernel (default); fb: the framebuffer kernel")
-    w.add_argument("--doom", action="store_true", help="fbDOOM and Freedoom on a data disk (implies --tier fb)")
+    w.add_argument("--doom", action="store_true",
+                   help="fbDOOM and both Freedoom games on the games disk (implies --tier fb)")
+    w.add_argument("--game", choices=tuple(GAMES), default="freedoom1",
+                   help="with --doom: the game it starts, freedoom1 (Phase 1, default) or freedoom2 (Phase 2)")
     w.add_argument("--fps", action="store_true", help="with --doom: start with the FPS overlay on")
-    w.add_argument("--display", help="with --tier fb/--doom: sparc32 cg3 (default) or tcx")
+    w.add_argument("--sound", action="store_true",
+                   help="with --tier fb/--doom: the machine's sound device (audio0: AC97, sparc32 cs4231; not "
+                        "sparc64) and fbDOOM's sound effects (-nomusic instead of -nosound)")
+    w.add_argument("--audio-driver", choices=AUDIO_DRIVERS,
+                   help="with --sound: audio0's driver (none, or dbus with --display dbus; wav records to "
+                        "/var/run/qemu-server/<vmid>-audio0.wav)")
+    w.add_argument("--display",
+                   help="with --tier fb/--doom: the model (sparc32 cg3, the default, or tcx), dbus for QEMU's "
+                        "D-Bus display next to VNC (vga: <model>,display=dbus), or both (tcx,dbus)")
+    w.add_argument("--dbus-display-uids", metavar="UIDS",
+                   help="with --display dbus: host uids that may use the VM's D-Bus display besides root and "
+                        "wsh-display, such as an unprivileged streaming container's root (comma separated)")
     w.add_argument("--node", help="the node (must be this one: the files live on it)")
     w.add_argument("--storage", default="local", help="storage for the data disk (local)")
     w.add_argument("--name", help="VM name (wisp-<arch>-<shell|fb|doom>)")
@@ -389,7 +548,8 @@ def add_commands(sub):
                    help="the wisp-test-kit release, or a directory with wisp-test-kit.tar.xz and its .sha256")
     w.add_argument("--fb-from", default=f"{RELEASES}/wisp-fb",
                    help="the wisp-fb release, or a directory with its files and SHA256SUMS")
-    w.add_argument("--wad", help="a local freedoom-0.13.0.zip (checked) or freedoom1.wad instead of the download")
+    w.add_argument("--wad", help=f"a local freedoom-{FREEDOOM_VERSION}.zip (checked against the pin) instead of "
+                                 "the download")
 
 
 COMMANDS = {"wisp-vm": cmd_wisp_vm}
