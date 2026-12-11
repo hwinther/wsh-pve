@@ -219,7 +219,11 @@ qemu-dbus-input --vmid 130                                                 # inp
   (`offline-overlay=true`, the default): the last picture dimmed, with red text such as
   `win98 is off - waiting for it to start` and the local time it went away (the name is QEMU's
   `-name`, read from the VM's bus; `offline-text=` changes the text, `%n` the name, `%t` the time,
-  `|` a new line), or a dark 1024x768 frame when it has sent no picture yet. A live `compositor`
+  `|` a new line), or a dark 1024x768 frame when it has sent no picture yet. A VM whose bus refuses
+  the client (it runs, but its `dbus-display-uids` doesn't list the container's uid) gets
+  `<name>: its D-Bus display refused this container` and `check the VM's dbus-display-uids`
+  instead (`refused-text=`, the same format), and the picture is sent again when that answer
+  changes while the element waits. A live `compositor`
   after it (as in Wolf's apps) repeats that until the next run's first picture replaces it, so a
   stream survives a VM restart and the client can see that the VM is off. A reboot keeps QEMU and
   its connection, so it shows no offline picture; a paused VM (`qm suspend`) can't be told from a
@@ -687,7 +691,11 @@ version. `status`:
   API (`null` without it). `hand-made`: the hand-made setup's files that are still there.
 - `checks` (`id`, `ok`, `text`, `fix` when it failed; the ids `unit`, `vms`, `wolf`, `uinput`,
   `buses`) and `issues` (`level` `info`, `warning` or `error`, and `text`) are as in
-  `wsh-streaming`'s `status`.
+  `wsh-streaming`'s `status`. A VM in `vmids` whose bus is there and refuses the container gets an
+  `error` issue, `VM <vmid>: ` and the text `vms` gives it (with the `qm set` command): Wolf runs,
+  but that VM's app shows only the offline picture. Only sockets that exist are tried, so a VM that
+  isn't running costs nothing; when the buses' directory is closed to the container (no running VM
+  lists its uid) none can be seen, and `vms` says why.
 
 `vms`: `{"api-version": 1, "bus-dir": "/srv/wsh-dbus-display", "vms": [...], "invalid": [...]}`,
 each VM `{"vmid", "name", "title", "bus", "socket", "streamed", "issues"}`, with `bus` one of `ok`,

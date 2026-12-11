@@ -44,6 +44,7 @@ D-Bus covers the listener protocol in a few hundred lines, with no crates to ven
 | `debian/` | The packaging and the bridge's man page |
 | `test.sh`, `tests/stream_test.py` | The end-to-end test: wisp guests through the pipelines and the bridge (CI: `wsh-gst-qemu-dbus.yml`) |
 | `tests/offline-test.c` | The offline picture on a frame of each format (meson's test, run by the package build) |
+| `tests/refused-test.c` | The offline picture's text against fake buses: no socket or nobody on it is off; a socket closed to the client, or a bus that closes the connection while or after authenticating it, refused; a stop while it waits comes back at once (meson's tests) |
 | `tests/offline_frame.py` | Tells test.sh's frames apart: the dark or dimmed offline picture, or a real one |
 | `tests/gst-listener.py` | `qemudbussrc` in place of `e2e/3dfx/dbus-listener.py` (`DBUS_LISTENER=` in `e2e/3dfx/test.sh`) |
 
@@ -61,6 +62,23 @@ by default
 <name> is off - waiting for it to start
 since 2026-12-10 14:03:12
 ```
+
+When the VM runs but its bus refuses the element (`qemudbussrc` in a container whose uid the VM's
+`dbus-display-uids` doesn't list), the VM isn't off, so the picture says that instead:
+
+```text
+<name>: its D-Bus display refused this container
+check the VM's dbus-display-uids
+since 2026-12-10 14:03:12
+```
+
+The element tells the two apart as `bus_join()` of `e2e/streaming/wolf-config.py` does: no socket,
+or nobody listening on it (`ENOENT`, `ECONNREFUSED`), is a VM that isn't running; a socket it may
+not reach (`EACCES`), or a bus that closes or rejects the connection while it authenticates or
+right after (as `dbus-daemon` does to a uid its policy doesn't admit), is a refusal. It also says
+a refusal as a warning, with the `qm set <vmid> --dbus-display-uids <uid>` command. When the answer
+changes while it waits (the VM stopped, then started without the container's uid, or the other way
+round) it sends the picture again with the other text.
 
 `<name>` is the VM's name (the `Name` of `org.qemu.Display1.VM`, QEMU's `-name`, which qemu-server
 sets to the VM's name), read at each connect; before the element has ever connected it is
@@ -80,6 +98,8 @@ does). The element sends it once per loss.
   can go into Wolf's pipeline strings, which Wolf formats with `{...}` itself and GStreamer's
   parser drops backslashes from. Printable ASCII only; other characters are drawn as `?`. In a
   pipeline: `qemudbussrc vmid=<vmid> reconnect=true offline-text="%n is off|ask the admin to start it"`.
+- `refused-text`: the text when the VM's bus refuses the element, in the same format (default
+  `%n: its D-Bus display refused this container|check the VM's dbus-display-uids|since %t`).
 
 The text is drawn with a 5x7 bitmap font (with descenders) built into the plugin
 (`src/qemudbusoffline.c`), scaled by whole pixels to the picture (the longest line fills at most
