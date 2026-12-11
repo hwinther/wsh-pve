@@ -907,6 +907,70 @@ tested with the firmware path pointed at a file without the option: the VM got
 `ps2-mouse?`; the firmware of pve-qemu-kvm 11.1.3-2+wsh16 doesn't. `--doom` on sun4u was not rerun
 with the PS/2 devices, because fbDOOM reads the same evdev keyboard that `keytest` found.
 
+## wshdemo on the framebuffer
+
+wshdemo (`e2e/3dfx/demo`), the 3dfx demo and test tool, runs on the framebuffer tier without 3D
+hardware: `e2e/3dfx/soft/soft.c` is a software renderer behind the demo's back-end interface
+(`struct backend`) with what the demo uses of Glide (a 1/w depth buffer, perspective-correct
+textures exact every 16 pixels, Gouraud colour times texture, point or bilinear sampling with one
+mipmap level per triangle, wrap and clamp, linear fog, the three blend modes; integer per-pixel
+loops, one copy per render state), and `e2e/3dfx/soft/fbdev.c` shows its frames on `/dev/fb0` at
+the largest integer scale that fits, centred: a 6x7x6 colour cube with a 4x4 ordered dither on the
+SS-5's 8-bit cg3 and tcx, 16- and 32-bit truecolour on bochs and virtio. The program's header is
+the renderer's shim (`-DSOFT_HEADER='"demo.h"'`), so the games can use the same files later.
+`e2e/3dfx/demo/plat_wisp.c` is the front end: keys from evdev and from the serial console (raw
+while the demo runs), the music through OSS (`e2e/3dfx/audio/snd_oss.h`, little-endian samples,
+swapped on sparc: without the OSS plugins `SETFMT` accepts `AFMT_S16_BE` on sun4u's AC97 and the
+device then plays it as little-endian), `@file` arguments, `-scale N`, `-point`, `-headless` and
+`-res 320x240` by default (64x48 to 640x480).
+
+`e2e/3dfx/demo/build-wisp.sh ARCH OUTDIR` builds `wshdemo-<arch>` static against the kernel's
+nolibc, as PID 1 is, in the wisp image, with the headers of `out/<arch>/sysroot.tar.xz` when
+`build.sh` made them (else from the image's linux-source); `make 3dfx-demo-wisp` builds all four
+into `build/wshdemo-wisp`. The x86_64 build runs `wshdemo -headless -check` on the build host.
+`wshdemo.py` builds a squashfs data disk with the program and `wshdemo.rsp` and boots `kernel-fb`
+with `wisp=run wisp_data=/dev/sda wisp_run=/data/wshdemo -- @/data/wshdemo.rsp`:
+
+- `-check -hold 3`: the three parts' probes read back from the frame in memory (`CHECK ... PASS`),
+  then a QMP screendump of the last check frame on the screen: every frame pixel must fill its
+  scale x scale block, the frame needs 16 colours or more, and the `PROBE` lines are checked again
+  on the screen (exactly on 32 bpp, within 8 more on 16 bpp, the dither cell's average within 24
+  more on 8 bpp). The screendump waits a second: DRM's fbdev emulation copies to the scanout from a
+  deferred worker. `--bench N` adds `-bench N` first.
+- `--sound`: `-audiotest` with the machine's sound device recorded by QEMU's `wav` backend and
+  checked by `e2e/audio/wavcheck.py` (one audio signature, every segment's frequency on both
+  channels, no gaps).
+- `--keys`: the demo from the cube, Space from the machine's keyboard (QMP `send-key`) to the
+  tunnel, Space on the serial console to the plasma, Esc from the keyboard to quit, with a
+  screendump of each part; with `--sound` the music is recorded too and must be loud for 3 s.
+
+```sh
+# in the wisp image with the repository at /src, after TIER_FB=1 ./build.sh sparc32 in e2e/wisp
+cd /src/e2e/wisp
+sh ../3dfx/demo/build-wisp.sh sparc32 out/wshdemo
+python3 wshdemo.py --arch sparc32 --display cg3 --binary out/wshdemo/wshdemo-sparc32 --bench 200 --sound --keys
+python3 wshdemo.py --arch sparc32 --display cg3 --binary out/wshdemo/wshdemo-sparc32 -- -res 400x300 -scale 2
+```
+
+Measured 2026-12-11 on the lab host, TCG, Linux 7.3.4, pve-qemu-kvm 11.1.3-4+wsh49, 320x240 at
+3x unless noted, `-bench` frames/s (200 frames a part, 100 on sun4u), and the frame rate of the
+session driven by keys (with the music playing):
+
+| Machine | Display | `-check` on the screen | cube / tunnel / plasma, `-bench` | with music | `-audiotest` |
+| --- | --- | --- | --- | --- | --- |
+| pc | std, 32 bpp | 4/4 probes | 74.8 / 34.5 / 58.4 | 64.9 / 30.9 / 50.8 | signature 4.000 s |
+| SS-5 | cg3, 8 bpp | 4/4 | 67.0 / 23.5 / 50.8 | 50.5 / 20.7 / 42.1 | 4.000 s (CS4231) |
+| SS-5 | tcx, 8 bpp | 4/4 | 65.6 / 23.0 / 50.6 | 50.5 / 21.3 / 42.5 | 3.956 s |
+| SS-5 | cg3, 400x300 at 2x | 4/4 | 54.7 / 18.8 / 42.2 | | |
+| sun4u | std, 32 bpp | 4/4 | 27.6 / 13.2 / 23.2 | 23.0 / 12.5 / 19.8 | 4.000 s (AC97, swapped) |
+| virt | bochs-display, 32 bpp | 4/4 | 73.8 / 37.2 / 56.4 | 67.1 / 33.6 / 50.0 | 4.000 s |
+
+The music renders the same on the SS-5 as on x86 (music-test's render, seed 12345, 64 s at
+22,050 Hz: FNV-1a `c88ecf90` of the little-endian samples on both). TCG on the lab host is much
+faster than a real microSPARC, so these numbers say nothing about real machines. Not on the games
+disk yet (`games.py`): that is the next step, with the games themselves
+(ROADMAP.md, "The wsh games on wisp through a software renderer").
+
 ## Updating the size budget
 
 In the wisp build environment, run `TIER_NET=1 TIER_FB=1 ./build.sh all` with tier 2 enabled (the
@@ -1151,6 +1215,11 @@ disk controller, every NIC, 2 and 4 CPUs on the PC, virt, the SS-10 and the SS-2
   kernels from the same cache, restored only; on a miss it builds the four it needs itself.
 - Before the first aarch64 SDK publication, a separate CI job builds and caches the SDK image
   for the HTTP service and fbDOOM. After publication, the boot job uses the image from GHCR.
+- wshdemo on the framebuffer (see "wshdemo on the framebuffer"): `build-wisp.sh` for x86_64 and
+  sparc32 against the cached kernels' headers, then `wshdemo.py --sound` on the pc and the SS-5
+  (cg3): `-check` with the screendump and `-audiotest`, 32 s for both on the lab host. The step
+  also runs when a pull request changes `e2e/3dfx/demo/`, `e2e/3dfx/soft/` or
+  `e2e/3dfx/audio/snd_oss.h`.
 - The unit tests run first. The job summary has `run.py`'s tables. The artifact `wisp-boot-<pr|published>`
   has `results.jsonl` and the console logs.
 
