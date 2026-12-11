@@ -84,7 +84,16 @@ wsh-lab \- install and drive sparc guests in Proxmox VE VMs, unattended
 .RB [ \-\-tier
 .BR shell | fb ]
 .RB [ \-\-doom ]
+.RB [ \-\-game
+.BR freedoom1 | freedoom2 ]
 .RB [ \-\-fps ]
+.RB [ \-\-sound ]
+.RB [ \-\-audio\-driver
+.IR DRIVER ]
+.RB [ \-\-display
+.IR MODEL | dbus ]
+.RB [ \-\-dbus\-display\-uids
+.IR UIDS ]
 .RB [ \-\-vmid
 .IR N ]
 .RB [ \-\-start ]
@@ -293,8 +302,36 @@ release with
 .BR "\-\-tier fb" ,
 or with
 .B \-\-doom
-Freedoom in fbDOOM on a squashfs data disk (Freedoom from its own release, by a pinned SHA-256;
-building the disk needs squashfs-tools), played on the VM's noVNC console. The kernel boots from the
+Freedoom in fbDOOM on the games disk, a squashfs with both Freedoom games (Freedoom from its own
+release, by a pinned SHA-256; building the disk needs squashfs-tools), played on the VM's noVNC
+console;
+.B \-\-game
+picks Phase 1
+.RB ( freedoom1 ,
+the default) or Phase 2
+.RB ( freedoom2 ).
+.B \-\-sound
+adds the machine's sound device
+.RI ( audio0 :
+AC97, on the SS-5 its cs4231; not on sun4u) and starts fbDOOM with its sound effects; the driver is
+.B none
+(noVNC carries no sound), or
+.B dbus
+with the D-Bus display;
+.B \-\-audio\-driver
+picks another one
+.RB ( wav ,
+.BR pa ,
+.BR pipewire ,
+.BR alsa ).
+.B \-\-display dbus
+(or
+.IR MODEL ,dbus)
+adds QEMU's D-Bus display next to VNC
+.RI ( "vga: <model>,display=dbus" )
+for a streaming server on the node, and
+.B \-\-dbus\-display\-uids
+the host uids, comma separated, that may use the VM's bus. The kernel boots from the
 VM's
 .I args
 (root only). The profile is the machine's: pc, SS-5 with OpenBIOS, sun4u or virt. It refuses an
@@ -310,7 +347,7 @@ and
 .B \-\-fb\-from
 take a local directory instead of the release,
 .B \-\-wad
-a local Freedoom zip or WAD.
+a local copy of the Freedoom zip (checked against the pin).
 .PP
 No install media are included or downloaded: Sun and Oracle software is never part of the project.
 .SH FILES

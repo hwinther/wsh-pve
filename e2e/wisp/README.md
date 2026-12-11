@@ -848,6 +848,34 @@ check for one build, not a pin.
 a node: `wsh-lab wisp-vm sparc32 --doom --start`, then Console in the web UI. See the
 [lab install guide](../../docs/src/content/docs/guides/lab-install.md#wisp-in-a-vm-wisp-vm).
 
+`--doom` builds the games disk ("The games disk" above) for the VM's architecture only: the package
+doesn't ship `games.py` and `doom.py` (they import the rest of this directory), so `wisp_vm.py` has
+its own copy of the layout, and `tests/test_wisp_vm.py` checks it against `games.MODES`,
+`games.TITLES` and `doom.response()` when run from the repository. `--game freedoom1|freedoom2` picks
+the response file on the kernel command line; `--fps` is passed after it (`@/data/<game>.rsp -fps`;
+PID 1 hands fbDOOM what follows `--`, and fbDOOM's response file reader keeps the words after the
+file). `--sound` adds `audio0` (AC97 on pc and virt, cs4231 on the SS-5; qemu-server refuses
+`audio0` on sun4u) and boots `<game>-sound.rsp`. `--display dbus` gives the VM the D-Bus display
+(`vga: <model>,display=dbus`, `audio0: ...,driver=dbus`) and `--dbus-display-uids` its
+`dbus-display-uids`, for a streaming server on the node.
+
+Tested 2026-12-11 on a PVE test node (pve-qemu-kvm 11.1.3-4+wsh49, qemu-server 9.2.24+wsh7,
+squashfs-tools 4.6.1) with this `wisp_vm.py` run from a temporary directory, the published `wisp-fb`
+release and `--wad` pointing at the node's Freedoom zip:
+
+| VM | Config as created | Result |
+| --- | --- | --- |
+| x86_64 `--doom --game freedoom2 --sound --fps` | `vga: std`, `audio0: device=AC97,driver=none`, `@/data/freedoom2-sound.rsp -fps` | serial: `WISP-DATA ... mounted=1`, `Found response file /data/freedoom2-sound.rsp!`, `Freedoom: Phase 2`, `S_Init: Setting up sound.`, no `OSS playback unavailable`, `fbdoom: fps 70`; screendump: Phase 2's demo with the overlay |
+| x86_64 the same with `--audio-driver wav` | `audio0: device=AC97,driver=wav` | the node's `<vmid>-audio0.wav`: silence for 11 s (boot, title), then the demo's sound effects, peak 8192 |
+| x86_64 `--doom --game freedoom2 --sound --display dbus --dbus-display-uids <uid>` | `vga: std,display=dbus`, `audio0: device=AC97,driver=dbus`, `dbus-display-uids` | `qm showcmd`: `-display dbus,addr=unix:path=/run/wsh-dbus-display/<vmid>.sock,audiodev=dbus-backend0` and `-audiodev dbus,...,out.frequency=48000`; the bus has `/org/qemu/Display1/Audio`; 10 s from `qemudbusaudiosrc` (wsh-gst-qemu-dbus) held the sound effects (48 kHz, 76% of samples above the silence threshold) |
+| sparc32 `--doom --game freedoom2 --sound --audio-driver wav` | `vga: cg3`, `audio0: device=cs4231,driver=wav` (`-machine audiodev=...`) | under TCG: Phase 2 with `freedoom2-sound.rsp`, screendump of the demo on the CG3, 90 s of WAV with the sound effects from 11 s on |
+| aarch64 `--doom --sound --audio-driver wav` | `vga: std`, `audio0: device=AC97,driver=wav` (behind qemu-server's PCI bridge) | Phase 1 with `freedoom1-sound.rsp`, the WAV holds the sound effects from 5 s on |
+| sparc64 `--doom --sound` | refused before any download | `sparc64: --sound: qemu-server has no audio0 on sun4u` |
+
+`driver=spice`, the usual PVE default, isn't used: with `vga: std` QEMU stops at start with
+`Cannot use spice audio without -spice`, as qemu-server adds `-spice` only for a SPICE display. The
+D-Bus sound wasn't listened to through Moonlight (Wolf), only captured on the node.
+
 Tested 2026-11-24 in the PVE e2e container (`e2e/pve/Dockerfile`, pve-qemu-kvm 11.1.3-4+wsh12,
 qemu-server 9.2.20+wsh7) with `lab.py wisp-vm` from the clone; the shell VMs with the published
 `wisp-test-kit`, the DOOM VMs with `--fb-from` and `--wad` pointing at local copies (the `wisp-fb`
