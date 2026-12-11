@@ -1,4 +1,5 @@
 from pathlib import Path
+import re
 import shutil
 import struct
 import subprocess
@@ -8,8 +9,9 @@ import unittest
 import wave
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from doom import (GAMES, RESPONSE, build_disk, check_effects, check_frame, check_overlay, choose_game, demo_tics,
-                  games_payload, parse_sums, play_command, response, status_bar_differs)
+from doom import (GAMES, PROMPT_COLOURS, RESPONSE, build_disk, check_console, check_effects, check_frame,
+                  check_overlay, choose_game, demo_tics, games_payload, parse_sums, payload_args, play_command,
+                  prompt, response, status_bar_differs)
 import framebuffer
 
 
@@ -282,3 +284,48 @@ class Play(unittest.TestCase):
             pixels[i:i + 3] = bytes([255, 255, 255])
         self.assertFalse(status_bar_differs(title, title, 1))
         self.assertTrue(status_bar_differs(title, frame(320, 200, 1, bar), 1))
+
+
+def console(width, height, prompt_rows=(), colours=("green", "blue")):
+    """A screendump of the framebuffer console: black, with the prompt's colours on some rows."""
+    pixels = bytearray(width * height * 3)
+    for y in prompt_rows:
+        for n, name in enumerate(colours):
+            i = (y * width + 8 * n) * 3
+            pixels[i:i + 3] = bytes(PROMPT_COLOURS[name])
+    return f"P6\n{width} {height}\n255\n".encode() + bytes(pixels)
+
+
+class Shell(unittest.TestCase):
+    def test_payload_after_shell(self):
+        self.assertEqual(payload_args("/data/fbdoom-x86_64", "freedoom1-demo.rsp", after_shell=True), [
+            "quiet", "wisp=run", "wisp_after=shell", "wisp_data=/dev/sda", "wisp_run=/data/fbdoom-x86_64",
+            "--", "@/data/freedoom1-demo.rsp"])
+        self.assertNotIn("wisp_after=shell", payload_args("/data/fbdoom", "demo.rsp"))
+
+    def test_prompt(self):
+        line = b"\x1b[1;32mwisp\x1b[0m:\x1b[1;34msparc32\x1b[0m> "
+        self.assertTrue(re.search(prompt("sparc32"), line))
+        self.assertFalse(re.search(prompt("sparc64"), line))
+
+    def test_console(self):
+        self.assertEqual(check_console(console(64, 48, (40, 41))), [40, 41])
+        self.assertEqual(check_console(console(64, 48, (2, 3)), top_only=True), [2, 3])
+        with self.assertRaisesRegex(ValueError, "row 40"):
+            check_console(console(64, 48, (2, 40)), top_only=True)
+        self.assertEqual(check_console(console(64, 48, (8, 15)), one_prompt=True), [8, 15])
+        with self.assertRaisesRegex(ValueError, "more than one prompt line"):
+            check_console(console(64, 48, (8, 16)), one_prompt=True)
+        for colours in (("green",), ("blue",), ()):
+            with self.subTest(colours=colours), self.assertRaisesRegex(ValueError, "no shell prompt"):
+                check_console(console(64, 48, (5,), colours))
+        # a game frame has neither colour exactly
+        with self.assertRaisesRegex(ValueError, "no shell prompt"):
+            check_console(frame(320, 200, 1))
+
+        # the prompt drawn over what is left of a game frame: not given back
+        def prompt_over(pixels, width, left, top):
+            for n, name in enumerate(("green", "blue")):
+                pixels[n * 3:n * 3 + 3] = bytes(PROMPT_COLOURS[name])
+        with self.assertRaisesRegex(ValueError, "still on the framebuffer"):
+            check_console(frame(330, 210, 1, prompt_over))

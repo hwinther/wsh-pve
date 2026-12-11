@@ -376,6 +376,64 @@ class HostInit(unittest.TestCase):
         self.assertIn("WISP-TEST-ERROR exec /test failed: errno 2", lines)
         self.assertRegex(lines[-1], r"^WISP-TEST v=1 exit=127 signal=0 ms=\d+$")
 
+    def test_after_shell(self):
+        # wisp_after=shell: the program's result line, then the shell instead of the power-off
+        for mode in ("run", "test"):
+            with self.subTest(mode=mode):
+                env = {"wisp": mode, "wisp_run": "/bin/true", "wisp_after": "shell"}
+                proc = self.start(env, ["info", "poweroff"])
+                self.assertEqual(proc.returncode, 0)
+                text = proc.stdout.decode()
+                self.assertRegex(text, rf"WISP-{mode.upper()} v=1 exit=0 signal=0 ms=\d+\n")
+                answers = shell.split_transcript(text, echo=False)
+                self.assertEqual(len(answers), 2)
+                self.assertIn("  arch      host (", "\n".join(answers[0][1]))
+                self.assertIn("  powering off", answers[1][1])
+        # a data disk that can't be mounted goes to the shell as well
+        missing = os.path.join(self.tmp.name, "missing")
+        proc = self.start({"wisp": "run", "wisp_data": missing, "wisp_after": "shell"}, ["poweroff"])
+        self.assertIn(b"mounted=0 errno=2", proc.stdout)
+        self.assertNotIn(b"WISP-RUN v=1", proc.stdout)
+        self.assertIn(b"  powering off", proc.stdout)
+
+    def test_games_play_and_run(self):
+        with tempfile.TemporaryDirectory() as data:
+            # a games disk: fbdoom-host prints its arguments; "other" has no host program
+            program = os.path.join(data, "fbdoom-host")
+            with open(program, "w", encoding="ascii") as f:
+                f.write('#!/bin/sh\necho "args: $*"\nexit 3\n')
+            os.chmod(program, 0o755)
+            with open(os.path.join(data, "games.txt"), "w", encoding="ascii") as f:
+                f.write("# a comment\n"
+                        "freedoom1-demo\tfbdoom\t@/data/freedoom1-demo.rsp -x\tPhase 1, the timedemo\n"
+                        "elsewhere\tother\t\tnot for this architecture\n"
+                        "freedoom2\tfbdoom\t@/data/freedoom2.rsp\tPhase 2\n")
+            script = ["games", "play freedoom1-demo", "play freedoom2", "play nosuch", "play",
+                      "run /bin/echo one  two", "run nosuch-prog", "run", "poweroff"]
+            proc = self.start({"wisp": "shell", "wisp_data": data}, script)
+            self.assertEqual(proc.returncode, 0)
+            answers = [lines for _, lines in shell.split_transcript(proc.stdout.decode(), echo=False)]
+            listing = ["  freedoom1-demo   Phase 1, the timedemo", "  freedoom2        Phase 2",
+                       "  play <name> starts one"]
+            self.assertEqual(answers[0], listing)
+            self.assertEqual(answers[1][0], "args: @/data/freedoom1-demo.rsp -x")
+            self.assertRegex(answers[1][1], r"^  WISP-RUN v=1 exit=3 signal=0 ms=\d+$")
+            self.assertEqual(answers[2][0], "args: @/data/freedoom2.rsp")
+            self.assertEqual(answers[3], ["  nosuch: no such game, try games"])
+            self.assertEqual(answers[4], listing)
+            self.assertEqual(answers[5][0], "one two")
+            self.assertRegex(answers[5][1], r"^  WISP-RUN v=1 exit=0 signal=0 ms=\d+$")
+            self.assertEqual(answers[6][0], f"  WISP-RUN-ERROR exec {data}/nosuch-prog failed: errno 2")
+            self.assertRegex(answers[6][1], r"^  WISP-RUN v=1 exit=127 signal=0 ms=\d+$")
+            self.assertEqual(answers[7], ["  usage: run <program> [arguments]; a name without / is on /data"])
+
+    def test_games_without_a_games_disk(self):
+        with tempfile.TemporaryDirectory() as data:
+            proc = self.start({"wisp": "shell", "wisp_data": data}, ["games", "play x", "poweroff"])
+            answers = [lines for _, lines in shell.split_transcript(proc.stdout.decode(), echo=False)]
+            self.assertEqual(answers[0], [f"  no {data}/games.txt: not a games disk"])
+            self.assertEqual(answers[1], answers[0])
+
     def test_end_of_input_powers_off(self):
         proc = self.start({"wisp": "shell"}, ["help"])
         self.assertEqual(proc.returncode, 0)

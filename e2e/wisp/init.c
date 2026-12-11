@@ -34,6 +34,12 @@
  * next to this one, with PID 1's arguments, then prints "WISP-TEST v=1 exit=N signal=N ms=N"
  * and powers off: the wisp-test GitHub Action (.github/actions/wisp-test).
  * "wisp=run" also announces startup and uses WISP-RUN for the service lifecycle.
+ * "wisp_after=shell" starts the shell when the program has ended instead of powering off.
+ *
+ * The shell also starts programs: "run <path> [args]", and "games" and "play <name>" for the
+ * games disk's manifest (games.py), on the squashfs that wisp_data= names (mounted on /data). On
+ * the framebuffer kernel a second shell runs on the VT (the screen and the keyboard), and a
+ * program's console state (VT text mode, keyboard mode, termios) is put back when it ends.
  *
  * The same file builds against glibc on the host ("cc -o init-host init.c"),
  * where it is not PID 1: tests/test_shell.py drives that build.
@@ -45,6 +51,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -64,11 +71,38 @@
 #endif
 #include <linux/input.h>
 #include <linux/ioctl.h>
+#include <linux/kd.h>
 #include <linux/reboot.h>
+#include <linux/vt.h>
 #include <linux/soundcard.h>
 #include <linux/sysinfo.h>
 
 #include "audiosig.h"
+
+/* termios: nolibc has the kernel's struct termios (<linux/termios.h>) and no tcgetattr */
+#ifdef NOLIBC
+static int tio_get(int fd, struct termios *t)
+{
+	return ioctl(fd, TCGETS, t);
+}
+
+static int tio_set(int fd, const struct termios *t, int flush)
+{
+	return ioctl(fd, flush ? TCSETSF : TCSETS, t);
+}
+#else
+#include <termios.h>
+
+static int tio_get(int fd, struct termios *t)
+{
+	return tcgetattr(fd, t);
+}
+
+static int tio_set(int fd, const struct termios *t, int flush)
+{
+	return tcsetattr(fd, flush ? TCSAFLUSH : TCSANOW, t);
+}
+#endif
 
 #ifndef WISP_ARCH
 #define WISP_ARCH "unknown"
@@ -106,6 +140,8 @@ __asm__(".pushsection .text\n"
 
 static unsigned int buf[BUF_WORDS];
 static unsigned int crc_table[256];
+/* 1 in the guest (PID 1 and the processes it forks), 0 in the host build that the tests run */
+static int wisp_pid1;
 
 static void crc_init(void)
 {
@@ -221,7 +257,7 @@ static unsigned int parse_loops(char **envp)
 
 static void power(int cmd)
 {
-	if (getpid() != 1)
+	if (!wisp_pid1)
 		exit(0);
 	reboot(cmd);
 	/* still here: power-off (or restart) is not wired up on this machine */
@@ -329,7 +365,7 @@ static int open_wait(const char *path, int flags)
 
 	for (i = 0; i < 200; i++) {
 		fd = open(path, flags);
-		if (fd >= 0 || getpid() != 1)
+		if (fd >= 0 || !wisp_pid1)
 			return fd;
 		usleep(50000);
 	}
@@ -341,7 +377,7 @@ static void mount_dev(void)
 	static int done;
 
 	/* devtmpfs over the initramfs's /dev (/dev/console is in it too) */
-	if (!done && getpid() == 1)
+	if (!done && wisp_pid1)
 		mount("devtmpfs", "/dev", "devtmpfs", 0, NULL);
 	done = 1;
 }
@@ -729,6 +765,7 @@ static int smp_check(unsigned int loops, const char *prefix)
 	/* the kernel's CPU masks are arrays of unsigned long (bit 0 of word 0 is CPU 0) */
 	unsigned long mask[1024 / LONG_BITS], one[1024 / LONG_BITS];
 	int cpus[SMP_MAX], fds[SMP_MAX], n = 0, i, ok = 1, pinned = 1;
+	pid_t pids[SMP_MAX];
 	struct smp_result res[SMP_MAX];
 	unsigned long t0, t1;
 	char list[SMP_MAX * 24], *l = list;
@@ -744,9 +781,16 @@ static int smp_check(unsigned int loops, const char *prefix)
 	t0 = clock_ms(CLOCK_MONOTONIC);
 	for (i = 0; i < n; i++) {
 		fds[i] = -1;
+		pids[i] = -1;
 		if (pipe(p) != 0)
 			continue;
-		if (fork() == 0) {
+		pids[i] = fork();
+		if (pids[i] < 0) {
+			close(p[0]);
+			close(p[1]);
+			continue;
+		}
+		if (pids[i] == 0) {
 			struct smp_result r;
 			unsigned long c0;
 
@@ -785,8 +829,10 @@ static int smp_check(unsigned int loops, const char *prefix)
 		if (fds[i] >= 0)
 			close(fds[i]);
 	}
-	while (wait(NULL) > 0)
-		;
+	/* only our own workers: in PID 1 the VT shell is a child too, and wait() would block on it */
+	for (i = 0; i < n; i++)
+		while (pids[i] > 0 && waitpid(pids[i], NULL, 0) < 0 && errno == EINTR)
+			;
 	t1 = clock_ms(CLOCK_MONOTONIC);
 	*l = '\0';
 	for (i = 0; i < n; i++) {
@@ -1022,6 +1068,9 @@ static void cmd_help(const char *arg)
 	       "  disk [dev..]    write, sync and read back a pattern on a raw disk\n"
 	       "  net [if]        ARP and ICMP echo to QEMU's user network at 10.0.2.2\n"
 	       "  smp             the compute loop on every CPU at once\n"
+	       "  games           the games on the data disk (wisp_data=)\n"
+	       "  play <name>     start a game, back to this prompt when it ends\n"
+	       "  run <prog> [args]  run a program (a name without / is on /data)\n"
 	       "  banner          the logo\n"
 	       "  clear           clear the screen\n"
 	       "  poweroff        power the machine off\n"
@@ -1499,6 +1548,321 @@ static void cmd_reboot(const char *arg)
 	power(LINUX_REBOOT_CMD_RESTART);
 }
 
+/* Programs and games -------------------------------------------------------------------------- */
+
+/*
+ * The shell starts programs from the data disk (wisp_data=, a squashfs mounted read-only on /data
+ * on first use, or already by wisp=run): "run <program> [args]" any program, "games" lists the
+ * games of the disk's manifest (games.txt, from games.py) and "play <name>" starts one.
+ *
+ * A game takes the foreground VT: fbDOOM switches its keyboard to K_MEDIUMRAW and its termios to
+ * raw input, and draws on /dev/fb0. For "play" the VT goes into KD_GRAPHICS first, so that fbcon
+ * draws neither text nor its cursor over the game. When the program has ended, however it ended,
+ * the shell puts the keyboard mode and the termios back, sets KD_TEXT and switches to another VT
+ * and back, which makes fbcon clear the screen (the game's last frame), draw the text again and
+ * load its palette (a game on cg3 or TCX leaves its own). The shell on the VT is stopped while
+ * PID 1's console shell runs a program, so that it doesn't read the game's keys.
+ */
+#define DATA_DIR "/data"
+#define GAMES_FILE "games.txt"
+#define VT_SHELL_TTY "/dev/tty1"
+#define RUN_ARGS 16
+
+/* No initialised writable data (a .data section): zero means the default */
+static const char *data_dir_set; /* the host build's data directory (wisp_data=) */
+static pid_t vt_shell;           /* in PID 1: the shell on the VT */
+static int vt_ready;             /* in that shell until its first prompt: a pipe to PID 1, plus 1 */
+
+static const char *data_dir(void)
+{
+	return data_dir_set ? data_dir_set : DATA_DIR;
+}
+
+static int mount_data(const char *device)
+{
+	int fd;
+
+	mount_dev();
+	fd = open_wait(device, O_RDONLY);
+	if (fd < 0)
+		return -1;
+	close(fd);
+	if (mkdir(DATA_DIR, 0755) < 0 && errno != EEXIST)
+		return -1;
+	return mount(device, DATA_DIR, "squashfs", MS_RDONLY, NULL);
+}
+
+/*
+ * /data for run, games and play: 0 when it is there. Mounted from wisp_data= on first use unless
+ * it is a mount already (by wisp=run, or by the other shell). In the host build (the tests),
+ * wisp_data= names a directory.
+ */
+static int data_ready(const char *prefix)
+{
+	const char *device = env(wisp_envp, "wisp_data");
+	struct stat d, r;
+
+	if (!wisp_pid1) {
+		data_dir_set = device;
+		return 0;
+	}
+	if (stat(DATA_DIR, &d) == 0 && stat("/", &r) == 0 && d.st_dev != r.st_dev)
+		return 0;
+	if (!device) {
+		printf("%sno data disk: boot with wisp_data=<device>, e.g. wisp_data=/dev/sda\n",
+		       prefix);
+		return -1;
+	}
+	if (mount_data(device) < 0) {
+		printf("%sWISP-DATA v=1 dev=%s fs=squashfs mounted=0 errno=%d\n", prefix, device,
+		       errno);
+		return -1;
+	}
+	printf("%sWISP-DATA v=1 dev=%s fs=squashfs mounted=1\n", prefix, device);
+	return 0;
+}
+
+/* What a program changes on the console and the VT, saved before it starts */
+struct console_state {
+	int vt, kbmode, have_vt_tio, have_tio;
+	struct termios vt_tio, tio;
+};
+
+static void console_save(struct console_state *s)
+{
+	memset(s, 0, sizeof(*s));
+	s->vt = -1;
+	s->have_tio = tio_get(0, &s->tio) == 0;
+	if (!wisp_pid1)
+		return;
+	mount_dev();
+	/* tty0 is the foreground VT, the one a game takes */
+	s->vt = open("/dev/tty0", O_RDWR | O_NOCTTY);
+	if (s->vt >= 0 && ioctl(s->vt, KDGKBMODE, &s->kbmode) != 0) {
+		close(s->vt);
+		s->vt = -1;
+	}
+	if (s->vt >= 0)
+		s->have_vt_tio = tio_get(s->vt, &s->vt_tio) == 0;
+}
+
+static void console_restore(struct console_state *s)
+{
+	struct vt_stat st;
+	int other;
+
+	if (s->vt >= 0) {
+		ioctl(s->vt, KDSKBMODE, s->kbmode);
+		if (s->have_vt_tio)
+			tio_set(s->vt, &s->vt_tio, 1); /* and drop what the game left unread */
+		ioctl(s->vt, KDSETMODE, KD_TEXT);
+		/*
+		 * fbcon doesn't know what the game drew. Leaving KD_GRAPHICS redraws only the text, so
+		 * the game's last frame stayed around it: a switch to another VT and back makes fbcon
+		 * clear the screen and draw every cell again, with its palette.
+		 */
+		if (ioctl(s->vt, VT_GETSTATE, &st) == 0) {
+			other = st.v_active == 1 ? 2 : 1;
+			if (ioctl(s->vt, VT_ACTIVATE, other) == 0) {
+				ioctl(s->vt, VT_WAITACTIVE, other);
+				ioctl(s->vt, VT_ACTIVATE, st.v_active);
+				ioctl(s->vt, VT_WAITACTIVE, st.v_active);
+			}
+		}
+		close(s->vt);
+		s->vt = -1;
+	}
+	if (s->have_tio)
+		tio_set(0, &s->tio, 0);
+}
+
+/*
+ * Runs argv[0] with argv and the kernel's environment, waits for it, gives the console back and
+ * prints "WISP-RUN v=1 exit=N signal=N ms=N" (prefixed). graphics: the VT in KD_GRAPHICS while it
+ * runs (a game).
+ */
+static void run_program(char **argv, int graphics, const char *prefix)
+{
+	struct console_state cs;
+	unsigned long t0, t1;
+	int status = 0;
+	pid_t pid, w = -1;
+
+	console_save(&cs);
+	if (vt_shell > 0)
+		kill(vt_shell, SIGSTOP);
+	if (graphics && cs.vt >= 0)
+		ioctl(cs.vt, KDSETMODE, KD_GRAPHICS);
+	fflush(stdout);
+	t0 = clock_ms(CLOCK_MONOTONIC);
+	pid = fork();
+	if (pid == 0) {
+		if (cs.vt >= 0)
+			close(cs.vt);
+		execve(argv[0], argv, wisp_envp);
+		printf("%sWISP-RUN-ERROR exec %s failed: errno %d\n", prefix, argv[0], errno);
+		fflush(stdout);
+		_exit(127);
+	}
+	if (pid > 0)
+		do
+			w = waitpid(pid, &status, 0);
+		while (w < 0 && errno == EINTR);
+	t1 = clock_ms(CLOCK_MONOTONIC);
+	console_restore(&cs);
+	if (vt_shell > 0)
+		kill(vt_shell, SIGCONT);
+	if (pid < 0 || w != pid)
+		printf("%sWISP-RUN-ERROR %s failed: errno %d\n", prefix, pid < 0 ? "fork" : "waitpid",
+		       errno);
+	else
+		printf("%sWISP-RUN v=1 exit=%d signal=%d ms=%lu\n", prefix,
+		       WIFEXITED(status) ? WEXITSTATUS(status) : -1,
+		       WIFSIGNALED(status) ? WTERMSIG(status) : 0, t1 - t0);
+}
+
+/* Splits s at spaces into at most max words; NULL after the last. Returns the count. */
+static int split_words(char *s, char **words, int max)
+{
+	int n = 0;
+
+	while (*s && n < max) {
+		while (*s == ' ')
+			s++;
+		if (!*s)
+			break;
+		words[n++] = s;
+		while (*s && *s != ' ')
+			s++;
+		if (*s)
+			*s++ = '\0';
+	}
+	words[n] = NULL;
+	return n;
+}
+
+static void cmd_run(const char *arg)
+{
+	char line[128], path[128], *argv[RUN_ARGS];
+
+	snprintf(line, sizeof(line), "%s", arg);
+	if (!split_words(line, argv, RUN_ARGS - 1)) {
+		printf("  usage: run <program> [arguments]; a name without / is on %s\n", DATA_DIR);
+		return;
+	}
+	if (env(wisp_envp, "wisp_data") && data_ready("  ") < 0)
+		return;
+	if (!strchr(argv[0], '/')) {
+		snprintf(path, sizeof(path), "%s/%s", data_dir(), argv[0]);
+		argv[0] = path;
+	}
+	run_program(argv, 0, "  ");
+}
+
+/*
+ * The games manifest: a line per game, "name TAB program TAB arguments TAB description", '#'
+ * starts a comment. The program is <data>/<program>-<arch>; a game this architecture has no
+ * program for is left out.
+ */
+struct game {
+	char *name, *args, *about;
+};
+
+/* The manifest into text; -1 (and why) when there is none */
+static int games_read(char *text, int size)
+{
+	char path[128];
+	int fd, n;
+
+	if (data_ready("  ") < 0)
+		return -1;
+	snprintf(path, sizeof(path), "%s/%s", data_dir(), GAMES_FILE);
+	fd = open(path, O_RDONLY);
+	if (fd < 0) {
+		printf("  no %s: not a games disk\n", path);
+		return -1;
+	}
+	n = (int)read(fd, text, size - 1);
+	close(fd);
+	text[n > 0 ? n : 0] = '\0';
+	return 0;
+}
+
+/* The next game with a program for this architecture (its path into path), 0 at the end */
+static int next_game(char **pos, struct game *g, char *path, int size)
+{
+	char *line, *f[4];
+	int i;
+
+	while (**pos) {
+		line = *pos;
+		while (**pos && **pos != '\n')
+			(*pos)++;
+		if (**pos)
+			*(*pos)++ = '\0';
+		if (*line == '#')
+			continue;
+		for (i = 0; i < 4; i++) {
+			f[i] = line;
+			while (*line && *line != '\t')
+				line++;
+			if (*line)
+				*line++ = '\0';
+		}
+		if (!*f[0] || !*f[1])
+			continue;
+		snprintf(path, size, "%s/%s-%s", data_dir(), f[1], WISP_ARCH);
+		if (access(path, X_OK) != 0)
+			continue;
+		g->name = f[0];
+		g->args = f[2];
+		g->about = f[3];
+		return 1;
+	}
+	return 0;
+}
+
+static void cmd_games(const char *arg)
+{
+	char text[2048], path[128], *pos = text;
+	struct game g;
+	int n = 0;
+
+	(void)arg;
+	if (games_read(text, sizeof(text)) < 0)
+		return;
+	while (next_game(&pos, &g, path, sizeof(path))) {
+		printf("  %-16s %s\n", g.name, g.about);
+		n++;
+	}
+	if (n)
+		printf("  play <name> starts one\n");
+	else
+		printf("  no games for %s in %s/%s\n", WISP_ARCH, data_dir(), GAMES_FILE);
+}
+
+static void cmd_play(const char *arg)
+{
+	char text[2048], path[128], *pos = text, *argv[RUN_ARGS];
+	struct game g;
+
+	if (!*arg) {
+		cmd_games(arg);
+		return;
+	}
+	if (games_read(text, sizeof(text)) < 0)
+		return;
+	while (next_game(&pos, &g, path, sizeof(path))) {
+		if (strcmp(g.name, arg) == 0) {
+			argv[0] = path;
+			split_words(g.args, argv + 1, RUN_ARGS - 2);
+			run_program(argv, 1, "  ");
+			return;
+		}
+	}
+	printf("  %s: no such game, try games\n", arg);
+}
+
 /*
  * The command names, in the order of the switch in run_command(); a string
  * table rather than a table of function pointers, which would need a .data
@@ -1507,7 +1871,7 @@ static void cmd_reboot(const char *arg)
  */
 static const char command_names[] =
 	"help\0info\0uname\0bench\0crc\0mandel\0banner\0clear\0poweroff\0reboot\0disk\0net\0smp\0"
-	"endian\0fbtest\0keytest\0soundtest\0mousetest\0";
+	"endian\0fbtest\0keytest\0soundtest\0mousetest\0games\0play\0run\0";
 
 static void run_command(const char *cmd, const char *arg)
 {
@@ -1537,6 +1901,9 @@ static void run_command(const char *cmd, const char *arg)
 	case 15: cmd_inputtest(0); break;
 	case 16: cmd_soundtest(arg); break;
 	case 17: cmd_inputtest(1); break;
+	case 18: cmd_games(arg); break;
+	case 19: cmd_play(arg); break;
+	case 20: cmd_run(arg); break;
 	default: printf("  %s: unknown command, try help\n", cmd);
 	}
 }
@@ -1559,6 +1926,12 @@ static int read_line(char *line, int size)
 		if (pos == len) {
 			len = (int)read(0, in, sizeof(in));
 			pos = 0;
+			/* the VT shell is stopped and continued around a program: on sparc its read
+			 * returned EINTR then, which isn't the end of the input */
+			if (len < 0 && errno == EINTR) {
+				len = 0;
+				continue;
+			}
 			if (len <= 0) {
 				len = 0;
 				return -1;
@@ -1601,10 +1974,20 @@ static void shell(void)
 	printf("  Type \033[1mhelp\033[0m for the commands.\n\n");
 	for (;;) {
 		printf("\033[1;32mwisp\033[0m:\033[1;34m%s\033[0m> ", WISP_ARCH);
+		if (vt_ready) {
+			/* the first prompt is on the screen: PID 1 goes on with its own */
+			ssize_t n;
+
+			fflush(stdout);
+			n = write(vt_ready - 1, "1", 1);
+			(void)n; /* PID 1 stops waiting when the pipe closes anyway */
+			close(vt_ready - 1);
+			vt_ready = 0;
+		}
 		if (read_line(line, sizeof(line)) < 0) {
 			/* Ctrl-D on a terminal; the end of a pipe on the host */
 			printf("\n");
-			if (getpid() != 1 || ++eofs > 100)
+			if (!wisp_pid1 || ++eofs > 100)
 				power(LINUX_REBOOT_CMD_POWER_OFF);
 			continue;
 		}
@@ -1622,28 +2005,84 @@ static void shell(void)
 	}
 }
 
-/* Test mode ----------------------------------------------------------------------------------- */
-
-static int mount_data(const char *device)
+/*
+ * A second shell on the VT, next to PID 1's on the console: on the framebuffer kernel, the screen
+ * and the machine's keyboard (noVNC, a local window) get a shell as well as the serial line. Only
+ * when the kernel has a VT and the console isn't on one already (console=tty0); wisp_vt=0 leaves
+ * it out. PID 1 waits for its first prompt (up to 5 s), so that a command typed at the console's
+ * first prompt (framebuffer.py's fbtest) draws after it.
+ */
+static void vt_shell_start(void)
 {
-	int fd;
+	const char *opt = env(wisp_envp, "wisp_vt");
+	unsigned int dev = 0;
+	struct pollfd pfd;
+	int fd, mode, p[2];
+	pid_t pid;
 
+	if (!wisp_pid1 || (opt && !parse_uint(opt)))
+		return;
+	/* /dev/console's own device: a VT is major 4 below minor 64 (ttyS are 64 and up) */
+	if (ioctl(0, TIOCGDEV, &dev) == 0 && (dev >> 8 & 0xfff) == 4 && (dev & 0xff) < 64)
+		return;
 	mount_dev();
-	fd = open_wait(device, O_RDONLY);
+	fd = open(VT_SHELL_TTY, O_RDWR | O_NOCTTY);
 	if (fd < 0)
-		return -1;
+		return;
+	mode = ioctl(fd, KDGKBMODE, &dev);
 	close(fd);
-	if (mkdir("/data", 0755) < 0 && errno != EEXIST)
-		return -1;
-	return mount(device, "/data", "squashfs", MS_RDONLY, NULL);
+	if (mode != 0 || pipe(p) != 0)
+		return;
+	fflush(stdout);
+	pid = fork();
+	if (pid == 0) {
+		close(p[0]);
+		/* a session of its own, with the VT as its controlling terminal */
+		setsid();
+		fd = open(VT_SHELL_TTY, O_RDWR);
+		if (fd < 0)
+			_exit(1);
+		ioctl(fd, TIOCSCTTY, 0);
+		dup2(fd, 0);
+		dup2(fd, 1);
+		dup2(fd, 2);
+		if (fd > 2)
+			close(fd);
+		vt_ready = p[1] + 1;
+		shell();
+	}
+	close(p[1]);
+	if (pid > 0) {
+		vt_shell = pid;
+		pfd.fd = p[0];
+		pfd.events = POLLIN;
+		pfd.revents = 0;
+		poll(&pfd, 1, 5000);
+	}
+	close(p[0]);
 }
 
-/* Run wisp_run (default /test) with the arguments following "--". */
+/* The shell on the console, and on the VT when there is one */
+static void shell_main(void)
+{
+	vt_shell_start();
+	shell();
+}
+
+/* Test mode ----------------------------------------------------------------------------------- */
+
+/*
+ * Run wisp_run (default /test) with the arguments following "--", then power off; with
+ * wisp_after=shell, give the console back (as the shell's run does) and start the shell instead.
+ */
 static void payload_mode(int argc, char **argv, char **envp, int run)
 {
 	const char *marker = run ? "WISP-RUN" : "WISP-TEST";
 	const char *device = env(envp, "wisp_data");
 	const char *program = env(envp, "wisp_run");
+	const char *after = env(envp, "wisp_after");
+	int then_shell = after && strcmp(after, "shell") == 0;
+	struct console_state cs;
 	char *targv[64];
 	unsigned long t0, t1;
 	int i, n = 0, status = 0;
@@ -1653,10 +2092,14 @@ static void payload_mode(int argc, char **argv, char **envp, int run)
 		if (mount_data(device) < 0) {
 			printf("WISP-DATA v=1 dev=%s fs=squashfs mounted=0 errno=%d\n",
 			       device, errno);
+			if (then_shell)
+				shell_main();
 			power(LINUX_REBOOT_CMD_POWER_OFF);
 		}
 		printf("WISP-DATA v=1 dev=%s fs=squashfs mounted=1\n", device);
 	}
+	if (then_shell)
+		console_save(&cs);
 	targv[n++] = program ? (char *)program : "/test";
 	for (i = 1; i < argc && n < 63; i++)
 		targv[n++] = argv[i];
@@ -1687,6 +2130,10 @@ static void payload_mode(int argc, char **argv, char **envp, int run)
 		printf("%s v=1 exit=%d signal=%d ms=%lu\n", marker,
 		       WIFEXITED(status) ? WEXITSTATUS(status) : -1,
 		       WIFSIGNALED(status) ? WTERMSIG(status) : 0, t1 - t0);
+	if (then_shell) {
+		console_restore(&cs);
+		shell_main();
+	}
 	power(LINUX_REBOOT_CMD_POWER_OFF);
 }
 
@@ -1699,6 +2146,7 @@ int main(int argc, char **argv, char **envp)
 	int cpus;
 
 	wisp_envp = envp;
+	wisp_pid1 = getpid() == 1;
 	up = clock_ms(CLOCK_BOOTTIME);
 	/*
 	 * Only errors from the kernel on the console from here on (the shell lowers it further).
@@ -1714,11 +2162,10 @@ int main(int argc, char **argv, char **envp)
 	loops = parse_loops(envp);
 	crc_init();
 
+	sh_loops = loops;
 	mode = env(envp, "wisp");
-	if (mode && strcmp(mode, "shell") == 0) {
-		sh_loops = loops;
-		shell();
-	}
+	if (mode && strcmp(mode, "shell") == 0)
+		shell_main();
 	if (mode && (!strcmp(mode, "test") || !strcmp(mode, "run")))
 		payload_mode(argc, argv, envp, !strcmp(mode, "run"));
 
@@ -1745,7 +2192,7 @@ int main(int argc, char **argv, char **envp)
 	if (t2 && parse_uint(t2))
 		smp_check(loops, "");
 
-	if (getpid() != 1)
+	if (!wisp_pid1)
 		return 0;
 	power(LINUX_REBOOT_CMD_POWER_OFF);
 	return 0;

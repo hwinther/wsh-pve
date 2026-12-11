@@ -142,7 +142,10 @@ jobs:
     needs: [changes, arm-sdk]
     if: ${{ needs.changes.outputs.wisp == 'true' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # A kernel cache miss (a change to init.c or a config) builds every kernel (about 45 min),
+    # and a change to this file also builds QEMU (about 7 min): with the boots and the games
+    # runs that is past an hour. A run with cached kernels takes about 10 min.
+    timeout-minutes: 90
     permissions:
       contents: read # checkout
     env:
@@ -306,7 +309,7 @@ jobs:
             ${{ runner.temp }}/doom-inputs/*.zip
           key: wisp-doom-downloads-${{ hashFiles('e2e/wisp/doom/fetch.py') }}
 
-      - name: Run the squashfs Freedoom timedemo on pc, SS-5 and virt
+      - name: Run the squashfs Freedoom timedemo on pc, SS-5 and virt, and the games shell on pc
         run: |
           set -o pipefail
           inputs="$RUNNER_TEMP/doom-inputs"
@@ -328,6 +331,13 @@ jobs:
               sh --arch "$arch" "${options[@]}" --binary "/inputs/fbdoom-$arch" \
               --wad /inputs/freedoom1.wad --output /results | tee -a "$results/metrics.txt"
           done
+          # PID 1's shell (e2e/wisp/README.md, "Games from the shell"): a games disk with the pc's
+          # fbdoom, the timedemo with wisp_after=shell, games and play at the prompt, the prompt on
+          # the framebuffer console and clear typed there (about a minute)
+          docker run --rm -v "$PWD/e2e/wisp:/wisp:ro" -v "$inputs:/inputs" "$IMAGE" python3 games.py \
+            --binary x86_64=/inputs/fbdoom-x86_64 --cache /inputs --output /inputs/games.squashfs
+          docker run --rm "${mounts[@]}" "$IMAGE" sh -ec 'PATH=/qemu:$PATH exec python3 doom.py "$@"' \
+            sh --arch x86_64 --disk /inputs/games.squashfs --shell --output /results | tee -a "$results/metrics.txt"
           cat "$results/metrics.txt" >> "$GITHUB_STEP_SUMMARY"
 
       # wshdemo (e2e/3dfx/demo) through the software renderer (e2e/3dfx/soft), built against the

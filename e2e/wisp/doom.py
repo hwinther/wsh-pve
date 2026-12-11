@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Boot a Freedoom DEMO1 (Phase 1 or Phase 2) and check its fixed length and framebuffer output, or
-play it (--play)."""
+play it (--play). With a games disk and --shell, the timedemo hands over to PID 1's shell
+(wisp_after=shell), which then plays it again (play) and shows its prompt on the framebuffer."""
 
 import argparse
 import asyncio
@@ -80,10 +81,12 @@ def choose_game(game=None, wad=None):
     return game or named or "freedoom1"
 
 
-def payload_args(program, rsp):
+def payload_args(program, rsp, after_shell=False):
     """The kernel arguments that run fbDOOM from the data disk with a response file on it.
-    The response file keeps the OpenBIOS arguments short."""
-    return ["quiet", "wisp=run", "wisp_data=/dev/sda", f"wisp_run={program}", "--", f"@/data/{rsp}"]
+    The response file keeps the OpenBIOS arguments short. after_shell: PID 1 starts its shell when
+    the game has ended (wisp_after=shell) instead of powering off."""
+    after = ["wisp_after=shell"] if after_shell else []
+    return ["quiet", "wisp=run", *after, "wisp_data=/dev/sda", f"wisp_run={program}", "--", f"@/data/{rsp}"]
 
 
 # --- the games disk (games.py): fbdoom-<arch> for each architecture, both WADs, a response file per
@@ -232,6 +235,225 @@ async def boot(arch, display, disk, dest, timeout, scale=None, with_sound=False,
             print(f"{machine}/{display} {game}: {bursts} bursts in {duration:.2f} s, {wav}", flush=True)
         print(f"{machine}/{display} {game}: {tics} gametics, {real} realtics, {fps:.2f} FPS, "
               f"{wall:.2f} s wall, {started:.2f} s boot-to-start, {scale}x, {ppm}", flush=True)
+
+
+# --- the shell: wisp_after=shell, and games and play at its prompt (doom.py --disk --shell) ---------
+
+# The shell's prompt (init.c), coloured: "wisp:<arch>> "
+def prompt(arch):
+    return rb"wisp\x1b\[0m:\x1b\[1;34m" + re.escape(arch.encode()) + rb"\x1b\[0m> "
+
+
+# fbcon's bold green and bold blue (the prompt's "wisp" and architecture): the VT palette's
+# bright colours 10 and 12
+PROMPT_COLOURS = {"green": (85, 255, 85), "blue": (85, 85, 255)}
+
+
+def console_rows(data, colour):
+    """The pixel rows of a screendump that have the colour, sorted."""
+    _, dimensions, _, pixels = data.split(b"\n", 3)
+    width, height = map(int, dimensions.split())
+    want = bytes(colour)
+    rows = []
+    for y in range(height):
+        row = pixels[y * width * 3:(y + 1) * width * 3]
+        if any(row[x:x + 3] == want for x in range(0, len(row), 3)):
+            rows.append(y)
+    return rows
+
+
+def check_console(data, top_only=False, one_prompt=False):
+    """The shell's prompt on the framebuffer console: its green and blue in the screendump (with
+    top_only, after `clear`, nothing of them below the first text rows; with one_prompt, on one text
+    row of the 8x8 font). Returns the green rows."""
+    rows = {name: console_rows(data, colour) for name, colour in PROMPT_COLOURS.items()}
+    if not rows["green"] or not rows["blue"]:
+        raise ValueError("no shell prompt (bold green and blue) on the framebuffer console")
+    if one_prompt and max(rows["green"]) - min(rows["green"]) >= 8:
+        raise ValueError(f"more than one prompt line: green on rows {rows['green'][0]}-{rows['green'][-1]}")
+    if top_only and max(rows["green"] + rows["blue"]) >= 32:
+        raise ValueError(f"after clear, prompt colours down to row {max(rows['green'] + rows['blue'])}")
+    # the game's last frame must be gone: fbcon has to clear what it didn't draw
+    try:
+        check_frame(data, 1)
+    except ValueError:
+        return rows["green"]
+    raise ValueError("a game frame is still on the framebuffer console")
+
+
+class Console:
+    """The serial console as one byte string, for the shell, whose prompt ends without a newline."""
+
+    def __init__(self, proc, log):
+        self.proc, self.log = proc, log
+        self.data = bytearray()
+        self.changed = asyncio.Event()
+        self.task = asyncio.ensure_future(self.read())
+
+    async def read(self):
+        while chunk := await self.proc.stdout.read(4096):
+            self.log.write(chunk)
+            self.log.flush()
+            self.data += chunk
+            self.changed.set()
+        self.changed.set()
+
+    async def wait(self, pattern, start=0, timeout=120):
+        """The first match from offset start on."""
+        regex = pattern if isinstance(pattern, re.Pattern) else re.compile(pattern, re.M)
+        deadline = time.monotonic() + timeout
+        while True:
+            match = regex.search(self.data, start)
+            if match:
+                return match
+            if self.task.done():
+                raise RuntimeError(f"QEMU exited before {pattern!r}; see {self.log.name}")
+            self.changed.clear()
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise asyncio.TimeoutError(f"no {pattern!r} in {timeout:.0f} s; see {self.log.name}")
+            try:
+                await asyncio.wait_for(self.changed.wait(), remaining)
+            except asyncio.TimeoutError:
+                pass
+
+    async def command(self, arch, line, timeout=120):
+        """Type a line at the prompt; its answer (up to the next prompt) and where that prompt ends."""
+        start = len(self.data)
+        self.proc.stdin.write(line.encode() + b"\n")
+        await self.proc.stdin.drain()
+        match = await self.wait(prompt(arch), start, timeout)
+        return bytes(self.data[start:match.start()]), match.end()
+
+
+async def timedemo_lines(console, monitor_dump, start, gametics, prefix=b""):
+    """A timedemo from start on: frame 70 checked in a screendump, the timing line, a clean exit."""
+    # whole lines (\n): $ would also match at the end of a line that has only partly arrived
+    await console.wait(rb"^fbdoom: frame 70\r?\n", start, timeout=600)
+    scale = check_frame(await monitor_dump(), 1)
+    match = await console.wait(TIMED, start, timeout=900)
+    tics, real = map(int, match.groups()[:2])
+    fps = float(match[3])
+    if tics != gametics or real <= 0 or abs(fps - 35 * tics / real) > 0.01:
+        raise ValueError(f"unexpected timing: {match[0]!r}")
+    end = await console.wait(rb"^" + re.escape(prefix) + rb"WISP-RUN v=1 exit=0 signal=0 ms=\d+\r?\n",
+                             match.end(), timeout=60)
+    return tics, real, fps, scale, end.end()
+
+
+async def shell_check(proc, arch, game, monitor, dest, stem, log):
+    """wisp=run with wisp_after=shell: the timedemo, then the shell on serial (info); games and play
+    of the same timedemo from the prompt and back to it; the shell on the framebuffer console in a
+    screendump, `clear` typed there with the machine's keyboard; poweroff."""
+    console = Console(proc, log)
+    gametics = GAMES[game].gametics
+    reader, writer = None, None
+
+    async def connect():
+        nonlocal reader, writer
+        for _ in range(100):  # QEMU makes the socket once it has started
+            if monitor.exists():
+                break
+            await asyncio.sleep(0.1)
+        reader, writer = await asyncio.open_unix_connection(monitor)
+        if "QMP" not in json.loads(await reader.readline()):
+            raise RuntimeError("missing QMP greeting")
+        await framebuffer.qmp(reader, writer, "qmp_capabilities")
+
+    async def screendump(name):
+        path = dest / f"{stem}-{name}.ppm"
+        await framebuffer.qmp(reader, writer, "screendump", filename=str(path))
+        return path.read_bytes()
+
+    async def screen(name, check, attempts=20):
+        """A screendump that passes check, retried while fbcon (or DRM's deferred copy) catches up."""
+        for attempt in range(attempts):
+            data = await screendump(name)
+            try:
+                return check(data)
+            except ValueError:
+                if attempt == attempts - 1:
+                    raise
+                await asyncio.sleep(0.5)
+
+    try:
+        await connect()
+        # (a) the timedemo from the kernel command line, then the shell instead of the power-off
+        await console.wait(rb"^WISP-DATA v=1 dev=/dev/sda fs=squashfs mounted=1\r?\n")
+        start = (await console.wait(rb"^WISP-RUN v=1 start\r?\n")).end()
+        tics, real, fps, scale, end = await timedemo_lines(
+            console, lambda: screendump("run"), start, gametics)
+        print(f"{stem}: wisp=run timedemo {tics} gametics, {real} realtics, {fps:.2f} FPS, {scale}x", flush=True)
+        await console.wait(prompt(arch), end, timeout=60)
+        answer, _ = await console.command(arch, "info")
+        if not re.search(rb"^  arch +" + re.escape(arch.encode()) + rb" ", answer, re.M):
+            raise ValueError(f"info after the game: {answer!r}")
+        print(f"{stem}: wisp_after=shell gave the prompt, info answered", flush=True)
+        # (b) games and play at the prompt
+        answer, _ = await console.command(arch, "games")
+        name = f"{game}-demo"
+        if not re.search(rb"^  " + re.escape(name.encode()) + rb" +\S", answer, re.M):
+            raise ValueError(f"games doesn't list {name}: {answer!r}")
+        start = len(console.data)
+        proc.stdin.write(f"play {name}\n".encode())
+        await proc.stdin.drain()
+        tics2, real2, fps2, _, end = await timedemo_lines(
+            console, lambda: screendump("play"), start, gametics, prefix=b"  ")
+        await console.wait(prompt(arch), end, timeout=60)
+        print(f"{stem}: play {name} {tics2} gametics, {real2} realtics, {fps2:.2f} FPS, back at the prompt",
+              flush=True)
+        answer, _ = await console.command(arch, "info")
+        if b"  pid       1" not in answer:
+            raise ValueError(f"info after play: {answer!r}")
+        # (c) the shell on the framebuffer console, and the machine's keyboard there
+        # one prompt: the VT shell, stopped and continued around the game, didn't take that for input
+        rows = await screen("shell", lambda data: check_console(data, one_prompt=True))
+        print(f"{stem}: shell prompt on the framebuffer console (rows {rows[0]}-{rows[-1]})", flush=True)
+        for key in ("c", "l", "e", "a", "r", "ret"):
+            await framebuffer.qmp(reader, writer, "send-key", keys=[{"type": "qcode", "data": key}],
+                                  **{"hold-time": 50})
+            await asyncio.sleep(0.15)
+        rows = await screen("shell-clear", lambda data: check_console(data, top_only=True))
+        print(f"{stem}: clear typed on the VT keyboard, prompt at the top (rows {rows[0]}-{rows[-1]})", flush=True)
+    finally:
+        if writer:
+            writer.close()
+            await writer.wait_closed()
+    proc.stdin.write(b"poweroff\n")
+    await proc.stdin.drain()
+    await console.wait(rb"powering off", 0, timeout=60)
+    await console.task
+    if await proc.wait():
+        raise RuntimeError(f"QEMU exited with {proc.returncode}; see {log.name}")
+    print(f"{stem}: poweroff, QEMU exit 0", flush=True)
+    return tics, real, fps, tics2, real2, fps2
+
+
+async def shell_boot(arch, display, disk, dest, timeout, kernel=None, game="freedoom1"):
+    machine = run.ARCHES[arch][1][1]
+    name = "" if game == "freedoom1" else f"-{game}"
+    stem = f"{machine}-{display}{name}-shell"
+    program, rsp = games_payload(arch, game)
+    with tempfile.TemporaryDirectory() as tmp, (dest / f"{stem}.log").open("wb") as log:
+        monitor = Path(tmp) / "qmp"
+        disk_profile = {"disks": tier2.PROFILES[tier2.family(arch)][0]["disks"][:1]}
+        cmd = run.qemu_command(
+            arch, kernel=str(kernel or Path(run.HERE) / "out" / arch / "kernel-fb"),
+            memory=128 if arch == "sparc32" else 256, firmware=os.getenv("WISP_FIRMWARE"),
+            append_extra=payload_args(program, rsp, after_shell=True),
+            extra=["-accel", "tcg", "-snapshot", *tier2.qemu_args(disk_profile, [disk]),
+                   *framebuffer.display_args(display, arch), "-qmp", f"unix:{monitor},server=on,wait=off"])
+        start = time.monotonic()
+        proc = await asyncio.create_subprocess_exec(*cmd, stdin=subprocess.PIPE,
+                                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        try:
+            await asyncio.wait_for(shell_check(proc, arch, game, monitor, dest, stem, log), timeout)
+        finally:
+            # the console reader still owns stdout: only end QEMU here
+            if proc.returncode is None:
+                proc.kill()
+                await proc.wait()
+        print(f"{stem}: passed in {time.monotonic() - start:.2f} s", flush=True)
 
 
 def response(scale=None, with_sound=False, play=False, fps=False, game="freedoom1"):
@@ -607,6 +829,9 @@ def main():
                            help="drive it instead of a person: QMP screendumps, Esc and Enter to start a game, "
                                 "the FPS lines and the ` toggle, Backspace to quit")
     play_args.add_argument("--step-time", type=float, default=3.0, help=argparse.SUPPRESS)
+    parser.add_argument("--shell", action="store_true",
+                        help="with --disk: the timedemo with wisp_after=shell, then games and play of it at the "
+                             "shell's prompt, the prompt on the framebuffer console and clear typed there")
     args = parser.parse_args()
     displays = framebuffer.DISPLAYS[args.arch]
     if args.display and args.display not in displays:
@@ -617,6 +842,15 @@ def main():
         parser.error(str(error))
     if args.disk and (args.binary or args.wad):
         parser.error("--disk has fbdoom and both WADs: drop --binary/--wad")
+    if args.shell:
+        if args.play or not args.disk or args.scale or args.fps or args.sound:
+            parser.error("--shell needs a games disk (--disk) and runs its timedemo: no --play, --scale, "
+                         "--fps or --sound")
+        args.output.mkdir(parents=True, exist_ok=True)
+        for display in [args.display] if args.display else displays:
+            asyncio.run(shell_boot(args.arch, display, args.disk, args.output.resolve(), args.timeout,
+                                   args.kernel, args.game))
+        return None
     if args.play:
         if args.scale is None:
             args.scale = 0
