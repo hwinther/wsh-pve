@@ -38,15 +38,26 @@ def fetch(directory, name, url, digest):
 DATA_URL = f"https://github.com/freedoom/freedoom/releases/download/v{VERSION}/{DATA}"
 
 
-def wad(directory):
-    """Fetch and verify only the Freedoom archive and extract freedoom1.wad (doom.py --play)."""
+# Phase 1 and Phase 2, both in the one Freedoom archive
+WADS = ("freedoom1.wad", "freedoom2.wad")
+
+
+def member(directory, name):
+    """Fetch and verify only the Freedoom archive and extract one file of it, keeping its name."""
     directory.mkdir(parents=True, exist_ok=True)
     fetch(directory, DATA, DATA_URL, DATA_SHA)
     with zipfile.ZipFile(directory / DATA) as archive:
-        with archive.open(f"freedoom-{VERSION}/freedoom1.wad") as src:
-            with (directory / "freedoom1.wad").open("wb") as out:
+        with archive.open(f"freedoom-{VERSION}/{name}") as src:
+            with (directory / name).open("wb") as out:
                 shutil.copyfileobj(src, out)
-    return directory / "freedoom1.wad"
+    return directory / name
+
+
+def wad(directory, name=WADS[0]):
+    """freedoom1.wad or freedoom2.wad from the verified archive (doom.py, games.py)."""
+    if name not in WADS:
+        raise ValueError(f"{name} is not one of Freedoom's WADs {WADS}")
+    return member(directory, name)
 
 
 def main():
@@ -55,7 +66,8 @@ def main():
     directory = parser.parse_args().directory
     directory.mkdir(parents=True, exist_ok=True)
     fetch(directory, SOURCE, f"https://codeload.github.com/maximevince/fbDOOM/tar.gz/{COMMIT}", SOURCE_SHA)
-    wad(directory)
+    for name in WADS:
+        wad(directory, name)
 
 
 if __name__ == "__main__":

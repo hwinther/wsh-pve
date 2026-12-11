@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Boot Freedoom Phase 1 DEMO1 and check its fixed length and framebuffer output, or play it (--play)."""
+"""Boot a Freedoom DEMO1 (Phase 1 or Phase 2) and check its fixed length and framebuffer output, or
+play it (--play)."""
 
 import argparse
 import asyncio
@@ -14,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from typing import NamedTuple
 from urllib.request import urlopen
 
 import framebuffer
@@ -21,13 +23,76 @@ import run
 import sound
 import tier2
 
-# 13-byte vanilla 1.9 header, 7,117 four-byte ticcmds, then DEMOMARKER.
-GAMETICS = 7117
+
+class Game(NamedTuple):
+    wad: str        # fbDOOM identifies the game by this file name (d_iwad.c)
+    demo: str       # the lump -timedemo plays
+    gametics: int   # its ticcmds, which the timedemo must report
+    keys: tuple     # play --check: from the title screen to a started game
+
+
+# Freedoom 0.13.0's single-player DEMO1 lumps: a 13-byte vanilla 1.9 header, one four-byte ticcmd
+# per gametic, then DEMOMARKER (demo_tics() counts them in the WAD).
+GAMES = {
+    # Phase 1, E1M6. Esc, New Game, episode 1, the default skill.
+    "freedoom1": Game("freedoom1.wad", "DEMO1", 7117, ("esc", "ret", "ret", "ret")),
+    # Phase 2, MAP03. Doom II has no episode menu: Esc, New Game, the default skill.
+    "freedoom2": Game("freedoom2.wad", "DEMO1", 2664, ("esc", "ret", "ret")),
+}
 TIMED = re.compile(rb"timed (\d+) gametics in (\d+) realtics \(([\d.]+) fps\)")
 # The prebuilt kernel-fb and fbdoom per architecture, with SHA256SUMS (.github/workflows/wisp-fb.yml)
 RELEASE = "https://github.com/hwinther/wsh-pve/releases/download/wisp-fb"
 # The response file on the data disk, by play mode
 RESPONSE = {False: "demo.rsp", True: "play.rsp"}
+# What PID 1 runs from the data disk doom.py builds
+PAYLOAD = {play: ("/data/fbdoom", rsp) for play, rsp in RESPONSE.items()}
+
+
+def demo_tics(wad, lump="DEMO1"):
+    """The gametics of a vanilla 1.9 demo lump in a WAD file: ticcmds (four bytes per player in the
+    game) up to DEMOMARKER, read the way G_ReadDemoTiccmd reads them."""
+    data = Path(wad).read_bytes()
+    kind, count, offset = struct.unpack_from("<4sii", data)
+    if kind not in (b"IWAD", b"PWAD"):
+        raise ValueError(f"{wad} is not a WAD")
+    for i in range(count):
+        pos, size, name = struct.unpack_from("<ii8s", data, offset + 16 * i)
+        if name.rstrip(b"\0").upper() == lump.upper().encode():
+            demo = data[pos:pos + size]
+            break
+    else:
+        raise ValueError(f"no {lump} lump in {wad}")
+    players = sum(1 for flag in demo[9:13] if flag)
+    if len(demo) < 14 or demo[0] != 109 or not players:
+        raise ValueError(f"{lump} is not a vanilla 1.9 demo")
+    for tic, at in enumerate(range(13, len(demo), 4 * players)):
+        if demo[at] == 0x80:
+            return tic
+    raise ValueError(f"{lump} has no end marker")
+
+
+def choose_game(game=None, wad=None):
+    """--game, else the game --wad is named after, else Phase 1. fbDOOM identifies the game by the
+    WAD's file name, so a WAD named after the other game is refused."""
+    named = next((name for name, g in GAMES.items() if wad and Path(wad).name.lower() == g.wad), None)
+    if game and named and named != game:
+        raise ValueError(f"{Path(wad).name} is {named}'s WAD, not {game}'s")
+    return game or named or "freedoom1"
+
+
+def payload_args(program, rsp):
+    """The kernel arguments that run fbDOOM from the data disk with a response file on it.
+    The response file keeps the OpenBIOS arguments short."""
+    return ["quiet", "wisp=run", "wisp_data=/dev/sda", f"wisp_run={program}", "--", f"@/data/{rsp}"]
+
+
+# --- the games disk (games.py): fbdoom-<arch> for each architecture, both WADs, a response file per
+# game and mode, selected on the kernel command line
+
+def games_payload(arch, game, play=False, with_sound=False):
+    """(wisp_run, response file) for a game on the games disk."""
+    rsp = f"{game}-sound.rsp" if play and with_sound else f"{game}.rsp" if play else f"{game}-demo.rsp"
+    return f"/data/fbdoom-{arch}", rsp
 
 
 def check_frame(data, scale=None):
@@ -60,7 +125,7 @@ def check_frame(data, scale=None):
     raise ValueError("missing game image in the centre of the screendump")
 
 
-async def check(proc, monitor, ppm, log, boot_time, want_scale=None):
+async def check(proc, monitor, ppm, log, boot_time, want_scale=None, gametics=GAMES["freedoom1"].gametics):
     mounted = exited = False
     started = scale = None
     result = None
@@ -87,7 +152,7 @@ async def check(proc, monitor, ppm, log, boot_time, want_scale=None):
         elif started and (match := TIMED.fullmatch(line)):
             tics, real = map(int, match.groups()[:2])
             fps = float(match[3])
-            if tics != GAMETICS or real <= 0 or abs(fps - 35 * tics / real) > 0.01:
+            if tics != gametics or real <= 0 or abs(fps - 35 * tics / real) > 0.01:
                 raise ValueError(f"unexpected timing: {line!r}")
             result = tics, real, fps
         elif result and re.fullmatch(rb"WISP-RUN v=1 exit=0 signal=0 ms=\d+", line):
@@ -126,10 +191,13 @@ def check_effects(path, play_seconds):
     return bursts, duration
 
 
-async def boot(arch, display, disk, dest, timeout, scale=None, with_sound=False, kernel=None):
+async def boot(arch, display, disk, dest, timeout, scale=None, with_sound=False, kernel=None,
+               game="freedoom1", payload=PAYLOAD[False]):
     machine = run.ARCHES[arch][1][1]
     suffix = "-sound" if with_sound else ""
-    stem = dest / f"{machine}-{display}{suffix}"
+    # Phase 1 keeps the names CI and earlier runs used
+    name = "" if game == "freedoom1" else f"-{game}"
+    stem = dest / f"{machine}-{display}{name}{suffix}"
     wav = stem.with_suffix(".wav")
     audio = []
     if with_sound:
@@ -145,8 +213,7 @@ async def boot(arch, display, disk, dest, timeout, scale=None, with_sound=False,
             arch, kernel=str(kernel or Path(run.HERE) / "out" / arch / "kernel-fb"),
             memory=128 if arch == "sparc32" else 256,
             firmware=os.getenv("WISP_FIRMWARE"),
-            append_extra=["quiet", "wisp=run", "wisp_data=/dev/sda", "wisp_run=/data/fbdoom",
-                          "--", "@/data/demo.rsp"],
+            append_extra=payload_args(*payload),
             extra=[*audio, "-accel", "tcg", "-snapshot", *drive, *framebuffer.display_args(display, arch),
                    "-qmp", f"unix:{monitor},server=on,wait=off"])
         start = time.monotonic()
@@ -154,7 +221,7 @@ async def boot(arch, display, disk, dest, timeout, scale=None, with_sound=False,
                                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         try:
             tics, real, fps, started, scale = await asyncio.wait_for(
-                check(proc, monitor, ppm, log, start, scale), timeout)
+                check(proc, monitor, ppm, log, start, scale, GAMES[game].gametics), timeout)
         finally:
             if proc.returncode is None:
                 proc.kill()
@@ -162,32 +229,34 @@ async def boot(arch, display, disk, dest, timeout, scale=None, with_sound=False,
         wall = time.monotonic() - start
         if with_sound:
             bursts, duration = check_effects(wav, real / 35)
-            print(f"{machine}/{display}: {bursts} bursts in {duration:.2f} s, {wav}", flush=True)
-        print(f"{machine}/{display}: {tics} gametics, {real} realtics, {fps:.2f} FPS, "
+            print(f"{machine}/{display} {game}: {bursts} bursts in {duration:.2f} s, {wav}", flush=True)
+        print(f"{machine}/{display} {game}: {tics} gametics, {real} realtics, {fps:.2f} FPS, "
               f"{wall:.2f} s wall, {started:.2f} s boot-to-start, {scale}x, {ppm}", flush=True)
 
 
-def response(scale=None, with_sound=False, play=False, fps=False):
-    """fbDOOM's arguments in the response file: the timedemo, or play from the title screen."""
+def response(scale=None, with_sound=False, play=False, fps=False, game="freedoom1"):
+    """fbDOOM's arguments in the response file: the game's timedemo, or play from the title screen."""
     # fbDOOM's own -scaling; without it, the largest integer factor that fits the screen
-    words = ["-iwad", "/data/freedoom1.wad", "-nomusic" if with_sound else "-nosound"]
+    words = ["-iwad", f"/data/{GAMES[game].wad}", "-nomusic" if with_sound else "-nosound"]
     if scale:
         words += ["-scaling", str(scale)]
     if fps:
         words.append("-fps")
     if not play:
-        words += ["-timedemo", "demo1"]
+        words += ["-timedemo", GAMES[game].demo.lower()]
     return " ".join(words) + "\n"
 
 
-def build_disk(directory, executable, wad, scale=None, with_sound=False, play=False, fps=False):
+def build_disk(directory, executable, wad, scale=None, with_sound=False, play=False, fps=False,
+               game="freedoom1"):
+    """fbdoom, the game's WAD under the game's own file name, and the response file."""
     root = directory / "data"
     root.mkdir()
     binary = root / "fbdoom"
     shutil.copyfile(executable, binary)
     binary.chmod(0o755)
-    shutil.copyfile(wad, root / "freedoom1.wad")
-    (root / RESPONSE[play]).write_text(response(scale, with_sound, play, fps))
+    shutil.copyfile(wad, root / GAMES[game].wad)
+    (root / RESPONSE[play]).write_text(response(scale, with_sound, play, fps, game))
     disk = directory / "doom.squashfs"
     subprocess.run(["mksquashfs", root, disk, "-comp", "xz", "-no-xattrs", "-all-root",
                     "-noappend", "-quiet", "-no-progress"], check=True)
@@ -268,7 +337,8 @@ def accel(arch):
     return "tcg"
 
 
-def play_command(arch, display, kernel, disk, out=("vnc", 0), audio=None, monitor=None, accelerator=None):
+def play_command(arch, display, kernel, disk, out=("vnc", 0), audio=None, monitor=None, accelerator=None,
+                 payload=PAYLOAD[True]):
     """The QEMU command for play mode: the machine's display and keyboard, the data disk, and VNC
     on 0.0.0.0:590N or a local window."""
     disk_profile = {"disks": tier2.PROFILES[tier2.family(arch)][0]["disks"][:1]}
@@ -281,9 +351,7 @@ def play_command(arch, display, kernel, disk, out=("vnc", 0), audio=None, monito
         extra += ["-qmp", f"unix:{monitor},server=on,wait=off"]
     cmd = run.qemu_command(arch, kernel=str(kernel), memory=128 if arch == "sparc32" else 256,
                            firmware=os.getenv("WISP_FIRMWARE"),
-                           append_extra=["quiet", "wisp=run", "wisp_data=/dev/sda", "wisp_run=/data/fbdoom",
-                                         "--", f"@/data/{RESPONSE[True]}"],
-                           extra=extra)
+                           append_extra=payload_args(*payload), extra=extra)
     kind, value = out
     if kind == "vnc":
         cmd += ["-vnc", f"0.0.0.0:{value}"]
@@ -368,9 +436,9 @@ def status_bar_differs(before, after, scale):
                for y in range(top, top + 32 * scale))
 
 
-async def play_check(proc, monitor, dest, stem, log, scale, fps, step_time):
-    """Wait for the title, start a game with Esc, Enter, Enter, Enter, check the frames, the FPS lines
-    and the ` toggle, then quit with Backspace and expect PID 1's clean exit."""
+async def play_check(proc, monitor, dest, stem, log, scale, fps, step_time, keys=GAMES["freedoom1"].keys):
+    """Wait for the title, start a game with the game's keys (Phase 1: Esc, Enter, Enter, Enter), check
+    the frames, the FPS lines and the ` toggle, then quit with Backspace and expect PID 1's clean exit."""
     lines = Lines(proc, log)
     index, _ = await lines.wait(rb"^fbdoom: frame 70$", timeout=600)
     reader, writer = await asyncio.open_unix_connection(monitor)
@@ -397,7 +465,7 @@ async def play_check(proc, monitor, dest, stem, log, scale, fps, step_time):
             await lines.wait(rb"^fbdoom: fps (\d+)$", index + 1, timeout=60)
             check_overlay(await screendump("overlay"), found)
             print(f"{stem}: {match[0].decode()}, overlay drawn", flush=True)
-        for name in ("esc", "ret", "ret", "ret"):
+        for name in keys:
             await key(name)
         await asyncio.sleep(2 * step_time)
         game = await screendump("game")
@@ -425,21 +493,22 @@ async def play_check(proc, monitor, dest, stem, log, scale, fps, step_time):
     print(f"{stem}: Backspace quit, PID 1 reported exit=0", flush=True)
 
 
-async def play(args, kernel, disk, display, audio, out):
+async def play(args, kernel, disk, display, audio, out, payload=PAYLOAD[True]):
     machine = run.ARCHES[args.arch][1][1]
-    stem = f"{machine}-{display}-play"
+    name = "" if args.game == "freedoom1" else f"-{args.game}"
+    stem = f"{machine}-{display}{name}-play"
     dest = args.output.resolve()
     with tempfile.TemporaryDirectory() as tmp, (dest / f"{stem}.log").open("wb") as log:
         monitor = Path(tmp) / "qmp"
-        cmd = play_command(args.arch, display, kernel, disk, out, audio, monitor)
+        cmd = play_command(args.arch, display, kernel, disk, out, audio, monitor, payload=payload)
         proc = await asyncio.create_subprocess_exec(*cmd, stdin=subprocess.DEVNULL,
                                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         try:
             if args.check:
                 scale = args.scale or None
                 step = 1.0 if accel(args.arch) == "kvm" else args.step_time
-                await asyncio.wait_for(play_check(proc, monitor, dest, stem, log, scale, args.fps, step),
-                                       args.timeout)
+                await asyncio.wait_for(play_check(proc, monitor, dest, stem, log, scale, args.fps, step,
+                                                  GAMES[args.game].keys), args.timeout)
             else:
                 lines = Lines(proc, log, echo=True)
                 await lines.task
@@ -465,13 +534,19 @@ def play_main(parser, args):
     else:
         kernel = args.kernel or Path(run.HERE) / "out" / args.arch / "kernel-fb"
         binary = args.binary
-        if not binary:
-            parser.error("--play needs --binary (or --from-release)")
+        if not (binary or args.disk):
+            parser.error("--play needs --binary (or --from-release, or a games disk with --disk)")
         if not kernel.exists():
             parser.error(f"no {kernel}: build it (TIER_FB=1 build.sh {args.arch}), or --kernel/--from-release")
-    wad = args.wad or load_fetch().wad(cache)
-    if not shutil.which("mksquashfs"):
-        parser.error("the data disk needs mksquashfs: apt install squashfs-tools")
+    if args.disk:
+        if args.scale or args.fps:
+            parser.error("--disk: the games disk plays at the largest scale without -fps (` turns the overlay on)")
+        payload = games_payload(args.arch, args.game, play=True, with_sound=args.sound)
+    else:
+        wad = args.wad or load_fetch().wad(cache, GAMES[args.game].wad)
+        if not shutil.which("mksquashfs"):
+            parser.error("the data disk needs mksquashfs: apt install squashfs-tools")
+        payload = PAYLOAD[True]
     audio = None
     if args.sound:
         audio = audio_backend(args.arch)
@@ -487,10 +562,11 @@ def play_main(parser, args):
         out = ("vnc", int(args.vnc.lstrip(":")))
     args.output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp:
-        disk = build_disk(Path(tmp), binary, wad, args.scale or None, args.sound, play=True, fps=args.fps)
+        disk = args.disk or build_disk(Path(tmp), binary, wad, args.scale or None, args.sound, play=True,
+                                       fps=args.fps, game=args.game)
         where = f"VNC on 0.0.0.0:{5900 + out[1]} (display :{out[1]})" if out[0] == "vnc" else f"a {out[1]} window"
-        print(f"{args.arch} {display}: {where}; ` toggles the FPS overlay, Backspace quits", flush=True)
-        asyncio.run(play(args, kernel, disk, display, audio, out))
+        print(f"{args.arch} {display} {args.game}: {where}; ` toggles the FPS overlay, Backspace quits", flush=True)
+        asyncio.run(play(args, kernel, disk, display, audio, out, payload))
 
 
 def main():
@@ -498,10 +574,20 @@ def main():
     parser.add_argument("--arch", choices=framebuffer.DISPLAYS, required=True)
     parser.add_argument("--display", help="default: all framebuffer devices for this architecture "
                                           "(--play: the first, cg3 on sparc32)")
+    parser.add_argument("--game", choices=GAMES,
+                        help="freedoom1 (Phase 1) or freedoom2 (Phase 2); default: the game --wad is named "
+                             "after, else freedoom1")
     parser.add_argument("--binary", type=Path, help="the static fbdoom executable")
-    parser.add_argument("--wad", type=Path, help="freedoom1.wad (--play: default fetched by doom/fetch.py's pin)")
+    parser.add_argument("--wad", type=Path,
+                        help="the game's WAD, which goes on the disk under the game's own name "
+                             "(default: extracted into --cache from Freedoom's release by doom/fetch.py's pin)")
+    parser.add_argument("--disk", type=Path,
+                        help="boot a games disk (games.py: fbdoom-<arch>, both WADs and their response files) "
+                             "instead of building one from --binary and --wad")
     parser.add_argument("--kernel", type=Path, help="kernel-fb (default out/<arch>/kernel-fb)")
     parser.add_argument("--output", type=Path, default=Path(run.HERE) / "out/doom")
+    parser.add_argument("--cache", type=Path, default=Path(run.HERE) / "out/wisp-fb",
+                        help="where downloads go (out/wisp-fb)")
     parser.add_argument("--timeout", type=float, default=900)
     parser.add_argument("--scale", type=int,
                         help="fbDOOM's frame scale: 1 (the timedemo's default, the fast check), 2, ...; "
@@ -517,8 +603,6 @@ def main():
     play_args.add_argument("--from-release", action="store_true",
                            help="download kernel-fb and fbdoom from the wisp-fb release (SHA-256 checked)")
     play_args.add_argument("--release-url", default=RELEASE, help=argparse.SUPPRESS)
-    play_args.add_argument("--cache", type=Path, default=Path(run.HERE) / "out/wisp-fb",
-                           help="where downloads go (out/wisp-fb)")
     play_args.add_argument("--check", action="store_true",
                            help="drive it instead of a person: QMP screendumps, Esc and Enter to start a game, "
                                 "the FPS lines and the ` toggle, Backspace to quit")
@@ -527,23 +611,40 @@ def main():
     displays = framebuffer.DISPLAYS[args.arch]
     if args.display and args.display not in displays:
         parser.error(f"choose a display from {displays}")
+    try:
+        args.game = choose_game(args.game, args.wad)
+    except ValueError as error:
+        parser.error(str(error))
+    if args.disk and (args.binary or args.wad):
+        parser.error("--disk has fbdoom and both WADs: drop --binary/--wad")
     if args.play:
         if args.scale is None:
             args.scale = 0
         return play_main(parser, args)
     if args.scale is None:
         args.scale = 1
-    if not (args.binary and args.wad):
-        parser.error("the timedemo needs --binary and --wad")
+    if args.disk:
+        if args.scale != 1 or args.fps or args.sound:
+            parser.error("--disk: the games disk's timedemos run at 1x with -nosound and without -fps")
+    elif not args.binary:
+        parser.error("the timedemo needs --binary (or a games disk with --disk)")
+    game = GAMES[args.game]
     args.output.mkdir(parents=True, exist_ok=True)
     kernel = args.kernel or Path(run.HERE) / "out" / args.arch / "kernel-fb"
     with tempfile.TemporaryDirectory() as tmp:
-        directory = Path(tmp)
         scale = args.scale or None
-        disk = build_disk(directory, args.binary, args.wad, scale, args.sound, fps=args.fps)
+        if args.disk:
+            disk, payload = args.disk, games_payload(args.arch, args.game)
+        else:
+            wad = args.wad or load_fetch().wad(args.cache.resolve(), game.wad)
+            tics = demo_tics(wad, game.demo)
+            if tics != game.gametics:
+                parser.error(f"{wad}'s {game.demo} has {tics} gametics, not {game.gametics} (Freedoom 0.13.0)")
+            disk = build_disk(Path(tmp), args.binary, wad, scale, args.sound, fps=args.fps, game=args.game)
+            payload = PAYLOAD[False]
         for display in [args.display] if args.display else displays:
             asyncio.run(boot(args.arch, display, disk, args.output.resolve(), args.timeout, scale, args.sound,
-                             kernel))
+                             kernel, args.game, payload))
 
 
 if __name__ == "__main__":
