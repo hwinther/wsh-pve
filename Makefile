@@ -542,6 +542,20 @@ clean-qemu-3dfx:
 		sh -c "apt-get update -qq && apt-get install --no-install-recommends --assume-yes -qq gcc gcc-multilib binutils > /dev/null && bash /src/e2e/3dfx/demo/build-linux.sh /out $$lib"; \
 	ls -la build/wshdemo/*
 
+# wshdemo for wisp's framebuffer tier (e2e/wisp, kernel-fb) through the software renderer
+# (e2e/3dfx/soft), static against the kernel's nolibc, into build/wshdemo-wisp/wshdemo-<arch> for
+# x86_64, sparc32, sparc64 and aarch64 (e2e/3dfx/demo/build-wisp.sh), in the wisp image
+# (e2e/wisp/Dockerfile, built here as wsh-wisp). The x86_64 build also runs its -check headless;
+# e2e/wisp/wshdemo.py boots them.
+.PHONY: 3dfx-demo-wisp
+3dfx-demo-wisp:
+	set -e; \
+	$(DOCKER) build -f e2e/wisp/Dockerfile -t wsh-wisp .; \
+	rm -rf build/wshdemo-wisp && mkdir -p build/wshdemo-wisp; \
+	$(DOCKER) run $(DOCKER_ARG) --rm -v $(CURRENT_DIR):/src:ro -v $(CURRENT_DIR)/build/wshdemo-wisp:/out wsh-wisp \
+		sh -c 'for arch in x86_64 sparc32 sparc64 aarch64; do sh /src/e2e/3dfx/demo/build-wisp.sh $$arch /out || exit 1; done'; \
+	ls -la build/wshdemo-wisp
+
 # wshspace (e2e/3dfx/space), the procedural <= 96 KB 3dfx space exploration & asteroid mining game,
 # built for the same three targets as wshdemo into build/wshspace/{windows,dos,linux}.
 .PHONY: 3dfx-space
@@ -770,6 +784,7 @@ help:
 	@echo "  3dfx:                    Clean, prepare and build QEMU with 3dfx support"
 	@echo "  3dfx-drivers:            Build 3dfx DOS drivers"
 	@echo "  3dfx-demo:               Build wshdemo (Windows, DOS and Linux) into build/wshdemo"
+	@echo "  3dfx-demo-wisp:          Build wshdemo for wisp's framebuffer (software renderer) into build/wshdemo-wisp"
 	@echo "  3dfx-space:              Build wshspace (Windows, DOS and Linux) into build/wshspace"
 	@echo "  3dfx-racer:              Build wshracer (Windows, DOS and Linux) into build/wshracer"
 	@echo "  3dfx-keep:               Build wshkeep (Windows, DOS and Linux) into build/wshkeep"

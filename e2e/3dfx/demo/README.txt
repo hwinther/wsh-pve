@@ -28,6 +28,8 @@ Files
                      DMA, stereo on an SB16), at the BLASTER variable's A and D (default A220 D1)
   wshdemo            i386 Linux (the Linux tarball): Glide 2 through libglide.so.2; music through
                      OSS /dev/dsp (snd-pcm-oss on ALSA)
+  wshdemo-ARCH       wisp's framebuffer tier (x86_64 pc, sparc32 SS-5, sparc64 sun4u, aarch64
+                     virt): no 3D hardware, a software renderer on /dev/fb0 (see "wisp" below)
 
 The guest drivers come from the qemu-3dfx-drivers-<rev> release with the same revision as the host
 (qemu-system-x86_64-3dfx --version names it; the wrappers refuse another one):
@@ -77,6 +79,23 @@ Output: one line per event on COM1 (Windows, DOS: 115200 8N1), standard output a
   WSHDEMO: BENCH part=cube frames=300 secs=0.78 fps=384.1
   WSHDEMO: CHECK part=tunnel PASS 5 probes
   WSHDEMO: FPS part=plasma fps=59.9 ms=16.69     (once a second in the demo)
+
+wisp (the framebuffer tier of wsh-pve's tiny test system)
+  wshdemo-ARCH draws through e2e/3dfx/soft, a software renderer with what the demo uses of Glide
+  (a 1/w depth buffer, perspective-correct textures, bilinear filtering with one mipmap level per
+  triangle, fog, the three blend modes), and shows each frame on /dev/fb0 at the largest integer
+  scale that fits, centred: 8-bit displays (the SS-5's cg3 and tcx) through a 6x7x6 colour cube
+  with a 4x4 ordered dither, 16- and 32-bit ones as they are. Static, built against the kernel's
+  nolibc (build-wisp.sh); wisp's PID 1 starts it from a squashfs data disk:
+    console=ttyS0 wisp=run wisp_data=/dev/sda wisp_run=/data/wshdemo -- @/data/wshdemo.rsp
+  Keys come from the machine's keyboard and from the serial console; the music goes to OSS
+  /dev/dsp (little-endian samples, swapped on sparc). There is no gamma (G says so) and no other
+  size to switch to with R. Its own options, before the ones above:
+  @FILE           more arguments from FILE (OpenBIOS keeps the kernel command line short)
+  -res WxH        any size from 64x48 to 640x480 (default 320x240)
+  -scale N        show the frame at N times at most (default: the largest that fits)
+  -point          point sampling where the demo asks for bilinear filtering (faster)
+  -headless       no framebuffer: -check and -bench on any Linux, nothing shown
 
 Source and tests: e2e/3dfx/demo in https://github.com/hwinther/wsh-pve (GPL-3). The 3dfx guide
 there ("Demo") has example numbers.
