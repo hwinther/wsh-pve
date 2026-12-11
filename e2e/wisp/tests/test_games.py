@@ -47,7 +47,18 @@ class Disk(unittest.TestCase):
             self.assertEqual(sorted(p.name for p in root.iterdir()), [
                 "COPYING-freedoom.txt", "README.txt", "fbdoom-sparc32", "fbdoom-x86_64",
                 "freedoom1-demo.rsp", "freedoom1-sound.rsp", "freedoom1.rsp", "freedoom1.wad",
-                "freedoom2-demo.rsp", "freedoom2-sound.rsp", "freedoom2.rsp", "freedoom2.wad"])
+                "freedoom2-demo.rsp", "freedoom2-sound.rsp", "freedoom2.rsp", "freedoom2.wad", "games.txt"])
+            entries = [line.split("\t") for line in (root / "games.txt").read_text().splitlines()
+                       if not line.startswith("#")]
+            # every response file is a game in the manifest, run by fbdoom-<arch> with it
+            self.assertEqual(sorted(e[0] + ".rsp" for e in entries), sorted(p.name for p in root.glob("*.rsp")))
+            self.assertEqual({len(e) for e in entries}, {4})
+            self.assertEqual({e[1] for e in entries}, {"fbdoom"})
+            self.assertIn(["freedoom2-demo", "fbdoom", "@/data/freedoom2-demo.rsp",
+                           "Freedoom: Phase 2, the DEMO1 timedemo at 1x, no sound (prints 'timed N gametics')"],
+                          entries)
+            self.assertTrue(all("\t" not in e[3] and e[3] for e in entries))
+            self.assertIn("'play <name>'", (root / "README.txt").read_text())
             self.assertEqual((root / "freedoom2.rsp").read_text().split(), ["-iwad", "/data/freedoom2.wad", "-nosound"])
             self.assertEqual((root / "freedoom2-sound.rsp").read_text().split(),
                              ["-iwad", "/data/freedoom2.wad", "-nomusic"])

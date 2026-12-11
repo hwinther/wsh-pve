@@ -12,7 +12,9 @@ SOURCE_DATE_EPOCH), no xattrs, sorted entries. PID 1 starts a game from the kern
 
     wisp=run wisp_data=/dev/sda wisp_run=/data/fbdoom-<arch> -- @/data/<game>[-demo|-sound].rsp
 
-and `doom.py --disk` boots it (README, "The games disk")."""
+(with wisp_after=shell the shell follows), or from its shell (wisp=shell wisp_data=/dev/sda) with
+`games` and `play <game>[-demo|-sound]`, which read the manifest games.txt. `doom.py --disk` boots
+it (README, "The games disk")."""
 
 import argparse
 import hashlib
@@ -29,6 +31,9 @@ import run
 
 LICENCE = "COPYING-freedoom.txt"
 ABOUT = "README.txt"
+# The shell's games and play commands read it (init.c, "Programs and games")
+MANIFEST = "games.txt"
+PROGRAM = "fbdoom"  # on the disk as fbdoom-<arch>
 # The response files of a game, what they start, and their words (doom.response arguments)
 MODES = (
     ("", "play from the title screen at the largest scale, no sound", {"play": True}),
@@ -60,13 +65,17 @@ def sha256(path):
 
 def about(root):
     """README.txt: how to start each game, the licences, and the SHA-256 of every other file."""
-    archs = sorted(p.name.removeprefix("fbdoom-") for p in root.glob("fbdoom-*"))
+    archs = sorted(p.name.removeprefix(f"{PROGRAM}-") for p in root.glob(f"{PROGRAM}-*"))
     lines = [
         "wisp games disk",
         "",
         "wisp's framebuffer kernel (kernel-fb) mounts this disk read-only on /data and runs a game:",
         "",
         "    wisp=run wisp_data=/dev/sda wisp_run=/data/fbdoom-<arch> -- @/data/<response file>",
+        "",
+        "With wisp_after=shell, PID 1 starts its shell when the game ends. From the shell",
+        "(wisp=shell wisp_data=/dev/sda), 'games' lists the games in games.txt and 'play <name>'",
+        "starts one (a response file's name below without .rsp); the shell comes back when it ends.",
         "",
         "Executables: " + ", ".join(f"fbdoom-{arch} ({run.ARCHES[arch][1][1]})" for arch in archs),
         "",
@@ -77,7 +86,8 @@ def about(root):
             lines.append(f"    {game}{suffix}.rsp  {TITLES[game]}: {what}")
     lines += [
         "",
-        "Backspace quits (PID 1 powers the machine off), ` toggles the FPS overlay.",
+        "Backspace quits (PID 1 powers the machine off, or the shell comes back), ` toggles the",
+        "FPS overlay.",
         "",
         f"fbDOOM is GPL-2.0: commit {doom.load_fetch().COMMIT} of",
         "https://github.com/maximevince/fbDOOM with the patches in e2e/wisp/doom/patches of",
@@ -92,12 +102,23 @@ def about(root):
     return "\n".join(lines) + "\n"
 
 
+def manifest(games=None):
+    """games.txt: a line per game and mode, "name TAB program TAB arguments TAB description". PID 1
+    runs /data/<program>-<arch> and lists only the games its architecture has the program for."""
+    lines = ["# wisp games: name, program (/data/<program>-<arch>), arguments, description; tab-separated"]
+    for game in games or doom.GAMES:
+        for suffix, what, _ in MODES:
+            lines.append("\t".join((f"{game}{suffix}", PROGRAM, f"@/data/{game}{suffix}.rsp",
+                                    f"{TITLES[game]}, {what}")))
+    return "\n".join(lines) + "\n"
+
+
 def stage(root, binaries, wads, licence):
     """Lay the disk out in root: fbdoom-<arch>, the WADs under their own names, the response files,
     Freedoom's licence and README.txt. Every WAD's DEMO1 must have the gametics doom.GAMES expects."""
     root.mkdir(mode=0o755)
     for arch, path in binaries.items():
-        shutil.copyfile(path, root / f"fbdoom-{arch}")
+        shutil.copyfile(path, root / f"{PROGRAM}-{arch}")
     for game, path in wads.items():
         wad = root / doom.GAMES[game].wad
         shutil.copyfile(path, wad)
@@ -108,6 +129,7 @@ def stage(root, binaries, wads, licence):
         for suffix, _, words in MODES:
             (root / f"{game}{suffix}.rsp").write_bytes(doom.response(game=game, **words).encode())
     shutil.copyfile(licence, root / LICENCE)
+    (root / MANIFEST).write_bytes(manifest(wads).encode())
     (root / ABOUT).write_bytes(about(root).encode())
     for path in root.iterdir():
         path.chmod(0o755 if path.name.startswith("fbdoom-") else 0o644)

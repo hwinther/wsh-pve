@@ -77,6 +77,9 @@ qemu-system-sparc -M SS-5 -m 128 -display none -nodefaults -serial stdio -monito
 | `disk [dev ...]` | the tier-2 disk check (see "Tier 2") on each device, by default the ones in `wisp_disk=` (else `sda`); prints its `WISP-DISK` line |
 | `net [if]` | the tier-2 network check on the interface (default `wisp_net=`, else `eth0`); prints its `WISP-NET` line |
 | `smp` | the compute loop on every CPU at once; prints its `WISP-SMP` line |
+| `games` | the games on the data disk (`wisp_data=`, mounted read-only on `/data` on first use): the entries of its `games.txt` that have a program for this architecture (see "Games from the shell") |
+| `play <name>` | start a game from `games`; when it ends, the console, the keyboard and the screen are given back and the prompt returns with a `WISP-RUN` line |
+| `run <program> [args]` | run any program and wait for it, as `play` does (a name without `/` is on `/data`) |
 | `banner` | the logo with the architecture and kernel release |
 | `clear` | clears the screen (`ESC [H ESC [2J`) |
 | `poweroff` | powers the machine off, as the batch run does |
@@ -248,7 +251,8 @@ from QEMU user networking before starting PID 1.
 `wisp=run` starts a service supplied as `/test` in an external initramfs. As in `wisp=test`,
 arguments after `--` and the environment reach the child. PID 1 prints `WISP-RUN v=1 start`,
 reaps children while the service is running, reports its exit code, signal and elapsed
-milliseconds, then powers off.
+milliseconds, then powers off. With `wisp_after=shell` it starts the interactive shell instead of
+powering off (see "Games from the shell").
 
 To build and run from the repository root with a local or remote Docker daemon, use one container
 for the kernels, QEMU and the Python HTTP client. The SDK containers stream the static executables
@@ -809,7 +813,8 @@ own release by the pinned URL and SHA-256 instead, so there is one copy less to 
 
 `games.py` builds one data disk for every machine and both games: a read-only XZ squashfs with
 `fbdoom-<arch>` for each `--binary ARCH=PATH` given, `freedoom1.wad` and `freedoom2.wad` under their
-own names, three response files per game, Freedoom's licence (`COPYING-freedoom.txt`, from the
+own names, three response files per game, the shell's manifest `games.txt` (see "Games from the
+shell"), Freedoom's licence (`COPYING-freedoom.txt`, from the
 archive) and a `README.txt` (how to start each game, the licences and where fbDOOM's source is, the
 SHA-256 of every other file). The WADs and the licence come from Freedoom's release by
 `doom/fetch.py`'s pin (`--cache`); `games.py` checks each WAD's `DEMO1` against `doom.GAMES`.
@@ -822,9 +827,10 @@ SHA-256 of every other file). The WADs and the licence come from Freedoom's rele
 
 There is no launcher program: the kernel command line picks the executable and the response file,
 `wisp=run wisp_data=/dev/sda wisp_run=/data/fbdoom-<arch> -- @/data/<game>[-sound|-demo].rsp`, as
-for the single-game disk. `doom.py --disk` boots it instead of building a disk: the timedemo
-(`<game>-demo.rsp`, so no `--scale`, `--sound` or `--fps`) and `--play` (`<game>.rsp`, or
-`<game>-sound.rsp` with `--sound`).
+for the single-game disk, or PID 1's shell does with `play <game>[-sound|-demo]` ("Games from the
+shell"). `doom.py --disk` boots it instead of building a disk: the timedemo
+(`<game>-demo.rsp`, so no `--scale`, `--sound` or `--fps`), `--play` (`<game>.rsp`, or
+`<game>-sound.rsp` with `--sound`) and `--shell`.
 
 ```sh
 python3 games.py --binary x86_64=/tmp/fbdoom-x86_64 --binary sparc32=/tmp/fbdoom-sparc32 \
@@ -839,8 +845,10 @@ and 0644 for the rest, and squashfs's own name order. Built twice from the same 
 (x86_64, sparc32 and sparc64, from the pinned commit and patches) with squashfs-tools 4.6.1, both
 images were 17,371,136 bytes with SHA-256
 `6805c3fc5d70fb230f0c456cad63af76c648d9440316cb7fd63c13cd475437b3`; the timedemos and play checks
-above ("Freedoom: Phase 2") booted that image. The digest depends on the executables, so it is a
-check for one build, not a pin.
+above ("Freedoom: Phase 2") booted that image. With `games.txt` added, two builds from the same
+executables were again 17,371,136 bytes, SHA-256
+`c46cd44b3d7d1b7481b4e9c2761618f17e16be2f01a035dd07304409b15964b6` ("Games from the shell" booted
+that one). The digest depends on the executables, so it is a check for one build, not a pin.
 
 ### Doom in a PVE VM
 
@@ -906,6 +914,93 @@ tested with the firmware path pointed at a file without the option: the VM got
 `-device virtio-keyboard-pci` and `wisp-vm` printed its note. The published firmware contains
 `ps2-mouse?`; the firmware of pve-qemu-kvm 11.1.3-2+wsh16 doesn't. `--doom` on sun4u was not rerun
 with the PS/2 devices, because fbDOOM reads the same evdev keyboard that `keytest` found.
+
+## Games from the shell
+
+Three additions to PID 1 make the games disk usable without a new kernel command line per game:
+
+- **`wisp_after=shell`**: with `wisp=run` (or `wisp=test`), PID 1 starts the interactive shell when
+  the program has ended, after its `WISP-RUN v=1 exit=...` line, instead of powering off. A data disk
+  that can't be mounted leads to the shell as well. Without the option nothing changes: CI's batch
+  runs, the timedemos and `doom.py --play` still power off.
+- **`games`, `play <name>` and `run <program> [args]`** at the prompt. They mount the disk that
+  `wisp_data=` names on `/data` the first time it is needed (`WISP-DATA` line as in run mode), or use
+  it as `wisp=run` left it. `games` reads the disk's manifest, `games.txt`, which `games.py` writes:
+  a line per game, `name TAB program TAB arguments TAB description` (`#` starts a comment), the
+  program being `/data/<program>-<arch>`; entries without a program for the running architecture
+  are left out. On the games disk the six entries are the response files: `freedoom1`,
+  `freedoom1-sound`, `freedoom1-demo` and the same for `freedoom2`, each `fbdoom @/data/<name>.rsp`.
+  `play <name>` and `run` fork and exec the program with the kernel's environment, wait for it and
+  print `  WISP-RUN v=1 exit=N signal=N ms=N` (as `wisp=run` does, indented like the shell's other
+  check lines), then the prompt. A manifest rather than a list of `*.rsp` files keeps PID 1 out of
+  the response files' meaning and leaves room for other programs (the wsh games, see the roadmap).
+- **A shell on the framebuffer console.** When the kernel has a VT (`kernel-fb`) and the console is
+  not on one (`console=ttyS0`, as everywhere here), PID 1 forks a second shell on `/dev/tty1`, the
+  VT fbcon shows: a session of its own with the VT as its controlling terminal, so the screen and
+  the machine's keyboard (noVNC, Moonlight, a local window) work as the serial line does. PID 1's own
+  shell stays on the console, so the lab and CI (`run.py --shell`) see no change. PID 1 waits for
+  the VT shell's first prompt (at most 5 s) before its own logo and prompt, so that a command typed at the
+  serial prompt (`fbtest`) draws after it. `wisp_vt=0` leaves it out; with `console=tty0` there is
+  only the one shell. The tier-1 and tier-2 kernels have no VT, and nothing changes there.
+
+Handing the console to a game and back. fbDOOM takes the foreground VT's keyboard (`/dev/tty`, else
+`/dev/tty0`: `KDSKBMODE K_MEDIUMRAW`, termios without `ICANON`, `ECHO`, `ISIG`) and draws on
+`/dev/fb0` without telling fbcon. Before the fork the shell saves the VT's keyboard mode and termios
+and its own termios; `play` also switches the VT to `KD_GRAPHICS`, so fbcon draws neither text nor
+its blinking cursor into the game (`run` doesn't, for programs that write text to the VT). After
+the program has ended, however it ended (fbDOOM only restores the keyboard when it quits through
+its menu or Backspace, not when a timedemo ends or it crashes), the shell sets the saved keyboard
+mode and termios again (`TCSETSF`, which drops keys the game left unread), sets `KD_TEXT` and
+switches to another VT and back (`VT_ACTIVATE`, `VT_WAITACTIVE`): the switch makes fbcon clear the
+screen, draw every cell again and load its palette, which a game on cg3 or TCX replaces with its
+own. Leaving `KD_GRAPHICS` alone wasn't enough: fbcon drew the text again but left the game's last
+frame around it (seen on the pc; the check below now fails on that). While PID 1's serial
+shell runs a program, the VT shell is stopped (`SIGSTOP`, `SIGCONT` afterwards), so that it doesn't
+read the keys meant for the game; a program started from the VT shell runs in that shell's session.
+One program at a time: two games started from the two shells at once would share the screen.
+On the SS-5 and sun4u, the VT shell's `read` returned `EINTR` after the stop and continue, which the
+shell took for the end of input (a second prompt, and after 100 of them a power-off); it now reads
+again, and `doom.py --shell` checks for one prompt line.
+
+`doom.py --disk <games disk> --shell` checks all of it in one boot per display, with
+`wisp=run wisp_after=shell wisp_data=/dev/sda wisp_run=/data/fbdoom-<arch> -- @/data/<game>-demo.rsp`:
+the timedemo from the kernel command line (frame 70 in a screendump, the gametics, `WISP-RUN v=1
+exit=0`), then the serial prompt and `info`; `games` (the demo listed) and `play <game>-demo` at the
+prompt (frame 70 again, the gametics, `  WISP-RUN v=1 exit=0`, the prompt, and `info` still from
+PID 1); then a screendump of the framebuffer console, which must show the prompt's bold green and
+blue and no game frame (`<machine>-<display>-shell-shell.ppm`), `clear` typed with QMP `send-key` on the machine's
+keyboard, after which those colours must be in the top text rows only (`-shell-clear.ppm`), and
+`poweroff` on serial with QEMU's exit code 0.
+
+Measured 2026-12-11 with Linux 7.3.4 and the published pve-qemu-kvm in the wisp image under TCG at
+1x, `kernel-fb` built with this PID 1 and the games disk built by `games.py` from the same fbdoom
+executables as in "Freedoom: Phase 2". Every `doom.py --shell` boot passed all of the checks above:
+
+| Machine and display | Game | Timedemo from `wisp=run` (realtics, FPS) | `play <game>-demo` at the prompt | Boot to power-off |
+| --- | --- | --- | --- | ---: |
+| pc std | Phase 1 | 7,117 gametics, 949, 262.48 | 7,117 gametics, 939, 265.28 | 60.2 s |
+| SS-5 cg3 | Phase 1 | 7,117 gametics, 1484, 167.85 | 7,117 gametics, 1467, 169.80 | 94.1 s |
+| SS-5 tcx | Phase 2 | 2,664 gametics, 589, 158.30 | 2,664 gametics, 597, 156.18 | 43.8 s |
+| sun4u std | Phase 2 | 2,664 gametics, 1487, 62.70 | 2,664 gametics, 1706, 54.65 | 99.6 s |
+
+By hand on the pc and the SS-5 cg3 (`wisp=shell wisp_data=/dev/sda`, a script driving serial and
+QMP): `play freedoom1` from the serial prompt reached the title (4x, 3x), Backspace on the machine's
+keyboard quit it (`  WISP-RUN v=1 exit=0`) and the VT shell's prompt was back on the screen without
+the game; then `play freedoom1-demo` typed on the machine's keyboard ran the timedemo on the screen,
+its output and `  WISP-RUN v=1 exit=0` came out on the VT, the VT prompt came back and `clear` typed
+there worked, so the keyboard was back in its text mode; `info` on serial still answered from PID 1.
+
+Unchanged with this PID 1 (the same boots): the timedemos without `--shell` (pc Phase 1 with a disk
+built by `doom.py`, 7,117 gametics; pc Phase 2, SS-5 cg3 Phase 1 and Phase 2 from the games disk,
+2,664 and 7,117), `doom.py --play --check` on the pc (Backspace, `exit=0`, power-off),
+`framebuffer.py` on the pc, SS-5 cg3 and tcx and sun4u (three times each: every pixel of the colour bars
+and the Mandelbrot image with the VT shell running, keys 30, 48, 28, 1, the mouse events), `run.py`
+batch and `--shell` on x86_64, sparc32 and sparc64, and the unit tests.
+
+Size: PID 1 grew by 4,096 bytes on x86_64 (29,360 to 33,456, one more page), 5,744 on sparc32
+(25,304 to 31,048), 5,688 on sparc64 (25,336 to 31,024), 4,096 on aarch64 (25,336 to 29,432) and
+636 on i386 (29,392 to 30,028); `size-budget.json` has the new sizes (the kernels grow by the same
+amount; `kernel-fb` on x86_64 stays at 2,106,368, a compressed image padded to 4 KiB).
 
 ## Updating the size budget
 

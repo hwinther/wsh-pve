@@ -300,7 +300,7 @@ jobs:
             ${{ runner.temp }}/doom-inputs/*.zip
           key: wisp-doom-downloads-${{ hashFiles('e2e/wisp/doom/fetch.py') }}
 
-      - name: Run the squashfs Freedoom timedemo on pc, SS-5 and virt
+      - name: Run the squashfs Freedoom timedemo on pc, SS-5 and virt, and the games shell on pc
         run: |
           set -o pipefail
           inputs="$RUNNER_TEMP/doom-inputs"
@@ -322,6 +322,13 @@ jobs:
               sh --arch "$arch" "${options[@]}" --binary "/inputs/fbdoom-$arch" \
               --wad /inputs/freedoom1.wad --output /results | tee -a "$results/metrics.txt"
           done
+          # PID 1's shell (e2e/wisp/README.md, "Games from the shell"): a games disk with the pc's
+          # fbdoom, the timedemo with wisp_after=shell, games and play at the prompt, the prompt on
+          # the framebuffer console and clear typed there (about a minute)
+          docker run --rm -v "$PWD/e2e/wisp:/wisp:ro" -v "$inputs:/inputs" "$IMAGE" python3 games.py \
+            --binary x86_64=/inputs/fbdoom-x86_64 --cache /inputs --output /inputs/games.squashfs
+          docker run --rm "${mounts[@]}" "$IMAGE" sh -ec 'PATH=/qemu:$PATH exec python3 doom.py "$@"' \
+            sh --arch x86_64 --disk /inputs/games.squashfs --shell --output /results | tee -a "$results/metrics.txt"
           cat "$results/metrics.txt" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Capture and measure the soundtest tone and the audio signature
