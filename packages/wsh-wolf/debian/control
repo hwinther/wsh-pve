@@ -39,7 +39,7 @@ Depends: ${misc:Depends},
          python3,
 Recommends: gstreamer1.0-plugins-bad,
             gstreamer1.0-tools,
-            wsh-gst-qemu-dbus,
+            wsh-gst-qemu-dbus (>= 0.7),
 Suggests: libnvrtc12,
 Description: Wolf, a Moonlight streaming server, for a Proxmox VE container
  Wolf from Games on Whales: a server for Moonlight clients (the GameStream

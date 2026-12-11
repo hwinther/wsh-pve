@@ -173,6 +173,36 @@ def config_vmids(config):
     return ids
 
 
+def config_titles(config):
+    """each VM's app title in a config, by vmid (the first app of a VM wins)"""
+    titles = {}
+    for profile in config.get("profiles", []):
+        for app in profile.get("apps", []):
+            title = str(app.get("title", ""))
+            first = title.split(" ", 1)[0]
+            if first.isdigit():
+                titles.setdefault(int(first), title)
+    return titles
+
+
+def unnamed_apps(config, vmids, bus_dir):
+    """the running Wolf's apps titled with the vmid alone (the VM had no bus when Wolf started)
+    whose VM's bus now gives a name: {vmid: the title the next start gives}"""
+    wc = wolf_config()
+    found = {}
+    for vmid, title in config_titles(config).items():
+        if vmid not in vmids or title != str(vmid):
+            continue
+        path = f"{ROOT}{bus_dir}/{vmid}.sock"
+        if not os.path.exists(path) or wc.bus_admits(path)[0] != "ok":
+            continue
+        name = wc.vm_name(path)[0]
+        title = wc.vm_title(str(vmid), name) if name is not None else str(vmid)
+        if title != str(vmid):
+            found[vmid] = title
+    return found
+
+
 def handmade_files():
     """the hand-made setup's files that `migrate` takes"""
     files = [f"{OLD_CFG}/{f}" for f in ("config.toml", "key.pem", "cert.pem")]
@@ -385,10 +415,16 @@ def cmd_status(_args):
     elif config is not None:
         streamed = config_vmids(config)
         paired = len(config.get("paired_clients", []))
-    restart_needed = running and streamed is not None and sorted(streamed) != sorted(vmids)
-    if restart_needed:
+    other_vms = running and streamed is not None and sorted(streamed) != sorted(vmids)
+    if other_vms:
         issues.append(issue("warning", "Wolf streams other VMs than WOLF_VMIDS lists (it reads"
                                        f" them when it starts): {RESTART}"))
+    unnamed = unnamed_apps(config, vmids, bus_dir) if running and isinstance(config, dict) else {}
+    for vmid, title in sorted(unnamed.items()):
+        issues.append(issue("info", f"Moonlight shows VM {vmid}'s app as '{vmid}': the VM wasn't"
+                                    f" running when Wolf started, so Wolf has no name for it."
+                                    f" A restart shows '{title}' (it ends open streams): {RESTART}"))
+    restart_needed = other_vms or bool(unnamed)
     if uuid == "":
         issues.append(issue("info", "The host's uuid is empty, as the hand-made Wolf reported it,"
                                     " so that clients paired with it keep knowing the host. A new"
@@ -419,7 +455,7 @@ def cmd_status(_args):
     }
 
 
-def vm_entry(vmid, bus_dir, streamed, wc):
+def vm_entry(vmid, bus_dir, streamed, wc, wolf_titles=None):
     path = f"{ROOT}{bus_dir}/{vmid}.sock"
     state, detail = wc.bus_admits(path)
     name = None
@@ -453,6 +489,9 @@ def vm_entry(vmid, bus_dir, streamed, wc):
     in_wolf = None if streamed is None else vmid in streamed
     if in_wolf is False:
         issues.append(issue("warning", f"Wolf hasn't got its app yet: {RESTART}"))
+    elif in_wolf and title != str(vmid) and (wolf_titles or {}).get(vmid) == str(vmid):
+        issues.append(issue("info", f"Moonlight shows its app as '{vmid}' (no bus when Wolf"
+                                    f" started); a restart shows '{title}': {RESTART}"))
     return {"vmid": vmid, "name": name, "title": title, "bus": state,
             "socket": path.removeprefix(ROOT), "streamed": in_wolf, "issues": issues}
 
@@ -462,10 +501,12 @@ def cmd_vms(_args):
     vmids, bad = parse_vmids(settings.get("WOLF_VMIDS"))
     bus_dir = settings.get("BUS_DIR") or DEFAULT_BUS_DIR
     config = read_config()
-    streamed = config_vmids(config) if isinstance(config, dict) and our_wolf_pids() else None
+    running = isinstance(config, dict) and our_wolf_pids()
+    streamed = config_vmids(config) if running else None
+    titles = config_titles(config) if running else None
     wc = wolf_config()
     return {"api-version": API_VERSION, "bus-dir": bus_dir,
-            "vms": [vm_entry(vmid, bus_dir, streamed, wc) for vmid in vmids],
+            "vms": [vm_entry(vmid, bus_dir, streamed, wc, titles) for vmid in vmids],
             "invalid": bad}
 
 
