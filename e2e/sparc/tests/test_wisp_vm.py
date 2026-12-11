@@ -174,10 +174,10 @@ class Sound(unittest.TestCase):
 class DbusDisplay(unittest.TestCase):
     def test_vga_and_audio(self):
         p = wisp_vm.vm_params("x86_64", 1, "/k", doom=True, disk="/d", display="dbus", sound=True,
-                              uids="300000", kvm=False)
+                              uids="200000", kvm=False)
         self.assertEqual(p["vga"], "std,display=dbus")
         self.assertEqual(p["audio0"], "device=AC97,driver=dbus")
-        self.assertEqual(p["dbus-display-uids"], "300000")
+        self.assertEqual(p["dbus-display-uids"], "200000")
         ss5 = wisp_vm.vm_params("sparc32", 1, "/k", fb=True, display="tcx,dbus", sound=True)
         self.assertEqual((ss5["vga"], ss5["audio0"]), ("tcx,display=dbus", "device=cs4231,driver=dbus"))
         self.assertEqual(wisp_vm.vm_params("sparc32", 1, "/k", fb=True, display="dbus")["vga"], "cg3,display=dbus")
@@ -189,7 +189,7 @@ class DbusDisplay(unittest.TestCase):
                                            audio_driver="wav", kvm=False)["audio0"], "device=AC97,driver=wav")
 
     def test_uids(self):
-        self.assertEqual(wisp_vm.parse_uids("100000, 300000;5"), "100000;300000;5")
+        self.assertEqual(wisp_vm.parse_uids("100000, 200000;5"), "100000;200000;5")
         with self.assertRaisesRegex(wisp_vm.WispError, "not a uid"):
             wisp_vm.parse_uids("root")
         with self.assertRaisesRegex(wisp_vm.WispError, "needs the D-Bus display"):
