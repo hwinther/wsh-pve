@@ -88,8 +88,22 @@ def load_gamesdisk():
     raise ImportError("gamesdisk.py is neither next to wisp_vm.py nor in ../wisp")
 
 
-gamesdisk = load_gamesdisk()
-GAMES = gamesdisk.GAMES  # {game: (WAD, title)}
+class _NoGamesDisk:
+    """Stands in for gamesdisk.py where it isn't installed (lab.py in the sparc lab and MCP images, which
+    copy e2e/sparc only): lab.py and the plain wisp-vm still work, the games disk says why it can't."""
+
+    def __init__(self, reason):
+        self.reason = reason
+
+    def __getattr__(self, name):
+        raise WispError(f"the games disk needs {self.reason}")
+
+
+try:
+    gamesdisk = load_gamesdisk()
+except ImportError as e:
+    gamesdisk = _NoGamesDisk(str(e))
+GAMES = {} if isinstance(gamesdisk, _NoGamesDisk) else gamesdisk.GAMES  # {game: (WAD, title)}
 
 # Per architecture: the PVE profile (pvesh create options without disk and display), the kernel console,
 # the framebuffer displays the profile takes (the first is the default), the data disk's drive (the
@@ -547,7 +561,7 @@ def add_commands(sub):
     w.add_argument("--doom", action="store_true",
                    help="the games disk (fbDOOM, both Freedoom games, wshdemo) and start fbDOOM; the shell comes "
                         "up when it ends (implies --tier fb)")
-    w.add_argument("--game", choices=tuple(GAMES), default="freedoom1",
+    w.add_argument("--game", choices=tuple(GAMES) or None, default="freedoom1",
                    help="with --doom: the game it starts, freedoom1 (Phase 1, default) or freedoom2 (Phase 2)")
     w.add_argument("--games", action="store_true",
                    help="the games disk and start at wisp's shell (games, play <name>; implies --tier fb)")

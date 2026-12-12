@@ -186,6 +186,23 @@ class Params(unittest.TestCase):
             self.assertEqual(wisp_vm.MACHINES[arch]["profile"]["machine"], wisp_vm.gamesdisk.MACHINES[arch])
 
 
+    def test_without_gamesdisk_py(self):
+        """lab.py imports wisp_vm in images that copy e2e/sparc only: the module loads, and only the games
+        disk fails, with the reason."""
+        import importlib.util
+        import shutil
+        import tempfile
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        shutil.copy(wisp_vm.__file__, os.path.join(tmp, "wisp_vm.py"))
+        spec = importlib.util.spec_from_file_location("wisp_vm_alone", os.path.join(tmp, "wisp_vm.py"))
+        alone = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(alone)
+        self.assertEqual(alone.GAMES, {})
+        with self.assertRaisesRegex(alone.WispError, "gamesdisk.py"):
+            alone.gamesdisk.GAMES
+
+
 class Sound(unittest.TestCase):
     def test_audio0_per_machine(self):
         pc = wisp_vm.vm_params("x86_64", 1, "/k", doom=True, disk="/d", sound=True, kvm=False)
