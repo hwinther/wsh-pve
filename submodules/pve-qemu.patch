@@ -70,10 +70,10 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index bc240a0..a6c596b 100644
+index bc240a0..bd10d8a 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
-@@ -73,3 +73,192 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
+@@ -73,3 +73,194 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
  pve/0060-PVE-backup-vma-reader-fix-verbose-restore-of-disks-b.patch
  pve/0061-PVE-backup-vma-reader-keep-vmstate-data-at-its-offse.patch
  pve/0062-PVE-backup-pbs-process-chunks-in-parallel.patch
@@ -266,6 +266,8 @@ index bc240a0..a6c596b 100644
 +wsh/0235-hw-display-cirrus-count-line-compare-per-field-in-in.patch
 +wsh/0236-hw-audio-cs4231a-base-count-is-samples-less-one-one-.patch
 +wsh/0237-hw-audio-cs4231a-exact-dma-counts-only-when-asked.patch
++wsh/0238-target-sparc-flush-the-TLB-on-a-sun4u-context-write-.patch
++wsh/0239-tests-qtest-test-sun4u-context-switches-and-a-migrat.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -37694,6 +37696,841 @@ index 0000000..2b343ec
 + };
 + 
 + static void cs4231a_class_initfn(ObjectClass *klass, const void *data)
+diff --git a/debian/patches/wsh/0238-target-sparc-flush-the-TLB-on-a-sun4u-context-write-.patch b/debian/patches/wsh/0238-target-sparc-flush-the-TLB-on-a-sun4u-context-write-.patch
+new file mode 100644
+index 0000000..cc84cd3
+--- /dev/null
++++ b/debian/patches/wsh/0238-target-sparc-flush-the-TLB-on-a-sun4u-context-write-.patch
+@@ -0,0 +1,287 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] target/sparc: flush the TLB on a sun4u context write only
++ when it changes
++
++Every write of the D-MMU's primary or secondary context register
++flushed the whole softmmu TLB. NetBSD, OpenBSD, Solaris and Linux write
++the primary context at each kernel entry and exit (0 on the way in, the
++process's context on the way out), so each system call cost two full
++flushes: about 80,000 a second under dd bs=1 on NetBSD.
++
++Context 0 gets softmmu indexes of its own, MMU_USER_CTX0_IDX and
++MMU_KERNEL_CTX0_IDX, which cpu_mmu_index() picks at TL 0 while the
++primary context is 0. They only ever hold context 0's translations, so
++a context change never needs to flush them. MMU_USER_IDX and
++MMU_KERNEL_IDX hold the translations of one nonzero primary context,
++kept in tlb_pctx, and the secondary indexes those of one secondary
++context, kept in tlb_sctx. A write flushes those indexes only when it
++names another context; the kernel's write of 0 and the write of the
++same process's context after it flush nothing.
++
++- TB_FLAG_PCTX0 tells the translator which indexes the as-if-user ASIs
++  use. At TL > 0 the index is the nucleus one either way, and without
++  the flag a spill handler's ASI_AIUP access would run in a TB made for
++  the other context.
++- tlb_pctx and tlb_sctx are not migrated. CPU reset sets them to -1
++  (no context known), so after an incoming migration or a loadvm,
++  which resets the machine first, the first write of each register
++  flushes.
++- The sun4v context write (ASI_MMU) flushes as before and sets them to
++  -1.
++- Demaps and D-TLB data-in writes flush their pages in every index, as
++  before.
++- The tick's NPT check, the SFSR's context type and the non-faulting
++  load's probe know the two new indexes.
++
++Measured on NetBSD 11.1 sun4u, two runs each, the series through
++wsh/0237 against a pve-qemu-kvm package with this patch: getppid()
++300,000 times 2.81 s to 0.40 s, dd bs=1 count=200000 19.8 s to 7.6 s,
++300 forks of the shell (each exec of a missing /bin/true) 10.3 s to
++8.0 s, a walk over 64 MB a page at a time 0.83 s to 0.65 s, boot to
++login 57.5 s to 51.8 s. The awk loops, in one context with few system
++calls, gain nothing (0-7% slower, within the spread between runs).
++
++Tested: the series applies with quilt and no fuzz; meson test --suite
++qtest-sparc --suite qtest-sparc64 62 OK, 4 skipped, qmp-test fails as
++before (oob, the PVE patches); the sun4u qtests (114 cases with the
++next patch's) also with the packaged qemu-system-sparc64. Solaris 8
++and Debian 7 boot to login, run their checks and halt with the
++package; on an earlier build with this patch also OpenBSD 8.0,
++FreeBSD 12.4 and Debian 13.
++
++Forwarded: no
++---
++ target/sparc/cpu.c         |  8 ++++++++
++ target/sparc/cpu.h         |  7 +++++++
++ target/sparc/helper.c      |  7 ++++++-
++ target/sparc/ldst_helper.c | 31 +++++++++++++++++++++++--------
++ target/sparc/mmu_helper.c  |  9 +++++++++
++ target/sparc/translate.c   |  9 ++++++---
++ 6 files changed, 59 insertions(+), 12 deletions(-)
++
++diff --git a/target/sparc/cpu.c b/target/sparc/cpu.c
++index c0795a3c49..2bee7fbe63 100644
++--- a/target/sparc/cpu.c
+++++ b/target/sparc/cpu.c
++@@ -73,6 +73,8 @@ static void sparc_cpu_reset_hold(Object *obj, ResetType type)
++     env->gl = 2;
++     cpu_tsptr(env)->tt = TT_POWER_ON_RESET;
++     env->lsu = 0;
+++    env->tlb_pctx = -1;
+++    env->tlb_sctx = -1;
++ #else
++     env->mmuregs[0] &= ~(MMU_E | MMU_NF);
++     env->mmuregs[0] |= env->def.mmu_bm;
++@@ -761,6 +763,9 @@ static TCGTBCPUState sparc_get_tb_cpu_state(CPUState *cs)
++         flags |= TB_FLAG_FPU_ENABLED;
++     }
++     flags |= env->asi << TB_FLAG_ASI_SHIFT;
+++    if ((env->dmmu.mmu_primary_context & 0x1fff) == 0) {
+++        flags |= TB_FLAG_PCTX0;
+++    }
++ #else
++     if (env->psref) {
++         flags |= TB_FLAG_FPU_ENABLED;
++@@ -847,6 +852,9 @@ static int sparc_cpu_mmu_index(CPUState *cs, bool ifetch)
++         return MMU_PHYS_IDX;
++     } else if (env->tl > 0) {
++         return MMU_NUCLEUS_IDX;
+++    } else if ((env->dmmu.mmu_primary_context & 0x1fff) == 0) {
+++        return cpu_supervisor_mode(env) ? MMU_KERNEL_CTX0_IDX
+++                                        : MMU_USER_CTX0_IDX;
++     } else if (cpu_supervisor_mode(env)) {
++         return MMU_KERNEL_IDX;
++     } else {
++diff --git a/target/sparc/cpu.h b/target/sparc/cpu.h
++index f5048e5b1a..484745efa9 100644
++--- a/target/sparc/cpu.h
+++++ b/target/sparc/cpu.h
++@@ -491,6 +491,10 @@ struct CPUArchState {
++ 
++     /* Fields up to this point are cleared by a CPU reset */
++     struct {} end_reset_fields;
+++#ifdef TARGET_SPARC64
+++    int64_t tlb_pctx;  /* context of MMU_USER/KERNEL_IDX entries */
+++    int64_t tlb_sctx;  /* context of the secondary indexes' entries */
+++#endif
++ 
++     /* Fields from here on are preserved across CPU reset. */
++     target_ulong version;
++@@ -789,6 +793,8 @@ hwaddr cpu_get_phys_page_nofault(CPUSPARCState *env, target_ulong addr,
++ #define MMU_KERNEL_SECONDARY_IDX 3
++ #define MMU_NUCLEUS_IDX 4
++ #define MMU_PHYS_IDX   5
+++#define MMU_USER_CTX0_IDX   6
+++#define MMU_KERNEL_CTX0_IDX 7
++ #else
++ #define MMU_USER_IDX   0
++ #define MMU_KERNEL_IDX 1
++@@ -856,6 +862,7 @@ trap_state* cpu_tsptr(CPUSPARCState* env);
++ #define TB_FLAG_HYPER        (1 << 7)
++ #define TB_FLAG_FSR_QNE      (1 << 8)
++ #define TB_FLAG_FP_PENDING   (1 << 9)
+++#define TB_FLAG_PCTX0        (1 << 10)
++ #define TB_FLAG_ASI_SHIFT    24
++ 
++ static inline bool tb_fpu_enabled(int tb_flags)
++diff --git a/target/sparc/helper.c b/target/sparc/helper.c
++index 8de261b0e3..3dcac992d9 100644
++--- a/target/sparc/helper.c
+++++ b/target/sparc/helper.c
++@@ -62,7 +62,12 @@ uint64_t helper_tick_get_count(CPUSPARCState *env, void *opaque, int mem_idx)
++ #if !defined(CONFIG_USER_ONLY)
++     CPUTimer *timer = opaque;
++ 
++-    if (timer->npt && mem_idx < MMU_KERNEL_IDX) {
+++    if (timer->npt && (mem_idx == MMU_USER_IDX
+++#ifdef TARGET_SPARC64
+++                       || mem_idx == MMU_USER_SECONDARY_IDX
+++                       || mem_idx == MMU_USER_CTX0_IDX
+++#endif
+++                       )) {
++         cpu_raise_exception_ra(env, TT_PRIV_INSN, GETPC());
++     }
++ 
++diff --git a/target/sparc/ldst_helper.c b/target/sparc/ldst_helper.c
++index 1a5ac91ded..8a6173b022 100644
++--- a/target/sparc/ldst_helper.c
+++++ b/target/sparc/ldst_helper.c
++@@ -1602,9 +1602,12 @@ uint64_t helper_ld_asi(CPUSPARCState *env, target_ulong addr,
++     case ASI_SNFL:
++         {
++             MemOpIdx oi;
+++            bool p0 = (env->dmmu.mmu_primary_context & 0x1fff) == 0;
++             int idx = (env->pstate & PS_PRIV
++-                       ? (asi & 1 ? MMU_KERNEL_SECONDARY_IDX : MMU_KERNEL_IDX)
++-                       : (asi & 1 ? MMU_USER_SECONDARY_IDX : MMU_USER_IDX));
+++                       ? (asi & 1 ? MMU_KERNEL_SECONDARY_IDX
+++                          : p0 ? MMU_KERNEL_CTX0_IDX : MMU_KERNEL_IDX)
+++                       : (asi & 1 ? MMU_USER_SECONDARY_IDX
+++                          : p0 ? MMU_USER_CTX0_IDX : MMU_USER_IDX));
++ 
++             if (cpu_get_phys_page_nofault(env, addr, idx) == -1ULL) {
++ #ifdef DEBUG_ASI
++@@ -2083,15 +2086,25 @@ void helper_st_asi(CPUSPARCState *env, target_ulong addr, target_ulong val,
++                 break;
++             case 1: /* Primary context */
++                 env->dmmu.mmu_primary_context = val;
++-                /* can be optimized to only flush MMU_USER_IDX
++-                   and MMU_KERNEL_IDX entries */
++-                tlb_flush(cs);
+++                /*
+++                 * Context 0 has its own indexes, which never need a flush
+++                 * for a context change.  The others hold one context's
+++                 * entries: flush them only when it changes.
+++                 */
+++                if ((val & 0x1fff) != 0 &&
+++                    env->tlb_pctx != (int64_t)(val & 0x1fff)) {
+++                    tlb_flush_by_mmuidx(cs, (1 << MMU_USER_IDX) |
+++                                            (1 << MMU_KERNEL_IDX));
+++                    env->tlb_pctx = val & 0x1fff;
+++                }
++                 break;
++             case 2: /* Secondary context */
++                 env->dmmu.mmu_secondary_context = val;
++-                /* can be optimized to only flush MMU_USER_SECONDARY_IDX
++-                   and MMU_KERNEL_SECONDARY_IDX entries */
++-                tlb_flush(cs);
+++                if (env->tlb_sctx != (int64_t)(val & 0x1fff)) {
+++                    tlb_flush_by_mmuidx(cs, (1 << MMU_USER_SECONDARY_IDX) |
+++                                            (1 << MMU_KERNEL_SECONDARY_IDX));
+++                    env->tlb_sctx = val & 0x1fff;
+++                }
++                 break;
++             case 5: /* TSB access */
++                 DPRINTF_MMU("dmmu TSB write: 0x%016" PRIx64 " -> 0x%016"
++@@ -2177,6 +2190,7 @@ void helper_st_asi(CPUSPARCState *env, target_ulong addr, target_ulong val,
++               env->immu.mmu_primary_context = val;
++               tlb_flush_by_mmuidx(cs,
++                                   (1 << MMU_USER_IDX) | (1 << MMU_KERNEL_IDX));
+++              env->tlb_pctx = -1;
++               break;
++           case 2:
++               env->dmmu.mmu_secondary_context = val;
++@@ -2184,6 +2198,7 @@ void helper_st_asi(CPUSPARCState *env, target_ulong addr, target_ulong val,
++               tlb_flush_by_mmuidx(cs,
++                                   (1 << MMU_USER_SECONDARY_IDX) |
++                                   (1 << MMU_KERNEL_SECONDARY_IDX));
+++              env->tlb_sctx = -1;
++               break;
++           default:
++               sparc_raise_mmu_fault(cs, addr, true, false, 1, size, GETPC());
++diff --git a/target/sparc/mmu_helper.c b/target/sparc/mmu_helper.c
++index 104a37d8d6..d1b1e8c5ff 100644
++--- a/target/sparc/mmu_helper.c
+++++ b/target/sparc/mmu_helper.c
++@@ -603,6 +603,8 @@ static uint64_t build_sfsr(CPUSPARCState *env, int mmu_idx, int rw)
++         break;
++     case MMU_USER_IDX:
++     case MMU_KERNEL_IDX:
+++    case MMU_USER_CTX0_IDX:
+++    case MMU_KERNEL_CTX0_IDX:
++         sfsr |= SFSR_CT_PRIMARY;
++         break;
++     case MMU_USER_SECONDARY_IDX:
++@@ -649,6 +651,12 @@ static int get_physical_address_data(CPUSPARCState *env, CPUTLBEntryFull *full,
++     switch (mmu_idx) {
++     case MMU_PHYS_IDX:
++         g_assert_not_reached();
+++    case MMU_USER_CTX0_IDX:
+++        is_user = true;
+++        /* fallthru */
+++    case MMU_KERNEL_CTX0_IDX:
+++        context = 0;
+++        break;
++     case MMU_USER_IDX:
++         is_user = true;
++         /* fallthru */
++@@ -749,6 +757,7 @@ static int get_physical_address_code(CPUSPARCState *env, CPUTLBEntryFull *full,
++     case MMU_KERNEL_SECONDARY_IDX:
++         g_assert_not_reached();
++     case MMU_USER_IDX:
+++    case MMU_USER_CTX0_IDX:
++         is_user = true;
++         /* fallthru */
++     case MMU_KERNEL_IDX:
++diff --git a/target/sparc/translate.c b/target/sparc/translate.c
++index 8e87f0e4d9..9c5fc01d3c 100644
++--- a/target/sparc/translate.c
+++++ b/target/sparc/translate.c
++@@ -196,6 +196,7 @@ typedef struct DisasContext {
++ #ifdef TARGET_SPARC64
++     int fprs_dirty;
++     int asi;
+++    bool pctx0;
++ #endif
++     DisasDelayException *delay_excp_list;
++ } DisasContext;
++@@ -1687,7 +1688,7 @@ static DisasASI resolve_asi(DisasContext *dc, int asi, MemOp memop)
++         case ASI_BLK_AIUP:
++         case ASI_BLK_AIUPL:
++         case ASI_MON_AIUP:
++-            mem_idx = MMU_USER_IDX;
+++            mem_idx = dc->pctx0 ? MMU_USER_CTX0_IDX : MMU_USER_IDX;
++             break;
++         case ASI_AIUS:  /* As if user secondary */
++         case ASI_AIUSL: /* As if user secondary LE */
++@@ -1712,9 +1713,10 @@ static DisasASI resolve_asi(DisasContext *dc, int asi, MemOp memop)
++         case ASI_FL16_S:
++         case ASI_FL16_SL:
++         case ASI_MON_S:
++-            if (mem_idx == MMU_USER_IDX) {
+++            if (mem_idx == MMU_USER_IDX || mem_idx == MMU_USER_CTX0_IDX) {
++                 mem_idx = MMU_USER_SECONDARY_IDX;
++-            } else if (mem_idx == MMU_KERNEL_IDX) {
+++            } else if (mem_idx == MMU_KERNEL_IDX ||
+++                       mem_idx == MMU_KERNEL_CTX0_IDX) {
++                 mem_idx = MMU_KERNEL_SECONDARY_IDX;
++             }
++             break;
++@@ -5788,6 +5790,7 @@ static void sparc_tr_init_disas_context(DisasContextBase *dcbase, CPUState *cs)
++ #ifdef TARGET_SPARC64
++     dc->fprs_dirty = 0;
++     dc->asi = (dc->base.tb->flags >> TB_FLAG_ASI_SHIFT) & 0xff;
+++    dc->pctx0 = (dc->base.tb->flags & TB_FLAG_PCTX0) != 0;
++ #endif
++     /*
++      * if we reach a page boundary, we stop generation so that the
+diff --git a/debian/patches/wsh/0239-tests-qtest-test-sun4u-context-switches-and-a-migrat.patch b/debian/patches/wsh/0239-tests-qtest-test-sun4u-context-switches-and-a-migrat.patch
+new file mode 100644
+index 0000000..4eaf661
+--- /dev/null
++++ b/debian/patches/wsh/0239-tests-qtest-test-sun4u-context-switches-and-a-migrat.patch
+@@ -0,0 +1,536 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test sun4u context switches and a migration
++
++sun4u-mmu-context-test runs a boot PROM that maps one virtual address
++to another physical page in each of contexts 0, 1, 2 and 5 (locked
++D-TLB entries, the D-MMU on) and loads from it after each write of a
++context register: through the primary context, the secondary context
++and ASI_AIUP, at TL 0 and at TL 1, from one load function per kind,
++so the same translated code runs in each context. Each load must see
++the page of the context the register holds at that moment.
++
++switch: changes between nonzero contexts, to context 0 and back to
++the context before it, writes of the context already there, and
++ASI_AIUP at TL 1 with primary context 0 and 2 (the case only the TB
++flag tells apart).
++
++migration: secondary and primary context 5, the machine saved to a
++file by one QEMU and loaded by another; there the loads must still go
++to context 5's page, and the first write of secondary context 0 must
++flush them.
++
++Both pass on QEMU without the previous patch, which flushes at every
++write, and with it. Against the previous patch with one part taken out:
++without the flush on a change of primary context, switch fails
++(context 2's load reads context 1's page); without TB_FLAG_PCTX0,
++switch fails (an as-if-user load in context 0 reads the page of
++context 2, the context before it); without the reset of the recorded
++contexts to -1, migration fails (after the write of secondary context
++0 the load reads context 5's page).
++
++Forwarded: no
++---
++ tests/qtest/meson.build              |   2 +-
++ tests/qtest/sun4u-mmu-context-test.c | 480 +++++++++++++++++++++++++++
++ 2 files changed, 481 insertions(+), 1 deletion(-)
++ create mode 100644 tests/qtest/sun4u-mmu-context-test.c
++
++diff --git a/tests/qtest/meson.build b/tests/qtest/meson.build
++index 31f621dd6f..1b5f8f103b 100644
++--- a/tests/qtest/meson.build
+++++ b/tests/qtest/meson.build
++@@ -236,7 +236,7 @@ qtests_sparc64 = \
++   ['prom-env-test', 'boot-serial-test', 'sun4u-cmd646-test',
++    'sun4u-idprom-test', 'sun4u-softint-test', 'sun4u-idle-test',
++    'sun4u-sabre-irq-test', 'sun4u-sabre-reset-test',
++-   'sun4u-migration-test'] +   (host_os != 'windows' ? ['sun4u-sunhme-reset-test'] : [])
+++   'sun4u-migration-test', 'sun4u-mmu-context-test'] +   (host_os != 'windows' ? ['sun4u-sunhme-reset-test'] : [])
++ 
++ qtests_npcm7xx = \
++   ['npcm7xx_adc-test',
++diff --git a/tests/qtest/sun4u-mmu-context-test.c b/tests/qtest/sun4u-mmu-context-test.c
++new file mode 100644
++index 0000000000..695caa2283
++--- /dev/null
+++++ b/tests/qtest/sun4u-mmu-context-test.c
++@@ -0,0 +1,480 @@
+++/*
+++ * QTest: the D-MMU's context registers on sun4u
+++ *
+++ * QEMU keeps one set of softmmu TLB entries for the primary context and
+++ * one for the secondary context, apart from those for context 0, and
+++ * flushes a set when the guest writes a context other than the one its
+++ * entries were made for. A boot PROM maps the same virtual address to a
+++ * different physical page in each of a few contexts (locked D-TLB
+++ * entries, the D-MMU on), then switches contexts and loads from that
+++ * address, through the primary context, the secondary context and as if
+++ * user (at TL 0 and, as a window spill handler does, at TL 1). Each load
+++ * must see the page of the context in the register at that moment: a
+++ * flush left out, or a translation kept for another context, shows as
+++ * the value of another page.
+++ *
+++ * Across a migration the record of which context the entries were made
+++ * for is not sent: the destination starts with empty TLBs and must flush
+++ * at the first write of a context, even a write of the context that the
+++ * source had before. The PROM sets a nonzero secondary context, waits
+++ * while the machine is saved to a file and loaded by another QEMU, then
+++ * loads through that context and switches to context 0.
+++ *
+++ * SPDX-License-Identifier: GPL-2.0-or-later
+++ */
+++
+++#include "qemu/osdep.h"
+++#include "libqtest.h"
+++#include "qemu/bswap.h"
+++#include "qobject/qdict.h"
+++
+++/* RAM, written by the PROM with physical stores */
+++#define RAM_TRAP        0x818ULL        /* trap type + 1 (+ 0x200 at TL>0) */
+++#define RAM_DONE        0x820ULL
+++#define RAM_READY       0x828ULL        /* waiting for RAM_GO */
+++#define RAM_GO          0x830ULL
+++#define RAM_RES         0x1000ULL       /* one doubleword per load */
+++
+++/*
+++ * The virtual address, and the page each context maps it to: context c
+++ * maps VA to PAGE(c), which holds VALUE(c)
+++ */
+++#define VA              0x40000000
+++#define PAGE(c)         (0x100000 * ((c) + 1))
+++#define VALUE(c)        (0x100 + (c))
+++
+++/* PROM: reset at + 0x20, code at + 0x400, loads at FUNC, trap tables */
+++#define PROM_BASE_HI    0x1fff0000      /* << 12 = 0x1fff0000000 */
+++#define CODE            (0x400 / 4)
+++#define FUNC            (CODE + 0x300)
+++#define TBA             (0x8000 / 4)
+++#define PROM_WORDS      (TBA + 0x400 * 8)
+++
+++#define NOP             0x01000000
+++
+++/* Registers */
+++#define G0  0
+++#define G1  1
+++#define G2  2
+++#define G3  3
+++#define G4  4
+++#define G5  5
+++#define O0  8
+++#define L0  16
+++#define L1  17
+++
+++/* ASIs */
+++#define ASI_AIUP        0x10
+++#define ASI_PHYS        0x14            /* ASI_PHYS_USE_EC */
+++#define ASI_LSU         0x45
+++#define ASI_DMMU        0x58
+++#define ASI_DTLB_IN     0x5c
+++#define ASI_S           0x81
+++
+++/* ASI_DMMU registers */
+++#define DMMU_PCTX       0x08
+++#define DMMU_SCTX       0x10
+++#define DMMU_TAG_ACCESS 0x30
+++
+++/* TTE: valid, locked, writable; P (privileged) clear for the AIUP loads */
+++#define TTE_V_HI        1               /* << 63 */
+++#define TTE_L_W         0x42
+++
+++static uint32_t sethi(uint32_t v, int rd)
+++{
+++    return (rd << 25) | (4 << 22) | (v >> 10);
+++}
+++
+++static uint32_t arith_imm(int op3, int rs1, int imm, int rd)
+++{
+++    return (2u << 30) | (rd << 25) | (op3 << 19) | (rs1 << 14) | (1 << 13) |
+++           (imm & 0x1fff);
+++}
+++
+++#define or_imm(rs1, imm, rd)    arith_imm(0x02, rs1, imm, rd)
+++#define add_imm(rs1, imm, rd)   arith_imm(0x00, rs1, imm, rd)
+++#define mov_imm(imm, rd)        or_imm(G0, imm, rd)
+++
+++static uint32_t or_reg(int rs1, int rs2, int rd)
+++{
+++    return (2u << 30) | (rd << 25) | (0x02 << 19) | (rs1 << 14) | rs2;
+++}
+++
+++static uint32_t sllx(int rs1, int cnt, int rd)
+++{
+++    return (2u << 30) | (rd << 25) | (0x25 << 19) | (rs1 << 14) | (1 << 13) |
+++           (1 << 12) | cnt;
+++}
+++
+++/* wrpr %g0, imm, %pr */
+++static uint32_t wrpr_imm(int pr, int imm)
+++{
+++    return (2u << 30) | (pr << 25) | (0x32 << 19) | (1 << 13) | imm;
+++}
+++
+++#define PR_PSTATE       6
+++#define PR_TL           7
+++
+++/* ld/st with an ASI, [rs1 + %g0] */
+++static uint32_t mem_asi(int op3, int rd, int rs1, int asi)
+++{
+++    return (3u << 30) | (rd << 25) | (op3 << 19) | (rs1 << 14) | (asi << 5);
+++}
+++
+++#define ldxa(rs1, asi, rd)      mem_asi(0x1b, rd, rs1, asi)
+++#define stxa(rd, rs1, asi)      mem_asi(0x1e, rd, rs1, asi)
+++
+++/* ldx [rs1], rd */
+++static uint32_t ldx(int rs1, int rd)
+++{
+++    return (3u << 30) | (rd << 25) | (0x0b << 19) | (rs1 << 14) | (1 << 13);
+++}
+++
+++static uint32_t call_to(int from, int to)
+++{
+++    return 0x40000000 | ((to - from) & 0x3fffffff);
+++}
+++
+++/* brz rs1, from word index from to to */
+++static uint32_t brz_to(int rs1, int from, int to)
+++{
+++    int d = to - from;
+++
+++    return (1 << 25) | (3 << 22) | (((d >> 14) & 3) << 20) | (rs1 << 14) |
+++           (d & 0x3fff);
+++}
+++
+++static uint32_t ba_to(int from, int to)
+++{
+++    return (8 << 25) | (2 << 22) | ((to - from) & 0x3fffff);
+++}
+++
+++#define RETL            0x81c3e008
+++
+++/* The load functions at FUNC: %o0 = [VA] */
+++enum { LOAD_P, LOAD_S, LOAD_AIUP };
+++
+++/*
+++ * One step of the PROM: at trap level tl, write ctx to the context
+++ * register reg (none if reg is 0), then load VA with load and store the
+++ * value at the next RAM_RES doubleword. WAIT: store 1 at RAM_READY and
+++ * wait for the test to store a nonzero value at RAM_GO.
+++ */
+++typedef struct Step {
+++    int tl;
+++    int reg;
+++    int ctx;
+++    int load;
+++    int expect;         /* the context whose page the load must see */
+++} Step;
+++
+++#define WAIT            { -1, 0, 0, 0, 0 }
+++#define IS_WAIT(s)      ((s)->tl < 0)
+++
+++static int load_func(int load)
+++{
+++    return FUNC + 2 * load;
+++}
+++
+++static char *write_prom(const Step *steps, int nsteps, const int *ctxs,
+++                        int nctxs)
+++{
+++    uint32_t *be = g_new0(uint32_t, PROM_WORDS);
+++    char *path = NULL;
+++    int fd, i, n = CODE;
+++
+++    /* Power-on reset at + 0x20: ba CODE */
+++    be[8] = ba_to(8, CODE);
+++    be[9] = NOP;
+++
+++    /* %tba; PSTATE PEF|PRIV (not RED, no interrupts); TL 0 */
+++    be[n++] = sethi(PROM_BASE_HI, G1);
+++    be[n++] = sllx(G1, 12, G1);
+++    be[n++] = sethi(TBA * 4, G2);
+++    be[n++] = or_reg(G1, G2, G2);
+++    be[n++] = 0x8b90a000;                       /* wrpr %g2, %tba */
+++    be[n++] = wrpr_imm(PR_PSTATE, 0x14);
+++    be[n++] = wrpr_imm(PR_TL, 0);
+++
+++    /* Each context's page holds its value; its D-TLB entry maps VA to it */
+++    be[n++] = sethi(VA, L0);
+++    for (i = 0; i < nctxs; i++) {
+++        int c = ctxs[i];
+++
+++        be[n++] = mov_imm(VALUE(c), G1);
+++        be[n++] = sethi(PAGE(c), G2);
+++        be[n++] = stxa(G1, G2, ASI_PHYS);
+++
+++        be[n++] = or_imm(L0, c, G1);            /* tag: VA | context */
+++        be[n++] = mov_imm(DMMU_TAG_ACCESS, G3);
+++        be[n++] = stxa(G1, G3, ASI_DMMU);
+++        be[n++] = mov_imm(TTE_V_HI, G3);
+++        be[n++] = sllx(G3, 63, G3);
+++        be[n++] = or_reg(G3, G2, G3);           /* PA */
+++        be[n++] = or_imm(G3, TTE_L_W, G3);
+++        be[n++] = stxa(G3, G0, ASI_DTLB_IN);
+++    }
+++    /* The D-MMU on; the I-MMU stays off (the PROM runs at its PA) */
+++    be[n++] = mov_imm(8, G3);
+++    be[n++] = stxa(G3, G0, ASI_LSU);
+++    be[n++] = sethi(RAM_RES, L1);
+++
+++    for (i = 0; i < nsteps; i++) {
+++        const Step *s = &steps[i];
+++
+++        if (IS_WAIT(s)) {
+++            int top;
+++
+++            be[n++] = mov_imm(1, G1);
+++            be[n++] = mov_imm(RAM_READY, G2);
+++            be[n++] = stxa(G1, G2, ASI_PHYS);
+++            be[n++] = mov_imm(RAM_GO, G4);
+++            top = n;
+++            be[n++] = ldxa(G4, ASI_PHYS, G5);
+++            be[n] = brz_to(G5, n, top); n++;
+++            be[n++] = NOP;
+++            continue;
+++        }
+++        be[n++] = wrpr_imm(PR_TL, s->tl);
+++        if (s->reg) {
+++            be[n++] = mov_imm(s->ctx, G1);
+++            be[n++] = mov_imm(s->reg, G2);
+++            be[n++] = stxa(G1, G2, ASI_DMMU);
+++        }
+++        be[n] = call_to(n, load_func(s->load)); n++;
+++        be[n++] = NOP;
+++        be[n++] = stxa(O0, L1, ASI_PHYS);
+++        be[n++] = add_imm(L1, 8, L1);
+++    }
+++    be[n++] = wrpr_imm(PR_TL, 0);
+++    be[n++] = mov_imm(1, G1);
+++    be[n++] = mov_imm(RAM_DONE, G2);
+++    be[n++] = stxa(G1, G2, ASI_PHYS);
+++    be[n++] = 0x10800000;                       /* b . */
+++    be[n++] = NOP;
+++    g_assert_cmpint(n, <=, FUNC);
+++
+++    /* The loads, each retl with the load in its delay slot */
+++    be[load_func(LOAD_P)] = RETL;
+++    be[load_func(LOAD_P) + 1] = ldx(L0, O0);
+++    be[load_func(LOAD_S)] = RETL;
+++    be[load_func(LOAD_S) + 1] = ldxa(L0, ASI_S, O0);
+++    be[load_func(LOAD_AIUP)] = RETL;
+++    be[load_func(LOAD_AIUP) + 1] = ldxa(L0, ASI_AIUP, O0);
+++
+++    /*
+++     * Trap tables at TL 0 and TL>0: store the trap type + 1 (+ 0x200 at
+++     * TL>0) at RAM_TRAP and stop
+++     */
+++    for (i = 0; i < 0x400; i++) {
+++        be[TBA + 8 * i] = mov_imm(i + 1, G2);
+++        be[TBA + 8 * i + 1] = mov_imm(RAM_TRAP, G3);
+++        be[TBA + 8 * i + 2] = stxa(G2, G3, ASI_PHYS);
+++        be[TBA + 8 * i + 3] = 0x10800000;       /* b . */
+++        be[TBA + 8 * i + 4] = NOP;
+++    }
+++
+++    for (i = 0; i < PROM_WORDS; i++) {
+++        be[i] = cpu_to_be32(be[i]);
+++    }
+++    fd = g_file_open_tmp("sun4u-mmu-context-prom-XXXXXX", &path, NULL);
+++    g_assert_cmpint(fd, >=, 0);
+++    g_assert_cmpint(write(fd, be, PROM_WORDS * 4), ==, PROM_WORDS * 4);
+++    close(fd);
+++    g_free(be);
+++    return path;
+++}
+++
+++/* Waits up to 10 s for a nonzero doubleword at addr; fails on a trap */
+++static void wait_for(QTestState *qts, uint64_t addr)
+++{
+++    int i;
+++
+++    for (i = 0; i < 10000; i++) {
+++        g_assert_cmphex(qtest_readq(qts, RAM_TRAP), ==, 0);
+++        if (qtest_readq(qts, addr)) {
+++            return;
+++        }
+++        g_usleep(1000);
+++    }
+++    g_error("the PROM did not get to 0x%" PRIx64 " in 10 s", addr);
+++}
+++
+++/* The values of the loads against the pages they must have seen */
+++static void check_loads(QTestState *qts, const Step *steps, int nsteps)
+++{
+++    int i, r = 0;
+++
+++    for (i = 0; i < nsteps; i++) {
+++        uint64_t val;
+++
+++        if (IS_WAIT(&steps[i])) {
+++            continue;
+++        }
+++        val = qtest_readq(qts, RAM_RES + 8 * r++);
+++        if (val != VALUE(steps[i].expect)) {
+++            g_test_message("step %d: tl %d, %s context %d, load %d: page of "
+++                           "context %d, expected %d", i, steps[i].tl,
+++                           steps[i].reg == DMMU_SCTX ? "secondary" :
+++                           steps[i].reg == DMMU_PCTX ? "primary" : "no",
+++                           steps[i].ctx, steps[i].load,
+++                           (int)val - 0x100, steps[i].expect);
+++        }
+++        g_assert_cmphex(val, ==, VALUE(steps[i].expect));
+++    }
+++}
+++
+++static const int ctxs[] = { 0, 1, 2, 5 };
+++
+++/*
+++ * Context switches through the primary and the secondary context
+++ * register, to and from context 0, writes of the context already there,
+++ * and as-if-user loads at TL 0 and TL 1 (where the softmmu index is the
+++ * nucleus one either way, and only the TB's flags tell context 0 apart)
+++ */
+++static void test_switch(void)
+++{
+++    static const Step steps[] = {
+++        { 0, DMMU_PCTX, 1, LOAD_P, 1 },
+++        { 0, DMMU_PCTX, 2, LOAD_P, 2 },
+++        { 0, DMMU_PCTX, 0, LOAD_P, 0 },
+++        { 0, DMMU_PCTX, 2, LOAD_P, 2 },
+++        { 0, DMMU_PCTX, 1, LOAD_P, 1 },
+++        { 0, DMMU_PCTX, 1, LOAD_P, 1 },
+++        { 0, DMMU_PCTX, 0, LOAD_P, 0 },
+++        { 0, DMMU_PCTX, 5, LOAD_P, 5 },
+++        { 0, DMMU_SCTX, 1, LOAD_S, 1 },
+++        { 0, DMMU_SCTX, 2, LOAD_S, 2 },
+++        { 0, DMMU_SCTX, 0, LOAD_S, 0 },
+++        { 0, DMMU_SCTX, 2, LOAD_S, 2 },
+++        { 0, DMMU_SCTX, 5, LOAD_S, 5 },
+++        { 0, DMMU_SCTX, 5, LOAD_S, 5 },
+++        { 0, 0, 0, LOAD_P, 5 },             /* primary still 5 */
+++        { 0, DMMU_PCTX, 0, LOAD_AIUP, 0 },
+++        { 0, DMMU_PCTX, 2, LOAD_AIUP, 2 },
+++        { 0, DMMU_PCTX, 0, LOAD_AIUP, 0 },
+++        { 1, DMMU_PCTX, 0, LOAD_AIUP, 0 },
+++        { 1, DMMU_PCTX, 2, LOAD_AIUP, 2 },
+++        { 1, DMMU_PCTX, 0, LOAD_AIUP, 0 },
+++        { 1, DMMU_PCTX, 1, LOAD_AIUP, 1 },
+++        { 0, 0, 0, LOAD_P, 1 },
+++        { 0, 0, 0, LOAD_S, 5 },
+++    };
+++    g_autofree char *prom = write_prom(steps, ARRAY_SIZE(steps), ctxs,
+++                                       ARRAY_SIZE(ctxs));
+++    QTestState *qts = qtest_initf("-machine sun4u -accel tcg -nodefaults "
+++                                  "-bios %s", prom);
+++
+++    wait_for(qts, RAM_DONE);
+++    check_loads(qts, steps, ARRAY_SIZE(steps));
+++    qtest_quit(qts);
+++    unlink(prom);
+++}
+++
+++static void migrate_to_file(QTestState *qts, const char *uri)
+++{
+++    QDict *rsp;
+++    const char *status;
+++    int i;
+++
+++    qtest_qmp_assert_success(qts, "{'execute': 'migrate',"
+++                             " 'arguments': {'uri': %s}}", uri);
+++    for (i = 0; i < 3000; i++) {
+++        rsp = qtest_qmp_assert_success_ref(qts,
+++                                           "{'execute': 'query-migrate'}");
+++        status = qdict_haskey(rsp, "status") ? qdict_get_str(rsp, "status")
+++                                             : "";
+++        if (!strcmp(status, "completed")) {
+++            qobject_unref(rsp);
+++            return;
+++        }
+++        g_assert_cmpstr(status, !=, "failed");
+++        qobject_unref(rsp);
+++        g_usleep(10 * 1000);
+++    }
+++    g_assert_not_reached();
+++}
+++
+++/*
+++ * The destination loads the file and resumes before our QMP client has
+++ * connected, so its RESUME event is lost: poll the status instead.
+++ */
+++static void wait_running(QTestState *qts)
+++{
+++    QDict *rsp;
+++    bool running;
+++    int i;
+++
+++    for (i = 0; i < 1000; i++) {
+++        rsp = qtest_qmp_assert_success_ref(qts,
+++                                           "{'execute': 'query-status'}");
+++        running = !strcmp(qdict_get_str(rsp, "status"), "running");
+++        qobject_unref(rsp);
+++        if (running) {
+++            return;
+++        }
+++        g_usleep(10 * 1000);
+++    }
+++    g_error("destination not running 10 s after -incoming");
+++}
+++
+++/*
+++ * Secondary context 5 and primary context 5 on the source, then a
+++ * migration. On the destination the first loads go through context 5
+++ * (no context write: the registers came with the machine), then a write
+++ * of secondary context 0 must flush them (as context 0 is what a CPU
+++ * that never wrote a context would remember), and so must the writes
+++ * after it.
+++ */
+++static void test_migration(void)
+++{
+++    static const Step steps[] = {
+++        { 0, DMMU_SCTX, 5, LOAD_S, 5 },
+++        { 0, DMMU_PCTX, 5, LOAD_P, 5 },
+++        WAIT,
+++        { 0, 0, 0, LOAD_S, 5 },
+++        { 0, 0, 0, LOAD_P, 5 },
+++        { 0, DMMU_SCTX, 0, LOAD_S, 0 },
+++        { 0, DMMU_PCTX, 2, LOAD_P, 2 },
+++        { 0, DMMU_SCTX, 5, LOAD_S, 5 },
+++        { 0, DMMU_SCTX, 2, LOAD_S, 2 },
+++    };
+++    g_autofree char *prom = write_prom(steps, ARRAY_SIZE(steps), ctxs,
+++                                       ARRAY_SIZE(ctxs));
+++    g_autofree char *path = NULL;
+++    g_autofree char *uri = NULL;
+++    QTestState *src, *dst;
+++    int fd;
+++
+++    src = qtest_initf("-machine sun4u -accel tcg -nodefaults -bios %s", prom);
+++    wait_for(src, RAM_READY);
+++
+++    fd = g_file_open_tmp("sun4u-mmu-context-XXXXXX.mig", &path, NULL);
+++    g_assert_cmpint(fd, >=, 0);
+++    close(fd);
+++    uri = g_strdup_printf("file:%s", path);
+++    migrate_to_file(src, uri);
+++    qtest_quit(src);
+++
+++    dst = qtest_initf("-machine sun4u -accel tcg -nodefaults -bios %s "
+++                      "-incoming %s", prom, uri);
+++    wait_running(dst);
+++    unlink(path);
+++    g_assert_cmphex(qtest_readq(dst, RAM_DONE), ==, 0);
+++    qtest_writeq(dst, RAM_GO, 1);
+++    wait_for(dst, RAM_DONE);
+++    check_loads(dst, steps, ARRAY_SIZE(steps));
+++    qtest_quit(dst);
+++    unlink(prom);
+++}
+++
+++int main(int argc, char **argv)
+++{
+++    g_test_init(&argc, &argv, NULL);
+++
+++    if (qtest_has_accel("tcg")) {
+++        qtest_add_func("sun4u-mmu-context/switch", test_switch);
+++        qtest_add_func("sun4u-mmu-context/migration", test_migration);
+++    }
+++    return g_test_run();
+++}
 diff --git a/debian/pve-qemu-kvm.lintian-overrides b/debian/pve-qemu-kvm.lintian-overrides
 index 6fb5116..799c744 100644
 --- a/debian/pve-qemu-kvm.lintian-overrides

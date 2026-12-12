@@ -194,6 +194,8 @@ maintains the patches.
 | `0220-hw-net-sunhme-put-the-polled-phy-register-in-the-mif` | While the MIF polls a PHY register, the upper half of the MIF status register holds its last value; QEMU returned 0, and Solaris 7's hme took the link for down and reset the PHY about every 40 s (`Using Internal Transceiver`, `Link Up`). Next to 0196: that one adds MIFIRQ to the read of the global status register, this one changes the read of the MIF status; different functions, either order applies | [LEMU `796f60ae`](https://github.com/tenox7/lemu/commit/796f60ae895af845f6e99decaa131460724c19fd) | not in QEMU (LEMU origin, not proposed) |
 | `0221-hw-display-ati-rage-pro-for-sun4u-vga-ati` | `-vga ati` on sun4u: an ATI Rage Pro (215GP, 1002:4750, 4 MiB), the Ultra 5/10's on-board graphics, at `/pci@1f,0/pci@1,1/SUNW,m64B@2`, ported by LEMU from UltraViolet's model (Andy Taylor, GPL-2.0-or-later); Solaris 8's `m64` runs Xsun and CDE on it. No VGA core: the FCode in its expansion ROM `QEMU,m64B.bin` sets the mode, built from `openbios/m64/m64.fth` (LEMU's `machines/sun4u/m64`, cfe1ff6fa7, MIT) by `openbios/Dockerfile` and installed by `debian/rules`; OpenBIOS runs it with 0046. Kconfig and `meson.build` context adapted to 11.1.3 | [LEMU `dd6c7829`](https://github.com/tenox7/lemu/commit/dd6c782992708296ced4c032bd780717ec3e0661) | not in QEMU (LEMU origin, not proposed) |
 | `0222-hw-sparc64-sun-keyboard-a-sun-keyboard-and-mouse-on-` | `-M sun4u,sun-keyboard=on` (off by default): a Sun type 5 keyboard and mouse on two 16550s of the ebus (I/O `0x3e8`, `0x2e8`, the 8042's interrupts) in place of the 8042, as on an Ultra 5/10, made from two new chardevs (`chardev/sunkbd.c`, escc.c's protocols, MIT); fw_cfg `FW_CFG_ARCH_LOCAL + 3` tells OpenBIOS (0047). Solaris 8 has no 8042 driver and panicked with its console on the Rage Pro (`consconfig_util_openvp failed: err 6`). fw_cfg and `chardev/meson.build` context adapted to 11.1.3 | [LEMU `35383146`](https://github.com/tenox7/lemu/commit/35383146f9a01a96cfabb60c11c19a87b24db754) | not in QEMU (LEMU origin, not proposed) |
+| `0238-target-sparc-flush-the-TLB-on-a-sun4u-context-write-` | Every write of the D-MMU's primary or secondary context register (`ASI_DMMU`) flushed the whole softmmu TLB. The sun4u kernels write the primary context at each kernel entry and exit, so every system call cost two full flushes (about 80,000 a second under `dd bs=1` on NetBSD). Context 0 now has softmmu indexes of its own (`MMU_USER_CTX0_IDX`, `MMU_KERNEL_CTX0_IDX`, picked at TL 0 while the primary context is 0, with a TB flag for the as-if-user ASIs at TL > 0), and the primary and secondary indexes are flushed only when a write names another context than the one their entries were made for. The CPU records those contexts, -1 after a reset, so the first write after a migration or a loadvm flushes; the sun4v `ASI_MMU` write flushes as before. On NetBSD 11.1 `getppid()` runs 7x and `dd bs=1` 2.7x faster ("Context switches without a full TLB flush") | ours | not in QEMU (upstream has the TODO comment) |
+| `0239-tests-qtest-test-sun4u-context-switches-and-a-migrat` | qtest `sun4u-mmu-context-test` for 0238: a boot PROM maps one virtual address to another page in each of contexts 0, 1, 2 and 5 and loads it after each context write, through the primary and the secondary context and `ASI_AIUP` at TL 0 and 1; each load must see the page of the context in the register (`switch`). `migration`: secondary and primary context 5, saved to a file and loaded by another QEMU; the first write of secondary context 0 there must flush. 2 cases; both pass without 0238, and each fails with one part of 0238 taken out (the flush on a change, the TB flag, the reset to -1) | ours | not in QEMU |
 
 The ESCC, cg3, SunOS idle, `%fsr` (0026) and CS4231 sound (0028-0029) patches are by Antoni Sawicki, from [LEMU](https://github.com/tenox7/lemu), a QEMU
 fork for vintage machines (GPLv2, like QEMU). LEMU states that its code won't be sent to QEMU, so we
@@ -6835,6 +6837,111 @@ the install"): the serial install, `SUNWm64w` and `SUNWm64cf` from Software 1 of
 the reconfigure boot to dtlogin on the card, all through PVE. Not run through PVE before it: the e2e tests
 (`sparc64-profile.spec.ts`) check `qm showcmd` and that QEMU takes the command once a qemu-server
 with it is installed; noVNC was not driven, the keys came through QMP as above.
+
+### Context switches without a full TLB flush on sun4u (pve-qemu `wsh/0238`-`0239`, 2026-12-12)
+
+The sun4u kernels write the D-MMU's primary context register (`ASI_DMMU` 0x08) at every kernel entry
+(context 0) and exit (the process's context): NetBSD, OpenBSD, Solaris and Linux alike. QEMU answered
+each write of the primary or the secondary context with `tlb_flush()`, the whole softmmu TLB and the
+TB jump cache, so every system call cost two full flushes: about 80,000 a second under `dd bs=1` on
+NetBSD 11.1, and the TLB refilled page by page after each. Upstream's `helper_st_asi` has a TODO
+comment for it.
+
+`wsh/0238`:
+
+- Context 0 has softmmu indexes of its own, `MMU_USER_CTX0_IDX` and `MMU_KERNEL_CTX0_IDX` (6 and 7, so
+  the index still fits the TB flags' three bits). `cpu_mmu_index()` picks them at TL 0 while the
+  primary context is 0. They only ever hold context 0's translations, so no context change flushes
+  them.
+- `MMU_USER_IDX` and `MMU_KERNEL_IDX` hold the translations of one nonzero primary context, recorded
+  in `tlb_pctx`; the two secondary indexes those of one secondary context, in `tlb_sctx`. A write of
+  a context register flushes its indexes only when it names another context. The kernel's write of
+  0 and the write of the same process's context after it flush nothing; a switch to another process
+  flushes the primary indexes once.
+- `TB_FLAG_PCTX0` tells the translator which indexes `ASI_AIUP` and the other as-if-user ASIs use.
+  At TL > 0 the index is the nucleus one in either case, so without the flag a spill handler's
+  as-if-user store could run in a TB made for the other context.
+- `tlb_pctx` and `tlb_sctx` are not migrated. CPU reset sets them to -1, so after an incoming
+  migration or a `loadvm` (which resets the machine first) the first write of each register flushes.
+- The sun4v context write (`ASI_MMU`) flushes the same indexes as before and sets both to -1. Demaps
+  and D-TLB data-in writes flush their pages in every index, as before. The tick's NPT check, the
+  SFSR's context type and the non-faulting load's probe know the new indexes.
+
+`wsh/0239`, `sun4u-mmu-context-test`: a boot PROM maps one virtual address to another physical page
+in each of contexts 0, 1, 2 and 5 (locked D-TLB entries, the D-MMU on) and loads it after each write
+of a context register, through one load function per kind (primary, secondary, `ASI_AIUP`), so the
+same translated code runs in each context; each load must see the page of the context in the
+register. `switch`: changes between nonzero contexts, to 0 and back, writes of the context already
+there, and `ASI_AIUP` at TL 0 and TL 1. `migration`: secondary and primary context 5, the machine
+saved to a file and loaded by another QEMU, then the loads through context 5 and a write of secondary
+context 0, which must flush. Both cases pass without `wsh/0238` (it flushes at every write), so they
+can't fail "without the fix". They guard the fix itself; each was checked to fail with one part of
+`wsh/0238` taken out:
+
+| `qemu-system-sparc64` | `switch` | `migration` |
+| --- | --- | --- |
+| the series through `wsh/0237` | pass | pass |
+| with `wsh/0238` | pass | pass |
+| `wsh/0238` without the flush on a change of primary context | fails: context 2's load reads context 1's page | (not reached) |
+| `wsh/0238` without `TB_FLAG_PCTX0` | fails: an as-if-user load in context 0 reads context 2's page | (not reached) |
+| `wsh/0238` without the reset to -1 | pass | fails: after the write of secondary context 0 the load reads context 5's page |
+
+**Results.** Measured with a scratch harness on the lab host: one QEMU at a time, NetBSD 11.1
+(`install-netbsd111-sparc64.raw`, 512 MB, `-machine accel=tcg,type=sun4u`, OpenBIOS) from a throwaway
+overlay, root's `/bin/sh` on the serial console, `makemandb` killed before anything is measured.
+Wall seconds; the workloads are `dd if=/dev/zero of=/dev/null bs=1 count=200000`, a C program calling
+`getppid()` 300,000 times, a shell loop that forks 300 times and execs a missing `/bin/true`, the
+C program touching 64 MB a page at a time 20 times, and the awk loops of "Idle and speed". First
+measurement (both QEMUs built from the wsh50 source with the same `configure`, the fix added for B):
+
+| Workload | without, 2 runs | with, 2 runs | |
+| --- | --- | --- | --- |
+| boot to login | 57.2, 55.6 | 52.1, 50.9 | 1.10x |
+| `dd bs=1` | 19.86, 20.06 | 7.12, 7.62 | 2.7x |
+| fork and exec | 10.08, 10.23 | 7.97, 8.62 | 1.22x |
+| `getppid()` | 2.81, 2.91 | 0.40, 0.40 | 7.2x |
+| 64 MB page walk | 0.90, 0.85 | 0.66, 0.60 | 1.4x |
+| awk loop, awk array | 13.54, 13.69; 7.92, 8.02 | 13.69, 14.19; 7.82, 8.17 | 0.98x; 1.00x |
+
+Re-run on the final series (without: the series through `wsh/0237` built with `configure` as above;
+with: `qemu-system-sparc64` from a `pve-qemu-kvm` package built with `make deb` from this pull
+request's `pve-qemu.patch`; the same firmware for both):
+
+| Workload | without, 2 runs | with (package), 2 runs | |
+| --- | --- | --- | --- |
+| boot to login | 57.6, 57.4 | 51.5, 52.0 | 1.11x |
+| `dd bs=1` | 19.91, 19.60 | 7.67, 7.47 | 2.6x |
+| fork and exec | 9.98, 10.68 | 8.17, 7.82 | 1.29x |
+| `getppid()` | 2.86, 2.76 | 0.40, 0.40 | 7.0x |
+| 64 MB page walk | 0.80, 0.85 | 0.65, 0.65 | 1.27x |
+| awk loop, awk array | 13.54, 13.39; 7.67, 7.92 | 13.94, 14.99; 7.97, 8.27 | 0.93x; 0.96x |
+| idle after settling, host CPU | 2.4%, 2.4% | 2.4%, 3.2% | |
+
+Every output was the same with and without, except `getppid()`'s sum, which depends on the shell's
+PID. The awk loops run in one context with few system calls, so they gain nothing. They came out
+0-7% slower with the fix, more in the re-run, where the two binaries are also different builds (a
+plain `configure` against the package's options); the spread between runs of one binary is up to
+7% (14.99 against 13.94 s). Not investigated further. Boot tests with the fix (boot to login, the awk loop with the right result 8220,
+fork and exec, `ls -lR`, then a clean halt), first on the wsh50 build, re-run with the package:
+
+| Guest | first measurement | package |
+| --- | --- | --- |
+| Solaris 8 2/02 (`install-sol8-sun4u.raw`, 1024 MB) | 60.5 s | 61.3 s, idle 3.2% |
+| OpenBSD 8.0 | 131.2 s | |
+| FreeBSD 12.4 | 62.0 s | |
+| Debian 7 (Linux 3.2) | 105.1 s | 108.0 s, idle 0.1% |
+| Debian 13 | 224.0 s | |
+
+qtests (the series through `wsh/0239` applied with quilt and no fuzz, `qemu-system-sparc` and
+`-sparc64` built): `meson test --suite qtest-sparc --suite qtest-sparc64` 62 OK, 4 skipped,
+`qmp-test` (sparc, sparc64) fails as before (`oob`, the PVE patches); `sun4u-mmu-context-test` 2/2.
+The sun4u qtests (114 cases, `sun4u-idle-test` 81 of them) also pass with the package's
+`qemu-system-sparc64`.
+
+Not verified: the published package and installs through PVE (the CI's "sparc lab PR QEMU" runs the
+NetBSD installs on this pull request); sun4v (`niagara`) guests, which take the `ASI_MMU` path; SMP,
+which sun4u doesn't have here. The package was built without the wsh changelog entry and the Sun
+PROMs, and with QEMU's prebuilt OpenBIOS (the runs used the lab's firmware).
 
 ## sparc64: niagara (sun4v)
 
