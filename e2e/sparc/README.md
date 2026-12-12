@@ -3104,8 +3104,15 @@ and the screenshots must be 1152x900 (`solaris-framebuffer.py` `SIZE`). `--dbus-
 with `ati`. `--export` refuses `--vga` (and `--packages`) as before: the boot test logs in on ttya,
 which the finished VM no longer has.
 
-Not run through PVE yet: the unit tests cover the options, the package list, the CD's name and the
-framebuffer phases (`tests/test_targets.py`, `MediaPackagesAndVga`).
+Run through PVE on the lab host (2026-12-12, pve-qemu-kvm 11.1.3-4+wsh50, qemu-server 9.2.24+wsh8,
+pve-manager 9.3.1+wsh5; `lab.py install sol8-sun4u --vga ati --check`): passed in 52.4 min, install
+2181 s, firstboot 263 s, packages 211 s, check 155 s, fbprepare 158 s, framebuffer 148 s. The
+reconfigure boot made `/dev/fb -> /devices/pci@1f,0/pci@1,1/SUNW,m64B@2:m640`, `modinfo` lists
+`m64 (m64.c 8.22 Oct 19 2001)`, `/var/adm/messages` has `m64#0: 1152x900, 4M mappable`, and dtlogin
+came up 98 s into the framebuffer boot on a 1152x900 screen
+([screenshot](../../docs/src/assets/sparc-solaris8-ati-dtlogin.png)). The unit tests cover the
+options, the package list, the CD's name and the framebuffer phases (`tests/test_targets.py`,
+`MediaPackagesAndVga`).
 
 ### Framebuffer and shutdown tests
 
