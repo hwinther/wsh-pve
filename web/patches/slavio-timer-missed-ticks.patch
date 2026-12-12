@@ -23,17 +23,17 @@ count travels in a subsection that is only sent when it is not zero.
 
 --- a/hw/timer/slavio_timer.c
 +++ b/hw/timer/slavio_timer.c
-@@ -57,6 +57,8 @@
-     /* processor only */
-     uint32_t run;
-     uint64_t limit;
+@@ -62,6 +62,8 @@
+     int64_t last_read_ns;
+     bool last_read_valid;
+     bool msw_read;      /* user timer: the MSW was read, the LSW is next */
 +    /* limit matches while the interrupt of an earlier one was still pending */
 +    uint32_t missed;
  } CPUTimerState;
  
  #define TYPE_SLAVIO_TIMER "slavio_timer"
-@@ -121,6 +123,19 @@
-     t->counthigh = count >> 32;
+@@ -206,6 +208,19 @@
+     t->msw_read = false;
  }
  
 +/*
@@ -52,7 +52,7 @@ count travels in a subsection that is only sent when it is not zero.
  // timer callback
  static void slavio_timer_irq(void *opaque)
  {
-@@ -130,14 +145,26 @@
+@@ -215,14 +230,26 @@
  
      slavio_timer_get_out(t);
      trace_slavio_timer_irq(t->counthigh, t->count);
@@ -83,7 +83,7 @@ count travels in a subsection that is only sent when it is not zero.
  }
  
  static uint64_t slavio_timer_mem_readl(void *opaque, hwaddr addr,
-@@ -164,6 +191,12 @@
+@@ -253,6 +280,12 @@
              qemu_irq_lower(t->irq);
              t->reached = 0;
              ret = t->limit & TIMER_LIMIT_MASK32;
@@ -96,7 +96,7 @@ count travels in a subsection that is only sent when it is not zero.
          }
          break;
      case TIMER_COUNTER:
-@@ -227,6 +260,7 @@
+@@ -325,6 +358,7 @@
          } else {
              // set limit, reset counter
              qemu_irq_lower(t->irq);
@@ -104,7 +104,7 @@ count travels in a subsection that is only sent when it is not zero.
              t->limit = val & TIMER_MAX_COUNT32;
              if (t->limit == 0) { /* free-run */
                  ptimer_set_limit(t->timer,
-@@ -256,6 +290,7 @@
+@@ -355,6 +389,7 @@
          break;
      case TIMER_COUNTER_NORST:
          // set limit without resetting counter
@@ -112,15 +112,15 @@ count travels in a subsection that is only sent when it is not zero.
          t->limit = val & TIMER_MAX_COUNT32;
          ptimer_transaction_begin(t->timer);
          if (t->limit == 0) { /* free-run */
-@@ -293,6 +328,7 @@
-                 if ((val & processor) != (s->cputimer_mode & processor)) {
+@@ -394,6 +429,7 @@
+                     slavio_timer_read_reset(curr_timer);
                      if (val & processor) { // counter -> user timer
                          qemu_irq_lower(curr_timer->irq);
 +                        curr_timer->missed = 0;
                          // counters are always running
                          if (!curr_timer->run) {
                              ptimer_stop(curr_timer->timer);
-@@ -341,6 +377,24 @@
+@@ -448,6 +484,24 @@
      },
  };
  
@@ -145,7 +145,7 @@ count travels in a subsection that is only sent when it is not zero.
  static const VMStateDescription vmstate_timer = {
      .name ="timer",
      .version_id = 3,
-@@ -353,6 +407,10 @@
+@@ -460,6 +514,10 @@
          VMSTATE_UINT32(run    , CPUTimerState),
          VMSTATE_PTIMER(timer, CPUTimerState),
          VMSTATE_END_OF_LIST()
@@ -156,11 +156,11 @@ count travels in a subsection that is only sent when it is not zero.
      }
  };
  
-@@ -378,6 +436,7 @@
+@@ -485,6 +543,7 @@
          curr_timer->limit = 0;
          curr_timer->count = 0;
          curr_timer->reached = 0;
 +        curr_timer->missed = 0;
+         slavio_timer_read_reset(curr_timer);
          if (i <= s->num_cpus) {
              ptimer_transaction_begin(curr_timer->timer);
-             ptimer_set_limit(curr_timer->timer,

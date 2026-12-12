@@ -10,11 +10,20 @@
 // xterm.js, read() takes what was typed, and poll() reports input waiting. QEMU's main loop sleeps
 // in poll(); typing wakes it through the device node's listener queue (Emscripten's asynchronous
 // poll for threads).
+//
+// The display modes (?mode=fb, ?mode=doom, where machines.json gives the machine a "display"): wisp's
+// framebuffer kernel with the machine's display device and keyboard, drawn on a canvas next to the
+// terminal. QEMU runs with -display emscripten (web/patches/emscripten-display.patch): its main
+// loop, in a worker, keeps an RGBA copy of the screen and a ring of input events in the module's
+// memory (a SharedArrayBuffer), and calls Module.wshDisplay.attach() here with their address; this
+// thread copies the updated rectangle to the canvas on every animation frame and puts keys (Linux
+// key codes), mouse motion and buttons into the ring.
 
 const params = new URLSearchParams(location.search);
 const DEVICE = "/dev/wsh-serial";
-// Set by main() from machines.json before QEMU starts.
-let PROMPT = "";
+// Set by main() from machines.json before QEMU starts: what the console shows once the machine is
+// ready (wisp's prompt; in Doom mode fbDOOM's frame and fps lines).
+let READY = [];
 
 const statusEl = document.getElementById("status");
 const restartEl = document.getElementById("restart");
@@ -143,7 +152,7 @@ function serialDevice(term) {
       if (!state.times.linux && state.output.includes("Linux version")) mark("linux");
       if (!state.times.banner && state.output.includes("WISP-BANNER")) mark("banner");
       // The prompt is coloured: compare without the escape sequences.
-      if (!promptSeen && plain(state.output.slice(-200)).includes(PROMPT)) {
+      if (!promptSeen && READY.some((r) => plain(state.output.slice(-200)).includes(r))) {
         promptSeen = true;
         mark("prompt");
         state.phase = "running";
@@ -190,6 +199,192 @@ function serialDevice(term) {
   };
 }
 
+// KeyboardEvent.code to Linux key codes (linux/input-event-codes.h), which QEMU's keyboards take.
+const LINUX_KEYS = {
+  Escape: 1, Digit1: 2, Digit2: 3, Digit3: 4, Digit4: 5, Digit5: 6, Digit6: 7, Digit7: 8, Digit8: 9,
+  Digit9: 10, Digit0: 11, Minus: 12, Equal: 13, Backspace: 14, Tab: 15, KeyQ: 16, KeyW: 17, KeyE: 18,
+  KeyR: 19, KeyT: 20, KeyY: 21, KeyU: 22, KeyI: 23, KeyO: 24, KeyP: 25, BracketLeft: 26,
+  BracketRight: 27, Enter: 28, ControlLeft: 29, KeyA: 30, KeyS: 31, KeyD: 32, KeyF: 33, KeyG: 34,
+  KeyH: 35, KeyJ: 36, KeyK: 37, KeyL: 38, Semicolon: 39, Quote: 40, Backquote: 41, ShiftLeft: 42,
+  Backslash: 43, KeyZ: 44, KeyX: 45, KeyC: 46, KeyV: 47, KeyB: 48, KeyN: 49, KeyM: 50, Comma: 51,
+  Period: 52, Slash: 53, ShiftRight: 54, NumpadMultiply: 55, AltLeft: 56, Space: 57, CapsLock: 58,
+  F1: 59, F2: 60, F3: 61, F4: 62, F5: 63, F6: 64, F7: 65, F8: 66, F9: 67, F10: 68, NumLock: 69,
+  ScrollLock: 70, Numpad7: 71, Numpad8: 72, Numpad9: 73, NumpadSubtract: 74, Numpad4: 75,
+  Numpad5: 76, Numpad6: 77, NumpadAdd: 78, Numpad1: 79, Numpad2: 80, Numpad3: 81, Numpad0: 82,
+  NumpadDecimal: 83, IntlBackslash: 86, F11: 87, F12: 88, NumpadEnter: 96, ControlRight: 97,
+  NumpadDivide: 98, PrintScreen: 99, AltRight: 100, Home: 102, ArrowUp: 103, PageUp: 104,
+  ArrowLeft: 105, ArrowRight: 106, End: 107, ArrowDown: 108, PageDown: 109, Insert: 110,
+  Delete: 111, Pause: 119, MetaLeft: 125, MetaRight: 126, ContextMenu: 127,
+};
+
+// The page's side of QEMU's Emscripten display. Words of the block it shares (keep in step with
+// ui/emscripten.c in web/patches/emscripten-display.patch):
+const WD = {
+  MAGIC: 0, VERSION: 1, LOCK: 2, WIDTH: 3, HEIGHT: 4, GENERATION: 5, FRAMES: 6,
+  X0: 7, Y0: 8, X1: 9, Y1: 10, PIXELS_LO: 11, PIXELS_HI: 12, HEAD: 13, TAIL: 14, DROPPED: 15,
+  HEADER: 16, EVENTS: 256,
+};
+const EV_KEY = 1;
+const EV_MOTION = 2;
+const EV_BUTTON = 3;
+
+function displayClient(canvas) {
+  const ctx = canvas.getContext("2d");
+  let heap = null;
+  let words = null;
+  let generation = -1;
+  let width = 0;
+  let height = 0;
+  let pixels = 0;
+  let image = null;
+  const pending = []; // events from before attach()
+  const stats = (state.display = { attached: false, width: 0, height: 0, drawn: 0, updates: 0, fps: 0 });
+  let second = performance.now();
+  let drawnThen = 0;
+
+  const lock = () => {
+    while (Atomics.compareExchange(words, WD.LOCK, 0, 1) !== 0) {
+      // QEMU holds it for a few stores
+    }
+  };
+  const unlock = () => Atomics.store(words, WD.LOCK, 0);
+
+  function frame(now) {
+    lock();
+    const gen = words[WD.GENERATION];
+    let x0 = words[WD.X0];
+    let y0 = words[WD.Y0];
+    let x1 = words[WD.X1];
+    let y1 = words[WD.Y1];
+    words[WD.X1] = 0;
+    const updates = words[WD.FRAMES];
+    if (gen !== generation) {
+      generation = gen;
+      width = words[WD.WIDTH];
+      height = words[WD.HEIGHT];
+      pixels = (words[WD.PIXELS_LO] >>> 0) + (words[WD.PIXELS_HI] >>> 0) * 2 ** 32;
+    }
+    unlock();
+    if (width && height && (canvas.width !== width || canvas.height !== height || !image)) {
+      canvas.width = width;
+      canvas.height = height;
+      image = ctx.createImageData(width, height);
+      stats.width = width;
+      stats.height = height;
+      [x0, y0, x1, y1] = [0, 0, width, height];
+    }
+    if (image && x1 > x0 && pixels) {
+      x1 = Math.min(x1, width);
+      y1 = Math.min(y1, height);
+      for (let y = y0; y < y1; y++) {
+        const at = (y * width + x0) * 4;
+        // a copy out of the shared heap, row by row
+        image.data.set(heap.subarray(pixels + at, pixels + (y * width + x1) * 4), at);
+      }
+      ctx.putImageData(image, 0, 0, x0, y0, x1 - x0, y1 - y0);
+      stats.drawn++;
+    }
+    stats.updates = updates;
+    if (now - second >= 1000) {
+      stats.fps = Math.round(((stats.drawn - drawnThen) * 1000) / (now - second));
+      drawnThen = stats.drawn;
+      second = now;
+    }
+    requestAnimationFrame(frame);
+  }
+
+  function push(ev) {
+    if (!words) {
+      pending.push(ev);
+      return;
+    }
+    const head = Atomics.load(words, WD.HEAD);
+    const tail = Atomics.load(words, WD.TAIL);
+    if (((head - tail) >>> 0) >= WD.EVENTS) {
+      Atomics.add(words, WD.DROPPED, 1);
+      return;
+    }
+    words[WD.HEADER + ((head >>> 0) % WD.EVENTS)] = ev;
+    Atomics.store(words, WD.HEAD, (head + 1) | 0);
+  }
+
+  const held = new Set();
+  const key = (code, down) => {
+    const lnx = LINUX_KEYS[code];
+    if (lnx === undefined) return false;
+    if (down) held.add(code);
+    else held.delete(code);
+    push((EV_KEY << 28) | (down ? 1 << 16 : 0) | lnx);
+    return true;
+  };
+  const button = (b, down) => push((EV_BUTTON << 28) | (down ? 1 << 16 : 0) | b);
+  const motion = (dx, dy) => {
+    // 12 bits each: split larger moves
+    while (dx || dy) {
+      const x = Math.max(-2047, Math.min(2047, dx));
+      const y = Math.max(-2047, Math.min(2047, dy));
+      push((EV_MOTION << 28) | ((x & 0xfff) << 12) | (y & 0xfff));
+      dx -= x;
+      dy -= y;
+    }
+  };
+
+  canvas.addEventListener("keydown", (e) => {
+    if (e.repeat && LINUX_KEYS[e.code] !== undefined) {
+      e.preventDefault(); // the guest repeats held keys itself
+      return;
+    }
+    if (key(e.code, true)) e.preventDefault();
+  });
+  canvas.addEventListener("keyup", (e) => {
+    if (key(e.code, false)) e.preventDefault();
+  });
+  // Keys still down when the canvas loses the focus would stay down in the guest.
+  canvas.addEventListener("blur", () => {
+    for (const code of [...held]) key(code, false);
+  });
+  const locked = () => document.pointerLockElement === canvas;
+  canvas.addEventListener("mousedown", (e) => {
+    canvas.focus();
+    if (locked() && e.button <= 2) {
+      button([0, 1, 2][e.button], true);
+      e.preventDefault();
+    }
+  });
+  canvas.addEventListener("mouseup", (e) => {
+    if (locked() && e.button <= 2) button(e.button, false);
+  });
+  canvas.addEventListener("mousemove", (e) => {
+    if (locked()) motion(e.movementX, e.movementY);
+  });
+  canvas.addEventListener("wheel", (e) => {
+    if (!locked()) return;
+    const b = e.deltaY < 0 ? 3 : 4;
+    button(b, true);
+    button(b, false);
+    e.preventDefault();
+  });
+  canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+
+  return {
+    // Called by QEMU (ui/emscripten.c) on this thread: the module's heap and the block's address.
+    attach(heapU8, address) {
+      heap = heapU8;
+      words = new Int32Array(heapU8.buffer, address, WD.HEADER + WD.EVENTS);
+      stats.attached = true;
+      for (const ev of pending.splice(0)) push(ev);
+      requestAnimationFrame(frame);
+    },
+    key,
+    button,
+    motion,
+    captureMouse() {
+      canvas.requestPointerLock();
+      canvas.focus();
+    },
+  };
+}
+
 // Calls done() once QEMU has opened the snapshot and closed it again: the incoming migration is
 // then loaded and the machine runs (QEMU starts it by itself without -S). The file system runs on
 // this thread, so its open streams can be looked at directly.
@@ -207,14 +402,38 @@ function watchIncoming(FS, done) {
 
 // The machine picker (links in index.html, one per key of machines.json) and the line about the
 // machine that runs.
-function showMachine(arch, machine) {
+function showMachine(arch, machine, mode) {
   for (const link of document.querySelectorAll("#arches a")) {
     if (link.dataset.arch === arch) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   }
   const el = document.getElementById("machine");
-  if (el) el.textContent = `${machine.name} (${machine.detail})`;
-  if (arch !== "sparc32") document.title = `Browser SPARC: ${machine.name}`;
+  const display = machine.display;
+  if (el) {
+    el.textContent = `${machine.name} (${machine.detail})` +
+      (mode !== "serial" ? `, ${display.name}, ${display.keyboard}` : "");
+  }
+  if (arch !== "sparc32" || mode !== "serial") {
+    document.title = `Browser SPARC: ${machine.name}${mode !== "serial" ? ` (${display.modes[mode].name})` : ""}`;
+  }
+  // The mode picker: the serial shell, then the machine's display modes.
+  const nav = document.getElementById("modes");
+  if (!nav) return;
+  const modes = { serial: "Serial shell" };
+  for (const [key, entry] of Object.entries(display ? display.modes : {})) modes[key] = entry.name;
+  nav.replaceChildren();
+  for (const [key, name] of Object.entries(modes)) {
+    const q = new URLSearchParams();
+    if (arch !== "sparc32") q.set("arch", arch);
+    if (key !== "serial") q.set("mode", key);
+    const link = document.createElement("a");
+    link.href = location.pathname + (q.toString() ? `?${q}` : "");
+    link.dataset.mode = key;
+    link.textContent = name;
+    if (key === mode) link.setAttribute("aria-current", "page");
+    nav.append(link);
+  }
+  nav.hidden = !display;
 }
 
 async function main() {
@@ -231,35 +450,56 @@ async function main() {
   const term = makeTerminal();
   const serial = serialDevice(term);
   term.onData((data) => serial.type(data));
-  term.focus();
 
   // The machine: its QEMU, options, firmware and kernel (machines.json, which the build's snapshot
-  // scripts read too).
+  // scripts read too), and the mode: the serial shell, or one of its display's modes.
   const machines = await (await fetch("machines.json")).json();
   const arch = Object.hasOwn(machines, params.get("arch")) ? params.get("arch") : "sparc32";
   const machine = machines[arch];
+  const display = machine.display;
+  const mode = display && Object.hasOwn(display.modes, params.get("mode")) ? params.get("mode") : "serial";
+  const entry = mode === "serial" ? null : display.modes[mode];
   state.arch = arch;
-  PROMPT = `wisp:${arch}>`;
-  showMachine(arch, machine);
-  const memoryMb = Math.min(
-    machine.maxMemory,
-    Math.max(16, parseInt(params.get("mem"), 10) || machine.memory),
-  );
-  const kernelPath = `/wisp/${machine.kernel}`;
+  state.mode = mode;
+  READY = entry ? entry.ready : [`wisp:${arch}>`];
+  showMachine(arch, machine, mode);
+  // A display mode's snapshots are taken with the display's memory size; ?mem= is the serial shell's.
+  const memoryMb = entry
+    ? display.memory
+    : Math.min(machine.maxMemory, Math.max(16, parseInt(params.get("mem"), 10) || machine.memory));
+  const kernelName = entry ? display.kernel : machine.kernel;
+  const kernelPath = `/wisp/${kernelName}`;
   const firmware = Object.keys(machine.files);
+  const disk = entry && display.disk ? display.disk : null;
 
-  setStatus(`Downloading QEMU, ${firmware.length ? "the firmware, " : ""}and the wisp kernel...`);
-  // The snapshot: the machine saved at wisp's first prompt by a native QEMU built from the same
-  // tree (web/scripts/make-snapshot.py), with the console transcript up to there. Optional: without
-  // it (or with ?cold) the page boots from the firmware.
-  const snapName = `${machine.snapshot}-${memoryMb}m`;
+  let screen = null;
+  if (entry) {
+    document.body.classList.add("with-display");
+    document.getElementById("screen-wrap").hidden = false;
+    const canvas = document.getElementById("screen");
+    screen = displayClient(canvas);
+    document.getElementById("capture").addEventListener("click", () => screen.captureMouse());
+    canvas.focus();
+  } else {
+    term.focus();
+  }
+
+  setStatus(
+    `Downloading QEMU, ${firmware.length ? "the firmware, " : ""}the wisp kernel` +
+      `${disk ? " and the games disk" : ""}...`,
+  );
+  // The snapshot: the machine saved at wisp's first prompt (in Doom mode at fbDOOM's title screen)
+  // by a native QEMU built from the same tree (web/scripts/make-snapshot.py), with the console
+  // transcript up to there. Optional: without it (or with ?cold) the page boots from the firmware.
+  const snapName = `${(entry || machine).snapshot}-${memoryMb}m`;
   const optional = (url) =>
     fetch(url)
       .then((r) => (r.ok ? r.arrayBuffer().then((b) => new Uint8Array(b)) : null))
       .catch(() => null);
-  const [factory, kernel, snapState, snapLog, ...firmwareBytes] = await Promise.all([
+  const [factory, kernel, diskBytes, snapState, snapLog, ...firmwareBytes] = await Promise.all([
     import(`./${machine.qemu}.js`).then((m) => m.default),
-    fetchBytes(machine.kernel, "wisp kernel"),
+    fetchBytes(kernelName, "wisp kernel"),
+    disk ? fetchBytes(disk.file, "games disk") : null,
     params.has("cold") ? null : optional(`${snapName}.state`),
     params.has("cold") ? null : optional(`${snapName}.log`),
     ...firmware.map((name) => fetchBytes(name, name)),
@@ -270,6 +510,7 @@ async function main() {
   const withArch = (query) => {
     const q = new URLSearchParams(query);
     if (arch !== "sparc32") q.set("arch", arch);
+    if (mode !== "serial") q.set("mode", mode);
     const text = q.toString();
     return location.pathname + (text ? `?${text}` : "");
   };
@@ -283,18 +524,33 @@ async function main() {
   mark("loaded");
 
   // Keep in step with machine_args() in web/scripts/make-snapshot.py: a snapshot only loads into
-  // the machine it was taken on.
-  const args = [
-    ...machine.args,
-    "-m", String(memoryMb),
-    "-nodefaults",
-    "-display", "none",
-    "-monitor", "none",
-    "-chardev", `pipe,id=console,path=${DEVICE}`,
-    "-serial", "chardev:console",
-    "-kernel", kernelPath,
-    "-append", machine.append,
-  ];
+  // the machine it was taken on. (Its display modes run there with -display none: the display
+  // backend has no migration state.)
+  const args = entry
+    ? [
+        ...machine.args,
+        ...display.args,
+        "-m", String(memoryMb),
+        "-nodefaults",
+        "-display", "emscripten",
+        "-monitor", "none",
+        "-chardev", `pipe,id=console,path=${DEVICE}`,
+        "-serial", "chardev:console",
+        ...(disk ? ["-drive", `file=/disk/${disk.file},format=raw,${disk.drive}`] : []),
+        "-kernel", kernelPath,
+        "-append", entry.append,
+      ]
+    : [
+        ...machine.args,
+        "-m", String(memoryMb),
+        "-nodefaults",
+        "-display", "none",
+        "-monitor", "none",
+        "-chardev", `pipe,id=console,path=${DEVICE}`,
+        "-serial", "chardev:console",
+        "-kernel", kernelPath,
+        "-append", machine.append,
+      ];
   if (resume) {
     args.push("-incoming", "file:/snap/state");
     term.write(snapLog);
@@ -316,6 +572,8 @@ async function main() {
 
   await factory({
     arguments: args,
+    // ui/emscripten.c calls wshDisplay.attach() on this thread (display modes only)
+    wshDisplay: screen,
     print: (text) => console.log("qemu:", text),
     printErr: (text) => {
       console.warn("qemu:", text);
@@ -330,6 +588,10 @@ async function main() {
         module.FS.mkdir("/wisp");
         firmware.forEach((name, i) => module.FS.writeFile(machine.files[name], firmwareBytes[i]));
         module.FS.writeFile(kernelPath, kernel);
+        if (disk) {
+          module.FS.mkdir("/disk");
+          module.FS.writeFile(`/disk/${disk.file}`, diskBytes);
+        }
         serial.install(module);
         if (resume) {
           module.FS.mkdir("/snap");
@@ -337,8 +599,9 @@ async function main() {
           watchIncoming(module.FS, () => {
             mark("restored");
             // Ask the shell for a fresh prompt: it is waiting in read() at the one in the
-            // transcript. The prompt it prints marks the machine as running.
-            serial.send("\r");
+            // transcript. The prompt it prints marks the machine as running. In Doom mode no
+            // shell reads the console: fbDOOM's next fps line does that.
+            if (mode !== "doom") serial.send("\r");
           });
         }
       },

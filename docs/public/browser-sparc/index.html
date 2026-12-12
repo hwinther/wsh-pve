@@ -6,7 +6,7 @@
     <title>Browser SPARC</title>
     <meta
       name="description"
-      content="A SPARCstation 5 emulated in the browser, and a sun4u, a PC and an Arm virt machine: QEMU built for WebAssembly and wisp's Linux shell on the serial console."
+      content="A SPARCstation 5 emulated in the browser, and a sun4u, a PC and an Arm virt machine: QEMU built for WebAssembly and wisp's Linux shell on the serial console, and on a canvas with the framebuffer and Doom."
     />
     <link rel="icon" href="../favicon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="xterm.css" />
@@ -88,21 +88,24 @@
         opacity: 0.5;
         cursor: default;
       }
-      nav#arches {
+      nav#arches,
+      nav#modes {
         display: flex;
         flex-wrap: wrap;
         gap: 6px;
         margin: 12px 0 0;
         font-size: 0.9rem;
       }
-      nav#arches a {
+      nav#arches a,
+      nav#modes a {
         padding: 3px 10px;
         border: 1px solid var(--border);
         border-radius: 999px;
         background: var(--panel);
         text-decoration: none;
       }
-      nav#arches a[aria-current="page"] {
+      nav#arches a[aria-current="page"],
+      nav#modes a[aria-current="page"] {
         background: var(--accent);
         border-color: var(--accent);
         color: var(--panel);
@@ -111,6 +114,43 @@
         margin: 8px 0 0;
         font-size: 0.9rem;
         min-height: 1.5em;
+      }
+      body.with-display main {
+        max-width: 1520px;
+      }
+      .views {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 12px;
+        align-items: flex-start;
+      }
+      .screen-wrap {
+        background: #000;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 8px;
+        max-width: 100%;
+      }
+      #screen {
+        display: block;
+        width: 640px;
+        max-width: 100%;
+        height: auto;
+        image-rendering: pixelated;
+        background: #000;
+        outline: none;
+        cursor: default;
+      }
+      #screen:focus {
+        box-shadow: 0 0 0 2px var(--accent);
+      }
+      .screen-bar {
+        display: flex;
+        gap: 12px;
+        align-items: center;
+        margin-top: 6px;
+        font-size: 0.85rem;
+        color: #9198a1;
       }
       .term-wrap {
         background: var(--term-bg);
@@ -148,18 +188,36 @@
         <a data-arch="x86_64" href="?arch=x86_64">PC (x86_64)</a>
         <a data-arch="aarch64" href="?arch=aarch64">Arm virt (aarch64)</a>
       </nav>
+      <nav id="modes" aria-label="Mode" hidden></nav>
       <p id="machine"></p>
       <div class="bar">
         <span id="status" role="status" aria-live="polite">Starting...</span>
         <a id="mode" href="?cold">Boot from the firmware instead (minutes)</a>
         <button id="restart" type="button" disabled>Restart</button>
       </div>
-      <div class="term-wrap"><div id="terminal"></div></div>
+      <div class="views">
+        <div class="screen-wrap" id="screen-wrap" hidden>
+          <canvas id="screen" width="640" height="480" tabindex="0" aria-label="The machine's screen: click it to type on the machine's keyboard"></canvas>
+          <div class="screen-bar">
+            <span>Click the screen to type on the machine's keyboard.</span>
+            <button id="capture" type="button">Capture the mouse</button>
+          </div>
+        </div>
+        <div class="term-wrap"><div id="terminal"></div></div>
+      </div>
       <p class="help">
         Try <code>help</code>, <code>info</code>, <code>bench</code>, <code>mandel</code> and
         <code>banner</code>; <code>poweroff</code> stops the machine. The emulated CPU runs in QEMU's
         interpreter compiled to WebAssembly, roughly 100 times slower than QEMU on a PC, so
         <code>bench</code> takes about 40 seconds on each of the machines.
+      </p>
+      <p class="help">
+        The SS-5, the Sun Ultra and the PC also have a screen: <em>Framebuffer</em> boots wisp's
+        framebuffer kernel with a second shell on the screen (try <code>fbtest</code>,
+        <code>mandel fb</code> or <code>keytest</code> at either prompt), and <em>Doom</em> on the Sun
+        Ultra and the PC starts fbDOOM with Freedoom (arrows, Ctrl to fire, Space to open, Esc for
+        the menu, <code>`</code> for the frame counter, Backspace quits to the shell). Esc also
+        releases a captured mouse.
       </p>
     </main>
     <script src="xterm.js"></script>

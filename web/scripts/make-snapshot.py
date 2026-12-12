@@ -2,7 +2,7 @@
 """Boots wisp's shell on a native QEMU and saves the machine at the first prompt as a migration
 stream, for the Browser SPARC page to start from (`-incoming file:...`) instead of booting.
 
-    make-snapshot.py <machines.json> <arch> <qemu dir> <files dir> <out dir> [memory MB]
+    make-snapshot.py <machines.json> <arch>[/<mode>|/all] <qemu dir> <files dir> <out dir> [memory MB]
 
 <machines.json> is the page's machine table (docs/public/browser-sparc/machines.json), <arch> one
 of its keys. The native QEMU (<qemu dir>/<qemu>) must be built from the same tree as the
@@ -12,6 +12,15 @@ the kernel are loaded again before the incoming migration replaces the RAM. <fil
 page's files by their page names (firmware, kernel); they are linked to those paths. Writes
 <out dir>/<snapshot>-<memory>m.state (the stream) and <snapshot>-<memory>m.log (the console
 transcript up to the prompt, which the page shows in the terminal before it resumes).
+
+Modes: without one, the serial shell (the machine's own options and kernel). A machine with a
+"display" in the table has display modes as well (its "modes": "fb", wisp's framebuffer kernel
+at its shells, "doom", fbDOOM at its title screen), each with the display's devices, kernel,
+data disk and kernel command line and a snapshot of its own; `<arch>/<mode>` makes one of them,
+`<arch>/all` the serial one and every display mode. The snapshot is taken once the console shows
+the mode's first "ready" string (the prompt; fbDOOM's 70th frame). The display devices run with
+-display none here and -display emscripten in the page: the display backend has no migration
+state, the devices do.
 Standard library only.
 """
 import json
@@ -37,36 +46,90 @@ def prompt(arch):
     return f"wisp:{arch}>"
 
 
-def kernel_path(machine):
-    return "/wisp/" + machine["kernel"]
+SERIAL = "serial"
 
 
-def machine_args(machine, memory=None):
-    """The page's QEMU options for one machine, less the console's -chardev (the page's is a pipe,
-    these scripts use a socket). Keep in step with docs/public/browser-sparc/browser-sparc.js."""
+def modes(machine):
+    """The machine's modes: the serial shell, then its display modes (if it has a display)."""
+    return [SERIAL, *machine.get("display", {}).get("modes", {})]
+
+
+def display_mode(machine, mode):
+    """(display, mode entry) for a display mode; (None, None) for the serial shell."""
+    if mode in (None, SERIAL):
+        return None, None
+    display = machine["display"]
+    return display, display["modes"][mode]
+
+
+def ready(arch, machine, mode=None):
+    """What the console shows when the machine is ready to be saved: the prompt, or the mode's first
+    "ready" string."""
+    _display, entry = display_mode(machine, mode)
+    return entry["ready"][0] if entry else prompt(arch)
+
+
+def kernel_path(machine, mode=None):
+    display, _entry = display_mode(machine, mode)
+    return "/wisp/" + (display or machine)["kernel"]
+
+
+def disk_path(display):
+    return "/disk/" + display["disk"]["file"]
+
+
+def memory_of(machine, mode=None, memory=None):
+    """-m: the display's own for a display mode (its snapshots are taken with it), else the given
+    or the machine's default."""
+    display, _entry = display_mode(machine, mode)
+    if display:
+        return display["memory"]
+    return memory or machine["memory"]
+
+
+def machine_args(machine, memory=None, mode=None):
+    """The page's QEMU options for one machine and mode, less the console's -chardev (the page's
+    is a pipe, these scripts use a socket) and with -display none (the page's is emscripten). Keep
+    in step with docs/public/browser-sparc/browser-sparc.js."""
+    display, entry = display_mode(machine, mode)
+    if not display:
+        return [
+            *machine["args"], "-m", str(memory or machine["memory"]), "-nodefaults",
+            "-display", "none", "-monitor", "none", "-serial", "chardev:console",
+            "-kernel", kernel_path(machine), "-append", machine["append"],
+        ]
+    disk = []
+    if entry.get("disk", True) and display.get("disk"):
+        disk = ["-drive", f"file={disk_path(display)},format=raw,{display['disk']['drive']}"]
     return [
-        *machine["args"], "-m", str(memory or machine["memory"]), "-nodefaults",
-        "-display", "none", "-monitor", "none", "-serial", "chardev:console",
-        "-kernel", kernel_path(machine), "-append", machine["append"],
+        *machine["args"], *display["args"], "-m", str(display["memory"]), "-nodefaults",
+        "-display", "none", "-monitor", "none", "-serial", "chardev:console", *disk,
+        "-kernel", kernel_path(machine, mode), "-append", entry["append"],
     ]
 
 
-def page_files(machine):
-    """{page file name: path in the page's file system} for the firmware and the kernel."""
-    return {**machine["files"], machine["kernel"]: kernel_path(machine)}
+def page_files(machine, mode=None):
+    """{page file name: path in the page's file system} for the firmware, the kernel and, in a
+    display mode, the data disk."""
+    display, entry = display_mode(machine, mode)
+    files = {**machine["files"], (display or machine)["kernel"]: kernel_path(machine, mode)}
+    if display and entry.get("disk", True) and display.get("disk"):
+        files[display["disk"]["file"]] = disk_path(display)
+    return files
 
 
-def link_files(machine, files_dir):
+def link_files(machine, files_dir, mode=None):
     """The page's paths as symlinks to <files dir>, where they are missing (this runs in a build
     container)."""
-    for name, path in page_files(machine).items():
+    for name, path in page_files(machine, mode).items():
         if not os.path.exists(path):
             os.makedirs(os.path.dirname(path), exist_ok=True)
             os.symlink(os.path.abspath(os.path.join(files_dir, name)), path)
 
 
-def snapshot_name(machine, memory=None):
-    return f"{machine['snapshot']}-{memory or machine['memory']}m"
+def snapshot_name(machine, memory=None, mode=None):
+    _display, entry = display_mode(machine, mode)
+    return f"{(entry or machine)['snapshot']}-{memory_of(machine, mode, memory)}m"
 
 
 def connect(path, deadline):
@@ -103,17 +166,26 @@ class Qmp:
 
 
 def main():
-    machines_json, arch, qemu_dir, files_dir, out = sys.argv[1:6]
+    machines_json, spec, qemu_dir, files_dir, out = sys.argv[1:6]
+    arch, _sep, mode = spec.partition("/")
     machine = load_machines(machines_json)[arch]
-    memory = int(sys.argv[6]) if len(sys.argv) > 6 else machine["memory"]
+    memory = int(sys.argv[6]) if len(sys.argv) > 6 else None
+    for m in (modes(machine) if mode == "all" else [mode or SERIAL]):
+        snapshot(arch, machine, m, qemu_dir, files_dir, out, memory)
+
+
+def snapshot(arch, machine, mode, qemu_dir, files_dir, out, memory=None):
+    """Boots one machine in one mode and saves it once the console is ready."""
+    memory = memory_of(machine, mode, memory)
     os.makedirs(out, exist_ok=True)
-    name = snapshot_name(machine, memory)
+    name = snapshot_name(machine, memory, mode)
+    want = ready(arch, machine, mode)
     root = tempfile.mkdtemp(prefix="wsh-snap-")
     try:
-        link_files(machine, files_dir)
+        link_files(machine, files_dir, mode)
         con = os.path.join(root, "console.sock")
         qmp_path = os.path.join(root, "qmp.sock")
-        args = [os.path.join(qemu_dir, machine["qemu"])] + machine_args(machine, memory) + [
+        args = [os.path.join(qemu_dir, machine["qemu"])] + machine_args(machine, memory, mode) + [
             "-chardev", f"socket,id=console,path={con},server=on,wait=on",
             "-qmp", f"unix:{qmp_path},server=on,wait=off",
         ]
@@ -121,15 +193,17 @@ def main():
         deadline = time.monotonic() + 30
         s = connect(con, deadline)
         transcript = b""
-        s.settimeout(120)
+        s.settimeout(300)
         start = time.monotonic()
-        while prompt(arch) not in ANSI.sub("", transcript[-300:].decode("utf-8", "replace")):
+        while want not in ANSI.sub("", transcript[-300:].decode("utf-8", "replace")):
             data = s.recv(65536)
             if not data:
                 raise RuntimeError("console closed before the prompt")
             transcript += data
-        print(f"{arch}: prompt after {time.monotonic() - start:.1f} s", file=sys.stderr)
-        time.sleep(0.5)  # let the guest settle in its read()
+        print(f"{arch} {mode}: {want!r} after {time.monotonic() - start:.1f} s", file=sys.stderr)
+        # let the guest settle in its read() (in a display mode, the framebuffer shell's prompt or
+        # fbDOOM's next frames as well)
+        time.sleep(0.5 if mode == SERIAL else 3)
         q = Qmp(connect(qmp_path, time.monotonic() + 10))
         # Migrated while running (QEMU stops it for the last pass): a machine stopped first would
         # arrive paused, since the run state travels with the stream.
