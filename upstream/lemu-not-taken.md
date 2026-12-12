@@ -1,0 +1,82 @@
+# LEMU: what wsh-pve has not taken (yet)
+
+A catalogue of what [tenox7/lemu](https://github.com/tenox7/lemu) has and wsh-pve does not carry, kept so that
+later work (PowerPC, PA-RISC, more x86 retro hardware) can start from it. Compared against tenox7/lemu master
+`bdada69621` on 2026-12-12. Patch-level mapping of what *is* shared lives in [lemu-port.md](lemu-port.md); its
+section "In LEMU, not in wsh-pve" covers the SPARC side in detail and is not repeated here.
+
+LEMU code stays out of QEMU: nothing here is to be proposed upstream (see [README.md](README.md)).
+
+## What adding a new architecture means in wsh-pve
+
+pve-qemu builds only `x86_64-softmmu,aarch64-softmmu,sparc-softmmu,sparc64-softmmu`. Running any machine below
+needs, on top of LEMU's device and machine code:
+
+- the target added to pve-qemu's `target-list` and its firmware packaged (`debian/rules`);
+- qemu-server: the `arch` value, a machine/profile table (like `$SPARC64_PROFILE`), allowed `vga`, NIC, disk and
+  firmware options, cfg2cmd tests;
+- pve-manager: the arch in the create wizard and the matching hardware lists;
+- e2e (Playwright `showcmd`/`qemuAccepts`) and, for anything we promise, a lab install target.
+
+## Machines in LEMU, by architecture
+
+| Architecture (QEMU target) | Machines in LEMU | Guests LEMU runs |
+|---|---|---|
+| PowerPC 32-bit (`ppc`) | IBM 40P (7020-40P, PReP, 601/604) | AIX 4.1.5, 4.3.3, 5.1; Windows NT 3.51, 4.0; OS/2 Warp (PPC); Solaris 2.5.1 (PPC) |
+| | IBM RS/6000 7006-41T (601) | AIX 3.2.5 |
+| | Be Inc. BeBox (2× 603e) | BeOS 1.1d7 to R5 |
+| | AmigaOne (7457 G4) | AmigaOS 4.0 |
+| | Genesi/bPlan Pegasos II (7457 G4) | MorphOS 3.21, AmigaOS 4.1 FE U1 |
+| | ACube Sam440ep (440EP) | AmigaOS 4.1 |
+| | Apple Power Mac G4 (`mac99`) | Power MachTen 4.1.4 |
+| PowerPC 64-bit (`ppc64`) | IBM pSeries (POWER7 to POWER9) | AIX 5.3 to 7.3 |
+| PA-RISC (`hppa`) | HP B160L (PA-7300LC, 4 CPUs), C3700 and A400 (PA-8700, 64-bit), 9000/715 (PA-7100LC) | HP-UX 9.05 to 11i v3 |
+| Itanium (`ia64`, LEMU's import of syunnPC's qemu-system-ia64) | HP i2000, Integrity rx2660, `itanium2-vpc` | AIX 5.1, HP-UX 11.20/11i v3, OpenVMS 8.4, Windows Server 2003/2008 |
+| MIPS (`mips64el`) | Siemens Nixdorf RM200/RM300, MIPS Magnum (Jazz) | Windows NT 3.1 to 4.0 (also SMP), SINIX-N 5.45 |
+| Alpha (`alpha`) | DEC Jensen (DECpc AXP 150) | Windows NT 3.1 to 4.0, OpenVMS AXP 1.5-1H1 |
+| 68k (`m68k`) | Apple Quadra 800, HP 9000/370, NeXT Computer/cube/station (68030/68040) | A/UX 3.1.1, MachTen 2.3, HP-UX 9.10, NeXTSTEP 0.8 to 3.3, OPENSTEP 4.0/4.2 |
+| x86 (`i386`/`x86_64`), machines we lack | 486 PC AT (ISA), IBM PC XT (5160, `xt-hdc`) | 386/ix, INTERACTIVE UNIX, SCO XENIX, PC/IX; plus NT 3.x, AIX PS/2, Dell UNIX, DG/UX, SINIX-Z, UnixWare on the PCI PC |
+| SPARC | sun4v-ldom (up to 64 CPUs, Solaris 10) | see lemu-port.md; its OpenBIOS patch 0043 is carried, the machine is not |
+
+Open PRs adding machines (not merged on 2026-12-12): #24 Acorn, #25 Apple Lisa, #26 OS/2 PPC beta kit, #27 more
+43P PReP models, #12 Jazz R3000.
+
+## PowerPC notes, for when we get there
+
+- Most PowerPC display work in LEMU is claunia's: the `radeon` device with R100/R200 3D and TCL for AmigaOne,
+  Pegasos II and Sam440ep (#6, merged), and #23 (open), which makes `radeon` one device for 15 R100/R200 chips
+  and puts a Rage 128 on `mac99` in a UniNorth AGP slot (Mac OS 9 to 10.4). The Mac ATI ROMs it uses are not in
+  git.
+- PReP 40P display work: S3 Trio (`s3_vga.c`, Ørjan Malde), Weitek P9100, `s3-trio64`; #31 (open) improves the
+  S3 864 for NT 3.50.
+- BeBox: Cirrus fixes from claunia (#3, merged), some behind properties.
+- The firmware for each machine (OpenFirmware/SLOF variants, PReP and BeBox ROMs, AmigaOne U-Boot) needs checking
+  for licence and packaging before anything is offered in PVE.
+
+## x86 retro hardware in LEMU we don't offer
+
+All on master; each would need a qemu-server device or `vga` value.
+
+| Kind | Devices | Note |
+|---|---|---|
+| Display | `s3-trio64` (PCI), ISA `s3-928`, ISA `et3000`, `laserview`, `nvidia-quadro2` (`-vga quadro2`, from the IA-64 import) | S3 cards need a video BIOS romfile; the S3 928 BIOS comes from 86Box. Quadro2 with Win9x drivers is untested |
+| Audio | `cs4281` (PCI) | has Win9x drivers |
+| Network | `3c905c`, `via-rhine`, ISA `wd8003`; pcnet `fast` mode (Am79C971) | common DOS/Win9x drivers |
+| Storage | ISA `aha154x` (needs the Adaptec BIOS ROM), `xt-hdc` | |
+| Machine | `pc-i440bx` with AGP and GART and `-vga radeon` | only with #23 (open), which ships its own SeaBIOS build |
+| CD | track lists and raw sectors (AaruFormat, #7) | READ CD returns audio sectors, but there is no analogue CD audio |
+
+Small x86 fixes (APIC after reset, PS/2 mouse, Cirrus, cs4231a DMA) are being taken separately; once that lands
+they belong in lemu-port.md, not here.
+
+## SPARC items waiting on LEMU merges
+
+In order: #29 (pcnet, escc and scsi-disk Sun quirks) → #30 (sun4m cg14 + SX, cg6, a DBRI that plays, `sun-hme-sbus`;
+it replaces our DBRI wsh/0057, 0066-0067) → #35 (our SS-600MP series) → #23. Take #29 and #30 together, not in
+parts. Details in lemu-port.md.
+
+## Elsewhere
+
+- MW0MWZ/UltraViolet (source of the Rage Pro) also models an FFB (Creator3D) and an EBus CS4231 for sun4u: a
+  possible future source for sun4u audio and Creator3D. Not in LEMU.
+- jadenekotenshi/qemu branch `cs4231-audio`: CS4231 ADPCM and companded capture (`608ef3fb6f`), left out of LEMU #22.

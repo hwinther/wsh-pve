@@ -509,7 +509,7 @@ test.describe('web UI: the ATI Rage Pro', () => {
     await editor.getByRole('button', { name: 'OK' }).click()
     await expect(editor).toBeHidden()
 
-    expect(await vmConfFile(vmid)).toMatch(/^vga: ati$/m)
+    expect(await vmConfFile(vmid)).toMatch(/^vga: ati,mesa=0$/m)
     expect(await showcmd(vmid)).toContain("-machine 'accel=tcg,type=sun4u+pve0,sun-keyboard=on'")
   })
 
