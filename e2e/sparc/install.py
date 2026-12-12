@@ -3,7 +3,7 @@
     lab.py install sol26-ss5 --vmid 120 [--storage local] [--media-storage local] [--bridge vmbr0]
         [--name NAME] [--root-password PW] [--user NAME [--user-password PW]] [--hostname H] [--ip A]
         [--disk-size 3G|9G] [--data-disk GIB [--data-mount /data|/usr/local]]
-        [--post-install BUNDLE [--local-env]] [--packages PKG[,PKG...]] [--vga cg3|tcx [--dbus-display]]
+        [--post-install BUNDLE [--local-env]] [--packages PKG[,PKG...]] [--vga cg3|tcx|ati [--dbus-display]]
         [--check [--export DIR]] [--template] [--keep-on-failure] [--allow-untested-media] [--timeout S] [--out DIR]
     lab.py boot-test sol26-ss5 --disk /mnt/os/disks/install-sol26-ss5.raw --vmid 121 [--keep] [--out DIR]
     lab.py targets [--json]
@@ -323,7 +323,8 @@ def package_choice(t, a):
     if getattr(a, "packages", None) is not None and not names:
         sys.exit("--packages: name one package or more (PKG[,PKG...])")
     vga = getattr(a, "vga", None)
-    if not names and vga != "tcx":
+    # tcx always brings packages; ati where the install lacks the m64 X module (Solaris 8's End User)
+    if not names and vga != "tcx" and not (vga in VGA_PACKAGES and (t.get("os_packages") or {}).get(vga)):
         return []
     op = t.get("os_packages")
     if not op:
@@ -333,8 +334,9 @@ def package_choice(t, a):
     bad = [n for n in names if not PACKAGE.fullmatch(n)]
     if bad:
         sys.exit(f"--packages {','.join(bad)}: not a package directory name ({PACKAGE.pattern})")
-    if vga == "tcx":
-        names += op["tcx"]  # the TCX's kernel driver and X server (solaris-tcx-packages.py)
+    if vga in VGA_PACKAGES:
+        # tcx: the TCX's kernel driver and X server (solaris-tcx-packages.py); ati: the m64's X module
+        names += op.get(vga, [])
     names = list(dict.fromkeys(names))
     if len(names) > MAX_PACKAGES:
         sys.exit(f"--packages: at most {MAX_PACKAGES} packages")
@@ -349,6 +351,8 @@ def check_vga(t, a):
         sys.exit("--dbus-display: only with --vga (the D-Bus display shows the framebuffer)")
     if not vga:
         return
+    if vga == "ati" and getattr(a, "dbus_display", False):
+        sys.exit("--dbus-display: not with --vga ati (the D-Bus display wasn't tested on sun4u)")
     tested = t.get("vga_after") or []
     if vga not in tested:
         others = ", ".join(n for n, x in targets.TARGETS.items() if vga in (x.get("vga_after") or []))
@@ -399,7 +403,8 @@ def check_post_install(a):
 # per-platform suffix like SUNWtcx.m); typed on the console, so nothing else
 PACKAGE = re.compile(r"[A-Za-z][A-Za-z0-9+-]{0,8}(\.[A-Za-z0-9]{1,4})?")
 MAX_PACKAGES = 32
-VGA_CHOICES = ("cg3", "tcx")  # --vga
+VGA_CHOICES = ("cg3", "tcx", "ati")  # --vga: sparc32's cg3 and TCX, sun4u's ATI Rage Pro
+VGA_PACKAGES = ("tcx", "ati")  # --vga types whose packages come from the target's os_packages[<vga>]
 
 DEFAULT_IP, DEFAULT_NETMASK = "10.0.2.15", "255.255.255.0"
 DOMAIN = re.compile(r"(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?", re.I)
@@ -1077,11 +1082,20 @@ class MediaPackages:
             job.log(f"packages {','.join(job.packages)}: {volid} in {med['drive']}")
             save_config(a.vmid, a.out)
             v = {"ROOT_PASSWORD": job.root_password, "PKGS": " ".join(job.packages), "PRODUCT": op["product"],
-                 "CD": f"c0t{med['drive'][4:]}d0"}
+                 "CD": solaris_cd(med["drive"])}
             job.phase("packages", "solaris-packages.py", v, op["timeout"])
         finally:
             lab.pve_set_medium(a.vmid, med["drive"], "none")
             job.log(f"packages: {med['drive']} emptied again")
+
+
+def solaris_cd(drive):
+    """What Solaris calls the CD-ROM in a PVE drive: scsi6 (sun4m's ESP target 6) c0t6d0, ide2 (sun4u's
+    secondary master) c0t2d0."""
+    m = re.fullmatch(r"(?:scsi|ide)(\d)", drive)
+    if not m:
+        raise ValueError(f"no Solaris name for a CD-ROM in {drive}")
+    return f"c0t{m[1]}d0"
 
 
 def media_package_checks(job):
@@ -1101,12 +1115,12 @@ FRAMEBUFFER_TIMEOUT = 2400  # the reconfigure boot, dtlogin, the shutdown
 
 
 class Framebuffer:
-    """--vga cg3|tcx: the install and the first boots run on ttya (`vga: serial0`: the installers are
-    driven there), then one boot on ttya (scenarios/solaris-framebuffer.py STEP=prepare: a temporary
-    root login on ttya, /reconfigure), the VM's display switched (`qm set --vga`; with --dbus-display
-    `display=dbus` and the CS4231's sound to the D-Bus client), and the reconfigure boot with the
-    console on the framebuffer (STEP=boot): /dev/fb (made by hand where the boot doesn't), dtlogin
-    up, the temporary login removed, `init 5`."""
+    """--vga cg3|tcx|ati: the install and the first boots run on ttya (`vga: serial0`: the installers
+    are driven there), then one boot on ttya (scenarios/solaris-framebuffer.py STEP=prepare: a
+    temporary root login on ttya, /reconfigure), the VM's display switched (`qm set --vga`; with
+    --dbus-display `display=dbus` and the CS4231's sound to the D-Bus client; ati: qemu-server adds the
+    Sun keyboard and mouse), and the reconfigure boot with the console on the framebuffer (STEP=boot):
+    /dev/fb (made by hand where the boot doesn't), dtlogin up, the temporary login removed, `init 5`."""
 
     def run(self, job):
         a, t = job.a, job.target
@@ -1436,7 +1450,8 @@ def cmd_targets(a):
             if t.get("os_packages"):
                 print(f"{'':20} --packages PKG[,PKG...] (from {t['os_packages']['product']} on its install CD)")
             if t.get("vga_after"):
-                print(f"{'':20} --vga {' | '.join(t['vga_after'])} [--dbus-display] (after the serial install)")
+                dbus = "" if "ati" in t["vga_after"] else " [--dbus-display]"
+                print(f"{'':20} --vga {' | '.join(t['vga_after'])}{dbus} (after the serial install)")
         else:
             print(f"{'':20} blocked: {t['blocked']}")
     print(f"\nlogin of an installed target: root / {targets.DEFAULT_ROOT_PASSWORD} unless --root-password"
@@ -1541,12 +1556,13 @@ def add_commands(sub):
                    help="with --post-install: /usr/local/bin and sbin on PATH (/etc/profile, the user's .profile), "
                         "MANPATH, and bash as --user's login shell (root keeps /sbin/sh)")
     i.add_argument("--packages", metavar="PKG[,PKG...]",
-                   help="Solaris 2.6 and 7: after the first boot, add these packages from the target's own install CD"
-                        " (Solaris_2.x/Product) onto their own BASEDIR, e.g. SUNWaudmo,SUNWxwoft; --check verifies"
-                        " them with pkginfo and pkgchk")
+                   help="Solaris 2.6 and 7 on sun4m, 8 on sun4u: after the first boot, add these packages from the"
+                        " target's own install CD (Solaris_2.x/Product, Solaris_8/Product) onto their own BASEDIR, e.g."
+                        " SUNWaudmo,SUNWxwoft; --check verifies them with pkginfo and pkgchk")
     i.add_argument("--vga", choices=VGA_CHOICES,
-                   help="Solaris 2.6 and 7: install on the serial console, then switch the VM to this"
-                        " framebuffer with a reconfigure boot, /dev/fb and dtlogin (tcx adds its packages from the CD)")
+                   help="Solaris 2.6 and 7 on sun4m (cg3, tcx), 8 on sun4u (ati): install on the serial console,"
+                        " then switch the VM to this framebuffer with a reconfigure boot, /dev/fb and dtlogin (tcx and,"
+                        " on Solaris 8, ati add their packages from the CD)")
     i.add_argument("--dbus-display", action="store_true",
                    help="with --vga: vga <type>,display=dbus (on the SS-5 also audio0 device=cs4231,driver=dbus)")
     i.add_argument("--check", action="store_true", help="boot once more, log in and check the marker")

@@ -76,12 +76,14 @@ TARGETS: per target
   matrix_needs  "apt_cache": `pve_matrix.py install` installs it only with an apt cache (--apt-cache /
              WSH_LAB_APT_CACHE), which it hands the guest as --apt-proxy through a pinhole on its
              node's vmbr0; without one it skips it as it would a matrix_skip target
-  os_packages  {medium, product, tcx, timeout}: `lab.py install --packages` adds packages from the
-             target's own install CD (`medium`, back in its drive for one boot after the first boot)
-             out of `product` (the package directory on its slice 0) with scenarios/solaris-packages.py;
-             `tcx`: the packages --vga tcx adds that way. Only where it was tested
+  os_packages  {medium, product, tcx, ati, timeout}: `lab.py install --packages` adds packages from
+             the target's own install CD (`medium`, back in its drive for one boot after the first boot)
+             out of `product` (the package directory on its slice 0: Solaris_2.x/Product, or
+             Solaris_8/Product on Solaris 8's Software 1 of 2) with scenarios/solaris-packages.py;
+             `tcx`, `ati`: the packages --vga tcx / --vga ati adds that way. Only where it was tested
   vga_after  the framebuffers `lab.py install --vga` was tested with: installed on ttya as always,
-             then switched with a reconfigure boot (scenarios/solaris-framebuffer.py)
+             then switched with a reconfigure boot (scenarios/solaris-framebuffer.py): cg3 and tcx on
+             sparc32, ati (the ATI Rage Pro, with qemu-server's Sun keyboard and mouse) on sparc64
 """
 
 import re
@@ -467,6 +469,12 @@ SUN4U_SOLARIS = {"arch": "sparc64", "machine": "sun4u", "bios": "openbios-sparc6
 SOL26_PACKAGES = {"medium": "solaris_2.6_598_sparc.iso", "product": "Solaris_2.6/Product",
                   "tcx": ["SUNWtcx.m", "SUNWtcxow", "SUNWtcxu"], "timeout": 2400}
 SOL7_PACKAGES = {**SOL26_PACKAGES, "medium": "Sol7.399InstallationSparc.iso", "product": "Solaris_2.7/Product"}
+# Solaris 8 on sun4u: Software 1 of 2 (the End User install's second medium) has the packages; the
+# End User install has the m64's kernel driver (SUNWm64, SUNWm64x) but not its X module, which
+# --vga ati adds (without it Xsun stops: "The loadable module for the display device SUNWm64 is not
+# installed"; submodules/SPARC.md, "The ATI Rage Pro in qemu-server")
+SOL8_SUN4U_PACKAGES = {"medium": "Sol8.0202.Sparc-Software_1of2.iso", "product": "Solaris_8/Product",
+                       "ati": ["SUNWm64w", "SUNWm64cf"], "timeout": 2400}
 
 SOLARIS_SCRIPTED = {
     "method": "scripted",
@@ -1179,6 +1187,10 @@ TARGETS = {
         "device": "c0t0d0",
         "media": [{"name": "Sol8.0202.Sparc.iso", "drive": "ide2"},
                   {"name": "Sol8.0202.Sparc-Software_1of2.iso", "drive": "ide2", "at": "scenario"}],
+        # --vga ati: the m64 X packages from Software 1 of 2 (back in ide2 for one boot), then the
+        # reconfigure boot to dtlogin on the Rage Pro (README.md, "A framebuffer after the install")
+        "os_packages": SOL8_SUN4U_PACKAGES,
+        "vga_after": ["ati"],
         "boot": "ide0",
         "hostname": "sol8-sun4u",
         "nic": "hme0",
@@ -1778,13 +1790,18 @@ def problems():
         op = t.get("os_packages")
         solaris = t.get("firstboot", {}).get("scenario") == "solaris-firstboot.py"
         if op and (not solaris or op.get("medium") not in {m["name"] for m in t.get("media", [])}
-                   or not re.fullmatch(r"Solaris_2\.\d/Product", op.get("product", ""))):
-            out.append(f"{name}: os_packages: a Solaris target's own medium and its Solaris_2.x/Product")
+                   or not re.fullmatch(r"Solaris_(2\.\d|[89])/Product", op.get("product", ""))):
+            out.append(f"{name}: os_packages: a Solaris target's own medium and its Solaris_2.x/Product"
+                       " (Solaris_8/Product, Solaris_9/Product)")
+        arch = t.get("profile", {}).get("arch")
         for fb in t.get("vga_after", []):
-            if fb not in ("cg3", "tcx") or not solaris or t.get("profile", {}).get("arch") != "sparc":
-                out.append(f"{name}: vga_after {fb!r}: cg3 or tcx on a sparc32 Solaris target")
+            if not solaris or (arch, fb) not in {("sparc", "cg3"), ("sparc", "tcx"), ("sparc64", "ati")}:
+                out.append(f"{name}: vga_after {fb!r}: cg3 or tcx on a sparc32 Solaris target, ati on a sparc64 one")
             elif fb == "tcx" and not (op and op.get("tcx")):
                 out.append(f"{name}: vga_after tcx needs os_packages with its tcx packages")
+        for fb in ("tcx", "ati"):
+            if op and op.get(fb) and fb not in t.get("vga_after", []):
+                out.append(f"{name}: os_packages {fb}: packages for a --vga {fb} the target has no vga_after for")
         for opt in t.get("net_refuse", {}):
             if opt not in ("dns", "domain", "gateway", "netmask"):
                 out.append(f"{name}: net_refuse {opt!r}")

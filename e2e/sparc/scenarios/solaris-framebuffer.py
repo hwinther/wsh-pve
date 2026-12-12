@@ -1,5 +1,5 @@
-"""An installed Solaris moved from the serial console to a framebuffer (`lab.py install --vga cg3|tcx`),
-in two boots:
+"""An installed Solaris moved from the serial console to a framebuffer (`lab.py install --vga
+cg3|tcx|ati`), in two boots:
 
 STEP=prepare (the VM still on ttya, `vga: serial0`): logs in, adds a temporary root login on ttya for
 the next boot (the console moves to the framebuffer, and ttya would otherwise be silent: the same
@@ -8,7 +8,7 @@ display is switched (install.py: `qm set --vga cg3`).
 
 STEP=boot (the VM with the framebuffer, the console on it): the reconfigure boot, then on the ttya
 login: /dev/fb must be a character device that is the framebuffer FB (`ls -l /dev/fb` names its
-driver: cgthree, tcx); when the reconfigure boot didn't make it (cgthree not attached), the driver
+driver: cgthree, tcx, m64); when the reconfigure boot didn't make it (cgthree not attached), the driver
 is loaded and linked by hand (modload, `drvconfig -i <drv>; devlinks`, `ln -s fbs/<drv>0 /dev/fb`)
 and dtlogin restarted. Then dtlogin must come up (dtgreet running, its screen on the framebuffer:
 not blank, OCR "user name"), the temporary login is removed (/etc/default/login restored) and the
@@ -21,9 +21,10 @@ system shut down with `init 5` (the shutdown messages go to the framebuffer).
 
   STEP           prepare | boot                                                       (none)
   ROOT_PASSWORD  root's password                                                      (none)
-  FB             cg3 | tcx: the framebuffer the boot must find (through PVE the VM's
-                 vga gives VGA and CONSOLE; in the lab pass VGA=<FB> CONSOLE=fb too)    (cg3)
-  RES            the framebuffer's size the screenshots must have                     (1024x768)
+  FB             cg3 | tcx | ati: the framebuffer the boot must find (through PVE the
+                 VM's vga gives VGA and CONSOLE; in the lab pass VGA=<FB> CONSOLE=fb too;
+                 ati is sun4u's and runs through PVE only)                             (cg3)
+  RES            the framebuffer's size the screenshots must have        (FB's: SIZE below)
   BOOT_TIMEOUT   s from QEMU's start to the ttya login (a reconfigure boot)           (1800)
 Metrics (result.json): fb_link ("reconfigure": the boot made /dev/fb; "by hand"), dev_fb (`ls -l`),
 dtlogin_s (QEMU start to dtgreet).
@@ -35,8 +36,11 @@ from _sparc32 import (DEFAULTS as BASE, TTYA_LOGIN_INITTAB, TTYA_LOGIN_SCRIPT, l
                       qemu_args as sparc32_args)
 
 DEFAULTS = {**BASE, "VGA": "none", "BOOT": "c", "NO_CD": "1", "STEP": "", "ROOT_PASSWORD": "", "FB": "cg3",
-            "RES": "1024x768", "BOOT_TIMEOUT": "1800"}
-DRIVER = {"cg3": "cgthree", "tcx": "tcx"}  # Solaris's driver of each framebuffer
+            "RES": "", "BOOT_TIMEOUT": "1800"}
+DRIVER = {"cg3": "cgthree", "tcx": "tcx", "ati": "m64"}  # Solaris's driver of each framebuffer
+# the size each one comes up at: QEMU's cg3 and TCX without -g; the Rage Pro as OpenBIOS sets it (its
+# FCode ROM's 1152x900, which Solaris keeps)
+SIZE = {"cg3": "1024x768", "tcx": "1024x768", "ati": "1152x900"}
 LOGIN_SAVED = "/etc/default/login.wsh-lab"
 
 
@@ -99,10 +103,11 @@ def wait_dtlogin(m, timeout=600):
 
 
 def boot(m, v):
-    fb, size = v["FB"], tuple(int(x) for x in v["RES"].split("x")[:2])
+    fb = v["FB"]
+    size = tuple(int(x) for x in (v["RES"] or SIZE[fb]).split("x")[:2])
     drv = DRIVER[fb]
     ttya_login(m, v)
-    _, info = sh(m, f"ls -l /dev/fb /dev/fbs; modinfo | egrep 'cgthree|tcx'; prtconf -F; grep -i '{drv}' /var/adm/messages | tail -3")
+    _, info = sh(m, f"ls -l /dev/fb /dev/fbs; modinfo | egrep '{drv}'; prtconf -F; grep -i '{drv}' /var/adm/messages | tail -3")
     ok, line = dev_fb_ok(m, drv)
     m.metrics["fb_link"] = "reconfigure" if ok else "by hand"
     if not ok:
@@ -142,7 +147,7 @@ def run(m, v):
         prepare(m, v)
     elif v["STEP"] == "boot":
         if v["FB"] not in DRIVER:
-            raise ValueError(f"FB {v['FB']!r}: cg3 or tcx")
+            raise ValueError(f"FB {v['FB']!r}: cg3, tcx or ati")
         boot(m, v)
     else:
         raise ValueError(f"STEP {v['STEP']!r}: prepare or boot")

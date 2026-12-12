@@ -654,8 +654,9 @@ Options: `--storage` (the VM's disk, `local`), `--media-storage` (`local`), `--b
 `--name`, `--hostname`, `--disk-size` (`3G`, the default, or `9G`: see "Disk size"), `--data-disk GIB`
 (a second disk, mounted on `/data`, or `/usr/local` with `--data-mount /usr/local`; Solaris only),
 `--post-install sun26gnu` and `--local-env` (Solaris 2.6 and 7: see "Packages under /usr/local"),
-`--packages PKG[,PKG...]` (Solaris 2.6 and 7: see "Packages from the install CD"), `--vga cg3` or
-`tcx` and `--dbus-display` (Solaris 2.6 and 7: see "A framebuffer after the install"), `--root-password`, `--user NAME` (and `--user-password`; a non-root
+`--packages PKG[,PKG...]` (Solaris 2.6 and 7, and 8 on sun4u: see "Packages from the install CD"),
+`--vga cg3` or `tcx` and `--dbus-display` (Solaris 2.6 and 7), `--vga ati` (Solaris 8 on sun4u; see "A
+framebuffer after the install"), `--root-password`, `--user NAME` (and `--user-password`; a non-root
 user with its home under `/export/home`; SunOS 4.1.4: `/home/<host>`; NetBSD, Red Hat and Debian: `/home`), `--apt-proxy URL` (Debian 4.0: an HTTP proxy for the packages the installer fetches; also
 `WSH_LAB_APT_PROXY`), `--check` (boot once more, log in with the documented
 password and check the marker), `--template` (convert the finished VM to a template),
@@ -820,10 +821,11 @@ wsh-lab install sol26-ss5 --vmid 120 --disk-size 9G --packages SUNWaudmo,SUNWxwo
 
 - Tested on the Solaris 2.6 targets `sol26-ss5`, `sol26-ss10` and `sol26-ss20` (from
   `Solaris_2.6/Product`) and the Solaris 7 targets `sol7-ss5`, `sol7-ss10` and `sol7-ss20`
-  (`Solaris_2.7/Product`); other targets refuse it before a VM is made. The names are the package directories on the CD (a
+  (`Solaris_2.7/Product`), and `sol8-sun4u` (`Solaris_8/Product` on Software 1 of 2, the End
+  User install's second CD, back in `ide2`); other targets refuse it before a VM is made. The names are the package directories on the CD (a
   per-platform package by its directory, for example `SUNWtcx.m`); `ls` the CD's `Product`
   directory to see what is there.
-- The CD goes back into its drive (`scsi6`) for one more boot and is ejected again, also when that
+- The CD goes back into its drive (`scsi6`; `ide2` on sun4u) for one more boot and is ejected again, also when that
   boot fails. Each package is added with `pkgadd -n` and an admin file, so nothing asks, onto the
   package's own base directory: `SUNWaudmo` puts its files in `/usr/demo` (its sounds in
   `/usr/demo/SOUND/sounds`), `SUNWxwoft` in `/usr/openwin`. pkgadd's output is in
@@ -873,6 +875,15 @@ starts straight into dtlogin in the VM's console (VNC); the serial port has no l
   sound chip QEMU emulates, and qemu-server refuses `audio0` there.
   It needs the D-Bus display set up on the node; the tool only writes the VM's config.
 - The notes' `Console:` line names the framebuffer, and the marker has a `vga=` line.
+- `--vga ati` (`sol8-sun4u`): the Ultra 5/10's ATI Rage Pro, with the Sun keyboard and mouse that
+  qemu-server adds with it (see [The ATI Rage Pro on sun4u](/guides/sparc/#the-ati-rage-pro-on-sun4u)).
+  The End User install has the card's kernel driver but not its X module, so the tool first adds
+  `SUNWm64w` and `SUNWm64cf` from Software 1 of 2, the way `--packages` does; without them Xsun
+  doesn't start. The desktop is 1152x900 at 8 bits. Not with `--dbus-display` (not tested on sun4u).
+
+```sh
+wsh-lab install sol8-sun4u --vmid 120 --vga ati --check
+```
 
 Measured in the lab (2026-11-30, as above): on both `sol26-ss5` and `sol7-ss5` the reconfigure boot
 made `/dev/fb` by itself, the two extra boots took 3.5 to 4 minutes together, and the finished disk
