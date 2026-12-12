@@ -2993,12 +2993,14 @@ finished VM by hand beyond the post-install and check boots, which both mount `/
 group (End User System Support leaves out, among others, `SUNWaudmo`, the audio demo programs and
 sounds, and `SUNWxwoft`, the optional X fonts). Targets offer it through `os_packages` in
 `targets.py` (the medium, its product directory `Solaris_2.x/Product`, the TCX packages for `--vga
-tcx`, the phase's timeout); the Solaris 2.6 and 7 targets on the SS-5, SS-10 and SS-20 have it, the
-others refuse the option before a VM is made. `install.package_choice()` checks the names (package directory names, at most
+tcx`, the packages for `--vga ati`, the phase's timeout); the Solaris 2.6 and 7 targets on the SS-5,
+SS-10 and SS-20 have it, and `sol8-sun4u` (`Solaris_8/Product` on Software 1 of 2); the others refuse
+the option before a VM is made. `install.package_choice()` checks the names (package directory names, at most
 32, each once).
 
 After the first boot (and `--post-install`) `install.MediaPackages` puts the install CD back into its
-drive (`scsi6`) for one boot and empties the drive again whatever that boot did.
+drive (`scsi6`; `ide2` on sun4u, which Solaris calls `c0t2d0`: `install.solaris_cd()`) for one boot and
+empties the drive again whatever that boot did.
 `solaris-packages.py` logs in, makes the drive's device nodes (`drvconfig; disks`: without them
 `mount` says `No such device` on a system whose first boot had no CD in the drive, which was the case
 in the lab), stops vold, mounts slice 0 by hand (`mount -F hsfs -o ro`), checks that each package is
@@ -3013,8 +3015,9 @@ each).
 ### A framebuffer after the install
 
 `--vga cg3|tcx` (targets with `vga_after`: the Solaris 2.6 and 7 targets on the SS-5, SS-10 and
-SS-20) moves a finished install from the serial console to that framebuffer (`install.Framebuffer`,
-`solaris-framebuffer.py`; the names below are the cg3's):
+SS-20) and `--vga ati` (`sol8-sun4u`, the Rage Pro of sun4u) move a finished install from the serial
+console to that framebuffer (`install.Framebuffer`, `solaris-framebuffer.py`; the names below are the
+cg3's, the ati's are at the end):
 
 1. `STEP=prepare`, still on ttya: a temporary root login on ttya for the next boot (the same
    `/etc/ttya-login` and `inittab` entry as `solaris-tcx-packages.py TTYA_LOGIN=1`, now
@@ -3089,6 +3092,20 @@ packages added, then the same framebuffer steps):
 too. It depends on `SUNWxglrt`, which both installs already have. On both releases
 `/etc/rcS.d/S60devlinks` makes `/dev/fb` again on every boot, outside its reconfigure block, but only
 if the `/devices` node of the console framebuffer (`prtconf -F`) exists.
+
+`--vga ati` on `sol8-sun4u` (`targets.problems()` allows `ati` only on sparc64 Solaris targets, cg3 and
+TCX only on sparc32 ones): `MediaPackages` first adds `os_packages["ati"]`, `SUNWm64w` and `SUNWm64cf`
+(the m64's X module; the End User install has its kernel driver only, and Xsun stops without them:
+"The loadable module for the display device SUNWm64 is not installed") from `Solaris_8/Product` on
+Software 1 of 2 in `ide2`. Then `qm set --vga ati`, to which qemu-server adds `sun-keyboard=on` (the Sun
+keyboard and mouse on the ebus's serial controller; ttya stays the first port, the temporary login's).
+The reconfigure boot must make `/dev/fb -> .../SUNW,m64B@2:m640` (driver `m64`), dtlogin must come up,
+and the screenshots must be 1152x900 (`solaris-framebuffer.py` `SIZE`). `--dbus-display` is refused
+with `ati`. `--export` refuses `--vga` (and `--packages`) as before: the boot test logs in on ttya,
+which the finished VM no longer has.
+
+Not run through PVE yet: the unit tests cover the options, the package list, the CD's name and the
+framebuffer phases (`tests/test_targets.py`, `MediaPackagesAndVga`).
 
 ### Framebuffer and shutdown tests
 

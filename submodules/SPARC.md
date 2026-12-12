@@ -6688,10 +6688,9 @@ The End User installs were made on the serial console, so Solaris 8's lacks the 
 until a reconfigure boot. While root is logged in on the console, Solaris 10's dtlogin suspends
 itself (`Suspending Desktop Login...`) and comes back after the logout.
 
-Not done: a lab target for it. `lab.py install --vga` (`vga_after`) handles sparc32's cg3 and TCX
-only: it would need `ati` for sparc64, the reconfigure boot through `qm set --vga ati`, and, for
-Solaris 8, `os_packages` from the Software 1 of 2 CD (`Solaris_8/Product`, which the check in
-`targets.problems()` doesn't take yet). Proposed in `ROADMAP.md`. Not run through PVE: the e2e tests
+The lab target: `lab.py install sol8-sun4u --vga ati` (`e2e/sparc/README.md`, "A framebuffer after
+the install"): the serial install, `SUNWm64w` and `SUNWm64cf` from Software 1 of 2, `qm set --vga ati`,
+the reconfigure boot to dtlogin on the card, all through PVE. Not run through PVE before it: the e2e tests
 (`sparc64-profile.spec.ts`) check `qm showcmd` and that QEMU takes the command once a qemu-server
 with it is installed; noVNC was not driven, the keys came through QMP as above.
 
