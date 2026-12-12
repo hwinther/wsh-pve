@@ -406,10 +406,13 @@ jobs:
       - name: Run the lemu-${{ inputs.suite }} matrix for each ref
         run: |
           rc=0
+          # Disks that are symlinks into another mount on the host: that mount too, read only, at the
+          # same path (e2e/sparc/media_mounts.py; nothing when there are no such links)
+          mapfile -t links < <(python3 e2e/sparc/media_mounts.py "$DISKS_DIR")
           for role in $ROLES; do
             echo "::group::$role"
             docker run --rm --name "sparc-lab-lemu-${GITHUB_RUN_ID}" \
-              -v "$DISKS_DIR:$DISKS_DIR:ro" -v "$RUN_DIR:$RUN_DIR" \
+              -v "$DISKS_DIR:$DISKS_DIR:ro" -v "$RUN_DIR:$RUN_DIR" "${links[@]}" \
               --entrypoint python3 "$IMAGE-$role" matrix.py "lemu-$SUITE" --runs "$RUN_DIR/$role" --disks "$DISKS_DIR" || rc=1
             echo "::endgroup::"
           done

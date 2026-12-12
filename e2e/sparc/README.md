@@ -166,6 +166,18 @@ docker run --rm -v /mnt/os/iso:/mnt/os/iso:ro -v /mnt/os/disks:/mnt/os/disks:ro 
   --runs /mnt/runs/m1 --iso /mnt/os/iso --disks /mnt/os/disks
 ```
 
+The media in these directories (and in the floppy, bench disk and PROM directories) may be absolute
+symlinks into another read-only mount on the host. Inside the container such a link dangles unless
+that mount is bound too, so the workflows (`sparc-lab.yml`, `sparc-lab-lemu.yml`) bind it read only at
+the same path: `media_mounts.py DIR...` prints the `-v` arguments for the mount holding each link
+target outside the given directories (nothing when there are no such links; a broken link is a
+warning). By hand, add its output to the `docker run`:
+
+```sh
+mapfile -t links < <(python3 e2e/sparc/media_mounts.py /mnt/os/iso /mnt/os/disks)
+docker run --rm -v /mnt/os/iso:/mnt/os/iso:ro -v /mnt/os/disks:/mnt/os/disks:ro "${links[@]}" ...
+```
+
 | Matrix | Cases | Time |
 | ------ | ----- | ---- |
 | `smoke` | Solaris 2.6 disk with OpenBIOS, 2.5.1 disk with `BIOS=ss5.bin`, 2.6 CD to the installer with OpenBIOS; all SS-5 | ~6 min |
