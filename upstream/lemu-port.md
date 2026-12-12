@@ -48,7 +48,7 @@ Planned for LEMU, in this order (no pull requests yet):
 1. `feat/ss600mp-fixes` in hwinther/lemu, at `a9433dff82` on LEMU's `master` `aa4c6d00db`: 36
    commits, the SS-600MP series (`wsh/0063`-`0065`, `0153`-`0161` and `0171`-`0191`), OpenBIOS 0028
    and a rebuilt openbios-sparc32 with a functional test.
-2. `wsh/0215`-`0217`: the Linux 2.2 idle halt on sun4m; small and self-contained (`target/sparc`
+2. `wsh/0215`-`0217`: the Linux 2.2-2.6 idle halt on sun4m; small and self-contained (`target/sparc`
    and `hw/sparc/sun4m.c`).
 3. `wsh/0198`-`0199`: the sabre's interrupt state per INO; self-contained, sun4u only.
 4. `wsh/0196`-`0197`: the sunhme's MIF interrupt, after
@@ -272,9 +272,9 @@ This page is about sending our patches *to LEMU*. What may go to QEMU is decided
 | wsh/0212-tests-qtest-test-SunOS-s-abort-of-a-paused-CS4231-pl | ours, on LEMU's CS4231 | tests/qtest: test sunos's abort of a paused cs4231 play | [`9a508555bb`](https://github.com/tenox7/lemu/commit/9a508555bb) | master ([#33](https://github.com/tenox7/lemu/pull/33)) | equal |
 | wsh/0213-hw-audio-cs4231-stop-the-APC-with-EI-when-a-buffer-c | ours, on LEMU's CS4231 | hw/audio/cs4231: stop the apc with ei when a buffer cannot be read | [`71d6e1e7cf`](https://github.com/tenox7/lemu/commit/71d6e1e7cf) | master ([#33](https://github.com/tenox7/lemu/pull/33)) | equal |
 | wsh/0214-tests-qtest-test-a-CS4231-DMA-error | ours, on LEMU's CS4231 | tests/qtest: test a cs4231 dma error | [`820c1e231b`](https://github.com/tenox7/lemu/commit/820c1e231b) | master ([#33](https://github.com/tenox7/lemu/pull/33)) | equal |
-| wsh/0215-target-sparc-halt-the-CPU-in-the-Linux-2.2-idle-loop | built on LEMU | - | none | none | not in LEMU: planned for LEMU, second; applies: not checked yet |
+| wsh/0215-target-sparc-halt-the-CPU-in-the-Linux-2.2-to-2.6-id | built on LEMU | - | none | none | not in LEMU: planned for LEMU, second; applies: not checked yet |
 | wsh/0216-hw-sparc-sun4m-add-the-linux-idle-option-on-by-defau | built on LEMU | - | none | none | not in LEMU: planned for LEMU, second; applies: not checked yet |
-| wsh/0217-tests-qtest-test-the-Linux-2.2-idle-halt-on-sun4m | built on LEMU | - | none | none | not in LEMU: planned for LEMU, second; applies: not checked yet |
+| wsh/0217-tests-qtest-test-the-Linux-2.2-to-2.6-idle-halts-on | built on LEMU | - | none | none | not in LEMU: planned for LEMU, second; applies: not checked yet |
 | wsh/0218-hw-ide-cmd-during-drq-property-for-drivers-that-skip | LEMU origin | hw/ide: cmd-during-drq property for drivers that skip pio data | [`8b9dd26a46`](https://github.com/tenox7/lemu/commit/8b9dd26a46) | master | pair only; ported: the fields after `win2k_install_hack`, as 11.1.3 lacks LEMU's neighbouring ones; taken for `wsh/0219` |
 | wsh/0219-hw-sparc64-sun4u-turn-on-cmd-during-drq-for-the-ide- | LEMU origin | hw/sparc64/sun4u: turn on cmd-during-drq for the ide disks | [`4d226a3663`](https://github.com/tenox7/lemu/commit/4d226a3663) | master | pair only |
 | wsh/0220-hw-net-sunhme-put-the-polled-phy-register-in-the-mif | LEMU origin | hw/net/sunhme: put the polled phy register in the mif status | [`796f60ae89`](https://github.com/tenox7/lemu/commit/796f60ae89) | master | pair only; after `wsh/0196`-`0197`, which change another read (see item 4 above) |

@@ -3493,6 +3493,21 @@ Return, `x` (exit), then `sync; halt -p`. Its GENERIC kernel attaches `apc0`; Ne
 driver and spins. `netbsd-install-sparc.py` now gives the same answers by script (the
 `netbsd111-sparc` install target); the disk itself wasn't remade.
 
+Linux on sun4m idles through the APC from 2.4 on, and through `linux-idle` (pve-qemu `wsh/0215`-`0217`)
+where it can't: 2.2 everywhere, and 2.4 and 2.6 where `pm_idle` stays NULL (the LX, which has no APC,
+or `apc=noidle`); `TRACE=sparc_linux_idle_match*` shows which loop matched (`Linux 2.2 idle loop`,
+`Linux 2.4/2.6.8 idle loop`, `Linux 2.6.18 idle loop`). Which kernels were measured, and how, is in
+`submodules/SPARC.md` ("Linux 2.4 and 2.6 idle loops"). Besides the CDs of the install targets, the
+lab host has three data CDs (not bootable) with the older kernels: `debian-2.1-slink-sparc-data.iso`,
+`debian-2.2-potato-sparc-data.iso` (installer files and kernel packages from archive.debian.org) and
+`redhat-5.2-sparc-tree.iso` (the Red Hat 5.2 sparc tree), each with a `.json` beside it that says
+where it came from, how it was made and which checksums and signatures were checked; the trees they
+were made from are under `linux-trees/`. Their installers boot with `-kernel` and `-initrd` (potato:
+`sun4cdm/tftpboot.img`; slink: `linux-a.out` with `root.bin`, or `tftpboot-2.2.1.img`); slink's and
+Red Hat 5.2's `tftpboot.img` don't find their ramdisk when QEMU loads them. Debian 3.1's 2.6.8 isn't on
+its netinst (which boots 2.4.27): its `vmlinuz` from `kernel-image-2.6.8-4-sparc32` in the netinst's pool boots
+with the netinst's `initrd.gz` and `init=/bin/sh`.
+
 ## The bench disk
 
 Recognised period benchmarks for Solaris guests, built once in a guest and kept on a small disk that
