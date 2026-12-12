@@ -145,8 +145,11 @@ jobs:
           if [ "$MATRIX" = solaris10-install ]; then
             timeout=(--timeout 9000)
           fi
+          # Media that are symlinks into another mount on the host: that mount too, read only, at the
+          # same path (e2e/sparc/media_mounts.py; nothing when there are no such links)
+          mapfile -t links < <(python3 e2e/sparc/media_mounts.py "$ISO_DIR" "$DISKS_DIR" "$(dirname "$BENCH_DISK")")
           docker run --rm --name "sparc-lab-${GITHUB_RUN_ID}" \
-            -v "$ISO_DIR:$ISO_DIR:ro" -v "$DISKS_DIR:$DISKS_DIR:ro" -v "$RUN_DIR:$RUN_DIR" "${bench[@]}" \
+            -v "$ISO_DIR:$ISO_DIR:ro" -v "$DISKS_DIR:$DISKS_DIR:ro" -v "$RUN_DIR:$RUN_DIR" "${bench[@]}" "${links[@]}" \
             --entrypoint python3 "$IMAGE" matrix.py "$MATRIX" --runs "$RUN_DIR" --iso "$ISO_DIR" --disks "$DISKS_DIR" \
             --bench "$BENCH_DISK" "${timeout[@]}"
 
@@ -206,10 +209,15 @@ jobs:
               reinstall=(--reinstall "$REINSTALL")
             fi
           fi
+          # Media that are symlinks into another mount on the host: that mount too, read only, at the
+          # same path (e2e/sparc/media_mounts.py; nothing when there are no such links)
+          mapfile -t links < <(python3 e2e/sparc/media_mounts.py "$ISO_DIR" "$DISKS_DIR" "$(dirname "$BENCH_DISK")" \
+            "$FLOPPY_DIR" "$WSH_LAB_PROM_DIR")
           # privileged with systemd as PID 1, like e2e/docker-compose.e2e.yml
           docker run -d --name "sparc-lab-${GITHUB_RUN_ID}" --hostname pve --privileged \
             --tmpfs /run --tmpfs /run/lock \
-            -v "$ISO_DIR:$ISO_DIR:ro" -v "$DISKS_DIR:$DISKS_DIR:$disks_mode" -v "$RUN_DIR:$RUN_DIR" "${bench[@]}" "$IMAGE"
+            -v "$ISO_DIR:$ISO_DIR:ro" -v "$DISKS_DIR:$DISKS_DIR:$disks_mode" -v "$RUN_DIR:$RUN_DIR" "${bench[@]}" \
+            "${links[@]}" "$IMAGE"
           for _ in $(seq 1 60); do
             docker exec "sparc-lab-${GITHUB_RUN_ID}" test -f /run/pve-e2e-ready && break
             sleep 5
