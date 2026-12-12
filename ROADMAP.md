@@ -1376,6 +1376,32 @@ merged; what is left of them is item 2 under "Next".
     7. With the diagnostic switch (lab-only, bit 2 of the system control register) the POST prints and runs a longer list, which also needs the MXCC's 2 MB external cache RAM and the MMU's root/level-2 page table pointer cache (ASI 6): medium and large.
     - Its POST and the monitor's probing pass now, it stops at `ok` by itself and installs and boots SunOS 4.1.2 and Solaris 2.1-2.5.1; what is left is more than one CPU under it (6g) and the diagnostic switch's longer list (7).
   - **A Ross or Cypress CPU model** (RT620/RT625 or CY7C601/CY7C605): large (MMU control layout with the module ID, ICCR, Ross cache and flush ASIs, the hyperSPARC instruction buffer). Nothing to start from: QEMU dropped name-only definitions in 2013, and none was found in MAME, TME or a qemu-devel search (LEMU not checked). It would face the PROM's Ross tests too, so it isn't the way to Sun's PROM.
+  - **Researched 2026-12-12: the module to model is the Cypress CY7C605, not the RT625.** The
+    600MP shipped the SM100 module (two CY7C601 + CY7C602 + CY7C605, "2 x 605C"). SunOS 4.1.2 and
+    Solaris 2.1/2.2 know only the 605 (`module_ross`; MMU control register versions 0x1E/0x1F),
+    and Ross's own hyperSPARC install guide says the RT620/RT625 doesn't run SunOS 4.1.2 or
+    Solaris 2.0-2.2 at all. QEMU's old "Ross RT625" entry (removed in 2013) was really a 605 rev b.
+    - What the OS reads: the MBus module ID in MCR bits 18:15 (read-only, 8 + CPU index; 4.1.2's
+      `check_cpuid` panics without it), the version byte (chosen so 4.1.2's errata workarounds and
+      Solaris 2.5.1's `downrev_ross_detected` stay off), flush ASIs 0x18-0x1C and block copy/fill
+      0x17/0x1F (QEMU faults on them today; whether these kernels use them needs a trace). The
+      asynchronous fault registers at ASI 4 0x500-0x700 already read 0. No cache model is needed
+      under TCG.
+    - OpenBIOS takes the CPU number from the SuperSPARC's MXCC in `entry.S`; on a 605 it must come
+      from the MCR, and its `CY,CY7C601` entry needs a real init. Its secondary start (mailbox and
+      soft interrupt 14) already works: 4.1.2 prints `cpu1 at Mbus 0x9` before the panic.
+    - Sun's 600MP PROM knows the 605 but starts only one CPU under QEMU, whatever the module; its
+      multiprocessor POST stays the blocker (item 6g).
+    - **Estimate:** probes first (1-2 days): SunOS 4.1.3_U1B/4.1.4 on the SS-20 with `-smp 2`, and
+      the MCR-bits lead below on 4.1.2. Then a `Cypress-CY7C605` CPU for the SS-600MP, OpenBIOS's
+      605 entry, and SunOS 4.1.2 on 2 CPUs under OpenBIOS with qtests and a lab target: 2-4 weeks.
+      Solaris 2.1-2.5.1 on it: 1-3 weeks more. Under Sun's PROM: 4-8+ weeks, no guarantee.
+    - **Gain:** fidelity, and SMP for SunOS 4.1.2 only (its kernel lets one CPU in at a time, so
+      only user-level parallel work speeds up; each vCPU is a busy host core until a 4.1.x idle
+      halt exists). Solaris 2.3-2.5.1 SMP is already there on the SS-10/SS-20.
+    - Specs: the Cypress SPARC RISC User's Guide (1990; the 605 registers on p. 4-35/36), the Ross
+      SPARC User Guide (1990) and the SPARC MBus Interface Specification 1.2, all on bitsavers;
+      NetBSD's `module_cypress` as the readable reference.
   - **Cheaper lead for 4.1.2's second CPU:** the kernel skips its module ID check when bits 15-16 of the MMU control register read all ones (AC and TC on the SuperSPARC). Try OpenBIOS setting them on machine ID 66 on the installed GENERIC kernel with `-smp 2`: small if it holds, not tested.
   - **Unlocks:** Sun's PROM only when its POST passes. No older SunOS (4.1.2 is the first sun4m release). Solaris 2.6's refusal is the kernel refusing the machine by name (any firmware); 2.1-2.5.1 run (6g).
 - **SMP on sparc64 (sun4u): scoped, parked** (2026-11-22). Today `sun4u` refuses more than one CPU.
@@ -1395,6 +1421,40 @@ merged; what is left of them is item 2 under "Next".
     5. Solaris 9/10 and Tribblix: the remaining PROM services and a sun4u port of the multiprocessor idle match (`wsh/0023`) per compiler layout (medium).
   - **Why parked:** on TCG more CPUs only help parallel CPU-bound work (sparc32 measured 1.6-2.7x throughput with 2-4 CPUs, `submodules/SPARC.md` "SMP"). Installs and interactive use, what the sparc64 profile serves, gain nothing, and the open sun4u items give more.
   - **If picked up:** a time-boxed proof of steps 1-3 with wisp and NetBSD; go on only if NetBSD shows `hw.ncpu = 2` and passes a 30-minute soak. SMP on sun4v/`niagara` stays out of scope: it has no mondo queues, disk or network.
+- **sun4u TCG: stop flushing the whole TLB on every context write (measured 2026-12-12, waiting).**
+  NetBSD, Solaris and the other sun4u kernels write the primary context register (`ASI_DMMU`) on every
+  kernel entry and exit, and `helper_st_asi` answers each write with `tlb_flush()`: about 80,000
+  full flushes per second under a syscall loop, two per syscall. A context-aware flush (about 70
+  lines in `target/sparc`: remember the last primary and secondary context, flush only the
+  per-context MMU indexes when the value really changes, the cache reset to -1 at CPU reset so a
+  loadvm can't skip a flush, the sun4v `ASI_MMU` write too) was built on the wsh50 source and
+  measured A/B on NetBSD 11.1 (two runs each, identical options, `makemandb` killed first):
+  - `getppid` x300k 2.86 s to 0.40 s (7.2x), `dd bs=1` (200,000 syscalls) 20.0 s to 7.4 s (2.7x),
+    fork/exec 1.22x, a 64 MB TLB walk 1.4x, boot to login 56.4 s to 51.5 s; awk and awk memory
+    unchanged; every output the same.
+  - The 112 sparc64 qtest cases pass with it (idle, migration, sabre, sunhme and the rest).
+    Boot tests with it: Solaris 8 (login 60.5 s, idle 3.4%) and OpenBSD 8.0 (131 s, 4.0%) pass;
+    FreeBSD 12.4 and Debian 7/13 were still running when this was written.
+  - **To do:** turn it into a `wsh/` patch with two new qtests (two contexts mapping the same
+    virtual address; a loadvm with a nonzero secondary context), then the usual package build and
+    the sparc64 lab boots.
+  - The same measurements found no idle regression: the stored NetBSD disk rebuilds its man-page
+    index (`makemandb`) at every boot, which keeps a host core busy for its first minutes; settled,
+    wsh50 idles at 2.4% on both `type=sun4u` and `sun4u+pve0`, Solaris 8 at 3.7%. Measure idle and
+    speed only after the guest has settled, as the lab's idle scenario does.
+
+- **Linux idle on sun4m, what is left** (after `wsh/0215`-`0217` and their widening).
+  - **Linux 2.0 (Red Hat 5.2's 2.0.35) and Debian 2.1's 2.2.1:** their idle loops call `schedule()`
+    in another layout, so the matcher doesn't recognise them and they spin at 100% as before. Both
+    kernels are on the lab host (the Red Hat 5.2 tree and the slink data CD). Teach the matcher the
+    two layouts, with qtest cases; likely small (a few days).
+  - **More than one CPU:** `linux-idle` turns itself off with `-smp` > 1, so an SMP Linux 2.2/2.4 on
+    SS-10/SS-20 keeps every vCPU busy (2.6 may idle through the APC; to check). A per-CPU halt that
+    never loses an IPI, as `solaris-smp-idle` (`wsh/0023`-`0025`) does for Solaris; per kernel
+    series, medium (1-2 weeks).
+  - Separate and not investigated: Red Hat 5.2's installer stops QEMU with a Data Access Error at
+    its first screen.
+
 - **WRP in retronet** (owner's request, 2026-11-21). Look into tenox7's Web Rendering Proxy (WRP),
   which renders modern pages as images (ISMAP/GIF) for old browsers, as a service next to the
   retronet gateway and vintagehive, so the Solaris/Netscape, Windows 9x and DOS guests can read
