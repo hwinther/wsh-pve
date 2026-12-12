@@ -70,7 +70,7 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index bc240a0..fa249b2 100644
+index bc240a0..a6c596b 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
 @@ -73,3 +73,192 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
@@ -243,9 +243,9 @@ index bc240a0..fa249b2 100644
 +wsh/0212-tests-qtest-test-SunOS-s-abort-of-a-paused-CS4231-pl.patch
 +wsh/0213-hw-audio-cs4231-stop-the-APC-with-EI-when-a-buffer-c.patch
 +wsh/0214-tests-qtest-test-a-CS4231-DMA-error.patch
-+wsh/0215-target-sparc-halt-the-CPU-in-the-Linux-2.2-idle-loop.patch
++wsh/0215-target-sparc-halt-the-CPU-in-the-Linux-2.2-to-2.6-id.patch
 +wsh/0216-hw-sparc-sun4m-add-the-linux-idle-option-on-by-defau.patch
-+wsh/0217-tests-qtest-test-the-Linux-2.2-idle-halt-on-sun4m.patch
++wsh/0217-tests-qtest-test-the-Linux-2.2-to-2.6-idle-halts-on.patch
 +wsh/0218-hw-ide-cmd-during-drq-property-for-drivers-that-skip.patch
 +wsh/0219-hw-sparc64-sun4u-turn-on-cmd-during-drq-for-the-ide-.patch
 +wsh/0220-hw-net-sunhme-put-the-polled-phy-register-in-the-mif.patch
@@ -31856,68 +31856,101 @@ index 0000000..c078253
 + 
 +     return g_test_run();
 + }
-diff --git a/debian/patches/wsh/0215-target-sparc-halt-the-CPU-in-the-Linux-2.2-idle-loop.patch b/debian/patches/wsh/0215-target-sparc-halt-the-CPU-in-the-Linux-2.2-idle-loop.patch
+diff --git a/debian/patches/wsh/0215-target-sparc-halt-the-CPU-in-the-Linux-2.2-to-2.6-id.patch b/debian/patches/wsh/0215-target-sparc-halt-the-CPU-in-the-Linux-2.2-to-2.6-id.patch
 new file mode 100644
-index 0000000..3cc9397
+index 0000000..e085621
 --- /dev/null
-+++ b/debian/patches/wsh/0215-target-sparc-halt-the-CPU-in-the-Linux-2.2-idle-loop.patch
-@@ -0,0 +1,537 @@
++++ b/debian/patches/wsh/0215-target-sparc-halt-the-CPU-in-the-Linux-2.2-to-2.6-id.patch
+@@ -0,0 +1,900 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
-+Subject: [PATCH] target/sparc: halt the CPU in the Linux 2.2 idle loop on
-+ sun4m
++Subject: [PATCH] target/sparc: halt the CPU in the Linux 2.2 to 2.6 idle loops
++ on sun4m
 +
 +Linux 2.2 has no APC driver on sun4m, so with one CPU its idle task
 +spins in sys_idle(): check_pgt_cache(), schedule(), and again, at
-+PIL 0. QEMU then keeps a host core busy while the guest idles (Red Hat
-+6.2, kernel 2.2.14).
++PIL 0. Linux 2.4 and 2.6 halt through the APC where the machine has
++one, but where pm_idle stays NULL (QEMU's SPARCstation LX, which has
++no APC, or apc=noidle on the command line; the real SS-10 and SS-20
++have no APC either, QEMU's have one) cpu_idle() spins as well, 2.4 and
++2.6.8 through schedule() again and again, 2.6.18 in a loop on
++TIF_NEED_RESCHED. QEMU then keeps a host core busy while the guest
++idles.
 +
-+The translator recognises the call of schedule() in that loop by the
-+words around it: call, nop, call, nop, a backward ba, and an
-+ld [%r + imm], %o0 in its delay slot, with cmp %o0, 1 / bne to the
++Linux 2.2: the translator recognises the call of schedule() in that
++loop by the words around it: call, nop, call, nop, a backward ba, and
++an ld [%r + imm], %o0 in its delay slot, with cmp %o0, 1 / bne to the
 +first call / nop at the branch's target (the sun4c test at the top of
 +the loop; up to a page back, read outside the TB as kernel text). It
 +then reads the start of schedule() (the call's target) and needs save,
 +the tq_scheduler test as its first statement and the bh_mask/bh_active
-+test after it, and takes the three addresses from them. If schedule()
++test after it, and takes the three addresses from them. Debian's 2.2.19
++and 2.2.20 (gcc 2.95) put __sti() (rd %psr, andn 0xf00, wr %psr and
++their nops) after the save and a sethi of another register between the
++load of tq_scheduler and its test; both are taken. If schedule()
 +doesn't match, it traces sparc_linux_idle_unknown and leaves the loop
 +alone.
 +
-+At the call the helper halts the CPU until the next interrupt when
++At that call the helper halts the CPU until the next interrupt when
 +PSR.ET is set, PIL is 0, no hard interrupt is pending, the current
 +task's (%g6) need_resched (offset 20) is 0, tq_scheduler is empty and
-+bh_active & bh_mask is 0, after the loop has spun for 100 us. With one
-+CPU only an interrupt makes new work: a woken task sets the idle
-+task's need_resched through reschedule_idle(), and bottom halves and
-+the task queue are checked here; at worst the CPU sleeps until the
-+next clock tick.
++bh_active & bh_mask is 0, after the loop has spun for 100 us.
 +
-+Red Hat 6.2's SMP kernel has another loop and is not matched.
++Linux 2.4 and 2.6.8: a call followed by nop, call, nop and a backward
++ba, whose target is the sun4c test cmp %r, 1 / be / nop, with a
++need_resched test between that top and the call (at most 32 words) that
++branches to the call: ld [%g6 + off], %t; cmp %t, 0 (2.4, the task's
++need_resched) or andcc %t, bit, %g0 (2.6, TIF_NEED_RESCHED in the
++thread_info flags); bne; nop. Linux 2.6.18: the loop
++ld [%g6 + off], %t; andcc %t, bit, %g0 (or cmp %t, 0); be to the ld;
++nop, outside a delay slot. There helper_linux_idle_resched() halts the
++CPU when the word, or its bits, at %g6 + off is 0, under the same
++interrupt conditions and after the same 100 us. 2.4 and 2.6 run no
++task queue or bottom half in schedule(); their softirqs run on the way
++back from the interrupt that raised them, or in ksoftirqd, which needs
++a wake-up like any task. The 2.6.18 loop only reads that word, so
++halting it changes nothing but the time the host spends in it.
 +
-+Tested: qtest sun4m-linux-idle-test (next patches); Red Hat 6.2 on an
-+SS-5 at the login prompt: 3.1% of a host core, 96.5% with
-+linux-idle=off, guest clock kept time; the match traced with the
-+addresses of tq_scheduler, bh_mask and bh_active from System.map.
++With one CPU only an interrupt makes new work: a woken task sets the
++idle task's need_resched (reschedule_idle() in 2.2 and 2.4,
++resched_task() in 2.6), and the 2.2 bottom halves and task queue are
++checked here; at worst the CPU sleeps until the next clock tick.
++
++Not matched: the SMP kernels' loops (Red Hat 6.2, Debian 3.0), Linux
++2.0 (Red Hat 5.2, Debian 2.1: no check_pgt_cache() call in the loop, a
++global need_resched) and Debian 2.1's optional 2.2.1 (another
++schedule()).
++
++Tested: qtest sun4m-linux-idle-test (patch 0217); offline against the
++kernels' text (Red Hat 6.2's 2.2.14, Debian's 2.2.19, 2.2.20, 2.4.27,
++2.6.8 and 2.6.18: one match each, in sys_idle() or cpu_idle(), none
++elsewhere; Linux 2.0, 2.2.1 and the SMP kernels: none). Booted to an
++idle prompt on an SS-5 and an SS-20, one CPU, QEMU's host CPU over 30
++s with linux-idle on / off: 2.2.14 3.0% / 100.7%; 2.2.19 1.9% / 100.2%
++and 2.2.20 1.8% / 100.2% (both 100.2% before this change: schedule()
++not recognised); with apc=noidle on the SS-20 2.4.27 1.9% / 100.2%,
++2.6.8 2.2% / 100.2%, 2.6.18 2.0% / 100.4%; 2.6.8 on the LX 1.9% /
++100.2%. With the APC (SS-5, SS-20) 2.4 and 2.6 idle at 0.8-1.0% either
++way. The matches traced at the addresses in the kernels' System.map.
 +
 +Forwarded: no
 +---
-+ target/sparc/cpu.h        |   9 ++
-+ target/sparc/helper.h     |   1 +
-+ target/sparc/linux_idle.c | 271 ++++++++++++++++++++++++++++++++++++++
++ target/sparc/cpu.h        |   9 +
++ target/sparc/helper.h     |   2 +
++ target/sparc/linux_idle.c | 393 ++++++++++++++++++++++++++++++++++++++
 + target/sparc/meson.build  |   1 +
-+ target/sparc/trace-events |   5 +
-+ target/sparc/translate.c  | 110 ++++++++++++++++
-+ 6 files changed, 397 insertions(+)
-+ create mode 100644 target/sparc/linux_idle.c
++ target/sparc/trace-events |   6 +
++ target/sparc/translate.c  | 316 ++++++++++++++++++++++++++++++
++ 6 files changed, 727 insertions(+)
 +
 +diff --git a/target/sparc/cpu.h b/target/sparc/cpu.h
-+index 3a500dfc..8396b493 100644
++index 3a500dfc..f5048e5b 100644
 +--- a/target/sparc/cpu.h
 ++++ b/target/sparc/cpu.h
 +@@ -579,6 +579,10 @@ struct CPUArchState {
 +     uint32_t *solaris_idle_nr;    /* host address of disp_nrunnable */
 +     target_ulong solaris_idle_va; /* its address in the kernel */
 +     QEMUTimer *solaris_idle_timer;
-++    /* Halt in the idle loop of Linux 2.2, see linux_idle.c */
+++    /* Halt in the idle loop of Linux 2.2 to 2.6, see linux_idle.c */
 ++    bool linux_idle;
 ++    int64_t linux_idle_since;   /* when the loop first found no work */
 ++    int64_t linux_idle_last;    /* when the loop last found no work */
@@ -31937,25 +31970,26 @@ index 0000000..3cc9397
 + #ifdef TARGET_SPARC64
 + void cpu_change_pstate(CPUSPARCState *env1, uint32_t new_pstate);
 +diff --git a/target/sparc/helper.h b/target/sparc/helper.h
-+index 4440cf1a..2c575acc 100644
++index 4440cf1a..535b6144 100644
 +--- a/target/sparc/helper.h
 ++++ b/target/sparc/helper.h
-+@@ -8,6 +8,7 @@ DEF_HELPER_1(power_down, void, env)
++@@ -8,6 +8,8 @@ DEF_HELPER_1(power_down, void, env)
 + DEF_HELPER_5(sunos_idle, void, env, tl, tl, tl, tl)
 + DEF_HELPER_3(solaris_idle, void, env, tl, tl)
 + DEF_HELPER_3(solaris_idle_mp, void, env, tl, tl)
 ++DEF_HELPER_6(linux_idle, void, env, tl, tl, tl, tl, tl)
+++DEF_HELPER_5(linux_idle_resched, void, env, tl, tl, tl, tl)
 + #endif
 + #else
 + DEF_HELPER_FLAGS_2(wrpil, TCG_CALL_NO_RWG, void, env, tl)
 +diff --git a/target/sparc/linux_idle.c b/target/sparc/linux_idle.c
 +new file mode 100644
-+index 00000000..f16ac971
++index 00000000..c395087a
 +--- /dev/null
 ++++ b/target/sparc/linux_idle.c
-+@@ -0,0 +1,271 @@
++@@ -0,0 +1,393 @@
 ++/*
-++ * Linux 2.2 on sun4m: halt the CPU in the idle loop
+++ * Linux 2.2 to 2.6 on sun4m: halt the CPU in the idle loop
 ++ *
 ++ * Copyright (c) 2026 Hans Christian Winther-Sorensen <hc@wsh.no>
 ++ *
@@ -31980,26 +32014,60 @@ index 0000000..3cc9397
 ++ * idle task again and returns. So the loop spins and keeps a host core
 ++ * busy.
 ++ *
-++ * The translator finds the call of schedule() by the words of the loop
-++ * around it (gen_linux_idle() in translate.c; the top of the loop is on
-++ * another page in Red Hat 6.2's kernel), and the addresses of
-++ * tq_scheduler, bh_active and bh_mask by the words at the start of
-++ * schedule() (sparc_linux_idle_schedule() below). At the call it calls
-++ * helper_linux_idle(), which halts the CPU until the next interrupt when
-++ * interrupts are enabled at level 0, none is pending, the idle task's
-++ * need_resched is 0, tq_scheduler is empty and no unmasked bottom half is
-++ * pending: then schedule() would only pick the idle task again.
+++ * Linux 2.4 and 2.6 halt through the APC (pm_idle = apc_swift_idle) on a
+++ * machine that has one. Where pm_idle stays NULL (no APC, as on the
+++ * SPARCstation LX and the real SPARCstation 10 and 20, or "apc=noidle"),
+++ * cpu_idle() spins too:
+++ *
+++ *   for (;;) {
+++ *       if (ARCH_SUN4C_SUN4)
+++ *           ...
+++ *       while (!need_resched && pm_idle)     2.6.18: while (!need_resched())
+++ *           (*pm_idle)();                            cpu_relax();  <- hook
+++ *       schedule();                          <- the translator's hook
+++ *       check_pgt_cache();
+++ *   }
+++ *
+++ * need_resched is the task's need_resched word in 2.4 and the
+++ * TIF_NEED_RESCHED bit of the thread_info flags in 2.6; %g6 points to the
+++ * task (2.2, 2.4) or its thread_info (2.6). 2.4 and 2.6.8 call schedule()
+++ * again and again, 2.6.18 spins on the flag before it.
+++ *
+++ * The translator finds these loops by their words (gen_linux_idle() and
+++ * gen_linux_idle_spin() in translate.c; the top of the loop is on another
+++ * page in Red Hat 6.2's kernel):
+++ *
+++ * - Linux 2.2: the call of schedule() in sys_idle(), and the addresses of
+++ *   tq_scheduler, bh_active and bh_mask by the words at the start of
+++ *   schedule() (sparc_linux_idle_schedule() below). helper_linux_idle()
+++ *   halts the CPU until the next interrupt when interrupts are enabled at
+++ *   level 0, none is pending, the idle task's need_resched is 0,
+++ *   tq_scheduler is empty and no unmasked bottom half is pending: then
+++ *   schedule() would only pick the idle task again.
+++ * - Linux 2.4 and 2.6.8: the call of schedule() in cpu_idle() that the
+++ *   need_resched test before it branches to; helper_linux_idle_resched()
+++ *   halts when need_resched (the word, or its bit, at %g6 + the test's
+++ *   offset) is 0 and interrupts are enabled at level 0 with none pending.
+++ *   These kernels run no task queue or bottom half in schedule(): softirqs
+++ *   run on the way back from the interrupt that raised them, or in
+++ *   ksoftirqd, which needs a wake-up like any task.
+++ * - Linux 2.6.18: the loop "ld [%g6 + off], %r; btst bit, %r; be .-8; nop"
+++ *   itself, with the same helper and the same test. It only waits for the
+++ *   bit, so halting it until the next interrupt changes nothing but the
+++ *   time the host spends in it.
 ++ *
 ++ * On a machine with one CPU only an interrupt handler can change that.
-++ * Waking a task (wake_up_process() -> reschedule_idle()) sets the idle
-++ * task's need_resched, as any task is better than the idle task, and
-++ * nothing clears it before the next schedule(). Bottom halves marked by
-++ * an interrupt run on the way back from it (ret_trap_entry); one marked
-++ * while they run waits in bh_active for schedule() or the next interrupt,
-++ * so the helper looks at it. The board turns this on only for one CPU.
+++ * Waking a task (wake_up_process() -> reschedule_idle() in 2.2 and 2.4,
+++ * try_to_wake_up() -> resched_task() in 2.6) sets the idle task's
+++ * need_resched, as any task is better than the idle task, and nothing
+++ * clears it before the next schedule(). In 2.2 bottom halves marked by an
+++ * interrupt run on the way back from it (ret_trap_entry); one marked while
+++ * they run waits in bh_active for schedule() or the next interrupt, so the
+++ * helper looks at it. The board turns this on only for one CPU.
 ++ *
-++ * The CPU goes on at the call after the interrupt (the clock ticks at
-++ * 100 Hz), so schedule() runs, and with it everything the interrupt left.
+++ * The CPU goes on at the hooked instruction after the interrupt (the clock
+++ * ticks at 100 Hz), so schedule() runs, and with it everything the
+++ * interrupt left.
 ++ *
 ++ * As in sunos_idle.c, the loop spins on for 100 us before the first halt,
 ++ * as a disk request often completes that soon.
@@ -32090,7 +32158,7 @@ index 0000000..3cc9397
 ++
 ++/*
 ++ * The start of Linux 2.2's schedule() on sparc32, as gcc lays it out in Red
-++ * Hat 6.2's 2.2.14 kernels:
+++ * Hat 6.2's 2.2.14 kernels (egcs 1.1.2):
 ++ *
 ++ *        save  %sp, -frame, %sp
 ++ *        sethi %hi(tq_scheduler), %a
@@ -32105,6 +32173,22 @@ index 0000000..3cc9397
 ++ *        andcc %y, %z, %g0              if (bh_mask & bh_active)
 ++ *        bne   ...                          goto handle_bh;
 ++ *
+++ * Debian's 2.2.19 and 2.2.20 (gcc 2.95, Debian 2.2 and 3.0) start with
+++ * __sti() after the save, and put one sethi of another register between the
+++ * load of tq_scheduler and its test:
+++ *
+++ *        save  %sp, -frame, %sp
+++ *        rd    %psr, %p                 __sti()
+++ *        nop; nop; nop
+++ *        andn  %p, 0xf00, %p
+++ *        wr    %p, %psr
+++ *        nop; nop; nop
+++ *        sethi %hi(tq_scheduler), %a
+++ *        ld    [%a + lo], %x
+++ *        sethi %hi(...), %s             (%s is not %x)
+++ *        cmp   %x, 0
+++ *        bne   ...
+++ *
 ++ * The bottom half test comes within the first LINUX_SCHED_WORDS words.
 ++ * Registers, offsets and addresses are left out of the match, the code
 ++ * checks that the words use the registers consistently. Which of the two
@@ -32116,6 +32200,7 @@ index 0000000..3cc9397
 ++#define INSN_RS1(w)     extract32(w, 14, 5)
 ++#define INSN_RS2(w)     extract32(w, 0, 5)
 ++#define INSN_SIMM13(w)  sextract32(w, 0, 13)
+++#define NOP             0x01000000
 ++/* save %sp, simm13, %sp */
 ++#define IS_SAVE_SP(w)   (((w) & 0xffffe000) == 0x9de3a000)
 ++/* sethi %hi(x), %rd, not a nop */
@@ -32128,11 +32213,34 @@ index 0000000..3cc9397
 ++#define IS_ANDCC_G0(w)  (((w) & 0xfff83fe0) == 0x80880000)
 ++/* bne disp22 */
 ++#define IS_BNE(w)       (((w) & 0xffc00000) == 0x12800000)
+++/* rd %psr, %rd */
+++#define IS_RDPSR(w)     (((w) & 0xc1ffffff) == 0x81480000)
+++/* andn %rs1, 0xf00, %rd */
+++#define IS_ANDN_PIL(w)  (((w) & 0xc1f83fff) == 0x80282f00)
+++/* wr %rs1, 0, %psr */
+++#define IS_WRPSR(w)     (((w) & 0xfff83fff) == 0x81882000)
 ++
 ++/* The address that sethi %hi(x), %r and ld [%r + lo] make */
 ++static target_ulong linux_sched_addr(uint32_t sethi, uint32_t ld)
 ++{
 ++    return (extract32(sethi, 0, 22) << 10) + INSN_SIMM13(ld);
+++}
+++
+++/*
+++ * __sti() at w: rd %psr, %p; three nops; andn %p, 0xf00, %p; wr %p, %psr;
+++ * three nops. Its length in words, or 0.
+++ */
+++static int linux_sched_sti(const uint32_t *w)
+++{
+++    int p = INSN_RD(w[0]);
+++
+++    if (!IS_RDPSR(w[0]) || w[1] != NOP || w[2] != NOP || w[3] != NOP ||
+++        !IS_ANDN_PIL(w[4]) || INSN_RD(w[4]) != p || INSN_RS1(w[4]) != p ||
+++        !IS_WRPSR(w[5]) || INSN_RS1(w[5]) != p ||
+++        w[6] != NOP || w[7] != NOP || w[8] != NOP) {
+++        return 0;
+++    }
+++    return 9;
 ++}
 ++
 ++/*
@@ -32143,7 +32251,7 @@ index 0000000..3cc9397
 ++                               target_ulong *vars)
 ++{
 ++    uint32_t w[LINUX_SCHED_WORDS];
-++    int i;
+++    int i, t;
 ++
 ++    for (i = 0; i < LINUX_SCHED_WORDS; i++) {
 ++        if (!linux_idle_ldl(env, addr + 4 * i, true, &w[i])) {
@@ -32151,16 +32259,28 @@ index 0000000..3cc9397
 ++        }
 ++    }
 ++
-++    /* save; sethi %hi(tq_scheduler), %a; ld [%a + lo], %x; cmp %x, 0; bne */
-++    if (!IS_SAVE_SP(w[0]) || !IS_SETHI(w[1]) || !IS_LD_IMM(w[2]) ||
-++        INSN_RS1(w[2]) != INSN_RD(w[1]) || !IS_CMP0(w[3]) ||
-++        INSN_RS1(w[3]) != INSN_RD(w[2]) || !IS_BNE(w[4])) {
+++    /* save; [__sti()]; sethi %hi(tq_scheduler), %a; ld [%a + lo], %x */
+++    if (!IS_SAVE_SP(w[0])) {
 ++        return false;
 ++    }
-++    vars[0] = linux_sched_addr(w[1], w[2]);
+++    t = 1 + linux_sched_sti(&w[1]);
+++    if (!IS_SETHI(w[t]) || !IS_LD_IMM(w[t + 1]) ||
+++        INSN_RS1(w[t + 1]) != INSN_RD(w[t])) {
+++        return false;
+++    }
+++    vars[0] = linux_sched_addr(w[t], w[t + 1]);
+++    /* [sethi %hi(...), %s;] cmp %x, 0; bne */
+++    i = t + 2;
+++    if (IS_SETHI(w[i]) && INSN_RD(w[i]) != INSN_RD(w[t + 1])) {
+++        i++;
+++    }
+++    if (!IS_CMP0(w[i]) || INSN_RS1(w[i]) != INSN_RD(w[t + 1]) ||
+++        !IS_BNE(w[i + 1])) {
+++        return false;
+++    }
 ++
 ++    /* sethi %b; sethi %c; ld [%b or %c], %y; ld [the other], %z; andcc; bne */
-++    for (i = 5; i + 5 < LINUX_SCHED_WORDS; i++) {
+++    for (i += 2; i + 5 < LINUX_SCHED_WORDS; i++) {
 ++        uint32_t s1 = w[i], s2 = w[i + 1], l1 = w[i + 2], l2 = w[i + 3];
 ++        uint32_t a = w[i + 4];
 ++        int b = INSN_RD(s1), c = INSN_RD(s2);
@@ -32191,20 +32311,38 @@ index 0000000..3cc9397
 ++    return false;
 ++}
 ++
+++/* Interrupts are enabled at level 0 and none is pending */
+++static bool linux_idle_irq_quiet(CPUSPARCState *env)
+++{
+++    return env->psret && !env->psrpil &&
+++           !cpu_test_interrupt(env_cpu(env), CPU_INTERRUPT_HARD);
+++}
+++
+++/* Halt until the next interrupt, and go on at pc then */
+++static G_NORETURN void linux_idle_halt(CPUSPARCState *env, target_ulong pc)
+++{
+++    CPUState *cs = env_cpu(env);
+++
+++    trace_sparc_linux_idle(pc);
+++    env->pc = pc;
+++    env->npc = pc + 4;
+++    cs->halted = 1;
+++    cs->exception_index = EXCP_HLT;
+++    cpu_loop_exit(cs);
+++}
+++
 ++/*
-++ * Linux is at the call of schedule() in its idle loop. Halt until the next
-++ * interrupt when schedule() has nothing to do, and go on at the call then.
+++ * Linux 2.2 is at the call of schedule() in its idle loop. Halt until the
+++ * next interrupt when schedule() has nothing to do, and go on at the call
+++ * then.
 ++ */
 ++void HELPER(linux_idle)(CPUSPARCState *env, target_ulong pc,
 ++                        target_ulong task, target_ulong tq,
 ++                        target_ulong bh1, target_ulong bh2)
 ++{
-++    CPUState *cs = env_cpu(env);
 ++    uint32_t val, val2;
 ++
-++    /* Interrupts are enabled and none is pending */
-++    if (!env->psret || env->psrpil ||
-++        cpu_test_interrupt(cs, CPU_INTERRUPT_HARD)) {
+++    if (!linux_idle_irq_quiet(env)) {
 ++        return;
 ++    }
 ++    /* No task woken, no queued task and no bottom half to run */
@@ -32217,13 +32355,31 @@ index 0000000..3cc9397
 ++    if (!linux_idle_polled(env)) {
 ++        return;
 ++    }
+++    linux_idle_halt(env, pc);
+++}
 ++
-++    trace_sparc_linux_idle(pc);
-++    env->pc = pc;
-++    env->npc = pc + 4;
-++    cs->halted = 1;
-++    cs->exception_index = EXCP_HLT;
-++    cpu_loop_exit(cs);
+++/*
+++ * Linux 2.4 or 2.6 is at the call of schedule() in its idle loop, or in the
+++ * loop that waits for need_resched (2.6.18). Halt until the next interrupt
+++ * when need_resched (the word at task + off, the bits of mask) is 0, and go
+++ * on at pc then.
+++ */
+++void HELPER(linux_idle_resched)(CPUSPARCState *env, target_ulong pc,
+++                                target_ulong task, target_ulong off,
+++                                target_ulong mask)
+++{
+++    uint32_t val;
+++
+++    if (!linux_idle_irq_quiet(env)) {
+++        return;
+++    }
+++    if (!linux_idle_ldl(env, task + off, false, &val) || (val & mask)) {
+++        return;
+++    }
+++    if (!linux_idle_polled(env)) {
+++        return;
+++    }
+++    linux_idle_halt(env, pc);
 ++}
 +diff --git a/target/sparc/meson.build b/target/sparc/meson.build
 +index 598730ff..8355306b 100644
@@ -32238,10 +32394,10 @@ index 0000000..3cc9397
 + 
 + target_arch += {'sparc': sparc_ss}
 +diff --git a/target/sparc/trace-events b/target/sparc/trace-events
-+index c038477d..b1d36b71 100644
++index c038477d..9a2476bf 100644
 +--- a/target/sparc/trace-events
 ++++ b/target/sparc/trace-events
-+@@ -28,10 +28,15 @@ sparc_solaris_idle(uint32_t pc) "idle loop halt, go on at 0x%08x"
++@@ -28,10 +28,16 @@ sparc_solaris_idle(uint32_t pc) "idle loop halt, go on at 0x%08x"
 + sparc_solaris_idle_mp(int cpu, uint32_t pc) "cpu %d: multiprocessor idle loop halt, go on at 0x%08x"
 + sparc_solaris_idle_mp_wake(int cpu, const char *why) "cpu %d: wake from the idle loop halt (%s)"
 + 
@@ -32254,11 +32410,12 @@ index 0000000..3cc9397
 + # translate.c
 ++sparc_linux_idle_match(uint32_t pc, uint32_t schedule, uint32_t tq, uint32_t bh1, uint32_t bh2) "Linux 2.2 idle loop: schedule() call at 0x%08x to 0x%08x, tq_scheduler 0x%08x, bottom half words 0x%08x 0x%08x"
 ++sparc_linux_idle_unknown(uint32_t pc, uint32_t schedule) "Linux 2.2 idle loop: schedule() call at 0x%08x to 0x%08x, not recognised there: no halt"
+++sparc_linux_idle_match_resched(const char *loop, uint32_t pc, int off, uint32_t mask) "Linux %s at 0x%08x: need_resched at offset %d of the task, mask 0x%08x"
 + sparc64_idle_match(const char *kernel, uint64_t pc, int reg, int off, int off2) "%s idle loop: call at 0x%"PRIx64", the word that says there is work at register %d offset %d or at offset %d past the pointer there (-1: not a pointer)"
 + sparc_solaris_idle_mp_match(const char *kernel, uint32_t pc, int reg, int off) "Solaris multiprocessor idle loop (%s): disp_getwork call at 0x%08x, disp_nrunnable at register %d offset %d"
 + sparc_solaris_idle_match(const char *kernel, uint32_t pc, int reg, int off) "Solaris idle loop (%s): idle_cpu call at 0x%08x, disp_nrunnable at register %d offset %d"
 +diff --git a/target/sparc/translate.c b/target/sparc/translate.c
-+index 7eef12f9..f0f6ee19 100644
++index 7eef12f9..8e87f0e4 100644
 +--- a/target/sparc/translate.c
 ++++ b/target/sparc/translate.c
 +@@ -188,6 +188,7 @@ typedef struct DisasContext {
@@ -32278,7 +32435,7 @@ index 0000000..3cc9397
 + # endif
 + #endif
 + #ifdef TARGET_SPARC64
-+@@ -6172,6 +6175,109 @@ static void gen_solaris_idle_mp(DisasContext *dc, CPUSPARCState *env,
++@@ -6172,6 +6175,312 @@ static void gen_solaris_idle_mp(DisasContext *dc, CPUSPARCState *env,
 +         return;
 +     }
 + }
@@ -32288,7 +32445,8 @@ index 0000000..3cc9397
 ++ * see linux_idle.c. These are the words of that loop from the call of
 ++ * check_pgt_cache() to the branch back to its top, and the three at the
 ++ * top, as gcc lays them out in Red Hat 6.2's 2.2.14 kernels (the installed
-++ * one, its BOOT kernel and the install CD's):
+++ * one, its BOOT kernel and the install CD's) and in Debian's 2.2.19 and
+++ * 2.2.20:
 ++ *
 ++ *  top:   cmp   %o0, 1               sparc_cpu_model == sun4c
 ++ *         bne   idle
@@ -32324,11 +32482,90 @@ index 0000000..3cc9397
 ++};
 ++
 ++/*
-++ * At a call, if it is the call of schedule() in the idle loop of Linux 2.2,
-++ * let helper_linux_idle() halt the CPU
+++ * Linux 2.4 and 2.6.8 call schedule() from cpu_idle() when need_resched is
+++ * set or pm_idle is NULL (no APC: SS-10, SS-20); gcc 3.3 (Debian 3.1's
+++ * 2.4.27 and 2.6.8) lays the loop out as:
+++ *
+++ *  top:   cmp   %r, 1                sparc_cpu_model == sun4c
+++ *         be    sun4c
+++ *          nop
+++ *  test:  ld    [%g6 + off], %t      2.4: current->need_resched
+++ *         cmp   %t, 0                2.6: andcc %t, bit, %g0 (TIF_NEED_RESCHED)
+++ *         bne   sched
+++ *          nop
+++ *         ...                        while (pm_idle) (*pm_idle)();
+++ *  sched: call  schedule             <- here (w[0])
+++ *          nop
+++ *         call  check_pgt_cache
+++ *          nop
+++ *         b     top
+++ *          ...
+++ *
+++ * The test is looked for between the top and the call (within
+++ * LINUX_RESCHED_WORDS words), the first that branches to the call.
 ++ */
-++static void gen_linux_idle(DisasContext *dc, CPUSPARCState *env,
-++                           uint32_t insn)
+++static const uint32_t linux_resched_loop[][2] = {
+++    { 0x40000000, 0xc0000000 },     /* sched: call  schedule */
+++    { 0x01000000, 0xffffffff },     /*         nop */
+++    { 0x40000000, 0xc0000000 },     /*        call  check_pgt_cache */
+++    { 0x01000000, 0xffffffff },     /*         nop */
+++    { 0x10a00000, 0xffe00000 },     /*        b     top (backwards) */
+++};
+++#define LINUX_RESCHED_BRANCH    4
+++#define LINUX_RESCHED_WORDS     32
+++
+++static const uint32_t linux_resched_top[][2] = {
+++    { 0x80a02001, 0xfff83fff },     /* top:   cmp   %r, 1 */
+++    { 0x02800000, 0xffc00000 },     /*        be    sun4c */
+++    { 0x01000000, 0xffffffff },     /*         nop */
+++};
+++
+++/* ld [%g6 + simm13], %rd */
+++#define LINUX_LD_G6             0xc001a000
+++#define LINUX_LD_G6_MASK        0xc1ffe000
+++/* cmp %rs1, 0 */
+++#define LINUX_CMP0              0x80a02000
+++#define LINUX_CMP0_MASK         0xfff83fff
+++/* andcc %rs1, simm13, %g0 (btst) */
+++#define LINUX_BTST              0x80882000
+++#define LINUX_BTST_MASK         0xfff82000
+++#define LINUX_BNE               0x12800000
+++#define LINUX_BE                0x02800000
+++#define LINUX_BCC_MASK          0xffc00000
+++
+++/*
+++ * The need_resched test at w (at addr): ld [%g6 + off], %t; cmp %t, 0 or
+++ * andcc %t, bit, %g0; the branch bcc (bne or be); nop. Its offset and the
+++ * bits it tests, and the address its branch goes to; false if w is not such
+++ * a test.
+++ */
+++static bool linux_resched_test(const uint32_t *w, target_ulong addr,
+++                               uint32_t bcc, target_ulong *off,
+++                               target_ulong *mask, target_ulong *to)
+++{
+++    int t = extract32(w[0], 25, 5);
+++
+++    if ((w[0] & LINUX_LD_G6_MASK) != LINUX_LD_G6 || t == 0 || t == 6 ||
+++        extract32(w[1], 14, 5) != t ||
+++        (w[2] & LINUX_BCC_MASK) != bcc || w[3] != 0x01000000) {
+++        return false;
+++    }
+++    if ((w[1] & LINUX_CMP0_MASK) == LINUX_CMP0) {
+++        *mask = 0xffffffff;
+++    } else if ((w[1] & LINUX_BTST_MASK) == LINUX_BTST &&
+++               sextract32(w[1], 0, 13) > 0) {
+++        *mask = sextract32(w[1], 0, 13);
+++    } else {
+++        return false;
+++    }
+++    *off = sextract32(w[0], 0, 13);
+++    *to = addr + 8 + 4 * sextract32(w[2], 0, 22);
+++    return true;
+++}
+++
+++/* Linux 2.2: the call of schedule() in sys_idle() at dc->pc? */
+++static bool gen_linux_idle_22(DisasContext *dc, CPUSPARCState *env,
+++                              uint32_t insn)
 ++{
 ++    enum { LEN = ARRAY_SIZE(linux_idle_loop) };
 ++    enum { TOP_LEN = ARRAY_SIZE(linux_idle_top) };
@@ -32338,44 +32575,39 @@ index 0000000..3cc9397
 ++    uint32_t w[LEN], t[TOP_LEN];
 ++    int i;
 ++
-++    /* The call is not in a delay slot */
-++    if (dc->npc != dc->pc + 4) {
-++        return;
-++    }
 ++    /* Off RAM, translator_ldl_end() would record these words as code */
-++    if (tb_page_addr0(dc->base.tb) == -1 ||
-++        !translator_is_same_page(&dc->base, start) ||
+++    if (!translator_is_same_page(&dc->base, start) ||
 ++        !translator_is_same_page(&dc->base, start + 4 * (LEN - 1))) {
-++        return;
+++        return false;
 ++    }
 ++    for (i = 0; i < LEN; i++) {
 ++        w[i] = i == LINUX_IDLE_CALL ? insn :
 ++               translator_ldl_end(env, &dc->base, start + 4 * i, MO_BE);
 ++        if ((w[i] & linux_idle_loop[i][1]) != linux_idle_loop[i][0]) {
-++            return;
+++            return false;
 ++        }
 ++    }
 ++
 ++    /* b top: the top, before the loop's end, says bne to the first call */
 ++    top = branch + 4 * sextract32(w[LINUX_IDLE_BRANCH], 0, 22);
 ++    if (top >= start || start - top > TARGET_PAGE_SIZE) {
-++        return;
+++        return false;
 ++    }
 ++    for (i = 0; i < TOP_LEN; i++) {
 ++        if (!sparc_linux_idle_code(env, top + 4 * i, &t[i]) ||
 ++            (t[i] & linux_idle_top[i][1]) != linux_idle_top[i][0]) {
-++            return;
+++            return false;
 ++        }
 ++    }
 ++    if (top + 4 + 4 * sextract32(t[1], 0, 22) != start) {
-++        return;
+++        return false;
 ++    }
 ++
 ++    /* schedule(): where tq_scheduler and the bottom half words are */
 ++    schedule = dc->pc + 4 * sextract32(insn, 0, 30);
 ++    if (!sparc_linux_idle_schedule(env, schedule, vars)) {
 ++        trace_sparc_linux_idle_unknown(dc->pc, schedule);
-++        return;
+++        return true;
 ++    }
 ++    trace_sparc_linux_idle_match(dc->pc, schedule, vars[0], vars[1], vars[2]);
 ++
@@ -32384,11 +32616,139 @@ index 0000000..3cc9397
 ++    gen_helper_linux_idle(tcg_env, tcg_constant_tl(dc->pc),
 ++                          gen_load_gpr(dc, 6), tcg_constant_tl(vars[0]),
 ++                          tcg_constant_tl(vars[1]), tcg_constant_tl(vars[2]));
+++    return true;
+++}
+++
+++/* Linux 2.4 and 2.6.8: the call of schedule() in cpu_idle() at dc->pc? */
+++static void gen_linux_idle_24(DisasContext *dc, CPUSPARCState *env,
+++                              uint32_t insn)
+++{
+++    enum { LEN = ARRAY_SIZE(linux_resched_loop) };
+++    enum { TOP_LEN = ARRAY_SIZE(linux_resched_top) };
+++    target_ulong branch = dc->pc + 4 * LINUX_RESCHED_BRANCH;
+++    target_ulong top, a, off, mask, to;
+++    uint32_t w[LEN], t[LINUX_RESCHED_WORDS + 4];
+++    int i, n;
+++
+++    if (!translator_is_same_page(&dc->base, dc->pc + 4 * (LEN - 1))) {
+++        return;
+++    }
+++    for (i = 0; i < LEN; i++) {
+++        w[i] = i == 0 ? insn :
+++               translator_ldl_end(env, &dc->base, dc->pc + 4 * i, MO_BE);
+++        if ((w[i] & linux_resched_loop[i][1]) != linux_resched_loop[i][0]) {
+++            return;
+++        }
+++    }
+++
+++    /* b top: the top, before the call, tests for sun4c */
+++    top = branch + 4 * sextract32(w[LINUX_RESCHED_BRANCH], 0, 22);
+++    if (top >= dc->pc) {
+++        return;
+++    }
+++    n = (dc->pc - top) / 4;
+++    if (n < TOP_LEN + 4 || n > LINUX_RESCHED_WORDS + 4) {
+++        return;
+++    }
+++    for (i = 0; i < n; i++) {
+++        if (!sparc_linux_idle_code(env, top + 4 * i, &t[i])) {
+++            return;
+++        }
+++        if (i < TOP_LEN &&
+++            (t[i] & linux_resched_top[i][1]) != linux_resched_top[i][0]) {
+++            return;
+++        }
+++    }
+++
+++    /* The need_resched test that branches to the call */
+++    for (i = TOP_LEN; i + 4 <= n; i++) {
+++        a = top + 4 * i;
+++        if (linux_resched_test(&t[i], a, LINUX_BNE, &off, &mask, &to) &&
+++            to == dc->pc) {
+++            break;
+++        }
+++    }
+++    if (i + 4 > n) {
+++        return;
+++    }
+++    trace_sparc_linux_idle_match_resched("2.4/2.6.8 idle loop: schedule() call",
+++                                         dc->pc, off, mask);
+++
+++    /* The helper reads the clock */
+++    translator_io_start(&dc->base);
+++    gen_helper_linux_idle_resched(tcg_env, tcg_constant_tl(dc->pc),
+++                                  gen_load_gpr(dc, 6), tcg_constant_tl(off),
+++                                  tcg_constant_tl(mask));
+++}
+++
+++/*
+++ * At a call, if it is the call of schedule() in the idle loop of Linux 2.2,
+++ * 2.4 or 2.6.8, let helper_linux_idle() or helper_linux_idle_resched() halt
+++ * the CPU
+++ */
+++static void gen_linux_idle(DisasContext *dc, CPUSPARCState *env,
+++                           uint32_t insn)
+++{
+++    /* The call is not in a delay slot */
+++    if (dc->npc != dc->pc + 4) {
+++        return;
+++    }
+++    /* Off RAM, translator_ldl_end() would record these words as code */
+++    if (tb_page_addr0(dc->base.tb) == -1) {
+++        return;
+++    }
+++    if (!gen_linux_idle_22(dc, env, insn)) {
+++        gen_linux_idle_24(dc, env, insn);
+++    }
+++}
+++
+++/*
+++ * Linux 2.6.18 waits for need_resched in cpu_idle() without calling
+++ * anything when pm_idle is NULL (no APC: SS-10, SS-20), as gcc 4.1 (Debian
+++ * 4.0) lays it out:
+++ *
+++ *  wait:  ld    [%g6 + off], %t      <- here: current_thread_info()->flags
+++ *         andcc %t, bit, %g0         TIF_NEED_RESCHED (or cmp %t, 0)
+++ *         be    wait
+++ *          nop
+++ *
+++ * The loop only reads that word, so halting it until the next interrupt
+++ * when the bit is 0 changes nothing but the time the host spends in it: on
+++ * one CPU only an interrupt handler can set it.
+++ */
+++static void gen_linux_idle_spin(DisasContext *dc, CPUSPARCState *env,
+++                                uint32_t insn)
+++{
+++    target_ulong off, mask, to;
+++    uint32_t w[4];
+++    int i;
+++
+++    if (dc->npc != dc->pc + 4 || tb_page_addr0(dc->base.tb) == -1 ||
+++        !translator_is_same_page(&dc->base, dc->pc + 12)) {
+++        return;
+++    }
+++    w[0] = insn;
+++    for (i = 1; i < 4; i++) {
+++        w[i] = translator_ldl_end(env, &dc->base, dc->pc + 4 * i, MO_BE);
+++    }
+++    /* ld; andcc or cmp; be wait; nop */
+++    if (!linux_resched_test(w, dc->pc, LINUX_BE, &off, &mask, &to) ||
+++        to != dc->pc) {
+++        return;
+++    }
+++    trace_sparc_linux_idle_match_resched("2.6.18 idle loop: need_resched wait",
+++                                         dc->pc, off, mask);
+++
+++    /* The helper reads the clock */
+++    translator_io_start(&dc->base);
+++    gen_helper_linux_idle_resched(tcg_env, tcg_constant_tl(dc->pc),
+++                                  gen_load_gpr(dc, 6), tcg_constant_tl(off),
+++                                  tcg_constant_tl(mask));
 ++}
 + #endif
 + 
 + #if !defined(CONFIG_USER_ONLY) && defined(TARGET_SPARC64)
-+@@ -6865,6 +6971,10 @@ static void sparc_tr_translate_insn(DisasContextBase *dcbase, CPUState *cs)
++@@ -6865,6 +7174,13 @@ static void sparc_tr_translate_insn(DisasContextBase *dcbase, CPUState *cs)
 +         dc->solaris_idle_mp) {
 +         gen_solaris_idle_mp(dc, cpu_env(cs), insn);
 +     }
@@ -32396,24 +32756,29 @@ index 0000000..3cc9397
 ++        dc->linux_idle) {
 ++        gen_linux_idle(dc, cpu_env(cs), insn);
 ++    }
+++    if ((insn & LINUX_LD_G6_MASK) == LINUX_LD_G6 && dc->linux_idle) {
+++        gen_linux_idle_spin(dc, cpu_env(cs), insn);
+++    }
 + #endif
 + #if !defined(CONFIG_USER_ONLY) && defined(TARGET_SPARC64)
 +     /* call disp30, or call %rs1 (jmpl %rs1 + %g0 or + 0, %o7) */
 diff --git a/debian/patches/wsh/0216-hw-sparc-sun4m-add-the-linux-idle-option-on-by-defau.patch b/debian/patches/wsh/0216-hw-sparc-sun4m-add-the-linux-idle-option-on-by-defau.patch
 new file mode 100644
-index 0000000..e8bd991
+index 0000000..6b4d77f
 --- /dev/null
 +++ b/debian/patches/wsh/0216-hw-sparc-sun4m-add-the-linux-idle-option-on-by-defau.patch
-@@ -0,0 +1,60 @@
+@@ -0,0 +1,62 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] hw/sparc/sun4m: add the linux-idle option, on by default
 +
-+-M <sun4m machine>,linux-idle=on|off turns the Linux 2.2 idle halt of
-+the previous patch on or off. On by default; off with -smp > 1, where
-+a halted CPU would need a wake-up from the CPU that makes a task
++-M <sun4m machine>,linux-idle=on|off turns the Linux 2.2 to 2.6 idle
++halt of the previous patch on or off. On by default; off with -smp > 1,
++where a halted CPU would need a wake-up from the CPU that makes a task
 +runnable.
 +
-+Tested: qtest sun4m-linux-idle-test (next patch), cases off and smp2.
++Tested: qtest sun4m-linux-idle-test (next patch), cases off, smp2,
++2.4/off, 2.4/smp2, 2.6.18/off and 2.6.18/smp2; the boots of the
++previous patch with linux-idle=off spin at 100% of a host core.
 +
 +Forwarded: no
 +---
@@ -32421,14 +32786,14 @@ index 0000000..e8bd991
 + 1 file changed, 20 insertions(+)
 +
 +diff --git a/hw/sparc/sun4m.c b/hw/sparc/sun4m.c
-+index da4a6e73..54eb1fe4 100644
++index da4a6e73..9100b0c5 100644
 +--- a/hw/sparc/sun4m.c
 ++++ b/hw/sparc/sun4m.c
 +@@ -1165,6 +1165,19 @@ static void sun4m_set_solaris_smp_idle(Object *obj, bool value, Error **errp)
 +     sun4m_solaris_smp_idle = value;
 + }
 + 
-++/* Halt the CPU in the Linux 2.2 idle loop, see target/sparc/linux_idle.c */
+++/* Halt the CPU in the Linux 2.2-2.6 idle loop, see target/sparc/linux_idle.c */
 ++static bool sun4m_linux_idle = true;
 ++
 ++static bool sun4m_get_linux_idle(Object *obj, Error **errp)
@@ -32460,45 +32825,65 @@ index 0000000..e8bd991
 ++    object_class_property_add_bool(oc, "linux-idle", sun4m_get_linux_idle,
 ++                                   sun4m_set_linux_idle);
 ++    object_class_property_set_description(oc, "linux-idle",
-++        "Halt the CPU while Linux 2.2 is idle, instead of spinning "
+++        "Halt the CPU while Linux 2.2 to 2.6 is idle, instead of spinning "
 ++        "(default: on)");
 + }
 + 
 + static void ss5_class_init(ObjectClass *oc, const void *data)
-diff --git a/debian/patches/wsh/0217-tests-qtest-test-the-Linux-2.2-idle-halt-on-sun4m.patch b/debian/patches/wsh/0217-tests-qtest-test-the-Linux-2.2-idle-halt-on-sun4m.patch
+diff --git a/debian/patches/wsh/0217-tests-qtest-test-the-Linux-2.2-to-2.6-idle-halts-on.patch b/debian/patches/wsh/0217-tests-qtest-test-the-Linux-2.2-to-2.6-idle-halts-on.patch
 new file mode 100644
-index 0000000..730b01c
+index 0000000..fe1d4ac
 --- /dev/null
-+++ b/debian/patches/wsh/0217-tests-qtest-test-the-Linux-2.2-idle-halt-on-sun4m.patch
-@@ -0,0 +1,323 @@
++++ b/debian/patches/wsh/0217-tests-qtest-test-the-Linux-2.2-to-2.6-idle-halts-on.patch
+@@ -0,0 +1,614 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
-+Subject: [PATCH] tests/qtest: test the Linux 2.2 idle halt on sun4m
++Subject: [PATCH] tests/qtest: test the Linux 2.2 to 2.6 idle halts on sun4m
 +
-+A tiny boot PROM runs a loop laid out as Red Hat 6.2's sys_idle(),
++A tiny boot PROM runs a loop laid out as one of the Linux idle loops,
 +with a fake check_pgt_cache() that counts rounds in RAM and a fake
-+schedule() that starts with the tq_scheduler and bottom-half tests.
-+Idle (SS-5, SS-20, and with a pending but masked bottom half), the
-+count must stop; it must keep going with linux-idle=off, need_resched
-+set, tq_scheduler not empty, an unmasked bottom half pending, at PIL
-+15, on an SS-20 with two CPUs, and with the loop's top or schedule()'s
-+first test laid out otherwise. With the CPU counter-timer interrupting
-+every 1 ms, each tick must wake the CPU and run its handler, and the
-+loop must run far fewer rounds than with linux-idle=off. Any trap
-+stops the test.
++schedule(). Any trap stops the test.
++
++Red Hat 6.2's 2.2.14 sys_idle(), schedule() starting with the
++tq_scheduler and bottom-half tests: idle (SS-5, SS-20, and with a
++pending but masked bottom half), the count must stop; it must keep
++going with linux-idle=off, need_resched set, tq_scheduler not empty,
++an unmasked bottom half pending, at PIL 15, on an SS-20 with two CPUs,
++and with the loop's top or schedule()'s first test laid out otherwise.
++With the CPU counter-timer interrupting every 1 ms, each tick must
++wake the CPU and run its handler, and the loop must run far fewer
++rounds than with linux-idle=off. Debian's 2.2.20 (__sti() first in
++schedule(), a sethi before the tq_scheduler test): idle, need_resched,
++tq_scheduler, bottom half, tick, and an andn of 0xe00 in place of
++__sti()'s 0xf00 that must not match.
++
++Debian's 2.4.27 cpu_idle() (need_resched at offset 20, pm_idle NULL):
++idle on SS-20 and SS-10, need_resched set, PIL 15, linux-idle=off, two
++CPUs, another top, a test that branches past the call, tick. 2.6.8
++(TIF_NEED_RESCHED, 8 in the flags at offset 12): idle, the flag set,
++another flag set (must halt), tick. 2.6.18's wait loop has no side
++effect to count, so those cases read QEMU's trace of the halts
++(sparc_linux_idle, -D): it must halt when the bit is 0, and again
++after each tick, and not with the bit set (the loop goes on to
++schedule and counts), with linux-idle=off, at PIL 15 or with two CPUs;
++they are left out of builds without the log trace backend. The tick
++cases run on the SS-5, whose counter-timer the PROM programs.
 +
 +The PROM word at need_resched's RAM address says 1: with the MMU off
 +in boot mode an instruction fetch from there would read it, so the
 +idle cases also check that the helper reads data from RAM.
 +
-+Tested: 12/12 pass; sun4m-solaris-idle-test, sun4m-solaris-smp-idle-test
-+and sun4m-apc-test still pass.
++Tested: 37/37 pass; the 24 other sun4m-*-test binaries (including
++sun4m-solaris-idle-test, sun4m-solaris-smp-idle-test and
++sun4m-apc-test) and sun4u-idle-test still pass. Against QEMU with
++the previous patch 0215 (Linux 2.2.14 only), the 10 new cases that
++must halt (idle and tick of 2.2.20, 2.4, 2.6.8 and 2.6.18, 2.4's
++idle-ss10, 2.6.8's other-flag) fail and the 15 others pass.
 +
 +Forwarded: no
 +---
 + tests/qtest/meson.build             |   1 +
-+ tests/qtest/sun4m-linux-idle-test.c | 276 ++++++++++++++++++++++++++++
-+ 2 files changed, 277 insertions(+)
-+ create mode 100644 tests/qtest/sun4m-linux-idle-test.c
++ tests/qtest/sun4m-linux-idle-test.c | 547 ++++++++++++++++++++++++++++
++ 2 files changed, 548 insertions(+)
 +
 +diff --git a/tests/qtest/meson.build b/tests/qtest/meson.build
 +index 691d1b2d..7f0a8fa4 100644
@@ -32514,26 +32899,44 @@ index 0000000..730b01c
 +                 'sun4m-esp-test',
 +diff --git a/tests/qtest/sun4m-linux-idle-test.c b/tests/qtest/sun4m-linux-idle-test.c
 +new file mode 100644
-+index 00000000..1f9be15e
++index 00000000..0d46c6f4
 +--- /dev/null
 ++++ b/tests/qtest/sun4m-linux-idle-test.c
-+@@ -0,0 +1,276 @@
++@@ -0,0 +1,547 @@
 ++/*
-++ * QTest: halting the CPU in the Linux 2.2 idle loop on sun4m
+++ * QTest: halting the CPU in the Linux 2.2 to 2.6 idle loops on sun4m
 ++ *
-++ * A boot PROM runs a loop laid out as the idle loop of Linux 2.2's
-++ * sys_idle() (Red Hat 6.2): it calls "check_pgt_cache", which counts the
-++ * rounds in RAM, and "schedule", whose first words test tq_scheduler and
-++ * bh_active & bh_mask as Linux 2.2's do. %g6 points to the task, whose
-++ * need_resched is at offset 20. With interrupts enabled at level 0, none
-++ * pending, need_resched 0, tq_scheduler empty and no unmasked bottom half,
-++ * QEMU halts the CPU at the call of schedule, and as no device interrupts,
-++ * the count stops. It must keep going with linux-idle=off, with
-++ * need_resched set, a task queued, a bottom half pending, at interrupt
-++ * level 15, with two CPUs, and when the loop or schedule is laid out
-++ * otherwise. With the CPU's counter-timer interrupting every millisecond
-++ * (level 14), each tick must wake the CPU, its handler must run and the
-++ * loop must go on, running far fewer rounds than with linux-idle=off.
+++ * A boot PROM runs a loop laid out as one of the idle loops of Linux on
+++ * sun4m (see target/sparc/linux_idle.c), with a fake "check_pgt_cache"
+++ * that counts the rounds in RAM and a fake "schedule". %g6 points to the
+++ * task.
+++ *
+++ * - 2.2.14 (Red Hat 6.2) and 2.2.20 (Debian 3.0, gcc 2.95): sys_idle()
+++ *   calls check_pgt_cache and schedule, whose first words test tq_scheduler
+++ *   and bh_active & bh_mask as Linux 2.2's do (2.2.20's after __sti()).
+++ *   need_resched is at offset 20 of the task. With interrupts enabled at
+++ *   level 0, none pending, need_resched 0, tq_scheduler empty and no
+++ *   unmasked bottom half, QEMU halts the CPU at the call of schedule, and
+++ *   as no device interrupts, the count stops. It must keep going with
+++ *   linux-idle=off, with need_resched set, a task queued, a bottom half
+++ *   pending, at interrupt level 15, with two CPUs, and when the loop or
+++ *   schedule is laid out otherwise. With the CPU's counter-timer
+++ *   interrupting every millisecond (level 14), each tick must wake the CPU,
+++ *   its handler must run and the loop must go on, running far fewer rounds
+++ *   than with linux-idle=off.
+++ * - 2.4.27 and 2.6.8 (Debian 3.1, gcc 3.3): cpu_idle() tests need_resched
+++ *   (2.4: the word at offset 20; 2.6: TIF_NEED_RESCHED, 8, in the
+++ *   thread_info flags at offset 12), then pm_idle (NULL here, as on a
+++ *   machine without APC), and calls schedule and check_pgt_cache. The count
+++ *   must stop when need_resched is 0, and keep going when it is set, when
+++ *   only another flag bit is set (2.6: it must stop), at level 15, with
+++ *   linux-idle=off, and when the test branches elsewhere.
+++ * - 2.6.18 (Debian 4.0, gcc 4.1): cpu_idle() waits in
+++ *   "ld [%g6 + 12], %g1; btst 8, %g1; be .-8; nop". That loop has no side
+++ *   effect to count, so these cases read QEMU's trace of the halts
+++ *   (sparc_linux_idle): it must halt there when the bit is 0, again after
+++ *   each tick, and not with linux-idle=off, at level 15 or with two CPUs;
+++ *   with the bit set the loop goes on to schedule and counts.
 ++ *
 ++ * Copyright (c) 2026 Hans Christian Winther-Sorensen <hc@wsh.no>
 ++ *
@@ -32546,9 +32949,11 @@ index 0000000..730b01c
 ++
 ++/* RAM: the task, the kernel variables and the test's counters */
 ++#define RAM_TASK        0x1000ULL
+++#define RAM_FLAGS       (RAM_TASK + 12)         /* 2.6: thread_info flags */
 ++#define RAM_TQ          (RAM_TASK + 0x44)       /* tq_scheduler */
 ++#define RAM_BH_ACTIVE   (RAM_TASK + 0x48)
 ++#define RAM_BH_MASK     (RAM_TASK + 0x4c)
+++#define RAM_PM_IDLE     (RAM_TASK + 0x50)       /* 2.4, 2.6: pm_idle, NULL */
 ++#define RAM_ROUNDS      (RAM_TASK + 0x80)
 ++#define RAM_TICKS       (RAM_TASK + 0x84)
 ++#define RAM_TRAP        (RAM_TASK + 0x88)
@@ -32556,17 +32961,12 @@ index 0000000..730b01c
 ++#define PROM_DECOY      ((RAM_TASK + 20) / 4)   /* need_resched */
 ++#define CODE            0x100           /* word index of the code */
 ++#define TRAP_TICK       0x1e            /* interrupt level 14 */
+++#define MAX_CODE        128
 ++
-++/* Word indexes in code[] */
+++/* Word indexes in code[]: the set-up, then the layout's loop at TOP */
 ++enum {
-++    TICK_SETUP = 11,
-++    TOP = 24,
-++    IDLE = 28,
-++    CHECK_PGT_CACHE = 34,
-++    SCHEDULE = 40,
-++    SCHED_TQ_BNE = 44,
-++    SCHED_OUT = 53,
-++    TICK = 55,
+++    TICK_SETUP = 13,           /* the counter-timer at SS-5's address */
+++    TOP = 26,
 ++};
 ++
 ++#define NOP             0x01000000
@@ -32575,20 +32975,208 @@ index 0000000..730b01c
 ++#define BNE             0x12800000
 ++#define BE              0x02800000
 ++#define BA              0x10800000
+++#define RETL            0x81c3e008
+++/* Put the word w at code[n]: w may use n (the address of the word) */
+++#define EMIT(w)         do { uint32_t w_ = (w); code[n] = w_; n++; } while (0)
+++
+++typedef enum Layout {
+++    L2214,              /* Red Hat 6.2's 2.2.14 */
+++    L2220,              /* Debian's 2.2.20 */
+++    L24,                /* Debian's 2.4.27: need_resched word */
+++    L268,               /* Debian's 2.6.8: TIF_NEED_RESCHED */
+++    L2618,              /* Debian's 2.6.18: the wait loop */
+++} Layout;
 ++
 ++typedef struct IdleCase {
 ++    const char *name;
 ++    const char *machine;
+++    Layout layout;
 ++    uint32_t need_resched;
 ++    uint32_t tq;
 ++    uint32_t bh_active;
 ++    uint32_t bh_mask;
 ++    uint32_t psr;
+++    uint32_t flags;     /* 2.6: the thread_info flags */
 ++    bool tick;          /* a counter-timer interrupt every millisecond */
 ++    bool bad_top;       /* the top of the loop doesn't test sparc_cpu_model */
-++    bool bad_schedule;  /* schedule doesn't start with the tq_scheduler test */
+++    bool bad_schedule;  /* schedule doesn't start as Linux 2.2's */
+++    bool bad_test;      /* 2.4/2.6: need_resched test not to the call */
 ++    bool halts;
 ++} IdleCase;
+++
+++/* The task's need_resched test of 2.4 (the word) or 2.6 (the flag bit) */
+++static uint32_t ld_resched(const IdleCase *c)
+++{
+++    return c->layout == L24 ? 0xc201a014 :  /* ld [%g6 + 20], %g1 */
+++                              0xc201a00c;   /* ld [%g6 + 12], %g1 */
+++}
+++
+++static uint32_t test_resched(const IdleCase *c)
+++{
+++    return c->layout == L24 ? 0x80a06000 :  /* cmp %g1, 0 */
+++                              0x80886008;   /* btst 8, %g1 */
+++}
+++
+++/*
+++ * The layout's loop from code[TOP], then check_pgt_cache and schedule, and
+++ * the tick handler; the index after the last word. *tick is the handler's.
+++ */
+++static int write_loop(const IdleCase *c, uint32_t *code, int *tick)
+++{
+++    int n = TOP, top = TOP, idle, test, sched, cpc, schedule, out;
+++
+++    switch (c->layout) {
+++    case L2214:
+++    case L2220:
+++        /*
+++         * top:   cmp %o0, 1; bne idle; nop; (sun4c)
+++         * idle:  call check_pgt_cache; nop; call schedule; nop
+++         *        b top; ld [%l7 + 0x40], %o0
+++         */
+++        idle = top + 4;
+++        cpc = idle + 6;
+++        schedule = cpc + 6;
+++        EMIT(c->bad_top ? 0x80a22002 : 0x80a22001);
+++        EMIT(BR(BNE, n, idle));
+++        EMIT(NOP);
+++        EMIT(NOP);
+++        EMIT(CALL(n, cpc));
+++        EMIT(NOP);
+++        EMIT(CALL(n, schedule));            /* <- the hook */
+++        EMIT(NOP);
+++        EMIT(BR(BA, n, top));
+++        EMIT(0xd005e040);                   /*  ld [%l7 + 0x40], %o0 */
+++        break;
+++    case L24:
+++    case L268:
+++        /*
+++         * top:   cmp %o0, 1; be test; nop
+++         * test:  ld [%g6 + off], %g1; cmp %g1, 0 or btst 8, %g1
+++         *        bne sched; nop
+++         *        sethi %hi(pm_idle), %i1; ld [%i1 + lo], %g1; cmp %g1, 0
+++         *        be sched; nop; b test; nop      (the pm_idle call)
+++         * sched: call schedule; nop; call check_pgt_cache; nop
+++         *        b top; ld [%l7 + 0x40], %o0
+++         */
+++        test = top + 3;
+++        sched = test + 11;
+++        cpc = sched + 6;
+++        schedule = cpc + 6;
+++        EMIT(c->bad_top ? 0x80a22002 : 0x80a22001);
+++        EMIT(BR(BE, n, test));
+++        EMIT(NOP);
+++        EMIT(ld_resched(c));
+++        EMIT(test_resched(c));
+++        EMIT(BR(BNE, n, c->bad_test ? sched + 1 : sched));
+++        EMIT(NOP);
+++        EMIT(0x33000004);                   /* sethi %hi(0x1000), %i1 */
+++        EMIT(0xc2066050);                   /* ld [%i1 + 0x50], %g1 */
+++        EMIT(0x80a06000);                   /* cmp %g1, 0 */
+++        EMIT(BR(BE, n, sched));
+++        EMIT(NOP);
+++        EMIT(BR(BA, n, test));
+++        EMIT(NOP);
+++        EMIT(CALL(n, schedule));            /* <- the hook */
+++        EMIT(NOP);
+++        EMIT(CALL(n, cpc));
+++        EMIT(NOP);
+++        EMIT(BR(BA, n, top));
+++        EMIT(0xd005e040);                   /*  ld [%l7 + 0x40], %o0 */
+++        break;
+++    case L2618:
+++        /*
+++         * wait:  ld [%g6 + 12], %g1; btst 8, %g1; be wait; nop   <- the hook
+++         *        call schedule; nop; call check_pgt_cache; nop
+++         *        b wait; nop
+++         */
+++        cpc = top + 10;
+++        schedule = cpc + 6;
+++        EMIT(0xc201a00c);
+++        EMIT(0x80886008);
+++        EMIT(BR(BE, n, top));
+++        EMIT(NOP);
+++        EMIT(CALL(n, schedule));
+++        EMIT(NOP);
+++        EMIT(CALL(n, cpc));
+++        EMIT(NOP);
+++        EMIT(BR(BA, n, top));
+++        EMIT(NOP);
+++        break;
+++    default:
+++        g_assert_not_reached();
+++    }
+++
+++    /* check_pgt_cache: count the round */
+++    g_assert_cmpint(n, ==, cpc);
+++    EMIT(0x09000004);                       /* sethi %hi(0x1000), %g4 */
+++    EMIT(0xca012080);                       /* ld [%g4 + 0x80], %g5 */
+++    EMIT(0x8a016001);                       /* inc %g5 */
+++    EMIT(0xca212080);                       /* st %g5, [%g4 + 0x80] */
+++    EMIT(RETL);
+++    EMIT(NOP);
+++
+++    g_assert_cmpint(n, ==, schedule);
+++    switch (c->layout) {
+++    case L2214:
+++    case L2220:
+++        out = schedule + (c->layout == L2220 ? 23 : 13);
+++        EMIT(0x9de3bf90);                   /* save %sp, -112, %sp */
+++        if (c->layout == L2220) {
+++            /* __sti(); another register's sethi before the test */
+++            EMIT(0x91480000);               /* rd %psr, %o0 */
+++            EMIT(NOP);
+++            EMIT(NOP);
+++            EMIT(NOP);
+++            EMIT(c->bad_schedule ?
+++                        0x902a2e00 :            /* andn %o0, 0xe00, %o0 */
+++                        0x902a2f00);        /* andn %o0, 0xf00, %o0 */
+++            EMIT(0x818a2000);               /* wr %o0, %psr */
+++            EMIT(NOP);
+++            EMIT(NOP);
+++            EMIT(NOP);
+++            EMIT(0x13000004);               /* sethi %hi(0x1000), %o1 */
+++            EMIT(0xd0026044);               /* ld [%o1 + 0x44], %o0 */
+++            EMIT(0x23000004);               /* sethi %hi(0x1000), %l1 */
+++            EMIT(0x80a22000);               /* cmp %o0, 0  tq_scheduler */
+++            EMIT(BR(BNE, n, out));
+++        } else {
+++            EMIT(0x13000004);               /* sethi %hi(0x1000), %o1 */
+++            EMIT(0xd0026044);               /* ld [%o1 + 0x44], %o0 */
+++            EMIT(0x80a22000);               /* cmp %o0, 0  tq_scheduler */
+++            EMIT(BR(c->bad_schedule ? BE : BNE, n, out));
+++        }
+++        EMIT(NOP);
+++        EMIT(0x13000004);                   /* sethi %hi(0x1000), %o1 */
+++        EMIT(0x15000004);                   /* sethi %hi(0x1000), %o2 */
+++        EMIT(0xd602604c);                   /* ld [%o1 + 0x4c], %o3  mask */
+++        EMIT(0xd002a048);                   /* ld [%o2 + 0x48], %o0  active */
+++        EMIT(0x808ac008);                   /* andcc %o3, %o0, %g0 */
+++        EMIT(BR(BNE, n, out));
+++        EMIT(NOP);
+++        g_assert_cmpint(n, ==, out);
+++        EMIT(0x81c7e008);                   /* ret */
+++        EMIT(0x81e80000);                   /*  restore */
+++        break;
+++    default:
+++        /* 2.4 and 2.6 run nothing in schedule() for the idle task */
+++        EMIT(RETL);
+++        EMIT(NOP);
+++        break;
+++    }
+++
+++    /* The tick: count it, read the limit to clear the interrupt, return */
+++    *tick = n;
+++    EMIT(0x27000004);                       /* sethi %hi(0x1000), %l3 */
+++    EMIT(0xe804e084);                       /* ld [%l3 + 0x84], %l4 */
+++    EMIT(0xa8052001);                       /* inc %l4 */
+++    EMIT(0xe824e084);                       /* st %l4, [%l3 + 0x84] */
+++    EMIT(0x2b1c7400);                       /* sethi %hi(0x71d00000), %l5 */
+++    EMIT(0xc0056000);                       /* ld [%l5], %g0 */
+++    EMIT(0x81c44000);                       /* jmp %l1 */
+++    EMIT(0x81cc8000);                       /*  rett %l2 */
+++    g_assert_cmpint(n, <=, MAX_CODE);
+++    return n;
+++}
 ++
 ++/*
 ++ * The PROM: a trap table whose entries store their trap type at RAM_TRAP
@@ -32597,7 +33185,7 @@ index 0000000..730b01c
 ++ */
 ++static char *write_prom(const IdleCase *c)
 ++{
-++    const uint32_t code[] = {
+++    uint32_t code[MAX_CODE] = {
 ++        0x0d000004,             /*        sethi %hi(0x1000), %g6   the task */
 ++        0x31000004,             /*        sethi %hi(0x1000), %i0 */
 ++        0x82102000 | c->need_resched, /*  mov   need_resched, %g1 */
@@ -32608,6 +33196,8 @@ index 0000000..730b01c
 ++        0xc2262048,             /*        st    %g1, [%i0 + 0x48] */
 ++        0x82102000 | c->bh_mask, /*       mov   bh_mask, %g1 */
 ++        0xc226204c,             /*        st    %g1, [%i0 + 0x4c] */
+++        0x82102000 | c->flags,  /*        mov   flags, %g1 */
+++        0xc221a00c,             /*        st    %g1, [%g6 + 12] */
 ++        0x81902000,             /*        wr    %g0, 0, %wim */
 ++        /* TICK_SETUP: the tick's 7 words, or nops */
 ++        0x051c7840,             /*        sethi %hi(0x71e10000), %g2 */
@@ -32623,57 +33213,13 @@ index 0000000..730b01c
 ++        NOP,
 ++        0x2f000004,             /*        sethi %hi(0x1000), %l7 */
 ++        0xd005e040,             /*        ld    [%l7 + 0x40], %o0 */
-++        /* TOP */
-++        c->bad_top ? 0x80a22002 : 0x80a22001, /* cmp %o0, 1 (or 2) */
-++        BR(BNE, TOP + 1, IDLE), /*        bne   idle */
-++        NOP,
-++        NOP,                    /*        the sun4c block */
-++        /* IDLE */
-++        CALL(IDLE, CHECK_PGT_CACHE), /*   call  check_pgt_cache */
-++        NOP,
-++        CALL(IDLE + 2, SCHEDULE), /*      call  schedule  <- the hook */
-++        NOP,
-++        BR(BA, IDLE + 4, TOP),  /*        b     top */
-++        0xd005e040,             /*         ld   [%l7 + 0x40], %o0 */
-++        /* CHECK_PGT_CACHE: count the round */
-++        0x09000004,             /*        sethi %hi(0x1000), %g4 */
-++        0xca012080,             /*        ld    [%g4 + 0x80], %g5 */
-++        0x8a016001,             /*        inc   %g5 */
-++        0xca212080,             /*        st    %g5, [%g4 + 0x80] */
-++        0x81c3e008,             /*        retl */
-++        NOP,
-++        /* SCHEDULE */
-++        0x9de3bf90,             /*        save  %sp, -112, %sp */
-++        0x13000004,             /*        sethi %hi(0x1000), %o1 */
-++        0xd0026044,             /*        ld    [%o1 + 0x44], %o0 */
-++        0x80a22000,             /*        cmp   %o0, 0  tq_scheduler */
-++        BR(c->bad_schedule ? BE : BNE, SCHED_TQ_BNE, SCHED_OUT),
-++        NOP,
-++        0x13000004,             /*        sethi %hi(0x1000), %o1 */
-++        0x15000004,             /*        sethi %hi(0x1000), %o2 */
-++        0xd602604c,             /*        ld    [%o1 + 0x4c], %o3  mask */
-++        0xd002a048,             /*        ld    [%o2 + 0x48], %o0  active */
-++        0x808ac008,             /*        andcc %o3, %o0, %g0 */
-++        BR(BNE, SCHED_TQ_BNE + 7, SCHED_OUT), /* bne out */
-++        NOP,
-++        /* SCHED_OUT */
-++        0x81c7e008,             /*        ret */
-++        0x81e80000,             /*         restore */
-++        /* TICK: count it, read the limit to clear the interrupt, return */
-++        0x27000004,             /*        sethi %hi(0x1000), %l3 */
-++        0xe804e084,             /*        ld    [%l3 + 0x84], %l4 */
-++        0xa8052001,             /*        inc   %l4 */
-++        0xe824e084,             /*        st    %l4, [%l3 + 0x84] */
-++        0x2b1c7400,             /*        sethi %hi(0x71d00000), %l5 */
-++        0xc0056000,             /*        ld    [%l5], %g0 */
-++        0x81c44000,             /*        jmp   %l1 */
-++        0x81cc8000,             /*         rett %l2 */
+++        /* TOP: the layout's loop */
 ++    };
 ++    uint32_t be[PROM_WORDS] = { 0 };
 ++    char *path = NULL;
-++    int fd, i;
+++    int fd, i, n, tick;
 ++
-++    g_assert_cmpint(ARRAY_SIZE(code), ==, TICK + 8);
+++    n = write_loop(c, code, &tick);
 ++
 ++    /* Reset (trap 0): b 0x400 */
 ++    be[0] = cpu_to_be32(BA | CODE);
@@ -32684,9 +33230,9 @@ index 0000000..730b01c
 ++        be[4 * i + 2] = cpu_to_be32(0xc4206088); /* st %g2, [%g1 + 0x88] */
 ++        be[4 * i + 3] = cpu_to_be32(BA);         /* b . */
 ++    }
-++    be[4 * TRAP_TICK] = cpu_to_be32(BR(BA, 4 * TRAP_TICK, CODE + TICK));
+++    be[4 * TRAP_TICK] = cpu_to_be32(BR(BA, 4 * TRAP_TICK, CODE + tick));
 ++    be[4 * TRAP_TICK + 1] = cpu_to_be32(NOP);
-++    for (i = 0; i < ARRAY_SIZE(code); i++) {
+++    for (i = 0; i < n; i++) {
 ++        be[CODE + i] = cpu_to_be32(code[i]);
 ++    }
 ++    if (!c->tick) {
@@ -32708,19 +33254,37 @@ index 0000000..730b01c
 ++    return path;
 ++}
 ++
-++/* The loop's rounds and the ticks in 300 ms, once it has started */
+++/*
+++ * The loop's rounds and the ticks in 300 ms, once it has started; with
+++ * halts, the halts QEMU traced (sparc_linux_idle) in the whole run. Without
+++ * a round to wait for (2.6.18's loop when it waits), 300 ms from the start.
+++ */
 ++static void run(const IdleCase *c, const char *machine, uint32_t *rounds,
-++                uint32_t *ticks)
+++                uint32_t *ticks, int *halts)
 ++{
 ++    g_autofree char *prom = write_prom(c);
+++    g_autofree char *log = NULL;
+++    g_autofree char *trace = NULL;
 ++    gint64 end = g_get_monotonic_time() + 30 * G_TIME_SPAN_SECOND;
-++    QTestState *qts = qtest_initf("-machine %s -accel tcg -bios %s",
-++                                  machine, prom);
+++    QTestState *qts;
 ++    uint32_t r0, k0;
+++    int fd;
 ++
-++    while (qtest_readl(qts, RAM_ROUNDS) == 0) {
-++        g_assert_cmpint(g_get_monotonic_time(), <, end);
-++        g_usleep(1000);
+++    if (halts) {
+++        fd = g_file_open_tmp("sun4m-linux-idle-trace-XXXXXX", &log, NULL);
+++        g_assert_cmpint(fd, >=, 0);
+++        close(fd);
+++        qts = qtest_initf("-machine %s -accel tcg -bios %s "
+++                          "-trace sparc_linux_idle -D %s", machine, prom, log);
+++    } else {
+++        qts = qtest_initf("-machine %s -accel tcg -bios %s", machine, prom);
+++    }
+++
+++    if (c->layout != L2618 || c->flags) {
+++        while (qtest_readl(qts, RAM_ROUNDS) == 0) {
+++            g_assert_cmpint(g_get_monotonic_time(), <, end);
+++            g_usleep(1000);
+++        }
 ++    }
 ++    g_usleep(300 * 1000);
 ++    r0 = qtest_readl(qts, RAM_ROUNDS);
@@ -32731,23 +33295,65 @@ index 0000000..730b01c
 ++    g_assert_cmphex(qtest_readl(qts, RAM_TRAP), ==, 0);
 ++    qtest_quit(qts);
 ++    unlink(prom);
-++    g_test_message("%s: %" PRIu32 " rounds, %" PRIu32 " ticks in 300 ms",
-++                   machine, *rounds, *ticks);
+++    if (halts) {
+++        const char *p;
+++
+++        g_assert_true(g_file_get_contents(log, &trace, NULL, NULL));
+++        unlink(log);
+++        *halts = 0;
+++        for (p = trace; (p = strstr(p, "idle loop halt")); p++) {
+++            (*halts)++;
+++        }
+++    }
+++    if (halts) {
+++        g_test_message("%s: %" PRIu32 " rounds, %" PRIu32 " ticks in 300 ms, "
+++                       "%d halts", machine, *rounds, *ticks, *halts);
+++    } else {
+++        g_test_message("%s: %" PRIu32 " rounds, %" PRIu32 " ticks in 300 ms",
+++                       machine, *rounds, *ticks);
+++    }
 ++}
 ++
 ++static void test_idle(const void *data)
 ++{
 ++    const IdleCase *c = data;
 ++    uint32_t rounds, ticks, spin, spin_ticks;
+++    int halts;
 ++
-++    run(c, c->machine, &rounds, &ticks);
+++    if (c->layout == L2618) {
+++        /*
+++         * The wait loop changes nothing the test could count: the trace
+++         * says whether QEMU halted in it. With the bit set the loop goes on
+++         * to schedule and check_pgt_cache, which count.
+++         */
+++        run(c, c->machine, &rounds, &ticks, &halts);
+++        if (c->tick) {
+++            /* each tick wakes the CPU, the loop halts again after 100 us */
+++            g_assert_cmpuint(ticks, >, 50);
+++            g_assert_cmpint(halts, >, 50);
+++            g_assert_cmpuint(rounds, ==, 0);
+++        } else if (c->halts) {
+++            g_assert_cmpint(halts, >, 0);
+++            g_assert_cmpuint(rounds, ==, 0);
+++        } else {
+++            g_assert_cmpint(halts, ==, 0);
+++            if (c->flags) {
+++                g_assert_cmpuint(rounds, >, 0);
+++            }
+++        }
+++        return;
+++    }
+++    run(c, c->machine, &rounds, &ticks, NULL);
 ++    if (c->tick) {
 ++        /*
 ++         * ~300 ticks in 300 ms: each wakes the CPU, its handler runs and
 ++         * the loop goes on, spinning 100 us before it halts again. Spinning
 ++         * all the time, as with linux-idle=off, it runs many more rounds.
 ++         */
-++        run(c, "SS-5,linux-idle=off", &spin, &spin_ticks);
+++        g_autofree char *off = g_strdup_printf("%s,linux-idle=off",
+++                                               c->machine);
+++
+++        run(c, off, &spin, &spin_ticks, NULL);
 ++        g_assert_cmpuint(ticks, >, 50);
 ++        g_assert_cmpuint(spin_ticks, >, 50);
 ++        g_assert_cmpuint(rounds, >, 0);
@@ -32765,20 +33371,63 @@ index 0000000..730b01c
 ++int main(int argc, char **argv)
 ++{
 ++    static const IdleCase cases[] = {
-++        { "idle", "SS-5", 0, 0, 0, 0, PSR_S_ET, .halts = true },
-++        { "idle-ss20", "SS-20", 0, 0, 0, 0, PSR_S_ET, .halts = true },
+++        /* Linux 2.2.14 (Red Hat 6.2) */
+++        { "idle", "SS-5", L2214, .psr = PSR_S_ET, .halts = true },
+++        { "idle-ss20", "SS-20", L2214, .psr = PSR_S_ET, .halts = true },
 ++        /* a bottom half pending but masked: nothing to run */
-++        { "bh-masked", "SS-5", 0, 0, 1, 0, PSR_S_ET, .halts = true },
-++        { "off", "SS-5,linux-idle=off", 0, 0, 0, 0, PSR_S_ET },
-++        { "need-resched", "SS-5", 1, 0, 0, 0, PSR_S_ET },
-++        { "tq-scheduler", "SS-5", 0, 0x800, 0, 0, PSR_S_ET },
-++        { "bh", "SS-5", 0, 0, 1, 1, PSR_S_ET },
-++        { "pil15", "SS-5", 0, 0, 0, 0, PSR_S_ET_PIL15 },
-++        { "smp2", "SS-20 -smp 2", 0, 0, 0, 0, PSR_S_ET },
-++        { "other-top", "SS-5", 0, 0, 0, 0, PSR_S_ET, .bad_top = true },
-++        { "other-schedule", "SS-5", 0, 0, 0, 0, PSR_S_ET,
+++        { "bh-masked", "SS-5", L2214, .bh_active = 1, .psr = PSR_S_ET,
+++          .halts = true },
+++        { "off", "SS-5,linux-idle=off", L2214, .psr = PSR_S_ET },
+++        { "need-resched", "SS-5", L2214, .need_resched = 1,
+++          .psr = PSR_S_ET },
+++        { "tq-scheduler", "SS-5", L2214, .tq = 0x800, .psr = PSR_S_ET },
+++        { "bh", "SS-5", L2214, .bh_active = 1, .bh_mask = 1,
+++          .psr = PSR_S_ET },
+++        { "pil15", "SS-5", L2214, .psr = PSR_S_ET_PIL15 },
+++        { "smp2", "SS-20 -smp 2", L2214, .psr = PSR_S_ET },
+++        { "other-top", "SS-5", L2214, .psr = PSR_S_ET, .bad_top = true },
+++        { "other-schedule", "SS-5", L2214, .psr = PSR_S_ET,
 ++          .bad_schedule = true },
-++        { "tick", "SS-5", 0, 0, 0, 0, PSR_S_ET, .tick = true },
+++        { "tick", "SS-5", L2214, .psr = PSR_S_ET, .tick = true },
+++        /* Linux 2.2.20 (Debian 3.0): __sti() first in schedule() */
+++        { "2.2.20/idle", "SS-20", L2220, .psr = PSR_S_ET, .halts = true },
+++        { "2.2.20/need-resched", "SS-20", L2220, .need_resched = 1,
+++          .psr = PSR_S_ET },
+++        { "2.2.20/tq-scheduler", "SS-20", L2220, .tq = 0x800,
+++          .psr = PSR_S_ET },
+++        { "2.2.20/bh", "SS-20", L2220, .bh_active = 1, .bh_mask = 1,
+++          .psr = PSR_S_ET },
+++        /* andn 0xe00: not __sti() */
+++        { "2.2.20/other-sti", "SS-20", L2220, .psr = PSR_S_ET,
+++          .bad_schedule = true },
+++        { "2.2.20/tick", "SS-5", L2220, .psr = PSR_S_ET, .tick = true },
+++        /* Linux 2.4.27 (Debian 3.1): the need_resched word */
+++        { "2.4/idle", "SS-20", L24, .psr = PSR_S_ET, .halts = true },
+++        { "2.4/idle-ss10", "SS-10", L24, .psr = PSR_S_ET, .halts = true },
+++        { "2.4/off", "SS-20,linux-idle=off", L24, .psr = PSR_S_ET },
+++        { "2.4/need-resched", "SS-20", L24, .need_resched = 1,
+++          .psr = PSR_S_ET },
+++        { "2.4/pil15", "SS-20", L24, .psr = PSR_S_ET_PIL15 },
+++        { "2.4/smp2", "SS-20 -smp 2", L24, .psr = PSR_S_ET },
+++        { "2.4/other-top", "SS-20", L24, .psr = PSR_S_ET, .bad_top = true },
+++        { "2.4/other-test", "SS-20", L24, .psr = PSR_S_ET, .bad_test = true },
+++        { "2.4/tick", "SS-5", L24, .psr = PSR_S_ET, .tick = true },
+++        /* Linux 2.6.8 (Debian 3.1): TIF_NEED_RESCHED */
+++        { "2.6.8/idle", "SS-20", L268, .psr = PSR_S_ET, .halts = true },
+++        { "2.6.8/need-resched", "SS-20", L268, .flags = 8,
+++          .psr = PSR_S_ET },
+++        /* another flag: still nothing to schedule */
+++        { "2.6.8/other-flag", "SS-20", L268, .flags = 4, .psr = PSR_S_ET,
+++          .halts = true },
+++        { "2.6.8/tick", "SS-5", L268, .psr = PSR_S_ET, .tick = true },
+++        /* Linux 2.6.18 (Debian 4.0): the wait loop */
+++        { "2.6.18/idle", "SS-20", L2618, .psr = PSR_S_ET, .halts = true },
+++        { "2.6.18/need-resched", "SS-20", L2618, .flags = 8,
+++          .psr = PSR_S_ET },
+++        { "2.6.18/off", "SS-20,linux-idle=off", L2618, .psr = PSR_S_ET },
+++        { "2.6.18/pil15", "SS-20", L2618, .psr = PSR_S_ET_PIL15 },
+++        { "2.6.18/smp2", "SS-20 -smp 2", L2618, .psr = PSR_S_ET },
+++        { "2.6.18/tick", "SS-5", L2618, .psr = PSR_S_ET, .tick = true },
 ++    };
 ++    int i;
 ++
@@ -32788,6 +33437,13 @@ index 0000000..730b01c
 ++        for (i = 0; i < ARRAY_SIZE(cases); i++) {
 ++            g_autofree char *name =
 ++                g_strdup_printf("sun4m-linux-idle/%s", cases[i].name);
+++
+++#ifndef CONFIG_TRACE_LOG
+++            /* The 2.6.18 cases read the trace */
+++            if (cases[i].layout == L2618) {
+++                continue;
+++            }
+++#endif
 ++            qtest_add_data_func(name, &cases[i], test_idle);
 ++        }
 ++    }
