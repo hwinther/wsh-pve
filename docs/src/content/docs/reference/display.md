@@ -10,6 +10,7 @@ The PVE WSH patches add graphic cards to the UI and adds support for X forwardin
 
 - tcx: TCX framebuffer (sparc only)
 - cg3: CG3 framebuffer (sparc only), this is the preferred graphics card for sparc
+- ati: ATI Rage Pro (sparc64 only), the Ultra 5/10's graphics, for Solaris 8-10 with X. It turns on the machine's Sun keyboard and mouse (`sun-keyboard=on`) as well; there is no separate option for them. See [The ATI Rage Pro on sun4u](/guides/sparc/#the-ati-rage-pro-on-sun4u)
 - cirrus: Cirrus Logic GD5446 - for Windows 95 and later and other guests with a Cirrus driver; 16-bit colour works best (QEMU's default card before QEMU 2.2; see [QEMU's display options](https://www.qemu.org/docs/master/system/invocation.html#hxtool-3), `-vga cirrus`)
 
 ![Graphics card selection](../../../assets/displaycard.png)

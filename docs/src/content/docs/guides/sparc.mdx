@@ -167,7 +167,7 @@ Hardware editors offer only it.
 
 | Machine | BIOS | CPU | RAM | Disks and CD-ROMs | Network | Display |
 | ------- | ---- | --- | --- | ----------------- | ------- | ------- |
-| `sun4u` | OpenBIOS (default) | one, the machine's UltraSPARC IIi | up to 8192 MB (512 MB in the wizard) | the built-in IDE: `ide0` to `ide3` (wizard: disk `ide0`, CD-ROM `ide2`) | `sunhme` (default), `virtio`, `e1000`, `rtl8139`, `ne2k_pci`; at most four | `std` (VGA, default), `serial0`, none |
+| `sun4u` | OpenBIOS (default) | one, the machine's UltraSPARC IIi | up to 8192 MB (512 MB in the wizard) | the built-in IDE: `ide0` to `ide3` (wizard: disk `ide0`, CD-ROM `ide2`) | `sunhme` (default), `virtio`, `e1000`, `rtl8139`, `ne2k_pci`; at most four | `std` (VGA, default), `ati` (the ATI Rage Pro, with a Sun keyboard and mouse), `serial0`, none |
 
 - **Boot device:** OpenBIOS boots one device and doesn't try the next, and it can't follow the boot
   paths x86 VMs get. qemu-server therefore passes the first drive of the boot order that holds
@@ -193,7 +193,7 @@ Hardware editors offer only it.
   OpenBIOS can't boot from SCSI or virtio.
 - **CD-ROM** — sparc: SCSI. sparc64: IDE (`ide2`).
 - **Network** — `lance` (sparc; built into the machine, not hot-pluggable, one per VM, with the MAC address of `net0`) or `sunhme` (sparc64). See [Network device](/reference/netdev/).
-- **Display** — sparc: `cg3` (preferred) or `tcx` framebuffer; sparc64: standard VGA (`std`) with a PS/2 keyboard. A serial console is also available (see [Display](/reference/display/) and [Serial port](/reference/serial/)). Solaris only runs X on TCX when it was installed with the TCX attached or has the TCX packages added, and a change of framebuffer needs a reconfigure boot; see [cg3 or TCX](#cg3-or-tcx).
+- **Display** — sparc: `cg3` (preferred) or `tcx` framebuffer; sparc64: standard VGA (`std`) with a PS/2 keyboard, or the Ultra 5/10's ATI Rage Pro (`ati`) with a Sun keyboard and mouse, for Solaris with X (see [The ATI Rage Pro on sun4u](#the-ati-rage-pro-on-sun4u)). A serial console is also available (see [Display](/reference/display/) and [Serial port](/reference/serial/)). Solaris only runs X on TCX when it was installed with the TCX attached or has the TCX packages added, and a change of framebuffer needs a reconfigure boot; see [cg3 or TCX](#cg3-or-tcx).
 - **Audio** — SS-5 only: its built-in CS4231 (`audio0: device=cs4231,driver=none`), playback only.
   Not on SS-10/SS-20 or sparc64, and not heard in the web console; see [Sound on the SS-5](#sound-on-the-ss-5).
 - **USB / PCI passthrough** — not supported on SPARC.
@@ -880,6 +880,40 @@ find-device`, `" nofdthree" device-name`, `device-end`, then `boot disk`); later
 `wsh-lab install sol9-sun4u --vmid N --check` and `wsh-lab install sol8-sun4u --vmid N --check` (the
 [lab install targets](/guides/lab-install/)) do all of it with a static address; measured in the
 PVE test container, about 70 minutes for 9 and 55 for 8 (install, first boot, check).
+
+### The ATI Rage Pro on sun4u
+
+Display **ATI Rage Pro** (`vga: ati`) gives a sparc64 VM the Ultra 5/10's on-board graphics, the
+card Solaris 8, 9 and 10 run their console and X (Xsun, CDE) on. It needs a `pve-qemu-kvm` with
+pve-qemu `wsh/0221` and `wsh/0222` and the card's FCode ROM `QEMU,m64B.bin` (without the ROM QEMU
+doesn't start: `failed to find romfile "QEMU,m64B.bin"`; `scripts/check-qemu-extras.sh --root / --only openbios-m64` says
+whether the installed package has it).
+
+The card comes with a Sun type 5 keyboard and mouse: qemu-server adds `sun-keyboard=on` to the
+machine, which puts them on the machine's serial controller in place of the PS/2 keyboard and mouse,
+for which Solaris has no driver. There is no separate option for them. Keys and the pointer from the
+VNC console (noVNC) reach the guest through them.
+
+```sh
+qm set <vmid> --vga ati   # -vga ati, -machine ...,sun-keyboard=on
+```
+
+An existing Solaris install was made on the serial console, so it has no `/dev/fb` yet:
+
+1. Switch the display to ATI Rage Pro and start the VM. The firmware and the boot messages show on
+   the card (1152x900), and `console login:` takes the keyboard.
+2. Check the m64 packages (`pkginfo | grep m64`): `SUNWm64` and `SUNWm64x` (the driver) and
+   `SUNWm64w` and `SUNWm64cf` (the X module). Solaris 8's End User install has only the driver; add
+   the other two from the Software 1 of 2 CD: `pkgadd -d /cdrom/cdrom0/s0/Solaris_8/Product SUNWm64w
+   SUNWm64cf`. Solaris 9 9/05 and 10 1/13 End User installs had all four.
+3. A reconfigure boot (`touch /reconfigure; init 6`) makes `/dev/fb` (Solaris 10 made it at the
+   first boot without one). dtlogin then starts on the card: 1152x900, 8 bits.
+
+Tested in the sparc lab with QEMU started directly (`-M sun4u,sun-keyboard=on -vga ati`, the layout
+qemu-server builds): Solaris 8 2/02, 9 9/05 and 10 1/13 to a CDE session, with logins, menus and a
+terminal driven by the keyboard and mouse. Details: `submodules/SPARC.md`, "LEMU's sun4u work of
+2026-12-11" and "The ATI Rage Pro in qemu-server". NetBSD 11.1 runs its console on the card too
+(`machfb0`, `wsdisplay0` at 1152x900, the Sun keyboard as `wskbd0`, the mouse as `wsmouse0`).
 
 ### Tribblix (illumos)
 

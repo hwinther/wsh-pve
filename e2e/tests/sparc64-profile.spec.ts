@@ -6,8 +6,10 @@ import {
   type Pve,
   pveApi,
   pveExec,
+  pveManagerHasSparc64Ati,
   pveManagerHidesSparcFwDisks,
   qemuAccepts,
+  qemuServerHasSparc64Ati,
   showcmd,
   vmConfFile,
   writeConfFile,
@@ -16,8 +18,9 @@ import {
 // The sparc64 profile (submodules/SPARC.md, "sparc64 (sun4u)"): sun4u with OpenBIOS, one CPU, up to
 // 8192 MB, disks and CD-ROMs on the built-in IDE, the boot device as `-boot order=c|d` instead of
 // bootindex (which OpenBIOS can't follow), no balloon device, at most four NICs (PCI bus B), the NIC
-// models NetBSD drives, displays std/serial0/none. What qemu-server accepts and builds for it, what
-// it refuses, and the wizard and Hardware editors that offer only it.
+// models NetBSD drives, displays std/ati/serial0/none (ati, the ATI Rage Pro, with the Sun keyboard and
+// mouse: sun-keyboard=on). What qemu-server accepts and builds for it, what it refuses, and the wizard
+// and Hardware editors that offer only it.
 
 const ISO_NAME = 'e2e-sparc64.iso'
 const ISO = `local:iso/${ISO_NAME}`
@@ -91,11 +94,43 @@ test.describe('sparc64, created through the API', () => {
     expect(cmd).toContain("-device 'ide-hd,bus=ide.0,unit=0,drive=drive-ide0,id=ide0,")
     expect(cmd).toMatch(/-device 'ide-cd,bus=ide.1,unit=0,drive=drive-ide2,id=ide2,[^']*physical_block_size=512'/)
     expect(cmd).toMatch(/-device 'sunhme,mac=[\dA-F:]+,netdev=net0,id=net0,bus=pciB'/)
-    for (const absent of ['bootindex', 'virtio-balloon', 'lsi', 'scsi-', '-cpu', '-bios', 'usb-tablet', 'vmgenid'])
+    for (const absent of [
+      'bootindex',
+      'virtio-balloon',
+      'lsi',
+      'scsi-',
+      '-cpu',
+      '-bios',
+      'usb-tablet',
+      'vmgenid',
+      'sun-keyboard',
+    ])
       expect(cmd).not.toContain(absent)
 
     const qemu = await qemuAccepts(vmid)
     expect(qemu.code, qemu.output).toBe(0)
+  })
+
+  test('the ATI Rage Pro (vga ati): -vga ati, VNC, the Sun keyboard and mouse, and QEMU takes it', async () => {
+    test.skip(!(await qemuServerHasSparc64Ati()), 'the installed qemu-server has no vga ati on sparc64 yet')
+    const vmid = await createVm({ ...WIZARD_LAYOUT, serial0: 'socket', vga: 'ati' })
+
+    const cmd = await showcmd(vmid)
+    expect(cmd).toContain('-vga ati')
+    expect(cmd).toContain(`-vnc 'unix:/var/run/qemu-server/${vmid}.vnc,password=on'`)
+    // the keyboard comes with the card, there is no option of its own
+    expect(cmd).toContain("-machine 'accel=tcg,type=sun4u+pve0,sun-keyboard=on'")
+    expect(cmd).not.toContain('-nographic')
+
+    // QEMU builds the card (its FCode ROM QEMU,m64B.bin from the package) and the two su ports
+    const qemu = await qemuAccepts(vmid)
+    expect(qemu.code, qemu.output).toBe(0)
+
+    // back to std: no Sun keyboard
+    await pve.put(`/nodes/${NODE}/qemu/${vmid}/config`, { vga: 'std' })
+    const std = await showcmd(vmid)
+    expect(std).toContain('-vga std')
+    expect(std).not.toContain('sun-keyboard')
   })
 
   test('the CD ejected (or the disk first in the boot order): the disk boots', async () => {
@@ -204,8 +239,9 @@ test.describe('refused combinations', () => {
       params: { cpu: 'kvm64' },
     },
     {
-      message: "sparc64: display (vga) 'cirrus' is not supported, use one of: std, serial0, none",
-      name: 'a display other than std, serial0 or none',
+      // ati since the qemu-server that offers the ATI Rage Pro
+      message: /sparc64: display \(vga\) 'cirrus' is not supported, use one of: std, (ati, )?serial0, none/,
+      name: 'a display other than std, ati, serial0 or none',
       params: { vga: 'cirrus' },
     },
     {
@@ -240,6 +276,39 @@ test.describe('refused combinations', () => {
       expect(code, 'no config is left behind').not.toBe(0)
     })
   }
+
+  for (const [arch, extra, message] of [
+    ['x86_64', {}, "vga: 'ati' (the ATI Rage Pro) is only supported on sparc64 (sun4u), not on x86_64"],
+    ['aarch64', {}, "vga: 'ati' (the ATI Rage Pro) is only supported on sparc64 (sun4u), not on aarch64"],
+    [
+      'sparc',
+      { memory: 256 },
+      "sparc: display (vga) 'ati' is not supported, use one of: cg3, tcx, none, serial0, serial1",
+    ],
+  ] as const) {
+    test(`create: vga ati on ${arch} (the Rage Pro is sun4u's)`, async () => {
+      test.skip(!(await qemuServerHasSparc64Ati()), 'the installed qemu-server has no vga ati yet')
+      const vmid = Number(await pve.get<string>('/cluster/nextid'))
+      const refused = await pve.refused('POST', `/nodes/${NODE}/qemu`, {
+        arch,
+        memory: 512,
+        vga: 'ati',
+        vmid,
+        ...extra,
+      })
+      expect(refused.message).toContain(message)
+      const { code } = await pveExec(['test', '-e', `/etc/pve/qemu-server/${vmid}.conf`])
+      expect(code, 'no config is left behind').not.toBe(0)
+    })
+  }
+
+  test('update: vga ati on an x86_64 VM is refused', async () => {
+    test.skip(!(await qemuServerHasSparc64Ati()), 'the installed qemu-server has no vga ati yet')
+    const vmid = await createVm({ memory: 512, name: 'x86-no-ati' })
+    expect((await pve.refused('PUT', `/nodes/${NODE}/qemu/${vmid}/config`, { vga: 'ati' })).message).toContain(
+      "vga: 'ati' (the ATI Rage Pro) is only supported on sparc64 (sun4u), not on x86_64",
+    )
+  })
 
   test('update: the result must still match the profile', async () => {
     const vmid = await createVm(WIZARD_LAYOUT)
@@ -296,9 +365,17 @@ test.describe('refused combinations', () => {
 test.describe('web UI', () => {
   /** Whether the installed pve-manager hides EFI Disk and TPM State on sparc. */
   let uiHidesFwDisks = false
+  /** The sparc64 displays the installed pve-manager offers (ATI Rage Pro since it has it). */
+  let displays: string[] = []
 
   test.beforeAll(async () => {
     uiHidesFwDisks = await pveManagerHidesSparcFwDisks()
+    displays = [
+      'Default (Standard VGA)',
+      ...((await pveManagerHasSparc64Ati()) ? ['ATI Rage Pro'] : []),
+      'Serial terminal 0',
+      'none',
+    ]
   })
 
   test.beforeEach(async ({ page }) => {
@@ -321,11 +398,7 @@ test.describe('web UI', () => {
     await next(wizard)
 
     // System: the displays of the profile, VGA the default.
-    expect(await comboOptions(page, wizard, 'Graphic card')).toEqual([
-      'Default (Standard VGA)',
-      'Serial terminal 0',
-      'none',
-    ])
+    expect(await comboOptions(page, wizard, 'Graphic card')).toEqual(displays)
     // no TPM on sun4u (and no OVMF among the firmware, so no EFI disk either)
     if (uiHidesFwDisks) await expect(wizard.getByLabel(fieldLabel('Add TPM'))).toBeHidden()
     await next(wizard)
@@ -393,11 +466,7 @@ test.describe('web UI', () => {
     const editor = (title: string) => page.locator('.x-window').filter({ hasText: `Edit: ${title}` })
 
     await page.getByText(/^Display$/).dblclick()
-    expect(await comboOptions(page, editor('Display'), 'Graphic card')).toEqual([
-      'Default (Standard VGA)',
-      'Serial terminal 0',
-      'none',
-    ])
+    expect(await comboOptions(page, editor('Display'), 'Graphic card')).toEqual(displays)
     await closeWindow(editor('Display'))
 
     await page.getByText(/^Processors$/).dblclick()
@@ -418,6 +487,44 @@ test.describe('web UI', () => {
       await expect(page.getByRole('menuitem', { name: 'EFI Disk' })).toHaveCount(0)
       await expect(page.getByRole('menuitem', { name: 'TPM State' })).toHaveCount(0)
     }
+  })
+})
+
+test.describe('web UI: the ATI Rage Pro', () => {
+  test.beforeEach(async ({ page }) => {
+    test.skip(!(await pveManagerHasSparc64Ati()), 'the installed pve-manager has no ATI Rage Pro yet')
+    test.skip(!(await qemuServerHasSparc64Ati()), 'the installed qemu-server has no vga ati on sparc64 yet')
+    await login(page)
+  })
+
+  test('Hardware → Display: ATI Rage Pro on sparc64 writes vga: ati, with the Sun keyboard', async ({ page }) => {
+    const vmid = await createVm(WIZARD_LAYOUT)
+    await page.goto(`/#v1:0:=qemu%2F${vmid}:4:=hardware`)
+    await page.reload() // the resource tree learns about VMs created after login only on a reload
+    await page.locator('.x-panel').getByText('Hardware', { exact: true }).first().click()
+    const editor = page.locator('.x-window').filter({ hasText: 'Edit: Display' })
+
+    await page.getByText(/^Display$/).dblclick()
+    await pickCombo(page, editor, 'Graphic card', 'ATI Rage Pro')
+    await editor.getByRole('button', { name: 'OK' }).click()
+    await expect(editor).toBeHidden()
+
+    expect(await vmConfFile(vmid)).toMatch(/^vga: ati$/m)
+    expect(await showcmd(vmid)).toContain("-machine 'accel=tcg,type=sun4u+pve0,sun-keyboard=on'")
+  })
+
+  test('Hardware → Display: no ATI Rage Pro on x86_64', async ({ page }) => {
+    const vmid = await createVm({ memory: 512, name: 'x86-display' })
+    await page.goto(`/#v1:0:=qemu%2F${vmid}:4:=hardware`)
+    await page.reload()
+    await page.locator('.x-panel').getByText('Hardware', { exact: true }).first().click()
+    const editor = page.locator('.x-window').filter({ hasText: 'Edit: Display' })
+
+    await page.getByText(/^Display$/).dblclick()
+    const options = await comboOptions(page, editor, 'Graphic card')
+    expect(options).toContain('Cirrus VGA')
+    for (const sparc of ['ATI Rage Pro', 'CG3 framebuffer', 'TCX framebuffer']) expect(options).not.toContain(sparc)
+    await closeWindow(editor)
   })
 })
 

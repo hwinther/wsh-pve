@@ -5,7 +5,9 @@
 # as its; files nobody recorded count too, as "not recorded"; a file changed after the install is
 # no longer the tool's; a missing PROM fails the check. The openbios-sparc64 extra of an installed
 # root, on fake images: the banner's build date (one-digit days have one space) must be within two
-# days of qemu-system-sparc64, and an image without a date never counts.
+# days of qemu-system-sparc64, and an image without a date never counts. The openbios-m64 extra on
+# fake ROMs: a PCI expansion ROM for 1002:4750 counts, another device's ROM, a file without the
+# header and no file don't, and with --built it must be the file built.
 #
 #   scripts/test-check-qemu-extras.sh
 #
@@ -144,5 +146,71 @@ run_sparc64 ob-bad-date "$work/ob5"
 [ "$rc" = 1 ] || fail ob-bad-date "exit status $rc, expected 1"
 has ob-bad-date "unreadable build date 'Feb 31 2026 10:00' in openbios-sparc64"
 done_case ob-bad-date
+
+# openbios-m64: a fake PCI expansion ROM, 0x55AA, the PCI data structure at 0x1c ("PCIR", vendor,
+# device), padded to 64 bytes
+# fake_m64 ROOT VENDOR DEVICE (four hex digits each; "none" for a file without the header)
+fake_m64() {
+    mkdir -p "$1/usr/share/kvm"
+    local f="$1/usr/share/kvm/QEMU,m64B.bin"
+    if [ "$2" = none ]; then
+        printf 'not a ROM at all, just some bytes of text, long enough to look at\n' > "$f"
+        return
+    fi
+    {
+        printf '\x55\xaa\x34'
+        head -c 21 /dev/zero
+        printf '\x1c\x00\x00\x00PCIR'
+        printf "\\x${2:2:2}\\x${2:0:2}\\x${3:2:2}\\x${3:0:2}"
+        head -c 28 /dev/zero
+    } > "$f"
+}
+# run_m64 NAME ROOT [OPTION...]
+run_m64() {
+    local name="$1" root="$2"
+    shift 2
+    case_failed=0 rc=0
+    "$check" --root "$root" --only openbios-m64 "$@" > "$work/$name.out" 2>&1 || rc=$?
+}
+
+# 11. The Rage Pro's ROM
+fake_m64 "$work/m1" 1002 4750
+run_m64 m64-ok "$work/m1"
+[ "$rc" = 0 ] || fail m64-ok "exit status $rc"
+has m64-ok "QEMU,m64B.bin (64 bytes, 1002:4750) from openbios/m64"
+done_case m64-ok
+
+# 12. Another card's ROM
+fake_m64 "$work/m2" 1013 00b8
+run_m64 m64-other "$work/m2"
+[ "$rc" = 1 ] || fail m64-other "exit status $rc, expected 1"
+has m64-other "is not the Rage Pro's expansion ROM (1013:00b8)"
+done_case m64-other
+
+# 13. No ROM header
+fake_m64 "$work/m3" none
+run_m64 m64-text "$work/m3"
+[ "$rc" = 1 ] || fail m64-text "exit status $rc, expected 1"
+has m64-text "(no PCI ROM header)"
+done_case m64-text
+
+# 14. No file
+mkdir -p "$work/m4/usr/share/kvm"
+run_m64 m64-missing "$work/m4"
+[ "$rc" = 1 ] || fail m64-missing "exit status $rc, expected 1"
+has m64-missing "no /usr/share/kvm/QEMU,m64B.bin"
+done_case m64-missing
+
+# 15. --built: the same file passes, another one doesn't
+mkdir -p "$work/built"
+cp "$work/m1/usr/share/kvm/QEMU,m64B.bin" "$work/built/"
+run_m64 m64-built "$work/m1" --built "$work/built"
+[ "$rc" = 0 ] || fail m64-built "exit status $rc"
+done_case m64-built
+printf 'x' >> "$work/built/QEMU,m64B.bin"
+run_m64 m64-not-built "$work/m1" --built "$work/built"
+[ "$rc" = 1 ] || fail m64-not-built "exit status $rc, expected 1"
+has m64-not-built "QEMU,m64B.bin is not the one built"
+done_case m64-not-built
 
 exit "$failed"
