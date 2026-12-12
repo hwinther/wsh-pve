@@ -86,6 +86,9 @@ wsh-lab \- install and drive sparc guests in Proxmox VE VMs, unattended
 .RB [ \-\-doom ]
 .RB [ \-\-game
 .BR freedoom1 | freedoom2 ]
+.RB [ \-\-games ]
+.RB [ \-\-play
+.IR NAME ]
 .RB [ \-\-fps ]
 .RB [ \-\-sound ]
 .RB [ \-\-audio\-driver
@@ -302,14 +305,31 @@ release with
 .BR "\-\-tier fb" ,
 or with
 .B \-\-doom
-Freedoom in fbDOOM on the games disk, a squashfs with both Freedoom games (Freedoom from its own
-release, by a pinned SHA-256; building the disk needs squashfs-tools), played on the VM's noVNC
-console;
+Freedoom in fbDOOM on the games disk, a squashfs with both Freedoom games and, when the release
+has it, wshdemo (Freedoom from its own release, by a pinned SHA-256; building the disk needs
+squashfs-tools), played on the VM's noVNC console;
 .B \-\-game
 picks Phase 1
 .RB ( freedoom1 ,
 the default) or Phase 2
 .RB ( freedoom2 ).
+.B \-\-play
+.I NAME
+starts another entry of the disk's
+.I games.txt
+instead
+.RB ( wshdemo ,
+.BR wshdemo\-sound ,
+.BR freedoom2\-demo ,
+\&...), and
+.B \-\-games
+starts at wisp's shell. When a game ends, the shell comes up on the console and on serial:
+.B games
+lists the entries,
+.BI "play " NAME
+starts one,
+.B poweroff
+stops the VM.
 .B \-\-sound
 adds the machine's sound device
 .RI ( audio0 :

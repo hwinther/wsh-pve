@@ -798,6 +798,7 @@ with `publish`, it replaces the assets of the `wisp-fb` prerelease:
 | --- | --- |
 | `kernel-fb-x86_64`, `-sparc32`, `-sparc64`, `-aarch64` | the framebuffer kernels (PID 1 built in) |
 | `fbdoom-x86_64`, `-sparc32`, `-sparc64`, `-aarch64` | static fbdoom (uClibc-ng; glibc on sparc64), stripped |
+| `wshdemo-x86_64`, `-sparc32`, `-sparc64`, `-aarch64` | wshdemo through the software renderer ("wshdemo on the framebuffer"), each `-check` booted on its kernel; for `wsh-lab wisp-vm`'s games disk (from the first publication after this was added) |
 | `fbdoom-source.tar.gz` | the source of those executables (GPL-2.0): the pinned upstream archive, the patches, `build.sh` |
 | `VERSION` | format, kernel release, commit, date |
 | `SHA256SUMS` | the SHA-256 of all of the above |
@@ -813,11 +814,15 @@ own release by the pinned URL and SHA-256 instead, so there is one copy less to 
 
 `games.py` builds one data disk for every machine and both games: a read-only XZ squashfs with
 `fbdoom-<arch>` for each `--binary ARCH=PATH` given, `freedoom1.wad` and `freedoom2.wad` under their
-own names, three response files per game, the shell's manifest `games.txt` (see "Games from the
-shell"), Freedoom's licence (`COPYING-freedoom.txt`, from the
-archive) and a `README.txt` (how to start each game, the licences and where fbDOOM's source is, the
-SHA-256 of every other file). The WADs and the licence come from Freedoom's release by
-`doom/fetch.py`'s pin (`--cache`); `games.py` checks each WAD's `DEMO1` against `doom.GAMES`.
+own names, three response files per game, `wshdemo-<arch>` for each `--wshdemo ARCH=PATH` given (from
+`e2e/3dfx/demo/build-wisp.sh` or `make 3dfx-demo-wisp`, see "wshdemo on the framebuffer"), the
+shell's manifest `games.txt` (see "Games from the shell"), Freedoom's licence
+(`COPYING-freedoom.txt`, from the archive) and a `README.txt` (how to start each entry, the licences
+and where fbDOOM's and wshdemo's sources are, the SHA-256 of every other file). The WADs and the
+licence come from Freedoom's release by `doom/fetch.py`'s pin (`--cache`); `games.py` checks each
+WAD's `DEMO1` against `doom.GAMES`. The layout itself is `gamesdisk.py`, standard library only, which
+`wsh-lab wisp-vm` shares ("Doom in a PVE VM"); `tests/test_games.py` checks its copies of the games,
+the response files and the machines against `doom.py`, `run.py` and `doom/fetch.py`.
 
 | Response file | Starts |
 | --- | --- |
@@ -825,16 +830,27 @@ SHA-256 of every other file). The WADs and the licence come from Freedoom's rele
 | `<game>-sound.rsp` | the same with `-nomusic` (OSS sound effects) |
 | `<game>-demo.rsp` | the `DEMO1` timedemo at 1x, `-nosound` |
 
-There is no launcher program: the kernel command line picks the executable and the response file,
+wshdemo's three entries need no response file: their arguments are in `games.txt`.
+
+| Entry | Arguments | Starts |
+| --- | --- | --- |
+| `wshdemo` | `-nosound` | the cube, tunnel and plasma, 10 s each, round and round; Space for the next part, Esc quits |
+| `wshdemo-sound` | (none) | the same with its music (OSS) |
+| `wshdemo-check` | `-check -hold 3` | each part drawn once and its probe pixels checked (`CHECK part=... PASS`), the last frame held 3 s, then it ends |
+
+There is no launcher program: the kernel command line picks the executable and its arguments,
 `wisp=run wisp_data=/dev/sda wisp_run=/data/fbdoom-<arch> -- @/data/<game>[-sound|-demo].rsp`, as
-for the single-game disk, or PID 1's shell does with `play <game>[-sound|-demo]` ("Games from the
-shell"). `doom.py --disk` boots it instead of building a disk: the timedemo
-(`<game>-demo.rsp`, so no `--scale`, `--sound` or `--fps`), `--play` (`<game>.rsp`, or
-`<game>-sound.rsp` with `--sound`) and `--shell`.
+for the single-game disk, or `wisp_run=/data/wshdemo-<arch> -- -nosound`, or PID 1's shell does with
+`play <name>` ("Games from the shell"). `doom.py --disk` boots it instead of building a disk: the
+timedemo (`<game>-demo.rsp`, so no `--scale`, `--sound` or `--fps`), `--play` (`<game>.rsp`, or
+`<game>-sound.rsp` with `--sound`) and `--shell` (with `--wshdemo`, also `play wshdemo-check`).
+`games.txt` must stay under 2,048 bytes, the buffer PID 1 reads it into; with all nine entries it is
+1,088 (`gamesdisk.manifest()` refuses a longer one).
 
 ```sh
 python3 games.py --binary x86_64=/tmp/fbdoom-x86_64 --binary sparc32=/tmp/fbdoom-sparc32 \
-    --binary sparc64=/tmp/fbdoom-sparc64 --output out/games.squashfs
+    --binary sparc64=/tmp/fbdoom-sparc64 --wshdemo x86_64=../../build/wshdemo-wisp/wshdemo-x86_64 \
+    --wshdemo sparc32=../../build/wshdemo-wisp/wshdemo-sparc32 --output out/games.squashfs
 python3 doom.py --arch sparc32 --display cg3 --game freedoom2 --disk out/games.squashfs
 python3 doom.py --arch x86_64 --game freedoom1 --play --disk out/games.squashfs
 ```
@@ -848,7 +864,11 @@ images were 17,371,136 bytes with SHA-256
 above ("Freedoom: Phase 2") booted that image. With `games.txt` added, two builds from the same
 executables were again 17,371,136 bytes, SHA-256
 `c46cd44b3d7d1b7481b4e9c2761618f17e16be2f01a035dd07304409b15964b6` ("Games from the shell" booted
-that one). The digest depends on the executables, so it is a check for one build, not a pin.
+that one). With wshdemo added (`--wshdemo` for x86_64, sparc32, sparc64 and aarch64, built by
+`build-wisp.sh` in the wisp image, x86_64 and sparc32 against the kernels' headers), two builds from
+the same executables were 17,596,416 bytes, SHA-256
+`936bed8d9e7f22d7ea4b81933228f90dcdbf55509032ed28f8eaa3659e86dc7b` (booted in "Games from the
+shell"). The digest depends on the executables, so it is a check for one build, not a pin.
 
 ### Doom in a PVE VM
 
@@ -856,13 +876,19 @@ that one). The digest depends on the executables, so it is a check for one build
 a node: `wsh-lab wisp-vm sparc32 --doom --start`, then Console in the web UI. See the
 [lab install guide](../../docs/src/content/docs/guides/lab-install.md#wisp-in-a-vm-wisp-vm).
 
-`--doom` builds the games disk ("The games disk" above) for the VM's architecture only: the package
-doesn't ship `games.py` and `doom.py` (they import the rest of this directory), so `wisp_vm.py` has
-its own copy of the layout, and `tests/test_wisp_vm.py` checks it against `games.MODES`,
-`games.TITLES` and `doom.response()` when run from the repository. `--game freedoom1|freedoom2` picks
-the response file on the kernel command line; `--fps` is passed after it (`@/data/<game>.rsp -fps`;
-PID 1 hands fbDOOM what follows `--`, and fbDOOM's response file reader keeps the words after the
-file). `--sound` adds `audio0` (AC97 on pc and virt, cs4231 on the SS-5; qemu-server refuses
+`--doom` builds the games disk ("The games disk" above) for the VM's architecture only, with
+`gamesdisk.py`: the package doesn't ship `games.py` and `doom.py` (they import the rest of this
+directory), but ships `gamesdisk.py` next to `wisp_vm.py`, which loads it from there or, in the
+repository, from this directory, so there is one layout. The disk has `wshdemo-<arch>` when the
+`wisp-fb` release does (published releases from before it don't: the disk is made without it and
+`wisp-vm` says so). The VM boots with `wisp_after=shell`, so when the game ends, PID 1's shell comes
+up on the Console's VT and on serial ("Games from the shell"): `games`, `play <name>`, `poweroff`.
+`--game freedoom1|freedoom2` picks the response file on the kernel command line; `--fps` is passed
+after it (`@/data/<game>.rsp -fps`; PID 1 hands fbDOOM what follows `--`, and fbDOOM's response
+file reader keeps the words after the file). `--games` boots the same disk to the shell
+(`wisp=shell wisp_data=/dev/sda`), and `--play NAME` starts the entry `NAME` of `games.txt` instead
+of fbDOOM (`wsh-lab wisp-vm sparc32 --play wshdemo` gives `wisp_run=/data/wshdemo-sparc32 --
+-nosound`); a `-sound` entry needs `--sound`, a wshdemo entry a release with wshdemo. `--sound` adds `audio0` (AC97 on pc and virt, cs4231 on the SS-5; qemu-server refuses
 `audio0` on sun4u) and boots `<game>-sound.rsp`. `--display dbus` gives the VM the D-Bus display
 (`vga: <model>,display=dbus`, `audio0: ...,driver=dbus`) and `--dbus-display-uids` its
 `dbus-display-uids`, for a streaming server on the node.
@@ -928,12 +954,14 @@ Three additions to PID 1 make the games disk usable without a new kernel command
   it as `wisp=run` left it. `games` reads the disk's manifest, `games.txt`, which `games.py` writes:
   a line per game, `name TAB program TAB arguments TAB description` (`#` starts a comment), the
   program being `/data/<program>-<arch>`; entries without a program for the running architecture
-  are left out. On the games disk the six entries are the response files: `freedoom1`,
-  `freedoom1-sound`, `freedoom1-demo` and the same for `freedoom2`, each `fbdoom @/data/<name>.rsp`.
+  are left out. On the games disk six entries are fbDOOM's response files: `freedoom1`,
+  `freedoom1-sound`, `freedoom1-demo` and the same for `freedoom2`, each `fbdoom @/data/<name>.rsp`;
+  three more are wshdemo's, `wshdemo`, `wshdemo-sound` and `wshdemo-check`, with their arguments in
+  the manifest ("The games disk").
   `play <name>` and `run` fork and exec the program with the kernel's environment, wait for it and
   print `  WISP-RUN v=1 exit=N signal=N ms=N` (as `wisp=run` does, indented like the shell's other
   check lines), then the prompt. A manifest rather than a list of `*.rsp` files keeps PID 1 out of
-  the response files' meaning and leaves room for other programs (the wsh games, see the roadmap).
+  the response files' meaning and leaves room for other programs (wshdemo now, the wsh games later, see the roadmap).
 - **A shell on the framebuffer console.** When the kernel has a VT (`kernel-fb`) and the console is
   not on one (`console=ttyS0`, as everywhere here), PID 1 forks a second shell on `/dev/tty1`, the
   VT fbcon shows: a session of its own with the VT as its controlling terminal, so the screen and
@@ -989,6 +1017,26 @@ keyboard quit it (`  WISP-RUN v=1 exit=0`) and the VT shell's prompt was back on
 the game; then `play freedoom1-demo` typed on the machine's keyboard ran the timedemo on the screen,
 its output and `  WISP-RUN v=1 exit=0` came out on the VT, the VT prompt came back and `clear` typed
 there worked, so the keyboard was back in its text mode; `info` on serial still answered from PID 1.
+
+wshdemo from the shell. `doom.py --shell --wshdemo` (CI's games step on the pc) also checks that
+`games` lists `wshdemo-check` and plays it after the timedemo: the three parts' `CHECK ... PASS`
+lines, a screendump of the frame it holds (every frame pixel filling its block, 16 colours or
+more), `  WISP-RUN v=1 exit=0 signal=0` and the prompt; then the framebuffer console checks above,
+which also find no wshdemo frame left. Measured 2026-12-12 with the same PID 1 (`kernel-fb` built
+from this tree), the published pve-qemu-kvm in the wisp image under TCG, and the games disk of "The
+games disk" (`936bed8d...`):
+
+| Machine and display | Timedemo from `wisp=run` | `play freedoom1-demo` | `play wshdemo-check` | Boot to power-off |
+| --- | --- | --- | --- | ---: |
+| pc std | 7,117 gametics, 954 realtics, 261.11 FPS | 7,117, 889, 280.20 | cube, tunnel, plasma PASS; 17,617 colours on the screen | 61.7 s |
+| SS-5 cg3 | 7,117, 1430, 174.19 | 7,117, 1452, 171.55 | PASS, PASS, PASS; 156 colours (8-bit, dithered) | 95.1 s |
+
+The kernel command lines `wsh-lab wisp-vm` writes were booted the same way, with QEMU in the wisp
+image rather than on a PVE node (`wisp_vm.vm_params()`'s `-append`, the games disk on the machine's
+first disk): pc `--play wshdemo` (`wisp_run=/data/wshdemo-x86_64 -- -nosound`: the demo on the
+screen, Esc on the machine's keyboard quit it with `exit=0`, the shell came up on serial and on the
+VT, `games` listed all nine entries, `poweroff` with QEMU's exit code 0), pc `--doom` (the title at
+4x, Backspace quit it, the shell) and SS-5 cg3 `--games` (the shell at once, `games`, the VT prompt).
 
 Unchanged with this PID 1 (the same boots): the timedemos without `--shell` (pc Phase 1 with a disk
 built by `doom.py`, 7,117 gametics; pc Phase 2, SS-5 cg3 Phase 1 and Phase 2 from the games disk,
@@ -1062,9 +1110,12 @@ session driven by keys (with the music playing):
 
 The music renders the same on the SS-5 as on x86 (music-test's render, seed 12345, 64 s at
 22,050 Hz: FNV-1a `c88ecf90` of the little-endian samples on both). TCG on the lab host is much
-faster than a real microSPARC, so these numbers say nothing about real machines. Not on the games
-disk yet (`games.py`): that is the next step, with the games themselves
-(ROADMAP.md, "The wsh games on wisp through a software renderer").
+faster than a real microSPARC, so these numbers say nothing about real machines.
+
+wshdemo is on the games disk too (`games.py --wshdemo ARCH=PATH`, "The games disk"): `play wshdemo`,
+`play wshdemo-sound` and `play wshdemo-check` from PID 1's shell, and `wsh-lab wisp-vm --play
+wshdemo` in a PVE VM. The wsh games themselves are the next step (ROADMAP.md, "The wsh games on wisp
+through a software renderer").
 
 ## Updating the size budget
 
@@ -1315,6 +1366,8 @@ disk controller, every NIC, 2 and 4 CPUs on the PC, virt, the SS-10 and the SS-2
   (cg3): `-check` with the screendump and `-audiotest`, 32 s for both on the lab host. The step
   also runs when a pull request changes `e2e/3dfx/demo/`, `e2e/3dfx/soft/` or
   `e2e/3dfx/audio/snd_oss.h`.
+- The games disk's shell (see "Games from the shell"): `games.py` with the pc's fbdoom and wshdemo
+  from the two steps before, then `doom.py --shell --wshdemo` on the pc, about a minute.
 - The unit tests run first. The job summary has `run.py`'s tables. The artifact `wisp-boot-<pr|published>`
   has `results.jsonl` and the console logs.
 

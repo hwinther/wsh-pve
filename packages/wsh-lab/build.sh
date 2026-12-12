@@ -29,6 +29,8 @@ for f in lab.py recording.py install.py targets.py targets_dos.py vgatext.py dos
 	cp "$sparc/$f" "$tree/lab/"
 done
 cp "$sparc"/scenarios/*.py "$tree/lab/scenarios/"
+# wisp-vm's games disk: its layout, shared with e2e/wisp/games.py (standard library only)
+cp "$SRC/e2e/wisp/gamesdisk.py" "$tree/lab/"
 # the boot scenarios' SOUND=1 check (scenarios/_sound.py) and the MCP server's audio_capture (dbus_audio.py)
 # import it from next to lab.py
 cp "$SRC/e2e/audio/wavcheck.py" "$tree/lab/"
@@ -37,7 +39,7 @@ echo "$WSH_LAB_VERSION" > "$tree/lab/VERSION"
 chmod 755 "$tree/bin/"* "$tree/lab/lab.py" "$tree/lab/mcp_server.py" "$tree/lab/sunlabel.py" "$tree/debian/rules"
 chmod 644 "$tree/lab/scenarios/"*.py "$tree/lab/tests/"*.py "$tree/lab/"*.txt "$tree/sun-proms/manifest.json" "$tree/sun-proms/test_sun_proms.py"
 chmod 755 "$tree/sun-proms/sun_proms.py"
-for f in install.py recording.py targets.py targets_dos.py vgatext.py dos_tools.py dos_mem.py msdos4.py answer_media.py mirror.py wisp_vm.py wavcheck.py dbus_audio.py; do
+for f in install.py recording.py targets.py targets_dos.py vgatext.py dos_tools.py dos_mem.py msdos4.py answer_media.py mirror.py wisp_vm.py gamesdisk.py wavcheck.py dbus_audio.py; do
 	chmod 644 "$tree/lab/$f"
 done
 python3 "$sparc/recording.py" fetch-player "$tree/player"

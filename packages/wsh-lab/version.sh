@@ -31,7 +31,10 @@ e2e/sparc/tests/test_targets.py
 e2e/sparc/lab-requirements.txt
 e2e/sparc/mcp-requirements.txt
 e2e/sparc/answer_media.py
-e2e/audio/wavcheck.py"
+e2e/audio/wavcheck.py
+e2e/sparc/wisp_vm.py
+e2e/sparc/tests/test_wisp_vm.py
+e2e/wisp/gamesdisk.py"
 
 if [ "$(git rev-parse --is-shallow-repository)" = true ]; then
 	echo "version.sh: a shallow clone can't count the commits (fetch the full history)" >&2

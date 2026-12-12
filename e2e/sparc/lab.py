@@ -18,7 +18,8 @@ Mirror storage:   lab.py mirror sync /mnt/nas/media --storage mirror [--prune]  
                   lab.py mirror link <file> [--root DIR | --as NAME] | lab.py mirror list
                   lab.py mirror init|plan|apply|import|tidy --storage mirror   (from wsh-mirror.yaml)
                   lab.py mirror timer --storage mirror --interval 10min [--remove]
-wisp in a PVE VM: lab.py wisp-vm x86_64|sparc32|sparc64|aarch64 [--tier fb] [--doom [--game freedoom2]] [--sound]
+wisp in a PVE VM: lab.py wisp-vm x86_64|sparc32|sparc64|aarch64 [--tier fb] [--doom [--game freedoom2] | --games |
+                  --play NAME] [--sound]
                   [--display dbus [--dbus-display-uids UIDS]] [--vmid N] [--start]
                   lab.py wisp-vm start|stop|destroy --vmid N   (see wisp_vm.py)
 
