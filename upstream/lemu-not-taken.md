@@ -66,8 +66,9 @@ All on master; each would need a qemu-server device or `vga` value.
 | Machine | `pc-i440bx` with AGP and GART and `-vga radeon` | only with #23 (open), which ships its own SeaBIOS build |
 | CD | track lists and raw sectors (AaruFormat, #7) | READ CD returns audio sectors, but there is no analogue CD audio |
 
-Small x86 fixes (APIC after reset, PS/2 mouse, Cirrus, cs4231a DMA) are being taken separately; once that lands
-they belong in lemu-port.md, not here.
+The small x86 fixes (APIC after reset, PS/2 mouse, Cirrus, cs4231a DMA) are carried as `wsh/0223`-`0237`; they
+and the few looked at and not taken (the F8 wait, the GD5434 32 bpp pitch, `partial-init`) are in lemu-port.md,
+section "x86".
 
 ## SPARC items waiting on LEMU merges
 

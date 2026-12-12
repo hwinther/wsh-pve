@@ -70,10 +70,10 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index bc240a0..7155ac1 100644
+index bc240a0..a6c596b 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
-@@ -73,3 +73,177 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
+@@ -73,3 +73,192 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
  pve/0060-PVE-backup-vma-reader-fix-verbose-restore-of-disks-b.patch
  pve/0061-PVE-backup-vma-reader-keep-vmstate-data-at-its-offse.patch
  pve/0062-PVE-backup-pbs-process-chunks-in-parallel.patch
@@ -251,6 +251,21 @@ index bc240a0..7155ac1 100644
 +wsh/0220-hw-net-sunhme-put-the-polled-phy-register-in-the-mif.patch
 +wsh/0221-hw-display-ati-rage-pro-for-sun4u-vga-ati.patch
 +wsh/0222-hw-sparc64-sun-keyboard-a-sun-keyboard-and-mouse-on-.patch
++wsh/0223-hw-intc-apic-show-the-APIC-in-CPUID-again-after-a-re.patch
++wsh/0224-hw-input-ps2-don-t-lose-mouse-clicks-when-the-queue-.patch
++wsh/0225-hw-input-ps2-update-the-mouse-state-before-raising-t.patch
++wsh/0226-hw-input-ps2-end-mouse-wrap-mode-on-reset.patch
++wsh/0227-hw-display-vga-add-a-native_mode-hook.patch
++wsh/0228-hw-display-cirrus-draw-packed-pixels-whenever-sr7-se.patch
++wsh/0229-hw-display-cirrus-redraw-the-hardware-cursor-when-it.patch
++wsh/0230-hw-display-cirrus-count-dword-aligned-color-expansio.patch
++wsh/0231-hw-display-cirrus-double-the-height-when-cr17-counts.patch
++wsh/0232-hw-display-cirrus_vga-color-expansion-ignores-the-so.patch
++wsh/0233-hw-display-cirrus_vga-the-bebox-s-blit-check-only-wh.patch
++wsh/0234-hw-display-cirrus-show-clock-x2-8-bpp-modes-and-thei.patch
++wsh/0235-hw-display-cirrus-count-line-compare-per-field-in-in.patch
++wsh/0236-hw-audio-cs4231a-base-count-is-samples-less-one-one-.patch
++wsh/0237-hw-audio-cs4231a-exact-dma-counts-only-when-asked.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -36417,6 +36432,1268 @@ index 0000000..a596ab2
 ++#define TYPE_CHARDEV_SUNMOUSE "chardev-sunmouse"
 ++
 ++#endif
+diff --git a/debian/patches/wsh/0223-hw-intc-apic-show-the-APIC-in-CPUID-again-after-a-re.patch b/debian/patches/wsh/0223-hw-intc-apic-show-the-APIC-in-CPUID-again-after-a-re.patch
+new file mode 100644
+index 0000000..d451a2d
+--- /dev/null
++++ b/debian/patches/wsh/0223-hw-intc-apic-show-the-APIC-in-CPUID-again-after-a-re.patch
+@@ -0,0 +1,242 @@
++From: Antoni Sawicki <as@tenoware.com>
++Subject: [PATCH] hw/intc/apic: show the APIC in CPUID again after a reset
++
++A guest that turns its local APIC off through IA32_APIC_BASE also
++hides it in CPUID, but a reset turned the APIC back on and left it
++hidden.  SeaBIOS then skipped its APIC setup, so LINT0 stayed masked
++and the 8259's interrupts never reached the CPU.  Windows NT 4.0 with
++the standard PC HAL turns the APIC off, so after every reset or reboot
++its boot menu hung: the countdown stopped and keys did nothing.
++Upstream QEMU has the same bug.
++
++The APIC now remembers whether the CPU model shows it in CPUID, and a
++reset puts it back there.  A model without an APIC (apic=off with two
++CPUs, where QEMU still makes one) stays without.  apic-reset-test
++checks both.  Tested with NT 4.0 Workstation SP6a: after system_reset
++the boot menu counts down, takes keys and boots again.
++
++Under KVM this changes nothing: only the emulated APIC (hw/intc/apic.c,
++and WHPX's) clears the APIC bit in the CPU model's CPUID when the guest
++turns the APIC off. With KVM's in-kernel APIC the bit is still set when
++the reset comes, so setting it again is a no-op, and KVM itself keeps
++the guest's CPUID APIC bit in step with IA32_APIC_BASE. The qtest runs
++under TCG.
++
++Origin: https://github.com/tenox7/lemu/commit/8f92b131655cbb944fc628a198b06dd0260b0518
++---
++ hw/intc/apic_common.c           |  11 +++
++ include/hw/i386/apic_internal.h |   1 +
++ target/i386/cpu-system.c        |   5 ++
++ target/i386/cpu.h               |   1 +
++ tests/qtest/apic-reset-test.c   | 119 ++++++++++++++++++++++++++++++++
++ tests/qtest/meson.build         |   2 +
++ 6 files changed, 139 insertions(+)
++ create mode 100644 tests/qtest/apic-reset-test.c
++
++diff --git a/hw/intc/apic_common.c b/hw/intc/apic_common.c
++index 2e94f57..1d02697 100644
++--- a/hw/intc/apic_common.c
+++++ b/hw/intc/apic_common.c
++@@ -239,6 +239,16 @@ static void apic_reset_common(DeviceState *dev)
++     s->apicbase = APIC_DEFAULT_ADDRESS | bsp | MSR_IA32_APICBASE_ENABLE;
++     s->id = s->initial_apic_id;
++ 
+++    /*
+++     * The reset turns the APIC on again, so CPUID shows it again.  A
+++     * guest that turned it off through IA32_APIC_BASE also hid it there
+++     * (apic_set_base()), and firmware that finds no APIC in CPUID leaves
+++     * LINT0 masked, so the 8259's interrupts never reached the CPU.
+++     */
+++    if (s->cpuid_apic) {
+++        cpu_set_apic_feature(&s->cpu->env);
+++    }
+++
++     kvm_reset_irq_delivered();
++ 
++     s->vapic_paddr = 0;
++@@ -270,6 +280,7 @@ static void apic_common_realize(DeviceState *dev, Error **errp)
++         error_setg(errp, "APIC is not attached to a CPU");
++         return;
++     }
+++    s->cpuid_apic = cpu_has_apic_feature(&s->cpu->env);
++ 
++     if (s->initial_apic_id >= 255 &&
++         !cpu_has_x2apic_feature(&s->cpu->env)) {
++diff --git a/include/hw/i386/apic_internal.h b/include/hw/i386/apic_internal.h
++index a26d53b..ae52a01 100644
++--- a/include/hw/i386/apic_internal.h
+++++ b/include/hw/i386/apic_internal.h
++@@ -158,6 +158,7 @@ struct APICCommonState {
++ 
++     MemoryRegion io_memory;
++     X86CPU *cpu;
+++    bool cpuid_apic; /* the CPU model shows this APIC in CPUID */
++     uint32_t apicbase;
++     uint8_t id; /* legacy APIC ID */
++     uint32_t initial_apic_id;
++diff --git a/target/i386/cpu-system.c b/target/i386/cpu-system.c
++index c8bbf0c..d16aeda 100644
++--- a/target/i386/cpu-system.c
+++++ b/target/i386/cpu-system.c
++@@ -251,6 +251,11 @@ void cpu_set_apic_feature(CPUX86State *env)
++     env->features[FEAT_1_EDX] |= CPUID_APIC;
++ }
++ 
+++bool cpu_has_apic_feature(CPUX86State *env)
+++{
+++    return env->features[FEAT_1_EDX] & CPUID_APIC;
+++}
+++
++ bool cpu_has_x2apic_feature(CPUX86State *env)
++ {
++     return env->features[FEAT_1_ECX] & CPUID_EXT_X2APIC;
++diff --git a/target/i386/cpu.h b/target/i386/cpu.h
++index e581fee..2c0769e 100644
++--- a/target/i386/cpu.h
+++++ b/target/i386/cpu.h
++@@ -2728,6 +2728,7 @@ void cpu_x86_cpuid(CPUX86State *env, uint32_t index, uint32_t count,
++                    uint32_t *ecx, uint32_t *edx);
++ void cpu_clear_apic_feature(CPUX86State *env);
++ void cpu_set_apic_feature(CPUX86State *env);
+++bool cpu_has_apic_feature(CPUX86State *env);
++ void host_cpuid(uint32_t function, uint32_t count,
++                 uint32_t *eax, uint32_t *ebx, uint32_t *ecx, uint32_t *edx);
++ bool cpu_has_x2apic_feature(CPUX86State *env);
++diff --git a/tests/qtest/apic-reset-test.c b/tests/qtest/apic-reset-test.c
++new file mode 100644
++index 0000000..d359cf1
++--- /dev/null
+++++ b/tests/qtest/apic-reset-test.c
++@@ -0,0 +1,119 @@
+++/*
+++ * QTest: after a reset, CPUID shows the local APIC again
+++ *
+++ * A guest that turns its local APIC off through IA32_APIC_BASE also
+++ * hides it in CPUID.  A reset turns the APIC on again, so CPUID must
+++ * show it again: firmware that finds no APIC there leaves LINT0 masked,
+++ * and the 8259's interrupts never reach the CPU.  Windows NT 4.0 hung
+++ * in its boot menu after every reboot that way.
+++ *
+++ * SPDX-License-Identifier: GPL-2.0-or-later
+++ */
+++
+++#include "qemu/osdep.h"
+++#include "qemu/units.h"
+++#include "libqtest.h"
+++#include "qobject/qdict.h"
+++#include "qobject/qlist.h"
+++
+++/* At the reset vector: turn the APIC off through IA32_APIC_BASE, halt */
+++static const uint8_t apic_off[16] = {
+++    0x66, 0xb9, 0x1b, 0x00, 0x00, 0x00,     /* mov ecx, 0x1b */
+++    0x0f, 0x32,                             /* rdmsr */
+++    0x80, 0xe4, 0xf7,                       /* and ah, 0xf7: clear bit 11 */
+++    0x0f, 0x30,                             /* wrmsr */
+++    0xf4,                                   /* hlt */
+++    0xeb, 0xfd,                             /* jmp back to the hlt */
+++};
+++
+++static char *bios_path;
+++
+++static QTestState *start(const char *cpu)
+++{
+++    return qtest_initf("-accel tcg -machine pc -nodefaults -bios %s %s",
+++                       bios_path, cpu);
+++}
+++
+++static char *cpu0_path(QTestState *qts)
+++{
+++    QDict *rsp = qtest_qmp(qts, "{'execute': 'query-cpus-fast'}");
+++    QDict *cpu = qobject_to(QDict,
+++                            qlist_peek(qdict_get_qlist(rsp, "return")));
+++    char *path = g_strdup(qdict_get_str(cpu, "qom-path"));
+++
+++    qobject_unref(rsp);
+++    return path;
+++}
+++
+++static bool cpuid_apic(QTestState *qts, const char *path)
+++{
+++    QDict *rsp = qtest_qmp(qts, "{'execute': 'qom-get', 'arguments':"
+++                           " {'path': %s, 'property': 'apic'}}", path);
+++    bool on = qdict_get_bool(rsp, "return");
+++
+++    qobject_unref(rsp);
+++    return on;
+++}
+++
+++/* Stopped, so the guest can't turn the APIC off again after the reset */
+++static void reset_stopped(QTestState *qts)
+++{
+++    qtest_qmp_assert_success(qts, "{'execute': 'stop'}");
+++    qtest_qmp_assert_success(qts, "{'execute': 'system_reset'}");
+++    qtest_qmp_eventwait(qts, "RESET");
+++}
+++
+++static void test_apic_back(void)
+++{
+++    QTestState *qts = start("-cpu pentium2");
+++    g_autofree char *path = cpu0_path(qts);
+++    int i;
+++
+++    /* the guest turns its APIC off, which hides it in CPUID */
+++    for (i = 0; i < 1000 && cpuid_apic(qts, path); i++) {
+++        g_usleep(10 * 1000);
+++    }
+++    g_assert_false(cpuid_apic(qts, path));
+++
+++    reset_stopped(qts);
+++    g_assert_true(cpuid_apic(qts, path));
+++    qtest_quit(qts);
+++}
+++
+++static void test_no_apic_stays_off(void)
+++{
+++    /* with two CPUs QEMU makes an APIC even for a model without one */
+++    QTestState *qts = start("-cpu pentium2,apic=off -smp 2");
+++    g_autofree char *path = cpu0_path(qts);
+++
+++    g_assert_false(cpuid_apic(qts, path));
+++    reset_stopped(qts);
+++    g_assert_false(cpuid_apic(qts, path));
+++    qtest_quit(qts);
+++}
+++
+++int main(int argc, char **argv)
+++{
+++    g_autofree uint8_t *rom = g_malloc0(64 * KiB);
+++    int fd, ret;
+++
+++    g_test_init(&argc, &argv, NULL);
+++    if (!qtest_has_accel("tcg")) {
+++        return g_test_run();
+++    }
+++
+++    /* a 64 KiB BIOS ends at 4 GiB, so its last 16 bytes are the reset vector */
+++    memcpy(rom + 64 * KiB - sizeof(apic_off), apic_off, sizeof(apic_off));
+++    fd = g_file_open_tmp("apic-reset-XXXXXX.bin", &bios_path, NULL);
+++    g_assert(fd >= 0);
+++    g_assert(write(fd, rom, 64 * KiB) == 64 * KiB);
+++    close(fd);
+++
+++    qtest_add_func("/apic/reset/cpuid-back", test_apic_back);
+++    qtest_add_func("/apic/reset/no-apic-stays-off", test_no_apic_stays_off);
+++    ret = g_test_run();
+++
+++    unlink(bios_path);
+++    g_free(bios_path);
+++    return ret;
+++}
++diff --git a/tests/qtest/meson.build b/tests/qtest/meson.build
++index 7f0a8fa..31f621d 100644
++--- a/tests/qtest/meson.build
+++++ b/tests/qtest/meson.build
++@@ -66,6 +66,8 @@ qtests_i386 = \
++   (config_all_devices.has_key('CONFIG_I440FX') ? ['ide-test'] : []) +                       \
++   (config_all_devices.has_key('CONFIG_I440FX') ? ['numa-test'] : []) +                      \
++   (config_all_devices.has_key('CONFIG_I440FX') ? ['test-x86-cpuid-compat'] : []) +          \
+++  (config_all_devices.has_key('CONFIG_I440FX') and                                          \
+++   config_all_accel.has_key('CONFIG_TCG') ? ['apic-reset-test'] : []) +                     \
++   (config_all_devices.has_key('CONFIG_ISA_TESTDEV') ? ['endianness-test'] : []) +           \
++   (config_all_devices.has_key('CONFIG_SGA') ? ['boot-serial-test'] : []) +                  \
++   (config_all_devices.has_key('CONFIG_ISA_IPMI_KCS') ? ['ipmi-kcs-test'] : []) +            \
+diff --git a/debian/patches/wsh/0224-hw-input-ps2-don-t-lose-mouse-clicks-when-the-queue-.patch b/debian/patches/wsh/0224-hw-input-ps2-don-t-lose-mouse-clicks-when-the-queue-.patch
+new file mode 100644
+index 0000000..2fe5f74
+--- /dev/null
++++ b/debian/patches/wsh/0224-hw-input-ps2-don-t-lose-mouse-clicks-when-the-queue-.patch
+@@ -0,0 +1,182 @@
++From: Antoni Sawicki <as@tenoware.com>
++Subject: [PATCH] hw/input/ps2: don't lose mouse clicks when the queue is full
++
++The PS/2 queue holds 16 bytes, four IMEX packets. When it was full, a
++button change waited for the next input event and got merged with it,
++so a click was lost or its release stuck until the mouse moved again.
++Motion that did not fit also waited for the next event. AIX 4.1.5 and
++4.3.3 on the 40P lost clicks and froze the pointer this way.
++
++Let a packet that changes the buttons use the rest of the buffer, send
++what was held back as the guest reads the queue, and drop the queued
++packets when the guest sends the mouse a command, so that the reply
++comes first, as from a real mouse.
++
++mouse_sent_buttons is not in the migration stream: after a load the
++next event sends the buttons again. A saved queue of more than 16 bytes
++is cut to 16 on load, by ps2_common_post_load() as before.
++
++Origin: https://github.com/tenox7/lemu/commit/b96ff85d8cf7d8db7686c8316ebbded669fd4312
++---
++ hw/input/ps2.c         | 56 +++++++++++++++++++++++++++++++++---------
++ include/hw/input/ps2.h |  1 +
++ 2 files changed, 46 insertions(+), 11 deletions(-)
++
++diff --git a/hw/input/ps2.c b/hw/input/ps2.c
++index e8300d2..84b59e1 100644
++--- a/hw/input/ps2.c
+++++ b/hw/input/ps2.c
++@@ -160,6 +160,15 @@ int ps2_queue_empty(PS2State *s)
++     return s->queue.count == 0;
++ }
++ 
+++static void ps2_queue_byte(PS2Queue *q, int b)
+++{
+++    q->data[q->wptr] = b;
+++    if (++q->wptr == PS2_BUFFER_SIZE) {
+++        q->wptr = 0;
+++    }
+++    q->count++;
+++}
+++
++ void ps2_queue_noirq(PS2State *s, int b)
++ {
++     PS2Queue *q = &s->queue;
++@@ -168,11 +177,7 @@ void ps2_queue_noirq(PS2State *s, int b)
++         return;
++     }
++ 
++-    q->data[q->wptr] = b;
++-    if (++q->wptr == PS2_BUFFER_SIZE) {
++-        q->wptr = 0;
++-    }
++-    q->count++;
+++    ps2_queue_byte(q, b);
++ }
++ 
++ static void ps2_raise_irq(PS2State *s)
++@@ -536,6 +541,8 @@ static void ps2_keyboard_event(DeviceState *dev, QemuConsole *src,
++     }
++ }
++ 
+++static void ps2_mouse_flush(PS2MouseState *s);
+++
++ uint32_t ps2_read_data(PS2State *s)
++ {
++     PS2Queue *q;
++@@ -570,6 +577,9 @@ uint32_t ps2_read_data(PS2State *s)
++         if (q->count) {
++             ps2_raise_irq(s);
++         }
+++        if (object_dynamic_cast(OBJECT(s), TYPE_PS2_MOUSE_DEVICE)) {
+++            ps2_mouse_flush(PS2_MOUSE_DEVICE(s));
+++        }
++     }
++     return val;
++ }
++@@ -694,12 +704,16 @@ void ps2_keyboard_set_translation(PS2KbdState *s, int mode)
++ static int ps2_mouse_send_packet(PS2MouseState *s)
++ {
++     PS2State *ps2 = PS2_DEVICE(s);
+++    PS2Queue *q = &ps2->queue;
++     /* IMPS/2 and IMEX send 4 bytes, PS2 sends 3 bytes */
++     const int needed = s->mouse_type ? 4 : 3;
+++    /* a button change may overfill the queue, so that no click is lost */
+++    const int size = s->mouse_buttons != s->mouse_sent_buttons ?
+++                     PS2_BUFFER_SIZE : PS2_QUEUE_SIZE;
++     unsigned int b;
++     int dx1, dy1, dz1, dw1;
++ 
++-    if (PS2_QUEUE_SIZE - ps2->queue.count < needed) {
+++    if (size - q->count < needed) {
++         return 0;
++     }
++ 
++@@ -719,9 +733,9 @@ static int ps2_mouse_send_packet(PS2MouseState *s)
++         dy1 = -127;
++     }
++     b = 0x08 | ((dx1 < 0) << 4) | ((dy1 < 0) << 5) | (s->mouse_buttons & 0x07);
++-    ps2_queue_noirq(ps2, b);
++-    ps2_queue_noirq(ps2, dx1 & 0xff);
++-    ps2_queue_noirq(ps2, dy1 & 0xff);
+++    ps2_queue_byte(q, b);
+++    ps2_queue_byte(q, dx1 & 0xff);
+++    ps2_queue_byte(q, dy1 & 0xff);
++     /* extra byte for IMPS/2 or IMEX */
++     switch (s->mouse_type) {
++     default:
++@@ -735,7 +749,7 @@ static int ps2_mouse_send_packet(PS2MouseState *s)
++         } else if (dz1 < -127) {
++             dz1 = -127;
++         }
++-        ps2_queue_noirq(ps2, dz1 & 0xff);
+++        ps2_queue_byte(q, dz1 & 0xff);
++         s->mouse_dz -= dz1;
++         s->mouse_dw = 0;
++         break;
++@@ -771,7 +785,7 @@ static int ps2_mouse_send_packet(PS2MouseState *s)
++             b = (dz1 & 0x0f) | ((s->mouse_buttons & 0x18) << 1);
++             s->mouse_dz -= dz1;
++         }
++-        ps2_queue_noirq(ps2, b);
+++        ps2_queue_byte(q, b);
++         break;
++     }
++ 
++@@ -781,10 +795,26 @@ static int ps2_mouse_send_packet(PS2MouseState *s)
++     /* update deltas */
++     s->mouse_dx -= dx1;
++     s->mouse_dy -= dy1;
+++    s->mouse_sent_buttons = s->mouse_buttons;
++ 
++     return 1;
++ }
++ 
+++/* send what a full queue held back, as the guest drains it */
+++static void ps2_mouse_flush(PS2MouseState *s)
+++{
+++    if ((s->mouse_status & (MOUSE_STATUS_ENABLED | MOUSE_STATUS_REMOTE)) !=
+++        MOUSE_STATUS_ENABLED) {
+++        return;
+++    }
+++    while (s->mouse_dx || s->mouse_dy || s->mouse_dz || s->mouse_dw ||
+++           s->mouse_buttons != s->mouse_sent_buttons) {
+++        if (!ps2_mouse_send_packet(s)) {
+++            break;
+++        }
+++    }
+++}
+++
++ static void ps2_mouse_event(DeviceState *dev, QemuConsole *src,
++                             QemuInputEvent *evt)
++ {
++@@ -888,6 +918,9 @@ void ps2_write_mouse(PS2MouseState *s, int val)
++                 return;
++             }
++         }
+++        /* a command aborts the stream, so the reply comes first */
+++        ps2_reset_queue(ps2);
+++        ps2_lower_irq(ps2);
++         switch (val) {
++         case AUX_SET_SCALE11:
++             s->mouse_status &= ~MOUSE_STATUS_SCALE21;
++@@ -1087,6 +1120,7 @@ static void ps2_mouse_reset_hold(Object *obj, ResetType type)
++     s->mouse_dz = 0;
++     s->mouse_dw = 0;
++     s->mouse_buttons = 0;
+++    s->mouse_sent_buttons = 0;
++ }
++ 
++ static const VMStateDescription vmstate_ps2_common = {
++diff --git a/include/hw/input/ps2.h b/include/hw/input/ps2.h
++index d0c532a..3c07f7b 100644
++--- a/include/hw/input/ps2.h
+++++ b/include/hw/input/ps2.h
++@@ -94,6 +94,7 @@ struct PS2MouseState {
++     int mouse_dz;
++     int mouse_dw;
++     uint8_t mouse_buttons;
+++    uint8_t mouse_sent_buttons; /* buttons in the last queued packet */
++ };
++ 
++ #define TYPE_PS2_MOUSE_DEVICE "ps2-mouse"
+diff --git a/debian/patches/wsh/0225-hw-input-ps2-update-the-mouse-state-before-raising-t.patch b/debian/patches/wsh/0225-hw-input-ps2-update-the-mouse-state-before-raising-t.patch
+new file mode 100644
+index 0000000..6b273bd
+--- /dev/null
++++ b/debian/patches/wsh/0225-hw-input-ps2-update-the-mouse-state-before-raising-t.patch
+@@ -0,0 +1,45 @@
++From: Antoni Sawicki <as@tenoware.com>
++Subject: [PATCH] hw/input/ps2: update the mouse state before raising the
++ interrupt
++
++The 7006 mouse port reads the whole PS/2 queue as soon as the interrupt
++rises, and since b96ff85d8c (wsh/0224 here) each read sends the motion
++that was held back. A packet raised the interrupt before it took its own
++motion off the count, so those reads sent that motion again, and then
++the packet took it off once more: the count flipped between +127 and
++-127 for ever. On AIX 3.2.5 the first mouse move hung QEMU's main loop,
++and with it the window and the monitor.
++
++Take the motion and the buttons off before the interrupt. Ports that
++read only when the guest asks, such as the i8042, see no change.
++
++Origin: https://github.com/tenox7/lemu/commit/09a0846bcd1b9c2b93c39ec39dc593ca93f270c3
++---
++ hw/input/ps2.c | 9 ++++++---
++ 1 file changed, 6 insertions(+), 3 deletions(-)
++
++diff --git a/hw/input/ps2.c b/hw/input/ps2.c
++index 84b59e1..3386068 100644
++--- a/hw/input/ps2.c
+++++ b/hw/input/ps2.c
++@@ -789,14 +789,17 @@ static int ps2_mouse_send_packet(PS2MouseState *s)
++         break;
++     }
++ 
++-    ps2_raise_irq(ps2);
++-
++     trace_ps2_mouse_send_packet(s, dx1, dy1, dz1, b);
++-    /* update deltas */
+++    /*
+++     * update deltas before the interrupt: a port that reads the queue at
+++     * once (the 7006) gets here again through ps2_read_data()
+++     */
++     s->mouse_dx -= dx1;
++     s->mouse_dy -= dy1;
++     s->mouse_sent_buttons = s->mouse_buttons;
++ 
+++    ps2_raise_irq(ps2);
+++
++     return 1;
++ }
++ 
+diff --git a/debian/patches/wsh/0226-hw-input-ps2-end-mouse-wrap-mode-on-reset.patch b/debian/patches/wsh/0226-hw-input-ps2-end-mouse-wrap-mode-on-reset.patch
+new file mode 100644
+index 0000000..5683a8f
+--- /dev/null
++++ b/debian/patches/wsh/0226-hw-input-ps2-end-mouse-wrap-mode-on-reset.patch
+@@ -0,0 +1,25 @@
++From: Antoni Sawicki <as@tenoware.com>
++Subject: [PATCH] hw/input/ps2: end mouse wrap mode on reset
++
++A reset command puts a PS/2 mouse back in stream mode, out of wrap mode.
++DG/UX checks for a mouse with set wrap, reset, enable: the mouse stayed
++in wrap mode and echoed every byte, so X got no mouse data.
++
++Origin: https://github.com/tenox7/lemu/commit/04ceff3974e5d3eb56251c5d5c0dba85257c755a
++---
++ hw/input/ps2.c | 2 ++
++ 1 file changed, 2 insertions(+)
++
++diff --git a/hw/input/ps2.c b/hw/input/ps2.c
++index 3386068..6a2e3b9 100644
++--- a/hw/input/ps2.c
+++++ b/hw/input/ps2.c
++@@ -985,6 +985,8 @@ void ps2_write_mouse(PS2MouseState *s, int val)
++             s->mouse_resolution = 2;
++             s->mouse_status = 0;
++             s->mouse_type = 0;
+++            /* Reset ends wrap mode: DG/UX checks for a mouse with it */
+++            s->mouse_wrap = 0;
++             ps2_reset_queue(ps2);
++             ps2_queue_3(ps2,
++                 AUX_ACK,
+diff --git a/debian/patches/wsh/0227-hw-display-vga-add-a-native_mode-hook.patch b/debian/patches/wsh/0227-hw-display-vga-add-a-native_mode-hook.patch
+new file mode 100644
+index 0000000..5468d17
+--- /dev/null
++++ b/debian/patches/wsh/0227-hw-display-vga-add-a-native_mode-hook.patch
+@@ -0,0 +1,55 @@
++From: =?UTF-8?q?=C3=98rjan=20Malde?= <red@foxi.me>
++Subject: [PATCH] hw/display/vga: add a native_mode hook
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++partial-init (on VGA and cirrus-vga) starts the card the way a video
++BIOS leaves it: color mode, attribute controller loaded and the mono
++CRTC ports aliased to the color ones, so ARC and the NT HAL can use a
++card whose BIOS never ran. native_mode lets a device ask for packed
++pixels at its get_bpp() depth whatever GR05 says; s3-trio64 now uses it
++instead of the depth >= 8 rule.
++
++Ported from Ørjan Malde's wip/40p-windows-nt-v11.1.0 branch.
++
++Carried in part: only the native_mode hook, which wsh/0228 (LEMU's
++032b86c65e) uses for the Cirrus. Left out: partial-init and s3-trio64's
++use of the hook (the s3-trio64 is LEMU's; QEMU 11.1.3 has no depth >= 8
++rule for it to replace). The subject names only what is carried (LEMU:
++"add a partial-init quirk and a native_mode hook").
++
++Signed-off-by: Ørjan Malde <red@foxi.me>
++Origin: https://github.com/tenox7/lemu/commit/b819438e2ba3796a9d3dd419bbaee00f47aecf6b
++---
++ hw/display/vga.c     | 4 ++++
++ hw/display/vga_int.h | 1 +
++ 2 files changed, 5 insertions(+)
++
++diff --git a/hw/display/vga.c b/hw/display/vga.c
++index 2974366..c39c640 100644
++--- a/hw/display/vga.c
+++++ b/hw/display/vga.c
++@@ -1526,6 +1526,10 @@ static void vga_draw_graphic(VGACommonState *s, int full_update)
++ 
++     /* bits 5-6: 0 = 16-color mode, 1 = 4-color mode, 2 = 256-color mode.  */
++     shift_control = (s->gr[VGA_GFX_MODE] >> 5) & 3;
+++    if (s->native_mode && s->native_mode(s)) {
+++        /* Packed pixels at get_bpp() depth whatever GR05 says. */
+++        shift_control = 2;
+++    }
++     double_scan = (s->cr[VGA_CRTC_MAX_SCAN] >> 7);
++     if (s->cr[VGA_CRTC_MODE] & 1) {
++         multi_scan = (((s->cr[VGA_CRTC_MAX_SCAN] & 0x1f) + 1) << double_scan)
++diff --git a/hw/display/vga_int.h b/hw/display/vga_int.h
++index ca69ae9..403eb57 100644
++--- a/hw/display/vga_int.h
+++++ b/hw/display/vga_int.h
++@@ -99,6 +99,7 @@ typedef struct VGACommonState {
++     uint8_t palette[768];
++     int32_t bank_offset;
++     int (*get_bpp)(struct VGACommonState *s);
+++    bool (*native_mode)(struct VGACommonState *s);
++     void (*get_params)(struct VGACommonState *s, VGADisplayParams *params);
++     void (*get_resolution)(struct VGACommonState *s,
++                         int *pwidth,
+diff --git a/debian/patches/wsh/0228-hw-display-cirrus-draw-packed-pixels-whenever-sr7-se.patch b/debian/patches/wsh/0228-hw-display-cirrus-draw-packed-pixels-whenever-sr7-se.patch
+new file mode 100644
+index 0000000..f3546d0
+--- /dev/null
++++ b/debian/patches/wsh/0228-hw-display-cirrus-draw-packed-pixels-whenever-sr7-se.patch
+@@ -0,0 +1,43 @@
++From: Antoni Sawicki <as@tenoware.com>
++Subject: [PATCH] hw/display/cirrus: draw packed pixels whenever sr7 selects
++ them
++
++When SR7 bit 0 is set the GD54xx scans out packed pixels at the SR7
++depth and ignores the shift mode in GR05. SNI's NT 3.51 driver for the
++RM200 (sni543x.sys) sets SR7 to 0x81 and leaves GR05 at 0, so the
++screen showed planar garbage while video memory held a good 8 bpp
++picture. Use the native_mode hook, like s3-trio64 does.
++
++Origin: https://github.com/tenox7/lemu/commit/032b86c65e210fc5bcb1ca89362c6a1696acd672
++---
++ hw/display/cirrus_vga.c | 10 ++++++++++
++ 1 file changed, 10 insertions(+)
++
++diff --git a/hw/display/cirrus_vga.c b/hw/display/cirrus_vga.c
++index efea47a..bc10652 100644
++--- a/hw/display/cirrus_vga.c
+++++ b/hw/display/cirrus_vga.c
++@@ -1186,6 +1186,15 @@ static int cirrus_get_bpp(VGACommonState *s1)
++     return ret;
++ }
++ 
+++/*
+++ * SR7 bit 0 selects packed pixels at get_bpp() depth. The chip then ignores
+++ * the shift mode in GR05: SNI's NT 3.51 driver for the RM200 leaves GR05 at 0.
+++ */
+++static bool cirrus_native_mode(VGACommonState *s)
+++{
+++    return s->sr[0x07] & 0x01;
+++}
+++
++ static void cirrus_get_resolution(VGACommonState *s, int *pwidth, int *pheight)
++ {
++     int width, height;
++@@ -2922,6 +2931,7 @@ void cirrus_init_common(CirrusVGAState *s, Object *owner,
++     s->linear_mmio_mask = s->real_vram_size - 256;
++ 
++     s->vga.get_bpp = cirrus_get_bpp;
+++    s->vga.native_mode = cirrus_native_mode;
++     s->vga.get_params = cirrus_get_params;
++     s->vga.get_resolution = cirrus_get_resolution;
++     s->vga.cursor_invalidate = cirrus_cursor_invalidate;
+diff --git a/debian/patches/wsh/0229-hw-display-cirrus-redraw-the-hardware-cursor-when-it.patch b/debian/patches/wsh/0229-hw-display-cirrus-redraw-the-hardware-cursor-when-it.patch
+new file mode 100644
+index 0000000..4e1fb48
+--- /dev/null
++++ b/debian/patches/wsh/0229-hw-display-cirrus-redraw-the-hardware-cursor-when-it.patch
+@@ -0,0 +1,81 @@
++From: Antoni Sawicki <as@tenoware.com>
++Subject: [PATCH] hw/display/cirrus: redraw the hardware cursor when its image
++ changes
++
++The cursor was only redrawn when it moved or changed size. NT 3.51's SNI543X
++driver on the RM200 rewrites the image in place (arrow to hourglass and back)
++without moving the pointer. The screen then kept the old shape: after starting
++a program, a stale hourglass stayed on the desktop where the pointer had been.
++
++Keep a copy of the image last drawn and redraw the old and new cursor lines
++when the guest changes it.
++
++Origin: https://github.com/tenox7/lemu/commit/1269c5b74bc4165e3f8f75e91929781ff85b8b7b
++---
++ hw/display/cirrus_vga.c          | 29 ++++++++++++++++++++++++++---
++ hw/display/cirrus_vga_internal.h |  1 +
++ 2 files changed, 27 insertions(+), 3 deletions(-)
++
++diff --git a/hw/display/cirrus_vga.c b/hw/display/cirrus_vga.c
++index bc10652..9b430fa 100644
++--- a/hw/display/cirrus_vga.c
+++++ b/hw/display/cirrus_vga.c
++@@ -2193,11 +2193,33 @@ static inline void cirrus_cursor_compute_yrange(CirrusVGAState *s)
++     }
++ }
++ 
++-/* NOTE: we do not currently handle the cursor bitmap change, so we
++-   update the cursor only if it moves. */
+++/*
+++ * Has the guest changed the cursor image since the last frame? NT changes it in
+++ * place (arrow to hourglass and back) without moving the pointer.
+++ */
+++static bool cirrus_cursor_image_changed(CirrusVGAState *s)
+++{
+++    const uint8_t *src = s->vga.vram_ptr + s->real_vram_size - 16 * KiB;
+++    size_t len;
+++
+++    if (s->vga.sr[0x12] & CIRRUS_CURSOR_LARGE) {
+++        src += (s->vga.sr[0x13] & 0x3c) * 256;
+++        len = 1024;
+++    } else {
+++        src += (s->vga.sr[0x13] & 0x3f) * 256;
+++        len = 256;
+++    }
+++    if (!memcmp(s->last_hw_cursor_image, src, len)) {
+++        return false;
+++    }
+++    memcpy(s->last_hw_cursor_image, src, len);
+++    return true;
+++}
+++
++ static void cirrus_cursor_invalidate(VGACommonState *s1)
++ {
++     CirrusVGAState *s = container_of(s1, CirrusVGAState, vga);
+++    bool image_changed;
++     int size;
++ 
++     if (!(s->vga.sr[0x12] & CIRRUS_CURSOR_SHOW)) {
++@@ -2208,8 +2230,9 @@ static void cirrus_cursor_invalidate(VGACommonState *s1)
++         else
++             size = 32;
++     }
+++    image_changed = size && cirrus_cursor_image_changed(s);
++     /* invalidate last cursor and new cursor if any change */
++-    if (s->last_hw_cursor_size != size ||
+++    if (image_changed || s->last_hw_cursor_size != size ||
++         s->last_hw_cursor_x != s->vga.hw_cursor_x ||
++         s->last_hw_cursor_y != s->vga.hw_cursor_y) {
++ 
++diff --git a/hw/display/cirrus_vga_internal.h b/hw/display/cirrus_vga_internal.h
++index a78ebbd..25ebc51 100644
++--- a/hw/display/cirrus_vga_internal.h
+++++ b/hw/display/cirrus_vga_internal.h
++@@ -91,6 +91,7 @@ typedef struct CirrusVGAState {
++     int last_hw_cursor_y;
++     int last_hw_cursor_y_start;
++     int last_hw_cursor_y_end;
+++    uint8_t last_hw_cursor_image[1024]; /* the image last drawn */
++     int real_vram_size; /* XXX: suppress that */
++     int device_id;
++     int bustype;
+diff --git a/debian/patches/wsh/0230-hw-display-cirrus-count-dword-aligned-color-expansio.patch b/debian/patches/wsh/0230-hw-display-cirrus-count-dword-aligned-color-expansio.patch
+new file mode 100644
+index 0000000..ac6dfd7
+--- /dev/null
++++ b/debian/patches/wsh/0230-hw-display-cirrus-count-dword-aligned-color-expansio.patch
+@@ -0,0 +1,30 @@
++From: Antoni Sawicki <as@tenoware.com>
++Subject: [PATCH] hw/display/cirrus: count dword-aligned color expansion lines
++ in bytes
++
++With dword granularity (GR33 bit 0) each line of monochrome source data
++for a system-to-screen color expansion starts on a dword, so the source
++pitch is ((w + 31) >> 5) << 2 bytes, not ((w + 31) >> 5). The blit used
++a quarter of each line, and the XFree86 3.3.6 cirrus driver, which sets
++the bit for text, drew glyphs as scattered dots.
++
++Origin: https://github.com/tenox7/lemu/commit/3bccaca70b123473a15eb6e3d0d012d0048f8b38
++---
++ hw/display/cirrus_vga.c | 3 ++-
++ 1 file changed, 2 insertions(+), 1 deletion(-)
++
++diff --git a/hw/display/cirrus_vga.c b/hw/display/cirrus_vga.c
++index 9b430fa..03f16e0 100644
++--- a/hw/display/cirrus_vga.c
+++++ b/hw/display/cirrus_vga.c
++@@ -890,8 +890,9 @@ static int cirrus_bitblt_cputovideo(CirrusVGAState * s)
++     } else {
++         if (s->cirrus_blt_mode & CIRRUS_BLTMODE_COLOREXPAND) {
++             w = s->cirrus_blt_width / s->cirrus_blt_pixelwidth;
+++            /* each line starts on a dword: the pitch is in bytes */
++             if (s->cirrus_blt_modeext & CIRRUS_BLTMODEEXT_DWORDGRANULARITY)
++-                s->cirrus_blt_srcpitch = ((w + 31) >> 5);
+++                s->cirrus_blt_srcpitch = ((w + 31) >> 5) << 2;
++             else
++                 s->cirrus_blt_srcpitch = ((w + 7) >> 3);
++         } else {
+diff --git a/debian/patches/wsh/0231-hw-display-cirrus-double-the-height-when-cr17-counts.patch b/debian/patches/wsh/0231-hw-display-cirrus-double-the-height-when-cr17-counts.patch
+new file mode 100644
+index 0000000..4cc89ac
+--- /dev/null
++++ b/debian/patches/wsh/0231-hw-display-cirrus-double-the-height-when-cr17-counts.patch
+@@ -0,0 +1,44 @@
++From: Antoni Sawicki <as@tenoware.com>
++Subject: [PATCH] hw/display/cirrus: double the height when cr17 counts lines
++ in pairs
++
++CR17 bit 2 clocks the vertical counter on every second line. Modes with
++more than 1024 lines in total need it, since the vertical registers have
++10 bits: XFree86 sets it for 1280x1024 and 1600x1200, which showed only
++their top half. The line compare register counts pairs of lines then too.
++
++Origin: https://github.com/tenox7/lemu/commit/6029ad95855cb46f65b1a76dcc7a70fa2bca28f7
++---
++ hw/display/cirrus_vga.c | 12 ++++++++++++
++ 1 file changed, 12 insertions(+)
++
++diff --git a/hw/display/cirrus_vga.c b/hw/display/cirrus_vga.c
++index 03f16e0..506bca9 100644
++--- a/hw/display/cirrus_vga.c
+++++ b/hw/display/cirrus_vga.c
++@@ -1123,6 +1123,10 @@ static void cirrus_get_params(VGACommonState *s1,
++     params->line_compare = s->vga.cr[0x18] |
++         ((s->vga.cr[0x07] & 0x10) << 4) |
++         ((s->vga.cr[0x09] & 0x40) << 3);
+++    /* The vertical counter counts pairs of lines: see cirrus_get_resolution */
+++    if (s->vga.cr[VGA_CRTC_MODE] & 0x04) {
+++        params->line_compare = params->line_compare * 2 + 1;
+++    }
++ 
++     params->hpel = s->vga.ar[VGA_ATC_PEL];
++     params->hpel_split = s->vga.ar[VGA_ATC_MODE] & 0x20;
++@@ -1205,6 +1209,14 @@ static void cirrus_get_resolution(VGACommonState *s, int *pwidth, int *pheight)
++         ((s->cr[0x07] & 0x02) << 7) |
++         ((s->cr[0x07] & 0x40) << 3);
++     height = (height + 1);
+++    /*
+++     * CR17 bit 2 clocks the vertical counter on every second line. The
+++     * vertical registers have 10 bits, so a mode with more than 1024 lines
+++     * in total needs it: XFree86 sets it for 1280x1024.
+++     */
+++    if (s->cr[VGA_CRTC_MODE] & 0x04) {
+++        height = height * 2;
+++    }
++     /* interlace support */
++     if (s->cr[0x1a] & 0x01)
++         height = height * 2;
+diff --git a/debian/patches/wsh/0232-hw-display-cirrus_vga-color-expansion-ignores-the-so.patch b/debian/patches/wsh/0232-hw-display-cirrus_vga-color-expansion-ignores-the-so.patch
+new file mode 100644
+index 0000000..0c30e8d
+--- /dev/null
++++ b/debian/patches/wsh/0232-hw-display-cirrus_vga-color-expansion-ignores-the-so.patch
+@@ -0,0 +1,44 @@
++From: Natalia Portillo <claunia@claunia.com>
++Subject: [PATCH] hw/display/cirrus_vga: color expansion ignores the source
++ pitch
++
++A color-expanding BLT reads its source as packed bits, a whole number
++of bytes per line, and the source pitch does not count. Drivers leave
++it at 0. The safety check still demanded a nonzero source pitch, so
++every such BLT was silently dropped.
++
++BeOS fills rectangles with a color-expanding BLT whose foreground and
++background are both the fill color, so windows were never cleared and
++its installer drew text over text on a dithered desktop. Check the
++packed source size instead.
++
++Carried with wsh/0233 (LEMU's 13d294b08d), which puts this check
++behind the colorexpand-packed property, off by default.
++
++Origin: https://github.com/tenox7/lemu/commit/a2eb37709dc9af24ea5eb1389e5e24826acc4db4
++---
++ hw/display/cirrus_vga.c | 11 +++++++++++
++ 1 file changed, 11 insertions(+)
++
++diff --git a/hw/display/cirrus_vga.c b/hw/display/cirrus_vga.c
++index 506bca9..9933e4f 100644
++--- a/hw/display/cirrus_vga.c
+++++ b/hw/display/cirrus_vga.c
++@@ -248,6 +248,17 @@ static bool blit_is_unsafe(struct CirrusVGAState *s, bool dst_only)
++     if (dst_only) {
++         return false;
++     }
+++    /*
+++     * Color expansion reads its source as packed bits, a whole number of
+++     * bytes per line, whatever the source pitch: drivers leave it at 0.
+++     */
+++    if (s->cirrus_blt_mode & CIRRUS_BLTMODE_COLOREXPAND) {
+++        int64_t bits = (s->vga.gr[0x2f] & 0x07) +
+++                       s->cirrus_blt_width / s->cirrus_blt_pixelwidth;
+++
+++        return s->cirrus_blt_srcaddr +
+++               (bits + 7) / 8 * s->cirrus_blt_height > s->vga.vram_size;
+++    }
++     if (blit_region_is_unsafe(s, s->cirrus_blt_srcpitch,
++                               s->cirrus_blt_srcaddr)) {
++         return true;
+diff --git a/debian/patches/wsh/0233-hw-display-cirrus_vga-the-bebox-s-blit-check-only-wh.patch b/debian/patches/wsh/0233-hw-display-cirrus_vga-the-bebox-s-blit-check-only-wh.patch
+new file mode 100644
+index 0000000..ee488df
+--- /dev/null
++++ b/debian/patches/wsh/0233-hw-display-cirrus_vga-the-bebox-s-blit-check-only-wh.patch
+@@ -0,0 +1,62 @@
++From: Natalia Portillo <claunia@claunia.com>
++Subject: [PATCH] hw/display/cirrus_vga: the bebox's blit check only when asked
++
++The color-expand blit checked its packed source size in place of the
++source pitch check, and chips before the GD5436 doubled the 32 bpp
++pitch, on every Cirrus card, the RM200's GD5434 included. They now take
++the colorexpand-packed and gd5434-pitch32 properties, off by default,
++so other machines keep the old bounds check and pitch.
++
++Carried in part: only colorexpand-packed, for wsh/0232. gd5434-pitch32
++is left out with the change it guards (LEMU's 3bce207da3): it acts only
++on chips before the GD5436, and in QEMU 11.1.3 the property list is
++cirrus-vga's, a GD5446 (LEMU's GD5434 variant is not carried). Context
++adapted: the property follows blitter, as 11.1.3 has no partial-init or
++bar0-mb. The subject names only what is carried (LEMU: "the bebox's blit
++check and pitch only when asked").
++
++Origin: https://github.com/tenox7/lemu/commit/13d294b08dfd12a1ec9df72f6ffb8a1b1bb55461
++---
++ hw/display/cirrus_vga.c          | 7 ++++++-
++ hw/display/cirrus_vga_internal.h | 2 ++
++ 2 files changed, 8 insertions(+), 1 deletion(-)
++
++diff --git a/hw/display/cirrus_vga.c b/hw/display/cirrus_vga.c
++index 9933e4f..3eb5b57 100644
++--- a/hw/display/cirrus_vga.c
+++++ b/hw/display/cirrus_vga.c
++@@ -251,8 +251,11 @@ static bool blit_is_unsafe(struct CirrusVGAState *s, bool dst_only)
++     /*
++      * Color expansion reads its source as packed bits, a whole number of
++      * bytes per line, whatever the source pitch: drivers leave it at 0.
+++     * Only with colorexpand-packed (the BeBox); others keep the pitch
+++     * check below.
++      */
++-    if (s->cirrus_blt_mode & CIRRUS_BLTMODE_COLOREXPAND) {
+++    if (s->colorexpand_packed &&
+++        (s->cirrus_blt_mode & CIRRUS_BLTMODE_COLOREXPAND)) {
++         int64_t bits = (s->vga.gr[0x2f] & 0x07) +
++                        s->cirrus_blt_width / s->cirrus_blt_pixelwidth;
++ 
++@@ -3043,6 +3046,8 @@ static const Property pci_vga_cirrus_properties[] = {
++                        cirrus_vga.vga.vram_size_mb, 4),
++     DEFINE_PROP_BOOL("blitter", struct PCICirrusVGAState,
++                      cirrus_vga.enable_blitter, true),
+++    DEFINE_PROP_BOOL("colorexpand-packed", struct PCICirrusVGAState,
+++                     cirrus_vga.colorexpand_packed, false),
++ };
++ 
++ static void cirrus_vga_class_init(ObjectClass *klass, const void *data)
++diff --git a/hw/display/cirrus_vga_internal.h b/hw/display/cirrus_vga_internal.h
++index 25ebc51..4940de1 100644
++--- a/hw/display/cirrus_vga_internal.h
+++++ b/hw/display/cirrus_vga_internal.h
++@@ -68,6 +68,8 @@ typedef struct CirrusVGAState {
++     uint32_t cirrus_bank_limit[2];
++     uint8_t cirrus_hidden_palette[48];
++     bool enable_blitter;
+++    /* a color-expanding BLT's source is packed bits: check that size */
+++    bool colorexpand_packed;
++     int cirrus_blt_pixelwidth;
++     int cirrus_blt_width;
++     int cirrus_blt_height;
+diff --git a/debian/patches/wsh/0234-hw-display-cirrus-show-clock-x2-8-bpp-modes-and-thei.patch b/debian/patches/wsh/0234-hw-display-cirrus-show-clock-x2-8-bpp-modes-and-thei.patch
+new file mode 100644
+index 0000000..4a86024
+--- /dev/null
++++ b/debian/patches/wsh/0234-hw-display-cirrus-show-clock-x2-8-bpp-modes-and-thei.patch
+@@ -0,0 +1,156 @@
++From: Antoni Sawicki <as@tenoware.com>
++Subject: [PATCH] hw/display/cirrus: show clock x2 8 bpp modes and their cursor
++
++Above about 85 MHz the 5434 and later clock two 8 bpp pixels at a time:
++SR7 selects 16 bpp clocking, the hidden DAC register is 0x4a and the CRTC
++counts 16 pixels per character. XFree86 3.2 uses it for 1280x1024, which
++showed at 640 pixels wide in false colours. The hardware cursor position
++counts as the CRTC does, so the guest writes half of x in this mode and
++half of y when CR17 bit 2 is set: show it at twice those.
++
++Ported to QEMU 11.1.3: without the hunk in cirrus_cursor_state(), LEMU's
++report of the hardware cursor (GraphicHwOps.cursor_state, not in
++11.1.3; wsh/0221 leaves it out too), and without the hunk in LEMU's
++machines/rm200 notes.
++
++Origin: https://github.com/tenox7/lemu/commit/7a9277069e71cb9fe14ea00b78fe5350b0de15e1
++---
++ hw/display/cirrus_vga.c | 58 ++++++++++++++++++++++++++++++-----------
++ 1 file changed, 43 insertions(+), 15 deletions(-)
++
++diff --git a/hw/display/cirrus_vga.c b/hw/display/cirrus_vga.c
++index 3eb5b57..5e5b062 100644
++--- a/hw/display/cirrus_vga.c
+++++ b/hw/display/cirrus_vga.c
++@@ -1146,6 +1146,20 @@ static void cirrus_get_params(VGACommonState *s1,
++     params->hpel_split = s->vga.ar[VGA_ATC_MODE] & 0x20;
++ }
++ 
+++/*
+++ * Above about 85 MHz the 5434 and later clock two 8 bpp pixels at a time:
+++ * SR7 selects 16 bpp clocking and the hidden DAC register reads 0x4a. The
+++ * CRTC then counts 16 pixels per character. XFree86 uses it for 1280x1024.
+++ */
+++static bool cirrus_mux8(CirrusVGAState *s)
+++{
+++    uint8_t bpp = s->vga.sr[0x07] & CIRRUS_SR7_BPP_MASK;
+++
+++    return (s->vga.sr[0x07] & 0x01) &&
+++           (bpp == CIRRUS_SR7_BPP_16 || bpp == CIRRUS_SR7_BPP_16_DOUBLEVCLK) &&
+++           (s->cirrus_hidden_dac_data & 0x0f) == 0x0a;
+++}
+++
++ static uint32_t cirrus_get_bpp16_depth(CirrusVGAState * s)
++ {
++     uint32_t ret = 16;
++@@ -1179,14 +1193,12 @@ static int cirrus_get_bpp(VGACommonState *s1)
++             ret = 8;
++             break;
++         case CIRRUS_SR7_BPP_16_DOUBLEVCLK:
++-            ret = cirrus_get_bpp16_depth(s);
+++        case CIRRUS_SR7_BPP_16:
+++            ret = cirrus_mux8(s) ? 8 : cirrus_get_bpp16_depth(s);
++             break;
++         case CIRRUS_SR7_BPP_24:
++             ret = 24;
++             break;
++-        case CIRRUS_SR7_BPP_16:
++-            ret = cirrus_get_bpp16_depth(s);
++-            break;
++         case CIRRUS_SR7_BPP_32:
++             ret = 32;
++             break;
++@@ -1216,9 +1228,10 @@ static bool cirrus_native_mode(VGACommonState *s)
++ 
++ static void cirrus_get_resolution(VGACommonState *s, int *pwidth, int *pheight)
++ {
+++    CirrusVGAState *cs = container_of(s, CirrusVGAState, vga);
++     int width, height;
++ 
++-    width = (s->cr[0x01] + 1) * 8;
+++    width = (s->cr[0x01] + 1) * (cirrus_mux8(cs) ? 16 : 8);
++     height = s->cr[0x12] |
++         ((s->cr[0x07] & 0x02) << 7) |
++         ((s->cr[0x07] & 0x40) << 3);
++@@ -2243,6 +2256,21 @@ static bool cirrus_cursor_image_changed(CirrusVGAState *s)
++     return true;
++ }
++ 
+++/*
+++ * The cursor position counts as the CRTC does: in VCLKs, two pixels each in
+++ * clock x2 8 bpp, and in pairs of lines when CR17 bit 2 is set. XFree86
+++ * halves both for 1280x1024.
+++ */
+++static int cirrus_cursor_x(CirrusVGAState *s)
+++{
+++    return s->vga.hw_cursor_x * (cirrus_mux8(s) ? 2 : 1);
+++}
+++
+++static int cirrus_cursor_y(CirrusVGAState *s)
+++{
+++    return s->vga.hw_cursor_y * ((s->vga.cr[VGA_CRTC_MODE] & 0x04) ? 2 : 1);
+++}
+++
++ static void cirrus_cursor_invalidate(VGACommonState *s1)
++ {
++     CirrusVGAState *s = container_of(s1, CirrusVGAState, vga);
++@@ -2260,14 +2288,14 @@ static void cirrus_cursor_invalidate(VGACommonState *s1)
++     image_changed = size && cirrus_cursor_image_changed(s);
++     /* invalidate last cursor and new cursor if any change */
++     if (image_changed || s->last_hw_cursor_size != size ||
++-        s->last_hw_cursor_x != s->vga.hw_cursor_x ||
++-        s->last_hw_cursor_y != s->vga.hw_cursor_y) {
+++        s->last_hw_cursor_x != cirrus_cursor_x(s) ||
+++        s->last_hw_cursor_y != cirrus_cursor_y(s)) {
++ 
++         invalidate_cursor1(s);
++ 
++         s->last_hw_cursor_size = size;
++-        s->last_hw_cursor_x = s->vga.hw_cursor_x;
++-        s->last_hw_cursor_y = s->vga.hw_cursor_y;
+++        s->last_hw_cursor_x = cirrus_cursor_x(s);
+++        s->last_hw_cursor_y = cirrus_cursor_y(s);
++         /* compute the real cursor min and max y */
++         cirrus_cursor_compute_yrange(s);
++         invalidate_cursor1(s);
++@@ -2324,15 +2352,15 @@ static void cirrus_cursor_draw_line(VGACommonState *s1, uint8_t *d1, int scr_y)
++     } else {
++         h = 32;
++     }
++-    if (scr_y < s->vga.hw_cursor_y ||
++-        scr_y >= (s->vga.hw_cursor_y + h)) {
+++    if (scr_y < cirrus_cursor_y(s) ||
+++        scr_y >= (cirrus_cursor_y(s) + h)) {
++         return;
++     }
++ 
++     src = s->vga.vram_ptr + s->real_vram_size - 16 * KiB;
++     if (s->vga.sr[0x12] & CIRRUS_CURSOR_LARGE) {
++         src += (s->vga.sr[0x13] & 0x3c) * 256;
++-        src += (scr_y - s->vga.hw_cursor_y) * 16;
+++        src += (scr_y - cirrus_cursor_y(s)) * 16;
++         poffset = 8;
++         content = ((uint32_t *)src)[0] |
++             ((uint32_t *)src)[1] |
++@@ -2340,7 +2368,7 @@ static void cirrus_cursor_draw_line(VGACommonState *s1, uint8_t *d1, int scr_y)
++             ((uint32_t *)src)[3];
++     } else {
++         src += (s->vga.sr[0x13] & 0x3f) * 256;
++-        src += (scr_y - s->vga.hw_cursor_y) * 4;
+++        src += (scr_y - cirrus_cursor_y(s)) * 4;
++ 
++ 
++         poffset = 128;
++@@ -2352,10 +2380,10 @@ static void cirrus_cursor_draw_line(VGACommonState *s1, uint8_t *d1, int scr_y)
++         return;
++     w = h;
++ 
++-    x1 = s->vga.hw_cursor_x;
+++    x1 = cirrus_cursor_x(s);
++     if (x1 >= s->vga.last_scr_width)
++         return;
++-    x2 = s->vga.hw_cursor_x + w;
+++    x2 = cirrus_cursor_x(s) + w;
++     if (x2 > s->vga.last_scr_width)
++         x2 = s->vga.last_scr_width;
++     w = x2 - x1;
+diff --git a/debian/patches/wsh/0235-hw-display-cirrus-count-line-compare-per-field-in-in.patch b/debian/patches/wsh/0235-hw-display-cirrus-count-line-compare-per-field-in-in.patch
+new file mode 100644
+index 0000000..a0e5c42
+--- /dev/null
++++ b/debian/patches/wsh/0235-hw-display-cirrus-count-line-compare-per-field-in-in.patch
+@@ -0,0 +1,35 @@
++From: Antoni Sawicki <as@tenoware.com>
++Subject: [PATCH] hw/display/cirrus: count line compare per field in interlaced
++ modes
++
++In an interlaced mode (CR1A bit 0) the vertical counter counts the
++lines of one field, as it counts pairs of lines with CR17 bit 2. The
++line compare value is in those units. LEMU compared it with frame
++lines, so the default 1023 sent a 1600x1200 interlaced screen (the
++SINIX-Z X server's only 1600x1200 timing) back to its top at line
++1024.
++
++Origin: https://github.com/tenox7/lemu/commit/54f27990d4bff925a6b575e83819b76ef47134f0
++---
++ hw/display/cirrus_vga.c | 8 ++++++++
++ 1 file changed, 8 insertions(+)
++
++diff --git a/hw/display/cirrus_vga.c b/hw/display/cirrus_vga.c
++index 5e5b062..7077f31 100644
++--- a/hw/display/cirrus_vga.c
+++++ b/hw/display/cirrus_vga.c
++@@ -1141,6 +1141,14 @@ static void cirrus_get_params(VGACommonState *s1,
++     if (s->vga.cr[VGA_CRTC_MODE] & 0x04) {
++         params->line_compare = params->line_compare * 2 + 1;
++     }
+++    /*
+++     * Interlaced (CR1A bit 0): the counter counts the lines of one field.
+++     * Without this, line compare 1023 wrapped a 1600x1200 interlaced
+++     * screen to its top at line 1024 (SINIX-Z X server).
+++     */
+++    if (s->vga.cr[0x1a] & 0x01) {
+++        params->line_compare = params->line_compare * 2 + 1;
+++    }
++ 
++     params->hpel = s->vga.ar[VGA_ATC_PEL];
++     params->hpel_split = s->vga.ar[VGA_ATC_MODE] & 0x20;
+diff --git a/debian/patches/wsh/0236-hw-audio-cs4231a-base-count-is-samples-less-one-one-.patch b/debian/patches/wsh/0236-hw-audio-cs4231a-base-count-is-samples-less-one-one-.patch
+new file mode 100644
+index 0000000..4b04533
+--- /dev/null
++++ b/debian/patches/wsh/0236-hw-audio-cs4231a-base-count-is-samples-less-one-one-.patch
+@@ -0,0 +1,67 @@
++From: Natalia Portillo <claunia@claunia.com>
++Subject: [PATCH] hw/audio/cs4231a: base count is samples less one, one-shot
++ dma stops
++
++The playback base count holds the number of samples less one, as on
++the AD1848, so the codec interrupted one sample early and the next
++buffer started one sample late. And with a DMA channel that does not
++autoinitialize, the codec went back to the start of the buffer at its
++end and played it again until the driver gave it the next one. Now it
++stops there, as the DMA controller does at terminal count.
++
++Carried with wsh/0237 (LEMU's 6a27ae8d00), which puts this behind the
++exact-dma property, off by default.
++
++Origin: https://github.com/tenox7/lemu/commit/1d8873f2b32c9a2a536b9c46fecd5a8db52d8e75
++---
++ hw/audio/cs4231a.c | 21 ++++++++++++++++++---
++ 1 file changed, 18 insertions(+), 3 deletions(-)
++
++diff --git a/hw/audio/cs4231a.c b/hw/audio/cs4231a.c
++index c589670..494127f 100644
++--- a/hw/audio/cs4231a.c
+++++ b/hw/audio/cs4231a.c
++@@ -573,25 +573,40 @@ static int cs_write_audio (CSState *s, int nchan, int dma_pos,
++ static int cs_dma_read (void *opaque, int nchan, int dma_pos, int dma_len)
++ {
++     CSState *s = opaque;
+++    IsaDmaClass *k = ISADMA_GET_CLASS(s->isa_dma);
+++    bool autoinit = k->has_autoinitialization(s->isa_dma, nchan);
++     int copy, written;
++     int till = -1;
++ 
++     copy = s->voice ? (s->audio_free >> (s->tab != NULL)) : dma_len;
++ 
++     if (s->dregs[Pin_Control] & IEN) {
++-        till = (s->dregs[Playback_Lower_Base_Count]
++-            | (s->dregs[Playback_Upper_Base_Count] << 8)) << s->shift;
+++        /* the base count holds the number of samples less one */
+++        till = ((s->dregs[Playback_Lower_Base_Count]
+++                 | (s->dregs[Playback_Upper_Base_Count] << 8)) + 1)
+++               << s->shift;
++         till -= s->transferred;
++         copy = MIN (till, copy);
++     }
++ 
+++    /*
+++     * Without autoinitialization the DMA channel stops at terminal count
+++     * until the driver gives it the next buffer: don't go round again.
+++     */
+++    if (!autoinit) {
+++        copy = MIN (copy, dma_len - dma_pos);
+++    }
+++
++     if ((copy <= 0) || (dma_len <= 0)) {
++         return dma_pos;
++     }
++ 
++     written = cs_write_audio (s, nchan, dma_pos, dma_len, copy);
++ 
++-    dma_pos = (dma_pos + written) % dma_len;
+++    dma_pos += written;
+++    if (autoinit) {
+++        dma_pos %= dma_len;
+++    }
++     s->audio_free -= (written << (s->tab != NULL));
++ 
++     if (written == till) {
+diff --git a/debian/patches/wsh/0237-hw-audio-cs4231a-exact-dma-counts-only-when-asked.patch b/debian/patches/wsh/0237-hw-audio-cs4231a-exact-dma-counts-only-when-asked.patch
+new file mode 100644
+index 0000000..2b343ec
+--- /dev/null
++++ b/debian/patches/wsh/0237-hw-audio-cs4231a-exact-dma-counts-only-when-asked.patch
+@@ -0,0 +1,61 @@
++From: Natalia Portillo <claunia@claunia.com>
++Subject: [PATCH] hw/audio/cs4231a: exact dma counts only when asked
++
++The base count read as samples less one, and one-shot DMA that stops at
++terminal count, changed the codec on the 40p too. They now take the
++exact-dma property, off by default, so the count and the DMA wrap are
++as before.
++
++Origin: https://github.com/tenox7/lemu/commit/6a27ae8d0030e18388fda321c5fc8363b9f1f9d0
++---
++ hw/audio/cs4231a.c | 16 ++++++++++++----
++ 1 file changed, 12 insertions(+), 4 deletions(-)
++
++diff --git a/hw/audio/cs4231a.c b/hw/audio/cs4231a.c
++index 494127f..413ae35 100644
++--- a/hw/audio/cs4231a.c
+++++ b/hw/audio/cs4231a.c
++@@ -74,6 +74,12 @@ struct CSState {
++     qemu_irq pic;
++     uint32_t regs[CS_REGS];
++     uint8_t dregs[CS_DREGS];
+++    /*
+++     * The base count holds the number of samples less one, and one-shot
+++     * DMA stops at terminal count, as the datasheet has it. Off by default;
+++     * the BeBox turns it on.
+++     */
+++    bool exact_dma;
++     uint32_t irq;
++     uint32_t dma;
++     uint32_t port;
++@@ -574,17 +580,18 @@ static int cs_dma_read (void *opaque, int nchan, int dma_pos, int dma_len)
++ {
++     CSState *s = opaque;
++     IsaDmaClass *k = ISADMA_GET_CLASS(s->isa_dma);
++-    bool autoinit = k->has_autoinitialization(s->isa_dma, nchan);
+++    bool autoinit = !s->exact_dma ||
+++                    k->has_autoinitialization(s->isa_dma, nchan);
++     int copy, written;
++     int till = -1;
++ 
++     copy = s->voice ? (s->audio_free >> (s->tab != NULL)) : dma_len;
++ 
++     if (s->dregs[Pin_Control] & IEN) {
++-        /* the base count holds the number of samples less one */
+++        /* with exact-dma, the base count holds the samples less one */
++         till = ((s->dregs[Playback_Lower_Base_Count]
++-                 | (s->dregs[Playback_Upper_Base_Count] << 8)) + 1)
++-               << s->shift;
+++                 | (s->dregs[Playback_Upper_Base_Count] << 8)) +
+++                s->exact_dma) << s->shift;
++         till -= s->transferred;
++         copy = MIN (till, copy);
++     }
++@@ -713,6 +720,7 @@ static const Property cs4231a_properties[] = {
++     DEFINE_PROP_UINT32 ("iobase",  CSState, port, 0x534),
++     DEFINE_PROP_UINT32 ("irq",     CSState, irq,  9),
++     DEFINE_PROP_UINT32 ("dma",     CSState, dma,  3),
+++    DEFINE_PROP_BOOL ("exact-dma", CSState, exact_dma, false),
++ };
++ 
++ static void cs4231a_class_initfn(ObjectClass *klass, const void *data)
 diff --git a/debian/pve-qemu-kvm.lintian-overrides b/debian/pve-qemu-kvm.lintian-overrides
 index 6fb5116..799c744 100644
 --- a/debian/pve-qemu-kvm.lintian-overrides

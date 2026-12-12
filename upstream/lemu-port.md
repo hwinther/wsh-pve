@@ -62,12 +62,15 @@ Last compared on 2026-12-12, by the wsh-pve side: this repository's `main` at `c
 that touch no patch here) and `feat/ss600mp-fixes` at `a9433dff82`. The same day LEMU's sparc work
 of 2026-12-11 on that `master` was taken in: `wsh/0218`-`0222` (`0218` an IDE property of
 2026-12-01 that `0219` needs) and OpenBIOS 0043-0047 (*LEMU origin*
-rows below). The rows were matched by
-subject and then compared by content. Every patch here has a row. The pve-qemu series uses
-`wsh/0001`-`0073`, `0110`-`0115`, `0120`-`0161` and `0170`-`0222`; the numbers in between are not
+rows below). On 2026-12-12 also LEMU's x86 fixes for the APIC, the PS/2 mouse, the Cirrus and the
+`cs4231a` were taken in, from `master` at `bdada69621`: `wsh/0223`-`0237`, in their own table
+under "x86" below. The rows were matched by
+subject and then compared by content. Every patch here has a row (the x86 ones taken from LEMU in
+their own table). The pve-qemu series uses
+`wsh/0001`-`0073`, `0110`-`0115`, `0120`-`0161` and `0170`-`0237`; the numbers in between are not
 used (`wsh/0073` comes before `wsh/0059` in `debian/patches/series`). The code is the same as on
 LEMU's `master` for every patch in LEMU but the deliberate differences in their rows, and the same
-as on `feat/ss600mp-fixes` for the SS-600MP series and OpenBIOS 0028. `wsh/0073` and `0218`-`0222` are LEMU's own
+as on `feat/ss600mp-fixes` for the SS-600MP series and OpenBIOS 0028. `wsh/0073`, `0218`-`0222` and `0223`-`0237` are LEMU's own
 code. Not in LEMU: `wsh/0051`-`0052`, `0196`-`0199` and `0215`-`0217` (the last three pairs
 planned, above). `wsh/0130`-`0132` are for PVE only. OpenBIOS 0012, a draft that did not work, is
 gone; 0030 took its place.
@@ -330,6 +333,47 @@ This page is about sending our patches *to LEMU*. What may go to QEMU is decided
 | openbios/0046-sparc64-run-the-fcode-in-a-display-cards-expansion-rom.patch | LEMU origin | machines/openbios/patches/0046-sparc64-run-the-fcode-in-a-display-cards-expansion-rom.patch, "machines/openbios: run the fcode in a display card's rom on sparc64" | [`b371a483fa`](https://github.com/tenox7/lemu/commit/b371a483fa) | master | pair only: byte-identical |
 | openbios/0047-sparc64-a-sun-keyboard-and-mouse-on-two-su-ports-of-the-ebus.patch | LEMU origin | machines/openbios/patches/0047-sparc64-a-sun-keyboard-and-mouse-on-two-su-ports-of-the-ebus.patch, "machines/openbios: a sun keyboard and mouse on two su ports of the ebus" | [`7d83dbbd17`](https://github.com/tenox7/lemu/commit/7d83dbbd17) | master | pair only: byte-identical; goes with `wsh/0222` |
 | openbios/m64/m64.fth (`QEMU,m64B.bin`) | LEMU origin | machines/sun4u/m64/m64.fth, "machines/sun4u: fcode for the ati rage pro" | [`cfe1ff6fa7`](https://github.com/tenox7/lemu/commit/cfe1ff6fa7) | master | pair only: `m64.fth` and `LICENSE` byte-identical; `openbios/Dockerfile` tokenizes it in place of LEMU's prebuilt `pc-bios/QEMU,m64B.bin` (the same `toke`) |
+
+## x86
+
+LEMU's x86 fixes that wsh-pve carries, taken on 2026-12-12 from `master` at `bdada69621` (*LEMU
+origin*, branch `master`, no pull request). Each patch keeps its author and has an `Origin:` line;
+all are by Antoni Sawicki but where the status names another author. The code is LEMU's but where
+the status says otherwise; the patches apply to 11.1.3 after `wsh/0222` without fuzz. The x86
+patch of our own, `wsh/0051`-`0052`, is in the table above.
+
+| wsh patch | class | LEMU commit subject | hash | branch | status |
+|---|---|---|---|---|---|
+| wsh/0223-hw-intc-apic-show-the-APIC-in-CPUID-again-after-a-re | LEMU origin | hw/intc/apic: show the APIC in CPUID again after a reset | [`8f92b13165`](https://github.com/tenox7/lemu/commit/8f92b13165) | master | pair only; with its qtest `apic-reset-test` |
+| wsh/0224-hw-input-ps2-don-t-lose-mouse-clicks-when-the-queue- | LEMU origin | hw/input/ps2: don't lose mouse clicks when the queue is full | [`b96ff85d8c`](https://github.com/tenox7/lemu/commit/b96ff85d8c) | master | pair only |
+| wsh/0225-hw-input-ps2-update-the-mouse-state-before-raising-t | LEMU origin | hw/input/ps2: update the mouse state before raising the interrupt | [`09a0846bcd`](https://github.com/tenox7/lemu/commit/09a0846bcd) | master | pair only; the follow-up of `0224` |
+| wsh/0226-hw-input-ps2-end-mouse-wrap-mode-on-reset | LEMU origin | hw/input/ps2: end mouse wrap mode on reset | [`04ceff3974`](https://github.com/tenox7/lemu/commit/04ceff3974) | master | pair only |
+| wsh/0227-hw-display-vga-add-a-native_mode-hook | LEMU origin | hw/display/vga: add a partial-init quirk and a native_mode hook | [`b819438e2b`](https://github.com/tenox7/lemu/commit/b819438e2b) | master | pair only: by Ørjan Malde; only the `native_mode` hook, for `0228` (without `partial-init` and the s3-trio64 hunk); new subject |
+| wsh/0228-hw-display-cirrus-draw-packed-pixels-whenever-sr7-se | LEMU origin | hw/display/cirrus: draw packed pixels whenever sr7 selects them | [`032b86c65e`](https://github.com/tenox7/lemu/commit/032b86c65e) | master | pair only |
+| wsh/0229-hw-display-cirrus-redraw-the-hardware-cursor-when-it | LEMU origin | hw/display/cirrus: redraw the hardware cursor when its image changes | [`1269c5b74b`](https://github.com/tenox7/lemu/commit/1269c5b74b) | master | pair only |
+| wsh/0230-hw-display-cirrus-count-dword-aligned-color-expansio | LEMU origin | hw/display/cirrus: count dword-aligned color expansion lines in bytes | [`3bccaca70b`](https://github.com/tenox7/lemu/commit/3bccaca70b) | master | pair only |
+| wsh/0231-hw-display-cirrus-double-the-height-when-cr17-counts | LEMU origin | hw/display/cirrus: double the height when cr17 counts lines in pairs | [`6029ad9585`](https://github.com/tenox7/lemu/commit/6029ad9585) | master | pair only |
+| wsh/0232-hw-display-cirrus_vga-color-expansion-ignores-the-so | LEMU origin | hw/display/cirrus_vga: color expansion ignores the source pitch | [`a2eb37709d`](https://github.com/tenox7/lemu/commit/a2eb37709d) | master | pair only: by Natalia Portillo; behind `colorexpand-packed` (off) from `0233` |
+| wsh/0233-hw-display-cirrus_vga-the-bebox-s-blit-check-only-wh | LEMU origin | hw/display/cirrus_vga: the bebox's blit check and pitch only when asked | [`13d294b08d`](https://github.com/tenox7/lemu/commit/13d294b08d) | master | pair only: by Natalia Portillo; only `colorexpand-packed`, default off as in LEMU; `gd5434-pitch32` left out with `3bce207da3` (below); the property follows `blitter` (11.1.3 has no `partial-init` or `bar0-mb`); new subject |
+| wsh/0234-hw-display-cirrus-show-clock-x2-8-bpp-modes-and-thei | LEMU origin | hw/display/cirrus: show clock x2 8 bpp modes and their cursor | [`7a9277069e`](https://github.com/tenox7/lemu/commit/7a9277069e) | master | pair only: without the `cirrus_cursor_state()` hunk (LEMU's cursor report, not in 11.1.3, as for `0221`) and the `machines/rm200` notes |
+| wsh/0235-hw-display-cirrus-count-line-compare-per-field-in-in | LEMU origin | hw/display/cirrus: count line compare per field in interlaced modes | [`54f27990d4`](https://github.com/tenox7/lemu/commit/54f27990d4) | master | pair only |
+| wsh/0236-hw-audio-cs4231a-base-count-is-samples-less-one-one- | LEMU origin | hw/audio/cs4231a: base count is samples less one, one-shot dma stops | [`1d8873f2b3`](https://github.com/tenox7/lemu/commit/1d8873f2b3) | master | pair only: by Natalia Portillo; behind `exact-dma` (off) from `0237` |
+| wsh/0237-hw-audio-cs4231a-exact-dma-counts-only-when-asked | LEMU origin | hw/audio/cs4231a: exact dma counts only when asked | [`6a27ae8d00`](https://github.com/tenox7/lemu/commit/6a27ae8d00) | master | pair only: by Natalia Portillo; `exact-dma`, default off as in LEMU |
+
+Looked at and not taken:
+
+- [`16020a652e`](https://github.com/tenox7/lemu/commit/16020a652e) (a command byte ends the wait after F8): QEMU 11.1.3 has no wait after F8. It
+  answers F8 with a resend like any unknown command; the F8 handling came to LEMU with its Alpha
+  Jensen machine ([`565bd957d5`](https://github.com/tenox7/lemu/commit/565bd957d5)) and the set 3 key type commands ([`52791f0c59`](https://github.com/tenox7/lemu/commit/52791f0c59)), which
+  wsh-pve doesn't carry. Nothing to fix without them.
+- [`3bce207da3`](https://github.com/tenox7/lemu/commit/3bce207da3) (the GD5434 counts the 32 bpp pitch twice) and the `gd5434-pitch32` half of
+  [`13d294b08d`](https://github.com/tenox7/lemu/commit/13d294b08d): it acts only on chips before the GD5436. QEMU 11.1.3's `cirrus-vga` is a
+  GD5446 and the property sits on it only; the GD5434 is LEMU's ([`1692dbcf1e`](https://github.com/tenox7/lemu/commit/1692dbcf1e), for its RM200).
+- The `partial-init` property of [`b819438e2b`](https://github.com/tenox7/lemu/commit/b819438e2b) (VGA and `cirrus-vga` started as a video BIOS
+  leaves them, for ARC and the NT HAL without a BIOS): not needed for `0228`, off by default in
+  LEMU, and for firmware PVE's guests don't have.
+- [`6a8b5a83de`](https://github.com/tenox7/lemu/commit/6a8b5a83de), Natalia Portillo's copyright lines in the files the BeBox work changed (it
+  also touches files this repository doesn't change).
 
 ## In LEMU, not in wsh-pve
 

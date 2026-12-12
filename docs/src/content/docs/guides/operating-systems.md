@@ -58,6 +58,18 @@ programs.
 
 Windows releases from 1.x onward are supported on x86_64. For Windows 9x, the VBE-enhanced display drivers and the experimental 3DFX/Mesa passthrough (see [Display](/reference/display/)) enable accelerated graphics.
 
+pve-qemu patches `wsh/0223`-`0226` (not in a published package yet), taken from
+[LEMU](https://github.com/tenox7/lemu):
+
+- **Windows NT 4.0 hangs in its boot menu after a reboot** (standard PC HAL, TCG): the HAL turns the
+  local APIC off, which also hides it in CPUID, and a reset left it hidden; SeaBIOS then left LINT0
+  masked, so the countdown stopped and keys did nothing. `wsh/0223` shows the APIC in CPUID again
+  after a reset (qtest `apic-reset-test`). Under KVM this didn't happen and nothing changes: the
+  in-kernel APIC keeps the CPUID bit itself.
+- **PS/2 mouse**: a click while the 16-byte queue was full was merged into the next event, so it was
+  lost or its release stuck until the mouse moved (`wsh/0224`-`0225`), and a reset command left the
+  mouse in wrap mode, echoing every byte (`wsh/0226`).
+
 ## Graphical and audio forwarding
 
 Several of these guests rely on legacy display and audio devices that cannot be used with SPICE. The extensions can forward GTK/SDL output and ALSA/PulseAudio/PipeWire audio to the host instead — see the [Audio device](/reference/audiodev/) and [Display](/reference/display/) references for configuration details.
