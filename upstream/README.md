@@ -51,7 +51,10 @@ is a separate matter and not covered by this rule.
 
 Each carried patch keeps its author in its `From:` line, and LEMU's have an `Origin:` line with the
 commit. Details of each fix are in [`submodules/SPARC.md`](../submodules/SPARC.md); the x86 VGA fix
-(0051) is in the [DOS guide](../docs/src/content/docs/guides/dos.md) ("Known issues") and its write-up.
+(0051) is in the [DOS guide](../docs/src/content/docs/guides/dos.md) ("Known issues") and its write-up;
+the x86 patches from LEMU (0223-0237) are in [lemu-port.md](lemu-port.md) ("x86") and the
+[display](../docs/src/content/docs/reference/display.md) and
+[audio](../docs/src/content/docs/reference/audiodev.md) references.
 
 ## QEMU (`debian/patches/wsh/` in pve-qemu-kvm)
 
@@ -139,10 +142,22 @@ commit. Details of each fix are in [`submodules/SPARC.md`](../submodules/SPARC.m
 | 0220 | sunhme: the MIF status register's upper half read 0 while the MIF polls a PHY register; Solaris 7 took the link for down and reset the PHY every 40 s | Antoni Sawicki, [LEMU `796f60ae`](https://github.com/tenox7/lemu/commit/796f60ae895af845f6e99decaa131460724c19fd) | LEMU origin: not for QEMU | | |
 | 0221 | sun4u: `-vga ati`, the Ultra 5/10's ATI Rage Pro (its FCode ROM from `openbios/m64`, MIT) | Antoni Sawicki, [LEMU `dd6c7829`](https://github.com/tenox7/lemu/commit/dd6c782992708296ced4c032bd780717ec3e0661) | LEMU origin: not for QEMU | | |
 | 0222 | sun4u: `sun-keyboard=on`, a Sun keyboard and mouse on two ebus 16550s instead of the 8042 (Solaris's console keyboard with `-vga ati`) | Antoni Sawicki, [LEMU `35383146`](https://github.com/tenox7/lemu/commit/35383146f9a01a96cfabb60c11c19a87b24db754) | LEMU origin: not for QEMU | | |
+| 0223 | x86: a guest that turned its local APIC off (IA32_APIC_BASE) also hid it in CPUID, and a reset left it hidden; SeaBIOS then left LINT0 masked and Windows NT 4.0 with the standard HAL hung in its boot menu after every reboot. A reset shows the APIC again when the CPU model has one; qtest `apic-reset-test`. TCG only in effect: with KVM's in-kernel APIC the bit is never cleared in QEMU, so the reset changes nothing | Antoni Sawicki, [LEMU `8f92b131`](https://github.com/tenox7/lemu/commit/8f92b131655cbb944fc628a198b06dd0260b0518) | LEMU origin: not for QEMU | | |
+| 0224, 0225 | x86 PS/2 mouse: with the 16-byte queue full a button change waited for the next event and was merged into it (a lost click, or a release stuck until the mouse moved); a button change may now overfill the queue, held-back motion goes out as the guest reads, and a command to the mouse drops the queued packets so its reply comes first. 0225 takes the motion off before the interrupt (a port that reads at once looped) | Antoni Sawicki, [LEMU `b96ff85d`](https://github.com/tenox7/lemu/commit/b96ff85d8cf7d8db7686c8316ebbded669fd4312), [`09a0846b`](https://github.com/tenox7/lemu/commit/09a0846bcd1b9c2b93c39ec39dc593ca93f270c3) | LEMU origin: not for QEMU | | |
+| 0226 | x86 PS/2 mouse: a reset command left the mouse in wrap mode (DG/UX's mouse check: X got no mouse data) | Antoni Sawicki, [LEMU `04ceff39`](https://github.com/tenox7/lemu/commit/04ceff3974e5d3eb56251c5d5c0dba85257c755a) | LEMU origin: not for QEMU | | |
+| 0227 | VGA: a `native_mode` hook, packed pixels at the card's depth whatever GR05 says (the base of 0228; LEMU's `partial-init` left out) | Ørjan Malde, [LEMU `b819438e`](https://github.com/tenox7/lemu/commit/b819438e2ba3796a9d3dd419bbaee00f47aecf6b) | LEMU origin: not for QEMU | | |
+| 0228 | Cirrus: SR7 bit 0 selects packed pixels, but QEMU followed GR05's shift mode and showed planar garbage (SNI's NT 3.51 driver) | Antoni Sawicki, [LEMU `032b86c6`](https://github.com/tenox7/lemu/commit/032b86c65e210fc5bcb1ca89362c6a1696acd672) | LEMU origin: not for QEMU | | |
+| 0229 | Cirrus: the hardware cursor was redrawn only when it moved or changed size; NT changes its image in place (a stale hourglass) | Antoni Sawicki, [LEMU `1269c5b7`](https://github.com/tenox7/lemu/commit/1269c5b74bc4165e3f8f75e91929781ff85b8b7b) | LEMU origin: not for QEMU | | |
+| 0230 | Cirrus: with dword granularity (GR33 bit 0) a system-to-screen colour expansion used a quarter of each source line (XFree86 3.3.6 text as scattered dots) | Antoni Sawicki, [LEMU `3bccaca7`](https://github.com/tenox7/lemu/commit/3bccaca70b123473a15eb6e3d0d012d0048f8b38) | LEMU origin: not for QEMU | | |
+| 0231 | Cirrus: CR17 bit 2 (the vertical counter counts pairs of lines) ignored; XFree86's 1280x1024 and 1600x1200 showed their top half | Antoni Sawicki, [LEMU `6029ad95`](https://github.com/tenox7/lemu/commit/6029ad95855cb46f65b1a76dcc7a70fa2bca28f7) | LEMU origin: not for QEMU | | |
+| 0232, 0233 | Cirrus: a colour-expanding BLT from video memory with source pitch 0 (drivers leave it at 0) was dropped by the safety check (BeOS); the packed source size is checked instead, only with the `cirrus-vga` property `colorexpand-packed` (off by default, as in LEMU) | Natalia Portillo, [LEMU `a2eb3770`](https://github.com/tenox7/lemu/commit/a2eb37709dc9af24ea5eb1389e5e24826acc4db4), [`13d294b0`](https://github.com/tenox7/lemu/commit/13d294b08dfd12a1ec9df72f6ffb8a1b1bb55461) | LEMU origin: not for QEMU | | |
+| 0234 | Cirrus: clock x2 8 bpp modes (SR7 16 bpp clocking, hidden DAC 0x4a) showed at half width in false colours (XFree86 3.2 at 1280x1024); the cursor position counts as the CRTC does | Antoni Sawicki, [LEMU `7a927706`](https://github.com/tenox7/lemu/commit/7a9277069e71cb9fe14ea00b78fe5350b0de15e1) | LEMU origin: not for QEMU | | |
+| 0235 | Cirrus: in interlaced modes line compare counts the lines of one field; 1600x1200 interlaced wrapped to the top at line 1024 | Antoni Sawicki, [LEMU `54f27990`](https://github.com/tenox7/lemu/commit/54f27990d4bff925a6b575e83819b76ef47134f0) | LEMU origin: not for QEMU | | |
+| 0236, 0237 | x86 `cs4231a`: the playback base count is samples less one, and one-shot DMA stops at terminal count instead of playing the buffer again; only with the property `exact-dma` (off by default, as in LEMU) | Natalia Portillo, [LEMU `1d8873f2`](https://github.com/tenox7/lemu/commit/1d8873f2b32c9a2a536b9c46fecd5a8db52d8e75), [`6a27ae8d`](https://github.com/tenox7/lemu/commit/6a27ae8d0030e18388fda321c5fc8363b9f1f9d0) | LEMU origin: not for QEMU | | |
 
 Counts: may send 94 (0001, 0007, 0011, 0017-0022, 0034-0041, 0045-0058, 0061-0069, 0112-0113,
-0120-0121, 0130-0138, 0143-0161, 0170-0187, 0190-0193); LEMU origin 19 (0002-0006, 0008-0010,
-0012-0013, 0026, 0028-0029, 0073, 0218-0222); built on LEMU 39 (0014-0016, 0023-0025, 0027, 0030-0033, 0042-0044, 0059-0060,
+0120-0121, 0130-0138, 0143-0161, 0170-0187, 0190-0193); LEMU origin 34 (0002-0006, 0008-0010,
+0012-0013, 0026, 0028-0029, 0073, 0218-0237); built on LEMU 39 (0014-0016, 0023-0025, 0027, 0030-0033, 0042-0044, 0059-0060,
 0070-0072, 0110-0111, 0114-0115, 0122-0129, 0139-0142, 0188-0189, 0194-0195).
 
 Not carried, write-up only: the sparc64 TTE page-size bits (32 MB and 256 MB pages), needed for

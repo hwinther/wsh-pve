@@ -1229,6 +1229,29 @@ display type that has it.
   sparc `tcx` and `cg3`, and on other architectures.
 - `retrace=dumb` is QEMU's default and adds nothing to the command line.
 
+## Cirrus fixes from LEMU
+
+pve-qemu patches `wsh/0227`-`0235` (not in a published package yet) bring the `cirrus` card's
+fixes from [LEMU](https://github.com/tenox7/lemu) (list and sources: `upstream/lemu-port.md` in the
+repository, "x86"). On by default, with nothing to set:
+
+- packed pixels whenever SR7 selects them, whatever GR05's shift mode says (`wsh/0227`-`0228`; an
+  8 bpp driver that leaves GR05 at 0 showed planar garbage);
+- the hardware cursor redrawn when its image changes in place (`wsh/0229`; a stale hourglass
+  under NT);
+- system-to-screen colour expansion with dword granularity counts its source lines in bytes
+  (`wsh/0230`; XFree86 3.3.6 text as scattered dots);
+- CR17 bit 2 (the vertical counter counts pairs of lines) doubles the height, and in interlaced modes
+  line compare counts the lines of one field (`wsh/0231`, `wsh/0235`; XFree86's 1280x1024 and
+  1600x1200 showed their top half or wrapped at line 1024);
+- clock x2 8 bpp modes (SR7 16 bpp clocking, hidden DAC 0x4a) show at full width, with the cursor
+  where the guest put it (`wsh/0234`; XFree86 3.2 at 1280x1024).
+
+Off by default: the `cirrus-vga` property `colorexpand-packed` (`wsh/0232`-`0233`) checks a
+colour-expanding BLT from video memory by its packed source size instead of its source pitch, which
+drivers leave at 0 (BeOS fills rectangles that way; QEMU drops such a BLT). qemu-server doesn't set
+it; `args: -global cirrus-vga.colorexpand-packed=on` turns it on.
+
 ## Further reading
 
 - Read [about SPARC platform graphics combinations](https://wiki.qemu.org/Documentation/Platforms/SPARC) in QEMU documentation
