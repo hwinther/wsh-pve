@@ -6,8 +6,9 @@ name: wisp-fb artefacts
 # (7,117 gametics) with -fps before anything is published, so a published pair is known to boot and play.
 #
 # Manual only. With `publish`, the tested files replace the assets of the `wisp-fb` release (a
-# prerelease), which `doom.py --play --from-release` and `wsh-lab wisp-vm --tier fb|--doom` download:
-# kernel-fb-<arch>, fbdoom-<arch>, SHA256SUMS, VERSION and fbdoom-source.tar.gz (the corresponding
+# prerelease), which `doom.py --play --from-release` and `wsh-lab wisp-vm --tier fb|--doom|--games` download:
+# kernel-fb-<arch>, fbdoom-<arch>, wshdemo-<arch> (the 3dfx demo through the software renderer, -check
+# booted the same way), SHA256SUMS, VERSION and fbdoom-source.tar.gz (the corresponding
 # source of the GPL-2.0 fbdoom executables: the pinned upstream archive and the patches). Freedoom's WAD
 # is not published: the consumers fetch it from Freedoom's release by fetch.py's pinned URL and SHA-256.
 # It is a separate release, not part of the wisp-test-kit, so the wisp-test action's download stays small.
@@ -97,6 +98,19 @@ jobs:
             cp e2e/wisp/out/"$arch"/kernel-fb "$dist/kernel-fb-$arch"
             cp "$inputs/fbdoom-$arch" "$dist/fbdoom-$arch"
           done
+          # wshdemo through the software renderer (e2e/3dfx/demo/build-wisp.sh) for the games disk of
+          # `wsh-lab wisp-vm`: built against each kernel's nolibc headers, -check booted on the kernel
+          # it goes with (cg3 on the SS-5)
+          docker run --rm -v "$PWD/e2e:/e2e:ro" -v "$PWD/e2e/wisp:/wisp:ro" -v "$results:/results" "$IMAGE" sh -ec '
+            for arch in x86_64 sparc32 aarch64 sparc64; do
+              sh /e2e/3dfx/demo/build-wisp.sh "$arch" /results
+              display=
+              if [ "$arch" = sparc32 ]; then display="--display cg3"; fi
+              python3 wshdemo.py --arch "$arch" $display --binary "/results/wshdemo-$arch" --output /results
+            done' | tee -a "$results/metrics.txt"
+          for arch in x86_64 sparc32 aarch64 sparc64; do
+            cp "$results/wshdemo-$arch" "$dist/wshdemo-$arch"
+          done
           # The corresponding source of the fbdoom executables (GPL-2.0)
           mkdir -p "$RUNNER_TEMP/source/fbdoom-source"
           cp "$inputs"/fbDOOM-*.tar.gz e2e/wisp/doom/build.sh e2e/wisp/doom/README.md "$RUNNER_TEMP/source/fbdoom-source/"
@@ -105,7 +119,7 @@ jobs:
           release=$(sed -n 's/.*release=\([^ ]*\).*/\1/p' e2e/wisp/out/x86_64/sizes)
           printf 'format=1\nkernel=%s\narches=x86_64 sparc32 sparc64 aarch64\ncommit=%s\ndate=%s\n' \
             "$release" "$GITHUB_SHA" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$dist/VERSION"
-          (cd "$dist" && sha256sum kernel-fb-* fbdoom-* VERSION > SHA256SUMS)
+          (cd "$dist" && sha256sum kernel-fb-* fbdoom-* wshdemo-* VERSION > SHA256SUMS)
           cat "$dist/VERSION" "$dist/SHA256SUMS" | tee -a "$GITHUB_STEP_SUMMARY"
           cat "$results/metrics.txt" >> "$GITHUB_STEP_SUMMARY"
 
@@ -155,8 +169,11 @@ jobs:
             "fbDOOM is GPL-2.0: fbdoom-source.tar.gz is the source of the executables (the pinned upstream" \
             "archive, the patches and the build script). The kernels are Linux (GPL-2.0), built from Debian's" \
             "linux-source package with the configuration fragments in \`e2e/wisp/config\` at that commit." \
+            "wshdemo-<arch> (GPL-3.0) is the 3dfx demo through the software renderer, built from \`e2e/3dfx/demo\`" \
+            "and \`e2e/3dfx/soft\` at that commit by \`e2e/3dfx/demo/build-wisp.sh\` and checked with \`-check\`;" \
+            "\`wsh-lab wisp-vm\` puts it on the games disk." \
             "" '```' "$(cat wisp-fb/VERSION)" "" "$(cat wisp-fb/SHA256SUMS)" '```' > release-notes.md
-          files=(wisp-fb/kernel-fb-* wisp-fb/fbdoom-* wisp-fb/VERSION wisp-fb/SHA256SUMS)
+          files=(wisp-fb/kernel-fb-* wisp-fb/fbdoom-* wisp-fb/wshdemo-* wisp-fb/VERSION wisp-fb/SHA256SUMS)
           if gh release view wisp-fb -R "$REPO" >/dev/null 2>&1; then
             gh release edit wisp-fb -R "$REPO" --notes-file release-notes.md
             gh release upload wisp-fb -R "$REPO" --clobber "${files[@]}"

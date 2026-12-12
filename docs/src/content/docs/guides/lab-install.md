@@ -973,9 +973,9 @@ later, edit the same files (`/etc/hostname.le0`, `hostname.hme0` on Solaris 10, 
 ## wisp in a VM (wisp-vm)
 
 `wsh-lab wisp-vm` creates a VM with wisp, the project's tiny Linux test system
-([wisp guide](../wisp/)), or with Freedoom in fbDOOM, from the project's published files. Nothing is
-installed into the VM: it boots a kernel with `-kernel` in the VM's `args` (root only, so run it as
-root on the node) and, for DOOM, a read-only squashfs data disk.
+([wisp guide](../wisp/)), or with its games disk (Freedoom in fbDOOM, wshdemo), from the project's
+published files. Nothing is installed into the VM: it boots a kernel with `-kernel` in the VM's `args`
+(root only, so run it as root on the node) and, for the games, a read-only squashfs data disk.
 
 ```sh
 wsh-lab wisp-vm x86_64 --vmid 900 --start           # the wisp shell on the serial console
@@ -984,10 +984,12 @@ wsh-lab wisp-vm sparc32 --vmid 902 --doom --start   # Freedoom: Console in the w
 wsh-lab wisp-vm aarch64 --doom --fps                # the next free VMID, the FPS overlay on
 wsh-lab wisp-vm x86_64 --doom --game freedoom2 --sound --start          # Phase 2 with sound effects
 wsh-lab wisp-vm x86_64 --doom --sound --display dbus --dbus-display-uids 100000   # for Wolf/Moonlight
+wsh-lab wisp-vm sparc32 --games --start             # the games disk, starting at the shell
+wsh-lab wisp-vm x86_64 --play wshdemo-sound --sound --start             # wshdemo with its music
 wsh-lab wisp-vm stop --vmid 902                     # also start, destroy
 ```
 
-| Architecture | Profile | DOOM display and keyboard | Data disk | `--sound` |
+| Architecture | Profile | Games display and keyboard | Data disk | `--sound` |
 | --- | --- | --- | --- | --- |
 | `x86_64` | pc, 256 MB, KVM when the node has it | `vga: std`, the PS/2 keyboard | `ide0` | `AC97` |
 | `sparc32` | SS-5, OpenBIOS, 128 MB | `vga: cg3` (`--display tcx`), the Sun keyboard | `scsi0` | `cs4231` (pve-qemu-kvm 11.1.3-4+wsh12 or later) |
@@ -999,7 +1001,7 @@ On sun4u, Linux can use the machine's PS/2 keyboard and mouse only when OpenBIOS
 `-prom-env 'ps2-mouse?=true'` into the VM's `args`, next to `-kernel`. The option needs
 pve-qemu-kvm 11.1.3-4+wsh15 or later: `wisp-vm` looks for it in the node's
 `/usr/share/kvm/openbios-sparc64` and, with older firmware, gives the VM a virtio keyboard instead
-and says so. It sets the option only for its own framebuffer and DOOM VMs. OpenBIOS leaves it off
+and says so. It sets the option only for its own framebuffer and games VMs. OpenBIOS leaves it off
 by default because Debian 7's Linux 3.2 panics with it, so don't copy the line into other sun4u VMs.
 
 - **Shell** (the default): the tier-1 kernel from the `wisp-test-kit` release, `vga: serial0`, so the
@@ -1007,15 +1009,26 @@ by default because Debian 7's Linux 3.2 panics with it, so don't copy the line i
   commands, `poweroff` stops the VM.
 - **`--tier fb`**: `kernel-fb` from the `wisp-fb` release with the framebuffer on the noVNC Console;
   the shell is on serial (`fbtest`, `mandel fb` and `keytest` draw on and read from the Console).
-- **`--doom`**: `kernel-fb` and fbdoom from `wisp-fb`, `freedoom1.wad` and `freedoom2.wad` from
-  Freedoom's 0.13.0 release, and the games disk of `e2e/wisp/games.py` for the VM's architecture
-  (`fbdoom-<arch>`, both WADs, a play, sound and timedemo response file per game, Freedoom's licence
-  and a `README.txt`), imported to `--storage` (`local`) as the VM's first disk. It needs
-  `mksquashfs`: `apt install squashfs-tools`. `--game` picks the game on the kernel command line:
-  `freedoom1` (Phase 1, the default) or `freedoom2` (Phase 2). The game starts at the title screen:
-  Console, then the keyboard (arrows, Ctrl to fire, space to open). `` ` `` toggles the FPS overlay
-  (`--fps` starts with it on), Backspace quits and the VM powers off.
-- **`--sound`** (with `--tier fb` or `--doom`): the machine's sound device as `audio0` (`AC97` on pc
+- **`--doom`**: `kernel-fb`, fbdoom and wshdemo from `wisp-fb`, `freedoom1.wad` and `freedoom2.wad`
+  from Freedoom's 0.13.0 release, and the games disk for the VM's architecture, laid out by
+  `gamesdisk.py` as `e2e/wisp/games.py` builds it (`fbdoom-<arch>`, both WADs, a play, sound and
+  timedemo response file per game, `wshdemo-<arch>`, Freedoom's licence, the shell's manifest
+  `games.txt` and a `README.txt`), imported to `--storage` (`local`) as the VM's first disk. It needs
+  `mksquashfs`: `apt install squashfs-tools`. A `wisp-fb` release from before wshdemo has no
+  `wshdemo-<arch>`: the disk is made without it, and `wisp-vm` says so. `--game` picks the game on
+  the kernel command line: `freedoom1` (Phase 1, the default) or `freedoom2` (Phase 2). The game
+  starts at the title screen: Console, then the keyboard (arrows, Ctrl to fire, space to open).
+  `` ` `` toggles the FPS overlay (`--fps` starts with it on). Backspace quits, and wisp's shell
+  comes up on the Console (and on serial): `games` lists what is on the disk, `play <name>` starts
+  one (`play freedoom2`, `play wshdemo`) and brings the shell back when it ends, `poweroff` stops
+  the VM.
+- **`--games`**: the same disk, starting at that shell instead of a game.
+- **`--play NAME`**: the same disk, starting the entry `NAME` of `games.txt` instead of DOOM:
+  `wshdemo` (the 3dfx demo's cube, tunnel and plasma through wisp's software renderer, no music;
+  Space for the next part, Esc quits), `wshdemo-sound` (with its music, needs `--sound`),
+  `wshdemo-check` (draws and checks each part, then ends), or one of fbDOOM's (`freedoom2-demo`, the
+  timedemo). The shell follows when it ends.
+- **`--sound`** (with `--tier fb`, `--doom`, `--games` or `--play`): the machine's sound device as `audio0` (`AC97` on pc
   and virt, the SS-5's built-in `cs4231`; qemu-server allows no `audio0` on sun4u, so sparc64 refuses
   it), and fbDOOM starts with the game's sound response file: `-nomusic` instead of `-nosound`, the
   sound effects through OSS (`/dev/dsp`), no music. The noVNC console carries no sound, and
@@ -1023,7 +1036,7 @@ by default because Debian 7's Linux 3.2 panics with it, so don't copy the line i
   -spice`), so the driver is `none` unless the VM has the D-Bus display (then `dbus`);
   `--audio-driver` picks another one: `wav` records to `/var/run/qemu-server/<vmid>-audio0.wav`, `pa`,
   `pipewire` or `alsa` play on the node. In the shell (`--tier fb`), `soundtest` plays a tone.
-- **`--display dbus`** (with `--tier fb` or `--doom`; `--display tcx,dbus` on the SS-5 with the TCX):
+- **`--display dbus`** (with a framebuffer: `--tier fb`, `--doom`, `--games`, `--play`; `--display tcx,dbus` on the SS-5 with the TCX):
   QEMU's D-Bus display next to the VNC console, `vga: <model>,display=dbus`, for a streaming server on
   the node such as Wolf (Moonlight) or qemu-rdp, with the sound on the same bus (`audio0:
   ...,driver=dbus`) when `--sound` is given. `--dbus-display-uids UIDS` (comma separated) sets the VM's

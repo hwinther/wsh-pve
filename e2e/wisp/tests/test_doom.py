@@ -1,3 +1,5 @@
+import asyncio
+import io
 from pathlib import Path
 import re
 import shutil
@@ -6,12 +8,13 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 import wave
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from doom import (GAMES, PROMPT_COLOURS, RESPONSE, build_disk, check_console, check_effects, check_frame,
-                  check_overlay, choose_game, demo_tics, games_payload, parse_sums, payload_args, play_command,
-                  prompt, response, status_bar_differs)
+from doom import (GAMES, PROMPT_COLOURS, RESPONSE, WSHDEMO_CHECK, WSHDEMO_LAYOUT, Console, build_disk,
+                  check_console, check_effects, check_frame, check_overlay, choose_game, demo_tics, games_payload,
+                  parse_sums, payload_args, play_command, prompt, response, status_bar_differs, wshdemo_lines)
 import framebuffer
 
 
@@ -329,3 +332,53 @@ class Shell(unittest.TestCase):
                 pixels[n * 3:n * 3 + 3] = bytes(PROMPT_COLOURS[name])
         with self.assertRaisesRegex(ValueError, "still on the framebuffer"):
             check_console(frame(330, 210, 1, prompt_over))
+
+
+class PlayWshdemo(unittest.TestCase):
+    """doom.py --shell --wshdemo: play wshdemo-check's lines and the frame it holds on the screen."""
+
+    # as on the pc: the layout comes with the first frame shown, after the first part's check
+    LINES = (b"WSHDEMO: START api=soft res=8x6 mode=check hold\r\n"
+             b"WSHDEMO: CHECK part=cube PASS 6 probes\r\n"
+             b"WSHDEMO: INFO fb 64x48 32 bpp, line 256 bytes, frame 8x6 at 4x (32x24)\r\n"
+             b"WSHDEMO: CHECK part=tunnel PASS 6 probes\r\n"
+             b"WSHDEMO: CHECK part=plasma %s 6 probes\r\nWSHDEMO: FRAME\r\n")
+
+    def run_lines(self, lines, colours=48):
+        async def go():
+            reader = asyncio.StreamReader()
+            reader.feed_data(lines)
+            reader.feed_eof()
+            console = Console(type("Proc", (), {"stdout": reader})(), io.BytesIO())
+
+            async def screendump():
+                # the 8x6 frame at 4x, centred on 64x48: frame pixel n has colour n % colours
+                pixels = bytearray(64 * 48 * 3)
+                for y in range(24):
+                    for x in range(32):
+                        at = ((12 + y) * 64 + 16 + x) * 3
+                        pixels[at:at + 3] = bytes(((x // 4 + y // 4 * 8) % colours * 5, 7, 9))
+                return b"P6\n64 48\n255\n" + bytes(pixels)
+            with mock.patch.object(asyncio, "sleep", mock.AsyncMock()):
+                return await wshdemo_lines(console, screendump, 0)
+        return asyncio.run(go())
+
+    def test_pass(self):
+        lines = self.LINES % b"PASS"
+        checks, colours, end = self.run_lines(lines)
+        self.assertEqual(checks, {"cube": "PASS", "tunnel": "PASS", "plasma": "PASS"})
+        self.assertEqual((colours, end), (48, len(lines)))
+
+    def test_fail_and_blank(self):
+        checks, _, _ = self.run_lines(self.LINES % b"FAIL")
+        self.assertEqual(checks["plasma"], "FAIL")
+        with self.assertRaisesRegex(ValueError, "only 4 colours"):
+            self.run_lines(self.LINES % b"PASS", colours=4)
+
+    def test_patterns_as_wshdemo_py(self):
+        import wshdemo
+        line = (b"WSHDEMO: INFO fb 1024x768 8 bpp, line 1024 bytes, frame 320x240 at 3x (960x720), "
+                b"6x7x6 cube, ordered dither")
+        self.assertEqual(WSHDEMO_LAYOUT.search(line).groups(), wshdemo.LAYOUT.search(line).groups()[3:])
+        line = b"WSHDEMO: CHECK part=cube PASS 6 probes"
+        self.assertEqual(WSHDEMO_CHECK.search(line).groups(), wshdemo.CHECK.search(line).groups())

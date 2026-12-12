@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Boot a Freedoom DEMO1 (Phase 1 or Phase 2) and check its fixed length and framebuffer output, or
 play it (--play). With a games disk and --shell, the timedemo hands over to PID 1's shell
-(wisp_after=shell), which then plays it again (play) and shows its prompt on the framebuffer."""
+(wisp_after=shell), which then plays it again (play), with --wshdemo also wshdemo's -check, and shows
+its prompt on the framebuffer."""
 
 import argparse
 import asyncio
@@ -341,10 +342,36 @@ async def timedemo_lines(console, monitor_dump, start, gametics, prefix=b""):
     return tics, real, fps, scale, end.end()
 
 
-async def shell_check(proc, arch, game, monitor, dest, stem, log):
+# wshdemo's lines (e2e/wisp/wshdemo.py has the same patterns)
+WSHDEMO_LAYOUT = re.compile(rb"WSHDEMO: INFO fb \d+x\d+ (?:8|16|32) bpp, line \d+ bytes, frame (\d+)x(\d+) at (\d+)x")
+WSHDEMO_CHECK = re.compile(rb"WSHDEMO: CHECK part=(\w+) (PASS|FAIL)")
+WSHDEMO_PARTS = 3  # cube, tunnel, plasma
+
+
+async def wshdemo_lines(console, screendump, start):
+    """wshdemo -check -hold 3 from start on: the three parts' checks, and the frame it holds on the screen
+    (every frame pixel filling its block, 16 colours or more). Returns ({part: verdict}, colours, offset)."""
+    import wshdemo  # it imports this module
+    # the layout comes with the first frame shown, which can be after the first part's check
+    layout = await console.wait(WSHDEMO_LAYOUT, start, timeout=300)
+    width, height, scale = map(int, layout.groups())
+    checks, at = {}, start
+    for _ in range(WSHDEMO_PARTS):
+        match = await console.wait(WSHDEMO_CHECK, at, timeout=300)
+        checks[match[1].decode()] = match[2].decode()
+        at = match.end()
+    frame = await console.wait(rb"WSHDEMO: FRAME\r?\n", at, timeout=60)
+    # DRM's fbdev emulation copies to the scanout from a deferred worker (wshdemo.py's check_boot)
+    await asyncio.sleep(1)
+    colours = wshdemo.check_frame(wshdemo.frame_pixels(await screendump(), width, height, scale))
+    return checks, colours, frame.end()
+
+
+async def shell_check(proc, arch, game, monitor, dest, stem, log, with_wshdemo=False):
     """wisp=run with wisp_after=shell: the timedemo, then the shell on serial (info); games and play
-    of the same timedemo from the prompt and back to it; the shell on the framebuffer console in a
-    screendump, `clear` typed there with the machine's keyboard; poweroff."""
+    of the same timedemo from the prompt and back to it; with with_wshdemo, play wshdemo-check too; the
+    shell on the framebuffer console in a screendump, `clear` typed there with the machine's keyboard;
+    poweroff."""
     console = Console(proc, log)
     gametics = GAMES[game].gametics
     reader, writer = None, None
@@ -392,8 +419,9 @@ async def shell_check(proc, arch, game, monitor, dest, stem, log):
         # (b) games and play at the prompt
         answer, _ = await console.command(arch, "games")
         name = f"{game}-demo"
-        if not re.search(rb"^  " + re.escape(name.encode()) + rb" +\S", answer, re.M):
-            raise ValueError(f"games doesn't list {name}: {answer!r}")
+        for listed in [name] + (["wshdemo-check"] if with_wshdemo else []):
+            if not re.search(rb"^  " + re.escape(listed.encode()) + rb" +\S", answer, re.M):
+                raise ValueError(f"games doesn't list {listed}: {answer!r}")
         start = len(console.data)
         proc.stdin.write(f"play {name}\n".encode())
         await proc.stdin.drain()
@@ -405,6 +433,18 @@ async def shell_check(proc, arch, game, monitor, dest, stem, log):
         answer, _ = await console.command(arch, "info")
         if b"  pid       1" not in answer:
             raise ValueError(f"info after play: {answer!r}")
+        if with_wshdemo:
+            start = len(console.data)
+            proc.stdin.write(b"play wshdemo-check\n")
+            await proc.stdin.drain()
+            checks, colours, at = await wshdemo_lines(console, lambda: screendump("wshdemo"), start)
+            end = await console.wait(rb"^  WISP-RUN v=1 exit=(-?\d+) signal=(\d+) ms=\d+\r?\n", at, timeout=60)
+            await console.wait(prompt(arch), end.end(), timeout=60)
+            verdicts = " ".join(f"{part} {verdict}" for part, verdict in checks.items())
+            if set(checks.values()) != {"PASS"} or end[1] != b"0" or end[2] != b"0":
+                raise ValueError(f"play wshdemo-check: {verdicts}, exit {end[1].decode()}, signal {end[2].decode()}")
+            print(f"{stem}: play wshdemo-check {verdicts}, {colours} colours on the screen, back at the prompt",
+                  flush=True)
         # (c) the shell on the framebuffer console, and the machine's keyboard there
         # one prompt: the VT shell, stopped and continued around the game, didn't take that for input
         rows = await screen("shell", lambda data: check_console(data, one_prompt=True))
@@ -429,7 +469,7 @@ async def shell_check(proc, arch, game, monitor, dest, stem, log):
     return tics, real, fps, tics2, real2, fps2
 
 
-async def shell_boot(arch, display, disk, dest, timeout, kernel=None, game="freedoom1"):
+async def shell_boot(arch, display, disk, dest, timeout, kernel=None, game="freedoom1", with_wshdemo=False):
     machine = run.ARCHES[arch][1][1]
     name = "" if game == "freedoom1" else f"-{game}"
     stem = f"{machine}-{display}{name}-shell"
@@ -447,7 +487,7 @@ async def shell_boot(arch, display, disk, dest, timeout, kernel=None, game="free
         proc = await asyncio.create_subprocess_exec(*cmd, stdin=subprocess.PIPE,
                                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         try:
-            await asyncio.wait_for(shell_check(proc, arch, game, monitor, dest, stem, log), timeout)
+            await asyncio.wait_for(shell_check(proc, arch, game, monitor, dest, stem, log, with_wshdemo), timeout)
         finally:
             # the console reader still owns stdout: only end QEMU here
             if proc.returncode is None:
@@ -832,6 +872,8 @@ def main():
     parser.add_argument("--shell", action="store_true",
                         help="with --disk: the timedemo with wisp_after=shell, then games and play of it at the "
                              "shell's prompt, the prompt on the framebuffer console and clear typed there")
+    parser.add_argument("--wshdemo", action="store_true",
+                        help="with --shell: also play wshdemo-check at the prompt (a games disk with wshdemo-<arch>)")
     args = parser.parse_args()
     displays = framebuffer.DISPLAYS[args.arch]
     if args.display and args.display not in displays:
@@ -849,8 +891,10 @@ def main():
         args.output.mkdir(parents=True, exist_ok=True)
         for display in [args.display] if args.display else displays:
             asyncio.run(shell_boot(args.arch, display, args.disk, args.output.resolve(), args.timeout,
-                                   args.kernel, args.game))
+                                   args.kernel, args.game, args.wshdemo))
         return None
+    if args.wshdemo:
+        parser.error("--wshdemo goes with --shell")
     if args.play:
         if args.scale is None:
             args.scale = 0
