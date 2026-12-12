@@ -234,7 +234,8 @@ restore-sparc:
 
 # openbios-sparc32, the cg3 FCode ROM (QEMU,cgthree.bin) and openbios-sparc64 with our patches
 # (openbios/), each installed over QEMU's image by debian/rules. openbios-sparc64 is an extra of its
-# own: the Dockerfile builds it in a step that may fail without taking the sparc32 files with it.
+# own: the Dockerfile builds it in a step that may fail without taking the sparc32 files with it. So is
+# QEMU,m64B.bin, the Rage Pro's FCode ROM (openbios/m64), for -vga ati on sun4u.
 .PHONY: openbios-sparc32
 openbios-sparc32:
 	$(Q)$(ECHO) "INFO: Building openbios-sparc32, QEMU,cgthree.bin and openbios-sparc64"; \
@@ -247,6 +248,9 @@ openbios-sparc32:
 	fi; \
 	if [ ! -s build/openbios/openbios-sparc64 ]; then \
 		warn_extra_missing openbios-sparc64 "openbios-sparc64 failed to build, pve-qemu keeps QEMU's image"; \
+	fi; \
+	if [ ! -s "build/openbios/QEMU,m64B.bin" ]; then \
+		warn_extra_missing openbios-m64 "QEMU,m64B.bin failed to build, -vga ati on sun4u does not start"; \
 	fi
 
 # The retro driver pack for DOS and Windows 1.x-3.x guests: WINVBE (VBE / Bochs DISPI display driver), WINUSB

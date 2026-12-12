@@ -350,7 +350,7 @@ LEMU_NEEDS = {
     # The kernel loads with LEMU's firmware (no `no nucleus hblk8`), then can't find its root disk,
     # probably because the disk was installed under our firmware's device names (0009: pci@1f,0; 0011:
     # the drives under the controller), as with Debian 13's GRUB. Not narrowed down (2026-12-07,
-    # feat/sun4u-fixes)
+    # the branch of tenox7/lemu#19)
     "sol10-sun4u": "needs OpenBIOS patches 0009 and 0011, probably (the disk installed under them panics: "
                    "`vfs_mountroot: cannot mount root`)",
     "sol9-sun4u": "needs OpenBIOS patch 0003 (`BOP_ALLOC failed`; also 0004-0011, 0024, 0025)",
@@ -435,8 +435,8 @@ MATRICES["lemu-sun4m"] += LEMU_SUN4M_MORE
 # the Solaris boots on the SS-5 as a "sun4m regression" group (~12 min a ref; lemu_summary.py labels it)
 LEMU_REGRESSION = {"sun4u": ("sun4m regression", LEMU_SUN4M_BOOTS)}
 MATRICES["lemu-sun4u"] += LEMU_SUN4M_BOOTS
-# The SS-5's CS4231 on a LEMU branch (suite sun4m-audio, for CS4231 branches such as
-# fix/cs4231-i3-readback): Solaris 8 and 9 log `audiocs0:Couldn't set value (... 0x00 0x88)` at the
+# The SS-5's CS4231 on a LEMU branch (suite sun4m-audio, for CS4231 branches such as the one of
+# tenox7/lemu#33): Solaris 8 and 9 log `audiocs0:Couldn't set value (... 0x00 0x88)` at the
 # first open of /dev/audio when I3 doesn't read back what was written (pve-qemu wsh/0194). Each case
 # boots, logs in, opens the device once (`cat /dev/null > /dev/audio`, no samples) and fails when the
 # console has the message (SERIAL_FAIL). Solaris 8 and 9 on LEMU's stock OpenBIOS (its SUNW,CS4231
@@ -444,7 +444,7 @@ MATRICES["lemu-sun4u"] += LEMU_SUN4M_BOOTS
 # No tone: on LEMU master (03fc1045ab90, 2026-12-08) `audioplay` hangs with no audio interrupt with
 # either firmware, so a play would only time out; the open needs no interrupt and the guest goes on
 # (`vmstat -i`: audiocs 0) and powers off. Lab by hand: master logs the message with both firmwares,
-# fix/cs4231-i3-readback (820c1e231baf) doesn't. ~2 min a case.
+# the branch of tenox7/lemu#33 (820c1e231baf, merged since) doesn't. ~2 min a case.
 LEMU_AUDIO_OPEN = {"MORE_COMMANDS": "cat /dev/null > /dev/audio; sleep 2; echo AUDIO-''OPENED",
                    "MORE_EXPECT": "AUDIO-OPENED", "SERIAL_FAIL": "Couldn't set value"}
 MATRICES["lemu-sun4m-audio"] = [

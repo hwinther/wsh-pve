@@ -181,15 +181,15 @@ class LabTable(unittest.TestCase):
             case(master, "sol8-ss5-audio", 3, "error: RuntimeError: on the console: " + msg[msg.index("Couldn't"):],
                  {"serial_fail": msg}, LOGIN)
             case(master, "sol8-ss5prom-audio", 0, metrics={"serial_fail": ""}, steps=LOGIN)
-            table = lemu_summary.lab_table("sun4m-audio", [("fix/cs4231-i3-readback", branch), ("master", master)])
+            table = lemu_summary.lab_table("sun4m-audio", [("fix/example-cs4231", branch), ("master", master)])
         lines = table.splitlines()
         self.assertEqual(lines[0], "| Guest | Ref | Boot | Login | Audio open: `Couldn't set value` | Notes |")
         body = lines[2:]
         self.assertEqual(len(body), 6)
-        self.assertEqual(body[0], "| sol8-ss5 | `fix/cs4231-i3-readback` | yes | yes | none |  |")
+        self.assertEqual(body[0], "| sol8-ss5 | `fix/example-cs4231` | yes | yes | none |  |")
         self.assertEqual(body[1], "| sol8-ss5 | `master` | yes | yes | **logged** | audio: error: RuntimeError: on the "
                                   "console: Couldn't set value (../../sun/io/audio/sada/drv/audiocs/audio_4... |")
-        self.assertEqual(body[2], "| sol9-ss5 | `fix/cs4231-i3-readback` | **no** | **no** | - | audio: timed out: no "
+        self.assertEqual(body[2], "| sol9-ss5 | `fix/example-cs4231` | **no** | **no** | - | audio: timed out: no "
                                   "'console login:' within 300s |")
         self.assertEqual(body[3], "| sol9-ss5 | `master` | - | - | - |  |")  # didn't run
         self.assertEqual(body[5], "| sol8-ss5prom | `master` | yes | yes | none |  |")
@@ -201,14 +201,14 @@ class LabTable(unittest.TestCase):
             case(branch, "sound-sol8-openbios-ss5", 0, metrics={"sound_cmd_s": 4.1}, steps=LOGIN)
             case(master, "sound-sol8-openbios-ss5", 1, "timed out: no prompt within 120s\nscreen", steps=LOGIN)
             case(master, "sound-sunos414-openbios-ss5", 0, steps=LOGIN)
-            table = lemu_summary.lab_table("sun4m-sound", [("feat/openbios-sparc32", branch), ("master", master)])
+            table = lemu_summary.lab_table("sun4m-sound", [("feat/example-openbios", branch), ("master", master)])
         lines = table.splitlines()
         self.assertEqual(lines[0], "| Case | Ref | Result | Notes |")
         body = lines[2:]
         self.assertEqual(len(body), 2 * len(matrix.MATRICES["lemu-sun4m-sound"]))
-        self.assertEqual(body[0], "| sound-sunos414-openbios-ss5 | `feat/openbios-sparc32` | - |  |")
+        self.assertEqual(body[0], "| sound-sunos414-openbios-ss5 | `feat/example-openbios` | - |  |")
         self.assertEqual(body[1], "| sound-sunos414-openbios-ss5 | `master` | pass |  |")
-        self.assertIn("| sound-sol8-openbios-ss5 | `feat/openbios-sparc32` | pass | play 4.1 s |", body)
+        self.assertIn("| sound-sol8-openbios-ss5 | `feat/example-openbios` | pass | play 4.1 s |", body)
         self.assertIn("| sound-sol8-openbios-ss5 | `master` | **FAIL** | timed out: no prompt within 120s |", body)
         self.assertNotIn("screen", table)
 

@@ -53,7 +53,7 @@ on:
   workflow_dispatch:
     inputs:
       branch:
-        description: "A branch of hwinther/lemu (e.g. feat/sun4u-fixes); master runs alongside as the baseline"
+        description: "A branch of hwinther/lemu (e.g. feat/ss600mp-fixes); master runs alongside as the baseline"
         required: true
         type: string
       suite:

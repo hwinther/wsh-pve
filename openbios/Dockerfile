@@ -2,9 +2,18 @@
 # ships, with the patches in patches/. debian/rules (pve-qemu.patch) installs each over QEMU's
 # prebuilt image when build/openbios has it.
 #
-# openbios-sparc64 is built from the same commit as an optional extra: with every patch in patches/,
-# including those named *-sparc64-*, which the sparc32 build leaves out. If that build fails the
-# image still has the sparc32 files and no openbios-sparc64, and the package keeps QEMU's.
+# openbios-sparc64 is built from the same commit as an optional extra: with every patch in patches/
+# but the -sun4v- ones, including those named *-sparc64-*, which the sparc32 build leaves out. If that
+# build fails the image still has the sparc32 files and no openbios-sparc64, and the package keeps
+# QEMU's.
+#
+# The -sun4v- patches (0043, the firmware of LEMU's -M sun4v-ldom) are carried for later and built
+# into neither image: pve-qemu has no sun4v-ldom machine. LEMU builds them alone on OpenBIOS.
+#
+# QEMU,m64B.bin, the expansion ROM of the ati-rage-pro (-vga ati on sun4u, pve-qemu wsh/0221), is
+# m64/m64.fth tokenized, also an optional extra: LEMU's machines/sun4u/m64 (tenox7/lemu cfe1ff6fa7),
+# UltraViolet's FCode by Andy Taylor under the MIT licence (m64/LICENSE). OpenBIOS runs it with
+# patch 0046.
 #
 #   docker build --output type=local,dest=build/openbios -f openbios/Dockerfile openbios
 #
@@ -17,23 +26,30 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 RUN git clone https://github.com/openbios/openbios.git /src && git -C /src checkout "$OPENBIOS_REF"
 COPY patches/ /patches/
+COPY m64/ /m64/
 # sparc64: a copy of the clean tree, before the sparc32 build touches it
 RUN cp -a /src /src64
 WORKDIR /src
 # The build tokenizes drivers/cgthree.fs (toke) into obj-sparc32/QEMU,cgthree.bin
-RUN git apply $(ls /patches/*.patch | grep -v -- '-sparc64-') \
+RUN git apply $(ls /patches/*.patch | grep -v -e '-sparc64-' -e '-sun4v-') \
     && ./config/scripts/switch-arch sparc32 \
     && make build-verbose \
     && mkdir /out \
     && cp obj-sparc32/openbios-builtin.elf /out/openbios-sparc32 \
     && cp obj-sparc32/QEMU,cgthree.bin /out/
 WORKDIR /src64
-RUN if git apply /patches/*.patch \
+RUN if git apply $(ls /patches/*.patch | grep -v -- '-sun4v-') \
         && ./config/scripts/switch-arch sparc64 \
         && make build-verbose; then \
       cp obj-sparc64/openbios-builtin.elf /out/openbios-sparc64; \
     else \
       echo "WARNING: openbios-sparc64 not built, the package keeps QEMU's"; \
+    fi
+WORKDIR /m64
+RUN if toke -o m64.rom m64.fth; then \
+      cp m64.rom /out/QEMU,m64B.bin; \
+    else \
+      echo "WARNING: QEMU,m64B.bin not built, -vga ati on sun4u has no expansion ROM"; \
     fi
 
 FROM scratch
