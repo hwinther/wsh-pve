@@ -204,7 +204,7 @@ index 2fea13e4..f653038e 100644
 +    comboItems: Proxmox.Utils.theme_array(),
 +});
 diff --git a/www/manager6/Utils.js b/www/manager6/Utils.js
-index fc3667f5..b7e2307f 100644
+index fc3667f5..ae1c666e 100644
 --- a/www/manager6/Utils.js
 +++ b/www/manager6/Utils.js
 @@ -145,7 +145,7 @@ Ext.define('PVE.Utils', {
@@ -272,17 +272,18 @@ index fc3667f5..b7e2307f 100644
              } else if (value === 'lsi') {
                  return 'LSI 53C895A';
              } else if (value === 'lsi53c810') {
-@@ -666,6 +677,9 @@ Ext.define('PVE.Utils', {
+@@ -666,6 +677,10 @@ Ext.define('PVE.Utils', {
          kvm_vga_drivers: {
              __default__: Proxmox.Utils.defaultText,
              std: gettext('Standard VGA'),
 +            tcx: 'TCX framebuffer',
 +            cg3: 'CG3 framebuffer',
++            ati: 'ATI Rage Pro',
 +            cirrus: 'Cirrus VGA',
              vmware: gettext('VMware compatible'),
              qxl: 'SPICE',
              qxl2: 'SPICE dual monitor',
-@@ -758,6 +772,7 @@ Ext.define('PVE.Utils', {
+@@ -758,6 +773,7 @@ Ext.define('PVE.Utils', {
              backup: gettext('Backup'),
              vztmpl: gettext('Container template'),
              iso: gettext('ISO image'),
@@ -290,7 +291,7 @@ index fc3667f5..b7e2307f 100644
              rootdir: gettext('Container'),
              snippets: gettext('Snippets'),
              import: gettext('Import'),
-@@ -1162,6 +1177,160 @@ Ext.define('PVE.Utils', {
+@@ -1162,6 +1178,160 @@ Ext.define('PVE.Utils', {
              }
          },
  
@@ -451,7 +452,7 @@ index fc3667f5..b7e2307f 100644
          render_serverity: function (value) {
              return PVE.Utils.log_severity_hash[value] || value;
          },
-@@ -1845,7 +2014,9 @@ Ext.define('PVE.Utils', {
+@@ -1845,7 +2015,9 @@ Ext.define('PVE.Utils', {
              serial: 4,
              rng: 1,
              tpmstate: 1,
@@ -461,7 +462,7 @@ index fc3667f5..b7e2307f 100644
          },
  
          // we can have usb6 and up only for specific machine/ostypes
-@@ -1987,8 +2158,8 @@ Ext.define('PVE.Utils', {
+@@ -1987,8 +2159,8 @@ Ext.define('PVE.Utils', {
                      container.mask(
                          Ext.String.format(
                              gettext('{0} not installed.') +
@@ -472,7 +473,7 @@ index fc3667f5..b7e2307f 100644
                              'Ceph',
                          ),
                          ['pve-static-mask'],
-@@ -2308,6 +2479,11 @@ Ext.define('PVE.Utils', {
+@@ -2308,6 +2480,11 @@ Ext.define('PVE.Utils', {
              suspendall: ['', gettext('Suspend all VMs')],
              unknownimgdel: ['', gettext('Destroy image from unknown guest')],
              wipedisk: ['Device', gettext('Wipe Disk')],
@@ -1549,7 +1550,7 @@ index 00000000..d1e092f2
 +    },
 +});
 diff --git a/www/manager6/qemu/Architecture.js b/www/manager6/qemu/Architecture.js
-index b8412b6f..1de00658 100644
+index b8412b6f..44c40c19 100644
 --- a/www/manager6/qemu/Architecture.js
 +++ b/www/manager6/qemu/Architecture.js
 @@ -10,6 +10,8 @@ Ext.define('PVE.qemu.Architecture', {
@@ -1733,7 +1734,7 @@ index b8412b6f..1de00658 100644
      },
  
      allowedScsiHw: {
-@@ -50,21 +205,51 @@ Ext.define('PVE.qemu.Architecture', {
+@@ -50,21 +205,53 @@ Ext.define('PVE.qemu.Architecture', {
              'pvscsi',
          ],
          aarch64: ['virtio-scsi-pci', 'virtio-scsi-single'],
@@ -1766,27 +1767,29 @@ index b8412b6f..1de00658 100644
 +    },
 +
 +    // displays per architecture (PVE.Utils.kvm_vga_drivers), and per machine for sparc32
-+    // ('sparc:<machine>', from the profiles below); see getAllowedDisplays
-+    sparc32Displays: ['cg3', 'tcx'],
++    // ('sparc:<machine>', from the profiles below); see getAllowedDisplays. sparcDisplays: the
++    // displays only sparc has, sparc32's framebuffers and sparc64's ATI Rage Pro (with which
++    // qemu-server also gives the VM the Sun keyboard and mouse, sun-keyboard=on)
++    sparcDisplays: ['cg3', 'tcx', 'ati'],
 +    allowedDisplays: {
 +        sparc: ['__default__', 'tcx', 'serial0', 'serial1', 'none'], // default is cg3
-+        sparc64: ['__default__', 'serial0', 'none'], // default is std
++        sparc64: ['__default__', 'ati', 'serial0', 'none'], // default is std
 +    },
 +
-+    // x86_64 and aarch64 get every display except the sparc32 framebuffers (PVE.Utils is defined
-+    // after this file, so they are added on first use)
++    // x86_64 and aarch64 get every display except the sparc ones (PVE.Utils is defined after this
++    // file, so they are added on first use)
 +    getAllowedDisplays: function () {
 +        let me = PVE.qemu.Architecture;
 +        for (const arch of ['x86_64', 'aarch64']) {
 +            me.allowedDisplays[arch] ??= Object.keys(PVE.Utils.kvm_vga_drivers).filter(
-+                (vga) => !me.sparc32Displays.includes(vga),
++                (vga) => !me.sparcDisplays.includes(vga),
 +            );
 +        }
 +        return me.allowedDisplays;
      },
  
      allowedTPMVersions: {
-@@ -79,6 +264,10 @@ Ext.define('PVE.qemu.Architecture', {
+@@ -79,6 +266,10 @@ Ext.define('PVE.qemu.Architecture', {
                  return gettext('x86 (64-bit)');
              case 'aarch64':
                  return gettext('ARM (64-bit)');
@@ -1797,7 +1800,7 @@ index b8412b6f..1de00658 100644
              default:
                  return Proxmox.Utils.unknownText;
          }
-@@ -109,3 +298,15 @@ Ext.define('PVE.qemu.Architecture', {
+@@ -109,3 +300,15 @@ Ext.define('PVE.qemu.Architecture', {
          return (architecture ?? hostArch) === hostArch;
      },
  });

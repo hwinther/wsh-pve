@@ -87,6 +87,10 @@ EOF
 The package has QEMU's prebuilt `openbios-sparc64` instead of the one from `openbios/`. Solaris 10 on sun4u (`arch: sparc64`) no longer reaches its installer: the kernel stops with `no nucleus hblk8 to allocate`, and without the OBP-style node names it would take no input on the serial console (`submodules/SPARC.md`, "Solaris on sun4u"). NetBSD, OpenBSD and Debian on sun4u boot with either image.
 EOF
             ;;
+        openbios-m64) cat <<'EOF'
+The package has no `QEMU,m64B.bin`, the ATI Rage Pro's FCode ROM from `openbios/m64` (QEMU ships none). sparc64 VMs with Display → **ATI Rage Pro** (`vga: ati`) don't start: QEMU stops with `failed to find romfile "QEMU,m64B.bin"`. Other displays are not affected (`submodules/SPARC.md`, "LEMU's sun4u work of 2026-12-11").
+EOF
+            ;;
         sun-proms) cat <<'EOF'
 `ss5.bin`, `ss10_v2.25_rom`, `ss20_v2.25_rom` or `lx.bin` is not in `/usr/share/kvm`. The UI and API still offer them as firmware (`bios`), and VMs that use one don't start because QEMU can't load the PROM. VMs with OpenBIOS are not affected.
 EOF
@@ -101,6 +105,7 @@ fix_of() {
         3dfx) echo 'Refresh `submodules/pve-qemu-qemu-3dfx.patch` (and `submodules/qemu-3dfx.patch`) for the QEMU in this pve-qemu: `scripts/refresh-qemu-3dfx-patch.sh` merges it and leaves the conflicts to resolve; `make pve-qemu-3dfx` builds the result.' ;;
         openbios) echo '`make openbios-sparc32` builds `openbios/Dockerfile` alone. After a QEMU update, check `OPENBIOS_REF` and `openbios/patches/`.' ;;
         openbios-sparc64) echo '`make openbios-sparc32` builds `openbios/Dockerfile` alone; its sparc64 step prints `WARNING: openbios-sparc64 not built` when it fails. After a QEMU update, check `OPENBIOS_REF` and the `*-sparc64-*` patches in `openbios/patches/`.' ;;
+        openbios-m64) echo '`make openbios-sparc32` builds `openbios/Dockerfile` alone; its m64 step prints `WARNING: QEMU,m64B.bin not built` when `toke` could not tokenize `openbios/m64/m64.fth`. Check `openbios/m64/` and that step of `openbios/Dockerfile`.' ;;
         sun-proms) echo 'The build needs read access to the private `submodules/sparc` repository (`WORKFLOW_TOKEN`). On a node, `wsh-sun-proms install --source <your PROM source>` (package wsh-lab) installs Sun boot PROM images you are entitled to use into `/usr/share/kvm`, checked against its manifest.' ;;
     esac
 }
@@ -114,6 +119,7 @@ excerpt_of() {
         3dfx) start='Building pve-qemu with 3dfx support' errors='FAILED|dpkg-source: error|dpkg-buildpackage: error|cannot stat|[Ee]rror:' ;;
         openbios) start='Building openbios-sparc32' errors='ERROR|[Ee]rror:|failed' ;;
         openbios-sparc64) start='Building openbios-sparc32' errors='WARNING: openbios-sparc64 not built|ERROR|[Ee]rror:|failed' ;;
+        openbios-m64) start='Building openbios-sparc32' errors='WARNING: QEMU,m64B.bin not built|ERROR|[Ee]rror:|failed' ;;
         sun-proms) start='Restoring sparc submodule' errors='fatal:|[Ee]rror:|Permission denied|not found' ;;
     esac
     if [ -z "$log" ] || [ ! -f "$log" ]; then

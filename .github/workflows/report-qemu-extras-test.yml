@@ -22,6 +22,7 @@ on:
           - 3dfx
           - openbios
           - openbios-sparc64
+          - openbios-m64
           - sun-proms
   pull_request:
     branches:
@@ -79,7 +80,7 @@ jobs:
         run: |
           dir="$RUNNER_TEMP/extras"
           mkdir -p "$dir"
-          for name in 3dfx openbios openbios-sparc64 sun-proms; do
+          for name in 3dfx openbios openbios-sparc64 openbios-m64 sun-proms; do
             if [ "$name" = "$MISSING" ]; then
               printf '%s\tmissing\tsimulated by %s\n' "$name" "$GITHUB_WORKFLOW"
             else

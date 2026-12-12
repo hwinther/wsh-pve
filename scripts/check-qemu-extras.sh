@@ -5,6 +5,8 @@
 #   3dfx              /usr/bin/qemu-system-x86_64-3dfx, QEMU with qemu-3dfx (its "featuring qemu-3dfx@" banner)
 #   openbios          openbios-sparc32 and QEMU,cgthree.bin built from openbios/, not QEMU's prebuilt images
 #   openbios-sparc64  openbios-sparc64 built from openbios/ (Solaris 10 on sun4u), not QEMU's prebuilt image
+#   openbios-m64      QEMU,m64B.bin, the ATI Rage Pro's FCode ROM built from openbios/m64 (vga: ati on
+#                     sun4u); QEMU ships none, so without it -vga ati has no ROM and doesn't start
 #   sun-proms         ss5.bin, ss10_v2.25_rom, ss20_v2.25_rom and lx.bin in /usr/share/kvm (from the private
 #                     submodules/sparc, or with --root installed by wsh-sun-proms: the detail names
 #                     the source of each, from dpkg and wsh-sun-proms's record)
@@ -12,8 +14,8 @@
 #   scripts/check-qemu-extras.sh --deb build/repo/pve-qemu-kvm_<version>_amd64.deb [options]
 #   scripts/check-qemu-extras.sh --root /          (the installed package)
 #
-#   --built DIR    build/openbios of the same build: openbios and openbios-sparc64 count if the package
-#                  has these files
+#   --built DIR    build/openbios of the same build: openbios, openbios-sparc64 and openbios-m64 count
+#                  if the package has these files
 #   --stock DIR    QEMU's pc-bios/ of the same build: openbios and openbios-sparc64 count if the
 #                  package's files differ
 #   --expect LIST  extras that must be present, comma-separated (default: all); the others are listed
@@ -28,12 +30,13 @@
 # counts as ours when its build date is within two days of the package's qemu-system-sparc64 and it
 # has the Forth word upa-portid>bustype, which only openbios/patches/0009 defines (the OBP-style node
 # names that give Solaris 10 its console): a date alone would also pass an image built here without
-# the patches that matter.
+# the patches that matter. openbios-m64 counts when QEMU,m64B.bin is a PCI expansion ROM (0x55AA,
+# then a PCI data structure) for the Rage Pro, 1002:4750.
 #
 # Exit status: 0 when every expected extra is present, 1 when one is missing, 2 on a usage error.
 set -euo pipefail
 
-ALL_EXTRAS="3dfx,openbios,openbios-sparc64,sun-proms"
+ALL_EXTRAS="3dfx,openbios,openbios-sparc64,openbios-m64,sun-proms"
 # QEMU,cgthree.bin as QEMU ships it (850 bytes; QEMU 11.1)
 STOCK_CG3_SHA256="a99f3a06fdac5cf5d72bd0fd24647d897302c3ff8e918add65168185f8cbdf4d"
 # SUN_PROMS overrides the list (the e2e test checks packages from before lx.bin with the older three)
@@ -192,6 +195,42 @@ check_openbios_sparc64() {
         notes=("openbios-sparc64 from openbios/" "${notes[@]}")
     else
         notes=("QEMU's image" "${notes[@]}")
+    fi
+    detail=$(printf '%s; ' "${notes[@]}")
+    detail="${detail%; }"
+}
+
+# The ID of the PCI device whose expansion ROM file $1 is, as vvvv:dddd (lower case), or nothing when
+# it isn't one: 0x55AA at the start, the offset of the PCI data structure at 0x18, "PCIR" there,
+# then the vendor and device IDs (little-endian).
+# shellcheck disable=SC2329
+pci_rom_id() {
+    local hex off
+    hex=$(od -An -v -tx1 -N 4096 "$1" | tr -d ' \n')
+    [ "${hex:0:4}" = 55aa ] || return 0
+    off=$((0x${hex:50:2}${hex:48:2} * 2))
+    [ "${hex:off:8}" = 50434952 ] || return 0
+    echo "${hex:off+10:2}${hex:off+8:2}:${hex:off+14:2}${hex:off+12:2}"
+}
+
+# shellcheck disable=SC2329
+check_openbios_m64() {
+    local rom="$kvm/QEMU,m64B.bin" id notes=()
+    [ -s "$rom" ] || { status=no detail="no /usr/share/kvm/QEMU,m64B.bin"; return; }
+    status=yes
+    if [ -n "$built" ]; then
+        if [ ! -f "$built/QEMU,m64B.bin" ]; then
+            status=no notes+=("QEMU,m64B.bin not built")
+        elif [ "$(sha "$built/QEMU,m64B.bin")" != "$(sha "$rom")" ]; then
+            status=no notes+=("QEMU,m64B.bin is not the one built")
+        fi
+    fi
+    id=$(pci_rom_id "$rom")
+    if [ "$id" != 1002:4750 ]; then
+        status=no notes+=("QEMU,m64B.bin is not the Rage Pro's expansion ROM (${id:-no PCI ROM header})")
+    fi
+    if [ "$status" = yes ]; then
+        notes=("QEMU,m64B.bin ($(stat -c %s "$rom") bytes, 1002:4750) from openbios/m64" "${notes[@]}")
     fi
     detail=$(printf '%s; ' "${notes[@]}")
     detail="${detail%; }"

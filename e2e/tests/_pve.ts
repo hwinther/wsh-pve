@@ -65,7 +65,7 @@ const CHECK_QEMU_EXTRAS = readFileSync(new URL('../../scripts/check-qemu-extras.
 
 /**
  * scripts/check-qemu-extras.sh for one optional extra of the installed pve-qemu-kvm (3dfx, openbios,
- * openbios-sparc64, sun-proms): exit code 0 when it's there, 1 when it isn't.
+ * openbios-sparc64, openbios-m64, sun-proms): exit code 0 when it's there, 1 when it isn't.
  */
 export async function checkQemuExtra(
   name: string,
@@ -152,6 +152,22 @@ export async function qemuServerShowcmdClean(): Promise<boolean> {
  */
 export async function pveManagerHidesSparcFwDisks(): Promise<boolean> {
   return installedHas('/usr/share/pve-manager/js/pvemanagerlib.js', 'efidisk_menuitem.setHidden(isSparc)')
+}
+
+/**
+ * Whether the installed qemu-server offers the ATI Rage Pro on sparc64 (`vga: ati`, with
+ * `sun-keyboard=on` on the machine). TODO: remove with the skips once a qemu-server with it is published.
+ */
+export async function qemuServerHasSparc64Ati(): Promise<boolean> {
+  return installedHas('/usr/share/perl5/PVE/QemuServer/Machine.pm', 'vga => [qw(std ati serial0 none)]')
+}
+
+/**
+ * Whether the installed pve-manager offers the ATI Rage Pro in the sparc64 display lists.
+ * TODO: remove with the branches once a pve-manager with it is published.
+ */
+export async function pveManagerHasSparc64Ati(): Promise<boolean> {
+  return installedHas('/usr/share/pve-manager/js/pvemanagerlib.js', "ati: 'ATI Rage Pro'")
 }
 
 /**

@@ -27,6 +27,11 @@ test('openbios-sparc64: built from openbios/', async () => {
   expect(check.code, check.output).toBe(0)
 })
 
+test("openbios-m64: QEMU,m64B.bin, the ATI Rage Pro's FCode ROM (vga: ati on sparc64)", async () => {
+  const check = await checkQemuExtra('openbios-m64')
+  expect(check.code, check.output).toBe(0)
+})
+
 test('sun-proms: ss5.bin, ss10_v2.25_rom, ss20_v2.25_rom and lx.bin', async () => {
   // Packages built before lx.bin was added (up to pve-qemu-kvm 11.1.3-3+wsh6) have the other three;
   // the build's own check on the .deb always expects all four. The PROMs count wherever they came

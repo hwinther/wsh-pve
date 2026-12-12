@@ -5953,7 +5953,7 @@ Done for sparc64 (was → now), in `submodules/qemu-server.patch` and mirrored i
 | Boot order | `bootindex=` on every device, `-boot menu=on,strict=on,...` | no `bootindex` on sparc64; `-boot 'order=d,menu=on,strict=on,...'` (or `order=c`) from the first drive of `boot: order=` that holds something: a CD-ROM with a medium `d`, a disk `c`; empty CD-ROMs, cloud-init drives and NICs are skipped; none: no `order=` (QEMU's default, the disk). A new sparc64 VM gets its CD-ROM first in the default boot order (OpenBIOS boots one device and doesn't fall back to the next), so it boots the install CD, and the disk once the CD is ejected. Network boot isn't offered (not tested) |
 | Display none | `vga: none` → `-vga none -nographic` | as was |
 | Serial console (`vga: serial0`) | `-nographic`, `-chardev ...serial0`, `-serial chardev:serial0` (since qemu-server 9.2.15+wsh3; before, an `isa-serial` that OpenBIOS never used) | as was: the ebus's first 16550 (OpenBIOS's ttya, NetBSD `com0`); OpenBIOS and the NetBSD CD to sysinst on it, tested through PVE |
-| Displays | any | `std` (default), `serial0`, `none`; others refused |
+| Displays | any | `std` (default), `ati` (the ATI Rage Pro, with `sun-keyboard=on`; "The ATI Rage Pro in qemu-server"), `serial0`, `none`; others refused |
 | NIC | `sunhme` on `pciB`, any model | `sunhme` (default), `virtio`, `e1000`, `rtl8139`, `ne2k_pci`; `pcnet` refused (no NetBSD driver) |
 | PCI slots | NIC and every SCSI/virtio controller on `pciB`; a fifth device stopped QEMU (`no slot/function available`) | only NICs go there (the controllers are refused): at most four, refused with `sparc64: at most 4 network devices fit on PCI bus B, not 5 (...)` |
 | CPUs | `-smp 1,...` from sockets × cores; QEMU refused more | sockets × cores > 1 refused; the `cpu` option refused (it was never passed) |
@@ -5973,7 +5973,7 @@ valid is accepted.
 
 | Machine | Firmware (`bios`) | `-cpu` | RAM | CPUs | Disk | CD-ROM | NIC | Display |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `sun4u` | `openbios-sparc64` (default; no `-bios` needed) | none (TI UltraSparc IIi) | 512 MB default, 256-8192 MB | 1 | `ide0` (built-in IDE, primary master; `ide1` as a second disk) | `ide2` (secondary master) | `sunhme` (default); `virtio`, `e1000`, `rtl8139`, `ne2k_pci` for NetBSD | `std` (VGA + PS/2 keyboard), `serial0` or `none` |
+| `sun4u` | `openbios-sparc64` (default; no `-bios` needed) | none (TI UltraSparc IIi) | 512 MB default, 256-8192 MB | 1 | `ide0` (built-in IDE, primary master; `ide1` as a second disk) | `ide2` (secondary master) | `sunhme` (default); `virtio`, `e1000`, `rtl8139`, `ne2k_pci` for NetBSD | `std` (VGA + PS/2 keyboard), `ati` (Rage Pro + Sun keyboard and mouse, for Solaris with X), `serial0` or `none` |
 
 - Boot from the first drive of `boot: order=` that holds something, as `-boot order=c|d`, no
   `bootindex`. qemu-server holds this profile as `$SPARC64_PROFILE` (above); the wizard creates it.
@@ -6648,10 +6648,52 @@ pve-qemu-kvm 11.1.3-4+wsh49 with its own firmware; each boot from a copy of a st
 | `-M sun4u,sun-keyboard=on -vga ati` | | no `i8042`, two more `isa-serial`s; `show-devs` (typed with HMP `sendkey`, so the keys came through the Sun keyboard) lists `su@14,3f8`, `su@14,3e8`, `su@14,2e8`, `power@14,7240` and `SUNW,m64B@2` |
 
 0044 (memory a client releases is cleared): the `map_prom: mapping conflict` panic it fixes was not
-seen in any boot here, with or without it, so its effect is not tested here. Not run: Solaris 8 on the Rage Pro with Xsun and CDE (LEMU's
-use of `wsh/0221`/`0222`), the Solaris 7 CD boot (LEMU's 32 s instead of 100 s), guests that
-actually use the Sun keyboard, and anything through PVE (qemu-server offers neither `-vga ati` nor
-`sun-keyboard` on sun4u).
+seen in any boot here, with or without it, so its effect is not tested here. Not run: the Solaris 7
+CD boot (LEMU's 32 s instead of 100 s). Solaris 8-10 on the Rage Pro with X and the Sun keyboard,
+and qemu-server's `vga: ati`: the next section.
+
+### The ATI Rage Pro in qemu-server (`vga: ati`, 2026-12-12)
+
+qemu-server offers the Rage Pro on sparc64: `vga: ati` builds `-vga ati` with the VNC console and
+adds `sun-keyboard=on` to `-machine` (`accel=tcg,type=sun4u+pve0,sun-keyboard=on`). The Sun keyboard
+and mouse are not an option of their own (the owner's decision): Solaris has no driver for the PS/2
+ones, so a Rage Pro without them gives an X server no input, and with `std` the PS/2 pair is what
+NetBSD and the firmware use. `ati` is refused on every other architecture (`vga: 'ati' (the ATI Rage
+Pro) is only supported on sparc64 (sun4u), not on x86_64`; on create, on update and at start) and on
+sparc32 by its profile (`sparc: display (vga) 'ati' is not supported, use one of: cg3, tcx, none,
+serial0, serial1`). pve-manager shows it as **ATI Rage Pro** in the sparc64 display lists (wizard and
+Hardware > Display). The ROM: `scripts/check-qemu-extras.sh` has the extra `openbios-m64`
+(`QEMU,m64B.bin`, its PCI ROM header 1002:4750), checked after each package build with the others;
+without it QEMU exits with `failed to find romfile "QEMU,m64B.bin"` (tried with the ROM moved out
+of the lab image).
+
+**Results** (lab, 2026-12-12, image of the published pve-qemu-kvm 11.1.3-4+wsh50, QEMU started
+directly with what qemu-server builds: `-M sun4u,sun-keyboard=on -vga ati`, 1024 MB for Solaris, 512
+for NetBSD; each boot from a qcow2 overlay of a stored disk; keys with QMP `send-key`, the path the
+VNC console takes, the pointer with relative QMP `input-send-event`):
+
+| Guest (stored disk) | Console on the card | X | Keyboard and mouse |
+| --- | --- | --- | --- |
+| Solaris 8 2/02 (`install-sol8-sun4u.raw`) | firmware, boot and `console login:` at 1152x900 | after `SUNWm64w` and `SUNWm64cf` from Software 1 of 2 and a reconfigure boot (`/dev/fb` -> `SUNW,m64B@2:m640`): dtlogin, CDE (Xsun 1152x900, 8 planes); before, Xsun stopped with `The loadable module for the display device SUNWm64 is not installed` | login typed at dtlogin, session chooser, workspace menu (right button), Tools > Terminal, a command line with shifted characters in dtterm |
+| Solaris 9 9/05 (`install-sol9-sun4u.raw`) | the same | the four m64 packages were installed; after a reconfigure boot dtlogin and CDE (1152x900, 8 planes) | the same |
+| Solaris 10 1/13 (`install-sol10-sun4u.raw`) | the same | the four packages installed; `/dev/fb` made at the first boot with the card, no reconfigure boot; dtlogin, the JDS/CDE chooser, CDE (1152x900, 24 planes) | the same |
+| NetBSD 11.1 (`install-netbsd111-sparc64.raw`) | `machfb0 ... ATI Technologies 3D Rage Pro (rev. 0x5c)`, `initial resolution 1152x900 at 8 bpp`, `wsdisplay0 at machfb0 ... console` | not tried | `kbd0 at com1 (console input)`, `wskbd0 at kbd0: console keyboard`, `ms0 at com2`, `wsmouse0 at ms0`; `kbd0: reset failed` is printed, typing works |
+
+Controls with `-M sun4u -vga std` (no Sun keyboard), as before: NetBSD 11.1 on `genfb0` (1024x768)
+with `pckbd0`/`pms0` on `pckbc0` and the keys working; Solaris 9 to its login on ttya, `prtconf -F`
+`Console output device is not a frame buffer`, the `8042 (driver not attached)`.
+
+The End User installs were made on the serial console, so Solaris 8's lacks the m64 X packages
+(`SUNWm64w`, `SUNWm64cf`; the driver `SUNWm64`/`SUNWm64x` is there), and 8 and 9 have no `/dev/fb`
+until a reconfigure boot. While root is logged in on the console, Solaris 10's dtlogin suspends
+itself (`Suspending Desktop Login...`) and comes back after the logout.
+
+Not done: a lab target for it. `lab.py install --vga` (`vga_after`) handles sparc32's cg3 and TCX
+only: it would need `ati` for sparc64, the reconfigure boot through `qm set --vga ati`, and, for
+Solaris 8, `os_packages` from the Software 1 of 2 CD (`Solaris_8/Product`, which the check in
+`targets.problems()` doesn't take yet). Proposed in `ROADMAP.md`. Not run through PVE: the e2e tests
+(`sparc64-profile.spec.ts`) check `qm showcmd` and that QEMU takes the command once a qemu-server
+with it is installed; noVNC was not driven, the keys came through QMP as above.
 
 ## sparc64: niagara (sun4v)
 
@@ -6996,7 +7038,8 @@ and builds the command from it; pve-manager mirrors it in `PVE.qemu.Architecture
 - sparc64 has one profile, `$SPARC64_PROFILE` in `PVE::QemuServer::Machine` (mirrored in
   `PVE.qemu.Architecture.sparc64Profile`): `sun4u`, `openbios-sparc64`, one CPU, up to 8192 MB, disks
   and CD-ROMs on the built-in IDE, `-boot order=c|d` instead of `bootindex`, no balloon, at most four
-  NICs (`sunhme`, `virtio`, `e1000`, `rtl8139`, `ne2k_pci`), displays `std`, `serial0`, `none`. Details
+  NICs (`sunhme`, `virtio`, `e1000`, `rtl8139`, `ne2k_pci`), displays `std`, `ati` (which adds
+  `sun-keyboard=on` to the machine), `serial0`, `none`. Details
   under "sparc64 (sun4u)".
 
 ## qemu-server
