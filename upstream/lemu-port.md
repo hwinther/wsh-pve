@@ -52,16 +52,22 @@ Planned for LEMU, in this order (no pull requests yet):
    and `hw/sparc/sun4m.c`).
 3. `wsh/0198`-`0199`: the sabre's interrupt state per INO; self-contained, sun4u only.
 4. `wsh/0196`-`0197`: the sunhme's MIF interrupt, after
-   [tenox7/lemu#30](https://github.com/tenox7/lemu/pull/30) is settled.
+   [tenox7/lemu#30](https://github.com/tenox7/lemu/pull/30) is settled. LEMU's own
+   [`796f60ae89`](https://github.com/tenox7/lemu/commit/796f60ae89) (`wsh/0220` here) changes the read of the MIF status, `0196` the read of
+   the global status register; they touch different functions and apply in either order (`0196`
+   applies to LEMU's master `sunhme.c` with `patch -F0`).
 
-Last compared on 2026-12-12, by the wsh-pve side: this repository's `main` at `957797e`, LEMU's
+Last compared on 2026-12-12, by the wsh-pve side: this repository's `main` at `c3c3b5a`, LEMU's
 `master` at `8734e84680` (`aa4c6d00db`, the merge of #34, plus q800 floppy and SDL mouse commits
-that touch no patch here) and `feat/ss600mp-fixes` at `a9433dff82`. The rows were matched by
+that touch no patch here) and `feat/ss600mp-fixes` at `a9433dff82`. The same day LEMU's sparc work
+of 2026-12-11 on that `master` was taken in: `wsh/0218`-`0222` (`0218` an IDE property of
+2026-12-01 that `0219` needs) and OpenBIOS 0043-0047 (*LEMU origin*
+rows below). The rows were matched by
 subject and then compared by content. Every patch here has a row. The pve-qemu series uses
-`wsh/0001`-`0073`, `0110`-`0115`, `0120`-`0161` and `0170`-`0217`; the numbers in between are not
+`wsh/0001`-`0073`, `0110`-`0115`, `0120`-`0161` and `0170`-`0222`; the numbers in between are not
 used (`wsh/0073` comes before `wsh/0059` in `debian/patches/series`). The code is the same as on
 LEMU's `master` for every patch in LEMU but the deliberate differences in their rows, and the same
-as on `feat/ss600mp-fixes` for the SS-600MP series and OpenBIOS 0028. `wsh/0073` is LEMU's own
+as on `feat/ss600mp-fixes` for the SS-600MP series and OpenBIOS 0028. `wsh/0073` and `0218`-`0222` are LEMU's own
 code. Not in LEMU: `wsh/0051`-`0052`, `0196`-`0199` and `0215`-`0217` (the last three pairs
 planned, above). `wsh/0130`-`0132` are for PVE only. OpenBIOS 0012, a draft that did not work, is
 gone; 0030 took its place.
@@ -247,8 +253,8 @@ This page is about sending our patches *to LEMU*. What may go to QEMU is decided
 | wsh/0193-tests-qtest-test-the-stereo-order-of-the-GUS-output | ours | tests/qtest: test the stereo order of the gus output | [`c31fc4cc3d`](https://github.com/tenox7/lemu/commit/c31fc4cc3d) | master ([#18](https://github.com/tenox7/lemu/pull/18)) | equal |
 | wsh/0194-hw-audio-cs4231-read-back-the-index-register-I3 | ours, on LEMU's CS4231 | hw/audio/cs4231: read back the index register i3 | [`6fd0e803c1`](https://github.com/tenox7/lemu/commit/6fd0e803c1) | master ([#33](https://github.com/tenox7/lemu/pull/33)) | equal |
 | wsh/0195-tests-qtest-test-reading-back-the-CS4231-s-I3 | ours, on LEMU's CS4231 | tests/qtest: test reading back the cs4231's i3 | [`800fc04b8b`](https://github.com/tenox7/lemu/commit/800fc04b8b) | master ([#33](https://github.com/tenox7/lemu/pull/33)) | equal |
-| wsh/0196-hw-net-sunhme-show-the-MIF-interrupt-in-the-global-s | ours | - | none | none | not in LEMU: planned for LEMU, fourth (after tenox7/lemu#30 is settled); LEMU's own [`796f60ae89`](https://github.com/tenox7/lemu/commit/796f60ae89) also changes the MIF status, not compared; applies: not checked yet |
-| wsh/0197-tests-qtest-test-the-sunhme-s-MIF-interrupt-on-a-lin | ours | - | none | none | not in LEMU: planned for LEMU, fourth (after tenox7/lemu#30 is settled); LEMU's own [`796f60ae89`](https://github.com/tenox7/lemu/commit/796f60ae89) also changes the MIF status, not compared; applies: not checked yet |
+| wsh/0196-hw-net-sunhme-show-the-MIF-interrupt-in-the-global-s | ours | - | none | none | not in LEMU: planned for LEMU, fourth (after tenox7/lemu#30 is settled); LEMU's own [`796f60ae89`](https://github.com/tenox7/lemu/commit/796f60ae89) (`wsh/0220`) changes the read of the MIF status, this pair the global status: no overlap; applies: 0196 to LEMU's `sunhme.c`, 0197 not checked yet |
+| wsh/0197-tests-qtest-test-the-sunhme-s-MIF-interrupt-on-a-lin | ours | - | none | none | not in LEMU: planned for LEMU, fourth (after tenox7/lemu#30 is settled); LEMU's own [`796f60ae89`](https://github.com/tenox7/lemu/commit/796f60ae89) (`wsh/0220`) changes the read of the MIF status, this pair the global status: no overlap; applies: 0196 to LEMU's `sunhme.c`, 0197 not checked yet |
 | wsh/0198-hw-pci-host-sabre-keep-an-interrupt-state-per-ino | ours | - | none | none | not in LEMU: planned for LEMU, third; applies: not checked yet |
 | wsh/0199-tests-qtest-test-the-sabre-s-interrupt-state-per-ino | ours | - | none | none | not in LEMU: planned for LEMU, third; applies: not checked yet |
 | wsh/0200-hw-pci-host-sabre-check-the-interrupt-request-of-a-s | ours | hw/pci-host/sabre: check the interrupt request of a saved machine | [`3bd1508d70`](https://github.com/tenox7/lemu/commit/3bd1508d70) | master ([#19](https://github.com/tenox7/lemu/pull/19)) | equal |
@@ -269,6 +275,11 @@ This page is about sending our patches *to LEMU*. What may go to QEMU is decided
 | wsh/0215-target-sparc-halt-the-CPU-in-the-Linux-2.2-idle-loop | built on LEMU | - | none | none | not in LEMU: planned for LEMU, second; applies: not checked yet |
 | wsh/0216-hw-sparc-sun4m-add-the-linux-idle-option-on-by-defau | built on LEMU | - | none | none | not in LEMU: planned for LEMU, second; applies: not checked yet |
 | wsh/0217-tests-qtest-test-the-Linux-2.2-idle-halt-on-sun4m | built on LEMU | - | none | none | not in LEMU: planned for LEMU, second; applies: not checked yet |
+| wsh/0218-hw-ide-cmd-during-drq-property-for-drivers-that-skip | LEMU origin | hw/ide: cmd-during-drq property for drivers that skip pio data | [`8b9dd26a46`](https://github.com/tenox7/lemu/commit/8b9dd26a46) | master | pair only; ported: the fields after `win2k_install_hack`, as 11.1.3 lacks LEMU's neighbouring ones; taken for `wsh/0219` |
+| wsh/0219-hw-sparc64-sun4u-turn-on-cmd-during-drq-for-the-ide- | LEMU origin | hw/sparc64/sun4u: turn on cmd-during-drq for the ide disks | [`4d226a3663`](https://github.com/tenox7/lemu/commit/4d226a3663) | master | pair only |
+| wsh/0220-hw-net-sunhme-put-the-polled-phy-register-in-the-mif | LEMU origin | hw/net/sunhme: put the polled phy register in the mif status | [`796f60ae89`](https://github.com/tenox7/lemu/commit/796f60ae89) | master | pair only; after `wsh/0196`-`0197`, which change another read (see item 4 above) |
+| wsh/0221-hw-display-ati-rage-pro-for-sun4u-vga-ati | LEMU origin | hw/display: ati rage pro for sun4u (-vga ati) | [`dd6c782992`](https://github.com/tenox7/lemu/commit/dd6c782992) | master | pair only: the Kconfig and `meson.build` lines moved next to QEMU 11.1.3's `ATI_VGA`; its ROM `QEMU,m64B.bin` is not in the patch but built from `openbios/m64` (see the OpenBIOS table) |
+| wsh/0222-hw-sparc64-sun-keyboard-a-sun-keyboard-and-mouse-on- | LEMU origin | hw/sparc64: sun-keyboard, a sun keyboard and mouse on the ebus | [`35383146f9`](https://github.com/tenox7/lemu/commit/35383146f9) | master | pair only: the fw_cfg key set after `FW_CFG_SPARC64_DEPTH` (11.1.3 has no `fw_cfg_build_hwcap_list()`), `chardev/meson.build` context |
 
 | OpenBIOS patch | class | LEMU side (file, commit subject) | hash | branch | status |
 |---|---|---|---|---|---|
@@ -313,23 +324,31 @@ This page is about sending our patches *to LEMU*. What may go to QEMU is decided
 | openbios/0040-sparc32-take-the-srmmu-tables-from-chunks-of-a-larger-heap.patch | ours | machines/openbios/patches/0040-sparc32-take-the-srmmu-tables-from-chunks-of-a-larger-heap.patch, "machines/openbios: patches for sparc32 and a build script" | [`3bc9324a1a`](https://github.com/tenox7/lemu/commit/3bc9324a1a) | master | equal (byte-identical) |
 | openbios/0041-sparc64-boot-the-bootspec-of-a-clients-reboot-after-the-reset.patch | ours | machines/openbios/patches/0041-sparc64-boot-the-bootspec-of-a-clients-reboot-after-the-reset.patch, "machines/openbios: patches for sparc64" | [`68230f0261`](https://github.com/tenox7/lemu/commit/68230f0261) | master | equal (byte-identical) |
 | openbios/0042-sparc64-give-the-ebus-8042-an-interrupt-for-each-port.patch | ours | machines/openbios/patches/0042-sparc64-give-the-ebus-8042-an-interrupt-for-each-port.patch, "machines/openbios: patches for sparc64" | [`68230f0261`](https://github.com/tenox7/lemu/commit/68230f0261) | master | equal (byte-identical) |
+| openbios/0043-sun4v-add-the-sun4v-ldom-architecture.patch | LEMU origin | machines/openbios/patches/0043-sun4v-add-the-sun4v-ldom-architecture.patch, "machines/openbios: sun4v firmware for -M sun4v-ldom" | [`ad9980b6a1`](https://github.com/tenox7/lemu/commit/ad9980b6a1) | master | pair only: byte-identical; Tiago Costa's sun4v port, taken by LEMU. **Carried, not tested here**: `-sun4v-` patches go into neither image (pve-qemu has no `sun4v-ldom` machine); kept to build on later |
+| openbios/0044-sparc64-clear-the-memory-a-client-releases.patch | LEMU origin | machines/openbios/patches/0044-sparc64-clear-the-memory-a-client-releases.patch, "machines/openbios: clear the memory a client releases on sparc64" | [`e5679f380b`](https://github.com/tenox7/lemu/commit/e5679f380b) | master | pair only: byte-identical |
+| openbios/0045-sparc64-an-interrupt-for-the-ebus-power-node.patch | LEMU origin | machines/openbios/patches/0045-sparc64-an-interrupt-for-the-ebus-power-node.patch, "machines/openbios: an interrupt for the sun4u power node" | [`0324908999`](https://github.com/tenox7/lemu/commit/0324908999) | master | pair only: byte-identical |
+| openbios/0046-sparc64-run-the-fcode-in-a-display-cards-expansion-rom.patch | LEMU origin | machines/openbios/patches/0046-sparc64-run-the-fcode-in-a-display-cards-expansion-rom.patch, "machines/openbios: run the fcode in a display card's rom on sparc64" | [`b371a483fa`](https://github.com/tenox7/lemu/commit/b371a483fa) | master | pair only: byte-identical |
+| openbios/0047-sparc64-a-sun-keyboard-and-mouse-on-two-su-ports-of-the-ebus.patch | LEMU origin | machines/openbios/patches/0047-sparc64-a-sun-keyboard-and-mouse-on-two-su-ports-of-the-ebus.patch, "machines/openbios: a sun keyboard and mouse on two su ports of the ebus" | [`7d83dbbd17`](https://github.com/tenox7/lemu/commit/7d83dbbd17) | master | pair only: byte-identical; goes with `wsh/0222` |
+| openbios/m64/m64.fth (`QEMU,m64B.bin`) | LEMU origin | machines/sun4u/m64/m64.fth, "machines/sun4u: fcode for the ati rage pro" | [`cfe1ff6fa7`](https://github.com/tenox7/lemu/commit/cfe1ff6fa7) | master | pair only: `m64.fth` and `LICENSE` byte-identical; `openbios/Dockerfile` tokenizes it in place of LEMU's prebuilt `pc-bios/QEMU,m64B.bin` (the same `toke`) |
 
 ## In LEMU, not in wsh-pve
 
 LEMU work near our patches that this repository does not carry (on `master` at `8734e84680`):
 
-- OpenBIOS (`machines/openbios/patches`): 0043, `-M sun4v-ldom`
-  ([`ad9980b6a1`](https://github.com/tenox7/lemu/commit/ad9980b6a1)); 0044, clear the memory a
-  client releases, for Solaris 7's 64-bit `map_prom` panic
-  ([`e5679f380b`](https://github.com/tenox7/lemu/commit/e5679f380b)); 0045, an interrupt for the
-  ebus power node, for Solaris 7 and 10 ([`0324908999`](https://github.com/tenox7/lemu/commit/0324908999));
-  0046, run the FCode in a display card's ROM, for `-vga ati`
-  ([`b371a483fa`](https://github.com/tenox7/lemu/commit/b371a483fa)); 0047, a Sun keyboard and
-  mouse on two su ports of the ebus ([`7d83dbbd17`](https://github.com/tenox7/lemu/commit/7d83dbbd17)).
-- QEMU side: cmd-during-drq on the sun4u IDE disks
-  ([`4d226a3663`](https://github.com/tenox7/lemu/commit/4d226a3663)); the polled PHY register in the
-  sunhme's MIF status ([`796f60ae89`](https://github.com/tenox7/lemu/commit/796f60ae89), next to our
-  `wsh/0196`); an ATI Rage Pro for sun4u, `-vga ati`
-  ([`dd6c782992`](https://github.com/tenox7/lemu/commit/dd6c782992), FCode in
-  [`cfe1ff6fa7`](https://github.com/tenox7/lemu/commit/cfe1ff6fa7)); `sun-keyboard`, a Sun keyboard
-  and mouse on the ebus ([`35383146f9`](https://github.com/tenox7/lemu/commit/35383146f9)).
+- The QEMU side of `-M sun4v-ldom`, by Tiago Costa: [`a618841e03`](https://github.com/tenox7/lemu/commit/a618841e03) (the machine, its
+  hypervisor, logical domain channels and virtual disk; 34 files, about 11,000 lines),
+  [`8866958618`](https://github.com/tenox7/lemu/commit/8866958618) (OpenBIOS as an ELF file), [`4b88b5466e`](https://github.com/tenox7/lemu/commit/4b88b5466e) (`sun4v-null`),
+  [`a9b925d975`](https://github.com/tenox7/lemu/commit/a9b925d975) (a sparc64 build with only that machine), and the documentation in
+  [`7b0b12b82e`](https://github.com/tenox7/lemu/commit/7b0b12b82e) and [`78d5c33b68`](https://github.com/tenox7/lemu/commit/78d5c33b68). Large and on its own; OpenBIOS 0043, its
+  firmware, is carried for when it comes.
+- The Rage Pro's `cursor_state` hook (`wsh/0221` leaves it out) and what it serves:
+  [`5e10eb178c`](https://github.com/tenox7/lemu/commit/5e10eb178c) (`GraphicHwOps.cursor_state`, display cards report their hardware
+  cursor) and [`7fc692f3e6`](https://github.com/tenox7/lemu/commit/7fc692f3e6), for LEMU's MCP pointer tools. LEMU's `-vga ati` came with
+  its IA-64 import ([`9921aba710`](https://github.com/tenox7/lemu/commit/9921aba710), for `ati-vga`); `wsh/0221` adds the option for
+  `ati-rage-pro` only.
+- [`568d28bb5e`](https://github.com/tenox7/lemu/commit/568d28bb5e), the pointer hotspot in `ui/pointer.c` with an MCP qtest: LEMU's MCP
+  (`ui/pointer.c` is LEMU's), not in QEMU 11.1.3.
+- Notes in LEMU's `machines/sun4u/README.md` ([`e191eb3a85`](https://github.com/tenox7/lemu/commit/e191eb3a85), [`449c24424a`](https://github.com/tenox7/lemu/commit/449c24424a),
+  [`5bc5eadd49`](https://github.com/tenox7/lemu/commit/5bc5eadd49), [`8250d24d12`](https://github.com/tenox7/lemu/commit/8250d24d12), [`58aeb18818`](https://github.com/tenox7/lemu/commit/58aeb18818), [`f668a8a3f1`](https://github.com/tenox7/lemu/commit/f668a8a3f1)) and the
+  rebuilt `pc-bios` images of the OpenBIOS commits: this repository builds its images from
+  `openbios/` and keeps its notes in `submodules/SPARC.md`.

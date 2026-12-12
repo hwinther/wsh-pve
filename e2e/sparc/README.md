@@ -219,7 +219,7 @@ of LEMU, the owner's fork at [hwinther/lemu](https://github.com/hwinther/lemu), 
 request can say how Linux, Solaris and NetBSD boot on it. It is started by hand only
 (`workflow_dispatch`), with two inputs:
 
-- `branch`: a branch name in hwinther/lemu (e.g. `feat/sun4u-fixes`). The repository is fixed; the
+- `branch`: a branch name in hwinther/lemu (e.g. `feat/ss600mp-fixes`). The repository is fixed; the
   name is checked (`git check-ref-format --branch`, letters, digits, `._/-`) and only
   `refs/heads/<branch>` is fetched. No pull request numbers, no other repository.
 - `suite`: the lab's stored-disk cases, `sun4u`, `sun4m`, `sun4m-audio` (the SS-5's CS4231, for
@@ -288,7 +288,7 @@ The jobs:
    sun4m pass (~33 min a ref); with the three SS-10/SS-20 boots stuck on both refs ~150 min. They stay
    out of the sun4u suite's regression group, where six stuck boots on both refs would not fit.
    **sun4m-audio** (`matrix.py lemu-sun4m-audio`, chosen by hand, for CS4231 branches such as
-   `fix/cs4231-i3-readback`): Solaris 8 and 9 log `audiocs0:Couldn't set value (... 0x00 0x88)` on
+   the one of tenox7/lemu#33): Solaris 8 and 9 log `audiocs0:Couldn't set value (... 0x00 0x88)` on
    the console at the first open of `/dev/audio` when the codec's I3 doesn't read back what was
    written (pve-qemu `wsh/0194`). Three cases, `sol8-ss5-audio` and `sol9-ss5-audio` (the stored
    OpenBIOS disks, the ref's stock OpenBIOS, whose `SUNW,CS4231` node Solaris attaches) and
@@ -301,8 +301,8 @@ The jobs:
    hangs with no audio interrupt (`vmstat -i`) under both stock OpenBIOS and `ss5.bin`, so a play
    would only time out; the open needs no interrupt and the guest powers off normally. Tried by
    hand on the lab host (2026-12-08, `matrix.py lemu-sun4m-audio` in the lab image with each ref's
-   build and firmware): master 0/3 (the message in all three), `fix/cs4231-i3-readback`
-   (`820c1e231baf`) 3/3; `lemu_summary.py lab` shows none/**logged** per ref. 77-98 s a case, ~5 min
+   build and firmware): master 0/3 (the message in all three), the branch of tenox7/lemu#33
+   (`820c1e231baf`, merged since) 3/3; `lemu_summary.py lab` shows none/**logged** per ref. 77-98 s a case, ~5 min
    a ref.
    **sun4m-sound and sun4m-stopa** (`matrix.py lemu-sun4m-sound`, `lemu-sun4m-stopa`, chosen by hand,
    for branches that change the codec's interrupt, such as its SBus level with OpenBIOS 0018/0034, or
@@ -348,11 +348,11 @@ docker build -f e2e/sparc/lemu.Dockerfile -t wsh-sparc-lab:lemu build/sparc-lemu
 docker run --rm -v /mnt/os/disks:/mnt/os/disks:ro -v /mnt/runs:/mnt/runs --entrypoint python3 wsh-sparc-lab:lemu \
   matrix.py lemu-sun4u --runs /mnt/runs/lemu1 --disks /mnt/os/disks
 docker run --rm -v /mnt/runs:/mnt/runs:ro --entrypoint python3 wsh-sparc-lab:lemu \
-  lemu_summary.py lab sun4u feat/sun4u-fixes=/mnt/runs/lemu1   # and master=<its runs dir> for the baseline rows
+  lemu_summary.py lab sun4u feat/ss600mp-fixes=/mnt/runs/lemu1   # and master=<its runs dir> for the baseline rows
 ```
 
 Tried on the lab host (14 vCPUs; another agent's QEMU run or build alongside), 2026-12-07, the jobs'
-steps by hand with `feat/sun4u-fixes` at `5e6852da14` (QEMU 11.1.92, the branch's stock OpenBIOS
+steps by hand with the branch of tenox7/lemu#19 at `5e6852da14`, merged since (QEMU 11.1.92, the branch's stock OpenBIOS
 built "Jun 29 2026"):
 
 | Run | Result | Time |

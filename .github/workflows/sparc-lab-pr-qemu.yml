@@ -60,14 +60,14 @@ jobs:
       - name: Build the lab image
         run: docker build --pull -f e2e/sparc/Dockerfile -t wsh-sparc-lab .
 
-      # All three images or a failed job: openbios/Dockerfile leaves openbios-sparc64 out when its
+      # All four images or a failed job: openbios/Dockerfile leaves openbios-sparc64 out when its
       # build fails (every patch in openbios/patches applied with one git apply), which the package
       # build tolerates and this check must not
       - name: Build OpenBIOS
         run: |
           mkdir -p "$OUT/firmware"
           docker build --output "type=local,dest=$OUT/firmware" -f openbios/Dockerfile openbios
-          for f in openbios-sparc32 openbios-sparc64 "QEMU,cgthree.bin"; do
+          for f in openbios-sparc32 openbios-sparc64 "QEMU,cgthree.bin" "QEMU,m64B.bin"; do
             if [ ! -s "$OUT/firmware/$f" ]; then
               echo "::error title=OpenBIOS::$f was not built: a patch in openbios/patches doesn't apply or the build failed (log above)"
               exit 1
@@ -114,7 +114,7 @@ jobs:
             echo "pve-qemu.patch: sha256 $(sha256sum submodules/pve-qemu.patch | cut -d' ' -f1)"
             echo "series: $(grep -cv '^[[:space:]]*\(#\|$\)' "$series") patches, last $(grep -v '^[[:space:]]*\(#\|$\)' "$series" | tail -n 1)"
             echo "openbios: $openbios_ref, ${#patches[@]} patches, last ${patches[-1]##*/}"
-            (cd "$OUT/firmware" && sha256sum openbios-sparc32 openbios-sparc64 "QEMU,cgthree.bin" | sed 's/^/firmware: /')
+            (cd "$OUT/firmware" && sha256sum openbios-sparc32 openbios-sparc64 "QEMU,cgthree.bin" "QEMU,m64B.bin" | sed 's/^/firmware: /')
           } > "$OUT/versions.txt"
           rm "$OUT/bin/qemu-version.txt"
           { echo '```'; cat "$OUT/versions.txt"; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
