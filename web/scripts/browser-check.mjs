@@ -18,6 +18,15 @@
 // ARCHES (comma-separated keys of machines.json, default all), MIN_RATIO (default 0.9), MANDEL
 // (the expected rows, default e2e/wisp/tests/mandel.txt next to this script's checkout), BENCH=1
 // (also runs `bench`), COLD=1 (also boots each machine from its firmware, ?cold, and times it).
+// MODES (comma-separated, default serial,fb,doom): besides the serial shell (`serial`, the checks
+// above), the display modes of the machines that have them in machines.json. `fb`: the canvas gets
+// the machine's screen at the display's size; `fbtest` on the serial shell draws wisp's colour bars
+// (a white border around eight vertical bars), which must be on the canvas pixel for pixel (and the
+// canvas's SHA-256 is printed); then `keytest`, with A, B, Enter and Esc pressed on the focused
+// canvas, must report the machine's own keyboard and Linux key codes 30, 48, 28 and 1. `doom`: the
+// snapshot resumes fbDOOM at its title (with -fps), the frame rate fbDOOM reports and the canvas's
+// redraws are measured for DOOM_SECONDS (default 30), then Esc, Enter, Enter, Enter start a game
+// and the frame rate is measured again; the canvas must change.
 // Prints a JSON line per machine with the numbers. Exits 1 when a check fails.
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
@@ -40,6 +49,13 @@ const mandelPath = process.env.MANDEL || join(here, "..", "..", "e2e", "wisp", "
 const mandelWant = (await readFile(mandelPath, "utf8")).split("\n").filter(Boolean).map((l) => l.replace(/\|$/, ""));
 const machines = JSON.parse(await readFile(join(dir, "machines.json"), "utf8"));
 const arches = (process.env.ARCHES || Object.keys(machines).join(",")).split(",");
+const modes = (process.env.MODES || "serial,fb,doom").split(",");
+const doomSeconds = Number(process.env.DOOM_SECONDS || 30);
+// The keyboard keytest must find on each machine (e2e/wisp/framebuffer.py INPUT_DEVICES)
+const KEYBOARDS = {
+  sparc32: "Sun Type 5 keyboard", sparc64: "AT Translated Set 2 keyboard",
+  x86_64: "AT Translated Set 2 keyboard", aarch64: "QEMU Virtio Keyboard",
+};
 
 const types = {
   ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css",
@@ -124,11 +140,129 @@ async function earlyInput(page, query) {
   return { typedIn: phase, ok: /points, \d+ iterations/.test(out), detail: (/\S*: unknown command/.exec(out) || [""])[0] };
 }
 
+// The canvas: its size and RGBA bytes (base64), and its SHA-256.
+async function canvasPixels(page) {
+  const r = await page.evaluate(async () => {
+    const c = document.getElementById("screen");
+    const data = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
+    const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", data));
+    let bin = "";
+    for (let i = 0; i < data.length; i += 0x8000) bin += String.fromCharCode(...data.subarray(i, i + 0x8000));
+    return { width: c.width, height: c.height, rgba: btoa(bin),
+      sha256: [...hash].map((b) => b.toString(16).padStart(2, "0")).join("") };
+  });
+  return { ...r, rgba: Buffer.from(r.rgba, "base64") };
+}
+
+// wisp's fbtest image (e2e/wisp/framebuffer.py check_ppm): a white border, eight vertical bars
+// (black, blue, green, cyan, red, magenta, yellow, white by bit 4 red, 2 green, 1 blue of the index).
+function fbtestMismatch({ width, height, rgba }) {
+  const rgb = (i) => [i & 4 ? 255 : 0, i & 2 ? 255 : 0, i & 1 ? 255 : 0];
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const border = x === 0 || y === 0 || x === width - 1 || y === height - 1;
+      const want = rgb(border ? 7 : Math.floor((x * 8) / width));
+      const at = (y * width + x) * 4;
+      if (rgba[at] !== want[0] || rgba[at + 1] !== want[1] || rgba[at + 2] !== want[2] || rgba[at + 3] !== 255) {
+        return `pixel (${x},${y}) is ${[...rgba.subarray(at, at + 4)]}, expected ${want},255`;
+      }
+    }
+  }
+  return null;
+}
+
+async function checkFb(page, arch, rec) {
+  const query = `${arch === "sparc32" ? "" : `arch=${arch}&`}mode=fb`;
+  const st = await start(page, query, 300000);
+  rec.fb = { resume: st.resume, promptAfterQemuStartMs: st.times.prompt - st.times.qemuStart };
+  check(rec, "fb snapshot start", st.phase === "running" && st.resume, st.error || st.phase);
+  if (st.phase !== "running") return;
+  const shown = await page.evaluate(() => window.browserSparc.display);
+  rec.fb.canvas = `${shown.width}x${shown.height}`;
+  check(rec, "fb canvas", shown.attached && shown.width > 0 && shown.drawn > 0, JSON.stringify(shown));
+
+  const t = await run(page, "fbtest", /WISP-FB v=1 .* drawn=\d/, 300000);
+  const mode = /WISP-FB v=1 dev=\S+ xres=(\d+) yres=(\d+) bpp=(\d+)/.exec(t.out);
+  rec.fb.fbtest = mode ? `${mode[1]}x${mode[2]}x${mode[3]}` : t.out.slice(-200);
+  let bad = "no WISP-FB line";
+  let shot = null;
+  for (let i = 0; mode && i < 20; i++) {
+    await page.waitForTimeout(500);
+    shot = await canvasPixels(page);
+    bad = shot.width === Number(mode[1]) && shot.height === Number(mode[2])
+      ? fbtestMismatch(shot) : `canvas ${shot.width}x${shot.height}, fbtest ${mode[1]}x${mode[2]}`;
+    if (!bad) break;
+  }
+  if (shot) rec.fb.sha256 = shot.sha256;
+  check(rec, "fb colour bars on the canvas", !bad, bad || `sha256 ${shot.sha256}`);
+  await run(page, "clear", new RegExp(`wisp:${arch}>`), 60000);
+
+  // keytest on the serial shell; the keys pressed on the canvas
+  const before = await page.evaluate(() => window.browserSparc.output.length);
+  await page.click("#terminal");
+  await page.keyboard.type("keytest\r");
+  await page.waitForFunction(
+    ([b]) => /WISP-KEYBOARD dev=\S+ name=.*\r?\n|keytest:/.test(window.browserSparc.output.slice(b)),
+    [before], { timeout: 120000, polling: 100 });
+  const opened = plain(await page.evaluate((b) => window.browserSparc.output.slice(b), before));
+  const name = (/WISP-KEYBOARD dev=\S+ name=(.*?)\r?\n/.exec(opened) || [])[1];
+  await page.focus("#screen");
+  const t0 = Date.now();
+  for (const key of ["a", "b", "Enter", "Escape"]) {
+    await page.keyboard.press(key, { delay: 40 });
+    await page.waitForTimeout(80);
+  }
+  await page.waitForFunction(
+    ([b, p]) => window.browserSparc.output.slice(b).replace(/\x1b\[[0-9;]*[A-Za-z]/g, "").split("WISP-KEYBOARD")[1]?.includes(p),
+    [before, `wisp:${arch}>`], { timeout: 120000, polling: 100 }).catch(() => {});
+  const answer = plain(await page.evaluate((b) => window.browserSparc.output.slice(b), before));
+  const codes = [...answer.matchAll(/^WISP-KEY v=1 code=(\d+) value=1\r?$/gm)].map((m) => Number(m[1]));
+  rec.fb.keys = { keyboard: name, codes, ms: Date.now() - t0 };
+  check(rec, "fb keyboard", name === KEYBOARDS[arch] && codes.join() === "30,48,28,1",
+    `${name}: ${codes.join(" ")}`);
+}
+
+async function checkDoom(page, arch, rec) {
+  const query = `${arch === "sparc32" ? "" : `arch=${arch}&`}mode=doom`;
+  const st = await start(page, query, 600000);
+  rec.doom = { resume: st.resume, readyAfterQemuStartMs: st.times.prompt - st.times.qemuStart };
+  check(rec, "doom snapshot start", st.phase === "running" && st.resume, st.error || st.phase);
+  if (st.phase !== "running") return;
+  // fbDOOM's own frame rate (-fps: a line a second) and the canvas's redraws over a while
+  const measure = async () => {
+    const b = await page.evaluate(() => [window.browserSparc.output.length, window.browserSparc.display.drawn]);
+    const t0 = Date.now();
+    await page.waitForTimeout(doomSeconds * 1000);
+    const [out, drawn] = await page.evaluate((x) => [window.browserSparc.output.slice(x), window.browserSparc.display.drawn], b[0]);
+    const fps = [...plain(out).matchAll(/^fbdoom: fps (\d+)\r?$/gm)].map((m) => Number(m[1]));
+    const secs = (Date.now() - t0) / 1000;
+    return { fps, canvasRedrawsPerS: Number(((drawn - b[1]) / secs).toFixed(2)),
+      mean: fps.length ? Number((fps.reduce((x, y) => x + y, 0) / fps.length).toFixed(2)) : null };
+  };
+  rec.doom.title = await measure();
+  const shotA = await canvasPixels(page);
+  await page.focus("#screen");
+  for (const key of ["Escape", "Enter", "Enter", "Enter"]) {
+    await page.keyboard.press(key, { delay: 60 });
+    await page.waitForTimeout(3000);
+  }
+  rec.doom.game = await measure();
+  const shotB = await canvasPixels(page);
+  rec.doom.sha256 = [shotA.sha256, shotB.sha256];
+  console.log(`${arch} doom: title ${JSON.stringify(rec.doom.title)}, game ${JSON.stringify(rec.doom.game)}`);
+  check(rec, "doom frames", rec.doom.title.fps.length > 0 && shotA.sha256 !== shotB.sha256,
+    `fps lines ${rec.doom.title.fps.length}, canvas ${shotA.sha256 === shotB.sha256 ? "unchanged" : "changed"}`);
+}
+
 async function checkMachine(arch) {
   const rec = { arch, checks: {} };
   const page = await browser.newPage();
   page.on("pageerror", (e) => console.log(`${arch} page error:`, e.message));
   try {
+    const display = machines[arch].display;
+    if (display && modes.includes("fb") && display.modes.fb) await checkFb(page, arch, rec);
+    if (display && modes.includes("doom") && display.modes.doom) await checkDoom(page, arch, rec);
+    if (!modes.includes("serial")) return rec;
     const query = arch === "sparc32" ? "" : `arch=${arch}`;
     const early = await earlyInput(page, query);
     check(rec, "early input", early.ok, early.detail || `typed while ${early.typedIn}`);

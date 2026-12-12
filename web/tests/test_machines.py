@@ -54,6 +54,8 @@ class MachineTable(unittest.TestCase):
 
     def test_snapshot_names_unique(self):
         names = [m["snapshot"] for m in MACHINES.values()]
+        names += [e["snapshot"] for m in MACHINES.values()
+                  for e in m.get("display", {}).get("modes", {}).values()]
         self.assertEqual(len(names), len(set(names)))
 
     def test_firmware_paths(self):
@@ -85,6 +87,90 @@ class MachineTable(unittest.TestCase):
                          {"wisp-aarch64-kernel": "/wisp/wisp-aarch64-kernel"})
 
 
+DISPLAYS = {arch: m["display"] for arch, m in MACHINES.items() if "display" in m}
+
+
+class DisplayModes(unittest.TestCase):
+    def test_which(self):
+        # the PC first, then the SS-5 and sun4u; Arm virt's minimal device set has no display yet
+        self.assertEqual(tuple(DISPLAYS), ("sparc32", "sparc64", "x86_64"))
+        self.assertEqual(tuple(DISPLAYS["x86_64"]["modes"]), ("fb", "doom"))
+        self.assertEqual(tuple(DISPLAYS["sparc64"]["modes"]), ("fb", "doom"))
+        self.assertEqual(tuple(DISPLAYS["sparc32"]["modes"]), ("fb",))
+
+    def test_fields(self):
+        for arch, d in DISPLAYS.items():
+            with self.subTest(arch=arch):
+                for key in ("name", "keyboard", "kernel", "memory", "args", "modes"):
+                    self.assertIn(key, d)
+                self.assertEqual(d["kernel"], f"wisp-{arch}-kernel-fb")
+                self.assertLessEqual(d["memory"], MACHINES[arch]["maxMemory"])
+                for opt in ("-serial", "-chardev", "-m", "-kernel", "-append", "-display", "-drive"):
+                    self.assertNotIn(opt, d["args"])
+                for mode, e in d["modes"].items():
+                    self.assertIn(mode, ("fb", "doom"))
+                    self.assertTrue(e["ready"])
+                    if mode == "fb":
+                        self.assertEqual(e["ready"], [f"wisp:{arch}>"])
+                        self.assertIn("wisp=shell", e["append"].split())
+                    else:
+                        self.assertIn("disk", d)
+                        self.assertIn(f"wisp_run=/data/fbdoom-{arch}", e["append"].split())
+                        self.assertIn("wisp_data=/dev/sda", e["append"].split())
+                        self.assertIn("fbdoom: frame 70", e["ready"])
+
+    def test_pc_doom_command(self):
+        self.assertEqual(snap.machine_args(MACHINES["x86_64"], mode="doom"), [
+            "-M", "pc", "-L", "/fw", "-bios", "/fw/bios-256k.bin",
+            "-vga", "std", "-global", "VGA.xres=640", "-global", "VGA.yres=480",
+            "-m", "256", "-nodefaults", "-display", "none", "-monitor", "none",
+            "-serial", "chardev:console",
+            "-drive", "file=/disk/wisp-games.squashfs,format=raw,if=ide,index=0",
+            "-kernel", "/wisp/wisp-x86_64-kernel-fb", "-append",
+            "console=ttyS0 quiet wisp=run wisp_after=shell wisp_data=/dev/sda "
+            "wisp_run=/data/fbdoom-x86_64 -- @/data/freedoom1.rsp -fps",
+        ])
+        self.assertEqual(snap.snapshot_name(MACHINES["x86_64"], mode="doom"), "wisp-pc-doom-256m")
+        # the serial shell is unchanged, and ?mem= does not apply to a display mode
+        self.assertEqual(snap.snapshot_name(MACHINES["x86_64"]), "wisp-pc-128m")
+        self.assertEqual(snap.snapshot_name(MACHINES["x86_64"], 64, "fb"), "wisp-pc-fb-256m")
+        self.assertEqual(snap.modes(MACHINES["x86_64"]), ["serial", "fb", "doom"])
+        self.assertEqual(snap.modes(MACHINES["aarch64"]), ["serial"])
+        self.assertEqual(snap.ready("x86_64", MACHINES["x86_64"], "doom"), "fbdoom: frame 70")
+
+    def test_ss5_fb_command(self):
+        args = snap.machine_args(MACHINES["sparc32"], mode="fb")
+        self.assertNotIn("-drive", args)
+        self.assertEqual(args[:6], ["-M", "SS-5", "-bios", "/fw/openbios-sparc32", "-vga", "cg3"])
+        self.assertEqual(snap.page_files(MACHINES["sparc32"], "fb"), {
+            "openbios-sparc32": "/fw/openbios-sparc32",
+            "wisp-sparc32-kernel-fb": "/wisp/wisp-sparc32-kernel-fb",
+        })
+        self.assertEqual(snap.page_files(MACHINES["sparc64"], "doom")["wisp-games.squashfs"],
+                         "/disk/wisp-games.squashfs")
+
+    def test_games_disk_has_the_doom_machines(self):
+        text = read("web", "Dockerfile")
+        games = text[text.index("AS games"):text.index("AS files")]
+        for arch, d in DISPLAYS.items():
+            if "doom" in d["modes"]:
+                with self.subTest(arch=arch):
+                    self.assertIn(f"--binary {arch}=", games)
+                    self.assertEqual(d["disk"]["file"], "wisp-games.squashfs")
+
+    def test_patch(self):
+        patch = read("web", "patches", "emscripten-display.patch")
+        self.assertIn("+    { 'name': 'emscripten', 'if': 'CONFIG_EMSCRIPTEN' }", patch)
+        self.assertIn("+++ b/ui/emscripten.c", patch)
+        js = read("docs", "public", "browser-sparc", "browser-sparc.js")
+        # the shared block's layout, on both sides
+        for word in ("WD_LOCK,", "WD_GENERATION,", "WD_EV_HEAD,", "WD_HEADER = 16"):
+            self.assertIn(word, patch)
+        for word in ("LOCK: 2", "GENERATION: 5", "HEAD: 13", "HEADER: 16", "EVENTS: 256"):
+            self.assertIn(word, js)
+        self.assertIn("WD_EV_SIZE = 256", patch)
+
+
 class BuildCoversTable(unittest.TestCase):
     def test_qemu_targets(self):
         text = read("web", "scripts", "build-qemu.sh")
@@ -105,6 +191,14 @@ class BuildCoversTable(unittest.TestCase):
             for name in m["files"]:
                 with self.subTest(file=name):
                     self.assertIn(name, bundle)
+        # every display's kernel-fb is copied out of the kernel stage, the games disk is bundled,
+        # and the snapshot stage makes every mode
+        fb = re.search(r"for fb in ([a-z0-9_ ]+); do", text).group(1).split()
+        self.assertEqual(fb, list(DISPLAYS))
+        self.assertIn("TIER_FB=1", text)
+        self.assertIn('make-snapshot.py /src/machines.json "$a/all"', text)
+        self.assertIn("wisp-games.squashfs", bundle)
+        self.assertIn("fbdoom-source.tar.gz", bundle)
 
     def test_dockerignore(self):
         self.assertIn("!docs/public/browser-sparc/machines.json",
@@ -122,8 +216,15 @@ class PageCoversTable(unittest.TestCase):
         # the page's options in the order make-snapshot.py's machine_args() has them, around the
         # console's -chardev
         for opt in ('"-nodefaults"', '"-display", "none"', '"-monitor", "none"',
-                    '"-serial", "chardev:console"', '"-kernel", kernelPath', '"-append", machine.append'):
+                    '"-serial", "chardev:console"', '"-kernel", kernelPath', '"-append", machine.append',
+                    '...display.args', '"-display", "emscripten"', '"-append", entry.append',
+                    'format=raw,${disk.drive}'):
             self.assertIn(opt, js)
+
+    def test_page_has_screen(self):
+        html = read("docs", "public", "browser-sparc", "index.html")
+        for element in ('id="screen"', 'id="modes"', 'id="capture"', 'id="screen-wrap"'):
+            self.assertIn(element, html)
 
 
 if __name__ == "__main__":

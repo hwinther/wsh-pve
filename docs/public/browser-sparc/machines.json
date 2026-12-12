@@ -9,7 +9,22 @@
     "files": { "openbios-sparc32": "/fw/openbios-sparc32" },
     "kernel": "wisp-sparc32-kernel",
     "append": "console=ttyS0 wisp=shell",
-    "snapshot": "wisp-ss5"
+    "snapshot": "wisp-ss5",
+    "display": {
+      "name": "cg3, 1024 x 768, 8 bits",
+      "keyboard": "Sun Type 5 keyboard and mouse on the ESCC",
+      "kernel": "wisp-sparc32-kernel-fb",
+      "memory": 128,
+      "args": ["-vga", "cg3"],
+      "modes": {
+        "fb": {
+          "name": "Framebuffer",
+          "append": "console=ttyS0 wisp=shell",
+          "snapshot": "wisp-ss5-fb",
+          "ready": ["wisp:sparc32>"]
+        }
+      }
+    }
   },
   "sparc64": {
     "name": "Sun Ultra (sun4u)",
@@ -21,7 +36,29 @@
     "files": { "openbios-sparc64": "/fw/openbios-sparc64" },
     "kernel": "wisp-sparc64-kernel",
     "append": "console=ttyS0 wisp=shell",
-    "snapshot": "wisp-sun4u"
+    "snapshot": "wisp-sun4u",
+    "display": {
+      "name": "std VGA, 640 x 480",
+      "keyboard": "PS/2 keyboard and mouse on the EBus 8042",
+      "kernel": "wisp-sparc64-kernel-fb",
+      "memory": 256,
+      "args": ["-vga", "std", "-global", "VGA.xres=640", "-global", "VGA.yres=480", "-prom-env", "ps2-mouse?=true"],
+      "disk": { "file": "wisp-games.squashfs", "drive": "if=ide,index=0" },
+      "modes": {
+        "fb": {
+          "name": "Framebuffer",
+          "append": "console=ttyS0 wisp=shell wisp_data=/dev/sda",
+          "snapshot": "wisp-sun4u-fb",
+          "ready": ["wisp:sparc64>"]
+        },
+        "doom": {
+          "name": "Doom",
+          "append": "console=ttyS0 quiet wisp=run wisp_after=shell wisp_data=/dev/sda wisp_run=/data/fbdoom-sparc64 -- @/data/freedoom1.rsp -fps",
+          "snapshot": "wisp-sun4u-doom",
+          "ready": ["fbdoom: frame 70", "fbdoom: fps "]
+        }
+      }
+    }
   },
   "x86_64": {
     "name": "PC",
@@ -37,7 +74,29 @@
     },
     "kernel": "wisp-x86_64-kernel",
     "append": "console=ttyS0 wisp=shell",
-    "snapshot": "wisp-pc"
+    "snapshot": "wisp-pc",
+    "display": {
+      "name": "std VGA, 640 x 480",
+      "keyboard": "PS/2 keyboard and mouse on the i8042",
+      "kernel": "wisp-x86_64-kernel-fb",
+      "memory": 256,
+      "args": ["-vga", "std", "-global", "VGA.xres=640", "-global", "VGA.yres=480"],
+      "disk": { "file": "wisp-games.squashfs", "drive": "if=ide,index=0" },
+      "modes": {
+        "fb": {
+          "name": "Framebuffer",
+          "append": "console=ttyS0 wisp=shell wisp_data=/dev/sda",
+          "snapshot": "wisp-pc-fb",
+          "ready": ["wisp:x86_64>"]
+        },
+        "doom": {
+          "name": "Doom",
+          "append": "console=ttyS0 quiet wisp=run wisp_after=shell wisp_data=/dev/sda wisp_run=/data/fbdoom-x86_64 -- @/data/freedoom1.rsp -fps",
+          "snapshot": "wisp-pc-doom",
+          "ready": ["fbdoom: frame 70", "fbdoom: fps "]
+        }
+      }
+    }
   },
   "aarch64": {
     "name": "Arm virt",

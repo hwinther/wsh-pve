@@ -1,0 +1,318 @@
+ui: an Emscripten display for the Browser SPARC page (-display emscripten)
+
+Browser SPARC only (web/scripts/build-qemu.sh applies web/patches/*.patch after the wsh series).
+Written against plain upstream QEMU; nothing in it is LEMU-derived or sparc-specific. Only the
+WebAssembly build compiles it (host_os == 'emscripten'); the native build that makes the
+snapshots has no such display type and runs with -display none, which changes no device state.
+
+QEMU built with Emscripten runs its main loop in a worker (PROXY_TO_PTHREAD) and its memory is a
+fixed 2 GB SharedArrayBuffer, which the page's thread can read. The display is a
+DisplayChangeListener on the first graphic console: dpy_gfx_update converts the updated rectangle
+of the console's surface with pixman into an RGBA copy (the byte order of a canvas's ImageData) and
+adds the rectangle to a dirty box; dpy_gfx_switch reallocates the copy when the mode changes. A
+small block of 32-bit words shared with the page holds the size, a generation, a frame count, the
+dirty box (behind a lock word taken with atomics from both sides) and a ring of input events the
+page writes: keys as Linux key codes (QEMU 11.1's key events are Linux codes:
+qemu_input_event_send_key_linux), relative mouse motion and buttons. dpy_refresh (every 30 ms)
+sends the queued events to the machine's keyboard and mouse, once it runs (events typed while an
+incoming snapshot loads wait), and asks the device for an update. The page gets the block's address
+and the module's heap through Module.wshDisplay.attach(), called on its own thread at start.
+
+The QAPI DisplayType gains 'emscripten' under a new CONFIG_EMSCRIPTEN (host_os == 'emscripten').
+
+--- a/meson.build
++++ b/meson.build
+@@ -2436,6 +2436,7 @@
+ config_host_data.set('CONFIG_CAPSTONE', capstone.found())
+ config_host_data.set('CONFIG_COCOA', cocoa.found())
+ config_host_data.set('CONFIG_DARWIN', host_os == 'darwin')
++config_host_data.set('CONFIG_EMSCRIPTEN', host_os == 'emscripten')
+ config_host_data.set('CONFIG_FDT', fdt.found())
+ config_host_data.set('CONFIG_FUZZ', get_option('fuzzing'))
+ config_host_data.set('CONFIG_GCOV', get_option('b_coverage'))
+--- a/qapi/ui.json
++++ b/qapi/ui.json
+@@ -1522,6 +1522,9 @@
+ #
+ # @dbus: Start a D-Bus service for the display.  (Since 7.0)
+ #
++# @emscripten: Show the display in the web page that runs QEMU built
++#     with Emscripten, and take its keyboard and mouse.  (Since 11.1)
++#
+ # Since: 2.12
+ ##
+ { 'enum'    : 'DisplayType',
+@@ -1534,7 +1537,8 @@
+     { 'name': 'curses', 'if': 'CONFIG_CURSES' },
+     { 'name': 'cocoa', 'if': 'CONFIG_COCOA' },
+     { 'name': 'spice-app', 'if': 'CONFIG_SPICE' },
+-    { 'name': 'dbus', 'if': 'CONFIG_DBUS_DISPLAY' }
++    { 'name': 'dbus', 'if': 'CONFIG_DBUS_DISPLAY' },
++    { 'name': 'emscripten', 'if': 'CONFIG_EMSCRIPTEN' }
+   ]
+ }
+ 
+--- /dev/null
++++ b/ui/emscripten.c
+@@ -0,0 +1,249 @@
++/*
++ * Emscripten display: the console's surface and the keyboard and mouse for
++ * a web page
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ *
++ * QEMU runs in a WebAssembly module whose memory is a SharedArrayBuffer, and
++ * its main loop in a worker (PROXY_TO_PTHREAD). This display shares one small
++ * block of that memory with the page, which reads it from its own thread:
++ *
++ * - the guest's screen as RGBA bytes (the layout of a canvas's ImageData), the
++ *   size, a generation that changes with the size, and the rectangle updated
++ *   since the page last drew;
++ * - a ring of input events that the page writes and the main loop reads at
++ *   every display refresh (keys as Linux key codes, relative mouse motion and
++ *   buttons).
++ *
++ * A lock word (taken with atomics on both sides) guards the size, the
++ * generation and the rectangle; the pixels are copied without it, so a frame
++ * may tear, as on a real screen. The page gets the block's address and the
++ * module's heap from a call on its own thread: Module.wshDisplay.attach().
++ * Nothing else is needed from the page, and without it this display only
++ * converts frames nobody looks at.
++ */
++
++#include "qemu/osdep.h"
++#include "qemu/atomic.h"
++#include "qemu/module.h"
++#include "system/runstate.h"
++#include "ui/console.h"
++#include "ui/input.h"
++#include <emscripten.h>
++
++/* The block shared with the page, as 32-bit words. Keep in step with the page. */
++enum {
++    WD_MAGIC,           /* 0x57534844 ("WSHD") once set up */
++    WD_VERSION,         /* 1 */
++    WD_LOCK,            /* 0 free, 1 taken */
++    WD_WIDTH,
++    WD_HEIGHT,
++    WD_GENERATION,      /* changes when the size or the pixel buffer does */
++    WD_FRAMES,          /* updates so far */
++    WD_DIRTY_X0,        /* updated since the page took it; x1 == 0: nothing */
++    WD_DIRTY_Y0,
++    WD_DIRTY_X1,
++    WD_DIRTY_Y1,
++    WD_PIXELS_LO,       /* address of width * height * 4 bytes, RGBA */
++    WD_PIXELS_HI,
++    WD_EV_HEAD,         /* events written by the page */
++    WD_EV_TAIL,         /* events read by QEMU */
++    WD_EV_DROPPED,      /* events the page dropped on a full ring */
++    WD_HEADER = 16,
++    WD_EV_SIZE = 256,
++};
++
++/*
++ * Events, one word each: bits 31-28 the kind.
++ *   1 key:    bit 16 down, bits 15-0 the Linux key code
++ *   2 motion: bits 23-12 dx, bits 11-0 dy (two's complement, 12 bits)
++ *   3 button: bit 16 down, bits 15-0 0 left, 1 middle, 2 right, 3 wheel up,
++ *             4 wheel down
++ */
++#define WD_EV_KEY       1
++#define WD_EV_MOTION    2
++#define WD_EV_BUTTON    3
++
++static uint32_t wd[WD_HEADER + WD_EV_SIZE] QEMU_ALIGNED(64);
++static pixman_image_t *wd_image;
++static uint8_t *wd_pixels;
++static uint8_t *wd_retired;   /* the buffer before the last switch */
++static DisplayChangeListener *wd_dcl;
++
++static void wd_lock(void)
++{
++    while (qatomic_cmpxchg(&wd[WD_LOCK], 0, 1) != 0) {
++        /* the page holds it for a few loads and stores */
++    }
++}
++
++static void wd_unlock(void)
++{
++    qatomic_store_release(&wd[WD_LOCK], 0);
++}
++
++static void wd_dirty(int x, int y, int w, int h)
++{
++    if (w <= 0 || h <= 0) {
++        return;
++    }
++    wd_lock();
++    if (wd[WD_DIRTY_X1] == 0) {
++        wd[WD_DIRTY_X0] = x;
++        wd[WD_DIRTY_Y0] = y;
++        wd[WD_DIRTY_X1] = x + w;
++        wd[WD_DIRTY_Y1] = y + h;
++    } else {
++        wd[WD_DIRTY_X0] = MIN(wd[WD_DIRTY_X0], (uint32_t)x);
++        wd[WD_DIRTY_Y0] = MIN(wd[WD_DIRTY_Y0], (uint32_t)y);
++        wd[WD_DIRTY_X1] = MAX(wd[WD_DIRTY_X1], (uint32_t)(x + w));
++        wd[WD_DIRTY_Y1] = MAX(wd[WD_DIRTY_Y1], (uint32_t)(y + h));
++    }
++    wd[WD_FRAMES]++;
++    wd_unlock();
++}
++
++static void wd_gfx_update(DisplayChangeListener *dcl, int x, int y, int w,
++                          int h)
++{
++    DisplaySurface *surface = qemu_console_surface(dcl->con);
++
++    if (!surface || !wd_image) {
++        return;
++    }
++    x = MAX(x, 0);
++    y = MAX(y, 0);
++    w = MIN(x + w, surface_width(surface)) - x;
++    h = MIN(y + h, surface_height(surface)) - y;
++    if (w <= 0 || h <= 0) {
++        return;
++    }
++    /* x8r8g8b8 (or whatever the device has) to the page's RGBA, opaque */
++    pixman_image_composite(PIXMAN_OP_SRC, surface->image, NULL, wd_image,
++                           x, y, 0, 0, x, y, w, h);
++    wd_dirty(x, y, w, h);
++}
++
++static void wd_gfx_switch(DisplayChangeListener *dcl,
++                          DisplaySurface *new_surface)
++{
++    int w = new_surface ? surface_width(new_surface) : 0;
++    int h = new_surface ? surface_height(new_surface) : 0;
++
++    if (!wd_image || w != (int)wd[WD_WIDTH] || h != (int)wd[WD_HEIGHT]) {
++        uint8_t *pixels = w && h ? g_malloc0((size_t)w * h * 4) : NULL;
++        pixman_image_t *image = pixels ?
++            pixman_image_create_bits(PIXMAN_a8b8g8r8, w, h,
++                                     (uint32_t *)pixels, w * 4) : NULL;
++
++        wd_lock();
++        if (wd_image) {
++            pixman_image_unref(wd_image);
++        }
++        g_free(wd_retired);
++        wd_retired = wd_pixels;
++        wd_image = image;
++        wd_pixels = pixels;
++        wd[WD_WIDTH] = w;
++        wd[WD_HEIGHT] = h;
++        wd[WD_PIXELS_LO] = (uint32_t)(uintptr_t)pixels;
++        wd[WD_PIXELS_HI] = (uint32_t)((uint64_t)(uintptr_t)pixels >> 32);
++        wd[WD_DIRTY_X1] = 0;
++        wd[WD_GENERATION]++;
++        wd_unlock();
++        /*
++         * The page may still copy from the old buffer for one frame: it reads
++         * the generation under the lock before every copy, so it never starts
++         * one after this, but one in progress finishes. Keep the old buffer
++         * for that frame; the next switch frees it.
++         */
++    }
++    if (new_surface) {
++        wd_gfx_update(dcl, 0, 0, w, h);
++    }
++}
++
++static void wd_input(void)
++{
++    uint32_t tail = qatomic_read(&wd[WD_EV_TAIL]);
++    uint32_t head = qatomic_load_acquire(&wd[WD_EV_HEAD]);
++    QemuConsole *con = wd_dcl->con;
++    bool pointer = false;
++
++    /* Before the machine runs (an incoming snapshot), events wait here. */
++    if (tail == head || !runstate_is_running()) {
++        return;
++    }
++    for (; tail != head; tail++) {
++        uint32_t ev = qatomic_read(&wd[WD_HEADER + tail % WD_EV_SIZE]);
++        bool down = ev & (1u << 16);
++
++        switch (ev >> 28) {
++        case WD_EV_KEY:
++            qemu_input_event_send_key_linux(con, ev & 0xffff, down);
++            break;
++        case WD_EV_MOTION:
++            qemu_input_queue_rel(con, INPUT_AXIS_X,
++                                 (int32_t)((ev >> 12) << 20) >> 20);
++            qemu_input_queue_rel(con, INPUT_AXIS_Y,
++                                 (int32_t)(ev << 20) >> 20);
++            pointer = true;
++            break;
++        case WD_EV_BUTTON: {
++            static const InputButton buttons[] = {
++                INPUT_BUTTON_LEFT, INPUT_BUTTON_MIDDLE, INPUT_BUTTON_RIGHT,
++                INPUT_BUTTON_WHEEL_UP, INPUT_BUTTON_WHEEL_DOWN,
++            };
++            if ((ev & 0xffff) < ARRAY_SIZE(buttons)) {
++                qemu_input_queue_btn(con, buttons[ev & 0xffff], down);
++                pointer = true;
++            }
++            break;
++        }
++        }
++    }
++    if (pointer) {
++        qemu_input_event_sync();
++    }
++    qatomic_store_release(&wd[WD_EV_TAIL], tail);
++}
++
++static void wd_refresh(DisplayChangeListener *dcl)
++{
++    wd_input();
++    qemu_console_hw_update(dcl->con);
++}
++
++static const DisplayChangeListenerOps wd_ops = {
++    .dpy_name       = "emscripten",
++    .dpy_refresh    = wd_refresh,
++    .dpy_gfx_update = wd_gfx_update,
++    .dpy_gfx_switch = wd_gfx_switch,
++};
++
++static void emscripten_display_init(DisplayState *ds, DisplayOptions *opts)
++{
++    wd[WD_VERSION] = 1;
++    qatomic_store_release(&wd[WD_MAGIC], 0x57534844);
++    wd_dcl = g_new0(DisplayChangeListener, 1);
++    qemu_console_register_listener(qemu_console_lookup_default(), wd_dcl,
++                                   &wd_ops);
++    /* The module's heap is HEAPU8 in the page's thread too (fixed memory). */
++    MAIN_THREAD_ASYNC_EM_ASM({
++        if (Module.wshDisplay && Module.wshDisplay.attach) {
++            Module.wshDisplay.attach(HEAPU8, Number($0));
++        }
++    }, wd);
++}
++
++static QemuDisplay qemu_display_emscripten = {
++    .type = DISPLAY_TYPE_EMSCRIPTEN,
++    .init = emscripten_display_init,
++};
++
++static void register_emscripten_display(void)
++{
++    qemu_display_register(&qemu_display_emscripten);
++}
++
++type_init(register_emscripten_display);
+--- a/ui/meson.build
++++ b/ui/meson.build
+@@ -62,6 +62,9 @@
+ ))
+ system_ss.add(ui)
+ system_ss.add(when: pixman, if_true: files('console-vc.c'), if_false: files('console-vc-stubs.c'))
++if host_os == 'emscripten'
++  system_ss.add(files('emscripten.c'))
++endif
+ if dbus_display
+   system_ss.add(files('dbus-module.c'))
+ endif
