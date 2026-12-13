@@ -10,6 +10,7 @@ import importlib.util
 import json
 import os
 import re
+import socket
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -31,6 +32,7 @@ def load_script(name):
 
 
 snap = load_script("make-snapshot.py")
+clock = load_script("clock-check.py")
 MACHINES = snap.load_machines(os.path.join(PAGE, "machines.json"))
 ARCHES = ("sparc32", "sparc64", "x86_64", "aarch64")
 
@@ -101,12 +103,22 @@ class DisplayModes(unittest.TestCase):
     def test_fields(self):
         for arch, d in DISPLAYS.items():
             with self.subTest(arch=arch):
-                for key in ("name", "keyboard", "kernel", "memory", "args", "modes"):
+                for key in ("name", "width", "height", "keyboard", "kernel", "memory", "args", "files", "modes"):
                     self.assertIn(key, d)
                 self.assertEqual(d["kernel"], f"wisp-{arch}-kernel-fb")
                 self.assertLessEqual(d["memory"], MACHINES[arch]["maxMemory"])
                 for opt in ("-serial", "-chardev", "-m", "-kernel", "-append", "-display", "-drive"):
                     self.assertNotIn(opt, d["args"])
+                self.assertIn(f"{d['width']} x {d['height']}", d["name"])
+                # the display's ROM: QEMU looks it up by name in -L
+                args = MACHINES[arch]["args"] + d["args"]
+                self.assertEqual(args[args.index("-L") + 1], "/fw")
+                self.assertEqual(len(d["files"]), 1)
+                for name, path in d["files"].items():
+                    self.assertNotIn(",", name)  # GitHub renames such release assets
+                    self.assertEqual(os.path.dirname(path), "/fw")
+                    self.assertIn(path, snap.page_files(MACHINES[arch], "fb").values())
+                    self.assertNotIn(path, snap.page_files(MACHINES[arch]).values())
                 for mode, e in d["modes"].items():
                     self.assertIn(mode, ("fb", "doom"))
                     self.assertTrue(e["ready"])
@@ -141,13 +153,23 @@ class DisplayModes(unittest.TestCase):
     def test_ss5_fb_command(self):
         args = snap.machine_args(MACHINES["sparc32"], mode="fb")
         self.assertNotIn("-drive", args)
-        self.assertEqual(args[:6], ["-M", "SS-5", "-bios", "/fw/openbios-sparc32", "-vga", "cg3"])
+        self.assertEqual(args[:8], ["-M", "SS-5", "-bios", "/fw/openbios-sparc32", "-L", "/fw",
+                                    "-vga", "cg3"])
         self.assertEqual(snap.page_files(MACHINES["sparc32"], "fb"), {
             "openbios-sparc32": "/fw/openbios-sparc32",
+            "qemu-cgthree.bin": "/fw/QEMU,cgthree.bin",
             "wisp-sparc32-kernel-fb": "/wisp/wisp-sparc32-kernel-fb",
         })
         self.assertEqual(snap.page_files(MACHINES["sparc64"], "doom")["wisp-games.squashfs"],
                          "/disk/wisp-games.squashfs")
+
+    def test_clock_check_modes(self):
+        # every snapshot at wisp's prompt; nothing answers `info` while fbDOOM runs
+        self.assertEqual({a: clock.shell_modes(a, m) for a, m in MACHINES.items()}, {
+            "sparc32": ["serial", "fb"], "sparc64": ["serial", "fb"], "x86_64": ["serial", "fb"],
+            "aarch64": ["serial"],
+        })
+        self.assertIn('clock-check.py /src/machines.json "$a/all"', read("web", "Dockerfile"))
 
     def test_games_disk_has_the_doom_machines(self):
         text = read("web", "Dockerfile")
@@ -171,6 +193,18 @@ class DisplayModes(unittest.TestCase):
         self.assertIn("WD_EV_SIZE = 256", patch)
 
 
+class Drain(unittest.TestCase):
+    def test_takes_what_comes_until_the_time_is_up(self):
+        a, b = socket.socketpair()
+        with a, b:
+            b.sendall(b"fbdoom: fps 70\n")
+            self.assertEqual(snap.drain(a, 0.05), b"fbdoom: fps 70\n")
+            self.assertEqual(snap.drain(a, 0.05), b"")
+            b.sendall(b"last")
+            b.close()
+            self.assertEqual(snap.drain(a, 5), b"last")
+
+
 class BuildCoversTable(unittest.TestCase):
     def test_qemu_targets(self):
         text = read("web", "scripts", "build-qemu.sh")
@@ -188,7 +222,7 @@ class BuildCoversTable(unittest.TestCase):
         self.assertIn("./build.sh " + " ".join(ARCHES), text)
         bundle = text[text.index("AS bundle"):]
         for arch, m in MACHINES.items():
-            for name in m["files"]:
+            for name in [*m["files"], *m.get("display", {}).get("files", {})]:
                 with self.subTest(file=name):
                     self.assertIn(name, bundle)
         # every display's kernel-fb is copied out of the kernel stage, the games disk is bundled,

@@ -249,6 +249,12 @@ function displayClient(canvas) {
   };
   const unlock = () => Atomics.store(words, WD.LOCK, 0);
 
+  function resize(w, h) {
+    canvas.width = w;
+    canvas.height = h;
+    canvas.style.width = `${w}px`; // one CSS pixel each; index.html limits it to the page
+  }
+
   function frame(now) {
     lock();
     const gen = words[WD.GENERATION];
@@ -266,8 +272,7 @@ function displayClient(canvas) {
     }
     unlock();
     if (width && height && (canvas.width !== width || canvas.height !== height || !image)) {
-      canvas.width = width;
-      canvas.height = height;
+      resize(width, height);
       image = ctx.createImageData(width, height);
       stats.width = width;
       stats.height = height;
@@ -367,6 +372,7 @@ function displayClient(canvas) {
   canvas.addEventListener("contextmenu", (e) => e.preventDefault());
 
   return {
+    resize,
     // Called by QEMU (ui/emscripten.c) on this thread: the module's heap and the block's address.
     attach(heapU8, address) {
       heap = heapU8;
@@ -469,7 +475,9 @@ async function main() {
     : Math.min(machine.maxMemory, Math.max(16, parseInt(params.get("mem"), 10) || machine.memory));
   const kernelName = entry ? display.kernel : machine.kernel;
   const kernelPath = `/wisp/${kernelName}`;
-  const firmware = Object.keys(machine.files);
+  // page file name to path in QEMU's file system; a display has a ROM of its own
+  const firmwarePaths = { ...machine.files, ...(entry ? display.files : {}) };
+  const firmware = Object.keys(firmwarePaths);
   const disk = entry && display.disk ? display.disk : null;
 
   let screen = null;
@@ -478,6 +486,8 @@ async function main() {
     document.getElementById("screen-wrap").hidden = false;
     const canvas = document.getElementById("screen");
     screen = displayClient(canvas);
+    // the size QEMU will report, so that the page doesn't move when the machine starts
+    screen.resize(display.width, display.height);
     document.getElementById("capture").addEventListener("click", () => screen.captureMouse());
     canvas.focus();
   } else {
@@ -554,7 +564,7 @@ async function main() {
   if (resume) {
     args.push("-incoming", "file:/snap/state");
     term.write(snapLog);
-    setStatus("Resuming the machine from a snapshot taken at wisp's prompt...");
+    setStatus(`Resuming the machine from a snapshot taken at ${mode === "doom" ? "Doom's title screen" : "wisp's prompt"}...`);
   } else {
     setStatus(`Booting: ${firmware.length ? "the firmware, then " : ""}Linux (this can take minutes)...`);
   }
@@ -586,7 +596,7 @@ async function main() {
       (module) => {
         module.FS.mkdir("/fw");
         module.FS.mkdir("/wisp");
-        firmware.forEach((name, i) => module.FS.writeFile(machine.files[name], firmwareBytes[i]));
+        firmware.forEach((name, i) => module.FS.writeFile(firmwarePaths[name], firmwareBytes[i]));
         module.FS.writeFile(kernelPath, kernel);
         if (disk) {
           module.FS.mkdir("/disk");

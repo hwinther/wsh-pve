@@ -23,10 +23,12 @@
 // the machine's screen at the display's size; `fbtest` on the serial shell draws wisp's colour bars
 // (a white border around eight vertical bars), which must be on the canvas pixel for pixel (and the
 // canvas's SHA-256 is printed); then `keytest`, with A, B, Enter and Esc pressed on the focused
-// canvas, must report the machine's own keyboard and Linux key codes 30, 48, 28 and 1. `doom`: the
-// snapshot resumes fbDOOM at its title (with -fps), the frame rate fbDOOM reports and the canvas's
-// redraws are measured for DOOM_SECONDS (default 30), then Esc, Enter, Enter, Enter start a game
-// and the frame rate is measured again; the canvas must change.
+// canvas, must report the machine's own keyboard and Linux key codes 30, 48, 28 and 1, and
+// `mousetest`, with the pointer captured, the machine's mouse, its motion and its buttons. `doom`: the
+// snapshot resumes fbDOOM at its title (with -fps). The frame rate, from the frames and times fbDOOM
+// prints (its demo follows the title, and loading a level is part of it), and the canvas's redraws
+// are measured for DOOM_SECONDS (default 30), then Esc, Enter, Enter, Enter start a game and both
+// are measured again; there must be frames each time and the canvas must change.
 // Prints a JSON line per machine with the numbers. Exits 1 when a check fails.
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
@@ -51,10 +53,14 @@ const machines = JSON.parse(await readFile(join(dir, "machines.json"), "utf8"));
 const arches = (process.env.ARCHES || Object.keys(machines).join(",")).split(",");
 const modes = (process.env.MODES || "serial,fb,doom").split(",");
 const doomSeconds = Number(process.env.DOOM_SECONDS || 30);
-// The keyboard keytest must find on each machine (e2e/wisp/framebuffer.py INPUT_DEVICES)
+// The keyboard and mouse keytest and mousetest must find on each machine (e2e/wisp/framebuffer.py INPUT_DEVICES)
 const KEYBOARDS = {
   sparc32: "Sun Type 5 keyboard", sparc64: "AT Translated Set 2 keyboard",
   x86_64: "AT Translated Set 2 keyboard", aarch64: "QEMU Virtio Keyboard",
+};
+const MICE = {
+  sparc32: "Sun Mouse", sparc64: "ImExPS/2 Generic Explorer Mouse",
+  x86_64: "ImExPS/2 Generic Explorer Mouse", aarch64: "QEMU Virtio Mouse",
 };
 
 const types = {
@@ -220,6 +226,50 @@ async function checkFb(page, arch, rec) {
   rec.fb.keys = { keyboard: name, codes, ms: Date.now() - t0 };
   check(rec, "fb keyboard", name === KEYBOARDS[arch] && codes.join() === "30,48,28,1",
     `${name}: ${codes.join(" ")}`);
+
+  // mousetest the same way, with the pointer locked to the canvas ("Capture the mouse"): motion right
+  // and down, a left click, then the right button, which ends it.
+  // The pointer is captured first: Chromium sends one jump when the lock starts. Focusing the terminal
+  // keeps the lock.
+  const from = await page.evaluate(() => window.browserSparc.output.length);
+  await page.click("#capture");
+  await page.waitForFunction(() => document.pointerLockElement?.id === "screen", null, { timeout: 10000 });
+  await page.waitForTimeout(500);
+  await page.focus("#terminal textarea");
+  await page.keyboard.type("mousetest\r");
+  await page.waitForFunction(
+    ([b]) => /WISP-MOUSE dev=\S+ name=.*\r?\n|mousetest:/.test(window.browserSparc.output.slice(b)),
+    [from], { timeout: 120000, polling: 100 });
+  // As DOM events: headless Chromium reports a locked pointer's movement wrongly for the mouse
+  // Playwright drives (each press jumps by the pointer's position on the page).
+  const send = (type, init) => page.evaluate(([t, o]) => {
+    document.getElementById("screen").dispatchEvent(new MouseEvent(t, { bubbles: true, ...o }));
+  }, [type, init]);
+  for (let i = 0; i < 5; i++) {
+    await send("mousemove", { movementX: 6, movementY: 3 });
+    await page.waitForTimeout(80);
+  }
+  for (const button of [0, 2]) {
+    for (const type of ["mousedown", "mouseup"]) {
+      await send(type, { button });
+      await page.waitForTimeout(80);
+    }
+  }
+  await page.waitForFunction(
+    ([b, p]) => window.browserSparc.output.slice(b).replace(/\x1b\[[0-9;]*[A-Za-z]/g, "").split("WISP-MOUSE dev")[1]?.includes(p),
+    [from, `wisp:${arch}>`], { timeout: 120000, polling: 100 }).catch(() => {});
+  await page.evaluate(() => document.exitPointerLock());
+  const mouse = plain(await page.evaluate((b) => window.browserSparc.output.slice(b), from));
+  const events = [...mouse.matchAll(/^WISP-MOUSE-EV type=(\d+) code=(\d+) value=(-?\d+)\r?$/gm)].map((m) => m.slice(1).map(Number));
+  const sum = (code) => events.filter(([t, c]) => t === 2 && c === code).reduce((n, [, , v]) => n + v, 0);
+  const buttons = events.filter(([t]) => t === 1).map(([, c, v]) => `${c}:${v}`).join(" ");
+  const device = (/WISP-MOUSE dev=\S+ name=(.*?)\r?\n/.exec(mouse) || [])[1];
+  rec.fb.mouse = { device, x: sum(0), y: sum(1), buttons };
+  // The SS-5's Sun mouse splits a move and adds a compensating step: only its direction counts, as
+  // in e2e/wisp/framebuffer.py.
+  const moved = arch === "sparc32" ? sum(0) > 0 && sum(1) > 0 : sum(0) === 30 && sum(1) === 15;
+  check(rec, "fb mouse", device === MICE[arch] && moved && buttons === "272:1 272:0 273:1",
+    `${device}: x ${sum(0)}, y ${sum(1)}, buttons ${buttons}`);
 }
 
 async function checkDoom(page, arch, rec) {
@@ -234,10 +284,19 @@ async function checkDoom(page, arch, rec) {
     const t0 = Date.now();
     await page.waitForTimeout(doomSeconds * 1000);
     const [out, drawn] = await page.evaluate((x) => [window.browserSparc.output.slice(x), window.browserSparc.display.drawn], b[0]);
-    const fps = [...plain(out).matchAll(/^fbdoom: fps (\d+)\r?$/gm)].map((m) => Number(m[1]));
     const secs = (Date.now() - t0) / 1000;
-    return { fps, canvasRedrawsPerS: Number(((drawn - b[1]) / secs).toFixed(2)),
-      mean: fps.length ? Number((fps.reduce((x, y) => x + y, 0) / fps.length).toFixed(2)) : null };
+    // "fps N (F in M ms)": N is rounded, which says nothing near one frame a second, so the rate is
+    // computed from the frames and the guest's time. The median and the slowest frame as well: loading
+    // a level takes seconds without one.
+    const lines = [...plain(out).matchAll(/^fbdoom: fps \d+ \((\d+) in (\d+) ms\)\r?$/gm)]
+      .map((m) => [Number(m[1]), Number(m[2])]);
+    const frames = lines.reduce((n, [f]) => n + f, 0);
+    const ms = lines.reduce((n, [, t]) => n + t, 0);
+    const each = lines.flatMap(([f, t]) => Array(f).fill(Math.round(t / f))).sort((x, y) => x - y);
+    return { frames, guestMs: ms, wallS: Number(secs.toFixed(1)),
+      fps: ms ? Number(((frames * 1000) / ms).toFixed(2)) : null,
+      medianMs: each[each.length >> 1] ?? null, slowestMs: each.at(-1) ?? null,
+      canvasRedrawsPerS: Number(((drawn - b[1]) / secs).toFixed(2)) };
   };
   rec.doom.title = await measure();
   const shotA = await canvasPixels(page);
@@ -250,8 +309,8 @@ async function checkDoom(page, arch, rec) {
   const shotB = await canvasPixels(page);
   rec.doom.sha256 = [shotA.sha256, shotB.sha256];
   console.log(`${arch} doom: title ${JSON.stringify(rec.doom.title)}, game ${JSON.stringify(rec.doom.game)}`);
-  check(rec, "doom frames", rec.doom.title.fps.length > 0 && shotA.sha256 !== shotB.sha256,
-    `fps lines ${rec.doom.title.fps.length}, canvas ${shotA.sha256 === shotB.sha256 ? "unchanged" : "changed"}`);
+  check(rec, "doom frames", rec.doom.title.frames > 0 && rec.doom.game.frames > 0 && shotA.sha256 !== shotB.sha256,
+    `title ${rec.doom.title.fps} fps, game ${rec.doom.game.fps} fps, canvas ${shotA.sha256 === shotB.sha256 ? "unchanged" : "changed"}`);
 }
 
 async function checkMachine(arch) {

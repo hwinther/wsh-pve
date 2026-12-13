@@ -18,21 +18,35 @@ thread kept busy).
 
 The fix counts the matches that find the interrupt pending and raises it again each time the guest
 clears it by reading the limit register, so a late host delivers the ticks in a burst instead of
-dropping them. The backlog is capped at a minute; writing the limit or the mode clears it. The
+dropping them. The backlog is capped at a minute; writing the limit clears it. The
 count travels in a subsection that is only sent when it is not zero.
+
+Only the system timer gets this, not the processors' own timers. An SMP kernel on sun4m (wisp's
+framebuffer kernel) takes its scheduler ticks from those at level 14 and doesn't count them, and its
+handler (smp4m_ticker) enables interrupts again before it has left its stack frame: with the next
+interrupt always pending each one nested in the one before, and a backlog of 200 overflowed the
+kernel stack ("Trap 0x29 while interrupts disabled").
+
+"Pending" is the reached bit, so it must be clear whenever the interrupt is: writing the limit
+clears it too. Without that, a match before the kernel sets up the timer left the bit set with the
+interrupt lowered, every later match counted as missed and the interrupt never came again: the same
+kernel hung in calibrate_delay().
 
 --- a/hw/timer/slavio_timer.c
 +++ b/hw/timer/slavio_timer.c
-@@ -62,6 +62,8 @@
+@@ -62,6 +62,11 @@
      int64_t last_read_ns;
      bool last_read_valid;
      bool msw_read;      /* user timer: the MSW was read, the LSW is next */
-+    /* limit matches while the interrupt of an earlier one was still pending */
++    /*
++     * system timer: limit matches while the interrupt of an earlier one was
++     * still pending
++     */
 +    uint32_t missed;
  } CPUTimerState;
  
  #define TYPE_SLAVIO_TIMER "slavio_timer"
-@@ -206,6 +208,19 @@
+@@ -206,6 +211,19 @@
      t->msw_read = false;
  }
  
@@ -52,7 +66,7 @@ count travels in a subsection that is only sent when it is not zero.
  // timer callback
  static void slavio_timer_irq(void *opaque)
  {
-@@ -215,14 +230,26 @@
+@@ -215,14 +233,29 @@
  
      slavio_timer_get_out(t);
      trace_slavio_timer_irq(t->counthigh, t->count);
@@ -63,12 +77,15 @@ count travels in a subsection that is only sent when it is not zero.
      /* there is no interrupt if user timer or free-run */
      if (!slavio_timer_is_user(tc) && t->limit != 0) {
 +        /*
-+         * A match while the last one is still pending: the host ran this
-+         * timer late (several periods at once). Count it and raise the
-+         * interrupt again when the guest clears the pending one, so that
-+         * a guest counting ticks keeps time.
++         * A match of the system timer while the last one is still pending:
++         * the host ran this timer late (several periods at once). Count it
++         * and raise the interrupt again when the guest clears the pending
++         * one, so that a guest counting ticks keeps time. Not for the
++         * processors' timers: Linux doesn't count those, and its level 14
++         * handler takes the next interrupt before it has left the frame of
++         * this one, so a burst of them overflows the kernel stack.
 +         */
-+        if (t->reached) {
++        if (tc->timer_index == 0 && t->reached) {
 +            if (t->missed < slavio_timer_max_missed(t)) {
 +                t->missed++;
 +            }
@@ -83,7 +100,7 @@ count travels in a subsection that is only sent when it is not zero.
  }
  
  static uint64_t slavio_timer_mem_readl(void *opaque, hwaddr addr,
-@@ -253,6 +280,12 @@
+@@ -253,6 +286,12 @@
              qemu_irq_lower(t->irq);
              t->reached = 0;
              ret = t->limit & TIMER_LIMIT_MASK32;
@@ -96,15 +113,18 @@ count travels in a subsection that is only sent when it is not zero.
          }
          break;
      case TIMER_COUNTER:
-@@ -325,6 +358,7 @@
+@@ -324,7 +363,10 @@
+             ptimer_set_count(t->timer, USER_TO_PERIODS(t->limit - count));
          } else {
              // set limit, reset counter
++            // (no interrupt is pending now: the next match must raise it)
              qemu_irq_lower(t->irq);
++            t->reached = 0;
 +            t->missed = 0;
              t->limit = val & TIMER_MAX_COUNT32;
              if (t->limit == 0) { /* free-run */
                  ptimer_set_limit(t->timer,
-@@ -355,6 +389,7 @@
+@@ -355,6 +397,7 @@
          break;
      case TIMER_COUNTER_NORST:
          // set limit without resetting counter
@@ -112,15 +132,7 @@ count travels in a subsection that is only sent when it is not zero.
          t->limit = val & TIMER_MAX_COUNT32;
          ptimer_transaction_begin(t->timer);
          if (t->limit == 0) { /* free-run */
-@@ -394,6 +429,7 @@
-                     slavio_timer_read_reset(curr_timer);
-                     if (val & processor) { // counter -> user timer
-                         qemu_irq_lower(curr_timer->irq);
-+                        curr_timer->missed = 0;
-                         // counters are always running
-                         if (!curr_timer->run) {
-                             ptimer_stop(curr_timer->timer);
-@@ -448,6 +484,24 @@
+@@ -448,6 +491,24 @@
      },
  };
  
@@ -145,7 +157,7 @@ count travels in a subsection that is only sent when it is not zero.
  static const VMStateDescription vmstate_timer = {
      .name ="timer",
      .version_id = 3,
-@@ -460,6 +514,10 @@
+@@ -460,6 +521,10 @@
          VMSTATE_UINT32(run    , CPUTimerState),
          VMSTATE_PTIMER(timer, CPUTimerState),
          VMSTATE_END_OF_LIST()
@@ -156,7 +168,7 @@ count travels in a subsection that is only sent when it is not zero.
      }
  };
  
-@@ -485,6 +543,7 @@
+@@ -485,6 +550,7 @@
          curr_timer->limit = 0;
          curr_timer->count = 0;
          curr_timer->reached = 0;

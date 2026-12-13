@@ -136,10 +136,15 @@
         width: 640px;
         max-width: 100%;
         height: auto;
-        image-rendering: pixelated;
         background: #000;
         outline: none;
         cursor: default;
+      }
+      /* The script gives the canvas the screen's own width; sharp pixels unless it has to shrink. */
+      @media (min-width: 1080px) {
+        #screen {
+          image-rendering: pixelated;
+        }
       }
       #screen:focus {
         box-shadow: 0 0 0 2px var(--accent);
@@ -153,6 +158,9 @@
         color: #9198a1;
       }
       .term-wrap {
+        flex: 1 1 auto;
+        min-width: 0;
+        max-width: 100%;
         background: var(--term-bg);
         border: 1px solid var(--border);
         border-radius: 8px;
@@ -216,8 +224,9 @@
         framebuffer kernel with a second shell on the screen (try <code>fbtest</code>,
         <code>mandel fb</code> or <code>keytest</code> at either prompt), and <em>Doom</em> on the Sun
         Ultra and the PC starts fbDOOM with Freedoom (arrows, Ctrl to fire, Space to open, Esc for
-        the menu, <code>`</code> for the frame counter, Backspace quits to the shell). Esc also
-        releases a captured mouse.
+        the menu, <code>`</code> for the frame counter, Backspace quits to the shell). Doom runs, but
+        it isn't playable: at this speed a frame takes about a second on the PC and two to three on the
+        Sun Ultra, and loading a level ten to twenty seconds. Esc also releases a captured mouse.
       </p>
     </main>
     <script src="xterm.js"></script>

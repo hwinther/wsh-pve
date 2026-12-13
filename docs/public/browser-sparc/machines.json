@@ -12,10 +12,13 @@
     "snapshot": "wisp-ss5",
     "display": {
       "name": "cg3, 1024 x 768, 8 bits",
+      "width": 1024,
+      "height": 768,
       "keyboard": "Sun Type 5 keyboard and mouse on the ESCC",
       "kernel": "wisp-sparc32-kernel-fb",
       "memory": 128,
-      "args": ["-vga", "cg3"],
+      "args": ["-L", "/fw", "-vga", "cg3"],
+      "files": { "qemu-cgthree.bin": "/fw/QEMU,cgthree.bin" },
       "modes": {
         "fb": {
           "name": "Framebuffer",
@@ -39,10 +42,13 @@
     "snapshot": "wisp-sun4u",
     "display": {
       "name": "std VGA, 640 x 480",
+      "width": 640,
+      "height": 480,
       "keyboard": "PS/2 keyboard and mouse on the EBus 8042",
       "kernel": "wisp-sparc64-kernel-fb",
       "memory": 256,
-      "args": ["-vga", "std", "-global", "VGA.xres=640", "-global", "VGA.yres=480", "-prom-env", "ps2-mouse?=true"],
+      "args": ["-L", "/fw", "-vga", "std", "-global", "VGA.xres=640", "-global", "VGA.yres=480", "-prom-env", "ps2-mouse?=true"],
+      "files": { "vgabios-stdvga.bin": "/fw/vgabios-stdvga.bin" },
       "disk": { "file": "wisp-games.squashfs", "drive": "if=ide,index=0" },
       "modes": {
         "fb": {
@@ -77,10 +83,13 @@
     "snapshot": "wisp-pc",
     "display": {
       "name": "std VGA, 640 x 480",
+      "width": 640,
+      "height": 480,
       "keyboard": "PS/2 keyboard and mouse on the i8042",
       "kernel": "wisp-x86_64-kernel-fb",
       "memory": 256,
       "args": ["-vga", "std", "-global", "VGA.xres=640", "-global", "VGA.yres=480"],
+      "files": { "vgabios-stdvga.bin": "/fw/vgabios-stdvga.bin" },
       "disk": { "file": "wisp-games.squashfs", "drive": "if=ide,index=0" },
       "modes": {
         "fb": {

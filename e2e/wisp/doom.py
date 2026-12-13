@@ -42,6 +42,8 @@ GAMES = {
     "freedoom2": Game("freedoom2.wad", "DEMO1", 2664, ("esc", "ret", "ret")),
 }
 TIMED = re.compile(rb"timed (\d+) gametics in (\d+) realtics \(([\d.]+) fps\)")
+# -fps, once a second: the rate and, since patch 07 prints them, the frames and time behind it
+FPS_LINE = rb"^fbdoom: fps (\d+)(?: \((\d+) in (\d+) ms\))?$"
 # The prebuilt kernel-fb and fbdoom per architecture, with SHA256SUMS (.github/workflows/wisp-fb.yml)
 RELEASE = "https://github.com/hwinther/wsh-pve/releases/download/wisp-fb"
 # The response file on the data disk, by play mode
@@ -723,8 +725,8 @@ async def play_check(proc, monitor, dest, stem, log, scale, fps, step_time, keys
         found = check_frame(title, scale)
         print(f"{stem}: title frame {found}x", flush=True)
         if fps:
-            index, match = await lines.wait(rb"^fbdoom: fps (\d+)$", index, timeout=60)
-            await lines.wait(rb"^fbdoom: fps (\d+)$", index + 1, timeout=60)
+            index, match = await lines.wait(FPS_LINE, index, timeout=60)
+            await lines.wait(FPS_LINE, index + 1, timeout=60)
             check_overlay(await screendump("overlay"), found)
             print(f"{stem}: {match[0].decode()}, overlay drawn", flush=True)
         for name in keys:
@@ -742,7 +744,7 @@ async def play_check(proc, monitor, dest, stem, log, scale, fps, step_time, keys
             if any(line.startswith(b"fbdoom: fps ") for line in lines.lines[quiet:]):
                 raise ValueError("FPS lines continued after ` turned the overlay off")
             await key("grave_accent")
-            _, match = await lines.wait(rb"^fbdoom: fps (\d+)$", quiet, timeout=60)
+            _, match = await lines.wait(FPS_LINE, quiet, timeout=60)
             print(f"{stem}: ` toggled the overlay off and on ({match[0].decode()})", flush=True)
         await key("backspace")
     finally:

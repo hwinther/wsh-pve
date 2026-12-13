@@ -14,6 +14,11 @@
 # (+ds) has no prebuilt Python wheels, firmware or device trees, so meson and QEMU's Python tooling
 # come from Debian packages and the device trees are compiled (device-tree-compiler).
 #
+# sid comes from snapshot.debian.org at a fixed date (SID_SNAPSHOT): the build pins exact versions
+# from it (QEMU and libffi in scripts/build-qemu.sh and build-deps.sh), which sid itself drops
+# within weeks, and Emscripten's next major version would come in unannounced. Move the date and
+# the pins together.
+#
 # The snapshot stage boots wisp to its prompt on native QEMUs built from the same tree and saves each
 # machine as a migration stream, which the page loads with -incoming instead of booting (2.5 minutes
 # of OpenBIOS and Linux under the interpreter in a browser on the SS-5, under a second resumed).
@@ -27,11 +32,13 @@
 # 0.13.0, both fetched and checked against e2e/wisp/doom/fetch.py's pinned SHA-256, laid out by
 # e2e/wisp/games.py.
 ARG DEBIAN=debian:13
+ARG SID_SNAPSHOT=20261124T150000Z
 
 FROM ${DEBIAN} AS toolchain
+ARG SID_SNAPSHOT
 ENV DEBIAN_FRONTEND=noninteractive
 RUN sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/debian.sources \
-    && printf 'Types: deb deb-src\nURIs: http://deb.debian.org/debian\nSuites: sid\nComponents: main\nSigned-By: /usr/share/keyrings/debian-archive-keyring.pgp\n' \
+    && printf 'Types: deb deb-src\nURIs: http://snapshot.debian.org/archive/debian/%s\nSuites: sid\nComponents: main\nCheck-Valid-Until: no\nSigned-By: /usr/share/keyrings/debian-archive-keyring.pgp\n' "$SID_SNAPSHOT" \
         > /etc/apt/sources.list.d/sid.sources \
     && printf 'Package: *\nPin: release n=sid\nPin-Priority: 100\n' > /etc/apt/preferences.d/sid \
     && apt-get update \
@@ -90,24 +97,28 @@ RUN mkdir -p /inputs /games /tmp/src/fbdoom-source && python3 /wisp/doom/fetch.p
 
 # The firmware from the published pve-qemu-kvm (the project's own patched build, the files a PVE VM
 # uses): OpenBIOS for sparc32 and sparc64, SeaBIOS and the option ROMs QEMU's PC loads with -kernel
-# (linuxboot_dma.bin) and always (kvmvapic.bin); the Arm virt machine boots its kernel directly. And
-# xterm.js from Debian's libjs-xterm. Unpacked from the .debs without installing them.
+# (linuxboot_dma.bin) and always (kvmvapic.bin); the Arm virt machine boots its kernel directly. The
+# displays have a ROM each: the cg3's FCode (QEMU,cgthree.bin, without the comma here because release
+# assets can't have one) and the std VGA's BIOS, without which QEMU doesn't start. And xterm.js from
+# Debian's libjs-xterm. Unpacked from the .debs without installing them.
 FROM ${DEBIAN} AS files
+ARG SID_SNAPSHOT
 ENV DEBIAN_FRONTEND=noninteractive
 COPY repo/conf/wsh-pve.gpg.key /tmp/wsh-pve.gpg.key
 RUN apt-get update && apt-get install --no-install-recommends --assume-yes gnupg ca-certificates \
     && gpg --dearmor < /tmp/wsh-pve.gpg.key > /usr/share/keyrings/wsh-pve.gpg \
     && printf 'Types: deb\nURIs: https://debian.wshosting.no/debian/\nSuites: trixie\nComponents: main\nSigned-By: /usr/share/keyrings/wsh-pve.gpg\n' \
         > /etc/apt/sources.list.d/wsh-pve.sources \
-    && printf 'Types: deb\nURIs: http://deb.debian.org/debian\nSuites: sid\nComponents: main\nSigned-By: /usr/share/keyrings/debian-archive-keyring.pgp\n' \
+    && printf 'Types: deb\nURIs: http://snapshot.debian.org/archive/debian/%s\nSuites: sid\nComponents: main\nCheck-Valid-Until: no\nSigned-By: /usr/share/keyrings/debian-archive-keyring.pgp\n' "$SID_SNAPSHOT" \
         > /etc/apt/sources.list.d/sid.sources \
     && printf 'Package: *\nPin: release n=sid\nPin-Priority: 100\n' > /etc/apt/preferences.d/sid \
     && apt-get update \
     && mkdir -p /files /tmp/debs && cd /tmp/debs \
     && apt-get download pve-qemu-kvm/trixie libjs-xterm/sid \
     && for d in ./*.deb; do dpkg-deb -x "$d" /tmp/root; done \
-    && for f in openbios-sparc32 openbios-sparc64 bios-256k.bin linuxboot_dma.bin kvmvapic.bin; do \
-        cp "/tmp/root/usr/share/kvm/$f" /files/; done \
+    && for f in openbios-sparc32 openbios-sparc64 bios-256k.bin linuxboot_dma.bin kvmvapic.bin \
+        vgabios-stdvga.bin; do cp "/tmp/root/usr/share/kvm/$f" /files/; done \
+    && cp /tmp/root/usr/share/kvm/QEMU,cgthree.bin /files/qemu-cgthree.bin \
     && cp /tmp/root/usr/share/javascript/xterm/xterm/lib/xterm.js \
         /tmp/root/usr/share/javascript/xterm/xterm/css/xterm.css /files/ \
     && for d in ./*.deb; do dpkg-deb -W --showformat='${Package} ${Version}\n' "$d"; done > /files/versions-files.txt
@@ -124,7 +135,7 @@ COPY --from=files /files/ /page/
 COPY --from=games /games/wisp-games.squashfs /page/
 RUN for a in sparc32 sparc64 x86_64 aarch64; do \
         make-snapshot.py /src/machines.json "$a/all" /native /page /snap \
-        && clock-check.py /src/machines.json "$a" /native /snap || exit 1; done
+        && clock-check.py /src/machines.json "$a/all" /native /snap || exit 1; done
 
 # The page's binary files (the assets of the `browser-sparc` release, see docs/public/browser-sparc/)
 # and versions.txt with what went into them.
@@ -137,7 +148,7 @@ COPY --from=snapshot /snap/ /bundle/
 COPY --from=games /games/wisp-games.squashfs /games/fbdoom-source.tar.gz /bundle/
 COPY --from=games /games/versions-games.txt /tmp/
 RUN cd /tmp/files && cp openbios-sparc32 openbios-sparc64 bios-256k.bin linuxboot_dma.bin kvmvapic.bin \
-        xterm.js xterm.css /bundle/ \
+        vgabios-stdvga.bin qemu-cgthree.bin xterm.js xterm.css /bundle/ \
     && cat /tmp/kernels-versions.txt versions-files.txt /tmp/versions-games.txt >> /bundle/versions.txt \
     && cd /bundle && sha256sum qemu-system-* openbios-* *.bin wisp-* xterm.* fbdoom-* > SHA256SUMS \
     && ls -l /bundle && cat /bundle/versions.txt

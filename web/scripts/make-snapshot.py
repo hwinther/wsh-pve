@@ -110,9 +110,10 @@ def machine_args(machine, memory=None, mode=None):
 
 def page_files(machine, mode=None):
     """{page file name: path in the page's file system} for the firmware, the kernel and, in a
-    display mode, the data disk."""
+    display mode, the display's own ROM and the data disk."""
     display, entry = display_mode(machine, mode)
-    files = {**machine["files"], (display or machine)["kernel"]: kernel_path(machine, mode)}
+    files = {**machine["files"], **(display or {}).get("files", {}),
+             (display or machine)["kernel"]: kernel_path(machine, mode)}
     if display and entry.get("disk", True) and display.get("disk"):
         files[display["disk"]["file"]] = disk_path(display)
     return files
@@ -142,6 +143,22 @@ def connect(path, deadline):
             if time.monotonic() > deadline:
                 raise
             time.sleep(0.1)
+
+
+def drain(sock, seconds):
+    """What the console prints in the next <seconds>."""
+    data = b""
+    end = time.monotonic() + seconds
+    while (left := end - time.monotonic()) > 0:
+        sock.settimeout(left)
+        try:
+            more = sock.recv(65536)
+        except TimeoutError:
+            break
+        if not more:
+            break
+        data += more
+    return data
 
 
 class Qmp:
@@ -193,17 +210,22 @@ def snapshot(arch, machine, mode, qemu_dir, files_dir, out, memory=None):
         deadline = time.monotonic() + 30
         s = connect(con, deadline)
         transcript = b""
-        s.settimeout(300)
+        s.settimeout(120)
         start = time.monotonic()
         while want not in ANSI.sub("", transcript[-300:].decode("utf-8", "replace")):
-            data = s.recv(65536)
+            try:
+                data = s.recv(65536)
+            except TimeoutError:
+                data = b""
             if not data:
-                raise RuntimeError("console closed before the prompt")
+                tail = ANSI.sub("", transcript[-2000:].decode("utf-8", "replace"))
+                raise RuntimeError(f"{arch} {mode}: no {want!r}: the console closed or went quiet after:\n{tail}")
             transcript += data
         print(f"{arch} {mode}: {want!r} after {time.monotonic() - start:.1f} s", file=sys.stderr)
         # let the guest settle in its read() (in a display mode, the framebuffer shell's prompt or
-        # fbDOOM's next frames as well)
-        time.sleep(0.5 if mode == SERIAL else 3)
+        # fbDOOM's next frames as well). What it prints until the stream is complete is part of the
+        # transcript: the saved machine has printed it.
+        transcript += drain(s, 0.5 if mode == SERIAL else 3)
         q = Qmp(connect(qmp_path, time.monotonic() + 10))
         # Migrated while running (QEMU stops it for the last pass): a machine stopped first would
         # arrive paused, since the run state travels with the stream.
@@ -217,7 +239,8 @@ def snapshot(arch, machine, mode, qemu_dir, files_dir, out, memory=None):
                 break
             if status in ("failed", "cancelled"):
                 raise RuntimeError(f"migration {status}")
-            time.sleep(0.2)
+            transcript += drain(s, 0.2)
+        transcript += drain(s, 0.2)
         q.cmd("quit")
         proc.wait(timeout=30)
         with open(os.path.join(out, name + ".log"), "wb") as f:

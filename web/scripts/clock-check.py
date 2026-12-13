@@ -2,9 +2,11 @@
 """Checks that wisp's clock keeps up with the host when QEMU's main loop runs late, on the native
 QEMU the snapshot comes from.
 
-    clock-check.py <machines.json> <arch> <qemu dir> <snapshot dir> [min ratio]
+    clock-check.py <machines.json> <arch>[/<mode>|/all] <qemu dir> <snapshot dir> [min ratio]
 
-<snapshot dir> is make-snapshot.py's output directory (the machine's default memory size).
+<snapshot dir> is make-snapshot.py's output directory (the machine's default memory size). Without a mode, the serial shell; `/all` checks every
+mode that resumes at wisp's prompt (the framebuffer mode as well, whose kernel is SMP on the SS-5
+and sets its timers up differently, but not Doom, where no shell answers).
 
 Linux on sun4m counts the system timer's interrupts to keep time. In the browser, QEMU's main loop
 often wakes up later than the timer's 10 ms period (its poll() timeout is a setTimeout() on the
@@ -39,15 +41,27 @@ _spec.loader.exec_module(snap)
 UPTIME = re.compile(r"uptime\s+(\d+\.\d+) s")
 
 
+def shell_modes(arch, machine):
+    """The machine's modes whose snapshot is at wisp's prompt."""
+    return [m for m in snap.modes(machine) if snap.ready(arch, machine, m) == snap.prompt(arch)]
+
+
 def main():
-    machines_json, arch, qemu_dir, snap_dir = sys.argv[1:5]
+    machines_json, spec, qemu_dir, snap_dir = sys.argv[1:5]
+    arch, _sep, mode = spec.partition("/")
     machine = snap.load_machines(machines_json)[arch]
     min_ratio = float(sys.argv[5]) if len(sys.argv) > 5 else 0.95
-    state = os.path.join(snap_dir, snap.snapshot_name(machine) + ".state")
+    which = shell_modes(arch, machine) if mode == "all" else [mode or snap.SERIAL]
+    return max(check(arch, machine, m, qemu_dir, snap_dir, min_ratio) for m in which)
+
+
+def check(arch, machine, mode, qemu_dir, snap_dir, min_ratio):
+    """Runs one mode's snapshot through it; 0 when the clock keeps up."""
+    state = os.path.join(snap_dir, snap.snapshot_name(machine, mode=mode) + ".state")
     root = tempfile.mkdtemp(prefix="wsh-clock-")
     con = os.path.join(root, "console.sock")
     qemu = os.path.join(qemu_dir, machine["qemu"])
-    proc = subprocess.Popen([qemu] + snap.machine_args(machine) + [
+    proc = subprocess.Popen([qemu] + snap.machine_args(machine, mode=mode) + [
         "-chardev", f"socket,id=console,path={con},server=on,wait=on",
         "-incoming", f"file:{os.path.abspath(state)}",
     ])
@@ -86,7 +100,7 @@ def main():
             time.sleep(1)
         w1, g1 = uptime()
         ratio = (g1 - g0) / (w1 - w0)
-        print(f"clock-check {arch}: guest {g1 - g0:.2f} s in {w1 - w0:.2f} s of host time with QEMU stopped "
+        print(f"clock-check {arch} {mode}: guest {g1 - g0:.2f} s in {w1 - w0:.2f} s of host time with QEMU stopped "
               f"10 s of it: ratio {ratio:.3f} (minimum {min_ratio})", file=sys.stderr)
         return 0 if ratio >= min_ratio else 1
     finally:
