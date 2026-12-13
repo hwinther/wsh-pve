@@ -1,6 +1,6 @@
 ---
 title: Browser SPARC
-description: A SPARCstation 5 emulated in the browser, and wisp's other three machines (sun4u, PC, Arm virt), with QEMU built for WebAssembly and wisp's Linux shell on the serial console
+description: A SPARCstation 5 emulated in the browser, and wisp's other three machines (sun4u, PC, Arm virt), with QEMU built for WebAssembly and wisp's Linux shell on the serial console, and on three of them wisp's framebuffer on a canvas
 ---
 
 [Browser SPARC](/browser-sparc/) runs QEMU in the page: by default a SPARCstation 5
@@ -23,27 +23,48 @@ boots (`?arch=` in the address):
 Each machine is a QEMU of its own, so the SS-5's page downloads only the SS-5's files, as before.
 The shell is the same on all four (built per architecture); `info` shows which one runs.
 
-The page only runs free software: QEMU, OpenBIOS, SeaBIOS and wisp's Linux kernel and shell. No
+A second row of buttons picks the mode (`?mode=`) on the three machines that have a screen here:
+
+| Mode | `?mode=` | Machines | What it is |
+| --- | --- | --- | --- |
+| Serial shell (the default) | | all four | The shell above, in the terminal alone |
+| Framebuffer | `fb` | SS-5, sun4u, PC | wisp's framebuffer kernel with a second shell on the machine's own screen, a canvas next to the terminal, and its own keyboard. Try `fbtest` (colour bars), `mandel fb` or `keytest` at either prompt |
+| Doom | `doom` | sun4u, PC | fbDOOM with Freedoom: Phase 1, resumed at its title screen. It runs, but far too slowly to play (see "How fast") |
+
+Click the screen to type on the machine's keyboard, and the terminal to type on the serial line.
+"Capture the mouse" hands the pointer to the machine until Esc. The screens are the SS-5's cg3
+(1024 x 768, 8 bits) with a Sun Type 5 keyboard, and the std VGA (640 x 480) with a PS/2 keyboard on
+sun4u and the PC.
+
+The page only runs free software: QEMU, OpenBIOS, SeaBIOS, wisp's Linux kernel and shell, fbDOOM
+and Freedoom. No
 Sun PROM, Sun disk or other Sun or Oracle software is part of it, and none ever will be.
 
 ## What runs
 
 | File | Size | What it is |
 | --- | --- | --- |
-| `qemu-system-sparc.wasm`, `.js` | 12.9 MB, 0.4 MB | Upstream QEMU 11.1.3 with this project's patches (pve-qemu's `wsh/` series: all of them apply to upstream as they are) and the page's own `web/patches/` (see "How fast"), built with Emscripten for a wasm64 host. QEMU has no code generator for WebAssembly, so it runs the guest's code with TCI, its TCG interpreter |
-| `qemu-system-sparc64.wasm`, `.js` | 18.5 MB, 0.4 MB | The same for sun4u |
-| `qemu-system-x86_64.wasm`, `.js` | 36.2 MB, 0.4 MB | The same for the PC (every x86 board and device QEMU builds by default) |
+| `qemu-system-sparc.wasm`, `.js` | 13.0 MB, 0.4 MB | Upstream QEMU 11.1.3 with this project's patches (pve-qemu's `wsh/` series: all of them apply to upstream as they are) and the page's own `web/patches/` (see "How fast"), built with Emscripten for a wasm64 host. QEMU has no code generator for WebAssembly, so it runs the guest's code with TCI, its TCG interpreter |
+| `qemu-system-sparc64.wasm`, `.js` | 18.6 MB, 0.4 MB | The same for sun4u |
+| `qemu-system-x86_64.wasm`, `.js` | 36.3 MB, 0.4 MB | The same for the PC (every x86 board and device QEMU builds by default) |
 | `qemu-system-aarch64.wasm`, `.js` | 26.5 MB, 0.4 MB | The same for Arm, with the virt board only (QEMU's `minimal` device set: all of Arm's boards made it 52 MB) |
 | `openbios-sparc32`, `openbios-sparc64` | 0.4 MB, 1.6 MB | OpenBIOS from the published `pve-qemu-kvm` package, the firmware a PVE sparc VM uses |
 | `bios-256k.bin`, `linuxboot_dma.bin`, `kvmvapic.bin` | 0.3 MB | SeaBIOS and the option ROMs QEMU's PC loads (for `-kernel`, and the APIC's), from the same package |
+| `qemu-cgthree.bin`, `vgabios-stdvga.bin` | 1 KB, 39 KB | The displays' ROMs, from the same package: the cg3's FCode and the std VGA's BIOS (display modes only) |
 | `wisp-<arch>-kernel` | 1.3-3.1 MB | wisp's tier-1 kernel per architecture: Linux 7.3 `tinyconfig` with a one-program initramfs (PID 1 built with nolibc) |
-| `wisp-ss5-128m`, `wisp-sun4u-256m`, `wisp-pc-128m`, `wisp-virt-256m` `.state` and `.log` | 4.8, 14.2, 12.9, 9.8 MB | Each machine saved at wisp's first prompt, and the console output up to there (see below) |
-| `machines.json` | 2 KB | The machines' QEMU options, firmware and kernel, read by the page and by the build's snapshot scripts |
+| `wisp-<arch>-kernel-fb` | 3.6, 4.9, 2.1 MB | The framebuffer kernel for the display modes of the SS-5, sun4u and the PC: the display, keyboard, disk and sound drivers on top |
+| `wisp-games.squashfs` | 17.5 MB | The games disk (sun4u and the PC, display modes only): fbDOOM for both and Freedoom 0.13.0. `fbdoom-source.tar.gz` is fbDOOM's source (GPL-2.0) |
+| `wisp-ss5-128m`, `wisp-sun4u-256m`, `wisp-pc-128m`, `wisp-virt-256m` `.state` and `.log` | 4.8, 14.3, 12.9, 9.7 MB | Each machine saved at wisp's first prompt, and the console output up to there (see below) |
+| `wisp-ss5-fb-128m`, `wisp-sun4u-fb-256m`, `wisp-pc-fb-256m` | 7.2, 18.5, 17.9 MB | The same for the framebuffer mode |
+| `wisp-sun4u-doom-256m`, `wisp-pc-doom-256m` | 46.8, 44.0 MB | The machine with fbDOOM at its title screen |
+| `machines.json` | 4 KB | The machines' QEMU options, firmware and kernel, read by the page and by the build's snapshot scripts |
 | `xterm.js`, `xterm.css` | 0.3 MB | The terminal, from Debian's `libjs-xterm` 5.5.0 |
 | `coi-sw.js` | 2 KB | A service worker that makes the page cross-origin isolated (see below) |
 
-The WebAssembly modules and the snapshots compress well: gzip takes the four modules to 4.8, 6.8,
-8.3 and 8.3 MB and the snapshots to 1.3-2.5 MB.
+The WebAssembly modules and the snapshots compress well: gzip takes the four modules to 4.9, 6.8,
+8.3 and 8.3 MB, the serial shells' snapshots to 1.3-2.5 MB, the framebuffer ones to 2.0-4.2 MB and
+Doom's to 12-13 MB. All the files together are 299 MB; a page downloads only its own machine's and
+mode's.
 
 On the SS-5, QEMU starts as
 
@@ -82,6 +103,15 @@ What is typed before wisp's first prompt waits in the page and goes to the guest
 the snapshot's transcript shows a prompt before QEMU has started, and keys sent then reached the
 serial port before loading the snapshot replaced its state, so the shell lost the first of them.
 
+**The screen and the keyboard.** In a display mode QEMU runs with `-display emscripten`, a small
+display backend the page brings (`web/patches/emscripten-display.patch`). QEMU's main loop runs in a
+worker, and its memory is one `SharedArrayBuffer`, so the two sides only share a block of it: QEMU
+keeps an RGBA copy of the machine's screen and the rectangle that changed, and the page copies that
+rectangle to the canvas on every animation frame. The other way, the page writes key presses (as Linux key
+codes), mouse motion and buttons into a ring that QEMU empties 33 times a second into the machine's
+own keyboard and mouse. The snapshots are taken with the same display devices and no display
+backend, which a migration stream doesn't record.
+
 **Cross-origin isolation.** QEMU runs its threads (main loop, vCPU) as Web Workers sharing one
 `SharedArrayBuffer`, which browsers allow only in a page served with the
 `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`
@@ -95,8 +125,8 @@ Chromium; current Chrome, Edge and Firefox have both.
 
 ## How fast
 
-Measured with headless Chromium 156 on a desktop PC (a 16-vCPU virtual machine), the page served
-from `localhost`:
+The serial shell, measured with headless Chromium 156 on a desktop PC (a 16-vCPU virtual machine),
+the page served from `localhost`:
 
 | | SS-5 (sparc32) | sun4u (sparc64) | PC (x86_64) | Arm virt (aarch64) |
 | --- | --- | --- | --- | --- |
@@ -116,6 +146,29 @@ runs about 100 times slower than QEMU's TCG on a PC, and about 5 times slower th
 interpreter built natively (`SPARC.md`, "TCI (QEMU's TCG interpreter)"): the interpreter compiled
 to WebAssembly with 64-bit memory and Asyncify. Output and input are immediate once the machine is
 idle.
+
+The display modes, measured with headless Chromium 156 on a 14-vCPU virtual machine (Core i9-9900K),
+the page served from `localhost`:
+
+| | SS-5 | sun4u | PC |
+| --- | --- | --- | --- |
+| Framebuffer: from the snapshot to a running prompt, after QEMU starts | 1.8 s | 1.8 s | 1.7 s |
+| Doom: from the snapshot to its first line | | 2.4-4.0 s | 2.7-3.3 s |
+| Doom, a frame in the demo after the title (median) | | 2.6 s | 0.94 s |
+| Doom, a frame in a started game (median) | | 2.2 s | 0.80 s |
+| Doom, frames per second over a minute, demo / game, with one level load in each | | 0.33 / 0.34 | 0.85 / 0.94 |
+| Doom, the longest wait without a frame (loading a level) | | 13-17 s | 7-18 s |
+| Canvas redraws per second while Doom runs | | 9 | 11-12 |
+
+So Doom runs, with the right picture and the keyboard working, at about a frame a second on the PC and
+one every two to three seconds on sun4u: a demonstration, not a game. The same fbDOOM holds 60-70
+frames a second at its title in the native QEMU that makes the snapshot. The canvas is redrawn more
+often than Doom finishes a frame because a frame arrives in pieces: the guest takes long enough to
+write it that several screen refreshes catch it half way.
+
+The framebuffer shell is quick enough to use, and what it draws is exact: `fbtest`'s colour bars are
+on the canvas pixel for pixel on all three machines, `keytest` reports the machine's own keyboard and
+the keys pressed on the canvas, and `mousetest` the captured mouse's motion and buttons.
 
 **The guest's clock.** It keeps to the wall clock on all four (`info`'s uptime, `bench`'s time).
 Builds before `web/patches/slavio-timer-missed-ticks.patch` let the SS-5's fall behind, about 3
@@ -137,14 +190,23 @@ The build checks it: `clock-check.py` holds up each native QEMU with `SIGSTOP`, 
 runs every machine in headless Chrome with its main thread kept busy and checks `mandel` there too
 (`web/scripts/browser-check.mjs`).
 
+The SS-5's framebuffer kernel is an SMP one, and needed two corrections to that patch. It sets up its
+timers while a tick from before is still pending, which the patch took for a tick it had already
+delivered, so the kernel waited forever for its first one; and its per-processor timer interrupt
+nests when the next one is already there, so making up for those overflowed the kernel's stack. The
+patch now makes up for the system timer's ticks only, which are the ones Linux counts.
+
 ## Building it
 
 `web/Dockerfile` builds the files from Debian packages only: Emscripten 6.0.5 from Debian sid,
 QEMU's and its libraries' sources from Debian source packages (`apt-get source`: QEMU 11.1.3,
 glib 2.84, pixman, libffi 3.5.2, pcre2, zlib, and libfdt from dtc 1.7.2 for the Arm virt machine),
 Debian's kernel source and xterm.js, and OpenBIOS and SeaBIOS from this project's apt repository.
+The two things from elsewhere are fbDOOM's source and Freedoom's release, checked against pinned
+SHA-256 sums. sid is taken from snapshot.debian.org at a fixed date, since sid itself drops the pinned
+versions within weeks.
 QEMU gets pve-qemu's `wsh/` patches and then the page's own in `web/patches/`, each with its reason
-at the top (the SS-5 timer fix above); they go into the native QEMU
+at the top (the display and the SS-5 timer fix above); they go into the native QEMU
 that makes the snapshots too, since a migration stream only loads into the same device models. The
 SS-5, sun4u and PC emulators share one build tree with QEMU's default devices; the Arm one has a
 tree of its own with only the virt board. The `Browser SPARC` workflow
@@ -165,11 +227,11 @@ service worker is allowed without HTTPS. `python3 -m unittest discover -s web/te
 
 ## Not done yet
 
-- A display: the SS-5's TCX or cg3, sun4u's and the PC's VGA, Arm's ramfb or virtio-gpu on a
-  canvas, with the keyboard and mouse (and with it wisp's framebuffer kernel and fbDOOM).
+- A display for Arm virt (ramfb or virtio-gpu, with a virtio keyboard): its module has neither device.
+- Doom on the SS-5: fbDOOM for sparc32 needs the uClibc-ng toolchain, which this build doesn't have.
 - Sound (the CS4231 and the PC's sound cards through WebAudio) and networking (a WebSocket proxy).
 - A smaller PC module: like Arm's, it could leave out the boards and devices the `pc` machine
   doesn't use.
 - A local file picker for a user's own PROM or disk images, which never leave the browser.
 - Speed: QEMU's WebAssembly code generator (an out-of-tree series, not in QEMU 11.2) instead of
-  the interpreter.
+  the interpreter. Doom needs it.
