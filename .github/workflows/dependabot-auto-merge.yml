@@ -7,13 +7,17 @@ name: Dependabot auto-merge
 #
 #   label (pull_request, Dependabot only)  dependabot/fetch-metadata decides: a patch/minor update
 #                                          outside GitHub Actions that touches nothing under
-#                                          .github/ or deploy/ gets the `automerge` label.
+#                                          .github/ or deploy/ gets the `automerge` label; any
+#                                          other Dependabot PR is assigned to the owner for review.
 #                                          GITHUB_TOKEN only.
 #   check (workflow_run, see the list)     runs from main: if the PR still carries `automerge`,
 #                                          every check run on its head commit is done, none failed
 #                                          and at least one build/test check passed. Cancelled
 #                                          runs that a successful run of the same workflow replaced
-#                                          don't count. GITHUB_TOKEN (read) only.
+#                                          don't count. GITHUB_TOKEN (read) only. A failed check
+#                                          (once nothing is pending) hands the PR to `assign`.
+#   assign (only when check gave up)       assigns the owner, so only PRs that need a person show
+#                                          up as assigned. GITHUB_TOKEN (pull-requests: write).
 #   merge (only when check found one)      in the main-only `devops-bot` environment: approve the
 #                                          checked commit and merge it as the wshno-devops-bot App
 #                                          (an App merge triggers the workflows on main; a
@@ -25,6 +29,10 @@ name: Dependabot auto-merge
 # The path check repeats the targeted CODEOWNERS (workflows, actions, deploy/) because not every
 # repo's ruleset enforces code-owner review. Majors are left for review. Add the `automerge` label by
 # hand to opt another PR in (the merge job still requires every check to be green).
+#
+# The owner is no longer assigned by dependabot.yml in repos with this workflow (built without
+# `assignees` by settings-sync/dependabot/build.py). A failure in a workflow that is not in the
+# workflow_run list below is only seen when a listed workflow completes after it.
 #
 # Needs: repository variable DEVOPS_BOT_CLIENT_ID, and secret APP_PRIVATE_KEY (the App's key) in the
 # `devops-bot` environment (synced from wshno/devops: deployment branch policy main only, so a
@@ -64,6 +72,7 @@ jobs:
         uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
 
       - name: Label patch/minor updates for auto-merge
+        id: label
         if: steps.meta.outputs.package-ecosystem != 'github_actions' && (steps.meta.outputs.update-type == 'version-update:semver-patch' || steps.meta.outputs.update-type == 'version-update:semver-minor')
         env:
           GH_TOKEN: ${{ github.token }}
@@ -81,12 +90,25 @@ jobs:
           fi
           gh label create automerge -R "$REPO" --color 0E8A16 --description "Merged automatically once every check is green" 2>/dev/null || true
           gh pr edit "$PR" -R "$REPO" --add-label automerge
+          echo "labelled=true" >> "$GITHUB_OUTPUT"
+
+      # Majors, GitHub Actions and owner-reviewed paths are never merged here: a person has to look.
+      - name: Assign updates that need review
+        if: steps.label.outputs.labelled != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          ASSIGNEE: hwinther
+        run: gh pr edit "$PR" -R "$REPO" --add-assignee "$ASSIGNEE"
 
   check:
-    if: github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success'
+    # Any conclusion: a failed run is how a failing PR gets assigned (the check-run scan below sees it).
+    if: github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request'
     runs-on: ${{ vars.RUNS_ON || 'ubuntu-latest' }}
     outputs:
       pr: ${{ steps.check.outputs.pr }}
+      review: ${{ steps.check.outputs.review }}
     permissions:
       actions: read
       checks: read
@@ -136,19 +158,40 @@ jobs:
                 $2 == "completed" && $3 == "success" && $4 !~ /^(zizmor|poutine|label|labeler|assign-author)$/ {b++}
                 END {print p+0, f+0, b+0}')
           echo "PR #$pr at $SHA: $pending pending, $failed failed, $built build/test checks passed"
-          if [ "$failed" -gt 0 ]; then
-            echo "::notice::#$pr has failing checks; leaving it for review."
-            exit 0
-          fi
+          # Pending first: a run cancelled by a newer one counts as failed until that newer run has
+          # succeeded, so judging failures before everything is done would assign PRs that go green.
           if [ "$pending" -gt 0 ]; then
             echo "Checks still running; the next completed workflow retries."
             exit 0
           fi
+          if [ "$failed" -gt 0 ]; then
+            echo "::notice::#$pr has failing checks; leaving it for review."
+            echo "review=$pr" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           if [ "$built" -eq 0 ]; then
+            # Not assigned: a listed scanner can finish before CI has created its check runs.
             echo "::notice::#$pr has no passing build/test check (only scanners); leaving it for review."
             exit 0
           fi
           echo "pr=$pr" >> "$GITHUB_OUTPUT"
+
+  # Auto-merge gave up on the PR: hand it to the owner. Adding an assignee twice is a no-op, so every
+  # failing workflow_run may call this.
+  assign:
+    needs: check
+    if: needs.check.outputs.review != ''
+    runs-on: ${{ vars.RUNS_ON || 'ubuntu-latest' }}
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Assign the owner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ needs.check.outputs.review }}
+          ASSIGNEE: hwinther
+        run: gh pr edit "$PR" -R "$REPO" --add-assignee "$ASSIGNEE"
 
   # A separate job so the environment (and its deployment record) is only used for a real merge.
   merge:
