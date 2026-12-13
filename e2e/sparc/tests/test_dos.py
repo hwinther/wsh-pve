@@ -285,6 +285,28 @@ class Tools(unittest.TestCase):
         self.assertNotIn(b"\xf4", busy + busyk)  # never halts
         self.assertEqual(sorted(dos_tools.COMS), ["busy", "busyk", "emschk", "sndchk", "vgaar", "vgartrc", "wshidle"])
 
+    def test_iso_names(self):
+        """The tools are found on the CD with long names and on the one with 8.3 names, where an exact
+        name wins over a shortened one."""
+        self.assertEqual([dos_tools.short_name(n) for n in ("himemx338", "ctmouse.exe", "readme.html")],
+                         ["HIMEMX33", "CTMOUSE.EXE", "README.HTM"])
+
+        def iso(tree):
+            i = dos_tools.Iso.__new__(dos_tools.Iso)
+            i.root, i.listdir = tree, lambda d: [{"name": k, "node": v} | (v if isinstance(v, dict) else {})
+                                                 for k, v in d.get("sub", {}).items()]
+            return i
+
+        def folder(**sub):
+            return {"sub": sub}
+
+        long = iso(folder(CUTEMOUSE=folder(BIN={"sub": {"CTMOUSE.EXE": "long"}})))
+        short = iso(folder(CUTEMOUS=folder(BIN={"sub": {"CTMOUSE.EXE": "short"}})))
+        both = iso(folder(CUTEMOUS=folder(), CUTEMOUSE=folder(BIN={"sub": {"CTMOUSE.EXE": "exact"}})))
+        for i, want in ((long, "long"), (short, "short"), (both, "exact")):
+            self.assertEqual(i.find("cutemouse/bin/ctmouse.exe")["node"], want)
+        self.assertRaises(FileNotFoundError, short.find, "cutemouse/bin/nothere.exe")
+
     def test_tool_list(self):
         self.assertIn("UMASCAN.COM", dos_tools.TOOLS)
         for name in dos_tools.TOOLS:

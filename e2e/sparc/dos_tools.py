@@ -61,6 +61,12 @@ TOOLS = {
 
 # --- ISO 9660, read only ---------------------------------------------------------------------------
 
+def short_name(name):
+    """The 8.3 name mkisofs gives a longer one at ISO 9660 level 1: `himemx338` is HIMEMX33."""
+    base, dot, ext = name.upper().partition(".")
+    return base[:8] + dot + ext[:3]
+
+
 class Iso:
     """The primary volume's directory tree of an ISO 9660 image (no Rock Ridge/Joliet needed: the DOS
     files have 8.3 names there)."""
@@ -96,9 +102,12 @@ class Iso:
         return out
 
     def find(self, path):
+        """The record of a file or folder, by its full name or, on a disc with 8.3 names only, its short
+        one: the utility CD has been made both ways (`mkisofs -l`, and 8.3 names plus Joliet)."""
         d = self.root
         for part in path.strip("/").split("/"):
-            d = next((r for r in self.listdir(d) if r["name"].lower() == part.lower()), None)
+            names = {r["name"].upper(): r for r in self.listdir(d)}
+            d = names.get(part.upper()) or names.get(short_name(part))
             if d is None:
                 raise FileNotFoundError(path)
         return d
