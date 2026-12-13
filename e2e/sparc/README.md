@@ -166,6 +166,18 @@ docker run --rm -v /mnt/os/iso:/mnt/os/iso:ro -v /mnt/os/disks:/mnt/os/disks:ro 
   --runs /mnt/runs/m1 --iso /mnt/os/iso --disks /mnt/os/disks
 ```
 
+The media in these directories (and in the floppy, bench disk and PROM directories) may be absolute
+symlinks into another read-only mount on the host. Inside the container such a link dangles unless
+that mount is bound too, so the workflows (`sparc-lab.yml`, `sparc-lab-lemu.yml`) bind it read only at
+the same path: `media_mounts.py DIR...` prints the `-v` arguments for the mount holding each link
+target outside the given directories (nothing when there are no such links; a broken link is a
+warning). By hand, add its output to the `docker run`:
+
+```sh
+mapfile -t links < <(python3 e2e/sparc/media_mounts.py /mnt/os/iso /mnt/os/disks)
+docker run --rm -v /mnt/os/iso:/mnt/os/iso:ro -v /mnt/os/disks:/mnt/os/disks:ro "${links[@]}" ...
+```
+
 | Matrix | Cases | Time |
 | ------ | ----- | ---- |
 | `smoke` | Solaris 2.6 disk with OpenBIOS, 2.5.1 disk with `BIOS=ss5.bin`, 2.6 CD to the installer with OpenBIOS; all SS-5 | ~6 min |
@@ -3104,8 +3116,15 @@ and the screenshots must be 1152x900 (`solaris-framebuffer.py` `SIZE`). `--dbus-
 with `ati`. `--export` refuses `--vga` (and `--packages`) as before: the boot test logs in on ttya,
 which the finished VM no longer has.
 
-Not run through PVE yet: the unit tests cover the options, the package list, the CD's name and the
-framebuffer phases (`tests/test_targets.py`, `MediaPackagesAndVga`).
+Run through PVE on the lab host (2026-12-12, pve-qemu-kvm 11.1.3-4+wsh50, qemu-server 9.2.24+wsh8,
+pve-manager 9.3.1+wsh5; `lab.py install sol8-sun4u --vga ati --check`): passed in 52.4 min, install
+2181 s, firstboot 263 s, packages 211 s, check 155 s, fbprepare 158 s, framebuffer 148 s. The
+reconfigure boot made `/dev/fb -> /devices/pci@1f,0/pci@1,1/SUNW,m64B@2:m640`, `modinfo` lists
+`m64 (m64.c 8.22 Oct 19 2001)`, `/var/adm/messages` has `m64#0: 1152x900, 4M mappable`, and dtlogin
+came up 98 s into the framebuffer boot on a 1152x900 screen
+([screenshot](../../docs/src/assets/sparc-solaris8-ati-dtlogin.png)). The unit tests cover the
+options, the package list, the CD's name and the framebuffer phases (`tests/test_targets.py`,
+`MediaPackagesAndVga`).
 
 ### Framebuffer and shutdown tests
 
@@ -3492,6 +3511,21 @@ installation), `a` (CD-ROM); root password empty, entropy `x` (not now), `x` (fi
 Return, `x` (exit), then `sync; halt -p`. Its GENERIC kernel attaches `apc0`; NetBSD 9.3's has no APC
 driver and spins. `netbsd-install-sparc.py` now gives the same answers by script (the
 `netbsd111-sparc` install target); the disk itself wasn't remade.
+
+Linux on sun4m idles through the APC from 2.4 on, and through `linux-idle` (pve-qemu `wsh/0215`-`0217`)
+where it can't: 2.2 everywhere, and 2.4 and 2.6 where `pm_idle` stays NULL (the LX, which has no APC,
+or `apc=noidle`); `TRACE=sparc_linux_idle_match*` shows which loop matched (`Linux 2.2 idle loop`,
+`Linux 2.4/2.6.8 idle loop`, `Linux 2.6.18 idle loop`). Which kernels were measured, and how, is in
+`submodules/SPARC.md` ("Linux 2.4 and 2.6 idle loops"). Besides the CDs of the install targets, the
+lab host has three data CDs (not bootable) with the older kernels: `debian-2.1-slink-sparc-data.iso`,
+`debian-2.2-potato-sparc-data.iso` (installer files and kernel packages from archive.debian.org) and
+`redhat-5.2-sparc-tree.iso` (the Red Hat 5.2 sparc tree), each with a `.json` beside it that says
+where it came from, how it was made and which checksums and signatures were checked; the trees they
+were made from are under `linux-trees/`. Their installers boot with `-kernel` and `-initrd` (potato:
+`sun4cdm/tftpboot.img`; slink: `linux-a.out` with `root.bin`, or `tftpboot-2.2.1.img`); slink's and
+Red Hat 5.2's `tftpboot.img` don't find their ramdisk when QEMU loads them. Debian 3.1's 2.6.8 isn't on
+its netinst (which boots 2.4.27): its `vmlinuz` from `kernel-image-2.6.8-4-sparc32` in the netinst's pool boots
+with the netinst's `initrd.gz` and `init=/bin/sh`.
 
 ## The bench disk
 

@@ -186,14 +186,16 @@ maintains the patches.
 | `0212-tests-qtest-test-SunOS-s-abort-of-a-paused-CS4231-pl` | `sun4m-cs4231-test` cases `pause-abort` (SunOS's order: one buffer playing and one loaded, pause, PMI cleared, counts read, PEN off, both pages unmapped, then PIE off, unpause, a new next buffer, PEN: the new buffer is taken within 20 ms with its PI, PMI 80-130 ms later, and the IOMMU reports no fault) and `pause-resume` (a pause with PEN on keeps the buffers: the next buffer's PI 30-50 ms after the resume, PMI 80-130 ms later). Tested: the series (241 patches) applies with quilt and no fuzz or offset for 0211-0214, `qemu-system-sparc` builds; without 0211 `pause-abort` fails (the IOMMU's interrupt is pending at the new buffer's PI; with 0213 alone: no PI, the APC stopped with EI), with it it passes; `pause-resume` passes with and without; all 195 cases of the 24 `sun4m-*-test` binaries pass with 0211-0214 | ours | not in QEMU |
 | `0213-hw-audio-cs4231-stop-the-APC-with-EI-when-a-buffer-c` | The APC ignored the result of its DMA reads: a buffer at an unmapped DVMA address was read again at every audio callback (each read raising the IOMMU's fault interrupt) and whatever was left in the stack buffer was played. A failed read now stops the playback DMA with EI (raised with EIE): the buffers and a PI or PMI still due are dropped, nothing of the failed read is played, what was taken before still plays. New trace event `cs4231_play_dma_error`. The real APC's answer to an SBus error isn't checked; with 0211 SunOS no longer gets here | ours | not in QEMU (LEMU-origin code, not proposed) |
 | `0214-tests-qtest-test-a-CS4231-DMA-error` | `sun4m-cs4231-test` case `dma-error`: a buffer at a DVMA address without a mapping, EIE on: EI within 20 ms with PM, PD and the count 0; the line goes when EI and PI are cleared; once the IOMMU's fault is cleared it stays clear for 100 ms and no PMI comes (the APC did not read the address again). 14 cases in all. Tested: fails without 0213 (no EI), passes with it | ours | not in QEMU |
-| `0215-target-sparc-halt-the-CPU-in-the-Linux-2.2-idle-loop` | Linux 2.2 (Red Hat 6.2) has no APC driver on sun4m and spins in `sys_idle()`, calling `schedule()` in a loop; the translator recognises that call by the loop around it and the start of `schedule()` (where it takes the addresses of `tq_scheduler`, `bh_active` and `bh_mask`), and halts the CPU there until the next interrupt when the idle task's `need_resched` is 0, `tq_scheduler` is empty, no unmasked bottom half is pending and interrupts are enabled at level 0 with none pending ("Idle", "Linux 2.2 idle loop") | ours | not in QEMU |
+| `0215-target-sparc-halt-the-CPU-in-the-Linux-2.2-to-2.6-id` | Linux on sun4m spins in its idle loop where it has no APC to halt through: 2.2 everywhere (no APC driver; `sys_idle()` calls `schedule()` in a loop), 2.4 and 2.6 on the SS-10/SS-20 (`pm_idle` stays NULL: 2.4 and 2.6.8 call `schedule()` in a loop, 2.6.18 waits on `TIF_NEED_RESCHED`). The translator recognises each loop by its words: 2.2 by the loop around the call and the start of `schedule()` (where it takes the addresses of `tq_scheduler`, `bh_active` and `bh_mask`; Debian's gcc 2.95 builds with `__sti()` first), 2.4/2.6.8 by the call, the loop top and the `need_resched` test that branches to the call, 2.6.18 by the four-word wait. It halts the CPU there until the next interrupt when the task's `need_resched` (2.2/2.4: the word at `%g6` + 20; 2.6: bit 3 of the `thread_info` flags at `%g6` + 12) is 0, for 2.2 also `tq_scheduler` empty and no unmasked bottom half, and interrupts are enabled at level 0 with none pending ("Idle", "Linux 2.2 idle loop", "Linux 2.4 and 2.6 idle loops") | ours | not in QEMU |
 | `0216-hw-sparc-sun4m-add-the-linux-idle-option-on-by-defau` | `-M <sun4m>,linux-idle=on\|off` for 0215, on by default, off with `-smp` > 1 | ours | not in QEMU |
-| `0217-tests-qtest-test-the-Linux-2.2-idle-halt-on-sun4m` | qtest `sun4m-linux-idle-test` for 0215-0216: a boot PROM with the loop and a `schedule()` laid out as Red Hat 6.2's must stop counting when idle (SS-5, SS-20, and with a pending but masked bottom half), and keep counting with `linux-idle=off`, `need_resched` set, `tq_scheduler` not empty, an unmasked bottom half pending, at PIL 15, with two CPUs, and with the loop's top or `schedule()`'s first test laid out otherwise; with the CPU counter-timer interrupting every 1 ms each tick must wake it and run its handler, and the loop must run far fewer rounds than with `linux-idle=off`; a decoy 1 in the PROM at `need_resched`'s RAM address checks that the helper reads data from RAM and code from the PROM with the MMU off. 12 cases | ours | not in QEMU |
+| `0217-tests-qtest-test-the-Linux-2.2-to-2.6-idle-halts-on` | qtest `sun4m-linux-idle-test` for 0215-0216: a boot PROM with one of the loops and a fake `schedule()`. Red Hat 6.2's 2.2.14 layout must stop counting when idle (SS-5, SS-20, and with a pending but masked bottom half), and keep counting with `linux-idle=off`, `need_resched` set, `tq_scheduler` not empty, an unmasked bottom half pending, at PIL 15, with two CPUs, and with the loop's top or `schedule()`'s first test laid out otherwise; with the CPU counter-timer interrupting every 1 ms each tick must wake it and run its handler, and the loop must run far fewer rounds than with `linux-idle=off`; a decoy 1 in the PROM at `need_resched`'s RAM address checks that the helper reads data from RAM and code from the PROM with the MMU off. Debian's 2.2.20 layout (`__sti()`, another `sethi`): idle, `need_resched`, `tq_scheduler`, bottom half, tick, and an `andn` that isn't `__sti()`'s. 2.4.27: idle on SS-20 and SS-10, `need_resched`, PIL 15, off, two CPUs, another top, a test that branches past the call, tick; 2.6.8: idle, the flag, another flag (halts), tick; 2.6.18 (from QEMU's trace of the halts, as the wait counts nothing): idle, the flag, off, PIL 15, two CPUs, tick. 37 cases | ours | not in QEMU |
 | `0218-hw-ide-cmd-during-drq-property-for-drivers-that-skip` | The IDE device property `cmd-during-drq` (off by default): with it on, a register write or a new command while a PIO transfer waits for the host (DRQ set, BSY clear) ends that transfer and is taken, as old drives do; QEMU otherwise ignores the write. LEMU made it for UnixWare 1.0 on the pc; here it is the base of 0219. Fields placed after `win2k_install_hack` (11.1.3 has none of LEMU's neighbouring ones) | [LEMU `8b9dd26a`](https://github.com/tenox7/lemu/commit/8b9dd26a465b222b6916885b1b5889fc3f75dcb6) | not in QEMU (LEMU origin, not proposed) |
 | `0219-hw-sparc64-sun4u-turn-on-cmd-during-drq-for-the-ide-` | Solaris 7's ata driver sends IDENTIFY, reads the status but not the data, then SET FEATURES or READ DMA; QEMU ignored a command while DRQ was set, and each boot from the Solaris 7 CD or disk spent over a minute in `timeout: abort request, target=0` and `Interrupt not seen after set_features`. sun4u sets `ide-hd`'s `cmd-during-drq` (0218) on (`-device ide-hd,cmd-during-drq=off` turns it off); other sun4u guests never write a command with DRQ set | [LEMU `4d226a36`](https://github.com/tenox7/lemu/commit/4d226a366358190dc4ec5bc8a07ea2ab197ee363) | not in QEMU (LEMU origin, not proposed) |
 | `0220-hw-net-sunhme-put-the-polled-phy-register-in-the-mif` | While the MIF polls a PHY register, the upper half of the MIF status register holds its last value; QEMU returned 0, and Solaris 7's hme took the link for down and reset the PHY about every 40 s (`Using Internal Transceiver`, `Link Up`). Next to 0196: that one adds MIFIRQ to the read of the global status register, this one changes the read of the MIF status; different functions, either order applies | [LEMU `796f60ae`](https://github.com/tenox7/lemu/commit/796f60ae895af845f6e99decaa131460724c19fd) | not in QEMU (LEMU origin, not proposed) |
 | `0221-hw-display-ati-rage-pro-for-sun4u-vga-ati` | `-vga ati` on sun4u: an ATI Rage Pro (215GP, 1002:4750, 4 MiB), the Ultra 5/10's on-board graphics, at `/pci@1f,0/pci@1,1/SUNW,m64B@2`, ported by LEMU from UltraViolet's model (Andy Taylor, GPL-2.0-or-later); Solaris 8's `m64` runs Xsun and CDE on it. No VGA core: the FCode in its expansion ROM `QEMU,m64B.bin` sets the mode, built from `openbios/m64/m64.fth` (LEMU's `machines/sun4u/m64`, cfe1ff6fa7, MIT) by `openbios/Dockerfile` and installed by `debian/rules`; OpenBIOS runs it with 0046. Kconfig and `meson.build` context adapted to 11.1.3 | [LEMU `dd6c7829`](https://github.com/tenox7/lemu/commit/dd6c782992708296ced4c032bd780717ec3e0661) | not in QEMU (LEMU origin, not proposed) |
 | `0222-hw-sparc64-sun-keyboard-a-sun-keyboard-and-mouse-on-` | `-M sun4u,sun-keyboard=on` (off by default): a Sun type 5 keyboard and mouse on two 16550s of the ebus (I/O `0x3e8`, `0x2e8`, the 8042's interrupts) in place of the 8042, as on an Ultra 5/10, made from two new chardevs (`chardev/sunkbd.c`, escc.c's protocols, MIT); fw_cfg `FW_CFG_ARCH_LOCAL + 3` tells OpenBIOS (0047). Solaris 8 has no 8042 driver and panicked with its console on the Rage Pro (`consconfig_util_openvp failed: err 6`). fw_cfg and `chardev/meson.build` context adapted to 11.1.3 | [LEMU `35383146`](https://github.com/tenox7/lemu/commit/35383146f9a01a96cfabb60c11c19a87b24db754) | not in QEMU (LEMU origin, not proposed) |
+| `0238-target-sparc-flush-the-TLB-on-a-sun4u-context-write-` | Every write of the D-MMU's primary or secondary context register (`ASI_DMMU`) flushed the whole softmmu TLB. The sun4u kernels write the primary context at each kernel entry and exit, so every system call cost two full flushes (about 80,000 a second under `dd bs=1` on NetBSD). Context 0 now has softmmu indexes of its own (`MMU_USER_CTX0_IDX`, `MMU_KERNEL_CTX0_IDX`, picked at TL 0 while the primary context is 0, with a TB flag for the as-if-user ASIs at TL > 0), and the primary and secondary indexes are flushed only when a write names another context than the one their entries were made for. The CPU records those contexts, -1 after a reset, so the first write after a migration or a loadvm flushes; the sun4v `ASI_MMU` write flushes as before. On NetBSD 11.1 `getppid()` runs 7x and `dd bs=1` 2.7x faster ("Context switches without a full TLB flush") | ours | not in QEMU (upstream has the TODO comment) |
+| `0239-tests-qtest-test-sun4u-context-switches-and-a-migrat` | qtest `sun4u-mmu-context-test` for 0238: a boot PROM maps one virtual address to another page in each of contexts 0, 1, 2 and 5 and loads it after each context write, through the primary and the secondary context and `ASI_AIUP` at TL 0 and 1; each load must see the page of the context in the register (`switch`). `migration`: secondary and primary context 5, saved to a file and loaded by another QEMU; the first write of secondary context 0 there must flush. 2 cases; both pass without 0238, and each fails with one part of 0238 taken out (the flush on a change, the TB flag, the reset to -1) | ours | not in QEMU |
 
 The ESCC, cg3, SunOS idle, `%fsr` (0026) and CS4231 sound (0028-0029) patches are by Antoni Sawicki, from [LEMU](https://github.com/tenox7/lemu), a QEMU
 fork for vintage machines (GPLv2, like QEMU). LEMU states that its code won't be sent to QEMU, so we
@@ -681,13 +683,15 @@ QEMU keeps a host core at 100% for a guest that spins in its idle loop. Which sp
 
 | Guest | Idles | How |
 | --- | --- | --- |
-| NetBSD 11.1, Linux 2.4 and later | yes | their APC driver (`apc0 at sbus0 slot 4 offset 0xa000000`) writes register 0 of the power management node in the idle loop and QEMU halts the CPU until the next interrupt, with or without these patches. Linux not tested here |
+| NetBSD 11.1, Linux 2.4 and later | yes | their APC driver (`apc0 at sbus0 slot 4 offset 0xa000000`; Linux: `apc: power management initialized`) writes register 0 of the power management node in the idle loop and QEMU halts the CPU until the next interrupt, with or without these patches. QEMU gives the SS-10 and SS-20 an APC too (the real ones have none), so Linux 2.4-2.6.18 idle there as well (measured, "Linux 2.4 and 2.6 idle loops") |
 | NetBSD 9.3 | no | its GENERIC kernel has no APC driver (`power-management ... not configured`); neither have the install kernels of 9.3 and 11.1 |
 | Solaris 2.5.1-9 | yes | 0014-0015: QEMU recognises the call of `idle_cpu` in the kernel's idle loop and halts the CPU there (`solaris-idle`, on by default; `-M SS-20,solaris-idle=off` turns it off; off with `-smp` > 1). Any CPU module, SS-5 and SS-10/SS-20. `-trace sparc_solaris_idle_match` shows the match |
 | Solaris 2.5.1-9, 2-4 CPUs | yes | 0023-0024: QEMU recognises the call of `disp_getwork` in the multiprocessor idle loop and halts the CPU there until another CPU queues work for it, an interrupt or 10 ms (`solaris-smp-idle`, on by default; `-M SS-20,solaris-smp-idle=off` turns it off). SS-10/SS-20 with OpenBIOS. `-trace sparc_solaris_idle_mp_match` shows the match ("SMP") |
 | Solaris 2.6 + `pmc` | yes | also without 0014: the `pmc` driver (package `SUNWvygdr.m` on the 2.6 CD, not installed by default) lets the idle loop write APC register 0, SS-5 only; needs 0011. Steps below |
 | SunOS 4.1.4 | yes | 0012-0013: QEMU recognises the kernel's idle loop and halts the CPU there (`sunos-idle`, on by default; `-M SS-5,sunos-idle=off` turns it off; off with `-smp` > 1). `-trace sparc_sunos_idle_match` shows the match |
-| Red Hat Linux 6.2 (Linux 2.2.14) | yes | 0215-0216: Linux 2.2 has no APC driver (`apc_swift_idle()` came with 2.4; `dmesg` has no `apc`), so it spins in `sys_idle()`; QEMU recognises the call of `schedule()` there and halts the CPU (`linux-idle`, on by default; `-M SS-5,linux-idle=off` turns it off; off with `-smp` > 1). Red Hat 6.2's uniprocessor kernels only; its `kernel-smp` (not installed by default) has another loop and spins. `-trace sparc_linux_idle_match` shows the match ("Linux 2.2 idle loop") |
+| Linux 2.2 (Red Hat 6.2's 2.2.14, Debian's 2.2.19 and 2.2.20) | yes | 0215-0216: Linux 2.2 has no APC driver (`apc_swift_idle()` came with 2.4; `dmesg` has no `apc`), so it spins in `sys_idle()`; QEMU recognises the call of `schedule()` there and halts the CPU (`linux-idle`, on by default; `-M SS-5,linux-idle=off` turns it off; off with `-smp` > 1). Uniprocessor kernels only; Red Hat 6.2's `kernel-smp` (not installed by default) has another loop and spins. `-trace sparc_linux_idle_match` shows the match ("Linux 2.2 idle loop") |
+| Linux 2.4 and 2.6 without the APC | yes | 0215-0216: on the LX (no APC) or with `apc=noidle`, `pm_idle` stays NULL and `cpu_idle()` spins; QEMU recognises 2.4's and 2.6.8's call of `schedule()` and 2.6.18's wait on `TIF_NEED_RESCHED` and halts there (`linux-idle`). `-trace sparc_linux_idle_match_resched` shows the match ("Linux 2.4/2.6.8 idle loop", "Linux 2.6.18 idle loop") |
+| Linux 2.0, Debian 2.1's 2.2.1 | no | no APC driver, and their `schedule()` isn't recognised ("Debian's Linux 2.2", "Not matched") |
 | The boot PROM at its prompt (Sun's `ss5.bin`) | no | the PROM waits for a key by polling the keyboard and ttya in a loop, with no halt and no APC write, so the VM keeps a host core at 100% for as long as it stands at `ok` (seen 2026-12-10, `ss5.bin` on an SS-5) and until the kernel's own idle loop takes over. None of the idle options above applies before a kernel runs. The SS-10/SS-20 PROMs and OpenBIOS's `0 >` prompt are not measured. Possible fixes: OpenBIOS could write APC register 0 in its key wait loop (SS-5 only), and QEMU could recognise the Sun PROM's wait loop as it does SunOS's |
 
 **Solaris idle loop.** With one CPU, `idle()` (`uts/common/disp/disp.c`, in the platform `unix`) loops
@@ -793,9 +797,10 @@ one marked while they run stays in `bh_active`, which the helper checks, as it c
 
 Not matched: Red Hat 6.2's `kernel-smp` (`cpu_idle()` polls `need_resched` itself:
 `ld [%g6 + 20]; cmp; be; call schedule; call check_pgt_cache; b top`), which with more than one CPU
-would need wake-ups like `solaris-smp-idle`'s; with one CPU it spins as before. Other 2.2 builds
-(Debian's, other compilers) weren't available; one laid out otherwise spins as before. Linux 2.0 and
-2.4 and later have the APC driver (above).
+would need wake-ups like `solaris-smp-idle`'s; with one CPU it spins as before. Debian's 2.2 builds
+(gcc 2.95) put `__sti()` first in `schedule()`: `rd %psr`, three `nop`s, `andn %r, 0xf00, %r`,
+`wr %r, %psr`, three `nop`s, and a `sethi` of another register between the load of `tq_scheduler`
+and its test; both are taken (below). A 2.2 laid out otherwise spins as before.
 
 Measured 2026-12-10 (`matrix.py idle`, the cases `redhat62-idle-ss5` and
 `redhat62-noidle-spins-ss5`; SS-5, OpenBIOS, 256 MB, the stored disk of `redhat62-ss5`, at the
@@ -809,6 +814,145 @@ login prompt over 60 s, on the lab runner with other jobs running):
 `-trace sparc_linux_idle_match` logged `schedule() call at 0xf0014014 to 0xf0027524,
 tq_scheduler 0xf0154718, bottom half words 0xf0157a6c 0xf0157a68`, the addresses of
 `tq_scheduler`, `bh_mask` and `bh_active` in that kernel's `System.map`.
+
+**Debian's Linux 2.2.** Debian 2.2 "potato" (2.2.19) and 3.0 "woody" (2.2.20), both built with gcc
+2.95.2, have the same `sys_idle()` loop, but `schedule()` starts with `__sti()` and loads a second
+`sethi` between `tq_scheduler` and its test:
+
+```
+schedule:
+       save  %sp, -112, %sp      f0029edc  (woody's 2.2.20 sun4cdm)
+       rd    %psr, %o0                     __sti(): enable interrupts
+       nop; nop; nop
+       andn  %o0, 0xf00, %o0
+       wr    %o0, %psr
+       nop; nop; nop
+       sethi %hi(tq_scheduler), %o1
+       ld    [%o1 + 0x...], %o0
+       sethi %hi(...), %l1                 another register
+       cmp   %o0, 0
+       bne   handle_tq_scheduler
+```
+
+0215 takes that `__sti()` (exactly those nine words, the `andn` of 0xf00 and the `wr` to `%psr` of
+the same register) and one `sethi` of a register other than the loaded one before the test. The trace
+then shows the same three addresses as `System.map` (woody: `tq_scheduler 0xf017f6d4`, bottom half
+words `0xf0180a2c 0xf0180a28`; potato's installer kernel: `0xf017ccf4`, `0xf017e048 0xf017e044`). The
+safety argument above holds unchanged: `need_resched` is at offset 20 in these builds too (2.2's
+`task_struct` starts `state, flags, sigpending, addr_limit, exec_domain, need_resched`, and the trap
+return code loads offset 20).
+
+Not matched, and why:
+
+- Linux 2.0 (Red Hat 5.2's 2.0.35 with egcs 1.0.2, Debian 2.1 "slink"'s 2.0.35 with gcc 2.7.2.3):
+  `sys_idle()` calls only `schedule()` (no `check_pgt_cache()`), `need_resched` is a global variable,
+  not a field of the task, and `schedule()` starts by calling `allow_interrupts()` and testing
+  `intr_count`, then runs the bottom halves and `tq_scheduler` itself, and clears `need_resched` much
+  later. Recognising it would take a second `schedule()` matcher and another reason why halting is
+  safe, for kernels of 1998 that no install target uses; they spin as before.
+- Debian 2.1's optional 2.2.1 (`linux-2.2.1-a.out`, gcc 2.7.2.3): an early 2.2 whose `schedule()`
+  tests `in_interrupt()` first and the bottom halves before `tq_scheduler`, and whose loop has a
+  `sethi` in the branch's delay slot; its `task_struct` is laid out otherwise. One kernel, not the
+  slink default: not matched, it spins.
+- The SMP kernels (Red Hat 6.2's `kernel-smp`, woody's `sun4dm-smp`): another loop, and `linux-idle`
+  is off with more than one CPU anyway.
+
+**Linux 2.4 and 2.6 idle loops.** 2.4 and 2.6 have the APC driver: `cpu_idle()` calls `pm_idle`
+(`apc_swift_idle()`, which writes APC register 0) while `need_resched` is 0. QEMU gives the SS-5,
+SS-10, SS-20, SS-4, SPARCclassic and SPARCbook an APC (the SS-10's and SS-20's are marked "should not
+exist" in `sun4m.c`: the real machines have none) and the Voyager the `pmc`, so these kernels idle
+there without 0215 (below). Where `pm_idle` stays NULL, `cpu_idle()` spins: on the SPARCstation LX,
+which has neither, and with `apc=noidle` on the kernel command line. Then 2.4 and 2.6.8 call
+`schedule()` again and again, and 2.6.18 waits on `TIF_NEED_RESCHED`. Disassembled from Debian 3.1's
+`kernel-image-2.4.27-3-sparc32` and `kernel-image-2.6.8-4-sparc32` (gcc 3.3.5) and Debian 4.0's
+`linux-image-2.6.18-6-sparc32` (gcc 4.1), with their `System.map`:
+
+```
+2.4.27 cpu_idle()
+top:   ld    [%l1 + 0xa0], %g1   f0016114  sparc_cpu_model
+       cmp   %g1, 1              f0016118  == sun4c
+       be    sun4c_block
+        nop
+test:  ld    [%g6 + 0x14], %g1             current->need_resched
+       cmp   %g1, 0
+       bne   sched
+        nop
+       ... pm_idle: called while need_resched is 0, else to sched
+sched: call  schedule            f0016148  <- the hook
+        nop
+       call  check_pgt_cache
+        nop
+       b     top + 4
+        ld   [%l1 + 0xa0], %g1
+
+2.6.8: the same, with  ld [%g6 + 0xc], %g1; btst 8, %g1  (TIF_NEED_RESCHED in the thread_info
+flags) as the test; the hook at f0015b80
+
+2.6.18 cpu_idle(), pm_idle NULL
+wait:  ld    [%g6 + 0xc], %g1    f0014a5c  <- the hook
+       btst  8, %g1
+       be    wait
+        nop
+       call  schedule
+```
+
+For 2.4 and 2.6.8 the translator matches, at a call: `call`, `nop`, `call`, `nop`, a backward `b`
+(on one page); at the branch's target `cmp %r, 1`, `be`, `nop` (the sun4c test; up to a page back);
+and between that top and the call (at most 32 words) a test of the task that branches to the call:
+`ld [%g6 + off], %t`, then `cmp %t, 0` or `andcc %t, imm, %g0`, then `bne` to the call, `nop`. For
+2.6.18, at an `ld [%g6 + off], %t` outside a delay slot: `andcc %t, imm, %g0` (or `cmp %t, 0`), `be`
+back to the `ld`, `nop`. The trace (`sparc_linux_idle_match_resched`) gives the loop, the address,
+`off` and the mask. At the hook the helper halts the CPU when PSR.ET is set, PIL is 0, no interrupt
+is pending and the word at `%g6` + `off` (ANDed with the mask) is 0, after the same 100 us of
+spinning. Why that is enough with one CPU: only an interrupt makes work; a wake-up sets the idle
+task's `need_resched` (2.4: `reschedule_idle()`; 2.6: `resched_task()` sets `TIF_NEED_RESCHED`;
+the idle task loses to any task), and the CPU goes on at the hook after the next interrupt, where
+the test sees it. 2.4 and 2.6 run no bottom half or task queue in `schedule()` (softirqs run on the
+way back from the interrupt that raised them, or in `ksoftirqd`, a task that needs a wake-up), so the
+2.2 checks have no counterpart. The 2.6.18 loop only reads the flag: halting there changes nothing
+but the host time spent in it. A bit other than the mask's (the qtest's "other flag") doesn't stop
+the halt, as the kernel's own test wouldn't leave the loop for it either.
+
+The match shows in the trace also where the APC is used (the SS-5 and SS-20 runs below): the loop is
+translated before the APC driver sets `pm_idle` (2.6.18) or is the target of `pm_idle`'s branch
+(2.4, 2.6.8), but there the helper never finds `need_resched` 0 at the hook, or the loop isn't
+reached, so it doesn't halt.
+
+Offline, the matchers were run over the text of every kernel above (`vmlinux`, the installer
+kernels, `kernel-BOOT`): each 2.2.14-2.6.18 uniprocessor kernel has exactly one match, in `sys_idle()`
+or `cpu_idle()`, and no other place in any of them matches; the 2.0, 2.2.1 and SMP kernels have none.
+
+Measured 2026-12-12 on the lab runner (QEMU's host CPU over 30 s, 15 s after the guest went quiet;
+`-m 256`, OpenBIOS, one CPU; "wsh50" is pve-qemu 11.1.3-4+wsh50, the 0215-0217 before this change,
+"new" the series with it). Each guest was booted to an idle prompt: the stored disks of the install
+targets `redhat62-*` and `debian40-*` to `login:`, the woody CD (binary-1) and the sarge netinst to the
+installer's first screen, the slink, potato and Red Hat 5.2 installers by `-kernel` (with
+`-initrd` where the image has no ramdisk of its own) to their first screen, and Debian 3.1's 2.6.8
+with the netinst's initrd and `init=/bin/sh` to the shell. `apc=noidle` was typed at SILO's `boot:`
+or given with `-append`:
+
+| Linux | From | Built with | `linux-idle`, SS-5 / SS-20 | `linux-idle=off`, SS-5 / SS-20 | before (wsh50), SS-20 | Matched | Idles by itself |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 2.0.35 | Debian 2.1 installer (`linux-a.out`, `root.bin`) | gcc 2.7.2.3 | 100.2% / 100.3% | not run (not matched: the same code runs) | - | no | no |
+| 2.0.35 | Red Hat 5.2 installer (`boot/vmlinux.gz`, `images/ramdisk.img`) | egcs 1.0.2 | QEMU stops (`Trap 0x29 (Data Access Error) while interrupts disabled`) as the installer draws its first screen; the same with wsh50 and `linux-idle=off` | | | no (offline) | no |
+| 2.2.1 | Debian 2.1 `tftpboot-2.2.1.img` | gcc 2.7.2.3 | 100.2% / 100.2% | 100.2% / 100.2% | 100.2% | no | no |
+| 2.2.14 | Red Hat 6.2, stored disk | egcs 1.1.2 | 3.0% / 2.9% | 100.7% / 100.7% | 3.0% | yes | no |
+| 2.2.19 | Debian 2.2 `sun4cdm/tftpboot.img` | gcc 2.95.2 | 1.9% / 1.9% | 100.2% / 100.2% | 100.2% (`not recognised`) | yes | no |
+| 2.2.20 | Debian 3.0 CD 1 | gcc 2.95.2 | 1.8% / 1.8% | 100.2% / 100.2% | 100.2% (`not recognised`) | yes | no |
+| 2.4.27 | Debian 3.1 netinst | gcc 3.3.5 | 0.9% / 0.9% | 0.9% / 0.9% | 0.9% | yes (no halt: the APC idles) | yes (APC) |
+| 2.4.27, `apc=noidle` | Debian 3.1 netinst | gcc 3.3.5 | - / 1.9% | - / 100.2% | 100.3% | yes | no |
+| 2.6.8 | Debian 3.1 (`kernel-image-2.6.8-4-sparc32`, netinst initrd) | gcc 3.3.5 | 0.9% / 0.9% | 0.9% / 0.9% | 0.8% | yes (no halt: the APC idles) | yes (APC) |
+| 2.6.8, `apc=noidle` | the same | gcc 3.3.5 | - / 2.2% | - / 100.2% | 100.2% | yes | no |
+| 2.6.8 on the LX (no APC) | the same, `-m 128` | gcc 3.3.5 | LX: 1.9% | LX: 100.2% | LX: 100.2% | yes | no |
+| 2.6.18 | Debian 4.0, stored disk | gcc 4.1 | 1.0% / 1.0% | 1.0% / 1.0% | 1.0% | yes (no halt: the APC idles) | yes (APC) |
+| 2.6.18, `apc=noidle` | Debian 4.0, stored disk | gcc 4.1 | - / 2.0% | - / 100.4% | 100.4% | yes | no |
+
+"Matched" is the trace of the new build. The 2.4.27 netinst on the LX stays at 100% with and without
+`linux-idle`, and 2.4.27 booted by `-kernel` there sits in `panic()` (`b .`, found by sampling the PC)
+before it prints a message: 2.4 on the LX wasn't measured. Red Hat 5.2's stop is an emulation fault
+of its own, not looked into further; its kernel isn't matched (offline), so `linux-idle` can't be
+involved. Not booted: the 2.2 and 2.6 SMP kernels (`linux-idle` is off with more than one CPU) and
+Red Hat 6.2's `kernel-BOOT` and CD kernel (the same text as the installed one, offline).
 
 Solaris 2.6 + `pmc`, in the guest, from the 2.6 CD (not needed with 0014):
 
@@ -6693,6 +6837,111 @@ the install"): the serial install, `SUNWm64w` and `SUNWm64cf` from Software 1 of
 the reconfigure boot to dtlogin on the card, all through PVE. Not run through PVE before it: the e2e tests
 (`sparc64-profile.spec.ts`) check `qm showcmd` and that QEMU takes the command once a qemu-server
 with it is installed; noVNC was not driven, the keys came through QMP as above.
+
+### Context switches without a full TLB flush on sun4u (pve-qemu `wsh/0238`-`0239`, 2026-12-12)
+
+The sun4u kernels write the D-MMU's primary context register (`ASI_DMMU` 0x08) at every kernel entry
+(context 0) and exit (the process's context): NetBSD, OpenBSD, Solaris and Linux alike. QEMU answered
+each write of the primary or the secondary context with `tlb_flush()`, the whole softmmu TLB and the
+TB jump cache, so every system call cost two full flushes: about 80,000 a second under `dd bs=1` on
+NetBSD 11.1, and the TLB refilled page by page after each. Upstream's `helper_st_asi` has a TODO
+comment for it.
+
+`wsh/0238`:
+
+- Context 0 has softmmu indexes of its own, `MMU_USER_CTX0_IDX` and `MMU_KERNEL_CTX0_IDX` (6 and 7, so
+  the index still fits the TB flags' three bits). `cpu_mmu_index()` picks them at TL 0 while the
+  primary context is 0. They only ever hold context 0's translations, so no context change flushes
+  them.
+- `MMU_USER_IDX` and `MMU_KERNEL_IDX` hold the translations of one nonzero primary context, recorded
+  in `tlb_pctx`; the two secondary indexes those of one secondary context, in `tlb_sctx`. A write of
+  a context register flushes its indexes only when it names another context. The kernel's write of
+  0 and the write of the same process's context after it flush nothing; a switch to another process
+  flushes the primary indexes once.
+- `TB_FLAG_PCTX0` tells the translator which indexes `ASI_AIUP` and the other as-if-user ASIs use.
+  At TL > 0 the index is the nucleus one in either case, so without the flag a spill handler's
+  as-if-user store could run in a TB made for the other context.
+- `tlb_pctx` and `tlb_sctx` are not migrated. CPU reset sets them to -1, so after an incoming
+  migration or a `loadvm` (which resets the machine first) the first write of each register flushes.
+- The sun4v context write (`ASI_MMU`) flushes the same indexes as before and sets both to -1. Demaps
+  and D-TLB data-in writes flush their pages in every index, as before. The tick's NPT check, the
+  SFSR's context type and the non-faulting load's probe know the new indexes.
+
+`wsh/0239`, `sun4u-mmu-context-test`: a boot PROM maps one virtual address to another physical page
+in each of contexts 0, 1, 2 and 5 (locked D-TLB entries, the D-MMU on) and loads it after each write
+of a context register, through one load function per kind (primary, secondary, `ASI_AIUP`), so the
+same translated code runs in each context; each load must see the page of the context in the
+register. `switch`: changes between nonzero contexts, to 0 and back, writes of the context already
+there, and `ASI_AIUP` at TL 0 and TL 1. `migration`: secondary and primary context 5, the machine
+saved to a file and loaded by another QEMU, then the loads through context 5 and a write of secondary
+context 0, which must flush. Both cases pass without `wsh/0238` (it flushes at every write), so they
+can't fail "without the fix". They guard the fix itself; each was checked to fail with one part of
+`wsh/0238` taken out:
+
+| `qemu-system-sparc64` | `switch` | `migration` |
+| --- | --- | --- |
+| the series through `wsh/0237` | pass | pass |
+| with `wsh/0238` | pass | pass |
+| `wsh/0238` without the flush on a change of primary context | fails: context 2's load reads context 1's page | (not reached) |
+| `wsh/0238` without `TB_FLAG_PCTX0` | fails: an as-if-user load in context 0 reads context 2's page | (not reached) |
+| `wsh/0238` without the reset to -1 | pass | fails: after the write of secondary context 0 the load reads context 5's page |
+
+**Results.** Measured with a scratch harness on the lab host: one QEMU at a time, NetBSD 11.1
+(`install-netbsd111-sparc64.raw`, 512 MB, `-machine accel=tcg,type=sun4u`, OpenBIOS) from a throwaway
+overlay, root's `/bin/sh` on the serial console, `makemandb` killed before anything is measured.
+Wall seconds; the workloads are `dd if=/dev/zero of=/dev/null bs=1 count=200000`, a C program calling
+`getppid()` 300,000 times, a shell loop that forks 300 times and execs a missing `/bin/true`, the
+C program touching 64 MB a page at a time 20 times, and the awk loops of "Idle and speed". First
+measurement (both QEMUs built from the wsh50 source with the same `configure`, the fix added for B):
+
+| Workload | without, 2 runs | with, 2 runs | |
+| --- | --- | --- | --- |
+| boot to login | 57.2, 55.6 | 52.1, 50.9 | 1.10x |
+| `dd bs=1` | 19.86, 20.06 | 7.12, 7.62 | 2.7x |
+| fork and exec | 10.08, 10.23 | 7.97, 8.62 | 1.22x |
+| `getppid()` | 2.81, 2.91 | 0.40, 0.40 | 7.2x |
+| 64 MB page walk | 0.90, 0.85 | 0.66, 0.60 | 1.4x |
+| awk loop, awk array | 13.54, 13.69; 7.92, 8.02 | 13.69, 14.19; 7.82, 8.17 | 0.98x; 1.00x |
+
+Re-run on the final series (without: the series through `wsh/0237` built with `configure` as above;
+with: `qemu-system-sparc64` from a `pve-qemu-kvm` package built with `make deb` from this pull
+request's `pve-qemu.patch`; the same firmware for both):
+
+| Workload | without, 2 runs | with (package), 2 runs | |
+| --- | --- | --- | --- |
+| boot to login | 57.6, 57.4 | 51.5, 52.0 | 1.11x |
+| `dd bs=1` | 19.91, 19.60 | 7.67, 7.47 | 2.6x |
+| fork and exec | 9.98, 10.68 | 8.17, 7.82 | 1.29x |
+| `getppid()` | 2.86, 2.76 | 0.40, 0.40 | 7.0x |
+| 64 MB page walk | 0.80, 0.85 | 0.65, 0.65 | 1.27x |
+| awk loop, awk array | 13.54, 13.39; 7.67, 7.92 | 13.94, 14.99; 7.97, 8.27 | 0.93x; 0.96x |
+| idle after settling, host CPU | 2.4%, 2.4% | 2.4%, 3.2% | |
+
+Every output was the same with and without, except `getppid()`'s sum, which depends on the shell's
+PID. The awk loops run in one context with few system calls, so they gain nothing. They came out
+0-7% slower with the fix, more in the re-run, where the two binaries are also different builds (a
+plain `configure` against the package's options); the spread between runs of one binary is up to
+7% (14.99 against 13.94 s). Not investigated further. Boot tests with the fix (boot to login, the awk loop with the right result 8220,
+fork and exec, `ls -lR`, then a clean halt), first on the wsh50 build, re-run with the package:
+
+| Guest | first measurement | package |
+| --- | --- | --- |
+| Solaris 8 2/02 (`install-sol8-sun4u.raw`, 1024 MB) | 60.5 s | 61.3 s, idle 3.2% |
+| OpenBSD 8.0 | 131.2 s | |
+| FreeBSD 12.4 | 62.0 s | |
+| Debian 7 (Linux 3.2) | 105.1 s | 108.0 s, idle 0.1% |
+| Debian 13 | 224.0 s | |
+
+qtests (the series through `wsh/0239` applied with quilt and no fuzz, `qemu-system-sparc` and
+`-sparc64` built): `meson test --suite qtest-sparc --suite qtest-sparc64` 62 OK, 4 skipped,
+`qmp-test` (sparc, sparc64) fails as before (`oob`, the PVE patches); `sun4u-mmu-context-test` 2/2.
+The sun4u qtests (114 cases, `sun4u-idle-test` 81 of them) also pass with the package's
+`qemu-system-sparc64`.
+
+Not verified: the published package and installs through PVE (the CI's "sparc lab PR QEMU" runs the
+NetBSD installs on this pull request); sun4v (`niagara`) guests, which take the `ASI_MMU` path; SMP,
+which sun4u doesn't have here. The package was built without the wsh changelog entry and the Sun
+PROMs, and with QEMU's prebuilt OpenBIOS (the runs used the lab's firmware).
 
 ## sparc64: niagara (sun4v)
 

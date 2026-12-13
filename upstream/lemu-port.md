@@ -48,7 +48,7 @@ Planned for LEMU, in this order (no pull requests yet):
 1. `feat/ss600mp-fixes` in hwinther/lemu, at `a9433dff82` on LEMU's `master` `aa4c6d00db`: 36
    commits, the SS-600MP series (`wsh/0063`-`0065`, `0153`-`0161` and `0171`-`0191`), OpenBIOS 0028
    and a rebuilt openbios-sparc32 with a functional test.
-2. `wsh/0215`-`0217`: the Linux 2.2 idle halt on sun4m; small and self-contained (`target/sparc`
+2. `wsh/0215`-`0217`: the Linux 2.2-2.6 idle halt on sun4m; small and self-contained (`target/sparc`
    and `hw/sparc/sun4m.c`).
 3. `wsh/0198`-`0199`: the sabre's interrupt state per INO; self-contained, sun4u only.
 4. `wsh/0196`-`0197`: the sunhme's MIF interrupt, after
@@ -67,12 +67,12 @@ rows below). On 2026-12-12 also LEMU's x86 fixes for the APIC, the PS/2 mouse, t
 under "x86" below. The rows were matched by
 subject and then compared by content. Every patch here has a row (the x86 ones taken from LEMU in
 their own table). The pve-qemu series uses
-`wsh/0001`-`0073`, `0110`-`0115`, `0120`-`0161` and `0170`-`0237`; the numbers in between are not
+`wsh/0001`-`0073`, `0110`-`0115`, `0120`-`0161` and `0170`-`0239`; the numbers in between are not
 used (`wsh/0073` comes before `wsh/0059` in `debian/patches/series`). The code is the same as on
 LEMU's `master` for every patch in LEMU but the deliberate differences in their rows, and the same
 as on `feat/ss600mp-fixes` for the SS-600MP series and OpenBIOS 0028. `wsh/0073`, `0218`-`0222` and `0223`-`0237` are LEMU's own
 code. Not in LEMU: `wsh/0051`-`0052`, `0196`-`0199` and `0215`-`0217` (the last three pairs
-planned, above). `wsh/0130`-`0132` are for PVE only. OpenBIOS 0012, a draft that did not work, is
+planned, above), and `0238`-`0239` (the sun4u context flush, 2026-12-12; not planned yet). `wsh/0130`-`0132` are for PVE only. OpenBIOS 0012, a draft that did not work, is
 gone; 0030 took its place.
 
 Whether a patch that LEMU doesn't have would apply: on 2026-11-25 the pve-qemu patches were
@@ -275,14 +275,16 @@ This page is about sending our patches *to LEMU*. What may go to QEMU is decided
 | wsh/0212-tests-qtest-test-SunOS-s-abort-of-a-paused-CS4231-pl | ours, on LEMU's CS4231 | tests/qtest: test sunos's abort of a paused cs4231 play | [`9a508555bb`](https://github.com/tenox7/lemu/commit/9a508555bb) | master ([#33](https://github.com/tenox7/lemu/pull/33)) | equal |
 | wsh/0213-hw-audio-cs4231-stop-the-APC-with-EI-when-a-buffer-c | ours, on LEMU's CS4231 | hw/audio/cs4231: stop the apc with ei when a buffer cannot be read | [`71d6e1e7cf`](https://github.com/tenox7/lemu/commit/71d6e1e7cf) | master ([#33](https://github.com/tenox7/lemu/pull/33)) | equal |
 | wsh/0214-tests-qtest-test-a-CS4231-DMA-error | ours, on LEMU's CS4231 | tests/qtest: test a cs4231 dma error | [`820c1e231b`](https://github.com/tenox7/lemu/commit/820c1e231b) | master ([#33](https://github.com/tenox7/lemu/pull/33)) | equal |
-| wsh/0215-target-sparc-halt-the-CPU-in-the-Linux-2.2-idle-loop | built on LEMU | - | none | none | not in LEMU: planned for LEMU, second; applies: not checked yet |
+| wsh/0215-target-sparc-halt-the-CPU-in-the-Linux-2.2-to-2.6-id | built on LEMU | - | none | none | not in LEMU: planned for LEMU, second; applies: not checked yet |
 | wsh/0216-hw-sparc-sun4m-add-the-linux-idle-option-on-by-defau | built on LEMU | - | none | none | not in LEMU: planned for LEMU, second; applies: not checked yet |
-| wsh/0217-tests-qtest-test-the-Linux-2.2-idle-halt-on-sun4m | built on LEMU | - | none | none | not in LEMU: planned for LEMU, second; applies: not checked yet |
+| wsh/0217-tests-qtest-test-the-Linux-2.2-to-2.6-idle-halts-on | built on LEMU | - | none | none | not in LEMU: planned for LEMU, second; applies: not checked yet |
 | wsh/0218-hw-ide-cmd-during-drq-property-for-drivers-that-skip | LEMU origin | hw/ide: cmd-during-drq property for drivers that skip pio data | [`8b9dd26a46`](https://github.com/tenox7/lemu/commit/8b9dd26a46) | master | pair only; ported: the fields after `win2k_install_hack`, as 11.1.3 lacks LEMU's neighbouring ones; taken for `wsh/0219` |
 | wsh/0219-hw-sparc64-sun4u-turn-on-cmd-during-drq-for-the-ide- | LEMU origin | hw/sparc64/sun4u: turn on cmd-during-drq for the ide disks | [`4d226a3663`](https://github.com/tenox7/lemu/commit/4d226a3663) | master | pair only |
 | wsh/0220-hw-net-sunhme-put-the-polled-phy-register-in-the-mif | LEMU origin | hw/net/sunhme: put the polled phy register in the mif status | [`796f60ae89`](https://github.com/tenox7/lemu/commit/796f60ae89) | master | pair only; after `wsh/0196`-`0197`, which change another read (see item 4 above) |
 | wsh/0221-hw-display-ati-rage-pro-for-sun4u-vga-ati | LEMU origin | hw/display: ati rage pro for sun4u (-vga ati) | [`dd6c782992`](https://github.com/tenox7/lemu/commit/dd6c782992) | master | pair only: the Kconfig and `meson.build` lines moved next to QEMU 11.1.3's `ATI_VGA`; its ROM `QEMU,m64B.bin` is not in the patch but built from `openbios/m64` (see the OpenBIOS table) |
 | wsh/0222-hw-sparc64-sun-keyboard-a-sun-keyboard-and-mouse-on- | LEMU origin | hw/sparc64: sun-keyboard, a sun keyboard and mouse on the ebus | [`35383146f9`](https://github.com/tenox7/lemu/commit/35383146f9) | master | pair only: the fw_cfg key set after `FW_CFG_SPARC64_DEPTH` (11.1.3 has no `fw_cfg_build_hwcap_list()`), `chardev/meson.build` context |
+| wsh/0238-target-sparc-flush-the-TLB-on-a-sun4u-context-write- | ours | - | none | none | not in LEMU; applies: not checked yet |
+| wsh/0239-tests-qtest-test-sun4u-context-switches-and-a-migrat | ours | - | none | none | not in LEMU; applies: not checked yet |
 
 | OpenBIOS patch | class | LEMU side (file, commit subject) | hash | branch | status |
 |---|---|---|---|---|---|
