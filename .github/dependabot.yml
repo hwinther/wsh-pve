@@ -28,8 +28,6 @@ updates:
     commit-message:
       prefix: 'chore'
       include: 'scope'
-    assignees:
-      - 'hwinther'
     groups:
       security-updates:
         applies-to: 'security-updates'
@@ -54,8 +52,6 @@ updates:
     commit-message:
       prefix: 'chore'
       include: 'scope'
-    assignees:
-      - 'hwinther'
     groups:
       security-updates:
         applies-to: 'security-updates'
@@ -79,8 +75,6 @@ updates:
     commit-message:
       prefix: 'chore'
       include: 'scope'
-    assignees:
-      - 'hwinther'
     ignore:
       - dependency-name: '*'
         update-types: ['version-update:semver-patch']
