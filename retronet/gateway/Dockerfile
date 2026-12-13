@@ -7,7 +7,7 @@
 # amd64 only: VintageHive is published self-contained for linux-x64.
 
 # VintageHive, built from a pinned commit (https://github.com/FoxCouncil/VintageHive, MIT).
-FROM mcr.microsoft.com/dotnet/sdk:11.0@sha256:df45bb838cf806ad4436aac1bf2246187824dd6b87c7c6d08b35238a33a57112 AS vintagehive
+FROM mcr.microsoft.com/dotnet/sdk:11.0@sha256:6a14ece77c00a311b43289dd63ba7ae5aec70242374648fb9c32e629a1434f7d AS vintagehive
 ARG VINTAGEHIVE_COMMIT=5c2d4f0e8526d54f5f4da3542344d11b7cd49285
 WORKDIR /src
 RUN git init -q . \
