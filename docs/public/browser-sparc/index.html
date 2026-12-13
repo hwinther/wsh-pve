@@ -171,6 +171,11 @@
         width: max-content;
         min-height: 200px;
       }
+      /* Room for the scrollbar: xterm.js makes the box as wide as its 80 columns and puts the
+         scrollbar on top of the last two. */
+      #terminal .xterm {
+        padding-right: 18px;
+      }
       .help {
         margin-top: 12px;
         font-size: 0.9rem;

@@ -89,7 +89,10 @@ function makeTerminal() {
     convertEol: false,
     cursorBlink: true,
     scrollback: 1000,
-    fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, "DejaVu Sans Mono", monospace',
+    // A named font for each system before the generic one: xterm.js measures the font once, when it
+    // opens, and where `monospace` later drew as another font the ends of the lines were cut off.
+    fontFamily:
+      'ui-monospace, SFMono-Regular, Menlo, Consolas, "DejaVu Sans Mono", "Liberation Mono", "Noto Sans Mono", monospace',
     fontSize: 15,
     theme: { background: "#101418" },
   });
