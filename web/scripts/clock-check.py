@@ -5,8 +5,8 @@ QEMU the snapshot comes from.
     clock-check.py <machines.json> <arch>[/<mode>|/all] <qemu dir> <snapshot dir> [min ratio]
 
 <snapshot dir> is make-snapshot.py's output directory (the machine's default memory size). Without a mode, the serial shell; `/all` checks every
-mode that resumes at wisp's prompt (the framebuffer mode as well, whose kernel is SMP on the SS-5
-and sets its timers up differently, but not Doom, where no shell answers).
+mode that resumes at wisp's prompt (the framebuffer mode as well, whose kernel is another one,
+but not Doom, where no shell answers).
 
 Linux on sun4m counts the system timer's interrupts to keep time. In the browser, QEMU's main loop
 often wakes up later than the timer's 10 ms period (its poll() timeout is a setTimeout() on the

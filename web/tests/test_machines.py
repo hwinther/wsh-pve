@@ -230,6 +230,8 @@ class BuildCoversTable(unittest.TestCase):
         fb = re.search(r"for fb in ([a-z0-9_ ]+); do", text).group(1).split()
         self.assertEqual(fb, list(DISPLAYS))
         self.assertIn("TIER_FB=1", text)
+        # the SS-5's has one CPU: the SMP kernel's ticks overflow its stack in a browser
+        self.assertIn("TIER_FB_UP=1", text)
         self.assertIn('make-snapshot.py /src/machines.json "$a/all"', text)
         self.assertIn("wisp-games.squashfs", bundle)
         self.assertIn("fbdoom-source.tar.gz", bundle)

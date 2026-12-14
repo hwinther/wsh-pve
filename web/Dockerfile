@@ -60,7 +60,8 @@ RUN build-qemu.sh /work/qemu /src/pve-qemu.patch /out /native && rm -rf /work/qe
 
 # wisp's kernels with its interactive shell (e2e/wisp) for the four machines, as e2e/wisp/Dockerfile
 # builds them: tier 1 for the serial shell, and kernel-fb (TIER_FB=1, without tier 2's own image)
-# for the display modes of the machines that have one in machines.json.
+# for the display modes of the machines that have one in machines.json. The SS-5's is uniprocessor
+# (TIER_FB_UP=1): the SMP one's ticks overflow its stack under the interpreter in a browser.
 FROM ${DEBIAN} AS kernel
 ENV DEBIAN_FRONTEND=noninteractive
 RUN echo 'deb http://deb.debian.org/debian trixie-backports main' > /etc/apt/sources.list.d/backports.list \
@@ -69,7 +70,7 @@ RUN echo 'deb http://deb.debian.org/debian trixie-backports main' > /etc/apt/sou
         libelf-dev libssl-dev gcc libc6-dev gcc-sparc64-linux-gnu gcc-aarch64-linux-gnu patch \
     && apt-get install --no-install-recommends --assume-yes -t trixie-backports linux-source-7.3
 COPY e2e/wisp/ /wisp/
-RUN cd /wisp && TIER2=0 TIER_FB=1 JOBS=$(nproc) ./build.sh sparc32 sparc64 x86_64 aarch64 \
+RUN cd /wisp && TIER2=0 TIER_FB=1 TIER_FB_UP=1 JOBS=$(nproc) ./build.sh sparc32 sparc64 x86_64 aarch64 \
     && mkdir /kernels && for a in sparc32 sparc64 x86_64 aarch64; do \
         cp "out/$a/kernel" "/kernels/wisp-$a-kernel" && echo "wisp $a kernel: $(cat "out/$a/sizes")"; \
     done > /kernels-versions.txt \

@@ -311,7 +311,8 @@ All three returned HTTP 200 for both root requests (`request=1`, then `request=2
 sparc64, x86_64 and aarch64. The build applies the framebuffer fragments directly to tier 2. They enable
 fbdev, the framebuffer console and a single 8x8 font. Linux 7.3.4 also needs `CONFIG_PROC_FS`
 to register the framebuffer character device. Without it, the driver binds and fbcon displays
-text, but fbdev fails to create device 0 with error -19.
+text, but fbdev fails to create device 0 with error -19. `TIER_FB_UP=1` as well makes sparc32's
+`kernel-fb` uniprocessor (`config/tier-fb/sparc32-up.config`), for the SS-5 in the browser (`web/`).
 
 At the serial shell, `fbtest` reads the visible mode and stride from `/dev/fb0`, hides the
 framebuffer console cursor, then writes a white border around eight vertical RGB bars. On an

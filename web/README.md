@@ -53,6 +53,8 @@ scripts alike. A machine with a `display` has display modes next to the serial s
 (`wisp-pc-fb-256m`, `wisp-pc-doom-256m`, ...): `make-snapshot.py ... <arch>/all` makes them all.
 Doom runs at under one frame a second in the browser (the guide, "How fast"): it shows that the
 machine works, and is the thing to measure a faster QEMU with, not a game to play.
+The SS-5's `kernel-fb` is built for one CPU (`TIER_FB_UP=1`): the SMP one's per-processor ticks nest
+until its stack runs out when the interpreter is too slow to finish one before the next.
 The SS-5 has no `doom`: fbDOOM there needs the uClibc-ng toolchain of the `wisp-fb` release, and
 the games disk here is built with Debian's glibc compilers (`FBDOOM_CROSS` in
 `e2e/wisp/doom/build.sh`).

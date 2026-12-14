@@ -190,11 +190,12 @@ The build checks it: `clock-check.py` holds up each native QEMU with `SIGSTOP`, 
 runs every machine in headless Chrome with its main thread kept busy and checks `mandel` there too
 (`web/scripts/browser-check.mjs`).
 
-The SS-5's framebuffer kernel is an SMP one, and needed two corrections to that patch. It sets up its
-timers while a tick from before is still pending, which the patch took for a tick it had already
-delivered, so the kernel waited forever for its first one; and its per-processor timer interrupt
-nests when the next one is already there, so making up for those overflowed the kernel's stack. The
-patch now makes up for the system timer's ticks only, which are the ones Linux counts.
+The SS-5's framebuffer kernel is wisp's `kernel-fb` built for one CPU. The usual one is an SMP
+kernel, for the SS-10 and SS-20 as well, and takes a second tick from each processor's own timer.
+Its handler can be interrupted by the next tick before it has left the stack, and the interpreter in
+a browser can be too slow to finish one in the 10 ms between them: the ticks nested until the
+kernel's stack ran out and QEMU stopped. The patch makes up for the system timer's ticks only, the
+ones Linux counts, so that it doesn't do the same to an SMP kernel.
 
 ## Building it
 
