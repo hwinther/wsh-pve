@@ -245,8 +245,11 @@ async function checkFb(page, arch, rec) {
   const send = (type, init) => page.evaluate(([t, o]) => {
     document.getElementById("screen").dispatchEvent(new MouseEvent(t, { bubbles: true, ...o }));
   }, [type, init]);
-  for (let i = 0; i < 5; i++) {
-    await send("mousemove", { movementX: 6, movementY: 3 });
+  // Two moves, not more: the SS-5's kernel makes five events of each, mousetest prints a line for every
+  // one, and at the SS-5's console speed (up to half a second a line on a CI runner) five moves
+  // used up mousetest's 10 seconds before it got to the buttons.
+  for (const movementY of [8, 7]) {
+    await send("mousemove", { movementX: 15, movementY });
     await page.waitForTimeout(80);
   }
   for (const button of [0, 2]) {
@@ -283,6 +286,10 @@ async function checkDoom(page, arch, rec) {
     const b = await page.evaluate(() => [window.browserSparc.output.length, window.browserSparc.display.drawn]);
     const t0 = Date.now();
     await page.waitForTimeout(doomSeconds * 1000);
+    // Loading a level can take longer than that without a frame: wait for the first one (the rate
+    // is computed from the frames' own time, so a longer window doesn't change it).
+    await page.waitForFunction((from) => /fbdoom: fps \d+ \([1-9]/.test(window.browserSparc.output.slice(from)), b[0],
+      { timeout: 180000, polling: 500 }).catch(() => {});
     const [out, drawn] = await page.evaluate((x) => [window.browserSparc.output.slice(x), window.browserSparc.display.drawn], b[0]);
     const secs = (Date.now() - t0) / 1000;
     // "fps N (F in M ms)": N is rounded, which says nothing near one frame a second, so the rate is
