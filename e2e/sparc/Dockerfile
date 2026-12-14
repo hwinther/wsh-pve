@@ -3,8 +3,6 @@
 #
 # Build context: the repository root (for the keyrings).
 #   docker build -f e2e/sparc/Dockerfile -t wsh-sparc-lab .
-#
-# qemu-7.2.Dockerfile builds on this image with an upstream QEMU (7.2.0 by default) for comparisons.
 
 # The Linux side of the bench disk's network tests (bench/README, "Network"): lmbench 3.0-a9's
 # bw_tcp, lat_tcp and lat_udp, the same unmodified version as on the bench disk, fetched and checked
