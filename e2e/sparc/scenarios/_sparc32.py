@@ -233,9 +233,9 @@ def prom_boot(m, v, target):
     """Get to the PROM prompt and boot `target` ("cdrom" or "disk"), with the console on ttya.
 
     OpenBIOS: its `cdrom` alias only finds a CD-ROM device, and stock OpenBIOS since QEMU 9.2 has no
-    `disk` alias (the packaged one is fixed, and so was the one in 7.2: they boot the disk by
-    themselves), so anything else boots by device path at the `0 >` prompt. Sun PROMs: `ok` after
-    the network boot, by itself or with Stop-A (sun_prom_ok). With a keyboard (the banner line's
+    `disk` alias (the packaged one is fixed and boots the disk by itself), so anything else boots
+    by device path at the `0 >` prompt. Sun PROMs: `ok` after the network boot, by itself or with
+    Stop-A (sun_prom_ok). With a keyboard (the banner line's
     ", Keyboard Present", the lab's own QEMU with -vga none) input stays on the keyboard while
     output goes to ttya, so `ttya io` is typed on the keyboard first; without one (", No Keyboard":
     QEMU's -nographic, which qemu-server passes for `vga: serialN`) the PROM reads ttya already.

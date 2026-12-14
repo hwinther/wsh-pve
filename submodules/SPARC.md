@@ -399,13 +399,6 @@ taken, and run `sun4m-escc-test`, `sun4m-apc-test`, `sun4m-solaris-idle-test`,
 `sun4u-cmd646-test`, `sun4u-idprom-test`, `sun4u-softint-test` and `sun4u-idle-test` (sparc64) and
 `am53c974-test` (i386).
 
-### QEMU 7.2
-
-The package used to carry an extra `qemu-system-sparc-7.2` build (`pve-qemu-7.2-sparc.patch`, the
-`pve-qemu-7.2-sparc` make target), which qemu-server never selected. With the ESP and ESCC fixes
-the current QEMU runs the sparc guests, so it was removed; it is in the git history. For
-comparisons, `e2e/sparc/qemu-7.2.Dockerfile` builds upstream QEMU 7.2.0 into the sparc lab.
-
 ### OpenBIOS (`openbios/`)
 
 QEMU ships `openbios-sparc32` and the cg3 FCode ROM `QEMU,cgthree.bin` prebuilt.

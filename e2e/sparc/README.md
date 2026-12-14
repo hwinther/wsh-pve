@@ -15,8 +15,7 @@ instead of repeated by hand.
 - `matrix.py` runs a fixed list of cases (scenario + variables) and summarises them; the
   `sparc lab` workflow runs it on a self-hosted runner.
 - `Dockerfile` builds the lab with `qemu-system-sparc` from the published `pve-qemu-kvm`, the QEMU
-  that PVE runs. `qemu-7.2.Dockerfile` adds an upstream QEMU (7.2.0 by default, built on Debian 12)
-  on top of it, for comparing against the version sparc guests used to run on.
+  that PVE runs.
 - Attach mode (`lab.py run --pve <vmid>`) drives a VM that Proxmox VE started instead of its own
   QEMU; `pve_matrix.py` creates VMs through the PVE API and runs scenarios against them, inside the
   e2e PVE node with the lab added (`pve.Dockerfile`). See "Attach to a PVE VM".
@@ -33,8 +32,7 @@ instead of repeated by hand.
 From the repository root:
 
 ```sh
-docker build -f e2e/sparc/Dockerfile -t wsh-sparc-lab .                             # the published build
-docker build -f e2e/sparc/qemu-7.2.Dockerfile -t wsh-sparc-lab:7.2.0 e2e/sparc        # + upstream QEMU 7.2.0
+docker build -f e2e/sparc/Dockerfile -t wsh-sparc-lab .
 ```
 
 The scenarios run the first `qemu-system-sparc` in `PATH`, and `/usr/local/bin` comes before the
@@ -4119,8 +4117,8 @@ lab.
 - **Stock OpenBIOS since QEMU 9.2 has no `disk` alias**: it probes every empty SCSI target as an
   `UNKNOWN` device, so the disk on target 3 is only `disk3` and the default boot stops with "No
   valid state has been set by load or init-program". The package carries a fix
-  (`openbios/patches/`); the OpenBIOS in 7.2.0 didn't have the bug. `prom_boot()` handles both:
-  it boots by device path at the `0 >` prompt, or lets OpenBIOS boot by itself.
+  (`openbios/patches/`). `prom_boot()` handles both the stock and the packaged OpenBIOS: it boots
+  by device path at the `0 >` prompt, or lets OpenBIOS boot by itself.
 - **One OpenBIOS device path for every machine.** The ESP sits at different unit addresses (SS-5:
   `/iommu@0,10000000/sbus@0,10001000/espdma@5,8400000/esp@5,8800000`; SS-10 and SS-20:
   `/iommu@f,e0000000/sbus@f,e0001000/espdma@f,400000/esp@f,800000`), but OpenBIOS also takes the path
