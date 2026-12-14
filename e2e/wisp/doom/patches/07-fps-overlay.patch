@@ -91,9 +91,9 @@ Count frames shown per second and draw the number in the scaled frame with -fps 
 +    fps_frames++;
 +    if (ms >= 1000) {
 +        fps_value = (fps_frames * 1000UL + ms / 2) / ms;
++        printf("fbdoom: fps %u (%u in %ld ms)\n", fps_value, fps_frames, ms);
 +        fps_frames = 0;
 +        fps_start = now;
-+        printf("fbdoom: fps %u\n", fps_value);
 +        fflush(stdout);
 +    }
 +    if (fps_palette) {

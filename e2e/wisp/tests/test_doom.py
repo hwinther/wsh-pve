@@ -12,7 +12,7 @@ from unittest import mock
 import wave
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from doom import (GAMES, PROMPT_COLOURS, RESPONSE, WSHDEMO_CHECK, WSHDEMO_LAYOUT, Console, build_disk,
+from doom import (FPS_LINE, GAMES, PROMPT_COLOURS, RESPONSE, WSHDEMO_CHECK, WSHDEMO_LAYOUT, Console, build_disk,
                   check_console, check_effects, check_frame, check_overlay, choose_game, demo_tics, games_payload,
                   parse_sums, payload_args, play_command, prompt, response, status_bar_differs, wshdemo_lines)
 import framebuffer
@@ -149,6 +149,14 @@ class GameFrame(unittest.TestCase):
 
 
 @unittest.skipUnless(shutil.which("mksquashfs") and shutil.which("unsquashfs"), "requires squashfs-tools")
+class FpsLine(unittest.TestCase):
+    def test_with_and_without_the_frames(self):
+        # the wisp-fb release's binaries print the rate alone until it is rebuilt
+        self.assertEqual(re.match(FPS_LINE, b"fbdoom: fps 70").groups(), (b"70", None, None))
+        self.assertEqual(re.match(FPS_LINE, b"fbdoom: fps 1 (2 in 3480 ms)").groups(), (b"1", b"2", b"3480"))
+        self.assertIsNone(re.match(FPS_LINE, b"fbdoom: fps 70 frames"))
+
+
 class DataDisk(unittest.TestCase):
     def test_payload_contents_and_mode(self):
         with tempfile.TemporaryDirectory() as tmp:

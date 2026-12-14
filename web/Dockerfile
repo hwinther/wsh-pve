@@ -14,17 +14,31 @@
 # (+ds) has no prebuilt Python wheels, firmware or device trees, so meson and QEMU's Python tooling
 # come from Debian packages and the device trees are compiled (device-tree-compiler).
 #
+# sid comes from snapshot.debian.org at a fixed date (SID_SNAPSHOT): the build pins exact versions
+# from it (QEMU and libffi in scripts/build-qemu.sh and build-deps.sh), which sid itself drops
+# within weeks, and Emscripten's next major version would come in unannounced. Move the date and
+# the pins together.
+#
 # The snapshot stage boots wisp to its prompt on native QEMUs built from the same tree and saves each
 # machine as a migration stream, which the page loads with -incoming instead of booting (2.5 minutes
 # of OpenBIOS and Linux under the interpreter in a browser on the SS-5, under a second resumed).
 # The machines' options are in docs/public/browser-sparc/machines.json, which the page and the
 # snapshot scripts both read.
+#
+# The display modes (phase 2: a canvas, web/patches/emscripten-display.patch) add wisp's
+# framebuffer kernels (kernel-fb) for the SS-5, sun4u and the PC, and a games disk for sun4u and the
+# PC: fbDOOM built from the pinned source with e2e/wisp/doom/'s patches (with Debian's glibc
+# compilers: the uClibc-ng toolchains of the wisp-fb release are images of their own) and Freedoom
+# 0.13.0, both fetched and checked against e2e/wisp/doom/fetch.py's pinned SHA-256, laid out by
+# e2e/wisp/games.py.
 ARG DEBIAN=debian:13
+ARG SID_SNAPSHOT=20261124T150000Z
 
 FROM ${DEBIAN} AS toolchain
+ARG SID_SNAPSHOT
 ENV DEBIAN_FRONTEND=noninteractive
 RUN sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/debian.sources \
-    && printf 'Types: deb deb-src\nURIs: http://deb.debian.org/debian\nSuites: sid\nComponents: main\nSigned-By: /usr/share/keyrings/debian-archive-keyring.pgp\n' \
+    && printf 'Types: deb deb-src\nURIs: http://snapshot.debian.org/archive/debian/%s\nSuites: sid\nComponents: main\nCheck-Valid-Until: no\nSigned-By: /usr/share/keyrings/debian-archive-keyring.pgp\n' "$SID_SNAPSHOT" \
         > /etc/apt/sources.list.d/sid.sources \
     && printf 'Package: *\nPin: release n=sid\nPin-Priority: 100\n' > /etc/apt/preferences.d/sid \
     && apt-get update \
@@ -44,8 +58,10 @@ COPY submodules/pve-qemu.patch /src/pve-qemu.patch
 COPY web/patches/ /src/web-patches/
 RUN build-qemu.sh /work/qemu /src/pve-qemu.patch /out /native && rm -rf /work/qemu
 
-# wisp's kernels with its interactive shell (e2e/wisp, tier 1 only) for the four machines, as
-# e2e/wisp/Dockerfile builds them.
+# wisp's kernels with its interactive shell (e2e/wisp) for the four machines, as e2e/wisp/Dockerfile
+# builds them: tier 1 for the serial shell, and kernel-fb (TIER_FB=1, without tier 2's own image)
+# for the display modes of the machines that have one in machines.json. The SS-5's is uniprocessor
+# (TIER_FB_UP=1): the SMP one's ticks overflow its stack under the interpreter in a browser.
 FROM ${DEBIAN} AS kernel
 ENV DEBIAN_FRONTEND=noninteractive
 RUN echo 'deb http://deb.debian.org/debian trixie-backports main' > /etc/apt/sources.list.d/backports.list \
@@ -54,31 +70,56 @@ RUN echo 'deb http://deb.debian.org/debian trixie-backports main' > /etc/apt/sou
         libelf-dev libssl-dev gcc libc6-dev gcc-sparc64-linux-gnu gcc-aarch64-linux-gnu patch \
     && apt-get install --no-install-recommends --assume-yes -t trixie-backports linux-source-7.3
 COPY e2e/wisp/ /wisp/
-RUN cd /wisp && TIER2=0 JOBS=$(nproc) ./build.sh sparc32 sparc64 x86_64 aarch64 \
+RUN cd /wisp && TIER2=0 TIER_FB=1 TIER_FB_UP=1 JOBS=$(nproc) ./build.sh sparc32 sparc64 x86_64 aarch64 \
     && mkdir /kernels && for a in sparc32 sparc64 x86_64 aarch64; do \
         cp "out/$a/kernel" "/kernels/wisp-$a-kernel" && echo "wisp $a kernel: $(cat "out/$a/sizes")"; \
-    done > /kernels-versions.txt
+    done > /kernels-versions.txt \
+    && for fb in sparc32 sparc64 x86_64; do cp "out/$fb/kernel-fb" "/kernels/wisp-$fb-kernel-fb"; done
+
+# The games disk for the display modes: fbdoom for sun4u and the PC (static, glibc; the SS-5 would
+# need the uClibc-ng toolchain) and both Freedoom WADs with Freedoom's licence, laid out by
+# e2e/wisp/games.py as for wsh-lab wisp-vm; fbdoom-source.tar.gz is the corresponding source of the
+# GPL-2.0 executables (the pinned archive, the patches, build.sh), as in the wisp-fb release.
+FROM ${DEBIAN} AS games
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update \
+    && apt-get install --no-install-recommends --assume-yes python3 make patch gcc libc6-dev \
+        gcc-sparc64-linux-gnu libc6-dev-sparc64-cross squashfs-tools ca-certificates
+COPY e2e/wisp/ /wisp/
+RUN mkdir -p /inputs /games /tmp/src/fbdoom-source && python3 /wisp/doom/fetch.py /inputs \
+    && FBDOOM_CROSS=x86_64-linux-gnu- sh /wisp/doom/build.sh x86_64 /inputs/fbDOOM-*.tar.gz /inputs/fbdoom-x86_64 \
+    && sh /wisp/doom/build.sh sparc64 /inputs/fbDOOM-*.tar.gz /inputs/fbdoom-sparc64 \
+    && cd /wisp && python3 games.py --binary x86_64=/inputs/fbdoom-x86_64 \
+        --binary sparc64=/inputs/fbdoom-sparc64 --cache /inputs --output /games/wisp-games.squashfs \
+    && cp /inputs/fbDOOM-*.tar.gz /wisp/doom/build.sh /wisp/doom/README.md /tmp/src/fbdoom-source/ \
+    && cp -r /wisp/doom/patches /tmp/src/fbdoom-source/ \
+    && tar -C /tmp/src --owner=0 --group=0 --numeric-owner --mtime=@0 -czf /games/fbdoom-source.tar.gz fbdoom-source \
+    && ls /inputs/fbDOOM-*.tar.gz /inputs/freedoom-*.zip | sed 's|.*/|games disk: |' > /games/versions-games.txt
 
 # The firmware from the published pve-qemu-kvm (the project's own patched build, the files a PVE VM
 # uses): OpenBIOS for sparc32 and sparc64, SeaBIOS and the option ROMs QEMU's PC loads with -kernel
-# (linuxboot_dma.bin) and always (kvmvapic.bin); the Arm virt machine boots its kernel directly. And
-# xterm.js from Debian's libjs-xterm. Unpacked from the .debs without installing them.
+# (linuxboot_dma.bin) and always (kvmvapic.bin); the Arm virt machine boots its kernel directly. The
+# displays have a ROM each: the cg3's FCode (QEMU,cgthree.bin, without the comma here because release
+# assets can't have one) and the std VGA's BIOS, without which QEMU doesn't start. And xterm.js from
+# Debian's libjs-xterm. Unpacked from the .debs without installing them.
 FROM ${DEBIAN} AS files
+ARG SID_SNAPSHOT
 ENV DEBIAN_FRONTEND=noninteractive
 COPY repo/conf/wsh-pve.gpg.key /tmp/wsh-pve.gpg.key
 RUN apt-get update && apt-get install --no-install-recommends --assume-yes gnupg ca-certificates \
     && gpg --dearmor < /tmp/wsh-pve.gpg.key > /usr/share/keyrings/wsh-pve.gpg \
     && printf 'Types: deb\nURIs: https://debian.wshosting.no/debian/\nSuites: trixie\nComponents: main\nSigned-By: /usr/share/keyrings/wsh-pve.gpg\n' \
         > /etc/apt/sources.list.d/wsh-pve.sources \
-    && printf 'Types: deb\nURIs: http://deb.debian.org/debian\nSuites: sid\nComponents: main\nSigned-By: /usr/share/keyrings/debian-archive-keyring.pgp\n' \
+    && printf 'Types: deb\nURIs: http://snapshot.debian.org/archive/debian/%s\nSuites: sid\nComponents: main\nCheck-Valid-Until: no\nSigned-By: /usr/share/keyrings/debian-archive-keyring.pgp\n' "$SID_SNAPSHOT" \
         > /etc/apt/sources.list.d/sid.sources \
     && printf 'Package: *\nPin: release n=sid\nPin-Priority: 100\n' > /etc/apt/preferences.d/sid \
     && apt-get update \
     && mkdir -p /files /tmp/debs && cd /tmp/debs \
     && apt-get download pve-qemu-kvm/trixie libjs-xterm/sid \
     && for d in ./*.deb; do dpkg-deb -x "$d" /tmp/root; done \
-    && for f in openbios-sparc32 openbios-sparc64 bios-256k.bin linuxboot_dma.bin kvmvapic.bin; do \
-        cp "/tmp/root/usr/share/kvm/$f" /files/; done \
+    && for f in openbios-sparc32 openbios-sparc64 bios-256k.bin linuxboot_dma.bin kvmvapic.bin \
+        vgabios-stdvga.bin; do cp "/tmp/root/usr/share/kvm/$f" /files/; done \
+    && cp /tmp/root/usr/share/kvm/QEMU,cgthree.bin /files/qemu-cgthree.bin \
     && cp /tmp/root/usr/share/javascript/xterm/xterm/lib/xterm.js \
         /tmp/root/usr/share/javascript/xterm/xterm/css/xterm.css /files/ \
     && for d in ./*.deb; do dpkg-deb -W --showformat='${Package} ${Version}\n' "$d"; done > /files/versions-files.txt
@@ -92,9 +133,10 @@ COPY web/scripts/make-snapshot.py web/scripts/clock-check.py /usr/local/bin/
 COPY docs/public/browser-sparc/machines.json /src/machines.json
 COPY --from=kernel /kernels/ /page/
 COPY --from=files /files/ /page/
+COPY --from=games /games/wisp-games.squashfs /page/
 RUN for a in sparc32 sparc64 x86_64 aarch64; do \
-        make-snapshot.py /src/machines.json "$a" /native /page /snap \
-        && clock-check.py /src/machines.json "$a" /native /snap || exit 1; done
+        make-snapshot.py /src/machines.json "$a/all" /native /page /snap \
+        && clock-check.py /src/machines.json "$a/all" /native /snap || exit 1; done
 
 # The page's binary files (the assets of the `browser-sparc` release, see docs/public/browser-sparc/)
 # and versions.txt with what went into them.
@@ -104,10 +146,12 @@ COPY --from=kernel /kernels/ /bundle/
 COPY --from=kernel /kernels-versions.txt /tmp/
 COPY --from=files /files/ /tmp/files/
 COPY --from=snapshot /snap/ /bundle/
+COPY --from=games /games/wisp-games.squashfs /games/fbdoom-source.tar.gz /bundle/
+COPY --from=games /games/versions-games.txt /tmp/
 RUN cd /tmp/files && cp openbios-sparc32 openbios-sparc64 bios-256k.bin linuxboot_dma.bin kvmvapic.bin \
-        xterm.js xterm.css /bundle/ \
-    && cat /tmp/kernels-versions.txt versions-files.txt >> /bundle/versions.txt \
-    && cd /bundle && sha256sum qemu-system-* openbios-* *.bin wisp-* xterm.* > SHA256SUMS \
+        vgabios-stdvga.bin qemu-cgthree.bin xterm.js xterm.css /bundle/ \
+    && cat /tmp/kernels-versions.txt versions-files.txt /tmp/versions-games.txt >> /bundle/versions.txt \
+    && cd /bundle && sha256sum qemu-system-* openbios-* *.bin wisp-* xterm.* fbdoom-* > SHA256SUMS \
     && ls -l /bundle && cat /bundle/versions.txt
 
 FROM scratch AS dist

@@ -311,7 +311,8 @@ All three returned HTTP 200 for both root requests (`request=1`, then `request=2
 sparc64, x86_64 and aarch64. The build applies the framebuffer fragments directly to tier 2. They enable
 fbdev, the framebuffer console and a single 8x8 font. Linux 7.3.4 also needs `CONFIG_PROC_FS`
 to register the framebuffer character device. Without it, the driver binds and fbcon displays
-text, but fbdev fails to create device 0 with error -19.
+text, but fbdev fails to create device 0 with error -19. `TIER_FB_UP=1` as well makes sparc32's
+`kernel-fb` uniprocessor (`config/tier-fb/sparc32-up.config`), for the SS-5 in the browser (`web/`).
 
 At the serial shell, `fbtest` reads the visible mode and stride from `/dev/fb0`, hides the
 framebuffer console cursor, then writes a white border around eight vertical RGB bars. On an
@@ -704,7 +705,8 @@ the frame's scale (at least 2), so it is as sharp as the frame, and DOOM's own 3
 with it the screenshots `I_ReadScreen` takes, and the wipes) never sees it. On 8 bpp pseudocolour
 (cg3, TCX) it uses the palette entries nearest white and black, looked up again after each palette
 change (damage and pickup tints); in truecolour it composes white from the bitfields. Once a second
-it prints `fbdoom: fps N` on stdout, the serial console. The key is `KEY_GRAVE`: fbDOOM reads the VT in
+it prints `fbdoom: fps N (F in M ms)` (F frames in M milliseconds, for rates too low for a whole
+number) on stdout, the serial console. The key is `KEY_GRAVE`: fbDOOM reads the VT in
 mediumraw mode, so it sees Linux key codes, and the pc's `atkbd`, the SS-5's `sunkbd` and the virtio
 keyboards all report the same code for that key; fbDOOM's table had no use for it. Through VNC it
 is the physical key (noVNC and QEMU's VNC server pass key codes), whatever the client's layout.
@@ -1522,10 +1524,13 @@ interactive mode in the browser: `qemu-system-sparc -M SS-5 -m 128` built for We
 and `console=ttyS0 wisp=shell` with the serial console in an xterm.js terminal; `?arch=sparc64`,
 `x86_64` and `aarch64` run the other three machines of the table above the same way (sun4u with
 OpenBIOS, pc with SeaBIOS, virt with no firmware; `docs/public/browser-sparc/machines.json` has
-their options). `web/Dockerfile` builds it, from Debian packages only:
+their options). `?mode=fb` (SS-5, sun4u, pc) runs the framebuffer kernel with its second shell on a
+canvas, and `?mode=doom` (sun4u, pc) fbDOOM from a games disk, at about a frame a second on pc and
+less on sun4u. `web/Dockerfile` builds it, from Debian packages plus fbDOOM and Freedoom by pinned
+SHA-256:
 
 - QEMU 11.1.3 from Debian's source package (`apt-get source qemu`, the release tarball without
-  Debian's patches) plus pve-qemu's `wsh/` patches from `submodules/pve-qemu.patch`: all 65 apply
+  Debian's patches) plus pve-qemu's `wsh/` patches from `submodules/pve-qemu.patch`: they apply
   to upstream with no fuzz. pve-qemu's Proxmox Backup additions need libraries that aren't built for
   Emscripten, so it is not the package's tree. Configured as QEMU's CI wasm64 jobs (`--static
   --cpu=wasm64 --disable-tools --enable-tcg-interpreter`) for `sparc-softmmu`, `sparc64-softmmu`,

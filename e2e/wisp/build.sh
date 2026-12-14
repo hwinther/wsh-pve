@@ -15,6 +15,7 @@
 # Environment: KSRC (an unpacked kernel tree, used as it is; default: unpack /usr/src/linux-source-*.tar.xz into
 # build/), BUILD (default build/), OUT (default out/), JOBS (default 4), TIER2 (default 1; 0 skips
 # kernel-t2), TIER_FB (default 0; 1 adds kernel-fb on SS-5, sun4u, x86_64 pc and aarch64 virt),
+# TIER_FB_UP (default 0; 1 makes sparc32's kernel-fb uniprocessor: config/tier-fb/sparc32-up.config),
 # TIER_NET (default 0; 1 adds kernel-net with the tier-2 drivers and IPv4).
 set -eu
 
@@ -137,6 +138,9 @@ EOF
 		set -- "$HERE/config/tier-fb/$driver.config"
 		if [ "$driver" != "$arch" ] && [ -f "$HERE/config/tier-fb/$arch.config" ]; then
 			set -- "$@" "$HERE/config/tier-fb/$arch.config"
+		fi
+		if [ "$arch" = sparc32 ] && [ "${TIER_FB_UP:-0}" = 1 ]; then
+			set -- "$@" "$HERE/config/tier-fb/sparc32-up.config"
 		fi
 		build_kernel "$B/kbuild-t2" kernel-fb config-fb "$c1" "$c2" \
 			"$HERE/config/tier2/common.config" "$HERE/config/tier2/$arch.config" \

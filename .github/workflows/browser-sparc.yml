@@ -6,7 +6,8 @@ name: Browser SPARC
 # interpreter; upstream QEMU from Debian's source package with the wsh patches), OpenBIOS and SeaBIOS
 # from the published pve-qemu-kvm, wisp's kernels, Debian's xterm.js and the snapshots the page
 # resumes from (web/Dockerfile; the docs guide "Browser SPARC"), then runs every machine in headless
-# Chrome (mandel and the guest's clock). The result is an artifact; with `publish`, it also replaces
+# Chrome (mandel and the guest's clock; on the machines with a display, the canvas, the keyboard
+# and fbDOOM's frame rate). The result is an artifact; with `publish`, it also replaces
 # the assets of the `browser-sparc` release, which repo-update.yml copies into the Pages site on its
 # next deploy.
 #
@@ -58,18 +59,20 @@ jobs:
 
       # The page in headless Chrome (the runner's own), each machine from its snapshot: mandel
       # against e2e/wisp/tests/mandel.txt, and the guest's clock against the wall clock, idle and
-      # with the page's thread kept busy (web/patches/slavio-timer-missed-ticks.patch). The build
+      # with the page's thread kept busy (web/patches/slavio-timer-missed-ticks.patch); in the
+      # display modes (web/patches/emscripten-display.patch) wisp's fbtest colour bars on the canvas
+      # pixel for pixel, keys pressed on the canvas reaching keytest, and fbDOOM's frame rate. The build
       # has already run the native clock check (clock-check.py in web/Dockerfile). After the upload,
       # so that a failing build can still be looked at; before publishing, so that a failing build
       # is never published.
       - name: Check every machine in the browser
-        timeout-minutes: 45
+        timeout-minutes: 90
         run: |
           mkdir -p "$RUNNER_TEMP/page" "$RUNNER_TEMP/pw"
           cp docs/public/browser-sparc/* web/dist/* "$RUNNER_TEMP/page/"
           npm install --no-save --no-audit --no-fund --prefix "$RUNNER_TEMP/pw" playwright-core@1.64.1
           cd "$RUNNER_TEMP/pw"
-          CHANNEL=chrome node "$GITHUB_WORKSPACE/web/scripts/browser-check.mjs" "$RUNNER_TEMP/page" 30
+          CHANNEL=chrome DOOM_SECONDS=20 node "$GITHUB_WORKSPACE/web/scripts/browser-check.mjs" "$RUNNER_TEMP/page" 30
 
       - name: Publish to the browser-sparc release
         if: inputs.publish
