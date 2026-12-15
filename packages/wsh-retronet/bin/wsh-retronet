@@ -1,0 +1,293 @@
+#!/bin/bash
+# wsh-retronet: the retro net gateway on a Proxmox VE node. Creates the gateway's container from its
+# template, shares the modem's directory and /dev/ppp with it, and relays VMs' serial ports to the
+# modem (wsh-retronet-modem@<vmid>.service). See wsh-retronet(8).
+set -euo pipefail
+
+MODEM_DIR=${WSH_RETRONET_MODEM_DIR:-/run/wsh-retro/modem}
+ENV_DIR=${WSH_RETRONET_ENV_DIR:-/etc/wsh-retro}
+TMPFILES=${WSH_RETRONET_TMPFILES:-/etc/tmpfiles.d/wsh-retronet.conf}
+UNIT=wsh-retronet-modem
+STATE_MP=/var/lib/retronet
+
+die() { echo "wsh-retronet: $*" >&2; exit 1; }
+say() { echo "wsh-retronet: $*"; }
+
+usage() {
+	cat <<'EOF'
+usage: wsh-retronet create CTID --template VOLID --bridge BRIDGE --address CIDR [options]
+         --uplink BRIDGE        uplink bridge (default vmbr0)
+         --uplink-ip IP         dhcp (default) or CIDR
+         --uplink-gw IP         the uplink's gateway, with a static --uplink-ip
+         --storage STORAGE      for the root file system and the state (default local-lvm)
+         --rootfs-size GIB      (default 2)
+         --state-size GIB       the state mount point, /var/lib/retronet (default 4)
+         --hostname NAME        (default retronet)
+         --memory MIB           (default 1024)
+         --cores N              (default 2)
+         --modem                dial-up: the modem's directory and /dev/ppp (see `modem`)
+         --start                start the container afterwards
+       wsh-retronet modem CTID          share the modem's directory and /dev/ppp with a gateway
+       wsh-retronet line VMID [--serial serialN] [--tcp HOST:PORT]
+                                        relay a VM's serial port to the modem
+       wsh-retronet unline VMID         stop and remove a VM's relay
+       wsh-retronet status              what the node has, the gateways and the lines
+EOF
+}
+
+need_root() { [ "$(id -u)" = 0 ] || die "needs root"; }
+is_id() { [[ $1 =~ ^[1-9][0-9]{2,8}$ ]]; }
+
+# A key of `pct config` / `qm config` output (the first value)
+cfg() { awk -v k="$1:" '$1 == k { sub(/^[^ ]+ /, ""); print; exit }'; }
+
+# The node's uid (u) or gid (g) of a container's root: 0 when privileged, else the first mapping of
+# id 0 in lxc.idmap, or 100000 (Proxmox VE's default range)
+ct_root_id() {
+	local ctid=$1 kind=$2 conf id
+	conf=$(pct config "$ctid") || die "no container $ctid"
+	[ "$(cfg unprivileged <<<"$conf")" = 1 ] || { echo 0; return; }
+	id=$(awk -v k="$kind" '$1 == "lxc.idmap:" && $2 == k && $3 == 0 { print $4; exit }' <<<"$conf")
+	echo "${id:-100000}"
+}
+
+# The first free index of a container's mpN or devN
+free_index() {
+	local conf=$1 prefix=$2 i
+	for i in $(seq 0 255); do
+		grep -q "^$prefix$i:" <<<"$conf" || { echo "$i"; return; }
+	done
+	die "no free $prefix index"
+}
+
+# The container (id) that has the modem's directory as a mount point, if any
+modem_ct() {
+	local id
+	for id in $(pct list 2>/dev/null | awk 'NR > 1 { print $1 }'); do
+		if pct config "$id" 2>/dev/null | grep -Eq "^mp[0-9]+: $MODEM_DIR,(.*,)?mp=$MODEM_DIR(,|$)"; then
+			echo "$id"
+			return
+		fi
+	done
+}
+
+load_modules() {
+	modprobe -a ppp_generic ppp_async || die "could not load ppp_generic and ppp_async"
+	[ -c /dev/ppp ] || die "no /dev/ppp after loading the PPP modules"
+}
+
+cmd_modem() {
+	local ctid=${1:-} uid gid conf other i
+	is_id "$ctid" || die "usage: wsh-retronet modem CTID"
+	need_root
+	conf=$(pct config "$ctid") || die "no container $ctid"
+	other=$(modem_ct)
+	[ -z "$other" ] || [ "$other" = "$ctid" ] ||
+		die "container $other has $MODEM_DIR already: one gateway per node takes the VMs' lines"
+	load_modules
+	uid=$(ct_root_id "$ctid" u)
+	gid=$(ct_root_id "$ctid" g)
+	mkdir -p "$(dirname "$TMPFILES")"
+	printf '# Written by wsh-retronet for container %s: the retro net modem'"'"'s directory, owned by the\n# container'"'"'s root\nd %s 0770 %s %s -\n' \
+		"$ctid" "$MODEM_DIR" "$uid" "$gid" > "$TMPFILES"
+	systemd-tmpfiles --create "$TMPFILES"
+	# an existing directory keeps its owner with "d": set it
+	chown "$uid:$gid" "$MODEM_DIR"
+	chmod 0770 "$MODEM_DIR"
+	say "$MODEM_DIR for container $ctid (owner $uid:$gid on the node, its root inside)"
+	if grep -Eq "^dev[0-9]+: /dev/ppp(,|$)" <<<"$conf"; then
+		say "container $ctid has /dev/ppp already"
+	else
+		i=$(free_index "$conf" dev)
+		pct set "$ctid" "--dev$i" /dev/ppp
+		say "container $ctid: dev$i /dev/ppp"
+	fi
+	if [ "$other" = "$ctid" ]; then
+		say "container $ctid has $MODEM_DIR mounted already"
+	else
+		i=$(free_index "$conf" mp)
+		pct set "$ctid" "--mp$i" "$MODEM_DIR,mp=$MODEM_DIR"
+		say "container $ctid: mp$i $MODEM_DIR"
+	fi
+	say "the gateway answers when its configuration has modem = yes (container restart after a change)"
+}
+
+cmd_create() {
+	local ctid=${1:-}
+	is_id "$ctid" || { usage >&2; exit 2; }
+	shift
+	local template="" bridge="" address="" uplink=vmbr0 uplink_ip=dhcp uplink_gw="" storage=local-lvm
+	local rootfs_size=2 state_size=4 hostname=retronet memory=1024 cores=2 modem=0 start=0
+	while [ $# -gt 0 ]; do
+		case $1 in
+		--template) template=${2:?}; shift ;;
+		--bridge) bridge=${2:?}; shift ;;
+		--address) address=${2:?}; shift ;;
+		--uplink) uplink=${2:?}; shift ;;
+		--uplink-ip) uplink_ip=${2:?}; shift ;;
+		--uplink-gw) uplink_gw=${2:?}; shift ;;
+		--storage) storage=${2:?}; shift ;;
+		--rootfs-size) rootfs_size=${2:?}; shift ;;
+		--state-size) state_size=${2:?}; shift ;;
+		--hostname) hostname=${2:?}; shift ;;
+		--memory) memory=${2:?}; shift ;;
+		--cores) cores=${2:?}; shift ;;
+		--modem) modem=1 ;;
+		--start) start=1 ;;
+		*) die "unknown option $1" ;;
+		esac
+		shift
+	done
+	[ -n "$template" ] && [ -n "$bridge" ] && [ -n "$address" ] ||
+		die "create needs --template, --bridge and --address"
+	[[ $address =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}/([0-9]|[12][0-9]|3[0-2])$ ]] ||
+		die "--address must be an IPv4 address with its prefix, e.g. 10.0.99.1/24"
+	[ "$bridge" != "$uplink" ] || die "the retro bridge and the uplink must differ"
+	if [ "$uplink_ip" = dhcp ]; then
+		[ -z "$uplink_gw" ] || die "--uplink-gw goes with a static --uplink-ip"
+	fi
+	need_root
+	# The retro bridge must not have an address on the node: guests would reach the node past the gateway
+	ip link show dev "$bridge" > /dev/null 2>&1 || die "no bridge $bridge on this node"
+	if [ -n "$(ip -o -4 addr show dev "$bridge" 2>/dev/null)" ]; then
+		die "bridge $bridge has an IPv4 address on the node; the retro bridge must have none"
+	fi
+	if [ "$modem" = 1 ] && [ -n "$(modem_ct)" ]; then
+		die "container $(modem_ct) has $MODEM_DIR already: one gateway per node takes the VMs' lines"
+	fi
+
+	local net1="name=uplink,bridge=$uplink,ip=$uplink_ip"
+	[ -z "$uplink_gw" ] || net1="$net1,gw=$uplink_gw"
+	pct create "$ctid" "$template" \
+		--hostname "$hostname" --ostype debian --arch amd64 --unprivileged 1 \
+		--memory "$memory" --swap 0 --cores "$cores" \
+		--rootfs "$storage:$rootfs_size" \
+		--mp0 "$storage:$state_size,mp=$STATE_MP,backup=1" \
+		--net0 "name=retro,bridge=$bridge,ip=$address" \
+		--net1 "$net1" \
+		--onboot 1 \
+		--description "Retro net gateway (wsh-retronet). Settings: $STATE_MP/retronet.conf"
+	say "created container $ctid"
+
+	# The settings go on the state mount point, which a container made from a newer template keeps
+	local root uid gid
+	root=$(pct mount "$ctid" | sed -n "s/^mounted CT $ctid in '\(.*\)'$/\1/p")
+	[ -n "$root" ] && [ -d "$root$STATE_MP" ] || die "could not mount container $ctid"
+	uid=$(ct_root_id "$ctid" u)
+	gid=$(ct_root_id "$ctid" g)
+	{
+		echo "# The retro net gateway's settings (keys: /etc/retronet/retronet.conf in the container)."
+		echo "# Written by wsh-retronet create; restart the container after a change."
+		echo "address = $address"
+		echo "modem = $([ "$modem" = 1 ] && echo yes || echo no)"
+	} > "$root$STATE_MP/retronet.conf"
+	chown "$uid:$gid" "$root$STATE_MP" "$root$STATE_MP/retronet.conf"
+	chmod 0640 "$root$STATE_MP/retronet.conf"
+	pct unmount "$ctid"
+	say "settings in $STATE_MP/retronet.conf (address $address)"
+
+	[ "$modem" = 0 ] || cmd_modem "$ctid"
+	if [ "$start" = 1 ]; then
+		pct start "$ctid"
+		say "started container $ctid"
+	fi
+}
+
+cmd_line() {
+	local vmid=${1:-} serial=serial0 tcp="" conf cur vga envfile
+	is_id "$vmid" || die "usage: wsh-retronet line VMID [--serial serialN] [--tcp HOST:PORT]"
+	shift
+	while [ $# -gt 0 ]; do
+		case $1 in
+		--serial) serial=${2:?}; shift ;;
+		--tcp) tcp=${2:?}; shift ;;
+		*) die "unknown option $1" ;;
+		esac
+		shift
+	done
+	[[ $serial =~ ^serial[0-3]$ ]] || die "--serial must be serial0 to serial3"
+	[ -z "$tcp" ] || [[ $tcp =~ ^[A-Za-z0-9.:-]+:[0-9]{1,5}$ ]] || die "--tcp must be HOST:PORT"
+	need_root
+	conf=$(qm config "$vmid") || die "no VM $vmid"
+	cur=$(cfg "$serial" <<<"$conf")
+	vga=$(cfg vga <<<"$conf")
+	if [ "${vga%%,*}" = "$serial" ]; then
+		die "VM $vmid uses $serial as its console (vga: $vga); give the modem another port (--serial)"
+	fi
+	if [ -z "$cur" ]; then
+		qm set "$vmid" "--$serial" socket
+		say "VM $vmid: $serial socket (the VM sees the new port at its next start)"
+	elif [ "$cur" != socket ]; then
+		die "VM $vmid has $serial: $cur; the relay needs $serial: socket"
+	fi
+	[ -n "$tcp" ] || [ -n "$(modem_ct)" ] ||
+		say "note: no gateway container on this node has $MODEM_DIR (wsh-retronet modem CTID); the line waits for it"
+	envfile="$ENV_DIR/modem-$vmid.env"
+	if [ "$serial" = serial0 ] && [ -z "$tcp" ]; then
+		rm -f "$envfile"
+	else
+		mkdir -p "$ENV_DIR"
+		{
+			echo "# Written by wsh-retronet line"
+			echo "SERIAL=$serial"
+			[ -z "$tcp" ] || echo "MODEM=TCP:$tcp"
+		} > "$envfile"
+	fi
+	systemctl enable "$UNIT@$vmid.service"
+	systemctl restart "$UNIT@$vmid.service"
+	say "VM $vmid: $serial to $([ -n "$tcp" ] && echo "the modem at $tcp" || echo "the modem on this node") ($UNIT@$vmid)"
+}
+
+cmd_unline() {
+	local vmid=${1:-}
+	is_id "$vmid" || die "usage: wsh-retronet unline VMID"
+	need_root
+	systemctl disable --now "$UNIT@$vmid.service"
+	rm -f "$ENV_DIR/modem-$vmid.env"
+	say "VM $vmid: relay removed (its serial port stays in the VM's configuration)"
+}
+
+cmd_status() {
+	local m ct unit vmid state target
+	echo "Node:"
+	if [ -c /dev/ppp ]; then echo "  /dev/ppp: yes"; else echo "  /dev/ppp: no (wsh-retronet modem loads ppp_generic and ppp_async)"; fi
+	for m in ppp_generic ppp_async; do
+		if [ -d "/sys/module/$m" ]; then echo "  $m: loaded"; else echo "  $m: not loaded"; fi
+	done
+	if [ -d "$MODEM_DIR" ]; then
+		echo "  $MODEM_DIR: owner $(stat -c '%u:%g, mode %a' "$MODEM_DIR")$([ -S "$MODEM_DIR/modem.sock" ] && echo ", modem.sock present" || echo ", no modem.sock (gateway down or modem = no)")"
+	else
+		echo "  $MODEM_DIR: missing"
+	fi
+	echo "Gateway with the modem's directory:"
+	ct=$(modem_ct)
+	if [ -n "$ct" ]; then echo "  CT $ct ($(pct status "$ct" | awk '{ print $2 }'))"; else echo "  none"; fi
+	echo "Lines:"
+	local any=0
+	while read -r unit _; do
+		[ -n "$unit" ] || continue
+		any=1
+		vmid=${unit#"$UNIT"@}
+		vmid=${vmid%.service}
+		state=$(systemctl is-active "$unit" 2>/dev/null || true)
+		target="this node's modem"
+		if [ -f "$ENV_DIR/modem-$vmid.env" ]; then
+			target=$(awk -F= '$1 == "SERIAL" { s = $2 } $1 == "MODEM" { m = $2 } END { printf "%s to %s", (s ? s : "serial0"), (m ? m : "this node'"'"'s modem") }' "$ENV_DIR/modem-$vmid.env")
+		else
+			target="serial0 to $target"
+		fi
+		echo "  VM $vmid: $state, $target"
+	done < <({ systemctl list-unit-files --no-legend "$UNIT@*.service" 2>/dev/null | awk '$2 == "enabled" { print $1 }'
+		systemctl list-units --no-legend --plain "$UNIT@*.service" 2>/dev/null | awk '{ print $1 }'; } | sort -u)
+	[ "$any" = 1 ] || echo "  none"
+}
+
+case ${1:-} in
+create) shift; cmd_create "$@" ;;
+modem) shift; cmd_modem "$@" ;;
+line) shift; cmd_line "$@" ;;
+unline) shift; cmd_unline "$@" ;;
+status) shift; cmd_status "$@" ;;
+help | -h | --help) usage ;;
+*) usage >&2; exit 2 ;;
+esac

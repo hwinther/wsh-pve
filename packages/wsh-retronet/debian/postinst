@@ -1,0 +1,12 @@
+#!/bin/sh
+# Load the PPP modules now too (modules-load.d loads them at the next boot); not in a chroot or a
+# container without the modules, where it does no harm to fail.
+set -e
+
+if [ "$1" = "configure" ]; then
+	modprobe -a ppp_generic ppp_async 2> /dev/null || true
+fi
+
+#DEBHELPER#
+
+exit 0

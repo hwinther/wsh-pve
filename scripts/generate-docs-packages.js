@@ -83,6 +83,13 @@ const PACKAGE_DEFS = [
     releaseName: "wsh-wolf",
     patch: null,
   },
+  // Optional, built by wsh-retronet.yml (the node's side of the retro net gateway): its version
+  // comes from git too, its release tags are wsh-retronet-<version>.
+  {
+    name: "wsh-retronet",
+    releaseName: "wsh-retronet",
+    patch: null,
+  },
 ];
 
 function parsePackagesFile(filePath) {
@@ -156,7 +163,7 @@ function main() {
       name,
       version,
       architecture:
-        repo?.architecture ?? (["pve-manager", "libpve-storage-perl", "wsh-lab", "wsh-streaming"].includes(name) ? "all" : "amd64"),
+        repo?.architecture ?? (["pve-manager", "libpve-storage-perl", "wsh-lab", "wsh-streaming", "wsh-retronet"].includes(name) ? "all" : "amd64"),
       suite: "stable",
       ...releaseInfo(releaseName, version),
     };

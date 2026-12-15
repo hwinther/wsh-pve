@@ -1,0 +1,8 @@
+#!/usr/bin/make -f
+# The build tree is assembled by packages/wsh-retronet/build.sh, with a generated debian/changelog.
+# Nothing is compiled. The template unit wsh-retronet-modem@.service is installed as a file
+# (debian/wsh-retronet.install) and nothing is enabled: instances are made by `wsh-retronet line`, and
+# the maintainer scripts stop and remove them.
+
+%:
+	dh $@

@@ -80,7 +80,7 @@ period IRC network (server, services, eggdrop bots, mIRC set-ups).
 | 0 | By hand: a VM on an isolated bridge running VintageHive, the proxy typed into one guest | a smoke test with `curl`. **Written** (guide, "Trial by hand on a node"), not run on a node; the same image ran by hand under Docker against the real archive.org |
 | 1 | The service container as gateway for NIC guests: DHCP, DNS overrides, redirect of port 80 and the IM ports, uplink filter | a compose stack in CI: an HTTP/1.0 client gets the archived fixture (a fake Wayback server, no internet), an OSCAR login from a small script, and negative tests that the node and private ranges are unreachable directly and through the proxies. **Built**: `retronet/test.sh`, workflow `retronet.yml` |
 | 2 | Dial-up into the same network: modem emulator and `pppd` in the container, the relay on the node | the same compose stack: a client dials over TCP and over the UNIX socket with `pppd` and `chat` (address, DNS, the fixture, isolation, two calls, a full pool, hang-up and redial, the allow-list), and `e2e/dialup`'s tiny guest in QEMU dials through the node relay's command and fetches the fixture. **Built**: `retronet/test.sh`; the relay unit has not run on a node |
-| 3 | Packaging: an optional package for the node (relay unit, a small command), the container as a template | install tests in containers |
+| 3 | Packaging: an optional package for the node (relay unit, a small command), the container as a template | install tests in containers. **Built**: `packages/wsh-retronet/test.sh` (the package in Debian 13 with stock pve-container and qemu-server) and `retronet/test/ct-lxc.sh` (the template in unprivileged LXC as Proxmox VE runs it); not yet run on a node |
 | 4 | GUI, if still wanted | Playwright |
 
 Not worth doing: transparent HTTPS for old clients, Docker inside an LXC container, an SDN plug-in,
@@ -163,7 +163,7 @@ Decided:
   directory shared with the node, as in "Topology") and, if configured, on a TCP port. Every
   connection gets a modem of its own (checked in atduck's source: a listener's `accept` makes a new
   `ATduck::Modem`; and in the test: two connections answer independently). The node relay is one
-  `socat` per VM (`retronet/node/retronet-modem@.service`), to the UNIX socket for a gateway on the
+  `socat` per VM (`wsh-retronet-modem@.service`, in the package `wsh-retronet` since stage 3), to the UNIX socket for a gateway on the
   same node or to the TCP port for a gateway elsewhere. This answers the open question "one gateway
   per node or shared" for dial-up: both work.
 - **The TCP listener** is off by default, and only accepted on the uplink side from the addresses in
@@ -220,7 +220,50 @@ Learned:
   line discipline and negotiated compression. The workflow loads the modules with `modprobe` on the
   hosted runner first.
 
-## Archive cache: built
+## Stage 3: built
+
+The node's side is the optional package `wsh-retronet` (`packages/wsh-retronet`), and the gateway
+is also released as a container template. Guide: "On a Proxmox VE node".
+
+Decided:
+
+- **A template next to the OCI image, not instead of it.** Proxmox VE's OCI path is a technology
+  preview whose mapping of `ENTRYPOINT`, `ENV` and volumes is not documented, and it needs 9.1. A
+  vztmpl file works with `pct create` on any current release. It is the image's file system written
+  by BuildKit's tar exporter (owners, modes and pppd's setuid bit as in the image, nothing that
+  Docker adds to a container), plus ifupdown and dhcpcd for the addresses Proxmox VE writes into
+  `/etc/network/interfaces`, and an `/sbin/init` (`retronet/gateway/ct/init`). No systemd: init brings
+  up the interfaces, runs the image's entry point under `tini -s` (a subreaper, since init stays PID
+  1), and turns `SIGPWR`, which `pct shutdown` sends (`lxc.signal.halt`), into the `SIGTERM` that the
+  supervisor stops on.
+- **Settings on the state volume.** `wsh-retronet create` writes `/var/lib/retronet/retronet.conf`,
+  and init points `RETRONET_CONFIG` at it when it exists, so a container made from a newer template
+  with the same volume keeps them. The file belongs to the container's root on the node (uid 100000
+  by default, or the container's `lxc.idmap`), mode 0640.
+- **A version for the gateway.** `retronet/version.sh` counts the commits touching
+  `retronet/gateway` and `retronet/services`: `0.<N>-g<sha7>` (a hyphen: it is also an image tag).
+  The release `retronet-gateway-<version>` holds the template; the image gets the same tag.
+- **The package depends on stock packages only** (`pve-container`, `qemu-server`, `socat`), like
+  `wsh-lab`. The command is shell; it calls `pct` and `qm`, so it changes nothing that a user could
+  not change by hand, and it refuses: a retro bridge with an address on the node, a second container
+  with the modem's directory, a VM port that is not a socket, and the port that is the VM's console.
+- **The relay unit moved into the package** as `wsh-retronet-modem@.service` (was
+  `retronet/node/retronet-modem@.service`, never installed by anything). `line` enables an instance
+  per VM; the package's prerm stops them, its purge removes their links and settings. The modem
+  directory's owner is a `tmpfiles.d` entry written by `modem`, since only that command knows the
+  container's uid.
+- **The uplink renews its DHCP lease.** The egress filter refused every new connection from the
+  gateway except its services' own, which would have stopped `dhcpcd` renewing (unicast to a server
+  in private space) once the first lease ran out. Root's UDP from port 68 to 67 is allowed; under
+  Docker nothing uses it.
+
+Learned:
+
+- `docker export` adds `/.dockerenv` and needs a container; BuildKit's `--output type=tar` writes the
+  image's file system as it is, with numeric owners, which is what `pct` unpacks (shifted into the
+  container's uid range by `lxc-usernsexec`).
+- The template is about 116 MB compressed (zstd -19).
+
 
 Asked for by the owner: a persistent cache so guests do not go to archive.org for every page, a
 warm-up from what VintageHive features, and the same data as the test's fake. Built as the service

@@ -1,6 +1,6 @@
 #!/bin/sh
 # The dial-up guest as a VM on a node: QEMU with COM1 on a UNIX socket (what "serial0: socket" gives
-# a Proxmox VE VM), and the node's relay, the command of retronet/node/retronet-modem@.service, from
+# a Proxmox VE VM), and the node's relay, the command of wsh-retronet-modem@.service (packages/wsh-retronet), from
 # that socket to the gateway's modem socket (/run/wsh-retro/modem, a shared volume here). Prints the
 # guest's results; exit code 0 when the guest got an address from the pool and fetched the page.
 set -u

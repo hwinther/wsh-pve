@@ -10,15 +10,19 @@ instant messaging, FTP, a telnet BBS, news. A guest needs no proxy settings if i
 `Host:` header. Guests with a modem on a serial port dial in and land in the same network (see
 "Dial-up"). The guests reach neither the Proxmox VE node nor the LAN through the gateway.
 
-Nothing here needs the WSH packages. The design and its decisions are in `RETRONET.md` in the
-repository; the image is built from `retronet/`.
+The gateway needs none of the patched WSH packages. On a Proxmox VE node the optional package
+`wsh-retronet` creates its container from the released template and connects VMs' serial ports to
+its modem (see "On a Proxmox VE node"). The design and its decisions are in `RETRONET.md` in the
+repository; the image and the template are built from `retronet/`.
 
 :::caution
-The gateway is tested in containers only (`retronet/test.sh`, run in CI), dial-up included: a Linux
-client with `pppd`, and a small Linux guest in QEMU that dials on its serial port. It has not run on
-a Proxmox VE node, as a container created from an OCI image, with a macvlan network, or with a real
-retro browser, messaging client or Windows dialer. The sections that describe those are marked
-untested.
+The gateway is tested in containers only, in CI: under Docker (`retronet/test.sh`), dial-up
+included (a Linux client with `pppd`, and a small Linux guest in QEMU that dials on its serial
+port), and its template in unprivileged LXC set up as Proxmox VE sets up a container
+(`retronet/test/ct-lxc.sh`). The package `wsh-retronet` is tested in Debian 13 against stand-ins
+for `pct` and `qm`. None of it has run on a Proxmox VE node, as a container created from an OCI
+image, with a macvlan network, or with a real retro browser, messaging client or Windows dialer.
+The sections that describe those are marked untested.
 :::
 
 ## What the gateway does
@@ -177,25 +181,29 @@ per node needs no TCP listener.
 ### The relay on the node
 
 :::caution[Untested]
-The unit has not run on a Proxmox VE node. Its command is the one the test runs between a QEMU
+The unit has not run on a Proxmox VE node. Its command is the one the tests run between a QEMU
 guest's serial socket and the gateway.
 :::
 
+With the package `wsh-retronet` (see "On a Proxmox VE node"):
+
 ```sh
-qm set 102 --serial0 socket                      # COM1 of VM 102 becomes /var/run/qemu-server/102.serial0
-cp retronet/node/retronet-modem@.service /etc/systemd/system/
-systemctl daemon-reload
-systemctl enable --now retronet-modem@102
+wsh-retronet line 102                            # serial0: socket if unset, and the relay
+wsh-retronet line 103 --serial serial1           # VM 103's console is serial0
+wsh-retronet line 104 --tcp 192.0.2.10:2323      # a gateway on another node (its modem_tcp)
+wsh-retronet unline 102
 ```
 
+`line` gives the VM `serial0: socket` when the port is unset (the VM sees it at its next start;
+COM1 of VM 102 becomes `/var/run/qemu-server/102.serial0`) and enables `wsh-retronet-modem@102`.
 The unit runs `socat UNIX-CONNECT:/var/run/qemu-server/102.serial0 UNIX-CONNECT:/run/wsh-retro/modem/modem.sock`
 and restarts it every 5 s when it ends (the VM stopped, the gateway restarted). For a gateway on
 another node, or another serial port, put `MODEM=TCP:<gateway>:<port>` or `SERIAL=serial1` in
-`/etc/wsh-retro/modem-102.env`. While the relay holds the serial socket, `qm terminal` cannot use
+`/etc/wsh-retro/modem-102.env` (`line` writes it for `--serial` and `--tcp`). While the relay holds the serial socket, `qm terminal` cannot use
 that port; if the VM uses `vga: serial0`, give the modem `serial1: socket`.
 
-The gateway needs the directory: for a container, a mount point from the node (see "As a Proxmox VE
-container from the OCI image"); under Docker, `-v /run/wsh-retro/modem:/run/wsh-retro/modem`. The
+The gateway needs the directory: for a container, a mount point from the node (`wsh-retronet
+modem <ctid>`, or by hand as in "As a Proxmox VE container from the OCI image"); under Docker, `-v /run/wsh-retro/modem:/run/wsh-retro/modem`. The
 gateway sets the directory's group to its modem user and mode 0770; the node's root connects
 anyway.
 
@@ -319,6 +327,66 @@ volumes:
 Notes: with macvlan the Docker host itself cannot talk to the gateway's retro address (a macvlan
 property), which is what you want here. If Docker makes the retro network the default route, the
 gateway removes it at start; set `RETRONET_UPLINK_GATEWAY` if the uplink then has no default route.
+
+## On a Proxmox VE node
+
+:::caution[Untested]
+Not run on a node yet. In CI the template runs in unprivileged LXC with the configuration this
+section produces (uid 100000, the interfaces file Proxmox VE writes, `/dev/ppp` and the modem's
+directory passed in, stopped with `SIGPWR`), and the command runs against stand-ins for `pct` and
+`qm`.
+:::
+
+The package `wsh-retronet` (from the wsh-pve apt repository; it works with stock `pve-container`
+and `qemu-server`) is the node's side: the command `wsh-retronet`, the relay unit, and the PPP
+modules at boot. The gateway itself comes as a container template, a release of the repository
+(`retronet-gateway-<version>`, the file `retronet-gateway_<version>_amd64.tar.zst`); the release
+notes have the download and its checksum.
+
+The retro bridge is a bridge with no ports and no address on the node (or a VLAN or an SDN VNet), in
+`/etc/network/interfaces`, applied with `ifreload -a`:
+
+```
+auto vmbr99
+iface vmbr99 inet manual
+	bridge-ports none
+	bridge-stp off
+	bridge-fd 0
+```
+
+Then:
+
+```sh
+apt install wsh-retronet
+cd /var/lib/vz/template/cache                    # the template directory of storage "local"
+curl -fLO https://github.com/hwinther/wsh-pve/releases/download/retronet-gateway-<version>/retronet-gateway_<version>_amd64.tar.zst
+# compare `sha256sum retronet-gateway_<version>_amd64.tar.zst` with the release notes
+
+wsh-retronet create 150 --template local:vztmpl/retronet-gateway_<version>_amd64.tar.zst \
+  --bridge vmbr99 --address 10.0.99.1/24 --modem --start
+wsh-retronet line 102                            # VM 102 dials 5555 on COM1
+wsh-retronet status
+```
+
+`create` makes an unprivileged container, started at boot, with `net0` named `retro` on the retro
+bridge (the gateway's address, no gateway), `net1` named `uplink` on `vmbr0` by DHCP (`--uplink`,
+`--uplink-ip` and `--uplink-gw` change that), and a state mount point at `/var/lib/retronet`
+(`--state-size`, default 4 GiB, on `--storage`, default `local-lvm`). It refuses a retro bridge
+that has an address on the node. The settings go into `/var/lib/retronet/retronet.conf` on the
+state volume, with the keys of "Configuration"; the template's `/sbin/init` makes the gateway read
+that file instead of `/etc/retronet/retronet.conf`. Edit it in the container (`pct enter 150`) and
+restart the container. `--modem` sets `modem = yes` and does what `wsh-retronet modem 150` does for
+an existing container: loads `ppp_generic` and `ppp_async`, creates `/run/wsh-retro/modem` owned by
+the container's root (a `tmpfiles.d` entry keeps it across reboots), and adds it as a mount point
+and `/dev/ppp` as a device. One container per node can have the modem's directory.
+
+The template is the gateway image with `ifupdown` and `dhcpcd` added and an `/sbin/init` that
+brings up the addresses Proxmox VE writes into `/etc/network/interfaces`, runs the image's entry
+point under `tini`, and turns the `SIGPWR` that `pct shutdown` sends into the `SIGTERM` the gateway
+stops on. There is no systemd in it, so `pct console` shows no login; use `pct enter`. To upgrade,
+make a new container from a newer template and give it the old state volume
+(`pct move-volume <old> mp0 --target-vmid <new> --target-volume mp0`); nothing else in the
+container holds state.
 
 ## As a Proxmox VE container from the OCI image
 

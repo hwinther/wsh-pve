@@ -1,0 +1,3 @@
+bin/wsh-retronet usr/sbin
+modules-load/wsh-retronet.conf usr/lib/modules-load.d
+systemd/wsh-retronet-modem@.service usr/lib/systemd/system
