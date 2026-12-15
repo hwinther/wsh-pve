@@ -2,15 +2,16 @@
 
 One container image that is the gateway of an isolated "retro" network: DHCP and DNS for the guests,
 the web of 1999 (Wayback Machine, ProtoWeb) through [VintageHive](https://github.com/FoxCouncil/VintageHive),
-period services (instant messaging, FTP, a telnet BBS, news), and an egress filter so the guests
-reach neither the node nor the LAN. The design is in `../RETRONET.md`; the user guide is
+period services (instant messaging, FTP, a telnet BBS, news), a modem for guests that dial in on a
+serial port (off by default), and an egress filter so the guests reach neither the node nor the LAN. The design is in `../RETRONET.md`; the user guide is
 `docs/src/content/docs/guides/retronet.md`.
 
 | Path | What |
 | --- | --- |
-| `gateway/Dockerfile` | The image: Debian 13, dnsmasq, nftables, Python for the archive cache, VintageHive (pinned commit, one patch in `gateway/patches/`), tini |
+| `gateway/Dockerfile` | The image: Debian 13, dnsmasq, nftables, Python for the archive cache, VintageHive (pinned commit, one patch), atduck (pinned commit, two patches) and `pppd` for the modem, tini; the patches are in `gateway/patches/` |
 | `gateway/rootfs/` | `retronet-init` (configuration, filter, generated configs), `retronet-supervise`, `retronet-health`, `retronet-user`, `retronet-archive`, `retronet-warm`, the default `retronet.conf` |
-| `services/` | One directory per service: run script, init hook, redirects, DNS names (see `services/README.md`); `services/archive-cache/` is the archive cache, its default warm-up list and the script that makes it |
+| `services/` | One directory per service: run script, init hook, redirects, DNS names (see `services/README.md`); `services/archive-cache/` is the archive cache, its default warm-up list and the script that makes it; `services/modem/` is the modem |
+| `node/` | `retronet-modem@.service`, the relay on a Proxmox VE node from a VM's serial port to the modem |
 | `compose.yml` | The gateway between a retro network and an uplink, for a trial by hand |
 | `compose.online.yml` | Adds the real internet to the trial |
 | `compose.test.yml`, `test/`, `test.sh` | The hermetic test |
@@ -26,9 +27,17 @@ dataset (`test/dataset`, made-up pages) in offline mode; a DNS server and a smal
 (`test/fakenet.py`) sit on a fake internet (192.88.99.0/24) for the cache's miss path; a canary
 (`test/canary.py`) stands for the LAN; a client on the retro network takes a DHCP lease and runs
 `test/client-tests.sh` (web, transparent and through the proxy; instant messaging with
-`test/oscar_client.py`; isolation) and `test/cache-tests.sh`. Then the gateway is recreated with the
-cache online: misses, the store, `retronet-warm`, export and import. The workflow `.github/workflows/retronet.yml` runs it on pull
-requests that touch `retronet/`.
+`test/oscar_client.py`; isolation) and `test/cache-tests.sh`. A dial-up client runs
+`test/dialup-tests.sh`: it reaches the modem over the TCP listener (from a network of its own) and
+over the UNIX socket (a shared volume), speaks AT commands with `test/modem.py`, and dials with
+`pppd` and `chat` (address, DNS, the web, isolation over PPP, two calls, a full pool, hang-up and
+redial). A QEMU guest (`test/guest/`, built with `e2e/dialup`'s `build-guest.sh`) dials on its serial
+port through the node relay's command. Then the gateway is recreated with the cache online and the
+modem off: misses, the store, `retronet-warm`, export and import. The workflow
+`.github/workflows/retronet.yml` runs it on pull requests that touch `retronet/`.
+
+The Docker host needs `/dev/ppp` (`modprobe ppp_generic ppp_async`); so does `compose.yml`.
+`RETRONET_TAG` sets the tag of the images it builds (default `local`).
 
 With a remote Docker host, everything stays inside the compose networks; nothing is published.
 
@@ -39,3 +48,8 @@ RETRONET_ADMIN_PASSWORD=change-me-please docker compose -f retronet/compose.yml 
 docker compose -f retronet/compose.yml -f retronet/compose.online.yml run --rm guest
 #   (in the guest) curl -0 http://www.netscape.com/ | head
 ```
+
+With `RETRONET_MODEM=yes`, `RETRONET_MODEM_TCP=2323` and `RETRONET_MODEM_TCP_ALLOW=<your address>`
+the gateway also answers as a modem on the uplink address 192.168.98.2, port 2323, for an emulator
+or `socat` on the Docker host's network (the uplink is internal unless `compose.online.yml` is
+added).

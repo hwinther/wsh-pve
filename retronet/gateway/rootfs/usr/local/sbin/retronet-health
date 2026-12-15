@@ -5,6 +5,10 @@ nft list table inet retronet >/dev/null 2>&1 || { echo "nftables table missing";
 for p in dnsmasq VintageHive; do
   pgrep -x "$p" >/dev/null || { echo "$p not running"; exit 1; }
 done
+if [ ! -e /run/retronet/off/modem ]; then
+  pgrep -f '^perl /opt/atduck/atduck' >/dev/null || { echo "atduck (the modem) not running"; exit 1; }
+  [ -S /run/wsh-retro/modem/modem.sock ] || { echo "the modem's socket is missing"; exit 1; }
+fi
 gw=$(sed -n 's/^RETRONET_GW=//p' /run/retronet/env 2>/dev/null)
 exec 3<>/dev/tcp/127.0.0.1/8890 || { echo "archive cache not answering"; exit 1; }
 exec 3>&-

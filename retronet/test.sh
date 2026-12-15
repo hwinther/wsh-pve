@@ -1,18 +1,20 @@
 #!/bin/bash
 # The retro net gateway test, hermetic (no internet): builds the gateway and the helpers, brings up
 # the gateway between a retro network, a LAN and a fake internet, and checks it from the retro client
-# (DHCP, DNS, the 1999 web transparently and through the proxy, instant messaging, isolation) and
-# from the LAN. The 1999 web comes from the gateway's archive cache replaying a synthetic dataset
-# (offline); then the gateway is recreated online to check the cache's miss path, its store, the
+# (DHCP, DNS, the 1999 web transparently and through the proxy, instant messaging, isolation), from
+# a dial-up client (the modem over TCP and over its UNIX socket, PPP, the same web and isolation),
+# from a QEMU guest dialling on its serial port through the node relay, and from the LAN. The 1999
+# web comes from the gateway's archive cache replaying a synthetic dataset (offline); then the
+# gateway is recreated online, with the modem off, to check the cache's miss path, its store, the
 # warm-up command and export/import against a small upstream stub. Everything is removed at the end.
-# Exit code 0 when every check passes.
+# Exit code 0 when every check passes. The Docker host needs /dev/ppp (modprobe ppp_generic).
 #
 #   retronet/test.sh            # KEEP=1 leaves the stack running for a look afterwards
 set -uo pipefail
 cd "$(dirname "$0")"
 
 export COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME:-retronet-test}
-export RETRONET_TEST_ARCHIVE_MODE=offline
+export RETRONET_TEST_ARCHIVE_MODE=offline RETRONET_TEST_MODEM=yes
 dc() { docker compose -f compose.yml -f compose.test.yml "$@"; }
 n=0 failed=0
 ok()  { n=$((n+1)); echo "ok $n - $*"; }
@@ -53,8 +55,11 @@ trap cleanup EXIT
 
 echo "# build"
 start=$(date +%s)
-dc build gateway fakenet || { nok "build"; exit 1; }
+dc build gateway fakenet dialvm || { nok "build"; exit 1; }
 echo "# built in $(( $(date +%s) - start )) s"
+if ! docker run --rm --device /dev/ppp "retronet-testkit:${RETRONET_TAG:-local}" true >/dev/null 2>&1; then
+  nok "the Docker host has /dev/ppp (needed by the modem and the dial-up client: modprobe ppp_generic)"; exit 1
+fi
 
 dc down -v --remove-orphans >/dev/null 2>&1 # leftovers of a KEEP=1 run
 echo "# start the gateway (archive cache offline), the fake internet and the LAN canary"
@@ -83,8 +88,33 @@ dc run --rm -T client /opt/retronet-test/cache-tests.sh offline
 rc=$?
 [ $rc -eq 0 ] && ok "the retro client's offline cache checks passed" || nok "the retro client's offline cache checks failed (exit $rc)"
 
+echo "# dial-up client"
+dc run --rm -T dialer
+rc=$?
+[ $rc -eq 0 ] && ok "the dial-up client's checks passed" || nok "the dial-up client's checks failed (exit $rc)"
+gone=no
+for _ in $(seq 20); do
+  if dc exec -T gateway sh -c '! pgrep -x pppd >/dev/null && ! ls /sys/class/net | grep -q "^ppp"'; then gone=yes; break; fi
+  sleep 0.5
+done
+expect "every call ended with the client's connection (no pppd, no ppp interface left)" test $gone = yes
+logs=$(dc logs --no-color gateway 2>&1)
+# The interface name depends on the order Docker attaches the networks, which differs between Docker
+# versions: look up the one that has the gateway's retro address.
+retro_if=$(dc exec -T gateway ip -o -4 addr show | awk '$4 ~ /^192\.168\.99\.1\// {print $2; exit}')
+expect "pppd published the dial-up addresses on the retro segment (proxy ARP on ${retro_if:-?})" \
+  grep -q "found interface ${retro_if:-none} for proxy arp" <<<"$logs"
+grep -i "proxy arp" <<<"$logs" | sort | uniq -c | sed 's/^/#   /'
+expect "atduck logged no Perl warnings" bash -c '! grep -q "Use of uninitialized" <<<"$1"' _ "$logs"
+dc run --rm -T dialvm
+rc=$?
+[ $rc -eq 0 ] && ok "a QEMU guest dialled on its serial port through the node relay into the modem's UNIX socket and fetched the page" \
+  || nok "the QEMU guest's dial-up failed (exit $rc)"
+out=$(dc run --rm -T stranger)
+expect "the TCP listener ignores an address not on the allow-list ($(head -n1 <<<"$out"))" test "$(cut -d' ' -f1 <<<"$out")" = TIMEOUT
+
 echo "# LAN side"
-for port in 1990 80 53 5190 8890 22; do
+for port in 1990 80 53 5190 8890 22 6400; do
   if dc exec -T canary python3 probe.py 192.168.98.2 $port | grep -q '^CONNECTED'; then
     nok "the gateway answers on its uplink address, port $port"
   else
@@ -107,12 +137,16 @@ expect "the archive cache answered from its store ($(acstat hits) hits, $(acstat
   test "$(acstat hits)" -gt 0 -a "$(acstat upstream_requests)" = 0
 
 echo "# egress: only the archive cache reaches the web"
-probe_as() { dc exec -T gateway setpriv --reuid="$1" --regid="$1" --init-groups timeout 5 bash -c "exec 3<>/dev/tcp/$2/80" >/dev/null 2>&1; }
+probe_as() { dc exec -T gateway setpriv --reuid="$1" --regid="$1" --init-groups timeout 5 bash -c "exec 3<>/dev/tcp/$2/${3:-80}" >/dev/null 2>&1; }
 if probe_as vintagehive 192.88.99.10; then nok "VintageHive's user can open port 80 on the internet"; else ok "VintageHive's user cannot open port 80 on the internet (the stub)"; fi
 if probe_as archivecache 192.88.99.10; then ok "the archive cache's user can"; else nok "the archive cache's user cannot reach the upstream"; fi
 if probe_as archivecache 192.168.98.10; then nok "the archive cache's user reaches the LAN canary"; else ok "the archive cache's user cannot reach the LAN canary"; fi
 rules=$(dc exec -T gateway nft list chain inet retronet output)
 vh_uid=$(dc exec -T gateway id -u vintagehive | tr -d '\r')
+if probe_as modem 192.88.99.10 2323; then ok "the modem's user reaches its whitelisted BBS (192.88.99.10:2323)"; else nok "the modem's user cannot reach its whitelisted BBS"; fi
+if probe_as modem 192.88.99.10 80; then nok "the modem's user can open port 80 on the internet"; else ok "the modem's user cannot reach any other port of that host"; fi
+if probe_as modem 192.168.98.10 80; then nok "the modem's user reaches the LAN canary"; else ok "the modem's user cannot reach the LAN canary"; fi
+if probe_as modem 192.168.99.1 1990; then nok "the modem's user reaches the gateway's proxy"; else ok "the modem's user cannot reach the gateway's other services"; fi
 expect "no rule lets VintageHive out except to ProtoWeb's port 7851" \
   bash -c "[ \"\$(grep -E 'skuid (vintagehive|$vh_uid) ' <<<\"\$1\" | grep -v 'oifname \"lo\"' | grep -vc 'dport 7851')\" = 0 ]" _ "$rules"
 
@@ -130,13 +164,18 @@ fi
 grep -qx alice <<<"$(dc exec -T gateway retronet-user list)" && ok "accounts survive the restart" || nok "accounts lost on restart"
 expect "the archive store survives the restart ($web_before captures)" test "$(acstat web)" = "$web_before"
 
-echo "# archive cache, online (gateway recreated)"
-export RETRONET_TEST_ARCHIVE_MODE=online
+echo "# archive cache, online, and the modem off (gateway recreated)"
+export RETRONET_TEST_ARCHIVE_MODE=online RETRONET_TEST_MODEM=no
 if dc up -d --wait --wait-timeout 120 gateway >/dev/null 2>&1; then
-  ok "the gateway is recreated with the archive cache online"
+  ok "the gateway is recreated with the archive cache online and the modem off"
 else
   nok "the gateway did not come back online"
 fi
+expect "with the modem off, no atduck runs" dc exec -T gateway sh -c '! pgrep -f "^perl /opt/atduck/" >/dev/null'
+expect "... and no socket is left in /run/wsh-retro/modem" dc exec -T gateway test ! -e /run/wsh-retro/modem/modem.sock
+expect "... and the filter has no TCP listener rule" bash -c '! grep -q "dport 6400" <<<"$1"' _ "$(dc exec -T gateway nft list chain inet retronet input)"
+out=$(dc run --rm -T dialer python3 probe.py 192.168.97.2 6400)
+expect "... and the allowed address gets no answer on port 6400 ($(head -n1 <<<"$out"))" test "$(cut -d' ' -f1 <<<"$out")" != CONNECTED
 clear_vh_cache
 dc run --rm -T client /opt/retronet-test/cache-tests.sh online
 rc=$?
@@ -178,6 +217,6 @@ else
 fi
 
 echo "1..$n"
-echo "# image: $(docker image inspect retronet-gateway:local --format '{{.Size}}' | awk '{printf "%.0f MB", $1/1000000}')"
+echo "# image: $(docker image inspect "retronet-gateway:${RETRONET_TAG:-local}" --format '{{.Size}}' | awk '{printf "%.0f MB", $1/1000000}')"
 [ $failed -eq 0 ] || { echo "# $failed of $n failed"; exit 1; }
 echo "# all $n passed"

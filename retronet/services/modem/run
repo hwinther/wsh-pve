@@ -1,0 +1,11 @@
+#!/bin/sh
+# atduck, the modem: one emulated Hayes modem for every connection to its UNIX socket (a relay from a
+# VM's serial port on this node) or its TCP port (a relay from another node, a serial-to-TCP adapter,
+# an emulator). Runs as "modem"; for a PPP number it runs "answer", which becomes pppd.
+. /run/retronet/modem.env || exit 1
+rm -f /run/wsh-retro/modem/modem.sock
+cd /opt/atduck || exit 1
+# shellcheck disable=SC2086 # MODEM_LISTEN is a list of options
+exec setpriv --reuid=modem --regid=modem --init-groups --inh-caps=-all \
+  env -i PATH=/usr/sbin:/usr/bin:/bin HOME=/nonexistent \
+  perl /opt/atduck/atduck $MODEM_LISTEN

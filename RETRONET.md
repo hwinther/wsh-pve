@@ -1,9 +1,10 @@
 # Retro net
 
 A design note, written 2026-11-16 from a study of existing projects. Built so far: the dial-up part
-(`docs/src/content/docs/guides/dialup.md`, `e2e/dialup`) and stages 0 and 1, the gateway image
-(`retronet/`, `docs/src/content/docs/guides/retronet.md`; see "Stages 0 and 1: built"). "Read"
-below means read in the project's source or documentation.
+(`docs/src/content/docs/guides/dialup.md`, `e2e/dialup`), stages 0 and 1, the gateway image
+(`retronet/`, `docs/src/content/docs/guides/retronet.md`; see "Stages 0 and 1: built"), and stage 2,
+dial-up into the gateway (see "Stage 2: built"). "Read" below means read in the project's source or
+documentation.
 
 The aim: a retro guest reaches a period "ISP" through its network card or through a modem on its
 serial port, and gets a web it can display and the services of its time, without settings in the
@@ -78,7 +79,7 @@ period IRC network (server, services, eggdrop bots, mIRC set-ups).
 | --- | --- | --- |
 | 0 | By hand: a VM on an isolated bridge running VintageHive, the proxy typed into one guest | a smoke test with `curl`. **Written** (guide, "Trial by hand on a node"), not run on a node; the same image ran by hand under Docker against the real archive.org |
 | 1 | The service container as gateway for NIC guests: DHCP, DNS overrides, redirect of port 80 and the IM ports, uplink filter | a compose stack in CI: an HTTP/1.0 client gets the archived fixture (a fake Wayback server, no internet), an OSCAR login from a small script, and negative tests that the node and private ranges are unreachable directly and through the proxies. **Built**: `retronet/test.sh`, workflow `retronet.yml` |
-| 2 | Dial-up into the same network: modem emulator and `pppd` in the container, the relay on the node | `e2e/dialup` extended: the tiny guest dials, gets an address in the retro subnet and fetches a page through the proxy |
+| 2 | Dial-up into the same network: modem emulator and `pppd` in the container, the relay on the node | the same compose stack: a client dials over TCP and over the UNIX socket with `pppd` and `chat` (address, DNS, the fixture, isolation, two calls, a full pool, hang-up and redial, the allow-list), and `e2e/dialup`'s tiny guest in QEMU dials through the node relay's command and fetches the fixture. **Built**: `retronet/test.sh`; the relay unit has not run on a node |
 | 3 | Packaging: an optional package for the node (relay unit, a small command), the container as a template | install tests in containers |
 | 4 | GUI, if still wanted | Playwright |
 
@@ -150,6 +151,75 @@ Learned:
 - Under Docker, `ip_forward` is read-only in the container, and Docker may put the default route on
   the retro network; the gateway removes that route.
 
+## Stage 2: built
+
+The gateway image has the modem: [atduck](https://github.com/nandhp/atduck) at the commit
+`e2e/dialup` tests, and `pppd`, as the service `retronet/services/modem/`, off unless `modem = yes`
+(guide, "Dial-up"). The node relays a VM's serial socket into the modem; nothing else runs there.
+
+Decided:
+
+- **Two ways in, one modem.** atduck listens on a UNIX socket in `/run/wsh-retro/modem/` (the
+  directory shared with the node, as in "Topology") and, if configured, on a TCP port. Every
+  connection gets a modem of its own (checked in atduck's source: a listener's `accept` makes a new
+  `ATduck::Modem`; and in the test: two connections answer independently). The node relay is one
+  `socat` per VM (`retronet/node/retronet-modem@.service`), to the UNIX socket for a gateway on the
+  same node or to the TCP port for a gateway elsewhere. This answers the open question "one gateway
+  per node or shared" for dial-up: both work.
+- **The TCP listener** is off by default, and only accepted on the uplink side from the addresses in
+  `modem_tcp_allow`, which is required with it; never from the retro segment or over PPP. It is
+  plain TCP like a serial cable (no login, no encryption). It also serves real machines (a
+  serial-to-TCP adapter in client mode, `socat` on a Raspberry Pi) and emulators.
+- **Addresses: a pool and lock files.** `modem_range` (default `.200`–`.219`, checked to be in the
+  subnet and outside the DHCP pool) has one `pppd` peers file per address. The number's script
+  takes the first address whose lock file it can `flock`, on a descriptor that `pppd` inherits by
+  `exec`, so the address is free the moment `pppd` exits, whatever the cause; there is no state to
+  clean up after a crash. An address derived from the VM id was not used: a TCP caller has no VM id,
+  and a fixed address per caller would need a login per VM.
+- **Login.** The default number (5555) takes PAP with any user name and password (an empty secret
+  for client `*` in `pap-secrets`), which period Windows dialers send without setup. 5557 takes the
+  users of a file (`modem_pap_secrets`). The two use different `pppd` names (`retronet-open`,
+  `retronet-pap`), so their `pap-secrets` lines cannot be mixed up. No CHAP or MPPE numbers yet.
+- **Privileges.** atduck runs as user `modem` (group `dip`); `pppd` is Debian's setuid binary and
+  reads every option of a call from root-owned peers files, which the modem user can only name with
+  `call`. `/etc/ppp/options` is empty in the image. `noktune` keeps `pppd` from turning on IP
+  forwarding for proxy ARP.
+- **Same treatment as the segment.** In nftables, `ppp*` jumps to the same chains as the retro
+  interface (redirects, DNS, refusals, no forwarding); replies go out over `ppp*` only to the retro
+  subnet. Each `pppd` has the gateway's own address as its local end, so the services, which listen
+  on that address, need no change, and dnsmasq answers queries arriving over PPP as it is.
+- **Telnet numbers are fixed.** The dial plan is written from the configuration: the gateway's own
+  BBS (the port that guests' port 23 is redirected to) and `modem_telnet` entries (`number=host:port`,
+  a name resolved once at start). The filter lets the modem user open exactly those destinations,
+  and the gateway's BBS through loopback; nothing else. atduck's own plan (a shell number, telnet and
+  dial-out by prefix) is never installed.
+- **Tests without QEMU first.** The dial-up client is `pppd` and `chat` on a `socat` pty, as a Linux
+  guest dials on its serial port; a small Python client speaks AT commands for the numbers without
+  PPP (`NO DIALTONE`, the BBS numbers, `+++` and `ATH0` in a PPP call). Then `e2e/dialup`'s tiny guest
+  (its `build-guest.sh`, our own `/init`) dials in QEMU through the relay's command.
+
+Learned:
+
+- **atduck with two calls at once spun forever.** Its zombie reaper looped while `waitpid(-1,
+  WNOHANG)` was not -1, and that call returns 0 while another child (the other call's `pppd`) still
+  runs; atduck then answered nothing. Patched (`retronet/gateway/patches/atduck-reap-loop.patch`).
+  `e2e/dialup` never had two calls. A second patch drops a Perl warning per unknown number.
+- When a guest's `pppd` ends the call (LCP terminate), the gateway's `pppd` exits and atduck hangs up
+  by itself (`NO CARRIER`). The guide's hang-up script (`+++`, `ATH0`) then gets no `OK` and fails
+  harmlessly; it matters only when the line stays up, as with slirp.
+- A wrong PAP password ends the call (`NO CARRIER`); the same line can dial again.
+- With `proxyarp`, `pppd` publishes the caller's address on the retro interface ("found interface
+  eth0 for proxy arp"; `ip neigh show proxy`). Under Docker, where the container has forwarding on,
+  the gateway then answers ARP for that address with its own MAC (checked by hand with `arping` from
+  the retro network). The kernel answers for a published address only on an interface with
+  forwarding on (`arp_process` in `net/ipv4/arp.c`), and the gateway turns forwarding off where it
+  can, so in a Proxmox VE container it probably will not answer; not tried. Either way a NIC guest
+  does not reach a dial-up guest, because nothing is forwarded; see "Open".
+- `/dev/ppp`: the Docker host used for development (Ubuntu 24.04, kernel 6.8) has `ppp_generic`
+  built in; `ppp_async` and `ppp_deflate` were loaded on demand when `pppd` in a container set the
+  line discipline and negotiated compression. The workflow loads the modules with `modprobe` on the
+  hosted runner first.
+
 ## Archive cache: built
 
 Asked for by the owner: a persistent cache so guests do not go to archive.org for every page, a
@@ -196,15 +266,19 @@ Decided:
 ## Open
 
 - One gateway for the cluster or one per node. A shared gateway needs the retro network as a VLAN or
-  SDN VNet on every node and, for the dial-up stage, a TCP relay from the node that runs the VM to the
-  gateway, because the VM's serial socket is a local file on that node. A gateway per node needs
-  neither: a container on the same node can have the relay directory bind-mounted. The image works
-  either way.
+  SDN VNet on every node; dial-up works with either since stage 2 (a TCP relay from the node that runs
+  the VM, or the UNIX socket for a gateway on the same node). The image works either way.
 - Whether the gateway should offer today's web later (WebOne) on a second network or proxy address.
 - Where VintageHive is built from. The image builds a pinned commit of FoxCouncil/VintageHive. A
   fork exists (hwinther/VintageHive) so the source survives if upstream disappears. Later: a
   workflow that keeps the fork equal to upstream, then build from the fork. Not started.
-- Addressing for dial-up and fixed-address guests (an address derived from the VM id is the
-  simplest), and whether settings per guest key on the address.
+- Addressing for fixed-address guests (an address derived from the VM id is the simplest), and
+  whether settings per guest key on the address. Dial-up guests get an address per call from a pool
+  (stage 2), so per-address settings follow the call, not the VM; a fixed address per VM would need
+  a login per VM (a `modem_pap_secrets` user whose fourth `pap-secrets` field is the address).
+- Traffic between guests: NIC guests reach each other at layer 2, but dial-up guests reach only the
+  gateway, because the gateway forwards nothing. Allowing dial-up to NIC guests (games, NetMeeting,
+  file sharing between two old machines) would take forwarding on the retro and `ppp*` interfaces
+  and a forward rule for the retro subnet only; proxy ARP is already in place.
 - Names: nothing in a package or the UI is named after AIM, ICQ, MSN or Battle.net. Client software
   for them is the user's own and is neither shipped nor downloaded by tests.
