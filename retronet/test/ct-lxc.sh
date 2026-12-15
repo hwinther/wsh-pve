@@ -61,13 +61,18 @@ modprobe -a ppp_generic ppp_async
 grep -q '^root:100000:65536$' /etc/subuid || echo root:100000:65536 >> /etc/subuid
 grep -q '^root:100000:65536$' /etc/subgid || echo root:100000:65536 >> /etc/subgid
 systemctl start lxc-net
-ip -4 addr show lxcbr0 | grep -q inet || { nok "the host's lxcbr0 (lxc-net) has an address"; exit 1; }
+grep -q inet <<< "$(ip -4 addr show lxcbr0)" || { nok "the host's lxcbr0 (lxc-net) has an address"; exit 1; }
 cleanup
 
 echo "# unpack the template as pct does (root of the container = uid 100000)"
 mkdir -p "$LXC/rootfs" "$STATE" "$MODEM_DIR"
 chown 100000:100000 "$LXC/rootfs" "$STATE" "$MODEM_DIR"
 chmod 0770 "$MODEM_DIR"
+# devN: /dev/ppp the way Proxmox VE passes it: its own node under the container's directory, owned by
+# the container's root (uid/gid 0 mapped), bind-mounted over /dev/ppp
+mkdir -p "$LXC/passthrough"
+mknod -m 0600 "$LXC/passthrough/ppp" c 108 0
+chown 100000:100000 "$LXC/passthrough/ppp"
 zstd -dc "$TEMPLATE" | lxc-usernsexec -m u:0:100000:65536 -m g:0:100000:65536 -- \
 	tar -x -p --numeric-owner --xattrs --xattrs-include='security.capability' -C "$LXC/rootfs" --exclude './dev/*' -f -
 expect "pppd keeps its setuid bit, root:dip (100000:100030 on the host)" \
@@ -139,7 +144,7 @@ lxc.cgroup2.devices.allow = c 5:2 rwm
 lxc.cgroup2.devices.allow = c 136:* rwm
 lxc.cgroup2.devices.allow = c 10:200 rwm
 lxc.cgroup2.devices.allow = c 108:0 rwm
-lxc.mount.entry = /dev/ppp dev/ppp none bind,create=file 0 0
+lxc.mount.entry = $LXC/passthrough/ppp dev/ppp none bind,create=file 0 0
 lxc.mount.entry = $STATE var/lib/retronet none bind,create=dir 0 0
 lxc.mount.entry = $MODEM_DIR run/wsh-retro/modem none bind,create=dir 0 0
 lxc.console.logfile = /tmp/$CT-console.log
