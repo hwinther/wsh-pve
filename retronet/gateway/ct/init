@@ -1,0 +1,47 @@
+#!/bin/bash
+# PID 1 of a Proxmox VE container made from the retro net gateway's template (ct.Dockerfile).
+#
+# Proxmox VE writes the addresses of net0 and net1 into /etc/network/interfaces (ostype debian) and
+# stops a container with SIGPWR (lxc.signal.halt). The image's entry point expects the addresses in
+# place and stops on SIGTERM. So this script brings the interfaces up, runs the entry point under
+# tini as a subreaper, and passes SIGPWR, SIGTERM and SIGINT on as SIGTERM. When
+# /var/lib/retronet/retronet.conf exists (the state mount point, where `wsh-retronet create` writes
+# it), the gateway reads that instead of /etc/retronet/retronet.conf, so the settings survive a new
+# container made from a newer template.
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+log() { echo "init: $*" >&2; }
+
+# /run is the rootfs's own directory here, not a tmpfs, so the last start's state is still in it:
+# ifupdown would take the interfaces as up already, and pid files would be stale. Clear that state;
+# the directories the image itself has there (/run/lock, /run/dnsmasq) and the modem's directory
+# that Proxmox VE mounts below /run stay.
+rm -rf /run/network /run/dhcpcd /run/retronet
+rm -f /run/*.pid /run/dnsmasq/*
+mkdir -p /run/network
+ip link set lo up 2>/dev/null
+if [ -f /etc/network/interfaces ]; then
+  ifup -a || log "ifup -a failed; the gateway checks its addresses itself"
+  # retronet-init reads the default route and the upstream DNS once, at start: wait for a DHCP
+  # uplink's lease (up to 30 s) instead of starting the gateway without them
+  if grep -Eq '^[[:space:]]*iface[[:space:]].*inet[[:space:]]+dhcp' /etc/network/interfaces; then
+    for _ in $(seq 30); do
+      [ -n "$(ip -4 route show default 2>/dev/null)" ] && break
+      sleep 1
+    done
+    [ -n "$(ip -4 route show default 2>/dev/null)" ] || log "no default route after 30 s; starting anyway"
+  fi
+fi
+if [ -f /var/lib/retronet/retronet.conf ]; then
+  export RETRONET_CONFIG=/var/lib/retronet/retronet.conf
+fi
+
+/usr/bin/tini -s -g -- /usr/local/sbin/retronet-entrypoint &
+child=$!
+trap 'kill -TERM "$child" 2>/dev/null' PWR TERM INT
+# wait returns early for each trapped signal; go on until tini itself has exited
+while :; do
+  wait "$child"
+  rc=$?
+  kill -0 "$child" 2>/dev/null || break
+done
+exit "$rc"

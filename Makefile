@@ -738,6 +738,20 @@ wsh-streaming:
 		-e WSH_STREAMING_VERSION -e WSH_STREAMING_COMMIT -e WSH_STREAMING_EPOCH \
 		wsh-streaming-build /src/packages/wsh-streaming/build.sh /out
 
+# The optional wsh-retronet package (packages/wsh-retronet): the node's side of the retro net gateway
+# (the wsh-retronet command and the modem relay unit, Architecture: all), built in a plain Debian 13
+# image into build/wsh-retronet/ with lintian at the end. Its version comes from git
+# (packages/wsh-retronet/version.sh). packages/wsh-retronet/test.sh tests the result.
+.PHONY: wsh-retronet
+wsh-retronet:
+	$(Q)eval "$$(packages/wsh-retronet/version.sh | sed 's/^/export /')"; \
+	$(ECHO) "INFO: building wsh-retronet $$WSH_RETRONET_VERSION"; \
+	$(DOCKER) build -f packages/wsh-retronet/build.Dockerfile -t wsh-retronet-build packages/wsh-retronet && \
+	mkdir -p build/wsh-retronet && \
+	$(DOCKER) run --rm $(DOCKER_ARG) -v "$(CURRENT_DIR):/src:ro" -v "$(CURRENT_DIR)/build/wsh-retronet:/out" \
+		-e WSH_RETRONET_VERSION -e WSH_RETRONET_COMMIT -e WSH_RETRONET_EPOCH \
+		wsh-retronet-build /src/packages/wsh-retronet/build.sh /out
+
 .PHONY: repo-update
 repo-update:
 	$(Q)if [ $$(id -u) -eq 0 ]; then \

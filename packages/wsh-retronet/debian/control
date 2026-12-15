@@ -1,0 +1,35 @@
+Source: wsh-retronet
+Section: admin
+Priority: optional
+Maintainer: WsHosting ENK <debian@wsh.no>
+Build-Depends: debhelper-compat (= 13)
+Standards-Version: 4.7.2
+Rules-Requires-Root: no
+Homepage: https://github.com/hwinther/wsh-pve
+Vcs-Browser: https://github.com/hwinther/wsh-pve/tree/main/packages/wsh-retronet
+Vcs-Git: https://github.com/hwinther/wsh-pve.git
+
+Package: wsh-retronet
+Architecture: all
+Depends: kmod,
+         pve-container,
+         qemu-server,
+         socat,
+         ${misc:Depends},
+Description: retro net gateway on a Proxmox VE node: container and modem lines
+ The retro net gateway of the wsh-pve project gives old guests (DOS, Windows
+ 3.x to 2000, old Unix) a network of their own: DHCP, DNS, the web of one year
+ from the Wayback Machine through a period-friendly proxy, instant messaging,
+ and dial-up through an emulated Hayes modem with PPP. The gateway runs in a
+ container; this package is the node's side.
+ .
+ The command wsh-retronet creates the gateway's container from its template
+ (pct create with the retro bridge, the uplink, a state mount point and the
+ settings), shares the modem's directory and /dev/ppp with it, and connects a
+ VM's serial port to the modem (the unit wsh-retronet-modem@<vmid>, a socat
+ relay), on this node or over TCP to a gateway on another node. It loads the
+ PPP modules at boot.
+ .
+ The template is published with the project's releases; the package works with
+ stock pve-container and qemu-server and depends on none of the wsh-pve
+ packages.

@@ -36,7 +36,8 @@ while [ ${#dirs[@]} -gt 0 ]; do
   pid=""
   wait -n -p pid
   rc=$?
-  [ -n "$pid" ] || continue # interrupted by a signal
+  # interrupted by a signal (bash then leaves pid unset, hence the default under set -u)
+  [ -n "${pid:-}" ] || continue
   dir=${dirs[$pid]:-}
   unset "dirs[$pid]"
   [ -n "$dir" ] || continue

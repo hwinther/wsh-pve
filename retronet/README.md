@@ -11,7 +11,9 @@ serial port (off by default), and an egress filter so the guests reach neither t
 | `gateway/Dockerfile` | The image: Debian 13, dnsmasq, nftables, Python for the archive cache, VintageHive (pinned commit, one patch), atduck (pinned commit, two patches) and `pppd` for the modem, tini; the patches are in `gateway/patches/` |
 | `gateway/rootfs/` | `retronet-init` (configuration, filter, generated configs), `retronet-supervise`, `retronet-health`, `retronet-user`, `retronet-archive`, `retronet-warm`, the default `retronet.conf` |
 | `services/` | One directory per service: run script, init hook, redirects, DNS names (see `services/README.md`); `services/archive-cache/` is the archive cache, its default warm-up list and the script that makes it; `services/modem/` is the modem |
-| `node/` | `retronet-modem@.service`, the relay on a Proxmox VE node from a VM's serial port to the modem |
+| `gateway/ct.Dockerfile`, `gateway/ct/` | The container template for Proxmox VE: the image with ifupdown, dhcpcd and an `/sbin/init` (`ct/init`); `ct/build.sh` writes the vztmpl file |
+| `version.sh` | The gateway's version (image tag and template), from git |
+| `../packages/wsh-retronet/` | The node's side: the `wsh-retronet` command and `wsh-retronet-modem@.service`, the relay from a VM's serial port to the modem |
 | `compose.yml` | The gateway between a retro network and an uplink, for a trial by hand |
 | `compose.online.yml` | Adds the real internet to the trial |
 | `compose.test.yml`, `test/`, `test.sh` | The hermetic test |

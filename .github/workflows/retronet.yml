@@ -1,11 +1,14 @@
 name: retro net gateway
 
-# The retro net gateway (retronet/): the hermetic container test on pull requests and on main, and on
-# main the image pushed to ghcr.io/hwinther/wsh-pve/retronet-gateway (Docker, or Proxmox VE's
-# "Pull from OCI registry"). The test needs no internet beyond the image builds: the gateway's
-# archive cache replays a synthetic dataset, and a small stub stands in for archive.org. Nothing is cached between runs; the build takes a few
-# minutes from scratch and a cache would only add a way to fail. The dial-up part needs /dev/ppp on the
-# runner; its QEMU guest is built with e2e/dialup's build-guest.sh, hence that path below.
+# The retro net gateway (retronet/): the hermetic container test and the container template's LXC
+# test on pull requests and on main; on main the image pushed to ghcr.io/hwinther/wsh-pve/retronet-gateway
+# (Docker, or Proxmox VE's "Pull from OCI registry") and the template (a vztmpl file for
+# `wsh-retronet create`, retronet/gateway/ct.Dockerfile) as a GitHub release retronet-gateway-<version>,
+# once per version (retronet/version.sh). The test needs no internet beyond the image builds: the
+# gateway's archive cache replays a synthetic dataset, and a small stub stands in for archive.org.
+# Nothing is cached between runs; the build takes a few minutes from scratch and a cache would only add
+# a way to fail. The dial-up part needs /dev/ppp on the runner; its QEMU guest is built with
+# e2e/dialup's build-guest.sh, hence that path below.
 
 on:
   workflow_dispatch:
@@ -28,7 +31,7 @@ permissions: {}
 
 concurrency:
   group: "${{ github.workflow }} @ ${{ github.event.pull_request.head.label || github.head_ref || github.ref }}"
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:
@@ -53,20 +56,50 @@ jobs:
       - name: Build and run the hermetic test
         run: retronet/test.sh
 
-  publish:
-    name: Publish the gateway image
-    needs: test
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+  template:
+    name: Container template in LXC
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
       contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install LXC
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install --no-install-recommends --assume-yes -qq lxc uidmap busybox socat zstd
+
+      - name: Build the gateway and its template
+        run: |
+          docker build -f retronet/gateway/Dockerfile -t retronet-gateway:ci retronet
+          retronet/gateway/ct/build.sh retronet-gateway:ci "$RUNNER_TEMP/retronet-gateway_ci_amd64.tar.zst"
+
+      - name: Run the template in LXC as Proxmox VE would
+        run: sudo retronet/test/ct-lxc.sh "$RUNNER_TEMP/retronet-gateway_ci_amd64.tar.zst"
+
+  publish:
+    name: Publish the gateway image and template
+    needs: [test, template]
+    if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # One publisher at a time: two pushes close together must not both create the same release.
+    concurrency:
+      group: retronet-publish
+      cancel-in-progress: false
+    permissions:
+      contents: write # gh release create (GITHUB_TOKEN)
       packages: write
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0 # retronet/version.sh counts commits
 
       - name: Login to GitHub Container Registry
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -75,11 +108,57 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and push
+      - name: Build and push the image
+        id: image
         env:
           SHA: ${{ github.sha }}
         run: |
+          set -euo pipefail
+          eval "$(retronet/version.sh)"
+          echo "version=$RETRONET_VERSION" | tee -a "$GITHUB_OUTPUT"
           image=ghcr.io/hwinther/wsh-pve/retronet-gateway
-          docker build -f retronet/gateway/Dockerfile -t "$image:latest" -t "$image:sha-${SHA::12}" retronet
+          docker build -f retronet/gateway/Dockerfile -t "$image:latest" -t "$image:sha-${SHA::12}" \
+            -t "$image:$RETRONET_VERSION" retronet
           docker push "$image:sha-${SHA::12}"
+          docker push "$image:$RETRONET_VERSION"
           docker push "$image:latest"
+
+      - name: Release the template (once per version)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ steps.image.outputs.version }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          tag="retronet-gateway-$VERSION"
+          if gh release view "$tag" > /dev/null 2>&1; then
+            echo "::notice::$tag exists already: the template of $VERSION is published, nothing to do"
+            exit 0
+          fi
+          file="$RUNNER_TEMP/retronet-gateway_${VERSION}_amd64.tar.zst"
+          retronet/gateway/ct/build.sh ghcr.io/hwinther/wsh-pve/retronet-gateway:latest "$file"
+          # GITHUB_TOKEN may not tag a commit whose workflow files differ from main's tip: when main has
+          # moved on, tag the tip if it builds the same version, else leave it to the newer run
+          tip=$(git ls-remote origin refs/heads/main | cut -f 1)
+          target="$COMMIT"
+          if [ "$tip" != "$COMMIT" ]; then
+            git fetch -q origin main
+            git checkout -q "$tip"
+            eval "$(retronet/version.sh)"
+            if [ "$RETRONET_VERSION" != "$VERSION" ]; then
+              echo "::notice::main has moved on to $tip ($RETRONET_VERSION): its own run publishes that"
+              exit 0
+            fi
+            target="$tip"
+          fi
+          printf '%s\n' "The retro net gateway's container template, version $VERSION, built from $COMMIT" \
+            "(the image ghcr.io/hwinther/wsh-pve/retronet-gateway:$VERSION with retronet/gateway/ct.Dockerfile)." "" \
+            "On a Proxmox VE node, into the storage's template directory, then \`wsh-retronet create\` (package wsh-retronet):" "" \
+            '```sh' \
+            "cd /var/lib/vz/template/cache" \
+            "curl -fLO https://github.com/$GH_REPO/releases/download/$tag/$(basename "$file")" \
+            "echo '$(sha256sum "$file" | cut -d ' ' -f 1)  $(basename "$file")' | sha256sum -c" \
+            '```' > "$RUNNER_TEMP/notes.md"
+          gh release create "$tag" --target "$target" --title "retronet-gateway $VERSION" --latest=false \
+            --notes-file "$RUNNER_TEMP/notes.md" "$file"

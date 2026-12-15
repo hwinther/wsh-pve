@@ -308,6 +308,9 @@ cat <<EOF
     # everything below leaves through the uplink
     # the modem's telnet numbers (modem_telnet): exactly these hosts and ports, even in private space
 ${modem_out}    meta nfproto ipv6 counter reject
+    # the uplink's own DHCP client (root; a Proxmox VE container from the template with ip=dhcp renews
+    # its lease through here, to a server that is usually in private space)
+    meta skuid 0 udp sport 68 udp dport 67 accept
     meta skuid $uid_dns ip daddr @upstream_dns meta l4proto { tcp, udp } th dport 53 accept
     ip daddr @blocked4 counter reject with icmpx admin-prohibited
     # the archive cache is the only way to the web, and it only ever asks its one upstream (archive.org)

@@ -1,0 +1,129 @@
+.TH WSH-RETRONET 8 "" "wsh-retronet" "System Administration"
+.SH NAME
+wsh-retronet \- the retro net gateway on a Proxmox VE node: its container and the VMs' modem lines
+.SH SYNOPSIS
+.B wsh-retronet create
+.I CTID
+.B \-\-template
+.I VOLID
+.B \-\-bridge
+.I BRIDGE
+.B \-\-address
+.I CIDR
+.RI [ OPTIONS ]
+.br
+.B wsh-retronet modem
+.I CTID
+.br
+.B wsh-retronet line
+.I VMID
+.RB [ \-\-serial
+.IR serialN ]
+.RB [ \-\-tcp
+.IR HOST:PORT ]
+.br
+.B wsh-retronet unline
+.I VMID
+.br
+.B wsh-retronet status
+.SH DESCRIPTION
+The retro net gateway gives old guests a network of their own: DHCP, DNS, the web of one year from
+the Wayback Machine, instant messaging, and dial-up through an emulated Hayes modem with PPP. It runs
+in a container made from its template; this command is the node's side. Every command but
+.B status
+needs root.
+.SH COMMANDS
+.TP
+.B create \fICTID\fP \-\-template \fIVOLID\fP \-\-bridge \fIBRIDGE\fP \-\-address \fICIDR\fP
+Create the gateway's container from the template (a volume such as
+.IR local:vztmpl/retronet-gateway_0.1-gabcdef0_amd64.tar.zst ):
+unprivileged, started at boot, with
+.B net0
+named
+.I retro
+on the retro bridge with the gateway's address and no gateway,
+.B net1
+named
+.I uplink
+on the uplink bridge, and a state mount point at /var/lib/retronet. The settings go into
+/var/lib/retronet/retronet.conf on that mount point (the keys are those of
+/etc/retronet/retronet.conf in the container), so a container made later from a newer template with
+the same volume keeps them. The retro bridge must exist and have no IPv4 address on the node.
+Options:
+.RS
+.TP
+.BI \-\-uplink " BRIDGE"
+The uplink's bridge (default vmbr0).
+.TP
+.BI \-\-uplink\-ip " dhcp|CIDR"
+The uplink's address (default dhcp), and with a static one
+.BI \-\-uplink\-gw " IP" \fR.
+.TP
+.BI \-\-storage " STORAGE"
+For the root file system and the state (default local\-lvm), sized by
+.BI \-\-rootfs\-size " GIB"
+(default 2) and
+.BI \-\-state\-size " GIB"
+(default 4).
+.TP
+.BI \-\-hostname " NAME" "\fR, \fP\-\-memory " MIB "\fR, \fP\-\-cores " N
+Default retronet, 1024 and 2.
+.TP
+.B \-\-modem
+Dial-up on: modem = yes in the settings, and what
+.B modem
+does.
+.TP
+.B \-\-start
+Start the container afterwards.
+.RE
+.TP
+.B modem \fICTID\fP
+Share the modem with the VMs of this node: load ppp_generic and ppp_async, create
+/run/wsh\-retro/modem owned by the container's root (a tmpfiles.d entry,
+/etc/tmpfiles.d/wsh\-retronet.conf, recreates it at boot), and give the container that directory as a
+mount point and /dev/ppp as a device. One container per node. The gateway answers only with
+modem = yes in its settings.
+.TP
+.B line \fIVMID\fP
+Relay the VM's serial port to the modem: give the VM
+.B serial0: socket
+if the port is unset (the VM sees it at its next start), and enable and start
+.BR wsh\-retronet\-modem@\fIVMID\fP.service ,
+a socat between /var/run/qemu\-server/\fIVMID\fP.serial0 and /run/wsh\-retro/modem/modem.sock. The
+guest dials 5555.
+.B \-\-serial
+picks another port (needed when the VM's console is serial0);
+.B \-\-tcp
+relays to a gateway's TCP listener (modem_tcp) on another node instead, which must have this node's
+address in modem_tcp_allow. Both are kept in /etc/wsh\-retro/modem\-\fIVMID\fP.env.
+.TP
+.B unline \fIVMID\fP
+Stop and disable the VM's relay and remove its settings. The VM's serial port stays.
+.TP
+.B status
+Whether the node has /dev/ppp and the PPP modules, the modem's directory and socket, the gateway
+container that has the directory, and the lines with their state.
+.SH FILES
+.TP
+/run/wsh\-retro/modem
+The modem's directory, shared with the gateway; its socket is modem.sock.
+.TP
+/etc/wsh\-retro/modem\-\fIVMID\fP.env
+A line's port and target (SERIAL=, MODEM=).
+.TP
+/etc/tmpfiles.d/wsh\-retronet.conf
+The modem directory's owner.
+.TP
+/usr/lib/modules\-load.d/wsh\-retronet.conf
+The PPP modules, loaded at boot.
+.SH NOTES
+While a relay holds a VM's serial socket,
+.B qm terminal
+cannot use that port. The gateway's container and its state volume are never removed by the
+package.
+.SH SEE ALSO
+.BR pct (1),
+.BR qm (1),
+.BR socat (1);
+the wsh\-pve documentation, guides "Retro net" and "Dial-up modem".
