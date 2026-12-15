@@ -122,6 +122,22 @@ lxc.net.1.type = veth
 lxc.net.1.link = lxcbr0
 lxc.net.1.name = uplink
 lxc.net.1.flags = up
+# the device list of Proxmox VE's own common.conf (lxc-pve uses cgroup2 keys; Ubuntu's common.conf
+# has only the cgroup1 ones, so one cgroup2 rule alone would leave even /dev/null denied), then
+# what dev0: /dev/ppp adds
+lxc.cgroup2.devices.deny = a
+lxc.cgroup2.devices.allow = c *:* m
+lxc.cgroup2.devices.allow = b *:* m
+lxc.cgroup2.devices.allow = c 1:3 rwm
+lxc.cgroup2.devices.allow = c 1:5 rwm
+lxc.cgroup2.devices.allow = c 1:7 rwm
+lxc.cgroup2.devices.allow = c 1:8 rwm
+lxc.cgroup2.devices.allow = c 1:9 rwm
+lxc.cgroup2.devices.allow = c 5:0 rwm
+lxc.cgroup2.devices.allow = c 5:1 rwm
+lxc.cgroup2.devices.allow = c 5:2 rwm
+lxc.cgroup2.devices.allow = c 136:* rwm
+lxc.cgroup2.devices.allow = c 10:200 rwm
 lxc.cgroup2.devices.allow = c 108:0 rwm
 lxc.mount.entry = /dev/ppp dev/ppp none bind,create=file 0 0
 lxc.mount.entry = $STATE var/lib/retronet none bind,create=dir 0 0
