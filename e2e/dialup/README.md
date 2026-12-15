@@ -33,4 +33,5 @@ scenario, which is skipped without them. Exit code 0 when every scenario ends as
 - `scripts/`: the tiny guest (Debian kernel, busybox, pppd as an initramfs), the test entrypoint and
   the measuring helpers.
 
-This is not part of any workflow yet.
+This is not part of any workflow yet. `scripts/build-guest.sh` is also used by the retro net test
+(`retronet/test/guest/`), whose guest dials the gateway's modem through the node relay's command.

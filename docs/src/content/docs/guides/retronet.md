@@ -7,15 +7,18 @@ The retro net is an isolated network segment for retro guests. One gateway conta
 out addresses, answers DNS, and gives the guests the web as it was in 1999 (from the Internet
 Archive's Wayback Machine and from [ProtoWeb](https://protoweb.org/)) and the services of the time:
 instant messaging, FTP, a telnet BBS, news. A guest needs no proxy settings if its browser sends a
-`Host:` header. The guests reach neither the Proxmox VE node nor the LAN through the gateway.
+`Host:` header. Guests with a modem on a serial port dial in and land in the same network (see
+"Dial-up"). The guests reach neither the Proxmox VE node nor the LAN through the gateway.
 
 Nothing here needs the WSH packages. The design and its decisions are in `RETRONET.md` in the
 repository; the image is built from `retronet/`.
 
 :::caution
-The gateway is tested in containers only (`retronet/test.sh`, run in CI). It has not run on a
-Proxmox VE node, as a container created from an OCI image, with a macvlan network, or with a real
-retro browser or messaging client. The sections that describe those are marked untested.
+The gateway is tested in containers only (`retronet/test.sh`, run in CI), dial-up included: a Linux
+client with `pppd`, and a small Linux guest in QEMU that dials on its serial port. It has not run on
+a Proxmox VE node, as a container created from an OCI image, with a macvlan network, or with a real
+retro browser, messaging client or Windows dialer. The sections that describe those are marked
+untested.
 :::
 
 ## What the gateway does
@@ -132,6 +135,88 @@ image and the repository carry no archived pages: only the tool, the list of URL
 synthetic dataset with made-up pages that the tests replay (`retronet/test/dataset`).
 :::
 
+## Dial-up
+
+A guest with a modem on its serial port dials the gateway and lands in the same network as the NIC
+guests: an address in the retro subnet, the gateway as its DNS server, the same redirects and the
+same refusals. The modem is [atduck](https://github.com/nandhp/atduck), a Hayes modem emulator, in
+the gateway, and every call gets its own `pppd` there, without slirp or NAT: the gateway sees each
+dial-up guest's own address. Off by default; `modem = yes` (or `RETRONET_MODEM=yes`) turns it on.
+
+Every connection to the modem is a modem of its own: it answers `AT` commands, and `ATDT<number>`
+places a call.
+
+| Number | What | Login |
+| --- | --- | --- |
+| 5555 (`modem_number`) | PPP into the retro net | Any user name and password (PAP). Period dialers work without setup. |
+| 5557 (`modem_pap_number`) | PPP into the retro net | PAP, the users in the file `modem_pap_secrets` (`user password` per line). Answers only when that file is set. |
+| 5552 (`modem_bbs_number`) | The gateway's telnet BBS (VintageHive) | |
+| `modem_telnet` | Telnet to a fixed host and port, e.g. `5553=bbs.example.org:23` | |
+
+Any other number gets `NO DIALTONE`: there is no shell number, no telnet to a host of the caller's
+choice and no dial-out, unlike atduck's own dial plan. An empty key switches its number off.
+
+A PPP call gets the first free address of `modem_range` (default `.200`–`.219` of the gateway's
+subnet, outside the DHCP pool), with the gateway as its peer and DNS server. The address is free
+again the moment the call ends: the guest hangs up, the line goes away (the relay or the VM stops),
+or `modem_idle` (3600 s) passes without traffic. A call when every address is taken gets `CONNECT`
+and then `NO CARRIER`. `pppd` publishes each address on the retro segment (proxy ARP); dial-up and
+NIC guests still do not reach each other, because the gateway forwards nothing.
+
+### How a line reaches the modem
+
+| Machine | Way in |
+| --- | --- |
+| A VM on the node that runs the gateway | The VM's serial socket, relayed on the node into the modem's UNIX socket, `/run/wsh-retro/modem/modem.sock`. The directory is shared with the gateway (a bind mount); `/var/run/qemu-server` itself never is, because it also holds every VM's QMP socket. |
+| A VM on another node | The same relay, to the modem's TCP port (`modem_tcp`) instead. |
+| A real PC, or an emulator elsewhere | A serial-to-TCP adapter in "TCP client" mode, `socat` on a small computer with a USB serial adapter (`socat /dev/ttyUSB0,raw,echo=0,b115200 TCP:192.0.2.10:2323`), or an emulator's serial port over TCP (DOSBox: `serial1=nullmodem server:192.0.2.10 port:2323 transparent:1`, not tried). ser2net, in its usual set-up, listens instead of connecting, so it does not fit as it is. |
+
+So one gateway can serve the whole cluster for dial-up: the TCP relay works from any node. A gateway
+per node needs no TCP listener.
+
+### The relay on the node
+
+:::caution[Untested]
+The unit has not run on a Proxmox VE node. Its command is the one the test runs between a QEMU
+guest's serial socket and the gateway.
+:::
+
+```sh
+qm set 102 --serial0 socket                      # COM1 of VM 102 becomes /var/run/qemu-server/102.serial0
+cp retronet/node/retronet-modem@.service /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable --now retronet-modem@102
+```
+
+The unit runs `socat UNIX-CONNECT:/var/run/qemu-server/102.serial0 UNIX-CONNECT:/run/wsh-retro/modem/modem.sock`
+and restarts it every 5 s when it ends (the VM stopped, the gateway restarted). For a gateway on
+another node, or another serial port, put `MODEM=TCP:<gateway>:<port>` or `SERIAL=serial1` in
+`/etc/wsh-retro/modem-102.env`. While the relay holds the serial socket, `qm terminal` cannot use
+that port; if the VM uses `vga: serial0`, give the modem `serial1: socket`.
+
+The gateway needs the directory: for a container, a mount point from the node (see "As a Proxmox VE
+container from the OCI image"); under Docker, `-v /run/wsh-retro/modem:/run/wsh-retro/modem`. The
+gateway sets the directory's group to its modem user and mode 0770; the node's root connects
+anyway.
+
+### The TCP listener
+
+`modem_tcp = 2323` (or `address:port`) opens atduck's TCP listener. The filter accepts it only from
+the addresses in `modem_tcp_allow`, which is required, and never from the retro segment or over PPP.
+The line is plain TCP, as a serial cable would be: no login and no encryption. Keep it on a network
+you trust, and list single addresses rather than whole subnets.
+
+### In the guest
+
+The settings in [Dial-up modem, "In the guest"](/guides/dialup/#in-the-guest) apply: a standard modem on
+the COM port, number 5555, PPP, the address and the DNS server from the server. Any user name and
+password work on 5555. The guest needs no proxy; its browser is redirected like a NIC guest's.
+
+What differs from the node recipe there: no slirp, so nothing on the node's 127.0.0.1 is reachable;
+there is one address per call, so settings per guest address in VintageHive follow the call, not the
+VM; and when the guest's PPP ends the call, the modem hangs up by itself (the hang-up script with
+`+++` and `ATH0` still does no harm).
+
 ## Requirements of every form
 
 - **Layer 2 next to the guests.** DHCP and the redirects only work when the gateway sits on the
@@ -139,7 +224,11 @@ synthetic dataset with made-up pages that the tests replay (`retronet/test/datas
   there would let guests reach the node directly, past the gateway.
 - **Two interfaces:** one on the retro segment with the gateway's address, one uplink. The interface
   that has `RETRONET_ADDRESS` is the retro side; every other interface is uplink.
-- **`NET_ADMIN`** for nftables and dnsmasq's DHCP. The later dial-up stage will also need `/dev/ppp`.
+- **`NET_ADMIN`** for nftables and dnsmasq's DHCP.
+- **For the modem only: the device `/dev/ppp`** (and `NET_ADMIN`, which `pppd` needs too). The host
+  must have the device node and the modules `ppp_generic` and `ppp_async`; the kernel often loads
+  them on demand, but load them on the host to be sure (`modprobe ppp_generic ppp_async`). Without
+  `modem = yes` the device is not used, and `modem = yes` without it stops the container at start.
 - **State** in one directory, `/var/lib/retronet` (leases, the archive cache, VintageHive's databases
   and hosted files, the generated admin password). Make it a volume or a mount point.
 - **Configuration** by environment variables or one mounted file, `/etc/retronet/retronet.conf`.
@@ -164,6 +253,14 @@ Keys in `/etc/retronet/retronet.conf` (mount your own copy) or as environment va
 | `archive_max_mb` | `4096` | Store size; least recently used entries go first above it (0: no limit) |
 | `protoweb` | `yes` | ProtoWeb ahead of the Wayback Machine |
 | `admin_password`, `admin_password_file` | generated | VintageHive's admin password (at least 8 characters) |
+| `modem` | `no` | The modem for dial-up guests (see "Dial-up") |
+| `modem_range` | `.200`–`.219` | Addresses for PPP calls (first,last), in the retro subnet, outside the DHCP pool |
+| `modem_number` | `5555` | PPP with any user name and password |
+| `modem_pap_number`, `modem_pap_secrets` | `5557`, none | PPP with the users in a file (`user password` per line); off without the file |
+| `modem_bbs_number` | `5552` | The gateway's telnet BBS |
+| `modem_telnet` | | More telnet numbers to fixed hosts, `number=host:port`; a name is resolved once, at start |
+| `modem_tcp`, `modem_tcp_allow` | off | A TCP listener, `[address:]port`, and the addresses or prefixes allowed to connect |
+| `modem_idle` | `3600` | Seconds without traffic before a call is hung up (0: never) |
 
 Written into VintageHive on every start: its address, the admin password, the year, the archive
 settings, the ports, and these services off: SOCKS, the HTTPS proxy, VintageHive's own DNS server,
@@ -252,8 +349,15 @@ What the image needs there, and how it is built for it:
   `net0`, adds `RETRONET_ADDRESS` to `retro_interface` itself) and runs no DHCP client of its own.
 - **Capabilities:** an unprivileged container has `CAP_NET_ADMIN` inside its own network namespace,
   which is what nftables and dnsmasq need; the documentation states no capability defaults for
-  application containers, so this is to be confirmed. `/dev/ppp` for the dial-up stage would need
-  device passthrough.
+  application containers, so this is to be confirmed.
+- **The modem** (optional): pass the device through with `pct set <ctid> --dev0 /dev/ppp` after
+  loading the modules on the node (`ppp_generic` and `ppp_async` in `/etc/modules-load.d/`). The
+  kernel lets a process open `/dev/ppp` when it has `CAP_NET_ADMIN` in its own user namespace, so an
+  unprivileged container should do; to be confirmed. For VMs on the same node, share the modem's
+  directory: on the node, `/etc/tmpfiles.d/wsh-retro.conf` with
+  `d /run/wsh-retro/modem 0770 100000 100000 -` (root of an unprivileged container is uid 100000 on
+  the node), `systemd-tmpfiles --create`, then
+  `pct set <ctid> --mp1 /run/wsh-retro/modem,mp=/run/wsh-retro/modem`. The relay unit is in "Dial-up".
 - **State:** add a mount point at `/var/lib/retronet` (`mp0`). An upgrade means pulling the new
   image and creating a new container from it (no in-place update of an OCI-based container is
   described), with the same mount point and settings.
@@ -302,6 +406,15 @@ These steps have not been run on a node.
   only by the state volume.
 - VintageHive is alpha software with one maintainer. The image builds a pinned commit and applies one
   patch (`retronet/gateway/patches/`).
+- The modem (when on): atduck runs as its own user without privileges and answers only the numbers
+  in the configuration. `pppd` is setuid root and reads every option of a call from root-owned files
+  in `/etc/ppp/peers`; atduck's user can only name one. Dial-up guests (`ppp*`) get the same
+  redirects and refusals as the retro segment, and `pppd` is told not to change kernel settings
+  (`noktune`: no IP forwarding for proxy ARP). The only connections atduck itself may open are the
+  telnet numbers: the gateway's BBS and exactly the hosts and ports in `modem_telnet` (the filter
+  allows these even in private address space, since you listed them). The TCP listener is plain TCP
+  for the addresses in `modem_tcp_allow`; on the default number anyone who reaches the modem gets on
+  the retro net.
 
 ## Licences
 
@@ -312,8 +425,11 @@ The image redistributes, in binary form:
   `geonames.db` it ships (GeoNames data, CC BY 4.0). Removed from the image: VintageHive's bundled
   ffmpeg, Ghostscript and Windows DLLs, and its bundled OpenSSL 1.0.2a.
 - The .NET runtime (MIT), published self-contained with VintageHive.
+- atduck (GPL-2.0-or-later), as source (Perl) in `/opt/atduck` with its licence `COPYING.atduck` and
+  the commit it was taken from; two small changes are in `retronet/gateway/patches/`.
 - Debian 13 packages: dnsmasq (GPL-2.0/GPL-3.0), nftables (GPL-2.0), Python 3 (PSF-2.0), sqlite3
-  (public domain), tini (MIT), iproute2 (GPL-2.0), with Debian's copyright files in
+  (public domain), tini (MIT), iproute2 (GPL-2.0), ppp (BSD-style licences, some parts
+  GPL-2.0-or-later), Perl and IO::Pty (GPL-1.0-or-later or Artistic), with Debian's copyright files in
   `/usr/share/doc`.
 - The gateway's own scripts (GPL-3.0, like the rest of this repository).
 

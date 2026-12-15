@@ -25,6 +25,12 @@ from that but have not been run on a node or in a Windows guest.
 Only one program can hold the socket, so `qm terminal <vmid>` and atduck exclude each other. If the VM
 uses `vga: serial0`, put the modem on `serial1: socket` (COM2).
 
+This page runs the modem and the PPP server on the node, with the node's network behind them. To
+put dial-up guests into the [retro net](/guides/retronet/) instead, with an address in its subnet
+and the web of 1999, the gateway container has the modem and `pppd`, and the node only relays the
+serial socket to it: see [Retro net, "Dial-up"](/guides/retronet/#dial-up). The settings in the
+guest below are the same.
+
 ## If PPP hangs while a BBS number works
 
 Debian's `/usr/bin/slirp` exits about a millisecond after it starts on any 64-bit host: a timeout of
