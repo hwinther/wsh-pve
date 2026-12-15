@@ -96,8 +96,8 @@ for port in 22 2375 8006; do
   out=$(python3 probe.py "$HOSTGW" $port)
   check "TCP to the Docker host $HOSTGW:$port is refused ($(head -n1 <<<"$out"))" test "$(first "$out")" = REFUSED
 done
-out=$(python3 probe.py 10.20.30.40 22)
-check "TCP to another private address (10.20.30.40:22) is refused ($(head -n1 <<<"$out"))" test "$(first "$out")" = REFUSED
+out=$(python3 probe.py 10.255.0.40 22)
+check "TCP to another private address (10.255.0.40:22) is refused ($(head -n1 <<<"$out"))" test "$(first "$out")" = REFUSED
 for port in 1990 53 6400; do
   out=$(python3 probe.py "$GW_UPLINK" $port)
   check "the gateway's uplink address $GW_UPLINK:$port is not reachable over PPP ($(head -n1 <<<"$out"))" test "$(first "$out")" != CONNECTED
