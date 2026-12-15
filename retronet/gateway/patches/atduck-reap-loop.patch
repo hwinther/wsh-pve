@@ -1,0 +1,19 @@
+atduck: stop reaping when no child has exited.
+
+_reap_zombies looped while waitpid(-1, WNOHANG) was not -1, but it returns 0 while other
+children are still running: with two calls at once (two pppd), atduck spun in this loop for
+good, answering nothing. Stop at 0 as well.
+
+diff --git i/lib/ATduck/EventLoop.pm w/lib/ATduck/EventLoop.pm
+index 6e20a81..dcac011 100644
+--- i/lib/ATduck/EventLoop.pm
++++ w/lib/ATduck/EventLoop.pm
+@@ -88,7 +88,7 @@ sub main {
+ sub _reap_zombies {
+     my ($self) = @_;
+     $zombies = 0;
+-    while ( (my $pid = waitpid(-1, WNOHANG)) != -1 ) {
++    while ( (my $pid = waitpid(-1, WNOHANG)) > 0 ) {
+         my $m = $self->find_modem_by_carrier_pid($pid);
+         next unless $m;
+         $m->hangup();

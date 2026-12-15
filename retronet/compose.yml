@@ -13,10 +13,15 @@ services:
     build:
       context: .
       dockerfile: gateway/Dockerfile
-    image: retronet-gateway:local
+    image: retronet-gateway:${RETRONET_TAG:-local}
     cap_add: [NET_ADMIN]
+    # for the modem (RETRONET_MODEM=yes); the host must have it (modprobe ppp_generic)
+    devices: [/dev/ppp]
     environment:
       RETRONET_ADDRESS: 192.168.99.1/24
+      RETRONET_MODEM: ${RETRONET_MODEM:-no}
+      RETRONET_MODEM_TCP: ${RETRONET_MODEM_TCP:-}
+      RETRONET_MODEM_TCP_ALLOW: ${RETRONET_MODEM_TCP_ALLOW:-}
       RETRONET_ADMIN_PASSWORD: ${RETRONET_ADMIN_PASSWORD:-}
       RETRONET_UPSTREAM_DNS: ${RETRONET_UPSTREAM_DNS:-}
     networks:
@@ -33,7 +38,7 @@ services:
     profiles: [trial]
     build:
       context: test
-    image: retronet-testkit:local
+    image: retronet-testkit:${RETRONET_TAG:-local}
     cap_add: [NET_ADMIN]
     networks: [retro]
     command:

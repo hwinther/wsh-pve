@@ -25,7 +25,10 @@ stop_all() {
 trap stop_all TERM INT
 
 for dir in "$SERVICES"/*; do
-  [ -x "$dir/run" ] && start "$dir"
+  [ -x "$dir/run" ] || continue
+  # switched off for this start by its init hook (see retronet-init)
+  if [ -e "/run/retronet/off/${dir##*/}" ]; then log "${dir##*/} is off"; continue; fi
+  start "$dir"
 done
 [ ${#dirs[@]} -gt 0 ] || { log "no services"; exit 1; }
 

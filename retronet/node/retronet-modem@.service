@@ -1,0 +1,34 @@
+# /etc/systemd/system/retronet-modem@.service: a VM's serial port as a modem line to the retro net
+# gateway. One instance per VM:  systemctl enable --now retronet-modem@102
+#
+# The VM needs "serial0: socket" (QEMU listens on /var/run/qemu-server/<vmid>.serial0). The relay
+# connects that socket to the gateway's modem: by default the UNIX socket of a gateway on this node,
+# whose /run/wsh-retro/modem directory is bind-mounted into the container; or, with
+# /etc/wsh-retro/modem-<vmid>.env, another serial port or a gateway on another node:
+#   SERIAL=serial1
+#   MODEM=TCP:192.0.2.10:2323      (the gateway's modem_tcp; this node's address on its allow-list)
+# The gateway answers each connection with a modem of its own; the guest dials ATDT5555.
+#
+# While the relay holds the serial socket, "qm terminal" cannot use that port. When the VM stops,
+# the relay exits and is restarted every 5 s until the VM is back.
+[Unit]
+Description=Modem line from VM %i to the retro net gateway
+After=pve-guests.service
+
+[Service]
+Type=simple
+Environment=SERIAL=serial0 MODEM=UNIX-CONNECT:/run/wsh-retro/modem/modem.sock
+EnvironmentFile=-/etc/wsh-retro/modem-%i.env
+ExecStart=/usr/bin/socat UNIX-CONNECT:/var/run/qemu-server/%i.${SERIAL} ${MODEM}
+Restart=always
+RestartSec=5
+# root only for the two sockets (the gateway's belongs to the container's users)
+CapabilityBoundingSet=CAP_DAC_OVERRIDE
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX AF_INET
+
+[Install]
+WantedBy=multi-user.target

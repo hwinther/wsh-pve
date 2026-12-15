@@ -1,0 +1,18 @@
+#!/bin/bash
+# answer <open|pap>: run by atduck (as "modem") for a PPP number, on the call's pty ($M_TTYPATH).
+# Takes the first free dial-up address and becomes pppd for it. Each address has a lock file; the
+# lock is taken on fd 9, which pppd inherits, so the address is free again the moment pppd exits
+# (hang-up, lost carrier, idle timeout, a relay that went away). No state to clean up.
+set -u
+kind=$1
+dir=/run/retronet/modem
+[ -n "${M_TTYPATH:-}" ] || { echo "answer: no tty from atduck" >&2; exit 1; }
+slots=$(cat "$dir/slots.count") || exit 1
+for ((i = 0; i < slots; i++)); do
+  exec 9>"$dir/slots/$i.lock" || exit 1
+  if flock -n 9; then
+    exec /usr/sbin/pppd "$M_TTYPATH" call "retronet-$kind-$i"
+  fi
+done
+echo "answer: all $slots dial-up addresses are in use; the caller gets NO CARRIER" >&2
+exit 1

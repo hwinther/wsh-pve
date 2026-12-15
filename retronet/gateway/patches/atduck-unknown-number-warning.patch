@@ -1,0 +1,17 @@
+atduck: no warning for a number that is not in the dial plan.
+
+lookup() read ->{type} of an undefined result; the caller already answers NO DIALTONE.
+
+diff --git i/lib/ATduck/DialPlan.pm w/lib/ATduck/DialPlan.pm
+index de3a00f..1872ede 100644
+--- i/lib/ATduck/DialPlan.pm
++++ w/lib/ATduck/DialPlan.pm
+@@ -54,7 +54,7 @@ sub lookup {
+             last;
+         }
+     }
+-    if ( $return->{type} eq 'Alias' ) {
++    if ( $return and $return->{type} eq 'Alias' ) {
+         $return = $self->lookup($return->{target}, $nleft-1);
+     }
+     return $return;
