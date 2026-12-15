@@ -99,7 +99,12 @@ for _ in $(seq 20); do
 done
 expect "every call ended with the client's connection (no pppd, no ppp interface left)" test $gone = yes
 logs=$(dc logs --no-color gateway 2>&1)
-expect "pppd published the dial-up addresses on the retro segment (proxy ARP)" grep -q "found interface eth0 for proxy arp" <<<"$logs"
+# The interface name depends on the order Docker attaches the networks, which differs between Docker
+# versions: look up the one that has the gateway's retro address.
+retro_if=$(dc exec -T gateway ip -o -4 addr show | awk '$4 ~ /^192\.168\.99\.1\// {print $2; exit}')
+expect "pppd published the dial-up addresses on the retro segment (proxy ARP on ${retro_if:-?})" \
+  grep -q "found interface ${retro_if:-none} for proxy arp" <<<"$logs"
+grep -i "proxy arp" <<<"$logs" | sort | uniq -c | sed 's/^/#   /'
 expect "atduck logged no Perl warnings" bash -c '! grep -q "Use of uninitialized" <<<"$1"' _ "$logs"
 dc run --rm -T dialvm
 rc=$?
