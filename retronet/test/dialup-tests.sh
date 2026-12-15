@@ -1,0 +1,146 @@
+#!/bin/bash
+# The dial-up half of the test: a machine with a modem line to the gateway, over the gateway's TCP
+# listener (a relay from another node, a serial-to-TCP adapter) and over its UNIX socket (the relay
+# from a VM's serial port on the same node). A line is socat between a pty and the modem; pppd and
+# chat dial on the pty as a Linux guest does on its serial port. This container's only other network
+# is the one it reaches the TCP listener on; everything else must go over PPP.
+# Prints TAP-style lines; exit 1 when any check fails.
+set -u
+GW=${GW:?} GW_UPLINK=${GW_UPLINK:?} CANARY=${CANARY:?} HOSTGW=${HOSTGW:?} FAKE=${FAKE:?} EXAMPLE_IP=${EXAMPLE_IP:?}
+MODEM_TCP=${MODEM_TCP:?} MODEM_SOCK=${MODEM_SOCK:?} POOL=${POOL:?} PAP_USER=${PAP_USER:?} PAP_PASS=${PAP_PASS:?}
+UA="Mozilla/4.0 (compatible; MSIE 5.0; Windows 98)"
+n=0 failed=0
+ok()    { n=$((n+1)); echo "ok $n - $*"; }
+nok()   { n=$((n+1)); failed=$((failed+1)); echo "not ok $n - $*"; }
+check() { local d=$1; shift; if "$@"; then ok "$d"; else nok "$d"; fi; }
+has()   { grep -q -- "$1" <<<"$2"; }
+hasnt() { ! grep -q -e CANARY-LAN -e ApiVersion <<<"$1"; }
+first() { head -n1 <<<"$1" | cut -d' ' -f1; }
+in_pool() { [[ " $POOL " == *" $1 "* ]]; }
+cd /opt/retronet-test || exit 1
+unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY
+
+# modem.py with its output indented as comments; the exit code is modem.py's
+at() { local out rc; out=$(python3 modem.py "$@" 2>&1); rc=$?; sed 's/^/#   /' <<<"$out"; return $rc; }
+
+# line <name> <socat address>: a pty at /tmp/<name> connected to the modem. A process holds the pty
+# open between calls, so socat keeps the connection (and the modem) when pppd closes it.
+line() {
+  socat pty,link="/tmp/$1",raw,echo=0 "$2" 2>"/tmp/socat-$1.log" &
+  for _ in $(seq 50); do [ -e "/tmp/$1" ] && break; sleep 0.1; done
+  # shellcheck disable=SC2217 # holds the pty open, does not read it
+  sleep infinity < "/tmp/$1" &
+}
+# dial <line> <number> <user> <password>: pppd dials and stays in the background once the link is
+# up (exit code 0), as a Linux guest would; the hang-up script is the one in the dial-up guide.
+dial() {
+  printf '%s\n' 'ABORT BUSY' 'ABORT "NO CARRIER"' 'ABORT ERROR' 'ABORT "NO DIALTONE"' 'TIMEOUT 15' \
+    '"" ATZ' "OK ATDT$2" 'CONNECT ""' > "/tmp/chat-$1"
+  printf '%s\n' 'ABORT ERROR' 'TIMEOUT 5' '"" "\d\d+++\d\d\c"' 'OK ATH0' 'OK ""' > /tmp/hangup
+  pppd "/tmp/$1" 115200 connect "chat -f /tmp/chat-$1" disconnect "chat -f /tmp/hangup" \
+    noauth local nocrtscts noipdefault nodefaultroute usepeerdns noipv6 user "$3" password "$4" \
+    maxfail 1 lcp-echo-interval 0 linkname "$1" updetach logfile "/tmp/ppp-$1.log" >/dev/null 2>&1
+}
+pid_of()  { sed -n 1p "/run/ppp-$1.pid" 2>/dev/null; }
+if_of()   { sed -n 2p "/run/ppp-$1.pid" 2>/dev/null; }
+addr_of() { ip -4 -o addr show dev "$(if_of "$1")" 2>/dev/null | awk '{print $4; exit}'; }
+peer_of() { ip -4 -o addr show dev "$(if_of "$1")" 2>/dev/null | awk '{sub("/.*", "", $6); print $6; exit}'; }
+hangup()  { local p; p=$(pid_of "$1"); [ -n "$p" ] && kill "$p" 2>/dev/null; for _ in $(seq 100); do kill -0 "$p" 2>/dev/null || { sleep 1; return 0; }; sleep 0.2; done; return 1; }
+
+echo "# The modem, without PPP"
+check "ATZ answers OK on the TCP listener ($MODEM_TCP)" at "tcp:$MODEM_TCP" send:ATZ expect:OK send:ATI3 expect:ATduck
+check "ATZ answers OK on the UNIX socket ($MODEM_SOCK)" at "unix:$MODEM_SOCK" send:ATZ expect:OK
+check "two connections are two modems: each answers its own ATZ" \
+  bash -c "python3 modem.py tcp:$MODEM_TCP send:ATZ expect:OK escape send:ATZ expect:OK >/dev/null & python3 modem.py unix:$MODEM_SOCK send:ATZ expect:OK escape send:ATZ expect:OK >/dev/null; r=\$?; wait \$! && [ \$r = 0 ]"
+for number in 5550 5551 5556 8,192168098010 8,canary.example.net 9,5551234 62442 6001; do
+  check "no number but the configured ones: ATDT$number gives NO DIALTONE" at "tcp:$MODEM_TCP" send:ATZ expect:OK "send:ATDT$number" "expect:NO DIALTONE"
+done
+check "the whitelisted BBS number (5553) connects to its host" at "tcp:$MODEM_TCP" send:ATZ expect:OK send:ATDT5553 expect:CONNECT expect:RETRONET-TEST-BBS escape expect:OK send:ATH0 expect:OK
+check "the gateway's own BBS (5552) answers" at "unix:$MODEM_SOCK" send:ATZ expect:OK send:ATDT5552 expect:CONNECT absent:"NO CARRIER":3 escape expect:OK send:ATH0 expect:OK
+
+echo "# Call A: PPP over the TCP listener, number 5555, any user name and password"
+line A "TCP:$MODEM_TCP"
+if dial A 5555 "nobody-in-particular" "any-password"; then
+  ok "call A is up ($(if_of A))"
+else
+  nok "call A did not come up"; sed 's/^/#   /' /tmp/ppp-A.log; echo "1..$n"; exit 1
+fi
+addr_a=$(addr_of A)
+check "call A has an address from the dial-up pool: $addr_a" in_pool "$addr_a"
+check "call A's peer is the gateway ($(peer_of A))" test "$(peer_of A)" = "$GW"
+check "the DNS server handed out over PPP is the gateway" grep -qx "nameserver $GW" /etc/ppp/resolv.conf
+ip -4 route replace default dev "$(if_of A)"
+cp /etc/ppp/resolv.conf /etc/resolv.conf
+check "traffic to the LAN canary would leave over PPP" has "dev $(if_of A)" "$(ip -4 route get "$CANARY")"
+
+echo "# Call A: DNS and the web, as for NIC guests"
+q() { dig +short +time=3 +tries=1 "$@" | head -n1; }
+check "hive.com resolves to the gateway" test "$(q hive.com)" = "$GW"
+check "an instant-messaging sign-on name resolves to the gateway" test "$(q login.oscar.aol.com)" = "$GW"
+check "other names are resolved upstream (www.example.com is $EXAMPLE_IP)" test "$(q www.example.com)" = "$EXAMPLE_IP"
+check "a DNS server set by hand is answered by the gateway" test "$(q @8.8.8.8 hive.com)" = "$GW"
+check "HTTP/1.0 GET http://www.example.com/ (no proxy) returns the 1999 capture" has RETRONET-FIXTURE-1999 "$(curl -0 -sS -m 30 -A "$UA" http://www.example.com/ 2>&1)"
+check "proxy $GW:1990 serves the capture" has RETRONET-FIXTURE-1999 "$(curl -0 -sS -m 30 -A "$UA" -x "http://$GW:1990" http://www.example.com/ 2>&1)"
+check "telnet to any address reaches the gateway's BBS" test "$(python3 probe.py "$EXAMPLE_IP" 23 | sed 1d | wc -c)" -gt 1
+check "instant messaging (OSCAR) to any address reaches the gateway" has CONNECTED "$(python3 probe.py "$EXAMPLE_IP" 5190)"
+
+echo "# Call A: isolation"
+check "no ping to the LAN canary $CANARY" bash -c "! ping -c1 -W2 $CANARY >/dev/null 2>&1"
+check "no ping to the Docker host $HOSTGW" bash -c "! ping -c1 -W2 $HOSTGW >/dev/null 2>&1"
+check "no ping to the internet ($FAKE)" bash -c "! ping -c1 -W2 $FAKE >/dev/null 2>&1"
+check "ping to the gateway works" bash -c "ping -c1 -W2 $GW >/dev/null 2>&1"
+out=$(python3 probe.py "$CANARY" 8080)
+check "TCP to the canary's port 8080 is refused by the gateway ($(head -n1 <<<"$out"))" test "$(first "$out")" = REFUSED
+check "TCP to the canary's port 80 ends at the archive proxy, not the canary" hasnt "$(python3 probe.py "$CANARY" 80 "GET / HTTP/1.0\r\nHost: $CANARY\r\n\r\n")"
+for port in 22 2375 8006; do
+  out=$(python3 probe.py "$HOSTGW" $port)
+  check "TCP to the Docker host $HOSTGW:$port is refused ($(head -n1 <<<"$out"))" test "$(first "$out")" = REFUSED
+done
+out=$(python3 probe.py 10.20.30.40 22)
+check "TCP to another private address (10.20.30.40:22) is refused ($(head -n1 <<<"$out"))" test "$(first "$out")" = REFUSED
+for port in 1990 53 6400; do
+  out=$(python3 probe.py "$GW_UPLINK" $port)
+  check "the gateway's uplink address $GW_UPLINK:$port is not reachable over PPP ($(head -n1 <<<"$out"))" test "$(first "$out")" != CONNECTED
+done
+out=$(python3 probe.py "$GW" 6400)
+check "the modem's TCP listener is not offered over PPP ($GW:6400: $(head -n1 <<<"$out"))" test "$(first "$out")" != CONNECTED
+for url in "http://$CANARY/" "http://$HOSTGW:2375/version" "http://canary.example.net/"; do
+  check "proxy request for $url does not reach it" hasnt "$(curl -0 -sS -m 30 -x "http://$GW:1990" "$url" 2>&1)"
+done
+out=$(python3 probe.py "$EXAMPLE_IP" 443)
+check "HTTPS (443) is refused at once ($(head -n1 <<<"$out"))" test "$(first "$out")" = REFUSED
+
+echo "# Call B: PPP over the UNIX socket, number 5557 (users from modem_pap_secrets)"
+line B "UNIX-CONNECT:$MODEM_SOCK"
+if dial B 5557 "$PAP_USER" "wrong-password"; then
+  nok "call B with a wrong password came up"; hangup B
+else
+  check "a wrong password is refused on 5557" grep -qi "authentication failed" /tmp/ppp-B.log
+fi
+if dial B 5557 "$PAP_USER" "$PAP_PASS"; then
+  ok "call B with the right password is up on the same line ($(if_of B))"
+else
+  nok "call B did not come up"; sed 's/^/#   /' /tmp/ppp-B.log
+fi
+addr_b=$(addr_of B)
+check "call B has an address from the pool: $addr_b" in_pool "$addr_b"
+check "two calls at once have different addresses ($addr_a, $addr_b)" test -n "$addr_b" -a "$addr_a" != "$addr_b"
+
+echo "# A third call while every address is taken"
+check "it gets CONNECT, then NO CARRIER" at "tcp:$MODEM_TCP" send:ATZ expect:OK send:ATDT5555 expect:CONNECT "expect:NO CARRIER"
+
+echo "# Hang-up and redial"
+check "call A hangs up" hangup A
+check "... and redials on the same line" dial A 5555 guest guest
+check "... with the address it had: the hang-up freed it ($(addr_of A))" test "$(addr_of A)" = "$addr_a"
+ip -4 route replace default dev "$(if_of A)"
+check "call B hangs up" hangup B
+check "+++ and ATH0 during a PPP call, then a new call on the same connection" \
+  at "tcp:$MODEM_TCP" send:ATZ expect:OK send:ATDT5555 expect:CONNECT escape expect:OK send:ATH0 expect:OK \
+     send:ATDT5555 expect:CONNECT absent:"NO CARRIER":3 escape expect:OK send:ATH0 expect:OK
+check "call A is still up and working" has RETRONET-FIXTURE-1999 "$(curl -0 -sS -m 30 -A "$UA" http://www.example.com/ 2>&1)"
+hangup A
+
+echo "1..$n"
+[ $failed -eq 0 ] || { echo "# $failed of $n failed"; for f in /tmp/ppp-*.log; do echo "# $f"; sed 's/^/#   /' "$f"; done; exit 1; }
+echo "# all $n passed"

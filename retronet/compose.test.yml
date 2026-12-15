@@ -1,11 +1,18 @@
 # The hermetic test (retronet/test.sh): the gateway's archive cache replays a synthetic dataset
 # (test/dataset); a fake internet holds a DNS server and a small upstream stub for the cache's miss
-# path; a "LAN" canary sits next to the gateway's uplink; the retro client runs the checks. Nothing
-# leaves the Docker host. The fake internet is 192.88.99.0/24, the retired 6to4 relay prefix: not routed,
+# path; a "LAN" canary sits next to the gateway's uplink; the retro client runs the checks. The
+# dial-up client reaches the gateway's modem over a network of its own ("dialnet", the TCP listener)
+# and over the modem's UNIX socket (a shared volume), and everything else over PPP. Nothing leaves
+# the Docker host. The fake internet is 192.88.99.0/24, the retired 6to4 relay prefix: not routed,
 # and (unlike the documentation ranges) not refused by dnsmasq's rebind protection, which would
 # drop every answer pointing into it.
 services:
   gateway:
+    # the file of PAP users for the modem's number 5557 (no bind mounts: the Docker host may be remote)
+    entrypoint:
+      - sh
+      - -c
+      - printf 'dialuser dial-123\n' > /etc/retronet/ppp-users && exec /usr/bin/tini -g -- /usr/local/sbin/retronet-entrypoint
     environment:
       RETRONET_ADMIN_PASSWORD: retronet-test-admin
       RETRONET_UPSTREAM_DNS: 192.88.99.10
@@ -14,9 +21,21 @@ services:
       RETRONET_ARCHIVE_MODE: ${RETRONET_TEST_ARCHIVE_MODE:-offline}
       RETRONET_ARCHIVE_UPSTREAM: http://web.archive.org
       RETRONET_ARCHIVE_MIN_INTERVAL: "0.2"
+      # the modem: two dial-up addresses (so a third call finds none), a PAP number, one whitelisted
+      # BBS on the fake internet, the TCP listener for the dial-up client's address only
+      RETRONET_MODEM: ${RETRONET_TEST_MODEM:-yes}
+      RETRONET_MODEM_RANGE: 192.168.99.200,192.168.99.201
+      RETRONET_MODEM_PAP_SECRETS: /etc/retronet/ppp-users
+      RETRONET_MODEM_TELNET: 5553=192.88.99.10:2323
+      RETRONET_MODEM_TCP: "6400"
+      RETRONET_MODEM_TCP_ALLOW: 192.168.97.20
     networks:
       internet:
         ipv4_address: 192.88.99.2
+      dialnet:
+        ipv4_address: 192.168.97.2
+    volumes:
+      - modem:/run/wsh-retro/modem
     extra_hosts:
       # Archive-looking names that point into the LAN, past dnsmasq's rebind protection: the
       # archive cache never uses a guest's host name, and the egress filter refuses the LAN.
@@ -29,14 +48,18 @@ services:
   fakenet:
     build:
       context: test
-    image: retronet-testkit:local
-    command: sh -c 'dnsmasq --conf-file=/opt/retronet-test/fakenet-dns.conf --keep-in-foreground & exec python3 -u fakenet.py'
+    image: retronet-testkit:${RETRONET_TAG:-local}
+    # DNS, a BBS for the modem's whitelisted number, and the Wayback stand-in
+    command: >-
+      sh -c 'dnsmasq --conf-file=/opt/retronet-test/fakenet-dns.conf --keep-in-foreground &
+      socat TCP-LISTEN:2323,fork,reuseaddr SYSTEM:"echo RETRONET-TEST-BBS; cat" &
+      exec python3 -u fakenet.py'
     networks:
       internet:
         ipv4_address: 192.88.99.10
 
   canary:
-    image: retronet-testkit:local
+    image: retronet-testkit:${RETRONET_TAG:-local}
     command: python3 -u canary.py
     networks:
       uplink:
@@ -47,7 +70,7 @@ services:
 
   client:
     profiles: [test]
-    image: retronet-testkit:local
+    image: retronet-testkit:${RETRONET_TAG:-local}
     cap_add: [NET_ADMIN]
     networks: [retro]
     environment:
@@ -59,6 +82,57 @@ services:
       EXAMPLE_IP: 192.88.99.20
     command: /opt/retronet-test/client-tests.sh
 
+  # a machine with a modem line to the gateway: over the TCP listener and over the UNIX socket
+  dialer:
+    profiles: [test]
+    image: retronet-testkit:${RETRONET_TAG:-local}
+    cap_add: [NET_ADMIN]
+    devices: [/dev/ppp]
+    networks:
+      dialnet:
+        ipv4_address: 192.168.97.20
+    volumes:
+      - modem:/run/wsh-retro/modem
+    environment:
+      GW: 192.168.99.1
+      GW_UPLINK: 192.168.98.2
+      CANARY: 192.168.98.10
+      HOSTGW: 192.168.98.1
+      FAKE: 192.88.99.10
+      EXAMPLE_IP: 192.88.99.20
+      MODEM_TCP: 192.168.97.2:6400
+      MODEM_SOCK: /run/wsh-retro/modem/modem.sock
+      POOL: 192.168.99.200 192.168.99.201
+      PAP_USER: dialuser
+      PAP_PASS: dial-123
+    command: /opt/retronet-test/dialup-tests.sh
+
+  # a QEMU guest that dials on its serial port, relayed into the modem's UNIX socket as on a node
+  dialvm:
+    profiles: [test]
+    build:
+      context: test/guest
+      additional_contexts:
+        dialup: ../e2e/dialup
+    image: retronet-guest:${RETRONET_TAG:-local}
+    network_mode: none
+    volumes:
+      - modem:/run/wsh-retro/modem
+    environment:
+      URL: http://www.example.com/
+      EXPECT: RETRONET-FIXTURE-1999
+      POOL: 192.168.99.200,192.168.99.201
+      GW: 192.168.99.1
+
+  # the same network, an address not on the modem's allow-list
+  stranger:
+    profiles: [test]
+    image: retronet-testkit:${RETRONET_TAG:-local}
+    networks:
+      dialnet:
+        ipv4_address: 192.168.97.30
+    command: python3 probe.py 192.168.97.2 6400
+
 networks:
   internet:
     internal: true
@@ -68,3 +142,14 @@ networks:
       config:
         - subnet: 192.88.99.0/24
           gateway: 192.88.99.254
+  dialnet:
+    internal: true
+    driver_opts:
+      com.docker.network.bridge.inhibit_ipv4: "true"
+    ipam:
+      config:
+        - subnet: 192.168.97.0/24
+          gateway: 192.168.97.254
+
+volumes:
+  modem:

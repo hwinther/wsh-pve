@@ -4,7 +4,8 @@ name: retro net gateway
 # main the image pushed to ghcr.io/hwinther/wsh-pve/retronet-gateway (Docker, or Proxmox VE's
 # "Pull from OCI registry"). The test needs no internet beyond the image builds: the gateway's
 # archive cache replays a synthetic dataset, and a small stub stands in for archive.org. Nothing is cached between runs; the build takes a few
-# minutes from scratch and a cache would only add a way to fail.
+# minutes from scratch and a cache would only add a way to fail. The dial-up part needs /dev/ppp on the
+# runner; its QEMU guest is built with e2e/dialup's build-guest.sh, hence that path below.
 
 on:
   workflow_dispatch:
@@ -13,12 +14,14 @@ on:
       - main
     paths:
       - "retronet/**"
+      - "e2e/dialup/scripts/build-guest.sh"
       - ".github/workflows/retronet.yml"
   push:
     branches:
       - main
     paths:
       - "retronet/**"
+      - "e2e/dialup/scripts/build-guest.sh"
       - ".github/workflows/retronet.yml"
 
 permissions: {}
@@ -39,6 +42,13 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: Load the PPP modules
+        # the gateway's modem and the dial-up client open /dev/ppp; load the modules up front rather
+        # than rely on loading on demand from inside a container
+        run: |
+          sudo modprobe -a ppp_generic ppp_async
+          ls -l /dev/ppp
 
       - name: Build and run the hermetic test
         run: retronet/test.sh

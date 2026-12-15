@@ -1,0 +1,55 @@
+#!/bin/busybox sh
+# /init of the tiny dial-up guest (Debian kernel, busybox, pppd): dial the gateway's modem on COM1
+# (ttyS0), check the call, fetch a page, hang up, power off. Lines starting with "GUEST:" are the
+# results; the console is COM2 (ttyS1). Parameters on the kernel command line: dial.num= dial.url=
+# dial.expect= dial.pool= (the dial-up addresses, comma separated) dial.gw=
+/bin/busybox --install -s /bin
+export PATH=/sbin:/bin
+mount -t proc proc /proc; mount -t sysfs sys /sys; mount -t devtmpfs dev /dev
+mkdir -p /dev/pts; mount -t devpts devpts /dev/pts; mount -t tmpfs tmp /tmp
+for m in slhc ppp_generic ppp_async bsd_comp ppp_deflate; do insmod /lib/modules/$m.ko; done
+ip link set lo up
+NUM=5555 URL='' EXPECT='' POOL='' GW=''
+for a in $(cat /proc/cmdline); do case $a in
+  dial.num=*) NUM=${a#*=} ;; dial.url=*) URL=${a#*=} ;; dial.expect=*) EXPECT=${a#*=} ;;
+  dial.pool=*) POOL=$(echo ${a#*=} | tr , ' ') ;; dial.gw=*) GW=${a#*=} ;;
+esac; done
+cat > /etc/ppp/chat <<C
+ABORT BUSY
+ABORT "NO CARRIER"
+ABORT ERROR
+ABORT "NO DIALTONE"
+TIMEOUT 20
+"" ATZ
+OK ATDT$NUM
+CONNECT ""
+C
+echo "GUEST: dialling $NUM on ttyS0"
+# any user name and password: the gateway's default number accepts every PAP login
+pppd /dev/ttyS0 115200 connect "chat -f /etc/ppp/chat" updetach noauth local nocrtscts noipdefault \
+  defaultroute usepeerdns noipv6 user retro password guest maxfail 1 lcp-echo-interval 0 \
+  linkname guest logfile /tmp/pppd.log
+rc=$?
+echo "GUEST: pppd rc=$rc"
+sed 's/^/GUEST: pppd: /' /tmp/pppd.log
+if [ $rc = 0 ]; then
+  addr=$(ip -4 -o addr show dev ppp0 | awk '{print $4; exit}')
+  peer=$(ip -4 -o addr show dev ppp0 | awk '{sub("/.*", "", $6); print $6; exit}')
+  echo "GUEST: address $addr peer $peer"
+  ok=no
+  for p in $POOL; do [ "$p" = "$addr" ] && ok=yes; done
+  echo "GUEST: ADDRESS-IN-POOL $ok"
+  [ "$peer" = "$GW" ] && echo "GUEST: PEER-IS-GATEWAY yes"
+  cp /etc/ppp/resolv.conf /etc/resolv.conf
+  grep -qx "nameserver $GW" /etc/resolv.conf && echo "GUEST: DNS-IS-GATEWAY yes"
+  if wget -q -T 60 -O /tmp/page "$URL"; then
+    echo "GUEST: fetched $URL, $(wc -c < /tmp/page) bytes"
+    grep -q "$EXPECT" /tmp/page && echo "GUEST: FETCH OK"
+  else
+    echo "GUEST: FETCH FAILED"
+  fi
+  killall pppd
+  n=0; while pidof pppd >/dev/null && [ $n -lt 40 ]; do sleep 0.5; n=$((n+1)); done
+fi
+echo "GUEST: DONE"
+poweroff -f
