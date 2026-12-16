@@ -178,20 +178,28 @@ sudo usermod -aG audio root
 
 #### Pipewire
 
-* Add the following to the file `/usr/share/pipewire/pipewire-pulse.conf` under the addresses section:
+* As the desktop user, add a drop-in that makes `pipewire-pulse` listen on `/tmp/pulse-server` as well as its usual socket:
 
 ```bash
-# Find this
+mkdir -p ~/.config/pipewire/pipewire-pulse.conf.d
+cat > ~/.config/pipewire/pipewire-pulse.conf.d/10-wsh-pve.conf << 'EOF'
 pulse.properties = {
-    # the addresses this server listens on
     server.address = [
-        # And add the following section:
         "unix:native"
         {
           address = "unix:/tmp/pulse-server"
           client.access = "unrestricted"
         }
+    ]
+}
+EOF
 ```
+
+  The drop-in replaces the whole `server.address` list, so keep `"unix:native"` in it: without it, the desktop's own programs lose their sound.
+
+  Don't edit `/usr/share/pipewire/pipewire-pulse.conf` instead. A package upgrade overwrites it, and every user's `pipewire-pulse` reads it, the display manager's login screen (SDDM, GDM) included. The login screen then takes `/tmp/pulse-server` first, and the desktop user's `pipewire-pulse` logs `socket '/tmp/pulse-server' is in use` and doesn't listen on it until it is restarted. To undo an earlier edit there, run `sudo apt install --reinstall pipewire-pulse`.
+
+* Don't add the PulseAudio `client.conf` lines above when the sound server is PipeWire. `default-server` sends every program on the host to `/tmp/pulse-server`, so the desktop has no sound when that socket is missing. QEMU doesn't need them: it gets the server from the VM's audio device.
 
 * Restart the service and verify that the unix-socket is created under /tmp
 
@@ -201,4 +209,8 @@ systemctl --user restart pipewire-pulse.service
 ls -la /tmp/pulse-server
 
 srwxrwxrwx 1 user user 0 Sep  6 21:41 /tmp/pulse-server
+
+# both sockets answer
+pactl info | grep 'Server String'
+PULSE_SERVER=unix:/tmp/pulse-server pactl info | grep 'Server String'
 ```
