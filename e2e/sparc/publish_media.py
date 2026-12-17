@@ -45,6 +45,13 @@ from these, all in the PVE test container (pve.Dockerfile):
                                               msdos400's floppy, built from Microsoft's source):
                                               msdos331, msdos400, msdos500a, msdos622, msdos71, win31,
                                               wfw311
+  matrix.py openboot                          Sun's OpenBoot 3.31 on sun4u (ultra5-obp-3.31.bin, the lab
+                                              image's published pve-qemu-kvm with wsh/0264-0267, the stored
+                                              disks in --disks): netbsd111-obp, freebsd124-obp,
+                                              openbsd80-obp-hme, nb111-cd-obp, ob80-cd-obp, obp-ok-ttya,
+                                              obp-break-ttya, and on the Rage Pro nb111-cd-obp-ati and
+                                              obp-ok-ati (videos). The `sparc lab` workflow's publish_media
+                                              uploads only when every case of the run passed (28 of them)
 
 One asset isn't made here: sunos412-cg3-single-user-ss600mp.webm, .vtt and -poster.png are the
 fb-bell.py run (GUEST=sunos4 MACHINE=SS-600MP VGA=cg3) on the stored sunos412-ss600mp disk in the lab's
@@ -181,6 +188,19 @@ CASTS = [
     ("sol26-ss20-smp4/1-solaris-boot-disk", "sol26-smp4-ss20.cast", 1, 1),
     ("sol22-install-ss10/1-solaris-install-serial", "sol22-install-ss10.cast", 1, 2),
     ("sol22-install-ss10/2-solaris-boot-disk", "sol22-boot-ss10.cast", 1, 1),
+    # matrix.py openboot: Sun's OpenBoot 3.31 on sun4u, ttya. The install targets' stored disks booted to
+    # login, the guest's commands and power-off; OpenBSD with the board's sunhme configured by hand and a
+    # ping of the gateway
+    ("netbsd111-obp", "netbsd111-boot-sun4u-obp.cast", 1, 1),
+    ("freebsd124-obp", "freebsd124-boot-sun4u-obp.cast", 1, 2),
+    ("openbsd80-obp-hme", "openbsd80-hme-sun4u-obp.cast", 1, 2),
+    # the install CDs with -boot d to the installer's first prompt
+    ("nb111-cd-obp", "netbsd111-cd-sun4u-obp.cast", 1, 1),
+    ("ob80-cd-obp", "openbsd80-cd-sun4u-obp.cast", 1, 1),
+    # the ok prompt (banner, probe-ide, show-devs, devalias, boot-device, then boot disk), and a BREAK
+    # on ttya at Solaris 9's login back into OpenBoot, then go
+    ("obp-ok-ttya", "obp-ok-ttya-sun4u.cast", 1, 1),
+    ("obp-break-ttya", "obp-break-ttya-sun4u.cast", 1, 1),
 ]
 # videos: case -> asset base name (fb.webm, fb.vtt and the first step's screenshot as the poster), or
 # (case, base, poster): the poster is that screenshot of the case, or the frame that many seconds into
@@ -210,6 +230,10 @@ VIDEOS = [
     ("install-win31/1-install-win31/check", "win31-boot", "005-fb.png"),
     ("install-wfw311/1-install-wfw311/firstboot", "wfw311-install", 70.0),
     ("install-wfw311/1-install-wfw311/check", "wfw311-boot", "005-fb.png"),
+    # matrix.py openboot on the Rage Pro (vga ati): NetBSD 11.1's install CD to sysinst, and the ok
+    # prompt with the Sun keyboard, boot disk, Stop-A at the login and go; its poster is `banner`
+    ("nb111-cd-obp-ati", "netbsd111-cd-ati-sun4u-obp"),
+    ("obp-ok-ati", "obp-ok-ati-sun4u", "002-fb.png"),
 ]
 
 
