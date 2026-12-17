@@ -95,6 +95,8 @@ test.describe('sparc64, created through the API', () => {
     expect(cmd).toContain("-smp '1,sockets=1,cores=1,maxcpus=1'")
     expect(cmd).toContain('-vga std')
     expect(cmd).toContain('-m 512')
+    // OpenBIOS is passed even without a bios: line, so a stray OpenBoot image can't take over
+    expect(cmd).toContain('-bios openbios-sparc64')
     expect(cmd).toContain("-device 'ide-hd,bus=ide.0,unit=0,drive=drive-ide0,id=ide0,")
     expect(cmd).toMatch(/-device 'ide-cd,bus=ide.1,unit=0,drive=drive-ide2,id=ide2,[^']*physical_block_size=512'/)
     expect(cmd).toMatch(/-device 'sunhme,mac=[\dA-F:]+,netdev=net0,id=net0,bus=pciB'/)
@@ -104,7 +106,6 @@ test.describe('sparc64, created through the API', () => {
       'lsi',
       'scsi-',
       '-cpu',
-      '-bios',
       'usb-tablet',
       'vmgenid',
       'sun-keyboard',
