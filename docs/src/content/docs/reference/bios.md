@@ -18,7 +18,9 @@ However nothing scratches that nostalgic itch quite like seeing the splash logo 
 The supported PROM files are `ss5.bin` (machine SS-5), `ss20_v2.25_rom` (machine SS-20, which
 also gets the `TI-SuperSparc-50` CPU it needs) and `lx.bin` (machine LX, the only firmware it takes;
 older packages don't have it, then place your own copy in `/usr/share/kvm/` on the node);
-`ss10_v2.25_rom` doesn't run on QEMU's SS-10 and isn't offered, and the SS-600MP runs OpenBIOS or Sun's 600MP PROM, `ss600mp.bin` (256 MB or more; not in any package, see [The SPARCserver 600MP](/guides/sparc/#the-sparcserver-600mp)). The BIOS selector only lists the firmware the chosen machine runs, see the
+`ss10_v2.25_rom` doesn't run on QEMU's SS-10 and isn't offered, and the SS-600MP runs OpenBIOS or Sun's 600MP PROM, `ss600mp.bin` (256 MB or more; in `pve-qemu-kvm` from this repository, see [The SPARCserver 600MP](/guides/sparc/#the-sparcserver-600mp)).
+sparc64 (sun4u) runs OpenBIOS or Sun's OpenBoot 3.31 for the Ultra 5/10, `ultra5-obp-3.31.bin`
+(256, 512, 768 or 1024 MB; see [Sun's OpenBoot 3.31](/guides/sparc/#suns-openboot-331-ultra-510)). The BIOS selector only lists the firmware the chosen machine runs, see the
 [SPARC guide](/guides/sparc/#supported-sparc32-profiles). `wsh-sun-proms` (package `wsh-lab`)
 installs PROM images you are entitled to use from a source you provide and checks them against
 their known SHA-256, see [Installing Sun boot PROMs with

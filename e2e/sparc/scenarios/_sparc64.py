@@ -9,7 +9,9 @@ bootindex on every device and `-boot menu=on,...`).
 
 Variables (lab.py run ... --var KEY=VALUE):
   QEMU      qemu-system-sparc64 binary                        (qemu-system-sparc64)
-  BIOS      firmware                                          (openbios-sparc64)
+  BIOS      firmware: openbios-sparc64, or Sun's OpenBoot 3.31 ultra5-obp-3.31.bin (pve-qemu
+            wsh/0254: the Ultra 5/10 board, MEM 256, 512, 768 or 1024; with VGA the console is on the
+            screen and the Sun keyboard, without it on ttya)  (openbios-sparc64)
   MACHINE   sun4u | sun4v | niagara, with options             (sun4u)
   MEM       MiB                                               (512)
   SMP       CPUs, -smp only when > 1                          (1)
@@ -23,7 +25,8 @@ Variables (lab.py run ... --var KEY=VALUE):
   DISK_GB   size of a blank disk in GiB                       (8)
   DISK_BUS  ide | lsi | virtio-scsi | virtio-blk | none        (ide)
   CD_BUS    ide | lsi | virtio-scsi | virtio-blk (a read-only disk) | none  (ide)
-  NIC       sunhme | virtio-net-pci | e1000 | ne2k_pci | ... | none  (sunhme), on pciB
+  NIC       sunhme | virtio-net-pci | e1000 | ne2k_pci | ... | none  (sunhme), on pciB; with OpenBoot a
+            sunhme is the board's own (-net nic, bus A 01.1), as qemu-server passes it
   MAC       the NIC's MAC address (-device ...,mac=), as qemu-server sets net0's  (52:54:00:12:34:56)
   NET       user: QEMU user-mode networking with outside access (DHCP 10.0.2.15, gateway 10.0.2.2);
             anything else: the NIC is attached to a restricted user network (no outside access)
@@ -32,6 +35,9 @@ Variables (lab.py run ... --var KEY=VALUE):
             (QEMU passes them to OpenBIOS as its boot order)    (none; LAYOUT=pve sets it)
   LAYOUT    pve: qemu-server's layout (DISK_BUS and CD_BUS lsi, ids 0 and 2, balloon, bootindex,
             -boot menu=on,strict=on,reboot-timeout=1000; VGA std unless set)  (none)
+  PROM_ENV  firmware variables, space separated, each passed as -prom-env (e.g. auto-boot?=false;
+            OpenBoot takes diag-switch?, auto-boot?, boot-device, boot-file, input-device and
+            output-device)                                     (none)
   EXTRA     more QEMU arguments, shell-quoted                  (none)
   TRACE     QEMU trace events, comma separated, logged to <out>/trace.log
 """
@@ -47,8 +53,13 @@ DEFAULTS = {
     "QEMU": "qemu-system-sparc64", "BIOS": "openbios-sparc64", "MACHINE": "sun4u", "MEM": "512",
     "SMP": "1", "CPU": "", "VGA": "", "CONSOLE": "serial", "ISO": "", "DISK": "", "TEMPLATE": "",
     "DISK_GB": "8", "DISK_BUS": "", "CD_BUS": "", "NIC": "sunhme", "MAC": "52:54:00:12:34:56", "NET": "", "BOOT": "d", "BOOTINDEX": "", "LAYOUT": "",
-    "EXTRA": "", "REFRESH": "0",
+    "PROM_ENV": "", "EXTRA": "", "REFRESH": "0",
 }
+
+
+def is_openboot(v):
+    """Sun's OpenBoot (ultra5-obp-3.31.bin) rather than OpenBIOS"""
+    return not v["BIOS"].startswith("openbios")
 
 def prepare_disk(v, out):
     disk = v["DISK"] or os.path.join(out, "disk.raw")
@@ -113,6 +124,8 @@ def qemu_args(v, out):
     args += ["-vga", vga]
     if v["CONSOLE"] == "serial" and vga != "none":
         args += ["-prom-env", "input-device=ttya", "-prom-env", "output-device=ttya"]
+    for env in v.get("PROM_ENV", "").split():
+        args += ["-prom-env", env]
     if pve:
         args += ["-device", "virtio-balloon-pci,id=balloon0,free-page-reporting=on"]
     buses = {disk_bus, cd_bus} if v["ISO"] else {disk_bus}
@@ -127,7 +140,12 @@ def qemu_args(v, out):
     if v["NIC"] != "none":
         net = "user,id=net0" if v.get("NET") == "user" else "user,id=net0,restrict=on"
         boot = ",bootindex=102" if bootidx else ""
-        args += ["-netdev", net, "-device", f"{v['NIC']},mac={v.get('MAC') or DEFAULTS['MAC']},netdev=net0,id=net0,bus=pciB{boot}"]
+        mac = v.get("MAC") or DEFAULTS["MAC"]
+        if v["NIC"] == "sunhme" and is_openboot(v):
+            # OpenBoot: the board's own NIC (bus A 01.1, network@1,1), as qemu-server passes it
+            args += ["-netdev", net, "-net", f"nic,model=sunhme,macaddr={mac},netdev=net0"]
+        else:
+            args += ["-netdev", net, "-device", f"{v['NIC']},mac={mac},netdev=net0,id=net0,bus=pciB{boot}"]
     for ev in filter(None, v.get("TRACE", "").split(",")):
         args += ["-trace", ev]
     if v.get("TRACE"):

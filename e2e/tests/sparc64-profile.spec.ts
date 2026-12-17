@@ -7,9 +7,12 @@ import {
   pveApi,
   pveExec,
   pveManagerHasSparc64Ati,
+  pveManagerHasSparc64OpenBoot,
   pveManagerHidesSparcFwDisks,
   qemuAccepts,
+  qemuHasOpenBootImage,
   qemuServerHasSparc64Ati,
+  qemuServerHasSparc64OpenBoot,
   showcmd,
   vmConfFile,
   writeConfFile,
@@ -19,8 +22,9 @@ import {
 // 8192 MB, disks and CD-ROMs on the built-in IDE, the boot device as `-boot order=c|d` instead of
 // bootindex (which OpenBIOS can't follow), no balloon device, at most four NICs (PCI bus B), the NIC
 // models NetBSD drives, displays std/ati/serial0/none (ati, the ATI Rage Pro, with the Sun keyboard and
-// mouse: sun-keyboard=on). What qemu-server accepts and builds for it, what it refuses, and the wizard
-// and Hardware editors that offer only it.
+// mouse: sun-keyboard=on). Sun's OpenBoot 3.31 (bios: ultra5-obp-3.31.bin) is the other firmware, with
+// 256, 512, 768 or 1024 MB and the boot order as its boot-device. What qemu-server accepts and builds for
+// it, what it refuses, and the wizard and Hardware editors that offer only it.
 
 const ISO_NAME = 'e2e-sparc64.iso'
 const ISO = `local:iso/${ISO_NAME}`
@@ -91,6 +95,8 @@ test.describe('sparc64, created through the API', () => {
     expect(cmd).toContain("-smp '1,sockets=1,cores=1,maxcpus=1'")
     expect(cmd).toContain('-vga std')
     expect(cmd).toContain('-m 512')
+    // OpenBIOS is passed even without a bios: line, so a stray OpenBoot image can't take over
+    expect(cmd).toContain('-bios openbios-sparc64')
     expect(cmd).toContain("-device 'ide-hd,bus=ide.0,unit=0,drive=drive-ide0,id=ide0,")
     expect(cmd).toMatch(/-device 'ide-cd,bus=ide.1,unit=0,drive=drive-ide2,id=ide2,[^']*physical_block_size=512'/)
     expect(cmd).toMatch(/-device 'sunhme,mac=[\dA-F:]+,netdev=net0,id=net0,bus=pciB'/)
@@ -100,7 +106,6 @@ test.describe('sparc64, created through the API', () => {
       'lsi',
       'scsi-',
       '-cpu',
-      '-bios',
       'usb-tablet',
       'vmgenid',
       'sun-keyboard',
@@ -131,6 +136,54 @@ test.describe('sparc64, created through the API', () => {
     const std = await showcmd(vmid)
     expect(std).toContain('-vga std')
     expect(std).not.toContain('sun-keyboard')
+  })
+
+  test("Sun's OpenBoot 3.31: -bios, the boot order as boot-device, its memory sizes, and QEMU takes it", async () => {
+    test.skip(!(await qemuServerHasSparc64OpenBoot()), 'the installed qemu-server has no OpenBoot on sparc64 yet')
+    const vmid = await createVm({
+      ...WIZARD_LAYOUT,
+      bios: 'ultra5-obp-3.31.bin',
+      memory: 1024,
+      serial0: 'socket',
+      vga: 'ati',
+    })
+    const config = `/nodes/${NODE}/qemu/${vmid}/config`
+
+    const cmd = await showcmd(vmid)
+    expect(cmd).toContain('-bios ultra5-obp-3.31.bin')
+    // OpenBoot takes the boot order as its boot-device (the CD on ide2 is its `cdrom` alias), not
+    // QEMU's boot letter, which names only the cdrom alias or OpenBoot's default
+    expect(cmd).toContain("-prom-env 'boot-device=cdrom disk0'")
+    expect(bootArg(cmd)).toMatch(/^menu=on,/)
+    expect(cmd).toContain('-m 1024')
+    expect(cmd).toContain('-vga ati')
+    // the sunhme is the board's own NIC (OpenBoot's network@1,1), not a card on pciB
+    expect(cmd).toMatch(/-net 'nic,model=sunhme,macaddr=[\dA-F:]+,netdev=net0'/)
+    expect(cmd).not.toContain('bus=pciB')
+    if (await qemuHasOpenBootImage()) {
+      const qemu = await qemuAccepts(vmid)
+      expect(qemu.code, qemu.output).toBe(0)
+    }
+
+    // the CD ejected: the disk alone
+    await pve.put(config, { ide2: 'none,media=cdrom' })
+    expect(await showcmd(vmid)).toContain("-prom-env 'boot-device=disk0'")
+
+    // its memory: 256 MB sides, at most four
+    for (const memory of [256, 512, 768]) {
+      await pve.put(config, { memory })
+      expect(await showcmd(vmid)).toContain(`-m ${memory}`)
+    }
+    for (const memory of [640, 2048]) {
+      expect((await pve.refused('PUT', config, { memory })).message).toContain(
+        `sparc64: Sun's OpenBoot (ultra5-obp-3.31.bin) takes 256, 512, 768, 1024 MB of memory, not ${memory}`,
+      )
+    }
+    // back to OpenBIOS with 2048 MB in one go
+    await pve.put(config, { delete: 'bios', memory: 2048 })
+    const openbios = await showcmd(vmid)
+    expect(openbios).toContain('-bios openbios-sparc64')
+    expect(openbios).not.toContain('-prom-env')
   })
 
   test('the CD ejected (or the disk first in the boot order): the disk boots', async () => {
@@ -229,7 +282,9 @@ test.describe('refused combinations', () => {
       params: { machine: 'sun4v' },
     },
     {
-      message: "sparc64: firmware (bios) 'openbios-sparc32' is not supported, use openbios-sparc64",
+      // OpenBoot listed since the qemu-server that offers it
+      message:
+        /sparc64: firmware \(bios\) 'openbios-sparc32' is not supported, use (one of: )?openbios-sparc64(, ultra5-obp-3\.31\.bin)?/,
       name: 'the sparc32 OpenBIOS',
       params: { bios: 'openbios-sparc32' },
     },
@@ -487,6 +542,77 @@ test.describe('web UI', () => {
       await expect(page.getByRole('menuitem', { name: 'EFI Disk' })).toHaveCount(0)
       await expect(page.getByRole('menuitem', { name: 'TPM State' })).toHaveCount(0)
     }
+  })
+})
+
+test.describe("web UI: Sun's OpenBoot 3.31", () => {
+  test.beforeEach(async ({ page }) => {
+    test.skip(!(await pveManagerHasSparc64OpenBoot()), 'the installed pve-manager has no OpenBoot yet')
+    test.skip(!(await qemuServerHasSparc64OpenBoot()), 'the installed qemu-server has no OpenBoot on sparc64 yet')
+    await login(page)
+  })
+
+  test('create wizard: OpenBoot as the BIOS, memory in 256 MB sides up to 1024', async ({ page }) => {
+    const vmid = Number(await pve.get<string>('/cluster/nextid'))
+    const wizard = await openWizard(page, 'sparc64-obp-ui')
+
+    await pickCombo(page, wizard, 'vCPU Architecture', 'SPARC (64-bit)')
+    await next(wizard)
+    await wizard.getByRole('combobox', { disabled: false, name: 'ISO image:' }).click()
+    await page.getByRole('gridcell', { exact: true, name: ISO_NAME }).click()
+    await pickCombo(page, wizard, 'Type', 'Other')
+    await next(wizard)
+
+    // System: OpenBIOS (the default) or OpenBoot, nothing else
+    expect(await comboOptions(page, wizard, 'BIOS')).toEqual([
+      'Default (OpenBIOS)',
+      'OpenBIOS',
+      'Ultra 5/10 OpenBoot 3.31',
+    ])
+    await pickCombo(page, wizard, 'BIOS', 'Ultra 5/10 OpenBoot 3.31')
+    await next(wizard)
+    await next(wizard) // Disks
+    await next(wizard) // CPU
+
+    // Memory: 512 MB stays, sizes OpenBoot doesn't take are refused
+    const memory = wizard.getByLabel(fieldLabel('Memory (MiB)'))
+    await expect(memory).toHaveValue('512')
+    for (const refused of ['640', '2048']) {
+      await memory.fill(refused)
+      await expect(wizard.getByRole('button', { name: 'Next' })).toBeDisabled()
+    }
+    await memory.fill('1024')
+    await expect(wizard.getByRole('button', { name: 'Next' })).toBeEnabled()
+    await next(wizard)
+    await next(wizard) // Network
+
+    await wizard.getByRole('button', { name: 'Finish' }).click()
+    await expect.poll(async () => (await pveExec(['test', '-e', `/etc/pve/qemu-server/${vmid}.conf`])).code).toBe(0)
+    await expect.poll(async () => (await vmConfFile(vmid)).includes('lock: create'), { timeout: 30_000 }).toBe(false)
+
+    const conf = await vmConfFile(vmid)
+    expect(conf).toMatch(/^bios: ultra5-obp-3\.31\.bin$/m)
+    expect(conf).toMatch(/^memory: 1024$/m)
+    expect(await showcmd(vmid)).toContain("-prom-env 'boot-device=cdrom disk0'")
+  })
+
+  test('Hardware → Memory of an OpenBoot VM: only 256, 512, 768 or 1024 MB', async ({ page }) => {
+    const vmid = await createVm({ ...WIZARD_LAYOUT, bios: 'ultra5-obp-3.31.bin', memory: 512 })
+    await page.goto(`/#v1:0:=qemu%2F${vmid}:4:=hardware`)
+    await page.reload() // the resource tree learns about VMs created after login only on a reload
+    await page.locator('.x-panel').getByText('Hardware', { exact: true }).first().click()
+    const editor = page.locator('.x-window').filter({ hasText: 'Edit: Memory' })
+
+    await page.getByText(/^Memory$/).dblclick()
+    const memory = editor.getByLabel(fieldLabel('Memory (MiB)'))
+    for (const refused of ['640', '2048']) {
+      await memory.fill(refused)
+      await expect(editor.getByRole('button', { name: 'OK' })).toBeDisabled()
+    }
+    await memory.fill('768')
+    await editor.getByRole('button', { name: 'OK' }).click()
+    await expect(editor).toBeHidden()
+    expect(await vmConfFile(vmid)).toMatch(/^memory: 768$/m)
   })
 })
 

@@ -221,7 +221,9 @@ restore-pve-qemu:
 	git submodule update --init submodules/pve-qemu; \
 	git -C submodules/pve-qemu submodule update --recursive
 
-# The Sun PROMs (a private repository): without access, pve-qemu is built without them
+# The Sun PROMs (submodules/sparc, the public hwinther/sparc): when it can't be fetched, pve-qemu is
+# built without them. ss600mp.bin (SS-600MP) and ultra5-obp-3.31.bin (Sun's OpenBoot 3.31 for sun4u)
+# are optional extras on top: a sparc checkout from before they were added still counts as complete.
 restore-sparc:
 	$(ECHO) "INFO: Restoring sparc submodule"; \
 	$(WARN_EXTRA_MISSING); \
@@ -229,8 +231,11 @@ restore-sparc:
 	missing=""; \
 	for f in ss5.bin ss10_v2.25_rom ss20_v2.25_rom lx.bin; do [ -s "submodules/sparc/$$f" ] || missing="$$missing $$f"; done; \
 	if [ -n "$$missing" ]; then \
-		warn_extra_missing sun-proms "not in submodules/sparc (private repository: no access?):$$missing"; \
-	fi
+		warn_extra_missing sun-proms "not in submodules/sparc (not fetched?):$$missing"; \
+	fi; \
+	for f in ss600mp.bin ultra5-obp-3.31.bin; do \
+		[ -s "submodules/sparc/$$f" ] || echo "INFO: $$f is not in submodules/sparc, pve-qemu is built without it"; \
+	done
 
 # openbios-sparc32, the cg3 FCode ROM (QEMU,cgthree.bin) and openbios-sparc64 with our patches
 # (openbios/), each installed over QEMU's image by debian/rules. openbios-sparc64 is an extra of its

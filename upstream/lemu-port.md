@@ -303,7 +303,7 @@ This page is about sending our patches *to LEMU*. What may go to QEMU is decided
 | wsh/0251-hw-ide-srst-busy-and-sync-pio-for-the-cmd646-under-s | LEMU origin | hw/ide: srst-busy and sync-pio for the cmd646 under sun's openboot | [`97a6ef6527`](https://github.com/tenox7/lemu/commit/97a6ef6527da31a78cee3aa49e368536585dfdd3) | master | pair only; ported: a property list of its own, as LEMU's strict-ata list is not here |
 | wsh/0252-hw-rtc-m48t59-allow-8-byte-accesses | LEMU origin | hw/rtc/m48t59: allow 8-byte accesses | [`3bad154f1e`](https://github.com/tenox7/lemu/commit/3bad154f1ef100bb37146b77c04da3cb44996594) | master | pair only |
 | wsh/0253-chardev-sunkbd-answer-the-keyboard-s-commands-after- | LEMU origin | chardev/sunkbd: answer the keyboard's commands after 20 ms | [`b8e25e76e4`](https://github.com/tenox7/lemu/commit/b8e25e76e438c0a35e65ea12e48f135427772f4a) | master | pair only |
-| wsh/0254-hw-sparc64-boot-sun-s-openboot-3.31-on-sun4u-by-defa | LEMU origin | hw/sparc64: boot sun's openboot 3.31 on sun4u by default | [`e4822c91a6`](https://github.com/tenox7/lemu/commit/e4822c91a68678448b950996118e3fe88543ed07) | master | pair only; without the image (`pc-bios/ultra5-obp-3.31.bin`, not shipped), LEMU's functional tests and `machines/` |
+| wsh/0254-hw-sparc64-boot-sun-s-openboot-3.31-on-sun4u-by-defa | LEMU origin | hw/sparc64: boot sun's openboot 3.31 on sun4u by default | [`e4822c91a6`](https://github.com/tenox7/lemu/commit/e4822c91a68678448b950996118e3fe88543ed07) | master | pair only; without LEMU's copy of the image (`pc-bios/ultra5-obp-3.31.bin`: the package installs the same image from `submodules/sparc`), LEMU's functional tests and `machines/` |
 | wsh/0255-hw-sparc64-sun4u-defaults-to-1-gb-the-most-openboot- | LEMU origin | hw/sparc64: sun4u defaults to 1 gb, the most openboot takes | [`91fd20d803`](https://github.com/tenox7/lemu/commit/91fd20d8032dffd52079f08db1d521f40875175c) | master | pair only |
 | wsh/0256-sun4m-merge-pr-30-sun-s-boot-rom-and-ss-10-ss-20-har | LEMU origin | sun4m: merge pr #30, sun's boot rom and ss-10/ss-20 hardware | [`3cc3119ab6`](https://github.com/tenox7/lemu/commit/3cc3119ab66cf28b937b895421bc54258c13e2a1) | master ([#30](https://github.com/tenox7/lemu/pull/30)) | pair only: the merge's diff against its first parent; ported onto our sun4m, sparc32 DMA, IOMMU and MXCC code (its message lists where); `pc-bios/QEMU,cgsix.bin` built from `openbios/cgsix` instead; replaces `wsh/0057`, `0066`-`0067`, `0210` |
 | wsh/0257-hw-char-escc-drop-a-pending-tx-interrupt-only-when-t | LEMU origin | hw/char/escc: drop a pending tx interrupt only when the machine asks | [`652432d9a4`](https://github.com/tenox7/lemu/commit/652432d9a46c95a2b9541fc94736059106db688b) | master | pair only; on for sun4m only |
@@ -415,9 +415,10 @@ items of 2026-12-12 to 12-16 checked at `4ce7fc6900`):
 - Sun's firmware images: `pc-bios/ultra5-obp-3.31.bin` (OpenBoot 3.31 for the Ultra 5/10, from
   [`e4822c91a6`](https://github.com/tenox7/lemu/commit/e4822c91a68678448b950996118e3fe88543ed07)) and `pc-bios/ss20-obp-2.25.bin`
   ([`a323d0fd`](https://github.com/tenox7/lemu/commit/a323d0fde9f447fab6425b01b9539bbddb0e3bf7)). pve-qemu-kvm ships no Sun firmware in the package source; the Sun PROMs
-  it installs come from the private `submodules/sparc`, which has no OpenBoot 3.31 for sun4u.
-  `wsh/0254` is carried without the image, so sun4u starts OpenBIOS with a warning; qemu-server
-  passes `-bios openbios-sparc64` for every sparc64 VM.
+  it installs come from `submodules/sparc` (hwinther/sparc). Since its `380cc26` that has
+  `ultra5-obp-3.31.bin` (the same image), so the package installs it and qemu-server offers it as
+  `bios: ultra5-obp-3.31.bin` (`submodules/SPARC.md`, "Sun's OpenBoot 3.31 on sun4u"). A VM without
+  that setting still gets `-bios openbios-sparc64`. The SS-20 OBP is not taken.
 - [`9e54a8af`](https://github.com/tenox7/lemu/commit/9e54a8afa95023caa3d83e8711d2d5fc97926d54) (the floppy controller's `dma-latency-us`): it builds on LEMU's `isa-fdc`
   seek latency and `cmd-drops-irq` work, which is not here, and only the Jensen (alpha) uses it.
 - LEMU's `strict-ata` IDE properties (the base `wsh/0251` was ported off), the sun4v part of

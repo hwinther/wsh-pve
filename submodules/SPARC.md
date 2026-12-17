@@ -206,7 +206,7 @@ maintains the patches.
 | `0251-hw-ide-srst-busy-and-sync-pio-for-the-cmd646-under-s` | IDE `srst-busy` (BSY while SRST is held, OpenBoot's `probe-ide`) and `sync-pio` (64 KB read-ahead for PIO reads), off by default, on for the cmd646 under OpenBoot. Ported: a property list of its own, as LEMU's `strict-ata` list is not here | [LEMU `97a6ef65`](https://github.com/tenox7/lemu/commit/97a6ef6527da31a78cee3aa49e368536585dfdd3) | not in QEMU (LEMU origin, not proposed) |
 | `0252-hw-rtc-m48t59-allow-8-byte-accesses` | 8-byte NVRAM accesses (OpenBoot's `reset-all`) | [LEMU `3bad154f`](https://github.com/tenox7/lemu/commit/3bad154f1ef100bb37146b77c04da3cb44996594) | not in QEMU (LEMU origin, not proposed) |
 | `0253-chardev-sunkbd-answer-the-keyboard-s-commands-after-` | The Sun keyboard (0222's chardev) answers its commands after 20 ms | [LEMU `b8e25e76`](https://github.com/tenox7/lemu/commit/b8e25e76e438c0a35e65ea12e48f135427772f4a) | not in QEMU (LEMU origin, not proposed) |
-| `0254-hw-sparc64-boot-sun-s-openboot-3.31-on-sun4u-by-defa` | sun4u starts Sun's OpenBoot 3.31 (`ultra5-obp-3.31.bin`) when neither `-bios` nor `-kernel` is given and the image is found, and then builds an Ultra 5/10 (its ebus, `se` ports, Rage Pro, INOs, memory in 256 MB sides). The image is not shipped (Sun's firmware): sun4u prints `warning: no ultra5-obp-3.31.bin, the machine starts OpenBIOS` and starts OpenBIOS with the old layout, as before. qemu-server passes `-bios openbios-sparc64` for every sparc64 VM. The qtests about OpenBIOS ask for it with `-bios` | [LEMU `e4822c91`](https://github.com/tenox7/lemu/commit/e4822c91a68678448b950996118e3fe88543ed07) | not in QEMU (LEMU origin, not proposed) |
+| `0254-hw-sparc64-boot-sun-s-openboot-3.31-on-sun4u-by-defa` | sun4u starts Sun's OpenBoot 3.31 (`ultra5-obp-3.31.bin`) when neither `-bios` nor `-kernel` is given and the image is found, and then builds an Ultra 5/10 (its ebus, `se` ports, Rage Pro, INOs, memory in 256 MB sides). Without the image (Sun's firmware, installed from `submodules/sparc` when the build has it) sun4u prints `warning: no ultra5-obp-3.31.bin, the machine starts OpenBIOS` and starts OpenBIOS with the old layout, as before. qemu-server passes `-bios openbios-sparc64` for every sparc64 VM unless it has `bios: ultra5-obp-3.31.bin` ("Sun's OpenBoot 3.31 on sun4u"). The qtests about OpenBIOS ask for it with `-bios` | [LEMU `e4822c91`](https://github.com/tenox7/lemu/commit/e4822c91a68678448b950996118e3fe88543ed07) | not in QEMU (LEMU origin, not proposed) |
 | `0255-hw-sparc64-sun4u-defaults-to-1-gb-the-most-openboot-` | sun4u's default memory 1 GB (qemu-server always passes `-m`) | [LEMU `91fd20d8`](https://github.com/tenox7/lemu/commit/91fd20d8032dffd52079f08db1d521f40875175c) | not in QEMU (LEMU origin, not proposed) |
 | `0256-sun4m-merge-pr-30-sun-s-boot-rom-and-ss-10-ss-20-har` | tenox7/lemu#30 (Jade Nekotenshi; with #29's pcnet, escc and scsi-disk quirks), one patch: Sun's OpenBoot 2.25 on the SS-10/SS-20, cg14 with SX, cg6 (`-vga cg6`, its FCode `QEMU,cgsix.bin` from `openbios/cgsix`), 24-bit TCX, SBus hme (`-nic model=sun-hme-sbus`), a DBRI that plays (`hw/audio/sun-dbri.c`, `-machine audiodev=`), bpp, the MXCC window, `sun4m_compat_props` (scsi-disk vendor page quirk, Sun keyboard reply delay, `txint-follows-ie`, IOMMU `read-fault-irq` off). Replaces our 0057, 0066-0067 and 0210. The MXCC stream registers now read back with RDY on every machine, which makes the SS-600MP's `mxcc-stream-rdy` (0184) redundant; their read-back index: 0262 | [LEMU `3cc3119a`](https://github.com/tenox7/lemu/commit/3cc3119ab66cf28b937b895421bc54258c13e2a1) ([#30](https://github.com/tenox7/lemu/pull/30)) | not in QEMU (LEMU origin, not proposed) |
 | `0257-hw-char-escc-drop-a-pending-tx-interrupt-only-when-t` | #29 dropped a pending Tx interrupt when WR1 turns it off, for every ESCC; now behind `txint-follows-ie`, which only the sun4m machines set (sun4u has no ESCC) | [LEMU `652432d9`](https://github.com/tenox7/lemu/commit/652432d9a46c95a2b9541fc94736059106db688b) | not in QEMU (LEMU origin, not proposed) |
@@ -7065,6 +7065,119 @@ OpenBoot 3.31 on sun4u and the Ultra 5 layout as a whole (the image isn't shippe
 own qtests; snapshots and migration of the new device state; `wsh/0242`'s gain in LEMU (we measured
 the series, not each patch).
 
+
+### Sun's OpenBoot 3.31 on sun4u (`bios: ultra5-obp-3.31.bin`, 2026-12-17)
+
+`submodules/sparc` (hwinther/sparc, public) has `ultra5-obp-3.31.bin` since `380cc26` (1048576 bytes,
+SHA-256 `fa3fafed...616e0d`, the image LEMU ships as `pc-bios/ultra5-obp-3.31.bin`). `debian/rules`
+installs it, and `ss600mp.bin`, into `/usr/share/kvm` when the build has them (`restore-sparc` prints
+an INFO line for each one it can't find); `wsh-sun-proms` knows it too. qemu-server offers it as the
+second sparc64 firmware, pve-manager lists it in the BIOS selector. With it, `wsh/0254` gives the
+machine the Ultra 5/10 layout. Nothing changes for a VM without `bios` (`-bios openbios-sparc64`).
+
+| Firmware | Memory | Boot device | First NIC | Display |
+| --- | --- | --- | --- | --- |
+| `openbios-sparc64` (default) | up to 8192 MB | `-boot order=c\|d` | `-device sunhme,...,bus=pciB` | `std`, `ati`, `serial0`, none |
+| `ultra5-obp-3.31.bin` | 256, 512, 768 or 1024 MB | `-prom-env boot-device=...` (the boot order), no `order=` | `-net nic,model=sunhme,...`: the board's own (bus A 01.1) | the same |
+
+What qemu-server does differently with OpenBoot:
+
+- **Memory.** `$SPARC64_PROFILE->{'other-firmware'}` lists the four sizes. QEMU refuses others
+  itself (`Sun's OpenBoot on the Ultra 5/10 takes 256, 512, 768 or 1024 MB of memory (-m), as the
+  board's DIMMs`; checked with 640 and 2048 MB), qemu-server refuses them earlier with
+  `sparc64: Sun's OpenBoot (ultra5-obp-3.31.bin) takes 256, 512, 768, 1024 MB of memory, not N`.
+  pve-manager's memory field takes only those sizes (256 MB steps, at most 1024, preset 512).
+- **Boot device.** OpenBoot reads `boot-device` from its NVRAM, and QEMU's `-boot` letter sets only
+  `cdrom` or `net` there (`wsh/0254`). qemu-server passes the boot order instead, as OpenBoot's
+  device aliases: `disk0`-`disk3` for `ide0`-`ide3`, `cdrom` for a CD-ROM on `ide2`, the device path
+  (`/pci@1f,0/pci@1,1/ide@3/cdrom@N,0:f`) for a CD-ROM elsewhere; empty CD-ROM drives, cloud-init
+  drives and NICs are left out. OpenBoot tries each device in turn, so a VM with the CD first and an
+  ejected CD boots the disk as with OpenBIOS. `wsh/0254` applies `-prom-env` first and a `-boot`
+  letter after it, which is why qemu-server passes no letter.
+- **The NIC.** On pciB, OpenBoot leaves a sunhme a bare PCI node (`/pci@1f,0/pci@1/ethernet@1`): no
+  `local-mac-address`, no `SUNW,hme` name. Solaris 9 has no driver alias for it (no `hme` instance,
+  `ifconfig: plumb: hme0: no such interface`), NetBSD 11.1 attaches it with `hme0: no Ethernet
+  address found` and `00:00:00:00:00:00`. QEMU's sun4u puts the first `-net nic` of model sunhme on
+  the board instead (bus A, 01.1), which `-device` can't reach (`Bus 'pciA' is full`). There
+  OpenBoot knows it as `network@1,1` (its `net` alias): Solaris 9 attaches it (`hme1`, a new
+  instance, as the path differs from the OpenBIOS install's `network@0`) and pinged the user net's
+  gateway; NetBSD attaches it with the VM's MAC address at ivec `0x3021`. So with OpenBoot,
+  qemu-server passes the first sunhme as `-net nic,model=sunhme,macaddr=...,netdev=netN` (peered
+  with the netdev as on sparc32, so `set_link` still reaches it) and the others on pciB as before.
+  sparc64 has no hotplug, so nothing needs the qdev id.
+- **NVRAM.** `nvram0` stays sparc32 only (`sparc64-openboot-nvram-error`); the lab check and a
+  proposal are under "NVRAM" in the results.
+- **Display.** Unchanged: `std` and `ati` both give OpenBoot the Rage Pro (`std`'s screen says
+  `Keyboard Present` and draws the banner and `ok` at 1152x900); `serial0` and none leave it without
+  a screen (`Keyboard not present. Using ttya`).
+
+cfg2cmd: `sparc64-openboot` (1024 MB, `vga: ati`, CD and disk: `boot-device=cdrom disk0`),
+`sparc64-openboot-serial` (256 MB, `serial0`, disk on `ide1` first, CD-ROM on `ide0`:
+`boot-device=disk1 /pci@1f,0/pci@1,1/ide@3/cdrom@0,0:f`; two sunhme, the second on pciB),
+`sparc64-openboot-cd-ejected` (512 MB, `boot-device=disk0`), and the refusals
+`sparc64-openboot-memory-error` (2048), `-memory-odd-error` (640) and `-nvram-error`;
+`sparc64-bios-error` names both firmwares now. All sparc64 cases pass; `floppy.conf` and
+`q35-floppy.conf` fail as on `main`.
+
+**Results** (lab, 2026-12-17: the lab image with pve-qemu-kvm 11.1.3-4+wsh54 rebuilt from this branch,
+`+obp331lab1`, which installs the image; QEMU started as qemu-server builds it, 1024 MB unless noted,
+ttya, each boot from a copy of a stored disk installed under OpenBIOS; `e2e/sparc/matrix.py openboot`
+and `openboot-known`; seconds from QEMU's start):
+
+| Case | OpenBoot | OpenBIOS |
+| --- | --- | --- |
+| Solaris 7 disk to login, power-off | 47.0, 29.5 | 53.3, 28.3 |
+| Solaris 8 | 52.1, 31.5 | 75.4, 30.7 |
+| Solaris 9 | 41.4, 29.2 | 31.8, 28.4 |
+| Solaris 9 with 256, 512, 768 MB (`prtconf`: `Memory size: 256/512/768 Megabytes`) | 35.7, 38.3, 39.6 | |
+| Solaris 10 (`solaris10` guest) | 209.9, 103.2 | 184.9, 74.8 |
+| Debian 7.11 | 165.0, 11.6 | 97.9, 13.1 |
+| Debian 13 | emergency mode (`/boot`) | the same: the stored disk, not the firmware |
+| NetBSD 11.1 | no login: ttya stalls after rc's first line | 46.4, 8.2 |
+| OpenBSD 8.0 | no login: ttya stalls after `starting file system checks` | 121.0, 14.9 |
+| FreeBSD 12.4 | loader: `Memory Address not Aligned`, back at `ok` | 46.0, 13.4 |
+| Solaris 7 CD (`-boot d`) to `Select a Language` | 88.6 | 66.8 |
+| Debian 12 netinst CD to its installer | 81.7 | |
+| NetBSD 11.1 CD on the Rage Pro (`-vga ati`, OCR) to sysinst's language menu | 53.9 | |
+| NetBSD 11.1 and OpenBSD 8.0 CDs on ttya | stall mid-line (`Please select one, typical`; after `status ^T`) | |
+| `ok` on ttya (`auto-boot?=false`), `banner`, `probe-ide`, `show-devs` (pager answered with `c`), `devalias`, `printenv boot-device`, then `boot disk` | `ok` 13.8, login 24.1 after `boot disk` | |
+| `ok` on the Rage Pro with the Sun keyboard, Stop-A at Solaris 9's login, `go` | `ok` 9.9, Stop-A to `Type 'go' to resume` 3.1, the guest answers after `go` | |
+| A BREAK on ttya at Solaris 9's login (`STOPA=break`) | no answer | |
+| `-m 640`, `-m 2048` | QEMU exits: `Sun's OpenBoot on the Ultra 5/10 takes 256, 512, 768 or 1024 MB of memory (-m)` | |
+| `-vga std` (screendump) | banner `Keyboard Present` and `ok` on the Rage Pro, 1152x900 | |
+
+- **Boot device.** `-prom-env 'boot-device=cdrom disk0'` without a `-boot` letter booted the Solaris 7
+  CD (to `Select a Language`, 95 s); with no CD-ROM drive the same string booted the Solaris 9 disk
+  (`prtconf -pv`: `boot-device: 'cdrom disk0'`). The device path form for a CD-ROM on `ide0` is
+  checked by cfg2cmd only.
+- **NIC.** With `-device sunhme,...,bus=pciB` (qemu-server before this change): Solaris 9 has no
+  `hme` at all, NetBSD `hme0: no Ethernet address found` / `00:00:00:00:00:00`. With `-net
+  nic,model=sunhme,...` (the board's NIC): Solaris 9 `hme1`, `10.0.2.2 is alive`; NetBSD `hme0 at pci1
+  dev 1 function 1`, the VM's MAC, `ivec 3021` (INO `0x21`, the Ultra 5's on-board hme). NetBSD's
+  DHCP and fetch over it were not reached (the ttya stall above).
+- **The BSDs on ttya.** NetBSD's kernel messages come out (polled), and so does the first line rc
+  writes, then nothing; Ctrl-T (SIGINFO) gets no answer, `info registers` shows the CPU in the kernel
+  at PIL 0. The same CD on the Rage Pro reaches sysinst. So the `se` port's interrupt-driven output
+  (SAB 82532, `wsh/0249`, the Ultra 5 INOs of `wsh/0248`) as NetBSD and OpenBSD drive it is the
+  suspect; Solaris and Linux run their consoles on it. Not investigated further.
+- **NVRAM.** With the M48T59 in a file (`-drive file=nvram.raw,format=raw,if=none,id=nv -global
+  sysbus-m48t59.drive=nv`, 8192 bytes of zeros at first): OpenBoot started with its defaults
+  (`auto-boot? true`, `Can't open boot device` without disks), `setenv auto-boot? false` and
+  `setenv boot-device cdrom disk1` survived a restart of QEMU, and `-boot d` set `boot-device` to
+  `cdrom` over the stored value. qemu-server's `nvram0` would need: the sparc64 profile to accept it
+  with OpenBoot (the M48T59 is 8 KiB; the volume is allocated at 4 MiB as on sparc32, QEMU uses the
+  first 8 KiB), `-global sysbus-m48t59.drive=` in place of `sysbus-m48t08`, the qdev path for
+  snapshots and backups (`/machine/...` of the sun4u M48T59), and a rule for `boot-device`: today
+  qemu-server sets it at every start from the boot order, which would overwrite a `setenv
+  boot-device`; with a volume it could leave it alone unless the boot order changed. Proposed, not
+  built.
+
+Not tested: anything through PVE (no node with this build; the e2e tests in `sparc64-profile.spec.ts`
+were type-checked and linted only, and the pve-manager change was checked with biome and by
+evaluating `getSparcMemory`); a CD-ROM on another drive than `ide2` booting by its device path;
+OpenBoot with more than one NIC, and with NICs of other models; Linux's network on the board's
+sunhme; snapshots, backup and migration of an OpenBoot VM; Solaris installs under OpenBoot.
+
 ## sparc64: niagara (sun4v)
 
 Whether Solaris 10 1/13 (u11) comes up on `-M niagara` (QEMU's sun4v machine: one UltraSPARC T1
@@ -7376,7 +7489,7 @@ and builds the command from it; pve-manager mirrors it in `PVE.qemu.Architecture
 | SS-20 | `openbios-sparc32` | none | 2048 MB | 1-4 |
 | SS-20 | `ss20_v2.25_rom` | `TI-SuperSparc-50` | 512 MB | 1 |
 | LX | `lx.bin` (only; not in any package, see "SPARCstation LX with its own PROM") | none | 128 MB | 1 |
-| SS-600MP | `openbios-sparc32`, `ss600mp.bin` (not in any package; 256 MB or more) | none (the machine's SuperSPARC) | 1024 MB | 1 |
+| SS-600MP | `openbios-sparc32`, `ss600mp.bin` (in pve-qemu-kvm when `submodules/sparc` was fetched; 256 MB or more) | none (the machine's SuperSPARC) | 1024 MB | 1 |
 
 - Display: `cg3` (default), `tcx`, `none`, `serial0`/`serial1` (ttya/ttyb). No resolution option
   (`-g`): qemu-server passes none, so cg3 runs at QEMU's 1024x768. The LX takes `serial0` (its
@@ -7406,7 +7519,8 @@ and builds the command from it; pve-manager mirrors it in `PVE.qemu.Architecture
   `pve-qemu-kvm` 11.1.3-2+wsh10 or later (patch 0019; Solaris hangs without it); details, cost and
   why the Sun PROM stays at one under "SMP".
 - sparc64 has one profile, `$SPARC64_PROFILE` in `PVE::QemuServer::Machine` (mirrored in
-  `PVE.qemu.Architecture.sparc64Profile`): `sun4u`, `openbios-sparc64`, one CPU, up to 8192 MB, disks
+  `PVE.qemu.Architecture.sparc64Profile`): `sun4u`, `openbios-sparc64` (or Sun's OpenBoot,
+  `ultra5-obp-3.31.bin`, with 256, 512, 768 or 1024 MB: "Sun's OpenBoot 3.31 on sun4u"), one CPU, up to 8192 MB, disks
   and CD-ROMs on the built-in IDE, `-boot order=c|d` instead of `bootindex`, no balloon, at most four
   NICs (`sunhme`, `virtio`, `e1000`, `rtl8139`, `ne2k_pci`), displays `std`, `ati` (which adds
   `sun-keyboard=on` to the machine), `serial0`, `none`. Details
@@ -7639,6 +7753,9 @@ Tested in the e2e container (`e2e/tests/sparc-profiles.spec.ts`), without a gues
 
 ## Known gaps
 
+- **Sun's OpenBoot on sun4u:** NetBSD and OpenBSD on ttya, FreeBSD's loader and a BREAK on ttya
+  don't work yet; no `nvram0`; NICs after the first have no driver in Solaris ("Sun's OpenBoot 3.31
+  on sun4u").
 - **Sound:** SS-5 only, playback only, and not in the web console ("Audio").
 - **CD as a disk in the web UI:** `cd_as_disk=1` (see "Supported profiles") has no field in the CD/DVD
   editor; the editor keeps it when the medium is changed or ejected.

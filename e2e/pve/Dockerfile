@@ -45,8 +45,9 @@ RUN apt-get update \
 COPY e2e/pve/debs/ /tmp/debs/
 
 # The PVE stack without the kernel or proxmox-ve meta package. With PACKAGES=local or mixed, apt installs
-# the local .debs in the same transaction so their dependencies resolve from the repos; a .deb named by
-# its path is installed as it is, whatever the pin above prefers.
+# the local .debs in the same transaction so their dependencies resolve from the repos. apt still picks
+# the pinned repo version when it is higher (a local build is 9.2.24, the repo's 9.2.24+wsh9), so dpkg
+# then installs the local .debs over it: the image must run the code under test.
 RUN apt-get update \
     && LOCAL_DEBS="" OPTIONAL="" \
     && if [ "$PACKAGES" = local ] || [ "$PACKAGES" = mixed ]; then LOCAL_DEBS="$(ls /tmp/debs/*.deb)"; fi \
@@ -55,6 +56,7 @@ RUN apt-get update \
         systemd systemd-sysv dbus iproute2 curl procps \
         pve-cluster pve-manager qemu-server pve-qemu-kvm libpve-storage-perl proxmox-widget-toolkit \
         $LOCAL_DEBS $OPTIONAL \
+    && if [ -n "$LOCAL_DEBS" ]; then dpkg -i $LOCAL_DEBS; fi \
     && rm -rf /var/lib/apt/lists/* /tmp/debs
 
 # Everything a container node doesn't need. Masking a unit that doesn't exist is harmless.

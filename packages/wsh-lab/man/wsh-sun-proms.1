@@ -34,7 +34,10 @@ and
 copies Sun boot PROM images from a source you provide into the directory QEMU loads firmware from,
 .I /usr/share/kvm
 by default, under the names the sparc32 profiles of qemu-server and the PVE UI use
-.RB ( "bios: ss5.bin" ", " ss20_v2.25_rom ", " lx.bin ).
+.RB ( "bios: ss5.bin" ", " ss20_v2.25_rom ", " lx.bin ", " ss600mp.bin ,
+and
+.B ultra5-obp-3.31.bin
+on sparc64).
 Every file is checked against a manifest of known images (name, size, SHA-256 and the machine that
 runs it,
 .IR /usr/share/wsh-lab/sun-proms/manifest.json ).
