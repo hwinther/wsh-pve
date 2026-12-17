@@ -163,6 +163,27 @@ export async function qemuServerHasSparc64Ati(): Promise<boolean> {
 }
 
 /**
+ * Whether the installed qemu-server offers Sun's OpenBoot 3.31 on sparc64 (bios: ultra5-obp-3.31.bin).
+ * TODO: remove with the skips once a qemu-server with it is published.
+ */
+export async function qemuServerHasSparc64OpenBoot(): Promise<boolean> {
+  return installedHas('/usr/share/perl5/PVE/QemuServer/Machine.pm', "'ultra5-obp-3.31.bin' => {")
+}
+
+/**
+ * Whether the installed pve-manager offers Sun's OpenBoot 3.31 as a sparc64 firmware.
+ * TODO: remove with the skips once a pve-manager with it is published.
+ */
+export async function pveManagerHasSparc64OpenBoot(): Promise<boolean> {
+  return installedHas('/usr/share/pve-manager/js/pvemanagerlib.js', "'ultra5-obp-3.31.bin': 'Ultra 5/10 OpenBoot 3.31'")
+}
+
+/** Whether the installed pve-qemu-kvm has Sun's OpenBoot 3.31 image (from submodules/sparc). */
+export async function qemuHasOpenBootImage(): Promise<boolean> {
+  return (await pveExec(['test', '-s', '/usr/share/kvm/ultra5-obp-3.31.bin'])).code === 0
+}
+
+/**
  * Whether the installed pve-manager offers the ATI Rage Pro in the sparc64 display lists.
  * TODO: remove with the branches once a pve-manager with it is published.
  */

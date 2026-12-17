@@ -881,10 +881,10 @@ index a6630418..f65137ca 100644
 +    },
  });
 diff --git a/www/manager6/form/QemuBiosSelector.js b/www/manager6/form/QemuBiosSelector.js
-index 40abb589..3d137851 100644
+index 40abb589..a07e9843 100644
 --- a/www/manager6/form/QemuBiosSelector.js
 +++ b/www/manager6/form/QemuBiosSelector.js
-@@ -2,10 +2,18 @@ Ext.define('PVE.form.QemuBiosSelector', {
+@@ -2,10 +2,19 @@ Ext.define('PVE.form.QemuBiosSelector', {
      extend: 'PVE.form.FilteredKVComboBox',
      alias: ['widget.pveQemuBiosSelector'],
  
@@ -901,6 +901,7 @@ index 40abb589..3d137851 100644
 +            'ss20_v2.25_rom',
 +            'lx.bin',
 +            'ss600mp.bin',
++            'ultra5-obp-3.31.bin',
 +        ].map((bios) => [bios, PVE.Utils.render_qemu_bios(bios)]),
      ],
  
@@ -1550,7 +1551,7 @@ index 00000000..d1e092f2
 +    },
 +});
 diff --git a/www/manager6/qemu/Architecture.js b/www/manager6/qemu/Architecture.js
-index b8412b6f..44c40c19 100644
+index b8412b6f..5430ea07 100644
 --- a/www/manager6/qemu/Architecture.js
 +++ b/www/manager6/qemu/Architecture.js
 @@ -10,6 +10,8 @@ Ext.define('PVE.qemu.Architecture', {
@@ -1577,7 +1578,7 @@ index b8412b6f..44c40c19 100644
      },
  
      defaultProcessorModel: {
-@@ -32,11 +42,156 @@ Ext.define('PVE.qemu.Architecture', {
+@@ -32,11 +42,169 @@ Ext.define('PVE.qemu.Architecture', {
      defaultMachines: {
          x86_64: 'pc',
          aarch64: 'virt',
@@ -1659,12 +1660,19 @@ index b8412b6f..44c40c19 100644
 +
 +    // The sparc64 profile: the one layout that was tested to boot, mirrored from $SPARC64_PROFILE in
 +    // qemu-server (PVE::QemuServer::Machine), which validates it. sun4u with OpenBIOS, one CPU (the
-+    // machine's default model), up to 3 GiB, disks and CD-ROMs on the built-in IDE, at most four NICs.
-+    sparc64Profile: { defaultMemory: 512, maxMemory: 8192, maxNics: 4 },
++    // machine's default model), up to 8 GiB, disks and CD-ROMs on the built-in IDE, at most four NICs.
++    // firmwareMemory: the sizes a firmware other than OpenBIOS takes, the only ones it may have: Sun's
++    // OpenBoot 3.31 (the Ultra 5/10) probes four 256 MB sides at most.
++    sparc64Profile: {
++        defaultMemory: 512,
++        maxMemory: 8192,
++        maxNics: 4,
++        firmwareMemory: { 'ultra5-obp-3.31.bin': [256, 512, 768, 1024] },
++    },
 +
 +    // the memory a sparc VM is preset to in the wizard and capped at: { preset, max }, or undefined
 +    // for the other architectures; on sparc32 per machine and firmware ('__default__' or empty:
-+    // OpenBIOS)
++    // OpenBIOS). sizes: the only sizes the firmware takes, where it has a list (OpenBoot on sparc64)
 +    getSparcMemory: function (arch, machine, bios) {
 +        let me = PVE.qemu.Architecture;
 +        if (arch === 'sparc') {
@@ -1676,6 +1684,11 @@ index b8412b6f..44c40c19 100644
 +            return max ? { preset: Math.min(profile.defaultMemory ?? max, max), max } : undefined;
 +        } else if (arch === 'sparc64') {
 +            let p = me.sparc64Profile;
++            let sizes = p.firmwareMemory[bios];
++            if (sizes) {
++                let preset = sizes.includes(p.defaultMemory) ? p.defaultMemory : sizes[0];
++                return { preset, max: sizes[sizes.length - 1], sizes };
++            }
 +            return { preset: p.defaultMemory, max: p.maxMemory };
 +        }
 +        return undefined;
@@ -1719,6 +1732,7 @@ index b8412b6f..44c40c19 100644
 +        'ss20_v2.25_rom': 'SPARCstation 20 PROM',
 +        'lx.bin': 'SPARCstation LX PROM',
 +        'ss600mp.bin': 'SPARCserver 600MP PROM',
++        'ultra5-obp-3.31.bin': 'Ultra 5/10 OpenBoot 3.31',
 +    },
 +
 +    defaultFirmware: {
@@ -1734,7 +1748,7 @@ index b8412b6f..44c40c19 100644
      },
  
      allowedScsiHw: {
-@@ -50,21 +205,53 @@ Ext.define('PVE.qemu.Architecture', {
+@@ -50,21 +218,53 @@ Ext.define('PVE.qemu.Architecture', {
              'pvscsi',
          ],
          aarch64: ['virtio-scsi-pci', 'virtio-scsi-single'],
@@ -1763,7 +1777,7 @@ index b8412b6f..44c40c19 100644
          aarch64: ['ovmf'],
 +        // default is OpenBIOS
 +        sparc: ['__default__', 'ss5.bin', 'ss20_v2.25_rom', 'lx.bin', 'ss600mp.bin'],
-+        sparc64: ['__default__', 'openbios-sparc64'],
++        sparc64: ['__default__', 'openbios-sparc64', 'ultra5-obp-3.31.bin'],
 +    },
 +
 +    // displays per architecture (PVE.Utils.kvm_vga_drivers), and per machine for sparc32
@@ -1789,7 +1803,7 @@ index b8412b6f..44c40c19 100644
      },
  
      allowedTPMVersions: {
-@@ -79,6 +266,10 @@ Ext.define('PVE.qemu.Architecture', {
+@@ -79,6 +279,10 @@ Ext.define('PVE.qemu.Architecture', {
                  return gettext('x86 (64-bit)');
              case 'aarch64':
                  return gettext('ARM (64-bit)');
@@ -1800,7 +1814,7 @@ index b8412b6f..44c40c19 100644
              default:
                  return Proxmox.Utils.unknownText;
          }
-@@ -109,3 +300,15 @@ Ext.define('PVE.qemu.Architecture', {
+@@ -109,3 +313,15 @@ Ext.define('PVE.qemu.Architecture', {
          return (architecture ?? hostArch) === hostArch;
      },
  });
@@ -2694,10 +2708,10 @@ index cd759703..744aed39 100644
  });
  
 diff --git a/www/manager6/qemu/MemoryEdit.js b/www/manager6/qemu/MemoryEdit.js
-index 0f6bd656..2f582994 100644
+index 0f6bd656..c5d16058 100644
 --- a/www/manager6/qemu/MemoryEdit.js
 +++ b/www/manager6/qemu/MemoryEdit.js
-@@ -16,6 +16,37 @@ Ext.define('PVE.qemu.MemoryInputPanel', {
+@@ -16,6 +16,38 @@ Ext.define('PVE.qemu.MemoryInputPanel', {
              },
          },
  
@@ -2724,18 +2738,19 @@ index 0f6bd656..2f582994 100644
 +
 +        applySparcLimit: function () {
 +            let me = this;
-+            let max = me.sparcMemory()?.max;
-+            me.getView().setMaxMemory(max);
++            let sparc = me.sparcMemory();
++            me.getView().setMaxMemory(sparc?.max, sparc?.sizes);
 +            let memory = me.getView().down('pveMemoryField[name=memory]');
-+            if (max && memory.getValue() > max) {
-+                memory.setValue(me.sparcMemory().preset);
++            let value = memory.getValue();
++            if (sparc && (value > sparc.max || (sparc.sizes && !sparc.sizes.includes(value)))) {
++                memory.setValue(sparc.preset);
 +            }
 +        },
 +
          setMemory: function () {
              let me = this;
              let view = me.getView(),
-@@ -23,15 +54,25 @@ Ext.define('PVE.qemu.MemoryInputPanel', {
+@@ -23,15 +55,38 @@ Ext.define('PVE.qemu.MemoryInputPanel', {
              if (view.insideWizard) {
                  let memory = view.down('pveMemoryField[name=memory]');
                  // NOTE: we only set memory but that then sets balloon in its change handler
@@ -2752,17 +2767,30 @@ index 0f6bd656..2f582994 100644
          },
      },
  
-+    // caps the memory field, e.g. at a sparc machine's most memory; undefined lifts the cap
-+    setMaxMemory: function (max) {
++    // caps the memory field, e.g. at a sparc machine's most memory; undefined lifts the cap. sizes:
++    // the only sizes allowed (OpenBoot on sparc64: 256 MB steps), or undefined for any
++    setMaxMemory: function (max, sizes) {
 +        let memory = this.down('pveMemoryField[name=memory]');
-+        memory?.setMaxValue(max ?? PVE.form.MemoryField.prototype.maxValue);
-+        memory?.validate();
++        if (!memory) {
++            return;
++        }
++        // the field's own limits (a hotplug field starts at 1024), restored when sizes is lifted
++        memory.ownLimits ??= { minValue: memory.minValue, step: memory.step };
++        memory.setMaxValue(max ?? PVE.form.MemoryField.prototype.maxValue);
++        memory.setMinValue(sizes ? sizes[0] : memory.ownLimits.minValue);
++        memory.step = sizes ? sizes[1] - sizes[0] : memory.ownLimits.step;
++        memory.validator = sizes
++            ? (value) =>
++                  sizes.includes(Number(value)) ||
++                  Ext.String.format(gettext('This firmware takes {0} MB'), sizes.join(', '))
++            : null;
++        memory.validate();
 +    },
 +
      onGetValues: function (values) {
          let res = {};
  
-@@ -219,6 +260,14 @@ Ext.define('PVE.qemu.MemoryEdit', {
+@@ -219,6 +274,14 @@ Ext.define('PVE.qemu.MemoryEdit', {
                  };
  
                  ipanel.setValues(values);
@@ -2772,7 +2800,7 @@ index 0f6bd656..2f582994 100644
 +                let machine = PVE.Parser.parsePropertyString(data.machine, 'type').type;
 +                let sparc = PVE.qemu.Architecture.getSparcMemory(arch, machine, data.bios);
 +                if (sparc) {
-+                    ipanel.setMaxMemory(sparc.max);
++                    ipanel.setMaxMemory(sparc.max, sparc.sizes);
 +                }
              },
          });
