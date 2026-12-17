@@ -216,6 +216,11 @@ maintains the patches.
 | `0261-hw-display-tcx-find-tcx-8-bit-without-memmem` | tcx: no `memmem()` (Windows builds) | [LEMU `8e323824`](https://github.com/tenox7/lemu/commit/8e323824fe27a7271a9573da5e176a496782d63a) | not in QEMU (LEMU origin, not proposed) |
 | `0262-target-sparc-read-the-MXCC-stream-source-and-destina` | Since 0256 a read of the MXCC stream source register (ASI 2 `0x01c00100`) returned the destination's address and the other way round. Each reads its own register. `sun4m-viking-diag-test`'s stream cases expect RDY on the SS-10/SS-20 too and copy a second block, so the two registers differ; they fail without this patch | ours, on 0256 | not in QEMU (0256 is not) |
 | `0263-tests-qtest-test-the-sunhme-s-interrupt-with-the-Ult` | `sun4u-sunhme-reset-test/ultra5-irqs`: a PROM file with OpenBoot's magic turns on 0248's `ultra5-irqs` (the CPU never runs it under qtest), the NIC in slot 1 of pciB raises INO 0x10, and 0198's per-INO state holds: the NIC's request waits while the IDE request is outstanding and untaken, goes once it is taken | ours | not in QEMU |
+| `0264-hw-char-sab82532-hold-masked-interrupts-and-a-BREAK-` | The SAB 82532 (0249) holds a masked interrupt: without VIS in IPC a read of ISR0/ISR1 shows and clears only the unmasked bits (GIS the same), and a held bit interrupts when its mask is cleared. NetBSD's and OpenBSD's `sab` start output by unmasking XPR, which the previous frame left held; the model had read it away, so their console on ttya stalled. A BREAK on the chardev gives BRK and BRKT (Stop-A, ddb) | ours, on 0249 | not in QEMU |
+| `0265-tests-qtest-test-the-SAB-82532-s-held-interrupts-and` | `sun4u-sab82532-test`: under the Ultra 5 layout (PROM file with OpenBoot's magic), NetBSD's transmit sequence (a held XPR interrupts when unmasked), VIS, and a telnet BRK on ttya giving BRKT with BRK held | ours | not in QEMU |
+| `0266-hw-sparc64-sun4u-the-ultra-5-ebus-bar0-at-0xf0000000` | Under OpenBoot the ebus' BAR0 holds 0xf0000000 from reset (set in its reset's exit phase, after the PCI bus has cleared the BARs), as the PCIO of a real Ultra 5/10, where the CPU fetches its first instructions from the flash there. OpenBoot never writes or sizes BAR0 and puts 0xf0000000 in the ebus' `ranges`; FreeBSD's ebus driver compares the two (`ebus0: mismatch in start of range 0 (0x0/0xf0000000)`), didn't attach, and FreeBSD 12.4 had no `se` console after the kernel's messages, no eeprom and no clock. OpenBIOS unchanged | ours | not in QEMU (0254 is not) |
+| `0267-hw-sparc64-sun4u-the-ultra-5-s-on-board-hme-always-th` | Under OpenBoot the board always has its hme at bus A 01.1 (the PCIO's second function): without a `-net nic` of model sunhme it gets one with no netdev, on the IDPROM's address; the IDPROM's address still comes from the first NIC given (the spare is skipped). OpenBoot's `net` alias names `network@1,1` whether it exists or not, and FreeBSD 12.4's loader passes the -1 of `finddevice` to `getprop`, which OpenBoot executes (`jmp` to 0xffffffff, tt 0x34 at 0xf0008394): `Memory Address not Aligned` | ours | not in QEMU (0254 is not) |
+| `0268-tests-qtest-test-the-ultra-5-s-ebus-bar0-and-on-board` | qtest `sun4u-ultra5-test` (PROM file with OpenBoot's magic): BAR0 at 0xf0000000 at reset and after `system_reset`, the flash in it; 0 with OpenBIOS; 01:01.1 a sunhme with no NIC or a pciB sunhme only, nothing with OpenBIOS; the IDPROM's address with no NIC, a pciB sunhme, and `-net nic`. `ebus-bar0` and `board-hme` fail without 0266 and 0267 | ours | not in QEMU |
 
 The ESCC, cg3, SunOS idle, `%fsr` (0026) and CS4231 sound (0028-0029) patches are by Antoni Sawicki, from [LEMU](https://github.com/tenox7/lemu), a QEMU
 fork for vintage machines (GPLv2, like QEMU). LEMU states that its code won't be sent to QEMU, so we
@@ -7133,16 +7138,16 @@ and `openboot-known`; seconds from QEMU's start):
 | Solaris 10 (`solaris10` guest) | 209.9, 103.2 | 184.9, 74.8 |
 | Debian 7.11 | 165.0, 11.6 | 97.9, 13.1 |
 | Debian 13 | emergency mode (`/boot`) | the same: the stored disk, not the firmware |
-| NetBSD 11.1 | no login: ttya stalls after rc's first line | 46.4, 8.2 |
-| OpenBSD 8.0 | no login: ttya stalls after `starting file system checks` | 121.0, 14.9 |
-| FreeBSD 12.4 | loader: `Memory Address not Aligned`, back at `ok` | 46.0, 13.4 |
+| NetBSD 11.1 | 53.6 to login (with `wsh/0264`; before: ttya stalls after rc's first line) | 46.4, 8.2 |
+| OpenBSD 8.0 | 137.8 to login without a NIC (with `wsh/0264`; with the board's sunhme it stopped at hme0 until `wsh/0266`, see below; before: ttya stalls after `starting file system checks`) | 121.0, 14.9 |
+| FreeBSD 12.4 | 78.5, 13.5 (with `wsh/0266`-`0267`; before: loader `Memory Address not Aligned` without the board's NIC, no console at init with it) | 46.0, 13.4 |
 | Solaris 7 CD (`-boot d`) to `Select a Language` | 88.6 | 66.8 |
 | Debian 12 netinst CD to its installer | 81.7 | |
 | NetBSD 11.1 CD on the Rage Pro (`-vga ati`, OCR) to sysinst's language menu | 53.9 | |
-| NetBSD 11.1 and OpenBSD 8.0 CDs on ttya | stall mid-line (`Please select one, typical`; after `status ^T`) | |
+| NetBSD 11.1 and OpenBSD 8.0 CDs on ttya | sysinst's language menu 52.2 (after `vt100`), OpenBSD's `(I)nstall` prompt 46.6 (with `wsh/0264`; before: stall mid-line) | |
 | `ok` on ttya (`auto-boot?=false`), `banner`, `probe-ide`, `show-devs` (pager answered with `c`), `devalias`, `printenv boot-device`, then `boot disk` | `ok` 13.8, login 24.1 after `boot disk` | |
 | `ok` on the Rage Pro with the Sun keyboard, Stop-A at Solaris 9's login, `go` | `ok` 9.9, Stop-A to `Type 'go' to resume` 3.1, the guest answers after `go` | |
-| A BREAK on ttya at Solaris 9's login (`STOPA=break`) | no answer | |
+| A BREAK on ttya at Solaris 9's login (`STOPA=break`) | `Type 'go' to resume` and `ok`, `go` back to the login (with `wsh/0264`; before: no answer) | |
 | `-m 640`, `-m 2048` | QEMU exits: `Sun's OpenBoot on the Ultra 5/10 takes 256, 512, 768 or 1024 MB of memory (-m)` | |
 | `-vga std` (screendump) | banner `Keyboard Present` and `ok` on the Rage Pro, 1152x900 | |
 
@@ -7155,11 +7160,10 @@ and `openboot-known`; seconds from QEMU's start):
   nic,model=sunhme,...` (the board's NIC): Solaris 9 `hme1`, `10.0.2.2 is alive`; NetBSD `hme0 at pci1
   dev 1 function 1`, the VM's MAC, `ivec 3021` (INO `0x21`, the Ultra 5's on-board hme). NetBSD's
   DHCP and fetch over it were not reached (the ttya stall above).
-- **The BSDs on ttya.** NetBSD's kernel messages come out (polled), and so does the first line rc
-  writes, then nothing; Ctrl-T (SIGINFO) gets no answer, `info registers` shows the CPU in the kernel
-  at PIL 0. The same CD on the Rage Pro reaches sysinst. So the `se` port's interrupt-driven output
-  (SAB 82532, `wsh/0249`, the Ultra 5 INOs of `wsh/0248`) as NetBSD and OpenBSD drive it is the
-  suspect; Solaris and Linux run their consoles on it. Not investigated further.
+- **The BSDs on ttya** (fixed by `wsh/0264`, see "The BSDs on ttya and a BREAK under OpenBoot" below).
+  NetBSD's kernel messages came out (polled), and so did the first line rc wrote, then nothing;
+  Ctrl-T (SIGINFO) got no answer, `info registers` showed the CPU in the kernel at PIL 0. The same CD
+  on the Rage Pro reached sysinst.
 - **NVRAM.** With the M48T59 in a file (`-drive file=nvram.raw,format=raw,if=none,id=nv -global
   sysbus-m48t59.drive=nv`, 8192 bytes of zeros at first): OpenBoot started with its defaults
   (`auto-boot? true`, `Can't open boot device` without disks), `setenv auto-boot? false` and
@@ -7177,6 +7181,163 @@ were type-checked and linted only, and the pve-manager change was checked with b
 evaluating `getSparcMemory`); a CD-ROM on another drive than `ide2` booting by its device path;
 OpenBoot with more than one NIC, and with NICs of other models; Linux's network on the board's
 sunhme; snapshots, backup and migration of an OpenBoot VM; Solaris installs under OpenBoot.
+
+### The BSDs on ttya and a BREAK under OpenBoot (`wsh/0264`-`0265`, 2026-12-17)
+
+**Cause.** The SAB 82532 holds an interrupt whose bit is masked in IMR0/IMR1. Unless VIS is set in
+IPC, a read of ISR0/ISR1 shows only the unmasked bits and clears only those, and a held bit
+interrupts when its mask bit is cleared. The model (`wsh/0249`, from LEMU) showed and cleared the
+masked bits too. NetBSD's and OpenBSD's `sab` driver (`sabtty_start()`) start output by clearing the
+mask of XPR, and rely on the XPR that the end of the previous frame left held. A trace of NetBSD 11.1
+booting its disk under OpenBoot (`-trace 'sab82532_*' -trace 'sabre_*'`), the last frame of rc's
+date line:
+
+```
+sab82532_command channel A command 0x08        XF: the model sets XPR and ALLS
+sab82532_write channel A reg 0x3b <- 0x9f      IMR1: XPR masked, ALLS open
+sabre_set_request request irq 43               INO 0x2b, for ALLS
+sab82532_read channel A reg 0x38 -> 0x08       GIS
+sab82532_read channel A reg 0x3a -> 0x00       ISR0
+sab82532_read channel A reg 0x3b -> 0x21       ISR1: ALLS and the masked XPR, both cleared
+sab82532_write channel A reg 0x3b <- 0xbf      IMR1: ALLS masked (output done)
+sabre_clear_request clear request irq 43
+sab82532_write channel A reg 0x3b <- 0x9e      sabtty_start(): XPR and ALLS open, nothing held
+```
+
+and no interrupt from INO 0x2b after it: the tty stays busy, so nothing more is written, and Ctrl-T's
+answer waits behind it. Under OpenBIOS the console is a 16550 (`su`), so the BSDs never met the SAB
+there. Solaris and Linux were not affected (Linux keeps XPR in software; Solaris's `se` doesn't wait
+for a held XPR). NetBSD's polled console (`sabtty_cnpollc()`) and OpenBoot set VIS, and with VIS the
+masked bits are shown and cleared as before. The model also had no BREAK: it set no chardev event
+handler, so QMP `chardev-send-break` (and Ctrl-A b on a mux) went nowhere.
+
+**Fix.** `wsh/0264`: the read of ISR0/ISR1 and GIS honour IMR and VIS, and `CHR_EVENT_BREAK` sets BRK
+and BRKT in ISR1 (NetBSD takes BRKT as its console magic, Solaris's `se` as Stop-A, OpenBSD calls ddb
+with `ddb.console=1` and the PROM without DDB). No new state (the held bits are the ones in
+`isr0`/`isr1`). `wsh/0265`: `sun4u-sab82532-test` (held XPR in NetBSD's transmit sequence, VIS, a
+telnet BRK on ttya). Without `wsh/0264` `held-xpr` fails (ISR1 reads 0x21, XPR and ALLS, under a
+mask of 0xff) and so does `break` (no interrupt); `vis` passes.
+
+**Results** (lab, 2026-12-17: `qemu-system-sparc64` built from the series with quilt, run directly with
+the stored disks and CDs, 1024 MB, ttya with `-vga none`, `-bios ultra5-obp-3.31.bin`, no NIC; seconds
+from QEMU's start):
+
+| Case | Before `wsh/0264` | With it |
+| --- | --- | --- |
+| NetBSD 11.1 disk | stall after rc's date line | login 53.6; root login, `uname -a`, Ctrl-T in `sleep 10` (`load: ... cmd: sleep ... [nanoslp]`), `halt -p` |
+| OpenBSD 8.0 disk | stall after `starting file system checks` | login 137.8; root login, `uname -a`, `halt -p` |
+| NetBSD 11.1 CD | stall at `Please select one, typical` | `Terminal type` 52.2, `vt100`, sysinst's language menu |
+| OpenBSD 8.0 CD | stall after `status ^T` | `(I)nstall` prompt 46.6, shell, Ctrl-T answered |
+| BREAK, NetBSD disk at the shell | no answer | `Stopped in pid ... db{0}>`, `c` back to the shell |
+| BREAK, OpenBSD CD (installer kernel, no DDB) | no answer | OpenBoot's `Type 'go' to resume` and `ok`, `go` back to the shell |
+| BREAK, Solaris 9 and 10 at the login (OpenBoot) | no answer | `Type 'go' to resume`, `go`, login and `uname -a` |
+| Solaris 9, 10 disk to login (OpenBoot) | 41.4, 209.9 | 45.2, 228.0 |
+| NetBSD 11.1 disk under OpenBIOS (16550) | 46.4 | login 60.5, Ctrl-T, BREAK into ddb (unchanged path) |
+
+The times are single runs with seven VMs running side by side, not comparable with the table above.
+
+- **Typing into ddb.** NetBSD's polled `sabtty_cngetc()` takes one character and then frees the
+  whole receive FIFO (RMC). The model takes a chardev write of several bytes at once, so a line sent
+  in one write (`c` and Enter together) loses all but its first character in ddb; typed one key at a
+  time it works. A real port gets one character per character time. Not changed; the lab types
+  slowly there.
+- **OpenBSD with the board's sunhme** (`-net nic,model=sunhme`, as qemu-server passes it under OpenBoot)
+  stops at `hme0 at pci1 dev 1 function 1 "Sun HME" rev 0x00` with `data error type 32` over and over,
+  before and after `wsh/0264` (the disk and the CD, two runs each). OpenBSD's `hme_pci_enaddr()` reads
+  the NIC's address from the VPD in the ebus's boot PROM, through BAR0 of the ebus (function 0 of the
+  same device). OpenBoot never writes that BAR (only BAR1, `0xf1000000`, at its start), so it reads 0,
+  and the read at PCI memory 0 is a bus error (`-d guest_errors`: `data read access error at physical
+  000001ff00000000, 1 bytes`). NetBSD and Solaris take the address from the device tree. Not fixed here:
+  the ebus's BAR0 would have to hold the flash where a real Ultra 5's OpenBoot leaves it (check the
+  device tree's `ranges` of the ebus for the address). Fixed by `wsh/0266` (the ebus' BAR0 at
+  0xf0000000, for FreeBSD; see "FreeBSD 12.4 under OpenBoot" below): OpenBSD then reads the address
+  (`hme0 ... address 52:54:00:12:34:56`), reaches the login prompt and pings the gateway over hme0
+  (`openbsd80-obp-hme` in `openboot-features`; see "The BSD fixes together" below).
+- **OpenBSD's ddb from a BREAK** needs `ddb.console=1`, which the stored disk can't set at its
+  securelevel (`Operation not permitted`), so it was tried with the CD's kernel only, which calls
+  the PROM.
+
+### FreeBSD 12.4 under OpenBoot (`wsh/0266`-`0268`, 2026-12-17)
+
+Two gaps in the Ultra 5/10 board of `wsh/0254` (LEMU's), both things the real board has from
+power-on and OpenBoot relies on without setting them up:
+
+- **The loader's `Memory Address not Aligned` (`wsh/0267`).** It comes only without the board's hme
+  (bus A 01.1): no NIC, NICs on pciB only (`-device sunhme,bus=pciB`, as qemu-server passed them
+  before this pull request put the first sunhme on the board), or virtio/e1000/rtl8139 NICs. With
+  the board's `-net nic` the loader runs, which is why the stored disk now gets past it in the lab.
+  OpenBoot's `net` alias names `/pci@1f,0/pci@1,1/network@1,1` either way. The loader (`Consoles:
+  Open Firmware console`, then the fault) calls `finddevice` on that path, gets -1 and passes it to
+  `getprop(-1, "device_type", ...)` without a check: the loader's static argument blocks still held
+  both calls at `ok` (`finddevice` returned `0xffffffffffffffff`; `getprop`, 4 arguments, phandle
+  `0xffffffff`, name `device_type`). OpenBoot's `getprop` executes the phandle as a Forth word:
+  `-d int` shows `Unaligned Memory Access (v=0034)` at pc `0xf0008394`, OpenBoot's `execute`
+  (`add %g0, %g4, %l0; ldx [%g7], %g4; jmp %l0`) with `%l0 = 0xffffffff`. Real hardware traps the
+  same way; it just always has that hme, the PCIO's second function. Under OpenBoot the board now
+  always gets one: without a `-net nic` of model sunhme it has no netdev (an unplugged cable), and
+  the IDPROM's MAC address still comes from the first NIC given (the spare is skipped), so a VM
+  with a NIC on pciB keeps its address.
+- **No console after the kernel's messages (`wsh/0266`).** With the loader past, FreeBSD's kernel
+  printed `ebus0: mismatch in start of range 0 (0x0/0xf0000000)` and `device_attach: ebus0 attach
+  returned 6`, and the console went quiet at init (`lo0`/`hme0` link messages from rc still came,
+  through the kernel). The PCIO answers in BAR0 at PCI memory 0xf0000000 from reset (the CPU's first
+  instructions come from the flash there); OpenBoot never writes or sizes it (a `pci_cfg_write`
+  trace has the ebus' 0x14 and 0x04, no 0x10) and puts 0xf0000000 in the ebus' `ranges`. QEMU's
+  BAR0 read 0. The ebus' reset now sets it (exit phase, after the PCI bus clears the BARs). FreeBSD
+  then attaches `scc0`/`uart0` (console, the SAB 82532), `eeprom0` (mk48t59, the clock), `uart2`/`3`,
+  `auxio0`, `pcm0`, and reaches the login prompt on ttya.
+
+`wsh/0268` (qtest `sun4u-ultra5-test`): BAR0 at 0xf0000000 at reset and after `system_reset` with
+the flash in it, 0 with OpenBIOS; 01:01.1 a sunhme with no NIC and with a pciB sunhme only, nothing
+with OpenBIOS; the IDPROM's address. `ebus-bar0` and `board-hme` fail on a build without 0266 and
+0267 (checked against a `make deb` build of the branch before them).
+
+Results (lab, the stored disks as above, 1024 MB, QEMU built from this branch's patched tree; a
+`make deb` build of the branch without the two patches for "before"):
+
+| Case | Before | After |
+| --- | --- | --- |
+| FreeBSD 12.4, board NIC (`freebsd124-obp`) | loader and kernel run, console quiet at init, no login | login 78.5 s, power-off 13.5 s (128.4 / 13.1 with three other guests running) |
+| FreeBSD 12.4, no NIC (`freebsd124-obp-nonic`, `ifconfig -l` has `hme0`) | `Memory Address not Aligned`, `ok` | login 77.2 s, power-off 13.3 s |
+| FreeBSD 12.4, virtio NIC on pciB; sunhme on pciB (`mac=52:54:00:aa:bb:cc`) | `Memory Address not Aligned`, `ok` (both) | login prompt; the banner shows `52:54:0:aa:bb:cc` with the pciB sunhme, as before |
+| Solaris 9 (`sol9-obp`) | 41.4, 29.2 (table above) | 63.6, 35.2 (four guests at once) |
+| Solaris 10 (`sol10-obp`) | 209.9, 103.2 | 245.8, 103.1 (four guests at once) |
+| FreeBSD 12.4 under OpenBIOS | 46.0, 13.4 | login and commands as before; power-off didn't end QEMU, with the build without the patches too: the lab image used had QEMU's prebuilt OpenBIOS, not the package's (see below) |
+| qtest-sparc64 | | 24 pass, 2 skipped; `qmp-test` (`/sparc64/qmp/oob`) fails, the same on the build without the patches |
+
+Not verified: FreeBSD's `uart0` console with interrupt-driven input beyond the lab's login and
+commands; the spare hme with Solaris or the other BSDs (a VM without a sunhme under OpenBoot);
+FreeBSD under OpenBIOS with the package's own OpenBIOS (the image at hand had QEMU's prebuilt one,
+whose power-off FreeBSD's `shutdown -p` doesn't reach); anything through PVE; migration with the
+spare NIC.
+
+### The BSD fixes together (`wsh/0264`-`0268`, 2026-12-17)
+
+The two fixes above were made side by side and both numbered from 0264; they are one series now:
+`wsh/0264`-`0265` the SAB 82532, `wsh/0266`-`0268` the Ultra 5/10 board (renumbered from
+0264-0266; `0268` registers `sun4u-ultra5-test` on the line where `0265` added
+`sun4u-sab82532-test`). The ebus' BAR0 of `wsh/0266` also fixes OpenBSD with the board's sunhme:
+`hme_pci_enaddr()` now reads the VPD through it, and `hme0 at pci1 dev 1 function 1 ... address
+52:54:00:12:34:56` attaches where it took `data error type 32` before.
+
+Results (2026-12-17; `make deb` of the series, every patch applied with quilt at fuzz 0 and no offset,
+its `qemu-system-sparc` and `qemu-system-sparc64` over the published 11.1.3-4+wsh55 in the lab image,
+so the firmware, OpenBIOS included, is the package's; `openboot-disks`, `openboot-features` and
+`openboot-known` side by side, so three guests at once; seconds to login and to power-off):
+
+| Case | Result |
+| --- | --- |
+| qtest-sparc64 (quilt-patched tree, sparc64 only) | 25 pass (`sun4u-sab82532-test` 3, `sun4u-ultra5-test` 4 subtests), 2 skipped; `qmp-test` `/sparc64/qmp/oob` fails as before these patches |
+| `openboot-disks` | 12/12: Solaris 7 83.4/31.7 (OpenBIOS 52.8/28.4), 8 53.3/31.4 (75.3/30.7), 9 42.4/29.2 (34.2/28.6), 10 219.6/103.0 (184.9/75.2), Debian 7 131.8/12.3 (97.3/12.1), FreeBSD 12.4 81.2/16.3 (47.1/13.1) |
+| `openboot-features` | 15/15 as run (the list before `openbsd80-obp-hme` joined it): Solaris 9 at 256/512/768 MB and on the board's hme, FreeBSD without a NIC 76.5/13.7, the Solaris 7, Debian 12 and NetBSD (Rage Pro) CDs, `ok` on ttya and on the Rage Pro with Stop-A, NetBSD 62.4/8.4 and OpenBSD (no NIC) 138.2/11.9 on ttya, the NetBSD and OpenBSD CDs on ttya, a BREAK on ttya at Solaris 9's login (`stopa_s` 0.0) |
+| `openbsd80-obp-hme` (the board's sunhme) | in `openboot-known`, boot only: passed, 188.7/10.9; then with `NET=user`, `ifconfig hme0 inet 10.0.2.15 ...` and `ping -c 3 10.0.2.2`: 3 of 3 answered, 141.3/16.5; then as the `openboot-features` case through `matrix.py`: passed, 138.4/11.0 |
+| `openboot-known` | empty, `0/0 passed` |
+| FreeBSD 12.4 under OpenBIOS | the package's OpenBIOS this time: login and power-off (13.1), where the image of the run above had QEMU's prebuilt one; `ebus0` at `mem 0x20000000-0x20ffffff` as OpenBIOS assigns it |
+
+Not run again here: the BSDs' Ctrl-T, NetBSD's ddb from a BREAK, the OpenBSD CD's BREAK into
+OpenBoot, Solaris 7, 8 and 10 with a BREAK, and NetBSD under OpenBIOS (all in "The BSDs on ttya
+and a BREAK under OpenBoot", on the same `wsh/0264`); the FreeBSD cases with NICs on pciB; anything
+through PVE.
 
 ## sparc64: niagara (sun4v)
 
