@@ -80,7 +80,7 @@ period IRC network (server, services, eggdrop bots, mIRC set-ups).
 | 0 | By hand: a VM on an isolated bridge running VintageHive, the proxy typed into one guest | a smoke test with `curl`. **Written** (guide, "Trial by hand on a node"), not run on a node; the same image ran by hand under Docker against the real archive.org |
 | 1 | The service container as gateway for NIC guests: DHCP, DNS overrides, redirect of port 80 and the IM ports, uplink filter | a compose stack in CI: an HTTP/1.0 client gets the archived fixture (a fake Wayback server, no internet), an OSCAR login from a small script, and negative tests that the node and private ranges are unreachable directly and through the proxies. **Built**: `retronet/test.sh`, workflow `retronet.yml` |
 | 2 | Dial-up into the same network: modem emulator and `pppd` in the container, the relay on the node | the same compose stack: a client dials over TCP and over the UNIX socket with `pppd` and `chat` (address, DNS, the fixture, isolation, two calls, a full pool, hang-up and redial, the allow-list), and `e2e/dialup`'s tiny guest in QEMU dials through the node relay's command and fetches the fixture. **Built**: `retronet/test.sh`; the relay unit has not run on a node |
-| 3 | Packaging: an optional package for the node (relay unit, a small command), the container as a template | install tests in containers. **Built**: `packages/wsh-retronet/test.sh` (the package in Debian 13 with stock pve-container and qemu-server) and `retronet/test/ct-lxc.sh` (the template in unprivileged LXC as Proxmox VE runs it); not yet run on a node |
+| 3 | Packaging: an optional package for the node (relay unit, a small command), the container as a template | install tests in containers. **Built**: `packages/wsh-retronet/test.sh` (the package in Debian 13 with stock pve-container and qemu-server) and `retronet/test/ct-lxc.sh` (the template in unprivileged LXC as Proxmox VE runs it). **Run on a node** 2026-12-18 (see "Stage 3: on a node"); a guest dialer through `line` end to end not yet |
 | 4 | GUI, if still wanted | Playwright |
 
 Not worth doing: transparent HTTPS for old clients, Docker inside an LXC container, an SDN plug-in,
@@ -264,6 +264,33 @@ Learned:
   container's uid range by `lxc-usernsexec`).
 - The template is about 116 MB compressed (zstd -19).
 
+### Stage 3: on a node
+
+First run on 2026-12-18, on a Proxmox VE 9.3 node (pve-manager 9.3.1+wsh6, qemu-server 9.2.24+wsh10,
+pve-qemu-kvm 11.1.3-4+wsh55), `wsh-retronet` 0.1+gcee7ce9, template `retronet-gateway_0.8-gcee7ce9`
+(checksum as in the release notes), by the guide's "On a Proxmox VE node":
+
+- `create --modem --start` worked, with `--storage local` (the node has no `local-lvm`).
+- The modem answered `AT`; 5552 gave VintageHive's BBS; PPP on 5555 with `pppd` on the node through
+  `socat` to the modem's socket got a pool address, the gateway as peer and DNS server, and the
+  archived web; hang-up ended the gateway's `pppd` and freed the address.
+- A NIC guest (an Alpine container, DHCP) got a lease, DNS and the archived web; a direct address
+  and HTTPS were refused.
+- `line` on a VM: `serial0: socket`, the relay active with both sockets connected, retrying while the
+  VM was stopped and reconnecting at its start; `unline` and `status` correct.
+
+Found and fixed or documented:
+
+- **Docker on the node drops frames on a Linux bridge.** Docker sets the `FORWARD` policy to `DROP`
+  and `br_netfilter` (`bridge-nf-call-iptables = 1`) sends bridged frames through it, so guests'
+  DHCP requests never reached the gateway. Both bridge kinds stay supported: a Linux bridge with an
+  `ACCEPT` rule for the bridge in `DOCKER-USER` (kept by a small unit after `docker.service`), or an
+  Open vSwitch bridge, which bypasses `br_netfilter` and needs no rule (the gateway and a container
+  guest worked on one; a VM guest on it was not tried). The guide has it as a known issue. `create`
+  checks the bridge with `ip link` and `ip addr`, which see an OVS bridge like a Linux one.
+- **The uplink on a VLAN trunk.** A node whose `vmbr0` carries no DHCP untagged left the uplink with a
+  link-local address only; `create` now takes `--uplink-tag` (and `--tag` for the retro side).
+
 
 Asked for by the owner: a persistent cache so guests do not go to archive.org for every page, a
 warm-up from what VintageHive features, and the same data as the test's fake. Built as the service
@@ -308,6 +335,8 @@ Decided:
 
 ## Open
 
+- A guest dialer end to end through `wsh-retronet line` on a node (Windows 98 Dial-Up Networking),
+  and a VM guest on an Open vSwitch retro bridge.
 - One gateway for the cluster or one per node. A shared gateway needs the retro network as a VLAN or
   SDN VNet on every node; dial-up works with either since stage 2 (a TCP relay from the node that runs
   the VM, or the UNIX socket for a gateway on the same node). The image works either way.
