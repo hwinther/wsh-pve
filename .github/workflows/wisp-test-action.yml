@@ -47,7 +47,7 @@ jobs:
     steps:
       - name: Changed files
         id: changed
-        uses: hwinther/reusable-workflows/.github/actions/changed-files@949a74d8ab2d82d0263ad830913f7823f30e3f21 # v2.53.0
+        uses: hwinther/reusable-workflows/.github/actions/changed-files@a06a4e2c50c67c1c7e8cef8985971b07d5b3479e # v2.54.0
         with:
           patterns: |
             ^e2e/wisp/
