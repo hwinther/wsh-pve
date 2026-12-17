@@ -7,7 +7,7 @@
 #   openbios-sparc64  openbios-sparc64 built from openbios/ (Solaris 10 on sun4u), not QEMU's prebuilt image
 #   openbios-m64      QEMU,m64B.bin, the ATI Rage Pro's FCode ROM built from openbios/m64 (vga: ati on
 #                     sun4u); QEMU ships none, so without it -vga ati has no ROM and doesn't start
-#   sun-proms         ss5.bin, ss10_v2.25_rom, ss20_v2.25_rom and lx.bin in /usr/share/kvm (from the private
+#   sun-proms         ss5.bin, ss10_v2.25_rom, ss20_v2.25_rom and lx.bin in /usr/share/kvm (from the public
 #                     submodules/sparc, or with --root installed by wsh-sun-proms: the detail names
 #                     the source of each, from dpkg and wsh-sun-proms's record)
 #

@@ -2,7 +2,8 @@
 """wsh-sun-proms: install Sun boot PROM images you are entitled to use, from a source you provide.
 
 The PROMs go where QEMU looks for firmware (/usr/share/kvm), so qemu-server's sparc32 profiles and
-the PVE UI find them under the names they use (bios: ss5.bin, ss20_v2.25_rom, lx.bin). Every file is
+the PVE UI find them under the names they use (bios: ss5.bin, ss20_v2.25_rom, lx.bin, ss600mp.bin, and
+ultra5-obp-3.31.bin on sparc64). Every file is
 checked against a manifest of known images (name, size, SHA-256); unknown or differing files are
 refused unless --force.
 

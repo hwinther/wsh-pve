@@ -35,6 +35,13 @@
       "size": 524288,
       "sha256": "a1a35b489834e11d5c66c0bb226dd84cf0cffde845765d823d35c190fd8caaa7",
       "description": "SPARCserver 600MP boot PROM (ROM Rev. 2.14): bios: ss600mp.bin on machine SS-600MP (256 MB or more, one CPU; pve-qemu-kvm with wsh patch 0188)"
+    },
+    {
+      "name": "ultra5-obp-3.31.bin",
+      "machine": "sun4u",
+      "size": 1048576,
+      "sha256": "fa3fafed624d19562af2ff488154a8bf3bf16b77aecf305cb077800398abe616",
+      "description": "Ultra 5/10 OpenBoot 3.31 with POST (flash patch 106121-18): bios: ultra5-obp-3.31.bin on an arch: sparc64 VM (256, 512, 768 or 1024 MB; pve-qemu-kvm with wsh patches 0254-0255)"
     }
   ]
 }

@@ -106,7 +106,7 @@ fix_of() {
         openbios) echo '`make openbios-sparc32` builds `openbios/Dockerfile` alone. After a QEMU update, check `OPENBIOS_REF` and `openbios/patches/`.' ;;
         openbios-sparc64) echo '`make openbios-sparc32` builds `openbios/Dockerfile` alone; its sparc64 step prints `WARNING: openbios-sparc64 not built` when it fails. After a QEMU update, check `OPENBIOS_REF` and the `*-sparc64-*` patches in `openbios/patches/`.' ;;
         openbios-m64) echo '`make openbios-sparc32` builds `openbios/Dockerfile` alone; its m64 step prints `WARNING: QEMU,m64B.bin not built` when `toke` could not tokenize `openbios/m64/m64.fth`. Check `openbios/m64/` and that step of `openbios/Dockerfile`.' ;;
-        sun-proms) echo 'The build needs read access to the private `submodules/sparc` repository (`WORKFLOW_TOKEN`). On a node, `wsh-sun-proms install --source <your PROM source>` (package wsh-lab) installs Sun boot PROM images you are entitled to use into `/usr/share/kvm`, checked against its manifest.' ;;
+        sun-proms) echo 'The build fetches them from the `submodules/sparc` repository (hwinther/sparc, public); check that `restore-sparc` could fetch it. On a node, `wsh-sun-proms install --source <your PROM source>` (package wsh-lab) installs Sun boot PROM images you are entitled to use into `/usr/share/kvm`, checked against its manifest.' ;;
     esac
 }
 

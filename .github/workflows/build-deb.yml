@@ -332,8 +332,8 @@ jobs:
         if: inputs.package == 'pve-qemu'
         continue-on-error: true
         env:
-          # The Sun PROMs come from a private repository (submodules/sparc) that only this
-          # repository's WORKFLOW_TOKEN can read: a fork builds without them.
+          # The Sun PROMs come from submodules/sparc (hwinther/sparc, public, fetched over https
+          # here); only this repository requires them, a fork may build without them.
           EXPECT: ${{ github.repository == 'hwinther/wsh-pve' && '3dfx,openbios,openbios-sparc64,openbios-m64,sun-proms' || '3dfx,openbios,openbios-sparc64,openbios-m64' }}
         run: |
           out="$RUNNER_TEMP/optional-extras"
