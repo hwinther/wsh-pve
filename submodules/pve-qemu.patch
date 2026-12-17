@@ -70,10 +70,10 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index bc240a0..7e5b787 100644
+index bc240a0..1215152 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
-@@ -73,3 +73,214 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
+@@ -73,3 +73,216 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
  pve/0060-PVE-backup-vma-reader-fix-verbose-restore-of-disks-b.patch
  pve/0061-PVE-backup-vma-reader-keep-vmstate-data-at-its-offse.patch
  pve/0062-PVE-backup-pbs-process-chunks-in-parallel.patch
@@ -288,6 +288,8 @@ index bc240a0..7e5b787 100644
 +wsh/0261-hw-display-tcx-find-tcx-8-bit-without-memmem.patch
 +wsh/0262-target-sparc-read-the-MXCC-stream-source-and-destina.patch
 +wsh/0263-tests-qtest-test-the-sunhme-s-interrupt-with-the-Ult.patch
++wsh/0264-hw-char-sab82532-hold-masked-interrupts-and-a-BREAK-.patch
++wsh/0265-tests-qtest-test-the-SAB-82532-s-held-interrupts-and.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -50296,6 +50298,461 @@ index 0000000..ae0b99c
 +     qtest_add_func("sun4u-sunhme-reset/link-change-masked",
 +                    test_link_change_masked);
 + 
+diff --git a/debian/patches/wsh/0264-hw-char-sab82532-hold-masked-interrupts-and-a-BREAK-.patch b/debian/patches/wsh/0264-hw-char-sab82532-hold-masked-interrupts-and-a-BREAK-.patch
+new file mode 100644
+index 0000000..1f19931
+--- /dev/null
++++ b/debian/patches/wsh/0264-hw-char-sab82532-hold-masked-interrupts-and-a-BREAK-.patch
+@@ -0,0 +1,167 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] hw/char/sab82532: hold masked interrupts, and a BREAK gives
++ BRK and BRKT
++
++The SAB 82532 holds an interrupt whose bit is masked in IMR0/IMR1: unless
++VIS is set in IPC, a read of ISR0/ISR1 shows only the unmasked bits and
++clears only those, and a held bit interrupts as soon as its mask bit is
++cleared. GIS follows what ISR0/ISR1 show. The model showed and cleared
++the masked bits too.
++
++NetBSD's and OpenBSD's sab driver start output by clearing the mask of
++XPR, which the end of the previous frame left held while it was masked:
++the last pass of the interrupt handler masks XPR and opens ALLS, and its
++next pass, for ALLS, read the held XPR away. When the driver then
++cleared the mask of XPR no interrupt came, and the console on ttya
++stopped after the first line the userland wrote (Sun's OpenBoot, where
++the se ports are this chip; under OpenBIOS the console is a 16550).
++NetBSD's polled console (cnpollc) sets VIS and sees the masked bits as
++before; OpenBoot sets VIS too. Linux keeps XPR in software, Solaris was
++not affected either.
++
++A BREAK on the chardev (CHR_EVENT_BREAK: telnet's BRK, Ctrl-A b on a
++mux) now gives BRK and BRKT in ISR1. NetBSD takes BRKT as its console's
++magic, Solaris's se driver as Stop-A. The model had no BREAK at all.
++
++No new state: the held bits are the ones in isr0/isr1, which the
++vmstate already has.
++
++Forwarded: no
++---
++ hw/char/sab82532.c   | 61 ++++++++++++++++++++++++++++++++++++--------
++ hw/char/trace-events |  1 +
++ 2 files changed, 52 insertions(+), 10 deletions(-)
++
++diff --git a/hw/char/sab82532.c b/hw/char/sab82532.c
++index 3eb497c61f..4cec68d837 100644
++--- a/hw/char/sab82532.c
+++++ b/hw/char/sab82532.c
++@@ -17,6 +17,13 @@
++  * control and the modem lines do not matter to a chardev; CTS reads as
++  * asserted.
++  *
+++ * A masked interrupt is held, not lost: unless VIS is set in IPC, ISR0
+++ * and ISR1 show only the unmasked bits and a read clears only those, and
+++ * a held bit interrupts when its mask bit is cleared. NetBSD's and
+++ * OpenBSD's sab driver start output by clearing the mask of XPR, which
+++ * the end of the previous frame left held. A BREAK on the chardev gives
+++ * BRK and BRKT (break detected, break terminated).
+++ *
++  * SPDX-License-Identifier: GPL-2.0-or-later
++  */
++ 
++@@ -70,9 +77,14 @@
++ #define RFC_RFTH   0x0c /* threshold: 1, 4, 16 or 32 bytes */
++ 
++ /* ISR1 */
+++#define ISR1_BRK   0x80 /* break detected */
+++#define ISR1_BRKT  0x40 /* break terminated */
++ #define ISR1_ALLS  0x20 /* all sent */
++ #define ISR1_XPR   0x01 /* transmit pool ready */
++ 
+++/* IPC */
+++#define IPC_VIS    0x80 /* masked interrupt bits visible in ISR0/ISR1 */
+++
++ /* GIS */
++ #define GIS_ISA1   0x08
++ #define GIS_ISA0   0x04
++@@ -95,20 +107,28 @@ static void sab82532_update_irq(SAB82532State *s)
++     qemu_set_irq(s->irq, level);
++ }
++ 
+++/* What a read of ISR0/ISR1 shows: held masked bits only with VIS */
+++static uint8_t sab82532_isr_visible(SAB82532State *s, uint8_t isr,
+++                                    uint8_t imr)
+++{
+++    return s->ipc & IPC_VIS ? isr : isr & ~imr;
+++}
+++
++ static uint8_t sab82532_gis(SAB82532State *s)
++ {
+++    SAB82532Channel *a = &s->chn[0], *b = &s->chn[1];
++     uint8_t gis = 0;
++ 
++-    if (s->chn[0].isr0) {
+++    if (sab82532_isr_visible(s, a->isr0, a->imr0)) {
++         gis |= GIS_ISA0;
++     }
++-    if (s->chn[0].isr1) {
+++    if (sab82532_isr_visible(s, a->isr1, a->imr1)) {
++         gis |= GIS_ISA1;
++     }
++-    if (s->chn[1].isr0) {
+++    if (sab82532_isr_visible(s, b->isr0, b->imr0)) {
++         gis |= GIS_ISB0;
++     }
++-    if (s->chn[1].isr1) {
+++    if (sab82532_isr_visible(s, b->isr1, b->imr1)) {
++         gis |= GIS_ISB1;
++     }
++     return gis;
++@@ -224,13 +244,13 @@ static uint64_t sab82532_read(void *opaque, hwaddr addr, unsigned size)
++         val = s->ipc;
++         break;
++     case R_ISR0:
++-        val = c->isr0;
++-        c->isr0 = 0;
+++        val = sab82532_isr_visible(s, c->isr0, c->imr0);
+++        c->isr0 &= ~val;
++         sab82532_update_irq(s);
++         break;
++     case R_ISR1:
++-        val = c->isr1;
++-        c->isr1 = 0;
+++        val = sab82532_isr_visible(s, c->isr1, c->imr1);
+++        c->isr1 &= ~val;
++         sab82532_update_irq(s);
++         break;
++     case R_PVR:
++@@ -353,6 +373,25 @@ static void sab82532_receive_b(void *opaque, const uint8_t *buf, int size)
++     sab82532_update_irq(s);
++ }
++ 
+++static void sab82532_break(SAB82532State *s, int n, QEMUChrEvent event)
+++{
+++    if (event == CHR_EVENT_BREAK) {
+++        trace_sab82532_break(n ? 'B' : 'A');
+++        s->chn[n].isr1 |= ISR1_BRK | ISR1_BRKT;
+++        sab82532_update_irq(s);
+++    }
+++}
+++
+++static void sab82532_event_a(void *opaque, QEMUChrEvent event)
+++{
+++    sab82532_break(opaque, 0, event);
+++}
+++
+++static void sab82532_event_b(void *opaque, QEMUChrEvent event)
+++{
+++    sab82532_break(opaque, 1, event);
+++}
+++
++ static int sab82532_can_receive_a(void *opaque)
++ {
++     SAB82532State *s = opaque;
++@@ -390,9 +429,11 @@ static void sab82532_realize(DeviceState *dev, Error **errp)
++     SAB82532State *s = SAB82532(dev);
++ 
++     qemu_chr_fe_set_handlers(&s->chn[0].chr, sab82532_can_receive_a,
++-                             sab82532_receive_a, NULL, NULL, s, NULL, true);
+++                             sab82532_receive_a, sab82532_event_a, NULL, s,
+++                             NULL, true);
++     qemu_chr_fe_set_handlers(&s->chn[1].chr, sab82532_can_receive_b,
++-                             sab82532_receive_b, NULL, NULL, s, NULL, true);
+++                             sab82532_receive_b, sab82532_event_b, NULL, s,
+++                             NULL, true);
++ }
++ 
++ static void sab82532_init(Object *obj)
++diff --git a/hw/char/trace-events b/hw/char/trace-events
++index 5432e05a50..8c2b6a4072 100644
++--- a/hw/char/trace-events
+++++ b/hw/char/trace-events
++@@ -147,3 +147,4 @@ htif_uart_unknown_device_command(uint8_t device, uint8_t cmd, uint64_t payload)
++ sab82532_read(char channel, int reg, uint8_t val) "channel %c reg 0x%02x -> 0x%02x"
++ sab82532_write(char channel, int reg, uint64_t val) "channel %c reg 0x%02x <- 0x%02"PRIx64
++ sab82532_command(char channel, uint8_t cmd) "channel %c command 0x%02x"
+++sab82532_break(char channel) "channel %c break"
+diff --git a/debian/patches/wsh/0265-tests-qtest-test-the-SAB-82532-s-held-interrupts-and.patch b/debian/patches/wsh/0265-tests-qtest-test-the-SAB-82532-s-held-interrupts-and.patch
+new file mode 100644
+index 0000000..5f6ae10
+--- /dev/null
++++ b/debian/patches/wsh/0265-tests-qtest-test-the-SAB-82532-s-held-interrupts-and.patch
+@@ -0,0 +1,276 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test the SAB 82532's held interrupts and BREAK
++
++sun4u-sab82532-test starts the machine with a PROM file that has
++OpenBoot's magic (the Ultra 5 layout, with the chip on the ebus; the CPU
++never runs it under qtest) and reaches the chip where OpenBoot does
++before it sets up PCI. The chip's interrupt line goes to the test.
++
++held-xpr: NetBSD's transmit sequence. A masked XPR is not shown and not
++cleared by a read of ISR1 and interrupts when its mask is cleared.
++vis: with VIS in IPC a read shows the masked bits and clears them.
++break: a telnet BRK on ttya gives BRKT with BRK held under NetBSD's mask.
++
++Not on Windows, as the sunhme test: it uses a Unix socket.
++
++Forwarded: no
++---
++ tests/qtest/meson.build           |   2 +-
++ tests/qtest/sun4u-sab82532-test.c | 235 ++++++++++++++++++++++++++++++
++ 2 files changed, 236 insertions(+), 1 deletion(-)
++ create mode 100644 tests/qtest/sun4u-sab82532-test.c
++
++diff --git a/tests/qtest/meson.build b/tests/qtest/meson.build
++index 4dfce28e06..4293c53344 100644
++--- a/tests/qtest/meson.build
+++++ b/tests/qtest/meson.build
++@@ -237,7 +237,7 @@ qtests_sparc64 = \
++   ['prom-env-test', 'boot-serial-test', 'sun4u-cmd646-test',
++    'sun4u-idprom-test', 'sun4u-softint-test', 'sun4u-idle-test',
++    'sun4u-sabre-irq-test', 'sun4u-sabre-reset-test',
++-   'sun4u-migration-test', 'sun4u-mmu-context-test'] +   (host_os != 'windows' ? ['sun4u-sunhme-reset-test'] : [])
+++   'sun4u-migration-test', 'sun4u-mmu-context-test'] +   (host_os != 'windows' ? ['sun4u-sunhme-reset-test', 'sun4u-sab82532-test'] : [])
++ 
++ qtests_npcm7xx = \
++   ['npcm7xx_adc-test',
++diff --git a/tests/qtest/sun4u-sab82532-test.c b/tests/qtest/sun4u-sab82532-test.c
++new file mode 100644
++index 0000000000..8fa77ffa39
++--- /dev/null
+++++ b/tests/qtest/sun4u-sab82532-test.c
++@@ -0,0 +1,235 @@
+++/*
+++ * QTest: held interrupts and BREAK on the Ultra 5's SAB 82532 (se ports)
+++ *
+++ * The SAB 82532 holds an interrupt whose bit is masked in IMR0/IMR1: unless
+++ * VIS is set in IPC, a read of ISR0/ISR1 shows only the unmasked bits and
+++ * clears only those, and a held bit interrupts as soon as its mask bit is
+++ * cleared. NetBSD's and OpenBSD's sab driver rely on it: they start output
+++ * by clearing the mask of XPR (transmit pool ready), which the end of the
+++ * previous frame left held while it was masked. The model showed and
+++ * cleared the masked bits too, so the held XPR was gone when the driver
+++ * cleared its mask, no interrupt came, and the console's output stopped
+++ * after the first lines the userland wrote (under Sun's OpenBoot, whose
+++ * console on ttya is this chip). NetBSD's polled console sets VIS, which
+++ * shows the masked bits again.
+++ *
+++ * A BREAK on the chardev (telnet's BRK here) gives BRK and BRKT, which
+++ * NetBSD takes as its console's magic (into ddb) and Solaris as Stop-A.
+++ *
+++ * A PROM file that starts with OpenBoot's magic gives the machine the
+++ * Ultra 5 layout with the chip on the ebus; the CPU never runs it. The
+++ * ebus's BAR1 is also where OpenBoot finds it before it sets up PCI, at
+++ * PCI memory 0xf1000000, with the chip at 0x400000 in it. The chip's
+++ * interrupt line goes to the test.
+++ *
+++ * SPDX-License-Identifier: GPL-2.0-or-later
+++ */
+++
+++#include "qemu/osdep.h"
+++#include "libqtest.h"
+++#include "qapi/error.h"
+++#include "qemu/sockets.h"
+++#include "qobject/qdict.h"
+++
+++#define SAB             (0x1ff00000000ULL + 0xf1000000 + 0x400000)
+++#define XFIFO           (SAB + 0x00)
+++#define CMDR            (SAB + 0x20)
+++#define IPC             (SAB + 0x39)
+++#define ISR0            (SAB + 0x3a)    /* write: IMR0 */
+++#define ISR1            (SAB + 0x3b)    /* write: IMR1 */
+++#define GIS             (SAB + 0x38)
+++
+++#define CMDR_XF         0x08
+++#define CMDR_XRES       0x01
+++#define IPC_VIS         0x80
+++#define IPC_ICPL        0x01
+++#define ISR1_BRK        0x80
+++#define ISR1_BRKT       0x40
+++#define ISR1_ALLS       0x20
+++#define ISR1_XPR        0x01
+++#define GIS_ISA1        0x08
+++#define GIS_ISB1        0x02
+++
+++static char *obp_file, *sock_dir, *sock_path;
+++static const char *sab;
+++
+++/* A PROM that the machine takes for Sun's OpenBoot (its magic, "OBMD") */
+++static char *make_obp_file(void)
+++{
+++    static const char magic[64] = "OBMD";
+++    char *path = NULL;
+++    int fd = g_file_open_tmp("sun4u-obp-XXXXXX.bin", &path, NULL);
+++
+++    g_assert_cmpint(fd, >=, 0);
+++    g_assert_cmpint(write(fd, magic, sizeof(magic)), ==, sizeof(magic));
+++    close(fd);
+++    return path;
+++}
+++
+++static const char *find_sab(QTestState *qts)
+++{
+++    static char path[64];
+++    int i;
+++
+++    for (i = 0; i < 64; i++) {
+++        QDict *rsp;
+++        bool found;
+++
+++        snprintf(path, sizeof(path), "/machine/unattached/device[%d]", i);
+++        rsp = qtest_qmp(qts, "{ 'execute': 'qom-get', 'arguments': "
+++                        "{ 'path': %s, 'property': 'type' } }", path);
+++        found = qdict_haskey(rsp, "return") &&
+++                !strcmp(qdict_get_str(rsp, "return"), "sab82532");
+++        qobject_unref(rsp);
+++        if (found) {
+++            return path;
+++        }
+++    }
+++    g_assert_not_reached();
+++}
+++
+++/* ttya on a telnet socket, for the BREAK */
+++static QTestState *setup(void)
+++{
+++    QTestState *qts;
+++
+++    obp_file = make_obp_file();
+++    sock_dir = g_dir_make_tmp("sun4u-sab-XXXXXX", NULL);
+++    g_assert_nonnull(sock_dir);
+++    sock_path = g_build_filename(sock_dir, "ttya.sock", NULL);
+++    qts = qtest_initf("-machine sun4u -nodefaults -bios %s "
+++                      "-chardev socket,id=ttya,path=%s,server=on,wait=off,"
+++                      "telnet=on -serial chardev:ttya", obp_file, sock_path);
+++    sab = find_sab(qts);
+++    qtest_irq_intercept_out_named(qts, sab, "sysbus-irq");
+++
+++    /* What NetBSD's sab_attach() and sabtty_reset() leave */
+++    qtest_writeb(qts, IPC, IPC_ICPL);
+++    qtest_writeb(qts, ISR0, 0xff);
+++    qtest_writeb(qts, ISR1, 0xff);
+++    qtest_writeb(qts, CMDR, CMDR_XRES);
+++    return qts;
+++}
+++
+++static void teardown(QTestState *qts)
+++{
+++    qtest_quit(qts);
+++    unlink(sock_path);
+++    rmdir(sock_dir);
+++    unlink(obp_file);
+++    g_free(sock_path);
+++    g_free(sock_dir);
+++    g_free(obp_file);
+++}
+++
+++static bool irq(QTestState *qts)
+++{
+++    return qtest_get_irq(qts, 0);
+++}
+++
+++/* One frame, as sabtty_intr() sends it */
+++static void send_frame(QTestState *qts, const char *s)
+++{
+++    while (*s) {
+++        qtest_writeb(qts, XFIFO, *s++);
+++    }
+++    qtest_writeb(qts, CMDR, CMDR_XF);
+++}
+++
+++/*
+++ * A masked XPR is held, not shown and not cleared by a read, and
+++ * interrupts when its mask is cleared: NetBSD's way of starting output.
+++ */
+++static void test_held_xpr(void)
+++{
+++    QTestState *qts = setup();
+++
+++    /* the transmitter's reset gave XPR and ALLS, both masked */
+++    g_assert_false(irq(qts));
+++    g_assert_cmphex(qtest_readb(qts, ISR1), ==, 0);
+++    g_assert_cmphex(qtest_readb(qts, GIS), ==, 0);
+++
+++    /* sabtty_start(): XPR and ALLS unmasked */
+++    qtest_writeb(qts, ISR1, (uint8_t)~(ISR1_XPR | ISR1_ALLS));
+++    g_assert_true(irq(qts));
+++    g_assert_cmphex(qtest_readb(qts, GIS), ==, GIS_ISA1);
+++
+++    /* sabtty_intr(): the last frame, then XPR masked; ALLS stays open */
+++    g_assert_cmphex(qtest_readb(qts, ISR1), ==, ISR1_XPR | ISR1_ALLS);
+++    g_assert_false(irq(qts));
+++    send_frame(qts, "ok\r\n");
+++    qtest_writeb(qts, ISR1, (uint8_t)~ISR1_ALLS);
+++    g_assert_true(irq(qts));
+++
+++    /* the next interrupt: ALLS only, the frame's XPR is held */
+++    g_assert_cmphex(qtest_readb(qts, ISR1), ==, ISR1_ALLS);
+++    g_assert_false(irq(qts));
+++    qtest_writeb(qts, ISR1, 0xff);
+++    g_assert_cmphex(qtest_readb(qts, ISR1), ==, 0);
+++
+++    /* the next sabtty_start(): the held XPR interrupts at once */
+++    qtest_writeb(qts, ISR1, (uint8_t)~(ISR1_XPR | ISR1_ALLS));
+++    g_assert_true(irq(qts));
+++    g_assert_cmphex(qtest_readb(qts, ISR1), ==, ISR1_XPR);
+++    g_assert_false(irq(qts));
+++    teardown(qts);
+++}
+++
+++/* With VIS a read shows the masked bits too and clears them (polling) */
+++static void test_vis(void)
+++{
+++    QTestState *qts = setup();
+++
+++    /* channel B holds its reset's XPR and ALLS too */
+++    qtest_writeb(qts, IPC, IPC_VIS | IPC_ICPL);
+++    g_assert_cmphex(qtest_readb(qts, GIS), ==, GIS_ISA1 | GIS_ISB1);
+++    g_assert_cmphex(qtest_readb(qts, ISR1), ==, ISR1_XPR | ISR1_ALLS);
+++    g_assert_cmphex(qtest_readb(qts, ISR1), ==, 0);
+++
+++    qtest_writeb(qts, IPC, IPC_ICPL);
+++    qtest_writeb(qts, ISR1, (uint8_t)~(ISR1_XPR | ISR1_ALLS));
+++    g_assert_false(irq(qts));
+++    teardown(qts);
+++}
+++
+++/* A BREAK (telnet's IAC BRK) gives BRK and BRKT */
+++static void test_break(void)
+++{
+++    static const uint8_t iac_brk[] = { 0xff, 0xf3 };
+++    QTestState *qts = setup();
+++    int fd, i;
+++
+++    /* NetBSD's mask: BRK masked, BRKT open */
+++    qtest_writeb(qts, ISR1, (uint8_t)~ISR1_BRKT);
+++    g_assert_false(irq(qts));
+++
+++    fd = unix_connect(sock_path, &error_abort);
+++    g_assert_cmpint(fd, >=, 0);
+++    g_assert_cmpint(write(fd, iac_brk, sizeof(iac_brk)), ==, sizeof(iac_brk));
+++    /* Let the main loop read the socket */
+++    for (i = 0; i < 500 && !irq(qts); i++) {
+++        g_usleep(10000);
+++        qtest_clock_step(qts, 1000000);
+++    }
+++    g_assert_true(irq(qts));
+++    g_assert_cmphex(qtest_readb(qts, ISR1), ==, ISR1_BRKT);
+++    g_assert_false(irq(qts));
+++
+++    /* BRK was held under its mask */
+++    qtest_writeb(qts, ISR1, (uint8_t)~(ISR1_BRK | ISR1_BRKT));
+++    g_assert_true(irq(qts));
+++    g_assert_cmphex(qtest_readb(qts, ISR1), ==, ISR1_BRK);
+++    close(fd);
+++    teardown(qts);
+++}
+++
+++int main(int argc, char **argv)
+++{
+++    g_test_init(&argc, &argv, NULL);
+++
+++    qtest_add_func("sun4u-sab82532/held-xpr", test_held_xpr);
+++    qtest_add_func("sun4u-sab82532/vis", test_vis);
+++    qtest_add_func("sun4u-sab82532/break", test_break);
+++
+++    return g_test_run();
+++}
 diff --git a/debian/pve-qemu-kvm.lintian-overrides b/debian/pve-qemu-kvm.lintian-overrides
 index 6fb5116..799c744 100644
 --- a/debian/pve-qemu-kvm.lintian-overrides
