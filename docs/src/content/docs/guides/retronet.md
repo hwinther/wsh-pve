@@ -183,9 +183,10 @@ per node needs no TCP listener.
 :::note[Tested on a node]
 Ran on a Proxmox VE 9.3 node on 2026-12-18 (see "On a Proxmox VE node"): `line` gave a VM
 `serial0: socket` and started the relay, which connected both sockets; after `qm stop` the unit
-kept retrying, and after `qm start` it connected again; `unline` removed it. Not tested yet: a real
-guest dialer (Windows 98 Dial-Up Networking, say) through `line` end to end. The dial-up itself was
-tested on the node with `pppd` connected straight to the modem's socket.
+kept retrying, and after `qm start` it connected again; `unline` removed it. The same day a
+Windows 98 SE VM dialled 5555 with Dial-Up Networking through `line` and browsed the archived web
+(see "In the guest"); before that, the dial-up was tested on the node with `pppd` connected straight
+to the modem's socket.
 :::
 
 With the package `wsh-retronet` (see "On a Proxmox VE node"):
@@ -227,6 +228,21 @@ What differs from the node recipe there: no slirp, so nothing on the node's 127.
 there is one address per call, so settings per guest address in VintageHive follow the call, not the
 VM; and when the guest's PPP ends the call, the modem hangs up by itself (the hang-up script with
 `+++` and `ATH0` still does no harm).
+
+Tested on 2026-12-18 with Windows 98 SE on a Proxmox VE node: Windows' own modem detection found a
+"Standard Modem" on COM1, and a Dial-Up Networking connection to 5555 with every setting left at its
+default connected in under 10 s (PPP at 115,200 bps, PAP, TCP/IP, an address from `modem_range`).
+Internet Explorer showed the archived Netscape Netcenter, and Disconnect ended the call on the
+gateway within about 2 s; the next call connected again. HyperTerminal on 5552 reached the BBS.
+
+:::caution[Hanging up a terminal call]
+A terminal program hangs up by dropping DTR, and the modem control lines do not cross the socket. After
+HyperTerminal's **Disconnect** on a 5552 or `modem_telnet` call, the modem stays connected to the BBS,
+and the next call fails (Windows error 630, "modem not responding"). Type `+++`, wait a second, then
+`ATH` before disconnecting, or restart the VM's relay on the node
+(`systemctl restart wsh-retronet-modem@<vmid>`), which ends the modem's call. PPP calls are not
+affected: the modem hangs up when PPP ends. The BBS also shows nothing until the first Enter.
+:::
 
 ## Requirements of every form
 
@@ -349,9 +365,10 @@ First run on 2026-12-18 on a Proxmox VE 9.3 node (pve-manager 9.3.1+wsh6, qemu-s
 - `line`, `unline` and `status` on a VM (see "The relay on the node").
 - The retro bridge as a Linux bridge and as an Open vSwitch bridge (see below).
 
-Not tested yet: a real guest dialer (Windows 98 Dial-Up Networking) through `line` end to end, and
-VM guests on an Open vSwitch retro bridge (only a container guest was tried there; Proxmox VE
-supports VMs on OVS bridges in the usual way).
+- A Windows 98 SE VM: Dial-Up Networking on 5555 through `line`, and by NIC (`rtl8139`) on an
+  Open vSwitch retro bridge with DHCP (see "In the guest").
+
+Not tested yet: Windows 95, NT 4 or XP guests, and the numbers 5557, 5559 and 5560.
 :::
 
 The package `wsh-retronet` (from the wsh-pve apt repository; it works with stock `pve-container`
