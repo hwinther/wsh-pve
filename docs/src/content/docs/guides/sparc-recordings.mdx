@@ -1178,6 +1178,99 @@ Program Manager. The disks are the user's own. Recorded 2026-11-28: Windows 3.1 
   caption="MS-DOS 6.22 booting, then Windows for Workgroups 3.11 to Program Manager, under PVE (time-lapse, 10x)"
 />
 
+## Sun's OpenBoot 3.31 on an Ultra 5
+
+The same sun4u machine under Sun's own firmware for the Ultra 5 and 10 instead of OpenBIOS
+(`bios: ultra5-obp-3.31.bin`, [Sun's OpenBoot 3.31](/guides/sparc/#suns-openboot-331-ultra-510)):
+the `sparc lab` workflow's `openboot` matrix (`e2e/sparc/matrix.py`), QEMU started as qemu-server
+builds it, 1024 MB. The disks are the install targets' stored disks, installed under OpenBIOS, and
+boot unchanged; with the serial console OpenBoot says `No Keyboard` and uses ttya. The BSDs on
+ttya need pve-qemu `wsh/0264` (before it their console output stopped after the kernel's messages),
+OpenBSD with the board's NIC and FreeBSD `wsh/0266`-`0267`.
+
+### NetBSD, FreeBSD and OpenBSD on ttya
+
+The stored disks to the login prompt, a login and the guest's commands, then the power-off: NetBSD
+11.1 (`uname`, `hw.ncpu`, `hw.physmem64`, `df`), FreeBSD 12.4 (the same, played at 2x), and OpenBSD
+8.0 with the board's own `hme0`, which reads its MAC address from the ebus' flash, configured by hand
+and a ping of the gateway (2x).
+
+<LabCast
+  src="/recordings/netbsd111-boot-sun4u-obp.cast"
+  caption="NetBSD 11.1 sparc64 booting the installed disk, sun4u with Sun's OpenBoot 3.31, serial console"
+  poster="npt:0:24"
+/>
+
+<LabCast
+  src="/recordings/freebsd124-boot-sun4u-obp.cast"
+  caption="FreeBSD 12.4 sparc64 booting the installed disk, sun4u with Sun's OpenBoot 3.31, serial console (2x)"
+  poster="npt:0:25"
+/>
+
+<LabCast
+  src="/recordings/openbsd80-hme-sun4u-obp.cast"
+  caption="OpenBSD 8.0 booting the installed disk, then a ping over hme0, sun4u with Sun's OpenBoot 3.31 (2x)"
+  poster="npt:0:24"
+/>
+
+### The install CDs
+
+`-boot d` (OpenBoot's `boot-device` is `cdrom`) to the installer's first prompt on ttya: NetBSD 11.1's
+terminal type question and OpenBSD 8.0's `(I)nstall, (U)pgrade, (A)utoinstall or (S)hell?`. Then
+NetBSD's CD with the console on the Rage Pro (`vga: ati`): OpenBoot's banner and the boot block on
+the card, and sysinst's first menu at 1152x900 (the video is 640x480, the size of the card's first
+frame, before OpenBoot set its mode). One frame a second, played ten times faster.
+
+<LabCast
+  src="/recordings/netbsd111-cd-sun4u-obp.cast"
+  caption="NetBSD 11.1 sparc64 install CD to the terminal type question, sun4u with Sun's OpenBoot 3.31, serial console"
+  poster="npt:0:14"
+/>
+
+<LabCast
+  src="/recordings/openbsd80-cd-sun4u-obp.cast"
+  caption="OpenBSD 8.0 sparc64 install CD to the installer, sun4u with Sun's OpenBoot 3.31, serial console"
+  poster="npt:0:28"
+/>
+
+<LabVideo
+  src="/recordings/netbsd111-cd-ati-sun4u-obp.webm"
+  captions="/recordings/netbsd111-cd-ati-sun4u-obp.vtt"
+  poster="/recordings/netbsd111-cd-ati-sun4u-obp-poster.png"
+  width={640}
+  height={480}
+  caption="NetBSD 11.1 install CD on the Rage Pro, sun4u with Sun's OpenBoot 3.31, to sysinst (time-lapse, 10x)"
+/>
+
+### The ok prompt and Stop-A
+
+`auto-boot?` false (`-prom-env`), so OpenBoot stops at `ok`: on ttya `banner`, `probe-ide`, `show-devs`,
+`devalias` and `printenv boot-device`, then `boot disk` to Solaris 9's login. The second boots the same
+way, then sends a BREAK on ttya at the login (QMP `chardev-send-break`), which stops Solaris at `ok`,
+and `go` resumes it. The video is the same on the Rage Pro with the Sun keyboard: `banner`,
+`probe-ide`, `boot disk`, and Stop-A at the login, then `go`.
+
+<LabCast
+  src="/recordings/obp-ok-ttya-sun4u.cast"
+  caption="OpenBoot 3.31's ok prompt on ttya: banner, probe-ide, show-devs, devalias, then boot disk (Solaris 9)"
+  poster="npt:0:9"
+/>
+
+<LabCast
+  src="/recordings/obp-break-ttya-sun4u.cast"
+  caption="A BREAK on ttya at Solaris 9's login back into OpenBoot 3.31, then go"
+  poster="npt:0:25"
+/>
+
+<LabVideo
+  src="/recordings/obp-ok-ati-sun4u.webm"
+  captions="/recordings/obp-ok-ati-sun4u.vtt"
+  poster="/recordings/obp-ok-ati-sun4u-poster.png"
+  width={640}
+  height={480}
+  caption="OpenBoot 3.31 on the Rage Pro with the Sun keyboard: banner, probe-ide, boot disk, Stop-A and go (time-lapse, 10x)"
+/>
+
 ## wisp-netbsd on the other sun4m machines
 
 QEMU has eight sun4m machines; five of them never ran an install in the lab: the SPARCstation 4,

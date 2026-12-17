@@ -32,6 +32,13 @@ a boot of an already-installed disk: their installs take one to four hours. The 
 guide](/guides/lab-install/#regression-sweep-2026-11-26) has the sweep's results, including the one
 install that failed (Debian 13 on sun4u).
 
+The machine "Ultra 5, Sun OpenBoot 3.31" is the same sun4u under Sun's own firmware instead of
+OpenBIOS ([Sun's OpenBoot 3.31](/guides/sparc/#suns-openboot-331-ultra-510)): NetBSD 11.1, OpenBSD
+8.0 and FreeBSD 12.4 booting the disks installed under OpenBIOS, the NetBSD and OpenBSD install CDs
+to their first prompt, and the `ok` prompt itself with a BREAK on ttya and Stop-A on the Rage Pro.
+Nothing was installed under OpenBoot, so these have no install stage; their "Try it yourself" line
+is the firmware switch on the VM the install target makes.
+
 [wisp](/guides/wisp/), the lab's tiny nolibc test kernel, has no OS or installer at all: it boots
 straight from `-kernel` on three machines (SS-5, sun4u and the PC) to an ASCII Mandelbrot set and a
 power-off, timed in real time. Its NetBSD sibling, wisp-netbsd, fills in the five sun4m machines

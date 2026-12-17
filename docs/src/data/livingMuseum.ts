@@ -2674,6 +2674,179 @@ const scenarios: LivingMuseumScenario[] = [
       note: "after build.sh sparc32; power-off after about 2.3 s on an idle host (e2e/wisp-netbsd/README.md)",
     },
   },
+  // Sun's OpenBoot 3.31 on sun4u (sparc-recordings.mdx, "Sun's OpenBoot 3.31 on an Ultra 5"): the
+  // install targets' stored disks and the install CDs under Sun's firmware, from matrix.py openboot.
+  // No install under OpenBoot was recorded; tryIt is the firmware switch from guides/sparc.mdx on the
+  // VM the target makes.
+  {
+    id: "netbsd111-ultra5-obp",
+    machine: "ultra5-obp",
+    machineLabel: "Ultra 5, Sun OpenBoot 3.31",
+    os: "netbsd111",
+    osLabel: "NetBSD 11.1",
+    osFamily: "NetBSD",
+    blurb:
+      "The same sun4u machine under Sun's own firmware for the Ultra 5 and 10 (bios: ultra5-obp-3.31.bin) " +
+      "instead of OpenBIOS: the NetBSD 11.1 install CD with -boot d to its first question on ttya and on " +
+      "the Rage Pro (OpenBoot's banner, the boot block and sysinst's first menu), then the disk installed " +
+      "under OpenBIOS, booting unchanged to login. 1024 MB, IDE disk.",
+    stages: [
+      {
+        label: "Install CD (serial console)",
+        media: {
+          kind: "cast",
+          src: "/recordings/netbsd111-cd-sun4u-obp.cast",
+          caption: "NetBSD 11.1 sparc64 install CD to the terminal type question, sun4u with Sun's OpenBoot 3.31, serial console",
+          poster: "npt:0:14",
+        },
+      },
+      {
+        label: "Install CD (Rage Pro)",
+        media: {
+          kind: "video",
+          src: "/recordings/netbsd111-cd-ati-sun4u-obp.webm",
+          captions: "/recordings/netbsd111-cd-ati-sun4u-obp.vtt",
+          poster: "/recordings/netbsd111-cd-ati-sun4u-obp-poster.png",
+          width: 640,
+          height: 480,
+          caption: "NetBSD 11.1 install CD on the Rage Pro, sun4u with Sun's OpenBoot 3.31, to sysinst (time-lapse, 10x)",
+        },
+      },
+      {
+        label: "Boot of the installed disk",
+        media: {
+          kind: "cast",
+          src: "/recordings/netbsd111-boot-sun4u-obp.cast",
+          caption: "NetBSD 11.1 sparc64 booting the installed disk, sun4u with Sun's OpenBoot 3.31, serial console",
+          poster: "npt:0:24",
+        },
+      },
+    ],
+    tryIt: {
+      command: "qm set <vmid> --bios ultra5-obp-3.31.bin --memory 1024",
+      note:
+        "on the sun4u VM that wsh-lab install netbsd111-sparc64 --check makes; needs a pve-qemu-kvm with " +
+        "OpenBoot's image and wsh/0264-0267, and a qemu-server and pve-manager that offer it (guides/sparc.mdx)",
+    },
+  },
+  {
+    id: "openbsd80-ultra5-obp",
+    machine: "ultra5-obp",
+    machineLabel: "Ultra 5, Sun OpenBoot 3.31",
+    os: "openbsd80",
+    osLabel: "OpenBSD 8.0",
+    osFamily: "OpenBSD",
+    blurb:
+      "OpenBSD 8.0 under Sun's OpenBoot 3.31: the install CD with -boot d to the installer's first " +
+      "question on ttya, then the disk installed under OpenBIOS booting to login with the board's own " +
+      "hme0, which reads its MAC address from the ebus' flash, configured by hand and a ping of the " +
+      "gateway. 1024 MB, IDE disk.",
+    stages: [
+      {
+        label: "Install CD",
+        media: {
+          kind: "cast",
+          src: "/recordings/openbsd80-cd-sun4u-obp.cast",
+          caption: "OpenBSD 8.0 sparc64 install CD to the installer, sun4u with Sun's OpenBoot 3.31, serial console",
+          poster: "npt:0:28",
+        },
+      },
+      {
+        label: "Boot of the installed disk, ping over hme0",
+        media: {
+          kind: "cast",
+          src: "/recordings/openbsd80-hme-sun4u-obp.cast",
+          caption: "OpenBSD 8.0 booting the installed disk, then a ping over hme0, sun4u with Sun's OpenBoot 3.31 (2x)",
+          poster: "npt:0:24",
+        },
+      },
+    ],
+    tryIt: {
+      command: "qm set <vmid> --bios ultra5-obp-3.31.bin --memory 1024",
+      note:
+        "on the sun4u VM that wsh-lab install openbsd80-sun4u --check makes; needs a pve-qemu-kvm with " +
+        "OpenBoot's image and wsh/0264-0267, and a qemu-server and pve-manager that offer it (guides/sparc.mdx)",
+    },
+  },
+  {
+    id: "freebsd124-ultra5-obp",
+    machine: "ultra5-obp",
+    machineLabel: "Ultra 5, Sun OpenBoot 3.31",
+    os: "freebsd124",
+    osLabel: "FreeBSD 12.4",
+    osFamily: "FreeBSD",
+    blurb:
+      "FreeBSD 12.4 under Sun's OpenBoot 3.31: the disk installed under OpenBIOS, FreeBSD's loader and " +
+      "kernel on ttya, login, uname, the memory and df, and the power-off. 1024 MB, IDE disk.",
+    stages: [
+      {
+        label: "Boot of the installed disk",
+        media: {
+          kind: "cast",
+          src: "/recordings/freebsd124-boot-sun4u-obp.cast",
+          caption: "FreeBSD 12.4 sparc64 booting the installed disk, sun4u with Sun's OpenBoot 3.31, serial console (2x)",
+          poster: "npt:0:25",
+        },
+      },
+    ],
+    tryIt: {
+      command: "qm set <vmid> --bios ultra5-obp-3.31.bin --memory 1024",
+      note:
+        "on the sun4u VM that wsh-lab install freebsd124-sun4u --check makes; needs a pve-qemu-kvm with " +
+        "OpenBoot's image and wsh/0264-0267, and a qemu-server and pve-manager that offer it (guides/sparc.mdx)",
+    },
+  },
+  {
+    id: "openboot-ultra5-obp",
+    machine: "ultra5-obp",
+    machineLabel: "Ultra 5, Sun OpenBoot 3.31",
+    os: "openboot",
+    osLabel: "OpenBoot 3.31 (ok prompt)",
+    osFamily: "OpenBoot",
+    blurb:
+      "Sun's firmware itself, with auto-boot? false so it stops at ok: banner, probe-ide, show-devs, " +
+      "devalias and printenv boot-device on ttya, then boot disk to Solaris 9's login; a BREAK on ttya at " +
+      "the login back into OpenBoot, then go; and the same on the Rage Pro with the Sun keyboard, with " +
+      "Stop-A at the login. 1024 MB.",
+    stages: [
+      {
+        label: "The ok prompt on ttya",
+        media: {
+          kind: "cast",
+          src: "/recordings/obp-ok-ttya-sun4u.cast",
+          caption: "OpenBoot 3.31's ok prompt on ttya: banner, probe-ide, show-devs, devalias, then boot disk (Solaris 9)",
+          poster: "npt:0:9",
+        },
+      },
+      {
+        label: "BREAK on ttya, then go",
+        media: {
+          kind: "cast",
+          src: "/recordings/obp-break-ttya-sun4u.cast",
+          caption: "A BREAK on ttya at Solaris 9's login back into OpenBoot 3.31, then go",
+          poster: "npt:0:25",
+        },
+      },
+      {
+        label: "Rage Pro and Stop-A",
+        media: {
+          kind: "video",
+          src: "/recordings/obp-ok-ati-sun4u.webm",
+          captions: "/recordings/obp-ok-ati-sun4u.vtt",
+          poster: "/recordings/obp-ok-ati-sun4u-poster.png",
+          width: 640,
+          height: 480,
+          caption: "OpenBoot 3.31 on the Rage Pro with the Sun keyboard: banner, probe-ide, boot disk, Stop-A and go (time-lapse, 10x)",
+        },
+      },
+    ],
+    tryIt: {
+      command: "qm set <vmid> --bios ultra5-obp-3.31.bin --memory 1024",
+      note:
+        "on any sun4u VM; with vga: ati, Stop-A on the Sun keyboard stops Solaris at ok in about 3 s and go " +
+        "resumes it (guides/sparc.mdx)",
+    },
+  },
 ];
 
 export default scenarios;
