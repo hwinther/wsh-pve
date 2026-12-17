@@ -435,6 +435,86 @@ MATRICES["lemu-sun4m"] += LEMU_SUN4M_MORE
 # the Solaris boots on the SS-5 as a "sun4m regression" group (~12 min a ref; lemu_summary.py labels it)
 LEMU_REGRESSION = {"sun4u": ("sun4m regression", LEMU_SUN4M_BOOTS)}
 MATRICES["lemu-sun4u"] += LEMU_SUN4M_BOOTS
+
+# Sun's OpenBoot 3.31 on sun4u (bios: ultra5-obp-3.31.bin, pve-qemu wsh/0254-0255; the image comes in
+# pve-qemu-kvm from submodules/sparc): the install targets' stored disks (installed under OpenBIOS)
+# booted under OpenBoot and, for the times, under OpenBIOS with the same memory (1024 MB, OpenBoot's
+# most), each to the login prompt, a login, the guest's commands and its power-off; the install CDs to
+# their first prompt (`-boot d`: OpenBoot's boot-device `cdrom`); 256, 512 and 768 MB; the `ok` prompt
+# and its commands (`auto-boot?` false through -prom-env) on ttya and, with the Sun keyboard, on the
+# Rage Pro, with Stop-A back into OpenBoot and `go`. The stored disks are in --disks (/mnt/os/disks),
+# the CDs in --iso. openboot-known holds what doesn't work under OpenBoot yet. See submodules/SPARC.md,
+# "Sun's OpenBoot 3.31 on sun4u".
+OBP = {"BIOS": "ultra5-obp-3.31.bin", "MEM": "1024"}
+OBP_FAIL = {"FAIL": r"(^|\] )panic(\[cpu| - kernel|: )|Kernel panic|BOP_ALLOC failed|Fast Data Access MMU Miss|"
+                    r"Unhandled Exception|Can't open boot device|The file just loaded does not appear to be "
+                    r"executable|Boot load failed|No valid state has been set|Memory Address not Aligned"}
+# (case prefix, stored disk, GUEST of _sparc64.GUESTS, variables for both firmware). Debian 13's stored
+# disk stops in emergency mode (/boot) under both firmwares at the time of writing, so it isn't here.
+OBP_DISKS = [
+    ("sol7", "install-sol7-sun4u.raw", "solaris", {"TIMEOUT": "1800"}),
+    ("sol8", "install-sol8-sun4u.raw", "solaris", {"TIMEOUT": "1800"}),
+    ("sol9", "install-sol9-sun4u.raw", "solaris", {"TIMEOUT": "1800"}),
+    ("sol10", "install-sol10-sun4u.raw", "solaris10", {"TIMEOUT": "1800"}),
+    ("debian7", "install-debian7-sun4u.raw", "debian", {}),
+]
+SOL7_CD = "Sol7.399InstallationSparc.iso"
+# (openboot-disks and openboot-features can run side by side: the pairs that are compared stay in one)
+MATRICES["openboot-disks"] = [
+    case
+    for name, disk, kind, every in OBP_DISKS
+    for case in [
+        (f"{name}-obp", "sparc64-boot-disk.py", disk, None, {"GUEST": kind, **LEMU_PW, **OBP_FAIL, **OBP, **every}),
+        (f"{name}-openbios", "sparc64-boot-disk.py", disk, None,
+         {"GUEST": kind, **LEMU_PW, **OBP_FAIL, "MEM": "1024", **every}),
+    ]
+]
+MATRICES["openboot-features"] = [
+    # memory: what OpenBoot's banner and Solaris see (1024 MB is every case above)
+    *[(f"sol9-obp-{mem}m", "sparc64-boot-disk.py", "install-sol9-sun4u.raw", None,
+       {"GUEST": "solaris", **LEMU_PW, **OBP_FAIL, **OBP, "MEM": mem, "TIMEOUT": "1800",
+        "CHECK": rf"SunOS ;; Memory size: {mem} Megabytes"})
+      for mem in ("256", "512", "768")],
+    # the board's sunhme (-net nic, network@1,1) in Solaris 9: a new instance (hme1: the OpenBIOS
+    # install's path_to_inst has hme0 at network@0), configured by hand, and a ping of the gateway
+    ("sol9-obp-net", "sparc64-boot-disk.py", "install-sol9-sun4u.raw", None,
+     {"GUEST": "solaris", **LEMU_PW, **OBP_FAIL, **OBP, "NET": "user", "TIMEOUT": "1800",
+      "COMMANDS": "ifconfig hme1 plumb 10.0.2.15 netmask 255.255.255.0 up 2>&1; sleep 3; ping 10.0.2.2 5",
+      "CHECK": r"10\.0\.2\.2 is alive"}),
+    # the install CDs with -boot d (to suninstall's first question, past the kernel banner the solaris
+    # default stops at), and NetBSD's on the Rage Pro (on ttya it stops: openboot-known)
+    ("sol7-cd-obp", "sparc64-boot-cd.py", None, SOL7_CD,
+     {"GUEST": "solaris", **OBP, "EXPECT": r"Select a Language|What type of terminal"}),
+    ("deb12-cd-obp", "sparc64-boot-cd.py", None, DEB12_CD64, {"GUEST": "debian", **OBP}),
+    ("nb111-cd-obp-ati", "sparc64-boot-cd.py", None, NB111_CD64,
+     {"GUEST": "netbsd", **OBP, "VGA": "ati", "CONSOLE": "fb", "EXPECT": r"menu-driven tool|Installation.messages"}),
+    # the ok prompt: banner, probe-ide, show-devs, devalias and boot-device on ttya, then `boot disk`
+    ("obp-ok-ttya", "openboot-prompt.py", "install-sol9-sun4u.raw", None,
+     {**OBP, "GUEST": "solaris", "BOOT_CMD": "boot disk"}),
+    # the same on the Rage Pro with the Sun keyboard, and Stop-A at the login prompt, then go
+    ("obp-ok-ati", "openboot-prompt.py", "install-sol9-sun4u.raw", None,
+     {**OBP, "GUEST": "solaris", "VGA": "ati", "CONSOLE": "fb", "COMMANDS": "banner ;; probe-ide",
+      "CHECK": r"OpenBoot 3\.31 ;; Primary Master", "BOOT_CMD": "boot disk", "EXPECT": "console login",
+      "STOPA": "keys"}),
+]
+MATRICES["openboot"] = MATRICES["openboot-disks"] + MATRICES["openboot-features"]
+# What doesn't work under OpenBoot yet, each failing until its cause is fixed (submodules/SPARC.md,
+# "Sun's OpenBoot 3.31 on sun4u"): NetBSD and OpenBSD on ttya stop after the kernel's own messages
+# (the userland's console output on the se port stalls mid-line), FreeBSD's loader stops at `Memory
+# Address not Aligned`, and a BREAK on ttya doesn't reach OpenBoot (the SAB 82532 model sends none).
+MATRICES["openboot-known"] = [
+    ("netbsd111-obp", "sparc64-boot-disk.py", "install-netbsd111-sparc64.raw", None,
+     {"GUEST": "netbsd", **LEMU_PW, **OBP_FAIL, **OBP, "TIMEOUT": "600"}),
+    ("openbsd80-obp", "sparc64-boot-disk.py", "install-openbsd80-sun4u.raw", None,
+     {"GUEST": "openbsd", **LEMU_PW, **OBP_FAIL, **OBP, "TIMEOUT": "600"}),
+    ("freebsd124-obp", "sparc64-boot-disk.py", "install-freebsd124-sun4u.raw", None,
+     {"GUEST": "freebsd", **LEMU_PW, **OBP_FAIL, **OBP, "TIMEOUT": "600"}),
+    ("nb111-cd-obp", "sparc64-boot-cd.py", None, NB111_CD64, {"GUEST": "netbsd", **OBP, "TIMEOUT": "600"}),
+    ("ob80-cd-obp", "sparc64-boot-cd.py", None, OB80_CD64, {"GUEST": "openbsd", **OBP, "TIMEOUT": "600"}),
+    ("obp-break-ttya", "openboot-prompt.py", "install-sol9-sun4u.raw", None,
+     {**OBP, "GUEST": "solaris", "COMMANDS": "banner", "CHECK": r"OpenBoot 3\.31", "BOOT_CMD": "boot disk",
+      "STOPA": "break"}),
+]
 # The SS-5's CS4231 on a LEMU branch (suite sun4m-audio, for CS4231 branches such as the one of
 # tenox7/lemu#33): Solaris 8 and 9 log `audiocs0:Couldn't set value (... 0x00 0x88)` at the
 # first open of /dev/audio when I3 doesn't read back what was written (pve-qemu wsh/0194). Each case

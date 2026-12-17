@@ -34,6 +34,7 @@ on:
           - solaris10
           - solaris10-install
           - sound
+          - openboot
         default: smoke
       iso_dir:
         description: "Install CDs on the runner host (mounted read only)"
