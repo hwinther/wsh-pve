@@ -16,13 +16,13 @@ its modem (see "On a Proxmox VE node"). The design and its decisions are in `RET
 repository; the image and the template are built from `retronet/`.
 
 :::caution
-The gateway is tested in containers only, in CI: under Docker (`retronet/test.sh`), dial-up
-included (a Linux client with `pppd`, and a small Linux guest in QEMU that dials on its serial
-port), and its template in unprivileged LXC set up as Proxmox VE sets up a container
-(`retronet/test/ct-lxc.sh`). The package `wsh-retronet` is tested in Debian 13 against stand-ins
-for `pct` and `qm`. None of it has run on a Proxmox VE node, as a container created from an OCI
-image, with a macvlan network, or with a real retro browser, messaging client or Windows dialer.
-The sections that describe those are marked untested.
+The gateway is tested in CI in containers: under Docker (`retronet/test.sh`), dial-up included (a
+Linux client with `pppd`, and a small Linux guest in QEMU that dials on its serial port), and its
+template in unprivileged LXC set up as Proxmox VE sets up a container (`retronet/test/ct-lxc.sh`).
+The package `wsh-retronet` is tested in Debian 13 against stand-ins for `pct` and `qm`. The template
+and the package have also run on a Proxmox VE node (see "On a Proxmox VE node"). Not run yet: a
+container created from an OCI image, a macvlan network, and a real retro browser, messaging client
+or Windows dialer. The sections that describe those are marked untested.
 :::
 
 ## What the gateway does
@@ -180,9 +180,12 @@ per node needs no TCP listener.
 
 ### The relay on the node
 
-:::caution[Untested]
-The unit has not run on a Proxmox VE node. Its command is the one the tests run between a QEMU
-guest's serial socket and the gateway.
+:::note[Tested on a node]
+Ran on a Proxmox VE 9.3 node on 2026-12-18 (see "On a Proxmox VE node"): `line` gave a VM
+`serial0: socket` and started the relay, which connected both sockets; after `qm stop` the unit
+kept retrying, and after `qm start` it connected again; `unline` removed it. Not tested yet: a real
+guest dialer (Windows 98 Dial-Up Networking, say) through `line` end to end. The dial-up itself was
+tested on the node with `pppd` connected straight to the modem's socket.
 :::
 
 With the package `wsh-retronet` (see "On a Proxmox VE node"):
@@ -330,11 +333,25 @@ gateway removes it at start; set `RETRONET_UPLINK_GATEWAY` if the uplink then ha
 
 ## On a Proxmox VE node
 
-:::caution[Untested]
-Not run on a node yet. In CI the template runs in unprivileged LXC with the configuration this
-section produces (uid 100000, the interfaces file Proxmox VE writes, `/dev/ppp` and the modem's
-directory passed in, stopped with `SIGPWR`), and the command runs against stand-ins for `pct` and
-`qm`.
+:::note[Tested on a node]
+First run on 2026-12-18 on a Proxmox VE 9.3 node (pve-manager 9.3.1+wsh6, qemu-server
+9.2.24+wsh10, pve-qemu-kvm 11.1.3-4+wsh55) with `wsh-retronet` 0.1+gcee7ce9 and the template
+`retronet-gateway_0.8-gcee7ce9` (its checksum matched the release notes), following this section:
+
+- `wsh-retronet create ... --storage local --modem --start` made and started the gateway (that node
+  has no `local-lvm`; a directory storage gives raw volumes, which is fine).
+- The modem: `AT`, then `ATDT5552` gave `CONNECT 115200` and VintageHive's telnet BBS. PPP on 5555
+  with `pppd` on the node, through `socat` to `/run/wsh-retro/modem/modem.sock`, got an address from
+  the pool with the gateway as peer and DNS server, and HTTP through the gateway served the archived
+  Netscape Netcenter. On hang-up the gateway's `pppd` ended and the address was free again.
+- A NIC guest (an Alpine container on the retro bridge, DHCP) got a lease, DNS and the archived web
+  through VintageHive; a direct address (1.1.1.1) and HTTPS were refused, as designed.
+- `line`, `unline` and `status` on a VM (see "The relay on the node").
+- The retro bridge as a Linux bridge and as an Open vSwitch bridge (see below).
+
+Not tested yet: a real guest dialer (Windows 98 Dial-Up Networking) through `line` end to end, and
+VM guests on an Open vSwitch retro bridge (only a container guest was tried there; Proxmox VE
+supports VMs on OVS bridges in the usual way).
 :::
 
 The package `wsh-retronet` (from the wsh-pve apt repository; it works with stock `pve-container`
@@ -343,8 +360,9 @@ modules at boot. The gateway itself comes as a container template, a release of 
 (`retronet-gateway-<version>`, the file `retronet-gateway_<version>_amd64.tar.zst`); the release
 notes have the download and its checksum.
 
-The retro bridge is a bridge with no ports and no address on the node (or a VLAN or an SDN VNet), in
-`/etc/network/interfaces`, applied with `ifreload -a`:
+The retro bridge is a bridge with no ports and no address on the node (or a VLAN or an SDN VNet),
+in `/etc/network/interfaces`, applied with `ifreload -a`. Either kind of bridge works; both were
+tested. A Linux bridge:
 
 ```
 auto vmbr99
@@ -353,6 +371,17 @@ iface vmbr99 inet manual
 	bridge-stp off
 	bridge-fd 0
 ```
+
+Or an Open vSwitch bridge (`apt install openvswitch-switch` first):
+
+```
+auto vmbr99
+iface vmbr99 inet manual
+	ovs_type OVSBridge
+```
+
+On a node with Docker, a Linux bridge needs one more rule: see "Known issue: Docker on the node
+drops traffic on a Linux bridge" below. An Open vSwitch bridge is not affected.
 
 Then:
 
@@ -371,7 +400,11 @@ wsh-retronet status
 `create` makes an unprivileged container, started at boot, with `net0` named `retro` on the retro
 bridge (the gateway's address, no gateway), `net1` named `uplink` on `vmbr0` by DHCP (`--uplink`,
 `--uplink-ip` and `--uplink-gw` change that), and a state mount point at `/var/lib/retronet`
-(`--state-size`, default 4 GiB, on `--storage`, default `local-lvm`). It refuses a retro bridge
+(`--state-size`, default 4 GiB, on `--storage`, default `local-lvm`; on a node without
+`local-lvm`, give another storage, e.g. `--storage local`). When the uplink bridge is VLAN-aware or
+a trunk whose untagged traffic is not the network the uplink belongs on (no DHCP there: the uplink
+gets only a link-local address), `--uplink-tag <vlan>` puts `tag=` on `net1`; `--tag <vlan>` does
+the same for `net0` when the retro net is a VLAN on a VLAN-aware bridge. It refuses a retro bridge
 that has an address on the node. The settings go into `/var/lib/retronet/retronet.conf` on the
 state volume, with the keys of "Configuration"; the template's `/sbin/init` makes the gateway read
 that file instead of `/etc/retronet/retronet.conf`. Edit it in the container (`pct enter 150`) and
@@ -387,6 +420,55 @@ stops on. There is no systemd in it, so `pct console` shows no login; use `pct e
 make a new container from a newer template and give it the old state volume
 (`pct move-volume <old> mp0 --target-vmid <new> --target-volume mp0`); nothing else in the
 container holds state.
+
+### Known issue: Docker on the node drops traffic on a Linux bridge
+
+**Symptom:** guests on the retro bridge get no DHCP lease. `tcpdump -ni vmbr99` shows their
+requests on the bridge, but they never reach the gateway's interface (`veth<ctid>i0`).
+
+**Cause:** Docker sets the iptables `FORWARD` policy to `DROP`, and with `br_netfilter` loaded
+(Docker loads it) `net.bridge.bridge-nf-call-iptables = 1` sends frames between the ports of a Linux
+bridge through that chain, so they are dropped. Open vSwitch bridges bypass `br_netfilter`. Any other
+firewall on the node with a `FORWARD` policy of `DROP` does the same.
+
+**Check:**
+
+```sh
+sysctl net.bridge.bridge-nf-call-iptables        # 1
+iptables -S FORWARD | head -1                    # -P FORWARD DROP
+```
+
+**Fix**, either of:
+
+- Use an Open vSwitch bridge as the retro bridge (above). Our test node does that, so it never
+  needed the rule below; the issue still applies to every node with Docker and a Linux bridge.
+- Keep the Linux bridge and let its frames pass, in Docker's `DOCKER-USER` chain (Docker's default
+  iptables backend). By hand, `iptables -I DOCKER-USER -i vmbr99 -o vmbr99 -j ACCEPT`, which lasts
+  until Docker or the node restarts. To keep it, a unit that runs after Docker,
+  `/etc/systemd/system/retronet-docker-user.service`:
+
+  ```ini
+  [Unit]
+  Description=Retro bridge vmbr99 past Docker's FORWARD drop
+  After=docker.service
+  PartOf=docker.service
+
+  [Service]
+  Type=oneshot
+  RemainAfterExit=yes
+  ExecStart=/bin/sh -c 'iptables -C DOCKER-USER -i vmbr99 -o vmbr99 -j ACCEPT 2>/dev/null || iptables -I DOCKER-USER -i vmbr99 -o vmbr99 -j ACCEPT'
+  ExecStop=-/usr/sbin/iptables -D DOCKER-USER -i vmbr99 -o vmbr99 -j ACCEPT
+
+  [Install]
+  WantedBy=docker.service
+  ```
+
+  then `systemctl daemon-reload && systemctl enable --now retronet-docker-user.service`. The rule
+  passes only frames that stay on the retro bridge, so the guests' isolation is unchanged: the
+  gateway still refuses everything past it.
+
+The Proxmox VE firewall (`firewall=1` on a guest's NIC) puts a Linux firewall bridge in front of the
+NIC, even on an Open vSwitch bridge; that combination with Docker on the node was not tried.
 
 ## As a Proxmox VE container from the OCI image
 
