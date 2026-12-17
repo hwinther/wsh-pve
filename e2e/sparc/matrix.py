@@ -451,12 +451,14 @@ OBP_FAIL = {"FAIL": r"(^|\] )panic(\[cpu| - kernel|: )|Kernel panic|BOP_ALLOC fa
                     r"executable|Boot load failed|No valid state has been set|Memory Address not Aligned"}
 # (case prefix, stored disk, GUEST of _sparc64.GUESTS, variables for both firmware). Debian 13's stored
 # disk stops in emergency mode (/boot) under both firmwares at the time of writing, so it isn't here.
+# FreeBSD 12.4 needs the ebus' BAR0 at 0xf0000000 from reset (pve-qemu wsh/0266).
 OBP_DISKS = [
     ("sol7", "install-sol7-sun4u.raw", "solaris", {"TIMEOUT": "1800"}),
     ("sol8", "install-sol8-sun4u.raw", "solaris", {"TIMEOUT": "1800"}),
     ("sol9", "install-sol9-sun4u.raw", "solaris", {"TIMEOUT": "1800"}),
     ("sol10", "install-sol10-sun4u.raw", "solaris10", {"TIMEOUT": "1800"}),
     ("debian7", "install-debian7-sun4u.raw", "debian", {}),
+    ("freebsd124", "install-freebsd124-sun4u.raw", "freebsd", {"TIMEOUT": "600"}),
 ]
 SOL7_CD = "Sol7.399InstallationSparc.iso"
 # (openboot-disks and openboot-features can run side by side: the pairs that are compared stay in one)
@@ -481,8 +483,13 @@ MATRICES["openboot-features"] = [
      {"GUEST": "solaris", **LEMU_PW, **OBP_FAIL, **OBP, "NET": "user", "TIMEOUT": "1800",
       "COMMANDS": "ifconfig hme1 plumb 10.0.2.15 netmask 255.255.255.0 up 2>&1; sleep 3; ping 10.0.2.2 5",
       "CHECK": r"10\.0\.2\.2 is alive"}),
+    # FreeBSD 12.4 with no NIC: the board's hme is there all the same (pve-qemu wsh/0267; without it
+    # the loader stops at `Memory Address not Aligned`, OpenBoot's net alias naming a missing device)
+    ("freebsd124-obp-nonic", "sparc64-boot-disk.py", "install-freebsd124-sun4u.raw", None,
+     {"GUEST": "freebsd", **LEMU_PW, **OBP_FAIL, **OBP, "NIC": "none", "TIMEOUT": "600",
+      "COMMANDS": "uname -a ;; ifconfig -l", "CHECK": ";; hme0"}),
     # the install CDs with -boot d (to suninstall's first question, past the kernel banner the solaris
-    # default stops at), and NetBSD's on the Rage Pro (on ttya it stops: openboot-known)
+    # default stops at), and NetBSD's on the Rage Pro
     ("sol7-cd-obp", "sparc64-boot-cd.py", None, SOL7_CD,
      {"GUEST": "solaris", **OBP, "EXPECT": r"Select a Language|What type of terminal"}),
     ("deb12-cd-obp", "sparc64-boot-cd.py", None, DEB12_CD64, {"GUEST": "debian", **OBP}),
@@ -496,25 +503,33 @@ MATRICES["openboot-features"] = [
      {**OBP, "GUEST": "solaris", "VGA": "ati", "CONSOLE": "fb", "COMMANDS": "banner ;; probe-ide",
       "CHECK": r"OpenBoot 3\.31 ;; Primary Master", "BOOT_CMD": "boot disk", "EXPECT": "console login",
       "STOPA": "keys"}),
-]
-MATRICES["openboot"] = MATRICES["openboot-disks"] + MATRICES["openboot-features"]
-# What doesn't work under OpenBoot yet, each failing until its cause is fixed (submodules/SPARC.md,
-# "Sun's OpenBoot 3.31 on sun4u"): NetBSD and OpenBSD on ttya stop after the kernel's own messages
-# (the userland's console output on the se port stalls mid-line), FreeBSD's loader stops at `Memory
-# Address not Aligned`, and a BREAK on ttya doesn't reach OpenBoot (the SAB 82532 model sends none).
-MATRICES["openboot-known"] = [
+    # the BSDs on ttya, whose console is the SAB 82532 there (interrupt-driven output: pve-qemu wsh/0264),
+    # and a BREAK on ttya at Solaris 9's login (the SAB's BRK/BRKT, wsh/0264) back into OpenBoot, then go.
+    # OpenBSD without a NIC (the board's spare hme, wsh/0267) and with the board's sunhme: it reads the
+    # NIC's address from the ebus' flash through the ebus' BAR0 (data error at hme0 before wsh/0266),
+    # configured by hand, and a ping of the gateway
     ("netbsd111-obp", "sparc64-boot-disk.py", "install-netbsd111-sparc64.raw", None,
      {"GUEST": "netbsd", **LEMU_PW, **OBP_FAIL, **OBP, "TIMEOUT": "600"}),
     ("openbsd80-obp", "sparc64-boot-disk.py", "install-openbsd80-sun4u.raw", None,
-     {"GUEST": "openbsd", **LEMU_PW, **OBP_FAIL, **OBP, "TIMEOUT": "600"}),
-    ("freebsd124-obp", "sparc64-boot-disk.py", "install-freebsd124-sun4u.raw", None,
-     {"GUEST": "freebsd", **LEMU_PW, **OBP_FAIL, **OBP, "TIMEOUT": "600"}),
+     {"GUEST": "openbsd", **LEMU_PW, **OBP_FAIL, **OBP, "NIC": "none", "TIMEOUT": "600"}),
     ("nb111-cd-obp", "sparc64-boot-cd.py", None, NB111_CD64, {"GUEST": "netbsd", **OBP, "TIMEOUT": "600"}),
-    ("ob80-cd-obp", "sparc64-boot-cd.py", None, OB80_CD64, {"GUEST": "openbsd", **OBP, "TIMEOUT": "600"}),
+    ("ob80-cd-obp", "sparc64-boot-cd.py", None, OB80_CD64,
+     {"GUEST": "openbsd", **OBP, "NIC": "none", "TIMEOUT": "600"}),
+    ("openbsd80-obp-hme", "sparc64-boot-disk.py", "install-openbsd80-sun4u.raw", None,
+     {"GUEST": "openbsd", **LEMU_PW, **OBP, "NET": "user", "TIMEOUT": "600",
+      "FAIL": OBP_FAIL["FAIL"] + r"|data_access_error",
+      "COMMANDS": "ifconfig hme0 inet 10.0.2.15 netmask 255.255.255.0 up ;; sleep 3; ping -c 3 10.0.2.2",
+      "CHECK": r";; 3 packets transmitted, [1-3] packets received"}),
     ("obp-break-ttya", "openboot-prompt.py", "install-sol9-sun4u.raw", None,
      {**OBP, "GUEST": "solaris", "COMMANDS": "banner", "CHECK": r"OpenBoot 3\.31", "BOOT_CMD": "boot disk",
       "STOPA": "break"}),
 ]
+MATRICES["openboot"] = MATRICES["openboot-disks"] + MATRICES["openboot-features"]
+# What doesn't work under OpenBoot yet, each failing until its cause is fixed (submodules/SPARC.md,
+# "Sun's OpenBoot 3.31 on sun4u"). Empty since pve-qemu wsh/0264-0267: the BSDs on ttya, a BREAK on
+# ttya, FreeBSD's loader and console, and OpenBSD with the board's sunhme all pass (openboot-disks,
+# openboot-features).
+MATRICES["openboot-known"] = []
 # The SS-5's CS4231 on a LEMU branch (suite sun4m-audio, for CS4231 branches such as the one of
 # tenox7/lemu#33): Solaris 8 and 9 log `audiocs0:Couldn't set value (... 0x00 0x88)` at the
 # first open of /dev/audio when I3 doesn't read back what was written (pve-qemu wsh/0194). Each case
@@ -648,6 +663,7 @@ def main():
     p.add_argument("--bench", default="/mnt/os/disks/bench-sol26.raw", help="the bench disk (read only)")
     p.add_argument("--timeout", type=int, default=3600, help="seconds per case")
     a = p.parse_args()
+    os.makedirs(a.runs, exist_ok=True)  # an empty matrix (openboot-known) still writes its summary
 
     rows, failed, skipped, bench = [], 0, 0, {}
     for name, scenario, disk, iso, variables in MATRICES[a.matrix]:
