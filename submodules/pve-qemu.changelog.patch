@@ -1,8 +1,15 @@
 diff --git a/debian/changelog b/debian/changelog
-index 9da9d72..dd427e9 100644
+index 9da9d72..1095f10 100644
 --- a/debian/changelog
 +++ b/debian/changelog
-@@ -1,10 +1,384 @@
+@@ -1,10 +1,391 @@
++pve-qemu-kvm (11.1.3-4+wsh56) trixie; urgency=medium
++
++  * fix(sparc): the BSDs on ttya, FreeBSD 12.4 and OpenBSD's hme under
++    Sun's OpenBoot on sun4u (#720)
++
++ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Thu, 17 Dec 2026 22:57:55 +0000
++
 +pve-qemu-kvm (11.1.3-4+wsh55) trixie; urgency=medium
 +
 +  * feat(sparc64): offer Sun's OpenBoot 3.31 on sun4u (#716)
