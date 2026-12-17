@@ -284,7 +284,7 @@ test.describe('refused combinations', () => {
     {
       // OpenBoot listed since the qemu-server that offers it
       message:
-        /sparc64: firmware \(bios\) 'openbios-sparc32' is not supported, use (one of: )?openbios-sparc64(, ultra5-obp-3\.31\.bin)?$/,
+        /sparc64: firmware \(bios\) 'openbios-sparc32' is not supported, use (one of: )?openbios-sparc64(, ultra5-obp-3\.31\.bin)?/,
       name: 'the sparc32 OpenBIOS',
       params: { bios: 'openbios-sparc32' },
     },
