@@ -77,7 +77,8 @@ them](/guides/sparc-recordings/#sunos-412-and-solaris-21-to-251-on-sparcserver-6
   than one CPU is refused with that reason, and the wizard doesn't offer it.
 - **Sun's 600MP PROM** (`bios: ss600mp.bin`, ROM Rev. 2.14, also a SuperSPARC PROM) needs a
   `pve-qemu-kvm` with pve-qemu patches up to `wsh/0188` and a qemu-server and pve-manager that list it
-  in the SS-600MP profile. The image isn't in any package: put your own in `/usr/share/kvm/` on the
+  in the SS-600MP profile. `pve-qemu-kvm` from this repository installs the image (`submodules/sparc`);
+  with another build put your own in `/usr/share/kvm/` on the
   node (`wsh-sun-proms install --source <your source> ss600mp.bin`, below, checks it against its
   hash); without it the VM doesn't start (`could not load prom 'ss600mp.bin'`). Give it 256 MB or
   more (with 64 or 128 MB its self test loops before it prints anything) and a serial console
@@ -127,14 +128,14 @@ them](/guides/sparc-recordings/#sunos-412-and-solaris-21-to-251-on-sparcserver-6
 `wsh-sun-proms`, in the `wsh-lab` package (`apt install wsh-lab`), installs Sun boot PROM images
 you are entitled to use, from a source you provide, into `/usr/share/kvm` on the node. That is where
 QEMU loads firmware from, so the BIOS selector and the profiles above find them by name (`ss5.bin`,
-`ss20_v2.25_rom`, `lx.bin`, `ss600mp.bin`). The tool has no images and no default source. It checks every file
+`ss20_v2.25_rom`, `lx.bin`, `ss600mp.bin`, and `ultra5-obp-3.31.bin` for sparc64). The tool has no images and no default source. It checks every file
 against a manifest of known images (file name, size, SHA-256 and the machine that runs it) and
 refuses an unknown or differing file unless you add `--force`.
 
 ```sh
 wsh-sun-proms install --source <your PROM source>   # as root on the node
 wsh-sun-proms status                                # which PROMs are there, and from where
-wsh-sun-proms verify --all                          # exit 1 unless all five are there and match
+wsh-sun-proms verify --all                          # exit 1 unless all six are there and match
 ```
 
 The source can be:
@@ -167,7 +168,7 @@ Hardware editors offer only it.
 
 | Machine | BIOS | CPU | RAM | Disks and CD-ROMs | Network | Display |
 | ------- | ---- | --- | --- | ----------------- | ------- | ------- |
-| `sun4u` | OpenBIOS (default) | one, the machine's UltraSPARC IIi | up to 8192 MB (512 MB in the wizard) | the built-in IDE: `ide0` to `ide3` (wizard: disk `ide0`, CD-ROM `ide2`) | `sunhme` (default), `virtio`, `e1000`, `rtl8139`, `ne2k_pci`; at most four | `std` (VGA, default), `ati` (the ATI Rage Pro, with a Sun keyboard and mouse), `serial0`, none |
+| `sun4u` | OpenBIOS (default), or Sun's OpenBoot 3.31 (`ultra5-obp-3.31.bin`, [below](#suns-openboot-331-ultra-510)) | one, the machine's UltraSPARC IIi | up to 8192 MB (512 MB in the wizard); 256, 512, 768 or 1024 MB with OpenBoot | the built-in IDE: `ide0` to `ide3` (wizard: disk `ide0`, CD-ROM `ide2`) | `sunhme` (default), `virtio`, `e1000`, `rtl8139`, `ne2k_pci`; at most four | `std` (VGA, default), `ati` (the ATI Rage Pro, with a Sun keyboard and mouse), `serial0`, none |
 
 - **Boot device:** OpenBIOS boots one device and doesn't try the next, and it can't follow the boot
   paths x86 VMs get. qemu-server therefore passes the first drive of the boot order that holds
@@ -914,6 +915,69 @@ qemu-server builds): Solaris 8 2/02, 9 9/05 and 10 1/13 to a CDE session, with l
 terminal driven by the keyboard and mouse. Details: `submodules/SPARC.md`, "LEMU's sun4u work of
 2026-12-11" and "The ATI Rage Pro in qemu-server". NetBSD 11.1 runs its console on the card too
 (`machfb0`, `wsdisplay0` at 1152x900, the Sun keyboard as `wskbd0`, the mouse as `wsmouse0`).
+
+### Sun's OpenBoot 3.31 (Ultra 5/10)
+
+BIOS **Ultra 5/10 OpenBoot 3.31** (`bios: ultra5-obp-3.31.bin`) starts a sparc64 VM with Sun's own
+firmware for the Ultra 5 and 10 in place of OpenBIOS: the Sun banner, the `ok` prompt with Sun's
+commands (`probe-ide`, `show-devs`, `devalias`, `printenv`, `boot`), and Stop-A on the Sun keyboard.
+QEMU then gives the machine the Ultra 5's layout (its interrupt wiring, the Ultra 5 ebus and the
+360 MHz clock). It needs a `pve-qemu-kvm` with pve-qemu `wsh/0254`, a qemu-server and pve-manager that
+offer it, and the image in `/usr/share/kvm` (`pve-qemu-kvm` from this repository has it;
+`wsh-sun-proms` installs it from a source of yours otherwise).
+
+```sh
+qm set <vmid> --bios ultra5-obp-3.31.bin --memory 1024   # back: qm set <vmid> --delete bios
+```
+
+- **Memory: 256, 512, 768 or 1024 MB.** OpenBoot probes four 256 MB memory sides; qemu-server
+  refuses other sizes and the memory field takes only these.
+- **Boot device:** qemu-server passes the boot order as OpenBoot's `boot-device` (`-prom-env`), the
+  drives that hold something in order by OpenBoot's names: `disk0` to `disk3` for the IDE disks, and
+  `cdrom` for the CD-ROM on `ide2` (the full device path for a CD-ROM elsewhere). Unlike OpenBIOS,
+  OpenBoot tries the next device when one doesn't boot. A new VM boots its install CD, then the disk
+  once the CD is ejected. Network boot isn't offered.
+- **Display and console:** with `std` or `ati` OpenBoot draws its banner and `ok` prompt on the Rage
+  Pro (1152x900); use `ati`, which adds the Sun keyboard (typing and Stop-A were tested with it, not
+  with `std`). With `serial0` or none it says `Keyboard not present. Using ttya` and the console is
+  the serial port.
+- **NICs:** at most four as before. The first `sunhme` becomes the board's own NIC, OpenBoot's
+  `network@1,1` (qemu-server passes it with `-net nic`); further NICs go on PCI bus B, where
+  OpenBoot gives them no MAC address and Solaris has no driver for them.
+- **Settings don't persist yet.** No NVRAM volume on sparc64: a `setenv` at the `ok` prompt lasts
+  until the VM stops, and qemu-server sets `boot-device` at every start.
+- **Solaris installed under OpenBIOS boots under OpenBoot** (and back) without changes, but its NIC
+  gets a new instance: `hme0: no such interface` at boot, the card is `hme1` (the instance in
+  `/etc/path_to_inst` follows the device path, which differs between the two firmwares). Rename
+  `/etc/hostname.hme0` to `hostname.hme1`, or install under OpenBoot.
+
+What runs (sparc lab, QEMU started as qemu-server builds it, 1024 MB, serial console; seconds from
+QEMU's start to the login prompt, the same disk under OpenBIOS for comparison):
+
+| Guest | OpenBoot | OpenBIOS |
+| ----- | -------- | -------- |
+| Solaris 7 (3/99) | 47.0 | 53.3 |
+| Solaris 8 | 52.1 | 75.4 |
+| Solaris 9 (9/05) | 41.4 (256-768 MB: 35.7-39.6) | 31.8 |
+| Solaris 10 (1/13) | 209.9 | 184.9 |
+| Debian 7.11 | 165.0 | 97.9 |
+| Solaris 7 CD to its installer (`-boot d`) | 88.6 | 66.8 |
+| Debian 12 netinst CD to its installer | 81.7 | |
+| NetBSD 11.1 CD on the Rage Pro (`vga: ati`) to sysinst | 53.9 | |
+
+The `ok` prompt comes 10-14 s after the start (with `auto-boot?` false); `probe-ide`, `show-devs`,
+`devalias` and `printenv` work, `boot disk` reaches Solaris 9's login in 24 s from there, and Stop-A on
+the Sun keyboard (`vga: ati`) stops Solaris at `ok` in about 3 s, `go` resumes it.
+
+Not working yet with OpenBoot:
+
+- **NetBSD 11.1 and OpenBSD 8.0 on the serial console** stop after the kernel's messages (the
+  installed disks and the CDs): the userland's console output on ttya stalls mid-line. NetBSD's CD
+  runs on the Rage Pro (`vga: ati`). Use OpenBIOS for them.
+- **FreeBSD 12.4:** its loader stops at `Memory Address not Aligned` and drops to `ok`.
+- **A serial BREAK** on ttya (QMP `chardev-send-break`) doesn't reach OpenBoot; Stop-A on
+  the keyboard does.
+- **Network boot** isn't offered.
 
 ### Tribblix (illumos)
 
