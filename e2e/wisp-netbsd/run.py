@@ -41,10 +41,11 @@ wisp_run = load_wisp_run()
 
 # arch -> QEMU binary, machine arguments, memory (MiB), how the kernel is loaded ("kernel":
 # QEMU's -kernel; "disk": the boot disk). The arch names are wisp's (the result line's arch= must
-# match), the kernels NetBSD's sparc, sparc64 and amd64.
+# match), the kernels NetBSD's sparc, sparc64 and amd64. sun4u names OpenBIOS: without -bios or
+# -kernel it starts Sun's OpenBoot when ultra5-obp-3.31.bin is installed (pve-qemu wsh/0254).
 ARCHES = {
     "sparc32": ("qemu-system-sparc", ["-M", "SS-5"], 128, "kernel"),
-    "sparc64": ("qemu-system-sparc64", ["-M", "sun4u"], 256, "disk"),
+    "sparc64": ("qemu-system-sparc64", ["-M", "sun4u", "-bios", "openbios-sparc64"], 256, "disk"),
     "x86_64": ("qemu-system-x86_64", ["-M", "pc"], 128, "kernel"),
 }
 
