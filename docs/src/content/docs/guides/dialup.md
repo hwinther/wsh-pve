@@ -110,7 +110,9 @@ The hang-up script matters: the modem control lines do not cross the socket, so 
 `ATH0` the modem stays online and the next call fails. For 5557 add `user dialup` and the matching
 `pap-secrets` line.
 
-**Windows 9x, NT 4, XP** (not tested):
+**Windows 9x, NT 4, XP** (with this recipe, not tested; Windows 98 SE worked against the
+[retro net gateway](/guides/retronet/#in-the-guest), where automatic detection installed a "Standard
+Modem" on COM1 and Dial-Up Networking's defaults were enough):
 
 - Add a "Standard 28800 bps Modem" or "Standard 56000 bps Modem" on COM1 by hand, maximum speed
   115200, "Wait for dial tone" off.

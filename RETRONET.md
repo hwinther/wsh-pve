@@ -335,8 +335,14 @@ Decided:
 
 ## Open
 
-- A guest dialer end to end through `wsh-retronet line` on a node (Windows 98 Dial-Up Networking),
-  and a VM guest on an Open vSwitch retro bridge.
+- A terminal call (the BBS on 5552, `modem_telnet`) survives the guest's hang-up: DTR does not cross
+  the relay's socket, so the modem stays connected and the next call fails (Windows error 630) until
+  `+++`/`ATH` or a relay restart. Fix in the relay (carry DTR, e.g. hang up when the guest's serial
+  port closes or its modem control lines drop) or in atduck (an idle timeout on terminal calls).
+  Found 2026-12-18 with Windows 98 SE and HyperTerminal; PPP calls are not affected.
+- More guest dialers: Windows 95, NT 4 and XP, and the numbers 5557, 5559 and 5560 from a guest
+  (Windows 98 SE on 5555, through `line` on a node, and by NIC on an OVS retro bridge, passed
+  2026-12-18).
 - One gateway for the cluster or one per node. A shared gateway needs the retro network as a VLAN or
   SDN VNet on every node; dial-up works with either since stage 2 (a TCP relay from the node that runs
   the VM, or the UNIX socket for a gateway on the same node). The image works either way.

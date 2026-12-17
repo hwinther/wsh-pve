@@ -1463,8 +1463,10 @@ merged; what is left of them is item 2 under "Next".
   MS-CHAPv2 and MPPE numbers (as in `e2e/dialup`), a fixed address per VM (a login per VM), and traffic
   between dial-up and NIC guests (forwarding within the retro subnet; RETRONET.md, "Open").
 - **Retro net, left after stage 3.** Run on a node 2026-12-18 (RETRONET.md, "Stage 3: on a node").
-  Left: a guest dialer end to end through `wsh-retronet line` on a node (Windows 98 Dial-Up
-  Networking), a DOS or Windows guest by NIC, a VM guest on an Open vSwitch retro bridge, the
+  Windows 98 SE passed the same day: Dial-Up Networking on 5555 through `wsh-retronet line`, and by
+  NIC on an Open vSwitch retro bridge. Left: terminal calls (the BBS) that stay connected after the
+  guest hangs up, because DTR does not cross the relay (RETRONET.md, "Open"), more guest dialers
+  (Windows 95, NT 4, XP; 5557, 5559, 5560), a DOS guest by NIC, the
   `DOCKER-USER` unit for a Linux retro bridge on a node with Docker (documented, not run as a unit),
   and a new container from a newer template on the same state volume. Not built: a GUI (stage 4), the template in
   `pveam`'s list (it is a release download), the OCI path's details (RETRONET guide).
