@@ -48,12 +48,24 @@ named
 on the uplink bridge, and a state mount point at /var/lib/retronet. The settings go into
 /var/lib/retronet/retronet.conf on that mount point (the keys are those of
 /etc/retronet/retronet.conf in the container), so a container made later from a newer template with
-the same volume keeps them. The retro bridge must exist and have no IPv4 address on the node.
+the same volume keeps them. The retro bridge, a Linux bridge or an Open vSwitch bridge, must exist
+and have no IPv4 address on the node.
 Options:
 .RS
 .TP
+.BI \-\-tag " VLAN"
+A VLAN tag (1 to 4094) on
+.BR net0 ,
+when the retro net is a VLAN on a VLAN-aware bridge.
+.TP
 .BI \-\-uplink " BRIDGE"
 The uplink's bridge (default vmbr0).
+.TP
+.BI \-\-uplink\-tag " VLAN"
+A VLAN tag (1 to 4094) on
+.BR net1 ,
+when the uplink bridge is a VLAN-aware bridge or trunk whose untagged traffic is not the network the
+uplink belongs on (no DHCP there, for example).
 .TP
 .BI \-\-uplink\-ip " dhcp|CIDR"
 The uplink's address (default dhcp), and with a static one

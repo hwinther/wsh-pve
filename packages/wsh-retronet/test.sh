@@ -9,7 +9,7 @@
 # own command line (the unit's ExecStart, as systemd expands it) carries bytes both ways between a
 # fake QEMU serial socket and a fake modem; the wsh-retronet command, against stand-ins for pct, qm,
 # systemctl, modprobe, systemd-tmpfiles and ip that record their arguments, creates the container
-# as documented, writes the settings on the state mount point with the container root's owner,
+# as documented (VLAN tags, a Linux or an OVS retro bridge), writes the settings on the state mount point with the container root's owner,
 # shares the modem, refuses a second gateway and a VM whose console is the port, and makes and
 # removes lines; after `apt purge` none of its files are left. The gateway itself and its template
 # are tested by retronet/test.sh and retronet/test/ct-lxc.sh. Exit 0 when everything passed.
@@ -74,7 +74,7 @@ echo "$c \$*" >> $log
 case "$c \$1" in
 "pct config")
 	case "\$2" in
-	900) printf 'arch: amd64\nhostname: retronet\nunprivileged: 1\nnet0: name=retro,bridge=vmbr99\n' ;;
+	900 | 902 | 903) printf 'arch: amd64\nhostname: retronet\nunprivileged: 1\nnet0: name=retro,bridge=vmbr99\n' ;;
 	901) printf 'arch: amd64\nhostname: other\nunprivileged: 1\nlxc.idmap: u 0 200000 65536\nlxc.idmap: g 0 200000 65536\n' ;;
 	*) exit 2 ;;
 	esac
@@ -93,7 +93,7 @@ case "$c \$1" in
 	104) printf 'name: tty\nserial0: /dev/ttyS0\n' ;;
 	*) exit 2 ;;
 	esac ;;
-"ip link") [ "\$4" = vmbr99 ] || [ "\$4" = vmbr0 ] || exit 1 ;;
+"ip link") [ "\$4" = vmbr99 ] || [ "\$4" = vmbr98 ] || [ "\$4" = vmbr0 ] || exit 1 ;;
 "ip -o") [ "\$6" = vmbr0 ] && echo "2: vmbr0 inet 192.0.2.5/24 scope global vmbr0" ;;
 "systemctl list-unit-files") ls /etc/wsh-retro-test-enabled 2> /dev/null | sed 's/\$/ enabled enabled/' ;;
 "systemctl is-active") echo inactive ;;
@@ -116,6 +116,13 @@ check "create refuses a retro bridge with an address on the node" sh -c \
 	"! PATH=$stubs:\$PATH /usr/sbin/wsh-retronet create 900 --template local:vztmpl/t.tar.zst --bridge vmbr0 --uplink vmbr99 --address 10.0.99.1/24 2>/dev/null"
 check "create refuses an address without a prefix" sh -c \
 	"! PATH=$stubs:\$PATH /usr/sbin/wsh-retronet create 900 --template local:vztmpl/t.tar.zst --bridge vmbr99 --address 10.0.99.1 2>/dev/null"
+for bad in 0 4095 10a; do
+	check "create refuses --uplink-tag $bad" sh -c \
+		"! PATH=$stubs:\$PATH /usr/sbin/wsh-retronet create 900 --template local:vztmpl/t.tar.zst --bridge vmbr99 --address 10.0.99.1/24 --uplink-tag $bad 2>/dev/null"
+done
+check "create refuses --tag 4095" sh -c \
+	"! PATH=$stubs:\$PATH /usr/sbin/wsh-retronet create 900 --template local:vztmpl/t.tar.zst --bridge vmbr99 --address 10.0.99.1/24 --tag 4095 2>/dev/null"
+check "nothing was created by the refused calls" sh -c "! grep -q '^pct create' $log"
 : > "$log"
 run create 900 --template local:vztmpl/retronet-gateway_0.1-gabc_amd64.tar.zst --bridge vmbr99 \
 	--address 10.0.99.1/24 --storage tank --modem --start
@@ -126,6 +133,7 @@ for want in '900 local:vztmpl/retronet-gateway_0.1-gabc_amd64.tar.zst' '--unpriv
 	'--net1 name=uplink,bridge=vmbr0,ip=dhcp' '--onboot 1'; do
 	check "pct create has $want" sh -c "printf '%s' \"\$1\" | grep -qF -- \"\$2\"" _ "$create" "$want"
 done
+check "pct create has no tag without --tag and --uplink-tag" sh -c "! printf '%s' \"\$1\" | grep -q tag=" _ "$create"
 conf=/tmp/ct900/var/lib/retronet/retronet.conf
 check "the settings have the address" grep -qx 'address = 10.0.99.1/24' "$conf"
 check "the settings have modem = yes" grep -qx 'modem = yes' "$conf"
@@ -139,6 +147,21 @@ check "the directory belongs to 100000" test "$(stat -c '%u:%g' /tmp/wsh-retro/m
 check "/dev/ppp as dev0" grep -qx 'pct set 900 --dev0 /dev/ppp' "$log"
 check "the directory as mp1 (mp0 is the state)" grep -qx 'pct set 900 --mp1 /tmp/wsh-retro/modem,mp=/tmp/wsh-retro/modem' "$log"
 check "started" grep -qx 'pct start 900' "$log"
+: > "$log"
+run create 902 --template local:vztmpl/retronet-gateway_0.1-gabc_amd64.tar.zst --bridge vmbr99 \
+	--address 10.0.99.1/24 --storage tank --tag 99 --uplink-tag 20 > /dev/null
+create=$(grep '^pct create' "$log")
+check "--tag: net0 has tag=99" sh -c "printf '%s' \"\$1\" | grep -qF -- '--net0 name=retro,bridge=vmbr99,ip=10.0.99.1/24,tag=99'" _ "$create"
+check "--uplink-tag: net1 has tag=20" sh -c "printf '%s' \"\$1\" | grep -qF -- '--net1 name=uplink,bridge=vmbr0,ip=dhcp,tag=20'" _ "$create"
+# an Open vSwitch bridge is a network device like a Linux bridge (ip link / ip addr see both): the
+# stand-in ip knows vmbr98 as one, with no address
+: > "$log"
+run create 903 --template local:vztmpl/retronet-gateway_0.1-gabc_amd64.tar.zst --bridge vmbr98 \
+	--address 10.0.98.1/24 --storage tank > /dev/null
+check "create on an OVS bridge (vmbr98) checks it with ip and creates net0 on it" sh -c \
+	"grep -qx 'ip link show dev vmbr98' $log && grep -q -- '--net0 name=retro,bridge=vmbr98,ip=10.0.98.1/24' $log"
+check "create refuses a bridge the node doesn't have" sh -c \
+	"! PATH=$stubs:\$PATH /usr/sbin/wsh-retronet create 904 --template local:vztmpl/t.tar.zst --bridge vmbr97 --address 10.0.97.1/24 2>/dev/null"
 : > "$log"
 run modem 900 > /tmp/out
 check "modem again on the same container adds nothing" sh -c "! grep -q '^pct set' $log"
