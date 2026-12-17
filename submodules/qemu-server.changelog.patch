@@ -1,8 +1,14 @@
 diff --git a/debian/changelog b/debian/changelog
-index 3b036ceb..194be384 100644
+index 3b036ceb..69bb35f0 100644
 --- a/debian/changelog
 +++ b/debian/changelog
-@@ -1,10 +1,70 @@
+@@ -1,10 +1,76 @@
++qemu-server (9.2.24+wsh10) trixie; urgency=medium
++
++  * feat(sparc64): offer Sun's OpenBoot 3.31 on sun4u (#716)
++
++ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Thu, 17 Dec 2026 15:46:27 +0000
++
 +qemu-server (9.2.24+wsh9) trixie; urgency=medium
 +
 +  * feat(sparc): take in tenox7/lemu#30 and LEMU's sparc work of 2026-
