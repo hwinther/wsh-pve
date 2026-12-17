@@ -74,13 +74,16 @@ and OpenBIOS 0048, and `wsh/0057`, `0066`-`0067` and `0210` dropped for #30's DB
 subject and then compared by content. Every patch here has a row (the x86 ones taken from LEMU in
 their own table). The pve-qemu series uses
 `wsh/0001`-`0056`, `0058`-`0065`, `0068`-`0073`, `0110`-`0115`, `0120`-`0161`, `0170`-`0209` and
-`0211`-`0263`; the numbers in between are not used (`wsh/0073` comes before `wsh/0059` in `debian/patches/series`). The code is the same as on
+`0211`-`0268`; the numbers in between are not used (`wsh/0073` comes before `wsh/0059` in `debian/patches/series`). The code is the same as on
 LEMU's `master` for every patch in LEMU but the deliberate differences in their rows, and the same
 as on `feat/ss600mp-fixes` for the SS-600MP series and OpenBIOS 0028. `wsh/0073`, `0218`-`0222`, `0223`-`0237`, `0240`-`0242` and `0245`-`0261` are LEMU's own
 code. Not in LEMU: `wsh/0051`-`0052`, `0196`-`0199` and `0215`-`0217` (the last three pairs
 planned, above), `0238`-`0239` (the sun4u context flush, 2026-12-12; not planned yet), `0243`-`0244` (that flush
-with LEMU's range flush of `0242`), `0262` (the MXCC stream read-back of `0256`) and `0263` (a qtest
-of `0248`'s `ultra5-irqs` with `0198`). `wsh/0130`-`0132` are for PVE only. OpenBIOS 0012, a draft that did not work, is
+with LEMU's range flush of `0242`), `0262` (the MXCC stream read-back of `0256`), `0263` (a qtest
+of `0248`'s `ultra5-irqs` with `0198`), `0264`-`0265` (the SAB 82532 of `0249`: masked interrupts
+held, BREAK; 2026-12-17, not offered to LEMU yet) and `0266`-`0268` (the Ultra 5/10 board of `0254`
+under OpenBoot: the ebus' BAR0 at reset, the board's hme always there, and their qtest; 2026-12-17,
+not offered to LEMU yet). `wsh/0130`-`0132` are for PVE only. OpenBIOS 0012, a draft that did not work, is
 gone; 0030 took its place.
 
 Whether a patch that LEMU doesn't have would apply: on 2026-11-25 the pve-qemu patches were
@@ -313,6 +316,11 @@ This page is about sending our patches *to LEMU*. What may go to QEMU is decided
 | wsh/0261-hw-display-tcx-find-tcx-8-bit-without-memmem | LEMU origin | hw/display/tcx: find tcx-8-bit without memmem | [`8e323824fe`](https://github.com/tenox7/lemu/commit/8e323824fe27a7271a9573da5e176a496782d63a) | master | pair only |
 | wsh/0262-target-sparc-read-the-MXCC-stream-source-and-destina | built on LEMU | - | none | none | not in LEMU; would apply to LEMU's `ldst_helper.c` (the same line): not checked yet |
 | wsh/0263-tests-qtest-test-the-sunhme-s-interrupt-with-the-Ult | built on LEMU | - | none | none | not in LEMU; needs `wsh/0198` (planned for LEMU, third) |
+| wsh/0264-hw-char-sab82532-hold-masked-interrupts-and-a-BREAK- | built on LEMU | - | none | none | not in LEMU; a fix of LEMU's `hw/char/sab82532.c` (`3c5e7317d1`), would apply to LEMU's `master`: not checked yet |
+| wsh/0265-tests-qtest-test-the-SAB-82532-s-held-interrupts-and | built on LEMU | - | none | none | not in LEMU; with `wsh/0264` |
+| wsh/0266-hw-sparc64-sun4u-the-ultra-5-ebus-bar0-at-0xf0000000 | built on LEMU | - | none | none | not in LEMU; a fix of the Ultra 5/10 board of LEMU's `e4822c91a6` (`wsh/0254`) in `hw/sparc64/sun4u.c`, would apply to LEMU's `master`: not checked yet |
+| wsh/0267-hw-sparc64-sun4u-the-ultra-5-s-on-board-hme-always-th | built on LEMU | - | none | none | not in LEMU; the same board, after `wsh/0266` |
+| wsh/0268-tests-qtest-test-the-ultra-5-s-ebus-bar0-and-on-board | built on LEMU | - | none | none | not in LEMU; with `wsh/0266`-`0267` |
 
 | OpenBIOS patch | class | LEMU side (file, commit subject) | hash | branch | status |
 |---|---|---|---|---|---|

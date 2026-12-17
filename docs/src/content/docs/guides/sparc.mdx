@@ -943,7 +943,9 @@ qm set <vmid> --bios ultra5-obp-3.31.bin --memory 1024   # back: qm set <vmid> -
   the serial port.
 - **NICs:** at most four as before. The first `sunhme` becomes the board's own NIC, OpenBoot's
   `network@1,1` (qemu-server passes it with `-net nic`); further NICs go on PCI bus B, where
-  OpenBoot gives them no MAC address and Solaris has no driver for them.
+  OpenBoot gives them no MAC address and Solaris has no driver for them. Without a `sunhme` (no NIC,
+  or only virtio, e1000 or rtl8139) the board still has its own one, with no network behind it, as
+  a real Ultra 5/10 does: FreeBSD's loader needs it.
 - **Settings don't persist yet.** No NVRAM volume on sparc64: a `setenv` at the `ok` prompt lasts
   until the VM stops, and qemu-server sets `boot-device` at every start.
 - **Solaris installed under OpenBIOS boots under OpenBoot** (and back) without changes, but its NIC
@@ -961,22 +963,24 @@ QEMU's start to the login prompt, the same disk under OpenBIOS for comparison):
 | Solaris 9 (9/05) | 41.4 (256-768 MB: 35.7-39.6) | 31.8 |
 | Solaris 10 (1/13) | 209.9 | 184.9 |
 | Debian 7.11 | 165.0 | 97.9 |
+| FreeBSD 12.4 | 78.5 | 46.0 |
 | Solaris 7 CD to its installer (`-boot d`) | 88.6 | 66.8 |
 | Debian 12 netinst CD to its installer | 81.7 | |
 | NetBSD 11.1 CD on the Rage Pro (`vga: ati`) to sysinst | 53.9 | |
+| NetBSD 11.1, OpenBSD 8.0 on the serial console (`vga: serial0`) to login | 53.6, 137.8 | 46.4, 121.0 |
 
 The `ok` prompt comes 10-14 s after the start (with `auto-boot?` false); `probe-ide`, `show-devs`,
 `devalias` and `printenv` work, `boot disk` reaches Solaris 9's login in 24 s from there, and Stop-A on
-the Sun keyboard (`vga: ati`) stops Solaris at `ok` in about 3 s, `go` resumes it.
+the Sun keyboard (`vga: ati`) stops Solaris at `ok` in about 3 s, `go` resumes it. A serial BREAK on
+ttya (QMP `chardev-send-break`) does the same for Solaris and takes NetBSD into ddb (pve-qemu-kvm with
+`wsh/0264`). NetBSD and OpenBSD on the serial console need `wsh/0264` too: before it their console
+output stopped after the kernel's messages. OpenBSD with a NIC needs `wsh/0266` (before it, it stopped
+at `hme0` with `data error type 32`), FreeBSD `wsh/0266`-`0267`.
 
 Not working yet with OpenBoot:
 
-- **NetBSD 11.1 and OpenBSD 8.0 on the serial console** stop after the kernel's messages (the
-  installed disks and the CDs): the userland's console output on ttya stalls mid-line. NetBSD's CD
-  runs on the Rage Pro (`vga: ati`). Use OpenBIOS for them.
-- **FreeBSD 12.4:** its loader stops at `Memory Address not Aligned` and drops to `ok`.
-- **A serial BREAK** on ttya (QMP `chardev-send-break`) doesn't reach OpenBoot; Stop-A on
-  the keyboard does.
+- **NetBSD's ddb on ttya** takes keys one at a time: a line pasted in one go loses all but its first
+  character there (the shell and the installers are fine).
 - **Network boot** isn't offered.
 
 ### Tribblix (illumos)
