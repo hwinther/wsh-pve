@@ -72,9 +72,9 @@ section "x86".
 
 ## SPARC items waiting on LEMU merges
 
-In order: #29 (pcnet, escc and scsi-disk Sun quirks) → #30 (sun4m cg14 + SX, cg6, a DBRI that plays, `sun-hme-sbus`;
-it replaces our DBRI wsh/0057, 0066-0067) → #35 (our SS-600MP series) → #23. Take #29 and #30 together, not in
-parts. Details in lemu-port.md.
+#29 and #30 (sun4m cg14 + SX, cg6, a DBRI that plays, `sun-hme-sbus`) are merged and carried as one patch,
+`wsh/0256` (2026-12-17); its DBRI replaced our wsh/0057, 0066-0067 and 0210. Waiting: #35 (our SS-600MP
+series) → #23. Details in lemu-port.md.
 
 ## Elsewhere
 

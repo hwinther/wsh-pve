@@ -7,6 +7,10 @@ and the qtest `0058`; not in a published package yet. Our own finding in QEMU's 
 of LEMU (column "may send" in [README.md](README.md)). Tested in the lab (`submodules/SPARC.md`,
 "SPARCstation LX with its own PROM").
 
+Since 2026-12-17 (in review) wsh-pve no longer carries `0057`: the DBRI of tenox7/lemu#30
+(pve-qemu `wsh/0256`, LEMU's code, not for QEMU) replaces it and has its own FCode. This write-up is
+about QEMU's code as it is and stays as it was.
+
 **Plain QEMU:** on QEMU 11.1.3 the LX boot PROM doesn't get this far: its POST stops earlier, at
 the FPU test that wants a deferred fp_exception ([qemu-sparc32-deferred-fp-exception.md](qemu-sparc32-deferred-fp-exception.md)).
 What follows was seen with our series up to 0055, which has that fix and nothing else in the code

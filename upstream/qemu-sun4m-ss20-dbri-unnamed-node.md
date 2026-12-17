@@ -7,6 +7,10 @@ pve-qemu carries a fix of ours, `debian/patches/wsh/0057` with the qtest `0058` 
 package yet; "The fix (0057)" below), after the same node turned up on the SPARCstation LX
 ([qemu-sun4m-lx-onboard-sbus.md](qemu-sun4m-lx-onboard-sbus.md)).
 
+Since 2026-12-17 (in review) wsh-pve no longer carries `0057`: the DBRI of tenox7/lemu#30
+(pve-qemu `wsh/0256`, LEMU's code, not for QEMU) replaces it and has its own FCode. This write-up is
+about QEMU's code as it is and stays as it was.
+
 ## What happens
 
 `hw/sparc/sun4m.c` puts two unimplemented devices where the SS-20's DBRI (ISDN + CS4215 audio)
