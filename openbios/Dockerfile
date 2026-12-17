@@ -15,6 +15,10 @@
 # UltraViolet's FCode by Andy Taylor under the MIT licence (m64/LICENSE). OpenBIOS runs it with
 # patch 0046.
 #
+# QEMU,cgsix.bin, the FCode ROM of the cg6 (-vga cg6 on sun4m, pve-qemu wsh/0256), is
+# cgsix/cgsix.fs tokenized, also an optional extra: LEMU's machines/sun4m/cgsix (tenox7/lemu #30,
+# 3cc3119ab6), adapted from OpenBIOS's cgthree.fs, GPL-2.0-only.
+#
 #   docker build --output type=local,dest=build/openbios -f openbios/Dockerfile openbios
 #
 # OPENBIOS_REF must match roms/openbios in the QEMU that pve-qemu builds (11.1.3: e5ac46dd24).
@@ -27,6 +31,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 RUN git clone https://github.com/openbios/openbios.git /src && git -C /src checkout "$OPENBIOS_REF"
 COPY patches/ /patches/
 COPY m64/ /m64/
+COPY cgsix/ /cgsix/
 # sparc64: a copy of the clean tree, before the sparc32 build touches it
 RUN cp -a /src /src64
 WORKDIR /src
@@ -50,6 +55,12 @@ RUN if toke -o m64.rom m64.fth; then \
       cp m64.rom /out/QEMU,m64B.bin; \
     else \
       echo "WARNING: QEMU,m64B.bin not built, -vga ati on sun4u has no expansion ROM"; \
+    fi
+WORKDIR /cgsix
+RUN if toke -o cgsix.rom cgsix.fs; then \
+      cp cgsix.rom /out/QEMU,cgsix.bin; \
+    else \
+      echo "WARNING: QEMU,cgsix.bin not built, -vga cg6 on sun4m has no FCode ROM"; \
     fi
 
 FROM scratch
