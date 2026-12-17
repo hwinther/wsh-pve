@@ -70,10 +70,10 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index bc240a0..7fb559b 100644
+index bc240a0..195d730 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
-@@ -73,3 +73,219 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
+@@ -73,3 +73,223 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
  pve/0060-PVE-backup-vma-reader-fix-verbose-restore-of-disks-b.patch
  pve/0061-PVE-backup-vma-reader-keep-vmstate-data-at-its-offse.patch
  pve/0062-PVE-backup-pbs-process-chunks-in-parallel.patch
@@ -293,6 +293,10 @@ index bc240a0..7fb559b 100644
 +wsh/0266-hw-sparc64-sun4u-the-ultra-5-ebus-bar0-at-0xf0000000.patch
 +wsh/0267-hw-sparc64-sun4u-the-ultra-5-s-on-board-hme-always-th.patch
 +wsh/0268-tests-qtest-test-the-ultra-5-s-ebus-bar0-and-on-board.patch
++wsh/0269-hw-scsi-scsi-disk-mode-select-quirk-for-scsi-cd.patch
++wsh/0270-hw-sparc-sun4m-cd-rom-quirks-for-solaris-2.1-to-2.5.patch
++wsh/0271-target-sparc-halt-the-cpu-when-solaris-2.1-and-2.2-a.patch
++wsh/0272-target-sparc-a-probe-that-misses-the-tlb-no-longer-a.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -51224,6 +51228,493 @@ index 0000000..682f6eb
 ++    }
 ++    return ret;
 ++}
+diff --git a/debian/patches/wsh/0269-hw-scsi-scsi-disk-mode-select-quirk-for-scsi-cd.patch b/debian/patches/wsh/0269-hw-scsi-scsi-disk-mode-select-quirk-for-scsi-cd.patch
+new file mode 100644
+index 0000000..bab8ba8
+--- /dev/null
++++ b/debian/patches/wsh/0269-hw-scsi-scsi-disk-mode-select-quirk-for-scsi-cd.patch
+@@ -0,0 +1,56 @@
++From: Antoni Sawicki <as@tenoware.com>
++Subject: [PATCH] hw/scsi/scsi-disk: mode select quirk for scsi-cd
++
++READ DEFECT DATA(10) returns an empty list in the requested format and
++scsi-cd gets the quirk_mode_select_ignore property.
++
++Carried in part, for wsh/0270 (LEMU's 2c79752096), which turns the
++quirk on for the sun4m machines: only the scsi-cd property. READ DEFECT
++DATA is left out. The quirk bit and its check in mode_select_pages()
++came with LEMU's RM200 machine (bc8698da4f), which is not carried; they
++are taken from there, with LEMU's bit number 6. The subject names only
++what is carried (LEMU: "add READ DEFECT DATA, mode select quirk for
++scsi-cd").
++
++Origin: https://github.com/tenox7/lemu/commit/9a9640c332a774bb30e08049ba612617b37c00c2
++Origin: https://github.com/tenox7/lemu/commit/bc8698da4f63060aff75497a7f24bbbfbdb36146
++---
++ hw/scsi/scsi-disk.c    | 5 ++++-
++ include/hw/scsi/scsi.h | 1 +
++ 2 files changed, 5 insertions(+), 1 deletion(-)
++
++diff --git a/hw/scsi/scsi-disk.c b/hw/scsi/scsi-disk.c
++index 5621c54ed0..f2ca6f01b1 100644
++--- a/hw/scsi/scsi-disk.c
+++++ b/hw/scsi/scsi-disk.c
++@@ -1626,7 +1626,8 @@ static int mode_select_pages(SCSIDiskReq *r, uint8_t *p, int len, bool change)
++         }
++ 
++         if (!change) {
++-            if (scsi_disk_check_mode_select(s, page, p, page_len) < 0) {
+++            if (scsi_disk_check_mode_select(s, page, p, page_len) < 0 &&
+++                !(s->quirks & (1 << SCSI_DISK_QUIRK_MODE_SELECT_IGNORE))) {
++                 goto invalid_param;
++             }
++         } else {
++@@ -3372,6 +3373,8 @@ static const Property scsi_cd_properties[] = {
++                     SCSI_DISK_QUIRK_MODE_PAGE_TRUNCATED, 0),
++     DEFINE_PROP_BIT("quirk_mode_page_set_block_size", SCSIDiskState,
++                     quirks, SCSI_DISK_QUIRK_MODE_PAGE_SET_BLOCK_SIZE, 0),
+++    DEFINE_PROP_BIT("quirk_mode_select_ignore", SCSIDiskState, quirks,
+++                    SCSI_DISK_QUIRK_MODE_SELECT_IGNORE, 0),
++ };
++ 
++ static void scsi_cd_class_initfn(ObjectClass *klass, const void *data)
++diff --git a/include/hw/scsi/scsi.h b/include/hw/scsi/scsi.h
++index 569eb2dd3c..f7da2af9ef 100644
++--- a/include/hw/scsi/scsi.h
+++++ b/include/hw/scsi/scsi.h
++@@ -263,6 +263,7 @@ bool scsi_generic_pr_state_preempt(SCSIDevice *s, Error **errp);
++ #define SCSI_DISK_QUIRK_MODE_PAGE_VENDOR_SPECIFIC_APPLE    2
++ #define SCSI_DISK_QUIRK_MODE_PAGE_TRUNCATED                3
++ #define SCSI_DISK_QUIRK_MODE_PAGE_SET_BLOCK_SIZE           4
+++#define SCSI_DISK_QUIRK_MODE_SELECT_IGNORE                 6
++ #define SCSI_DISK_QUIRK_MODE_PAGE_VENDOR_SPECIFIC_EMPTY    10
++ 
++ #endif
+diff --git a/debian/patches/wsh/0270-hw-sparc-sun4m-cd-rom-quirks-for-solaris-2.1-to-2.5.patch b/debian/patches/wsh/0270-hw-sparc-sun4m-cd-rom-quirks-for-solaris-2.1-to-2.5.patch
+new file mode 100644
+index 0000000..53f24e4
+--- /dev/null
++++ b/debian/patches/wsh/0270-hw-sparc-sun4m-cd-rom-quirks-for-solaris-2.1-to-2.5.patch
+@@ -0,0 +1,39 @@
++From: Antoni Sawicki <as@tenoware.com>
++Subject: [PATCH] hw/sparc/sun4m: cd-rom quirks for solaris 2.1 to 2.5
++
++The installers of Solaris 2.1 to 2.5 panicked with "Cannot mount root"
++on the CD. Their sd driver reads the CD's block size from the block
++descriptor of MODE SENSE, which MMC leaves out; 2.1 to 2.3 send MODE
++SELECT with PF=0; all set the error recovery page, which QEMU refused.
++The sun4m machines now turn on the scsi-cd quirks for these. Tested
++with the 2.1, 2.2, 2.3 and 2.5 CDs on the SS-20 with Sun's OBP.
++
++Left out: the hunk in machines/sun4m/README.md (LEMU's machine notes;
++SPARC.md has ours). quirk_mode_select_ignore comes from wsh/0269; the
++other two quirks are in QEMU 11.1.3.
++
++Origin: https://github.com/tenox7/lemu/commit/2c79752096b9bc835183b4638ae238eb10433f41
++---
++ hw/sparc/sun4m.c | 9 +++++++++
++ 1 file changed, 9 insertions(+)
++
++diff --git a/hw/sparc/sun4m.c b/hw/sparc/sun4m.c
++index c46e326b22..87802d8158 100644
++--- a/hw/sparc/sun4m.c
+++++ b/hw/sparc/sun4m.c
++@@ -2079,6 +2079,15 @@ static void sun4m_machine_plug(HotplugHandler *hotplug_dev,
++ static GlobalProperty sun4m_compat_props[] = {
++     /* OPENSTEP's sd driver asks for MODE SENSE page 0 */
++     { "scsi-hd", "quirk_mode_page_vendor_specific_empty", "on" },
+++    /*
+++     * Solaris 2.1 to 2.5 read the CD's block size from the block descriptor
+++     * of MODE SENSE, which MMC leaves out; 2.1 to 2.3 send MODE SELECT with
+++     * PF=0 (the Apple quirk lets that through); all of them set the error
+++     * recovery page to values QEMU does not let change.
+++     */
+++    { "scsi-cd", "quirk_mode_sense_rom_use_dbd", "on" },
+++    { "scsi-cd", "quirk_mode_page_vendor_specific_apple", "on" },
+++    { "scsi-cd", "quirk_mode_select_ignore", "on" },
++     /* NetBSD waits for the keyboard's reply to its reset: 10 ms, as a real one */
++     { TYPE_ESCC, "chnA-sunkbd-reply-delay-ns", "10000000" },
++     /* OpenBSD's zs driver drops a Tx interrupt by turning it off in WR1 */
+diff --git a/debian/patches/wsh/0271-target-sparc-halt-the-cpu-when-solaris-2.1-and-2.2-a.patch b/debian/patches/wsh/0271-target-sparc-halt-the-cpu-when-solaris-2.1-and-2.2-a.patch
+new file mode 100644
+index 0000000..bae2e95
+--- /dev/null
++++ b/debian/patches/wsh/0271-target-sparc-halt-the-cpu-when-solaris-2.1-and-2.2-a.patch
+@@ -0,0 +1,312 @@
++From: Antoni Sawicki <as@tenoware.com>
++Subject: [PATCH] target/sparc: halt the cpu when solaris 2.1 and 2.2 are idle
++
++Solaris 2.1 and 2.2 have no idle_cpu hook. Their idle thread spins on
++the dispatcher's state (dqactmap in 2.1, disp_nrunnable while ncpus is
++1 in 2.2), so an idle SS-20 kept a host core busy.
++
++The translator now finds the annulled branch at the end of each loop
++and calls a helper that halts the CPU until the next interrupt when
++the loop has nothing to do. The CPU goes on at the branch, so the loop
++runs its round as before.
++
++Tested on SS-20 with Solaris 2.1 and 2.2: idle host CPU went from 100%
++to 2%; sleep, disk, network and login work as before.
++
++Hand-merged with wsh/0215 (Linux idle on sun4m), which adds
++to the same places: in cpu.h and helper.h the Solaris declarations go
++after the Linux ones; in translate.c gen_solaris_early_idle() follows
++gen_linux_idle_resched(), and its check in sparc_tr_translate_insn()
++follows the two Linux ones. Both stay as they were.
++
++Origin: https://github.com/tenox7/lemu/commit/09d9bfd6ea09a1bb9e1c7ec6245102f3a92b9dbb
++---
++ hw/sparc/sun4m.c            |   2 +-
++ target/sparc/cpu.h          |   3 +
++ target/sparc/helper.h       |   1 +
++ target/sparc/solaris_idle.c |  49 ++++++++++++++
++ target/sparc/sunos_idle.c   |  10 +--
++ target/sparc/trace-events   |   1 +
++ target/sparc/translate.c    | 123 ++++++++++++++++++++++++++++++++++++
++ 7 files changed, 183 insertions(+), 6 deletions(-)
++
++diff --git a/hw/sparc/sun4m.c b/hw/sparc/sun4m.c
++index 87802d8158..a2bf686411 100644
++--- a/hw/sparc/sun4m.c
+++++ b/hw/sparc/sun4m.c
++@@ -2124,7 +2124,7 @@ static void sun4m_machine_class_init(ObjectClass *oc, const void *data)
++     object_class_property_add_bool(oc, "solaris-idle", sun4m_get_solaris_idle,
++                                    sun4m_set_solaris_idle);
++     object_class_property_set_description(oc, "solaris-idle",
++-        "Halt the CPU while Solaris 2.5.1 to 9 is idle, instead of spinning "
+++        "Halt the CPU while Solaris 2.1 to 9 is idle, instead of spinning "
++         "(default: on)");
++ 
++     object_class_property_add_bool(oc, "solaris-smp-idle",
++diff --git a/target/sparc/cpu.h b/target/sparc/cpu.h
++index da7cead3c6..9e8a644704 100644
++--- a/target/sparc/cpu.h
+++++ b/target/sparc/cpu.h
++@@ -760,6 +760,9 @@ bool sparc_linux_idle_code(CPUSPARCState *env, target_ulong addr,
++                            uint32_t *insn);
++ bool sparc_linux_idle_schedule(CPUSPARCState *env, target_ulong addr,
++                                target_ulong *vars);
+++/* sunos_idle.c */
+++bool sparc_idle_read(CPUSPARCState *env, target_ulong addr, int size,
+++                     uint32_t *val);
++ #endif
++ #ifdef TARGET_SPARC64
++ void cpu_change_pstate(CPUSPARCState *env1, uint32_t new_pstate);
++diff --git a/target/sparc/helper.h b/target/sparc/helper.h
++index 883ba3dc6b..fe87c6c227 100644
++--- a/target/sparc/helper.h
+++++ b/target/sparc/helper.h
++@@ -10,6 +10,7 @@ DEF_HELPER_3(solaris_idle, void, env, tl, tl)
++ DEF_HELPER_3(solaris_idle_mp, void, env, tl, tl)
++ DEF_HELPER_6(linux_idle, void, env, tl, tl, tl, tl, tl)
++ DEF_HELPER_5(linux_idle_resched, void, env, tl, tl, tl, tl)
+++DEF_HELPER_5(solaris_early_idle, void, env, tl, tl, tl, tl)
++ #endif
++ #else
++ DEF_HELPER_FLAGS_2(wrpil, TCG_CALL_NO_RWG, void, env, tl)
++diff --git a/target/sparc/solaris_idle.c b/target/sparc/solaris_idle.c
++index 1b91af3505..acb9aef7b8 100644
++--- a/target/sparc/solaris_idle.c
+++++ b/target/sparc/solaris_idle.c
++@@ -159,6 +159,55 @@ void HELPER(solaris_idle)(CPUSPARCState *env, target_ulong pc,
++     cpu_loop_exit(cs);
++ }
++ 
+++/*
+++ * Solaris 2.1 and 2.2 have no idle_cpu. Their idle thread spins on the
+++ * dispatcher's own state:
+++ *
+++ *   2.1:  while (!(dqactmap & (1 << CPU->cpu_id)))   no thread for us
+++ *             ;
+++ *   2.2:  while (ncpus == 1) {
+++ *             if (CPU->cpu_disp.disp_nrunnable != 0)
+++ *                 swtch();
+++ *         }
+++ *
+++ * The translator finds the annulled branch back to the top of the loop
+++ * (gen_solaris_early_idle() in translate.c). At it, this helper halts the
+++ * CPU when the loop has nothing to do: (*work & mask) is 0 and, in 2.2,
+++ * ncpus is 1. Then, as above, interrupts must be enabled at level 0 with
+++ * none pending. The CPU goes on at the branch after the next interrupt,
+++ * with the condition codes the loop set, so the loop runs its round as
+++ * before.
+++ */
+++void HELPER(solaris_early_idle)(CPUSPARCState *env, target_ulong pc,
+++                                target_ulong work, target_ulong mask,
+++                                target_ulong ncpus)
+++{
+++    CPUState *cs = env_cpu(env);
+++    uint32_t val;
+++
+++    /* Interrupts are enabled and none is pending */
+++    if (!env->psret || env->psrpil ||
+++        cpu_test_interrupt(cs, CPU_INTERRUPT_HARD)) {
+++        return;
+++    }
+++    if (!sparc_idle_read(env, work, 4, &val) || (val & mask)) {
+++        return;
+++    }
+++    if (ncpus && (!sparc_idle_read(env, ncpus, 4, &val) || val != 1)) {
+++        return;
+++    }
+++    if (!solaris_idle_polled(env)) {
+++        return;
+++    }
+++
+++    trace_sparc_solaris_idle(pc);
+++    env->pc = pc;
+++    env->npc = pc + 4;
+++    cs->halted = 1;
+++    cs->exception_index = EXCP_HLT;
+++    cpu_loop_exit(cs);
+++}
+++
++ /*
++  * With more than one CPU, the idle thread runs this loop instead:
++  *
++diff --git a/target/sparc/sunos_idle.c b/target/sparc/sunos_idle.c
++index 400d9e1ba6..cee563bb25 100644
++--- a/target/sparc/sunos_idle.c
+++++ b/target/sparc/sunos_idle.c
++@@ -68,8 +68,8 @@ static bool sunos_idle_polled(CPUSPARCState *env)
++ }
++ 
++ /* Read a kernel variable of 1 or 4 bytes; false if it is not mapped RAM */
++-static bool sunos_idle_read(CPUSPARCState *env, target_ulong addr, int size,
++-                            uint32_t *val)
+++bool sparc_idle_read(CPUSPARCState *env, target_ulong addr, int size,
+++                     uint32_t *val)
++ {
++     void *host;
++     int flags;
++@@ -104,9 +104,9 @@ void HELPER(sunos_idle)(CPUSPARCState *env, target_ulong top,
++         cpu_test_interrupt(cs, CPU_INTERRUPT_HARD)) {
++         return;
++     }
++-    if (!sunos_idle_read(env, nrunnable, 4, &val) || val ||
++-        !sunos_idle_read(env, whichqs, 4, &val) || val ||
++-        !sunos_idle_read(env, qrunflag, 1, &val) || val) {
+++    if (!sparc_idle_read(env, nrunnable, 4, &val) || val ||
+++        !sparc_idle_read(env, whichqs, 4, &val) || val ||
+++        !sparc_idle_read(env, qrunflag, 1, &val) || val) {
++         return;
++     }
++     if (!sunos_idle_polled(env)) {
++diff --git a/target/sparc/trace-events b/target/sparc/trace-events
++index 9a2476bf05..05e2cdde69 100644
++--- a/target/sparc/trace-events
+++++ b/target/sparc/trace-events
++@@ -40,6 +40,7 @@ sparc_linux_idle_unknown(uint32_t pc, uint32_t schedule) "Linux 2.2 idle loop: s
++ sparc_linux_idle_match_resched(const char *loop, uint32_t pc, int off, uint32_t mask) "Linux %s at 0x%08x: need_resched at offset %d of the task, mask 0x%08x"
++ sparc64_idle_match(const char *kernel, uint64_t pc, int reg, int off, int off2) "%s idle loop: call at 0x%"PRIx64", the word that says there is work at register %d offset %d or at offset %d past the pointer there (-1: not a pointer)"
++ sparc_solaris_idle_mp_match(const char *kernel, uint32_t pc, int reg, int off) "Solaris multiprocessor idle loop (%s): disp_getwork call at 0x%08x, disp_nrunnable at register %d offset %d"
+++sparc_solaris_early_idle_match(const char *kernel, uint32_t pc, int reg, int off, uint32_t addr) "Solaris %s idle loop: branch at 0x%08x, the word that says there is work at register %d offset %d, or at 0x%08x (register -1)"
++ sparc_solaris_idle_match(const char *kernel, uint32_t pc, int reg, int off) "Solaris idle loop (%s): idle_cpu call at 0x%08x, disp_nrunnable at register %d offset %d"
++ sparc_sunos_idle_match(uint32_t pc, uint32_t top, uint32_t nrunnable, uint32_t whichqs, uint32_t qrunflag) "SunOS idle loop: branch at 0x%08x to 0x%08x, Nrunnable 0x%08x whichqs 0x%08x qrunflag 0x%08x"
++ 
++diff --git a/target/sparc/translate.c b/target/sparc/translate.c
++index 61f2f765bb..6ade5d801b 100644
++--- a/target/sparc/translate.c
+++++ b/target/sparc/translate.c
++@@ -6579,6 +6579,125 @@ static void gen_linux_idle_spin(DisasContext *dc, CPUSPARCState *env,
++                                   gen_load_gpr(dc, 6), tcg_constant_tl(off),
++                                   tcg_constant_tl(mask));
++ }
+++
+++/*
+++ * Solaris 2.1 and 2.2 have no idle_cpu: their idle loop spins on the
+++ * dispatcher's own state; see solaris_idle.c. Each loop ends with an
+++ * annulled branch back to its top. These are the branches, and the
+++ * number of words from the top of the loop to the branch's delay slot.
+++ */
+++#define SOL21_IDLE_BRANCH       0x22bffffb  /* be,a top (5 words back) */
+++#define SOL21_IDLE_LEN          7
+++#define SOL22_IDLE_BRANCH       0x22bffff8  /* be,a top (8 words back) */
+++#define SOL22_IDLE_LEN          10
+++
+++/* The address that the sethi in hi and the load with simm13 in lo make */
+++static target_ulong sol_early_addr(uint32_t hi, uint32_t lo)
+++{
+++    return (extract32(hi, 0, 22) << 10) + sextract32(lo, 0, 13);
+++}
+++
+++/*
+++ * At the branch back to the top of the idle loop of Solaris 2.1 or 2.2,
+++ * let helper_solaris_early_idle() halt the CPU
+++ */
+++static void gen_solaris_early_idle(DisasContext *dc, CPUSPARCState *env,
+++                                   uint32_t insn)
+++{
+++    int len = insn == SOL21_IDLE_BRANCH ? SOL21_IDLE_LEN : SOL22_IDLE_LEN;
+++    target_ulong top = dc->pc + 4 * sextract32(insn, 0, 22);
+++    target_ulong ncpus = 0;
+++    uint32_t w[SOL22_IDLE_LEN];
+++    TCGv work, mask;
+++    int i;
+++
+++    /* The branch is not in a delay slot */
+++    if (dc->npc != dc->pc + 4) {
+++        return;
+++    }
+++    /* Off RAM, translator_ldl_end() would record these words as code */
+++    if (tb_page_addr0(dc->base.tb) == -1 ||
+++        !translator_is_same_page(&dc->base, top) ||
+++        !translator_is_same_page(&dc->base, dc->pc + 4)) {
+++        return;
+++    }
+++    for (i = 0; i < len; i++) {
+++        w[i] = top + 4 * i == dc->pc ? insn :
+++               translator_ldl_end(env, &dc->base, top + 4 * i, MO_BE);
+++    }
+++
+++    if (insn == SOL21_IDLE_BRANCH) {
+++        /*
+++         * top:  ldub  [%a], %b          CPU->cpu_id
+++         *       ld    [%c + lo], %c     dqactmap
+++         *       mov   1, %d
+++         *       sll   %d, %b, %d
+++         *       btst  %c, %d
+++         *       be,a  top               no thread for this CPU
+++         *        sethi %hi(dqactmap), %c
+++         */
+++        int b = extract32(w[0], 25, 5), c = extract32(w[1], 25, 5);
+++        int d = extract32(w[2], 25, 5);
+++
+++        if ((w[0] & 0xc1f83fff) != 0xc0080000 ||
+++            (w[1] & 0xc1f82000) != 0xc0002000 ||
+++            extract32(w[1], 14, 5) != c ||
+++            (w[2] & 0xc1ffffff) != 0x80102001 ||
+++            (w[3] & 0xc1f83fe0) != 0x81280000 ||
+++            extract32(w[3], 25, 5) != d || extract32(w[3], 14, 5) != d ||
+++            extract32(w[3], 0, 5) != b ||
+++            (w[4] & 0xfff83fe0) != 0x80880000 ||
+++            !((extract32(w[4], 14, 5) == c && extract32(w[4], 0, 5) == d) ||
+++              (extract32(w[4], 14, 5) == d && extract32(w[4], 0, 5) == c)) ||
+++            (w[6] & 0xc1c00000) != 0x01000000 ||
+++            extract32(w[6], 25, 5) != c) {
+++            return;
+++        }
+++        work = tcg_constant_tl(sol_early_addr(w[6], w[1]));
+++        mask = gen_load_gpr(dc, d);
+++        trace_sparc_solaris_early_idle_match("2.1", dc->pc, -1, 0,
+++                                             sol_early_addr(w[6], w[1]));
+++    } else {
+++        /*
+++         * top:  tst   %x                CPU->cpu_disp.disp_nrunnable
+++         *       be,a  idle
+++         *        sethi %hi(ncpus), %y
+++         *       call  swtch
+++         *        nop
+++         *       sethi %hi(ncpus), %y
+++         * idle: ld    [%y + lo], %y
+++         *       cmp   %y, 1
+++         *       be,a  top               still one CPU
+++         *        ld    [%z + off], %x
+++         * The call keeps only the local and in registers: %z is one.
+++         */
+++        int x = extract32(w[0], 0, 5), y = extract32(w[5], 25, 5);
+++        int z = extract32(w[9], 14, 5);
+++        int32_t off = sextract32(w[9], 0, 13);
+++
+++        if ((w[0] & 0xffffffe0) != 0x80900000 ||
+++            w[1] != 0x22800005 || w[2] != w[5] ||
+++            (w[3] & 0xc0000000) != 0x40000000 || w[4] != 0x01000000 ||
+++            (w[5] & 0xc1c00000) != 0x01000000 ||
+++            (w[6] & 0xc1f82000) != 0xc0002000 ||
+++            extract32(w[6], 25, 5) != y || extract32(w[6], 14, 5) != y ||
+++            w[7] != (0x80a02001 | (y << 14)) ||
+++            (w[9] & 0xc1f82000) != 0xc0002000 ||
+++            extract32(w[9], 25, 5) != x || z < 16 || z == x || z == y) {
+++            return;
+++        }
+++        ncpus = sol_early_addr(w[5], w[6]);
+++        trace_sparc_solaris_early_idle_match("2.2", dc->pc, z, off, 0);
+++        work = tcg_temp_new();
+++        tcg_gen_addi_tl(work, gen_load_gpr(dc, z), off);
+++        mask = tcg_constant_tl(0xffffffff);
+++    }
+++
+++    /* The helper reads the clock */
+++    translator_io_start(&dc->base);
+++    gen_helper_solaris_early_idle(tcg_env, tcg_constant_tl(dc->pc), work,
+++                                  mask, tcg_constant_tl(ncpus));
+++}
++ #endif
++ 
++ #if !defined(CONFIG_USER_ONLY) && defined(TARGET_SPARC64)
++@@ -7279,6 +7398,10 @@ static void sparc_tr_translate_insn(DisasContextBase *dcbase, CPUState *cs)
++     if ((insn & LINUX_LD_G6_MASK) == LINUX_LD_G6 && dc->linux_idle) {
++         gen_linux_idle_spin(dc, cpu_env(cs), insn);
++     }
+++    if ((insn == SOL21_IDLE_BRANCH || insn == SOL22_IDLE_BRANCH) &&
+++        dc->solaris_idle) {
+++        gen_solaris_early_idle(dc, cpu_env(cs), insn);
+++    }
++ #endif
++ #if !defined(CONFIG_USER_ONLY) && defined(TARGET_SPARC64)
++     /* call disp30, or call %rs1 (jmpl %rs1 + %g0 or + 0, %o7) */
+diff --git a/debian/patches/wsh/0272-target-sparc-a-probe-that-misses-the-tlb-no-longer-a.patch b/debian/patches/wsh/0272-target-sparc-a-probe-that-misses-the-tlb-no-longer-a.patch
+new file mode 100644
+index 0000000..df8feb0
+--- /dev/null
++++ b/debian/patches/wsh/0272-target-sparc-a-probe-that-misses-the-tlb-no-longer-a.patch
+@@ -0,0 +1,56 @@
++From: Antoni Sawicki <as@tenoware.com>
++Subject: [PATCH] target/sparc: a probe that misses the tlb no longer aborts
++
++The idle helpers read kernel variables with probe_access_flags. When
++the page was not in the TLB, as after the kernel flushed it, the sun4m
++tlb_fill hit assert(!probe) and QEMU stopped. Solaris 2.1 did that
++under load (find -exec over the whole disk). A probe that finds no
++mapping now returns false, with no trap, no change to the fault
++registers and no no-fault mapping.
++
++Here the sun4m helpers that probe are the SunOS 4 and Solaris idle
++helpers of wsh/0012 and wsh/0014 and the Solaris 2.1/2.2 one of
++wsh/0271. The sun4u tlb_fill already returns false for a probe.
++
++Origin: https://github.com/tenox7/lemu/commit/f44aa2c940343cc6a29c333a984d0f62d93378c3
++---
++ target/sparc/mmu_helper.c | 19 +++++++++++--------
++ 1 file changed, 11 insertions(+), 8 deletions(-)
++
++diff --git a/target/sparc/mmu_helper.c b/target/sparc/mmu_helper.c
++index d1b1e8c5ff..6ce4d10862 100644
++--- a/target/sparc/mmu_helper.c
+++++ b/target/sparc/mmu_helper.c
++@@ -269,14 +269,6 @@ bool sparc_cpu_tlb_fill(CPUState *cs, vaddr address, int size,
++     target_ulong vaddr;
++     int error_code = 0, access_index;
++ 
++-    /*
++-     * TODO: If we ever need tlb_vaddr_to_host for this target,
++-     * then we must figure out how to manipulate FSR and FAR
++-     * when both MMU_NF and probe are set.  In the meantime,
++-     * do not support this use case.
++-     */
++-    assert(!probe);
++-
++     address &= TARGET_PAGE_MASK;
++     error_code = get_physical_address(env, &full, &access_index,
++                                       address, access_type, mmu_idx);
++@@ -290,6 +282,17 @@ bool sparc_cpu_tlb_fill(CPUState *cs, vaddr address, int size,
++         return true;
++     }
++ 
+++    /*
+++     * A probe (the idle helpers read kernel variables with
+++     * probe_access_flags) finds no mapping: say so, without a trap, a
+++     * change to the fault status and address registers, or a no-fault
+++     * mapping. It only comes here when the page is not in the TLB, as
+++     * after the kernel flushed it.
+++     */
+++    if (probe) {
+++        return false;
+++    }
+++
++     /*
++      * An instruction fetch with traps disabled in the page that was being
++      * executed when the context changed, which the new context doesn't
 diff --git a/debian/pve-qemu-kvm.lintian-overrides b/debian/pve-qemu-kvm.lintian-overrides
 index 6fb5116..799c744 100644
 --- a/debian/pve-qemu-kvm.lintian-overrides

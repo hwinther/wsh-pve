@@ -70,13 +70,16 @@ rows below). On 2026-12-12 also LEMU's x86 fixes for the APIC, the PS/2 mouse, t
 `cs4231a` were taken in, from `master` at `bdada69621`: `wsh/0223`-`0237`, in their own table
 under "x86" below. On 2026-12-17 LEMU's sparc work of 2026-12-12 to 12-16 was taken in from `master` at
 `4ce7fc6900`: `wsh/0240`-`0263` (*LEMU origin*, with our `0243`-`0244`, `0262` and `0263` on top)
-and OpenBIOS 0048, and `wsh/0057`, `0066`-`0067` and `0210` dropped for #30's DBRI. The rows were matched by
+and OpenBIOS 0048, and `wsh/0057`, `0066`-`0067` and `0210` dropped for #30's DBRI. On 2026-12-18 three
+commits of 2026-12-16 for Solaris 2.1-2.5 on sun4m were taken in from `master` at `88d8e6fed6`:
+`wsh/0269`-`0272` (*LEMU origin*; `0269` the part of an older `scsi-disk` commit that `0270`
+needs). The rows were matched by
 subject and then compared by content. Every patch here has a row (the x86 ones taken from LEMU in
 their own table). The pve-qemu series uses
 `wsh/0001`-`0056`, `0058`-`0065`, `0068`-`0073`, `0110`-`0115`, `0120`-`0161`, `0170`-`0209` and
-`0211`-`0268`; the numbers in between are not used (`wsh/0073` comes before `wsh/0059` in `debian/patches/series`). The code is the same as on
+`0211`-`0272`; the numbers in between are not used (`wsh/0073` comes before `wsh/0059` in `debian/patches/series`). The code is the same as on
 LEMU's `master` for every patch in LEMU but the deliberate differences in their rows, and the same
-as on `feat/ss600mp-fixes` for the SS-600MP series and OpenBIOS 0028. `wsh/0073`, `0218`-`0222`, `0223`-`0237`, `0240`-`0242` and `0245`-`0261` are LEMU's own
+as on `feat/ss600mp-fixes` for the SS-600MP series and OpenBIOS 0028. `wsh/0073`, `0218`-`0222`, `0223`-`0237`, `0240`-`0242`, `0245`-`0261` and `0269`-`0272` are LEMU's own
 code. Not in LEMU: `wsh/0051`-`0052`, `0196`-`0199` and `0215`-`0217` (the last three pairs
 planned, above), `0238`-`0239` (the sun4u context flush, 2026-12-12; not planned yet), `0243`-`0244` (that flush
 with LEMU's range flush of `0242`), `0262` (the MXCC stream read-back of `0256`), `0263` (a qtest
@@ -321,6 +324,10 @@ This page is about sending our patches *to LEMU*. What may go to QEMU is decided
 | wsh/0266-hw-sparc64-sun4u-the-ultra-5-ebus-bar0-at-0xf0000000 | built on LEMU | - | none | none | not in LEMU; a fix of the Ultra 5/10 board of LEMU's `e4822c91a6` (`wsh/0254`) in `hw/sparc64/sun4u.c`, would apply to LEMU's `master`: not checked yet |
 | wsh/0267-hw-sparc64-sun4u-the-ultra-5-s-on-board-hme-always-th | built on LEMU | - | none | none | not in LEMU; the same board, after `wsh/0266` |
 | wsh/0268-tests-qtest-test-the-ultra-5-s-ebus-bar0-and-on-board | built on LEMU | - | none | none | not in LEMU; with `wsh/0266`-`0267` |
+| wsh/0269-hw-scsi-scsi-disk-mode-select-quirk-for-scsi-cd | LEMU origin | hw/scsi/scsi-disk: add READ DEFECT DATA, mode select quirk for scsi-cd | [`9a9640c332`](https://github.com/tenox7/lemu/commit/9a9640c332a774bb30e08049ba612617b37c00c2) | master | pair only; carried in part: only `scsi-cd`'s `quirk_mode_select_ignore`, with its bit and check from LEMU's RM200 commit [`bc8698da4f`](https://github.com/tenox7/lemu/commit/bc8698da4f63060aff75497a7f24bbbfbdb36146); READ DEFECT DATA left out |
+| wsh/0270-hw-sparc-sun4m-cd-rom-quirks-for-solaris-2.1-to-2.5 | LEMU origin | hw/sparc/sun4m: cd-rom quirks for solaris 2.1 to 2.5 | [`2c79752096`](https://github.com/tenox7/lemu/commit/2c79752096b9bc835183b4638ae238eb10433f41) | master | pair only; without the `machines/sun4m/README.md` hunk |
+| wsh/0271-target-sparc-halt-the-cpu-when-solaris-2.1-and-2.2-a | LEMU origin | target/sparc: halt the cpu when solaris 2.1 and 2.2 are idle | [`09d9bfd6ea`](https://github.com/tenox7/lemu/commit/09d9bfd6ea09a1bb9e1c7ec6245102f3a92b9dbb) | master | pair only; hand-merged next to the Linux idle of `wsh/0215` (its message says where) |
+| wsh/0272-target-sparc-a-probe-that-misses-the-tlb-no-longer-a | LEMU origin | target/sparc: a probe that misses the tlb no longer aborts | [`f44aa2c940`](https://github.com/tenox7/lemu/commit/f44aa2c940343cc6a29c333a984d0f62d93378c3) | master | pair only |
 
 | OpenBIOS patch | class | LEMU side (file, commit subject) | hash | branch | status |
 |---|---|---|---|---|---|
