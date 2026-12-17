@@ -235,7 +235,9 @@ restore-sparc:
 # openbios-sparc32, the cg3 FCode ROM (QEMU,cgthree.bin) and openbios-sparc64 with our patches
 # (openbios/), each installed over QEMU's image by debian/rules. openbios-sparc64 is an extra of its
 # own: the Dockerfile builds it in a step that may fail without taking the sparc32 files with it. So is
-# QEMU,m64B.bin, the Rage Pro's FCode ROM (openbios/m64), for -vga ati on sun4u.
+# QEMU,m64B.bin, the Rage Pro's FCode ROM (openbios/m64), for -vga ati on sun4u. QEMU,cgsix.bin, the
+# cg6's FCode ROM (openbios/cgsix), for -vga cg6 on sun4m, is built the same way; no extra checks it
+# yet (the Dockerfile prints a warning when it isn't built).
 .PHONY: openbios-sparc32
 openbios-sparc32:
 	$(Q)$(ECHO) "INFO: Building openbios-sparc32, QEMU,cgthree.bin and openbios-sparc64"; \

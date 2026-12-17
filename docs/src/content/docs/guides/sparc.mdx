@@ -57,7 +57,7 @@ network device, `lance`. The LX takes a serial console on `serial0` (its default
   diag-switch? false` once: from then on every start boots the disk (see [Making a Sun PROM VM boot
   by itself](#making-a-sun-prom-vm-boot-by-itself)). Without the volume, type `boot disk` (or `boot
   cdrom`) at every start.
-- No OpenBIOS, no sound (its DBRI isn't emulated), one CPU, at most 128 MB (the microSPARC-I's
+- No OpenBIOS, no sound (Proxmox doesn't offer `audio0` for its DBRI), one CPU, at most 128 MB (the microSPARC-I's
   limit). A disk installed on another SPARCstation doesn't boot on the LX (its SCSI controller is in
   another SBus slot): install on the LX.
 
@@ -247,8 +247,8 @@ Where the sound goes:
 Without `audio0` the chip stays as it was: silent, and SunOS programs that wait for a sound to
 end hang. The start log then has `warning: cs4231: no sound: no default audio driver available`;
 that is expected and harmless. Recording isn't done (a recording program gets no data). SS-10 and
-SS-20 have a different chip (DBRI) that QEMU doesn't emulate, so `audio0` is refused there and on
-sparc64.
+SS-20 have a different chip (DBRI); pve-qemu-kvm has a model of it since wsh patch 0256, but Proxmox
+doesn't offer it yet, so `audio0` is refused there and on sparc64.
 Details: `submodules/SPARC.md`, "Audio".
 
 ## Changes to a running VM
