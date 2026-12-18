@@ -240,6 +240,9 @@ maintains the patches.
 | `0287-tests-qtest-test-the-ss-10-s-dbri-and-the-codec-s-slots` | `sun4m-dbri-test`: SS-10 cases for the registers (REG2 reads PIO0 and PIO1) and the command queue at `0xef8010000`, and a `codec` case on the SS-10, SS-20 and LX that sets up a fixed receive pipe on one 8-bit slot and checks it gets the codec's status byte at its offset (SS-10 bit 56, the others 48) and not 8 bits off; `sun4m-onboard-sbus-test` checks the SS-10's FCode at `0xef8000000`. With the published wsh61 binary the SS-10 cases fail (REG2 0, no FCode) and the SS-20/LX cases pass | ours | not in QEMU (tests LEMU-origin code, not proposed) |
 | `0288-hw-audio-sun-dbri-record-from-the-audiodev-s-input` | The DBRI's receive pipes from the CS4215 filled their descriptors with silence on a 10 ms timer. They now read the machine's audiodev input: an input voice in the codec's format (8 or 16 bits, mono or stereo, its rate) opens when the codec is in data mode with a receive pipe, is read on the same timer, and 16-bit samples are encoded to u-law or A-law for those formats; what the input can't supply is silence. The codec's input gain and source are not modelled. Solaris `audiorecord` and SunOS `dd` record a 400 Hz tone on the SS-10 and SS-20 ("Recording through the DBRI") | ours, on LEMU's DBRI (0256) | not in QEMU (changes LEMU-origin code, not proposed) |
 | `0289-tests-qtest-test-the-dbri-s-recording` | `sun4m-dbri-test` case `record` on the SS-10 and SS-20: with `-audiodev none` (zeros) a u-law receive pipe from the codec's data slots fills one 400-byte descriptor with `0xff` at the codec's rate (part of it after 30 ms of virtual time, all of it by 100 ms), completes it with its size and queues the pipe's BRDY interrupt. The old model wrote the same bytes, so it checks the receive path, not the samples; the lab's record cases check those | ours | not in QEMU (tests LEMU-origin code, not proposed) |
+||||||| 07c0f15
+| `0300-hw-display-cg3-read-the-colour-map-back` | The cg3's Bt458 reads its colour map back through the same address register and red/green/blue counter as the writes, and its address register reads back; QEMU's cg3 returned 0 for both. The Plan 9 2nd Edition kernel reads colour map entry 0 when its bitblt device starts (`port/devbit.c`) to learn whether pixel 0 is white, and on 0 inverted every pixel value: 8½ on the cg3 had white text on black windows and a white clock face (the cg6 of 0256 reads back and was right). A read gives as many bytes as the access has, the first in the top byte, as a write takes them. Plan 9's 8½ on the cg3 at 1152x900 then draws as on the cg6 ("Plan 9 2nd Edition on sun4m") | ours | not reported |
+| `0301-tests-qtest-test-the-cg3-s-colour-map-read-back-on-s` | qtest `sun4m-cg3-dac-test` for 0300: two entries of the SS-5's cg3 written a byte at a time and read back as Plan 9's `getcolor()` does (the address, then red, green, blue, on to the next entry; a new address starts at red), and two long words read back as written. Without 0300 every read is 0. `qtest-sparc` 44 OK, 2 skipped; `qmp-test` fails as before | ours | not in QEMU |
 
 The ESCC, cg3, SunOS idle, `%fsr` (0026) and CS4231 sound (0028-0029) patches are by Antoni Sawicki, from [LEMU](https://github.com/tenox7/lemu), a QEMU
 fork for vintage machines (GPLv2, like QEMU). LEMU states that its code won't be sent to QEMU, so we
@@ -471,6 +474,7 @@ package's and the cg3 ROM with QEMU's (850 bytes; ours is 863).
 | `0028-sparc32-name-the-ss600mp-dma-and-lebuffer-nodes-as-sunos-4.1.2-knows-them` | SunOS 4.1.2, the first release for the SS-600MP (machine ID 66), finds the on-board SCSI and Ethernet by node name: the ESP under a DMA controller named `dma` (as on the SPARCstation 1 and 2), the lance under an `lebuffer`. OpenBIOS gave the machine the SS-10's `espdma` and `ledma`, and the kernel attached no disk and no network interface. On machine ID 66 the DMA node is `dma` (`ob_esp_init()` takes the DMA node's path, so the esp and sd nodes and the disk and cdrom aliases are under `/iommu/sbus/dma/esp`) and the lance's parent `lebuffer`, `reg` slot f `0x40000` size `0x20000` (pve-qemu 0064), without the ledma's register setup ("Older Sun releases on sun4m") | not reported |
 | `0029-sparc32-leave-out-the-cs4231-node-where-qemu-has-no-codec` | Every machine ID from 32 to 63 got the SS-5's `SUNW,CS4231` node (SBus slot 4 offset `0x0c000000`, `0x6c000000`). QEMU has the codec only on the SS-5 and the SS-4, and at no other address on the Voyager, the LX, the SPARCClassic or the SPARCbook (the LX's audio is the DBRI in slot 2, `wsh/0056`). The stored `netbsd93-sparc` disk on `-M LX` panicked in autoconfiguration: `audiocs0 at sbus0 slot 4 offset 0xc000000`, then `trap 0x29` (data fault) at `0x6c000000`. 0027's APC helper is now a table of what QEMU has in slot 4 per machine ID: codec and APC on the SS-5 (32) and SS-4 (35), the APC only on the SPARCClassic (36) and SPARCbook (37), neither on the Voyager (33) or the LX (34) nor on IDs QEMU doesn't have. The disk then boots to `login:` on the LX ("SPARCstation LX with its own PROM") | not reported |
 | `0040-sparc32-take-the-srmmu-tables-from-chunks-of-a-larger-heap` | Every 256-byte SRMMU table came from `ofmem_posix_memalign()`, which rounds a block with its descriptor up to the alignment: 512 bytes a table, about 200K of the 256K heap with 512 MB. With 1 GB (and `wsh/0143`) the heap ran out while Solaris started (`out of malloc memory (28)!`, then `BAD TRAP` in the firmware). Tables now come from chunks of 16 (272 bytes each) and the heap is 288K: with 2048 MB Solaris 2.6 has 232K in use when the kernel starts and Solaris 9 243K after booting. The I/O mappings and the Forth heap (0020) move up 32K and still end 32K below 0xfff00000; the memory lists are unchanged ("More than 512 MB on SS-10 and SS-20") | not reported |
+| `0050-cgthree-name-the-card-at-the-start-of-its-fcode-rom` | The Plan 9 2nd Edition sun4m kernel doesn't read the device tree for its framebuffer: it reads the first 32 bytes of SBus slots 0-3 and takes the first with `bwtwo`, `cgthree` or `cgsix` in them. The ROM named its node after the helper words that read OpenBIOS's video size, so the kernel found no framebuffer (`8½: open /dev/bitblt: file does not exist`). `device-name` is now the ROM's first word (`cgthree` at byte 10); the node and its properties are the same, and the ROM is still 863 bytes. `openbios/cgsix/cgsix.fs` does the same for the cg6 | not reported |
 
 Without 0002 the built `QEMU,cgthree.bin` is byte-identical to the one QEMU 11.1.3 ships; with it,
 to LEMU's.
@@ -2853,6 +2857,12 @@ trees in `other-os` (`redhat-5.1-sparc-tree.iso` ... `redhat-6.1-sparc-tree.iso`
   tree doesn't have (no `instimage/usr/bin`); the HTTP method loads `RedHat/base/stage2.img` instead.
   A media issue, not QEMU's.
 
+The lab's `redhat` matrix (`e2e/sparc/scenarios/redhat-old-installer.py`; `e2e/sparc/README.md`,
+"Red Hat Linux 5.1-6.1 installers") runs all four with pve-qemu-kvm 11.1.3-4+wsh63: 5.1 to "Partition
+Disks" and 5.2 to "Disk Setup" (the first screens of "Setup filesystems", with a blank disk on target
+3), 6.0 to "Installation Class" and 6.1 by HTTP to "Installation Type", each in 20-25 s; the docs'
+recordings come from it.
+
 ### Debian GNU/Linux 4.0 on sun4m
 
 Debian 4.0r9 "etch" for sparc (the netinst CD of May 2010; kernel 2.6.18-6-sparc32,
@@ -4249,8 +4259,16 @@ cases (matrix `plan9`) and the install; what QEMU needed:
 - **One-operand FPops with rs1 set (0283).** The 2nd Edition's binaries have rs1 = rd in `fitod` and
   the like; `awk` died with an illegal instruction at `0x3130`, so the kernel couldn't be built in the
   guest. With 0283 it builds and boots from the installed kfs disk.
-- **No framebuffer for 8½.** The kernel looks for "cgthree", "cgsix" or "bwtwo" at the start of an
-  SBus slot, at a fixed 1152x900; QEMU's cg3 FCode begins otherwise. Plan 9 runs rc on ttya.
+- **The framebuffer and 8½ (openbios 0050, `openbios/cgsix`, 0300-0301).** The kernel doesn't read the
+  device tree: it takes the first SBus slot with "cgthree", "cgsix" or "bwtwo" in its first 32 bytes
+  (the card's FCode ROM) and draws there at a fixed 1152x900x8 (`sys/src/9/ss10/screen.c`: the DAC at
+  `0x400000` on the cg3, `0x200000` on the cg6, the pixels at `0x800000`). QEMU's cg3 and cg6 ROMs
+  named the card after other code, so the kernel found none (`frame buffer id 0`), ran its console on
+  ttya and 8½ stopped with `open /dev/bitblt: file does not exist`. With the name first and `-vga cg6
+  -g 1152x900` (or `cg3`) the console is on the screen, the Sun keyboard and mouse on the ESCC work
+  as they are (the mouse is the 5-byte Mouse Systems protocol QEMU's Sun mouse sends) and the user's
+  profile starts 8½. On the cg3 8½ was inverted until the colour map read back (0300): the kernel
+  reads entry 0 to learn whether 0 is white.
 
 ### SPARCstation LX with its own PROM (lab only)
 

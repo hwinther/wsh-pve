@@ -1281,8 +1281,8 @@ not OpenBIOS, because the kernel reads the ID PROM through the PROM's own mappin
 kernel comes the way the 2nd Edition's terminals got it, by the PROM's `boot net`: the lab answers
 the RARP and the TFTP read on its tap. 448 MB (the kernel sizes memory by writing to all eight SIMM
 slots, so the CD's kernel is patched to seven banks), and the IOMMU bypassed (pve-qemu `wsh/0181`).
-Everything is on ttya: the kernel finds no framebuffer in QEMU's cg3 (it looks for `cgthree` in the
-card's first bytes), so 8½ doesn't start and rc runs on the serial console. The lab's
+Without a framebuffer everything is on ttya; with the cg6 or the cg3 the console is on the screen and
+8½ starts (below). The lab's
 [README](https://github.com/hwinther/wsh-pve/tree/main/e2e/sparc#plan-9-lab-only) has the details. It
 isn't an install target: Proxmox VE has no RARP and TFTP server for a VM, and qemu-server no option
 for the IOMMU bypass.
@@ -1323,6 +1323,85 @@ as the SS-10 does: `awk 'BEGIN { print 1+1.5 }'` prints `2.5`.
 <LabCast
   src="/recordings/plan9-2e-awk-ss10-prom.cast"
   caption="Plan 9 2nd Edition: awk with floating point (pve-qemu wsh/0283), SS-10 with the Sun PROM, serial console"
+  poster="npt:0:16"
+/>
+
+### 8½ on the cg6
+
+The kernel doesn't read the PROM's device tree for its framebuffer: it looks for `cgsix`, `cgthree`
+or `bwtwo` in the first 32 bytes of each SBus slot, the card's FCode ROM, and draws at a fixed
+1152x900 in 8 bits. The FCode ROMs of QEMU's cg6 and cg3 now name the card first (openbios patch
+0050 and `openbios/cgsix`), so with `-vga cg6 -g 1152x900` the kernel prints `frame buffer id 1 slot
+2 cgsix`, asks for its root on the screen, reads the Sun keyboard, and the user's profile starts 8½:
+the grey screen and the clock. A window swept with the mouse's right button (New), then
+`cat /dev/user` and `ls` typed into it. On the cg3, 8½ came up inverted until the cg3's colour map
+read back (pve-qemu `wsh/0300`): the kernel reads entry 0 to learn whether 0 is white. Real time, a
+frame every half second.
+
+<LabVideo
+  src="/recordings/plan9-2e-8half-cg6-ss10-prom.webm"
+  captions="/recordings/plan9-2e-8half-cg6-ss10-prom.vtt"
+  poster="/recordings/plan9-2e-8half-cg6-ss10-prom-poster.png"
+  width={1024}
+  height={800}
+  caption="Plan 9 2nd Edition: login on the cg6, 8½ and a window swept with the mouse, SS-10 with the Sun PROM (real time)"
+/>
+
+## Red Hat Linux 5.1, 5.2, 6.0 and 6.1 installers on SS-5
+
+Red Hat's SPARC releases before 6.2 exist only as FTP install trees (legacy.redhat.com), no CDs: the
+lab has plain data CDs of the trees, and the `sparc lab` workflow's `redhat` matrix
+(`e2e/sparc/matrix.py`, `scenarios/redhat-old-installer.py`) starts each installer with the kernel
+and ramdisk from the tree (`-kernel`/`-initrd`) and the tree on SCSI target 6, then answers its
+screens up to one well into the install, without installing anything. SS-5, OpenBIOS, 256 MB, QEMU
+in the lab container rather than through Proxmox VE. The lab's
+[README](https://github.com/hwinther/wsh-pve/tree/main/e2e/sparc#red-hat-linux-51-61-installers-lab-only)
+has the details.
+
+5.1 (Linux 2.0.33) and 5.2 (2.0.35) on ttya: their serial driver writes one character per transmit
+interrupt and turns traps back on before it returns, and QEMU's serial chip interrupted again at
+once, so every character nested another interrupt until the kernel stack ran out and QEMU stopped
+with `Trap 0x29`. pve-qemu `wsh/0279` adds `-global escc.tx-pace-ns=100000`, which keeps the
+transmitter busy for 100 µs after each character, so the next interrupt comes after the handler has
+returned. 5.1's ramdisk is only the one appended to its `tftpboot.img`, which the lab
+cuts out by the kernel's `HdrS` header. Both reach the first screen of "Setup filesystems" with the
+blank disk found. Their boxes are drawn for the Linux console, with the PC's line-drawing characters,
+which a serial terminal shows as Latin-1 letters; the recordings decode them as code page 437, so
+the frames look as they did on the console.
+
+<LabCast
+  src="/recordings/redhat51-installer-ss5.cast"
+  caption="Red Hat Linux 5.1 installer to Partition Disks, SS-5 with OpenBIOS, serial console (escc.tx-pace-ns)"
+  poster="npt:0:14"
+/>
+
+<LabCast
+  src="/recordings/redhat52-installer-ss5.cast"
+  caption="Red Hat Linux 5.2 installer to Disk Setup, SS-5 with OpenBIOS, serial console (escc.tx-pace-ns)"
+  poster="npt:0:15"
+/>
+
+6.0 (Linux 2.2.5) has `/dev/console` as the first virtual terminal in its ramdisk, so its installer
+shows only on a framebuffer: the cg3, with the Sun keyboard, to "Installation Class" with stage 2 from
+the CD. Real time, a frame every half second.
+
+<LabVideo
+  src="/recordings/redhat60-installer-cg3-ss5.webm"
+  captions="/recordings/redhat60-installer-cg3-ss5.vtt"
+  poster="/recordings/redhat60-installer-cg3-ss5-poster.png"
+  width={1024}
+  height={768}
+  caption="Red Hat Linux 6.0 installer on the cg3 to Installation Class, SS-5 with OpenBIOS (real time)"
+/>
+
+6.1 (Linux 2.2.12, the first anaconda) looks for `RedHat/instimage/usr/bin` on a CD, which the tree
+doesn't have; by HTTP it loads `RedHat/base/stage2.img` instead. The lab serves the tree on
+`10.0.2.2` through QEMU's user networking, the installer gets its address by DHCP, and anaconda comes
+up on ttya to "Installation Type".
+
+<LabCast
+  src="/recordings/redhat61-installer-http-ss5.cast"
+  caption="Red Hat Linux 6.1 installer by HTTP to anaconda's Installation Type, SS-5 with OpenBIOS, serial console"
   poster="npt:0:16"
 />
 

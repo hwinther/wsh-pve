@@ -188,7 +188,8 @@ docker run --rm -v /mnt/os/iso:/mnt/os/iso:ro -v /mnt/os/disks:/mnt/os/disks:ro 
 | `benchdisk` | `bench-disk.py` (the bench disk, `--bench`) with Solaris 2.6 on SS-5 (OpenBIOS, `ss5.bin`), SS-10 (OpenBIOS) and SS-20 (OpenBIOS, the Sun PROM), and 2.5.1 on SS-5 (`ss5.bin`); one CPU, 256 MB, QEMU user networking for the `le0` tests; numbers only, on an otherwise idle host | ~65 min |
 | `smp` | `smp-soak.py` (the bench disk, `--bench`, `SOAK=600`) with Solaris 2.6 on SS-20 (OpenBIOS) with 2 and 4 CPUs, 2 CPUs and 2048 MB, and on SS-10 with 2 CPUs; `netbsd-smp-soak.py` (`SOAK=600`) with NetBSD 11.1 `GENERIC.MP` on SS-20 (OpenBIOS) with 2 and 4 CPUs, from the stored disk of the install target `netbsd111-sparc-ss20` and the 11.1 CD (`other-os/NetBSD-11.1-sparc.iso` in `--iso`), idle below 10% of a core with 2 CPUs and 20% with 4; needs a package with pve-qemu patch 0019 (before it 2.6 hung with more than one CPU), the 2048 MB case also `wsh/0143` and openbios 0040 | ~95 min |
 | `stopa` | `stop-a.py`: Stop-A on Solaris 2.6 at the console login (SS-5, SS-10, SS-20) and at dtlogin, then `boot` instead of `go`, the chord the wrong way round; SunOS 4.1.4, NetBSD 11.1 (its debugger, `c`), the firmware's own prompt; a break on a ttya console for Solaris 2.6, SunOS 4.1.4, NetBSD 11.1 and the firmware's prompt (needs pve-qemu `wsh/0141`); all OpenBIOS. Needs OpenBIOS with `openbios/patches/0008` (before it Stop-A powered the VM off) | ~30 min |
-| `plan9` | `plan9-boot.py` (see "Plan 9"): Plan 9 2nd Edition on the SS-10 under `ss10_v2.25_rom`, its kernel by `boot net` from the lab's RARP and TFTP server, root from the CD (`other-os/plan9-2e.iso` in `--iso`, where `targets.py` puts it) and from the kfs disk `plan9-2e-ss10.raw` (in `--disks`), to `term%` and a few commands; the CD also on the SS-20 under `ss20_v2.25_rom`, and `awk` with floating point (pve-qemu `wsh/0283`). Needs the container with `--cap-add NET_ADMIN --device /dev/net/tun` (the `sparc lab` workflow adds them for this matrix), pve-qemu `wsh/0181` | ~6 min each |
+| `plan9` | `plan9-boot.py` (see "Plan 9"): Plan 9 2nd Edition on the SS-10 under `ss10_v2.25_rom`, its kernel by `boot net` from the lab's RARP and TFTP server, root from the CD (`other-os/plan9-2e.iso` in `--iso`, where `targets.py` puts it) and from the kfs disk `plan9-2e-ss10.raw` (in `--disks`), to `term%` and a few commands; the CD also on the SS-20 under `ss20_v2.25_rom`, and `awk` with floating point (pve-qemu `wsh/0283`); 8½ on the cg6 and on the cg3 (`VGA`, 1152x900: the console and login on the screen, a window swept with the mouse, the commands typed into it and read by OCR; the FCode ROMs of the package after openbios 0050, and for the cg3 pve-qemu `wsh/0300`). Needs the container with `--cap-add NET_ADMIN --device /dev/net/tun` (the `sparc lab` workflow adds them for this matrix), pve-qemu `wsh/0181` | ~6 min each |
+| `redhat` | `redhat-old-installer.py` (see "Red Hat Linux 5.1-6.1 installers"): the Red Hat Linux 5.1, 5.2, 6.0 and 6.1 installers on the SS-5 (OpenBIOS) with the kernel and ramdisk from the tree ISOs (`other-os/redhat-<release>-sparc-tree.iso` in `--iso`), walked to 5.1's "Partition Disks" and 5.2's "Disk Setup" on ttya (`-global escc.tx-pace-ns=100000`, pve-qemu `wsh/0279`; an older QEMU refuses the property), 6.0's "Installation Class" on the cg3 (a video) and 6.1's "Installation Type" by HTTP from the lab process (user networking, no tap). Installs nothing | ~25 s each |
 | `solaris10` | (`pve_matrix.py solaris10` runs the same checks on a VM created through PVE) `sparc64-boot-cd.py GUEST=solaris10`: the Solaris 10 1/13 DVD on `sun4u` to the installer's first screen, the language and terminal questions answered on ttya, the IDE disk attached (`dad0`) without `Interrupt not seen after set_features`. **Needs the Sun DVD** `sol-10-u11-ga-sparc-dvd.iso` in `--iso` (Oracle's media, not in the repository) and a package with the patched `openbios-sparc64` and pve-qemu `wsh/0021`; with older packages it fails. `sol10-linktoggle-sparc64` (`sparc64-link-toggle.py`): the DVD to the language menu, then eight link changes through QMP `set_link`, the console answering after each (needs pve-qemu `wsh/0196`-`wsh/0199`; wsh41 and older hang after the first). `sol10-disk-sparc64` boots the installed disk `sol10-sun4u-installed.raw` (made by `solaris10-install-sparc64.py`, Sun software, lab host only) to `console login:` and checks `format`, the DHCP lease on `hme0` and a ping; the disk lives in `/mnt/os/disks`, so run this matrix with `disks_dir=/mnt/os/disks` | ~4 min + ~5 min + ~7 min |
 | `solaris10-install` | `solaris10-install-sparc64.py`: the whole Solaris 10 1/13 text install from the DVD to the IDE disk on `sun4u`, answered on ttya. Manual only, needs `--timeout 9000` (the workflow choice passes it). Through PVE: the install target `sol10-sun4u` ("The Solaris 10 install target") | ~80 min |
 | `sound` | The SS-5's CS4231 ("Sound"): `SOUND=1` on the stored disks of SunOS 4.1.4, Solaris 2.6 and 2.5.1 (OpenBIOS and `ss5.bin`), 7, 8 (both) and 9 (OpenBIOS), serial console; then `fb-display.py SOUND=1` with the 2.6 End User disk on the cg3 (at dtlogin, and on the CDE desktop with `xsetroot` drawing while the tone plays) and on the TCX at depth 8 (desktop and drawing). Manual only | ~35 min |
@@ -2962,9 +2963,24 @@ binaries but no SPARC kernel. So the lab runs the 2nd Edition (the Plan 9 Founda
   it `mk` of a kernel. The SS-10 the binaries were made for ignores the field. pve-qemu `wsh/0283`
   makes QEMU ignore it too (`wsh/0284` is its qtest). The `plan9` matrix's commands use no floating
   point and pass without it; the install below (`mk` runs `awk`) needs it.
-- **No 8 1/2.** The kernel finds a framebuffer by "cgthree", "cgsix" or "bwtwo" in the first bytes of
-  an SBus slot, at a fixed 1152x900; QEMU's cg3 FCode begins otherwise, so `8½: open /dev/bitblt:
-  file does not exist` and rc on ttya. `VGA=none`.
+- **8½ on the cg6 or cg3 (`VGA=cg6`, `VGA=cg3`).** The kernel doesn't read the device tree for its
+  framebuffer: it takes the first SBus slot (0-3) with "cgsix", "cgthree" or "bwtwo" in its first 32
+  bytes, the card's FCode ROM, and draws at a fixed 1152x900x8, so the scenario sets `RES=1152x900`.
+  QEMU's ROMs named the card after other code, and the kernel ran its console on ttya with
+  `8½: open /dev/bitblt: file does not exist`. openbios patch 0050 (cg3) and `openbios/cgsix` (cg6)
+  put the name first; both come with the package, so the case needs a package built with them (or
+  the ROMs over `/usr/share/kvm`). With a framebuffer the kernel prints `frame buffer id 1 slot 2
+  cgsix`, the console is the screen and the Sun keyboard (nothing on ttya), and the user's profile
+  starts 8½. The scenario answers the root, user and password prompts by OCR, waits for 8½'s grey (one
+  pixel in four dark), homes the mouse to the top left corner, sweeps a window with button 3 (New),
+  checks that it is white, types `COMMANDS` into it and reads `PLAN9-OK` back by OCR (`FB_EXPECT`;
+  tesseract may read the 9 as S). 8½ moves the pointer one pixel per count. On the cg3 the kernel
+  reads colour map entry 0 to learn whether 0 is white; QEMU's cg3 read 0 there and 8½ came up
+  inverted (75% of the background dark, which the scenario names) until pve-qemu `wsh/0300`. The
+  boot to 8½ takes
+  under a minute (2026-12-18: SS-10, cg6 with the package's QEMU 11.1.3-4+wsh64 and the new ROMs, cg3
+  also with a lab build with 0300; ~72 s each to the window's output). The cg6 case passes on the
+  SS-20 too (`ss20_v2.25_rom`, `TI-SuperSparc-50`; not in the matrix).
 
 The installed disk (`plan9-2e-ss10.raw`, 1 GB) is made by hand from the CD boot, as the 2nd
 Edition's `install.ms` describes, typed on ttya (QEMU with `wsh/0283`):
@@ -2984,6 +3000,50 @@ cp 9ss10disk '#w3/sd3boot'; disk/kfscmd sync; disk/kfscmd halt
 
 About 240 MB copied in 25 minutes; the kernel builds in about 5 minutes. Each boot to `term%` takes
 2-3 minutes (most of it the PROM's POST and the TFTP transfer).
+
+### Red Hat Linux 5.1-6.1 installers (lab only)
+
+Red Hat published Red Hat Linux for SPARC before 6.2 as FTP install trees only. The lab has plain data
+CDs of the trees from legacy.redhat.com (`other-os/redhat-5.1-sparc-tree.iso` to
+`redhat-6.1-sparc-tree.iso`, each with an `.iso.json` that says how it was made), not bootable, so
+`scenarios/redhat-old-installer.py` takes the installer's kernel and ramdisk out of the ISO
+(`isoinfo -J`) and boots them with `-kernel`/`-initrd`, the ISO on SCSI target 6 and a blank disk on
+target 3; SS-5, OpenBIOS, 256 MB. It answers the installer's screens (each once, in the order they
+come) up to `EXPECT` and stops there; nothing is installed. `RELEASE` picks the defaults
+(`submodules/SPARC.md`, "Red Hat Linux 5.1, 5.2, 6.0 and 6.1 on sun4m"):
+
+| `RELEASE` | Kernel, ramdisk | Console | Stops at |
+| --- | --- | --- | --- |
+| 5.1 (2.0.33) | `images/tftpboot.img`, its appended ramdisk (`INITRD=piggyback`) | ttya, `-nographic`, `escc.tx-pace-ns=100000` | "Partition Disks" |
+| 5.2 (2.0.35) | `images/tftpboot.img`, `images/ramdisk.img` | ttya, `-nographic`, `escc.tx-pace-ns=100000` | "Disk Setup" (after Installation Class: Custom) |
+| 6.0 (2.2.5) | `kernels/vmlinux32`, `images/ramdisk.img` | cg3, Sun keyboard, OCR | "Installation Class" |
+| 6.1 (2.2.12) | `kernels/vmlinux32`, `boot/initrd32.img` | ttya, `-nographic` | "Installation Type" (anaconda), by HTTP |
+
+- **5.1's ramdisk** is appended to the a.out `tftpboot.img` after the kernel's bss, with its address
+  and size in the kernel's `HdrS` header. QEMU's a.out loader loads only text and data ("Couldn't find
+  valid ramdisk image"), so the scenario cuts it out (file offset = address - `0xf0004000` + 32,
+  checked for gzip) and passes it as `-initrd`; QEMU writes its own address into `HdrS`.
+- **5.1 and 5.2 on ttya need `-global escc.tx-pace-ns=100000`** (pve-qemu `wsh/0279`, `TX_PACE_NS`):
+  without it QEMU dies with `Trap 0x29 (Data Access Error) while interrupts disabled` at the first
+  newt screen. pve-qemu-kvm 11.1.3-4+wsh62 and older refuse the property and QEMU doesn't start.
+  `-nographic` (`NOGRAPHIC=1`): with the keyboard's ESCC there, 2.0 Oopses in its keyboard interrupt
+  on a serial console. Their newt draws the boxes for the Linux console (`ESC [11m` and code page 437
+  line drawing, whatever `TERM` says; `TERM=vt100` on the kernel command line changes nothing), so
+  the lab's terminal shows Latin-1 letters for the frame (`ÚÄÄ´`, `³`), as a real serial terminal
+  would; the scenario sets `CAST_ENCODING=cp437`, so the recordings show the frame as the Linux
+  console drew it.
+- **6.0** has `/dev/console` as the VT (4,0) in its ramdisk: only the cg3 shows the installer. The
+  scenario matches the screens by OCR of the dialog alone (tesseract misses the grey dialog on the
+  blue screen, so it reads the middle of the screen in black and white, scaled up).
+- **6.1 by HTTP:** the CD method fails ("I could not find a Red Hat Linux CDROM": it wants
+  `RedHat/instimage/usr/bin`, which the tree doesn't have), so `METHOD=http`: the scenario serves the
+  ISO's tree on port 80 of the lab container (`http.log`), QEMU's user networking gives the guest
+  DHCP and forwards `10.0.2.2:80` there, and the installer is given `10.0.2.2` and `/`. It fetches
+  only `RedHat/base/stage2.img` (a few seconds) before anaconda starts.
+- The kernel and ramdisk are written to the run directory as `redhat-kernel` and `redhat-initrd`;
+  `matrix.py` deletes them after each case and the workflow's artifact leaves them out (Red Hat's
+  media stay on the lab host).
+- Times (TCG, the lab host): each case 20-25 s from power-on to its last screen.
 
 ### Disk sizes
 
@@ -3374,7 +3434,10 @@ framebuffer a time-lapse video of it, next to the rest of the evidence (`recordi
   chapters. The console isn't guaranteed UTF-8 (OpenBIOS and Solaris print ASCII and VT100
   sequences): bytes are decoded as UTF-8 where they are valid UTF-8 (a character split between two
   reads waits for the rest) and as Latin-1 otherwise, the way the lab's terminal emulator reads them,
-  so the file is valid JSON and plays as the lab saw it. It starts with `ESC ) 0` (G1 = line drawing),
+  so the file is valid JSON and plays as the lab saw it. `CAST_ENCODING=<codec>` decodes the cast with
+  that Python codec instead (the terminal and the step screens stay Latin-1): `cp437` for Red Hat
+  5.1/5.2's installer, whose boxes are the PC's line-drawing bytes, which would show as Latin-1 letters
+  and in places pair up into valid UTF-8 (`Ä´` as `Ĵ`). It starts with `ESC ) 0` (G1 = line drawing),
   which the emulator assumes. Only output: what the lab types shows as the guest echoes it, and keys
   typed on the framebuffer keyboard aren't serial output at all. Bounded at 32 MB of output
   (`LAB_CAST_MAX`; a marker says where it stopped, `serial.raw` keeps everything). Writing it costs
@@ -3465,7 +3528,8 @@ assets into `docs/public/recordings/` (git-ignored); `npm run build` doesn't nee
 | `<os>-install-<machine>.cast`, `<os>-boot-<machine>.cast` for the targets of the 2026-11-26 sweep (`sol23`, `sol24`, `sol25`, `sol251`, `sol7` on `ss5`/`ss20`, `sol26-*-ss10`, `sol7-*-ss10`, `sol251`/`sol26`/`sol7` on `sun4u`, `sunos414-*-ss5`, `sunos413u1b-*-ss20`, `netbsd111` and `netbsd93` on `ss5`/`ss20`/`sun4u`, `openbsd59-*-ss20`, `freebsd124-*-sun4u`, `redhat62-*-ss20`, `debian40-*-ss20`, `debian7-*-sun4u`, and the Web Start installs `sol8` on `ss5`/`ss5-prom`/`ss20`/`sun4u` and `sol9` on `ss5`/`ss20`) | `lab.py install <target> --check --out <runs>/install-<target>/1-install-<target>` (Debian 4.0 with `--gateway`/`--dns`): `install`, `check` | `--max-idle 1`, the speed per cast in `publish_media.py` (1-6) |
 | `netbsd111-boot-sun4u-obp.cast`, `freebsd124-boot-sun4u-obp.cast`, `openbsd80-hme-sun4u-obp.cast`, `netbsd111-cd-sun4u-obp.cast`, `openbsd80-cd-sun4u-obp.cast`, `obp-ok-ttya-sun4u.cast`, `obp-break-ttya-sun4u.cast` | `openboot` (Sun's OpenBoot 3.31 on `sun4u`): `netbsd111-obp`, `freebsd124-obp`, `openbsd80-obp-hme`, `nb111-cd-obp`, `ob80-cd-obp`, `obp-ok-ttya`, `obp-break-ttya` | `--max-idle 1`, `--speed 1` (FreeBSD and OpenBSD's boots `--speed 2`) |
 | `netbsd111-cd-ati-sun4u-obp.webm`, `obp-ok-ati-sun4u.webm` (`.vtt`, `-poster.png`) | `openboot`: `nb111-cd-obp-ati`, `obp-ok-ati` | their `fb.webm`, `fb.vtt` and `001-fb.png` (`obp-ok-ati`: `002-fb.png`, `banner`) |
-| `plan9-2e-cd-ss10-prom.cast`, `plan9-2e-disk-ss10-prom.cast`, `plan9-2e-cd-ss20-prom.cast`, `plan9-2e-awk-ss10-prom.cast` | `plan9` (Plan 9 2nd Edition under Sun's PROM, ttya): `plan9-2e-cd-ss10prom-ss10`, `plan9-2e-disk-ss10prom-ss10`, `plan9-2e-cd-ss20prom-ss20`, `plan9-2e-cd-awk-ss10prom-ss10` | `--max-idle 1 --speed 1` |
+| `plan9-2e-cd-ss10-prom.cast`, `plan9-2e-disk-ss10-prom.cast`, `plan9-2e-cd-ss20-prom.cast`, `plan9-2e-awk-ss10-prom.cast`; `plan9-2e-8half-cg6-ss10-prom.webm` (`.vtt`, `-poster.png`) | `plan9` (Plan 9 2nd Edition under Sun's PROM, ttya, and 8½ on the cg6): `plan9-2e-cd-ss10prom-ss10`, `plan9-2e-disk-ss10prom-ss10`, `plan9-2e-cd-ss20prom-ss20`, `plan9-2e-cd-awk-ss10prom-ss10`; `plan9-2e-cd-8half-cg6-ss10prom-ss10` | `--max-idle 1 --speed 1`; the video in real time (`FB_VIDEO=0.5 FB_VIDEO_SPEED=1`), its poster `005-fb.png` |
+| `redhat51-installer-ss5.cast`, `redhat52-installer-ss5.cast`, `redhat61-installer-http-ss5.cast`; `redhat60-installer-cg3-ss5.webm` (`.vtt`, `-poster.png`) | `redhat` (the Red Hat Linux 5.1-6.1 installers on the SS-5): `redhat51-installer-openbios-ss5`, `redhat52-installer-openbios-ss5`, `redhat61-installer-http-openbios-ss5`; `redhat60-installer-cg3-openbios-ss5` | `--max-idle 1 --speed 1`; the video in real time (`FB_VIDEO=0.5 FB_VIDEO_SPEED=1`), its poster `007-fb.png` |
 | `wisp-netbsd-{ss4,classic,lx,voyager,sparcbook}.cast` | `e2e/wisp-netbsd/record.py` (its README, "Recordings"), uploaded by hand like wisp's casts | real time |
 
 The install-target rows come from runs in the PVE test container: `pve_matrix.py install` with the
