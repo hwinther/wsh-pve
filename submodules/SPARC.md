@@ -231,6 +231,8 @@ maintains the patches.
 | `0276-tests-qtest-test-that-turning-the-tick-compare-off-d` | qtest `sun4u-tick-disable-test`: a boot PROM lets the tick compare latch TICK_INT with interrupts off, turns it off (bit cleared), then posts TICK_INT itself and turns a far compare off (bit kept). The first check fails without 0275 | ours | not in QEMU |
 | `0277-accel-tcg-look-for-a-TB-under-the-page-lock-before-l` | A store to a RAM page that holds translated code locked a page collection (a tree, an entry per page of each TB on the page) before it looked for a TB the store overlaps. On SPARC the PLT is in the data segment, so libc's and the program's data share pages with executed PLT code and nearly every such store misses every TB; about a third of QEMU's time in NetBSD's awk loop went there. The page's TBs are now checked under its own lock first. Generic accel/tcg: every TCG target takes this path. NetBSD 11.1 sun4u: awk loop 1.43x, `sh` arithmetic loop 1.82x, fork and exec 1.09x, boot 1.12x faster | ours | not in QEMU (could be proposed) |
 | `0278-tests-qtest-test-stores-to-a-sun4u-page-that-holds-c` | qtest `sun4u-smc-test` for 0277: a loop in RAM stores to data words in its own page, then rewrites one of its instructions; the result must come from the new instruction. Fails with 0277's check made to never find a TB | ours | not in QEMU |
+| `0279-hw-char-escc-pace-the-tx-interrupt-on-sun4m` | Red Hat 5.1 and 5.2 (Linux 2.0.33/2.0.35) died at the installer's first screen on a serial console: `qemu: fatal: Trap 0x29 (Data Access Error) while interrupts disabled` (0xf0014eac in 5.2's tftpboot kernel, a window overflow; bus error at 0xffff0fc8). 2.0's zs driver writes one character per Tx interrupt and leaves through `ret_trap` with traps on at the old PIL before `rett`; QEMU's Tx buffer emptied and interrupted again inside the write, so every character nested one more level-12 interrupt frame until the kernel stack ran out. New escc property `tx-pace-ns` (0 = off): a serial channel's Tx buffer stays full that long after a write, and RR0's Tx Buffer Empty, RR1's All Sent and the Tx interrupt come from a timer; the byte goes to the backend at once, also one written while the buffer is full; a reset empties it with no interrupt. Keyboard and mouse channels not paced. Off by default, on sun4m too: it caps interrupt-driven output at one character per `tx-pace-ns`, and with 100 us on every sparc32 machine wisp (`e2e/wisp`) lost the end of its result line, which PID 1 writes just before it powers off. Red Hat 5.1/5.2 on a serial console need `-global escc.tx-pace-ns=100000` (10 us still nested under TCG). Lab: with it 5.1 and 5.2 on ttya (`-nographic`) reach "Setup filesystems"; without it 5.2 still dies at the first screen | ours | not in QEMU |
+| `0280-tests-qtest-test-the-paced-tx-interrupt-of-the-sun4m-` | `sun4m-escc-tx-test`: on ttya of an SS-5, Tx Buffer Empty, All Sent, RR3's Tx IP A and the serial interrupt stay off for `tx-pace-ns` less 1 ns and come at `tx-pace-ns`, twice (with `-global escc.tx-pace-ns=100000`); a string written without waiting for Tx Buffer Empty reaches a file chardev whole; a channel reset while busy empties the buffer with no interrupt; the default empties and interrupts at once. The first case fails without 0279. `qtest-sparc` 42 OK, 2 skipped, `qmp-test` `oob` fails as before | ours | not in QEMU |
 | `0283-target-sparc-let-one-operand-fpops-ignore-rs1` | The one-operand FPop1 instructions (FMOV, FNEG, FABS, FSQRT and the conversions) don't use rs1; the V8 manual shows the field as `unused (zero)`, which tells software what to write and gives a chip no trap. Since the move to decodetree (QEMU 8.2) QEMU took them only with rs1 0 and raised an illegal instruction otherwise. Plan 9 2nd Edition's assembler leaves rs1 = rd (`fitod %f2, %f2` is `0x85a09902`), so every 2nd Edition program that converts an integer to floating point died (`awk`: `sys: trap: illegal instruction pc=0x3130`), and with it the kernel build; the binaries ran on the SS-10 and SS-20, so SuperSPARC ignores the field. The 30 patterns now leave rs1 undecoded (`-----`), for sparc64 too (the decode file is shared; no other pattern has these opf values, and an UltraSPARC with rs1 set was not checked on hardware). Plan 9 2nd Edition then builds its kernel in the guest ("Plan 9 2nd Edition on sun4m") | ours | not reported |
 | `0284-tests-qtest-test-one-operand-fpops-with-rs1-set-on-sun4m` | qtest `sun4m-fpop-rs1-test` for 0283: a boot PROM loads an operand into `%f2`/`%f3`, runs one FPop with rs1 set and stores the result. 8 cases: Plan 9's `fitod` word `0x85a09902`, the same with rs1 0, `fitos` (rs1 31), `fstod` (3), `fdtoi` (30), `fmovs` (17), `fnegs` (1), `fsqrtd` (9); without 0283 every case but rs1 0 takes trap 2. `qtest-sparc` 42 OK, 2 skipped, `qtest-sparc64` 25 OK, 2 skipped; `qmp-test` `oob` fails in both as before | ours | not in QEMU |
 
@@ -2611,6 +2613,38 @@ SS-20 profiles with OpenBIOS, a serial console and the published packages (pve-q
 
 The install target (`redhat62-ss5`, `redhat62-ss20`) and how it is driven: `e2e/sparc/README.md`,
 "Red Hat Linux 6.2".
+
+### Red Hat Linux 5.1, 5.2, 6.0 and 6.1 on sun4m
+
+Red Hat published these releases for SPARC as FTP trees only; the lab has plain data ISOs of the
+trees in `other-os` (`redhat-5.1-sparc-tree.iso` ... `redhat-6.1-sparc-tree.iso`, recipe in each
+`.iso.json`). None is bootable, so the installer is started with `-kernel`/`-initrd` from the tree
+(SS-5, OpenBIOS, 256 MB, the tree ISO on SCSI target 6):
+
+| Release | Kernel / ramdisk | Console | How far |
+|---|---|---|---|
+| 5.1 (2.0.33) | `images/tftpboot.img` as the kernel; its appended ramdisk cut out as the initrd | ttya with `-nographic`, or cg3 | ttya: "Setup filesystems" (no disk attached) with 0279 and `-global escc.tx-pace-ns=100000`; cg3: the welcome screen |
+| 5.2 (2.0.35) | `images/tftpboot.img`, `images/ramdisk.img` (the same ramdisk) | ttya with `-nographic` | "Setup filesystems" with 0279 and `-global escc.tx-pace-ns=100000` |
+| 6.0 (2.2.5) | `kernels/vmlinux32`, `images/ramdisk.img` | cg3 only | "Installation Class" (stage 2 from the CD) |
+| 6.1 (2.2.12) | `kernels/vmlinux32`, `boot/initrd32.img` | ttya | CD: "I could not find a Red Hat Linux CDROM"; HTTP from 10.0.2.2: anaconda's "Installation Type" |
+
+- **tftpboot.img** is an a.out kernel with the gzipped ramdisk appended after the kernel's bss, and
+  the ramdisk's address and size in its `HdrS` header (piggyback). QEMU's a.out loader loads only
+  text and data, so 2.0 panicked with "Couldn't find valid ramdisk image". Cut the ramdisk out
+  (file offset = `ramdisk_image` - 0xf0004000 + 32) and pass it with `-initrd`: QEMU rewrites `HdrS`.
+- **5.x serial console needs `-nographic`** (no keyboard ESCC, as `vga: serial0`): with the keyboard
+  there and the console on ttya, 2.0's keyboard interrupt dereferences the VT that a serial console
+  never allocates (Oops at 0xf00f54cc right after the Zilog probe). A Sun PROM only uses ttya when no
+  keyboard is attached, so this is the guest's, not QEMU's.
+- **Serial output (QEMU, 0279, opt-in):** without `-global escc.tx-pace-ns=100000` (a PVE VM: in its
+  `args`) 5.1 and 5.2 end in `Trap 0x29 (Data Access Error) while interrupts disabled` while
+  drawing the first newt screen.
+- **6.0** has `/dev/console` as 4,0 (the VT) in its ramdisk, so the installer only shows on a
+  framebuffer: cg3 works. With tcx the 2.2.5 kernel prints nothing after `Booting Linux...` and
+  spins (pc 0xf003240c); not investigated.
+- **6.1's CD method** looks for `RedHat/instimage/usr/bin/anaconda`, which the legacy.redhat.com
+  tree doesn't have (no `instimage/usr/bin`); the HTTP method loads `RedHat/base/stage2.img` instead.
+  A media issue, not QEMU's.
 
 ### Debian GNU/Linux 4.0 on sun4m
 
