@@ -1,8 +1,15 @@
 diff --git a/debian/changelog b/debian/changelog
-index 8040ad36..548969ac 100644
+index 8040ad36..00c6b2f0 100644
 --- a/debian/changelog
 +++ b/debian/changelog
-@@ -1,10 +1,62 @@
+@@ -1,10 +1,69 @@
++pve-manager (9.3.1+wsh9) trixie; urgency=medium
++
++  * feat(qemu-server): offer the D-Bus display on sun4u's ATI Rage Pro
++    (#749)
++
++ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Fri, 18 Dec 2026 23:08:37 +0000
++
 +pve-manager (9.3.1+wsh8) trixie; urgency=medium
 +
 +  * feat(pve-qemu): DBRI sound and recording on the SS-10, SS-20 and LX
