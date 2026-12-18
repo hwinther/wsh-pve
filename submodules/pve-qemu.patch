@@ -52866,7 +52866,7 @@ index 0000000..c9eaa02
 +         page_collection_unlock(pages);
 diff --git a/debian/patches/wsh/0278-tests-qtest-test-stores-to-a-sun4u-page-that-holds-c.patch b/debian/patches/wsh/0278-tests-qtest-test-stores-to-a-sun4u-page-that-holds-c.patch
 new file mode 100644
-index 0000000..79d2f05
+index 0000000..e0da3b9
 --- /dev/null
 +++ b/debian/patches/wsh/0278-tests-qtest-test-stores-to-a-sun4u-page-that-holds-c.patch
 @@ -0,0 +1,210 @@
