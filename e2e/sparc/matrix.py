@@ -236,12 +236,16 @@ MATRICES = {
     # Plan 9 2nd Edition on the SS-10 under Sun's PROM (scenarios/plan9-boot.py, README "Plan 9"): the
     # kernel by `boot net` from the lab's RARP and TFTP server (so the lab container needs NET_ADMIN and
     # /dev/net/tun), root from the CD, and from the kfs disk the install made (PLAN9DISK, whose boot
-    # partition holds the kernel built on it). Needs pve-qemu wsh/0181 (IOMMU_BYPASS).
+    # partition holds the kernel built on it). Needs pve-qemu wsh/0181 (IOMMU_BYPASS), the awk case also
+    # wsh/0283.
     "plan9": [
         ("plan9-2e-cd-ss10prom-ss10", "plan9-boot.py", None, PLAN9CD, {}),
         ("plan9-2e-disk-ss10prom-ss10", "plan9-boot.py", PLAN9DISK, None, {}),
         ("plan9-2e-cd-ss20prom-ss20", "plan9-boot.py", None, PLAN9CD,
          {"MACHINE": "SS-20", "BIOS": "ss20_v2.25_rom", "CPU": "TI-SuperSparc-50"}),
+        # awk with floating point: one-operand FPops with rs1 set (pve-qemu wsh/0283)
+        ("plan9-2e-cd-awk-ss10prom-ss10", "plan9-boot.py", None, PLAN9CD,
+         {"COMMANDS": "awk 'BEGIN { print 1+1.5 }'; echo PLAN9-''OK", "EXPECT": r"\n2\.5\s+PLAN9-OK"}),
     ],
 }
 

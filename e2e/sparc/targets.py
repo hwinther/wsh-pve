@@ -1717,10 +1717,10 @@ TARGETS["plan9-2e-ss20"] = {
     "blocked": ("The kernel comes by `boot net`, and PVE has no RARP and TFTP server for a VM (the lab runs"
                 " netboot.py on its tap); qemu-server has no option for the IOMMU bypass the kernel needs"
                 " (pve-qemu wsh/0181, -global sun4m-iommu.enable-bit=on) and refuses ss10_v2.25_rom on SS-10;"
-                " 2e binaries with float conversions (awk, so the kernel build) need QEMU to ignore FPop1's"
-                " unused rs1 field; 8 1/2 needs a framebuffer the kernel finds (it looks for \"cgthree\" in"
+                " 8 1/2 needs a framebuffer the kernel finds (it looks for \"cgthree\" in"
                 " the SBus card's first bytes, QEMU's cg3 FCode starts otherwise). The install is by hand:"
-                " disk/prep, disk/kfs, mkfs | mkext from the CD, a kernel built with kfs.root."),
+                " disk/prep, disk/kfs, mkfs | mkext from the CD, a kernel built with kfs.root (its awk needs"
+                " pve-qemu wsh/0283: one-operand FPops with rs1 set)."),
     "method": "scripted",
     "profile": {**SPARC32, "machine": "SS-20", "bios": "ss20_v2.25_rom", "memory": 448, "ostype": "other"},
     "disk": {"bus": "scsi3", "size": 1, "label": None},  # disk/prep writes Plan 9's own partition table
