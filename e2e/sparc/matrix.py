@@ -36,6 +36,9 @@ SS20PROM = {"MACHINE": "SS-20", "BIOS": "ss20_v2.25_rom", "CPU": "TI-SuperSparc-
 CD26, CD251 = "solaris_2.6_598_sparc.iso", "solaris_2.5.1_1197.iso"
 SOLARIS_IDLE = {"TRACE": "sparc_solaris_idle_match", "CPU_BELOW": "10"}
 SOLARIS_SMP_IDLE = {"TRACE": "sparc_solaris_idle_mp_match", "CPU_BELOW": "20"}
+SOLARIS_EARLY_IDLE = {"TRACE": "sparc_solaris_early_idle_match", "CPU_BELOW": "10"}
+# The 2.1 and 2.2 installers' first question: the host CPU over 60 s (pve-qemu wsh/0271, wsh/0273)
+SOLARIS_EARLY_CD_IDLE = {**SOLARIS_EARLY_IDLE, "IDLE": "60"}
 # The Solaris 2.1 and 2.2 install CDs boot as a plain scsi-cd since pve-qemu wsh/0270 (the sun4m scsi-cd
 # quirks); before it their sd driver couldn't mount root from the CD
 CD21 = "sun_solaris/Solaris/2.1/SPARC/solaris2_1_sparc.iso"
@@ -71,8 +74,8 @@ MATRICES = {
         ("sol26-cd-ss20prom-ss20-512m", "solaris-boot-cd.py", None, CD26, {**SS20PROM, "MEM": "512"}),
         ("sol251-cd-openbios-ss20", "solaris-boot-cd.py", None, CD251, {"MACHINE": "SS-20", "CDROM_AS": "hd"}),
         ("sol251-cd-ss20prom-ss20", "solaris-boot-cd.py", None, CD251, {**SS20PROM, "CDROM_AS": "hd"}),
-        ("sol21-cd-ss20prom-ss20", "solaris-boot-cd.py", None, CD21, SS20PROM),
-        ("sol22-cd-ss20prom-ss20", "solaris-boot-cd.py", None, CD22, SS20PROM),
+        ("sol21-cd-ss20prom-ss20", "solaris-boot-cd.py", None, CD21, {**SS20PROM, **SOLARIS_EARLY_CD_IDLE}),
+        ("sol22-cd-ss20prom-ss20", "solaris-boot-cd.py", None, CD22, {**SS20PROM, **SOLARIS_EARLY_CD_IDLE}),
         ("sol26-disk-openbios-ss10", "solaris-boot-disk.py", SOL26SS10, None, {"MACHINE": "SS-10"}),
         ("sol26-disk-openbios-ss20", "solaris-boot-disk.py", SOL26SS20, None, {"MACHINE": "SS-20"}),
         ("sol26-disk-openbios-ss20-512m", "solaris-boot-disk.py", SOL26SS20, None, {"MACHINE": "SS-20", "MEM": "512"}),
@@ -177,6 +180,16 @@ MATRICES = {
          {"MACHINE": "SS-20,solaris-smp-idle=off", "SMP": "2", "CPU_ABOVE": "150"}),
         ("sol251-idle-ss5", "idle.py", SOL251, None,
          {**SOLARIS_IDLE, "BIOS": "ss5.bin", "TRACE_EXPECT": r"Solaris idle loop \(2\.5\.1"}),
+        # Solaris 2.1 and 2.2 (no idle_cpu): halted at the branch back to the top of their idle loop by
+        # solaris-idle (pve-qemu wsh/0271, and wsh/0273 for the Generic 2.2 kernel of the 2.2 CD), the
+        # stored disks of the install targets sol21-ss10 and sol22-ss10
+        ("sol21-idle-ss10", "idle.py", "install-sol21-ss10.raw", None,
+         {**SOLARIS_EARLY_IDLE, "PASSWORD": "wshlab", "MACHINE": "SS-10", "TRACE_EXPECT": r"Solaris 2\.1 idle loop"}),
+        ("sol22-idle-ss10", "idle.py", "install-sol22-ss10.raw", None,
+         {**SOLARIS_EARLY_IDLE, "PASSWORD": "wshlab", "MACHINE": "SS-10", "CHECK": "uname -v", "CHECK_EXPECT": "Generic",
+          "TRACE_EXPECT": r"Solaris 2\.2 Generic idle loop"}),
+        ("sol22-noidle-spins-ss10", "idle.py", "install-sol22-ss10.raw", None,
+         {"PASSWORD": "wshlab", "MACHINE": "SS-10,solaris-idle=off", "CPU_ABOVE": "80"}),
         # SunOS 4.1.4: halted in its idle loop by the sunos-idle machine option (on by default). Its dd
         # takes ~5 ms a block, so a tenth of the count.
         ("sunos414-idle-ss5", "idle.py", SUNOS414, None,

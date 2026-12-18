@@ -70,10 +70,10 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index bc240a0..195d730 100644
+index bc240a0..6146af2 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
-@@ -73,3 +73,223 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
+@@ -73,3 +73,225 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
  pve/0060-PVE-backup-vma-reader-fix-verbose-restore-of-disks-b.patch
  pve/0061-PVE-backup-vma-reader-keep-vmstate-data-at-its-offse.patch
  pve/0062-PVE-backup-pbs-process-chunks-in-parallel.patch
@@ -297,6 +297,8 @@ index bc240a0..195d730 100644
 +wsh/0270-hw-sparc-sun4m-cd-rom-quirks-for-solaris-2.1-to-2.5.patch
 +wsh/0271-target-sparc-halt-the-cpu-when-solaris-2.1-and-2.2-a.patch
 +wsh/0272-target-sparc-a-probe-that-misses-the-tlb-no-longer-a.patch
++wsh/0273-target-sparc-halt-the-cpu-in-the-idle-loop-of-solaris.patch
++wsh/0274-tests-qtest-test-the-Solaris-2.1-and-2.2-idle-halts-o.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -51715,6 +51717,657 @@ index 0000000..df8feb0
 +     /*
 +      * An instruction fetch with traps disabled in the page that was being
 +      * executed when the context changed, which the new context doesn't
+diff --git a/debian/patches/wsh/0273-target-sparc-halt-the-cpu-in-the-idle-loop-of-solaris.patch b/debian/patches/wsh/0273-target-sparc-halt-the-cpu-in-the-idle-loop-of-solaris.patch
+new file mode 100644
+index 0000000..22e1806
+--- /dev/null
++++ b/debian/patches/wsh/0273-target-sparc-halt-the-cpu-in-the-idle-loop-of-solaris.patch
+@@ -0,0 +1,174 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] target/sparc: halt the cpu in the idle loop of solaris 2.2
++ generic
++
++wsh/0271 halts the CPU in the idle loops of Solaris 2.1 and 2.2, but
++its 2.2 layout is that of a patched kernel (Generic_101535-01), where
++the idle thread tests CPU->cpu_disp.disp_nrunnable. The 2.2 CD's own
++kernel (uname -v: Generic) tests the highest queued priority instead:
++
++  while (ncpus == 1) {
++      if (CPU->cpu_disp.disp_maxrunpri != -1)
++          swtch();
++  }
++
++so its idle() starts with "cmp %x, -1" and reloads the signed halfword
++with "ldsh [%z + off], %x" in the delay slot of the branch back to the
++top; the other eight words are the same as in the patched kernel. An
++idle 2.2 VM from the CD kept a host core busy, installed and in the
++installer. disp_maxrunpri is -1 when no thread is queued (disp() makes
++the same test); with one CPU only an interrupt handler queues a thread,
++so the CPU can halt until the next interrupt.
++
++gen_solaris_early_idle() now takes both forms of the 2.2 loop. For the
++Generic kernel it passes the helper the aligned word that holds
++disp_maxrunpri and the mask of its halfword; the helper gets a new
++argument, the value of (*work & mask) when the loop has nothing to do
++(0 for 2.1 and the patched 2.2, the halfword's -1 here). The trace
++event names the kernel "2.2 Generic".
++
++Hand-written for wsh-pve on top of wsh/0271 (LEMU 09d9bfd6ea): it
++changes that patch's helper signature and its 2.2 matcher; 2.1 and the
++patched 2.2 match and halt as before.
++
++Forwarded: no
++---
++ target/sparc/helper.h       |  2 +-
++ target/sparc/solaris_idle.c | 15 +++++++++++---
++ target/sparc/translate.c    | 42 +++++++++++++++++++++++++++++++--------
++ 3 files changed, 46 insertions(+), 13 deletions(-)
++
++diff --git a/target/sparc/helper.h b/target/sparc/helper.h
++index fe87c6c..3ae4c94 100644
++--- a/target/sparc/helper.h
+++++ b/target/sparc/helper.h
++@@ -10,7 +10,7 @@ DEF_HELPER_3(solaris_idle, void, env, tl, tl)
++ DEF_HELPER_3(solaris_idle_mp, void, env, tl, tl)
++ DEF_HELPER_6(linux_idle, void, env, tl, tl, tl, tl, tl)
++ DEF_HELPER_5(linux_idle_resched, void, env, tl, tl, tl, tl)
++-DEF_HELPER_5(solaris_early_idle, void, env, tl, tl, tl, tl)
+++DEF_HELPER_6(solaris_early_idle, void, env, tl, tl, tl, tl, tl)
++ #endif
++ #else
++ DEF_HELPER_FLAGS_2(wrpil, TCG_CALL_NO_RWG, void, env, tl)
++diff --git a/target/sparc/solaris_idle.c b/target/sparc/solaris_idle.c
++index acb9aef..7f5f715 100644
++--- a/target/sparc/solaris_idle.c
+++++ b/target/sparc/solaris_idle.c
++@@ -170,9 +170,18 @@ void HELPER(solaris_idle)(CPUSPARCState *env, target_ulong pc,
++  *                 swtch();
++  *         }
++  *
+++ * The Generic (unpatched) 2.2 kernel, the one on the 2.2 CD, tests the
+++ * highest priority queued instead (a signed halfword, -1 when no thread
+++ * is queued):
+++ *
+++ *   2.2:  while (ncpus == 1) {
+++ *             if (CPU->cpu_disp.disp_maxrunpri != -1)
+++ *                 swtch();
+++ *         }
+++ *
++  * The translator finds the annulled branch back to the top of the loop
++  * (gen_solaris_early_idle() in translate.c). At it, this helper halts the
++- * CPU when the loop has nothing to do: (*work & mask) is 0 and, in 2.2,
+++ * CPU when the loop has nothing to do: (*work & mask) is idle and, in 2.2,
++  * ncpus is 1. Then, as above, interrupts must be enabled at level 0 with
++  * none pending. The CPU goes on at the branch after the next interrupt,
++  * with the condition codes the loop set, so the loop runs its round as
++@@ -180,7 +189,7 @@ void HELPER(solaris_idle)(CPUSPARCState *env, target_ulong pc,
++  */
++ void HELPER(solaris_early_idle)(CPUSPARCState *env, target_ulong pc,
++                                 target_ulong work, target_ulong mask,
++-                                target_ulong ncpus)
+++                                target_ulong idle, target_ulong ncpus)
++ {
++     CPUState *cs = env_cpu(env);
++     uint32_t val;
++@@ -190,7 +199,7 @@ void HELPER(solaris_early_idle)(CPUSPARCState *env, target_ulong pc,
++         cpu_test_interrupt(cs, CPU_INTERRUPT_HARD)) {
++         return;
++     }
++-    if (!sparc_idle_read(env, work, 4, &val) || (val & mask)) {
+++    if (!sparc_idle_read(env, work, 4, &val) || (val & mask) != idle) {
++         return;
++     }
++     if (ncpus && (!sparc_idle_read(env, ncpus, 4, &val) || val != 1)) {
++diff --git a/target/sparc/translate.c b/target/sparc/translate.c
++index 6ade5d8..ea33808 100644
++--- a/target/sparc/translate.c
+++++ b/target/sparc/translate.c
++@@ -6608,7 +6608,7 @@ static void gen_solaris_early_idle(DisasContext *dc, CPUSPARCState *env,
++     target_ulong top = dc->pc + 4 * sextract32(insn, 0, 22);
++     target_ulong ncpus = 0;
++     uint32_t w[SOL22_IDLE_LEN];
++-    TCGv work, mask;
+++    TCGv work, mask, idle = tcg_constant_tl(0);
++     int i;
++ 
++     /* The branch is not in a delay slot */
++@@ -6670,33 +6670,57 @@ static void gen_solaris_early_idle(DisasContext *dc, CPUSPARCState *env,
++          *       be,a  top               still one CPU
++          *        ld    [%z + off], %x
++          * The call keeps only the local and in registers: %z is one.
+++         *
+++         * The Generic (unpatched) 2.2 kernel tests another word of the
+++         * same structure, the signed halfword disp_maxrunpri, against -1
+++         * (no thread queued):
+++         *
+++         * top:  cmp   %x, -1            CPU->cpu_disp.disp_maxrunpri
+++         *       ...                     as above
+++         *        ldsh  [%z + off], %x
++          */
++-        int x = extract32(w[0], 0, 5), y = extract32(w[5], 25, 5);
++-        int z = extract32(w[9], 14, 5);
+++        bool maxrunpri = (w[0] & 0xfff83fff) == 0x80a03fff;
+++        int x = maxrunpri ? extract32(w[0], 14, 5) : extract32(w[0], 0, 5);
+++        int y = extract32(w[5], 25, 5), z = extract32(w[9], 14, 5);
++         int32_t off = sextract32(w[9], 0, 13);
++ 
++-        if ((w[0] & 0xffffffe0) != 0x80900000 ||
+++        if ((!maxrunpri && (w[0] & 0xffffffe0) != 0x80900000) ||
++             w[1] != 0x22800005 || w[2] != w[5] ||
++             (w[3] & 0xc0000000) != 0x40000000 || w[4] != 0x01000000 ||
++             (w[5] & 0xc1c00000) != 0x01000000 ||
++             (w[6] & 0xc1f82000) != 0xc0002000 ||
++             extract32(w[6], 25, 5) != y || extract32(w[6], 14, 5) != y ||
++             w[7] != (0x80a02001 | (y << 14)) ||
++-            (w[9] & 0xc1f82000) != 0xc0002000 ||
+++            (w[9] & 0xc1f82000) != (maxrunpri ? 0xc0502000 : 0xc0002000) ||
+++            (maxrunpri && (off & 1)) ||
++             extract32(w[9], 25, 5) != x || z < 16 || z == x || z == y) {
++             return;
++         }
++         ncpus = sol_early_addr(w[5], w[6]);
++-        trace_sparc_solaris_early_idle_match("2.2", dc->pc, z, off, 0);
++         work = tcg_temp_new();
++-        tcg_gen_addi_tl(work, gen_load_gpr(dc, z), off);
++-        mask = tcg_constant_tl(0xffffffff);
+++        if (maxrunpri) {
+++            /*
+++             * The helper reads the aligned word that holds the halfword;
+++             * the loop has nothing to do while the halfword is -1
+++             */
+++            uint32_t half = off & 2 ? 0x0000ffff : 0xffff0000;
+++
+++            trace_sparc_solaris_early_idle_match("2.2 Generic", dc->pc, z,
+++                                                 off, 0);
+++            tcg_gen_addi_tl(work, gen_load_gpr(dc, z), off & ~3);
+++            mask = tcg_constant_tl(half);
+++            idle = tcg_constant_tl(half);
+++        } else {
+++            trace_sparc_solaris_early_idle_match("2.2", dc->pc, z, off, 0);
+++            tcg_gen_addi_tl(work, gen_load_gpr(dc, z), off);
+++            mask = tcg_constant_tl(0xffffffff);
+++        }
++     }
++ 
++     /* The helper reads the clock */
++     translator_io_start(&dc->base);
++     gen_helper_solaris_early_idle(tcg_env, tcg_constant_tl(dc->pc), work,
++-                                  mask, tcg_constant_tl(ncpus));
+++                                  mask, idle, tcg_constant_tl(ncpus));
++ }
++ #endif
++ 
+diff --git a/debian/patches/wsh/0274-tests-qtest-test-the-Solaris-2.1-and-2.2-idle-halts-o.patch b/debian/patches/wsh/0274-tests-qtest-test-the-Solaris-2.1-and-2.2-idle-halts-o.patch
+new file mode 100644
+index 0000000..dac9717
+--- /dev/null
++++ b/debian/patches/wsh/0274-tests-qtest-test-the-Solaris-2.1-and-2.2-idle-halts-o.patch
+@@ -0,0 +1,465 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test the Solaris 2.1 and 2.2 idle halts on
++ sun4m
++
++sun4m-solaris-early-idle-test runs, from a boot PROM, a loop laid out
++word for word as the idle loop of Solaris 2.1 (dqactmap), of the
++patched 2.2 that wsh/0271 was written for (disp_nrunnable) and of the
++2.2 CD's Generic kernel (disp_maxrunpri, wsh/0273), with the kernel
++variables set in RAM before the CPU starts. The loops change nothing
++the test could count, so it reads QEMU's trace: the layout's match and
++the halts. A fake swtch and the code after the loop count their rounds.
++
++26 cases: with nothing to do the CPU halts (SS-5, SS-10, SS-20; 2.1
++with only another CPU's bit set; 2.2 Generic with only the other
++halfword of the word set, and with disp_maxrunpri as the word's second
++halfword); it doesn't with solaris-idle=off, with work (dqactmap bit,
++disp_nrunnable 1, disp_maxrunpri 0 or 59), with ncpus 2, at interrupt
++level 15, with two CPUs, or when a word differs from the kernel's; with
++the counter-timer interrupting every millisecond each tick wakes the
++CPU, its handler runs and the loop halts again (601 halts and 600 ticks
++in 600 ms). Every case reads the trace, so the test needs the log trace
++backend.
++
++Forwarded: no
++---
++ tests/qtest/meson.build                     |   3 +-
++ tests/qtest/sun4m-solaris-early-idle-test.c | 416 ++++++++++++++++++++++
++ 2 files changed, 418 insertions(+), 1 deletion(-)
++
++diff --git a/tests/qtest/meson.build b/tests/qtest/meson.build
++index af1c676..8afea5e 100644
++--- a/tests/qtest/meson.build
+++++ b/tests/qtest/meson.build
++@@ -206,7 +206,8 @@ qtests_sh4eb = (config_all_devices.has_key('CONFIG_ISA_TESTDEV') ? ['endianness-
++ 
++ qtests_sparc = ['prom-env-test', 'm48t59-test', 'boot-serial-test',
++                 'sun4m-escc-test', 'sun4m-apc-test',
++-                'sun4m-solaris-idle-test', 'sun4m-mmu-nofault-test',
+++                'sun4m-solaris-idle-test', 'sun4m-solaris-early-idle-test',
+++                'sun4m-mmu-nofault-test',
++                 'sun4m-pil-delay-slot-test',
++                 'sun4m-solaris-smp-idle-test',
++                 'sun4m-linux-idle-test',
++diff --git a/tests/qtest/sun4m-solaris-early-idle-test.c b/tests/qtest/sun4m-solaris-early-idle-test.c
++new file mode 100644
++index 0000000..7473e8a
++--- /dev/null
+++++ b/tests/qtest/sun4m-solaris-early-idle-test.c
++@@ -0,0 +1,416 @@
+++/*
+++ * QTest: halting the CPU in the Solaris 2.1 and 2.2 idle loops on sun4m
+++ *
+++ * A boot PROM runs a loop laid out as the idle loop of one of these
+++ * kernels (see target/sparc/solaris_idle.c), with %i5 pointing to the CPU
+++ * structure in RAM:
+++ *
+++ * - 2.1: spins while the CPU's bit (CPU->cpu_id, 0) of dqactmap is clear,
+++ *   then leaves the loop.
+++ * - 2.2 as LEMU found it (Generic_101535-01): while ncpus is 1, calls
+++ *   "swtch" when the word disp_nrunnable is not 0.
+++ * - 2.2 Generic (the 2.2 CD's kernel): the same loop, but it calls swtch
+++ *   when the signed halfword disp_maxrunpri is not -1.
+++ *
+++ * The test sets the kernel variables in RAM before the CPU starts. With
+++ * nothing to do, interrupts enabled at level 0 and none pending, QEMU
+++ * halts the CPU at the loop's branch back to its top. The loop has no side
+++ * effect to count, so the test reads QEMU's trace: the layout's match
+++ * (sparc_solaris_early_idle_match) and the halts (sparc_solaris_idle). The
+++ * fake swtch and the code after the loop count their rounds in RAM. The
+++ * loop must not halt with solaris-idle=off, with work, at interrupt level
+++ * 15, with two CPUs, with ncpus not 1, or when a word differs from the
+++ * kernel's; it must halt when only the other halfword of the word holding
+++ * disp_maxrunpri changes, and when disp_maxrunpri is the word's second
+++ * halfword. With the CPU's counter-timer interrupting every millisecond
+++ * (level 14), each tick must wake the CPU, its handler must run and the
+++ * loop must halt again.
+++ *
+++ * SPDX-License-Identifier: GPL-2.0-or-later
+++ */
+++
+++#include "qemu/osdep.h"
+++#include "libqtest.h"
+++#include "qemu/bswap.h"
+++
+++/* RAM: the CPU structure, the kernel variables and the test's counters */
+++#define RAM_CPU         0x1000ULL               /* %i5; cpu_id at 0 */
+++#define RAM_SWTCH       (RAM_CPU + 0x80)
+++#define RAM_OUT         (RAM_CPU + 0x84)
+++#define RAM_TICKS       (RAM_CPU + 0x88)
+++#define RAM_TRAP        (RAM_CPU + 0x8c)
+++#define RAM_NCPUS       (RAM_CPU + 0x100)
+++#define RAM_DQACTMAP    (RAM_CPU + 0x104)
+++#define NRUNNABLE_OFF   0x58                    /* 2.2: disp_nrunnable */
+++#define MAXRUNPRI_OFF   0x38                    /* 2.2 Generic */
+++#define PROM_WORDS      0x400
+++#define CODE            0x100                   /* word index of the code */
+++#define TRAP_TICK       0x1e                    /* interrupt level 14 */
+++#define MAX_CODE        96
+++
+++/* Word indexes in code[]: the set-up, then the layout's loop at TOP */
+++enum {
+++    TICK_SETUP = 2,             /* the counter-timer at SS-5's address */
+++    TOP = 15,
+++};
+++
+++#define NOP             0x01000000
+++#define CALL(from, to)  (0x40000000 | (((to) - (from)) & 0x3fffffff))
+++#define BR(op, from, to) ((op) | (((to) - (from)) & 0x3fffff))
+++#define BA              0x10800000
+++#define BE_A            0x22800000
+++#define RETL            0x81c3e008
+++/* Put the word w at code[n]: w may use n (the address of the word) */
+++#define EMIT(w)         do { uint32_t w_ = (w); code[n] = w_; n++; } while (0)
+++
+++typedef enum Layout {
+++    L21,                /* 2.1: dqactmap */
+++    L22,                /* 2.2 Generic_101535-01: disp_nrunnable */
+++    L22G,               /* 2.2 Generic: disp_maxrunpri */
+++} Layout;
+++
+++typedef struct IdleCase {
+++    const char *name;
+++    const char *machine;
+++    Layout layout;
+++    uint32_t work;      /* dqactmap, disp_nrunnable or disp_maxrunpri */
+++    uint32_t ncpus;
+++    uint32_t psr;
+++    int off;            /* 2.2: the offset of the work word, if not the usual */
+++    uint32_t other;     /* 2.2 Generic: the word's other halfword */
+++    bool tick;          /* a counter-timer interrupt every millisecond */
+++    bool bad_word;      /* a word of the loop differs from the kernel's */
+++    bool halts;
+++    bool swtch;         /* swtch runs */
+++    bool out;           /* the loop is left */
+++} IdleCase;
+++
+++static int work_off(const IdleCase *c)
+++{
+++    return c->off ? c->off : c->layout == L22 ? NRUNNABLE_OFF : MAXRUNPRI_OFF;
+++}
+++
+++/*
+++ * The layout's loop from code[TOP] as the kernel has it, then the code
+++ * after the loop, swtch and the tick handler; the index after the last
+++ * word. *tick is the handler's.
+++ */
+++static int write_loop(const IdleCase *c, uint32_t *code, int *tick)
+++{
+++    int n = TOP - 1, top, idle, out, swtch, off = work_off(c);
+++
+++    if (c->layout == L21) {
+++        /*
+++         *        sethi %hi(dqactmap), %o1
+++         * top:   ldub  [%i5], %o0          CPU->cpu_id
+++         *        ld    [%o1 + lo], %o1     dqactmap
+++         *        mov   1, %o2
+++         *        sll   %o2, %o0, %o2
+++         *        btst  %o1, %o2
+++         *        be,a  top                 <- the hook
+++         *         sethi %hi(dqactmap), %o1
+++         */
+++        top = TOP;
+++        out = top + 7;
+++        EMIT(0x13000004);                   /* sethi %hi(0x1000), %o1 */
+++        EMIT(0xd00f4000);                   /* ldub [%i5], %o0 */
+++        EMIT(0xd2026104);                   /* ld [%o1 + 0x104], %o1 */
+++        EMIT(c->bad_word ? 0x94102002 :     /* mov 2, %o2 */
+++                           0x94102001);     /* mov 1, %o2 */
+++        EMIT(0x952a8008);                   /* sll %o2, %o0, %o2 */
+++        EMIT(0x808a8009);                   /* btst %o1, %o2 */
+++        EMIT(BR(BE_A, n, top));
+++        EMIT(0x13000004);                   /* sethi %hi(0x1000), %o1 */
+++        swtch = out + 6;
+++    } else {
+++        /*
+++         *        ld(sh) [%i5 + off], %l1
+++         * top:   tst   %l1  |  cmp %l1, -1
+++         *        be,a  idle
+++         *         sethi %hi(ncpus), %l2
+++         *        call  swtch
+++         *         nop
+++         *        sethi %hi(ncpus), %l2
+++         * idle:  ld    [%l2 + lo], %l2
+++         *        cmp   %l2, 1
+++         *        be,a  top                 <- the hook
+++         *         ld(sh) [%i5 + off], %l1
+++         */
+++        uint32_t ld = (c->layout == L22 ? 0xe2076000 :  /* ld [%i5], %l1 */
+++                                          0xe2576000) | /* ldsh [%i5], %l1 */
+++                      off;
+++
+++        top = TOP;
+++        idle = top + 6;
+++        out = top + 10;
+++        swtch = out + 6;
+++        EMIT(ld);
+++        EMIT(c->layout == L22 ? 0x80900011 :            /* tst %l1 */
+++                                0x80a47fff);            /* cmp %l1, -1 */
+++        EMIT(BR(BE_A, n, idle));
+++        EMIT(0x25000004);                   /* sethi %hi(0x1000), %l2 */
+++        EMIT(CALL(n, swtch));
+++        EMIT(NOP);
+++        EMIT(0x25000004);                   /* sethi %hi(0x1000), %l2 */
+++        g_assert_cmpint(n, ==, idle);
+++        EMIT(0xe404a100);                   /* ld [%l2 + 0x100], %l2 */
+++        EMIT(c->bad_word ? 0x80a4a002 :     /* cmp %l2, 2 */
+++                           0x80a4a001);     /* cmp %l2, 1 */
+++        EMIT(BR(BE_A, n, top));
+++        EMIT(ld);
+++    }
+++
+++    /* After the loop: count the rounds here */
+++    g_assert_cmpint(n, ==, out);
+++    EMIT(0x07000004);                       /* sethi %hi(0x1000), %g3 */
+++    EMIT(0xc800e084);                       /* ld [%g3 + 0x84], %g4 */
+++    EMIT(0x88012001);                       /* inc %g4 */
+++    EMIT(0xc820e084);                       /* st %g4, [%g3 + 0x84] */
+++    EMIT(BR(BA, n, out));
+++    EMIT(NOP);
+++
+++    /* swtch: count the calls */
+++    g_assert_cmpint(n, ==, swtch);
+++    EMIT(0x07000004);                       /* sethi %hi(0x1000), %g3 */
+++    EMIT(0xc800e080);                       /* ld [%g3 + 0x80], %g4 */
+++    EMIT(0x88012001);                       /* inc %g4 */
+++    EMIT(0xc820e080);                       /* st %g4, [%g3 + 0x80] */
+++    EMIT(RETL);
+++    EMIT(NOP);
+++
+++    /* The tick: count it, read the limit to clear the interrupt, return */
+++    *tick = n;
+++    EMIT(0x27000004);                       /* sethi %hi(0x1000), %l3 */
+++    EMIT(0xe804e088);                       /* ld [%l3 + 0x88], %l4 */
+++    EMIT(0xa8052001);                       /* inc %l4 */
+++    EMIT(0xe824e088);                       /* st %l4, [%l3 + 0x88] */
+++    EMIT(0x2b1c7400);                       /* sethi %hi(0x71d00000), %l5 */
+++    EMIT(0xc0056000);                       /* ld [%l5], %g0 */
+++    EMIT(0x81c44000);                       /* jmp %l1 */
+++    EMIT(0x81cc8000);                       /*  rett %l2 */
+++    g_assert_cmpint(n, <=, MAX_CODE);
+++    return n;
+++}
+++
+++/*
+++ * The PROM: a trap table whose entries store their trap type at RAM_TRAP
+++ * and stop, but for the tick, and at 0x400 the loop. It runs from reset:
+++ * MMU off, so instructions come from the PROM and data from RAM.
+++ */
+++static char *write_prom(const IdleCase *c)
+++{
+++    uint32_t code[MAX_CODE] = {
+++        0x3b000004,             /*        sethi %hi(0x1000), %i5   CPU */
+++        0x81902000,             /*        wr    %g0, 0, %wim */
+++        /* TICK_SETUP: the tick's 7 words, or nops */
+++        0x051c7840,             /*        sethi %hi(0x71e10000), %g2 */
+++        0x03200000,             /*        sethi %hi(0x80000000), %g1 */
+++        0xc220a008,             /*        st    %g1, [%g2 + 8]  enable */
+++        0x051c7400,             /*        sethi %hi(0x71d00000), %g2 */
+++        0x030003e8,             /*        sethi %hi(0xfa000), %g1 */
+++        0x82106200,             /*        or    %g1, 0x200, %g1  1 ms */
+++        0xc220a000,             /*        st    %g1, [%g2]  CPU 0 limit */
+++        0x81882000 | c->psr,    /*        wr    %g0, psr, %psr */
+++        NOP,
+++        NOP,
+++        NOP,
+++        NOP,
+++        /* TOP - 1: the layout's loop */
+++    };
+++    uint32_t be[PROM_WORDS] = { 0 };
+++    char *path = NULL;
+++    int fd, i, n, tick;
+++
+++    n = write_loop(c, code, &tick);
+++
+++    /* Reset (trap 0): b 0x400 */
+++    be[0] = cpu_to_be32(BA | CODE);
+++    be[1] = cpu_to_be32(NOP);
+++    for (i = 1; i < CODE / 4; i++) {
+++        be[4 * i] = cpu_to_be32(0x03000004);     /* sethi %hi(0x1000), %g1 */
+++        be[4 * i + 1] = cpu_to_be32(0x84102000 | i);    /* mov i, %g2 */
+++        be[4 * i + 2] = cpu_to_be32(0xc420608c); /* st %g2, [%g1 + 0x8c] */
+++        be[4 * i + 3] = cpu_to_be32(BA);         /* b . */
+++    }
+++    be[4 * TRAP_TICK] = cpu_to_be32(BR(BA, 4 * TRAP_TICK, CODE + tick));
+++    be[4 * TRAP_TICK + 1] = cpu_to_be32(NOP);
+++    for (i = 0; i < n; i++) {
+++        be[CODE + i] = cpu_to_be32(code[i]);
+++    }
+++    if (!c->tick) {
+++        for (i = TICK_SETUP; i < TICK_SETUP + 7; i++) {
+++            be[CODE + i] = cpu_to_be32(NOP);
+++        }
+++    }
+++    fd = g_file_open_tmp("sun4m-solaris-early-idle-prom-XXXXXX", &path, NULL);
+++    g_assert_cmpint(fd, >=, 0);
+++    g_assert_cmpint(write(fd, be, sizeof(be)), ==, sizeof(be));
+++    close(fd);
+++    return path;
+++}
+++
+++static int count(const char *text, const char *what)
+++{
+++    const char *p;
+++    int n = 0;
+++
+++    for (p = text; (p = strstr(p, what)); p++) {
+++        n++;
+++    }
+++    return n;
+++}
+++
+++static const char *const match[] = {
+++    [L21] = "Solaris 2.1 idle loop",
+++    [L22] = "Solaris 2.2 idle loop",
+++    [L22G] = "Solaris 2.2 Generic idle loop",
+++};
+++
+++static void test_idle(const void *data)
+++{
+++    const IdleCase *c = data;
+++    g_autofree char *prom = write_prom(c);
+++    g_autofree char *log = NULL;
+++    g_autofree char *trace = NULL;
+++    QTestState *qts;
+++    uint32_t swtch, out, ticks;
+++    int fd, off = work_off(c), halts;
+++
+++    fd = g_file_open_tmp("sun4m-solaris-early-idle-trace-XXXXXX", &log, NULL);
+++    g_assert_cmpint(fd, >=, 0);
+++    close(fd);
+++    qts = qtest_initf("-machine %s -accel tcg -bios %s -S "
+++                      "-trace sparc_solaris_idle "
+++                      "-trace sparc_solaris_early_idle_match -D %s",
+++                      c->machine, prom, log);
+++
+++    /* The kernel's variables, before the CPU starts */
+++    qtest_writel(qts, RAM_NCPUS, c->ncpus);
+++    if (c->layout == L21) {
+++        qtest_writel(qts, RAM_DQACTMAP, c->work);
+++    } else if (c->layout == L22) {
+++        qtest_writel(qts, RAM_CPU + off, c->work);
+++    } else {
+++        qtest_writew(qts, RAM_CPU + off, c->work);
+++        qtest_writew(qts, RAM_CPU + (off ^ 2), c->other);
+++    }
+++    qtest_qmp_assert_success(qts, "{ 'execute': 'cont' }");
+++
+++    g_usleep(600 * 1000);
+++    swtch = qtest_readl(qts, RAM_SWTCH);
+++    out = qtest_readl(qts, RAM_OUT);
+++    ticks = qtest_readl(qts, RAM_TICKS);
+++    g_assert_cmphex(qtest_readl(qts, RAM_TRAP), ==, 0);
+++    qtest_quit(qts);
+++    unlink(prom);
+++
+++    g_assert_true(g_file_get_contents(log, &trace, NULL, NULL));
+++    unlink(log);
+++    halts = count(trace, "idle loop halt");
+++    g_test_message("%s: %d halts, %" PRIu32 " swtch, %" PRIu32 " out, "
+++                   "%" PRIu32 " ticks in 600 ms", c->machine, halts, swtch,
+++                   out, ticks);
+++
+++    if (c->halts) {
+++        g_assert_cmpint(count(trace, match[c->layout]), >, 0);
+++        g_assert_cmpint(halts, >, 0);
+++    } else {
+++        g_assert_cmpint(halts, ==, 0);
+++    }
+++    if (c->tick) {
+++        /* each tick wakes the CPU, the loop halts again after 100 us */
+++        g_assert_cmpuint(ticks, >, 50);
+++        g_assert_cmpint(halts, >, 50);
+++    }
+++    if (c->swtch) {
+++        g_assert_cmpuint(swtch, >, 0);
+++    } else {
+++        g_assert_cmpuint(swtch, ==, 0);
+++    }
+++    if (c->out) {
+++        g_assert_cmpuint(out, >, 0);
+++    } else {
+++        g_assert_cmpuint(out, ==, 0);
+++    }
+++}
+++
+++#define PSR_S_ET        0xa0
+++#define PSR_S_ET_PIL15  0xfa0
+++
+++int main(int argc, char **argv)
+++{
+++    static const IdleCase cases[] = {
+++        /* 2.1: dqactmap */
+++        { "2.1/idle", "SS-5", L21, .psr = PSR_S_ET, .halts = true },
+++        { "2.1/idle-ss20", "SS-20", L21, .psr = PSR_S_ET, .halts = true },
+++        /* another CPU's bit: still nothing for this one */
+++        { "2.1/other-cpu", "SS-5", L21, .work = 2, .psr = PSR_S_ET,
+++          .halts = true },
+++        { "2.1/work", "SS-5", L21, .work = 1, .psr = PSR_S_ET, .out = true },
+++        { "2.1/off", "SS-5,solaris-idle=off", L21, .psr = PSR_S_ET },
+++        { "2.1/pil15", "SS-5", L21, .psr = PSR_S_ET_PIL15 },
+++        { "2.1/smp2", "SS-20 -smp 2", L21, .psr = PSR_S_ET },
+++        { "2.1/other-word", "SS-5", L21, .psr = PSR_S_ET, .bad_word = true },
+++        { "2.1/tick", "SS-5", L21, .psr = PSR_S_ET, .tick = true,
+++          .halts = true },
+++        /* 2.2 Generic_101535-01: disp_nrunnable */
+++        { "2.2/idle", "SS-5", L22, .ncpus = 1, .psr = PSR_S_ET,
+++          .halts = true },
+++        { "2.2/runnable", "SS-5", L22, .work = 1, .ncpus = 1,
+++          .psr = PSR_S_ET, .swtch = true },
+++        { "2.2/ncpus2", "SS-5", L22, .ncpus = 2, .psr = PSR_S_ET,
+++          .out = true },
+++        { "2.2/off", "SS-5,solaris-idle=off", L22, .ncpus = 1,
+++          .psr = PSR_S_ET },
+++        /* 2.2 Generic: disp_maxrunpri */
+++        { "2.2-generic/idle", "SS-5", L22G, .work = 0xffff, .ncpus = 1,
+++          .psr = PSR_S_ET, .halts = true },
+++        { "2.2-generic/idle-ss10", "SS-10", L22G, .work = 0xffff, .ncpus = 1,
+++          .psr = PSR_S_ET, .halts = true },
+++        /* disp_max_unbound_pri, the word's other halfword, doesn't count */
+++        { "2.2-generic/other-half", "SS-5", L22G, .work = 0xffff,
+++          .other = 0x3b, .ncpus = 1, .psr = PSR_S_ET, .halts = true },
+++        /* disp_maxrunpri as the word's second halfword */
+++        { "2.2-generic/second-half", "SS-5", L22G, .work = 0xffff,
+++          .other = 0x3b, .off = 0x3a, .ncpus = 1, .psr = PSR_S_ET,
+++          .halts = true },
+++        /* priority 0 is queued: work, where the other 2.2 would halt */
+++        { "2.2-generic/pri0", "SS-5", L22G, .work = 0, .ncpus = 1,
+++          .psr = PSR_S_ET, .swtch = true },
+++        { "2.2-generic/pri59", "SS-5", L22G, .work = 59, .ncpus = 1,
+++          .psr = PSR_S_ET, .swtch = true },
+++        { "2.2-generic/second-half-pri0", "SS-5", L22G, .work = 0,
+++          .other = 0xffff, .off = 0x3a, .ncpus = 1, .psr = PSR_S_ET,
+++          .swtch = true },
+++        { "2.2-generic/ncpus2", "SS-5", L22G, .work = 0xffff, .ncpus = 2,
+++          .psr = PSR_S_ET, .out = true },
+++        { "2.2-generic/off", "SS-5,solaris-idle=off", L22G, .work = 0xffff,
+++          .ncpus = 1, .psr = PSR_S_ET },
+++        { "2.2-generic/pil15", "SS-5", L22G, .work = 0xffff, .ncpus = 1,
+++          .psr = PSR_S_ET_PIL15 },
+++        { "2.2-generic/smp2", "SS-20 -smp 2", L22G, .work = 0xffff,
+++          .ncpus = 1, .psr = PSR_S_ET },
+++        /* cmp %l2, 2: not the kernel's loop, and it is left */
+++        { "2.2-generic/other-word", "SS-5", L22G, .work = 0xffff, .ncpus = 1,
+++          .psr = PSR_S_ET, .bad_word = true, .out = true },
+++        { "2.2-generic/tick", "SS-5", L22G, .work = 0xffff, .ncpus = 1,
+++          .psr = PSR_S_ET, .tick = true, .halts = true },
+++    };
+++    int i;
+++
+++    g_test_init(&argc, &argv, NULL);
+++
+++#ifdef CONFIG_TRACE_LOG
+++    /* Every case reads the trace */
+++    if (qtest_has_accel("tcg")) {
+++        for (i = 0; i < ARRAY_SIZE(cases); i++) {
+++            g_autofree char *name =
+++                g_strdup_printf("sun4m-solaris-early-idle/%s", cases[i].name);
+++
+++            qtest_add_data_func(name, &cases[i], test_idle);
+++        }
+++    }
+++#endif
+++
+++    return g_test_run();
+++}
 diff --git a/debian/pve-qemu-kvm.lintian-overrides b/debian/pve-qemu-kvm.lintian-overrides
 index 6fb5116..799c744 100644
 --- a/debian/pve-qemu-kvm.lintian-overrides
