@@ -49,6 +49,13 @@ name: sparc lab LEMU
 # 5 board, the SAB 82532 or the ebus (wsh-pve's pve-qemu wsh/0264-0268, on feat/sun4u-openboot-bsd);
 # on LEMU master, which has OpenBoot but not those, the BSD and BREAK cases are expected to fail. A row
 # per case and ref.
+# sun4m-linux-idle: Linux's idle loop on the SS-5 (`-M SS-5,linux-idle=on|off`, wsh-pve's pve-qemu
+# wsh/0215-0217, 0315-0316, 0320-0321): Red Hat 5.2 (2.0.35), 6.0 (2.2.5), 6.2 (2.2.14) and Debian 4.0
+# (2.6.18) idle with the option on (below 10% of a core, the match traced) and off (above 80%); on a ref
+# without it the idle cases fail at ~100% and the noidle cases at QEMU's start. ~25 min a ref
+# (estimated). sun4m-escc-pace: the Red Hat 5.1 and 5.2 installers on ttya from the lab's tree ISOs (the
+# job mounts /mnt/os/iso read only for them) with `-global escc.tx-pace-ns=100000` (wsh/0279-0280), and
+# without it, expected to fail with Trap 0x29. ~3 min a ref. A row per case and ref.
 # A deliberate exception to "the sparc-lab runner
 # never runs pull request code" (sparc-lab.yml): the code is the owner's own fork, the run is started
 # by hand, and the job runs only when the owner started it (github.actor and github.triggering_actor).
@@ -67,7 +74,7 @@ on:
         required: true
         type: string
       suite:
-        description: "The lab's stored-disk cases: sun4u (sparc64, plus the SS-5 Solaris boots as a sun4m regression group), sun4m (SS-5), sun4m-audio (the SS-5's CS4231: Solaris 8/9 open /dev/audio), sun4m-sound (a tone played and checked), sun4m-stopa (Stop-A and go), openboot-disks or openboot-features (sun4u under Sun's OpenBoot 3.31)"
+        description: "The lab's stored-disk cases: sun4u (sparc64, plus the SS-5 Solaris boots as a sun4m regression group), sun4m (SS-5), sun4m-audio (the SS-5's CS4231: Solaris 8/9 open /dev/audio), sun4m-sound (a tone played and checked), sun4m-stopa (Stop-A and go), openboot-disks or openboot-features (sun4u under Sun's OpenBoot 3.31), sun4m-linux-idle (Linux idle on the SS-5, linux-idle on and off), sun4m-escc-pace (Red Hat 5.x installers on ttya with and without escc.tx-pace-ns)"
         type: choice
         options:
           - sun4u
@@ -77,6 +84,8 @@ on:
           - sun4m-stopa
           - openboot-disks
           - openboot-features
+          - sun4m-linux-idle
+          - sun4m-escc-pace
         default: sun4u
 
 permissions: {}
@@ -395,6 +404,9 @@ jobs:
       BRANCH: ${{ inputs.branch }}
       ROLES: ${{ join(fromJSON(needs.refs.outputs.roles), ' ') }}
       DISKS_DIR: /mnt/os/disks
+      # The install media, read only: the sun4m-escc-pace cases start the Red Hat 5.x installers from
+      # the tree ISOs (other-os/redhat-<release>-sparc-tree.iso)
+      ISO_DIR: /mnt/os/iso
       RUN_DIR: /mnt/runs/gh-lemu-${{ github.run_id }}-${{ github.run_attempt }}
       IMAGE: wsh-sparc-lab:gh-lemu-${{ github.run_id }}
     steps:
@@ -431,8 +443,9 @@ jobs:
           for role in $ROLES; do
             echo "::group::$role"
             docker run --rm --name "sparc-lab-lemu-${GITHUB_RUN_ID}" \
-              -v "$DISKS_DIR:$DISKS_DIR:ro" -v "$RUN_DIR:$RUN_DIR" "${links[@]}" \
-              --entrypoint python3 "$IMAGE-$role" matrix.py "lemu-$SUITE" --runs "$RUN_DIR/$role" --disks "$DISKS_DIR" || rc=1
+              -v "$DISKS_DIR:$DISKS_DIR:ro" -v "$ISO_DIR:$ISO_DIR:ro" -v "$RUN_DIR:$RUN_DIR" "${links[@]}" \
+              --entrypoint python3 "$IMAGE-$role" matrix.py "lemu-$SUITE" --runs "$RUN_DIR/$role" --disks "$DISKS_DIR" \
+              --iso "$ISO_DIR" || rc=1
             echo "::endgroup::"
           done
           exit "$rc"

@@ -83,6 +83,61 @@ class Matrices(unittest.TestCase):
             self.assertFalse(lemu_summary.audio(suite))
         self.assertFalse(lemu_summary.per_case("sun4m-audio"))
 
+    def test_linux_idle_suite(self):
+        """One stored disk per Linux idle matcher on the SS-5, each idle with linux-idle on (traced, below 10%)
+        and off (above 80%); the guest table with the option named in the off column."""
+        guests = lemu_summary.guests("sun4m-linux-idle")
+        self.assertEqual(list(guests), ["redhat52-ss5", "redhat60-ss5", "redhat62-ss5", "debian40-ss5"])
+        for g, cases in guests.items():
+            self.assertEqual(set(cases), {"idle", "noidle"}, g)
+        loops = {}
+        for name, scenario, disk, iso, variables in matrix.MATRICES["lemu-sun4m-linux-idle"]:
+            self.assertEqual((scenario, iso), ("idle.py", None), name)
+            self.assertRegex(disk, r"^install-(redhat5[2]|redhat6[02]|debian40)-ss5\.raw$")
+            if name.endswith("-noidle"):
+                self.assertEqual((variables["MACHINE"], variables["CPU_ABOVE"]), ("SS-5,linux-idle=off", "80"))
+                self.assertNotIn("TRACE_EXPECT", variables)
+            else:
+                self.assertEqual((variables["TRACE"], variables["CPU_BELOW"]), ("sparc_linux_idle_match*", "10"))
+                self.assertNotIn("MACHINE", variables)  # the option's default: on
+                loops[name] = variables["TRACE_EXPECT"]
+        self.assertEqual(loops["redhat52-ss5-idle"], "Linux 2.0 idle loop")
+        self.assertEqual(loops["debian40-ss5-idle"], "Linux 2.2 idle loop")
+        self.assertFalse(lemu_summary.per_case("sun4m-linux-idle"))
+        self.assertIn("linux-idle=off", lemu_summary.IDLE_OFF["sun4m-linux-idle"])
+
+    def test_escc_pace_suite(self):
+        """The Red Hat 5.1 and 5.2 installers from the tree ISOs, paced through EXTRA and unpaced with the trap
+        as the expected failure; a row per case."""
+        cases = {name: rest for name, *rest in matrix.MATRICES["lemu-sun4m-escc-pace"]}
+        self.assertEqual(list(cases), ["redhat51-installer-paced", "redhat51-installer-unpaced",
+                                       "redhat52-installer-paced", "redhat52-installer-unpaced"])
+        for name, (scenario, disk, iso, variables) in cases.items():
+            rel = variables["RELEASE"]
+            self.assertEqual((scenario, disk, iso), ("redhat-old-installer.py", None, matrix.RHTREE.format(rel)))
+            self.assertEqual(variables["TX_PACE_NS"], "0")  # not the scenario's default for 5.x
+            if name.endswith("-paced"):
+                self.assertEqual(variables["EXTRA"], "-global escc.tx-pace-ns=100000")
+                self.assertNotIn("XFAIL", variables)
+            else:
+                self.assertNotIn("EXTRA", variables)
+                self.assertRegex("qemu: fatal: Trap 0x29 (Data Access Error) while interrupts disabled",
+                                 variables["XFAIL"])
+        self.assertTrue(lemu_summary.per_case("sun4m-escc-pace"))
+        self.assertFalse(lemu_summary.audio("sun4m-escc-pace"))
+
+    def test_expected_failure(self):
+        xfail = matrix.ESCC_TRAP
+        trap = {"code": 1, "status": "QEMU exited with 1: Trap 0x29 (Data Access Error) while interrupts disabled"}
+        self.assertEqual(matrix.expected_failure(trap, xfail)["code"], 0)
+        self.assertTrue(matrix.expected_failure(trap, xfail)["status"].startswith("failed as expected"))
+        passed = matrix.expected_failure({"code": 0, "status": "passed"}, xfail)
+        self.assertEqual(passed["code"], 1)
+        self.assertIn("but passed", passed["status"])
+        other = matrix.expected_failure({"code": 1, "status": "timed out"}, xfail)
+        self.assertEqual(other["code"], 1)
+        self.assertIn("failed otherwise: timed out", other["status"])
+
     def test_needs_are_guests(self):
         guests = lemu_summary.guests("sun4u")
         for g in matrix.LEMU_NEEDS:

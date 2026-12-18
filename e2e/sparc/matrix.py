@@ -708,6 +708,50 @@ MATRICES["lemu-sun4m-sound"] = [
     for name, scenario, disk, cd, variables in MATRICES["sound"] if cd is None
 ]
 MATRICES["lemu-sun4m-stopa"] = list(MATRICES["stopa"])
+# Linux's idle loop on sun4m on a LEMU branch (suite sun4m-linux-idle, for branches with wsh-pve's
+# pve-qemu wsh/0215-0217, 0315-0316 and 0320-0321 as LEMU's `-M <sun4m>,linux-idle=on|off`, on by
+# default): one stored disk per matcher, each booted to `login:` on ttya, logged in and measured idle
+# (idle.py, 60 s after 30 s to settle) with the option on (<guest>-idle: below 10% of a core, the match
+# in trace.log) and off (<guest>-noidle: above 80%, the loop spins). Red Hat 5.2's 2.0.35 (the 2.0
+# matcher: need_resched a global), Red Hat 6.0's 2.2.5 (2.2's matcher with 2.2.5's schedule(), wsh/0315),
+# Red Hat 6.2's 2.2.14 and Debian 4.0's 2.6.18 (the 2.2 to 2.6 matcher; pm_idle stays NULL). The 5.2 and
+# 6.0 disks are redhat-old-install.py's (installed under OpenBIOS on an SS-5, root wshlab). On a ref
+# without the option (LEMU master ca1051ba43) the idle cases fail at ~100% of a core and the noidle
+# cases at QEMU's start (no linux-idle property): that is the baseline, not a fault of the branch.
+LINUX_IDLE_LEMU = {"PROMPT": "login:", "PASSWORD": "wshlab", "TRACE": "sparc_linux_idle_match*", "CPU_BELOW": "10"}
+LEMU_LINUX_IDLE_GUESTS = [
+    ("redhat52-ss5", "install-redhat52-ss5.raw", "Linux 2.0 idle loop"),
+    ("redhat60-ss5", "install-redhat60-ss5.raw", "Linux 2.2 idle loop"),
+    ("redhat62-ss5", "install-redhat62-ss5.raw", "Linux 2.2 idle loop"),
+    ("debian40-ss5", "install-debian40-ss5.raw", "Linux 2.2 idle loop"),
+]
+MATRICES["lemu-sun4m-linux-idle"] = [
+    case
+    for guest, disk, loop in LEMU_LINUX_IDLE_GUESTS
+    for case in [
+        (f"{guest}-idle", "idle.py", disk, None, {**LINUX_IDLE_LEMU, "TRACE_EXPECT": loop}),
+        (f"{guest}-noidle", "idle.py", disk, None,
+         {"PROMPT": "login:", "PASSWORD": "wshlab", "MACHINE": "SS-5,linux-idle=off", "CPU_ABOVE": "80"}),
+    ]
+]
+# The ESCC's transmit pacing on a LEMU branch (suite sun4m-escc-pace, for branches with wsh-pve's pve-qemu
+# wsh/0279-0280 as `-global escc.tx-pace-ns=N`, default 0): the Red Hat 5.1 and 5.2 installers on ttya
+# (redhat-old-installer.py from the tree ISO: --iso, kernel and ramdisk with -kernel/-initrd) walked to
+# their disk screens with the pacing at 100 us a character (`-paced`), and without it (`-unpaced`, EXTRA
+# empty, TX_PACE_NS 0), where Linux 2.0's zs driver nests one Tx interrupt per character until QEMU stops
+# with "Trap 0x29 (Data Access Error) while interrupts disabled": that case passes only when it fails so
+# (XFAIL). On a ref without the property the `-paced` cases fail at QEMU's start.
+ESCC_TRAP = r"Trap 0x29 \(Data Access Error\) while interrupts disabled"
+MATRICES["lemu-sun4m-escc-pace"] = [
+    case
+    for rel in ("5.1", "5.2")
+    for case in [
+        (f"redhat{rel.replace('.', '')}-installer-paced", "redhat-old-installer.py", None, RHTREE.format(rel),
+         {"RELEASE": rel, "TX_PACE_NS": "0", "EXTRA": "-global escc.tx-pace-ns=100000"}),
+        (f"redhat{rel.replace('.', '')}-installer-unpaced", "redhat-old-installer.py", None, RHTREE.format(rel),
+         {"RELEASE": rel, "TX_PACE_NS": "0", "XFAIL": ESCC_TRAP}),
+    ]
+]
 LEMU_PER_CASE = {
     "sun4m-sound": ("Each case boots its stored disk (SS-5, serial console, no framebuffer), logs in, makes a 3 s "
                     "400 Hz u-law tone and plays it (SunOS 4.1.4: `cat` to `/dev/audio`; Solaris: `audioplay -v "
@@ -740,6 +784,12 @@ LEMU_PER_CASE = {
                           "(`wsh/0264`). The `wsh/` numbers are wsh-pve's pve-qemu patches; a ref without them "
                           "fails those cases. The CD cases of the lab's own matrix are left out (the job mounts "
                           "only the disks)."),
+    "sun4m-escc-pace": ("Each case starts the Red Hat 5.1 or 5.2 installer from the lab's tree ISO on ttya (SS-5, "
+                        "the ref's OpenBIOS, kernel and ramdisk by -kernel/-initrd) and walks it to the disk screens. "
+                        "`-paced`: with `-global escc.tx-pace-ns=100000` (wsh-pve's pve-qemu `wsh/0279`-`0280`); a "
+                        "ref without the property fails at QEMU's start. `-unpaced`: without it, expected to fail "
+                        "with `Trap 0x29 (Data Access Error) while interrupts disabled` (Linux 2.0's zs driver "
+                        "nests a Tx interrupt per character); it passes only when it fails so."),
 }
 # Cases not run, with the reason in the summary: the idle cases of the LEMU_NEEDS guests
 SKIP = {f"{g}-{kind}": reason for g, reason in LEMU_NEEDS.items() for kind in ("idle", "noidle")}
@@ -763,7 +813,19 @@ RETRY = {"solaris-boot-cd.py": r"no 'Select a Language"}
 BENCH_META = ("boot_s", "run_s", "run_cpu_pct", "cpus", "mem_mb", "load1_start", "load1_end")
 
 
+def expected_failure(res, xfail):
+    """A case with XFAIL (a regex) passes only when it fails with a status that matches it."""
+    first = res["status"].splitlines()[0][:100] if res.get("status") else ""
+    if res["code"] != 0 and re.search(xfail, res.get("status", "")):
+        return {**res, "code": 0, "status": f"failed as expected ({xfail}): {res['status']}"}
+    if res["code"] == 0:
+        return {**res, "code": 1, "status": f"expected to fail with {xfail!r}, but passed: {res['status']}"}
+    return {**res, "status": f"expected to fail with {xfail!r}, failed otherwise: {first}\n{res['status']}"}
+
+
 def run_case(name, scenario, disk, iso, variables, a):
+    xfail = variables.get("XFAIL")
+    variables = {k: val for k, val in variables.items() if k != "XFAIL"}
     out = os.path.join(a.runs, name)
     os.makedirs(out, exist_ok=True)
     if variables.get("DISK2") == "@bench":
@@ -796,6 +858,8 @@ def run_case(name, scenario, disk, iso, variables, a):
             for p in glob.glob(os.path.join(out, pattern)):
                 shutil.rmtree(p) if os.path.isdir(p) else os.unlink(p)
     res.setdefault("elapsed", round(time.time() - t0, 1))
+    if xfail:
+        res = expected_failure(res, xfail)
     print(f"=== {name}: {res['status'].splitlines()[0]} ({res['elapsed']}s)", flush=True)
     return res
 
