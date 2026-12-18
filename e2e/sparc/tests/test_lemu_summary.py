@@ -93,9 +93,11 @@ class Matrices(unittest.TestCase):
         loops = {}
         for name, scenario, disk, iso, variables in matrix.MATRICES["lemu-sun4m-linux-idle"]:
             self.assertEqual((scenario, iso), ("idle.py", None), name)
-            machine = "SS-20" if name.startswith("debian40") else "SS-5"  # 2.6.18 idles through the SS-5's APC
+            machine = "SS-20" if name.startswith("debian40") else "SS-5"
             self.assertEqual(disk, f"install-{name.rsplit('-', 1)[0]}.raw")
             self.assertEqual(variables["NOGRAPHIC"], "1")
+            # 2.6.18 idles through the APC unless told not to: pm_idle NULL only with apc=noidle
+            self.assertEqual(variables.get("SILO", ""), "Linux apc=noidle" if machine == "SS-20" else "")
             if name.endswith("-noidle"):
                 self.assertEqual((variables["MACHINE"], variables["CPU_ABOVE"]), (f"{machine},linux-idle=off", "80"))
                 self.assertNotIn("TRACE_EXPECT", variables)
