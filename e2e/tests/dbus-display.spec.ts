@@ -73,7 +73,7 @@ test('dbus-refresh and audio driver dbus go to the D-Bus display', async () => {
   }
 })
 
-test('the D-Bus display on sparc32 (SS-5, cg3, the CS4231) and sparc64 (sun4u)', async () => {
+test('the D-Bus display on sparc32 (SS-5, cg3, the CS4231) and sparc64 (sun4u, std and the ATI Rage Pro)', async () => {
   const ss5 = await createVm({
     arch: 'sparc',
     audio0: 'device=cs4231,driver=dbus',
@@ -94,6 +94,15 @@ test('the D-Bus display on sparc32 (SS-5, cg3, the CS4231) and sparc64 (sun4u)',
   cmd = await showcmd(sun4u)
   expect(cmd).toContain(busArg(sun4u))
   qemu = await qemuAccepts(sun4u)
+  expect(qemu.code, qemu.output).toBe(0)
+
+  // the Rage Pro: its console on the bus, the Sun keyboard and mouse for its input
+  const ati = await createVm({ arch: 'sparc64', memory: 512, name: 'sun4u-ati-dbus', vga: 'ati,display=dbus' })
+  cmd = await showcmd(ati)
+  expect(cmd).toContain('-vga ati')
+  expect(cmd).toContain(busArg(ati))
+  expect(cmd).toContain('sun-keyboard=on')
+  qemu = await qemuAccepts(ati)
   expect(qemu.code, qemu.output).toBe(0)
 })
 
@@ -119,7 +128,7 @@ test('the D-Bus display is refused where it can\'t work', async () => {
     "vga: the D-Bus display can't be used with 'server' (the SDL display)",
   )
   expect(await refusal({ vga: 'qxl,display=dbus' })).toContain(
-    "vga: the D-Bus display needs one of the types std, cirrus, vmware, virtio, tcx, cg3, cg6 or cg14, not 'qxl'",
+    "vga: the D-Bus display needs one of the types std, cirrus, vmware, virtio, tcx, cg3, cg6, cg14 or ati, not 'qxl'",
   )
   expect(await refusal({ vga: 'std,mesa=1,mesa-display=egl-headless,display=dbus' })).toContain(
     "vga: 'display=dbus' can't be used with 'mesa-display=egl-headless'",
