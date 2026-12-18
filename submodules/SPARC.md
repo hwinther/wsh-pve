@@ -243,6 +243,8 @@ maintains the patches.
 ||||||| 07c0f15
 | `0300-hw-display-cg3-read-the-colour-map-back` | The cg3's Bt458 reads its colour map back through the same address register and red/green/blue counter as the writes, and its address register reads back; QEMU's cg3 returned 0 for both. The Plan 9 2nd Edition kernel reads colour map entry 0 when its bitblt device starts (`port/devbit.c`) to learn whether pixel 0 is white, and on 0 inverted every pixel value: 8½ on the cg3 had white text on black windows and a white clock face (the cg6 of 0256 reads back and was right). A read gives as many bytes as the access has, the first in the top byte, as a write takes them. Plan 9's 8½ on the cg3 at 1152x900 then draws as on the cg6 ("Plan 9 2nd Edition on sun4m") | ours | not reported |
 | `0301-tests-qtest-test-the-cg3-s-colour-map-read-back-on-s` | qtest `sun4m-cg3-dac-test` for 0300: two entries of the SS-5's cg3 written a byte at a time and read back as Plan 9's `getcolor()` does (the address, then red, green, blue, on to the next entry; a new address starts at red), and two long words read back as written. Without 0300 every read is 0. `qtest-sparc` 44 OK, 2 skipped; `qmp-test` fails as before | ours | not in QEMU |
+| `0315-target-sparc-recognise-Linux-2.2.5-s-schedule-for-li` | Red Hat Linux 6.0's 2.2.5 (egcs 1.1.2) spun at 100% of a core: 0215 found its `sys_idle()` loop but not its `schedule()` (`sparc_linux_idle_unknown`). That earlier `schedule()` runs the task queue and calls `do_bottom_half()` inline, so its `tq_scheduler` and bottom-half tests branch with `be` past that code, not `bne`, and the bottom-half test is at word 46. The `schedule()` matcher takes `be` or `bne` after both tests and reads 64 words instead of 32; offline every other 2.2 kernel matches as before and no other place matches ("Red Hat's Linux 2.2.5"). The installed 6.0 idles at 3.4% of a core (`redhat60-install-cg3-openbios-ss5`, now held below 10%) | ours | not in QEMU |
+| `0316-tests-qtest-test-the-Linux-2.2.5-idle-loop-halt-on-s` | qtest `sun4m-linux-idle-test` for 0315: the 2.2.5 layout (`be` past nops to the bottom-half test at word 46): halts idle and with a masked bottom half, goes on with `need_resched`, a queued task, an unmasked bottom half, a non-`tq_scheduler` test, and wakes on the tick; without 0315 `2.2.5/idle`, `2.2.5/bh-masked` and `2.2.5/tick` fail. The 2.2.14 `other-schedule` case had `be` for `bne`, which 0315 takes: it gets `cmp %o0, 1` instead. 44 cases OK | ours | not in QEMU |
 | `0317-hw-audio-cs4231-queue-the-APC-s-next-buffer-at-once` | Solaris 8 and 9 (`audiocs`) load the APC's next playback address and count twice before GO. The model emptied its one pair of next registers only when the codec asked for samples, so the second load replaced the first and every play lost its first buffer (1,096 bytes, 5.7 ms: 2.9943 s of a 3 s tone). When the current registers are empty and no PI is due, a nonzero next count now moves the pair into them at once and the next registers wait for another buffer, as the lab experiment E5a did ("Two loads before GO" below). Nothing is taken and no PI comes before the codec asks for samples; PD stays clear and a PMI still due waits until the codec gets to the moved buffer, whose PI is due then (`pi_at` holds `CS_PI_AT_START` until it is known: no new migrated field, but an older QEMU can't take a stream in that state). A zero next or current count drops a moved buffer the codec hasn't got to. No APC register document was found: the reading comes from Sun's documented DMA engines (the DMA2 core, `dma2.txt`; PCIO 802-7837 p.138, the ebus DMA), which copy a next address into empty current registers when it is written, and from the illumos (`apc_start_engine`) and Linux load loops (issue #596). Known limit, as in E5a: with short buffers loaded at each PI, a buffer taken while the previous one's PI is still due gets no PI of its own | ours | not in QEMU (LEMU-origin code, not proposed) |
 | `0318-tests-qtest-test-two-CS4231-loads-before-GO-on-the-S` | `sun4m-cs4231-test` cases `two-loads` (two buffers loaded before GO: nothing taken, no PI and PD and PM clear before PEN; after PEN the first buffer's PI within 20 ms with PD still clear, the second's 80-130 ms later with PD set, PMI 80-130 ms after that, and the wav has every sample of both buffers in order) and `moved-unload` (a zero next count after a load unloads it: PC 0, PD and PM set; a buffer loaded after that plays alone with its PI and PMI). 16 cases in all. Tested: `two-loads` fails without 0317 (PC reads 0 after the first load: the second replaces it), passes with it; `moved-unload` passes with and without; the series (314 patches) applies with no fuzz | ours | not in QEMU |
 
@@ -787,7 +789,7 @@ QEMU keeps a host core at 100% for a guest that spins in its idle loop. Which sp
 | Solaris 2.5.1-9, 2-4 CPUs | yes | 0023-0024: QEMU recognises the call of `disp_getwork` in the multiprocessor idle loop and halts the CPU there until another CPU queues work for it, an interrupt or 10 ms (`solaris-smp-idle`, on by default; `-M SS-20,solaris-smp-idle=off` turns it off). SS-10/SS-20 with OpenBIOS. `-trace sparc_solaris_idle_mp_match` shows the match ("SMP") |
 | Solaris 2.6 + `pmc` | yes | also without 0014: the `pmc` driver (package `SUNWvygdr.m` on the 2.6 CD, not installed by default) lets the idle loop write APC register 0, SS-5 only; needs 0011. Steps below |
 | SunOS 4.1.4 | yes | 0012-0013: QEMU recognises the kernel's idle loop and halts the CPU there (`sunos-idle`, on by default; `-M SS-5,sunos-idle=off` turns it off; off with `-smp` > 1). `-trace sparc_sunos_idle_match` shows the match |
-| Linux 2.2 (Red Hat 6.2's 2.2.14, Debian's 2.2.19 and 2.2.20) | yes | 0215-0216: Linux 2.2 has no APC driver (`apc_swift_idle()` came with 2.4; `dmesg` has no `apc`), so it spins in `sys_idle()`; QEMU recognises the call of `schedule()` there and halts the CPU (`linux-idle`, on by default; `-M SS-5,linux-idle=off` turns it off; off with `-smp` > 1). Uniprocessor kernels only; Red Hat 6.2's `kernel-smp` (not installed by default) has another loop and spins. `-trace sparc_linux_idle_match` shows the match ("Linux 2.2 idle loop") |
+| Linux 2.2 (Red Hat 6.0's 2.2.5, 6.1's 2.2.12, 6.2's 2.2.14, Debian's 2.2.19 and 2.2.20) | yes | 0215-0216 (2.2.5: 0315): Linux 2.2 has no APC driver (`apc_swift_idle()` came with 2.4; `dmesg` has no `apc`), so it spins in `sys_idle()`; QEMU recognises the call of `schedule()` there and halts the CPU (`linux-idle`, on by default; `-M SS-5,linux-idle=off` turns it off; off with `-smp` > 1). Uniprocessor kernels only; Red Hat 6.2's `kernel-smp` (not installed by default) has another loop and spins. `-trace sparc_linux_idle_match` shows the match ("Linux 2.2 idle loop") |
 | Linux 2.4 and 2.6 without the APC | yes | 0215-0216: on the LX (no APC) or with `apc=noidle`, `pm_idle` stays NULL and `cpu_idle()` spins; QEMU recognises 2.4's and 2.6.8's call of `schedule()` and 2.6.18's wait on `TIF_NEED_RESCHED` and halts there (`linux-idle`). `-trace sparc_linux_idle_match_resched` shows the match ("Linux 2.4/2.6.8 idle loop", "Linux 2.6.18 idle loop") |
 | Linux 2.0, Debian 2.1's 2.2.1 | no | no APC driver, and their `schedule()` isn't recognised ("Debian's Linux 2.2", "Not matched") |
 | The boot PROM at its prompt (Sun's `ss5.bin`) | no | the PROM waits for a key by polling the keyboard and ttya in a loop, with no halt and no APC write, so the VM keeps a host core at 100% for as long as it stands at `ok` (seen 2026-12-10, `ss5.bin` on an SS-5) and until the kernel's own idle loop takes over. None of the idle options above applies before a kernel runs. The SS-10/SS-20 PROMs and OpenBIOS's `0 >` prompt are not measured. Possible fixes: OpenBIOS could write APC register 0 in its key wait loop (SS-5 only), and QEMU could recognise the Sun PROM's wait loop as it does SunOS's |
@@ -876,9 +878,10 @@ The translator matches the six words from the first call to the delay slot (call
 `b`, `ld [%r + imm], %o0`, on one page) and the three at the branch's target (`cmp %o0, 1`, `bne` to
 the first call, `nop`; at most a page back: in Red Hat 6.2's kernel the top is on the page before
 the calls, so these are read outside the translation block, as kernel text that doesn't change);
-then it reads `schedule()`'s first 32 words (the call's target, through
-the MMU without side effects) and needs `save`, the `tq_scheduler` test as its first statement, and the
-bottom-half test somewhere after it, with the registers used consistently; it takes the three
+then it reads `schedule()`'s first 64 words (32 before 0315; the call's target, through the MMU
+without side effects) and needs `save`, the `tq_scheduler` test as its first statement, and the
+bottom-half test somewhere after it (each test's branch `bne` or, since 0315, `be`), with the
+registers used consistently; it takes the three
 addresses from them. If `schedule()` doesn't match, it traces `sparc_linux_idle_unknown` and leaves
 the loop alone. At the call the helper halts when PSR.ET is set, PIL is 0, no interrupt is pending,
 the current task's (`%g6`) `need_resched` (offset 20, fixed in 2.2's `task_struct`; the trap return
@@ -940,6 +943,44 @@ safety argument above holds unchanged: `need_resched` is at offset 20 in these b
 `task_struct` starts `state, flags, sigpending, addr_limit, exec_domain, need_resched`, and the trap
 return code loads offset 20).
 
+**Red Hat's Linux 2.2.5.** Red Hat 6.0's `kernel-2.2.5-15` (and its `kernel-BOOT`, egcs 1.1.2) has
+the same `sys_idle()` loop (the hook at `0xf0014058`), but an earlier `schedule()` that runs the task
+queue and calls `do_bottom_half()` inline, so both tests branch past that code with `be`, and the
+bottom-half test comes after the inlined queue and the `in_interrupt()` check, at word 46
+(`System.map-2.2.5-15`):
+
+```
+schedule:
+       save  %sp, -112, %sp      f002a014
+       sethi %hi(tq_scheduler), %o1
+       ld    [%o1 + 0x338], %o0           tq_scheduler f0156f38
+       cmp   %o0, 0
+       be    no_tq                         if (tq_scheduler) run_task_queue(&tq_scheduler);
+       ...                                 the queue inline, in_interrupt() (41 words)
+       sethi %hi(bh_active), %o1  f002a0cc
+       sethi %hi(bh_mask), %o2
+       ld    [%o1 + 0x280], %o3           bh_active f0158280
+       ld    [%o2 + 0x284], %o0           bh_mask f0158284
+       andcc %o3, %o0, %g0
+       be    no_bh                         if (bh_mask & bh_active) do_bottom_half();
+        nop
+       call  do_bottom_half
+```
+
+0315 takes `be` as well as `bne` after both tests and reads 64 words. What the helper checks is the
+same: `need_resched` is at offset 20 here too (`sys_idle()` stores the counter at 24 and the priority
+at 28, `ret_trap_lockless_ipi` loads offset 20), and halting while `tq_scheduler` is empty and no
+unmasked bottom half is pending skips nothing `schedule()` would do. A Python port of both matchers
+over the uniprocessor kernels' text (with their `System.map`): 2.2.5-15 and 2.2.5-15BOOT match at
+`schedule()` and nowhere else; 6.1's 2.2.12-42, 6.2's 2.2.14-5.0 (and their BOOT kernels), potato's
+2.2.19 and 2.2.20 and woody's 2.2.20 (sun4cdm) match exactly as before, with the same addresses; no
+other function in any of them matches the old or the new `schedule()` matcher; Debian 2.1's 2.2.1 and
+woody's `sun4dm-smp` 2.2.20 have no loop match. On the lab runner the installed 6.0
+(`redhat-old-install.py`, SS-5, OpenBIOS, 256 MB, 30 s at `login:`) idles at 3.4% of a core with the
+trace `schedule() call at 0xf0014058 to 0xf002a014, tq_scheduler 0xf0156f38, bottom half words
+0xf0158280 0xf0158284`, against 100.8% on the same disk with a build without 0315
+(`sparc_linux_idle_unknown`).
+
 Not matched, and why:
 
 - Linux 2.0 (Red Hat 5.2's 2.0.35 with egcs 1.0.2, Debian 2.1 "slink"'s 2.0.35 with gcc 2.7.2.3):
@@ -950,8 +991,12 @@ Not matched, and why:
   safe, for kernels of 1998 that no install target uses; they spin as before.
 - Debian 2.1's optional 2.2.1 (`linux-2.2.1-a.out`, gcc 2.7.2.3): an early 2.2 whose `schedule()`
   tests `in_interrupt()` first and the bottom halves before `tq_scheduler`, and whose loop has a
-  `sethi` in the branch's delay slot; its `task_struct` is laid out otherwise. One kernel, not the
-  slink default: not matched, it spins.
+  `sethi` in the branch's delay slot (so not even the loop is found), and loads both bottom-half words
+  through one register (`sethi %hi(bh_active), %o0; ld [%o0 + lo], %o1; sethi %hi(bh_mask), %o0;
+  ld [%o0 + lo], %o0`). Its `sys_idle()` stores the counter and priority at offsets 24 and 28 and
+  `ret_trap_lockless_ipi` loads offset 20, as in the later 2.2s (checked again for 0315 in
+  `kernel-image-2.2.1_2.2.1.deb`'s `vmlinuz` and `System.map`). One kernel, not the slink default, and
+  no install target: not matched, it spins.
 - The SMP kernels (Red Hat 6.2's `kernel-smp`, woody's `sun4dm-smp`): another loop, and `linux-idle`
   is off with more than one CPU anyway.
 
@@ -1019,6 +1064,7 @@ reached, so it doesn't halt.
 Offline, the matchers were run over the text of every kernel above (`vmlinux`, the installer
 kernels, `kernel-BOOT`): each 2.2.14-2.6.18 uniprocessor kernel has exactly one match, in `sys_idle()`
 or `cpu_idle()`, and no other place in any of them matches; the 2.0, 2.2.1 and SMP kernels have none.
+Red Hat 6.0's 2.2.5 has one since 0315, and 6.1's 2.2.12 one as before ("Red Hat's Linux 2.2.5").
 
 Measured 2026-12-12 on the lab runner (QEMU's host CPU over 30 s, 15 s after the guest went quiet;
 `-m 256`, OpenBIOS, one CPU; "wsh50" is pve-qemu 11.1.3-4+wsh50, the 0215-0217 before this change,
@@ -1034,7 +1080,7 @@ or given with `-append`:
 | 2.0.35 | Debian 2.1 installer (`linux-a.out`, `root.bin`) | gcc 2.7.2.3 | 100.2% / 100.3% | not run (not matched: the same code runs) | - | no | no |
 | 2.0.35 | Red Hat 5.2 installer (`boot/vmlinux.gz`, `images/ramdisk.img`) | egcs 1.0.2 | QEMU stops (`Trap 0x29 (Data Access Error) while interrupts disabled`) as the installer draws its first screen; the same with wsh50 and `linux-idle=off` | | | no (offline) | no |
 | 2.2.1 | Debian 2.1 `tftpboot-2.2.1.img` | gcc 2.7.2.3 | 100.2% / 100.2% | 100.2% / 100.2% | 100.2% | no | no |
-| 2.2.5 | Red Hat 6.0, installed by the lab (`redhat-old-install.py`) | egcs 1.1.2 | 100.7% / - | not run | - | no: the loop is found, `schedule()` isn't (`sparc_linux_idle_unknown`, the call at 0xf0014058 to 0xf002a014) | no |
+| 2.2.5 | Red Hat 6.0, installed by the lab (`redhat-old-install.py`) | egcs 1.1.2 | 3.4% / - (with 0315; before it 100.7%) | not run (a build without 0315: 100.8%) | - | yes, since 0315 (before it the loop was found, `schedule()` wasn't: `sparc_linux_idle_unknown`, the call at 0xf0014058 to 0xf002a014) | no |
 | 2.2.12 | Red Hat 6.1, installed by the lab | | 2.8-3.3% / - | not run | - | yes | no |
 | 2.2.14 | Red Hat 6.2, stored disk | egcs 1.1.2 | 3.0% / 2.9% | 100.7% / 100.7% | 3.0% | yes | no |
 | 2.2.19 | Debian 2.2 `sun4cdm/tftpboot.img` | gcc 2.95.2 | 1.9% / 1.9% | 100.2% / 100.2% | 100.2% (`not recognised`) | yes | no |
@@ -2936,8 +2982,8 @@ trees in `other-os` (`redhat-5.1-sparc-tree.iso` ... `redhat-6.1-sparc-tree.iso`
   Linux 6.0 and 6.1 installs"): kickstart onto a Sun-labelled 3 GiB disk, then the disk booted by
   OpenBIOS and SILO to `login:` on ttyS0 (`-nographic`), root logged in, commands run, `poweroff`
   ends QEMU. No QEMU change; neither 2.2 kernel needs `escc.tx-pace-ns` on ttya. `linux-idle`
-  matches 6.1's 2.2.12 (about 3% of a core idle) but not 6.0's 2.2.5 (about 100%: "Idle", the
-  table of kernels). Guest-side findings:
+  matches 6.1's 2.2.12 (about 3% of a core idle) and, since 0315, 6.0's 2.2.5 (3.4%; before it
+  about 100%: "Red Hat's Linux 2.2.5" under "Idle"). Guest-side findings:
   - OpenBIOS boots a loaded `-kernel` whatever `boot` names, also after a reset, so the first boot
     needs a QEMU without `-kernel` (the install's runs with `-no-reboot`).
   - 6.0's installer mounts a `ks=floppy` floppy as vfat, which 2.2.5 and the ramdisk's modules lack;
@@ -2950,13 +2996,29 @@ trees in `other-os` (`redhat-5.1-sparc-tree.iso` ... `redhat-6.1-sparc-tree.iso`
     (HTTP) and anaconda takes the rest from a FAT floppy (`ks=floppy`; the sun4m floppy works with
     2.2.12).
   - Install times (TCG): 6.0 40 s, 6.1 112 s; first boot to `login:` 16 s and 28 s.
+- **5.1 and 5.2 install and boot** the same way (`RELEASE=5.1`/`5.2`; README, "Red Hat Linux 5.1 and
+  5.2 installs"): kickstart by BOOTP and NFS (their `ks=floppy` mounts msdos, which the installer's
+  2.0 kernel refuses), the installer and the first boot on ttya with `escc.tx-pace-ns=100000`
+  (0279), OpenBIOS and SILO to `login:`. No QEMU change. Guest-side findings:
+  - The installers need a Sun label on the disk ("Corrupt Sun disklabel" otherwise). 5.2's
+    kickstart partitions it; 5.1's kickstart doesn't partition on SPARC (i386 and alpha only), so the
+    lab writes `/` and swap slices into the label and answers 5.1's Disk Druid (`/` on sda1).
+  - Swap over 127.7 MB (the old swap format) is refused as "Not enough free space": 100 MB.
+  - 5.1's installer leaves `lo` down, and glibc's NIS lookups in RPM scripts go out of eth0 to
+    127.0.0.1:111 and time out one by one (linuxconf's `%post` stopped the install for over ten
+    minutes; DNS to 127.0.0.1:53 another 75 s); the lab's BOOTP/NFS helper answers both from
+    127.0.0.1 on the tap.
+  - `linux-idle` doesn't match 2.0's idle loop (`sys_idle()` calling `schedule()`; no trace event),
+    so both idle at about 100% of a core; 5.1 has no `poweroff` (and 2.0.33 no power-off), it halts.
+  - Install times (TCG): 5.1 64 s, 5.2 48 s; first boot to `login:` 13 s and 12 s.
 
 The lab's `redhat` matrix (`e2e/sparc/scenarios/redhat-old-installer.py`; `e2e/sparc/README.md`,
 "Red Hat Linux 5.1-6.1 installers") runs all four with pve-qemu-kvm 11.1.3-4+wsh63: 5.1 to "Partition
 Disks" and 5.2 to "Disk Setup" (the first screens of "Setup filesystems", with a blank disk on target
 3), 6.0 to "Installation Class" and 6.1 by HTTP to "Installation Type", each in 20-25 s; the docs'
 recordings come from it. The same matrix installs 6.0 and 6.1 and boots them to `login:` with an idle
-check (`redhat60-install-cg3-openbios-ss5`, `redhat61-install-http-openbios-ss5`).
+check (`redhat60-install-cg3-openbios-ss5`, `redhat61-install-http-openbios-ss5`), and 5.1 and 5.2
+(`redhat51-install-openbios-ss5`, `redhat52-install-openbios-ss5`, idle only recorded).
 
 ### Debian GNU/Linux 4.0 on sun4m
 

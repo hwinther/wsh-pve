@@ -21,9 +21,11 @@ and a Properties.GetAll on the listener): this client answers both at once, and 
 
     capture(address, seconds)       -> a Capture (the streams, their PCM, arrival times)
     ToneSource(sock, hz).start()    -> a square wave into the guest's recording (peer to peer)
+    ToneSource.on_bus(address, ...) -> the same on a VM's display bus (a tone, silence or a wav)
     analyse(capture, ...)           -> a small dict: format, volume, level, tones, the square wave
 """
 import array
+import math
 import os
 import re
 import select
@@ -553,62 +555,121 @@ def capture(address, seconds, max_bytes=None):
         bus.close()
 
 
-# --- a tone into the guest's recording ---------------------------------------------------------------
+# --- sound into the guest's recording ----------------------------------------------------------------
 
 IN_LISTENER_PATH = "/org/qemu/Display1/AudioInListener"
 IN_LISTENER_IFACE = "org.qemu.Display1.AudioInListener"
+WAVES = ("square", "sine", "silence")
 
 
 class ToneSource:
-    """Feed QEMU's audio input a square wave, for a guest that records (`-audiodev dbus` with
-    `-display dbus,p2p=yes`). `sock` is the lab's end of a peer-to-peer D-Bus display connection that
-    QEMU took with QMP add_client: on it this registers an AudioInListener (RegisterInListener with
-    one end of a socket pair, the listener runs on the other) and answers QEMU's Read calls with the
-    tone, in the stream's format (Init), its phase carried from one Read to the next. QEMU calls Read
-    synchronously from its main loop, so the answers come from a thread of their own.
+    """Feed QEMU's audio input, for a guest that records (`-audiodev dbus` with a D-Bus display): a
+    square wave (the default), a sine, silence, or PCM from a wav file. `sock` is a connection to the
+    D-Bus display: the lab's end of a peer-to-peer connection that QEMU took with QMP add_client
+    (`-display dbus,p2p=yes`), or, with `bus=True` (on_bus()), a connection to the VM's display bus
+    (qemu-server's `-display dbus,addr=...`; QEMU is `org.qemu` there). On it this registers an
+    AudioInListener (RegisterInListener with one end of a socket pair, the listener runs on the
+    other) and answers QEMU's Read calls in the stream's format (Init), the phase carried from one
+    Read to the next. QEMU calls Read synchronously from its main loop and waits for the answer, so
+    the answers come at once, from a thread of their own: the source can't underrun.
 
-        src = ToneSource(sock, hz=400).start()   ...   src.stop(); src.stats
+    QEMU keeps one input listener per connection (per bus name; one in all on a peer-to-peer
+    display) and asks them in turn for each read, taking the first answer: with two input listeners
+    on a bus, only one is heard (audio/dbusaudio.c, dbus_read()).
+
+        src = ToneSource(sock, hz=400).start()   ...   src.stop(); src.stats; src.summary()
     """
 
-    def __init__(self, sock, hz=400, level=0.25):
-        self.sock, self.hz, self.level = sock, float(hz), level
-        self.streams, self.stats, self.error = {}, {"reads": 0, "bytes": 0, "calls": {}}, None
+    def __init__(self, sock, hz=400, level=0.25, wave="square", pcm=None, bus=False):
+        if wave not in WAVES:
+            raise ValueError(f"wave {wave!r}: one of {', '.join(WAVES)}")
+        self.sock, self.hz, self.level, self.wave, self.bus = sock, float(hz), level, wave, bus
+        self.pcm = pcm  # (rate, channels, interleaved floats in -1..1), e.g. wavcheck.read_interleaved()
+        self.streams, self.error = {}, None
+        self.stats = {"reads": 0, "bytes": 0, "asked_bytes": 0, "padded_frames": 0, "calls": {}}
+        self.read_times = []
         self.main = self.peer = self.thread = None
         self.stopping = False
+        self.t0 = self.t_end = None
+
+    @classmethod
+    def on_bus(cls, address, **kw):
+        """A source on the D-Bus display bus at `address` (`unix:path=...`)."""
+        return cls(Connection.open(address).sock, bus=True, **kw)
 
     def start(self):
         import threading
         self.main = Connection(self.sock)
-        self.main.authenticate(unix_fds=True)
-        ours, theirs = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+        ours = theirs = None
         try:
-            serial = self.main.call(None, AUDIO_PATH, AUDIO_IFACE, "RegisterInListener", "h", [0],
+            self.main.authenticate(unix_fds=True)
+            dest = None
+            if self.bus:
+                self.main.wait_reply(self.main.call("org.freedesktop.DBus", "/org/freedesktop/DBus",
+                                                    "org.freedesktop.DBus", "Hello"),
+                                     time.monotonic() + SETUP_TIMEOUT)
+                dest = "org.qemu"
+            ours, theirs = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+            serial = self.main.call(dest, AUDIO_PATH, AUDIO_IFACE, "RegisterInListener", "h", [0],
                                     fds=[theirs.fileno()])
             theirs.close()
             theirs = None
             self.peer = Connection(ours)
             ours = None
-            # QEMU sets up its end at once, in its main loop: no delay before the handshake
-            self.peer.authenticate(timeout=SETUP_TIMEOUT)
+            try:
+                # QEMU sets up its end at once, in its main loop: no delay before the handshake
+                self.peer.authenticate(timeout=SETUP_TIMEOUT)
+            except (OSError, DBusError) as e:
+                # QEMU drops the fd when it refuses the call: its error says why
+                try:
+                    self.main.wait_reply(serial, time.monotonic() + 2)
+                except DBusError as err:
+                    raise DBusError(f"RegisterInListener: {err}") from None
+                except (OSError, TimeoutError):
+                    pass
+                raise DBusError(f"QEMU's end of the audio input listener: {e}") from None
+        except BaseException:
+            for c in (self.peer, self.main):
+                if c is not None:
+                    c.close()
+            raise
         finally:
             for s in (ours, theirs):
                 if s is not None:
                     s.close()
         self.serial = serial
+        self.t0 = time.monotonic()
         self.thread = threading.Thread(target=self._run, daemon=True)
         self.thread.start()
         return self
 
     def stop(self):
         self.stopping = True
+        if self.t_end is None and self.t0 is not None:
+            self.t_end = time.monotonic()
         for c in (self.peer, self.main):
             if c is not None:
                 c.close()
         if self.thread is not None:
             self.thread.join(5)
 
+    def value(self, k, rate, c):
+        """Sample `k` (frames since the stream began) of channel `c` at `rate`, in -1..1."""
+        if self.pcm is not None:
+            src_rate, src_ch, data = self.pcm
+            j = int(k * src_rate / rate)  # nearest earlier sample: no filter, the guest's rate is lower anyway
+            if j * src_ch >= len(data):
+                return None
+            return data[j * src_ch + min(c, src_ch - 1)]
+        if self.wave == "silence":
+            return 0.0
+        if self.wave == "sine":
+            return self.level * math.sin(2 * math.pi * self.hz * k / rate)
+        half_period = rate / (2 * self.hz)
+        return self.level if int(k / half_period) % 2 == 0 else -self.level
+
     def samples(self, sid, size):
-        """`size` bytes of the tone in stream `sid`'s format (16-bit signed if Init hasn't come)."""
+        """`size` bytes of the source in stream `sid`'s format (16-bit signed if Init hasn't come)."""
         f = self.streams.setdefault(sid, {"bits": 16, "signed": True, "float": False, "channels": 2,
                                           "freq": 44100, "big_endian": False, "frame": 0})
         bits, ch = f["bits"], max(1, f["channels"])
@@ -620,19 +681,24 @@ class ToneSource:
         elif not f["signed"]:
             code = code.upper()
         full = (1 << (bits - 1)) - 1
-        half_period = f["freq"] / (2 * self.hz)
+        rate = f["freq"] or 44100
         out = array.array(code)
         n = f["frame"]
+        padded = 0
         for i in range(frames):
-            hi = int((n + i) / half_period) % 2 == 0
-            if f["float"]:
-                v = self.level if hi else -self.level
-            else:
-                v = int(full * self.level) * (1 if hi else -1)
-                if not f["signed"]:
-                    v += full + 1
-            out.extend([v] * ch)
+            row = [self.value(n + i, rate, c) for c in range(ch)] if self.pcm is not None else \
+                [self.value(n + i, rate, 0)] * ch
+            if row[0] is None:
+                padded += 1
+                row = [0.0] * ch
+            for x in row:
+                if f["float"]:
+                    out.append(x)
+                else:
+                    v = max(-full - 1, min(full, int(full * x)))
+                    out.append(v + full + 1 if not f["signed"] else v)
         f["frame"] = n + frames
+        self.stats["padded_frames"] += padded
         if (sys.byteorder == "big") != bool(f["big_endian"]) and width > 1:
             out.byteswap()
         return out.tobytes()
@@ -662,6 +728,8 @@ class ToneSource:
             data = self.samples(b[0], int(b[1]))
             self.stats["reads"] += 1
             self.stats["bytes"] += len(data)
+            self.stats["asked_bytes"] += int(b[1])
+            self.read_times.append(time.monotonic())
             self.peer.reply(m, "ay", [data])
             return
         if member == "Init" and len(b) == 9:
@@ -669,6 +737,11 @@ class ToneSource:
             f.update(zip(("bits", "signed", "float", "freq", "channels", "bytes_per_frame",
                           "bytes_per_second", "big_endian"), b[1:]))
             self.stats["format"] = {k: v for k, v in f.items() if k != "frame"}
+        elif member == "SetEnabled" and len(b) == 2:
+            self.stats["enabled"] = bool(b[1])
+            self.stats["opened"] = self.stats.get("opened", False) or bool(b[1])
+        elif member == "SetVolume" and len(b) == 3:
+            self.stats["mute"], self.stats["volume"] = bool(b[1]), list(b[2])
         self.peer.reply(m)
 
     def _run(self):
@@ -686,9 +759,41 @@ class ToneSource:
                         return
                     if m.type == METHOD_RETURN and m.reply_serial == self.serial:
                         self.stats["registered"] = True
-        except (OSError, ConnectionError, TimeoutError, DBusError) as e:
+        except (OSError, ConnectionError, TimeoutError, DBusError, ValueError) as e:
             if not self.stopping:
                 self.error = f"{type(e).__name__}: {e}"
+
+    def summary(self):
+        """What the source sent, small: the format QEMU asked for, reads, seconds of sound, when QEMU
+        read, the largest gap between reads, frames padded with silence after a wav ended."""
+        st = self.stats
+        end = self.t_end or time.monotonic()
+        out = {"fed_for_s": round(end - self.t0, 3) if self.t0 else 0.0,
+               "registered": bool(st.get("registered")), "reads": st["reads"], "bytes": st["bytes"]}
+        f = st.get("format")
+        if f:
+            out["format"] = (f"{f['bits']}-bit {'float' if f['float'] else 'signed' if f['signed'] else 'unsigned'}"
+                             f"{' BE' if f['big_endian'] else ''} {f['freq']} Hz {f['channels']} ch")
+            if f.get("bytes_per_second"):
+                out["sent_s"] = round(st["bytes"] / f["bytes_per_second"], 3)
+        if "enabled" in st:
+            # the guest's input voice: open at some point during the feed, and open now
+            out["input_opened"], out["input_enabled"] = st["opened"], st["enabled"]
+        if "mute" in st:
+            out["guest_mute"], out["guest_volume"] = st["mute"], st["volume"]
+        times = list(self.read_times)
+        if times and self.t0:
+            out["first_read_at_s"] = round(times[0] - self.t0, 3)
+            out["last_read_at_s"] = round(times[-1] - self.t0, 3)
+            gaps = [b - a for a, b in zip(times, times[1:])]
+            out["max_read_gap_ms"] = round(1000 * max(gaps), 1) if gaps else 0.0
+        if st["asked_bytes"] != st["bytes"]:
+            out["short_bytes"] = st["asked_bytes"] - st["bytes"]  # QEMU asked for a part frame
+        if self.pcm is not None and f and f.get("freq"):
+            out["padded_s"] = round(st["padded_frames"] / f["freq"], 3)
+        if self.error:
+            out["error"] = self.error
+        return out
 
 
 # --- PCM to wav, and the analysis -----------------------------------------------------------------

@@ -1,8 +1,9 @@
 # Copyright (c) 2026 Hans Christian Winther-Sorensen <hc@wsh.no>
 # SPDX-License-Identifier: GPL-3.0-only
-"""Install Red Hat Linux 6.0 or 6.1 for SPARC on sun4m from the lab's tree ISO with kickstart, then boot
-the installed disk to `login:`, log in as root, set the password and run commands. submodules/SPARC.md,
-"Red Hat Linux 5.1, 5.2, 6.0 and 6.1 on sun4m"; README.md, "Red Hat Linux 6.0 and 6.1 installs".
+"""Install Red Hat Linux 5.1, 5.2, 6.0 or 6.1 for SPARC on sun4m from the lab's tree ISO with kickstart,
+then boot the installed disk to `login:`, log in as root, set the password and run commands.
+submodules/SPARC.md, "Red Hat Linux 5.1, 5.2, 6.0 and 6.1 on sun4m"; README.md, "Red Hat Linux 6.0 and
+6.1 installs" and "Red Hat Linux 5.1 and 5.2 installs".
 
     lab.py run scenarios/redhat-old-install.py --var RELEASE=6.1 \\
         --var ISO=/mnt/os/iso/other-os/redhat-6.1-sparc-tree.iso --out /mnt/runs/rh61
@@ -16,22 +17,25 @@ OpenBIOS boots the disk by itself (`-boot c`), Return at SILO's `boot:`, root lo
 (-nographic) without a password (the kickstart's %post leaves it empty), sets ROOT_PASSWORD, runs
 COMMANDS, measures the idle guest (QEMU's CPU use over IDLE_SECONDS; with IDLE_BELOW it must stay
 below that and the trace must show the machine's linux-idle matching the idle loop, as the idle
-matrix's redhat62-idle-ss5; 6.0's 2.2.5 isn't matched: sparc_linux_idle_unknown, about 100%) and
-powers off. SS-5, 256 MB,
+matrix's redhat62-idle-ss5; 6.0's 2.2.5 is matched since pve-qemu wsh/0315, before it
+sparc_linux_idle_unknown and about 100%) and powers off. SS-5, 256 MB,
 the disk Sun-labelled (sunlabel.py, the install targets' 3 GiB disk) unless DISK exists.
 
-  RELEASE        6.0 | 6.1                                                         (required)
+  RELEASE        5.1 | 5.2 | 6.0 | 6.1                                             (required)
   IP, NETMASK    the address the kickstart file gives eth0                (10.0.2.15, 255.255.255.0)
   ROOT_PASSWORD  root's password, set at the first login                           (wshlab)
   COMMANDS       run as root after the login and recorded            (uname, df, fdisk, silo.conf)
-  CHECK          a regex their output must contain                                (Linux 2.2.x)
+  CHECK          a regex their output must contain                  (Linux 2.0.33/2.0.35/2.2.x)
   IDLE_SECONDS   seconds of the idle measurement, 0 = none                         (30)
   IDLE_BELOW     % of a core QEMU must stay below meanwhile, empty = only measure  (10)
   KS_FLOPPY      6.1: a kickstart floppy to use instead of the one written here
   TIMEOUT        seconds for the install                                           (3600)
   BOOT_ONLY      1 = skip the install and only boot DISK (installed and first-booted here:
                  root logs in with ROOT_PASSWORD)
-  TX_PACE_NS     -global escc.tx-pace-ns (pve-qemu wsh/0279); neither release needs it
+  TX_PACE_NS     -global escc.tx-pace-ns (pve-qemu wsh/0279): 100000 for 5.1 and 5.2 (by RELEASE),
+                 installer and first boot; the 2.2 releases don't need it
+  LABEL          linux: the new disk's label gets / and swap slices (5.1, by RELEASE)
+  POWER_OFF      0: end with `halt` and quit QEMU (5.1, by RELEASE: no poweroff(8), no power-off)
 
 6.0 (kernel 2.2.5, the C installer of 5.x): the installer shows only on the framebuffer (its ramdisk's
 /dev/console is the VT; with `serial` on the command line init switches to ttyS0, but nothing of the
@@ -49,6 +53,13 @@ answers the loader's screens (English, HTTP, DHCP, 10.0.2.2 and `/`: the ISO's t
 lab process, redhat-old-installer.py's serve_tree; the CD method wants RedHat/instimage/usr/bin,
 which the published tree doesn't have) and anaconda does the rest from the file (--kickstart), up to
 SILO's three screens, which kickstart doesn't skip on SPARC (as 6.2's): F12 takes their defaults.
+5.1 and 5.2 (2.0.33/2.0.35, the C installer's first kickstart) on ttya, paced: the file by BOOTP and
+NFS as 6.0's (`ks=floppy` mounts msdos, which their kernels refuse), the packages from the CD; the
+install ends at "Congratulations" (no `reboot` command in 5.x), answered with Return. 5.2's kickstart
+partitions the labelled disk; 5.1's doesn't on SPARC, so its disk gets Linux slices in the label
+(LABEL=linux) and the scenario answers its Partition Disks and Disk Druid screens (/ on sda1).
+kickstart_nfs.py also answers 5.1's NIS and DNS calls to its own 127.0.0.1 (lo is down in its installer).
+Neither 2.0 idle loop is matched by linux-idle (IDLE_BELOW= in the matrix).
 """
 import importlib.util
 import os
@@ -69,6 +80,16 @@ OLD = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(OLD)
 
 RELEASES = {
+    # 5.1 and 5.2 (kernel 2.0.3x, the first C installer with kickstart) on ttya: tftpboot.img as the
+    # kernel (5.1's ramdisk only appended to it), the zs driver paced (pve-qemu wsh/0279), the file by
+    # BOOTP and NFS (`ks`: their kernels can't mount the `ks=floppy` floppy as msdos, "mount failed:
+    # Operation not supported by device"), the packages from the tree ISO on the CD drive
+    "5.1": {"KERNEL": "/images/tftpboot.img", "INITRD": "piggyback", "METHOD": "cd", "APPEND": "ks",
+            "KS_FROM": "nfs", "NET": "tap", "VGA": "none", "CONSOLE": "serial", "NOGRAPHIC": "1",
+            "TX_PACE_NS": "100000", "CHECK": r"Linux \S+ 2\.0\.33", "LABEL": "linux", "POWER_OFF": "0"},
+    "5.2": {"KERNEL": "/images/tftpboot.img", "INITRD": "/images/ramdisk.img", "METHOD": "cd",
+            "APPEND": "ks", "KS_FROM": "nfs", "NET": "tap", "VGA": "none", "CONSOLE": "serial",
+            "NOGRAPHIC": "1", "TX_PACE_NS": "100000", "CHECK": r"Linux \S+ 2\.0\.35"},
     # 6.0's installer only runs on the framebuffer: matched by OCR, keys on the Sun keyboard; it gets
     # its kickstart file by BOOTP and NFS on the tap (`ks`; kickstart_nfs.py): it mounts a ks floppy
     # only as vfat, which neither its kernel nor its ramdisk's modules have
@@ -81,9 +102,10 @@ DEFAULTS = {**_sparc32.DEFAULTS, "RELEASE": "", "KERNEL": "", "INITRD": "", "MET
             "VGA": "", "CONSOLE": "", "NOGRAPHIC": "", "NET": "", "BOOT": "c",
             "IP": "10.0.2.15", "NETMASK": "255.255.255.0", "KS_FLOPPY": "", "ROOT_PASSWORD": "wshlab",
             "COMMANDS": "uname -a; cat /etc/redhat-release; df -k; /sbin/fdisk -l /dev/sda; cat /etc/silo.conf;"
+                        " grep BOOTPROTO /etc/sysconfig/network-scripts/ifcfg-eth0;"
                         " /sbin/ifconfig eth0; /sbin/route -n",
-            "CHECK": r"Linux \S+ 2\.2\.\d+", "TIMEOUT": "3600", "BOOT_ONLY": "", "TX_PACE_NS": "",
-            "IDLE_SECONDS": "30", "IDLE_BELOW": "10"}
+            "CHECK": "", "TIMEOUT": "3600", "BOOT_ONLY": "", "TX_PACE_NS": "",
+            "IDLE_SECONDS": "30", "IDLE_BELOW": "10", "LABEL": "", "POWER_OFF": ""}
 
 
 def settings(v):
@@ -93,6 +115,8 @@ def settings(v):
     for k, val in rel.items():
         if not v.get(k):
             v[k] = val
+    if not v["CHECK"]:
+        v["CHECK"] = r"Linux \S+ 2\.2\.\d+"
 
 
 def machine_args(v, out):
@@ -122,12 +146,19 @@ def qemu_args(v, out):
         return disk_args(v, out)
     if not os.path.exists(v["DISK"]):
         d = targets.DISKS["3G"]
-        sunlabel.write_disk(v["DISK"], d["size"], d["geometry"])
+        geometry = d["geometry"]
+        if v["LABEL"] == "linux":  # 5.1: the slices kickstart can't make on SPARC, swap 100 MB
+            geometry = sunlabel.linux_slices(geometry, 100)
+        sunlabel.write_disk(v["DISK"], d["size"], geometry)
     paths = {}
+    kernel = OLD.iso_file(v["ISO"], v["KERNEL"])
+    # 5.1's ramdisk is only the one appended to tftpboot.img (redhat-old-installer.py)
+    data = {"KERNEL": kernel, "INITRD": OLD.piggyback_ramdisk(kernel)[0] if v["INITRD"] == "piggyback"
+            else OLD.iso_file(v["ISO"], v["INITRD"])}
     for what in ("KERNEL", "INITRD"):
         paths[what] = os.path.join(out, f"redhat-{what.lower()}")
         with open(paths[what], "wb") as f:
-            f.write(OLD.iso_file(v["ISO"], v[what]))
+            f.write(data[what])
     ks = answer_media.kickstart_old(v["RELEASE"], v["IP"], v["NETMASK"])
     with open(os.path.join(out, "ks.cfg"), "w", encoding="utf-8") as f:
         f.write(ks)
@@ -164,6 +195,15 @@ SCREENS = [
     (r"\|\s+Skip\s+\|", "SILO: kernel options", _redhat.F12),
     (r"Where do you want to install the bootloader", "SILO: where", _redhat.F12),
     (r"Device\s+Partition type\s+Default\s+Boot label", "SILO: boot images", _redhat.F12),
+    # 5.1: kickstart doesn't partition on SPARC (install2.c: i386 and alpha only), so its fdisk and
+    # Disk Druid screens come: Done on the disk list (the slices are on the disk already, LABEL),
+    # then / on sda1 in Disk Druid (swap on sda2 it takes itself) and Ok
+    (r"Partition Disks", "Partition Disks", "\t\r"),
+    (r"Current Disk Partitions", "Disk Druid", "\r"),
+    (r"Edit Partition: /dev/sda1", "Disk Druid: / on sda1", "/" + _redhat.F12),
+    (r"\s/\s+sda1\s+\d+M", "Disk Druid: Ok", _redhat.F12),
+    # 5.1 and 5.2: kickstart has no `reboot`; Return at the last box reboots (-no-reboot ends QEMU)
+    (r"Congratulations, installation is complete", "Done", "\r"),
 ]
 
 
@@ -190,9 +230,9 @@ def install(m, v):
     """Kernel to the install's reboot, which ends QEMU (-no-reboot)."""
     t0 = time.time()
     if v["CONSOLE"] != "fb":
-        m.expect(r"Linux version 2\.2\.\d+", 300)
+        m.expect(r"Linux version 2\.[02]\.\d+", 300)
         m.snap("kernel banner")
-        m.expect(r"Red Hat install init version 6\.[01]", 600)
+        m.expect(r"Red Hat install init version \d+\.\d+", 600)
         m.snap("installer")
     screens = list(SCREENS)
     end = t0 + int(v["TIMEOUT"])
@@ -226,7 +266,7 @@ def first_boot(m, v, metrics):
     out = _redhat.shell(m, v["COMMANDS"], 300)
     m.snap("system state")
     _redhat.check_output(out, v["CHECK"], v["COMMANDS"])
-    hit = re.search(r"Linux \S+ (2\.2\.\S+)", out)
+    hit = re.search(r"Linux \S+ (2\.[02]\.\S+)", out)
     if hit:
         metrics["kernel"] = hit.group(1)
     if int(v["IDLE_SECONDS"]):
@@ -235,8 +275,17 @@ def first_boot(m, v, metrics):
         time.sleep(10)
         metrics["cpu_pct"] = round(m.cpu_use(int(v["IDLE_SECONDS"]), v["IDLE_BELOW"] or None), 1)
         trace = open(os.path.join(m.out, "trace.log"), encoding="utf-8", errors="replace").read()
-        if v["IDLE_BELOW"] and "Linux 2.2 idle loop" not in trace:
-            raise AssertionError("no 'Linux 2.2 idle loop' in trace.log: linux-idle didn't match the idle loop")
+        # sparc_linux_idle_unknown's line says "Linux 2.2 idle loop" too: only the match counts
+        if v["IDLE_BELOW"] and "sparc_linux_idle_match" not in trace:
+            raise AssertionError("no sparc_linux_idle_match in trace.log: linux-idle didn't match the idle loop")
+    if v["POWER_OFF"] == "0":
+        # 5.1: no poweroff(8) in its SysVinit, and 2.0.33 has no machine_power_off (2.0.35 added
+        # it): `halt` stops the kernel and QEMU is stopped from here
+        m.send("sync; halt\r")
+        m.expect(r"System halted", 300)
+        m.log("halted (no power-off in 2.0.33): QEMU stopped")
+        m.stop()
+        return
     _redhat.power_off(m)
 
 

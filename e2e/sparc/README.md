@@ -105,7 +105,7 @@ run. `tests/test_login.py` checks this on a scripted console.
 | `smp-idle.py` | boots an installed Solaris disk with `SMP` CPUs and the bench disk (`DISK2`), checks `psrinfo`, measures QEMU's host CPU use at the shell over `SECONDS` and the guest clock, the echo of `true` and ten `sleep 1`, then times work that has to wake an idle CPU: lmbench `lat_pipe` and `lat_proc fork`, a shell loop of 200 `expr`, a `dd \| cat \| cat` pipeline, bursts of short `nawk` jobs, one and `SMP` copies of Dhrystone and the `nawk` loop; `STRESS` adds `SMP` + 1 shell loops of short jobs, `sleep 1`, pipelines and `expr` for that many seconds with `psrinfo` every 60 s. For `solaris-smp-idle` (`submodules/SPARC.md`, "SMP"); numbers in `result.json` | ~7 min + `STRESS` |
 | `bench-build.py` | boots the build disk with the hand-over CD and a blank labelled `DISK2`, runs `build.sh`, which compiles the benchmarks and makes `DISK2` the bench disk; compile times go to `result.json` | ~3 min (SS-20) |
 | `redhat-install-sparc.py` | Red Hat Linux 6.2 from its CD with kickstart (the answer CD on target 5, written from `IP`/`NETMASK` unless `KS_ISO`), SILO's three screens answered; stops the VM when the install reboots. Needs a Sun-labelled disk (`TEMPLATE`) | ~2.5 min |
-| `redhat-old-install.py` | Red Hat Linux 6.0 or 6.1 (`RELEASE`) from the tree ISO with kickstart onto a new Sun-labelled disk, then a second QEMU boots the disk to `login:` on ttyS0, sets root's password, records `COMMANDS` (and checks `CHECK`), measures the idle guest and powers off (see "Red Hat Linux 6.0 and 6.1 installs"). 6.0 needs `NET_ADMIN` and `/dev/net/tun` | ~2.5-4 min |
+| `redhat-old-install.py` | Red Hat Linux 5.1, 5.2, 6.0 or 6.1 (`RELEASE`) from the tree ISO with kickstart onto a new Sun-labelled disk, then a second QEMU boots the disk to `login:` on ttyS0, sets root's password, records `COMMANDS` (and checks `CHECK`), measures the idle guest and powers off (5.1: halts; see "Red Hat Linux 6.0 and 6.1 installs" and "Red Hat Linux 5.1 and 5.2 installs"). 5.1, 5.2 and 6.0 need `NET_ADMIN` and `/dev/net/tun` | ~2.5-4 min |
 | `redhat-firstboot.py`, `redhat-boot-disk.py` | boot an installed Red Hat 6.2 disk to `login:` on ttyS0; the first sets root's password, the marker, host name, router, DNS and a user, the second records `COMMANDS` (and checks `CHECK`); both `poweroff` | ~1-2 min |
 | `debian-install-sparc.py` | Debian 4.0 (etch) from the netinst CD with a preseed file (the answer CD on target 5, written from `IP`/`NETMASK`/`GATEWAY`/`DNS`/`DOMAIN`/`HOSTNAME` unless `ANSWERS_ISO`), loaded by `preseed/early_command` on SILO's boot line; the packages come from `archive.debian.org` (`NET=user` reaches it); stops the VM when the install reboots, fails at the first question box. Needs QEMU with `wsh/0038` (pve-qemu-kvm 11.1.3-2+wsh20 or later) | ~20 min |
 | `debian-firstboot.py`, `debian-boot-disk.py` | boot an installed Debian 4.0 disk to `login:` on ttyS0; the first sets root's password, the marker and a user, the second records `COMMANDS` (and checks `CHECK`); both `poweroff` | ~1.5 min |
@@ -190,7 +190,7 @@ docker run --rm -v /mnt/os/iso:/mnt/os/iso:ro -v /mnt/os/disks:/mnt/os/disks:ro 
 | `smp` | `smp-soak.py` (the bench disk, `--bench`, `SOAK=600`) with Solaris 2.6 on SS-20 (OpenBIOS) with 2 and 4 CPUs, 2 CPUs and 2048 MB, and on SS-10 with 2 CPUs; `netbsd-smp-soak.py` (`SOAK=600`) with NetBSD 11.1 `GENERIC.MP` on SS-20 (OpenBIOS) with 2 and 4 CPUs, from the stored disk of the install target `netbsd111-sparc-ss20` and the 11.1 CD (`other-os/NetBSD-11.1-sparc.iso` in `--iso`), idle below 10% of a core with 2 CPUs and 20% with 4; needs a package with pve-qemu patch 0019 (before it 2.6 hung with more than one CPU), the 2048 MB case also `wsh/0143` and openbios 0040 | ~95 min |
 | `stopa` | `stop-a.py`: Stop-A on Solaris 2.6 at the console login (SS-5, SS-10, SS-20) and at dtlogin, then `boot` instead of `go`, the chord the wrong way round; SunOS 4.1.4, NetBSD 11.1 (its debugger, `c`), the firmware's own prompt; a break on a ttya console for Solaris 2.6, SunOS 4.1.4, NetBSD 11.1 and the firmware's prompt (needs pve-qemu `wsh/0141`); all OpenBIOS. Needs OpenBIOS with `openbios/patches/0008` (before it Stop-A powered the VM off) | ~30 min |
 | `plan9` | `plan9-boot.py` (see "Plan 9"): Plan 9 2nd Edition on the SS-10 under `ss10_v2.25_rom`, its kernel by `boot net` from the lab's RARP and TFTP server, root from the CD (`other-os/plan9-2e.iso` in `--iso`, where `targets.py` puts it) and from the kfs disk `plan9-2e-ss10.raw` (in `--disks`), to `term%` and a few commands; the CD also on the SS-20 under `ss20_v2.25_rom`, and `awk` with floating point (pve-qemu `wsh/0283`); 8½ on the cg6 and on the cg3 (`VGA`, 1152x900: the console and login on the screen, a window swept with the mouse, the commands typed into it and read by OCR; the FCode ROMs of the package after openbios 0050, and for the cg3 pve-qemu `wsh/0300`). Needs the container with `--cap-add NET_ADMIN --device /dev/net/tun` (the `sparc lab` workflow adds them for this matrix), pve-qemu `wsh/0181` | ~6 min each |
-| `redhat` | `redhat-old-installer.py` (see "Red Hat Linux 5.1-6.1 installers"): the Red Hat Linux 5.1, 5.2, 6.0 and 6.1 installers on the SS-5 (OpenBIOS) with the kernel and ramdisk from the tree ISOs (`other-os/redhat-<release>-sparc-tree.iso` in `--iso`), walked to 5.1's "Partition Disks" and 5.2's "Disk Setup" on ttya (`-global escc.tx-pace-ns=100000`, pve-qemu `wsh/0279`; an older QEMU refuses the property), 6.0's "Installation Class" on the cg3 (a video) and 6.1's "Installation Type" by HTTP from the lab process (user networking), installing nothing; then `redhat-old-install.py` (see "Red Hat Linux 6.0 and 6.1 installs"): 6.0 and 6.1 installed with kickstart (6.0's file by BOOTP and NFS on a tap, so the container needs `--cap-add NET_ADMIN --device /dev/net/tun`; the `sparc lab` workflow adds them for this matrix), booted to `login:` on ttyS0, commands recorded, the idle guest measured (6.1 below 10% of a core, `sparc_linux_idle_match` traced; 6.0's 2.2.5 isn't matched and only recorded) | ~25 s each; installs ~2.5 and ~4 min |
+| `redhat` | `redhat-old-installer.py` (see "Red Hat Linux 5.1-6.1 installers"): the Red Hat Linux 5.1, 5.2, 6.0 and 6.1 installers on the SS-5 (OpenBIOS) with the kernel and ramdisk from the tree ISOs (`other-os/redhat-<release>-sparc-tree.iso` in `--iso`), walked to 5.1's "Partition Disks" and 5.2's "Disk Setup" on ttya (`-global escc.tx-pace-ns=100000`, pve-qemu `wsh/0279`; an older QEMU refuses the property), 6.0's "Installation Class" on the cg3 (a video) and 6.1's "Installation Type" by HTTP from the lab process (user networking), installing nothing; then `redhat-old-install.py` (see "Red Hat Linux 6.0 and 6.1 installs"): 6.0 and 6.1 installed with kickstart (6.0's file by BOOTP and NFS on a tap, so the container needs `--cap-add NET_ADMIN --device /dev/net/tun`; the `sparc lab` workflow adds them for this matrix), booted to `login:` on ttyS0, commands recorded, the idle guest measured (both below 10% of a core, `sparc_linux_idle_match` traced; 6.0's 2.2.5 needs pve-qemu `wsh/0315`); and 5.1 and 5.2 the same way (see "Red Hat Linux 5.1 and 5.2 installs": BOOTP and NFS on the tap too, ttya with `wsh/0279`; their 2.0 idle loop only recorded) | ~25 s each; installs ~2.5-4 min |
 | `solaris10` | (`pve_matrix.py solaris10` runs the same checks on a VM created through PVE) `sparc64-boot-cd.py GUEST=solaris10`: the Solaris 10 1/13 DVD on `sun4u` to the installer's first screen, the language and terminal questions answered on ttya, the IDE disk attached (`dad0`) without `Interrupt not seen after set_features`. **Needs the Sun DVD** `sol-10-u11-ga-sparc-dvd.iso` in `--iso` (Oracle's media, not in the repository) and a package with the patched `openbios-sparc64` and pve-qemu `wsh/0021`; with older packages it fails. `sol10-linktoggle-sparc64` (`sparc64-link-toggle.py`): the DVD to the language menu, then eight link changes through QMP `set_link`, the console answering after each (needs pve-qemu `wsh/0196`-`wsh/0199`; wsh41 and older hang after the first). `sol10-disk-sparc64` boots the installed disk `sol10-sun4u-installed.raw` (made by `solaris10-install-sparc64.py`, Sun software, lab host only) to `console login:` and checks `format`, the DHCP lease on `hme0` and a ping; the disk lives in `/mnt/os/disks`, so run this matrix with `disks_dir=/mnt/os/disks` | ~4 min + ~5 min + ~7 min |
 | `solaris10-install` | `solaris10-install-sparc64.py`: the whole Solaris 10 1/13 text install from the DVD to the IDE disk on `sun4u`, answered on ttya. Manual only, needs `--timeout 9000` (the workflow choice passes it). Through PVE: the install target `sol10-sun4u` ("The Solaris 10 install target") | ~80 min |
 | `sound` | The SS-5's CS4231 ("Sound"): `SOUND=1` on the stored disks of SunOS 4.1.4, Solaris 2.6 and 2.5.1 (OpenBIOS and `ss5.bin`), 7, 8 (both) and 9 (OpenBIOS), serial console; then `fb-display.py SOUND=1` with the 2.6 End User disk on the cg3 (at dtlogin, and on the CDE desktop with `xsetroot` drawing while the tone plays) and on the TCX at depth 8 (desktop and drawing). Manual only | ~35 min |
@@ -3056,10 +3056,13 @@ so the install's QEMU runs with `-no-reboot` and kickstart's `reboot` ends it), 
 sets the password, records `uname -a`, `df -k`, the disk label, `silo.conf`, `ifconfig` and the
 routes, measures the idle guest over 30 s and powers off. 6.1's 2.2.12 idles: the machine's
 `linux-idle` matches its idle loop (`sparc_linux_idle_match`) and QEMU stays below 10% of a core
-(2.8-3.3% measured). 6.0's 2.2.5 doesn't: `linux-idle` finds the loop but not the `schedule()` it
-knows (`sparc_linux_idle_unknown ... schedule() call at 0xf0014058 to 0xf002a014, not recognised
-there`), so QEMU runs at about 100% of a core and the 6.0 case only records the number
-(`IDLE_BELOW=`), as with Debian 2.1's 2.2.1 (`submodules/SPARC.md`, "Idle").
+(2.8-3.3% measured). 6.0's 2.2.5 does since pve-qemu `wsh/0315` (3.4%; its `schedule()` tests
+`tq_scheduler` and the bottom halves with `be`, `submodules/SPARC.md`, "Red Hat's Linux 2.2.5"); before
+it `linux-idle` found the loop but not the `schedule()` (`sparc_linux_idle_unknown ... schedule() call
+at 0xf0014058 to 0xf002a014, not recognised there`) and QEMU ran at about 100% of a core (100.8%), so
+the 6.0 case fails its idle check on a QEMU without `wsh/0315`. The check needs
+`sparc_linux_idle_match` in `trace.log` (the `sparc_linux_idle_unknown` line also says "Linux 2.2 idle
+loop").
 SS-5, OpenBIOS, 256 MB; the first boot on ttya with `-nographic` (as `vga: serial0`) and QEMU user
 networking. No QEMU, OpenBIOS or qemu-server change, and no `escc.tx-pace-ns` for either 2.2 kernel.
 The kickstart file is `answer_media.kickstart_old()`, saved as `ks.cfg` in the run directory.
@@ -3074,7 +3077,7 @@ The kickstart file is `answer_media.kickstart_old()`, saved as `ks.cfg` in the r
 | Login on ttyS0 | getty_ps `getty ttyS0 DT9600` added by `%post` | the installer's own getty |
 | Install (TCG, the lab host) | 40 s from power-on | 112 s |
 | First boot to `login:` | 16 s | 28 s |
-| Idle (`linux-idle`) | not matched, about 100% of a core | matched, about 3% |
+| Idle (`linux-idle`) | matched since `wsh/0315`, 3.4% (before it about 100%) | matched, about 3% |
 
 - **6.0's kickstart file:** its installer mounts a `ks=floppy` floppy as vfat, which its kernel and
   ramdisk modules don't have ("mount failed: No such device"). With `ks` alone it asks BOOTP for a
@@ -3100,6 +3103,59 @@ The kickstart file is `answer_media.kickstart_old()`, saved as `ks.cfg` in the r
 - The `redhat` matrix runs both (`redhat60-install-cg3-openbios-ss5`,
   `redhat61-install-http-openbios-ss5`); the kernel, ramdisk and disk are deleted after each case.
   There is no install target: the trees are lab media, and no stored disk is exported.
+
+### Red Hat Linux 5.1 and 5.2 installs (lab only)
+
+The same scenario (`RELEASE=5.1` or `5.2`) installs the two 2.0 releases the same way as 6.0 and 6.1
+above: kickstart, a Sun-labelled 3 GiB disk, `-no-reboot`, then a second QEMU boots the disk with
+OpenBIOS and SILO to `login:` on ttyS0, root logs in, sets the password, records the commands and
+the idle guest, and ends the machine. Both run on ttya with `-nographic` and
+`-global escc.tx-pace-ns=100000` (pve-qemu `wsh/0279`, as their installers above), installer and
+first boot alike; the installer's kernel is `images/tftpboot.img` (5.1's ramdisk cut out of it).
+No QEMU, OpenBIOS or qemu-server change.
+
+| | 5.1 (2.0.33) | 5.2 (2.0.35) |
+| --- | --- | --- |
+| Kickstart file | `ks`: BOOTP and NFS from the lab on a tap (`kickstart_nfs.py`) | the same |
+| Disk label | the scenario writes `/` (sda1), swap (sda2, 100 MB) and the whole disk (`sunlabel.linux_slices`) | the install targets' Sun label; kickstart's `clearpart`/`part` replace the slices |
+| Screens answered | Partition Disks (Done), Disk Druid (`/` on sda1, Ok), "Congratulations" | "Congratulations" |
+| Packages | Base from the tree ISO on the CD drive (`cdrom`) | the same |
+| SILO, serial getty | installed by the installer without a question; `getty cua0` and `cua0` in `/etc/securetty` (its `setconsole`) | the same |
+| Install (TCG, the lab host) | 64 s from power-on | 48 s |
+| First boot to `login:` | 13 s | 12 s |
+| End | `halt` ("System halted"), then the lab quits QEMU | `poweroff` |
+| Idle (`linux-idle`) | not matched, about 100% of a core | not matched, about 100% of a core |
+
+- **Kickstart on SPARC:** the trees' `doc/README.ks` says kickstart isn't available for SPARC, but the
+  installers have it (the same C installer as 6.0, `misc/src/install` in the tree). `ks=floppy`
+  mounts the floppy as msdos, which the installer's 2.0 kernel refuses ("mount failed: Operation
+  not supported by device"), so both use `ks` alone: BOOTP and NFS, as 6.0. Only the commands in
+  `kickstart.c`'s table work (no `auth`, `skipx` or `reboot`; an unknown one stops at a "Kickstart
+  Error" box), so the install ends at "Congratulations" and Return reboots.
+- **The disk label:** without a Sun label the installers stop at "Corrupt Sun disklabel"
+  (`fdiskOpenDevice()`). 5.2's kickstart partitions a labelled disk. 5.1's doesn't partition on SPARC
+  (`install2.c` calls `kickstartPartitioning()` on i386 and alpha only) and runs its fdisk and Disk
+  Druid, so the scenario writes the Linux slices into the label (ids 0x83, 0x82 and 5 as Linux fdisk
+  writes them) and only assigns `/`. Swap is 100 MB on both: libfdisk refuses a swap partition over
+  127.7 MB ((4096-10) x 8 pages of 4 KiB, the old swap format) with "Not enough free space".
+- **5.1's NIS and DNS lookups:** its installer leaves `lo` down, so glibc's NIS lookups (the port of
+  `ypbind`, for each user or group name an RPM script looks up that `/etc` doesn't have yet) go out
+  of eth0 to 127.0.0.1:111 and each waits for its RPC timeout: linuxconf's `%post` (`groupadd`)
+  held the install for over ten minutes. Its DNS queries to 127.0.0.1:53 cost another 75 s.
+  `kickstart_nfs.py` answers both from 127.0.0.1 on the tap (raw socket; `GETPORT` says not
+  registered, DNS "no such name"), and they fail at once.
+- **The network:** the installers bring eth0 up by BOOTP and write `BOOTPROTO=bootp` whatever the
+  file's `network` line says, so `%post` writes eth0's static configuration (and the gateway).
+- **Idle:** 2.0's idle task is `cpu_idle()` calling the idle system call, whose `sys_idle()` loops
+  over `schedule()`; `linux-idle` doesn't recognise it (no `sparc_linux_idle_*` event at all), so
+  QEMU runs at about 100% of a core and both cases only record the number (`IDLE_BELOW=`). From
+  `/boot/System.map`: 5.2 `cpu_idle` 0xf0012a98, `sys_idle` 0xf00167fc (loop from 0xf001681c,
+  `call schedule` at 0xf00168d0), `schedule` 0xf002bc38; 5.1 `cpu_idle` 0xf0012bc8, `sys_idle`
+  0xf0016890, `schedule` 0xf002be54.
+- **5.1's end:** its SysVinit has no `poweroff` and 2.0.33 no `machine_power_off()` (2.0.35 added it),
+  so the scenario runs `halt` and quits QEMU after "System halted".
+- The `redhat` matrix runs both (`redhat51-install-openbios-ss5`, `redhat52-install-openbios-ss5`);
+  the kernel, ramdisk and disk are deleted after each case. No install target and no stored disk.
 
 ### Disk sizes
 
@@ -4038,8 +4094,8 @@ ctl hmp "info registers"         # any monitor command
 `mcp_server.py` (`wsh-lab-mcp`) is a [Model Context Protocol](https://modelcontextprotocol.io/)
 server that lets an AI assistant (Claude Code, or any MCP client) look at and type on a running VM
 the way the scenarios do: the screen as an image or as text, keys and text on the guest's keyboard
-or the serial console, the serial output, waiting for a pattern, and what a PVE VM plays (see
-"Audio"). It is a thin layer over `lab.py` (the same `Machine` methods, `PveQmp`, key tables and OCR)
+or the serial console, the serial output, waiting for a pattern, what a PVE VM plays, and sound into
+what a VM records (see "Audio"). It is a thin layer over `lab.py` (the same `Machine` methods, `PveQmp`, key tables and OCR)
 for two kinds of VM:
 
 - **PVE VMs** by VMID, on the node that runs them (or in the e2e PVE container): the sockets in
@@ -4073,7 +4129,9 @@ an assistant one VM's console, not the node:
   operations through `ctl.sock` (the lab's `serve` would take any `Machine` method; the server sends
   only its list). `audio_capture` makes one connection to the VM's D-Bus display bus (as a client,
   like a streaming server) and calls only `RegisterOutListener` there; it changes no config and
-  refuses a VM without the D-Bus audio rather than offering to add it (see "Audio").
+  refuses a VM without the D-Bus audio rather than offering to add it (see "Audio"). `audio_feed`
+  does the same with `RegisterInListener`; the only files it reads are wav files in the directory
+  the server is started with (`--audio-dir`), and without that option it plays tones only.
 - **No files.** It never opens disk images, offers no file transfer, and reads nothing under
   `/etc/pve` but `qm config <vmid>` of an allowed VM (and whether `/etc/pve/qemu-server/<vmid>.conf`
   exists). With `--tag`, `pvesh get /cluster/resources` also lists the other VMs' names and tags to
@@ -4084,8 +4142,8 @@ an assistant one VM's console, not the node:
   and only run in Python's `re`.
 - **Annotations.** `list_vms`, `vm_status`, `cpu_sample`, `screenshot`, `screen_text`, `serial_read`,
   `wait_for` and `audio_capture` are read-only; `send_keys`, `type_text` and `mouse` are destructive
-  (typing into a root shell, or clicking in a GUI, can do anything in the guest); `serial_release` is
-  neither; `reset_vm`, `stop_vm` and `hmp` are destructive. Clients treat annotations as hints: what protects the node is the allow-list and
+  (typing into a root shell, or clicking in a GUI, can do anything in the guest); `serial_release`,
+  `audio_feed` and `audio_feed_status` are neither; `reset_vm`, `stop_vm` and `hmp` are destructive. Clients treat annotations as hints: what protects the node is the allow-list and
   the missing tools, not the annotations.
 
 Known holes:
@@ -4213,6 +4271,8 @@ long `wait_for` can outlast a client's tool timeout (Claude Code: `MCP_TOOL_TIME
 | `serial_read` | serial output from a cursor (default: where the last read or match ended), at most `max_chars` (4000, up to 20000); returns the next cursor, `more`, `lost` | `{"vm": "200", "cursor": 1834}` |
 | `wait_for` | a regex on the serial output (from a cursor), the terminal screen, or the display's OCR text (every `interval_s`), up to `timeout_s` (600 max); `last_lines` looks only at the bottom of a screen, where the prompt the guest waits at is (a console keeps the old ones); a timeout returns `matched: false` and what was seen | `{"vm": "9001", "source": "display", "pattern": "console login:", "last_lines": 6, "timeout_s": 600}` |
 | `audio_capture` | what a PVE VM plays for `seconds` (5, up to 30), through QEMU's D-Bus audio: the stream's format, the guest's volume and mute, when PCM came, level, loud seconds, tones, the longest burst as a square wave; `expect_hz` (and `expect_s`, `min_peak_dbfs`) checks one tone as the lab's `SOUND=1` does; `keep_wav` keeps the recording on the node | `{"vm": "9001", "seconds": 5, "expect_hz": 400, "expect_s": 3}` |
+| `audio_feed` | sound into the VM's audio input for `seconds` (5, up to 30) while the guest records: `source` `tone` (`hz` 400, `waveform` `square` or `sine`, `level_dbfs` -12), `silence`, or `wav` (a file in `--audio-dir`); `wait` (true) returns when it ends, false returns at once. PVE VMs with the D-Bus audio, and lab VMs run with `AUDIO=dbus` | `{"vm": "9001", "seconds": 5, "hz": 400}` |
+| `audio_feed_status` | the running or last feed: `running`, `left_s`, what it sent so far; `wait_s` waits for it to end, `stop` ends it | `{"vm": "9001", "wait_s": 10}` |
 | `send_keys` | keys and chords in order, on the display keyboard (QMP qcodes) or the serial console: `ret`, `esc`, `f2`, `ctrl-c`, `ctrl-alt-delete`, `Stop-A`, `L1-A` (= Stop-A), `shift-tab` | `{"vm": "9001", "keys": ["Stop-A"], "to": "display"}` |
 | `type_text` | text, one character at a time (`delay_ms`: 80 on the display, 50 on serial; old guests drop faster input); returns the serial cursor from before, for `wait_for` | `{"vm": "200", "text": "uname -a\n", "to": "serial"}` |
 | `mouse` | the pointer (QMP `input-send-event`): `move`, `click` (`button` left/middle/right, `hold_ms`, `count` 2 for a double click) or `drag`; `dx`/`dy` for a relative mouse (sparc32's Sun mouse, PS/2), sent in steps of at most `step` pixels (4) every `step_ms` (10); `x`/`y` in native screen pixels for a USB tablet. `mode` (`auto`, `rel`, `abs`): auto follows the VM's current pointer (QMP `query-mice`) | `{"vm": "9001", "action": "click", "dx": -40, "dy": 25}` |
@@ -4291,6 +4351,51 @@ A VM without them is refused with the `qm set` line its owner would run; the ser
   the server exits) and returns its path; nothing else of the sound leaves the node.
 - Lab VMs aren't offered: the lab records its own QEMU into `audio.wav` (`AUDIO=wav`, see "Sound").
 
+**Sound in: `audio_feed`.** The other direction: the tool registers an input listener
+(`RegisterInListener`, `/org/qemu/Display1/AudioInListener`) and answers QEMU's `Read` calls with
+`dbus_audio.ToneSource`, the source the lab's `RECORD=1` cases use: a square wave (400 Hz at -12 dBFS,
+a quarter of full scale, by default), a sine, silence, or a wav file resampled to the format QEMU asks
+for (nearest sample, silence after its end, `padded_s`). It plays for `seconds` and stops; the listener
+goes when its connection closes.
+
+- **What the VM needs:** on PVE the same as `audio_capture` (`audio0: device=...,driver=dbus`,
+  `vga: ...,display=dbus`), and a sound device whose recording QEMU implements: the CS4231 on the SS-5
+  and the DBRI before pve-qemu `wsh/0288` give the guest silence whatever comes in. A lab VM needs
+  QEMU's peer-to-peer D-Bus display with its audio (`AUDIO=dbus` in the sparc32 scenarios:
+  `-audiodev dbus,id=snd0 -display dbus,p2p=yes,audiodev=snd0`): the server asks the lab for a new
+  connection to it over `ctl.sock` (`Machine.dbus_display_client`, the fd passed back with the
+  reply) and registers on that. Without it the tool refuses with what is missing.
+- **When QEMU reads:** only while the guest records (its input voice is open), in blocks of a few ms,
+  synchronously from its main loop: the source answers each `Read` at once from a thread of its own,
+  so it can't underrun, and a slow answer would hold up the guest (none was seen). So start the
+  recording first: `type_text` the command (`audiorecord -t 3 /tmp/r.au`), then `audio_feed` with
+  `wait: true` for a little longer than the recording. Or `audio_feed` with `wait: false`, then the
+  recording command, then `audio_feed_status` with `wait_s`. One feed per VM at a time.
+- **What comes back:** `source`, `seconds`, `fed_for_s`, `registered`, `format` (what QEMU asked
+  for: 44.1 kHz signed 16-bit stereo here, resampled by QEMU to the device's rate), `reads`,
+  `bytes`, `sent_s`, `input_opened` and `input_enabled` (QEMU's `SetEnabled`: whether the guest's
+  input was opened during the feed, and whether it still is: false once the recording has ended),
+  `first_read_at_s`, `last_read_at_s`, `max_read_gap_ms`, `running`/`left_s` or `stopped_early`, and
+  `notes` when QEMU never read. `reads: 0` with `input_opened: false` means the guest wasn't
+  recording; the guest's own file says whether it heard the tone.
+- **Next to Wolf and `audio_capture`:** QEMU keeps output and input listeners apart, one of each per
+  bus connection. Wolf's `qemudbusaudiosrc` (`packages/wsh-gst-qemu-dbus`) registers only an output
+  listener, and so does `audio_capture`, so a feed changes nothing for them and they can run at the
+  same time (a capture while a feed plays hears the guest, not the feed). Input listeners from two
+  clients do conflict: for each read QEMU asks them in turn (in its hash table's order) and takes the
+  first answer (`dbus_read()` in `audio/dbusaudio.c`), so only one of them is heard. A client with a
+  microphone (qemu-rdp, a D-Bus display viewer with audio input) next to a feed may win; the feed
+  then shows `reads: 0` while the guest records, with a note. On a peer-to-peer display (the lab)
+  QEMU serves one client connection at a time and keys every listener as `p2p`: a second client
+  (another server's `audio_feed`, a `RECORD=1` source) takes the display over, which ends the first
+  feed (`error`: the other end closed), and its own registration is refused while the first
+  listener is still there (`` `p2p` is already registered! ``). Seen in the lab with two servers.
+- **Levels:** the feed is stereo, both channels the same. A guest that records mono gets left plus
+  right (QEMU's mixeng, `clip_*_from_mono`), so the tone arrives 6 dB louder than `level_dbfs`: the
+  default -12 dBFS square wave records at about half of full scale (u-law `0217`/`0017` on Solaris
+  2.6), and -6 dBFS or louder clips. The guest's input gain and source (line/microphone) are not
+  modelled by QEMU's devices.
+
 ### A PVE VM: Solaris 2.6 on a cg3
 
 Run in the e2e PVE node with the lab and the MCP layer (`mcp.Dockerfile` on `wsh-pve-lab`), from the
@@ -4353,7 +4458,13 @@ python3 -m unittest -v tests.test_mcp_server.Keys tests.test_mcp_server.Pointer 
 `tests/test_dbus_audio.py` checks the audio client without QEMU: the D-Bus wire format, the PCM to wav
 conversion, the bus address in a QEMU command line, and whole captures against a fake bus and QEMU on
 Unix sockets (the handshakes, the fd, QEMU's `GetAll`, a 400 Hz tone measured and checked, a refused
-registration, a silent guest; Linux).
+registration, a silent guest; Linux). For the input side, the samples `ToneSource` answers with (square,
+sine, silence; 8, 16 and 32-bit, float, big-endian; a wav resampled and padded) and whole feeds against
+a fake QEMU that records, on a bus and peer to peer (40 reads of 10 ms measured as 400 Hz), and a
+refusal. `tests.test_mcp_server.AudioFeed` calls `audio_feed` and `audio_feed_status` through the
+server's tool manager against that fake QEMU: a blocking feed, one in the background with its status
+and an early stop, a second feed refused while one runs, a guest that never reads, wav files only from
+`--audio-dir`, and a lab VM without the D-Bus display refused.
 
 The `MCP server` job in `.github/workflows/sparc-lab-mcp.yml` runs both on pull requests that touch the
 lab.

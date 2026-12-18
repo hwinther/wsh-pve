@@ -16,12 +16,15 @@ wsh-lab-mcp \- MCP server that lets an AI assistant see and drive an allowed VM
 .RB [ \-\-allow\-reset ]
 .RB [ \-\-allow\-stop ]
 .RB [ \-\-allow\-hmp ]
+.RB [ \-\-audio\-dir
+.IR DIR ]
 .RB [ \-\-check ]
 .SH DESCRIPTION
 .B wsh-lab-mcp
 runs the sparc lab's Model Context Protocol server (mcp_server.py) on stdin and stdout. An MCP
 client gets the screen of the VMs named on the command line as an image or as text, can type on
-their keyboard or serial console, read the serial output and wait for a pattern. Only the VMs given
+their keyboard or serial console, read the serial output and wait for a pattern, record what a VM
+plays and play sound into what it records (QEMU's D-Bus audio). Only the VMs given
 with
 .BR \-\-vm ,
 .B \-\-tag
@@ -30,6 +33,13 @@ or
 can be touched; resetting, stopping and the QEMU monitor are off unless enabled.
 .B \-\-allow\-hmp
 gives the client root on the node.
+.PP
+.B audio_feed
+plays a tone or silence into a VM's audio input; with
+.BI \-\-audio\-dir " DIR"
+it also plays wav files from
+.IR DIR ,
+and no other files.
 .PP
 The server needs the
 .B mcp
