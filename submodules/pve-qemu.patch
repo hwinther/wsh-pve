@@ -52867,7 +52867,7 @@ new file mode 100644
 index 0000000..79d2f05
 --- /dev/null
 +++ b/debian/patches/wsh/0278-tests-qtest-test-stores-to-a-sun4u-page-that-holds-c.patch
-@@ -0,0 +1,208 @@
+@@ -0,0 +1,210 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] tests/qtest: test stores to a sun4u page that holds code
 +
@@ -52884,21 +52884,23 @@ index 0000000..79d2f05
 +
 +Forwarded: no
 +---
-+ tests/qtest/meson.build      |   2 +-
++ tests/qtest/meson.build      |   4 ++--
 + tests/qtest/sun4u-smc-test.c | 168 +++++++++++++++++++++++++++++++++++
-+ 2 files changed, 169 insertions(+), 1 deletion(-)
++ 2 files changed, 170 insertions(+), 2 deletions(-)
 + create mode 100644 tests/qtest/sun4u-smc-test.c
 +
 +diff --git a/tests/qtest/meson.build b/tests/qtest/meson.build
 +index af1c676..940b116 100644
 +--- a/tests/qtest/meson.build
 ++++ b/tests/qtest/meson.build
-+@@ -237,7 +237,7 @@ qtests_sparc64 = \
++@@ -237,8 +237,8 @@ qtests_sparc64 = \
 +   ['prom-env-test', 'boot-serial-test', 'sun4u-cmd646-test',
 +    'sun4u-idprom-test', 'sun4u-softint-test', 'sun4u-idle-test',
 +    'sun4u-sabre-irq-test', 'sun4u-sabre-reset-test',
-+-   'sun4u-migration-test', 'sun4u-mmu-context-test', 'sun4u-ultra5-test'] +   (host_os != 'windows' ? ['sun4u-sunhme-reset-test', 'sun4u-sab82532-test'] : [])
-++   'sun4u-migration-test', 'sun4u-mmu-context-test', 'sun4u-smc-test', 'sun4u-ultra5-test'] +   (host_os != 'windows' ? ['sun4u-sunhme-reset-test', 'sun4u-sab82532-test'] : [])
++-   'sun4u-migration-test', 'sun4u-mmu-context-test', 'sun4u-ultra5-test',
++-   'sun4u-tick-disable-test'] +   (host_os != 'windows' ? ['sun4u-sunhme-reset-test', 'sun4u-sab82532-test'] : [])
+++   'sun4u-migration-test', 'sun4u-mmu-context-test', 'sun4u-smc-test',
+++   'sun4u-ultra5-test', 'sun4u-tick-disable-test'] +   (host_os != 'windows' ? ['sun4u-sunhme-reset-test', 'sun4u-sab82532-test'] : [])
 + 
 + qtests_npcm7xx = \
 +   ['npcm7xx_adc-test',
