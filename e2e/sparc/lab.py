@@ -1178,6 +1178,14 @@ def serve_one(m, conn):
             res = {"ok": True, "result": getattr(m, req["op"])(*req.get("args", []), **req.get("kw", {}))}
         except Exception as e:
             res = {"ok": False, "error": f"{type(e).__name__}: {e}"}
+        if isinstance(res.get("result"), socket.socket):
+            # a connection (dbus_display_client): its fd goes along with the reply (SCM_RIGHTS)
+            sock = res["result"]
+            try:
+                socket.send_fds(conn, [(json.dumps({"ok": True, "result": "fd"}) + "\n").encode()], [sock.fileno()])
+            finally:
+                sock.close()
+            return
         conn.sendall((json.dumps(res, default=str) + "\n").encode())
 
 

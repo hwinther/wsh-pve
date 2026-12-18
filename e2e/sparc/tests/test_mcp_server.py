@@ -101,7 +101,8 @@ class Keys(unittest.TestCase):
                               "--check"], capture_output=True, text=True, check=True).stdout
         tools = set(json.loads(out)["tools"])
         self.assertEqual(tools, {"list_vms", "vm_status", "screenshot", "screen_text", "serial_read", "wait_for",
-                                 "audio_capture", "send_keys", "type_text", "serial_release", "mouse", "cpu_sample"})
+                                 "audio_capture", "audio_feed", "audio_feed_status", "send_keys", "type_text",
+                                 "serial_release", "mouse", "cpu_sample"})
         out = subprocess.run([sys.executable, os.path.join(HERE, "mcp_server.py"), "--lab", "x=/nonexistent",
                               "--allow-reset", "--allow-hmp", "--check"], capture_output=True, text=True,
                              check=True).stdout
@@ -344,6 +345,117 @@ class CpuSample(unittest.TestCase):
         t.m.status = lambda sample=0.5: {"running": True, "pid": next(pids), "state": "running"}
         with self.assertRaisesRegex(s.ToolError, "restarted"):
             call_tool(t, "cpu_sample", vm="9001", seconds=1, samples=1)
+
+
+class FeedTarget:
+    """A VM whose audio input is a fake QEMU that records (tests/test_dbus_audio.py's FakeQemuIn, peer to
+    peer): each feed_source() starts a new one."""
+    kind = "lab"
+
+    def __init__(self, reads=40):
+        self.id, self.reads, self.qemus = "9001", reads, []
+
+    def feed_source(self, **kw):
+        import socket
+
+        import dbus_audio
+        from tests.test_dbus_audio import FakeQemuIn
+
+        ours, theirs = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+        q = FakeQemuIn("read", sock=theirs, reads=self.reads)
+        q.start()
+        self.qemus.append(q)
+        return dbus_audio.ToneSource(ours, **kw)
+
+
+@unittest.skipUnless(sys.platform.startswith("linux"), "Unix sockets with fd passing (Linux)")
+class AudioFeed(unittest.TestCase):
+    """audio_feed and audio_feed_status through the server's tool manager, against a fake QEMU that records."""
+
+    def setUp(self):
+        from types import SimpleNamespace
+
+        import mcp_server as s
+
+        self.dir = tempfile.mkdtemp(prefix="mcp-feed-")
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.t = FeedTarget()
+        self.srv = SimpleNamespace(a=SimpleNamespace(allow_reset=False, allow_stop=False, allow_hmp=False,
+                                                     audio_dir=None), feeds={}, target=lambda vm: self.t)
+        self.mcp = s.build(self.srv)
+        self.addCleanup(lambda: [f.stop() for f in self.srv.feeds.values()])
+
+    def call(self, name, **args):
+        import mcp_server as s
+
+        res = asyncio.run(self.mcp.call_tool(name, args))
+        if getattr(res, "is_error", False):
+            raise s.ToolError(" ".join(getattr(c, "text", "") for c in res.content))
+        return res.structured_content
+
+    def test_tone_waits_for_the_end(self):
+        t0 = time.monotonic()
+        r = self.call("audio_feed", vm="9001", seconds=1, hz=400)
+        self.assertGreaterEqual(time.monotonic() - t0, 1)
+        self.assertEqual((r["source"], r["running"], r["stopped_early"], r["reads"], r["format"], r["input_enabled"]),
+                         ("square 400 Hz -12 dBFS", False, False, 40, "16-bit signed 44100 Hz 2 ch", True))
+        self.assertEqual(r["sent_s"], 0.4)
+        self.assertNotIn("notes", r)
+        self.assertIsNone(self.t.qemus[0].error)
+
+    def test_background_feed_status_and_stop(self):
+        import mcp_server as s
+
+        r = self.call("audio_feed", vm="9001", seconds=20, waveform="sine", level_dbfs=-6, wait=False)
+        self.assertTrue(r["running"])
+        self.assertGreater(r["left_s"], 15)
+        self.assertEqual(r["source"], "sine 400 Hz -6 dBFS")
+        with self.assertRaisesRegex(s.ToolError, "a feed is running"):
+            self.call("audio_feed", vm="9001", seconds=1)
+        r = self.call("audio_feed_status", vm="9001", wait_s=1)
+        self.assertTrue(r["running"])
+        self.assertEqual(r["reads"], 40)
+        r = self.call("audio_feed_status", vm="9001", stop=True)
+        self.assertEqual((r["running"], r["stopped_early"]), (False, True))
+        r = self.call("audio_feed", vm="9001", seconds=0.5, source="silence")  # the next one may start
+        self.assertEqual((r["source"], r["reads"]), ("silence", 40))
+        self.assertEqual(set(b"".join(self.t.qemus[1].got)), {0})
+
+    def test_never_read(self):
+        self.t.reads = 0
+        r = self.call("audio_feed", vm="9001", seconds=1.2)
+        self.assertEqual(r["reads"], 0)
+        self.assertIn("QEMU never read", r["notes"][0])
+        self.assertEqual(self.call("audio_feed_status", vm="9001")["reads"], 0)
+
+    def test_wav_only_from_the_audio_dir(self):
+        import struct
+
+        import mcp_server as s
+
+        with self.assertRaisesRegex(s.ToolError, "--audio-dir"):
+            self.call("audio_feed", vm="9001", source="wav", wav="/etc/passwd")
+        self.srv.a.audio_dir = self.dir
+        with self.assertRaisesRegex(s.ToolError, "not in the --audio-dir"):
+            self.call("audio_feed", vm="9001", source="wav", wav="../../etc/passwd")
+        data = struct.pack("<4000h", *([8000] * 2000 + [-8000] * 2000))  # 0.5 s at 8 kHz mono
+        with open(os.path.join(self.dir, "x.wav"), "wb") as f:
+            f.write(b"RIFF" + struct.pack("<I", 36 + len(data)) + b"WAVE")
+            f.write(b"fmt " + struct.pack("<IHHIIHH", 16, 1, 1, 8000, 16000, 2, 16))
+            f.write(b"data" + struct.pack("<I", len(data)) + data)
+        r = self.call("audio_feed", vm="9001", source="wav", wav="x.wav", seconds=1)
+        self.assertEqual((r["source"], r["reads"], r["padded_s"]), ("wav x.wav (8000 Hz, 1 ch, 0.5 s)", 40, 0.0))
+        left = struct.unpack("<" + "h" * (40 * 882), b"".join(self.t.qemus[0].got))[::2]
+        self.assertEqual((left[0], left[-1]), (7999, -7999))  # 0.4 s of it, the change at 0.25 s; scaled by 32767/32768
+
+    def test_lab_vm_without_the_dbus_display(self):
+        import mcp_server as s
+
+        out = tempfile.mkdtemp(dir=self.dir)
+        with open(os.path.join(out, "qemu.cmd"), "w", encoding="utf-8") as f:
+            f.write("qemu-system-sparc -M SS-5 -audiodev wav,id=snd0 -display none\n")
+        with self.assertRaisesRegex(s.ToolError, "peer-to-peer D-Bus display"):
+            s.LabTarget("x", out, None).feed_source()
 
 
 class AlpineGuest(unittest.TestCase):
