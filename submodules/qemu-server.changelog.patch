@@ -1,8 +1,15 @@
 diff --git a/debian/changelog b/debian/changelog
-index 3b036ceb..9301612d 100644
+index 3b036ceb..cfee38e7 100644
 --- a/debian/changelog
 +++ b/debian/changelog
-@@ -1,10 +1,83 @@
+@@ -1,10 +1,90 @@
++qemu-server (9.2.24+wsh12) trixie; urgency=medium
++
++  * feat(pve-qemu): DBRI sound and recording on the SS-10, SS-20 and LX
++    under Sun's PROMs (#739)
++
++ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Fri, 18 Dec 2026 20:29:03 +0000
++
 +qemu-server (9.2.24+wsh11) trixie; urgency=medium
 +
 +  * feat(sparc): offer the cg6 and cg14 framebuffers with Sun's PROMs
