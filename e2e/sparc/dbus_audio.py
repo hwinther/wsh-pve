@@ -20,6 +20,7 @@ and a Properties.GetAll on the listener): this client answers both at once, and 
 (on any error, or when the process dies) ends QEMU's wait at once.
 
     capture(address, seconds)       -> a Capture (the streams, their PCM, arrival times)
+    ToneSource(sock, hz).start()    -> a square wave into the guest's recording (peer to peer)
     analyse(capture, ...)           -> a small dict: format, volume, level, tones, the square wave
 """
 import array
@@ -550,6 +551,144 @@ def capture(address, seconds, max_bytes=None):
         if peer is not None:
             peer.close()
         bus.close()
+
+
+# --- a tone into the guest's recording ---------------------------------------------------------------
+
+IN_LISTENER_PATH = "/org/qemu/Display1/AudioInListener"
+IN_LISTENER_IFACE = "org.qemu.Display1.AudioInListener"
+
+
+class ToneSource:
+    """Feed QEMU's audio input a square wave, for a guest that records (`-audiodev dbus` with
+    `-display dbus,p2p=yes`). `sock` is the lab's end of a peer-to-peer D-Bus display connection that
+    QEMU took with QMP add_client: on it this registers an AudioInListener (RegisterInListener with
+    one end of a socket pair, the listener runs on the other) and answers QEMU's Read calls with the
+    tone, in the stream's format (Init), its phase carried from one Read to the next. QEMU calls Read
+    synchronously from its main loop, so the answers come from a thread of their own.
+
+        src = ToneSource(sock, hz=400).start()   ...   src.stop(); src.stats
+    """
+
+    def __init__(self, sock, hz=400, level=0.25):
+        self.sock, self.hz, self.level = sock, float(hz), level
+        self.streams, self.stats, self.error = {}, {"reads": 0, "bytes": 0, "calls": {}}, None
+        self.main = self.peer = self.thread = None
+        self.stopping = False
+
+    def start(self):
+        import threading
+        self.main = Connection(self.sock)
+        self.main.authenticate(unix_fds=True)
+        ours, theirs = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            serial = self.main.call(None, AUDIO_PATH, AUDIO_IFACE, "RegisterInListener", "h", [0],
+                                    fds=[theirs.fileno()])
+            theirs.close()
+            theirs = None
+            self.peer = Connection(ours)
+            ours = None
+            # QEMU sets up its end at once, in its main loop: no delay before the handshake
+            self.peer.authenticate(timeout=SETUP_TIMEOUT)
+        finally:
+            for s in (ours, theirs):
+                if s is not None:
+                    s.close()
+        self.serial = serial
+        self.thread = threading.Thread(target=self._run, daemon=True)
+        self.thread.start()
+        return self
+
+    def stop(self):
+        self.stopping = True
+        for c in (self.peer, self.main):
+            if c is not None:
+                c.close()
+        if self.thread is not None:
+            self.thread.join(5)
+
+    def samples(self, sid, size):
+        """`size` bytes of the tone in stream `sid`'s format (16-bit signed if Init hasn't come)."""
+        f = self.streams.setdefault(sid, {"bits": 16, "signed": True, "float": False, "channels": 2,
+                                          "freq": 44100, "big_endian": False, "frame": 0})
+        bits, ch = f["bits"], max(1, f["channels"])
+        width = bits // 8
+        frames = size // (width * ch)
+        code = {8: "b", 16: "h", 32: "i"}.get(bits, "h")
+        if f["float"]:
+            code = "f"
+        elif not f["signed"]:
+            code = code.upper()
+        full = (1 << (bits - 1)) - 1
+        half_period = f["freq"] / (2 * self.hz)
+        out = array.array(code)
+        n = f["frame"]
+        for i in range(frames):
+            hi = int((n + i) / half_period) % 2 == 0
+            if f["float"]:
+                v = self.level if hi else -self.level
+            else:
+                v = int(full * self.level) * (1 if hi else -1)
+                if not f["signed"]:
+                    v += full + 1
+            out.extend([v] * ch)
+        f["frame"] = n + frames
+        if (sys.byteorder == "big") != bool(f["big_endian"]) and width > 1:
+            out.byteswap()
+        return out.tobytes()
+
+    def _handle(self, m):
+        if m.type != METHOD_CALL:
+            return
+        member, iface, b = m.member, m.interface, m.body
+        calls = self.stats["calls"]
+        calls[member] = calls.get(member, 0) + 1
+        if iface == "org.freedesktop.DBus.Properties":
+            if member == "GetAll":
+                self.peer.reply(m, "a{sv}", [{"Interfaces": ("as", [])}
+                                             if b and b[0] == IN_LISTENER_IFACE else {}])
+            elif member == "Get" and len(b) == 2 and b[1] == "Interfaces":
+                self.peer.reply(m, "v", [("as", [])])
+            else:
+                self.peer.error(m, "org.freedesktop.DBus.Error.UnknownProperty", "no such property")
+            return
+        if iface == "org.freedesktop.DBus.Peer":
+            self.peer.reply(m, "s", ["0" * 32]) if member == "GetMachineId" else self.peer.reply(m)
+            return
+        if m.path != IN_LISTENER_PATH or (iface and iface != IN_LISTENER_IFACE):
+            self.peer.error(m, "org.freedesktop.DBus.Error.UnknownMethod", f"no {iface}.{member} at {m.path}")
+            return
+        if member == "Read" and len(b) == 2:
+            data = self.samples(b[0], int(b[1]))
+            self.stats["reads"] += 1
+            self.stats["bytes"] += len(data)
+            self.peer.reply(m, "ay", [data])
+            return
+        if member == "Init" and len(b) == 9:
+            f = self.streams.setdefault(b[0], {"frame": 0})
+            f.update(zip(("bits", "signed", "float", "freq", "channels", "bytes_per_frame",
+                          "bytes_per_second", "big_endian"), b[1:]))
+            self.stats["format"] = {k: v for k, v in f.items() if k != "frame"}
+        self.peer.reply(m)
+
+    def _run(self):
+        try:
+            while not self.stopping:
+                ready = []
+                if not (self.peer.buffered() or self.main.buffered()):
+                    ready, _, _ = select.select([self.peer.sock, self.main.sock], [], [], 0.5)
+                if self.peer.buffered() or self.peer.sock in ready:
+                    self._handle(self.peer.receive(time.monotonic() + SETUP_TIMEOUT))
+                if self.main.buffered() or self.main.sock in ready:
+                    m = self.main.receive(time.monotonic() + SETUP_TIMEOUT)
+                    if m.type == ERROR and m.reply_serial == self.serial:
+                        self.error = f"RegisterInListener: {m.error_name}: {m.body[0] if m.body else ''}"
+                        return
+                    if m.type == METHOD_RETURN and m.reply_serial == self.serial:
+                        self.stats["registered"] = True
+        except (OSError, ConnectionError, TimeoutError, DBusError) as e:
+            if not self.stopping:
+                self.error = f"{type(e).__name__}: {e}"
 
 
 # --- PCM to wav, and the analysis -----------------------------------------------------------------

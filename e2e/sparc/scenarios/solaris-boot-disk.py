@@ -16,6 +16,8 @@ come up.
   SOUND          1 = after the commands, play a 3 s 400 Hz tone with audioplay  (none)
                  and check audio.wav after the power-off (_sound.py; the SS-5's
                  CS4231, or the DBRI under the SS-10, SS-20 and LX boot PROMs)
+  RECORD         1 = instead, record 3 s of a 400 Hz tone the lab feeds in and  (none)
+                 measure it in the guest (_sound.py)
   SERIAL_FAIL    a regex: the run fails when the console of this boot has it  (none)
                  by the end of the commands (and the tone); checked before the
                  power-off, which still runs. The matched line (or "" when none)
@@ -87,8 +89,11 @@ def run(m, v):
     if more:
         m.snap("more checks")
     played = _sound.play(m, v, "solaris") if _sound.enabled(v) else None
+    recorded = _sound.record_after(m, v, "solaris")
     failed = serial_fail(m, v)
     power_off(m, "init 5")
+    if isinstance(recorded, Exception):
+        raise recorded
     if failed:
         # from the match on (the summaries keep 100 characters; the whole line is in the metrics)
         hit = re.search(v["SERIAL_FAIL"], failed)

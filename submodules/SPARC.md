@@ -238,6 +238,8 @@ maintains the patches.
 | `0285-hw-audio-sun-dbri-a-codec-in-the-speakerbox` | The SS-10 has no codec on the board: its CS4215 is in the SpeakerBox, which sits 8 bits later in the CHI frame than an on-board codec (Linux `cs4215_init()`: `offset = onboard ? 0 : 8`) and is sensed on PIO0 instead of PIO2. A `speakerbox` property (default off) moves the codec's slots 8 bits on and makes REG2 read PIO0 and PIO1 instead of PIO2 and PIO1; the SS-20 and LX are unchanged ("The DBRI under Sun's boot PROMs") | ours, on LEMU's DBRI (0256) | not in QEMU (changes LEMU-origin code, not proposed) |
 | `0286-hw-sparc-sun4m-give-the-ss-10-its-dbri-with-a-speakerbox` | The SS-10 had no DBRI: Sun's 2.25 PROM reads SBus slot f offset `0x8010000` (`0xef8010000`), takes a bus error and makes no node, so Solaris has no `/dev/audio` (`audioplay: cannot stat /dev/audio`). The SS-10 now has the DBRI in slot f at `0x8000000` with its FCode PROM at offset 0 (the PROM's second read) and `speakerbox` on; the PROM makes `SUNW,DBRIe@f,8010000` and Solaris 2.6 plays. The SS-20 keeps slot e with the FCode at `0x1000` | ours, on LEMU's sun4m DBRI wiring (0256) | not in QEMU (changes LEMU-origin code, not proposed) |
 | `0287-tests-qtest-test-the-ss-10-s-dbri-and-the-codec-s-slots` | `sun4m-dbri-test`: SS-10 cases for the registers (REG2 reads PIO0 and PIO1) and the command queue at `0xef8010000`, and a `codec` case on the SS-10, SS-20 and LX that sets up a fixed receive pipe on one 8-bit slot and checks it gets the codec's status byte at its offset (SS-10 bit 56, the others 48) and not 8 bits off; `sun4m-onboard-sbus-test` checks the SS-10's FCode at `0xef8000000`. With the published wsh61 binary the SS-10 cases fail (REG2 0, no FCode) and the SS-20/LX cases pass | ours | not in QEMU (tests LEMU-origin code, not proposed) |
+| `0288-hw-audio-sun-dbri-record-from-the-audiodev-s-input` | The DBRI's receive pipes from the CS4215 filled their descriptors with silence on a 10 ms timer. They now read the machine's audiodev input: an input voice in the codec's format (8 or 16 bits, mono or stereo, its rate) opens when the codec is in data mode with a receive pipe, is read on the same timer, and 16-bit samples are encoded to u-law or A-law for those formats; what the input can't supply is silence. The codec's input gain and source are not modelled. Solaris `audiorecord` and SunOS `dd` record a 400 Hz tone on the SS-10 and SS-20 ("Recording through the DBRI") | ours, on LEMU's DBRI (0256) | not in QEMU (changes LEMU-origin code, not proposed) |
+| `0289-tests-qtest-test-the-dbri-s-recording` | `sun4m-dbri-test` case `record` on the SS-10 and SS-20: with `-audiodev none` (zeros) a u-law receive pipe from the codec's data slots fills one 400-byte descriptor with `0xff` at the codec's rate (part of it after 30 ms of virtual time, all of it by 100 ms), completes it with its size and queues the pipe's BRDY interrupt. The old model wrote the same bytes, so it checks the receive path, not the samples; the lab's record cases check those | ours | not in QEMU (tests LEMU-origin code, not proposed) |
 
 The ESCC, cg3, SunOS idle, `%fsr` (0026) and CS4231 sound (0028-0029) patches are by Antoni Sawicki, from [LEMU](https://github.com/tenox7/lemu), a QEMU
 fork for vintage machines (GPLv2, like QEMU). LEMU states that its code won't be sent to QEMU, so we
@@ -1733,9 +1735,11 @@ existing `server=` option points at a PulseAudio server, as on x86); `none` is s
 
 SS-10, SS-20 and LX have a DBRI with a CS4215 instead. QEMU had no model of it; since pve-qemu
 `wsh/0256` (tenox7/lemu#30, 2026-12-17) it plays through `-machine audiodev=` on the SS-20 and LX,
-and since `wsh/0285`-`0286` on the SS-10, under Sun's boot PROMs only (below). qemu-server still
-refuses `audio0` there (not offered yet). sun4u: no sound device was tested, and `audio0` is
-refused.
+and since `wsh/0285`-`0286` on the SS-10, under Sun's boot PROMs only (below); since `wsh/0288` it
+also records from the audiodev's input ("Recording through the DBRI"). qemu-server offers it as
+`audio0: device=dbri` on the SS-20 with `ss20_v2.25_rom` and on the LX; it refuses `audio0` on the
+SS-10 (its PROM isn't offered) and on the SS-20 under OpenBIOS (no node). sun4u: no sound device
+was tested, and `audio0` is refused.
 
 ### The DBRI under Sun's boot PROMs (pve-qemu `wsh/0285`-`0287`, 2026-12-18)
 
@@ -1842,13 +1846,98 @@ no codec status, and the FCode PROM at `0xef8000000` reads 0 instead of `0xf1`.
 
 - OpenBIOS has no DBRI node, so the default firmware still has no sound on the SS-10, SS-20 and
   LX.
-- qemu-server still refuses `audio0` on these machines.
-- Capture was not tried.
+- qemu-server still refuses `audio0` on these machines. (Since then offered on the SS-20 with its
+  PROM and the LX: "Recording through the DBRI".)
+- Capture was not tried. (Since then done: "Recording through the DBRI".)
 - The SS-20's own SpeakerBox connector is not modelled.
 - Every emulated SS-10 has a SpeakerBox. A real one without it has no codec.
 - Linux on the DBRI was not run.
 - NetBSD was not run on the SS-10 or the LX.
 - The sound under PVE was not tried: no host backend was used, only `wav`.
+
+### Recording through the DBRI (pve-qemu `wsh/0288`-`0289`, 2026-12-18)
+
+Before 0288 the DBRI's receive side worked but carried nothing. A receive pipe from the CS4215's
+data slots got its descriptors filled with silence on a 10 ms timer, so `audiorecord` returned the
+right number of bytes, all `0xff`.
+
+**The model (0288).**
+
+- When the codec is in data mode with a receive pipe set up, the chip opens an input voice on the
+  machine's audiodev (`-machine audiodev=`) in the codec's format: its rate, mono or stereo, and 8
+  or 16 bits.
+- The same 10 ms timer reads it. For u-law and A-law the model reads 16-bit samples and encodes
+  them (G.711); linear formats are read as they are.
+- What the input can't supply in a tick is silence. With a backend that has no input (`wav`) the
+  voice can't be opened: the chip tries once and records silence. Playing alone sets up no receive
+  pipe and opens no input (no input message in the `wav` playback runs below).
+- Not modelled: the codec's input gain and its line/microphone choice. The samples go in as the
+  backend gives them.
+- Nothing new is migrated. The input voice opens again when the state is loaded.
+
+**The source in the lab.** QEMU's `wav` audiodev has no input, and `none` gives zeros. The D-Bus
+audio backend takes its input from the client of the D-Bus display. The lab uses it peer to peer,
+with no bus:
+
+- QEMU runs with `-audiodev dbus,id=snd0 -machine audiodev=snd0 -display dbus,p2p=yes,audiodev=snd0`
+  (`AUDIO=dbus` in `_sparc32.py`).
+  - Without `audiodev=` on the display, QEMU sets the display up before the audiodev, and the
+    connection has no `/org/qemu/Display1/Audio`.
+- The lab passes one end of a socket pair to QEMU (QMP `getfd`, then `add_client` with protocol
+  `@dbus-display`; `Machine.dbus_display_client()` in `lab.py`).
+- On that connection `dbus_audio.ToneSource` calls `RegisterInListener` and answers QEMU's `Read`
+  calls with a 400 Hz square wave at a quarter of full scale.
+  - QEMU asks for 44.1 kHz 16-bit stereo and resamples to the codec's 8 kHz.
+
+**The check in the guest** (`_sound.py`, `RECORD=1`):
+
+- The guest records 3 s of 8 kHz u-law, the device's default format:
+  - Solaris: `audiorecord -t 3`. The `.au` header (32 bytes) is cut off in the guest.
+  - SunOS 4.1.x: `dd if=/dev/audio bs=32 count=750`. A read returns at most what one record buffer
+    holds, and `dd` counts a short read as a record: `bs=8000 count=3` gave 3,072 bytes on
+    Solaris 2.6.
+- `od -b | nawk` measures the file in the guest: the first and last sample louder than silence,
+  and the sign changes between them. The lab turns that into the tone's length and frequency.
+- The run fails unless the file has 24,000 bytes, the tone fills at least 2.5 s of it and its
+  frequency is within 2% of 400 Hz.
+
+**Results** (lab, 2026-12-18, the series through 0289, `qemu-system-sparc` built with
+`--enable-werror`). In every run the recording was 24,000 bytes and the tone filled all of it
+(3.000 s, from the first byte), at 399.83 Hz. 98.8% of its samples are louder than silence: the
+rest are the resampled edges of the square wave. `audiorecord` and `dd` took 3.4-3.5 s in the guest.
+
+| Machine, firmware | Guest | Recorded with | Result |
+| --- | --- | --- | --- |
+| SS-20, `ss20_v2.25_rom`, `-50`, 256 MB | Solaris 2.6 (End User disk) | `audiorecord` | 24,000 bytes, 3.000 s, 399.83 Hz |
+| SS-20, the same, 512 MB | Solaris 8 (installed under OpenBIOS, `-r`) | `audiorecord` | 24,000 bytes, 3.000 s, 399.83 Hz |
+| SS-20, the same | SunOS 4.1.3_U1B | `dd` | 24,000 bytes, 3.000 s, 399.83 Hz |
+| SS-10, `ss10_v2.25_rom`, 448 MB | Solaris 2.6 (End User disk, `-r`) | `audiorecord` | 24,000 bytes, 3.000 s, 399.83 Hz |
+| SS-10, the same | SunOS 4.1.3 | `dd` | 24,000 bytes, 3.000 s, 399.83 Hz |
+
+With the published wsh61 binary the SunOS 4.1.3_U1B case records 24,000 bytes of silence and
+fails. The SS-10 cases record through the SpeakerBox's offset (0285), so they check that too.
+
+Playback still passes on the same binary (the five `sound-*` cases of `sound-dbri`, `wav`
+backend): Solaris 2.6 on the SS-20 2.987 s and on the SS-10 2.995 s, Solaris 8 on the SS-20 2.995 s
+(all -12.3 dBFS), SunOS 4.1.3_U1B on the SS-20 2.996 s and 4.1.3 on the SS-10 2.994 s (-17.0 dBFS),
+all at 400.0 Hz.
+
+`sun4m-dbri-test` passes 11/11 with its two `record` cases. `sun4m-onboard-sbus-test` passes 5/5 and
+`sun4m-cs4231-test` 14/14. The binary also lists `dbus` among `-audiodev` and `-display` backends.
+
+**qemu-server.** `audio0: device=dbri` is offered on the SS-20 with `ss20_v2.25_rom` and on the LX
+(the "Sound" bullet under "qemu-server"). It is refused on the SS-10, whose PROM isn't
+offered, and on the SS-20 under OpenBIOS. The cfg2cmd tests pass in the pve-build image, apart
+from `floppy.conf` and `q35-floppy.conf`, which fail without the change too. The e2e
+`sparc-profiles.spec.ts` cases and the pve-manager Audio dialog were not run.
+
+**Not done.**
+
+- No LX case: no installed LX disk is stored.
+- NetBSD and Linux were not run on recording.
+- Recording through a host backend (`alsa`, `pa`, `pipewire`) under PVE was not tried.
+- The codec's input gain and source selection are not modelled.
+- A-law and linear recording were not tested: the guests record u-law by default.
 
 ### SS-10 and SS-20
 
@@ -8084,9 +8173,16 @@ and builds the command from it; pve-manager mirrors it in `PVE.qemu.Architecture
   `-audiodev <driver>,id=<driver>-backend0` and `-machine audiodev=<driver>-backend0` (the CS4231 is
   built in: no `-device`). `cs4231` is a new value of `audio0`'s `device`; no driver was added.
   Refused: `driver=spice`, the default (no SPICE display on sparc32), another device on SS-5,
-  `audio0` on SS-10/SS-20 (DBRI, emulated since `wsh/0256` but not offered yet) and on sparc64 (`assert_sparc32_profile`,
-  `assert_sparc64_profile`), and `cs4231` on any other architecture (`assert_audio_device`); all at
-  create, update and start. Needs a pve-qemu-kvm with 0028-0033: older ones have no `audiodev` on
+  `audio0` on the SS-10 (its DBRI needs the SS-10 PROM, not offered), the SS-20 under OpenBIOS (no
+  node for the DBRI) and the SS-600MP (no sound chip), and on sparc64 (`assert_sparc32_profile`,
+  `assert_sparc64_profile`), and `cs4231` or `dbri` on any other architecture
+  (`assert_audio_device`); all at create, update and start. `audio0: device=dbri` (2026-12-18) on
+  the SS-20 with `ss20_v2.25_rom` and on the LX emits the same `-audiodev` and `-machine audiodev=`
+  for the DBRI (a firmware's own `audio` in `$SPARC32_PROFILES`; pve-manager mirrors it as
+  `audio`/`firmwareAudio` and offers only that chip in the Audio dialog); the refusal names the
+  machines with sound. Tests: `cfg2cmd/sparc32-lx-audio.conf`, `sparc32-ss20-sun-prom-audio.conf`,
+  `sparc32-lx-audio-device-error.conf`, `sparc32-ss10-audio-error.conf`, `audio-dbri-x86-error.conf`;
+  e2e "sound on the DBRI". Needs a pve-qemu-kvm with 0028-0033: older ones have no `audiodev` on
   sun4m and don't start the VM. Tests: `cfg2cmd/sparc32-ss5-audio*.conf`,
   `sparc32-ss20-audio-error.conf`, `sparc64-audio-error.conf`, `audio-cs4231-x86-error.conf`; e2e
   `sparc-profiles.spec.ts` ("sound on the SS-5"). Details under "Audio".

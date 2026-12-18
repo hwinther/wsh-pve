@@ -75,10 +75,15 @@ class Qmp:
             if "event" not in msg:
                 return msg
 
-    def cmd(self, name, /, **args):  # positional-only: set_link takes a "name" argument
+    def cmd(self, name, /, fd=None, **args):  # positional-only: set_link takes a "name" argument
+        """Run a command; `fd`: a file descriptor passed with it (getfd)."""
         with self.lock:
-            self.file.write(json.dumps({"execute": name, "arguments": args}).encode() + b"\n")
-            self.file.flush()
+            data = json.dumps({"execute": name, "arguments": args}).encode() + b"\n"
+            if fd is None:
+                self.file.write(data)
+                self.file.flush()
+            else:
+                socket.send_fds(self.sock, [data], [fd])
             reply = self._read()
         if "error" in reply:
             raise RuntimeError(f"QMP {name}: {reply['error'].get('desc')}")
@@ -151,8 +156,9 @@ class Machine:
             "-chardev", f"socket,id=ttya,path={self.serial_path},server=on,wait=on",
             "-serial", "chardev:ttya",
             "-qmp", f"unix:{self.qmp_path},server=on,wait=off",
-            "-display", "none",
         ]
+        if "-display" not in qemu_args:  # a scenario's own display: dbus for a recording's source
+            self.args += ["-display", "none"]
         self.screen, self.stream = new_terminal(cols, rows)
         self.text = ""  # serial output, escape sequences removed, from which expect() consumes
         self.pos = 0
@@ -485,6 +491,20 @@ class Machine:
             else:
                 raise ValueError(f"not a pointer event: {[kind, what, value]!r}")
         self.qmp.cmd("input-send-event", events=out)
+
+    def dbus_display_client(self):
+        """A peer-to-peer connection to QEMU's D-Bus display (`-display dbus,p2p=yes`): one end of a
+        socket pair goes to QEMU (QMP getfd, add_client), the other is returned (dbus_audio.py)."""
+        ours, theirs = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            self.qmp.cmd("getfd", fd=theirs.fileno(), fdname="dbus-client")
+            self.qmp.cmd("add_client", protocol="@dbus-display", fdname="dbus-client")
+        except Exception:
+            ours.close()
+            raise
+        finally:
+            theirs.close()
+        return ours
 
     # --- the VGA text screen (x86 guests; vgatext.py) ------------------------------------------------
 

@@ -295,7 +295,11 @@ MATRICES["sound"] = [
 # PROM is a reconfiguration boot (BOOT_ARGS=-r). SunOS 4.1.3 plays with `cat` as on the SS-5. The
 # SS-20 PROM wants a SuperSPARC-40/50/60, the SS-10 PROM 448 MB (SPARC.md, "SS-10 and SS-20"). No LX
 # case: no installed LX disk is stored (an LX install played the tone by hand, PROM_BLIND=1).
+# The record-* cases record instead (pve-qemu wsh/0288, SPARC.md "Recording through the DBRI"): the
+# lab feeds a 400 Hz square wave into QEMU's audio input through the D-Bus display (AUDIO=dbus) and
+# the guest records 3 s of 8 kHz u-law (audiorecord on Solaris, dd on SunOS) and measures it itself.
 SS10PROM = {"MACHINE": "SS-10", "BIOS": "ss10_v2.25_rom", "MEM": "448"}
+RECORD = {"RECORD": "1", "ROOT_PASSWORD": "wshlab"}
 MATRICES["sound-dbri"] = [
     ("sound-sol26-ss20prom-ss20", "solaris-boot-disk.py", SOL26SS20PROM, None, {"SOUND": "1", **SS20PROM}),
     ("sound-sol8-ss20prom-ss20", "solaris-boot-disk.py", "install-sol8-ss20.raw", None,
@@ -306,6 +310,15 @@ MATRICES["sound-dbri"] = [
      {**SOUND, **SS20PROM}),
     ("sound-sunos413-ss10prom-ss10", "sunos-boot-disk.py", "install-sunos413-ss10.raw", None,
      {**SOUND, **SS10PROM}),
+    ("record-sol26-ss20prom-ss20", "solaris-boot-disk.py", SOL26SS20PROM, None, {"RECORD": "1", **SS20PROM}),
+    ("record-sol8-ss20prom-ss20", "solaris-boot-disk.py", "install-sol8-ss20.raw", None,
+     {**RECORD, **SS20PROM, "MEM": "512", "BOOT_ARGS": "-r"}),
+    ("record-sol26-ss10prom-ss10", "solaris-boot-disk.py", SOL26SS10, None,
+     {"RECORD": "1", **SS10PROM, "BOOT_ARGS": "-r"}),
+    ("record-sunos413u1b-ss20prom-ss20", "sunos-boot-disk.py", "install-sunos413u1b-ss20.raw", None,
+     {**RECORD, **SS20PROM}),
+    ("record-sunos413-ss10prom-ss10", "sunos-boot-disk.py", "install-sunos413-ss10.raw", None,
+     {**RECORD, **SS10PROM}),
 ]
 
 # sparc64 (sun4u, OpenBIOS, scenarios/_sparc64.py): disk and CD-ROM on the built-in IDE, sunhme, serial

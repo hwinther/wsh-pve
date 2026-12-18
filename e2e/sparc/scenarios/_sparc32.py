@@ -42,7 +42,9 @@ Variables (lab.py run ... --var KEY=VALUE):
             before `boot` (Solaris 2.1/2.2 panic on it; name_unnamed_sbus_nodes)  (none)
   AUDIO     wav: the SS-5's CS4231 (SS-10, SS-20, LX: the DBRI) plays into <out>/audio.wav
             (-audiodev wav, -machine audiodev), 44.1 kHz stereo. The header's sizes stay 0 when the guest powers off: the
-            samples are what follows its 44 bytes (SPARC.md, "Audio")  (none: no sound)
+            samples are what follows its 44 bytes (SPARC.md, "Audio").
+            dbus: the audio goes through a peer-to-peer D-Bus display (-display dbus,p2p=yes), whose
+            client the scenario connects (a recording's tone source, _sound.py RECORD)  (none: no sound)
   NET       user: QEMU user networking (slirp; the guest is 10.0.2.15, the host side 10.0.2.2)
             tap: a tap interface in the lab container (labtap0, 10.0.2.2/24, the same addresses),
             which needs `docker run --cap-add NET_ADMIN --device /dev/net/tun`
@@ -138,6 +140,10 @@ def qemu_args(v, out):
         args += ["-D", os.path.join(out, "trace.log")]
     if v.get("AUDIO") == "wav":
         args += ["-audiodev", f"wav,id=snd0,path={os.path.join(out, 'audio.wav')}", "-machine", "audiodev=snd0"]
+    elif v.get("AUDIO") == "dbus":
+        # the D-Bus display (peer to peer, no bus) carries the audio: Machine.dbus_display_client()
+        # (the display takes the audiodev by name: without it, it is set up before -audiodev)
+        args += ["-audiodev", "dbus,id=snd0", "-machine", "audiodev=snd0", "-display", "dbus,p2p=yes,audiodev=snd0"]
     if v.get("IOMMU_BYPASS") == "1":
         args += ["-global", "sun4m-iommu.enable-bit=on"]
     if v.get("NET") == "user" and not v.get("NETBOOT"):
