@@ -1,8 +1,14 @@
 diff --git a/debian/changelog b/debian/changelog
-index 9da9d72..416ad57 100644
+index 9da9d72..ef868ed 100644
 --- a/debian/changelog
 +++ b/debian/changelog
-@@ -1,10 +1,459 @@
+@@ -1,10 +1,465 @@
++pve-qemu-kvm (11.1.3-4+wsh67) trixie; urgency=medium
++
++  * fix(pve-qemu): idle Red Hat 6.0's Linux 2.2.5 on sun4m (#742)
++
++ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Fri, 18 Dec 2026 21:19:27 +0000
++
 +pve-qemu-kvm (11.1.3-4+wsh66) trixie; urgency=medium
 +
 +  * feat(pve-qemu): DBRI sound and recording on the SS-10, SS-20 and LX
