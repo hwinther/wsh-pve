@@ -57,6 +57,18 @@ def qemu_server_profiles():
     return s32, vga32, s64
 
 
+def qemu_server_display_where():
+    """$sparc32_display_where from the qemu-server patch: {display: {machine: [firmware]}}."""
+    with open(PATCH, encoding="utf-8") as f:
+        text = f.read()
+    block = perl_block(text, "+my $sparc32_display_where = {")
+    out = {}
+    for m in re.finditer(r"\n\+    (\w+) => \{\n\+\s+where => \{(.*?)\}", block, re.S):
+        out[m[1]] = {mach: re.findall(r"'([\w.-]+)'", fws)
+                     for mach, fws in re.findall(r"'([\w-]+)' => \[([^\]]*)\]", m[2])}
+    return out
+
+
 class Catalogue(unittest.TestCase):
     def test_structure(self):
         self.assertEqual(targets.problems(), [])
@@ -2379,9 +2391,12 @@ class MediaPackagesAndVga(unittest.TestCase):
     def test_catalogue(self):
         self.assertEqual(targets.problems(), [])
         self.assertEqual([n for n, t in targets.TARGETS.items() if t.get("vga_after")],
-                         ["sol26-ss5", "sol26-ss20", "sol26-ss10", "sol7-ss5", "sol7-ss20", "sol7-ss10", "sol8-sun4u"])
+                         ["sol26-ss5", "sol26-ss20", "sol26-ss10", "sol7-ss5", "sol7-ss20", "sol7-ss10", "sol8-ss5-prom",
+                          "sol8-sun4u"])
+        # the cg6 needs no packages (cgsix is in every install)
+        self.assertEqual(targets.TARGETS["sol8-ss5-prom"]["vga_after"], ["cg6"])
         for name, t in targets.TARGETS.items():
-            if not t.get("vga_after") or name == "sol8-sun4u":
+            if not t.get("vga_after") or name in ("sol8-sun4u", "sol8-ss5-prom"):
                 continue
             product = "Solaris_2.6/Product" if name.startswith("sol26-") else "Solaris_2.7/Product"
             self.assertEqual(t["os_packages"]["product"], product)
@@ -2406,10 +2421,18 @@ class MediaPackagesAndVga(unittest.TestCase):
         self.assertTrue(set(install.VGA_CHOICES) <= set(vga32) | set(s64["vga"]), (vga32, s64["vga"]))
         self.assertIn("ati", s64["vga"])
         self.assertNotIn("ati", vga32)
+        where = qemu_server_display_where()
+        self.assertEqual(set(where), {"cg6", "cg14"})
+        self.assertTrue({"cg6", "cg14"} <= set(vga32))
         for name, t in targets.TARGETS.items():
             allowed = s64["vga"] if t["profile"].get("arch") == "sparc64" else vga32
             for fb in t.get("vga_after", []):
                 self.assertIn(fb, allowed, name)
+                # cg6 and cg14 only on the machines and firmware qemu-server takes them with
+                if fb in where:
+                    p = t["profile"]
+                    machine = p.get("machine", "SS-5").split(",")[0]
+                    self.assertIn(p.get("bios", "openbios-sparc32"), where[fb].get(machine, []), (name, fb))
 
     def test_problems(self):
         t = targets.TARGETS["sol26-ss5"]
@@ -2425,7 +2448,7 @@ class MediaPackagesAndVga(unittest.TestCase):
             # ati is sun4u's: not on a sparc32 target
             t["os_packages"] = dict(saved["os_packages"])
             t["vga_after"] = ["cg3", "ati"]
-            self.assertIn("sol26-ss5: vga_after 'ati': cg3 or tcx on a sparc32 Solaris target, ati on a sparc64 one",
+            self.assertIn("sol26-ss5: vga_after 'ati': cg3, tcx, cg6 or cg14 on a sparc32 Solaris target, ati on a sparc64 one",
                           targets.problems())
         finally:
             t.clear()
@@ -2435,7 +2458,7 @@ class MediaPackagesAndVga(unittest.TestCase):
         try:
             # the sparc32 framebuffers aren't sun4u's
             t["vga_after"] = ["ati", "cg3"]
-            self.assertIn("sol8-sun4u: vga_after 'cg3': cg3 or tcx on a sparc32 Solaris target, ati on a sparc64 one",
+            self.assertIn("sol8-sun4u: vga_after 'cg3': cg3, tcx, cg6 or cg14 on a sparc32 Solaris target, ati on a sparc64 one",
                           targets.problems())
             # packages for a display the target wasn't tested with
             t["vga_after"] = []
@@ -2506,6 +2529,8 @@ class MediaPackagesAndVga(unittest.TestCase):
                                 ("sol9-ss5", dict(vga="tcx"), "its serial console only"),
                                 ("sol26-ss5", dict(dbus_display=True), "--dbus-display: only with --vga"),
                                 ("sol26-ss5", dict(vga="ati"), "(targets tested with ati: sol8-sun4u)"),
+                                ("sol26-ss5", dict(vga="cg6"), "(targets tested with cg6: sol8-ss5-prom)"),
+                                ("sol26-ss20", dict(vga="cg14"), "(targets tested with cg14: )"),
                                 ("sol8-sun4u", dict(vga="cg3"), "sol8-sun4u was tested with ati after the install"),
                                 ("sol9-sun4u", dict(vga="ati"), "its serial console only"),
                                 ("sol8-sun4u", dict(vga="ati", dbus_display=True), "not with --vga ati")):
@@ -2514,6 +2539,11 @@ class MediaPackagesAndVga(unittest.TestCase):
             self.assertIn(msg, str(e.exception))
         self.assertEqual(install.vga_options(t, pkg_args()), {})
         self.assertEqual(install.vga_options(t, pkg_args(vga="cg3")), {"vga": "cg3"})
+        # the cg6 under the SS-5 PROM: no packages, only the display
+        s8 = targets.TARGETS["sol8-ss5-prom"]
+        install.check_vga(s8, pkg_args(target="sol8-ss5-prom", vga="cg6"))
+        self.assertEqual(install.package_choice(s8, pkg_args(target="sol8-ss5-prom", packages=None, vga="cg6")), [])
+        self.assertEqual(install.vga_options(s8, pkg_args(target="sol8-ss5-prom", vga="cg6")), {"vga": "cg6"})
         self.assertEqual(install.vga_options(t, pkg_args(vga="tcx", dbus_display=True)),
                          {"vga": "tcx,display=dbus", "audio0": "device=cs4231,driver=dbus"})
         # ati: only the display (qemu-server adds the Sun keyboard and mouse itself)
@@ -2711,9 +2741,14 @@ class MediaPackagesAndVga(unittest.TestCase):
         post = lab.load_scenario(os.path.join(HERE, "scenarios", "solaris-post-install.py"))
         self.assertEqual(post.ADMIN_LINES, sc.PKGADD_ADMIN)
         fb = lab.load_scenario(os.path.join(HERE, "scenarios", "solaris-framebuffer.py"))
-        self.assertEqual(fb.DRIVER, {"cg3": "cgthree", "tcx": "tcx", "ati": "m64"})
+        self.assertEqual(fb.DRIVER, {"cg3": "cgthree", "tcx": "tcx", "cg6": "cgsix", "cg14": "cgfourteen", "ati": "m64"})
         self.assertEqual(set(fb.DRIVER), set(install.VGA_CHOICES))
-        self.assertEqual(fb.SIZE, {"cg3": "1024x768", "tcx": "1024x768", "ati": "1152x900"})
+        self.assertEqual(fb.SIZE, {"cg3": "1024x768", "tcx": "1024x768", "cg6": "1152x900", "cg14": "1280x1024",
+                                   "ati": "1152x900"})
+        # fb-display.py knows the same sparc32 framebuffers, at the same sizes
+        disp = lab.load_scenario(os.path.join(HERE, "scenarios", "fb-display.py"))
+        self.assertEqual(disp.DRIVER, {k: d for k, d in fb.DRIVER.items() if k != "ati"})
+        self.assertEqual(disp.SIZE, {k: s for k, s in fb.SIZE.items() if k != "ati"})
         self.assertEqual(fb.DEFAULTS["RES"], "")
         # /dev/fb as the reconfigure boot made it on Solaris 8-10 with the Rage Pro (lab, 2026-12-12)
         link = "lrwxrwxrwx 1 root root 42 Dec 12 14:34 /dev/fb -> /devices/pci@1f,0/pci@1,1/SUNW,m64B@2:m640"
