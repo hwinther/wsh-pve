@@ -2847,6 +2847,58 @@ const scenarios: LivingMuseumScenario[] = [
         "resumes it (guides/sparc.mdx)",
     },
   },
+  // Plan 9 2nd Edition (sparc-recordings.mdx, "Plan 9 2nd Edition on the SS-10 and SS-20"), from
+  // matrix.py plan9: QEMU in the lab container, not an install target (no RARP/TFTP server for a VM
+  // under PVE), so tryIt is the lab's own matrix command from e2e/sparc/README.md.
+  {
+    id: "plan9-2e-ss10-prom",
+    machine: "ss10-prom",
+    machineLabel: "SPARCstation 10 (SS-10), Sun PROM",
+    os: "plan9-2e",
+    osLabel: "Plan 9 2nd Edition",
+    osFamily: "Plan 9",
+    blurb:
+      "Plan 9 from Bell Labs, 2nd Edition (1995) under Sun's SS-10 PROM: the kernel by the PROM's boot net " +
+      "from the lab's RARP and TFTP server, root from the CD, then from the kfs disk installed by hand from " +
+      "it, to term% on ttya (the kernel finds no framebuffer in QEMU's cg3, so no 8 1/2), and awk with " +
+      "floating point (pve-qemu wsh/0283). 448 MB, the IOMMU bypassed (wsh/0181).",
+    stages: [
+      {
+        label: "Boot from the CD",
+        media: {
+          kind: "cast",
+          src: "/recordings/plan9-2e-cd-ss10-prom.cast",
+          caption: "Plan 9 2nd Edition, kernel by boot net, the CD as root, SS-10 with the Sun PROM, serial console",
+          poster: "npt:0:17",
+        },
+      },
+      {
+        label: "Boot of the installed kfs disk",
+        media: {
+          kind: "cast",
+          src: "/recordings/plan9-2e-disk-ss10-prom.cast",
+          caption: "Plan 9 2nd Edition booting the installed kfs disk, SS-10 with the Sun PROM, serial console",
+          poster: "npt:0:18",
+        },
+      },
+      {
+        label: "awk with floating point",
+        media: {
+          kind: "cast",
+          src: "/recordings/plan9-2e-awk-ss10-prom.cast",
+          caption: "Plan 9 2nd Edition: awk with floating point (pve-qemu wsh/0283), SS-10 with the Sun PROM, serial console",
+          poster: "npt:0:16",
+        },
+      },
+    ],
+    tryIt: {
+      command: "python3 matrix.py plan9 --runs <runs> --iso <iso dir> --disks <disks dir>",
+      note:
+        "in the lab container (e2e/sparc/Dockerfile) started with --cap-add NET_ADMIN --device /dev/net/tun, " +
+        "the CD at <iso dir>/other-os/plan9-2e.iso and the kfs disk plan9-2e-ss10.raw in <disks dir>; four " +
+        "cases of under a minute each (e2e/sparc/README.md, \"Plan 9\")",
+    },
+  },
 ];
 
 export default scenarios;

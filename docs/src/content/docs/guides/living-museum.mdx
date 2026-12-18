@@ -39,6 +39,11 @@ to their first prompt, and the `ok` prompt itself with a BREAK on ttya and Stop-
 Nothing was installed under OpenBoot, so these have no install stage; their "Try it yourself" line
 is the firmware switch on the VM the install target makes.
 
+The machine "SPARCstation 10 (SS-10), Sun PROM" has Plan 9 from Bell Labs' 2nd Edition ([Plan 9 2nd
+Edition](/guides/sparc-recordings/#plan-9-2nd-edition-on-the-ss-10-and-ss-20)): its kernel by the
+PROM's `boot net`, root from the CD and from a kfs disk installed by hand, on ttya. It runs in the
+lab's container, not through Proxmox VE, so its "Try it yourself" line is the lab's `plan9` matrix.
+
 [wisp](/guides/wisp/), the lab's tiny nolibc test kernel, has no OS or installer at all: it boots
 straight from `-kernel` on three machines (SS-5, sun4u and the PC) to an ASCII Mandelbrot set and a
 power-off, timed in real time. Its NetBSD sibling, wisp-netbsd, fills in the five sun4m machines

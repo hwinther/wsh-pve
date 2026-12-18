@@ -35,6 +35,7 @@ on:
           - solaris10-install
           - sound
           - openboot
+          - plan9
         default: smoke
       iso_dir:
         description: "Install CDs on the runner host (mounted read only)"
@@ -146,10 +147,16 @@ jobs:
           if [ "$MATRIX" = solaris10-install ]; then
             timeout=(--timeout 9000)
           fi
+          # plan9: the PROM's `boot net` gets its kernel from the lab's RARP and TFTP server on a tap in
+          # the container (scenarios/_sparc32.py NETBOOT)
+          net=()
+          if [ "$MATRIX" = plan9 ]; then
+            net=(--cap-add NET_ADMIN --device /dev/net/tun)
+          fi
           # Media that are symlinks into another mount on the host: that mount too, read only, at the
           # same path (e2e/sparc/media_mounts.py; nothing when there are no such links)
           mapfile -t links < <(python3 e2e/sparc/media_mounts.py "$ISO_DIR" "$DISKS_DIR" "$(dirname "$BENCH_DISK")")
-          docker run --rm --name "sparc-lab-${GITHUB_RUN_ID}" \
+          docker run --rm --name "sparc-lab-${GITHUB_RUN_ID}" "${net[@]}" \
             -v "$ISO_DIR:$ISO_DIR:ro" -v "$DISKS_DIR:$DISKS_DIR:ro" -v "$RUN_DIR:$RUN_DIR" "${bench[@]}" "${links[@]}" \
             --entrypoint python3 "$IMAGE" matrix.py "$MATRIX" --runs "$RUN_DIR" --iso "$ISO_DIR" --disks "$DISKS_DIR" \
             --bench "$BENCH_DISK" "${timeout[@]}"

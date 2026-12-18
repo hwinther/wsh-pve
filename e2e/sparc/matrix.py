@@ -28,7 +28,7 @@ SOL26PMC = "sol26-enduser-pmc-installed.raw"  # SOL26 + the pmc driver (README: 
 SUNOS414 = "sunos414-installed.raw"  # Quick Install, Programmer set (README: "SunOS 4.1.4")
 SUNOS = {"PROMPT": "login:", "BUSY": "dd if=/dev/zero of=/dev/null count=20000"}
 NETBSD111 = "netbsd111-installed.raw"  # sysinst Minimal installation (README: "Idle")
-PLAN9CD = "plan9-2e.iso"  # Plan 9 2nd Edition CD, from the Plan 9 Foundation's history archive
+PLAN9CD = "other-os/plan9-2e.iso"  # Plan 9 2nd Edition CD, from the Plan 9 Foundation's history archive
 PLAN9DISK = "plan9-2e-ss10.raw"  # 1 GB, prep -a + kfs, the CD's tree and a kfs kernel (README: "Plan 9")
 # The same End User install on SS-10 and SS-20 (each machine needs its own install), the last one with
 # the Sun SS-20 PROM. That PROM only runs with -cpu TI-SuperSparc-40/50/60 (submodules/SPARC.md).

@@ -1271,6 +1271,61 @@ and `go` resumes it. The video is the same on the Rage Pro with the Sun keyboard
   caption="OpenBoot 3.31 on the Rage Pro with the Sun keyboard: banner, probe-ide, boot disk, Stop-A and go (time-lapse, 10x)"
 />
 
+## Plan 9 2nd Edition on the SS-10 and SS-20
+
+Plan 9 from Bell Labs, 2nd Edition (1995, the Plan 9 Foundation's history archive, MIT licence), the
+only edition with a sun4m kernel: the `sparc lab` workflow's `plan9` matrix (`e2e/sparc/matrix.py`,
+`scenarios/plan9-boot.py`), QEMU in the lab container rather than through Proxmox VE. The machine
+runs Sun's own PROM (`ss10_v2.25_rom`; on the SS-20 `ss20_v2.25_rom` with `CPU=TI-SuperSparc-50`),
+not OpenBIOS, because the kernel reads the ID PROM through the PROM's own mapping of the NVRAM. The
+kernel comes the way the 2nd Edition's terminals got it, by the PROM's `boot net`: the lab answers
+the RARP and the TFTP read on its tap. 448 MB (the kernel sizes memory by writing to all eight SIMM
+slots, so the CD's kernel is patched to seven banks), and the IOMMU bypassed (pve-qemu `wsh/0181`).
+Everything is on ttya: the kernel finds no framebuffer in QEMU's cg3 (it looks for `cgthree` in the
+card's first bytes), so 8½ doesn't start and rc runs on the serial console. The lab's
+[README](https://github.com/hwinther/wsh-pve/tree/main/e2e/sparc#plan-9-lab-only) has the details. It
+isn't an install target: Proxmox VE has no RARP and TFTP server for a VM, and qemu-server no option
+for the IOMMU bypass.
+
+### Booting from the CD and from the kfs disk
+
+`boot net`, then the kernel's `root is from` question answered `local`, the user `tor` with any
+password (there is no authentication server), `term%`, and `cat /dev/user` and `ls`. The CD as the
+root on the SS-10 and on the SS-20, and the 1 GB kfs disk installed by hand from the CD
+(`disk/prep`, `disk/kfs`, the CD's tree with `mkfs | mkext` and a kernel built with `kfs.root`),
+which syncs kfs before the power-off.
+
+<LabCast
+  src="/recordings/plan9-2e-cd-ss10-prom.cast"
+  caption="Plan 9 2nd Edition, kernel by boot net, the CD as root, SS-10 with the Sun PROM, serial console"
+  poster="npt:0:17"
+/>
+
+<LabCast
+  src="/recordings/plan9-2e-disk-ss10-prom.cast"
+  caption="Plan 9 2nd Edition booting the installed kfs disk, SS-10 with the Sun PROM, serial console"
+  poster="npt:0:18"
+/>
+
+<LabCast
+  src="/recordings/plan9-2e-cd-ss20-prom.cast"
+  caption="Plan 9 2nd Edition, kernel by boot net, the CD as root, SS-20 with the Sun PROM, serial console"
+  poster="npt:0:14"
+/>
+
+### awk with floating point
+
+The 2nd Edition's assembler leaves the rs1 field set in one-operand floating-point instructions
+(`fitod %f2,%f2`), which QEMU 11.1.3 rejects as an illegal instruction, so every binary that converts
+an integer to floating point died, `awk` among them. pve-qemu `wsh/0283` makes QEMU ignore the field
+as the SS-10 does: `awk 'BEGIN { print 1+1.5 }'` prints `2.5`.
+
+<LabCast
+  src="/recordings/plan9-2e-awk-ss10-prom.cast"
+  caption="Plan 9 2nd Edition: awk with floating point (pve-qemu wsh/0283), SS-10 with the Sun PROM, serial console"
+  poster="npt:0:16"
+/>
+
 ## wisp-netbsd on the other sun4m machines
 
 QEMU has eight sun4m machines; five of them never ran an install in the lab: the SPARCstation 4,
