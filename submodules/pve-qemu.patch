@@ -52372,10 +52372,10 @@ index 0000000..dac9717
 ++}
 diff --git a/debian/patches/wsh/0279-hw-char-escc-pace-the-tx-interrupt-on-sun4m.patch b/debian/patches/wsh/0279-hw-char-escc-pace-the-tx-interrupt-on-sun4m.patch
 new file mode 100644
-index 0000000..ab38016
+index 0000000..d3d02ee
 --- /dev/null
 +++ b/debian/patches/wsh/0279-hw-char-escc-pace-the-tx-interrupt-on-sun4m.patch
-@@ -0,0 +1,187 @@
+@@ -0,0 +1,176 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] hw/char/escc: pace the tx interrupt on sun4m
 +
@@ -52393,27 +52393,28 @@ index 0000000..ab38016
 +
 +The new property tx-pace-ns keeps a serial channel's Tx buffer full for
 +that long after a write: RR0's Tx Buffer Empty, RR1's All Sent and the
-+Tx interrupt come when a timer fires. A channel or chip reset empties
-+the buffer and drops the interrupt to come. It is 0 (off) by default;
-+sun4m_compat_props set 100000 (100 us, about 100 kbaud whatever rate
-+the guest programs). 10 us was still too short: under TCG 5.2 got
-+through the first screen and died at the next with nested interrupts.
-+The keyboard and mouse channels are not paced.
++Tx interrupt come when a timer fires. The byte itself goes to the
++backend at once, also when the guest writes while the buffer is still
++full. A channel or chip reset empties the buffer and drops the
++interrupt to come. The keyboard and mouse channels are not paced.
 +
-+Polled output (the PROM, OpenBIOS, early printk) is capped at 10000
-+characters a second too.
++It is 0 (off) by default, on sun4m too: it caps interrupt-driven
++output at one character per tx-pace-ns, and a guest that powers off
++right after writing loses what its tty layer still holds (wisp's
++result line on every sparc32 machine with 100 us). Red Hat 5.1 and 5.2
++need -global escc.tx-pace-ns=100000 on a serial console; 10 us was
++still too short under TCG (5.2 died at the second screen).
 +
 +Hand-written for wsh-pve.
 +
 +Forwarded: no
 +---
-+ hw/char/escc.c         | 60 +++++++++++++++++++++++++++++++++++++++---
-+ hw/sparc/sun4m.c       |  6 +++++
-+ include/hw/char/escc.h |  3 +++
-+ 3 files changed, 66 insertions(+), 3 deletions(-)
++ hw/char/escc.c         | 65 ++++++++++++++++++++++++++++++++++++++++--
++ include/hw/char/escc.h |  3 ++
++ 2 files changed, 65 insertions(+), 3 deletions(-)
 +
 +diff --git a/hw/char/escc.c b/hw/char/escc.c
-+index fd2a972..b0189ba 100644
++index fd2a972..99ab52a 100644
 +--- a/hw/char/escc.c
 ++++ b/hw/char/escc.c
 +@@ -463,6 +463,12 @@ static void escc_reset_chn(ESCCChannelState *s)
@@ -52449,7 +52450,7 @@ index 0000000..ab38016
 + static void escc_mem_write(void *opaque, hwaddr addr,
 +                            uint64_t val, unsigned size)
 + {
-+@@ -829,9 +848,22 @@ static void escc_mem_write(void *opaque, hwaddr addr,
++@@ -829,9 +848,27 @@ static void escc_mem_write(void *opaque, hwaddr addr,
 +                 handle_kbd_command(s, val);
 +             }
 +         }
@@ -52464,6 +52465,11 @@ index 0000000..ab38016
 ++             * with traps on before its rett: a Tx interrupt that is back at
 ++             * once nests there for every character, until the kernel stack
 ++             * runs out (Red Hat 5.1 and 5.2 at the installer's first screen).
+++             * The byte itself has gone to the backend above, also when the
+++             * guest writes while the buffer is still full. Off by default:
+++             * it caps interrupt-driven output at one character per
+++             * tx-pace-ns, and a guest that powers off right after writing
+++             * loses what its tty layer still holds.
 ++             */
 ++            s->rregs[R_STATUS] &= ~STATUS_TXEMPTY;
 ++            s->rregs[R_SPEC] &= ~SPEC_ALLSENT;
@@ -52475,7 +52481,7 @@ index 0000000..ab38016
 +         break;
 +     default:
 +         break;
-+@@ -964,6 +996,24 @@ static const VMStateDescription vmstate_escc_chn_break = {
++@@ -964,6 +1001,24 @@ static const VMStateDescription vmstate_escc_chn_break = {
 +     }
 + };
 + 
@@ -52500,7 +52506,7 @@ index 0000000..ab38016
 + static const VMStateDescription vmstate_escc_chn = {
 +     .name = "escc_chn",
 +     .version_id = 2,
-+@@ -983,6 +1033,7 @@ static const VMStateDescription vmstate_escc_chn = {
++@@ -983,6 +1038,7 @@ static const VMStateDescription vmstate_escc_chn = {
 +     },
 +     .subsections = (const VMStateDescription * const []) {
 +         &vmstate_escc_chn_break,
@@ -52508,7 +52514,7 @@ index 0000000..ab38016
 +         NULL
 +     }
 + };
-+@@ -1311,6 +1362,8 @@ static void escc_realize(DeviceState *dev, Error **errp)
++@@ -1311,6 +1367,8 @@ static void escc_realize(DeviceState *dev, Error **errp)
 +     for (i = 0; i < 2; i++) {
 +         s->chn[i].brk_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL,
 +                                            escc_break_timer, &s->chn[i]);
@@ -52517,7 +52523,7 @@ index 0000000..ab38016
 +         if (qemu_chr_fe_backend_connected(&s->chn[i].chr)) {
 +             s->chn[i].clock = s->frequency / 2;
 +             qemu_chr_fe_set_handlers(&s->chn[i].chr, serial_can_receive,
-+@@ -1337,6 +1390,7 @@ static const Property escc_properties[] = {
++@@ -1337,6 +1395,7 @@ static const Property escc_properties[] = {
 +     DEFINE_PROP_BOOL("bit_swap",    ESCCState, bit_swap,    false),
 +     DEFINE_PROP_UINT32("disabled",  ESCCState, disabled,    0),
 +     DEFINE_PROP_BOOL("txint-follows-ie", ESCCState, txint_follows_ie, false),
@@ -52525,23 +52531,6 @@ index 0000000..ab38016
 +     DEFINE_PROP_UINT32("chnBtype",  ESCCState, chn[0].type, 0),
 +     DEFINE_PROP_UINT32("chnAtype",  ESCCState, chn[1].type, 0),
 +     DEFINE_PROP_CHR("chrB", ESCCState, chn[0].chr),
-+diff --git a/hw/sparc/sun4m.c b/hw/sparc/sun4m.c
-+index a2bf686..328beae 100644
-+--- a/hw/sparc/sun4m.c
-++++ b/hw/sparc/sun4m.c
-+@@ -2092,6 +2092,12 @@ static GlobalProperty sun4m_compat_props[] = {
-+     { TYPE_ESCC, "chnA-sunkbd-reply-delay-ns", "10000000" },
-+     /* OpenBSD's zs driver drops a Tx interrupt by turning it off in WR1 */
-+     { TYPE_ESCC, "txint-follows-ie", "on" },
-++    /*
-++     * Linux 2.0 sends one character per Tx interrupt and nests when the next
-++     * comes at once. 100 us a character, about 100 kbaud whatever the rate
-++     * the guest programs; 10 us was still too short for Red Hat 5.2 under TCG
-++     */
-++    { TYPE_ESCC, "tx-pace-ns", "100000" },
-+     /* a faulting DVMA read is the bus master's business, not the CPU's */
-+     { TYPE_SUN4M_IOMMU, "read-fault-irq", "off" },
-+ };
 +diff --git a/include/hw/char/escc.h b/include/hw/char/escc.h
 +index 30358b9..a9b33c2 100644
 +--- a/include/hw/char/escc.h
@@ -52565,27 +52554,29 @@ index 0000000..ab38016
 + #endif
 diff --git a/debian/patches/wsh/0280-tests-qtest-test-the-paced-tx-interrupt-of-the-sun4m-.patch b/debian/patches/wsh/0280-tests-qtest-test-the-paced-tx-interrupt-of-the-sun4m-.patch
 new file mode 100644
-index 0000000..3a80287
+index 0000000..5e67de3
 --- /dev/null
 +++ b/debian/patches/wsh/0280-tests-qtest-test-the-paced-tx-interrupt-of-the-sun4m-.patch
-@@ -0,0 +1,172 @@
+@@ -0,0 +1,215 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] tests/qtest: test the paced tx interrupt of the sun4m
 + escc
 +
-+sun4m-escc-tx-test writes characters to ttya of an SS-5 and checks
-+that RR0's Tx Buffer Empty, RR1's All Sent, RR3's Tx IP A and the
-+machine's serial interrupt stay off for tx-pace-ns less 1 ns and come
-+at tx-pace-ns (wsh/0279); that a channel reset while a character is in
-+the buffer empties it with no interrupt to come; and that -global
-+escc.tx-pace-ns=0 gives the old behaviour, empty and interrupting at
-+once. Without 0279 the first case fails.
++sun4m-escc-tx-test drives ttya of an SS-5 with -global
++escc.tx-pace-ns=100000 (wsh/0279): RR0's Tx Buffer Empty, RR1's All
++Sent, RR3's Tx IP A and the machine's serial interrupt stay off for
++tx-pace-ns less 1 ns and come at tx-pace-ns; a string written without
++waiting for Tx Buffer Empty reaches a file chardev whole, with one
++interrupt after the last byte; a channel reset while a character is in
++the buffer empties it with no interrupt to come; and with the default
++(0) the buffer empties and interrupts at once. Without 0279 the first
++case fails.
 +
 +Forwarded: no
 +---
 + tests/qtest/meson.build          |   1 +
-+ tests/qtest/sun4m-escc-tx-test.c | 136 +++++++++++++++++++++++++++++++
-+ 2 files changed, 137 insertions(+)
++ tests/qtest/sun4m-escc-tx-test.c | 177 +++++++++++++++++++++++++++++++
++ 2 files changed, 178 insertions(+)
 +
 +diff --git a/tests/qtest/meson.build b/tests/qtest/meson.build
 +index 8afea5e..fddcf35 100644
@@ -52601,20 +52592,22 @@ index 0000000..3a80287
 +                 'sun4m-sbus-error-test'] + \
 +diff --git a/tests/qtest/sun4m-escc-tx-test.c b/tests/qtest/sun4m-escc-tx-test.c
 +new file mode 100644
-+index 0000000..fa0dec8
++index 0000000..771014d
 +--- /dev/null
 ++++ b/tests/qtest/sun4m-escc-tx-test.c
-+@@ -0,0 +1,136 @@
++@@ -0,0 +1,177 @@
 ++/*
-++ * QTest: the Tx interrupt of a sun4m serial port comes tx-pace-ns after
-++ * the character, not at once
+++ * QTest: the paced Tx interrupt of a sun4m serial port (escc tx-pace-ns)
 ++ *
 ++ * Linux 2.0's zs driver writes one character per Tx interrupt and returns
 ++ * from the interrupt with traps on before its rett. When the next Tx
 ++ * interrupt is back at once, it nests there for every character until the
-++ * kernel stack runs out. On sun4m the Tx buffer stays full for tx-pace-ns
-++ * (100 us) after a write: RR0's Tx Buffer Empty and the interrupt come then.
-++ * A channel reset empties the buffer and drops the interrupt to come.
+++ * kernel stack runs out. With -global escc.tx-pace-ns=N the Tx buffer stays
+++ * full for N ns after a write: RR0's Tx Buffer Empty and the interrupt come
+++ * then. A channel reset empties the buffer and drops the interrupt to come.
+++ * Every byte the guest writes reaches the backend at once, also one written
+++ * while the buffer is still full. The default (0) empties the buffer and
+++ * interrupts at once, as before.
 ++ *
 ++ * SPDX-License-Identifier: GPL-2.0-or-later
 ++ */
@@ -52641,6 +52634,7 @@ index 0000000..3a80287
 ++#define RR3_TXINTA      0x10
 ++
 ++#define PACE_NS         100000
+++#define PACED           "-global escc.tx-pace-ns=100000"
 ++
 ++static uint8_t rreg(QTestState *qts, uint8_t reg)
 ++{
@@ -52673,7 +52667,7 @@ index 0000000..3a80287
 ++
 ++static void test_paced(void)
 ++{
-++    QTestState *qts = start("");
+++    QTestState *qts = start(PACED);
 ++    int i;
 ++
 ++    for (i = 0; i < 2; i++) {
@@ -52700,9 +52694,46 @@ index 0000000..3a80287
 ++    qtest_quit(qts);
 ++}
 ++
+++static void test_write_while_busy(void)
+++{
+++    g_autofree char *path = NULL;
+++    g_autofree char *extra = NULL;
+++    g_autofree char *out = NULL;
+++    const char *text = "write while busy\r\n";
+++    QTestState *qts;
+++    size_t len;
+++    int fd, i;
+++
+++    fd = g_file_open_tmp("sun4m-escc-tx-XXXXXX", &path, NULL);
+++    g_assert_cmpint(fd, >=, 0);
+++    close(fd);
+++    extra = g_strdup_printf(PACED " -chardev file,id=ttya,path=%s "
+++                            "-serial chardev:ttya", path);
+++    qts = start(extra);
+++
+++    /*
+++     * A guest that gives up waiting for Tx Buffer Empty and writes anyway
+++     * (Linux's sunzilog_putchar after its polling loop): every byte goes
+++     * out, and one Tx interrupt comes tx-pace-ns after the last write.
+++     */
+++    for (i = 0; text[i]; i++) {
+++        qtest_writeb(qts, TTYA_DATA, text[i]);
+++        g_assert_false(rreg(qts, 0) & RR0_TXEMPTY);
+++    }
+++    g_assert_false(irq(qts));
+++    qtest_clock_step(qts, PACE_NS);
+++    g_assert_true(rreg(qts, 0) & RR0_TXEMPTY);
+++    g_assert_true(irq(qts));
+++    qtest_quit(qts);
+++
+++    g_assert_true(g_file_get_contents(path, &out, &len, NULL));
+++    g_assert_cmpstr(out, ==, text);
+++    unlink(path);
+++}
+++
 ++static void test_reset_while_busy(void)
 ++{
-++    QTestState *qts = start("");
+++    QTestState *qts = start(PACED);
 ++
 ++    qtest_writeb(qts, TTYA_DATA, 'x');
 ++    g_assert_false(rreg(qts, 0) & RR0_TXEMPTY);
@@ -52721,8 +52752,8 @@ index 0000000..3a80287
 ++
 ++static void test_unpaced(void)
 ++{
-++    /* -global turns it off: the buffer empties and interrupts at once */
-++    QTestState *qts = start("-global escc.tx-pace-ns=0");
+++    /* the default: the buffer empties and interrupts at once */
+++    QTestState *qts = start("");
 ++
 ++    qtest_writeb(qts, TTYA_DATA, 'y');
 ++    g_assert_true(rreg(qts, 0) & RR0_TXEMPTY);
@@ -52736,6 +52767,7 @@ index 0000000..3a80287
 ++    g_test_init(&argc, &argv, NULL);
 ++
 ++    qtest_add_func("/sun4m/escc-tx/paced", test_paced);
+++    qtest_add_func("/sun4m/escc-tx/write-while-busy", test_write_while_busy);
 ++    qtest_add_func("/sun4m/escc-tx/reset-while-busy", test_reset_while_busy);
 ++    qtest_add_func("/sun4m/escc-tx/unpaced", test_unpaced);
 ++
