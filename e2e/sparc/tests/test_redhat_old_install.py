@@ -244,10 +244,9 @@ class Scenario(unittest.TestCase):
         for _name, _scenario, disk, iso, variables in cases:
             self.assertIsNone(disk)  # the scenario writes its own Sun-labelled disk
             self.assertEqual(iso, f"other-os/redhat-{variables['RELEASE']}-sparc-tree.iso")
-            if variables["RELEASE"].startswith("5."):  # linux-idle doesn't match 2.0.3x's idle loop
-                self.assertEqual(variables.get("IDLE_BELOW"), "")
-            else:  # 2.2.5 is matched since pve-qemu wsh/0315, 2.2.12 before it
-                self.assertNotIn("IDLE_BELOW", variables)
+            # every one idles below the default: 2.0.33/2.0.35 matched since pve-qemu wsh/0320,
+            # 2.2.5 since wsh/0315, 2.2.12 before them
+            self.assertNotIn("IDLE_BELOW", variables)
 
 
 if __name__ == "__main__":

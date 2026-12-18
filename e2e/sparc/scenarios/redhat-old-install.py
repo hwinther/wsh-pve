@@ -64,7 +64,7 @@ install ends at "Congratulations" (no `reboot` command in 5.x), answered with Re
 partitions the labelled disk; 5.1's doesn't on SPARC, so its disk gets Linux slices in the label
 (LABEL=linux) and the scenario answers its Partition Disks and Disk Druid screens (/ on sda1).
 kickstart_nfs.py also answers 5.1's NIS and DNS calls to its own 127.0.0.1 (lo is down in its installer).
-Neither 2.0 idle loop is matched by linux-idle (IDLE_BELOW= in the matrix).
+Their 2.0 idle loop is matched by linux-idle since pve-qemu wsh/0320, as 2.2's.
 """
 import importlib.util
 import os
@@ -322,7 +322,7 @@ def first_boot(m, v, metrics):
     if hit:
         metrics["kernel"] = hit.group(1)
     if int(v["IDLE_SECONDS"]):
-        # the idle guest, as the idle matrix's redhat62-idle-ss5: halted in the 2.2 idle loop by the
+        # the idle guest, as the idle matrix's redhat62-idle-ss5: halted in the 2.0 or 2.2 idle loop by the
         # machine's linux-idle (sparc_linux_idle_* traced), QEMU below IDLE_BELOW % of a core
         time.sleep(10)
         metrics["cpu_pct"] = round(m.cpu_use(int(v["IDLE_SECONDS"]), v["IDLE_BELOW"] or None), 1)
