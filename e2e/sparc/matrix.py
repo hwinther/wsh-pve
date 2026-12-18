@@ -284,8 +284,8 @@ MATRICES = {
     # cg3 (a video); 6.1 by HTTP from the lab process (QEMU user networking, no tap).
     # Then 6.0 and 6.1 installed with kickstart and booted to login: (scenarios/redhat-old-install.py,
     # README "Red Hat Linux 6.0 and 6.1 installs"), each with an idle check after the login: 6.1's 2.2.12
-    # below 10% of a core (linux-idle traced); 6.0's 2.2.5 only measured, its schedule() isn't one
-    # linux-idle recognises (sparc_linux_idle_unknown, about 100%). 6.0 gets its kickstart file by BOOTP
+    # and 6.0's 2.2.5 below 10% of a core (linux-idle traced; 2.2.5's schedule() needs pve-qemu wsh/0315,
+    # before it sparc_linux_idle_unknown and about 100%). 6.0 gets its kickstart file by BOOTP
     # and NFS from the lab on a tap (kickstart_nfs.py), so this matrix's container needs NET_ADMIN and
     # /dev/net/tun, as plan9's.
     "redhat": [
@@ -296,7 +296,7 @@ MATRICES = {
         ("redhat61-installer-http-openbios-ss5", "redhat-old-installer.py", None, RHTREE.format("6.1"),
          {"RELEASE": "6.1"}),
         ("redhat60-install-cg3-openbios-ss5", "redhat-old-install.py", None, RHTREE.format("6.0"),
-         {"RELEASE": "6.0", "IDLE_BELOW": ""}),
+         {"RELEASE": "6.0"}),
         ("redhat61-install-http-openbios-ss5", "redhat-old-install.py", None, RHTREE.format("6.1"),
          {"RELEASE": "6.1"}),
     ],

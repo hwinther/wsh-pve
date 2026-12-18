@@ -70,10 +70,10 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index bc240a0..e56fd07 100644
+index bc240a0..41c2f85 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
-@@ -73,3 +73,240 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
+@@ -73,3 +73,242 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
  pve/0060-PVE-backup-vma-reader-fix-verbose-restore-of-disks-b.patch
  pve/0061-PVE-backup-vma-reader-keep-vmstate-data-at-its-offse.patch
  pve/0062-PVE-backup-pbs-process-chunks-in-parallel.patch
@@ -314,6 +314,8 @@ index bc240a0..e56fd07 100644
 +wsh/0289-tests-qtest-test-the-dbri-s-recording.patch
 +wsh/0300-hw-display-cg3-read-the-colour-map-back.patch
 +wsh/0301-tests-qtest-test-the-cg3-s-colour-map-read-back-on-s.patch
++wsh/0315-target-sparc-recognise-Linux-2.2.5-s-schedule-for-li.patch
++wsh/0316-tests-qtest-test-the-Linux-2.2.5-idle-loop-halt-on-s.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -54799,6 +54801,274 @@ index 0000000..2acb9f7
 ++    qtest_add_func("/sun4m/cg3/dac/long-read", test_long_read);
 ++    return g_test_run();
 ++}
+diff --git a/debian/patches/wsh/0315-target-sparc-recognise-Linux-2.2.5-s-schedule-for-li.patch b/debian/patches/wsh/0315-target-sparc-recognise-Linux-2.2.5-s-schedule-for-li.patch
+new file mode 100644
+index 0000000..ceadafd
+--- /dev/null
++++ b/debian/patches/wsh/0315-target-sparc-recognise-Linux-2.2.5-s-schedule-for-li.patch
+@@ -0,0 +1,130 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] target/sparc: recognise Linux 2.2.5's schedule() for
++ linux-idle
++
++Red Hat Linux 6.0's kernel 2.2.5 (egcs 1.1.2) spins in sys_idle() at
++100% of a host core: linux-idle finds the call of schedule() in the
++loop, but schedule() doesn't start as 2.2.12-2.2.20's do
++(sparc_linux_idle_unknown). This earlier schedule() runs the scheduler
++task queue and the bottom halves inline (run_task_queue(),
++do_bottom_half() called from schedule() itself), so both tests branch
++past that code with be instead of bne, and the bottom half test comes
++at word 46, after the inlined queue and the in_interrupt() check:
++
++  save; sethi %hi(tq_scheduler), %o1; ld [%o1 + lo], %o0; cmp %o0, 0
++  be ...; ...
++  sethi %hi(bh_active), %o1; sethi %hi(bh_mask), %o2
++  ld [%o1 + lo], %o3; ld [%o2 + lo], %o0; andcc %o3, %o0, %g0; be ...
++
++Take be as well as bne after both tests, and look for the bottom half
++test within 64 words instead of 32. The variables and what the helper
++does with them are as before (need_resched is at offset 20 of the task
++in 2.2.5 too: the trap return code loads it there).
++
++Debian 2.1's optional 2.2.1 is laid out otherwise (a sethi in the idle
++loop's branch delay slot, the bottom halves before tq_scheduler, one
++register for both sethis) and is still not matched.
++
++Tested: offline, a Python port of the loop and schedule() matchers over
++the uniprocessor kernels' text with their System.map: Red Hat 6.0's
++2.2.5-15 and 2.2.5-15BOOT now match at schedule() (tq_scheduler,
++bh_active and bh_mask at the System.map's addresses) and nowhere else;
++6.1's 2.2.12-42, 6.2's 2.2.14-5.0 (and their BOOT kernels), Debian's
++2.2.19 and 2.2.20 (potato and woody sun4cdm) match exactly as before,
++with the same addresses; no other function of any of them matches
++either matcher; 2.2.1 and the 2.2.20 sun4dm-smp kernel have no idle
++loop match. qtest sun4m-linux-idle-test with the 2.2.5 cases (next
++patch). Red Hat 6.0 installed by the lab (redhat-old-install.py, SS-5,
++OpenBIOS, 256 MB) idles at login: at 3.4% and 3.2% of a host core, the
++trace sparc_linux_idle_match at 0xf0014058 to 0xf002a014 with the
++System.map's addresses; the same disk without this patch 100.8%
++(sparc_linux_idle_unknown). matrix.py idle 18/18 and redhat 6/6 passed
++(6.1's 2.2.12 3.2%, 6.2's 2.2.14 3.1%).
++
++Forwarded: no
++---
++ target/sparc/linux_idle.c | 38 +++++++++++++++++++-----
++ 1 file changed, 30 insertions(+), 8 deletions(-)
++
++diff --git a/target/sparc/linux_idle.c b/target/sparc/linux_idle.c
++index c395087..daa2ba1 100644
++--- a/target/sparc/linux_idle.c
+++++ b/target/sparc/linux_idle.c
++@@ -199,12 +199,33 @@ bool sparc_linux_idle_code(CPUSPARCState *env, target_ulong addr,
++  *        cmp   %x, 0
++  *        bne   ...
++  *
++- * The bottom half test comes within the first LINUX_SCHED_WORDS words.
+++ * Red Hat 6.0's 2.2.5 (egcs 1.1.2), an earlier schedule(), runs the task
+++ * queue inline (run_task_queue()) and calls do_bottom_half() inline, so
+++ * both tests branch past that code with be, and the bottom half test comes
+++ * after the inlined task queue, at word 46:
+++ *
+++ *        save  %sp, -frame, %sp
+++ *        sethi %hi(tq_scheduler), %a
+++ *        ld    [%a + lo], %x
+++ *        cmp   %x, 0                    if (tq_scheduler)
+++ *        be    ...                          run_task_queue(&tq_scheduler);
+++ *        ...                            the queue, in_interrupt()
+++ *        sethi %hi(bh_active), %b
+++ *        sethi %hi(bh_mask), %c
+++ *        ld    [%b + lo], %y
+++ *        ld    [%c + lo], %z
+++ *        andcc %y, %z, %g0              if (bh_mask & bh_active)
+++ *        be    ...                          do_bottom_half();
+++ *
+++ * Either branch is taken in both tests: the match is on the words that load
+++ * and test the variables, and it is only tried at the call of schedule() in
+++ * the idle loop the translator found (gen_linux_idle_22()). The bottom half
+++ * test comes within the first LINUX_SCHED_WORDS words.
++  * Registers, offsets and addresses are left out of the match, the code
++  * checks that the words use the registers consistently. Which of the two
++  * bottom half words is bh_mask does not matter for the test.
++  */
++-#define LINUX_SCHED_WORDS   32
+++#define LINUX_SCHED_WORDS   64
++ 
++ #define INSN_RD(w)      extract32(w, 25, 5)
++ #define INSN_RS1(w)     extract32(w, 14, 5)
++@@ -221,8 +242,9 @@ bool sparc_linux_idle_code(CPUSPARCState *env, target_ulong addr,
++ #define IS_CMP0(w)      (((w) & 0xfff83fff) == 0x80a02000)
++ /* andcc %rs1, %rs2, %g0 */
++ #define IS_ANDCC_G0(w)  (((w) & 0xfff83fe0) == 0x80880000)
++-/* bne disp22 */
++-#define IS_BNE(w)       (((w) & 0xffc00000) == 0x12800000)
+++/* bne disp22 or be disp22 */
+++#define IS_BNE_BE(w)    (((w) & 0xffc00000) == 0x12800000 || \
+++                         ((w) & 0xffc00000) == 0x02800000)
++ /* rd %psr, %rd */
++ #define IS_RDPSR(w)     (((w) & 0xc1ffffff) == 0x81480000)
++ /* andn %rs1, 0xf00, %rd */
++@@ -279,17 +301,17 @@ bool sparc_linux_idle_schedule(CPUSPARCState *env, target_ulong addr,
++         return false;
++     }
++     vars[0] = linux_sched_addr(w[t], w[t + 1]);
++-    /* [sethi %hi(...), %s;] cmp %x, 0; bne */
+++    /* [sethi %hi(...), %s;] cmp %x, 0; bne or be */
++     i = t + 2;
++     if (IS_SETHI(w[i]) && INSN_RD(w[i]) != INSN_RD(w[t + 1])) {
++         i++;
++     }
++     if (!IS_CMP0(w[i]) || INSN_RS1(w[i]) != INSN_RD(w[t + 1]) ||
++-        !IS_BNE(w[i + 1])) {
+++        !IS_BNE_BE(w[i + 1])) {
++         return false;
++     }
++ 
++-    /* sethi %b; sethi %c; ld [%b or %c], %y; ld [the other], %z; andcc; bne */
+++    /* sethi %b; sethi %c; ld [one], %y; ld [the other], %z; andcc; b(n)e */
++     for (i += 2; i + 5 < LINUX_SCHED_WORDS; i++) {
++         uint32_t s1 = w[i], s2 = w[i + 1], l1 = w[i + 2], l2 = w[i + 3];
++         uint32_t a = w[i + 4];
++@@ -297,7 +319,7 @@ bool sparc_linux_idle_schedule(CPUSPARCState *env, target_ulong addr,
++ 
++         if (!IS_SETHI(s1) || !IS_SETHI(s2) || b == c ||
++             !IS_LD_IMM(l1) || !IS_LD_IMM(l2) ||
++-            !IS_ANDCC_G0(a) || !IS_BNE(w[i + 5])) {
+++            !IS_ANDCC_G0(a) || !IS_BNE_BE(w[i + 5])) {
++             continue;
++         }
++         /* The loads use one base each, and the andcc tests what they loaded */
+diff --git a/debian/patches/wsh/0316-tests-qtest-test-the-Linux-2.2.5-idle-loop-halt-on-s.patch b/debian/patches/wsh/0316-tests-qtest-test-the-Linux-2.2.5-idle-loop-halt-on-s.patch
+new file mode 100644
+index 0000000..821acbc
+--- /dev/null
++++ b/debian/patches/wsh/0316-tests-qtest-test-the-Linux-2.2.5-idle-loop-halt-on-s.patch
+@@ -0,0 +1,126 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test the Linux 2.2.5 idle loop halt on sun4m
++
++sun4m-linux-idle-test gets Red Hat 6.0's 2.2.5 layout: schedule() tests
++tq_scheduler with be past nops (the inlined task queue) to the bottom
++half test at word 46, which be skips past a nop (the do_bottom_half()
++call). Cases: it halts with nothing to do and with a masked bottom half,
++and keeps going with need_resched set, a task queued, an unmasked bottom
++half, cmp %o0, 1 in place of the tq_scheduler test, and with the tick.
++Without wsh/0315 2.2.5/idle, 2.2.5/bh-masked and 2.2.5/tick fail. 44 cases OK.
++
++The 2.2.14 layout's other-schedule case had be for bne, which wsh/0315
++takes; it gets cmp %o0, 1 in place of the tq_scheduler test instead.
++
++Forwarded: no
++---
++ tests/qtest/sun4m-linux-idle-test.c | 58 +++++++++++++++++--
++ 1 file changed, 53 insertions(+), 5 deletions(-)
++
++diff --git a/tests/qtest/sun4m-linux-idle-test.c b/tests/qtest/sun4m-linux-idle-test.c
++index 0d46c6f..5bb079a 100644
++--- a/tests/qtest/sun4m-linux-idle-test.c
+++++ b/tests/qtest/sun4m-linux-idle-test.c
++@@ -6,9 +6,11 @@
++  * that counts the rounds in RAM and a fake "schedule". %g6 points to the
++  * task.
++  *
++- * - 2.2.14 (Red Hat 6.2) and 2.2.20 (Debian 3.0, gcc 2.95): sys_idle()
++- *   calls check_pgt_cache and schedule, whose first words test tq_scheduler
++- *   and bh_active & bh_mask as Linux 2.2's do (2.2.20's after __sti()).
+++ * - 2.2.14 (Red Hat 6.2), 2.2.20 (Debian 3.0, gcc 2.95) and 2.2.5 (Red Hat
+++ *   6.0): sys_idle() calls check_pgt_cache and schedule, whose first words
+++ *   test tq_scheduler and bh_active & bh_mask as Linux 2.2's do (2.2.20's
+++ *   after __sti(); 2.2.5's with be past the inlined task queue and bottom
+++ *   half call, its bottom half test past word 32).
++  *   need_resched is at offset 20 of the task. With interrupts enabled at
++  *   level 0, none pending, need_resched 0, tq_scheduler empty and no
++  *   unmasked bottom half, QEMU halts the CPU at the call of schedule, and
++@@ -77,6 +79,7 @@ enum {
++ typedef enum Layout {
++     L2214,              /* Red Hat 6.2's 2.2.14 */
++     L2220,              /* Debian's 2.2.20 */
+++    L225,               /* Red Hat 6.0's 2.2.5 */
++     L24,                /* Debian's 2.4.27: need_resched word */
++     L268,               /* Debian's 2.6.8: TIF_NEED_RESCHED */
++     L2618,              /* Debian's 2.6.18: the wait loop */
++@@ -123,6 +126,7 @@ static int write_loop(const IdleCase *c, uint32_t *code, int *tick)
++     switch (c->layout) {
++     case L2214:
++     case L2220:
+++    case L225:
++         /*
++          * top:   cmp %o0, 1; bne idle; nop; (sun4c)
++          * idle:  call check_pgt_cache; nop; call schedule; nop
++@@ -214,6 +218,7 @@ static int write_loop(const IdleCase *c, uint32_t *code, int *tick)
++     switch (c->layout) {
++     case L2214:
++     case L2220:
+++    case L225:
++         out = schedule + (c->layout == L2220 ? 23 : 13);
++         EMIT(0x9de3bf90);                   /* save %sp, -112, %sp */
++         if (c->layout == L2220) {
++@@ -234,11 +239,42 @@ static int write_loop(const IdleCase *c, uint32_t *code, int *tick)
++             EMIT(0x23000004);               /* sethi %hi(0x1000), %l1 */
++             EMIT(0x80a22000);               /* cmp %o0, 0  tq_scheduler */
++             EMIT(BR(BNE, n, out));
+++        } else if (c->layout == L225) {
+++            /*
+++             * be past the inlined run_task_queue() (nops here) to the
+++             * bottom half test at word 46, which be skips past the
+++             * inlined do_bottom_half() call (a nop)
+++             */
+++            int bh = schedule + 46;
+++
+++            out = bh + 8;
+++            EMIT(0x13000004);               /* sethi %hi(0x1000), %o1 */
+++            EMIT(0xd0026044);               /* ld [%o1 + 0x44], %o0 */
+++            /* cmp %o0, 0 (tq_scheduler); cmp %o0, 1: not that test */
+++            EMIT(c->bad_schedule ? 0x80a22001 : 0x80a22000);
+++            EMIT(BR(BE, n, bh));
+++            EMIT(NOP);
+++            while (n < bh) {
+++                EMIT(NOP);
+++            }
+++            EMIT(0x13000004);               /* sethi %hi(0x1000), %o1 */
+++            EMIT(0x15000004);               /* sethi %hi(0x1000), %o2 */
+++            EMIT(0xd6026048);               /* ld [%o1 + 0x48], %o3  active */
+++            EMIT(0xd002a04c);               /* ld [%o2 + 0x4c], %o0  mask */
+++            EMIT(0x808ac008);               /* andcc %o3, %o0, %g0 */
+++            EMIT(BR(BE, n, out));
+++            EMIT(NOP);
+++            EMIT(NOP);                      /* call do_bottom_half; nop */
+++            g_assert_cmpint(n, ==, out);
+++            EMIT(0x81c7e008);               /* ret */
+++            EMIT(0x81e80000);               /*  restore */
+++            break;
++         } else {
++             EMIT(0x13000004);               /* sethi %hi(0x1000), %o1 */
++             EMIT(0xd0026044);               /* ld [%o1 + 0x44], %o0 */
++-            EMIT(0x80a22000);               /* cmp %o0, 0  tq_scheduler */
++-            EMIT(BR(c->bad_schedule ? BE : BNE, n, out));
+++            /* cmp %o0, 0 (tq_scheduler); cmp %o0, 1: not that test */
+++            EMIT(c->bad_schedule ? 0x80a22001 : 0x80a22000);
+++            EMIT(BR(BNE, n, out));
++         }
++         EMIT(NOP);
++         EMIT(0x13000004);                   /* sethi %hi(0x1000), %o1 */
++@@ -496,6 +532,18 @@ int main(int argc, char **argv)
++         { "2.2.20/other-sti", "SS-20", L2220, .psr = PSR_S_ET,
++           .bad_schedule = true },
++         { "2.2.20/tick", "SS-5", L2220, .psr = PSR_S_ET, .tick = true },
+++        /* Linux 2.2.5 (Red Hat 6.0): be, the bottom half test at word 46 */
+++        { "2.2.5/idle", "SS-5", L225, .psr = PSR_S_ET, .halts = true },
+++        { "2.2.5/need-resched", "SS-5", L225, .need_resched = 1,
+++          .psr = PSR_S_ET },
+++        { "2.2.5/tq-scheduler", "SS-5", L225, .tq = 0x800, .psr = PSR_S_ET },
+++        { "2.2.5/bh", "SS-5", L225, .bh_active = 1, .bh_mask = 1,
+++          .psr = PSR_S_ET },
+++        { "2.2.5/bh-masked", "SS-5", L225, .bh_active = 1, .psr = PSR_S_ET,
+++          .halts = true },
+++        { "2.2.5/other-schedule", "SS-5", L225, .psr = PSR_S_ET,
+++          .bad_schedule = true },
+++        { "2.2.5/tick", "SS-5", L225, .psr = PSR_S_ET, .tick = true },
++         /* Linux 2.4.27 (Debian 3.1): the need_resched word */
++         { "2.4/idle", "SS-20", L24, .psr = PSR_S_ET, .halts = true },
++         { "2.4/idle-ss10", "SS-10", L24, .psr = PSR_S_ET, .halts = true },
 diff --git a/debian/pve-qemu-kvm.lintian-overrides b/debian/pve-qemu-kvm.lintian-overrides
 index 6fb5116..799c744 100644
 --- a/debian/pve-qemu-kvm.lintian-overrides
