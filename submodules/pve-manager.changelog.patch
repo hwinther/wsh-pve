@@ -1,8 +1,15 @@
 diff --git a/debian/changelog b/debian/changelog
-index 8040ad36..449feb56 100644
+index 8040ad36..548969ac 100644
 --- a/debian/changelog
 +++ b/debian/changelog
-@@ -1,10 +1,55 @@
+@@ -1,10 +1,62 @@
++pve-manager (9.3.1+wsh8) trixie; urgency=medium
++
++  * feat(pve-qemu): DBRI sound and recording on the SS-10, SS-20 and LX
++    under Sun's PROMs (#739)
++
++ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Fri, 18 Dec 2026 20:28:47 +0000
++
 +pve-manager (9.3.1+wsh7) trixie; urgency=medium
 +
 +  * feat(sparc): offer the cg6 and cg14 framebuffers with Sun's PROMs
