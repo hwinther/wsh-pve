@@ -4038,8 +4038,8 @@ ctl hmp "info registers"         # any monitor command
 `mcp_server.py` (`wsh-lab-mcp`) is a [Model Context Protocol](https://modelcontextprotocol.io/)
 server that lets an AI assistant (Claude Code, or any MCP client) look at and type on a running VM
 the way the scenarios do: the screen as an image or as text, keys and text on the guest's keyboard
-or the serial console, the serial output, waiting for a pattern, and what a PVE VM plays (see
-"Audio"). It is a thin layer over `lab.py` (the same `Machine` methods, `PveQmp`, key tables and OCR)
+or the serial console, the serial output, waiting for a pattern, what a PVE VM plays, and sound into
+what a VM records (see "Audio"). It is a thin layer over `lab.py` (the same `Machine` methods, `PveQmp`, key tables and OCR)
 for two kinds of VM:
 
 - **PVE VMs** by VMID, on the node that runs them (or in the e2e PVE container): the sockets in
@@ -4073,7 +4073,9 @@ an assistant one VM's console, not the node:
   operations through `ctl.sock` (the lab's `serve` would take any `Machine` method; the server sends
   only its list). `audio_capture` makes one connection to the VM's D-Bus display bus (as a client,
   like a streaming server) and calls only `RegisterOutListener` there; it changes no config and
-  refuses a VM without the D-Bus audio rather than offering to add it (see "Audio").
+  refuses a VM without the D-Bus audio rather than offering to add it (see "Audio"). `audio_feed`
+  does the same with `RegisterInListener`; the only files it reads are wav files in the directory
+  the server is started with (`--audio-dir`), and without that option it plays tones only.
 - **No files.** It never opens disk images, offers no file transfer, and reads nothing under
   `/etc/pve` but `qm config <vmid>` of an allowed VM (and whether `/etc/pve/qemu-server/<vmid>.conf`
   exists). With `--tag`, `pvesh get /cluster/resources` also lists the other VMs' names and tags to
@@ -4084,8 +4086,8 @@ an assistant one VM's console, not the node:
   and only run in Python's `re`.
 - **Annotations.** `list_vms`, `vm_status`, `cpu_sample`, `screenshot`, `screen_text`, `serial_read`,
   `wait_for` and `audio_capture` are read-only; `send_keys`, `type_text` and `mouse` are destructive
-  (typing into a root shell, or clicking in a GUI, can do anything in the guest); `serial_release` is
-  neither; `reset_vm`, `stop_vm` and `hmp` are destructive. Clients treat annotations as hints: what protects the node is the allow-list and
+  (typing into a root shell, or clicking in a GUI, can do anything in the guest); `serial_release`,
+  `audio_feed` and `audio_feed_status` are neither; `reset_vm`, `stop_vm` and `hmp` are destructive. Clients treat annotations as hints: what protects the node is the allow-list and
   the missing tools, not the annotations.
 
 Known holes:
@@ -4213,6 +4215,8 @@ long `wait_for` can outlast a client's tool timeout (Claude Code: `MCP_TOOL_TIME
 | `serial_read` | serial output from a cursor (default: where the last read or match ended), at most `max_chars` (4000, up to 20000); returns the next cursor, `more`, `lost` | `{"vm": "200", "cursor": 1834}` |
 | `wait_for` | a regex on the serial output (from a cursor), the terminal screen, or the display's OCR text (every `interval_s`), up to `timeout_s` (600 max); `last_lines` looks only at the bottom of a screen, where the prompt the guest waits at is (a console keeps the old ones); a timeout returns `matched: false` and what was seen | `{"vm": "9001", "source": "display", "pattern": "console login:", "last_lines": 6, "timeout_s": 600}` |
 | `audio_capture` | what a PVE VM plays for `seconds` (5, up to 30), through QEMU's D-Bus audio: the stream's format, the guest's volume and mute, when PCM came, level, loud seconds, tones, the longest burst as a square wave; `expect_hz` (and `expect_s`, `min_peak_dbfs`) checks one tone as the lab's `SOUND=1` does; `keep_wav` keeps the recording on the node | `{"vm": "9001", "seconds": 5, "expect_hz": 400, "expect_s": 3}` |
+| `audio_feed` | sound into the VM's audio input for `seconds` (5, up to 30) while the guest records: `source` `tone` (`hz` 400, `waveform` `square` or `sine`, `level_dbfs` -12), `silence`, or `wav` (a file in `--audio-dir`); `wait` (true) returns when it ends, false returns at once. PVE VMs with the D-Bus audio, and lab VMs run with `AUDIO=dbus` | `{"vm": "9001", "seconds": 5, "hz": 400}` |
+| `audio_feed_status` | the running or last feed: `running`, `left_s`, what it sent so far; `wait_s` waits for it to end, `stop` ends it | `{"vm": "9001", "wait_s": 10}` |
 | `send_keys` | keys and chords in order, on the display keyboard (QMP qcodes) or the serial console: `ret`, `esc`, `f2`, `ctrl-c`, `ctrl-alt-delete`, `Stop-A`, `L1-A` (= Stop-A), `shift-tab` | `{"vm": "9001", "keys": ["Stop-A"], "to": "display"}` |
 | `type_text` | text, one character at a time (`delay_ms`: 80 on the display, 50 on serial; old guests drop faster input); returns the serial cursor from before, for `wait_for` | `{"vm": "200", "text": "uname -a\n", "to": "serial"}` |
 | `mouse` | the pointer (QMP `input-send-event`): `move`, `click` (`button` left/middle/right, `hold_ms`, `count` 2 for a double click) or `drag`; `dx`/`dy` for a relative mouse (sparc32's Sun mouse, PS/2), sent in steps of at most `step` pixels (4) every `step_ms` (10); `x`/`y` in native screen pixels for a USB tablet. `mode` (`auto`, `rel`, `abs`): auto follows the VM's current pointer (QMP `query-mice`) | `{"vm": "9001", "action": "click", "dx": -40, "dy": 25}` |
@@ -4291,6 +4295,51 @@ A VM without them is refused with the `qm set` line its owner would run; the ser
   the server exits) and returns its path; nothing else of the sound leaves the node.
 - Lab VMs aren't offered: the lab records its own QEMU into `audio.wav` (`AUDIO=wav`, see "Sound").
 
+**Sound in: `audio_feed`.** The other direction: the tool registers an input listener
+(`RegisterInListener`, `/org/qemu/Display1/AudioInListener`) and answers QEMU's `Read` calls with
+`dbus_audio.ToneSource`, the source the lab's `RECORD=1` cases use: a square wave (400 Hz at -12 dBFS,
+a quarter of full scale, by default), a sine, silence, or a wav file resampled to the format QEMU asks
+for (nearest sample, silence after its end, `padded_s`). It plays for `seconds` and stops; the listener
+goes when its connection closes.
+
+- **What the VM needs:** on PVE the same as `audio_capture` (`audio0: device=...,driver=dbus`,
+  `vga: ...,display=dbus`), and a sound device whose recording QEMU implements: the CS4231 on the SS-5
+  and the DBRI before pve-qemu `wsh/0288` give the guest silence whatever comes in. A lab VM needs
+  QEMU's peer-to-peer D-Bus display with its audio (`AUDIO=dbus` in the sparc32 scenarios:
+  `-audiodev dbus,id=snd0 -display dbus,p2p=yes,audiodev=snd0`): the server asks the lab for a new
+  connection to it over `ctl.sock` (`Machine.dbus_display_client`, the fd passed back with the
+  reply) and registers on that. Without it the tool refuses with what is missing.
+- **When QEMU reads:** only while the guest records (its input voice is open), in blocks of a few ms,
+  synchronously from its main loop: the source answers each `Read` at once from a thread of its own,
+  so it can't underrun, and a slow answer would hold up the guest (none was seen). So start the
+  recording first: `type_text` the command (`audiorecord -t 3 /tmp/r.au`), then `audio_feed` with
+  `wait: true` for a little longer than the recording. Or `audio_feed` with `wait: false`, then the
+  recording command, then `audio_feed_status` with `wait_s`. One feed per VM at a time.
+- **What comes back:** `source`, `seconds`, `fed_for_s`, `registered`, `format` (what QEMU asked
+  for: 44.1 kHz signed 16-bit stereo here, resampled by QEMU to the device's rate), `reads`,
+  `bytes`, `sent_s`, `input_opened` and `input_enabled` (QEMU's `SetEnabled`: whether the guest's
+  input was opened during the feed, and whether it still is: false once the recording has ended),
+  `first_read_at_s`, `last_read_at_s`, `max_read_gap_ms`, `running`/`left_s` or `stopped_early`, and
+  `notes` when QEMU never read. `reads: 0` with `input_opened: false` means the guest wasn't
+  recording; the guest's own file says whether it heard the tone.
+- **Next to Wolf and `audio_capture`:** QEMU keeps output and input listeners apart, one of each per
+  bus connection. Wolf's `qemudbusaudiosrc` (`packages/wsh-gst-qemu-dbus`) registers only an output
+  listener, and so does `audio_capture`, so a feed changes nothing for them and they can run at the
+  same time (a capture while a feed plays hears the guest, not the feed). Input listeners from two
+  clients do conflict: for each read QEMU asks them in turn (in its hash table's order) and takes the
+  first answer (`dbus_read()` in `audio/dbusaudio.c`), so only one of them is heard. A client with a
+  microphone (qemu-rdp, a D-Bus display viewer with audio input) next to a feed may win; the feed
+  then shows `reads: 0` while the guest records, with a note. On a peer-to-peer display (the lab)
+  QEMU serves one client connection at a time and keys every listener as `p2p`: a second client
+  (another server's `audio_feed`, a `RECORD=1` source) takes the display over, which ends the first
+  feed (`error`: the other end closed), and its own registration is refused while the first
+  listener is still there (`` `p2p` is already registered! ``). Seen in the lab with two servers.
+- **Levels:** the feed is stereo, both channels the same. A guest that records mono gets left plus
+  right (QEMU's mixeng, `clip_*_from_mono`), so the tone arrives 6 dB louder than `level_dbfs`: the
+  default -12 dBFS square wave records at about half of full scale (u-law `0217`/`0017` on Solaris
+  2.6), and -6 dBFS or louder clips. The guest's input gain and source (line/microphone) are not
+  modelled by QEMU's devices.
+
 ### A PVE VM: Solaris 2.6 on a cg3
 
 Run in the e2e PVE node with the lab and the MCP layer (`mcp.Dockerfile` on `wsh-pve-lab`), from the
@@ -4353,7 +4402,13 @@ python3 -m unittest -v tests.test_mcp_server.Keys tests.test_mcp_server.Pointer 
 `tests/test_dbus_audio.py` checks the audio client without QEMU: the D-Bus wire format, the PCM to wav
 conversion, the bus address in a QEMU command line, and whole captures against a fake bus and QEMU on
 Unix sockets (the handshakes, the fd, QEMU's `GetAll`, a 400 Hz tone measured and checked, a refused
-registration, a silent guest; Linux).
+registration, a silent guest; Linux). For the input side, the samples `ToneSource` answers with (square,
+sine, silence; 8, 16 and 32-bit, float, big-endian; a wav resampled and padded) and whole feeds against
+a fake QEMU that records, on a bus and peer to peer (40 reads of 10 ms measured as 400 Hz), and a
+refusal. `tests.test_mcp_server.AudioFeed` calls `audio_feed` and `audio_feed_status` through the
+server's tool manager against that fake QEMU: a blocking feed, one in the background with its status
+and an early stop, a second feed refused while one runs, a guest that never reads, wav files only from
+`--audio-dir`, and a lab VM without the D-Bus display refused.
 
 The `MCP server` job in `.github/workflows/sparc-lab-mcp.yml` runs both on pull requests that touch the
 lab.
