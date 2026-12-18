@@ -70,10 +70,10 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index bc240a0..68a1aeb 100644
+index bc240a0..8d0a209 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
-@@ -73,3 +73,227 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
+@@ -73,3 +73,233 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
  pve/0060-PVE-backup-vma-reader-fix-verbose-restore-of-disks-b.patch
  pve/0061-PVE-backup-vma-reader-keep-vmstate-data-at-its-offse.patch
  pve/0062-PVE-backup-pbs-process-chunks-in-parallel.patch
@@ -299,8 +299,14 @@ index bc240a0..68a1aeb 100644
 +wsh/0272-target-sparc-a-probe-that-misses-the-tlb-no-longer-a.patch
 +wsh/0273-target-sparc-halt-the-cpu-in-the-idle-loop-of-solaris.patch
 +wsh/0274-tests-qtest-test-the-Solaris-2.1-and-2.2-idle-halts-o.patch
++wsh/0275-hw-sparc64-turning-a-tick-compare-off-drops-the-inte.patch
++wsh/0276-tests-qtest-test-that-turning-the-tick-compare-off-d.patch
++wsh/0277-accel-tcg-look-for-a-TB-under-the-page-lock-before-l.patch
++wsh/0278-tests-qtest-test-stores-to-a-sun4u-page-that-holds-c.patch
 +wsh/0279-hw-char-escc-pace-the-tx-interrupt-on-sun4m.patch
 +wsh/0280-tests-qtest-test-the-paced-tx-interrupt-of-the-sun4m-.patch
++wsh/0283-target-sparc-let-one-operand-fpops-ignore-rs1.patch
++wsh/0284-tests-qtest-test-one-operand-fpops-with-rs1-set-on-sun4m.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -52370,6 +52376,710 @@ index 0000000..dac9717
 ++
 ++    return g_test_run();
 ++}
+diff --git a/debian/patches/wsh/0275-hw-sparc64-turning-a-tick-compare-off-drops-the-inte.patch b/debian/patches/wsh/0275-hw-sparc64-turning-a-tick-compare-off-drops-the-inte.patch
+new file mode 100644
+index 0000000..2ba90de
+--- /dev/null
++++ b/debian/patches/wsh/0275-hw-sparc64-turning-a-tick-compare-off-drops-the-inte.patch
+@@ -0,0 +1,203 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] hw/sparc64: turning a tick compare off drops the interrupt
++ it latched
++
++FreeBSD 12.4 under Sun's OpenBoot 3.31 on sun4u died on some boots right
++after "jumping to kernel entry" with "qemu: fatal: Trap 0x0010 while trap
++level (5) >= MAXTL (5), Error state", pc 0xc0e14200, %tba 0xc0e169a0: 4
++of 48 boots with eight guests at a time on the published +wsh56, with
++virtio-net on pciB and with no NIC alike.
++
++OpenBoot keeps a 10 ms clock on level 14: %tick_cmpr stays put and its
++handler zeroes %tick. FreeBSD's _start raises %pil to 14, and
++sparc64_init() then zeroes %tick and turns the compare off (INT_DIS), but
++doesn't clear TICK_INT in %softint. When the compare matches between the
++two, TICK_INT stays set. cpu_setregs() writes FreeBSD's %tba and sets %tl
++to 1, and OpenBoot's SUNW,set-trap-table lowers %pil to 13 with interrupts
++on. The level 14 interrupt goes to FreeBSD's tl1_intr in the middle of
++the PROM's Forth and ends in intr_stray_level()'s printf; back in the
++PROM, its tba! writes 0xc0e169a0 (the address of thread0) to %tba. The
++next trap fetches from the kernel's bss (illtrap) and the traps nest to
++MAXTL.
++
++On the hardware the window is a few dozen instructions. Under TCG it is
++0.5 to 0.7 ms on an idle host and up to 1.8 ms on a loaded one: the
++first block on each of the kernel's fresh pages takes 150-250 us. With
++the 10 ms period that is the 5-10% seen.
++
++A compare the guest turns off (a write with INT_DIS set while it was on)
++now also clears the TICK_INT (STICK_INT for %stick_cmpr) it set itself
++and the guest hasn't cleared yet. The hardware would keep the bit; no
++guest is expected to want a clock interrupt from a compare it has just
++stopped. A bit the guest posted with %set_softint stays, and %hstick is
++left as it was. The trace event sparc64_cpu_tick_drop_latched shows
++each drop.
++
++Forwarded: no
++---
++ hw/sparc64/sparc64.c        |   53 ++++++++++++++++++++++++++++++++++++++++----
++ hw/sparc64/trace-events     |    1 
++ target/sparc/cpu.h          |    3 ++
++ target/sparc/int64_helper.c |    9 +++++++
++ 4 files changed, 62 insertions(+), 4 deletions(-)
++
++--- a/hw/sparc64/sparc64.c
+++++ b/hw/sparc64/sparc64.c
++@@ -25,6 +25,7 @@
++ 
++ #include "qemu/osdep.h"
++ #include "qapi/error.h"
+++#include "qemu/main-loop.h"
++ #include "target/sparc/cpu.h"
++ #include "hw/core/boards.h"
++ #include "hw/sparc/sparc64.h"
++@@ -88,11 +89,14 @@ typedef struct ResetData {
++ 
++ static CPUTimer *cpu_timer_create(const char *name, SPARCCPU *cpu,
++                                   QEMUBHFunc *cb, uint32_t frequency,
++-                                  uint64_t disabled_mask, uint64_t npt_mask)
+++                                  uint64_t disabled_mask, uint64_t npt_mask,
+++                                  uint32_t softint_bit)
++ {
++     CPUTimer *timer = g_new0(CPUTimer, 1);
++ 
++     timer->name = name;
+++    timer->cpu = cpu;
+++    timer->softint_bit = softint_bit;
++     timer->frequency = frequency;
++     timer->disabled_mask = disabled_mask;
++     timer->npt_mask = npt_mask;
++@@ -110,6 +114,7 @@ static void cpu_timer_reset(CPUTimer *ti
++ {
++     timer->disabled = 1;
++     timer->clock_offset = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+++    timer->latched = false;
++ 
++     timer_del(timer->qtimer);
++ }
++@@ -162,6 +167,7 @@ static void tick_irq(void *opaque)
++     timer->last_due = timer->expires;
++ 
++     env->softint |= SOFTINT_TIMER;
+++    timer->latched = true;
++     cpu_kick_irq(cpu);
++ }
++ 
++@@ -180,6 +186,7 @@ static void stick_irq(void *opaque)
++     }
++ 
++     env->softint |= SOFTINT_STIMER;
+++    timer->latched = true;
++     cpu_kick_irq(cpu);
++ }
++ 
++@@ -262,12 +269,50 @@ uint64_t cpu_tick_get_count(CPUTimer *ti
++     return real_count;
++ }
++ 
+++/*
+++ * A compare the guest turns off drops the interrupt it latched in %softint
+++ * and the guest hasn't cleared. The hardware keeps the bit, but a kernel
+++ * that stops the firmware's clock does so microseconds after raising %pil,
+++ * and under TCG those first instructions on fresh pages take half a
+++ * millisecond or more. Sun's OpenBoot's clock interrupt comes every
+++ * 10 ms, so a match came in that window on 5-10% of FreeBSD 12.4 boots.
+++ * FreeBSD stops the compare but doesn't clear TICK_INT; OpenBoot's
+++ * SUNW,set-trap-table then lowers %pil to 13 with the kernel's trap table
+++ * live, the interrupt lands in the kernel in the middle of the PROM's
+++ * Forth, and the PROM ends up writing a bad %tba:
+++ * "Trap 0x0010 while trap level (5) >= MAXTL (5)".
+++ * A soft interrupt the guest posted itself (set_softint) stays.
+++ */
+++static void cpu_timer_drop_latched(CPUTimer *timer)
+++{
+++    CPUSPARCState *env;
+++
+++    if (!timer->softint_bit || !timer->cpu) {
+++        return;
+++    }
+++    BQL_LOCK_GUARD();
+++    if (!timer->latched) {
+++        return;
+++    }
+++    env = &timer->cpu->env;
+++    timer->latched = false;
+++    if (env->softint & timer->softint_bit) {
+++        env->softint &= ~timer->softint_bit;
+++        trace_sparc64_cpu_tick_drop_latched(timer->name, env->softint);
+++        cpu_check_irqs(env);
+++    }
+++}
+++
++ void cpu_tick_set_limit(CPUTimer *timer, uint64_t limit)
++ {
++     int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+++    bool was_enabled = !timer->disabled;
++ 
++     uint64_t real_limit = limit & ~timer->disabled_mask;
++     timer->disabled = (limit & timer->disabled_mask) ? 1 : 0;
+++    if (was_enabled && timer->disabled) {
+++        cpu_timer_drop_latched(timer);
+++    }
++     timer->limit = limit;
++ 
++     int64_t expires = cpu_to_timer_ticks(real_limit, timer->frequency) +
++@@ -326,15 +371,15 @@ SPARCCPU *sparc64_cpu_devinit(const char
++ 
++     env->tick = cpu_timer_create("tick", cpu, tick_irq,
++                                   tick_frequency, TICK_INT_DIS,
++-                                  TICK_NPT_MASK);
+++                                  TICK_NPT_MASK, SOFTINT_TIMER);
++ 
++     env->stick = cpu_timer_create("stick", cpu, stick_irq,
++                                    stick_frequency, TICK_INT_DIS,
++-                                   TICK_NPT_MASK);
+++                                   TICK_NPT_MASK, SOFTINT_STIMER);
++ 
++     env->hstick = cpu_timer_create("hstick", cpu, hstick_irq,
++                                     hstick_frequency, TICK_INT_DIS,
++-                                    TICK_NPT_MASK);
+++                                    TICK_NPT_MASK, 0);
++ 
++     reset_info = g_new0(ResetData, 1);
++     reset_info->cpu = cpu;
++--- a/hw/sparc64/trace-events
+++++ b/hw/sparc64/trace-events
++@@ -21,6 +21,7 @@ sparc64_cpu_tick_set_count(const char *n
++ sparc64_cpu_tick_get_count(const char *name, uint64_t real_count, const char *npt, void *p) "%s get_count count=0x%"PRIx64" (npt %s) p=%p"
++ sparc64_cpu_tick_set_limit(const char *name, uint64_t real_limit, const char *dis, void *p, uint64_t limit, uint64_t t, uint64_t dt) "%s set_limit limit=0x%"PRIx64 " (%s) p=%p called with limit=0x%"PRIx64" at 0x%"PRIx64" (delta=0x%"PRIx64")"
++ sparc64_cpu_tick_set_limit_zero(const char *name) "%s set_limit limit=ZERO - not starting timer"
+++sparc64_cpu_tick_drop_latched(const char *name, uint32_t softint) "%s compare turned off with its interrupt latched: softint 0x%x"
++ ebus_pc87332_read(uint64_t addr, uint8_t index, uint8_t val) "port %"PRIu64" index 0x%02x -> 0x%02x"
++ ebus_pc87332_write(uint64_t addr, uint8_t index, uint64_t val) "port %"PRIu64" index 0x%02x <- 0x%02"PRIx64
++ ebus_dma_read(int n, uint64_t reg, uint32_t val) "engine %d reg 0x%"PRIx64" -> 0x%08x"
++--- a/target/sparc/cpu.h
+++++ b/target/sparc/cpu.h
++@@ -379,6 +379,9 @@ struct CPUTimer
++     uint64_t    limit;          /* as last written; not migrated */
++     int64_t     expires;        /* when qtimer was last set to fire */
++     int64_t     last_due;       /* when the last interrupt was due */
+++    ArchCPU    *cpu;            /* the CPU whose softint the timer sets */
+++    uint32_t    softint_bit;    /* that bit, if turning off drops it */
+++    bool        latched;        /* set it, not yet cleared; not migrated */
++ };
++ 
++ typedef struct CPUTimer CPUTimer;
++--- a/target/sparc/int64_helper.c
+++++ b/target/sparc/int64_helper.c
++@@ -281,6 +281,15 @@ trap_state *cpu_tsptr(CPUSPARCState* env
++  */
++ static bool do_modify_softint(CPUSPARCState *env, uint32_t value)
++ {
+++#if !defined(CONFIG_USER_ONLY)
+++    /* Once the guest clears a timer's bit, it is no longer latched. */
+++    if (!(value & SOFTINT_TIMER)) {
+++        env->tick->latched = false;
+++    }
+++    if (!(value & SOFTINT_STIMER)) {
+++        env->stick->latched = false;
+++    }
+++#endif
++     if (env->softint != value) {
++         env->softint = value;
++ #if !defined(CONFIG_USER_ONLY)
+diff --git a/debian/patches/wsh/0276-tests-qtest-test-that-turning-the-tick-compare-off-d.patch b/debian/patches/wsh/0276-tests-qtest-test-that-turning-the-tick-compare-off-d.patch
+new file mode 100644
+index 0000000..5dcd0a1
+--- /dev/null
++++ b/debian/patches/wsh/0276-tests-qtest-test-that-turning-the-tick-compare-off-d.patch
+@@ -0,0 +1,161 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test that turning the tick compare off drops
++ its interrupt on sun4u
++
++sun4u-tick-disable-test runs a boot PROM with interrupts off that arms
++%tick_cmpr 10 us ahead, waits for TICK_INT in %softint, turns the compare
++off and reads %softint (TICK_INT clear, wsh/0275). Then it arms the
++compare far ahead, posts TICK_INT with %set_softint and turns the compare
++off again (TICK_INT still set).
++
++The first check fails without 0275.
++
++Forwarded: no
++---
++ tests/qtest/meson.build               |    3 
++ tests/qtest/sun4u-tick-disable-test.c |  128 ++++++++++++++++++++++++++++++++++
++ 2 files changed, 130 insertions(+), 1 deletion(-)
++
++--- a/tests/qtest/meson.build
+++++ b/tests/qtest/meson.build
++@@ -237,7 +237,8 @@ qtests_sparc64 = \
++   ['prom-env-test', 'boot-serial-test', 'sun4u-cmd646-test',
++    'sun4u-idprom-test', 'sun4u-softint-test', 'sun4u-idle-test',
++    'sun4u-sabre-irq-test', 'sun4u-sabre-reset-test',
++-   'sun4u-migration-test', 'sun4u-mmu-context-test', 'sun4u-ultra5-test'] +   (host_os != 'windows' ? ['sun4u-sunhme-reset-test', 'sun4u-sab82532-test'] : [])
+++   'sun4u-migration-test', 'sun4u-mmu-context-test', 'sun4u-ultra5-test',
+++   'sun4u-tick-disable-test'] +   (host_os != 'windows' ? ['sun4u-sunhme-reset-test', 'sun4u-sab82532-test'] : [])
++ 
++ qtests_npcm7xx = \
++   ['npcm7xx_adc-test',
++--- /dev/null
+++++ b/tests/qtest/sun4u-tick-disable-test.c
++@@ -0,0 +1,128 @@
+++/*
+++ * QTest: turning the tick compare off drops the interrupt it latched
+++ *
+++ * A boot PROM arms %tick_cmpr 10 us ahead and, with interrupts off, waits
+++ * until %softint shows the tick's bit (TICK_INT), then writes %tick_cmpr
+++ * with INT_DIS set and reads %softint again. It then re-arms the compare
+++ * far ahead, posts TICK_INT itself with %set_softint and turns the
+++ * compare off once more.
+++ *
+++ * Sun's OpenBoot leaves its 10 ms clock running when it starts a kernel.
+++ * FreeBSD 12.4 raises %pil to 14 and stops the compare, but doesn't clear
+++ * a TICK_INT that came in between, and under TCG that window is half a
+++ * millisecond: OpenBoot's SUNW,set-trap-table later lowers %pil with the
+++ * kernel's trap table live and the stray interrupt ends in an error state
+++ * (wsh/0275). The compare now drops the bit it latched when it is turned
+++ * off; a bit the guest posted itself stays.
+++ *
+++ * SPDX-License-Identifier: GPL-2.0-or-later
+++ */
+++
+++#include "qemu/osdep.h"
+++#include "libqtest.h"
+++#include "qemu/bswap.h"
+++
+++/* RAM: %softint at each step, and a flag for the end */
+++#define RAM_LATCHED     0x818ULL        /* before the first turn-off */
+++#define RAM_DROPPED     0x800ULL        /* after it */
+++#define RAM_POSTED      0x808ULL        /* posted, after the second */
+++#define RAM_DONE        0x810ULL
+++#define PROM_WORDS      0x100
+++#define RESET           (0x20 / 4)      /* power-on reset: prom + 0x20 */
+++#define SOFTINT_TIMER   1
+++
+++/*
+++ * Runs from power-on reset: RED state, MMU off, PSTATE.IE clear, so the
+++ * tick's level 14 interrupt is never taken and its bit stays in %softint.
+++ */
+++static const uint32_t code[] = {
+++    0x83410000,     /*        rd    %tick, %g1 */
+++    0x820063e8,     /*        add   %g1, 1000, %g1  10 us on */
+++    0x83287001,     /*        sllx  %g1, 1, %g1 */
+++    0x83307001,     /*        srlx  %g1, 1, %g1     INT_DIS off */
+++    0xaf806000,     /*        wr    %g1, 0, %tick_cmpr */
+++    0x27004000,     /*        sethi %hi(0x1000000), %l3 */
+++    0x85458000,     /* spin:  rd    %softint, %g2 */
+++    0x8088a001,     /*        andcc %g2, 1, %g0     TICK_INT */
+++    0x12800005,     /*        bne   got */
+++    0x01000000,     /*         nop */
+++    0xa6a4e001,     /*        subcc %l3, 1, %l3 */
+++    0x12bffffb,     /*        bne   spin */
+++    0x01000000,     /*         nop */
+++    0xc4702818,     /* got:   stx   %g2, [%g0 + 0x818] */
+++    0x86102001,     /*        mov   1, %g3 */
+++    0x8728f03f,     /*        sllx  %g3, 63, %g3    INT_DIS */
+++    0xaf80e000,     /*        wr    %g3, 0, %tick_cmpr */
+++    0x85458000,     /*        rd    %softint, %g2 */
+++    0xc4702800,     /*        stx   %g2, [%g0 + 0x800] */
+++    0x0b100000,     /*        sethi %hi(0x40000000), %g5 */
+++    0xaf816000,     /*        wr    %g5, 0, %tick_cmpr  far ahead */
+++    0xa9802001,     /*        wr    %g0, 1, %set_softint */
+++    0xaf80e000,     /*        wr    %g3, 0, %tick_cmpr */
+++    0x85458000,     /*        rd    %softint, %g2 */
+++    0xc4702808,     /*        stx   %g2, [%g0 + 0x808] */
+++    0x88102001,     /*        mov   1, %g4 */
+++    0xc8702810,     /*        stx   %g4, [%g0 + 0x810] */
+++    0x10800000,     /* done:  ba    done */
+++    0x01000000,     /*         nop */
+++};
+++
+++static char *write_prom(void)
+++{
+++    uint32_t be[PROM_WORDS];
+++    char *path = NULL;
+++    int fd, i;
+++
+++    /* Anything else: b . */
+++    for (i = 0; i < PROM_WORDS; i++) {
+++        be[i] = cpu_to_be32(0x10800000);
+++    }
+++    for (i = 0; i < ARRAY_SIZE(code); i++) {
+++        be[RESET + i] = cpu_to_be32(code[i]);
+++    }
+++    fd = g_file_open_tmp("sun4u-tick-disable-prom-XXXXXX", &path, NULL);
+++    g_assert_cmpint(fd, >=, 0);
+++    g_assert_cmpint(write(fd, be, sizeof(be)), ==, sizeof(be));
+++    close(fd);
+++    return path;
+++}
+++
+++static void test_disable(void)
+++{
+++    g_autofree char *prom = write_prom();
+++    gint64 end = g_get_monotonic_time() + 10 * G_TIME_SPAN_SECOND;
+++    QTestState *qts = qtest_initf("-machine sun4u -accel tcg -nodefaults "
+++                                  "-bios %s", prom);
+++    uint64_t latched, dropped, posted;
+++
+++    while (!qtest_readq(qts, RAM_DONE) && g_get_monotonic_time() < end) {
+++        g_usleep(10000);
+++    }
+++    g_assert_cmpuint(qtest_readq(qts, RAM_DONE), ==, 1);
+++    latched = qtest_readq(qts, RAM_LATCHED);
+++    dropped = qtest_readq(qts, RAM_DROPPED);
+++    posted = qtest_readq(qts, RAM_POSTED);
+++    qtest_quit(qts);
+++    unlink(prom);
+++
+++    g_test_message("softint latched 0x%" PRIx64 ", after turning off 0x%"
+++                   PRIx64 ", posted and turned off 0x%" PRIx64,
+++                   latched, dropped, posted);
+++    /* The compare matched and latched TICK_INT */
+++    g_assert_cmpuint(latched & SOFTINT_TIMER, ==, SOFTINT_TIMER);
+++    /* Turning the compare off dropped it */
+++    g_assert_cmpuint(dropped & SOFTINT_TIMER, ==, 0);
+++    /* A TICK_INT the guest posted stays when the compare is turned off */
+++    g_assert_cmpuint(posted & SOFTINT_TIMER, ==, SOFTINT_TIMER);
+++}
+++
+++int main(int argc, char **argv)
+++{
+++    g_test_init(&argc, &argv, NULL);
+++
+++    if (qtest_has_accel("tcg")) {
+++        qtest_add_func("sun4u-tick-disable/latched", test_disable);
+++    }
+++
+++    return g_test_run();
+++}
+diff --git a/debian/patches/wsh/0277-accel-tcg-look-for-a-TB-under-the-page-lock-before-l.patch b/debian/patches/wsh/0277-accel-tcg-look-for-a-TB-under-the-page-lock-before-l.patch
+new file mode 100644
+index 0000000..c9eaa02
+--- /dev/null
++++ b/debian/patches/wsh/0277-accel-tcg-look-for-a-TB-under-the-page-lock-before-l.patch
+@@ -0,0 +1,106 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] accel/tcg: look for a TB under the page lock before locking a
++ page collection
++
++A store to a RAM page that holds translated code goes through
++notdirty_write() to tb_invalidate_phys_range_fast(). That locked a page
++collection first: page_collection_lock() allocates a tree, then locks
++and adds an entry for each page of each TB on the page, all before it
++looks for a TB the store overlaps. Most such stores overlap none, and
++the page keeps its code, so every later store to it comes the same way.
++
++On SPARC that is the common case: the PLT is in the data segment, on
++the same pages as the GOT and the library's data. NetBSD 11.1's awk
++loop on sun4u (one call into libc after another) spent about a third of
++QEMU's host time there: page_collection_lock, page_trylock_add, malloc
++and free, page_find_alloc and the tree's compare (perf, with symbols).
++
++Walk the page's TBs under its own lock first and lock the collection
++only when one overlaps the store. With no TB left on the page the page
++is unprotected, as tb_invalidate_phys_page_range__locked() does.
++
++Measured on NetBSD 11.1 sun4u (OpenBIOS, 512 MB), the series through
++wsh/0268 built twice with the same configure, without and with this
++patch, the two run side by side on two CPUs each, 4 pairs, medians:
++
++  awk loop (1M rounds)         14.87 s  10.17 s  1.43x (1.39-1.50)
++  sh arithmetic loop (20000)    4.48 s   2.48 s  1.82x (1.66-1.87)
++  150 x fork and exec           8.84 s   8.00 s  1.09x
++  boot to login                59.8 s   53.7 s   1.12x
++
++A compiled ALU loop, a deep-recursion loop (window traps) and gzip
++change by less than the spread (0.99-1.01x).
++
++Tested: the sparc64 qtests (boot-serial, endianness, prom-env and the
++sun4u ones, 124 cases) pass; sun4u-smc-test (next patch) passes, and
++fails when the new check never finds a TB.
++
++Forwarded: no
++---
++ accel/tcg/tb-maint.c | 45 +++++++++++++++++++++++++++++++++++++++++++-
++ 1 file changed, 44 insertions(+), 1 deletion(-)
++
++diff --git a/accel/tcg/tb-maint.c b/accel/tcg/tb-maint.c
++index 4313864..ca6681e 100644
++--- a/accel/tcg/tb-maint.c
+++++ b/accel/tcg/tb-maint.c
++@@ -1202,6 +1202,45 @@ void tb_invalidate_phys_range(CPUState *cpu, tb_page_addr_t start,
++     page_collection_unlock(pages);
++ }
++ 
+++/*
+++ * Whether a TB on page @p overlaps [@start, @last], a range in that page.
+++ * Most writes to a page that holds code miss every TB on it: on SPARC the
+++ * PLT is in the data segment, next to the GOT and the library's data, and
+++ * each such write comes here. Answer that under the one page lock, without
+++ * page_collection_lock(), which allocates a tree and an entry for each page
+++ * of each TB on the page. With no TB left on the page, writes to it stop
+++ * taking the slow path, as tb_invalidate_phys_page_range__locked() does.
+++ */
+++static bool tb_page_range_has_tb(PageDesc *p, tb_page_addr_t start,
+++                                 tb_page_addr_t last)
+++{
+++    TranslationBlock *tb;
+++    PageForEachNext n;
+++    bool hit = false;
+++
+++    page_lock(p);
+++    PAGE_FOR_EACH_TB(start, last, p, tb, n) {
+++        tb_page_addr_t tb_start = tb_page_addr0(tb);
+++        tb_page_addr_t tb_last = tb_start + tb->size - 1;
+++
+++        if (n == 0) {
+++            tb_last = MIN(tb_last, tb_start | ~TARGET_PAGE_MASK);
+++        } else {
+++            tb_start = tb_page_addr1(tb);
+++            tb_last = tb_start + (tb_last & ~TARGET_PAGE_MASK);
+++        }
+++        if (!(tb_last < start || tb_start > last)) {
+++            hit = true;
+++            break;
+++        }
+++    }
+++    if (!hit && !p->first_tb) {
+++        tlb_unprotect_code(start);
+++    }
+++    page_unlock(p);
+++    return hit;
+++}
+++
++ /*
++  * len must be <= 8 and start must be a multiple of len.
++  * Called via softmmu_template.h when code areas are written to with
++@@ -1214,8 +1253,12 @@ void tb_invalidate_phys_range_fast(CPUState *cpu, ram_addr_t start,
++ 
++     if (p) {
++         ram_addr_t last = start + len - 1;
++-        struct page_collection *pages = page_collection_lock(start, last);
+++        struct page_collection *pages;
++ 
+++        if (!tb_page_range_has_tb(p, start, last)) {
+++            return;
+++        }
+++        pages = page_collection_lock(start, last);
++         tb_invalidate_phys_page_range__locked(cpu, pages, p,
++                                               start, last, ra);
++         page_collection_unlock(pages);
+diff --git a/debian/patches/wsh/0278-tests-qtest-test-stores-to-a-sun4u-page-that-holds-c.patch b/debian/patches/wsh/0278-tests-qtest-test-stores-to-a-sun4u-page-that-holds-c.patch
+new file mode 100644
+index 0000000..79d2f05
+--- /dev/null
++++ b/debian/patches/wsh/0278-tests-qtest-test-stores-to-a-sun4u-page-that-holds-c.patch
+@@ -0,0 +1,210 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test stores to a sun4u page that holds code
++
++A loop in RAM, run with the MMU off, stores its count and result to
++data words in its own 8K page on each pass: stores to a code page that
++overlap no TB. After 1000 passes it rewrites one of its instructions
++("mov 1, %g1" becomes "mov 2, %g1") with a store and a flush, and runs
++1000 more. The result before the rewrite must come from the old
++instruction, the last one from the new.
++
++It guards wsh/0277, which skips the page collection when a store to a
++code page overlaps no TB: with that check made to never find a TB the
++last result is 1, the stale translation.
++
++Forwarded: no
++---
++ tests/qtest/meson.build      |   4 ++--
++ tests/qtest/sun4u-smc-test.c | 168 +++++++++++++++++++++++++++++++++++
++ 2 files changed, 170 insertions(+), 2 deletions(-)
++ create mode 100644 tests/qtest/sun4u-smc-test.c
++
++diff --git a/tests/qtest/meson.build b/tests/qtest/meson.build
++index af1c676..940b116 100644
++--- a/tests/qtest/meson.build
+++++ b/tests/qtest/meson.build
++@@ -237,8 +237,8 @@ qtests_sparc64 = \
++   ['prom-env-test', 'boot-serial-test', 'sun4u-cmd646-test',
++    'sun4u-idprom-test', 'sun4u-softint-test', 'sun4u-idle-test',
++    'sun4u-sabre-irq-test', 'sun4u-sabre-reset-test',
++-   'sun4u-migration-test', 'sun4u-mmu-context-test', 'sun4u-ultra5-test',
++-   'sun4u-tick-disable-test'] +   (host_os != 'windows' ? ['sun4u-sunhme-reset-test', 'sun4u-sab82532-test'] : [])
+++   'sun4u-migration-test', 'sun4u-mmu-context-test', 'sun4u-smc-test',
+++   'sun4u-ultra5-test', 'sun4u-tick-disable-test'] +   (host_os != 'windows' ? ['sun4u-sunhme-reset-test', 'sun4u-sab82532-test'] : [])
++ 
++ qtests_npcm7xx = \
++   ['npcm7xx_adc-test',
++diff --git a/tests/qtest/sun4u-smc-test.c b/tests/qtest/sun4u-smc-test.c
++new file mode 100644
++index 0000000..23da149
++--- /dev/null
+++++ b/tests/qtest/sun4u-smc-test.c
++@@ -0,0 +1,168 @@
+++/*
+++ * QTest: stores to a page that holds translated code on sun4u
+++ *
+++ * A store to a RAM page that holds translated code takes the slow path,
+++ * which invalidates the TBs the store overlaps. Most such stores miss
+++ * every TB (data next to code: on SPARC the PLT sits in the data
+++ * segment), and they must leave the code alone; a store into an
+++ * instruction must make the next run of it see the new one.
+++ *
+++ * The PROM jumps to a loop in RAM that the test wrote, with the MMU off.
+++ * Each pass stores to data words in the loop's own page. After N passes
+++ * the guest rewrites an instruction of the loop ("mov 1, %g1" becomes
+++ * "mov 2, %g1"), flushes it and runs N more passes. The last result must
+++ * come from the new instruction, the one before the rewrite from the old.
+++ *
+++ * SPDX-License-Identifier: GPL-2.0-or-later
+++ */
+++
+++#include "qemu/osdep.h"
+++#include "libqtest.h"
+++#include "qemu/bswap.h"
+++
+++#define CODE_PA         0x10000ULL      /* the loop, in one 8K page */
+++#define DATA_PA         (CODE_PA + 0x800)
+++#define RES_LAST        (DATA_PA + 0x00)  /* %g1 of the last pass */
+++#define RES_COUNT       (DATA_PA + 0x08)  /* passes */
+++#define RES_DONE        (DATA_PA + 0x10)
+++#define RES_BEFORE      (DATA_PA + 0x18)  /* %g1 before the rewrite */
+++#define PASSES          1000            /* each side of the rewrite */
+++
+++#define G0  0
+++#define G1  1
+++#define G2  2
+++#define G3  3
+++#define G4  4
+++#define G5  5
+++
+++#define NOP             0x01000000
+++
+++static uint32_t sethi(uint32_t v, int rd)
+++{
+++    return (rd << 25) | (4 << 22) | (v >> 10);
+++}
+++
+++static uint32_t arith_imm(int op3, int rs1, int imm, int rd)
+++{
+++    return (2u << 30) | (rd << 25) | (op3 << 19) | (rs1 << 14) | (1 << 13) |
+++           (imm & 0x1fff);
+++}
+++
+++#define or_imm(rs1, imm, rd)    arith_imm(0x02, rs1, imm, rd)
+++#define add_imm(rs1, imm, rd)   arith_imm(0x00, rs1, imm, rd)
+++#define sub_imm(rs1, imm, rd)   arith_imm(0x04, rs1, imm, rd)
+++#define mov_imm(imm, rd)        or_imm(G0, imm, rd)
+++#define jmpl_imm(rs1, imm, rd)  arith_imm(0x38, rs1, imm, rd)
+++#define flush_imm(rs1, imm)     arith_imm(0x3b, rs1, imm, 0)
+++
+++/* ld/st [rs1 + imm] */
+++static uint32_t mem_imm(int op3, int rd, int rs1, int imm)
+++{
+++    return (3u << 30) | (rd << 25) | (op3 << 19) | (rs1 << 14) | (1 << 13) |
+++           (imm & 0x1fff);
+++}
+++
+++#define stx_imm(rd, rs1, imm)   mem_imm(0x0e, rd, rs1, imm)
+++#define stw_imm(rd, rs1, imm)   mem_imm(0x04, rd, rs1, imm)
+++
+++/* brz/brnz rs1, from word index from to to */
+++static uint32_t br_to(int rcond, int rs1, int from, int to)
+++{
+++    int d = to - from;
+++
+++    return (rcond << 25) | (3 << 22) | (((d >> 14) & 3) << 20) | (rs1 << 14) |
+++           (d & 0x3fff);
+++}
+++
+++#define brz_to(rs1, from, to)   br_to(1, rs1, from, to)
+++
+++static uint32_t ba_to(int from, int to)
+++{
+++    return (8 << 25) | (2 << 22) | ((to - from) & 0x3fffff);
+++}
+++
+++enum { L_LOOP = 2, L_PATCH = 14, L_DONE = 21 };
+++
+++static void write_loop(QTestState *qts)
+++{
+++    const uint32_t mov2 = mov_imm(2, G1);
+++    const uint32_t code[] = {
+++        [0] = sethi(CODE_PA, G2),
+++        [1] = mov_imm(0, G3),
+++        [L_LOOP] = mov_imm(1, G1),                      /* rewritten */
+++        [3] = stx_imm(G1, G2, RES_LAST - CODE_PA),
+++        [4] = add_imm(G3, 1, G3),
+++        [5] = stx_imm(G3, G2, RES_COUNT - CODE_PA),
+++        [6] = sub_imm(G3, PASSES, G4),
+++        [7] = brz_to(G4, 7, L_PATCH),
+++        [8] = NOP,
+++        [9] = sub_imm(G3, 2 * PASSES, G4),
+++        [10] = brz_to(G4, 10, L_DONE),
+++        [11] = NOP,
+++        [12] = ba_to(12, L_LOOP),
+++        [13] = NOP,
+++        [L_PATCH] = stx_imm(G1, G2, RES_BEFORE - CODE_PA),
+++        [15] = sethi(mov2, G5),
+++        [16] = or_imm(G5, mov2 & 0x3ff, G5),
+++        [17] = stw_imm(G5, G2, L_LOOP * 4),
+++        [18] = flush_imm(G2, L_LOOP * 4),
+++        [19] = ba_to(19, L_LOOP),
+++        [20] = NOP,
+++        [L_DONE] = mov_imm(1, G5),
+++        [22] = stx_imm(G5, G2, RES_DONE - CODE_PA),
+++        [23] = ba_to(23, 23),
+++        [24] = NOP,
+++    };
+++    int i;
+++
+++    for (i = 0; i < ARRAY_SIZE(code); i++) {
+++        qtest_writel(qts, CODE_PA + 4 * i, code[i]);
+++    }
+++}
+++
+++/* PROM: at the power-on reset vector (+ 0x20), jump to the loop */
+++static char *write_prom(void)
+++{
+++    uint32_t be[16] = { 0 };
+++    char *path = NULL;
+++    int fd;
+++
+++    be[8] = cpu_to_be32(sethi(CODE_PA, G1));
+++    be[9] = cpu_to_be32(jmpl_imm(G1, 0, G0));
+++    be[10] = cpu_to_be32(NOP);
+++    fd = g_file_open_tmp("sun4u-smc-XXXXXX.bin", &path, NULL);
+++    g_assert_cmpint(fd, >=, 0);
+++    g_assert_cmpint(write(fd, be, sizeof(be)), ==, sizeof(be));
+++    close(fd);
+++    return path;
+++}
+++
+++static void test_smc(void)
+++{
+++    g_autofree char *prom = write_prom();
+++    QTestState *qts = qtest_initf("-machine sun4u -accel tcg -nodefaults "
+++                                  "-bios %s -S", prom);
+++    int i;
+++
+++    write_loop(qts);
+++    qtest_qmp_assert_success(qts, "{'execute': 'cont'}");
+++    for (i = 0; i < 1000 && !qtest_readq(qts, RES_DONE); i++) {
+++        g_usleep(10 * 1000);
+++    }
+++    g_assert_cmphex(qtest_readq(qts, RES_DONE), ==, 1);
+++    g_assert_cmpuint(qtest_readq(qts, RES_COUNT), ==, 2 * PASSES);
+++    g_assert_cmphex(qtest_readq(qts, RES_BEFORE), ==, 1);
+++    g_assert_cmphex(qtest_readq(qts, RES_LAST), ==, 2);
+++    qtest_quit(qts);
+++    unlink(prom);
+++}
+++
+++int main(int argc, char **argv)
+++{
+++    g_test_init(&argc, &argv, NULL);
+++
+++    if (qtest_has_accel("tcg")) {
+++        qtest_add_func("/sun4u/smc/code-page-stores", test_smc);
+++    }
+++    return g_test_run();
+++}
 diff --git a/debian/patches/wsh/0279-hw-char-escc-pace-the-tx-interrupt-on-sun4m.patch b/debian/patches/wsh/0279-hw-char-escc-pace-the-tx-interrupt-on-sun4m.patch
 new file mode 100644
 index 0000000..d3d02ee
@@ -52770,6 +53480,325 @@ index 0000000..5e67de3
 ++    qtest_add_func("/sun4m/escc-tx/write-while-busy", test_write_while_busy);
 ++    qtest_add_func("/sun4m/escc-tx/reset-while-busy", test_reset_while_busy);
 ++    qtest_add_func("/sun4m/escc-tx/unpaced", test_unpaced);
+++
+++    return g_test_run();
+++}
+diff --git a/debian/patches/wsh/0283-target-sparc-let-one-operand-fpops-ignore-rs1.patch b/debian/patches/wsh/0283-target-sparc-let-one-operand-fpops-ignore-rs1.patch
+new file mode 100644
+index 0000000..5278dc0
+--- /dev/null
++++ b/debian/patches/wsh/0283-target-sparc-let-one-operand-fpops-ignore-rs1.patch
+@@ -0,0 +1,118 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] target/sparc: let one-operand FPops ignore rs1
++
++The FPop1 instructions with one source operand (FMOV, FNEG, FABS,
++FSQRT and the conversions FiTO*, F*TOi, F*TO*, F*TOx, FxTO*) have an
++rs1 field they don't use. The SPARC V8 manual shows it as "unused
++(zero)": software should write zero there, and nothing makes a chip
++trap when it doesn't. Since the move to decodetree (QEMU 8.2) QEMU
++took these instructions only with rs1 0 and raised an illegal
++instruction for any other value; before 8.2 translate.c read only rs2
++and rd for them.
++
++The assembler of Plan 9 from Bell Labs' 2nd Edition (1995) leaves
++rs1 = rd in these words: fitod %f2, %f2 is 0x85a09902, rs1 2. Its
++SPARC binaries ran on the SPARCstation 10 and 20 they were built for,
++so SuperSPARC ignores the field. On QEMU every 2nd Edition program that
++converts an integer to floating point died with "sys: trap: illegal
++instruction" (awk at pc 0x3130), and with awk the kernel build (mk).
++
++The 30 one-operand patterns now match any rs1 ("-----", not decoded).
++insns.decode is shared, so sparc64 takes the same words too: V9's
++reserved-opcode rule (6.3.11) is about opcodes, and these opcodes are
++assigned. No other FPop1 pattern has these opf values, and decodetree
++finds no overlap. What an UltraSPARC does with a nonzero rs1 there was
++not checked on hardware.
++
++Tested: Plan 9 2nd Edition on SS-10 and SS-20, awk 'BEGIN { print
++1+1.5 }' prints 2.5 instead of trapping, and the kernel builds in the
++guest; wsh/0284 tests the words; qtest-sparc and qtest-sparc64 pass.
++
++Forwarded: no
++---
++ target/sparc/insns.decode | 65 +++++++++++++++++++++------------------
++ 1 file changed, 35 insertions(+), 30 deletions(-)
++
++diff --git a/target/sparc/insns.decode b/target/sparc/insns.decode
++index ffc24a0..3c5060b 100644
++--- a/target/sparc/insns.decode
+++++ b/target/sparc/insns.decode
++@@ -314,18 +314,23 @@ RESTORE     10 ..... 111101 ..... . .............          @r_r_ri
++ DONE        10 00000 111110 00000 0 0000000000000
++ RETRY       10 00001 111110 00000 0 0000000000000
++ 
++-FMOVs       10 ..... 110100 00000 0 0000 0001 .....        @r_r2
++-FMOVd       10 ..... 110100 00000 0 0000 0010 .....        @d_d2
++-FMOVq       10 ..... 110100 00000 0 0000 0011 .....        @q_q2
++-FNEGs       10 ..... 110100 00000 0 0000 0101 .....        @r_r2
++-FNEGd       10 ..... 110100 00000 0 0000 0110 .....        @d_d2
++-FNEGq       10 ..... 110100 00000 0 0000 0111 .....        @q_q2
++-FABSs       10 ..... 110100 00000 0 0000 1001 .....        @r_r2
++-FABSd       10 ..... 110100 00000 0 0000 1010 .....        @d_d2
++-FABSq       10 ..... 110100 00000 0 0000 1011 .....        @q_q2
++-FSQRTs      10 ..... 110100 00000 0 0010 1001 .....        @r_r2
++-FSQRTd      10 ..... 110100 00000 0 0010 1010 .....        @d_d2
++-FSQRTq      10 ..... 110100 00000 0 0010 1011 .....        @q_q2
+++# The one-operand FPops below ignore rs1 (bits 18-14). V8 shows the field
+++# as unused (zero), something for software to write as zero, and V7 and V8
+++# chips execute these instructions whatever it holds; Plan 9 from Bell Labs'
+++# assembler (2nd Edition) leaves rs1 = rd there, as in fitod %f2, %f2
+++# (0x85a09902). QEMU before 8.2 ignored it too.
+++FMOVs       10 ..... 110100 ----- 0 0000 0001 .....        @r_r2
+++FMOVd       10 ..... 110100 ----- 0 0000 0010 .....        @d_d2
+++FMOVq       10 ..... 110100 ----- 0 0000 0011 .....        @q_q2
+++FNEGs       10 ..... 110100 ----- 0 0000 0101 .....        @r_r2
+++FNEGd       10 ..... 110100 ----- 0 0000 0110 .....        @d_d2
+++FNEGq       10 ..... 110100 ----- 0 0000 0111 .....        @q_q2
+++FABSs       10 ..... 110100 ----- 0 0000 1001 .....        @r_r2
+++FABSd       10 ..... 110100 ----- 0 0000 1010 .....        @d_d2
+++FABSq       10 ..... 110100 ----- 0 0000 1011 .....        @q_q2
+++FSQRTs      10 ..... 110100 ----- 0 0010 1001 .....        @r_r2
+++FSQRTd      10 ..... 110100 ----- 0 0010 1010 .....        @d_d2
+++FSQRTq      10 ..... 110100 ----- 0 0010 1011 .....        @q_q2
++ FADDs       10 ..... 110100 ..... 0 0100 0001 .....        @r_r_r
++ FADDd       10 ..... 110100 ..... 0 0100 0010 .....        @d_d_d
++ FADDq       10 ..... 110100 ..... 0 0100 0011 .....        @q_q_q
++@@ -351,24 +356,24 @@ FdMULq      10 ..... 110100 ..... 0 0110 1110 .....        @q_d_d
++ FNHADDs     10 ..... 110100 ..... 0 0111 0001 .....        @r_r_r
++ FNHADDd     10 ..... 110100 ..... 0 0111 0010 .....        @d_d_d
++ FNsMULd     10 ..... 110100 ..... 0 0111 1001 .....        @d_r_r
++-FsTOx       10 ..... 110100 00000 0 1000 0001 .....        @d_r2
++-FdTOx       10 ..... 110100 00000 0 1000 0010 .....        @d_d2
++-FqTOx       10 ..... 110100 00000 0 1000 0011 .....        @d_q2
++-FxTOs       10 ..... 110100 00000 0 1000 0100 .....        @r_d2
++-FxTOd       10 ..... 110100 00000 0 1000 1000 .....        @d_d2
++-FxTOq       10 ..... 110100 00000 0 1000 1100 .....        @q_d2
++-FiTOs       10 ..... 110100 00000 0 1100 0100 .....        @r_r2
++-FdTOs       10 ..... 110100 00000 0 1100 0110 .....        @r_d2
++-FqTOs       10 ..... 110100 00000 0 1100 0111 .....        @r_q2
++-FiTOd       10 ..... 110100 00000 0 1100 1000 .....        @d_r2
++-FsTOd       10 ..... 110100 00000 0 1100 1001 .....        @d_r2
++-FqTOd       10 ..... 110100 00000 0 1100 1011 .....        @d_q2
++-FiTOq       10 ..... 110100 00000 0 1100 1100 .....        @q_r2
++-FsTOq       10 ..... 110100 00000 0 1100 1101 .....        @q_r2
++-FdTOq       10 ..... 110100 00000 0 1100 1110 .....        @q_d2
++-FsTOi       10 ..... 110100 00000 0 1101 0001 .....        @r_r2
++-FdTOi       10 ..... 110100 00000 0 1101 0010 .....        @r_d2
++-FqTOi       10 ..... 110100 00000 0 1101 0011 .....        @r_q2
+++FsTOx       10 ..... 110100 ----- 0 1000 0001 .....        @d_r2
+++FdTOx       10 ..... 110100 ----- 0 1000 0010 .....        @d_d2
+++FqTOx       10 ..... 110100 ----- 0 1000 0011 .....        @d_q2
+++FxTOs       10 ..... 110100 ----- 0 1000 0100 .....        @r_d2
+++FxTOd       10 ..... 110100 ----- 0 1000 1000 .....        @d_d2
+++FxTOq       10 ..... 110100 ----- 0 1000 1100 .....        @q_d2
+++FiTOs       10 ..... 110100 ----- 0 1100 0100 .....        @r_r2
+++FdTOs       10 ..... 110100 ----- 0 1100 0110 .....        @r_d2
+++FqTOs       10 ..... 110100 ----- 0 1100 0111 .....        @r_q2
+++FiTOd       10 ..... 110100 ----- 0 1100 1000 .....        @d_r2
+++FsTOd       10 ..... 110100 ----- 0 1100 1001 .....        @d_r2
+++FqTOd       10 ..... 110100 ----- 0 1100 1011 .....        @d_q2
+++FiTOq       10 ..... 110100 ----- 0 1100 1100 .....        @q_r2
+++FsTOq       10 ..... 110100 ----- 0 1100 1101 .....        @q_r2
+++FdTOq       10 ..... 110100 ----- 0 1100 1110 .....        @q_d2
+++FsTOi       10 ..... 110100 ----- 0 1101 0001 .....        @r_r2
+++FdTOi       10 ..... 110100 ----- 0 1101 0010 .....        @r_d2
+++FqTOi       10 ..... 110100 ----- 0 1101 0011 .....        @r_q2
++ 
++ FMOVscc     10 rd:5  110101 0 cond:4 1 cc:1 0 000001 rs2:5
++ FMOVdcc     10 ..... 110101 0 cond:4 1 cc:1 0 000010 ..... \
+diff --git a/debian/patches/wsh/0284-tests-qtest-test-one-operand-fpops-with-rs1-set-on-sun4m.patch b/debian/patches/wsh/0284-tests-qtest-test-one-operand-fpops-with-rs1-set-on-sun4m.patch
+new file mode 100644
+index 0000000..5be85cd
+--- /dev/null
++++ b/debian/patches/wsh/0284-tests-qtest-test-one-operand-fpops-with-rs1-set-on-sun4m.patch
+@@ -0,0 +1,189 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test one-operand FPops with rs1 set on sun4m
++
++sun4m-fpop-rs1-test runs, from a tiny boot PROM, one FPop1 instruction
++with one source operand and a nonzero rs1 on the SS-5, after loading
++its operand into %f2 and %f3 from RAM, and stores the result: it must
++get to the end without a trap and with the right value.
++
++8 cases: Plan 9's fitod %f2, %f2 (0x85a09902, rs1 2; the test checks
++that its encoder makes that word), the same with rs1 0, fitos (rs1 31),
++fstod (3), fdtoi (30), fmovs (17), fnegs (1) and fsqrtd (9). Without
++wsh/0283 every case but rs1 0 takes trap 2 (illegal instruction).
++
++Forwarded: no
++---
++ tests/qtest/meson.build           |   2 +-
++ tests/qtest/sun4m-fpop-rs1-test.c | 150 ++++++++++++++++++++++++++++++
++ 2 files changed, 151 insertions(+), 1 deletion(-)
++ create mode 100644 tests/qtest/sun4m-fpop-rs1-test.c
++
++diff --git a/tests/qtest/meson.build b/tests/qtest/meson.build
++index 8afea5e..e29df54 100644
++--- a/tests/qtest/meson.build
+++++ b/tests/qtest/meson.build
++@@ -211,7 +211,7 @@ qtests_sparc = ['prom-env-test', 'm48t59-test', 'boot-serial-test',
++                 'sun4m-pil-delay-slot-test',
++                 'sun4m-solaris-smp-idle-test',
++                 'sun4m-linux-idle-test',
++-                'sun4m-fsr-rd-test',
+++                'sun4m-fsr-rd-test', 'sun4m-fpop-rs1-test',
++                 'sun4m-cs4231-test',
++                 'sun4m-esp-test',
++                 'sun4m-mmu-ctx-ifetch-test',
++diff --git a/tests/qtest/sun4m-fpop-rs1-test.c b/tests/qtest/sun4m-fpop-rs1-test.c
++new file mode 100644
++index 0000000..d8dcdac
++--- /dev/null
+++++ b/tests/qtest/sun4m-fpop-rs1-test.c
++@@ -0,0 +1,150 @@
+++/*
+++ * QTest: one-operand FPops with rs1 set on sun4m
+++ *
+++ * The FPop1 instructions with one source operand (FMOVs, FNEGs, FSQRTd,
+++ * the conversions) don't use their rs1 field, and V7 and V8 chips execute
+++ * them whatever it holds. Plan 9 from Bell Labs' 2nd Edition assembler
+++ * leaves rs1 = rd there: fitod %f2, %f2 is 0x85a09902. QEMU 8.2 to 11.1
+++ * took these words only with rs1 0 and raised an illegal instruction trap
+++ * for any other rs1.
+++ *
+++ * A boot PROM enables the FPU, loads the operand into %f2 (and %f3) from
+++ * RAM, runs one FPop with rs2 %f2 and the case's rs1 and rd, and stores
+++ * %f<rd> (and %f<rd+1>) to RAM. It must get to the end without a trap,
+++ * with the right result.
+++ *
+++ * SPDX-License-Identifier: GPL-2.0-or-later
+++ */
+++
+++#include "qemu/osdep.h"
+++#include "libqtest.h"
+++#include "qemu/bswap.h"
+++
+++/* RAM: the trap marker, the end marker, the operand and the result */
+++#define RAM_TRAP        0x1020ULL
+++#define RAM_DONE        0x1024ULL
+++#define RAM_OUT         0x1050ULL
+++#define PROM_WORDS      0x200
+++#define CODE            0x100           /* word index of the code */
+++
+++/* FPop1: op 2, op3 0x34 */
+++#define FPOP1(rd, rs1, opf, rs2) \
+++    (0x81a00000u | ((rd) << 25) | ((rs1) << 14) | ((opf) << 5) | (rs2))
+++
+++typedef struct FpopCase {
+++    const char *name;
+++    unsigned opf, rs1, rd;
+++    uint32_t in[2];             /* %f2, %f3 */
+++    uint32_t out[2];            /* %f<rd>, %f<rd+1> */
+++    unsigned words;             /* result words to check */
+++} FpopCase;
+++
+++static const FpopCase cases[] = {
+++    /* Plan 9's fitod %f2, %f2 (0x85a09902): 7 -> 7.0 */
+++    { "fitod-rs1-2", 0xc8, 2, 2, { 7, 0 }, { 0x401c0000, 0 }, 2 },
+++    { "fitod-rs1-0", 0xc8, 0, 4, { 7, 0 }, { 0x401c0000, 0 }, 2 },
+++    { "fitos-rs1-31", 0xc4, 31, 5, { 0xfffffffd, 0 }, { 0xc0400000 }, 1 },
+++    { "fstod-rs1-3", 0xc9, 3, 6, { 0x3fc00000, 0 }, { 0x3ff80000, 0 }, 2 },
+++    { "fdtoi-rs1-30", 0xd2, 30, 5, { 0x40040000, 0 }, { 2 }, 1 },
+++    { "fmovs-rs1-17", 0x01, 17, 6, { 0x12345678, 0 }, { 0x12345678 }, 1 },
+++    { "fnegs-rs1-1", 0x05, 1, 4, { 0x3f800000, 0 }, { 0xbf800000 }, 1 },
+++    { "fsqrtd-rs1-9", 0x2a, 9, 4, { 0x40100000, 0 }, { 0x40000000, 0 }, 2 },
+++};
+++
+++/*
+++ * The PROM: a trap table whose entries store their trap type at RAM_TRAP
+++ * and stop, and at 0x400 the test. It runs from reset: MMU off, so
+++ * instructions come from the PROM and data from RAM.
+++ */
+++static char *write_prom(const FpopCase *c)
+++{
+++    uint32_t code[] = {
+++        0x03000004,                 /* sethi %hi(0x1000), %g1 */
+++        0x82106fa0,                 /* or    %g1, 0xfa0, %g1 */
+++        0x81886000,                 /* wr    %g1, %psr     EF, PIL 15, S, ET */
+++        0x01000000,                 /* nop */
+++        0x01000000,                 /* nop */
+++        0x01000000,                 /* nop */
+++        0x03000004,                 /* sethi %hi(0x1000), %g1 */
+++        0x05000000 | (c->in[0] >> 10),      /* sethi %hi(in0), %g2 */
+++        0x8410a000 | (c->in[0] & 0x3ff),    /* or    %g2, %lo(in0), %g2 */
+++        0xc4206040,                 /* st    %g2, [%g1 + 0x40] */
+++        0x05000000 | (c->in[1] >> 10),      /* sethi %hi(in1), %g2 */
+++        0x8410a000 | (c->in[1] & 0x3ff),    /* or    %g2, %lo(in1), %g2 */
+++        0xc4206044,                 /* st    %g2, [%g1 + 0x44] */
+++        0xc5006040,                 /* ld    [%g1 + 0x40], %f2 */
+++        0xc7006044,                 /* ld    [%g1 + 0x44], %f3 */
+++        FPOP1(c->rd, c->rs1, c->opf, 2),
+++        0xc1206050 | (c->rd << 25),         /* st %f<rd>, [%g1 + 0x50] */
+++        0xc1206054 | ((c->rd + 1) << 25),   /* st %f<rd+1>, [%g1 + 0x54] */
+++        0x86102001,                 /* mov   1, %g3 */
+++        0xc6206024,                 /* st    %g3, [%g1 + 0x24]  done */
+++        0x10800000,                 /* b     . */
+++        0x01000000,                 /*  nop */
+++    };
+++    uint32_t be[PROM_WORDS] = { 0 };
+++    char *path = NULL;
+++    int fd, i;
+++
+++    /* Reset (trap 0): b 0x400 */
+++    be[0] = cpu_to_be32(0x10800000 | CODE);
+++    be[1] = cpu_to_be32(0x01000000);
+++    /* Trap i: store i at RAM_TRAP and stop */
+++    for (i = 1; i < CODE / 4; i++) {
+++        be[4 * i] = cpu_to_be32(0x03000004);         /* sethi %hi(0x1000), %g1 */
+++        be[4 * i + 1] = cpu_to_be32(0x84102000 | i); /* mov   i, %g2 */
+++        be[4 * i + 2] = cpu_to_be32(0xc4206020);     /* st    %g2, [%g1 + 0x20] */
+++        be[4 * i + 3] = cpu_to_be32(0x10800000);     /* b     . */
+++    }
+++    for (i = 0; i < ARRAY_SIZE(code); i++) {
+++        be[CODE + i] = cpu_to_be32(code[i]);
+++    }
+++    fd = g_file_open_tmp("sun4m-fpop-rs1-prom-XXXXXX", &path, NULL);
+++    g_assert_cmpint(fd, >=, 0);
+++    g_assert_cmpint(write(fd, be, sizeof(be)), ==, sizeof(be));
+++    close(fd);
+++    return path;
+++}
+++
+++static void test_fpop_rs1(const void *data)
+++{
+++    const FpopCase *c = data;
+++    g_autofree char *prom = write_prom(c);
+++    gint64 end = g_get_monotonic_time() + 30 * G_TIME_SPAN_SECOND;
+++    QTestState *qts = qtest_initf("-machine SS-5 -accel tcg -bios %s", prom);
+++    unsigned i;
+++
+++    while (qtest_readl(qts, RAM_TRAP) == 0 &&
+++           qtest_readl(qts, RAM_DONE) == 0) {
+++        g_assert_cmpint(g_get_monotonic_time(), <, end);
+++        g_usleep(1000);
+++    }
+++    /* An illegal instruction would be trap type 2 */
+++    g_assert_cmphex(qtest_readl(qts, RAM_TRAP), ==, 0);
+++    g_assert_cmpuint(qtest_readl(qts, RAM_DONE), ==, 1);
+++    for (i = 0; i < c->words; i++) {
+++        g_assert_cmphex(qtest_readl(qts, RAM_OUT + 4 * i), ==, c->out[i]);
+++    }
+++    qtest_quit(qts);
+++    unlink(prom);
+++}
+++
+++int main(int argc, char **argv)
+++{
+++    int i;
+++
+++    g_test_init(&argc, &argv, NULL);
+++
+++    /* The case from Plan 9's awk is that word exactly */
+++    g_assert_cmphex(FPOP1(2, 2, 0xc8, 2), ==, 0x85a09902);
+++
+++    if (qtest_has_accel("tcg")) {
+++        for (i = 0; i < ARRAY_SIZE(cases); i++) {
+++            g_autofree char *name =
+++                g_strdup_printf("sun4m-fpop-rs1/%s", cases[i].name);
+++            qtest_add_data_func(name, &cases[i], test_fpop_rs1);
+++        }
+++    }
 ++
 ++    return g_test_run();
 ++}
