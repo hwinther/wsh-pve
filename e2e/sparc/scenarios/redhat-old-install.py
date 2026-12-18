@@ -36,6 +36,11 @@ the disk Sun-labelled (sunlabel.py, the install targets' 3 GiB disk) unless DISK
                  installer and first boot; the 2.2 releases don't need it
   LABEL          linux: the new disk's label gets / and swap slices (5.1, by RELEASE)
   POWER_OFF      0: end with `halt` and quit QEMU (5.1, by RELEASE: no poweroff(8), no power-off)
+  BIOS           ss5.bin: Sun's PROM. The install boots the tree's TFTP image (TFTP, by RELEASE) with
+                 `boot net <APPEND>` from netboot.py on the tap, no -no-reboot (the PROM resets once at
+                 power-on; QEMU is stopped at the install's reboot); the first boot has a keyboard for
+                 Stop-A and `ttya io`. README.md, "Red Hat Linux 5.1 and 5.2 installs": only 6.0's and
+                 6.1's first boots pass (2.0.3x oopses in sunkbd_inchar)
 
 6.0 (kernel 2.2.5, the C installer of 5.x): the installer shows only on the framebuffer (its ramdisk's
 /dev/console is the VT; with `serial` on the command line init switches to ttyS0, but nothing of the
@@ -86,17 +91,21 @@ RELEASES = {
     # Operation not supported by device"), the packages from the tree ISO on the CD drive
     "5.1": {"KERNEL": "/images/tftpboot.img", "INITRD": "piggyback", "METHOD": "cd", "APPEND": "ks",
             "KS_FROM": "nfs", "NET": "tap", "VGA": "none", "CONSOLE": "serial", "NOGRAPHIC": "1",
-            "TX_PACE_NS": "100000", "CHECK": r"Linux \S+ 2\.0\.33", "LABEL": "linux", "POWER_OFF": "0"},
+            "TX_PACE_NS": "100000", "CHECK": r"Linux \S+ 2\.0\.33", "LABEL": "linux", "POWER_OFF": "0",
+            "TFTP": "/images/tftpboot.img"},
     "5.2": {"KERNEL": "/images/tftpboot.img", "INITRD": "/images/ramdisk.img", "METHOD": "cd",
             "APPEND": "ks", "KS_FROM": "nfs", "NET": "tap", "VGA": "none", "CONSOLE": "serial",
-            "NOGRAPHIC": "1", "TX_PACE_NS": "100000", "CHECK": r"Linux \S+ 2\.0\.35"},
+            "NOGRAPHIC": "1", "TX_PACE_NS": "100000", "CHECK": r"Linux \S+ 2\.0\.35",
+            "TFTP": "/images/tftpboot.img"},
     # 6.0's installer only runs on the framebuffer: matched by OCR, keys on the Sun keyboard; it gets
     # its kickstart file by BOOTP and NFS on the tap (`ks`; kickstart_nfs.py): it mounts a ks floppy
     # only as vfat, which neither its kernel nor its ramdisk's modules have
     "6.0": {"KERNEL": "/kernels/vmlinux32", "INITRD": "/images/ramdisk.img", "METHOD": "cd",
-            "APPEND": "ks", "KS_FROM": "nfs", "NET": "tap", "VGA": "cg3", "CONSOLE": "fb", "NOGRAPHIC": "0"},
+            "APPEND": "ks", "KS_FROM": "nfs", "NET": "tap", "VGA": "cg3", "CONSOLE": "fb", "NOGRAPHIC": "0",
+            "TFTP": "/images/tftp32.img"},
     "6.1": {"KERNEL": "/kernels/vmlinux32", "INITRD": "/boot/initrd32.img", "METHOD": "http",
-            "APPEND": "ks=floppy", "KS_FROM": "floppy", "NET": "user", "VGA": "none", "CONSOLE": "serial", "NOGRAPHIC": "1"},
+            "APPEND": "ks=floppy", "KS_FROM": "floppy", "NET": "user", "VGA": "none", "CONSOLE": "serial", "NOGRAPHIC": "1",
+            "TFTP": "/images/tftp32.img"},
 }
 DEFAULTS = {**_sparc32.DEFAULTS, "RELEASE": "", "KERNEL": "", "INITRD": "", "METHOD": "", "APPEND": "", "KS_FROM": "",
             "VGA": "", "CONSOLE": "", "NOGRAPHIC": "", "NET": "", "BOOT": "c",
@@ -104,7 +113,7 @@ DEFAULTS = {**_sparc32.DEFAULTS, "RELEASE": "", "KERNEL": "", "INITRD": "", "MET
             "COMMANDS": "uname -a; cat /etc/redhat-release; df -k; /sbin/fdisk -l /dev/sda; cat /etc/silo.conf;"
                         " grep BOOTPROTO /etc/sysconfig/network-scripts/ifcfg-eth0;"
                         " /sbin/ifconfig eth0; /sbin/route -n",
-            "CHECK": "", "TIMEOUT": "3600", "BOOT_ONLY": "", "TX_PACE_NS": "",
+            "CHECK": "", "TIMEOUT": "3600", "BOOT_ONLY": "", "TX_PACE_NS": "", "TFTP": "",
             "IDLE_SECONDS": "30", "IDLE_BELOW": "10", "LABEL": "", "POWER_OFF": ""}
 
 
@@ -132,8 +141,14 @@ def disk_args(v, out):
     the network first and needs a keyboard for Stop-A (_sparc32.sun_prom_ok), which -nographic has
     none of."""
     trace = "sparc_linux_idle_*" if int(v["IDLE_SECONDS"]) else ""
-    return machine_args({**v, "BOOT": "c", "VGA": "none", "CONSOLE": "serial", "NOGRAPHIC": "1",
-                         "REFRESH": "0", "NET": "user", "TRACE": trace}, out)
+    # a Sun PROM: no -nographic, so the PROM has a keyboard for Stop-A and gets `ttya io` (prom_boot)
+    return machine_args({**v, "BOOT": "c", "VGA": "none", "CONSOLE": "serial",
+                         "NOGRAPHIC": "" if sun_prom(v) else "1", "REFRESH": "0", "NET": "user",
+                         "TRACE": trace}, out)
+
+
+def sun_prom(v):
+    return not v["BIOS"].startswith("openbios")
 
 
 def qemu_args(v, out):
@@ -164,6 +179,13 @@ def qemu_args(v, out):
         f.write(ks)
     if v["METHOD"] == "http":
         OLD.serve_tree(v["ISO"], out)
+    if sun_prom(v):
+        # a Sun PROM loads no -kernel: `boot net <APPEND>` from the tree's TFTP image (its ramdisk
+        # appended), served by netboot.py on the tap once the PROM is at `ok` (install())
+        v["TFTP_PATH"] = os.path.join(out, "redhat-tftp")
+        with open(v["TFTP_PATH"], "wb") as f:
+            f.write(OLD.iso_file(v["ISO"], v["TFTP"]))
+        v = {**v, "NET": "tap", "NOGRAPHIC": ""}
     args = machine_args(v, out)
     if v["KS_FROM"] == "nfs":
         # the BOOTP reply names the file; the installer mounts 10.0.2.2:/ks and reads ks.cfg
@@ -179,6 +201,8 @@ def qemu_args(v, out):
                 f.write(answer_media.fat12_image({"KS.CFG": ks.encode()}, label="WSHLAB_KS"))
         args += ["-drive", f"file={floppy},if=floppy,index=0,format=raw"]
     # -no-reboot: the install's reboot ends QEMU (with -kernel OpenBIOS would start the installer again)
+    if sun_prom(v):
+        return args  # ss5.bin resets once at power-on: no -no-reboot; install() stops QEMU at the reboot
     return args + ["-no-reboot", "-kernel", paths["KERNEL"], "-initrd", paths["INITRD"], "-append", v["APPEND"]]
 
 
@@ -208,6 +232,8 @@ SCREENS = [
 
 
 # a dialog the kickstart file should have answered: the run fails here rather than at TIMEOUT
+# The install's end with a Sun PROM (no -no-reboot): init's last line, or the PROM's banner after it
+REBOOTED = r"rebooting system|Keyboard Present|No Keyboard"
 STUCK = [r"Bad Mount Point", r"bad argument to \w+", r"Kickstart Error", r"Hostname Lookup",
          r"No BOOTP reply", r"mount failed"]
 
@@ -229,16 +255,42 @@ def press(m, v, keys):
 def install(m, v):
     """Kernel to the install's reboot, which ends QEMU (-no-reboot)."""
     t0 = time.time()
+    if sun_prom(v):
+        # its power-on network boot (RARP unanswered) to `ok` by Stop-A, then the TFTP image
+        if v["CONSOLE"] == "fb":
+            _sparc32.fb_prom_ok(m)
+            m.snap("PROM prompt")
+            _sparc32.start_netboot(v["TFTP_PATH"], m.out)
+            m.fb_type(f"boot net {v['APPEND']}\r")
+        else:
+            keyboard, _ = _sparc32.sun_prom_ok(m)
+            m.snap("PROM prompt")
+            if keyboard:
+                m.fb_type("ttya io\r")
+                m.expect(r"ok ", 30)
+            _sparc32.start_netboot(v["TFTP_PATH"], m.out)
+            m.send(f"boot net {v['APPEND']}\r")
     if v["CONSOLE"] != "fb":
         m.expect(r"Linux version 2\.[02]\.\d+", 300)
         m.snap("kernel banner")
         m.expect(r"Red Hat install init version \d+\.\d+", 600)
         m.snap("installer")
     screens = list(SCREENS)
+    if sun_prom(v):
+        # on the tap (netboot) nothing answers 6.1's DHCP: the address by hand, the lab as gateway
+        static = f"\t{v['IP']}\t{v['NETMASK']}\t10.0.2.2\t10.0.2.2" + _redhat.F12
+        screens = [(p, t, static if t == "Configure TCP/IP" else k) for p, t, k in screens]
     end = t0 + int(v["TIMEOUT"])
+    # (on the framebuffer only init's line: the PROM's banner stays there until the kernel clears it)
+    rebooted = [REBOOTED if v["CONSOLE"] != "fb" else r"rebooting system"] if sun_prom(v) else []
     try:
         while True:
-            i, text = OLD.wait_screen(m, v, [p for p, _, _ in screens] + STUCK, max(10, end - time.time()))
+            pats = [p for p, _, _ in screens] + STUCK + rebooted
+            i, text = OLD.wait_screen(m, v, pats, max(10, end - time.time()))
+            if rebooted and i == len(pats) - 1:
+                m.snap("rebooting")
+                m.stop()
+                break
             if i >= len(screens):
                 m.snap("stuck")
                 raise RuntimeError(f"the installer stopped at a dialog: {text!r}")
@@ -250,12 +302,12 @@ def install(m, v):
         if m.proc.returncode != 0:
             raise
     m.metrics["install_s"] = round(time.time() - t0, 1)
-    m.log("the install rebooted (QEMU ended by -no-reboot)")
+    m.log("the install rebooted (QEMU ended by -no-reboot, or stopped at the reboot)")
 
 
 def first_boot(m, v, metrics):
     t0 = time.time()
-    _redhat.boot_disk(m, v)
+    _redhat.boot_disk(m, {**v, "CONSOLE": "serial"})  # disk_args' console (6.0 installs on the cg3)
     # BOOT_ONLY: a disk this scenario installed, whose first boot set the password
     boot_only = v["BOOT_ONLY"] == "1"
     _redhat.login(m, v["ROOT_PASSWORD"] if boot_only else "")
