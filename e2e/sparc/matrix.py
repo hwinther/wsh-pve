@@ -715,10 +715,14 @@ MATRICES["lemu-sun4m-stopa"] = list(MATRICES["stopa"])
 # in trace.log) and off (<guest>-noidle: above 80%, the loop spins). Red Hat 5.2's 2.0.35 (the 2.0
 # matcher: need_resched a global), Red Hat 6.0's 2.2.5 (2.2's matcher with 2.2.5's schedule(), wsh/0315),
 # Red Hat 6.2's 2.2.14 and Debian 4.0's 2.6.18 (the 2.2 to 2.6 matcher; pm_idle stays NULL). The 5.2 and
-# 6.0 disks are redhat-old-install.py's (installed under OpenBIOS on an SS-5, root wshlab). On a ref
+# 6.0 disks are redhat-old-install.py's (installed under OpenBIOS on an SS-5, root wshlab). All four with
+# -nographic (NOGRAPHIC=1, qemu-server's `vga: serial0`, as they were installed): with the keyboard's
+# ESCC there, Linux 2.0's keyboard interrupt oopses at boot (it dereferences the VT a serial console
+# never allocates; redhat-old-installer.py). On a ref
 # without the option (LEMU master ca1051ba43) the idle cases fail at ~100% of a core and the noidle
 # cases at QEMU's start (no linux-idle property): that is the baseline, not a fault of the branch.
-LINUX_IDLE_LEMU = {"PROMPT": "login:", "PASSWORD": "wshlab", "TRACE": "sparc_linux_idle_match*", "CPU_BELOW": "10"}
+LINUX_LEMU = {"PROMPT": "login:", "PASSWORD": "wshlab", "NOGRAPHIC": "1"}
+LINUX_IDLE_LEMU = {**LINUX_LEMU, "TRACE": "sparc_linux_idle_match*", "CPU_BELOW": "10"}
 LEMU_LINUX_IDLE_GUESTS = [
     ("redhat52-ss5", "install-redhat52-ss5.raw", "Linux 2.0 idle loop"),
     ("redhat60-ss5", "install-redhat60-ss5.raw", "Linux 2.2 idle loop"),
@@ -731,7 +735,7 @@ MATRICES["lemu-sun4m-linux-idle"] = [
     for case in [
         (f"{guest}-idle", "idle.py", disk, None, {**LINUX_IDLE_LEMU, "TRACE_EXPECT": loop}),
         (f"{guest}-noidle", "idle.py", disk, None,
-         {"PROMPT": "login:", "PASSWORD": "wshlab", "MACHINE": "SS-5,linux-idle=off", "CPU_ABOVE": "80"}),
+         {**LINUX_LEMU, "MACHINE": "SS-5,linux-idle=off", "CPU_ABOVE": "80"}),
     ]
 ]
 # The ESCC's transmit pacing on a LEMU branch (suite sun4m-escc-pace, for branches with wsh-pve's pve-qemu
