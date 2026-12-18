@@ -364,14 +364,9 @@ MATRICES["solaris10-install"] = [
 # 50185979370, 2026-12-17), so their idle cases run again. A guest goes back in here only when a ref's
 # firmware stops it again.
 #
-# Debian 13 on LEMU master (88d8e6fed6) is still expected to fail, for another reason: GRUB and the
-# kernel load and the root file system checks clean, then systemd's `Failed to mount boot.mount -
-# /boot` (sda1, ~40 s later: a failed mount, not the `Timed out waiting for device` of a busy host),
-# `local-fs.target` fails and the boot stops in emergency mode. The kernel runs with `quiet`, so the
-# console has no I/O error to name the cause. The same on feat/sun4u-openboot-bsd (0aa0c67368); it
-# passed in 114 s on feat/sun4u-sabre-ino (a00dc28eab), so a sabre interrupt fix on master is the likely
-# end of it. The lab's own build stops there too, under both firmwares (OBP_DISKS below). The emergency
-# mode prompt is in LEMU_FAIL, so such a case fails in ~80 s instead of waiting its 30 min.
+# Debian 13 can still stop in emergency mode on LEMU, as on wsh-pve: its stored disk mounts /boot by a
+# UUID the whole disk also carries (see the debian13-sun4u row below), not a LEMU or sabre bug. The
+# emergency mode prompt is in LEMU_FAIL, so such a case fails in ~80 s instead of waiting its 30 min.
 LEMU_PW = {"PASSWORD": "wshlab"}
 # What ends a boot early: a kernel panic, the firmware giving up or systemd's emergency mode (else the
 # case waits its TIMEOUT) (a panic at a line start or after a kernel timestamp: NetBSD's boot prints
@@ -478,8 +473,8 @@ OBP = {"BIOS": "ultra5-obp-3.31.bin", "MEM": "1024"}
 OBP_FAIL = {"FAIL": r"(^|\] )panic(\[cpu| - kernel|: )|Kernel panic|BOP_ALLOC failed|Fast Data Access MMU Miss|"
                     r"Unhandled Exception|Can't open boot device|The file just loaded does not appear to be "
                     r"executable|Boot load failed|No valid state has been set|Memory Address not Aligned"}
-# (case prefix, stored disk, GUEST of _sparc64.GUESTS, variables for both firmware). Debian 13's stored
-# disk stops in emergency mode (/boot) under both firmwares at the time of writing, so it isn't here.
+# (case prefix, stored disk, GUEST of _sparc64.GUESTS, variables for both firmware). Debian 13 joins once
+# its stored disk is reinstalled with the /boot fstab fix (README.md, "Debian 13 on sun4u").
 # FreeBSD 12.4 needs the ebus' BAR0 at 0xf0000000 from reset (pve-qemu wsh/0266).
 OBP_DISKS = [
     ("sol7", "install-sol7-sun4u.raw", "solaris", {"TIMEOUT": "1800"}),
