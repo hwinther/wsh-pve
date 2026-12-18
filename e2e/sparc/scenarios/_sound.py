@@ -1,5 +1,6 @@
 """SOUND=1 in the sparc32 boot scenarios (sunos-boot-disk.py, solaris-boot-disk.py, and fb-display.py
-on its ttya shell with a framebuffer): play a tone through the SS-5's CS4231 from the logged-in
+on its ttya shell with a framebuffer): play a tone through the SS-5's CS4231 (or the DBRI of the
+SS-10, SS-20 and LX under their Sun boot PROMs, matrix.py's `sound-dbri`) from the logged-in
 guest and check what QEMU's `wav` audiodev recorded (submodules/SPARC.md, "Audio").
 
 The tone is made in the guest, since none of the installed disks has Sun's demo sounds: 3 s of a
@@ -36,6 +37,16 @@ Variables:
                   then unmaps them: a model that kept them froze the guest at the next play
                   (pve-qemu wsh/0211)                                             (none)
   SOUND_ABORT_S   seconds of the long play before Ctrl-C                          (2)
+  RECORD          1 = record instead (sets AUDIO=dbus; not with SOUND): a 400 Hz square wave
+                  from the lab goes into QEMU's audio input (dbus_audio.ToneSource on the
+                  D-Bus display, peer to peer), the guest records 3 s of 8 kHz u-law (the
+                  device's default format) with `audiorecord -t 3` on Solaris (the .au header
+                  cut off in the guest) and `dd if=/dev/audio bs=32 count=750` on SunOS 4.1.x
+                  (reads of a whole record buffer at most: dd counts a short read as a
+                  record) and measures the file itself (`od -b | nawk`: the span of samples louder
+                  than silence, their sign changes); the run fails unless the file is 24,000
+                  bytes, the tone fills at least 2.5 s of it and its frequency is 400 Hz
+                  (+-2%). Metrics record_*                                      (none)
 """
 import os
 import re
@@ -49,6 +60,10 @@ for _d in (os.path.dirname(HERE), os.path.join(HERE, "..", "..", "audio")):
     if os.path.isfile(os.path.join(_d, "wavcheck.py")) and _d not in sys.path:
         sys.path.append(_d)
 import wavcheck  # noqa: E402
+
+LAB = os.path.dirname(HERE)  # dbus_audio.py: next to lab.py
+if LAB not in sys.path:
+    sys.path.append(LAB)
 
 FREQ = 400
 SECONDS = 3
@@ -71,10 +86,19 @@ def enabled(v):
     return v.get("SOUND") == "1"
 
 
+def record_enabled(v):
+    return v.get("RECORD") == "1"
+
+
 def prepare(v):
-    """In qemu_args(): SOUND=1 records the codec into <out>/audio.wav."""
+    """In qemu_args(): SOUND=1 records the codec into <out>/audio.wav; RECORD=1 takes the audio
+    through the D-Bus display, for the tone source."""
+    if enabled(v) and record_enabled(v):
+        raise ValueError("SOUND and RECORD: one at a time (the wav backend has no input)")
     if enabled(v):
         v["AUDIO"] = "wav"
+    if record_enabled(v):
+        v["AUDIO"] = "dbus"
 
 
 def wav_seconds(path):
@@ -168,6 +192,106 @@ def play(m, v, guest, background=None):
     m.metrics.update({"sound_cmd_s": played["host_s"], "sound_guest_s": guest_s,
                       "sound_wav_at_prompt_s": played["wav_at_prompt_s"]})
     return played
+
+
+REC_CMD = {"sunos": f"/usr/bin/time dd if=/dev/audio of=/tmp/rec.u bs=32 count={BYTES // 32}",
+           "solaris": f"/usr/bin/time audiorecord -t {SECONDS} /tmp/rec.au"}
+# u-law: bit 7 is the sign (set: positive); 0x7e, 0x7f, 0xfe and 0xff are about zero. Over the
+# samples louder than that: the first and last offset, the sign changes, how many. od collapses
+# repeated lines into `*`, so the offset comes from each line's own (octal) field. The program goes
+# into a file a line at a time (the tty takes 256 characters a line).
+REC_AWK = [
+    "BEGIN{f=-1;l=-1;c=0;q=0;s=-1}",
+    "$1==\"*\"{next}",
+    "NF>1{o=0;for(k=1;k<=length($1);k++)o=o*8+substr($1,k,1);"
+    "for(i=2;i<=NF;i++){x=$i;b=substr(x,1,1)*64+substr(x,2,1)*8+substr(x,3,1);"
+    "if(b%128<126){q++;if(f<0)f=o+i-2;l=o+i-2;p=(b>=128);if(s>=0&&p-s)c++;s=p}}}",
+    "END{print \"REC-\" \"RESULT\", f, l, c, q}",
+]
+REC_ANALYSE = "od -b /tmp/rec.u | nawk -f /tmp/rec.awk"
+
+
+def au_header_size(text):
+    """The header size of an .au file from `od -b -N 8` (bytes 4-7, big-endian), or None."""
+    octets = []
+    for line in text.splitlines():
+        octets += [int(x, 8) for x in line.split()[1:] if re.fullmatch(r"[0-7]{3}", x)]
+    if len(octets) < 8 or bytes(octets[:4]) != b".snd":
+        return None
+    return int.from_bytes(bytes(octets[4:8]), "big")
+
+
+def record(m, v, guest):
+    """RECORD=1: the tone into QEMU's input, 3 s recorded and measured in the guest; raises on a
+    problem. Returns the measurements (also in m.metrics, record_*)."""
+    import dbus_audio
+
+    m.send("echo RECORD-''READY\r")
+    m.expect(r"RECORD-READY", 60)
+    m.expect(PROMPT, 60)
+    src = dbus_audio.ToneSource(m.dbus_display_client(), hz=FREQ).start()
+    try:
+        m.snap("record: tone source connected")
+        t0 = time.time()
+        printed = shell(m, REC_CMD[guest], 120)
+        host_s = time.time() - t0
+    finally:
+        src.stop()
+    header = None
+    if guest == "solaris":
+        header = au_header_size(shell(m, "od -b -N 8 /tmp/rec.au"))
+        if header is None:
+            raise RuntimeError("record: /tmp/rec.au is not an .au file")
+        shell(m, f"dd if=/tmp/rec.au of=/tmp/rec.u ibs={header} skip=1 obs=8192")
+    size = shell(m, "wc -c < /tmp/rec.u")
+    shell(m, "rm -f /tmp/rec.awk")
+    for line in REC_AWK:
+        shell(m, f"echo '{line}' >> /tmp/rec.awk")
+    out = shell(m, REC_ANALYSE, 600)
+    m.snap("record: recorded and measured")
+    real = re.search(r"real\s+([\d.:]+)|([\d.]+)\s+real", printed)
+    guest_s = None
+    if real:
+        val = real.group(1) or real.group(2)
+        guest_s = float(val.split(":")[-1]) + (60 * float(val.split(":")[0]) if ":" in val else 0)
+    n = re.search(r"^\s*(\d+)\s*$", size, re.M)
+    n = int(n.group(1)) if n else None
+    res = re.search(r"REC-RESULT (-?\d+) (-?\d+) (\d+) (\d+)", out)
+    first, last, changes, loud = (int(x) for x in res.groups()) if res else (-1, -1, 0, 0)
+    span = (last - first + 1) / RATE if first >= 0 else 0.0
+    hz = round(changes / 2 / span, 2) if span else None
+    rec = {"bytes": n, "au_header": header, "tone_s": round(span, 3), "hz": hz, "start_s": round(first / RATE, 3) if first >= 0 else None,
+           "loud": round(loud / (span * RATE), 3) if span else None, "guest_s": guest_s, "cmd_s": round(host_s, 2),
+           "source": {k: src.stats.get(k) for k in ("reads", "bytes", "format", "registered")},
+           "source_error": src.error}
+    m.log(f"record: {rec}")
+    m.metrics.update({f"record_{k}": val for k, val in rec.items()})
+    reasons = []
+    if src.error:
+        reasons.append(f"the tone source: {src.error}")
+    if n != BYTES:
+        reasons.append(f"{n} bytes recorded, not {BYTES}")
+    if span < SECONDS - 0.5:
+        reasons.append(f"the tone fills {span:.3f} s of the recording, not {SECONDS - 0.5} s or more")
+    if hz is None or abs(hz - FREQ) > FREQ * 0.02:
+        reasons.append(f"the recorded tone is {hz} Hz, not {FREQ}")
+    if rec["loud"] is not None and rec["loud"] < 0.95:
+        reasons.append(f"only {rec['loud']:.0%} of the tone's span is louder than silence")
+    if reasons:
+        raise RuntimeError("record: " + "; ".join(reasons))
+    m.log("record: ok")
+    return rec
+
+
+def record_after(m, v, guest):
+    """RECORD=1 in a boot scenario before its power-off: record()'s result, or its error to raise
+    after the power-off; None without RECORD."""
+    if not record_enabled(v):
+        return None
+    try:
+        return record(m, v, guest)
+    except Exception as e:  # noqa: BLE001 - the run fails on it after the power-off
+        return e
 
 
 def abort(m, v):

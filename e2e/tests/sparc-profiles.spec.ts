@@ -537,8 +537,9 @@ test.describe('a CD that answers as a disk (cd_as_disk)', () => {
 })
 
 // Sound (`audio0: device=cs4231`): the SPARCstation 5's built-in CS4231 gets the backend through
-// `-machine audiodev=` (submodules/SPARC.md, "Audio"); SS-10/SS-20 (DBRI), sun4u and SPICE are
-// refused. CI runs against the published packages: what the option does needs a qemu-server that
+// `-machine audiodev=` (submodules/SPARC.md, "Audio"); SS-10, the SS-20 under OpenBIOS (no node for
+// its DBRI), sun4u and SPICE are refused (the DBRI of the LX and of the SS-20 under its Sun PROM:
+// the next block). CI runs against the published packages: what the option does needs a qemu-server that
 // has it, and QEMU starting it a pve-qemu-kvm whose sun4m has the audiodev property (each probed
 // once, skipped otherwise); the refusals hold with either qemu-server where the older one refuses
 // too (the unknown device), and are skipped where it accepted the config.
@@ -596,9 +597,10 @@ test.describe('sound on the SS-5 (audio0: device=cs4231)', () => {
       params: { arch: 'sparc', audio0: 'device=cs4231', memory: 256 },
     },
     {
-      message:
-        "sparc: audio0 is not supported on SS-20, its sound chip (DBRI) isn't emulated; only SS-5 has sound (device cs4231)",
-      name: 'SS-20',
+      // the part both qemu-server versions give: "isn't emulated" before device dbri, "has no node
+      // under OpenBIOS" with it
+      message: 'sparc: audio0 is not supported on SS-20, its sound chip (DBRI) ',
+      name: 'SS-20 under OpenBIOS',
       old: UNKNOWN,
       params: { arch: 'sparc', audio0: 'device=cs4231,driver=none', machine: 'SS-20', memory: 512 },
     },
@@ -642,6 +644,48 @@ test.describe('sound on the SS-5 (audio0: device=cs4231)', () => {
         : UNKNOWN,
     )
     expect(await vmConfFile(vmid)).not.toContain('audio0:')
+  })
+})
+
+// Sound on the DBRI (`audio0: device=dbri`): the LX and the SS-20 under its Sun PROM, whose PROMs make
+// the chip's node, get the backend through `-machine audiodev=` as the SS-5 does (submodules/SPARC.md,
+// "Recording through the DBRI"). Skipped until the installed qemu-server has the device.
+test.describe('sound on the DBRI (audio0: device=dbri)', () => {
+  let hasDbri = false
+
+  test.beforeAll(async () => {
+    const { code } = await pveExec(['grep', '-q', 'cs4231 dbri', '/usr/share/perl5/PVE/QemuServer.pm'])
+    hasDbri = code === 0
+  })
+
+  const machines: { name: string; params: Record<string, number | string> }[] = [
+    { name: 'LX', params: { bios: 'lx.bin', machine: 'LX', memory: 128 } },
+    { name: 'SS-20 with its Sun PROM', params: { bios: 'ss20_v2.25_rom', machine: 'SS-20', memory: 512 } },
+  ]
+  for (const m of machines) {
+    test(`${m.name}: -audiodev and -machine audiodev, no -device`, async () => {
+      // eslint-disable-next-line playwright/no-skipped-test -- until the published qemu-server has dbri
+      test.skip(!hasDbri, 'the installed qemu-server has no dbri yet')
+      const vmid = await createVm({ arch: 'sparc', audio0: 'device=dbri,driver=none', name: 'sparc-dbri', ...m.params })
+      const cmd = await showcmd(vmid)
+      expect(cmd).toContain("-machine 'audiodev=none-backend0'")
+      expect(cmd).toContain("-audiodev 'none,id=none-backend0'")
+      expect(cmd).not.toMatch(/-device '[^']*(hda|AC97|sb16|cs4231|dbri)/)
+    })
+  }
+
+  test('create refused: the DBRI on the SS-10', async () => {
+    // eslint-disable-next-line playwright/no-skipped-test -- until the published qemu-server has dbri
+    test.skip(!hasDbri, 'the installed qemu-server has no dbri yet')
+    const vmid = Number(await pve.get<string>('/cluster/nextid'))
+    const refused = await pve.refused('POST', `/nodes/${NODE}/qemu`, {
+      arch: 'sparc',
+      audio0: 'device=dbri,driver=none',
+      machine: 'SS-10',
+      memory: 256,
+      vmid,
+    })
+    expect(refused.message).toContain("its sound chip (DBRI) needs the SS-10's Sun PROM, which isn't offered")
   })
 })
 

@@ -194,6 +194,7 @@ docker run --rm -v /mnt/os/iso:/mnt/os/iso:ro -v /mnt/os/disks:/mnt/os/disks:ro 
 | `solaris10` | (`pve_matrix.py solaris10` runs the same checks on a VM created through PVE) `sparc64-boot-cd.py GUEST=solaris10`: the Solaris 10 1/13 DVD on `sun4u` to the installer's first screen, the language and terminal questions answered on ttya, the IDE disk attached (`dad0`) without `Interrupt not seen after set_features`. **Needs the Sun DVD** `sol-10-u11-ga-sparc-dvd.iso` in `--iso` (Oracle's media, not in the repository) and a package with the patched `openbios-sparc64` and pve-qemu `wsh/0021`; with older packages it fails. `sol10-linktoggle-sparc64` (`sparc64-link-toggle.py`): the DVD to the language menu, then eight link changes through QMP `set_link`, the console answering after each (needs pve-qemu `wsh/0196`-`wsh/0199`; wsh41 and older hang after the first). `sol10-disk-sparc64` boots the installed disk `sol10-sun4u-installed.raw` (made by `solaris10-install-sparc64.py`, Sun software, lab host only) to `console login:` and checks `format`, the DHCP lease on `hme0` and a ping; the disk lives in `/mnt/os/disks`, so run this matrix with `disks_dir=/mnt/os/disks` | ~4 min + ~5 min + ~7 min |
 | `solaris10-install` | `solaris10-install-sparc64.py`: the whole Solaris 10 1/13 text install from the DVD to the IDE disk on `sun4u`, answered on ttya. Manual only, needs `--timeout 9000` (the workflow choice passes it). Through PVE: the install target `sol10-sun4u` ("The Solaris 10 install target") | ~80 min |
 | `sound` | The SS-5's CS4231 ("Sound"): `SOUND=1` on the stored disks of SunOS 4.1.4, Solaris 2.6 and 2.5.1 (OpenBIOS and `ss5.bin`), 7, 8 (both) and 9 (OpenBIOS), serial console; then `fb-display.py SOUND=1` with the 2.6 End User disk on the cg3 (at dtlogin, and on the CDE desktop with `xsetroot` drawing while the tone plays) and on the TCX at depth 8 (desktop and drawing). Manual only | ~35 min |
+| `sound-dbri` | The DBRI and its CS4215 on the SS-10 and SS-20 (`submodules/SPARC.md`, "The DBRI under Sun's boot PROMs"): the same tone with `audioplay` under Sun's PROMs, Solaris 2.6 on the SS-20 (its End User disk) and the SS-10 (448 MB), Solaris 8 on the SS-20 (512 MB), and SunOS 4.1.3 (SS-10) and 4.1.3_U1B (SS-20) with `cat` to `/dev/audio`; the disks installed under OpenBIOS boot with `BOOT_ARGS=-r`. The SS-10 cases need pve-qemu `wsh/0285`-`0286`. The `record-*` cases record instead (`RECORD=1`, "Recording through the DBRI"): a 400 Hz tone from the lab goes into QEMU's input through the D-Bus display, and the guest records 3 s (`audiorecord` on Solaris, `dd` on SunOS) and measures it; they need pve-qemu `wsh/0288`. Manual only | ~35 min |
 | `lemu-sun4u`, `lemu-sun4m` | A LEMU branch's build on the install targets' stored disks: boot, login, idle host CPU with the idle halt on and off; `lemu-sun4m` also boots SunOS 4.1.4 on the SS-5 and Solaris 2.6 on SS-10, SS-20 and SS-20 with the Sun PROM; `lemu-sun4u` ends with the SS-5 Solaris boots as a "sun4m regression" group (see "LEMU branches"); `sparc lab LEMU` runs them | ~55 min (estimated, with the idle cases of Debian 13 and Solaris 10 and 9), ~33 min |
 | `lemu-sun4m-audio` | A LEMU branch's build on the SS-5's CS4231: Solaris 8 and 9 (stock OpenBIOS) and Solaris 8 (`ss5.bin`) open `/dev/audio` once, failing on `Couldn't set value` (see "LEMU branches") | ~5 min |
 | `lemu-openboot-disks`, `lemu-openboot-features` | A LEMU branch's build under Sun's OpenBoot 3.31: the `openboot-disks` cases and the stored-disk cases of `openboot-features` (see "LEMU branches") | not timed yet |
@@ -3701,6 +3702,31 @@ Run one by hand:
 lab.py run scenarios/solaris-boot-disk.py --out /work/s1 --var DISK=/work/s1/disk.raw \
   --var ROOT_PASSWORD=wshlab --var SOUND=1 [--var BIOS=ss5.bin] [--var VGA=cg3]
 python3 e2e/audio/wavcheck.py /work/s1/audio.wav --square 400 --seconds 3 --min-peak -20
+```
+
+### Recording (`RECORD=1`)
+
+`RECORD=1` on the same two scenarios records instead of playing, through the DBRI under Sun's PROMs
+on the SS-10 and SS-20 (`submodules/SPARC.md`, "Recording through the DBRI"; pve-qemu `wsh/0288`).
+It can't be combined with `SOUND=1`: the `wav` backend has no input.
+
+- **The source:** `AUDIO=dbus` runs QEMU with `-audiodev dbus` and a peer-to-peer D-Bus display
+  (`-display dbus,p2p=yes,audiodev=snd0`). After the login the scenario hands QEMU one end of a
+  socket pair (`Machine.dbus_display_client()`: QMP `getfd`, `add_client`), and
+  `dbus_audio.ToneSource` on the other end registers as the audio input listener and answers
+  QEMU's reads with a 400 Hz square wave.
+- **In the guest:** 3 s of 8 kHz u-law, with `audiorecord -t 3` on Solaris (the `.au` header cut
+  off with `dd`) and `dd if=/dev/audio bs=32 count=750` on SunOS. Then `od -b | nawk` (the program
+  typed into `/tmp/rec.awk` a line at a time) prints the first and last sample louder than
+  silence, the sign changes between them and how many are loud.
+- **Fails** unless the file has 24,000 bytes, the tone fills 2.5 s or more and its frequency is
+  within 2% of 400 Hz, or when the tone source reported an error. The numbers go to
+  `result.json`'s metrics (`record_*`, among them the format QEMU asked of the source).
+
+```sh
+lab.py run scenarios/sunos-boot-disk.py --out /work/r1 --var DISK=/work/r1/disk.raw \
+  --var ROOT_PASSWORD=wshlab --var RECORD=1 --var MACHINE=SS-20 --var BIOS=ss20_v2.25_rom \
+  --var CPU=TI-SuperSparc-50
 ```
 
 ## Idle

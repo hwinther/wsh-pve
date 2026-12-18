@@ -41,11 +41,19 @@ def qemu_server_profiles():
     s32 = {}
     block = perl_block(text, "+our $SPARC32_PROFILES = {")
     for m in re.finditer(r"'(SS-\d+(?:MP)?)' => \{\n\+\s+'max-memory' => (\d+),(.*?)\n\+    \},", block, re.S):
-        # a firmware's own 'max-memory' (below the machine's) is optional
-        fw = {f: {"max-cpus": int(n), "cpu": cpu, "max-memory": int(mem) if mem else int(m[2])}
-              for f, cpu, n, mem in re.findall(r"'([\w.-]+)' => \{ (?:cpu => '([\w-]+)', )?'max-cpus' => (\d+)"
-                                               r"(?:, 'max-memory' => (\d+))? \}", m[3])}
-        audio = re.search(r"audio => '(\w+)'", m[3])  # the built-in sound chip audio0 takes, if any
+        # each firmware's own settings, on one line or several: 'max-cpus', and optionally its
+        # 'cpu', its 'max-memory' (below the machine's) and a sound chip only it makes a node for
+        fw = {}
+        for f, body in re.findall(r"'([\w.-]+)' => \{([^{}]*)\}", m[3]):
+            if "'max-cpus'" not in body:
+                continue
+            cpu = re.search(r"cpu => '([\w-]+)'", body)
+            mem = re.search(r"'max-memory' => (\d+)", body)
+            fa = re.search(r"audio => '(\w+)'", body)
+            fw[f] = {"max-cpus": int(re.search(r"'max-cpus' => (\d+)", body)[1]), "cpu": cpu[1] if cpu else None,
+                     "max-memory": int(mem[1]) if mem else int(m[2]), "audio": fa[1] if fa else None}
+        # the built-in sound chip audio0 takes with every firmware, if any (outside the firmware block)
+        audio = re.search(r"^\+        audio => '(\w+)'", m[3], re.M)
         s32[m[1]] = {"max-memory": int(m[2]), "firmware": fw, "audio": audio[1] if audio else None}
     vga32 = re.search(r"my \$sparc32_vga_types = \[qw\(([^)]*)\)\]", text)[1].split()
     block = perl_block(text, "+our $SPARC64_PROFILE = {")

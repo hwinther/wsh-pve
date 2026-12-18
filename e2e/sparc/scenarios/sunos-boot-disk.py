@@ -9,7 +9,10 @@ power off with `halt`. `lab.py install sunos414-ss5 --check` runs it (ROOT_PASSW
   CHECK          a regex their output must contain, else the run fails       (none)
   LOGIN_TIMEOUT  seconds from the kernel banner to the login prompt          (900)
   SOUND          1 = then play a 3 s 400 Hz tone to /dev/audio and check      (none)
-                 audio.wav after the power-off (_sound.py; SS-5 only)
+                 audio.wav after the power-off (_sound.py; the SS-5's CS4231, or the
+                 DBRI under the SS-10 and SS-20 boot PROMs)
+  RECORD         1 = instead, record 3 s of a 400 Hz tone the lab feeds in and  (none)
+                 measure it in the guest (_sound.py)
   SOUND_ABORT    1 = with SOUND, interrupt a long play with Ctrl-C before the  (none)
                  tone (_sound.py)
 
@@ -39,6 +42,9 @@ def run(m, v):
     m.quiet(5, 120)
     m.snap("system state")
     played = _sound.play(m, v, "sunos") if _sound.enabled(v) else None
+    recorded = _sound.record_after(m, v, "sunos")
     power_off(m, "halt")
+    if isinstance(recorded, Exception):
+        raise recorded
     if played:
         _sound.check(m, v, played)

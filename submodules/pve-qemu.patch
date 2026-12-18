@@ -70,10 +70,10 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index bc240a0..c8a46b4 100644
+index bc240a0..e56fd07 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
-@@ -73,3 +73,235 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
+@@ -73,3 +73,240 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
  pve/0060-PVE-backup-vma-reader-fix-verbose-restore-of-disks-b.patch
  pve/0061-PVE-backup-vma-reader-keep-vmstate-data-at-its-offse.patch
  pve/0062-PVE-backup-pbs-process-chunks-in-parallel.patch
@@ -307,6 +307,11 @@ index bc240a0..c8a46b4 100644
 +wsh/0280-tests-qtest-test-the-paced-tx-interrupt-of-the-sun4m-.patch
 +wsh/0283-target-sparc-let-one-operand-fpops-ignore-rs1.patch
 +wsh/0284-tests-qtest-test-one-operand-fpops-with-rs1-set-on-sun4m.patch
++wsh/0285-hw-audio-sun-dbri-a-codec-in-the-speakerbox.patch
++wsh/0286-hw-sparc-sun4m-give-the-ss-10-its-dbri-with-a-speakerbox.patch
++wsh/0287-tests-qtest-test-the-ss-10-s-dbri-and-the-codec-s-slots.patch
++wsh/0288-hw-audio-sun-dbri-record-from-the-audiodev-s-input.patch
++wsh/0289-tests-qtest-test-the-dbri-s-recording.patch
 +wsh/0300-hw-display-cg3-read-the-colour-map-back.patch
 +wsh/0301-tests-qtest-test-the-cg3-s-colour-map-read-back-on-s.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
@@ -53804,6 +53809,787 @@ index 0000000..5be85cd
 ++
 ++    return g_test_run();
 ++}
+diff --git a/debian/patches/wsh/0285-hw-audio-sun-dbri-a-codec-in-the-speakerbox.patch b/debian/patches/wsh/0285-hw-audio-sun-dbri-a-codec-in-the-speakerbox.patch
+new file mode 100644
+index 0000000..935b3b2
+--- /dev/null
++++ b/debian/patches/wsh/0285-hw-audio-sun-dbri-a-codec-in-the-speakerbox.patch
+@@ -0,0 +1,95 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] hw/audio/sun-dbri: a codec in the SpeakerBox
++
++The SS-20 and the LX have their CS4215 on the board; the SS-10 has
++none there, and its sound comes from the SpeakerBox, an external box
++with the codec in it on the DBRI's CHI port. The drivers tell the two
++apart by the DBRI's PIO pins (PIO2 high: the board's codec, PIO0 high:
++the SpeakerBox's) and address the SpeakerBox's codec 8 bits later in
++the CHI frame (Linux's mm.offset: every time slot cycle plus 8).
++
++The new "speakerbox" property (off by default) makes the chip sense
++PIO0 instead of PIO2 and look for the codec's slots 8 bits into the
++frame. Without it nothing changes.
++
++Forwarded: no (changes LEMU-origin code, not for QEMU)
++---
++diff --git a/hw/audio/sun-dbri.c b/hw/audio/sun-dbri.c
++--- a/hw/audio/sun-dbri.c
+++++ b/hw/audio/sun-dbri.c
++@@ -13,7 +13,12 @@
++  *  - long pipes with transmit and receive descriptor rings for the audio
++  *    data.
++  *
++- * Not implemented: ISDN (NT/TE), HDLC, the speakerbox, the test commands and
+++ * The codec is on the board (SS-20, LX) or, with the "speakerbox" property,
+++ * in the SpeakerBox (SS-10, which has no codec of its own): the PIO pins
+++ * tell the drivers which, and the SpeakerBox's codec sits 8 bits later in
+++ * the CHI frame.
+++ *
+++ * Not implemented: ISDN (NT/TE), HDLC, the test commands and
++  * non-contiguous time slots. The CS4215 is modelled as far as the format,
++  * sample rate and output attenuation go. The codec has no input source, so
++  * recording returns silence.
++@@ -32,6 +37,7 @@
++ #include "qemu/timer.h"
++ #include "qemu/bswap.h"
++ #include "hw/core/irq.h"
+++#include "hw/core/qdev-properties.h"
++ #include "hw/core/sysbus.h"
++ #include "hw/sparc/sun4m_iommu.h"
++ #include "migration/vmstate.h"
++@@ -162,6 +168,7 @@
++ 
++     AudioBackend *audio_be;
++     void *iommu;
+++    bool speakerbox;      /* the codec is in the SpeakerBox */
++ 
++     uint32_t reg0;
++     uint32_t reg1;
++@@ -439,6 +446,13 @@
++     dbri_post_chan(s, p, D_INTR_FXDT, reverse_bits(val, len));
++ }
++ 
+++/* Where the codec's slots start in the CHI frame, in bits */
+++static unsigned dbri_codec_offset(DBRIState *s)
+++{
+++    /* the drivers add 8 to every cycle for the SpeakerBox ("mm.offset") */
+++    return s->speakerbox ? 8 : 0;
+++}
+++
++ /* Bits in one CHI frame, from the CHI command */
++ static unsigned dbri_chi_frame_bits(DBRIState *s)
++ {
++@@ -458,7 +472,8 @@
++ /* First codec slot (byte) a time slot covers, or -1 */
++ static int dbri_slot_of(DBRIState *s, DBRIPipe *p)
++ {
++-    unsigned pos = p->cycle % dbri_chi_frame_bits(s);
+++    unsigned bits = dbri_chi_frame_bits(s);
+++    unsigned pos = (p->cycle + bits - dbri_codec_offset(s) % bits) % bits;
++ 
++     return pos < 64 ? pos / 8 : -1;
++ }
++@@ -1028,8 +1043,11 @@
++ /* The pins not driven by the guest read back what the board connects */
++ static uint32_t dbri_reg2_read(DBRIState *s)
++ {
++-    /* PIO2: on-board codec present; PIO1: not in reset; others low */
++-    static const uint32_t sensed = D_PIO2 | D_PIO1;
+++    /*
+++     * PIO2: on-board codec present, or PIO0: SpeakerBox codec present;
+++     * PIO1: not in reset; others low
+++     */
+++    uint32_t sensed = (s->speakerbox ? D_PIO0 : D_PIO2) | D_PIO1;
++     uint32_t en = (s->reg2 >> 4) & 0xf;
++     uint32_t pins = (s->reg2 & en) | (sensed & ~en);
++ 
++@@ -1251,6 +1269,7 @@
++ 
++ static const Property dbri_properties[] = {
++     DEFINE_AUDIO_PROPERTIES(DBRIState, audio_be),
+++    DEFINE_PROP_BOOL("speakerbox", DBRIState, speakerbox, false),
++ };
++ 
++ static void dbri_class_init(ObjectClass *klass, const void *data)
+diff --git a/debian/patches/wsh/0286-hw-sparc-sun4m-give-the-ss-10-its-dbri-with-a-speakerbox.patch b/debian/patches/wsh/0286-hw-sparc-sun4m-give-the-ss-10-its-dbri-with-a-speakerbox.patch
+new file mode 100644
+index 0000000..393bf26
+--- /dev/null
++++ b/debian/patches/wsh/0286-hw-sparc-sun4m-give-the-ss-10-its-dbri-with-a-speakerbox.patch
+@@ -0,0 +1,74 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] hw/sparc/sun4m: give the SS-10 its DBRI, with a SpeakerBox
++
++The SPARCstation 10 has the DBRI on the board. Its boot PROM
++(ss10_v2.25_rom) looks for it in SBus slot f: the registers at offset
++0x8010000 first, then its FCode PROM at 0x8000000, and makes the node
++SUNW,DBRIe@f,8010000 (the SS-20 has the chip in slot e, its FCode at
++0x1000). QEMU's SS-10 had nothing there: the PROM read a bus error at
++0xef8010000 and made no node, and Solaris had no /dev/audio.
++
++Map the DBRI there, with its FCode PROM at the start of the window
++(a new hwdef flag, dbri_prom_at_0). The SS-10 has no codec on the
++board; its sound is in the SpeakerBox, so the chip's "speakerbox"
++property is set (wsh/0285).
++
++Forwarded: no (the DBRI is LEMU-origin code, not in QEMU)
++---
++diff --git a/hw/sparc/sun4m.c b/hw/sparc/sun4m.c
++--- a/hw/sparc/sun4m.c
+++++ b/hw/sparc/sun4m.c
++@@ -106,6 +106,8 @@
++     hwaddr afx_base, idreg_base, dma_base, esp_base, le_base;
++     hwaddr tcx_base, cs_base, apc_base, aux1_base, aux2_base;
++     hwaddr bpp_base, dbri_base, sx_base, cg6_base, mctl_base;
+++    bool dbri_speakerbox;   /* the DBRI's codec is in the SpeakerBox */
+++    bool dbri_prom_at_0;    /* its FCode PROM at offset 0, not 0x1000 */
++     hwaddr vme_base, lebuffer_base;
++     hwaddr amd_audio_base;      /* if set: the AMD 79C30's 8 registers */
++     struct {
++@@ -1866,17 +1868,15 @@
++         /* ISDN chip with attached CS4215 audio codec */
++         /* prom space */
++         MemoryRegion *dbri_prom = g_new(MemoryRegion, 1);
+++        hwaddr prom_offset = hwdef->dbri_prom_at_0 ? 0 : 0x1000;
++ 
++         memory_region_init_io(dbri_prom, NULL, &dbri_prom_ops, NULL,
++                               "sun-DBRI.prom", DBRI_PROM_SIZE);
++         /* below a frame buffer that -vga puts in the same slot (LX) */
++         memory_region_add_subregion_overlap(get_system_memory(),
++-                                            hwdef->dbri_base + 0x1000,
+++                                            hwdef->dbri_base + prom_offset,
++                                             dbri_prom, -1000);
++-        /*
++-         * Its registers, which take the command queue and nothing more:
++-         * the drivers find no codec (sun4m_dbri.c).
++-         */
+++        /* the chip and its CS4215, on the board or in the SpeakerBox */
++         dev = qdev_new("sun-DBRI");
++         object_property_set_link(OBJECT(dev), "iommu", OBJECT(iommu),
++                                  &error_abort);
++@@ -1884,6 +1884,7 @@
++         if (machine->audiodev) {
++             qdev_prop_set_string(dev, "audiodev", machine->audiodev);
++         }
+++        qdev_prop_set_bit(dev, "speakerbox", hwdef->dbri_speakerbox);
++         sysbus_realize_and_unref(s, &error_fatal);
++         sysbus_mmio_map_overlap(s, 0, hwdef->dbri_base + 0x10000, -1000);
++         sysbus_connect_irq(s, 0, qdev_get_gpio_in(sbus5_orgate, 1));
++@@ -2205,6 +2206,15 @@
++         .apc_base     = 0xefa000000ULL, /* XXX should not exist */
++         .aux1_base    = 0xff1800000ULL,
++         .aux2_base    = 0xff1a01000ULL,
+++        /*
+++         * The DBRI in slot f at 0x8000000, its FCode PROM at the start
+++         * and its registers at 0x10000, where the PROM looks for them
+++         * (the SS-20 has it in slot e). The SS-10 has no codec on the
+++         * board: its sound is in the SpeakerBox
+++         */
+++        .dbri_base    = 0xef8000000ULL,
+++        .dbri_prom_at_0 = true,
+++        .dbri_speakerbox = true,
++         .mctl_base    = 0xff8c00000ULL,
++         .vsimm        = {
++             {
+diff --git a/debian/patches/wsh/0287-tests-qtest-test-the-ss-10-s-dbri-and-the-codec-s-slots.patch b/debian/patches/wsh/0287-tests-qtest-test-the-ss-10-s-dbri-and-the-codec-s-slots.patch
+new file mode 100644
+index 0000000..f5b0335
+--- /dev/null
++++ b/debian/patches/wsh/0287-tests-qtest-test-the-ss-10-s-dbri-and-the-codec-s-slots.patch
+@@ -0,0 +1,199 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test the SS-10's DBRI and the codec's slots
++
++sun4m-dbri-test runs its register and command queue cases on the SS-10
++too (registers at 0xef8010000), where the PIO pins read PIO0 and PIO1
++(the SpeakerBox's codec) instead of PIO2 and PIO1, and adds a codec
++case on the SS-10, the SS-20 and the LX: a fixed pipe that receives 8
++bits at the cycle of the codec's version slot (48, or 56 with the
++SpeakerBox) reports the version, and the same pipe 8 bits off does not.
++sun4m-onboard-sbus-test checks the DBRI's FCode on the SS-10, at the
++start of its window (0xef8000000).
++
++Without wsh/0286 the SS-10 cases fail (no DBRI); without wsh/0285 the
++SS-10's pins and codec cases fail.
++
++Forwarded: no
++---
++diff --git a/tests/qtest/sun4m-dbri-test.c b/tests/qtest/sun4m-dbri-test.c
++--- a/tests/qtest/sun4m-dbri-test.c
+++++ b/tests/qtest/sun4m-dbri-test.c
++@@ -1,5 +1,5 @@
++ /*
++- * QTest: the DBRI's registers on the SS-20 and the SPARCstation LX
+++ * QTest: the DBRI's registers on the SS-10, the SS-20 and the SPARCstation LX
++  *
++  * The DBRI fetches its commands from a queue in memory through the IOMMU:
++  * REG8 is the queue pointer, and the chip stops on a WAIT command with
++@@ -14,6 +14,12 @@
++  * and a JUMP) to its WAIT, goes on from there when REG0's P bit is set,
++  * and stops on a queue it can't read. Nothing runs on the CPU.
++  *
+++ * The SS-10 has the DBRI but no codec on the board: its CS4215 is in the
+++ * SpeakerBox, which the drivers find through PIO0 instead of PIO2 and
+++ * address 8 bits later in the CHI frame. The codec test reads the codec's
+++ * version (slot 7) through a fixed pipe at the cycle a driver uses on each
+++ * machine and checks that it comes from there and not from 8 bits off.
+++ *
++  * SPDX-License-Identifier: GPL-2.0-or-later
++  */
++ 
++@@ -24,10 +30,18 @@
++     const char *machine;
++     uint64_t dbri_base;         /* the registers, slot offset 0x10000 */
++     uint64_t iommu_base;
+++    uint32_t pins;              /* REG2 after reset: the sensed pins */
+++    uint32_t codec_offset;      /* where the codec's slots start, in bits */
++ } DbriCase;
++ 
++-static const DbriCase ss20 = { "SS-20", 0xee0010000ULL, 0xfe0000000ULL };
++-static const DbriCase lx = { "LX", 0x50010000ULL, 0x10000000ULL };
+++/* PIO2 (codec on the board) or PIO0 (codec in the SpeakerBox), PIO1 */
+++static const DbriCase ss10 = {
+++    "SS-10", 0xef8010000ULL, 0xfe0000000ULL, 0x3, 8
+++};
+++static const DbriCase ss20 = {
+++    "SS-20", 0xee0010000ULL, 0xfe0000000ULL, 0x6, 0
+++};
+++static const DbriCase lx = { "LX", 0x50010000ULL, 0x10000000ULL, 0x6, 0 };
++ 
++ #define REG(c, n)               ((c)->dbri_base + (n) * 4)
++ #define R0_RESET                0x00000001
++@@ -41,6 +55,15 @@
++ #define CMD_DTS                 0x70000000
++ #define CMD_TEST                0xd0000000
++ 
+++/* a fixed pipe that reports what it receives (SDP IRM), and its slot */
+++#define SDP_FIXED               0x0000c000
+++#define SDP_IRM_CHANGE          0x00040000
+++#define DTS_VI                  0x00020000
+++#define DTS_INS                 0x00008000
+++#define R0_CHI_ACTIVE           0x00000010
+++#define INTQ_VALID              0x80000000U
+++#define INTR_FXDT               10
+++
++ #define IOMMU_CTRL(c)           ((c)->iommu_base + 0x0000)
++ #define IOMMU_BASE(c)           ((c)->iommu_base + 0x0004)
++ #define IOMMU_CTRL_64M_ENAB     0x9     /* range 64 MB, enable */
++@@ -55,6 +78,8 @@
++ #define JUMP_PA                 0x300000
++ #define JUMP_DVMA               0xfc011000U
++ #define UNMAPPED_DVMA           0xfc020000U
+++#define INTQ_PA                 0x400000
+++#define INTQ_DVMA               0xfc030000U
++ 
++ static QTestState *start(const DbriCase *c)
++ {
++@@ -67,10 +92,10 @@
++     QTestState *qts = start(c);
++     int i;
++ 
++-    /* PIO2 (codec on the board) and PIO1 (not in reset) read high */
+++    /* the codec's presence pin and PIO1 (not in reset) read high */
++     for (i = 0; i < 10; i++) {
++         /* REG9 is the interrupt queue pointer, one word in */
++-        uint32_t want = (i == 2) ? 0x6 : (i == 9) ? 0x4 : 0;
+++        uint32_t want = (i == 2) ? c->pins : (i == 9) ? 0x4 : 0;
++ 
++         g_assert_cmphex(qtest_readl(qts, REG(c, i)), ==, want);
++     }
++@@ -90,7 +115,7 @@
++     /* soft reset */
++     qtest_writel(qts, REG(c, 0), R0_RESET);
++     g_assert_cmphex(qtest_readl(qts, REG(c, 0)), ==, 0);
++-    g_assert_cmphex(qtest_readl(qts, REG(c, 2)), ==, 0x6);
+++    g_assert_cmphex(qtest_readl(qts, REG(c, 2)), ==, c->pins);
++     g_assert_cmphex(qtest_readl(qts, REG(c, 3)), ==, 0);
++ 
++     qtest_quit(qts);
++@@ -166,10 +191,60 @@
++     qtest_quit(qts);
++ }
++ 
+++/*
+++ * Pipe 19 receives 8 bits at `cycle` and reports them; the codec is in
+++ * control mode (PIO3 not driven), where slot 7 holds its version. Returns
+++ * the interrupt queue's first entry.
+++ */
+++static uint32_t read_slot7(const DbriCase *c, uint32_t cycle)
+++{
+++    QTestState *qts = start(c);
+++    const uint32_t queue[] = {
+++        CMD_IIQ, INTQ_DVMA,
+++        CMD_SDP | SDP_IRM_CHANGE | SDP_FIXED | 19,
+++        CMD_DTS | DTS_VI | DTS_INS | 19, (8 << 24) | (cycle << 14), 0,
+++        CMD_WAIT,
+++    };
+++    uint32_t word;
+++
+++    qtest_writel(qts, IOMMU_BASE(c), IOPT_PA >> 4);
+++    qtest_writel(qts, IOMMU_CTRL(c), IOMMU_CTRL_64M_ENAB);
+++    map_page(qts, QUEUE_DVMA, QUEUE_PA);
+++    map_page(qts, INTQ_DVMA, INTQ_PA);
+++    put_words(qts, QUEUE_PA, queue, ARRAY_SIZE(queue));
+++    qtest_writel(qts, REG(c, 8), QUEUE_DVMA);
+++    /* the CHI starts: the codec's slots go out to the pipes */
+++    qtest_writel(qts, REG(c, 0), R0_CHI_ACTIVE);
+++    /* entry 0 of the block links to the next one: the first is at 1 */
+++    word = qtest_readl(qts, INTQ_PA + 4);
+++    qtest_quit(qts);
+++    return word;
+++}
+++
+++static void test_codec(const void *opaque)
+++{
+++    const DbriCase *c = opaque;
+++    /* the version (1), bit reversed as a short pipe shifts it in */
+++    const uint32_t version = INTQ_VALID | (19 << 24) | (INTR_FXDT << 20) |
+++                             0x80;
+++    uint32_t other = c->codec_offset ? 0 : 8;
+++
+++    g_assert_cmphex(read_slot7(c, c->codec_offset + 48), ==, version);
+++    /* 8 bits off: slot 6 or 8 of the other layout, not the version */
+++    g_assert_cmphex(read_slot7(c, other + 48), !=, version);
+++}
+++
++ int main(int argc, char **argv)
++ {
++     g_test_init(&argc, &argv, NULL);
++ 
+++    qtest_add_data_func("/sun4m/dbri/registers/ss10", &ss10, test_registers);
+++    qtest_add_data_func("/sun4m/dbri/command-queue/ss10", &ss10,
+++                        test_command_queue);
+++    qtest_add_data_func("/sun4m/dbri/codec/ss10", &ss10, test_codec);
+++    qtest_add_data_func("/sun4m/dbri/codec/ss20", &ss20, test_codec);
+++    qtest_add_data_func("/sun4m/dbri/codec/lx", &lx, test_codec);
+++
++     qtest_add_data_func("/sun4m/dbri/registers/ss20", &ss20, test_registers);
++     qtest_add_data_func("/sun4m/dbri/registers/lx", &lx, test_registers);
++     qtest_add_data_func("/sun4m/dbri/command-queue/ss20", &ss20,
++diff --git a/tests/qtest/sun4m-onboard-sbus-test.c b/tests/qtest/sun4m-onboard-sbus-test.c
++--- a/tests/qtest/sun4m-onboard-sbus-test.c
+++++ b/tests/qtest/sun4m-onboard-sbus-test.c
++@@ -8,7 +8,8 @@
++  * that a frame buffer that -vga puts in slot 2 keeps its addresses.
++  *
++  * The DBRI (LX, SS-10, SS-20) has its own FCode PROM at offset 0x1000 of
++- * its slot, which the Sun boot PROMs load: an FCode program that gives
+++ * its slot (the SS-10's DBRI: slot f offset 0x8000000, the PROM at its
+++ * start), which the Sun boot PROMs load: an FCode program that gives
++  * the node its name, its registers at offset 0x10000 of the slot and its
++  * interrupt at SBus level 5. The test checks its header, checksum, length
++  * and program, and that the rest of the window reads 0.
++@@ -29,6 +30,7 @@
++ 
++ static const DbriCase lx = { "LX", 0x50001000ULL };
++ static const DbriCase ss20 = { "SS-20", 0xee0001000ULL };
+++static const DbriCase ss10 = { "SS-10", 0xef8000000ULL };
++ 
++ /* "info mtree" has a line "<range> (<prio>, <kind>): <name>" */
++ static bool has_region(const char *mtree, const char *range, const char *prio,
++@@ -135,6 +137,8 @@
++                         test_dbri_fcode);
++     qtest_add_data_func("sun4m-onboard-sbus/ss20/dbri-fcode", &ss20,
++                         test_dbri_fcode);
+++    qtest_add_data_func("sun4m-onboard-sbus/ss10/dbri-fcode", &ss10,
+++                        test_dbri_fcode);
++ 
++     return g_test_run();
++ }
+diff --git a/debian/patches/wsh/0288-hw-audio-sun-dbri-record-from-the-audiodev-s-input.patch b/debian/patches/wsh/0288-hw-audio-sun-dbri-record-from-the-audiodev-s-input.patch
+new file mode 100644
+index 0000000..ee48c04
+--- /dev/null
++++ b/debian/patches/wsh/0288-hw-audio-sun-dbri-record-from-the-audiodev-s-input.patch
+@@ -0,0 +1,225 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] hw/audio/sun-dbri: record from the audiodev's input
++
++The DBRI's receive pipes from the CS4215 filled their descriptors with
++silence on a 10 ms timer. They now take the machine's audiodev input:
++the chip opens an input voice in the codec's format (8 or 16 bits,
++mono or stereo, at its rate) when the codec is in data mode with a
++receive pipe set up, reads it on the same timer and encodes 16-bit
++samples to u-law or A-law for those formats. What the input can't
++supply is silence, as before. With a backend that has no input (wav)
++the voice can't be opened: the chip tries once and records silence.
++Playing alone sets up no receive pipe, so it opens no input.
++
++The codec's input gain and its line/microphone choice are not
++modelled: the samples go in as the backend gives them. Nothing new is
++migrated: the input voice opens again when the state is loaded.
++
++Forwarded: no (changes LEMU-origin code, not for QEMU)
++---
++diff --git a/hw/audio/sun-dbri.c b/hw/audio/sun-dbri.c
++--- a/hw/audio/sun-dbri.c
+++++ b/hw/audio/sun-dbri.c
++@@ -20,8 +20,9 @@
++  *
++  * Not implemented: ISDN (NT/TE), HDLC, the test commands and
++  * non-contiguous time slots. The CS4215 is modelled as far as the format,
++- * sample rate and output attenuation go. The codec has no input source, so
++- * recording returns silence.
+++ * sample rate and output attenuation go. Recording reads the machine's
+++ * audiodev input, without the codec's input gain and source selection;
+++ * a backend without input (wav) records silence.
++  *
++  * Copyright (c) 2026
++  *
++@@ -191,6 +192,10 @@
++     SWVoiceOut *voice_out;
++     uint32_t out_cfg;     /* codec settings the output voice uses */
++     bool out_open;
+++
+++    SWVoiceIn *voice_in;
+++    uint32_t in_cfg;      /* codec settings the input voice uses */
+++    bool in_failed;       /* the backend has no input: record silence */
++ };
++ 
++ /* Frequencies by (crystal, divider) as programmed in control slots 2 and 3 */
++@@ -403,6 +408,39 @@
++     return (a & 0x80) ? t : -t;
++ }
++ 
+++/* G.711 encoders, for what the codec records */
+++static uint8_t dbri_s16_to_ulaw(int16_t v)
+++{
+++    int sample = v, sign, exp, mant;
+++
+++    sign = sample < 0 ? 0x80 : 0;
+++    if (sign) {
+++        sample = -sample;
+++    }
+++    sample = MIN(sample, 32635) + 0x84;
+++    for (exp = 7; exp > 0 && !(sample & (0x4000 >> (7 - exp))); exp--) {
+++        /* find the segment */
+++    }
+++    mant = (sample >> (exp + 3)) & 0x0f;
+++    return ~(sign | (exp << 4) | mant);
+++}
+++
+++static uint8_t dbri_s16_to_alaw(int16_t v)
+++{
+++    int sample = v >> 3, sign, exp, mant;
+++
+++    sign = sample >= 0 ? 0x80 : 0;
+++    if (!sign) {
+++        sample = -sample - 1;
+++    }
+++    sample = MIN(sample, 0xfff);
+++    for (exp = 7; exp > 0 && !(sample & (0x800 >> (7 - exp))); exp--) {
+++        /* find the segment */
+++    }
+++    mant = exp ? (sample >> exp) & 0x0f : (sample >> 1) & 0x0f;
+++    return (sign | (exp << 4) | mant) ^ 0x55;
+++}
+++
++ static uint32_t dbri_codec_cfg(DBRIState *s)
++ {
++     return dbri_codec_rate(s) | (s->ctrl[1] & 7) << 24 |
++@@ -621,6 +659,19 @@
++ 
++ static void dbri_out_callback(void *opaque, int avail);
++ 
+++static void dbri_close_in(DBRIState *s)
+++{
+++    if (s->voice_in && s->audio_be) {
+++        audio_be_close_in(s->audio_be, s->voice_in);
+++    }
+++    s->voice_in = NULL;
+++}
+++
+++/* the recording timer pulls what the input voice has */
+++static void dbri_in_callback(void *opaque, int avail)
+++{
+++}
+++
++ static void dbri_cfg_to_settings(DBRIState *s, struct audsettings *as)
++ {
++     as->freq = dbri_codec_rate(s);
++@@ -673,12 +724,34 @@
++ 
++     if (dbri_codec_live(s) && dbri_data_mode(s) &&
++         dbri_find_pipe(s, false)) {
+++        uint32_t cfg = dbri_codec_cfg(s);
+++
+++        if (s->audio_be && !s->in_failed &&
+++            (!s->voice_in || s->in_cfg != cfg)) {
+++            struct audsettings as;
+++
+++            dbri_close_in(s);
+++            dbri_cfg_to_settings(s, &as);
+++            trace_sun_dbri_rec_open(as.freq, as.nchannels,
+++                                    dbri_codec_format(s));
+++            s->voice_in = audio_be_open_in(s->audio_be, NULL, "dbri.in",
+++                                           s, dbri_in_callback, &as);
+++            /* no input in this backend: don't ask again until a reset */
+++            s->in_failed = !s->voice_in;
+++            s->in_cfg = cfg;
+++        }
+++        if (s->voice_in) {
+++            audio_be_set_active_in(s->audio_be, s->voice_in, true);
+++        }
++         if (!timer_pending(s->rec_timer)) {
++             timer_mod(s->rec_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) +
++                                     DBRI_REC_TICK_NS);
++         }
++     } else {
++         timer_del(s->rec_timer);
+++        if (s->voice_in) {
+++            audio_be_set_active_in(s->audio_be, s->voice_in, false);
+++        }
++     }
++ }
++ 
++@@ -789,7 +862,39 @@
++     }
++ }
++ 
++-/* Recording: the codec has no input, so hand the guest silence */
+++/*
+++ * Up to `n` bytes the codec recorded, in its format: what the input voice
+++ * has, then silence. The voice is read as the codec's own format, or as
+++ * native 16 bit samples for u-law and A-law, which are companded here.
+++ */
+++static void dbri_rec_fill(DBRIState *s, uint8_t *buf, uint32_t n)
+++{
+++    int fmt = dbri_codec_format(s);
+++    bool companded = fmt == CS4215_DFR_ULAW || fmt == CS4215_DFR_ALAW;
+++    int bpf = dbri_bytes_per_frame(s);
+++    uint32_t got = 0, i;
+++
+++    if (s->voice_in && s->audio_be) {
+++        if (companded) {
+++            int16_t pcm[512];
+++            size_t bytes;
+++
+++            n = MIN(n, (uint32_t)ARRAY_SIZE(pcm));
+++            bytes = audio_be_read(s->audio_be, s->voice_in, pcm,
+++                                  (n - n % bpf) * 2);
+++            got = bytes / 2;
+++            for (i = 0; i < got; i++) {
+++                buf[i] = fmt == CS4215_DFR_ULAW ? dbri_s16_to_ulaw(pcm[i]) :
+++                                                  dbri_s16_to_alaw(pcm[i]);
+++            }
+++        } else {
+++            got = audio_be_read(s->audio_be, s->voice_in, buf, n - n % bpf);
+++        }
+++    }
+++    memset(buf + got, dbri_silence(s), n - got);
+++}
+++
+++/* Recording: the codec's samples into the receive descriptors */
++ static void dbri_rec_tick(DBRIState *s)
++ {
++     uint32_t budget;
++@@ -801,7 +906,6 @@
++         return;
++     }
++     budget = dbri_codec_rate(s) / 100 * dbri_bytes_per_frame(s);
++-    memset(buf, dbri_silence(s), sizeof(buf));
++ 
++     while (budget && descs--) {
++         DBRIPipe *p = dbri_find_pipe(s, false);
++@@ -815,6 +919,7 @@
++         size = DBRI_RD_BCNT(w4);
++         n = MIN(MIN(size - p->pos, budget), (uint32_t)sizeof(buf));
++         if (n) {
+++            dbri_rec_fill(s, buf, n);
++             dma_memory_write(dbri_dma_as(s), ba + p->pos, buf, n,
++                              MEMTXATTRS_UNSPECIFIED);
++             p->pos += n;
++@@ -1025,6 +1130,8 @@
++         qemu_set_irq(s->irq, 0);
++     }
++     dbri_close_out(s);
+++    dbri_close_in(s);
+++    s->in_failed = false;
++     s->reg0 = 0;
++     s->reg1 = 0;
++     s->reg2 = 0;
++@@ -1262,6 +1369,7 @@
++     DBRIState *s = SUN_DBRI(dev);
++ 
++     dbri_close_out(s);
+++    dbri_close_in(s);
++     timer_free(s->irq_timer);
++     timer_free(s->irq_hold);
++     timer_free(s->rec_timer);
++diff --git a/hw/audio/trace-events b/hw/audio/trace-events
++--- a/hw/audio/trace-events
+++++ b/hw/audio/trace-events
++@@ -73,6 +73,7 @@
++ sun_dbri_intr(uint32_t word) "interrupt word 0x%08x"
++ sun_dbri_ctrl(uint8_t a, uint8_t b, uint8_t c, uint8_t d) "CS4215 control %02x %02x %02x %02x"
++ sun_dbri_play_open(int freq, int channels, int fmt) "open output: %d Hz, %d channels, format %d"
+++sun_dbri_rec_open(int freq, int channels, int fmt) "open input: %d Hz, %d channels, format %d"
++ sun_dbri_play_data(uint32_t guest_len, uint32_t slot_bytes, uint32_t w0, uint32_t w1) "play %u guest bytes, %u bytes per frame, first words 0x%08x 0x%08x"
++ sun_dbri_data(uint8_t a, uint8_t b, uint8_t c, uint8_t d) "CS4215 data slots %02x %02x %02x %02x"
++ sun_dbri_td(uint32_t addr, uint32_t w1, uint32_t ba, uint32_t nda) "TD @0x%08x: flags 0x%08x buffer 0x%08x next 0x%08x"
+diff --git a/debian/patches/wsh/0289-tests-qtest-test-the-dbri-s-recording.patch b/debian/patches/wsh/0289-tests-qtest-test-the-dbri-s-recording.patch
+new file mode 100644
+index 0000000..e8b13a5
+--- /dev/null
++++ b/debian/patches/wsh/0289-tests-qtest-test-the-dbri-s-recording.patch
+@@ -0,0 +1,158 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test the DBRI's recording
++
++sun4m-dbri-test adds a record case on the SS-10 and the SS-20: with
++the `none` audiodev (whose input gives zeros), a receive pipe from the
++codec's data slots in u-law, the codec in data mode and one 400-byte
++receive descriptor, the descriptor fills with u-law silence (0xff) at
++the codec's rate (part of it after 30 ms of virtual time, all of it
++by 100 ms) and completes with its size, and the chip queues the
++pipe's BRDY interrupt.
++
++The `none` input gives zeros, which encode to the same bytes the old
++model wrote, so the case checks the receive path (the descriptor, its
++completion, the interrupt) and not the samples: the lab's `sound-dbri`
++record cases feed a tone in and measure it in the guest.
++
++Forwarded: no
++---
++diff --git a/tests/qtest/sun4m-dbri-test.c b/tests/qtest/sun4m-dbri-test.c
++--- a/tests/qtest/sun4m-dbri-test.c
+++++ b/tests/qtest/sun4m-dbri-test.c
++@@ -9,10 +9,10 @@
++  * "isdn-disabled", dereferenced a null pointer and panicked.
++  *
++  * The test checks that the registers keep what is written, that the soft
++- * reset bit clears them, that the PIO pins read what the board connects, and that the chip
++- * walks a queue through the IOMMU (commands of one, two and three words
++- * and a JUMP) to its WAIT, goes on from there when REG0's P bit is set,
++- * and stops on a queue it can't read. Nothing runs on the CPU.
+++ * reset bit clears them, that the PIO pins read what the board connects,
+++ * and that the chip walks a queue through the IOMMU (commands of one, two
+++ * and three words and a JUMP) to its WAIT, goes on from there when REG0's
+++ * P bit is set, and stops on a queue it can't read. Nothing runs on the CPU.
++  *
++  * The SS-10 has the DBRI but no codec on the board: its CS4215 is in the
++  * SpeakerBox, which the drivers find through PIO0 instead of PIO2 and
++@@ -20,6 +20,11 @@
++  * version (slot 7) through a fixed pipe at the cycle a driver uses on each
++  * machine and checks that it comes from there and not from 8 bits off.
++  *
+++ * The record test sets the codec to 8 kHz u-law through its control slots,
+++ * puts it in data mode and gives a receive pipe one descriptor: the chip
+++ * fills it at the codec's rate from the machine's audiodev (none: silence,
+++ * u-law 0xff), then marks it full and reports it (BRDY).
+++ *
++  * SPDX-License-Identifier: GPL-2.0-or-later
++  */
++ 
++@@ -53,6 +58,7 @@
++ #define CMD_IIQ                 0x30000000
++ #define CMD_SDP                 0x50000000
++ #define CMD_DTS                 0x70000000
+++#define CMD_SSP                 0x80000000
++ #define CMD_TEST                0xd0000000
++ 
++ /* a fixed pipe that reports what it receives (SDP IRM), and its slot */
++@@ -63,6 +69,14 @@
++ #define R0_CHI_ACTIVE           0x00000010
++ #define INTQ_VALID              0x80000000U
++ #define INTR_FXDT               10
+++#define INTR_BRDY               1
+++#define SDP_TO_SER              0x00001000
+++#define SDP_PTR                 0x00000400
+++#define DTS_VO                  0x00010000
+++#define R2_DATA_MODE            0x00000088  /* PIO3 enabled and high */
+++#define RD_FULL                 0x80000000U /* F */
+++#define RD_COMPLETE             0x40000000U /* C */
+++#define RD_BREADY               0x00008000  /* B: report the full buffer */
++ 
++ #define IOMMU_CTRL(c)           ((c)->iommu_base + 0x0000)
++ #define IOMMU_BASE(c)           ((c)->iommu_base + 0x0004)
++@@ -80,6 +94,9 @@
++ #define UNMAPPED_DVMA           0xfc020000U
++ #define INTQ_PA                 0x400000
++ #define INTQ_DVMA               0xfc030000U
+++#define RD_PA                   0x500000    /* descriptor, then buffer */
+++#define RD_DVMA                 0xfc040000U
+++#define REC_BYTES               400         /* 50 ms of 8 kHz u-law */
++ 
++ static QTestState *start(const DbriCase *c)
++ {
++@@ -234,6 +251,67 @@
++     g_assert_cmphex(read_slot7(c, other + 48), !=, version);
++ }
++ 
+++/*
+++ * Control slots 0-3 through pipe 17 at the codec's first slot: 8 kHz (the
+++ * default clock), u-law, mono. A short pipe sends LSB first: the word is the
+++ * bit reversed control bytes 00 01 00 00.
+++ */
+++static void test_record(const void *opaque)
+++{
+++    const DbriCase *c = opaque;
+++    QTestState *qts = qtest_initf("-M %s -m 64 -nodefaults "
+++                                  "-audiodev none,id=snd0 "
+++                                  "-machine audiodev=snd0", c->machine);
+++    const uint32_t queue[] = {
+++        CMD_IIQ, INTQ_DVMA,
+++        CMD_SDP | SDP_FIXED | SDP_TO_SER | 17,
+++        CMD_DTS | DTS_VO | DTS_INS | 17, 0,
+++        (32 << 24) | (c->codec_offset << 14),
+++        CMD_SSP | 17, 0x00008000,
+++        CMD_SDP | SDP_PTR | 4, RD_DVMA,
+++        CMD_WAIT,
+++    };
+++    const uint32_t rd[] = {
+++        0, RD_DVMA + 0x100, 0, RD_BREADY | REC_BYTES,
+++    };
+++    uint8_t buf[REC_BYTES];
+++    int i;
+++
+++    qtest_writel(qts, IOMMU_BASE(c), IOPT_PA >> 4);
+++    qtest_writel(qts, IOMMU_CTRL(c), IOMMU_CTRL_64M_ENAB);
+++    map_page(qts, QUEUE_DVMA, QUEUE_PA);
+++    map_page(qts, INTQ_DVMA, INTQ_PA);
+++    map_page(qts, RD_DVMA, RD_PA);
+++    put_words(qts, QUEUE_PA, queue, ARRAY_SIZE(queue));
+++    put_words(qts, RD_PA, rd, ARRAY_SIZE(rd));
+++    memset(buf, 0x55, sizeof(buf));
+++    qtest_memwrite(qts, RD_PA + 0x100, buf, sizeof(buf));
+++
+++    /* the CHI runs, the queue sets the codec up, then data mode */
+++    qtest_writel(qts, REG(c, 0), R0_CHI_ACTIVE);
+++    qtest_writel(qts, REG(c, 8), QUEUE_DVMA);
+++    qtest_writel(qts, REG(c, 2), R2_DATA_MODE);
+++
+++    /* 30 ms: 240 bytes, not full yet */
+++    qtest_clock_step(qts, 30 * 1000 * 1000);
+++    g_assert_cmphex(qtest_readl(qts, RD_PA), ==, 0);
+++    qtest_memread(qts, RD_PA + 0x100, buf, sizeof(buf));
+++    g_assert_cmphex(buf[0], ==, 0xff);
+++    g_assert_cmphex(buf[REC_BYTES - 1], ==, 0x55);
+++
+++    /* 100 ms: full, all u-law silence, and reported */
+++    qtest_clock_step(qts, 70 * 1000 * 1000);
+++    g_assert_cmphex(qtest_readl(qts, RD_PA), ==,
+++                    RD_FULL | RD_COMPLETE | (REC_BYTES << 16));
+++    qtest_memread(qts, RD_PA + 0x100, buf, sizeof(buf));
+++    for (i = 0; i < REC_BYTES; i++) {
+++        g_assert_cmphex(buf[i], ==, 0xff);
+++    }
+++    g_assert_cmphex(qtest_readl(qts, INTQ_PA + 4), ==,
+++                    INTQ_VALID | (4 << 24) | (INTR_BRDY << 20));
+++    qtest_quit(qts);
+++}
+++
++ int main(int argc, char **argv)
++ {
++     g_test_init(&argc, &argv, NULL);
++@@ -244,6 +322,8 @@
++     qtest_add_data_func("/sun4m/dbri/codec/ss10", &ss10, test_codec);
++     qtest_add_data_func("/sun4m/dbri/codec/ss20", &ss20, test_codec);
++     qtest_add_data_func("/sun4m/dbri/codec/lx", &lx, test_codec);
+++    qtest_add_data_func("/sun4m/dbri/record/ss10", &ss10, test_record);
+++    qtest_add_data_func("/sun4m/dbri/record/ss20", &ss20, test_record);
++ 
++     qtest_add_data_func("/sun4m/dbri/registers/ss20", &ss20, test_registers);
++     qtest_add_data_func("/sun4m/dbri/registers/lx", &lx, test_registers);
 diff --git a/debian/patches/wsh/0300-hw-display-cg3-read-the-colour-map-back.patch b/debian/patches/wsh/0300-hw-display-cg3-read-the-colour-map-back.patch
 new file mode 100644
 index 0000000..ac89acf

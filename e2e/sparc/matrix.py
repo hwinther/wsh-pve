@@ -340,6 +340,40 @@ MATRICES["sound"] = [
      {"SOUND": "1", "VGA": "tcx", "RES": "1024x768x8", "PREPARE": "1", "X": "1", "SOUND_LOAD": "fill"}),
 ]
 
+# The DBRI and its CS4215 on the SS-10 and SS-20 (submodules/SPARC.md, "The DBRI under Sun's boot PROMs"):
+# the tone of `sound`, played the same way, under Sun's boot PROMs (OpenBIOS makes no node for the
+# DBRI, so its guests have no /dev/audio). The SS-20's codec is on the board; the SS-10 has its DBRI
+# in slot f and its codec in the SpeakerBox (pve-qemu wsh/0285-0286; before them the SS-10 had no
+# DBRI). Disks installed under OpenBIOS have no /devices node for the chip: their first boot under the
+# PROM is a reconfiguration boot (BOOT_ARGS=-r). SunOS 4.1.3 plays with `cat` as on the SS-5. The
+# SS-20 PROM wants a SuperSPARC-40/50/60, the SS-10 PROM 448 MB (SPARC.md, "SS-10 and SS-20"). No LX
+# case: no installed LX disk is stored (an LX install played the tone by hand, PROM_BLIND=1).
+# The record-* cases record instead (pve-qemu wsh/0288, SPARC.md "Recording through the DBRI"): the
+# lab feeds a 400 Hz square wave into QEMU's audio input through the D-Bus display (AUDIO=dbus) and
+# the guest records 3 s of 8 kHz u-law (audiorecord on Solaris, dd on SunOS) and measures it itself.
+SS10PROM = {"MACHINE": "SS-10", "BIOS": "ss10_v2.25_rom", "MEM": "448"}
+RECORD = {"RECORD": "1", "ROOT_PASSWORD": "wshlab"}
+MATRICES["sound-dbri"] = [
+    ("sound-sol26-ss20prom-ss20", "solaris-boot-disk.py", SOL26SS20PROM, None, {"SOUND": "1", **SS20PROM}),
+    ("sound-sol8-ss20prom-ss20", "solaris-boot-disk.py", "install-sol8-ss20.raw", None,
+     {**SOUND, **SS20PROM, "MEM": "512", "BOOT_ARGS": "-r"}),
+    ("sound-sol26-ss10prom-ss10", "solaris-boot-disk.py", SOL26SS10, None,
+     {"SOUND": "1", **SS10PROM, "BOOT_ARGS": "-r"}),
+    ("sound-sunos413u1b-ss20prom-ss20", "sunos-boot-disk.py", "install-sunos413u1b-ss20.raw", None,
+     {**SOUND, **SS20PROM}),
+    ("sound-sunos413-ss10prom-ss10", "sunos-boot-disk.py", "install-sunos413-ss10.raw", None,
+     {**SOUND, **SS10PROM}),
+    ("record-sol26-ss20prom-ss20", "solaris-boot-disk.py", SOL26SS20PROM, None, {"RECORD": "1", **SS20PROM}),
+    ("record-sol8-ss20prom-ss20", "solaris-boot-disk.py", "install-sol8-ss20.raw", None,
+     {**RECORD, **SS20PROM, "MEM": "512", "BOOT_ARGS": "-r"}),
+    ("record-sol26-ss10prom-ss10", "solaris-boot-disk.py", SOL26SS10, None,
+     {"RECORD": "1", **SS10PROM, "BOOT_ARGS": "-r"}),
+    ("record-sunos413u1b-ss20prom-ss20", "sunos-boot-disk.py", "install-sunos413u1b-ss20.raw", None,
+     {**RECORD, **SS20PROM}),
+    ("record-sunos413-ss10prom-ss10", "sunos-boot-disk.py", "install-sunos413-ss10.raw", None,
+     {**RECORD, **SS10PROM}),
+]
+
 # sparc64 (sun4u, OpenBIOS, scenarios/_sparc64.py): disk and CD-ROM on the built-in IDE, sunhme, serial
 # console unless stated (submodules/SPARC.md, "sparc64"). The installed disk is in /mnt/os/disks on
 # the lab host: run with --disks /mnt/os/disks. The network cases need outside access (NET=user).
