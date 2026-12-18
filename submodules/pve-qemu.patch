@@ -70,10 +70,10 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index bc240a0..8d0a209 100644
+index bc240a0..c8a46b4 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
-@@ -73,3 +73,233 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
+@@ -73,3 +73,235 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
  pve/0060-PVE-backup-vma-reader-fix-verbose-restore-of-disks-b.patch
  pve/0061-PVE-backup-vma-reader-keep-vmstate-data-at-its-offse.patch
  pve/0062-PVE-backup-pbs-process-chunks-in-parallel.patch
@@ -307,6 +307,8 @@ index bc240a0..8d0a209 100644
 +wsh/0280-tests-qtest-test-the-paced-tx-interrupt-of-the-sun4m-.patch
 +wsh/0283-target-sparc-let-one-operand-fpops-ignore-rs1.patch
 +wsh/0284-tests-qtest-test-one-operand-fpops-with-rs1-set-on-sun4m.patch
++wsh/0300-hw-display-cg3-read-the-colour-map-back.patch
++wsh/0301-tests-qtest-test-the-cg3-s-colour-map-read-back-on-s.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -53800,6 +53802,215 @@ index 0000000..5be85cd
 ++        }
 ++    }
 ++
+++    return g_test_run();
+++}
+diff --git a/debian/patches/wsh/0300-hw-display-cg3-read-the-colour-map-back.patch b/debian/patches/wsh/0300-hw-display-cg3-read-the-colour-map-back.patch
+new file mode 100644
+index 0000000..ac89acf
+--- /dev/null
++++ b/debian/patches/wsh/0300-hw-display-cg3-read-the-colour-map-back.patch
+@@ -0,0 +1,82 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] hw/display/cg3: read the colour map back
++
++The cg3's Bt458 DAC reads its colour map back the way it is written:
++set the address register, then each read of the colour map register
++gives red, green and blue of that entry and moves on to the next, on
++the same counter as the writes. The address register reads back too.
++QEMU's cg3 returned 0 for both.
++
++The Plan 9 2nd Edition sun4m kernel reads entry 0 of the colour map
++when the bitblt device starts (port/devbit.c, bitreset) to learn whether
++pixel 0 is white; on 0 (black) it "flips" every pixel value. Its own
++colour map makes 0 white, so on QEMU's cg3 8 1/2 drew everything
++inverted: white text on black windows, a white clock face. The cg6
++(wsh/0256) reads back and was right.
++
++A read now gives as many bytes as the access has, the first in the top
++byte, as a write takes them.
++
++Tested: Plan 9 2nd Edition's 8 1/2 on the cg3 at 1152x900 (SS-10, Sun's
++PROM 2.25) draws black on white as on the cg6; wsh/0301 tests the reads.
++
++Forwarded: no
++---
++ hw/display/cg3.c | 36 +++++++++++++++++++++++++++++++++++-
++ 1 file changed, 35 insertions(+), 1 deletion(-)
++
++diff --git a/hw/display/cg3.c b/hw/display/cg3.c
++index ee11e90..72a3417 100644
++--- a/hw/display/cg3.c
+++++ b/hw/display/cg3.c
++@@ -165,15 +165,49 @@ static void cg3_invalidate_display(void *opaque)
++                             memory_region_size(&s->vram_mem));
++ }
++ 
+++/*
+++ * One byte of the colour map, as the Bt458 reads it back: red, green and
+++ * blue of the entry at the address register, the same counter as the
+++ * writes, then on to the next entry.
+++ */
+++static uint8_t cg3_dac_read(CG3State *s)
+++{
+++    uint8_t v;
+++
+++    switch (s->dac_state) {
+++    case 0:
+++        v = s->r[s->dac_index];
+++        s->dac_state++;
+++        break;
+++    case 1:
+++        v = s->g[s->dac_index];
+++        s->dac_state++;
+++        break;
+++    default:
+++        v = s->b[s->dac_index];
+++        s->dac_index = (s->dac_index + 1) & 0xff;
+++        s->dac_state = 0;
+++        break;
+++    }
+++    return v;
+++}
+++
++ static uint64_t cg3_reg_read(void *opaque, hwaddr addr, unsigned size)
++ {
++     CG3State *s = opaque;
++-    int val;
+++    uint32_t val;
+++    int i;
++ 
++     switch (addr) {
++     case CG3_REG_BT458_ADDR:
+++        val = s->dac_index;
+++        break;
++     case CG3_REG_BT458_COLMAP:
+++        /* a byte, or as many bytes as the access has, first in the top */
++         val = 0;
+++        for (i = 0; i < size; i++) {
+++            val = (val << 8) | cg3_dac_read(s);
+++        }
++         break;
++     case CG3_REG_FBC_CTRL:
++         val = s->regs[0];
+diff --git a/debian/patches/wsh/0301-tests-qtest-test-the-cg3-s-colour-map-read-back-on-s.patch b/debian/patches/wsh/0301-tests-qtest-test-the-cg3-s-colour-map-read-back-on-s.patch
+new file mode 100644
+index 0000000..2acb9f7
+--- /dev/null
++++ b/debian/patches/wsh/0301-tests-qtest-test-the-cg3-s-colour-map-read-back-on-s.patch
+@@ -0,0 +1,115 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test the cg3's colour map read-back on sun4m
++
++sun4m-cg3-dac-test writes two colour map entries of the SS-5's cg3 a
++byte at a time, then reads them back the way Plan 9's getcolor() does:
++the address, then red, green and blue, on to the next entry, and a new
++address starting at red again; and reads two long words back as two
++were written (four bytes each, the first in the top byte). Without
++wsh/0300 every read gives 0.
++
++Forwarded: no
++---
++ tests/qtest/meson.build          |  3 +-
++ tests/qtest/sun4m-cg3-dac-test.c | 78 ++++++++++++++++++++++++++++++++
++ 2 files changed, 80 insertions(+), 1 deletion(-)
++ create mode 100644 tests/qtest/sun4m-cg3-dac-test.c
++
++diff --git a/tests/qtest/meson.build b/tests/qtest/meson.build
++index 304e205..5cac563 100644
++--- a/tests/qtest/meson.build
+++++ b/tests/qtest/meson.build
++@@ -230,7 +230,8 @@ qtests_sparc = ['prom-env-test', 'm48t59-test', 'boot-serial-test',
++                 'sun4m-escc-tx-test',
++                 'sun4m-ecc-test',
++                 'sun4m-iommu-regs-test',
++-                'sun4m-sbus-error-test'] + \
+++                'sun4m-sbus-error-test',
+++                'sun4m-cg3-dac-test'] + \
++   qtests_filter
++ 
++ qtests_sparc64 = \
++diff --git a/tests/qtest/sun4m-cg3-dac-test.c b/tests/qtest/sun4m-cg3-dac-test.c
++new file mode 100644
++index 0000000..ae3ae64
++--- /dev/null
+++++ b/tests/qtest/sun4m-cg3-dac-test.c
++@@ -0,0 +1,78 @@
+++/*
+++ * QTest: the cg3's colour map reads back
+++ *
+++ * The cg3's Bt458 DAC reads its colour map back through the same address
+++ * register and red/green/blue counter as the writes. QEMU's cg3 read 0 for
+++ * the address and the colour map. The Plan 9 2nd Edition kernel reads
+++ * entry 0 to learn whether 0 is white and drew 8 1/2 with every colour
+++ * inverted when it got black.
+++ *
+++ * Copyright (c) 2026 Hans Christian Winther-Sorensen
+++ * SPDX-License-Identifier: GPL-2.0-or-later
+++ */
+++
+++#include "qemu/osdep.h"
+++#include "libqtest.h"
+++
+++/* the SS-5's cg3 at 0x50000000, its Bt458 at 0x400000 in it */
+++#define DAC_ADDR    0x50400000ULL
+++#define DAC_COLMAP  (DAC_ADDR + 4)
+++
+++static void set_entry(QTestState *qts, uint8_t i, uint8_t r, uint8_t g,
+++                      uint8_t b)
+++{
+++    qtest_writeb(qts, DAC_ADDR, i);
+++    qtest_writeb(qts, DAC_COLMAP, r);
+++    qtest_writeb(qts, DAC_COLMAP, g);
+++    qtest_writeb(qts, DAC_COLMAP, b);
+++}
+++
+++static void test_byte_reads(void)
+++{
+++    QTestState *qts = qtest_init("-machine SS-5 -vga cg3");
+++
+++    set_entry(qts, 0, 0xff, 0xfe, 0xfd);
+++    set_entry(qts, 1, 0x01, 0x02, 0x03);
+++    g_assert_cmphex(qtest_readb(qts, DAC_ADDR), ==, 2);
+++
+++    /* Plan 9's getcolor(): the address, then red, green and blue */
+++    qtest_writeb(qts, DAC_ADDR, 0);
+++    g_assert_cmphex(qtest_readb(qts, DAC_COLMAP), ==, 0xff);
+++    g_assert_cmphex(qtest_readb(qts, DAC_COLMAP), ==, 0xfe);
+++    g_assert_cmphex(qtest_readb(qts, DAC_COLMAP), ==, 0xfd);
+++    /* on to the next entry */
+++    g_assert_cmphex(qtest_readb(qts, DAC_ADDR), ==, 1);
+++    g_assert_cmphex(qtest_readb(qts, DAC_COLMAP), ==, 0x01);
+++    g_assert_cmphex(qtest_readb(qts, DAC_COLMAP), ==, 0x02);
+++    g_assert_cmphex(qtest_readb(qts, DAC_COLMAP), ==, 0x03);
+++
+++    /* a new address starts at red again */
+++    qtest_writeb(qts, DAC_ADDR, 1);
+++    g_assert_cmphex(qtest_readb(qts, DAC_COLMAP), ==, 0x01);
+++    qtest_writeb(qts, DAC_ADDR, 0);
+++    g_assert_cmphex(qtest_readb(qts, DAC_COLMAP), ==, 0xff);
+++    qtest_quit(qts);
+++}
+++
+++/* a long word reads four bytes, the first in the top, as a write takes them */
+++static void test_long_read(void)
+++{
+++    QTestState *qts = qtest_init("-machine SS-5 -vga cg3");
+++
+++    qtest_writeb(qts, DAC_ADDR, 0x10);
+++    qtest_writel(qts, DAC_COLMAP, 0x11223344);
+++    qtest_writel(qts, DAC_COLMAP, 0x55667788);
+++    qtest_writeb(qts, DAC_ADDR, 0x10);
+++    g_assert_cmphex(qtest_readl(qts, DAC_COLMAP), ==, 0x11223344);
+++    g_assert_cmphex(qtest_readl(qts, DAC_COLMAP), ==, 0x55667788);
+++    g_assert_cmphex(qtest_readb(qts, DAC_ADDR), ==, 0x12);
+++    qtest_quit(qts);
+++}
+++
+++int main(int argc, char **argv)
+++{
+++    g_test_init(&argc, &argv, NULL);
+++    qtest_add_func("/sun4m/cg3/dac/byte-reads", test_byte_reads);
+++    qtest_add_func("/sun4m/cg3/dac/long-read", test_long_read);
 ++    return g_test_run();
 ++}
 diff --git a/debian/pve-qemu-kvm.lintian-overrides b/debian/pve-qemu-kvm.lintian-overrides

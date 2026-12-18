@@ -55,7 +55,8 @@ from these, all in the PVE test container (pve.Dockerfile):
   matrix.py plan9                             Plan 9 2nd Edition on sun4m under Sun's PROM (the kernel by
                                               `boot net`, ttya; the lab image's published pve-qemu-kvm with
                                               wsh/0181 and wsh/0283, other-os/plan9-2e.iso in --iso and
-                                              plan9-2e-ss10.raw in --disks): all four cases
+                                              plan9-2e-ss10.raw in --disks): the four ttya cases, and 8 1/2
+                                              on the cg6 (a video; openbios/cgsix with the name first)
   matrix.py redhat                            the Red Hat Linux 5.1, 5.2, 6.0 and 6.1 installers on the
                                               SS-5 (the tree ISOs in --iso/other-os, the lab image's
                                               published pve-qemu-kvm with wsh/0279): all four cases, 6.0's
@@ -215,6 +216,7 @@ CASTS = [
     ("plan9-2e-disk-ss10prom-ss10", "plan9-2e-disk-ss10-prom.cast", 1, 1),
     ("plan9-2e-cd-ss20prom-ss20", "plan9-2e-cd-ss20-prom.cast", 1, 1),
     ("plan9-2e-cd-awk-ss10prom-ss10", "plan9-2e-awk-ss10-prom.cast", 1, 1),
+    # (8 1/2 on the cg6 is a video, below)
     # matrix.py redhat: the Red Hat Linux 5.1 and 5.2 installers on ttya (escc.tx-pace-ns, wsh/0279) and
     # 6.1's by HTTP, to a screen well into the install; real time (each is under a minute)
     ("redhat51-installer-openbios-ss5", "redhat51-installer-ss5.cast", 1, 1),
@@ -256,6 +258,9 @@ VIDEOS = [
     # matrix.py redhat: Red Hat Linux 6.0's installer on the cg3 (its ramdisk's console is the VT), in
     # real time; the poster is the last screen, Installation Class
     ("redhat60-installer-cg3-openbios-ss5", "redhat60-installer-cg3-ss5", "007-fb.png"),
+    # matrix.py plan9: 8 1/2 on the cg6, login on the screen to a window swept with the mouse and the
+    # commands in it, in real time; the poster is the last screen
+    ("plan9-2e-cd-8half-cg6-ss10prom-ss10", "plan9-2e-8half-cg6-ss10-prom", "005-fb.png"),
 ]
 
 

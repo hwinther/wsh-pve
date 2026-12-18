@@ -12,6 +12,14 @@
 fcode-version3
 
 \
+\ The name first: the Plan 9 2nd Edition sun4m kernel doesn't use the device
+\ tree, it finds its frame buffer by "cgsix" in the first 32 bytes of the
+\ slot, this ROM (sys/src/9/ss10/main.c).
+\
+
+" cgsix" device-name
+
+\
 \ Registers
 \
 
@@ -118,7 +126,6 @@ headerless
 \ Installation
 \
 
-" cgsix" device-name
 " display" device-type
 " SUNW,501-2325" model
 
