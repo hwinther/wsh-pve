@@ -1,5 +1,6 @@
 """SOUND=1 in the sparc32 boot scenarios (sunos-boot-disk.py, solaris-boot-disk.py, and fb-display.py
-on its ttya shell with a framebuffer): play a tone through the SS-5's CS4231 from the logged-in
+on its ttya shell with a framebuffer): play a tone through the SS-5's CS4231 (or the DBRI of the
+SS-10, SS-20 and LX under their Sun boot PROMs, matrix.py's `sound-dbri`) from the logged-in
 guest and check what QEMU's `wav` audiodev recorded (submodules/SPARC.md, "Audio").
 
 The tone is made in the guest, since none of the installed disks has Sun's demo sounds: 3 s of a

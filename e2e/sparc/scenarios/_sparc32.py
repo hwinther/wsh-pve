@@ -31,10 +31,17 @@ Variables (lab.py run ... --var KEY=VALUE):
   TRACE     QEMU trace events, comma separated (e.g. cg3_write,esp_*), logged to <out>/trace.log
   PROM_ENV  OpenBIOS variables, space separated, each passed as -prom-env (auto-boot?=false for
             solaris-webstart-serial.py; through PVE, install.py puts them into the VM's `args`)  (none)
+  BOOT_ARGS with a Sun PROM: arguments after `boot disk` or `boot cdrom`, e.g. -r for a
+            reconfiguration boot of a disk installed under another firmware, whose /devices has
+            no node for the board's DBRI  (none)
+  PROM_BLIND 1 = with a Sun PROM whose console is on a screen the lab doesn't read (the LX's
+            on-board cgsix with VGA=none): reach `ok` without seeing it, by Stop-A and
+            `ttya io` on the keyboard until `ok` answers on ttya (blind_prom_ok). The LX's PROM
+            without a keyboard (NOGRAPHIC=1) waits for RARP replies, where a break doesn't stop it  (none)
   PROM_NAME_UNNAMED 1 = with a Sun PROM, name the SBus node QEMU's SS-20 leaves without a name
             before `boot` (Solaris 2.1/2.2 panic on it; name_unnamed_sbus_nodes)  (none)
-  AUDIO     wav: the SS-5's CS4231 plays into <out>/audio.wav (-audiodev wav, -machine audiodev),
-            44.1 kHz stereo. The header's sizes stay 0 when the guest powers off: the
+  AUDIO     wav: the SS-5's CS4231 (SS-10, SS-20, LX: the DBRI) plays into <out>/audio.wav
+            (-audiodev wav, -machine audiodev), 44.1 kHz stereo. The header's sizes stay 0 when the guest powers off: the
             samples are what follows its 44 bytes (SPARC.md, "Audio")  (none: no sound)
   NET       user: QEMU user networking (slirp; the guest is 10.0.2.15, the host side 10.0.2.2)
             tap: a tap interface in the lab container (labtap0, 10.0.2.2/24, the same addresses),
@@ -249,6 +256,30 @@ def sun_prom_ok(m, timeout=600, also=()):
         m.metrics["prom_stop_a"] = stops
 
 
+BLIND_FIRST_S = 20  # PROM_BLIND: from QEMU's start to the first Stop-A (the LX: network boot after ~20 s)
+BLIND_TRIES = 30
+
+
+def blind_prom_ok(m):
+    """PROM_BLIND=1: `ok` from a Sun PROM whose console is on a screen the lab doesn't read. Its probe
+    lines come on ttya, then the console moves to the screen: from BLIND_FIRST_S on, Stop-A, `ttya
+    io` typed on the keyboard and a Return on ttya, until `ok` answers there (each try 10 s)."""
+    time.sleep(max(0, BLIND_FIRST_S - m.elapsed()))
+    for n in range(1, BLIND_TRIES + 1):
+        m.fb_key("stop", "a")
+        time.sleep(2)
+        m.fb_type("ttya io\r")
+        time.sleep(1)
+        m.send("\r")
+        try:
+            m.expect(SUN_PROM_OK, 7)
+            m.metrics["prom_stop_a"] = n
+            return
+        except Timeout:
+            continue
+    raise Timeout(f"no `ok` on ttya after {BLIND_TRIES} blind Stop-A")
+
+
 def prom_boot(m, v, target):
     """Get to the PROM prompt and boot `target` ("cdrom" or "disk"), with the console on ttya.
 
@@ -278,14 +309,19 @@ def prom_boot(m, v, target):
         path = f"{esp(v)}/sd@6,0:d" if target == "cdrom" else f"{esp(v)}/sd@3,0:a"
         m.send(f"boot {path}\r")
         return
-    keyboard, _ = sun_prom_ok(m)
+    if v.get("PROM_BLIND") == "1":
+        blind_prom_ok(m)
+        keyboard = False  # ttya io is done
+    else:
+        keyboard, _ = sun_prom_ok(m)
     m.snap("PROM prompt")
     if v["CONSOLE"] == "serial" and keyboard:
         m.fb_type("ttya io\r")
         m.expect(r"ok ", 30)
     if v.get("PROM_NAME_UNNAMED") == "1":
         name_unnamed_sbus_nodes(m)
-    m.send(f"boot {target}\r")
+    args = v.get("BOOT_ARGS", "")
+    m.send(f"boot {target}{' ' + args if args else ''}\r")
 
 
 def name_unnamed_sbus_nodes(m, name="SUNW,DBRIe"):

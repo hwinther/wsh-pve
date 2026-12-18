@@ -235,6 +235,9 @@ maintains the patches.
 | `0280-tests-qtest-test-the-paced-tx-interrupt-of-the-sun4m-` | `sun4m-escc-tx-test`: on ttya of an SS-5, Tx Buffer Empty, All Sent, RR3's Tx IP A and the serial interrupt stay off for `tx-pace-ns` less 1 ns and come at `tx-pace-ns`, twice (with `-global escc.tx-pace-ns=100000`); a string written without waiting for Tx Buffer Empty reaches a file chardev whole; a channel reset while busy empties the buffer with no interrupt; the default empties and interrupts at once. The first case fails without 0279. `qtest-sparc` 42 OK, 2 skipped, `qmp-test` `oob` fails as before | ours | not in QEMU |
 | `0283-target-sparc-let-one-operand-fpops-ignore-rs1` | The one-operand FPop1 instructions (FMOV, FNEG, FABS, FSQRT and the conversions) don't use rs1; the V8 manual shows the field as `unused (zero)`, which tells software what to write and gives a chip no trap. Since the move to decodetree (QEMU 8.2) QEMU took them only with rs1 0 and raised an illegal instruction otherwise. Plan 9 2nd Edition's assembler leaves rs1 = rd (`fitod %f2, %f2` is `0x85a09902`), so every 2nd Edition program that converts an integer to floating point died (`awk`: `sys: trap: illegal instruction pc=0x3130`), and with it the kernel build; the binaries ran on the SS-10 and SS-20, so SuperSPARC ignores the field. The 30 patterns now leave rs1 undecoded (`-----`), for sparc64 too (the decode file is shared; no other pattern has these opf values, and an UltraSPARC with rs1 set was not checked on hardware). Plan 9 2nd Edition then builds its kernel in the guest ("Plan 9 2nd Edition on sun4m") | ours | not reported |
 | `0284-tests-qtest-test-one-operand-fpops-with-rs1-set-on-sun4m` | qtest `sun4m-fpop-rs1-test` for 0283: a boot PROM loads an operand into `%f2`/`%f3`, runs one FPop with rs1 set and stores the result. 8 cases: Plan 9's `fitod` word `0x85a09902`, the same with rs1 0, `fitos` (rs1 31), `fstod` (3), `fdtoi` (30), `fmovs` (17), `fnegs` (1), `fsqrtd` (9); without 0283 every case but rs1 0 takes trap 2. `qtest-sparc` 42 OK, 2 skipped, `qtest-sparc64` 25 OK, 2 skipped; `qmp-test` `oob` fails in both as before | ours | not in QEMU |
+| `0285-hw-audio-sun-dbri-a-codec-in-the-speakerbox` | The SS-10 has no codec on the board: its CS4215 is in the SpeakerBox, which sits 8 bits later in the CHI frame than an on-board codec (Linux `cs4215_init()`: `offset = onboard ? 0 : 8`) and is sensed on PIO0 instead of PIO2. A `speakerbox` property (default off) moves the codec's slots 8 bits on and makes REG2 read PIO0 and PIO1 instead of PIO2 and PIO1; the SS-20 and LX are unchanged ("The DBRI under Sun's boot PROMs") | ours, on LEMU's DBRI (0256) | not in QEMU (changes LEMU-origin code, not proposed) |
+| `0286-hw-sparc-sun4m-give-the-ss-10-its-dbri-with-a-speakerbox` | The SS-10 had no DBRI: Sun's 2.25 PROM reads SBus slot f offset `0x8010000` (`0xef8010000`), takes a bus error and makes no node, so Solaris has no `/dev/audio` (`audioplay: cannot stat /dev/audio`). The SS-10 now has the DBRI in slot f at `0x8000000` with its FCode PROM at offset 0 (the PROM's second read) and `speakerbox` on; the PROM makes `SUNW,DBRIe@f,8010000` and Solaris 2.6 plays. The SS-20 keeps slot e with the FCode at `0x1000` | ours, on LEMU's sun4m DBRI wiring (0256) | not in QEMU (changes LEMU-origin code, not proposed) |
+| `0287-tests-qtest-test-the-ss-10-s-dbri-and-the-codec-s-slots` | `sun4m-dbri-test`: SS-10 cases for the registers (REG2 reads PIO0 and PIO1) and the command queue at `0xef8010000`, and a `codec` case on the SS-10, SS-20 and LX that sets up a fixed receive pipe on one 8-bit slot and checks it gets the codec's status byte at its offset (SS-10 bit 56, the others 48) and not 8 bits off; `sun4m-onboard-sbus-test` checks the SS-10's FCode at `0xef8000000`. With the published wsh61 binary the SS-10 cases fail (REG2 0, no FCode) and the SS-20/LX cases pass | ours | not in QEMU (tests LEMU-origin code, not proposed) |
 
 The ESCC, cg3, SunOS idle, `%fsr` (0026) and CS4231 sound (0028-0029) patches are by Antoni Sawicki, from [LEMU](https://github.com/tenox7/lemu), a QEMU
 fork for vintage machines (GPLv2, like QEMU). LEMU states that its code won't be sent to QEMU, so we
@@ -1728,9 +1731,124 @@ have, so qemu-server refuses `driver=spice` on sparc. The web console (noVNC) ha
 `alsa`, `pa` and `pipewire` play on the node's own sound device or sound server (with `pa`, the
 existing `server=` option points at a PulseAudio server, as on x86); `none` is silent.
 
-SS-10 and SS-20 have a DBRI with a CS4215 instead. QEMU had no model of it; since pve-qemu `wsh/0256`
-(tenox7/lemu#30, 2026-12-17) it plays through `-machine audiodev=`, but qemu-server still refuses
-`audio0` there (not offered yet). sun4u: no sound device was tested, and `audio0` is refused.
+SS-10, SS-20 and LX have a DBRI with a CS4215 instead. QEMU had no model of it; since pve-qemu
+`wsh/0256` (tenox7/lemu#30, 2026-12-17) it plays through `-machine audiodev=` on the SS-20 and LX,
+and since `wsh/0285`-`0286` on the SS-10, under Sun's boot PROMs only (below). qemu-server still
+refuses `audio0` there (not offered yet). sun4u: no sound device was tested, and `audio0` is
+refused.
+
+### The DBRI under Sun's boot PROMs (pve-qemu `wsh/0285`-`0287`, 2026-12-18)
+
+Since `wsh/0256` the SS-10, SS-20 and LX have LEMU's DBRI and CS4215 (`hw/audio/sun-dbri.c`).
+Solaris and SunOS find the chip through the firmware's node only. OpenBIOS makes none, so a guest
+under OpenBIOS has no `/dev/audio` on these machines. Sun's 2.25 PROMs (SS-10, SS-20) and the LX
+PROM run the chip's FCode and make `SUNW,DBRIe`.
+
+**Where it stopped** (lab, the published pve-qemu-kvm 11.1.3-4+wsh61, `solaris-boot-disk.py`
+with `SOUND=1`):
+
+- The SS-20 under its PROM already played: Solaris 2.6 (End User disk) and Solaris 8.
+- The SS-10 under its PROM (448 MB) printed `audioplay: cannot stat /dev/audio`, with or without
+  `boot disk -r`. QEMU's SS-10 had no DBRI: 0256 wires one only on the SS-20 and the LX.
+  - The SS-10 PROM's `sbus-probe-list` is `f0123`. It reads slot f offset `0x8010000` (the
+    chip's registers, `0xef8010000`) and then `0x8000000` (its FCode PROM) (`-d guest_errors`).
+  - With nothing there it takes a bus error and makes no node.
+- The SS-10 also has no codec on the board. Its CS4215 is in the SpeakerBox, on the same CHI bus.
+  The drivers sense it on PIO0, where an on-board codec is on PIO2, and address it 8 bits later
+  in the frame (Linux `sound/sparc/dbri.c`, `cs4215_init()`: `offset = onboard ? 0 : 8`).
+
+**The fix.**
+
+- 0286 puts the SS-10's DBRI in slot f at `0x8000000`, with its FCode at offset 0.
+- 0285 adds a `speakerbox` property: the codec's slots move 8 bits on and REG2 reads PIO0 and
+  PIO1. The SS-10 sets it.
+- The SS-10 PROM now makes `SUNW,DBRIe@f,8010000` (interrupt at SBus level 5, `intr` `0x39`). It
+  has no `isdn-disabled` or `speaker` properties; the SS-20's node has them.
+- Solaris 2.6 attaches `dbri` and plays. A trace shows the driver's CS4215 control bytes
+  (`08 81 16 00`, `0c 81 16 00`) reaching the codec at the SpeakerBox's offset.
+- The SS-20 and LX are unchanged: slot e and slot 2, the codec on the board, the FCode at `0x1000`.
+
+**Disks installed under OpenBIOS** have no `/devices` entry for the chip. The lab boots them under
+the PROM with `boot disk -r` (`BOOT_ARGS=-r`), which makes `/dev/audio`. Later boots don't need
+it, but the lab copies the stored disk each time.
+
+**SunOS 4.1.3 and 4.1.3_U1B** play with `cat` to `/dev/audio` under both PROMs. Both print
+`audio 4: Unable to communicate with speakerbox.` at boot, on the SS-20 too, and play anyway. Not
+looked into.
+
+**The LX.**
+
+- With a keyboard, its PROM puts the console on the cgsix.
+- With `NOGRAPHIC=1` (no keyboard) it waits for `boot net` (RARP), and a break on ttya doesn't
+  stop it.
+- `PROM_BLIND=1` (`_sparc32.py`) presses Stop-A on the keyboard without looking at the screen and
+  types `ttya io`, which brings the `ok` prompt to ttya. It got there on the first try, at 34 s.
+- The SS-5's Solaris 2.6 disk doesn't boot on the LX. The kernel starts and then can't mount
+  `/usr`: the LX has the ESP in slot 4, the SS-5 in slot 5.
+- So the lab installed Solaris 2.6 (5/98) on the LX: 64 MB, serial installer, `PROM_BLIND=1`,
+  7.8 min. That disk played the tone. It isn't stored, so `sound-dbri` has no LX case.
+
+**NetBSD 9.3 spot check** (SS-20 PROM, its stored SS-20 disk):
+
+- At boot it prints `dbri0 at sbus0 slot 14 offset 0x10000 level 5 (ipl 9): rev e`,
+  `onboard CS4215 detected`, `cs4215 rev D found at offset 0` and `audio0 at dbri0`.
+- 3 s of u-law with `cat` to `/dev/audio` gave 3.0 s at 400 Hz with no gap, at -24.7 dBFS
+  (NetBSD's default volume).
+- `cat` came back after 0.02 s (NetBSD buffers the play). The tone was in the wav after the
+  power-off.
+
+**Results** (lab, 2026-12-18, `solaris-boot-disk.py` or `sunos-boot-disk.py` with `SOUND=1`).
+The tone is 3 s of u-law at 400 Hz, checked in the `wav` audiodev's file. Every run had half
+periods of 55-56 samples and a largest gap of 0.02 ms. The SunOS cases play with `cat`, at -17.0
+dBFS (SunOS's default gain).
+
+The rows below ran on the series through 0287 (308 patches, quilt with no fuzz, the binaries
+built with `--enable-werror`), except two marked runs:
+
+- wsh61: the published 11.1.3-4+wsh61.
+- 0287 on wsh61: 0285-0287 on wsh61's series (0277-0280 not in it).
+
+| Machine, firmware | Guest | Before (wsh61) | With 0285-0287 |
+| --- | --- | --- | --- |
+| SS-20, `ss20_v2.25_rom`, `-50`, 256 MB | Solaris 2.6 (End User disk) | played: 2.987 s, -12.3 dBFS | played: 2.993 s, -12.3 dBFS, prompt after 3.19 s |
+| SS-20, the same, 512 MB | Solaris 8 (installed under OpenBIOS, `-r`) | played: 2.996 s | played: 2.987 s, -12.3 dBFS, 3.18 s |
+| SS-20, the same | SunOS 4.1.3_U1B | not run | played: 2.996 s, -17.0 dBFS, 3.09 s |
+| SS-10, `ss10_v2.25_rom`, 448 MB | Solaris 2.6 (End User disk, `-r`) | `audioplay: cannot stat /dev/audio`, no node | played: 2.997 s, -12.3 dBFS, 3.23 s |
+| SS-10, the same | SunOS 4.1.3 | not run | played: 2.997 s, -17.0 dBFS, 3.07 s |
+| LX, `lx.bin`, 64 MB | Solaris 2.6, installed on the LX | not run | played (0287 on wsh61): 2.996 s, -12.3 dBFS, 3.26 s |
+| SS-20, `ss20_v2.25_rom` | NetBSD 9.3 (`cat`, checked by hand) | not run | played (0287 on wsh61): 3.0 s, -24.7 dBFS |
+| SS-10, `ss10_v2.25_rom` | NetBSD 9.3 (the SS-20 disk) | `panic: kernel fault` in `bppattach` (the bpp at slot f `0x4800000`) | the same panic, before the DBRI attaches |
+
+The SS-10 under OpenBIOS (`sol26-disk-openbios-ss10`) and Plan 9 2nd Edition under the SS-10 PROM
+(`plan9-2e-disk-ss10prom-ss10`) still pass.
+
+The SS-5's CS4231 (the `sound` matrix's 10 serial cases):
+
+- 6 cases ran on 0287 on wsh61 and again on the full series. All passed both times.
+- The other 4 ran on the full series:
+  - `sound-sol7-openbios-ss5`, `sound-sol8-openbios-ss5` and `sound-sol9-openbios-ss5` passed.
+  - `sound-sol8-ss5bin-ss5` lost a sample on its first run (2.972 s, half periods 24-56). Its next 3
+    runs passed (2.994 s).
+- The numbers match the earlier runs: 3.000 s; -35.3 dBFS on SunOS 4.1.4, -12.3 dBFS on Solaris
+  2.5.1-7 and -20.0 dBFS on Solaris 8 and 9.
+- 0285-0287 don't touch the CS4231 or the APC.
+
+All sun4m qtests passed on the series through 0287 (29 programs), among them `sun4m-dbri-test`
+9/9, `sun4m-onboard-sbus-test` 5/5, `sun4m-cs4231-test` 14/14 and `sun4m-apc-test` 5/5. With
+wsh61's binary the new SS-10 cases fail: REG2 reads 0 instead of 3, there is no command queue and
+no codec status, and the FCode PROM at `0xef8000000` reads 0 instead of `0xf1`.
+
+**Not done.**
+
+- OpenBIOS has no DBRI node, so the default firmware still has no sound on the SS-10, SS-20 and
+  LX.
+- qemu-server still refuses `audio0` on these machines.
+- Capture was not tried.
+- The SS-20's own SpeakerBox connector is not modelled.
+- Every emulated SS-10 has a SpeakerBox. A real one without it has no codec.
+- Linux on the DBRI was not run.
+- NetBSD was not run on the SS-10 or the LX.
+- The sound under PVE was not tried: no host backend was used, only `wav`.
 
 ### SS-10 and SS-20
 
@@ -7966,7 +8084,7 @@ and builds the command from it; pve-manager mirrors it in `PVE.qemu.Architecture
   `-audiodev <driver>,id=<driver>-backend0` and `-machine audiodev=<driver>-backend0` (the CS4231 is
   built in: no `-device`). `cs4231` is a new value of `audio0`'s `device`; no driver was added.
   Refused: `driver=spice`, the default (no SPICE display on sparc32), another device on SS-5,
-  `audio0` on SS-10/SS-20 (DBRI, not emulated) and on sparc64 (`assert_sparc32_profile`,
+  `audio0` on SS-10/SS-20 (DBRI, emulated since `wsh/0256` but not offered yet) and on sparc64 (`assert_sparc32_profile`,
   `assert_sparc64_profile`), and `cs4231` on any other architecture (`assert_audio_device`); all at
   create, update and start. Needs a pve-qemu-kvm with 0028-0033: older ones have no `audiodev` on
   sun4m and don't start the VM. Tests: `cfg2cmd/sparc32-ss5-audio*.conf`,

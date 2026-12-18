@@ -14,7 +14,8 @@ come up.
                  its output must contain (an empty line: nothing)
   LOGIN_TIMEOUT  seconds from the kernel banner to the login prompt          (1800)
   SOUND          1 = after the commands, play a 3 s 400 Hz tone with audioplay  (none)
-                 and check audio.wav after the power-off (_sound.py; SS-5 only)
+                 and check audio.wav after the power-off (_sound.py; the SS-5's
+                 CS4231, or the DBRI under the SS-10, SS-20 and LX boot PROMs)
   SERIAL_FAIL    a regex: the run fails when the console of this boot has it  (none)
                  by the end of the commands (and the tone); checked before the
                  power-off, which still runs. The matched line (or "" when none)
