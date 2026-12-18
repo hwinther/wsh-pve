@@ -13059,10 +13059,10 @@ index 0000000..5b1efa2
 ++}
 diff --git a/debian/patches/wsh/0063-hw-sparc-sun4m-map-the-SPARCserver-600MP-s-VMEbus-in.patch b/debian/patches/wsh/0063-hw-sparc-sun4m-map-the-SPARCserver-600MP-s-VMEbus-in.patch
 new file mode 100644
-index 0000000..e505bf4
+index 0000000..104032f
 --- /dev/null
 +++ b/debian/patches/wsh/0063-hw-sparc-sun4m-map-the-SPARCserver-600MP-s-VMEbus-in.patch
-@@ -0,0 +1,61 @@
+@@ -0,0 +1,64 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] hw/sparc/sun4m: map the SPARCserver 600MP's VMEbus interface
 + registers
@@ -13082,6 +13082,9 @@ index 0000000..e505bf4
 +armed) find none, as on a machine with nothing in its VME slots. With
 +it the 4.1.2 CD's kernel prints its banner and gets to its installer
 +menu; the other sun4m machines are unchanged.
++
++Forwarded: https://github.com/tenox7/lemu/pull/35
++Applied-Upstream: https://github.com/tenox7/lemu/commit/ea32b53e83a3661597b5251e19ac85d242aea79e
 +---
 + hw/sparc/sun4m.c | 13 +++++++++++++
 + 1 file changed, 13 insertions(+)
@@ -13126,10 +13129,10 @@ index 0000000..e505bf4
 +         .iommu_version = 0x01000000,
 diff --git a/debian/patches/wsh/0064-hw-sparc-sun4m-give-the-SPARCserver-600MP-s-lance-it.patch b/debian/patches/wsh/0064-hw-sparc-sun4m-give-the-SPARCserver-600MP-s-lance-it.patch
 new file mode 100644
-index 0000000..9301a26
+index 0000000..0c2786f
 --- /dev/null
 +++ b/debian/patches/wsh/0064-hw-sparc-sun4m-give-the-SPARCserver-600MP-s-lance-it.patch
-@@ -0,0 +1,287 @@
+@@ -0,0 +1,290 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] hw/sparc/sun4m: give the SPARCserver 600MP's lance its own
 + buffer memory
@@ -13158,6 +13161,9 @@ index 0000000..9301a26
 +then attaches "lebuffer0 at SBus slot f 0x40000" and "le0 at SBus slot
 +f 0x60000", and an installed system answers ping over user networking.
 +The other sun4m machines keep the ledma and DVMA.
++
++Forwarded: https://github.com/tenox7/lemu/pull/35
++Applied-Upstream: https://github.com/tenox7/lemu/commit/91820adac1b66453a1b8ec2e7a045894245ef521
 +---
 + hw/dma/sparc32_dma.c           | 74 +++++++++++++++++++++++++++++-----
 + hw/sparc/sun4m.c               | 16 ++++++--
@@ -13419,10 +13425,10 @@ index 0000000..9301a26
 + /* sparc32_dma.c */
 diff --git a/debian/patches/wsh/0065-tests-qtest-test-the-SPARCserver-600MP-s-VMEbus-regi.patch b/debian/patches/wsh/0065-tests-qtest-test-the-SPARCserver-600MP-s-VMEbus-regi.patch
 new file mode 100644
-index 0000000..e6741d1
+index 0000000..160e676
 --- /dev/null
 +++ b/debian/patches/wsh/0065-tests-qtest-test-the-SPARCserver-600MP-s-VMEbus-regi.patch
-@@ -0,0 +1,212 @@
+@@ -0,0 +1,215 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] tests/qtest: test the SPARCserver 600MP's VMEbus registers
 + and lebuffer
@@ -13435,6 +13441,9 @@ index 0000000..e6741d1
 +frame from a descriptor there, gives the descriptor back in the buffer
 +and raises its interrupt without the ledma's interrupt enable. The
 +SS-10 has neither and keeps its ledma.
++
++Forwarded: https://github.com/tenox7/lemu/pull/35
++Applied-Upstream: https://github.com/tenox7/lemu/commit/6bd5879270decd0bb42c3ab61e9ec661a80672e6
 +---
 + tests/qtest/meson.build          |   3 +-
 + tests/qtest/sun4m-ss600mp-test.c | 174 +++++++++++++++++++++++++++++++
@@ -23391,10 +23400,10 @@ index 0000000..a4da822
 + }
 diff --git a/debian/patches/wsh/0153-hw-sparc-sun4m-keep-the-SS-600MP-IOMMU-s-base-slot-a.patch b/debian/patches/wsh/0153-hw-sparc-sun4m-keep-the-SS-600MP-IOMMU-s-base-slot-a.patch
 new file mode 100644
-index 0000000..49fe8ff
+index 0000000..9e0dbed
 --- /dev/null
 +++ b/debian/patches/wsh/0153-hw-sparc-sun4m-keep-the-SS-600MP-IOMMU-s-base-slot-a.patch
-@@ -0,0 +1,188 @@
+@@ -0,0 +1,191 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] hw/sparc/sun4m: keep the SS-600MP IOMMU's base, slot and TLB
 + data bits
@@ -23425,6 +23434,9 @@ index 0000000..49fe8ff
 +sun4m-iommu device, defaulting to the old behaviour, and hwdef fields
 +that only the SS-600MP sets. The other machines are unchanged. No new
 +state.
++
++Forwarded: https://github.com/tenox7/lemu/pull/35
++Applied-Upstream: https://github.com/tenox7/lemu/commit/33f4bbc1cb720ba0ecfc1bdbdfd58b42f439f6ac
 +---
 + hw/sparc/sun4m.c               | 31 ++++++++++++++++++++++++++++++-
 + hw/sparc/sun4m_iommu.c         | 23 ++++++++++++++++++++---
@@ -23585,10 +23597,10 @@ index 0000000..49fe8ff
 + 
 diff --git a/debian/patches/wsh/0154-tests-qtest-test-the-register-bits-the-sun4m-IOMMU-k.patch b/debian/patches/wsh/0154-tests-qtest-test-the-register-bits-the-sun4m-IOMMU-k.patch
 new file mode 100644
-index 0000000..fd6d1fd
+index 0000000..c088476
 --- /dev/null
 +++ b/debian/patches/wsh/0154-tests-qtest-test-the-register-bits-the-sun4m-IOMMU-k.patch
-@@ -0,0 +1,160 @@
+@@ -0,0 +1,163 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] tests/qtest: test the register bits the sun4m IOMMU keeps
 +
@@ -23599,6 +23611,9 @@ index 0000000..fd6d1fd
 +and 0 with the diagnostic bit set; on SS-10, SS-20 and SS-5 the old
 +masks (0x07fffc00, 0x00010003, all bits). 12 cases; the three SS-600MP
 +cases fail without the previous patch.
++
++Forwarded: https://github.com/tenox7/lemu/pull/35
++Applied-Upstream: https://github.com/tenox7/lemu/commit/e7d3c5681fbed78108e0c1308c118c6b02c82402
 +---
 + tests/qtest/meson.build             |   3 +-
 + tests/qtest/sun4m-iommu-regs-test.c | 124 ++++++++++++++++++++++++++++
@@ -23751,10 +23766,10 @@ index 0000000..fd6d1fd
 ++}
 diff --git a/debian/patches/wsh/0155-hw-sparc-sun4m-keep-the-SS-600MP-VMEbus-control-regi.patch b/debian/patches/wsh/0155-hw-sparc-sun4m-keep-the-SS-600MP-VMEbus-control-regi.patch
 new file mode 100644
-index 0000000..4ad0a06
+index 0000000..130099e
 --- /dev/null
 +++ b/debian/patches/wsh/0155-hw-sparc-sun4m-keep-the-SS-600MP-VMEbus-control-regi.patch
-@@ -0,0 +1,151 @@
+@@ -0,0 +1,154 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] hw/sparc/sun4m: keep the SS-600MP VMEbus control register's
 + enable bits
@@ -23773,6 +23788,9 @@ index 0000000..4ad0a06
 +cache, no loopback. SunOS 4.1.2 writes the slave enable bit before its
 +banner and now reads it back. vmstate sun4m-vme with the register; only
 +the SS-600MP has the device.
++
++Forwarded: https://github.com/tenox7/lemu/pull/35
++Applied-Upstream: https://github.com/tenox7/lemu/commit/ef65b4333a3d6d505dd86a45a6e9f530037b3ad8
 +---
 + hw/sparc/sun4m.c | 103 +++++++++++++++++++++++++++++++++++++++++++++--
 + 1 file changed, 99 insertions(+), 4 deletions(-)
@@ -23908,10 +23926,10 @@ index 0000000..4ad0a06
 + }
 diff --git a/debian/patches/wsh/0156-tests-qtest-test-the-SS-600MP-VMEbus-control-registe.patch b/debian/patches/wsh/0156-tests-qtest-test-the-SS-600MP-VMEbus-control-registe.patch
 new file mode 100644
-index 0000000..85b3848
+index 0000000..06c0182
 --- /dev/null
 +++ b/debian/patches/wsh/0156-tests-qtest-test-the-SS-600MP-VMEbus-control-registe.patch
-@@ -0,0 +1,67 @@
+@@ -0,0 +1,70 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] tests/qtest: test the SS-600MP VMEbus control register
 +
@@ -23921,6 +23939,9 @@ index 0000000..85b3848
 +SunOS 4.1.2 writes, and is 0 again after a system reset; the fault
 +registers and the rest of the page read 0. Fails without the previous
 +patch.
++
++Forwarded: https://github.com/tenox7/lemu/pull/35
++Applied-Upstream: https://github.com/tenox7/lemu/commit/9569fb0bc50b3738b5ee6038a3ca904a6943a4a1
 +---
 + tests/qtest/sun4m-ss600mp-test.c | 25 +++++++++++++++++++++----
 + 1 file changed, 21 insertions(+), 4 deletions(-)
@@ -23981,10 +24002,10 @@ index 0000000..85b3848
 + 
 diff --git a/debian/patches/wsh/0157-hw-net-lance-keep-two-bits-of-the-SS-600MP-lance-s-r.patch b/debian/patches/wsh/0157-hw-net-lance-keep-two-bits-of-the-SS-600MP-lance-s-r.patch
 new file mode 100644
-index 0000000..b4598c2
+index 0000000..0bf53b4
 --- /dev/null
 +++ b/debian/patches/wsh/0157-hw-net-lance-keep-two-bits-of-the-SS-600MP-lance-s-r.patch
-@@ -0,0 +1,126 @@
+@@ -0,0 +1,129 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] hw/net/lance: keep two bits of the SS-600MP lance's register
 + address port
@@ -24001,6 +24022,9 @@ index 0000000..b4598c2
 +Solaris, NetBSD, Linux) select only CSR0-CSR3 either way. On the
 +SS-600MP the PCnet core's CSR4 and up (station address, mode) are no
 +longer reachable through the RAP, as on the real chip. No new state.
++
++Forwarded: https://github.com/tenox7/lemu/pull/35
++Applied-Upstream: https://github.com/tenox7/lemu/commit/7b7b3b9420b113c09c9c2a367f42890f6d3738fc
 +---
 + hw/net/lance.c         | 12 ++++++++++++
 + hw/sparc/sun4m.c       | 16 ++++++++++++++--
@@ -24113,10 +24137,10 @@ index 0000000..b4598c2
 + #endif
 diff --git a/debian/patches/wsh/0158-tests-qtest-test-the-SS-600MP-lance-s-register-addre.patch b/debian/patches/wsh/0158-tests-qtest-test-the-SS-600MP-lance-s-register-addre.patch
 new file mode 100644
-index 0000000..77d68c6
+index 0000000..6f31327
 --- /dev/null
 +++ b/debian/patches/wsh/0158-tests-qtest-test-the-SS-600MP-lance-s-register-addre.patch
-@@ -0,0 +1,91 @@
+@@ -0,0 +1,94 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] tests/qtest: test the SS-600MP lance's register address port
 +
@@ -24127,6 +24151,9 @@ index 0000000..77d68c6
 +SS-600MP; its transmit from a descriptor in the buffer still shows
 +that the lance took its init block from there. lance-rap fails without
 +the previous patch, and lance-in-lebuffer fails with it until this one.
++
++Forwarded: https://github.com/tenox7/lemu/pull/35
++Applied-Upstream: https://github.com/tenox7/lemu/commit/0979764caa0bf841ff9fcbb2228fa3485182984e
 +---
 + tests/qtest/sun4m-ss600mp-test.c | 38 ++++++++++++++++++++++++++++----
 + 1 file changed, 34 insertions(+), 4 deletions(-)
@@ -24210,10 +24237,10 @@ index 0000000..77d68c6
 +     return g_test_run();
 diff --git a/debian/patches/wsh/0159-target-sparc-let-a-SuperSPARC-load-bus-error-trap-wi.patch b/debian/patches/wsh/0159-target-sparc-let-a-SuperSPARC-load-bus-error-trap-wi.patch
 new file mode 100644
-index 0000000..ff9c658
+index 0000000..ae89b0b
 --- /dev/null
 +++ b/debian/patches/wsh/0159-target-sparc-let-a-SuperSPARC-load-bus-error-trap-wi.patch
-@@ -0,0 +1,241 @@
+@@ -0,0 +1,244 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] target/sparc: let a SuperSPARC load bus error trap with the
 + MMU off
@@ -24251,6 +24278,9 @@ index 0000000..ff9c658
 +
 +Trace event sparc_bus_error_load_trap. Without buserr-trap nothing
 +changes; no new state.
++
++Forwarded: https://github.com/tenox7/lemu/pull/35
++Applied-Upstream: https://github.com/tenox7/lemu/commit/e347c48d0ac9c8c60d369d6664ecfe5d16fe716f
 +---
 + target/sparc/cpu-feature.h.inc |  1 +
 + target/sparc/cpu.c             |  3 +++
@@ -24457,10 +24487,10 @@ index 0000000..ff9c658
 + sun4m_cpu_interrupt(unsigned int level) "Set CPU IRQ %d"
 diff --git a/debian/patches/wsh/0160-hw-sparc-sun4m-report-SS-600MP-SBus-store-errors-as.patch b/debian/patches/wsh/0160-hw-sparc-sun4m-report-SS-600MP-SBus-store-errors-as.patch
 new file mode 100644
-index 0000000..3d70143
+index 0000000..69eeb07
 --- /dev/null
 +++ b/debian/patches/wsh/0160-hw-sparc-sun4m-report-SS-600MP-SBus-store-errors-as.patch
-@@ -0,0 +1,197 @@
+@@ -0,0 +1,200 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] hw/sparc/sun4m: report SS-600MP SBus store errors as M-to-S
 + write errors
@@ -24487,6 +24517,9 @@ index 0000000..3d70143
 +The PROM then passes the lance register size checks (progress 0xc1),
 +0xc2 passes or is skipped, and it stops at 0xc3, the DMA control
 +register.
++
++Forwarded: https://github.com/tenox7/lemu/pull/35
++Applied-Upstream: https://github.com/tenox7/lemu/commit/d0de41b885e3a9318e450400066f0e863853fb66
 +---
 + hw/sparc/sun4m.c               | 39 ++++++++++++++++++++++++++++--
 + hw/sparc/sun4m_iommu.c         | 43 ++++++++++++++++++++++++++++++++++
@@ -24660,10 +24693,10 @@ index 0000000..3d70143
 + #endif
 diff --git a/debian/patches/wsh/0161-tests-qtest-test-SS-600MP-bus-errors-with-the-MMU-of.patch b/debian/patches/wsh/0161-tests-qtest-test-SS-600MP-bus-errors-with-the-MMU-of.patch
 new file mode 100644
-index 0000000..bb45e44
+index 0000000..134985d
 --- /dev/null
 +++ b/debian/patches/wsh/0161-tests-qtest-test-SS-600MP-bus-errors-with-the-MMU-of.patch
-@@ -0,0 +1,282 @@
+@@ -0,0 +1,285 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] tests/qtest: test SS-600MP bus errors with the MMU off
 +
@@ -24678,6 +24711,9 @@ index 0000000..bb45e44
 +the SS-10 nothing traps, the SFSR is as before and the AFSR stays
 +clear. 7 cases; the SS-600MP ones fail without the patches, and
 +ld-code-page without the TLB split alone.
++
++Forwarded: https://github.com/tenox7/lemu/pull/35
++Applied-Upstream: https://github.com/tenox7/lemu/commit/255f1122bfacdaae2b7fd17865f6b1990659dd7d
 +---
 + tests/qtest/meson.build             |   3 +-
 + tests/qtest/sun4m-sbus-error-test.c | 242 ++++++++++++++++++++++++++++
@@ -25124,10 +25160,10 @@ index 0000000..69e0e70
 + libqos_init(ac97_register_nodes);
 diff --git a/debian/patches/wsh/0171-hw-dma-sparc32_dma-model-the-SS-600MP-s-SCSI-DMA-as-.patch b/debian/patches/wsh/0171-hw-dma-sparc32_dma-model-the-SS-600MP-s-SCSI-DMA-as-.patch
 new file mode 100644
-index 0000000..a3172d1
+index 0000000..f1f8957
 --- /dev/null
 +++ b/debian/patches/wsh/0171-hw-dma-sparc32_dma-model-the-SS-600MP-s-SCSI-DMA-as-.patch
-@@ -0,0 +1,292 @@
+@@ -0,0 +1,295 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] hw/dma/sparc32_dma: model the SS-600MP's SCSI DMA as the
 + ESC gate array
@@ -25159,6 +25195,9 @@ index 0000000..a3172d1
 +with ID 4 (it writes the count register, sets auto-drain and the burst
 +size, skips the drain bit); nothing in them waits on a bit QEMU
 +doesn't model. Trace event sparc32_dma_esc_size_error; no new state.
++
++Forwarded: https://github.com/tenox7/lemu/pull/35
++Applied-Upstream: https://github.com/tenox7/lemu/commit/a5a166df46e73a5749037ba8af56213960f6a339
 +---
 + hw/dma/sparc32_dma.c           | 96 +++++++++++++++++++++++++++++++---
 + hw/dma/trace-events            |  1 +
@@ -25422,10 +25461,10 @@ index 0000000..a3172d1
 + #define TYPE_SPARC32_ESPDMA_DEVICE "sparc32-espdma"
 diff --git a/debian/patches/wsh/0172-tests-qtest-test-the-SS-600MP-s-ESC-DMA-registers.patch b/debian/patches/wsh/0172-tests-qtest-test-the-SS-600MP-s-ESC-DMA-registers.patch
 new file mode 100644
-index 0000000..72542af
+index 0000000..6ede5da
 --- /dev/null
 +++ b/debian/patches/wsh/0172-tests-qtest-test-the-SS-600MP-s-ESC-DMA-registers.patch
-@@ -0,0 +1,150 @@
+@@ -0,0 +1,153 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] tests/qtest: test the SS-600MP's ESC DMA registers
 +
@@ -25443,6 +25482,9 @@ index 0000000..72542af
 +  of the control register keeps the bit.
 +
 +8 cases in all; the three new ones fail without the patch before.
++
++Forwarded: https://github.com/tenox7/lemu/pull/35
++Applied-Upstream: https://github.com/tenox7/lemu/commit/f06a3514dc325655f91754e50ee9d5130e32e778
 +---
 + tests/qtest/sun4m-ss600mp-test.c | 97 ++++++++++++++++++++++++++++++++
 + 1 file changed, 97 insertions(+)
@@ -25578,10 +25620,10 @@ index 0000000..72542af
 +     return g_test_run();
 diff --git a/debian/patches/wsh/0173-hw-net-lance-receive-loopback-frames-as-the-Am7990-o.patch b/debian/patches/wsh/0173-hw-net-lance-receive-loopback-frames-as-the-Am7990-o.patch
 new file mode 100644
-index 0000000..7fe7ae8
+index 0000000..41e0c0e
 --- /dev/null
 +++ b/debian/patches/wsh/0173-hw-net-lance-receive-loopback-frames-as-the-Am7990-o.patch
-@@ -0,0 +1,172 @@
+@@ -0,0 +1,175 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] hw/net/lance: receive loopback frames as the Am7990 on the
 + SS-600MP
@@ -25616,6 +25658,9 @@ index 0000000..7fe7ae8
 +test passes and they wait for a RARP reply that never comes, as a real
 +machine would. The PCI PCnet is unchanged; nothing changes for frames
 +from the network; no new state.
++
++Forwarded: https://github.com/tenox7/lemu/pull/35
++Applied-Upstream: https://github.com/tenox7/lemu/commit/2222ea0f8a2427dc7b9e4ce7921406e8dc59ff18
 +---
 + hw/net/lance.c   |  8 ++++++++
 + hw/net/pcnet.c   | 12 +++++++++++-
@@ -25756,10 +25801,10 @@ index 0000000..7fe7ae8
 +          * SunOS's esp driver knows it), not the DMA2: the boot PROM
 diff --git a/debian/patches/wsh/0174-tests-qtest-test-the-SS-600MP-lance-s-loopback-recei.patch b/debian/patches/wsh/0174-tests-qtest-test-the-SS-600MP-lance-s-loopback-recei.patch
 new file mode 100644
-index 0000000..18357fd
+index 0000000..e646432
 --- /dev/null
 +++ b/debian/patches/wsh/0174-tests-qtest-test-the-SS-600MP-lance-s-loopback-recei.patch
-@@ -0,0 +1,275 @@
+@@ -0,0 +1,278 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] tests/qtest: test the SS-600MP lance's loopback receive
 +
@@ -25778,6 +25823,9 @@ index 0000000..18357fd
 +  ERR), which the SS-5 and SS-20 PROMs' default boot relies on.
 +
 +The three Am7990 cases fail without the patch before.
++
++Forwarded: https://github.com/tenox7/lemu/pull/35
++Applied-Upstream: https://github.com/tenox7/lemu/commit/a74c78888d26e6eaff8df6d5e2b96b36a92c8175
 +---
 + tests/qtest/sun4m-ledma-test.c   | 111 +++++++++++++++++++++++++++++++
 + tests/qtest/sun4m-ss600mp-test.c |  91 +++++++++++++++++++++++++
@@ -26037,10 +26085,10 @@ index 0000000..18357fd
 +     qtest_add_func("sun4m-ss600mp/dma-size-error", test_dma_size_error);
 diff --git a/debian/patches/wsh/0175-hw-sparc-sun4m-keep-the-SS-600MP-s-I-O-cache-tags-an.patch b/debian/patches/wsh/0175-hw-sparc-sun4m-keep-the-SS-600MP-s-I-O-cache-tags-an.patch
 new file mode 100644
-index 0000000..17c6090
+index 0000000..39bfad5
 --- /dev/null
 +++ b/debian/patches/wsh/0175-hw-sparc-sun4m-keep-the-SS-600MP-s-I-O-cache-tags-an.patch
-@@ -0,0 +1,171 @@
+@@ -0,0 +1,174 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] hw/sparc/sun4m: keep the SS-600MP's I/O cache tags and data
 +
@@ -26062,6 +26110,9 @@ index 0000000..17c6090
 +PROM's vme node says it has one, which OpenBIOS doesn't. The tags and
 +data go in a vmstate subsection, sun4m-vme/ioc, sent only when one is
 +not zero. Only the SS-600MP has the device.
++
++Forwarded: https://github.com/tenox7/lemu/pull/35
++Applied-Upstream: https://github.com/tenox7/lemu/commit/f0f834f398ead4e3e88a8bcddca5a78251288a15
 +---
 + hw/sparc/sun4m.c | 85 +++++++++++++++++++++++++++++++++++++++++++++++-
 + 1 file changed, 84 insertions(+), 1 deletion(-)
@@ -26214,10 +26265,10 @@ index 0000000..17c6090
 +     if (hwdef->bpp_base) {
 diff --git a/debian/patches/wsh/0176-tests-qtest-test-the-SS-600MP-s-I-O-cache-tags-and-d.patch b/debian/patches/wsh/0176-tests-qtest-test-the-SS-600MP-s-I-O-cache-tags-and-d.patch
 new file mode 100644
-index 0000000..131466f
+index 0000000..905e465
 --- /dev/null
 +++ b/debian/patches/wsh/0176-tests-qtest-test-the-SS-600MP-s-I-O-cache-tags-and-d.patch
-@@ -0,0 +1,85 @@
+@@ -0,0 +1,88 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] tests/qtest: test the SS-600MP's I/O cache tags and data
 +
@@ -26228,6 +26279,9 @@ index 0000000..131466f
 +a data word per word up to the last one, and the VMEbus control
 +register still reads 0. 10 cases in all; vme-ioc fails without the
 +patch before.
++
++Forwarded: https://github.com/tenox7/lemu/pull/35
++Applied-Upstream: https://github.com/tenox7/lemu/commit/7cd8e2da0b6eca63d998a165be5e400b2f1f6dfd
 +---
 + tests/qtest/sun4m-ss600mp-test.c | 39 ++++++++++++++++++++++++++++++++
 + 1 file changed, 39 insertions(+)
@@ -26305,10 +26359,10 @@ index 0000000..131466f
 +     qtest_add_func("sun4m-ss600mp/lance-rap", test_lance_rap);
 diff --git a/debian/patches/wsh/0177-hw-scsi-esp-don-t-keep-bit-5-of-the-SS-600MP-ESP-s-c.patch b/debian/patches/wsh/0177-hw-scsi-esp-don-t-keep-bit-5-of-the-SS-600MP-ESP-s-c.patch
 new file mode 100644
-index 0000000..6e21d30
+index 0000000..85bda5b
 --- /dev/null
 +++ b/debian/patches/wsh/0177-hw-scsi-esp-don-t-keep-bit-5-of-the-SS-600MP-ESP-s-c.patch
-@@ -0,0 +1,155 @@
+@@ -0,0 +1,158 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] hw/scsi/esp: don't keep bit 5 of the SS-600MP ESP's
 + configuration register 2
@@ -26335,6 +26389,9 @@ index 0000000..6e21d30
 +its ncr53c9xreg.h) before it compares, so the drivers see the same chip
 +as before. No new state: the
 +register keeps the masked value.
++
++Forwarded: https://github.com/tenox7/lemu/pull/35
++Applied-Upstream: https://github.com/tenox7/lemu/commit/a2c8619f5ddba3a264b1e464263fdbd13bd50a8a
 +---
 + hw/scsi/esp.c         | 12 +++++++++++-
 + hw/sparc/sun4m.c      | 19 +++++++++++++++++--
@@ -26466,10 +26523,10 @@ index 0000000..6e21d30
 + 
 diff --git a/debian/patches/wsh/0178-tests-qtest-test-the-SS-600MP-ESP-s-configuration-re.patch b/debian/patches/wsh/0178-tests-qtest-test-the-SS-600MP-ESP-s-configuration-re.patch
 new file mode 100644
-index 0000000..5716a58
+index 0000000..d761e76
 --- /dev/null
 +++ b/debian/patches/wsh/0178-tests-qtest-test-the-SS-600MP-ESP-s-configuration-re.patch
-@@ -0,0 +1,92 @@
+@@ -0,0 +1,95 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] tests/qtest: test the SS-600MP ESP's configuration register 2
 +
@@ -26479,6 +26536,9 @@ index 0000000..5716a58
 +eight bits; SunOS's esp attach sequence (bits 3-0 of register 2, then
 +5 in register 3) reads back as before; the SS-10's ESP keeps bit 5.
 +Fails without the previous patch.
++
++Forwarded: https://github.com/tenox7/lemu/pull/35
++Applied-Upstream: https://github.com/tenox7/lemu/commit/d628498bc8ce1af51c4477f7f03a03efbd000187
 +---
 + tests/qtest/sun4m-ss600mp-test.c | 47 ++++++++++++++++++++++++++++++++
 + 1 file changed, 47 insertions(+)
@@ -26564,10 +26624,10 @@ index 0000000..5716a58
 +     return g_test_run();
 diff --git a/debian/patches/wsh/0179-hw-dma-sparc32_dma-let-the-SS-600MP-s-ESC-take-only-.patch b/debian/patches/wsh/0179-hw-dma-sparc32_dma-let-the-SS-600MP-s-ESC-take-only-.patch
 new file mode 100644
-index 0000000..c2172a6
+index 0000000..5de8c6f
 --- /dev/null
 +++ b/debian/patches/wsh/0179-hw-dma-sparc32_dma-let-the-SS-600MP-s-ESC-take-only-.patch
-@@ -0,0 +1,151 @@
+@@ -0,0 +1,154 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] hw/dma/sparc32_dma: let the SS-600MP's ESC take only byte
 + accesses to the ESP
@@ -26593,6 +26653,9 @@ index 0000000..c2172a6
 +state.
 +
 +With this and the previous patches the PROM leaves progress 0xe4.
++
++Forwarded: https://github.com/tenox7/lemu/pull/35
++Applied-Upstream: https://github.com/tenox7/lemu/commit/7706475a8b5a94e5e55f49f37909c9422a492446
 +---
 + hw/dma/sparc32_dma.c           | 55 ++++++++++++++++++++++++++++++++++
 + hw/dma/trace-events            |  1 +
@@ -26721,10 +26784,10 @@ index 0000000..c2172a6
 + #define TYPE_SPARC32_LEDMA_DEVICE "sparc32-ledma"
 diff --git a/debian/patches/wsh/0180-tests-qtest-test-byte-only-access-to-the-SS-600MP-s-.patch b/debian/patches/wsh/0180-tests-qtest-test-byte-only-access-to-the-SS-600MP-s-.patch
 new file mode 100644
-index 0000000..3e7825c
+index 0000000..98c1c90
 --- /dev/null
 +++ b/debian/patches/wsh/0180-tests-qtest-test-byte-only-access-to-the-SS-600MP-s-.patch
-@@ -0,0 +1,89 @@
+@@ -0,0 +1,92 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] tests/qtest: test byte-only access to the SS-600MP's ESP
 + registers
@@ -26737,6 +26800,9 @@ index 0000000..3e7825c
 +the stores go nowhere; the SS-10 maps the ESP's own region, takes a
 +word store as before and its DMA2 gets no slave size error. Fails
 +without the previous patch.
++
++Forwarded: https://github.com/tenox7/lemu/pull/35
++Applied-Upstream: https://github.com/tenox7/lemu/commit/415d3cb328b55e479989d919e7c7146c8b47e6a7
 +---
 + tests/qtest/sun4m-ss600mp-test.c | 48 ++++++++++++++++++++++++++++++++
 + 1 file changed, 48 insertions(+)
@@ -26816,10 +26882,10 @@ index 0000000..3e7825c
 +     return g_test_run();
 diff --git a/debian/patches/wsh/0181-hw-sparc-sun4m-let-the-SS-600MP-IOMMU-s-enable-bit-t.patch b/debian/patches/wsh/0181-hw-sparc-sun4m-let-the-SS-600MP-IOMMU-s-enable-bit-t.patch
 new file mode 100644
-index 0000000..129fddc
+index 0000000..bcb0fdb
 --- /dev/null
 +++ b/debian/patches/wsh/0181-hw-sparc-sun4m-let-the-SS-600MP-IOMMU-s-enable-bit-t.patch
-@@ -0,0 +1,134 @@
+@@ -0,0 +1,137 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] hw/sparc/sun4m: let the SS-600MP IOMMU's enable bit turn
 + translation off
@@ -26836,6 +26902,9 @@ index 0000000..129fddc
 +machines translate as before; their firmware and OSes turn the IOMMU on
 +before any DVMA, as OpenBIOS and SunOS do on the 600MP. Trace event
 +sun4m_iommu_bypass; no new state.
++
++Forwarded: https://github.com/tenox7/lemu/pull/35
++Applied-Upstream: https://github.com/tenox7/lemu/commit/8b04487edb74f26ab562c4cde4a9fa314d23158c
 +---
 + hw/sparc/sun4m.c               | 15 +++++++++++++--
 + hw/sparc/sun4m_iommu.c         | 11 +++++++++++
@@ -26956,10 +27025,10 @@ index 0000000..129fddc
 + 
 diff --git a/debian/patches/wsh/0182-hw-scsi-esp-send-data-by-DMA-in-the-SS-600MP-ESP-s-t.patch b/debian/patches/wsh/0182-hw-scsi-esp-send-data-by-DMA-in-the-SS-600MP-ESP-s-t.patch
 new file mode 100644
-index 0000000..8af326f
+index 0000000..fa07427
 --- /dev/null
 +++ b/debian/patches/wsh/0182-hw-scsi-esp-send-data-by-DMA-in-the-SS-600MP-ESP-s-t.patch
-@@ -0,0 +1,281 @@
+@@ -0,0 +1,284 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] hw/scsi/esp: send data by DMA in the SS-600MP ESP's target
 + test mode
@@ -26996,6 +27065,9 @@ index 0000000..8af326f
 +With this and the previous patch the PROM passes its ESP DMA read test,
 +the rest of its power-on self test passes or is skipped, and it reaches
 +its ok prompt.
++
++Forwarded: https://github.com/tenox7/lemu/pull/35
++Applied-Upstream: https://github.com/tenox7/lemu/commit/9e30b2f4c410c47a0593e570f119dbeb6a968166
 +---
 + hw/dma/sparc32_dma.c  | 37 +++++++++++++++++++++++++++-
 + hw/dma/trace-events   |  1 +
@@ -27243,10 +27315,10 @@ index 0000000..8af326f
 + 
 diff --git a/debian/patches/wsh/0183-tests-qtest-test-the-SS-600MP-ESP-s-DMA-read-in-targ.patch b/debian/patches/wsh/0183-tests-qtest-test-the-SS-600MP-ESP-s-DMA-read-in-targ.patch
 new file mode 100644
-index 0000000..339ac1e
+index 0000000..64ed0ce
 --- /dev/null
 +++ b/debian/patches/wsh/0183-tests-qtest-test-the-SS-600MP-ESP-s-DMA-read-in-targ.patch
-@@ -0,0 +1,174 @@
+@@ -0,0 +1,177 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] tests/qtest: test the SS-600MP ESP's DMA read in target test
 + mode
@@ -27261,6 +27333,9 @@ index 0000000..339ac1e
 +reset clear TCZERO; without chip test mode the command is illegal as
 +before. On the SS-10 the ESP takes the command as illegal and nothing
 +moves. Fails without the previous two patches.
++
++Forwarded: https://github.com/tenox7/lemu/pull/35
++Applied-Upstream: https://github.com/tenox7/lemu/commit/6efb9d9d7811552beff4ac01a76b32c8fe67cd5d
 +---
 + tests/qtest/sun4m-ss600mp-test.c | 124 +++++++++++++++++++++++++++++++
 + 1 file changed, 124 insertions(+)
@@ -27423,10 +27498,10 @@ index 0000000..339ac1e
 +     return g_test_run();
 diff --git a/debian/patches/wsh/0184-hw-sparc-sun4m-answer-the-SS-600MP-MXCC-s-registers-.patch b/debian/patches/wsh/0184-hw-sparc-sun4m-answer-the-SS-600MP-MXCC-s-registers-.patch
 new file mode 100644
-index 0000000..a631f4a
+index 0000000..45c12c1
 --- /dev/null
 +++ b/debian/patches/wsh/0184-hw-sparc-sun4m-answer-the-SS-600MP-MXCC-s-registers-.patch
-@@ -0,0 +1,194 @@
+@@ -0,0 +1,197 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] hw/sparc/sun4m: answer the SS-600MP MXCC's registers in its
 + MBus space
@@ -27459,6 +27534,9 @@ index 0000000..a631f4a
 +With it the PROM probes "Cpu #0 TI,TMS390Z55" and Cpus #1-3 (Nothing
 +there), its memory banks and SBus slots, prints its banner, tests and
 +clears memory and auto-boots.
++
++Forwarded: https://github.com/tenox7/lemu/pull/35
++Applied-Upstream: https://github.com/tenox7/lemu/commit/1fb21ab66c1d1fe04c7a2be82b9a36ed62b1b971
 +---
 + hw/sparc/sun4m.c      | 105 ++++++++++++++++++++++++++++++++++++++++++
 + hw/sparc/trace-events |   2 +
@@ -27623,10 +27701,10 @@ index 0000000..a631f4a
 + sun4m_iommu_mem_readl(uint64_t addr, uint32_t ret) "read reg[0x%"PRIx64"] = 0x%x"
 diff --git a/debian/patches/wsh/0185-hw-scsi-esp-take-the-LUN-from-the-CDB-without-IDENTI.patch b/debian/patches/wsh/0185-hw-scsi-esp-take-the-LUN-from-the-CDB-without-IDENTI.patch
 new file mode 100644
-index 0000000..3c2abc0
+index 0000000..df87156
 --- /dev/null
 +++ b/debian/patches/wsh/0185-hw-scsi-esp-take-the-LUN-from-the-CDB-without-IDENTI.patch
-@@ -0,0 +1,170 @@
+@@ -0,0 +1,173 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] hw/scsi/esp: take the LUN from the CDB without IDENTIFY on
 + the SS-600MP
@@ -27650,6 +27728,9 @@ index 0000000..3c2abc0
 +
 +With it probe-scsi lists target 2 and 6 (CD-ROMs) and target 3 (disk),
 +Unit 0 each.
++
++Forwarded: https://github.com/tenox7/lemu/pull/35
++Applied-Upstream: https://github.com/tenox7/lemu/commit/737babc123c063bb5a4f33061e10d2d48b5a1695
 +---
 + hw/scsi/esp.c         | 20 ++++++++++++++++++++
 + hw/scsi/trace-events  |  1 +
@@ -27799,10 +27880,10 @@ index 0000000..3c2abc0
 + 
 diff --git a/debian/patches/wsh/0186-hw-sparc-sun4m-give-the-SS-600MP-s-audio-chip-regist.patch b/debian/patches/wsh/0186-hw-sparc-sun4m-give-the-SS-600MP-s-audio-chip-regist.patch
 new file mode 100644
-index 0000000..0fd7111
+index 0000000..6abbd9f
 --- /dev/null
 +++ b/debian/patches/wsh/0186-hw-sparc-sun4m-give-the-SS-600MP-s-audio-chip-regist.patch
-@@ -0,0 +1,59 @@
+@@ -0,0 +1,62 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] hw/sparc/sun4m: give the SS-600MP's audio chip registers that
 + read 0
@@ -27821,6 +27902,9 @@ index 0000000..0fd7111
 +
 +With it SunOS 4.1.2 attaches audio0 and boots from the PROM to its
 +login prompt.
++
++Forwarded: https://github.com/tenox7/lemu/pull/35
++Applied-Upstream: https://github.com/tenox7/lemu/commit/5b7b3278ac5aa127c089f595691078d73756f9e1
 +---
 + hw/sparc/sun4m.c | 12 ++++++++++++
 + 1 file changed, 12 insertions(+)
@@ -27864,10 +27948,10 @@ index 0000000..0fd7111
 +         /*
 diff --git a/debian/patches/wsh/0187-tests-qtest-test-the-SS-600MP-s-MXCC-MBus-registers-.patch b/debian/patches/wsh/0187-tests-qtest-test-the-SS-600MP-s-MXCC-MBus-registers-.patch
 new file mode 100644
-index 0000000..79e0c73
+index 0000000..218d46a
 --- /dev/null
 +++ b/debian/patches/wsh/0187-tests-qtest-test-the-SS-600MP-s-MXCC-MBus-registers-.patch
-@@ -0,0 +1,216 @@
+@@ -0,0 +1,219 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] tests/qtest: test the SS-600MP's MXCC MBus registers, CDB LUN
 + and audio
@@ -27886,6 +27970,9 @@ index 0000000..79e0c73
 +- audio-regs: the sun-audio region at 0xf.f150_0000 (8 bytes), the
 +  driver's first writes, reads of 0; none on the SS-10. Fails without
 +  the third patch.
++
++Forwarded: https://github.com/tenox7/lemu/pull/35
++Applied-Upstream: https://github.com/tenox7/lemu/commit/953656f7686d3e99b9ead65e8f0f1d3a796079d8
 +---
 + tests/qtest/sun4m-ss600mp-test.c | 162 +++++++++++++++++++++++++++++++
 + 1 file changed, 162 insertions(+)
@@ -28086,10 +28173,10 @@ index 0000000..79e0c73
 +     return g_test_run();
 diff --git a/debian/patches/wsh/0188-hw-sparc-sun4m-give-the-SS-600MP-boot-PROM-a-configu.patch b/debian/patches/wsh/0188-hw-sparc-sun4m-give-the-SS-600MP-boot-PROM-a-configu.patch
 new file mode 100644
-index 0000000..969e8ee
+index 0000000..c409e59
 --- /dev/null
 +++ b/debian/patches/wsh/0188-hw-sparc-sun4m-give-the-SS-600MP-boot-PROM-a-configu.patch
-@@ -0,0 +1,216 @@
+@@ -0,0 +1,219 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] hw/sparc/sun4m: give the SS-600MP boot PROM a configuration
 + it accepts
@@ -28120,6 +28207,9 @@ index 0000000..969e8ee
 +
 +With it the PROM reaches "ok" within 10 seconds without a keyboard, and
 +a "setenv" kept in an NVRAM image lasts across starts.
++
++Forwarded: https://github.com/tenox7/lemu/pull/35
++Applied-Upstream: https://github.com/tenox7/lemu/commit/35a07b39d8d7092e8f6fc007f6df54db72bdbc08
 +---
 + hw/sparc/sun4m.c | 131 +++++++++++++++++++++++++++++++++++++++++++----
 + 1 file changed, 120 insertions(+), 11 deletions(-)
@@ -28308,10 +28398,10 @@ index 0000000..969e8ee
 +         /*
 diff --git a/debian/patches/wsh/0189-tests-qtest-test-the-SS-600MP-boot-PROM-s-NVRAM-conf.patch b/debian/patches/wsh/0189-tests-qtest-test-the-SS-600MP-boot-PROM-s-NVRAM-conf.patch
 new file mode 100644
-index 0000000..452569d
+index 0000000..7632bd4
 --- /dev/null
 +++ b/debian/patches/wsh/0189-tests-qtest-test-the-SS-600MP-boot-PROM-s-NVRAM-conf.patch
-@@ -0,0 +1,127 @@
+@@ -0,0 +1,130 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] tests/qtest: test the SS-600MP boot PROM's NVRAM
 + configuration area
@@ -28324,6 +28414,9 @@ index 0000000..452569d
 +and the SS-20 with that firmware keep OpenBIOS's first partition; an
 +NVRAM image that isn't blank is left alone except the IDPROM. It fails
 +without the previous patch.
++
++Forwarded: https://github.com/tenox7/lemu/pull/35
++Applied-Upstream: https://github.com/tenox7/lemu/commit/3f58fe322b26a0056cf212fcde78d70ba0b17c93
 +---
 + tests/qtest/sun4m-ss600mp-test.c | 79 ++++++++++++++++++++++++++++++++
 + 1 file changed, 79 insertions(+)
@@ -49972,10 +50065,10 @@ index 0000000..41de338
 +             tcx_fix_fcode_checksum(rom, len);
 diff --git a/debian/patches/wsh/0262-target-sparc-read-the-MXCC-stream-source-and-destina.patch b/debian/patches/wsh/0262-target-sparc-read-the-MXCC-stream-source-and-destina.patch
 new file mode 100644
-index 0000000..5e1eeae
+index 0000000..cd7127b
 --- /dev/null
 +++ b/debian/patches/wsh/0262-target-sparc-read-the-MXCC-stream-source-and-destina.patch
-@@ -0,0 +1,127 @@
+@@ -0,0 +1,128 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] target/sparc: read the MXCC stream source and destination
 + from their own registers
@@ -50000,7 +50093,8 @@ index 0000000..5e1eeae
 +destination gives the source register, still 0; the SS-600MP case of the
 +old test fails the same way) and pass with this change.
 +
-+Forwarded: no
++Forwarded: https://github.com/tenox7/lemu/pull/35
++Applied-Upstream: https://github.com/tenox7/lemu/commit/83fd9cc669fae8ce5c9b9e668452d0957d4706db
 +---
 + target/sparc/ldst_helper.c           |  6 ++++--
 + tests/qtest/sun4m-viking-diag-test.c | 28 +++++++++++++++++-----------
