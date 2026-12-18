@@ -767,8 +767,7 @@ test.describe('the SPARCstation LX (its own PROM, serial console)', () => {
       params: { ...LX, sockets: 2 },
     },
     {
-      message:
-        "sparc: audio0 is not supported on LX, its sound chip (DBRI) isn't emulated; only SS-5 has sound (device cs4231)",
+      message: "sparc: audio device 'cs4231' is not supported on LX, use dbri (built in)",
       name: 'audio (the DBRI)',
       params: { ...LX, audio0: 'device=cs4231,driver=none' },
     },
@@ -931,7 +930,7 @@ test.describe('the SPARCserver 600MP (OpenBIOS, one CPU)', () => {
     },
     {
       message:
-        'sparc: audio0 is not supported on SS-600MP, the machine has no sound chip; only SS-5 has sound (device cs4231)',
+        'sparc: audio0 is not supported on SS-600MP, the machine has no sound chip; sound: SS-5 (device cs4231), SS-20 with ss20_v2.25_rom and LX (device dbri)',
       name: 'audio (no sound chip)',
       params: { ...SS600MP, audio0: 'device=cs4231,driver=none' },
     },
