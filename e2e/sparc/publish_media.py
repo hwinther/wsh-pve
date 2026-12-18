@@ -52,6 +52,10 @@ from these, all in the PVE test container (pve.Dockerfile):
                                               obp-break-ttya, and on the Rage Pro nb111-cd-obp-ati and
                                               obp-ok-ati (videos). The `sparc lab` workflow's publish_media
                                               uploads only when every case of the run passed (28 of them)
+  matrix.py plan9                             Plan 9 2nd Edition on sun4m under Sun's PROM (the kernel by
+                                              `boot net`, ttya; the lab image's published pve-qemu-kvm with
+                                              wsh/0181 and wsh/0283, other-os/plan9-2e.iso in --iso and
+                                              plan9-2e-ss10.raw in --disks): all four cases
 
 One asset isn't made here: sunos412-cg3-single-user-ss600mp.webm, .vtt and -poster.png are the
 fb-bell.py run (GUEST=sunos4 MACHINE=SS-600MP VGA=cg3) on the stored sunos412-ss600mp disk in the lab's
@@ -201,6 +205,12 @@ CASTS = [
     # on ttya at Solaris 9's login back into OpenBoot, then go
     ("obp-ok-ttya", "obp-ok-ttya-sun4u.cast", 1, 1),
     ("obp-break-ttya", "obp-break-ttya-sun4u.cast", 1, 1),
+    # matrix.py plan9: Plan 9 2nd Edition under Sun's PROM, its kernel by `boot net`, on ttya: the CD as
+    # root on the SS-10 and SS-20, the kfs disk the install made, and awk with floating point (wsh/0283)
+    ("plan9-2e-cd-ss10prom-ss10", "plan9-2e-cd-ss10-prom.cast", 1, 1),
+    ("plan9-2e-disk-ss10prom-ss10", "plan9-2e-disk-ss10-prom.cast", 1, 1),
+    ("plan9-2e-cd-ss20prom-ss20", "plan9-2e-cd-ss20-prom.cast", 1, 1),
+    ("plan9-2e-cd-awk-ss10prom-ss10", "plan9-2e-awk-ss10-prom.cast", 1, 1),
 ]
 # videos: case -> asset base name (fb.webm, fb.vtt and the first step's screenshot as the poster), or
 # (case, base, poster): the poster is that screenshot of the case, or the frame that many seconds into

@@ -1,7 +1,7 @@
 """Boot Plan 9 from Bell Labs, 2nd Edition (1995), on a SPARCstation 10 under Sun's PROM, log in on
 ttya and run COMMANDS. README.md, "Plan 9".
 
-    lab.py run scenarios/plan9-boot.py --var ISO=/mnt/os/iso/plan9-2e.iso --out /mnt/runs/p9cd
+    lab.py run scenarios/plan9-boot.py --var ISO=/mnt/os/iso/other-os/plan9-2e.iso --out /mnt/runs/p9cd
     lab.py run scenarios/plan9-boot.py --var KERNEL=disk --var DISK=<copy of plan9-2e-ss10.raw> --out ...
 
 The 2nd Edition's SPARC terminals loaded their kernel over the network: the PROM's `boot net` (RARP,
