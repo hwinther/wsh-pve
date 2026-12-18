@@ -19,7 +19,8 @@ Variables (lab.py run ... --var KEY=VALUE):
             no framebuffer, and QEMU disables the keyboard/mouse ESCC (zs1). OpenBSD/sparc 5.9
             panics with a keyboard there ("stray interrupt ipl 0xc", "crazy interrupts")  (none)
   ISO       the install CD                                   (required)
-  CDROM_AS  cd | hd: Solaris 2.4/2.5 only boot the installer from a CD that answers as a disk
+  CDROM_AS  cd | hd: before pve-qemu wsh/0270 Solaris 2.1-2.5 only booted the installer from a CD that
+            answered as a disk
   DISK      the guest disk; created from TEMPLATE when it doesn't exist  (<out>/disk.raw)
   TEMPLATE  a Sun-labelled disk template (.raw or .raw.xz)    (none: a blank 3 GiB disk)
   DISK2     a second disk (the bench disk), must exist        (none)
