@@ -17,8 +17,8 @@ OpenBIOS boots the disk by itself (`-boot c`), Return at SILO's `boot:`, root lo
 (-nographic) without a password (the kickstart's %post leaves it empty), sets ROOT_PASSWORD, runs
 COMMANDS, measures the idle guest (QEMU's CPU use over IDLE_SECONDS; with IDLE_BELOW it must stay
 below that and the trace must show the machine's linux-idle matching the idle loop, as the idle
-matrix's redhat62-idle-ss5; 6.0's 2.2.5 isn't matched: sparc_linux_idle_unknown, about 100%) and
-powers off. SS-5, 256 MB,
+matrix's redhat62-idle-ss5; 6.0's 2.2.5 is matched since pve-qemu wsh/0315, before it
+sparc_linux_idle_unknown and about 100%) and powers off. SS-5, 256 MB,
 the disk Sun-labelled (sunlabel.py, the install targets' 3 GiB disk) unless DISK exists.
 
   RELEASE        5.1 | 5.2 | 6.0 | 6.1                                             (required)
@@ -275,8 +275,9 @@ def first_boot(m, v, metrics):
         time.sleep(10)
         metrics["cpu_pct"] = round(m.cpu_use(int(v["IDLE_SECONDS"]), v["IDLE_BELOW"] or None), 1)
         trace = open(os.path.join(m.out, "trace.log"), encoding="utf-8", errors="replace").read()
-        if v["IDLE_BELOW"] and "Linux 2.2 idle loop" not in trace:
-            raise AssertionError("no 'Linux 2.2 idle loop' in trace.log: linux-idle didn't match the idle loop")
+        # sparc_linux_idle_unknown's line says "Linux 2.2 idle loop" too: only the match counts
+        if v["IDLE_BELOW"] and "sparc_linux_idle_match" not in trace:
+            raise AssertionError("no sparc_linux_idle_match in trace.log: linux-idle didn't match the idle loop")
     if v["POWER_OFF"] == "0":
         # 5.1: no poweroff(8) in its SysVinit, and 2.0.33 has no machine_power_off (2.0.35 added
         # it): `halt` stops the kernel and QEMU is stopped from here
