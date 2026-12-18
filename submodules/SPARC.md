@@ -243,6 +243,8 @@ maintains the patches.
 ||||||| 07c0f15
 | `0300-hw-display-cg3-read-the-colour-map-back` | The cg3's Bt458 reads its colour map back through the same address register and red/green/blue counter as the writes, and its address register reads back; QEMU's cg3 returned 0 for both. The Plan 9 2nd Edition kernel reads colour map entry 0 when its bitblt device starts (`port/devbit.c`) to learn whether pixel 0 is white, and on 0 inverted every pixel value: 8½ on the cg3 had white text on black windows and a white clock face (the cg6 of 0256 reads back and was right). A read gives as many bytes as the access has, the first in the top byte, as a write takes them. Plan 9's 8½ on the cg3 at 1152x900 then draws as on the cg6 ("Plan 9 2nd Edition on sun4m") | ours | not reported |
 | `0301-tests-qtest-test-the-cg3-s-colour-map-read-back-on-s` | qtest `sun4m-cg3-dac-test` for 0300: two entries of the SS-5's cg3 written a byte at a time and read back as Plan 9's `getcolor()` does (the address, then red, green, blue, on to the next entry; a new address starts at red), and two long words read back as written. Without 0300 every read is 0. `qtest-sparc` 44 OK, 2 skipped; `qmp-test` fails as before | ours | not in QEMU |
+| `0317-hw-audio-cs4231-queue-the-APC-s-next-buffer-at-once` | Solaris 8 and 9 (`audiocs`) load the APC's next playback address and count twice before GO. The model emptied its one pair of next registers only when the codec asked for samples, so the second load replaced the first and every play lost its first buffer (1,096 bytes, 5.7 ms: 2.9943 s of a 3 s tone). When the current registers are empty and no PI is due, a nonzero next count now moves the pair into them at once and the next registers wait for another buffer, as the lab experiment E5a did ("Two loads before GO" below). Nothing is taken and no PI comes before the codec asks for samples; PD stays clear and a PMI still due waits until the codec gets to the moved buffer, whose PI is due then (`pi_at` holds `CS_PI_AT_START` until it is known: no new migrated field, but an older QEMU can't take a stream in that state). A zero next or current count drops a moved buffer the codec hasn't got to. No APC register document was found: the reading comes from Sun's documented DMA engines (the DMA2 core, `dma2.txt`; PCIO 802-7837 p.138, the ebus DMA), which copy a next address into empty current registers when it is written, and from the illumos (`apc_start_engine`) and Linux load loops (issue #596). Known limit, as in E5a: with short buffers loaded at each PI, a buffer taken while the previous one's PI is still due gets no PI of its own | ours | not in QEMU (LEMU-origin code, not proposed) |
+| `0318-tests-qtest-test-two-CS4231-loads-before-GO-on-the-S` | `sun4m-cs4231-test` cases `two-loads` (two buffers loaded before GO: nothing taken, no PI and PD and PM clear before PEN; after PEN the first buffer's PI within 20 ms with PD still clear, the second's 80-130 ms later with PD set, PMI 80-130 ms after that, and the wav has every sample of both buffers in order) and `moved-unload` (a zero next count after a load unloads it: PC 0, PD and PM set; a buffer loaded after that plays alone with its PI and PMI). 16 cases in all. Tested: `two-loads` fails without 0317 (PC reads 0 after the first load: the second replaces it), passes with it; `moved-unload` passes with and without; the series (314 patches) applies with no fuzz | ours | not in QEMU |
 
 The ESCC, cg3, SunOS idle, `%fsr` (0026) and CS4231 sound (0028-0029) patches are by Antoni Sawicki, from [LEMU](https://github.com/tenox7/lemu), a QEMU
 fork for vintage machines (GPLv2, like QEMU). LEMU states that its code won't be sent to QEMU, so we
@@ -1339,7 +1341,7 @@ the automation shows that the hand runs didn't:
   printed. With the redirection inside `sh -c` `time` reports the 3.2 s.
 - Solaris 8 and 9 (SADA `audiocs`) work differently: they play through the audio mixer as 16-bit
   big-endian stereo at 48 kHz (I8 `0xdc`; QEMU resamples to 44.1 kHz), at -20.0 dBFS with
-  `audioplay -v 100`, and their tone is 5.7 ms short (2.9943 s; the cause is in "Two plays, and write traces" below). Their
+  `audioplay -v 100`, and their tone was 5.7 ms short (2.9943 s; the cause is in "Two plays, and write traces" below; 3.000 s since pve-qemu wsh/0317). Their
   command takes 0.8-1.2 s longer than the tone, and Solaris 8 under OpenBIOS lost samples in one
   run of five (2.863 s, half periods 23-56, 4.78 s command time). Those runs had the published
   package.
@@ -1485,7 +1487,7 @@ between 0.13 and 2.22 s into the play, and the ones in a play were within 0.13 s
   GO, in all 20 plays. It's another load that replaces one that hasn't been taken, but this
   one doesn't need the guest to be late.
 
-**Two loads before GO: a lab experiment (E5a, not in the series)** (lab, 2026-12-02; QEMU 11.1.3 with the
+**Two loads before GO: a lab experiment (E5a; the same change is now pve-qemu wsh/0317, see the end of this part)** (lab, 2026-12-02; QEMU 11.1.3 with the
 series to 0193, built as a control and as the same built tree with one change to `hw/audio/cs4231.c`, so
 only that object differs). The change: when the current playback registers are empty and no PI is due, a
 nonzero next count moves the pair into them at once, so a second load waits in the next registers instead
@@ -1541,6 +1543,27 @@ It is a test build, not a fix: nothing here is in the series.
 - *Not known:* what real hardware does with two loads, whether the missing PIs matter to any guest (these
   runs can't show what a guest that counts PIs would do), and the change's effect on guests not run here
   (Linux, NetBSD). Whether to keep such a change at all is open.
+
+**The change in the series: pve-qemu wsh/0317** (lab, 2026-12-18; QEMU 11.1.3 with the series to 0318,
+`qemu-system-sparc` built twice from the same tree, with and without 0317, each mounted into the lab image
+of pve-qemu-kvm 11.1.3-4+wsh64). 0317 is E5a's change written again on the current series (E5a's source
+wasn't kept). No APC register document was found (issue #596): Sun's documented DMA engines, the DMA2 core
+(`dma2.txt`) and PCIO's ebus DMA (802-7837 p.138), copy a next address into empty current registers when
+it is written, and the illumos (`apc_start_engine`) and Linux load loops fit that reading; what the APC
+itself does is still inferred, not documented.
+
+| Case (`matrix.py sound`, one boot each) | Without 0317 | With 0317 |
+| --- | --- | --- |
+| SunOS 4.1.4, and its Ctrl-C abort | | pass, 2.9999 s / 3.0 s |
+| Solaris 2.6, OpenBIOS and `ss5.bin` | | pass, 2.9999 s |
+| Solaris 8, OpenBIOS | fail: 2.9886 s, half periods 24-56 (sound lost in the middle) | pass, 2.9999 s, 55-56 |
+| Solaris 8, `ss5.bin` | | pass, 2.9999 s, 55-56 |
+| Solaris 9, OpenBIOS | pass, 2.9943 s | pass, 2.9999 s, 55-56 |
+
+Every play with 0317 is one burst of 2.9999 s with half periods of 55-56 samples and no gap: the
+5.7 ms is gone in Solaris 8 and 9. One boot each can't show a rate (the lost sound in the middle
+under the control is the late-double-load loss above; E5a's 96 boots are the larger sample). The
+cost E5a found, fewer PIs cleared than buffers taken after late double loads, applies to 0317 too.
 
 **Trap 0x29 early in a Solaris 8 boot** (SS-5, pc `f0041298`; lab, 2026-12-01, published
 pve-qemu-kvm 11.1.3-4+wsh39). **The cause is open.** Each boot started from a fresh copy of the
