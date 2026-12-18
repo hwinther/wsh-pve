@@ -36,6 +36,10 @@ SS20PROM = {"MACHINE": "SS-20", "BIOS": "ss20_v2.25_rom", "CPU": "TI-SuperSparc-
 CD26, CD251 = "solaris_2.6_598_sparc.iso", "solaris_2.5.1_1197.iso"
 SOLARIS_IDLE = {"TRACE": "sparc_solaris_idle_match", "CPU_BELOW": "10"}
 SOLARIS_SMP_IDLE = {"TRACE": "sparc_solaris_idle_mp_match", "CPU_BELOW": "20"}
+# The Solaris 2.1 and 2.2 install CDs boot as a plain scsi-cd since pve-qemu wsh/0270 (the sun4m scsi-cd
+# quirks); before it their sd driver couldn't mount root from the CD
+CD21 = "sun_solaris/Solaris/2.1/SPARC/solaris2_1_sparc.iso"
+CD22 = "sun_solaris/Solaris/2.2/SPARC/Solaris_2.2.img"
 REDHAT_IDLE = {"PROMPT": "login:", "PASSWORD": "wshlab"}
 LINUX_IDLE = {"TRACE": "sparc_linux_idle_match", "TRACE_EXPECT": "Linux 2.2 idle loop", "CPU_BELOW": "10"}
 # The sparc32 profiles (submodules/SPARC.md, "Supported profiles") and the 2.6 disk installed on each
@@ -67,6 +71,8 @@ MATRICES = {
         ("sol26-cd-ss20prom-ss20-512m", "solaris-boot-cd.py", None, CD26, {**SS20PROM, "MEM": "512"}),
         ("sol251-cd-openbios-ss20", "solaris-boot-cd.py", None, CD251, {"MACHINE": "SS-20", "CDROM_AS": "hd"}),
         ("sol251-cd-ss20prom-ss20", "solaris-boot-cd.py", None, CD251, {**SS20PROM, "CDROM_AS": "hd"}),
+        ("sol21-cd-ss20prom-ss20", "solaris-boot-cd.py", None, CD21, SS20PROM),
+        ("sol22-cd-ss20prom-ss20", "solaris-boot-cd.py", None, CD22, SS20PROM),
         ("sol26-disk-openbios-ss10", "solaris-boot-disk.py", SOL26SS10, None, {"MACHINE": "SS-10"}),
         ("sol26-disk-openbios-ss20", "solaris-boot-disk.py", SOL26SS20, None, {"MACHINE": "SS-20"}),
         ("sol26-disk-openbios-ss20-512m", "solaris-boot-disk.py", SOL26SS20, None, {"MACHINE": "SS-20", "MEM": "512"}),
