@@ -3,7 +3,7 @@
     lab.py install sol26-ss5 --vmid 120 [--storage local] [--media-storage local] [--bridge vmbr0]
         [--name NAME] [--root-password PW] [--user NAME [--user-password PW]] [--hostname H] [--ip A]
         [--disk-size 3G|9G] [--data-disk GIB [--data-mount /data|/usr/local]]
-        [--post-install BUNDLE [--local-env]] [--packages PKG[,PKG...]] [--vga cg3|tcx|ati [--dbus-display]]
+        [--post-install BUNDLE [--local-env]] [--packages PKG[,PKG...]] [--vga cg3|tcx|cg6|cg14|ati [--dbus-display]]
         [--check [--export DIR]] [--template] [--keep-on-failure] [--allow-untested-media] [--timeout S] [--out DIR]
     lab.py boot-test sol26-ss5 --disk /mnt/os/disks/install-sol26-ss5.raw --vmid 121 [--keep] [--out DIR]
     lab.py targets [--json]
@@ -403,7 +403,9 @@ def check_post_install(a):
 # per-platform suffix like SUNWtcx.m); typed on the console, so nothing else
 PACKAGE = re.compile(r"[A-Za-z][A-Za-z0-9+-]{0,8}(\.[A-Za-z0-9]{1,4})?")
 MAX_PACKAGES = 32
-VGA_CHOICES = ("cg3", "tcx", "ati")  # --vga: sparc32's cg3 and TCX, sun4u's ATI Rage Pro
+# --vga: sparc32's cg3, TCX, cg6 (GX) and cg14 (the SS-20's VSIMM; qemu-server takes these two with Sun's
+# PROMs only), sun4u's ATI Rage Pro
+VGA_CHOICES = ("cg3", "tcx", "cg6", "cg14", "ati")
 VGA_PACKAGES = ("tcx", "ati")  # --vga types whose packages come from the target's os_packages[<vga>]
 
 DEFAULT_IP, DEFAULT_NETMASK = "10.0.2.15", "255.255.255.0"
@@ -1115,7 +1117,7 @@ FRAMEBUFFER_TIMEOUT = 2400  # the reconfigure boot, dtlogin, the shutdown
 
 
 class Framebuffer:
-    """--vga cg3|tcx|ati: the install and the first boots run on ttya (`vga: serial0`: the installers
+    """--vga cg3|tcx|cg6|cg14|ati: the install and the first boots run on ttya (`vga: serial0`: the installers
     are driven there), then one boot on ttya (scenarios/solaris-framebuffer.py STEP=prepare: a
     temporary root login on ttya, /reconfigure), the VM's display switched (`qm set --vga`; with
     --dbus-display `display=dbus` and the CS4231's sound to the D-Bus client; ati: qemu-server adds the
@@ -1560,7 +1562,8 @@ def add_commands(sub):
                         " target's own install CD (Solaris_2.x/Product, Solaris_8/Product) onto their own BASEDIR, e.g."
                         " SUNWaudmo,SUNWxwoft; --check verifies them with pkginfo and pkgchk")
     i.add_argument("--vga", choices=VGA_CHOICES,
-                   help="Solaris 2.6 and 7 on sun4m (cg3, tcx), 8 on sun4u (ati): install on the serial console,"
+                   help="Solaris 2.6 and 7 on sun4m (cg3, tcx), 8 on sun4u (ati); cg6 and cg14 where a target was"
+                        " tested with them (its vga_after): install on the serial console,"
                         " then switch the VM to this framebuffer with a reconfigure boot, /dev/fb and dtlogin (tcx and,"
                         " on Solaris 8, ati add their packages from the CD)")
     i.add_argument("--dbus-display", action="store_true",

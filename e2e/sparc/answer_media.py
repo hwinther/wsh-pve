@@ -210,6 +210,73 @@ rm -f /etc/shadow.wsh
 """
 
 
+# --- Red Hat Linux 6.0 and 6.1: kickstart over BOOTP and NFS, or from a floppy ------------------------
+
+def kickstart_old(release, ip, netmask, gateway="10.0.2.2", timezone="MET"):
+    """The ks.cfg of scenarios/redhat-old-install.py for Red Hat 6.0 or 6.1 (README.md, "Red Hat Linux
+    6.0 and 6.1 installs"). The same system as 6.2's kickstart() where the installers allow it: Base,
+    / and 128 MB swap, root's password left empty for the first login, kudzu off.
+
+    6.1 reads it from a FAT floppy with `ks=floppy` (fat12_image; the loader mounts the floppy as
+    vfat). It has /boot first, as 6.2 (SILO's second stage near the start of the disk), a static
+    address, and no method line: its loader takes no `url` from kickstart (setupKickstart() sets no
+    image URL for it, and anaconda's kickstart.py has no handler and would stop on it), so the loader
+    asks for the method and the scenario answers HTTP; anaconda gets the file with --kickstart.
+
+    6.0 (the old C installer: the commands in doc/README.ks's order) gets it with `ks`, by BOOTP and
+    NFS (kickstart_nfs.py; its kernel has no vfat for the floppy). It installs from the tree ISO on the
+    CD drive (`cdrom`), and differs from 6.1 in what its installer refuses or asks:
+    - `network --bootproto bootp`: with a static address it has no host name and stops at "Hostname
+      Lookup"; the BOOTP reply names the host, and %post writes the static configuration of eth0.
+    - no /boot: "The /boot directory must be on the root filesystem" on SPARC.
+    - `skipx yes`: Xconfigurator reads skipx itself and stops at "bad argument to skipx command".
+    - %post adds a getty on ttyS0 and ttyS0 to /etc/securetty: it installs on the framebuffer, so the
+      system has mingetty on tty1-6 alone, and the first boot logs in on the serial console. 6.0's
+      util-linux has no agetty: getty_ps's getty (in Base) on a 9600 baud direct line (DT9600)."""
+    for what, val in (("ip", ip), ("netmask", netmask), ("gateway", gateway), ("timezone", timezone)):
+        if not re.fullmatch(r"[A-Za-z0-9._/+-]+", val or ""):
+            raise ValueError(f"kickstart {what} {val!r}")
+    if release not in ("6.0", "6.1"):
+        raise ValueError(f"kickstart_old release {release!r}")
+    old = release == "6.0"
+    source = "cdrom\n" if old else ""
+    static = f"network --bootproto static --ip {ip} --netmask {netmask} --gateway {gateway}"
+    network = "network --bootproto bootp" if old else static
+    boot = "" if old else "part /boot --size 32\n"
+    skipx = "skipx yes" if old else "skipx"
+    serial = ("grep -q '^ttyS0$' /etc/securetty || echo ttyS0 >> /etc/securetty\n"
+              "grep -q '^DT9600#' /etc/gettydefs || "
+              "echo 'DT9600# B9600 CS8 CLOCAL # B9600 SANE -ISTRIP CLOCAL #@S login: #DT9600' >> /etc/gettydefs\n"
+              "echo 'S0:2345:respawn:/sbin/getty ttyS0 DT9600 vt100' >> /etc/inittab\n"
+              "printf 'DEVICE=eth0\\nBOOTPROTO=static\\nIPADDR=%s\\nNETMASK=%s\\nONBOOT=yes\\n' "
+              f"{ip} {netmask} > /etc/sysconfig/network-scripts/ifcfg-eth0\n"
+              f"grep -q '^GATEWAY=' /etc/sysconfig/network || echo GATEWAY={gateway} >> /etc/sysconfig/network\n"
+              ) if old else ""
+    return f"""\
+# wsh-pve e2e/sparc answer_media.kickstart_old: Red Hat Linux {release}
+lang {"en" if old else "en_US"}
+{network}
+{source}keyboard sunkeymap
+zerombr yes
+clearpart --all
+{boot}part / --size 1024 --grow
+part swap --size 128
+install
+mouse none
+timezone --utc {timezone}
+{skipx}
+rootpw --iscrypted *
+auth --useshadow --enablemd5
+reboot
+%packages
+@ Base
+%post
+sed 's/^root:[^:]*:/root::/' /etc/shadow > /etc/shadow.wsh && cat /etc/shadow.wsh > /etc/shadow
+rm -f /etc/shadow.wsh
+/sbin/chkconfig kudzu off
+{serial}"""
+
+
 # --- Debian GNU/Linux 4.0 "etch" ---------------------------------------------------------------------
 
 # What preseed/early_command on SILO's boot line runs (debian-installer reads the kernel command line

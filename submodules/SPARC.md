@@ -719,6 +719,57 @@ passed, with no hang, crash or drawing errors in the screenshots. Every X case a
   TCX works in X. For `ss20_v2.25_rom`, a note (or a serial-console default) about the framebuffer
   panic. No QEMU, qemu-server or pve-manager patch was changed for this.
 
+### cg6 and cg14
+
+LEMU's #30 (pve-qemu `wsh/0256`) adds two more sun4m framebuffers: the cg6 (GX, `-vga cg6`, 8-bit,
+FCode `QEMU,cgsix.bin` from `openbios/cgsix`) and the cg14 with its SX engine (`-vga cg14`, the
+SS-20's VSIMM, 8 MB of VRAM by default). pve-qemu-kvm 11.1.3-4+wsh64 has both (`-vga help`; Kconfig
+`select CG6`/`select CG14` under `SUN4M`); nothing in pve-qemu changes for them. Without `-g`, as
+qemu-server starts them, the cg6 is 1152x900 and the cg14 1280x1024. Lab of 2026-12-18
+(`fb-display.py`, `solaris-framebuffer.py`, the package of wsh64):
+
+| Machine / firmware | cg6 | cg14 |
+| --- | --- | --- |
+| SS-5, OpenBIOS | banner and `0 >` (console `ofmem_claim_io - out of space (failed request for 00400000 bytes)`); Solaris 2.6 and NetBSD 11.1 stop QEMU right after `switching to new context`: `qemu: fatal: Trap 0x29 (Data Access Error) while interrupts disabled` (pc `f00412f4`, NetBSD `f00084e4`), at 1152x900 and 1024x768 | QEMU refuses: `-vga cg14 needs a machine with a VSIMM slot` |
+| SS-5, `ss5.bin` | banner; Solaris 2.6 (End User disk) to dtlogin and the CDE desktop (depth 8, keyboard, 4.8 % host CPU idle); Solaris 8 installed on ttya (`sol8-ss5-prom`), switched with `solaris-framebuffer.py`: `cgsix` attached by the reconfigure boot, dtlogin. Solaris 2.5.1 installed on ttya, switched with `solaris-framebuffer.py`: the reconfigure boot attaches `cgsix` (`/dev/fb -> .../cgsix@3,0:cgsix0`), but the framebuffer shows nothing after `boot disk` and dtlogin doesn't come up in 600 s (empty `/var/dt/Xerrors`; not investigated) | refused (no VSIMM) |
+| SS-10, OpenBIOS | banner and prompt, as on the SS-5 (same `ofmem` message) | screen stays dark; OpenBIOS says `Invalid FCode start byte` on ttya |
+| SS-20, OpenBIOS | banner and prompt, as on the SS-5 | dark, as on the SS-10 |
+| SS-20, `ss20_v2.25_rom` | banner; Solaris 2.6 (the SS-20 PROM disk) to dtlogin and the CDE desktop (depth 8, keyboard, 5.3 % host CPU idle) | banner with the SX logo (`cgfourteen`, `Bank #7 8 Megabytes of VRAM`); Solaris 2.6 to dtlogin and the CDE desktop at 1280x1024 (depth 8, keyboard, 7.2 % host CPU idle) |
+| LX, `lx.bin` | the PROM hangs after `Probing ... at 3,0 cgsix`: its built-in driver probes the on-board cgsix in slot 3 (`0x60000000`, `wsh/0056`'s unimplemented device), while `-vga cg6` puts the card in slot 2 | refused (no VSIMM) |
+| SS-600MP, OpenBIOS | banner and prompt, as on the SS-5 | refused (no VSIMM) |
+| SS-600MP, `ss600mp.bin` | banner; Solaris 2.5.1 (the 600MP PROM install) boots with its console on the cg6 to the login prompt (X not tried) | refused (no VSIMM) |
+
+The X runs' pointer check (`INPUT=1`, the region that changes after each Sun mouse move) saw no
+movement on the cg6 under `ss5.bin`, one of four on the SS-20 and the same box each time on the cg14:
+the pointer is not shown to follow the mouse on these two (the keyboard check passed everywhere).
+A first cg14 X run failed on a blank screenshot taken right after `console login:` as dtlogin's X
+server cleared the screen; `fb-display.py` now lets that one screenshot be blank when X is expected.
+
+Under the Sun PROMs Solaris 2.6 has `cgsix` and `cgfourteen` in every install (no packages, unlike
+TCX); the switch from cg3 needs the reconfigure boot as for the others ("cg3 and TCX", failure mode
+2). Unlike cg3 and TCX ("Known gaps"), the SS-20 PROM boots Solaris 2.6 with its console on the cg6
+or cg14. With QEMU's blank NVRAM the Sun PROMs boot from the network and wait for RARP; the lab ends
+that with Stop-A on the keyboard (`_sparc32.fb_prom_ok`), a PVE user with the console's Stop-A, or
+`nvram0` with `boot-device` set.
+
+qemu-server takes `vga: cg6` with `ss5.bin` on the SS-5, `ss20_v2.25_rom` on the SS-20 and
+`ss600mp.bin` on the SS-600MP, and `vga: cg14` with `ss20_v2.25_rom` on the SS-20
+(`$sparc32_display_where`); elsewhere it refuses with the firmware that works. pve-manager offers
+them only there (`sparc32DisplayFirmware`, the display category `sparc:<machine>:<firmware>`).
+
+Open:
+- cg6 under OpenBIOS: the FCode's `map-in` of the card's 4 MB (`ofmem_claim_io`) fails, and the
+  client's first access to the unmapped range traps. A fix in `openbios/cgsix/cgsix.fs` or OpenBIOS's
+  I/O space, then qemu-server can take cg6 with `openbios-sparc32`.
+- cg6 on the LX: map `-vga cg6` at `cg6_base` (`0x60000000`, slot 3, where the PROM's driver looks)
+  on `-M LX` instead of the slot-2 frame buffer address; a pve-qemu patch from `wsh/0302`.
+- cg14 under OpenBIOS: no driver; the screen stays dark.
+- cg6 with Solaris 2.5.1 under `ss5.bin`: no picture after `boot disk`, no dtlogin (above).
+- The Sun mouse pointer on the cg6 and cg14 (above).
+- Not tested: X on the SS-600MP PROM, NetBSD and other systems on either card under the Sun PROMs,
+  `lab.py install --vga cg6` on PVE (`sol8-ss5-prom` lists it in `vga_after` from the lab's run of
+  the same two steps); no target lists the cg14.
+
 ### Idle
 
 QEMU keeps a host core at 100% for a guest that spins in its idle loop. Which sparc32 guests stop
@@ -981,6 +1032,8 @@ or given with `-append`:
 | 2.0.35 | Debian 2.1 installer (`linux-a.out`, `root.bin`) | gcc 2.7.2.3 | 100.2% / 100.3% | not run (not matched: the same code runs) | - | no | no |
 | 2.0.35 | Red Hat 5.2 installer (`boot/vmlinux.gz`, `images/ramdisk.img`) | egcs 1.0.2 | QEMU stops (`Trap 0x29 (Data Access Error) while interrupts disabled`) as the installer draws its first screen; the same with wsh50 and `linux-idle=off` | | | no (offline) | no |
 | 2.2.1 | Debian 2.1 `tftpboot-2.2.1.img` | gcc 2.7.2.3 | 100.2% / 100.2% | 100.2% / 100.2% | 100.2% | no | no |
+| 2.2.5 | Red Hat 6.0, installed by the lab (`redhat-old-install.py`) | egcs 1.1.2 | 100.7% / - | not run | - | no: the loop is found, `schedule()` isn't (`sparc_linux_idle_unknown`, the call at 0xf0014058 to 0xf002a014) | no |
+| 2.2.12 | Red Hat 6.1, installed by the lab | | 2.8-3.3% / - | not run | - | yes | no |
 | 2.2.14 | Red Hat 6.2, stored disk | egcs 1.1.2 | 3.0% / 2.9% | 100.7% / 100.7% | 3.0% | yes | no |
 | 2.2.19 | Debian 2.2 `sun4cdm/tftpboot.img` | gcc 2.95.2 | 1.9% / 1.9% | 100.2% / 100.2% | 100.2% (`not recognised`) | yes | no |
 | 2.2.20 | Debian 3.0 CD 1 | gcc 2.95.2 | 1.8% / 1.8% | 100.2% / 100.2% | 100.2% (`not recognised`) | yes | no |
@@ -2856,12 +2909,31 @@ trees in `other-os` (`redhat-5.1-sparc-tree.iso` ... `redhat-6.1-sparc-tree.iso`
 - **6.1's CD method** looks for `RedHat/instimage/usr/bin/anaconda`, which the legacy.redhat.com
   tree doesn't have (no `instimage/usr/bin`); the HTTP method loads `RedHat/base/stage2.img` instead.
   A media issue, not QEMU's.
+- **6.0 and 6.1 install and boot** (`e2e/sparc/scenarios/redhat-old-install.py`; README, "Red Hat
+  Linux 6.0 and 6.1 installs"): kickstart onto a Sun-labelled 3 GiB disk, then the disk booted by
+  OpenBIOS and SILO to `login:` on ttyS0 (`-nographic`), root logged in, commands run, `poweroff`
+  ends QEMU. No QEMU change; neither 2.2 kernel needs `escc.tx-pace-ns` on ttya. `linux-idle`
+  matches 6.1's 2.2.12 (about 3% of a core idle) but not 6.0's 2.2.5 (about 100%: "Idle", the
+  table of kernels). Guest-side findings:
+  - OpenBIOS boots a loaded `-kernel` whatever `boot` names, also after a reset, so the first boot
+    needs a QEMU without `-kernel` (the install's runs with `-no-reboot`).
+  - 6.0's installer mounts a `ks=floppy` floppy as vfat, which 2.2.5 and the ramdisk's modules lack;
+    it reads the file with `ks` by BOOTP and NFS instead. QEMU's user networking gave it no BOOTP
+    reply, so the lab serves BOOTP and NFS on a tap (`e2e/sparc/kickstart_nfs.py`).
+  - 6.0 refuses a separate `/boot` on SPARC and needs `bootp` (for a host name) and `skipx yes` in the
+    file; installed from the framebuffer it has no serial getty (and no `agetty`): `%post` adds
+    getty_ps's `getty ttyS0 DT9600`.
+  - 6.1's loader ignores a kickstart install method (`url`); the lab answers its method screens
+    (HTTP) and anaconda takes the rest from a FAT floppy (`ks=floppy`; the sun4m floppy works with
+    2.2.12).
+  - Install times (TCG): 6.0 40 s, 6.1 112 s; first boot to `login:` 16 s and 28 s.
 
 The lab's `redhat` matrix (`e2e/sparc/scenarios/redhat-old-installer.py`; `e2e/sparc/README.md`,
 "Red Hat Linux 5.1-6.1 installers") runs all four with pve-qemu-kvm 11.1.3-4+wsh63: 5.1 to "Partition
 Disks" and 5.2 to "Disk Setup" (the first screens of "Setup filesystems", with a blank disk on target
 3), 6.0 to "Installation Class" and 6.1 by HTTP to "Installation Type", each in 20-25 s; the docs'
-recordings come from it.
+recordings come from it. The same matrix installs 6.0 and 6.1 and boots them to `login:` with an idle
+check (`redhat60-install-cg3-openbios-ss5`, `redhat61-install-http-openbios-ss5`).
 
 ### Debian GNU/Linux 4.0 on sun4m
 
@@ -8066,7 +8138,8 @@ and builds the command from it; pve-manager mirrors it in `PVE.qemu.Architecture
 | LX | `lx.bin` (only; not in any package, see "SPARCstation LX with its own PROM") | none | 128 MB | 1 |
 | SS-600MP | `openbios-sparc32`, `ss600mp.bin` (in pve-qemu-kvm when `submodules/sparc` was fetched; 256 MB or more) | none (the machine's SuperSPARC) | 1024 MB | 1 |
 
-- Display: `cg3` (default), `tcx`, `none`, `serial0`/`serial1` (ttya/ttyb). No resolution option
+- Display: `cg3` (default), `tcx`, `none`, `serial0`/`serial1` (ttya/ttyb); `cg6` with the SS-5, SS-20
+  and SS-600MP PROMs and `cg14` with the SS-20 PROM ("cg6 and cg14"). No resolution option
   (`-g`): qemu-server passes none, so cg3 runs at QEMU's 1024x768. The LX takes `serial0` (its
   default: QEMU has no cgsix model) or `none` (both give `-nographic`; the profile's `displays`).
 - Disk on the built-in ESP at SCSI target 3, CD-ROM at target 6 (`physical_block_size=512`), the
@@ -8128,7 +8201,8 @@ and builds the command from it; pve-manager mirrors it in `PVE.qemu.Architecture
 - **CPU:** `-cpu` only from the profile (`TI-SuperSparc-50` for SS-20 + `ss20_v2.25_rom`); the generic
   `cpu` option is refused on sparc32 and never emitted on sparc or sparc64.
 - **Display:** `vga` accepts `tcx` and `cg3`, passed as `-vga <type>`; sparc32 defaults to `cg3`
-  (QEMU's sun4m has no `std`).
+  (QEMU's sun4m has no `std`). `cg6` and `cg14` only with the firmware that drives them ("cg6 and
+  cg14"); the refusal names the machines and firmware that do.
 - **NVRAM:** `nvram0` (sparc32 only), a volume for the M48T08's NVRAM, so a Sun PROM's settings
   last ("The NVRAM kept in a volume").
 - **Disks:** sparc32 drives are `scsi-hd`/`scsi-cd` on the built-in ESP
@@ -8260,7 +8334,8 @@ Tested in the e2e container (`e2e/tests/sparc-profiles.spec.ts`), without a gues
   firmware where the chosen one doesn't fit), memory preset to the machine's maximum (or its
   `defaultMemory`: 256 MB on the SS-600MP) and capped at it, CPU type disabled, sockets and cores disabled (nothing is submitted) except on SS-10 and
   SS-20 with OpenBIOS, where they go up to 4 CPUs in total with a hint on the cost, displays cg3 (default), tcx,
-  serial0, serial1 and none, the lance NIC only, the first disk on SCSI target 3 and the CD-ROM on
+  serial0, serial1 and none, plus cg6 and cg14 with the firmware that drives them (the display list follows
+  the firmware selector), the lance NIC only, the first disk on SCSI target 3 and the CD-ROM on
   target 6.
 - sparc64 in the wizard and the Hardware editors, from `sparc64Profile`: disks and CD-ROMs on IDE
   only (first disk `ide0`, CD-ROM `ide2`), memory preset to 512 MB and capped at 8192, sockets, cores
@@ -8274,7 +8349,8 @@ Tested in the e2e container (`e2e/tests/sparc-profiles.spec.ts`), without a gues
 - The architecture of an existing VM is read-only (no editor, no Add → Architecture).
 - `qemu/NvramEdit.js`: Hardware → Add → NVRAM on sparc32 VMs only (`nvram0`, "The NVRAM kept in
   a volume"); not in the create wizard.
-- Selectors: firmware (OpenBIOS, SPARCstation 5/20 PROM), display (TCX, CG3), network (Lance, Sun
+- Selectors: firmware (OpenBIOS, SPARCstation 5/20 PROM), display (TCX, CG3, CG6 (GX/TurboGX), CG14 + SX
+  (SS-20)), network (Lance, Sun
   Happy Meal).
 
 ## Testing
@@ -8349,6 +8425,9 @@ Tested in the e2e container (`e2e/tests/sparc-profiles.spec.ts`), without a gues
 - **SS-20 PROM with a framebuffer:** Solaris 2.6 panics at boot with the console on cg3 or TCX
   under `ss20_v2.25_rom` ("cg3 and TCX"); with a serial console it boots.
 - **TCX depth:** qemu-server passes no `-g`, so TCX is 8-bit; 24-bit only works with OpenBIOS.
+- **cg6 and cg14:** only with Sun's PROMs (cg6: SS-5, SS-20, SS-600MP; cg14: SS-20). Under OpenBIOS
+  a system booted on the cg6 stops QEMU, and the cg14 stays dark; the LX PROM hangs on `-vga cg6`
+  ("cg6 and cg14").
 - **Break on a serial console:** PVE's serial console can't send one (QMP `chardev-send-break`
   can; since `wsh/0141` the guest enters its PROM or debugger, "Stop-A"). Stop-A on the keyboard
   works with a framebuffer console.

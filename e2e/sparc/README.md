@@ -87,7 +87,7 @@ run. `tests/test_login.py` checks this on a scripted console.
 | `solaris-sound-plays.py` | boots an installed Solaris 8 or 9 (SS-5) and plays `_sound.py`'s tone `PLAYS` times (2 by default) in that boot, each command typed as soon as the prompt is back; `audio.wav` (the tones can touch), the host times, `time`'s `real` and the wav's growth over time (`wav-growth.json`) are kept, and nothing is judged. `TRACE` and `QEMU_ARGS="-msg timestamp=on"` give a write trace with host times. In no matrix (`submodules/SPARC.md`, "Audio") | ~2 min |
 | `solaris-boot-cd.py` | boots an install CD to the installer's first question (language or terminal type) and stops; `IDLE` measures QEMU's host CPU use there | ~1 min |
 | `cg3-display.py` | the cg3 at the size `RES` gives, console on the framebuffer: the PROM banner and, with `DISK`, Solaris to `console login:` (first-boot questions answered by OCR), each screenshot checked for that size and for not being blank | banner: seconds; disk: ~4 min |
-| `fb-display.py` | cg3 or TCX (`VGA`, `RES=1024x768x24` for TCX's 24-bit mode), console on the framebuffer: the banner, Solaris to its login prompt and, with `X=1`, dtlogin, a root login into CDE, the depth (`DEPTH`), the keyboard (`INPUT`), idle CPU (`IDLE`), a drawing benchmark (`BENCH`, `ACCEL` counts TCX's blitter writes) and a soak (`SOAK`); `EXPECT=console` checks why X doesn't start instead. Its checks run on a ttya shell, so the disk needs `PREPARE=1` (or `solaris-tcx-packages.py TTYA_LOGIN=1` first) | X: ~4-5 min; `BENCH=3`: ~8 min |
+| `fb-display.py` | cg3, TCX, cg6 or cg14 (`VGA`, `RES=1024x768x24` for TCX's 24-bit mode, `RES=` for the size QEMU gives the card without `-g`, as qemu-server starts it), console on the framebuffer (a Sun PROM's network boot ended with Stop-A, then `boot disk`): the banner, Solaris to its login prompt and, with `X=1`, dtlogin, a root login into CDE, the depth (`DEPTH`), the keyboard (`INPUT`), idle CPU (`IDLE`), a drawing benchmark (`BENCH`, `ACCEL` counts TCX's blitter writes) and a soak (`SOAK`); `EXPECT=console` checks why X doesn't start instead. Its checks run on a ttya shell, so the disk needs `PREPARE=1` (or `solaris-tcx-packages.py TTYA_LOGIN=1` first) | X: ~4-5 min; `BENCH=3`: ~8 min |
 | `fb-bell.py` | BEL on the cg3 console (keyboard and framebuffer): `7 emit` at the OpenBIOS prompt, then `GUEST` (`solaris`/`sunos4`: `boot disk:a -s`; `netbsd`: a root login) echoes a BEL in its shell, then three; the screenshots show whether the screen inverted and came back, OCR whether the shell answered. `EXPECT=hang` shows the hang of firmware without openbios 0026 (with `info registers`, `$tbr` and the firmware's tick count, `TICKS_SYM`); `LOOP=1` times the firmware's wait loop. Not in a matrix | ~2 min |
 | `solaris-packages.py` | adds `PKGS` from the install CD's `PRODUCT` directory to an installed Solaris (`pkgadd -n` with an admin file, each package's own BASEDIR), checks each with `pkginfo -q`, shuts down; `lab.py install --packages` | ~3 min for two small packages |
 | `solaris-framebuffer.py` | `STEP=prepare`: a temporary root login on ttya and `/reconfigure` on an installed Solaris (on ttya); `STEP=boot` (`VGA`/`CONSOLE=fb`): the reconfigure boot on the framebuffer, `/dev/fb` checked (linked by hand when missing), dtlogin on the screen, the temporary login removed; `lab.py install --vga` | ~2 min each |
@@ -105,6 +105,7 @@ run. `tests/test_login.py` checks this on a scripted console.
 | `smp-idle.py` | boots an installed Solaris disk with `SMP` CPUs and the bench disk (`DISK2`), checks `psrinfo`, measures QEMU's host CPU use at the shell over `SECONDS` and the guest clock, the echo of `true` and ten `sleep 1`, then times work that has to wake an idle CPU: lmbench `lat_pipe` and `lat_proc fork`, a shell loop of 200 `expr`, a `dd \| cat \| cat` pipeline, bursts of short `nawk` jobs, one and `SMP` copies of Dhrystone and the `nawk` loop; `STRESS` adds `SMP` + 1 shell loops of short jobs, `sleep 1`, pipelines and `expr` for that many seconds with `psrinfo` every 60 s. For `solaris-smp-idle` (`submodules/SPARC.md`, "SMP"); numbers in `result.json` | ~7 min + `STRESS` |
 | `bench-build.py` | boots the build disk with the hand-over CD and a blank labelled `DISK2`, runs `build.sh`, which compiles the benchmarks and makes `DISK2` the bench disk; compile times go to `result.json` | ~3 min (SS-20) |
 | `redhat-install-sparc.py` | Red Hat Linux 6.2 from its CD with kickstart (the answer CD on target 5, written from `IP`/`NETMASK` unless `KS_ISO`), SILO's three screens answered; stops the VM when the install reboots. Needs a Sun-labelled disk (`TEMPLATE`) | ~2.5 min |
+| `redhat-old-install.py` | Red Hat Linux 6.0 or 6.1 (`RELEASE`) from the tree ISO with kickstart onto a new Sun-labelled disk, then a second QEMU boots the disk to `login:` on ttyS0, sets root's password, records `COMMANDS` (and checks `CHECK`), measures the idle guest and powers off (see "Red Hat Linux 6.0 and 6.1 installs"). 6.0 needs `NET_ADMIN` and `/dev/net/tun` | ~2.5-4 min |
 | `redhat-firstboot.py`, `redhat-boot-disk.py` | boot an installed Red Hat 6.2 disk to `login:` on ttyS0; the first sets root's password, the marker, host name, router, DNS and a user, the second records `COMMANDS` (and checks `CHECK`); both `poweroff` | ~1-2 min |
 | `debian-install-sparc.py` | Debian 4.0 (etch) from the netinst CD with a preseed file (the answer CD on target 5, written from `IP`/`NETMASK`/`GATEWAY`/`DNS`/`DOMAIN`/`HOSTNAME` unless `ANSWERS_ISO`), loaded by `preseed/early_command` on SILO's boot line; the packages come from `archive.debian.org` (`NET=user` reaches it); stops the VM when the install reboots, fails at the first question box. Needs QEMU with `wsh/0038` (pve-qemu-kvm 11.1.3-2+wsh20 or later) | ~20 min |
 | `debian-firstboot.py`, `debian-boot-disk.py` | boot an installed Debian 4.0 disk to `login:` on ttyS0; the first sets root's password, the marker and a user, the second records `COMMANDS` (and checks `CHECK`); both `poweroff` | ~1.5 min |
@@ -114,7 +115,7 @@ run. `tests/test_login.py` checks this on a scripted console.
 Machine options are variables (`--var KEY=VALUE`), listed at the top of `scenarios/_sparc32.py`:
 `BIOS` (openbios-sparc32, ss5.bin, …), `MACHINE`, `MEM`, `SMP` (`-smp` only when > 1), `CPU` (`-cpu`,
 e.g. `TI-SuperSparc-50`, which the Sun SS-20 PROM needs; none by default), `TCG_THREAD` (`-accel
-tcg,thread=single|multi`), `VGA` (cg3, tcx, none), `RES` (`-g`, e.g. `1152x900`), `CONSOLE`,
+tcg,thread=single|multi`), `VGA` (cg3, tcx, cg6, cg14, none), `RES` (`-g`, e.g. `1152x900`), `CONSOLE`,
 `CDROM_AS` (`hd` for Solaris 2.4/2.5, which only boot the installer from a CD that answers as a disk),
 `TEMPLATE`/`DISK`, `DISK2` (a second disk on target `DISK2_ID`, 4; read only unless `DISK2_RO=0`),
 `REFRESH`, `TRACE` (QEMU trace events into `trace.log`, e.g. `cg3_write` or `esp_*`), `PROM_ENV`
@@ -180,8 +181,8 @@ docker run --rm -v /mnt/os/iso:/mnt/os/iso:ro -v /mnt/os/disks:/mnt/os/disks:ro 
 | ------ | ----- | ---- |
 | `smoke` | Solaris 2.6 disk with OpenBIOS, 2.5.1 disk with `BIOS=ss5.bin`, 2.6 CD to the installer with OpenBIOS; all SS-5 | ~6 min |
 | `machines` | SS-10/SS-20: the 2.6 CD to the installer with OpenBIOS (256 and 512 MB, SS-20 also `SMP=2` and `SMP=4`) and with the Sun SS-20 PROM (`CPU=TI-SuperSparc-50`, 512 MB), the 2.5.1 CD (`CDROM_AS=hd`) with both on SS-20, the 2.1 and 2.2 CDs with the Sun SS-20 PROM (plain `scsi-cd`, pve-qemu `wsh/0270`; QEMU below 10% of a core over 60 s at the installer's first question, `wsh/0271` and `wsh/0273`), and the SS-10/SS-20 installed disks to login (OpenBIOS, SS-20 also 512 and 2048 MB, SS-10 also 1024 MB, and the Sun PROM; more than 512 MB needs pve-qemu `wsh/0143` and openbios 0040) | ~30 min |
-| `display` | `cg3-display.py`: `BIOS=ss5.bin` banner at 1024x768, and the 2.6 disk with OpenBIOS at 1024x768, 1152x900, 1280x1024, 1600x1200 and 1920x1080; `fb-display.py`: the TCX banner at depth 8 and 24 and the cg3 banner with every profile's machine and firmware, and the 2.6 disk without the TCX packages on TCX (no driver, no X) | ~35 min |
-| `display-x` | `fb-display.py X=1 INPUT=1 IDLE=60`: the 2.6 disks (TCX packages added by `PREPARE`) into the CDE desktop on TCX 8, TCX 24 and cg3 with SS-5 (OpenBIOS, `ss5.bin`: not TCX 24), SS-10 and SS-20 (OpenBIOS) | ~100 min |
+| `display` | `cg3-display.py`: `BIOS=ss5.bin` banner at 1024x768, and the 2.6 disk with OpenBIOS at 1024x768, 1152x900, 1280x1024, 1600x1200 and 1920x1080; `fb-display.py`: the TCX banner at depth 8 and 24 and the cg3 banner with every profile's machine and firmware, and the 2.6 disk without the TCX packages on TCX (no driver, no X); the cg6 banner under `ss5.bin`, the SS-20 PROM and the 600MP PROM and the cg14 banner under the SS-20 PROM, and the 2.6 disks to dtlogin on them (submodules/SPARC.md, "cg6 and cg14") | ~50 min |
+| `display-x` | `fb-display.py X=1 INPUT=1 IDLE=60`: the 2.6 disks (TCX packages added by `PREPARE`) into the CDE desktop on TCX 8, TCX 24 and cg3 with SS-5 (OpenBIOS, `ss5.bin`: not TCX 24), SS-10 and SS-20 (OpenBIOS); the cg6 under `ss5.bin` and the SS-20 PROM and the cg14 under the SS-20 PROM (no packages, `RES=`) | ~125 min |
 | `idle` | `idle.py`, OpenBIOS unless stated: Solaris 2.6 on SS-5 and SS-20 with `solaris-idle` (below 10% of a core, `sparc_solaris_idle_match` traced) and with `solaris-idle=off` (above 80%), 2.6 with the `pmc` driver on SS-5 with and without `solaris-idle` (below 10%), 2.5.1 on SS-5 with `ss5.bin` (below 10%, traced), the stored 2.1 and 2.2 disks of `sol21-ss10` and `sol22-ss10` on SS-10 with `solaris-idle` (below 10%, `sparc_solaris_early_idle_match` traced; 2.2's `uname -v` must say `Generic`, the CD's kernel) and 2.2 with `solaris-idle=off` (above 80%), SunOS 4.1.4 with `sunos-idle` (below 10%, and `sparc_sunos_idle_match` traced) and with `sunos-idle=off` (above 80%), NetBSD 11.1 (`apc0` attached, below 10%), Red Hat 6.2 (Linux 2.2.14, the stored disk of the install target `redhat62-ss5`) with `linux-idle` (below 10%, `sparc_linux_idle_match` traced) and with `linux-idle=off` (above 80%), Solaris 2.6 on SS-20 with 2 and 4 CPUs and `solaris-smp-idle` (below 20%, `sparc_solaris_idle_mp_match` traced) and with 2 CPUs and `solaris-smp-idle=off` (above 150%) | ~54 min |
 | `bench` | `bench.py` with Solaris 2.6 on SS-5 (OpenBIOS) and SS-20 (OpenBIOS and the Sun PROM), one CPU each; numbers only, on an otherwise idle host | ~13 min |
 | `sparc64` | `sun4u` (see "sparc64"): the NetBSD 11.1, NetBSD 9.3, OpenBSD 8.0 and Debian 12 CDs to their installers on the serial console, NetBSD 11.1 on the VGA console with the keyboard, the NetBSD 11.1 install, its disk booted twice with DHCP and an HTTP fetch over `sunhme`, with `virtio-net-pci` and `virtio-blk`, and idle: halted in its idle loop (below 10% of a core, `sparc64_idle_match` traced) and with `idle-halt=off` (above 80%; both need a package with pve-qemu `wsh/0042`-`0044`), and `sparc64-reboot.py`: the disk's `reboot` twice and `reboot -- netbsd` once, each back to the firmware's banner and `login:` in the same QEMU process (needs openbios-sparc64 patch 0030, pve-qemu-kvm 11.1.3-4+wsh3 or later; the firmware drops the boot string, so the second case only checks that such a reboot comes back); needs `--disks /mnt/os/disks` | ~38 min |
@@ -189,7 +190,7 @@ docker run --rm -v /mnt/os/iso:/mnt/os/iso:ro -v /mnt/os/disks:/mnt/os/disks:ro 
 | `smp` | `smp-soak.py` (the bench disk, `--bench`, `SOAK=600`) with Solaris 2.6 on SS-20 (OpenBIOS) with 2 and 4 CPUs, 2 CPUs and 2048 MB, and on SS-10 with 2 CPUs; `netbsd-smp-soak.py` (`SOAK=600`) with NetBSD 11.1 `GENERIC.MP` on SS-20 (OpenBIOS) with 2 and 4 CPUs, from the stored disk of the install target `netbsd111-sparc-ss20` and the 11.1 CD (`other-os/NetBSD-11.1-sparc.iso` in `--iso`), idle below 10% of a core with 2 CPUs and 20% with 4; needs a package with pve-qemu patch 0019 (before it 2.6 hung with more than one CPU), the 2048 MB case also `wsh/0143` and openbios 0040 | ~95 min |
 | `stopa` | `stop-a.py`: Stop-A on Solaris 2.6 at the console login (SS-5, SS-10, SS-20) and at dtlogin, then `boot` instead of `go`, the chord the wrong way round; SunOS 4.1.4, NetBSD 11.1 (its debugger, `c`), the firmware's own prompt; a break on a ttya console for Solaris 2.6, SunOS 4.1.4, NetBSD 11.1 and the firmware's prompt (needs pve-qemu `wsh/0141`); all OpenBIOS. Needs OpenBIOS with `openbios/patches/0008` (before it Stop-A powered the VM off) | ~30 min |
 | `plan9` | `plan9-boot.py` (see "Plan 9"): Plan 9 2nd Edition on the SS-10 under `ss10_v2.25_rom`, its kernel by `boot net` from the lab's RARP and TFTP server, root from the CD (`other-os/plan9-2e.iso` in `--iso`, where `targets.py` puts it) and from the kfs disk `plan9-2e-ss10.raw` (in `--disks`), to `term%` and a few commands; the CD also on the SS-20 under `ss20_v2.25_rom`, and `awk` with floating point (pve-qemu `wsh/0283`); 8½ on the cg6 and on the cg3 (`VGA`, 1152x900: the console and login on the screen, a window swept with the mouse, the commands typed into it and read by OCR; the FCode ROMs of the package after openbios 0050, and for the cg3 pve-qemu `wsh/0300`). Needs the container with `--cap-add NET_ADMIN --device /dev/net/tun` (the `sparc lab` workflow adds them for this matrix), pve-qemu `wsh/0181` | ~6 min each |
-| `redhat` | `redhat-old-installer.py` (see "Red Hat Linux 5.1-6.1 installers"): the Red Hat Linux 5.1, 5.2, 6.0 and 6.1 installers on the SS-5 (OpenBIOS) with the kernel and ramdisk from the tree ISOs (`other-os/redhat-<release>-sparc-tree.iso` in `--iso`), walked to 5.1's "Partition Disks" and 5.2's "Disk Setup" on ttya (`-global escc.tx-pace-ns=100000`, pve-qemu `wsh/0279`; an older QEMU refuses the property), 6.0's "Installation Class" on the cg3 (a video) and 6.1's "Installation Type" by HTTP from the lab process (user networking, no tap). Installs nothing | ~25 s each |
+| `redhat` | `redhat-old-installer.py` (see "Red Hat Linux 5.1-6.1 installers"): the Red Hat Linux 5.1, 5.2, 6.0 and 6.1 installers on the SS-5 (OpenBIOS) with the kernel and ramdisk from the tree ISOs (`other-os/redhat-<release>-sparc-tree.iso` in `--iso`), walked to 5.1's "Partition Disks" and 5.2's "Disk Setup" on ttya (`-global escc.tx-pace-ns=100000`, pve-qemu `wsh/0279`; an older QEMU refuses the property), 6.0's "Installation Class" on the cg3 (a video) and 6.1's "Installation Type" by HTTP from the lab process (user networking), installing nothing; then `redhat-old-install.py` (see "Red Hat Linux 6.0 and 6.1 installs"): 6.0 and 6.1 installed with kickstart (6.0's file by BOOTP and NFS on a tap, so the container needs `--cap-add NET_ADMIN --device /dev/net/tun`; the `sparc lab` workflow adds them for this matrix), booted to `login:` on ttyS0, commands recorded, the idle guest measured (6.1 below 10% of a core, `sparc_linux_idle_match` traced; 6.0's 2.2.5 isn't matched and only recorded) | ~25 s each; installs ~2.5 and ~4 min |
 | `solaris10` | (`pve_matrix.py solaris10` runs the same checks on a VM created through PVE) `sparc64-boot-cd.py GUEST=solaris10`: the Solaris 10 1/13 DVD on `sun4u` to the installer's first screen, the language and terminal questions answered on ttya, the IDE disk attached (`dad0`) without `Interrupt not seen after set_features`. **Needs the Sun DVD** `sol-10-u11-ga-sparc-dvd.iso` in `--iso` (Oracle's media, not in the repository) and a package with the patched `openbios-sparc64` and pve-qemu `wsh/0021`; with older packages it fails. `sol10-linktoggle-sparc64` (`sparc64-link-toggle.py`): the DVD to the language menu, then eight link changes through QMP `set_link`, the console answering after each (needs pve-qemu `wsh/0196`-`wsh/0199`; wsh41 and older hang after the first). `sol10-disk-sparc64` boots the installed disk `sol10-sun4u-installed.raw` (made by `solaris10-install-sparc64.py`, Sun software, lab host only) to `console login:` and checks `format`, the DHCP lease on `hme0` and a ping; the disk lives in `/mnt/os/disks`, so run this matrix with `disks_dir=/mnt/os/disks` | ~4 min + ~5 min + ~7 min |
 | `solaris10-install` | `solaris10-install-sparc64.py`: the whole Solaris 10 1/13 text install from the DVD to the IDE disk on `sun4u`, answered on ttya. Manual only, needs `--timeout 9000` (the workflow choice passes it). Through PVE: the install target `sol10-sun4u` ("The Solaris 10 install target") | ~80 min |
 | `sound` | The SS-5's CS4231 ("Sound"): `SOUND=1` on the stored disks of SunOS 4.1.4, Solaris 2.6 and 2.5.1 (OpenBIOS and `ss5.bin`), 7, 8 (both) and 9 (OpenBIOS), serial console; then `fb-display.py SOUND=1` with the 2.6 End User disk on the cg3 (at dtlogin, and on the CDE desktop with `xsetroot` drawing while the tone plays) and on the TCX at depth 8 (desktop and drawing). Manual only | ~35 min |
@@ -3045,6 +3046,61 @@ come) up to `EXPECT` and stops there; nothing is installed. `RELEASE` picks the 
   media stay on the lab host).
 - Times (TCG, the lab host): each case 20-25 s from power-on to its last screen.
 
+### Red Hat Linux 6.0 and 6.1 installs (lab only)
+
+`scenarios/redhat-old-install.py` installs Red Hat Linux 6.0 or 6.1 for SPARC from the tree ISO
+(`other-os/redhat-<release>-sparc-tree.iso`, the kernel and ramdisk taken out as in the installers
+section above) with kickstart onto a Sun-labelled 3 GiB disk (`sunlabel.py`, the install targets'),
+then boots the disk to `login:` in a second QEMU (OpenBIOS keeps a `-kernel` loaded across a reset,
+so the install's QEMU runs with `-no-reboot` and kickstart's `reboot` ends it), logs in as root,
+sets the password, records `uname -a`, `df -k`, the disk label, `silo.conf`, `ifconfig` and the
+routes, measures the idle guest over 30 s and powers off. 6.1's 2.2.12 idles: the machine's
+`linux-idle` matches its idle loop (`sparc_linux_idle_match`) and QEMU stays below 10% of a core
+(2.8-3.3% measured). 6.0's 2.2.5 doesn't: `linux-idle` finds the loop but not the `schedule()` it
+knows (`sparc_linux_idle_unknown ... schedule() call at 0xf0014058 to 0xf002a014, not recognised
+there`), so QEMU runs at about 100% of a core and the 6.0 case only records the number
+(`IDLE_BELOW=`), as with Debian 2.1's 2.2.1 (`submodules/SPARC.md`, "Idle").
+SS-5, OpenBIOS, 256 MB; the first boot on ttya with `-nographic` (as `vga: serial0`) and QEMU user
+networking. No QEMU, OpenBIOS or qemu-server change, and no `escc.tx-pace-ns` for either 2.2 kernel.
+The kickstart file is `answer_media.kickstart_old()`, saved as `ks.cfg` in the run directory.
+
+| | 6.0 (2.2.5, the C installer) | 6.1 (2.2.12, anaconda) |
+| --- | --- | --- |
+| Installer console | cg3 (OCR); the ramdisk's console is the VT | ttya, `-nographic` |
+| Kickstart file | `ks`: BOOTP and NFS from the lab on a tap (`kickstart_nfs.py`) | `ks=floppy`: a FAT floppy (`answer_media.fat12_image`) |
+| Packages | the tree ISO on the CD drive (`cdrom`) | HTTP from the lab process (`serve_tree`), the loader's screens answered |
+| Screens answered | none | language, method (HTTP), TCP/IP, HTTP setup; SILO's three (F12) |
+| Disk | `/` (2.6 GB) and swap; SILO in the boot block | `/boot` (32 MB), `/` and swap |
+| Login on ttyS0 | getty_ps `getty ttyS0 DT9600` added by `%post` | the installer's own getty |
+| Install (TCG, the lab host) | 40 s from power-on | 112 s |
+| First boot to `login:` | 16 s | 28 s |
+| Idle (`linux-idle`) | not matched, about 100% of a core | matched, about 3% |
+
+- **6.0's kickstart file:** its installer mounts a `ks=floppy` floppy as vfat, which its kernel and
+  ramdisk modules don't have ("mount failed: No such device"). With `ks` alone it asks BOOTP for a
+  server and file name and NFS-mounts the file's directory. QEMU's user networking didn't answer its
+  BOOTP request ("No BOOTP reply received"), so 6.0 runs with `NET=tap` and `kickstart_nfs.py`
+  answers BOOTP (address, host and domain name, the file `/ks/ks.cfg`) and serves the file over NFS v2
+  (UDP, read only). The container needs `--cap-add NET_ADMIN --device /dev/net/tun`, as `plan9`.
+- **What 6.0's installer refuses or asks**, each answered in the file: a static `network` line leaves
+  it without a host name ("Hostname Lookup"), so the file says `bootp` and `%post` writes eth0's
+  static configuration; a `/boot` partition ("The /boot directory must be on the root filesystem");
+  `skipx` without an argument (Xconfigurator: "bad argument to skipx command"). Those dialogs fail
+  the run at once (`STUCK`) instead of at `TIMEOUT`.
+- **6.0's serial console:** installed from the framebuffer, the system has `mingetty` on tty1-6 only,
+  which respawn too fast on a `-nographic` boot and are disabled by init for 5 minutes (harmless
+  noise on the console). 6.0's util-linux has no `agetty`, so `%post` adds getty_ps's `getty` on
+  ttyS0 (a `DT9600` line in `/etc/gettydefs`) and `ttyS0` to `/etc/securetty`.
+- **6.1's method:** its loader takes no `url` from kickstart (and anaconda 6.1's `kickstart.py` has no
+  handler for one), so the file has no method line and the scenario answers the loader. The CD
+  method still fails on the published tree (no `RedHat/instimage`); HTTP works.
+- **`/` alone on 6.0:** 6.2 on the same disk with `/` alone didn't boot (SILO's second stage past
+  2 GB, "Red Hat Linux 6.2" above); 6.0's has to (no `/boot`), and OpenBIOS boots it. Not tried
+  with `ss5.bin`.
+- The `redhat` matrix runs both (`redhat60-install-cg3-openbios-ss5`,
+  `redhat61-install-http-openbios-ss5`); the kernel, ramdisk and disk are deleted after each case.
+  There is no install target: the trees are lab media, and no stored disk is exported.
+
 ### Disk sizes
 
 `targets.DISKS` names the disks `--disk-size` offers after the templates they reproduce, and each
@@ -3184,7 +3240,8 @@ each).
 ### A framebuffer after the install
 
 `--vga cg3|tcx` (targets with `vga_after`: the Solaris 2.6 and 7 targets on the SS-5, SS-10 and
-SS-20) and `--vga ati` (`sol8-sun4u`, the Rage Pro of sun4u) move a finished install from the serial
+SS-20), `--vga cg6` (`sol8-ss5-prom`, under `ss5.bin`) and `--vga ati` (`sol8-sun4u`, the Rage Pro of
+sun4u) move a finished install from the serial
 console to that framebuffer (`install.Framebuffer`, `solaris-framebuffer.py`; the names below are the
 cg3's, the ati's are at the end):
 
@@ -3194,7 +3251,8 @@ cg3's, the ati's are at the end):
    `touch /reconfigure`.
 2. `qm set --vga cg3` (with `--dbus-display`: `cg3,display=dbus` and, on the SS-5, `audio0:
    device=cs4231,driver=dbus`).
-3. `STEP=boot`: OpenBIOS puts its console on the framebuffer, the reconfigure boot runs there, and the
+3. `STEP=boot`: the firmware puts its console on the framebuffer (a Sun PROM's network boot is ended
+   with Stop-A and `boot disk` typed on the keyboard, `_sparc32.fb_prom_boot`), the reconfigure boot runs there, and the
    scenario logs in on the ttya login. `/dev/fb` must be a character device whose link names the
    driver (`cgthree`); if the boot didn't make it, the scenario loads and links it by hand
    (`modload`, `drvconfig -i cgthree; devlinks`, `ln -s fbs/cgthree0 /dev/fb`, dtlogin restarted;
@@ -3208,6 +3266,12 @@ On Solaris 2.6 under OpenBIOS the reconfigure boot alone makes `/dev/fb` (`/dev/
 It is kept as a fallback, but no tested system needs it: Solaris 2.5.1 on the SS-600MP's Sun PROM
 also gets `/dev/fb` from one reconfigure boot (2026-12-01, "Framebuffer and shutdown tests"). Its
 `modload /kernel/drv/<driver>` isn't where 2.5.1 has cgthree (`/platform/sun4m/kernel/drv`).
+
+The cg6 needs no packages: Solaris 8 under `ss5.bin` attaches `cgsix` in the reconfigure boot and
+dtlogin comes up (2026-12-18, the two steps on the stored disk in the lab's QEMU, not yet through
+`lab.py install` on PVE). Solaris 2.5.1 under `ss5.bin` attaches `cgsix` too but shows nothing on the
+cg6 after `boot disk` and starts no dtlogin, so `sol251-ss5` has no `vga_after`. No target lists the
+cg14 (only the SS-20 PROM drives it, and no Solaris install target uses that PROM).
 
 `--vga tcx` first adds the TCX packages (`os_packages["tcx"]`) through `MediaPackages`.
 `--dbus-display` only writes the VM config, with `audio0` only on the SS-5 (qemu-server refuses it on

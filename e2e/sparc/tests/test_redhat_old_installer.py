@@ -68,7 +68,7 @@ class Releases(unittest.TestCase):
             SC.settings({**SC.DEFAULTS, "RELEASE": "4.2"})
 
     def test_matrix(self):
-        cases = matrix.MATRICES["redhat"]
+        cases = [c for c in matrix.MATRICES["redhat"] if c[1] != "redhat-old-install.py"]
         self.assertEqual({c[4]["RELEASE"] for c in cases}, set(SC.RELEASES))
         for _name, scenario, _disk, iso, variables in cases:
             self.assertEqual(scenario, "redhat-old-installer.py")

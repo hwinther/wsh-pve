@@ -150,9 +150,10 @@ jobs:
             timeout=(--timeout 9000)
           fi
           # plan9: the PROM's `boot net` gets its kernel from the lab's RARP and TFTP server on a tap in
-          # the container (scenarios/_sparc32.py NETBOOT)
+          # the container (scenarios/_sparc32.py NETBOOT); redhat: the Red Hat 6.0 installer its
+          # kickstart file from the lab's BOOTP and NFS server on one (e2e/sparc/kickstart_nfs.py)
           net=()
-          if [ "$MATRIX" = plan9 ]; then
+          if [ "$MATRIX" = plan9 ] || [ "$MATRIX" = redhat ]; then
             net=(--cap-add NET_ADMIN --device /dev/net/tun)
           fi
           # Media that are symlinks into another mount on the host: that mount too, read only, at the

@@ -1,4 +1,4 @@
-"""A framebuffer (VGA=cg3 or tcx, RES=WxH[xDEPTH]) from the firmware banner to the Solaris desktop: the
+"""A framebuffer (VGA=cg3, tcx, cg6 or cg14, RES=WxH[xDEPTH]) from the firmware banner to the Solaris desktop: the
 banner on the framebuffer, an installed Solaris to its login prompt with the console on the
 framebuffer and, with X=1, dtlogin, a root login and the CDE desktop, its depth (xdpyinfo), the
 keyboard, QEMU's host CPU use with X idle, a drawing benchmark and a soak. Every screenshot is
@@ -7,7 +7,10 @@ checked for RES's size and for not being blank. The Sun PROMs get `boot disk` ty
     lab.py run scenarios/fb-display.py --out /mnt/runs/tcx --var VGA=tcx --var RES=1024x768x24 \
         --var DISK=/mnt/runs/tcx/disk.raw [--var X=1 --var BENCH=3]
 
-cg3-display.py is the cg3 size check; this one compares the two framebuffers like for like.
+cg3-display.py is the cg3 size check; this one compares the framebuffers like for like.
+
+  RES         -g WxH[xDEPTH]; empty: no -g, the size QEMU gives the card itself, as qemu-server
+              starts it (SIZE below: the cg6 1152x900, the cg14 1280x1024 with its 8 MB)  (1024x768)
 
   X           1: log in at dtlogin and check the desktop (needs the ttya shell, see PREPARE)  (none)
   PREPARE     1: first run solaris-tcx-packages.py on DISK (TCX packages, a login on ttya; needs
@@ -45,13 +48,18 @@ import sys
 import time
 
 import _sound
-from _sparc32 import DEFAULTS as BASE, qemu_args as sparc32_args
+from _sparc32 import DEFAULTS as BASE, fb_prom_boot, qemu_args as sparc32_args
 
 DEFAULTS = {**BASE, "CONSOLE": "fb", "RES": "1024x768", "BOOT": "c", "NO_CD": "1", "X": "", "PREPARE": "",
             "SHELL": "", "EXPECT": "x", "DRIVER_EXPECT": "", "XERR_EXPECT": "", "DEPTH": "", "IDLE": "0",
             "BENCH": "0", "ACCEL": "", "SOAK": "0", "INPUT": "", "SETTLE": "30"}
 
 BANNER = r"Welcome to Open|for detailed information|SPARCstation|ROM Rev"  # OCR reads OpenBIOS as "OpenBros"
+# the size each framebuffer comes up at without -g (RES=): QEMU's defaults in sun4m_hw_init and the cg14's
+# realize (8 MB of VRAM: 1280x1024)
+SIZE = {"cg3": "1024x768", "tcx": "1024x768", "cg6": "1152x900", "cg14": "1280x1024"}
+# Solaris's driver of each, for the checks on the ttya shell
+DRIVER = {"cg3": "cgthree", "tcx": "tcx", "cg6": "cgsix", "cg14": "cgfourteen"}
 
 # The drawing benchmark, written into the guest line by line (the tty takes 256 characters a line).
 # text: an xterm without jump scroll cats 1500 lines (glyphs + one scroll per line: CopyArea);
@@ -90,7 +98,7 @@ def qemu_args(v, out):
 
 
 def check(m, title, v):
-    w, h = (int(x) for x in v["RES"].split("x")[:2])
+    w, h = (int(x) for x in (v["RES"] or SIZE[v["VGA"]]).split("x")[:2])
     step = m.snap(title)
     m.fb_check(step["fb_png"], (w, h))
     return step
@@ -121,18 +129,7 @@ def boot_to_login(m, v):
     if not v["GUEST"]:
         return None
     if not v["BIOS"].startswith("openbios"):
-        # The Sun PROMs find their NVRAM invalid ("Incorrect configuration checksum") and set the
-        # defaults with diag-switch? true: they try the network and stop at ok. `boot disk` from
-        # there resets the SS-20 PROM, which forgets the command ("Rebooting with command:" and
-        # the network again); with diag-switch? false the reset boots boot-device, the disk.
-        # Typed slowly, Return only once the line reads right (the SS-20 PROM drops keys).
-        for line in ("setenv diag-switch? false", "boot disk"):
-            m.fb_expect_any([r"^\s*ok\b"], 300, tail=2)
-            m.fb_stable(3, 120, 1)
-            m.fb_type(line, hold=100, delay=0.3)
-            m.fb_expect(r"ok\s+" + re.escape(line), 20, 2)
-            m.snap(f"PROM: {line}")
-            m.fb_type("\r")
+        fb_prom_boot(m)  # the network boot stopped, `boot disk` typed on the Sun keyboard
         m.fb_expect(r"SunOS Release|Hostname:", 300)
     while True:
         i = m.fb_expect_any([r"console login:", r"Please enter your user name", r"password:",
@@ -218,7 +215,7 @@ def accel(m, v):
         for k, n in sorted(counts.items(), key=lambda x: -x[1]):
             f.write(f"{n:10d} {k}\n")
     for k, n in counts.items():
-        if k.startswith(("tcx.", "cg3")):
+        if k.startswith(("tcx.", "cg3", "cg6", "cg14", "sx")):
             m.metrics[f"accel_{k}"] = n
     m.log("MMIO writes in one round: " + ", ".join(f"{k} {n}" for k, n in sorted(counts.items(), key=lambda x: -x[1])[:12]))
 
@@ -269,10 +266,18 @@ def run(m, v):
     if i is None:
         m.stop()
         return
-    check(m, ["console login", "dtlogin"][i], v)
+    try:
+        check(m, ["console login", "dtlogin"][i], v)
+    except AssertionError as e:
+        # dtlogin's X server may clear the screen right after the console prompt (the cg14 under the
+        # SS-20 PROM); the dtlogin checks below look at what it draws
+        if i != 0 or not want_x or "is blank" not in str(e):
+            raise
+        m.log(f"{e}: the X server is starting")
     if v["X"] or v["SHELL"] or not want_x:
         shell_login(m)
-        out, _ = sh(m, "ls -l /dev/fb; modinfo | egrep 'tcx|cgthree'; grep 'console framebuffer' /var/adm/messages")
+        out, _ = sh(m, "ls -l /dev/fb; modinfo | egrep '" + "|".join(DRIVER.values())
+                    + "'; grep 'console framebuffer' /var/adm/messages")
         m.snap("framebuffer in the guest")
         if v["DRIVER_EXPECT"] and not re.search(v["DRIVER_EXPECT"], out):
             raise AssertionError(f"no {v['DRIVER_EXPECT']!r} in:\n{out}")

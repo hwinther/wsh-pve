@@ -223,7 +223,7 @@ index 29a4b8b3..4a63a963 100644
  
      return $statefile;
 diff --git a/src/PVE/QemuServer.pm b/src/PVE/QemuServer.pm
-index 1d665877..3ed5be49 100644
+index 1d665877..7b456ee7 100644
 --- a/src/PVE/QemuServer.pm
 +++ b/src/PVE/QemuServer.pm
 @@ -104,6 +104,7 @@ use PVE::QemuServer::USB;
@@ -239,8 +239,8 @@ index 1d665877..3ed5be49 100644
  my $vga_fmt = {
      type => {
 -        description => "Select the VGA type. Using type 'cirrus' is not recommended.",
-+        description => "Select the VGA type. Using type 'cirrus' is not recommended. 'tcx' and"
-+            . " 'cg3' are sparc32 framebuffers; 'ati' is the ATI Rage Pro of sparc64 (sun4u) and"
++        description => "Select the VGA type. Using type 'cirrus' is not recommended. 'tcx', 'cg3',"
++            . " 'cg6' and 'cg14' are sparc32 framebuffers; 'ati' is sun4u's ATI Rage Pro and"
 +            . " gives the VM a Sun keyboard and mouse (machine option sun-keyboard=on).",
          type => 'string',
          default => 'std',
@@ -248,7 +248,7 @@ index 1d665877..3ed5be49 100644
          default_key => 1,
          enum => [
 -            qw(cirrus qxl qxl2 qxl3 qxl4 none serial0 serial1 serial2 serial3 std virtio virtio-gl vmware)
-+            qw(cirrus qxl qxl2 qxl3 qxl4 none serial0 serial1 serial2 serial3 std virtio virtio-gl vmware tcx cg3 ati)
++            qw(cirrus qxl qxl2 qxl3 qxl4 none serial0 serial1 serial2 serial3 std virtio virtio-gl vmware tcx cg3 cg6 cg14 ati)
          ],
      },
      memory => {
@@ -301,7 +301,7 @@ index 1d665877..3ed5be49 100644
 +            . " own (/run/wsh-dbus-display/<vmid>.sock, for root, the group 'wsh-display' and the"
 +            . " uids in 'dbus-display-uids'), for"
 +            . " a client on the same node such as a streaming server. Types std, cirrus, vmware,"
-+            . " virtio, tcx and cg3.",
++            . " virtio, tcx, cg3, cg6 and cg14.",
 +        type => 'string',
 +        enum => ['vnc', 'dbus'],
 +        default => 'vnc',
@@ -476,7 +476,7 @@ index 1d665877..3ed5be49 100644
 +    assert_vga_retrace($conf);
 +
 +Dies if the C<vga> property of C<$conf> sets C<retrace> on anything but x86_64, or with a display
-+type whose QEMU device has no VGA core (C<none>, C<serial*>, C<tcx>, C<cg3>).
++type whose QEMU device has no VGA core (C<none>, C<serial*>, C<tcx>, C<cg3>, C<cg6>, C<cg14>).
 +
 +=cut
 +
@@ -1396,7 +1396,7 @@ index 0d3206b2..ea6b4c44 100644
      my $base =
 diff --git a/src/PVE/QemuServer/DBusDisplay.pm b/src/PVE/QemuServer/DBusDisplay.pm
 new file mode 100644
-index 00000000..6ad5308a
+index 00000000..ba3c502b
 --- /dev/null
 +++ b/src/PVE/QemuServer/DBusDisplay.pm
 @@ -0,0 +1,299 @@
@@ -1430,7 +1430,7 @@ index 00000000..6ad5308a
 +use constant UNIT => 'wsh-dbus-display';
 +
 +# The vga types with a QemuConsole the D-Bus display can show (next to VNC, as VNC shows it)
-+my $display_types = qr/^(?:std|cirrus|vmware|virtio|tcx|cg3)$/;
++my $display_types = qr/^(?:std|cirrus|vmware|virtio|tcx|cg3|cg6|cg14)$/;
 +
 +# Subs, so the tests can point them elsewhere
 +sub socket_dir {
@@ -1512,8 +1512,8 @@ index 00000000..6ad5308a
 +    die "vga: the D-Bus display can't be used with 'server' (the SDL display)\n"
 +        if defined($vga->{server}) && $vga->{server} ne '';
 +    my $type = $vga->{type} // 'std';
-+    die "vga: the D-Bus display needs one of the types std, cirrus, vmware, virtio, tcx or cg3,"
-+        . " not '$type'\n"
++    die "vga: the D-Bus display needs one of the types std, cirrus, vmware, virtio, tcx, cg3, cg6"
++        . " or cg14, not '$type'\n"
 +        if $type !~ $display_types;
 +
 +    return;
@@ -2118,7 +2118,7 @@ index 644287bc..2a103888 100644
      my $cachedmtime = $kvm_mtime->{$binary} // -1;
      return $kvm_user_version->{$binary}
 diff --git a/src/PVE/QemuServer/Machine.pm b/src/PVE/QemuServer/Machine.pm
-index 960af5a9..b9f2e785 100644
+index 960af5a9..ae25188a 100644
 --- a/src/PVE/QemuServer/Machine.pm
 +++ b/src/PVE/QemuServer/Machine.pm
 @@ -5,9 +5,13 @@ use warnings;
@@ -2185,7 +2185,7 @@ index 960af5a9..b9f2e785 100644
  };
  
  sub default_machine_for_arch {
-@@ -135,6 +166,622 @@ sub default_machine_for_arch {
+@@ -135,6 +166,670 @@ sub default_machine_for_arch {
      return $machine;
  }
  
@@ -2201,7 +2201,7 @@ index 960af5a9..b9f2e785 100644
 +# wsh/0289) under their Sun PROMs, which make its node: under OpenBIOS no guest finds it, so a
 +# firmware's own 'audio' names the chip. The SS-10's DBRI needs the SS-10 PROM, which isn't offered.
 +# 'displays': the displays (vga) the machine takes, the first being the default; without it cg3 (the
-+# default), tcx, none, serial0 and serial1.
++# default), tcx, none, serial0 and serial1, and cg6 and cg14 where $sparc32_display_where has them.
 +# 'why': per refusal ('firmware', 'cpus', 'audio'), why the machine takes no other firmware, no more
 +# CPUs or no audio0, for the message; without it the generic one.
 +# pve-manager mirrors this table in PVE.qemu.Architecture.sparc32Profiles (www/manager6/qemu/Architecture.js).
@@ -2285,7 +2285,41 @@ index 960af5a9..b9f2e785 100644
 +};
 +our $SPARC32_DEFAULT_FIRMWARE = 'openbios-sparc32';
 +our $SPARC32_DEFAULT_VGA = 'cg3';
-+my $sparc32_vga_types = [qw(cg3 tcx none serial0 serial1)]; # two serial ports, ttya and ttyb
++# serial0 and serial1: the two serial ports, ttya and ttyb
++my $sparc32_vga_types = [qw(cg3 tcx cg6 cg14 none serial0 serial1)];
++
++# The displays only some machines and firmware take, per display: 'where', machine => the firmware
++# it works with there, and 'why' for the message. Tested in wsh-pve's lab (e2e/sparc matrix.py
++# "display", "display-x"). The cg6 (GX, pve-qemu wsh/0256 with its FCode ROM QEMU,cgsix.bin) shows
++# every firmware's banner but the LX PROM's, which has the on-board cgsix's driver built in and
++# hangs probing it; under OpenBIOS the FCode's mapping of the card fails ("ofmem_claim_io - out of
++# space") and the boot of Solaris or NetBSD stops QEMU with a Data Access Error. Sun's PROMs boot
++# Solaris on it: 2.6 to the CDE desktop (SS-5, SS-20), 8 to dtlogin (SS-5), 2.5.1 to its login
++# prompt (SS-600MP). The cg14 is the SS-20's VSIMM: QEMU puts it on SS-10 and SS-20 only, and only
++# Sun's SS-20 PROM has its driver (Solaris 2.6 to the CDE desktop); OpenBIOS leaves the screen dark.
++my $sparc32_display_where = {
++    cg6 => {
++        where => {
++            'SS-5' => ['ss5.bin'],
++            'SS-20' => ['ss20_v2.25_rom'],
++            'SS-600MP' => ['ss600mp.bin'],
++        },
++        why => "OpenBIOS shows its prompt on the cg6, but any system it boots stops QEMU with a"
++            . " Data Access Error (its FCode's mapping runs OpenBIOS out of I/O space); Sun's PROMs"
++            . " drive it",
++    },
++    cg14 => {
++        where => { 'SS-20' => ['ss20_v2.25_rom'] },
++        why => "the cg14 is the SS-20's VSIMM, which only Sun's SS-20 PROM drives",
++    },
++};
++
++my sub sparc32_display_fits {
++    my ($vga, $machine, $bios) = @_;
++    my $only = $sparc32_display_where->{$vga} or return 1;
++    my $firmware = $only->{where}->{$machine} or return 0;
++    return scalar(grep { $_ eq $bios } $firmware->@*);
++}
 +
 +my sub sparc32_machine_type {
 +    my ($conf) = @_;
@@ -2296,9 +2330,10 @@ index 960af5a9..b9f2e785 100644
 +}
 +
 +my sub sparc32_displays {
-+    my ($machine) = @_;
++    my ($machine, $bios) = @_;
 +    my $profile = $SPARC32_PROFILES->{$machine};
-+    return $profile && $profile->{displays} ? $profile->{displays} : $sparc32_vga_types;
++    my $displays = $profile && $profile->{displays} ? $profile->{displays} : $sparc32_vga_types;
++    return [grep { sparc32_display_fits($_, $machine, $bios) } $displays->@*];
 +}
 +
 +=head3 sparc32_default_vga
@@ -2403,12 +2438,25 @@ index 960af5a9..b9f2e785 100644
 +    # the type is the default key; 'memory=16' alone keeps the default type
 +    if (defined($conf->{vga}) && $conf->{vga} =~ m/^(?:type=)?([^,=]+)(?:,|$)/) {
 +        my $vga = $1;
-+        my $displays = sparc32_displays($machine);
-+        die "sparc: display (vga) '$vga' is not supported"
-+            . ($profile->{displays} ? " on $machine" : '')
-+            . ", use one of: "
-+            . join(', ', $displays->@*) . "\n"
-+            if !grep { $_ eq $vga } $displays->@*;
++        my $displays = sparc32_displays($machine, $bios);
++        if (!grep { $_ eq $vga } $displays->@*) {
++            my $only = $sparc32_display_where->{$vga};
++            my $where = '';
++            # where the machine takes the default displays: on which machines and firmware it works
++            if ($only && !$profile->{displays}) {
++                my $on = join(
++                    ', ',
++                    map { "$_ with " . join(' or ', $only->{where}->{$_}->@*) }
++                        sort keys $only->{where}->%*,
++                );
++                $where = " with firmware $bios ($only->{why}: $on)";
++            }
++            die "sparc: display (vga) '$vga' is not supported"
++                . ($profile->{displays} || $where ? " on $machine" : '')
++                . $where
++                . ", use one of: "
++                . join(', ', $displays->@*) . "\n";
++        }
 +    }
 +
 +    for my $opt (qw(serial2 serial3)) {
@@ -2808,7 +2856,7 @@ index 960af5a9..b9f2e785 100644
  sub assert_valid_machine_property {
      my ($machine_conf) = @_;
      if ($machine_conf->{viommu} && $machine_conf->{viommu} eq "intel") {
-@@ -169,6 +816,7 @@ my sub machine_base_type {
+@@ -169,6 +864,7 @@ my sub machine_base_type {
      return 'q35' if $machine_type =~ m/q35/;
      return 'i440fx' if $machine_type =~ m/^pc/;
      return 'virt' if $machine_type =~ m/^virt/;
@@ -2816,7 +2864,7 @@ index 960af5a9..b9f2e785 100644
  
      die "unable to determine machine base type '$machine_type'\n";
  }
-@@ -305,11 +953,44 @@ sub machine_version_cmp {
+@@ -305,11 +1001,44 @@ sub machine_version_cmp {
      );
  }
  
@@ -2863,7 +2911,7 @@ index 960af5a9..b9f2e785 100644
  }
  
  sub get_machine_pve_revisions {
-@@ -319,18 +1000,15 @@ sub get_machine_pve_revisions {
+@@ -319,18 +1048,15 @@ sub get_machine_pve_revisions {
          return $PVE_MACHINE_VERSION->{$1};
      }
  
@@ -2886,7 +2934,7 @@ index 960af5a9..b9f2e785 100644
  }
  
  sub can_run_pve_machine_version {
-@@ -508,6 +1186,7 @@ sub get_power_state_flags {
+@@ -508,6 +1234,7 @@ sub get_power_state_flags {
  
      my $options = [];
  
@@ -2894,7 +2942,7 @@ index 960af5a9..b9f2e785 100644
      # they're enabled by default in QEMU, so only add the flags to disable them
      if (!$s3) {
          push $options->@*, '-global', "${object}.disable_s3=1";
-@@ -515,6 +1194,7 @@ sub get_power_state_flags {
+@@ -515,6 +1242,7 @@ sub get_power_state_flags {
      if (!$s4) {
          push $options->@*, '-global', "${object}.disable_s4=1";
      }
@@ -3834,6 +3882,19 @@ index 00000000..684f17a4
 +machine: LX
 +memory: 128
 +vga: cg3
+diff --git a/src/test/cfg2cmd/sparc32-lx-cg6-error.conf b/src/test/cfg2cmd/sparc32-lx-cg6-error.conf
+new file mode 100644
+index 00000000..a54f0e80
+--- /dev/null
++++ b/src/test/cfg2cmd/sparc32-lx-cg6-error.conf
+@@ -0,0 +1,7 @@
++# TEST: the cg6 is refused on the LX: its PROM drives the on-board cgsix in slot 3 itself and hangs
++# EXPECT_ERROR: sparc: display (vga) 'cg6' is not supported on LX, use one of: serial0, none
++arch: sparc
++bios: lx.bin
++machine: LX
++memory: 64
++vga: cg6
 diff --git a/src/test/cfg2cmd/sparc32-lx-default-display.conf b/src/test/cfg2cmd/sparc32-lx-default-display.conf
 new file mode 100644
 index 00000000..7335af37
@@ -4184,6 +4245,18 @@ index 00000000..7ff05463
 +audio0: device=dbri,driver=none
 +machine: SS-20
 +memory: 512
+diff --git a/src/test/cfg2cmd/sparc32-ss20-cg14-openbios-error.conf b/src/test/cfg2cmd/sparc32-ss20-cg14-openbios-error.conf
+new file mode 100644
+index 00000000..8cf295ef
+--- /dev/null
++++ b/src/test/cfg2cmd/sparc32-ss20-cg14-openbios-error.conf
+@@ -0,0 +1,6 @@
++# TEST: the cg14 is refused on the SS-20 with OpenBIOS, which has no cg14 driver
++# EXPECT_ERROR: sparc: display (vga) 'cg14' is not supported on SS-20 with firmware openbios-sparc32 (the cg14 is the SS-20's VSIMM, which only Sun's SS-20 PROM drives: SS-20 with ss20_v2.25_rom), use one of: cg3, tcx, none, serial0, serial1
++arch: sparc
++machine: SS-20
++memory: 512
++vga: cg14
 diff --git a/src/test/cfg2cmd/sparc32-ss20-cpu-hotplug-error.conf b/src/test/cfg2cmd/sparc32-ss20-cpu-hotplug-error.conf
 new file mode 100644
 index 00000000..ba8054b7
@@ -4448,6 +4521,53 @@ index 00000000..70ab1b20
 +  -object '{"id":"throttle-drive-scsi3","limits":{},"qom-type":"throttle-group"}' \
 +  -machine 'audiodev=wav-backend0' \
 +  -audiodev 'wav,id=wav-backend0,path=/var/run/qemu-server/8006-audio0.wav' \
++  -iscsi 'initiator-name=iqn.1993-08.org.debian:01:aabbccddeeff' \
++  -blockdev '{"detect-zeroes":"on","discard":"ignore","driver":"throttle","file":{"cache":{"direct":true,"no-flush":false},"detect-zeroes":"on","discard":"ignore","driver":"raw","file":{"aio":"io_uring","cache":{"direct":true,"no-flush":false},"detect-zeroes":"on","discard":"ignore","driver":"file","filename":"/var/lib/vz/images/8006/vm-8006-disk-0.raw","node-name":"e3535d7ed268bf3c75fbd2cf010c33a","read-only":false},"node-name":"f3535d7ed268bf3c75fbd2cf010c33a","read-only":false},"node-name":"drive-scsi3","read-only":false,"throttle-group":"throttle-drive-scsi3"}' \
++  -device 'scsi-hd,channel=0,scsi-id=3,lun=0,drive=drive-scsi3,id=scsi3,device_id=drive-scsi3,write-cache=on' \
++  -netdev 'type=tap,id=net0,ifname=tap8006i0,script=/usr/libexec/qemu-server/pve-bridge,downscript=/usr/libexec/qemu-server/pve-bridgedown' \
++  -net 'nic,model=lance,macaddr=BC:24:11:B2:46:05,netdev=net0' \
++  -machine 'accel=tcg,type=SS-20+pve0'
+diff --git a/src/test/cfg2cmd/sparc32-ss20-sun-prom-cg14.conf b/src/test/cfg2cmd/sparc32-ss20-sun-prom-cg14.conf
+new file mode 100644
+index 00000000..032c592b
+--- /dev/null
++++ b/src/test/cfg2cmd/sparc32-ss20-sun-prom-cg14.conf
+@@ -0,0 +1,10 @@
++# TEST: sparc32 SS-20 with the Sun PROM and the cg14, the SS-20's VSIMM, which only this PROM drives
++arch: sparc
++bios: ss20_v2.25_rom
++machine: SS-20
++memory: 512
++name: sparc32-ss20-prom
++net0: lance=BC:24:11:B2:46:05,bridge=vmbr0
++ostype: solaris
++scsi3: local:8006/vm-8006-disk-0.raw,size=2G
++vga: cg14
+diff --git a/src/test/cfg2cmd/sparc32-ss20-sun-prom-cg14.conf.cmd b/src/test/cfg2cmd/sparc32-ss20-sun-prom-cg14.conf.cmd
+new file mode 100644
+index 00000000..3c4eff5d
+--- /dev/null
++++ b/src/test/cfg2cmd/sparc32-ss20-sun-prom-cg14.conf.cmd
+@@ -0,0 +1,25 @@
++/usr/bin/qemu-system-sparc \
++  -id 8006 \
++  -name sparc32-ss20-prom \
++  -no-shutdown \
++  -chardev 'socket,id=qmp,path=/var/run/qemu-server/8006.qmp,server=on,wait=off' \
++  -object 'monitor-qmp,chardev=qmp,id=monitor-qmp' \
++  -chardev 'socket,id=qmp-event,path=/var/run/qmeventd.sock,reconnect-ms=5000' \
++  -object 'monitor-qmp,chardev=qmp-event,id=monitor-qmp-event' \
++  -pidfile /var/run/qemu-server/8006.pid \
++  -daemonize \
++  -bios ss20_v2.25_rom \
++  -smp '1,sockets=1,cores=1,maxcpus=1' \
++  -nodefaults \
++  -boot 'menu=on,strict=on,reboot-timeout=1000,splash=/usr/share/qemu-server/bootsplash.jpg' \
++  -vga cg14 \
++  -vnc 'unix:/var/run/qemu-server/8006.vnc,password=on' \
++  -cpu TI-SuperSparc-50 \
++  -m 512 \
++  -object '{"id":"throttle-drive-scsi3","limits":{},"qom-type":"throttle-group"}' \
 +  -iscsi 'initiator-name=iqn.1993-08.org.debian:01:aabbccddeeff' \
 +  -blockdev '{"detect-zeroes":"on","discard":"ignore","driver":"throttle","file":{"cache":{"direct":true,"no-flush":false},"detect-zeroes":"on","discard":"ignore","driver":"raw","file":{"aio":"io_uring","cache":{"direct":true,"no-flush":false},"detect-zeroes":"on","discard":"ignore","driver":"file","filename":"/var/lib/vz/images/8006/vm-8006-disk-0.raw","node-name":"e3535d7ed268bf3c75fbd2cf010c33a","read-only":false},"node-name":"f3535d7ed268bf3c75fbd2cf010c33a","read-only":false},"node-name":"drive-scsi3","read-only":false,"throttle-group":"throttle-drive-scsi3"}' \
 +  -device 'scsi-hd,channel=0,scsi-id=3,lun=0,drive=drive-scsi3,id=scsi3,device_id=drive-scsi3,write-cache=on' \
@@ -4736,6 +4856,86 @@ index 00000000..13d66f24
 +  -device 'scsi-hd,channel=0,scsi-id=3,lun=0,drive=drive-scsi3,id=scsi3,device_id=drive-scsi3,bootindex=100,write-cache=on' \
 +  -blockdev '{"driver":"throttle","file":{"cache":{"direct":false,"no-flush":false},"driver":"raw","file":{"aio":"io_uring","cache":{"direct":false,"no-flush":false},"driver":"file","filename":"/var/lib/vz/template/iso/zero.iso","node-name":"e0c8688164cff17ba74310f48bf3731","read-only":true},"node-name":"f0c8688164cff17ba74310f48bf3731","read-only":true},"node-name":"drive-scsi6","read-only":true,"throttle-group":"throttle-drive-scsi6"}' \
 +  -device 'scsi-hd,channel=0,scsi-id=6,lun=0,drive=drive-scsi6,id=scsi6,device_id=drive-scsi6,physical_block_size=512' \
++  -netdev 'type=tap,id=net0,ifname=tap8006i0,script=/usr/libexec/qemu-server/pve-bridge,downscript=/usr/libexec/qemu-server/pve-bridgedown' \
++  -net 'nic,model=lance,macaddr=BC:24:11:B2:46:01,netdev=net0' \
++  -machine 'accel=tcg,type=SS-5+pve0'
+diff --git a/src/test/cfg2cmd/sparc32-ss5-cg14-error.conf b/src/test/cfg2cmd/sparc32-ss5-cg14-error.conf
+new file mode 100644
+index 00000000..d6a9ea1f
+--- /dev/null
++++ b/src/test/cfg2cmd/sparc32-ss5-cg14-error.conf
+@@ -0,0 +1,7 @@
++# TEST: the cg14 is refused on the SS-5, which has no VSIMM slot
++# EXPECT_ERROR: sparc: display (vga) 'cg14' is not supported on SS-5 with firmware ss5.bin (the cg14 is the SS-20's VSIMM, which only Sun's SS-20 PROM drives: SS-20 with ss20_v2.25_rom), use one of: cg3, tcx, cg6, none, serial0, serial1
++arch: sparc
++bios: ss5.bin
++machine: SS-5
++memory: 256
++vga: cg14
+diff --git a/src/test/cfg2cmd/sparc32-ss5-cg6-openbios-error.conf b/src/test/cfg2cmd/sparc32-ss5-cg6-openbios-error.conf
+new file mode 100644
+index 00000000..5f0117ef
+--- /dev/null
++++ b/src/test/cfg2cmd/sparc32-ss5-cg6-openbios-error.conf
+@@ -0,0 +1,5 @@
++# TEST: the cg6 is refused with OpenBIOS: a system it boots on the cg6 stops QEMU
++# EXPECT_ERROR: sparc: display (vga) 'cg6' is not supported on SS-5 with firmware openbios-sparc32 (OpenBIOS shows its prompt on the cg6, but any system it boots stops QEMU with a Data Access Error (its FCode's mapping runs OpenBIOS out of I/O space); Sun's PROMs drive it: SS-20 with ss20_v2.25_rom, SS-5 with ss5.bin, SS-600MP with ss600mp.bin), use one of: cg3, tcx, none, serial0, serial1
++arch: sparc
++memory: 256
++vga: cg6
+diff --git a/src/test/cfg2cmd/sparc32-ss5-cg6.conf b/src/test/cfg2cmd/sparc32-ss5-cg6.conf
+new file mode 100644
+index 00000000..fa18f267
+--- /dev/null
++++ b/src/test/cfg2cmd/sparc32-ss5-cg6.conf
+@@ -0,0 +1,17 @@
++# TEST: sparc32 SS-5 with the Sun PROM and the cg6 (GX), which the Sun PROMs drive (Solaris 2.6 to dtlogin)
++arch: sparc
++balloon: 0
++bios: ss5.bin
++boot: order=scsi3
++cores: 1
++machine: SS-5
++memory: 256
++name: solaris26-sparc
++net0: lance=BC:24:11:B2:46:01,bridge=vmbr0,tag=100
++numa: 0
++ostype: solaris
++scsi3: local:8006/vm-8006-disk-0.raw,size=2G
++scsi6: local:iso/zero.iso,media=cdrom,size=112M
++sockets: 1
++tablet: 0
++vga: cg6
+diff --git a/src/test/cfg2cmd/sparc32-ss5-cg6.conf.cmd b/src/test/cfg2cmd/sparc32-ss5-cg6.conf.cmd
+new file mode 100644
+index 00000000..a91e99fd
+--- /dev/null
++++ b/src/test/cfg2cmd/sparc32-ss5-cg6.conf.cmd
+@@ -0,0 +1,27 @@
++/usr/bin/qemu-system-sparc \
++  -id 8006 \
++  -name solaris26-sparc \
++  -no-shutdown \
++  -chardev 'socket,id=qmp,path=/var/run/qemu-server/8006.qmp,server=on,wait=off' \
++  -object 'monitor-qmp,chardev=qmp,id=monitor-qmp' \
++  -chardev 'socket,id=qmp-event,path=/var/run/qmeventd.sock,reconnect-ms=5000' \
++  -object 'monitor-qmp,chardev=qmp-event,id=monitor-qmp-event' \
++  -pidfile /var/run/qemu-server/8006.pid \
++  -daemonize \
++  -bios ss5.bin \
++  -smp '1,sockets=1,cores=1,maxcpus=1' \
++  -nodefaults \
++  -boot 'menu=on,strict=on,reboot-timeout=1000,splash=/usr/share/qemu-server/bootsplash.jpg' \
++  -vga cg6 \
++  -vnc 'unix:/var/run/qemu-server/8006.vnc,password=on' \
++  -m 256 \
++  -object '{"id":"throttle-drive-scsi3","limits":{},"qom-type":"throttle-group"}' \
++  -object '{"id":"throttle-drive-scsi6","limits":{},"qom-type":"throttle-group"}' \
++  -iscsi 'initiator-name=iqn.1993-08.org.debian:01:aabbccddeeff' \
++  -blockdev '{"detect-zeroes":"on","discard":"ignore","driver":"throttle","file":{"cache":{"direct":true,"no-flush":false},"detect-zeroes":"on","discard":"ignore","driver":"raw","file":{"aio":"io_uring","cache":{"direct":true,"no-flush":false},"detect-zeroes":"on","discard":"ignore","driver":"file","filename":"/var/lib/vz/images/8006/vm-8006-disk-0.raw","node-name":"e3535d7ed268bf3c75fbd2cf010c33a","read-only":false},"node-name":"f3535d7ed268bf3c75fbd2cf010c33a","read-only":false},"node-name":"drive-scsi3","read-only":false,"throttle-group":"throttle-drive-scsi3"}' \
++  -device 'scsi-hd,channel=0,scsi-id=3,lun=0,drive=drive-scsi3,id=scsi3,device_id=drive-scsi3,bootindex=100,write-cache=on' \
++  -blockdev '{"driver":"throttle","file":{"cache":{"direct":false,"no-flush":false},"driver":"raw","file":{"aio":"io_uring","cache":{"direct":false,"no-flush":false},"driver":"file","filename":"/var/lib/vz/template/iso/zero.iso","node-name":"e0c8688164cff17ba74310f48bf3731","read-only":true},"node-name":"f0c8688164cff17ba74310f48bf3731","read-only":true},"node-name":"drive-scsi6","read-only":true,"throttle-group":"throttle-drive-scsi6"}' \
++  -device 'scsi-cd,channel=0,scsi-id=6,lun=0,drive=drive-scsi6,id=scsi6,device_id=drive-scsi6,physical_block_size=512' \
 +  -netdev 'type=tap,id=net0,ifname=tap8006i0,script=/usr/libexec/qemu-server/pve-bridge,downscript=/usr/libexec/qemu-server/pve-bridgedown' \
 +  -net 'nic,model=lance,macaddr=BC:24:11:B2:46:01,netdev=net0' \
 +  -machine 'accel=tcg,type=SS-5+pve0'
@@ -5918,12 +6118,12 @@ index 00000000..e1194de2
 +vga: std,mesa=1,mesa-display=egl-headless,display=dbus
 diff --git a/src/test/cfg2cmd/vga-dbus-display-qxl-error.conf b/src/test/cfg2cmd/vga-dbus-display-qxl-error.conf
 new file mode 100644
-index 00000000..02e0d3c3
+index 00000000..e50ed28f
 --- /dev/null
 +++ b/src/test/cfg2cmd/vga-dbus-display-qxl-error.conf
 @@ -0,0 +1,14 @@
 +# TEST: vga: the D-Bus display is offered on the tested types only
-+# EXPECT_ERROR: vga: the D-Bus display needs one of the types std, cirrus, vmware, virtio, tcx or cg3, not 'qxl'
++# EXPECT_ERROR: vga: the D-Bus display needs one of the types std, cirrus, vmware, virtio, tcx, cg3, cg6 or cg14, not 'qxl'
 +balloon: 0
 +boot: order=ide0
 +cpu: pentium
@@ -5938,12 +6138,12 @@ index 00000000..02e0d3c3
 +vga: qxl,display=dbus
 diff --git a/src/test/cfg2cmd/vga-dbus-display-serial-error.conf b/src/test/cfg2cmd/vga-dbus-display-serial-error.conf
 new file mode 100644
-index 00000000..9609e196
+index 00000000..66fdbc04
 --- /dev/null
 +++ b/src/test/cfg2cmd/vga-dbus-display-serial-error.conf
 @@ -0,0 +1,14 @@
 +# TEST: vga: the D-Bus display needs a graphic card
-+# EXPECT_ERROR: vga: the D-Bus display needs one of the types std, cirrus, vmware, virtio, tcx or cg3, not 'serial0'
++# EXPECT_ERROR: vga: the D-Bus display needs one of the types std, cirrus, vmware, virtio, tcx, cg3, cg6 or cg14, not 'serial0'
 +balloon: 0
 +boot: order=ide0
 +cpu: pentium
@@ -7361,10 +7561,10 @@ index 332d7802..e802993f 100755
          if (!$err) {
 diff --git a/src/test/run_dbus_display_tests.pl b/src/test/run_dbus_display_tests.pl
 new file mode 100755
-index 00000000..7b75e837
+index 00000000..236f1352
 --- /dev/null
 +++ b/src/test/run_dbus_display_tests.pl
-@@ -0,0 +1,267 @@
+@@ -0,0 +1,269 @@
 +#!/usr/bin/perl
 +
 +# PVE::QemuServer::DBusDisplay: which vga property asks for the D-Bus display, the -display
@@ -7425,6 +7625,8 @@ index 00000000..7b75e837
 +my $check = sub { eval { PVE::QemuServer::DBusDisplay::assert_config(@_) }; return $@ };
 +is($check->({ type => 'cg3', display => 'dbus' }), '', 'cg3: allowed');
 +is($check->({ type => 'tcx', display => 'dbus' }), '', 'tcx: allowed');
++is($check->({ type => 'cg6', display => 'dbus' }), '', 'cg6: allowed');
++is($check->({ type => 'cg14', display => 'dbus' }), '', 'cg14: allowed');
 +like($check->({ type => 'qxl', display => 'dbus' }), qr/not 'qxl'/, 'qxl: refused');
 +like($check->({ type => 'virtio-gl', display => 'dbus' }), qr/not 'virtio-gl'/, 'virtio-gl: refused');
 +like($check->({ type => 'none', display => 'dbus' }), qr/not 'none'/, 'none: refused');

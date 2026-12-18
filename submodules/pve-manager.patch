@@ -204,7 +204,7 @@ index 2fea13e4..f653038e 100644
 +    comboItems: Proxmox.Utils.theme_array(),
 +});
 diff --git a/www/manager6/Utils.js b/www/manager6/Utils.js
-index fc3667f5..ae1c666e 100644
+index fc3667f5..81455807 100644
 --- a/www/manager6/Utils.js
 +++ b/www/manager6/Utils.js
 @@ -145,7 +145,7 @@ Ext.define('PVE.Utils', {
@@ -272,18 +272,20 @@ index fc3667f5..ae1c666e 100644
              } else if (value === 'lsi') {
                  return 'LSI 53C895A';
              } else if (value === 'lsi53c810') {
-@@ -666,6 +677,10 @@ Ext.define('PVE.Utils', {
+@@ -666,6 +677,12 @@ Ext.define('PVE.Utils', {
          kvm_vga_drivers: {
              __default__: Proxmox.Utils.defaultText,
              std: gettext('Standard VGA'),
 +            tcx: 'TCX framebuffer',
 +            cg3: 'CG3 framebuffer',
++            cg6: 'CG6 (GX/TurboGX)',
++            cg14: 'CG14 + SX (SS-20)',
 +            ati: 'ATI Rage Pro',
 +            cirrus: 'Cirrus VGA',
              vmware: gettext('VMware compatible'),
              qxl: 'SPICE',
              qxl2: 'SPICE dual monitor',
-@@ -758,6 +773,7 @@ Ext.define('PVE.Utils', {
+@@ -758,6 +775,7 @@ Ext.define('PVE.Utils', {
              backup: gettext('Backup'),
              vztmpl: gettext('Container template'),
              iso: gettext('ISO image'),
@@ -291,7 +293,7 @@ index fc3667f5..ae1c666e 100644
              rootdir: gettext('Container'),
              snippets: gettext('Snippets'),
              import: gettext('Import'),
-@@ -1162,6 +1178,160 @@ Ext.define('PVE.Utils', {
+@@ -1162,6 +1180,160 @@ Ext.define('PVE.Utils', {
              }
          },
  
@@ -452,7 +454,7 @@ index fc3667f5..ae1c666e 100644
          render_serverity: function (value) {
              return PVE.Utils.log_severity_hash[value] || value;
          },
-@@ -1845,7 +2015,9 @@ Ext.define('PVE.Utils', {
+@@ -1845,7 +2017,9 @@ Ext.define('PVE.Utils', {
              serial: 4,
              rng: 1,
              tpmstate: 1,
@@ -462,7 +464,7 @@ index fc3667f5..ae1c666e 100644
          },
  
          // we can have usb6 and up only for specific machine/ostypes
-@@ -1987,8 +2159,8 @@ Ext.define('PVE.Utils', {
+@@ -1987,8 +2161,8 @@ Ext.define('PVE.Utils', {
                      container.mask(
                          Ext.String.format(
                              gettext('{0} not installed.') +
@@ -473,7 +475,7 @@ index fc3667f5..ae1c666e 100644
                              'Ceph',
                          ),
                          ['pve-static-mask'],
-@@ -2308,6 +2480,11 @@ Ext.define('PVE.Utils', {
+@@ -2308,6 +2482,11 @@ Ext.define('PVE.Utils', {
              suspendall: ['', gettext('Suspend all VMs')],
              unknownimgdel: ['', gettext('Destroy image from unknown guest')],
              wipedisk: ['Device', gettext('Wipe Disk')],
@@ -1551,7 +1553,7 @@ index 00000000..d1e092f2
 +    },
 +});
 diff --git a/www/manager6/qemu/Architecture.js b/www/manager6/qemu/Architecture.js
-index b8412b6f..1f076e0d 100644
+index b8412b6f..7c06a841 100644
 --- a/www/manager6/qemu/Architecture.js
 +++ b/www/manager6/qemu/Architecture.js
 @@ -10,6 +10,8 @@ Ext.define('PVE.qemu.Architecture', {
@@ -1578,7 +1580,7 @@ index b8412b6f..1f076e0d 100644
      },
  
      defaultProcessorModel: {
-@@ -32,11 +42,172 @@ Ext.define('PVE.qemu.Architecture', {
+@@ -32,11 +42,196 @@ Ext.define('PVE.qemu.Architecture', {
      defaultMachines: {
          x86_64: 'pc',
          aarch64: 'virt',
@@ -1611,6 +1613,7 @@ index b8412b6f..1f076e0d 100644
 +    // PROM, with one CPU: 4.1.2's start of a second CPU needs a Ross RT625 module, which QEMU lacks.
 +    // defaultMemory: what the wizard presets, where it isn't the most (maxMemory). firmwareMaxMemory:
 +    // a firmware's own most, below the machine's: the SS-20 PROM probes eight banks of 64 MB.
++    // The displays in sparc32DisplayFirmware are in a machine's displays only with that firmware.
 +    // audio: the built-in sound chip audio0 takes; firmwareAudio: a firmware's own, where only that
 +    // firmware makes the chip's node (the SS-20's DBRI, under its Sun PROM). None: no audio0.
 +    sparc32Profiles: {
@@ -1706,9 +1709,29 @@ index b8412b6f..1f076e0d 100644
 +        return `sparc:${profile.replace(/\+pve\d+$/, '')}`;
 +    },
 +
-+    // the display selector's category: per machine for sparc32 ('sparc:LX'), else the arch
-+    getDisplayCategory: function (arch, machine) {
-+        return PVE.qemu.Architecture.getFirmwareCategory(arch, machine);
++    // The displays only some sparc32 machines and firmware take, mirrored from
++    // $sparc32_display_where in qemu-server: per display, the machines and the firmware it works
++    // with there. The cg6 (GX) with Sun's PROMs: under OpenBIOS a system it boots on the cg6 stops
++    // QEMU. The cg14 is the SS-20's VSIMM, which only Sun's SS-20 PROM drives.
++    sparc32DisplayFirmware: {
++        cg6: { 'SS-5': ['ss5.bin'], 'SS-20': ['ss20_v2.25_rom'], 'SS-600MP': ['ss600mp.bin'] },
++        cg14: { 'SS-20': ['ss20_v2.25_rom'] },
++    },
++
++    // the display selector's category: for sparc32 per machine ('sparc:SS-5') or, where a firmware
++    // adds displays, per machine and firmware ('sparc:SS-20:ss20_v2.25_rom'; bios '__default__' or
++    // empty: OpenBIOS), else the arch
++    getDisplayCategory: function (arch, machine, bios) {
++        let me = PVE.qemu.Architecture;
++        let category = me.getFirmwareCategory(arch, machine);
++        if (arch !== 'sparc') {
++            return category;
++        }
++        if (!bios || bios === '__default__') {
++            bios = me.defaultFirmware.sparc;
++        }
++        let perFirmware = `${category}:${bios}`;
++        return me.allowedDisplays[perFirmware] ? perFirmware : category;
 +    },
 +
 +    // the firmware and display a sparc32 machine starts with when it is picked: the current ones
@@ -1718,9 +1741,12 @@ index b8412b6f..1f076e0d 100644
 +        let category = me.getFirmwareCategory('sparc', machine);
 +        let pick = (allowed, value) =>
 +            !allowed || allowed.includes(value ?? '__default__') ? undefined : allowed[0];
++        let fallbackBios = pick(me.allowedFirmware[category], bios);
++        let displayCategory = me.getDisplayCategory('sparc', machine, fallbackBios ?? bios);
++        let displays = me.allowedDisplays[displayCategory];
 +        return {
-+            bios: pick(me.allowedFirmware[category], bios),
-+            vga: pick(me.allowedDisplays[category], vga),
++            bios: fallbackBios,
++            vga: pick(displays, vga),
 +        };
 +    },
 +
@@ -1751,7 +1777,7 @@ index b8412b6f..1f076e0d 100644
      },
  
      allowedScsiHw: {
-@@ -50,21 +221,53 @@ Ext.define('PVE.qemu.Architecture', {
+@@ -50,21 +245,53 @@ Ext.define('PVE.qemu.Architecture', {
              'pvscsi',
          ],
          aarch64: ['virtio-scsi-pci', 'virtio-scsi-single'],
@@ -1787,7 +1813,7 @@ index b8412b6f..1f076e0d 100644
 +    // ('sparc:<machine>', from the profiles below); see getAllowedDisplays. sparcDisplays: the
 +    // displays only sparc has, sparc32's framebuffers and sparc64's ATI Rage Pro (with which
 +    // qemu-server also gives the VM the Sun keyboard and mouse, sun-keyboard=on)
-+    sparcDisplays: ['cg3', 'tcx', 'ati'],
++    sparcDisplays: ['cg3', 'tcx', 'cg6', 'cg14', 'ati'],
 +    allowedDisplays: {
 +        sparc: ['__default__', 'tcx', 'serial0', 'serial1', 'none'], // default is cg3
 +        sparc64: ['__default__', 'ati', 'serial0', 'none'], // default is std
@@ -1806,7 +1832,7 @@ index b8412b6f..1f076e0d 100644
      },
  
      allowedTPMVersions: {
-@@ -79,6 +282,10 @@ Ext.define('PVE.qemu.Architecture', {
+@@ -79,6 +306,10 @@ Ext.define('PVE.qemu.Architecture', {
                  return gettext('x86 (64-bit)');
              case 'aarch64':
                  return gettext('ARM (64-bit)');
@@ -1817,7 +1843,7 @@ index b8412b6f..1f076e0d 100644
              default:
                  return Proxmox.Utils.unknownText;
          }
-@@ -103,9 +310,32 @@ Ext.define('PVE.qemu.Architecture', {
+@@ -103,9 +334,51 @@ Ext.define('PVE.qemu.Architecture', {
      },
  
      // returns if the given architecture is the native host architecture of the given nodename
@@ -1849,6 +1875,25 @@ index b8412b6f..1f076e0d 100644
 +    );
 +    arch.allowedDisplays[`sparc:${machine}`] = profile.displays ?? arch.allowedDisplays.sparc;
 +    arch.defaultDisplay[`sparc:${machine}`] = profile.displays?.[0] ?? arch.defaultDisplay.sparc;
++    // per firmware ('sparc:SS-20:ss20_v2.25_rom'): the machine's displays and those that work only
++    // with that firmware there (sparc32DisplayFirmware)
++    for (const fw of profile.firmware) {
++        let extra = Object.entries(arch.sparc32DisplayFirmware)
++            .filter(([, where]) => where[machine]?.includes(fw))
++            .map(([vga]) => vga);
++        if (extra.length) {
++            // after the framebuffers, before the serial consoles and 'none'
++            let displays = arch.allowedDisplays[`sparc:${machine}`];
++            let at = displays.findIndex((vga) => vga === 'none' || vga.startsWith('serial'));
++            at = at < 0 ? displays.length : at;
++            arch.allowedDisplays[`sparc:${machine}:${fw}`] = [
++                ...displays.slice(0, at),
++                ...extra,
++                ...displays.slice(at),
++            ];
++            arch.defaultDisplay[`sparc:${machine}:${fw}`] = arch.defaultDisplay[`sparc:${machine}`];
++        }
++    }
 +}
 diff --git a/www/manager6/qemu/AudioEdit.js b/www/manager6/qemu/AudioEdit.js
 index ba588edc..39659a18 100644
@@ -1986,7 +2031,7 @@ index 5eb784c4..43bb720b 100644
          },
          formulas: {
 diff --git a/www/manager6/qemu/DisplayEdit.js b/www/manager6/qemu/DisplayEdit.js
-index 3f583adb..cfe2b03b 100644
+index 3f583adb..56071127 100644
 --- a/www/manager6/qemu/DisplayEdit.js
 +++ b/www/manager6/qemu/DisplayEdit.js
 @@ -4,6 +4,12 @@ Ext.define('PVE.qemu.DisplayInputPanel', {
@@ -2031,7 +2076,7 @@ index 3f583adb..cfe2b03b 100644
 +            // QEMU's D-Bus display next to VNC (vga: display=dbus): the types qemu-server offers it
 +            // on, without an SDL display; mesa-display=dbus is the same with GL
 +            dbusDisplaySupported: (get) =>
-+                !!get('type').match(/^(__default__|std|cirrus|vmware|virtio|tcx|cg3)$/) &&
++                !!get('type').match(/^(__default__|std|cirrus|vmware|virtio|tcx|cg3|cg6|cg14)$/) &&
 +                !get('server'),
 +            dbusDisplayChoice: (get) =>
 +                get('dbusDisplaySupported') &&
@@ -2170,7 +2215,7 @@ index 3f583adb..cfe2b03b 100644
          },
      ],
  
-@@ -157,8 +294,33 @@ Ext.define('PVE.qemu.DisplayEdit', {
+@@ -157,8 +294,37 @@ Ext.define('PVE.qemu.DisplayEdit', {
          me.load({
              success: function (response) {
                  me.vmconfig = response.result.data;
@@ -2185,7 +2230,11 @@ index 3f583adb..cfe2b03b 100644
 +                    me.vmconfig.machine ?? '',
 +                    'type',
 +                ).type;
-+                let category = PVE.qemu.Architecture.getDisplayCategory(arch, machine);
++                let category = PVE.qemu.Architecture.getDisplayCategory(
++                    arch,
++                    machine,
++                    me.vmconfig.bios,
++                );
 +                me.down('field[name=type]').setCategory(category);
 +                me.down('pveDisplayInputPanel').getViewModel().set('arch', arch);
 +                let allowed = PVE.qemu.Architecture.getAllowedDisplays()[category];
@@ -3200,10 +3249,10 @@ index bc8e4723..1b4aa5a8 100644
                  ipanel.setKvm(data.kvm);
              },
 diff --git a/www/manager6/qemu/SystemEdit.js b/www/manager6/qemu/SystemEdit.js
-index 8d01c0c4..293de418 100644
+index 8d01c0c4..b0f98b4f 100644
 --- a/www/manager6/qemu/SystemEdit.js
 +++ b/www/manager6/qemu/SystemEdit.js
-@@ -14,6 +14,21 @@ Ext.define('PVE.qemu.SystemInputPanel', {
+@@ -14,6 +14,22 @@ Ext.define('PVE.qemu.SystemInputPanel', {
              efidisk: function (get) {
                  return get('efi') && get('addefi');
              },
@@ -3221,11 +3270,12 @@ index 8d01c0c4..293de418 100644
 +                PVE.qemu.Architecture.getDisplayCategory(
 +                    get('current.architecture'),
 +                    get('current.machine'),
++                    get('current.bios'),
 +                ),
          },
      },
  
-@@ -42,10 +57,38 @@ Ext.define('PVE.qemu.SystemInputPanel', {
+@@ -42,10 +58,59 @@ Ext.define('PVE.qemu.SystemInputPanel', {
              }
          },
  
@@ -3241,11 +3291,17 @@ index 8d01c0c4..293de418 100644
 +                let vga = me.lookup('vga');
 +                // filter now, the bound categories follow only after this change event
 +                bios.setCategory(PVE.qemu.Architecture.getFirmwareCategory('sparc', value));
-+                vga.setCategory(PVE.qemu.Architecture.getDisplayCategory('sparc', value));
 +                let fallback = PVE.qemu.Architecture.getSparc32Fallbacks(
 +                    value,
 +                    bios.getValue(),
 +                    vga.getValue(),
++                );
++                vga.setCategory(
++                    PVE.qemu.Architecture.getDisplayCategory(
++                        'sparc',
++                        value,
++                        fallback.bios ?? bios.getValue(),
++                    ),
 +                );
 +                if (fallback.bios) {
 +                    bios.setValue(fallback.bios);
@@ -3261,10 +3317,25 @@ index 8d01c0c4..293de418 100644
              if (me.getView().insideWizard) {
                  me.getViewModel().set('efi', value === 'ovmf');
 +                me.getViewModel().set('current.bios', value);
++            }
++            // sparc32: a display that only another firmware drives (the cg14: the SS-20 PROM)
++            // falls back to the machine's first
++            if (me.getViewModel().get('current.architecture') === 'sparc') {
++                let vga = me.lookup('vga');
++                let machine = me.lookup('machine').getValue();
++                vga.setCategory(PVE.qemu.Architecture.getDisplayCategory('sparc', machine, value));
++                let fallback = PVE.qemu.Architecture.getSparc32Fallbacks(
++                    machine,
++                    value,
++                    vga.getValue(),
++                );
++                if (fallback.vga) {
++                    vga.setValue(fallback.vga);
++                }
              }
          },
  
-@@ -56,6 +99,9 @@ Ext.define('PVE.qemu.SystemInputPanel', {
+@@ -56,6 +121,9 @@ Ext.define('PVE.qemu.SystemInputPanel', {
              pveQemuBiosSelector: {
                  change: 'biosChange',
              },
@@ -3274,7 +3345,7 @@ index 8d01c0c4..293de418 100644
              '#': {
                  afterrender: 'setDefaults',
              },
-@@ -80,12 +126,18 @@ Ext.define('PVE.qemu.SystemInputPanel', {
+@@ -80,12 +148,18 @@ Ext.define('PVE.qemu.SystemInputPanel', {
  
      column1: [
          {
@@ -3294,7 +3365,7 @@ index 8d01c0c4..293de418 100644
          },
          {
              xtype: 'pveQemuMachineSelector',
-@@ -108,7 +160,7 @@ Ext.define('PVE.qemu.SystemInputPanel', {
+@@ -108,7 +182,7 @@ Ext.define('PVE.qemu.SystemInputPanel', {
              value: '__default__',
              fieldLabel: 'BIOS',
              bind: {
@@ -3303,7 +3374,7 @@ index 8d01c0c4..293de418 100644
              },
          },
          {
-@@ -170,6 +222,7 @@ Ext.define('PVE.qemu.SystemInputPanel', {
+@@ -170,6 +244,7 @@ Ext.define('PVE.qemu.SystemInputPanel', {
              reference: 'addtpmbox',
              bind: {
                  value: '{addtpm}',
@@ -3311,7 +3382,7 @@ index 8d01c0c4..293de418 100644
              },
              submitValue: false,
              fieldLabel: gettext('Add TPM'),
-@@ -181,8 +234,8 @@ Ext.define('PVE.qemu.SystemInputPanel', {
+@@ -181,8 +256,8 @@ Ext.define('PVE.qemu.SystemInputPanel', {
              bind: {
                  nodename: '{nodename}',
                  arch: '{current.architecture}',
