@@ -30,6 +30,18 @@ table gives the commits on LEMU's `master`:
 - [tenox7/lemu#33](https://github.com/tenox7/lemu/pull/33): `wsh/0194`-`0195` and `0211`-`0214`.
 - [tenox7/lemu#34](https://github.com/tenox7/lemu/pull/34): LEMU's MCP bridge on Windows; no
   patch of this repository.
+- [tenox7/lemu#35](https://github.com/tenox7/lemu/pull/35): the SS-600MP series, merged on
+  2026-12-18 as [`e463d30062`](https://github.com/tenox7/lemu/commit/e463d30062): `wsh/0063`-`0065`,
+  `0153`-`0161` and `0171`-`0189` (31 commits, same order), `wsh/0262`'s code as
+  [`83fd9cc669`](https://github.com/tenox7/lemu/commit/83fd9cc669) with the test
+  [`9af50d8b8e`](https://github.com/tenox7/lemu/commit/9af50d8b8e), OpenBIOS 0028 as
+  [`7e8ee7b377`](https://github.com/tenox7/lemu/commit/7e8ee7b377), a rebuilt openbios-sparc32
+  ([`f802cacb51`](https://github.com/tenox7/lemu/commit/f802cacb51)), a functional test at the
+  sun4m prompt ([`b2d17fe81f`](https://github.com/tenox7/lemu/commit/b2d17fe81f)) and notes in
+  `machines/sun4m` ([`0bf46cc263`](https://github.com/tenox7/lemu/commit/0bf46cc263)). `wsh/0190`-`0191`
+  (`mxcc-stream-rdy`) were left out, as #30 gives every MXCC machine the RDY bit. The 32 wsh patches
+  in it have `Forwarded: https://github.com/tenox7/lemu/pull/35` and `Applied-Upstream:` (since
+  2026-12-18, LEMU intake r4).
 - [tenox7/lemu#30](https://github.com/tenox7/lemu/pull/30) (Jade Nekotenshi's SS-10/SS-20 work,
   with #29's pcnet, escc and scsi-disk commits), merged on 2026-12-14 as [`3cc3119ab6`](https://github.com/tenox7/lemu/commit/3cc3119ab66cf28b937b895421bc54258c13e2a1):
   not ours, carried here as one patch, `wsh/0256` (*LEMU origin*). Its DBRI replaces ours, so
@@ -47,15 +59,13 @@ table gives the commits on LEMU's `master`:
   in `machines/sun4u`). LEMU's `machines/openbios/patches` now has our OpenBIOS 0001, 0003-0011,
   0013-0027 and 0029-0042, byte-identical.
 
-Planned for LEMU, in this order (no pull requests yet):
+Planned for LEMU, in this order (no pull requests yet; the SS-600MP series that was first is
+merged as #35, above):
 
-1. `feat/ss600mp-fixes` in hwinther/lemu, at `a9433dff82` on LEMU's `master` `aa4c6d00db`: 36
-   commits, the SS-600MP series (`wsh/0063`-`0065`, `0153`-`0161` and `0171`-`0191`), OpenBIOS 0028
-   and a rebuilt openbios-sparc32 with a functional test.
-2. `wsh/0215`-`0217`: the Linux 2.2-2.6 idle halt on sun4m; small and self-contained (`target/sparc`
+1. `wsh/0215`-`0217`: the Linux 2.2-2.6 idle halt on sun4m; small and self-contained (`target/sparc`
    and `hw/sparc/sun4m.c`).
-3. `wsh/0198`-`0199`: the sabre's interrupt state per INO; self-contained, sun4u only.
-4. `wsh/0196`-`0197`: the sunhme's MIF interrupt; [tenox7/lemu#30](https://github.com/tenox7/lemu/pull/30),
+2. `wsh/0198`-`0199`: the sabre's interrupt state per INO; self-contained, sun4u only.
+3. `wsh/0196`-`0197`: the sunhme's MIF interrupt; [tenox7/lemu#30](https://github.com/tenox7/lemu/pull/30),
    which it waited for, is merged (`wsh/0256` here). LEMU's own
    [`796f60ae89`](https://github.com/tenox7/lemu/commit/796f60ae89) (`wsh/0220` here) changes the read of the MIF status, `0196` the read of
    the global status register; they touch different functions and apply in either order (`0196`
@@ -73,20 +83,28 @@ under "x86" below. On 2026-12-17 LEMU's sparc work of 2026-12-12 to 12-16 was ta
 and OpenBIOS 0048, and `wsh/0057`, `0066`-`0067` and `0210` dropped for #30's DBRI. On 2026-12-18 three
 commits of 2026-12-16 for Solaris 2.1-2.5 on sun4m were taken in from `master` at `88d8e6fed6`:
 `wsh/0269`-`0272` (*LEMU origin*; `0269` the part of an older `scsi-disk` commit that `0270`
-needs). The rows were matched by
+needs). On 2026-12-18 (LEMU intake r4) LEMU's `master` at `ca1051ba43` was compared again: since
+`88d8e6fed6` its only sparc work is #35, our SS-600MP series (above), so nothing was taken in; the
+other commits are LEMU's MCP, m68k, Mac II, A/UX and HP 300 work and a qtest for LEMU's own
+`screen-layout` QMP command. Shared sparc files that still differ from LEMU's were checked: the
+differences are this repository's own patches, LEMU-only machines (sun4v), LEMU's MCP hooks, NeXT
+SCSI changes in `esp.c`, or QEMU commits after 11.1 that LEMU carries (below). The rows were matched by
 subject and then compared by content. Every patch here has a row (the x86 ones taken from LEMU in
 their own table). The pve-qemu series uses
 `wsh/0001`-`0056`, `0058`-`0065`, `0068`-`0073`, `0110`-`0115`, `0120`-`0161`, `0170`-`0209` and
-`0211`-`0272`; the numbers in between are not used (`wsh/0073` comes before `wsh/0059` in `debian/patches/series`). The code is the same as on
-LEMU's `master` for every patch in LEMU but the deliberate differences in their rows, and the same
-as on `feat/ss600mp-fixes` for the SS-600MP series and OpenBIOS 0028. `wsh/0073`, `0218`-`0222`, `0223`-`0237`, `0240`-`0242`, `0245`-`0261` and `0269`-`0272` are LEMU's own
+`0211`-`0280`, `0283`-`0289`, `0300`-`0301` and `0315`-`0316`; the numbers in between are not used (`wsh/0073` comes before `wsh/0059` in `debian/patches/series`). The code is the same as on
+LEMU's `master` for every patch in LEMU but the deliberate differences in their rows, the
+SS-600MP series and OpenBIOS 0028 included (#35). `wsh/0073`, `0218`-`0222`, `0223`-`0237`, `0240`-`0242`, `0245`-`0261` and `0269`-`0272` are LEMU's own
 code. Not in LEMU: `wsh/0051`-`0052`, `0196`-`0199` and `0215`-`0217` (the last three pairs
 planned, above), `0238`-`0239` (the sun4u context flush, 2026-12-12; not planned yet), `0243`-`0244` (that flush
-with LEMU's range flush of `0242`), `0262` (the MXCC stream read-back of `0256`), `0263` (a qtest
+with LEMU's range flush of `0242`), `0190`-`0191` (left out of #35, see their rows), `0263` (a qtest
 of `0248`'s `ultra5-irqs` with `0198`), `0264`-`0265` (the SAB 82532 of `0249`: masked interrupts
 held, BREAK; 2026-12-17, not offered to LEMU yet) and `0266`-`0268` (the Ultra 5/10 board of `0254`
 under OpenBoot: the ebus' BAR0 at reset, the board's hme always there, and their qtest; 2026-12-17,
-not offered to LEMU yet). `wsh/0130`-`0132` are for PVE only. OpenBIOS 0012, a draft that did not work, is
+not offered to LEMU yet), and `0273`-`0316` (2026-12-18: idle halts for Solaris 2.2 and Linux
+2.2.5, the sun4u tick compare, a TCG page-lock fix, the sun4m ESCC's paced tx interrupt, one-operand
+FPops, the SS-10's DBRI SpeakerBox codec and recording, the cg3's colour map read-back; not offered
+to LEMU yet). `wsh/0130`-`0132` are for PVE only. OpenBIOS 0012, a draft that did not work, is
 gone; 0030 took its place.
 
 Whether a patch that LEMU doesn't have would apply: on 2026-11-25 the pve-qemu patches were
@@ -184,9 +202,9 @@ This page is about sending our patches *to LEMU*. What may go to QEMU is decided
 | wsh/0060-tests-qtest-test-the-sun4m-NVRAM-kept-in-a-drive | ours | tests/qtest: test the sun4m nvram kept in a drive | [`abf4391dde`](https://github.com/tenox7/lemu/commit/abf4391dde) | master ([#20](https://github.com/tenox7/lemu/pull/20)) | equal; context only: its `meson.build` line sits next to another test than here |
 | wsh/0061-hw-dma-sparc32_dma-reset-the-lance-DMA-s-base-addres | ours | hw/dma/sparc32_dma: reset the lance dma's base address register to 0xff | [`6bd5624ab9`](https://github.com/tenox7/lemu/commit/6bd5624ab9) | master ([#20](https://github.com/tenox7/lemu/pull/20)) | equal |
 | wsh/0062-tests-qtest-test-the-lance-DMA-s-base-address-regist | ours | tests/qtest: test the lance dma's base address register on sun4m | [`7e5c0610c7`](https://github.com/tenox7/lemu/commit/7e5c0610c7) | master ([#20](https://github.com/tenox7/lemu/pull/20)) | equal; context only: its `meson.build` line sits next to another test than here |
-| wsh/0063-hw-sparc-sun4m-map-the-SPARCserver-600MP-s-VMEbus-in | ours | hw/sparc/sun4m: map the sparcserver 600mp's vmebus interface registers | [`71e7916914`](https://github.com/hwinther/lemu/commit/71e7916914) | feat/ss600mp-fixes | equal; planned for LEMU, first |
-| wsh/0064-hw-sparc-sun4m-give-the-SPARCserver-600MP-s-lance-it | ours | hw/sparc/sun4m: give the sparcserver 600mp's lance its own buffer memory | [`7140a2bb9a`](https://github.com/hwinther/lemu/commit/7140a2bb9a) | feat/ss600mp-fixes | equal; planned for LEMU, first |
-| wsh/0065-tests-qtest-test-the-SPARCserver-600MP-s-VMEbus-regi | ours | tests/qtest: test the sparcserver 600mp's vmebus registers and lebuffer | [`d4af25074c`](https://github.com/hwinther/lemu/commit/d4af25074c) | feat/ss600mp-fixes | equal; context only: its `meson.build` line sits next to another test than here; planned for LEMU, first |
+| wsh/0063-hw-sparc-sun4m-map-the-SPARCserver-600MP-s-VMEbus-in | ours | hw/sparc/sun4m: map the sparcserver 600mp's vmebus interface registers | [`ea32b53e83`](https://github.com/tenox7/lemu/commit/ea32b53e83a3661597b5251e19ac85d242aea79e) | master ([#35](https://github.com/tenox7/lemu/pull/35)) | equal |
+| wsh/0064-hw-sparc-sun4m-give-the-SPARCserver-600MP-s-lance-it | ours | hw/sparc/sun4m: give the sparcserver 600mp's lance its own buffer memory | [`91820adac1`](https://github.com/tenox7/lemu/commit/91820adac1b66453a1b8ec2e7a045894245ef521) | master ([#35](https://github.com/tenox7/lemu/pull/35)) | accepted deviation: context only, LEMU's `sparc32_dma.c` keeps each access's result (`res = dma_memory_read(...)`), 11.1.3 has no `res` |
+| wsh/0065-tests-qtest-test-the-SPARCserver-600MP-s-VMEbus-regi | ours | tests/qtest: test the sparcserver 600mp's vmebus registers and lebuffer | [`6bd5879270`](https://github.com/tenox7/lemu/commit/6bd5879270decd0bb42c3ab61e9ec661a80672e6) | master ([#35](https://github.com/tenox7/lemu/pull/35)) | equal; context only: its `meson.build` line sits next to another test than here |
 | wsh/0068-hw-pci-host-sabre-reset-the-PCI-control-status-regis | ours | hw/pci-host/sabre: reset the pci control/status registers | [`1d6672ba43`](https://github.com/tenox7/lemu/commit/1d6672ba43) | master ([#19](https://github.com/tenox7/lemu/pull/19)) | equal |
 | wsh/0069-tests-qtest-test-the-sabre-s-PCI-control-registers-a | ours | tests/qtest: test the sabre's pci control registers after a reset | [`e758af77fd`](https://github.com/tenox7/lemu/commit/e758af77fd) | master ([#19](https://github.com/tenox7/lemu/pull/19)) | equal |
 | wsh/0070-target-sparc-halt-the-CPU-in-Linux-s-idle-loop-on-su | built on LEMU | target/sparc: halt the cpu in linux's idle loop on sun4u | [`3447b2d437`](https://github.com/tenox7/lemu/commit/3447b2d437) | master ([#19](https://github.com/tenox7/lemu/pull/19)) | equal |
@@ -232,37 +250,37 @@ This page is about sending our patches *to LEMU*. What may go to QEMU is decided
 | wsh/0150-tests-qtest-test-the-sun4m-user-timer-s-limit-and-th | ours | tests/qtest: test the sun4m user timer's limit and the timer mode bits | [`3128029f6f`](https://github.com/tenox7/lemu/commit/3128029f6f) | master ([#20](https://github.com/tenox7/lemu/pull/20)) | equal; context only: its `meson.build` line sits next to another test than here |
 | wsh/0151-hw-timer-slavio_timer-don-t-read-a-running-counter-t | ours | hw/timer/slavio_timer: don't read a running counter twice in the same tick | [`e5ddcc7391`](https://github.com/tenox7/lemu/commit/e5ddcc7391) | master ([#20](https://github.com/tenox7/lemu/pull/20)) | equal |
 | wsh/0152-tests-qtest-test-repeated-reads-of-the-sun4m-counter | ours | tests/qtest: test repeated reads of the sun4m counters | [`c845353836`](https://github.com/tenox7/lemu/commit/c845353836) | master ([#20](https://github.com/tenox7/lemu/pull/20)) | equal |
-| wsh/0153-hw-sparc-sun4m-keep-the-SS-600MP-IOMMU-s-base-slot-a | ours | hw/sparc/sun4m: keep the ss-600mp iommu's base, slot and tlb data bits | [`1dc92ad81e`](https://github.com/hwinther/lemu/commit/1dc92ad81e) | feat/ss600mp-fixes | equal; planned for LEMU, first |
-| wsh/0154-tests-qtest-test-the-register-bits-the-sun4m-IOMMU-k | ours | tests/qtest: test the register bits the sun4m iommu keeps | [`1ee65c55e6`](https://github.com/hwinther/lemu/commit/1ee65c55e6) | feat/ss600mp-fixes | equal; context only: its `meson.build` line sits next to another test than here; planned for LEMU, first |
-| wsh/0155-hw-sparc-sun4m-keep-the-SS-600MP-VMEbus-control-regi | ours | hw/sparc/sun4m: keep the ss-600mp vmebus control register's enable bits | [`8cb6237976`](https://github.com/hwinther/lemu/commit/8cb6237976) | feat/ss600mp-fixes | equal; planned for LEMU, first |
-| wsh/0156-tests-qtest-test-the-SS-600MP-VMEbus-control-registe | ours | tests/qtest: test the ss-600mp vmebus control register | [`a8b618d351`](https://github.com/hwinther/lemu/commit/a8b618d351) | feat/ss600mp-fixes | equal; planned for LEMU, first |
-| wsh/0157-hw-net-lance-keep-two-bits-of-the-SS-600MP-lance-s-r | ours | hw/net/lance: keep two bits of the ss-600mp lance's register address port | [`8fbc459107`](https://github.com/hwinther/lemu/commit/8fbc459107) | feat/ss600mp-fixes | equal; planned for LEMU, first |
-| wsh/0158-tests-qtest-test-the-SS-600MP-lance-s-register-addre | ours | tests/qtest: test the ss-600mp lance's register address port | [`c8d48b184a`](https://github.com/hwinther/lemu/commit/c8d48b184a) | feat/ss600mp-fixes | equal; planned for LEMU, first |
-| wsh/0159-target-sparc-let-a-SuperSPARC-load-bus-error-trap-wi | ours | target/sparc: let a supersparc load bus error trap with the mmu off | [`728222cba6`](https://github.com/hwinther/lemu/commit/728222cba6) | feat/ss600mp-fixes | equal; planned for LEMU, first |
-| wsh/0160-hw-sparc-sun4m-report-SS-600MP-SBus-store-errors-as | ours | hw/sparc/sun4m: report ss-600mp sbus store errors as m-to-s write errors | [`8f61f0261a`](https://github.com/hwinther/lemu/commit/8f61f0261a) | feat/ss600mp-fixes | equal; planned for LEMU, first |
-| wsh/0161-tests-qtest-test-SS-600MP-bus-errors-with-the-MMU-of | ours | tests/qtest: test ss-600mp bus errors with the mmu off | [`91f890b737`](https://github.com/hwinther/lemu/commit/91f890b737) | feat/ss600mp-fixes | equal; planned for LEMU, first |
+| wsh/0153-hw-sparc-sun4m-keep-the-SS-600MP-IOMMU-s-base-slot-a | ours | hw/sparc/sun4m: keep the ss-600mp iommu's base, slot and tlb data bits | [`33f4bbc1cb`](https://github.com/tenox7/lemu/commit/33f4bbc1cb720ba0ecfc1bdbdfd58b42f439f6ac) | master ([#35](https://github.com/tenox7/lemu/pull/35)) | equal |
+| wsh/0154-tests-qtest-test-the-register-bits-the-sun4m-IOMMU-k | ours | tests/qtest: test the register bits the sun4m iommu keeps | [`e7d3c5681f`](https://github.com/tenox7/lemu/commit/e7d3c5681fbed78108e0c1308c118c6b02c82402) | master ([#35](https://github.com/tenox7/lemu/pull/35)) | equal; context only: its `meson.build` line sits next to another test than here |
+| wsh/0155-hw-sparc-sun4m-keep-the-SS-600MP-VMEbus-control-regi | ours | hw/sparc/sun4m: keep the ss-600mp vmebus control register's enable bits | [`ef65b4333a`](https://github.com/tenox7/lemu/commit/ef65b4333a3d6d505dd86a45a6e9f530037b3ad8) | master ([#35](https://github.com/tenox7/lemu/pull/35)) | equal |
+| wsh/0156-tests-qtest-test-the-SS-600MP-VMEbus-control-registe | ours | tests/qtest: test the ss-600mp vmebus control register | [`9569fb0bc5`](https://github.com/tenox7/lemu/commit/9569fb0bc50b3738b5ee6038a3ca904a6943a4a1) | master ([#35](https://github.com/tenox7/lemu/pull/35)) | equal |
+| wsh/0157-hw-net-lance-keep-two-bits-of-the-SS-600MP-lance-s-r | ours | hw/net/lance: keep two bits of the ss-600mp lance's register address port | [`7b7b3b9420`](https://github.com/tenox7/lemu/commit/7b7b3b9420b113c09c9c2a367f42890f6d3738fc) | master ([#35](https://github.com/tenox7/lemu/pull/35)) | equal |
+| wsh/0158-tests-qtest-test-the-SS-600MP-lance-s-register-addre | ours | tests/qtest: test the ss-600mp lance's register address port | [`0979764caa`](https://github.com/tenox7/lemu/commit/0979764caa0bf841ff9fcbb2228fa3485182984e) | master ([#35](https://github.com/tenox7/lemu/pull/35)) | equal |
+| wsh/0159-target-sparc-let-a-SuperSPARC-load-bus-error-trap-wi | ours | target/sparc: let a supersparc load bus error trap with the mmu off | [`e347c48d0a`](https://github.com/tenox7/lemu/commit/e347c48d0ac9c8c60d369d6664ecfe5d16fe716f) | master ([#35](https://github.com/tenox7/lemu/pull/35)) | equal |
+| wsh/0160-hw-sparc-sun4m-report-SS-600MP-SBus-store-errors-as | ours | hw/sparc/sun4m: report ss-600mp sbus store errors as m-to-s write errors | [`d0de41b885`](https://github.com/tenox7/lemu/commit/d0de41b885e3a9318e450400066f0e863853fb66) | master ([#35](https://github.com/tenox7/lemu/pull/35)) | equal (LEMU has one more blank line) |
+| wsh/0161-tests-qtest-test-SS-600MP-bus-errors-with-the-MMU-of | ours | tests/qtest: test ss-600mp bus errors with the mmu off | [`255f1122bf`](https://github.com/tenox7/lemu/commit/255f1122bfacdaae2b7fd17865f6b1990659dd7d) | master ([#35](https://github.com/tenox7/lemu/pull/35)) | equal |
 | wsh/0170-hw-audio-ac97-don-t-skip-a-buffer-when-CR-is-rewritt | ours | hw/audio/ac97: don't skip a buffer when cr is rewritten with rpbm set | [`146ac894af`](https://github.com/tenox7/lemu/commit/146ac894af) | master ([#18](https://github.com/tenox7/lemu/pull/18)) | equal |
-| wsh/0171-hw-dma-sparc32_dma-model-the-SS-600MP-s-SCSI-DMA-as- | ours | hw/dma/sparc32_dma: model the ss-600mp's scsi dma as the esc gate array | [`eac0aea19a`](https://github.com/hwinther/lemu/commit/eac0aea19a) | feat/ss600mp-fixes | equal; planned for LEMU, first |
-| wsh/0172-tests-qtest-test-the-SS-600MP-s-ESC-DMA-registers | ours | tests/qtest: test the ss-600mp's esc dma registers | [`dd9ad77c70`](https://github.com/hwinther/lemu/commit/dd9ad77c70) | feat/ss600mp-fixes | equal; planned for LEMU, first |
-| wsh/0173-hw-net-lance-receive-loopback-frames-as-the-Am7990-o | ours | hw/net/lance: receive loopback frames as the am7990 on the ss-600mp | [`83114d9131`](https://github.com/hwinther/lemu/commit/83114d9131) | feat/ss600mp-fixes | equal; planned for LEMU, first |
-| wsh/0174-tests-qtest-test-the-SS-600MP-lance-s-loopback-recei | ours | tests/qtest: test the ss-600mp lance's loopback receive | [`26f174942e`](https://github.com/hwinther/lemu/commit/26f174942e) | feat/ss600mp-fixes | equal; planned for LEMU, first |
-| wsh/0175-hw-sparc-sun4m-keep-the-SS-600MP-s-I-O-cache-tags-an | ours | hw/sparc/sun4m: keep the ss-600mp's i/o cache tags and data | [`a9d4564072`](https://github.com/hwinther/lemu/commit/a9d4564072) | feat/ss600mp-fixes | equal; planned for LEMU, first |
-| wsh/0176-tests-qtest-test-the-SS-600MP-s-I-O-cache-tags-and-d | ours | tests/qtest: test the ss-600mp's i/o cache tags and data | [`2a6cbeb957`](https://github.com/hwinther/lemu/commit/2a6cbeb957) | feat/ss600mp-fixes | equal; planned for LEMU, first |
-| wsh/0177-hw-scsi-esp-don-t-keep-bit-5-of-the-SS-600MP-ESP-s-c | ours | hw/scsi/esp: don't keep bit 5 of the ss-600mp esp's configuration register 2 | [`e77ef8c776`](https://github.com/hwinther/lemu/commit/e77ef8c776) | feat/ss600mp-fixes | equal; planned for LEMU, first |
-| wsh/0178-tests-qtest-test-the-SS-600MP-ESP-s-configuration-re | ours | tests/qtest: test the ss-600mp esp's configuration register 2 | [`cb2943abf7`](https://github.com/hwinther/lemu/commit/cb2943abf7) | feat/ss600mp-fixes | equal; planned for LEMU, first |
-| wsh/0179-hw-dma-sparc32_dma-let-the-SS-600MP-s-ESC-take-only- | ours | hw/dma/sparc32_dma: let the ss-600mp's esc take only byte accesses to the esp | [`abd92ca7ae`](https://github.com/hwinther/lemu/commit/abd92ca7ae) | feat/ss600mp-fixes | equal; planned for LEMU, first |
-| wsh/0180-tests-qtest-test-byte-only-access-to-the-SS-600MP-s- | ours | tests/qtest: test byte-only access to the ss-600mp's esp registers | [`5fabd85622`](https://github.com/hwinther/lemu/commit/5fabd85622) | feat/ss600mp-fixes | equal; planned for LEMU, first |
-| wsh/0181-hw-sparc-sun4m-let-the-SS-600MP-IOMMU-s-enable-bit-t | ours | hw/sparc/sun4m: let the ss-600mp iommu's enable bit turn translation off | [`04848bfe64`](https://github.com/hwinther/lemu/commit/04848bfe64) | feat/ss600mp-fixes | equal; planned for LEMU, first |
-| wsh/0182-hw-scsi-esp-send-data-by-DMA-in-the-SS-600MP-ESP-s-t | ours | hw/scsi/esp: send data by dma in the ss-600mp esp's target test mode | [`5f2f96bc1c`](https://github.com/hwinther/lemu/commit/5f2f96bc1c) | feat/ss600mp-fixes | equal; planned for LEMU, first |
-| wsh/0183-tests-qtest-test-the-SS-600MP-ESP-s-DMA-read-in-targ | ours | tests/qtest: test the ss-600mp esp's dma read in target test mode | [`b55b179ba8`](https://github.com/hwinther/lemu/commit/b55b179ba8) | feat/ss600mp-fixes | equal; planned for LEMU, first |
-| wsh/0184-hw-sparc-sun4m-answer-the-SS-600MP-MXCC-s-registers- | ours | hw/sparc/sun4m: answer the ss-600mp mxcc's registers in its mbus space | [`5a1ea33025`](https://github.com/hwinther/lemu/commit/5a1ea33025) | feat/ss600mp-fixes | equal; planned for LEMU, first |
-| wsh/0185-hw-scsi-esp-take-the-LUN-from-the-CDB-without-IDENTI | ours | hw/scsi/esp: take the lun from the cdb without identify on the ss-600mp | [`b3cd12928d`](https://github.com/hwinther/lemu/commit/b3cd12928d) | feat/ss600mp-fixes | equal; planned for LEMU, first |
-| wsh/0186-hw-sparc-sun4m-give-the-SS-600MP-s-audio-chip-regist | ours | hw/sparc/sun4m: give the ss-600mp's audio chip registers that read 0 | [`83e7382b93`](https://github.com/hwinther/lemu/commit/83e7382b93) | feat/ss600mp-fixes | equal; planned for LEMU, first |
-| wsh/0187-tests-qtest-test-the-SS-600MP-s-MXCC-MBus-registers- | ours | tests/qtest: test the ss-600mp's mxcc mbus registers, cdb lun and audio | [`b69160211a`](https://github.com/hwinther/lemu/commit/b69160211a) | feat/ss600mp-fixes | equal; planned for LEMU, first |
-| wsh/0188-hw-sparc-sun4m-give-the-SS-600MP-boot-PROM-a-configu | built on LEMU | hw/sparc/sun4m: give the ss-600mp boot prom a configuration it accepts | [`75c5cfe07a`](https://github.com/hwinther/lemu/commit/75c5cfe07a) | feat/ss600mp-fixes | accepted deviation: LEMU's `chrp_nvram_create_system_partition()` takes a partition name, so the call passes `"system"`; planned for LEMU, first |
-| wsh/0189-tests-qtest-test-the-SS-600MP-boot-PROM-s-NVRAM-conf | built on LEMU | tests/qtest: test the ss-600mp boot prom's nvram configuration area | [`aaf1a104c1`](https://github.com/hwinther/lemu/commit/aaf1a104c1) | feat/ss600mp-fixes | equal; planned for LEMU, first |
-| wsh/0190-target-sparc-let-the-SS-600MP-s-MXCC-stream-register | ours | target/sparc: let the ss-600mp's mxcc stream registers read back rdy | [`7e2b062900`](https://github.com/hwinther/lemu/commit/7e2b062900) | feat/ss600mp-fixes | equal; planned for LEMU, first |
-| wsh/0191-tests-qtest-test-the-MXCC-stream-registers-RDY-bit | ours | tests/qtest: test the mxcc stream registers' rdy bit | [`3faaa0019e`](https://github.com/hwinther/lemu/commit/3faaa0019e) | feat/ss600mp-fixes | equal; planned for LEMU, first |
+| wsh/0171-hw-dma-sparc32_dma-model-the-SS-600MP-s-SCSI-DMA-as- | ours | hw/dma/sparc32_dma: model the ss-600mp's scsi dma as the esc gate array | [`a5a166df46`](https://github.com/tenox7/lemu/commit/a5a166df46e73a5749037ba8af56213960f6a339) | master ([#35](https://github.com/tenox7/lemu/pull/35)) | equal |
+| wsh/0172-tests-qtest-test-the-SS-600MP-s-ESC-DMA-registers | ours | tests/qtest: test the ss-600mp's esc dma registers | [`f06a3514dc`](https://github.com/tenox7/lemu/commit/f06a3514dc325655f91754e50ee9d5130e32e778) | master ([#35](https://github.com/tenox7/lemu/pull/35)) | equal |
+| wsh/0173-hw-net-lance-receive-loopback-frames-as-the-Am7990-o | ours | hw/net/lance: receive loopback frames as the am7990 on the ss-600mp | [`2222ea0f8a`](https://github.com/tenox7/lemu/commit/2222ea0f8a2427dc7b9e4ce7921406e8dc59ff18) | master ([#35](https://github.com/tenox7/lemu/pull/35)) | equal |
+| wsh/0174-tests-qtest-test-the-SS-600MP-lance-s-loopback-recei | ours | tests/qtest: test the ss-600mp lance's loopback receive | [`a74c78888d`](https://github.com/tenox7/lemu/commit/a74c78888d26e6eaff8df6d5e2b96b36a92c8175) | master ([#35](https://github.com/tenox7/lemu/pull/35)) | equal |
+| wsh/0175-hw-sparc-sun4m-keep-the-SS-600MP-s-I-O-cache-tags-an | ours | hw/sparc/sun4m: keep the ss-600mp's i/o cache tags and data | [`f0f834f398`](https://github.com/tenox7/lemu/commit/f0f834f398ead4e3e88a8bcddca5a78251288a15) | master ([#35](https://github.com/tenox7/lemu/pull/35)) | equal |
+| wsh/0176-tests-qtest-test-the-SS-600MP-s-I-O-cache-tags-and-d | ours | tests/qtest: test the ss-600mp's i/o cache tags and data | [`7cd8e2da0b`](https://github.com/tenox7/lemu/commit/7cd8e2da0b6eca63d998a165be5e400b2f1f6dfd) | master ([#35](https://github.com/tenox7/lemu/pull/35)) | equal |
+| wsh/0177-hw-scsi-esp-don-t-keep-bit-5-of-the-SS-600MP-ESP-s-c | ours | hw/scsi/esp: don't keep bit 5 of the ss-600mp esp's configuration register 2 | [`a2c8619f5d`](https://github.com/tenox7/lemu/commit/a2c8619f5ddba3a264b1e464263fdbd13bd50a8a) | master ([#35](https://github.com/tenox7/lemu/pull/35)) | equal |
+| wsh/0178-tests-qtest-test-the-SS-600MP-ESP-s-configuration-re | ours | tests/qtest: test the ss-600mp esp's configuration register 2 | [`d628498bc8`](https://github.com/tenox7/lemu/commit/d628498bc8ce1af51c4477f7f03a03efbd000187) | master ([#35](https://github.com/tenox7/lemu/pull/35)) | equal |
+| wsh/0179-hw-dma-sparc32_dma-let-the-SS-600MP-s-ESC-take-only- | ours | hw/dma/sparc32_dma: let the ss-600mp's esc take only byte accesses to the esp | [`7706475a8b`](https://github.com/tenox7/lemu/commit/7706475a8b5a94e5e55f49f37909c9422a492446) | master ([#35](https://github.com/tenox7/lemu/pull/35)) | equal |
+| wsh/0180-tests-qtest-test-byte-only-access-to-the-SS-600MP-s- | ours | tests/qtest: test byte-only access to the ss-600mp's esp registers | [`415d3cb328`](https://github.com/tenox7/lemu/commit/415d3cb328b55e479989d919e7c7146c8b47e6a7) | master ([#35](https://github.com/tenox7/lemu/pull/35)) | equal |
+| wsh/0181-hw-sparc-sun4m-let-the-SS-600MP-IOMMU-s-enable-bit-t | ours | hw/sparc/sun4m: let the ss-600mp iommu's enable bit turn translation off | [`8b04487edb`](https://github.com/tenox7/lemu/commit/8b04487edb74f26ab562c4cde4a9fa314d23158c) | master ([#35](https://github.com/tenox7/lemu/pull/35)) | equal |
+| wsh/0182-hw-scsi-esp-send-data-by-DMA-in-the-SS-600MP-ESP-s-t | ours | hw/scsi/esp: send data by dma in the ss-600mp esp's target test mode | [`9e30b2f4c4`](https://github.com/tenox7/lemu/commit/9e30b2f4c410c47a0593e570f119dbeb6a968166) | master ([#35](https://github.com/tenox7/lemu/pull/35)) | equal |
+| wsh/0183-tests-qtest-test-the-SS-600MP-ESP-s-DMA-read-in-targ | ours | tests/qtest: test the ss-600mp esp's dma read in target test mode | [`6efb9d9d78`](https://github.com/tenox7/lemu/commit/6efb9d9d7811552beff4ac01a76b32c8fe67cd5d) | master ([#35](https://github.com/tenox7/lemu/pull/35)) | equal |
+| wsh/0184-hw-sparc-sun4m-answer-the-SS-600MP-MXCC-s-registers- | ours | hw/sparc/sun4m: answer the ss-600mp mxcc's registers in its mbus space | [`1fb21ab66c`](https://github.com/tenox7/lemu/commit/1fb21ab66c1d1fe04c7a2be82b9a36ed62b1b971) | master ([#35](https://github.com/tenox7/lemu/pull/35)) | equal |
+| wsh/0185-hw-scsi-esp-take-the-LUN-from-the-CDB-without-IDENTI | ours | hw/scsi/esp: take the lun from the cdb without identify on the ss-600mp | [`737babc123`](https://github.com/tenox7/lemu/commit/737babc123c063bb5a4f33061e10d2d48b5a1695) | master ([#35](https://github.com/tenox7/lemu/pull/35)) | equal |
+| wsh/0186-hw-sparc-sun4m-give-the-SS-600MP-s-audio-chip-regist | ours | hw/sparc/sun4m: give the ss-600mp's audio chip registers that read 0 | [`5b7b3278ac`](https://github.com/tenox7/lemu/commit/5b7b3278ac5aa127c089f595691078d73756f9e1) | master ([#35](https://github.com/tenox7/lemu/pull/35)) | equal |
+| wsh/0187-tests-qtest-test-the-SS-600MP-s-MXCC-MBus-registers- | ours | tests/qtest: test the ss-600mp's mxcc mbus registers, cdb lun and audio | [`953656f768`](https://github.com/tenox7/lemu/commit/953656f7686d3e99b9ead65e8f0f1d3a796079d8) | master ([#35](https://github.com/tenox7/lemu/pull/35)) | equal |
+| wsh/0188-hw-sparc-sun4m-give-the-SS-600MP-boot-PROM-a-configu | built on LEMU | hw/sparc/sun4m: give the ss-600mp boot prom a configuration it accepts | [`35a07b39d8`](https://github.com/tenox7/lemu/commit/35a07b39d8d7092e8f6fc007f6df54db72bdbc08) | master ([#35](https://github.com/tenox7/lemu/pull/35)) | accepted deviation: LEMU's `chrp_nvram_create_system_partition()` takes a partition name, so the call passes `"system"` |
+| wsh/0189-tests-qtest-test-the-SS-600MP-boot-PROM-s-NVRAM-conf | built on LEMU | tests/qtest: test the ss-600mp boot prom's nvram configuration area | [`3f58fe322b`](https://github.com/tenox7/lemu/commit/3f58fe322b26a0056cf212fcde78d70ba0b17c93) | master ([#35](https://github.com/tenox7/lemu/pull/35)) | equal |
+| wsh/0190-target-sparc-let-the-SS-600MP-s-MXCC-stream-register | ours | target/sparc: let the ss-600mp's mxcc stream registers read back rdy | [`7e2b062900`](https://github.com/hwinther/lemu/commit/7e2b062900) | `feat/ss600mp-fixes` only | not in LEMU: left out of #35, as #30 (`wsh/0256` here, which removes `mxcc-stream-rdy` again) gives every MXCC machine the RDY bit |
+| wsh/0191-tests-qtest-test-the-MXCC-stream-registers-RDY-bit | ours | tests/qtest: test the mxcc stream registers' rdy bit | [`3faaa0019e`](https://github.com/hwinther/lemu/commit/3faaa0019e) | `feat/ss600mp-fixes` only | not in LEMU: left out of #35, as #30 (`wsh/0256` here, which removes `mxcc-stream-rdy` again) gives every MXCC machine the RDY bit; #35 has [`9af50d8b8e`](https://github.com/tenox7/lemu/commit/9af50d8b8e) for the test instead |
 | wsh/0192-hw-audio-gus-put-the-left-channel-first-in-each-mixe | ours | hw/audio/gus: put the left channel first in each mixed frame | [`344d9c83e7`](https://github.com/tenox7/lemu/commit/344d9c83e7) | master ([#18](https://github.com/tenox7/lemu/pull/18)) | equal |
 | wsh/0193-tests-qtest-test-the-stereo-order-of-the-GUS-output | ours | tests/qtest: test the stereo order of the gus output | [`c31fc4cc3d`](https://github.com/tenox7/lemu/commit/c31fc4cc3d) | master ([#18](https://github.com/tenox7/lemu/pull/18)) | equal |
 | wsh/0194-hw-audio-cs4231-read-back-the-index-register-I3 | ours, on LEMU's CS4231 | hw/audio/cs4231: read back the index register i3 | [`6fd0e803c1`](https://github.com/tenox7/lemu/commit/6fd0e803c1) | master ([#33](https://github.com/tenox7/lemu/pull/33)) | equal |
@@ -317,7 +335,7 @@ This page is about sending our patches *to LEMU*. What may go to QEMU is decided
 | wsh/0259-hw-display-cg6-check-the-dac-state-on-load-migrate-t | LEMU origin | hw/display/cg6: check the dac state on load, migrate the draw state | [`0a94b5a3e0`](https://github.com/tenox7/lemu/commit/0a94b5a3e0c425070bb126473e38c3966b12ce95) | master | pair only |
 | wsh/0260-hw-display-sun-sx-a-16-register-rop-after-a-32-regis | LEMU origin | hw/display/sun-sx: a 16 register rop after a 32 register load waits for its second half | [`71fa6dbe5e`](https://github.com/tenox7/lemu/commit/71fa6dbe5e9ca0b61baedde0fd38735601c9e364) | master | pair only |
 | wsh/0261-hw-display-tcx-find-tcx-8-bit-without-memmem | LEMU origin | hw/display/tcx: find tcx-8-bit without memmem | [`8e323824fe`](https://github.com/tenox7/lemu/commit/8e323824fe27a7271a9573da5e176a496782d63a) | master | pair only |
-| wsh/0262-target-sparc-read-the-MXCC-stream-source-and-destina | built on LEMU | - | none | none | not in LEMU; would apply to LEMU's `ldst_helper.c` (the same line): not checked yet |
+| wsh/0262-target-sparc-read-the-MXCC-stream-source-and-destina | built on LEMU | target/sparc: read back the mxcc stream register that was written | [`83fd9cc669`](https://github.com/tenox7/lemu/commit/83fd9cc669fae8ce5c9b9e668452d0957d4706db) | master ([#35](https://github.com/tenox7/lemu/pull/35)) | accepted deviation: the code is the same (comment wording only); the test part goes further than LEMU's [`9af50d8b8e`](https://github.com/tenox7/lemu/commit/9af50d8b8e): it copies the block a second time so the source and destination registers hold different addresses |
 | wsh/0263-tests-qtest-test-the-sunhme-s-interrupt-with-the-Ult | built on LEMU | - | none | none | not in LEMU; needs `wsh/0198` (planned for LEMU, third) |
 | wsh/0264-hw-char-sab82532-hold-masked-interrupts-and-a-BREAK- | built on LEMU | - | none | none | not in LEMU; a fix of LEMU's `hw/char/sab82532.c` (`3c5e7317d1`), would apply to LEMU's `master`: not checked yet |
 | wsh/0265-tests-qtest-test-the-SAB-82532-s-held-interrupts-and | built on LEMU | - | none | none | not in LEMU; with `wsh/0264` |
@@ -328,6 +346,25 @@ This page is about sending our patches *to LEMU*. What may go to QEMU is decided
 | wsh/0270-hw-sparc-sun4m-cd-rom-quirks-for-solaris-2.1-to-2.5 | LEMU origin | hw/sparc/sun4m: cd-rom quirks for solaris 2.1 to 2.5 | [`2c79752096`](https://github.com/tenox7/lemu/commit/2c79752096b9bc835183b4638ae238eb10433f41) | master | pair only; without the `machines/sun4m/README.md` hunk |
 | wsh/0271-target-sparc-halt-the-cpu-when-solaris-2.1-and-2.2-a | LEMU origin | target/sparc: halt the cpu when solaris 2.1 and 2.2 are idle | [`09d9bfd6ea`](https://github.com/tenox7/lemu/commit/09d9bfd6ea09a1bb9e1c7ec6245102f3a92b9dbb) | master | pair only; hand-merged next to the Linux idle of `wsh/0215` (its message says where); its 2.2 pattern doesn't match the lab's 2.2 kernel (ROADMAP.md, "Known and not fixed") |
 | wsh/0272-target-sparc-a-probe-that-misses-the-tlb-no-longer-a | LEMU origin | target/sparc: a probe that misses the tlb no longer aborts | [`f44aa2c940`](https://github.com/tenox7/lemu/commit/f44aa2c940343cc6a29c333a984d0f62d93378c3) | master | pair only |
+| wsh/0273-target-sparc-halt-the-cpu-in-the-idle-loop-of-solaris | built on LEMU | - | none | none | not in LEMU; applies: not checked yet |
+| wsh/0274-tests-qtest-test-the-Solaris-2.1-and-2.2-idle-halts-o | built on LEMU | - | none | none | not in LEMU; applies: not checked yet |
+| wsh/0275-hw-sparc64-turning-a-tick-compare-off-drops-the-inte | ours | - | none | none | not in LEMU; applies: not checked yet |
+| wsh/0276-tests-qtest-test-that-turning-the-tick-compare-off-d | ours | - | none | none | not in LEMU; applies: not checked yet |
+| wsh/0277-accel-tcg-look-for-a-TB-under-the-page-lock-before-l | ours | - | none | none | not in LEMU; applies: not checked yet |
+| wsh/0278-tests-qtest-test-stores-to-a-sun4u-page-that-holds-c | ours | - | none | none | not in LEMU; applies: not checked yet |
+| wsh/0279-hw-char-escc-pace-the-tx-interrupt-on-sun4m | ours | - | none | none | not in LEMU; applies: not checked yet |
+| wsh/0280-tests-qtest-test-the-paced-tx-interrupt-of-the-sun4m- | ours | - | none | none | not in LEMU; applies: not checked yet |
+| wsh/0283-target-sparc-let-one-operand-fpops-ignore-rs1 | ours | - | none | none | not in LEMU; applies: not checked yet |
+| wsh/0284-tests-qtest-test-one-operand-fpops-with-rs1-set-on-sun4m | ours | - | none | none | not in LEMU; applies: not checked yet |
+| wsh/0285-hw-audio-sun-dbri-a-codec-in-the-speakerbox | built on LEMU | - | none | none | not in LEMU; applies: not checked yet |
+| wsh/0286-hw-sparc-sun4m-give-the-ss-10-its-dbri-with-a-speakerbox | built on LEMU | - | none | none | not in LEMU; applies: not checked yet |
+| wsh/0287-tests-qtest-test-the-ss-10-s-dbri-and-the-codec-s-slots | built on LEMU | - | none | none | not in LEMU; applies: not checked yet |
+| wsh/0288-hw-audio-sun-dbri-record-from-the-audiodev-s-input | built on LEMU | - | none | none | not in LEMU; applies: not checked yet |
+| wsh/0289-tests-qtest-test-the-dbri-s-recording | built on LEMU | - | none | none | not in LEMU; applies: not checked yet |
+| wsh/0300-hw-display-cg3-read-the-colour-map-back | ours | - | none | none | not in LEMU; applies: not checked yet |
+| wsh/0301-tests-qtest-test-the-cg3-s-colour-map-read-back-on-s | ours | - | none | none | not in LEMU; applies: not checked yet |
+| wsh/0315-target-sparc-recognise-Linux-2.2.5-s-schedule-for-li | ours | - | none | none | not in LEMU; applies: not checked yet |
+| wsh/0316-tests-qtest-test-the-Linux-2.2.5-idle-loop-halt-on-s | ours | - | none | none | not in LEMU; applies: not checked yet |
 
 | OpenBIOS patch | class | LEMU side (file, commit subject) | hash | branch | status |
 |---|---|---|---|---|---|
@@ -357,7 +394,7 @@ This page is about sending our patches *to LEMU*. What may go to QEMU is decided
 | openbios/0025-sparc64-leave-out-the-ebus-floppy-node.patch | ours | machines/openbios/patches/0025-sparc64-leave-out-the-ebus-floppy-node.patch, "machines/openbios: patches for sparc64" | [`68230f0261`](https://github.com/tenox7/lemu/commit/68230f0261) | master | equal (byte-identical) |
 | openbios/0026-fb8-blink-screen-dont-wait-on-a-counter-that-may-be-stopped.patch | ours | machines/openbios/patches/0026-fb8-blink-screen-dont-wait-on-a-counter-that-may-be-stopped.patch, "machines/openbios: patches for sparc32 and a build script" | [`3bc9324a1a`](https://github.com/tenox7/lemu/commit/3bc9324a1a) | master | equal (byte-identical) |
 | openbios/0027-sparc32-leave-out-the-apc-node-on-the-lx-and-the-voyager.patch | ours | machines/openbios/patches/0027-sparc32-leave-out-the-apc-node-on-the-lx-and-the-voyager.patch, "machines/openbios: patches for sparc32 and a build script" | [`3bc9324a1a`](https://github.com/tenox7/lemu/commit/3bc9324a1a) | master | equal (byte-identical) |
-| openbios/0028-sparc32-name-the-ss600mp-dma-and-lebuffer-nodes-as-sunos-4.1.2-knows-them.patch | ours | machines/openbios/patches/0028-sparc32-name-the-ss600mp-dma-and-lebuffer-nodes-as-sunos-4.1.2-knows-them.patch, "machines/openbios: add the sparc32 patch for the ss-600mp's dma and lebuffer nodes" | [`2e62deada6`](https://github.com/hwinther/lemu/commit/2e62deada6) | feat/ss600mp-fixes | equal (code byte-identical; the message names the QEMU side by file, not by `wsh/0063`-`0065`); planned for LEMU, first |
+| openbios/0028-sparc32-name-the-ss600mp-dma-and-lebuffer-nodes-as-sunos-4.1.2-knows-them.patch | ours | machines/openbios/patches/0028-sparc32-name-the-ss600mp-dma-and-lebuffer-nodes-as-sunos-4.1.2-knows-them.patch, "machines/openbios: add the sparc32 patch for the ss-600mp's dma and lebuffer nodes" | [`7e8ee7b377`](https://github.com/tenox7/lemu/commit/7e8ee7b377) | master ([#35](https://github.com/tenox7/lemu/pull/35)) | equal (code byte-identical; LEMU's message leaves out "with pve-qemu wsh/0064") |
 | openbios/0029-sparc32-leave-out-the-cs4231-node-where-qemu-has-no-codec.patch | ours | machines/openbios/patches/0029-sparc32-leave-out-the-cs4231-node-where-qemu-has-no-codec.patch, "machines/openbios: patches for sparc32 and a build script" | [`3bc9324a1a`](https://github.com/tenox7/lemu/commit/3bc9324a1a) | master | equal (byte-identical) |
 | openbios/0030-sparc64-reset-the-machine-on-the-client-interface-boot-service.patch | ours | machines/openbios/patches/0030-sparc64-reset-the-machine-on-the-client-interface-boot-service.patch, "machines/openbios: patches for sparc64" | [`68230f0261`](https://github.com/tenox7/lemu/commit/68230f0261) | master | equal (byte-identical) |
 | openbios/0031-sparc64-give-the-solaris-2.5.1-2.6-boot-block-init-program-and-go.patch | ours | machines/openbios/patches/0031-sparc64-give-the-solaris-2.5.1-2.6-boot-block-init-program-and-go.patch, "machines/openbios: patches for sparc64" | [`68230f0261`](https://github.com/tenox7/lemu/commit/68230f0261) | master | equal (byte-identical) |
@@ -425,7 +462,7 @@ Looked at and not taken:
 ## In LEMU, not in wsh-pve
 
 LEMU work near our patches that this repository does not carry (on `master` at `8734e84680`; the
-items of 2026-12-12 to 12-16 checked at `4ce7fc6900`):
+items of 2026-12-12 to 12-16 checked at `4ce7fc6900`, the last four at `ca1051ba43` in LEMU intake r4):
 
 - Sun's firmware images: `pc-bios/ultra5-obp-3.31.bin` (OpenBoot 3.31 for the Ultra 5/10, from
   [`e4822c91a6`](https://github.com/tenox7/lemu/commit/e4822c91a68678448b950996118e3fe88543ed07)) and `pc-bios/ss20-obp-2.25.bin`
@@ -459,3 +496,18 @@ items of 2026-12-12 to 12-16 checked at `4ce7fc6900`):
   [`5bc5eadd49`](https://github.com/tenox7/lemu/commit/5bc5eadd49), [`8250d24d12`](https://github.com/tenox7/lemu/commit/8250d24d12), [`58aeb18818`](https://github.com/tenox7/lemu/commit/58aeb18818), [`f668a8a3f1`](https://github.com/tenox7/lemu/commit/f668a8a3f1)) and the
   rebuilt `pc-bios` images of the OpenBIOS commits: this repository builds its images from
   `openbios/` and keeps its notes in `submodules/SPARC.md`.
+
+- From #35 (our SS-600MP series): the rebuilt `pc-bios/openbios-sparc32` ([`f802cacb51`](https://github.com/tenox7/lemu/commit/f802cacb51); built here
+  by `openbios/Dockerfile` with OpenBIOS 0028), the functional test at the sun4m prompt
+  ([`b2d17fe81f`](https://github.com/tenox7/lemu/commit/b2d17fe81f); LEMU's functional tests are not carried) and the notes in `machines/sun4m`
+  ([`0bf46cc263`](https://github.com/tenox7/lemu/commit/0bf46cc263); ours are in `submodules/SPARC.md`).
+- QEMU work after 11.1 that LEMU carries, in files we patch: the sparc64 `hwcap-list` for OpenBIOS
+  ([`a1eb9a1720`](https://github.com/tenox7/lemu/commit/a1eb9a1720)), the crypto feature and instructions ([`93409277e1`](https://github.com/tenox7/lemu/commit/93409277e1) and the commits after it),
+  `CPUClass::exception_name()` ([`1647c22d64`](https://github.com/tenox7/lemu/commit/1647c22d64)), all committed by QEMU's maintainers, and
+  `ide_bus_reset()` with a reset kind ([`cafb3d9625`](https://github.com/tenox7/lemu/commit/cafb3d9625), posted to QEMU; `cmd646.c`). They come
+  with a later QEMU, not by intake.
+- Natalia Portillo's `esp.c` changes for the NeXT: vendor-group CDBs taken as 10 bytes when sent by
+  PIO ([`f6b805dd07`](https://github.com/tenox7/lemu/commit/f6b805dd07)) and a DMA callback for data the DMA has only in part ([`d00bd0c573`](https://github.com/tenox7/lemu/commit/d00bd0c573)). No
+  sparc guest here is known to need them; the first would change what the ESP does for any guest
+  that sends a group 3, 6 or 7 command, so it is left for when one does.
+- The `cursor_state` hook in `tcx.c` (as for the Rage Pro above): LEMU's MCP pointer tools.
