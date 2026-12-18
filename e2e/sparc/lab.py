@@ -141,6 +141,29 @@ def ocr(png):
     return r.stdout
 
 
+# The Sun mice (QMP query-mice names): sparc32's on the ESCC, sun4u's on the SU UART (pve-qemu wsh/0222)
+SUN_MICE = ("QEMU Sun Mouse", "Sun mouse")
+# Solaris's ms module (the Sun mouse under X, ms.c MS_HOLD_BAUD_STUP) opens the mouse as if its baud rate
+# had just changed: it holds the first 48 motion or button packets, then throws them away as garbage, so
+# the first moves after X (re)opens /dev/mouse go nowhere. A real mouse sends that many within its first
+# swipe; scripted moves of a few packets don't. Packets that change nothing don't count.
+SUN_MOUSE_WAKE = 56  # even: the wiggle ends where it started
+
+
+def sun_mouse_wake(pointer, count=None, pause=0.008):
+    """Send `count` (SUN_MOUSE_WAKE) Sun mouse packets through `pointer` (a Machine.pointer): one pixel
+    right, one left, and so on, back where the pointer was. Solaris's ms counts them off the 48 it throws
+    away; any other guest, or Solaris once it is past them, sees the pointer wiggle a pixel. Paced, so the
+    guest reads each packet before the next (QEMU adds up motion while two packets wait, and +1 -1 would
+    add up to nothing). Returns how many were sent."""
+    count = SUN_MOUSE_WAKE if count is None else count
+    for i in range(count):
+        if i and pause:
+            time.sleep(pause)
+        pointer([["rel", "x", 1 if i % 2 == 0 else -1]])
+    return count
+
+
 class Machine:
     """One QEMU process plus its serial console, QMP monitor and a step log with screenshots."""
 
