@@ -2646,6 +2646,12 @@ trees in `other-os` (`redhat-5.1-sparc-tree.iso` ... `redhat-6.1-sparc-tree.iso`
   tree doesn't have (no `instimage/usr/bin`); the HTTP method loads `RedHat/base/stage2.img` instead.
   A media issue, not QEMU's.
 
+The lab's `redhat` matrix (`e2e/sparc/scenarios/redhat-old-installer.py`; `e2e/sparc/README.md`,
+"Red Hat Linux 5.1-6.1 installers") runs all four with pve-qemu-kvm 11.1.3-4+wsh63: 5.1 to "Partition
+Disks" and 5.2 to "Disk Setup" (the first screens of "Setup filesystems", with a blank disk on target
+3), 6.0 to "Installation Class" and 6.1 by HTTP to "Installation Type", each in 20-25 s; the docs'
+recordings come from it.
+
 ### Debian GNU/Linux 4.0 on sun4m
 
 Debian 4.0r9 "etch" for sparc (the netinst CD of May 2010; kernel 2.6.18-6-sparc32,

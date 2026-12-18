@@ -1087,6 +1087,10 @@ def run_scenario(scenario, out, variables=None, pve=None, no_ocr=False, keep_run
     m = attach(a, v) if pve else Machine(out, sc.qemu_args(v, out), ocr=not no_ocr)
     # SERIAL_7BIT=1: 7-bit console (SunOS 4.1.2's getty sends even parity in bit 7); serial.raw keeps it
     m.seven_bit = v.get("SERIAL_7BIT") == "1"
+    # CAST_ENCODING: how serial.cast decodes the console (recording.CastWriter.set_encoding); the lab's
+    # terminal and the step screens stay 8-bit Latin-1
+    if v.get("CAST_ENCODING"):
+        m.cast.set_encoding(v["CAST_ENCODING"])
     if on_machine:
         on_machine(m)
     m.refresh(float(v.get("REFRESH") or 0))

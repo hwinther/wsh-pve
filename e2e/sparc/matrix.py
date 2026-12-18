@@ -30,6 +30,8 @@ SUNOS = {"PROMPT": "login:", "BUSY": "dd if=/dev/zero of=/dev/null count=20000"}
 NETBSD111 = "netbsd111-installed.raw"  # sysinst Minimal installation (README: "Idle")
 PLAN9CD = "other-os/plan9-2e.iso"  # Plan 9 2nd Edition CD, from the Plan 9 Foundation's history archive
 PLAN9DISK = "plan9-2e-ss10.raw"  # 1 GB, prep -a + kfs, the CD's tree and a kfs kernel (README: "Plan 9")
+# Red Hat Linux 5.1-6.1 for SPARC: plain data CDs of the FTP install trees (each with its .iso.json)
+RHTREE = "other-os/redhat-{}-sparc-tree.iso"
 # The same End User install on SS-10 and SS-20 (each machine needs its own install), the last one with
 # the Sun SS-20 PROM. That PROM only runs with -cpu TI-SuperSparc-40/50/60 (submodules/SPARC.md).
 SOL26SS10, SOL26SS20 = "sol26-enduser-ss10-installed.raw", "sol26-enduser-ss20-installed.raw"
@@ -246,6 +248,19 @@ MATRICES = {
         # awk with floating point: one-operand FPops with rs1 set (pve-qemu wsh/0283)
         ("plan9-2e-cd-awk-ss10prom-ss10", "plan9-boot.py", None, PLAN9CD,
          {"COMMANDS": "awk 'BEGIN { print 1+1.5 }'; echo PLAN9-''OK", "EXPECT": r"\n2\.5\s+PLAN9-OK"}),
+    ],
+    # The Red Hat Linux 5.1, 5.2, 6.0 and 6.1 installers on the SS-5 (scenarios/redhat-old-installer.py,
+    # README "Red Hat Linux 5.1-6.1 installers"): kernel and ramdisk from the tree ISOs with
+    # -kernel/-initrd, walked to a screen well into the install without installing. 5.1 and 5.2 on ttya
+    # need pve-qemu wsh/0279 (-global escc.tx-pace-ns=100000, which an older QEMU refuses); 6.0 on the
+    # cg3 (a video); 6.1 by HTTP from the lab process (QEMU user networking, no tap).
+    "redhat": [
+        ("redhat51-installer-openbios-ss5", "redhat-old-installer.py", None, RHTREE.format("5.1"), {"RELEASE": "5.1"}),
+        ("redhat52-installer-openbios-ss5", "redhat-old-installer.py", None, RHTREE.format("5.2"), {"RELEASE": "5.2"}),
+        ("redhat60-installer-cg3-openbios-ss5", "redhat-old-installer.py", None, RHTREE.format("6.0"),
+         {"RELEASE": "6.0"}),
+        ("redhat61-installer-http-openbios-ss5", "redhat-old-installer.py", None, RHTREE.format("6.1"),
+         {"RELEASE": "6.1"}),
     ],
 }
 
@@ -652,9 +667,11 @@ LEMU_PER_CASE = {
 SKIP = {f"{g}-{kind}": reason for g, reason in LEMU_NEEDS.items() for kind in ("idle", "noidle")}
 
 # Left behind by a run but not evidence: the guest disk, QEMU's sockets, the display refresh buffer,
-# the frames of the framebuffer video (lab.py removes them once fb.webm is encoded). The recordings
-# (serial.cast, serial.fast.cast, fb.webm, fb.vtt) are evidence and stay.
-LEFTOVERS = ("disk.raw", "*.sock", "_refresh.ppm", "_fb_poll.png", "_frames")
+# the frames of the framebuffer video (lab.py removes them once fb.webm is encoded), and the Red Hat
+# kernel and ramdisk redhat-old-installer.py takes out of the tree ISO (media, not evidence). The
+# recordings (serial.cast, serial.fast.cast, fb.webm, fb.vtt) are evidence and stay.
+LEFTOVERS = ("disk.raw", "*.sock", "_refresh.ppm", "_fb_poll.png", "_fb_ocr.png", "_frames", "redhat-kernel",
+             "redhat-initrd")
 
 # A failure of these scenarios that matches gets one more run, its evidence in <case>-retry1/.
 # solaris-boot-cd.py: the boot that never reaches the installer's first question. In Solaris 2.6
