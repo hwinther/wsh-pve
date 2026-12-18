@@ -239,7 +239,7 @@ class Pointer(unittest.TestCase):
 
     def test_sun_mouse_moves_in_small_relative_steps(self):
         t = self.vm(SUN_MOUSE)
-        r = call_tool(t, "mouse", vm="9001", dx=10, dy=-6, step_ms=0)
+        r = call_tool(t, "mouse", vm="9001", dx=10, dy=-6, step_ms=0, wake=False)
         self.assertEqual((r["mode"], r["pointer"], r["moved"], r["events"]), ("rel", "QEMU Sun Mouse", [10, -6], 3))
         evs = t.m.qmp.pointer_events()
         self.assertEqual(len(evs), 3)  # one input-send-event per step: the Sun mouse clips a packet to +-127
@@ -249,7 +249,7 @@ class Pointer(unittest.TestCase):
 
     def test_sun_mouse_click_and_refusals(self):
         t = self.vm(SUN_MOUSE)
-        r = call_tool(t, "mouse", vm="9001", action="click", button="middle", hold_ms=20)
+        r = call_tool(t, "mouse", vm="9001", action="click", button="middle", hold_ms=20, wake=False)
         self.assertEqual((r["clicks"], r["button"], r["events"]), (1, "middle", 2))
         self.assertEqual(t.m.qmp.pointer_events(),
                          [[{"type": "btn", "data": {"down": True, "button": "middle"}}],
@@ -268,12 +268,32 @@ class Pointer(unittest.TestCase):
 
     def test_drag_presses_moves_releases(self):
         t = self.vm(SUN_MOUSE)
-        r = call_tool(t, "mouse", vm="9001", action="drag", dx=-8, step=4, step_ms=0, hold_ms=10)
+        r = call_tool(t, "mouse", vm="9001", action="drag", dx=-8, step=4, step_ms=0, hold_ms=10,
+                      wake=False)
         evs = t.m.qmp.pointer_events()
         self.assertEqual(r["events"], 4)
         self.assertEqual(evs[0], [{"type": "btn", "data": {"down": True, "button": "left"}}])
         self.assertEqual(evs[1:3], [[{"type": "rel", "data": {"axis": "x", "value": -4}}]] * 2)
         self.assertEqual(evs[3], [{"type": "btn", "data": {"down": False, "button": "left"}}])
+
+    def test_sun_mouse_wakes_solaris_first(self):
+        """By default a Sun mouse gets the wake burst before the motion: a one-pixel wiggle that ends where
+        it started, which Solaris's ms module counts off the 48 packets it throws away."""
+        import lab
+
+        t = self.vm(SUN_MOUSE)
+        r = call_tool(t, "mouse", vm="9001", dx=8, step_ms=0)
+        evs = t.m.qmp.pointer_events()
+        self.assertEqual((r["wake_packets"], r["events"]), (lab.SUN_MOUSE_WAKE, 2))
+        self.assertEqual(len(evs), lab.SUN_MOUSE_WAKE + 2)
+        wiggle = [[{"type": "rel", "data": {"axis": "x", "value": v}}] for v in (1, -1)] * (lab.SUN_MOUSE_WAKE // 2)
+        self.assertEqual(evs[:lab.SUN_MOUSE_WAKE], wiggle)
+        self.assertEqual(evs[lab.SUN_MOUSE_WAKE:], [[{"type": "rel", "data": {"axis": "x", "value": 4}}]] * 2)
+        # a tablet (or the PS/2 mouse of a PC) gets none
+        t = self.vm(PC_TABLET)
+        r = call_tool(t, "mouse", vm="9001", dx=3, mode="rel")
+        self.assertNotIn("wake_packets", r)
+        self.assertEqual(len(t.m.qmp.pointer_events()), 1)
 
     def test_tablet_absolute_double_click(self):
         t = self.vm(PC_TABLET)

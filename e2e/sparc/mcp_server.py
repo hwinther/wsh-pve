@@ -1005,6 +1005,10 @@ def build(srv):
                   "rel: the largest motion per event, pixels. Guests accelerate fast motion (X: by 2 above "
                   "4 pixels per event, by default), so small steps keep dx/dy close to what moves on screen"))] = 4,
               step_ms: Annotated[int, Field(ge=0, le=1000, description="pause between motion events, ms")] = 10,
+              wake: Annotated[bool, Field(description=(
+                  "a Sun mouse: first wiggle it a pixel right and left 56 times (~0.6 s, it ends where it "
+                  "started). Solaris's mouse module throws away the first 48 packets after X (re)opens the "
+                  "mouse, so without this the first moves after dtlogin or a login go nowhere"))] = True,
               ) -> dict[str, Any]:
         """Move the guest's pointer and press its buttons (QMP input-send-event), on PVE and lab VMs. A
         relative mouse (sparc32's Sun mouse, a PS/2 mouse) takes dx/dy: the guest decides where the
@@ -1014,7 +1018,8 @@ def build(srv):
         t = srv.target(vm)
         if not t.has_display():
             raise ToolError(f"VM {t.id} has no display (serial console only): no pointer to move")
-        return {"vm": t.id, **run_mouse(t, action, dx, dy, x, y, button, hold_ms, count, mode, step, step_ms)}
+        return {"vm": t.id, **run_mouse(t, action, dx, dy, x, y, button, hold_ms, count, mode, step, step_ms,
+                                        wake)}
 
     add(send_keys, inp, "Send keys")
     add(type_text, inp, "Type text")
@@ -1124,9 +1129,10 @@ def screen_size(t):
         return img.size
 
 
-def run_mouse(t, action, dx, dy, x, y, button, hold_ms, count, mode, step, step_ms):
+def run_mouse(t, action, dx, dy, x, y, button, hold_ms, count, mode, step, step_ms, wake=True):
     """The mouse tool: check the arguments against the pointer mode, then send the events, one
-    input-send-event per motion step or button change."""
+    input-send-event per motion step or button change. A Sun mouse gets lab.sun_mouse_wake's burst first
+    (wake): Solaris throws away the first 48 packets after X opens the mouse."""
     mode, name = pointer_mode(t, mode)
     rel = dx is not None or dy is not None
     absolute = x is not None or y is not None
@@ -1165,6 +1171,9 @@ def run_mouse(t, action, dx, dy, x, y, button, hold_ms, count, mode, step, step_
     def press(down):
         events([["btn", button, down]])
 
+    woke = 0
+    if wake and name in lab.SUN_MICE:
+        woke = lab.sun_mouse_wake(lambda evs: t.call("pointer", evs))
     if action == "move":
         motion()
     elif action == "click":
@@ -1186,6 +1195,8 @@ def run_mouse(t, action, dx, dy, x, y, button, hold_ms, count, mode, step, step_
         finally:
             press(False)  # never leave the button down
     out = {"mode": mode, "pointer": name, "action": action, "events": sent}
+    if woke:
+        out["wake_packets"] = woke
     if rel:
         out["moved"] = [dx or 0, dy or 0]
     if absolute:
