@@ -2860,8 +2860,9 @@ const scenarios: LivingMuseumScenario[] = [
     blurb:
       "Plan 9 from Bell Labs, 2nd Edition (1995) under Sun's SS-10 PROM: the kernel by the PROM's boot net " +
       "from the lab's RARP and TFTP server, root from the CD, then from the kfs disk installed by hand from " +
-      "it, to term% on ttya (the kernel finds no framebuffer in QEMU's cg3, so no 8 1/2), and awk with " +
-      "floating point (pve-qemu wsh/0283). 448 MB, the IOMMU bypassed (wsh/0181).",
+      "it, to term% on ttya, awk with floating point (pve-qemu wsh/0283), and 8 1/2 on the cg6 at 1152x900 " +
+      "(the card named at the start of its FCode ROM, where the kernel looks). 448 MB, the IOMMU bypassed " +
+      "(wsh/0181).",
     stages: [
       {
         label: "Boot from the CD",
@@ -2890,13 +2891,25 @@ const scenarios: LivingMuseumScenario[] = [
           poster: "npt:0:16",
         },
       },
+      {
+        label: "8 1/2 on the cg6",
+        media: {
+          kind: "video",
+          src: "/recordings/plan9-2e-8half-cg6-ss10-prom.webm",
+          captions: "/recordings/plan9-2e-8half-cg6-ss10-prom.vtt",
+          poster: "/recordings/plan9-2e-8half-cg6-ss10-prom-poster.png",
+          width: 1024,
+          height: 800,
+          caption: "Plan 9 2nd Edition: login on the cg6, 8½ and a window swept with the mouse, SS-10 with the Sun PROM (real time)",
+        },
+      },
     ],
     tryIt: {
       command: "python3 matrix.py plan9 --runs <runs> --iso <iso dir> --disks <disks dir>",
       note:
         "in the lab container (e2e/sparc/Dockerfile) started with --cap-add NET_ADMIN --device /dev/net/tun, " +
-        "the CD at <iso dir>/other-os/plan9-2e.iso and the kfs disk plan9-2e-ss10.raw in <disks dir>; four " +
-        "cases of under a minute each (e2e/sparc/README.md, \"Plan 9\")",
+        "the CD at <iso dir>/other-os/plan9-2e.iso and the kfs disk plan9-2e-ss10.raw in <disks dir>; six " +
+        "cases of about a minute each, two of them 8 1/2 on the cg6 and cg3 (e2e/sparc/README.md, \"Plan 9\")",
     },
   },
 ];

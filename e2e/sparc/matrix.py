@@ -248,6 +248,14 @@ MATRICES = {
         # awk with floating point: one-operand FPops with rs1 set (pve-qemu wsh/0283)
         ("plan9-2e-cd-awk-ss10prom-ss10", "plan9-boot.py", None, PLAN9CD,
          {"COMMANDS": "awk 'BEGIN { print 1+1.5 }'; echo PLAN9-''OK", "EXPECT": r"\n2\.5\s+PLAN9-OK"}),
+        # 8 1/2 on the framebuffer at 1152x900: the console and login on the screen, a window swept with
+        # the mouse, COMMANDS typed into it and read back by OCR. The kernel finds the card by its name at
+        # the start of the FCode ROM (openbios patch 0050 for the cg3, openbios/cgsix); the cg3 needs its
+        # colour map to read back (pve-qemu wsh/0300) or 8 1/2 is inverted. Videos in real time.
+        ("plan9-2e-cd-8half-cg6-ss10prom-ss10", "plan9-boot.py", None, PLAN9CD,
+         {"VGA": "cg6", "FB_VIDEO": "0.5", "FB_VIDEO_SPEED": "1"}),
+        ("plan9-2e-cd-8half-cg3-ss10prom-ss10", "plan9-boot.py", None, PLAN9CD,
+         {"VGA": "cg3", "FB_VIDEO": "0.5", "FB_VIDEO_SPEED": "1"}),
     ],
     # The Red Hat Linux 5.1, 5.2, 6.0 and 6.1 installers on the SS-5 (scenarios/redhat-old-installer.py,
     # README "Red Hat Linux 5.1-6.1 installers"): kernel and ramdisk from the tree ISOs with

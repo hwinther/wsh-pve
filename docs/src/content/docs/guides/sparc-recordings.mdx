@@ -1281,8 +1281,8 @@ not OpenBIOS, because the kernel reads the ID PROM through the PROM's own mappin
 kernel comes the way the 2nd Edition's terminals got it, by the PROM's `boot net`: the lab answers
 the RARP and the TFTP read on its tap. 448 MB (the kernel sizes memory by writing to all eight SIMM
 slots, so the CD's kernel is patched to seven banks), and the IOMMU bypassed (pve-qemu `wsh/0181`).
-Everything is on ttya: the kernel finds no framebuffer in QEMU's cg3 (it looks for `cgthree` in the
-card's first bytes), so 8½ doesn't start and rc runs on the serial console. The lab's
+Without a framebuffer everything is on ttya; with the cg6 or the cg3 the console is on the screen and
+8½ starts (below). The lab's
 [README](https://github.com/hwinther/wsh-pve/tree/main/e2e/sparc#plan-9-lab-only) has the details. It
 isn't an install target: Proxmox VE has no RARP and TFTP server for a VM, and qemu-server no option
 for the IOMMU bypass.
@@ -1324,6 +1324,27 @@ as the SS-10 does: `awk 'BEGIN { print 1+1.5 }'` prints `2.5`.
   src="/recordings/plan9-2e-awk-ss10-prom.cast"
   caption="Plan 9 2nd Edition: awk with floating point (pve-qemu wsh/0283), SS-10 with the Sun PROM, serial console"
   poster="npt:0:16"
+/>
+
+### 8½ on the cg6
+
+The kernel doesn't read the PROM's device tree for its framebuffer: it looks for `cgsix`, `cgthree`
+or `bwtwo` in the first 32 bytes of each SBus slot, the card's FCode ROM, and draws at a fixed
+1152x900 in 8 bits. The FCode ROMs of QEMU's cg6 and cg3 now name the card first (openbios patch
+0050 and `openbios/cgsix`), so with `-vga cg6 -g 1152x900` the kernel prints `frame buffer id 1 slot
+2 cgsix`, asks for its root on the screen, reads the Sun keyboard, and the user's profile starts 8½:
+the grey screen and the clock. A window swept with the mouse's right button (New), then
+`cat /dev/user` and `ls` typed into it. On the cg3, 8½ came up inverted until the cg3's colour map
+read back (pve-qemu `wsh/0300`): the kernel reads entry 0 to learn whether 0 is white. Real time, a
+frame every half second.
+
+<LabVideo
+  src="/recordings/plan9-2e-8half-cg6-ss10-prom.webm"
+  captions="/recordings/plan9-2e-8half-cg6-ss10-prom.vtt"
+  poster="/recordings/plan9-2e-8half-cg6-ss10-prom-poster.png"
+  width={1024}
+  height={800}
+  caption="Plan 9 2nd Edition: login on the cg6, 8½ and a window swept with the mouse, SS-10 with the Sun PROM (real time)"
 />
 
 ## Red Hat Linux 5.1, 5.2, 6.0 and 6.1 installers on SS-5
