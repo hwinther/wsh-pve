@@ -74,9 +74,10 @@ qm set 120 --vga std,mesa=1,mesa-display=dbus   # 3DFX/Mesa: the D-Bus display w
   can't look up, whatever the policy says) and an ACL entry `--x` on `/run/wsh-dbus-display`, which
   goes when no running VM names the uid any more. Other VMs' buses still refuse the uid.
 - **Without GL** (`display=dbus`) it works with every graphic card that has a picture: `std`,
-  `cirrus`, `vmware`, `virtio`, and on sparc `tcx` and `cg3` (SS-5 and the other sparc32 machines)
-  and sun4u's `std`. The client gets the console's pixels (`Scanout`/`Update`, or a shared memory
-  map).
+  `cirrus`, `vmware`, `virtio`, and on sparc `tcx`, `cg3`, `cg6` and `cg14` (SS-5 and the other
+  sparc32 machines) and sun4u's `std` and `ati` (the Rage Pro, its keys and pointer going to the Sun
+  keyboard and mouse of `sun-keyboard=on`). The client gets the console's pixels
+  (`Scanout`/`Update`, or a shared memory map).
 - **With GL** (`mesa-display=dbus`, the 3dfx binary): `-display dbus,gl=on`; the Glide and OpenGL
   frames reach the client as dmabufs, and the VNC console gets them read back (once per display
   refresh, by QEMU's own patch, as egl-headless does). It needs what egl-headless needs: a GPU's

@@ -2031,7 +2031,7 @@ index 5eb784c4..43bb720b 100644
          },
          formulas: {
 diff --git a/www/manager6/qemu/DisplayEdit.js b/www/manager6/qemu/DisplayEdit.js
-index 3f583adb..56071127 100644
+index 3f583adb..944576a8 100644
 --- a/www/manager6/qemu/DisplayEdit.js
 +++ b/www/manager6/qemu/DisplayEdit.js
 @@ -4,6 +4,12 @@ Ext.define('PVE.qemu.DisplayInputPanel', {
@@ -2076,7 +2076,7 @@ index 3f583adb..56071127 100644
 +            // QEMU's D-Bus display next to VNC (vga: display=dbus): the types qemu-server offers it
 +            // on, without an SDL display; mesa-display=dbus is the same with GL
 +            dbusDisplaySupported: (get) =>
-+                !!get('type').match(/^(__default__|std|cirrus|vmware|virtio|tcx|cg3|cg6|cg14)$/) &&
++                !!get('type').match(/^(__default__|std|cirrus|vmware|virtio|tcx|cg3|cg6|cg14|ati)$/) &&
 +                !get('server'),
 +            dbusDisplayChoice: (get) =>
 +                get('dbusDisplaySupported') &&

@@ -223,7 +223,7 @@ index 29a4b8b3..4a63a963 100644
  
      return $statefile;
 diff --git a/src/PVE/QemuServer.pm b/src/PVE/QemuServer.pm
-index 1d665877..7b456ee7 100644
+index 1d665877..2ec095ba 100644
 --- a/src/PVE/QemuServer.pm
 +++ b/src/PVE/QemuServer.pm
 @@ -104,6 +104,7 @@ use PVE::QemuServer::USB;
@@ -301,7 +301,7 @@ index 1d665877..7b456ee7 100644
 +            . " own (/run/wsh-dbus-display/<vmid>.sock, for root, the group 'wsh-display' and the"
 +            . " uids in 'dbus-display-uids'), for"
 +            . " a client on the same node such as a streaming server. Types std, cirrus, vmware,"
-+            . " virtio, tcx, cg3, cg6 and cg14.",
++            . " virtio, tcx, cg3, cg6, cg14 and ati.",
 +        type => 'string',
 +        enum => ['vnc', 'dbus'],
 +        default => 'vnc',
@@ -1396,10 +1396,10 @@ index 0d3206b2..ea6b4c44 100644
      my $base =
 diff --git a/src/PVE/QemuServer/DBusDisplay.pm b/src/PVE/QemuServer/DBusDisplay.pm
 new file mode 100644
-index 00000000..ba3c502b
+index 00000000..4c45389a
 --- /dev/null
 +++ b/src/PVE/QemuServer/DBusDisplay.pm
-@@ -0,0 +1,299 @@
+@@ -0,0 +1,300 @@
 +package PVE::QemuServer::DBusDisplay;
 +
 +# QEMU's D-Bus display (-display dbus) for a VM with 'vga: ...,display=dbus' (or
@@ -1429,8 +1429,9 @@ index 00000000..ba3c502b
 +
 +use constant UNIT => 'wsh-dbus-display';
 +
-+# The vga types with a QemuConsole the D-Bus display can show (next to VNC, as VNC shows it)
-+my $display_types = qr/^(?:std|cirrus|vmware|virtio|tcx|cg3|cg6|cg14)$/;
++# The vga types with a QemuConsole the D-Bus display can show (next to VNC, as VNC shows it);
++# ati is sun4u's Rage Pro, with the Sun keyboard and mouse (sun-keyboard=on) for its input
++my $display_types = qr/^(?:std|cirrus|vmware|virtio|tcx|cg3|cg6|cg14|ati)$/;
 +
 +# Subs, so the tests can point them elsewhere
 +sub socket_dir {
@@ -1512,8 +1513,8 @@ index 00000000..ba3c502b
 +    die "vga: the D-Bus display can't be used with 'server' (the SDL display)\n"
 +        if defined($vga->{server}) && $vga->{server} ne '';
 +    my $type = $vga->{type} // 'std';
-+    die "vga: the D-Bus display needs one of the types std, cirrus, vmware, virtio, tcx, cg3, cg6"
-+        . " or cg14, not '$type'\n"
++    die "vga: the D-Bus display needs one of the types std, cirrus, vmware, virtio, tcx, cg3, cg6,"
++        . " cg14 or ati, not '$type'\n"
 +        if $type !~ $display_types;
 +
 +    return;
@@ -5442,6 +5443,60 @@ index 00000000..8f67e202
 +memory: 256
 +ostype: other
 +vga: tcx,retrace=precise
+diff --git a/src/test/cfg2cmd/sparc64-ati-dbus-display.conf b/src/test/cfg2cmd/sparc64-ati-dbus-display.conf
+new file mode 100644
+index 00000000..7bafbc57
+--- /dev/null
++++ b/src/test/cfg2cmd/sparc64-ati-dbus-display.conf
+@@ -0,0 +1,12 @@
++# TEST: sparc64 with the ATI Rage Pro and the D-Bus display (vga ati,display=dbus): the Rage Pro's console on the VM's bus next to VNC, the Sun keyboard and mouse (sun-keyboard=on) for its input
++arch: sparc64
++boot: order=ide0;ide2;net0
++ide0: local:8006/vm-8006-disk-0.raw,size=2G
++ide2: local:iso/zero.iso,media=cdrom,size=112M
++machine: sun4u
++memory: 1024
++name: solaris8-sparc64
++net0: sunhme=BC:24:11:B2:46:03,bridge=vmbr0
++ostype: solaris
++serial0: socket
++vga: ati,display=dbus
+diff --git a/src/test/cfg2cmd/sparc64-ati-dbus-display.conf.cmd b/src/test/cfg2cmd/sparc64-ati-dbus-display.conf.cmd
+new file mode 100644
+index 00000000..083da0f1
+--- /dev/null
++++ b/src/test/cfg2cmd/sparc64-ati-dbus-display.conf.cmd
+@@ -0,0 +1,30 @@
++/usr/bin/qemu-system-sparc64 \
++  -id 8006 \
++  -name solaris8-sparc64 \
++  -no-shutdown \
++  -chardev 'socket,id=qmp,path=/var/run/qemu-server/8006.qmp,server=on,wait=off' \
++  -object 'monitor-qmp,chardev=qmp,id=monitor-qmp' \
++  -chardev 'socket,id=qmp-event,path=/var/run/qmeventd.sock,reconnect-ms=5000' \
++  -object 'monitor-qmp,chardev=qmp-event,id=monitor-qmp-event' \
++  -pidfile /var/run/qemu-server/8006.pid \
++  -daemonize \
++  -bios openbios-sparc64 \
++  -smp '1,sockets=1,cores=1,maxcpus=1' \
++  -nodefaults \
++  -boot 'order=c,menu=on,strict=on,reboot-timeout=1000,splash=/usr/share/qemu-server/bootsplash.jpg' \
++  -vga ati \
++  -display 'dbus,addr=unix:path=/run/wsh-dbus-display/8006.sock' \
++  -vnc 'unix:/var/run/qemu-server/8006.vnc,password=on' \
++  -m 1024 \
++  -object '{"id":"throttle-drive-ide0","limits":{},"qom-type":"throttle-group"}' \
++  -object '{"id":"throttle-drive-ide2","limits":{},"qom-type":"throttle-group"}' \
++  -chardev 'socket,id=serial0,path=/var/run/qemu-server/8006.serial0,server=on,wait=off' \
++  -serial chardev:serial0 \
++  -iscsi 'initiator-name=iqn.1993-08.org.debian:01:aabbccddeeff' \
++  -blockdev '{"detect-zeroes":"on","discard":"ignore","driver":"throttle","file":{"cache":{"direct":true,"no-flush":false},"detect-zeroes":"on","discard":"ignore","driver":"raw","file":{"aio":"io_uring","cache":{"direct":true,"no-flush":false},"detect-zeroes":"on","discard":"ignore","driver":"file","filename":"/var/lib/vz/images/8006/vm-8006-disk-0.raw","node-name":"eb3b05af635e8f8f0286bc2ecf3f52e","read-only":false},"node-name":"fb3b05af635e8f8f0286bc2ecf3f52e","read-only":false},"node-name":"drive-ide0","read-only":false,"throttle-group":"throttle-drive-ide0"}' \
++  -device 'ide-hd,bus=ide.0,unit=0,drive=drive-ide0,id=ide0,write-cache=on' \
++  -blockdev '{"driver":"throttle","file":{"cache":{"direct":false,"no-flush":false},"driver":"raw","file":{"aio":"io_uring","cache":{"direct":false,"no-flush":false},"driver":"file","filename":"/var/lib/vz/template/iso/zero.iso","node-name":"ea23206bcbfb9deb01a129bf652d2e4","read-only":true},"node-name":"fa23206bcbfb9deb01a129bf652d2e4","read-only":true},"node-name":"drive-ide2","read-only":true,"throttle-group":"throttle-drive-ide2"}' \
++  -device 'ide-cd,bus=ide.1,unit=0,drive=drive-ide2,id=ide2,physical_block_size=512' \
++  -netdev 'type=tap,id=net0,ifname=tap8006i0,script=/usr/libexec/qemu-server/pve-bridge,downscript=/usr/libexec/qemu-server/pve-bridgedown' \
++  -device 'sunhme,mac=BC:24:11:B2:46:03,netdev=net0,id=net0,bus=pciB' \
++  -machine 'accel=tcg,type=sun4u+pve0,sun-keyboard=on'
 diff --git a/src/test/cfg2cmd/sparc64-ati.conf b/src/test/cfg2cmd/sparc64-ati.conf
 new file mode 100644
 index 00000000..e6dd208c
@@ -6118,12 +6173,12 @@ index 00000000..e1194de2
 +vga: std,mesa=1,mesa-display=egl-headless,display=dbus
 diff --git a/src/test/cfg2cmd/vga-dbus-display-qxl-error.conf b/src/test/cfg2cmd/vga-dbus-display-qxl-error.conf
 new file mode 100644
-index 00000000..e50ed28f
+index 00000000..a84f41a0
 --- /dev/null
 +++ b/src/test/cfg2cmd/vga-dbus-display-qxl-error.conf
 @@ -0,0 +1,14 @@
 +# TEST: vga: the D-Bus display is offered on the tested types only
-+# EXPECT_ERROR: vga: the D-Bus display needs one of the types std, cirrus, vmware, virtio, tcx, cg3, cg6 or cg14, not 'qxl'
++# EXPECT_ERROR: vga: the D-Bus display needs one of the types std, cirrus, vmware, virtio, tcx, cg3, cg6, cg14 or ati, not 'qxl'
 +balloon: 0
 +boot: order=ide0
 +cpu: pentium
@@ -6138,12 +6193,12 @@ index 00000000..e50ed28f
 +vga: qxl,display=dbus
 diff --git a/src/test/cfg2cmd/vga-dbus-display-serial-error.conf b/src/test/cfg2cmd/vga-dbus-display-serial-error.conf
 new file mode 100644
-index 00000000..66fdbc04
+index 00000000..6ddd0e38
 --- /dev/null
 +++ b/src/test/cfg2cmd/vga-dbus-display-serial-error.conf
 @@ -0,0 +1,14 @@
 +# TEST: vga: the D-Bus display needs a graphic card
-+# EXPECT_ERROR: vga: the D-Bus display needs one of the types std, cirrus, vmware, virtio, tcx, cg3, cg6 or cg14, not 'serial0'
++# EXPECT_ERROR: vga: the D-Bus display needs one of the types std, cirrus, vmware, virtio, tcx, cg3, cg6, cg14 or ati, not 'serial0'
 +balloon: 0
 +boot: order=ide0
 +cpu: pentium
