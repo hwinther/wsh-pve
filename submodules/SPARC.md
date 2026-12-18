@@ -975,6 +975,8 @@ or given with `-append`:
 | 2.0.35 | Debian 2.1 installer (`linux-a.out`, `root.bin`) | gcc 2.7.2.3 | 100.2% / 100.3% | not run (not matched: the same code runs) | - | no | no |
 | 2.0.35 | Red Hat 5.2 installer (`boot/vmlinux.gz`, `images/ramdisk.img`) | egcs 1.0.2 | QEMU stops (`Trap 0x29 (Data Access Error) while interrupts disabled`) as the installer draws its first screen; the same with wsh50 and `linux-idle=off` | | | no (offline) | no |
 | 2.2.1 | Debian 2.1 `tftpboot-2.2.1.img` | gcc 2.7.2.3 | 100.2% / 100.2% | 100.2% / 100.2% | 100.2% | no | no |
+| 2.2.5 | Red Hat 6.0, installed by the lab (`redhat-old-install.py`) | egcs 1.1.2 | 100.7% / - | not run | - | no: the loop is found, `schedule()` isn't (`sparc_linux_idle_unknown`, the call at 0xf0014058 to 0xf002a014) | no |
+| 2.2.12 | Red Hat 6.1, installed by the lab | | 2.8-3.3% / - | not run | - | yes | no |
 | 2.2.14 | Red Hat 6.2, stored disk | egcs 1.1.2 | 3.0% / 2.9% | 100.7% / 100.7% | 3.0% | yes | no |
 | 2.2.19 | Debian 2.2 `sun4cdm/tftpboot.img` | gcc 2.95.2 | 1.9% / 1.9% | 100.2% / 100.2% | 100.2% (`not recognised`) | yes | no |
 | 2.2.20 | Debian 3.0 CD 1 | gcc 2.95.2 | 1.8% / 1.8% | 100.2% / 100.2% | 100.2% (`not recognised`) | yes | no |
@@ -2648,12 +2650,31 @@ trees in `other-os` (`redhat-5.1-sparc-tree.iso` ... `redhat-6.1-sparc-tree.iso`
 - **6.1's CD method** looks for `RedHat/instimage/usr/bin/anaconda`, which the legacy.redhat.com
   tree doesn't have (no `instimage/usr/bin`); the HTTP method loads `RedHat/base/stage2.img` instead.
   A media issue, not QEMU's.
+- **6.0 and 6.1 install and boot** (`e2e/sparc/scenarios/redhat-old-install.py`; README, "Red Hat
+  Linux 6.0 and 6.1 installs"): kickstart onto a Sun-labelled 3 GiB disk, then the disk booted by
+  OpenBIOS and SILO to `login:` on ttyS0 (`-nographic`), root logged in, commands run, `poweroff`
+  ends QEMU. No QEMU change; neither 2.2 kernel needs `escc.tx-pace-ns` on ttya. `linux-idle`
+  matches 6.1's 2.2.12 (about 3% of a core idle) but not 6.0's 2.2.5 (about 100%: "Idle", the
+  table of kernels). Guest-side findings:
+  - OpenBIOS boots a loaded `-kernel` whatever `boot` names, also after a reset, so the first boot
+    needs a QEMU without `-kernel` (the install's runs with `-no-reboot`).
+  - 6.0's installer mounts a `ks=floppy` floppy as vfat, which 2.2.5 and the ramdisk's modules lack;
+    it reads the file with `ks` by BOOTP and NFS instead. QEMU's user networking gave it no BOOTP
+    reply, so the lab serves BOOTP and NFS on a tap (`e2e/sparc/kickstart_nfs.py`).
+  - 6.0 refuses a separate `/boot` on SPARC and needs `bootp` (for a host name) and `skipx yes` in the
+    file; installed from the framebuffer it has no serial getty (and no `agetty`): `%post` adds
+    getty_ps's `getty ttyS0 DT9600`.
+  - 6.1's loader ignores a kickstart install method (`url`); the lab answers its method screens
+    (HTTP) and anaconda takes the rest from a FAT floppy (`ks=floppy`; the sun4m floppy works with
+    2.2.12).
+  - Install times (TCG): 6.0 40 s, 6.1 112 s; first boot to `login:` 16 s and 28 s.
 
 The lab's `redhat` matrix (`e2e/sparc/scenarios/redhat-old-installer.py`; `e2e/sparc/README.md`,
 "Red Hat Linux 5.1-6.1 installers") runs all four with pve-qemu-kvm 11.1.3-4+wsh63: 5.1 to "Partition
 Disks" and 5.2 to "Disk Setup" (the first screens of "Setup filesystems", with a blank disk on target
 3), 6.0 to "Installation Class" and 6.1 by HTTP to "Installation Type", each in 20-25 s; the docs'
-recordings come from it.
+recordings come from it. The same matrix installs 6.0 and 6.1 and boots them to `login:` with an idle
+check (`redhat60-install-cg3-openbios-ss5`, `redhat61-install-http-openbios-ss5`).
 
 ### Debian GNU/Linux 4.0 on sun4m
 
