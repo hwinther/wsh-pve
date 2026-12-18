@@ -160,6 +160,12 @@ MATRICES = {
         *[(f"sol26-disk-{vga}-{name}", "fb-display.py", disk, None, {"VGA": vga, "RES": "", "SETTLE": "5", **extra})
           for vga, profiles in (("cg6", CG6_PROFILES), ("cg14", CG14_PROFILES)) for name, extra, disk in profiles
           if disk],
+
+        # The Sun mouse under X at dtlogin (sun-mouse.py): Solaris's ms module throws away the first 48
+        # packets after X opens the mouse; after lab.sun_mouse_wake (what the MCP mouse tool sends first)
+        # every move must reach the pointer
+        *[(f"sol26-disk-{vga}-ss20prom-ss20-mouse", "sun-mouse.py", SOL26SS20PROM, None,
+           {"VGA": vga, "RES": "", "MEM": "512", "ROUNDS": "8", **SS20PROM}) for vga in ("cg3", "cg6")],
     ],
     # The 2.6 disks into the CDE desktop on TCX (depth 8 and 24) and cg3: PREPARE adds the TCX packages
     # and a ttya login first, then dtlogin, root's CDE session, the depth, the keyboard, idle CPU.
