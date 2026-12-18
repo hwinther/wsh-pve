@@ -41,7 +41,9 @@ Variables:
                   from the lab goes into QEMU's audio input (dbus_audio.ToneSource on the
                   D-Bus display, peer to peer), the guest records 3 s of 8 kHz u-law (the
                   device's default format) with `audiorecord -t 3` on Solaris (the .au header
-                  cut off in the guest) and `dd if=/dev/audio bs=32 count=750` on SunOS 4.1.x
+                  cut off in the guest) and NetBSD (the format given, the prompt set to `# `,
+                  the first 3 s of the whole 32 KiB blocks it reads), and with
+                  `dd if=/dev/audio bs=32 count=750` on SunOS 4.1.x
                   (reads of a whole record buffer at most: dd counts a short read as a
                   record) and measures the file itself (`od -b | nawk`: the span of samples louder
                   than silence, their sign changes); the run fails unless the file is 24,000
@@ -195,7 +197,14 @@ def play(m, v, guest, background=None):
 
 
 REC_CMD = {"sunos": f"/usr/bin/time dd if=/dev/audio of=/tmp/rec.u bs=32 count={BYTES // 32}",
-           "solaris": f"/usr/bin/time audiorecord -t {SECONDS} /tmp/rec.au"}
+           "solaris": f"/usr/bin/time audiorecord -t {SECONDS} /tmp/rec.au",
+           # NetBSD's device records what it was last set to: the format is given
+           "netbsd": f"/usr/bin/time audiorecord -t {SECONDS} -e mulaw -P 8 -s {RATE} -c 1 -F sun /tmp/rec.au"}
+# guests that record into an .au file (its header cut off in the guest), and NetBSD's awk
+AU_GUESTS = ("solaris", "netbsd")
+AWK = {"netbsd": "awk"}
+# NetBSD's audiorecord reads whole 32 KiB blocks: `-t 3` gives 32,768 bytes, the first 24,000 are measured
+WHOLE_BLOCKS = ("netbsd",)
 # u-law: bit 7 is the sign (set: positive); 0x7e, 0x7f, 0xfe and 0xff are about zero. Over the
 # samples louder than that: the first and last offset, the sign changes, how many. od collapses
 # repeated lines into `*`, so the offset comes from each line's own (octal) field. The program goes
@@ -238,16 +247,19 @@ def record(m, v, guest):
     finally:
         src.stop()
     header = None
-    if guest == "solaris":
+    if guest in AU_GUESTS:
         header = au_header_size(shell(m, "od -b -N 8 /tmp/rec.au"))
         if header is None:
             raise RuntimeError("record: /tmp/rec.au is not an .au file")
         shell(m, f"dd if=/tmp/rec.au of=/tmp/rec.u ibs={header} skip=1 obs=8192")
+    if guest in WHOLE_BLOCKS:
+        # the first SECONDS of it (dd reads whole blocks from a file)
+        shell(m, f"dd if=/tmp/rec.u of=/tmp/rec3.u bs={RATE} count={SECONDS}; mv /tmp/rec3.u /tmp/rec.u")
     size = shell(m, "wc -c < /tmp/rec.u")
     shell(m, "rm -f /tmp/rec.awk")
     for line in REC_AWK:
         shell(m, f"echo '{line}' >> /tmp/rec.awk")
-    out = shell(m, REC_ANALYSE, 600)
+    out = shell(m, REC_ANALYSE.replace("nawk", AWK.get(guest, "nawk")), 600)
     m.snap("record: recorded and measured")
     real = re.search(r"real\s+([\d.:]+)|([\d.]+)\s+real", printed)
     guest_s = None

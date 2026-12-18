@@ -8,18 +8,22 @@ system state, then power off with `halt -p`. `lab.py install` checks the NetBSD 
   ROOT_PASSWORD  root's password                                          (none)
   COMMANDS       run at the root prompt and recorded                     (uname, df, ifconfig)
   CHECK          a regex their output must contain, else the run fails   (none)
+  RECORD         1 = sparc: record the lab's tone through the SS-5's CS4231 and measure it
+                 in the guest before the power-off (_sound.py)                (none)
 
 The scenario boots whatever the disk holds and changes it (logs): give it a copy outside PVE.
 """
 import re
 
 import _netbsd
+import _sound
 
 DEFAULTS = {**_netbsd.defaults("sparc64"), "BOOT": "c", "NO_CD": "1", "ROOT_PASSWORD": "", "CHECK": "",
             "COMMANDS": "uname -a; df -k; ifconfig -a"}
 
 
 def qemu_args(v, out):
+    _sound.prepare(v)
     return _netbsd.qemu_args(v, out)
 
 
@@ -32,4 +36,10 @@ def run(m, v):
     m.snap("system state")
     if v["CHECK"] and not re.search(v["CHECK"], out):
         raise AssertionError(f"no {v['CHECK']!r} in the output of {v['COMMANDS']!r}")
+    recorded = None
+    if _sound.record_enabled(v):
+        _netbsd.shell(m, "PS1='# '")  # the prompt _sound.py waits for
+        recorded = _sound.record_after(m, v, "netbsd")
     _netbsd.power_off(m, v)
+    if isinstance(recorded, Exception):
+        raise recorded
