@@ -13,8 +13,8 @@ of /dev/audio logged the CS4231 message (`serial_fail` in the case's metrics: th
 line, "" when none). The label is the ref's name. Guests in matrix.LEMU_NEEDS say which OpenBIOS patch they need. Only the
 first line of a failed case's status goes into the table, as in matrix.py's. A passed case whose
 first login was refused and retried (`login_retried` in its metrics, scenarios/_login.py) is named in
-the notes. The suites in matrix.LEMU_PER_CASE (sun4m-sound, sun4m-stopa: cases that aren't one
-guest's boot/idle set) get a row per case and ref instead: pass or FAIL and the first status line, and
+the notes. The suites in matrix.LEMU_PER_CASE (sun4m-sound, sun4m-stopa, openboot-disks,
+openboot-features: cases that aren't one guest's boot/idle set) get a row per case and ref instead: pass or FAIL and the first status line, and
 for a passed play the seconds its command took.
 
 `report`: the whole summary: a warning first when the fork's master isn't tenox7/lemu's (the
@@ -37,12 +37,12 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import matrix  # noqa: E402
 
-CAVEAT = ("**Firmware:** every guest ran with the branch's own `pc-bios` images (stock OpenBIOS), not the "
-          "lab's patched OpenBIOS (`openbios/patches` in hwinther/wsh-pve). A guest marked \"needs OpenBIOS "
-          "patch NNNN\" doesn't boot with stock OpenBIOS (the kernel needs the fix, or its stored disk was "
-          "installed under the patched firmware's device names) and is expected to fail until LEMU carries "
-          "that patch; its failure says nothing about this branch. The master rows (the fork's master, its own "
-          "firmware) show whether a failure happens without the branch too.")
+CAVEAT = ("**Firmware:** every guest ran with the ref's own `pc-bios` images (its OpenBIOS, which carries "
+          "wsh-pve's OpenBIOS patches since LEMU master 88d8e6fed6, and its `ultra5-obp-3.31.bin`), never "
+          "the lab's. A guest marked \"needs OpenBIOS patch NNNN\" doesn't boot with a ref's firmware that "
+          "lacks the patch and is expected to fail there; its failure says nothing about this branch. The "
+          "master rows (the fork's master, its own firmware) show whether a failure happens without the "
+          "branch too.")
 IDLE_OFF = {"sun4u": "`-M sun4u,idle-halt=off`", "sun4m": "`-M SS-5,solaris-idle=off`"}
 KINDS = r"^(.+)-(boot|idle|noidle|audio)$"
 AUDIO_TEXT = ("Boot: reached the login prompt; Login: logged in and ran its commands. Audio open: the case opened "

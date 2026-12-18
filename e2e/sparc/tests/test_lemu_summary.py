@@ -2,6 +2,7 @@
 around it with the drift warning, on made-up case directories (no QEMU)."""
 import json
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -89,6 +90,50 @@ class Matrices(unittest.TestCase):
             self.assertIn("needs OpenBIOS patch", matrix.LEMU_NEEDS[g])
             self.assertIn(f"{g}-idle", matrix.SKIP)
 
+    def test_no_needs_since_lemu_has_the_patches(self):
+        """LEMU master carries our OpenBIOS patches: Debian 13, Solaris 10 and 9 have their idle cases again,
+        and systemd's emergency mode (Debian 13 on master) ends a case at once."""
+        self.assertEqual(matrix.LEMU_NEEDS, {})
+        self.assertEqual(matrix.SKIP, {})
+        names = {n for n, *_ in matrix.MATRICES["lemu-sun4u"]}
+        for g in ("debian13-sun4u", "sol10-sun4u", "sol9-sun4u"):
+            self.assertLessEqual({f"{g}-boot", f"{g}-idle", f"{g}-noidle"}, names)
+        self.assertRegex("You are in emergency mode. After logging in, type", matrix.LEMU_FAIL["FAIL"])
+        for name, _, _, _, variables in matrix.MATRICES["lemu-sun4u"]:
+            if name.endswith("-sun4u-boot"):
+                self.assertEqual(variables["FAIL"], matrix.LEMU_FAIL["FAIL"], name)
+        self.assertIsNone(re.search(matrix.LEMU_FAIL["FAIL"], "debian13-sun4u login: "))
+
+    def test_openboot_suites(self):
+        """The lab's OpenBoot matrices on a LEMU ref: all of openboot-disks, openboot-features without the CD
+        cases (the job mounts only the disks), a row per case."""
+        self.assertEqual(matrix.MATRICES["lemu-openboot-disks"], matrix.MATRICES["openboot-disks"])
+        features = [c[0] for c in matrix.MATRICES["lemu-openboot-features"]]
+        self.assertEqual(features, [c[0] for c in matrix.MATRICES["openboot-features"] if c[3] is None])
+        for name in ("freebsd124-obp-nonic", "openbsd80-obp", "openbsd80-obp-hme", "netbsd111-obp",
+                     "obp-break-ttya", "sol9-obp-512m"):
+            self.assertIn(name, features)
+        self.assertNotIn("sol7-cd-obp", features)
+        for suite in ("openboot-disks", "openboot-features"):
+            cases = matrix.MATRICES[f"lemu-{suite}"]
+            for name, scenario, disk, iso, variables in cases:
+                self.assertIsNone(iso, name)
+                self.assertTrue(disk, name)
+            self.assertTrue(lemu_summary.per_case(suite))
+            self.assertFalse(lemu_summary.audio(suite))
+            obp = [v for _, _, _, _, v in cases if v.get("BIOS") == "ultra5-obp-3.31.bin"]
+            self.assertTrue(obp)
+        with tempfile.TemporaryDirectory() as d:
+            branch, master = os.path.join(d, "branch"), os.path.join(d, "master")
+            case(branch, "netbsd111-obp", 0, steps=LOGIN)
+            case(master, "netbsd111-obp", 1, "timed out: no 'login: ?$' within 600s\nscreen")
+            table = lemu_summary.lab_table("openboot-features", [("feat/sun4u-openboot-bsd", branch),
+                                                                 ("master", master)])
+        body = table.splitlines()[2:]
+        self.assertEqual(len(body), 2 * len(features))
+        self.assertIn("| netbsd111-obp | `feat/sun4u-openboot-bsd` | pass |  |", body)
+        self.assertIn("| netbsd111-obp | `master` | **FAIL** | timed out: no 'login: ?$' within 600s |", body)
+
     def test_sun4m_solaris_boots(self):
         sun4m = {name: rest for name, *rest in matrix.MATRICES["lemu-sun4m"]}
         for g in ("sol26", "sol251", "sol7", "sol8", "sol9"):
@@ -166,7 +211,8 @@ class LabTable(unittest.TestCase):
         self.assertIn("| yes | yes | 99.0% (**FAIL**) | - |", body[1])
         self.assertNotIn("screen", table)
         sol9 = [r for r in body if r.startswith("| sol9-sun4u | `feat/x`")][0]
-        self.assertIn("| **no** | **no** | skipped | skipped | needs OpenBIOS patch 0003", sol9)
+        # no guest needs a patch LEMU lacks (matrix.LEMU_NEEDS empty): the idle cases didn't run, not skipped
+        self.assertIn("| **no** | **no** | - | - | boot: error: AssertionError: before the login prompt: panic |", sol9)
         deb7 = [r for r in body if r.startswith("| debian7-sun4u | `master`")][0]
         self.assertIn("| - | - | - | - |", deb7)  # didn't run
         self.assertEqual(len(body), 2 * len(lemu_summary.guests("sun4u")))
@@ -251,7 +297,8 @@ class Report(unittest.TestCase):
         self.assertNotIn("WARNING", out)
         self.assertTrue(out.startswith("## hwinther/lemu `feat/x` at 0123456789ab"))
         self.assertIn("(the same commit)", out)
-        self.assertIn("stock OpenBIOS", out)
+        self.assertIn("the ref's own `pc-bios` images", out)
+        self.assertNotIn("stock OpenBIOS", out)
         free = out.split("### Free guests")[1]
         self.assertLess(free.index("| netbsd93-sparc | `feat/x` |"), free.index("| netbsd93-sparc | `master` |"))
         builds = out.split("### Builds")[1]
