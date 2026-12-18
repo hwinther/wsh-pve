@@ -341,26 +341,32 @@ MATRICES["solaris10-install"] = [
 # login prompt, log in, power off), `<guest>-idle` (the host CPU of the idle guest with the idle halt
 # on, the default; the loop recognised in trace.log) and `<guest>-noidle` (the same with it off, where
 # the machine has the option). lemu_summary.py makes the table per guest from these names.
-# LEMU_NEEDS: guests that can't boot with stock OpenBIOS, LEMU's firmware until our patches are in
-# LEMU (openbios/patches, submodules/SPARC.md). Their boot case runs and is expected to fail; their
-# idle cases are skipped with the reason. Once a branch carries the patches, drop them from here.
+# LEMU_NEEDS: guests that can't boot with the ref's OpenBIOS because it lacks one of our patches
+# (openbios/patches, submodules/SPARC.md). Their boot case runs and is expected to fail; their idle
+# cases are skipped with the reason. Empty since LEMU carries our OpenBIOS patches: master 88d8e6fed6
+# has machines/openbios/patches 0003, 0004-0011, 0024 and 0025 (45 in all, to 0048) and its
+# pc-bios/openbios-sparc64 was rebuilt with them on 2026-12-10. Solaris 10 and 9 (`BOP_ALLOC failed`,
+# 0003; `vfs_mountroot`, 0009/0011) and Debian 13's GRUB (`canonicalise devname failed`, 0009/0011)
+# got past the firmware on master and on two branches (sparc-lab-lemu runs 50185964602 and
+# 50185979370, 2026-12-17), so their idle cases run again. A guest goes back in here only when a ref's
+# firmware stops it again.
+#
+# Debian 13 on LEMU master (88d8e6fed6) is still expected to fail, for another reason: GRUB and the
+# kernel load and the root file system checks clean, then systemd's `Failed to mount boot.mount -
+# /boot` (sda1, ~40 s later: a failed mount, not the `Timed out waiting for device` of a busy host),
+# `local-fs.target` fails and the boot stops in emergency mode. The kernel runs with `quiet`, so the
+# console has no I/O error to name the cause. The same on feat/sun4u-openboot-bsd (0aa0c67368); it
+# passed in 114 s on feat/sun4u-sabre-ino (a00dc28eab), so a sabre interrupt fix on master is the likely
+# end of it. The lab's own build stops there too, under both firmwares (OBP_DISKS below). The emergency
+# mode prompt is in LEMU_FAIL, so such a case fails in ~80 s instead of waiting its 30 min.
 LEMU_PW = {"PASSWORD": "wshlab"}
-# What ends a boot early: a kernel panic or the firmware giving up (else the case waits its TIMEOUT)
-# (a panic at a line start or after a kernel timestamp: NetBSD's boot prints "ddb.onpanic: 1 -> 0")
+# What ends a boot early: a kernel panic, the firmware giving up or systemd's emergency mode (else the
+# case waits its TIMEOUT) (a panic at a line start or after a kernel timestamp: NetBSD's boot prints
+# "ddb.onpanic: 1 -> 0")
 LEMU_FAIL = {"FAIL": r"(^|\] )panic(\[cpu| - kernel|: )|Kernel panic|BOP_ALLOC failed|Fast Data Access MMU Miss|"
-                     r"Unhandled Exception|Can't open boot device|No valid state has been set"}
-LEMU_NEEDS = {
-    # grub-install recorded the disk's OBP-style path, which only our firmware's tree has
-    # (submodules/SPARC.md, "GRUB on OpenBIOS")
-    "debian13-sun4u": "needs OpenBIOS patches 0009 and 0011 (GRUB: `canonicalise devname failed`, Unhandled Exception 0x30)",
-    # The kernel loads with LEMU's firmware (no `no nucleus hblk8`), then can't find its root disk,
-    # probably because the disk was installed under our firmware's device names (0009: pci@1f,0; 0011:
-    # the drives under the controller), as with Debian 13's GRUB. Not narrowed down (2026-12-07,
-    # the branch of tenox7/lemu#19)
-    "sol10-sun4u": "needs OpenBIOS patches 0009 and 0011, probably (the disk installed under them panics: "
-                   "`vfs_mountroot: cannot mount root`)",
-    "sol9-sun4u": "needs OpenBIOS patch 0003 (`BOP_ALLOC failed`; also 0004-0011, 0024, 0025)",
-}
+                     r"Unhandled Exception|Can't open boot device|No valid state has been set|"
+                     r"You are in emergency mode"}
+LEMU_NEEDS = {}
 # (guest, stored disk, GUEST of _sparc64.GUESTS, variables for every case, the idle cases' own, the
 # kernel name sparc64_idle_match logs)
 LEMU_SUN4U = [
@@ -536,6 +542,16 @@ MATRICES["openboot"] = MATRICES["openboot-disks"] + MATRICES["openboot-features"
 # ttya, FreeBSD's loader and console, and OpenBSD with the board's sunhme all pass (openboot-disks,
 # openboot-features).
 MATRICES["openboot-known"] = []
+# The same on a LEMU branch (suites openboot-disks and openboot-features of sparc-lab-lemu.yml, chosen by
+# hand): the ref's qemu-system-sparc64, its openbios-sparc64 for the -openbios cases and its own copy of
+# ultra5-obp-3.31.bin (LEMU's pc-bios, the same image as the package's: lemu.sh, lemu.Dockerfile). Only
+# the stored-disk cases: the lab job mounts only the disks, so the CD cases are left out. LEMU master
+# has OpenBoot (wsh/0254-0255, e4822c91a6) but not wsh/0264-0268 (the SAB 82532's held interrupts and
+# BREAK, the Ultra 5's ebus BAR0 and on-board hme), so on master the BSDs on ttya, FreeBSD 12.4,
+# OpenBSD with the board's hme and the BREAK on ttya are expected to fail; feat/sun4u-openboot-bsd
+# (0aa0c67368) carries them. lemu_summary.py shows a row per case and ref (LEMU_PER_CASE).
+MATRICES["lemu-openboot-disks"] = list(MATRICES["openboot-disks"])
+MATRICES["lemu-openboot-features"] = [c for c in MATRICES["openboot-features"] if c[3] is None]
 # The SS-5's CS4231 on a LEMU branch (suite sun4m-audio, for CS4231 branches such as the one of
 # tenox7/lemu#33): Solaris 8 and 9 log `audiocs0:Couldn't set value (... 0x00 0x88)` at the
 # first open of /dev/audio when I3 doesn't read back what was written (pve-qemu wsh/0194). Each case
@@ -589,6 +605,20 @@ LEMU_PER_CASE = {
                     "on a ttya console (QMP `chardev-send-break`) instead, which needs the ESCC fix of wsh-pve's "
                     "pve-qemu `wsh/0141` (in LEMU since 6dedf64c45). Needs OpenBIOS patch 0008; without it Stop-A "
                     "powers the machine off."),
+    "openboot-disks": ("Each install target's stored disk (installed under OpenBIOS) boots to the login prompt, "
+                       "logs in, runs its commands and powers off, 1024 MB: `-obp` under Sun's OpenBoot 3.31 "
+                       "(`ultra5-obp-3.31.bin`, the ref's own copy), `-openbios` under the ref's OpenBIOS for "
+                       "the comparison. FreeBSD 12.4 under OpenBoot needs the Ultra 5's ebus BAR0 at "
+                       "0xf0000000 from reset (wsh-pve's pve-qemu `wsh/0266`), so it fails without it."),
+    "openboot-features": ("Each case boots under Sun's OpenBoot 3.31 (`ultra5-obp-3.31.bin`, the ref's own copy): "
+                          "Solaris 9 with 256, 512 and 768 MB (`Memory size`) and a ping over the board's sunhme "
+                          "(`hme1`); FreeBSD 12.4 with no NIC (the board's hme all the same, `wsh/0267`); NetBSD "
+                          "11.1 and OpenBSD 8.0 on ttya, whose console is the SAB 82532 (`wsh/0264`), and OpenBSD "
+                          "with a ping over the board's hme (`wsh/0266`-`0267`); the `ok` prompt on ttya and on "
+                          "the Rage Pro with Stop-A, and a BREAK on ttya back into OpenBoot, then `go` "
+                          "(`wsh/0264`). The `wsh/` numbers are wsh-pve's pve-qemu patches; a ref without them "
+                          "fails those cases. The CD cases of the lab's own matrix are left out (the job mounts "
+                          "only the disks)."),
 }
 # Cases not run, with the reason in the summary: the idle cases of the LEMU_NEEDS guests
 SKIP = {f"{g}-{kind}": reason for g, reason in LEMU_NEEDS.items() for kind in ("idle", "noidle")}
