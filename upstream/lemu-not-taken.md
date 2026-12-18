@@ -2,7 +2,7 @@
 
 A catalogue of what [tenox7/lemu](https://github.com/tenox7/lemu) has and wsh-pve does not carry, kept so that
 later work (PowerPC, PA-RISC, more x86 retro hardware) can start from it. Compared against tenox7/lemu master
-`bdada69621` on 2026-12-12. Patch-level mapping of what *is* shared lives in [lemu-port.md](lemu-port.md); its
+`bdada69621` on 2026-12-12, and the commits up to `ca1051ba43` on 2026-12-18 (LEMU intake r4). Patch-level mapping of what *is* shared lives in [lemu-port.md](lemu-port.md); its
 section "In LEMU, not in wsh-pve" covers the SPARC side in detail and is not repeated here.
 
 LEMU code stays out of QEMU: nothing here is to be proposed upstream (see [README.md](README.md)).
@@ -34,7 +34,7 @@ needs, on top of LEMU's device and machine code:
 | Itanium (`ia64`, LEMU's import of syunnPC's qemu-system-ia64) | HP i2000, Integrity rx2660, `itanium2-vpc` | AIX 5.1, HP-UX 11.20/11i v3, OpenVMS 8.4, Windows Server 2003/2008 |
 | MIPS (`mips64el`) | Siemens Nixdorf RM200/RM300, MIPS Magnum (Jazz) | Windows NT 3.1 to 4.0 (also SMP), SINIX-N 5.45 |
 | Alpha (`alpha`) | DEC Jensen (DECpc AXP 150) | Windows NT 3.1 to 4.0, OpenVMS AXP 1.5-1H1 |
-| 68k (`m68k`) | Apple Quadra 800, HP 9000/370, NeXT Computer/cube/station (68030/68040) | A/UX 3.1.1, MachTen 2.3, HP-UX 9.10, NeXTSTEP 0.8 to 3.3, OPENSTEP 4.0/4.2 |
+| 68k (`m68k`) | Apple Quadra 800, Macintosh II (`macii`, with the `nubus-toby` video card and a NuBus Ethernet card, 2026-12-17/18), HP 9000/370, NeXT Computer/cube/station (68030/68040) | A/UX 0.7, 2.0 and 3.1.1, MachTen 2.3, HP-UX 9.10, NeXTSTEP 0.8 to 3.3, OPENSTEP 4.0/4.2 |
 | x86 (`i386`/`x86_64`), machines we lack | 486 PC AT (ISA), IBM PC XT (5160, `xt-hdc`) | 386/ix, INTERACTIVE UNIX, SCO XENIX, PC/IX; plus NT 3.x, AIX PS/2, Dell UNIX, DG/UX, SINIX-Z, UnixWare on the PCI PC |
 | SPARC | sun4v-ldom (up to 64 CPUs, Solaris 10) | see lemu-port.md; its OpenBIOS patch 0043 is carried, the machine is not |
 
@@ -73,8 +73,16 @@ section "x86".
 ## SPARC items waiting on LEMU merges
 
 #29 and #30 (sun4m cg14 + SX, cg6, a DBRI that plays, `sun-hme-sbus`) are merged and carried as one patch,
-`wsh/0256` (2026-12-17); its DBRI replaced our wsh/0057, 0066-0067 and 0210. Waiting: #35 (our SS-600MP
-series) → #23. Details in lemu-port.md.
+`wsh/0256` (2026-12-17); its DBRI replaced our wsh/0057, 0066-0067 and 0210. #35 (our SS-600MP series) is
+merged too (2026-12-18); the patches in it now have `Applied-Upstream:`. Details in lemu-port.md.
+
+## LEMU's MCP
+
+LEMU's MCP server (`mcp/`, `ui/pointer.c`, the `screen-layout` QMP command and the `cursor_state` hooks of
+the display cards) is not carried; wsh-pve drives its lab VMs with its own `wsh-lab` MCP. Its commits of
+2026-12-14 to 12-18 (serial-connect after a reset, serial-run end markers, pointer calibration, memory
+addresses through pointers) and `62568a0286` (a qtest for `screen-layout`) were looked at in intake r4 and
+not taken.
 
 ## Elsewhere
 
