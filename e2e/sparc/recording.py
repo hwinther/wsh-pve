@@ -95,6 +95,13 @@ class CastWriter:
                 self._event(self.last, "m", f"cast stops here: {self.limit} bytes of output (serial.raw has all)")
             self.f.flush()
 
+    def set_encoding(self, encoding):
+        """Decode the console output as `encoding` from now on (lab.py CAST_ENCODING), e.g. cp437 for a
+        guest that draws its boxes with the PC's line-drawing characters, which the default shows as
+        Latin-1 letters, or merges into other characters where two of them happen to be valid UTF-8."""
+        with self.lock:
+            self.dec = codecs.getincrementaldecoder(encoding)("lab-latin1")
+
     def marker(self, label):
         with self.lock:
             if not self.closed:
