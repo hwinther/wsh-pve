@@ -1,8 +1,15 @@
 diff --git a/debian/changelog b/debian/changelog
-index 9da9d72..d83cfb8 100644
+index 9da9d72..895bd45 100644
 --- a/debian/changelog
 +++ b/debian/changelog
-@@ -1,10 +1,404 @@
+@@ -1,10 +1,411 @@
++pve-qemu-kvm (11.1.3-4+wsh59) trixie; urgency=medium
++
++  * fix(openbios): stop the tick compare when the client takes the trap
++    table (#727)
++
++ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Fri, 18 Dec 2026 09:32:09 +0000
++
 +pve-qemu-kvm (11.1.3-4+wsh58) trixie; urgency=medium
 +
 +  * fix(pve-qemu): halt Solaris 2.2's Generic kernel in its idle loop
