@@ -70,10 +70,10 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index bc240a0..826a075 100644
+index bc240a0..4437198 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
-@@ -73,3 +73,227 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
+@@ -73,3 +73,229 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
  pve/0060-PVE-backup-vma-reader-fix-verbose-restore-of-disks-b.patch
  pve/0061-PVE-backup-vma-reader-keep-vmstate-data-at-its-offse.patch
  pve/0062-PVE-backup-pbs-process-chunks-in-parallel.patch
@@ -301,6 +301,8 @@ index bc240a0..826a075 100644
 +wsh/0274-tests-qtest-test-the-Solaris-2.1-and-2.2-idle-halts-o.patch
 +wsh/0275-hw-sparc64-turning-a-tick-compare-off-drops-the-inte.patch
 +wsh/0276-tests-qtest-test-that-turning-the-tick-compare-off-d.patch
++wsh/0283-target-sparc-let-one-operand-fpops-ignore-rs1.patch
++wsh/0284-tests-qtest-test-one-operand-fpops-with-rs1-set-on-sun4m.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -52742,6 +52744,325 @@ index 0000000..5dcd0a1
 ++
 ++    if (qtest_has_accel("tcg")) {
 ++        qtest_add_func("sun4u-tick-disable/latched", test_disable);
+++    }
+++
+++    return g_test_run();
+++}
+diff --git a/debian/patches/wsh/0283-target-sparc-let-one-operand-fpops-ignore-rs1.patch b/debian/patches/wsh/0283-target-sparc-let-one-operand-fpops-ignore-rs1.patch
+new file mode 100644
+index 0000000..5278dc0
+--- /dev/null
++++ b/debian/patches/wsh/0283-target-sparc-let-one-operand-fpops-ignore-rs1.patch
+@@ -0,0 +1,118 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] target/sparc: let one-operand FPops ignore rs1
++
++The FPop1 instructions with one source operand (FMOV, FNEG, FABS,
++FSQRT and the conversions FiTO*, F*TOi, F*TO*, F*TOx, FxTO*) have an
++rs1 field they don't use. The SPARC V8 manual shows it as "unused
++(zero)": software should write zero there, and nothing makes a chip
++trap when it doesn't. Since the move to decodetree (QEMU 8.2) QEMU
++took these instructions only with rs1 0 and raised an illegal
++instruction for any other value; before 8.2 translate.c read only rs2
++and rd for them.
++
++The assembler of Plan 9 from Bell Labs' 2nd Edition (1995) leaves
++rs1 = rd in these words: fitod %f2, %f2 is 0x85a09902, rs1 2. Its
++SPARC binaries ran on the SPARCstation 10 and 20 they were built for,
++so SuperSPARC ignores the field. On QEMU every 2nd Edition program that
++converts an integer to floating point died with "sys: trap: illegal
++instruction" (awk at pc 0x3130), and with awk the kernel build (mk).
++
++The 30 one-operand patterns now match any rs1 ("-----", not decoded).
++insns.decode is shared, so sparc64 takes the same words too: V9's
++reserved-opcode rule (6.3.11) is about opcodes, and these opcodes are
++assigned. No other FPop1 pattern has these opf values, and decodetree
++finds no overlap. What an UltraSPARC does with a nonzero rs1 there was
++not checked on hardware.
++
++Tested: Plan 9 2nd Edition on SS-10 and SS-20, awk 'BEGIN { print
++1+1.5 }' prints 2.5 instead of trapping, and the kernel builds in the
++guest; wsh/0284 tests the words; qtest-sparc and qtest-sparc64 pass.
++
++Forwarded: no
++---
++ target/sparc/insns.decode | 65 +++++++++++++++++++++------------------
++ 1 file changed, 35 insertions(+), 30 deletions(-)
++
++diff --git a/target/sparc/insns.decode b/target/sparc/insns.decode
++index ffc24a0..3c5060b 100644
++--- a/target/sparc/insns.decode
+++++ b/target/sparc/insns.decode
++@@ -314,18 +314,23 @@ RESTORE     10 ..... 111101 ..... . .............          @r_r_ri
++ DONE        10 00000 111110 00000 0 0000000000000
++ RETRY       10 00001 111110 00000 0 0000000000000
++ 
++-FMOVs       10 ..... 110100 00000 0 0000 0001 .....        @r_r2
++-FMOVd       10 ..... 110100 00000 0 0000 0010 .....        @d_d2
++-FMOVq       10 ..... 110100 00000 0 0000 0011 .....        @q_q2
++-FNEGs       10 ..... 110100 00000 0 0000 0101 .....        @r_r2
++-FNEGd       10 ..... 110100 00000 0 0000 0110 .....        @d_d2
++-FNEGq       10 ..... 110100 00000 0 0000 0111 .....        @q_q2
++-FABSs       10 ..... 110100 00000 0 0000 1001 .....        @r_r2
++-FABSd       10 ..... 110100 00000 0 0000 1010 .....        @d_d2
++-FABSq       10 ..... 110100 00000 0 0000 1011 .....        @q_q2
++-FSQRTs      10 ..... 110100 00000 0 0010 1001 .....        @r_r2
++-FSQRTd      10 ..... 110100 00000 0 0010 1010 .....        @d_d2
++-FSQRTq      10 ..... 110100 00000 0 0010 1011 .....        @q_q2
+++# The one-operand FPops below ignore rs1 (bits 18-14). V8 shows the field
+++# as unused (zero), something for software to write as zero, and V7 and V8
+++# chips execute these instructions whatever it holds; Plan 9 from Bell Labs'
+++# assembler (2nd Edition) leaves rs1 = rd there, as in fitod %f2, %f2
+++# (0x85a09902). QEMU before 8.2 ignored it too.
+++FMOVs       10 ..... 110100 ----- 0 0000 0001 .....        @r_r2
+++FMOVd       10 ..... 110100 ----- 0 0000 0010 .....        @d_d2
+++FMOVq       10 ..... 110100 ----- 0 0000 0011 .....        @q_q2
+++FNEGs       10 ..... 110100 ----- 0 0000 0101 .....        @r_r2
+++FNEGd       10 ..... 110100 ----- 0 0000 0110 .....        @d_d2
+++FNEGq       10 ..... 110100 ----- 0 0000 0111 .....        @q_q2
+++FABSs       10 ..... 110100 ----- 0 0000 1001 .....        @r_r2
+++FABSd       10 ..... 110100 ----- 0 0000 1010 .....        @d_d2
+++FABSq       10 ..... 110100 ----- 0 0000 1011 .....        @q_q2
+++FSQRTs      10 ..... 110100 ----- 0 0010 1001 .....        @r_r2
+++FSQRTd      10 ..... 110100 ----- 0 0010 1010 .....        @d_d2
+++FSQRTq      10 ..... 110100 ----- 0 0010 1011 .....        @q_q2
++ FADDs       10 ..... 110100 ..... 0 0100 0001 .....        @r_r_r
++ FADDd       10 ..... 110100 ..... 0 0100 0010 .....        @d_d_d
++ FADDq       10 ..... 110100 ..... 0 0100 0011 .....        @q_q_q
++@@ -351,24 +356,24 @@ FdMULq      10 ..... 110100 ..... 0 0110 1110 .....        @q_d_d
++ FNHADDs     10 ..... 110100 ..... 0 0111 0001 .....        @r_r_r
++ FNHADDd     10 ..... 110100 ..... 0 0111 0010 .....        @d_d_d
++ FNsMULd     10 ..... 110100 ..... 0 0111 1001 .....        @d_r_r
++-FsTOx       10 ..... 110100 00000 0 1000 0001 .....        @d_r2
++-FdTOx       10 ..... 110100 00000 0 1000 0010 .....        @d_d2
++-FqTOx       10 ..... 110100 00000 0 1000 0011 .....        @d_q2
++-FxTOs       10 ..... 110100 00000 0 1000 0100 .....        @r_d2
++-FxTOd       10 ..... 110100 00000 0 1000 1000 .....        @d_d2
++-FxTOq       10 ..... 110100 00000 0 1000 1100 .....        @q_d2
++-FiTOs       10 ..... 110100 00000 0 1100 0100 .....        @r_r2
++-FdTOs       10 ..... 110100 00000 0 1100 0110 .....        @r_d2
++-FqTOs       10 ..... 110100 00000 0 1100 0111 .....        @r_q2
++-FiTOd       10 ..... 110100 00000 0 1100 1000 .....        @d_r2
++-FsTOd       10 ..... 110100 00000 0 1100 1001 .....        @d_r2
++-FqTOd       10 ..... 110100 00000 0 1100 1011 .....        @d_q2
++-FiTOq       10 ..... 110100 00000 0 1100 1100 .....        @q_r2
++-FsTOq       10 ..... 110100 00000 0 1100 1101 .....        @q_r2
++-FdTOq       10 ..... 110100 00000 0 1100 1110 .....        @q_d2
++-FsTOi       10 ..... 110100 00000 0 1101 0001 .....        @r_r2
++-FdTOi       10 ..... 110100 00000 0 1101 0010 .....        @r_d2
++-FqTOi       10 ..... 110100 00000 0 1101 0011 .....        @r_q2
+++FsTOx       10 ..... 110100 ----- 0 1000 0001 .....        @d_r2
+++FdTOx       10 ..... 110100 ----- 0 1000 0010 .....        @d_d2
+++FqTOx       10 ..... 110100 ----- 0 1000 0011 .....        @d_q2
+++FxTOs       10 ..... 110100 ----- 0 1000 0100 .....        @r_d2
+++FxTOd       10 ..... 110100 ----- 0 1000 1000 .....        @d_d2
+++FxTOq       10 ..... 110100 ----- 0 1000 1100 .....        @q_d2
+++FiTOs       10 ..... 110100 ----- 0 1100 0100 .....        @r_r2
+++FdTOs       10 ..... 110100 ----- 0 1100 0110 .....        @r_d2
+++FqTOs       10 ..... 110100 ----- 0 1100 0111 .....        @r_q2
+++FiTOd       10 ..... 110100 ----- 0 1100 1000 .....        @d_r2
+++FsTOd       10 ..... 110100 ----- 0 1100 1001 .....        @d_r2
+++FqTOd       10 ..... 110100 ----- 0 1100 1011 .....        @d_q2
+++FiTOq       10 ..... 110100 ----- 0 1100 1100 .....        @q_r2
+++FsTOq       10 ..... 110100 ----- 0 1100 1101 .....        @q_r2
+++FdTOq       10 ..... 110100 ----- 0 1100 1110 .....        @q_d2
+++FsTOi       10 ..... 110100 ----- 0 1101 0001 .....        @r_r2
+++FdTOi       10 ..... 110100 ----- 0 1101 0010 .....        @r_d2
+++FqTOi       10 ..... 110100 ----- 0 1101 0011 .....        @r_q2
++ 
++ FMOVscc     10 rd:5  110101 0 cond:4 1 cc:1 0 000001 rs2:5
++ FMOVdcc     10 ..... 110101 0 cond:4 1 cc:1 0 000010 ..... \
+diff --git a/debian/patches/wsh/0284-tests-qtest-test-one-operand-fpops-with-rs1-set-on-sun4m.patch b/debian/patches/wsh/0284-tests-qtest-test-one-operand-fpops-with-rs1-set-on-sun4m.patch
+new file mode 100644
+index 0000000..5be85cd
+--- /dev/null
++++ b/debian/patches/wsh/0284-tests-qtest-test-one-operand-fpops-with-rs1-set-on-sun4m.patch
+@@ -0,0 +1,189 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test one-operand FPops with rs1 set on sun4m
++
++sun4m-fpop-rs1-test runs, from a tiny boot PROM, one FPop1 instruction
++with one source operand and a nonzero rs1 on the SS-5, after loading
++its operand into %f2 and %f3 from RAM, and stores the result: it must
++get to the end without a trap and with the right value.
++
++8 cases: Plan 9's fitod %f2, %f2 (0x85a09902, rs1 2; the test checks
++that its encoder makes that word), the same with rs1 0, fitos (rs1 31),
++fstod (3), fdtoi (30), fmovs (17), fnegs (1) and fsqrtd (9). Without
++wsh/0283 every case but rs1 0 takes trap 2 (illegal instruction).
++
++Forwarded: no
++---
++ tests/qtest/meson.build           |   2 +-
++ tests/qtest/sun4m-fpop-rs1-test.c | 150 ++++++++++++++++++++++++++++++
++ 2 files changed, 151 insertions(+), 1 deletion(-)
++ create mode 100644 tests/qtest/sun4m-fpop-rs1-test.c
++
++diff --git a/tests/qtest/meson.build b/tests/qtest/meson.build
++index 8afea5e..e29df54 100644
++--- a/tests/qtest/meson.build
+++++ b/tests/qtest/meson.build
++@@ -211,7 +211,7 @@ qtests_sparc = ['prom-env-test', 'm48t59-test', 'boot-serial-test',
++                 'sun4m-pil-delay-slot-test',
++                 'sun4m-solaris-smp-idle-test',
++                 'sun4m-linux-idle-test',
++-                'sun4m-fsr-rd-test',
+++                'sun4m-fsr-rd-test', 'sun4m-fpop-rs1-test',
++                 'sun4m-cs4231-test',
++                 'sun4m-esp-test',
++                 'sun4m-mmu-ctx-ifetch-test',
++diff --git a/tests/qtest/sun4m-fpop-rs1-test.c b/tests/qtest/sun4m-fpop-rs1-test.c
++new file mode 100644
++index 0000000..d8dcdac
++--- /dev/null
+++++ b/tests/qtest/sun4m-fpop-rs1-test.c
++@@ -0,0 +1,150 @@
+++/*
+++ * QTest: one-operand FPops with rs1 set on sun4m
+++ *
+++ * The FPop1 instructions with one source operand (FMOVs, FNEGs, FSQRTd,
+++ * the conversions) don't use their rs1 field, and V7 and V8 chips execute
+++ * them whatever it holds. Plan 9 from Bell Labs' 2nd Edition assembler
+++ * leaves rs1 = rd there: fitod %f2, %f2 is 0x85a09902. QEMU 8.2 to 11.1
+++ * took these words only with rs1 0 and raised an illegal instruction trap
+++ * for any other rs1.
+++ *
+++ * A boot PROM enables the FPU, loads the operand into %f2 (and %f3) from
+++ * RAM, runs one FPop with rs2 %f2 and the case's rs1 and rd, and stores
+++ * %f<rd> (and %f<rd+1>) to RAM. It must get to the end without a trap,
+++ * with the right result.
+++ *
+++ * SPDX-License-Identifier: GPL-2.0-or-later
+++ */
+++
+++#include "qemu/osdep.h"
+++#include "libqtest.h"
+++#include "qemu/bswap.h"
+++
+++/* RAM: the trap marker, the end marker, the operand and the result */
+++#define RAM_TRAP        0x1020ULL
+++#define RAM_DONE        0x1024ULL
+++#define RAM_OUT         0x1050ULL
+++#define PROM_WORDS      0x200
+++#define CODE            0x100           /* word index of the code */
+++
+++/* FPop1: op 2, op3 0x34 */
+++#define FPOP1(rd, rs1, opf, rs2) \
+++    (0x81a00000u | ((rd) << 25) | ((rs1) << 14) | ((opf) << 5) | (rs2))
+++
+++typedef struct FpopCase {
+++    const char *name;
+++    unsigned opf, rs1, rd;
+++    uint32_t in[2];             /* %f2, %f3 */
+++    uint32_t out[2];            /* %f<rd>, %f<rd+1> */
+++    unsigned words;             /* result words to check */
+++} FpopCase;
+++
+++static const FpopCase cases[] = {
+++    /* Plan 9's fitod %f2, %f2 (0x85a09902): 7 -> 7.0 */
+++    { "fitod-rs1-2", 0xc8, 2, 2, { 7, 0 }, { 0x401c0000, 0 }, 2 },
+++    { "fitod-rs1-0", 0xc8, 0, 4, { 7, 0 }, { 0x401c0000, 0 }, 2 },
+++    { "fitos-rs1-31", 0xc4, 31, 5, { 0xfffffffd, 0 }, { 0xc0400000 }, 1 },
+++    { "fstod-rs1-3", 0xc9, 3, 6, { 0x3fc00000, 0 }, { 0x3ff80000, 0 }, 2 },
+++    { "fdtoi-rs1-30", 0xd2, 30, 5, { 0x40040000, 0 }, { 2 }, 1 },
+++    { "fmovs-rs1-17", 0x01, 17, 6, { 0x12345678, 0 }, { 0x12345678 }, 1 },
+++    { "fnegs-rs1-1", 0x05, 1, 4, { 0x3f800000, 0 }, { 0xbf800000 }, 1 },
+++    { "fsqrtd-rs1-9", 0x2a, 9, 4, { 0x40100000, 0 }, { 0x40000000, 0 }, 2 },
+++};
+++
+++/*
+++ * The PROM: a trap table whose entries store their trap type at RAM_TRAP
+++ * and stop, and at 0x400 the test. It runs from reset: MMU off, so
+++ * instructions come from the PROM and data from RAM.
+++ */
+++static char *write_prom(const FpopCase *c)
+++{
+++    uint32_t code[] = {
+++        0x03000004,                 /* sethi %hi(0x1000), %g1 */
+++        0x82106fa0,                 /* or    %g1, 0xfa0, %g1 */
+++        0x81886000,                 /* wr    %g1, %psr     EF, PIL 15, S, ET */
+++        0x01000000,                 /* nop */
+++        0x01000000,                 /* nop */
+++        0x01000000,                 /* nop */
+++        0x03000004,                 /* sethi %hi(0x1000), %g1 */
+++        0x05000000 | (c->in[0] >> 10),      /* sethi %hi(in0), %g2 */
+++        0x8410a000 | (c->in[0] & 0x3ff),    /* or    %g2, %lo(in0), %g2 */
+++        0xc4206040,                 /* st    %g2, [%g1 + 0x40] */
+++        0x05000000 | (c->in[1] >> 10),      /* sethi %hi(in1), %g2 */
+++        0x8410a000 | (c->in[1] & 0x3ff),    /* or    %g2, %lo(in1), %g2 */
+++        0xc4206044,                 /* st    %g2, [%g1 + 0x44] */
+++        0xc5006040,                 /* ld    [%g1 + 0x40], %f2 */
+++        0xc7006044,                 /* ld    [%g1 + 0x44], %f3 */
+++        FPOP1(c->rd, c->rs1, c->opf, 2),
+++        0xc1206050 | (c->rd << 25),         /* st %f<rd>, [%g1 + 0x50] */
+++        0xc1206054 | ((c->rd + 1) << 25),   /* st %f<rd+1>, [%g1 + 0x54] */
+++        0x86102001,                 /* mov   1, %g3 */
+++        0xc6206024,                 /* st    %g3, [%g1 + 0x24]  done */
+++        0x10800000,                 /* b     . */
+++        0x01000000,                 /*  nop */
+++    };
+++    uint32_t be[PROM_WORDS] = { 0 };
+++    char *path = NULL;
+++    int fd, i;
+++
+++    /* Reset (trap 0): b 0x400 */
+++    be[0] = cpu_to_be32(0x10800000 | CODE);
+++    be[1] = cpu_to_be32(0x01000000);
+++    /* Trap i: store i at RAM_TRAP and stop */
+++    for (i = 1; i < CODE / 4; i++) {
+++        be[4 * i] = cpu_to_be32(0x03000004);         /* sethi %hi(0x1000), %g1 */
+++        be[4 * i + 1] = cpu_to_be32(0x84102000 | i); /* mov   i, %g2 */
+++        be[4 * i + 2] = cpu_to_be32(0xc4206020);     /* st    %g2, [%g1 + 0x20] */
+++        be[4 * i + 3] = cpu_to_be32(0x10800000);     /* b     . */
+++    }
+++    for (i = 0; i < ARRAY_SIZE(code); i++) {
+++        be[CODE + i] = cpu_to_be32(code[i]);
+++    }
+++    fd = g_file_open_tmp("sun4m-fpop-rs1-prom-XXXXXX", &path, NULL);
+++    g_assert_cmpint(fd, >=, 0);
+++    g_assert_cmpint(write(fd, be, sizeof(be)), ==, sizeof(be));
+++    close(fd);
+++    return path;
+++}
+++
+++static void test_fpop_rs1(const void *data)
+++{
+++    const FpopCase *c = data;
+++    g_autofree char *prom = write_prom(c);
+++    gint64 end = g_get_monotonic_time() + 30 * G_TIME_SPAN_SECOND;
+++    QTestState *qts = qtest_initf("-machine SS-5 -accel tcg -bios %s", prom);
+++    unsigned i;
+++
+++    while (qtest_readl(qts, RAM_TRAP) == 0 &&
+++           qtest_readl(qts, RAM_DONE) == 0) {
+++        g_assert_cmpint(g_get_monotonic_time(), <, end);
+++        g_usleep(1000);
+++    }
+++    /* An illegal instruction would be trap type 2 */
+++    g_assert_cmphex(qtest_readl(qts, RAM_TRAP), ==, 0);
+++    g_assert_cmpuint(qtest_readl(qts, RAM_DONE), ==, 1);
+++    for (i = 0; i < c->words; i++) {
+++        g_assert_cmphex(qtest_readl(qts, RAM_OUT + 4 * i), ==, c->out[i]);
+++    }
+++    qtest_quit(qts);
+++    unlink(prom);
+++}
+++
+++int main(int argc, char **argv)
+++{
+++    int i;
+++
+++    g_test_init(&argc, &argv, NULL);
+++
+++    /* The case from Plan 9's awk is that word exactly */
+++    g_assert_cmphex(FPOP1(2, 2, 0xc8, 2), ==, 0x85a09902);
+++
+++    if (qtest_has_accel("tcg")) {
+++        for (i = 0; i < ARRAY_SIZE(cases); i++) {
+++            g_autofree char *name =
+++                g_strdup_printf("sun4m-fpop-rs1/%s", cases[i].name);
+++            qtest_add_data_func(name, &cases[i], test_fpop_rs1);
+++        }
 ++    }
 ++
 ++    return g_test_run();
