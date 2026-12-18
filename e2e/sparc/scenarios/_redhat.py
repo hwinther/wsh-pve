@@ -58,10 +58,10 @@ def boot_disk(m, v, timeout=900):
     """The installed disk to the kernel: OpenBIOS boots SILO from target 3 (by itself, or by path at
     `0 >`), Return at SILO's `boot:` takes the default image (`linux`)."""
     _sparc32.prom_boot(m, v, "disk")
-    if m.expect_any([r"boot: $", r"Linux version 2\.2"], timeout) == 0:
+    if m.expect_any([r"boot: $", r"Linux version 2\.[02]"], timeout) == 0:
         m.snap("SILO")
         m.send("\r")
-        m.expect(r"Linux version 2\.2", 300)
+        m.expect(r"Linux version 2\.[02]", 300)
     m.snap("kernel banner")
 
 

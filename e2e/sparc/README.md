@@ -105,7 +105,7 @@ run. `tests/test_login.py` checks this on a scripted console.
 | `smp-idle.py` | boots an installed Solaris disk with `SMP` CPUs and the bench disk (`DISK2`), checks `psrinfo`, measures QEMU's host CPU use at the shell over `SECONDS` and the guest clock, the echo of `true` and ten `sleep 1`, then times work that has to wake an idle CPU: lmbench `lat_pipe` and `lat_proc fork`, a shell loop of 200 `expr`, a `dd \| cat \| cat` pipeline, bursts of short `nawk` jobs, one and `SMP` copies of Dhrystone and the `nawk` loop; `STRESS` adds `SMP` + 1 shell loops of short jobs, `sleep 1`, pipelines and `expr` for that many seconds with `psrinfo` every 60 s. For `solaris-smp-idle` (`submodules/SPARC.md`, "SMP"); numbers in `result.json` | ~7 min + `STRESS` |
 | `bench-build.py` | boots the build disk with the hand-over CD and a blank labelled `DISK2`, runs `build.sh`, which compiles the benchmarks and makes `DISK2` the bench disk; compile times go to `result.json` | ~3 min (SS-20) |
 | `redhat-install-sparc.py` | Red Hat Linux 6.2 from its CD with kickstart (the answer CD on target 5, written from `IP`/`NETMASK` unless `KS_ISO`), SILO's three screens answered; stops the VM when the install reboots. Needs a Sun-labelled disk (`TEMPLATE`) | ~2.5 min |
-| `redhat-old-install.py` | Red Hat Linux 6.0 or 6.1 (`RELEASE`) from the tree ISO with kickstart onto a new Sun-labelled disk, then a second QEMU boots the disk to `login:` on ttyS0, sets root's password, records `COMMANDS` (and checks `CHECK`), measures the idle guest and powers off (see "Red Hat Linux 6.0 and 6.1 installs"). 6.0 needs `NET_ADMIN` and `/dev/net/tun` | ~2.5-4 min |
+| `redhat-old-install.py` | Red Hat Linux 5.1, 5.2, 6.0 or 6.1 (`RELEASE`) from the tree ISO with kickstart onto a new Sun-labelled disk, then a second QEMU boots the disk to `login:` on ttyS0, sets root's password, records `COMMANDS` (and checks `CHECK`), measures the idle guest and powers off (5.1: halts; see "Red Hat Linux 6.0 and 6.1 installs" and "Red Hat Linux 5.1 and 5.2 installs"). 5.1, 5.2 and 6.0 need `NET_ADMIN` and `/dev/net/tun` | ~2.5-4 min |
 | `redhat-firstboot.py`, `redhat-boot-disk.py` | boot an installed Red Hat 6.2 disk to `login:` on ttyS0; the first sets root's password, the marker, host name, router, DNS and a user, the second records `COMMANDS` (and checks `CHECK`); both `poweroff` | ~1-2 min |
 | `debian-install-sparc.py` | Debian 4.0 (etch) from the netinst CD with a preseed file (the answer CD on target 5, written from `IP`/`NETMASK`/`GATEWAY`/`DNS`/`DOMAIN`/`HOSTNAME` unless `ANSWERS_ISO`), loaded by `preseed/early_command` on SILO's boot line; the packages come from `archive.debian.org` (`NET=user` reaches it); stops the VM when the install reboots, fails at the first question box. Needs QEMU with `wsh/0038` (pve-qemu-kvm 11.1.3-2+wsh20 or later) | ~20 min |
 | `debian-firstboot.py`, `debian-boot-disk.py` | boot an installed Debian 4.0 disk to `login:` on ttyS0; the first sets root's password, the marker and a user, the second records `COMMANDS` (and checks `CHECK`); both `poweroff` | ~1.5 min |
@@ -190,7 +190,7 @@ docker run --rm -v /mnt/os/iso:/mnt/os/iso:ro -v /mnt/os/disks:/mnt/os/disks:ro 
 | `smp` | `smp-soak.py` (the bench disk, `--bench`, `SOAK=600`) with Solaris 2.6 on SS-20 (OpenBIOS) with 2 and 4 CPUs, 2 CPUs and 2048 MB, and on SS-10 with 2 CPUs; `netbsd-smp-soak.py` (`SOAK=600`) with NetBSD 11.1 `GENERIC.MP` on SS-20 (OpenBIOS) with 2 and 4 CPUs, from the stored disk of the install target `netbsd111-sparc-ss20` and the 11.1 CD (`other-os/NetBSD-11.1-sparc.iso` in `--iso`), idle below 10% of a core with 2 CPUs and 20% with 4; needs a package with pve-qemu patch 0019 (before it 2.6 hung with more than one CPU), the 2048 MB case also `wsh/0143` and openbios 0040 | ~95 min |
 | `stopa` | `stop-a.py`: Stop-A on Solaris 2.6 at the console login (SS-5, SS-10, SS-20) and at dtlogin, then `boot` instead of `go`, the chord the wrong way round; SunOS 4.1.4, NetBSD 11.1 (its debugger, `c`), the firmware's own prompt; a break on a ttya console for Solaris 2.6, SunOS 4.1.4, NetBSD 11.1 and the firmware's prompt (needs pve-qemu `wsh/0141`); all OpenBIOS. Needs OpenBIOS with `openbios/patches/0008` (before it Stop-A powered the VM off) | ~30 min |
 | `plan9` | `plan9-boot.py` (see "Plan 9"): Plan 9 2nd Edition on the SS-10 under `ss10_v2.25_rom`, its kernel by `boot net` from the lab's RARP and TFTP server, root from the CD (`other-os/plan9-2e.iso` in `--iso`, where `targets.py` puts it) and from the kfs disk `plan9-2e-ss10.raw` (in `--disks`), to `term%` and a few commands; the CD also on the SS-20 under `ss20_v2.25_rom`, and `awk` with floating point (pve-qemu `wsh/0283`); 8½ on the cg6 and on the cg3 (`VGA`, 1152x900: the console and login on the screen, a window swept with the mouse, the commands typed into it and read by OCR; the FCode ROMs of the package after openbios 0050, and for the cg3 pve-qemu `wsh/0300`). Needs the container with `--cap-add NET_ADMIN --device /dev/net/tun` (the `sparc lab` workflow adds them for this matrix), pve-qemu `wsh/0181` | ~6 min each |
-| `redhat` | `redhat-old-installer.py` (see "Red Hat Linux 5.1-6.1 installers"): the Red Hat Linux 5.1, 5.2, 6.0 and 6.1 installers on the SS-5 (OpenBIOS) with the kernel and ramdisk from the tree ISOs (`other-os/redhat-<release>-sparc-tree.iso` in `--iso`), walked to 5.1's "Partition Disks" and 5.2's "Disk Setup" on ttya (`-global escc.tx-pace-ns=100000`, pve-qemu `wsh/0279`; an older QEMU refuses the property), 6.0's "Installation Class" on the cg3 (a video) and 6.1's "Installation Type" by HTTP from the lab process (user networking), installing nothing; then `redhat-old-install.py` (see "Red Hat Linux 6.0 and 6.1 installs"): 6.0 and 6.1 installed with kickstart (6.0's file by BOOTP and NFS on a tap, so the container needs `--cap-add NET_ADMIN --device /dev/net/tun`; the `sparc lab` workflow adds them for this matrix), booted to `login:` on ttyS0, commands recorded, the idle guest measured (6.1 below 10% of a core, `sparc_linux_idle_match` traced; 6.0's 2.2.5 isn't matched and only recorded) | ~25 s each; installs ~2.5 and ~4 min |
+| `redhat` | `redhat-old-installer.py` (see "Red Hat Linux 5.1-6.1 installers"): the Red Hat Linux 5.1, 5.2, 6.0 and 6.1 installers on the SS-5 (OpenBIOS) with the kernel and ramdisk from the tree ISOs (`other-os/redhat-<release>-sparc-tree.iso` in `--iso`), walked to 5.1's "Partition Disks" and 5.2's "Disk Setup" on ttya (`-global escc.tx-pace-ns=100000`, pve-qemu `wsh/0279`; an older QEMU refuses the property), 6.0's "Installation Class" on the cg3 (a video) and 6.1's "Installation Type" by HTTP from the lab process (user networking), installing nothing; then `redhat-old-install.py` (see "Red Hat Linux 6.0 and 6.1 installs"): 6.0 and 6.1 installed with kickstart (6.0's file by BOOTP and NFS on a tap, so the container needs `--cap-add NET_ADMIN --device /dev/net/tun`; the `sparc lab` workflow adds them for this matrix), booted to `login:` on ttyS0, commands recorded, the idle guest measured (6.1 below 10% of a core, `sparc_linux_idle_match` traced; 6.0's 2.2.5 isn't matched and only recorded); and 5.1 and 5.2 the same way (see "Red Hat Linux 5.1 and 5.2 installs": BOOTP and NFS on the tap too, ttya with `wsh/0279`; their 2.0 idle loop only recorded) | ~25 s each; installs ~2.5-4 min |
 | `solaris10` | (`pve_matrix.py solaris10` runs the same checks on a VM created through PVE) `sparc64-boot-cd.py GUEST=solaris10`: the Solaris 10 1/13 DVD on `sun4u` to the installer's first screen, the language and terminal questions answered on ttya, the IDE disk attached (`dad0`) without `Interrupt not seen after set_features`. **Needs the Sun DVD** `sol-10-u11-ga-sparc-dvd.iso` in `--iso` (Oracle's media, not in the repository) and a package with the patched `openbios-sparc64` and pve-qemu `wsh/0021`; with older packages it fails. `sol10-linktoggle-sparc64` (`sparc64-link-toggle.py`): the DVD to the language menu, then eight link changes through QMP `set_link`, the console answering after each (needs pve-qemu `wsh/0196`-`wsh/0199`; wsh41 and older hang after the first). `sol10-disk-sparc64` boots the installed disk `sol10-sun4u-installed.raw` (made by `solaris10-install-sparc64.py`, Sun software, lab host only) to `console login:` and checks `format`, the DHCP lease on `hme0` and a ping; the disk lives in `/mnt/os/disks`, so run this matrix with `disks_dir=/mnt/os/disks` | ~4 min + ~5 min + ~7 min |
 | `solaris10-install` | `solaris10-install-sparc64.py`: the whole Solaris 10 1/13 text install from the DVD to the IDE disk on `sun4u`, answered on ttya. Manual only, needs `--timeout 9000` (the workflow choice passes it). Through PVE: the install target `sol10-sun4u` ("The Solaris 10 install target") | ~80 min |
 | `sound` | The SS-5's CS4231 ("Sound"): `SOUND=1` on the stored disks of SunOS 4.1.4, Solaris 2.6 and 2.5.1 (OpenBIOS and `ss5.bin`), 7, 8 (both) and 9 (OpenBIOS), serial console; then `fb-display.py SOUND=1` with the 2.6 End User disk on the cg3 (at dtlogin, and on the CDE desktop with `xsetroot` drawing while the tone plays) and on the TCX at depth 8 (desktop and drawing). Manual only | ~35 min |
@@ -3099,6 +3099,59 @@ The kickstart file is `answer_media.kickstart_old()`, saved as `ks.cfg` in the r
 - The `redhat` matrix runs both (`redhat60-install-cg3-openbios-ss5`,
   `redhat61-install-http-openbios-ss5`); the kernel, ramdisk and disk are deleted after each case.
   There is no install target: the trees are lab media, and no stored disk is exported.
+
+### Red Hat Linux 5.1 and 5.2 installs (lab only)
+
+The same scenario (`RELEASE=5.1` or `5.2`) installs the two 2.0 releases the same way as 6.0 and 6.1
+above: kickstart, a Sun-labelled 3 GiB disk, `-no-reboot`, then a second QEMU boots the disk with
+OpenBIOS and SILO to `login:` on ttyS0, root logs in, sets the password, records the commands and
+the idle guest, and ends the machine. Both run on ttya with `-nographic` and
+`-global escc.tx-pace-ns=100000` (pve-qemu `wsh/0279`, as their installers above), installer and
+first boot alike; the installer's kernel is `images/tftpboot.img` (5.1's ramdisk cut out of it).
+No QEMU, OpenBIOS or qemu-server change.
+
+| | 5.1 (2.0.33) | 5.2 (2.0.35) |
+| --- | --- | --- |
+| Kickstart file | `ks`: BOOTP and NFS from the lab on a tap (`kickstart_nfs.py`) | the same |
+| Disk label | the scenario writes `/` (sda1), swap (sda2, 100 MB) and the whole disk (`sunlabel.linux_slices`) | the install targets' Sun label; kickstart's `clearpart`/`part` replace the slices |
+| Screens answered | Partition Disks (Done), Disk Druid (`/` on sda1, Ok), "Congratulations" | "Congratulations" |
+| Packages | Base from the tree ISO on the CD drive (`cdrom`) | the same |
+| SILO, serial getty | installed by the installer without a question; `getty cua0` and `cua0` in `/etc/securetty` (its `setconsole`) | the same |
+| Install (TCG, the lab host) | 64 s from power-on | 48 s |
+| First boot to `login:` | 13 s | 12 s |
+| End | `halt` ("System halted"), then the lab quits QEMU | `poweroff` |
+| Idle (`linux-idle`) | not matched, about 100% of a core | not matched, about 100% of a core |
+
+- **Kickstart on SPARC:** the trees' `doc/README.ks` says kickstart isn't available for SPARC, but the
+  installers have it (the same C installer as 6.0, `misc/src/install` in the tree). `ks=floppy`
+  mounts the floppy as msdos, which the installer's 2.0 kernel refuses ("mount failed: Operation
+  not supported by device"), so both use `ks` alone: BOOTP and NFS, as 6.0. Only the commands in
+  `kickstart.c`'s table work (no `auth`, `skipx` or `reboot`; an unknown one stops at a "Kickstart
+  Error" box), so the install ends at "Congratulations" and Return reboots.
+- **The disk label:** without a Sun label the installers stop at "Corrupt Sun disklabel"
+  (`fdiskOpenDevice()`). 5.2's kickstart partitions a labelled disk. 5.1's doesn't partition on SPARC
+  (`install2.c` calls `kickstartPartitioning()` on i386 and alpha only) and runs its fdisk and Disk
+  Druid, so the scenario writes the Linux slices into the label (ids 0x83, 0x82 and 5 as Linux fdisk
+  writes them) and only assigns `/`. Swap is 100 MB on both: libfdisk refuses a swap partition over
+  127.7 MB ((4096-10) x 8 pages of 4 KiB, the old swap format) with "Not enough free space".
+- **5.1's NIS and DNS lookups:** its installer leaves `lo` down, so glibc's NIS lookups (the port of
+  `ypbind`, for each user or group name an RPM script looks up that `/etc` doesn't have yet) go out
+  of eth0 to 127.0.0.1:111 and each waits for its RPC timeout: linuxconf's `%post` (`groupadd`)
+  held the install for over ten minutes. Its DNS queries to 127.0.0.1:53 cost another 75 s.
+  `kickstart_nfs.py` answers both from 127.0.0.1 on the tap (raw socket; `GETPORT` says not
+  registered, DNS "no such name"), and they fail at once.
+- **The network:** the installers bring eth0 up by BOOTP and write `BOOTPROTO=bootp` whatever the
+  file's `network` line says, so `%post` writes eth0's static configuration (and the gateway).
+- **Idle:** 2.0's idle task is `cpu_idle()` calling the idle system call, whose `sys_idle()` loops
+  over `schedule()`; `linux-idle` doesn't recognise it (no `sparc_linux_idle_*` event at all), so
+  QEMU runs at about 100% of a core and both cases only record the number (`IDLE_BELOW=`). From
+  `/boot/System.map`: 5.2 `cpu_idle` 0xf0012a98, `sys_idle` 0xf00167fc (loop from 0xf001681c,
+  `call schedule` at 0xf00168d0), `schedule` 0xf002bc38; 5.1 `cpu_idle` 0xf0012bc8, `sys_idle`
+  0xf0016890, `schedule` 0xf002be54.
+- **5.1's end:** its SysVinit has no `poweroff` and 2.0.33 no `machine_power_off()` (2.0.35 added it),
+  so the scenario runs `halt` and quits QEMU after "System halted".
+- The `redhat` matrix runs both (`redhat51-install-openbios-ss5`, `redhat52-install-openbios-ss5`);
+  the kernel, ramdisk and disk are deleted after each case. No install target and no stored disk.
 
 ### Disk sizes
 
