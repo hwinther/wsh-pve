@@ -1,8 +1,16 @@
 diff --git a/debian/changelog b/debian/changelog
-index 9da9d72..7441172 100644
+index 9da9d72..14d8a1e 100644
 --- a/debian/changelog
 +++ b/debian/changelog
-@@ -1,10 +1,432 @@
+@@ -1,10 +1,440 @@
++pve-qemu-kvm (11.1.3-4+wsh63) trixie; urgency=medium
++
++  * fix(pve-qemu): pace the sun4m serial Tx interrupt for Linux 2.0
++    (#732)
++  * Refresh patches: pve-qemu
++
++ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Fri, 18 Dec 2026 14:48:13 +0000
++
 +pve-qemu-kvm (11.1.3-4+wsh62) trixie; urgency=medium
 +
 +  * perf(pve-qemu): skip the page-collection lock for stores that hit no
