@@ -302,9 +302,9 @@ MATRICES = {
         ("redhat61-install-http-openbios-ss5", "redhat-old-install.py", None, RHTREE.format("6.1"),
          {"RELEASE": "6.1"}),
         ("redhat51-install-openbios-ss5", "redhat-old-install.py", None, RHTREE.format("5.1"),
-         {"RELEASE": "5.1", "IDLE_BELOW": ""}),
+         {"RELEASE": "5.1"}),
         ("redhat52-install-openbios-ss5", "redhat-old-install.py", None, RHTREE.format("5.2"),
-         {"RELEASE": "5.2", "IDLE_BELOW": ""}),
+         {"RELEASE": "5.2"}),
     ],
 }
 
