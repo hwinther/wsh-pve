@@ -70,10 +70,10 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index bc240a0..6146af2 100644
+index bc240a0..841c9d9 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
-@@ -73,3 +73,225 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
+@@ -73,3 +73,227 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
  pve/0060-PVE-backup-vma-reader-fix-verbose-restore-of-disks-b.patch
  pve/0061-PVE-backup-vma-reader-keep-vmstate-data-at-its-offse.patch
  pve/0062-PVE-backup-pbs-process-chunks-in-parallel.patch
@@ -299,6 +299,8 @@ index bc240a0..6146af2 100644
 +wsh/0272-target-sparc-a-probe-that-misses-the-tlb-no-longer-a.patch
 +wsh/0273-target-sparc-halt-the-cpu-in-the-idle-loop-of-solaris.patch
 +wsh/0274-tests-qtest-test-the-Solaris-2.1-and-2.2-idle-halts-o.patch
++wsh/0277-accel-tcg-look-for-a-TB-under-the-page-lock-before-l.patch
++wsh/0278-tests-qtest-test-stores-to-a-sun4u-page-that-holds-c.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -52366,6 +52368,332 @@ index 0000000..dac9717
 ++    }
 ++#endif
 ++
+++    return g_test_run();
+++}
+diff --git a/debian/patches/wsh/0277-accel-tcg-look-for-a-TB-under-the-page-lock-before-l.patch b/debian/patches/wsh/0277-accel-tcg-look-for-a-TB-under-the-page-lock-before-l.patch
+new file mode 100644
+index 0000000..c9eaa02
+--- /dev/null
++++ b/debian/patches/wsh/0277-accel-tcg-look-for-a-TB-under-the-page-lock-before-l.patch
+@@ -0,0 +1,106 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] accel/tcg: look for a TB under the page lock before locking a
++ page collection
++
++A store to a RAM page that holds translated code goes through
++notdirty_write() to tb_invalidate_phys_range_fast(). That locked a page
++collection first: page_collection_lock() allocates a tree, then locks
++and adds an entry for each page of each TB on the page, all before it
++looks for a TB the store overlaps. Most such stores overlap none, and
++the page keeps its code, so every later store to it comes the same way.
++
++On SPARC that is the common case: the PLT is in the data segment, on
++the same pages as the GOT and the library's data. NetBSD 11.1's awk
++loop on sun4u (one call into libc after another) spent about a third of
++QEMU's host time there: page_collection_lock, page_trylock_add, malloc
++and free, page_find_alloc and the tree's compare (perf, with symbols).
++
++Walk the page's TBs under its own lock first and lock the collection
++only when one overlaps the store. With no TB left on the page the page
++is unprotected, as tb_invalidate_phys_page_range__locked() does.
++
++Measured on NetBSD 11.1 sun4u (OpenBIOS, 512 MB), the series through
++wsh/0268 built twice with the same configure, without and with this
++patch, the two run side by side on two CPUs each, 4 pairs, medians:
++
++  awk loop (1M rounds)         14.87 s  10.17 s  1.43x (1.39-1.50)
++  sh arithmetic loop (20000)    4.48 s   2.48 s  1.82x (1.66-1.87)
++  150 x fork and exec           8.84 s   8.00 s  1.09x
++  boot to login                59.8 s   53.7 s   1.12x
++
++A compiled ALU loop, a deep-recursion loop (window traps) and gzip
++change by less than the spread (0.99-1.01x).
++
++Tested: the sparc64 qtests (boot-serial, endianness, prom-env and the
++sun4u ones, 124 cases) pass; sun4u-smc-test (next patch) passes, and
++fails when the new check never finds a TB.
++
++Forwarded: no
++---
++ accel/tcg/tb-maint.c | 45 +++++++++++++++++++++++++++++++++++++++++++-
++ 1 file changed, 44 insertions(+), 1 deletion(-)
++
++diff --git a/accel/tcg/tb-maint.c b/accel/tcg/tb-maint.c
++index 4313864..ca6681e 100644
++--- a/accel/tcg/tb-maint.c
+++++ b/accel/tcg/tb-maint.c
++@@ -1202,6 +1202,45 @@ void tb_invalidate_phys_range(CPUState *cpu, tb_page_addr_t start,
++     page_collection_unlock(pages);
++ }
++ 
+++/*
+++ * Whether a TB on page @p overlaps [@start, @last], a range in that page.
+++ * Most writes to a page that holds code miss every TB on it: on SPARC the
+++ * PLT is in the data segment, next to the GOT and the library's data, and
+++ * each such write comes here. Answer that under the one page lock, without
+++ * page_collection_lock(), which allocates a tree and an entry for each page
+++ * of each TB on the page. With no TB left on the page, writes to it stop
+++ * taking the slow path, as tb_invalidate_phys_page_range__locked() does.
+++ */
+++static bool tb_page_range_has_tb(PageDesc *p, tb_page_addr_t start,
+++                                 tb_page_addr_t last)
+++{
+++    TranslationBlock *tb;
+++    PageForEachNext n;
+++    bool hit = false;
+++
+++    page_lock(p);
+++    PAGE_FOR_EACH_TB(start, last, p, tb, n) {
+++        tb_page_addr_t tb_start = tb_page_addr0(tb);
+++        tb_page_addr_t tb_last = tb_start + tb->size - 1;
+++
+++        if (n == 0) {
+++            tb_last = MIN(tb_last, tb_start | ~TARGET_PAGE_MASK);
+++        } else {
+++            tb_start = tb_page_addr1(tb);
+++            tb_last = tb_start + (tb_last & ~TARGET_PAGE_MASK);
+++        }
+++        if (!(tb_last < start || tb_start > last)) {
+++            hit = true;
+++            break;
+++        }
+++    }
+++    if (!hit && !p->first_tb) {
+++        tlb_unprotect_code(start);
+++    }
+++    page_unlock(p);
+++    return hit;
+++}
+++
++ /*
++  * len must be <= 8 and start must be a multiple of len.
++  * Called via softmmu_template.h when code areas are written to with
++@@ -1214,8 +1253,12 @@ void tb_invalidate_phys_range_fast(CPUState *cpu, ram_addr_t start,
++ 
++     if (p) {
++         ram_addr_t last = start + len - 1;
++-        struct page_collection *pages = page_collection_lock(start, last);
+++        struct page_collection *pages;
++ 
+++        if (!tb_page_range_has_tb(p, start, last)) {
+++            return;
+++        }
+++        pages = page_collection_lock(start, last);
++         tb_invalidate_phys_page_range__locked(cpu, pages, p,
++                                               start, last, ra);
++         page_collection_unlock(pages);
+diff --git a/debian/patches/wsh/0278-tests-qtest-test-stores-to-a-sun4u-page-that-holds-c.patch b/debian/patches/wsh/0278-tests-qtest-test-stores-to-a-sun4u-page-that-holds-c.patch
+new file mode 100644
+index 0000000..79d2f05
+--- /dev/null
++++ b/debian/patches/wsh/0278-tests-qtest-test-stores-to-a-sun4u-page-that-holds-c.patch
+@@ -0,0 +1,208 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test stores to a sun4u page that holds code
++
++A loop in RAM, run with the MMU off, stores its count and result to
++data words in its own 8K page on each pass: stores to a code page that
++overlap no TB. After 1000 passes it rewrites one of its instructions
++("mov 1, %g1" becomes "mov 2, %g1") with a store and a flush, and runs
++1000 more. The result before the rewrite must come from the old
++instruction, the last one from the new.
++
++It guards wsh/0277, which skips the page collection when a store to a
++code page overlaps no TB: with that check made to never find a TB the
++last result is 1, the stale translation.
++
++Forwarded: no
++---
++ tests/qtest/meson.build      |   2 +-
++ tests/qtest/sun4u-smc-test.c | 168 +++++++++++++++++++++++++++++++++++
++ 2 files changed, 169 insertions(+), 1 deletion(-)
++ create mode 100644 tests/qtest/sun4u-smc-test.c
++
++diff --git a/tests/qtest/meson.build b/tests/qtest/meson.build
++index af1c676..940b116 100644
++--- a/tests/qtest/meson.build
+++++ b/tests/qtest/meson.build
++@@ -237,7 +237,7 @@ qtests_sparc64 = \
++   ['prom-env-test', 'boot-serial-test', 'sun4u-cmd646-test',
++    'sun4u-idprom-test', 'sun4u-softint-test', 'sun4u-idle-test',
++    'sun4u-sabre-irq-test', 'sun4u-sabre-reset-test',
++-   'sun4u-migration-test', 'sun4u-mmu-context-test', 'sun4u-ultra5-test'] +   (host_os != 'windows' ? ['sun4u-sunhme-reset-test', 'sun4u-sab82532-test'] : [])
+++   'sun4u-migration-test', 'sun4u-mmu-context-test', 'sun4u-smc-test', 'sun4u-ultra5-test'] +   (host_os != 'windows' ? ['sun4u-sunhme-reset-test', 'sun4u-sab82532-test'] : [])
++ 
++ qtests_npcm7xx = \
++   ['npcm7xx_adc-test',
++diff --git a/tests/qtest/sun4u-smc-test.c b/tests/qtest/sun4u-smc-test.c
++new file mode 100644
++index 0000000..23da149
++--- /dev/null
+++++ b/tests/qtest/sun4u-smc-test.c
++@@ -0,0 +1,168 @@
+++/*
+++ * QTest: stores to a page that holds translated code on sun4u
+++ *
+++ * A store to a RAM page that holds translated code takes the slow path,
+++ * which invalidates the TBs the store overlaps. Most such stores miss
+++ * every TB (data next to code: on SPARC the PLT sits in the data
+++ * segment), and they must leave the code alone; a store into an
+++ * instruction must make the next run of it see the new one.
+++ *
+++ * The PROM jumps to a loop in RAM that the test wrote, with the MMU off.
+++ * Each pass stores to data words in the loop's own page. After N passes
+++ * the guest rewrites an instruction of the loop ("mov 1, %g1" becomes
+++ * "mov 2, %g1"), flushes it and runs N more passes. The last result must
+++ * come from the new instruction, the one before the rewrite from the old.
+++ *
+++ * SPDX-License-Identifier: GPL-2.0-or-later
+++ */
+++
+++#include "qemu/osdep.h"
+++#include "libqtest.h"
+++#include "qemu/bswap.h"
+++
+++#define CODE_PA         0x10000ULL      /* the loop, in one 8K page */
+++#define DATA_PA         (CODE_PA + 0x800)
+++#define RES_LAST        (DATA_PA + 0x00)  /* %g1 of the last pass */
+++#define RES_COUNT       (DATA_PA + 0x08)  /* passes */
+++#define RES_DONE        (DATA_PA + 0x10)
+++#define RES_BEFORE      (DATA_PA + 0x18)  /* %g1 before the rewrite */
+++#define PASSES          1000            /* each side of the rewrite */
+++
+++#define G0  0
+++#define G1  1
+++#define G2  2
+++#define G3  3
+++#define G4  4
+++#define G5  5
+++
+++#define NOP             0x01000000
+++
+++static uint32_t sethi(uint32_t v, int rd)
+++{
+++    return (rd << 25) | (4 << 22) | (v >> 10);
+++}
+++
+++static uint32_t arith_imm(int op3, int rs1, int imm, int rd)
+++{
+++    return (2u << 30) | (rd << 25) | (op3 << 19) | (rs1 << 14) | (1 << 13) |
+++           (imm & 0x1fff);
+++}
+++
+++#define or_imm(rs1, imm, rd)    arith_imm(0x02, rs1, imm, rd)
+++#define add_imm(rs1, imm, rd)   arith_imm(0x00, rs1, imm, rd)
+++#define sub_imm(rs1, imm, rd)   arith_imm(0x04, rs1, imm, rd)
+++#define mov_imm(imm, rd)        or_imm(G0, imm, rd)
+++#define jmpl_imm(rs1, imm, rd)  arith_imm(0x38, rs1, imm, rd)
+++#define flush_imm(rs1, imm)     arith_imm(0x3b, rs1, imm, 0)
+++
+++/* ld/st [rs1 + imm] */
+++static uint32_t mem_imm(int op3, int rd, int rs1, int imm)
+++{
+++    return (3u << 30) | (rd << 25) | (op3 << 19) | (rs1 << 14) | (1 << 13) |
+++           (imm & 0x1fff);
+++}
+++
+++#define stx_imm(rd, rs1, imm)   mem_imm(0x0e, rd, rs1, imm)
+++#define stw_imm(rd, rs1, imm)   mem_imm(0x04, rd, rs1, imm)
+++
+++/* brz/brnz rs1, from word index from to to */
+++static uint32_t br_to(int rcond, int rs1, int from, int to)
+++{
+++    int d = to - from;
+++
+++    return (rcond << 25) | (3 << 22) | (((d >> 14) & 3) << 20) | (rs1 << 14) |
+++           (d & 0x3fff);
+++}
+++
+++#define brz_to(rs1, from, to)   br_to(1, rs1, from, to)
+++
+++static uint32_t ba_to(int from, int to)
+++{
+++    return (8 << 25) | (2 << 22) | ((to - from) & 0x3fffff);
+++}
+++
+++enum { L_LOOP = 2, L_PATCH = 14, L_DONE = 21 };
+++
+++static void write_loop(QTestState *qts)
+++{
+++    const uint32_t mov2 = mov_imm(2, G1);
+++    const uint32_t code[] = {
+++        [0] = sethi(CODE_PA, G2),
+++        [1] = mov_imm(0, G3),
+++        [L_LOOP] = mov_imm(1, G1),                      /* rewritten */
+++        [3] = stx_imm(G1, G2, RES_LAST - CODE_PA),
+++        [4] = add_imm(G3, 1, G3),
+++        [5] = stx_imm(G3, G2, RES_COUNT - CODE_PA),
+++        [6] = sub_imm(G3, PASSES, G4),
+++        [7] = brz_to(G4, 7, L_PATCH),
+++        [8] = NOP,
+++        [9] = sub_imm(G3, 2 * PASSES, G4),
+++        [10] = brz_to(G4, 10, L_DONE),
+++        [11] = NOP,
+++        [12] = ba_to(12, L_LOOP),
+++        [13] = NOP,
+++        [L_PATCH] = stx_imm(G1, G2, RES_BEFORE - CODE_PA),
+++        [15] = sethi(mov2, G5),
+++        [16] = or_imm(G5, mov2 & 0x3ff, G5),
+++        [17] = stw_imm(G5, G2, L_LOOP * 4),
+++        [18] = flush_imm(G2, L_LOOP * 4),
+++        [19] = ba_to(19, L_LOOP),
+++        [20] = NOP,
+++        [L_DONE] = mov_imm(1, G5),
+++        [22] = stx_imm(G5, G2, RES_DONE - CODE_PA),
+++        [23] = ba_to(23, 23),
+++        [24] = NOP,
+++    };
+++    int i;
+++
+++    for (i = 0; i < ARRAY_SIZE(code); i++) {
+++        qtest_writel(qts, CODE_PA + 4 * i, code[i]);
+++    }
+++}
+++
+++/* PROM: at the power-on reset vector (+ 0x20), jump to the loop */
+++static char *write_prom(void)
+++{
+++    uint32_t be[16] = { 0 };
+++    char *path = NULL;
+++    int fd;
+++
+++    be[8] = cpu_to_be32(sethi(CODE_PA, G1));
+++    be[9] = cpu_to_be32(jmpl_imm(G1, 0, G0));
+++    be[10] = cpu_to_be32(NOP);
+++    fd = g_file_open_tmp("sun4u-smc-XXXXXX.bin", &path, NULL);
+++    g_assert_cmpint(fd, >=, 0);
+++    g_assert_cmpint(write(fd, be, sizeof(be)), ==, sizeof(be));
+++    close(fd);
+++    return path;
+++}
+++
+++static void test_smc(void)
+++{
+++    g_autofree char *prom = write_prom();
+++    QTestState *qts = qtest_initf("-machine sun4u -accel tcg -nodefaults "
+++                                  "-bios %s -S", prom);
+++    int i;
+++
+++    write_loop(qts);
+++    qtest_qmp_assert_success(qts, "{'execute': 'cont'}");
+++    for (i = 0; i < 1000 && !qtest_readq(qts, RES_DONE); i++) {
+++        g_usleep(10 * 1000);
+++    }
+++    g_assert_cmphex(qtest_readq(qts, RES_DONE), ==, 1);
+++    g_assert_cmpuint(qtest_readq(qts, RES_COUNT), ==, 2 * PASSES);
+++    g_assert_cmphex(qtest_readq(qts, RES_BEFORE), ==, 1);
+++    g_assert_cmphex(qtest_readq(qts, RES_LAST), ==, 2);
+++    qtest_quit(qts);
+++    unlink(prom);
+++}
+++
+++int main(int argc, char **argv)
+++{
+++    g_test_init(&argc, &argv, NULL);
+++
+++    if (qtest_has_accel("tcg")) {
+++        qtest_add_func("/sun4u/smc/code-page-stores", test_smc);
+++    }
 ++    return g_test_run();
 ++}
 diff --git a/debian/pve-qemu-kvm.lintian-overrides b/debian/pve-qemu-kvm.lintian-overrides
