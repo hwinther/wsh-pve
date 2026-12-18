@@ -714,7 +714,8 @@ MATRICES["lemu-sun4m-stopa"] = list(MATRICES["stopa"])
 # (idle.py, 60 s after 30 s to settle) with the option on (<guest>-idle: below 10% of a core, the match
 # in trace.log) and off (<guest>-noidle: above 80%, the loop spins). Red Hat 5.2's 2.0.35 (the 2.0
 # matcher: need_resched a global), Red Hat 6.0's 2.2.5 (2.2's matcher with 2.2.5's schedule(), wsh/0315),
-# Red Hat 6.2's 2.2.14 and Debian 4.0's 2.6.18 (the 2.2 to 2.6 matcher; pm_idle stays NULL). The 5.2 and
+# Red Hat 6.2's 2.2.14 (the 2.2 to 2.6 matcher) and Debian 4.0's 2.6.18 (pm_idle stays NULL: its
+# need_resched wait, traced as sparc_linux_idle_match_resched "Linux 2.6.18 idle loop"). The 5.2 and
 # 6.0 disks are redhat-old-install.py's (installed under OpenBIOS on an SS-5, root wshlab). All four with
 # -nographic (NOGRAPHIC=1, qemu-server's `vga: serial0`, as they were installed): with the keyboard's
 # ESCC there, Linux 2.0's keyboard interrupt oopses at boot (it dereferences the VT a serial console
@@ -727,7 +728,7 @@ LEMU_LINUX_IDLE_GUESTS = [
     ("redhat52-ss5", "install-redhat52-ss5.raw", "Linux 2.0 idle loop"),
     ("redhat60-ss5", "install-redhat60-ss5.raw", "Linux 2.2 idle loop"),
     ("redhat62-ss5", "install-redhat62-ss5.raw", "Linux 2.2 idle loop"),
-    ("debian40-ss5", "install-debian40-ss5.raw", "Linux 2.2 idle loop"),
+    ("debian40-ss5", "install-debian40-ss5.raw", r"Linux 2\.6\.18 idle loop"),
 ]
 MATRICES["lemu-sun4m-linux-idle"] = [
     case

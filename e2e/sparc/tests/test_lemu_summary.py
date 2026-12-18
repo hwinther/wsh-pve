@@ -102,7 +102,7 @@ class Matrices(unittest.TestCase):
                 self.assertNotIn("MACHINE", variables)  # the option's default: on
                 loops[name] = variables["TRACE_EXPECT"]
         self.assertEqual(loops["redhat52-ss5-idle"], "Linux 2.0 idle loop")
-        self.assertEqual(loops["debian40-ss5-idle"], "Linux 2.2 idle loop")
+        self.assertRegex("Linux 2.6.18 idle loop: need_resched wait at 0xf0014a5c", loops["debian40-ss5-idle"])
         self.assertFalse(lemu_summary.per_case("sun4m-linux-idle"))
         self.assertIn("linux-idle=off", lemu_summary.IDLE_OFF["sun4m-linux-idle"])
 
