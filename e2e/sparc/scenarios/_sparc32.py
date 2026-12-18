@@ -10,7 +10,7 @@ Variables (lab.py run ... --var KEY=VALUE):
   SMP       CPUs, -smp only when > 1 (SS-10/SS-20: up to 4)  (1)
   CPU       -cpu model, e.g. TI-SuperSparc-II                (none: the machine's default)
   TCG_THREAD single | multi: -accel tcg,thread=...          (none: QEMU's default, multi)
-  VGA       cg3 | tcx | none                                 (cg3)
+  VGA       cg3 | tcx | cg6 | cg14 | none                    (cg3)
   RES       -g WxH[xDEPTH], the framebuffer size              (none: QEMU's 1024x768)
   CONSOLE   serial | fb: where the PROM puts its console     (serial)
             serial = ttya (OpenBIOS: input/output-device=ttya; the Sun PROMs fall back to ttya
@@ -286,6 +286,37 @@ def prom_boot(m, v, target):
     if v.get("PROM_NAME_UNNAMED") == "1":
         name_unnamed_sbus_nodes(m)
     m.send(f"boot {target}\r")
+
+
+def fb_prom_ok(m, timeout=300):
+    """A Sun PROM's `ok` with its console on the framebuffer (a keyboard). With QEMU's blank NVRAM
+    the PROM boots from the network, and on a lance that passes its loopback test it waits for a
+    RARP reply forever: Stop-A takes it to `ok`, as sun_prom_ok does with the console on ttya."""
+    end = time.monotonic() + timeout
+    while True:
+        i = m.fb_expect_any([r"^\s*ok\b", SUN_PROM_RARP_TIMEOUT], max(1, end - time.monotonic()), tail=2)
+        if i == 0:
+            return
+        m.snap("network boot: Stop-A")
+        m.fb_key("stop", "a")
+        m.metrics["prom_stop_a"] = m.metrics.get("prom_stop_a", 0) + 1
+        time.sleep(5)
+
+
+def fb_prom_boot(m, target="disk"):
+    """A Sun PROM with its console on the framebuffer: `ok` (fb_prom_ok), `setenv diag-switch?
+    false` and `boot <target>`. The PROMs find their NVRAM invalid ("Incorrect configuration
+    checksum") and set the defaults with diag-switch? true; `boot disk` from there resets the SS-20
+    PROM, which forgets the command ("Rebooting with command:" and the network again), while with
+    diag-switch? false the reset boots boot-device, the disk. Typed slowly, Return only once the line
+    reads right (the SS-20 PROM drops keys)."""
+    for line in ("setenv diag-switch? false", f"boot {target}"):
+        fb_prom_ok(m)
+        m.fb_stable(3, 120, 1)
+        m.fb_type(line, hold=100, delay=0.3)
+        m.fb_expect(r"ok\s+" + re.escape(line), 20, 2)
+        m.snap(f"PROM: {line}")
+        m.fb_type("\r")
 
 
 def name_unnamed_sbus_nodes(m, name="SUNW,DBRIe"):

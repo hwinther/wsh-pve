@@ -83,7 +83,8 @@ TARGETS: per target
              `tcx`, `ati`: the packages --vga tcx / --vga ati adds that way. Only where it was tested
   vga_after  the framebuffers `lab.py install --vga` was tested with: installed on ttya as always,
              then switched with a reconfigure boot (scenarios/solaris-framebuffer.py): cg3 and tcx on
-             sparc32, ati (the ATI Rage Pro, with qemu-server's Sun keyboard and mouse) on sparc64
+             sparc32 (cg6 and cg14 with the Sun PROMs qemu-server takes them with), ati (the ATI Rage
+             Pro, with qemu-server's Sun keyboard and mouse) on sparc64
 """
 
 import re
@@ -935,6 +936,10 @@ TARGETS = {
         "boot": "scsi3",
         "hostname": "sol8-ss5-prom",
         "net_modes": ["static"],
+        # the cg6 (2026-12-18): solaris-framebuffer.py STEP=prepare and STEP=boot on the stored disk in the
+        # lab's own QEMU (pve-qemu-kvm +wsh64), cgsix attached by the reconfigure boot, dtlogin; not yet
+        # through `lab.py install --vga cg6` on PVE
+        "vga_after": ["cg6"],
         # 47.2 min with up to three other guests on the host: install 40.7, first boot 4, --check 1.9
         "minutes": 47,
         "tested": {"date": "2026-11-20", "packages": PACKAGES_2026_11_20, "with": "--check --export; boot-test"},
@@ -1824,8 +1829,10 @@ def problems():
                        " (Solaris_8/Product, Solaris_9/Product)")
         arch = t.get("profile", {}).get("arch")
         for fb in t.get("vga_after", []):
-            if not solaris or (arch, fb) not in {("sparc", "cg3"), ("sparc", "tcx"), ("sparc64", "ati")}:
-                out.append(f"{name}: vga_after {fb!r}: cg3 or tcx on a sparc32 Solaris target, ati on a sparc64 one")
+            if not solaris or (arch, fb) not in {("sparc", "cg3"), ("sparc", "tcx"), ("sparc", "cg6"), ("sparc", "cg14"),
+                                                 ("sparc64", "ati")}:
+                out.append(f"{name}: vga_after {fb!r}: cg3, tcx, cg6 or cg14 on a sparc32 Solaris target, ati on a"
+                           " sparc64 one")
             elif fb == "tcx" and not (op and op.get("tcx")):
                 out.append(f"{name}: vga_after tcx needs os_packages with its tcx packages")
         for fb in ("tcx", "ati"):

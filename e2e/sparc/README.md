@@ -87,7 +87,7 @@ run. `tests/test_login.py` checks this on a scripted console.
 | `solaris-sound-plays.py` | boots an installed Solaris 8 or 9 (SS-5) and plays `_sound.py`'s tone `PLAYS` times (2 by default) in that boot, each command typed as soon as the prompt is back; `audio.wav` (the tones can touch), the host times, `time`'s `real` and the wav's growth over time (`wav-growth.json`) are kept, and nothing is judged. `TRACE` and `QEMU_ARGS="-msg timestamp=on"` give a write trace with host times. In no matrix (`submodules/SPARC.md`, "Audio") | ~2 min |
 | `solaris-boot-cd.py` | boots an install CD to the installer's first question (language or terminal type) and stops; `IDLE` measures QEMU's host CPU use there | ~1 min |
 | `cg3-display.py` | the cg3 at the size `RES` gives, console on the framebuffer: the PROM banner and, with `DISK`, Solaris to `console login:` (first-boot questions answered by OCR), each screenshot checked for that size and for not being blank | banner: seconds; disk: ~4 min |
-| `fb-display.py` | cg3 or TCX (`VGA`, `RES=1024x768x24` for TCX's 24-bit mode), console on the framebuffer: the banner, Solaris to its login prompt and, with `X=1`, dtlogin, a root login into CDE, the depth (`DEPTH`), the keyboard (`INPUT`), idle CPU (`IDLE`), a drawing benchmark (`BENCH`, `ACCEL` counts TCX's blitter writes) and a soak (`SOAK`); `EXPECT=console` checks why X doesn't start instead. Its checks run on a ttya shell, so the disk needs `PREPARE=1` (or `solaris-tcx-packages.py TTYA_LOGIN=1` first) | X: ~4-5 min; `BENCH=3`: ~8 min |
+| `fb-display.py` | cg3, TCX, cg6 or cg14 (`VGA`, `RES=1024x768x24` for TCX's 24-bit mode, `RES=` for the size QEMU gives the card without `-g`, as qemu-server starts it), console on the framebuffer (a Sun PROM's network boot ended with Stop-A, then `boot disk`): the banner, Solaris to its login prompt and, with `X=1`, dtlogin, a root login into CDE, the depth (`DEPTH`), the keyboard (`INPUT`), idle CPU (`IDLE`), a drawing benchmark (`BENCH`, `ACCEL` counts TCX's blitter writes) and a soak (`SOAK`); `EXPECT=console` checks why X doesn't start instead. Its checks run on a ttya shell, so the disk needs `PREPARE=1` (or `solaris-tcx-packages.py TTYA_LOGIN=1` first) | X: ~4-5 min; `BENCH=3`: ~8 min |
 | `fb-bell.py` | BEL on the cg3 console (keyboard and framebuffer): `7 emit` at the OpenBIOS prompt, then `GUEST` (`solaris`/`sunos4`: `boot disk:a -s`; `netbsd`: a root login) echoes a BEL in its shell, then three; the screenshots show whether the screen inverted and came back, OCR whether the shell answered. `EXPECT=hang` shows the hang of firmware without openbios 0026 (with `info registers`, `$tbr` and the firmware's tick count, `TICKS_SYM`); `LOOP=1` times the firmware's wait loop. Not in a matrix | ~2 min |
 | `solaris-packages.py` | adds `PKGS` from the install CD's `PRODUCT` directory to an installed Solaris (`pkgadd -n` with an admin file, each package's own BASEDIR), checks each with `pkginfo -q`, shuts down; `lab.py install --packages` | ~3 min for two small packages |
 | `solaris-framebuffer.py` | `STEP=prepare`: a temporary root login on ttya and `/reconfigure` on an installed Solaris (on ttya); `STEP=boot` (`VGA`/`CONSOLE=fb`): the reconfigure boot on the framebuffer, `/dev/fb` checked (linked by hand when missing), dtlogin on the screen, the temporary login removed; `lab.py install --vga` | ~2 min each |
@@ -115,7 +115,7 @@ run. `tests/test_login.py` checks this on a scripted console.
 Machine options are variables (`--var KEY=VALUE`), listed at the top of `scenarios/_sparc32.py`:
 `BIOS` (openbios-sparc32, ss5.bin, …), `MACHINE`, `MEM`, `SMP` (`-smp` only when > 1), `CPU` (`-cpu`,
 e.g. `TI-SuperSparc-50`, which the Sun SS-20 PROM needs; none by default), `TCG_THREAD` (`-accel
-tcg,thread=single|multi`), `VGA` (cg3, tcx, none), `RES` (`-g`, e.g. `1152x900`), `CONSOLE`,
+tcg,thread=single|multi`), `VGA` (cg3, tcx, cg6, cg14, none), `RES` (`-g`, e.g. `1152x900`), `CONSOLE`,
 `CDROM_AS` (`hd` for Solaris 2.4/2.5, which only boot the installer from a CD that answers as a disk),
 `TEMPLATE`/`DISK`, `DISK2` (a second disk on target `DISK2_ID`, 4; read only unless `DISK2_RO=0`),
 `REFRESH`, `TRACE` (QEMU trace events into `trace.log`, e.g. `cg3_write` or `esp_*`), `PROM_ENV`
@@ -181,8 +181,8 @@ docker run --rm -v /mnt/os/iso:/mnt/os/iso:ro -v /mnt/os/disks:/mnt/os/disks:ro 
 | ------ | ----- | ---- |
 | `smoke` | Solaris 2.6 disk with OpenBIOS, 2.5.1 disk with `BIOS=ss5.bin`, 2.6 CD to the installer with OpenBIOS; all SS-5 | ~6 min |
 | `machines` | SS-10/SS-20: the 2.6 CD to the installer with OpenBIOS (256 and 512 MB, SS-20 also `SMP=2` and `SMP=4`) and with the Sun SS-20 PROM (`CPU=TI-SuperSparc-50`, 512 MB), the 2.5.1 CD (`CDROM_AS=hd`) with both on SS-20, the 2.1 and 2.2 CDs with the Sun SS-20 PROM (plain `scsi-cd`, pve-qemu `wsh/0270`; QEMU below 10% of a core over 60 s at the installer's first question, `wsh/0271` and `wsh/0273`), and the SS-10/SS-20 installed disks to login (OpenBIOS, SS-20 also 512 and 2048 MB, SS-10 also 1024 MB, and the Sun PROM; more than 512 MB needs pve-qemu `wsh/0143` and openbios 0040) | ~30 min |
-| `display` | `cg3-display.py`: `BIOS=ss5.bin` banner at 1024x768, and the 2.6 disk with OpenBIOS at 1024x768, 1152x900, 1280x1024, 1600x1200 and 1920x1080; `fb-display.py`: the TCX banner at depth 8 and 24 and the cg3 banner with every profile's machine and firmware, and the 2.6 disk without the TCX packages on TCX (no driver, no X) | ~35 min |
-| `display-x` | `fb-display.py X=1 INPUT=1 IDLE=60`: the 2.6 disks (TCX packages added by `PREPARE`) into the CDE desktop on TCX 8, TCX 24 and cg3 with SS-5 (OpenBIOS, `ss5.bin`: not TCX 24), SS-10 and SS-20 (OpenBIOS) | ~100 min |
+| `display` | `cg3-display.py`: `BIOS=ss5.bin` banner at 1024x768, and the 2.6 disk with OpenBIOS at 1024x768, 1152x900, 1280x1024, 1600x1200 and 1920x1080; `fb-display.py`: the TCX banner at depth 8 and 24 and the cg3 banner with every profile's machine and firmware, and the 2.6 disk without the TCX packages on TCX (no driver, no X); the cg6 banner under `ss5.bin`, the SS-20 PROM and the 600MP PROM and the cg14 banner under the SS-20 PROM, and the 2.6 disks to dtlogin on them (submodules/SPARC.md, "cg6 and cg14") | ~50 min |
+| `display-x` | `fb-display.py X=1 INPUT=1 IDLE=60`: the 2.6 disks (TCX packages added by `PREPARE`) into the CDE desktop on TCX 8, TCX 24 and cg3 with SS-5 (OpenBIOS, `ss5.bin`: not TCX 24), SS-10 and SS-20 (OpenBIOS); the cg6 under `ss5.bin` and the SS-20 PROM and the cg14 under the SS-20 PROM (no packages, `RES=`) | ~125 min |
 | `idle` | `idle.py`, OpenBIOS unless stated: Solaris 2.6 on SS-5 and SS-20 with `solaris-idle` (below 10% of a core, `sparc_solaris_idle_match` traced) and with `solaris-idle=off` (above 80%), 2.6 with the `pmc` driver on SS-5 with and without `solaris-idle` (below 10%), 2.5.1 on SS-5 with `ss5.bin` (below 10%, traced), the stored 2.1 and 2.2 disks of `sol21-ss10` and `sol22-ss10` on SS-10 with `solaris-idle` (below 10%, `sparc_solaris_early_idle_match` traced; 2.2's `uname -v` must say `Generic`, the CD's kernel) and 2.2 with `solaris-idle=off` (above 80%), SunOS 4.1.4 with `sunos-idle` (below 10%, and `sparc_sunos_idle_match` traced) and with `sunos-idle=off` (above 80%), NetBSD 11.1 (`apc0` attached, below 10%), Red Hat 6.2 (Linux 2.2.14, the stored disk of the install target `redhat62-ss5`) with `linux-idle` (below 10%, `sparc_linux_idle_match` traced) and with `linux-idle=off` (above 80%), Solaris 2.6 on SS-20 with 2 and 4 CPUs and `solaris-smp-idle` (below 20%, `sparc_solaris_idle_mp_match` traced) and with 2 CPUs and `solaris-smp-idle=off` (above 150%) | ~54 min |
 | `bench` | `bench.py` with Solaris 2.6 on SS-5 (OpenBIOS) and SS-20 (OpenBIOS and the Sun PROM), one CPU each; numbers only, on an otherwise idle host | ~13 min |
 | `sparc64` | `sun4u` (see "sparc64"): the NetBSD 11.1, NetBSD 9.3, OpenBSD 8.0 and Debian 12 CDs to their installers on the serial console, NetBSD 11.1 on the VGA console with the keyboard, the NetBSD 11.1 install, its disk booted twice with DHCP and an HTTP fetch over `sunhme`, with `virtio-net-pci` and `virtio-blk`, and idle: halted in its idle loop (below 10% of a core, `sparc64_idle_match` traced) and with `idle-halt=off` (above 80%; both need a package with pve-qemu `wsh/0042`-`0044`), and `sparc64-reboot.py`: the disk's `reboot` twice and `reboot -- netbsd` once, each back to the firmware's banner and `login:` in the same QEMU process (needs openbios-sparc64 patch 0030, pve-qemu-kvm 11.1.3-4+wsh3 or later; the firmware drops the boot string, so the second case only checks that such a reboot comes back); needs `--disks /mnt/os/disks` | ~38 min |
@@ -3239,7 +3239,8 @@ each).
 ### A framebuffer after the install
 
 `--vga cg3|tcx` (targets with `vga_after`: the Solaris 2.6 and 7 targets on the SS-5, SS-10 and
-SS-20) and `--vga ati` (`sol8-sun4u`, the Rage Pro of sun4u) move a finished install from the serial
+SS-20), `--vga cg6` (`sol8-ss5-prom`, under `ss5.bin`) and `--vga ati` (`sol8-sun4u`, the Rage Pro of
+sun4u) move a finished install from the serial
 console to that framebuffer (`install.Framebuffer`, `solaris-framebuffer.py`; the names below are the
 cg3's, the ati's are at the end):
 
@@ -3249,7 +3250,8 @@ cg3's, the ati's are at the end):
    `touch /reconfigure`.
 2. `qm set --vga cg3` (with `--dbus-display`: `cg3,display=dbus` and, on the SS-5, `audio0:
    device=cs4231,driver=dbus`).
-3. `STEP=boot`: OpenBIOS puts its console on the framebuffer, the reconfigure boot runs there, and the
+3. `STEP=boot`: the firmware puts its console on the framebuffer (a Sun PROM's network boot is ended
+   with Stop-A and `boot disk` typed on the keyboard, `_sparc32.fb_prom_boot`), the reconfigure boot runs there, and the
    scenario logs in on the ttya login. `/dev/fb` must be a character device whose link names the
    driver (`cgthree`); if the boot didn't make it, the scenario loads and links it by hand
    (`modload`, `drvconfig -i cgthree; devlinks`, `ln -s fbs/cgthree0 /dev/fb`, dtlogin restarted;
@@ -3263,6 +3265,12 @@ On Solaris 2.6 under OpenBIOS the reconfigure boot alone makes `/dev/fb` (`/dev/
 It is kept as a fallback, but no tested system needs it: Solaris 2.5.1 on the SS-600MP's Sun PROM
 also gets `/dev/fb` from one reconfigure boot (2026-12-01, "Framebuffer and shutdown tests"). Its
 `modload /kernel/drv/<driver>` isn't where 2.5.1 has cgthree (`/platform/sun4m/kernel/drv`).
+
+The cg6 needs no packages: Solaris 8 under `ss5.bin` attaches `cgsix` in the reconfigure boot and
+dtlogin comes up (2026-12-18, the two steps on the stored disk in the lab's QEMU, not yet through
+`lab.py install` on PVE). Solaris 2.5.1 under `ss5.bin` attaches `cgsix` too but shows nothing on the
+cg6 after `boot disk` and starts no dtlogin, so `sol251-ss5` has no `vga_after`. No target lists the
+cg14 (only the SS-20 PROM drives it, and no Solaris install target uses that PROM).
 
 `--vga tcx` first adds the TCX packages (`os_packages["tcx"]`) through `MediaPackages`.
 `--dbus-display` only writes the VM config, with `audio0` only on the SS-5 (qemu-server refuses it on

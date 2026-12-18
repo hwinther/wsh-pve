@@ -54,6 +54,12 @@ DISPLAY_PROFILES = [("openbios-ss5", {}), ("ss5bin-ss5", {"BIOS": "ss5.bin"}),
                     ("openbios-ss10", {"MACHINE": "SS-10"}), ("openbios-ss20", {"MACHINE": "SS-20"}),
                     ("ss20prom-ss20", SS20PROM)]
 DISPLAY_DISKS = [SOL26, SOL26, SOL26SS10, SOL26SS20, SOL26SS20PROM]
+# The cg6 and cg14 (pve-qemu wsh/0256) with the firmware that drives them (qemu-server's
+# $sparc32_display_where; submodules/SPARC.md, "cg6 and cg14"), at the size QEMU gives them without -g
+# (RES empty), as qemu-server starts them, and the 2.6 disk installed for each
+CG6_PROFILES = [("ss5bin-ss5", {"BIOS": "ss5.bin"}, SOL26), ("ss20prom-ss20", SS20PROM, SOL26SS20PROM),
+                ("ss600mpprom-ss600mp", {"MACHINE": "SS-600MP", "BIOS": "ss600mp.bin"}, None)]
+CG14_PROFILES = [("ss20prom-ss20", SS20PROM, SOL26SS20PROM)]
 BENCH = {"DISK2": "@bench"}  # the bench disk (--bench), on target 4 read only (README: "The bench disk")
 MATRICES = {
     "smoke": [
@@ -147,6 +153,13 @@ MATRICES = {
         ("sol26-disk-openbios-tcx-nodriver-ss5", "fb-display.py", SOL26, CD26,
          {"VGA": "tcx", "PREPARE": "1", "PKGS": "", "EXPECT": "console", "DRIVER_EXPECT": "Can.t find driver",
           "XERR_EXPECT": "unknown type|Error loading module"}),
+        # cg6 and cg14: the Sun PROM's banner on each, and the 2.6 disk to dtlogin on it (the End User
+        # install has the cgsix and cgfourteen drivers; Stop-A ends the PROM's network boot, `boot disk`)
+        *[(f"{vga}-{name}", "fb-display.py", None, None, {"VGA": vga, "RES": "", **extra})
+          for vga, profiles in (("cg6", CG6_PROFILES), ("cg14", CG14_PROFILES)) for name, extra, _ in profiles],
+        *[(f"sol26-disk-{vga}-{name}", "fb-display.py", disk, None, {"VGA": vga, "RES": "", "SETTLE": "5", **extra})
+          for vga, profiles in (("cg6", CG6_PROFILES), ("cg14", CG14_PROFILES)) for name, extra, disk in profiles
+          if disk],
     ],
     # The 2.6 disks into the CDE desktop on TCX (depth 8 and 24) and cg3: PREPARE adds the TCX packages
     # and a ttya login first, then dtlogin, root's CDE session, the depth, the keyboard, idle CPU.
@@ -159,6 +172,13 @@ MATRICES = {
         for vga, d in (("tcx", 8), ("tcx", 24), ("cg3", 8))
         for (name, extra), disk in zip(DISPLAY_PROFILES, DISPLAY_DISKS)
         if name != "ss20prom-ss20" and not (d == 24 and name == "ss5bin-ss5")
+    ] + [
+        # cg6 and cg14 under the Sun PROMs: the drivers are in every 2.6 install (PREPARE only for the
+        # ttya shell, no packages), at the size QEMU gives them without -g
+        (f"sol26-x-{vga}-{name}", "fb-display.py", disk, CD26,
+         {"VGA": vga, "RES": "", "PREPARE": "1", "PKGS": "", "X": "1", "DEPTH": "8", "INPUT": "1", "IDLE": "60",
+          "DRIVER_EXPECT": {"cg6": "cgsix", "cg14": "cgfourteen"}[vga], **extra})
+        for vga, profiles in (("cg6", CG6_PROFILES), ("cg14", CG14_PROFILES)) for name, extra, disk in profiles if disk
     ],
     # Host CPU use of an idle guest (needs a package with the idle patches, submodules/SPARC.md):
     # Solaris 2.5.1 and 2.6 are halted in their idle loop by the solaris-idle machine option (on by
