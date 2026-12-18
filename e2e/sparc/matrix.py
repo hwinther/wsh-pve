@@ -28,6 +28,8 @@ SOL26PMC = "sol26-enduser-pmc-installed.raw"  # SOL26 + the pmc driver (README: 
 SUNOS414 = "sunos414-installed.raw"  # Quick Install, Programmer set (README: "SunOS 4.1.4")
 SUNOS = {"PROMPT": "login:", "BUSY": "dd if=/dev/zero of=/dev/null count=20000"}
 NETBSD111 = "netbsd111-installed.raw"  # sysinst Minimal installation (README: "Idle")
+PLAN9CD = "plan9-2e.iso"  # Plan 9 2nd Edition CD, from the Plan 9 Foundation's history archive
+PLAN9DISK = "plan9-2e-ss10.raw"  # 1 GB, prep -a + kfs, the CD's tree and a kfs kernel (README: "Plan 9")
 # The same End User install on SS-10 and SS-20 (each machine needs its own install), the last one with
 # the Sun SS-20 PROM. That PROM only runs with -cpu TI-SuperSparc-40/50/60 (submodules/SPARC.md).
 SOL26SS10, SOL26SS20 = "sol26-enduser-ss10-installed.raw", "sol26-enduser-ss20-installed.raw"
@@ -230,6 +232,16 @@ MATRICES = {
          {"GUEST": "netbsd", "CONSOLE": "serial", "BREAK": "1", "SHELL": "0", "EXPECT": "db>", "RESUME": "c"}),
         ("stopa-break-firmware-prompt-openbios-ss5", "stop-a.py", None, None,
          {"GUEST": "none", "CONSOLE": "serial", "BREAK": "1", "EXPECT": "none"}),
+    ],
+    # Plan 9 2nd Edition on the SS-10 under Sun's PROM (scenarios/plan9-boot.py, README "Plan 9"): the
+    # kernel by `boot net` from the lab's RARP and TFTP server (so the lab container needs NET_ADMIN and
+    # /dev/net/tun), root from the CD, and from the kfs disk the install made (PLAN9DISK, whose boot
+    # partition holds the kernel built on it). Needs pve-qemu wsh/0181 (IOMMU_BYPASS).
+    "plan9": [
+        ("plan9-2e-cd-ss10prom-ss10", "plan9-boot.py", None, PLAN9CD, {}),
+        ("plan9-2e-disk-ss10prom-ss10", "plan9-boot.py", PLAN9DISK, None, {}),
+        ("plan9-2e-cd-ss20prom-ss20", "plan9-boot.py", None, PLAN9CD,
+         {"MACHINE": "SS-20", "BIOS": "ss20_v2.25_rom", "CPU": "TI-SuperSparc-50"}),
     ],
 }
 

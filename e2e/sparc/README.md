@@ -188,6 +188,7 @@ docker run --rm -v /mnt/os/iso:/mnt/os/iso:ro -v /mnt/os/disks:/mnt/os/disks:ro 
 | `benchdisk` | `bench-disk.py` (the bench disk, `--bench`) with Solaris 2.6 on SS-5 (OpenBIOS, `ss5.bin`), SS-10 (OpenBIOS) and SS-20 (OpenBIOS, the Sun PROM), and 2.5.1 on SS-5 (`ss5.bin`); one CPU, 256 MB, QEMU user networking for the `le0` tests; numbers only, on an otherwise idle host | ~65 min |
 | `smp` | `smp-soak.py` (the bench disk, `--bench`, `SOAK=600`) with Solaris 2.6 on SS-20 (OpenBIOS) with 2 and 4 CPUs, 2 CPUs and 2048 MB, and on SS-10 with 2 CPUs; `netbsd-smp-soak.py` (`SOAK=600`) with NetBSD 11.1 `GENERIC.MP` on SS-20 (OpenBIOS) with 2 and 4 CPUs, from the stored disk of the install target `netbsd111-sparc-ss20` and the 11.1 CD (`other-os/NetBSD-11.1-sparc.iso` in `--iso`), idle below 10% of a core with 2 CPUs and 20% with 4; needs a package with pve-qemu patch 0019 (before it 2.6 hung with more than one CPU), the 2048 MB case also `wsh/0143` and openbios 0040 | ~95 min |
 | `stopa` | `stop-a.py`: Stop-A on Solaris 2.6 at the console login (SS-5, SS-10, SS-20) and at dtlogin, then `boot` instead of `go`, the chord the wrong way round; SunOS 4.1.4, NetBSD 11.1 (its debugger, `c`), the firmware's own prompt; a break on a ttya console for Solaris 2.6, SunOS 4.1.4, NetBSD 11.1 and the firmware's prompt (needs pve-qemu `wsh/0141`); all OpenBIOS. Needs OpenBIOS with `openbios/patches/0008` (before it Stop-A powered the VM off) | ~30 min |
+| `plan9` | `plan9-boot.py` (see "Plan 9"): Plan 9 2nd Edition on the SS-10 under `ss10_v2.25_rom`, its kernel by `boot net` from the lab's RARP and TFTP server, root from the CD (`plan9-2e.iso` in `--iso`) and from the kfs disk `plan9-2e-ss10.raw` (in `--disks`), to `term%` and a few commands; the CD also on the SS-20 under `ss20_v2.25_rom`. Needs the container with `--cap-add NET_ADMIN --device /dev/net/tun`, pve-qemu `wsh/0181` and a QEMU that ignores FPop1's unused rs1 field (see "Plan 9") | ~6 min each |
 | `solaris10` | (`pve_matrix.py solaris10` runs the same checks on a VM created through PVE) `sparc64-boot-cd.py GUEST=solaris10`: the Solaris 10 1/13 DVD on `sun4u` to the installer's first screen, the language and terminal questions answered on ttya, the IDE disk attached (`dad0`) without `Interrupt not seen after set_features`. **Needs the Sun DVD** `sol-10-u11-ga-sparc-dvd.iso` in `--iso` (Oracle's media, not in the repository) and a package with the patched `openbios-sparc64` and pve-qemu `wsh/0021`; with older packages it fails. `sol10-linktoggle-sparc64` (`sparc64-link-toggle.py`): the DVD to the language menu, then eight link changes through QMP `set_link`, the console answering after each (needs pve-qemu `wsh/0196`-`wsh/0199`; wsh41 and older hang after the first). `sol10-disk-sparc64` boots the installed disk `sol10-sun4u-installed.raw` (made by `solaris10-install-sparc64.py`, Sun software, lab host only) to `console login:` and checks `format`, the DHCP lease on `hme0` and a ping; the disk lives in `/mnt/os/disks`, so run this matrix with `disks_dir=/mnt/os/disks` | ~4 min + ~5 min + ~7 min |
 | `solaris10-install` | `solaris10-install-sparc64.py`: the whole Solaris 10 1/13 text install from the DVD to the IDE disk on `sun4u`, answered on ttya. Manual only, needs `--timeout 9000` (the workflow choice passes it). Through PVE: the install target `sol10-sun4u` ("The Solaris 10 install target") | ~80 min |
 | `sound` | The SS-5's CS4231 ("Sound"): `SOUND=1` on the stored disks of SunOS 4.1.4, Solaris 2.6 and 2.5.1 (OpenBIOS and `ss5.bin`), 7, 8 (both) and 9 (OpenBIOS), serial console; then `fb-display.py SOUND=1` with the 2.6 End User disk on the cg3 (at dtlogin, and on the CDE desktop with `xsetroot` drawing while the tone plays) and on the TCX at depth 8 (desktop and drawing). Manual only | ~35 min |
@@ -2921,6 +2922,67 @@ packages have both and the scenarios below exist. What a scenario will have to d
   alert after the reboot, take Return.
 - **Times** (TCG, one guest at a time or two): the CD stage 2-4 min, the packages 6 min (NeXTSTEP,
   293 MB) to 15 min (OPENSTEP, 532 MB), each boot to the desktop 2-3 min.
+
+### Plan 9 (lab only)
+
+Plan 9 from Bell Labs had a SPARC kernel in two editions: the 1st (1992) and 2nd (1995) for sun4c
+(`sys/src/9/ss`: SPARCstation 1, 1+, 2, IPC, IPX, SLC), which QEMU doesn't emulate, and the 2nd also for
+sun4m (`sys/src/9/ss10`: SPARCstation 10 and 20; the same kernel runs on QEMU's SS-20 under
+`ss20_v2.25_rom` with `CPU=TI-SuperSparc-50`, the qemu-server profile's firmware). The 3rd (2000) and 4th editions keep the SPARC compilers and
+binaries but no SPARC kernel. So the lab runs the 2nd Edition (the Plan 9 Foundation's history archive,
+`plan9-2e.iso`, MIT licence) on the SS-10; `targets.py` lists `plan9-2e-ss20` in the catalogue.
+
+`scenarios/plan9-boot.py` boots it on ttya (9600 baud, the kernel's console is the SCC's channel A):
+
+- **The kernel comes over the network.** The 2nd Edition's SPARC terminals loaded it by the PROM's
+  `boot net`. `NETBOOT=<file>` (`_sparc32.py`, `netboot.py`) answers the PROM's RARP with 10.0.2.15
+  and its TFTP read (`0A00020F.SUN4M`) with the file, on the lab's tap; so the container needs
+  `--cap-add NET_ADMIN --device /dev/net/tun`. `KERNEL=cd` takes `/sparc/9ss10cd` from the CD
+  (9660 file server built in, root `#R6/cd6`), `KERNEL=disk` the a.out in the disk's boot partition.
+- **Sun's SS-10 PROM, not OpenBIOS.** The kernel reads the ID PROM through the PROM's mapping of
+  the NVRAM (virtual `0xffedc000`) and kills itself (`*(ulong*)~0=0`) without machine type `0x72`;
+  under OpenBIOS it dies in `confinit` (unaligned access) or QEMU stops with `Trap 0x24 (Coprocessor
+  Disabled) while interrupts disabled` at `0xe00021e4`. `ss10_v2.25_rom` gets through POST on QEMU's
+  SS-10 with pve-qemu-kvm 11.1.3-4+wsh57 ("SPARCstation 10 (1 X SuperSPARC-II)"; the older notes in
+  `submodules/SPARC.md` that it stops at `Cpu #0 Data Access Error` predate that).
+- **448 MB, and seven memory banks.** The kernel sizes memory by writing to all eight 64 MB SIMM
+  slots. QEMU's SS-10 raises a Data Access Error for an empty one (`panic: kernel trap: trap: unknown
+  trap 41 pc=0xe007eb5c` with 128 MB) where the real machine, with ECC off, doesn't; with all eight
+  the eighth is beyond the 7 x 64 MB the kernel maps at `KZERO`. The scenario patches the CD kernel's
+  sysparam entry to seven banks; the disk kernel is built that way.
+- **`IOMMU_BYPASS=1`** (`-global sun4m-iommu.enable-bit=on`, pve-qemu `wsh/0181`): the kernel leaves
+  the IOMMU off and gives the ESP physical addresses. Without it QEMU translates them anyway, the
+  first SCSI transfer after login faults, the IOMMU's level 15 interrupt stays up (a storm from
+  `scsiintr`) and QEMU stops with a Data Access Error with traps off at `0xe0004338` (`traplink+0x10`).
+- **FPop1's rs1 field.** The 2nd Edition's assembler leaves rs1 = rd in one-operand FP instructions
+  (`fitod %f2,%f2` is `0x85a09902`, rs1 = 2). QEMU's `target/sparc/insns.decode` (11.1.3) wants
+  `00000` there and raises an illegal instruction, so every 2nd Edition binary that converts an
+  integer to floating point dies: `awk: suicide: sys: trap: illegal instruction pc=0x3130`, and with
+  it `mk` of a kernel. The SS-10 the binaries were made for ignores the field. Marking rs1 as unused
+  (`-----`) in the 30 one-operand FPop1 patterns fixes it. The `plan9` matrix's commands use no floating point and pass without
+  the change; the install below (`mk` runs `awk`) needs it.
+- **No 8 1/2.** The kernel finds a framebuffer by "cgthree", "cgsix" or "bwtwo" in the first bytes of
+  an SBus slot, at a fixed 1152x900; QEMU's cg3 FCode begins otherwise, so `8½: open /dev/bitblt:
+  file does not exist` and rc on ttya. `VGA=none`.
+
+The installed disk (`plan9-2e-ss10.raw`, 1 GB) is made by hand from the CD boot, as the 2nd
+Edition's `install.ms` describes, typed on ttya (QEMU with the FPop1 change):
+
+```
+disk/prep -a '#w3/sd3'                      # boot, swap, nvram, fs partitions
+disk/kfs -r -f '#w3/sd3fs'                  # a new kfs, served on /srv/kfs
+mount -c /srv/kfs /n/server; disk/kfscmd allow; bind -c /n/server/tmp /tmp
+disk/mkfs -a /n/server/proto | disk/mkext -d /n/server    # proto: the CD's tree (adm lib rc sparc sys usr ...)
+cd /n/server/sys/src/9/ss10
+sed -e 's/k9660srv.root/kfs.root/' -e 's;#R6/cd6;#w3/sd3;' ss10cd > ss10disk
+# main.c: sysparam 0x72 nbank 8 -> 7; sunmmu.h is missing from the CD and l.s needs nothing from it: an empty file
+rc ../port/mkdevh ss10 ss10cpu ss10cd ss10disk > devtab.h
+mk 'CONF=ss10disk' 'CONFLIST=ss10 ss10cpu ss10cd ss10disk'
+cp 9ss10disk '#w3/sd3boot'; disk/kfscmd sync; disk/kfscmd halt
+```
+
+About 240 MB copied in 25 minutes; the kernel builds in about 5 minutes. Each boot to `term%` takes
+2-3 minutes (most of it the PROM's POST and the TFTP transfer).
 
 ### Disk sizes
 
