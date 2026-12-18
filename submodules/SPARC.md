@@ -227,6 +227,8 @@ maintains the patches.
 | `0272-target-sparc-a-probe-that-misses-the-tlb-no-longer-a` | sun4m `tlb_fill` hit `assert(!probe)` when an idle helper's `probe_access_flags` (0012, 0014, 0271) found the page out of the TLB, and QEMU aborted (Solaris 2.1 under load). A probe with no mapping now returns false, with no trap, no fault register change and no no-fault mapping; sun4u already did | [LEMU `f44aa2c9`](https://github.com/tenox7/lemu/commit/f44aa2c940343cc6a29c333a984d0f62d93378c3) | not in QEMU (LEMU origin, not proposed) |
 | `0273-target-sparc-halt-the-cpu-in-the-idle-loop-of-solaris` | The Generic (unpatched) Solaris 2.2 kernel of the lab's `Solaris_2.2.img` (`uname -v`: `Generic`) didn't match 0271: its `idle()` tests `CPU->cpu_disp.disp_maxrunpri` (a signed halfword, -1 when no thread is queued; `disp()` makes the same test) with `cmp %l1, -1` and reloads it with `ldsh [%i5 + 0x38], %l1` in the delay slot, where LEMU's patched 2.2 has `tst` of `disp_nrunnable` and `ld`; the other eight words are the same (the loop at 0xf0047ad0-0xf0047af4 of the stored `sol22-ss10` disk's `/kernel/unix`, from its symbol table). `gen_solaris_early_idle()` takes both forms; for this one the helper reads the aligned word that holds the halfword and halts while the halfword is -1 and `ncpus` is 1 (a new helper argument, the value of `*work & mask` when the loop has nothing to do). Trace: `Solaris 2.2 Generic idle loop`. Hand-written; changes 0271's helper signature and 2.2 matcher. Lab: the stored `sol22-ss10` disk (SS-10, OpenBIOS) at 3.0% of a core idle at the shell (101.5% with `solaris-idle=off`), clock drift 0 s, ten `sleep 1` in 10.0 s; the 2.2 CD's installer at its first question (SS-20, Sun's 2.25 PROM) 2.0% over 60 s, traced; 2.1 as before (disk 3.5%, CD 2.0%); 2.5.1 (SS-5, `ss5.bin`) 2.8%, 2.6 3.4% (SS-5) and 3.6% (SS-20), all traced as before. qtest 0274 | ours, on 0271 (LEMU) | not in QEMU (not proposed) |
 | `0274-tests-qtest-test-the-Solaris-2.1-and-2.2-idle-halts-o` | `sun4m-solaris-early-idle-test`: a boot PROM runs the idle loop of 2.1, of the patched 2.2 (0271) and of the Generic 2.2 (0273) word for word, with the kernel variables set in RAM before the CPU starts; the test reads the trace (match and halts) and counts a fake `swtch` and the code after the loop. 26 cases: halts with nothing to do (SS-5, SS-10, SS-20; another CPU's bit; only the other halfword of the word; `disp_maxrunpri` as the word's second halfword), no halt with `solaris-idle=off`, work (`dqactmap` bit, `disp_nrunnable` 1, `disp_maxrunpri` 0 or 59), `ncpus` 2, PIL 15, `-smp 2` or a word not the kernel's; with a 1 ms counter-timer every tick wakes the CPU and the loop halts again. Without 0273 the 2.1 and patched 2.2 cases pass and the first Generic 2.2 case fails (no match in the trace; the run stops there). Needs the log trace backend. `qtest-sparc` 41 OK, 2 skipped, `qmp-test` `oob` fails as before | ours | not in QEMU |
+| `0275-hw-sparc64-turning-a-tick-compare-off-drops-the-inte` | A write to `%tick_cmpr` (`%stick_cmpr`) that turns an enabled compare off clears the TICK_INT (STICK_INT) the compare latched in `%softint` and the guest hasn't cleared; a bit the guest posted with `%set_softint` stays, `%hstick` is unchanged. The hardware keeps the bit. FreeBSD 12.4 under OpenBoot stops OpenBoot's 10 ms clock at `%pil` 14 without clearing it, a match in that 0.5-1.8 ms TCG window reached FreeBSD's `tl1_intr` inside OpenBoot's `SUNW,set-trap-table`, and QEMU stopped with `Trap 0x0010 while trap level (5) >= MAXTL (5)` on about 8% of boots. Trace event `sparc64_cpu_tick_drop_latched` | ours | not in QEMU |
+| `0276-tests-qtest-test-that-turning-the-tick-compare-off-d` | qtest `sun4u-tick-disable-test`: a boot PROM lets the tick compare latch TICK_INT with interrupts off, turns it off (bit cleared), then posts TICK_INT itself and turns a far compare off (bit kept). The first check fails without 0275 | ours | not in QEMU |
 
 The ESCC, cg3, SunOS idle, `%fsr` (0026) and CS4231 sound (0028-0029) patches are by Antoni Sawicki, from [LEMU](https://github.com/tenox7/lemu), a QEMU
 fork for vintage machines (GPLv2, like QEMU). LEMU states that its code won't be sent to QEMU, so we
@@ -7397,6 +7399,69 @@ package's OpenBIOS), `date +%s` moved 30 s in 30.13 s; OpenBSD 8.0 4.4%, 30 s in
 3.7%, `sleep 30` took 30.14 s (its `date` has no `%s`). A FreeBSD 12.4 boot under OpenBoot, traced the
 same way, zeroes `%tick` at `%pil` 14 and disables the compare itself right after, so the FreeBSD
 `Trap 0x0010 while trap level (5) >= MAXTL` seen under OpenBoot on 2026-12-18 is not this.
+
+### FreeBSD 12.4's MAXTL abort under OpenBoot (`wsh/0275`-`0276`, 2026-12-18)
+
+FreeBSD 12.4 from the stored disk under OpenBoot 3.31 sometimes stopped QEMU right after
+`jumping to kernel entry at 0xc00c0000.` with `qemu: fatal: Trap 0x0010 while trap level (5) >=
+MAXTL (5), Error state`, pc `c0e14200`, `%tba` `c0e169a0`. Every abort had the same registers.
+
+- **Rate.** FreeBSD boots to the kernel's copyright line, two containers of four guests at a time
+  (eight on 8 host CPUs): published +wsh56 4 of 48, with virtio-net on pciB and with no NIC alike;
+  a build of main (wsh57) 10 of 112; debug builds of main 8 of 108. About 8%, 22 of 268.
+- **What happens** (a ring of the last traps, `wrpr %tba`, `%pil`, `%softint` and tick writes,
+  dumped at the bad `%tba`). OpenBoot's clock is the tick compare on level 14 every 10 ms: its
+  handler zeroes `%tick` and leaves `%tick_cmpr` as it was. FreeBSD's `_start` raises `%pil` to 14;
+  `sparc64_init()` then calls `tick_clear()` (`%tick` = 0) and `tick_stop()` (`%tick_cmpr` with
+  INT_DIS) but doesn't clear TICK_INT. When the compare matches between `%pil` 14 and `tick_stop()`,
+  TICK_INT stays set. `cpu_setregs()` writes FreeBSD's `%tba` (`tl0_base`, 0xc00b0000) and sets
+  `%tl` to 1, and `sun4u_set_traptable()` calls OpenBoot's `SUNW,set-trap-table`, whose Forth lowers
+  `%pil` to 13 (`pil!` at 0xf0023708) with interrupts on. The level 14 interrupt is taken at
+  0xf002370c through FreeBSD's table: `tl1_intr` -> `intr_stray_level` -> `printf`. Back in
+  OpenBoot, its `tba!` (0xf0023638) writes 0xc0e169a0, the address of `thread0`, to `%tba`. The next
+  trap (a data MMU miss) fetches from 0xc0e10000 + 0x68 << 5, zeroes in the kernel's bss: `illtrap`,
+  trap 0x10 at 0xc0e14200, the same again, up to MAXTL.
+- **Why under QEMU.** The window from `%pil` 14 to `tick_stop()` is about 30 instructions with no
+  traps. Its virtual time (`QEMU_CLOCK_VIRTUAL`) measured 0.5-0.7 ms with one guest and 0.6-1.8 ms
+  with eight: the first block on each of the kernel's fresh pages (`sparc64_init`, `tick_clear`)
+  takes 150-250 us. With the 10 ms clock that is the 5-10%. On the hardware the window is well
+  under a microsecond.
+- **Kind of bug.** Not a decode or MMU bug in QEMU, and not wsh/0245's registers: the guests race
+  (FreeBSD leaves the bit, OpenBoot lowers `%pil` with the client's table live), and TCG widens the
+  window about a thousand times. Not the NetBSD tick panic of OpenBIOS 0049 (that one is OpenBIOS's
+  own tick handler; this one is Sun's OpenBoot).
+- **Fix (`wsh/0275`).** A compare the guest turns off (a write with INT_DIS while it was on) clears
+  the bit it latched and the guest hasn't cleared. The hardware keeps the bit; no guest is expected
+  to want a clock interrupt from a compare it has just stopped. A bit posted with `%set_softint`
+  stays (the timer keeps a `latched` flag, cleared when the guest clears the bit; not migrated), and
+  `%hstick` is unchanged. Trace event `sparc64_cpu_tick_drop_latched`.
+
+Results (lab, the FreeBSD 12.4 stored disk, `-snapshot`, 1024 MB, OpenBoot 3.31, until the kernel's
+copyright line; two containers of four guests at a time on 8 CPUs):
+
+| Build | Boots | MAXTL aborts | Notes |
+| --- | --- | --- | --- |
+| published +wsh56 | 48 (24 virtio-net on pciB, 24 no NIC) | 4 | |
+| main (wsh57), no NIC | 112 (40 of them side by side with this branch, two and two) | 10 | |
+| debug builds of main | 108 | 8 | the ring above in 6 of them |
+| this branch (0275; the quilt tree's build and a fresh tree's build) | 152 (40 side by side with main) | 0 | the drop fired in 6 of the 108 boots traced for it, all reached the kernel. 5 boots stopped before the kernel, see below |
+| A/B on wsh59: main | 63 (three guests at a time on CPUs 0-9, main and this branch alternating, beside a CI install matrix) | 3 | 2 more stopped before the kernel (the loader standing still) |
+| A/B on wsh59: this branch | 63 (the same batches) | 0 | 1 stopped before the kernel (the loader's countdown standing still) |
+| qtest | | | `sun4u-tick-disable-test` passes with 0275 and fails without; the other sun4u qtests, `prom-env-test` and `boot-serial-test` pass |
+
+Stops before the kernel: 5 of the 152 boots on this branch stopped before FreeBSD's kernel ran,
+against none of the 268 without it: three with OpenBoot's or the boot block's `Bad magic number in
+disk label` (one went on to `Boot device: net`), two with the loader's `Booting ... in 10
+seconds...` standing still; in one of those, switching the mux to the monitor (Ctrl-A c through the
+pipe) set the countdown going again. The interleaved A/B (available memory never below 8.5 GB of
+12, load 3.5-7) had the same kind of stop on main (2 of 63) as on this branch (1 of 63), so they
+are not 0275: the drop fired in none of them, and OpenBoot writes `%tick_cmpr` once, enabled
+(traced). They look like host stalls under load (the earlier runs overlapped an OOM kill on the
+runner); not explained further.
+
+Not verified: `make deb` and the whole e2e/sparc lab; Solaris, NetBSD, OpenBSD and Linux on sun4u
+with 0275 (none of them was run); `%stick_cmpr` with a real guest (no UltraSPARC III guest at hand);
+FreeBSD on real hardware.
 
 ## sparc64: niagara (sun4v)
 
