@@ -385,7 +385,11 @@ LEMU_NEEDS = {}
 LEMU_SUN4U = [
     ("netbsd111-sun4u", "install-netbsd111-sparc64.raw", "netbsd", {},
      {"WAIT": "pkill makemandb; sleep 2"}, "NetBSD"),
-    # systemd under TCG: the login prompt 4-20 min after the kernel, and busy for a while after it
+    # systemd under TCG: the login prompt 4-20 min after the kernel, and busy for a while after it. The
+    # stored disk of 2026-11-22 can stop in emergency mode on /boot under any QEMU or firmware: its fstab
+    # names /boot by UUID, which the whole disk also carries (a Sun label's slice 1 starts at sector 0), and
+    # the mount may hit /dev/sda (README.md, "Debian 13 on sun4u"); fixed for new installs, so a reinstall
+    # (--reinstall debian13-sun4u --export) ends it, not a LEMU change
     ("debian13-sun4u", "install-debian13-sun4u.raw", "debian", {"MEM": "1024", "TIMEOUT": "1800"},
      {"SETTLE": "120"}, r"Linux( 3\.2)?"),
     ("debian7-sun4u", "install-debian7-sun4u.raw", "debian", {}, {}, r"Linux 3\.2"),

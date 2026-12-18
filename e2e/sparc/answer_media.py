@@ -363,6 +363,15 @@ PORTS_MIRROR = ("deb.debian.org", "/debian-ports")  # sparc64 is a port: sid ("u
 PORTS_SYSTEMD_TIMEOUTS = ("/etc/systemd/system.conf.d", "wsh-lab-tcg.conf",
                           ("[Manager]", "DefaultTimeoutStartSec=600s", "DefaultDeviceTimeoutSec=600s"))
 
+# /boot by its partition in the installed fstab, not by UUID. partman's Sun label starts /boot (slice 1) at
+# sector 0, so its ext2 superblock is also the whole disk's: udev's blkid gives /dev/sda the same ID_FS_UUID
+# and a /dev/disk/by-uuid link, and until the partition's event replaces it the link names /dev/sda.
+# systemd-fsck then checked /dev/sda ("is in use", ignored) and boot.mount mounted it while / (sda2) held
+# the disk: `fsconfig() failed: /dev/sda: Can't open blockdev`, local-fs.target failed and the boot stopped
+# in emergency mode, on any QEMU and either firmware when the mount came first (README.md, "Debian 13 on
+# sun4u"). The disk is partman-auto/disk's /dev/sda. A sed of the late command (no backslash)
+PORTS_BOOT_FSTAB = "in-target sed -i 's|^UUID=[0-9a-f-]* */boot |/dev/sda1 /boot |' /etc/fstab"
+
 
 def preseed_ports(ip, netmask, gateway=None, dns=(), domain=None, hostname=None, proxy=None, timezone="Etc/UTC"):
     """Debian 13's debian-installer (the debian-ports sparc64 netinst) preseed file for `lab.py install
@@ -378,8 +387,8 @@ def preseed_ports(ip, netmask, gateway=None, dns=(), domain=None, hostname=None,
     on the image: the first boot logs in on ttyS0 without one and sets it (debian13-firstboot.py).
     sshd doesn't let an empty password in (PermitEmptyPasswords no). The late command also takes a
     `deb cdrom:` line out of sources.list (the netinst writes none when it has a mirror) and, without a
-    router or name server, what netcfg wrote for them, and writes systemd's longer timeouts
-    (PORTS_SYSTEMD_TIMEOUTS). No user is made (passwd/make-user false).
+    router or name server, what netcfg wrote for them, names /boot by its partition in fstab
+    (PORTS_BOOT_FSTAB) and writes systemd's longer timeouts (PORTS_SYSTEMD_TIMEOUTS). No user is made (passwd/make-user false).
 
     No answer may hold a backslash. The early command's debconf-set-selections runs under a cdebconf
     of its own, which saves the answers to questions.dat escaping only newlines (as backslash-n); the
@@ -404,6 +413,7 @@ def preseed_ports(ip, netmask, gateway=None, dns=(), domain=None, hostname=None,
         late += "; in-target sed -i '/^[[:space:]]*gateway /d' /etc/network/interfaces"
     if not dns:
         late += "; in-target sed -i '/^nameserver /d' /etc/resolv.conf"
+    late += "; " + PORTS_BOOT_FSTAB
     confdir, conf, conf_lines = PORTS_SYSTEMD_TIMEOUTS
     late += f"; mkdir -p /target{confdir}"
     for i, line in enumerate(conf_lines):

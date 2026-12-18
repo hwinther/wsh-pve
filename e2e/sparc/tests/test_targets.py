@@ -2938,7 +2938,9 @@ class Debian13(unittest.TestCase):
                      "d-i passwd/root-password-crypted password *", "d-i passwd/make-user boolean false",
                      "tasksel tasksel/first multiselect ssh-server",
                      "d-i preseed/late_command string in-target passwd -d root; in-target sed -i"
-                     " 's/^deb cdrom:/# deb cdrom:/' /etc/apt/sources.list; mkdir -p /target/etc/systemd/system.conf.d;"
+                     " 's/^deb cdrom:/# deb cdrom:/' /etc/apt/sources.list;"
+                     " in-target sed -i 's|^UUID=[0-9a-f-]* */boot |/dev/sda1 /boot |' /etc/fstab;"
+                     " mkdir -p /target/etc/systemd/system.conf.d;"
                      " echo '[Manager]' > /target/etc/systemd/system.conf.d/wsh-lab-tcg.conf;"
                      " echo 'DefaultTimeoutStartSec=600s' >> /target/etc/systemd/system.conf.d/wsh-lab-tcg.conf;"
                      " echo 'DefaultDeviceTimeoutSec=600s' >> /target/etc/systemd/system.conf.d/wsh-lab-tcg.conf"):
@@ -2957,6 +2959,21 @@ class Debian13(unittest.TestCase):
             with open(os.path.join(tmp, "etc/systemd/system.conf.d/wsh-lab-tcg.conf"), encoding="utf-8") as f:
                 conf = f.read()
         self.assertEqual(conf, "[Manager]\nDefaultTimeoutStartSec=600s\nDefaultDeviceTimeoutSec=600s\n")
+        # the fstab sed on what partman writes for the atomic recipe: /boot by its partition, / and swap
+        # (not at sector 0, so their UUIDs are their own) and the comment above /boot unchanged
+        fstab = ("# /boot was on /dev/sda1 during installation\n"
+                 "UUID=0697552c-ffa9-42d1-8e98-62a801455e74 /               ext4    errors=remount-ro 0       1\n"
+                 "UUID=dc469753-f2f5-406e-84c9-43f42eb3f17c /boot           ext2    defaults        0       2\n"
+                 "UUID=e562383a-3098-4712-a18f-eaea8eb6639d none            swap    sw              0       0\n")
+        sed = next(c for c in late.split("; ") if c.endswith(" /etc/fstab"))
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, "fstab"), "w", encoding="utf-8") as f:
+                f.write(fstab)
+            subprocess.run(["sh", "-c", sed.replace("in-target ", "").replace("/etc/fstab", tmp + "/fstab")],
+                           check=True)
+            with open(os.path.join(tmp, "fstab"), encoding="utf-8") as f:
+                got = f.read()
+        self.assertEqual(got, fstab.replace("UUID=dc469753-f2f5-406e-84c9-43f42eb3f17c /boot ", "/dev/sda1 /boot "))
         lines = answer_media.preseed_ports("10.0.2.15", "255.255.255.0", proxy="http://10.0.2.2:3142").splitlines()
         self.assertIn("d-i mirror/http/proxy string http://10.0.2.2:3142", lines)
         late = next(line for line in lines if "late_command" in line)

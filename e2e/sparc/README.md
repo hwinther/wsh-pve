@@ -2697,6 +2697,26 @@ PIO, every further command timed out the same way, ext4 aborted its journal and 
 and the interrupt of the next frame was never cleared, so the sabre held every IDE interrupt behind it.
 Fixed by pve-qemu `wsh/0135` (`submodules/SPARC.md`, "The lost IDE interrupt at Debian 13's power-off").
 
+- **`/boot` by UUID names the whole disk:** the stored disk sometimes stops in emergency mode ~40 s after
+  `/dev/sda2: clean` (`[FAILED] Failed to mount boot.mount - /boot`, `local-fs.target` failed), under OpenBIOS
+  and OpenBoot 3.31, on the published pve-qemu-kvm and on LEMU alike. The journal:
+  `systemd-fsck[296]: /dev/sda is in use.` (exit 8, ignored), then `mount: /boot: fsconfig() failed:
+  /dev/sda: Can't open blockdev`. partman's Sun label starts `/boot` (slice 1, `sda1`) at sector 0, so the
+  whole disk begins with the same ext2 superblock: udev's blkid gives `/dev/sda` `ID_FS_UUID` = `/boot`'s
+  UUID and a `/dev/disk/by-uuid` link (`blkid -p /dev/sda` and `/dev/sda3`, the whole-disk slice, find it
+  too). The link names `/dev/sda` until `sda1`'s event takes it over; fstab has `UUID=... /boot`, so systemd
+  starts `/boot`'s fsck and mount on the first link. The fsck finds `/dev/sda` held by `/` on `sda2` and
+  is skipped on every boot; the mount fails if it runs before the link moves, which is timing, not a
+  device fault: no ATA error, no lost interrupt (pata_cmd64x on irq 13, `mount /boot` by hand at the
+  emergency prompt works). On 2026-12-18 (pve-qemu-kvm 11.1.3-4+wsh56, lab host load 8-18): 1 of 2 OpenBoot
+  boots stopped there, 4 of 4 OpenBIOS boots reached `login:`, every one with the skipped fsck; LEMU
+  master stopped there in sparc-lab-lemu runs 50185964602 and 50185979370 and one branch passed once.
+  The install's late command now names `/boot` by its partition (`/dev/sda1`,
+  `answer_media.PORTS_BOOT_FSTAB`). A copy of the stored disk with that fstab line: `systemd-fsck`
+  checks `/dev/sda1` (clean) and `/boot` mounts under OpenBIOS and OpenBoot on wsh56 and under LEMU master
+  (one boot each). The stored disk of 2026-11-22 predates it and needs `--reinstall
+  debian13-sun4u` (with `--export`) to get it.
+
 Not tried: `--apt-proxy` (the pinhole), DHCP (`--ip dhcp` is refused; the hand install used it and got
 its lease), `--user` through PVE (the lab run added one), the VGA console.
 ### Debian GNU/Linux 7 on sun4u

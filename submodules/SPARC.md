@@ -4932,6 +4932,11 @@ boot-test it and reinstall it only on request.
   `poweroff` (`READ DMA` timed out with the drive `DRDY`, then every PIO command): the sunhme kept receiving
   after Linux had reset it, and the sabre held the IDE interrupt behind the NIC's (`wsh/0135`, "The lost IDE
   interrupt at Debian 13's power-off" below).
+- **Emergency mode on `/boot` (2026-12-18).** Not a QEMU, OpenBIOS or OpenBoot fault, and not LEMU's: the Sun
+  label starts `/boot` at sector 0, so the whole disk `/dev/sda` carries `/boot`'s ext2 UUID, udev links
+  `/dev/disk/by-uuid` to it first, and fstab's `UUID=` entry is mounted on `/dev/sda` if the mount runs
+  before the link moves to `sda1` (`fsconfig() failed: /dev/sda: Can't open blockdev`). The IDE is clean
+  in those boots. New installs name `/boot` `/dev/sda1` (e2e/sparc/README.md, "Debian 13 on sun4u").
 
 **Hardware layout.** OpenBIOS "boots" = loads the guest from it with `-boot c`/`-boot d` (its `disk`
 and `cdrom` aliases). Guest = the driver attaches and the device works (disk: read and write 10 MB
