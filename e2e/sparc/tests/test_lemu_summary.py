@@ -87,22 +87,24 @@ class Matrices(unittest.TestCase):
         """One stored disk per Linux idle matcher on the SS-5, each idle with linux-idle on (traced, below 10%)
         and off (above 80%); the guest table with the option named in the off column."""
         guests = lemu_summary.guests("sun4m-linux-idle")
-        self.assertEqual(list(guests), ["redhat52-ss5", "redhat60-ss5", "redhat62-ss5", "debian40-ss5"])
+        self.assertEqual(list(guests), ["redhat52-ss5", "redhat60-ss5", "redhat62-ss5", "debian40-ss20"])
         for g, cases in guests.items():
             self.assertEqual(set(cases), {"idle", "noidle"}, g)
         loops = {}
         for name, scenario, disk, iso, variables in matrix.MATRICES["lemu-sun4m-linux-idle"]:
             self.assertEqual((scenario, iso), ("idle.py", None), name)
-            self.assertRegex(disk, r"^install-(redhat5[2]|redhat6[02]|debian40)-ss5\.raw$")
+            machine = "SS-20" if name.startswith("debian40") else "SS-5"  # 2.6.18 idles through the SS-5's APC
+            self.assertEqual(disk, f"install-{name.rsplit('-', 1)[0]}.raw")
+            self.assertEqual(variables["NOGRAPHIC"], "1")
             if name.endswith("-noidle"):
-                self.assertEqual((variables["MACHINE"], variables["CPU_ABOVE"]), ("SS-5,linux-idle=off", "80"))
+                self.assertEqual((variables["MACHINE"], variables["CPU_ABOVE"]), (f"{machine},linux-idle=off", "80"))
                 self.assertNotIn("TRACE_EXPECT", variables)
             else:
                 self.assertEqual((variables["TRACE"], variables["CPU_BELOW"]), ("sparc_linux_idle_match*", "10"))
-                self.assertNotIn("MACHINE", variables)  # the option's default: on
+                self.assertEqual(variables["MACHINE"], machine)  # the option's default: on
                 loops[name] = variables["TRACE_EXPECT"]
         self.assertEqual(loops["redhat52-ss5-idle"], "Linux 2.0 idle loop")
-        self.assertRegex("Linux 2.6.18 idle loop: need_resched wait at 0xf0014a5c", loops["debian40-ss5-idle"])
+        self.assertRegex("Linux 2.6.18 idle loop: need_resched wait at 0xf0014a5c", loops["debian40-ss20-idle"])
         self.assertFalse(lemu_summary.per_case("sun4m-linux-idle"))
         self.assertIn("linux-idle=off", lemu_summary.IDLE_OFF["sun4m-linux-idle"])
 

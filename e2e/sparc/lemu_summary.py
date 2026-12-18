@@ -44,7 +44,7 @@ CAVEAT = ("**Firmware:** every guest ran with the ref's own `pc-bios` images (it
           "master rows (the fork's master, its own firmware) show whether a failure happens without the "
           "branch too.")
 IDLE_OFF = {"sun4u": "`-M sun4u,idle-halt=off`", "sun4m": "`-M SS-5,solaris-idle=off`",
-            "sun4m-linux-idle": "`-M SS-5,linux-idle=off`"}
+            "sun4m-linux-idle": "`-M <machine>,linux-idle=off`"}
 KINDS = r"^(.+)-(boot|idle|noidle|audio)$"
 AUDIO_TEXT = ("Boot: reached the login prompt; Login: logged in and ran its commands. Audio open: the case opened "
               "`/dev/audio` once (no samples) and looked for Solaris 8/9's `audiocs0:Couldn't set value` on the "

@@ -50,8 +50,9 @@ name: sparc lab LEMU
 # on LEMU master, which has OpenBoot but not those, the BSD and BREAK cases are expected to fail. A row
 # per case and ref.
 # sun4m-linux-idle: Linux's idle loop on the SS-5 (`-M SS-5,linux-idle=on|off`, wsh-pve's pve-qemu
-# wsh/0215-0217, 0315-0316, 0320-0321): Red Hat 5.2 (2.0.35), 6.0 (2.2.5), 6.2 (2.2.14) and Debian 4.0
-# (2.6.18) idle with the option on (below 10% of a core, the match traced) and off (above 80%); on a ref
+# wsh/0215-0217, 0315-0316, 0320-0321): Red Hat 5.2 (2.0.35), 6.0 (2.2.5), 6.2 (2.2.14) on the SS-5 and
+# Debian 4.0 (2.6.18) on the SS-20 idle with the option on (below 10% of a core, the match traced) and
+# off (above 80%); on a ref
 # without it the idle cases fail at ~100% and the noidle cases at QEMU's start. ~25 min a ref
 # (estimated). sun4m-escc-pace: the Red Hat 5.1 and 5.2 installers on ttya from the lab's tree ISOs (the
 # job mounts /mnt/os/iso read only for them) with `-global escc.tx-pace-ns=100000` (wsh/0279-0280), and

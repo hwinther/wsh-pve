@@ -715,8 +715,10 @@ MATRICES["lemu-sun4m-stopa"] = list(MATRICES["stopa"])
 # in trace.log) and off (<guest>-noidle: above 80%, the loop spins). Red Hat 5.2's 2.0.35 (the 2.0
 # matcher: need_resched a global), Red Hat 6.0's 2.2.5 (2.2's matcher with 2.2.5's schedule(), wsh/0315),
 # Red Hat 6.2's 2.2.14 (the 2.2 to 2.6 matcher) and Debian 4.0's 2.6.18 (pm_idle stays NULL: its
-# need_resched wait, traced as sparc_linux_idle_match_resched "Linux 2.6.18 idle loop"). The 5.2 and
-# 6.0 disks are redhat-old-install.py's (installed under OpenBIOS on an SS-5, root wshlab). All four with
+# need_resched wait, traced as sparc_linux_idle_match_resched "Linux 2.6.18 idle loop") on the SS-20:
+# on the SS-5 2.6.18 idles through the APC by itself (apc.c, its MicroSPARC-II), 1.3% of a core with
+# linux-idle off, so only the SuperSPARC shows the loop spinning. The 5.2 and 6.0 disks are
+# redhat-old-install.py's (installed under OpenBIOS on an SS-5, root wshlab). All four with
 # -nographic (NOGRAPHIC=1, qemu-server's `vga: serial0`, as they were installed): with the keyboard's
 # ESCC there, Linux 2.0's keyboard interrupt oopses at boot (it dereferences the VT a serial console
 # never allocates; redhat-old-installer.py). On a ref
@@ -724,19 +726,20 @@ MATRICES["lemu-sun4m-stopa"] = list(MATRICES["stopa"])
 # cases at QEMU's start (no linux-idle property): that is the baseline, not a fault of the branch.
 LINUX_LEMU = {"PROMPT": "login:", "PASSWORD": "wshlab", "NOGRAPHIC": "1"}
 LINUX_IDLE_LEMU = {**LINUX_LEMU, "TRACE": "sparc_linux_idle_match*", "CPU_BELOW": "10"}
+# (guest, stored disk, machine, the trace line of its match)
 LEMU_LINUX_IDLE_GUESTS = [
-    ("redhat52-ss5", "install-redhat52-ss5.raw", "Linux 2.0 idle loop"),
-    ("redhat60-ss5", "install-redhat60-ss5.raw", "Linux 2.2 idle loop"),
-    ("redhat62-ss5", "install-redhat62-ss5.raw", "Linux 2.2 idle loop"),
-    ("debian40-ss5", "install-debian40-ss5.raw", r"Linux 2\.6\.18 idle loop"),
+    ("redhat52-ss5", "install-redhat52-ss5.raw", "SS-5", "Linux 2.0 idle loop"),
+    ("redhat60-ss5", "install-redhat60-ss5.raw", "SS-5", "Linux 2.2 idle loop"),
+    ("redhat62-ss5", "install-redhat62-ss5.raw", "SS-5", "Linux 2.2 idle loop"),
+    ("debian40-ss20", "install-debian40-ss20.raw", "SS-20", r"Linux 2\.6\.18 idle loop"),
 ]
 MATRICES["lemu-sun4m-linux-idle"] = [
     case
-    for guest, disk, loop in LEMU_LINUX_IDLE_GUESTS
+    for guest, disk, machine, loop in LEMU_LINUX_IDLE_GUESTS
     for case in [
-        (f"{guest}-idle", "idle.py", disk, None, {**LINUX_IDLE_LEMU, "TRACE_EXPECT": loop}),
+        (f"{guest}-idle", "idle.py", disk, None, {**LINUX_IDLE_LEMU, "MACHINE": machine, "TRACE_EXPECT": loop}),
         (f"{guest}-noidle", "idle.py", disk, None,
-         {**LINUX_LEMU, "MACHINE": "SS-5,linux-idle=off", "CPU_ABOVE": "80"}),
+         {**LINUX_LEMU, "MACHINE": f"{machine},linux-idle=off", "CPU_ABOVE": "80"}),
     ]
 ]
 # The ESCC's transmit pacing on a LEMU branch (suite sun4m-escc-pace, for branches with wsh-pve's pve-qemu
