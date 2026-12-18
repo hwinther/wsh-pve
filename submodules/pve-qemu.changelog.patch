@@ -1,8 +1,14 @@
 diff --git a/debian/changelog b/debian/changelog
-index 9da9d72..bc7bd5e 100644
+index 9da9d72..87b82ae 100644
 --- a/debian/changelog
 +++ b/debian/changelog
-@@ -1,10 +1,474 @@
+@@ -1,10 +1,480 @@
++pve-qemu-kvm (11.1.3-4+wsh69) trixie; urgency=medium
++
++  * fix(pve-qemu): idle Linux 2.0 (Red Hat 5.1 and 5.2) on sun4m (#746)
++
++ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Fri, 18 Dec 2026 22:37:55 +0000
++
 +pve-qemu-kvm (11.1.3-4+wsh68) trixie; urgency=medium
 +
 +  * fix(pve-qemu): queue the APC's next buffer at once on the SS-5
