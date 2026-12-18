@@ -402,6 +402,12 @@ MEDIA = {
         "title": "OPENSTEP 4.2 for Mach User CD (Intel, SPARC and m68k)", "content": "iso", "size": 512180224,
         "sha256": "b2b38021a6e169a1a614e5e7700655e1b77d35e3f7d1062aa3f760242a6b7d3d",
         "lab": "other-os/Openstep-4.2-Intel-User.iso"},
+    # The Plan 9 Foundation's history archive (https://9p.io/plan9/download/history/, plan9-2e.iso.bz2,
+    # whose sha256 is in that directory's sha256sum.txt); this is the decompressed CD. MIT licence.
+    "plan9-2e.iso": {
+        "title": "Plan 9 from Bell Labs, 2nd Edition (1995)", "content": "iso", "size": 393494528,
+        "sha256": "a6ce8327ef878c4cc60502453213851ef887c4a958ed439035cf92eac1979c60",
+        "lab": "other-os/plan9-2e.iso"},
 }
 
 # `lab.py install --post-install <bundle>`: SVR4 packages from a CD added to an installed Solaris
@@ -1699,6 +1705,29 @@ TARGETS["openstep42-ss5"] = {
     "title": "OPENSTEP 4.2 for Mach on a SPARCstation 5 (ss5.bin, TCX)",
     "media": [{"name": "Openstep-4.2-Intel-User.iso", "drive": "scsi6"}],
     "hostname": "openstep42",
+}
+
+# Plan 9 2nd Edition (1995), the only edition with a sun4m kernel (sys/src/9/ss10, the SPARCstation 10
+# and 20). Its terminal loads the kernel by `boot net` (RARP, TFTP) and takes its root from the CD or a
+# kfs disk; the lab does both (scenarios/plan9-boot.py, matrix `plan9`; README.md and
+# submodules/SPARC.md, "Plan 9").
+TARGETS["plan9-2e-ss20"] = {
+    "title": "Plan 9 2nd Edition on a SPARCstation 20 (ss20_v2.25_rom, ttya)",
+    "status": "catalogue",
+    "blocked": ("The kernel comes by `boot net`, and PVE has no RARP and TFTP server for a VM (the lab runs"
+                " netboot.py on its tap); qemu-server has no option for the IOMMU bypass the kernel needs"
+                " (pve-qemu wsh/0181, -global sun4m-iommu.enable-bit=on) and refuses ss10_v2.25_rom on SS-10;"
+                " 8 1/2 needs a framebuffer the kernel finds (it looks for \"cgthree\" in"
+                " the SBus card's first bytes, QEMU's cg3 FCode starts otherwise). The install is by hand:"
+                " disk/prep, disk/kfs, mkfs | mkext from the CD, a kernel built with kfs.root (its awk needs"
+                " pve-qemu wsh/0283: one-operand FPops with rs1 set)."),
+    "method": "scripted",
+    "profile": {**SPARC32, "machine": "SS-20", "bios": "ss20_v2.25_rom", "memory": 448, "ostype": "other"},
+    "disk": {"bus": "scsi3", "size": 1, "label": None},  # disk/prep writes Plan 9's own partition table
+    "media": [{"name": "plan9-2e.iso", "drive": "scsi6"}],
+    "boot": "scsi3",  # the PROM's `boot net` loads the kernel; its root is the kfs on target 3
+    "login": {"user": "tor", "console": "ttya (9600 baud, no password)"},
+    "hostname": "plan9",
 }
 
 

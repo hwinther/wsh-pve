@@ -227,6 +227,8 @@ maintains the patches.
 | `0272-target-sparc-a-probe-that-misses-the-tlb-no-longer-a` | sun4m `tlb_fill` hit `assert(!probe)` when an idle helper's `probe_access_flags` (0012, 0014, 0271) found the page out of the TLB, and QEMU aborted (Solaris 2.1 under load). A probe with no mapping now returns false, with no trap, no fault register change and no no-fault mapping; sun4u already did | [LEMU `f44aa2c9`](https://github.com/tenox7/lemu/commit/f44aa2c940343cc6a29c333a984d0f62d93378c3) | not in QEMU (LEMU origin, not proposed) |
 | `0273-target-sparc-halt-the-cpu-in-the-idle-loop-of-solaris` | The Generic (unpatched) Solaris 2.2 kernel of the lab's `Solaris_2.2.img` (`uname -v`: `Generic`) didn't match 0271: its `idle()` tests `CPU->cpu_disp.disp_maxrunpri` (a signed halfword, -1 when no thread is queued; `disp()` makes the same test) with `cmp %l1, -1` and reloads it with `ldsh [%i5 + 0x38], %l1` in the delay slot, where LEMU's patched 2.2 has `tst` of `disp_nrunnable` and `ld`; the other eight words are the same (the loop at 0xf0047ad0-0xf0047af4 of the stored `sol22-ss10` disk's `/kernel/unix`, from its symbol table). `gen_solaris_early_idle()` takes both forms; for this one the helper reads the aligned word that holds the halfword and halts while the halfword is -1 and `ncpus` is 1 (a new helper argument, the value of `*work & mask` when the loop has nothing to do). Trace: `Solaris 2.2 Generic idle loop`. Hand-written; changes 0271's helper signature and 2.2 matcher. Lab: the stored `sol22-ss10` disk (SS-10, OpenBIOS) at 3.0% of a core idle at the shell (101.5% with `solaris-idle=off`), clock drift 0 s, ten `sleep 1` in 10.0 s; the 2.2 CD's installer at its first question (SS-20, Sun's 2.25 PROM) 2.0% over 60 s, traced; 2.1 as before (disk 3.5%, CD 2.0%); 2.5.1 (SS-5, `ss5.bin`) 2.8%, 2.6 3.4% (SS-5) and 3.6% (SS-20), all traced as before. qtest 0274 | ours, on 0271 (LEMU) | not in QEMU (not proposed) |
 | `0274-tests-qtest-test-the-Solaris-2.1-and-2.2-idle-halts-o` | `sun4m-solaris-early-idle-test`: a boot PROM runs the idle loop of 2.1, of the patched 2.2 (0271) and of the Generic 2.2 (0273) word for word, with the kernel variables set in RAM before the CPU starts; the test reads the trace (match and halts) and counts a fake `swtch` and the code after the loop. 26 cases: halts with nothing to do (SS-5, SS-10, SS-20; another CPU's bit; only the other halfword of the word; `disp_maxrunpri` as the word's second halfword), no halt with `solaris-idle=off`, work (`dqactmap` bit, `disp_nrunnable` 1, `disp_maxrunpri` 0 or 59), `ncpus` 2, PIL 15, `-smp 2` or a word not the kernel's; with a 1 ms counter-timer every tick wakes the CPU and the loop halts again. Without 0273 the 2.1 and patched 2.2 cases pass and the first Generic 2.2 case fails (no match in the trace; the run stops there). Needs the log trace backend. `qtest-sparc` 41 OK, 2 skipped, `qmp-test` `oob` fails as before | ours | not in QEMU |
+| `0283-target-sparc-let-one-operand-fpops-ignore-rs1` | The one-operand FPop1 instructions (FMOV, FNEG, FABS, FSQRT and the conversions) don't use rs1; the V8 manual shows the field as `unused (zero)`, which tells software what to write and gives a chip no trap. Since the move to decodetree (QEMU 8.2) QEMU took them only with rs1 0 and raised an illegal instruction otherwise. Plan 9 2nd Edition's assembler leaves rs1 = rd (`fitod %f2, %f2` is `0x85a09902`), so every 2nd Edition program that converts an integer to floating point died (`awk`: `sys: trap: illegal instruction pc=0x3130`), and with it the kernel build; the binaries ran on the SS-10 and SS-20, so SuperSPARC ignores the field. The 30 patterns now leave rs1 undecoded (`-----`), for sparc64 too (the decode file is shared; no other pattern has these opf values, and an UltraSPARC with rs1 set was not checked on hardware). Plan 9 2nd Edition then builds its kernel in the guest ("Plan 9 2nd Edition on sun4m") | ours | not reported |
+| `0284-tests-qtest-test-one-operand-fpops-with-rs1-set-on-sun4m` | qtest `sun4m-fpop-rs1-test` for 0283: a boot PROM loads an operand into `%f2`/`%f3`, runs one FPop with rs1 set and stores the result. 8 cases: Plan 9's `fitod` word `0x85a09902`, the same with rs1 0, `fitos` (rs1 31), `fstod` (3), `fdtoi` (30), `fmovs` (17), `fnegs` (1), `fsqrtd` (9); without 0283 every case but rs1 0 takes trap 2. `qtest-sparc` 42 OK, 2 skipped, `qtest-sparc64` 25 OK, 2 skipped; `qmp-test` `oob` fails in both as before | ours | not in QEMU |
 
 The ESCC, cg3, SunOS idle, `%fsr` (0026) and CS4231 sound (0028-0029) patches are by Antoni Sawicki, from [LEMU](https://github.com/tenox7/lemu), a QEMU
 fork for vintage machines (GPLv2, like QEMU). LEMU states that its code won't be sent to QEMU, so we
@@ -1741,6 +1743,7 @@ from [andarazoroflove/sparc](https://github.com/andarazoroflove/sparc) (not in t
 | SS-10 | OpenBIOS | default | 256, 512 | installer; scripted install (~8.5 min) boots to login; through PVE the install targets `sol26-ss10` and `sol7-ss10` (512 MB, 2026-11-19, pve-qemu-kvm 11.1.3-2+wsh25: 15.6 and 12.3 min with `--check`, the stored disks boot-tested) |
 | SS-10 | `ss10_v2.25_rom` | default | 256 | `Cpu #0 Data Access Error`, `ok` |
 | SS-10 | `ss10_v2.25_rom` | SuperSparc-40/50/60 | 64-512 | `Probing Memory Bank #4 Data Access Error`, `ok` |
+| SS-10 | `ss10_v2.25_rom` | default | 448 | POST (`SPARCstation 10 (1 X SuperSPARC-II)`) and `boot net`: Plan 9 2nd Edition (2026-12-18, pve-qemu-kvm 11.1.3-4+wsh57 and +wsh59; 256 MB not checked again) |
 | SS-20 | `ss10_v2.25_rom` | SuperSparc-50 | 256 | installer |
 | SS-20 | OpenBIOS | default | 256, 512 | installer, also `-smp 2` and `-smp 4`; scripted install boots to login |
 | SS-20 | OpenBIOS | default | 640, 768 | kernel: `BAD TRAP: type=9 ... kernel read fault at addr=0x0`, `panic: Data fault`, reboot loop (SS-10: same at 1024). Fixed by pve-qemu `wsh/0143` ("More than 512 MB on SS-10 and SS-20") |
@@ -3977,6 +3980,32 @@ The first new install was paused for them, the second wasn't.
 clean `fsck -n` in a separate boot: done on a copy of the stored SS-5 disk and on the paused image. Neither
 was booted afterwards. Next, if it is picked up: find the program in a real damaged install (a system call
 trace from inside the installer), and make an install without the update if there is a supported way.
+
+### Plan 9 2nd Edition on sun4m (lab only, pve-qemu `wsh/0283`-`0284`, 2026-12-18)
+
+Plan 9 from Bell Labs had a sun4m kernel only in its 2nd Edition (1995): `sys/src/9/ss10`, for the
+SPARCstation 10 and 20 (machine type `0x72`). The 1st and 2nd Editions' `ss` kernel is sun4c, which QEMU
+doesn't have; the 3rd and 4th Editions have no SPARC kernel. `e2e/sparc/README.md`, "Plan 9", has the lab
+cases (matrix `plan9`) and the install; what QEMU needed:
+
+- **Sun's PROM and `boot net`.** The kernel reads the ID PROM through the Sun PROM's NVRAM mapping and
+  stops without machine type `0x72`; OpenBIOS can't run it (an unaligned access in `confinit`, or
+  `Trap 0x24 (Coprocessor Disabled) while interrupts disabled` at `0xe00021e4`). `ss10_v2.25_rom` on the
+  SS-10 and `ss20_v2.25_rom` on the SS-20 (`TI-SuperSparc-50`) load it by RARP and TFTP from the lab's
+  boot server (`e2e/sparc/netboot.py`).
+- **The IOMMU bypass of 0181.** The kernel leaves the IOMMU off and gives the ESP physical addresses;
+  without `-global sun4m-iommu.enable-bit=on` the first SCSI transfer after login faults in the IOMMU,
+  its level 15 interrupt stays up and QEMU stops with a Data Access Error with traps off at
+  `0xe0004338` (`traplink+0x10`).
+- **Empty SIMM slots trap.** The kernel writes to all eight 64 MB slots to size memory; QEMU's SS-10
+  raises a Data Access Error for an empty one even with ECC off (`panic: kernel trap: trap: unknown trap
+  41 pc=0xe007eb5c` with 128 MB), and with all eight full the eighth is above what the kernel maps at
+  `KZERO`. Not fixed in QEMU: the lab gives it 448 MB and a kernel with seven banks.
+- **One-operand FPops with rs1 set (0283).** The 2nd Edition's binaries have rs1 = rd in `fitod` and
+  the like; `awk` died with an illegal instruction at `0x3130`, so the kernel couldn't be built in the
+  guest. With 0283 it builds and boots from the installed kfs disk.
+- **No framebuffer for 8½.** The kernel looks for "cgthree", "cgsix" or "bwtwo" at the start of an
+  SBus slot, at a fixed 1152x900; QEMU's cg3 FCode begins otherwise. Plan 9 runs rc on ttya.
 
 ### SPARCstation LX with its own PROM (lab only)
 
