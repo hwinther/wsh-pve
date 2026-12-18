@@ -198,7 +198,7 @@ maintains the patches.
 | `0243-target-sparc-flush-the-context-0-indexes-too-when-a-` | 0242's mask leaves out 0238's context 0 indexes 6 and 7, so a translation of context 0 made from an entry the guest then replaced stayed there and the kernel kept using the old page. The flush covers indexes 0-7 (as `tlb_flush_page()` did before 0242); the range flush stays | ours, on 0242 and 0238 | not in QEMU (0238 and 0242 are not) |
 | `0244-tests-qtest-test-a-sun4u-D-TLB-entry-replaced-while-` | `sun4u-mmu-context-test/replace` for 0243: loads through context 0 at TL 0 and 1, the D-TLB entry replaced with `ASI_DTLB_DATA_ACCESS` to point at another page, loads again; the same for context 2. Fails without 0243 (`0x100 == 0x103`, the old page), passes with it | ours | not in QEMU |
 | `0245-target-sparc-ultrasparc-iii-registers-for-sun-s-open` | For Sun's OpenBoot 3.31: the DCR (`%asr18`), UPA configuration, SDB control and E-cache tag ASIs, a guest-error log for unknown ASIs, and `sll` shifting 64 bits. Ported: LEMU's sun4v part of `sparc_raise_mmu_fault()` left out | [LEMU `1cb8c068`](https://github.com/tenox7/lemu/commit/1cb8c068827152b9e17e88c01ccf53fa4008036a) | not in QEMU (LEMU origin, not proposed) |
-| `0246-hw-sparc64-re-arm-the-tick-timers-when-the-count-is-` | The tick and stick compare timers re-armed on a count write; `sparc64_cpu_tick_irq_due()` | [LEMU `a671b6d1`](https://github.com/tenox7/lemu/commit/a671b6d160a0447c7d16f93c2ff7bd689f6c0da7) | not in QEMU (LEMU origin, not proposed) |
+| `0246-hw-sparc64-re-arm-the-tick-timers-when-the-count-is-` | The tick and stick compare timers re-armed on a count write; `sparc64_cpu_tick_irq_due()`. As on the hardware, but it made OpenBIOS's stale `%tick_cmpr` fire in NetBSD; OpenBIOS 0049 disables it ("NetBSD's early tick panic on sun4u") | [LEMU `a671b6d1`](https://github.com/tenox7/lemu/commit/a671b6d160a0447c7d16f93c2ff7bd689f6c0da7) | not in QEMU (LEMU origin, not proposed) |
 | `0247-hw-pci-bridge-simba-the-apb-registers-sun-s-openboot` | The simba's APB maps at `0xde`/`0xdf`, a reset and its tick timer at `0xb0` (OpenBoot) | [LEMU `5d083e8d`](https://github.com/tenox7/lemu/commit/5d083e8da07d4ed13c10a0be979f4fcbfe7a96e3) | not in QEMU (LEMU origin, not proposed) |
 | `0248-hw-pci-host-sabre-ultra-5-inos-error-bits-write-1-to` | The sabre's SERR/SBH_ERR and PCI AFSR are write-1-to-clear; `ultra5-irqs` (on only under OpenBoot) gives the Ultra 5/10's INOs (Rage Pro 0x0f, device n of pciB 0x10 + (n - 1) * 4). With 0198's per-INO state: 0263 | [LEMU `b1ee5b5d`](https://github.com/tenox7/lemu/commit/b1ee5b5dd2a3b166e7265a78fc7163a1dac58e14) | not in QEMU (LEMU origin, not proposed) |
 | `0249-hw-char-siemens-sab-82532-escc2-the-ultra-5-s-se-por` | The Ultra 5/10's `se` ports (SAB 82532), asynchronous mode; on the ebus under OpenBoot only | [LEMU `3c5e7317`](https://github.com/tenox7/lemu/commit/3c5e7317d1b70bc4a40152e4c67ae00214a293e4) | not in QEMU (LEMU origin, not proposed) |
@@ -502,6 +502,7 @@ build date (within two days of the package's `qemu-system-sparc64`; QEMU 11.1.3'
 | `0046-sparc64-run-the-fcode-in-a-display-cards-expansion-rom` | OpenBIOS ran only its own VGA FCode and had no screen with `-vga ati`; it now runs the FCode in a display card's expansion ROM (the Rage Pro, 1002:4750, `wsh/0221`), with the PCI binding's `config-*` words, `map-in`/`map-out`, working `rb@`-`rl!`, the bus number in `my-space` behind a bridge, whole cells from `my-address` and an `fb8-install` that takes the card's mode. LEMU's ([LEMU `b371a483`](https://github.com/tenox7/lemu/commit/b371a483fa)) | LEMU origin, not for OpenBIOS |
 | `0047-sparc64-a-sun-keyboard-and-mouse-on-two-su-ports-of-the-ebus` | With `wsh/0222`'s fw_cfg key set: two `su` nodes with `keyboard` and `mouse`, their INOs (0x29, 0x2a), the aliases, and no 8042 node; the keyboard node reads Sun key codes at the `ok` prompt. LEMU's ([LEMU `7d83dbbd`](https://github.com/tenox7/lemu/commit/7d83dbbd17)) | LEMU origin, not for OpenBIOS |
 | `0048-sparc64-poll-the-ide-status-every-10-us` | `ob_ide_wait_stat` waited 1 ms each time it saw the drive busy, which it is between the sectors of a read; Solaris 10's boot block spent 78 s at `Evaluating FCode...` reading its boot archive (LEMU: 24 s with it). Polls every 10 us, 5 s in all. LEMU's ([LEMU `03674b7d`](https://github.com/tenox7/lemu/commit/03674b7d31cd05a802207c6f1275b399c67015d1)) | LEMU origin, not for OpenBIOS |
+| `0049-sparc64-stop-the-tick-compare-when-the-client-takes-the-trap-table` | `entry.S` arms `%tick_cmpr` for the firmware's 100 Hz clock and nothing disabled it, so the client inherited an enabled compare; since `wsh/0246` a client's `%tick` write re-arms it. NetBSD 11.1 zeroes `%tick` in `cpu_initclocks()` and lowers `%pil` before it sets `ci_tick_ih`, and panicked early in about one boot in three (`data fault: pc=1011984 ... addr=0`, tt=4e). `SUNW,set-trap-table` now disables the compare and clears a pending tick interrupt, as Sun's OpenBoot 3.31 does when the client takes over ("NetBSD's early tick panic on sun4u") | not reported (the stale compare is upstream's too; only `wsh/0246` makes it fire) |
 
 `0043-sun4v-add-the-sun4v-ldom-architecture` is the firmware of LEMU's `-M sun4v-ldom` (Tiago
 Costa's sun4v port of OpenBIOS, taken by LEMU in [LEMU `ad9980b6`](https://github.com/tenox7/lemu/commit/ad9980b6a1)). **Carried, not tested
@@ -7344,6 +7345,51 @@ Not run again here: the BSDs' Ctrl-T, NetBSD's ddb from a BREAK, the OpenBSD CD'
 OpenBoot, Solaris 7, 8 and 10 with a BREAK, and NetBSD under OpenBIOS (all in "The BSDs on ttya
 and a BREAK under OpenBoot", on the same `wsh/0264`); the FreeBSD cases with NICs on pciB; anything
 through PVE.
+
+### NetBSD's early tick panic on sun4u (OpenBIOS 0049, 2026-12-18)
+
+Since `wsh/0240`-`0263` (published 11.1.3-4+wsh54), NetBSD 11.1 on sun4u under OpenBIOS sometimes
+panicked right after `No counter-timer -- using %tick at 100MHz as system clock.`:
+`cpu0: data fault: pc=1011984 rpc=1 addr=0`, `kernel trap 30`, tt=4e (interrupt level 14). ddb's
+`bt` shows `cpu_initclocks()` in `aprint_normal()`, interrupted where `mutex_spin_exit()` writes
+`%pil` 0, and the fault is `sparc_interrupt` loading through a NULL `ci_tick_ih`.
+
+The cause, from a trace of the `%tick`/`%tick_cmpr` writes: OpenBIOS's `entry.S` arms `%tick_cmpr`
+(about 0x13dd5e, 13 ms at QEMU's 100 MHz) and nothing disables it, so NetBSD inherits an enabled
+compare. `cpu_initclocks()` zeroes `%tick`, prints its line, and only then sets `ci_tick_ih` and
+its own compare. Since `wsh/0246` (LEMU `a671b6d1`) a `%tick` write re-arms the compare, as on the
+hardware, so the old compare value fires 13 ms after the zero. That is long for a guest but short
+for a host stall, as the virtual clock follows the host: it came on a loaded runner, with the serial
+console on a socket (0 of 16 with `-serial file`, in the speed runs that found it). Upstream QEMU never re-arms on a count write, so the stale compare stayed
+silent there. Sun's OpenBoot 3.31 writes `%tick_cmpr` with INT_DIS from its own code just before
+NetBSD's trap table takes over, so NetBSD under OpenBoot never sees that interrupt.
+
+OpenBIOS 0049 does the same in `SUNW,set-trap-table`: it disables the compare and clears a pending
+tick interrupt. After that call the client's trap table takes the interrupt, so the firmware's clock
+could not run anyway (and OpenBIOS's handler tests the NPT bit of `%tick` for INT_DIS, so its clock
+stopped after the first interrupt already). `wsh/0246` stays as it is: Sun's OpenBoot relies on it.
+
+Results (2026-12-18, lab runner, three boots at a time on CPUs 0-7 while another agent's guests ran,
+NetBSD 11.1 disk overlay, 512 MB, `-serial` on a unix socket read every 50 ms; a boot passes 8 s
+after the clock line; a bisect over the quilt series with sparc64-only builds):
+
+| QEMU | OpenBIOS | Panics |
+| --- | --- | --- |
+| series to `wsh/0239` | package (wsh57) | 0 of 20 |
+| series to `wsh/0245` | package | 0 of 20 |
+| series to `wsh/0246` | package | 6 of 20 |
+| package 11.1.3-4+wsh57 | package | 8 of 20 (and 4 of 14 in the first runs) |
+| package 11.1.3-4+wsh57 | with 0049 | 0 of 30 |
+
+With 0049 the trace shows OpenBIOS's INT_DIS write from `set_trap_table` (`%pil` 15), then NetBSD's
+`%tick` zero and its own compare, as under OpenBoot.
+
+Other guests with 0049 (same day, `s64perf.py` with the packaged QEMU, one boot each, host CPU of an idle
+guest after its settle command, and `sleep 30` timed from the host): NetBSD 11.1 2.7% (2.7% with the
+package's OpenBIOS), `date +%s` moved 30 s in 30.13 s; OpenBSD 8.0 4.4%, 30 s in 30.18 s; Solaris 10
+3.7%, `sleep 30` took 30.14 s (its `date` has no `%s`). A FreeBSD 12.4 boot under OpenBoot, traced the
+same way, zeroes `%tick` at `%pil` 14 and disables the compare itself right after, so the FreeBSD
+`Trap 0x0010 while trap level (5) >= MAXTL` seen under OpenBoot on 2026-12-18 is not this.
 
 ## sparc64: niagara (sun4v)
 
