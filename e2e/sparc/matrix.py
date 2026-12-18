@@ -749,7 +749,7 @@ SKIP = {f"{g}-{kind}": reason for g, reason in LEMU_NEEDS.items() for kind in ("
 # kernel and ramdisk redhat-old-installer.py takes out of the tree ISO (media, not evidence). The
 # recordings (serial.cast, serial.fast.cast, fb.webm, fb.vtt) are evidence and stay.
 LEFTOVERS = ("disk.raw", "*.sock", "_refresh.ppm", "_fb_poll.png", "_fb_ocr.png", "_frames", "redhat-kernel",
-             "redhat-initrd")
+             "redhat-initrd", "redhat-tftp")
 
 # A failure of these scenarios that matches gets one more run, its evidence in <case>-retry1/.
 # solaris-boot-cd.py: the boot that never reaches the installer's first question. In Solaris 2.6

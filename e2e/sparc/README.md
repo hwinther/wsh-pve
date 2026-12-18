@@ -3155,6 +3155,18 @@ No QEMU, OpenBIOS or qemu-server change.
   `System.map` addresses. With a QEMU before `wsh/0320` both cases fail the limit (about 100%).
 - **5.1's end:** its SysVinit has no `poweroff` and 2.0.33 no `machine_power_off()` (2.0.35 added it),
   so the scenario runs `halt` and quits QEMU after "System halted".
+- **Sun's PROM (`BIOS=ss5.bin`)**, all four releases: it loads no `-kernel`, so the install boots the
+  tree's TFTP image (`images/tftpboot.img`, 6.x `images/tftp32.img`, the ramdisk appended) with
+  `boot net <APPEND>` from `netboot.py` on the tap, started once Stop-A has the PROM at `ok`; it
+  resets once at power-on, so no `-no-reboot` (QEMU is stopped at the install's reboot); the first
+  boot has a keyboard (no `-nographic`) for Stop-A and `ttya io`. Results (TCG, the lab host):
+  5.1 and 5.2 load and start but their 2.0 kernels oops in `sunkbd_inchar()` (from `rs_interrupt()`,
+  right after the zs ports are probed: a keyboard byte before the keyboard driver is set up), the
+  installer and the installed kernel alike; 6.0's installer reads `ks.cfg` but stops at "Welcome to
+  Red Hat Linux"; 6.1's loader runs, but nothing answers DHCP on the tap and the static address
+  typed into "Configure TCP/IP" isn't taken ("Missing Information"). The disks installed with
+  OpenBIOS boot with `ss5.bin` to `login:` for 6.0 (25 s) and 6.1 (33 s, idle 3% of a core, as with
+  OpenBIOS), and the `ss5.bin` install isn't in the matrix.
 - The `redhat` matrix runs both (`redhat51-install-openbios-ss5`, `redhat52-install-openbios-ss5`);
   the kernel, ramdisk and disk are deleted after each case. No install target and no stored disk.
 

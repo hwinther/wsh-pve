@@ -70,10 +70,10 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index bc240a0..bdc0156 100644
+index bc240a0..a3bb093 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
-@@ -73,3 +73,244 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
+@@ -73,3 +73,246 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
  pve/0060-PVE-backup-vma-reader-fix-verbose-restore-of-disks-b.patch
  pve/0061-PVE-backup-vma-reader-keep-vmstate-data-at-its-offse.patch
  pve/0062-PVE-backup-pbs-process-chunks-in-parallel.patch
@@ -316,6 +316,8 @@ index bc240a0..bdc0156 100644
 +wsh/0301-tests-qtest-test-the-cg3-s-colour-map-read-back-on-s.patch
 +wsh/0315-target-sparc-recognise-Linux-2.2.5-s-schedule-for-li.patch
 +wsh/0316-tests-qtest-test-the-Linux-2.2.5-idle-loop-halt-on-s.patch
++wsh/0317-hw-audio-cs4231-queue-the-APC-s-next-buffer-at-once.patch
++wsh/0318-tests-qtest-test-two-CS4231-loads-before-GO-on-the-S.patch
 +wsh/0320-target-sparc-recognise-Linux-2.0-s-idle-loop-for-lin.patch
 +wsh/0321-tests-qtest-test-the-Linux-2.0-idle-loop-halt-on-sun.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
@@ -55071,6 +55073,298 @@ index 0000000..821acbc
 +         /* Linux 2.4.27 (Debian 3.1): the need_resched word */
 +         { "2.4/idle", "SS-20", L24, .psr = PSR_S_ET, .halts = true },
 +         { "2.4/idle-ss10", "SS-10", L24, .psr = PSR_S_ET, .halts = true },
+diff --git a/debian/patches/wsh/0317-hw-audio-cs4231-queue-the-APC-s-next-buffer-at-once.patch b/debian/patches/wsh/0317-hw-audio-cs4231-queue-the-APC-s-next-buffer-at-once.patch
+new file mode 100644
+index 0000000..e935b97
+--- /dev/null
++++ b/debian/patches/wsh/0317-hw-audio-cs4231-queue-the-APC-s-next-buffer-at-once.patch
+@@ -0,0 +1,113 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] hw/audio/cs4231: queue the APC's next buffer at once
++
++Solaris 8 and 9 (audiocs) load the next playback address and count
++twice before they set GO. The model had one pair of next registers that
++the codec emptied only when it asked for samples, so the second load
++replaced the first and every play lost its first buffer: 1,096 bytes,
++5.7 ms of a 3 s tone.
++
++When the current registers are empty and no PI is due, a nonzero next
++count now moves the pair into them at once, and the next registers wait
++for another buffer. Sun's documented DMA engines behave this way: the
++DMA2 core and PCIO's ebus DMA copy a next address into empty current
++registers when it is written. No APC register document was found; the
++illumos (apc_start_engine) and Linux load loops fit this reading.
++
++Nothing is taken and no PI comes before the codec asks for samples. PD
++stays clear and a PMI still due waits until the codec gets to the moved
++buffer; its PI is due then (pi_at CS_PI_AT_START until it is known, so
++no new migrated field). A zero next or current count drops a moved
++buffer the codec hasn't got to.
++
++Known limit, as in the lab experiment this follows (E5a): with short
++buffers loaded at each PI, a buffer taken while the previous one's PI is
++still due gets no PI of its own.
++
++Forwarded: no
++---
++ hw/audio/cs4231.c | 45 ++++++++++++++++++++++++++++++++++++++++++++-
++ 1 file changed, 44 insertions(+), 1 deletion(-)
++
++diff --git a/hw/audio/cs4231.c b/hw/audio/cs4231.c
++index 7c89000..0c7e292 100644
++--- a/hw/audio/cs4231.c
+++++ b/hw/audio/cs4231.c
++@@ -207,11 +207,17 @@ struct CSState {
++     int16_t fifo[CS_FIFO / 2];  /* taken, converted, not yet played */
++     uint32_t fifo_len;      /* bytes in fifo; it ends at play_end */
++     uint32_t buf_taken;     /* bytes taken from the current buffer */
++-    int64_t pi_at;          /* PI is due then, or -1 */
+++    int64_t pi_at;          /* PI is due then, CS_PI_AT_START, or -1 */
++     int64_t pmi_at;         /* PMI is due then, or -1 */
++     QEMUTimer *irq_timer;   /* raises them when they are due */
++ };
++ 
+++/*
+++ * pi_at for a buffer moved from the next registers into empty current
+++ * ones: its PI is due when the codec starts it, which isn't known yet
+++ */
+++#define CS_PI_AT_START INT64_MAX
+++
++ #define CS_RAP(s) ((s)->regs[CS_IAR] & CS_MAXDREG)
++ #define CS_VER 0xa0
++ #define CS_CDC_VER 0x8a
++@@ -538,6 +544,17 @@ static void cs_play_feed(CSState *s, int64_t now)
++             cs_play_next(s);
++             continue;
++         }
+++        if (s->pi_at == CS_PI_AT_START) {
+++            /*
+++             * The codec gets to a buffer that was moved into the current
+++             * registers when it was loaded: its PI then, and the pipe
+++             * hasn't run empty
+++             */
+++            s->pi_at = MAX(s->play_end, now);
+++            s->pmi_at = -1;
+++            trace_cs4231_play_next(s->regs[CS_PVA], pc);
+++            cs_play_irqs(s);
+++        }
++         if (pc < unit_in) {
++             /* a partial sample at the end of a buffer: skip it */
++             s->regs[CS_PVA] += pc;
++@@ -865,6 +882,10 @@ static void cs_mem_write(void *opaque, hwaddr addr,
++         was_on = s->play_running;
++         s->regs[saddr] = val;
++         s->buf_taken = 0;
+++        if (val == 0 && s->pi_at == CS_PI_AT_START) {
+++            /* a moved buffer dropped before the codec got to it */
+++            s->pi_at = -1;
+++        }
++         cs_play_update(s);
++         if (was_on && !s->play_running) {
++             /* the count zeroed in the middle of a buffer: a stop */
++@@ -876,7 +897,29 @@ static void cs_mem_write(void *opaque, hwaddr addr,
++         s->regs[saddr] = val;
++         s->play_next = val != 0;
++         now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+++        if (val == 0 && s->pi_at == CS_PI_AT_START) {
+++            /* unloaded: also a buffer moved on before the codec got to it */
+++            s->regs[CS_PC] = 0;
+++            s->pi_at = -1;
+++        }
++         feed = s->play_next && s->regs[CS_PC] == 0 && now < s->play_end;
+++        if (s->play_next && s->regs[CS_PC] == 0 && s->pi_at < 0) {
+++            /*
+++             * The current registers are empty and no PI is due: the pair
+++             * moves into them at once, and the next registers wait for
+++             * another buffer. Solaris loads two before GO; with one pair
+++             * of registers the second replaced the first. The DMA engines
+++             * Sun documents (DMA2, PCIO's ebus DMA) copy a next address
+++             * into empty current registers this way. Nothing is taken and
+++             * no PI comes before the codec asks for samples: PD stays clear
+++             * and a PMI still due waits until it gets to this buffer.
+++             */
+++            s->regs[CS_PVA] = s->regs[CS_PNVA];
+++            s->regs[CS_PC] = s->regs[CS_PNC];
+++            s->buf_taken = 0;
+++            s->play_next = false;
+++            s->pi_at = CS_PI_AT_START;
+++        }
++         cs_play_update(s);
++         /*
++          * Loaded while the codec still plays the end of the last buffer:
+diff --git a/debian/patches/wsh/0318-tests-qtest-test-two-CS4231-loads-before-GO-on-the-S.patch b/debian/patches/wsh/0318-tests-qtest-test-two-CS4231-loads-before-GO-on-the-S.patch
+new file mode 100644
+index 0000000..5f9c114
+--- /dev/null
++++ b/debian/patches/wsh/0318-tests-qtest-test-two-CS4231-loads-before-GO-on-the-S.patch
+@@ -0,0 +1,167 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test two CS4231 loads before GO on the SS-5
++
++two-loads: two buffers loaded into the APC before GO, as Solaris does.
++Before PEN nothing is taken, no PI comes and PD and PM are clear; after
++PEN the first buffer's PI comes within 20 ms with PD still clear, the
++second's 80-130 ms later with PD set, PMI 80-130 ms after that, and the
++wav file has every sample of both buffers in order.
++
++moved-unload: a zero next count after a load unloads it (PC 0, PD and
++PM set); a buffer loaded after that plays alone with its PI and PMI.
++
++Tested: two-loads fails without the previous patch (the second load
++replaces the first: PC reads 0) and passes with it; moved-unload passes
++with and without it. All 16 sun4m-cs4231-test cases pass.
++
++Forwarded: no
++---
++ tests/qtest/sun4m-cs4231-test.c | 128 ++++++++++++++++++++++++++++++++
++ 1 file changed, 128 insertions(+)
++
++diff --git a/tests/qtest/sun4m-cs4231-test.c b/tests/qtest/sun4m-cs4231-test.c
++index 7320427..1eb0d18 100644
++--- a/tests/qtest/sun4m-cs4231-test.c
+++++ b/tests/qtest/sun4m-cs4231-test.c
++@@ -1059,6 +1059,132 @@ static void test_dma_error(void)
++     qtest_quit(qts);
++ }
++ 
+++/*
+++ * Solaris loads two buffers before it sets GO. The first moves into the
+++ * empty current registers and the second waits in the next ones: both
+++ * must play, each with its PI, and PD must stay clear until the codec
+++ * gets to the second. With one pair of registers the second load
+++ * replaced the first, and the first buffer's sound was lost.
+++ */
+++static void test_two_loads(void)
+++{
+++    g_autofree char *wav = NULL;
+++    uint8_t buf[BUF_LEN];
+++    QTestState *qts;
+++    uint32_t csr;
+++    int64_t t;
+++    int fd;
+++
+++    fd = g_file_open_tmp("sun4m-cs4231-XXXXXX.wav", &wav, NULL);
+++    g_assert_cmpint(fd, >=, 0);
+++    close(fd);
+++    qts = qtest_initf("-machine SS-5,audiodev=snd0 "
+++                      "-audiodev wav,id=snd0,path=%s,out.frequency=8000,"
+++                      "out.channels=2,out.format=s16", wav);
+++    qtest_writel(qts, IOPTE_TABLE, (BUF_RAM >> 4) | 0x2);
+++    qtest_writel(qts, IOPTE_TABLE + 4, ((BUF_RAM + BUF2_OFFSET) >> 4) | 0x2);
+++    qtest_writel(qts, IOMMU_BASE + 4, IOPTE_TABLE >> 4);
+++    qtest_writel(qts, IOMMU_BASE, 0x1);
+++    memset(buf, ULAW_POS, sizeof(buf));
+++    qtest_memwrite(qts, BUF_RAM, buf, sizeof(buf));
+++    memset(buf, ULAW_NEG, sizeof(buf));
+++    qtest_memwrite(qts, BUF_RAM + BUF2_OFFSET, buf, sizeof(buf));
+++
+++    codec_write(qts, CS_PFMT, CS_PFMT_ULAW_8K);
+++    /* Both loads before GO, with nothing in between */
+++    qtest_writel(qts, APC_PNVA, BUF_DVMA);
+++    qtest_writel(qts, APC_PNC, BUF_LEN);
+++    g_assert_cmpuint(qtest_readl(qts, APC_PC), ==, BUF_LEN);
+++    qtest_writel(qts, APC_PNVA, BUF_DVMA + BUF2_OFFSET);
+++    qtest_writel(qts, APC_PNC, BUF_LEN);
+++    g_assert_cmphex(qtest_readl(qts, APC_PVA), ==, BUF_DVMA);
+++    qtest_writel(qts, APC_CSR, APC_PI | APC_PMI | APC_ENABLES);
+++
+++    /* Nothing taken and no PI before PEN; both pairs are loaded */
+++    qtest_clock_step(qts, 50 * 1000 * 1000);
+++    csr = qtest_readl(qts, APC_CSR);
+++    g_assert_cmphex(csr & (APC_PI | APC_PMI | APC_PD | APC_PM | APC_IP),
+++                    ==, 0);
+++    g_assert_cmpuint(qtest_readl(qts, APC_PC), ==, BUF_LEN);
+++
+++    /* PEN: the first buffer's PI; the second still waits, so no PD */
+++    codec_write(qts, CS_ICONF, CS_PEN);
+++    t = wait_csr(qts, APC_PI, 100);
+++    g_assert_cmpint(t, <=, 20);
+++    csr = qtest_readl(qts, APC_CSR);
+++    g_assert_cmphex(csr & (APC_PD | APC_PM | APC_PMI), ==, 0);
+++    g_assert_true(level_pending(qts, CS_LEVEL));
+++    qtest_writel(qts, APC_CSR, APC_PI | APC_ENABLES);
+++    g_assert_false(level_pending(qts, CS_LEVEL));
+++
+++    /* The second buffer's PI when the first has played, then PD */
+++    t = wait_csr(qts, APC_PI, 300);
+++    g_assert_cmpint(t, >=, 80);
+++    g_assert_cmpint(t, <=, 130);
+++    g_assert_false(qtest_readl(qts, APC_CSR) & APC_PMI);
+++    g_assert_true(qtest_readl(qts, APC_CSR) & APC_PD);
+++    g_assert_cmphex(qtest_readl(qts, APC_PVA) & 0xfffff000, ==,
+++                    BUF_DVMA + BUF2_OFFSET);
+++    qtest_writel(qts, APC_CSR, APC_PI | APC_ENABLES);
+++
+++    /* And the pipe runs empty when that one has played */
+++    t = wait_csr(qts, APC_PMI, 300);
+++    g_assert_cmpint(t, >=, 80);
+++    g_assert_cmpint(t, <=, 130);
+++    qtest_writel(qts, APC_CSR, APC_PMI);
+++    qtest_clock_step(qts, 300 * 1000 * 1000);
+++    qtest_quit(qts);
+++    /* every sample of both buffers, the first one first */
+++    check_wav(wav);
+++    unlink(wav);
+++}
+++
+++/*
+++ * A zero next count unloads a buffer that was moved into the current
+++ * registers before the codec got to it: nothing of it plays and no PI
+++ * comes for it. A buffer loaded after that plays as the first.
+++ */
+++static void test_moved_unload(void)
+++{
+++    QTestState *qts;
+++    uint8_t buf[BUF_LEN];
+++    uint32_t csr;
+++    int64_t t;
+++
+++    qts = qtest_init("-machine SS-5,audiodev=snd0 "
+++                     "-audiodev none,id=snd0");
+++    qtest_writel(qts, IOPTE_TABLE, (BUF_RAM >> 4) | 0x2);
+++    qtest_writel(qts, IOPTE_TABLE + 4, ((BUF_RAM + BUF2_OFFSET) >> 4) | 0x2);
+++    qtest_writel(qts, IOMMU_BASE + 4, IOPTE_TABLE >> 4);
+++    qtest_writel(qts, IOMMU_BASE, 0x1);
+++    memset(buf, ULAW_POS, sizeof(buf));
+++    qtest_memwrite(qts, BUF_RAM, buf, sizeof(buf));
+++    qtest_memwrite(qts, BUF_RAM + BUF2_OFFSET, buf, SHORT_LEN);
+++
+++    codec_write(qts, CS_PFMT, CS_PFMT_ULAW_8K);
+++    qtest_writel(qts, APC_PNVA, BUF_DVMA);
+++    qtest_writel(qts, APC_PNC, BUF_LEN);
+++    qtest_writel(qts, APC_PNC, 0);
+++    g_assert_cmpuint(qtest_readl(qts, APC_PC), ==, 0);
+++    csr = qtest_readl(qts, APC_CSR);
+++    g_assert_cmphex(csr & (APC_PD | APC_PM), ==, APC_PD | APC_PM);
+++
+++    /* The short buffer alone: its PI, then PMI about 5 ms on */
+++    qtest_writel(qts, APC_PNVA, BUF_DVMA + BUF2_OFFSET);
+++    qtest_writel(qts, APC_PNC, SHORT_LEN);
+++    qtest_writel(qts, APC_CSR, APC_PI | APC_PMI | APC_ENABLES);
+++    codec_write(qts, CS_ICONF, CS_PEN);
+++    t = wait_csr(qts, APC_PI, 100);
+++    g_assert_cmpint(t, <=, 20);
+++    g_assert_cmphex(qtest_readl(qts, APC_PVA) & 0xfffff000, ==,
+++                    BUF_DVMA + BUF2_OFFSET);
+++    qtest_writel(qts, APC_CSR, APC_PI | APC_ENABLES);
+++    t = wait_csr(qts, APC_PMI, 100);
+++    g_assert_cmpint(t, <=, 20);
+++    g_assert_false(qtest_readl(qts, APC_CSR) & APC_PI);
+++    qtest_quit(qts);
+++}
+++
++ int main(int argc, char **argv)
++ {
++     g_test_init(&argc, &argv, NULL);
++@@ -1077,6 +1203,8 @@ int main(int argc, char **argv)
++     qtest_add_func("sun4m-cs4231/pause-abort", test_pause_abort);
++     qtest_add_func("sun4m-cs4231/pause-resume", test_pause_resume);
++     qtest_add_func("sun4m-cs4231/dma-error", test_dma_error);
+++    qtest_add_func("sun4m-cs4231/two-loads", test_two_loads);
+++    qtest_add_func("sun4m-cs4231/moved-unload", test_moved_unload);
++ 
++     return g_test_run();
++ }
 diff --git a/debian/patches/wsh/0320-target-sparc-recognise-Linux-2.0-s-idle-loop-for-lin.patch b/debian/patches/wsh/0320-target-sparc-recognise-Linux-2.0-s-idle-loop-for-lin.patch
 new file mode 100644
 index 0000000..d98f7bf
