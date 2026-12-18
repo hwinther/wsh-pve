@@ -179,10 +179,10 @@ docker run --rm -v /mnt/os/iso:/mnt/os/iso:ro -v /mnt/os/disks:/mnt/os/disks:ro 
 | Matrix | Cases | Time |
 | ------ | ----- | ---- |
 | `smoke` | Solaris 2.6 disk with OpenBIOS, 2.5.1 disk with `BIOS=ss5.bin`, 2.6 CD to the installer with OpenBIOS; all SS-5 | ~6 min |
-| `machines` | SS-10/SS-20: the 2.6 CD to the installer with OpenBIOS (256 and 512 MB, SS-20 also `SMP=2` and `SMP=4`) and with the Sun SS-20 PROM (`CPU=TI-SuperSparc-50`, 512 MB), the 2.5.1 CD (`CDROM_AS=hd`) with both on SS-20, and the SS-10/SS-20 installed disks to login (OpenBIOS, SS-20 also 512 and 2048 MB, SS-10 also 1024 MB, and the Sun PROM; more than 512 MB needs pve-qemu `wsh/0143` and openbios 0040) | ~25 min |
+| `machines` | SS-10/SS-20: the 2.6 CD to the installer with OpenBIOS (256 and 512 MB, SS-20 also `SMP=2` and `SMP=4`) and with the Sun SS-20 PROM (`CPU=TI-SuperSparc-50`, 512 MB), the 2.5.1 CD (`CDROM_AS=hd`) with both on SS-20, the 2.1 and 2.2 CDs with the Sun SS-20 PROM (plain `scsi-cd`, pve-qemu `wsh/0270`; QEMU below 10% of a core over 60 s at the installer's first question, `wsh/0271` and `wsh/0273`), and the SS-10/SS-20 installed disks to login (OpenBIOS, SS-20 also 512 and 2048 MB, SS-10 also 1024 MB, and the Sun PROM; more than 512 MB needs pve-qemu `wsh/0143` and openbios 0040) | ~30 min |
 | `display` | `cg3-display.py`: `BIOS=ss5.bin` banner at 1024x768, and the 2.6 disk with OpenBIOS at 1024x768, 1152x900, 1280x1024, 1600x1200 and 1920x1080; `fb-display.py`: the TCX banner at depth 8 and 24 and the cg3 banner with every profile's machine and firmware, and the 2.6 disk without the TCX packages on TCX (no driver, no X) | ~35 min |
 | `display-x` | `fb-display.py X=1 INPUT=1 IDLE=60`: the 2.6 disks (TCX packages added by `PREPARE`) into the CDE desktop on TCX 8, TCX 24 and cg3 with SS-5 (OpenBIOS, `ss5.bin`: not TCX 24), SS-10 and SS-20 (OpenBIOS) | ~100 min |
-| `idle` | `idle.py`, OpenBIOS unless stated: Solaris 2.6 on SS-5 and SS-20 with `solaris-idle` (below 10% of a core, `sparc_solaris_idle_match` traced) and with `solaris-idle=off` (above 80%), 2.6 with the `pmc` driver on SS-5 with and without `solaris-idle` (below 10%), 2.5.1 on SS-5 with `ss5.bin` (below 10%, traced), SunOS 4.1.4 with `sunos-idle` (below 10%, and `sparc_sunos_idle_match` traced) and with `sunos-idle=off` (above 80%), NetBSD 11.1 (`apc0` attached, below 10%), Red Hat 6.2 (Linux 2.2.14, the stored disk of the install target `redhat62-ss5`) with `linux-idle` (below 10%, `sparc_linux_idle_match` traced) and with `linux-idle=off` (above 80%), Solaris 2.6 on SS-20 with 2 and 4 CPUs and `solaris-smp-idle` (below 20%, `sparc_solaris_idle_mp_match` traced) and with 2 CPUs and `solaris-smp-idle=off` (above 150%) | ~45 min |
+| `idle` | `idle.py`, OpenBIOS unless stated: Solaris 2.6 on SS-5 and SS-20 with `solaris-idle` (below 10% of a core, `sparc_solaris_idle_match` traced) and with `solaris-idle=off` (above 80%), 2.6 with the `pmc` driver on SS-5 with and without `solaris-idle` (below 10%), 2.5.1 on SS-5 with `ss5.bin` (below 10%, traced), the stored 2.1 and 2.2 disks of `sol21-ss10` and `sol22-ss10` on SS-10 with `solaris-idle` (below 10%, `sparc_solaris_early_idle_match` traced; 2.2's `uname -v` must say `Generic`, the CD's kernel) and 2.2 with `solaris-idle=off` (above 80%), SunOS 4.1.4 with `sunos-idle` (below 10%, and `sparc_sunos_idle_match` traced) and with `sunos-idle=off` (above 80%), NetBSD 11.1 (`apc0` attached, below 10%), Red Hat 6.2 (Linux 2.2.14, the stored disk of the install target `redhat62-ss5`) with `linux-idle` (below 10%, `sparc_linux_idle_match` traced) and with `linux-idle=off` (above 80%), Solaris 2.6 on SS-20 with 2 and 4 CPUs and `solaris-smp-idle` (below 20%, `sparc_solaris_idle_mp_match` traced) and with 2 CPUs and `solaris-smp-idle=off` (above 150%) | ~54 min |
 | `bench` | `bench.py` with Solaris 2.6 on SS-5 (OpenBIOS) and SS-20 (OpenBIOS and the Sun PROM), one CPU each; numbers only, on an otherwise idle host | ~13 min |
 | `sparc64` | `sun4u` (see "sparc64"): the NetBSD 11.1, NetBSD 9.3, OpenBSD 8.0 and Debian 12 CDs to their installers on the serial console, NetBSD 11.1 on the VGA console with the keyboard, the NetBSD 11.1 install, its disk booted twice with DHCP and an HTTP fetch over `sunhme`, with `virtio-net-pci` and `virtio-blk`, and idle: halted in its idle loop (below 10% of a core, `sparc64_idle_match` traced) and with `idle-halt=off` (above 80%; both need a package with pve-qemu `wsh/0042`-`0044`), and `sparc64-reboot.py`: the disk's `reboot` twice and `reboot -- netbsd` once, each back to the firmware's banner and `login:` in the same QEMU process (needs openbios-sparc64 patch 0030, pve-qemu-kvm 11.1.3-4+wsh3 or later; the firmware drops the boot string, so the second case only checks that such a reboot comes back); needs `--disks /mnt/os/disks` | ~38 min |
 | `benchdisk` | `bench-disk.py` (the bench disk, `--bench`) with Solaris 2.6 on SS-5 (OpenBIOS, `ss5.bin`), SS-10 (OpenBIOS) and SS-20 (OpenBIOS, the Sun PROM), and 2.5.1 on SS-5 (`ss5.bin`); one CPU, 256 MB, QEMU user networking for the `le0` tests; numbers only, on an otherwise idle host | ~65 min |
@@ -191,8 +191,9 @@ docker run --rm -v /mnt/os/iso:/mnt/os/iso:ro -v /mnt/os/disks:/mnt/os/disks:ro 
 | `solaris10` | (`pve_matrix.py solaris10` runs the same checks on a VM created through PVE) `sparc64-boot-cd.py GUEST=solaris10`: the Solaris 10 1/13 DVD on `sun4u` to the installer's first screen, the language and terminal questions answered on ttya, the IDE disk attached (`dad0`) without `Interrupt not seen after set_features`. **Needs the Sun DVD** `sol-10-u11-ga-sparc-dvd.iso` in `--iso` (Oracle's media, not in the repository) and a package with the patched `openbios-sparc64` and pve-qemu `wsh/0021`; with older packages it fails. `sol10-linktoggle-sparc64` (`sparc64-link-toggle.py`): the DVD to the language menu, then eight link changes through QMP `set_link`, the console answering after each (needs pve-qemu `wsh/0196`-`wsh/0199`; wsh41 and older hang after the first). `sol10-disk-sparc64` boots the installed disk `sol10-sun4u-installed.raw` (made by `solaris10-install-sparc64.py`, Sun software, lab host only) to `console login:` and checks `format`, the DHCP lease on `hme0` and a ping; the disk lives in `/mnt/os/disks`, so run this matrix with `disks_dir=/mnt/os/disks` | ~4 min + ~5 min + ~7 min |
 | `solaris10-install` | `solaris10-install-sparc64.py`: the whole Solaris 10 1/13 text install from the DVD to the IDE disk on `sun4u`, answered on ttya. Manual only, needs `--timeout 9000` (the workflow choice passes it). Through PVE: the install target `sol10-sun4u` ("The Solaris 10 install target") | ~80 min |
 | `sound` | The SS-5's CS4231 ("Sound"): `SOUND=1` on the stored disks of SunOS 4.1.4, Solaris 2.6 and 2.5.1 (OpenBIOS and `ss5.bin`), 7, 8 (both) and 9 (OpenBIOS), serial console; then `fb-display.py SOUND=1` with the 2.6 End User disk on the cg3 (at dtlogin, and on the CDE desktop with `xsetroot` drawing while the tone plays) and on the TCX at depth 8 (desktop and drawing). Manual only | ~35 min |
-| `lemu-sun4u`, `lemu-sun4m` | A LEMU branch's build on the install targets' stored disks: boot, login, idle host CPU with the idle halt on and off; `lemu-sun4m` also boots SunOS 4.1.4 on the SS-5 and Solaris 2.6 on SS-10, SS-20 and SS-20 with the Sun PROM; `lemu-sun4u` ends with the SS-5 Solaris boots as a "sun4m regression" group (see "LEMU branches"); `sparc lab LEMU` runs them | ~37 min, ~33 min (with stock OpenBIOS) |
+| `lemu-sun4u`, `lemu-sun4m` | A LEMU branch's build on the install targets' stored disks: boot, login, idle host CPU with the idle halt on and off; `lemu-sun4m` also boots SunOS 4.1.4 on the SS-5 and Solaris 2.6 on SS-10, SS-20 and SS-20 with the Sun PROM; `lemu-sun4u` ends with the SS-5 Solaris boots as a "sun4m regression" group (see "LEMU branches"); `sparc lab LEMU` runs them | ~55 min (estimated, with the idle cases of Debian 13 and Solaris 10 and 9), ~33 min |
 | `lemu-sun4m-audio` | A LEMU branch's build on the SS-5's CS4231: Solaris 8 and 9 (stock OpenBIOS) and Solaris 8 (`ss5.bin`) open `/dev/audio` once, failing on `Couldn't set value` (see "LEMU branches") | ~5 min |
+| `lemu-openboot-disks`, `lemu-openboot-features` | A LEMU branch's build under Sun's OpenBoot 3.31: the `openboot-disks` cases and the stored-disk cases of `openboot-features` (see "LEMU branches") | not timed yet |
 | `lemu-sun4m-sound`, `lemu-sun4m-stopa` | A LEMU branch's build with the serial-console cases of `sound` (the tone played and checked) and all of `stopa` (keyboard and serial break); see "LEMU branches" | ~25 min, ~30 min (estimated) |
 | `openboot` (= `openboot-disks` + `openboot-features`, which can run side by side), `openboot-known` | Sun's OpenBoot 3.31 on `sun4u` (`BIOS=ultra5-obp-3.31.bin`, needs a package with the image and pve-qemu `wsh/0254`): the install targets' stored disks (Solaris 7-10, Debian 7, FreeBSD 12.4) to login under OpenBoot and, for the times, under OpenBIOS with the same 1024 MB; Solaris 9 with 256, 512 and 768 MB (`Memory size`) and its network over the board's sunhme (`hme1`, a ping); the Solaris 7 and Debian 12 CDs with `-boot d` on ttya and NetBSD 11.1's on the Rage Pro; FreeBSD 12.4 with no NIC (the board's hme, pve-qemu `wsh/0267`); NetBSD 11.1 and OpenBSD 8.0 on ttya from their disks and CDs, and OpenBSD with a ping over the board's hme (`wsh/0264`-`wsh/0267`); and `openboot-prompt.py` on ttya and on the Rage Pro with Stop-A, and a BREAK on ttya. `openboot-known` holds what fails under OpenBoot today, each until its cause is fixed (empty since the BSD fixes). Needs `--disks /mnt/os/disks` | ~25 min side by side |
 
@@ -259,11 +260,12 @@ The jobs:
    tree's `subprojects/*.wrap`; configure runs with `--disable-werror` (gcc 14's
    `-Wformat-truncation` in LEMU's `system/mcp-image.c`). The artifact `sparc-lemu-<role>` has the two
    binaries, the ref's own `pc-bios` images `openbios-sparc32`, `openbios-sparc64`, `QEMU,tcx.bin`
-   and `QEMU,cgthree.bin`, and `versions.txt` (role, ref, commit, both `--version` lines, the sha256
+   and `QEMU,cgthree.bin` (and Sun's OpenBoot `ultra5-obp-3.31.bin` when the ref has it; else the
+   lab image's, the same image), and `versions.txt` (role, ref, commit, both `--version` lines, the sha256
    of the binaries and of each firmware file, the fork's and tenox7/lemu's master and the drift).
    `--version` says `wsh-lemu-<commit>`.
 3. **free** (GitHub-hosted, public media only, each guest for each ref): `lemu.Dockerfile` puts the build into the lab image
-   (binaries in `/usr/local/bin`, the four images over the package's in `LAB_FIRMWARE`), then the four
+   (binaries in `/usr/local/bin`, the ref's images over the package's in `LAB_FIRMWARE`), then the four
    NetBSD install targets of `sparc lab NetBSD` (`tests/test_netbsd.py`) and the Debian 13 sparc64
    netinst CD (pinned in `targets.MEDIA`) booted on sun4u to the installer's first question
    (`sparc64-boot-cd.py GUEST=debian`): the free Linux boot on sun4u.
@@ -333,11 +335,24 @@ The jobs:
    drift warning when there is one, a row per lab guest and ref (boot, login, idle host CPU with the
    halt on and off), the free guests per ref, each ref's `versions.txt` and the firmware caveat.
 
-**Firmware.** Always the branch's own `pc-bios` images, never the lab's patched OpenBIOS: the run
-tests the branch as it is. Until LEMU carries our OpenBIOS patches that is stock OpenBIOS, so a guest
-that needs one of them fails. `matrix.LEMU_NEEDS` names the patch for each such guest; its boot case
-still runs (and is expected to fail), its idle cases are skipped with that reason, and the summary
-says "needs OpenBIOS patch NNNN". Drop a guest from `LEMU_NEEDS` once a LEMU branch carries the patch.
+**Firmware.** Always the branch's own `pc-bios` images, never the lab's: the run tests the branch as
+it is. LEMU carries our OpenBIOS patches since master `88d8e6fed6` (`machines/openbios/patches` 0003,
+0004-0011, 0024, 0025 and more, 45 in all; `openbios-sparc64` rebuilt with them on 2026-12-10), so
+`matrix.LEMU_NEEDS` is empty: Debian 13, Solaris 10 and Solaris 9 get past the firmware and their
+idle cases run (runs 50185964602 and 50185979370). A guest goes back into `LEMU_NEEDS` when a ref's
+firmware lacks a patch it needs; its boot case still runs (and is expected to fail), its idle cases
+are skipped with that reason, and the summary says "needs OpenBIOS patch NNNN". Debian 13 on LEMU
+master still fails, for another reason: its `/boot` (sda1) fails to mount after the root file system
+checks clean, and systemd stops in emergency mode (`matrix.py`, the comment above `LEMU_PW`); it
+booted on `feat/sun4u-sabre-ino`. `You are in emergency mode` is in `LEMU_FAIL`, so such a case
+fails at once instead of waiting 30 min.
+**openboot-disks and openboot-features** (`matrix.py lemu-openboot-disks`, `lemu-openboot-features`,
+chosen by hand): the lab's `openboot-disks` and `openboot-features` matrices on the ref's build, under
+Sun's OpenBoot 3.31 (`BIOS=ultra5-obp-3.31.bin`, found through `-L "$LAB_FIRMWARE"`, where
+`lemu.Dockerfile` puts the ref's copy), less the CD cases (the job mounts only the disks). For branches
+that change the Ultra 5 board, the SAB 82532 or the ebus, such as `feat/sun4u-openboot-bsd` with
+pve-qemu `wsh/0264`-`0268`; on LEMU master the BSDs on ttya, FreeBSD 12.4, OpenBSD with the board's hme
+and the BREAK on ttya are expected to fail. A row per case and ref (`matrix.LEMU_PER_CASE`).
 
 **The sparc-lab runner and code from outside main.** `sparc-lab.yml` never runs pull request code on
 the self-hosted runner. The lab job here is a deliberate exception: the code is the owner's own fork,

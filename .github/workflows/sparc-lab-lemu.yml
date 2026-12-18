@@ -14,10 +14,12 @@ name: sparc lab LEMU
 #
 # build (one job per ref): qemu-system-sparc and qemu-system-sparc64 (e2e/sparc/lemu.sh, in the lab
 # image so the libraries fit), with the ref's own pc-bios images (openbios-sparc32, openbios-sparc64,
-# QEMU,tcx.bin, QEMU,cgthree.bin) and versions.txt. The firmware is always the ref's, never the lab's
-# patched OpenBIOS: until LEMU carries our OpenBIOS patches that is stock OpenBIOS, and a guest that
-# needs one of them fails; matrix.py's LEMU_NEEDS names the patch and the summary says so.
-# e2e/sparc/lemu.Dockerfile puts a build into the lab image.
+# QEMU,tcx.bin, QEMU,cgthree.bin, and Sun's OpenBoot ultra5-obp-3.31.bin when the ref has it) and
+# versions.txt. The firmware is always the ref's, never the lab's. LEMU carries our OpenBIOS patches
+# since master 88d8e6fed6 (machines/openbios/patches, openbios-sparc64 rebuilt with them on
+# 2026-12-10), so no guest is in matrix.py's LEMU_NEEDS; a ref whose firmware lacks a patch a guest
+# needs goes there again, and the summary says so. e2e/sparc/lemu.Dockerfile puts a build into the lab
+# image.
 #
 # free (per ref): on GitHub-hosted runners with public media only: the four NetBSD install targets of
 # sparc-lab-netbsd.yml (11.1 and 9.3 on sun4u, 9.3 on an SS-5 and an SS-20) and the Debian 13 sparc64
@@ -29,9 +31,10 @@ name: sparc lab LEMU
 # 7, 8 and 9, NetBSD 11.1, Red Hat 6.2 and SunOS 4.1.4 on an SS-5, Solaris 2.6 on an SS-10, an SS-20
 # and an SS-20 with the Sun PROM), each case on a copy of a read-only disk. The
 # sun4u suite ends with the SS-5 Solaris boots as a "sun4m regression" group, since a sun4u change can
-# break sun4m too. With stock OpenBIOS a sun4u pass takes ~37 min (~25 + ~12 for the group) and a
-# sun4m one ~33 min, so both refs fit the job's limit with room for guests that boot further once
-# LEMU has the patches. The optional sun4m-audio suite is for CS4231 branches: Solaris 8 and 9 on the
+# break sun4m too. A sun4u pass took ~32 min a ref on 2026-12-17 (88d8e6fed6), with Debian 13's boot
+# waiting its 30 min on top; with the idle cases of Debian 13 and Solaris 10 and 9 back and the
+# emergency mode failing at once, ~55 min a ref (estimated), and a sun4m one ~33 min, so both refs
+# fit the job's limit. The optional sun4m-audio suite is for CS4231 branches: Solaris 8 and 9 on the
 # SS-5 (stock OpenBIOS, and Solaris 8 on Sun's ss5.bin from the lab image) open /dev/audio once and
 # fail when the console has `audiocs0:Couldn't set value` (I3 not reading back what was written);
 # no tone is played, since playback hangs on LEMU master with either firmware. ~5 min a ref.
@@ -39,6 +42,13 @@ name: sparc lab LEMU
 # 4.1.4 and Solaris 2.5.1-9, OpenBIOS and ss5.bin) and sun4m-stopa (Stop-A and `go`, the lab's
 # `stopa` cases: on the keyboard and as a break on ttya, which needs wsh/0141, in LEMU) are for branches
 # that change the codec's interrupt or carry OpenBIOS 0008; the summary has a row per case and ref.
+# openboot-disks and openboot-features: the lab's OpenBoot matrices (matrix.py openboot-disks, and
+# openboot-features without its CD cases) under Sun's OpenBoot 3.31 from the ref's pc-bios: the install
+# targets' stored disks under OpenBoot and the ref's OpenBIOS, and the BSDs on ttya, FreeBSD and
+# OpenBSD with the board's hme, the `ok` prompt and a BREAK on ttya. For branches that touch the Ultra
+# 5 board, the SAB 82532 or the ebus (wsh-pve's pve-qemu wsh/0264-0268, on feat/sun4u-openboot-bsd);
+# on LEMU master, which has OpenBoot but not those, the BSD and BREAK cases are expected to fail. A row
+# per case and ref.
 # A deliberate exception to "the sparc-lab runner
 # never runs pull request code" (sparc-lab.yml): the code is the owner's own fork, the run is started
 # by hand, and the job runs only when the owner started it (github.actor and github.triggering_actor).
@@ -57,7 +67,7 @@ on:
         required: true
         type: string
       suite:
-        description: "The lab's stored-disk cases: sun4u (sparc64, plus the SS-5 Solaris boots as a sun4m regression group), sun4m (SS-5), sun4m-audio (the SS-5's CS4231: Solaris 8/9 open /dev/audio), sun4m-sound (a tone played and checked) or sun4m-stopa (Stop-A and go)"
+        description: "The lab's stored-disk cases: sun4u (sparc64, plus the SS-5 Solaris boots as a sun4m regression group), sun4m (SS-5), sun4m-audio (the SS-5's CS4231: Solaris 8/9 open /dev/audio), sun4m-sound (a tone played and checked), sun4m-stopa (Stop-A and go), openboot-disks or openboot-features (sun4u under Sun's OpenBoot 3.31)"
         type: choice
         options:
           - sun4u
@@ -65,6 +75,8 @@ on:
           - sun4m-audio
           - sun4m-sound
           - sun4m-stopa
+          - openboot-disks
+          - openboot-features
         default: sun4u
 
 permissions: {}
@@ -198,6 +210,11 @@ jobs:
             sed 's/^/qemu: /' "$OUT/bin/qemu-version.txt"
             (cd "$OUT/bin" && sha256sum qemu-system-sparc qemu-system-sparc64 | sed 's/^/binary: /')
             (cd "$OUT/firmware" && sha256sum openbios-sparc32 openbios-sparc64 "QEMU,tcx.bin" "QEMU,cgthree.bin" | sed 's/^/firmware: /')
+            if [ -f "$OUT/firmware/ultra5-obp-3.31.bin" ]; then
+              (cd "$OUT/firmware" && sha256sum ultra5-obp-3.31.bin | sed 's/^/firmware: /')
+            else
+              echo "firmware: none ultra5-obp-3.31.bin (the lab image's)"
+            fi
             echo "fork master: $FORK_MASTER (hwinther/lemu)"
             echo "upstream master: $UPSTREAM_MASTER (tenox7/lemu)"
             echo "fork vs upstream: $DRIFT"
@@ -365,9 +382,11 @@ jobs:
     runs-on: [self-hosted, Linux, X64, sparc-lab]
     # Suggested (the owner creates it, with the owner as required reviewer, before uncommenting):
     # environment: sparc-lab-lemu
-    # Both refs one after the other: with stock OpenBIOS ~37 min each for sun4u (with the sun4m
-    # regression group), ~33 for sun4m, ~5 for sun4m-audio; sun4m-sound ~25 and sun4m-stopa ~30
-    # (estimated from the lab's own matrices, not yet measured; a play that hangs adds 2 min a case)
+    # Both refs one after the other: ~55 min each for sun4u (with the sun4m regression group; ~32 on
+    # 2026-12-17 before the idle cases of Debian 13 and Solaris 10 and 9 came back), ~33 for sun4m, ~5
+    # for sun4m-audio; sun4m-sound ~25 and sun4m-stopa ~30, openboot-disks ~30 and openboot-features
+    # ~40 (estimated from the lab's own matrices, not yet measured; a play that hangs adds 2 min a case,
+    # an OpenBoot case that hangs its TIMEOUT, 10 or 30 min)
     timeout-minutes: 240
     permissions:
       contents: read

@@ -18,7 +18,9 @@
 # Environment: JOBS (default: nproc), PKGVERSION (the suffix `--version` shows, default wsh-lemu).
 # Output: <output dir>/bin/qemu-system-sparc, qemu-system-sparc64 and qemu-version.txt (their
 # --version), <output dir>/firmware/ the branch's own pc-bios images openbios-sparc32,
-# openbios-sparc64, QEMU,tcx.bin and QEMU,cgthree.bin.
+# openbios-sparc64, QEMU,tcx.bin and QEMU,cgthree.bin, and Sun's OpenBoot ultra5-obp-3.31.bin when
+# the branch has it (LEMU since e4822c91a6; the same image as the one pve-qemu-kvm installs from
+# submodules/sparc, which an older branch keeps using).
 set -eu
 TREE=$(cd "$1" && pwd)
 mkdir -p "$2" "$3/bin" "$3/firmware"
@@ -27,6 +29,7 @@ OUT=$(cd "$3" && pwd)
 JOBS=${JOBS:-$(nproc)}
 PKGVERSION=${PKGVERSION:-wsh-lemu}
 FIRMWARE="openbios-sparc32 openbios-sparc64 QEMU,tcx.bin QEMU,cgthree.bin"
+FIRMWARE_OPTIONAL="ultra5-obp-3.31.bin"
 
 log() { printf '%s\n' "lemu: $*" >&2; }
 
@@ -55,6 +58,13 @@ nice -n 10 ninja -j"$JOBS" qemu-system-sparc qemu-system-sparc64
 cp qemu-system-sparc qemu-system-sparc64 "$OUT/bin/"
 for f in $FIRMWARE; do
 	cp "$TREE/pc-bios/$f" "$OUT/firmware/"
+done
+for f in $FIRMWARE_OPTIONAL; do
+	if [ -s "$TREE/pc-bios/$f" ]; then
+		cp "$TREE/pc-bios/$f" "$OUT/firmware/"
+	else
+		log "the branch has no pc-bios/$f: the lab image's stays"
+	fi
 done
 for b in qemu-system-sparc qemu-system-sparc64; do
 	"$OUT/bin/$b" --version | head -n 1
