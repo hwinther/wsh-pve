@@ -53,6 +53,20 @@ def data_geometry(size_gib):
             "parts": [(4, 0, 0, blocks), (0, 0, 0, 0), (5, 1, 0, blocks)] + [(0, 0, 0, 0)] * 5}
 
 
+def linux_slices(geometry, swap_mib):
+    """`geometry` with slices for Linux instead of its own: a = Linux native (id 0x83) from cylinder 0,
+    b = Linux swap (0x82) in the last cylinders (`swap_mib` MiB, rounded down), c = the whole disk, as
+    Linux fdisk and Red Hat's installers write a Sun label (the id in the tag's low byte). For Red Hat
+    5.1's installer, which partitions a Sun-labelled disk only interactively (redhat-old-install.py)."""
+    g = dict(geometry)
+    cyl = g["heads"] * g["sectors"]
+    swap = (swap_mib << 11) // cyl
+    root = g["ncyl"] - swap
+    g["parts"] = [(0x83, 0, 0, root * cyl), (0x82, 0, root, swap * cyl), (5, 0, 0, g["ncyl"] * cyl)]
+    g["parts"] += [(0, 0, 0, 0)] * 5
+    return g
+
+
 def backup_sectors(ncyl, acyl, heads, sectors, **_):
     """The sectors of the backup labels: 1, 3, 5, 7 and 9 of the last track of the last cylinder."""
     last_track = (ncyl + acyl) * heads * sectors - sectors

@@ -2973,13 +2973,29 @@ trees in `other-os` (`redhat-5.1-sparc-tree.iso` ... `redhat-6.1-sparc-tree.iso`
     (HTTP) and anaconda takes the rest from a FAT floppy (`ks=floppy`; the sun4m floppy works with
     2.2.12).
   - Install times (TCG): 6.0 40 s, 6.1 112 s; first boot to `login:` 16 s and 28 s.
+- **5.1 and 5.2 install and boot** the same way (`RELEASE=5.1`/`5.2`; README, "Red Hat Linux 5.1 and
+  5.2 installs"): kickstart by BOOTP and NFS (their `ks=floppy` mounts msdos, which the installer's
+  2.0 kernel refuses), the installer and the first boot on ttya with `escc.tx-pace-ns=100000`
+  (0279), OpenBIOS and SILO to `login:`. No QEMU change. Guest-side findings:
+  - The installers need a Sun label on the disk ("Corrupt Sun disklabel" otherwise). 5.2's
+    kickstart partitions it; 5.1's kickstart doesn't partition on SPARC (i386 and alpha only), so the
+    lab writes `/` and swap slices into the label and answers 5.1's Disk Druid (`/` on sda1).
+  - Swap over 127.7 MB (the old swap format) is refused as "Not enough free space": 100 MB.
+  - 5.1's installer leaves `lo` down, and glibc's NIS lookups in RPM scripts go out of eth0 to
+    127.0.0.1:111 and time out one by one (linuxconf's `%post` stopped the install for over ten
+    minutes; DNS to 127.0.0.1:53 another 75 s); the lab's BOOTP/NFS helper answers both from
+    127.0.0.1 on the tap.
+  - `linux-idle` doesn't match 2.0's idle loop (`sys_idle()` calling `schedule()`; no trace event),
+    so both idle at about 100% of a core; 5.1 has no `poweroff` (and 2.0.33 no power-off), it halts.
+  - Install times (TCG): 5.1 64 s, 5.2 48 s; first boot to `login:` 13 s and 12 s.
 
 The lab's `redhat` matrix (`e2e/sparc/scenarios/redhat-old-installer.py`; `e2e/sparc/README.md`,
 "Red Hat Linux 5.1-6.1 installers") runs all four with pve-qemu-kvm 11.1.3-4+wsh63: 5.1 to "Partition
 Disks" and 5.2 to "Disk Setup" (the first screens of "Setup filesystems", with a blank disk on target
 3), 6.0 to "Installation Class" and 6.1 by HTTP to "Installation Type", each in 20-25 s; the docs'
 recordings come from it. The same matrix installs 6.0 and 6.1 and boots them to `login:` with an idle
-check (`redhat60-install-cg3-openbios-ss5`, `redhat61-install-http-openbios-ss5`).
+check (`redhat60-install-cg3-openbios-ss5`, `redhat61-install-http-openbios-ss5`), and 5.1 and 5.2
+(`redhat51-install-openbios-ss5`, `redhat52-install-openbios-ss5`, idle only recorded).
 
 ### Debian GNU/Linux 4.0 on sun4m
 
