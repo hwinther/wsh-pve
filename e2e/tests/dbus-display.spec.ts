@@ -119,7 +119,7 @@ test('the D-Bus display is refused where it can\'t work', async () => {
     "vga: the D-Bus display can't be used with 'server' (the SDL display)",
   )
   expect(await refusal({ vga: 'qxl,display=dbus' })).toContain(
-    "vga: the D-Bus display needs one of the types std, cirrus, vmware, virtio, tcx or cg3, not 'qxl'",
+    "vga: the D-Bus display needs one of the types std, cirrus, vmware, virtio, tcx, cg3, cg6 or cg14, not 'qxl'",
   )
   expect(await refusal({ vga: 'std,mesa=1,mesa-display=egl-headless,display=dbus' })).toContain(
     "vga: 'display=dbus' can't be used with 'mesa-display=egl-headless'",
