@@ -40,6 +40,13 @@ Variables (lab.py run ... --var KEY=VALUE):
             tap: a tap interface in the lab container (labtap0, 10.0.2.2/24, the same addresses),
             which needs `docker run --cap-add NET_ADMIN --device /dev/net/tun`
             none (default): the lance NIC with nothing behind it
+  NETBOOT   a file for a Sun PROM's `boot net`: implies NET=tap and serves the file from a RARP and TFTP
+            server on the tap (netboot.py; the guest gets 10.0.2.15), whatever name the PROM asks for.
+            Logged to <out>/netboot.log  (none)
+  IOMMU_BYPASS 1 = -global sun4m-iommu.enable-bit=on: with the IOMMU's enable bit clear, DVMA
+            addresses are physical (pve-qemu wsh/0181, on by default only on the SS-600MP). Plan 9's
+            ss10 kernel runs that way; without it its first SCSI DMA faults in the IOMMU and the level 15
+            interrupt that raises is never cleared  (none)
   SERIAL_7BIT 1 = mask bit 7 of the console output before the terminal and the text (lab.py;
             SunOS 4.1.2's getty sends even parity there); serial.raw keeps it  (none)
 """
@@ -124,14 +131,26 @@ def qemu_args(v, out):
         args += ["-D", os.path.join(out, "trace.log")]
     if v.get("AUDIO") == "wav":
         args += ["-audiodev", f"wav,id=snd0,path={os.path.join(out, 'audio.wav')}", "-machine", "audiodev=snd0"]
-    if v.get("NET") == "user":
+    if v.get("IOMMU_BYPASS") == "1":
+        args += ["-global", "sun4m-iommu.enable-bit=on"]
+    if v.get("NET") == "user" and not v.get("NETBOOT"):
         args += ["-net", "nic,model=lance", "-net", "user"]
-    elif v.get("NET") == "tap":
+    elif v.get("NET") == "tap" or v.get("NETBOOT"):
         tap_up()
         args += ["-netdev", f"tap,id=net0,ifname={TAP},script=no,downscript=no", "-net", "nic,model=lance,netdev=net0"]
+        if v.get("NETBOOT"):
+            start_netboot(v["NETBOOT"], out)
     else:
         args += ["-net", "nic,model=lance"]
     return args
+
+
+def start_netboot(path, out):
+    """NETBOOT: the RARP and TFTP server for the PROM's `boot net` on the tap, for the rest of the run."""
+    import netboot
+
+    log = open(os.path.join(out, "netboot.log"), "a", buffering=1)
+    return netboot.NetBoot(TAP, "10.0.2.2", "10.0.2.15", path, log=lambda msg: log.write(msg + "\n")).start()
 
 
 TAP = "labtap0"
