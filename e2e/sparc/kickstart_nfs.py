@@ -18,6 +18,15 @@ scenarios/redhat-old-install.py starts it; README.md, "Red Hat Linux 6.0 and 6.1
 
 Any path mounts the one directory. Standard library only; threads that end with the lab process.
 Every write procedure answers NFSERR_ROFS, anything else PROC_UNAVAIL.
+
+The portmapper also answers what the guest sends to its own 127.0.0.1:111 out of eth0: Red Hat 5.1's
+installer leaves lo down, so glibc's NIS lookups (ypbind's port, for every group and user name an
+RPM script looks up that /etc doesn't have yet) go to the default route, and each waited for its
+RPC timeout: linuxconf's %post (groupadd) held the install for over ten minutes. Those packets reach
+the tap with 127.0.0.1 as their destination, which the container's stack drops, so a raw socket
+(AF_PACKET) picks them up and answers GETPORT with port 0 (not registered) from 127.0.0.1:111:
+NIS gives up at once. Its DNS queries to 127.0.0.1:53 (a 75 s wait in the dev package) get "no such
+name" the same way.
 """
 import socket
 import struct
@@ -25,7 +34,7 @@ import threading
 
 BOOTP_SERVER, BOOTP_CLIENT = 67, 68
 PMAP_PROG, MOUNT_PROG, NFS_PROG = 100000, 100005, 100003
-PMAP_PORT, NFS_PORT, MOUNT_PORT = 111, 2049, 20048
+PMAP_PORT, NFS_PORT, MOUNT_PORT, DNS_PORT = 111, 2049, 20048, 53
 MSG_ACCEPTED, SUCCESS, PROG_UNAVAIL, PROG_MISMATCH, PROC_UNAVAIL, GARBAGE_ARGS = 0, 0, 1, 2, 3, 4
 NFS_OK, NFSERR_NOENT, NFSERR_ROFS, NFSERR_STALE = 0, 2, 30, 70
 NFREG, NFDIR = 1, 2
@@ -79,6 +88,38 @@ def xdr_opaque(data, fixed=False):
     return (b"" if fixed else xdr_u32(len(data))) + data + pad
 
 
+def dns_nxdomain(query):
+    """The answer to a DNS query: the question back with "no such name" (RCODE 3), or None."""
+    if len(query) < 12 or query[2] & 0x80:
+        return None
+    return query[:2] + bytes([0x80 | (query[2] & 0x79), 0x80 | 3]) + query[4:6] + bytes(6) + query[12:]
+
+
+def loopback_reply(frame, answers):
+    """The Ethernet frame answering a UDP datagram the guest sent to 127.0.0.1 (`frame`, Ethernet II),
+    or None for anything else: `answers[port](payload)` gives the reply's payload (None: no reply). It
+    comes from 127.0.0.1:<port> to the sender's address and port, the MAC addresses swapped."""
+    if len(frame) < 42 or frame[12:14] != b"\x08\x00":
+        return None
+    ip = frame[14:]
+    ihl = (ip[0] & 15) * 4
+    if ip[0] >> 4 != 4 or ip[9] != 17 or ip[16:20] != b"\x7f\x00\x00\x01" or len(ip) < ihl + 8:
+        return None
+    sport, dport, ulen = struct.unpack(">HHH", ip[ihl:ihl + 6])
+    if dport not in answers:
+        return None
+    body = answers[dport](ip[ihl + 8:ihl + ulen])
+    if body is None:
+        return None
+    udp = struct.pack(">HHHH", dport, sport, 8 + len(body), 0) + body  # no UDP checksum
+    hdr = struct.pack(">BBHHHBBH4s4s", 0x45, 0, 20 + len(udp), 0, 0x4000, 64, 17, 0, ip[16:20], ip[12:16])
+    ck = sum(struct.unpack(">10H", hdr))
+    ck = (ck & 0xFFFF) + (ck >> 16)
+    ck = ~((ck & 0xFFFF) + (ck >> 16)) & 0xFFFF
+    hdr = hdr[:10] + struct.pack(">H", ck) + hdr[12:]
+    return frame[6:12] + frame[0:6] + b"\x08\x00" + hdr + udp
+
+
 def parse_call(data):
     """(xid, prog, vers, proc, the argument reader) of an RPC CALL, or None for anything else."""
     x = Xdr(data)
@@ -108,6 +149,7 @@ class KickstartNfs:
         self.fh = {name: f"WSHLAB-KS-{i:04d}".encode().ljust(FHSIZE, b"\0") for i, name in enumerate(self.names)}
         self.by_fh = {fh: name for name, fh in self.fh.items()}
         self.socks = []
+        self.loopback_answered = 0
 
     # --- the three programs -------------------------------------------------------------------
 
@@ -198,6 +240,17 @@ class KickstartNfs:
             if out is not None:
                 sock.sendto(out, peer)
 
+    def _loopback(self, sock):
+        while True:
+            frame = sock.recv(2048)
+            out = loopback_reply(frame, {PMAP_PORT: lambda data: self.handle(PMAP_PROG, data),
+                                         DNS_PORT: dns_nxdomain})
+            if out:
+                if not self.loopback_answered:
+                    self.log("answering the guest's portmapper and DNS calls to 127.0.0.1 (lo is down)")
+                self.loopback_answered += 1
+                sock.send(out)
+
     def _bootp(self, sock):
         while True:
             data, _peer = sock.recvfrom(2048)
@@ -220,6 +273,13 @@ class KickstartNfs:
             s.bind((self.host, port))
             self.socks.append(s)
             threading.Thread(target=self._serve, args=(s, prog), daemon=True).start()
+        try:
+            raw = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(0x0800))
+            raw.bind((self.iface, 0))
+            self.socks.append(raw)
+            threading.Thread(target=self._loopback, args=(raw,), daemon=True).start()
+        except (OSError, AttributeError) as e:
+            self.log(f"no raw socket on {self.iface} ({e}): the guest's calls to 127.0.0.1 go unanswered")
         self.log(f"BOOTP on {self.iface}; NFS (UDP) on {self.host}: portmap {PMAP_PORT}, mount {MOUNT_PORT}, nfs {NFS_PORT}: "
                  + ", ".join(self.names))
         return self

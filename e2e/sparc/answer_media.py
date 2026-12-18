@@ -236,6 +236,8 @@ def kickstart_old(release, ip, netmask, gateway="10.0.2.2", timezone="MET"):
     for what, val in (("ip", ip), ("netmask", netmask), ("gateway", gateway), ("timezone", timezone)):
         if not re.fullmatch(r"[A-Za-z0-9._/+-]+", val or ""):
             raise ValueError(f"kickstart {what} {val!r}")
+    if release in ("5.1", "5.2"):
+        return _kickstart_5x(release, ip, netmask, gateway, timezone)
     if release not in ("6.0", "6.1"):
         raise ValueError(f"kickstart_old release {release!r}")
     old = release == "6.0"
@@ -275,6 +277,46 @@ sed 's/^root:[^:]*:/root::/' /etc/shadow > /etc/shadow.wsh && cat /etc/shadow.ws
 rm -f /etc/shadow.wsh
 /sbin/chkconfig kudzu off
 {serial}"""
+
+
+def _kickstart_5x(release, ip, netmask, gateway, timezone):
+    """kickstart_old() for Red Hat 5.1 and 5.2: the C installer's first kickstart (the tree's
+    doc/README.ks says it isn't available on SPARC, but the SPARC installer has it all). Read with `ks`
+    by BOOTP and NFS (kickstart_nfs.py): `ks=floppy` mounts the floppy as msdos, which the installer's
+    2.0 kernel refuses ("mount failed: Operation not supported by device"). Only the commands of
+    misc/src/install/kickstart.c's table: no auth, skipx or reboot (an unknown command stops at a
+    "Kickstart Error" box), so the install ends at "Congratulations", which the scenario answers; SILO
+    is installed without a question. The CD method, / and swap on the Sun-labelled disk (clearpart
+    --all empties the label's slices; without a label the installer stops at "Corrupt Sun disklabel").
+    Swap is 100 MB: libfdisk refuses a swap partition over (4096-10)*8 pages of 4 KiB (127.7 MB; the
+    old swap format) with "Not enough free space". Base, the root password "*" emptied by %post, as
+    for 6.x. The installer brought eth0 up by BOOTP and writes BOOTPROTO=bootp whatever `network`
+    says, so %post writes the static configuration; the serial getty is the installer's own
+    (setconsole: getty on cua0, cua0 in /etc/securetty)."""
+    import ipaddress
+    net = ipaddress.ip_network(f"{ip}/{netmask}", strict=False)
+    return f"""\
+# wsh-pve e2e/sparc answer_media.kickstart_old: Red Hat Linux {release}
+lang en
+cdrom
+zerombr yes
+clearpart --all
+part / --size 1024 --grow
+part swap --size 100
+install
+timezone --utc {timezone}
+rootpw --iscrypted *
+%packages
+@ Base
+%post
+for f in /etc/passwd /etc/shadow; do
+  [ -f $f ] && sed 's/^root:[^:]*:/root::/' $f > $f.wsh && cat $f.wsh > $f && rm -f $f.wsh
+done
+cfg=/etc/sysconfig/network-scripts/ifcfg-eth0
+printf 'DEVICE=eth0\\nBOOTPROTO=none\\nONBOOT=yes\\nIPADDR={ip}\\nNETMASK={netmask}\\n' > $cfg
+printf 'NETWORK={net.network_address}\\nBROADCAST={net.broadcast_address}\\n' >> $cfg
+grep -q '^GATEWAY=' /etc/sysconfig/network || printf 'GATEWAY={gateway}\\nGATEWAYDEV=eth0\\n' >> /etc/sysconfig/network
+"""
 
 
 # --- Debian GNU/Linux 4.0 "etch" ---------------------------------------------------------------------
