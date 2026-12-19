@@ -1554,7 +1554,7 @@ index 00000000..d1e092f2
 +    },
 +});
 diff --git a/www/manager6/qemu/Architecture.js b/www/manager6/qemu/Architecture.js
-index b8412b6f..9515a49c 100644
+index b8412b6f..c2bcba80 100644
 --- a/www/manager6/qemu/Architecture.js
 +++ b/www/manager6/qemu/Architecture.js
 @@ -10,6 +10,8 @@ Ext.define('PVE.qemu.Architecture', {
@@ -1581,7 +1581,7 @@ index b8412b6f..9515a49c 100644
      },
  
      defaultProcessorModel: {
-@@ -32,11 +42,196 @@ Ext.define('PVE.qemu.Architecture', {
+@@ -32,11 +42,198 @@ Ext.define('PVE.qemu.Architecture', {
      defaultMachines: {
          x86_64: 'pc',
          aarch64: 'virt',
@@ -1616,7 +1616,8 @@ index b8412b6f..9515a49c 100644
 +    // a firmware's own most, below the machine's: the SS-20 PROM probes eight banks of 64 MB.
 +    // The displays in sparc32DisplayFirmware are in a machine's displays only with that firmware.
 +    // audio: the built-in sound chip audio0 takes; firmwareAudio: a firmware's own, where only that
-+    // firmware makes the chip's node (the SS-20's DBRI, under its Sun PROM). None: no audio0.
++    // firmware makes the chip's node (none now: openbios patch 0052 makes the DBRI's on the SS-10 and
++    // SS-20). None: no audio0.
 +    sparc32Profiles: {
 +        'SS-5': { maxMemory: 256, firmware: ['openbios-sparc32', 'ss5.bin'], audio: 'cs4231' },
 +        'SS-10': {
@@ -1624,6 +1625,7 @@ index b8412b6f..9515a49c 100644
 +            defaultMemory: 512,
 +            firmware: ['openbios-sparc32'],
 +            maxCpus: { 'openbios-sparc32': 4 },
++            audio: 'dbri',
 +        },
 +        'SS-20': {
 +            maxMemory: 2048,
@@ -1631,7 +1633,7 @@ index b8412b6f..9515a49c 100644
 +            firmware: ['openbios-sparc32', 'ss20_v2.25_rom'],
 +            maxCpus: { 'openbios-sparc32': 4 },
 +            firmwareMaxMemory: { 'ss20_v2.25_rom': 512 },
-+            firmwareAudio: { 'ss20_v2.25_rom': 'dbri' },
++            audio: 'dbri',
 +        },
 +        'SS-600MP': {
 +            maxMemory: 1024,
@@ -1778,7 +1780,7 @@ index b8412b6f..9515a49c 100644
      },
  
      allowedScsiHw: {
-@@ -50,21 +245,54 @@ Ext.define('PVE.qemu.Architecture', {
+@@ -50,21 +247,54 @@ Ext.define('PVE.qemu.Architecture', {
              'pvscsi',
          ],
          aarch64: ['virtio-scsi-pci', 'virtio-scsi-single'],
@@ -1834,7 +1836,7 @@ index b8412b6f..9515a49c 100644
      },
  
      allowedTPMVersions: {
-@@ -79,6 +307,10 @@ Ext.define('PVE.qemu.Architecture', {
+@@ -79,6 +309,10 @@ Ext.define('PVE.qemu.Architecture', {
                  return gettext('x86 (64-bit)');
              case 'aarch64':
                  return gettext('ARM (64-bit)');
@@ -1845,7 +1847,7 @@ index b8412b6f..9515a49c 100644
              default:
                  return Proxmox.Utils.unknownText;
          }
-@@ -103,9 +335,51 @@ Ext.define('PVE.qemu.Architecture', {
+@@ -103,9 +337,51 @@ Ext.define('PVE.qemu.Architecture', {
      },
  
      // returns if the given architecture is the native host architecture of the given nodename
@@ -1898,7 +1900,7 @@ index b8412b6f..9515a49c 100644
 +    }
 +}
 diff --git a/www/manager6/qemu/AudioEdit.js b/www/manager6/qemu/AudioEdit.js
-index ba588edc..39659a18 100644
+index ba588edc..ff232074 100644
 --- a/www/manager6/qemu/AudioEdit.js
 +++ b/www/manager6/qemu/AudioEdit.js
 @@ -16,6 +16,12 @@ Ext.define('PVE.qemu.AudioInputPanel', {
@@ -1964,15 +1966,14 @@ index ba588edc..39659a18 100644
          },
      ],
  });
-@@ -63,6 +103,29 @@ Ext.define('PVE.qemu.AudioEdit', {
+@@ -63,6 +103,28 @@ Ext.define('PVE.qemu.AudioEdit', {
              success: function (response) {
                  me.vmconfig = response.result.data;
  
 +                // sparc32: only the machine's built-in chip (the SS-5's CS4231, the DBRI of the
-+                // LX and of the SS-20 under its Sun PROM), and no SPICE (no SPICE display);
-+                // qemu-server refuses audio on the others (SS-10, the SS-20 under OpenBIOS: no
-+                // node for the DBRI; SS-600MP: no sound chip). Those still get the CS4231 here,
-+                // for qemu-server's message.
++                // SS-10, SS-20 and LX), and no SPICE (no SPICE display); qemu-server refuses
++                // audio on the SS-600MP (no sound chip), which still gets the CS4231 here, for
++                // qemu-server's message.
 +                if (me.vmconfig.arch === 'sparc') {
 +                    let form = me.down('pveAudioInputPanel');
 +                    let device = form.down('field[name=device]');
@@ -1982,7 +1983,7 @@ index ba588edc..39659a18 100644
 +                    let chip = PVE.qemu.Architecture.getSparc32Audio(machine, me.vmconfig.bios);
 +                    device.setComboItems(
 +                        chip === 'dbri'
-+                            ? [['dbri', 'DBRI (SS-20 with its Sun PROM, LX; built in)']]
++                            ? [['dbri', 'DBRI (SS-10, SS-20, LX; built in)']]
 +                            : [['cs4231', 'CS4231 (SS-5, built in)']],
 +                    );
 +                    device.setValue(chip ?? 'cs4231');

@@ -225,7 +225,7 @@ index 29a4b8b3..4a63a963 100644
  
      return $statefile;
 diff --git a/src/PVE/QemuServer.pm b/src/PVE/QemuServer.pm
-index 1d665877..7036031b 100644
+index 1d665877..444ce0a1 100644
 --- a/src/PVE/QemuServer.pm
 +++ b/src/PVE/QemuServer.pm
 @@ -104,6 +104,7 @@ use PVE::QemuServer::USB;
@@ -331,8 +331,8 @@ index 1d665877..7036031b 100644
 +        enum => [qw(ich9-intel-hda intel-hda AC97 sb16 adlib pcspk sb16-adlib-pcspk cs4231 dbri)],
 +        description => "Configure an audio device. 'cs4231' is the built-in CS4231 of the"
 +            . " SPARCstation 5 (arch sparc, machine SS-5 only) and of the Ultra 5/10 (arch sparc64,"
-+            . " machine sun4u); 'dbri' the built-in DBRI of the SS-20"
-+            . " (with firmware ss20_v2.25_rom) and the LX, which plays and records.",
++            . " machine sun4u); 'dbri' the built-in DBRI of the SS-10, SS-20 and LX, which plays"
++            . " and records.",
      },
      driver => {
          type => 'string',
@@ -645,7 +645,7 @@ index 1d665877..7036031b 100644
 +            push @$devs, '-device', "adlib$audiodev";
 +        }
 +    } elsif ($audio->{dev} eq 'cs4231' || $audio->{dev} eq 'dbri') {
-+        # built into the machine (sun4m: the SS-5's CS4231, the DBRI of the SS-20 and LX): no
++        # built into the machine (sun4m: the SS-5's CS4231, the DBRI of the SS-10, SS-20 and LX): no
 +        # -device, the machine takes the backend
 +        push @$devs, '-machine', "audiodev=$audio->{backend_id}";
      } elsif ($audio->{dev} =~ /intel\-hda$/) {
@@ -2165,7 +2165,7 @@ index 644287bc..2a103888 100644
      my $cachedmtime = $kvm_mtime->{$binary} // -1;
      return $kvm_user_version->{$binary}
 diff --git a/src/PVE/QemuServer/Machine.pm b/src/PVE/QemuServer/Machine.pm
-index 960af5a9..3f50b6ec 100644
+index 960af5a9..f8556ed7 100644
 --- a/src/PVE/QemuServer/Machine.pm
 +++ b/src/PVE/QemuServer/Machine.pm
 @@ -5,9 +5,13 @@ use warnings;
@@ -2232,7 +2232,7 @@ index 960af5a9..3f50b6ec 100644
  };
  
  sub default_machine_for_arch {
-@@ -135,6 +166,832 @@ sub default_machine_for_arch {
+@@ -135,6 +166,828 @@ sub default_machine_for_arch {
      return $machine;
  }
  
@@ -2244,9 +2244,10 @@ index 960af5a9..3f50b6ec 100644
 +# More than one CPU needs pve-qemu-kvm with wsh patch 0019 (11.1.3-2+wsh10): Solaris hangs without it.
 +# 'audio': the built-in sound chip audio0 takes (SPARC.md, "Audio"). The SS-5's CS4231 plays with wsh
 +# patches 0028-0033 and openbios patch 0016 (pve-qemu-kvm newer than 11.1.3-2+wsh16). The DBRI of the
-+# SS-20 and the LX plays and records with wsh patches 0053-0058 and 0285-0289 (pve-qemu-kvm with
-+# wsh/0289) under their Sun PROMs, which make its node: under OpenBIOS no guest finds it, so a
-+# firmware's own 'audio' names the chip. The SS-10's DBRI needs the SS-10 PROM, which isn't offered.
++# SS-10, SS-20 and LX plays and records with wsh patches 0053-0058 and 0285-0289 (pve-qemu-kvm with
++# wsh/0289). The Sun PROMs make its node; OpenBIOS makes it on the SS-10 and SS-20 with openbios
++# patch 0052 (before it no guest found the chip under OpenBIOS). A firmware's own 'audio' overrides
++# the machine's.
 +# 'displays': the displays (vga) the machine takes, the first being the default; without it cg3 (the
 +# default), tcx, none, serial0 and serial1, and cg6 and cg14 where $sparc32_display_where has them.
 +# 'why': per refusal ('firmware', 'cpus', 'audio'), why the machine takes no other firmware, no more
@@ -2269,9 +2270,8 @@ index 960af5a9..3f50b6ec 100644
 +        'max-memory' => 2048,
 +        # QEMU's limit for the machine
 +        firmware => { 'openbios-sparc32' => { 'max-cpus' => 4 } },
-+        why => {
-+            audio => "its sound chip (DBRI) needs the SS-10's Sun PROM, which isn't offered",
-+        },
++        # its DBRI in SBus slot f, the codec in the SpeakerBox (pve-qemu wsh/0285-0286)
++        audio => 'dbri',
 +    },
 +    'SS-20' => {
 +        'max-memory' => 2048,
@@ -2284,13 +2284,9 @@ index 960af5a9..3f50b6ec 100644
 +                cpu => 'TI-SuperSparc-50',
 +                'max-cpus' => 1,
 +                'max-memory' => 512,
-+                audio => 'dbri',
 +            },
 +        },
-+        why => {
-+            audio => "its sound chip (DBRI) has no node under OpenBIOS; use firmware"
-+                . " ss20_v2.25_rom",
-+        },
++        audio => 'dbri',
 +    },
 +    # The SPARCstation LX (microSPARC-I) with Sun's own PROM (OBP 2.10), which needs pve-qemu-kvm with
 +    # wsh patches 0053-0058 (11.1.3-3+wsh4): the POST's deferred FP trap, the 128 MB limit of the
@@ -2521,7 +2517,7 @@ index 960af5a9..3f50b6ec 100644
 +            : "the machine has no sound chip";
 +        my $chip = $profile->{firmware}->{$bios}->{audio} // $profile->{audio}
 +            or die "sparc: audio0 is not supported on $machine, $no_audio; sound: SS-5 (device"
-+            . " cs4231), SS-20 with ss20_v2.25_rom and LX (device dbri)\n";
++            . " cs4231), SS-10, SS-20 and LX (device dbri)\n";
 +        die "sparc: audio device '$audio->{dev}' is not supported on $machine, use $chip"
 +            . " (built in)\n"
 +            if $audio->{dev} ne $chip;
@@ -2555,9 +2551,9 @@ index 960af5a9..3f50b6ec 100644
 +    assert_audio_device($conf);
 +
 +Dies if C<audio0> of C<$conf> asks for a SPARC machine's built-in sound chip (C<device=cs4231>:
-+the CS4231 of the SPARCstation 5 and of the Ultra 5/10, C<device=dbri>: the DBRI of the SS-20 and
-+the LX) on another architecture. Any architecture: the sparc32 rules (SS-5 only, no SPICE) are in
-+C<assert_sparc32_profile>, the sparc64 ones in C<assert_sparc64_profile>.
++the CS4231 of the SPARCstation 5 and of the Ultra 5/10, C<device=dbri>: the DBRI of the SS-10,
++SS-20 and LX) on another architecture. Any architecture: the sparc32 rules (SS-5 only, no SPICE)
++are in C<assert_sparc32_profile>, the sparc64 ones in C<assert_sparc64_profile>.
 +
 +=cut
 +
@@ -2569,7 +2565,7 @@ index 960af5a9..3f50b6ec 100644
 +    die "audio0: device 'cs4231' is the built-in sound chip of the SPARCstation 5 and the Ultra"
 +        . " 5/10, only on arch sparc (machine SS-5) and sparc64 (machine sun4u), not on $arch\n"
 +        if $audio->{dev} eq 'cs4231' && $arch ne 'sparc' && $arch ne 'sparc64';
-+    die "audio0: device 'dbri' is the built-in sound chip of the SS-20 and the LX, only on arch"
++    die "audio0: device 'dbri' is the built-in sound chip of the SS-10, SS-20 and LX, only on arch"
 +        . " sparc, not on $arch\n"
 +        if $audio->{dev} eq 'dbri' && $arch ne 'sparc';
 +
@@ -3065,7 +3061,7 @@ index 960af5a9..3f50b6ec 100644
  sub assert_valid_machine_property {
      my ($machine_conf) = @_;
      if ($machine_conf->{viommu} && $machine_conf->{viommu} eq "intel") {
-@@ -169,6 +1026,7 @@ my sub machine_base_type {
+@@ -169,6 +1022,7 @@ my sub machine_base_type {
      return 'q35' if $machine_type =~ m/q35/;
      return 'i440fx' if $machine_type =~ m/^pc/;
      return 'virt' if $machine_type =~ m/^virt/;
@@ -3073,7 +3069,7 @@ index 960af5a9..3f50b6ec 100644
  
      die "unable to determine machine base type '$machine_type'\n";
  }
-@@ -305,11 +1163,44 @@ sub machine_version_cmp {
+@@ -305,11 +1159,44 @@ sub machine_version_cmp {
      );
  }
  
@@ -3120,7 +3116,7 @@ index 960af5a9..3f50b6ec 100644
  }
  
  sub get_machine_pve_revisions {
-@@ -319,18 +1210,15 @@ sub get_machine_pve_revisions {
+@@ -319,18 +1206,15 @@ sub get_machine_pve_revisions {
          return $PVE_MACHINE_VERSION->{$1};
      }
  
@@ -3143,7 +3139,7 @@ index 960af5a9..3f50b6ec 100644
  }
  
  sub can_run_pve_machine_version {
-@@ -508,6 +1396,7 @@ sub get_power_state_flags {
+@@ -508,6 +1392,7 @@ sub get_power_state_flags {
  
      my $options = [];
  
@@ -3151,7 +3147,7 @@ index 960af5a9..3f50b6ec 100644
      # they're enabled by default in QEMU, so only add the flags to disable them
      if (!$s3) {
          push $options->@*, '-global', "${object}.disable_s3=1";
-@@ -515,6 +1404,7 @@ sub get_power_state_flags {
+@@ -515,6 +1400,7 @@ sub get_power_state_flags {
      if (!$s4) {
          push $options->@*, '-global', "${object}.disable_s4=1";
      }
@@ -3340,12 +3336,12 @@ index 00000000..df380fcf
 +smbios1: uuid=7b10d7af-b932-4c66-b2c3-3996152ec465
 diff --git a/src/test/cfg2cmd/audio-dbri-x86-error.conf b/src/test/cfg2cmd/audio-dbri-x86-error.conf
 new file mode 100644
-index 00000000..5f4131dc
+index 00000000..eb2c7559
 --- /dev/null
 +++ b/src/test/cfg2cmd/audio-dbri-x86-error.conf
 @@ -0,0 +1,3 @@
 +# TEST: the DBRI is refused off sparc32
-+# EXPECT_ERROR: audio0: device 'dbri' is the built-in sound chip of the SS-20 and the LX, only on arch sparc, not on x86_64
++# EXPECT_ERROR: audio0: device 'dbri' is the built-in sound chip of the SS-10, SS-20 and LX, only on arch sparc, not on x86_64
 +audio0: device=dbri,driver=none
 diff --git a/src/test/cfg2cmd/audio-dbus-no-display-error.conf b/src/test/cfg2cmd/audio-dbus-no-display-error.conf
 new file mode 100644
@@ -4318,18 +4314,43 @@ index 00000000..e391b93f
 +arch: sparc
 +memory: 256
 +net0: e1000=BC:24:11:B2:46:08,bridge=vmbr0
-diff --git a/src/test/cfg2cmd/sparc32-ss10-audio-error.conf b/src/test/cfg2cmd/sparc32-ss10-audio-error.conf
+diff --git a/src/test/cfg2cmd/sparc32-ss10-audio.conf b/src/test/cfg2cmd/sparc32-ss10-audio.conf
 new file mode 100644
-index 00000000..0f4fc593
+index 00000000..f3804d09
 --- /dev/null
-+++ b/src/test/cfg2cmd/sparc32-ss10-audio-error.conf
-@@ -0,0 +1,6 @@
-+# TEST: audio is refused on the SS-10 (its DBRI needs the SS-10 PROM, which isn't offered)
-+# EXPECT_ERROR: sparc: audio0 is not supported on SS-10, its sound chip (DBRI) needs the SS-10's Sun PROM, which isn't offered; sound: SS-5 (device cs4231), SS-20 with ss20_v2.25_rom and LX (device dbri)
++++ b/src/test/cfg2cmd/sparc32-ss10-audio.conf
+@@ -0,0 +1,5 @@
++# TEST: sparc32 SS-10 with OpenBIOS and sound: the DBRI (no -device; its node from openbios patch 0052) gets the backend through -machine audiodev
 +arch: sparc
 +audio0: device=dbri,driver=none
 +machine: SS-10
 +memory: 256
+diff --git a/src/test/cfg2cmd/sparc32-ss10-audio.conf.cmd b/src/test/cfg2cmd/sparc32-ss10-audio.conf.cmd
+new file mode 100644
+index 00000000..32984806
+--- /dev/null
++++ b/src/test/cfg2cmd/sparc32-ss10-audio.conf.cmd
+@@ -0,0 +1,20 @@
++/usr/bin/qemu-system-sparc \
++  -id 8006 \
++  -name vm8006 \
++  -no-shutdown \
++  -chardev 'socket,id=qmp,path=/var/run/qemu-server/8006.qmp,server=on,wait=off' \
++  -object 'monitor-qmp,chardev=qmp,id=monitor-qmp' \
++  -chardev 'socket,id=qmp-event,path=/var/run/qmeventd.sock,reconnect-ms=5000' \
++  -object 'monitor-qmp,chardev=qmp-event,id=monitor-qmp-event' \
++  -pidfile /var/run/qemu-server/8006.pid \
++  -daemonize \
++  -smp '1,sockets=1,cores=1,maxcpus=1' \
++  -nodefaults \
++  -boot 'menu=on,strict=on,reboot-timeout=1000,splash=/usr/share/qemu-server/bootsplash.jpg' \
++  -vga cg3 \
++  -vnc 'unix:/var/run/qemu-server/8006.vnc,password=on' \
++  -m 256 \
++  -machine 'audiodev=none-backend0' \
++  -audiodev 'none,id=none-backend0' \
++  -iscsi 'initiator-name=iqn.1993-08.org.debian:01:aabbccddeeff' \
++  -machine 'accel=tcg,type=SS-10+pve0'
 diff --git a/src/test/cfg2cmd/sparc32-ss10-memory-error.conf b/src/test/cfg2cmd/sparc32-ss10-memory-error.conf
 new file mode 100644
 index 00000000..5508e228
@@ -4444,18 +4465,43 @@ index 00000000..dbf2d162
 +bios: ss10_v2.25_rom
 +machine: SS-10
 +memory: 256
-diff --git a/src/test/cfg2cmd/sparc32-ss20-audio-error.conf b/src/test/cfg2cmd/sparc32-ss20-audio-error.conf
+diff --git a/src/test/cfg2cmd/sparc32-ss20-audio.conf b/src/test/cfg2cmd/sparc32-ss20-audio.conf
 new file mode 100644
-index 00000000..7ff05463
+index 00000000..931468ea
 --- /dev/null
-+++ b/src/test/cfg2cmd/sparc32-ss20-audio-error.conf
-@@ -0,0 +1,6 @@
-+# TEST: audio is refused on the SS-20 under OpenBIOS (no node for its DBRI)
-+# EXPECT_ERROR: sparc: audio0 is not supported on SS-20, its sound chip (DBRI) has no node under OpenBIOS; use firmware ss20_v2.25_rom; sound: SS-5 (device cs4231), SS-20 with ss20_v2.25_rom and LX (device dbri)
++++ b/src/test/cfg2cmd/sparc32-ss20-audio.conf
+@@ -0,0 +1,5 @@
++# TEST: sparc32 SS-20 with OpenBIOS and sound: the DBRI (no -device; its node from openbios patch 0052) gets the backend through -machine audiodev
 +arch: sparc
 +audio0: device=dbri,driver=none
 +machine: SS-20
 +memory: 512
+diff --git a/src/test/cfg2cmd/sparc32-ss20-audio.conf.cmd b/src/test/cfg2cmd/sparc32-ss20-audio.conf.cmd
+new file mode 100644
+index 00000000..634213bb
+--- /dev/null
++++ b/src/test/cfg2cmd/sparc32-ss20-audio.conf.cmd
+@@ -0,0 +1,20 @@
++/usr/bin/qemu-system-sparc \
++  -id 8006 \
++  -name vm8006 \
++  -no-shutdown \
++  -chardev 'socket,id=qmp,path=/var/run/qemu-server/8006.qmp,server=on,wait=off' \
++  -object 'monitor-qmp,chardev=qmp,id=monitor-qmp' \
++  -chardev 'socket,id=qmp-event,path=/var/run/qmeventd.sock,reconnect-ms=5000' \
++  -object 'monitor-qmp,chardev=qmp-event,id=monitor-qmp-event' \
++  -pidfile /var/run/qemu-server/8006.pid \
++  -daemonize \
++  -smp '1,sockets=1,cores=1,maxcpus=1' \
++  -nodefaults \
++  -boot 'menu=on,strict=on,reboot-timeout=1000,splash=/usr/share/qemu-server/bootsplash.jpg' \
++  -vga cg3 \
++  -vnc 'unix:/var/run/qemu-server/8006.vnc,password=on' \
++  -m 512 \
++  -machine 'audiodev=none-backend0' \
++  -audiodev 'none,id=none-backend0' \
++  -iscsi 'initiator-name=iqn.1993-08.org.debian:01:aabbccddeeff' \
++  -machine 'accel=tcg,type=SS-20+pve0'
 diff --git a/src/test/cfg2cmd/sparc32-ss20-cg14-openbios-error.conf b/src/test/cfg2cmd/sparc32-ss20-cg14-openbios-error.conf
 new file mode 100644
 index 00000000..8cf295ef
@@ -5446,12 +5492,12 @@ index 00000000..0adc2b09
 +  -machine 'accel=tcg,type=SS-5+pve0'
 diff --git a/src/test/cfg2cmd/sparc32-ss600mp-audio-error.conf b/src/test/cfg2cmd/sparc32-ss600mp-audio-error.conf
 new file mode 100644
-index 00000000..91b40805
+index 00000000..9f870a97
 --- /dev/null
 +++ b/src/test/cfg2cmd/sparc32-ss600mp-audio-error.conf
 @@ -0,0 +1,6 @@
 +# TEST: audio is refused on the SS-600MP (no sound chip)
-+# EXPECT_ERROR: sparc: audio0 is not supported on SS-600MP, the machine has no sound chip; sound: SS-5 (device cs4231), SS-20 with ss20_v2.25_rom and LX (device dbri)
++# EXPECT_ERROR: sparc: audio0 is not supported on SS-600MP, the machine has no sound chip; sound: SS-5 (device cs4231), SS-10, SS-20 and LX (device dbri)
 +arch: sparc
 +audio0: device=cs4231,driver=none
 +machine: SS-600MP

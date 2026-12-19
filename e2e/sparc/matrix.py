@@ -368,18 +368,22 @@ MATRICES["sound"] = [
       "MEM": "256", "VGA": "none", "REFRESH": "0"}),
 ]
 
-# The DBRI and its CS4215 on the SS-10 and SS-20 (submodules/SPARC.md, "The DBRI under Sun's boot PROMs"):
-# the tone of `sound`, played the same way, under Sun's boot PROMs (OpenBIOS makes no node for the
-# DBRI, so its guests have no /dev/audio). The SS-20's codec is on the board; the SS-10 has its DBRI
-# in slot f and its codec in the SpeakerBox (pve-qemu wsh/0285-0286; before them the SS-10 had no
-# DBRI). Disks installed under OpenBIOS have no /devices node for the chip: their first boot under the
-# PROM is a reconfiguration boot (BOOT_ARGS=-r). SunOS 4.1.3 plays with `cat` as on the SS-5. The
-# SS-20 PROM wants a SuperSPARC-40/50/60, the SS-10 PROM 448 MB (SPARC.md, "SS-10 and SS-20"). No LX
-# case: no installed LX disk is stored (an LX install played the tone by hand, PROM_BLIND=1).
+# The DBRI and its CS4215 on the SS-10 and SS-20 (submodules/SPARC.md, "The DBRI under Sun's boot
+# PROMs"): the tone of `sound`, played the same way, under Sun's boot PROMs and, in the -openbios-
+# cases, under OpenBIOS ("The DBRI under OpenBIOS": OpenBIOS 0052 makes the chip's node; before it
+# OpenBIOS's guests had no /dev/audio). The SS-20's codec is on the board; the SS-10 has its DBRI in
+# slot f and its codec in the SpeakerBox (pve-qemu wsh/0285-0286; before them the SS-10 had no DBRI).
+# Disks installed without a node for the chip have none in /devices: their first boot with one is a
+# reconfiguration boot (BOOT_ARGS=-r). SunOS 4.1.3 plays with `cat` as on the SS-5. The SS-20 PROM
+# wants a SuperSPARC-40/50/60, the SS-10 PROM 448 MB (SPARC.md, "SS-10 and SS-20"). No LX case: no
+# installed LX disk is stored (an LX install played the tone by hand, PROM_BLIND=1).
 # The record-* cases record instead (pve-qemu wsh/0288, SPARC.md "Recording through the DBRI"): the
 # lab feeds a 400 Hz square wave into QEMU's audio input through the D-Bus display (AUDIO=dbus) and
 # the guest records 3 s of 8 kHz u-law (audiorecord on Solaris, dd on SunOS) and measures it itself.
 SS10PROM = {"MACHINE": "SS-10", "BIOS": "ss10_v2.25_rom", "MEM": "448"}
+OB_DBRI_SS20 = {"MACHINE": "SS-20", "BOOT_ARGS": "-r"}
+NB_SPARC32 = {"ARCH": "sparc", "QEMU": "qemu-system-sparc", "BIOS": "openbios-sparc32", "MEM": "256",
+              "VGA": "none", "REFRESH": "0"}
 MATRICES["sound-dbri"] = [
     ("sound-sol26-ss20prom-ss20", "solaris-boot-disk.py", SOL26SS20PROM, None, {"SOUND": "1", **SS20PROM}),
     ("sound-sol8-ss20prom-ss20", "solaris-boot-disk.py", "install-sol8-ss20.raw", None,
@@ -399,6 +403,20 @@ MATRICES["sound-dbri"] = [
      {**RECORD, **SS20PROM}),
     ("record-sunos413-ss10prom-ss10", "sunos-boot-disk.py", "install-sunos413-ss10.raw", None,
      {**RECORD, **SS10PROM}),
+    # Under OpenBIOS (openbios patch 0052 makes the node). NetBSD plays with `cat` and needs
+    # netbsd-boot-disk.py's SOUND
+    ("sound-sol26-openbios-ss20", "solaris-boot-disk.py", SOL26SS20, None, {"SOUND": "1", **OB_DBRI_SS20}),
+    ("sound-sol8-openbios-ss20", "solaris-boot-disk.py", "install-sol8-ss20.raw", None,
+     {**SOUND, **OB_DBRI_SS20, "MEM": "512"}),
+    ("sound-sol9-openbios-ss20", "solaris-boot-disk.py", "install-sol9-ss20.raw", None,
+     {**SOUND, **OB_DBRI_SS20, "MEM": "512"}),
+    ("sound-sol26-openbios-ss10", "solaris-boot-disk.py", SOL26SS10, None,
+     {"SOUND": "1", **OB_DBRI_SS20, "MACHINE": "SS-10"}),
+    ("sound-netbsd111-openbios-ss20", "netbsd-boot-disk.py", "install-netbsd111-sparc-ss20.raw", None,
+     {**SOUND, **NB_SPARC32, "MACHINE": "SS-20"}),
+    ("record-sol26-openbios-ss20", "solaris-boot-disk.py", SOL26SS20, None, {"RECORD": "1", **OB_DBRI_SS20}),
+    ("record-netbsd111-openbios-ss20", "netbsd-boot-disk.py", "install-netbsd111-sparc-ss20.raw", None,
+     {**RECORD, **NB_SPARC32, "MACHINE": "SS-20"}),
 ]
 
 # sparc64 (sun4u, OpenBIOS, scenarios/_sparc64.py): disk and CD-ROM on the built-in IDE, sunhme, serial

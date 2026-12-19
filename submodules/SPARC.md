@@ -543,6 +543,7 @@ build date (within two days of the package's `qemu-system-sparc64`; QEMU 11.1.3'
 | `0048-sparc64-poll-the-ide-status-every-10-us` | `ob_ide_wait_stat` waited 1 ms each time it saw the drive busy, which it is between the sectors of a read; Solaris 10's boot block spent 78 s at `Evaluating FCode...` reading its boot archive (LEMU: 24 s with it). Polls every 10 us, 5 s in all. LEMU's ([LEMU `03674b7d`](https://github.com/tenox7/lemu/commit/03674b7d31cd05a802207c6f1275b399c67015d1)) | LEMU origin, not for OpenBIOS |
 | `0049-sparc64-stop-the-tick-compare-when-the-client-takes-the-trap-table` | `entry.S` arms `%tick_cmpr` for the firmware's 100 Hz clock and nothing disabled it, so the client inherited an enabled compare; since `wsh/0246` a client's `%tick` write re-arms it. NetBSD 11.1 zeroes `%tick` in `cpu_initclocks()` and lowers `%pil` before it sets `ci_tick_ih`, and panicked early in about one boot in three (`data fault: pc=1011984 ... addr=0`, tt=4e). `SUNW,set-trap-table` now disables the compare and clears a pending tick interrupt, as Sun's OpenBoot 3.31 does when the client takes over ("NetBSD's early tick panic on sun4u") | not reported (the stale compare is upstream's too; only `wsh/0246` makes it fire) |
 | `0051-sparc64-the-ultra-5-10s-cs4231-on-the-ebus` | With pve-qemu `wsh/0331`'s fw_cfg key set (sun4u with an audiodev) the ebus gets a `SUNW,CS4231` node as OpenBoot 3.31 builds it on an Ultra 5/10 (`model` `SUNW,CS4231h`, four `reg` entries, `interrupts` 1 2, `dma-model` `eb2dma`, `aux1` `cdrom`, `aux2` `none`) at the I/O addresses QEMU uses under OpenBIOS (0x7000, 0x7100, 0x7110, 0x7120), and the `interrupt-map` entries for INO 0x23 and 0x24. Without the key nothing changes. See "Sound on sun4u" | not reported |
+| `0052-sparc32-a-dbri-node-on-the-ss-10-and-the-ss-20` | QEMU's SS-10 and SS-20 have the DBRI and its CS4215 (pve-qemu `wsh/0256`, `wsh/0285`-`0286`), but only Sun's PROMs made its node (from the chip's FCode), so under OpenBIOS no guest found the chip (`audioplay: cannot stat /dev/audio`). OpenBIOS now makes `SUNW,DBRIe` with the properties the 2.25 PROMs give it: `reg` (slot e offset `0x10000` on the SS-20, slot f `0x8010000` on the SS-10; 0x100 bytes), `intr` 0x39 0 and `interrupts` 5. The SS-20's sbus `ranges` gets slot e, which isn't probed for FCode (the chip's FCode PROM is at `0x1000`). The SS-20 PROM's other properties (`isdn-disabled`, `speaker`, the inputs and outputs) and the SS-10 and LX PROMs' `mmcodec` child are left out: no driver needs them. See "The DBRI under OpenBIOS" | not reported |
 
 `0043-sun4v-add-the-sun4v-ldom-architecture` is the firmware of `-M sun4v-ldom` (`wsh/0325`; Tiago
 Costa's sun4v port of OpenBIOS, taken by LEMU in [LEMU `ad9980b6`](https://github.com/tenox7/lemu/commit/ad9980b6a1)). The Dockerfile builds it on its
@@ -1979,10 +1980,10 @@ existing `server=` option points at a PulseAudio server, as on x86); `none` is s
 
 SS-10, SS-20 and LX have a DBRI with a CS4215 instead. QEMU had no model of it; since pve-qemu
 `wsh/0256` (tenox7/lemu#30, 2026-12-17) it plays through `-machine audiodev=` on the SS-20 and LX,
-and since `wsh/0285`-`0286` on the SS-10, under Sun's boot PROMs only (below); since `wsh/0288` it
-also records from the audiodev's input ("Recording through the DBRI"). qemu-server offers it as
-`audio0: device=dbri` on the SS-20 with `ss20_v2.25_rom` and on the LX; it refuses `audio0` on the
-SS-10 (its PROM isn't offered) and on the SS-20 under OpenBIOS (no node). sun4u: no sound device
+and since `wsh/0285`-`0286` on the SS-10, under Sun's boot PROMs (below) and, since OpenBIOS 0052,
+under OpenBIOS on the SS-10 and SS-20 ("The DBRI under OpenBIOS"); since `wsh/0288` it also records
+from the audiodev's input ("Recording through the DBRI"). qemu-server offers it as
+`audio0: device=dbri` on the SS-10, the SS-20 (both firmwares) and the LX. sun4u: no sound device
 was tested, and `audio0` is refused.
 
 ### The DBRI under Sun's boot PROMs (pve-qemu `wsh/0285`-`0287`, 2026-12-18)
@@ -2089,9 +2090,10 @@ no codec status, and the FCode PROM at `0xef8000000` reads 0 instead of `0xf1`.
 **Not done.**
 
 - OpenBIOS has no DBRI node, so the default firmware still has no sound on the SS-10, SS-20 and
-  LX.
+  LX. (Since then made on the SS-10 and SS-20: "The DBRI under OpenBIOS".)
 - qemu-server still refuses `audio0` on these machines. (Since then offered on the SS-20 with its
-  PROM and the LX: "Recording through the DBRI".)
+  PROM and the LX: "Recording through the DBRI"; and on the SS-10 and the SS-20 under OpenBIOS:
+  "The DBRI under OpenBIOS".)
 - Capture was not tried. (Since then done: "Recording through the DBRI".)
 - The SS-20's own SpeakerBox connector is not modelled.
 - Every emulated SS-10 has a SpeakerBox. A real one without it has no codec.
@@ -2333,6 +2335,75 @@ OpenBoot (below).
 **Not done.** Linux (its `ebus_dma` driver) was not run. No sound through a host backend under PVE.
 The auxio power-down bit is kept but does nothing. The pve-manager audio editor was not changed for
 sparc64. OpenBoot's own `SUNW,CS4231` FCode and self-test words were not run.
+
+### The DBRI under OpenBIOS (OpenBIOS 0052, 2026-12-19)
+
+QEMU's SS-10 and SS-20 have the DBRI and its CS4215 under any firmware (pve-qemu `wsh/0256`,
+`wsh/0285`-`0286`), but the drivers find the chip by its firmware node only, and only Sun's PROMs
+made one (from the chip's FCode). OpenBIOS, the default firmware, had no sound on these machines.
+
+**The node the PROMs make** (lab, `.attributes` at `ok`, the published 11.1.3-4+wsh70):
+
+| PROM | Path | Properties |
+| --- | --- | --- |
+| SS-20 (`ss20_v2.25_rom`) | `/iommu@f,e0000000/sbus@f,e0001000/SUNW,DBRIe@e,10000` | `reg` e 10000 100, `intr` 39 0, `interrupts` 5, `isdn-disabled`, `speaker` 1, `output-line`, `input-line`, `output-headphone`, `input-microphone` 1; no children |
+| SS-10 (`ss10_v2.25_rom`) | `.../SUNW,DBRIe@f,8010000` | `reg` f 8010000 100, `intr` 39 0, `interrupts` 5; child `mmcodec` |
+| LX (`lx.bin`) | `/iommu@0,10000000/sbus@0,10001000/SUNW,DBRIe@2,10000` | `reg` 2 10000 100, `intr` 39 0, `interrupts` 5; child `mmcodec` (`ob-microphone`, `ob-headphone`, `ob-speaker`) |
+
+**The change.** OpenBIOS 0052 makes `SUNW,DBRIe` on the SS-10 and SS-20 with what the three nodes
+share: `reg` (slot e offset `0x10000` on the SS-20, slot f `0x8010000` on the SS-10, 0x100 bytes),
+`intr` 0x39 0 (an SBus interrupt at processor level 9, as openbios 0034 gives the CS4231) and
+`interrupts` 5. The SS-20's sbus node gets slot e in its `ranges`; slot e isn't probed for FCode
+(the chip's FCode PROM is at `0x1000`, not at offset 0). The SS-20 PROM's extra properties and the
+`mmcodec` children are left out: the SS-10 PROM's node has neither, and Solaris and NetBSD play
+without them. The SS-600MP (machine ID 66) shares the SS-10's slot table and is unchanged.
+
+The LX under OpenBIOS gets no node. OpenBIOS lays the LX out as an SS-5 (machine IDs 32-63), where
+the LX's slot 2 (`0x50000000`, the DBRI) is slot 3, the slot of the frame buffer `-vga` gives it;
+qemu-server offers the LX only with `lx.bin`, whose node is unchanged.
+
+**qemu-server and pve-manager.** `audio0: device=dbri` is now offered on the SS-10 and on the SS-20
+under both firmwares: the machine's `audio` in `$SPARC32_PROFILES`, no longer the SS-20 PROM's own
+(pve-manager: `audio`, no `firmwareAudio`). The refusal now lists "SS-10, SS-20 and LX (device
+dbri)". The cfg2cmd tests `sparc32-ss10-audio-error.conf` and `sparc32-ss20-audio-error.conf` became
+`sparc32-ss10-audio.conf` and `sparc32-ss20-audio.conf`. The e2e "sound on the DBRI" cases check the
+SS-10 and SS-20 under OpenBIOS once the installed qemu-server offers it, and the old refusals before.
+A VM needs a pve-qemu-kvm with OpenBIOS 0052 to have sound: with an older one the guest finds no
+chip, as before.
+
+**Disks installed without the node** have no `/devices` entry for the chip, so their first boot with
+it is a reconfiguration boot. OpenBIOS takes no boot arguments from `-prom-env` (`boot-file` is
+reset from QEMU's `-append`); the lab's `BOOT_ARGS=-r` now works under OpenBIOS too: `_sparc32.py`
+sets `auto-boot?` false and types `boot <the disk's path> -r` at the `0 >` prompt. In a PVE guest:
+`touch /reconfigure` and reboot once.
+
+**Results** (lab, 2026-12-19, OpenBIOS built from `openbios/` with 0001-0052, the published
+pve-qemu-kvm 11.1.3-4+wsh71 otherwise; the `sound-dbri` matrix's `-openbios-` cases). The tone is
+3 s of u-law at 400 Hz, checked in the `wav` audiodev's file: every run had half periods of 55-56
+samples and a largest gap of 0.02 ms.
+
+| Machine | Guest | Result |
+| --- | --- | --- |
+| SS-20, 256 MB | Solaris 2.6 (End User disk, `-r`) | played: 2.987 s, -12.3 dBFS, prompt after 3.19 s |
+| SS-20, 512 MB | Solaris 8 (`-r`) | played: 2.989 s, -12.3 dBFS, 3.19 s |
+| SS-20, 512 MB | Solaris 9 (`-r`) | played: 2.987 s, -12.3 dBFS, 3.20 s |
+| SS-10, 256 MB | Solaris 2.6 (End User disk, `-r`) | played: 2.997 s, -12.3 dBFS, 3.19 s |
+| SS-20, 256 MB | NetBSD 11.1 (`cat`) | played: 3.000 s, -24.7 dBFS, 3.17 s; `dbri0 at sbus0 slot 14 offset 0x10000 level 5 (ipl 9): rev e`, `onboard CS4215 detected`, `audio0 at dbri0: playback, capture, full duplex` |
+| SS-20, 256 MB | Solaris 2.6, recording (`audiorecord`, `RECORD=1`) | 24,000 bytes, 3.0 s of the tone at 399.83 Hz |
+| SS-20, 256 MB | NetBSD 11.1, recording (`audiorecord`) | 24,000 bytes, 3.0 s at 399.83 Hz |
+
+Linux on the SS-20 under OpenBIOS with the node (the stored disks of the install targets, booted to
+`login:` and checked by `debian-boot-disk.py` and `redhat-boot-disk.py`):
+
+- Debian 4.0 (2.6.18) loads no sound driver by itself. After `modprobe snd-sun-dbri` it prints
+  `audio0 at fd019000 (irq 57) is DBRI(e)+CS4215(1)`, `/proc/asound/cards` lists `Sun DBRI at
+  0x0e:0x00000000e0010000, irq 57`, and `/dev/snd` and (with `snd-pcm-oss`) `/dev/dsp` appear.
+  Nothing was played.
+- Red Hat 6.2 (2.2.14) boots and passes as before; its kernel prints nothing about the chip.
+
+Without `-r` (a first run that passed it in `boot-file`) the Solaris 8 disk printed `audioplay:
+cannot stat /dev/audio`, though `prtconf -pv` showed the node. SunOS 4.1.x under OpenBIOS on the SS-10 and SS-20 was not
+run, nor was the SS-20 under OpenBIOS with more than one CPU.
 
 ### SS-10 and SS-20
 
@@ -8700,18 +8771,18 @@ and builds the command from it; pve-manager mirrors it in `PVE.qemu.Architecture
   `-audiodev <driver>,id=<driver>-backend0` and `-machine audiodev=<driver>-backend0` (the CS4231 is
   built in: no `-device`). `cs4231` is a new value of `audio0`'s `device`; no driver was added.
   Refused: `driver=spice`, the default (no SPICE display on sparc32), another device on SS-5,
-  `audio0` on the SS-10 (its DBRI needs the SS-10 PROM, not offered), the SS-20 under OpenBIOS (no
-  node for the DBRI) and the SS-600MP (no sound chip), and on sparc64 (`assert_sparc32_profile`,
+  `audio0` on the SS-600MP (no sound chip), and on sparc64 (`assert_sparc32_profile`,
   `assert_sparc64_profile`), and `cs4231` or `dbri` on any other architecture
   (`assert_audio_device`); all at create, update and start. `audio0: device=dbri` (2026-12-18) on
-  the SS-20 with `ss20_v2.25_rom` and on the LX emits the same `-audiodev` and `-machine audiodev=`
-  for the DBRI (a firmware's own `audio` in `$SPARC32_PROFILES`; pve-manager mirrors it as
-  `audio`/`firmwareAudio` and offers only that chip in the Audio dialog); the refusal names the
-  machines with sound. Tests: `cfg2cmd/sparc32-lx-audio.conf`, `sparc32-ss20-sun-prom-audio.conf`,
-  `sparc32-lx-audio-device-error.conf`, `sparc32-ss10-audio-error.conf`, `audio-dbri-x86-error.conf`;
+  the SS-20 with `ss20_v2.25_rom` and on the LX, and (2026-12-19, OpenBIOS 0052) on the SS-10 and
+  the SS-20 under OpenBIOS, emits the same `-audiodev` and `-machine audiodev=` for the DBRI (the
+  machine's `audio` in `$SPARC32_PROFILES`; pve-manager mirrors it as `audio` and offers only that
+  chip in the Audio dialog); the refusal names the machines with sound. Tests:
+  `cfg2cmd/sparc32-lx-audio.conf`, `sparc32-ss20-sun-prom-audio.conf`, `sparc32-ss10-audio.conf`,
+  `sparc32-ss20-audio.conf`, `sparc32-lx-audio-device-error.conf`, `audio-dbri-x86-error.conf`;
   e2e "sound on the DBRI". Needs a pve-qemu-kvm with 0028-0033: older ones have no `audiodev` on
   sun4m and don't start the VM. Tests: `cfg2cmd/sparc32-ss5-audio*.conf`,
-  `sparc32-ss20-audio-error.conf`, `sparc64-audio-error.conf`, `audio-cs4231-x86-error.conf`; e2e
+  `sparc32-ss600mp-audio-error.conf`, `sparc64-audio-error.conf`, `audio-cs4231-x86-error.conf`; e2e
   `sparc-profiles.spec.ts` ("sound on the SS-5"). Details under "Audio".
 
 ### Operations on a running VM

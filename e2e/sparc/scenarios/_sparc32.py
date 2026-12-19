@@ -31,9 +31,9 @@ Variables (lab.py run ... --var KEY=VALUE):
   TRACE     QEMU trace events, comma separated (e.g. cg3_write,esp_*), logged to <out>/trace.log
   PROM_ENV  OpenBIOS variables, space separated, each passed as -prom-env (auto-boot?=false for
             solaris-webstart-serial.py; through PVE, install.py puts them into the VM's `args`)  (none)
-  BOOT_ARGS with a Sun PROM: arguments after `boot disk` or `boot cdrom`, e.g. -r for a
-            reconfiguration boot of a disk installed under another firmware, whose /devices has
-            no node for the board's DBRI  (none)
+  BOOT_ARGS arguments after `boot disk` or `boot cdrom` (a Sun PROM) or after the boot device's
+            path (OpenBIOS, which then gets auto-boot?=false), e.g. -r for a reconfiguration
+            boot of a disk installed without a node for the board's DBRI  (none)
   PROM_BLIND 1 = with a Sun PROM whose console is on a screen the lab doesn't read (the LX's
             on-board cgsix with VGA=none): reach `ok` without seeing it, by Stop-A and
             `ttya io` on the keyboard until `ok` answers on ttya (blind_prom_ok). The LX's PROM
@@ -123,6 +123,9 @@ def qemu_args(v, out):
         args += ["-prom-env", "input-device=ttya", "-prom-env", "output-device=ttya"]
     for env in v.get("PROM_ENV", "").split():
         args += ["-prom-env", env]
+    if v.get("BOOT_ARGS") and not sun_prom and v.get("ARCH") != "sparc64":
+        # OpenBIOS takes no boot arguments from -prom-env: prom_boot types them at its prompt
+        args += ["-prom-env", "auto-boot?=false"]
     args += ["-drive", f"file={disk},if=none,id=drive-scsi3,format=raw,cache=unsafe",
              "-device", "scsi-hd,channel=0,scsi-id=3,lun=0,drive=drive-scsi3,id=scsi3"]
     if v.get("DISK2"):
@@ -316,7 +319,8 @@ def prom_boot(m, v, target):
             return  # it found the boot device by itself
         m.snap("OpenBIOS prompt")
         path = f"{esp(v)}/sd@6,0:d" if target == "cdrom" else f"{esp(v)}/sd@3,0:a"
-        m.send(f"boot {path}\r")
+        args = v.get("BOOT_ARGS", "")
+        m.send(f"boot {path}{' ' + args if args else ''}\r")
         return
     if v.get("PROM_BLIND") == "1":
         blind_prom_ok(m)

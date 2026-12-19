@@ -2576,18 +2576,19 @@ class MediaPackagesAndVga(unittest.TestCase):
         # ati: only the display (qemu-server adds the Sun keyboard and mouse itself)
         self.assertEqual(install.vga_options(targets.TARGETS["sol8-sun4u"], pkg_args(target="sol8-sun4u", vga="ati")),
                          {"vga": "ati"})
-        # the CS4231 only on the SS-5: no audio0 on the SS-10 and SS-20
+        # the SS-10 and SS-20: their DBRI (openbios patch 0052 makes its node under OpenBIOS)
         for name in ("sol26-ss20", "sol26-ss10", "sol7-ss20", "sol7-ss10"):
             for fb in ("cg3", "tcx"):
                 self.assertEqual(install.vga_options(targets.TARGETS[name], pkg_args(vga=fb, dbus_display=True)),
-                                 {"vga": f"{fb},display=dbus"})
+                                 {"vga": f"{fb},display=dbus", "audio0": "device=dbri,driver=dbus"})
 
     @unittest.skipUnless(os.path.exists(PATCH), "needs the repository's submodules/qemu-server.patch")
     def test_dbus_audio_as_qemu_server(self):
         """--dbus-display sets audio0 exactly where qemu-server's profile has a sound chip (it refuses
         audio0 on the other machines)."""
         s32, _, _ = qemu_server_profiles()
-        self.assertEqual({m: p["audio"] for m, p in s32.items() if p["audio"]}, {"SS-5": "cs4231"})
+        self.assertEqual({m: p["audio"] for m, p in s32.items() if p["audio"]},
+                         {m: c for m, c in install.SOUND_CHIP.items() if m in s32})
         for name, t in targets.TARGETS.items():
             if t["profile"].get("arch") != "sparc":
                 continue  # sun4u: no --dbus-display (check_vga refuses it with ati)
