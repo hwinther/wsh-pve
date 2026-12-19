@@ -1,137 +1,21 @@
 diff --git a/debian/changelog b/debian/changelog
-index 3b036ceb..99aa274c 100644
+index 573abf11..da7b87e1 100644
 --- a/debian/changelog
 +++ b/debian/changelog
-@@ -1,10 +1,132 @@
-+qemu-server (9.2.24+wsh18) trixie; urgency=medium
+@@ -1,10 +1,16 @@
++qemu-server (9.2.26+wsh1) trixie; urgency=medium
 +
-+  * feat(pve-qemu): Sun's SS-10 PROM on the SS-10 through PVE, with its
-+    parallel port (#768)
++  * fix(qemu-server): refresh the patch for upstream 9.2.26 (#771)
 +
-+ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Sat, 19 Dec 2026 15:12:26 +0000
++ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Sat, 19 Dec 2026 17:00:58 +0000
 +
-+qemu-server (9.2.24+wsh17) trixie; urgency=medium
-+
-+  * feat(openbios): a DBRI node on the SS-10 and SS-20, sound under
-+    OpenBIOS (#759)
-+
-+ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Sat, 19 Dec 2026 12:20:34 +0000
-+
-+qemu-server (9.2.24+wsh16) trixie; urgency=medium
-+
-+  * feat(pve-qemu): Creator3D (FFB) framebuffer on sun4u, -vga ffb
-+    (#757)
-+
-+ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Sat, 19 Dec 2026 11:54:37 +0000
-+
-+qemu-server (9.2.24+wsh15) trixie; urgency=medium
-+
-+  * feat(pve-qemu): sound on sun4u, the Ultra 5/10's CS4231 on the ebus
-+    (#755)
-+
-+ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Sat, 19 Dec 2026 11:49:13 +0000
-+
-+qemu-server (9.2.24+wsh14) trixie; urgency=medium
-+
-+  * feat(pve-qemu): sun4v-ldom machine for Solaris 10 with several CPUs,
-+    from LEMU (#754)
-+
-+ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Sat, 19 Dec 2026 09:46:04 +0000
-+
-+qemu-server (9.2.24+wsh13) trixie; urgency=medium
-+
-+  * feat(qemu-server): offer the D-Bus display on sun4u's ATI Rage Pro
-+    (#749)
-+
-+ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Fri, 18 Dec 2026 23:08:32 +0000
-+
-+qemu-server (9.2.24+wsh12) trixie; urgency=medium
-+
-+  * feat(pve-qemu): DBRI sound and recording on the SS-10, SS-20 and LX
-+    under Sun's PROMs (#739)
-+
-+ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Fri, 18 Dec 2026 20:29:03 +0000
-+
-+qemu-server (9.2.24+wsh11) trixie; urgency=medium
-+
-+  * feat(sparc): offer the cg6 and cg14 framebuffers with Sun's PROMs
-+    (#738)
-+
-+ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Fri, 18 Dec 2026 19:20:39 +0000
-+
-+qemu-server (9.2.24+wsh10) trixie; urgency=medium
-+
-+  * feat(sparc64): offer Sun's OpenBoot 3.31 on sun4u (#716)
-+
-+ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Thu, 17 Dec 2026 15:46:27 +0000
-+
-+qemu-server (9.2.24+wsh9) trixie; urgency=medium
-+
-+  * feat(sparc): take in tenox7/lemu#30 and LEMU's sparc work of 2026-
-+    12-12 to 12-16 (#715)
-+
-+ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Thu, 17 Dec 2026 07:49:47 +0000
-+
-+qemu-server (9.2.24+wsh8) trixie; urgency=medium
-+
-+  * feat(sparc): offer the ATI Rage Pro display on sparc64 (#693)
-+
-+ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Sat, 12 Dec 2026 14:52:58 +0000
-+
-+qemu-server (9.2.24+wsh7) trixie; urgency=medium
-+
-+  * chore(qemu-server): drop the old TODOs in the X display path and the
-+    cirrus docs (#671)
-+
-+ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Wed, 09 Dec 2026 07:31:27 +0000
-+
-+qemu-server (9.2.24+wsh6) trixie; urgency=medium
-+
-+  * fix(qemu-server): make /run/wsh-dbus-display at boot so the Wolf LXC
-+    starts (#670)
-+
-+ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Wed, 09 Dec 2026 07:29:50 +0000
-+
-+qemu-server (9.2.24+wsh5) trixie; urgency=medium
-+
-+  * feat(pve-qemu): SS-600MP PROM reaches ok by itself and installs
-+    SunOS 4.1.2 (#560)
-+
-+ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Thu, 26 Nov 2026 21:58:20 +0000
-+
-+qemu-server (9.2.24+wsh4) trixie; urgency=medium
-+
-+  * fix(3dfx): run mesa=1 VMs with KVM when the kvm option is on (#557)
-+
-+ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Thu, 26 Nov 2026 20:18:55 +0000
-+
-+qemu-server (9.2.24+wsh3) trixie; urgency=medium
-+
-+  * feat(qemu-server): D-Bus display bus for an unprivileged container
-+    (dbus-display-uids) (#542)
-+
-+ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Thu, 26 Nov 2026 04:29:02 +0000
-+
-+qemu-server (9.2.24+wsh2) trixie; urgency=medium
-+
-+  * fix(sparc): boot Solaris on SS-10/SS-20 with up to 2048 MB (#532)
-+  * Refresh patches: pve-manager,qemu-server,pve-storage
-+
-+ -- hwinther <hwinther@users.noreply.github.com>  Wed, 25 Nov 2026 18:27:20 +0000
-+
-+qemu-server (9.2.24+wsh1) trixie; urgency=medium
-+
-+  * fix(qemu-server): refresh the patch for upstream 9.2.24 (#529)
-+
-+ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Wed, 25 Nov 2026 07:44:07 +0000
-+
- qemu-server (9.2.24) trixie; urgency=medium
+ qemu-server (9.2.26) trixie; urgency=medium
  
-   * persist a generated MAC address for network devices without one when
-     starting a VM, or when restoring a backup without 'unique'. Before, every
-     user of the config got another random address, for example the VM, the
-     SDN DHCP mapping and cloud-init. Starting such a VM thus changes its
-     config once. A VM that resumes from a saved state or arrives through a
-     live migration keeps running with the address it has, until its next
-     cold start.
+   * remote migration: fix regression in 9.2.25 that broke live migration with
+     where the target VMID was different than the source VMID
  
+  -- Proxmox Support Team <support@proxmox.com>  Thu, 17 Dec 2026 16:52:50 +0100
+ 
+ qemu-server (9.2.25) trixie; urgency=medium
+ 
+   * agent: allow hot-applying freeze-fs option on running VMs, there is no
