@@ -1,8 +1,15 @@
 diff --git a/debian/changelog b/debian/changelog
-index 9da9d72..70e6a89 100644
+index 9da9d72..2ad7746 100644
 --- a/debian/changelog
 +++ b/debian/changelog
-@@ -1,10 +1,524 @@
+@@ -1,10 +1,531 @@
++pve-qemu-kvm (11.1.3-4+wsh76) trixie; urgency=medium
++
++  * feat(pve-qemu): Sun's SS-10 PROM on the SS-10 through PVE, with its
++    parallel port (#768)
++
++ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Sat, 19 Dec 2026 15:23:24 +0000
++
 +pve-qemu-kvm (11.1.3-4+wsh75) trixie; urgency=medium
 +
 +  * fix(pve-qemu): report a CS4231 playback underrun so audioplay
