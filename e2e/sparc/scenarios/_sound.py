@@ -55,6 +55,14 @@ Variables:
   RECORD_VOLUME   Solaris: audiorecord's -v, the record gain 0-100 (the codec's input
                   gain)                                                          (none: the
                                                                                  device's)
+  RECORD_PORT     Solaris: audiorecord's -p, the input to record from (mic or line: the
+                  codec's input select; the microphone adds 20 dB on the DBRI unless the
+                  driver sets MLB, on the CS4231 when it sets MGE)               (none: the
+                                                                                 device's)
+  RECORD_SILENT   1 = the recording must be silence (an input with nothing plugged in, as
+                  `-global sun-DBRI.mic-in=off` in EXTRA makes the DBRI's microphone):
+                  24,000 bytes, not one sample louder than silence; instead of the tone's
+                  checks                                                         (none)
   RECORD_MIN_PEAK, RECORD_MAX_PEAK  the range the recorded tone's peak must be in, dBFS
                   (u-law and linear; the lab's tone is a quarter of full scale, which
                   Solaris 2.6 records on the DBRI at -5.8 dBFS at gain 0)        (none)
@@ -216,12 +224,14 @@ ENCODINGS = {"ulaw": (1, "ulaw", "mulaw -P 8"), "alaw": (1, "alaw", "alaw -P 8")
              "linear": (2, "linear", "slinear_be -P 16")}
 
 
-def rec_cmd(guest, enc="ulaw", volume=None):
+def rec_cmd(guest, enc="ulaw", volume=None, port=None):
     """The command that records SECONDS of the device's input in encoding `enc` (and, on Solaris,
-    at record gain `volume`, 0-100)."""
+    at record gain `volume`, 0-100, from input `port`)."""
     width, sol, nb = ENCODINGS[enc]
     if volume is not None and guest != "solaris":
         raise ValueError(f"RECORD_VOLUME: {guest} records at the device's gain")
+    if port is not None and guest != "solaris":
+        raise ValueError(f"RECORD_PORT: {guest} records from the device's input")
     if guest in ("sunos", "linux"):
         if enc != "ulaw":
             raise ValueError(f"RECORD_ENCODING {enc}: {guest} records the device's default (ulaw) only")
@@ -232,6 +242,10 @@ def rec_cmd(guest, enc="ulaw", volume=None):
         flags = "" if enc == "ulaw" else f" -e {sol} -c 1 -s {RATE}"
         if volume is not None:
             flags += f" -v {int(volume)}"
+        if port is not None:
+            if port not in ("mic", "line"):
+                raise ValueError(f"RECORD_PORT {port}: mic or line")
+            flags += f" -p {port}"
         return f"/usr/bin/time audiorecord -t {SECONDS}{flags} /tmp/rec.au"
     # NetBSD's device records what it was last set to: the format is given
     return f"/usr/bin/time audiorecord -t {SECONDS} -e {nb} -s {RATE} -c 1 -F sun /tmp/rec.au"
@@ -311,7 +325,8 @@ def record(m, v, guest):
     try:
         m.snap("record: tone source connected")
         t0 = time.time()
-        printed = shell(m, rec_cmd(guest, enc, v.get("RECORD_VOLUME") or None), 120)
+        printed = shell(m, rec_cmd(guest, enc, v.get("RECORD_VOLUME") or None,
+                                   v.get("RECORD_PORT") or None), 120)
         host_s = time.time() - t0
     finally:
         src.stop()
@@ -353,6 +368,22 @@ def record(m, v, guest):
         reasons.append(f"the tone source: {src.error}")
     if n != nbytes:
         reasons.append(f"{n} bytes recorded, not {nbytes}")
+    if v.get("RECORD_SILENT") == "1":
+        if not res:
+            reasons.append("the recording wasn't measured")
+        elif loud:
+            reasons.append(f"{loud} samples are louder than silence, over {span:.3f} s")
+    else:
+        reasons += tone_reasons(v, rec, span, hz)
+    if reasons:
+        raise RuntimeError("record: " + "; ".join(reasons))
+    m.log("record: ok")
+    return rec
+
+
+def tone_reasons(v, rec, span, hz):
+    """What is wrong with the recorded tone (record()): its length, frequency and level."""
+    reasons = []
     if span < SECONDS - 0.5:
         reasons.append(f"the tone fills {span:.3f} s of the recording, not {SECONDS - 0.5} s or more")
     if hz is None or abs(hz - FREQ) > FREQ * 0.02:
@@ -364,10 +395,7 @@ def record(m, v, guest):
             bound, peak = float(v[key]), rec["peak_dbfs"]
             if peak is None or (peak < bound if low else peak > bound):
                 reasons.append(f"the recorded tone peaks at {peak} dBFS, {'below' if low else 'above'} {bound}")
-    if reasons:
-        raise RuntimeError("record: " + "; ".join(reasons))
-    m.log("record: ok")
-    return rec
+    return reasons
 
 
 def record_after(m, v, guest):
