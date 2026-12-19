@@ -1,8 +1,15 @@
 diff --git a/debian/changelog b/debian/changelog
-index 3b036ceb..81fced72 100644
+index 3b036ceb..1fe465e2 100644
 --- a/debian/changelog
 +++ b/debian/changelog
-@@ -1,10 +1,97 @@
+@@ -1,10 +1,104 @@
++qemu-server (9.2.24+wsh14) trixie; urgency=medium
++
++  * feat(pve-qemu): sun4v-ldom machine for Solaris 10 with several CPUs,
++    from LEMU (#754)
++
++ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Sat, 19 Dec 2026 09:46:04 +0000
++
 +qemu-server (9.2.24+wsh13) trixie; urgency=medium
 +
 +  * feat(qemu-server): offer the D-Bus display on sun4u's ATI Rage Pro
