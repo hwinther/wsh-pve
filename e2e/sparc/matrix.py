@@ -954,6 +954,21 @@ MATRICES["lemu-sun4m-escc-pace"] = [
          {"RELEASE": rel, "TX_PACE_NS": "0", "XFAIL": ESCC_TRAP}),
     ]
 ]
+# The hang after a NIC link change on sun4u on a LEMU branch (suite sun4u-linktoggle, for branches with
+# wsh-pve's pve-qemu wsh/0196-0199 and 0263: MIFIRQ in the sunhme's global status, the sabre's interrupt
+# state per INO): the solaris10 matrix's sol10-linktoggle-sparc64 (sparc64-link-toggle.py: the Solaris 10
+# DVD from --iso, which the job mounts read only, to the installer's language menu on ttya, then eight QMP
+# set_link off/on rounds, the console answering after each) under both firmwares, since the NIC's INO comes
+# from each one's interrupt map: `-obp` under Sun's OpenBoot 3.31 (the ref's ultra5-obp-3.31.bin; the
+# board's own sunhme, bus A 01.1, INO 0x10 through ultra5-irqs, wsh/0248 and 0263's qtest) and `-openbios`
+# under the ref's OpenBIOS (a sunhme on pciB). A ref without the fixes (LEMU master 2f96e53af1) hangs after
+# the first link change: the scenario fails that case after ANSWER (60 s) with no prompt, and the next case
+# runs; only the language menu's TIMEOUT (900 s) and matrix.py's --timeout (3600 s) bound a case that
+# never gets there. ~5 min a case.
+MATRICES["lemu-sun4u-linktoggle"] = [
+    (f"sol10-linktoggle-{fw}", "sparc64-link-toggle.py", None, SOL10_DVD, {"MEM": "1024", **bios})
+    for fw, bios in (("obp", OBP), ("openbios", {}))
+]
 LEMU_PER_CASE = {
     "sun4m-sound": ("Each case boots its stored disk (SS-5, serial console, no framebuffer), logs in, makes a 3 s "
                     "400 Hz u-law tone and plays it (SunOS 4.1.4: `cat` to `/dev/audio`; Solaris: `audioplay -v "
@@ -992,6 +1007,14 @@ LEMU_PER_CASE = {
                         "ref without the property fails at QEMU's start. `-unpaced`: without it, expected to fail "
                         "with `Trap 0x29 (Data Access Error) while interrupts disabled` (Linux 2.0's zs driver "
                         "nests a Tx interrupt per character); it passes only when it fails so."),
+    "sun4u-linktoggle": ("Each case boots the Solaris 10 1/13 DVD on sun4u (1024 MB, the sunhme, ttya) to the "
+                         "installer's language menu, then takes the NIC's link down and up eight times with QMP "
+                         "`set_link` (what Proxmox VE does when a running VM's bridge or VLAN tag changes); the "
+                         "console must answer after each. `-obp` under Sun's OpenBoot 3.31 (the board's hme, INO "
+                         "0x10), `-openbios` under the ref's OpenBIOS. A ref without wsh-pve's pve-qemu "
+                         "`wsh/0196`-`0199` and `0263` (MIFIRQ in the sunhme's global status, the sabre's "
+                         "interrupt state per INO) is expected to hang after the first link change, so the case "
+                         "fails there with no prompt within 60 s."),
 }
 # Cases not run, with the reason in the summary: the idle cases of the LEMU_NEEDS guests
 SKIP = {f"{g}-{kind}": reason for g, reason in LEMU_NEEDS.items() for kind in ("idle", "noidle")}
