@@ -137,6 +137,39 @@ class Matrices(unittest.TestCase):
         self.assertTrue(lemu_summary.per_case("sun4m-escc-pace"))
         self.assertFalse(lemu_summary.audio("sun4m-escc-pace"))
 
+    def test_linktoggle_suite(self):
+        """The solaris10 matrix's link-toggle case from the DVD, under OpenBoot 3.31 and under OpenBIOS; a row per
+        case, and a hang on a ref without the fixes is that case's FAIL with the next case still shown."""
+        lab = {name: rest for name, *rest in matrix.MATRICES["solaris10"]}["sol10-linktoggle-sparc64"]
+        cases = {name: rest for name, *rest in matrix.MATRICES["lemu-sun4u-linktoggle"]}
+        self.assertEqual(list(cases), ["sol10-linktoggle-obp", "sol10-linktoggle-openbios"])
+        for name, (scenario, disk, iso, variables) in cases.items():
+            self.assertEqual((scenario, disk, iso), tuple(lab[:3]))
+            self.assertEqual((scenario, iso), ("sparc64-link-toggle.py", matrix.SOL10_DVD))
+            self.assertEqual(variables["MEM"], "1024")
+            self.assertNotIn("XFAIL", variables)  # master's hang is the baseline, not a pass
+            self.assertNotIn("NIC", variables)  # the sunhme, or the test means nothing
+        self.assertEqual(cases["sol10-linktoggle-obp"][3]["BIOS"], "ultra5-obp-3.31.bin")
+        self.assertNotIn("BIOS", cases["sol10-linktoggle-openbios"][3])  # _sparc64's openbios-sparc64
+        self.assertTrue(lemu_summary.per_case("sun4u-linktoggle"))
+        self.assertFalse(lemu_summary.audio("sun4u-linktoggle"))
+        with tempfile.TemporaryDirectory() as d:
+            branch, master = os.path.join(d, "branch"), os.path.join(d, "master")
+            for name in cases:
+                case(branch, name, 0, metrics={"link_changes": 8})
+            case(master, "sol10-linktoggle-obp", 1,
+                 "error: AssertionError: the console stopped answering after link change 1 of 8\nlog")
+            case(master, "sol10-linktoggle-openbios", 1, "case timed out after 3600s")
+            table = lemu_summary.lab_table("sun4u-linktoggle",
+                                           [("feat/sun4u-sabre-ino", branch), ("master", master)])
+        body = table.splitlines()[2:]
+        self.assertEqual([r.split(" | ")[0] for r in body], ["| sol10-linktoggle-obp"] * 2
+                         + ["| sol10-linktoggle-openbios"] * 2)
+        self.assertIn("| sol10-linktoggle-obp | `feat/sun4u-sabre-ino` | pass |", table)
+        self.assertIn("| sol10-linktoggle-obp | `master` | **FAIL** | error: AssertionError: the console stopped "
+                      "answering after link change 1 of 8 |", table)
+        self.assertIn("| sol10-linktoggle-openbios | `master` | **FAIL** | case timed out after 3600s |", table)
+
     def test_expected_failure(self):
         xfail = matrix.ESCC_TRAP
         trap = {"code": 1, "status": "QEMU exited with 1: Trap 0x29 (Data Access Error) while interrupts disabled"}

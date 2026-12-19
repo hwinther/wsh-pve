@@ -204,6 +204,7 @@ docker run --rm -v /mnt/os/iso:/mnt/os/iso:ro -v /mnt/os/disks:/mnt/os/disks:ro 
 | `lemu-openboot-disks`, `lemu-openboot-features` | A LEMU branch's build under Sun's OpenBoot 3.31: the `openboot-disks` cases and the stored-disk cases of `openboot-features` (see "LEMU branches") | not timed yet |
 | `lemu-sun4m-sound`, `lemu-sun4m-stopa` | A LEMU branch's build with the serial-console cases of `sound` (the tone played and checked) and all of `stopa` (keyboard and serial break); see "LEMU branches" | ~25 min, ~30 min (estimated) |
 | `lemu-sun4m-linux-idle`, `lemu-sun4m-escc-pace` | A LEMU branch's build: Linux 2.0, 2.2.5 and 2.2.14 idle on the SS-5 and 2.6.18 (`apc=noidle`) on the SS-20 with `linux-idle` on and off; the Red Hat 5.1 and 5.2 installers on ttya with `escc.tx-pace-ns` and without it (Trap 0x29 expected); see "LEMU branches" | ~25 min, ~3 min (estimated) |
+| `lemu-sun4u-linktoggle` | A LEMU branch's build: the Solaris 10 DVD (`--iso`) on `sun4u` to the installer's language menu, then eight QMP `set_link` off/on rounds, the console answering after each (`sparc64-link-toggle.py`), under OpenBoot 3.31 (`-obp`) and OpenBIOS (`-openbios`); see "LEMU branches" | ~10 min (estimated) |
 | `openboot` (= `openboot-disks` + `openboot-features`, which can run side by side), `openboot-known` | Sun's OpenBoot 3.31 on `sun4u` (`BIOS=ultra5-obp-3.31.bin`, needs a package with the image and pve-qemu `wsh/0254`): the install targets' stored disks (Solaris 7-10, Debian 7, FreeBSD 12.4) to login under OpenBoot and, for the times, under OpenBIOS with the same 1024 MB; Solaris 9 with 256, 512 and 768 MB (`Memory size`) and its network over the board's sunhme (`hme1`, a ping); the Solaris 7 and Debian 12 CDs with `-boot d` on ttya and NetBSD 11.1's on the Rage Pro; FreeBSD 12.4 with no NIC (the board's hme, pve-qemu `wsh/0267`); NetBSD 11.1 and OpenBSD 8.0 on ttya from their disks and CDs, and OpenBSD with a ping over the board's hme (`wsh/0264`-`wsh/0267`); and `openboot-prompt.py` on ttya and on the Rage Pro with Stop-A, and a BREAK on ttya. `openboot-known` holds what fails under OpenBoot today, each until its cause is fixed (empty since the BSD fixes). Needs `--disks /mnt/os/disks` | ~25 min side by side |
 
 `display` needs a `pve-qemu-kvm` with the cg3 patches (`submodules/SPARC.md`); with an older one
@@ -246,7 +247,8 @@ request can say how Linux, Solaris and NetBSD boot on it. It is started by hand 
 - `suite`: the lab's stored-disk cases, `sun4u`, `sun4m`, `sun4m-audio` (the SS-5's CS4231, for
   CS4231 branches; see **sun4m-audio** below), `sun4m-sound` or `sun4m-stopa` (see
   **sun4m-sound and sun4m-stopa** below), `openboot-disks`, `openboot-features`,
-  `sun4m-linux-idle` or `sun4m-escc-pace` (see **sun4m-linux-idle and sun4m-escc-pace** below).
+  `sun4m-linux-idle`, `sun4m-escc-pace` (see **sun4m-linux-idle and sun4m-escc-pace** below) or
+  `sun4u-linktoggle` (see **sun4u-linktoggle** below).
 
 **The baseline.** Every run builds and tests two refs of hwinther/lemu, each with its own `pc-bios`
 images: the branch, and the fork's `master`. The summary has a row for each next to the other, so it
@@ -357,6 +359,17 @@ The jobs:
    (the case's `XFAIL`: it passes only when it fails so). A row per case and ref. `EXTRA` (any sparc32
    scenario: more QEMU arguments, shell-quoted) and `XFAIL` (any matrix case: the status regex of the
    expected failure) are generic.
+   **sun4u-linktoggle** (`matrix.py lemu-sun4u-linktoggle`, chosen by hand) is for branches with our
+   pve-qemu `wsh/0196`-`0199` and `0263`: MIFIRQ in the sunhme's global status and the sabre's
+   interrupt state per INO (`submodules/SPARC.md`, "The hang after a NIC link change on sun4u"). It
+   runs the `solaris10` matrix's `sol10-linktoggle-sparc64` case (`sparc64-link-toggle.py`: the
+   Solaris 10 1/13 DVD from `/mnt/os/iso`, 1024 MB, to the installer's language menu on ttya, then
+   eight QMP `set_link` off/on rounds, the console answering after each) twice, since the NIC's INO
+   comes from the firmware's interrupt map: `sol10-linktoggle-obp` under Sun's OpenBoot 3.31 (the
+   board's own sunhme, INO 0x10) and `sol10-linktoggle-openbios` under the ref's OpenBIOS (a sunhme
+   on pciB). On a ref without the fixes the guest hangs after the first link change: the case fails
+   60 s later (`ANSWER`) with "the console stopped answering after link change 1 of 8", and the next
+   case and the summary still run. A row per case and ref.
 5. **summary** (GitHub-hosted): `lemu_summary.py report` writes one Markdown report into the run
    summary and the `lemu-summary` artifact, for the owner to paste into the LEMU pull request: the
    drift warning when there is one, a row per lab guest and ref (boot, login, idle host CPU with the
