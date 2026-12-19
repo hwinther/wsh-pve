@@ -204,7 +204,7 @@ index 2fea13e4..f653038e 100644
 +    comboItems: Proxmox.Utils.theme_array(),
 +});
 diff --git a/www/manager6/Utils.js b/www/manager6/Utils.js
-index fc3667f5..81455807 100644
+index fc3667f5..171b58eb 100644
 --- a/www/manager6/Utils.js
 +++ b/www/manager6/Utils.js
 @@ -145,7 +145,7 @@ Ext.define('PVE.Utils', {
@@ -272,7 +272,7 @@ index fc3667f5..81455807 100644
              } else if (value === 'lsi') {
                  return 'LSI 53C895A';
              } else if (value === 'lsi53c810') {
-@@ -666,6 +677,12 @@ Ext.define('PVE.Utils', {
+@@ -666,6 +677,13 @@ Ext.define('PVE.Utils', {
          kvm_vga_drivers: {
              __default__: Proxmox.Utils.defaultText,
              std: gettext('Standard VGA'),
@@ -281,11 +281,12 @@ index fc3667f5..81455807 100644
 +            cg6: 'CG6 (GX/TurboGX)',
 +            cg14: 'CG14 + SX (SS-20)',
 +            ati: 'ATI Rage Pro',
++            ffb: 'Creator3D (FFB)',
 +            cirrus: 'Cirrus VGA',
              vmware: gettext('VMware compatible'),
              qxl: 'SPICE',
              qxl2: 'SPICE dual monitor',
-@@ -758,6 +775,7 @@ Ext.define('PVE.Utils', {
+@@ -758,6 +776,7 @@ Ext.define('PVE.Utils', {
              backup: gettext('Backup'),
              vztmpl: gettext('Container template'),
              iso: gettext('ISO image'),
@@ -293,7 +294,7 @@ index fc3667f5..81455807 100644
              rootdir: gettext('Container'),
              snippets: gettext('Snippets'),
              import: gettext('Import'),
-@@ -1162,6 +1180,160 @@ Ext.define('PVE.Utils', {
+@@ -1162,6 +1181,160 @@ Ext.define('PVE.Utils', {
              }
          },
  
@@ -454,7 +455,7 @@ index fc3667f5..81455807 100644
          render_serverity: function (value) {
              return PVE.Utils.log_severity_hash[value] || value;
          },
-@@ -1845,7 +2017,9 @@ Ext.define('PVE.Utils', {
+@@ -1845,7 +2018,9 @@ Ext.define('PVE.Utils', {
              serial: 4,
              rng: 1,
              tpmstate: 1,
@@ -464,7 +465,7 @@ index fc3667f5..81455807 100644
          },
  
          // we can have usb6 and up only for specific machine/ostypes
-@@ -1987,8 +2161,8 @@ Ext.define('PVE.Utils', {
+@@ -1987,8 +2162,8 @@ Ext.define('PVE.Utils', {
                      container.mask(
                          Ext.String.format(
                              gettext('{0} not installed.') +
@@ -475,7 +476,7 @@ index fc3667f5..81455807 100644
                              'Ceph',
                          ),
                          ['pve-static-mask'],
-@@ -2308,6 +2482,11 @@ Ext.define('PVE.Utils', {
+@@ -2308,6 +2483,11 @@ Ext.define('PVE.Utils', {
              suspendall: ['', gettext('Suspend all VMs')],
              unknownimgdel: ['', gettext('Destroy image from unknown guest')],
              wipedisk: ['Device', gettext('Wipe Disk')],
@@ -1553,7 +1554,7 @@ index 00000000..d1e092f2
 +    },
 +});
 diff --git a/www/manager6/qemu/Architecture.js b/www/manager6/qemu/Architecture.js
-index b8412b6f..7c06a841 100644
+index b8412b6f..9515a49c 100644
 --- a/www/manager6/qemu/Architecture.js
 +++ b/www/manager6/qemu/Architecture.js
 @@ -10,6 +10,8 @@ Ext.define('PVE.qemu.Architecture', {
@@ -1777,7 +1778,7 @@ index b8412b6f..7c06a841 100644
      },
  
      allowedScsiHw: {
-@@ -50,21 +245,53 @@ Ext.define('PVE.qemu.Architecture', {
+@@ -50,21 +245,54 @@ Ext.define('PVE.qemu.Architecture', {
              'pvscsi',
          ],
          aarch64: ['virtio-scsi-pci', 'virtio-scsi-single'],
@@ -1812,11 +1813,12 @@ index b8412b6f..7c06a841 100644
 +    // displays per architecture (PVE.Utils.kvm_vga_drivers), and per machine for sparc32
 +    // ('sparc:<machine>', from the profiles below); see getAllowedDisplays. sparcDisplays: the
 +    // displays only sparc has, sparc32's framebuffers and sparc64's ATI Rage Pro (with which
-+    // qemu-server also gives the VM the Sun keyboard and mouse, sun-keyboard=on)
-+    sparcDisplays: ['cg3', 'tcx', 'cg6', 'cg14', 'ati'],
++    // qemu-server also gives the VM the Sun keyboard and mouse, sun-keyboard=on) and Creator3D
++    // (with Sun's OpenBoot only; qemu-server refuses it with OpenBIOS)
++    sparcDisplays: ['cg3', 'tcx', 'cg6', 'cg14', 'ati', 'ffb'],
 +    allowedDisplays: {
 +        sparc: ['__default__', 'tcx', 'serial0', 'serial1', 'none'], // default is cg3
-+        sparc64: ['__default__', 'ati', 'serial0', 'none'], // default is std
++        sparc64: ['__default__', 'ati', 'ffb', 'serial0', 'none'], // default is std
 +    },
 +
 +    // x86_64 and aarch64 get every display except the sparc ones (PVE.Utils is defined after this
@@ -1832,7 +1834,7 @@ index b8412b6f..7c06a841 100644
      },
  
      allowedTPMVersions: {
-@@ -79,6 +306,10 @@ Ext.define('PVE.qemu.Architecture', {
+@@ -79,6 +307,10 @@ Ext.define('PVE.qemu.Architecture', {
                  return gettext('x86 (64-bit)');
              case 'aarch64':
                  return gettext('ARM (64-bit)');
@@ -1843,7 +1845,7 @@ index b8412b6f..7c06a841 100644
              default:
                  return Proxmox.Utils.unknownText;
          }
-@@ -103,9 +334,51 @@ Ext.define('PVE.qemu.Architecture', {
+@@ -103,9 +335,51 @@ Ext.define('PVE.qemu.Architecture', {
      },
  
      // returns if the given architecture is the native host architecture of the given nodename
@@ -2031,7 +2033,7 @@ index 5eb784c4..43bb720b 100644
          },
          formulas: {
 diff --git a/www/manager6/qemu/DisplayEdit.js b/www/manager6/qemu/DisplayEdit.js
-index 3f583adb..944576a8 100644
+index 3f583adb..1d7372c0 100644
 --- a/www/manager6/qemu/DisplayEdit.js
 +++ b/www/manager6/qemu/DisplayEdit.js
 @@ -4,6 +4,12 @@ Ext.define('PVE.qemu.DisplayInputPanel', {
@@ -2076,7 +2078,7 @@ index 3f583adb..944576a8 100644
 +            // QEMU's D-Bus display next to VNC (vga: display=dbus): the types qemu-server offers it
 +            // on, without an SDL display; mesa-display=dbus is the same with GL
 +            dbusDisplaySupported: (get) =>
-+                !!get('type').match(/^(__default__|std|cirrus|vmware|virtio|tcx|cg3|cg6|cg14|ati)$/) &&
++                !!get('type').match(/^(__default__|std|cirrus|vmware|virtio|tcx|cg3|cg6|cg14|ati|ffb)$/) &&
 +                !get('server'),
 +            dbusDisplayChoice: (get) =>
 +                get('dbusDisplaySupported') &&

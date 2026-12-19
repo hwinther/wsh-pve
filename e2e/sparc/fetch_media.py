@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Download pinned media and check them: those of targets.MEDIA with a "url" (such as the NetBSD CDs) and
 the FreeDOS 1.4 Floppy Edition zip (targets_dos.FREEDOS_ZIP, by its file name FD14-FloppyEdition.zip)
-and the MS-DOS source archive that msdos4.py builds MS-DOS 4.00 from (msdos4.SOURCE, by its name).
+and the MS-DOS source archive that msdos4.py builds MS-DOS 4.00 from (msdos4.SOURCE, by its name), and
+the sources the fpu matrix builds in the guest (fpu_sources.SOURCES: GMP, MPFR, paranoia.c).
 
     python3 fetch_media.py DIR NAME [NAME ...]
     python3 fetch_media.py --key NAME
@@ -43,6 +44,12 @@ def medium(name):
     if name.startswith("MS-DOS-") and name.endswith(".tar.gz"):
         import msdos4  # noqa: E402  (standard library only, like this file)
         return msdos4.SOURCE if name == msdos4.SOURCE["name"] else None
+    try:  # the fpu matrix's sources (not in the images that only need FreeDOS)
+        import fpu_sources  # noqa: E402  (standard library only, like this file)
+    except ImportError:
+        fpu_sources = None
+    if fpu_sources and name in fpu_sources.SOURCES:
+        return fpu_sources.SOURCES[name]
     import targets  # noqa: E402  (the whole catalogue; not in the images that only need FreeDOS)
     return targets.MEDIA.get(name)
 

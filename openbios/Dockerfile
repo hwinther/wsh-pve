@@ -21,6 +21,10 @@
 # cgsix/cgsix.fs tokenized, also an optional extra: LEMU's machines/sun4m/cgsix (tenox7/lemu #30,
 # 3cc3119ab6), adapted from OpenBIOS's cgthree.fs, GPL-2.0-only.
 #
+# QEMU,ffb.bin, the FCode PROM of the Creator3D (-vga ffb on sun4u, pve-qemu wsh/0333), is
+# ffb/ffb.fth tokenized, also an optional extra: written for wsh-pve from the open drivers' view of
+# the card, MIT. Sun's OpenBoot 3.31 runs it from the card's UPA slot and draws its console with it.
+#
 #   docker build --output type=local,dest=build/openbios -f openbios/Dockerfile openbios
 #
 # OPENBIOS_REF must match roms/openbios in the QEMU that pve-qemu builds (11.1.3: e5ac46dd24).
@@ -34,6 +38,7 @@ RUN git clone https://github.com/openbios/openbios.git /src && git -C /src check
 COPY patches/ /patches/
 COPY m64/ /m64/
 COPY cgsix/ /cgsix/
+COPY ffb/ /ffb/
 # sparc64 and sun4v: copies of the clean tree, before the sparc32 build touches it
 RUN cp -a /src /src64 && cp -a /src /src4v
 WORKDIR /src
@@ -71,6 +76,12 @@ RUN if toke -o cgsix.rom cgsix.fs; then \
       cp cgsix.rom /out/QEMU,cgsix.bin; \
     else \
       echo "WARNING: QEMU,cgsix.bin not built, -vga cg6 on sun4m has no FCode ROM"; \
+    fi
+WORKDIR /ffb
+RUN if toke -o ffb.rom ffb.fth; then \
+      cp ffb.rom /out/QEMU,ffb.bin; \
+    else \
+      echo "WARNING: QEMU,ffb.bin not built, -vga ffb on sun4u has no FCode PROM"; \
     fi
 
 FROM scratch
