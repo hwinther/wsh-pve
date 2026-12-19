@@ -697,6 +697,26 @@ MATRICES["openboot"] = MATRICES["openboot-disks"] + MATRICES["openboot-features"
 # ttya, FreeBSD's loader and console, and OpenBSD with the board's sunhme all pass (openboot-disks,
 # openboot-features).
 MATRICES["openboot-known"] = []
+# The Ultra 5/10's CS4231 on sun4u (pve-qemu wsh/0331, OpenBIOS 0051; submodules/SPARC.md, "Sound on
+# sun4u"): the `sound` cases' tone played (SOUND=1) and recorded (RECORD=1) on the stored disks of
+# NetBSD 11.1 and Solaris 10, under OpenBoot 3.31 and OpenBIOS. The disks were installed with no sound
+# node, so Solaris makes its /dev/audio links first (devfsadm -i audiocs). Solaris 10's audioplay
+# ends 1.6 s (OpenBoot) and 3.0 s (OpenBIOS) after the tone, with no audio interrupt in between (the
+# SS-5's Solaris 8 and 9 ~1 s): SOUND_LATE_S 3.5 until that is understood. Needs --disks /mnt/os/disks.
+SOL10_AUDIO = {"GUEST": "solaris10", **LEMU_PW, "TIMEOUT": "1800", "SOUND_LATE_S": "3.5",
+               "COMMANDS": "devfsadm -i audiocs ;; ls -lL /dev/audio ;; prtconf -D | grep -i cs4231",
+               "CHECK": " ;; /dev/audio ;; audiocs"}
+MATRICES["sound-sun4u"] = [
+    case
+    for fw, bios in (("obp", OBP), ("openbios", {"MEM": "1024"}))
+    for what, var in (("sound", SOUND), ("record", RECORD))
+    for case in [
+        (f"{what}-nb111-{fw}-sun4u", "netbsd-boot-disk.py", "install-netbsd111-sparc64.raw", None,
+         {**var, **bios}),
+        (f"{what}-sol10-{fw}-sun4u", "sparc64-boot-disk.py", "install-sol10-sun4u.raw", None,
+         {**var, **SOL10_AUDIO, **OBP_FAIL, **bios}),
+    ]
+]
 # The same on a LEMU branch (suites openboot-disks and openboot-features of sparc-lab-lemu.yml, chosen by
 # hand): the ref's qemu-system-sparc64, its openbios-sparc64 for the -openbios cases and its own copy of
 # ultra5-obp-3.31.bin (LEMU's pc-bios, the same image as the package's: lemu.sh, lemu.Dockerfile). Only

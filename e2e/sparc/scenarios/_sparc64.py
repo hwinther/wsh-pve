@@ -188,6 +188,11 @@ def qemu_args(v, out):
         args += ["-trace", ev]
     if v.get("TRACE"):
         args += ["-D", os.path.join(out, "trace.log")]
+    # the Ultra 5/10's CS4231 (pve-qemu's sun4u with an audiodev; _sound.py sets AUDIO): as on sparc32
+    if v.get("AUDIO") == "wav":
+        args += ["-audiodev", f"wav,id=snd0,path={os.path.join(out, 'audio.wav')}", "-machine", "audiodev=snd0"]
+    elif v.get("AUDIO") == "dbus":
+        args += ["-audiodev", "dbus,id=snd0", "-machine", "audiodev=snd0", "-display", "dbus,p2p=yes,audiodev=snd0"]
     args += shlex.split(v.get("EXTRA", ""))
     return args
 
