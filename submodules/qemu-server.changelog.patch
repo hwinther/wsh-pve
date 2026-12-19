@@ -1,8 +1,15 @@
 diff --git a/debian/changelog b/debian/changelog
-index 3b036ceb..1fe465e2 100644
+index 3b036ceb..ef54f98f 100644
 --- a/debian/changelog
 +++ b/debian/changelog
-@@ -1,10 +1,104 @@
+@@ -1,10 +1,111 @@
++qemu-server (9.2.24+wsh15) trixie; urgency=medium
++
++  * feat(pve-qemu): sound on sun4u, the Ultra 5/10's CS4231 on the ebus
++    (#755)
++
++ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Sat, 19 Dec 2026 11:49:13 +0000
++
 +qemu-server (9.2.24+wsh14) trixie; urgency=medium
 +
 +  * feat(pve-qemu): sun4v-ldom machine for Solaris 10 with several CPUs,

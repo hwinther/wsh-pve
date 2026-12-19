@@ -169,7 +169,23 @@ pvedaemon and pveproxy, a directory storage and an empty `vmbr0` bridge. The sui
 - `--build-arg PACKAGES=repo` (default): the packages published at debian.wshosting.no.
 - `--build-arg PACKAGES=local`: the `.deb` files in `pve/debs/` (the build-deb artifacts).
 - `--build-arg PACKAGES=mixed`: the published packages, with the `.deb` files in `pve/debs/`
-  installed over them (the boot job below: a pull request's qemu-server and pve-manager).
+  installed over them, plus the published wsh-streaming when it fits them (the e2e image of a
+  change to qemu-server or pve-manager, and the boot job below).
+
+### qemu-server and pve-manager from the change under test
+
+When a pull request changes `submodules/qemu-server.patch` or `submodules/pve-manager.patch` (or
+their pins), e2e.yml's `debs` job builds those packages from the pull request
+(`pve/build-pr-debs.sh`: `make qemu-server` / `make pve-manager` with `DEB_BUILD_OPTIONS=nocheck`,
+versioned like build-deb.yml with the package's `changelog.patch` and one more `+wsh` entry, so the
+build is newer than the published one). The `build` job then makes the suite's image with
+`PACKAGES=mixed` from them, checks that it carries them and lists the package versions in the job
+summary. So a pull request that changes what qemu-server accepts is tested with its own qemu-server,
+not the published one, and no longer needs a bypass merge (#743, #749, #755). A push to main that
+changes either does the same, so its e2e run doesn't race build-deb.yml's publish (#749: the run
+started three minutes before the repository had the new qemu-server). Other pull requests test the
+published packages, as before. pve-qemu-kvm stays the published package in the suite (its full
+build takes too long for every pull request; the boot job below builds two of its binaries).
 
 ## Booting a guest through PVE (`boot`)
 
@@ -179,9 +195,8 @@ request's packages, on a pull request that changes `submodules/qemu-server.patch
 `submodules/pve-manager.patch` or `submodules/pve-qemu.patch` (or one of their pins, `pve/` or
 `e2e.yml`):
 
-- qemu-server is always built from the pull request (`make qemu-server`), pve-manager when its
-  patch or pin changes (`make pve-manager` with `DEB_BUILD_OPTIONS=nocheck`); the image is built
-  with `PACKAGES=mixed` and must carry both.
+- qemu-server is always built from the pull request, pve-manager when its patch or pin changes
+  (the `debs` job above); the image is built with `PACKAGES=mixed` and must carry both.
 - When the pve-qemu build changes, `pve/build-qemu.sh` builds `qemu-system-x86_64` and
   `qemu-system-aarch64` from the pull request's tree (pve-qemu at its pin with `pve-qemu.patch` and
   `debian/patches`, debian/rules' paths and the options qemu-server's commands need) in the image

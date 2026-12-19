@@ -537,22 +537,30 @@ test.describe('a CD that answers as a disk (cd_as_disk)', () => {
 })
 
 // Sound (`audio0: device=cs4231`): the SPARCstation 5's built-in CS4231 gets the backend through
-// `-machine audiodev=` (submodules/SPARC.md, "Audio"); SS-10, the SS-20 under OpenBIOS (no node for
-// its DBRI), sun4u and SPICE are refused (the DBRI of the LX and of the SS-20 under its Sun PROM:
-// the next block). CI runs against the published packages: what the option does needs a qemu-server that
-// has it, and QEMU starting it a pve-qemu-kvm whose sun4m has the audiodev property (each probed
+// `-machine audiodev=` (submodules/SPARC.md, "Audio"), and so does the Ultra 5/10's on sun4u
+// (SPARC.md, "Sound on sun4u"); SS-10, the SS-20 under OpenBIOS (no node for its DBRI), an x86 sound
+// card on sun4u and SPICE are refused (the DBRI of the LX and of the SS-20 under its Sun PROM: the
+// next block). CI runs against the published packages: what the option does needs a qemu-server that
+// has it, and QEMU starting it a pve-qemu-kvm whose machine has the audiodev property (each probed
 // once, skipped otherwise); the refusals hold with either qemu-server where the older one refuses
-// too (the unknown device), and are skipped where it accepted the config.
-test.describe('sound on the SS-5 (audio0: device=cs4231)', () => {
+// too (the unknown device, or `prev`: the message of a qemu-server without sun4u sound), and are
+// skipped where it accepted the config.
+test.describe('sound on the SS-5 and sun4u (audio0: device=cs4231)', () => {
   let hasAudio = false
+  let hasSun4uAudio = false
   let qemuHasAudiodev = false
+  let qemu64HasAudiodev = false
   const UNKNOWN = "audio0.device: value 'cs4231' does not have a value in the enumeration"
 
   test.beforeAll(async () => {
     const { code } = await pveExec(['grep', '-q', 'cs4231', '/usr/share/perl5/PVE/QemuServer.pm'])
     hasAudio = code === 0
+    const sun4u = await pveExec(['grep', '-q', 'Ultra 5/10', '/usr/share/perl5/PVE/QemuServer/Machine.pm'])
+    hasSun4uAudio = sun4u.code === 0
     const machine = await pveExec(['sh', '-c', 'qemu-system-sparc -machine SS-5,help 2>&1 | grep -q audiodev'])
     qemuHasAudiodev = machine.code === 0
+    const machine64 = await pveExec(['sh', '-c', 'qemu-system-sparc64 -machine sun4u,help 2>&1 | grep -q audiodev'])
+    qemu64HasAudiodev = machine64.code === 0
   })
 
   for (const driver of ['none', 'alsa']) {
@@ -588,7 +596,42 @@ test.describe('sound on the SS-5 (audio0: device=cs4231)', () => {
     expect(qemu.code, qemu.output).toBe(0)
   })
 
-  const refusals: { name: string; params: Record<string, number | string>; message: string; old?: string }[] = [
+  // OpenBIOS only: Sun's OpenBoot needs its PROM installed (cfg2cmd sparc64-openboot-audio covers it)
+  test('sun4u, driver none: -audiodev and -machine audiodev, no -device', async () => {
+    // eslint-disable-next-line playwright/no-skipped-test -- until the published qemu-server has sun4u sound
+    test.skip(!hasSun4uAudio, 'the installed qemu-server has no sound on sun4u yet')
+    const vmid = await createVm({
+      arch: 'sparc64',
+      audio0: 'device=cs4231,driver=none',
+      memory: 1024,
+      name: 'sparc64-audio',
+    })
+    const cmd = await showcmd(vmid)
+    expect(cmd).toContain("-machine 'audiodev=none-backend0'")
+    expect(cmd).toContain("-audiodev 'none,id=none-backend0'")
+    expect(cmd).not.toMatch(/-device '[^']*(hda|AC97|sb16|cs4231)/)
+  })
+
+  test('sun4u, driver none: QEMU starts it', async () => {
+    // eslint-disable-next-line playwright/no-skipped-test -- until the published packages have sun4u sound
+    test.skip(!hasSun4uAudio || !qemu64HasAudiodev, 'the installed qemu-server or pve-qemu-kvm has no sun4u sound yet')
+    const vmid = await createVm({
+      arch: 'sparc64',
+      audio0: 'device=cs4231,driver=none',
+      memory: 1024,
+      name: 'sparc64-audio-start',
+    })
+    const qemu = await qemuAccepts(vmid)
+    expect(qemu.code, qemu.output).toBe(0)
+  })
+
+  const refusals: {
+    name: string
+    params: Record<string, number | string>
+    message: string
+    old?: string
+    prev?: string
+  }[] = [
     {
       message:
         "sparc: audio driver 'spice' is not supported, sparc32 has no SPICE display; use one of: alsa, none, pa, pipewire",
@@ -606,10 +649,12 @@ test.describe('sound on the SS-5 (audio0: device=cs4231)', () => {
     },
     {
       message:
-        "audio0: device 'cs4231' is the SPARCstation 5's built-in sound chip, only on arch sparc (machine SS-5), not on x86_64",
+        "audio0: device 'cs4231' is the built-in sound chip of the SPARCstation 5 and the Ultra 5/10, only on arch sparc (machine SS-5) and sparc64 (machine sun4u), not on x86_64",
       name: 'the CS4231 on x86_64',
       old: UNKNOWN,
       params: { audio0: 'device=cs4231,driver=none', memory: 512 },
+      prev:
+        "audio0: device 'cs4231' is the SPARCstation 5's built-in sound chip, only on arch sparc (machine SS-5), not on x86_64",
     },
     {
       message: "sparc: audio device 'ich9-intel-hda' is not supported on SS-5, use cs4231 (built in)",
@@ -617,9 +662,18 @@ test.describe('sound on the SS-5 (audio0: device=cs4231)', () => {
       params: { arch: 'sparc', audio0: 'device=ich9-intel-hda,driver=none', memory: 256 },
     },
     {
-      message: 'sparc64: audio0 is not supported, no sound device was tested on sun4u',
-      name: 'sparc64',
+      message: "sparc64: audio device 'AC97' is not supported on sun4u, use cs4231 (built in, the Ultra 5/10's)",
+      name: 'an x86 sound card on sun4u',
       params: { arch: 'sparc64', audio0: 'device=AC97,driver=none', memory: 512 },
+      prev: 'sparc64: audio0 is not supported, no sound device was tested on sun4u',
+    },
+    {
+      message:
+        "sparc64: audio driver 'spice' is not supported, sun4u has no SPICE display; use one of: alsa, none, pa, pipewire",
+      name: 'SPICE on sun4u',
+      old: UNKNOWN,
+      params: { arch: 'sparc64', audio0: 'device=cs4231', memory: 512 },
+      prev: 'sparc64: audio0 is not supported, no sound device was tested on sun4u',
     },
   ]
 
@@ -629,7 +683,8 @@ test.describe('sound on the SS-5 (audio0: device=cs4231)', () => {
       test.skip(!hasAudio && !c.old, 'the installed qemu-server has no audio rules for sparc yet')
       const vmid = Number(await pve.get<string>('/cluster/nextid'))
       const refused = await pve.refused('POST', `/nodes/${NODE}/qemu`, { vmid, ...c.params })
-      expect(refused.message).toContain(hasAudio ? c.message : c.old)
+      const expected = !hasAudio ? c.old : hasSun4uAudio || !c.prev ? c.message : c.prev
+      expect(refused.message).toContain(expected)
       const { code } = await pveExec(['test', '-e', `/etc/pve/qemu-server/${vmid}.conf`])
       expect(code, 'no config is left behind').not.toBe(0)
     })

@@ -1,0 +1,144 @@
+From: Hans Christian Winther-Sorensen <hc@wsh.no>
+Subject: [PATCH] sparc64: the Ultra 5/10's CS4231 on the ebus
+
+QEMU's sun4u with an audiodev (-machine sun4u,audiodev=...) has the
+CS4231 of an Ultra 5/10 and its two ebus DMA engines, and says so in
+fw_cfg (FW_CFG_ARCH_LOCAL + 4 is 1). OpenBIOS's ebus is the PCI I/O
+space, where QEMU puts the codec at 0x7000, the playback DMA engine at
+0x7100, the capture engine at 0x7110 and the auxio register at 0x7120.
+
+Build the node as OBP 3.31 gives it on an Ultra 5/10
+(SUNW,CS4231@14,200000 there): name SUNW,CS4231, model SUNW,CS4231h,
+the four reg entries, interrupts 1 and 2, dma-model eb2dma, aux1 cdrom
+and aux2 none; and the ebus interrupt-map entries for the two
+interrupts, the sabre's INO 0x23 (capture) and 0x24 (playback). Solaris
+attaches audiocs to it, NetBSD audiocs at ebus. Without the fw_cfg key
+(no audiodev, or an older QEMU) nothing changes.
+---
+diff --git a/drivers/pci.c b/drivers/pci.c
+index 5a37777..cccb3d2 100644
+--- a/drivers/pci.c
++++ b/drivers/pci.c
+@@ -1283,8 +1283,10 @@ int ebus_config_cb(const pci_config_t *config)
+     ucell virt;
+     phys_addr_t io_phys_base = 0;
+     int su_kbd = 0;
++    int audio;
++    int nimap = 15;
+ 
+-    uint32_t imap[25];
++    uint32_t imap[35];
+ 
+     /* Serial */
+     imap[0] = 0x14;
+@@ -1330,11 +1332,30 @@ int ebus_config_cb(const pci_config_t *config)
+         imap[22] = 1;
+         imap[23] = find_dev("/pci");
+         imap[24] = 0x2a;
++        nimap = 25;
+     }
+ #endif
+ 
++    /* The Ultra 5/10's CS4231 (QEMU's -machine sun4u,audiodev=...): its
++       capture and playback DMA engines, the node's interrupts 1 and 2, at
++       the sabre's INO 0x23 and 0x24 as on an Ultra 5/10 */
++    audio = fw_cfg_read_i16(FW_CFG_SPARC64_AUDIO) == 1;
++    if (audio) {
++        imap[nimap++] = 0x14;
++        imap[nimap++] = 0x7000;
++        imap[nimap++] = 1;
++        imap[nimap++] = find_dev("/pci");
++        imap[nimap++] = 0x23;
++
++        imap[nimap++] = 0x14;
++        imap[nimap++] = 0x7000;
++        imap[nimap++] = 2;
++        imap[nimap++] = find_dev("/pci");
++        imap[nimap++] = 0x24;
++    }
++
+     set_property(dev, "interrupt-map", (char *)imap,
+-                 (su_kbd ? 25 : 15) * sizeof(imap[0]));
++                 nimap * sizeof(imap[0]));
+ 
+     props[0] = 0x000001ff;
+     props[1] = 0xffffffff;
+@@ -1437,6 +1458,64 @@ int ebus_config_cb(const pci_config_t *config)
+     fword("device-name");
+     fword("finish-device");
+ 
++    /* Build the CS4231 node: OBP 3.31's SUNW,CS4231@14,200000 on an
++       Ultra 5/10 (the codec, the playback and capture ebus DMA engines,
++       the auxio register), here where QEMU puts them in the ebus' I/O
++       space. Solaris's audiocs takes the DMA engines from "dma-model". */
++    if (audio) {
++        static const uint32_t cs_reg[4][2] = {
++            { 0x7000, 0x100 }, { 0x7100, 0x10 }, { 0x7110, 0x10 },
++            { 0x7120, 0x4 },
++        };
++
++        fword("new-device");
++        for (i = 0; i < 4; i++) {
++            PUSH(0x14);
++            fword("encode-int");
++            if (i) {
++                fword("encode+");
++            }
++            PUSH(cs_reg[i][0]);
++            fword("encode-int");
++            fword("encode+");
++            PUSH(cs_reg[i][1]);
++            fword("encode-int");
++            fword("encode+");
++        }
++        push_str("reg");
++        fword("property");
++
++        PUSH(1);
++        fword("encode-int");
++        PUSH(2);
++        fword("encode-int");
++        fword("encode+");
++        push_str("interrupts");
++        fword("property");
++
++        push_str("eb2dma");
++        fword("encode-string");
++        push_str("dma-model");
++        fword("property");
++
++        push_str("cdrom");
++        fword("encode-string");
++        push_str("aux1");
++        fword("property");
++
++        push_str("none");
++        fword("encode-string");
++        push_str("aux2");
++        fword("property");
++
++        push_str("SUNW,CS4231h");
++        fword("model");
++
++        push_str("SUNW,CS4231");
++        fword("device-name");
++        fword("finish-device");
++    }
++
+     /* No floppy node. OBP's "fdthree" on the ebus has three reg entries
+        (the 82077, the ebus DMA engine, the auxio register) and an
+        interrupt, and the controller works through that DMA engine.
+diff --git a/include/arch/common/fw_cfg.h b/include/arch/common/fw_cfg.h
+index b1ff5df..5540cf0 100644
+--- a/include/arch/common/fw_cfg.h
++++ b/include/arch/common/fw_cfg.h
+@@ -52,6 +52,9 @@
+ /* LEMU: 1 if QEMU's sun4u has a Sun keyboard and mouse on the ebus */
+ #define FW_CFG_SPARC64_SUN_KEYBOARD (FW_CFG_ARCH_LOCAL + 0x03)
+ 
++/* 1 if QEMU's sun4u has the Ultra 5/10's CS4231 on the ebus */
++#define FW_CFG_SPARC64_AUDIO (FW_CFG_ARCH_LOCAL + 0x04)
++
+ #define FW_CFG_INVALID          0xffff
+ 
+ #ifndef NO_QEMU_PROTOS
