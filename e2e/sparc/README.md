@@ -3340,8 +3340,8 @@ cg3's, the ati's are at the end):
    `/etc/ttya-login` and `inittab` entry as `solaris-tcx-packages.py TTYA_LOGIN=1`, now
    `_sparc32.TTYA_LOGIN_SCRIPT`; `/etc/default/login` saved and its `CONSOLE=` commented out), and
    `touch /reconfigure`.
-2. `qm set --vga cg3` (with `--dbus-display`: `cg3,display=dbus` and, on the SS-5, `audio0:
-   device=cs4231,driver=dbus`).
+2. `qm set --vga cg3` (with `--dbus-display`: `cg3,display=dbus` and `audio0:
+   device=cs4231,driver=dbus` on the SS-5, `device=dbri,driver=dbus` on the SS-10 and SS-20).
 3. `STEP=boot`: the firmware puts its console on the framebuffer (a Sun PROM's network boot is ended
    with Stop-A and `boot disk` typed on the keyboard, `_sparc32.fb_prom_boot`), the reconfigure boot runs there, and the
    scenario logs in on the ttya login. `/dev/fb` must be a character device whose link names the
@@ -3365,8 +3365,9 @@ cg6 after `boot disk` and starts no dtlogin, so `sol251-ss5` has no `vga_after`.
 cg14 (only the SS-20 PROM drives it, and no Solaris install target uses that PROM).
 
 `--vga tcx` first adds the TCX packages (`os_packages["tcx"]`) through `MediaPackages`.
-`--dbus-display` only writes the VM config, with `audio0` only on the SS-5 (qemu-server refuses it on
-the SS-10 and SS-20; a unit test compares the two). The lab runs its own QEMU, so it was not run
+`--dbus-display` only writes the VM config, with `audio0` where qemu-server's profile has a sound
+chip (the SS-5's CS4231; the DBRI of the SS-10 and SS-20 since openbios patch 0052; a unit test
+compares the two). The lab runs its own QEMU, so it was not run
 through qemu-server.
 
 Tested 2026-11-30 in the lab (`labopts-lab` image: this branch's `e2e/sparc` on the lab image with

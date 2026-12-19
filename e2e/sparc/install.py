@@ -360,16 +360,22 @@ def check_vga(t, a):
                  "its serial console only") + f" after the install (targets tested with {vga}: {others})")
 
 
+# the built-in sound chip qemu-server's audio0 takes per sparc32 machine (its $SPARC32_PROFILES): the
+# SS-5's CS4231, the DBRI of the SS-10 and SS-20 (under OpenBIOS since openbios patch 0052) and the LX
+SOUND_CHIP = {"SS-5": "cs4231", "SS-10": "dbri", "SS-20": "dbri", "LX": "dbri"}
+
+
 def vga_options(t, a):
     """The `qm set` options --vga (and --dbus-display) set after the install: {option: value}. The D-Bus
-    display also carries the sound where the machine has the CS4231 (SS-5)."""
+    display also carries the sound where the machine has a sound chip (SOUND_CHIP)."""
     vga = getattr(a, "vga", None)
     if not vga:
         return {}
     dbus = getattr(a, "dbus_display", False)
     opts = {"vga": f"{vga},display=dbus" if dbus else vga}
-    if dbus and t["profile"].get("machine") == "SS-5":
-        opts["audio0"] = "device=cs4231,driver=dbus"
+    chip = SOUND_CHIP.get(t["profile"].get("machine"))
+    if dbus and chip:
+        opts["audio0"] = f"device={chip},driver=dbus"
     return opts
 
 
@@ -1567,7 +1573,8 @@ def add_commands(sub):
                         " then switch the VM to this framebuffer with a reconfigure boot, /dev/fb and dtlogin (tcx and,"
                         " on Solaris 8, ati add their packages from the CD)")
     i.add_argument("--dbus-display", action="store_true",
-                   help="with --vga: vga <type>,display=dbus (on the SS-5 also audio0 device=cs4231,driver=dbus)")
+                   help="with --vga: vga <type>,display=dbus (with the machine's sound chip also audio0 device=<chip>,"
+                        "driver=dbus: cs4231 on the SS-5, dbri on the SS-10 and SS-20)")
     i.add_argument("--check", action="store_true", help="boot once more, log in and check the marker")
     i.add_argument("--export", metavar="DIR",
                    help="with --check, when it passes: copy the first disk to DIR/install-<target>.raw (atomically,"
