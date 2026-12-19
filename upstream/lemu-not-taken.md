@@ -2,7 +2,7 @@
 
 A catalogue of what [tenox7/lemu](https://github.com/tenox7/lemu) has and wsh-pve does not carry, kept so that
 later work (PowerPC, PA-RISC, more x86 retro hardware) can start from it. Compared against tenox7/lemu master
-`bdada69621` on 2026-12-12, and the commits up to `ca1051ba43` on 2026-12-18 (LEMU intake r4). Patch-level mapping of what *is* shared lives in [lemu-port.md](lemu-port.md); its
+`bdada69621` on 2026-12-12, the commits up to `ca1051ba43` on 2026-12-18 (LEMU intake r4) and up to `1aa297ddcb` on 2026-12-19 (r5). Patch-level mapping of what *is* shared lives in [lemu-port.md](lemu-port.md); its
 section "In LEMU, not in wsh-pve" covers the SPARC side in detail and is not repeated here.
 
 LEMU code stays out of QEMU: nothing here is to be proposed upstream (see [README.md](README.md)).
@@ -32,14 +32,15 @@ needs, on top of LEMU's device and machine code:
 | PowerPC 64-bit (`ppc64`) | IBM pSeries (POWER7 to POWER9) | AIX 5.3 to 7.3 |
 | PA-RISC (`hppa`) | HP B160L (PA-7300LC, 4 CPUs), C3700 and A400 (PA-8700, 64-bit), 9000/715 (PA-7100LC) | HP-UX 9.05 to 11i v3 |
 | Itanium (`ia64`, LEMU's import of syunnPC's qemu-system-ia64) | HP i2000, Integrity rx2660, `itanium2-vpc` | AIX 5.1, HP-UX 11.20/11i v3, OpenVMS 8.4, Windows Server 2003/2008 |
-| MIPS (`mips64el`) | Siemens Nixdorf RM200/RM300, MIPS Magnum (Jazz) | Windows NT 3.1 to 4.0 (also SMP), SINIX-N 5.45 |
+| ARM (`arm`) | Acorn Archimedes (A420, A540, R140), A3000, A5000 and Risc PC (#24, 2026-12-19) | Arthur 1.20, RISC OS 2.00 to 3.71, RISC iX 1.21 |
+| MIPS (`mips64el`) | Siemens Nixdorf RM200/RM300, MIPS Magnum (Jazz), R3000 Jazz (`r3kjazz`, #12, 2026-12-19) | Windows NT 3.1 to 4.0 (also SMP), SINIX-N 5.45 |
 | Alpha (`alpha`) | DEC Jensen (DECpc AXP 150) | Windows NT 3.1 to 4.0, OpenVMS AXP 1.5-1H1 |
-| 68k (`m68k`) | Apple Quadra 800, Macintosh II (`macii`, with the `nubus-toby` video card and a NuBus Ethernet card, 2026-12-17/18), HP 9000/370, NeXT Computer/cube/station (68030/68040) | A/UX 0.7, 2.0 and 3.1.1, MachTen 2.3, HP-UX 9.10, NeXTSTEP 0.8 to 3.3, OPENSTEP 4.0/4.2 |
+| 68k (`m68k`) | Apple Lisa, Lisa 2/5, 2/10 and Macintosh XL (#25, 2026-12-19), Apple Quadra 800, Macintosh II (`macii`, with the `nubus-toby` video card and a NuBus Ethernet card, 2026-12-17/18), HP 9000/370, NeXT Computer/cube/station (68030/68040) | A/UX 0.7, 2.0 and 3.1.1, MachTen 2.3, HP-UX 9.10, NeXTSTEP 0.8 to 3.3, OPENSTEP 4.0/4.2 |
 | x86 (`i386`/`x86_64`), machines we lack | 486 PC AT (ISA), IBM PC XT (5160, `xt-hdc`) | 386/ix, INTERACTIVE UNIX, SCO XENIX, PC/IX; plus NT 3.x, AIX PS/2, Dell UNIX, DG/UX, SINIX-Z, UnixWare on the PCI PC |
-| SPARC | sun4v-ldom (up to 64 CPUs, Solaris 10) | see lemu-port.md; its OpenBIOS patch 0043 is carried, the machine is not |
+| SPARC | sun4v-ldom (up to 64 CPUs, Solaris 10) | carried since 2026-12-19 (`wsh/0325`-`0330`, `machine: sun4v-ldom`, up to 4 vCPUs and 4096 MB in PVE); see lemu-port.md |
 
-Open PRs adding machines (not merged on 2026-12-12): #24 Acorn, #25 Apple Lisa, #26 OS/2 PPC beta kit, #27 more
-43P PReP models, #12 Jazz R3000.
+Merged on 2026-12-19: #24 Acorn, #25 Apple Lisa, #26 the OS/2 PPC beta kit and #12 Jazz R3000. Still open on
+2026-12-12: #27 more 43P PReP models.
 
 ## PowerPC notes, for when we get there
 
@@ -86,6 +87,7 @@ not taken.
 
 ## Elsewhere
 
-- MW0MWZ/UltraViolet (source of the Rage Pro) also models an FFB (Creator3D) and an EBus CS4231 for sun4u: a
-  possible future source for sun4u audio and Creator3D. Not in LEMU.
+- MW0MWZ/UltraViolet (source of the Rage Pro) also models an FFB (Creator3D) and an EBus CS4231 for sun4u. Not
+  in LEMU. wsh-pve now has both, written from the open drivers instead: the Ultra 5/10's CS4231 on the EBus
+  (#755) and the Creator3D (#757).
 - jadenekotenshi/qemu branch `cs4231-audio`: CS4231 ADPCM and companded capture (`608ef3fb6f`), left out of LEMU #22.
