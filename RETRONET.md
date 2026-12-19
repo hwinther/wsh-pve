@@ -82,6 +82,9 @@ period IRC network (server, services, eggdrop bots, mIRC set-ups).
 | 2 | Dial-up into the same network: modem emulator and `pppd` in the container, the relay on the node | the same compose stack: a client dials over TCP and over the UNIX socket with `pppd` and `chat` (address, DNS, the fixture, isolation, two calls, a full pool, hang-up and redial, the allow-list), and `e2e/dialup`'s tiny guest in QEMU dials through the node relay's command and fetches the fixture. **Built**: `retronet/test.sh`; the relay unit has not run on a node |
 | 3 | Packaging: an optional package for the node (relay unit, a small command), the container as a template | install tests in containers. **Built**: `packages/wsh-retronet/test.sh` (the package in Debian 13 with stock pve-container and qemu-server) and `retronet/test/ct-lxc.sh` (the template in unprivileged LXC as Proxmox VE runs it). **Run on a node** 2026-12-18 (see "Stage 3: on a node"); a guest dialer through `line` end to end not yet |
 | 4 | GUI, if still wanted | Playwright |
+| 5 | A period ISP machine behind the gateway: FreeBSD 3.x/4.x in QEMU with dial-in lines and its own services ("The ISP era", below) | planned, not started |
+| 6 | ISDN dial-in to that ISP through an emulated exchange, and a Sun variant (SS-20 with an SPC/S) | planned, not started; needs the DBRI's ISDN side |
+| 7 | Several ISPs with their own AS numbers, peering with BGP over a shared exchange LAN, upstream links with period bandwidth | planned, not started |
 
 Not worth doing: transparent HTTPS for old clients, Docker inside an LXC container, an SDN plug-in,
 running any of these services on the node.
@@ -332,6 +335,50 @@ Decided:
   list (`default-urls.txt`, generated from VintageHive's source by `make-default-urls.py`) and a
   synthetic dataset of made-up pages, which the test replays with the cache offline. A real warmed
   store stays on the owner's gateways and moves between them with `export` and `import`.
+
+## The ISP era (planned, not started)
+
+Written 2026-12-19. A plan only: nothing here is started, and the stages above stay as they are.
+The aim is to go from "a guest reaches the 1999 web" to "a guest dials a small ISP of its time",
+which in turn sits on a network of ISPs, as in the late 1990s.
+
+How a small ISP looked then (from memory, not checked in sources): a PC with Linux, FreeBSD,
+BSD/OS or SCO and a multiport serial card (4 to 32 ports) with a stack of external modems, or ISDN
+cards (a BRI card is 2 calls, a PRI card 30); larger ones bought a remote access server with a PRI
+and digital modems (Ascend MAX, Livingston PortMaster, 3Com Total Control, Cisco AS5200). A Sun
+with SunOS or Solaris often held the users, mail and news, sometimes with an SBus multiport card.
+Upstream was a leased line (64 kbit/s to 2 Mbit/s); larger ISPs peered with BGP at an exchange
+point.
+
+- **Stage 5: the ISP machine.**
+  - FreeBSD 3.x or 4.x as a QEMU guest on the retro network, as the ISP its callers dial. FreeBSD
+    rather than BSD/OS or SCO, which would be more authentic but need licences.
+  - Dial-in lines: QEMU's `pci-serial-2x`/`pci-serial-4x` (generic 16550 cards that the BSDs and
+    Linux know), one modem emulator per port (atduck, as in stage 2), `mgetty` and `pppd`, RADIUS
+    optional. No new device code.
+  - Its own services, of the period: BIND 8, sendmail and a POP3 server, INN, Apache 1.3, Squid,
+    wu-ftpd and an ircd built with a raised `FD_SETSIZE`.
+  - The gateway container stays the way out to the archived web; the ISP routes its callers to it.
+- **Stage 6: ISDN.**
+  - Callers dial the ISP over ISDN through an emulated exchange. Chosen after a research round
+    (2026-12-19): `osmo-cc-misdn-endpoint` in NT mode, reached from QEMU over Osmocom's PH-socket,
+    Euro-ISDN (ETSI) only; B channels carry PPP to the ISP. The DBRI model does audio only today;
+    its ISDN side (TE/NT activation, HDLC pipes) comes first.
+  - First caller: an SS-10 with SunISDN 1.0.4 through the DBRI. Later an x86 ISDN card model could
+    share the same exchange.
+  - A Sun variant of the ISP: an SS-20 with Solaris and an emulated SPC/S (SBus, 8 serial ports and
+    a parallel port, Solaris driver `stc`) for the modem lines. The SPC/S is not emulated today.
+- **Stage 7: a network of ISPs.**
+  - Two or three ISPs, each with its own AS number and address block, peering with BGP over a
+    shared "exchange LAN" (Zebra or `gated` on the BSDs; a Cisco 7200 in Dynamips is possible if
+    the owner provides an IOS image).
+  - Upstream links as plain virtual links with a period bandwidth limit (64 kbit/s to 2 Mbit/s).
+  - A caller of ISP A reaches the IRC server of ISP B over BGP.
+
+Open for later: where the ISP guests run (on a node as VMs next to the gateway, or in the lab),
+whether the exchange container runs with host networking (its socket to QEMU is an abstract UNIX
+socket, so the same network namespace) or behind a TCP relay, and how the ISPs' addresses fit
+beside the retro subnet.
 
 ## Open
 
