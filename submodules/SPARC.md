@@ -249,6 +249,9 @@ maintains the patches.
 | `0318-tests-qtest-test-two-CS4231-loads-before-GO-on-the-S` | `sun4m-cs4231-test` cases `two-loads` (two buffers loaded before GO: nothing taken, no PI and PD and PM clear before PEN; after PEN the first buffer's PI within 20 ms with PD still clear, the second's 80-130 ms later with PD set, PMI 80-130 ms after that, and the wav has every sample of both buffers in order) and `moved-unload` (a zero next count after a load unloads it: PC 0, PD and PM set; a buffer loaded after that plays alone with its PI and PMI). 16 cases in all. Tested: `two-loads` fails without 0317 (PC reads 0 after the first load: the second replaces it), passes with it; `moved-unload` passes with and without; the series (314 patches) applies with no fuzz | ours | not in QEMU |
 | `0320-target-sparc-recognise-Linux-2.0-s-idle-loop-for-lin` | Red Hat Linux 5.1 (2.0.33) and 5.2 (2.0.35) spun in `sys_idle()` at about 100% of a core: their loop calls `schedule()` alone (no `check_pgt_cache()`, a `sethi` in the `b`'s delay slot), `need_resched` is a global variable, and `schedule()` starts with `allow_interrupts()` and the `intr_count` test. New `gen_linux_idle_20()` (tried after the 2.2 matcher) and `sparc_linux_idle_schedule_20()`: the loop, then in `schedule()` the bottom-half words (the `andcc`'s operands followed back to their `ld` and `sethi`), `tq_scheduler` (the `sethi`/`or` before the exchange's `ld`/`st`) and `need_resched` (the `st %g0` the queue test's `be` branches to, with the `sethi` in its delay slot); `helper_linux_idle_20()` halts as the 2.2 helper does, with `need_resched` read at its address. Traces `sparc_linux_idle_match_20` / `sparc_linux_idle_unknown_20`. Offline: every 2.0 uniprocessor kernel we have matches once with its `System.map`'s addresses, except 5.1's `boot/vmlinux.gz` (another build); the SMP kernels and no 2.2, 2.4 or 2.6 kernel match ("Linux 2.0"). The installed 5.1 and 5.2 idle at 3.2% and 3.1% of a core (`redhat51-install-openbios-ss5`, `redhat52-install-openbios-ss5`, now held below 10%) | ours | not in QEMU |
 | `0321-tests-qtest-test-the-Linux-2.0-idle-loop-halt-on-sun` | qtest `sun4m-linux-idle-test` for 0320: the 2.0.35 layout (the loop with the `sethi` in the delay slot; a `schedule()` that calls the counting function as `allow_interrupts()`, tests `intr_count` and the bottom halves, exchanges `tq_scheduler` and puts it back, and never reaches its `st %g0` to `need_resched`): halts idle (SS-5, SS-20) and with a masked bottom half, goes on with `linux-idle=off`, `need_resched`, a queued task, an unmasked bottom half, PIL 15, two CPUs, another top or `intr_count` test, and wakes on the tick. 56 cases OK | ours | not in QEMU |
+| `0322-hw-audio-cs4231-split-the-codec-core-out-of-the-APC-` | The CS4231's codec side moves out of `cs4231.c` into `cs4231-codec.c` and `include/hw/audio/cs4231-codec.h` (a `CS4231Codec` in the device: its registers, the formats and rates, the DAC volume, the playback clock and FIFO), so the Ultra 5/10's EBus (PCIO) DMA can use it later; `cs4231.c` keeps the APC. The DMA engine hears from the codec through `CS4231CodecOps` (`reg_written`, `play_feed`). No change in behaviour: the vmstate keeps its version, fields and subsections in the same order and sizes (`-dump-vmstate` of an SS-5; the old `regs[16]` is now the codec's four and the APC's twelve), and the `migrate` and `migrate-fifo` cases pass both ways between a binary with it and one without; `sun4m-cs4231-test` 16/16 | ours, on LEMU's CS4231 (0028) | not in QEMU (changes LEMU-origin code, not proposed) |
+| `0323-hw-audio-cs4231-record-through-the-APC-s-capture-DMA` | The SS-5 records: the APC's capture registers (CVA, CC, CNVA, CNC) work as the playback ones do since 0317 (a next buffer moves in at once when the pipe is empty; CI, CMI, CD, CM; GO off, or CEN off while paused, drops the buffers; an unwritable buffer gives EI), CI and CMI set the codec's CI and INT, and the codec records the audiodev's input on a 10 ms clock in the capture format (u-law, A-law, 8-bit, 16-bit LE and BE; ADPCM records silence), handing each tick to the DMA engine in ten parts. New subsection `cs4231/capture`, traces `cs4231_capture_*`. Solaris 2.6, 8 and 9, SunOS 4.1.4 and NetBSD 11.1 record the lab's 400 Hz tone ("Recording through the CS4231") | ours, on LEMU's CS4231 (0028) | not in QEMU (changes LEMU-origin code, not proposed) |
+| `0324-tests-qtest-test-CS4231-capture-on-the-SS-5` | `sun4m-cs4231-test` cases `capture` (load, CI, the next buffer, CMI, reload, GO off), `capture-halt` (NetBSD's `halt_input`), `capture-formats` (A-law, 16-bit BE stereo, mode 1 8-bit), `capture-error` (EI) and `capture-migrate`, with `-audiodev none`: 21 cases in all. The capture cases fail without 0323 and pass with it | ours | not in QEMU (tests LEMU-origin code, not proposed) |
 
 The ESCC, cg3, SunOS idle, `%fsr` (0026) and CS4231 sound (0028-0029) patches are by Antoni Sawicki, from [LEMU](https://github.com/tenox7/lemu), a QEMU
 fork for vintage machines (GPLv2, like QEMU). LEMU states that its code won't be sent to QEMU, so we
@@ -1939,8 +1942,8 @@ current buffer on a pause, and how it answers an SBus error (EI is our guess). S
 `close()` (the `dd` rows above) takes the same path, so the up to 50 ms the APC had taken ahead are
 now dropped there as well (not measured).
 
-Not done or not tested: capture (the capture pipe reads as empty, so a recording program gets no
-data); ADPCM (plays silence); NetBSD (not run); Sun's demo `.au` files and
+Not done or not tested: ADPCM (plays silence, records silence). Capture: since 0323 ("Recording
+through the CS4231"); NetBSD (not run); Sun's demo `.au` files and
 LEMU's `/usr/demo/SOUND/play` (not on our disks; LEMU measured `spacemusic.au` at 6.00 s, peak
 -5.2 dBFS); the host backends (`alsa`, `pa`, `pipewire`) on a real node: qemu-server emits them,
 the lab used only `wav` (the qtests `wav` and `none`).
@@ -2159,6 +2162,79 @@ from `floppy.conf` and `q35-floppy.conf`, which fail without the change too. The
 - Recording through a host backend (`alsa`, `pa`, `pipewire`) under PVE was not tried.
 - The codec's input gain and source selection are not modelled.
 - A-law and linear recording were not tested: the guests record u-law by default.
+
+### Recording through the CS4231 (pve-qemu `wsh/0322`-`0324`, 2026-12-19)
+
+Before 0323 the SS-5's capture pipe read as empty: the APC kept what was written to its capture
+registers and never wrote a sample, so `audiorecord` got nothing.
+
+**The split (0322).** The codec's side of `cs4231.c` is now `cs4231-codec.c` (a `CS4231Codec` in
+the device), so the Ultra 5/10's EBus (PCIO) DMA can drive the same codec later. `cs4231.c` keeps
+the APC. Nothing changes for the guest or for migration.
+
+**The APC (0323).** Capture works as playback does since 0317:
+
+- A CNC load with the pipe empty moves into CVA/CC at once; its CI comes with the first sample
+  written. When a buffer fills, a loaded next buffer moves in with CI, else the pipe stops with
+  CMI. CD (next registers free) and CM (pipe empty; also while the capture DMA is off or paused)
+  are read from that state.
+- CI and CMI also set the codec's CI (I24) and INT (status), which Linux's interrupt handler wants.
+- CDMA_GO off, or CEN off while the capture DMA is paused (NetBSD's `halt_input`, which never
+  clears GO), drops the buffers. A buffer the APC can't write stops capture with EI.
+- Samples that come while the pipe is empty are lost, as an overrun.
+
+**The codec (0323).** While the capture DMA runs and CEN is set, a 10 ms clock reads the audiodev's
+input voice and encodes it in the capture format: I28 in mode 2, I8 in mode 1, at I8's rate (the
+CS4231 has one sample clock): u-law, A-law, 8-bit, 16-bit LE or BE; ADPCM records silence. What the
+voice lacks is silence; a backend with no input (`wav`) records silence. Input gain and source
+(I0, I1) are not modelled. Two things the lab found:
+
+- The clock counts ticks, as the DBRI's does (0288), not time. Counted in time it ran ahead of the
+  input, which the backend fills on its own timer and which loses time when that timer is late;
+  the gaps were filled with silence and Solaris 2.6 recorded the tone at 389-392 Hz.
+- A tick goes to the DMA engine in ten parts over the tick. Solaris 8 and 9 record through their
+  audio mixer at 48 kHz 16-bit stereo into two 1,096-byte buffers (5.7 ms each): with the whole
+  tick (1,920 bytes) written at once the pipe ran empty after nearly every buffer (538 times in
+  one recording), and the tone came out at 350.5 Hz over 6.6 s. In ten parts it never ran empty.
+
+**The check** is the DBRI's (`_sound.py`, `RECORD=1`; "Recording through the DBRI"): the lab's
+400 Hz square wave into the D-Bus display's audio input, 3 s of 8 kHz u-law recorded in the guest
+and measured there. NetBSD records with `audiorecord -e mulaw -P 8 -s 8000 -c 1`, as its device
+keeps the last format set; its `audiorecord -t 3` reads whole 32 KiB blocks (32,768 bytes), so the
+first 24,000 are measured. Cases `record-*` in the `sound` matrix (not in LEMU's `sun4m-sound`).
+
+**Results** (lab, 2026-12-19, the series through 0324, `qemu-system-sparc` built in the
+pve-build image):
+
+| Guest (stored disk) | Firmware | Recorded with | Result | In the guest |
+| --- | --- | --- | --- | --- |
+| Solaris 2.6 (`sol26-ss5`) | OpenBIOS | `audiorecord` | 24,000 bytes, tone 2.99 s, 399.83 Hz | 4.0 s |
+| Solaris 2.6 (`sol26-ss5`) | `ss5.bin` | `audiorecord` | 24,000 bytes, tone 2.99 s, 399.83 Hz | 3.6 s |
+| Solaris 8 (`sol8-ss5`) | OpenBIOS | `audiorecord` | 24,000 bytes, tone 2.98 s, 399.93 Hz | 3.9 s |
+| Solaris 9 (`sol9-ss5`) | OpenBIOS | `audiorecord` | 24,000 bytes, tone 2.98 s, 399.93 Hz | 3.7 s |
+| SunOS 4.1.4 (`sunos414-ss5`) | OpenBIOS | `dd` | 24,000 bytes, tone 2.99 s, 399.83 Hz | 3.6 s |
+| NetBSD 11.1 (`netbsd111-sparc`) | OpenBIOS | `audiorecord` | 24,000 of 32,768 bytes, tone 2.99 s, 399.83 Hz | 4.6 s |
+
+The tone starts in the first 10-16 ms of every file (the first tick, before the input voice has
+anything, is silence). 98.8% of the samples are louder than silence on 2.6, SunOS and NetBSD, as on
+the DBRI; 100% on 8 and 9, whose mixer filters the square wave's edges.
+
+Playback still passes (the `sound` matrix's ten serial-console cases, `wav` backend): every tone
+3.000 s at 400.0 Hz, half periods 55-56 samples, peaks as before (SunOS -35.3 dBFS, Solaris 2.5.1-7
+-12.3, 8 and 9 -20.0). SunOS 4.1.4, Solaris 2.5.1 (`ss5.bin`), 2.6, 7, 8 (both firmwares) and 9 ran
+on the final binary; the SunOS abort case, 2.5.1 (OpenBIOS) and 2.6 (`ss5.bin`) on the build before
+the last change to the capture clock, which playback doesn't use.
+
+`sun4m-cs4231-test` passes 21/21 (three runs); the five capture cases fail without 0323.
+`meson test --suite qtest-sparc`: 44 OK, 2 skipped, 1 failure, `qmp-test`'s `/sparc/qmp/oob`, which
+fails the same way on the series without 0322-0324.
+
+**Not done.**
+
+- Linux (Red Hat 6.2's 2.2.14) was not run on recording.
+- A-law and linear recording are checked by the qtest only, with silence.
+- No recording through a host backend (`alsa`, `pa`, `pipewire`) under PVE.
+- The codec's input gain and source selection.
 
 ### SS-10 and SS-20
 

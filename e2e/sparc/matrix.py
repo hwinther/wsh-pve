@@ -325,6 +325,7 @@ MATRICES = {
 # 48 kHz): their command ends ~1 s late, and Solaris 8 under OpenBIOS lost samples in one of five
 # runs; the cause of both is open (submodules/SPARC.md, "Audio").
 SOUND = {"SOUND": "1", "ROOT_PASSWORD": "wshlab"}
+RECORD = {"RECORD": "1", "ROOT_PASSWORD": "wshlab"}
 MATRICES["sound"] = [
     ("sound-sunos414-openbios-ss5", "sunos-boot-disk.py", "install-sunos414-ss5.raw", None, SOUND),
     # SunOS's abort of a play: 12 s with `cat > /dev/audio`, Ctrl-C after 2 s, then the tone as
@@ -350,6 +351,21 @@ MATRICES["sound"] = [
      {"SOUND": "1", "VGA": "cg3", "PREPARE": "1", "PKGS": "", "X": "1", "SOUND_LOAD": "fill"}),
     ("sound-sol26-tcx8-x-openbios-ss5", "fb-display.py", SOL26, CD26,
      {"SOUND": "1", "VGA": "tcx", "RES": "1024x768x8", "PREPARE": "1", "X": "1", "SOUND_LOAD": "fill"}),
+    # Recording through the APC (pve-qemu wsh/0323, submodules/SPARC.md "Recording through the
+    # CS4231"): RECORD=1 as in `sound-dbri`, the lab's 400 Hz tone into QEMU's input through the
+    # D-Bus display, 3 s of 8 kHz u-law recorded (audiorecord on Solaris and NetBSD, dd on SunOS)
+    # and measured in the guest.
+    ("record-sunos414-openbios-ss5", "sunos-boot-disk.py", "install-sunos414-ss5.raw", None, RECORD),
+    ("record-sol26-openbios-ss5", "solaris-boot-disk.py", "install-sol26-ss5.raw", None, RECORD),
+    ("record-sol26-ss5bin-ss5", "solaris-boot-disk.py", "install-sol26-ss5.raw", None,
+     {**RECORD, "BIOS": "ss5.bin"}),
+    ("record-sol8-openbios-ss5", "solaris-boot-disk.py", "install-sol8-ss5.raw", None, RECORD),
+    ("record-sol9-openbios-ss5", "solaris-boot-disk.py", "install-sol9-ss5.raw", None, RECORD),
+    # NetBSD 11.1 (the install target netbsd111-sparc): netbsd-boot-disk.py takes sparc64's
+    # defaults unless the run gives the SS-5's
+    ("record-netbsd111-openbios-ss5", "netbsd-boot-disk.py", "install-netbsd111-sparc.raw", None,
+     {**RECORD, "ARCH": "sparc", "QEMU": "qemu-system-sparc", "BIOS": "openbios-sparc32", "MACHINE": "SS-5",
+      "MEM": "256", "VGA": "none", "REFRESH": "0"}),
 ]
 
 # The DBRI and its CS4215 on the SS-10 and SS-20 (submodules/SPARC.md, "The DBRI under Sun's boot PROMs"):
@@ -364,7 +380,6 @@ MATRICES["sound"] = [
 # lab feeds a 400 Hz square wave into QEMU's audio input through the D-Bus display (AUDIO=dbus) and
 # the guest records 3 s of 8 kHz u-law (audiorecord on Solaris, dd on SunOS) and measures it itself.
 SS10PROM = {"MACHINE": "SS-10", "BIOS": "ss10_v2.25_rom", "MEM": "448"}
-RECORD = {"RECORD": "1", "ROOT_PASSWORD": "wshlab"}
 MATRICES["sound-dbri"] = [
     ("sound-sol26-ss20prom-ss20", "solaris-boot-disk.py", SOL26SS20PROM, None, {"SOUND": "1", **SS20PROM}),
     ("sound-sol8-ss20prom-ss20", "solaris-boot-disk.py", "install-sol8-ss20.raw", None,
@@ -699,8 +714,8 @@ MATRICES["lemu-sun4m-audio"] = [
 ]
 # Playback and Stop-A on a LEMU branch (suites sun4m-sound and sun4m-stopa, chosen by hand), for
 # branches that change the CS4231's interrupt (its SBus level, OpenBIOS 0018/0034) or carry OpenBIOS
-# 0008. sun4m-sound: the serial-console cases of the `sound` matrix above (the tone played into a wav
-# file and checked after the power-off), with the shorter login wait of the other LEMU suites; on LEMU
+# 0008. sun4m-sound: the serial-console playback cases of the `sound` matrix above (the tone into a
+# wav file, checked after the power-off), with the shorter login wait of the other LEMU suites; on LEMU
 # master (03fc1045ab90, 2026-12-08) `audioplay` hung with no audio interrupt, so such a play fails
 # after the scenario's 120 s wait. Left out: its framebuffer cases (they boot the install CD to
 # prepare a ttya login; the lab job mounts only the disks). sun4m-stopa: the whole `stopa` matrix,
@@ -711,7 +726,8 @@ LEMU_LOGIN_WAIT = {"sunos-boot-disk.py": {"LOGIN_TIMEOUT": "180"},
                    "solaris-boot-disk.py": {"LOGIN_TIMEOUT": LEMU_SOL_SS5["LOGIN_TIMEOUT"]}}
 MATRICES["lemu-sun4m-sound"] = [
     (name, scenario, disk, None, {**variables, **LEMU_LOGIN_WAIT[scenario]})
-    for name, scenario, disk, cd, variables in MATRICES["sound"] if cd is None
+    for name, scenario, disk, cd, variables in MATRICES["sound"]
+    if cd is None and not variables.get("RECORD")  # playback only: LEMU's APC doesn't record
 ]
 MATRICES["lemu-sun4m-stopa"] = list(MATRICES["stopa"])
 # Linux's idle loop on sun4m on a LEMU branch (suite sun4m-linux-idle, for branches with wsh-pve's
