@@ -4,7 +4,11 @@ name: E2E
 # Playwright suite in e2e/ against it: VM configs created through the API and the web UI, the QEMU
 # command qemu-server builds from them (`qm showcmd`), and whether QEMU accepts that command.
 #
-# The image installs the packages published at debian.wshosting.no, so this checks what users get.
+# The image installs the packages published at debian.wshosting.no, so this checks what users get,
+# except qemu-server and pve-manager when the pull request (or the push to main) changes them: then
+# the debs job builds them from this commit (e2e/pve/build-pr-debs.sh, one +wsh entry above the
+# published version) and the image has those over the published rest (PACKAGES=mixed). Otherwise a
+# change to them couldn't pass e2e before it was published, and a push to main raced the publish.
 
 on:
   workflow_dispatch:
@@ -34,16 +38,23 @@ concurrency:
 jobs:
   # Whether this PR touches the image or the suite (changed); the packages the boot test starts, or
   # the boot test itself (boot); and which of the boot job's builds it needs besides qemu-server:
-  # pve-manager (manager) and QEMU (qemu). All always true on push and dispatch.
+  # pve-manager (manager) and QEMU (qemu). All always true on push and dispatch. debs: the packages
+  # the debs job builds from this commit (space-separated, empty for none); override: whether the
+  # e2e image takes them instead of the published ones (the commit changes qemu-server or
+  # pve-manager). On a push the changed-files action reports everything as changed, so debs there
+  # comes from the push's own diff (the compare API).
   changes:
     runs-on: ubuntu-latest
     permissions:
+      contents: read
       pull-requests: read
     outputs:
       changed: ${{ steps.changed.outputs.changed }}
       boot: ${{ steps.boot.outputs.changed }}
       manager: ${{ steps.manager.outputs.changed }}
       qemu: ${{ steps.qemu.outputs.changed }}
+      debs: ${{ steps.debs.outputs.debs }}
+      override: ${{ steps.debs.outputs.override }}
     steps:
       - name: Changed files
         id: changed
@@ -86,22 +97,130 @@ jobs:
             ^submodules/pve-qemu$
             ^e2e/pve/build-qemu\.sh$
 
-  build:
+      - name: Changed files (qemu-server)
+        id: server
+        uses: hwinther/reusable-workflows/.github/actions/changed-files@a06a4e2c50c67c1c7e8cef8985971b07d5b3479e # v2.54.0
+        with:
+          patterns: |
+            ^submodules/qemu-server\.patch$
+            ^submodules/qemu-server$
+
+      # Pull request and dispatch: qemu-server whenever the boot test runs (it always starts the
+      # pull request's qemu-server), pve-manager when that changed. Push: the packages the push
+      # changed, from its diff.
+      - name: Packages to build from this commit
+        id: debs
+        env:
+          EVENT: ${{ github.event_name }}
+          BOOT: ${{ steps.boot.outputs.changed }}
+          SERVER: ${{ steps.server.outputs.changed }}
+          MANAGER: ${{ steps.manager.outputs.changed }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
+          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          debs=""
+          if [ "$EVENT" = push ]; then
+            files=$(gh api "repos/$REPO/compare/$BEFORE...$AFTER" --paginate --jq '.files[].filename') || {
+              echo "::warning::no diff for $BEFORE...$AFTER: building both packages"
+              files=$(printf 'submodules/qemu-server.patch\nsubmodules/pve-manager.patch\n')
+            }
+            echo "$files" | grep -qE '^submodules/qemu-server(\.patch)?$' && debs="qemu-server"
+            echo "$files" | grep -qE '^submodules/pve-manager(\.patch)?$' && debs="$debs pve-manager"
+            override=$([ -n "$debs" ] && echo true || echo false)
+          else
+            if [ "$BOOT" = true ] || [ "$SERVER" = true ]; then debs="qemu-server"; fi
+            if [ "$MANAGER" = true ]; then debs="$debs pve-manager"; fi
+            override=$([ "$SERVER" = true ] || [ "$MANAGER" = true ] && echo true || echo false)
+          fi
+          debs=${debs# }
+          echo "debs: ${debs:-none}, e2e image takes them: $override"
+          echo "debs=$debs" >> "$GITHUB_OUTPUT"
+          echo "override=$override" >> "$GITHUB_OUTPUT"
+
+  # qemu-server and/or pve-manager built from this commit (e2e/pve/build-pr-debs.sh), for the e2e
+  # image (when override) and the boot test
+  debs:
     needs: [changes]
-    if: ${{ needs.changes.outputs.changed == 'true' }}
+    if: ${{ needs.changes.outputs.debs != '' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     permissions:
       contents: read
+    env:
+      DEBS: ${{ needs.changes.outputs.debs }}
+      ENTRY: "e2e build of ${{ github.event.pull_request.number && format('pull request #{0}', github.event.pull_request.number) || github.ref_name }} at ${{ github.sha }}"
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
+      - name: Build the packages
+        # DEBS is a space-separated list of package names
+        run: |
+          # shellcheck disable=SC2086
+          sh e2e/pve/build-pr-debs.sh "$RUNNER_TEMP/debs" "$ENTRY" $DEBS
+          for deb in "$RUNNER_TEMP"/debs/*.deb; do
+            echo "$(dpkg-deb -f "$deb" Package) $(dpkg-deb -f "$deb" Version)" | tee -a "$GITHUB_STEP_SUMMARY"
+          done
+
+      - name: Upload the packages
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pr-debs
+          path: ${{ runner.temp }}/debs/*.deb
+          retention-days: 3
+          if-no-files-found: error
+
+  build:
+    needs: [changes, debs]
+    if: ${{ !cancelled() && needs.changes.outputs.changed == 'true' && needs.debs.result != 'failure' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      OVERRIDE: ${{ needs.changes.outputs.override }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download this commit's packages
+        if: ${{ needs.changes.outputs.override == 'true' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pr-debs
+          path: e2e/pve/debs
+
       - name: Build the PVE image
         run: |
-          DOCKER_BUILDKIT=1 docker build -f e2e/pve/Dockerfile -t wsh-pve-e2e:ci .
-          docker run --rm --entrypoint dpkg-query wsh-pve-e2e:ci -W pve-manager qemu-server pve-qemu-kvm libpve-storage-perl | tee -a "$GITHUB_STEP_SUMMARY"
+          packages=repo
+          if [ "$OVERRIDE" = true ]; then packages=mixed; fi
+          DOCKER_BUILDKIT=1 docker build -f e2e/pve/Dockerfile --build-arg PACKAGES="$packages" -t wsh-pve-e2e:ci .
+          # The image must carry each package just built, not the published one
+          for deb in e2e/pve/debs/*.deb; do
+            [ -e "$deb" ] || continue
+            pkg=$(dpkg-deb -f "$deb" Package)
+            want=$(dpkg-deb -f "$deb" Version)
+            have=$(docker run --rm --entrypoint dpkg-query wsh-pve-e2e:ci -W -f '${Version}' "$pkg")
+            if [ "$have" != "$want" ]; then
+              echo "::error::the image has $pkg $have, not the one just built ($want)"
+              exit 1
+            fi
+          done
+          {
+            echo '| Package | Version | From |'
+            echo '|---|---|---|'
+            for pkg in qemu-server pve-manager pve-qemu-kvm libpve-storage-perl wsh-streaming; do
+              ver=$(docker run --rm --entrypoint dpkg-query wsh-pve-e2e:ci -W -f '${Version}' "$pkg" 2>/dev/null || echo 'not installed')
+              from=published
+              if ls e2e/pve/debs/"${pkg}"_*.deb >/dev/null 2>&1; then from='this commit'; fi
+              echo "| $pkg | $ver | $from |"
+            done
+          } | tee -a "$GITHUB_STEP_SUMMARY"
           docker save wsh-pve-e2e:ci | gzip -1 > pve-e2e-image.tar.gz
 
       - name: Upload the image
@@ -113,7 +232,7 @@ jobs:
 
   e2e:
     needs: [changes, build]
-    if: ${{ needs.changes.outputs.changed == 'true' }}
+    if: ${{ !cancelled() && needs.changes.outputs.changed == 'true' && needs.build.result == 'success' }}
     permissions:
       contents: read
       packages: read
@@ -147,17 +266,17 @@ jobs:
 
   # A real boot through PVE with the pull request's packages (e2e/README.md, "Booting a guest
   # through PVE"): the suite only checks that QEMU accepts the command, and the start-up bugs fixed
-  # in #248 passed that. Builds qemu-server from submodules/qemu-server.patch (always) and
-  # pve-manager from pve-manager.patch (when that changes), installs them over the published
-  # packages (PACKAGES=mixed), and when the pve-qemu build changes copies qemu-system-x86_64 and
+  # in #248 passed that. Takes the debs job's qemu-server (always) and pve-manager (when that
+  # changes), installs them over the published packages (PACKAGES=mixed), and when the pve-qemu
+  # build changes copies qemu-system-x86_64 and
   # -aarch64 built from the pull request's tree over the published ones (e2e/pve/build-qemu.sh).
   # Then e2e/pve/boot-test.sh creates VMs through the API and starts an Alpine virt CD with
   # qm start on x86_64 (i440fx, q35, q35 with OVMF; KVM when the runner has it) and aarch64 (virt,
   # AAVMF, TCG) until the serial console shows the login prompt. Pull requests and dispatch only:
   # on main, build-deb.yml builds and publishes the packages itself.
   boot:
-    needs: [changes]
-    if: ${{ needs.changes.outputs.boot == 'true' && github.event_name != 'push' }}
+    needs: [changes, debs]
+    if: ${{ !cancelled() && needs.changes.outputs.boot == 'true' && github.event_name != 'push' && needs.debs.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -165,7 +284,6 @@ jobs:
     env:
       CONTAINER: wsh-pve-boot
       IMAGE: wsh-pve-e2e:boot
-      BUILD_MANAGER: ${{ needs.changes.outputs.manager }}
       BUILD_QEMU: ${{ needs.changes.outputs.qemu }}
     steps:
       - name: Checkout
@@ -197,21 +315,12 @@ jobs:
           path: ${{ runner.temp }}/iso
           key: ${{ steps.iso-key.outputs.key }}
 
-      - name: Build the pull request's packages
-        run: |
-          # https instead of ssh: no ssh keys here (as in build-deb.yml)
-          sed -i -e 's|git@github.com:|https://github.com/|' .gitmodules
-          git submodule update --init submodules/qemu-server
-          if [ "$BUILD_MANAGER" = true ]; then git submodule update --init submodules/pve-manager; fi
-          git checkout -- .gitmodules
-          sudo make qemu-server VERBOSE=2 DOCKER=docker DOCKER_ARG='--user root'
-          cp build/repo/qemu-server_*.deb e2e/pve/debs/
-          if [ "$BUILD_MANAGER" = true ]; then
-            # without pve-manager's own tests (build-deb.yml runs them): this job is about starting guests
-            sudo make pve-manager VERBOSE=2 DOCKER=docker DOCKER_ARG='--user root' DEB_BUILD_OPTIONS=nocheck
-            cp build/repo/pve-manager_*.deb e2e/pve/debs/
-          fi
-          ls -l e2e/pve/debs/
+      # Built by the debs job (e2e/pve/build-pr-debs.sh)
+      - name: Download the pull request's packages
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pr-debs
+          path: e2e/pve/debs
 
       - name: Build the PVE image with them
         run: |
@@ -345,7 +454,7 @@ jobs:
   e2e-required:
     name: e2e-required
     if: ${{ always() }}
-    needs: [changes, build, e2e, boot]
+    needs: [changes, debs, build, e2e, boot]
     runs-on: ubuntu-latest
     permissions: {}
     steps:

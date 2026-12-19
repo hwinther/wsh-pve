@@ -1,8 +1,15 @@
 diff --git a/debian/changelog b/debian/changelog
-index 9da9d72..e51dd5f 100644
+index 9da9d72..2b6d8f4 100644
 --- a/debian/changelog
 +++ b/debian/changelog
-@@ -1,10 +1,487 @@
+@@ -1,10 +1,494 @@
++pve-qemu-kvm (11.1.3-4+wsh71) trixie; urgency=medium
++
++  * feat(pve-qemu): sun4v-ldom machine for Solaris 10 with several CPUs,
++    from LEMU (#754)
++
++ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Sat, 19 Dec 2026 09:55:46 +0000
++
 +pve-qemu-kvm (11.1.3-4+wsh70) trixie; urgency=medium
 +
 +  * feat(pve-qemu): record through the SS-5's CS4231 (APC capture),

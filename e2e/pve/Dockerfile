@@ -11,11 +11,14 @@
 #                     with the optional wsh-streaming once that has it
 #   PACKAGES=local    install the .deb files in e2e/pve/debs/ instead (the build-deb artifacts)
 #   PACKAGES=mixed    the published apt repo, with the .deb files in e2e/pve/debs/ installed over it
-#                     (e2e.yml's boot job: a pull request's qemu-server with the published rest)
+#                     (e2e.yml on a pull request that changes qemu-server or pve-manager: the pull
+#                     request's builds, e2e/pve/build-pr-debs.sh, with the published rest)
 #
-# With local and mixed, wsh-streaming is only installed from e2e/pve/debs/. The repo's one needs
-# qemu-server >= 9.2.24+wsh3, which a qemu-server built with `make qemu-server` doesn't satisfy (it
-# has no +wsh suffix, which build-deb.yml adds), so the boot job's image couldn't be built.
+# With local, wsh-streaming is only installed from e2e/pve/debs/. With mixed, the published one is
+# added after the local .debs, with those held so apt can't swap them for the published ones: it
+# needs qemu-server >= 9.2.24+wsh3, which build-pr-debs.sh's versions (one +wsh entry above the
+# published changelog) satisfy. If it can't be installed the image is built without it, and the
+# streaming specs that need it skip.
 FROM debian:13
 
 ARG PVE_COMPONENT=pve-no-subscription
@@ -57,6 +60,14 @@ RUN apt-get update \
         pve-cluster pve-manager qemu-server pve-qemu-kvm libpve-storage-perl proxmox-widget-toolkit \
         $LOCAL_DEBS $OPTIONAL \
     && if [ -n "$LOCAL_DEBS" ]; then dpkg -i $LOCAL_DEBS; fi \
+    && if [ "$PACKAGES" = mixed ] && ! ls /tmp/debs/wsh-streaming_*.deb > /dev/null 2>&1 \
+        && apt-cache show wsh-streaming > /dev/null 2>&1; then \
+        HOLD=$(for d in $LOCAL_DEBS; do dpkg-deb -f "$d" Package; done) \
+        && apt-mark hold $HOLD \
+        && { apt-get install --no-install-recommends --assume-yes wsh-streaming \
+            || echo "wsh-streaming not installed: it doesn't fit the local packages"; } \
+        && apt-mark unhold $HOLD; \
+    fi \
     && rm -rf /var/lib/apt/lists/* /tmp/debs
 
 # Everything a container node doesn't need. Masking a unit that doesn't exist is harmless.
