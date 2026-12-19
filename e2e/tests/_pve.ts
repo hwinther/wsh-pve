@@ -205,6 +205,14 @@ export async function pveManagerHasSparc64Ati(): Promise<boolean> {
 }
 
 /**
+ * Whether the installed pve-manager offers the Creator3D (FFB) in the sparc64 display lists.
+ * TODO: remove with the branches once a pve-manager with it is published.
+ */
+export async function pveManagerHasSparc64Ffb(): Promise<boolean> {
+  return installedHas('/usr/share/pve-manager/js/pvemanagerlib.js', "ffb: 'Creator3D (FFB)'")
+}
+
+/**
  * Whether the installed qemu-server has the GL display of a 3dfx VM (`vga: ...,mesa-display=...`).
  * TODO: remove with the skips once a qemu-server with it is published.
  */
