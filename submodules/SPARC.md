@@ -1591,7 +1591,10 @@ no large one shows. The traces have the codec's and the APC's register writes, `
   SS-5 has too. PUR now reads set while the codec has nothing left to play (`play_end` passed, or
   nothing given), so each stop's poll ends at once, or when the last samples have played. Solaris 9
   with OpenBIOS, untraced, wsh70 lab image: 3.99 s command time before, 3.44 s with 0335; with
-  tracing the four waits were 4 x ~100,000 reads before and none after. **Not known:** whether a
+  tracing the four waits were 4 x ~100,000 reads before and none after. Solaris 8 (OpenBIOS 3.43 s,
+  `ss5.bin` 3.46 s) and 7 (3.31 s) likewise; 2.6 (3.23 s) and SunOS 4.1.4 (3.06 s) as before. On #755's
+  Ultra 5 with 0335 on top, Solaris 10 under OpenBoot 3.31 took 3.19 s (1.6 s late before) with the
+  default `SOUND_LATE_S`; under OpenBIOS not run. **Not known:** whether a
   real CS4231 shows PUR with PEN off before anything has played (the two waits before GO); the
   model says yes, but no hardware was checked.
 - *The lost samples* (traced later, below). **Observed:** none of these 5 traced runs lost sound in
