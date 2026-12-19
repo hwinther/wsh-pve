@@ -52,10 +52,17 @@ Variables:
   RECORD_ENCODING ulaw | alaw | linear (16-bit, big-endian): what Solaris's and NetBSD's
                   audiorecord ask the device for (-e), measured in that encoding in the guest
                   (linear: 48,000 bytes)                                         (ulaw)
+  RECORD_VOLUME   Solaris: audiorecord's -v, the record gain 0-100 (the codec's input
+                  gain)                                                          (none: the
+                                                                                 device's)
+  RECORD_MIN_PEAK, RECORD_MAX_PEAK  the range the recorded tone's peak must be in, dBFS
+                  (u-law and linear; the lab's tone is a quarter of full scale, which
+                  Solaris 2.6 records on the DBRI at -5.8 dBFS at gain 0)        (none)
   SOUND_VOLUME    Solaris: audioplay's -v, the play gain 0-100                    (100)
   SOUND_MAX_PEAK  the highest peak level the tone may have, dBFS (with SOUND_VOLUME: the
                   gain must lower it)                                             (none)
 """
+import math
 import os
 import re
 import sys
@@ -209,9 +216,12 @@ ENCODINGS = {"ulaw": (1, "ulaw", "mulaw -P 8"), "alaw": (1, "alaw", "alaw -P 8")
              "linear": (2, "linear", "slinear_be -P 16")}
 
 
-def rec_cmd(guest, enc="ulaw"):
-    """The command that records SECONDS of the device's input in encoding `enc`."""
+def rec_cmd(guest, enc="ulaw", volume=None):
+    """The command that records SECONDS of the device's input in encoding `enc` (and, on Solaris,
+    at record gain `volume`, 0-100)."""
     width, sol, nb = ENCODINGS[enc]
+    if volume is not None and guest != "solaris":
+        raise ValueError(f"RECORD_VOLUME: {guest} records at the device's gain")
     if guest in ("sunos", "linux"):
         if enc != "ulaw":
             raise ValueError(f"RECORD_ENCODING {enc}: {guest} records the device's default (ulaw) only")
@@ -220,6 +230,8 @@ def rec_cmd(guest, enc="ulaw"):
             f"dd if=/dev/audio of=/tmp/rec.u bs=32 count={BYTES // 32}"
     if guest == "solaris":
         flags = "" if enc == "ulaw" else f" -e {sol} -c 1 -s {RATE}"
+        if volume is not None:
+            flags += f" -v {int(volume)}"
         return f"/usr/bin/time audiorecord -t {SECONDS}{flags} /tmp/rec.au"
     # NetBSD's device records what it was last set to: the format is given
     return f"/usr/bin/time audiorecord -t {SECONDS} -e {nb} -s {RATE} -c 1 -F sun /tmp/rec.au"
@@ -237,30 +249,41 @@ WHOLE_BLOCKS = ("netbsd",)
 # into a file a line at a time (the tty takes 256 characters a line).
 # A-law: bit 7 is the sign as in u-law, the rest is XORed with 0x55: 0x55 and 0x54 (and 0xd5,
 # 0xd4) are about zero. Linear: two bytes a sample, big-endian, signed; louder than +-64 counts, the
-# offsets are in samples.
+# offsets are in samples. The peak (g): u-law's loudest code (the lowest of its low 7 bits),
+# linear's largest magnitude; not measured for A-law (-1).
 REC_LOUD = {
-    "ulaw": "if(b%128<126){q++;n=o+i-2;",
+    "ulaw": "if(b%128<126){q++;n=o+i-2;if(g<0||b%128<g)g=b%128;",
     "alaw": "m=b%128;if(m!=85&&m!=84){q++;n=o+i-2;",
     "linear": "n=o+i-2;if(n%2==0){h=b;continue};v=h*256+b;if(v>=32768)v-=65536;"
-              "p=(v>=0);if(v>64||v<-64){q++;n=(n-1)/2;",
+              "p=(v>=0);if(v>64||v<-64){q++;n=(n-1)/2;a=v;if(a<0)a=-a;if(a>g)g=a;",
 }
 
 
 def rec_awk(enc="ulaw"):
     sign = "" if enc == "linear" else "p=(b>=128);"
     return [
-        "BEGIN{f=-1;l=-1;c=0;q=0;s=-1;h=0}",
+        "BEGIN{f=-1;l=-1;c=0;q=0;s=-1;h=0;g=-1}",
         "$1==\"*\"{next}",
         "NF>1{o=0;for(k=1;k<=length($1);k++)o=o*8+substr($1,k,1);",
         "for(i=2;i<=NF;i++){x=$i;b=substr(x,1,1)*64+substr(x,2,1)*8+substr(x,3,1);",
         REC_LOUD[enc],
         f"if(f<0)f=n;l=n;{sign}if(s>=0&&p-s)c++;s=p}}}}}}",
-        "END{print \"REC-\" \"RESULT\", f, l, c, q}",
+        "END{print \"REC-\" \"RESULT\", f, l, c, q, g}",
     ]
 
 
 REC_AWK = rec_awk()
 REC_ANALYSE = "od -b /tmp/rec.u | nawk -f /tmp/rec.awk"
+
+
+def peak_dbfs(enc, g):
+    """The recorded tone's peak in dBFS from rec_awk's g, or None (A-law, nothing loud)."""
+    if g is None or g < 0 or enc == "alaw":
+        return None
+    if enc == "ulaw":
+        u = ~(0x80 | g) & 0xff  # the positive code with these low 7 bits, as G.711 decodes it
+        g = (((u & 0x0f) << 3) + 0x84 << (u >> 4 & 7)) - 0x84
+    return round(20 * math.log10(max(g, 1) / 32768), 1)
 
 
 def au_header_size(text):
@@ -288,7 +311,7 @@ def record(m, v, guest):
     try:
         m.snap("record: tone source connected")
         t0 = time.time()
-        printed = shell(m, rec_cmd(guest, enc), 120)
+        printed = shell(m, rec_cmd(guest, enc, v.get("RECORD_VOLUME") or None), 120)
         host_s = time.time() - t0
     finally:
         src.stop()
@@ -314,12 +337,13 @@ def record(m, v, guest):
         guest_s = float(val.split(":")[-1]) + (60 * float(val.split(":")[0]) if ":" in val else 0)
     n = re.search(r"^\s*(\d+)\s*$", size, re.M)
     n = int(n.group(1)) if n else None
-    res = re.search(r"REC-RESULT (-?\d+) (-?\d+) (\d+) (\d+)", out)
-    first, last, changes, loud = (int(x) for x in res.groups()) if res else (-1, -1, 0, 0)
+    res = re.search(r"REC-RESULT (-?\d+) (-?\d+) (\d+) (\d+) (-?\d+)", out)
+    first, last, changes, loud, g = (int(x) for x in res.groups()) if res else (-1, -1, 0, 0, -1)
     span = (last - first + 1) / RATE if first >= 0 else 0.0
     hz = round(changes / 2 / span, 2) if span else None
     rec = {"encoding": enc, "bytes": n, "au_header": header, "tone_s": round(span, 3), "hz": hz, "start_s": round(first / RATE, 3) if first >= 0 else None,
-           "loud": round(loud / (span * RATE), 3) if span else None, "guest_s": guest_s, "cmd_s": round(host_s, 2),
+           "loud": round(loud / (span * RATE), 3) if span else None, "peak_dbfs": peak_dbfs(enc, g),
+           "guest_s": guest_s, "cmd_s": round(host_s, 2),
            "source": {k: src.stats.get(k) for k in ("reads", "bytes", "format", "registered")},
            "source_error": src.error}
     m.log(f"record: {rec}")
@@ -335,6 +359,11 @@ def record(m, v, guest):
         reasons.append(f"the recorded tone is {hz} Hz, not {FREQ}")
     if rec["loud"] is not None and rec["loud"] < 0.95:
         reasons.append(f"only {rec['loud']:.0%} of the tone's span is louder than silence")
+    for key, low in (("RECORD_MIN_PEAK", True), ("RECORD_MAX_PEAK", False)):
+        if v.get(key):
+            bound, peak = float(v[key]), rec["peak_dbfs"]
+            if peak is None or (peak < bound if low else peak > bound):
+                reasons.append(f"the recorded tone peaks at {peak} dBFS, {'below' if low else 'above'} {bound}")
     if reasons:
         raise RuntimeError("record: " + "; ".join(reasons))
     m.log("record: ok")

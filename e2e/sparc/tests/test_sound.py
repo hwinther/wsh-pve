@@ -54,6 +54,22 @@ class RecordCommand(unittest.TestCase):
             with self.assertRaises(ValueError):
                 _sound.rec_cmd(guest, "alaw")
 
+    def test_record_volume_only_on_solaris(self):
+        self.assertTrue(_sound.rec_cmd("solaris", volume=0).endswith(" -v 0 /tmp/rec.au"))
+        self.assertIn("-e linear -c 1 -s 8000 -v 100", _sound.rec_cmd("solaris", "linear", 100))
+        self.assertNotIn(" -v ", _sound.rec_cmd("solaris"))
+        for guest in ("sunos", "linux", "netbsd"):
+            with self.assertRaises(ValueError):
+                _sound.rec_cmd(guest, volume=50)
+
+    def test_peak_dbfs(self):
+        # u-law 0xa0/0x20 is +-7932 (the lab's tone, -12 dBFS), code 0 the loudest
+        self.assertEqual(_sound.peak_dbfs("ulaw", 0x20), -12.3)
+        self.assertEqual(_sound.peak_dbfs("ulaw", 0), -0.2)
+        self.assertEqual(_sound.peak_dbfs("linear", 8192), -12.0)
+        self.assertIsNone(_sound.peak_dbfs("alaw", 3))
+        self.assertIsNone(_sound.peak_dbfs("ulaw", -1))
+
     def test_awk_lines_fit_the_tty(self):
         for enc in _sound.ENCODINGS:
             for line in _sound.rec_awk(enc):
@@ -75,11 +91,13 @@ class RecordMeasure(unittest.TestCase):
 
     def test_each_encoding_finds_the_tone(self):
         n = 3 * _sound.RATE
+        peak = {"ulaw": 0x20, "alaw": -1, "linear": 8000}
         for enc in _sound.ENCODINGS:
             with self.subTest(enc=enc):
-                # first and last loud sample, sign changes, loud samples
+                # first and last loud sample, sign changes, loud samples, the peak (rec_awk's g)
                 self.assertEqual(self.measure(enc),
-                                 ["REC-RESULT", str(LEAD), str(LEAD + n - 1), str(n // HALF - 1), str(n)])
+                                 ["REC-RESULT", str(LEAD), str(LEAD + n - 1), str(n // HALF - 1), str(n),
+                                  str(peak[enc])])
 
 
 if __name__ == "__main__":

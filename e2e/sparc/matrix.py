@@ -473,6 +473,34 @@ MATRICES["sound-dbri"] = [
     # against -12.3 dBFS in the lab, 2026-12-19). SOUND_MAX_PEAK fails the case if the gain is ignored
     ("sound-sol26-openbios-ss20-v50", "solaris-boot-disk.py", SOL26SS20, None,
      {"SOUND": "1", **OB_DBRI_SS20, "SOUND_VOLUME": "50", "SOUND_MAX_PEAK": "-15", "SOUND_MIN_PEAK": "-20"}),
+    # The CS4215's input gain (pve-qemu wsh/0341): audiorecord -v 0 records the tone at gain 0
+    # (-5.8 dBFS in the lab, 2026-12-19), -v 100 at 22.5 dB, clipped (-0.2 dBFS). Without the gain
+    # both read -5.8; the driver's default (gain 8, 12 dB) clips too
+    ("record-sol26-openbios-ss20-v0", "solaris-boot-disk.py", SOL26SS20, None,
+     {"RECORD": "1", **OB_DBRI_SS20, "RECORD_VOLUME": "0", "RECORD_MIN_PEAK": "-8", "RECORD_MAX_PEAK": "-4"}),
+    ("record-sol26-openbios-ss20-v100", "solaris-boot-disk.py", SOL26SS20, None,
+     {"RECORD": "1", **OB_DBRI_SS20, "RECORD_VOLUME": "100", "RECORD_MIN_PEAK": "-1.5"}),
+    # Recording on the SS-10 (its DBRI in slot f, the codec in the SpeakerBox) under the SS-10 PROM
+    # and under OpenBIOS, as on the SS-20 above
+    ("record-sol9-ss10prom-ss10", "solaris-boot-disk.py", "install-sol9-ss20.raw", None,
+     {**RECORD, **SS10PROM, "BOOT_ARGS": "-r"}),
+    ("record-netbsd111-ss10prom-ss10", "netbsd-boot-disk.py", "install-netbsd111-sparc-ss20.raw", None,
+     {**RECORD, **NB_SPARC32, **SS10PROM}),
+    ("record-sol26-openbios-ss10", "solaris-boot-disk.py", SOL26SS10, None,
+     {"RECORD": "1", **OB_DBRI_SS20, "MACHINE": "SS-10"}),
+    ("sound-netbsd111-openbios-ss10", "netbsd-boot-disk.py", "install-netbsd111-sparc-ss20.raw", None,
+     {**SOUND, **NB_SPARC32, "MACHINE": "SS-10"}),
+    ("record-netbsd111-openbios-ss10", "netbsd-boot-disk.py", "install-netbsd111-sparc-ss20.raw", None,
+     {**RECORD, **NB_SPARC32, "MACHINE": "SS-10"}),
+    # SunOS 4.1.3 (SS-10) and 4.1.3_U1B (SS-20) under OpenBIOS: the disks were installed under it
+    ("sound-sunos413-openbios-ss10", "sunos-boot-disk.py", "install-sunos413-ss10.raw", None,
+     {**SOUND, "MACHINE": "SS-10"}),
+    ("record-sunos413-openbios-ss10", "sunos-boot-disk.py", "install-sunos413-ss10.raw", None,
+     {**RECORD, "MACHINE": "SS-10"}),
+    ("sound-sunos413u1b-openbios-ss20", "sunos-boot-disk.py", "install-sunos413u1b-ss20.raw", None,
+     {**SOUND, "MACHINE": "SS-20"}),
+    ("record-sunos413u1b-openbios-ss20", "sunos-boot-disk.py", "install-sunos413u1b-ss20.raw", None,
+     {**RECORD, "MACHINE": "SS-20"}),
 ]
 
 # sparc64 (sun4u, OpenBIOS, scenarios/_sparc64.py): disk and CD-ROM on the built-in IDE, sunhme, serial
@@ -813,7 +841,15 @@ MATRICES["sound-sun4u"] = [
         # Solaris 9's audiocs on the Ultra 5's CS4231 (its disk has no /dev/audio until devfsadm)
         (f"{what}-sol9-{fw}-sun4u", "sparc64-boot-disk.py", "install-sol9-sun4u.raw", None,
          {**var, **SOL9_AUDIO, **bios}),
+        # Linux's snd-sun-cs4231 (its ebus_dma side) through the OSS emulation: Debian 7 (3.2)
+        (f"{what}-debian7-{fw}-sun4u", "sparc64-boot-disk.py", "install-debian7-sun4u.raw", None,
+         {**var, "GUEST": "debian", **LEMU_PW, **bios}),
     ]
+] + [
+    # and Debian 13 (7.0), installed and booted under OpenBIOS
+    (f"{what}-debian13-openbios-sun4u", "sparc64-boot-disk.py", "install-debian13-sun4u.raw", None,
+     {**var, "GUEST": "debian", **LEMU_PW, "MEM": "1024", "TIMEOUT": "1800"})
+    for what, var in (("sound", SOUND), ("record", RECORD))
 ]
 # The same on a LEMU branch (suites openboot-disks and openboot-features of sparc-lab-lemu.yml, chosen by
 # hand): the ref's qemu-system-sparc64, its openbios-sparc64 for the -openbios cases and its own copy of
