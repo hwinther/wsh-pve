@@ -2165,7 +2165,7 @@ index 644287bc..2a103888 100644
      my $cachedmtime = $kvm_mtime->{$binary} // -1;
      return $kvm_user_version->{$binary}
 diff --git a/src/PVE/QemuServer/Machine.pm b/src/PVE/QemuServer/Machine.pm
-index 960af5a9..f8556ed7 100644
+index 960af5a9..83238e34 100644
 --- a/src/PVE/QemuServer/Machine.pm
 +++ b/src/PVE/QemuServer/Machine.pm
 @@ -5,9 +5,13 @@ use warnings;
@@ -2232,7 +2232,7 @@ index 960af5a9..f8556ed7 100644
  };
  
  sub default_machine_for_arch {
-@@ -135,6 +166,828 @@ sub default_machine_for_arch {
+@@ -135,6 +166,835 @@ sub default_machine_for_arch {
      return $machine;
  }
  
@@ -2268,8 +2268,14 @@ index 960af5a9..f8556ed7 100644
 +    # and OpenBIOS's heap ran out at 1 GB (SPARC.md, "More than 512 MB on SS-10 and SS-20").
 +    'SS-10' => {
 +        'max-memory' => 2048,
-+        # QEMU's limit for the machine
-+        firmware => { 'openbios-sparc32' => { 'max-cpus' => 4 } },
++        firmware => {
++            # QEMU's limit for the machine
++            'openbios-sparc32' => { 'max-cpus' => 4 },
++            # Sun's SS-10 PROM (OBP 2.25) gets through its self test on QEMU's SS-10 with the
++            # machine's default CPU (SuperSPARC-II) since pve-qemu wsh/0120-0188 (11.1.3-4). Like
++            # the SS-20 PROM it starts only CPU 0 and probes eight banks of 64 MB, so 512 MB at most.
++            'ss10_v2.25_rom' => { 'max-cpus' => 1, 'max-memory' => 512 },
++        },
 +        # its DBRI in SBus slot f, the codec in the SpeakerBox (pve-qemu wsh/0285-0286)
 +        audio => 'dbri',
 +    },
@@ -2338,12 +2344,15 @@ index 960af5a9..f8556ed7 100644
 +# hangs probing it; under OpenBIOS the FCode's mapping of the card fails ("ofmem_claim_io - out of
 +# space") and the boot of Solaris or NetBSD stops QEMU with a Data Access Error. Sun's PROMs boot
 +# Solaris on it: 2.6 to the CDE desktop (SS-5, SS-20), 8 to dtlogin (SS-5), 2.5.1 to its login
-+# prompt (SS-600MP). The cg14 is the SS-20's VSIMM: QEMU puts it on SS-10 and SS-20 only, and only
-+# Sun's SS-20 PROM has its driver (Solaris 2.6 to the CDE desktop); OpenBIOS leaves the screen dark.
++# prompt (SS-600MP), 2.6 to the CDE desktop (SS-10). The cg14 is the SS-20's VSIMM: QEMU puts it on
++# SS-10 and SS-20 only, and only Sun's SS-20 PROM has its driver (Solaris 2.6 to the CDE desktop);
++# OpenBIOS leaves the screen dark. Under the SS-10 PROM Xsun stops with "Unable to map spam
++# context" (QEMU's SS-10 has no SX), so it isn't offered there.
 +my $sparc32_display_where = {
 +    cg6 => {
 +        where => {
 +            'SS-5' => ['ss5.bin'],
++            'SS-10' => ['ss10_v2.25_rom'],
 +            'SS-20' => ['ss20_v2.25_rom'],
 +            'SS-600MP' => ['ss600mp.bin'],
 +        },
@@ -2433,8 +2442,6 @@ index 960af5a9..f8556ed7 100644
 +    my $bios = $conf->{bios} // $SPARC32_DEFAULT_FIRMWARE;
 +    if (!exists($profile->{firmware}->{$bios})) {
 +        my $hint = '';
-+        $hint = " (the SS-10 PROM doesn't run on QEMU's SS-10; ss20_v2.25_rom runs on SS-20)"
-+            if $bios eq 'ss10_v2.25_rom';
 +        $hint = " ($profile->{why}->{firmware})" if $profile->{why} && $profile->{why}->{firmware};
 +        die "sparc: firmware (bios) '$bios' is not supported on $machine$hint, use one of: "
 +            . $join->(keys $profile->{firmware}->%*) . "\n";
@@ -3061,7 +3068,7 @@ index 960af5a9..f8556ed7 100644
  sub assert_valid_machine_property {
      my ($machine_conf) = @_;
      if ($machine_conf->{viommu} && $machine_conf->{viommu} eq "intel") {
-@@ -169,6 +1022,7 @@ my sub machine_base_type {
+@@ -169,6 +1029,7 @@ my sub machine_base_type {
      return 'q35' if $machine_type =~ m/q35/;
      return 'i440fx' if $machine_type =~ m/^pc/;
      return 'virt' if $machine_type =~ m/^virt/;
@@ -3069,7 +3076,7 @@ index 960af5a9..f8556ed7 100644
  
      die "unable to determine machine base type '$machine_type'\n";
  }
-@@ -305,11 +1159,44 @@ sub machine_version_cmp {
+@@ -305,11 +1166,44 @@ sub machine_version_cmp {
      );
  }
  
@@ -3116,7 +3123,7 @@ index 960af5a9..f8556ed7 100644
  }
  
  sub get_machine_pve_revisions {
-@@ -319,18 +1206,15 @@ sub get_machine_pve_revisions {
+@@ -319,18 +1213,15 @@ sub get_machine_pve_revisions {
          return $PVE_MACHINE_VERSION->{$1};
      }
  
@@ -3139,7 +3146,7 @@ index 960af5a9..f8556ed7 100644
  }
  
  sub can_run_pve_machine_version {
-@@ -508,6 +1392,7 @@ sub get_power_state_flags {
+@@ -508,6 +1399,7 @@ sub get_power_state_flags {
  
      my $options = [];
  
@@ -3147,7 +3154,7 @@ index 960af5a9..f8556ed7 100644
      # they're enabled by default in QEMU, so only add the flags to disable them
      if (!$s3) {
          push $options->@*, '-global', "${object}.disable_s3=1";
-@@ -515,6 +1400,7 @@ sub get_power_state_flags {
+@@ -515,6 +1407,7 @@ sub get_power_state_flags {
      if (!$s4) {
          push $options->@*, '-global', "${object}.disable_s4=1";
      }
@@ -4453,18 +4460,126 @@ index 00000000..ff516c9e
 +  -netdev 'type=tap,id=net0,ifname=tap8006i0,script=/usr/libexec/qemu-server/pve-bridge,downscript=/usr/libexec/qemu-server/pve-bridgedown' \
 +  -net 'nic,model=lance,macaddr=BC:24:11:B2:46:07,netdev=net0' \
 +  -machine 'accel=tcg,type=SS-10+pve0'
-diff --git a/src/test/cfg2cmd/sparc32-ss10-sun-prom-error.conf b/src/test/cfg2cmd/sparc32-ss10-sun-prom-error.conf
+diff --git a/src/test/cfg2cmd/sparc32-ss10-sun-prom-cg6.conf b/src/test/cfg2cmd/sparc32-ss10-sun-prom-cg6.conf
 new file mode 100644
-index 00000000..dbf2d162
+index 00000000..9c102196
 --- /dev/null
-+++ b/src/test/cfg2cmd/sparc32-ss10-sun-prom-error.conf
-@@ -0,0 +1,6 @@
-+# TEST: the SS-10 PROM is refused (it does not run on QEMU's SS-10)
-+# EXPECT_ERROR: sparc: firmware (bios) 'ss10_v2.25_rom' is not supported on SS-10 (the SS-10 PROM doesn't run on QEMU's SS-10; ss20_v2.25_rom runs on SS-20), use one of: openbios-sparc32
++++ b/src/test/cfg2cmd/sparc32-ss10-sun-prom-cg6.conf
+@@ -0,0 +1,10 @@
++# TEST: sparc32 SS-10 with its Sun PROM and the cg6, which OpenBIOS can't drive (no -cpu: the machine's SuperSPARC-II)
 +arch: sparc
 +bios: ss10_v2.25_rom
 +machine: SS-10
-+memory: 256
++memory: 512
++name: sparc32-ss10-prom
++net0: lance=BC:24:11:B2:46:05,bridge=vmbr0
++ostype: solaris
++scsi3: local:8006/vm-8006-disk-0.raw,size=2G
++vga: cg6
+diff --git a/src/test/cfg2cmd/sparc32-ss10-sun-prom-cg6.conf.cmd b/src/test/cfg2cmd/sparc32-ss10-sun-prom-cg6.conf.cmd
+new file mode 100644
+index 00000000..58dcc6e0
+--- /dev/null
++++ b/src/test/cfg2cmd/sparc32-ss10-sun-prom-cg6.conf.cmd
+@@ -0,0 +1,24 @@
++/usr/bin/qemu-system-sparc \
++  -id 8006 \
++  -name sparc32-ss10-prom \
++  -no-shutdown \
++  -chardev 'socket,id=qmp,path=/var/run/qemu-server/8006.qmp,server=on,wait=off' \
++  -object 'monitor-qmp,chardev=qmp,id=monitor-qmp' \
++  -chardev 'socket,id=qmp-event,path=/var/run/qmeventd.sock,reconnect-ms=5000' \
++  -object 'monitor-qmp,chardev=qmp-event,id=monitor-qmp-event' \
++  -pidfile /var/run/qemu-server/8006.pid \
++  -daemonize \
++  -bios ss10_v2.25_rom \
++  -smp '1,sockets=1,cores=1,maxcpus=1' \
++  -nodefaults \
++  -boot 'menu=on,strict=on,reboot-timeout=1000,splash=/usr/share/qemu-server/bootsplash.jpg' \
++  -vga cg6 \
++  -vnc 'unix:/var/run/qemu-server/8006.vnc,password=on' \
++  -m 512 \
++  -object '{"id":"throttle-drive-scsi3","limits":{},"qom-type":"throttle-group"}' \
++  -iscsi 'initiator-name=iqn.1993-08.org.debian:01:aabbccddeeff' \
++  -blockdev '{"detect-zeroes":"on","discard":"ignore","driver":"throttle","file":{"cache":{"direct":true,"no-flush":false},"detect-zeroes":"on","discard":"ignore","driver":"raw","file":{"aio":"io_uring","cache":{"direct":true,"no-flush":false},"detect-zeroes":"on","discard":"ignore","driver":"file","filename":"/var/lib/vz/images/8006/vm-8006-disk-0.raw","node-name":"e3535d7ed268bf3c75fbd2cf010c33a","read-only":false},"node-name":"f3535d7ed268bf3c75fbd2cf010c33a","read-only":false},"node-name":"drive-scsi3","read-only":false,"throttle-group":"throttle-drive-scsi3"}' \
++  -device 'scsi-hd,channel=0,scsi-id=3,lun=0,drive=drive-scsi3,id=scsi3,device_id=drive-scsi3,write-cache=on' \
++  -netdev 'type=tap,id=net0,ifname=tap8006i0,script=/usr/libexec/qemu-server/pve-bridge,downscript=/usr/libexec/qemu-server/pve-bridgedown' \
++  -net 'nic,model=lance,macaddr=BC:24:11:B2:46:05,netdev=net0' \
++  -machine 'accel=tcg,type=SS-10+pve0'
+diff --git a/src/test/cfg2cmd/sparc32-ss10-sun-prom-memory-error.conf b/src/test/cfg2cmd/sparc32-ss10-sun-prom-memory-error.conf
+new file mode 100644
+index 00000000..3033e1ed
+--- /dev/null
++++ b/src/test/cfg2cmd/sparc32-ss10-sun-prom-memory-error.conf
+@@ -0,0 +1,6 @@
++# TEST: the SS-10 PROM gives the guest at most 512 MB, so more is refused with it
++# EXPECT_ERROR: sparc: SS-10 with firmware ss10_v2.25_rom takes at most 512 MB of memory, not 1024 (the Sun PROM probes eight banks of 64 MB; openbios-sparc32 takes up to 2048)
++arch: sparc
++bios: ss10_v2.25_rom
++machine: SS-10
++memory: 1024
+diff --git a/src/test/cfg2cmd/sparc32-ss10-sun-prom-smp-error.conf b/src/test/cfg2cmd/sparc32-ss10-sun-prom-smp-error.conf
+new file mode 100644
+index 00000000..0d254e71
+--- /dev/null
++++ b/src/test/cfg2cmd/sparc32-ss10-sun-prom-smp-error.conf
+@@ -0,0 +1,7 @@
++# TEST: the SS-10 PROM starts only the first CPU, so a second one is refused
++# EXPECT_ERROR: sparc: SS-10 with firmware ss10_v2.25_rom takes at most 1 CPU (sockets x cores), not 2 (the Sun PROM starts only the first CPU; openbios-sparc32 takes up to 4)
++arch: sparc
++bios: ss10_v2.25_rom
++machine: SS-10
++memory: 512
++sockets: 2
+diff --git a/src/test/cfg2cmd/sparc32-ss10-sun-prom.conf b/src/test/cfg2cmd/sparc32-ss10-sun-prom.conf
+new file mode 100644
+index 00000000..9649a16c
+--- /dev/null
++++ b/src/test/cfg2cmd/sparc32-ss10-sun-prom.conf
+@@ -0,0 +1,11 @@
++# TEST: sparc32 SS-10 with Sun's SS-10 PROM (the machine's default CPU, no -cpu) and the DBRI in slot f
++arch: sparc
++audio0: device=dbri,driver=wav
++bios: ss10_v2.25_rom
++machine: SS-10
++memory: 512
++name: sparc32-ss10-prom
++net0: lance=BC:24:11:B2:46:05,bridge=vmbr0
++ostype: solaris
++scsi3: local:8006/vm-8006-disk-0.raw,size=2G
++vga: cg3
+diff --git a/src/test/cfg2cmd/sparc32-ss10-sun-prom.conf.cmd b/src/test/cfg2cmd/sparc32-ss10-sun-prom.conf.cmd
+new file mode 100644
+index 00000000..f6a6b364
+--- /dev/null
++++ b/src/test/cfg2cmd/sparc32-ss10-sun-prom.conf.cmd
+@@ -0,0 +1,26 @@
++/usr/bin/qemu-system-sparc \
++  -id 8006 \
++  -name sparc32-ss10-prom \
++  -no-shutdown \
++  -chardev 'socket,id=qmp,path=/var/run/qemu-server/8006.qmp,server=on,wait=off' \
++  -object 'monitor-qmp,chardev=qmp,id=monitor-qmp' \
++  -chardev 'socket,id=qmp-event,path=/var/run/qmeventd.sock,reconnect-ms=5000' \
++  -object 'monitor-qmp,chardev=qmp-event,id=monitor-qmp-event' \
++  -pidfile /var/run/qemu-server/8006.pid \
++  -daemonize \
++  -bios ss10_v2.25_rom \
++  -smp '1,sockets=1,cores=1,maxcpus=1' \
++  -nodefaults \
++  -boot 'menu=on,strict=on,reboot-timeout=1000,splash=/usr/share/qemu-server/bootsplash.jpg' \
++  -vga cg3 \
++  -vnc 'unix:/var/run/qemu-server/8006.vnc,password=on' \
++  -m 512 \
++  -object '{"id":"throttle-drive-scsi3","limits":{},"qom-type":"throttle-group"}' \
++  -machine 'audiodev=wav-backend0' \
++  -audiodev 'wav,id=wav-backend0,path=/var/run/qemu-server/8006-audio0.wav' \
++  -iscsi 'initiator-name=iqn.1993-08.org.debian:01:aabbccddeeff' \
++  -blockdev '{"detect-zeroes":"on","discard":"ignore","driver":"throttle","file":{"cache":{"direct":true,"no-flush":false},"detect-zeroes":"on","discard":"ignore","driver":"raw","file":{"aio":"io_uring","cache":{"direct":true,"no-flush":false},"detect-zeroes":"on","discard":"ignore","driver":"file","filename":"/var/lib/vz/images/8006/vm-8006-disk-0.raw","node-name":"e3535d7ed268bf3c75fbd2cf010c33a","read-only":false},"node-name":"f3535d7ed268bf3c75fbd2cf010c33a","read-only":false},"node-name":"drive-scsi3","read-only":false,"throttle-group":"throttle-drive-scsi3"}' \
++  -device 'scsi-hd,channel=0,scsi-id=3,lun=0,drive=drive-scsi3,id=scsi3,device_id=drive-scsi3,write-cache=on' \
++  -netdev 'type=tap,id=net0,ifname=tap8006i0,script=/usr/libexec/qemu-server/pve-bridge,downscript=/usr/libexec/qemu-server/pve-bridgedown' \
++  -net 'nic,model=lance,macaddr=BC:24:11:B2:46:05,netdev=net0' \
++  -machine 'accel=tcg,type=SS-10+pve0'
 diff --git a/src/test/cfg2cmd/sparc32-ss20-audio.conf b/src/test/cfg2cmd/sparc32-ss20-audio.conf
 new file mode 100644
 index 00000000..931468ea
@@ -5131,12 +5246,12 @@ index 00000000..d6a9ea1f
 +vga: cg14
 diff --git a/src/test/cfg2cmd/sparc32-ss5-cg6-openbios-error.conf b/src/test/cfg2cmd/sparc32-ss5-cg6-openbios-error.conf
 new file mode 100644
-index 00000000..5f0117ef
+index 00000000..cb24adc6
 --- /dev/null
 +++ b/src/test/cfg2cmd/sparc32-ss5-cg6-openbios-error.conf
 @@ -0,0 +1,5 @@
 +# TEST: the cg6 is refused with OpenBIOS: a system it boots on the cg6 stops QEMU
-+# EXPECT_ERROR: sparc: display (vga) 'cg6' is not supported on SS-5 with firmware openbios-sparc32 (OpenBIOS shows its prompt on the cg6, but any system it boots stops QEMU with a Data Access Error (its FCode's mapping runs OpenBIOS out of I/O space); Sun's PROMs drive it: SS-20 with ss20_v2.25_rom, SS-5 with ss5.bin, SS-600MP with ss600mp.bin), use one of: cg3, tcx, none, serial0, serial1
++# EXPECT_ERROR: sparc: display (vga) 'cg6' is not supported on SS-5 with firmware openbios-sparc32 (OpenBIOS shows its prompt on the cg6, but any system it boots stops QEMU with a Data Access Error (its FCode's mapping runs OpenBIOS out of I/O space); Sun's PROMs drive it: SS-10 with ss10_v2.25_rom, SS-20 with ss20_v2.25_rom, SS-5 with ss5.bin, SS-600MP with ss600mp.bin), use one of: cg3, tcx, none, serial0, serial1
 +arch: sparc
 +memory: 256
 +vga: cg6

@@ -884,14 +884,11 @@ index a6630418..f65137ca 100644
 +    },
  });
 diff --git a/www/manager6/form/QemuBiosSelector.js b/www/manager6/form/QemuBiosSelector.js
-index 40abb589..a07e9843 100644
+index 40abb589..543bfd2a 100644
 --- a/www/manager6/form/QemuBiosSelector.js
 +++ b/www/manager6/form/QemuBiosSelector.js
-@@ -2,10 +2,19 @@ Ext.define('PVE.form.QemuBiosSelector', {
-     extend: 'PVE.form.FilteredKVComboBox',
-     alias: ['widget.pveQemuBiosSelector'],
+@@ -4,8 +4,17 @@ Ext.define('PVE.form.QemuBiosSelector', {
  
-+    // the SS-10 PROM is left out: it runs on no sparc32 profile
      comboItems: [
          ['__default__', PVE.Utils.render_qemu_bios('')],
 -        ['seabios', PVE.Utils.render_qemu_bios('seabios')],
@@ -901,6 +898,7 @@ index 40abb589..a07e9843 100644
 +            'ovmf',
 +            'openbios-sparc64',
 +            'ss5.bin',
++            'ss10_v2.25_rom',
 +            'ss20_v2.25_rom',
 +            'lx.bin',
 +            'ss600mp.bin',
@@ -1554,7 +1552,7 @@ index 00000000..d1e092f2
 +    },
 +});
 diff --git a/www/manager6/qemu/Architecture.js b/www/manager6/qemu/Architecture.js
-index b8412b6f..c2bcba80 100644
+index b8412b6f..bf8ba0f9 100644
 --- a/www/manager6/qemu/Architecture.js
 +++ b/www/manager6/qemu/Architecture.js
 @@ -10,6 +10,8 @@ Ext.define('PVE.qemu.Architecture', {
@@ -1581,7 +1579,7 @@ index b8412b6f..c2bcba80 100644
      },
  
      defaultProcessorModel: {
-@@ -32,11 +42,198 @@ Ext.define('PVE.qemu.Architecture', {
+@@ -32,11 +42,205 @@ Ext.define('PVE.qemu.Architecture', {
      defaultMachines: {
          x86_64: 'pc',
          aarch64: 'virt',
@@ -1607,13 +1605,14 @@ index b8412b6f..c2bcba80 100644
 +    // mirrored from $SPARC32_PROFILES in qemu-server (PVE::QemuServer::Machine), which validates
 +    // them. Per machine: the most memory in MiB, the firmware it runs (the first is the default) and
 +    // the most CPUs (sockets x cores) per firmware, 1 where none is listed: QEMU's SS-5 has one, the
-+    // SS-20 PROM starts only the first. The SS-20 PROM gets its CPU model from qemu-server. displays:
++    // SS-10 and SS-20 PROMs start only the first. The SS-20 PROM gets its CPU model from qemu-server
++    // (the SS-10 PROM runs with the machine's default). displays:
 +    // the displays the machine takes, the first being the default (without it allowedDisplays.sparc,
 +    // cg3 by default). The LX runs only its own PROM and has no framebuffer QEMU emulates (its cgsix),
 +    // so its console is a serial port. The SS-600MP (SunOS 4.1.2) runs OpenBIOS or Sun's own 600MP
 +    // PROM, with one CPU: 4.1.2's start of a second CPU needs a Ross RT625 module, which QEMU lacks.
 +    // defaultMemory: what the wizard presets, where it isn't the most (maxMemory). firmwareMaxMemory:
-+    // a firmware's own most, below the machine's: the SS-20 PROM probes eight banks of 64 MB.
++    // a firmware's own most, below the machine's: the SS-10 and SS-20 PROMs probe eight banks of 64 MB.
 +    // The displays in sparc32DisplayFirmware are in a machine's displays only with that firmware.
 +    // audio: the built-in sound chip audio0 takes; firmwareAudio: a firmware's own, where only that
 +    // firmware makes the chip's node (none now: openbios patch 0052 makes the DBRI's on the SS-10 and
@@ -1623,8 +1622,9 @@ index b8412b6f..c2bcba80 100644
 +        'SS-10': {
 +            maxMemory: 2048,
 +            defaultMemory: 512,
-+            firmware: ['openbios-sparc32'],
++            firmware: ['openbios-sparc32', 'ss10_v2.25_rom'],
 +            maxCpus: { 'openbios-sparc32': 4 },
++            firmwareMaxMemory: { 'ss10_v2.25_rom': 512 },
 +            audio: 'dbri',
 +        },
 +        'SS-20': {
@@ -1717,7 +1717,12 @@ index b8412b6f..c2bcba80 100644
 +    // with there. The cg6 (GX) with Sun's PROMs: under OpenBIOS a system it boots on the cg6 stops
 +    // QEMU. The cg14 is the SS-20's VSIMM, which only Sun's SS-20 PROM drives.
 +    sparc32DisplayFirmware: {
-+        cg6: { 'SS-5': ['ss5.bin'], 'SS-20': ['ss20_v2.25_rom'], 'SS-600MP': ['ss600mp.bin'] },
++        cg6: {
++            'SS-5': ['ss5.bin'],
++            'SS-10': ['ss10_v2.25_rom'],
++            'SS-20': ['ss20_v2.25_rom'],
++            'SS-600MP': ['ss600mp.bin'],
++        },
 +        cg14: { 'SS-20': ['ss20_v2.25_rom'] },
 +    },
 +
@@ -1780,7 +1785,7 @@ index b8412b6f..c2bcba80 100644
      },
  
      allowedScsiHw: {
-@@ -50,21 +247,54 @@ Ext.define('PVE.qemu.Architecture', {
+@@ -50,21 +254,61 @@ Ext.define('PVE.qemu.Architecture', {
              'pvscsi',
          ],
          aarch64: ['virtio-scsi-pci', 'virtio-scsi-single'],
@@ -1808,7 +1813,14 @@ index b8412b6f..c2bcba80 100644
          x86_64: ['__default__', 'seabios', 'ovmf'], // default is seabios
          aarch64: ['ovmf'],
 +        // default is OpenBIOS
-+        sparc: ['__default__', 'ss5.bin', 'ss20_v2.25_rom', 'lx.bin', 'ss600mp.bin'],
++        sparc: [
++            '__default__',
++            'ss5.bin',
++            'ss10_v2.25_rom',
++            'ss20_v2.25_rom',
++            'lx.bin',
++            'ss600mp.bin',
++        ],
 +        sparc64: ['__default__', 'openbios-sparc64', 'ultra5-obp-3.31.bin'],
 +    },
 +
@@ -1836,7 +1848,7 @@ index b8412b6f..c2bcba80 100644
      },
  
      allowedTPMVersions: {
-@@ -79,6 +309,10 @@ Ext.define('PVE.qemu.Architecture', {
+@@ -79,6 +323,10 @@ Ext.define('PVE.qemu.Architecture', {
                  return gettext('x86 (64-bit)');
              case 'aarch64':
                  return gettext('ARM (64-bit)');
@@ -1847,7 +1859,7 @@ index b8412b6f..c2bcba80 100644
              default:
                  return Proxmox.Utils.unknownText;
          }
-@@ -103,9 +337,51 @@ Ext.define('PVE.qemu.Architecture', {
+@@ -103,9 +351,51 @@ Ext.define('PVE.qemu.Architecture', {
      },
  
      // returns if the given architecture is the native host architecture of the given nodename

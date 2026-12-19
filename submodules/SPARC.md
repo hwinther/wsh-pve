@@ -265,6 +265,8 @@ maintains the patches.
 | `0334-hw-sparc64-vga-ffb-a-Creator3D-in-sun4u-s-UPA-graphi` | `-vga ffb`: the card at UPA port 0x1e (`0x1fc.0000.0000`), where OpenBoot 3.31 runs its FCode; `-g` 1152x900 (default) or 1280x1024; refused on sun4v. `sun4u-ffb-test` (DAC, strapping, FBC operations, views, blending) | ours | not proposed yet |
 | `0335-hw-audio-cs4231-report-a-playback-underrun-PUR-in-I11` | PUR (bit 6) in I11 reads set while the codec has nothing left to play (all it was given has played, or nothing was given); I11 stays read only. Solaris 8-10's `audiocs` reads I11 up to 100,000 times for PUR after each stop of the playback DMA (`apc_p_stop`, `eb2_p_stop`); without it every stop ran out the loop and `audioplay` came back about 1 s after its sound (Solaris 9, SS-5: 3.99 s for a 3 s tone, 3.44 s with it; the rest is the driver's 0.3 s power-up `delay`). See "The delay" under "Audio" | ours, on LEMU's CS4231 (0028) and our codec split (0322) | not in QEMU (LEMU-origin code, not proposed) |
 | `0336-tests-qtest-test-the-CS4231-s-PUR-on-the-SS-5` | `sun4m-cs4231-test` case `underrun` (PUR set before anything plays, clear while a buffer plays, set after PMI and at once after the stop; a write to I11 changes nothing), and `registers` reads I11 idle as PUR only: 22 cases in all. `underrun` fails without 0335 | ours | not in QEMU (tests LEMU-origin code, not proposed) |
+| `0337-hw-sparc-sun4m-give-the-SS-10-its-parallel-port-bpp` | The SS-10's parallel port (`sun-bpp`, from LEMU's #30) in SBus slot f at `0x4800000`, as on the SS-20: Sun's SS-10 PROM makes its `SUNW,bpp` node from its own table, and NetBSD 9.3 and 11.1 faulted at attach on the unbacked slot (`bppattach`, `panic: kernel fault`). OpenBIOS makes no bpp node ("Sun's SS-10 PROM on the SS-10") | ours | not in QEMU (the device is LEMU-origin code, not proposed) |
+| `0338-tests-qtest-test-the-SS-10-s-parallel-port` | `sun4m-onboard-sbus-test` case `ss10/bpp`: the `sun-bpp` region at slot f `0x4800000` on `-M SS-10` and the L64854's device ID in its CSR; fails without 0337 | ours | not in QEMU (tests LEMU-origin code, not proposed) |
 
 The ESCC, cg3, SunOS idle, `%fsr` (0026) and CS4231 sound (0028-0029) patches are by Antoni Sawicki, from [LEMU](https://github.com/tenox7/lemu), a QEMU
 fork for vintage machines (GPLv2, like QEMU). LEMU states that its code won't be sent to QEMU, so we
@@ -765,6 +767,7 @@ qemu-server starts them, the cg6 is 1152x900 and the cg14 1280x1024. Lab of 2026
 | SS-5, OpenBIOS | banner and `0 >` (console `ofmem_claim_io - out of space (failed request for 00400000 bytes)`); Solaris 2.6 and NetBSD 11.1 stop QEMU right after `switching to new context`: `qemu: fatal: Trap 0x29 (Data Access Error) while interrupts disabled` (pc `f00412f4`, NetBSD `f00084e4`), at 1152x900 and 1024x768 | QEMU refuses: `-vga cg14 needs a machine with a VSIMM slot` |
 | SS-5, `ss5.bin` | banner; Solaris 2.6 (End User disk) to dtlogin and the CDE desktop (depth 8, keyboard, 4.8 % host CPU idle); Solaris 8 installed on ttya (`sol8-ss5-prom`), switched with `solaris-framebuffer.py`: `cgsix` attached by the reconfigure boot, dtlogin. Solaris 2.5.1 installed on ttya, switched with `solaris-framebuffer.py`: the reconfigure boot attaches `cgsix` (`/dev/fb -> .../cgsix@3,0:cgsix0`), but the framebuffer shows nothing after `boot disk` and dtlogin doesn't come up in 600 s (empty `/var/dt/Xerrors`; not investigated) | refused (no VSIMM) |
 | SS-10, OpenBIOS | banner and prompt, as on the SS-5 (same `ofmem` message) | screen stays dark; OpenBIOS says `Invalid FCode start byte` on ttya |
+| SS-10, `ss10_v2.25_rom` | banner; Solaris 2.6 (the SS-10 disk) to dtlogin and the CDE desktop (depth 8, keyboard, 4.7 % host CPU idle; 2026-12-19, "Sun's SS-10 PROM on the SS-10") | banner (`cgfourteen`); Solaris 2.6 to login with its console on it. The SS-10 disk (installed under OpenBIOS) has no `cgfourteen` driver; the SS-20 PROM's disk attaches it, but Xsun stops with `Fatal server error: Unable to map spam context`: QEMU's SS-10 has no SX (`sx_base` only on the SS-20). Not offered |
 | SS-20, OpenBIOS | banner and prompt, as on the SS-5 | dark, as on the SS-10 |
 | SS-20, `ss20_v2.25_rom` | banner; Solaris 2.6 (the SS-20 PROM disk) to dtlogin and the CDE desktop (depth 8, keyboard, 5.3 % host CPU idle) | banner with the SX logo (`cgfourteen`, `Bank #7 8 Megabytes of VRAM`); Solaris 2.6 to dtlogin and the CDE desktop at 1280x1024 (depth 8, keyboard, 7.2 % host CPU idle) |
 | LX, `lx.bin` | the PROM hangs after `Probing ... at 3,0 cgsix`: its built-in driver probes the on-board cgsix in slot 3 (`0x60000000`, `wsh/0056`'s unimplemented device), while `-vga cg6` puts the card in slot 2 | refused (no VSIMM) |
@@ -2441,7 +2444,7 @@ from [andarazoroflove/sparc](https://github.com/andarazoroflove/sparc) (not in t
 | SS-5 | `ss5.bin` | default | 256 | SS-5 disk to login |
 | SS-5 | `ss5-170.bin` | default | 256 | installer |
 | SS-10 | OpenBIOS | default | 256, 512 | installer; scripted install (~8.5 min) boots to login; through PVE the install targets `sol26-ss10` and `sol7-ss10` (512 MB, 2026-11-19, pve-qemu-kvm 11.1.3-2+wsh25: 15.6 and 12.3 min with `--check`, the stored disks boot-tested) |
-| SS-10 | `ss10_v2.25_rom` | default | 256 | `Cpu #0 Data Access Error`, `ok` |
+| SS-10 | `ss10_v2.25_rom` | default | 256 | `Cpu #0 Data Access Error`, `ok`; with the series to `wsh/0336` (11.1.3-4 lab build, 2026-12-19) through its self test to the banner with 64 to 1024 MB (1024 runs as 512), `-cpu TI-SuperSparc-50` too; with `wsh/0337` it boots Solaris 2.6-9 and NetBSD 11.1 and plays through its DBRI ("Sun's SS-10 PROM on the SS-10") |
 | SS-10 | `ss10_v2.25_rom` | SuperSparc-40/50/60 | 64-512 | `Probing Memory Bank #4 Data Access Error`, `ok` |
 | SS-10 | `ss10_v2.25_rom` | default | 448 | POST (`SPARCstation 10 (1 X SuperSPARC-II)`) and `boot net`: Plan 9 2nd Edition (2026-12-18, pve-qemu-kvm 11.1.3-4+wsh57 and +wsh59; 256 MB not checked again) |
 | SS-20 | `ss10_v2.25_rom` | SuperSparc-50 | 256 | installer |
@@ -2682,11 +2685,55 @@ switches (fork, exec, pipe), on both machines.
 - RAM: 256 MB on SS-5 (QEMU's limit), up to 2048 MB on SS-10/SS-20 with OpenBIOS since `wsh/0143` and
   OpenBIOS 0040 (512 MB before; "More than 512 MB on SS-10 and SS-20"); 512 shows no speed benefit
   over 256 in this benchmark.
-- The Sun SS-10/SS-20 PROMs only with the SS-20 machine and `-cpu TI-SuperSparc-50` (or -40/-60);
-  qemu-server passes -50 for `ss20_v2.25_rom` on SS-20. They bring no speed benefit over OpenBIOS. The
-  SS-10 PROM doesn't run on the SS-10 machine.
+- The Sun SS-20 PROM with the SS-20 machine and `-cpu TI-SuperSparc-50` (or -40/-60); qemu-server
+  passes -50 for `ss20_v2.25_rom` on SS-20. The SS-10 PROM runs on the SS-10 machine with its default
+  CPU since pve-qemu-kvm 11.1.3-4 (`wsh/0337` for NetBSD; "Sun's SS-10 PROM on the SS-10"). They bring
+  no speed benefit over OpenBIOS.
 - Not SS-600MP (Solaris 2.6 and later refuse it by name; 2.1-2.5.1 run there under Sun's PROM), and none of the other PROMs tried except `ss5-170.bin` and
   `ross225r.bin` (which runs as a SuperSPARC SS-20).
+
+### Sun's SS-10 PROM on the SS-10
+
+Sun's SS-10 PROM (`ss10_v2.25_rom`, OBP 2.25) gets through its self test on QEMU's SS-10 with the
+machine's default CPU (`TI,TMS390Z55`, SuperSPARC-II; `-cpu TI-SuperSparc-50` works too) since the
+SS-600MP PROM work (`wsh/0120`-`0188`), and so does the lab's SS-10 DBRI sound (448 MB). Checked
+again on 2026-12-19 with the series to `wsh/0336` (plain QEMU, `-nographic`):
+
+- POST and the banner "SPARCstation 10 (1 X SuperSPARC-II)" with 64, 128, 256, 448 and 512 MB; with
+  1024 MB it shows 512 (it probes eight banks of 64 MB, as the SS-20 PROM does). With `-smp 2` it
+  still starts only CPU 0.
+- On a blank NVRAM it sets `diag-switch?` (bad checksum) and tries `boot net`: the lab stops it with
+  Stop-A once (`prom_stop_a`) and boots from the `ok` prompt, as with the SS-20 PROM.
+- Its tree: in slot f `espdma`/`esp` (`sd`, `st`), `ledma`/`le`, `SUNW,bpp`, `SUNW,DBRIe` and
+  `mmcodec`; the TCX in slot 2. `-vga cg3`, `cg6` (with the package's FCode ROM, `-L
+  /usr/share/kvm` in a plain build) and `cg14` probe.
+
+One device was missing. The PROM makes a `SUNW,bpp` node at slot f `0x4800000` from its own table,
+but QEMU's SS-10 had nothing there: NetBSD 11.1 panicked in `bppattach` (`lsi64854_attach` reading
+the CSR at `0xf4800000`, `panic: kernel fault`). `wsh/0337` maps LEMU's `sun-bpp` (`wsh/0256`)
+there, as the SS-20's hwdef does; qtest `wsh/0338` (`sun4m-onboard-sbus/ss10/bpp`). OpenBIOS makes
+no bpp node, so its guests don't look for it.
+
+Lab, the series to `wsh/0338` (11.1.3-4 build, 448 MB, `machines` and `sound-dbri`, 2026-12-19):
+
+| Case | Result |
+| --- | --- |
+| 2.6 CD | to the installer, 76 s |
+| 2.6 disk installed on the SS-10 (`-r`) | to login, 164 s |
+| 7 disk installed on the SS-10 (`-r`) | to login, 92 s |
+| 8 and 9 disks installed on the SS-20 (`-r`) | to login, 100 and 101 s |
+| NetBSD 11.1 (the stored `netbsd111-sparc-ss20` disk) | to login, 55 s (with `wsh/0337`; before it the `bppattach` panic) |
+| `audioplay`, Solaris 2.6, 8, 9 | 3 s of 400 Hz (2.987-2.988 s measured) |
+| `cat` to `/dev/audio`, NetBSD 11.1 and SunOS 4.1.3 | 3 s of 400 Hz |
+| `audiorecord`, Solaris 2.6 | 3 s, 399.8 Hz |
+| cg6, cg14 | the banners; Solaris 2.6 (the SS-10 disk) with its console on them to login (171 s each) |
+| cg6, Solaris 2.6 with X | dtlogin in 117 s, the CDE desktop at depth 8, keyboard and mouse, 4.7 % host CPU idle |
+| cg14, Solaris 2.6 with X | the SS-10 disk has no `cgfourteen` driver; the SS-20 PROM's disk attaches it, then Xsun: `Unable to map spam context` (no SX on QEMU's SS-10) |
+The reconfiguration boot (`-r`) is needed the first time a disk boots under the PROM, as with the
+SS-20 PROM: its tree has nodes OpenBIOS's lacks. qemu-server offers the PROM on the SS-10 like the
+SS-20's: `bios: ss10_v2.25_rom`, no `cpu` (the machine's), at most 512 MB and one CPU, `audio0:
+device=dbri`, and `vga: cg6` ("Supported profiles"); not `cg14` until QEMU's SS-10 gets the SX
+(`sx_base`), which is open work.
 
 ### SMP
 
@@ -3551,7 +3598,8 @@ What it would take for the rest:
   Access Error` with the default CPU; `Probing Memory Bank #4 Data Access Error` with
   `-cpu TI-SuperSparc-50`, "SS-10 and SS-20"), but runs on QEMU's SS-20 with `-cpu
   TI-SuperSparc-50`, where it calls the machine a "SPARCstation 10BSX". The 2.1 results under a
-  Sun PROM below are from that combination.
+  Sun PROM below are from that combination. Later patches of the SS-600MP PROM work (`wsh/0120`-`0188`)
+  took it through its self test on QEMU's SS-10 too ("Sun's SS-10 PROM on the SS-10").
 - **Solaris 2.1 on SS-10 (OpenBIOS), diagnosis (2026-11-20):** a QEMU matter, neither the firmware
   nor the machine model. The trap comes in the first context flush the kernel does, for a new
   process's context (0x80a, then 0x809, ...). `srmmu_l1setup` gives the context a fresh level 1
@@ -4367,10 +4415,9 @@ What it would take for the rest:
   disk3`), whose output to its `ok` prompt is byte for byte the same as with the published build;
   OpenBIOS on the SS-600MP reaches its prompt and boots the SunOS 4.1.2 CD to the installer menu.
 - **qemu-server profiles:** nothing new is needed for the targets added (SS-5 `ss5.bin`, SS-20
-  `ss20_v2.25_rom`, OpenBIOS, `cd_as_disk`). A Sun PROM for the SS-10 would need QEMU to boot it
-  first; then `'ss10_v2.25_rom' => { 'max-cpus' => 1 }` (and a `cpu` if it needs one) under
-  `'SS-10'` in `$SPARC32_PROFILES`, the same in pve-manager's `sparc32Profiles`, and the hint that
-  it doesn't run removed. The SS-600MP has a profile since `sunos412-ss600mp` (OpenBIOS, and since
+  `ss20_v2.25_rom`, OpenBIOS, `cd_as_disk`). The SS-10 PROM got its profile later (`'ss10_v2.25_rom' =>
+  { 'max-cpus' => 1, 'max-memory' => 512 }` under `'SS-10'`, no `cpu`; "Sun's SS-10 PROM on the
+  SS-10"). The SS-600MP has a profile since `sunos412-ss600mp` (OpenBIOS, and since
   `wsh/0188` Sun's 600MP PROM `ss600mp.bin`; one CPU, 1024 MB; "Supported profiles"); Solaris 2.6
   and later refuse the machine under any firmware, 2.1-2.5.1 install under `ss600mp.bin` with
   `wsh/0190` (no profile change needed).
@@ -8665,13 +8712,14 @@ and builds the command from it; pve-manager mirrors it in `PVE.qemu.Architecture
 | --- | --- | --- | --- | --- |
 | SS-5 (default) | `openbios-sparc32` (default), `ss5.bin` | none (machine default) | 256 MB | 1 |
 | SS-10 | `openbios-sparc32` | none | 2048 MB | 1-4 |
+| SS-10 | `ss10_v2.25_rom` | none (the machine's SuperSPARC-II) | 512 MB | 1 |
 | SS-20 | `openbios-sparc32` | none | 2048 MB | 1-4 |
 | SS-20 | `ss20_v2.25_rom` | `TI-SuperSparc-50` | 512 MB | 1 |
 | LX | `lx.bin` (only; not in any package, see "SPARCstation LX with its own PROM") | none | 128 MB | 1 |
 | SS-600MP | `openbios-sparc32`, `ss600mp.bin` (in pve-qemu-kvm when `submodules/sparc` was fetched; 256 MB or more) | none (the machine's SuperSPARC) | 1024 MB | 1 |
 
-- Display: `cg3` (default), `tcx`, `none`, `serial0`/`serial1` (ttya/ttyb); `cg6` with the SS-5, SS-20
-  and SS-600MP PROMs and `cg14` with the SS-20 PROM ("cg6 and cg14"). No resolution option
+- Display: `cg3` (default), `tcx`, `none`, `serial0`/`serial1` (ttya/ttyb); `cg6` with the SS-5, SS-10,
+  SS-20 and SS-600MP PROMs and `cg14` with the SS-20 PROM ("cg6 and cg14"). No resolution option
   (`-g`): qemu-server passes none, so cg3 runs at QEMU's 1024x768. The LX takes `serial0` (its
   default: QEMU has no cgsix model) or `none` (both give `-nographic`; the profile's `displays`).
 - Disk on the built-in ESP at SCSI target 3, CD-ROM at target 6 (`physical_block_size=512`), the
@@ -8688,12 +8736,12 @@ and builds the command from it; pve-manager mirrors it in `PVE.qemu.Architecture
   with up to 2 GB; 1024 MB is offered, the wizard presets 256 (`defaultMemory` in pve-manager). The
   displays are the default list (OpenBIOS draws on cg3 and TCX; the target uses `serial0`), no
   `audio0` (no sound chip), and `nvram0` as on the other OpenBIOS machines (accepted, on the M48T08).
-- `ss10_v2.25_rom` stays readable in existing configs but matches no profile (it doesn't run on
-  QEMU's SS-10).
+- `ss10_v2.25_rom` on SS-10 needs pve-qemu-kvm 11.1.3-4 (`wsh/0337` for NetBSD's `bpp`); before,
+  qemu-server refused it ("Sun's SS-10 PROM on the SS-10").
 - RAM on SS-10/SS-20 with OpenBIOS: more than 512 MB needs pve-qemu-kvm with `wsh/0143` and OpenBIOS
   0040 (with older packages Solaris panics at boot); the wizard presets 512 (`defaultMemory`). The
-  SS-20 PROM stays at 512 MB, a firmware-level `max-memory` in `$SPARC32_PROFILES` (`firmwareMaxMemory`
-  in pve-manager), as it probes eight banks of 64 MB; its refusal says so ("More than 512 MB on SS-10
+  SS-10 and SS-20 PROMs stay at 512 MB, a firmware-level `max-memory` in `$SPARC32_PROFILES`
+  (`firmwareMaxMemory` in pve-manager), as they probe eight banks of 64 MB; its refusal says so ("More than 512 MB on SS-10
   and SS-20").
 - CPUs: sockets x cores, one by default. 2-4 only on SS-10/SS-20 with OpenBIOS and only with
   `pve-qemu-kvm` 11.1.3-2+wsh10 or later (patch 0019; Solaris hangs without it); details, cost and
