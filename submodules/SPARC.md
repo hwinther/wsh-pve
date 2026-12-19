@@ -263,6 +263,8 @@ maintains the patches.
 | `0332-tests-qtest-test-the-Ultra-5-10-s-CS4231-on-sun4u` | qtest `sun4u-cs4231-test` for 0331: playback of two chained u-law buffers (NA_LOADED, a TC on INO 0x24 for each when the codec has played it, the wav file exactly the two buffers), capture of two chained buffers (TCs on INO 0x23, nothing written past them), Solaris's RESET stop, and the addresses OpenBIOS gives the codec and the engines | ours | not in QEMU |
 | `0333-hw-display-the-Sun-FFB-Creator3D-a-UPA-framebuffer` | `sun-ffb`, the Creator3D: a 2048x2048 buffer of 32-bit pixels behind the dumb (`dfb8r/g/b/x`, `dfb24`, `dfb32`) and smart (`sfb8`, `sfb32`, `sfb64`) views, the Pacifica 2 DAC (window lookups, four colour tables, 64x64 cursor) and enough of the FBC for the consoles (fill, invert, VSCROLL, the FONT register, alpha blending through `sfb32`), with its FCode PROM `QEMU,ffb.bin` at the start of its UPA space. Written for wsh-pve from the open drivers (NetBSD, OpenBSD, Linux, XFree86); no LEMU or Sun code. "The Creator3D (FFB) on sun4u" | ours | not proposed yet (could go upstream) |
 | `0334-hw-sparc64-vga-ffb-a-Creator3D-in-sun4u-s-UPA-graphi` | `-vga ffb`: the card at UPA port 0x1e (`0x1fc.0000.0000`), where OpenBoot 3.31 runs its FCode; `-g` 1152x900 (default) or 1280x1024; refused on sun4v. `sun4u-ffb-test` (DAC, strapping, FBC operations, views, blending) | ours | not proposed yet |
+| `0335-hw-audio-cs4231-report-a-playback-underrun-PUR-in-I11` | PUR (bit 6) in I11 reads set while the codec has nothing left to play (all it was given has played, or nothing was given); I11 stays read only. Solaris 8-10's `audiocs` reads I11 up to 100,000 times for PUR after each stop of the playback DMA (`apc_p_stop`, `eb2_p_stop`); without it every stop ran out the loop and `audioplay` came back about 1 s after its sound (Solaris 9, SS-5: 3.99 s for a 3 s tone, 3.44 s with it; the rest is the driver's 0.3 s power-up `delay`). See "The delay" under "Audio" | ours, on LEMU's CS4231 (0028) and our codec split (0322) | not in QEMU (LEMU-origin code, not proposed) |
+| `0336-tests-qtest-test-the-CS4231-s-PUR-on-the-SS-5` | `sun4m-cs4231-test` case `underrun` (PUR set before anything plays, clear while a buffer plays, set after PMI and at once after the stop; a write to I11 changes nothing), and `registers` reads I11 idle as PUR only: 22 cases in all. `underrun` fails without 0335 | ours | not in QEMU (tests LEMU-origin code, not proposed) |
 
 The ESCC, cg3, SunOS idle, `%fsr` (0026) and CS4231 sound (0028-0029) patches are by Antoni Sawicki, from [LEMU](https://github.com/tenox7/lemu), a QEMU
 fork for vintage machines (GPLv2, like QEMU). LEMU states that its code won't be sent to QEMU, so we
@@ -1592,6 +1594,22 @@ no large one shows. The traces have the codec's and the APC's register writes, `
   that gap (0.39-0.47 s), so other first-use costs add to it. **Not known:** what a real SS-5 does
   in those waits. Two come before anything has played since the resets, so PUR may not be set there
   either.
+  **Fixed in pve-qemu `wsh/0335`** (qtest 0336, 2026-12-19): the waits are PUR polls, and none of
+  them ever saw PUR. Solaris 9's `audiocs` (dumped from the stored SS-5 disk, `/kernel/drv/audiocs`
+  of 2003-06-24, not stripped, read in Ghidra): `apc_p_stop` sets PPAUSE, waits for PM, turns
+  PPAUSE and PDMA_GO off, selects I11 and reads it up to 100,000 times (`drv_usecwait(1)` between
+  reads) until bit 6 (PUR) is set, then turns PEN off; `eb2_p_stop`, the Ultra 5/10's EBus DMA, does
+  the same. `cs4231_poll_ready` waits for ACI (bit 5) to clear, which it already was. The 0.30 s gap
+  is `apc_power(1)`: `delay(30)` after the APC reset at power-up, the driver's own sleep, which a real
+  SS-5 has too. PUR now reads set while the codec has nothing left to play (`play_end` passed, or
+  nothing given), so each stop's poll ends at once, or when the last samples have played. Solaris 9
+  with OpenBIOS, untraced, wsh70 lab image: 3.99 s command time before, 3.44 s with 0335; with
+  tracing the four waits were 4 x ~100,000 reads before and none after. Solaris 8 (OpenBIOS 3.43 s,
+  `ss5.bin` 3.46 s) and 7 (3.31 s) likewise; 2.6 (3.23 s) and SunOS 4.1.4 (3.06 s) as before. On #755's
+  Ultra 5 with 0335 on top, Solaris 10 under OpenBoot 3.31 took 3.19 s (1.6 s late before) with the
+  default `SOUND_LATE_S`; under OpenBIOS not run. **Not known:** whether a
+  real CS4231 shows PUR with PEN off before anything has played (the two waits before GO); the
+  model says yes, but no hardware was checked.
 - *The lost samples* (traced later, below). **Observed:** none of these 5 traced runs lost sound in
   the middle of the tone, and none of their traces shows a later overwrite, so they can't explain the loss. But **Solaris 9 lost one buffer in
   3 of its 6 untraced plays** (2 of 3 boots; 1.0, 2.0 and 1.9 s into the tone; the length and the
@@ -2319,10 +2337,13 @@ blocks. Solaris 10 attaches `audiocs` (`SUNW,CS4231, instance #0`) under both fi
 disks were installed with no sound node, so the case runs `devfsadm -i audiocs` first. Its
 `audioplay` returns 1.6 s (OpenBoot) and 3.0 s (OpenBIOS) after the tone has played, with the same
 526 `audiocs` interrupts in both (`vmstat -i` around the play), though one waited 1.4 s longer:
-the wait looks like Solaris's own (its audio mixer or `audioplay`'s drain) rather than a missing
-interrupt, but its cause is not known. The SS-5's Solaris
-8 and 9 end ~1 s late in the same way ("Audio"). The `sound-sun4u` matrix gives the Solaris cases
-`SOUND_LATE_S` 3.5.
+the wait looked like Solaris's own (its audio mixer or `audioplay`'s drain) rather than a missing
+interrupt. The SS-5's Solaris
+8 and 9 ended ~1 s late in the same way ("Audio"). The cause was the same for both: `audiocs` polls
+I11 for PUR after each stop of the playback DMA (`eb2_p_stop` here, `apc_p_stop` on the SS-5), and
+the codec never set it. With pve-qemu `wsh/0335` Solaris 10 under OpenBoot 3.31 returns 3.19 s
+after a 3 s tone (4.6 s before), and the `sound-sun4u` matrix's Solaris cases have the default
+`SOUND_LATE_S` again (they had 3.5).
 
 The SS-5 (sun4m; 0331 doesn't touch it) played NetBSD as before on the first build (3.0 s,
 400 Hz, gap 0.02 ms).
