@@ -122,6 +122,9 @@ jobs:
       contents: write
       # ghcr.io push (docker login with GITHUB_TOKEN)
       packages: write
+    outputs:
+      # 'true' when a newer run builds this tip (see "Take the 3dfx build"); nothing was published
+      superseded: ${{ steps.take3dfx.outputs.superseded }}
 
     steps:
       - name: Checkout
@@ -164,7 +167,17 @@ jobs:
       # built from the same 3dfx inputs as this checkout: a build that waited in the queue checks out a
       # newer tip than build-3dfx did, which is fine when only changelogs or other packages changed.
       # build-3dfx's log starts make.log, which the optional-extras report quotes.
+      #
+      # A pve-qemu or qemu-3dfx patch that lands on main while build-3dfx runs makes the tip differ
+      # from what build-3dfx built. Its push starts a run of its own (build-deb-trigger-patches.yml
+      # watches those paths), which waits in this workflow's concurrency group and builds the tip with
+      # its 3dfx extra. This run then publishes nothing (superseded): before, it published the tip
+      # without qemu-system-x86_64-3dfx one version ahead of that run (pve-qemu-kvm 11.1.3-4+wsh72 and
+      # +wsh74, issues #762 and #764), and VMs with 3DFX/Mesa didn't start on it. Inputs that no push
+      # trigger watches (the Makefile, the refresh script, the pve-qemu pin) still publish without
+      # the extra, as before. Keep SUPERSEDING_PATHS within the trigger's pve-qemu paths.
       - name: Take the 3dfx build
+        id: take3dfx
         if: inputs.package == 'pve-qemu'
         run: |
           in="$RUNNER_TEMP/qemu-3dfx"
@@ -179,6 +192,15 @@ jobs:
           elif ! git diff --quiet "$built" HEAD -- Makefile scripts/refresh-qemu-3dfx-patch.sh \
               submodules/pve-qemu submodules/pve-qemu.patch submodules/pve-qemu-qemu-3dfx.patch \
               submodules/qemu-3dfx submodules/qemu-3dfx.patch; then
+            SUPERSEDING_PATHS="submodules/pve-qemu.patch submodules/pve-qemu-qemu-3dfx.patch submodules/qemu-3dfx submodules/qemu-3dfx.patch"
+            # shellcheck disable=SC2086 # a list of paths
+            newer=$(git diff --name-only "$built" HEAD -- $SUPERSEDING_PATHS)
+            if [ -n "$newer" ] && [ "$GITHUB_REF" = refs/heads/main ] && git merge-base --is-ancestor "$built" HEAD; then
+              msg="the tip $(git rev-parse --short HEAD) changed $(echo "$newer" | tr '\n' ' ')after the 3dfx build of ${built:0:7}; the run its push started builds it with the 3dfx extra, so this run publishes nothing"
+              echo "::notice title=pve-qemu build superseded::$msg"
+              echo "superseded=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
             reason="the 3dfx build is of ${built:0:7}, whose pve-qemu or qemu-3dfx differs from this checkout's"
           else
             mkdir -p build/pve-qemu-3dfx
@@ -194,6 +216,7 @@ jobs:
           fi
 
       - name: Build and push
+        if: steps.take3dfx.outputs.superseded != 'true'
         env:
           PACKAGE: ${{ inputs.package }}
         run: |
@@ -329,7 +352,7 @@ jobs:
       # warning); the report-optional-extras job keeps an issue open for each missing one.
       - name: Check the optional extras
         id: extras
-        if: inputs.package == 'pve-qemu'
+        if: ${{ inputs.package == 'pve-qemu' && steps.take3dfx.outputs.superseded != 'true' }}
         continue-on-error: true
         env:
           # The Sun PROMs come from submodules/sparc (hwinther/sparc, public, fetched over https
@@ -352,7 +375,7 @@ jobs:
           fi
 
       - name: Upload the optional extras check
-        if: inputs.package == 'pve-qemu'
+        if: ${{ inputs.package == 'pve-qemu' && steps.take3dfx.outputs.superseded != 'true' }}
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -362,6 +385,7 @@ jobs:
           retention-days: 7
 
       - name: Create GitHub Release
+        if: steps.take3dfx.outputs.superseded != 'true'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           WSH_VERSION: ${{ env.WSH_VERSION }}
@@ -434,6 +458,7 @@ jobs:
             "$DEB_FILE"
 
       - name: Upload build folder
+        if: steps.take3dfx.outputs.superseded != 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: build-${{ inputs.package }}
@@ -446,7 +471,7 @@ jobs:
   report-optional-extras:
     name: Report missing optional extras
     needs: [build]
-    if: ${{ inputs.package == 'pve-qemu' && needs.build.result == 'success' && github.repository == 'hwinther/wsh-pve' }}
+    if: ${{ inputs.package == 'pve-qemu' && needs.build.result == 'success' && needs.build.outputs.superseded != 'true' && github.repository == 'hwinther/wsh-pve' }}
     runs-on: ubuntu-latest
     continue-on-error: true
     permissions:
@@ -483,7 +508,7 @@ jobs:
       id-token: write
     uses: $/.github/workflows/repo-update.yml
     needs: [build]
-    if: ${{ github.event_name == 'workflow_dispatch' && needs.build.result == 'success' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && needs.build.result == 'success' && needs.build.outputs.superseded != 'true' }}
     secrets:
       GPG_KEY: ${{ secrets.GPG_KEY }}
       GPG_PASSWORD: ${{ secrets.GPG_PASSWORD }}

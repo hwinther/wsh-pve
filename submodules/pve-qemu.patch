@@ -70,10 +70,10 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index bc240a0..2a148d3 100644
+index bc240a0..fa92861 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
-@@ -73,3 +73,263 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
+@@ -73,3 +73,265 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
  pve/0060-PVE-backup-vma-reader-fix-verbose-restore-of-disks-b.patch
  pve/0061-PVE-backup-vma-reader-keep-vmstate-data-at-its-offse.patch
  pve/0062-PVE-backup-pbs-process-chunks-in-parallel.patch
@@ -335,8 +335,10 @@ index bc240a0..2a148d3 100644
 +wsh/0334-hw-sparc64-vga-ffb-a-Creator3D-in-sun4u-s-UPA-graphi.patch
 +wsh/0335-hw-audio-cs4231-report-a-playback-underrun-PUR-in-I11.patch
 +wsh/0336-tests-qtest-test-the-CS4231-s-PUR-on-the-SS-5.patch
-+wsh/0337-hw-audio-cs4231-a-zero-next-count-loads-an-empty-pai.patch
-+wsh/0338-tests-qtest-test-the-CS4231-s-zero-next-pair-at-the.patch
++wsh/0337-hw-sparc-sun4m-give-the-SS-10-its-parallel-port-bpp.patch
++wsh/0338-tests-qtest-test-the-SS-10-s-parallel-port.patch
++wsh/0339-hw-audio-cs4231-a-zero-next-count-loads-an-empty-pai.patch
++wsh/0340-tests-qtest-test-the-CS4231-s-zero-next-pair-at-the.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -75632,11 +75634,96 @@ index 0000000..d6a1f2c
 +     qtest_add_func("sun4m-cs4231/short-buffer", test_short_buffer);
 +     qtest_add_func("sun4m-cs4231/short-tail", test_short_tail);
 +     qtest_add_func("sun4m-cs4231/load-on-pd", test_load_on_pd);
-diff --git a/debian/patches/wsh/0337-hw-audio-cs4231-a-zero-next-count-loads-an-empty-pai.patch b/debian/patches/wsh/0337-hw-audio-cs4231-a-zero-next-count-loads-an-empty-pai.patch
+diff --git a/debian/patches/wsh/0337-hw-sparc-sun4m-give-the-SS-10-its-parallel-port-bpp.patch b/debian/patches/wsh/0337-hw-sparc-sun4m-give-the-SS-10-its-parallel-port-bpp.patch
+new file mode 100644
+index 0000000..22e862b
+--- /dev/null
++++ b/debian/patches/wsh/0337-hw-sparc-sun4m-give-the-SS-10-its-parallel-port-bpp.patch
+@@ -0,0 +1,31 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] hw/sparc/sun4m: give the SS-10 its parallel port (bpp)
++
++The SS-10 has its parallel port (SUNW,bpp, an L64854 in parallel-port
++mode) on the board in SBus slot f at 0x4800000, as the SS-20 does. Sun's
++SS-10 PROM (ss10_v2.25_rom) makes its node from its own table, but QEMU's
++SS-10 left the slot unbacked: NetBSD 9.3 and 11.1 fault at attach reading
++its CSR (bppattach -> lsi64854_attach, panic: kernel fault).
++
++Map the sun-bpp register file there, as the SS-20's hwdef does. OpenBIOS
++makes no bpp node, so its guests don't see it.
++
++Forwarded: no
++---
++diff --git a/hw/sparc/sun4m.c b/hw/sparc/sun4m.c
++index f59e8aa..8f2e3e9 100644
++--- a/hw/sparc/sun4m.c
+++++ b/hw/sparc/sun4m.c
++@@ -2203,6 +2203,12 @@ static void ss10_class_init(ObjectClass *oc, const void *data)
++         .dma_base     = 0xef0400000ULL,
++         .esp_base     = 0xef0800000ULL,
++         .le_base      = 0xef0c00000ULL,
+++        /*
+++         * The parallel port in slot f at 0x4800000, as on the SS-20: Sun's
+++         * SS-10 PROM makes its SUNW,bpp node, and NetBSD faults at attach
+++         * reading the registers of a slot nothing backs
+++         */
+++        .bpp_base     = 0xef4800000ULL,
++         .apc_base     = 0xefa000000ULL, /* XXX should not exist */
++         .aux1_base    = 0xff1800000ULL,
++         .aux2_base    = 0xff1a01000ULL,
+diff --git a/debian/patches/wsh/0338-tests-qtest-test-the-SS-10-s-parallel-port.patch b/debian/patches/wsh/0338-tests-qtest-test-the-SS-10-s-parallel-port.patch
+new file mode 100644
+index 0000000..0bb8c76
+--- /dev/null
++++ b/debian/patches/wsh/0338-tests-qtest-test-the-SS-10-s-parallel-port.patch
+@@ -0,0 +1,42 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test the SS-10's parallel port
++
++sun4m-onboard-sbus-test gets an ss10/bpp case: the sun-bpp region at
++slot f 0x4800000 on -M SS-10, and the L64854's device ID in its CSR.
++It fails without the previous patch and passes with it.
++
++Forwarded: no
++---
++diff --git a/tests/qtest/sun4m-onboard-sbus-test.c b/tests/qtest/sun4m-onboard-sbus-test.c
++index b60e1ad..317d20e 100644
++--- a/tests/qtest/sun4m-onboard-sbus-test.c
+++++ b/tests/qtest/sun4m-onboard-sbus-test.c
++@@ -82,6 +82,20 @@ static void test_ss5_no_lx_devices(void)
++     qtest_quit(qts);
++ }
++ 
+++static void test_ss10_bpp(void)
+++{
+++    QTestState *qts = qtest_init("-machine SS-10 -m 64");
+++    g_autofree char *mtree = qtest_hmp(qts, "info mtree");
+++
+++    /* slot f at 0x4800000, where the SS-10 PROM puts its SUNW,bpp node */
+++    g_assert_true(has_region(mtree, "0000000ef4800000-0000000ef480001f",
+++                             "prio 0, i/o", "sun-bpp"));
+++    /* the L64854's device ID in the CSR, which NetBSD's bpp reads at attach */
+++    g_assert_cmphex(qtest_readl(qts, 0xef4800000ULL) & 0xf0000000, ==,
+++                    0xa0000000);
+++    qtest_quit(qts);
+++}
+++
++ static void test_dbri_fcode(const void *data)
++ {
++     const DbriCase *c = data;
++@@ -133,6 +147,7 @@ int main(int argc, char **argv)
++ 
++     qtest_add_func("sun4m-onboard-sbus/lx/regions", test_lx_regions);
++     qtest_add_func("sun4m-onboard-sbus/ss5/no-lx-devices", test_ss5_no_lx_devices);
+++    qtest_add_func("sun4m-onboard-sbus/ss10/bpp", test_ss10_bpp);
++     qtest_add_data_func("sun4m-onboard-sbus/lx/dbri-fcode", &lx,
++                         test_dbri_fcode);
++     qtest_add_data_func("sun4m-onboard-sbus/ss20/dbri-fcode", &ss20,
+diff --git a/debian/patches/wsh/0339-hw-audio-cs4231-a-zero-next-count-loads-an-empty-pai.patch b/debian/patches/wsh/0339-hw-audio-cs4231-a-zero-next-count-loads-an-empty-pai.patch
 new file mode 100644
 index 0000000..9d8d0c4
 --- /dev/null
-+++ b/debian/patches/wsh/0337-hw-audio-cs4231-a-zero-next-count-loads-an-empty-pai.patch
++++ b/debian/patches/wsh/0339-hw-audio-cs4231-a-zero-next-count-loads-an-empty-pai.patch
 @@ -0,0 +1,80 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] hw/audio/cs4231: a zero next count loads an empty pair
@@ -75718,11 +75805,11 @@ index 0000000..9d8d0c4
 +         now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
 +         if (val == 0 && s->pi_at == CS_PI_AT_START) {
 +             /* unloaded: also a buffer moved on before the codec got to it */
-diff --git a/debian/patches/wsh/0338-tests-qtest-test-the-CS4231-s-zero-next-pair-at-the.patch b/debian/patches/wsh/0338-tests-qtest-test-the-CS4231-s-zero-next-pair-at-the.patch
+diff --git a/debian/patches/wsh/0340-tests-qtest-test-the-CS4231-s-zero-next-pair-at-the.patch b/debian/patches/wsh/0340-tests-qtest-test-the-CS4231-s-zero-next-pair-at-the.patch
 new file mode 100644
 index 0000000..46c4bfc
 --- /dev/null
-+++ b/debian/patches/wsh/0338-tests-qtest-test-the-CS4231-s-zero-next-pair-at-the.patch
++++ b/debian/patches/wsh/0340-tests-qtest-test-the-CS4231-s-zero-next-pair-at-the.patch
 @@ -0,0 +1,87 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] tests/qtest: test the CS4231's zero next pair at the end

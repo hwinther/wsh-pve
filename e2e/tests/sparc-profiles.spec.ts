@@ -265,12 +265,6 @@ test.describe('refused combinations', () => {
       params: { bios: 'ss5.bin', machine: 'SS-20', memory: 512 },
     },
     {
-      message:
-        "sparc: firmware (bios) 'ss10_v2.25_rom' is not supported on SS-10 (the SS-10 PROM doesn't run on QEMU's SS-10; ss20_v2.25_rom runs on SS-20), use one of: openbios-sparc32",
-      name: 'the SS-10 PROM',
-      params: { bios: 'ss10_v2.25_rom', machine: 'SS-10', memory: 256 },
-    },
-    {
       message: 'sparc: SS-5 takes at most 256 MB of memory, not 512',
       name: 'more memory than SS-5 takes',
       params: { machine: 'SS-5', memory: 512 },
@@ -690,6 +684,82 @@ test.describe('sound on the SS-5 and sun4u (audio0: device=cs4231)', () => {
         : UNKNOWN,
     )
     expect(await vmConfFile(vmid)).not.toContain('audio0:')
+  })
+})
+
+// Sun's SS-10 PROM on the SS-10 (submodules/SPARC.md, "SS-10 and SS-20"): with the machine's default CPU,
+// one CPU and up to 512 MB, like the SS-20 PROM. An older qemu-server refuses it, as it didn't run on
+// QEMU's SS-10 before pve-qemu-kvm 11.1.3-4.
+test.describe("Sun's SS-10 PROM (bios: ss10_v2.25_rom)", () => {
+  let hasSs10Prom = false
+
+  test.beforeAll(async () => {
+    hasSs10Prom =
+      (await pveExec(['grep', '-q', "'ss10_v2.25_rom' => {", '/usr/share/perl5/PVE/QemuServer/Machine.pm'])).code === 0
+  })
+
+  test('create: the SS-10 PROM on SS-10, with the DBRI and no -cpu', async () => {
+    // eslint-disable-next-line playwright/no-skipped-test -- until the published qemu-server offers it
+    test.skip(!hasSs10Prom, 'the installed qemu-server refuses the SS-10 PROM')
+    const vmid = await createVm({
+      arch: 'sparc',
+      audio0: 'device=dbri,driver=none',
+      bios: 'ss10_v2.25_rom',
+      machine: 'SS-10',
+      memory: 512,
+      name: 'sparc-ss10-prom',
+    })
+    const cmd = await showcmd(vmid)
+    expect(cmd).toContain('-bios ss10_v2.25_rom')
+    expect(cmd).toContain('type=SS-10+pve0')
+    expect(cmd).not.toContain('-cpu ')
+    expect(cmd).toContain("-machine 'audiodev=none-backend0'")
+  })
+
+  const refusals: { name: string; params: Record<string, number | string>; message: string }[] = [
+    {
+      message:
+        'sparc: SS-10 with firmware ss10_v2.25_rom takes at most 512 MB of memory, not 1024 (the Sun PROM probes eight banks of 64 MB; openbios-sparc32 takes up to 2048)',
+      name: 'more than 512 MB',
+      params: { memory: 1024 },
+    },
+    {
+      message:
+        'sparc: SS-10 with firmware ss10_v2.25_rom takes at most 1 CPU (sockets x cores), not 2 (the Sun PROM starts only the first CPU; openbios-sparc32 takes up to 4)',
+      name: 'a second CPU',
+      params: { memory: 512, sockets: 2 },
+    },
+  ]
+  for (const c of refusals) {
+    test(`create refused: the SS-10 PROM with ${c.name}`, async () => {
+      // eslint-disable-next-line playwright/no-skipped-test -- until the published qemu-server offers it
+      test.skip(!hasSs10Prom, 'the installed qemu-server refuses the SS-10 PROM')
+      const vmid = Number(await pve.get<string>('/cluster/nextid'))
+      const refused = await pve.refused('POST', `/nodes/${NODE}/qemu`, {
+        arch: 'sparc',
+        bios: 'ss10_v2.25_rom',
+        machine: 'SS-10',
+        vmid,
+        ...c.params,
+      })
+      expect(refused.message).toContain(c.message)
+    })
+  }
+
+  test('create refused by an older qemu-server: the SS-10 PROM', async () => {
+    // eslint-disable-next-line playwright/no-skipped-test -- only while the published qemu-server refuses it
+    test.skip(hasSs10Prom, 'the installed qemu-server offers the SS-10 PROM')
+    const vmid = Number(await pve.get<string>('/cluster/nextid'))
+    const refused = await pve.refused('POST', `/nodes/${NODE}/qemu`, {
+      arch: 'sparc',
+      bios: 'ss10_v2.25_rom',
+      machine: 'SS-10',
+      memory: 256,
+      vmid,
+    })
+    expect(refused.message).toContain(
+      "sparc: firmware (bios) 'ss10_v2.25_rom' is not supported on SS-10 (the SS-10 PROM doesn't run on QEMU's SS-10",
+    )
   })
 })
 
@@ -1556,6 +1626,8 @@ test.describe('web UI', () => {
   let uiHasSs600mp = false
   /** Whether the installed pve-manager offers Sun's 600MP PROM (ss600mp.bin) on SS-600MP. */
   let uiHasSs600mpProm = false
+  /** Whether the installed pve-manager offers Sun's SS-10 PROM (ss10_v2.25_rom) on SS-10. */
+  let uiHasSs10Prom = false
   /** Whether the installed pve-manager hides EFI Disk and TPM State on sparc. */
   let uiHidesFwDisks = false
   /** Whether the installed pve-manager takes more than 512 MB on SS-10/SS-20 with OpenBIOS. */
@@ -1566,11 +1638,19 @@ test.describe('web UI', () => {
     uiHasLx = (await pveExec(['grep', '-q', 'SPARCstation LX PROM', js])).code === 0
     uiHasSs600mp = (await pveExec(['grep', '-q', "'SS-600MP'", js])).code === 0
     uiHasSs600mpProm = (await pveExec(['grep', '-q', 'SPARCserver 600MP PROM', js])).code === 0
+    uiHasSs10Prom = (await pveExec(['grep', '-q', 'SPARCstation 10 PROM', js])).code === 0
     if (uiHasSs600mp) machinesOffered = [...machinesOffered, 'SS-600MP']
     if (uiHasLx) machinesOffered = [...machinesOffered, 'LX']
     uiHidesFwDisks = await pveManagerHidesSparcFwDisks()
     uiHasBigMemory = (await pveExec(['grep', '-q', 'firmwareMaxMemory', js])).code === 0
   })
+
+  /** The firmware the wizard offers for the profile's machine with the installed pve-manager. */
+  function wizardFirmware(p: Profile): string[] {
+    return p.machine === 'SS-10' && uiHasSs10Prom
+      ? [...p.firmwareOffered, 'SPARCstation 10 PROM']
+      : p.firmwareOffered
+  }
 
   /** The most memory the wizard takes for the profile with the installed pve-manager. */
   function wizardMaxMemory(p: Profile): number {
@@ -1598,7 +1678,7 @@ test.describe('web UI', () => {
       // System: SS-5 (the default), SS-10, SS-20, and only the firmware the machine runs.
       expect(await comboOptions(page, wizard, 'Machine')).toEqual(machinesOffered)
       await pickCombo(page, wizard, 'Machine', p.machine)
-      expect(await comboOptions(page, wizard, 'BIOS')).toEqual(p.firmwareOffered)
+      expect(await comboOptions(page, wizard, 'BIOS')).toEqual(wizardFirmware(p))
       await pickCombo(page, wizard, 'BIOS', p.firmwarePick)
       // no TPM on sun4m (and no OVMF among the firmware, so no EFI disk either)
       if (uiHidesFwDisks) await expect(wizard.getByLabel(fieldLabel('Add TPM'))).toBeHidden()
