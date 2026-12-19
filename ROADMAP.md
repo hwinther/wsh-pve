@@ -1353,12 +1353,12 @@ merged; what is left of them is item 2 under "Next".
   SS-20 core does (an FCode PROM and an OpenBIOS node), CS4231 capture, cg14 without SX (an old
   MIT-licensed model exists for QEMU 0.14; OpenBIOS has no cg14 driver), DBRI and SX last.
   The DBRI plays and records under Sun's PROMs on the SS-10, SS-20 and LX (Done), and qemu-server
-  offers it on the SS-20 with its PROM and on the LX. Still open:
+  offers it on the SS-10 and SS-20 with their PROMs and on the LX. Still open:
   - an OpenBIOS node for it, so the default firmware has sound;
-  - `audio0` on the SS-10, which needs the SS-10 PROM as a qemu-server profile;
   - the codec's input gain and source selection (recording takes the backend's samples as they are);
   - an LX disk in the matrix;
-  - NetBSD on the SS-10 PROM, which panics in `bppattach` first.
+  - the cg14's SX on the SS-10 (`sx_base`), so Xsun runs on the cg14 under the SS-10 PROM (it stops
+    with `Unable to map spam context`; `submodules/SPARC.md`, "Sun's SS-10 PROM on the SS-10").
 - **Patch coverage (idea).** Measure how much of the code we own the tests run, not upstream's:
   `submodules/*.patch` gives our lines (the `+` side of each hunk matches the patched source the
   build uses), and a small script intersects them with lcov from each layer into "X of Y own lines

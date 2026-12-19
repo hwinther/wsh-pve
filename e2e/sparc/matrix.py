@@ -37,6 +37,13 @@ RHTREE = "other-os/redhat-{}-sparc-tree.iso"
 SOL26SS10, SOL26SS20 = "sol26-enduser-ss10-installed.raw", "sol26-enduser-ss20-installed.raw"
 SOL26SS20PROM = "sol26-enduser-ss20prom-installed.raw"
 SS20PROM = {"MACHINE": "SS-20", "BIOS": "ss20_v2.25_rom", "CPU": "TI-SuperSparc-50"}
+# Sun's SS-10 PROM on QEMU's SS-10 with its default CPU (SuperSPARC-II); 448 MB as the first cases ran
+# with (it gets through its self test with 64 to 1024 MB since pve-qemu wsh/0120-0188; SPARC.md, "SS-10
+# and SS-20")
+SS10PROM = {"MACHINE": "SS-10", "BIOS": "ss10_v2.25_rom", "MEM": "448"}
+# NetBSD on sparc32: the installed disks boot with OpenBIOS, 256 MB and the console on ttya
+NB_SPARC32 = {"ARCH": "sparc", "QEMU": "qemu-system-sparc", "BIOS": "openbios-sparc32", "MEM": "256",
+              "VGA": "none", "REFRESH": "0"}
 CD26, CD251 = "solaris_2.6_598_sparc.iso", "solaris_2.5.1_1197.iso"
 SOLARIS_IDLE = {"TRACE": "sparc_solaris_idle_match", "CPU_BELOW": "10"}
 SOLARIS_SMP_IDLE = {"TRACE": "sparc_solaris_idle_mp_match", "CPU_BELOW": "20"}
@@ -58,7 +65,9 @@ DISPLAY_DISKS = [SOL26, SOL26, SOL26SS10, SOL26SS20, SOL26SS20PROM]
 # $sparc32_display_where; submodules/SPARC.md, "cg6 and cg14"), at the size QEMU gives them without -g
 # (RES empty), as qemu-server starts them, and the 2.6 disk installed for each
 CG6_PROFILES = [("ss5bin-ss5", {"BIOS": "ss5.bin"}, SOL26), ("ss20prom-ss20", SS20PROM, SOL26SS20PROM),
-                ("ss600mpprom-ss600mp", {"MACHINE": "SS-600MP", "BIOS": "ss600mp.bin"}, None)]
+                ("ss600mpprom-ss600mp", {"MACHINE": "SS-600MP", "BIOS": "ss600mp.bin"}, None),
+                ("ss10prom-ss10", SS10PROM, SOL26SS10)]
+# not the SS-10 PROM: Xsun stops with "Unable to map spam context" (QEMU's SS-10 has no SX)
 CG14_PROFILES = [("ss20prom-ss20", SS20PROM, SOL26SS20PROM)]
 BENCH = {"DISK2": "@bench"}  # the bench disk (--bench), on target 4 read only (README: "The bench disk")
 MATRICES = {
@@ -92,6 +101,20 @@ MATRICES = {
         ("sol26-disk-openbios-ss10-1024m", "solaris-boot-disk.py", SOL26SS10, None, {"MACHINE": "SS-10", "MEM": "1024"}),
         ("sol26-disk-openbios-ss20-2048m", "solaris-boot-disk.py", SOL26SS20, None, {"MACHINE": "SS-20", "MEM": "2048"}),
         ("sol26-disk-ss20prom-ss20", "solaris-boot-disk.py", SOL26SS20PROM, None, SS20PROM),
+        # Sun's SS-10 PROM on the SS-10 (qemu-server's SS-10 profile takes it since this change):
+        # the 2.6 CD and the disks installed under OpenBIOS on the SS-10 and SS-20. Their first boot
+        # under the PROM reconfigures (BOOT_ARGS=-r): the PROM's device tree has nodes OpenBIOS's
+        # lacks (the DBRI in slot f, the bpp)
+        ("sol26-cd-ss10prom-ss10", "solaris-boot-cd.py", None, CD26, SS10PROM),
+        ("sol26-disk-ss10prom-ss10", "solaris-boot-disk.py", SOL26SS10, None, {**SS10PROM, "BOOT_ARGS": "-r"}),
+        ("sol7-disk-ss10prom-ss10", "solaris-boot-disk.py", "install-sol7-ss10.raw", None,
+         {**SS10PROM, "BOOT_ARGS": "-r", "ROOT_PASSWORD": "wshlab"}),
+        ("sol8-disk-ss10prom-ss10", "solaris-boot-disk.py", "install-sol8-ss20.raw", None,
+         {**SS10PROM, "BOOT_ARGS": "-r", "ROOT_PASSWORD": "wshlab"}),
+        ("sol9-disk-ss10prom-ss10", "solaris-boot-disk.py", "install-sol9-ss20.raw", None,
+         {**SS10PROM, "BOOT_ARGS": "-r", "ROOT_PASSWORD": "wshlab"}),
+        ("netbsd111-disk-ss10prom-ss10", "netbsd-boot-disk.py", "install-netbsd111-sparc-ss20.raw", None,
+         {**NB_SPARC32, **SS10PROM, "ROOT_PASSWORD": "wshlab"}),
     ],
     # bench.py: the same jobs on SS-5 and SS-20 (one CPU); the numbers go to result.json. Only
     # meaningful on an otherwise idle host. The disks are fresh installs, so boot_s includes the
@@ -380,10 +403,7 @@ MATRICES["sound"] = [
 # The record-* cases record instead (pve-qemu wsh/0288, SPARC.md "Recording through the DBRI"): the
 # lab feeds a 400 Hz square wave into QEMU's audio input through the D-Bus display (AUDIO=dbus) and
 # the guest records 3 s of 8 kHz u-law (audiorecord on Solaris, dd on SunOS) and measures it itself.
-SS10PROM = {"MACHINE": "SS-10", "BIOS": "ss10_v2.25_rom", "MEM": "448"}
 OB_DBRI_SS20 = {"MACHINE": "SS-20", "BOOT_ARGS": "-r"}
-NB_SPARC32 = {"ARCH": "sparc", "QEMU": "qemu-system-sparc", "BIOS": "openbios-sparc32", "MEM": "256",
-              "VGA": "none", "REFRESH": "0"}
 MATRICES["sound-dbri"] = [
     ("sound-sol26-ss20prom-ss20", "solaris-boot-disk.py", SOL26SS20PROM, None, {"SOUND": "1", **SS20PROM}),
     ("sound-sol8-ss20prom-ss20", "solaris-boot-disk.py", "install-sol8-ss20.raw", None,
@@ -394,6 +414,12 @@ MATRICES["sound-dbri"] = [
      {**SOUND, **SS20PROM}),
     ("sound-sunos413-ss10prom-ss10", "sunos-boot-disk.py", "install-sunos413-ss10.raw", None,
      {**SOUND, **SS10PROM}),
+    ("sound-sol8-ss10prom-ss10", "solaris-boot-disk.py", "install-sol8-ss20.raw", None,
+     {**SOUND, **SS10PROM, "BOOT_ARGS": "-r"}),
+    ("sound-sol9-ss10prom-ss10", "solaris-boot-disk.py", "install-sol9-ss20.raw", None,
+     {**SOUND, **SS10PROM, "BOOT_ARGS": "-r"}),
+    ("sound-netbsd111-ss10prom-ss10", "netbsd-boot-disk.py", "install-netbsd111-sparc-ss20.raw", None,
+     {**SOUND, **NB_SPARC32, **SS10PROM}),
     ("record-sol26-ss20prom-ss20", "solaris-boot-disk.py", SOL26SS20PROM, None, {"RECORD": "1", **SS20PROM}),
     ("record-sol8-ss20prom-ss20", "solaris-boot-disk.py", "install-sol8-ss20.raw", None,
      {**RECORD, **SS20PROM, "MEM": "512", "BOOT_ARGS": "-r"}),
