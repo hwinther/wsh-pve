@@ -273,6 +273,8 @@ maintains the patches.
 | `0344-tests-qtest-test-the-DBRI-codec-s-input-select` | `sun4m-dbri-test` case `record-input` on the SS-10 and SS-20: slot 7 with IS set and clear, with and without the audiodev unplugged from that input (`-global sun-DBRI.mic-in=off`, `line-in=off`); `sun_dbri_rec_input` must name the input, the microphone's 20 dB and "nothing plugged in", and the recording must be silence. 15 cases in all, all pass with 0343 | ours | not in QEMU (tests LEMU-origin code, not proposed) |
 | `0345-hw-audio-cs4231-the-codec-s-input-gain` | The CS4231's input gain (I0, I1: 0 to 22.5 dB in 1.5 dB steps, and 20 dB more for the microphone with MGE) was not modelled (0323). Each recorded sample now goes through its channel's gain (I0 for mono) and is clipped to 16 bits before it is encoded, in every capture format, on the SS-5's APC and the Ultra 5/10's ebus. The audiodev's input is plugged into the line, aux 1 and microphone inputs; the DAC loopback source is not modelled. Trace `cs4231_capture_input`. Solaris 2.6 on the SS-5 records the lab's tone at -5.8 dBFS at `audiorecord -v 0` and clipped at `-v 100`, Solaris 10 under OpenBoot (mixer off) at -11.9 and clipped; before 0345 the gain changed nothing ("Audio inputs") | ours, on LEMU's CS4231 (0028-0029, 0322) | not in QEMU (changes LEMU-origin code, not proposed) |
 | `0346-tests-qtest-test-the-CS4231-s-input-gain` | `sun4m-cs4231-test` and `sun4u-cs4231-test` case `capture-gain`: the microphone with MGE and a high gain in I0, the line input in I1; `cs4231_capture_input` must show the 20 dB on the left only, and silence must stay silence (u-law; on the SS-5 also 16-bit stereo). 25 and 5 cases, all pass with 0345 | ours | not in QEMU (tests LEMU-origin code, not proposed) |
+| `0347-hw-display-ffb-what-Solaris-s-X-server-draws-with` | What Solaris 9's X server (Xsun with SUNWffbw's `ddxSUNWffb`) draws with, found by tracing its FBC writes: FASTFILL (the operation in BY; BLOCK, PAGE and BLOCK_X fill BH lines of BX pixels at DX, DY when BX is written, COLOR_BLK draws nothing), the area pattern (32x32 bits at 0x380), BRLINECAP and BRLINEOPEN (chained, OPEN without its last pixel), DOT, POLYGON (a vertex for each X written to BX, BW or EBX, X11's fill rule); PPC and FBC fields written as 00 are kept; a write to buffer B or C alone changes only the window IDs (XE 11 through the WID plane mask, 0x35c); trace events `ffb_*`; migration state version 2. No LEMU or Sun code. "The Creator3D (FFB) on sun4u" | ours | not proposed yet (could go upstream) |
+| `0348-tests-qtest-test-what-Solaris-s-X-server-draws-on-th` | `sun4u-ffb-test` cases `fastfill`, `pattern`, `lines`, `polygon` and `fields` for 0347: 12 cases in all, the 5 new ones fail without 0347 | ours | not proposed yet |
 
 The ESCC, cg3, SunOS idle, `%fsr` (0026) and CS4231 sound (0028-0029) patches are by Antoni Sawicki, from [LEMU](https://github.com/tenox7/lemu), a QEMU
 fork for vintage machines (GPLv2, like QEMU). LEMU states that its code won't be sent to QEMU, so we
@@ -8664,7 +8666,7 @@ Not verified: `make deb` and the whole e2e/sparc lab; Solaris, NetBSD, OpenBSD a
 with 0275 (none of them was run); `%stick_cmpr` with a real guest (no UltraSPARC III guest at hand);
 FreeBSD on real hardware.
 
-### The Creator3D (FFB) on sun4u (pve-qemu `wsh/0333`-`0334`, `openbios/ffb`, 2026-12-19)
+### The Creator3D (FFB) on sun4u (pve-qemu `wsh/0333`-`0334`, `wsh/0347`-`0348`, `openbios/ffb`, 2026-12-19)
 
 `-vga ffb` (qemu-server `vga: ffb`, with `bios: ultra5-obp-3.31.bin` only) puts a Creator3D in the
 Ultra's UPA graphics slot, port 0x1e at `0x1fc.0000.0000`. OpenBoot 3.31 reads byte 0 there, finds
@@ -8682,6 +8684,7 @@ What runs on it (lab, 2026-12-19, OpenBoot 3.31, 512 or 1024 MB, `-vga ffb`):
 | OpenBoot 3.31 | banner, logo, `ok` and the network or disk boot messages on the card |
 | NetBSD 11.1 sparc64 CD (`-boot d`) | `ffb0 at mainbus0`, wsdisplay on it in 24-bit colour with the anti-aliased font (alpha blending through `sfb32`), sysinst's language menu |
 | Solaris 9 (stored disk, `boot disk`) | the console (OpenBoot's, through the FCode) to `console login:`; `Can't find driver for console framebuffer`, as SUNWffb isn't installed |
+| Solaris 9 with SUNWffb.u, SUNWffbx.u, SUNWffbcf and SUNWffbw from the Solaris 9 DVD (`wsh/0347`, 2026-12-20) | `modinfo`: `ffb (Creator graphics v1.36)`, `prtconf -D`: `SUNW,ffb, instance #0 (driver name: ffb)`, `/dev/fbs/ffb0 -> ../../devices/SUNW,ffb@1e,0:ffb0`; Xsun on it at depth 8 (its default) and 24 (`defdepth 24`) with xclock, xlogo and xterm, and a CDE session (dtwm, the front panel, File Manager, Help Viewer). With the console on the card, a reconfiguration boot (`boot disk -r`) makes `/dev/fb`, dtlogin is up on it within 90 s of QEMU's start, and root typed on the Sun keyboard reaches the CDE desktop. The boot messages before X are OpenBoot's console, as before |
 
 The pixel model: one buffer of 32-bit pixels, X (the window ID), blue, green, red. The dumb views
 write bytes or pixels as they are, the smart ones go through the pixel processor (raster ops, plane
@@ -8689,12 +8692,54 @@ masks, the FBC register's channel enables, alpha). A pixel's window ID picks the
 lookup entry (true colour, or pseudo colour through one of four colour tables); at reset every entry
 is true colour, which is what NetBSD and Linux need, as they don't program them. VSCROLL copies
 whatever the raster op (NetBSD sets OLD for it). The UCSR always has FIFO room and is never busy.
-Not modelled: lines, triangles, polygons, the Z and Y buffers, the second buffer, the vertical
-interrupt (`interrupts` is in the node because Solaris's root nexus needs it, nothing raises it).
+Not modelled: line patterns (LPAT: lines are solid), triangles, anti-aliased dots and lines, the Z
+and Y buffers, the second buffer (a write to buffer B or C alone changes only the window IDs, see
+below), window ID clipping (FBC's WE field), the vertical interrupt (`interrupts` is in the node
+because Solaris's root nexus needs it, nothing raises it).
 
-Not done yet: Solaris's `ffb` driver and Xsun with `SUNWffb`/`SUNWffbx` from the Solaris 9 or 10
-media (`pkgadd`, then `devfsadm -i ffb`; they are not on the stored disks), OpenBSD's `creator`,
-Linux's `ffb`, the e2e matrix case on qemu-server.
+**Solaris's driver and X** (`wsh/0347`-`0348`, 2026-12-20). The stored Solaris 9 disk has no FFB
+packages (the installer adds them only when it finds an FFB). From the Solaris 9 DVD
+(`SOL_9_SPARC_DVD.iso`, slice 0 mounted by hand with vold stopped): `pkgadd -d
+/dvd/Solaris_9/Product SUNWffb.u SUNWffbx.u SUNWffbcf SUNWffbw` (the 32- and 64-bit driver, its
+configuration, the X server's `ddxSUNWffb`), then `devfsadm -i ffb`. The driver attached to the
+tier (a) card unchanged: at attach it reads the strapping (`+0x200000`, 0x33), writes 5 to the
+kernel UCSR (`+0x610900`), reads the FBC's device ID (`+0x800`) and FBRAMID (`+0x2fc`, both 0
+here), reads and writes the DAC's user control (`0x1001`), reads its device ID (`0x8000`) and the
+timing generator (`0x6000`), reads kernel FBCFG0 (`+0x610270`) and hides the cursor. Xsun then drew
+next to nothing (a black screen with the cursor): it uses what the consoles don't, and `wsh/0347`
+adds that, each found in a trace of its writes (`-trace 'ffb_*'`, the new trace events) and checked
+on the screen:
+
+- it resets the FBC by writing 0 to most registers, so a PPC or FBC field written as 00 must keep
+  its value (each field has its own disable code, 01): Xsun then writes only the fields it changes
+  (its most frequent PPC write, `0x00800803`, sets three fields and leaves the rest);
+- window IDs: on this double-buffered card it keeps them in buffer B's X planes, writing them with
+  FASTFILL with FBC `0x403cb0d5` (buffer B, XE 11) through the WID plane mask (`0x35c`, `0x3f`
+  or `0xc0`). The model has one buffer, the one on screen (A), whose X byte is the window
+  ID: a write to B or C alone changes only that byte. The 8-bit root window is window ID 1, whose
+  window lookup entry (`0x1100`) is pseudo colour from the red byte through colour table 0;
+- FASTFILL clears and paints windows: BY = 3 (COLOR_BLK, 4x32, draws nothing), then BY = 2 (BLOCK),
+  DY, DX, BH and BX, which starts it; the root window's weave is FASTFILL through the area pattern
+  (PPC `0x801f03`: pattern, transparent);
+- lines are BRLINECAP and BRLINEOPEN from (BX, BY) to (BW, BH): a polyline writes its first point
+  to BY/BX and then only BH/BW for each next one (the end becomes the next start); OPEN leaves
+  the last pixel out, so a joint is drawn once;
+- polygons (xlogo's strokes) are POLYGON with each vertex's Y and X written to BY/BX, BH/BW
+  or EBY/EBX, in order around it, EBX the last: (x, y) `(801,301) (780,301) (701,401) (722,401)`,
+  one stroke of xlogo's X, filled as X11 fills a polygon;
+- text is the FONT register as the consoles use it; images go through `sfb8`.
+
+In a traced CDE session (`Xsession` to the desktop with Help Viewer and File Manager open, depth
+8) Xsun started 24793 BRLINECAP, 3072 FASTFILL (BX writes), 2483 RECTANGLE, 260 BRLINEOPEN and 15
+POLYGON operations, with glyphs through FONT and images through `sfb8`; no other draw operation,
+and LPAT was never written with anything but 0. Lab
+(`solaris-ffb-x.py`, matrix case `sol9-obp-ffb-x`, 2026-12-20, `ffb-labbuild` QEMU with the series
+to `wsh/0348`): passed in 446 s; pkgadd 10 s, Xsun answering 19 s after its start, the CDE session
+up in 188 s; xsetroot's `#ff8000` on the root window, xlogo 36% black, the xterm's `FFBTEXT` read by
+OCR. NetBSD 11.1's CD on the card is pixel for pixel the same screen with and without `wsh/0347`.
+
+Not done yet: OpenBSD's `creator`, Linux's `ffb`, the card under OpenBIOS (the UPA probe, its own
+PR), Solaris 10's packages, Sun OpenGL and the 3D side, the e2e matrix case on qemu-server.
 
 ## sparc64: niagara (sun4v)
 

@@ -1,0 +1,172 @@
+"""Solaris 9's own `ffb` driver and X on the Creator3D (VGA=ffb, Sun's OpenBoot 3.31 on the Ultra 5/10):
+boots an installed Solaris 9 disk with the console on ttya and the Solaris 9 DVD as the CD-ROM, adds
+the FFB packages from the DVD (`pkgadd`), attaches the driver (`devfsadm -i ffb`) and checks it
+(modinfo, prtconf -D, /dev/fbs/ffb0), then starts Xsun on /dev/fbs/ffb0 with a few clients and checks
+the screen pixel by pixel, optionally starts a CDE session, and powers off. pve-qemu wsh/0347
+(submodules/SPARC.md, "The Creator3D (FFB) on sun4u").
+
+    lab.py run scenarios/solaris-ffb-x.py --out /mnt/runs/ffbx \\
+        --var DISK=/mnt/runs/ffbx/disk.raw --var ISO=/mnt/os/iso/SOL_9_SPARC_DVD.iso
+
+The stored disk (install-sol9-sun4u.raw, End User cluster: CDE and Xsun) has no FFB packages: the
+installer adds them only when it finds an FFB. The disk is changed: give it a copy.
+
+  PRODUCT   the package directory on the DVD's slice 0           (Solaris_9/Product)
+  PKGS      packages to add: the 32- and 64-bit driver, its configuration, the X server's
+            ddxSUNWffb module                                    (SUNWffb.u SUNWffbx.u SUNWffbcf SUNWffbw)
+  CD_DEV    the DVD's slice 0 under OpenBoot (IDE secondary master) (/dev/dsk/c0t2d0s0)
+  X         x: Xsun with xsetroot, xlogo and an xterm, checked by pixels and OCR; cde: that, then
+            a CDE session (Xsession: dtwm, the front panel) checked for not being blank  (x)
+  X_WAIT    seconds to wait for each X client to draw            (60)
+
+The checks on the screenshot (1152x900, the X server's 8-bit PseudoColor root window): the root
+window xsetroot painted (FFB fast fill, the DAC's colour table through the window lookup), xlogo's
+X (POLYGON: some black, some white in its window), the xterm's text (the FONT register; OCR).
+Metrics (result.json): pkgadd_s, x_s (Xsun start to the server answering), cde_s.
+"""
+import os
+import time
+
+from _sparc64 import DEFAULTS as BASE, guest_defaults, login, power_off, qemu_args as sparc64_args, shell
+
+DEFAULTS = {**BASE, "BIOS": "ultra5-obp-3.31.bin", "MEM": "1024", "VGA": "ffb", "CONSOLE": "serial",
+            "BOOT": "c", "GUEST": "solaris", "PROMPT": "", "USER": "", "PASSWORD": "wshlab", "POWEROFF": "",
+            "COMMANDS": "", "TIMEOUT": "1800", "PRODUCT": "Solaris_9/Product",
+            "PKGS": "SUNWffb.u SUNWffbx.u SUNWffbcf SUNWffbw", "CD_DEV": "/dev/dsk/c0t2d0s0", "X": "x",
+            "X_WAIT": "60"}
+
+# pkgadd without questions (as _sparc32.PKGADD_ADMIN); written a line at a time: the tty takes 256
+# characters a line
+ADMIN = ["mail=", "instance=overwrite", "partial=nocheck", "runlevel=nocheck", "idepend=nocheck",
+         "rdepend=nocheck", "space=nocheck", "setuid=nocheck", "conflict=nocheck", "action=nocheck",
+         "basedir=default"]
+OW = "/usr/openwin/bin"
+ROOT_RGB = (0xff, 0x80, 0x00)  # xsetroot's colour, far from black, white and the default weave
+LOGO = (100, 100, 200, 200)    # xlogo's window: x, y, width, height
+TERM = (500, 100)              # the xterm's top left corner
+TERM_TEXT = "FFBTEXT"
+
+
+def qemu_args(v, out):
+    guest_defaults(v)
+    return sparc64_args(v, out)
+
+
+def check(m, command, pattern, what, timeout=600):
+    import re
+
+    out, _ = shell(m, command, timeout)
+    if not re.search(pattern, out, re.M):
+        m.snap(f"check failed: {what}")
+        raise AssertionError(f"{what}: no {pattern!r} in the output of {command!r}:\n{out}")
+    return out
+
+
+def add_packages(m, v):
+    # vold holds the CD-ROM: stop it and mount the DVD's slice 0 by hand
+    shell(m, "/etc/init.d/volmgt stop; sleep 3; mkdir -p /dvd")
+    check(m, f"mount -F hsfs -o ro {v['CD_DEV']} /dvd && ls /dvd/{v['PRODUCT']} | grep -c SUNWffb",
+          r"^\s*[1-9]", "the DVD's FFB packages")
+    shell(m, "rm -f /tmp/admin")
+    for line in ADMIN:
+        shell(m, f"echo {line} >> /tmp/admin")
+    t0 = time.time()
+    shell(m, f"pkgadd -n -a /tmp/admin -d /dvd/{v['PRODUCT']} {v['PKGS']}", 1800)
+    m.metrics["pkgadd_s"] = round(time.time() - t0, 1)
+    names = " ".join(p.split(".")[0] for p in v["PKGS"].split())
+    check(m, f"pkginfo {names} | wc -l", rf"^\s*{len(v['PKGS'].split())}\s*$", "pkginfo of the packages")
+    m.snap("packages added")
+
+
+def attach(m):
+    shell(m, "devfsadm -i ffb", 300)
+    check(m, "modinfo | grep ffb", r"ffb \(Creator graphics", "the driver loaded")
+    check(m, "prtconf -D | grep ffb", r"SUNW,ffb, instance #0 \(driver name: ffb\)", "the driver attached")
+    check(m, "ls -l /dev/fbs/ffb0", r"SUNW,ffb@1e,0:ffb0", "/dev/fbs/ffb0")
+    m.snap("ffb attached")
+
+
+def start_x(m, v):
+    # (a command ending in & would end in "&;" before shell()'s marker: & true)
+    shell(m, f"{OW}/Xsun :0 -dev /dev/fbs/ffb0 -nobanner > /tmp/x.log 2>&1 & true")
+    t0 = time.time()
+    check(m, f"for i in 1 2 3 4 5 6 7 8 9 10 11 12; do {OW}/xdpyinfo -display :0 >/dev/null 2>&1 && break; "
+             f"sleep 10; done; {OW}/xdpyinfo -display :0 | grep 'depth of root'", r"depth of root window:\s+8",
+          "Xsun on /dev/fbs/ffb0 (8-bit root window)", 300)
+    m.metrics["x_s"] = round(time.time() - t0, 1)
+    shell(m, "DISPLAY=:0; export DISPLAY")
+
+
+def x_clients(m, v):
+    """xsetroot, xlogo and an xterm; returns the screenshot."""
+    wait = int(v["X_WAIT"])
+    shell(m, f"{OW}/xsetroot -solid '#%02x%02x%02x'" % ROOT_RGB)
+    x, y, w, h = LOGO
+    shell(m, f"{OW}/xlogo -fg black -bg white -geometry {w}x{h}+{x}+{y} & true")
+    shell(m, f"{OW}/xterm -fn 10x20 -fg black -bg white -geometry 30x4+{TERM[0]}+{TERM[1]} "
+             f"-e sh -c 'echo {TERM_TEXT}; sleep 9999' & true")
+    time.sleep(wait)
+    m.fb_stable(10, 300)
+    return m.snap("X clients")["fb_png"]
+
+
+def check_pixels(m, png):
+    from PIL import Image
+
+    img = Image.open(png).convert("RGB")
+    if img.size != (1152, 900):
+        raise AssertionError(f"screenshot is {img.size}, not 1152x900")
+    # the root window: xsetroot's colour, away from the windows
+    for p in ((20, 20), (1100, 850), (600, 700)):
+        if img.getpixel(p) != ROOT_RGB:
+            raise AssertionError(f"root window at {p} is {img.getpixel(p)}, not {ROOT_RGB} (xsetroot)")
+    # xlogo: black and white, both plenty, inside its window
+    x, y, w, h = LOGO
+    px = [img.getpixel((i, j)) for j in range(y + 10, y + h - 10) for i in range(x + 10, x + w - 10)]
+    black = sum(1 for p in px if p == (0, 0, 0)) / len(px)
+    white = sum(1 for p in px if p == (255, 255, 255)) / len(px)
+    m.metrics["xlogo_black"] = round(black, 3)
+    if not (0.1 < black < 0.6 and 0.3 < white < 0.9):
+        raise AssertionError(f"xlogo's window: {black:.0%} black, {white:.0%} white")
+    # the xterm's text: OCR of its first line, twice the size (tesseract reads nothing on the whole
+    # screen with the flat root window around it)
+    crop = os.path.join(m.out, "xterm-text.png")
+    img.crop((TERM[0], TERM[1], TERM[0] + 300, TERM[1] + 30)).resize((600, 60)).save(crop)
+    text = m.fb_text(crop)
+    if m.ocr and TERM_TEXT not in text.replace(" ", ""):
+        raise AssertionError(f"no {TERM_TEXT} on the screen (OCR):\n{text}")
+    m.log(f"pixels: root {ROOT_RGB}, xlogo {black:.0%} black, {TERM_TEXT} read")
+
+
+def cde(m, v):
+    shell(m, "HOME=/; export HOME")
+    t0 = time.time()
+    shell(m, "/usr/dt/bin/Xsession > /tmp/xs.log 2>&1 & true")
+    check(m, "for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18; do pgrep -x dtwm >/dev/null && break; "
+             "sleep 10; done; pgrep -x dtwm >/dev/null && echo dtwm-up", r"dtwm-up", "CDE's dtwm", 600)
+    time.sleep(int(v["X_WAIT"]) * 2)
+    m.fb_stable(15, 600)
+    m.metrics["cde_s"] = round(time.time() - t0, 1)
+    png = m.snap("CDE desktop")["fb_png"]
+    m.fb_check(png, (1152, 900))
+    from PIL import Image
+
+    # the front panel along the bottom: many colours where the root window has a few
+    panel = Image.open(png).convert("RGB").crop((100, 810, 1050, 900))
+    colours = len(set(panel.getdata()))
+    m.metrics["cde_panel_colours"] = colours
+    if colours < 8:
+        raise AssertionError(f"no front panel: {colours} colours along the bottom of the screen")
+
+
+def run(m, v):
+    login(m, v, int(v["TIMEOUT"]))
+    add_packages(m, v)
+    attach(m)
+    if v["X"]:
+        start_x(m, v)
+        check_pixels(m, x_clients(m, v))
+        if v["X"] == "cde":
+            cde(m, v)
+        shell(m, "pkill Xsun; sleep 5")
+    power_off(m, v)
