@@ -6870,7 +6870,12 @@ OpenBoot and reset images) and, for QEMU's documented Solaris 10 path, the `disk
 the same package; neither is in the package. With that firmware supplied by hand, see "sparc64:
 niagara (sun4v)" below.
 
-**Sun OBP on sun4u: status.** Tried with the Ultra 5/10 flash update patch 106121-18 (OBP 3.31.0,
+**Sun OBP on sun4u: status.** Superseded: Sun's OpenBoot 3.31 now runs on sun4u with the Ultra 5
+layout (`bios: ultra5-obp-3.31.bin`, #716), and the BSDs, FreeBSD and Solaris 9/10 boot under it.
+See "Sun's OpenBoot 3.31 on sun4u" and the sections after it. The note below is the original attempt
+from before that work, kept for its findings about the flash image layout.
+
+*Earlier attempt (historical).* Tried with the Ultra 5/10 flash update patch 106121-18 (OBP 3.31.0,
 POST 3.1.0; proprietary, not in the repository or the package). Its `flash-update-Ultra510-*` files
 are SPARC standalone ELF updaters; `.data` holds four 512 KB images, each behind a 0x20-byte header:
 two identical OBP images and two identical POST images (each starts with an `OBMD` header naming
