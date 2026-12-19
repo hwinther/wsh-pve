@@ -1,8 +1,15 @@
 diff --git a/debian/changelog b/debian/changelog
-index 8040ad36..b1f3f7b5 100644
+index 8040ad36..d70d0492 100644
 --- a/debian/changelog
 +++ b/debian/changelog
-@@ -1,10 +1,83 @@
+@@ -1,10 +1,90 @@
++pve-manager (9.3.1+wsh12) trixie; urgency=medium
++
++  * feat(pve-qemu): Sun's SS-10 PROM on the SS-10 through PVE, with its
++    parallel port (#768)
++
++ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Sat, 19 Dec 2026 15:12:25 +0000
++
 +pve-manager (9.3.1+wsh11) trixie; urgency=medium
 +
 +  * feat(openbios): a DBRI node on the SS-10 and SS-20, sound under
