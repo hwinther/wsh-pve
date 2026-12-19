@@ -6,6 +6,7 @@ import {
   type Pve,
   pveApi,
   pveExec,
+  pveManagerHasAtiMemory,
   pveManagerHasSparc64Ati,
   pveManagerHasSparc64Ffb,
   pveManagerHasSparc64OpenBoot,
@@ -13,6 +14,7 @@ import {
   qemuAccepts,
   qemuHasOpenBootImage,
   qemuServerHasSparc64Ati,
+  qemuServerHasSparc64AtiMemory,
   qemuServerHasSparc64OpenBoot,
   qemuServerHasSun4vLdom,
   qemuHasSun4vLdom,
@@ -143,6 +145,41 @@ test.describe('sparc64, created through the API', () => {
     const std = await showcmd(vmid)
     expect(std).toContain('-vga std')
     expect(std).not.toContain('sun-keyboard')
+  })
+
+  test('the Rage Pro with 8 MiB (vga ati,memory=8): -global ati-rage-pro.vram-mb=8, and QEMU takes it', async () => {
+    test.skip(!(await qemuServerHasSparc64AtiMemory()), 'the installed qemu-server has no Rage Pro video memory yet')
+    const vmid = await createVm({ ...WIZARD_LAYOUT, serial0: 'socket', vga: 'ati,memory=8' })
+
+    const cmd = await showcmd(vmid)
+    expect(cmd).toContain('-vga ati')
+    expect(cmd).toContain('ati-rage-pro.vram-mb=8')
+
+    // the card's realize takes the size (pve-qemu wsh/0241 refuses anything but 2, 4, 6 or 8)
+    const qemu = await qemuAccepts(vmid)
+    expect(qemu.code, qemu.output).toBe(0)
+
+    // without memory: QEMU's default of 4 MiB
+    await pve.put(`/nodes/${NODE}/qemu/${vmid}/config`, { vga: 'ati' })
+    expect(await showcmd(vmid)).not.toContain('vram-mb')
+  })
+
+  test('a Rage Pro video memory other than 4, 6 or 8 MiB is refused on create and update', async () => {
+    test.skip(!(await qemuServerHasSparc64AtiMemory()), 'the installed qemu-server has no Rage Pro video memory yet')
+    const message = 'sparc64: the ATI Rage Pro (vga ati) takes 4, 6 or 8 MiB of video memory (vga memory), not 16'
+
+    const next = Number(await pve.get<string>('/cluster/nextid'))
+    const refused = await pve.refused('POST', `/nodes/${NODE}/qemu`, {
+      ...WIZARD_LAYOUT,
+      vga: 'ati,memory=16',
+      vmid: next,
+    })
+    expect(refused.message).toContain(message)
+
+    const vmid = await createVm({ ...WIZARD_LAYOUT, vga: 'ati' })
+    const update = await pve.refused('PUT', `/nodes/${NODE}/qemu/${vmid}/config`, { vga: 'ati,memory=16' })
+    expect(update.message).toContain(message)
+    expect(await vmConfFile(vmid)).toMatch(/^vga: ati$/m)
   })
 
   test("Sun's OpenBoot 3.31: -bios, the boot order as boot-device, its memory sizes, and QEMU takes it", async () => {
@@ -730,6 +767,31 @@ test.describe('web UI: the ATI Rage Pro', () => {
 
     expect(await vmConfFile(vmid)).toMatch(/^vga: ati,mesa=0$/m)
     expect(await showcmd(vmid)).toContain("-machine 'accel=tcg,type=sun4u+pve0,sun-keyboard=on'")
+  })
+
+  test('Hardware → Display: the Rage Pro takes 4, 6 or 8 MiB; 8 writes vga: ati,memory=8', async ({ page }) => {
+    test.skip(!(await pveManagerHasAtiMemory()), 'the installed pve-manager has no Rage Pro memory sizes yet')
+    test.skip(!(await qemuServerHasSparc64AtiMemory()), 'the installed qemu-server has no Rage Pro video memory yet')
+    const vmid = await createVm({ ...WIZARD_LAYOUT, serial0: 'socket', vga: 'ati' })
+    await page.goto(`/#v1:0:=qemu%2F${vmid}:4:=hardware`)
+    await page.reload() // the resource tree learns about VMs created after login only on a reload
+    await page.locator('.x-panel').getByText('Hardware', { exact: true }).first().click()
+    const editor = page.locator('.x-window').filter({ hasText: 'Edit: Display' })
+
+    await page.getByText(/^Display$/).dblclick()
+    const memory = editor.getByLabel(fieldLabel('Memory (MiB)'))
+    await expect(memory).toBeEnabled()
+    await expect(editor.getByText('With 8 MiB Solaris offers 24 bits at 1280x1024')).toBeVisible()
+    for (const refused of ['12', '16']) {
+      await memory.fill(refused)
+      await expect(editor.getByRole('button', { name: 'OK' })).toBeDisabled()
+    }
+    await memory.fill('8')
+    await editor.getByRole('button', { name: 'OK' }).click()
+    await expect(editor).toBeHidden()
+
+    expect(await vmConfFile(vmid)).toMatch(/^vga: ati,(.+,)?memory=8(,|$)/m)
+    expect(await showcmd(vmid)).toContain('ati-rage-pro.vram-mb=8')
   })
 
   test('Hardware → Display: no ATI Rage Pro on x86_64', async ({ page }) => {

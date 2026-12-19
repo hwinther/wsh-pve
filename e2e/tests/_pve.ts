@@ -205,6 +205,22 @@ export async function pveManagerHasSparc64Ati(): Promise<boolean> {
 }
 
 /**
+ * Whether the installed qemu-server gives the ATI Rage Pro the video memory of `vga: ati,memory=` (4, 6 or
+ * 8 MiB, `-global ati-rage-pro.vram-mb`). TODO: remove with the skips once a qemu-server with it is published.
+ */
+export async function qemuServerHasSparc64AtiMemory(): Promise<boolean> {
+  return installedHas('/usr/share/perl5/PVE/QemuServer/Machine.pm', "'ati-memory' => [4, 6, 8]")
+}
+
+/**
+ * Whether the installed pve-manager's Display dialog takes only 4, 6 or 8 MiB for the ATI Rage Pro.
+ * TODO: remove with the skip once a pve-manager with it is published.
+ */
+export async function pveManagerHasAtiMemory(): Promise<boolean> {
+  return installedHas('/usr/share/pve-manager/js/pvemanagerlib.js', "name: 'atiMemoryHint'")
+}
+
+/**
  * Whether the installed pve-manager offers the Creator3D (FFB) in the sparc64 display lists.
  * TODO: remove with the branches once a pve-manager with it is published.
  */

@@ -2046,7 +2046,7 @@ index 5eb784c4..43bb720b 100644
          },
          formulas: {
 diff --git a/www/manager6/qemu/DisplayEdit.js b/www/manager6/qemu/DisplayEdit.js
-index 3f583adb..1d7372c0 100644
+index 3f583adb..808da3a7 100644
 --- a/www/manager6/qemu/DisplayEdit.js
 +++ b/www/manager6/qemu/DisplayEdit.js
 @@ -4,6 +4,12 @@ Ext.define('PVE.qemu.DisplayInputPanel', {
@@ -2074,7 +2074,16 @@ index 3f583adb..1d7372c0 100644
          },
          formulas: {
              matchNonGUIOption: function (get) {
-@@ -35,6 +46,28 @@ Ext.define('PVE.qemu.DisplayInputPanel', {
+@@ -22,7 +33,7 @@ Ext.define('PVE.qemu.DisplayInputPanel', {
+             },
+             memoryEmptyText: function (get) {
+                 let val = get('type');
+-                if (val === 'cirrus') {
++                if (val === 'cirrus' || val === 'ati') {
+                     return '4';
+                 } else if (val === 'std' || val.match(/^qxl\d?$/) || val === 'vmware') {
+                     return '16';
+@@ -35,6 +46,30 @@ Ext.define('PVE.qemu.DisplayInputPanel', {
                      return Proxmox.Utils.defaultText;
                  }
              },
@@ -2100,10 +2109,12 @@ index 3f583adb..1d7372c0 100644
 +                get('dbusDisplaySupported') &&
 +                (get('display') === 'dbus' ||
 +                    (get('mesaDisplaySupported') && get('mesaDisplay') === 'dbus')),
++            // sun4u's ATI Rage Pro: 4, 6 or 8 MiB (qemu-server's assert_sparc64_profile)
++            isAti: (get) => get('type') === 'ati',
              isVNC: (get) => get('clipboard') === 'vnc',
              hideDefaultHint: (get) => get('isVNC') || get('matchNonGUIOption'),
              hideVNCHint: (get) => !get('isVNC') || get('matchNonGUIOption'),
-@@ -44,13 +77,15 @@ Ext.define('PVE.qemu.DisplayInputPanel', {
+@@ -44,13 +79,15 @@ Ext.define('PVE.qemu.DisplayInputPanel', {
      items: [
          {
              name: 'type',
@@ -2121,10 +2132,44 @@ index 3f583adb..1d7372c0 100644
  
                  if (v.match(/^serial\d+$/) && (!cfg[v] || cfg[v] !== 'socket')) {
                      let fmt = gettext("Serial interface '{0}' is not correctly configured.");
-@@ -74,6 +109,108 @@ Ext.define('PVE.qemu.DisplayInputPanel', {
+@@ -61,6 +98,12 @@ Ext.define('PVE.qemu.DisplayInputPanel', {
+             bind: {
+                 value: '{type}',
+             },
++            listeners: {
++                // the memory sizes depend on the type
++                change: function (field) {
++                    field.up('inputpanel')?.down('field[name=memory]')?.validate();
++                },
++            },
+         },
+         {
+             xtype: 'proxmoxintegerfield',
+@@ -70,10 +113,129 @@ Ext.define('PVE.qemu.DisplayInputPanel', {
+             maxValue: 512,
+             step: 4,
+             name: 'memory',
++            validator: function (v) {
++                let type = this.up('inputpanel')?.down('field[name=type]')?.getValue();
++                if (type === 'ati' && v !== '' && ![4, 6, 8].includes(Number(v))) {
++                    return gettext('The ATI Rage Pro takes 4, 6 or 8 MiB');
++                }
++                return true;
++            },
+             bind: {
                  emptyText: '{memoryEmptyText}',
                  disabled: '{matchNonGUIOption}',
              },
++        }, {
++            xtype: 'displayfield',
++            name: 'atiMemoryHint',
++            userCls: 'pmx-hint',
++            value: gettext(
++                'With 8 MiB Solaris offers 24 bits at 1280x1024; with the default 4 MiB, 8 bits.',
++            ),
++            bind: {
++                hidden: '{!isAti}',
++            },
 +        }, {
 +            xtype: 'textfield',
 +            name: 'server',
@@ -2230,7 +2275,7 @@ index 3f583adb..1d7372c0 100644
          },
      ],
  
-@@ -157,8 +294,37 @@ Ext.define('PVE.qemu.DisplayEdit', {
+@@ -157,8 +319,37 @@ Ext.define('PVE.qemu.DisplayEdit', {
          me.load({
              success: function (response) {
                  me.vmconfig = response.result.data;
