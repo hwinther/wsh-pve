@@ -7,6 +7,7 @@ import {
   pveApi,
   pveExec,
   pveManagerHasSparc64Ati,
+  pveManagerHasSparc64Ffb,
   pveManagerHasSparc64OpenBoot,
   pveManagerHidesSparcFwDisks,
   qemuAccepts,
@@ -301,8 +302,8 @@ test.describe('refused combinations', () => {
       params: { cpu: 'kvm64' },
     },
     {
-      // ati since the qemu-server that offers the ATI Rage Pro
-      message: /sparc64: display \(vga\) 'cirrus' is not supported, use one of: std, (ati, )?serial0, none/,
+      // ati since the qemu-server that offers the ATI Rage Pro, ffb since the one with the Creator3D
+      message: /sparc64: display \(vga\) 'cirrus' is not supported, use one of: std, (ati, )?(ffb, )?serial0, none/,
       name: 'a display other than std, ati, serial0 or none',
       params: { vga: 'cirrus' },
     },
@@ -511,7 +512,7 @@ test.describe('sparc64 sun4v-ldom (a logical domain), created through the API', 
 test.describe('web UI', () => {
   /** Whether the installed pve-manager hides EFI Disk and TPM State on sparc. */
   let uiHidesFwDisks = false
-  /** The sparc64 displays the installed pve-manager offers (ATI Rage Pro since it has it). */
+  /** The sparc64 displays the installed pve-manager offers (ATI Rage Pro and Creator3D since it has them). */
   let displays: string[] = []
 
   test.beforeAll(async () => {
@@ -519,6 +520,7 @@ test.describe('web UI', () => {
     displays = [
       'Default (Standard VGA)',
       ...((await pveManagerHasSparc64Ati()) ? ['ATI Rage Pro'] : []),
+      ...((await pveManagerHasSparc64Ffb()) ? ['Creator3D (FFB)'] : []),
       'Serial terminal 0',
       'none',
     ]

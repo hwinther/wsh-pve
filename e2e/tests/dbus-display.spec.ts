@@ -127,8 +127,9 @@ test('the D-Bus display is refused where it can\'t work', async () => {
   expect(await refusal({ vga: 'std,display=dbus,server=:0' })).toContain(
     "vga: the D-Bus display can't be used with 'server' (the SDL display)",
   )
-  expect(await refusal({ vga: 'qxl,display=dbus' })).toContain(
-    "vga: the D-Bus display needs one of the types std, cirrus, vmware, virtio, tcx, cg3, cg6, cg14 or ati, not 'qxl'",
+  // ', ati or ffb' since the qemu-server with the Creator3D (FFB)
+  expect(await refusal({ vga: 'qxl,display=dbus' })).toMatch(
+    /vga: the D-Bus display needs one of the types std, cirrus, vmware, virtio, tcx, cg3, cg6, cg14(, ati or ffb| or ati), not 'qxl'/,
   )
   expect(await refusal({ vga: 'std,mesa=1,mesa-display=egl-headless,display=dbus' })).toContain(
     "vga: 'display=dbus' can't be used with 'mesa-display=egl-headless'",

@@ -979,7 +979,7 @@ test.describe('the SPARCserver 600MP (OpenBIOS, one CPU)', () => {
   const refusals: {
     name: string
     params: Record<string, number | string>
-    message: string
+    message: RegExp | string
     messageWithProm?: string
   }[] = [
     {
@@ -1012,8 +1012,9 @@ test.describe('the SPARCserver 600MP (OpenBIOS, one CPU)', () => {
       params: { ...SS600MP, memory: 2048 },
     },
     {
+      // 'SS-10, SS-20 and LX' since the qemu-server with DBRI under OpenBIOS
       message:
-        'sparc: audio0 is not supported on SS-600MP, the machine has no sound chip; sound: SS-5 (device cs4231), SS-20 with ss20_v2.25_rom and LX (device dbri)',
+        /sparc: audio0 is not supported on SS-600MP, the machine has no sound chip; sound: SS-5 \(device cs4231\), (SS-10, SS-20 and LX|SS-20 with ss20_v2\.25_rom and LX) \(device dbri\)/,
       name: 'audio (no sound chip)',
       params: { ...SS600MP, audio0: 'device=cs4231,driver=none' },
     },
@@ -1030,7 +1031,9 @@ test.describe('the SPARCserver 600MP (OpenBIOS, one CPU)', () => {
       test.skip(!hasSs600mp, 'the installed qemu-server has no SS-600MP profile yet')
       const vmid = Number(await pve.get<string>('/cluster/nextid'))
       const refused = await pve.refused('POST', `/nodes/${NODE}/qemu`, { arch: 'sparc', vmid, ...c.params })
-      expect(refused.message).toContain(hasSs600mpProm && c.messageWithProm ? c.messageWithProm : c.message)
+      const expected = hasSs600mpProm && c.messageWithProm ? c.messageWithProm : c.message
+      if (expected instanceof RegExp) expect(refused.message).toMatch(expected)
+      else expect(refused.message).toContain(expected)
       const { code } = await pveExec(['test', '-e', `/etc/pve/qemu-server/${vmid}.conf`])
       expect(code, 'no config is left behind').not.toBe(0)
     })
