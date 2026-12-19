@@ -64,11 +64,15 @@ class Matrices(unittest.TestCase):
 
     def test_sound_and_stopa_suites(self):
         """The serial-console playback cases with the short login wait (no CD: the lab job mounts only the
-        disks; no record-* case: LEMU's APC doesn't record), and all the Stop-A cases (LEMU has wsh/0141 for the
-        serial breaks); a row per case."""
+        disks; no record-* case: LEMU's APC doesn't record; only the SunOS and Solaris guests: Red Hat 6.2's
+        close needs pve-qemu wsh/0339), and all the Stop-A cases (LEMU has wsh/0141 for the serial breaks); a
+        row per case."""
         sound = matrix.MATRICES["lemu-sun4m-sound"]
         self.assertEqual([c[0] for c in sound],
-                         [c[0] for c in matrix.MATRICES["sound"] if c[3] is None and not c[4].get("RECORD")])
+                         [c[0] for c in matrix.MATRICES["sound"]
+                          if c[3] is None and not c[4].get("RECORD") and c[1] in matrix.LEMU_LOGIN_WAIT])
+        self.assertIn("sound-redhat62-openbios-ss5", [c[0] for c in matrix.MATRICES["sound"]])
+        self.assertNotIn("sound-redhat62-openbios-ss5", [c[0] for c in sound])
         self.assertTrue(any(c[0].startswith("record-") for c in matrix.MATRICES["sound"]))
         self.assertIn("sound-sol8-openbios-ss5", [c[0] for c in sound])
         for name, scenario, disk, iso, variables in sound:
