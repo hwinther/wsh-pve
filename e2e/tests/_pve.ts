@@ -178,6 +178,19 @@ export async function pveManagerHasSparc64OpenBoot(): Promise<boolean> {
   return installedHas('/usr/share/pve-manager/js/pvemanagerlib.js', "'ultra5-obp-3.31.bin': 'Ultra 5/10 OpenBoot 3.31'")
 }
 
+/**
+ * Whether the installed qemu-server has the sparc64 logical domain profile (machine: sun4v-ldom).
+ * TODO: remove with the skips once a qemu-server with it is published.
+ */
+export async function qemuServerHasSun4vLdom(): Promise<boolean> {
+  return installedHas('/usr/share/perl5/PVE/QemuServer/Machine.pm', "machine => 'sun4v-ldom'")
+}
+
+/** Whether the installed pve-qemu-kvm has the sun4v-ldom machine's firmware (openbios-sun4v, wsh/0325). */
+export async function qemuHasSun4vLdom(): Promise<boolean> {
+  return (await pveExec(['test', '-s', '/usr/share/kvm/openbios-sun4v'])).code === 0
+}
+
 /** Whether the installed pve-qemu-kvm has Sun's OpenBoot 3.31 image (from submodules/sparc). */
 export async function qemuHasOpenBootImage(): Promise<boolean> {
   return (await pveExec(['test', '-s', '/usr/share/kvm/ultra5-obp-3.31.bin'])).code === 0

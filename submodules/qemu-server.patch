@@ -46,7 +46,7 @@ index 978205f3..cb5170aa 100644
 +# made in postinst, which creates the directory itself on first installation.
 +d     /run/wsh-dbus-display    0750 root wsh-display -   -
 diff --git a/src/PVE/API2/Qemu.pm b/src/PVE/API2/Qemu.pm
-index 2119e69e..fbfddd02 100644
+index 2119e69e..bb31e098 100644
 --- a/src/PVE/API2/Qemu.pm
 +++ b/src/PVE/API2/Qemu.pm
 @@ -243,6 +243,8 @@ my $check_drive_param = sub {
@@ -143,7 +143,7 @@ index 2119e69e..fbfddd02 100644
  
                  # TODO PVE 9 - consider disallowing setting an explicit format for managed volumes.
                  if ($disk->{format} && $disk->{format} ne $volume_format) {
-@@ -1511,6 +1561,20 @@ __PACKAGE__->register_method({
+@@ -1511,6 +1561,21 @@ __PACKAGE__->register_method({
              PVE::QemuServer::Network::add_random_macs($param);
          }
  
@@ -153,6 +153,7 @@ index 2119e69e..fbfddd02 100644
 +            if !$archive && PVE::QemuServer::Helpers::get_vm_arch($param) eq 'sparc64';
 +        PVE::QemuServer::Machine::assert_cd_as_disk($param) if !$archive;
 +        PVE::QemuServer::Machine::assert_nvram($param) if !$archive;
++        PVE::QemuServer::Machine::assert_vnet($param) if !$archive;
 +        PVE::QemuServer::Machine::assert_audio_device($param) if !$archive;
 +        PVE::QemuServer::Machine::assert_esp_irq_latency($param) if !$archive;
 +        PVE::QemuServer::Machine::assert_legacy_bios_layout($param) if !$archive;
@@ -164,7 +165,7 @@ index 2119e69e..fbfddd02 100644
          my $emsg = $is_restore ? "unable to restore VM $vmid -" : "unable to create VM $vmid -";
  
          # 'force' only covers the VM that the checks above saw, not one created in the meantime, and
-@@ -1708,6 +1772,7 @@ __PACKAGE__->register_method({
+@@ -1708,6 +1773,7 @@ __PACKAGE__->register_method({
                      if (
                          (!defined($conf->{vmgenid}) || $conf->{vmgenid} eq '1')
                          && $arch ne 'aarch64'
@@ -172,7 +173,7 @@ index 2119e69e..fbfddd02 100644
                      ) {
                          $conf->{vmgenid} = PVE::QemuServer::generate_uuid();
                      }
-@@ -2454,6 +2519,23 @@ my $update_vm_api = sub {
+@@ -2454,6 +2520,24 @@ my $update_vm_api = sub {
                  if $balloon && $balloon > $maxmem;
          }
  
@@ -185,6 +186,7 @@ index 2119e69e..fbfddd02 100644
 +            if PVE::QemuServer::Helpers::get_vm_arch($new_conf) eq 'sparc64';
 +        PVE::QemuServer::Machine::assert_cd_as_disk($new_conf);
 +        PVE::QemuServer::Machine::assert_nvram($new_conf);
++        PVE::QemuServer::Machine::assert_vnet($new_conf);
 +        PVE::QemuServer::Machine::assert_audio_device($new_conf);
 +        PVE::QemuServer::Machine::assert_esp_irq_latency($new_conf);
 +        PVE::QemuServer::Machine::assert_legacy_bios_layout($new_conf);
@@ -223,7 +225,7 @@ index 29a4b8b3..4a63a963 100644
  
      return $statefile;
 diff --git a/src/PVE/QemuServer.pm b/src/PVE/QemuServer.pm
-index 1d665877..2ec095ba 100644
+index 1d665877..19cbfd9a 100644
 --- a/src/PVE/QemuServer.pm
 +++ b/src/PVE/QemuServer.pm
 @@ -104,6 +104,7 @@ use PVE::QemuServer::USB;
@@ -695,16 +697,18 @@ index 1d665877..2ec095ba 100644
  
      return
          (!defined($conf->{bios}) || $conf->{bios} eq 'seabios')
-@@ -3097,6 +3362,8 @@ my sub get_vga_properties {
+@@ -3097,6 +3362,10 @@ my sub get_vga_properties {
      if (!$vga->{type}) {
          if ($arch eq 'aarch64') {
              $vga->{type} = 'virtio';
 +        } elsif ($arch eq 'sparc') {
 +            $vga->{type} = PVE::QemuServer::Machine::sparc32_default_vga($conf);
++        } elsif ($arch eq 'sparc64' && PVE::QemuServer::Machine::sparc64_is_ldom($conf)) {
++            $vga->{type} = 'serial0'; # sun4v-ldom has no display, only the hypervisor console
          } elsif (min_version($machine_version, 2, 9)) {
              $vga->{type} = (!$winversion || $winversion >= 6) ? 'std' : 'cirrus';
          } else {
-@@ -3150,7 +3417,18 @@ sub config_to_command {
+@@ -3150,7 +3419,19 @@ sub config_to_command {
      my $machine_conf = PVE::QemuServer::Machine::parse_machine($conf->{machine});
  
      my $arch = PVE::QemuServer::Helpers::get_vm_arch($conf);
@@ -713,6 +717,7 @@ index 1d665877..2ec095ba 100644
 +    PVE::QemuServer::Machine::assert_sparc64_profile($conf) if $arch eq 'sparc64';
 +    PVE::QemuServer::Machine::assert_cd_as_disk($conf);
 +    PVE::QemuServer::Machine::assert_nvram($conf);
++    PVE::QemuServer::Machine::assert_vnet($conf);
 +    PVE::QemuServer::Machine::assert_audio_device($conf);
 +    PVE::QemuServer::Machine::assert_esp_irq_latency($conf);
 +    PVE::QemuServer::Machine::assert_legacy_bios_layout($conf);
@@ -724,7 +729,7 @@ index 1d665877..2ec095ba 100644
      my $kvmver = kvm_user_version($kvm_binary);
  
      if (!$kvmver || $kvmver !~ m/^(\d+)\.(\d+)/ || $1 < 6) {
-@@ -3261,7 +3539,9 @@ sub config_to_command {
+@@ -3261,7 +3542,9 @@ sub config_to_command {
              $value =~ s/,/,,/g;
              $smbios_string .= "," . $key . "=" . $value if $value;
          }
@@ -735,7 +740,7 @@ index 1d665877..2ec095ba 100644
      }
  
      if ($conf->{bios} && $conf->{bios} eq 'ovmf') {
-@@ -3281,6 +3561,16 @@ sub config_to_command {
+@@ -3281,6 +3564,21 @@ sub config_to_command {
          push $machineFlags->@*, $ovmf_machine_flags->@*;
      }
  
@@ -745,14 +750,19 @@ index 1d665877..2ec095ba 100644
 +    # OpenBoot only when it asks for it (bios: ultra5-obp-3.31.bin).
 +    if ($conf->{arch} && $conf->{arch} =~ m/^sparc/) {
 +        my $bios = $conf->{bios};
-+        $bios //= $PVE::QemuServer::Machine::SPARC64_PROFILE->{firmware} if $conf->{arch} eq 'sparc64';
++        if ($conf->{arch} eq 'sparc64') {
++            $bios //=
++                PVE::QemuServer::Machine::sparc64_is_ldom($conf)
++                ? $PVE::QemuServer::Machine::SPARC64_LDOM_PROFILE->{firmware}
++                : $PVE::QemuServer::Machine::SPARC64_PROFILE->{firmware};
++        }
 +        push @$cmd, '-bios', "$bios" if $bios;
 +    }
 +
      if ($q35) { # tell QEMU to load q35 config early
          # we use different pcie-port hardware for qemu >= 4.0 for passthrough
          if (min_version($machine_version, 4, 0)) {
-@@ -3295,17 +3585,20 @@ sub config_to_command {
+@@ -3295,17 +3593,20 @@ sub config_to_command {
      }
  
      my $max_scsihw = PVE::QemuServer::DriveDevice::get_max_scsihw_index($conf);
@@ -775,7 +785,7 @@ index 1d665877..2ec095ba 100644
  
      my ($vga, $qxlnum) = get_vga_properties($conf, $arch, $machine_version, $winversion);
  
-@@ -3316,6 +3609,7 @@ sub config_to_command {
+@@ -3316,6 +3617,7 @@ sub config_to_command {
          $tablet = 0 if $qxlnum; # disable for spice because it is not needed
          $tablet = 0 if $vga->{type} =~ m/^serial\d+$/; # disable if we use serial terminal (no vga card)
      }
@@ -783,7 +793,7 @@ index 1d665877..2ec095ba 100644
  
      if ($tablet) {
          push @$devices, '-device', print_tabletdevice_full($conf, $arch) if $tablet;
-@@ -3324,7 +3618,6 @@ sub config_to_command {
+@@ -3324,7 +3626,6 @@ sub config_to_command {
      }
  
      my $bootorder = device_bootorder($conf);
@@ -791,7 +801,7 @@ index 1d665877..2ec095ba 100644
      # host pci device passthrough
      my ($kvm_off, $gpu_passthrough, $legacy_igd, $pci_devices) =
          PVE::QemuServer::PCI::print_hostpci_devices(
-@@ -3337,6 +3630,22 @@ sub config_to_command {
+@@ -3337,6 +3638,22 @@ sub config_to_command {
  
      # serial devices
      for (my $i = 0; $i < $MAX_SERIAL_PORTS; $i++) {
@@ -814,7 +824,7 @@ index 1d665877..2ec095ba 100644
          my $path = $conf->{"serial$i"} or next;
          if ($path eq 'socket') {
              my $socket = "/var/run/qemu-server/${vmid}.serial$i";
-@@ -3367,8 +3676,9 @@ sub config_to_command {
+@@ -3367,8 +3684,9 @@ sub config_to_command {
      }
  
      if (min_version($machine_version, 4, 0) && (my $audio = conf_has_audio($conf))) {
@@ -826,7 +836,7 @@ index 1d665877..2ec095ba 100644
          push @$devices, @$audio_devs;
      }
  
-@@ -3403,18 +3713,57 @@ sub config_to_command {
+@@ -3403,18 +3721,59 @@ sub config_to_command {
      }
      push @$cmd, '-nodefaults';
  
@@ -838,7 +848,9 @@ index 1d665877..2ec095ba 100644
 +    if ($arch eq 'sparc64' && PVE::QemuServer::Machine::sparc64_is_openboot($conf)) {
 +        my $boot_device = PVE::QemuServer::Machine::sparc64_obp_boot_device($conf, $bootorder);
 +        push @$cmd, '-prom-env', "boot-device=$boot_device" if $boot_device;
-+    } elsif ($arch eq 'sparc64') {
++    } elsif ($arch eq 'sparc64' && !PVE::QemuServer::Machine::sparc64_is_ldom($conf)) {
++        # (sun4v-ldom: its firmware boots `disk` and stops at its prompt when that has nothing to
++        # boot, where `boot cdrom` starts the CD-ROM)
 +        my $letter = PVE::QemuServer::Machine::sparc64_boot_device($conf, $bootorder);
 +        $boot_opts = "order=$letter,$boot_opts" if $letter;
 +    }
@@ -887,7 +899,7 @@ index 1d665877..2ec095ba 100644
  
          my $socket = PVE::QemuServer::Helpers::vnc_socket($vmid);
          push @$cmd, '-vnc', "unix:$socket,password=on";
-@@ -3428,9 +3777,21 @@ sub config_to_command {
+@@ -3428,9 +3787,21 @@ sub config_to_command {
      my $cfg2cmd = PVE::QemuServer::Cfg2Cmd->new($conf, $defaults, $version_guard, $cfg2cmd_opts);
      my $generated = $cfg2cmd->generate();
      push $cmd->@*, '-global', $_ for ($generated->global_flags() // [])->@*;
@@ -909,7 +921,7 @@ index 1d665877..2ec095ba 100644
      if ($forcecpu) {
          push @$cmd, '-cpu', $forcecpu;
      } else {
-@@ -3446,6 +3807,7 @@ sub config_to_command {
+@@ -3446,6 +3817,7 @@ sub config_to_command {
                  $kvmver,
              );
      }
@@ -917,7 +929,7 @@ index 1d665877..2ec095ba 100644
  
      my $virtiofs_enabled = PVE::QemuServer::Virtiofs::virtiofs_enabled($conf);
  
-@@ -3549,8 +3911,9 @@ sub config_to_command {
+@@ -3549,8 +3921,9 @@ sub config_to_command {
          }
      }
  
@@ -929,7 +941,7 @@ index 1d665877..2ec095ba 100644
          my $pciaddr = print_pci_addr("balloon0", $arch);
          my $ballooncmd = "virtio-balloon-pci,id=balloon0$pciaddr";
          $ballooncmd .= ",free-page-reporting=on" if min_version($machine_version, 6, 2);
-@@ -3567,6 +3930,7 @@ sub config_to_command {
+@@ -3567,6 +3940,7 @@ sub config_to_command {
  
      my $scsicontroller = {};
      my $ahcicontroller = {};
@@ -937,7 +949,7 @@ index 1d665877..2ec095ba 100644
      my $scsihw = defined($conf->{scsihw}) ? $conf->{scsihw} : $defaults->{scsihw};
  
      # Add iscsi initiator name if available
-@@ -3583,10 +3947,13 @@ sub config_to_command {
+@@ -3583,10 +3957,13 @@ sub config_to_command {
              return if $drive->{interface} eq 'efidisk';
              # similar for TPM
              return if $drive->{interface} eq 'tpmstate';
@@ -952,12 +964,14 @@ index 1d665877..2ec095ba 100644
  
              if ($drive->{interface} eq 'virtio') {
                  push @$cmd, '-object', "iothread,id=iothread-$ds" if $drive->{iothread};
-@@ -3628,9 +3995,11 @@ sub config_to_command {
+@@ -3628,9 +4005,13 @@ sub config_to_command {
                      $queues = ",num_queues=$drive->{queues}";
                  }
  
++                # (sun4v-ldom: virtual disks, no controller)
 +                push @$devices, '-device', "$scsihw_type,id=$controller_prefix$controller$pciaddr$iothread$queues,bus=pciB"
-+                if !$scsicontroller->{$controller} && $arch eq 'sparc64';
++                if !$scsicontroller->{$controller} && $arch eq 'sparc64'
++                    && !PVE::QemuServer::Machine::sparc64_is_ldom($conf);
                  push @$devices, '-device',
                      "$scsihw_type,id=$controller_prefix$controller$pciaddr$iothread$queues"
 -                    if !$scsicontroller->{$controller};
@@ -965,7 +979,7 @@ index 1d665877..2ec095ba 100644
                  $scsicontroller->{$controller} = 1;
              }
  
-@@ -3642,6 +4011,17 @@ sub config_to_command {
+@@ -3642,6 +4023,17 @@ sub config_to_command {
                  $ahcicontroller->{$controller} = 1;
              }
  
@@ -983,7 +997,7 @@ index 1d665877..2ec095ba 100644
              my $live_restore = $live_restore_backing->{$ds};
  
              if (min_version($machine_version, 10, 0)) { # for the switch to -blockdev
-@@ -3686,8 +4066,29 @@ sub config_to_command {
+@@ -3686,8 +4078,29 @@ sub config_to_command {
          },
      );
  
@@ -1013,7 +1027,7 @@ index 1d665877..2ec095ba 100644
      for (my $i = 0; $i < $MAX_NETS; $i++) {
          my $netname = "net$i";
  
-@@ -3698,7 +4099,7 @@ sub config_to_command {
+@@ -3698,7 +4111,7 @@ sub config_to_command {
  
          $use_virtio = 1 if $d->{model} eq 'virtio';
  
@@ -1022,7 +1036,7 @@ index 1d665877..2ec095ba 100644
  
          my $netdevfull = print_netdev_full($vmid, $conf, $arch, $d, $netname);
          push @$devices, '-netdev', $netdevfull;
-@@ -3716,7 +4117,26 @@ sub config_to_command {
+@@ -3716,7 +4129,31 @@ sub config_to_command {
              $nets_host_mtu->{$netname},
          );
  
@@ -1031,6 +1045,11 @@ index 1d665877..2ec095ba 100644
 +        	# lance is builtin and not pluggable on the sparc platform. Peered with the netdev directly,
 +        	# so 'set_link net0' reaches it as on other architectures (link_down, bridge, tag changes).
 +        	push @$devices, '-net', "nic,model=lance,macaddr=$d->{macaddr},netdev=$netname";
++        } elsif ($arch eq 'sparc64' && $d->{model} eq 'vnet') {
++            # sun4v-ldom's virtual network device, served by a virtual switch inside QEMU
++            my $vnet = "sun4v-vnet,mac=$d->{macaddr},netdev=$netname,id=$netname";
++            $vnet .= ",mtu=$d->{mtu}" if $d->{mtu} && $d->{mtu} != 1;
++            push @$devices, '-device', $vnet;
 +        } elsif ($arch eq 'sparc64' && $sparc64_onboard_nic && $d->{model} eq 'sunhme') {
 +            # Sun's OpenBoot: the first sunhme is the Ultra 5's on-board one (bus A, 01.1, OpenBoot's
 +            # network@1,1 and its `net` alias), which only -net nic reaches (bus A takes no -device).
@@ -1050,7 +1069,7 @@ index 1d665877..2ec095ba 100644
      }
  
      if ($conf->{ivshmem}) {
-@@ -3739,6 +4159,11 @@ sub config_to_command {
+@@ -3739,6 +4176,11 @@ sub config_to_command {
  
      if (!$kvm) {
          push @$machineFlags, 'accel=tcg';
@@ -1062,7 +1081,7 @@ index 1d665877..2ec095ba 100644
      }
      my $power_state_flags =
          PVE::QemuServer::Machine::get_power_state_flags($machine_conf, $arch, $version_guard);
-@@ -3755,6 +4180,9 @@ sub config_to_command {
+@@ -3755,6 +4197,9 @@ sub config_to_command {
          $machine_type_min .= "+pve$required_pve_version";
      }
      push @$machineFlags, "type=${machine_type_min}";
@@ -1072,7 +1091,7 @@ index 1d665877..2ec095ba 100644
  
      PVE::QemuServer::Machine::assert_valid_machine_property($machine_conf);
  
-@@ -3975,7 +4403,7 @@ sub vm_deviceplug {
+@@ -3975,7 +4420,7 @@ sub vm_deviceplug {
          return if !qemu_netdevadd($vmid, $conf, $arch, $device, $deviceid);
  
          my $machine_type = PVE::QemuServer::Machine::qemu_machine_pxe($vmid, $conf);
@@ -1081,7 +1100,7 @@ index 1d665877..2ec095ba 100644
          my $use_old_bios_files = undef;
          ($use_old_bios_files, $machine_type) = qemu_use_old_bios_files($machine_type);
  
-@@ -4546,13 +4974,16 @@ sub vmconfig_hotplug_pending {
+@@ -4546,13 +4991,16 @@ sub vmconfig_hotplug_pending {
  
      my $hotplug_features =
          parse_hotplug_features(defined($conf->{hotplug}) ? $conf->{hotplug} : '1');
@@ -1099,7 +1118,7 @@ index 1d665877..2ec095ba 100644
          $usb_hotplug =
              $hotplug_features->{usb}
              && min_version($version, 7, 1)
-@@ -4619,7 +5050,8 @@ sub vmconfig_hotplug_pending {
+@@ -4619,7 +5067,8 @@ sub vmconfig_hotplug_pending {
                  );
              } elsif (is_valid_drivename($opt)) {
                  die "skip\n"
@@ -1109,7 +1128,7 @@ index 1d665877..2ec095ba 100644
                  vm_deviceunplug($vmid, $conf, $opt);
                  vmconfig_delete_or_detach_drive($vmid, $storecfg, $conf, $opt, $force);
              } elsif ($opt =~ m/^memory$/) {
-@@ -4711,7 +5143,7 @@ sub vmconfig_hotplug_pending {
+@@ -4711,7 +5160,7 @@ sub vmconfig_hotplug_pending {
                      $machine_type->(),
                  );
              } elsif (is_valid_drivename($opt)) {
@@ -1118,7 +1137,7 @@ index 1d665877..2ec095ba 100644
                  # some changes can be done without hotplug
                  my $drive = parse_drive($opt, $value);
                  if (drive_is_cloudinit($drive)) {
-@@ -4979,6 +5411,9 @@ sub vmconfig_update_net {
+@@ -4979,6 +5428,9 @@ sub vmconfig_update_net {
      if ($conf->{$opt}) {
          my $oldnet = PVE::QemuServer::Network::parse_net($conf->{$opt});
  
@@ -1128,7 +1147,7 @@ index 1d665877..2ec095ba 100644
          if (
              safe_string_ne($oldnet->{model}, $newnet->{model})
              || safe_string_ne($oldnet->{macaddr}, $newnet->{macaddr})
-@@ -5060,6 +5495,8 @@ sub vmconfig_update_net {
+@@ -5060,6 +5512,8 @@ sub vmconfig_update_net {
          }
      }
  
@@ -1137,7 +1156,7 @@ index 1d665877..2ec095ba 100644
      if ($hotplug) {
          PVE::Network::SDN::Vnets::add_next_free_cidr(
              $newnet->{bridge}, $conf->{name}, $newnet->{macaddr}, $vmid, undef, 1,
-@@ -5110,8 +5547,10 @@ sub vmconfig_update_disk {
+@@ -5110,8 +5564,10 @@ sub vmconfig_update_disk {
      my $drive = parse_drive($opt, $value);
  
      if ($conf->{$opt} && (my $old_drive = parse_drive($opt, $conf->{$opt}))) {
@@ -1150,7 +1169,7 @@ index 1d665877..2ec095ba 100644
          die "unable to change media type\n" if $media ne $oldmedia;
  
          if (!drive_is_cdrom($old_drive)) {
-@@ -5195,6 +5634,11 @@ sub vmconfig_update_disk {
+@@ -5195,6 +5651,11 @@ sub vmconfig_update_disk {
              }
  
          } else { # cdrom
@@ -1162,7 +1181,7 @@ index 1d665877..2ec095ba 100644
              eval { PVE::QemuServer::Blockdev::change_medium($storecfg, $vmid, $opt, $drive); };
              my $err = $@;
  
-@@ -5211,7 +5655,7 @@ sub vmconfig_update_disk {
+@@ -5211,7 +5672,7 @@ sub vmconfig_update_disk {
          }
      }
  
@@ -1171,7 +1190,7 @@ index 1d665877..2ec095ba 100644
      # hotplug new disks
      PVE::Storage::activate_volumes($storecfg, [$drive->{file}]) if $drive->{file} !~ m|^/dev/.+|;
      vm_deviceplug($storecfg, $conf, $vmid, $opt, $drive, $arch, $machine_type);
-@@ -5608,6 +6052,25 @@ sub vm_start_nolock {
+@@ -5608,6 +6069,25 @@ sub vm_start_nolock {
          }
  
          push @$cmd, '-uuid', $uuid if defined($uuid);
@@ -1197,7 +1216,7 @@ index 1d665877..2ec095ba 100644
      };
      if (my $err = $@) {
          eval { PVE::Storage::deactivate_volumes($storecfg, $vollist); };
-@@ -5722,6 +6185,9 @@ sub vm_start_nolock {
+@@ -5722,6 +6202,9 @@ sub vm_start_nolock {
              }
              close($tpm_writer);
  
@@ -1207,7 +1226,7 @@ index 1d665877..2ec095ba 100644
              my $exitcode = run_command($cmd, %run_params);
              eval { PVE::QemuServer::Virtiofs::close_sockets(@$virtiofs_sockets); };
              log_warn("closing virtiofs sockets failed - $@") if $@;
-@@ -5927,7 +6393,11 @@ sub vm_start_nolock {
+@@ -5927,7 +6410,11 @@ sub vm_start_nolock {
          PVE::QemuServer::Network::add_nets_bridge_fdb($conf, $vmid);
      }
  
@@ -1220,7 +1239,7 @@ index 1d665877..2ec095ba 100644
          eval {
              mon_cmd(
                  $vmid,
-@@ -6147,6 +6617,9 @@ sub vm_stop_cleanup {
+@@ -6147,6 +6634,9 @@ sub vm_stop_cleanup {
          # at this point, it should never be still running, so quiesce any warnings
          PVE::QemuServer::DBusVMState::qemu_del_dbus_vmstate($vmid, quiet => 1);
  
@@ -1230,7 +1249,7 @@ index 1d665877..2ec095ba 100644
          if (!$keepActive) {
              my $vollist = get_vm_volumes($conf);
              PVE::Storage::deactivate_volumes($storecfg, $vollist);
-@@ -6695,7 +7168,7 @@ sub restore_update_config_line {
+@@ -6695,7 +7185,7 @@ sub restore_update_config_line {
      } elsif ($line =~ m/^(net\d+):\s*(\S+)\s*$/) {
          # a backup can have network devices without a MAC address
          $res .= "$1: " . PVE::QemuServer::Network::add_missing_mac($2) . "\n";
@@ -1239,7 +1258,7 @@ index 1d665877..2ec095ba 100644
          my $virtdev = $1;
          my $value = $3;
          my $di = parse_drive($virtdev, $value);
-@@ -7088,8 +7561,12 @@ sub restore_proxmox_backup_archive {
+@@ -7088,8 +7578,12 @@ sub restore_proxmox_backup_archive {
              my $volid = $d->{volid};
              my $path = PVE::Storage::path($storecfg, $volid);
  
@@ -1254,7 +1273,7 @@ index 1d665877..2ec095ba 100644
  
              my @ns_arg;
              if (defined(my $ns = $scfg->{namespace})) {
-@@ -7176,6 +7653,7 @@ sub restore_proxmox_backup_archive {
+@@ -7176,6 +7670,7 @@ sub restore_proxmox_backup_archive {
          # these special drives are already restored before start
          delete $devinfo->{'drive-efidisk0'};
          delete $devinfo->{'drive-tpmstate0-backup'};
@@ -1262,7 +1281,7 @@ index 1d665877..2ec095ba 100644
  
          my $pbs_opts = {
              repo => $repo,
-@@ -7464,7 +7942,7 @@ sub live_import_from_files {
+@@ -7464,7 +7959,7 @@ sub live_import_from_files {
      my $sources_to_remove = [];
      for my $dev (keys %$mapping) {
          die "disk not support for live-restoring: '$dev'\n"
@@ -1271,7 +1290,7 @@ index 1d665877..2ec095ba 100644
  
          die "mapping contains disk '$dev' which does not exist in the config\n"
              if !exists($conf->{$dev});
-@@ -8068,6 +8546,8 @@ sub clone_disk {
+@@ -8068,6 +8563,8 @@ sub clone_disk {
              if $src_drivename eq 'efidisk0' || $dst_drivename eq 'efidisk0';
          die "cloning from/to TPM state requires TPM state\n"
              if $src_drivename eq 'tpmstate0' || $dst_drivename eq 'tpmstate0';
@@ -1280,7 +1299,7 @@ index 1d665877..2ec095ba 100644
  
          # This would lead to two device nodes in QEMU pointing to the same backing image!
          die "cannot change drive name when cloning disk from/to the same VM\n"
-@@ -8279,7 +8759,12 @@ sub bootorder_from_legacy {
+@@ -8279,7 +8776,12 @@ sub bootorder_from_legacy {
          sub {
              my ($ds, $drive) = @_;
  
@@ -1294,7 +1313,7 @@ index 1d665877..2ec095ba 100644
                  if ($bootindex_hash->{d}) {
                      $bootorder->{$ds} = $bootindex_hash->{d};
                      $bootindex_hash->{d} += 1;
-@@ -8317,9 +8802,14 @@ sub get_default_bootdevices {
+@@ -8317,9 +8819,14 @@ sub get_default_bootdevices {
      my $first = PVE::QemuServer::Drive::resolve_first_disk($conf, 0);
      push @ret, $first if $first;
  
@@ -1944,21 +1963,38 @@ index f974dfc9..69b5ae08 100644
      } else {
          if ($drive->{file} =~ m|^/|) {
 diff --git a/src/PVE/QemuServer/DriveDevice.pm b/src/PVE/QemuServer/DriveDevice.pm
-index 621fcc2b..89656fd1 100644
+index 621fcc2b..441593e6 100644
 --- a/src/PVE/QemuServer/DriveDevice.pm
 +++ b/src/PVE/QemuServer/DriveDevice.pm
-@@ -99,7 +99,9 @@ sub print_drivedevice_full {
+@@ -99,7 +99,26 @@ sub print_drivedevice_full {
          my $device_type =
              PVE::QemuServer::Drive::get_scsi_device_type($drive, $storecfg, $machine_version);
  
 -        if (!$conf->{scsihw} || $conf->{scsihw} =~ m/^lsi/ || $conf->{scsihw} eq 'pvscsi') {
-+        if ($arch eq 'sparc') {
++        if ($arch eq 'sparc64' && PVE::QemuServer::Machine::sparc64_is_ldom($conf)) {
++            # sparc64 sun4v-ldom: a virtual disk, scsiN the guest's disk N (cfg-handle), a CD-ROM
++            # with cdrom=on. It has the block device properties but no SCSI ones.
++            $device = "sun4v-vdisk,cfg-handle=$drive->{index}";
++            $device .= ",cdrom=on" if $drive->{media} && $drive->{media} eq 'cdrom';
++            if (!$use_blockdev || $drive->{file} ne 'none') {
++                $device .= ",drive=drive-$drive_id";
++            }
++            $device .= ",id=$drive_id";
++            if ($use_blockdev && !drive_is_cdrom($drive)) {
++                my $write_cache = 'on';
++                if (my $cache = $drive->{cache}) {
++                    $write_cache = 'off' if $cache eq 'writethrough' || $cache eq 'directsync';
++                }
++                $device .= ",write-cache=$write_cache";
++            }
++            return $device;
++        } elsif ($arch eq 'sparc') {
 +            $device = "scsi-$device_type,channel=0,scsi-id=$unit,lun=0";
 +        } elsif (!$conf->{scsihw} || $conf->{scsihw} =~ m/^lsi/ || $conf->{scsihw} eq 'pvscsi') {
              $device = "scsi-$device_type,bus=$controller_prefix$controller.0,scsi-id=$unit";
          } else {
              $device = "scsi-$device_type,bus=$controller_prefix$controller.0,channel=0,scsi-id=0"
-@@ -184,6 +186,16 @@ sub print_drivedevice_full {
+@@ -184,6 +203,16 @@ sub print_drivedevice_full {
              }
          }
          $device .= ",wwn=$drive->{wwn}" if $drive->{wwn};
@@ -1975,7 +2011,7 @@ index 621fcc2b..89656fd1 100644
      } elsif ($drive->{interface} eq 'usb') {
          die "implement me";
          #  -device ide-drive,bus=ide.1,unit=0,drive=drive-ide0-1-0,id=ide0-1-0
-@@ -191,7 +203,9 @@ sub print_drivedevice_full {
+@@ -191,7 +220,9 @@ sub print_drivedevice_full {
          die "unsupported interface type";
      }
  
@@ -1986,7 +2022,7 @@ index 621fcc2b..89656fd1 100644
  
      if (my $serial = $drive->{serial}) {
          $serial = _escape_qemu_arg_value(URI::Escape::uri_unescape($serial));
-@@ -211,6 +225,10 @@ sub print_drivedevice_full {
+@@ -211,6 +242,10 @@ sub print_drivedevice_full {
          }
      }
  
@@ -2119,7 +2155,7 @@ index 644287bc..2a103888 100644
      my $cachedmtime = $kvm_mtime->{$binary} // -1;
      return $kvm_user_version->{$binary}
 diff --git a/src/PVE/QemuServer/Machine.pm b/src/PVE/QemuServer/Machine.pm
-index 960af5a9..ae25188a 100644
+index 960af5a9..45dcb5f4 100644
 --- a/src/PVE/QemuServer/Machine.pm
 +++ b/src/PVE/QemuServer/Machine.pm
 @@ -5,9 +5,13 @@ use warnings;
@@ -2141,7 +2177,7 @@ index 960af5a9..ae25188a 100644
          type => 'string',
          pattern =>
 -            '(pc|pc(-i440fx)?-\d+(\.\d+)+(\+pve\d+)?(\.pxe)?|q35|pc-q35-\d+(\.\d+)+(\+pve\d+)?(\.pxe)?|virt(?:-\d+(\.\d+)+)?(\+pve\d+)?)',
-+            '(pc|pc(-i440fx)?-\d+(\.\d+)+(\+pve\d+)?(\.pxe)?|q35|pc-q35-\d+(\.\d+)+(\+pve\d+)?(\.pxe)?|virt(?:-\d+(\.\d+)+)?(\+pve\d+)?|(?:sun4[a-z]|SS-\d{1,2}|SS-600MP|LX)(?:\+pve\d+)?)',
++            '(pc|pc(-i440fx)?-\d+(\.\d+)+(\+pve\d+)?(\.pxe)?|q35|pc-q35-\d+(\.\d+)+(\+pve\d+)?(\.pxe)?|virt(?:-\d+(\.\d+)+)?(\+pve\d+)?|(?:sun4[a-z]|sun4v-ldom|SS-\d{1,2}|SS-600MP|LX)(?:\+pve\d+)?)',
          maxLength => 40,
          format_description => 'machine type',
          optional => 1,
@@ -2186,7 +2222,7 @@ index 960af5a9..ae25188a 100644
  };
  
  sub default_machine_for_arch {
-@@ -135,6 +166,670 @@ sub default_machine_for_arch {
+@@ -135,6 +166,814 @@ sub default_machine_for_arch {
      return $machine;
  }
  
@@ -2581,6 +2617,29 @@ index 960af5a9..ae25188a 100644
 +    return;
 +}
 +
++=head3 assert_vnet
++
++    assert_vnet($conf);
++
++Dies if a NIC of C<$conf> has the model C<vnet> on anything but sparc64 with C<machine: sun4v-ldom>:
++it is that machine's virtual network device (C<sun4v-vnet>), which no other machine has.
++
++=cut
++
++sub assert_vnet {
++    my ($conf) = @_;
++
++    my $ldom = PVE::QemuServer::Helpers::get_vm_arch($conf) eq 'sparc64' && sparc64_is_ldom($conf);
++    for my $opt (sort grep { m/^net\d+$/ && defined($conf->{$_}) } keys $conf->%*) {
++        my $net = eval { PVE::QemuServer::Network::parse_net($conf->{$opt}, 1) } or next;
++        die "$opt: the network device model 'vnet' is only supported on sparc64 with machine"
++            . " $PVE::QemuServer::Machine::SPARC64_LDOM_PROFILE->{machine}\n"
++            if $net->{model} eq 'vnet' && !$ldom;
++    }
++
++    return;
++}
++
 +=head3 assert_esp_irq_latency
 +
 +    assert_esp_irq_latency($conf);
@@ -2686,12 +2745,130 @@ index 960af5a9..ae25188a 100644
 +    'max-nics' => 4,
 +};
 +
++# The sparc64 logical domain profile (arch: sparc64, machine: sun4v-ldom): pve-qemu's sun4v-ldom
++# machine, Tiago Costa's port taken from LEMU (wsh-pve submodules/SPARC.md, "sun4v-ldom"). A sun4v
++# (UltraSPARC T1) logical domain with only virtual devices: QEMU is its hypervisor, the firmware is the
++# sun4v port of OpenBIOS (openbios-sun4v), disks and CD-ROMs are virtual disks (sun4v-vdisk) on scsi0
++# to scsi15, scsiN being the guest's disk N, NICs are virtual network devices (sun4v-vnet, model vnet)
++# and the console is the hypervisor console on serial0. No framebuffer, no sound, no PCI.
++our $SPARC64_LDOM_PROFILE = {
++    machine => 'sun4v-ldom',
++    firmware => 'openbios-sun4v',
++    # Solaris 10 1/13 boots with 4096 MB; with 4608 and 6144 it stops early (the firmware's claims of
++    # the kernel fail, then `boot_mapin(): No pp`), as far as the machine's author tested (1-4 GB)
++    'max-memory' => 4096,
++    # the most CPUs measured here: Solaris 10 1/13 with 1, 2 and 4 (the machine's author up to 32;
++    # QEMU takes 64)
++    'max-cpus' => 4,
++    vga => [qw(serial0 none)],
++    nic => [qw(vnet)],
++    # the machine takes four virtual network devices and sixteen virtual disks
++    'max-nics' => 4,
++    'max-disks' => 16,
++};
++
++=head3 sparc64_is_ldom
++
++    my $ldom = sparc64_is_ldom($conf);
++
++True if the sparc64 VM config C<$conf> asks for the logical domain machine (C<machine: sun4v-ldom>,
++C<$SPARC64_LDOM_PROFILE>) rather than sun4u.
++
++=cut
++
++sub sparc64_is_ldom {
++    my ($conf) = @_;
++
++    my $machine_conf = eval { parse_machine($conf->{machine}) } // {};
++    my $machine = $machine_conf->{type} // '';
++    $machine =~ s/\+pve\d+$//; # a snapshot's runningmachine
++    return $machine eq $SPARC64_LDOM_PROFILE->{machine} ? 1 : 0;
++}
++
++=head3 assert_sparc64_ldom_profile
++
++    assert_sparc64_ldom_profile($conf);
++
++Dies with a message naming the allowed values if the sparc64 VM config C<$conf> with C<machine:
++sun4v-ldom> doesn't match C<$SPARC64_LDOM_PROFILE>. C<assert_sparc64_profile> calls it.
++
++=cut
++
++sub assert_sparc64_ldom_profile {
++    my ($conf) = @_;
++
++    my $p = $SPARC64_LDOM_PROFILE;
++
++    my $bios = $conf->{bios} // $p->{firmware};
++    die "sparc64: $p->{machine} takes the firmware (bios) $p->{firmware}, not '$bios'\n"
++        if $bios ne $p->{firmware};
++
++    my $memory = PVE::QemuServer::Memory::get_current_memory($conf->{memory});
++    die "sparc64: $p->{machine} takes at most $p->{'max-memory'} MB of memory, not $memory\n"
++        if $memory > $p->{'max-memory'};
++
++    my $cpus = ($conf->{sockets} // 1) * ($conf->{cores} // 1);
++    die "sparc64: $p->{machine} takes at most $p->{'max-cpus'} CPUs (sockets x cores), not $cpus\n"
++        if $cpus > $p->{'max-cpus'};
++    die "sparc64: 'vcpus' can't be set, $p->{machine} starts all its CPUs\n"
++        if defined($conf->{vcpus});
++
++    die "sparc64: 'cpu' can't be set, the machine's default CPU is used\n"
++        if defined($conf->{cpu});
++
++    if (defined($conf->{vga}) && $conf->{vga} =~ m/^(?:type=)?([^,=]+)(?:,|$)/) {
++        my $vga = $1;
++        die "sparc64: $p->{machine} has no display, its console is the hypervisor console on"
++            . " serial0: vga must be one of " . join(', ', $p->{vga}->@*) . ", not '$vga'\n"
++            if !grep { $_ eq $vga } $p->{vga}->@*;
++    }
++
++    for my $opt (qw(serial1 serial2 serial3)) {
++        die "sparc64: $opt is not supported, $p->{machine} has one console (serial0)\n"
++            if defined($conf->{$opt});
++    }
++
++    die "sparc64: the QEMU guest agent is not supported\n"
++        if PVE::QemuServer::Agent::parse_guest_agent($conf->{agent})->{enabled};
++
++    die "sparc64: audio0 is not supported, $p->{machine} has no sound device\n"
++        if defined($conf->{audio0});
++
++    my @drives = grep { m/^(?:ide|sata|virtio|efidisk|tpmstate|floppy)\d+$/ && defined($conf->{$_}) }
++        sort keys $conf->%*;
++    die "sparc64: " . join(', ', @drives) . " can't be used, $p->{machine}'s disks and CD-ROMs are"
++        . " virtual disks on scsi0 to scsi" . ($p->{'max-disks'} - 1) . "\n"
++        if @drives;
++    for my $opt (grep { m/^scsi(\d+)$/ && defined($conf->{$_}) } sort keys $conf->%*) {
++        my ($index) = $opt =~ m/(\d+)$/;
++        die "sparc64: $opt can't be used, $p->{machine} takes " . $p->{'max-disks'}
++            . " virtual disks (scsi0 to scsi" . ($p->{'max-disks'} - 1) . ")\n"
++            if $index >= $p->{'max-disks'};
++    }
++
++    my @nets = map { "net$_" } sort { $a <=> $b }
++        map { m/^net(\d+)$/ && defined($conf->{$_}) ? ($1) : () } keys $conf->%*;
++    die "sparc64: $p->{machine} takes at most $p->{'max-nics'} virtual network devices, not "
++        . scalar(@nets) . " (" . join(', ', @nets) . ")\n"
++        if scalar(@nets) > $p->{'max-nics'};
++    for my $opt (@nets) {
++        my $net = PVE::QemuServer::Network::parse_net($conf->{$opt}, 1)
++            or die "sparc64: unable to parse $opt\n";
++        die "sparc64: network device model '$net->{model}' is not supported on $p->{machine}, use"
++            . " one of: " . join(', ', $p->{nic}->@*) . "\n"
++            if !grep { $_ eq $net->{model} } $p->{nic}->@*;
++    }
++
++    return;
++}
++
 +=head3 assert_sparc64_profile
 +
 +    assert_sparc64_profile($conf);
 +
 +Dies with a message naming the allowed values if the sparc64 VM config C<$conf> doesn't match
-+C<$SPARC64_PROFILE>. Callers check C<arch> first.
++C<$SPARC64_PROFILE>, or C<$SPARC64_LDOM_PROFILE> with C<machine: sun4v-ldom>. Callers check
++C<arch> first.
 +
 +=cut
 +
@@ -2700,10 +2877,13 @@ index 960af5a9..ae25188a 100644
 +
 +    my $p = $SPARC64_PROFILE;
 +
++    return assert_sparc64_ldom_profile($conf) if sparc64_is_ldom($conf);
++
 +    my $machine_conf = eval { parse_machine($conf->{machine}) } // {};
 +    my $machine = $machine_conf->{type} // $p->{machine};
 +    $machine =~ s/\+pve\d+$//; # a snapshot's runningmachine
-+    die "sparc64: machine '$machine' is not supported, use $p->{machine}\n"
++    die "sparc64: machine '$machine' is not supported, use $p->{machine} or"
++        . " $SPARC64_LDOM_PROFILE->{machine}\n"
 +        if $machine ne $p->{machine};
 +
 +    my $bios = $conf->{bios} // $p->{firmware};
@@ -2857,7 +3037,7 @@ index 960af5a9..ae25188a 100644
  sub assert_valid_machine_property {
      my ($machine_conf) = @_;
      if ($machine_conf->{viommu} && $machine_conf->{viommu} eq "intel") {
-@@ -169,6 +864,7 @@ my sub machine_base_type {
+@@ -169,6 +1008,7 @@ my sub machine_base_type {
      return 'q35' if $machine_type =~ m/q35/;
      return 'i440fx' if $machine_type =~ m/^pc/;
      return 'virt' if $machine_type =~ m/^virt/;
@@ -2865,7 +3045,7 @@ index 960af5a9..ae25188a 100644
  
      die "unable to determine machine base type '$machine_type'\n";
  }
-@@ -305,11 +1001,44 @@ sub machine_version_cmp {
+@@ -305,11 +1145,44 @@ sub machine_version_cmp {
      );
  }
  
@@ -2912,7 +3092,7 @@ index 960af5a9..ae25188a 100644
  }
  
  sub get_machine_pve_revisions {
-@@ -319,18 +1048,15 @@ sub get_machine_pve_revisions {
+@@ -319,18 +1192,15 @@ sub get_machine_pve_revisions {
          return $PVE_MACHINE_VERSION->{$1};
      }
  
@@ -2935,7 +3115,7 @@ index 960af5a9..ae25188a 100644
  }
  
  sub can_run_pve_machine_version {
-@@ -508,6 +1234,7 @@ sub get_power_state_flags {
+@@ -508,6 +1378,7 @@ sub get_power_state_flags {
  
      my $options = [];
  
@@ -2943,7 +3123,7 @@ index 960af5a9..ae25188a 100644
      # they're enabled by default in QEMU, so only add the flags to disable them
      if (!$s3) {
          push $options->@*, '-global', "${object}.disable_s3=1";
-@@ -515,6 +1242,7 @@ sub get_power_state_flags {
+@@ -515,6 +1386,7 @@ sub get_power_state_flags {
      if (!$s4) {
          push $options->@*, '-global', "${object}.disable_s4=1";
      }
@@ -2965,15 +3145,17 @@ index 61ed1a4e..f719024c 100644
  	DriveDevice.pm	\
  	Helpers.pm	\
 diff --git a/src/PVE/QemuServer/Network.pm b/src/PVE/QemuServer/Network.pm
-index 5edde5bd..8f2989a7 100644
+index 5edde5bd..40d64593 100644
 --- a/src/PVE/QemuServer/Network.pm
 +++ b/src/PVE/QemuServer/Network.pm
-@@ -28,6 +28,8 @@ my $nic_model_list = [
+@@ -28,6 +28,10 @@ my $nic_model_list = [
      'rtl8139',
      'virtio',
      'vmxnet3',
 +    'sunhme',
 +    'lance',
++    # sparc64 sun4v-ldom's virtual network device (sun4v-vnet)
++    'vnet',
  ];
  
  my $net_fmt_bridge_descr = <<__EOD__;
@@ -5707,14 +5889,173 @@ index 00000000..c5e1aa79
 +net10: e1000=BC:24:11:B2:46:07,bridge=vmbr0
 +net2: rtl8139=BC:24:11:B2:46:05,bridge=vmbr0
 +net3: ne2k_pci=BC:24:11:B2:46:06,bridge=vmbr0
+diff --git a/src/test/cfg2cmd/sparc64-ldom-audio-error.conf b/src/test/cfg2cmd/sparc64-ldom-audio-error.conf
+new file mode 100644
+index 00000000..a797809e
+--- /dev/null
++++ b/src/test/cfg2cmd/sparc64-ldom-audio-error.conf
+@@ -0,0 +1,6 @@
++# TEST: sparc64 sun4v-ldom has no sound device
++# EXPECT_ERROR: sparc64: audio0 is not supported, sun4v-ldom has no sound device
++arch: sparc64
++audio0: device=AC97,driver=none
++machine: sun4v-ldom
++memory: 1024
+diff --git a/src/test/cfg2cmd/sparc64-ldom-bios-error.conf b/src/test/cfg2cmd/sparc64-ldom-bios-error.conf
+new file mode 100644
+index 00000000..79196366
+--- /dev/null
++++ b/src/test/cfg2cmd/sparc64-ldom-bios-error.conf
+@@ -0,0 +1,6 @@
++# TEST: sparc64 sun4v-ldom takes only its own firmware
++# EXPECT_ERROR: sparc64: sun4v-ldom takes the firmware (bios) openbios-sun4v, not 'openbios-sparc64'
++arch: sparc64
++bios: openbios-sparc64
++machine: sun4v-ldom
++memory: 1024
+diff --git a/src/test/cfg2cmd/sparc64-ldom-cpus-error.conf b/src/test/cfg2cmd/sparc64-ldom-cpus-error.conf
+new file mode 100644
+index 00000000..76fd1bf0
+--- /dev/null
++++ b/src/test/cfg2cmd/sparc64-ldom-cpus-error.conf
+@@ -0,0 +1,6 @@
++# TEST: sparc64 sun4v-ldom refuses more CPUs than were tested
++# EXPECT_ERROR: sparc64: sun4v-ldom takes at most 4 CPUs (sockets x cores), not 16
++arch: sparc64
++cores: 16
++machine: sun4v-ldom
++memory: 1024
+diff --git a/src/test/cfg2cmd/sparc64-ldom-ide-error.conf b/src/test/cfg2cmd/sparc64-ldom-ide-error.conf
+new file mode 100644
+index 00000000..7794e547
+--- /dev/null
++++ b/src/test/cfg2cmd/sparc64-ldom-ide-error.conf
+@@ -0,0 +1,6 @@
++# TEST: sparc64 sun4v-ldom refuses an IDE disk (its disks are virtual disks on scsiN)
++# EXPECT_ERROR: sparc64: ide0 can't be used, sun4v-ldom's disks and CD-ROMs are virtual disks on scsi0 to scsi15
++arch: sparc64
++ide0: local:8006/vm-8006-disk-0.raw,size=2G
++machine: sun4v-ldom
++memory: 1024
+diff --git a/src/test/cfg2cmd/sparc64-ldom-memory-error.conf b/src/test/cfg2cmd/sparc64-ldom-memory-error.conf
+new file mode 100644
+index 00000000..44edf950
+--- /dev/null
++++ b/src/test/cfg2cmd/sparc64-ldom-memory-error.conf
+@@ -0,0 +1,5 @@
++# TEST: sparc64 sun4v-ldom refuses more memory than boots
++# EXPECT_ERROR: sparc64: sun4v-ldom takes at most 4096 MB of memory, not 16384
++arch: sparc64
++machine: sun4v-ldom
++memory: 16384
+diff --git a/src/test/cfg2cmd/sparc64-ldom-nic-error.conf b/src/test/cfg2cmd/sparc64-ldom-nic-error.conf
+new file mode 100644
+index 00000000..fe68c3d4
+--- /dev/null
++++ b/src/test/cfg2cmd/sparc64-ldom-nic-error.conf
+@@ -0,0 +1,6 @@
++# TEST: sparc64 sun4v-ldom takes only virtual network devices
++# EXPECT_ERROR: sparc64: network device model 'sunhme' is not supported on sun4v-ldom, use one of: vnet
++arch: sparc64
++machine: sun4v-ldom
++memory: 1024
++net0: sunhme=BC:24:11:B2:46:03,bridge=vmbr0
+diff --git a/src/test/cfg2cmd/sparc64-ldom-scsi16-error.conf b/src/test/cfg2cmd/sparc64-ldom-scsi16-error.conf
+new file mode 100644
+index 00000000..6ac79903
+--- /dev/null
++++ b/src/test/cfg2cmd/sparc64-ldom-scsi16-error.conf
+@@ -0,0 +1,6 @@
++# TEST: sparc64 sun4v-ldom takes sixteen virtual disks
++# EXPECT_ERROR: sparc64: scsi16 can't be used, sun4v-ldom takes 16 virtual disks (scsi0 to scsi15)
++arch: sparc64
++machine: sun4v-ldom
++memory: 1024
++scsi16: local:8006/vm-8006-disk-0.raw,size=2G
+diff --git a/src/test/cfg2cmd/sparc64-ldom-serial1-error.conf b/src/test/cfg2cmd/sparc64-ldom-serial1-error.conf
+new file mode 100644
+index 00000000..0d60d295
+--- /dev/null
++++ b/src/test/cfg2cmd/sparc64-ldom-serial1-error.conf
+@@ -0,0 +1,6 @@
++# TEST: sparc64 sun4v-ldom has one console
++# EXPECT_ERROR: sparc64: serial1 is not supported, sun4v-ldom has one console (serial0)
++arch: sparc64
++machine: sun4v-ldom
++memory: 1024
++serial1: socket
+diff --git a/src/test/cfg2cmd/sparc64-ldom-vga-error.conf b/src/test/cfg2cmd/sparc64-ldom-vga-error.conf
+new file mode 100644
+index 00000000..c283e2b6
+--- /dev/null
++++ b/src/test/cfg2cmd/sparc64-ldom-vga-error.conf
+@@ -0,0 +1,6 @@
++# TEST: sparc64 sun4v-ldom has no display
++# EXPECT_ERROR: sparc64: sun4v-ldom has no display, its console is the hypervisor console on serial0: vga must be one of serial0, none, not 'std'
++arch: sparc64
++machine: sun4v-ldom
++memory: 1024
++vga: std
+diff --git a/src/test/cfg2cmd/sparc64-ldom.conf b/src/test/cfg2cmd/sparc64-ldom.conf
+new file mode 100644
+index 00000000..18c45c98
+--- /dev/null
++++ b/src/test/cfg2cmd/sparc64-ldom.conf
+@@ -0,0 +1,12 @@
++# TEST: sparc64 sun4v-ldom (Solaris 10 in a logical domain): openbios-sun4v, 4 CPUs, 4 GB, the disk and the DVD as virtual disks (sun4v-vdisk, scsiN = cfg-handle N), a virtual network device (sun4v-vnet), the hypervisor console on serial0, no display
++arch: sparc64
++boot: order=scsi0;scsi1;net0
++cores: 4
++machine: sun4v-ldom
++memory: 4096
++name: sol10-ldom
++net0: vnet=BC:24:11:B2:46:05,bridge=vmbr0
++ostype: solaris
++scsi0: local:8006/vm-8006-disk-0.raw,size=16G
++scsi1: local:iso/zero.iso,media=cdrom,size=112M
++serial0: socket
+diff --git a/src/test/cfg2cmd/sparc64-ldom.conf.cmd b/src/test/cfg2cmd/sparc64-ldom.conf.cmd
+new file mode 100644
+index 00000000..771c0626
+--- /dev/null
++++ b/src/test/cfg2cmd/sparc64-ldom.conf.cmd
+@@ -0,0 +1,28 @@
++/usr/bin/qemu-system-sparc64 \
++  -id 8006 \
++  -name sol10-ldom \
++  -no-shutdown \
++  -chardev 'socket,id=qmp,path=/var/run/qemu-server/8006.qmp,server=on,wait=off' \
++  -object 'monitor-qmp,chardev=qmp,id=monitor-qmp' \
++  -chardev 'socket,id=qmp-event,path=/var/run/qmeventd.sock,reconnect-ms=5000' \
++  -object 'monitor-qmp,chardev=qmp-event,id=monitor-qmp-event' \
++  -pidfile /var/run/qemu-server/8006.pid \
++  -daemonize \
++  -bios openbios-sun4v \
++  -smp '4,sockets=1,cores=4,maxcpus=4' \
++  -nodefaults \
++  -boot 'menu=on,strict=on,reboot-timeout=1000,splash=/usr/share/qemu-server/bootsplash.jpg' \
++  -nographic \
++  -m 4096 \
++  -object '{"id":"throttle-drive-scsi0","limits":{},"qom-type":"throttle-group"}' \
++  -object '{"id":"throttle-drive-scsi1","limits":{},"qom-type":"throttle-group"}' \
++  -chardev 'socket,id=serial0,path=/var/run/qemu-server/8006.serial0,server=on,wait=off' \
++  -serial chardev:serial0 \
++  -iscsi 'initiator-name=iqn.1993-08.org.debian:01:aabbccddeeff' \
++  -blockdev '{"detect-zeroes":"on","discard":"ignore","driver":"throttle","file":{"cache":{"direct":true,"no-flush":false},"detect-zeroes":"on","discard":"ignore","driver":"raw","file":{"aio":"io_uring","cache":{"direct":true,"no-flush":false},"detect-zeroes":"on","discard":"ignore","driver":"file","filename":"/var/lib/vz/images/8006/vm-8006-disk-0.raw","node-name":"e3b2553803d55d43b9986a0aac3e9a7","read-only":false},"node-name":"f3b2553803d55d43b9986a0aac3e9a7","read-only":false},"node-name":"drive-scsi0","read-only":false,"throttle-group":"throttle-drive-scsi0"}' \
++  -device 'sun4v-vdisk,cfg-handle=0,drive=drive-scsi0,id=scsi0,write-cache=on' \
++  -blockdev '{"driver":"throttle","file":{"cache":{"direct":false,"no-flush":false},"driver":"raw","file":{"aio":"io_uring","cache":{"direct":false,"no-flush":false},"driver":"file","filename":"/var/lib/vz/template/iso/zero.iso","node-name":"e73941fca46ff33f13ba9ab307b51b3","read-only":true},"node-name":"f73941fca46ff33f13ba9ab307b51b3","read-only":true},"node-name":"drive-scsi1","read-only":true,"throttle-group":"throttle-drive-scsi1"}' \
++  -device 'sun4v-vdisk,cfg-handle=1,cdrom=on,drive=drive-scsi1,id=scsi1' \
++  -netdev 'type=tap,id=net0,ifname=tap8006i0,script=/usr/libexec/qemu-server/pve-bridge,downscript=/usr/libexec/qemu-server/pve-bridgedown' \
++  -device 'sun4v-vnet,mac=BC:24:11:B2:46:05,netdev=net0,id=net0' \
++  -machine 'accel=tcg,type=sun4v-ldom+pve0'
 diff --git a/src/test/cfg2cmd/sparc64-machine-error.conf b/src/test/cfg2cmd/sparc64-machine-error.conf
 new file mode 100644
-index 00000000..e086ee48
+index 00000000..f1093218
 --- /dev/null
 +++ b/src/test/cfg2cmd/sparc64-machine-error.conf
 @@ -0,0 +1,5 @@
 +# TEST: sparc64 refuses sun4v (the sun4u OpenBIOS can't run on it)
-+# EXPECT_ERROR: sparc64: machine 'sun4v' is not supported, use sun4u
++# EXPECT_ERROR: sparc64: machine 'sun4v' is not supported, use sun4u or sun4v-ldom
 +arch: sparc64
 +machine: sun4v
 +memory: 512
@@ -6041,6 +6382,18 @@ index 00000000..7f6a388a
 +ide0: local:8006/vm-8006-disk-0.raw,size=2G
 +memory: 512
 +virtio0: local:8006/vm-8006-disk-1.raw,size=1G
+diff --git a/src/test/cfg2cmd/sparc64-vnet-sun4u-error.conf b/src/test/cfg2cmd/sparc64-vnet-sun4u-error.conf
+new file mode 100644
+index 00000000..0615a261
+--- /dev/null
++++ b/src/test/cfg2cmd/sparc64-vnet-sun4u-error.conf
+@@ -0,0 +1,6 @@
++# TEST: the vnet NIC model is sun4v-ldom's; sun4u refuses it with its model list
++# EXPECT_ERROR: sparc64: network device model 'vnet' is not supported, use one of: sunhme, virtio, e1000, rtl8139, ne2k_pci
++arch: sparc64
++machine: sun4u
++memory: 1024
++net0: vnet=BC:24:11:B2:46:03,bridge=vmbr0
 diff --git a/src/test/cfg2cmd/sparc64-wizard-default.conf b/src/test/cfg2cmd/sparc64-wizard-default.conf
 new file mode 100644
 index 00000000..0aa87f76
@@ -7070,6 +7423,16 @@ index 00000000..153bc09f
 +memory: 512
 +ostype: l26
 +vga: ati
+diff --git a/src/test/cfg2cmd/x86-vnet-error.conf b/src/test/cfg2cmd/x86-vnet-error.conf
+new file mode 100644
+index 00000000..4d33c172
+--- /dev/null
++++ b/src/test/cfg2cmd/x86-vnet-error.conf
+@@ -0,0 +1,4 @@
++# TEST: the vnet NIC model is only for sparc64 sun4v-ldom
++# EXPECT_ERROR: net0: the network device model 'vnet' is only supported on sparc64 with machine sun4v-ldom
++memory: 1024
++net0: vnet=BC:24:11:B2:46:03,bridge=vmbr0
 diff --git a/src/test/hotplug/sparc32-cd-as-disk-change.conf b/src/test/hotplug/sparc32-cd-as-disk-change.conf
 new file mode 100644
 index 00000000..d0b32826

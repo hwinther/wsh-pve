@@ -252,6 +252,13 @@ maintains the patches.
 | `0322-hw-audio-cs4231-split-the-codec-core-out-of-the-APC-` | The CS4231's codec side moves out of `cs4231.c` into `cs4231-codec.c` and `include/hw/audio/cs4231-codec.h` (a `CS4231Codec` in the device: its registers, the formats and rates, the DAC volume, the playback clock and FIFO), so the Ultra 5/10's EBus (PCIO) DMA can use it later; `cs4231.c` keeps the APC. The DMA engine hears from the codec through `CS4231CodecOps` (`reg_written`, `play_feed`). No change in behaviour: the vmstate keeps its version, fields and subsections in the same order and sizes (`-dump-vmstate` of an SS-5; the old `regs[16]` is now the codec's four and the APC's twelve), and the `migrate` and `migrate-fifo` cases pass both ways between a binary with it and one without; `sun4m-cs4231-test` 16/16 | ours, on LEMU's CS4231 (0028) | not in QEMU (changes LEMU-origin code, not proposed) |
 | `0323-hw-audio-cs4231-record-through-the-APC-s-capture-DMA` | The SS-5 records: the APC's capture registers (CVA, CC, CNVA, CNC) work as the playback ones do since 0317 (a next buffer moves in at once when the pipe is empty; CI, CMI, CD, CM; GO off, or CEN off while paused, drops the buffers; an unwritable buffer gives EI), CI and CMI set the codec's CI and INT, and the codec records the audiodev's input on a 10 ms clock in the capture format (u-law, A-law, 8-bit, 16-bit LE and BE; ADPCM records silence), handing each tick to the DMA engine in ten parts. New subsection `cs4231/capture`, traces `cs4231_capture_*`. Solaris 2.6, 8 and 9, SunOS 4.1.4 and NetBSD 11.1 record the lab's 400 Hz tone ("Recording through the CS4231") | ours, on LEMU's CS4231 (0028) | not in QEMU (changes LEMU-origin code, not proposed) |
 | `0324-tests-qtest-test-CS4231-capture-on-the-SS-5` | `sun4m-cs4231-test` cases `capture` (load, CI, the next buffer, CMI, reload, GO off), `capture-halt` (NetBSD's `halt_input`), `capture-formats` (A-law, 16-bit BE stereo, mode 1 8-bit), `capture-error` (EI) and `capture-migrate`, with `-audiodev none`: 21 cases in all. The capture cases fail without 0323 and pass with it | ours | not in QEMU (tests LEMU-origin code, not proposed) |
+||||||| Stash base
+| `0325-hw-sparc64-the-sun4v-ldom-machine-a-logical-domain-w` | Tiago Costa's `-M sun4v-ldom`: a sun4v (UltraSPARC T1) logical domain as a guest of a sun4v server sees it. QEMU answers the hypervisor API itself, the CPUs run guest-only, the firmware is `openbios-sun4v` (OpenBIOS 0043) and the devices are served over logical domain channels: virtual disks (`sun4v-vdisk`), virtual network devices on a virtual switch (`sun4v-vnet`), Domain Services, an SNMP agent, the hypervisor console on the first serial port. Up to 64 vCPUs: Solaris 10 runs with several CPUs (not with more than 4 GB; "sparc64: sun4v-ldom"). Ported to 11.1.3: the timer callbacks keep `timer->latched`, the guest-only access fault comes before `0245`'s log, `helper_atomic_bad_asi()` next to our `helper_ld_asi()`, inject-nmi through `nmi_monitor_handler` | [LEMU `a618841e`](https://github.com/tenox7/lemu/commit/a618841e03de7a834d8718e99eae4733c62be5e4), Tiago Costa | not in QEMU (LEMU origin, not proposed) |
+| `0326-hw-sparc64-sun4v-ldom-loads-its-OpenBIOS-as-an-ELF-f` | `openbios-sun4v` is loaded as an ELF file (the build's `openbios-builtin.elf`, as `openbios-sparc64`) | [LEMU `88669586`](https://github.com/tenox7/lemu/commit/886695861804a25987c8e1438a247b8fd21733f0), Tiago Costa | not in QEMU (LEMU origin, not proposed) |
+| `0327-docs-the-sun4v-ldom-machine` | The machine's documentation: `docs/system/sparc/sun4v-ldom.rst` (options, devices, OpenBoot variables, guests tried) and `docs/specs/sun4v-ldom.rst` (the hypervisor API, channels and machine description it implements) | [LEMU `7b0b12b8`](https://github.com/tenox7/lemu/commit/7b0b12b82e2092e33d7342c346c61a6de0a196d8), Tiago Costa | not in QEMU (LEMU origin, not proposed) |
+| `0328-docs-more-on-sun4v-ldom` | More of it: the machine in the emulation overview and the sparc64 target page | [LEMU `78d5c33b`](https://github.com/tenox7/lemu/commit/78d5c33b68d69415e8a501269c771ad46178eefd), Tiago Costa | not in QEMU (LEMU origin, not proposed) |
+| `0329-hw-sparc64-sun4v-null-a-device-that-does-nothing-for` | `sun4v-null`, a device that does nothing, for libvirt's default balloon and USB controller (qemu-server doesn't use it) | [LEMU `4b88b546`](https://github.com/tenox7/lemu/commit/4b88b5466e21fad54372790de93c8cccce0760af), Tiago Costa | not in QEMU (LEMU origin, not proposed) |
+| `0330-configs-a-sparc64-build-with-only-the-sun4v-ldom-mac` | `configs/devices/sparc64-softmmu/sun4v-ldom.mak`, a `qemu-system-sparc64` with only that machine (the package doesn't use it) | [LEMU `a9b925d9`](https://github.com/tenox7/lemu/commit/a9b925d975cf26cfb2793be39d68f49b2f038bc8), Tiago Costa | not in QEMU (LEMU origin, not proposed) |
 
 The ESCC, cg3, SunOS idle, `%fsr` (0026) and CS4231 sound (0028-0029) patches are by Antoni Sawicki, from [LEMU](https://github.com/tenox7/lemu), a QEMU
 fork for vintage machines (GPLv2, like QEMU). LEMU states that its code won't be sent to QEMU, so we
@@ -532,11 +539,12 @@ build date (within two days of the package's `qemu-system-sparc64`; QEMU 11.1.3'
 | `0048-sparc64-poll-the-ide-status-every-10-us` | `ob_ide_wait_stat` waited 1 ms each time it saw the drive busy, which it is between the sectors of a read; Solaris 10's boot block spent 78 s at `Evaluating FCode...` reading its boot archive (LEMU: 24 s with it). Polls every 10 us, 5 s in all. LEMU's ([LEMU `03674b7d`](https://github.com/tenox7/lemu/commit/03674b7d31cd05a802207c6f1275b399c67015d1)) | LEMU origin, not for OpenBIOS |
 | `0049-sparc64-stop-the-tick-compare-when-the-client-takes-the-trap-table` | `entry.S` arms `%tick_cmpr` for the firmware's 100 Hz clock and nothing disabled it, so the client inherited an enabled compare; since `wsh/0246` a client's `%tick` write re-arms it. NetBSD 11.1 zeroes `%tick` in `cpu_initclocks()` and lowers `%pil` before it sets `ci_tick_ih`, and panicked early in about one boot in three (`data fault: pc=1011984 ... addr=0`, tt=4e). `SUNW,set-trap-table` now disables the compare and clears a pending tick interrupt, as Sun's OpenBoot 3.31 does when the client takes over ("NetBSD's early tick panic on sun4u") | not reported (the stale compare is upstream's too; only `wsh/0246` makes it fire) |
 
-`0043-sun4v-add-the-sun4v-ldom-architecture` is the firmware of LEMU's `-M sun4v-ldom` (Tiago
-Costa's sun4v port of OpenBIOS, taken by LEMU in [LEMU `ad9980b6`](https://github.com/tenox7/lemu/commit/ad9980b6a1)). **Carried, not tested
-here**: pve-qemu has no `sun4v-ldom` machine, so the Dockerfile leaves `-sun4v-` patches out of both
-images; it is kept to build on later. Checked once (2026-12-12): alone on OpenBIOS `e5ac46dd24` it
-applies and builds (`switch-arch sun4v`), 708,672 bytes as LEMU's `pc-bios/openbios-sun4v`.
+`0043-sun4v-add-the-sun4v-ldom-architecture` is the firmware of `-M sun4v-ldom` (`wsh/0325`; Tiago
+Costa's sun4v port of OpenBIOS, taken by LEMU in [LEMU `ad9980b6`](https://github.com/tenox7/lemu/commit/ad9980b6a1)). The Dockerfile builds it on its
+own, from plain OpenBIOS with only the `-sun4v-` patches (`switch-arch sun4v`), as `openbios-sun4v`:
+an optional extra like `openbios-sparc64` (`WARNING: openbios-sun4v not built, -M sun4v-ldom has no
+firmware` when it fails), installed by `debian/rules` into `/usr/share/kvm`; QEMU has no image of it.
+708,672 bytes, the size of LEMU's `pc-bios/openbios-sun4v` ("sun4v-ldom").
 
 `openbios/m64/m64.fth` is the Rage Pro's FCode (`wsh/0221`), LEMU's `machines/sun4u/m64`
 ([LEMU `cfe1ff6f`](https://github.com/tenox7/lemu/commit/cfe1ff6fa7): UltraViolet's FCode by Andy Taylor, MIT, `openbios/m64/LICENSE`, without its
@@ -6670,7 +6678,7 @@ The package build was checked on the lab host the way CI builds it (`make pve-qe
 minutes together, and `check-qemu-extras.sh` against the build tree and on the bare `.deb` lists
 3dfx, openbios, openbios-sparc64 and sun-proms present.
 
-**sun4v and niagara.** `-M sun4v` with `openbios-sparc64` (the only firmware in the package) stops QEMU
+**sun4v and niagara.** (For `-M sun4v-ldom`, which has its own firmware, see "sparc64: sun4v-ldom".) `-M sun4v` with `openbios-sparc64` stops QEMU
 at once: `qemu: fatal: Trap 0x0010 while trap level (6) >= MAXTL (6), Error state`, `pc:
 0000000000000200` (the sun4u OpenBIOS can't run on a sun4v CPU, which starts in hyperprivileged mode),
 with or without a NetBSD, OpenBSD or Debian CD; no sun4v guest kernel is reached, whatever the CD
@@ -6757,7 +6765,7 @@ Done for sparc64 (was → now), in `submodules/qemu-server.patch` and mirrored i
 | PCI slots | NIC and every SCSI/virtio controller on `pciB`; a fifth device stopped QEMU (`no slot/function available`) | only NICs go there (the controllers are refused): at most four, refused with `sparc64: at most 4 network devices fit on PCI bus B, not 5 (...)` |
 | CPUs | `-smp 1,...` from sockets × cores; QEMU refused more | sockets × cores > 1 refused; the `cpu` option refused (it was never passed) |
 | RAM | anything | at most 8192 MB, the largest size measured (without OpenBIOS patches 0013-0015 4096 MB panics NetBSD and 8192 MB stops OpenBIOS, see "More than 3 GB"); the wizard presets 512 MB |
-| Machine | `sun4[a-z]` | `sun4u` only (`sun4v` refused; `niagara` never matched the machine format) |
+| Machine | `sun4[a-z]` | `sun4u`, or `sun4v-ldom` with its own profile ("sparc64: sun4v-ldom"); `sun4v` refused, `niagara` never matched the machine format |
 | Firmware | no `-bios` unless `bios` is set | `bios` unset or `openbios-sparc64` |
 | virtio-balloon | `virtio-balloon-pci` without a bus: it took one of pciB's four slots (with four NICs QEMU refused the fourth, `PCI: no slot/function available for rtl8139`), and OpenBIOS can't manage it (`Cannot manage 'undefined' PCI device type`) | none, and no balloon polling at start: four NICs fit |
 | Hotplug, arch | off for sparc; arch on create only | as was |
@@ -7416,7 +7424,7 @@ Taken from tenox7/lemu `master` (`8734e84680`), LEMU's own code, the author kept
 without the IDE and PHY stalls (`wsh/0218`-`0220`), the Ultra 5/10's ATI Rage Pro for `-vga ati`
 (`wsh/0221`, OpenBIOS 0046, the FCode ROM from `openbios/m64`), a Sun keyboard and mouse
 (`wsh/0222`, OpenBIOS 0047), and OpenBIOS 0044 and 0045. OpenBIOS 0043 (`-M sun4v-ldom`'s firmware)
-is carried and not built. `wsh/0218` (LEMU's IDE property `cmd-during-drq`, 2026-12-01, made for
+was carried and not built then (built since `wsh/0325`, "sun4v-ldom"). `wsh/0218` (LEMU's IDE property `cmd-during-drq`, 2026-12-01, made for
 UnixWare 1.0 on the pc) came along because `wsh/0219` sets it: without it every sun4u machine with
 an IDE disk stopped with `can't apply global ide-hd.cmd-during-drq=on` (seen in
 `sun4u-cmd646-test`). `wsh/0221` adds `-vga ati` (QEMU 11.1.3 has no such option; LEMU's came with
@@ -8093,8 +8101,8 @@ the self-built firmware stay outside the repository and the package.
 
 LEMU has a second sun4v machine, `-M sun4v-ldom` by Tiago Costa (LEMU `a618841e03` and five
 follow-ups: a hypervisor, logical domain channels and a virtual disk in QEMU, about 11,000 lines).
-Its QEMU side is not carried; its firmware, OpenBIOS 0043, is, not built and not tested here
-(`upstream/lemu-port.md`, "In LEMU, not in wsh-pve").
+Since `wsh/0325`-`0330` (2026-12-19) it is carried, with its firmware `openbios-sun4v`, and is the
+way to run Solaris 10 with several CPUs: see "sparc64: sun4v-ldom" below.
 
 **Sources.** The unix0.cc articles (2026-07 to 2026-10: "the first touch", "Machine Description"
 parts 1 and 2, "Solaris u10/u11 is successfully booted on 1GB config (tlb MD fix)", "256MB page
@@ -8261,6 +8269,54 @@ the disk and network models are done and the firmware is ours to patch. Revisit 
 unix0.cc QEMU stack (vpci, CMD646 for sun4v, strand halt) is published or reaches upstream: then the
 firmware can be built in CI from `sun4v-qemu-kit` and the remaining work is mostly packaging and
 qemu-server.
+
+## sparc64: sun4v-ldom
+
+`-M sun4v-ldom` (pve-qemu `wsh/0325`-`0330`) is Tiago Costa's sun4v machine, taken from LEMU with
+its author's commits ([LEMU `a618841e`](https://github.com/tenox7/lemu/commit/a618841e03de7a834d8718e99eae4733c62be5e4) and five follow-ups). It is not a model of a
+real server: it is what a guest domain of a sun4v server (an UltraSPARC T1 under Logical Domains)
+sees. QEMU answers the sun4v hypervisor API itself (no hypervisor image; the CPUs run guest-only),
+writes the machine description, and serves the guest's devices over logical domain channels with
+the protocols of Solaris' own `vdc`, `vnet` and `ds` drivers. The firmware is the sun4v port of
+OpenBIOS (`openbios-sun4v`, OpenBIOS patch 0043, built by `openbios/Dockerfile`). The machine's own
+documentation comes with it (`docs/system/sparc/sun4v-ldom.rst`, `docs/specs/sun4v-ldom.rst`).
+
+What it gives that sun4u doesn't: **several CPUs** (QEMU takes up to 64; Solaris starts them with
+the hypervisor's `cpu_start`), and idle CPUs that yield. Not more memory: past 4096 MB Solaris
+stops early (below).
+What it doesn't have, by design: **no graphics, no PCI, no sound, no USB**. The console is the
+hypervisor console on the first serial port; disks and CD-ROMs are virtual disks (`sun4v-vdisk`, up
+to 16), NICs virtual network devices on a virtual switch inside QEMU (`sun4v-vnet`, up to 4). No
+live migration or `savevm`. The `nvram=FILE` machine option keeps the OpenBoot variables `eeprom(1)`
+sets; qemu-server doesn't pass it, so they last until the VM stops (qemu-server's `nvram0` is the
+sparc32 M48T08 only).
+
+**qemu-server** (`machine: sun4v-ldom`, `$SPARC64_LDOM_PROFILE`): firmware `openbios-sun4v`, up to 4
+CPUs (sockets × cores; the most measured here) and 4096 MB (the most that boots), disks and CD-ROMs on `scsi0`-`scsi15`
+as virtual disks with `cfg-handle` N (the guest's disk N; no SCSI controller), the NIC model
+`vnet` (`-device sun4v-vnet`, MTU passed), `vga` `serial0` (default, `-nographic`) or `none`, one
+serial port. Refused with a message: other displays, `serial1`-`3`, `audio0`, IDE/SATA/virtio/EFI/TPM
+disks and floppies, other NIC models, the guest agent, `cpu`, `vcpus`, another `bios`; `vnet` on
+any other machine. No boot letter: the firmware boots `disk` and stops at its `0 >` prompt when that
+has nothing to boot; `boot cdrom` there starts the CD. The web UI doesn't offer the machine yet
+(pve-manager unchanged): set `machine: sun4v-ldom` and `net0: vnet=...` through `qm set` or the API.
+
+**Measured** (2026-12-19, the lab image, `scenarios/solaris10-install-sparc64.py MACHINE=sun4v-ldom`
+and `sparc64-boot-disk.py`, Solaris 10 1/13 from its DVD, one guest at a time on the lab host):
+
+| Run | Result |
+| --- | --- |
+| Install, 2 CPUs, 2048 MB (`boot cdrom` at `0 >`, the text installer on the console, `c0d0`, `vnet0` static) | passed: questions answered after 11.3 min, `Solaris 10 software installation succeeded` and the reboot to the firmware at 43.8 min (sol10-sun4u: ~81 min) |
+| First boot of the installed disk, 2 CPUs | `console login:` after 297 s (SMF's first import) |
+| Boot, 1 / 2 / 4 CPUs, 2048 MB | `console login:` after 208 / 116 / 109 s; `psrinfo` 1 / 2 / 4 on-line; `uname -a` `SunOS sol10 5.10 Generic_147147-26 sun4v sparc sun4v` |
+| Host CPU of the idle guest | 1 CPU: ~100% of a core (the guest's idle loop spins); 2 and 4 CPUs: 3-6% (the CPUs yield to the hypervisor and QEMU halts them) |
+| `ptime` of a shell loop of 1000 `expr` (fork-heavy), alone / four at once | 1 CPU 24.0 s / 81.0 s; 2 CPUs 18.7 s / 50.3 s; 4 CPUs 19.4 s / 36.1 s: four jobs run 2.2x faster on 4 CPUs than on 1 |
+| Boot, 4 CPUs, 4096 MB | `console login:` after 101 s, `Memory size: 4096 Megabytes` |
+| Boot, 4 CPUs, 4608 and 6144 MB | **fails**: the firmware can't claim the kernel's ranges (`Ignoring failed claim for va 1000000 ...`), then `panic: boot_mapin(): No pp for pfnum = 3d62c` (6144) or `MMU miss: no translation for 0` (4608). With OpenBIOS patches 0014 and 0015 (sun4u's fixes for RAM above 4 GB) added to the sun4v build: the same. The machine's author tested 1-4 GB; qemu-server allows 4096 MB at most |
+
+Not done here: the install through PVE (`lab.py install sol10-sun4v-ldom`) needs a published
+package with `wsh/0325`; Solaris 11 (not tried); a qtest (the machine needs an ELF firmware even
+under qtest).
 
 ## TCI (QEMU's TCG interpreter)
 

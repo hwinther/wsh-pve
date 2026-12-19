@@ -16,6 +16,10 @@ boots with sparc64-boot-disk.py GUEST=solaris10 (the first boot asks for the key
   DISK_GB    size of the blank disk; the default software group needs ~5.3 GB  (16)
   MEM        MiB                                                        (1024)
 
+On sun4v-ldom (MACHINE=sun4v-ldom, pve-qemu's logical domain machine: virtual disk and DVD, vnet0,
+the hypervisor console; SMP for CPUs) the firmware finds nothing on the blank disk and stops at its
+`0 >` prompt, where the scenario types `boot cdrom`; the rest is the same.
+
 Through Proxmox VE (`lab.py install sol10-sun4u`, attach mode) the hardware comes from the VM's config
 and the scenario stops the VM itself at the installer's reboot: at the firmware's banner (openbios-sparc64
 with patch 0030 resets the machine) or, with older firmware, where Solaris says the reboot call returned;
@@ -30,7 +34,7 @@ being drawn are lost, so each screen first settles.
 import re
 import time
 
-from _sparc64 import DEFAULTS as BASE, qemu_args as sparc64_args
+from _sparc64 import DEFAULTS as BASE, is_ldom, qemu_args as sparc64_args
 
 DEFAULTS = {**BASE, "MEM": "1024", "NET": "user", "DISK_GB": "16", "HOSTNAME": "sol10", "DHCP": "yes",
             "IP": "10.0.2.15", "NETMASK": "255.255.255.0", "ROOT_PASSWORD": "", "ROOTPW": "lab12345",
@@ -133,7 +137,7 @@ SCREENS = [
     (r"^IPv6 for", lambda m, v: select(m, "No")),
     # the first boot writes /etc/defaultrouter (lab.py install), so no route from the installer
     (r"Default Route", lambda m, v: select(m, "None")),
-    (r"^Confirm Information for (hme|eri|bge)\d", confirm_network),
+    (r"^Confirm Information for (hme|eri|bge|vnet)\d", confirm_network),
 ]
 
 
@@ -157,6 +161,10 @@ def next_screen(m, old, timeout=1200):
 
 def run(m, v):
     t0 = time.time()
+    if is_ldom(v):  # sun4v-ldom: nothing on the blank disk, the firmware stops at its prompt
+        m.expect(r"^0 > ?$", int(v["TIMEOUT"]))
+        m.snap("firmware prompt")
+        m.send("boot cdrom\r")
     m.expect(r"SunOS Release 5\.10", int(v["TIMEOUT"]))
     m.snap("kernel banner")
     if m.expect_any([r"Please make a choice \(0 - 10\)", r"panic\[cpu"], int(v["TIMEOUT"])) == 1:
@@ -206,7 +214,7 @@ def run(m, v):
     m.snap("installation succeeded")
     # boot blocks, boot archive, sync; Auto Reboot is the default: the firmware comes back (openbios
     # 0030), or (without a client-interface reboot in the firmware) Solaris says the reboot call returned
-    i = m.expect_any([r"OpenBIOS for Sparc64", r"reboot call returned"], 3600)
+    i = m.expect_any([r"OpenBIOS for (?:Sparc64|sun4v-ldom)", r"reboot call returned"], 3600)
     m.metrics["install_s"] = round(time.time() - t0, 1)
     m.metrics["rebooted"] = i == 0
     m.snap("reboot")

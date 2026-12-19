@@ -7,8 +7,10 @@
 # build fails the image still has the sparc32 files and no openbios-sparc64, and the package keeps
 # QEMU's.
 #
-# The -sun4v- patches (0043, the firmware of LEMU's -M sun4v-ldom) are carried for later and built
-# into neither image: pve-qemu has no sun4v-ldom machine. LEMU builds them alone on OpenBIOS.
+# openbios-sun4v, the firmware of -M sun4v-ldom (pve-qemu's sun4v-ldom machine, from LEMU), is
+# built from plain OpenBIOS with only the -sun4v- patches (0043, Tiago Costa's sun4v port), as LEMU
+# builds it and as its author tested it. It is an optional extra too: if it fails the package
+# has no openbios-sun4v and -M sun4v-ldom has no firmware.
 #
 # QEMU,m64B.bin, the expansion ROM of the ati-rage-pro (-vga ati on sun4u, pve-qemu wsh/0221), is
 # m64/m64.fth tokenized, also an optional extra: LEMU's machines/sun4u/m64 (tenox7/lemu cfe1ff6fa7),
@@ -32,8 +34,8 @@ RUN git clone https://github.com/openbios/openbios.git /src && git -C /src check
 COPY patches/ /patches/
 COPY m64/ /m64/
 COPY cgsix/ /cgsix/
-# sparc64: a copy of the clean tree, before the sparc32 build touches it
-RUN cp -a /src /src64
+# sparc64 and sun4v: copies of the clean tree, before the sparc32 build touches it
+RUN cp -a /src /src64 && cp -a /src /src4v
 WORKDIR /src
 # The build tokenizes drivers/cgthree.fs (toke) into obj-sparc32/QEMU,cgthree.bin
 RUN git apply $(ls /patches/*.patch | grep -v -e '-sparc64-' -e '-sun4v-') \
@@ -49,6 +51,14 @@ RUN if git apply $(ls /patches/*.patch | grep -v -- '-sun4v-') \
       cp obj-sparc64/openbios-builtin.elf /out/openbios-sparc64; \
     else \
       echo "WARNING: openbios-sparc64 not built, the package keeps QEMU's"; \
+    fi
+WORKDIR /src4v
+RUN if git apply $(ls /patches/*.patch | grep -- '-sun4v-') \
+        && ./config/scripts/switch-arch sun4v \
+        && make build-verbose; then \
+      cp obj-sun4v/openbios-builtin.elf /out/openbios-sun4v; \
+    else \
+      echo "WARNING: openbios-sun4v not built, -M sun4v-ldom has no firmware"; \
     fi
 WORKDIR /m64
 RUN if toke -o m64.rom m64.fth; then \

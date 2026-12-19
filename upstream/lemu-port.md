@@ -87,7 +87,8 @@ needs). On 2026-12-18 (LEMU intake r4) LEMU's `master` at `ca1051ba43` was compa
 `88d8e6fed6` its only sparc work is #35, our SS-600MP series (above), so nothing was taken in; the
 other commits are LEMU's MCP, m68k, Mac II, A/UX and HP 300 work and a qtest for LEMU's own
 `screen-layout` QMP command. Shared sparc files that still differ from LEMU's were checked: the
-differences are this repository's own patches, LEMU-only machines (sun4v), LEMU's MCP hooks, NeXT
+differences are this repository's own patches, LEMU-only machines (sun4v; its `sun4v-ldom` was taken
+on 2026-12-19 as `wsh/0325`-`0330`, Tiago Costa's commits), LEMU's MCP hooks, NeXT
 SCSI changes in `esp.c`, or QEMU commits after 11.1 that LEMU carries (below). The rows were matched by
 subject and then compared by content. Every patch here has a row (the x86 ones taken from LEMU in
 their own table). The pve-qemu series uses
@@ -365,6 +366,12 @@ This page is about sending our patches *to LEMU*. What may go to QEMU is decided
 | wsh/0301-tests-qtest-test-the-cg3-s-colour-map-read-back-on-s | ours | - | none | none | not in LEMU; applies: not checked yet |
 | wsh/0315-target-sparc-recognise-Linux-2.2.5-s-schedule-for-li | ours | - | none | none | not in LEMU; applies: not checked yet |
 | wsh/0316-tests-qtest-test-the-Linux-2.2.5-idle-loop-halt-on-s | ours | - | none | none | not in LEMU; applies: not checked yet |
+| wsh/0325-hw-sparc64-the-sun4v-ldom-machine-a-logical-domain-w | LEMU origin | Added support for sun4v-ldom SPARC64 machine type | [`a618841e03`](https://github.com/tenox7/lemu/commit/a618841e03de7a834d8718e99eae4733c62be5e4) | master | pair only; Tiago Costa's `-M sun4v-ldom`. Ported: the tick/stick callbacks' `qatomic_or` kept with this series' `timer->latched`, `sparc64_cpu_tick_irq_due()` beside the new CPU helpers, the guest-only access fault before `wsh/0245`'s guest-error log (LEMU's order), `helper_atomic_bad_asi()` before our `helper_ld_asi()`, and inject-nmi through `nmi_monitor_handler` (11.1.3 has no `raise_nmi`); the sun4v-related lines of `target/sparc`, `hw/sparc64` and `include/hw/sparc` then match LEMU master |
+| wsh/0326-hw-sparc64-sun4v-ldom-loads-its-OpenBIOS-as-an-ELF-f | LEMU origin | Load ELF format OpenBIOS instead of flat binary, pairing it with sun4u OpenBIOS format | [`8866958618`](https://github.com/tenox7/lemu/commit/886695861804a25987c8e1438a247b8fd21733f0) | master | pair only |
+| wsh/0327-docs-the-sun4v-ldom-machine | LEMU origin | Documentation added for sun4v-ldom | [`7b0b12b82e`](https://github.com/tenox7/lemu/commit/7b0b12b82e2092e33d7342c346c61a6de0a196d8) | master | pair only |
+| wsh/0328-docs-more-on-sun4v-ldom | LEMU origin | Documentation about sun4v-ldom | [`78d5c33b68`](https://github.com/tenox7/lemu/commit/78d5c33b68d69415e8a501269c771ad46178eefd) | master | pair only |
+| wsh/0329-hw-sparc64-sun4v-null-a-device-that-does-nothing-for | LEMU origin | Introducing sun4v-null device for libvirt compatibility | [`4b88b5466e`](https://github.com/tenox7/lemu/commit/4b88b5466e21fad54372790de93c8cccce0760af) | master | pair only (applied after the documentation, which it extends) |
+| wsh/0330-configs-a-sparc64-build-with-only-the-sun4v-ldom-mac | LEMU origin | Adding the possibility of building a lite SPARC64 emulator with only sun4v-ldom machine type | [`a9b925d975`](https://github.com/tenox7/lemu/commit/a9b925d975cf26cfb2793be39d68f49b2f038bc8) | master | pair only; the package build doesn't use it |
 
 | OpenBIOS patch | class | LEMU side (file, commit subject) | hash | branch | status |
 |---|---|---|---|---|---|
@@ -409,7 +416,7 @@ This page is about sending our patches *to LEMU*. What may go to QEMU is decided
 | openbios/0040-sparc32-take-the-srmmu-tables-from-chunks-of-a-larger-heap.patch | ours | machines/openbios/patches/0040-sparc32-take-the-srmmu-tables-from-chunks-of-a-larger-heap.patch, "machines/openbios: patches for sparc32 and a build script" | [`3bc9324a1a`](https://github.com/tenox7/lemu/commit/3bc9324a1a) | master | equal (byte-identical) |
 | openbios/0041-sparc64-boot-the-bootspec-of-a-clients-reboot-after-the-reset.patch | ours | machines/openbios/patches/0041-sparc64-boot-the-bootspec-of-a-clients-reboot-after-the-reset.patch, "machines/openbios: patches for sparc64" | [`68230f0261`](https://github.com/tenox7/lemu/commit/68230f0261) | master | equal (byte-identical) |
 | openbios/0042-sparc64-give-the-ebus-8042-an-interrupt-for-each-port.patch | ours | machines/openbios/patches/0042-sparc64-give-the-ebus-8042-an-interrupt-for-each-port.patch, "machines/openbios: patches for sparc64" | [`68230f0261`](https://github.com/tenox7/lemu/commit/68230f0261) | master | equal (byte-identical) |
-| openbios/0043-sun4v-add-the-sun4v-ldom-architecture.patch | LEMU origin | machines/openbios/patches/0043-sun4v-add-the-sun4v-ldom-architecture.patch, "machines/openbios: sun4v firmware for -M sun4v-ldom" | [`ad9980b6a1`](https://github.com/tenox7/lemu/commit/ad9980b6a1) | master | pair only: byte-identical; Tiago Costa's sun4v port, taken by LEMU. **Carried, not tested here**: `-sun4v-` patches go into neither image (pve-qemu has no `sun4v-ldom` machine); kept to build on later |
+| openbios/0043-sun4v-add-the-sun4v-ldom-architecture.patch | LEMU origin | machines/openbios/patches/0043-sun4v-add-the-sun4v-ldom-architecture.patch, "machines/openbios: sun4v firmware for -M sun4v-ldom" | [`ad9980b6a1`](https://github.com/tenox7/lemu/commit/ad9980b6a1) | master | pair only: byte-identical; Tiago Costa's sun4v port, taken by LEMU. Built alone as `openbios-sun4v`, the firmware of `-M sun4v-ldom` (`wsh/0325`-`0330`; `submodules/SPARC.md`, "sun4v-ldom") |
 | openbios/0044-sparc64-clear-the-memory-a-client-releases.patch | LEMU origin | machines/openbios/patches/0044-sparc64-clear-the-memory-a-client-releases.patch, "machines/openbios: clear the memory a client releases on sparc64" | [`e5679f380b`](https://github.com/tenox7/lemu/commit/e5679f380b) | master | pair only: byte-identical |
 | openbios/0045-sparc64-an-interrupt-for-the-ebus-power-node.patch | LEMU origin | machines/openbios/patches/0045-sparc64-an-interrupt-for-the-ebus-power-node.patch, "machines/openbios: an interrupt for the sun4u power node" | [`0324908999`](https://github.com/tenox7/lemu/commit/0324908999) | master | pair only: byte-identical |
 | openbios/0046-sparc64-run-the-fcode-in-a-display-cards-expansion-rom.patch | LEMU origin | machines/openbios/patches/0046-sparc64-run-the-fcode-in-a-display-cards-expansion-rom.patch, "machines/openbios: run the fcode in a display card's rom on sparc64" | [`b371a483fa`](https://github.com/tenox7/lemu/commit/b371a483fa) | master | pair only: byte-identical |
@@ -479,12 +486,6 @@ items of 2026-12-12 to 12-16 checked at `4ce7fc6900`, the last four at `ca1051ba
 - The prebuilt `pc-bios/openbios-sparc64` of [`03674b7d31`](https://github.com/tenox7/lemu/commit/03674b7d31cd05a802207c6f1275b399c67015d1): the patch
   in it is OpenBIOS 0048 here, built by `openbios/Dockerfile`.
 
-- The QEMU side of `-M sun4v-ldom`, by Tiago Costa: [`a618841e03`](https://github.com/tenox7/lemu/commit/a618841e03) (the machine, its
-  hypervisor, logical domain channels and virtual disk; 34 files, about 11,000 lines),
-  [`8866958618`](https://github.com/tenox7/lemu/commit/8866958618) (OpenBIOS as an ELF file), [`4b88b5466e`](https://github.com/tenox7/lemu/commit/4b88b5466e) (`sun4v-null`),
-  [`a9b925d975`](https://github.com/tenox7/lemu/commit/a9b925d975) (a sparc64 build with only that machine), and the documentation in
-  [`7b0b12b82e`](https://github.com/tenox7/lemu/commit/7b0b12b82e) and [`78d5c33b68`](https://github.com/tenox7/lemu/commit/78d5c33b68). Large and on its own; OpenBIOS 0043, its
-  firmware, is carried for when it comes.
 - The Rage Pro's `cursor_state` hook (`wsh/0221` leaves it out) and what it serves:
   [`5e10eb178c`](https://github.com/tenox7/lemu/commit/5e10eb178c) (`GraphicHwOps.cursor_state`, display cards report their hardware
   cursor) and [`7fc692f3e6`](https://github.com/tenox7/lemu/commit/7fc692f3e6), for LEMU's MCP pointer tools. LEMU's `-vga ati` came with
