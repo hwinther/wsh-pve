@@ -2359,9 +2359,9 @@ The SS-5 (sun4m; 0331 doesn't touch it) played NetBSD as before on the first bui
 built again and checked with `sun4u-cs4231-test`, `sun4u-ultra5-test` and NetBSD's play under
 OpenBoot (below).
 
-**Not done.** Linux (its `ebus_dma` driver) was not run (still not: "Audio test gaps"). No sound through a host backend under PVE.
-The auxio power-down bit is kept but does nothing. The pve-manager audio editor was not changed for
-sparc64. OpenBoot's own `SUNW,CS4231` FCode and self-test words were not run.
+**Not done.** Linux (its `ebus_dma` driver) was not run (still not: "Audio test gaps"). No sound through a host backend under PVE
+(since then: "Sound through PVE", over D-Bus). The auxio power-down bit is kept but does nothing. The pve-manager audio editor
+was not changed for sparc64 (since then it offers only the CS4231: "Sound through PVE"). OpenBoot's own `SUNW,CS4231` FCode and self-test words were not run.
 
 ### The DBRI under OpenBIOS (OpenBIOS 0052, 2026-12-19)
 
@@ -2504,6 +2504,61 @@ ALSA driver was reworked in later kernels; this one is left out of the matrix.
 - Linux on sun4u (Debian 7 and 13 disks exist): not run.
 - Red Hat 6.2 on the SS-20 under its Sun PROM: not run.
 - The DBRI's record gain.
+
+### Sound through PVE (2026-12-19)
+
+Every sound chip end to end through Proxmox VE on a test node: VMs made with `qm`, `audio0:
+device=<chip>,driver=dbus` and `vga: <card>,display=dbus`, the sound heard and fed through QEMU's
+D-Bus display (wsh-lab MCP `audio_capture` and `audio_feed`, 48 kHz out, 44.1 kHz in). Packages:
+pve-qemu-kvm 11.1.3-4+wsh76 (wsh77 for Red Hat 6.2), qemu-server 9.2.24+wsh18 to 9.2.26+wsh2,
+pve-manager 9.3.1+wsh12 and wsh13. The guests are the lab's stored disks and two existing PVE VMs;
+the tone is `_sound.py`'s (3 s, 400 Hz, u-law), played with `audioplay -v 100` (Solaris) or `cat`
+(Linux); 3 s were recorded with `audiorecord -t 3` (Solaris) or `dd` (Linux) and measured in the
+guest with `_sound.py`'s awk program. `qm showcmd` gave `-machine audiodev=dbus-backend0`, `-audiodev
+dbus,...,out.frequency=48000` and `audiodev=` on `-display dbus` for every machine, and no `-device`.
+
+| Machine | Firmware | Guest | Play (D-Bus), guest `real` | Record (D-Bus) |
+| --- | --- | --- | --- | --- |
+| SS-20 | `ss20_v2.25_rom` | Solaris 2.6 | 3.00 s, 400 Hz, -12.3 dBFS; 3.2 s | 24,000 bytes, 3.00 s, 399.8 Hz |
+| SS-20 | `ss20_v2.25_rom` | Solaris 9 | 3.00 s, 400 Hz, -12.3 dBFS; 3.1 s | 3.00 s, 399.8 Hz |
+| SS-20 | OpenBIOS | Solaris 2.6 | 3.00 s, 400 Hz, -12.3 dBFS; 3.0 s | 3.00 s, 399.8 Hz |
+| SS-10 | `ss10_v2.25_rom` | Solaris 2.6 (`boot -r` once: slot f) | 3.00 s, 400 Hz, -12.3 dBFS; 3.1 s | 3.00 s, 399.8 Hz |
+| SS-10 | OpenBIOS | Solaris 2.6 | 3.00 s, 400 Hz, -12.3 dBFS; 3.3 s | 3.00 s, 399.8 Hz |
+| SS-5 | OpenBIOS | Solaris 2.6 | 2.99 s, 400 Hz, -12.3 dBFS; 3.2 s | 2.99 s (from 10 ms in), 399.8 Hz |
+| SS-5 | `ss5.bin` | Solaris 2.6 | the same; 3.1 s | the same |
+| SS-5 | OpenBIOS | Red Hat 6.2 (`cs4231.o`) | 2.99 s, 400 Hz, -12.3 dBFS; `cat` 3.08 s (wsh77) | 2.99 s, 399.8 Hz |
+| sun4u | OpenBoot 3.31 | Solaris 10 1/13 | 2.99 s, 400 Hz, -10.3 dBFS; 3.9 s | 2.99 s, 400.9 Hz |
+| sun4u | OpenBIOS | Solaris 10 1/13 (`devfsadm -i audiocs`) | the same; 3.1 s | the same |
+
+No run had a gap (largest 0.02 ms) or an odd half period. `audio_capture` gives 2.99 s on the CS4231
+(2,391 half periods) and 3.00 s on the DBRI (2,398); one SS-5 stream kept as a wav file had 144,000
+frames of tone (3.000 s) with half periods of 59 and 61 samples throughout, so the 2.99 is the
+measure's, not lost sound. The level through D-Bus is that of the PCM
+QEMU sends: the guest's mixer volume comes as a separate value (148 of 255 here) for the D-Bus
+client to apply, so the peaks are above those of the `wav` backend (Red Hat 6.2: -33.6 dBFS in
+`wav`, -12.3 over D-Bus). On pve-qemu-kvm wsh76 Red Hat 6.2's `cat` to `/dev/audio` on the SS-5
+played the whole tone (2.995 s with `driver=wav`) and never returned; on wsh77 (0339) it returns
+after 3.08 s.
+
+**Found and fixed in this round:**
+- The pve-manager audio editor offered the x86 cards and SPICE on sparc64, all of which qemu-server
+  refuses on sun4u; it now offers only `CS4231 (Ultra 5/10, built in)` and no SPICE
+  (`sparc64Profile.audio`), under both firmwares.
+- qemu-server's refusal of SPICE on sparc32 and sparc64 listed `alsa, none, pa, pipewire` and left
+  out `dbus` and `wav`, which it takes.
+
+**Limits seen:**
+- `driver=dbus` needs a framebuffer with `display=dbus`; with `vga: serial0` (and so always on the
+  LX, whose displays are `serial0` and `none`) qemu-server refuses it, so a VM with a serial console
+  can be heard only through `alsa`, `pa`, `pipewire` or `wav`, and fed by none of them.
+- A disk installed on another sun4m machine needs its `/dev` links redone: the SS-20's Solaris 2.6
+  disk stops on the SS-5 at the mount of `/usr`, even with `boot -r`; on the SS-10 it needs `boot
+  -r` once for the DBRI in slot f. Solaris 10 under OpenBIOS on sun4u needs `devfsadm -i audiocs`
+  (its node is `ebus@1/SUNW,CS4231@14,7000`, OpenBoot's `@14,200000`).
+
+Not run through PVE: the LX, SunOS 4.1.x, NetBSD, Linux on the DBRI and on sun4u, and the web UI's
+dialog with a real login (its logic was run in the browser on the node's own pve-manager page, with
+the VM configurations handed to it).
 
 ### SS-10 and SS-20
 
