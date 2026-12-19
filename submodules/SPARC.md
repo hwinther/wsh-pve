@@ -259,6 +259,8 @@ maintains the patches.
 | `0328-docs-more-on-sun4v-ldom` | More of it: the machine in the emulation overview and the sparc64 target page | [LEMU `78d5c33b`](https://github.com/tenox7/lemu/commit/78d5c33b68d69415e8a501269c771ad46178eefd), Tiago Costa | not in QEMU (LEMU origin, not proposed) |
 | `0329-hw-sparc64-sun4v-null-a-device-that-does-nothing-for` | `sun4v-null`, a device that does nothing, for libvirt's default balloon and USB controller (qemu-server doesn't use it) | [LEMU `4b88b546`](https://github.com/tenox7/lemu/commit/4b88b5466e21fad54372790de93c8cccce0760af), Tiago Costa | not in QEMU (LEMU origin, not proposed) |
 | `0330-configs-a-sparc64-build-with-only-the-sun4v-ldom-mac` | `configs/devices/sparc64-softmmu/sun4v-ldom.mak`, a `qemu-system-sparc64` with only that machine (the package doesn't use it) | [LEMU `a9b925d9`](https://github.com/tenox7/lemu/commit/a9b925d975cf26cfb2793be39d68f49b2f038bc8), Tiago Costa | not in QEMU (LEMU origin, not proposed) |
+| `0331-hw-audio-cs4231-the-Ultra-5-10-s-CS4231-on-the-ebus` | sun4u had no sound. With an audiodev (`-machine audiodev=`) it gets the Ultra 5/10's CS4231 behind the PCIO's ebus (`cs4231-ebus.c`): the codec through 0322's core, the playback and capture ebus DMA engines (Sun's `eb2dma`: CSR, address, count, a next pair with EN_NEXT, TC, RESET) and auxio, on INO 0x24 (playback) and 0x23 (capture) as OpenBoot 3.31's `interrupt-map` has them. Under OpenBoot at its node's BAR1 offsets (0x200000, 0x702000, 0x704000, 0x722000), under OpenBIOS in the ebus' I/O window at 0x7000-0x7123 with fw_cfg `FW_CFG_ARCH_LOCAL + 4` set (OpenBIOS 0051 makes the node). Playback takes a buffer only when the codec gets to it ("Sound on sun4u") | ours | not in QEMU |
+| `0332-tests-qtest-test-the-Ultra-5-10-s-CS4231-on-sun4u` | qtest `sun4u-cs4231-test` for 0331: playback of two chained u-law buffers (NA_LOADED, a TC on INO 0x24 for each when the codec has played it, the wav file exactly the two buffers), capture of two chained buffers (TCs on INO 0x23, nothing written past them), Solaris's RESET stop, and the addresses OpenBIOS gives the codec and the engines | ours | not in QEMU |
 
 The ESCC, cg3, SunOS idle, `%fsr` (0026) and CS4231 sound (0028-0029) patches are by Antoni Sawicki, from [LEMU](https://github.com/tenox7/lemu), a QEMU
 fork for vintage machines (GPLv2, like QEMU). LEMU states that its code won't be sent to QEMU, so we
@@ -538,6 +540,7 @@ build date (within two days of the package's `qemu-system-sparc64`; QEMU 11.1.3'
 | `0047-sparc64-a-sun-keyboard-and-mouse-on-two-su-ports-of-the-ebus` | With `wsh/0222`'s fw_cfg key set: two `su` nodes with `keyboard` and `mouse`, their INOs (0x29, 0x2a), the aliases, and no 8042 node; the keyboard node reads Sun key codes at the `ok` prompt. LEMU's ([LEMU `7d83dbbd`](https://github.com/tenox7/lemu/commit/7d83dbbd17)) | LEMU origin, not for OpenBIOS |
 | `0048-sparc64-poll-the-ide-status-every-10-us` | `ob_ide_wait_stat` waited 1 ms each time it saw the drive busy, which it is between the sectors of a read; Solaris 10's boot block spent 78 s at `Evaluating FCode...` reading its boot archive (LEMU: 24 s with it). Polls every 10 us, 5 s in all. LEMU's ([LEMU `03674b7d`](https://github.com/tenox7/lemu/commit/03674b7d31cd05a802207c6f1275b399c67015d1)) | LEMU origin, not for OpenBIOS |
 | `0049-sparc64-stop-the-tick-compare-when-the-client-takes-the-trap-table` | `entry.S` arms `%tick_cmpr` for the firmware's 100 Hz clock and nothing disabled it, so the client inherited an enabled compare; since `wsh/0246` a client's `%tick` write re-arms it. NetBSD 11.1 zeroes `%tick` in `cpu_initclocks()` and lowers `%pil` before it sets `ci_tick_ih`, and panicked early in about one boot in three (`data fault: pc=1011984 ... addr=0`, tt=4e). `SUNW,set-trap-table` now disables the compare and clears a pending tick interrupt, as Sun's OpenBoot 3.31 does when the client takes over ("NetBSD's early tick panic on sun4u") | not reported (the stale compare is upstream's too; only `wsh/0246` makes it fire) |
+| `0051-sparc64-the-ultra-5-10s-cs4231-on-the-ebus` | With pve-qemu `wsh/0331`'s fw_cfg key set (sun4u with an audiodev) the ebus gets a `SUNW,CS4231` node as OpenBoot 3.31 builds it on an Ultra 5/10 (`model` `SUNW,CS4231h`, four `reg` entries, `interrupts` 1 2, `dma-model` `eb2dma`, `aux1` `cdrom`, `aux2` `none`) at the I/O addresses QEMU uses under OpenBIOS (0x7000, 0x7100, 0x7110, 0x7120), and the `interrupt-map` entries for INO 0x23 and 0x24. Without the key nothing changes. See "Sound on sun4u" | not reported |
 
 `0043-sun4v-add-the-sun4v-ldom-architecture` is the firmware of `-M sun4v-ldom` (`wsh/0325`; Tiago
 Costa's sun4v port of OpenBIOS, taken by LEMU in [LEMU `ad9980b6`](https://github.com/tenox7/lemu/commit/ad9980b6a1)). The Dockerfile builds it on its
@@ -2243,6 +2246,84 @@ fails the same way on the series without 0322-0324.
 - A-law and linear recording are checked by the qtest only, with silence.
 - No recording through a host backend (`alsa`, `pa`, `pipewire`) under PVE.
 - The codec's input gain and source selection.
+
+### Sound on sun4u (pve-qemu `wsh/0331`-`0332`, OpenBIOS 0051, 2026-12-19)
+
+The Ultra 5 and 10 have a CS4231 behind the PCIO's ebus, fed by two of its ebus DMA engines; QEMU's
+sun4u had no sound and qemu-server refused `audio0` on sparc64. Now `audio0: device=cs4231` gives
+sun4u the chip under both firmwares (the backend through `-machine audiodev=`, as on the SS-5;
+`driver=spice` and the x86 cards are refused).
+
+**What the firmware expects.** OpenBoot 3.31 on QEMU's Ultra 5 (probed in the lab) builds
+`/pci@1f,0/pci@1,1/ebus@1/SUNW,CS4231@14,200000`: `model` `SUNW,CS4231h`, `reg` 14,200000 (0x100,
+the codec's four registers 4 bytes apart), 14,702000 (0x10, playback DMA), 14,704000 (0x10, capture
+DMA), 14,722000 (4, auxio), `interrupts` 1 2, `dma-model` `eb2dma`, `aux1` `cdrom`, `aux2` `none`;
+the ebus `interrupt-map` gives the two interrupts the sabre's INO 0x23 and 0x24. Linux
+(`sound/sparc/cs4231.c`) takes the first for capture and the second for playback. OpenBIOS's ebus is
+the PCI I/O space (BAR1 aliases I/O 0-0x8000), so under OpenBIOS QEMU puts the chip at 0x7000
+(codec), 0x7100 and 0x7110 (the engines) and 0x7120 (auxio) and sets fw_cfg `FW_CFG_ARCH_LOCAL + 4`;
+OpenBIOS 0051 then makes the same node there.
+
+**The engines (0331).** Each has a CSR, an address and a count, and a next address and count: the
+drivers (Solaris and illumos `audiocs` `eb2dma`, NetBSD `cs4231_ebus`, Linux `ebus_dma`) write the
+count, then the address; with no current buffer the address loads it (A_LOADED), with one it goes
+to the next (EN_NEXT, NA_LOADED). A finished buffer sets TC (an interrupt with INT_EN, written back
+to clear), and the next moves in. RESET drops both. the top four CSR bits read the device ID 0xC, Solaris's `EB2_ID_VALUE`.
+
+- Playback takes a buffer only when the codec gets to it, and its TC comes when the codec has
+  played it; the address and count read at the codec's position. The first version took the next
+  buffer as soon as the current one was taken (up to 50 ms ahead, as the APC glue does) and kept
+  its last sample back so that two TCs could not be due at once: NetBSD loads the next block's
+  address in the interrupt and fills the block after it, so its first two blocks played the ring's
+  old contents and every block's last sample was read late. The wav had 20 ms of near-silence with a
+  click every 10 ms, and the check failed with "3.02 s long, a gap of 9.98 ms". The real engine
+  reads a buffer through a small FIFO, only when it gets there.
+- Capture writes the codec's samples (0323's capture clock) into the current buffer; a full buffer
+  raises TC and the next moves in, else the engine stops.
+
+**The check** is the SS-5's (`_sound.py`): `SOUND=1` plays the 3 s 400 Hz u-law tone into a `wav`
+audiodev, `RECORD=1` records the lab's 400 Hz square wave fed through the D-Bus display. The
+scenarios: `netbsd-boot-disk.py` (sparc64 by default) and `sparc64-boot-disk.py` (Solaris,
+`GUEST=solaris*`); `_sparc64.py` adds the audiodev for `AUDIO=wav` or `AUDIO=dbus`. Matrix
+`sound-sun4u`.
+
+**Results** (lab, 2026-12-19, `qemu-system-sparc64` of the series through 0324 plus 0331-0332 built
+in the lab image, OpenBIOS with 0051, the install targets' stored disks, 1024 MB, serial console):
+
+| Guest (stored disk) | Firmware | Case | Result |
+| --- | --- | --- | --- |
+| NetBSD 11.1 (`netbsd111-sun4u`) | OpenBoot 3.31 | play (`audioplay`) | 3.000 s, 400.0 Hz, half periods 55-56, gap 0.02 ms, -24.5 dBFS, command 3.1 s |
+| NetBSD 11.1 | OpenBIOS | play | the same |
+| NetBSD 11.1 | OpenBoot 3.31 | record (`audiorecord`) | 24,000 bytes, tone 2.99 s, 399.83 Hz, starts at 0.01 s |
+| NetBSD 11.1 | OpenBIOS | record | the same |
+| Solaris 10 1/13 (`sol10-sun4u`) | OpenBoot 3.31 | play (`audioplay -v 100`) | 3.00 s, 400.0 Hz, half periods 55-56, gap 0.02 ms, -17.9 dBFS; **the command ended 1.6 s after the tone** (over `_sound.py`'s 1.5 s) |
+| Solaris 10 1/13 | OpenBIOS | play | the same tone; the command ended **3.0 s** after it |
+| Solaris 10 1/13 | OpenBoot 3.31 | record (`audiorecord`) | 24,000 bytes, tone 3.00 s, 400.95 Hz, starts at 0.003 s |
+| Solaris 10 1/13 | OpenBIOS | record | 24,000 bytes, tone 2.99 s, 400.89 Hz, starts at 0.009 s |
+
+NetBSD attaches `audiocs0 at ebus0 addr 200000-2000ff, 702000-70200f, 704000-70400f, 722000-722003
+ipl 23 ipl 24: CS4231A` under OpenBoot and `addr 7000-70ff, 7100-710f, 7110-711f, 7120-7123 ipl 23
+ipl 24` under OpenBIOS, full duplex; its hardware format is 16-bit LE stereo at 48 kHz in 10 ms
+blocks. Solaris 10 attaches `audiocs` (`SUNW,CS4231, instance #0`) under both firmwares; the
+disks were installed with no sound node, so the case runs `devfsadm -i audiocs` first. Its
+`audioplay` returns 1.6 s (OpenBoot) and 3.0 s (OpenBIOS) after the tone has played, with the same
+526 `audiocs` interrupts in both (`vmstat -i` around the play), though one waited 1.4 s longer:
+the wait looks like Solaris's own (its audio mixer or `audioplay`'s drain) rather than a missing
+interrupt, but its cause is not known. The SS-5's Solaris
+8 and 9 end ~1 s late in the same way ("Audio"). The `sound-sun4u` matrix gives the Solaris cases
+`SOUND_LATE_S` 3.5.
+
+The SS-5 (sun4m; 0331 doesn't touch it) played NetBSD as before on the first build (3.0 s,
+400 Hz, gap 0.02 ms).
+
+`sun4u-cs4231-test` (0332) passes 4/4 on the final build; `sun4m-cs4231-test` (21/21) and
+`sun4u-ultra5-test` passed on the first. Rebased on 0325-0330 (sun4v-ldom), the final series was
+built again and checked with `sun4u-cs4231-test`, `sun4u-ultra5-test` and NetBSD's play under
+OpenBoot (below).
+
+**Not done.** Linux (its `ebus_dma` driver) was not run. No sound through a host backend under PVE.
+The auxio power-down bit is kept but does nothing. The pve-manager audio editor was not changed for
+sparc64. OpenBoot's own `SUNW,CS4231` FCode and self-test words were not run.
 
 ### SS-10 and SS-20
 

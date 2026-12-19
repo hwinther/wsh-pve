@@ -70,10 +70,10 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index bc240a0..4b59bf4 100644
+index bc240a0..5145110 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
-@@ -73,3 +73,255 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
+@@ -73,3 +73,257 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
  pve/0060-PVE-backup-vma-reader-fix-verbose-restore-of-disks-b.patch
  pve/0061-PVE-backup-vma-reader-keep-vmstate-data-at-its-offse.patch
  pve/0062-PVE-backup-pbs-process-chunks-in-parallel.patch
@@ -329,6 +329,8 @@ index bc240a0..4b59bf4 100644
 +wsh/0328-docs-more-on-sun4v-ldom.patch
 +wsh/0329-hw-sparc64-sun4v-null-a-device-that-does-nothing-for.patch
 +wsh/0330-configs-a-sparc64-build-with-only-the-sun4v-ldom-mac.patch
++wsh/0331-hw-audio-cs4231-the-Ultra-5-10-s-CS4231-on-the-ebus.patch
++wsh/0332-tests-qtest-test-the-Ultra-5-10-s-CS4231-on-sun4u.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -72134,6 +72136,1556 @@ index 0000000..a7969f3
 ++# in hw/sparc64/Kconfig, are still built.
 ++
 ++CONFIG_SUN4V_LDOM=y
+diff --git a/debian/patches/wsh/0331-hw-audio-cs4231-the-Ultra-5-10-s-CS4231-on-the-ebus.patch b/debian/patches/wsh/0331-hw-audio-cs4231-the-Ultra-5-10-s-CS4231-on-the-ebus.patch
+new file mode 100644
+index 0000000..adac221
+--- /dev/null
++++ b/debian/patches/wsh/0331-hw-audio-cs4231-the-Ultra-5-10-s-CS4231-on-the-ebus.patch
+@@ -0,0 +1,1012 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] hw/audio/cs4231: the Ultra 5/10's CS4231 on the ebus
++
++The Ultra 5 and 10 have a CS4231 behind the PCIO's ebus, fed by two of
++its ebus DMA engines (Sun's "eb2dma"); QEMU's sun4u had no sound. With
++an audiodev (-machine audiodev=) sun4u now has the chip, driven by the
++codec core of wsh/0322:
++
++- cs4231-ebus.c: the codec's four registers (4 bytes apart), the
++  playback and capture engines (CSR, address, count; a next address
++  and count with EN_NEXT, A_LOADED and NA_LOADED, TC, INT_EN, RESET,
++  DEV_ID) and auxio. The engines read and write guest memory through
++  the PCI IOMMU. The capture engine is INO 0x23, the playback engine
++  0x24, as OpenBoot 3.31's ebus interrupt-map has them and Linux takes
++  them.
++- Playback takes a buffer only when the codec gets to it, and raises
++  its TC when the codec has played it: NetBSD and Linux load the next
++  buffer in the interrupt and fill it afterwards, as the real engine
++  reads it only then. Taken at once, NetBSD's first blocks played what
++  was in its ring before (one stale sample a block). Address and count
++  read at the codec's position.
++- Capture writes the codec's samples into the current buffer; a full
++  buffer raises TC and the next moves in.
++- sun4u maps it where each firmware looks: under OpenBoot 3.31 at its
++  own node's addresses in BAR1 (0x200000, 0x702000, 0x704000,
++  0x722000), over the ebus' plain DMA regions there; under OpenBIOS in
++  the ebus' I/O window at 0x7000-0x7123, where OpenBIOS (with the
++  fw_cfg key FW_CFG_SPARC64_AUDIO, 1 with an audiodev) makes the
++  SUNW,CS4231 node.
++
++Without an audiodev nothing changes.
++
++Forwarded: no
++---
++ hw/audio/Kconfig               |   5 +
++ hw/audio/cs4231-ebus.c         | 751 +++++++++++++++++++++++++++++++++
++ hw/audio/meson.build           |   1 +
++ hw/audio/trace-events          |   6 +
++ hw/sparc64/Kconfig             |   1 +
++ hw/sparc64/sun4u.c             |  64 ++-
++ include/hw/audio/cs4231-ebus.h |  30 ++
++ 7 files changed, 856 insertions(+), 2 deletions(-)
++ create mode 100644 hw/audio/cs4231-ebus.c
++ create mode 100644 include/hw/audio/cs4231-ebus.h
++
++diff --git a/hw/audio/Kconfig b/hw/audio/Kconfig
++index 773d243..0ab5d2a 100644
++--- a/hw/audio/Kconfig
+++++ b/hw/audio/Kconfig
++@@ -48,6 +48,11 @@ config PL041
++ config CS4231
++     bool
++ 
+++config CS4231_EBUS
+++    bool
+++    depends on PCI
+++    select CS4231
+++
++ config SUN_DBRI
++     bool
++ 
++diff --git a/hw/audio/cs4231-ebus.c b/hw/audio/cs4231-ebus.c
++new file mode 100644
++index 0000000..18c71a3
++--- /dev/null
+++++ b/hw/audio/cs4231-ebus.c
++@@ -0,0 +1,751 @@
+++/*
+++ * The Ultra 5/10's CS4231 on the PCIO ebus, with its two ebus DMA engines
+++ *
+++ * Copyright (c) 2026 Hans Christian Winther-Sorensen
+++ *
+++ * SPDX-License-Identifier: GPL-2.0-or-later
+++ */
+++
+++/*
+++ * The Ultra 5/10's sound: a CS4231 on the PCIO ebus, fed by two of the
+++ * PCIO's ebus DMA engines (Sun 802-7837, Linux ebus_dma, Solaris and
+++ * illumos audiocs "eb2dma", NetBSD cs4231_ebus). OpenBoot 3.31 gives the
+++ * node SUNW,CS4231@14,200000 with "dma-model" eb2dma, reg 14,200000 (the
+++ * codec, its four registers 4 bytes apart), 14,702000 (playback DMA),
+++ * 14,704000 (capture DMA) and 14,722000 (auxio, bit 0 powers the codec
+++ * down), and "interrupts" 1 and 2, which the ebus' interrupt-map gives
+++ * the sabre's INO 0x23 (capture) and 0x24 (playback): Linux takes the
+++ * first for capture and the second for playback.
+++ *
+++ * An engine has a current address and count, and a next pair. The
+++ * drivers write the count, then the address: an address written with
+++ * no current buffer loads the current one (A_LOADED), one written while
+++ * a current buffer is loaded and EN_NEXT is set loads the next one
+++ * (NA_LOADED). When the current count runs out, the engine sets TC,
+++ * raises INT_PEND (unless TCI_DIS) and its interrupt (with INT_EN), and
+++ * goes on with the next buffer, if loaded. TC and ERR_PEND clear when
+++ * written with 1; RESET drops the buffers. The address and count read
+++ * as the current ones.
+++ *
+++ * Playback takes samples only when the codec asks for them (PEN, and the
+++ * engine on with EN_DMA), up to 50 ms ahead, as the APC glue in cs4231.c
+++ * does, but not from a buffer before the codec gets to it: NetBSD and Linux
+++ * load the next buffer's address in the interrupt and fill it afterwards,
+++ * as the real engine, with its small FIFO, reads it only when it gets
+++ * there. Taken any earlier, NetBSD's first blocks played what was in its
+++ * ring before (one stale sample a block). So the engine takes a buffer
+++ * when the codec has played the one before, and that buffer's TC comes
+++ * then, when the codec has played it; the registers read as the codec's
+++ * position: A_LOADED and the address and count of the buffer the codec
+++ * plays, NA_LOADED while the one after it is loaded.
+++ *
+++ * Capture writes what the codec recorded into the current buffer; its TC
+++ * comes when it is full, and it moves on to the next one at once.
+++ */
+++
+++#include "qemu/osdep.h"
+++#include "hw/core/sysbus.h"
+++#include "hw/core/irq.h"
+++#include "hw/core/qdev-properties.h"
+++#include "hw/audio/cs4231-codec.h"
+++#include "hw/audio/cs4231-ebus.h"
+++#include "hw/pci/pci.h"
+++#include "hw/pci/pci_device.h"
+++#include "migration/vmstate.h"
+++#include "qapi/error.h"
+++#include "qemu/module.h"
+++#include "qemu/timer.h"
+++#include "system/dma.h"
+++#include "trace.h"
+++
+++/* the ebus DMA engine's CSR */
+++#define EB_INT_PEND     0x00000001u /* R/O */
+++#define EB_ERR_PEND     0x00000002u /* R/O, 1 clears */
+++#define EB_DRAIN        0x00000004u /* R/O */
+++#define EB_INT_EN       0x00000010u
+++#define EB_RESET        0x00000080u
+++#define EB_WRITE        0x00000100u /* to memory */
+++#define EB_EN_DMA       0x00000200u
+++#define EB_CYC_PEND     0x00000400u /* R/O */
+++#define EB_EN_CNT       0x00002000u
+++#define EB_TC           0x00004000u /* 1 clears */
+++#define EB_TCI_DIS      0x00800000u
+++#define EB_EN_NEXT      0x01000000u
+++#define EB_DMA_ON       0x02000000u /* R/O */
+++#define EB_A_LOADED     0x04000000u /* R/O */
+++#define EB_NA_LOADED    0x08000000u /* R/O */
+++#define EB_DEV_ID       0xc0000000u /* R/O, Solaris's EB2_ID_VALUE */
+++#define EB_RO           (EB_INT_PEND | EB_ERR_PEND | EB_DRAIN | EB_CYC_PEND | \
+++                         EB_TC | EB_DMA_ON | EB_A_LOADED | EB_NA_LOADED | \
+++                         0xf0000000u)
+++
+++/* the engine's registers */
+++#define EB_CSR          0x0
+++#define EB_ADDR         0x4
+++#define EB_COUNT        0x8
+++
+++#define EB_PLAY         0
+++#define EB_CAP          1
+++
+++typedef struct EbdmaEngine {
+++    uint32_t csr;           /* the bits that are written */
+++    uint32_t addr;          /* current address */
+++    uint32_t count;         /* current count */
+++    uint32_t next_addr;
+++    uint32_t next_count;    /* the count register writes it */
+++    bool a_loaded;
+++    bool na_loaded;
+++    bool tc;
+++    bool err;
+++    uint32_t taken;         /* playback: bytes taken of the current buffer */
+++    int64_t tc_at;          /* playback: the TC of the buffer taken last */
+++    uint32_t done_end;      /* playback: that buffer's end address */
+++    uint32_t done_len;      /* playback: and its length */
+++} EbdmaEngine;
+++
+++OBJECT_DECLARE_SIMPLE_TYPE(CSEbusState, CS4231_EBUS)
+++
+++struct CSEbusState {
+++    SysBusDevice parent_obj;
+++
+++    MemoryRegion codec_mr;
+++    MemoryRegion dma_mr[2];
+++    MemoryRegion auxio_mr;
+++    qemu_irq irq[2];        /* capture, playback */
+++    PCIDevice *pci_dev;
+++    AddressSpace *dma_as;
+++    CS4231Codec codec;
+++    EbdmaEngine eng[2];     /* playback, capture */
+++    uint32_t auxio;
+++    QEMUTimer *tc_timer;    /* raises playback TC when it is due */
+++};
+++
+++static uint32_t eb_csr(CSEbusState *s, int n)
+++{
+++    EbdmaEngine *e = &s->eng[n];
+++    uint32_t csr = e->csr | EB_DEV_ID;
+++
+++    if (e->tc) {
+++        csr |= EB_TC;
+++    }
+++    if (e->err) {
+++        csr |= EB_ERR_PEND;
+++    }
+++    if ((e->tc && !(e->csr & EB_TCI_DIS)) || e->err) {
+++        csr |= EB_INT_PEND;
+++    }
+++    if ((e->csr & (EB_EN_DMA | EB_RESET)) == EB_EN_DMA) {
+++        csr |= EB_DMA_ON;
+++    }
+++    /*
+++     * Playback: while the codec plays a buffer taken in full (its TC still
+++     * due), that one is the engine's current buffer and the loaded one is
+++     * its next
+++     */
+++    if (e->a_loaded || e->tc_at >= 0) {
+++        csr |= EB_A_LOADED;
+++    }
+++    if (e->tc_at >= 0 ? e->a_loaded : e->na_loaded) {
+++        csr |= EB_NA_LOADED;
+++    }
+++    return csr;
+++}
+++
+++static void eb_update_irq(CSEbusState *s)
+++{
+++    for (int n = 0; n < 2; n++) {
+++        uint32_t csr = eb_csr(s, n);
+++
+++        qemu_set_irq(s->irq[n == EB_PLAY ? CS4231_EBUS_IRQ_PLAY
+++                                         : CS4231_EBUS_IRQ_CAPTURE],
+++                     (csr & EB_INT_PEND) && (csr & EB_INT_EN));
+++    }
+++}
+++
+++static bool eb_go(CSEbusState *s, int n)
+++{
+++    return (s->eng[n].csr & (EB_EN_DMA | EB_RESET)) == EB_EN_DMA;
+++}
+++
+++/* As the APC: the engine takes samples only when the codec asks */
+++static bool eb_play_fetch(CSEbusState *s)
+++{
+++    return eb_go(s, EB_PLAY) && cs4231_codec_pen(&s->codec);
+++}
+++
+++static bool eb_play_active(CSEbusState *s)
+++{
+++    return eb_play_fetch(s) && s->eng[EB_PLAY].a_loaded;
+++}
+++
+++static void eb_play_update(CSEbusState *s)
+++{
+++    cs4231_codec_play_run(&s->codec, eb_play_active(s),
+++                          qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL));
+++}
+++
+++static void eb_cap_update(CSEbusState *s)
+++{
+++    cs4231_codec_capture_run(&s->codec,
+++                             eb_go(s, EB_CAP) && cs4231_codec_cen(&s->codec));
+++}
+++
+++/* Raise the playback TC when it is due, or set the timer for it */
+++static bool eb_play_irqs(CSEbusState *s)
+++{
+++    EbdmaEngine *e = &s->eng[EB_PLAY];
+++    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+++    bool raised = false;
+++
+++    if (e->tc_at >= 0 && !(e->csr & EB_RESET)) {
+++        if (now >= e->tc_at) {
+++            e->tc = true;
+++            e->tc_at = -1;
+++            raised = true;
+++            cs4231_codec_play_irq(&s->codec);
+++            trace_cs4231_ebus_tc(EB_PLAY, e->done_end, 0);
+++        } else {
+++            timer_mod(s->tc_timer, e->tc_at);
+++        }
+++    }
+++    if (e->tc_at < 0) {
+++        timer_del(s->tc_timer);
+++    }
+++    eb_update_irq(s);
+++    return raised;
+++}
+++
+++static void eb_play_feed(void *opaque, int64_t now);
+++
+++/* The codec got to the next buffer: its TC, and the engine takes the next */
+++static void eb_tc_timer(void *opaque)
+++{
+++    CSEbusState *s = opaque;
+++
+++    if (eb_play_irqs(s) && s->codec.voice && s->codec.play_running) {
+++        eb_play_feed(s, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL));
+++    }
+++}
+++
+++/* The current buffer is used up: the next one moves in, if loaded */
+++static void eb_next(EbdmaEngine *e)
+++{
+++    if (e->na_loaded) {
+++        e->addr = e->next_addr;
+++        e->count = e->next_count;
+++        e->na_loaded = false;
+++        e->a_loaded = e->count != 0;
+++    } else {
+++        e->a_loaded = false;
+++    }
+++    e->taken = 0;
+++}
+++
+++/* The last of a playback buffer was taken: its TC when it is played */
+++static void eb_play_done(CSEbusState *s, int64_t now)
+++{
+++    EbdmaEngine *e = &s->eng[EB_PLAY];
+++
+++    e->tc_at = MAX(s->codec.play_end, now);
+++    e->done_end = e->addr;
+++    e->done_len = e->taken;
+++    eb_next(e);
+++    if (e->a_loaded) {
+++        trace_cs4231_play_next(e->addr, e->count);
+++    } else {
+++        trace_cs4231_play_empty();
+++    }
+++    eb_play_irqs(s);
+++}
+++
+++static void eb_dma_error(CSEbusState *s, int n)
+++{
+++    EbdmaEngine *e = &s->eng[n];
+++
+++    e->err = true;
+++    e->a_loaded = false;
+++    e->na_loaded = false;
+++    e->count = 0;
+++    if (n == EB_PLAY) {
+++        e->tc_at = -1;
+++        timer_del(s->tc_timer);
+++    }
+++    eb_update_irq(s);
+++}
+++
+++/* Take samples from the playback buffers into the codec's FIFO */
+++static void eb_play_feed(void *opaque, int64_t now)
+++{
+++    CSEbusState *s = opaque;
+++    EbdmaEngine *e = &s->eng[EB_PLAY];
+++    uint8_t in[1024];
+++    uint32_t unit_in, unit_out;
+++    uint64_t budget;
+++
+++    budget = cs4231_codec_play_budget(&s->codec, now);
+++    cs4231_codec_play_units(&s->codec, &unit_in, &unit_out);
+++    /* nothing of a buffer before the codec gets to it (its TC timer) */
+++    while (eb_play_fetch(s) && e->a_loaded && e->tc_at < 0) {
+++        uint32_t units;
+++
+++        if (e->count < unit_in) {
+++            /* a partial sample at the end of a buffer: skip it */
+++            e->addr += e->count;
+++            e->taken += e->count;
+++            e->count = 0;
+++        } else {
+++            units = MIN(e->count / unit_in, cs4231_codec_play_room(&s->codec));
+++            units = MIN(units, sizeof(in) / unit_in);
+++            units = MIN(units, budget);
+++            if (units == 0) {
+++                break;
+++            }
+++            if (dma_memory_read(s->dma_as, e->addr, in, units * unit_in,
+++                                MEMTXATTRS_UNSPECIFIED) != MEMTX_OK) {
+++                trace_cs4231_play_dma_error(e->addr, e->count);
+++                eb_dma_error(s, EB_PLAY);
+++                break;
+++            }
+++            cs4231_codec_play_push(&s->codec, in, units);
+++            e->addr += units * unit_in;
+++            e->count -= units * unit_in;
+++            e->taken += units * unit_in;
+++            budget -= units;
+++        }
+++        if (e->count == 0) {
+++            eb_play_done(s, now);
+++        }
+++    }
+++    if (!eb_play_active(s)) {
+++        cs4231_codec_play_stopped(&s->codec, now);
+++    }
+++}
+++
+++/*
+++ * Bytes taken but not yet played, at most len: the address and count read
+++ * at the codec's position, as in cs4231.c
+++ */
+++static uint32_t eb_play_back(CSEbusState *s, uint32_t len)
+++{
+++    uint32_t unit_in, unit_out, ahead;
+++
+++    if (!s->codec.voice) {
+++        return 0;
+++    }
+++    cs4231_codec_play_units(&s->codec, &unit_in, &unit_out);
+++    ahead = cs4231_codec_play_ahead(&s->codec,
+++                                    qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL));
+++    return MIN(ahead * unit_in, len);
+++}
+++
+++/*
+++ * The codec recorded len bytes: write them to the capture buffers, with
+++ * the device marked busy as in cs4231.c
+++ */
+++static void eb_capture(void *opaque, const uint8_t *data, uint32_t len)
+++{
+++    CSEbusState *s = opaque;
+++    EbdmaEngine *e = &s->eng[EB_CAP];
+++    MemReentrancyGuard *g = &DEVICE(s)->mem_reentrancy_guard;
+++    bool busy = g->engaged_in_io;
+++    uint32_t n;
+++
+++    g->engaged_in_io = true;
+++    while (len && eb_go(s, EB_CAP) && e->a_loaded) {
+++        n = MIN(len, e->count);
+++        if (dma_memory_write(s->dma_as, e->addr, data, n,
+++                             MEMTXATTRS_UNSPECIFIED) != MEMTX_OK) {
+++            trace_cs4231_capture_dma_error(e->addr, e->count);
+++            eb_dma_error(s, EB_CAP);
+++            break;
+++        }
+++        e->addr += n;
+++        e->count -= n;
+++        data += n;
+++        len -= n;
+++        if (e->count == 0) {
+++            e->tc = true;
+++            cs4231_codec_capture_irq(&s->codec);
+++            trace_cs4231_ebus_tc(EB_CAP, e->addr, e->count);
+++            eb_next(e);
+++            if (e->a_loaded) {
+++                trace_cs4231_capture_next(e->addr, e->count);
+++            } else {
+++                trace_cs4231_capture_empty();
+++            }
+++            eb_update_irq(s);
+++        }
+++    }
+++    g->engaged_in_io = busy;
+++}
+++
+++static void eb_reg_written(void *opaque, int reg, uint8_t old)
+++{
+++    CSEbusState *s = opaque;
+++
+++    switch (reg) {
+++    case CS4231_PFMT:
+++    case CS4231_ICONF:
+++        eb_play_update(s);
+++        eb_cap_update(s);
+++        break;
+++    case CS4231_MODE:
+++    case CS4231_CFMT:
+++        eb_cap_update(s);
+++        break;
+++    }
+++}
+++
+++static const CS4231CodecOps eb_codec_ops = {
+++    .reg_written = eb_reg_written,
+++    .play_feed = eb_play_feed,
+++    .capture = eb_capture,
+++};
+++
+++/* RESET: the engine drops its buffers and what it took ahead */
+++static void eb_engine_reset(CSEbusState *s, int n)
+++{
+++    EbdmaEngine *e = &s->eng[n];
+++    bool had = e->a_loaded || e->na_loaded || e->tc_at >= 0;
+++
+++    e->a_loaded = false;
+++    e->na_loaded = false;
+++    e->tc = false;
+++    e->err = false;
+++    e->count = 0;
+++    e->taken = 0;
+++    e->tc_at = -1;
+++    if (n == EB_PLAY) {
+++        timer_del(s->tc_timer);
+++        if (had) {
+++            cs4231_codec_play_drop(&s->codec,
+++                                   qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL));
+++        }
+++    }
+++}
+++
+++static uint64_t eb_dma_read(CSEbusState *s, int n, hwaddr addr)
+++{
+++    EbdmaEngine *e = &s->eng[n];
+++    bool playing = n == EB_PLAY && e->tc_at >= 0;
+++    uint32_t back = 0;
+++    uint32_t val;
+++
+++    if (playing) {
+++        /* the codec is in the buffer taken last */
+++        back = eb_play_back(s, e->done_len);
+++    } else if (n == EB_PLAY) {
+++        back = eb_play_back(s, e->taken);
+++    }
+++    switch (addr) {
+++    case EB_CSR:
+++        val = eb_csr(s, n);
+++        break;
+++    case EB_ADDR:
+++        val = (playing ? e->done_end : e->addr) - back;
+++        break;
+++    case EB_COUNT:
+++        val = (playing ? 0 : e->count) + back;
+++        break;
+++    default:
+++        val = 0;
+++        break;
+++    }
+++    trace_cs4231_ebus_dma_read(n, addr, val);
+++    return val;
+++}
+++
+++static void eb_dma_write(CSEbusState *s, int n, hwaddr addr, uint32_t val)
+++{
+++    EbdmaEngine *e = &s->eng[n];
+++    int64_t now;
+++    bool feed;
+++
+++    trace_cs4231_ebus_dma_write(n, addr, val);
+++    switch (addr) {
+++    case EB_CSR:
+++        if (val & EB_TC) {
+++            e->tc = false;
+++        }
+++        if (val & EB_ERR_PEND) {
+++            e->err = false;
+++        }
+++        e->csr = val & ~EB_RO;
+++        if (val & EB_RESET) {
+++            eb_engine_reset(s, n);
+++        }
+++        break;
+++    case EB_ADDR:
+++        if (!e->a_loaded) {
+++            e->addr = val;
+++            e->count = e->next_count;
+++            e->a_loaded = e->count != 0;
+++            e->taken = 0;
+++            if (e->a_loaded) {
+++                trace_cs4231_ebus_load(n, 0, e->addr, e->count);
+++            }
+++        } else if (e->csr & EB_EN_NEXT) {
+++            e->next_addr = val;
+++            e->na_loaded = e->next_count != 0;
+++            trace_cs4231_ebus_load(n, 1, val, e->next_count);
+++        } else {
+++            /* no chaining: the address replaces the current one */
+++            e->addr = val;
+++            e->count = e->next_count;
+++            e->a_loaded = e->count != 0;
+++            e->taken = 0;
+++        }
+++        break;
+++    case EB_COUNT:
+++        e->next_count = val & 0xffffff;
+++        break;
+++    default:
+++        return;
+++    }
+++    if (n == EB_PLAY) {
+++        now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+++        feed = addr == EB_ADDR && now < s->codec.play_end;
+++        eb_play_update(s);
+++        /*
+++         * Loaded while the codec still plays the end of the last buffer:
+++         * take it now, for the codec to go on without a gap (cs4231.c)
+++         */
+++        if (feed && s->codec.voice && s->codec.play_running) {
+++            eb_play_feed(s, now);
+++        }
+++        eb_play_irqs(s);
+++    } else {
+++        eb_cap_update(s);
+++        eb_update_irq(s);
+++    }
+++}
+++
+++static uint64_t eb_pdma_read(void *opaque, hwaddr addr, unsigned size)
+++{
+++    return eb_dma_read(opaque, EB_PLAY, addr);
+++}
+++
+++static void eb_pdma_write(void *opaque, hwaddr addr, uint64_t val,
+++                          unsigned size)
+++{
+++    eb_dma_write(opaque, EB_PLAY, addr, val);
+++}
+++
+++static uint64_t eb_cdma_read(void *opaque, hwaddr addr, unsigned size)
+++{
+++    return eb_dma_read(opaque, EB_CAP, addr);
+++}
+++
+++static void eb_cdma_write(void *opaque, hwaddr addr, uint64_t val,
+++                          unsigned size)
+++{
+++    eb_dma_write(opaque, EB_CAP, addr, val);
+++}
+++
+++static const MemoryRegionOps eb_dma_ops[2] = {
+++    {
+++        .read = eb_pdma_read,
+++        .write = eb_pdma_write,
+++        .endianness = DEVICE_LITTLE_ENDIAN,
+++        .impl = { .min_access_size = 4, .max_access_size = 4 },
+++        .valid = { .min_access_size = 1, .max_access_size = 4 },
+++    }, {
+++        .read = eb_cdma_read,
+++        .write = eb_cdma_write,
+++        .endianness = DEVICE_LITTLE_ENDIAN,
+++        .impl = { .min_access_size = 4, .max_access_size = 4 },
+++        .valid = { .min_access_size = 1, .max_access_size = 4 },
+++    },
+++};
+++
+++/* The codec's four registers, 4 bytes apart; the drivers read bytes */
+++static uint64_t eb_codec_read(void *opaque, hwaddr addr, unsigned size)
+++{
+++    CSEbusState *s = opaque;
+++
+++    return cs4231_codec_read(&s->codec, (addr >> 2) & 3);
+++}
+++
+++static void eb_codec_write(void *opaque, hwaddr addr, uint64_t val,
+++                           unsigned size)
+++{
+++    CSEbusState *s = opaque;
+++
+++    cs4231_codec_write(&s->codec, (addr >> 2) & 3, val & 0xff);
+++}
+++
+++static const MemoryRegionOps eb_codec_ops_mr = {
+++    .read = eb_codec_read,
+++    .write = eb_codec_write,
+++    .endianness = DEVICE_LITTLE_ENDIAN,
+++    .impl = { .min_access_size = 1, .max_access_size = 1 },
+++    .valid = { .min_access_size = 1, .max_access_size = 4 },
+++};
+++
+++/* auxio: bit 0 powers the codec down; kept, nothing else */
+++static uint64_t eb_auxio_read(void *opaque, hwaddr addr, unsigned size)
+++{
+++    return CS4231_EBUS(opaque)->auxio;
+++}
+++
+++static void eb_auxio_write(void *opaque, hwaddr addr, uint64_t val,
+++                           unsigned size)
+++{
+++    CS4231_EBUS(opaque)->auxio = val;
+++}
+++
+++static const MemoryRegionOps eb_auxio_ops = {
+++    .read = eb_auxio_read,
+++    .write = eb_auxio_write,
+++    .endianness = DEVICE_LITTLE_ENDIAN,
+++    .impl = { .min_access_size = 4, .max_access_size = 4 },
+++    .valid = { .min_access_size = 1, .max_access_size = 4 },
+++};
+++
+++static void eb_reset(DeviceState *d)
+++{
+++    CSEbusState *s = CS4231_EBUS(d);
+++
+++    cs4231_codec_reset(&s->codec);
+++    memset(s->eng, 0, sizeof(s->eng));
+++    s->eng[EB_PLAY].tc_at = -1;
+++    s->eng[EB_CAP].tc_at = -1;
+++    s->auxio = 0;
+++    timer_del(s->tc_timer);
+++    eb_play_update(s);
+++    eb_cap_update(s);
+++    eb_update_irq(s);
+++}
+++
+++static int eb_post_load(void *opaque, int version_id)
+++{
+++    CSEbusState *s = opaque;
+++
+++    if (s->codec.fifo_len > CS4231_FIFO || s->codec.fifo_len % 2) {
+++        return -EINVAL;
+++    }
+++    cs4231_codec_post_load(&s->codec);
+++    eb_play_update(s);
+++    eb_cap_update(s);
+++    eb_play_irqs(s);
+++    return 0;
+++}
+++
+++static const VMStateDescription vmstate_ebdma = {
+++    .name = "cs4231-ebus/dma",
+++    .version_id = 1,
+++    .minimum_version_id = 1,
+++    .fields = (const VMStateField[]) {
+++        VMSTATE_UINT32(csr, EbdmaEngine),
+++        VMSTATE_UINT32(addr, EbdmaEngine),
+++        VMSTATE_UINT32(count, EbdmaEngine),
+++        VMSTATE_UINT32(next_addr, EbdmaEngine),
+++        VMSTATE_UINT32(next_count, EbdmaEngine),
+++        VMSTATE_BOOL(a_loaded, EbdmaEngine),
+++        VMSTATE_BOOL(na_loaded, EbdmaEngine),
+++        VMSTATE_BOOL(tc, EbdmaEngine),
+++        VMSTATE_BOOL(err, EbdmaEngine),
+++        VMSTATE_UINT32(taken, EbdmaEngine),
+++        VMSTATE_INT64(tc_at, EbdmaEngine),
+++        VMSTATE_UINT32(done_end, EbdmaEngine),
+++        VMSTATE_UINT32(done_len, EbdmaEngine),
+++        VMSTATE_END_OF_LIST()
+++    }
+++};
+++
+++static const VMStateDescription vmstate_cs4231_ebus = {
+++    .name = "cs4231-ebus",
+++    .version_id = 1,
+++    .minimum_version_id = 1,
+++    .post_load = eb_post_load,
+++    .fields = (const VMStateField[]) {
+++        VMSTATE_UINT32_ARRAY(codec.regs, CSEbusState, CS4231_REGS),
+++        VMSTATE_UINT8_ARRAY(codec.dregs, CSEbusState, CS4231_DREGS),
+++        VMSTATE_STRUCT_ARRAY(eng, CSEbusState, 2, 1, vmstate_ebdma,
+++                             EbdmaEngine),
+++        VMSTATE_UINT32(auxio, CSEbusState),
+++        VMSTATE_INT64(codec.play_end, CSEbusState),
+++        VMSTATE_UINT32(codec.fifo_len, CSEbusState),
+++        VMSTATE_INT16_ARRAY(codec.fifo, CSEbusState, CS4231_FIFO / 2),
+++        VMSTATE_END_OF_LIST()
+++    }
+++};
+++
+++static void cs4231_ebus_init(Object *obj)
+++{
+++    CSEbusState *s = CS4231_EBUS(obj);
+++    SysBusDevice *sbd = SYS_BUS_DEVICE(obj);
+++
+++    memory_region_init_io(&s->codec_mr, obj, &eb_codec_ops_mr, s,
+++                          "cs4231-ebus-codec", 0x100);
+++    memory_region_init_io(&s->dma_mr[EB_PLAY], obj, &eb_dma_ops[EB_PLAY], s,
+++                          "cs4231-ebus-pdma", 0x10);
+++    memory_region_init_io(&s->dma_mr[EB_CAP], obj, &eb_dma_ops[EB_CAP], s,
+++                          "cs4231-ebus-cdma", 0x10);
+++    memory_region_init_io(&s->auxio_mr, obj, &eb_auxio_ops, s,
+++                          "cs4231-ebus-auxio", 4);
+++    sysbus_init_mmio(sbd, &s->codec_mr);
+++    sysbus_init_mmio(sbd, &s->dma_mr[EB_PLAY]);
+++    sysbus_init_mmio(sbd, &s->dma_mr[EB_CAP]);
+++    sysbus_init_mmio(sbd, &s->auxio_mr);
+++    sysbus_init_irq(sbd, &s->irq[CS4231_EBUS_IRQ_CAPTURE]);
+++    sysbus_init_irq(sbd, &s->irq[CS4231_EBUS_IRQ_PLAY]);
+++    cs4231_codec_init(&s->codec, &eb_codec_ops, s);
+++    s->tc_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, eb_tc_timer, s);
+++    s->eng[EB_PLAY].tc_at = -1;
+++    s->eng[EB_CAP].tc_at = -1;
+++}
+++
+++static void cs4231_ebus_finalize(Object *obj)
+++{
+++    CSEbusState *s = CS4231_EBUS(obj);
+++
+++    timer_free(s->tc_timer);
+++    cs4231_codec_finalize(&s->codec);
+++}
+++
+++static void cs4231_ebus_realize(DeviceState *dev, Error **errp)
+++{
+++    CSEbusState *s = CS4231_EBUS(dev);
+++
+++    if (!s->pci_dev) {
+++        error_setg(errp, "cs4231-ebus: the 'pci-dev' link is not set");
+++        return;
+++    }
+++    s->dma_as = pci_device_iommu_address_space(s->pci_dev);
+++    cs4231_codec_realize(&s->codec);
+++}
+++
+++static const Property cs4231_ebus_properties[] = {
+++    DEFINE_AUDIO_PROPERTIES(CSEbusState, codec.audio_be),
+++    DEFINE_PROP_LINK("pci-dev", CSEbusState, pci_dev, TYPE_PCI_DEVICE,
+++                     PCIDevice *),
+++};
+++
+++static void cs4231_ebus_class_init(ObjectClass *klass, const void *data)
+++{
+++    DeviceClass *dc = DEVICE_CLASS(klass);
+++
+++    dc->realize = cs4231_ebus_realize;
+++    device_class_set_legacy_reset(dc, eb_reset);
+++    device_class_set_props(dc, cs4231_ebus_properties);
+++    dc->vmsd = &vmstate_cs4231_ebus;
+++    dc->user_creatable = false;
+++    set_bit(DEVICE_CATEGORY_SOUND, dc->categories);
+++}
+++
+++static const TypeInfo cs4231_ebus_info = {
+++    .name          = TYPE_CS4231_EBUS,
+++    .parent        = TYPE_SYS_BUS_DEVICE,
+++    .instance_size = sizeof(CSEbusState),
+++    .instance_init = cs4231_ebus_init,
+++    .instance_finalize = cs4231_ebus_finalize,
+++    .class_init    = cs4231_ebus_class_init,
+++};
+++
+++static void cs4231_ebus_register_types(void)
+++{
+++    type_register_static(&cs4231_ebus_info);
+++}
+++
+++type_init(cs4231_ebus_register_types)
++diff --git a/hw/audio/meson.build b/hw/audio/meson.build
++index 1b509bd..4831d2a 100644
++--- a/hw/audio/meson.build
+++++ b/hw/audio/meson.build
++@@ -3,6 +3,7 @@ system_ss.add(when: 'CONFIG_AC97', if_true: files('ac97.c'))
++ system_ss.add(when: 'CONFIG_ADLIB', if_true: files('fmopl.c', 'adlib.c'))
++ system_ss.add(when: 'CONFIG_ASC', if_true: files('asc.c'))
++ system_ss.add(when: 'CONFIG_CS4231', if_true: files('cs4231.c', 'cs4231-codec.c'))
+++system_ss.add(when: 'CONFIG_CS4231_EBUS', if_true: files('cs4231-ebus.c'))
++ system_ss.add(when: 'CONFIG_CS4231A', if_true: files('cs4231a.c'))
++ system_ss.add(when: 'CONFIG_ES1370', if_true: files('es1370.c'))
++ system_ss.add(when: 'CONFIG_GUS', if_true: files('gus.c', 'gusemu_hal.c', 'gusemu_mixer.c'))
++diff --git a/hw/audio/trace-events b/hw/audio/trace-events
++index f53edc8..d7973bb 100644
++--- a/hw/audio/trace-events
+++++ b/hw/audio/trace-events
++@@ -15,6 +15,12 @@ cs4231_capture_dma_error(uint32_t va, uint32_t count) "capture buffer unwritable
++ cs4231_capture_format(int freq, int channels, int fmt) "capture %d Hz, %d channels, format %d"
++ cs4231_capture_silence(uint32_t got, uint32_t frames) "capture input had %u frames, %u filled with silence"
++ 
+++# cs4231-ebus.c
+++cs4231_ebus_dma_read(int n, uint64_t reg, uint32_t val) "engine %d reg 0x%"PRIx64": 0x%08x"
+++cs4231_ebus_dma_write(int n, uint64_t reg, uint32_t val) "engine %d reg 0x%"PRIx64" <- 0x%08x"
+++cs4231_ebus_load(int n, int next, uint32_t addr, uint32_t count) "engine %d next %d: 0x%08x, %u bytes"
+++cs4231_ebus_tc(int n, uint32_t addr, uint32_t count) "engine %d TC, buffer end 0x%08x, %u left"
+++
++ # es1370.c
++ es1370_frame_address_rd(int ch, uint32_t addr) "ch=%d addr=0x%08x"
++ es1370_frame_address_wr(int ch, uint32_t addr) "ch=%d addr=0x%08x"
++diff --git a/hw/sparc64/Kconfig b/hw/sparc64/Kconfig
++index aa987bb..5f03304 100644
++--- a/hw/sparc64/Kconfig
+++++ b/hw/sparc64/Kconfig
++@@ -18,6 +18,7 @@ config SUN4U
++     select PCKBD
++     select SIMBA
++     select CHRP_NVRAM
+++    select CS4231_EBUS
++ 
++ config NIAGARA
++     bool
++diff --git a/hw/sparc64/sun4u.c b/hw/sparc64/sun4u.c
++index 2260dd5..e083d4b 100644
++--- a/hw/sparc64/sun4u.c
+++++ b/hw/sparc64/sun4u.c
++@@ -60,6 +60,7 @@
++ #include "hw/ide/pci.h"
++ #include "hw/core/loader.h"
++ #include "hw/core/fw-path-provider.h"
+++#include "hw/audio/cs4231-ebus.h"
++ #include "elf.h"
++ #include "trace.h"
++ #include "qom/object.h"
++@@ -81,6 +82,12 @@
++ #define FW_CFG_SPARC64_DEPTH (FW_CFG_ARCH_LOCAL + 0x02)
++ /* 1: a Sun keyboard and mouse on the ebus, see ebus_su_input() (LEMU) */
++ #define FW_CFG_SPARC64_SUN_KEYBOARD (FW_CFG_ARCH_LOCAL + 0x03)
+++/* 1: the Ultra 5/10's CS4231 on the ebus, with an audiodev */
+++#define FW_CFG_SPARC64_AUDIO (FW_CFG_ARCH_LOCAL + 0x04)
+++
+++/* the sabre's INOs of the CS4231's capture and playback DMA engines */
+++#define OBIO_AUDIO_CAPTURE_IRQ 0x23
+++#define OBIO_AUDIO_PLAY_IRQ    0x24
++ 
++ #define IVEC_MAX             0x40
++ 
++@@ -140,6 +147,7 @@ const char *fw_cfg_arch_key_name(uint16_t key)
++         {FW_CFG_SPARC64_HEIGHT, "height"},
++         {FW_CFG_SPARC64_DEPTH, "depth"},
++         {FW_CFG_SPARC64_SUN_KEYBOARD, "sun-keyboard"},
+++        {FW_CFG_SPARC64_AUDIO, "audio"},
++     };
++ 
++     for (size_t i = 0; i < ARRAY_SIZE(fw_cfg_arch_wellknown_keys); i++) {
++@@ -542,8 +550,10 @@ static const MemoryRegionOps pc87332_ops = {
++  * wrote. The device's interrupt shows in INT_PEND, and goes on to the
++  * sabre only with INT_EN: the floppy's (INO 0x27) does so here, so a
++  * controller reset with the engine's interrupt off no longer reaches
++- * Solaris ("pcipsy0: spurious interrupt from ino 0x27"). The engines move
++- * no data: no floppy or parallel transfers, and no audio.
+++ * Solaris ("pcipsy0: spurious interrupt from ino 0x27"). These engines move
+++ * no data: no floppy or parallel transfers. With an audiodev the CS4231's
+++ * engines in hw/audio/cs4231-ebus.c lie over the playback and record ones
+++ * and move its samples.
++  */
++ #define EBDMA_CSR_INT_PEND  0x00000001
++ #define EBDMA_CSR_ERR_PEND  0x00000002
++@@ -1554,6 +1564,52 @@ static void sun4uv_init(MemoryRegion *address_space_mem,
++                                     sysbus_mmio_get_region(s, 0));
++     }
++     nvram = NVRAM(dev);
+++
+++    /*
+++     * Sound, with an audiodev: the Ultra 5/10's CS4231 and its two ebus DMA
+++     * engines. Under OpenBoot where its node SUNW,CS4231@14,200000 says;
+++     * under OpenBIOS, whose ebus is the PCI I/O space, at 0x7000 (OpenBIOS
+++     * gives the node from fw_cfg). The interrupts are the node's 1 and 2.
+++     */
+++    if (machine->audiodev) {
+++        dev = qdev_new(TYPE_CS4231_EBUS);
+++        object_property_add_child(OBJECT(machine), "cs4231", OBJECT(dev));
+++        qdev_prop_set_string(dev, "audiodev", machine->audiodev);
+++        object_property_set_link(OBJECT(dev), "pci-dev", OBJECT(ebus),
+++                                 &error_abort);
+++        s = SYS_BUS_DEVICE(dev);
+++        sysbus_realize_and_unref(s, &error_fatal);
+++        if (obp) {
+++            MemoryRegion *bar1 = &EBUS(ebus)->bar1;
+++
+++            memory_region_add_subregion(bar1, 0x200000,
+++                sysbus_mmio_get_region(s, CS4231_EBUS_MMIO_CODEC));
+++            /* over the engines in ebus_dma_ops */
+++            memory_region_add_subregion_overlap(bar1, 0x702000,
+++                sysbus_mmio_get_region(s, CS4231_EBUS_MMIO_PDMA), 1);
+++            memory_region_add_subregion_overlap(bar1, 0x704000,
+++                sysbus_mmio_get_region(s, CS4231_EBUS_MMIO_CDMA), 1);
+++            memory_region_add_subregion(bar1, 0x722000,
+++                sysbus_mmio_get_region(s, CS4231_EBUS_MMIO_AUXIO));
+++        } else {
+++            MemoryRegion *io = pci_address_space_io(ebus);
+++
+++            memory_region_add_subregion(io, 0x7000,
+++                sysbus_mmio_get_region(s, CS4231_EBUS_MMIO_CODEC));
+++            memory_region_add_subregion(io, 0x7100,
+++                sysbus_mmio_get_region(s, CS4231_EBUS_MMIO_PDMA));
+++            memory_region_add_subregion(io, 0x7110,
+++                sysbus_mmio_get_region(s, CS4231_EBUS_MMIO_CDMA));
+++            memory_region_add_subregion(io, 0x7120,
+++                sysbus_mmio_get_region(s, CS4231_EBUS_MMIO_AUXIO));
+++        }
+++        sysbus_connect_irq(s, CS4231_EBUS_IRQ_CAPTURE,
+++            qdev_get_gpio_in_named(DEVICE(sabre), "pbm-irq",
+++                                   OBIO_AUDIO_CAPTURE_IRQ));
+++        sysbus_connect_irq(s, CS4231_EBUS_IRQ_PLAY,
+++            qdev_get_gpio_in_named(DEVICE(sabre), "pbm-irq",
+++                                   OBIO_AUDIO_PLAY_IRQ));
+++    }
++  
++     if (!graphic_width) {
++         graphic_width = 1024;
++@@ -1647,6 +1703,7 @@ static void sun4uv_init(MemoryRegion *address_space_mem,
++     fw_cfg_add_i16(fw_cfg, FW_CFG_SPARC64_HEIGHT, graphic_height);
++     fw_cfg_add_i16(fw_cfg, FW_CFG_SPARC64_DEPTH, graphic_depth);
++     fw_cfg_add_i16(fw_cfg, FW_CFG_SPARC64_SUN_KEYBOARD, sun4u_sun_keyboard);
+++    fw_cfg_add_i16(fw_cfg, FW_CFG_SPARC64_AUDIO, machine->audiodev != NULL);
++ 
++     qemu_register_boot_set(fw_cfg_boot_set, fw_cfg);
++ 
++@@ -1771,6 +1828,9 @@ static void sun4u_class_init(ObjectClass *oc, const void *data)
++         "illumos, Linux 3.2 and later) is idle, instead of spinning "
++         "(default: on)");
++ 
+++    /* the Ultra 5/10's CS4231, see sun4uv_init() */
+++    machine_add_audiodev_property(mc);
+++
++     object_class_property_add_bool(oc, "sun-keyboard", sun4u_get_sun_keyboard,
++                                    sun4u_set_sun_keyboard);
++     object_class_property_set_description(oc, "sun-keyboard",
++diff --git a/include/hw/audio/cs4231-ebus.h b/include/hw/audio/cs4231-ebus.h
++new file mode 100644
++index 0000000..67d56c1
++--- /dev/null
+++++ b/include/hw/audio/cs4231-ebus.h
++@@ -0,0 +1,30 @@
+++/*
+++ * The Ultra 5/10's CS4231 on the PCIO ebus, with its two ebus DMA engines
+++ *
+++ * Copyright (c) 2026 Hans Christian Winther-Sorensen
+++ *
+++ * SPDX-License-Identifier: GPL-2.0-or-later
+++ */
+++
+++#ifndef HW_AUDIO_CS4231_EBUS_H
+++#define HW_AUDIO_CS4231_EBUS_H
+++
+++/*
+++ * A sysbus device with four MMIO regions, for the board to map in the
+++ * ebus: 0 the codec (0x100), 1 the playback DMA engine (0x10), 2 the
+++ * capture DMA engine (0x10), 3 the auxio register (4); and two
+++ * interrupts, 0 capture and 1 playback (the node's "interrupts" 1 and
+++ * 2). Its DMA goes through the address space of the PCI device in its
+++ * "pci-dev" link, the ebus.
+++ */
+++#define TYPE_CS4231_EBUS "sun-CS4231-ebus"
+++
+++#define CS4231_EBUS_MMIO_CODEC  0
+++#define CS4231_EBUS_MMIO_PDMA   1
+++#define CS4231_EBUS_MMIO_CDMA   2
+++#define CS4231_EBUS_MMIO_AUXIO  3
+++
+++#define CS4231_EBUS_IRQ_CAPTURE 0
+++#define CS4231_EBUS_IRQ_PLAY    1
+++
+++#endif
+diff --git a/debian/patches/wsh/0332-tests-qtest-test-the-Ultra-5-10-s-CS4231-on-sun4u.patch b/debian/patches/wsh/0332-tests-qtest-test-the-Ultra-5-10-s-CS4231-on-sun4u.patch
+new file mode 100644
+index 0000000..69ef7f1
+--- /dev/null
++++ b/debian/patches/wsh/0332-tests-qtest-test-the-Ultra-5-10-s-CS4231-on-sun4u.patch
+@@ -0,0 +1,526 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test the Ultra 5/10's CS4231 on sun4u
++
++sun4u-cs4231-test, with a stand-in PROM so that the machine stops
++before any firmware runs (the sabre's interrupt outputs are caught):
++
++- playback: two u-law buffers of 800 bytes chained with EN_NEXT
++  (NA_LOADED set while the second waits); each TC comes on INO 0x24
++  when the codec has played its buffer (80-130 ms), and the wav file
++  holds exactly the two buffers.
++- capture: two buffers chained, filled with u-law silence from
++  -audiodev none, a TC each on INO 0x23; the bytes after them are not
++  touched.
++- reset: Solaris's stop (EN_DMA and INT_EN off, then RESET with TC)
++  drops the capture buffer, the TC and the interrupt; a buffer loaded
++  under RESET is not written.
++- openbios: the codec and the engines answer at the addresses OpenBIOS
++  gives them in the ebus' I/O window.
++
++Forwarded: no
++---
++ tests/qtest/meson.build         |   2 +-
++ tests/qtest/sun4u-cs4231-test.c | 481 ++++++++++++++++++++++++++++++++
++ 2 files changed, 482 insertions(+), 1 deletion(-)
++ create mode 100644 tests/qtest/sun4u-cs4231-test.c
++
++diff --git a/tests/qtest/meson.build b/tests/qtest/meson.build
++index 5cac563..0687f60 100644
++--- a/tests/qtest/meson.build
+++++ b/tests/qtest/meson.build
++@@ -241,7 +241,7 @@ qtests_sparc64 = \
++    'sun4u-idprom-test', 'sun4u-softint-test', 'sun4u-idle-test',
++    'sun4u-sabre-irq-test', 'sun4u-sabre-reset-test',
++    'sun4u-migration-test', 'sun4u-mmu-context-test', 'sun4u-smc-test',
++-   'sun4u-ultra5-test', 'sun4u-tick-disable-test'] +   (host_os != 'windows' ? ['sun4u-sunhme-reset-test', 'sun4u-sab82532-test'] : [])
+++   'sun4u-ultra5-test', 'sun4u-tick-disable-test', 'sun4u-cs4231-test'] +   (host_os != 'windows' ? ['sun4u-sunhme-reset-test', 'sun4u-sab82532-test'] : [])
++ 
++ qtests_npcm7xx = \
++   ['npcm7xx_adc-test',
++diff --git a/tests/qtest/sun4u-cs4231-test.c b/tests/qtest/sun4u-cs4231-test.c
++new file mode 100644
++index 0000000..b8d745a
++--- /dev/null
+++++ b/tests/qtest/sun4u-cs4231-test.c
++@@ -0,0 +1,481 @@
+++/*
+++ * QTest: the Ultra 5/10's CS4231 on the ebus, and its two ebus DMA engines
+++ *
+++ * With an audiodev, sun4u has the CS4231 of an Ultra 5/10: under OpenBoot
+++ * (a PROM the machine takes for it, as in sun4u-ultra5-test) the codec is
+++ * at 0x200000 in the ebus' BAR1, the playback DMA engine at 0x702000, the
+++ * capture engine at 0x704000; the test reaches BAR1 at PCI memory
+++ * 0xf1000000, where OpenBoot does before it sets up PCI. With the sun4u
+++ * IOMMU off, the engines' addresses are physical ones.
+++ *
+++ * The engines' interrupts are the sabre's INO 0x23 (capture) and 0x24
+++ * (playback), as the ebus' interrupt-map on a real Ultra 5 gives the node's
+++ * "interrupts" 1 and 2; the test takes the sabre's requests instead of the
+++ * CPU.
+++ *
+++ * - playback: two u-law buffers chained as Linux and NetBSD load them
+++ *   (count, then address; the first into the current registers, the
+++ *   second into the next ones with EN_NEXT). Nothing moves before PEN.
+++ *   The first TC comes when the first buffer has played, about 100 ms at
+++ *   8000 Hz, with the second current; until then NA_LOADED reads set.
+++ *   The second TC 100 ms later, with nothing loaded. The wav file has
+++ *   both buffers, every sample in order.
+++ * - capture: two buffers filled with u-law silence; TC and the capture
+++ *   interrupt when each is full, the second 100 ms after the first, and
+++ *   nothing written past them.
+++ * - reset: RESET drops the buffers and the interrupt; nothing more moves.
+++ * - openbios: under OpenBIOS the codec is in the ebus' I/O space at 0x7000.
+++ *
+++ * SPDX-License-Identifier: GPL-2.0-or-later
+++ */
+++
+++#include "qemu/osdep.h"
+++#include "libqtest.h"
+++#include "qemu/bswap.h"
+++#include "qobject/qdict.h"
+++#include "hw/pci/pci_regs.h"
+++
+++#define SABRE_CONFIG    0x1fe00000000ULL    /* sabre registers (big-endian) */
+++#define PCI_IO          0x1fe02000000ULL    /* PCI I/O space */
+++#define PCI_CONFIG      0x1fe01000000ULL    /* PCI configuration space */
+++#define DEVFN_SIMBA_A   0x09                /* 00:01.1, the ebus behind it */
+++#define BAR1            0x1fff1000000ULL    /* the ebus' BAR1, from reset */
+++#define CODEC           (BAR1 + 0x200000)
+++#define PDMA            (BAR1 + 0x702000)
+++#define CDMA            (BAR1 + 0x704000)
+++
+++#define IMR_ENABLED     0x80000000
+++#define INO_CAPTURE     0x23
+++#define INO_PLAY        0x24
+++#define OBIO_IMR(ino)   (SABRE_CONFIG + 0x1000 + ((ino) & 0x1f) * 8 + 4)
+++#define OBIO_CLR(ino)   (SABRE_CONFIG + 0x1800 + ((ino) & 0x1f) * 8 + 4)
+++
+++/* ebus DMA engine */
+++#define EB_CSR          0x0
+++#define EB_ADDR         0x4
+++#define EB_COUNT        0x8
+++#define EB_INT_PEND     0x00000001
+++#define EB_INT_EN       0x00000010
+++#define EB_RESET        0x00000080
+++#define EB_WRITE        0x00000100
+++#define EB_EN_DMA       0x00000200
+++#define EB_EN_CNT       0x00002000
+++#define EB_TC           0x00004000
+++#define EB_BURST_16     0x000c0000
+++#define EB_EN_NEXT      0x01000000
+++#define EB_A_LOADED     0x04000000
+++#define EB_NA_LOADED    0x08000000
+++#define EB_DEV_ID       0xf0000000
+++#define EB_GO           (EB_EN_NEXT | EB_EN_DMA | EB_EN_CNT | EB_INT_EN | \
+++                         EB_BURST_16)
+++
+++/* codec */
+++#define CS_IAR          0x0
+++#define CS_IDR          0x4
+++#define CS_PFMT         8
+++#define CS_ICONF        9
+++#define CS_MODE         12
+++#define CS_CFMT         28
+++#define CS_PFMT_ULAW_8K 0x20
+++#define CS_FMT_ULAW     0x20
+++#define CS_MODE2        0x40
+++#define CS_PEN          0x01
+++#define CS_CEN          0x02
+++
+++#define BUF_RAM         0x100000ULL
+++#define BUF_LEN         800             /* 100 ms at 8000 Hz */
+++#define BUF2_OFFSET     0x1000
+++#define CAP_GUARD       64
+++#define CAP_FILL        0x5a
+++#define SILENCE_ULAW    0xff
+++
+++#define ULAW_POS        0xa0
+++#define ULAW_NEG        0x20
+++#define PCM_VALUE       7932
+++
+++static char *obp_file;
+++static const char *sabre;
+++
+++/* A PROM that the machine takes for Sun's OpenBoot (its magic, "OBMD") */
+++static const char *obp(void)
+++{
+++    static const char magic[64] = "OBMD";
+++    int fd;
+++
+++    if (!obp_file) {
+++        fd = g_file_open_tmp("sun4u-obp-XXXXXX.bin", &obp_file, NULL);
+++        g_assert_cmpint(fd, >=, 0);
+++        g_assert_cmpint(write(fd, magic, sizeof(magic)), ==, sizeof(magic));
+++        close(fd);
+++    }
+++    return obp_file;
+++}
+++
+++static const char *find_sabre(QTestState *qts)
+++{
+++    static char path[64];
+++    int i;
+++
+++    for (i = 0; i < 64; i++) {
+++        QDict *rsp;
+++        bool found;
+++
+++        snprintf(path, sizeof(path), "/machine/unattached/device[%d]", i);
+++        rsp = qtest_qmp(qts, "{ 'execute': 'qom-get', 'arguments': "
+++                        "{ 'path': %s, 'property': 'type' } }", path);
+++        found = qdict_haskey(rsp, "return") &&
+++                !strcmp(qdict_get_str(rsp, "return"), "sabre");
+++        qobject_unref(rsp);
+++        if (found) {
+++            return path;
+++        }
+++    }
+++    g_assert_not_reached();
+++}
+++
+++static QTestState *setup(const char *audiodev)
+++{
+++    QTestState *qts = qtest_initf("-machine sun4u,audiodev=snd0 -nodefaults "
+++                                  "-bios %s -audiodev %s", obp(), audiodev);
+++
+++    sabre = find_sabre(qts);
+++    qtest_irq_intercept_out_named(qts, sabre, "ivec-irq");
+++    qtest_writel(qts, OBIO_IMR(INO_CAPTURE), IMR_ENABLED);
+++    qtest_writel(qts, OBIO_IMR(INO_PLAY), IMR_ENABLED);
+++    return qts;
+++}
+++
+++/* The engines are little-endian, the CPU big-endian */
+++static uint32_t eb_read(QTestState *qts, uint64_t eng, int reg)
+++{
+++    return bswap32(qtest_readl(qts, eng + reg));
+++}
+++
+++static void eb_write(QTestState *qts, uint64_t eng, int reg, uint32_t val)
+++{
+++    qtest_writel(qts, eng + reg, bswap32(val));
+++}
+++
+++/* A buffer as the drivers load one: the count, then the address */
+++static void eb_load(QTestState *qts, uint64_t eng, uint32_t addr,
+++                    uint32_t len)
+++{
+++    eb_write(qts, eng, EB_COUNT, len);
+++    eb_write(qts, eng, EB_ADDR, addr);
+++}
+++
+++static void codec_write(QTestState *qts, uint64_t codec, uint8_t reg,
+++                        uint8_t val)
+++{
+++    qtest_writeb(qts, codec + CS_IAR, reg);
+++    qtest_writeb(qts, codec + CS_IDR, val);
+++}
+++
+++static uint8_t codec_read(QTestState *qts, uint64_t codec, uint8_t reg)
+++{
+++    qtest_writeb(qts, codec + CS_IAR, reg);
+++    return qtest_readb(qts, codec + CS_IDR);
+++}
+++
+++/* The sabre has a request out for ino */
+++static bool requested(QTestState *qts, int ino)
+++{
+++    return qtest_get_irq(qts, ino);
+++}
+++
+++/* As the drivers' interrupt: the CSR written back clears TC */
+++static void handle(QTestState *qts, uint64_t eng, int ino)
+++{
+++    eb_write(qts, eng, EB_CSR, eb_read(qts, eng, EB_CSR));
+++    g_assert_false(eb_read(qts, eng, EB_CSR) & (EB_TC | EB_INT_PEND));
+++    qtest_writel(qts, OBIO_CLR(ino), 0);
+++    g_assert_false(requested(qts, ino));
+++}
+++
+++/* Step the virtual clock 1 ms at a time until the CSR has TC */
+++static int64_t wait_tc(QTestState *qts, uint64_t eng, int64_t limit_ms)
+++{
+++    int64_t ms;
+++
+++    for (ms = 0; ms < limit_ms; ms++) {
+++        if (eb_read(qts, eng, EB_CSR) & EB_TC) {
+++            return ms;
+++        }
+++        qtest_clock_step(qts, 1000 * 1000);
+++    }
+++    g_assert_not_reached();
+++}
+++
+++/* Both buffers in the wav file, every sample, in order */
+++static void check_wav(const char *path)
+++{
+++    g_autofree uint8_t *wav = NULL;
+++    gsize len, frames, i, start, sound;
+++    int16_t l, r;
+++
+++    g_assert_true(g_file_get_contents(path, (gchar **)&wav, &len, NULL));
+++    g_assert_cmpuint(len, >, 44);
+++    g_assert_cmpmem(wav, 4, "RIFF", 4);
+++    g_assert_cmpuint(lduw_le_p(wav + 22), ==, 2);
+++    g_assert_cmpuint(ldl_le_p(wav + 24), ==, 8000);
+++    g_assert_cmpuint(lduw_le_p(wav + 34), ==, 16);
+++    frames = (len - 44) / 4;
+++    for (start = 0; start < frames; start++) {
+++        if (lduw_le_p(wav + 44 + 4 * start) != 0) {
+++            break;
+++        }
+++    }
+++    for (sound = 0; start + sound < frames; sound++) {
+++        if (lduw_le_p(wav + 44 + 4 * (start + sound)) == 0) {
+++            break;
+++        }
+++    }
+++    g_assert_cmpuint(sound, ==, 2 * BUF_LEN);
+++    for (i = 0; i < 2 * BUF_LEN; i++) {
+++        l = lduw_le_p(wav + 44 + 4 * (start + i));
+++        r = lduw_le_p(wav + 44 + 4 * (start + i) + 2);
+++        g_assert_cmpint(l, ==, r);
+++        g_assert_cmpint(abs(l), >=, PCM_VALUE - 2);
+++        g_assert_cmpint(abs(l), <=, PCM_VALUE + 2);
+++        g_assert_cmpint(l > 0, ==, i < BUF_LEN);
+++    }
+++}
+++
+++static void test_playback(void)
+++{
+++    g_autofree char *wav = NULL;
+++    g_autofree char *dev = NULL;
+++    uint8_t buf[BUF_LEN];
+++    QTestState *qts;
+++    uint32_t csr;
+++    int64_t t;
+++    int fd;
+++
+++    fd = g_file_open_tmp("sun4u-cs4231-XXXXXX.wav", &wav, NULL);
+++    g_assert_cmpint(fd, >=, 0);
+++    close(fd);
+++    dev = g_strdup_printf("wav,id=snd0,path=%s,out.frequency=8000,"
+++                          "out.channels=2,out.format=s16", wav);
+++    qts = setup(dev);
+++
+++    memset(buf, ULAW_POS, sizeof(buf));
+++    qtest_memwrite(qts, BUF_RAM, buf, sizeof(buf));
+++    memset(buf, ULAW_NEG, sizeof(buf));
+++    qtest_memwrite(qts, BUF_RAM + BUF2_OFFSET, buf, sizeof(buf));
+++
+++    /* Nothing loaded: Solaris's device ID, no buffer */
+++    csr = eb_read(qts, PDMA, EB_CSR);
+++    g_assert_cmphex(csr & EB_DEV_ID, ==, 0xc0000000);
+++    g_assert_cmphex(csr & (EB_A_LOADED | EB_NA_LOADED | EB_TC), ==, 0);
+++
+++    /* NetBSD's trigger: reset, the CSR, the first buffer, the second */
+++    eb_write(qts, PDMA, EB_CSR, EB_RESET | EB_TC);
+++    eb_write(qts, PDMA, EB_CSR, 0);
+++    eb_write(qts, PDMA, EB_CSR, EB_GO);
+++    codec_write(qts, CODEC, CS_PFMT, CS_PFMT_ULAW_8K);
+++    eb_load(qts, PDMA, BUF_RAM, BUF_LEN);
+++    g_assert_cmphex(eb_read(qts, PDMA, EB_CSR) &
+++                    (EB_A_LOADED | EB_NA_LOADED), ==, EB_A_LOADED);
+++    eb_load(qts, PDMA, BUF_RAM + BUF2_OFFSET, BUF_LEN);
+++    g_assert_cmphex(eb_read(qts, PDMA, EB_CSR) &
+++                    (EB_A_LOADED | EB_NA_LOADED), ==,
+++                    EB_A_LOADED | EB_NA_LOADED);
+++    g_assert_cmphex(eb_read(qts, PDMA, EB_ADDR), ==, BUF_RAM);
+++    g_assert_cmpuint(eb_read(qts, PDMA, EB_COUNT), ==, BUF_LEN);
+++
+++    /* No PEN: nothing taken */
+++    qtest_clock_step(qts, 50 * 1000 * 1000);
+++    g_assert_cmphex(eb_read(qts, PDMA, EB_ADDR), ==, BUF_RAM);
+++    g_assert_false(eb_read(qts, PDMA, EB_CSR) & EB_TC);
+++    g_assert_false(requested(qts, INO_PLAY));
+++
+++    /* PEN: the first TC when the first buffer has played */
+++    codec_write(qts, CODEC, CS_ICONF, CS_PEN);
+++    t = wait_tc(qts, PDMA, 300);
+++    g_assert_cmpint(t, >=, 80);
+++    g_assert_cmpint(t, <=, 130);
+++    csr = eb_read(qts, PDMA, EB_CSR);
+++    g_assert_cmphex(csr & (EB_INT_PEND | EB_A_LOADED | EB_NA_LOADED), ==,
+++                    EB_INT_PEND | EB_A_LOADED);
+++    g_assert_cmphex(eb_read(qts, PDMA, EB_ADDR) & ~0xfffULL, ==,
+++                    BUF_RAM + BUF2_OFFSET);
+++    g_assert_true(requested(qts, INO_PLAY));
+++    g_assert_false(requested(qts, INO_CAPTURE));
+++    handle(qts, PDMA, INO_PLAY);
+++
+++    /* Nothing more loaded: the second TC, and the engine empty */
+++    t = wait_tc(qts, PDMA, 300);
+++    g_assert_cmpint(t, >=, 80);
+++    g_assert_cmpint(t, <=, 130);
+++    csr = eb_read(qts, PDMA, EB_CSR);
+++    g_assert_cmphex(csr & (EB_INT_PEND | EB_A_LOADED | EB_NA_LOADED), ==,
+++                    EB_INT_PEND);
+++    g_assert_cmpuint(eb_read(qts, PDMA, EB_COUNT), ==, 0);
+++    g_assert_cmphex(eb_read(qts, PDMA, EB_ADDR), ==,
+++                    BUF_RAM + BUF2_OFFSET + BUF_LEN);
+++    g_assert_true(requested(qts, INO_PLAY));
+++    handle(qts, PDMA, INO_PLAY);
+++
+++    qtest_clock_step(qts, 300 * 1000 * 1000);
+++    qtest_quit(qts);
+++    check_wav(wav);
+++    unlink(wav);
+++}
+++
+++/* Bytes equal to val in len bytes at addr */
+++static gsize count_bytes(QTestState *qts, uint64_t addr, gsize len,
+++                         uint8_t val)
+++{
+++    g_autofree uint8_t *buf = g_malloc(len);
+++    gsize i, n = 0;
+++
+++    qtest_memread(qts, addr, buf, len);
+++    for (i = 0; i < len; i++) {
+++        n += buf[i] == val;
+++    }
+++    return n;
+++}
+++
+++static void test_capture(void)
+++{
+++    uint8_t fill[BUF2_OFFSET + BUF_LEN + CAP_GUARD];
+++    QTestState *qts = setup("none,id=snd0");
+++    int64_t t;
+++
+++    memset(fill, CAP_FILL, sizeof(fill));
+++    qtest_memwrite(qts, BUF_RAM, fill, sizeof(fill));
+++    codec_write(qts, CODEC, CS_MODE, CS_MODE2);
+++    codec_write(qts, CODEC, CS_PFMT, CS_PFMT_ULAW_8K);
+++    codec_write(qts, CODEC, CS_CFMT, CS_FMT_ULAW);
+++
+++    eb_write(qts, CDMA, EB_CSR, EB_RESET);
+++    eb_write(qts, CDMA, EB_CSR, EB_GO | EB_WRITE);
+++    eb_load(qts, CDMA, BUF_RAM, BUF_LEN);
+++    eb_load(qts, CDMA, BUF_RAM + BUF2_OFFSET, BUF_LEN);
+++
+++    /* No CEN: nothing recorded */
+++    qtest_clock_step(qts, 50 * 1000 * 1000);
+++    g_assert_cmpuint(count_bytes(qts, BUF_RAM, BUF_LEN, CAP_FILL), ==,
+++                     BUF_LEN);
+++    g_assert_false(eb_read(qts, CDMA, EB_CSR) & EB_TC);
+++
+++    /* CEN: the first buffer full after 100 ms, the second current */
+++    codec_write(qts, CODEC, CS_ICONF, CS_CEN);
+++    t = wait_tc(qts, CDMA, 300);
+++    g_assert_cmpint(t, >=, 80);
+++    g_assert_cmpint(t, <=, 130);
+++    g_assert_cmpuint(count_bytes(qts, BUF_RAM, BUF_LEN, SILENCE_ULAW), ==,
+++                     BUF_LEN);
+++    g_assert_cmphex(eb_read(qts, CDMA, EB_CSR) &
+++                    (EB_INT_PEND | EB_A_LOADED | EB_NA_LOADED), ==,
+++                    EB_INT_PEND | EB_A_LOADED);
+++    g_assert_true(requested(qts, INO_CAPTURE));
+++    g_assert_false(requested(qts, INO_PLAY));
+++    handle(qts, CDMA, INO_CAPTURE);
+++
+++    /* The second, and nothing after it */
+++    t = wait_tc(qts, CDMA, 300);
+++    g_assert_cmpint(t, >=, 80);
+++    g_assert_cmpint(t, <=, 130);
+++    g_assert_cmpuint(count_bytes(qts, BUF_RAM + BUF2_OFFSET, BUF_LEN,
+++                                 SILENCE_ULAW), ==, BUF_LEN);
+++    g_assert_cmphex(eb_read(qts, CDMA, EB_CSR) &
+++                    (EB_A_LOADED | EB_NA_LOADED), ==, 0);
+++    g_assert_true(requested(qts, INO_CAPTURE));
+++    handle(qts, CDMA, INO_CAPTURE);
+++    qtest_clock_step(qts, 100 * 1000 * 1000);
+++    g_assert_cmpuint(count_bytes(qts, BUF_RAM + BUF2_OFFSET + BUF_LEN,
+++                                 CAP_GUARD, CAP_FILL), ==, CAP_GUARD);
+++    g_assert_cmpuint(count_bytes(qts, BUF_RAM + BUF_LEN,
+++                                 BUF2_OFFSET - BUF_LEN, CAP_FILL), ==,
+++                     BUF2_OFFSET - BUF_LEN);
+++    qtest_quit(qts);
+++}
+++
+++/* RESET drops the buffers and a pending TC; nothing more is written */
+++static void test_reset(void)
+++{
+++    uint8_t fill[BUF_LEN];
+++    QTestState *qts = setup("none,id=snd0");
+++
+++    memset(fill, CAP_FILL, sizeof(fill));
+++    qtest_memwrite(qts, BUF_RAM, fill, sizeof(fill));
+++    codec_write(qts, CODEC, CS_MODE, CS_MODE2);
+++    codec_write(qts, CODEC, CS_CFMT, CS_FMT_ULAW);
+++    eb_write(qts, CDMA, EB_CSR, EB_GO | EB_WRITE);
+++    eb_load(qts, CDMA, BUF_RAM, 80);
+++    codec_write(qts, CODEC, CS_ICONF, CS_CEN);
+++    wait_tc(qts, CDMA, 100);
+++    g_assert_true(requested(qts, INO_CAPTURE));
+++
+++    /* Solaris's stop: EN_DMA and INT_EN off, then RESET with TC */
+++    eb_write(qts, CDMA, EB_CSR,
+++             eb_read(qts, CDMA, EB_CSR) & ~(EB_EN_DMA | EB_INT_EN));
+++    eb_write(qts, CDMA, EB_CSR, eb_read(qts, CDMA, EB_CSR) |
+++             EB_RESET | EB_TC);
+++    g_assert_false(eb_read(qts, CDMA, EB_CSR) &
+++                   (EB_TC | EB_INT_PEND | EB_A_LOADED | EB_NA_LOADED));
+++    qtest_writel(qts, OBIO_CLR(INO_CAPTURE), 0);
+++    g_assert_false(requested(qts, INO_CAPTURE));
+++
+++    /* Loaded again under RESET: nothing written */
+++    memset(fill, CAP_FILL, sizeof(fill));
+++    qtest_memwrite(qts, BUF_RAM, fill, sizeof(fill));
+++    eb_load(qts, CDMA, BUF_RAM, BUF_LEN);
+++    qtest_clock_step(qts, 100 * 1000 * 1000);
+++    g_assert_cmpuint(count_bytes(qts, BUF_RAM, BUF_LEN, CAP_FILL), ==,
+++                     BUF_LEN);
+++    qtest_quit(qts);
+++}
+++
+++/* Byte accesses only: configuration space is little-endian */
+++static void simba_a_write(QTestState *qts, int reg, uint32_t val, int len)
+++{
+++    for (int i = 0; i < len; i++) {
+++        qtest_writeb(qts, PCI_CONFIG + (DEVFN_SIMBA_A << 8) + reg + i,
+++                     val >> (8 * i));
+++    }
+++}
+++
+++/*
+++ * Under OpenBIOS the ebus is the PCI I/O space: the codec at 0x7000, the
+++ * engines at 0x7100 and 0x7110. The test opens the simba's I/O window to
+++ * its bus as OpenBIOS does.
+++ */
+++static void test_openbios(void)
+++{
+++    QTestState *qts = qtest_init("-machine sun4u,audiodev=snd0 -nodefaults "
+++                                 "-bios openbios-sparc64 "
+++                                 "-audiodev none,id=snd0");
+++
+++    simba_a_write(qts, PCI_SECONDARY_BUS, 1, 1);
+++    simba_a_write(qts, PCI_SUBORDINATE_BUS, 1, 1);
+++    simba_a_write(qts, PCI_IO_BASE, 0x00, 1);
+++    simba_a_write(qts, PCI_IO_LIMIT, 0x70, 1);
+++    simba_a_write(qts, PCI_COMMAND, PCI_COMMAND_IO, 2);
+++
+++    codec_write(qts, PCI_IO + 0x7000, CS_MODE, CS_MODE2);
+++    g_assert_cmphex(codec_read(qts, PCI_IO + 0x7000, CS_MODE) & CS_MODE2, ==,
+++                    CS_MODE2);
+++    g_assert_cmphex(bswap32(qtest_readl(qts, PCI_IO + 0x7100)) & EB_DEV_ID,
+++                    ==, 0xc0000000);
+++    g_assert_cmphex(bswap32(qtest_readl(qts, PCI_IO + 0x7110)) & EB_DEV_ID,
+++                    ==, 0xc0000000);
+++    qtest_quit(qts);
+++}
+++
+++int main(int argc, char **argv)
+++{
+++    int ret;
+++
+++    g_test_init(&argc, &argv, NULL);
+++    qtest_add_func("sun4u-cs4231/playback", test_playback);
+++    qtest_add_func("sun4u-cs4231/capture", test_capture);
+++    qtest_add_func("sun4u-cs4231/reset", test_reset);
+++    qtest_add_func("sun4u-cs4231/openbios", test_openbios);
+++    ret = g_test_run();
+++    if (obp_file) {
+++        unlink(obp_file);
+++    }
+++    return ret;
+++}
 diff --git a/debian/pve-qemu-kvm.lintian-overrides b/debian/pve-qemu-kvm.lintian-overrides
 index 6fb5116..799c744 100644
 --- a/debian/pve-qemu-kvm.lintian-overrides

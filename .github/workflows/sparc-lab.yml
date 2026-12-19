@@ -35,6 +35,7 @@ on:
           - solaris10-install
           - sound
           - sound-dbri
+          - sound-sun4u
           - openboot
           - plan9
           - redhat

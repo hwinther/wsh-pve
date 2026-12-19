@@ -8,8 +8,11 @@ system state, then power off with `halt -p`. `lab.py install` checks the NetBSD 
   ROOT_PASSWORD  root's password                                          (none)
   COMMANDS       run at the root prompt and recorded                     (uname, df, ifconfig)
   CHECK          a regex their output must contain, else the run fails   (none)
-  RECORD         1 = sparc: record the lab's tone through the SS-5's CS4231 and measure it
-                 in the guest before the power-off (_sound.py)                (none)
+  RECORD         1 = record the lab's tone through the CS4231 (sparc: the SS-5's; sparc64: the
+                 Ultra 5/10's, pve-qemu's sun4u with an audiodev) and measure it in the
+                 guest before the power-off (_sound.py)                       (none)
+  SOUND          1 = play the 3 s 400 Hz tone with `cat > /dev/audio` and check audio.wav
+                 after the power-off (_sound.py)                              (none)
 
 The scenario boots whatever the disk holds and changes it (logs): give it a copy outside PVE.
 """
@@ -36,10 +39,14 @@ def run(m, v):
     m.snap("system state")
     if v["CHECK"] and not re.search(v["CHECK"], out):
         raise AssertionError(f"no {v['CHECK']!r} in the output of {v['COMMANDS']!r}")
-    recorded = None
-    if _sound.record_enabled(v):
+    recorded = played = None
+    if _sound.record_enabled(v) or _sound.enabled(v):
         _netbsd.shell(m, "PS1='# '")  # the prompt _sound.py waits for
-        recorded = _sound.record_after(m, v, "netbsd")
+    if _sound.enabled(v):
+        played = _sound.play(m, v, "netbsd")
+    recorded = _sound.record_after(m, v, "netbsd")
     _netbsd.power_off(m, v)
     if isinstance(recorded, Exception):
         raise recorded
+    if played:
+        _sound.check(m, v, played)
