@@ -1,0 +1,18 @@
+#!/bin/sh
+# usage: guest64.sh NAME DISK "TC..." [extra lab --var ...]: boot a copy of a sun4u Solaris DISK with the
+# test CD (iso/gcctest.iso, vold mounts it at /cdrom/cdrom0) and run each toolchain's tests.
+G=${G:-/mnt/runs/gcc}; N=$1; D=$2; TCS=$3; shift 3
+rm -rf $G/runs/$N; mkdir -p $G/runs/$N $G/guest
+cp --sparse=always $D $G/guest/$N.raw
+C="uname -a ;; sleep 10; ls /cdrom/cdrom0"; E="sun4u ;; x55"
+for TC in $TCS; do
+  C="$C ;; /cdrom/cdrom0/$TC/hello ;; /cdrom/cdrom0/$TC/cxx11-dyn ;; /cdrom/cdrom0/$TC/cxx11-static"
+  E="$E ;; hello C sqrt2=1.414214 ;; RESULT PASS ;; RESULT PASS"
+done
+docker run --rm --name gcc-guest-$N --cpus 2 --memory 2g -v $G:$G -v /mnt/os/iso:/mnt/os/iso:ro wsh-sparc-lab:fpuweekly \
+  run scenarios/sparc64-boot-disk.py --out $G/runs/$N --no-ocr \
+  --var DISK=$G/guest/$N.raw --var ISO=$G/iso/gcctest.iso --var GUEST=solaris --var PASSWORD=wshlab \
+  --var MEM=1024 --var TIMEOUT=2400 --var COMMANDS="$C" --var CHECK="$E" "$@" > $G/runs/$N.log 2>&1
+echo "rc=$?"
+python3 -c "import json,sys;r=json.load(open(sys.argv[1]));print(r.get('status'),r.get('code'))" $G/runs/$N/result.json
+rm -f $G/guest/$N.raw
