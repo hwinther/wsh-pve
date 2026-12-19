@@ -13,6 +13,8 @@ import {
   qemuHasOpenBootImage,
   qemuServerHasSparc64Ati,
   qemuServerHasSparc64OpenBoot,
+  qemuServerHasSun4vLdom,
+  qemuHasSun4vLdom,
   showcmd,
   vmConfFile,
   writeConfFile,
@@ -25,6 +27,10 @@ import {
 // mouse: sun-keyboard=on). Sun's OpenBoot 3.31 (bios: ultra5-obp-3.31.bin) is the other firmware, with
 // 256, 512, 768 or 1024 MB and the boot order as its boot-device. What qemu-server accepts and builds for
 // it, what it refuses, and the wizard and Hardware editors that offer only it.
+//
+// The sparc64 logical domain profile (submodules/SPARC.md, "sun4v-ldom"): machine sun4v-ldom with
+// openbios-sun4v, up to 4 CPUs and 4096 MB, disks and CD-ROMs as virtual disks on scsi0 to scsi15,
+// NICs as virtual network devices (model vnet), the hypervisor console on serial0 and no display.
 
 const ISO_NAME = 'e2e-sparc64.iso'
 const ISO = `local:iso/${ISO_NAME}`
@@ -277,7 +283,8 @@ test.describe('refused combinations', () => {
       params: { memory: 9216 },
     },
     {
-      message: "sparc64: machine 'sun4v' is not supported, use sun4u",
+      // sun4v-ldom listed since the qemu-server that offers it
+      message: /sparc64: machine 'sun4v' is not supported, use sun4u( or sun4v-ldom)?/,
       name: 'sun4v',
       params: { machine: 'sun4v' },
     },
@@ -414,6 +421,90 @@ test.describe('refused combinations', () => {
       ide2: 'none,media=cdrom',
     })
     expect(await showcmd(vmid)).toContain("-device 'ide-cd,bus=ide.1,unit=0,id=ide2,")
+  })
+})
+
+test.describe('sparc64 sun4v-ldom (a logical domain), created through the API', () => {
+  const LDOM_LAYOUT = {
+    arch: 'sparc64',
+    cores: 4,
+    machine: 'sun4v-ldom',
+    memory: 4096,
+    name: 'sparc64-ldom',
+    net0: 'vnet,bridge=vmbr0',
+    ostype: 'solaris',
+    scsi0: 'local:0.0625,format=raw',
+    scsi1: `${ISO},media=cdrom`,
+    serial0: 'socket',
+  }
+
+  test.beforeEach(async () => {
+    test.skip(!(await qemuServerHasSun4vLdom()), 'the installed qemu-server has no sun4v-ldom profile yet')
+  })
+
+  test('4 CPUs and 4 GB: virtual disks, a virtual network device, the console, and QEMU takes it', async () => {
+    const vmid = await createVm(LDOM_LAYOUT)
+
+    const cmd = await showcmd(vmid)
+    expect(cmd).toContain("-machine 'accel=tcg,type=sun4v-ldom+pve0'")
+    expect(cmd).toContain('-bios openbios-sun4v')
+    expect(cmd).toContain("-smp '4,sockets=1,cores=4,maxcpus=4'")
+    expect(cmd).toContain('-m 4096')
+    expect(cmd).toContain('-nographic')
+    expect(cmd).toContain('-serial chardev:serial0')
+    // scsiN is the guest's disk N (cfg-handle), the CD-ROM a virtual disk with cdrom=on
+    expect(cmd).toMatch(/-device 'sun4v-vdisk,cfg-handle=0,drive=drive-scsi0,id=scsi0,write-cache=on'/)
+    expect(cmd).toMatch(/-device 'sun4v-vdisk,cfg-handle=1,cdrom=on,drive=drive-scsi1,id=scsi1'/)
+    expect(cmd).toMatch(/-device 'sun4v-vnet,mac=[\dA-F:]+,netdev=net0,id=net0'/)
+    // no PCI, no display, no boot letter (the firmware boots `disk`; `boot cdrom` at its prompt)
+    for (const absent of ['lsi', 'scsi-hd', 'scsi-cd', 'bus=pciB', 'virtio-balloon', '-vga', 'order=', '-cpu'])
+      expect(cmd).not.toContain(absent)
+
+    if (await qemuHasSun4vLdom()) {
+      const qemu = await qemuAccepts(vmid)
+      expect(qemu.code, qemu.output).toBe(0)
+    }
+  })
+
+  test('refused: a display, IDE, sound, sun4u NIC models, too many CPUs or too much memory', async () => {
+    const vmid = await createVm(LDOM_LAYOUT)
+    const config = `/nodes/${NODE}/qemu/${vmid}/config`
+    for (const [params, message] of [
+      [
+        { vga: 'std' },
+        "sparc64: sun4v-ldom has no display, its console is the hypervisor console on serial0: vga must be one of serial0, none, not 'std'",
+      ],
+      [
+        { ide0: 'local:0.0625,format=raw' },
+        "sparc64: ide0 can't be used, sun4v-ldom's disks and CD-ROMs are virtual disks on scsi0 to scsi15",
+      ],
+      [{ audio0: 'device=AC97,driver=none' }, 'sparc64: audio0 is not supported, sun4v-ldom has no sound device'],
+      [
+        { net1: 'sunhme,bridge=vmbr0' },
+        "sparc64: network device model 'sunhme' is not supported on sun4v-ldom, use one of: vnet",
+      ],
+      [{ cores: 16 }, 'sparc64: sun4v-ldom takes at most 4 CPUs (sockets x cores), not 16'],
+      [{ memory: 6144 }, 'sparc64: sun4v-ldom takes at most 4096 MB of memory, not 6144'],
+    ] as const)
+      expect((await pve.refused('PUT', config, params)).message).toContain(message)
+  })
+
+  test('vnet is refused on sun4u and x86_64', async () => {
+    const sun4u = Number(await pve.get<string>('/cluster/nextid'))
+    expect(
+      (
+        await pve.refused('POST', `/nodes/${NODE}/qemu`, {
+          arch: 'sparc64',
+          memory: 512,
+          net0: 'vnet,bridge=vmbr0',
+          vmid: sun4u,
+        })
+      ).message,
+    ).toContain("sparc64: network device model 'vnet' is not supported, use one of:")
+    const x86 = Number(await pve.get<string>('/cluster/nextid'))
+    expect(
+      (await pve.refused('POST', `/nodes/${NODE}/qemu`, { memory: 512, net0: 'vnet,bridge=vmbr0', vmid: x86 })).message,
+    ).toContain("net0: the network device model 'vnet' is only supported on sparc64 with machine sun4v-ldom")
   })
 })
 

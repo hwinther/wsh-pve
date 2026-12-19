@@ -476,6 +476,19 @@ MATRICES["solaris10"] = [
 # The install itself (~80 min): not part of any scheduled run; needs --timeout 9000 (default 3600)
 MATRICES["solaris10-install"] = [
     ("sol10-install-sparc64", "solaris10-install-sparc64.py", None, SOL10_DVD, {}),
+    # sun4v-ldom (pve-qemu wsh/0325): the same install on virtual disks with 2 CPUs (~45 min)
+    ("sol10-install-sun4v-ldom", "solaris10-install-sparc64.py", None, SOL10_DVD,
+     {"MACHINE": "sun4v-ldom", "SMP": "2", "MEM": "2048", "DHCP": "no"}),
+]
+
+# The disk that install leaves (`sol10-sun4v-ldom-installed.raw`, Sun software, lab host only) on
+# sun4v-ldom with 4 CPUs and 4 GB (the most that boots): all CPUs on-line, the memory seen, the network on vnet0.
+SOL10_LDOM = "sol10-sun4v-ldom-installed.raw"
+MATRICES["solaris10-ldom"] = [
+    ("sol10-disk-sun4v-ldom-4cpu-4g", "sparc64-boot-disk.py", SOL10_LDOM, None,
+     {"MACHINE": "sun4v-ldom", "GUEST": "solaris10", "SMP": "4", "MEM": "4096", "NET": "user", "TIMEOUT": "1800",
+      "COMMANDS": "psrinfo | grep -c on-line ;; prtconf | grep Memory ;; ifconfig vnet0 ;; ping 10.0.2.2",
+      "CHECK": r"(?m)^4\s*$ ;; Memory size: 4096 Megabytes ;; inet 10\.0\.2\.15 ;; is alive"}),
 ]
 
 # A branch of LEMU, the owner's fork (sparc-lab-lemu.yml, README "LEMU branches"): the install

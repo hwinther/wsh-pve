@@ -1147,6 +1147,39 @@ TARGETS = {
                    "with": "--check; --check --bridge --ip --gateway --dns --domain --user (2026-11-17);"
                            " --check --ip dhcp"},
     },
+    # Solaris 10 1/13 on sun4v-ldom (pve-qemu wsh/0325, Tiago Costa's logical domain machine from LEMU;
+    # submodules/SPARC.md, "sun4v-ldom"): the same DVD and text installer as sol10-sun4u, but the disk
+    # and the DVD are virtual disks (scsi0, scsi1: c0d0 and the CD), the NIC a virtual network device
+    # (vnet0), and the console the hypervisor console on serial0. Several CPUs (up to 4 measured;
+    # 4096 MB at most, more stops Solaris early): the sparc64 machine for Solaris with more than one
+    # CPU. The firmware finds nothing on
+    # the blank disk and stops at `0 >`, where the scenario types `boot cdrom` (MACHINE=sun4v-ldom);
+    # once installed it boots `disk` by itself. Needs a pve-qemu-kvm with wsh/0325 and openbios-sun4v.
+    "sol10-sun4v-ldom": {
+        "title": "Solaris 10 1/13 default software group on sun4v-ldom (2 CPUs, virtual disk and NIC)",
+        "status": "automated",
+        "method": "scripted",
+        "profile": {"arch": "sparc64", "machine": "sun4v-ldom", "memory": 2048, "cores": 2,
+                    "ostype": "solaris", "net0": "vnet", "serial0": "socket", "vga": "serial0"},
+        "disk": {"bus": "scsi0", "size": 16, "label": None},  # a blank image: the installer labels it
+        "device": "c0d0",  # the virtual disk as Solaris names it (vdc0)
+        "media": [{"name": "sol-10-u11-ga-sparc-dvd.iso", "drive": "scsi1"}],
+        "install": {"scenario": "solaris10-install-sparc64.py",
+                    "vars": {"MACHINE": "sun4v-ldom", "BOOT": "", "DHCP": "no"},
+                    "root_password": True, "retry_on": "before the installer", "timeout": 10800},
+        "firstboot": {"scenario": "solaris10-firstboot.py", "vars": {}, "timeout": 3600},
+        "check": {"scenario": "solaris10-boot-disk.py", "vars": {}, "timeout": 1800},
+        "boot": "scsi0",
+        "login": {"user": "root", "console": "serial0 (qm terminal <vmid>)"},
+        "hostname": "sol10-ldom",
+        "nic": "vnet0",
+        "network": "vnet0: a static address (10.0.2.15/24 unless --ip/--netmask; --gateway, --dns, --domain) or DHCP",
+        "net_modes": ["static", "dhcp"],
+        "dhcp_note": "router and name servers from the DHCP server; the host name from the server, else as installed (/etc/nodename)",
+        "dhcp_check": {"commands": "r=`/sbin/dhcpinfo -i vnet0 Router`; echo router=$r; ping $r 30",
+                       "expect": [r"<[A-Z0-9,]*\bDHCP\b", r"(?m)^router=\d+\.\d+\.\d+\.\d+", r"is alive"]},
+        "minutes": 55,  # install 44 (2 CPUs), the first boot ~5, --check ~5; not yet run through PVE
+    },
     # Solaris 9 9/05 and 8 2/02 on sun4u: the Web Start installs of sol9-ss5/sol8-ss5
     # (solaris-webstart-serial.py) with the IDE disk (c0t0d0) and its sun4u answers (64-bit and 32-bit
     # support), End User. Both need openbios-sparc64 with patch 0024 (pp is NULL or free; pve-qemu-kvm

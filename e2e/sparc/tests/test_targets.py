@@ -62,6 +62,14 @@ def qemu_server_profiles():
            "max-memory": int(re.search(r"'max-memory' => (\d+)", block)[1]),
            "vga": re.search(r"vga => \[qw\(([^)]*)\)\]", block)[1].split(),
            "nic": re.search(r"nic => \[qw\(([^)]*)\)\]", block)[1].split()}
+    block = perl_block(text, "+our $SPARC64_LDOM_PROFILE = {")
+    s64["ldom"] = {"machine": re.search(r"machine => '([\w-]+)'", block)[1],
+                   "firmware": re.search(r"firmware => '([\w-]+)'", block)[1],
+                   "max-memory": int(re.search(r"'max-memory' => (\d+)", block)[1]),
+                   "max-cpus": int(re.search(r"'max-cpus' => (\d+)", block)[1]),
+                   "max-disks": int(re.search(r"'max-disks' => (\d+)", block)[1]),
+                   "vga": re.search(r"vga => \[qw\(([^)]*)\)\]", block)[1].split(),
+                   "nic": re.search(r"nic => \[qw\(([^)]*)\)\]", block)[1].split()}
     return s32, vga32, s64
 
 
@@ -127,6 +135,17 @@ class Catalogue(unittest.TestCase):
                     # the CD-ROM on target 6; a second CD (OpenBSD 5.9's sets) on 5, after the disk
                     self.assertEqual(t["media"][0]["drive"], "scsi6")
                     self.assertTrue(all(m["drive"] in ("scsi6", "scsi5") for m in t["media"]))
+                elif p["machine"] == s64["ldom"]["machine"]:  # sun4v-ldom: virtual disks on scsiN
+                    ldom = s64["ldom"]
+                    self.assertEqual(p["arch"], "sparc64")
+                    self.assertEqual(p.get("bios", ldom["firmware"]), ldom["firmware"])
+                    self.assertLessEqual(int(p["memory"]), ldom["max-memory"])
+                    self.assertLessEqual(cpus, ldom["max-cpus"])
+                    self.assertIn(p["vga"], ldom["vga"])
+                    self.assertIn(p["net0"], ldom["nic"])
+                    drives = [disk["bus"]] + [m["drive"] for m in t["media"]]
+                    for d in drives:
+                        self.assertTrue(re.fullmatch(r"scsi\d+", d) and int(d[4:]) < ldom["max-disks"], d)
                 else:
                     self.assertEqual(p["arch"], "sparc64")
                     self.assertEqual(p["machine"], s64["machine"])

@@ -12,7 +12,12 @@ Variables (lab.py run ... --var KEY=VALUE):
   BIOS      firmware: openbios-sparc64, or Sun's OpenBoot 3.31 ultra5-obp-3.31.bin (pve-qemu
             wsh/0254: the Ultra 5/10 board, MEM 256, 512, 768 or 1024; with VGA the console is on the
             screen and the Sun keyboard, without it on ttya)  (openbios-sparc64)
-  MACHINE   sun4u | sun4v | niagara, with options             (sun4u)
+  MACHINE   sun4u | sun4v | niagara | sun4v-ldom, with options  (sun4u). sun4v-ldom (pve-qemu's
+            logical domain machine, from LEMU) has only virtual devices: the disk and the CD-ROM are
+            sun4v-vdisk, the NIC sun4v-vnet, the console the hypervisor console on the first serial
+            port; BIOS defaults to openbios-sun4v there, and VGA, DISK_BUS, CD_BUS, NIC, BOOT,
+            BOOTINDEX, LAYOUT and PROM_ENV don't apply (the firmware boots `disk`, and stops at its
+            `0 >` prompt when the disk has nothing: `boot cdrom` there)
   MEM       MiB                                               (512)
   SMP       CPUs, -smp only when > 1                          (1)
   CPU       -cpu model, e.g. TI-UltraSparc-II                 (none: the machine's default, UltraSparc IIi)
@@ -61,6 +66,37 @@ def is_openboot(v):
     """Sun's OpenBoot (ultra5-obp-3.31.bin) rather than OpenBIOS"""
     return not v["BIOS"].startswith("openbios")
 
+def is_ldom(v):
+    """pve-qemu's sun4v-ldom machine rather than sun4u"""
+    return v["MACHINE"].split(",")[0] == "sun4v-ldom"
+
+
+def ldom_args(v, out):
+    """The sun4v-ldom command line: sun4v-vdisk for the disk and the CD-ROM (cfg-handle 0 and 1, as
+    qemu-server numbers scsi0 and scsi1), sun4v-vnet for the NIC, the console on the serial port."""
+    fw = os.environ.get("LAB_FIRMWARE", "/usr/share/kvm")
+    bios = v["BIOS"] if v["BIOS"] != DEFAULTS["BIOS"] else "openbios-sun4v"
+    args = [v["QEMU"], "-L", fw, "-nodefaults", "-machine", f"accel=tcg,type={v['MACHINE']}",
+            "-m", v["MEM"], "-bios", bios]
+    if int(v.get("SMP") or 1) > 1:
+        args += ["-smp", v["SMP"]]
+    args += ["-drive", f"file={prepare_disk(v, out)},if=none,id=drive-disk,format=raw,cache=unsafe",
+             "-device", "sun4v-vdisk,drive=drive-disk,id=vdisk0,cfg-handle=0"]
+    if v["ISO"]:
+        args += ["-drive", f"file={v['ISO']},if=none,id=drive-cd,format=raw,readonly=on",
+                 "-device", "sun4v-vdisk,drive=drive-cd,id=vdisk1,cfg-handle=1,cdrom=on"]
+    if v["NIC"] != "none":
+        net = "user,id=net0" if v.get("NET") == "user" else "user,id=net0,restrict=on"
+        mac = v.get("MAC") or DEFAULTS["MAC"]
+        args += ["-netdev", net, "-device", f"sun4v-vnet,mac={mac},netdev=net0,id=net0"]
+    for ev in filter(None, v.get("TRACE", "").split(",")):
+        args += ["-trace", ev]
+    if v.get("TRACE"):
+        args += ["-D", os.path.join(out, "trace.log")]
+    args += shlex.split(v.get("EXTRA", ""))
+    return args
+
+
 def prepare_disk(v, out):
     disk = v["DISK"] or os.path.join(out, "disk.raw")
     v["DISK"] = disk
@@ -103,6 +139,8 @@ def _drive(bus, node, file, cd, unit, bootidx, bootindex):
 
 
 def qemu_args(v, out):
+    if is_ldom(v):
+        return ldom_args(v, out)
     pve = v.get("LAYOUT") == "pve"
     bootidx = pve or bool(v.get("BOOTINDEX"))
     disk_bus = v["DISK_BUS"] or ("lsi" if pve else "ide")
