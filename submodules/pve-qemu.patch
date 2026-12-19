@@ -70,7 +70,7 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index bc240a0..3e31468 100644
+index bc240a0..5587b45 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
 @@ -73,3 +73,257 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
@@ -329,8 +329,8 @@ index bc240a0..3e31468 100644
 +wsh/0328-docs-more-on-sun4v-ldom.patch
 +wsh/0329-hw-sparc64-sun4v-null-a-device-that-does-nothing-for.patch
 +wsh/0330-configs-a-sparc64-build-with-only-the-sun4v-ldom-mac.patch
-+wsh/0333-hw-audio-cs4231-report-a-playback-underrun-PUR-in-I11.patch
-+wsh/0334-tests-qtest-test-the-CS4231-s-PUR-on-the-SS-5.patch
++wsh/0335-hw-audio-cs4231-report-a-playback-underrun-PUR-in-I11.patch
++wsh/0336-tests-qtest-test-the-CS4231-s-PUR-on-the-SS-5.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -72136,11 +72136,11 @@ index 0000000..a7969f3
 ++# in hw/sparc64/Kconfig, are still built.
 ++
 ++CONFIG_SUN4V_LDOM=y
-diff --git a/debian/patches/wsh/0333-hw-audio-cs4231-report-a-playback-underrun-PUR-in-I11.patch b/debian/patches/wsh/0333-hw-audio-cs4231-report-a-playback-underrun-PUR-in-I11.patch
+diff --git a/debian/patches/wsh/0335-hw-audio-cs4231-report-a-playback-underrun-PUR-in-I11.patch b/debian/patches/wsh/0335-hw-audio-cs4231-report-a-playback-underrun-PUR-in-I11.patch
 new file mode 100644
 index 0000000..ef022e3
 --- /dev/null
-+++ b/debian/patches/wsh/0333-hw-audio-cs4231-report-a-playback-underrun-PUR-in-I11.patch
++++ b/debian/patches/wsh/0335-hw-audio-cs4231-report-a-playback-underrun-PUR-in-I11.patch
 @@ -0,0 +1,72 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] hw/audio/cs4231: report a playback underrun (PUR) in I11
@@ -72214,12 +72214,12 @@ index 0000000..ef022e3
 +         case 25: /* read only */
 +             return;
 +         case CS4231_MODE:
-diff --git a/debian/patches/wsh/0334-tests-qtest-test-the-CS4231-s-PUR-on-the-SS-5.patch b/debian/patches/wsh/0334-tests-qtest-test-the-CS4231-s-PUR-on-the-SS-5.patch
+diff --git a/debian/patches/wsh/0336-tests-qtest-test-the-CS4231-s-PUR-on-the-SS-5.patch b/debian/patches/wsh/0336-tests-qtest-test-the-CS4231-s-PUR-on-the-SS-5.patch
 new file mode 100644
-index 0000000..55f35f8
+index 0000000..d6a1f2c
 --- /dev/null
-+++ b/debian/patches/wsh/0334-tests-qtest-test-the-CS4231-s-PUR-on-the-SS-5.patch
-@@ -0,0 +1,89 @@
++++ b/debian/patches/wsh/0336-tests-qtest-test-the-CS4231-s-PUR-on-the-SS-5.patch
+@@ -0,0 +1,109 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] tests/qtest: test the CS4231's PUR on the SS-5
 +
@@ -72235,7 +72235,7 @@ index 0000000..55f35f8
 +Forwarded: no
 +---
 +diff --git a/tests/qtest/sun4m-cs4231-test.c b/tests/qtest/sun4m-cs4231-test.c
-+index df26819..b71c673 100644
++index df26819..44c30e8 100644
 +--- a/tests/qtest/sun4m-cs4231-test.c
 ++++ b/tests/qtest/sun4m-cs4231-test.c
 +@@ -62,6 +62,8 @@
@@ -72243,7 +72243,7 @@ index 0000000..55f35f8
 + #define CS_IRQ_ALL      0x70            /* PI, CI and TI */
 + #define CS_INT          0x01            /* in CS_STATUS */
 ++#define CS_ESI          11
-++#define CS_ESI_PUR      0x40            /* playback underrun */
+++#define CS_ESI_PUR      0x40            /* playback underrun (in CS_ESI) */
 + 
 + /* The buffers in RAM and their DVMA addresses through the IOMMU */
 + #define IOPTE_TABLE     0x200000ULL
@@ -72301,7 +72301,27 @@ index 0000000..55f35f8
 + /* DMA off drops the buffers, and the reset bit clears the APC */
 + static void test_stop_reset(void)
 + {
-+@@ -1534,6 +1583,7 @@ int main(int argc, char **argv)
++@@ -834,7 +883,6 @@ static void test_migrate_fifo(void)
++ #define CS_AUX2_R       3
++ #define CS_AUX1_L       4
++ #define CS_AUX1_R       5
++-#define CS_ESI          11
++ #define CS_VERSION      25
++ 
++ static void test_registers(void)
++@@ -851,9 +899,9 @@ static void test_registers(void)
++     g_assert_cmphex(codec_read(qts, CS_AUX1_L), ==, 0x84);
++     g_assert_cmphex(codec_read(qts, CS_AUX1_R), ==, 0x85);
++ 
++-    /* I11 and I25 ignore writes */
+++    /* I11 and I25 ignore writes; idle, I11 has only PUR */
++     codec_write(qts, CS_ESI, 0xff);
++-    g_assert_cmphex(codec_read(qts, CS_ESI), ==, 0);
+++    g_assert_cmphex(codec_read(qts, CS_ESI), ==, CS_ESI_PUR);
++     codec_write(qts, CS_VERSION, ver ^ 0xff);
++     g_assert_cmphex(codec_read(qts, CS_VERSION), ==, ver);
++ 
++@@ -1534,6 +1582,7 @@ int main(int argc, char **argv)
 + 
 +     qtest_add_func("sun4m-cs4231/playback", test_playback);
 +     qtest_add_func("sun4m-cs4231/stop-reset", test_stop_reset);

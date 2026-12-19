@@ -259,8 +259,8 @@ maintains the patches.
 | `0328-docs-more-on-sun4v-ldom` | More of it: the machine in the emulation overview and the sparc64 target page | [LEMU `78d5c33b`](https://github.com/tenox7/lemu/commit/78d5c33b68d69415e8a501269c771ad46178eefd), Tiago Costa | not in QEMU (LEMU origin, not proposed) |
 | `0329-hw-sparc64-sun4v-null-a-device-that-does-nothing-for` | `sun4v-null`, a device that does nothing, for libvirt's default balloon and USB controller (qemu-server doesn't use it) | [LEMU `4b88b546`](https://github.com/tenox7/lemu/commit/4b88b5466e21fad54372790de93c8cccce0760af), Tiago Costa | not in QEMU (LEMU origin, not proposed) |
 | `0330-configs-a-sparc64-build-with-only-the-sun4v-ldom-mac` | `configs/devices/sparc64-softmmu/sun4v-ldom.mak`, a `qemu-system-sparc64` with only that machine (the package doesn't use it) | [LEMU `a9b925d9`](https://github.com/tenox7/lemu/commit/a9b925d975cf26cfb2793be39d68f49b2f038bc8), Tiago Costa | not in QEMU (LEMU origin, not proposed) |
-| `0333-hw-audio-cs4231-report-a-playback-underrun-PUR-in-I11` | PUR (bit 6) in I11 reads set while the codec has nothing left to play (all it was given has played, or nothing was given); I11 stays read only. Solaris 8-10's `audiocs` reads I11 up to 100,000 times for PUR after each stop of the playback DMA (`apc_p_stop`, `eb2_p_stop`); without it every stop ran out the loop and `audioplay` came back about 1 s after its sound (Solaris 9, SS-5: 3.99 s for a 3 s tone, 3.44 s with it; the rest is the driver's 0.3 s power-up `delay`). See "The delay" under "Audio" | ours, on LEMU's CS4231 (0028) and our codec split (0322) | not in QEMU (LEMU-origin code, not proposed) |
-| `0334-tests-qtest-test-the-CS4231-s-PUR-on-the-SS-5` | `sun4m-cs4231-test` case `underrun` (PUR set before anything plays, clear while a buffer plays, set after PMI and at once after the stop; a write to I11 changes nothing), and `registers` reads I11 idle as PUR only: 22 cases in all. `underrun` fails without 0333 | ours | not in QEMU (tests LEMU-origin code, not proposed) |
+| `0335-hw-audio-cs4231-report-a-playback-underrun-PUR-in-I11` | PUR (bit 6) in I11 reads set while the codec has nothing left to play (all it was given has played, or nothing was given); I11 stays read only. Solaris 8-10's `audiocs` reads I11 up to 100,000 times for PUR after each stop of the playback DMA (`apc_p_stop`, `eb2_p_stop`); without it every stop ran out the loop and `audioplay` came back about 1 s after its sound (Solaris 9, SS-5: 3.99 s for a 3 s tone, 3.44 s with it; the rest is the driver's 0.3 s power-up `delay`). See "The delay" under "Audio" | ours, on LEMU's CS4231 (0028) and our codec split (0322) | not in QEMU (LEMU-origin code, not proposed) |
+| `0336-tests-qtest-test-the-CS4231-s-PUR-on-the-SS-5` | `sun4m-cs4231-test` case `underrun` (PUR set before anything plays, clear while a buffer plays, set after PMI and at once after the stop; a write to I11 changes nothing), and `registers` reads I11 idle as PUR only: 22 cases in all. `underrun` fails without 0335 | ours | not in QEMU (tests LEMU-origin code, not proposed) |
 
 The ESCC, cg3, SunOS idle, `%fsr` (0026) and CS4231 sound (0028-0029) patches are by Antoni Sawicki, from [LEMU](https://github.com/tenox7/lemu), a QEMU
 fork for vintage machines (GPLv2, like QEMU). LEMU states that its code won't be sent to QEMU, so we
@@ -1581,7 +1581,7 @@ no large one shows. The traces have the codec's and the APC's register writes, `
   that gap (0.39-0.47 s), so other first-use costs add to it. **Not known:** what a real SS-5 does
   in those waits. Two come before anything has played since the resets, so PUR may not be set there
   either.
-  **Fixed in pve-qemu `wsh/0333`** (qtest 0334, 2026-12-19): the waits are PUR polls, and none of
+  **Fixed in pve-qemu `wsh/0335`** (qtest 0336, 2026-12-19): the waits are PUR polls, and none of
   them ever saw PUR. Solaris 9's `audiocs` (dumped from the stored SS-5 disk, `/kernel/drv/audiocs`
   of 2003-06-24, not stripped, read in Ghidra): `apc_p_stop` sets PPAUSE, waits for PM, turns
   PPAUSE and PDMA_GO off, selects I11 and reads it up to 100,000 times (`drv_usecwait(1)` between
@@ -1590,7 +1590,7 @@ no large one shows. The traces have the codec's and the APC's register writes, `
   is `apc_power(1)`: `delay(30)` after the APC reset at power-up, the driver's own sleep, which a real
   SS-5 has too. PUR now reads set while the codec has nothing left to play (`play_end` passed, or
   nothing given), so each stop's poll ends at once, or when the last samples have played. Solaris 9
-  with OpenBIOS, untraced, wsh70 lab image: 3.99 s command time before, 3.44 s with 0333; with
+  with OpenBIOS, untraced, wsh70 lab image: 3.99 s command time before, 3.44 s with 0335; with
   tracing the four waits were 4 x ~100,000 reads before and none after. **Not known:** whether a
   real CS4231 shows PUR with PEN off before anything has played (the two waits before GO); the
   model says yes, but no hardware was checked.
