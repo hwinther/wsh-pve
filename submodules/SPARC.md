@@ -269,6 +269,10 @@ maintains the patches.
 | `0340-tests-qtest-test-the-CS4231-s-zero-next-pair-at-the` | `sun4m-cs4231-test` case `zero-end`: one buffer, a zero next pair written in its PI; PD and PM stay clear while the pair waits, PI with PD and without PMI at the end of the buffer (80-130 ms), PMI held while that PI is pending, then within 2 ms of clearing it, and no other PI; case `zero-reload`: after the empty pair's PI a buffer is loaded and written again on the PMI, as Linux does after an underrun, and plays once (its PMI 80-130 ms after its PI). 24 cases in all, all pass with 0339 | ours | not in QEMU (tests LEMU-origin code, not proposed) |
 | `0341-hw-audio-sun-dbri-the-CS4215-s-input-gain` | The CS4215's input gain (data slots 7 and 8, left and right: 0 to 22.5 dB in 1.5 dB steps; mono takes the left) was not modelled: what the audiodev gave was recorded as it came. Each recorded sample is now multiplied by the gain and clipped to 16 bits before it is companded (u-law, A-law) or stored (16-bit and 8-bit linear); trace `sun_dbri_rec_gain` shows a new setting. The line/microphone choice (IS) is still not modelled. Solaris 2.6 under OpenBIOS on the SS-20 records the lab's tone at -5.8 dBFS with `audiorecord -v 0` (gain 0) and clipped at -0.2 dBFS with `-v 100` (gain 15); before 0341 both read -5.8. The drivers' default (gain 8, 12 dB: Solaris 2.6, NetBSD 11.1, SunOS 4.1.3_U1B) now clips the lab's tone too ("Audio test gaps, part 2") | ours, on LEMU's DBRI (0256) | not in QEMU (changes LEMU-origin code, not proposed) |
 | `0342-tests-qtest-test-the-DBRI-codec-s-input-gain` | `sun4m-dbri-test` case `record-gain` on the SS-10 and SS-20: the record test with the codec's data slots 5-8 sent through a second fixed pipe (gains 12 and 5); the codec must take them (`sun_dbri_rec_gain` in the trace) and silence (`-audiodev none`) must stay u-law `0xff`. 13 cases in all, all pass with 0341 | ours | not in QEMU (tests LEMU-origin code, not proposed) |
+| `0343-hw-audio-sun-dbri-the-CS4215-s-input-select` | The CS4215's input select (data slot 7's IS: microphone or line) and the microphone's 20 dB (unless MLB is set in control slot 1) were not modelled. The machine's audiodev input is plugged into both inputs, so each driver's default input records it (Linux and Solaris the microphone, NetBSD the line input); the microphone's input gets its 20 dB, and the properties `line-in` and `mic-in` (on by default) unplug the audiodev from one input, which then records silence. Trace `sun_dbri_rec_input`. Solaris 2.6 under the SS-20 PROM records the lab's tone at -5.8 dBFS from the line input at `audiorecord -v 0` and clipped (-0.2) from the microphone; before 0343 both read -5.8 ("Audio inputs") | ours, on LEMU's DBRI (0256) | not in QEMU (changes LEMU-origin code, not proposed) |
+| `0344-tests-qtest-test-the-DBRI-codec-s-input-select` | `sun4m-dbri-test` case `record-input` on the SS-10 and SS-20: slot 7 with IS set and clear, with and without the audiodev unplugged from that input (`-global sun-DBRI.mic-in=off`, `line-in=off`); `sun_dbri_rec_input` must name the input, the microphone's 20 dB and "nothing plugged in", and the recording must be silence. 15 cases in all, all pass with 0343 | ours | not in QEMU (tests LEMU-origin code, not proposed) |
+| `0345-hw-audio-cs4231-the-codec-s-input-gain` | The CS4231's input gain (I0, I1: 0 to 22.5 dB in 1.5 dB steps, and 20 dB more for the microphone with MGE) was not modelled (0323). Each recorded sample now goes through its channel's gain (I0 for mono) and is clipped to 16 bits before it is encoded, in every capture format, on the SS-5's APC and the Ultra 5/10's ebus. The audiodev's input is plugged into the line, aux 1 and microphone inputs; the DAC loopback source is not modelled. Trace `cs4231_capture_input`. Solaris 2.6 on the SS-5 records the lab's tone at -5.8 dBFS at `audiorecord -v 0` and clipped at `-v 100`, Solaris 10 under OpenBoot (mixer off) at -11.9 and clipped; before 0345 the gain changed nothing ("Audio inputs") | ours, on LEMU's CS4231 (0028-0029, 0322) | not in QEMU (changes LEMU-origin code, not proposed) |
+| `0346-tests-qtest-test-the-CS4231-s-input-gain` | `sun4m-cs4231-test` and `sun4u-cs4231-test` case `capture-gain`: the microphone with MGE and a high gain in I0, the line input in I1; `cs4231_capture_input` must show the 20 dB on the left only, and silence must stay silence (u-law; on the SS-5 also 16-bit stereo). 25 and 5 cases, all pass with 0345 | ours | not in QEMU (tests LEMU-origin code, not proposed) |
 
 The ESCC, cg3, SunOS idle, `%fsr` (0026) and CS4231 sound (0028-0029) patches are by Antoni Sawicki, from [LEMU](https://github.com/tenox7/lemu), a QEMU
 fork for vintage machines (GPLv2, like QEMU). LEMU states that its code won't be sent to QEMU, so we
@@ -2205,7 +2209,8 @@ from `floppy.conf` and `q35-floppy.conf`, which fail without the change too. The
 - No LX case: no installed LX disk is stored.
 - NetBSD and Linux were not run on recording.
 - Recording through a host backend (`alsa`, `pa`, `pipewire`) under PVE was not tried.
-- The codec's input gain and source selection are not modelled.
+- The codec's input gain and source selection are not modelled. (Since then: "Audio test gaps,
+  part 2" and "Audio inputs", pve-qemu `wsh/0341` and `0343`.)
 - A-law and linear recording were not tested: the guests record u-law by default.
 
 ### Recording through the CS4231 (pve-qemu `wsh/0322`-`0324`, 2026-12-19)
@@ -2280,7 +2285,7 @@ fails the same way on the series without 0322-0324.
 - A-law and linear recording are checked by the qtest only, with silence. (Since then also in
   guests: "Audio test gaps".)
 - No recording through a host backend (`alsa`, `pa`, `pipewire`) under PVE.
-- The codec's input gain and source selection.
+- The codec's input gain and source selection. (Since then: "Audio inputs", pve-qemu `wsh/0345`.)
 
 ### Sound on sun4u (pve-qemu `wsh/0331`-`0332`, OpenBIOS 0051, 2026-12-19)
 
@@ -2575,7 +2580,127 @@ irq 5` under OpenBIOS.
 | OpenBIOS | Debian 13 | record | 24,000 bytes, 2.99 s at 399.83 Hz, -5.8 dBFS |
 
 Nothing in the model needed changing for Linux on sun4u. Debian 13 under OpenBoot 3.31 was not run
-(its disk isn't in the OpenBoot matrices).
+(its disk isn't in the OpenBoot matrices; since then: "Audio inputs").
+
+### Audio inputs (pve-qemu `wsh/0343`-`0346`, 2026-12-19)
+
+The three items "Audio test gaps, part 2" left open: the CS4215's line/microphone choice on the DBRI,
+the CS4231's record gain (SS-5 and Ultra 5/10), and Debian 13 on sun4u under OpenBoot 3.31.
+
+**What the drivers set** (traces `sun_dbri_rec_input` and `cs4231_capture_input` of the new build):
+
+- CS4215 (Linux `sound/sparc/dbri.c`, NetBSD `sys/dev/sbus/dbri.c`): data slot 7 bit 4 (IS) chooses
+  the microphone (1) or the line input (0), control slot 1 bit 4 (MLB) turns the microphone's 20 dB
+  off. (0341's text calls it slot 8's bit; it is slot 7's.) By their sources Linux chooses the
+  microphone and sets MLB, NetBSD the line input and sets MLB. Solaris 2.6 chooses the microphone and leaves MLB clear
+  (control slot 1 `08`/`0c`), so its microphone has the 20 dB; `audiorecord -p line` switches to the
+  line input under the SS-20 PROM and back to the microphone (its default) after each recording.
+- CS4231 (I0, I1: bits 7-6 the source, line, aux 1, microphone or the DAC's output; bit 5 MGE, 20 dB
+  for the microphone; bits 3-0 the gain): Solaris 2.6 (SS-5), 9 (SS-5) and 10 (sun4u) all end up
+  with the microphone at gain 7 (10.5 dB) and no MGE; illumos's `audiocs` does the same (input
+  `mic`, gain 50 of 100, `micboost` off). Solaris 2.6's `audiorecord -v 0` writes gain 0, `-v 100`
+  15. Solaris 8, 9 and 10 apply `-v` in their audio mixer and leave the codec at 7; with the mixer
+  off (`mixerctl -o`, Solaris 10's `mixerctl` has `-e`/`-o`, no `audioctl`) Solaris 10 writes the
+  gain to the codec as 2.6 does.
+
+**The DBRI's inputs (0343).** The codec has two inputs and the machine one audiodev input. The
+choices were: the audiodev's input on one of them and silence on the other, two input voices
+(as QEMU's AC97 has `ac97.pi` and `ac97.mc`), or the one input on both. One input with silence on
+the other breaks whichever drivers default to the other input: NetBSD records from the line input,
+Linux and Solaris from the microphone. Two voices on one audiodev share its single input voice
+unless the audiodev is given `in.voices=2`, and the D-Bus backend tells a client neither voice's
+name, so nothing could be routed apart under PVE as it is. So the audiodev's input is plugged into
+both inputs, and what differs between them is what differs on the machine:
+
+- the microphone's 20 dB (MLB clear) on top of the input gain, clipped to 16 bits;
+- two properties, `line-in` and `mic-in` (both on), that unplug the audiodev from one input: it
+  records silence then, as an input with nothing plugged in. qemu-server sets neither; they are for
+  a VM that wants a silent input (`args`) and for the lab.
+- `sun_dbri_rec_input` traces the input, its boost and whether anything is plugged in when that
+  changes.
+
+`sun4m-dbri-test` case `record-input` (0344, SS-10 and SS-20): slot 7 with IS set and clear, each
+with and without the audiodev unplugged from that input (`-global sun-DBRI.mic-in=off`,
+`line-in=off`); the trace must name the input, the microphone's 20 dB and "nothing plugged in", and
+the recording must be u-law silence. 15/15 pass; without 0343 QEMU refuses the trace event.
+
+**The CS4231's input gain (0345).** Each recorded sample goes through I0's (left, and mono) or I1's
+gain, with the microphone's 20 dB when MGE is set and the microphone is the source, and is clipped
+to 16 bits before it is encoded, in every capture format, for the APC and the ebus engines alike.
+The machine's one input is plugged into the line, aux 1 and microphone inputs; the DAC loopback
+source is not modelled and records the input too. `cs4231_capture_input` traces a change of I0 or
+I1. `sun4m-cs4231-test` case `capture-gain` and `sun4u-cs4231-test` case `capture-gain` (0346): the
+codec takes the microphone with MGE and a high gain on the left and the line input on the right
+(the trace: 20 dB on the left only, MGE on the line input does nothing), and silence stays silence
+in u-law and 16-bit stereo. `sun4m-cs4231-test` 25/25, `sun4u-cs4231-test` 5/5; the sun4u case
+fails on the series without 0345 (no trace line), the sun4m one aborts (unknown trace event).
+
+**Results** (lab, 2026-12-19: the lab image built from `e2e/sparc/Dockerfile` with pve-qemu-kvm
+11.1.3-4+wsh77, its `qemu-system-sparc` and `-sparc64` replaced by builds of the series through 0346,
+"before" by builds of main through 0342; one guest at a time, capped at 3 GB and 2 CPUs; the tone and
+checks of `_sound.py`, 3 s at 400 Hz):
+
+| Machine, firmware | Guest | Case (`audiorecord`) | Before (0342) | With 0343-0346 |
+| --- | --- | --- | --- | --- |
+| SS-20, its PROM | Solaris 2.6 | `record-sol26-ss20prom-ss20-line-v0` (`-p line -v 0`) | | -5.8 dBFS, pass |
+| SS-20, its PROM | Solaris 2.6 | `-line-v100` (`-p line -v 100`) | | -0.2 dBFS, pass |
+| SS-20, its PROM | Solaris 2.6 | `-mic-v0` (`-p mic -v 0`, the 20 dB) | -5.8 dBFS, fail | -0.2 dBFS, pass |
+| SS-20, OpenBIOS | Solaris 2.6 | `record-sol26-openbios-ss20-mic-unplugged` (`mic-in=off`, the default input) | QEMU refuses `mic-in` (no such property), fail | silence (no sample louder), pass |
+| SS-20, its PROM | Solaris 2.6 | `-mic-unplugged` (`mic-in=off`, `-p mic`) | | silence, pass |
+| SS-20, its PROM | Solaris 2.6 | `-line-mic-unplugged` (`mic-in=off`, `-p line -v 0`) | | -5.8 dBFS, pass |
+| SS-5, OpenBIOS | Solaris 2.6 | `record-sol26-openbios-ss5-v0` (`-v 0`) | | -5.8 dBFS, pass |
+| SS-5, OpenBIOS | Solaris 2.6 | `-v100` (`-v 100`) | -5.8 dBFS, fail | -0.2 dBFS, pass |
+| Ultra 5, OpenBoot 3.31 | Solaris 10 | `record-sol10-obp-sun4u-v0` (`mixerctl -o`, `-v 0`) | | -11.9 dBFS, pass |
+| Ultra 5, OpenBoot 3.31 | Solaris 10 | `-v100` (`mixerctl -o`, `-v 100`) | -11.9 dBFS, fail | -0.2 dBFS, pass |
+| Ultra 5, OpenBoot 3.31 | Debian 13 | `sound-debian13-obp-sun4u` (play, `cat`) | | 3.0 s, 400 Hz, halves 55-56, gap 0.02 ms, -32.2 dBFS, `cat` 3.28 s, pass |
+| Ultra 5, OpenBoot 3.31 | Debian 13 | `record-debian13-obp-sun4u` (`dd`) | | 24,000 bytes, 2.99 s at 399.83 Hz, -5.8 dBFS, pass |
+
+Every recording above with a tone has 24,000 bytes and the tone over 2.99-3.0 s at 399.83 Hz. The
+other record cases run again on the final build, at the drivers' defaults, pass as before: on the
+DBRI Solaris 2.6 (OpenBIOS), NetBSD 11.1, Red Hat 6.2 and SunOS 4.1.3_U1B (all -0.2 dBFS); on the
+SS-5 Solaris 9 (-7.7 dBFS, through its mixer), NetBSD 11.1 and SunOS 4.1.4 (-0.2); on sun4u NetBSD
+11.1 under OpenBoot (-0.2) and Debian 7 under OpenBIOS (-5.8: Linux leaves the gain at 0). The
+unit tests of `sparc-lab-netbsd.yml` pass in the lab image (277, 3 skipped).
+
+**Defaults that now clip the lab's tone.** The tone is a quarter of full scale in QEMU's stereo input
+(-5.8 dBFS mono at gain 0 on Solaris 2.6, -11.9 on Solaris 10 with its mixer off). At the drivers' default gains it
+clips (-0.2 dBFS): Solaris 2.6 on the DBRI (gain 8, plus the microphone's 20 dB, so its `-v 0`
+clips too unless it records from the line input), NetBSD 11.1 and SunOS 4.1.4 on the SS-5 and NetBSD
+11.1 on sun4u; NetBSD and SunOS on the DBRI (gain 8) already did with 0341. Solaris 2.6 and 10 leave
+the CS4231 at gain 7 (10.5 dB), 4.7 dB over full scale for it (not run at that default here). Solaris 9's mixer records it at -7.7 dBFS, Linux
+(gain 0) at -5.8. The record checks look at the tone's length and frequency
+and pass; the cases that check the level set the gain (`RECORD_VOLUME`) and, on the DBRI, the input
+(`RECORD_PORT`).
+
+**Solaris 2.6 under OpenBIOS on the SS-20 ignores `-p line`.** The trace shows the microphone
+throughout; under the SS-20 PROM the same disk switches. The PROM's node has `input-line`,
+`input-microphone`, `output-line`, `output-headphone` and `speaker`, which OpenBIOS 0052 leaves out;
+that Solaris's `dbri` takes the inputs it offers from those properties is likely but not checked. The
+OpenBIOS cases therefore record from the microphone (its `-v 0` clips with the 20 dB), and the
+gain and input cases that need the line input run under the PROM. Adding the properties to OpenBIOS
+0052's node is open.
+
+**Debian 13 on sun4u under OpenBoot 3.31.** The stored disk (reinstalled 2026-12-18, with the
+/boot fstab fix) boots under OpenBoot to `login:` in 136 s, and plays and records as under OpenBIOS
+(`sound-debian13-obp-sun4u`, `record-debian13-obp-sun4u`). Nothing was needed in the lab or the
+model; the earlier "not in the OpenBoot matrices" was the only reason it hadn't run.
+
+**Lab changes.** `_sound.py`: `RECORD_PORT` (Solaris `audiorecord -p mic|line`) and `RECORD_SILENT`
+(silence wanted: 24,000 bytes, no sample louder than silence). `matrix.py`: the DBRI's gain cases
+moved from OpenBIOS to the SS-20 PROM with `-p line` (`record-sol26-ss20prom-ss20-line-v0`,
+`-line-v100`), and `-mic-v0`, `record-sol26-openbios-ss20-mic-unplugged`,
+`record-sol26-ss20prom-ss20-mic-unplugged` and `-line-mic-unplugged` are new in `sound-dbri`;
+`record-sol26-openbios-ss5-v0` and `-v100` in `sound`; `record-sol10-obp-sun4u-v0` and `-v100`
+(`mixerctl -o` first) and the Debian 13 OpenBoot cases in `sound-sun4u`. All are record cases, so
+LEMU's `sun4m-sound` leaves them out (it mirrors `sound`'s playback cases).
+
+**Not done.**
+
+- The OpenBIOS SS-20 node's input properties (above).
+- NetBSD's and Linux's input switch on the DBRI were not run in a guest; their defaults above are
+  from their sources, not traced. SunOS 4.1.x has no `-p`.
+- The CS4231's loopback source (the DAC's output) and the DBRI's monitor path (slot 8's MA) are not
+  modelled.
 
 ### Sound through PVE (2026-12-19)
 

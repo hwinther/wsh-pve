@@ -62,6 +62,25 @@ class RecordCommand(unittest.TestCase):
             with self.assertRaises(ValueError):
                 _sound.rec_cmd(guest, volume=50)
 
+    def test_record_port_only_on_solaris(self):
+        self.assertTrue(_sound.rec_cmd("solaris", volume=0, port="line").endswith(" -v 0 -p line /tmp/rec.au"))
+        self.assertIn(" -p mic ", _sound.rec_cmd("solaris", port="mic"))
+        self.assertNotIn(" -p ", _sound.rec_cmd("solaris"))
+        with self.assertRaises(ValueError):
+            _sound.rec_cmd("solaris", port="cd")
+        for guest in ("sunos", "linux", "netbsd"):
+            with self.assertRaises(ValueError):
+                _sound.rec_cmd(guest, port="mic")
+
+    def test_tone_reasons(self):
+        rec = {"loud": 0.99, "peak_dbfs": -5.8}
+        self.assertEqual(_sound.tone_reasons({}, rec, 3.0, 399.83), [])
+        self.assertEqual(len(_sound.tone_reasons({}, rec, 0.0, None)), 2)
+        self.assertEqual(_sound.tone_reasons({"RECORD_MIN_PEAK": "-8", "RECORD_MAX_PEAK": "-4"}, rec, 3.0, 400), [])
+        self.assertIn("below -1.5", _sound.tone_reasons({"RECORD_MIN_PEAK": "-1.5"}, rec, 3.0, 400)[0])
+        self.assertIn("above -4", _sound.tone_reasons({"RECORD_MAX_PEAK": "-4"}, {**rec, "peak_dbfs": -0.2}, 3.0,
+                                                      400)[0])
+
     def test_peak_dbfs(self):
         # u-law 0xa0/0x20 is +-7932 (the lab's tone, -12 dBFS), code 0 the loudest
         self.assertEqual(_sound.peak_dbfs("ulaw", 0x20), -12.3)

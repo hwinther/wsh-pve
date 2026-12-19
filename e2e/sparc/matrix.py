@@ -405,6 +405,14 @@ MATRICES["sound"] = [
            {**RECORD, "ARCH": "sparc", "QEMU": "qemu-system-sparc", "BIOS": "openbios-sparc32",
             "MACHINE": "SS-5", "MEM": "256", "VGA": "none", "REFRESH": "0"}))
       for enc in ("alaw", "linear")],
+    # The codec's input gain (I0, I1; pve-qemu wsh/0345): Solaris 2.6's audiorecord -v 0 records the
+    # tone at gain 0 (-5.8 dBFS in the lab, 2026-12-19), -v 100 at 22.5 dB, clipped (-0.2 dBFS); without
+    # the gain both read -5.8. Solaris 8 and 9 take -v in their audio mixer and leave the codec at
+    # gain 7 (10.5 dB), which clips the lab's tone, as the other drivers' defaults do
+    ("record-sol26-openbios-ss5-v0", "solaris-boot-disk.py", "install-sol26-ss5.raw", None,
+     {**RECORD, "RECORD_VOLUME": "0", "RECORD_MIN_PEAK": "-8", "RECORD_MAX_PEAK": "-4"}),
+    ("record-sol26-openbios-ss5-v100", "solaris-boot-disk.py", "install-sol26-ss5.raw", None,
+     {**RECORD, "RECORD_VOLUME": "100", "RECORD_MIN_PEAK": "-1.5"}),
 ]
 
 # The DBRI and its CS4215 on the SS-10 and SS-20 (submodules/SPARC.md, "The DBRI under Sun's boot
@@ -473,13 +481,31 @@ MATRICES["sound-dbri"] = [
     # against -12.3 dBFS in the lab, 2026-12-19). SOUND_MAX_PEAK fails the case if the gain is ignored
     ("sound-sol26-openbios-ss20-v50", "solaris-boot-disk.py", SOL26SS20, None,
      {"SOUND": "1", **OB_DBRI_SS20, "SOUND_VOLUME": "50", "SOUND_MAX_PEAK": "-15", "SOUND_MIN_PEAK": "-20"}),
-    # The CS4215's input gain (pve-qemu wsh/0341): audiorecord -v 0 records the tone at gain 0
-    # (-5.8 dBFS in the lab, 2026-12-19), -v 100 at 22.5 dB, clipped (-0.2 dBFS). Without the gain
-    # both read -5.8; the driver's default (gain 8, 12 dB) clips too
-    ("record-sol26-openbios-ss20-v0", "solaris-boot-disk.py", SOL26SS20, None,
-     {"RECORD": "1", **OB_DBRI_SS20, "RECORD_VOLUME": "0", "RECORD_MIN_PEAK": "-8", "RECORD_MAX_PEAK": "-4"}),
-    ("record-sol26-openbios-ss20-v100", "solaris-boot-disk.py", SOL26SS20, None,
-     {"RECORD": "1", **OB_DBRI_SS20, "RECORD_VOLUME": "100", "RECORD_MIN_PEAK": "-1.5"}),
+    # The CS4215's input gain (pve-qemu wsh/0341) and input select (wsh/0343), under the SS-20 PROM:
+    # Solaris 2.6 records from the microphone by default, with its 20 dB boost (MLB clear), and
+    # switches to the line input for audiorecord -p line only under the PROM, whose node lists the
+    # inputs (input-line); under OpenBIOS `-p line` leaves the microphone on. From the line input
+    # -v 0 records the tone at gain 0 (-5.8 dBFS in the lab, 2026-12-19), -v 100 at 22.5 dB, clipped
+    # (-0.2 dBFS); from the microphone -v 0 is 20 dB louder, clipped too. Without the gain all read
+    # -5.8, without the input select the microphone's -v 0 does
+    ("record-sol26-ss20prom-ss20-line-v0", "solaris-boot-disk.py", SOL26SS20PROM, None,
+     {"RECORD": "1", **SS20PROM, "RECORD_PORT": "line", "RECORD_VOLUME": "0", "RECORD_MIN_PEAK": "-8",
+      "RECORD_MAX_PEAK": "-4"}),
+    ("record-sol26-ss20prom-ss20-line-v100", "solaris-boot-disk.py", SOL26SS20PROM, None,
+     {"RECORD": "1", **SS20PROM, "RECORD_PORT": "line", "RECORD_VOLUME": "100", "RECORD_MIN_PEAK": "-1.5"}),
+    ("record-sol26-ss20prom-ss20-mic-v0", "solaris-boot-disk.py", SOL26SS20PROM, None,
+     {"RECORD": "1", **SS20PROM, "RECORD_PORT": "mic", "RECORD_VOLUME": "0", "RECORD_MIN_PEAK": "-1.5"}),
+    # The audiodev's input unplugged from the microphone (the DBRI's mic-in property): the microphone
+    # records silence, under OpenBIOS (its default input) and the PROM, and the line input still
+    # records the tone. Without the input select all three record the tone
+    ("record-sol26-openbios-ss20-mic-unplugged", "solaris-boot-disk.py", SOL26SS20, None,
+     {"RECORD": "1", **OB_DBRI_SS20, "EXTRA": "-global sun-DBRI.mic-in=off", "RECORD_SILENT": "1"}),
+    ("record-sol26-ss20prom-ss20-mic-unplugged", "solaris-boot-disk.py", SOL26SS20PROM, None,
+     {"RECORD": "1", **SS20PROM, "EXTRA": "-global sun-DBRI.mic-in=off", "RECORD_PORT": "mic",
+      "RECORD_SILENT": "1"}),
+    ("record-sol26-ss20prom-ss20-line-mic-unplugged", "solaris-boot-disk.py", SOL26SS20PROM, None,
+     {"RECORD": "1", **SS20PROM, "EXTRA": "-global sun-DBRI.mic-in=off", "RECORD_PORT": "line",
+      "RECORD_VOLUME": "0", "RECORD_MIN_PEAK": "-8", "RECORD_MAX_PEAK": "-4"}),
     # Recording on the SS-10 (its DBRI in slot f, the codec in the SpeakerBox) under the SS-10 PROM
     # and under OpenBIOS, as on the SS-20 above
     ("record-sol9-ss10prom-ss10", "solaris-boot-disk.py", "install-sol9-ss20.raw", None,
@@ -846,10 +872,21 @@ MATRICES["sound-sun4u"] = [
          {**var, "GUEST": "debian", **LEMU_PW, **bios}),
     ]
 ] + [
-    # and Debian 13 (7.0), installed and booted under OpenBIOS
-    (f"{what}-debian13-openbios-sun4u", "sparc64-boot-disk.py", "install-debian13-sun4u.raw", None,
-     {**var, "GUEST": "debian", **LEMU_PW, "MEM": "1024", "TIMEOUT": "1800"})
+    # and Debian 13 (7.0), installed under OpenBIOS, booted under both
+    (f"{what}-debian13-{fw}-sun4u", "sparc64-boot-disk.py", "install-debian13-sun4u.raw", None,
+     {**var, "GUEST": "debian", **LEMU_PW, **bios, "TIMEOUT": "1800"})
+    for fw, bios in (("obp", OBP), ("openbios", {"MEM": "1024"}))
     for what, var in (("sound", SOUND), ("record", RECORD))
+] + [
+    # The codec's input gain (I0, I1; pve-qemu wsh/0345) under OpenBoot: Solaris 10's audiorecord -v
+    # goes to the codec only with its audio mixer off (mixerctl -o; with the mixer on it is a gain in
+    # software and the codec stays at gain 7, 10.5 dB). -v 0 records the tone at gain 0 (-11.9 dBFS in
+    # the lab, 2026-12-19), -v 100 at 22.5 dB, clipped (-0.2 dBFS); without the gain both read -11.9
+    (f"record-sol10-obp-sun4u-v{vol}", "sparc64-boot-disk.py", "install-sol10-sun4u.raw", None,
+     {**RECORD, **SOL10_AUDIO, **OBP_FAIL, **OBP,
+      "COMMANDS": SOL10_AUDIO["COMMANDS"] + " ;; mixerctl -o ;; mixerctl -i",
+      "CHECK": SOL10_AUDIO["CHECK"] + " ;; is disabled ;; is disabled", "RECORD_VOLUME": vol, **peaks})
+    for vol, peaks in (("0", {"RECORD_MIN_PEAK": "-14", "RECORD_MAX_PEAK": "-10"}), ("100", {"RECORD_MIN_PEAK": "-1.5"}))
 ]
 # The same on a LEMU branch (suites openboot-disks and openboot-features of sparc-lab-lemu.yml, chosen by
 # hand): the ref's qemu-system-sparc64, its openbios-sparc64 for the -openbios cases and its own copy of

@@ -70,10 +70,10 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index bc240a0..ae3f40b 100644
+index bc240a0..cf97197 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
-@@ -73,3 +73,267 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
+@@ -73,3 +73,271 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
  pve/0060-PVE-backup-vma-reader-fix-verbose-restore-of-disks-b.patch
  pve/0061-PVE-backup-vma-reader-keep-vmstate-data-at-its-offse.patch
  pve/0062-PVE-backup-pbs-process-chunks-in-parallel.patch
@@ -341,6 +341,10 @@ index bc240a0..ae3f40b 100644
 +wsh/0340-tests-qtest-test-the-CS4231-s-zero-next-pair-at-the.patch
 +wsh/0341-hw-audio-sun-dbri-the-CS4215-s-input-gain.patch
 +wsh/0342-tests-qtest-test-the-DBRI-codec-s-input-gain.patch
++wsh/0343-hw-audio-sun-dbri-the-CS4215-s-input-select.patch
++wsh/0344-tests-qtest-test-the-DBRI-codec-s-input-select.patch
++wsh/0345-hw-audio-cs4231-the-codec-s-input-gain.patch
++wsh/0346-tests-qtest-test-the-CS4231-s-input-gain.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -76228,6 +76232,693 @@ index 0000000..86f94fe
 + 
 +     qtest_add_data_func("/sun4m/dbri/registers/ss20", &ss20, test_registers);
 +     qtest_add_data_func("/sun4m/dbri/registers/lx", &lx, test_registers);
+diff --git a/debian/patches/wsh/0343-hw-audio-sun-dbri-the-CS4215-s-input-select.patch b/debian/patches/wsh/0343-hw-audio-sun-dbri-the-CS4215-s-input-select.patch
+new file mode 100644
+index 0000000..1c8fcf0
+--- /dev/null
++++ b/debian/patches/wsh/0343-hw-audio-sun-dbri-the-CS4215-s-input-select.patch
+@@ -0,0 +1,182 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] hw/audio/sun-dbri: the CS4215's input select
++
++The codec has a line input and a microphone input: the IS bit of data
++slot 7 chooses one, and the microphone's input has 20 dB of gain on top
++unless MLB is set in control slot 1. Neither was modelled: whatever the
++driver chose, the audiodev's input was recorded at the same level.
++
++The machine has one audiodev input. It is plugged into both of the
++codec's inputs, so the input a driver records from by default gets it
++whichever that is (Linux and Solaris choose the microphone, NetBSD the
++line input), and the microphone's input now has its 20 dB when the
++driver leaves MLB clear (Solaris 2.6 does; Linux and NetBSD set it). The
++new properties "line-in" and "mic-in" (on by default) unplug the
++audiodev from one input, which then records silence, as an input with
++nothing plugged in does on the machine. The trace event
++sun_dbri_rec_input shows the input the codec records from, its boost and
++whether anything is plugged in, when that changes.
++
++Nothing new is migrated: the data and control slots already are, and
++the properties are the machine's configuration.
++
++Forwarded: no (changes LEMU-origin code, not for QEMU)
++---
++diff --git a/hw/audio/sun-dbri.c b/hw/audio/sun-dbri.c
++--- a/hw/audio/sun-dbri.c
+++++ b/hw/audio/sun-dbri.c
++@@ -20,9 +20,17 @@
++  *
++  * Not implemented: ISDN (NT/TE), HDLC, the test commands and
++  * non-contiguous time slots. The CS4215 is modelled as far as the format,
++- * sample rate, output attenuation and input gain go. Recording reads the
++- * machine's audiodev input, without the codec's source selection (line or
++- * microphone); a backend without input (wav) records silence.
+++ * sample rate, output attenuation, input gain and input select go.
+++ * Recording reads the machine's audiodev input; a backend without input
+++ * (wav) records silence.
+++ *
+++ * The codec has a line input and a microphone input, chosen by the IS bit
+++ * of data slot 7; the microphone's input has 20 dB more gain unless MLB is
+++ * set in control slot 1. The machine has one audiodev input, and it is
+++ * plugged into both: whichever input the driver chooses records it (Linux
+++ * and Solaris choose the microphone by default, NetBSD the line input).
+++ * The "line-in" and "mic-in" properties unplug it from one of them, which
+++ * then records silence, as an input with nothing plugged in does.
++  *
++  * Copyright (c) 2026
++  *
++@@ -137,6 +145,8 @@
++ #define CS4215_VERSION  0x01
++ /* data slots 7 and 8 (data[2], data[3]): input gain, 1.5 dB steps */
++ #define CS4215_GAIN_MASK 0x0f
+++#define CS4215_IS       (1 << 4) /* data slot 7: 1 microphone, 0 line */
+++#define CS4215_MLB      (1 << 4) /* control slot 1: no 20 dB mic boost */
++ 
++ /* Delay between a status change and the CPU seeing the interrupt */
++ #define DBRI_IRQ_DELAY_NS (20 * 1000)
++@@ -172,6 +182,8 @@
++     AudioBackend *audio_be;
++     void *iommu;
++     bool speakerbox;      /* the codec is in the SpeakerBox */
+++    bool line_in;         /* the audiodev's input is plugged into line in */
+++    bool mic_in;          /* ... and into the microphone input */
++ 
++     uint32_t reg0;
++     uint32_t reg1;
++@@ -198,6 +210,7 @@
++     SWVoiceIn *voice_in;
++     uint32_t in_cfg;      /* codec settings the input voice uses */
++     bool in_failed;       /* the backend has no input: record silence */
+++    int in_traced;        /* the input last traced (dbri_in_select) */
++ };
++ 
++ /* Frequencies by (crystal, divider) as programmed in control slots 2 and 3 */
++@@ -475,10 +488,52 @@
++     1019, 1211, 1440, 1711, 2033, 2417, 2872, 3414,
++ };
++ 
+++static bool dbri_in_mic(DBRIState *s)
+++{
+++    return s->data[2] & CS4215_IS;
+++}
+++
+++/* The microphone's 20 dB boost: on unless MLB is set */
+++static bool dbri_in_boost(DBRIState *s)
+++{
+++    return dbri_in_mic(s) && !(s->ctrl[0] & CS4215_MLB);
+++}
+++
+++/* The audiodev's input is plugged into the input the driver chose */
+++static bool dbri_in_plugged(DBRIState *s)
+++{
+++    return dbri_in_mic(s) ? s->mic_in : s->line_in;
+++}
+++
+++/* Trace the input the codec records from when it changes */
+++static void dbri_in_select(DBRIState *s)
+++{
+++    int now = dbri_in_mic(s) | dbri_in_boost(s) << 1;
+++
+++    if (now != s->in_traced) {
+++        s->in_traced = now;
+++        trace_sun_dbri_rec_input(dbri_in_mic(s) ? "microphone" : "line",
+++                                 dbri_in_boost(s) ? 20 : 0,
+++                                 dbri_in_plugged(s) ? "" :
+++                                 ", nothing plugged in");
+++    }
+++}
+++
+++/*
+++ * A sample from the input the driver chose, with its gain: silence from
+++ * an input with nothing plugged in, else the audiodev's sample with the
+++ * microphone's boost (x10) and the input gain, clipped to 16 bits.
+++ */
++ static int16_t dbri_in_gain(DBRIState *s, int ch, int16_t v)
++ {
++     int32_t g = dbri_in_gain_q8[s->data[2 + ch] & CS4215_GAIN_MASK];
++ 
+++    if (!dbri_in_plugged(s)) {
+++        return 0;
+++    }
+++    if (dbri_in_boost(s)) {
+++        g *= 10;
+++    }
++     return MIN(MAX((int32_t)v * g / 256, INT16_MIN), INT16_MAX);
++ }
++ 
++@@ -581,6 +636,7 @@
++             memcpy(s->ctrl, tx, 4);
++             trace_sun_dbri_ctrl(s->ctrl[0], s->ctrl[1], s->ctrl[2],
++                                 s->ctrl[3]);
+++            dbri_in_select(s);
++         }
++         /* control mode readback: status (slot 1), echo, version (slot 7) */
++         up[0] = s->ctrl[0] | 0x20;
++@@ -617,6 +673,7 @@
++             trace_sun_dbri_data(s->data[0], s->data[1], s->data[2],
++                                 s->data[3]);
++             dbri_set_out_volume(s);
+++            dbri_in_select(s);
++         }
++         /*
++          * Data mode readback: the codec echoes the control bytes in slots
++@@ -888,7 +945,8 @@
++ 
++ /*
++  * Up to `n` bytes the codec recorded, in its format: what the input voice
++- * has, with the codec's input gain, then silence. The voice is read as the
+++ * has, from the input the driver chose and with its gain (dbri_in_gain),
+++ * then silence. The voice is read as the
++  * codec's own format, or as native 16 bit samples for u-law and A-law,
++  * which are companded here.
++  */
++@@ -1173,6 +1231,7 @@
++     dbri_close_out(s);
++     dbri_close_in(s);
++     s->in_failed = false;
+++    s->in_traced = -1;
++     s->reg0 = 0;
++     s->reg1 = 0;
++     s->reg2 = 0;
++@@ -1419,6 +1478,9 @@
++ static const Property dbri_properties[] = {
++     DEFINE_AUDIO_PROPERTIES(DBRIState, audio_be),
++     DEFINE_PROP_BOOL("speakerbox", DBRIState, speakerbox, false),
+++    /* where the audiodev's input is plugged in: both inputs by default */
+++    DEFINE_PROP_BOOL("line-in", DBRIState, line_in, true),
+++    DEFINE_PROP_BOOL("mic-in", DBRIState, mic_in, true),
++ };
++ 
++ static void dbri_class_init(ObjectClass *klass, const void *data)
++diff --git a/hw/audio/trace-events b/hw/audio/trace-events
++--- a/hw/audio/trace-events
+++++ b/hw/audio/trace-events
++@@ -88,6 +88,7 @@
++ sun_dbri_play_data(uint32_t guest_len, uint32_t slot_bytes, uint32_t w0, uint32_t w1) "play %u guest bytes, %u bytes per frame, first words 0x%08x 0x%08x"
++ sun_dbri_data(uint8_t a, uint8_t b, uint8_t c, uint8_t d) "CS4215 data slots %02x %02x %02x %02x"
++ sun_dbri_rec_gain(unsigned left, unsigned right) "CS4215 input gain: left %u right %u (1.5 dB steps)"
+++sun_dbri_rec_input(const char *input, unsigned boost_db, const char *plugged) "CS4215 input: %s, boost %u dB%s"
++ sun_dbri_td(uint32_t addr, uint32_t w1, uint32_t ba, uint32_t nda) "TD @0x%08x: flags 0x%08x buffer 0x%08x next 0x%08x"
++ sun_dbri_sdp(uint32_t pipe, uint32_t val, uint32_t ptr) "SDP pipe %u word 0x%08x pointer 0x%08x"
++ sun_dbri_cdp(uint32_t pipe, uint32_t desc, uint32_t last) "CDP pipe %u (current 0x%08x, last 0x%08x)"
+diff --git a/debian/patches/wsh/0344-tests-qtest-test-the-DBRI-codec-s-input-select.patch b/debian/patches/wsh/0344-tests-qtest-test-the-DBRI-codec-s-input-select.patch
+new file mode 100644
+index 0000000..8385dd6
+--- /dev/null
++++ b/debian/patches/wsh/0344-tests-qtest-test-the-DBRI-codec-s-input-select.patch
+@@ -0,0 +1,139 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test the DBRI codec's input select
++
++The record test with data slots 5-8 sent through pipe 20, slot 7's IS
++bit set (the microphone) or clear (the line input): the codec must
++report the input it records from (its trace, sun_dbri_rec_input), the
++microphone with its 20 dB boost (MLB is clear in the control slots
++here), and with the audiodev unplugged from that input (-global
++sun-DBRI.mic-in=off or line-in=off) that nothing is plugged in. What is
++recorded is silence in each case: the none audiodev records zeros.
++
++Forwarded: no (tests LEMU-origin code, not for QEMU)
++---
++diff --git a/tests/qtest/sun4m-dbri-test.c b/tests/qtest/sun4m-dbri-test.c
++--- a/tests/qtest/sun4m-dbri-test.c
+++++ b/tests/qtest/sun4m-dbri-test.c
++@@ -29,11 +29,18 @@
++  * input gains of 12 (left) and 5 (right) in slots 7 and 8, and checks that
++  * the codec takes them (its trace) and that silence stays silence.
++  *
+++ * The record input test sends slot 7 with its input select bit (IS) set
+++ * (the microphone) or clear (the line input): the codec must report the
+++ * input it records from, the microphone with its 20 dB boost (MLB is not
+++ * set in the control slots here), and, with the audiodev unplugged from
+++ * that input ("mic-in" or "line-in" off), that nothing is plugged in.
+++ *
++  * SPDX-License-Identifier: GPL-2.0-or-later
++  */
++ 
++ #include "qemu/osdep.h"
++ #include "libqtest.h"
+++#include "qemu/host-utils.h"
++ 
++ typedef struct {
++     const char *machine;
++@@ -378,6 +385,92 @@
++     g_assert_nonnull(strstr(trace, "input gain: left 12 right 5"));
++ }
++ 
+++/*
+++ * Record with data slots 5-8 sent through pipe 20 (`slots` as the codec
+++ * reads them, MSB first), traced with -trace `event` into the returned
+++ * text. What is recorded must be silence.
+++ */
+++static char *record_slots(const DbriCase *c, uint32_t slots,
+++                          const char *extra, const char *event)
+++{
+++    g_autofree char *log = NULL;
+++    char *trace = NULL;
+++    QTestState *qts;
+++    const uint32_t queue[] = {
+++        CMD_IIQ, INTQ_DVMA,
+++        CMD_SDP | SDP_FIXED | SDP_TO_SER | 17,
+++        CMD_DTS | DTS_VO | DTS_INS | 17, 0,
+++        (32 << 24) | (c->codec_offset << 14),
+++        CMD_SSP | 17, 0x00008000,
+++        CMD_SDP | SDP_FIXED | SDP_TO_SER | 20,
+++        CMD_DTS | DTS_VO | DTS_INS | 20, 0,
+++        (32 << 24) | ((c->codec_offset + 32) << 14),
+++        CMD_SSP | 20, revbit32(slots),
+++        CMD_SDP | SDP_PTR | 4, RD_DVMA,
+++        CMD_WAIT,
+++    };
+++    const uint32_t rd[] = {
+++        0, RD_DVMA + 0x100, 0, RD_BREADY | REC_BYTES,
+++    };
+++    uint8_t buf[REC_BYTES];
+++    int fd, i;
+++
+++    fd = g_file_open_tmp("sun4m-dbri-input-trace-XXXXXX", &log, NULL);
+++    g_assert_cmpint(fd, >=, 0);
+++    close(fd);
+++    qts = qtest_initf("-M %s -m 64 -nodefaults -audiodev none,id=snd0 "
+++                      "-machine audiodev=snd0 %s -trace %s -D %s",
+++                      c->machine, extra, event, log);
+++    qtest_writel(qts, IOMMU_BASE(c), IOPT_PA >> 4);
+++    qtest_writel(qts, IOMMU_CTRL(c), IOMMU_CTRL_64M_ENAB);
+++    map_page(qts, QUEUE_DVMA, QUEUE_PA);
+++    map_page(qts, INTQ_DVMA, INTQ_PA);
+++    map_page(qts, RD_DVMA, RD_PA);
+++    put_words(qts, QUEUE_PA, queue, ARRAY_SIZE(queue));
+++    put_words(qts, RD_PA, rd, ARRAY_SIZE(rd));
+++
+++    qtest_writel(qts, REG(c, 0), R0_CHI_ACTIVE);
+++    qtest_writel(qts, REG(c, 8), QUEUE_DVMA);
+++    qtest_writel(qts, REG(c, 2), R2_DATA_MODE);
+++
+++    qtest_clock_step(qts, 100 * 1000 * 1000);
+++    g_assert_cmphex(qtest_readl(qts, RD_PA), ==,
+++                    RD_FULL | RD_COMPLETE | (REC_BYTES << 16));
+++    qtest_memread(qts, RD_PA + 0x100, buf, sizeof(buf));
+++    for (i = 0; i < REC_BYTES; i++) {
+++        g_assert_cmphex(buf[i], ==, 0xff);
+++    }
+++    qtest_quit(qts);
+++
+++    g_assert_true(g_file_get_contents(log, &trace, NULL, NULL));
+++    unlink(log);
+++    return trace;
+++}
+++
+++/* Slot 7: IS (bit 4) chooses the microphone, else the line input */
+++static void test_record_input(const void *opaque)
+++{
+++    const DbriCase *c = opaque;
+++    char *t;
+++
+++    t = record_slots(c, 0x00001c05, "", "sun_dbri_rec_input");
+++    g_assert_nonnull(strstr(t, "CS4215 input: microphone, boost 20 dB\n"));
+++    g_free(t);
+++    t = record_slots(c, 0x00000c05, "", "sun_dbri_rec_input");
+++    g_assert_nonnull(strstr(t, "CS4215 input: line, boost 0 dB\n"));
+++    g_free(t);
+++    t = record_slots(c, 0x00001c05, "-global sun-DBRI.mic-in=off",
+++                     "sun_dbri_rec_input");
+++    g_assert_nonnull(strstr(t, "CS4215 input: microphone, boost 20 dB, "
+++                               "nothing plugged in"));
+++    g_free(t);
+++    t = record_slots(c, 0x00000c05, "-global sun-DBRI.line-in=off",
+++                     "sun_dbri_rec_input");
+++    g_assert_nonnull(strstr(t, "CS4215 input: line, boost 0 dB, "
+++                               "nothing plugged in"));
+++    g_free(t);
+++}
+++
++ int main(int argc, char **argv)
++ {
++     g_test_init(&argc, &argv, NULL);
++@@ -394,6 +487,10 @@
++                         test_record_gain);
++     qtest_add_data_func("/sun4m/dbri/record-gain/ss20", &ss20,
++                         test_record_gain);
+++    qtest_add_data_func("/sun4m/dbri/record-input/ss10", &ss10,
+++                        test_record_input);
+++    qtest_add_data_func("/sun4m/dbri/record-input/ss20", &ss20,
+++                        test_record_input);
++ 
++     qtest_add_data_func("/sun4m/dbri/registers/ss20", &ss20, test_registers);
++     qtest_add_data_func("/sun4m/dbri/registers/lx", &lx, test_registers);
+diff --git a/debian/patches/wsh/0345-hw-audio-cs4231-the-codec-s-input-gain.patch b/debian/patches/wsh/0345-hw-audio-cs4231-the-codec-s-input-gain.patch
+new file mode 100644
+index 0000000..e9b2b0b
+--- /dev/null
++++ b/debian/patches/wsh/0345-hw-audio-cs4231-the-codec-s-input-gain.patch
+@@ -0,0 +1,143 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] hw/audio/cs4231: the codec's input gain
++
++The left and right ADC input control registers (I0, I1) set each
++channel's input gain, 0 to 22.5 dB in 1.5 dB steps, and the source;
++with the microphone as the source, MGE adds 20 dB. None of it was
++modelled (0323): every gain recorded the same level. Each recorded
++sample now goes through the gain of its channel (I0 for mono) and is
++clipped to 16 bits before it is encoded, in every capture format, on
++the SPARCstation 5's APC and on the Ultra 5/10's ebus alike. Solaris's
++audiorecord -v changes the recording's level as on the machine.
++
++The machine's one audiodev input is plugged into the line, aux 1 and
++microphone inputs alike. The fourth source, the DAC's output mixed back
++in, is not modelled and records the audiodev's input too. The trace
++event cs4231_capture_input shows a new setting of I0 or I1.
++
++Nothing new is migrated: I0 and I1 already are.
++
++Forwarded: no (changes LEMU-origin code, not for QEMU)
++---
++diff --git a/hw/audio/cs4231-codec.c b/hw/audio/cs4231-codec.c
++--- a/hw/audio/cs4231-codec.c
+++++ b/hw/audio/cs4231-codec.c
++@@ -45,8 +45,15 @@
++  * and filled the gaps with silence (a 400 Hz tone recorded at 390 Hz).
++  * A tick's samples go to the DMA engine in CS4231_CAP_STEPS parts over
++  * the tick, not at once.
++- * The input voice is opened when capture first runs, not before. The
++- * input gain and source (I0, I1) are not modelled.
+++ * The input voice is opened when capture first runs, not before.
+++ *
+++ * Input gain: I0 (left, and mono) and I1 (right) set each channel's gain,
+++ * 0 to 22.5 dB in 1.5 dB steps, and with the microphone chosen as the
+++ * source, MGE adds 20 dB. Every recorded sample goes through it and is
+++ * clipped to 16 bits before it is encoded. The machine has one audiodev
+++ * input, plugged into the line, aux 1 and microphone inputs alike; the
+++ * fourth source, the DAC's output mixed back in, is not modelled and
+++ * records the audiodev's input too.
++  *
++  * The codec's own interrupt flags, INT in the status register and PI or
++  * CI in I24, are set by the DMA engine with its interrupts, not by the
++@@ -81,6 +88,12 @@
++ #define CS_MODE2    0x40
++ #define CS_ESI      11      /* error status and initialization */
++ #define CS_ESI_PUR  0x40    /* playback underrun (in CS_ESI) */
+++#define CS_LADC     0       /* left ADC input control */
+++#define CS_RADC     1       /* right ADC input control */
+++#define CS_ADC_SRC(v)  ((v) >> 6)   /* line, aux 1, microphone, loopback */
+++#define CS_ADC_MIC  2
+++#define CS_ADC_MGE  0x20    /* the microphone's 20 dB gain */
+++#define CS_ADC_GAIN 0x0f    /* 1.5 dB steps */
++ 
++ /* units a second: one sample of each channel, two for ADPCM */
++ static uint64_t cs_play_rate(CS4231Codec *c)
++@@ -437,6 +450,54 @@
++     *channels = (val & 0x10) ? 2 : 1;
++ }
++ 
+++/* The input gain in 1/256: 256 * 10^(1.5 * gain / 20) */
+++static const uint16_t cs_in_gain_q8[16] = {
+++    256, 304, 362, 430, 511, 607, 722, 858,
+++    1019, 1211, 1440, 1711, 2033, 2417, 2872, 3414,
+++};
+++
+++static int32_t cs_in_factor(uint8_t adc)
+++{
+++    int32_t g = cs_in_gain_q8[adc & CS_ADC_GAIN];
+++
+++    if (CS_ADC_SRC(adc) == CS_ADC_MIC && (adc & CS_ADC_MGE)) {
+++        g *= 10;
+++    }
+++    return g;
+++}
+++
+++/* I0 and I1's gain on frames of recorded samples (mono: I0's) */
+++static void cs_in_gain(CS4231Codec *c, int channels, int16_t *pcm,
+++                       uint32_t frames)
+++{
+++    int32_t g[2] = {
+++        cs_in_factor(c->dregs[CS_LADC]), cs_in_factor(c->dregs[CS_RADC]),
+++    };
+++    uint32_t i, n = frames * channels;
+++
+++    if (g[0] == 256 && g[1] == 256) {
+++        return;
+++    }
+++    for (i = 0; i < n; i++) {
+++        int32_t v = (int32_t)pcm[i] * g[i % channels] / 256;
+++
+++        pcm[i] = MIN(MAX(v, INT16_MIN), INT16_MAX);
+++    }
+++}
+++
+++static void cs_trace_input(CS4231Codec *c)
+++{
+++    static const char *const src[4] = { "line", "aux1", "mic", "loopback" };
+++    uint8_t l = c->dregs[CS_LADC], r = c->dregs[CS_RADC];
+++
+++    trace_cs4231_capture_input(src[CS_ADC_SRC(l)], l & CS_ADC_GAIN,
+++                               CS_ADC_SRC(l) == CS_ADC_MIC &&
+++                               (l & CS_ADC_MGE) ? 20 : 0,
+++                               src[CS_ADC_SRC(r)], r & CS_ADC_GAIN,
+++                               CS_ADC_SRC(r) == CS_ADC_MIC &&
+++                               (r & CS_ADC_MGE) ? 20 : 0);
+++}
+++
++ /* Encode frames of recorded samples into the capture format */
++ static uint32_t cs_cap_encode(int fmt, int channels, const int16_t *pcm,
++                               uint8_t *out, uint32_t frames)
++@@ -515,6 +576,7 @@
++             trace_cs4231_capture_silence(got, frames - got);
++             memset((uint8_t *)pcm + got * frame, 0, (frames - got) * frame);
++         }
+++        cs_in_gain(c, channels, pcm, frames);
++         assert(c->cap_len + frames * frame <= CS4231_CAP_BLOCK);
++         c->cap_frames += frames;
++         due -= frames;
++@@ -684,6 +746,13 @@
++             c->dregs[rap] = val;
++             cs_set_volume(c);
++             break;
+++        case CS_LADC:
+++        case CS_RADC:
+++            c->dregs[rap] = val;
+++            if (val != old) {
+++                cs_trace_input(c);
+++            }
+++            break;
++         case CS4231_PFMT:
++             c->dregs[rap] = val;
++             cs_play_setup(c);
++diff --git a/hw/audio/trace-events b/hw/audio/trace-events
++--- a/hw/audio/trace-events
+++++ b/hw/audio/trace-events
++@@ -14,6 +14,7 @@
++ cs4231_capture_dma_error(uint32_t va, uint32_t count) "capture buffer unwritable at 0x%08x, %u bytes left"
++ cs4231_capture_format(int freq, int channels, int fmt) "capture %d Hz, %d channels, format %d"
++ cs4231_capture_silence(uint32_t got, uint32_t frames) "capture input had %u frames, %u filled with silence"
+++cs4231_capture_input(const char *lsrc, unsigned lgain, unsigned lboost, const char *rsrc, unsigned rgain, unsigned rboost) "input left %s gain %u boost %u dB, right %s gain %u boost %u dB"
++ 
++ # cs4231-ebus.c
++ cs4231_ebus_dma_read(int n, uint64_t reg, uint32_t val) "engine %d reg 0x%"PRIx64": 0x%08x"
+diff --git a/debian/patches/wsh/0346-tests-qtest-test-the-CS4231-s-input-gain.patch b/debian/patches/wsh/0346-tests-qtest-test-the-CS4231-s-input-gain.patch
+new file mode 100644
+index 0000000..2ac2d34
+--- /dev/null
++++ b/debian/patches/wsh/0346-tests-qtest-test-the-CS4231-s-input-gain.patch
+@@ -0,0 +1,199 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test the CS4231's input gain
++
++capture-gain on the SS-5 and on sun4u: I0 the microphone with MGE and
++a high gain, I1 the line input (on the SS-5 with MGE, which does
++nothing there). The codec must take them (its trace,
++cs4231_capture_input: the microphone's 20 dB on the left, none on the
++right) and silence must stay silence with the gain, in u-law and, on
++the SS-5, in 16-bit stereo: the none audiodev records zeros.
++
++Forwarded: no (tests LEMU-origin code, not for QEMU)
++---
++diff --git a/tests/qtest/sun4m-cs4231-test.c b/tests/qtest/sun4m-cs4231-test.c
++--- a/tests/qtest/sun4m-cs4231-test.c
+++++ b/tests/qtest/sun4m-cs4231-test.c
++@@ -14,7 +14,9 @@
++  * file with the right values for exactly the length of the two buffers.
++  *
++  * The capture cases at the end record the audiodev's input (silence from
++- * -audiodev none) through the APC's capture registers.
+++ * -audiodev none) through the APC's capture registers; capture-gain sets
+++ * the input gain and source in I0 and I1 and checks that the codec takes
+++ * them (its trace) and that silence stays silence.
++  *
++  * SPDX-License-Identifier: GPL-2.0-or-later
++  */
++@@ -1272,14 +1274,14 @@
++ #define SILENCE_ALAW    0xd5
++ #define SILENCE_U8      0x80
++ 
++-static QTestState *cap_init(uint8_t pfmt, uint8_t cfmt, bool mode2,
++-                            uint32_t iopte_flags)
+++static QTestState *cap_init_args(uint8_t pfmt, uint8_t cfmt, bool mode2,
+++                                 uint32_t iopte_flags, const char *args)
++ {
++     QTestState *qts;
++     uint8_t fill[BUF2_OFFSET + BUF_LEN + CAP_GUARD];
++ 
++-    qts = qtest_init("-machine SS-5,audiodev=snd0 "
++-                     "-audiodev none,id=snd0");
+++    qts = qtest_initf("-machine SS-5,audiodev=snd0 "
+++                      "-audiodev none,id=snd0 %s", args);
++     qtest_writel(qts, IOPTE_TABLE, (BUF_RAM >> 4) | iopte_flags);
++     qtest_writel(qts, IOPTE_TABLE + 4,
++                  ((BUF_RAM + BUF2_OFFSET) >> 4) | iopte_flags);
++@@ -1295,6 +1297,12 @@
++     return qts;
++ }
++ 
+++static QTestState *cap_init(uint8_t pfmt, uint8_t cfmt, bool mode2,
+++                            uint32_t iopte_flags)
+++{
+++    return cap_init_args(pfmt, cfmt, mode2, iopte_flags, "");
+++}
+++
++ /* Bytes equal to val in len bytes at addr */
++ static gsize cap_count(QTestState *qts, uint64_t addr, gsize len,
++                        uint8_t val)
++@@ -1500,6 +1508,52 @@
++ }
++ 
++ /*
+++ * The input gain: I0 (left) the microphone with its 20 dB (MGE) and a
+++ * gain of 15, I1 (right) the line input with a gain of 5 and MGE, which
+++ * does nothing for the line input. The codec must take them (its trace),
+++ * and the gain must leave silence silent, in u-law and in 16-bit stereo.
+++ */
+++#define CS_LADC         0
+++#define CS_RADC         1
+++#define CS_ADC_MIC      0x80
+++#define CS_ADC_MGE      0x20
+++
+++static void test_capture_gain(void)
+++{
+++    g_autofree char *log = NULL;
+++    g_autofree char *args = NULL;
+++    g_autofree char *trace = NULL;
+++    QTestState *qts;
+++    int64_t t;
+++    int fd;
+++
+++    fd = g_file_open_tmp("sun4m-cs4231-gain-XXXXXX", &log, NULL);
+++    g_assert_cmpint(fd, >=, 0);
+++    close(fd);
+++    args = g_strdup_printf("-trace cs4231_capture_input -D %s", log);
+++
+++    qts = cap_init_args(CS_PFMT_ULAW_8K, CS_FMT_ULAW, true, 0x6, args);
+++    codec_write(qts, CS_LADC, CS_ADC_MIC | CS_ADC_MGE | 15);
+++    codec_write(qts, CS_RADC, CS_ADC_MGE | 5);
+++    t = cap_fill_time(qts, SILENCE_ULAW);
+++    g_assert_cmpint(t, >=, 70);
+++    g_assert_cmpint(t, <=, 110);
+++    qtest_quit(qts);
+++    g_assert_true(g_file_get_contents(log, &trace, NULL, NULL));
+++    g_assert_nonnull(strstr(trace, "input left mic gain 15 boost 20 dB, "
+++                                   "right line gain 5 boost 0 dB"));
+++
+++    qts = cap_init_args(CS_PFMT_ULAW_8K, CS_FMT_S16BE_ST, true, 0x6, "");
+++    codec_write(qts, CS_LADC, CS_ADC_MIC | CS_ADC_MGE | 15);
+++    codec_write(qts, CS_RADC, CS_ADC_MIC | CS_ADC_MGE | 15);
+++    t = cap_fill_time(qts, 0);
+++    g_assert_cmpint(t, >=, 10);
+++    g_assert_cmpint(t, <=, 40);
+++    qtest_quit(qts);
+++    unlink(log);
+++}
+++
+++/*
++  * A buffer the APC cannot write (here mapped read-only) stops the capture
++  * DMA with EI: the buffers are dropped, and no CMI follows.
++  */
++@@ -1712,6 +1766,7 @@
++     qtest_add_func("sun4m-cs4231/capture", test_capture);
++     qtest_add_func("sun4m-cs4231/capture-halt", test_capture_halt);
++     qtest_add_func("sun4m-cs4231/capture-formats", test_capture_formats);
+++    qtest_add_func("sun4m-cs4231/capture-gain", test_capture_gain);
++     qtest_add_func("sun4m-cs4231/capture-error", test_capture_error);
++     qtest_add_func("sun4m-cs4231/capture-migrate", test_capture_migrate);
++ 
++diff --git a/tests/qtest/sun4u-cs4231-test.c b/tests/qtest/sun4u-cs4231-test.c
++--- a/tests/qtest/sun4u-cs4231-test.c
+++++ b/tests/qtest/sun4u-cs4231-test.c
++@@ -23,6 +23,9 @@
++  * - capture: two buffers filled with u-law silence; TC and the capture
++  *   interrupt when each is full, the second 100 ms after the first, and
++  *   nothing written past them.
+++ * - capture-gain: the input gain and source in I0 and I1 (the microphone
+++ *   with its 20 dB on the left, the line input on the right): the codec
+++ *   takes them (its trace), and a buffer of silence stays silent.
++  * - reset: RESET drops the buffers and the interrupt; nothing more moves.
++  * - openbios: under OpenBIOS the codec is in the ebus' I/O space at 0x7000.
++  *
++@@ -81,6 +84,10 @@
++ #define CS_MODE2        0x40
++ #define CS_PEN          0x01
++ #define CS_CEN          0x02
+++#define CS_LADC         0
+++#define CS_RADC         1
+++#define CS_ADC_MIC      0x80
+++#define CS_ADC_MGE      0x20
++ 
++ #define BUF_RAM         0x100000ULL
++ #define BUF_LEN         800             /* 100 ms at 8000 Hz */
++@@ -392,6 +399,47 @@
++     qtest_quit(qts);
++ }
++ 
+++static void test_capture_gain(void)
+++{
+++    uint8_t fill[BUF_LEN];
+++    g_autofree char *log = NULL;
+++    g_autofree char *dev = NULL;
+++    g_autofree char *trace = NULL;
+++    QTestState *qts;
+++    int64_t t;
+++    int fd;
+++
+++    fd = g_file_open_tmp("sun4u-cs4231-gain-XXXXXX", &log, NULL);
+++    g_assert_cmpint(fd, >=, 0);
+++    close(fd);
+++    dev = g_strdup_printf("none,id=snd0 -trace cs4231_capture_input -D %s",
+++                          log);
+++    qts = setup(dev);
+++    memset(fill, CAP_FILL, sizeof(fill));
+++    qtest_memwrite(qts, BUF_RAM, fill, sizeof(fill));
+++    codec_write(qts, CODEC, CS_MODE, CS_MODE2);
+++    codec_write(qts, CODEC, CS_PFMT, CS_PFMT_ULAW_8K);
+++    codec_write(qts, CODEC, CS_CFMT, CS_FMT_ULAW);
+++    codec_write(qts, CODEC, CS_LADC, CS_ADC_MIC | CS_ADC_MGE | 12);
+++    codec_write(qts, CODEC, CS_RADC, 3);
+++
+++    eb_write(qts, CDMA, EB_CSR, EB_RESET);
+++    eb_write(qts, CDMA, EB_CSR, EB_GO | EB_WRITE);
+++    eb_load(qts, CDMA, BUF_RAM, BUF_LEN);
+++    codec_write(qts, CODEC, CS_ICONF, CS_CEN);
+++    t = wait_tc(qts, CDMA, 300);
+++    g_assert_cmpint(t, >=, 80);
+++    g_assert_cmpint(t, <=, 130);
+++    g_assert_cmpuint(count_bytes(qts, BUF_RAM, BUF_LEN, SILENCE_ULAW), ==,
+++                     BUF_LEN);
+++    qtest_quit(qts);
+++
+++    g_assert_true(g_file_get_contents(log, &trace, NULL, NULL));
+++    unlink(log);
+++    g_assert_nonnull(strstr(trace, "input left mic gain 12 boost 20 dB, "
+++                                   "right line gain 3 boost 0 dB"));
+++}
+++
++ /* RESET drops the buffers and a pending TC; nothing more is written */
++ static void test_reset(void)
++ {
++@@ -471,6 +519,7 @@
++     g_test_init(&argc, &argv, NULL);
++     qtest_add_func("sun4u-cs4231/playback", test_playback);
++     qtest_add_func("sun4u-cs4231/capture", test_capture);
+++    qtest_add_func("sun4u-cs4231/capture-gain", test_capture_gain);
++     qtest_add_func("sun4u-cs4231/reset", test_reset);
++     qtest_add_func("sun4u-cs4231/openbios", test_openbios);
++     ret = g_test_run();
 diff --git a/debian/pve-qemu-kvm.lintian-overrides b/debian/pve-qemu-kvm.lintian-overrides
 index 6fb5116..799c744 100644
 --- a/debian/pve-qemu-kvm.lintian-overrides
