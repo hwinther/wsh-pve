@@ -89,7 +89,11 @@ other commits are LEMU's MCP, m68k, Mac II, A/UX and HP 300 work and a qtest for
 `screen-layout` QMP command. Shared sparc files that still differ from LEMU's were checked: the
 differences are this repository's own patches, LEMU-only machines (sun4v; its `sun4v-ldom` was taken
 on 2026-12-19 as `wsh/0325`-`0330`, Tiago Costa's commits), LEMU's MCP hooks, NeXT
-SCSI changes in `esp.c`, or QEMU commits after 11.1 that LEMU carries (below). The rows were matched by
+SCSI changes in `esp.c`, or QEMU commits after 11.1 that LEMU carries (below). On 2026-12-19
+(LEMU intake r5) `master` at `1aa297ddcb` was compared again: since `ca1051ba43` it has no sparc
+work and nothing was taken in. The commits there that touch files we patch (ESCC, IDE, the TCG
+translator) are listed under "In LEMU, not in wsh-pve"; the rest are LEMU's Lisa, Acorn, R3000
+Jazz, OS/2 PPC, Mac, HP 300 and MCP work and three steps of its merge of a newer QEMU. The rows were matched by
 subject and then compared by content. Every patch here has a row (the x86 ones taken from LEMU in
 their own table). The pve-qemu series uses
 `wsh/0001`-`0056`, `0058`-`0065`, `0068`-`0073`, `0110`-`0115`, `0120`-`0161`, `0170`-`0209` and
@@ -469,7 +473,8 @@ Looked at and not taken:
 ## In LEMU, not in wsh-pve
 
 LEMU work near our patches that this repository does not carry (on `master` at `8734e84680`; the
-items of 2026-12-12 to 12-16 checked at `4ce7fc6900`, the last four at `ca1051ba43` in LEMU intake r4):
+items of 2026-12-12 to 12-16 checked at `4ce7fc6900`, four at `ca1051ba43` in LEMU intake r4, the last
+three at `1aa297ddcb` in r5):
 
 - Sun's firmware images: `pc-bios/ultra5-obp-3.31.bin` (OpenBoot 3.31 for the Ultra 5/10, from
   [`e4822c91a6`](https://github.com/tenox7/lemu/commit/e4822c91a68678448b950996118e3fe88543ed07)) and `pc-bios/ss20-obp-2.25.bin`
@@ -512,3 +517,13 @@ items of 2026-12-12 to 12-16 checked at `4ce7fc6900`, the last four at `ca1051ba
   sparc guest here is known to need them; the first would change what the ESP does for any guest
   that sends a group 3, 6 or 7 command, so it is left for when one does.
 - The `cursor_state` hook in `tcx.c` (as for the Rage Pro above): LEMU's MCP pointer tools.
+- Natalia Portillo's ESCC change for the Lisa, WR2's vector read back through RR2
+  ([`85ef6743da`](https://github.com/tenox7/lemu/commit/85ef6743da), [`fe7d2c3c4f`](https://github.com/tenox7/lemu/commit/fe7d2c3c4f)): it is behind a `vector-readback` property that is off by
+  default and only the Lisa sets, so the Sun machines' ESCC is unchanged.
+- Her IDE changes for RISC OS: register writes while DRQ waits, the DEV latch, and ATAPI READ HEADER,
+  MODE SELECT and all-pages MODE SENSE ([`29ee4bd7a0`](https://github.com/tenox7/lemu/commit/29ee4bd7a0), [`967b1e1e62`](https://github.com/tenox7/lemu/commit/967b1e1e62), [`6cb8ae4c09`](https://github.com/tenox7/lemu/commit/6cb8ae4c09)). They
+  are behind `regs-during-drq` and `atapi-sff8020`, which only the Acorn boards set; the
+  sun4u CMD646 and the PC IDE behave as before.
+- [`ff0e317080`](https://github.com/tenox7/lemu/commit/ff0e317080) (an insn fetched from I/O that crosses into the next page): it fixes an
+  assert in `record_save()` of the QEMU after 11.1 that LEMU carries. QEMU 11.1.3's `record_save()`
+  has no such assert, and SPARC instructions are aligned and never cross a page.
