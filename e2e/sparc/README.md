@@ -200,6 +200,7 @@ docker run --rm -v /mnt/os/iso:/mnt/os/iso:ro -v /mnt/os/disks:/mnt/os/disks:ro 
 | `lemu-sun4m-audio` | A LEMU branch's build on the SS-5's CS4231: Solaris 8 and 9 (stock OpenBIOS) and Solaris 8 (`ss5.bin`) open `/dev/audio` once, failing on `Couldn't set value` (see "LEMU branches") | ~5 min |
 | `lemu-openboot-disks`, `lemu-openboot-features` | A LEMU branch's build under Sun's OpenBoot 3.31: the `openboot-disks` cases and the stored-disk cases of `openboot-features` (see "LEMU branches") | not timed yet |
 | `lemu-sun4m-sound`, `lemu-sun4m-stopa` | A LEMU branch's build with the serial-console cases of `sound` (the tone played and checked) and all of `stopa` (keyboard and serial break); see "LEMU branches" | ~25 min, ~30 min (estimated) |
+| `lemu-sun4m-linux-idle`, `lemu-sun4m-escc-pace` | A LEMU branch's build: Linux 2.0, 2.2.5 and 2.2.14 idle on the SS-5 and 2.6.18 (`apc=noidle`) on the SS-20 with `linux-idle` on and off; the Red Hat 5.1 and 5.2 installers on ttya with `escc.tx-pace-ns` and without it (Trap 0x29 expected); see "LEMU branches" | ~25 min, ~3 min (estimated) |
 | `openboot` (= `openboot-disks` + `openboot-features`, which can run side by side), `openboot-known` | Sun's OpenBoot 3.31 on `sun4u` (`BIOS=ultra5-obp-3.31.bin`, needs a package with the image and pve-qemu `wsh/0254`): the install targets' stored disks (Solaris 7-10, Debian 7, FreeBSD 12.4) to login under OpenBoot and, for the times, under OpenBIOS with the same 1024 MB; Solaris 9 with 256, 512 and 768 MB (`Memory size`) and its network over the board's sunhme (`hme1`, a ping); the Solaris 7 and Debian 12 CDs with `-boot d` on ttya and NetBSD 11.1's on the Rage Pro; FreeBSD 12.4 with no NIC (the board's hme, pve-qemu `wsh/0267`); NetBSD 11.1 and OpenBSD 8.0 on ttya from their disks and CDs, and OpenBSD with a ping over the board's hme (`wsh/0264`-`wsh/0267`); and `openboot-prompt.py` on ttya and on the Rage Pro with Stop-A, and a BREAK on ttya. `openboot-known` holds what fails under OpenBoot today, each until its cause is fixed (empty since the BSD fixes). Needs `--disks /mnt/os/disks` | ~25 min side by side |
 
 `display` needs a `pve-qemu-kvm` with the cg3 patches (`submodules/SPARC.md`); with an older one
@@ -241,7 +242,8 @@ request can say how Linux, Solaris and NetBSD boot on it. It is started by hand 
   `refs/heads/<branch>` is fetched. No pull request numbers, no other repository.
 - `suite`: the lab's stored-disk cases, `sun4u`, `sun4m`, `sun4m-audio` (the SS-5's CS4231, for
   CS4231 branches; see **sun4m-audio** below), `sun4m-sound` or `sun4m-stopa` (see
-  **sun4m-sound and sun4m-stopa** below).
+  **sun4m-sound and sun4m-stopa** below), `openboot-disks`, `openboot-features`,
+  `sun4m-linux-idle` or `sun4m-escc-pace` (see **sun4m-linux-idle and sun4m-escc-pace** below).
 
 **The baseline.** Every run builds and tests two refs of hwinther/lemu, each with its own `pc-bios`
 images: the branch, and the fork's `master`. The summary has a row for each next to the other, so it
@@ -335,6 +337,23 @@ The jobs:
    these two suites as a row per case and ref (pass, **FAIL** with the first status line, or - when
    the case didn't run; for a passed play the seconds its command took), with the text of
    `matrix.LEMU_PER_CASE` above the table.
+   **sun4m-linux-idle and sun4m-escc-pace** (`matrix.py lemu-sun4m-linux-idle`,
+   `lemu-sun4m-escc-pace`, chosen by hand). `sun4m-linux-idle` is for branches with our pve-qemu
+   `wsh/0215`-`0217`, `0315`-`0316` and `0320`-`0321` as LEMU's `-M <sun4m>,linux-idle=on|off`: one
+   stored disk per matcher (Red Hat 5.2's 2.0.35, 6.0's 2.2.5 and 6.2's 2.2.14 on the SS-5, Debian 4.0's
+   2.6.18 on the SS-20 with `apc=noidle` typed at SILO, since 2.6.18 idles through the APC by itself
+   otherwise), all with `-nographic`, each idle with the option on (`<guest>-idle`: below 10% of a core and
+   `sparc_linux_idle_match*` traced) and off (`<guest>-noidle`: above 80%). The 5.2 and 6.0 disks are
+   `redhat-old-install.py`'s, kept as `install-redhat52-ss5.raw` and `install-redhat60-ss5.raw`. On a
+   ref without the option the idle cases fail at about 100% and the noidle ones at QEMU's start (no
+   such property); the per-guest table shows both refs. `sun4m-escc-pace` is for branches with
+   `wsh/0279`-`0280` as `-global escc.tx-pace-ns=N`: the Red Hat 5.1 and 5.2 installers on ttya
+   (`redhat-old-installer.py` from the tree ISOs, which the job mounts read only for these) walked to
+   their disk screens with the pacing (`-paced`, the option through the case's `EXTRA`), and without
+   it (`-unpaced`), which must fail with `Trap 0x29 (Data Access Error) while interrupts disabled`
+   (the case's `XFAIL`: it passes only when it fails so). A row per case and ref. `EXTRA` (any sparc32
+   scenario: more QEMU arguments, shell-quoted) and `XFAIL` (any matrix case: the status regex of the
+   expected failure) are generic.
 5. **summary** (GitHub-hosted): `lemu_summary.py report` writes one Markdown report into the run
    summary and the `lemu-summary` artifact, for the owner to paste into the LEMU pull request: the
    drift warning when there is one, a row per lab guest and ref (boot, login, idle host CPU with the

@@ -58,9 +58,12 @@ Variables (lab.py run ... --var KEY=VALUE):
             interrupt that raises is never cleared  (none)
   SERIAL_7BIT 1 = mask bit 7 of the console output before the terminal and the text (lab.py;
             SunOS 4.1.2's getty sends even parity there); serial.raw keeps it  (none)
+  EXTRA     more QEMU arguments, shell-quoted, after all the others, e.g. a LEMU branch's option
+            as `-global escc.tx-pace-ns=100000` (matrix.py's LEMU suites)  (none)
 """
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import time
@@ -155,7 +158,7 @@ def qemu_args(v, out):
             start_netboot(v["NETBOOT"], out)
     else:
         args += ["-net", "nic,model=lance"]
-    return args
+    return args + shlex.split(v.get("EXTRA", ""))
 
 
 def start_netboot(path, out):

@@ -18,6 +18,7 @@ The disk is changed (first boot, logs): give it a copy. Only meaningful on an ot
   BUSY_BELOW  fail unless it takes less than this many seconds   (none)
   ROUNDS      times `true` is run for the echo latency (0: no latency checks)  (10)
   TRACE_EXPECT a regex that must be in trace.log at the end (with TRACE)  (none)
+  SILO        a line typed at SILO's `boot:` (Linux), e.g. `Linux apc=noidle`  (none: SILO's default)
 
 The metrics (boot_s: QEMU start to the shell after login, cpu_pct, clock_drift_s, busy_s, echo_ms:
 median host time from Return to the end of `true`, sleep10_s: host time of ten `sleep 1`) go to
@@ -33,7 +34,7 @@ from _sparc32 import DEFAULTS as BASE, login, prom_boot, qemu_args as sparc32_ar
 DEFAULTS = {**BASE, "VGA": "none", "BOOT": "c", "NO_CD": "1", "PROMPT": "console login:", "PASSWORD": "",
             "CHECK": "", "CHECK_EXPECT": "", "SETTLE": "30", "SECONDS": "60", "CPU_BELOW": "",
             "CPU_ABOVE": "", "CLOCK_SLACK": "3", "BUSY": "dd if=/dev/zero of=/dev/null count=200000", "BUSY_BELOW": "",
-            "ROUNDS": "10", "TRACE_EXPECT": ""}
+            "ROUNDS": "10", "TRACE_EXPECT": "", "SILO": ""}
 
 
 def qemu_args(v, out):
@@ -58,6 +59,10 @@ def guest_clock(m):
 
 def run(m, v):
     prom_boot(m, v, "disk")
+    if v["SILO"]:
+        m.expect(r"boot: $", 300)
+        m.send(v["SILO"] + "\r")
+        m.snap(f"SILO: {v['SILO']}")
     login(m, v["PROMPT"], password=v["PASSWORD"])
     m.metrics["boot_s"] = round(m.elapsed(), 1)
     if v["CHECK"]:
