@@ -70,10 +70,10 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index bc240a0..4b59bf4 100644
+index bc240a0..3e31468 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
-@@ -73,3 +73,255 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
+@@ -73,3 +73,257 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
  pve/0060-PVE-backup-vma-reader-fix-verbose-restore-of-disks-b.patch
  pve/0061-PVE-backup-vma-reader-keep-vmstate-data-at-its-offse.patch
  pve/0062-PVE-backup-pbs-process-chunks-in-parallel.patch
@@ -329,6 +329,8 @@ index bc240a0..4b59bf4 100644
 +wsh/0328-docs-more-on-sun4v-ldom.patch
 +wsh/0329-hw-sparc64-sun4v-null-a-device-that-does-nothing-for.patch
 +wsh/0330-configs-a-sparc64-build-with-only-the-sun4v-ldom-mac.patch
++wsh/0333-hw-audio-cs4231-report-a-playback-underrun-PUR-in-I11.patch
++wsh/0334-tests-qtest-test-the-CS4231-s-PUR-on-the-SS-5.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -72134,6 +72136,179 @@ index 0000000..a7969f3
 ++# in hw/sparc64/Kconfig, are still built.
 ++
 ++CONFIG_SUN4V_LDOM=y
+diff --git a/debian/patches/wsh/0333-hw-audio-cs4231-report-a-playback-underrun-PUR-in-I11.patch b/debian/patches/wsh/0333-hw-audio-cs4231-report-a-playback-underrun-PUR-in-I11.patch
+new file mode 100644
+index 0000000..ef022e3
+--- /dev/null
++++ b/debian/patches/wsh/0333-hw-audio-cs4231-report-a-playback-underrun-PUR-in-I11.patch
+@@ -0,0 +1,72 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] hw/audio/cs4231: report a playback underrun (PUR) in I11
++
++PUR in I11, the error status and initialization register, now reads
++set while the codec has nothing left to play: all it was given has
++been played (play_end), or it was never given anything. The real
++chip sets it when its FIFO runs dry after the DMA engine stops
++feeding it.
++
++Solaris's audiocs (Solaris 8 to 10, the APC on the SS-5 and the
++EBus DMA on the Ultra 5/10) waits for PUR every time it stops the
++playback DMA: apc_p_stop and eb2_p_stop select I11 and read it up to
++100000 times, with a microsecond between reads, until PUR is set.
++The model never set it, so every stop ran the loop out: 0.13 s each
++on the SS-5, several stops for each audioplay, which came back about
++a second after its sound (SOUND_LATE_S in the lab).
++
++The bit follows the codec's state and is not kept once set; I11
++stays read only. ACI, the other bit drivers poll, stays clear as
++before.
++
++Forwarded: no
++---
++diff --git a/hw/audio/cs4231-codec.c b/hw/audio/cs4231-codec.c
++index dbc5726..43386c8 100644
++--- a/hw/audio/cs4231-codec.c
+++++ b/hw/audio/cs4231-codec.c
++@@ -54,6 +54,15 @@
++  * modelled.
++  * A write to I24 clears the flags written as 0, and INT when none is
++  * left; a write to the status register clears them all.
+++ *
+++ * PUR in I11 (playback underrun) reads set while the codec has nothing
+++ * left to play: all it was given has been played (play_end), or it was
+++ * never given anything. The real chip sets it when its FIFO runs dry and
+++ * the DMA engine has stopped feeding it. Solaris's audiocs waits for it
+++ * after every stop of the playback DMA (apc_p_stop, eb2_p_stop: up to
+++ * 100000 reads of I11); without it each stop timed out, 0.1-0.3 s
+++ * apiece, and audioplay came back a second or more after its sound. The
+++ * bit is not kept once set: it follows the codec's state.
++  */
++ 
++ #include "qemu/osdep.h"
++@@ -70,6 +79,8 @@
++ #define CS_CDC_VER  0x8a
++ #define CS_DAC_MUTE 0x80
++ #define CS_MODE2    0x40
+++#define CS_ESI      11      /* error status and initialization */
+++#define CS_ESI_PUR  0x40    /* playback underrun (in CS_ESI) */
++ 
++ /* units a second: one sample of each channel, two for ADPCM */
++ static uint64_t cs_play_rate(CS4231Codec *c)
++@@ -636,6 +647,10 @@ uint32_t cs4231_codec_read(CS4231Codec *c, int reg)
++ 
++     if (reg == CS4231_IDR) {
++         ret = c->dregs[CS_RAP(c)];
+++        if (CS_RAP(c) == CS_ESI &&
+++            qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) >= c->play_end) {
+++            ret |= CS_ESI_PUR;
+++        }
++         trace_cs4231_mem_readl_dreg(CS_RAP(c), ret);
++     } else {
++         ret = c->regs[reg];
++@@ -655,7 +670,7 @@ void cs4231_codec_write(CS4231Codec *c, int reg, uint32_t val)
++         trace_cs4231_mem_writel_dreg(rap, c->dregs[rap], val);
++         old = c->dregs[rap];
++         switch (rap) {
++-        case 11:
+++        case CS_ESI:
++         case 25: /* read only */
++             return;
++         case CS4231_MODE:
+diff --git a/debian/patches/wsh/0334-tests-qtest-test-the-CS4231-s-PUR-on-the-SS-5.patch b/debian/patches/wsh/0334-tests-qtest-test-the-CS4231-s-PUR-on-the-SS-5.patch
+new file mode 100644
+index 0000000..55f35f8
+--- /dev/null
++++ b/debian/patches/wsh/0334-tests-qtest-test-the-CS4231-s-PUR-on-the-SS-5.patch
+@@ -0,0 +1,89 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test the CS4231's PUR on the SS-5
++
++sun4m-cs4231-test gets an underrun case: PUR in I11 is set before
++anything is played, clear while a 100 ms buffer plays (also 50 ms
++into it), set when the pipe has run empty (PMI), and still set at
++once after audiocs's stop (PPAUSE, PM, the DMA off) without the
++clock moving. A write to I11 changes nothing.
++
++22 cases in all. The underrun case fails without the previous patch
++and passes with it.
++
++Forwarded: no
++---
++diff --git a/tests/qtest/sun4m-cs4231-test.c b/tests/qtest/sun4m-cs4231-test.c
++index df26819..b71c673 100644
++--- a/tests/qtest/sun4m-cs4231-test.c
+++++ b/tests/qtest/sun4m-cs4231-test.c
++@@ -62,6 +62,8 @@
++ #define CS_IRQ_PI       0x10
++ #define CS_IRQ_ALL      0x70            /* PI, CI and TI */
++ #define CS_INT          0x01            /* in CS_STATUS */
+++#define CS_ESI          11
+++#define CS_ESI_PUR      0x40            /* playback underrun */
++ 
++ /* The buffers in RAM and their DVMA addresses through the IOMMU */
++ #define IOPTE_TABLE     0x200000ULL
++@@ -255,6 +257,53 @@ static void test_playback(void)
++     unlink(wav);
++ }
++ 
+++/*
+++ * PUR in I11: set while the codec has nothing to play, clear while it
+++ * plays. Solaris's audiocs waits for it after it stops the playback DMA
+++ * (100000 reads of I11 at most); without it audioplay came back late.
+++ */
+++static void test_underrun(void)
+++{
+++    uint8_t buf[BUF_LEN];
+++    QTestState *qts;
+++
+++    qts = qtest_init("-machine SS-5,audiodev=snd0 -audiodev none,id=snd0");
+++    qtest_writel(qts, IOPTE_TABLE, (BUF_RAM >> 4) | 0x2);
+++    qtest_writel(qts, IOMMU_BASE + 4, IOPTE_TABLE >> 4);
+++    qtest_writel(qts, IOMMU_BASE, 0x1);
+++    memset(buf, ULAW_POS, sizeof(buf));
+++    qtest_memwrite(qts, BUF_RAM, buf, sizeof(buf));
+++
+++    /* Nothing given to the codec yet, with or without PEN */
+++    g_assert_true(codec_read(qts, CS_ESI) & CS_ESI_PUR);
+++    codec_write(qts, CS_PFMT, CS_PFMT_ULAW_8K);
+++    qtest_writel(qts, APC_PNVA, BUF_DVMA);
+++    qtest_writel(qts, APC_PNC, BUF_LEN);
+++    qtest_writel(qts, APC_CSR, APC_PI | APC_PMI | APC_ENABLES);
+++    codec_write(qts, CS_ICONF, CS_PEN);
+++
+++    /* Playing the 100 ms buffer: no underrun */
+++    wait_csr(qts, APC_PI, 100);
+++    qtest_writel(qts, APC_CSR, APC_PI | APC_ENABLES);
+++    g_assert_false(codec_read(qts, CS_ESI) & CS_ESI_PUR);
+++    qtest_clock_step(qts, 50 * 1000 * 1000);
+++    g_assert_false(codec_read(qts, CS_ESI) & CS_ESI_PUR);
+++
+++    /* Played: the pipe is empty, and so is the codec */
+++    wait_csr(qts, APC_PMI, 200);
+++    g_assert_true(codec_read(qts, CS_ESI) & CS_ESI_PUR);
+++
+++    /* audiocs's stop: pause, then PUR at once, without the clock moving */
+++    qtest_writel(qts, APC_CSR, APC_PMI | APC_ENABLES | APC_PPAUSE);
+++    g_assert_true(qtest_readl(qts, APC_CSR) & APC_PM);
+++    qtest_writel(qts, APC_CSR, APC_IE | APC_PIE | APC_PMIE);
+++    g_assert_true(codec_read(qts, CS_ESI) & CS_ESI_PUR);
+++    /* I11 stays read only */
+++    codec_write(qts, CS_ESI, 0x00);
+++    g_assert_true(codec_read(qts, CS_ESI) & CS_ESI_PUR);
+++    qtest_quit(qts);
+++}
+++
++ /* DMA off drops the buffers, and the reset bit clears the APC */
++ static void test_stop_reset(void)
++ {
++@@ -1534,6 +1583,7 @@ int main(int argc, char **argv)
++ 
++     qtest_add_func("sun4m-cs4231/playback", test_playback);
++     qtest_add_func("sun4m-cs4231/stop-reset", test_stop_reset);
+++    qtest_add_func("sun4m-cs4231/underrun", test_underrun);
++     qtest_add_func("sun4m-cs4231/short-buffer", test_short_buffer);
++     qtest_add_func("sun4m-cs4231/short-tail", test_short_tail);
++     qtest_add_func("sun4m-cs4231/load-on-pd", test_load_on_pd);
 diff --git a/debian/pve-qemu-kvm.lintian-overrides b/debian/pve-qemu-kvm.lintian-overrides
 index 6fb5116..799c744 100644
 --- a/debian/pve-qemu-kvm.lintian-overrides
