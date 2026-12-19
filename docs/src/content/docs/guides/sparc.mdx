@@ -910,6 +910,22 @@ An existing Solaris install was made on the serial console, so it has no `/dev/f
 3. A reconfigure boot (`touch /reconfigure; init 6`) makes `/dev/fb` (Solaris 10 made it at the
    first boot without one). dtlogin then starts on the card: 1152x900, 8 bits.
 
+The card has 4 MiB of video memory by default, enough for 8 bits a pixel at 1280x1024. With 8 MiB
+(`memory=8`, **Memory** in the Display dialog; 4, 6 or 8 are allowed) Solaris's m64 driver also
+offers 24 bits at 1280x1024, as on Sun's PGX64, and programs that draw wrong colours at 8 bits
+(Firefox, other cairo programs) look right. It needs a `pve-qemu-kvm` with pve-qemu `wsh/0241` and
+a qemu-server that passes the size:
+
+```sh
+qm set <vmid> --vga ati,memory=8   # -vga ati -global ati-rage-pro.vram-mb=8; takes effect at the next start
+```
+
+In Solaris, `m64config` sets the depth and the resolution (for example `m64config -depth 24 -res
+1280x1024x75`, then log out of dtlogin or reboot). Xsun takes longer than dtlogin's default 30 s to
+start at 24 bits: raise `Dtlogin*openTimeout` in `/etc/dt/config/Xconfig` (copied from
+`/usr/dt/config/Xconfig`). Both steps come from LEMU's notes for `wsh/0241` and were not repeated
+through PVE here.
+
 Tested in the sparc lab with QEMU started directly (`-M sun4u,sun-keyboard=on -vga ati`, the layout
 qemu-server builds): Solaris 8 2/02, 9 9/05 and 10 1/13 to a CDE session, with logins, menus and a
 terminal driven by the keyboard and mouse. Details: `submodules/SPARC.md`, "LEMU's sun4u work of
