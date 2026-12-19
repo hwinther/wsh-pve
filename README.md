@@ -129,7 +129,7 @@ Once the packages have been installed on a PVE host, the proxmox frontend will h
 
 * SPARC guests: sparc32 (sun4m) with OpenBIOS or an original Sun boot PROM, and sparc64 (sun4u) with OpenBIOS
   * Limited to the tested profiles: SS-5 (up to 256 MB, one CPU), SS-10 or SS-20 (up to 2048 MB and 1 to 4 CPUs with OpenBIOS, 512 MB with the Sun PROM), and sun4u (up to 8192 MB, one CPU, IDE disks); see the [SPARC guide](https://debian.wshosting.no/guides/sparc/).
-  * Sound on the SS-5 and on sun4u, the Ultra 5/10's CS4231 under OpenBIOS and OpenBoot 3.31 (`audio0: device=cs4231`, play and record); the SS-20 (with its Sun PROM) and the LX have their DBRI (`device=dbri`), the SS-10 none.
+  * Sound on the SS-5 and on sun4u, the Ultra 5/10's CS4231 under OpenBIOS and OpenBoot 3.31 (`audio0: device=cs4231`, play and record); the SS-10, the SS-20 and the LX have their DBRI (`device=dbri`), under OpenBIOS and the Sun PROMs.
   * Add the network device before installing Solaris: the installer configures the interfaces it finds.
   * An installed VM with known login details from one command on a node: the [lab install targets](https://debian.wshosting.no/guides/lab-install/) (`wsh-lab` package) cover SunOS 4.1.4, Solaris 2.4-10, NetBSD, Red Hat Linux 6.2 and more. Sun software and disks with it installed are not published.
   * Installs take a long time under emulation and keep a host core at 100% meanwhile; pin the VM to a slow core or use a test node. Once installed, SunOS 4.1.4 and Solaris 2.5.1-9 on sun4m and NetBSD, OpenBSD, Solaris 7-10, Tribblix and Linux on sun4u stop the CPU when idle (sun4u: the kernel builds in `submodules/SPARC.md`).
