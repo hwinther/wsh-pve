@@ -3773,9 +3773,9 @@ after the login and checks what QEMU recorded (`scenarios/_sound.py`; the codec 
   SS-5's variables in the case). LEMU's `sun4m-sound` suite leaves these cases out.
 - **sun4u** (the `sound-sun4u` matrix): the same checks on the Ultra 5/10's CS4231 (pve-qemu
   `wsh/0331`); `_sparc64.py` adds the audiodev for `AUDIO=wav` (SOUND) or `AUDIO=dbus` (RECORD).
-  Solaris 10 first runs `devfsadm -i audiocs` (disks installed with no sound node) and gets
-  `SOUND_LATE_S` 3.5: its `audioplay` ends 1.6-3.0 s after the tone (`submodules/SPARC.md`, "Sound on
-  sun4u").
+  Solaris 10 first runs `devfsadm -i audiocs` (disks installed with no sound node). Its `audioplay`
+  ended 1.6-3.0 s after the tone until the codec reported PUR (pve-qemu `wsh/0335`), so it had
+  `SOUND_LATE_S` 3.5; it now has the default (`submodules/SPARC.md`, "Sound on sun4u").
 
 The `sound` matrix (`matrix.py sound`, the `sparc lab` workflow's `sound` choice, manual) runs it on
 the install targets' stored SS-5 disks (`install-<target>.raw` in `--disks`, root password

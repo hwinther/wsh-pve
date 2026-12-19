@@ -701,9 +701,9 @@ MATRICES["openboot-known"] = []
 # sun4u"): the `sound` cases' tone played (SOUND=1) and recorded (RECORD=1) on the stored disks of
 # NetBSD 11.1 and Solaris 10, under OpenBoot 3.31 and OpenBIOS. The disks were installed with no sound
 # node, so Solaris makes its /dev/audio links first (devfsadm -i audiocs). Solaris 10's audioplay
-# ends 1.6 s (OpenBoot) and 3.0 s (OpenBIOS) after the tone, with no audio interrupt in between (the
-# SS-5's Solaris 8 and 9 ~1 s): SOUND_LATE_S 3.5 until that is understood. Needs --disks /mnt/os/disks.
-SOL10_AUDIO = {"GUEST": "solaris10", **LEMU_PW, "TIMEOUT": "1800", "SOUND_LATE_S": "3.5",
+# ended 1.6-3.0 s after the tone until the codec reported PUR (pve-qemu wsh/0335); it now has the
+# default SOUND_LATE_S. Needs --disks /mnt/os/disks.
+SOL10_AUDIO = {"GUEST": "solaris10", **LEMU_PW, "TIMEOUT": "1800",
                "COMMANDS": "devfsadm -i audiocs ;; ls -lL /dev/audio ;; prtconf -D | grep -i cs4231",
                "CHECK": " ;; /dev/audio ;; audiocs"}
 MATRICES["sound-sun4u"] = [

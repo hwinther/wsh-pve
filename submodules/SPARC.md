@@ -2326,10 +2326,13 @@ blocks. Solaris 10 attaches `audiocs` (`SUNW,CS4231, instance #0`) under both fi
 disks were installed with no sound node, so the case runs `devfsadm -i audiocs` first. Its
 `audioplay` returns 1.6 s (OpenBoot) and 3.0 s (OpenBIOS) after the tone has played, with the same
 526 `audiocs` interrupts in both (`vmstat -i` around the play), though one waited 1.4 s longer:
-the wait looks like Solaris's own (its audio mixer or `audioplay`'s drain) rather than a missing
-interrupt, but its cause is not known. The SS-5's Solaris
-8 and 9 end ~1 s late in the same way ("Audio"). The `sound-sun4u` matrix gives the Solaris cases
-`SOUND_LATE_S` 3.5.
+the wait looked like Solaris's own (its audio mixer or `audioplay`'s drain) rather than a missing
+interrupt. The SS-5's Solaris
+8 and 9 ended ~1 s late in the same way ("Audio"). The cause was the same for both: `audiocs` polls
+I11 for PUR after each stop of the playback DMA (`eb2_p_stop` here, `apc_p_stop` on the SS-5), and
+the codec never set it. With pve-qemu `wsh/0335` Solaris 10 under OpenBoot 3.31 returns 3.19 s
+after a 3 s tone (4.6 s before), and the `sound-sun4u` matrix's Solaris cases have the default
+`SOUND_LATE_S` again (they had 3.5).
 
 The SS-5 (sun4m; 0331 doesn't touch it) played NetBSD as before on the first build (3.0 s,
 400 Hz, gap 0.02 ms).
