@@ -771,6 +771,7 @@ OBP_DISKS = [
     ("freebsd124", "install-freebsd124-sun4u.raw", "freebsd", {"TIMEOUT": "600"}),
 ]
 SOL7_CD = "Sol7.399InstallationSparc.iso"
+SOL9_DVD = "SOL_9_SPARC_DVD.iso"
 # (openboot-disks and openboot-features can run side by side: the pairs that are compared stay in one)
 MATRICES["openboot-disks"] = [
     case
@@ -808,6 +809,11 @@ MATRICES["openboot-features"] = [
     # the same on the Creator3D (pve-qemu wsh/0333-0334, OpenBoot runs its FCode from the UPA slot)
     ("nb111-cd-obp-ffb", "sparc64-boot-cd.py", None, NB111_CD64,
      {"GUEST": "netbsd", **OBP, "VGA": "ffb", "CONSOLE": "fb", "EXPECT": r"menu-driven tool|Installation.messages"}),
+    # Solaris 9's own ffb driver and X on it (pve-qemu wsh/0347): the FFB packages from the Solaris 9 DVD
+    # (pkgadd), the driver attached (modinfo, prtconf -D, /dev/fbs/ffb0), Xsun with xsetroot, xlogo and
+    # an xterm checked by pixels and OCR, then a CDE session (solaris-ffb-x.py)
+    ("sol9-obp-ffb-x", "solaris-ffb-x.py", "install-sol9-sun4u.raw", SOL9_DVD,
+     {**LEMU_PW, **OBP_FAIL, **OBP, "X": "cde"}),
     # the ok prompt: banner, probe-ide, show-devs, devalias and boot-device on ttya, then `boot disk`
     ("obp-ok-ttya", "openboot-prompt.py", "install-sol9-sun4u.raw", None,
      {**OBP, "GUEST": "solaris", "BOOT_CMD": "boot disk"}),
