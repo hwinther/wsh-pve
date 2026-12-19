@@ -1,8 +1,15 @@
 diff --git a/debian/changelog b/debian/changelog
-index 8040ad36..3c578c55 100644
+index 8040ad36..b1f3f7b5 100644
 --- a/debian/changelog
 +++ b/debian/changelog
-@@ -1,10 +1,76 @@
+@@ -1,10 +1,83 @@
++pve-manager (9.3.1+wsh11) trixie; urgency=medium
++
++  * feat(openbios): a DBRI node on the SS-10 and SS-20, sound under
++    OpenBIOS (#759)
++
++ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Sat, 19 Dec 2026 12:20:44 +0000
++
 +pve-manager (9.3.1+wsh10) trixie; urgency=medium
 +
 +  * feat(pve-qemu): Creator3D (FFB) framebuffer on sun4u, -vga ffb
