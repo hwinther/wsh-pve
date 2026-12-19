@@ -1,4 +1,4 @@
-// C++11 smoke test for a cross GCC on Solaris 9 (after the Tru64 GCC 5.5 test list).
+// C++11 smoke test for a cross GCC on Solaris 8 and 9 (after the Tru64 GCC 5.5 test list).
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -39,7 +39,7 @@ int main() {
   { std::lock_guard<std::mutex> l(mu); ready = true; } cv.notify_all();
   for (auto &t : ts) t.join();
   CHECK(n == 4);
-#if ATOMIC_INT_LOCK_FREE > 1  // libstdc++ < 7 has no <future> without lock-free int atomics (SPARC V8)
+#if ATOMIC_INT_LOCK_FREE > 1 || __GNUC__ >= 7  // libstdc++ < 7 has no <future> without lock-free int atomics (SPARC V8)
   auto f = std::async(std::launch::async, [] { return 6 * 7; });
   CHECK(f.get() == 42);
   std::promise<int> p; auto pf = p.get_future();

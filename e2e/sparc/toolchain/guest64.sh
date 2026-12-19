@@ -4,12 +4,15 @@
 G=${G:-/mnt/runs/gcc}; N=$1; D=$2; TCS=$3; shift 3
 rm -rf $G/runs/$N; mkdir -p $G/runs/$N $G/guest
 cp --sparse=always $D $G/guest/$N.raw
-C="uname -a ;; sleep 10; ls /cdrom/cdrom0"; E="sun4u ;; x55"
+FIRST=${TCS%% *}; C="uname -a ;; sleep 10; ls /cdrom/cdrom0"; E="sun4u ;; $FIRST"
 for TC in $TCS; do
   C="$C ;; /cdrom/cdrom0/$TC/hello ;; /cdrom/cdrom0/$TC/cxx11-dyn ;; /cdrom/cdrom0/$TC/cxx11-static"
   E="$E ;; hello C sqrt2=1.414214 ;; RESULT PASS ;; RESULT PASS"
+  if [ -f $G/tests/out/$TC/cxx17-dyn ]; then  # GCC 7 and later
+    C="$C ;; /cdrom/cdrom0/$TC/cxx17-dyn ;; /cdrom/cdrom0/$TC/cxx17-static"; E="$E ;; RESULT PASS ;; RESULT PASS"
+  fi
 done
-docker run --rm --name gcc-guest-$N --cpus 2 --memory 2g -v $G:$G -v /mnt/os/iso:/mnt/os/iso:ro wsh-sparc-lab:fpuweekly \
+docker run --rm --name gcc-guest-$N --cpus 2 --memory 2g -v $G:$G -v /mnt/os/iso:/mnt/os/iso:ro ${LAB:-wsh-sparc-lab} \
   run scenarios/sparc64-boot-disk.py --out $G/runs/$N --no-ocr \
   --var DISK=$G/guest/$N.raw --var ISO=$G/iso/gcctest.iso --var GUEST=solaris --var PASSWORD=wshlab \
   --var MEM=1024 --var TIMEOUT=2400 --var COMMANDS="$C" --var CHECK="$E" "$@" > $G/runs/$N.log 2>&1
