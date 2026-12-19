@@ -261,6 +261,8 @@ maintains the patches.
 | `0330-configs-a-sparc64-build-with-only-the-sun4v-ldom-mac` | `configs/devices/sparc64-softmmu/sun4v-ldom.mak`, a `qemu-system-sparc64` with only that machine (the package doesn't use it) | [LEMU `a9b925d9`](https://github.com/tenox7/lemu/commit/a9b925d975cf26cfb2793be39d68f49b2f038bc8), Tiago Costa | not in QEMU (LEMU origin, not proposed) |
 | `0331-hw-audio-cs4231-the-Ultra-5-10-s-CS4231-on-the-ebus` | sun4u had no sound. With an audiodev (`-machine audiodev=`) it gets the Ultra 5/10's CS4231 behind the PCIO's ebus (`cs4231-ebus.c`): the codec through 0322's core, the playback and capture ebus DMA engines (Sun's `eb2dma`: CSR, address, count, a next pair with EN_NEXT, TC, RESET) and auxio, on INO 0x24 (playback) and 0x23 (capture) as OpenBoot 3.31's `interrupt-map` has them. Under OpenBoot at its node's BAR1 offsets (0x200000, 0x702000, 0x704000, 0x722000), under OpenBIOS in the ebus' I/O window at 0x7000-0x7123 with fw_cfg `FW_CFG_ARCH_LOCAL + 4` set (OpenBIOS 0051 makes the node). Playback takes a buffer only when the codec gets to it ("Sound on sun4u") | ours | not in QEMU |
 | `0332-tests-qtest-test-the-Ultra-5-10-s-CS4231-on-sun4u` | qtest `sun4u-cs4231-test` for 0331: playback of two chained u-law buffers (NA_LOADED, a TC on INO 0x24 for each when the codec has played it, the wav file exactly the two buffers), capture of two chained buffers (TCs on INO 0x23, nothing written past them), Solaris's RESET stop, and the addresses OpenBIOS gives the codec and the engines | ours | not in QEMU |
+| `0333-hw-display-the-Sun-FFB-Creator3D-a-UPA-framebuffer` | `sun-ffb`, the Creator3D: a 2048x2048 buffer of 32-bit pixels behind the dumb (`dfb8r/g/b/x`, `dfb24`, `dfb32`) and smart (`sfb8`, `sfb32`, `sfb64`) views, the Pacifica 2 DAC (window lookups, four colour tables, 64x64 cursor) and enough of the FBC for the consoles (fill, invert, VSCROLL, the FONT register, alpha blending through `sfb32`), with its FCode PROM `QEMU,ffb.bin` at the start of its UPA space. Written for wsh-pve from the open drivers (NetBSD, OpenBSD, Linux, XFree86); no LEMU or Sun code. "The Creator3D (FFB) on sun4u" | ours | not proposed yet (could go upstream) |
+| `0334-hw-sparc64-vga-ffb-a-Creator3D-in-sun4u-s-UPA-graphi` | `-vga ffb`: the card at UPA port 0x1e (`0x1fc.0000.0000`), where OpenBoot 3.31 runs its FCode; `-g` 1152x900 (default) or 1280x1024; refused on sun4v. `sun4u-ffb-test` (DAC, strapping, FBC operations, views, blending) | ours | not proposed yet |
 
 The ESCC, cg3, SunOS idle, `%fsr` (0026) and CS4231 sound (0028-0029) patches are by Antoni Sawicki, from [LEMU](https://github.com/tenox7/lemu), a QEMU
 fork for vintage machines (GPLv2, like QEMU). LEMU states that its code won't be sent to QEMU, so we
@@ -554,6 +556,13 @@ firmware` when it fails), installed by `debian/rules` into `/usr/share/kvm`; QEM
 logo). The Dockerfile tokenizes it with the same `toke` into `QEMU,m64B.bin`, in a step of its own
 that may fail (`WARNING: optional extra openbios-m64 missing: ...`); without the file `-vga ati` on
 sun4u does not start (no romfile). The result is byte-identical to LEMU's prebuilt image.
+
+`openbios/ffb/ffb.fth` is the Creator3D's FCode (`wsh/0333`-`0334`), written for wsh-pve (MIT) from
+the open drivers' view of the card: the `SUNW,ffb` node with the 16 register sets the drivers index,
+`upa-portid`, `interrupts` and the properties they read, and a console drawn by the FBC in 24-bit
+colour (OpenBoot's `fb8-install` for the terminal state, then its own `draw-character`,
+`toggle-cursor`, scrolling and `draw-logo`). The Dockerfile tokenizes it into `QEMU,ffb.bin` in a
+step that may fail (`WARNING: QEMU,ffb.bin not built, ...`); QEMU patches the screen size into it.
 
 When QEMU updates `roms/openbios`, set `OPENBIOS_REF` to the new commit and check the patches.
 
@@ -8170,6 +8179,38 @@ runner); not explained further.
 Not verified: `make deb` and the whole e2e/sparc lab; Solaris, NetBSD, OpenBSD and Linux on sun4u
 with 0275 (none of them was run); `%stick_cmpr` with a real guest (no UltraSPARC III guest at hand);
 FreeBSD on real hardware.
+
+### The Creator3D (FFB) on sun4u (pve-qemu `wsh/0333`-`0334`, `openbios/ffb`, 2026-12-19)
+
+`-vga ffb` (qemu-server `vga: ffb`, with `bios: ultra5-obp-3.31.bin` only) puts a Creator3D in the
+Ultra's UPA graphics slot, port 0x1e at `0x1fc.0000.0000`. OpenBoot 3.31 reads byte 0 there, finds
+the FCode of `QEMU,ffb.bin` (`openbios/ffb/ffb.fth`) and runs it: `Probing UPA Slot at 1e,0
+SUNW,ffb`, then the banner with the logo and its console on the card, black on white, with the Sun
+keyboard. The device and the FCode are written for wsh-pve from the open drivers' view of the card
+(NetBSD `ffb.c`/`ffbreg.h`, OpenBSD `creator.c`, Linux `ffb.c`, XFree86 `sunffb`), with no LEMU or
+Sun code, so they could go to QEMU. OpenBIOS doesn't probe UPA: under it the card has no node and no
+console, and qemu-server refuses `vga: ffb` without OpenBoot.
+
+What runs on it (lab, 2026-12-19, OpenBoot 3.31, 512 or 1024 MB, `-vga ffb`):
+
+| Guest | Result |
+| --- | --- |
+| OpenBoot 3.31 | banner, logo, `ok` and the network or disk boot messages on the card |
+| NetBSD 11.1 sparc64 CD (`-boot d`) | `ffb0 at mainbus0`, wsdisplay on it in 24-bit colour with the anti-aliased font (alpha blending through `sfb32`), sysinst's language menu |
+| Solaris 9 (stored disk, `boot disk`) | the console (OpenBoot's, through the FCode) to `console login:`; `Can't find driver for console framebuffer`, as SUNWffb isn't installed |
+
+The pixel model: one buffer of 32-bit pixels, X (the window ID), blue, green, red. The dumb views
+write bytes or pixels as they are, the smart ones go through the pixel processor (raster ops, plane
+masks, the FBC register's channel enables, alpha). A pixel's window ID picks the DAC's active window
+lookup entry (true colour, or pseudo colour through one of four colour tables); at reset every entry
+is true colour, which is what NetBSD and Linux need, as they don't program them. VSCROLL copies
+whatever the raster op (NetBSD sets OLD for it). The UCSR always has FIFO room and is never busy.
+Not modelled: lines, triangles, polygons, the Z and Y buffers, the second buffer, the vertical
+interrupt (`interrupts` is in the node because Solaris's root nexus needs it, nothing raises it).
+
+Not done yet: Solaris's `ffb` driver and Xsun with `SUNWffb`/`SUNWffbx` from the Solaris 9 or 10
+media (`pkgadd`, then `devfsadm -i ffb`; they are not on the stored disks), OpenBSD's `creator`,
+Linux's `ffb`, the e2e matrix case on qemu-server.
 
 ## sparc64: niagara (sun4v)
 
