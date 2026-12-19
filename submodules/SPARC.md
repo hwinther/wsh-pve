@@ -265,6 +265,8 @@ maintains the patches.
 | `0334-hw-sparc64-vga-ffb-a-Creator3D-in-sun4u-s-UPA-graphi` | `-vga ffb`: the card at UPA port 0x1e (`0x1fc.0000.0000`), where OpenBoot 3.31 runs its FCode; `-g` 1152x900 (default) or 1280x1024; refused on sun4v. `sun4u-ffb-test` (DAC, strapping, FBC operations, views, blending) | ours | not proposed yet |
 | `0335-hw-audio-cs4231-report-a-playback-underrun-PUR-in-I11` | PUR (bit 6) in I11 reads set while the codec has nothing left to play (all it was given has played, or nothing was given); I11 stays read only. Solaris 8-10's `audiocs` reads I11 up to 100,000 times for PUR after each stop of the playback DMA (`apc_p_stop`, `eb2_p_stop`); without it every stop ran out the loop and `audioplay` came back about 1 s after its sound (Solaris 9, SS-5: 3.99 s for a 3 s tone, 3.44 s with it; the rest is the driver's 0.3 s power-up `delay`). See "The delay" under "Audio" | ours, on LEMU's CS4231 (0028) and our codec split (0322) | not in QEMU (LEMU-origin code, not proposed) |
 | `0336-tests-qtest-test-the-CS4231-s-PUR-on-the-SS-5` | `sun4m-cs4231-test` case `underrun` (PUR set before anything plays, clear while a buffer plays, set after PMI and at once after the stop; a write to I11 changes nothing), and `registers` reads I11 idle as PUR only: 22 cases in all. `underrun` fails without 0335 | ours | not in QEMU (tests LEMU-origin code, not proposed) |
+| `0337-hw-audio-cs4231-a-zero-next-count-loads-an-empty-pai` | A zero next playback count written while no next buffer is loaded and the current one is still being taken loads an empty pair: it is taken at the end of the current buffer like any other, with its PI (and PD) when the codec gets there, and PMI once that PI is cleared. A zero count with a next buffer loaded still unloads it, and one for a buffer moved in before the codec got to it (0317) still drops it. Red Hat 6.2's Linux 2.2 (`cs4231.o`, the Sun audio API) writes the next address and count as 0 in the last buffer's PI and frees that buffer only on a later PI with PD and without PMI; the model raised only PMI, and `close()` after a play never returned on the SS-5 (the sound itself was whole). Known limit: a last buffer already all taken (shorter than the codec's FIFO) gets no such PI. See "Audio test gaps" under "Audio" | ours, on LEMU's CS4231 (0028) | not in QEMU (LEMU-origin code, not proposed) |
+| `0338-tests-qtest-test-the-CS4231-s-zero-next-pair-at-the` | `sun4m-cs4231-test` case `zero-end`: one buffer, a zero next pair written in its PI; PD and PM stay clear while the pair waits, PI with PD and without PMI at the end of the buffer (80-130 ms), PMI held while that PI is pending, then within 2 ms of clearing it, and no other PI. 23 cases in all, all pass with 0337 | ours | not in QEMU (tests LEMU-origin code, not proposed) |
 
 The ESCC, cg3, SunOS idle, `%fsr` (0026) and CS4231 sound (0028-0029) patches are by Antoni Sawicki, from [LEMU](https://github.com/tenox7/lemu), a QEMU
 fork for vintage machines (GPLv2, like QEMU). LEMU states that its code won't be sent to QEMU, so we
@@ -2115,7 +2117,7 @@ no codec status, and the FCode PROM at `0xef8000000` reads 0 instead of `0xf1`.
 - Capture was not tried. (Since then done: "Recording through the DBRI".)
 - The SS-20's own SpeakerBox connector is not modelled.
 - Every emulated SS-10 has a SpeakerBox. A real one without it has no codec.
-- Linux on the DBRI was not run.
+- Linux on the DBRI was not run. (Since then: "Audio test gaps".)
 - NetBSD was not run on the SS-10 or the LX.
 - The sound under PVE was not tried: no host backend was used, only `wav`.
 
@@ -2271,8 +2273,9 @@ fails the same way on the series without 0322-0324.
 
 **Not done.**
 
-- Linux (Red Hat 6.2's 2.2.14) was not run on recording.
-- A-law and linear recording are checked by the qtest only, with silence.
+- Linux (Red Hat 6.2's 2.2.14) was not run on recording. (Since then: "Audio test gaps".)
+- A-law and linear recording are checked by the qtest only, with silence. (Since then also in
+  guests: "Audio test gaps".)
 - No recording through a host backend (`alsa`, `pa`, `pipewire`) under PVE.
 - The codec's input gain and source selection.
 
@@ -2353,7 +2356,7 @@ The SS-5 (sun4m; 0331 doesn't touch it) played NetBSD as before on the first bui
 built again and checked with `sun4u-cs4231-test`, `sun4u-ultra5-test` and NetBSD's play under
 OpenBoot (below).
 
-**Not done.** Linux (its `ebus_dma` driver) was not run. No sound through a host backend under PVE.
+**Not done.** Linux (its `ebus_dma` driver) was not run (still not: "Audio test gaps"). No sound through a host backend under PVE.
 The auxio power-down bit is kept but does nothing. The pve-manager audio editor was not changed for
 sparc64. OpenBoot's own `SUNW,CS4231` FCode and self-test words were not run.
 
@@ -2419,12 +2422,76 @@ Linux on the SS-20 under OpenBIOS with the node (the stored disks of the install
 - Debian 4.0 (2.6.18) loads no sound driver by itself. After `modprobe snd-sun-dbri` it prints
   `audio0 at fd019000 (irq 57) is DBRI(e)+CS4215(1)`, `/proc/asound/cards` lists `Sun DBRI at
   0x0e:0x00000000e0010000, irq 57`, and `/dev/snd` and (with `snd-pcm-oss`) `/dev/dsp` appear.
-  Nothing was played.
+  Nothing was played. (Since then: "Audio test gaps", a guest problem.)
 - Red Hat 6.2 (2.2.14) boots and passes as before; its kernel prints nothing about the chip.
 
 Without `-r` (a first run that passed it in `boot-file`) the Solaris 8 disk printed `audioplay:
 cannot stat /dev/audio`, though `prtconf -pv` showed the node. SunOS 4.1.x under OpenBIOS on the SS-10 and SS-20 was not
 run, nor was the SS-20 under OpenBIOS with more than one CPU.
+
+### Audio test gaps (pve-qemu `wsh/0337`-`0338`, 2026-12-19)
+
+Lab, 2026-12-19: the lab image with pve-qemu-kvm 11.1.3-4+wsh75 (0335-0336 and OpenBIOS 0052 in),
+one guest at a time, capped at 3 GB and 2 CPUs. The new cases are in the `sound`, `sound-dbri` and
+`sound-sun4u` matrices. The lab image's own build failed at its lmbench step: SourceForge now serves
+`lmbench3.tar.gz` with a different sha256 (`cbd5777d...`) than the pinned one, so the runs used the
+previous image with the package upgraded. That pin is still to be looked at.
+
+**Solaris 10 on sun4u after 0335.** Both firmwares pass with the default `SOUND_LATE_S` (1.5 s):
+under OpenBoot 3.31 `audioplay` returns 3.17 s after the start of a 3 s tone, under OpenBIOS 3.68 s
+(the guest's own `time` 3.5 s); 2.9975 s of 400 Hz, -17.9 dBFS, halves of 55-56 samples, gaps of
+0.02 ms. Nothing to restore per firmware.
+
+| Machine, firmware | Guest | What | Result |
+| --- | --- | --- | --- |
+| Ultra 5, OpenBoot 3.31 | Solaris 9 | play | 2.9999 s, 400 Hz, -20.0 dBFS, 3.12 s |
+| Ultra 5, OpenBIOS | Solaris 9 | record | 24,000 bytes, 2.99 s at 399.83 Hz |
+| SS-5, OpenBIOS | Solaris 9 | record A-law, linear (`-e alaw`, `-e linear`) | 24,000 and 48,000 bytes, 2.98 s at 399.93 Hz |
+| SS-5, OpenBIOS | NetBSD 11.1 | record A-law, linear (`-e alaw`, `-e slinear_be -P 16`) | 2.99 s at 399.83 Hz (48,000 bytes linear) |
+| SS-20, OpenBIOS | Solaris 2.6 | record A-law, linear (DBRI) | 24,000 and 48,000 bytes, 3.0 s at 399.83 Hz |
+| SS-20, OpenBIOS | Solaris 2.6 | play at `audioplay -v 100` and `-v 50` | -12.3 and -17.5 dBFS: the CS4215's output gain moves the level 5.2 dB |
+| SS-20, OpenBIOS | Red Hat 6.2 (`dbri.o`) | play (`cat` to `/dev/audio`) | 2.9967 s, 400 Hz, -24.7 dBFS, `cat` 3.02 s |
+| SS-20, OpenBIOS | Red Hat 6.2 (`dbri.o`) | record (`dd`) | 24,000 bytes, 3.0 s at 399.83 Hz |
+| SS-5, OpenBIOS | Red Hat 6.2 (`cs4231.o`) | record (`dd`) | 24,000 bytes, 2.99 s at 399.83 Hz |
+| SS-5, OpenBIOS | Red Hat 6.2 (`cs4231.o`) | play | the whole tone in the wav (3 s), but `cat` never returned; 0337 is the fix (qtest only, see below) |
+
+Each encoding is measured in the guest in that encoding (`_sound.rec_awk`: A-law's near-zero codes
+0x55/0x54, linear as big-endian 16-bit samples louder than +-64). Red Hat 6.2 loads no sound driver
+by itself: `redhat-boot-disk.py` loads `SOUND_MODULE` (`dbri`, or `cs4231` on the SS-5), and plays
+and records like SunOS (Linux 2.2's Sun audio API).
+
+**Red Hat 6.2 on the SS-5: the close that never returned.** A trace (`cs4231_mem_*`,
+`cs4231_play_*`) showed the last buffer (7,616 bytes) taken, then in its PI a write of 0 to the
+next address and count, then `cs4231_play_empty` and the driver pausing the DMA, then nothing. In
+Linux 2.2.14 (`drivers/sbus/audio/cs4231.c`, `audio.c`) the interrupt handler frees the current
+buffer only for a PI with PD and without PMI; on PMI alone it pauses and calls the generic layer with
+nothing freed, and `sparcaudio_release` sleeps until every buffer is freed. So the driver depends on
+a PI when the APC takes the zero pair at the end of the last buffer, before PMI. 0337 does that
+(the PMI waits until that PI is cleared, as it already did after a buffer's PI); `sun4m-cs4231-test`
+passes 23/23 with it, `sun4u-cs4231-test` 4/4. Not yet checked in a guest: the lab runner stopped
+answering while the image with 0337 was being built, so neither Red Hat 6.2's play nor the other SS-5
+cases (SunOS 4.1.4, Solaris 2.6/8/9, NetBSD) were run with it. Run `sound-redhat62-openbios-ss5` and
+the `sound` matrix's play cases before merge. Real hardware was not available to confirm the APC's
+behaviour either; the reading comes from the Linux 2.2 driver alone.
+
+**Debian 4.0's DBRI (2.6.18, ALSA): a guest problem, no case.** etch has no `alsa-utils`. Through
+the OSS emulation (`snd-pcm-oss`, `/dev/audio`) the mixer starts at volume 0 (silence; set here with
+the `SNDRV_CTL_IOCTL_ELEM_WRITE` ioctl from perl), and then a 24,000-byte write commits only 4,096
+frames: the model played about 8 KB, `cat` came back after 1.3 s, and the rest was silence. The DBRI
+ALSA driver was reworked in later kernels; this one is left out of the matrix.
+
+**Not done.**
+
+- The LX (`lx.bin`) with Solaris 2.6 (play and record): there is no LX disk, so the SS-20 PROM's
+  Solaris 2.6 disk with `MACHINE=LX BIOS=lx.bin MEM=64 BOOT_ARGS=-r`. The first try without
+  `PROM_BLIND` sat in the PROM's self-test and network boot (the console moves to the LX's screen);
+  the retry with `PROM_BLIND=1` was running when the lab runner stopped answering. No result.
+- Solaris 9 on sun4u: play under OpenBIOS and record under OpenBoot were added to the matrix
+  without a run (the other two passed).
+- SunOS 4.1.x under OpenBIOS on the SS-10 and SS-20 (disks exist): not run.
+- Linux on sun4u (Debian 7 and 13 disks exist): not run.
+- Red Hat 6.2 on the SS-20 under its Sun PROM: not run.
+- The DBRI's record gain.
 
 ### SS-10 and SS-20
 

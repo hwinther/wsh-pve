@@ -1,0 +1,86 @@
+"""The sound scenarios' recording commands and their in-guest measurement (scenarios/_sound.py): the
+command for each guest and RECORD_ENCODING, and the awk program on a synthetic 400 Hz square wave in
+u-law, A-law and 16-bit linear (run through od and awk when both are on the path). Offline:
+
+    cd e2e/sparc && python3 -m unittest -v tests/test_sound.py
+"""
+# SPDX-License-Identifier: MIT
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(HERE, "scenarios"))
+
+import _sound  # noqa: E402
+
+HALF = 10  # samples: 400 Hz at 8000 Hz
+LEAD = 800  # silent samples before the tone
+
+
+def square(enc, seconds=3):
+    """LEAD silent samples, then the tone, in `enc` as the device records it."""
+    loud = {"ulaw": (0xa0, 0x20), "alaw": (0x80 | (0x20 ^ 0x55), 0x20 ^ 0x55)}
+    quiet = {"ulaw": 0xff, "alaw": 0xd5}
+    out = bytearray()
+    n = seconds * _sound.RATE
+    for i in range(LEAD + n):
+        if enc == "linear":
+            v = 0 if i < LEAD else (8000 if (i - LEAD) // HALF % 2 == 0 else -8000)
+            out += (v & 0xffff).to_bytes(2, "big")
+        else:
+            out.append(quiet[enc] if i < LEAD else loud[enc][(i - LEAD) // HALF % 2])
+    return bytes(out)
+
+
+class RecordCommand(unittest.TestCase):
+    def test_solaris_flags_only_for_other_encodings(self):
+        self.assertNotIn(" -e ", _sound.rec_cmd("solaris"))
+        self.assertIn("-e alaw -c 1 -s 8000", _sound.rec_cmd("solaris", "alaw"))
+        self.assertIn("-e linear", _sound.rec_cmd("solaris", "linear"))
+
+    def test_netbsd_names_its_encodings(self):
+        self.assertIn("-e mulaw -P 8", _sound.rec_cmd("netbsd"))
+        self.assertIn("-e slinear_be -P 16", _sound.rec_cmd("netbsd", "linear"))
+
+    def test_dd_guests_record_ulaw_only(self):
+        self.assertTrue(_sound.rec_cmd("sunos").startswith("/usr/bin/time dd "))
+        self.assertTrue(_sound.rec_cmd("linux").startswith("dd if=/dev/audio "))
+        for guest in ("sunos", "linux"):
+            with self.assertRaises(ValueError):
+                _sound.rec_cmd(guest, "alaw")
+
+    def test_awk_lines_fit_the_tty(self):
+        for enc in _sound.ENCODINGS:
+            for line in _sound.rec_awk(enc):
+                self.assertLess(len(line), 256, line)
+
+
+@unittest.skipUnless(shutil.which("od") and shutil.which("awk"), "needs od and awk")
+class RecordMeasure(unittest.TestCase):
+    def measure(self, enc):
+        with tempfile.TemporaryDirectory() as d:
+            raw, prog = os.path.join(d, "rec.u"), os.path.join(d, "rec.awk")
+            with open(raw, "wb") as f:
+                f.write(square(enc))
+            with open(prog, "w") as f:
+                f.write("\n".join(_sound.rec_awk(enc)) + "\n")
+            od = subprocess.run(["od", "-b", raw], capture_output=True, check=True).stdout
+            out = subprocess.run(["awk", "-f", prog], input=od, capture_output=True, check=True).stdout
+        return out.decode().split()
+
+    def test_each_encoding_finds_the_tone(self):
+        n = 3 * _sound.RATE
+        for enc in _sound.ENCODINGS:
+            with self.subTest(enc=enc):
+                # first and last loud sample, sign changes, loud samples
+                self.assertEqual(self.measure(enc),
+                                 ["REC-RESULT", str(LEAD), str(LEAD + n - 1), str(n // HALF - 1), str(n)])
+
+
+if __name__ == "__main__":
+    unittest.main()

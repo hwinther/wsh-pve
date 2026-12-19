@@ -22,7 +22,7 @@ or when the file held less than the tone at the prompt. The numbers go to result
 
 Variables:
   SOUND           1 = play and check (sets AUDIO=wav)                               (none)
-  SOUND_GUEST     sunos | solaris: how the tone is made and played               (the scenario's)
+  SOUND_GUEST     sunos | solaris | linux: how the tone is made and played       (the scenario's)
   SOUND_PLAYER    solaris: audioplay | cat                                       (audioplay, cat without it)
   SOUND_MIN_PEAK  the lowest peak level the tone may have, dBFS                   (sunos -45, solaris -26)
                   SunOS plays at its default play gain (-35 dBFS peak); audioplay -v 100 plays at
@@ -49,6 +49,12 @@ Variables:
                   than silence, their sign changes); the run fails unless the file is 24,000
                   bytes, the tone fills at least 2.5 s of it and its frequency is 400 Hz
                   (+-2%). Metrics record_*                                      (none)
+  RECORD_ENCODING ulaw | alaw | linear (16-bit, big-endian): what Solaris's and NetBSD's
+                  audiorecord ask the device for (-e), measured in that encoding in the guest
+                  (linear: 48,000 bytes)                                         (ulaw)
+  SOUND_VOLUME    Solaris: audioplay's -v, the play gain 0-100                    (100)
+  SOUND_MAX_PEAK  the highest peak level the tone may have, dBFS (with SOUND_VOLUME: the
+                  gain must lower it)                                             (none)
 """
 import os
 import re
@@ -80,7 +86,9 @@ AU_HEADER = r".snd\0\0\0\030\0\0\0135\0300\0\0\0\01\0\0\037\0100\0\0\0\01\c"
 # the redirection inside `sh -c`: on `time`'s own command line `time` would hold /dev/audio open too,
 # and the device drains when its last user closes it, after `time` has printed (SunOS: 0.0 real)
 CAT = "/usr/bin/time sh -c 'cat /tmp/tone.u > /dev/audio'"
-MIN_PEAK = {"sunos": -45.0, "solaris": -26.0, "solaris-cat": -45.0, "netbsd": -45.0}
+MIN_PEAK = {"sunos": -45.0, "solaris": -26.0, "solaris-cat": -45.0, "netbsd": -45.0, "linux": -45.0}
+# Linux (Red Hat 6.2: kernel 2.2, the Sun audio API's /dev/audio): `cat` with no /usr/bin/time
+CAT_LINUX = "sh -c 'cat /tmp/tone.u > /dev/audio'"
 WAV_HEADER = 44
 
 
@@ -140,12 +148,12 @@ def play(m, v, guest, background=None):
             out = shell(m, f"echo '{AU_HEADER}' > /tmp/tone.au; cat /tmp/tone.u >> /tmp/tone.au; wc -c < /tmp/tone.au")
             if not re.search(rf"^\s*{BYTES + 24}\s*$", out, re.M):
                 raise RuntimeError(f"the .au file isn't {BYTES + 24} bytes: {out.strip()[-300:]}")
-            command = "/usr/bin/time audioplay -v 100 /tmp/tone.au"
+            command = f"/usr/bin/time audioplay -v {v.get('SOUND_VOLUME') or 100} /tmp/tone.au"
         else:
             command = CAT
     else:
         player = "cat"
-        command = CAT
+        command = CAT_LINUX if guest == "linux" else CAT
     if background:
         m.send(f"{background} &\r")
         m.expect(PROMPT, 30)
@@ -156,7 +164,7 @@ def play(m, v, guest, background=None):
         if guest != "sunos":
             raise RuntimeError("SOUND_ABORT is for the SunOS guest")
         abort(m, v)
-    intr0 = interrupts(m)
+    intr0 = interrupts(m, guest)
     wav = os.path.join(m.out, "audio.wav")
     before = wav_seconds(wav)
     skip = 0
@@ -179,7 +187,7 @@ def play(m, v, guest, background=None):
     m.log(f"sound: {command!r} took {host_s:.2f} s on the host, guest time {guest_s}, "
           f"{at_prompt:.3f} s in the wav at the prompt")
     m.snap("sound: played")
-    intr1 = interrupts(m)
+    intr1 = interrupts(m, guest)
     intr = {k: n - intr0.get(k, 0) for k, n in intr1.items() if n - intr0.get(k, 0)}
     m.log(f"sound: interrupts while it played (vmstat -i): {intr}")
     m.metrics["sound_interrupts"] = intr
@@ -196,27 +204,62 @@ def play(m, v, guest, background=None):
     return played
 
 
-REC_CMD = {"sunos": f"/usr/bin/time dd if=/dev/audio of=/tmp/rec.u bs=32 count={BYTES // 32}",
-           "solaris": f"/usr/bin/time audiorecord -t {SECONDS} /tmp/rec.au",
-           # NetBSD's device records what it was last set to: the format is given
-           "netbsd": f"/usr/bin/time audiorecord -t {SECONDS} -e mulaw -P 8 -s {RATE} -c 1 -F sun /tmp/rec.au"}
+# bytes a sample, and the encodings' names for Solaris's and NetBSD's audiorecord -e
+ENCODINGS = {"ulaw": (1, "ulaw", "mulaw -P 8"), "alaw": (1, "alaw", "alaw -P 8"),
+             "linear": (2, "linear", "slinear_be -P 16")}
+
+
+def rec_cmd(guest, enc="ulaw"):
+    """The command that records SECONDS of the device's input in encoding `enc`."""
+    width, sol, nb = ENCODINGS[enc]
+    if guest in ("sunos", "linux"):
+        if enc != "ulaw":
+            raise ValueError(f"RECORD_ENCODING {enc}: {guest} records the device's default (ulaw) only")
+        # Linux: 2.2's Sun audio API, read like SunOS's (no /usr/bin/time on every disk)
+        return ("/usr/bin/time " if guest == "sunos" else "") + \
+            f"dd if=/dev/audio of=/tmp/rec.u bs=32 count={BYTES // 32}"
+    if guest == "solaris":
+        flags = "" if enc == "ulaw" else f" -e {sol} -c 1 -s {RATE}"
+        return f"/usr/bin/time audiorecord -t {SECONDS}{flags} /tmp/rec.au"
+    # NetBSD's device records what it was last set to: the format is given
+    return f"/usr/bin/time audiorecord -t {SECONDS} -e {nb} -s {RATE} -c 1 -F sun /tmp/rec.au"
+
+
+REC_CMD = {g: rec_cmd(g) for g in ("sunos", "linux", "solaris", "netbsd")}
 # guests that record into an .au file (its header cut off in the guest), and NetBSD's awk
 AU_GUESTS = ("solaris", "netbsd")
-AWK = {"netbsd": "awk"}
+AWK = {"netbsd": "awk", "linux": "awk"}
 # NetBSD's audiorecord reads whole 32 KiB blocks: `-t 3` gives 32,768 bytes, the first 24,000 are measured
 WHOLE_BLOCKS = ("netbsd",)
 # u-law: bit 7 is the sign (set: positive); 0x7e, 0x7f, 0xfe and 0xff are about zero. Over the
 # samples louder than that: the first and last offset, the sign changes, how many. od collapses
 # repeated lines into `*`, so the offset comes from each line's own (octal) field. The program goes
 # into a file a line at a time (the tty takes 256 characters a line).
-REC_AWK = [
-    "BEGIN{f=-1;l=-1;c=0;q=0;s=-1}",
-    "$1==\"*\"{next}",
-    "NF>1{o=0;for(k=1;k<=length($1);k++)o=o*8+substr($1,k,1);"
-    "for(i=2;i<=NF;i++){x=$i;b=substr(x,1,1)*64+substr(x,2,1)*8+substr(x,3,1);"
-    "if(b%128<126){q++;if(f<0)f=o+i-2;l=o+i-2;p=(b>=128);if(s>=0&&p-s)c++;s=p}}}",
-    "END{print \"REC-\" \"RESULT\", f, l, c, q}",
-]
+# A-law: bit 7 is the sign as in u-law, the rest is XORed with 0x55: 0x55 and 0x54 (and 0xd5,
+# 0xd4) are about zero. Linear: two bytes a sample, big-endian, signed; louder than +-64 counts, the
+# offsets are in samples.
+REC_LOUD = {
+    "ulaw": "if(b%128<126){q++;n=o+i-2;",
+    "alaw": "m=b%128;if(m!=85&&m!=84){q++;n=o+i-2;",
+    "linear": "n=o+i-2;if(n%2==0){h=b;continue};v=h*256+b;if(v>=32768)v-=65536;"
+              "p=(v>=0);if(v>64||v<-64){q++;n=(n-1)/2;",
+}
+
+
+def rec_awk(enc="ulaw"):
+    sign = "" if enc == "linear" else "p=(b>=128);"
+    return [
+        "BEGIN{f=-1;l=-1;c=0;q=0;s=-1;h=0}",
+        "$1==\"*\"{next}",
+        "NF>1{o=0;for(k=1;k<=length($1);k++)o=o*8+substr($1,k,1);",
+        "for(i=2;i<=NF;i++){x=$i;b=substr(x,1,1)*64+substr(x,2,1)*8+substr(x,3,1);",
+        REC_LOUD[enc],
+        f"if(f<0)f=n;l=n;{sign}if(s>=0&&p-s)c++;s=p}}}}}}",
+        "END{print \"REC-\" \"RESULT\", f, l, c, q}",
+    ]
+
+
+REC_AWK = rec_awk()
 REC_ANALYSE = "od -b /tmp/rec.u | nawk -f /tmp/rec.awk"
 
 
@@ -235,6 +278,9 @@ def record(m, v, guest):
     problem. Returns the measurements (also in m.metrics, record_*)."""
     import dbus_audio
 
+    enc = v.get("RECORD_ENCODING") or "ulaw"
+    width = ENCODINGS[enc][0]
+    nbytes = BYTES * width
     m.send("echo RECORD-''READY\r")
     m.expect(r"RECORD-READY", 60)
     m.expect(PROMPT, 60)
@@ -242,7 +288,7 @@ def record(m, v, guest):
     try:
         m.snap("record: tone source connected")
         t0 = time.time()
-        printed = shell(m, REC_CMD[guest], 120)
+        printed = shell(m, rec_cmd(guest, enc), 120)
         host_s = time.time() - t0
     finally:
         src.stop()
@@ -254,10 +300,10 @@ def record(m, v, guest):
         shell(m, f"dd if=/tmp/rec.au of=/tmp/rec.u ibs={header} skip=1 obs=8192")
     if guest in WHOLE_BLOCKS:
         # the first SECONDS of it (dd reads whole blocks from a file)
-        shell(m, f"dd if=/tmp/rec.u of=/tmp/rec3.u bs={RATE} count={SECONDS}; mv /tmp/rec3.u /tmp/rec.u")
+        shell(m, f"dd if=/tmp/rec.u of=/tmp/rec3.u bs={RATE * width} count={SECONDS}; mv /tmp/rec3.u /tmp/rec.u")
     size = shell(m, "wc -c < /tmp/rec.u")
     shell(m, "rm -f /tmp/rec.awk")
-    for line in REC_AWK:
+    for line in rec_awk(enc):
         shell(m, f"echo '{line}' >> /tmp/rec.awk")
     out = shell(m, REC_ANALYSE.replace("nawk", AWK.get(guest, "nawk")), 600)
     m.snap("record: recorded and measured")
@@ -272,7 +318,7 @@ def record(m, v, guest):
     first, last, changes, loud = (int(x) for x in res.groups()) if res else (-1, -1, 0, 0)
     span = (last - first + 1) / RATE if first >= 0 else 0.0
     hz = round(changes / 2 / span, 2) if span else None
-    rec = {"bytes": n, "au_header": header, "tone_s": round(span, 3), "hz": hz, "start_s": round(first / RATE, 3) if first >= 0 else None,
+    rec = {"encoding": enc, "bytes": n, "au_header": header, "tone_s": round(span, 3), "hz": hz, "start_s": round(first / RATE, 3) if first >= 0 else None,
            "loud": round(loud / (span * RATE), 3) if span else None, "guest_s": guest_s, "cmd_s": round(host_s, 2),
            "source": {k: src.stats.get(k) for k in ("reads", "bytes", "format", "registered")},
            "source_error": src.error}
@@ -281,8 +327,8 @@ def record(m, v, guest):
     reasons = []
     if src.error:
         reasons.append(f"the tone source: {src.error}")
-    if n != BYTES:
-        reasons.append(f"{n} bytes recorded, not {BYTES}")
+    if n != nbytes:
+        reasons.append(f"{n} bytes recorded, not {nbytes}")
     if span < SECONDS - 0.5:
         reasons.append(f"the tone fills {span:.3f} s of the recording, not {SECONDS - 0.5} s or more")
     if hz is None or abs(hz - FREQ) > FREQ * 0.02:
@@ -336,8 +382,11 @@ def wav_from(path, offset, out):
     return out
 
 
-def interrupts(m):
-    """The guest's interrupt counts per device (`vmstat -i`: SunOS 4 and Solaris 2.x), {} without."""
+def interrupts(m, guest=None):
+    """The guest's interrupt counts per device (`vmstat -i`: SunOS 4 and Solaris 2.x), {} without
+    (Linux)."""
+    if guest == "linux":
+        return {}
     out = shell(m, "vmstat -i")
     return {d: int(n) for d, n in re.findall(r"^\s*(\w+)\s+(\d+)\s+\d+\s*$", out, re.M) if d.lower() != "total"}
 
@@ -354,6 +403,9 @@ def check(m, v, played):
     key = "solaris-cat" if played["guest"] == "solaris" and played["player"] == "cat" else played["guest"]
     min_peak = float(v.get("SOUND_MIN_PEAK") or MIN_PEAK[key])
     ok, reasons = wavcheck.square_check(r, SECONDS, min_peak)
+    max_peak = v.get("SOUND_MAX_PEAK")
+    if max_peak and r.get("wave") and r["wave"]["peak_dbfs"] > float(max_peak):
+        reasons.append(f"the tone peaks at {r['wave']['peak_dbfs']} dBFS, above {max_peak}")
     late = float(v.get("SOUND_LATE_S") or 1.5)
     w = r.get("wave") or {}
     if w:
