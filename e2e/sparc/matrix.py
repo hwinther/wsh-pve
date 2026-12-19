@@ -465,6 +465,21 @@ SOL10_64 = "sol10-sun4u-installed.raw"
 SOL10_NET = {"NET": "user", "TIMEOUT": "1500",
              "COMMANDS": "uname -a ;; echo | format ;; ifconfig hme0 ;; ping 10.0.2.2",
              "CHECK": r"SunOS \S+ 5\.10 ;; c0t0d0 ;; inet 10\.0\.2\.15 ;; is alive"}
+# The FPU under real numeric software, weekly (scenarios/fpu.py): the stored NetBSD 11.1 disks (root
+# password targets.DEFAULT_ROOT_PASSWORD; Minimal installs, the compiler set comes from the release CD)
+# with a CD the scenario makes from the CD's comp.tgz and the sources pinned in fpu_sources.py (on the
+# lab host in other-os/src under the media directory). sun4u: paranoia (double and single) and fpq
+# only, ~4 min (also in the sparc64 matrix); GMP and MPFR there take ~5 h. SS-20 (512 MB, as installed): GMP 6.3.0 and MPFR 4.2.2
+# built static and checked (2026-12-19: GMP 177 PASS + 1 SKIP, MPFR 195 PASS + 3 SKIP, no FAIL), then
+# paranoia and fpq, ~2 h (make 21 + 15 min, check 42 + 41 min). The workflow gives the matrix --timeout 10800.
+MATRICES["fpu"] = [
+    ("fpu-quick-netbsd111-sun4u", "fpu.py", "install-netbsd111-sparc64.raw", "other-os/NetBSD-11.1-sparc64.iso",
+     {"ARCH": "sparc64", "ROOT_PASSWORD": "wshlab", "PHASES": "quick"}),
+    ("fpu-netbsd111-ss20", "fpu.py", "install-netbsd111-sparc-ss20.raw", "other-os/NetBSD-11.1-sparc.iso",
+     {"ROOT_PASSWORD": "wshlab"}),
+]
+MATRICES["sparc64"].append(MATRICES["fpu"][0])
+
 MATRICES["solaris10"] = [
     ("sol10-cd-sparc64", "sparc64-boot-cd.py", None, SOL10_DVD, {"GUEST": "solaris10", "MEM": "1024"}),
     ("sol10-disk-sparc64", "sparc64-boot-disk.py", SOL10_64, None, {"GUEST": "solaris10", "MEM": "1024", **SOL10_NET}),
@@ -865,10 +880,10 @@ SKIP = {f"{g}-{kind}": reason for g, reason in LEMU_NEEDS.items() for kind in ("
 
 # Left behind by a run but not evidence: the guest disk, QEMU's sockets, the display refresh buffer,
 # the frames of the framebuffer video (lab.py removes them once fb.webm is encoded), and the Red Hat
-# kernel and ramdisk redhat-old-installer.py takes out of the tree ISO (media, not evidence). The
+# kernel and ramdisk redhat-old-installer.py takes out of the tree ISO and fpu.py's CD (media, not evidence). The
 # recordings (serial.cast, serial.fast.cast, fb.webm, fb.vtt) are evidence and stay.
 LEFTOVERS = ("disk.raw", "*.sock", "_refresh.ppm", "_fb_poll.png", "_fb_ocr.png", "_frames", "redhat-kernel",
-             "redhat-initrd", "redhat-tftp")
+             "redhat-initrd", "redhat-tftp", "fpu.iso", "fpu-cd")
 
 # A failure of these scenarios that matches gets one more run, its evidence in <case>-retry1/.
 # solaris-boot-cd.py: the boot that never reaches the installer's first question. In Solaris 2.6

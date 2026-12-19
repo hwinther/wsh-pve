@@ -10,7 +10,9 @@ name: sparc lab
 # and a directory for run output; for benchdisk and smp also the bench
 # disk (e2e/sparc/README.md, "The bench disk"), whose directory is mounted read only. The sound
 # matrix (manual) boots the install targets' stored SunOS/Solaris SS-5 disks from the disks directory
-# and checks the CS4231's tone in each case's audio.wav (e2e/sparc/scenarios/_sound.py).
+# and checks the CS4231's tone in each case's audio.wav (e2e/sparc/scenarios/_sound.py). The fpu matrix
+# (weekly) also needs the pinned GMP, MPFR and paranoia sources in other-os/src under the install CDs'
+# directory (e2e/sparc/fpu_sources.py).
 
 on:
   workflow_dispatch:
@@ -39,6 +41,7 @@ on:
           - openboot
           - plan9
           - redhat
+          - fpu
         default: smoke
       iso_dir:
         description: "Install CDs on the runner host (mounted read only)"
@@ -70,6 +73,8 @@ on:
     # day of month and a day of week together match either), so this fires every Saturday and the
     # `when` job lets only days 1-7 through. Done by 19:17 at the latest, 8 h before Sunday's runs.
     - cron: "17 7 * * 6"
+    # The fpu matrix (GMP and MPFR make check, paranoia and fpq in NetBSD on sun4m and sun4u), ~2 h 10 min
+    - cron: "17 1 * * 3"
 
 permissions:
   contents: read
@@ -115,7 +120,7 @@ jobs:
       contents: read
     env:
       REINSTALL: ${{ inputs.reinstall || (github.event.schedule == '17 7 * * 6' && 'all') || '' }}
-      MATRIX: ${{ inputs.matrix || (github.event.schedule == '47 4 * * 0' && 'pve') || (github.event.schedule == '17 7 * * 0' && 'install') || (github.event.schedule == '17 7 * * 6' && 'install') || 'smoke' }}
+      MATRIX: ${{ inputs.matrix || (github.event.schedule == '47 4 * * 0' && 'pve') || (github.event.schedule == '17 7 * * 0' && 'install') || (github.event.schedule == '17 7 * * 6' && 'install') || (github.event.schedule == '17 1 * * 3' && 'fpu') || 'smoke' }}
       ISO_DIR: ${{ inputs.iso_dir || '/mnt/os/iso' }}
       DISKS_DIR: ${{ inputs.disks_dir || '/mnt/os/disks' }}
       RUN_DIR: ${{ inputs.runs_dir || '/mnt/runs' }}/gh-${{ github.run_id }}-${{ github.run_attempt }}
@@ -145,10 +150,13 @@ jobs:
           if [ -f "$BENCH_DISK" ] && [ "$(dirname "$BENCH_DISK")" != "$DISKS_DIR" ]; then
             bench=(-v "$(dirname "$BENCH_DISK"):$(dirname "$BENCH_DISK"):ro")
           fi
-          # The Solaris 10 install takes ~80 min, more than matrix.py's 3600 s per case
+          # The Solaris 10 install takes ~80 min and the fpu matrix's SS-20 case ~2 h, more than
+          # matrix.py's 3600 s per case
           timeout=()
           if [ "$MATRIX" = solaris10-install ]; then
             timeout=(--timeout 9000)
+          elif [ "$MATRIX" = fpu ]; then
+            timeout=(--timeout 10800)
           fi
           # plan9: the PROM's `boot net` gets its kernel from the lab's RARP and TFTP server on a tap in
           # the container (scenarios/_sparc32.py NETBOOT); redhat: the Red Hat 6.0 installer its
