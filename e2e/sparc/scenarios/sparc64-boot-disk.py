@@ -17,6 +17,11 @@ The guest changes the disk (logs, first-boot setup): give it a copy.
   TIMEOUT   seconds from QEMU start to the login prompt          (900)
   FAIL      a regex that fails the boot at once when it shows before the login prompt (a panic,
             the firmware giving up)                               (none: wait TIMEOUT)
+  SOUND     1 = Solaris: after the commands of the first boot, play the 3 s 400 Hz tone with
+            audioplay through the Ultra 5/10's CS4231 and check audio.wav after the power-off
+            (_sound.py)                                           (none)
+  RECORD    1 = Solaris: instead, record 3 s of the lab's 400 Hz tone with audiorecord and
+            measure it in the guest (_sound.py)                   (none)
 
 Metrics (result.json): boot_s (QEMU start to the login prompt, per boot), poweroff_s (power-off
 command to QEMU's exit, per boot).
@@ -25,6 +30,7 @@ import os
 import re
 import time
 
+import _sound
 import lab
 from _sparc64 import DEFAULTS as BASE, guest_defaults, login, power_off, qemu_args as sparc64_args, shell
 
@@ -34,6 +40,7 @@ DEFAULTS = {**BASE, "BOOT": "c", "GUEST": "", "PROMPT": "", "USER": "", "PASSWOR
 
 def qemu_args(v, out):
     guest_defaults(v)
+    _sound.prepare(v)
     return sparc64_args(v, out)
 
 
@@ -48,7 +55,18 @@ def boot_once(m, v, n):
             m.snap(f"check failed: {command}")
             raise AssertionError(f"no {checks[i]!r} in the output of {command!r}:\n{out}")
     m.snap(f"boot {n}: system state")
+    played = recorded = None
+    if n == 1 and (_sound.enabled(v) or _sound.record_enabled(v)):
+        if not v["GUEST"].startswith("solaris"):
+            raise ValueError("SOUND and RECORD: Solaris guests here (NetBSD: netbsd-boot-disk.py)")
+        if _sound.enabled(v):
+            played = _sound.play(m, v, "solaris")
+        recorded = _sound.record_after(m, v, "solaris")
     m.metrics.setdefault("poweroff_s", []).append(round(power_off(m, v), 1))
+    if isinstance(recorded, Exception):
+        raise recorded
+    if played:
+        _sound.check(m, v, played)
 
 
 def run(m, v):

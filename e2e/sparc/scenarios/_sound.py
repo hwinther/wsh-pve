@@ -80,7 +80,7 @@ AU_HEADER = r".snd\0\0\0\030\0\0\0135\0300\0\0\0\01\0\0\037\0100\0\0\0\01\c"
 # the redirection inside `sh -c`: on `time`'s own command line `time` would hold /dev/audio open too,
 # and the device drains when its last user closes it, after `time` has printed (SunOS: 0.0 real)
 CAT = "/usr/bin/time sh -c 'cat /tmp/tone.u > /dev/audio'"
-MIN_PEAK = {"sunos": -45.0, "solaris": -26.0, "solaris-cat": -45.0}
+MIN_PEAK = {"sunos": -45.0, "solaris": -26.0, "solaris-cat": -45.0, "netbsd": -45.0}
 WAV_HEADER = 44
 
 
@@ -126,7 +126,7 @@ def play(m, v, guest, background=None):
     m.send("echo SOUND-''READY\r")
     m.expect(r"SOUND-READY", 60)
     m.expect(PROMPT, 60)
-    out = shell(m, TONE_CMD + "; wc -c < /tmp/tone.u", 300)
+    out = shell(m, TONE_CMD.replace("nawk", AWK.get(guest, "nawk")) + "; wc -c < /tmp/tone.u", 300)
     size = re.search(r"^\s*(\d+)\s*$", out, re.M)
     if not size or int(size.group(1)) != BYTES:
         raise RuntimeError(f"the tone file is {size and size.group(1)} bytes, not {BYTES}: {out.strip()[-300:]}")
