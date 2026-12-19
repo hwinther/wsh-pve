@@ -389,6 +389,22 @@ MATRICES["sound"] = [
     ("record-netbsd111-openbios-ss5", "netbsd-boot-disk.py", "install-netbsd111-sparc.raw", None,
      {**RECORD, "ARCH": "sparc", "QEMU": "qemu-system-sparc", "BIOS": "openbios-sparc32", "MACHINE": "SS-5",
       "MEM": "256", "VGA": "none", "REFRESH": "0"}),
+    # Red Hat 6.2 (Linux 2.2.14, the Sun audio API's cs4231.o, loaded by the scenario): `cat` to
+    # /dev/audio, and `dd` from it. The play's close waits for the APC's PI of the zero next pair
+    # the driver ends with (pve-qemu wsh/0339; before it the close never returned)
+    ("sound-redhat62-openbios-ss5", "redhat-boot-disk.py", "install-redhat62-ss5.raw", None,
+     {**SOUND, "SOUND_MODULE": "cs4231"}),
+    ("record-redhat62-openbios-ss5", "redhat-boot-disk.py", "install-redhat62-ss5.raw", None,
+     {**RECORD, "SOUND_MODULE": "cs4231"}),
+    # The other encodings the device records in (RECORD_ENCODING: A-law, 16-bit linear), each
+    # measured in that encoding in the guest (_sound.rec_awk)
+    *[(f"record-{guest}-openbios-ss5-{enc}", scenario, disk, None, {**variables, "RECORD_ENCODING": enc})
+      for guest, scenario, disk, variables in (
+          ("sol9", "solaris-boot-disk.py", "install-sol9-ss5.raw", RECORD),
+          ("netbsd111", "netbsd-boot-disk.py", "install-netbsd111-sparc.raw",
+           {**RECORD, "ARCH": "sparc", "QEMU": "qemu-system-sparc", "BIOS": "openbios-sparc32",
+            "MACHINE": "SS-5", "MEM": "256", "VGA": "none", "REFRESH": "0"}))
+      for enc in ("alaw", "linear")],
 ]
 
 # The DBRI and its CS4215 on the SS-10 and SS-20 (submodules/SPARC.md, "The DBRI under Sun's boot
@@ -443,6 +459,20 @@ MATRICES["sound-dbri"] = [
     ("record-sol26-openbios-ss20", "solaris-boot-disk.py", SOL26SS20, None, {"RECORD": "1", **OB_DBRI_SS20}),
     ("record-netbsd111-openbios-ss20", "netbsd-boot-disk.py", "install-netbsd111-sparc-ss20.raw", None,
      {**RECORD, **NB_SPARC32, "MACHINE": "SS-20"}),
+    # Red Hat 6.2 (Linux 2.2.14's dbri.o, the Sun audio API) plays and records; Debian 4.0's 2.6.18
+    # (ALSA snd-sun-dbri) is left out: its OSS emulation commits 4096 frames of a write and plays
+    # silence after them, a guest bug (submodules/SPARC.md, "Linux on the DBRI")
+    ("sound-redhat62-openbios-ss20", "redhat-boot-disk.py", "install-redhat62-ss20.raw", None,
+     {**SOUND, "MACHINE": "SS-20"}),
+    ("record-redhat62-openbios-ss20", "redhat-boot-disk.py", "install-redhat62-ss20.raw", None,
+     {**RECORD, "MACHINE": "SS-20"}),
+    # A-law and 16-bit linear recorded through the DBRI, each measured in that encoding
+    *[(f"record-sol26-openbios-ss20-{enc}", "solaris-boot-disk.py", SOL26SS20, None,
+       {"RECORD": "1", **OB_DBRI_SS20, "RECORD_ENCODING": enc}) for enc in ("alaw", "linear")],
+    # The CS4215's output gain: audioplay -v 50 instead of 100 plays the tone 5.2 dB lower (-17.5
+    # against -12.3 dBFS in the lab, 2026-12-19). SOUND_MAX_PEAK fails the case if the gain is ignored
+    ("sound-sol26-openbios-ss20-v50", "solaris-boot-disk.py", SOL26SS20, None,
+     {"SOUND": "1", **OB_DBRI_SS20, "SOUND_VOLUME": "50", "SOUND_MAX_PEAK": "-15", "SOUND_MIN_PEAK": "-20"}),
 ]
 
 # sparc64 (sun4u, OpenBIOS, scenarios/_sparc64.py): disk and CD-ROM on the built-in IDE, sunhme, serial
@@ -768,6 +798,9 @@ MATRICES["openboot-known"] = []
 SOL10_AUDIO = {"GUEST": "solaris10", **LEMU_PW, "TIMEOUT": "1800",
                "COMMANDS": "devfsadm -i audiocs ;; ls -lL /dev/audio ;; prtconf -D | grep -i cs4231",
                "CHECK": " ;; /dev/audio ;; audiocs"}
+SOL9_AUDIO = {"GUEST": "solaris", "PASSWORD": "wshlab", "TIMEOUT": "1800",
+              "COMMANDS": "devfsadm -i audiocs ;; ls -lL /dev/audio ;; prtconf -D | grep -i cs4231",
+              "CHECK": " ;; /dev/audio ;; audiocs"}
 MATRICES["sound-sun4u"] = [
     case
     for fw, bios in (("obp", OBP), ("openbios", {"MEM": "1024"}))
@@ -777,6 +810,9 @@ MATRICES["sound-sun4u"] = [
          {**var, **bios}),
         (f"{what}-sol10-{fw}-sun4u", "sparc64-boot-disk.py", "install-sol10-sun4u.raw", None,
          {**var, **SOL10_AUDIO, **OBP_FAIL, **bios}),
+        # Solaris 9's audiocs on the Ultra 5's CS4231 (its disk has no /dev/audio until devfsadm)
+        (f"{what}-sol9-{fw}-sun4u", "sparc64-boot-disk.py", "install-sol9-sun4u.raw", None,
+         {**var, **SOL9_AUDIO, **bios}),
     ]
 ]
 # The same on a LEMU branch (suites openboot-disks and openboot-features of sparc-lab-lemu.yml, chosen by
@@ -822,7 +858,9 @@ LEMU_LOGIN_WAIT = {"sunos-boot-disk.py": {"LOGIN_TIMEOUT": "180"},
 MATRICES["lemu-sun4m-sound"] = [
     (name, scenario, disk, None, {**variables, **LEMU_LOGIN_WAIT[scenario]})
     for name, scenario, disk, cd, variables in MATRICES["sound"]
-    if cd is None and not variables.get("RECORD")  # playback only: LEMU's APC doesn't record
+    # playback only: LEMU's APC doesn't record; and the SunOS and Solaris ones (Red Hat 6.2's close
+    # needs pve-qemu wsh/0339, the zero next pair)
+    if cd is None and not variables.get("RECORD") and scenario in LEMU_LOGIN_WAIT
 ]
 MATRICES["lemu-sun4m-stopa"] = list(MATRICES["stopa"])
 # Linux's idle loop on sun4m on a LEMU branch (suite sun4m-linux-idle, for branches with wsh-pve's

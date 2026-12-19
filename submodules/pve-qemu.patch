@@ -70,10 +70,10 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index bc240a0..d1f9e25 100644
+index bc240a0..fa92861 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
-@@ -73,3 +73,263 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
+@@ -73,3 +73,265 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
  pve/0060-PVE-backup-vma-reader-fix-verbose-restore-of-disks-b.patch
  pve/0061-PVE-backup-vma-reader-keep-vmstate-data-at-its-offse.patch
  pve/0062-PVE-backup-pbs-process-chunks-in-parallel.patch
@@ -337,6 +337,8 @@ index bc240a0..d1f9e25 100644
 +wsh/0336-tests-qtest-test-the-CS4231-s-PUR-on-the-SS-5.patch
 +wsh/0337-hw-sparc-sun4m-give-the-SS-10-its-parallel-port-bpp.patch
 +wsh/0338-tests-qtest-test-the-SS-10-s-parallel-port.patch
++wsh/0339-hw-audio-cs4231-a-zero-next-count-loads-an-empty-pai.patch
++wsh/0340-tests-qtest-test-the-CS4231-s-zero-next-pair-at-the.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -14585,7 +14587,7 @@ index 0000000..78ac16b
 --- /dev/null
 +++ b/debian/patches/wsh/0073-hw-rtc-m48t59-back-the-NVRAM-with-a-block-device.patch
 @@ -0,0 +1,204 @@
-+From: Ã˜rjan Malde <red@foxi.me>
++From: Ørjan Malde <red@foxi.me>
 +Subject: [PATCH] hw/rtc/m48t59: back the NVRAM with a block device
 +
 +Add a "drive" property to isa-m48t59: the NVRAM is read from it at
@@ -14595,7 +14597,7 @@ index 0000000..78ac16b
 +Unlike a plain file, this honors -snapshot.
 +
 +LEMU's two commits squashed: Antoni Sawicki's "filename" property
-+(ae4bb79885), which 4b98747213 by Ã˜rjan Malde replaces with the drive.
++(ae4bb79885), which 4b98747213 by Ørjan Malde replaces with the drive.
 +Left out: 4b98747213's hunk in hw/ppc/prep.c, which reads "persistent"
 +for LEMU's 40p NVRAM handling, not in QEMU 11.1.3. Carried as the base
 +of wsh/0059, which gives the sysbus M48Txx the same storage.
@@ -36388,7 +36390,7 @@ index 0000000..5468d17
 +pixels at its get_bpp() depth whatever GR05 says; s3-trio64 now uses it
 +instead of the depth >= 8 rule.
 +
-+Ported from Ã˜rjan Malde's wip/40p-windows-nt-v11.1.0 branch.
++Ported from Ørjan Malde's wip/40p-windows-nt-v11.1.0 branch.
 +
 +Carried in part: only the native_mode hook, which wsh/0228 (LEMU's
 +032b86c65e) uses for the Cirrus. Left out: partial-init and s3-trio64's
@@ -36396,7 +36398,7 @@ index 0000000..5468d17
 +rule for it to replace). The subject names only what is carried (LEMU:
 +"add a partial-init quirk and a native_mode hook").
 +
-+Signed-off-by: Ã˜rjan Malde <red@foxi.me>
++Signed-off-by: Ørjan Malde <red@foxi.me>
 +Origin: https://github.com/tenox7/lemu/commit/b819438e2ba3796a9d3dd419bbaee00f47aecf6b
 +---
 + hw/display/vga.c     | 4 ++++
@@ -75717,6 +75719,260 @@ index 0000000..0bb8c76
 +     qtest_add_data_func("sun4m-onboard-sbus/lx/dbri-fcode", &lx,
 +                         test_dbri_fcode);
 +     qtest_add_data_func("sun4m-onboard-sbus/ss20/dbri-fcode", &ss20,
+diff --git a/debian/patches/wsh/0339-hw-audio-cs4231-a-zero-next-count-loads-an-empty-pai.patch b/debian/patches/wsh/0339-hw-audio-cs4231-a-zero-next-count-loads-an-empty-pai.patch
+new file mode 100644
+index 0000000..9040abc
+--- /dev/null
++++ b/debian/patches/wsh/0339-hw-audio-cs4231-a-zero-next-count-loads-an-empty-pai.patch
+@@ -0,0 +1,98 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] hw/audio/cs4231: a zero next count loads an empty pair
++ while a buffer plays
++
++Red Hat 6.2's Linux 2.2 (drivers/sbus/audio/cs4231.c) never came back
++from close() after playing on the SS-5: the sound was all there, then
++the process waited for ever. Its driver writes the APC's next address
++and count as 0 in the PI of the last buffer, when it has nothing more,
++and frees that buffer only in a later PI that has PD and not PMI (its
++interrupt handler skips the PI work when PMI is set). The sparcaudio
++layer's release waits until every buffer is freed. The model took a
++zero next count as an unload and only raised PMI at the end, so the
++last buffer was never freed.
++
++A zero next count written while no next buffer is loaded and the
++current one is still being taken now loads an empty pair. It is taken
++at the end of the current buffer like any other: its PI with PD when
++the codec gets there, then PMI after that PI is cleared. A zero count
++with a next buffer loaded still unloads it, and one for a buffer moved
++in before the codec got to it (0317) still drops it.
++
++After an underrun the driver loads its next buffer in that PI, and
++on the PMI that follows writes the same address and count again. A
++next pair equal to the buffer just moved into the current registers
++(0317), written before the codec got to it, now leaves it loaded once;
++before, that buffer played twice (1.024 s of the tone again).
++
++Known limit: a last buffer the APC had all taken already (shorter than
++the codec's FIFO) gets no such PI.
++
++Forwarded: no
++---
++diff --git a/hw/audio/cs4231.c b/hw/audio/cs4231.c
++index 11db29d..8388ea2 100644
++--- a/hw/audio/cs4231.c
+++++ b/hw/audio/cs4231.c
++@@ -347,6 +347,10 @@ static void cs_play_next(CSState *s)
++         if (s->pi_at < 0) {
++             s->pi_at = at;
++         }
+++        if (s->regs[CS_PC] == 0) {
+++            /* the empty pair of cs_play_end_load: the pipe is empty then */
+++            s->pmi_at = at;
+++        }
++         trace_cs4231_play_next(s->regs[CS_PVA], s->regs[CS_PC]);
++     } else {
++         s->pmi_at = at;
++@@ -354,6 +358,23 @@ static void cs_play_next(CSState *s)
++     cs_play_irqs(s);
++ }
++ 
+++/*
+++ * A next count of 0 written while no next buffer is loaded and the
+++ * current one is still being taken: the APC loads the empty pair, and
+++ * takes it at the end of the current buffer like any other: its PI
+++ * (with PD) when the codec gets there, then PMI once that PI is
+++ * cleared. Linux 2.2's driver writes the next address and count as 0
+++ * when it has nothing more to play, and frees the last buffer only on
+++ * a PI with PD and without PMI: a close, which waits for that, hung
+++ * when the pipe just ran empty. Known limit: a last buffer that was all
+++ * taken already (shorter than the codec's FIFO) gets no such PI.
+++ */
+++static bool cs_play_end_load(CSState *s)
+++{
+++    return cs_play_go(s) && !s->play_next && s->regs[CS_PC] != 0 &&
+++           s->pi_at != CS_PI_AT_START;
+++}
+++
++ static void cs_play_update(CSState *s)
++ {
++     cs4231_codec_play_run(&s->codec, cs_play_active(s),
++@@ -716,9 +737,24 @@ static void cs_mem_write(void *opaque, h
++         }
++         break;
++     case CS_PNC:
++-        /* the count loads the next buffer; a count of 0 unloads it */
+++        if (val != 0 && s->pi_at == CS_PI_AT_START && !s->play_next &&
+++            s->regs[CS_PVA] == s->regs[CS_PNVA] && s->regs[CS_PC] == val) {
+++            /*
+++             * The buffer just moved into the current registers, written
+++             * again before the codec got to it: it stays loaded once.
+++             * Linux 2.2 loads its next buffer in the PI of the empty pair
+++             * (cs_play_end_load), and on the PMI that follows writes the
+++             * same address and count again.
+++             */
+++            s->regs[saddr] = val;
+++            break;
+++        }
+++        /*
+++         * The count loads the next buffer; a count of 0 unloads it, or
+++         * loads an empty pair at the end of the current one
+++         */
+++        s->play_next = val != 0 || cs_play_end_load(s);
++         s->regs[saddr] = val;
++-        s->play_next = val != 0;
++         now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
++         if (val == 0 && s->pi_at == CS_PI_AT_START) {
++             /* unloaded: also a buffer moved on before the codec got to it */
+diff --git a/debian/patches/wsh/0340-tests-qtest-test-the-CS4231-s-zero-next-pair-at-the.patch b/debian/patches/wsh/0340-tests-qtest-test-the-CS4231-s-zero-next-pair-at-the.patch
+new file mode 100644
+index 0000000..fd3b089
+--- /dev/null
++++ b/debian/patches/wsh/0340-tests-qtest-test-the-CS4231-s-zero-next-pair-at-the.patch
+@@ -0,0 +1,144 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test the CS4231's zero next pair at the end
++
++sun4m-cs4231-test case zero-end: one buffer, and in its PI a zero next
++address and count, as Linux 2.2 ends a play. PD and PM stay clear while
++the pair waits; at the end of the buffer (80-130 ms) PI comes with PD
++and without PMI, and PMI stays clear while PI is pending; once PI is
++cleared (and the zero pair written again, as Linux does) PMI follows
++within 2 ms, and no other PI comes. Case zero-reload: after the empty
++pair's PI a buffer is loaded, and written again on the PMI, as Linux
++does after an underrun: it plays once (its PMI 80-130 ms after its PI).
++
++Forwarded: no
++---
++diff --git a/tests/qtest/sun4m-cs4231-test.c b/tests/qtest/sun4m-cs4231-test.c
++index 44c30e8..0aa1a65 100644
++--- a/tests/qtest/sun4m-cs4231-test.c
+++++ b/tests/qtest/sun4m-cs4231-test.c
++@@ -1576,6 +1576,116 @@ static void test_capture_migrate(void)
++     unlink(path);
++ }
++ 
+++/*
+++ * Linux 2.2 ends with a zero next address and count, written in the PI
+++ * of the last buffer, and frees that buffer on the next PI with PD and
+++ * without PMI: the empty pair's, at the end. PMI after that PI.
+++ */
+++static void test_zero_end(void)
+++{
+++    uint8_t buf[BUF_LEN];
+++    QTestState *qts;
+++    uint32_t csr;
+++    int64_t t;
+++
+++    qts = qtest_init("-machine SS-5,audiodev=snd0 -audiodev none,id=snd0");
+++    qtest_writel(qts, IOPTE_TABLE, (BUF_RAM >> 4) | 0x2);
+++    qtest_writel(qts, IOMMU_BASE + 4, IOPTE_TABLE >> 4);
+++    qtest_writel(qts, IOMMU_BASE, 0x1);
+++    memset(buf, ULAW_POS, sizeof(buf));
+++    qtest_memwrite(qts, BUF_RAM, buf, sizeof(buf));
+++
+++    codec_write(qts, CS_PFMT, CS_PFMT_ULAW_8K);
+++    qtest_writel(qts, APC_PNVA, BUF_DVMA);
+++    qtest_writel(qts, APC_PNC, BUF_LEN);
+++    qtest_writel(qts, APC_CSR, APC_PI | APC_PMI | APC_ENABLES);
+++    codec_write(qts, CS_ICONF, CS_PEN);
+++    t = wait_csr(qts, APC_PI, 100);
+++    g_assert_cmpint(t, <=, 20);
+++
+++    /* In that PI: nothing more, a zero pair. It waits in the registers */
+++    qtest_writel(qts, APC_CSR, APC_PI | APC_ENABLES);
+++    qtest_writel(qts, APC_PNVA, 0);
+++    qtest_writel(qts, APC_PNC, 0);
+++    g_assert_false(qtest_readl(qts, APC_CSR) & (APC_PD | APC_PM));
+++
+++    /* The end of the buffer: the pair's PI with PD, PMI not yet */
+++    t = wait_csr(qts, APC_PI, 300);
+++    g_assert_cmpint(t, >=, 80);
+++    g_assert_cmpint(t, <=, 130);
+++    csr = qtest_readl(qts, APC_CSR);
+++    g_assert_cmphex(csr & (APC_IP | APC_PD | APC_PMI), ==, APC_IP | APC_PD);
+++    qtest_clock_step(qts, 20 * 1000 * 1000);
+++    g_assert_false(qtest_readl(qts, APC_CSR) & APC_PMI);
+++
+++    /* Cleared, and the zero pair written again: PMI, no other PI */
+++    qtest_writel(qts, APC_CSR, APC_PI | APC_ENABLES);
+++    qtest_writel(qts, APC_PNVA, 0);
+++    qtest_writel(qts, APC_PNC, 0);
+++    t = wait_csr(qts, APC_PMI, 20);
+++    g_assert_cmpint(t, <=, 2);
+++    csr = qtest_readl(qts, APC_CSR);
+++    g_assert_cmphex(csr & (APC_PI | APC_PM | APC_PD), ==, APC_PM | APC_PD);
+++    qtest_writel(qts, APC_CSR, APC_PMI | APC_ENABLES);
+++    qtest_clock_step(qts, 200 * 1000 * 1000);
+++    g_assert_false(qtest_readl(qts, APC_CSR) & (APC_PI | APC_PMI | APC_IP));
+++    qtest_quit(qts);
+++}
+++
+++/*
+++ * Linux 2.2 with more to play after an underrun: in the empty pair's PI
+++ * it loads the next buffer, and on the PMI after it writes the same
+++ * address and count again. The buffer plays once: its PI when the
+++ * codec gets to it, PMI one buffer (100 ms) later, not two.
+++ */
+++static void test_zero_reload(void)
+++{
+++    uint8_t buf[BUF_LEN];
+++    QTestState *qts;
+++    int64_t t;
+++
+++    qts = qtest_init("-machine SS-5,audiodev=snd0 -audiodev none,id=snd0");
+++    qtest_writel(qts, IOPTE_TABLE, (BUF_RAM >> 4) | 0x2);
+++    qtest_writel(qts, IOPTE_TABLE + 4, ((BUF_RAM + BUF2_OFFSET) >> 4) | 0x2);
+++    qtest_writel(qts, IOMMU_BASE + 4, IOPTE_TABLE >> 4);
+++    qtest_writel(qts, IOMMU_BASE, 0x1);
+++    memset(buf, ULAW_POS, sizeof(buf));
+++    qtest_memwrite(qts, BUF_RAM, buf, sizeof(buf));
+++    qtest_memwrite(qts, BUF_RAM + BUF2_OFFSET, buf, sizeof(buf));
+++
+++    codec_write(qts, CS_PFMT, CS_PFMT_ULAW_8K);
+++    qtest_writel(qts, APC_PNVA, BUF_DVMA);
+++    qtest_writel(qts, APC_PNC, BUF_LEN);
+++    qtest_writel(qts, APC_CSR, APC_PI | APC_PMI | APC_ENABLES);
+++    codec_write(qts, CS_ICONF, CS_PEN);
+++    wait_csr(qts, APC_PI, 100);
+++    qtest_writel(qts, APC_CSR, APC_PI | APC_ENABLES);
+++    qtest_writel(qts, APC_PNVA, 0);
+++    qtest_writel(qts, APC_PNC, 0);
+++
+++    /* The empty pair's PI: cleared first, PMI then; the next buffer */
+++    wait_csr(qts, APC_PI, 300);
+++    qtest_writel(qts, APC_CSR, APC_PI | APC_ENABLES);
+++    qtest_writel(qts, APC_PNVA, BUF_DVMA + BUF2_OFFSET);
+++    qtest_writel(qts, APC_PNC, BUF_LEN);
+++    /* On the PMI: the same pair again */
+++    qtest_writel(qts, APC_CSR, APC_PMI | APC_ENABLES);
+++    qtest_writel(qts, APC_PNVA, BUF_DVMA + BUF2_OFFSET);
+++    qtest_writel(qts, APC_PNC, BUF_LEN);
+++
+++    /* Its PI, then the pipe empty one buffer later */
+++    t = wait_csr(qts, APC_PI, 100);
+++    g_assert_cmpint(t, <=, 20);
+++    qtest_writel(qts, APC_CSR, APC_PI | APC_PMI | APC_ENABLES);
+++    t = wait_csr(qts, APC_PMI, 300);
+++    g_assert_cmpint(t, >=, 80);
+++    g_assert_cmpint(t, <=, 130);
+++    qtest_writel(qts, APC_CSR, APC_PMI | APC_ENABLES);
+++    qtest_clock_step(qts, 200 * 1000 * 1000);
+++    g_assert_false(qtest_readl(qts, APC_CSR) & (APC_PI | APC_PMI));
+++    qtest_quit(qts);
+++}
+++
++ int main(int argc, char **argv)
++ {
++     g_test_init(&argc, &argv, NULL);
++@@ -1597,6 +1707,8 @@ int main(int argc, char **argv)
++     qtest_add_func("sun4m-cs4231/dma-error", test_dma_error);
++     qtest_add_func("sun4m-cs4231/two-loads", test_two_loads);
++     qtest_add_func("sun4m-cs4231/moved-unload", test_moved_unload);
+++    qtest_add_func("sun4m-cs4231/zero-end", test_zero_end);
+++    qtest_add_func("sun4m-cs4231/zero-reload", test_zero_reload);
++     qtest_add_func("sun4m-cs4231/capture", test_capture);
++     qtest_add_func("sun4m-cs4231/capture-halt", test_capture_halt);
++     qtest_add_func("sun4m-cs4231/capture-formats", test_capture_formats);
 diff --git a/debian/pve-qemu-kvm.lintian-overrides b/debian/pve-qemu-kvm.lintian-overrides
 index 6fb5116..799c744 100644
 --- a/debian/pve-qemu-kvm.lintian-overrides
