@@ -1482,6 +1482,11 @@ merged; what is left of them is item 2 under "Next".
   `DOCKER-USER` unit for a Linux retro bridge on a node with Docker (documented, not run as a unit),
   and a new container from a newer template on the same state volume. Not built: a GUI (stage 4), the template in
   `pveam`'s list (it is a release download), the OCI path's details (RETRONET guide).
+- **Retro net, the ISP era** (planned 2026-12-19, not started; RETRONET.md, "The ISP era").
+  Stage 5: a FreeBSD 3.x/4.x ISP guest with dial-in lines (`pci-serial-4x` and one modem emulator
+  per port) and period services. Stage 6: ISDN dial-in through an emulated exchange (after the
+  DBRI's ISDN side), and an SS-20 with an emulated SPC/S as a Sun ISP. Stage 7: several ISPs peering
+  with BGP over a shared exchange LAN. Start none of it before the owner says so.
 - **WRP in retronet** (owner's request, 2026-11-21). Look into tenox7's Web Rendering Proxy (WRP),
   which renders modern pages as images (ISMAP/GIF) for old browsers, as a service next to the
   retronet gateway and vintagehive, so the Solaris/Netscape, Windows 9x and DOS guests can read
