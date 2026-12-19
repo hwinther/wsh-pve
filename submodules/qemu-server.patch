@@ -2541,7 +2541,7 @@ index 960af5a9..5a292527 100644
 +            if $audio->{dev} ne $chip;
 +        # SPICE carries sound only to a SPICE display, which sparc32 doesn't have
 +        die "sparc: audio driver '$audio->{backend}' is not supported, sparc32 has no SPICE"
-+            . " display; use one of: alsa, none, pa, pipewire\n"
++            . " display; use one of: alsa, dbus, none, pa, pipewire, wav\n"
 +            if $audio->{backend} eq 'spice';
 +    }
 +
@@ -2976,7 +2976,7 @@ index 960af5a9..5a292527 100644
 +            if $audio->{dev} ne $p->{audio};
 +        # SPICE carries sound only to a SPICE display, which sun4u doesn't have
 +        die "sparc64: audio driver '$audio->{backend}' is not supported, sun4u has no SPICE"
-+            . " display; use one of: alsa, none, pa, pipewire\n"
++            . " display; use one of: alsa, dbus, none, pa, pipewire, wav\n"
 +            if $audio->{backend} eq 'spice';
 +    }
 +
@@ -5109,7 +5109,7 @@ index 00000000..c597a880
 +++ b/src/test/cfg2cmd/sparc32-ss5-audio-spice-error.conf
 @@ -0,0 +1,5 @@
 +# TEST: SPICE, the default audio driver, is refused on sparc32 (no SPICE display)
-+# EXPECT_ERROR: sparc: audio driver 'spice' is not supported, sparc32 has no SPICE display; use one of: alsa, none, pa, pipewire
++# EXPECT_ERROR: sparc: audio driver 'spice' is not supported, sparc32 has no SPICE display; use one of: alsa, dbus, none, pa, pipewire, wav
 +arch: sparc
 +audio0: device=cs4231
 +memory: 256
@@ -6034,7 +6034,7 @@ index 00000000..c10d8af2
 +++ b/src/test/cfg2cmd/sparc64-audio-spice-error.conf
 @@ -0,0 +1,6 @@
 +# TEST: SPICE, the default audio driver, is refused on sparc64 (no SPICE display)
-+# EXPECT_ERROR: sparc64: audio driver 'spice' is not supported, sun4u has no SPICE display; use one of: alsa, none, pa, pipewire
++# EXPECT_ERROR: sparc64: audio driver 'spice' is not supported, sun4u has no SPICE display; use one of: alsa, dbus, none, pa, pipewire, wav
 +arch: sparc64
 +audio0: device=cs4231
 +ide0: local:8006/vm-8006-disk-0.raw,size=2G

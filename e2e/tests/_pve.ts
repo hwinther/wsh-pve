@@ -229,6 +229,15 @@ export async function pveManagerHasSparc64Ffb(): Promise<boolean> {
 }
 
 /**
+ * Whether the installed pve-manager's audio editor offers sun4u's CS4231 (before, it offered the x86
+ * cards and SPICE there, which qemu-server refuses).
+ * TODO: remove with the branch once a pve-manager with it is published.
+ */
+export async function pveManagerHasSparc64Audio(): Promise<boolean> {
+  return installedHas('/usr/share/pve-manager/js/pvemanagerlib.js', 'CS4231 (Ultra 5/10, built in)')
+}
+
+/**
  * Whether the installed qemu-server has the GL display of a 3dfx VM (`vga: ...,mesa-display=...`).
  * TODO: remove with the skips once a qemu-server with it is published.
  */

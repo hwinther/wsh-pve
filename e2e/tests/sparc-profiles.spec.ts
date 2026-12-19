@@ -627,7 +627,7 @@ test.describe('sound on the SS-5 and sun4u (audio0: device=cs4231)', () => {
   }[] = [
     {
       message:
-        "sparc: audio driver 'spice' is not supported, sparc32 has no SPICE display; use one of: alsa, none, pa, pipewire",
+        "sparc: audio driver 'spice' is not supported, sparc32 has no SPICE display; use one of: alsa, dbus, none, pa, pipewire, wav",
       name: 'SPICE, the default driver',
       old: UNKNOWN,
       params: { arch: 'sparc', audio0: 'device=cs4231', memory: 256 },
@@ -654,7 +654,7 @@ test.describe('sound on the SS-5 and sun4u (audio0: device=cs4231)', () => {
     },
     {
       message:
-        "sparc64: audio driver 'spice' is not supported, sun4u has no SPICE display; use one of: alsa, none, pa, pipewire",
+        "sparc64: audio driver 'spice' is not supported, sun4u has no SPICE display; use one of: alsa, dbus, none, pa, pipewire, wav",
       name: 'SPICE on sun4u',
       old: UNKNOWN,
       params: { arch: 'sparc64', audio0: 'device=cs4231', memory: 512 },
@@ -680,7 +680,7 @@ test.describe('sound on the SS-5 and sun4u (audio0: device=cs4231)', () => {
     const refused = await pve.refused('POST', `/nodes/${NODE}/qemu/${vmid}/config`, { audio0: 'device=cs4231' })
     expect(refused.message).toContain(
       hasAudio
-        ? "sparc: audio driver 'spice' is not supported, sparc32 has no SPICE display; use one of: alsa, none, pa, pipewire"
+        ? "sparc: audio driver 'spice' is not supported, sparc32 has no SPICE display; use one of: alsa, dbus, none, pa, pipewire, wav"
         : UNKNOWN,
     )
     expect(await vmConfFile(vmid)).not.toContain('audio0:')

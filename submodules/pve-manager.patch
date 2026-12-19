@@ -1579,7 +1579,7 @@ index b8412b6f..bf8ba0f9 100644
      },
  
      defaultProcessorModel: {
-@@ -32,11 +42,205 @@ Ext.define('PVE.qemu.Architecture', {
+@@ -32,11 +42,208 @@ Ext.define('PVE.qemu.Architecture', {
      defaultMachines: {
          x86_64: 'pc',
          aarch64: 'virt',
@@ -1672,11 +1672,14 @@ index b8412b6f..bf8ba0f9 100644
 +    // machine's default model), up to 8 GiB, disks and CD-ROMs on the built-in IDE, at most four NICs.
 +    // firmwareMemory: the sizes a firmware other than OpenBIOS takes, the only ones it may have: Sun's
 +    // OpenBoot 3.31 (the Ultra 5/10) probes four 256 MB sides at most.
++    // audio: the built-in sound chip audio0 takes under both firmwares, the Ultra 5/10's CS4231 on
++    // the ebus (qemu-server refuses every other device on sun4u).
 +    sparc64Profile: {
 +        defaultMemory: 512,
 +        maxMemory: 8192,
 +        maxNics: 4,
 +        firmwareMemory: { 'ultra5-obp-3.31.bin': [256, 512, 768, 1024] },
++        audio: 'cs4231',
 +    },
 +
 +    // the memory a sparc VM is preset to in the wizard and capped at: { preset, max }, or undefined
@@ -1785,7 +1788,7 @@ index b8412b6f..bf8ba0f9 100644
      },
  
      allowedScsiHw: {
-@@ -50,21 +254,61 @@ Ext.define('PVE.qemu.Architecture', {
+@@ -50,21 +257,61 @@ Ext.define('PVE.qemu.Architecture', {
              'pvscsi',
          ],
          aarch64: ['virtio-scsi-pci', 'virtio-scsi-single'],
@@ -1848,7 +1851,7 @@ index b8412b6f..bf8ba0f9 100644
      },
  
      allowedTPMVersions: {
-@@ -79,6 +323,10 @@ Ext.define('PVE.qemu.Architecture', {
+@@ -79,6 +326,10 @@ Ext.define('PVE.qemu.Architecture', {
                  return gettext('x86 (64-bit)');
              case 'aarch64':
                  return gettext('ARM (64-bit)');
@@ -1859,7 +1862,7 @@ index b8412b6f..bf8ba0f9 100644
              default:
                  return Proxmox.Utils.unknownText;
          }
-@@ -103,9 +351,51 @@ Ext.define('PVE.qemu.Architecture', {
+@@ -103,9 +354,51 @@ Ext.define('PVE.qemu.Architecture', {
      },
  
      // returns if the given architecture is the native host architecture of the given nodename
@@ -1978,26 +1981,33 @@ index ba588edc..ff232074 100644
          },
      ],
  });
-@@ -63,6 +103,28 @@ Ext.define('PVE.qemu.AudioEdit', {
+@@ -63,6 +103,35 @@ Ext.define('PVE.qemu.AudioEdit', {
              success: function (response) {
                  me.vmconfig = response.result.data;
  
-+                // sparc32: only the machine's built-in chip (the SS-5's CS4231, the DBRI of the
-+                // SS-10, SS-20 and LX), and no SPICE (no SPICE display); qemu-server refuses
-+                // audio on the SS-600MP (no sound chip), which still gets the CS4231 here, for
-+                // qemu-server's message.
-+                if (me.vmconfig.arch === 'sparc') {
++                // sparc32 and sparc64: only the machine's built-in chip (the SS-5's CS4231, the
++                // DBRI of the SS-10, SS-20 and LX, the Ultra 5/10's CS4231 on sun4u), and no SPICE
++                // (no SPICE display); qemu-server refuses audio on the SS-600MP (no sound chip),
++                // which still gets the CS4231 here, for qemu-server's message.
++                let arch = me.vmconfig.arch;
++                if (arch === 'sparc' || arch === 'sparc64') {
 +                    let form = me.down('pveAudioInputPanel');
 +                    let device = form.down('field[name=device]');
 +                    let machine = me.vmconfig.machine
 +                        ? PVE.Parser.parsePropertyString(me.vmconfig.machine, 'type').type
 +                        : undefined;
-+                    let chip = PVE.qemu.Architecture.getSparc32Audio(machine, me.vmconfig.bios);
-+                    device.setComboItems(
-+                        chip === 'dbri'
-+                            ? [['dbri', 'DBRI (SS-10, SS-20, LX; built in)']]
-+                            : [['cs4231', 'CS4231 (SS-5, built in)']],
-+                    );
++                    let chip =
++                        arch === 'sparc64'
++                            ? PVE.qemu.Architecture.sparc64Profile.audio
++                            : PVE.qemu.Architecture.getSparc32Audio(machine, me.vmconfig.bios);
++                    let items = {
++                        dbri: [['dbri', 'DBRI (SS-10, SS-20, LX; built in)']],
++                        cs4231:
++                            arch === 'sparc64'
++                                ? [['cs4231', 'CS4231 (Ultra 5/10, built in)']]
++                                : [['cs4231', 'CS4231 (SS-5, built in)']],
++                    };
++                    device.setComboItems(items[chip] ?? items.cs4231);
 +                    device.setValue(chip ?? 'cs4231');
 +                    let driver = form.down('field[name=driver]');
 +                    driver.setComboItems(driver.comboItems.filter(([key]) => key !== 'spice'));
