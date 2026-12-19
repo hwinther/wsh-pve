@@ -8,6 +8,7 @@ import {
   pveExec,
   pveManagerHasAtiMemory,
   pveManagerHasSparc64Ati,
+  pveManagerHasSparc64Audio,
   pveManagerHasSparc64Ffb,
   pveManagerHasSparc64OpenBoot,
   pveManagerHidesSparcFwDisks,
@@ -671,6 +672,14 @@ test.describe('web UI', () => {
     if (uiHidesFwDisks) {
       await expect(page.getByRole('menuitem', { name: 'EFI Disk' })).toHaveCount(0)
       await expect(page.getByRole('menuitem', { name: 'TPM State' })).toHaveCount(0)
+    }
+    // sound: only the Ultra 5/10's CS4231, and no SPICE (no SPICE display on sun4u)
+    if (await pveManagerHasSparc64Audio()) {
+      await page.getByRole('menuitem', { name: 'Audio Device' }).click()
+      const audio = page.locator('.x-window').filter({ has: page.getByText('Backend Driver:', { exact: true }) })
+      expect(await comboOptions(page, audio, 'Audio Device')).toEqual(['CS4231 (Ultra 5/10, built in)'])
+      expect(await comboOptions(page, audio, 'Backend Driver')).not.toContain('SPICE')
+      await closeWindow(audio)
     }
   })
 })

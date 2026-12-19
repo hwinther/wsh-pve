@@ -240,7 +240,6 @@ maintains the patches.
 | `0287-tests-qtest-test-the-ss-10-s-dbri-and-the-codec-s-slots` | `sun4m-dbri-test`: SS-10 cases for the registers (REG2 reads PIO0 and PIO1) and the command queue at `0xef8010000`, and a `codec` case on the SS-10, SS-20 and LX that sets up a fixed receive pipe on one 8-bit slot and checks it gets the codec's status byte at its offset (SS-10 bit 56, the others 48) and not 8 bits off; `sun4m-onboard-sbus-test` checks the SS-10's FCode at `0xef8000000`. With the published wsh61 binary the SS-10 cases fail (REG2 0, no FCode) and the SS-20/LX cases pass | ours | not in QEMU (tests LEMU-origin code, not proposed) |
 | `0288-hw-audio-sun-dbri-record-from-the-audiodev-s-input` | The DBRI's receive pipes from the CS4215 filled their descriptors with silence on a 10 ms timer. They now read the machine's audiodev input: an input voice in the codec's format (8 or 16 bits, mono or stereo, its rate) opens when the codec is in data mode with a receive pipe, is read on the same timer, and 16-bit samples are encoded to u-law or A-law for those formats; what the input can't supply is silence. The codec's input gain (since 0341) and source are not modelled. Solaris `audiorecord` and SunOS `dd` record a 400 Hz tone on the SS-10 and SS-20 ("Recording through the DBRI") | ours, on LEMU's DBRI (0256) | not in QEMU (changes LEMU-origin code, not proposed) |
 | `0289-tests-qtest-test-the-dbri-s-recording` | `sun4m-dbri-test` case `record` on the SS-10 and SS-20: with `-audiodev none` (zeros) a u-law receive pipe from the codec's data slots fills one 400-byte descriptor with `0xff` at the codec's rate (part of it after 30 ms of virtual time, all of it by 100 ms), completes it with its size and queues the pipe's BRDY interrupt. The old model wrote the same bytes, so it checks the receive path, not the samples; the lab's record cases check those | ours | not in QEMU (tests LEMU-origin code, not proposed) |
-||||||| 07c0f15
 | `0300-hw-display-cg3-read-the-colour-map-back` | The cg3's Bt458 reads its colour map back through the same address register and red/green/blue counter as the writes, and its address register reads back; QEMU's cg3 returned 0 for both. The Plan 9 2nd Edition kernel reads colour map entry 0 when its bitblt device starts (`port/devbit.c`) to learn whether pixel 0 is white, and on 0 inverted every pixel value: 8½ on the cg3 had white text on black windows and a white clock face (the cg6 of 0256 reads back and was right). A read gives as many bytes as the access has, the first in the top byte, as a write takes them. Plan 9's 8½ on the cg3 at 1152x900 then draws as on the cg6 ("Plan 9 2nd Edition on sun4m") | ours | not reported |
 | `0301-tests-qtest-test-the-cg3-s-colour-map-read-back-on-s` | qtest `sun4m-cg3-dac-test` for 0300: two entries of the SS-5's cg3 written a byte at a time and read back as Plan 9's `getcolor()` does (the address, then red, green, blue, on to the next entry; a new address starts at red), and two long words read back as written. Without 0300 every read is 0. `qtest-sparc` 44 OK, 2 skipped; `qmp-test` fails as before | ours | not in QEMU |
 | `0315-target-sparc-recognise-Linux-2.2.5-s-schedule-for-li` | Red Hat Linux 6.0's 2.2.5 (egcs 1.1.2) spun at 100% of a core: 0215 found its `sys_idle()` loop but not its `schedule()` (`sparc_linux_idle_unknown`). That earlier `schedule()` runs the task queue and calls `do_bottom_half()` inline, so its `tq_scheduler` and bottom-half tests branch with `be` past that code, not `bne`, and the bottom-half test is at word 46. The `schedule()` matcher takes `be` or `bne` after both tests and reads 64 words instead of 32; offline every other 2.2 kernel matches as before and no other place matches ("Red Hat's Linux 2.2.5"). The installed 6.0 idles at 3.4% of a core (`redhat60-install-cg3-openbios-ss5`, now held below 10%) | ours | not in QEMU |
@@ -252,7 +251,6 @@ maintains the patches.
 | `0322-hw-audio-cs4231-split-the-codec-core-out-of-the-APC-` | The CS4231's codec side moves out of `cs4231.c` into `cs4231-codec.c` and `include/hw/audio/cs4231-codec.h` (a `CS4231Codec` in the device: its registers, the formats and rates, the DAC volume, the playback clock and FIFO), so the Ultra 5/10's EBus (PCIO) DMA can use it later; `cs4231.c` keeps the APC. The DMA engine hears from the codec through `CS4231CodecOps` (`reg_written`, `play_feed`). No change in behaviour: the vmstate keeps its version, fields and subsections in the same order and sizes (`-dump-vmstate` of an SS-5; the old `regs[16]` is now the codec's four and the APC's twelve), and the `migrate` and `migrate-fifo` cases pass both ways between a binary with it and one without; `sun4m-cs4231-test` 16/16 | ours, on LEMU's CS4231 (0028) | not in QEMU (changes LEMU-origin code, not proposed) |
 | `0323-hw-audio-cs4231-record-through-the-APC-s-capture-DMA` | The SS-5 records: the APC's capture registers (CVA, CC, CNVA, CNC) work as the playback ones do since 0317 (a next buffer moves in at once when the pipe is empty; CI, CMI, CD, CM; GO off, or CEN off while paused, drops the buffers; an unwritable buffer gives EI), CI and CMI set the codec's CI and INT, and the codec records the audiodev's input on a 10 ms clock in the capture format (u-law, A-law, 8-bit, 16-bit LE and BE; ADPCM records silence), handing each tick to the DMA engine in ten parts. New subsection `cs4231/capture`, traces `cs4231_capture_*`. Solaris 2.6, 8 and 9, SunOS 4.1.4 and NetBSD 11.1 record the lab's 400 Hz tone ("Recording through the CS4231") | ours, on LEMU's CS4231 (0028) | not in QEMU (changes LEMU-origin code, not proposed) |
 | `0324-tests-qtest-test-CS4231-capture-on-the-SS-5` | `sun4m-cs4231-test` cases `capture` (load, CI, the next buffer, CMI, reload, GO off), `capture-halt` (NetBSD's `halt_input`), `capture-formats` (A-law, 16-bit BE stereo, mode 1 8-bit), `capture-error` (EI) and `capture-migrate`, with `-audiodev none`: 21 cases in all. The capture cases fail without 0323 and pass with it | ours | not in QEMU (tests LEMU-origin code, not proposed) |
-||||||| Stash base
 | `0325-hw-sparc64-the-sun4v-ldom-machine-a-logical-domain-w` | Tiago Costa's `-M sun4v-ldom`: a sun4v (UltraSPARC T1) logical domain as a guest of a sun4v server sees it. QEMU answers the hypervisor API itself, the CPUs run guest-only, the firmware is `openbios-sun4v` (OpenBIOS 0043) and the devices are served over logical domain channels: virtual disks (`sun4v-vdisk`), virtual network devices on a virtual switch (`sun4v-vnet`), Domain Services, an SNMP agent, the hypervisor console on the first serial port. Up to 64 vCPUs: Solaris 10 runs with several CPUs (not with more than 4 GB; "sparc64: sun4v-ldom"). Ported to 11.1.3: the timer callbacks keep `timer->latched`, the guest-only access fault comes before `0245`'s log, `helper_atomic_bad_asi()` next to our `helper_ld_asi()`, inject-nmi through `nmi_monitor_handler` | [LEMU `a618841e`](https://github.com/tenox7/lemu/commit/a618841e03de7a834d8718e99eae4733c62be5e4), Tiago Costa | not in QEMU (LEMU origin, not proposed) |
 | `0326-hw-sparc64-sun4v-ldom-loads-its-OpenBIOS-as-an-ELF-f` | `openbios-sun4v` is loaded as an ELF file (the build's `openbios-builtin.elf`, as `openbios-sparc64`) | [LEMU `88669586`](https://github.com/tenox7/lemu/commit/886695861804a25987c8e1438a247b8fd21733f0), Tiago Costa | not in QEMU (LEMU origin, not proposed) |
 | `0327-docs-the-sun4v-ldom-machine` | The machine's documentation: `docs/system/sparc/sun4v-ldom.rst` (options, devices, OpenBoot variables, guests tried) and `docs/specs/sun4v-ldom.rst` (the hypervisor API, channels and machine description it implements) | [LEMU `7b0b12b8`](https://github.com/tenox7/lemu/commit/7b0b12b82e2092e33d7342c346c61a6de0a196d8), Tiago Costa | not in QEMU (LEMU origin, not proposed) |
@@ -2361,9 +2359,9 @@ The SS-5 (sun4m; 0331 doesn't touch it) played NetBSD as before on the first bui
 built again and checked with `sun4u-cs4231-test`, `sun4u-ultra5-test` and NetBSD's play under
 OpenBoot (below).
 
-**Not done.** Linux (its `ebus_dma` driver) was not run (since then: "Audio test gaps, part 2"). No sound through a host backend under PVE.
-The auxio power-down bit is kept but does nothing. The pve-manager audio editor was not changed for
-sparc64. OpenBoot's own `SUNW,CS4231` FCode and self-test words were not run.
+**Not done.** Linux (its `ebus_dma` driver) was not run (since then: "Audio test gaps, part 2"). No sound through a host backend under PVE
+(since then: "Sound through PVE", over D-Bus). The auxio power-down bit is kept but does nothing. The pve-manager audio editor
+was not changed for sparc64 (since then it offers only the CS4231: "Sound through PVE"). OpenBoot's own `SUNW,CS4231` FCode and self-test words were not run.
 
 ### The DBRI under OpenBIOS (OpenBIOS 0052, 2026-12-19)
 
@@ -2578,6 +2576,61 @@ irq 5` under OpenBIOS.
 
 Nothing in the model needed changing for Linux on sun4u. Debian 13 under OpenBoot 3.31 was not run
 (its disk isn't in the OpenBoot matrices).
+
+### Sound through PVE (2026-12-19)
+
+Every sound chip end to end through Proxmox VE on a test node: VMs made with `qm`, `audio0:
+device=<chip>,driver=dbus` and `vga: <card>,display=dbus`, the sound heard and fed through QEMU's
+D-Bus display (wsh-lab MCP `audio_capture` and `audio_feed`, 48 kHz out, 44.1 kHz in). Packages:
+pve-qemu-kvm 11.1.3-4+wsh76 (wsh77 for Red Hat 6.2), qemu-server 9.2.24+wsh18 to 9.2.26+wsh2,
+pve-manager 9.3.1+wsh12 and wsh13. The guests are the lab's stored disks and two existing PVE VMs;
+the tone is `_sound.py`'s (3 s, 400 Hz, u-law), played with `audioplay -v 100` (Solaris) or `cat`
+(Linux); 3 s were recorded with `audiorecord -t 3` (Solaris) or `dd` (Linux) and measured in the
+guest with `_sound.py`'s awk program. `qm showcmd` gave `-machine audiodev=dbus-backend0`, `-audiodev
+dbus,...,out.frequency=48000` and `audiodev=` on `-display dbus` for every machine, and no `-device`.
+
+| Machine | Firmware | Guest | Play (D-Bus), guest `real` | Record (D-Bus) |
+| --- | --- | --- | --- | --- |
+| SS-20 | `ss20_v2.25_rom` | Solaris 2.6 | 3.00 s, 400 Hz, -12.3 dBFS; 3.2 s | 24,000 bytes, 3.00 s, 399.8 Hz |
+| SS-20 | `ss20_v2.25_rom` | Solaris 9 | 3.00 s, 400 Hz, -12.3 dBFS; 3.1 s | 3.00 s, 399.8 Hz |
+| SS-20 | OpenBIOS | Solaris 2.6 | 3.00 s, 400 Hz, -12.3 dBFS; 3.0 s | 3.00 s, 399.8 Hz |
+| SS-10 | `ss10_v2.25_rom` | Solaris 2.6 (`boot -r` once: slot f) | 3.00 s, 400 Hz, -12.3 dBFS; 3.1 s | 3.00 s, 399.8 Hz |
+| SS-10 | OpenBIOS | Solaris 2.6 | 3.00 s, 400 Hz, -12.3 dBFS; 3.3 s | 3.00 s, 399.8 Hz |
+| SS-5 | OpenBIOS | Solaris 2.6 | 2.99 s, 400 Hz, -12.3 dBFS; 3.2 s | 2.99 s (from 10 ms in), 399.8 Hz |
+| SS-5 | `ss5.bin` | Solaris 2.6 | the same; 3.1 s | the same |
+| SS-5 | OpenBIOS | Red Hat 6.2 (`cs4231.o`) | 2.99 s, 400 Hz, -12.3 dBFS; `cat` 3.08 s (wsh77) | 2.99 s, 399.8 Hz |
+| sun4u | OpenBoot 3.31 | Solaris 10 1/13 | 2.99 s, 400 Hz, -10.3 dBFS; 3.9 s | 2.99 s, 400.9 Hz |
+| sun4u | OpenBIOS | Solaris 10 1/13 (`devfsadm -i audiocs`) | the same; 3.1 s | the same |
+
+No run had a gap (largest 0.02 ms) or an odd half period. `audio_capture` gives 2.99 s on the CS4231
+(2,391 half periods) and 3.00 s on the DBRI (2,398); one SS-5 stream kept as a wav file had 144,000
+frames of tone (3.000 s) with half periods of 59 and 61 samples throughout, so the 2.99 is the
+measure's, not lost sound. The level through D-Bus is that of the PCM
+QEMU sends: the guest's mixer volume comes as a separate value (148 of 255 here) for the D-Bus
+client to apply, so the peaks are above those of the `wav` backend (Red Hat 6.2: -33.6 dBFS in
+`wav`, -12.3 over D-Bus). On pve-qemu-kvm wsh76 Red Hat 6.2's `cat` to `/dev/audio` on the SS-5
+played the whole tone (2.995 s with `driver=wav`) and never returned; on wsh77 (0339) it returns
+after 3.08 s.
+
+**Found and fixed in this round:**
+- The pve-manager audio editor offered the x86 cards and SPICE on sparc64, all of which qemu-server
+  refuses on sun4u; it now offers only `CS4231 (Ultra 5/10, built in)` and no SPICE
+  (`sparc64Profile.audio`), under both firmwares.
+- qemu-server's refusal of SPICE on sparc32 and sparc64 listed `alsa, none, pa, pipewire` and left
+  out `dbus` and `wav`, which it takes.
+
+**Limits seen:**
+- `driver=dbus` needs a framebuffer with `display=dbus`; with `vga: serial0` (and so always on the
+  LX, whose displays are `serial0` and `none`) qemu-server refuses it, so a VM with a serial console
+  can be heard only through `alsa`, `pa`, `pipewire` or `wav`, and fed by none of them.
+- A disk installed on another sun4m machine needs its `/dev` links redone: the SS-20's Solaris 2.6
+  disk stops on the SS-5 at the mount of `/usr`, even with `boot -r`; on the SS-10 it needs `boot
+  -r` once for the DBRI in slot f. Solaris 10 under OpenBIOS on sun4u needs `devfsadm -i audiocs`
+  (its node is `ebus@1/SUNW,CS4231@14,7000`, OpenBoot's `@14,200000`).
+
+Not run through PVE: the LX, SunOS 4.1.x, NetBSD, Linux on the DBRI and on sun4u, and the web UI's
+dialog with a real login (its logic was run in the browser on the node's own pve-manager page, with
+the VM configurations handed to it).
 
 ### SS-10 and SS-20
 

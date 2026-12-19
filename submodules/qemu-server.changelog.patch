@@ -1,8 +1,15 @@
 diff --git a/debian/changelog b/debian/changelog
-index 573abf11..cfde52a9 100644
+index 573abf11..50476a0b 100644
 --- a/debian/changelog
 +++ b/debian/changelog
-@@ -1,10 +1,23 @@
+@@ -1,10 +1,30 @@
++qemu-server (9.2.26+wsh3) trixie; urgency=medium
++
++  * fix(pve-manager): offer only the Ultra 5/10's CS4231 in the sparc64
++    audio editor (#774)
++
++ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Sat, 19 Dec 2026 19:14:35 +0000
++
 +qemu-server (9.2.26+wsh2) trixie; urgency=medium
 +
 +  * feat(qemu-server): Rage Pro video memory for 24-bit colour on sun4u
