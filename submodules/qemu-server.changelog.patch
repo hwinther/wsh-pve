@@ -1,8 +1,15 @@
 diff --git a/debian/changelog b/debian/changelog
-index 573abf11..da7b87e1 100644
+index 573abf11..cfde52a9 100644
 --- a/debian/changelog
 +++ b/debian/changelog
-@@ -1,10 +1,16 @@
+@@ -1,10 +1,23 @@
++qemu-server (9.2.26+wsh2) trixie; urgency=medium
++
++  * feat(qemu-server): Rage Pro video memory for 24-bit colour on sun4u
++    (#772)
++
++ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Sat, 19 Dec 2026 17:23:42 +0000
++
 +qemu-server (9.2.26+wsh1) trixie; urgency=medium
 +
 +  * fix(qemu-server): refresh the patch for upstream 9.2.26 (#771)
