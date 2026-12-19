@@ -1,0 +1,644 @@
+diff -ruN a/fixincludes/fixincl.x b/fixincludes/fixincl.x
+--- a/fixincludes/fixincl.x
++++ b/fixincludes/fixincl.x
+@@ -7056,6 +7056,92 @@
+ 
+ /* * * * * * * * * * * * * * * * * * * * * * * * * *
+  *
++ *  Description of Solaris_Int_Types fix
++ */
++tSCC zSolaris_Int_TypesName[] =
++     "solaris_int_types";
++
++/*
++ *  File name selection pattern
++ */
++tSCC zSolaris_Int_TypesList[] =
++  "sys/int_types.h\0";
++/*
++ *  Machine/OS name selection pattern
++ */
++#define apzSolaris_Int_TypesMachs (const char**)NULL
++
++/*
++ *  content selection pattern - do fix if pattern found
++ */
++tSCC zSolaris_Int_TypesSelect0[] =
++       "__STDC__ - 0 == 0";
++
++/*
++ *  content bypass pattern - skip fix if pattern found
++ */
++tSCC zSolaris_Int_TypesBypass0[] =
++       "_LONGLONG_TYPE";
++
++#define    SOLARIS_INT_TYPES_TEST_CT  2
++static tTestDesc aSolaris_Int_TypesTests[] = {
++  { TT_NEGREP,   zSolaris_Int_TypesBypass0, (regex_t*)NULL },
++  { TT_EGREP,    zSolaris_Int_TypesSelect0, (regex_t*)NULL }, };
++
++/*
++ *  Fix Command Arguments for Solaris_Int_Types
++ */
++static const char* apzSolaris_Int_TypesPatch[] = {
++    "format",
++    "(defined(_STDC_C99) || !defined(_STRICT_STDC) || defined(__GNUC__))",
++    (char*)NULL };
++
++/* * * * * * * * * * * * * * * * * * * * * * * * * *
++ *
++ *  Description of Solaris_Longjmp_Noreturn fix
++ */
++tSCC zSolaris_Longjmp_NoreturnName[] =
++     "solaris_longjmp_noreturn";
++
++/*
++ *  File name selection pattern
++ */
++tSCC zSolaris_Longjmp_NoreturnList[] =
++  "iso/setjmp_iso.h\0";
++/*
++ *  Machine/OS name selection pattern
++ */
++tSCC* apzSolaris_Longjmp_NoreturnMachs[] = {
++        "*-*-solaris2*",
++        (const char*)NULL };
++
++/*
++ *  content selection pattern - do fix if pattern found
++ */
++tSCC zSolaris_Longjmp_NoreturnSelect0[] =
++       "(.*longjmp\\(jmp_buf.*[^)]+\\));";
++
++/*
++ *  content bypass pattern - skip fix if pattern found
++ */
++tSCC zSolaris_Longjmp_NoreturnBypass0[] =
++       "__NORETURN";
++
++#define    SOLARIS_LONGJMP_NORETURN_TEST_CT  2
++static tTestDesc aSolaris_Longjmp_NoreturnTests[] = {
++  { TT_NEGREP,   zSolaris_Longjmp_NoreturnBypass0, (regex_t*)NULL },
++  { TT_EGREP,    zSolaris_Longjmp_NoreturnSelect0, (regex_t*)NULL }, };
++
++/*
++ *  Fix Command Arguments for Solaris_Longjmp_Noreturn
++ */
++static const char* apzSolaris_Longjmp_NoreturnPatch[] = {
++    "format",
++    "%1 __attribute__ ((__noreturn__));",
++    (char*)NULL };
++
++/* * * * * * * * * * * * * * * * * * * * * * * * * *
++ *
+  *  Description of Solaris_Math_1 fix
+  */
+ tSCC zSolaris_Math_1Name[] =
+@@ -7448,6 +7534,50 @@
+ 
+ /* * * * * * * * * * * * * * * * * * * * * * * * * *
+  *
++ *  Description of Solaris_Mutex_Init_2 fix
++ */
++tSCC zSolaris_Mutex_Init_2Name[] =
++     "solaris_mutex_init_2";
++
++/*
++ *  File name selection pattern
++ */
++tSCC zSolaris_Mutex_Init_2List[] =
++  "pthread.h\0";
++/*
++ *  Machine/OS name selection pattern
++ */
++tSCC* apzSolaris_Mutex_Init_2Machs[] = {
++        "*-*-solaris2.[0-9]",
++        "*-*-solaris2.[0-9][!0-9]*",
++        (const char*)NULL };
++
++/*
++ *  content selection pattern - do fix if pattern found
++ */
++tSCC zSolaris_Mutex_Init_2Select0[] =
++       "@\\(#\\)pthread.h[ \t]+1.[0-9]+[ \t]+[0-9/]+ SMI";
++
++#define    SOLARIS_MUTEX_INIT_2_TEST_CT  1
++static tTestDesc aSolaris_Mutex_Init_2Tests[] = {
++  { TT_EGREP,    zSolaris_Mutex_Init_2Select0, (regex_t*)NULL }, };
++
++/*
++ *  Fix Command Arguments for Solaris_Mutex_Init_2
++ */
++static const char* apzSolaris_Mutex_Init_2Patch[] = {
++    "format",
++    "#if __STDC__ - 0 == 0 && !defined(_NO_LONGLONG)\n\
++%0\n\
++#else\n\
++%1, {0}}%4\n\
++#endif",
++    "(^#define[ \t]+PTHREAD_(MUTEX|COND)_INITIALIZER[ \t]+(|/*.**/[ \t]*\\\\\n\
++[ \t]*)\\{.*),[ \t]*0\\}(|[ \t].*)$",
++    (char*)NULL };
++
++/* * * * * * * * * * * * * * * * * * * * * * * * * *
++ *
+  *  Description of Solaris_Once_Init_1 fix
+  */
+ tSCC zSolaris_Once_Init_1Name[] =
+@@ -7486,6 +7616,49 @@
+ 
+ /* * * * * * * * * * * * * * * * * * * * * * * * * *
+  *
++ *  Description of Solaris_Once_Init_2 fix
++ */
++tSCC zSolaris_Once_Init_2Name[] =
++     "solaris_once_init_2";
++
++/*
++ *  File name selection pattern
++ */
++tSCC zSolaris_Once_Init_2List[] =
++  "pthread.h\0";
++/*
++ *  Machine/OS name selection pattern
++ */
++tSCC* apzSolaris_Once_Init_2Machs[] = {
++        "*-*-solaris2.[0-9]",
++        "*-*-solaris2.[0-9][!0-9]*",
++        (const char*)NULL };
++
++/*
++ *  content selection pattern - do fix if pattern found
++ */
++tSCC zSolaris_Once_Init_2Select0[] =
++       "@\\(#\\)pthread.h[ \t]+1.[0-9]+[ \t]+[0-9/]+ SMI";
++
++#define    SOLARIS_ONCE_INIT_2_TEST_CT  1
++static tTestDesc aSolaris_Once_Init_2Tests[] = {
++  { TT_EGREP,    zSolaris_Once_Init_2Select0, (regex_t*)NULL }, };
++
++/*
++ *  Fix Command Arguments for Solaris_Once_Init_2
++ */
++static const char* apzSolaris_Once_Init_2Patch[] = {
++    "format",
++    "#if __STDC__ - 0 == 0 && !defined(_NO_LONGLONG)\n\
++%0\n\
++#else\n\
++%1{0}, {0}, {0}, {%3}%4\n\
++#endif",
++    "(^#define[ \t]+PTHREAD_ONCE_INIT[ \t]+\\{\\{)(0, 0, 0, )(PTHREAD_[A-Z_]+)(\\}\\})[ \t]*$",
++    (char*)NULL };
++
++/* * * * * * * * * * * * * * * * * * * * * * * * * *
++ *
+  *  Description of Solaris_Posix_Spawn_Restrict fix
+  */
+ tSCC zSolaris_Posix_Spawn_RestrictName[] =
+@@ -7771,6 +7944,51 @@
+ 
+ /* * * * * * * * * * * * * * * * * * * * * * * * * *
+  *
++ *  Description of Solaris_Sys_Va_List fix
++ */
++tSCC zSolaris_Sys_Va_ListName[] =
++     "solaris_sys_va_list";
++
++/*
++ *  File name selection pattern
++ */
++tSCC zSolaris_Sys_Va_ListList[] =
++  "sys/va_list.h\0";
++/*
++ *  Machine/OS name selection pattern
++ */
++tSCC* apzSolaris_Sys_Va_ListMachs[] = {
++        "*-*-solaris2.9",
++        (const char*)NULL };
++
++/*
++ *  content selection pattern - do fix if pattern found
++ */
++tSCC zSolaris_Sys_Va_ListSelect0[] =
++       "#if.*__STDC__.*\n\
++typedef void \\*__va_list;\n\
++#else\n\
++typedef char \\*__va_list;\n\
++#endif";
++
++#define    SOLARIS_SYS_VA_LIST_TEST_CT  1
++static tTestDesc aSolaris_Sys_Va_ListTests[] = {
++  { TT_EGREP,    zSolaris_Sys_Va_ListSelect0, (regex_t*)NULL }, };
++
++/*
++ *  Fix Command Arguments for Solaris_Sys_Va_List
++ */
++static const char* apzSolaris_Sys_Va_ListPatch[] = {
++    "format",
++    "#ifdef __GNUC__\n\
++typedef __builtin_va_list __va_list;\n\
++#else\n\
++%0\n\
++#endif",
++    (char*)NULL };
++
++/* * * * * * * * * * * * * * * * * * * * * * * * * *
++ *
+  *  Description of Statsswtch fix
+  */
+ tSCC zStatsswtchName[] =
+@@ -9818,9 +10036,9 @@
+  *
+  *  List of all fixes
+  */
+-#define REGEX_COUNT          276
++#define REGEX_COUNT          283
+ #define MACH_LIST_SIZE_LIMIT 187
+-#define FIX_COUNT            240
++#define FIX_COUNT            245
+ 
+ /*
+  *  Enumerate the fixes
+@@ -9997,6 +10215,8 @@
+     SOLARIS_INT_LIMITS_1_FIXIDX,
+     SOLARIS_INT_LIMITS_2_FIXIDX,
+     SOLARIS_INT_LIMITS_3_FIXIDX,
++    SOLARIS_INT_TYPES_FIXIDX,
++    SOLARIS_LONGJMP_NORETURN_FIXIDX,
+     SOLARIS_MATH_1_FIXIDX,
+     SOLARIS_MATH_10_FIXIDX,
+     SOLARIS_MATH_2_FIXIDX,
+@@ -10006,7 +10226,9 @@
+     SOLARIS_MATH_9_FIXIDX,
+     SOLARIS_MATH_11_FIXIDX,
+     SOLARIS_MATH_12_FIXIDX,
++    SOLARIS_MUTEX_INIT_2_FIXIDX,
+     SOLARIS_ONCE_INIT_1_FIXIDX,
++    SOLARIS_ONCE_INIT_2_FIXIDX,
+     SOLARIS_POSIX_SPAWN_RESTRICT_FIXIDX,
+     SOLARIS_POW_INT_OVERLOAD_FIXIDX,
+     SOLARIS_RWLOCK_INIT_1_FIXIDX,
+@@ -10014,6 +10236,7 @@
+     SOLARIS_STD_GETS_CXX14_FIXIDX,
+     SOLARIS_STDIO_TAG_FIXIDX,
+     SOLARIS_STDLIB_NORETURN_FIXIDX,
++    SOLARIS_SYS_VA_LIST_FIXIDX,
+     STATSSWTCH_FIXIDX,
+     STDIO_STDARG_H_FIXIDX,
+     STDIO_VA_LIST_FIXIDX,
+@@ -10924,6 +11147,16 @@
+      SOLARIS_INT_LIMITS_3_TEST_CT, FD_MACH_ONLY | FD_SUBROUTINE,
+      aSolaris_Int_Limits_3Tests,   apzSolaris_Int_Limits_3Patch, 0 },
+ 
++  {  zSolaris_Int_TypesName,    zSolaris_Int_TypesList,
++     apzSolaris_Int_TypesMachs,
++     SOLARIS_INT_TYPES_TEST_CT, FD_MACH_ONLY | FD_SUBROUTINE,
++     aSolaris_Int_TypesTests,   apzSolaris_Int_TypesPatch, 0 },
++
++  {  zSolaris_Longjmp_NoreturnName,    zSolaris_Longjmp_NoreturnList,
++     apzSolaris_Longjmp_NoreturnMachs,
++     SOLARIS_LONGJMP_NORETURN_TEST_CT, FD_MACH_ONLY | FD_SUBROUTINE,
++     aSolaris_Longjmp_NoreturnTests,   apzSolaris_Longjmp_NoreturnPatch, 0 },
++
+   {  zSolaris_Math_1Name,    zSolaris_Math_1List,
+      apzSolaris_Math_1Machs,
+      SOLARIS_MATH_1_TEST_CT, FD_MACH_ONLY | FD_SUBROUTINE,
+@@ -10969,11 +11202,21 @@
+      SOLARIS_MATH_12_TEST_CT, FD_MACH_ONLY,
+      aSolaris_Math_12Tests,   apzSolaris_Math_12Patch, 0 },
+ 
++  {  zSolaris_Mutex_Init_2Name,    zSolaris_Mutex_Init_2List,
++     apzSolaris_Mutex_Init_2Machs,
++     SOLARIS_MUTEX_INIT_2_TEST_CT, FD_MACH_ONLY | FD_SUBROUTINE,
++     aSolaris_Mutex_Init_2Tests,   apzSolaris_Mutex_Init_2Patch, 0 },
++
+   {  zSolaris_Once_Init_1Name,    zSolaris_Once_Init_1List,
+      apzSolaris_Once_Init_1Machs,
+      SOLARIS_ONCE_INIT_1_TEST_CT, FD_MACH_ONLY | FD_SUBROUTINE,
+      aSolaris_Once_Init_1Tests,   apzSolaris_Once_Init_1Patch, 0 },
+ 
++  {  zSolaris_Once_Init_2Name,    zSolaris_Once_Init_2List,
++     apzSolaris_Once_Init_2Machs,
++     SOLARIS_ONCE_INIT_2_TEST_CT, FD_MACH_ONLY | FD_SUBROUTINE,
++     aSolaris_Once_Init_2Tests,   apzSolaris_Once_Init_2Patch, 0 },
++
+   {  zSolaris_Posix_Spawn_RestrictName,    zSolaris_Posix_Spawn_RestrictList,
+      apzSolaris_Posix_Spawn_RestrictMachs,
+      SOLARIS_POSIX_SPAWN_RESTRICT_TEST_CT, FD_MACH_ONLY | FD_SUBROUTINE,
+@@ -11009,6 +11252,11 @@
+      SOLARIS_STDLIB_NORETURN_TEST_CT, FD_MACH_ONLY | FD_SUBROUTINE,
+      aSolaris_Stdlib_NoreturnTests,   apzSolaris_Stdlib_NoreturnPatch, 0 },
+ 
++  {  zSolaris_Sys_Va_ListName,    zSolaris_Sys_Va_ListList,
++     apzSolaris_Sys_Va_ListMachs,
++     SOLARIS_SYS_VA_LIST_TEST_CT, FD_MACH_ONLY | FD_SUBROUTINE,
++     aSolaris_Sys_Va_ListTests,   apzSolaris_Sys_Va_ListPatch, 0 },
++
+   {  zStatsswtchName,    zStatsswtchList,
+      apzStatsswtchMachs,
+      STATSSWTCH_TEST_CT, FD_MACH_ONLY | FD_SUBROUTINE,
+diff -ruN a/fixincludes/inclhack.def b/fixincludes/inclhack.def
+--- a/fixincludes/inclhack.def
++++ b/fixincludes/inclhack.def
+@@ -3590,6 +3590,42 @@
+ };
+ 
+ /*
++ * Sun Solaris up to 9 has a version of sys/int_types.h that forbids use
++ * of Standard C99 64-bit types in 32-bit mode.
++ */
++fix = {
++    hackname  = solaris_int_types;
++    select    = "__STDC__ - 0 == 0";
++    bypass    = "_LONGLONG_TYPE";
++    files     = sys/int_types.h;
++    c_fix     = format;
++    c_fix_arg =
++    "(defined(_STDC_C99) || !defined(_STRICT_STDC) || defined(__GNUC__))";
++    test_text =
++    "#if __STDC__ - 0 == 0 && !defined(_NO_LONGLONG)\n"
++    "typedef	long long		int64_t;\n"
++    "#endif\n\n"
++    "#if defined(_LP64) || (__STDC__ - 0 == 0 && !defined(_NO_LONGLONG))\n"
++    "typedef int64_t			intmax_t;\n"
++    "#endif";
++};
++
++/*
++ *  Before Solaris 10, <iso/setjmp_iso.h> doesn't mark longjump noreturn.
++ */
++fix = {
++    hackname  = solaris_longjmp_noreturn;
++    mach      = "*-*-solaris2*";
++    files     = "iso/setjmp_iso.h";
++    bypass    = "__NORETURN";
++    select    = "(.*longjmp\\(jmp_buf.*[^)]+\\));";
++    c_fix     = format;
++    c_fix_arg = "%1 __attribute__ ((__noreturn__));";
++
++    test_text = "extern void longjmp(jmp_buf, int);";
++};
++
++/*
+  * Sun Solaris 10 defines several C99 math macros in terms of
+  * builtins specific to the Studio compiler, in particular not
+  * compatible with the GNU compiler.
+@@ -3811,6 +3847,44 @@
+ };
+ 
+ /*
++ * Sun Solaris defines PTHREAD_MUTEX_INITIALIZER with a trailing
++ * "0" for the last field of the pthread_mutex_t structure, which is
++ * of type upad64_t, which itself is typedef'd to int64_t, but with
++ * __STDC__ defined (e.g. by -ansi) it is a union. So change the
++ * initializer to "{0}" instead
++ */
++fix = {
++    hackname = solaris_mutex_init_2;
++    select = '@\(#\)pthread.h' "[ \t]+1.[0-9]+[ \t]+[0-9/]+ SMI";
++    files = pthread.h;
++    /*
++     * On Solaris 10, this fix is unnecessary because upad64_t is
++     * always defined correctly regardless of the definition of the
++     * __STDC__ macro.  The first "mach" pattern matches up to
++     * solaris9.  The second "mach" pattern will not match any two (or
++     * more) digit solaris version, but it will match e.g. 2.5.1.
++     */
++    mach = '*-*-solaris2.[0-9]', '*-*-solaris2.[0-9][!0-9]*';
++    c_fix = format;
++    c_fix_arg = "#if __STDC__ - 0 == 0 && !defined(_NO_LONGLONG)\n"
++                "%0\n"
++                "#else\n"
++                "%1, {0}}%4\n"
++                "#endif";
++    c_fix_arg = "(^#define[ \t]+PTHREAD_(MUTEX|COND)_INITIALIZER[ \t]+"
++                "(|/\*.*\*/[ \t]*\\\\\n[ \t]*)\\{.*)"
++                ",[ \t]*0\\}" "(|[ \t].*)$";
++    test_text =
++    '#ident "@(#)pthread.h  1.26  98/04/12 SMI"'"\n"
++    "#define PTHREAD_MUTEX_INITIALIZER\t{{{0},0}, {{{0}}}, 0}\n"
++    "#define PTHREAD_COND_INITIALIZER\t{{{0}, 0}, 0}\t/* DEFAULTCV */\n"
++    "#define	PTHREAD_MUTEX_INITIALIZER		/* = DEFAULTMUTEX */	\\\\\n"
++    "	{{0, 0, 0, DEFAULT_TYPE, _MUTEX_MAGIC}, {{{0}}}, 0}\n"
++    "#define	PTHREAD_COND_INITIALIZER		/* = DEFAULTCV */	\\\\\n"
++    "	{{{0, 0, 0, 0}, DEFAULT_TYPE, _COND_MAGIC}, 0}";
++};
++
++/*
+  * Sun Solaris defines PTHREAD_ONCE_INIT as an array containing a
+  * structure.  As such, it need two levels of brackets, but only
+  * contains one.  Wrap the macro definition in an extra layer.
+@@ -3829,6 +3903,38 @@
+ };
+ 
+ /*
++ * Sun Solaris defines PTHREAD_ONCE_INIT with a "0" for some
++ *  fields of the pthread_once_t structure, which are of type
++ *  upad64_t, which itself is typedef'd to int64_t, but with __STDC__
++ *  defined (e.g. by -ansi) it is a union. So change the initializer
++ *  to "{0}" instead.  This test relies on solaris_once_init_1.
++ */
++fix = {
++    hackname = solaris_once_init_2;
++    select = '@\(#\)pthread.h' "[ \t]+1.[0-9]+[ \t]+[0-9/]+ SMI";
++    files = pthread.h;
++    /*
++     * On Solaris 10, this fix is unnecessary because upad64_t is
++     * always defined correctly regardless of the definition of the
++     * __STDC__ macro.  The first "mach" pattern matches up to
++     * solaris9.  The second "mach" pattern will not match any two (or
++     * more) digit solaris version, but it will match e.g. 2.5.1.
++     */
++    mach = '*-*-solaris2.[0-9]', '*-*-solaris2.[0-9][!0-9]*';
++    c_fix = format;
++    c_fix_arg = "#if __STDC__ - 0 == 0 && !defined(_NO_LONGLONG)\n"
++                "%0\n"
++                "#else\n"
++                "%1{0}, {0}, {0}, {%3}%4\n"
++                "#endif";
++    c_fix_arg = "(^#define[ \t]+PTHREAD_ONCE_INIT[ \t]+\\{\\{)"
++                "(0, 0, 0, )(PTHREAD_[A-Z_]+)(\\}\\})[ \t]*$";
++    test_text =
++    '#ident "@(#)pthread.h  1.26  98/04/12 SMI"'"\n"
++    "#define PTHREAD_ONCE_INIT\t{{0, 0, 0, PTHREAD_ONCE_NOTDONE}}\n";
++};
++
++/*
+  * Solaris 10+ <spawn.h> uses char *const argv[_RESTRICT_KYWD] in the
+  * posix_spawn declarations, which doesn't work with C++.
+  */
+@@ -3956,6 +4062,33 @@
+ };
+ 
+ /*
++ * On Solaris 9, __va_list needs to become a typedef for
++ * __builtin_va_list to make -Wmissing-format-attribute work.
++ */
++fix = {
++    hackname = solaris_sys_va_list;
++    files    = sys/va_list.h;
++    mach     = '*-*-solaris2.9';
++    select   = "#if.*__STDC__.*\n"
++	       "typedef void \\*__va_list;\n"
++	       "#else\n"
++	       "typedef char \\*__va_list;\n"
++	       "#endif";
++
++    c_fix    = format;
++    c_fix_arg = "#ifdef __GNUC__\n"
++		"typedef __builtin_va_list __va_list;\n"
++		"#else\n"
++		"%0\n"
++		"#endif";
++    test_text = "#if defined(__STDC__) && !defined(__ia64)\n"
++    		"typedef void *__va_list;\n"
++	        "#else\n"
++	        "typedef char *__va_list;\n"
++	        "#endif";
++};
++
++/*
+  *  a missing semi-colon at the end of the statsswtch structure definition.
+  */
+ fix = {
+diff -ruN a/gcc/config/sol2.h b/gcc/config/sol2.h
+--- a/gcc/config/sol2.h
++++ b/gcc/config/sol2.h
+@@ -411,7 +411,12 @@
+ /* Solaris 10 has the float and long double forms of math functions.
+    We redefine this hook so the version from elfos.h header won't be used.  */
+ #undef TARGET_LIBC_HAS_FUNCTION
++#ifdef TARGET_SOLARIS_9
++/* Solaris 9 lacks the C99 float and long double math functions.  */
++#define TARGET_LIBC_HAS_FUNCTION no_c99_libc_has_function
++#else
+ #define TARGET_LIBC_HAS_FUNCTION default_libc_has_function
++#endif
+ 
+ extern GTY(()) tree solaris_pending_aligns;
+ extern GTY(()) tree solaris_pending_inits;
+diff -ruN a/gcc/config.gcc b/gcc/config.gcc
+--- a/gcc/config.gcc
++++ b/gcc/config.gcc
+@@ -277,8 +277,8 @@
+  | *-*-rtemsaout*			\
+  | *-*-rtemscoff*			\
+  | *-*-solaris2				\
+- | *-*-solaris2.[0-9]			\
+- | *-*-solaris2.[0-9].*			\
++ | *-*-solaris2.[0-8]			\
++ | *-*-solaris2.[0-8].*			\
+  | *-*-sysv*				\
+  | vax-*-vms*				\
+  )
+@@ -830,7 +830,17 @@
+       default_use_cxa_atexit=yes
+       ;;
+   esac
+-  use_gcc_stdint=wrap
++  case ${target} in
++    *-*-solaris2.9*)
++      # Solaris 9 has no <stdint.h> and no C99 libm (removed in GCC 5;
++      # restored here for cross builds, see wsh-pve e2e/sparc/toolchain).
++      use_gcc_stdint=provide
++      tm_defines="${tm_defines} TARGET_SOLARIS_9=1"
++      ;;
++    *)
++      use_gcc_stdint=wrap
++      ;;
++  esac
+   if test x$gnu_ld = xyes; then
+     tm_file="usegld.h ${tm_file}"
+   fi
+diff -ruN a/gcc/gengtype-lex.c b/gcc/gengtype-lex.c
+--- a/gcc/gengtype-lex.c
++++ b/gcc/gengtype-lex.c
+@@ -1,4 +1,3 @@
+-#include "bconfig.h"
+ #line 2 "gengtype-lex.c"
+ 
+ #line 4 "gengtype-lex.c"
+diff -ruN a/libgcc/config.host b/libgcc/config.host
+--- a/libgcc/config.host
++++ b/libgcc/config.host
+@@ -290,6 +290,10 @@
+         # Solaris 10+/SPARC lacks crt1.o and gcrt1.o.
+         extra_parts="$extra_parts crt1.o gcrt1.o"
+         ;;
++      *)
++        # Solaris 9 provides none of crt1.o, crti.o, crtn.o, and gcrt1.o.
++        extra_parts="$extra_parts crt1.o crti.o crtn.o gcrt1.o"
++        ;;
+     esac
+   fi
+   ;;
+diff -ruN a/libstdc++-v3/config/os/solaris/solaris2.10/os_defines.h b/libstdc++-v3/config/os/solaris/solaris2.10/os_defines.h
+--- a/libstdc++-v3/config/os/solaris/solaris2.10/os_defines.h
++++ b/libstdc++-v3/config/os/solaris/solaris2.10/os_defines.h
+@@ -35,5 +35,10 @@
+ #define __CORRECT_ISO_CPP_WCHAR_H_PROTO
+ #endif
+ 
++/* Solaris 9 uses the non-standard CLOCK_HIGHRES instead.  */
++#ifndef CLOCK_MONOTONIC
++#define CLOCK_MONOTONIC CLOCK_HIGHRES
++#endif
++
+ #endif
+ 
+diff -ruN a/libstdc++-v3/configure b/libstdc++-v3/configure
+--- a/libstdc++-v3/configure
++++ b/libstdc++-v3/configure
+@@ -71426,6 +71426,9 @@
+     # turn it on.
+     $as_echo "#define _GLIBCXX_USE_WCHAR_T 1" >>confdefs.h
+ 
++    case "$target" in
++      *-solaris2.9) ;;  # Solaris 9 lacks the C99 functions below
++      *)
+     # These two C99 functions are present only in Solaris >= 10
+     $as_echo "#define HAVE_STRTOF 1" >>confdefs.h
+ 
+@@ -71438,6 +71441,8 @@
+     $as_echo "#define HAVE_MODFF 1" >>confdefs.h
+ 
+     $as_echo "#define HAVE_HYPOT 1" >>confdefs.h
++      ;;
++    esac
+ 
+     ;;
+   *-tpf)
+diff -ruN a/libstdc++-v3/configure.host b/libstdc++-v3/configure.host
+--- a/libstdc++-v3/configure.host
++++ b/libstdc++-v3/configure.host
+@@ -314,7 +314,7 @@
+     echo "Please specify the full version of Solaris, ie. solaris2.10 " 1>&2
+     exit 1
+     ;;
+-  solaris2.1[0-9])
++  solaris2.9 | solaris2.1[0-9])
+     os_include_dir="os/solaris/solaris2.10"
+     ;;
+   tpf)
+diff -ruN a/libstdc++-v3/crossconfig.m4 b/libstdc++-v3/crossconfig.m4
+--- a/libstdc++-v3/crossconfig.m4
++++ b/libstdc++-v3/crossconfig.m4
+@@ -212,6 +212,9 @@
+     # All of the dependencies for wide character support are here, so
+     # turn it on. 
+     AC_DEFINE(_GLIBCXX_USE_WCHAR_T) 
++    case "$target" in
++      *-solaris2.9) ;;  # Solaris 9 lacks the C99 functions below
++      *)
+     # These two C99 functions are present only in Solaris >= 10
+     AC_DEFINE(HAVE_STRTOF)
+     AC_DEFINE(HAVE_STRTOLD)
+@@ -219,6 +222,8 @@
+     AC_DEFINE(HAVE_ISNANF)
+     AC_DEFINE(HAVE_MODFF)
+     AC_DEFINE(HAVE_HYPOT)
++      ;;
++    esac
+     ;;
+   *-tpf)
+     SECTION_FLAGS='-ffunction-sections -fdata-sections'
