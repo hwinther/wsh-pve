@@ -662,6 +662,9 @@ MATRICES["openboot-features"] = [
     ("deb12-cd-obp", "sparc64-boot-cd.py", None, DEB12_CD64, {"GUEST": "debian", **OBP}),
     ("nb111-cd-obp-ati", "sparc64-boot-cd.py", None, NB111_CD64,
      {"GUEST": "netbsd", **OBP, "VGA": "ati", "CONSOLE": "fb", "EXPECT": r"menu-driven tool|Installation.messages"}),
+    # the same on the Creator3D (pve-qemu wsh/0333-0334, OpenBoot runs its FCode from the UPA slot)
+    ("nb111-cd-obp-ffb", "sparc64-boot-cd.py", None, NB111_CD64,
+     {"GUEST": "netbsd", **OBP, "VGA": "ffb", "CONSOLE": "fb", "EXPECT": r"menu-driven tool|Installation.messages"}),
     # the ok prompt: banner, probe-ide, show-devs, devalias and boot-device on ttya, then `boot disk`
     ("obp-ok-ttya", "openboot-prompt.py", "install-sol9-sun4u.raw", None,
      {**OBP, "GUEST": "solaris", "BOOT_CMD": "boot disk"}),

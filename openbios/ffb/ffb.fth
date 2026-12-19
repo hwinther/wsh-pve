@@ -1,0 +1,204 @@
+\ SPDX-License-Identifier: MIT
+\ Copyright (c) 2026 Hans Christian Winther-Sorensen
+\
+\ FCode for QEMU's Sun FFB (Creator3D), written from the open drivers' view
+\ of the card (NetBSD ffb.c and ffbreg.h, OpenBSD creator.c, Linux ffb.c):
+\ the node with its register sets in the order the drivers index them and
+\ the properties they read, and a console drawn by the FBC (rectangle fill,
+\ copy and the FONT register) in 24 bit colour, black on white.
+\
+\ The screen size is two placeholders, 5a5a5a01 (width) and 5a5a5a02
+\ (height), that QEMU fills in when it loads the image.
+
+fcode-version2
+hex
+
+" SUNW,ffb" device-name
+" display" device-type
+" SUNW,501-4788" model
+
+5a5a5a01 constant /width
+5a5a5a02 constant /height
+
+\ One register set: ( offset size -- ) under this UPA port's space,
+\ two address cells and two size cells as in the sun4u root.
+: reg,  ( adr len offset size -- adr' len' )
+   >r my-address + my-space encode-phys encode+
+   0 encode-int encode+  r> encode-int encode+
+;
+0 0 encode-bytes
+   00000000  00800000 reg,   \ 0  prom, strapping, dac, fbc, kernel regs
+   00400000  00002000 reg,   \ 1  dac
+   00600000  00002000 reg,   \ 2  fbc
+   01000000  00400000 reg,   \ 3  dfb8r
+   01400000  00400000 reg,   \ 4  dfb8g
+   01800000  00400000 reg,   \ 5  dfb8b
+   01c00000  00400000 reg,   \ 6  dfb8x
+   02000000  01000000 reg,   \ 7  dfb24
+   03000000  01000000 reg,   \ 8  dfb32
+   04000000  00400000 reg,   \ 9  sfb8r
+   04400000  00400000 reg,   \ 10 sfb8g
+   04800000  00400000 reg,   \ 11 sfb8b
+   04c00000  00400000 reg,   \ 12 sfb8x
+   05000000  01000000 reg,   \ 13 sfb32
+   06000000  02000000 reg,   \ 14 sfb64
+   09000000  00800000 reg,   \ 15 dfb422a
+" reg" property
+
+\ The UPA port: Solaris's root nexus names the node and routes its
+\ interrupt by it, and faults on a node with upa-portid and no interrupts.
+my-space 1 rshift 1f and encode-int " upa-portid" property
+1 encode-int " interrupts" property
+33 encode-int " board_type" property     \ FFB2+, double buffered, Z buffer
+/width encode-int " width" property
+/height encode-int " height" property
+d# 66 encode-int " v_freq" property
+d# 32 encode-int " depth" property
+d# 8192 encode-int " linebytes" property
+
+\ ---- the FBC -------------------------------------------------------------
+
+-1 value fbc
+: map-fbc  ( -- )
+   my-address 00600000 + my-space 2000 " map-in" $call-parent to fbc
+;
+: fbc!  ( val offset -- )  fbc + rl!  ;
+: fbc@  ( offset -- val )  fbc + rl@  ;
+: fbc-idle  ( -- )  begin  900 fbc@ 03000000 and 0=  until  ;
+
+00ffffff constant white
+00000000 constant black
+: inverted?  ( -- flag )  inverse? inverse-screen? xor  ;
+: fg-color  ( -- color )  inverted? if  white  else  black  then  ;
+: bg-color  ( -- color )  inverted? if  black  else  white  then  ;
+
+\ The pixel processor set for 2D work: no clip, blend, pattern or depth
+\ cue, constant colour, the X byte (the window ID) left alone.
+: ffb-2d  ( -- )
+   fbc-idle
+   041a03 200 fbc!                 \ ppc: ace, dce, vce off, tbe opaque, cs const
+   2000707f 254 fbc!               \ fbc: buffer A, x off, rgb on
+   ffffffff 290 fbc!               \ pmask
+   00010000 31c fbc!               \ fontinc: next line
+;
+
+\ ( color x y w h -- ) fill with the raster op last set
+: rect  ( color x y w h -- )
+   >r >r  rot 208 fbc!  060 fbc!  064 fbc!  r> r>  070 fbc!  074 fbc!
+;
+: fill-rect  ( color x y w h -- )  83 258 fbc!  8 300 fbc!  rect  ;
+: invert-rect  ( x y w h -- )
+   >r >r >r >r  0 r> r> r> r>  8a 258 fbc!  8 300 fbc!  rect
+;
+
+\ ( sx sy dx dy w h -- ) copy a rectangle, overlapping or not (VSCROLL)
+: copy-rect  ( sx sy dx dy w h -- )
+   83 258 fbc!  0b 300 fbc!
+   >r >r  068 fbc!  06c fbc!  060 fbc!  064 fbc!  r> r>  070 fbc!  074 fbc!
+;
+
+\ ---- the console -------------------------------------------------------
+
+: char-x  ( column -- x )  char-width * window-left +  ;
+: line-y  ( line -- y )  char-height * window-top +  ;
+: cursor-xy  ( -- x y )  column# char-x  line# line-y  ;
+: text-width  ( -- w )  #columns char-width *  ;
+
+\ One glyph line in the top bits of a word
+: glyph-line  ( adr -- u )
+   0  fontbytes 0 do  8 lshift  over i + c@ or  loop  nip
+   4 fontbytes - 8 * lshift
+;
+: ffb-draw-character  ( char -- )
+   ffb-2d
+   83 258 fbc!  fg-color 208 fbc!  bg-color 20c fbc!
+   cursor-xy  10 lshift or  314 fbc!  char-width 318 fbc!
+   >font  char-height 0 do  dup glyph-line 320 fbc!  fontbytes +  loop  drop
+;
+: ffb-toggle-cursor  ( -- )  ffb-2d  cursor-xy char-width char-height invert-rect  ;
+: ffb-erase-screen  ( -- )  ffb-2d  bg-color 0 0 screen-width screen-height fill-rect  ;
+: ffb-invert-screen  ( -- )  ffb-2d  0 0 screen-width screen-height invert-rect  ;
+: ffb-blink-screen  ( -- )  ffb-invert-screen ffb-invert-screen  ;
+: ffb-reset-screen  ( -- )  ;
+
+\ ( n -- ) characters right of the cursor move right by n, blanks at the cursor
+: ffb-insert-characters  ( n -- )
+   ffb-2d  #columns column# - min  dup 0> if
+      >r  cursor-xy                     ( x y )
+      over r@ char-width * + over       ( x y x' y )
+      #columns column# - r@ - char-width *  char-height  copy-rect
+      bg-color cursor-xy r> char-width * char-height fill-rect
+   else  drop  then
+;
+\ ( n -- ) n characters at the cursor go, the rest move left, blanks at the end
+: ffb-delete-characters  ( n -- )
+   ffb-2d  #columns column# - min  dup 0> if
+      >r  cursor-xy  over r@ char-width * + over  2swap  ( x' y x y )
+      #columns column# - r@ - char-width *  char-height  copy-rect
+      bg-color  #columns r@ - char-x  line# line-y
+      r> char-width *  char-height  fill-rect
+   else  drop  then
+;
+\ ( n -- ) lines from the cursor's move down by n, blank lines at the cursor
+: ffb-insert-lines  ( n -- )
+   ffb-2d  #lines line# - min  dup 0> if
+      >r  window-left line# line-y  window-left line# r@ + line-y
+      text-width  #lines line# - r@ - char-height *  copy-rect
+      bg-color window-left line# line-y text-width r> char-height * fill-rect
+   else  drop  then
+;
+\ ( n -- ) n lines at the cursor go, the rest move up, blank lines at the end
+: ffb-delete-lines  ( n -- )
+   ffb-2d  #lines line# - min  dup 0> if
+      >r  window-left line# r@ + line-y  window-left line# line-y
+      text-width  #lines line# - r@ - char-height *  copy-rect
+      bg-color window-left #lines r@ - line-y text-width r> char-height *
+      fill-rect
+   else  drop  then
+;
+\ ( line# adr width height -- ) a one bit image, rows of width/8 bytes
+0 value logo-x
+0 value logo-w
+: ffb-draw-logo  ( line# adr width height -- )
+   ffb-2d
+   83 258 fbc!  fg-color 208 fbc!  bg-color 20c fbc!
+   >r to logo-w  swap line-y                     ( adr y )  ( r: height )
+   r> 0 do                                       ( adr y )
+      logo-w 0 do                                ( adr y )
+         dup 10 lshift  window-left i + or  314 fbc!
+         logo-w i - 20 min  318 fbc!
+         over i 8 / + 0
+         4 0 do  8 lshift  over i + c@ or  loop  nip  320 fbc!
+      20 +loop
+      1+  swap logo-w 8 / + swap
+   loop  2drop
+;
+
+\ ---- install -------------------------------------------------------------
+
+-1 value fb
+: ffb-install  ( -- )
+   fbc -1 = if  map-fbc  then
+   fb -1 = if
+      my-address 01000000 + my-space 00400000 " map-in" $call-parent to fb
+   then
+   fb to frame-buffer-adr
+   default-font set-font
+   /width /height d# 80 d# 34 fb8-install
+   ['] ffb-draw-character    to draw-character
+   ['] ffb-toggle-cursor     to toggle-cursor
+   ['] ffb-erase-screen      to erase-screen
+   ['] ffb-invert-screen     to invert-screen
+   ['] ffb-blink-screen      to blink-screen
+   ['] ffb-reset-screen      to reset-screen
+   ['] ffb-insert-characters to insert-characters
+   ['] ffb-delete-characters to delete-characters
+   ['] ffb-insert-lines      to insert-lines
+   ['] ffb-delete-lines      to delete-lines
+   ['] ffb-draw-logo         to draw-logo
+;
+: ffb-remove  ( -- )  ;
+' ffb-install is-install
+' ffb-remove is-remove
+
+fcode-end
