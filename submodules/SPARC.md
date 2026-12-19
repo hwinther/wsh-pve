@@ -238,7 +238,7 @@ maintains the patches.
 | `0285-hw-audio-sun-dbri-a-codec-in-the-speakerbox` | The SS-10 has no codec on the board: its CS4215 is in the SpeakerBox, which sits 8 bits later in the CHI frame than an on-board codec (Linux `cs4215_init()`: `offset = onboard ? 0 : 8`) and is sensed on PIO0 instead of PIO2. A `speakerbox` property (default off) moves the codec's slots 8 bits on and makes REG2 read PIO0 and PIO1 instead of PIO2 and PIO1; the SS-20 and LX are unchanged ("The DBRI under Sun's boot PROMs") | ours, on LEMU's DBRI (0256) | not in QEMU (changes LEMU-origin code, not proposed) |
 | `0286-hw-sparc-sun4m-give-the-ss-10-its-dbri-with-a-speakerbox` | The SS-10 had no DBRI: Sun's 2.25 PROM reads SBus slot f offset `0x8010000` (`0xef8010000`), takes a bus error and makes no node, so Solaris has no `/dev/audio` (`audioplay: cannot stat /dev/audio`). The SS-10 now has the DBRI in slot f at `0x8000000` with its FCode PROM at offset 0 (the PROM's second read) and `speakerbox` on; the PROM makes `SUNW,DBRIe@f,8010000` and Solaris 2.6 plays. The SS-20 keeps slot e with the FCode at `0x1000` | ours, on LEMU's sun4m DBRI wiring (0256) | not in QEMU (changes LEMU-origin code, not proposed) |
 | `0287-tests-qtest-test-the-ss-10-s-dbri-and-the-codec-s-slots` | `sun4m-dbri-test`: SS-10 cases for the registers (REG2 reads PIO0 and PIO1) and the command queue at `0xef8010000`, and a `codec` case on the SS-10, SS-20 and LX that sets up a fixed receive pipe on one 8-bit slot and checks it gets the codec's status byte at its offset (SS-10 bit 56, the others 48) and not 8 bits off; `sun4m-onboard-sbus-test` checks the SS-10's FCode at `0xef8000000`. With the published wsh61 binary the SS-10 cases fail (REG2 0, no FCode) and the SS-20/LX cases pass | ours | not in QEMU (tests LEMU-origin code, not proposed) |
-| `0288-hw-audio-sun-dbri-record-from-the-audiodev-s-input` | The DBRI's receive pipes from the CS4215 filled their descriptors with silence on a 10 ms timer. They now read the machine's audiodev input: an input voice in the codec's format (8 or 16 bits, mono or stereo, its rate) opens when the codec is in data mode with a receive pipe, is read on the same timer, and 16-bit samples are encoded to u-law or A-law for those formats; what the input can't supply is silence. The codec's input gain and source are not modelled. Solaris `audiorecord` and SunOS `dd` record a 400 Hz tone on the SS-10 and SS-20 ("Recording through the DBRI") | ours, on LEMU's DBRI (0256) | not in QEMU (changes LEMU-origin code, not proposed) |
+| `0288-hw-audio-sun-dbri-record-from-the-audiodev-s-input` | The DBRI's receive pipes from the CS4215 filled their descriptors with silence on a 10 ms timer. They now read the machine's audiodev input: an input voice in the codec's format (8 or 16 bits, mono or stereo, its rate) opens when the codec is in data mode with a receive pipe, is read on the same timer, and 16-bit samples are encoded to u-law or A-law for those formats; what the input can't supply is silence. The codec's input gain (since 0341) and source are not modelled. Solaris `audiorecord` and SunOS `dd` record a 400 Hz tone on the SS-10 and SS-20 ("Recording through the DBRI") | ours, on LEMU's DBRI (0256) | not in QEMU (changes LEMU-origin code, not proposed) |
 | `0289-tests-qtest-test-the-dbri-s-recording` | `sun4m-dbri-test` case `record` on the SS-10 and SS-20: with `-audiodev none` (zeros) a u-law receive pipe from the codec's data slots fills one 400-byte descriptor with `0xff` at the codec's rate (part of it after 30 ms of virtual time, all of it by 100 ms), completes it with its size and queues the pipe's BRDY interrupt. The old model wrote the same bytes, so it checks the receive path, not the samples; the lab's record cases check those | ours | not in QEMU (tests LEMU-origin code, not proposed) |
 ||||||| 07c0f15
 | `0300-hw-display-cg3-read-the-colour-map-back` | The cg3's Bt458 reads its colour map back through the same address register and red/green/blue counter as the writes, and its address register reads back; QEMU's cg3 returned 0 for both. The Plan 9 2nd Edition kernel reads colour map entry 0 when its bitblt device starts (`port/devbit.c`) to learn whether pixel 0 is white, and on 0 inverted every pixel value: 8½ on the cg3 had white text on black windows and a white clock face (the cg6 of 0256 reads back and was right). A read gives as many bytes as the access has, the first in the top byte, as a write takes them. Plan 9's 8½ on the cg3 at 1152x900 then draws as on the cg6 ("Plan 9 2nd Edition on sun4m") | ours | not reported |
@@ -269,6 +269,8 @@ maintains the patches.
 | `0338-tests-qtest-test-the-SS-10-s-parallel-port` | `sun4m-onboard-sbus-test` case `ss10/bpp`: the `sun-bpp` region at slot f `0x4800000` on `-M SS-10` and the L64854's device ID in its CSR; fails without 0337 | ours | not in QEMU (tests LEMU-origin code, not proposed) |
 | `0339-hw-audio-cs4231-a-zero-next-count-loads-an-empty-pai` | A zero next playback count written while no next buffer is loaded and the current one is still being taken loads an empty pair: it is taken at the end of the current buffer like any other, with its PI (and PD) when the codec gets there, and PMI once that PI is cleared. A zero count with a next buffer loaded still unloads it, and one for a buffer moved in before the codec got to it (0317) still drops it. Red Hat 6.2's Linux 2.2 (`cs4231.o`, the Sun audio API) writes the next address and count as 0 in the last buffer's PI and frees that buffer only on a later PI with PD and without PMI; the model raised only PMI, and `close()` after a play never returned on the SS-5 (the sound itself was whole). After an underrun the driver loads its next buffer in that PI and writes the same address and count again on the PMI that follows; a next pair equal to the buffer just moved into the current registers (0317), written before the codec got to it, now leaves it loaded once (with only the first part, that buffer played twice: a 4.02 s wav). Known limit: a last buffer already all taken (shorter than the codec's FIFO) gets no such PI. See "Audio test gaps" under "Audio" | ours, on LEMU's CS4231 (0028) | not in QEMU (LEMU-origin code, not proposed) |
 | `0340-tests-qtest-test-the-CS4231-s-zero-next-pair-at-the` | `sun4m-cs4231-test` case `zero-end`: one buffer, a zero next pair written in its PI; PD and PM stay clear while the pair waits, PI with PD and without PMI at the end of the buffer (80-130 ms), PMI held while that PI is pending, then within 2 ms of clearing it, and no other PI; case `zero-reload`: after the empty pair's PI a buffer is loaded and written again on the PMI, as Linux does after an underrun, and plays once (its PMI 80-130 ms after its PI). 24 cases in all, all pass with 0339 | ours | not in QEMU (tests LEMU-origin code, not proposed) |
+| `0341-hw-audio-sun-dbri-the-CS4215-s-input-gain` | The CS4215's input gain (data slots 7 and 8, left and right: 0 to 22.5 dB in 1.5 dB steps; mono takes the left) was not modelled: what the audiodev gave was recorded as it came. Each recorded sample is now multiplied by the gain and clipped to 16 bits before it is companded (u-law, A-law) or stored (16-bit and 8-bit linear); trace `sun_dbri_rec_gain` shows a new setting. The line/microphone choice (IS) is still not modelled. Solaris 2.6 under OpenBIOS on the SS-20 records the lab's tone at -5.8 dBFS with `audiorecord -v 0` (gain 0) and clipped at -0.2 dBFS with `-v 100` (gain 15); before 0341 both read -5.8. The drivers' default (gain 8, 12 dB: Solaris 2.6, NetBSD 11.1, SunOS 4.1.3_U1B) now clips the lab's tone too ("Audio test gaps, part 2") | ours, on LEMU's DBRI (0256) | not in QEMU (changes LEMU-origin code, not proposed) |
+| `0342-tests-qtest-test-the-DBRI-codec-s-input-gain` | `sun4m-dbri-test` case `record-gain` on the SS-10 and SS-20: the record test with the codec's data slots 5-8 sent through a second fixed pipe (gains 12 and 5); the codec must take them (`sun_dbri_rec_gain` in the trace) and silence (`-audiodev none`) must stay u-law `0xff`. 13 cases in all, all pass with 0341 | ours | not in QEMU (tests LEMU-origin code, not proposed) |
 
 The ESCC, cg3, SunOS idle, `%fsr` (0026) and CS4231 sound (0028-0029) patches are by Antoni Sawicki, from [LEMU](https://github.com/tenox7/lemu), a QEMU
 fork for vintage machines (GPLv2, like QEMU). LEMU states that its code won't be sent to QEMU, so we
@@ -2359,7 +2361,7 @@ The SS-5 (sun4m; 0331 doesn't touch it) played NetBSD as before on the first bui
 built again and checked with `sun4u-cs4231-test`, `sun4u-ultra5-test` and NetBSD's play under
 OpenBoot (below).
 
-**Not done.** Linux (its `ebus_dma` driver) was not run (still not: "Audio test gaps"). No sound through a host backend under PVE.
+**Not done.** Linux (its `ebus_dma` driver) was not run (since then: "Audio test gaps, part 2"). No sound through a host backend under PVE.
 The auxio power-down bit is kept but does nothing. The pve-manager audio editor was not changed for
 sparc64. OpenBoot's own `SUNW,CS4231` FCode and self-test words were not run.
 
@@ -2430,7 +2432,7 @@ Linux on the SS-20 under OpenBIOS with the node (the stored disks of the install
 
 Without `-r` (a first run that passed it in `boot-file`) the Solaris 8 disk printed `audioplay:
 cannot stat /dev/audio`, though `prtconf -pv` showed the node. SunOS 4.1.x under OpenBIOS on the SS-10 and SS-20 was not
-run, nor was the SS-20 under OpenBIOS with more than one CPU.
+run (since then: "Audio test gaps, part 2"), nor was the SS-20 under OpenBIOS with more than one CPU.
 
 ### Audio test gaps (pve-qemu `wsh/0339`-`0340`, 2026-12-19)
 
@@ -2500,10 +2502,82 @@ ALSA driver was reworked in later kernels; this one is left out of the matrix.
   links name the SS-20's device paths, and a reconfiguration boot rebuilds them only after `/usr`
   is mounted. The LX needs a disk installed on it (or its `/dev` links made on the SS-20 disk); no
   case was added.
-- SunOS 4.1.x under OpenBIOS on the SS-10 and SS-20 (disks exist): not run.
-- Linux on sun4u (Debian 7 and 13 disks exist): not run.
+- SunOS 4.1.x under OpenBIOS on the SS-10 and SS-20 (disks exist): not run. (Since then: "Audio
+  test gaps, part 2".)
+- Linux on sun4u (Debian 7 and 13 disks exist): not run. (Since then: part 2.)
 - Red Hat 6.2 on the SS-20 under its Sun PROM: not run.
-- The DBRI's record gain.
+- The DBRI's record gain. (Since then: part 2, pve-qemu `wsh/0341`.)
+
+### Audio test gaps, part 2 (pve-qemu `wsh/0341`-`0342`, 2026-12-19)
+
+Lab, 2026-12-19: the lab image of "Audio test gaps" (pve-qemu-kvm 11.1.3-4+wsh75), its
+`qemu-system-sparc` and `qemu-system-sparc64` replaced by builds of the series: first main up to
+0340 (the cases marked "before 0341"), then with 0341-0342. One guest at a time, capped at 3 GB and 2
+CPUs. The tone and its checks are `_sound.py`'s (3 s, 400 Hz).
+
+**Recording on the SS-10, and SunOS 4.1.x under OpenBIOS** (`sound-dbri`; the SS-10's DBRI in
+slot f, its codec in the SpeakerBox):
+
+| Machine, firmware | Guest | What | Result |
+| --- | --- | --- | --- |
+| SS-10, OpenBIOS | Solaris 2.6 (`-r`) | record | 24,000 bytes, 3.0 s at 399.83 Hz (before 0341) |
+| SS-10, its PROM (448 MB) | Solaris 9 (the SS-20 disk, `-r`) | record | 24,000 bytes, 3.0 s at 399.83 Hz, -5.8 dBFS (before 0341) |
+| SS-10, its PROM | NetBSD 11.1 | record | 24,000 bytes, 3.0 s at 399.83 Hz (before 0341) |
+| SS-10, OpenBIOS | NetBSD 11.1 | play (`cat`) | 3.000 s, 400 Hz, -24.7 dBFS, 3.18 s |
+| SS-10, OpenBIOS | NetBSD 11.1 | record | 24,000 bytes, 3.0 s at 399.83 Hz, -11.9 dBFS (before 0341) |
+| SS-10, OpenBIOS | SunOS 4.1.3 | play (`cat`) | 2.989 s, 400 Hz, -17.0 dBFS, 3.07 s |
+| SS-10, OpenBIOS | SunOS 4.1.3 | record (`dd`) | 24,000 bytes, 3.0 s at 399.83 Hz (before 0341) |
+| SS-20, OpenBIOS | SunOS 4.1.3_U1B | play (`cat`) | 2.987 s, 400 Hz, -17.0 dBFS, 3.06 s |
+| SS-20, OpenBIOS | SunOS 4.1.3_U1B | record (`dd`) | 24,000 bytes, 3.0 s at 399.83 Hz (before 0341) |
+
+SunOS 4.1.x under OpenBIOS on the SS-5 was already a case (4.1.4, play and record). The stored
+4.1.3_U1B disk installed on the SS-5 has no sound there: its kernel attaches no audio device (the
+boot lists `esp0`, `le0`, `zs0`, `zs1` and `SUNW,fdtwo0`, nothing on the CS4231) and `cat >
+/dev/audio` fails with "No such device". No case for it.
+
+**The DBRI's record gain (0341).** The CS4215's input gain was not modelled (0288): every driver's
+gain setting recorded the same level. A trace of `sun_dbri_rec_gain` shows what the drivers set:
+Solaris 2.6 gain 0 for `audiorecord -v 0`, 15 for `-v 100`, and 8 (12 dB) by default and again after
+each `audiorecord`; NetBSD 11.1 and SunOS 4.1.3_U1B 8 by default. 0341 applies it. The lab's tone is a
+quarter of full scale in QEMU's stereo input; Solaris 2.6 records it mono at -5.8 dBFS at gain 0 (the
+mono mix adds the two channels), NetBSD at -11.9 dBFS. Solaris 2.6 on the SS-20 under OpenBIOS:
+
+| `audiorecord` | Gain | Before 0341 | With 0341 |
+| --- | --- | --- | --- |
+| `-v 0` | 0 | -5.8 dBFS | -5.8 dBFS |
+| `-v 10` | 1 (1.5 dB) | -5.8 dBFS | -4.4 dBFS |
+| default | 8 (12 dB) | -5.8 dBFS | -0.2 dBFS (clipped) |
+| `-v 100` | 15 (22.5 dB) | -5.8 dBFS | -0.2 dBFS (clipped) |
+
+With the drivers' default gain the lab's tone now clips (NetBSD 11.1 and SunOS 4.1.3_U1B: -0.2 dBFS
+too); the record checks look at the tone's length and frequency and still pass. The cases
+`record-sol26-openbios-ss20-v0` (peak between -8 and -4 dBFS) and `-v100` (above -1.5 dBFS) fail if
+the gain is ignored or stuck. `_sound.py` measures the peak in the guest (u-law's loudest code, the
+largest 16-bit linear sample; not A-law) as `record_peak_dbfs`, and `RECORD_VOLUME` passes
+`audiorecord -v` on Solaris. With 0341 all 18 `record-*` cases of `sound-dbri` pass (the ones above included): 24,000 bytes
+(48,000 linear), 3.0 s at 399.83 Hz; those at the drivers' default gain peak at -0.2 dBFS (16-bit
+linear at 0.0), `-v 0` at -5.8.
+
+**Linux on sun4u** (`sound-sun4u`; the Ultra 5's CS4231 on the ebus, Linux's `snd-sun-cs4231` with
+its `ebus_dma` side). The stored Debian disks have the driver as a module and no `alsa-utils`.
+`sparc64-boot-disk.py` loads `snd-sun-cs4231` and `snd-pcm-oss`, sets the PCM volume through the
+OSS mixer (`SOUND_MIXER_WRITE_PCM` from perl, which also unmutes it: the driver starts with the DAC
+muted), and plays and records with `cat` and `dd` on the OSS `/dev/audio` (8 kHz u-law), as Red Hat
+6.2 does on sun4m. Debian 13's perl refuses an ioctl into a constant ("Modification of a read-only
+value attempted"): the mixer value is a variable. Both kernels print `Sun CS4231 at 0x1fe02007000,
+irq 5` under OpenBIOS.
+
+| Firmware | Guest | What | Result |
+| --- | --- | --- | --- |
+| OpenBIOS | Debian 7 (3.2) | play | 3.0 s, 400 Hz, -32.2 dBFS (PCM at 80), halves of 55-56, `cat` 3.18 s |
+| OpenBIOS | Debian 7 | record | 24,000 bytes, 2.99 s at 399.83 Hz, -5.8 dBFS |
+| OpenBoot 3.31 | Debian 7 | play | 3.0 s, 400 Hz, -32.2 dBFS, `cat` 3.15 s |
+| OpenBoot 3.31 | Debian 7 | record | 24,000 bytes, 2.99 s at 399.83 Hz, -5.8 dBFS |
+| OpenBIOS | Debian 13 (7.0) | play | 3.0 s, 400 Hz, -32.2 dBFS, `cat` 3.29 s |
+| OpenBIOS | Debian 13 | record | 24,000 bytes, 2.99 s at 399.83 Hz, -5.8 dBFS |
+
+Nothing in the model needed changing for Linux on sun4u. Debian 13 under OpenBoot 3.31 was not run
+(its disk isn't in the OpenBoot matrices).
 
 ### SS-10 and SS-20
 

@@ -70,10 +70,10 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index bc240a0..fa92861 100644
+index bc240a0..ae3f40b 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
-@@ -73,3 +73,265 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
+@@ -73,3 +73,267 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
  pve/0060-PVE-backup-vma-reader-fix-verbose-restore-of-disks-b.patch
  pve/0061-PVE-backup-vma-reader-keep-vmstate-data-at-its-offse.patch
  pve/0062-PVE-backup-pbs-process-chunks-in-parallel.patch
@@ -339,6 +339,8 @@ index bc240a0..fa92861 100644
 +wsh/0338-tests-qtest-test-the-SS-10-s-parallel-port.patch
 +wsh/0339-hw-audio-cs4231-a-zero-next-count-loads-an-empty-pai.patch
 +wsh/0340-tests-qtest-test-the-CS4231-s-zero-next-pair-at-the.patch
++wsh/0341-hw-audio-sun-dbri-the-CS4215-s-input-gain.patch
++wsh/0342-tests-qtest-test-the-DBRI-codec-s-input-gain.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -75973,6 +75975,259 @@ index 0000000..fd3b089
 +     qtest_add_func("sun4m-cs4231/capture", test_capture);
 +     qtest_add_func("sun4m-cs4231/capture-halt", test_capture_halt);
 +     qtest_add_func("sun4m-cs4231/capture-formats", test_capture_formats);
+diff --git a/debian/patches/wsh/0341-hw-audio-sun-dbri-the-CS4215-s-input-gain.patch b/debian/patches/wsh/0341-hw-audio-sun-dbri-the-CS4215-s-input-gain.patch
+new file mode 100644
+index 0000000..343261c
+--- /dev/null
++++ b/debian/patches/wsh/0341-hw-audio-sun-dbri-the-CS4215-s-input-gain.patch
+@@ -0,0 +1,137 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] hw/audio/sun-dbri: the CS4215's input gain
++
++The codec's input gain (data slots 7 and 8: 0 to 22.5 dB in 1.5 dB
++steps, left and right; mono takes the left) was not modelled: what the
++audiodev gave was recorded as it came, whatever gain the driver set.
++Each recorded sample is now multiplied by the gain and clipped to 16
++bits before it is companded (u-law, A-law) or stored (16-bit and 8-bit
++linear). Solaris's `audiorecord -v` and the record gain of the other
++drivers change the recording's level as on the machine. The trace
++event sun_dbri_rec_gain shows a new setting.
++
++The line/microphone choice (slot 8's IS bit) is still not modelled.
++Nothing new is migrated: the data slots already are.
++
++Forwarded: no (changes LEMU-origin code, not for QEMU)
++---
++diff --git a/hw/audio/sun-dbri.c b/hw/audio/sun-dbri.c
++--- a/hw/audio/sun-dbri.c
+++++ b/hw/audio/sun-dbri.c
++@@ -20,9 +20,9 @@
++  *
++  * Not implemented: ISDN (NT/TE), HDLC, the test commands and
++  * non-contiguous time slots. The CS4215 is modelled as far as the format,
++- * sample rate and output attenuation go. Recording reads the machine's
++- * audiodev input, without the codec's input gain and source selection;
++- * a backend without input (wav) records silence.
+++ * sample rate, output attenuation and input gain go. Recording reads the
+++ * machine's audiodev input, without the codec's source selection (line or
+++ * microphone); a backend without input (wav) records silence.
++  *
++  * Copyright (c) 2026
++  *
++@@ -135,6 +135,8 @@
++ #define CS4215_DFR_LINEAR8  3
++ #define CS4215_DFR_STEREO   (1 << 2)
++ #define CS4215_VERSION  0x01
+++/* data slots 7 and 8 (data[2], data[3]): input gain, 1.5 dB steps */
+++#define CS4215_GAIN_MASK 0x0f
++ 
++ /* Delay between a status change and the CPU seeing the interrupt */
++ #define DBRI_IRQ_DELAY_NS (20 * 1000)
++@@ -463,6 +465,23 @@
++     }
++ }
++ 
+++/*
+++ * The codec's input gain: 0 to 22.5 dB in 1.5 dB steps, set by the low
+++ * nibbles of data slots 7 (left, and mono) and 8 (right). These are the
+++ * factors in 1/256, 256 * 10^(1.5 * gain / 20).
+++ */
+++static const uint16_t dbri_in_gain_q8[16] = {
+++    256, 304, 362, 430, 511, 607, 722, 858,
+++    1019, 1211, 1440, 1711, 2033, 2417, 2872, 3414,
+++};
+++
+++static int16_t dbri_in_gain(DBRIState *s, int ch, int16_t v)
+++{
+++    int32_t g = dbri_in_gain_q8[s->data[2 + ch] & CS4215_GAIN_MASK];
+++
+++    return MIN(MAX((int32_t)v * g / 256, INT16_MIN), INT16_MAX);
+++}
+++
++ /* Slot 1 echoes the control word, slot 7 returns the version */
++ static void dbri_report_fixed(DBRIState *s, int p, uint32_t val, int len)
++ {
++@@ -589,6 +608,11 @@
++         }
++     } else {
++         if (tx_has[4]) {
+++            if ((s->data[2] ^ tx[6]) & CS4215_GAIN_MASK ||
+++                (s->data[3] ^ tx[7]) & CS4215_GAIN_MASK) {
+++                trace_sun_dbri_rec_gain(tx[6] & CS4215_GAIN_MASK,
+++                                        tx[7] & CS4215_GAIN_MASK);
+++            }
++             memcpy(s->data, tx + 4, 4);
++             trace_sun_dbri_data(s->data[0], s->data[1], s->data[2],
++                                 s->data[3]);
++@@ -864,14 +888,16 @@
++ 
++ /*
++  * Up to `n` bytes the codec recorded, in its format: what the input voice
++- * has, then silence. The voice is read as the codec's own format, or as
++- * native 16 bit samples for u-law and A-law, which are companded here.
+++ * has, with the codec's input gain, then silence. The voice is read as the
+++ * codec's own format, or as native 16 bit samples for u-law and A-law,
+++ * which are companded here.
++  */
++ static void dbri_rec_fill(DBRIState *s, uint8_t *buf, uint32_t n)
++ {
++     int fmt = dbri_codec_format(s);
++     bool companded = fmt == CS4215_DFR_ULAW || fmt == CS4215_DFR_ALAW;
++     int bpf = dbri_bytes_per_frame(s);
+++    int nch = dbri_codec_stereo(s) ? 2 : 1;
++     uint32_t got = 0, i;
++ 
++     if (s->voice_in && s->audio_be) {
++@@ -884,11 +910,26 @@
++                                   (n - n % bpf) * 2);
++             got = bytes / 2;
++             for (i = 0; i < got; i++) {
++-                buf[i] = fmt == CS4215_DFR_ULAW ? dbri_s16_to_ulaw(pcm[i]) :
++-                                                  dbri_s16_to_alaw(pcm[i]);
+++                int16_t v = dbri_in_gain(s, i % nch, pcm[i]);
+++
+++                buf[i] = fmt == CS4215_DFR_ULAW ? dbri_s16_to_ulaw(v) :
+++                                                  dbri_s16_to_alaw(v);
++             }
++         } else {
++             got = audio_be_read(s->audio_be, s->voice_in, buf, n - n % bpf);
+++            if (fmt == CS4215_DFR_LINEAR16) {
+++                for (i = 0; i + 1 < got; i += 2) {
+++                    stw_be_p(buf + i, dbri_in_gain(s, i / 2 % nch,
+++                                                   ldsw_be_p(buf + i)));
+++                }
+++            } else {
+++                /* 8 bit linear: unsigned, 0x80 is zero */
+++                for (i = 0; i < got; i++) {
+++                    buf[i] = (dbri_in_gain(s, i % nch,
+++                                           (buf[i] - 0x80) * 256) >> 8) +
+++                             0x80;
+++                }
+++            }
++         }
++     }
++     memset(buf + got, dbri_silence(s), n - got);
++diff --git a/hw/audio/trace-events b/hw/audio/trace-events
++--- a/hw/audio/trace-events
+++++ b/hw/audio/trace-events
++@@ -87,6 +87,7 @@
++ sun_dbri_rec_open(int freq, int channels, int fmt) "open input: %d Hz, %d channels, format %d"
++ sun_dbri_play_data(uint32_t guest_len, uint32_t slot_bytes, uint32_t w0, uint32_t w1) "play %u guest bytes, %u bytes per frame, first words 0x%08x 0x%08x"
++ sun_dbri_data(uint8_t a, uint8_t b, uint8_t c, uint8_t d) "CS4215 data slots %02x %02x %02x %02x"
+++sun_dbri_rec_gain(unsigned left, unsigned right) "CS4215 input gain: left %u right %u (1.5 dB steps)"
++ sun_dbri_td(uint32_t addr, uint32_t w1, uint32_t ba, uint32_t nda) "TD @0x%08x: flags 0x%08x buffer 0x%08x next 0x%08x"
++ sun_dbri_sdp(uint32_t pipe, uint32_t val, uint32_t ptr) "SDP pipe %u word 0x%08x pointer 0x%08x"
++ sun_dbri_cdp(uint32_t pipe, uint32_t desc, uint32_t last) "CDP pipe %u (current 0x%08x, last 0x%08x)"
+diff --git a/debian/patches/wsh/0342-tests-qtest-test-the-DBRI-codec-s-input-gain.patch b/debian/patches/wsh/0342-tests-qtest-test-the-DBRI-codec-s-input-gain.patch
+new file mode 100644
+index 0000000..86f94fe
+--- /dev/null
++++ b/debian/patches/wsh/0342-tests-qtest-test-the-DBRI-codec-s-input-gain.patch
+@@ -0,0 +1,104 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test the DBRI codec's input gain
++
++The record test again, with the CS4215's data slots 5-8 sent through
++a second fixed pipe: input gains of 12 (left) and 5 (right). The codec
++must take them (its trace, sun_dbri_rec_gain) and silence must stay
++silence (u-law 0xff) with the gain: the none audiodev records zeros.
++
++Forwarded: no (tests LEMU-origin code, not for QEMU)
++---
++diff --git a/tests/qtest/sun4m-dbri-test.c b/tests/qtest/sun4m-dbri-test.c
++--- a/tests/qtest/sun4m-dbri-test.c
+++++ b/tests/qtest/sun4m-dbri-test.c
++@@ -25,6 +25,10 @@
++  * fills it at the codec's rate from the machine's audiodev (none: silence,
++  * u-law 0xff), then marks it full and reports it (BRDY).
++  *
+++ * The record gain test also sends data slots 5-8 through pipe 20, with
+++ * input gains of 12 (left) and 5 (right) in slots 7 and 8, and checks that
+++ * the codec takes them (its trace) and that silence stays silence.
+++ *
++  * SPDX-License-Identifier: GPL-2.0-or-later
++  */
++ 
++@@ -312,6 +316,68 @@
++     qtest_quit(qts);
++ }
++ 
+++/*
+++ * As test_record, with data slots 5-8 (bytes 00 00 0c 05) through pipe 20,
+++ * 32 bits after the control slots: the word is bit reversed, as for pipe 17.
+++ */
+++static void test_record_gain(const void *opaque)
+++{
+++    const DbriCase *c = opaque;
+++    g_autofree char *log = NULL;
+++    g_autofree char *trace = NULL;
+++    QTestState *qts;
+++    const uint32_t queue[] = {
+++        CMD_IIQ, INTQ_DVMA,
+++        CMD_SDP | SDP_FIXED | SDP_TO_SER | 17,
+++        CMD_DTS | DTS_VO | DTS_INS | 17, 0,
+++        (32 << 24) | (c->codec_offset << 14),
+++        CMD_SSP | 17, 0x00008000,
+++        CMD_SDP | SDP_FIXED | SDP_TO_SER | 20,
+++        CMD_DTS | DTS_VO | DTS_INS | 20, 0,
+++        (32 << 24) | ((c->codec_offset + 32) << 14),
+++        CMD_SSP | 20, 0xa0300000,
+++        CMD_SDP | SDP_PTR | 4, RD_DVMA,
+++        CMD_WAIT,
+++    };
+++    const uint32_t rd[] = {
+++        0, RD_DVMA + 0x100, 0, RD_BREADY | REC_BYTES,
+++    };
+++    uint8_t buf[REC_BYTES];
+++    int fd, i;
+++
+++    fd = g_file_open_tmp("sun4m-dbri-gain-trace-XXXXXX", &log, NULL);
+++    g_assert_cmpint(fd, >=, 0);
+++    close(fd);
+++    qts = qtest_initf("-M %s -m 64 -nodefaults -audiodev none,id=snd0 "
+++                      "-machine audiodev=snd0 -trace sun_dbri_rec_gain -D %s",
+++                      c->machine, log);
+++    qtest_writel(qts, IOMMU_BASE(c), IOPT_PA >> 4);
+++    qtest_writel(qts, IOMMU_CTRL(c), IOMMU_CTRL_64M_ENAB);
+++    map_page(qts, QUEUE_DVMA, QUEUE_PA);
+++    map_page(qts, INTQ_DVMA, INTQ_PA);
+++    map_page(qts, RD_DVMA, RD_PA);
+++    put_words(qts, QUEUE_PA, queue, ARRAY_SIZE(queue));
+++    put_words(qts, RD_PA, rd, ARRAY_SIZE(rd));
+++
+++    qtest_writel(qts, REG(c, 0), R0_CHI_ACTIVE);
+++    qtest_writel(qts, REG(c, 8), QUEUE_DVMA);
+++    qtest_writel(qts, REG(c, 2), R2_DATA_MODE);
+++
+++    /* 100 ms: full, and the gain doesn't turn silence into noise */
+++    qtest_clock_step(qts, 100 * 1000 * 1000);
+++    g_assert_cmphex(qtest_readl(qts, RD_PA), ==,
+++                    RD_FULL | RD_COMPLETE | (REC_BYTES << 16));
+++    qtest_memread(qts, RD_PA + 0x100, buf, sizeof(buf));
+++    for (i = 0; i < REC_BYTES; i++) {
+++        g_assert_cmphex(buf[i], ==, 0xff);
+++    }
+++    qtest_quit(qts);
+++
+++    g_assert_true(g_file_get_contents(log, &trace, NULL, NULL));
+++    unlink(log);
+++    g_assert_nonnull(strstr(trace, "input gain: left 12 right 5"));
+++}
+++
++ int main(int argc, char **argv)
++ {
++     g_test_init(&argc, &argv, NULL);
++@@ -324,6 +390,10 @@
++     qtest_add_data_func("/sun4m/dbri/codec/lx", &lx, test_codec);
++     qtest_add_data_func("/sun4m/dbri/record/ss10", &ss10, test_record);
++     qtest_add_data_func("/sun4m/dbri/record/ss20", &ss20, test_record);
+++    qtest_add_data_func("/sun4m/dbri/record-gain/ss10", &ss10,
+++                        test_record_gain);
+++    qtest_add_data_func("/sun4m/dbri/record-gain/ss20", &ss20,
+++                        test_record_gain);
++ 
++     qtest_add_data_func("/sun4m/dbri/registers/ss20", &ss20, test_registers);
++     qtest_add_data_func("/sun4m/dbri/registers/lx", &lx, test_registers);
 diff --git a/debian/pve-qemu-kvm.lintian-overrides b/debian/pve-qemu-kvm.lintian-overrides
 index 6fb5116..799c744 100644
 --- a/debian/pve-qemu-kvm.lintian-overrides
