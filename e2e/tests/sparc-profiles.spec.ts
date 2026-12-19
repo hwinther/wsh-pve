@@ -1626,6 +1626,8 @@ test.describe('web UI', () => {
   let uiHasSs600mp = false
   /** Whether the installed pve-manager offers Sun's 600MP PROM (ss600mp.bin) on SS-600MP. */
   let uiHasSs600mpProm = false
+  /** Whether the installed pve-manager offers Sun's SS-10 PROM (ss10_v2.25_rom) on SS-10. */
+  let uiHasSs10Prom = false
   /** Whether the installed pve-manager hides EFI Disk and TPM State on sparc. */
   let uiHidesFwDisks = false
   /** Whether the installed pve-manager takes more than 512 MB on SS-10/SS-20 with OpenBIOS. */
@@ -1636,11 +1638,19 @@ test.describe('web UI', () => {
     uiHasLx = (await pveExec(['grep', '-q', 'SPARCstation LX PROM', js])).code === 0
     uiHasSs600mp = (await pveExec(['grep', '-q', "'SS-600MP'", js])).code === 0
     uiHasSs600mpProm = (await pveExec(['grep', '-q', 'SPARCserver 600MP PROM', js])).code === 0
+    uiHasSs10Prom = (await pveExec(['grep', '-q', 'SPARCstation 10 PROM', js])).code === 0
     if (uiHasSs600mp) machinesOffered = [...machinesOffered, 'SS-600MP']
     if (uiHasLx) machinesOffered = [...machinesOffered, 'LX']
     uiHidesFwDisks = await pveManagerHidesSparcFwDisks()
     uiHasBigMemory = (await pveExec(['grep', '-q', 'firmwareMaxMemory', js])).code === 0
   })
+
+  /** The firmware the wizard offers for the profile's machine with the installed pve-manager. */
+  function wizardFirmware(p: Profile): string[] {
+    return p.machine === 'SS-10' && uiHasSs10Prom
+      ? [...p.firmwareOffered, 'SPARCstation 10 PROM']
+      : p.firmwareOffered
+  }
 
   /** The most memory the wizard takes for the profile with the installed pve-manager. */
   function wizardMaxMemory(p: Profile): number {
@@ -1668,7 +1678,7 @@ test.describe('web UI', () => {
       // System: SS-5 (the default), SS-10, SS-20, and only the firmware the machine runs.
       expect(await comboOptions(page, wizard, 'Machine')).toEqual(machinesOffered)
       await pickCombo(page, wizard, 'Machine', p.machine)
-      expect(await comboOptions(page, wizard, 'BIOS')).toEqual(p.firmwareOffered)
+      expect(await comboOptions(page, wizard, 'BIOS')).toEqual(wizardFirmware(p))
       await pickCombo(page, wizard, 'BIOS', p.firmwarePick)
       // no TPM on sun4m (and no OVMF among the firmware, so no EFI disk either)
       if (uiHidesFwDisks) await expect(wizard.getByLabel(fieldLabel('Add TPM'))).toBeHidden()
