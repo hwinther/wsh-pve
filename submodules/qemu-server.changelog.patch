@@ -1,8 +1,15 @@
 diff --git a/debian/changelog b/debian/changelog
-index 3b036ceb..4a5ce91c 100644
+index 3b036ceb..99aa274c 100644
 --- a/debian/changelog
 +++ b/debian/changelog
-@@ -1,10 +1,125 @@
+@@ -1,10 +1,132 @@
++qemu-server (9.2.24+wsh18) trixie; urgency=medium
++
++  * feat(pve-qemu): Sun's SS-10 PROM on the SS-10 through PVE, with its
++    parallel port (#768)
++
++ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Sat, 19 Dec 2026 15:12:26 +0000
++
 +qemu-server (9.2.24+wsh17) trixie; urgency=medium
 +
 +  * feat(openbios): a DBRI node on the SS-10 and SS-20, sound under
