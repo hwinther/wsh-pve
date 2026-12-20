@@ -1,0 +1,302 @@
+From: Hans Christian Winther-Sorensen <hc@wsh.no>
+Subject: [PATCH] sparc64: probe the UPA graphics slot for a card with FCode
+
+An Ultra 5/10 has a UPA graphics slot, port 0x1e at 0x1fc.0000.0000,
+for a Creator or Creator3D (FFB). OpenBoot reads the first byte of the
+slot; when it starts an FCode program it makes a node under the root
+and runs that program in it ("Probing UPA Slot at 1e,0 SUNW,ffb"), and
+the card's FCode builds its node and its console. OpenBIOS didn't look
+there, so a card in the slot (QEMU's -vga ffb) had no node and no
+console under OpenBIOS.
+
+Probe the slot as OpenBoot does, after the PCI scan: a card whose space
+starts with an FCode start byte gets /<name>@1e,0 from its FCode, with
+setup_video() first and the size the FCode gives (as 0046 does for a
+PCI card's FCode). The console then is on the card when it is the only
+display: install-console makes it the screen alias.
+
+What this needs:
+
+- A read of an empty slot is a bus error: QEMU raises a data access
+  error (trap 0x32), which went to the generic handler. A new handler
+  for 0x32 skips the load while upa.c reads a slot and tells it so
+  (sparc64_probe_state), as OpenBoot's probe survives an empty slot;
+  any other data access error is reported as before.
+- The root gets map-in and map-out, which the card's FCode calls with
+  $call-parent: ( phys.lo phys.hi size -- virt ), the physical address
+  being phys.hi in the upper 32 bits (0x1fc for port 0x1e), mapped
+  uncached like other I/O.
+---
+ arch/sparc64/build.xml  |   1 +
+ arch/sparc64/openbios.c |   4 +
+ arch/sparc64/openbios.h |   3 +
+ arch/sparc64/upa.c      | 179 ++++++++++++++++++++++++++++++++++++++++
+ arch/sparc64/vectors.S  |  23 +++++-
+ 5 files changed, 209 insertions(+), 1 deletion(-)
+ create mode 100644 arch/sparc64/upa.c
+
+diff --git a/arch/sparc64/build.xml b/arch/sparc64/build.xml
+index c5afb82..7e2e279 100644
+--- a/arch/sparc64/build.xml
++++ b/arch/sparc64/build.xml
+@@ -17,6 +17,7 @@
+   <object source="linux_load.c"/>
+   <object source="sys_info.c"/>
+   <object source="ofmem_sparc64.c"/>
++  <object source="upa.c"/>
+   <object source="entry.S"/>
+   <object source="vectors.S"/>
+   <object source="call-client.S"/>
+diff --git a/arch/sparc64/openbios.c b/arch/sparc64/openbios.c
+index 0f8078f..30c8eba 100644
+--- a/arch/sparc64/openbios.c
++++ b/arch/sparc64/openbios.c
+@@ -980,6 +980,10 @@ arch_init( void )
+ 
+         ob_pci_init();
+ 
++        /* A card in the UPA graphics slot with its own FCode (a Creator or
++           Creator3D), and the root's map-in for it */
++        ob_upa_init();
++
+         /* Set TAS register to match the virtual-dma properties
+            set during sabre configure */
+         sparc64_set_tas_register(PBM_PCI_TARGET_AS_CD_ENABLE);
+diff --git a/arch/sparc64/openbios.h b/arch/sparc64/openbios.h
+index 2146300..a001718 100644
+--- a/arch/sparc64/openbios.h
++++ b/arch/sparc64/openbios.h
+@@ -24,4 +24,7 @@ int openbios(void);
+ extern void     video_init(void);
+ #endif
+ 
++/* upa.c */
++extern void     ob_upa_init(void);
++
+ #endif   /* _H_OPENBIOS */
+diff --git a/arch/sparc64/upa.c b/arch/sparc64/upa.c
+new file mode 100644
+index 0000000..a60bf05
+--- /dev/null
++++ b/arch/sparc64/upa.c
+@@ -0,0 +1,179 @@
++/*
++ *   UPA slaves that carry their own FCode, as OpenBoot probes them: the
++ *   UPA graphics slot of an Ultra 5/10 (port 0x1e), where a Creator or
++ *   Creator3D (FFB) has its FCode at the start of the port's space.
++ *
++ *   Copyright (c) 2026 Hans Christian Winther-Sorensen
++ *
++ *   This program is free software; you can redistribute it and/or
++ *   modify it under the terms of the GNU General Public License
++ *   version 2
++ */
++
++#include "config.h"
++#include "libopenbios/bindings.h"
++#include "libopenbios/ofmem.h"
++#include "libopenbios/video.h"
++#include "libc/vsprintf.h"
++#include "asm/io.h"
++#include "arch/sparc64/ofmem_sparc64.h"
++#include "openbios.h"
++
++/* A UPA port's physical space: port 0x1f is the PCI host bridge (sabre,
++   0x1fe.0000.0000), port 0x1e the graphics slot (0x1fc.0000.0000) */
++#define UPA_PORT_BASE(port)     (0x1c000000000ULL + ((uint64_t)(port) << 33))
++#define UPA_GRAPHICS_PORT       0x1e
++
++/* The most FCode a slot's program may have: an FCode PROM is 64 KB to 1 MB */
++#define UPA_FCODE_MAX           (1024 * 1024)
++
++/*
++ * 1 while upa_peek() reads a slot, 2 once that read took a data access
++ * error (vectors.S: the trap handler skips the load and sets it). A slot
++ * with no card answers with a bus error, which OpenBoot catches the same
++ * way when it probes.
++ */
++volatile uint64_t sparc64_probe_state;
++
++/* Read a byte of physical space where there may be no device: 0 if the
++   read took a data access error */
++static int upa_peek(uint64_t phys, uint8_t *val)
++{
++    uint64_t v = 0;
++    int ok;
++
++    sparc64_probe_state = 1;
++    __asm__ __volatile__("membar #Sync\n\t"
++                         "lduba [%1] %2, %0\n\t"
++                         "membar #Sync"
++                         : "+r" (v)
++                         : "r" (phys), "i" (ASI_PHYS_BYPASS_EC_E)
++                         : "memory");
++    ok = sparc64_probe_state != 2;
++    sparc64_probe_state = 0;
++
++    *val = v;
++    return ok;
++}
++
++/*
++ * The root node's map-in and map-out, which a UPA slave's FCode calls
++ * with $call-parent, as OpenBoot has them: the address is the slave's
++ * reg, phys.hi the high bits of the physical address (0x1fc for port
++ * 0x1e), phys.lo the low bits.
++ */
++
++/* ( phys.lo phys.hi size -- virt ) */
++static void
++upa_map_in(int *idx)
++{
++    ucell size = POP();
++    phys_addr_t hi = POP();
++    phys_addr_t lo = POP();
++    phys_addr_t phys = (hi << 32) | lo;
++    ucell off = phys & ~PAGE_MASK;
++    ucell virt;
++
++    size = (off + size + PAGE_SIZE - 1) & PAGE_MASK;
++    phys &= PAGE_MASK;
++
++    virt = ofmem_claim_virt(-1, size, size < PAGE_SIZE_4M ? PAGE_SIZE : PAGE_SIZE_4M);
++    ofmem_map(phys, virt, size, ofmem_arch_io_translation_mode(phys));
++
++    PUSH(virt + off);
++}
++
++/* ( virt size -- ) */
++static void
++upa_map_out(int *idx)
++{
++    ucell size = POP();
++    ucell virt = POP();
++    ucell off = virt & ~PAGE_MASK;
++
++    size = (off + size + PAGE_SIZE - 1) & PAGE_MASK;
++    virt &= PAGE_MASK;
++
++    ofmem_unmap(virt, size);
++    ofmem_release_virt(virt, size);
++}
++
++DECLARE_UNNAMED_NODE(upa_root, 0, 0);
++
++NODE_METHODS(upa_root) = {
++    { "map-in",     upa_map_in      },
++    { "map-out",    upa_map_out     },
++};
++
++/* The FCode start bytes: start0, start1, start2, start4 and version1 */
++static int upa_fcode_start(uint8_t b)
++{
++    return (b >= 0xf0 && b <= 0xf3) || b == 0xfd;
++}
++
++/*
++ * Probe a UPA port as OpenBoot does: a card whose space starts with an
++ * FCode program gets a node under the root, unit address "<port>,0",
++ * built by that program. The root is the active package and my-self when
++ * this runs (arch_init opens it for the PCI scan).
++ */
++static void ob_upa_probe_port(unsigned int port)
++{
++    uint64_t base = UPA_PORT_BASE(port);
++    uint8_t start, *fcode;
++    uint32_t len, i;
++    char unit[8];
++
++    if (!upa_peek(base, &start) || !upa_fcode_start(start)) {
++        return;
++    }
++
++    /* The header: start byte, checksum (2 bytes), length (4 bytes, the
++       whole program with its header) */
++    len = 0;
++    for (i = 4; i < 8; i++) {
++        len = (len << 8) | in_8((volatile unsigned char *)(base + i));
++    }
++    if (len < 8 || len > UPA_FCODE_MAX) {
++        printk("UPA port %x: FCode of length 0x%x, not run\n", port, len);
++        return;
++    }
++    fcode = malloc(len);
++    if (!fcode) {
++        return;
++    }
++    for (i = 0; i < len; i++) {
++        fcode[i] = in_8((volatile unsigned char *)(base + i));
++    }
++
++    snprintf(unit, sizeof(unit), "%x,0", port);
++    printk("Probing UPA slot at %s\n", unit);
++
++    /* The console words a display card's FCode uses (fb8-install and the
++       routines behind it). The card sets its own mode: fb8-install takes
++       the size its FCode gives in place of QEMU's (as for a PCI card's
++       FCode, drivers/pci.c). */
++    setup_video();
++    feval("0 to openbios-video-width 0 to openbios-video-height");
++
++    push_str("/");
++    fword("find-device");
++    fword("new-device");
++    PUSH(0);
++    PUSH(0);
++    push_str(unit);
++    fword("set-args");
++    PUSH(pointer2cell(fcode));
++    PUSH(1);
++    fword("byte-load");
++    fword("finish-device");
++
++    free(fcode);
++}
++
++void ob_upa_init(void)
++{
++    BIND_NODE_METHODS(find_dev("/"), upa_root);
++
++    ob_upa_probe_port(UPA_GRAPHICS_PORT);
++}
+diff --git a/arch/sparc64/vectors.S b/arch/sparc64/vectors.S
+index 79f1b28..e569325 100644
+--- a/arch/sparc64/vectors.S
++++ b/arch/sparc64/vectors.S
+@@ -123,7 +123,9 @@ sparc64_ttable_tl0:
+ 		BTRAP(0x20) BTRAP(0x21) BTRAP(0x22) BTRAP(0x23)
+ 		CLEAN_WINDOW ! 24-27
+ 		BTRAPS(0x28)
+-		BTRAPS(0x30) BTRAPS(0x38)
++		BTRAP(0x30) BTRAP(0x31)
++		TRAP_HANDLER(probe_data_access_error)	! 0x32 : data_access_error
++		BTRAP(0x33) BTRAPS4(0x34) BTRAPS(0x38)
+ 		BTRAP(0x40) BTRAP(0x41) BTRAP(0x42) BTRAP(0x43)
+ tl0_irq4:	TRAP_IRQ(handler_irq, 4)
+ tl0_irq5:	TRAP_IRQ(handler_irq, 5)  TRAP_IRQ(handler_irq, 6)
+@@ -654,6 +656,25 @@ tick_rearm:
+ tick_compare_disabled:
+         retry
+ 
++	/* A data access error (a bus error: a load from physical space where no
++	   device answers) while upa.c probes a slot: skip the load and tell the
++	   probe, as OpenBoot does when it probes an empty slot. Any other one is
++	   reported as before. */
++	.globl	sparc64_probe_state
++probe_data_access_error:
++	setx	sparc64_probe_state, %g2, %g1
++	ldx	[%g1], %g2
++	cmp	%g2, 1
++	bne,pn	%xcc, 1f
++	 mov	2, %g2
++	stx	%g2, [%g1]
++	mov	0x18, %g3		! the D-MMU SFSR
++	stxa	%g0, [%g3] ASI_DMMU
++	membar	#Sync
++	done
++1:	ba	bug
++	 mov	0x32, %g1
++
+ handler_irq:
+ __divide_error:
+ bug:
