@@ -14,7 +14,7 @@ line, "" when none). The label is the ref's name. Guests in matrix.LEMU_NEEDS sa
 first line of a failed case's status goes into the table, as in matrix.py's. A passed case whose
 first login was refused and retried (`login_retried` in its metrics, scenarios/_login.py) is named in
 the notes. The suites in matrix.LEMU_PER_CASE (sun4m-sound, sun4m-stopa, openboot-disks,
-openboot-features, sun4m-escc-pace: cases that aren't one guest's boot/idle set) get a row per case and ref instead: pass or FAIL and the first status line, and
+openboot-features, sun4m-escc-pace, sun4u-linktoggle, sun4m-record, sun4m-dbri, ss10-bpp, plan9: cases that aren't one guest's boot/idle set) get a row per case and ref instead: pass or FAIL and the first status line, and
 for a passed play the seconds its command took.
 
 `report`: the whole summary: a warning first when the fork's master isn't tenox7/lemu's (the

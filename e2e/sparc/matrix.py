@@ -1031,6 +1031,75 @@ MATRICES["lemu-sun4u-linktoggle"] = [
     (f"sol10-linktoggle-{fw}", "sparc64-link-toggle.py", None, SOL10_DVD, {"MEM": "1024", **bios})
     for fw, bios in (("obp", OBP), ("openbios", {}))
 ]
+
+
+def lemu_login_wait(scenario, variables):
+    """variables with LEMU_LOGIN_WAIT's shorter login wait where the scenario takes one (SunOS 3 min,
+    Solaris 5 min; 10 min for a Solaris reconfiguration boot, BOOT_ARGS=-r, which builds /devices
+    first). NetBSD and Red Hat keep their scenarios' own waits."""
+    wait = dict(LEMU_LOGIN_WAIT.get(scenario, {}))
+    if wait and "-r" in variables.get("BOOT_ARGS", "").split():
+        wait["LOGIN_TIMEOUT"] = "600"
+    return {**variables, **wait}
+
+
+# Sun's sparc32 boot PROMs, from the lab image (pve-qemu-kvm; lemu.Dockerfile keeps them): the cases of
+# the four suites below that run under one need none of our OpenBIOS patches that LEMU lacks
+SUN_PROMS = ("ss10_v2.25_rom", "ss20_v2.25_rom")
+# Recording through the SS-5's CS4231 on a LEMU branch (suite sun4m-record, for branches with the APC's
+# capture DMA, pve-qemu wsh/0323, the zero next pair, wsh/0339, and the codec's input gain, wsh/0345):
+# all the record-* cases of the `sound` matrix (SunOS 4.1.4, Solaris 2.6 under OpenBIOS and ss5.bin, 8,
+# 9, NetBSD 11.1; A-law and 16-bit linear on Solaris 9 and NetBSD; Solaris 2.6 at audiorecord -v 0 and
+# -v 100, whose peaks check the input gain), and Red Hat 6.2's play and record (its close waits for the
+# APC's PI of the zero next pair, wsh/0339). The lab feeds its 400 Hz tone into QEMU's input through the
+# D-Bus display (AUDIO=dbus: lemu.sh builds with --enable-dbus-display) and the guest measures what it
+# recorded. With the login waits of sun4m-sound. On LEMU master the APC has no capture DMA, so the
+# record cases get no tone (or hang: the scenario's command waits 120 s) and Red Hat 6.2's close never
+# returns. ~3 min a case.
+MATRICES["lemu-sun4m-record"] = [
+    (name, scenario, disk, None, lemu_login_wait(scenario, variables))
+    for name, scenario, disk, cd, variables in MATRICES["sound"]
+    if cd is None and (variables.get("RECORD") or name == "sound-redhat62-openbios-ss5")
+]
+# The DBRI on a LEMU branch (suite sun4m-dbri, for branches with the SS-10's DBRI in slot f and its
+# SpeakerBox codec, pve-qemu wsh/0285-0286, recording, wsh/0288, and the CS4215's input gain and select,
+# wsh/0341 and 0343): the cases of `sound-dbri` under Sun's SS-10 and SS-20 PROMs, played and recorded
+# (Solaris 2.6, 8 and 9, SunOS 4.1.3 and 4.1.3_U1B, NetBSD 11.1; the SS-20's line and microphone inputs
+# at -v 0 and -v 100, and `-global sun-DBRI.mic-in=off`). Left out: every -openbios- case (Solaris, NetBSD,
+# SunOS, and Red Hat 6.2's dbri.o, the matrix's only Linux cases), since OpenBIOS makes the DBRI's node
+# only with our patch 0052, which LEMU's OpenBIOS lacks; Debian 4.0 isn't in the matrix (its ALSA driver
+# plays silence after 4096 frames, a guest bug). On LEMU master the SS-10 has no DBRI (no /dev/audio,
+# so the play and record fail at once), the SS-20 records silence, and the mic-in cases fail at QEMU's
+# start (no such property). ~4 min a case (the PROMs' self test, reconfiguration boots).
+MATRICES["lemu-sun4m-dbri"] = [
+    (name, scenario, disk, None, lemu_login_wait(scenario, variables))
+    for name, scenario, disk, cd, variables in MATRICES["sound-dbri"]
+    if cd is None and variables.get("BIOS") in SUN_PROMS
+]
+# The SS-10's parallel port on a LEMU branch (suite ss10-bpp): the two boots of the `machines` matrix
+# under Sun's SS-10 PROM whose device tree has the bpp, NetBSD 11.1 (the stored disk of
+# netbsd111-sparc-ss20) and Solaris 2.6 (the End User disk of the SS-10, BOOT_ARGS=-r). On LEMU master,
+# with no bpp behind the PROM's node, NetBSD panics in bppattach (its login wait, 15 min, then fails the
+# case). ~4 min a case.
+LEMU_BPP_CASES = ("netbsd111-disk-ss10prom-ss10", "sol26-disk-ss10prom-ss10")
+MATRICES["lemu-ss10-bpp"] = [
+    (name, scenario, disk, cd, lemu_login_wait(scenario, variables))
+    for name, scenario, disk, cd, variables in MATRICES["machines"]
+    if name in LEMU_BPP_CASES
+]
+# Plan 9 2nd Edition on a LEMU branch (suite plan9): the `plan9` matrix's SS-10 cases on ttya, the
+# kernel by `boot net` from the lab's RARP and TFTP server (the lab job gives this suite's container
+# NET_ADMIN and /dev/net/tun), root from the CD (--iso) or the kfs disk (--disks), and awk with
+# floating point (one-operand FPops with rs1 set, pve-qemu wsh/0283). LEMU master has the IOMMU's
+# enable bit; it lacks the FPop1 fix, so its awk case gets an illegal instruction. Left out: the cg3's
+# 8 1/2 (the kernel finds the card by "cgthree" in its FCode ROM, which only our OpenBIOS patch 0050
+# puts there), and the cg6's: LEMU's own QEMU,cgsix.bin (master ef5efa4f07) has "cgsix" at byte 390,
+# not in the first 32 bytes the kernel reads, and lemu.sh doesn't take it, so the case would run on the
+# lab image's openbios/cgsix and test the lab's FCode, not the ref's. And the SS-20 case: the same
+# kernel and fix as on the SS-10. ~2 min a case (the plan9 matrix's six cases took ~2-5 min on the lab
+# host, 2026-12-18); a case that hangs waits its TIMEOUT, 15 min.
+LEMU_PLAN9_CASES = ("plan9-2e-cd-ss10prom-ss10", "plan9-2e-disk-ss10prom-ss10", "plan9-2e-cd-awk-ss10prom-ss10")
+MATRICES["lemu-plan9"] = [c for c in MATRICES["plan9"] if c[0] in LEMU_PLAN9_CASES]
 LEMU_PER_CASE = {
     "sun4m-sound": ("Each case boots its stored disk (SS-5, serial console, no framebuffer), logs in, makes a 3 s "
                     "400 Hz u-law tone and plays it (SunOS 4.1.4: `cat` to `/dev/audio`; Solaris: `audioplay -v "
@@ -1077,6 +1146,38 @@ LEMU_PER_CASE = {
                          "`wsh/0196`-`0199` and `0263` (MIFIRQ in the sunhme's global status, the sabre's "
                          "interrupt state per INO) is expected to hang after the first link change, so the case "
                          "fails there with no prompt within 60 s."),
+    "sun4m-record": ("Each case boots its stored disk on the SS-5 (serial console, 256 MB), logs in and records "
+                     "3 s of 8 kHz audio through the CS4231 and the APC's capture DMA (`audiorecord` on Solaris "
+                     "and NetBSD, `dd` from `/dev/audio` on SunOS and Red Hat 6.2) while the lab feeds a 400 Hz "
+                     "tone into QEMU's input through the D-Bus display; the guest measures the recording itself "
+                     "(the tone's length, frequency and level). `-alaw` and `-linear` record in those encodings, "
+                     "`-v0` and `-v100` check the codec's input gain by the tone's peak level. "
+                     "`sound-redhat62` plays the tone with `cat` and passes when the close returns (the APC's "
+                     "zero next pair, wsh-pve's pve-qemu `wsh/0339`). `-ss5bin` boots Sun's ss5.bin from the "
+                     "lab image, the others the ref's stock OpenBIOS. A ref without capture records nothing."),
+    "sun4m-dbri": ("Each case boots its stored disk under Sun's boot PROM from the lab image (`-ss10prom-ss10`: "
+                   "the SS-10 with its DBRI in slot f and the codec in the SpeakerBox, 448 MB; `-ss20prom-ss20`: "
+                   "the SS-20 with the codec on the board, a SuperSPARC-50), serial console, and plays the 3 s "
+                   "400 Hz tone into a `wav` audiodev (`sound-*`, checked after the power-off) or records 3 s of "
+                   "the lab's tone fed through the D-Bus display (`record-*`, measured in the guest). `-line-` "
+                   "and `-mic-` record from that input of the CS4215 at `audiorecord -v 0` or `-v 100` (the "
+                   "input gain and select); `-mic-unplugged` runs with `-global sun-DBRI.mic-in=off` and expects "
+                   "silence from the microphone. Disks installed under OpenBIOS boot with `-r`. The `-openbios-` "
+                   "cases of the lab's matrix are left out: they need our OpenBIOS patch 0052 (the DBRI's "
+                   "node). A ref without the SS-10's DBRI fails its SS-10 cases (no `/dev/audio`), one without "
+                   "DBRI recording records silence, one without `mic-in` fails those cases at QEMU's start."),
+    "ss10-bpp": ("Each case boots a stored disk on the SS-10 under Sun's SS-10 PROM (from the lab image, 448 MB, "
+                 "serial console), whose device tree has the parallel port (bpp), to the login prompt, logs in "
+                 "and powers off: NetBSD 11.1 and Solaris 2.6 (a reconfiguration boot, `-r`). A ref without the "
+                 "bpp behind the PROM's node is expected to panic NetBSD in `bppattach`."),
+    "plan9": ("Each case boots Plan 9 from Bell Labs, 2nd Edition, on the SS-10 under Sun's SS-10 PROM (from the "
+              "lab image, 448 MB, the IOMMU's enable bit on), its kernel by `boot net` from the lab's RARP and "
+              "TFTP server, logs in on ttya and runs commands: root from the CD (`-cd-`) or from the kfs disk "
+              "the install made (`-disk-`); `-awk-` prints `1+1.5` with awk, whose floating point uses "
+              "one-operand FPops with rs1 set (wsh-pve's pve-qemu `wsh/0283`), so a ref without that fix "
+              "gets an illegal instruction there. The framebuffer cases of the lab's matrix are left out: "
+              "the kernel finds the card by its name in the first 32 bytes of the FCode ROM, which LEMU's "
+              "cg3 and cg6 ROMs don't have."),
 }
 # Cases not run, with the reason in the summary: the idle cases of the LEMU_NEEDS guests
 SKIP = {f"{g}-{kind}": reason for g, reason in LEMU_NEEDS.items() for kind in ("idle", "noidle")}

@@ -170,6 +170,51 @@ class Matrices(unittest.TestCase):
                       "answering after link change 1 of 8 |", table)
         self.assertIn("| sol10-linktoggle-openbios | `master` | **FAIL** | case timed out after 3600s |", table)
 
+    def test_record_dbri_bpp_plan9_suites(self):
+        """The four suites for the CS4231 capture, DBRI, SS-10 bpp and FPop1 branches: each a non-empty subset of
+        the lab's own matrix (same scenario, disk and CD), stored disks or the Plan 9 CD only, a row per case, and
+        no case that needs one of our OpenBIOS patches LEMU lacks (0052's DBRI node, 0050's cg3 name)."""
+        sources = {"sun4m-record": "sound", "sun4m-dbri": "sound-dbri", "ss10-bpp": "machines", "plan9": "plan9"}
+        for suite, source in sources.items():
+            cases = matrix.MATRICES[f"lemu-{suite}"]
+            self.assertTrue(cases, suite)
+            lab = {name: rest for name, *rest in matrix.MATRICES[source]}
+            self.assertEqual(len({c[0] for c in cases}), len(cases), suite)
+            for name, scenario, disk, iso, variables in cases:
+                self.assertIn(name, lab, suite)
+                self.assertEqual((scenario, disk, iso), tuple(lab[name][:3]), name)
+                # the lab's variables, with at most a shorter login wait
+                self.assertEqual({k: v for k, v in variables.items() if k != "LOGIN_TIMEOUT"},
+                                 {k: v for k, v in lab[name][3].items() if k != "LOGIN_TIMEOUT"}, name)
+                self.assertNotIn("openbios-ss10", name)
+                self.assertNotIn("openbios-ss20", name)
+                self.assertNotIn(variables.get("VGA"), ("cg3", "cg6"), name)
+                if suite != "sun4m-record":
+                    self.assertIn(variables.get("BIOS", "ss10_v2.25_rom" if suite == "plan9" else None),
+                                  matrix.SUN_PROMS, name)
+            self.assertTrue(lemu_summary.per_case(suite), suite)
+            self.assertFalse(lemu_summary.audio(suite), suite)
+        record = [c[0] for c in matrix.MATRICES["lemu-sun4m-record"]]
+        self.assertEqual(set(record), {c[0] for c in matrix.MATRICES["sound"] if c[4].get("RECORD")}
+                         | {"sound-redhat62-openbios-ss5"})
+        self.assertIn("record-sol26-openbios-ss5-v100", record)
+        for name, scenario, _, _, variables in matrix.MATRICES["lemu-sun4m-record"]:
+            self.assertEqual(variables.get("LOGIN_TIMEOUT"),
+                             matrix.LEMU_LOGIN_WAIT.get(scenario, {}).get("LOGIN_TIMEOUT"), name)
+        dbri = {name: variables for name, _, _, _, variables in matrix.MATRICES["lemu-sun4m-dbri"]}
+        self.assertEqual(set(dbri), {c[0] for c in matrix.MATRICES["sound-dbri"]
+                                     if re.search(r"-ss(10prom-ss10|20prom-ss20)(-|$)", c[0])})
+        self.assertIn("record-sol26-ss10prom-ss10", dbri)
+        self.assertIn("record-sol26-ss20prom-ss20-mic-unplugged", dbri)
+        self.assertEqual(dbri["sound-sol8-ss10prom-ss10"]["LOGIN_TIMEOUT"], "600")  # a reconfiguration boot
+        self.assertEqual(dbri["sound-sol26-ss20prom-ss20"]["LOGIN_TIMEOUT"], "300")
+        self.assertEqual([c[0] for c in matrix.MATRICES["lemu-ss10-bpp"]],
+                         ["sol26-disk-ss10prom-ss10", "netbsd111-disk-ss10prom-ss10"])
+        self.assertEqual([c[0] for c in matrix.MATRICES["lemu-plan9"]],
+                         ["plan9-2e-cd-ss10prom-ss10", "plan9-2e-disk-ss10prom-ss10", "plan9-2e-cd-awk-ss10prom-ss10"])
+        self.assertEqual(matrix.MATRICES["lemu-plan9"],
+                         [c for c in matrix.MATRICES["plan9"] if c[0] in matrix.LEMU_PLAN9_CASES])
+
     def test_expected_failure(self):
         xfail = matrix.ESCC_TRAP
         trap = {"code": 1, "status": "QEMU exited with 1: Trap 0x29 (Data Access Error) while interrupts disabled"}

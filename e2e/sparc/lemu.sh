@@ -13,7 +13,10 @@
 # revisions the tree's subprojects/*.wrap pin, before configure. configure still runs with downloads
 # on (its default): with --disable-download its Python venv is set up offline from python/wheels,
 # which lacks qemu.qmp and wheel, and configure stops. --disable-werror: gcc 14 warns
-# (-Wformat-truncation) in LEMU's system/mcp-image.c.
+# (-Wformat-truncation) in LEMU's system/mcp-image.c. --enable-dbus-display: the record cases feed
+# the lab's tone into QEMU's input through the D-Bus display (AUDIO=dbus, scenarios/_sound.py), so a
+# tree that can't build it (glib < 2.64 or no gdbus-codegen, from libglib2.0-dev) fails here, not in
+# the lab.
 #
 # Environment: JOBS (default: nproc), PKGVERSION (the suffix `--version` shows, default wsh-lemu).
 # Output: <output dir>/bin/qemu-system-sparc, qemu-system-sparc64 and qemu-version.txt (their
@@ -52,7 +55,7 @@ log "QEMU $(cat VERSION) at $(git rev-parse HEAD 2>/dev/null || echo '?')"
 cd "$BUILD"
 nice -n 10 "$TREE/configure" --target-list=sparc-softmmu,sparc64-softmmu \
 	--disable-docs --disable-werror --disable-gtk --disable-sdl --disable-opengl --disable-capstone \
-	--enable-png --enable-slirp --with-pkgversion="$PKGVERSION" >/dev/null
+	--enable-png --enable-slirp --enable-dbus-display --with-pkgversion="$PKGVERSION" >/dev/null
 nice -n 10 ninja -j"$JOBS" qemu-system-sparc qemu-system-sparc64
 
 cp qemu-system-sparc qemu-system-sparc64 "$OUT/bin/"
