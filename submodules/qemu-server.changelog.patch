@@ -1,8 +1,14 @@
 diff --git a/debian/changelog b/debian/changelog
-index 573abf11..f401574f 100644
+index 573abf11..963c9334 100644
 --- a/debian/changelog
 +++ b/debian/changelog
-@@ -1,10 +1,37 @@
+@@ -1,10 +1,43 @@
++qemu-server (9.2.26+wsh5) trixie; urgency=medium
++
++  * feat(sun4u): the Creator3D's real video modes (vga ffb,res=) (#787)
++
++ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Sun, 20 Dec 2026 14:36:05 +0000
++
 +qemu-server (9.2.26+wsh4) trixie; urgency=medium
 +
 +  * feat(openbios): the Creator3D (vga ffb) under OpenBIOS: UPA slot
