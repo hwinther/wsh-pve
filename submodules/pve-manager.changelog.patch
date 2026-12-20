@@ -1,8 +1,14 @@
 diff --git a/debian/changelog b/debian/changelog
-index 8040ad36..2a914bdf 100644
+index 8040ad36..ada1a975 100644
 --- a/debian/changelog
 +++ b/debian/changelog
-@@ -1,10 +1,111 @@
+@@ -1,10 +1,117 @@
++pve-manager (9.3.1+wsh16) trixie; urgency=medium
++
++  * feat(sun4u): the Creator3D's real video modes (vga ffb,res=) (#787)
++
++ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Sun, 20 Dec 2026 14:36:13 +0000
++
 +pve-manager (9.3.1+wsh15) trixie; urgency=medium
 +
 +  * feat(openbios): the Creator3D (vga ffb) under OpenBIOS: UPA slot
