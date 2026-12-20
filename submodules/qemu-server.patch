@@ -225,7 +225,7 @@ index 29a4b8b3..4a63a963 100644
  
      return $statefile;
 diff --git a/src/PVE/QemuServer.pm b/src/PVE/QemuServer.pm
-index c17e309c..3a473df9 100644
+index c17e309c..bedb47f1 100644
 --- a/src/PVE/QemuServer.pm
 +++ b/src/PVE/QemuServer.pm
 @@ -104,6 +104,7 @@ use PVE::QemuServer::USB;
@@ -244,7 +244,7 @@ index c17e309c..3a473df9 100644
 +        description => "Select the VGA type. Using type 'cirrus' is not recommended. 'tcx', 'cg3',"
 +            . " 'cg6' and 'cg14' are sparc32 framebuffers; 'ati' is sun4u's ATI Rage Pro and"
 +            . " gives the VM a Sun keyboard and mouse (machine option sun-keyboard=on); 'ffb' is"
-+            . " sun4u's Creator3D, with Sun's OpenBoot only.",
++            . " sun4u's Creator3D, which with OpenBIOS gets them too.",
          type => 'string',
          default => 'std',
          optional => 1,
@@ -366,7 +366,7 @@ index c17e309c..3a473df9 100644
      },
  };
  
-@@ -519,7 +602,27 @@ EODESC
+@@ -519,7 +602,29 @@ EODESC
              . " versions (XP and older) which use 'cirrus'. The 'qxl' option enables the SPICE"
              . " display server. For win* OS you can select how many independent displays you want,"
              . " Linux guests can add displays them self.\nYou can also run without any graphic card,"
@@ -377,8 +377,10 @@ index c17e309c..3a473df9 100644
 +            . " ones, for which Solaris has no driver; there is no separate option for them. Its"
 +            . " video memory is 4 MiB (8 bits at 1280x1024); 'memory' sets 4, 6 or 8, and with 8"
 +            . " Solaris's m64 driver offers 24 bits at 1280x1024.\n'ffb'"
-+            . " is a Creator3D in the UPA graphics slot (sparc64 with Sun's OpenBoot, bios"
-+            . " ultra5-obp-3.31.bin): OpenBoot's console, NetBSD's and Solaris's are on it.",
++            . " is a Creator3D in the UPA graphics slot (sparc64): the firmware's console (Sun's"
++            . " OpenBoot or OpenBIOS), NetBSD's and Solaris's are on it. With OpenBIOS it also"
++            . " turns on the Sun keyboard and mouse (sun-keyboard=on); OpenBoot's board has them"
++            . " with any display.",
 +    },
 +    'dbus-display-uids' => {
 +        optional => 1,
@@ -395,7 +397,7 @@ index c17e309c..3a473df9 100644
      },
      watchdog => {
          optional => 1,
-@@ -674,7 +777,10 @@ EODESCR
+@@ -674,7 +779,10 @@ EODESCR
      bios => {
          optional => 1,
          type => 'string',
@@ -407,7 +409,7 @@ index c17e309c..3a473df9 100644
          description => "Select BIOS implementation.",
          default => 'seabios',
      },
-@@ -1003,7 +1109,7 @@ PVE::JSONSchema::register_format('pve-qm-bootdev', \&verify_bootdev);
+@@ -1003,7 +1111,7 @@ PVE::JSONSchema::register_format('pve-qm-bootdev', \&verify_bootdev);
  sub verify_bootdev {
      my ($dev, $noerr) = @_;
  
@@ -416,7 +418,7 @@ index c17e309c..3a473df9 100644
      return $dev if PVE::QemuServer::Drive::is_valid_drivename($dev) && !$special;
  
      my $check = sub {
-@@ -1090,6 +1196,8 @@ sub verify_media_type {
+@@ -1090,6 +1198,8 @@ sub verify_media_type {
          $etype = 'images';
      } elsif ($media eq 'cdrom') {
          $etype = 'iso';
@@ -425,7 +427,7 @@ index c17e309c..3a473df9 100644
      } else {
          die "internal error";
      }
-@@ -1102,6 +1210,9 @@ sub verify_media_type {
+@@ -1102,6 +1212,9 @@ sub verify_media_type {
  sub cleanup_drive_path {
      my ($opt, $storecfg, $drive) = @_;
  
@@ -435,7 +437,7 @@ index c17e309c..3a473df9 100644
      # try to convert filesystem paths to volume IDs
  
      if (
-@@ -1113,7 +1224,7 @@ sub cleanup_drive_path {
+@@ -1113,7 +1226,7 @@ sub cleanup_drive_path {
          my ($vtype, $volid) = PVE::Storage::path_to_volume_id($storecfg, $drive->{file});
          raise_param_exc({ $opt => "unable to associate path '$drive->{file}' to any storage" })
              if !$vtype;
@@ -444,7 +446,7 @@ index c17e309c..3a473df9 100644
          verify_media_type($opt, $vtype, $drive->{media});
          $drive->{file} = $volid;
      }
-@@ -1121,7 +1232,9 @@ sub cleanup_drive_path {
+@@ -1121,7 +1234,9 @@ sub cleanup_drive_path {
      my $file_type = classify_drive_file($drive->{file});
  
      $drive->{media} = 'cdrom'
@@ -455,7 +457,7 @@ index c17e309c..3a473df9 100644
  }
  
  sub parse_hotplug_features {
-@@ -1170,6 +1283,121 @@ sub assert_clipboard_config {
+@@ -1170,6 +1285,121 @@ sub assert_clipboard_config {
      }
  }
  
@@ -465,8 +467,8 @@ index c17e309c..3a473df9 100644
 +
 +Dies if the C<vga> property of C<$conf> asks for C<ati>, the ATI Rage Pro of sun4u, or C<ffb>, the
 +Creator3D of sun4u's UPA slot, on anything but sparc64: QEMU has them only there (pve-qemu wsh/0221,
-+wsh/0333-0334), and with the Rage Pro qemu-server turns on the Sun keyboard and mouse that only sun4u
-+has (wsh/0222).
++wsh/0333-0334), and with the Rage Pro, or the Creator3D under OpenBIOS, qemu-server turns on the Sun
++keyboard and mouse that only sun4u has (wsh/0222).
 +
 +=cut
 +
@@ -577,7 +579,7 @@ index c17e309c..3a473df9 100644
  sub print_tabletdevice_full {
      my ($conf, $arch) = @_;
  
-@@ -1210,6 +1438,8 @@ sub print_drive_commandline_full {
+@@ -1210,6 +1440,8 @@ sub print_drive_commandline_full {
      my $opts = '';
      my @qemu_drive_options = qw(media cache rerror werror discard);
      foreach my $o (@qemu_drive_options) {
@@ -586,7 +588,7 @@ index c17e309c..3a473df9 100644
          $opts .= ",$o=$drive->{$o}" if defined($drive->{$o});
      }
  
-@@ -1264,6 +1494,11 @@ sub print_drive_commandline_full {
+@@ -1264,6 +1496,11 @@ sub print_drive_commandline_full {
      die "$drive_id: explicit media parameter is required for iso images\n"
          if !defined($drive->{media}) && defined($vtype) && $vtype eq 'iso';
  
@@ -598,7 +600,7 @@ index c17e309c..3a473df9 100644
      if (!drive_is_cdrom($drive)) {
          my $detectzeroes = PVE::QemuServer::Drive::detect_zeroes_cmdline_option($drive);
  
-@@ -1319,7 +1554,8 @@ sub print_netdevice_full {
+@@ -1319,7 +1556,8 @@ sub print_netdevice_full {
          $device = 'virtio-net-pci';
      }
  
@@ -608,7 +610,7 @@ index c17e309c..3a473df9 100644
      my $tmpstr = "$device,mac=$net->{macaddr},netdev=$netid$pciaddr,id=$netid";
      if ($net->{queues} && $net->{queues} > 1 && $net->{model} eq 'virtio') {
          # Consider we have N queues, the number of vectors needed is 2 * N + 2, i.e., one per in
-@@ -1384,7 +1620,10 @@ sub print_netdevice_full {
+@@ -1384,7 +1622,10 @@ sub print_netdevice_full {
          }
      }
  
@@ -620,7 +622,7 @@ index c17e309c..3a473df9 100644
          my $romfile;
          if ($device eq 'virtio-net-pci') {
              $romfile = 'pxe-virtio.rom';
-@@ -2811,11 +3050,12 @@ sub conf_has_audio {
+@@ -2811,11 +3052,12 @@ sub conf_has_audio {
          dev_id => "audiodev$id",
          backend => $audiodriver,
          backend_id => "$audiodriver-backend${id}",
@@ -634,7 +636,7 @@ index c17e309c..3a473df9 100644
  
      my $devs = [];
  
-@@ -2827,6 +3067,24 @@ sub audio_devs {
+@@ -2827,6 +3069,24 @@ sub audio_devs {
  
      if ($audio->{dev} eq 'AC97') {
          push @$devs, '-device', "AC97,id=${id}${audiopciaddr}$audiodev";
@@ -659,7 +661,7 @@ index c17e309c..3a473df9 100644
      } elsif ($audio->{dev} =~ /intel\-hda$/) {
          push @$devs, '-device', "$audio->{dev},id=${id}${audiopciaddr}";
          push @$devs, '-device', "hda-micro,id=${id}-codec0,bus=${id}.0,cad=0$audiodev";
-@@ -2835,7 +3093,26 @@ sub audio_devs {
+@@ -2835,7 +3095,26 @@ sub audio_devs {
          die "unknown audio device '$audio->{dev}', implement me!";
      }
  
@@ -687,7 +689,7 @@ index c17e309c..3a473df9 100644
  
      return $devs;
  }
-@@ -2995,7 +3272,7 @@ sub vga_conf_has_spice {
+@@ -2995,7 +3274,7 @@ sub vga_conf_has_spice {
  # since kvm and tcg machines support different flags
  #
  sub query_supported_cpu_flags {
@@ -696,7 +698,7 @@ index c17e309c..3a473df9 100644
  
      my $host_arch = get_host_arch();
      $arch //= $host_arch;
-@@ -3004,7 +3281,7 @@ sub query_supported_cpu_flags {
+@@ -3004,7 +3283,7 @@ sub query_supported_cpu_flags {
      my $flags = {};
  
      my $kvm_supported = defined(kvm_version()) && $arch eq $host_arch;
@@ -705,7 +707,7 @@ index c17e309c..3a473df9 100644
      my $qemu_binary_version = kvm_user_version($qemu_cmd);
      my $fakevmid = -1;
      my $pidfile = PVE::QemuServer::Helpers::vm_pidfile_name($fakevmid);
-@@ -3089,7 +3366,7 @@ sub query_supported_cpu_flags {
+@@ -3089,7 +3368,7 @@ sub query_supported_cpu_flags {
  my sub should_disable_smm {
      my ($conf, $vga, $machine) = @_;
  
@@ -714,7 +716,7 @@ index c17e309c..3a473df9 100644
  
      return
          (!defined($conf->{bios}) || $conf->{bios} eq 'seabios')
-@@ -3108,6 +3385,10 @@ my sub get_vga_properties {
+@@ -3108,6 +3387,10 @@ my sub get_vga_properties {
      if (!$vga->{type}) {
          if ($arch eq 'aarch64') {
              $vga->{type} = 'virtio';
@@ -725,7 +727,7 @@ index c17e309c..3a473df9 100644
          } elsif (min_version($machine_version, 2, 9)) {
              $vga->{type} = (!$winversion || $winversion >= 6) ? 'std' : 'cirrus';
          } else {
-@@ -3161,7 +3442,19 @@ sub config_to_command {
+@@ -3161,7 +3444,19 @@ sub config_to_command {
      my $machine_conf = PVE::QemuServer::Machine::parse_machine($conf->{machine});
  
      my $arch = PVE::QemuServer::Helpers::get_vm_arch($conf);
@@ -746,7 +748,7 @@ index c17e309c..3a473df9 100644
      my $kvmver = kvm_user_version($kvm_binary);
  
      if (!$kvmver || $kvmver !~ m/^(\d+)\.(\d+)/ || $1 < 6) {
-@@ -3272,7 +3565,9 @@ sub config_to_command {
+@@ -3272,7 +3567,9 @@ sub config_to_command {
              $value =~ s/,/,,/g;
              $smbios_string .= "," . $key . "=" . $value if $value;
          }
@@ -757,7 +759,7 @@ index c17e309c..3a473df9 100644
      }
  
      if ($conf->{bios} && $conf->{bios} eq 'ovmf') {
-@@ -3292,6 +3587,21 @@ sub config_to_command {
+@@ -3292,6 +3589,21 @@ sub config_to_command {
          push $machineFlags->@*, $ovmf_machine_flags->@*;
      }
  
@@ -779,7 +781,7 @@ index c17e309c..3a473df9 100644
      if ($q35) { # tell QEMU to load q35 config early
          # we use different pcie-port hardware for qemu >= 4.0 for passthrough
          if (min_version($machine_version, 4, 0)) {
-@@ -3306,17 +3616,20 @@ sub config_to_command {
+@@ -3306,17 +3618,20 @@ sub config_to_command {
      }
  
      my $max_scsihw = PVE::QemuServer::DriveDevice::get_max_scsihw_index($conf);
@@ -802,7 +804,7 @@ index c17e309c..3a473df9 100644
  
      my ($vga, $qxlnum) = get_vga_properties($conf, $arch, $machine_version, $winversion);
  
-@@ -3327,6 +3640,7 @@ sub config_to_command {
+@@ -3327,6 +3642,7 @@ sub config_to_command {
          $tablet = 0 if $qxlnum; # disable for spice because it is not needed
          $tablet = 0 if $vga->{type} =~ m/^serial\d+$/; # disable if we use serial terminal (no vga card)
      }
@@ -810,7 +812,7 @@ index c17e309c..3a473df9 100644
  
      if ($tablet) {
          push @$devices, '-device', print_tabletdevice_full($conf, $arch) if $tablet;
-@@ -3335,7 +3649,6 @@ sub config_to_command {
+@@ -3335,7 +3651,6 @@ sub config_to_command {
      }
  
      my $bootorder = device_bootorder($conf);
@@ -818,7 +820,7 @@ index c17e309c..3a473df9 100644
      # host pci device passthrough
      my ($kvm_off, $gpu_passthrough, $legacy_igd, $pci_devices) =
          PVE::QemuServer::PCI::print_hostpci_devices(
-@@ -3348,6 +3661,22 @@ sub config_to_command {
+@@ -3348,6 +3663,22 @@ sub config_to_command {
  
      # serial devices
      for (my $i = 0; $i < $MAX_SERIAL_PORTS; $i++) {
@@ -841,7 +843,7 @@ index c17e309c..3a473df9 100644
          my $path = $conf->{"serial$i"} or next;
          if ($path eq 'socket') {
              my $socket = "/var/run/qemu-server/${vmid}.serial$i";
-@@ -3378,8 +3707,9 @@ sub config_to_command {
+@@ -3378,8 +3709,9 @@ sub config_to_command {
      }
  
      if (min_version($machine_version, 4, 0) && (my $audio = conf_has_audio($conf))) {
@@ -853,7 +855,7 @@ index c17e309c..3a473df9 100644
          push @$devices, @$audio_devs;
      }
  
-@@ -3414,18 +3744,62 @@ sub config_to_command {
+@@ -3414,18 +3746,62 @@ sub config_to_command {
      }
      push @$cmd, '-nodefaults';
  
@@ -919,7 +921,7 @@ index c17e309c..3a473df9 100644
  
          my $socket = PVE::QemuServer::Helpers::vnc_socket($vmid);
          push @$cmd, '-vnc', "unix:$socket,password=on";
-@@ -3439,9 +3813,21 @@ sub config_to_command {
+@@ -3439,9 +3815,21 @@ sub config_to_command {
      my $cfg2cmd = PVE::QemuServer::Cfg2Cmd->new($conf, $defaults, $version_guard, $cfg2cmd_opts);
      my $generated = $cfg2cmd->generate();
      push $cmd->@*, '-global', $_ for ($generated->global_flags() // [])->@*;
@@ -941,7 +943,7 @@ index c17e309c..3a473df9 100644
      if ($forcecpu) {
          push @$cmd, '-cpu', $forcecpu;
      } else {
-@@ -3457,6 +3843,7 @@ sub config_to_command {
+@@ -3457,6 +3845,7 @@ sub config_to_command {
                  $kvmver,
              );
      }
@@ -949,7 +951,7 @@ index c17e309c..3a473df9 100644
  
      my $virtiofs_enabled = PVE::QemuServer::Virtiofs::virtiofs_enabled($conf);
  
-@@ -3560,8 +3947,9 @@ sub config_to_command {
+@@ -3560,8 +3949,9 @@ sub config_to_command {
          }
      }
  
@@ -961,7 +963,7 @@ index c17e309c..3a473df9 100644
          my $pciaddr = print_pci_addr("balloon0", $arch);
          my $ballooncmd = "virtio-balloon-pci,id=balloon0$pciaddr";
          $ballooncmd .= ",free-page-reporting=on" if min_version($machine_version, 6, 2);
-@@ -3578,6 +3966,7 @@ sub config_to_command {
+@@ -3578,6 +3968,7 @@ sub config_to_command {
  
      my $scsicontroller = {};
      my $ahcicontroller = {};
@@ -969,7 +971,7 @@ index c17e309c..3a473df9 100644
      my $scsihw = defined($conf->{scsihw}) ? $conf->{scsihw} : $defaults->{scsihw};
  
      # Add iscsi initiator name if available
-@@ -3594,10 +3983,13 @@ sub config_to_command {
+@@ -3594,10 +3985,13 @@ sub config_to_command {
              return if $drive->{interface} eq 'efidisk';
              # similar for TPM
              return if $drive->{interface} eq 'tpmstate';
@@ -984,7 +986,7 @@ index c17e309c..3a473df9 100644
  
              if ($drive->{interface} eq 'virtio') {
                  push @$cmd, '-object', "iothread,id=iothread-$ds" if $drive->{iothread};
-@@ -3639,9 +4031,13 @@ sub config_to_command {
+@@ -3639,9 +4033,13 @@ sub config_to_command {
                      $queues = ",num_queues=$drive->{queues}";
                  }
  
@@ -999,7 +1001,7 @@ index c17e309c..3a473df9 100644
                  $scsicontroller->{$controller} = 1;
              }
  
-@@ -3653,6 +4049,17 @@ sub config_to_command {
+@@ -3653,6 +4051,17 @@ sub config_to_command {
                  $ahcicontroller->{$controller} = 1;
              }
  
@@ -1017,7 +1019,7 @@ index c17e309c..3a473df9 100644
              my $live_restore = $live_restore_backing->{$ds};
  
              if (min_version($machine_version, 10, 0)) { # for the switch to -blockdev
-@@ -3697,8 +4104,29 @@ sub config_to_command {
+@@ -3697,8 +4106,29 @@ sub config_to_command {
          },
      );
  
@@ -1047,7 +1049,7 @@ index c17e309c..3a473df9 100644
      for (my $i = 0; $i < $MAX_NETS; $i++) {
          my $netname = "net$i";
  
-@@ -3709,7 +4137,7 @@ sub config_to_command {
+@@ -3709,7 +4139,7 @@ sub config_to_command {
  
          $use_virtio = 1 if $d->{model} eq 'virtio';
  
@@ -1056,7 +1058,7 @@ index c17e309c..3a473df9 100644
  
          my $netdevfull = print_netdev_full($vmid, $conf, $arch, $d, $netname);
          push @$devices, '-netdev', $netdevfull;
-@@ -3727,7 +4155,31 @@ sub config_to_command {
+@@ -3727,7 +4157,31 @@ sub config_to_command {
              $nets_host_mtu->{$netname},
          );
  
@@ -1089,7 +1091,7 @@ index c17e309c..3a473df9 100644
      }
  
      if ($conf->{ivshmem}) {
-@@ -3750,6 +4202,11 @@ sub config_to_command {
+@@ -3750,6 +4204,11 @@ sub config_to_command {
  
      if (!$kvm) {
          push @$machineFlags, 'accel=tcg';
@@ -1101,17 +1103,22 @@ index c17e309c..3a473df9 100644
      }
      my $power_state_flags =
          PVE::QemuServer::Machine::get_power_state_flags($machine_conf, $arch, $version_guard);
-@@ -3766,6 +4223,9 @@ sub config_to_command {
+@@ -3766,6 +4225,14 @@ sub config_to_command {
          $machine_type_min .= "+pve$required_pve_version";
      }
      push @$machineFlags, "type=${machine_type_min}";
-+    # sparc64 with the ATI Rage Pro: the Sun keyboard and mouse on the ebus in place of the 8042
-+    # (pve-qemu wsh/0222), which Solaris needs with its console on the card
-+    push @$machineFlags, 'sun-keyboard=on' if $arch eq 'sparc64' && ($vga->{type} // '') eq 'ati';
++    # sparc64 with the ATI Rage Pro, or the Creator3D under OpenBIOS: the Sun keyboard and mouse on
++    # the ebus in place of the 8042 (pve-qemu wsh/0222), which Solaris needs with its console on the
++    # card. OpenBoot's board has them with any display.
++    my $sparc64_vga = $vga->{type} // '';
++    push @$machineFlags, 'sun-keyboard=on'
++        if $arch eq 'sparc64'
++        && ($sparc64_vga eq 'ati'
++            || ($sparc64_vga eq 'ffb' && !PVE::QemuServer::Machine::sparc64_is_openboot($conf)));
  
      PVE::QemuServer::Machine::assert_valid_machine_property($machine_conf);
  
-@@ -3986,7 +4446,7 @@ sub vm_deviceplug {
+@@ -3986,7 +4453,7 @@ sub vm_deviceplug {
          return if !qemu_netdevadd($vmid, $conf, $arch, $device, $deviceid);
  
          my $machine_type = PVE::QemuServer::Machine::qemu_machine_pxe($vmid, $conf);
@@ -1120,7 +1127,7 @@ index c17e309c..3a473df9 100644
          my $use_old_bios_files = undef;
          ($use_old_bios_files, $machine_type) = qemu_use_old_bios_files($machine_type);
  
-@@ -4557,13 +5017,16 @@ sub vmconfig_hotplug_pending {
+@@ -4557,13 +5024,16 @@ sub vmconfig_hotplug_pending {
  
      my $hotplug_features =
          parse_hotplug_features(defined($conf->{hotplug}) ? $conf->{hotplug} : '1');
@@ -1138,7 +1145,7 @@ index c17e309c..3a473df9 100644
          $usb_hotplug =
              $hotplug_features->{usb}
              && min_version($version, 7, 1)
-@@ -4630,7 +5093,8 @@ sub vmconfig_hotplug_pending {
+@@ -4630,7 +5100,8 @@ sub vmconfig_hotplug_pending {
                  );
              } elsif (is_valid_drivename($opt)) {
                  die "skip\n"
@@ -1148,7 +1155,7 @@ index c17e309c..3a473df9 100644
                  vm_deviceunplug($vmid, $conf, $opt);
                  vmconfig_delete_or_detach_drive($vmid, $storecfg, $conf, $opt, $force);
              } elsif ($opt =~ m/^memory$/) {
-@@ -4722,7 +5186,7 @@ sub vmconfig_hotplug_pending {
+@@ -4722,7 +5193,7 @@ sub vmconfig_hotplug_pending {
                      $machine_type->(),
                  );
              } elsif (is_valid_drivename($opt)) {
@@ -1157,7 +1164,7 @@ index c17e309c..3a473df9 100644
                  # some changes can be done without hotplug
                  my $drive = parse_drive($opt, $value);
                  if (drive_is_cloudinit($drive)) {
-@@ -4990,6 +5454,9 @@ sub vmconfig_update_net {
+@@ -4990,6 +5461,9 @@ sub vmconfig_update_net {
      if ($conf->{$opt}) {
          my $oldnet = PVE::QemuServer::Network::parse_net($conf->{$opt});
  
@@ -1167,7 +1174,7 @@ index c17e309c..3a473df9 100644
          if (
              safe_string_ne($oldnet->{model}, $newnet->{model})
              || safe_string_ne($oldnet->{macaddr}, $newnet->{macaddr})
-@@ -5071,6 +5538,8 @@ sub vmconfig_update_net {
+@@ -5071,6 +5545,8 @@ sub vmconfig_update_net {
          }
      }
  
@@ -1176,7 +1183,7 @@ index c17e309c..3a473df9 100644
      if ($hotplug) {
          PVE::Network::SDN::Vnets::add_next_free_cidr(
              $newnet->{bridge}, $conf->{name}, $newnet->{macaddr}, $vmid, undef, 1,
-@@ -5122,8 +5591,10 @@ sub vmconfig_update_disk {
+@@ -5122,8 +5598,10 @@ sub vmconfig_update_disk {
      my $drive = parse_drive($opt, $value);
  
      if ($conf->{$opt} && (my $old_drive = parse_drive($opt, $conf->{$opt}))) {
@@ -1189,7 +1196,7 @@ index c17e309c..3a473df9 100644
          die "unable to change media type\n" if $media ne $oldmedia;
  
          if (!drive_is_cdrom($old_drive)) {
-@@ -5207,6 +5678,11 @@ sub vmconfig_update_disk {
+@@ -5207,6 +5685,11 @@ sub vmconfig_update_disk {
              }
  
          } else { # cdrom
@@ -1201,7 +1208,7 @@ index c17e309c..3a473df9 100644
              eval { PVE::QemuServer::Blockdev::change_medium($storecfg, $vmid, $opt, $drive); };
              my $err = $@;
  
-@@ -5223,7 +5699,7 @@ sub vmconfig_update_disk {
+@@ -5223,7 +5706,7 @@ sub vmconfig_update_disk {
          }
      }
  
@@ -1210,7 +1217,7 @@ index c17e309c..3a473df9 100644
      # hotplug new disks
      PVE::Storage::activate_volumes($storecfg, [$drive->{file}]) if $drive->{file} !~ m|^/dev/.+|;
      vm_deviceplug($storecfg, $conf, $vmid, $opt, $drive, $arch, $machine_type);
-@@ -5620,6 +6096,25 @@ sub vm_start_nolock {
+@@ -5620,6 +6103,25 @@ sub vm_start_nolock {
          }
  
          push @$cmd, '-uuid', $uuid if defined($uuid);
@@ -1236,7 +1243,7 @@ index c17e309c..3a473df9 100644
      };
      if (my $err = $@) {
          eval { PVE::Storage::deactivate_volumes($storecfg, $vollist); };
-@@ -5734,6 +6229,9 @@ sub vm_start_nolock {
+@@ -5734,6 +6236,9 @@ sub vm_start_nolock {
              }
              close($tpm_writer);
  
@@ -1246,7 +1253,7 @@ index c17e309c..3a473df9 100644
              my $exitcode = run_command($cmd, %run_params);
              eval { PVE::QemuServer::Virtiofs::close_sockets(@$virtiofs_sockets); };
              log_warn("closing virtiofs sockets failed - $@") if $@;
-@@ -5939,7 +6437,11 @@ sub vm_start_nolock {
+@@ -5939,7 +6444,11 @@ sub vm_start_nolock {
          PVE::QemuServer::Network::add_nets_bridge_fdb($conf, $vmid);
      }
  
@@ -1259,7 +1266,7 @@ index c17e309c..3a473df9 100644
          eval {
              mon_cmd(
                  $vmid,
-@@ -6159,6 +6661,9 @@ sub vm_stop_cleanup {
+@@ -6159,6 +6668,9 @@ sub vm_stop_cleanup {
          # at this point, it should never be still running, so quiesce any warnings
          PVE::QemuServer::DBusVMState::qemu_del_dbus_vmstate($vmid, quiet => 1);
  
@@ -1269,7 +1276,7 @@ index c17e309c..3a473df9 100644
          if (!$keepActive) {
              my $vollist = get_vm_volumes($conf);
              PVE::Storage::deactivate_volumes($storecfg, $vollist);
-@@ -6645,7 +7150,7 @@ sub restore_update_config_line {
+@@ -6645,7 +7157,7 @@ sub restore_update_config_line {
      } elsif ($line =~ m/^(net\d+):\s*(\S+)\s*$/) {
          # a backup can have network devices without a MAC address
          $res .= "$1: " . PVE::QemuServer::Network::add_missing_mac($2) . "\n";
@@ -1278,7 +1285,7 @@ index c17e309c..3a473df9 100644
          my $virtdev = $1;
          my $value = $3;
          my $di = parse_drive($virtdev, $value);
-@@ -7038,8 +7543,12 @@ sub restore_proxmox_backup_archive {
+@@ -7038,8 +7550,12 @@ sub restore_proxmox_backup_archive {
              my $volid = $d->{volid};
              my $path = PVE::Storage::path($storecfg, $volid);
  
@@ -1293,7 +1300,7 @@ index c17e309c..3a473df9 100644
  
              my @ns_arg;
              if (defined(my $ns = $scfg->{namespace})) {
-@@ -7126,6 +7635,7 @@ sub restore_proxmox_backup_archive {
+@@ -7126,6 +7642,7 @@ sub restore_proxmox_backup_archive {
          # these special drives are already restored before start
          delete $devinfo->{'drive-efidisk0'};
          delete $devinfo->{'drive-tpmstate0-backup'};
@@ -1301,7 +1308,7 @@ index c17e309c..3a473df9 100644
  
          my $pbs_opts = {
              repo => $repo,
-@@ -7414,7 +7924,7 @@ sub live_import_from_files {
+@@ -7414,7 +7931,7 @@ sub live_import_from_files {
      my $sources_to_remove = [];
      for my $dev (keys %$mapping) {
          die "disk not support for live-restoring: '$dev'\n"
@@ -1310,7 +1317,7 @@ index c17e309c..3a473df9 100644
  
          die "mapping contains disk '$dev' which does not exist in the config\n"
              if !exists($conf->{$dev});
-@@ -7905,6 +8415,8 @@ sub clone_disk {
+@@ -7905,6 +8422,8 @@ sub clone_disk {
              if $src_drivename eq 'efidisk0' || $dst_drivename eq 'efidisk0';
          die "cloning from/to TPM state requires TPM state\n"
              if $src_drivename eq 'tpmstate0' || $dst_drivename eq 'tpmstate0';
@@ -1319,7 +1326,7 @@ index c17e309c..3a473df9 100644
  
          # This would lead to two device nodes in QEMU pointing to the same backing image!
          die "cannot change drive name when cloning disk from/to the same VM\n"
-@@ -8116,7 +8628,12 @@ sub bootorder_from_legacy {
+@@ -8116,7 +8635,12 @@ sub bootorder_from_legacy {
          sub {
              my ($ds, $drive) = @_;
  
@@ -1333,7 +1340,7 @@ index c17e309c..3a473df9 100644
                  if ($bootindex_hash->{d}) {
                      $bootorder->{$ds} = $bootindex_hash->{d};
                      $bootindex_hash->{d} += 1;
-@@ -8154,9 +8671,14 @@ sub get_default_bootdevices {
+@@ -8154,9 +8678,14 @@ sub get_default_bootdevices {
      my $first = PVE::QemuServer::Drive::resolve_first_disk($conf, 0);
      push @ret, $first if $first;
  
@@ -1435,7 +1442,7 @@ index 0d3206b2..ea6b4c44 100644
      my $base =
 diff --git a/src/PVE/QemuServer/DBusDisplay.pm b/src/PVE/QemuServer/DBusDisplay.pm
 new file mode 100644
-index 00000000..ab64a3fd
+index 00000000..586b23c7
 --- /dev/null
 +++ b/src/PVE/QemuServer/DBusDisplay.pm
 @@ -0,0 +1,301 @@
@@ -1470,7 +1477,7 @@ index 00000000..ab64a3fd
 +
 +# The vga types with a QemuConsole the D-Bus display can show (next to VNC, as VNC shows it);
 +# ati is sun4u's Rage Pro, with the Sun keyboard and mouse (sun-keyboard=on) for its input; ffb its
-+# Creator3D (the Sun keyboard comes with OpenBoot)
++# Creator3D (with OpenBoot's board keyboard, or sun-keyboard=on under OpenBIOS)
 +my $display_types = qr/^(?:std|cirrus|vmware|virtio|tcx|cg3|cg6|cg14|ati|ffb)$/;
 +
 +# Subs, so the tests can point them elsewhere
@@ -2176,7 +2183,7 @@ index 644287bc..2a103888 100644
      my $cachedmtime = $kvm_mtime->{$binary} // -1;
      return $kvm_user_version->{$binary}
 diff --git a/src/PVE/QemuServer/Machine.pm b/src/PVE/QemuServer/Machine.pm
-index 960af5a9..5a292527 100644
+index 960af5a9..d896d2d3 100644
 --- a/src/PVE/QemuServer/Machine.pm
 +++ b/src/PVE/QemuServer/Machine.pm
 @@ -5,9 +5,13 @@ use warnings;
@@ -2243,7 +2250,7 @@ index 960af5a9..5a292527 100644
  };
  
  sub default_machine_for_arch {
-@@ -135,6 +166,845 @@ sub default_machine_for_arch {
+@@ -135,6 +166,840 @@ sub default_machine_for_arch {
      return $machine;
  }
  
@@ -2762,9 +2769,9 @@ index 960af5a9..5a292527 100644
 +    # NetBSD and 8192 MB stops OpenBIOS. 8192 MB is the largest size tested (NetBSD, Solaris 10).
 +    'max-memory' => 8192,
 +    # ati: the Rage Pro (pve-qemu wsh/0221), with the Sun keyboard and mouse (wsh/0222); ffb: the
-+    # Creator3D in the UPA graphics slot (wsh/0333-0334), whose FCode only OpenBoot runs
++    # Creator3D in the UPA graphics slot (wsh/0333-0334), whose FCode OpenBoot and OpenBIOS
++    # (openbios patch 0054) run
 +    vga => [qw(std ati ffb serial0 none)],
-+    'openboot-vga' => [qw(ffb)],
 +    # the Rage Pro's video memory in MiB (vga memory=, pve-qemu wsh/0241's vram-mb; 4 without it):
 +    # 8 holds 1280x1024 at 24 bits, which Solaris's m64 driver then offers. QEMU also takes 2, below
 +    # the vga format's minimum of 4.
@@ -2949,11 +2956,6 @@ index 960af5a9..5a292527 100644
 +        die "sparc64: display (vga) '$vga' is not supported, use one of: "
 +            . join(', ', $p->{vga}->@*) . "\n"
 +            if !grep { $_ eq $vga } $p->{vga}->@*;
-+        # OpenBIOS doesn't probe the UPA slot: the card would be there without a console or a node
-+        die "sparc64: display (vga) '$vga' needs Sun's OpenBoot (bios: "
-+            . join(', ', sort keys $p->{'other-firmware'}->%*)
-+            . "), OpenBIOS has no console on it\n"
-+            if !$other && grep { $_ eq $vga } $p->{'openboot-vga'}->@*;
 +        my ($vgamem) = $conf->{vga} =~ m/,memory=(\d+)(?:,|$)/;
 +        my @sizes = $p->{'ati-memory'}->@*;
 +        die "sparc64: the ATI Rage Pro (vga ati) takes "
@@ -3089,7 +3091,7 @@ index 960af5a9..5a292527 100644
  sub assert_valid_machine_property {
      my ($machine_conf) = @_;
      if ($machine_conf->{viommu} && $machine_conf->{viommu} eq "intel") {
-@@ -169,6 +1039,7 @@ my sub machine_base_type {
+@@ -169,6 +1034,7 @@ my sub machine_base_type {
      return 'q35' if $machine_type =~ m/q35/;
      return 'i440fx' if $machine_type =~ m/^pc/;
      return 'virt' if $machine_type =~ m/^virt/;
@@ -3097,7 +3099,7 @@ index 960af5a9..5a292527 100644
  
      die "unable to determine machine base type '$machine_type'\n";
  }
-@@ -305,11 +1176,44 @@ sub machine_version_cmp {
+@@ -305,11 +1171,44 @@ sub machine_version_cmp {
      );
  }
  
@@ -3144,7 +3146,7 @@ index 960af5a9..5a292527 100644
  }
  
  sub get_machine_pve_revisions {
-@@ -319,18 +1223,15 @@ sub get_machine_pve_revisions {
+@@ -319,18 +1218,15 @@ sub get_machine_pve_revisions {
          return $PVE_MACHINE_VERSION->{$1};
      }
  
@@ -3167,7 +3169,7 @@ index 960af5a9..5a292527 100644
  }
  
  sub can_run_pve_machine_version {
-@@ -508,6 +1409,7 @@ sub get_power_state_flags {
+@@ -508,6 +1404,7 @@ sub get_power_state_flags {
  
      my $options = [];
  
@@ -3175,7 +3177,7 @@ index 960af5a9..5a292527 100644
      # they're enabled by default in QEMU, so only add the flags to disable them
      if (!$s3) {
          push $options->@*, '-global', "${object}.disable_s3=1";
-@@ -515,6 +1417,7 @@ sub get_power_state_flags {
+@@ -515,6 +1412,7 @@ sub get_power_state_flags {
      if (!$s4) {
          push $options->@*, '-global', "${object}.disable_s4=1";
      }
@@ -5104,7 +5106,7 @@ index 00000000..6df4ac12
 +memory: 256
 diff --git a/src/test/cfg2cmd/sparc32-ss5-audio-spice-error.conf b/src/test/cfg2cmd/sparc32-ss5-audio-spice-error.conf
 new file mode 100644
-index 00000000..c597a880
+index 00000000..526dff92
 --- /dev/null
 +++ b/src/test/cfg2cmd/sparc32-ss5-audio-spice-error.conf
 @@ -0,0 +1,5 @@
@@ -6029,7 +6031,7 @@ index 00000000..c8f62328
 +memory: 512
 diff --git a/src/test/cfg2cmd/sparc64-audio-spice-error.conf b/src/test/cfg2cmd/sparc64-audio-spice-error.conf
 new file mode 100644
-index 00000000..c10d8af2
+index 00000000..efd20cd3
 --- /dev/null
 +++ b/src/test/cfg2cmd/sparc64-audio-spice-error.conf
 @@ -0,0 +1,6 @@
@@ -6224,25 +6226,59 @@ index 00000000..53468e4b
 +machine: sun4u,esp-irq-latency=500
 +memory: 512
 +ostype: other
-diff --git a/src/test/cfg2cmd/sparc64-ffb-openbios-error.conf b/src/test/cfg2cmd/sparc64-ffb-openbios-error.conf
+diff --git a/src/test/cfg2cmd/sparc64-ffb-openbios.conf b/src/test/cfg2cmd/sparc64-ffb-openbios.conf
 new file mode 100644
-index 00000000..aced7e6d
+index 00000000..ac01dbf3
 --- /dev/null
-+++ b/src/test/cfg2cmd/sparc64-ffb-openbios-error.conf
-@@ -0,0 +1,13 @@
-+# TEST: sparc64 refuses the Creator3D (vga ffb) with OpenBIOS, which doesn't probe the UPA slot
-+# EXPECT_ERROR: sparc64: display (vga) 'ffb' needs Sun's OpenBoot (bios: ultra5-obp-3.31.bin), OpenBIOS has no console on it
++++ b/src/test/cfg2cmd/sparc64-ffb-openbios.conf
+@@ -0,0 +1,12 @@
++# TEST: sparc64 with OpenBIOS and the Creator3D (vga ffb): -vga ffb, VNC, and the Sun keyboard and mouse (sun-keyboard=on) on the -machine line, as OpenBoot's board would have them
 +arch: sparc64
 +boot: order=ide2;ide0;net0
 +ide0: local:8006/vm-8006-disk-0.raw,size=2G
 +ide2: local:iso/zero.iso,media=cdrom,size=112M
 +machine: sun4u
 +memory: 512
-+name: solaris9-openboot
++name: solaris9-openbios
 +net0: sunhme=BC:24:11:B2:46:03,bridge=vmbr0
 +ostype: solaris
 +serial0: socket
 +vga: ffb
+diff --git a/src/test/cfg2cmd/sparc64-ffb-openbios.conf.cmd b/src/test/cfg2cmd/sparc64-ffb-openbios.conf.cmd
+new file mode 100644
+index 00000000..0f6a482a
+--- /dev/null
++++ b/src/test/cfg2cmd/sparc64-ffb-openbios.conf.cmd
+@@ -0,0 +1,29 @@
++/usr/bin/qemu-system-sparc64 \
++  -id 8006 \
++  -name solaris9-openbios \
++  -no-shutdown \
++  -chardev 'socket,id=qmp,path=/var/run/qemu-server/8006.qmp,server=on,wait=off' \
++  -object 'monitor-qmp,chardev=qmp,id=monitor-qmp' \
++  -chardev 'socket,id=qmp-event,path=/var/run/qmeventd.sock,reconnect-ms=5000' \
++  -object 'monitor-qmp,chardev=qmp-event,id=monitor-qmp-event' \
++  -pidfile /var/run/qemu-server/8006.pid \
++  -daemonize \
++  -bios openbios-sparc64 \
++  -smp '1,sockets=1,cores=1,maxcpus=1' \
++  -nodefaults \
++  -boot 'order=d,menu=on,strict=on,reboot-timeout=1000,splash=/usr/share/qemu-server/bootsplash.jpg' \
++  -vga ffb \
++  -vnc 'unix:/var/run/qemu-server/8006.vnc,password=on' \
++  -m 512 \
++  -object '{"id":"throttle-drive-ide0","limits":{},"qom-type":"throttle-group"}' \
++  -object '{"id":"throttle-drive-ide2","limits":{},"qom-type":"throttle-group"}' \
++  -chardev 'socket,id=serial0,path=/var/run/qemu-server/8006.serial0,server=on,wait=off' \
++  -serial chardev:serial0 \
++  -iscsi 'initiator-name=iqn.1993-08.org.debian:01:aabbccddeeff' \
++  -blockdev '{"detect-zeroes":"on","discard":"ignore","driver":"throttle","file":{"cache":{"direct":true,"no-flush":false},"detect-zeroes":"on","discard":"ignore","driver":"raw","file":{"aio":"io_uring","cache":{"direct":true,"no-flush":false},"detect-zeroes":"on","discard":"ignore","driver":"file","filename":"/var/lib/vz/images/8006/vm-8006-disk-0.raw","node-name":"eb3b05af635e8f8f0286bc2ecf3f52e","read-only":false},"node-name":"fb3b05af635e8f8f0286bc2ecf3f52e","read-only":false},"node-name":"drive-ide0","read-only":false,"throttle-group":"throttle-drive-ide0"}' \
++  -device 'ide-hd,bus=ide.0,unit=0,drive=drive-ide0,id=ide0,write-cache=on' \
++  -blockdev '{"driver":"throttle","file":{"cache":{"direct":false,"no-flush":false},"driver":"raw","file":{"aio":"io_uring","cache":{"direct":false,"no-flush":false},"driver":"file","filename":"/var/lib/vz/template/iso/zero.iso","node-name":"ea23206bcbfb9deb01a129bf652d2e4","read-only":true},"node-name":"fa23206bcbfb9deb01a129bf652d2e4","read-only":true},"node-name":"drive-ide2","read-only":true,"throttle-group":"throttle-drive-ide2"}' \
++  -device 'ide-cd,bus=ide.1,unit=0,drive=drive-ide2,id=ide2,physical_block_size=512' \
++  -netdev 'type=tap,id=net0,ifname=tap8006i0,script=/usr/libexec/qemu-server/pve-bridge,downscript=/usr/libexec/qemu-server/pve-bridgedown' \
++  -device 'sunhme,mac=BC:24:11:B2:46:03,netdev=net0,id=net0,bus=pciB' \
++  -machine 'accel=tcg,type=sun4u+pve0,sun-keyboard=on'
 diff --git a/src/test/cfg2cmd/sparc64-five-nics-error.conf b/src/test/cfg2cmd/sparc64-five-nics-error.conf
 new file mode 100644
 index 00000000..c5e1aa79
@@ -8427,7 +8463,7 @@ diff --git a/src/test/hotplug/sparc64-net-change-mac.conf.expected b/src/test/ho
 new file mode 100644
 index 00000000..e69de29b
 diff --git a/src/test/run_config2command_tests.pl b/src/test/run_config2command_tests.pl
-index 332d7802..e802993f 100644
+index 332d7802..e802993f 100755
 --- a/src/test/run_config2command_tests.pl
 +++ b/src/test/run_config2command_tests.pl
 @@ -38,6 +38,8 @@ my $current_test; # = {

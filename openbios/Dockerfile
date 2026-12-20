@@ -23,7 +23,8 @@
 #
 # QEMU,ffb.bin, the FCode PROM of the Creator3D (-vga ffb on sun4u, pve-qemu wsh/0333), is
 # ffb/ffb.fth tokenized, also an optional extra: written for wsh-pve from the open drivers' view of
-# the card, MIT. Sun's OpenBoot 3.31 runs it from the card's UPA slot and draws its console with it.
+# the card, MIT. Sun's OpenBoot 3.31 runs it from the card's UPA slot and draws its console with it,
+# and so does OpenBIOS on sparc64 with patch 0054 (0053 for its register access).
 #
 #   docker build --output type=local,dest=build/openbios -f openbios/Dockerfile openbios
 #

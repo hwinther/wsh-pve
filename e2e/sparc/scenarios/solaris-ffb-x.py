@@ -1,4 +1,6 @@
-"""Solaris 9's own `ffb` driver and X on the Creator3D (VGA=ffb, Sun's OpenBoot 3.31 on the Ultra 5/10):
+"""Solaris 9's own `ffb` driver and X on the Creator3D (VGA=ffb, Sun's OpenBoot 3.31 on the Ultra 5/10,
+or OpenBIOS with its patch 0054: BIOS=openbios-sparc64, MACHINE=sun4u,sun-keyboard=on as qemu-server
+gives it):
 boots an installed Solaris 9 disk with the console on ttya and the Solaris 9 DVD as the CD-ROM, adds
 the FFB packages from the DVD (`pkgadd`), attaches the driver (`devfsadm -i ffb`) and checks it
 (modinfo, prtconf -D, /dev/fbs/ffb0), then starts Xsun on /dev/fbs/ffb0 with a few clients and checks
@@ -14,7 +16,7 @@ installer adds them only when it finds an FFB. The disk is changed: give it a co
   PRODUCT   the package directory on the DVD's slice 0           (Solaris_9/Product)
   PKGS      packages to add: the 32- and 64-bit driver, its configuration, the X server's
             ddxSUNWffb module                                    (SUNWffb.u SUNWffbx.u SUNWffbcf SUNWffbw)
-  CD_DEV    the DVD's slice 0 under OpenBoot (IDE secondary master) (/dev/dsk/c0t2d0s0)
+  CD_DEV    the DVD's slice 0 (IDE secondary master, the same under both firmware) (/dev/dsk/c0t2d0s0)
   X         x: Xsun with xsetroot, xlogo and an xterm, checked by pixels and OCR; cde: that, then
             a CDE session (Xsession: dtwm, the front panel) checked for not being blank  (x)
   X_WAIT    seconds to wait for each X client to draw            (60)

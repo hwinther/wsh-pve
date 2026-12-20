@@ -104,16 +104,30 @@ d# 8192 encode-int " linebytes" property
 : cursor-xy  ( -- x y )  column# char-x  line# line-y  ;
 : text-width  ( -- w )  #columns char-width *  ;
 
+\ The font's layout, taken at install time so that it holds under OpenBoot
+\ and OpenBIOS alike: the bytes of one glyph line (OpenBoot's fontbytes,
+\ which OpenBIOS uses for the bytes of a whole glyph), and the lines a
+\ glyph has (OpenBIOS's char-height adds blank lines between text lines).
+0 value glyph-linebytes
+0 value glyph-lines
+: font-layout  ( -- )
+   char-width 7 + 3 rshift to glyph-linebytes
+   42 >font 41 >font -  glyph-linebytes /  char-height min  to glyph-lines
+;
+
 \ One glyph line in the top bits of a word
 : glyph-line  ( adr -- u )
-   0  fontbytes 0 do  8 lshift  over i + c@ or  loop  nip
-   4 fontbytes - 8 * lshift
+   0  glyph-linebytes 0 do  8 lshift  over i + c@ or  loop  nip
+   4 glyph-linebytes - 8 * lshift
 ;
 : ffb-draw-character  ( char -- )
    ffb-2d
    83 258 fbc!  fg-color 208 fbc!  bg-color 20c fbc!
    cursor-xy  10 lshift or  314 fbc!  char-width 318 fbc!
-   >font  char-height 0 do  dup glyph-line 320 fbc!  fontbytes +  loop  drop
+   >font  char-height 0 do
+      i glyph-lines < if  dup glyph-line  else  0  then  320 fbc!
+      glyph-linebytes +
+   loop  drop
 ;
 : ffb-toggle-cursor  ( -- )  ffb-2d  cursor-xy char-width char-height invert-rect  ;
 : ffb-erase-screen  ( -- )  ffb-2d  bg-color 0 0 screen-width screen-height fill-rect  ;
@@ -184,6 +198,7 @@ d# 8192 encode-int " linebytes" property
    then
    fb to frame-buffer-adr
    default-font set-font
+   font-layout
    /width /height d# 80 d# 34 fb8-install
    ['] ffb-draw-character    to draw-character
    ['] ffb-toggle-cursor     to toggle-cursor
@@ -196,6 +211,7 @@ d# 8192 encode-int " linebytes" property
    ['] ffb-insert-lines      to insert-lines
    ['] ffb-delete-lines      to delete-lines
    ['] ffb-draw-logo         to draw-logo
+   ffb-erase-screen
 ;
 : ffb-remove  ( -- )  ;
 ' ffb-install is-install

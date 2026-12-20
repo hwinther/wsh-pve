@@ -5,13 +5,14 @@ name: sparc lab PR QEMU
 # builds pve-qemu-kvm on a pull request, so instead of the package this builds only what the installs
 # run from the pull request's sources: qemu-system-sparc and qemu-system-sparc64 from its patched
 # pve-qemu tree (e2e/sparc/pr-qemu.sh: the whole debian/patches series applied without fuzz,
-# --target-list=sparc-softmmu,sparc64-softmmu) and openbios-sparc32, openbios-sparc64 and
-# QEMU,cgthree.bin from openbios/Dockerfile. pr-qemu.Dockerfile puts them into the lab image over the
-# package's, and the same four targets install from their CDs: 11.1 and 9.3 on sun4u, 9.3 on an SS-5
-# and an SS-20 (e2e/sparc/tests/test_netbsd.py). What was built (commit, QEMU --version, the series'
-# last patch, the OpenBIOS commit and patches, the images' sha256) is in the run summary and the
-# sparc-pr-qemu artifact (versions.txt). An OpenBIOS patch that doesn't apply fails the build here;
-# the package build only warns and keeps QEMU's image (Makefile, openbios-sparc32).
+# --target-list=sparc-softmmu,sparc64-softmmu) and openbios-sparc32, openbios-sparc64,
+# QEMU,cgthree.bin, QEMU,m64B.bin and QEMU,ffb.bin from openbios/Dockerfile. pr-qemu.Dockerfile puts
+# them into the lab image over the package's, and the same four targets install from their CDs: 11.1
+# and 9.3 on sun4u, 9.3 on an SS-5 and an SS-20 (e2e/sparc/tests/test_netbsd.py). What was built
+# (commit, QEMU --version, the series' last patch, the OpenBIOS commit and patches, the images'
+# sha256) is in the run summary and the sparc-pr-qemu artifact (versions.txt). An OpenBIOS patch
+# that doesn't apply fails the build here; the package build only warns and keeps QEMU's image
+# (Makefile, openbios-sparc32).
 #
 # On GitHub-hosted runners, like sparc-lab-netbsd.yml: the NetBSD CDs are public (downloaded from
 # targets.MEDIA and checked, cached), so nothing from the lab host is needed, and the sparc-lab runner
@@ -60,14 +61,14 @@ jobs:
       - name: Build the lab image
         run: docker build --pull -f e2e/sparc/Dockerfile -t wsh-sparc-lab .
 
-      # All four images or a failed job: openbios/Dockerfile leaves openbios-sparc64 out when its
+      # All five images or a failed job: openbios/Dockerfile leaves openbios-sparc64 out when its
       # build fails (every patch in openbios/patches applied with one git apply), which the package
       # build tolerates and this check must not
       - name: Build OpenBIOS
         run: |
           mkdir -p "$OUT/firmware"
           docker build --output "type=local,dest=$OUT/firmware" -f openbios/Dockerfile openbios
-          for f in openbios-sparc32 openbios-sparc64 "QEMU,cgthree.bin" "QEMU,m64B.bin"; do
+          for f in openbios-sparc32 openbios-sparc64 "QEMU,cgthree.bin" "QEMU,m64B.bin" "QEMU,ffb.bin"; do
             if [ ! -s "$OUT/firmware/$f" ]; then
               echo "::error title=OpenBIOS::$f was not built: a patch in openbios/patches doesn't apply or the build failed (log above)"
               exit 1
@@ -114,7 +115,7 @@ jobs:
             echo "pve-qemu.patch: sha256 $(sha256sum submodules/pve-qemu.patch | cut -d' ' -f1)"
             echo "series: $(grep -cv '^[[:space:]]*\(#\|$\)' "$series") patches, last $(grep -v '^[[:space:]]*\(#\|$\)' "$series" | tail -n 1)"
             echo "openbios: $openbios_ref, ${#patches[@]} patches, last ${patches[-1]##*/}"
-            (cd "$OUT/firmware" && sha256sum openbios-sparc32 openbios-sparc64 "QEMU,cgthree.bin" "QEMU,m64B.bin" | sed 's/^/firmware: /')
+            (cd "$OUT/firmware" && sha256sum openbios-sparc32 openbios-sparc64 "QEMU,cgthree.bin" "QEMU,m64B.bin" "QEMU,ffb.bin" | sed 's/^/firmware: /')
           } > "$OUT/versions.txt"
           rm "$OUT/bin/qemu-version.txt"
           { echo '```'; cat "$OUT/versions.txt"; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
