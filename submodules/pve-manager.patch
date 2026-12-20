@@ -1552,7 +1552,7 @@ index 00000000..d1e092f2
 +    },
 +});
 diff --git a/www/manager6/qemu/Architecture.js b/www/manager6/qemu/Architecture.js
-index b8412b6f..bf8ba0f9 100644
+index b8412b6f..724fb48d 100644
 --- a/www/manager6/qemu/Architecture.js
 +++ b/www/manager6/qemu/Architecture.js
 @@ -10,6 +10,8 @@ Ext.define('PVE.qemu.Architecture', {
@@ -1831,7 +1831,7 @@ index b8412b6f..bf8ba0f9 100644
 +    // ('sparc:<machine>', from the profiles below); see getAllowedDisplays. sparcDisplays: the
 +    // displays only sparc has, sparc32's framebuffers and sparc64's ATI Rage Pro (with which
 +    // qemu-server also gives the VM the Sun keyboard and mouse, sun-keyboard=on) and Creator3D
-+    // (with Sun's OpenBoot only; qemu-server refuses it with OpenBIOS)
++    // (under OpenBoot or OpenBIOS; with OpenBIOS qemu-server gives it the Sun keyboard too)
 +    sparcDisplays: ['cg3', 'tcx', 'cg6', 'cg14', 'ati', 'ffb'],
 +    allowedDisplays: {
 +        sparc: ['__default__', 'tcx', 'serial0', 'serial1', 'none'], // default is cg3
@@ -1915,7 +1915,7 @@ index b8412b6f..bf8ba0f9 100644
 +    }
 +}
 diff --git a/www/manager6/qemu/AudioEdit.js b/www/manager6/qemu/AudioEdit.js
-index ba588edc..ff232074 100644
+index ba588edc..91cb6e49 100644
 --- a/www/manager6/qemu/AudioEdit.js
 +++ b/www/manager6/qemu/AudioEdit.js
 @@ -16,6 +16,12 @@ Ext.define('PVE.qemu.AudioInputPanel', {
