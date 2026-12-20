@@ -1,8 +1,15 @@
 diff --git a/debian/changelog b/debian/changelog
-index 9da9d72..14993d3 100644
+index 9da9d72..1102a0e 100644
 --- a/debian/changelog
 +++ b/debian/changelog
-@@ -1,10 +1,566 @@
+@@ -1,10 +1,573 @@
++pve-qemu-kvm (11.1.3-4+wsh82) trixie; urgency=medium
++
++  * feat(sun4u): Sun OpenGL on the Creator3D's own 3D pipeline
++    (wsh/0349-0350) (#780)
++
++ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Sun, 20 Dec 2026 09:25:45 +0000
++
 +pve-qemu-kvm (11.1.3-4+wsh81) trixie; urgency=medium
 +
 +  * feat(openbios): the Creator3D (vga ffb) under OpenBIOS: UPA slot
