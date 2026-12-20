@@ -14593,7 +14593,7 @@ index 0000000..56c2611
 +         }
 diff --git a/debian/patches/wsh/0073-hw-rtc-m48t59-back-the-NVRAM-with-a-block-device.patch b/debian/patches/wsh/0073-hw-rtc-m48t59-back-the-NVRAM-with-a-block-device.patch
 new file mode 100644
-index 0000000..78ac16b
+index 0000000..68f66ab
 --- /dev/null
 +++ b/debian/patches/wsh/0073-hw-rtc-m48t59-back-the-NVRAM-with-a-block-device.patch
 @@ -0,0 +1,204 @@
@@ -36383,7 +36383,7 @@ index 0000000..5683a8f
 +                 AUX_ACK,
 diff --git a/debian/patches/wsh/0227-hw-display-vga-add-a-native_mode-hook.patch b/debian/patches/wsh/0227-hw-display-vga-add-a-native_mode-hook.patch
 new file mode 100644
-index 0000000..5468d17
+index 0000000..ed9e07f
 --- /dev/null
 +++ b/debian/patches/wsh/0227-hw-display-vga-add-a-native_mode-hook.patch
 @@ -0,0 +1,55 @@
@@ -79429,7 +79429,7 @@ index a6b8745..6d61c97 100755
  	# CPU flags are static for QEMU version, allows avoiding more costly checks
  	./debian/parse-cpu-flags.pl $(destdir)/usr/bin/qemu-system-x86_64 max-x86_64-cpu > $(flagfile)
  	# NOTE: If the diff fails here after upgrading the QEMU submodule, check which new flags
-@@ -136,6 +205,8 @@ install: build
+@@ -136,6 +212,8 @@ install: build
  	# Supported machine versions are static for a given QEMU binary.
  	$(destdir)/usr/bin/qemu-system-x86_64 -machine help | ./debian/parse-machines.pl > $(machine_file_x86_64)
  	$(destdir)/usr/bin/qemu-system-aarch64 -machine help | ./debian/parse-machines.pl > $(machine_file_aarch64)
@@ -79438,7 +79438,7 @@ index a6b8745..6d61c97 100755
  
  	# Supported CPU models are static for a given QEMU binary.
  	$(destdir)/usr/bin/qemu-system-x86_64 -cpu help | ./debian/parse-cpu-models.pl > $(cpu_models_file_x86_64)
-@@ -170,7 +241,7 @@ binary-arch: build install
+@@ -170,7 +248,7 @@ binary-arch: build install
  #	dh_installinfo
  	dh_installman
  	dh_link
@@ -79447,7 +79447,7 @@ index a6b8745..6d61c97 100755
  	dh_compress
  	dh_fixperms
  #	dh_perl
-@@ -179,6 +250,14 @@ binary-arch: build install
+@@ -179,6 +257,14 @@ binary-arch: build install
  	# Debian >= Buster has libglusterfs0 and lots of libgfFOO, upstream has the libs in glusterfs-common
  	# pass -x to dpkg-shlibdeps and specify dependencies in d/control instead
  	dh_shlibdeps -- -xlibglusterfs0 -xlibgfxdr0 -xlibgfrpc0 -xlibgfdb0 -xlibgfchangelog0 -xlibgfapi0
