@@ -43,8 +43,8 @@ Variables (lab.py run ... --var KEY=VALUE):
   PROM_ENV  firmware variables, space separated, each passed as -prom-env (e.g. auto-boot?=false;
             OpenBoot takes diag-switch?, auto-boot?, boot-device, boot-file, input-device and
             output-device)                                     (none)
-  FFB_RES   with VGA=ffb: the Creator3D's start mode, WIDTHxHEIGHT[xHz] (one of the real card's,
-            as qemu-server's vga res=; -global sun-ffb.width, height and refresh)  (none: 1152x900x66)
+  FFB_RES   with VGA=ffb: the Creator3D's start mode, WIDTHxHEIGHT[xHz] or max (1920x1200x75),
+            as qemu-server's vga res=; -global sun-ffb.width, height and refresh  (none: 1152x900x66)
   EXTRA     more QEMU arguments, shell-quoted                  (none)
   TRACE     QEMU trace events, comma separated, logged to <out>/trace.log
 """
@@ -64,10 +64,16 @@ DEFAULTS = {
 }
 
 
+def ffb_mode(v):
+    mode = v.get("FFB_RES", "")
+    return "1920x1200x75" if mode == "max" else mode
+
+
 def ffb_size(v):
     """The Creator3D's screen size at the start: FFB_RES's, or 1152x900"""
-    if v.get("FFB_RES"):
-        w, h = v["FFB_RES"].split("x")[:2]
+    mode = ffb_mode(v)
+    if mode:
+        w, h = mode.split("x")[:2]
         return int(w), int(h)
     return 1152, 900
 
@@ -170,8 +176,9 @@ def qemu_args(v, out):
     if v.get("CPU"):
         args += ["-cpu", v["CPU"]]
     args += ["-vga", vga]
-    if vga == "ffb" and v.get("FFB_RES"):
-        for prop, val in zip(("width", "height", "refresh"), v["FFB_RES"].split("x")):
+    mode = ffb_mode(v) if vga == "ffb" else ""
+    if mode:
+        for prop, val in zip(("width", "height", "refresh"), mode.split("x")):
             args += ["-global", f"sun-ffb.{prop}={val}"]
     if v["CONSOLE"] == "serial" and vga != "none":
         args += ["-prom-env", "input-device=ttya", "-prom-env", "output-device=ttya"]
