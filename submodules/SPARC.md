@@ -275,6 +275,8 @@ maintains the patches.
 | `0346-tests-qtest-test-the-CS4231-s-input-gain` | `sun4m-cs4231-test` and `sun4u-cs4231-test` case `capture-gain`: the microphone with MGE and a high gain in I0, the line input in I1; `cs4231_capture_input` must show the 20 dB on the left only, and silence must stay silence (u-law; on the SS-5 also 16-bit stereo). 25 and 5 cases, all pass with 0345 | ours | not in QEMU (tests LEMU-origin code, not proposed) |
 | `0347-hw-display-ffb-what-Solaris-s-X-server-draws-with` | What Solaris 9's X server (Xsun with SUNWffbw's `ddxSUNWffb`) draws with, found by tracing its FBC writes: FASTFILL (the operation in BY; BLOCK, PAGE and BLOCK_X fill BH lines of BX pixels at DX, DY when BX is written, COLOR_BLK draws nothing), the area pattern (32x32 bits at 0x380), BRLINECAP and BRLINEOPEN (chained, OPEN without its last pixel), DOT, POLYGON (a vertex for each X written to BX, BW or EBX, X11's fill rule); PPC and FBC fields written as 00 are kept; a write to buffer B or C alone changes only the window IDs (XE 11 through the WID plane mask, 0x35c); trace events `ffb_*`; migration state version 2. No LEMU or Sun code. "The Creator3D (FFB) on sun4u" | ours | not proposed yet (could go upstream) |
 | `0348-tests-qtest-test-what-Solaris-s-X-server-draws-on-th` | `sun4u-ffb-test` cases `fastfill`, `pattern`, `lines`, `polygon` and `fields` for 0347: 12 cases in all, the 5 new ones fail without 0347 | ours | not proposed yet |
+| `0349-hw-display-ffb-the-3D-pipeline-Sun-s-OpenGL-draws-wi` | What Sun OpenGL 1.2.2 for Solaris (its Creator pipeline, SUNWffbgl) draws with, found by tracing `ogl_install_check` and `glaze_notexture`: TRIANGLE (vertices as RED/GREEN/BLUE/Z in 2.30 and Y/X in 16.16; RYF/RXF restart, Y/X a strip, DMYF/DMXF a fan; sample point (x, y + 1/8), top-left rule; colours and Z interpolated), DDLINE (the same vertices, one pixel a column or row, the last left out), buffers B (colour) and C (28 bits of Z, 4 of Y) with FBC's WB/RB/ZE/YE, CONSTZ/CONSTY, the Z test (CMP's MAGNC and MATCHC through their masks), the swap (a window lookup entry's buffer bit shows B), FASTFILL BLOCK also started by BW; trace event `ffb_triangle`; migration state version 3. Not modelled: line patterns, AADOT/AALINE, depth cueing, blending of triangles, stencil operations; the card has no texture unit. Written from the open drivers and Mesa's ffb driver; no LEMU or Sun code. "The Creator3D's 3D pipeline" | ours | not proposed yet (could go upstream) |
+| `0350-tests-qtest-test-the-FFB-s-3D-pipeline-on-sun4u` | `sun4u-ffb-test` cases `triangle-z`, `gouraud`, `strip-fan`, `buffers`, `fastfill-bw` and `ddline` for 0349: 18 cases in all, the 6 new ones fail without 0349 | ours | not proposed yet |
 
 The ESCC, cg3, SunOS idle, `%fsr` (0026) and CS4231 sound (0028-0029) patches are by Antoni Sawicki, from [LEMU](https://github.com/tenox7/lemu), a QEMU
 fork for vintage machines (GPLv2, like QEMU). LEMU states that its code won't be sent to QEMU, so we
@@ -8695,16 +8697,16 @@ What runs on it (lab, 2026-12-19, OpenBoot 3.31, 512 or 1024 MB, `-vga ffb`):
 | Solaris 9 (stored disk, `boot disk`) | the console (OpenBoot's, through the FCode) to `console login:`; `Can't find driver for console framebuffer`, as SUNWffb isn't installed |
 | Solaris 9 with SUNWffb.u, SUNWffbx.u, SUNWffbcf and SUNWffbw from the Solaris 9 DVD (`wsh/0347`, 2026-12-20) | `modinfo`: `ffb (Creator graphics v1.36)`, `prtconf -D`: `SUNW,ffb, instance #0 (driver name: ffb)`, `/dev/fbs/ffb0 -> ../../devices/SUNW,ffb@1e,0:ffb0`; Xsun on it at depth 8 (its default) and 24 (`defdepth 24`) with xclock, xlogo and xterm, and a CDE session (dtwm, the front panel, File Manager, Help Viewer). With the console on the card, a reconfiguration boot (`boot disk -r`) makes `/dev/fb`, dtlogin is up on it within 90 s of QEMU's start, and root typed on the Sun keyboard reaches the CDE desktop. The boot messages before X are OpenBoot's console, as before |
 
-The pixel model: one buffer of 32-bit pixels, X (the window ID), blue, green, red. The dumb views
+The pixel model: buffer A of 32-bit pixels, X (the window ID), blue, green, red. The dumb views
 write bytes or pixels as they are, the smart ones go through the pixel processor (raster ops, plane
 masks, the FBC register's channel enables, alpha). A pixel's window ID picks the DAC's active window
 lookup entry (true colour, or pseudo colour through one of four colour tables); at reset every entry
 is true colour, which is what NetBSD and Linux need, as they don't program them. VSCROLL copies
 whatever the raster op (NetBSD sets OLD for it). The UCSR always has FIFO room and is never busy.
-Not modelled: line patterns (LPAT: lines are solid), triangles, anti-aliased dots and lines, the Z
-and Y buffers, the second buffer (a write to buffer B or C alone changes only the window IDs, see
-below), window ID clipping (FBC's WE field), the vertical interrupt (`interrupts` is in the node
-because Solaris's root nexus needs it, nothing raises it).
+Not modelled: line patterns (LPAT: lines are solid), anti-aliased dots and lines, window ID
+clipping (FBC's WE field), the vertical interrupt (`interrupts` is in the node because Solaris's
+root nexus needs it, nothing raises it). Buffers B and C, triangles and the Z test came with
+`wsh/0349`: see "The Creator3D's 3D pipeline" below.
 
 **Solaris's driver and X** (`wsh/0347`-`0348`, 2026-12-20). The stored Solaris 9 disk has no FFB
 packages (the installer adds them only when it finds an FFB). From the Solaris 9 DVD
@@ -8724,8 +8726,8 @@ on the screen:
   (its most frequent PPC write, `0x00800803`, sets three fields and leaves the rest);
 - window IDs: on this double-buffered card it keeps them in buffer B's X planes, writing them with
   FASTFILL with FBC `0x403cb0d5` (buffer B, XE 11) through the WID plane mask (`0x35c`, `0x3f`
-  or `0xc0`). The model has one buffer, the one on screen (A), whose X byte is the window
-  ID: a write to B or C alone changes only that byte. The 8-bit root window is window ID 1, whose
+  or `0xc0`). The model had one buffer then, the one on screen (A), whose X byte is the window
+  ID: a write to B or C alone changed only that byte (`wsh/0349` keeps B and C). The 8-bit root window is window ID 1, whose
   window lookup entry (`0x1100`) is pseudo colour from the red byte through colour table 0;
 - FASTFILL clears and paints windows: BY = 3 (COLOR_BLK, 4x32, draws nothing), then BY = 2 (BLOCK),
   DY, DX, BH and BX, which starts it; the root window's weave is FASTFILL through the area pattern
@@ -8798,8 +8800,76 @@ What runs on it under OpenBIOS (lab, 2026-12-20, `ffb-labbuild` QEMU with the se
 | OpenBoot 3.31 with the new FCode | `nb111-cd-obp-ffb` passed (54 s), `sol9-obp-ffb-x` passed (420 s); banner, logo and console as before |
 | The OpenBIOS sun4u cases without the card (regression, the same build) | all passed: `nb111-cd-sparc64`, `nb93-cd-sparc64`, `ob80-cd-sparc64`, `deb12-cd-sparc64`, `nb111-cd-vga-sparc64`, `nb111-disk-sparc64`, `sol7`/`sol8`/`sol9`/`sol10`/`debian7`/`freebsd124-openbios`, `sol10-cd-sparc64`, `debian13-sun4u-boot`, and the Rage Pro's `nb111-cd-ati-sparc64` (0053) |
 
-Not done yet: OpenBSD's `creator` under OpenBoot, Linux's `ffb`, Solaris 10's packages, Sun OpenGL
-and the 3D side, the e2e matrix case on qemu-server.
+Not done yet: OpenBSD's `creator` under OpenBoot, Linux's `ffb`, Solaris 10's packages, the
+e2e matrix case on qemu-server. Sun OpenGL: the next section.
+
+### The Creator3D's 3D pipeline: Sun OpenGL on sun4u (pve-qemu `wsh/0349`-`0350`, 2026-12-20)
+
+Sun OpenGL 1.2.2 for Solaris (REV=2001.08.06) is on the Solaris 9 DVD under
+`SW_Supp_CD/OpenGL_1.2.2/Product`: SUNWglh (headers), SUNWglrt, SUNWglrtu and SUNWglrtx (the 32-
+and 64-bit libraries, `ogl_install_check`, the X server's GLX extension), SUNWglsr, SUNWglsrz and
+SUNWglsrx (the software pipeline), and SUNWffbgl and SUNWffbgx (the Creator pipeline,
+`/usr/openwin/lib/GL/devhandlers/oglSUNWffb.so.6`). With them and the FFB packages, Xsun offers
+GLX 1.3 with a double-buffered true colour visual (0x28, depth 24) that has a 28-bit Z buffer, 4
+bits of stencil and an accumulation buffer, and `ogl_install_check` reports a direct context,
+"OpenGL Rendering in use", double buffering and `GL_DEPTH_BITS` 28: the card's own path. Before
+`wsh/0349` it drew only the clear colour into its window, as the card's 3D side wasn't modelled.
+
+What it draws with, from traces of `ogl_install_check` and `glaze_notexture` (`-trace
+'ffb_*'`), with Mesa's ffb DRI driver (XFree86, read for the register meanings only) as the
+reference; no Sun code was read or copied:
+
+- TRIANGLE (DRAWOP 6): a vertex is RED, GREEN, BLUE and Z (0x10-0x1c, 2.30 fixed point, 1.0 =
+  0x40000000), then Y and X (16.16); the write of X adds it. RYF/RXF (0x30/0x34) starts again,
+  Y/X (0x20/0x24) replaces the oldest of three (a strip), DMYF/DMXF (0x40/0x44) the middle one
+  (a fan, a quadrilateral's fourth vertex); each from the third draws. PPC is `0x0006a0b0`
+  (colour and Z variable, depth cueing and blending off), FBC writes buffers A and C with Z on
+  (`0xa0...`) or B and C, CMP is `0x80878000` (MAGNC: less than; the others always). A pixel is
+  drawn when its sample point (x, y + 1/8, as Mesa's driver puts OpenGL's pixel centres) is
+  inside, the top and left edges included; colours and Z are interpolated linearly;
+- DDLINE (DRAWOP 4): the same vertices, RYF/RXF starting a line and Y/X drawing it; the spokes
+  between `ogl_install_check`'s two tori. One pixel a column (or row, when steeper), the last
+  left out, colours and Z interpolated, the Z test as for triangles;
+- buffer C: 28 bits of Z under 4 of Y (stencil). The clear is FASTFILL with ZS constant and
+  CONSTZ `0x0ff80000`; a vertex's 2.30 Z is stored shifted right by 2. ZE and YE enable the
+  parts, through ZPMASK (`0x0fffffff`) and YPMASK; the Z test is CMP's MAGNC field (the new
+  value against C's, through MAGNC's mask) and MATCHC (equal or not, through its mask), the
+  pixel drawn only when both pass. `sfb32` reads the buffer RB picks;
+- buffer B and the swap: the window is drawn into the buffer not shown, and the swap writes its
+  window ID's lookup entry (`0x3203`) as `0x4130` (A) or `0xc130` (B: bit 15), then the transfer
+  (`0x3150`). B shares A's X byte (the window ID);
+- FASTFILL BLOCK started by BW, with BW as the width: the window's unaligned edge when it clears
+  (Mesa's driver does the same).
+
+The FFB has no texture unit and the model has none; `glaze_notexture` is the demo that needs
+none. Not modelled: line patterns, AADOT and AALINE, depth cueing, blending in triangles,
+stencil operations, the match and magnitude tests on buffers A and B (logged as unimplemented
+and passed); none was seen in these traces. The kernel driver's context switch reads and writes
+the FBC's state registers (0x100-0x3fc), which the model keeps.
+
+What runs (lab, 2026-12-20, OpenBoot 3.31, 1024 MB, `-vga ffb`, Xsun at depth 8 with no window
+manager):
+
+| Program | Before `wsh/0349` | With it |
+| --- | --- | --- |
+| `ogl_install_check` (SUNWglrt, `/usr/openwin/demo/GL`) | its report as above; the window the flat clear colour | the colour torus (1620 quads, lit, Gouraud shaded) around the grey hexagonal one (72 quads) with the spokes between, depth tested and double buffered; 37155 colours in its window |
+| `glaze_notexture` (Sun's OpenGL demos, `OGLDemos/Glaze` on the Ultra Pack CD; it links `libdga.so.1`, so `LD_LIBRARY_PATH=/usr/openwin/lib`) | a black window | the lit soccer ball with its specular highlights and the revolving light spheres; 32623 colours in its window |
+
+The frame rate is the guest CPU's: `ogl_install_check`'s calibration draws 5 frames in about 5
+seconds, 0.99 FPS before and 0.98 FPS with `wsh/0349` (QEMU's TCG on the runner). Sun's pipeline
+transforms and lights every vertex on the CPU (UltraSPARC IIi under TCG); drawing the triangles
+in the model costs next to nothing beside that.
+
+Lab (`solaris-ffb-gl.py`, matrix case `sol9-obp-ffb-gl`, a QEMU built with the series to
+`wsh/0350`): passed in 520 s; the FFB packages 10 s, the OpenGL packages 54 s, Xsun answering 19 s
+after its start, `oic_fps` 0.98, with `DEMOS` (not in the matrix: the Ultra Pack CD isn't among
+the lab's media) also glaze. On the model before `wsh/0349` the scenario fails at the window's
+pixel check (3 colours in `ogl_install_check`'s window). With QEMU built from the series, `sol9-obp-ffb-x`
+(`X=cde`) passed as before (xsetroot's colour, xlogo 36% black, `FFBTEXT` by OCR, CDE's front
+panel) and NetBSD 11.1's CD reached sysinst on the card (`nb111-cd-obp-ffb`).
+
+Not done yet: Solaris 10's OpenGL 1.3 and 1.5, stencil operations,
+AALINE and AADOT (glaze's anti-aliased lines, `a`), depth cueing and fog (`f`), blending (`b`).
 
 ## sparc64: niagara (sun4v)
 
