@@ -40,7 +40,7 @@ wsh-wolf \- Wolf of the wsh-wolf package in a streaming container: status, VMs, 
 .IR FORMAT ]
 .br
 .B wsh-wolf add-vm
-.IR VMID ...
+.IR VMID [= NAME ]...
 .RB [ \-\-force ]
 .RB [ \-\-restart ]
 .RB [ \-\-output\-format
@@ -111,7 +111,7 @@ replaces a uuid that isn't empty. Wolf takes it when it next starts;
 .B \-\-restart
 restarts it.
 .TP
-.BI add-vm " VMID..."
+.BI add-vm " VMID[=NAME]..."
 Adds the VMs to WOLF_VMIDS in /etc/wsh\-wolf/wsh\-wolf.conf. Only the line that sets it is
 written again (or one is added); comments and the other settings are kept, and the file is
 replaced in one step. Each VM's bus is checked first, as
@@ -119,8 +119,16 @@ replaced in one step. Each VM's bus is checked first, as
 does: a bus that refuses this container stops it, with the qm set command for the node, and
 nothing is changed
 .RB ( \-\-force
-adds it anyway); a VM that isn't running is added, and its app waits for it. A VM already listed
-is only noted. Wolf reads WOLF_VMIDS when it starts:
+adds it anyway); a VM that isn't running is added, and its app waits for it.
+Use
+.B VMID=NAME
+to save a name for a stopped VM, including a VM already listed. Take NAME from
+.B qm config VMID
+on the node. When Wolf starts, it titles the app
+.I "VMID NAME"
+using the live D-Bus name if available, then the saved name, then the previous app's name.
+With no name available the title is the VMID alone. A usable name read from D-Bus refreshes
+the saved name. Wolf reads WOLF_VMIDS and sets the titles at startup:
 .B \-\-restart
 restarts it, or starts it when it doesn't run, which ends open streams.
 .TP
@@ -146,7 +154,8 @@ wsh-pve documentation; a command that fails prints an object with an "error" and
 The VMs and settings.
 .TP
 /var/lib/wsh\-wolf
-Wolf's state: config.toml (the paired clients), key.pem and cert.pem, uuid, migration.log.
+Wolf's state: config.toml (the paired clients), key.pem and cert.pem, uuid, migration.log,
+and vm-names/ (the saved names, one file per VMID).
 .SH SEE ALSO
 .BR systemctl (1),
 .BR journalctl (1),

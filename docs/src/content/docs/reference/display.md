@@ -583,8 +583,11 @@ pct exec <ctid> -- wsh-wolf pair <pin>
 ```
 
 `wsh-wolf pair` waits up to 60 seconds (`--timeout`) for the request and answers it; the client then lists one app
-per VM, `<vmid> <name>` (e.g. `101 win98`; `<vmid>` alone for a VM that wasn't running when Wolf
-started). Pairings are kept in the container's `/var/lib/wsh-wolf/config.toml`, also when Wolf
+per VM, `<vmid> <name>` (e.g. `101 win98`). On startup Wolf uses the live D-Bus name if available,
+then the saved name, then the name from the previous app title. With no name available, the
+title is `<vmid>` alone. For a stopped VM, pass the name from `qm config <vmid>` on the node,
+for example `pct exec <ctid> -- wsh-wolf add-vm 101=win98 --restart`.
+Pairings are kept in the container's `/var/lib/wsh-wolf/config.toml`, also when Wolf
 restarts. `wsh-wolf clients` lists the paired clients by their client id (Wolf's, a hash of the
 client's certificate: Moonlight sends no name) and `wsh-wolf unpair <client-id>` removes one (its
 first digits are enough when no other id starts with them); that client must then pair again.
@@ -612,7 +615,8 @@ package puts Wolf and its scripts in `/usr/lib/wsh-wolf` (nothing in `/usr/local
 `wsh-wolf.service`: the VMs and settings in `/etc/wsh-wolf/wsh-wolf.conf` (`WOLF_VMIDS="101 102"`,
 `WOLF_HOSTNAME`, `H264_ENCODER`, ...; `wsh-wolf restart` after a change; the unit doesn't
 start Wolf while no VM is listed), Wolf's state in `/var/lib/wsh-wolf` (`config.toml` with the
-paired clients, the server's `key.pem` and `cert.pem`, `uuid`), its log in the journal
+paired clients, the server's `key.pem` and `cert.pem`, `uuid`, and saved VM names in `vm-names/`),
+its log in the journal
 (`journalctl -u wsh-wolf`). Pair a client with `wsh-wolf pair <pin>` (below). The unit is
 sandboxed (read-only `/usr` and `/etc`, its own `/tmp`, no kernel tunables or modules) but may use
 every device the container has; the sandbox needs the container's `nesting=1`, which the recipes
@@ -648,7 +652,7 @@ Purging the package removes `/var/lib/wsh-wolf` and `/etc/wsh-wolf`, never the h
 | `wsh-wolf unpair <client-id>` | Removes the paired client with that id (as `clients` lists it, or its first digits, at least 4, when no other id starts with them): Wolf forgets its certificate, also in its `config.toml`, and the client must pair again. A stream it has open isn't ended |
 | `wsh-wolf migrate [--restart]` | Takes the hand-made setup again, as the first installation did: each of `/etc/wolf/cfg/config.toml`, `key.pem`, `cert.pem` and `/etc/default/wsh-wolf` that is there replaces the package's file, and the uuid becomes the hand-made config's again (empty). The replaced files are kept in `/var/lib/wsh-wolf/before-migrate-<time>`; clients paired with the package's Wolf since are no longer paired. Refused while the package's Wolf runs, unless `--restart` (stopped for it, started again) |
 | `wsh-wolf new-uuid [--force] [--restart]` | A new random uuid for a host whose uuid is empty (migrated). Moonlight clients then see a new host and must add it again; Wolf keeps their pairing (the certificates). `--force` replaces a uuid that isn't empty. Wolf takes it when it next starts (`--restart`) |
-| `wsh-wolf add-vm <vmid>... [--force] [--restart]` | Adds the VMs to `WOLF_VMIDS`: only that line of `wsh-wolf.conf` is written again (comments and the other settings kept, the file replaced in one step). Each VM's bus is checked first, as `vms` does: a bus that refuses the container stops it with the `qm set` command, and nothing is changed (`--force` adds it anyway); a VM that isn't running is added (its app waits for it). `--restart` restarts Wolf (or starts it) so that it has the new apps; a restart ends open streams |
+| `wsh-wolf add-vm <vmid>[=NAME]... [--force] [--restart]` | Adds the VMs to `WOLF_VMIDS`: only that line of `wsh-wolf.conf` is written again (comments and the other settings kept, the file replaced in one step). Each VM's bus is checked first, as `vms` does: a bus that refuses the container stops it with the `qm set` command, and nothing is changed (`--force` adds it anyway). A stopped VM's app waits for its bus. Supply `=NAME` to save a name for use when the bus can't give one, including for an already listed VM. `--restart` applies app changes immediately and ends open streams |
 | `wsh-wolf remove-vm <vmid>... [--restart]` | Removes the VMs from `WOLF_VMIDS` (one that isn't listed is only noted); `--restart` as for `add-vm` (with no VM left, Wolf stops and the unit doesn't start it) |
 | `wsh-wolf start`, `stop`, `restart` | `systemctl start`, `stop` or `restart wsh-wolf.service`, refused while a hand-made Wolf is in the way. The unit stays enabled, so a stopped Wolf starts again with the container |
 
@@ -702,7 +706,8 @@ version. `status`:
 `vms`: `{"api-version": 1, "bus-dir": "/srv/wsh-dbus-display", "vms": [...], "invalid": [...]}`,
 each VM `{"vmid", "name", "title", "bus", "socket", "streamed", "issues"}`, with `bus` one of `ok`,
 `missing` (the VM isn't running), `refused` (its `dbus-display-uids` doesn't list the container's
-uid) or `unknown`, `name` `null` when the bus didn't give one, `streamed` whether Wolf has its app
+uid) or `unknown`. `name` can come from the bus, the saved name or the previous app title.
+`streamed` says whether Wolf has its app
 (`null` while Wolf isn't running); `invalid` lists words in `WOLF_VMIDS` that aren't VM ids.
 `clients`: `{"clients": [{"client-id", "app-state-folder"}], "pending": [{"client-ip"}]}`.
 `pair`: `{"paired": true, "client-ip"}`. `unpair`: `{"unpaired": true, "client-id",

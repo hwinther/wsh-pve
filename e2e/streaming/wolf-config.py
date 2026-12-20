@@ -16,10 +16,10 @@ the profiles are replaced by one profile, the one Moonlight clients see, with an
 A TITLE that is a number is the VM's id (wolf-start's apps): the app is titled "<vmid> <name>"
 (e.g. "101 win98"), the name read from the VM's bus when the config is written (the Name property
 of org.qemu.Display1.VM, which QEMU fills from -name, which qemu-server sets to the VM's name, or
-vm<vmid> when it has none). A VM that isn't running, has no name or whose bus can't be read is
-titled "<vmid>" alone, and named on stderr. A VM renamed later keeps its title until the config is
-written again (Wolf's next start through wolf-start or wsh-wolf.service). Any other TITLE is used
-as it is.
+vm<vmid> when it has none). With WOLF_VM_NAME_DIR set, a usable name is saved there and reused
+when the bus can't give one. A previous app title in OUT supplies a name for an existing setup
+with no saved name. With no usable name the title is "<vmid>" alone. Titles are set when the
+config is written, at Wolf's next start. Any other TITLE is used as it is.
 
 The clients Wolf paired (its [[paired_clients]] in an existing OUT) are kept, and so is the host's
 uuid (the uniqueid Moonlight clients know the host by): WOLF_UUID when it is set (also empty),
@@ -65,6 +65,7 @@ Environment:
                 wsh-wolf package's is /usr/lib/wsh-wolf/wolf-input-bridge)
 """
 
+import contextlib
 import errno
 import os
 import shutil
@@ -72,6 +73,7 @@ import socket
 import struct
 import subprocess
 import sys
+import tempfile
 import time
 import tomllib
 
@@ -384,7 +386,8 @@ def clean_name(name, vmid):
     if not name or name == f"vm{vmid}" or name.startswith("QEMU "):
         return ""
     name = "".join(c if c.isalnum() or c in " .-_" else "_" for c in name)
-    return " ".join(name.split())[:NAME_MAX].strip()
+    name = " ".join(name.split())[:NAME_MAX].strip()
+    return "" if name == f"vm{vmid}" or name.startswith("QEMU ") else name
 
 
 def vm_title(vmid, name):
@@ -393,7 +396,44 @@ def vm_title(vmid, name):
     return f"{vmid} {name}" if name else vmid
 
 
-def app_title(title, address, name_of=None):
+def cached_name(directory, vmid):
+    """The last usable name saved for this VM, or None."""
+    if directory:
+        try:
+            with open(os.path.join(directory, str(vmid)), encoding="utf-8") as f:
+                return clean_name(f.read(), vmid) or None
+        except (OSError, UnicodeError):
+            pass
+    return None
+
+
+def remember_name(directory, vmid, name):
+    """Atomically replace this VM's saved name. Return whether it changed."""
+    name = clean_name(name, vmid)
+    if not directory or not name or cached_name(directory, vmid) == name:
+        return False
+    os.makedirs(directory, mode=0o700, exist_ok=True)
+    f = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=directory,
+                                    prefix=".name-", delete=False)
+    try:
+        with f:
+            f.write(name)
+        os.replace(f.name, os.path.join(directory, str(vmid)))
+    finally:
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(f.name)
+    return True
+
+
+def observe_name(directory, vmid, name):
+    """Keep a usable name from the bus even if the VM stops before the next start."""
+    try:
+        remember_name(directory, vmid, name)
+    except OSError as e:
+        print(f"VM {vmid}: couldn't save its name: {e}", file=sys.stderr)
+
+
+def app_title(title, address, name_of=None, *, name_dir=None, previous_name=None):
     """(title, why) of an app: a TITLE that is a VM's id becomes "<vmid> <name>" with the name
     from the VM's bus (name_of(path)), or stays "<vmid>" with why it has no name; any other TITLE
     stays as it is"""
@@ -402,12 +442,14 @@ def app_title(title, address, name_of=None):
     if not address.startswith("unix:path="):
         return title, "not a socket address"
     name, why = (name_of or vm_name)(address[len("unix:path="):].split(",")[0])
-    if name is None:
-        return title, why
     full = vm_title(title, name)
-    if full == title:
-        return title, f"no name (QEMU's Name is {name!r})"
-    return full, ""
+    if full != title:
+        observe_name(name_dir, title, name)
+        return full, ""
+    fallback = cached_name(name_dir, title) or previous_name
+    if fallback:
+        return vm_title(title, fallback), ""
+    return title, why or f"no name (QEMU's Name is {name!r})"
 
 
 DEFAULT_HOSTNAME = "wsh-pve"
@@ -493,33 +535,48 @@ def toml_value(v):
     raise ValueError(f"can't write {v!r}")
 
 
-def existing_uuid(path):
-    """the uuid of an existing config (None without one: no file, not TOML or no uuid key)"""
+def read_config(path):
     try:
         with open(path, "rb") as f:
-            uuid = tomllib.load(f).get("uuid")
-    except (OSError, tomllib.TOMLDecodeError):
-        return None
-    return uuid if isinstance(uuid, str) else None
+            return tomllib.load(f)
+    except (OSError, ValueError):
+        return {}
 
 
-def host_uuid(env, path):
+def previous_vm_names(config):
+    """Names from the last generated Moonlight profile, for upgrades without saved names."""
+    names = {}
+    profiles = config.get("profiles")
+    if not isinstance(profiles, list):
+        return names
+    for profile in profiles:
+        if not isinstance(profile, dict) or profile.get("id") != "moonlight-profile-id":
+            continue
+        apps = profile.get("apps")
+        if not isinstance(apps, list):
+            continue
+        for app in apps:
+            if not isinstance(app, dict) or not isinstance(app.get("title"), str):
+                continue
+            vmid, _, name = app["title"].partition(" ")
+            if vmid.isdigit() and clean_name(name, vmid):
+                names.setdefault(vmid, name)
+    return names
+
+
+def host_uuid(env, config):
     """the uuid to write: WOLF_UUID when set (also empty), else the existing config's (or None)"""
     if "WOLF_UUID" in env:
         return env["WOLF_UUID"].strip()
-    return existing_uuid(path)
+    uuid = config.get("uuid")
+    return uuid if isinstance(uuid, str) else None
 
 
-def paired_clients(path):
+def paired_clients(config):
     """the [[paired_clients]] of an existing config (Wolf writes them there when a client pairs),
     as TOML, so writing the config again keeps the pairings"""
-    try:
-        with open(path, "rb") as f:
-            clients = tomllib.load(f).get("paired_clients", [])
-    except (OSError, tomllib.TOMLDecodeError):
-        return []
     out = []
-    for c in clients:
+    for c in config.get("paired_clients", []):
         out.append("[[paired_clients]]")
         out += [f"{k} = {toml_value(v)}" for k, v in c.items() if not isinstance(v, dict)]
         for k, v in c.items():
@@ -537,8 +594,11 @@ def main():
         print(__doc__, file=sys.stderr)
         return 2
     defaults = open(sys.argv[1]).read()
-    keep = paired_clients(sys.argv[2])
-    uuid = host_uuid(os.environ, sys.argv[2])
+    existing = read_config(sys.argv[2])
+    keep = paired_clients(existing)
+    uuid = host_uuid(os.environ, existing)
+    name_dir = os.environ.get("WOLF_VM_NAME_DIR")
+    previous_names = previous_vm_names(existing) if name_dir else {}
     start = defaults.find("[gstreamer]")
     end = defaults.rfind(")for_c++_include")
     if start < 0:
@@ -595,7 +655,8 @@ def main():
     titles = []
     for spec in sys.argv[3:]:
         title, address = app_address(spec)
-        title, why = app_title(title, address)
+        title, why = app_title(title, address, name_dir=name_dir,
+                               previous_name=previous_names.get(title))
         if why:
             print(f"wolf-config.py: VM {title}: titled {title!r}, without its name: {why} (read again at"
                   " Wolf's next start)", file=sys.stderr)

@@ -1,6 +1,7 @@
 """Unit tests for wolf-config.py's app titles, VM names and host name (no bus, no Wolf):
 python3 -m unittest discover -s e2e/streaming/tests"""
 
+import contextlib
 import errno
 import importlib.util
 import os
@@ -251,8 +252,9 @@ class Hostname(unittest.TestCase):
 class Config(unittest.TestCase):
     """main() with Wolf's defaults stood in: the TOML parses, titles and host name are there"""
 
-    def write(self, env, apps, name_of, existing=None):
-        with tempfile.TemporaryDirectory() as d:
+    def write(self, env, apps, name_of, existing=None, directory=None):
+        work = tempfile.TemporaryDirectory() if directory is None else contextlib.nullcontext(directory)
+        with work as d:
             defaults = os.path.join(d, "defaults.toml")
             out = os.path.join(d, "config.toml")
             with open(defaults, "w") as f:
@@ -282,6 +284,40 @@ class Config(unittest.TestCase):
                          ["101 win98", "102", "wsh-vm-100"])
         self.assertIn("VM 102: titled '102', without its name: the VM isn't running", log)
         self.assertNotIn("VM 101:", log)
+
+    def test_names_survive_stops_and_refresh_after_rename(self):
+        with tempfile.TemporaryDirectory() as d:
+            name_dir = os.path.join(d, "vm-names")
+            env = {"WOLF_VM_NAME_DIR": name_dir}
+            apps = ["101=101", "102=102", "103 custom=103"]
+            for live, expected in (("guest", "guest"), (None, "guest"), ("vm101", "guest"),
+                                   ("", "guest"), ("renamed", "renamed"), (None, "renamed")):
+                with self.subTest(live=live):
+                    cfg, _ = self.write(
+                        env, apps, lambda p: (live, "") if p.endswith("/101.sock") else (None, "off"),
+                        directory=d)
+                    self.assertEqual([a["title"] for a in cfg["profiles"][0]["apps"]],
+                                     [f"101 {expected}", "102", "103 custom"])
+                    self.assertEqual(os.listdir(name_dir), ["101"])
+
+    def test_saved_name_before_first_start(self):
+        with tempfile.TemporaryDirectory() as d:
+            name_dir = os.path.join(d, "vm-names")
+            wc.remember_name(name_dir, 101, "guest")
+            cfg, _ = self.write({"WOLF_VM_NAME_DIR": name_dir}, ["101=101"],
+                                lambda p: (None, "off"))
+            self.assertEqual(cfg["profiles"][0]["apps"][0]["title"], "101 guest")
+
+    def test_existing_title_without_saved_name(self):
+        existing = ('uuid = "old-uuid"\n[[paired_clients]]\nclient_cert = "CERT"\n'
+                    '[[profiles]]\nid = "moonlight-profile-id"\n'
+                    '[[profiles.apps]]\ntitle = "101 guest"\n')
+        with tempfile.TemporaryDirectory() as d:
+            cfg, _ = self.write({"WOLF_VM_NAME_DIR": os.path.join(d, "vm-names")}, ["101=101"],
+                                lambda p: (None, "off"), existing=existing)
+            self.assertEqual(cfg["profiles"][0]["apps"][0]["title"], "101 guest")
+            self.assertEqual(cfg["uuid"], "old-uuid")
+            self.assertEqual(cfg["paired_clients"][0]["client_cert"], "CERT")
 
     def test_default_host(self):
         cfg, _ = self.write({}, ["101=101"], lambda p: ("win98", ""))
