@@ -61,7 +61,7 @@ The 🔧 cells, and what breaks without the patches carried here (`pve-qemu-kvm`
 | NeXTSTEP 3.3, OPENSTEP 4.2 | hang on disk access (the driver spins on a lock when the ESP interrupts in the same instruction that starts a command) | QEMU `wsh/0040`, opt-in per VM (`machine: SS-5,esp-irq-latency=500`; the installs still need a framebuffer scenario) |
 | sun4u guests with more than 3 GB | OpenBIOS stops before its banner, NetBSD can't claim memory | OpenBIOS 0013-0015 |
 
-Not about whether a guest runs, but also carried: idle CPUs that stop instead of spinning (SunOS 4.1.4, Solaris 2.5.1-9, from LEMU and ours), sound on the SS-5 (CS4231, from LEMU), cg3 at any size (LEMU), a Creator3D (FFB) in sun4u's UPA slot for Sun's OpenBoot, NetBSD and Solaris consoles (`vga: ffb`, `wsh/0333`-`0334`), the SS-5 as fast as the SS-20 (`wsh/0017`), each sun4u VM's own MAC (`wsh/0034`), Stop-A that stops instead of powering off (OpenBIOS 0008).
+Not about whether a guest runs, but also carried: idle CPUs that stop instead of spinning (SunOS 4.1.4, Solaris 2.5.1-9, from LEMU and ours), sound on the SS-5 (CS4231, from LEMU), cg3 at any size (LEMU), a Creator3D (FFB) in sun4u's UPA slot for Sun's OpenBoot, NetBSD and Solaris consoles (`vga: ffb`, `wsh/0333`-`0334`), Solaris's X on it (`wsh/0347`) and Sun OpenGL through its own 3D pipeline (`wsh/0349`), the SS-5 as fast as the SS-20 (`wsh/0017`), each sun4u VM's own MAC (`wsh/0034`), Stop-A that stops instead of powering off (OpenBIOS 0008).
 
 Profiles, limits and known problems per system: [guest operating systems](https://debian.wshosting.no/guides/operating-systems/), [SPARC](https://debian.wshosting.no/guides/sparc/), [DOS](https://debian.wshosting.no/guides/dos/).
 

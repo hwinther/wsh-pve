@@ -814,6 +814,10 @@ MATRICES["openboot-features"] = [
     # an xterm checked by pixels and OCR, then a CDE session (solaris-ffb-x.py)
     ("sol9-obp-ffb-x", "solaris-ffb-x.py", "install-sol9-sun4u.raw", SOL9_DVD,
      {**LEMU_PW, **OBP_FAIL, **OBP, "X": "cde"}),
+    # Sun OpenGL 1.2.2 on it (pve-qemu wsh/0349): the FFB and OpenGL packages from the DVD, Xsun, then
+    # ogl_install_check: a direct context, double buffering, the 28-bit depth buffer, its Gouraud-shaded
+    # torus drawn as the card's triangles and lines (checked by pixels), its frame rate (solaris-ffb-gl.py)
+    ("sol9-obp-ffb-gl", "solaris-ffb-gl.py", "install-sol9-sun4u.raw", SOL9_DVD, {**LEMU_PW, **OBP_FAIL, **OBP}),
     # the ok prompt: banner, probe-ide, show-devs, devalias and boot-device on ttya, then `boot disk`
     ("obp-ok-ttya", "openboot-prompt.py", "install-sol9-sun4u.raw", None,
      {**OBP, "GUEST": "solaris", "BOOT_CMD": "boot disk"}),
