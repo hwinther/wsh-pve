@@ -79303,7 +79303,7 @@ index 6fb5116..799c744 100644
 +pve-qemu-kvm: statically-linked-binary [usr/share/kvm/openbios-sparc64]
  pve-qemu-kvm: unstripped-binary-or-object [usr/share/kvm/hppa-firmware.img]
 diff --git a/debian/rules b/debian/rules
-index a6b8745..8a80499 100755
+index a6b8745..6d61c97 100755
 --- a/debian/rules
 +++ b/debian/rules
 @@ -13,6 +13,8 @@ flagfile := $(destdir)/usr/share/kvm/recognized-CPUID-flags-x86_64
@@ -79348,7 +79348,7 @@ index a6b8745..8a80499 100755
  	    --disable-smartcard \
  	    --disable-strip \
  	    --disable-xen \
-@@ -126,6 +128,73 @@ install: build
+@@ -126,6 +128,80 @@ install: build
  	rm -f $(destdir)/usr/lib/kvm/qemu-bridge-helper
  	rm -f $(destdir)/usr/lib/kvm/virtfs-proxy-helper
  
@@ -79377,6 +79377,13 @@ index a6b8745..8a80499 100755
 +# the cg6 starts with a warning and the PROM console is not on it
 +ifneq ("$(wildcard ../../../build/openbios/QEMU,cgsix.bin)", "")
 +	cp ../../../build/openbios/QEMU,cgsix.bin $(destdir)/usr/share/kvm/QEMU,cgsix.bin
++endif
++
++# The Creator3D's FCode ROM from the same build (wsh/0333, -vga ffb on sun4u, openbios/ffb); QEMU
++# has none, so without it neither OpenBoot nor OpenBIOS makes the card's node and Solaris's driver
++# finds no card
++ifneq ("$(wildcard ../../../build/openbios/QEMU,ffb.bin)", "")
++	cp ../../../build/openbios/QEMU,ffb.bin $(destdir)/usr/share/kvm/QEMU,ffb.bin
 +endif
 +
 +# openbios-sparc64 from the same build (Solaris 10 on sun4u), over QEMU's prebuilt image; the
