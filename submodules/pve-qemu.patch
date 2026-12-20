@@ -79288,7 +79288,7 @@ index 0000000..7d739b3
 + }
 diff --git a/debian/patches/wsh/0351-hw-display-ffb-the-video-modes-of-a-Creator3D-Series.patch b/debian/patches/wsh/0351-hw-display-ffb-the-video-modes-of-a-Creator3D-Series.patch
 new file mode 100644
-index 0000000..cac9b6c
+index 0000000..c396aa7
 --- /dev/null
 +++ b/debian/patches/wsh/0351-hw-display-ffb-the-video-modes-of-a-Creator3D-Series.patch
 @@ -0,0 +1,606 @@
@@ -79348,7 +79348,7 @@ index 0000000..cac9b6c
 + 2 files changed, 326 insertions(+), 32 deletions(-)
 +
 +diff --git a/hw/display/ffb.c b/hw/display/ffb.c
-+index 8393c02..b9f3a4d 100644
++index 8393c02..ee78d1b 100644
 +--- a/hw/display/ffb.c
 ++++ b/hw/display/ffb.c
 +@@ -23,6 +23,24 @@
@@ -79358,20 +79358,20 @@ index 0000000..cac9b6c
 ++ * The board is a Creator3D Series 3 (501-4788: FFB2+, three 3D-RAM buffers
 ++ * of 5 MB sized for 1280x1024). Its video modes are the ones Sun lists for
 ++ * it: the standard ones up to 1280x1024 keep buffers A, B and C (double
-++ * buffering and Z), the high resolution ones above 1280x1024 (to
-++ * 1920x1200 at 75 Hz) join A and B into one buffer and leave C out (the
-++ * FBC's FBCFG0 resolution field 3; single buffered, no Z): there a write to
-++ * buffer B goes to A, the Z buffer is neither tested nor written, window
-++ * IDs are written through the X plane mask alone (not the WID plane mask)
-++ * and the window lookup's buffer B bit shows A. The start mode (properties width,
-++ * height and refresh) is set up at reset as the card's PROM sets it: the
-++ * DAC's PLL, pixel format, user control and timing generator, and FBCFG0;
-++ * the FCode gives the size and refresh as the node's width, height and
-++ * v_freq. The size shown then follows the timing generator, as on the
-++ * card: (HBS - HBE) times the pixels per clock of the pixel format (2, or
-++ * 4 with 8/2:1), by VBS - VBE, so a driver that sets a mode (Solaris's
-++ * ffbconfig, NetBSD's ffb from EDID) resizes the screen. Stereo and
-++ * interlaced modes are not modelled.
+++ * buffering and Z), the high resolution ones above 1280x1024 (to 1920x1200
+++ * at 75 Hz) join A and B into one buffer and leave C out (the FBC's FBCFG0
+++ * resolution field 3; single buffered, no Z): there a write to buffer B goes
+++ * to A, the Z buffer is neither tested nor written, window IDs are written
+++ * through the X plane mask alone (not the WID plane mask) and the window
+++ * lookup's buffer B bit shows A. The start mode (properties width, height
+++ * and refresh) is set up at reset as the card's PROM sets it: the DAC's PLL,
+++ * pixel format, user control and timing generator, and FBCFG0; the FCode
+++ * gives the size and refresh as the node's width, height and v_freq. The
+++ * size shown then follows the timing generator, as on the card: (HBS - HBE)
+++ * times the pixels per clock of the pixel format (2, or 4 with 8/2:1), by
+++ * VBS - VBE, so a driver that sets a mode (Solaris's ffbconfig, NetBSD's ffb
+++ * from EDID) resizes the screen. Stereo and interlaced modes are not
+++ * modelled.
 ++ *
 +  * The register layout is the one the open drivers use: NetBSD's ffbreg.h,
 +  * OpenBSD's creatorreg.h, Linux's ffb.c and XFree86's sunffb.
