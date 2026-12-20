@@ -70,10 +70,10 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index bc240a0..5d81962 100644
+index bc240a0..c1034fb 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
-@@ -73,3 +73,275 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
+@@ -73,3 +73,277 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
  pve/0060-PVE-backup-vma-reader-fix-verbose-restore-of-disks-b.patch
  pve/0061-PVE-backup-vma-reader-keep-vmstate-data-at-its-offse.patch
  pve/0062-PVE-backup-pbs-process-chunks-in-parallel.patch
@@ -349,6 +349,8 @@ index bc240a0..5d81962 100644
 +wsh/0348-tests-qtest-test-what-Solaris-s-X-server-draws-on-th.patch
 +wsh/0349-hw-display-ffb-the-3D-pipeline-Sun-s-OpenGL-draws-wi.patch
 +wsh/0350-tests-qtest-test-the-FFB-s-3D-pipeline-on-sun4u.patch
++wsh/0351-hw-display-ffb-the-video-modes-of-a-Creator3D-Series.patch
++wsh/0352-tests-qtest-test-the-FFB-s-video-modes-on-sun4u.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -79282,6 +79284,973 @@ index 0000000..7d739b3
 ++    qtest_add_func("/sun4u/ffb/buffers", test_buffers);
 ++    qtest_add_func("/sun4u/ffb/fastfill-bw", test_fastfill_bw);
 ++    qtest_add_func("/sun4u/ffb/ddline", test_ddline);
++     return g_test_run();
++ }
+diff --git a/debian/patches/wsh/0351-hw-display-ffb-the-video-modes-of-a-Creator3D-Series.patch b/debian/patches/wsh/0351-hw-display-ffb-the-video-modes-of-a-Creator3D-Series.patch
+new file mode 100644
+index 0000000..cac9b6c
+--- /dev/null
++++ b/debian/patches/wsh/0351-hw-display-ffb-the-video-modes-of-a-Creator3D-Series.patch
+@@ -0,0 +1,606 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] hw/display/ffb: the video modes of a Creator3D Series 3
++
++The card had one fixed size, 1152x900 or 1280x1024 (-g), whatever the
++DAC was programmed with, and its FCode gave v_freq 66 for both. The
++board is a Creator3D Series 3 (501-4788, FFB2+: three 3D-RAM buffers of
++5 MB, sized for 1280x1024), and the model now has that card's video
++modes, as Sun lists them (Solaris Handbook for Sun Frame Buffers,
++ffbconfig -res): 640x480x60, 1024x768x60/70/75/77, 1024x800x84,
++1152x900x66/76, 1280x800x76 and 1280x1024x60/67/76/85 at standard
++resolution (buffers A, B and C: double buffering and Z), and the high
++resolution ones above 1280x1024, 1440x900x76, 1600x1000x66/76,
++1600x1200x60/75, 1600x1280x76, 1920x1080x72 and 1920x1200x70/75.
++
++- properties width, height and the new refresh pick the start mode
++  (refresh 0: 66 Hz at 1152x900, the PROM's default without a monitor's
++  EDID, else the size's highest rate); any other is refused with the
++  list of the card's modes;
++- at reset the DAC is set up for it as the card's PROM leaves it: the
++  PLL (13.5 MHz x M / D / P, the PROM's ranges), the pixel format (4/2:1,
++  or 8/2:1 at high resolution), user control (double buffering, overlay,
++  window mode separate 8; at high resolution overlay only), the timing
++  generator (blank and sync ends and starts as NetBSD's ffb_set_vmode
++  converts a mode, VESA timings or ones of the same kind), and FBCFG0's
++  resolution field (2 standard, 3 high);
++- the FCode's v_freq is a third placeholder, filled with the refresh;
++- the screen follows the timing generator: (HBS - HBE) clocks of 2
++  pixels (4 with 8/2:1) by VBS - VBE, when the generator is on, so a
++  driver that sets a mode (NetBSD's ffb from EDID, Solaris's ffbconfig)
++  resizes the console;
++- high resolution (FBCFG0 resolution 3): A and B are one buffer and
++  there is no C, as on the card: a write to buffer B goes to A, nothing
++  is written to C and the Z and Y tests are not made, buffer C reads 0
++  through sfb32 and RB B reads A, and the window lookup's buffer bit
++  shows A; window IDs (XE 11) are written through the X plane mask
++  alone: there Solaris's X server writes them with the WID plane mask
++  0 and the X plane mask 0xff (at standard resolution 0x3f or 0xc0);
++  through both, its windows (OpenGL's too) kept the IDs a full-screen
++  clear had left, and showed in the wrong colours;
++- the DAC's window address mask (0x3153) picks the X byte's bits that
++  select the window lookup entry: Solaris's X server sets 0x1f in
++  window mode combined (its high resolution modes, the X byte's top
++  bits the overlay's), and its 8-bit windows showed as true colour; it
++  resets to 0x3f, as the PROM leaves it (XFree86 relies on that);
++- FBCFG0 is one register seen in the user and the kernel set;
++- trace event ffb_resize.
++
++Not modelled: stereo (960x680) and the interlaced video modes
++(768x575x50i, 640x480x60i). Written from the open drivers (NetBSD's
++ffb.c and ffbreg.h, XFree86's sunffb); no LEMU or Sun code.
++---
++ hw/display/ffb.c        | 357 ++++++++++++++++++++++++++++++++++++----
++ hw/display/trace-events |   1 +
++ 2 files changed, 326 insertions(+), 32 deletions(-)
++
++diff --git a/hw/display/ffb.c b/hw/display/ffb.c
++index 8393c02..b9f3a4d 100644
++--- a/hw/display/ffb.c
+++++ b/hw/display/ffb.c
++@@ -23,6 +23,24 @@
++  * of the bytes, and the buffer shown, A or B. At reset every entry is true
++  * colour from buffer A.
++  *
+++ * The board is a Creator3D Series 3 (501-4788: FFB2+, three 3D-RAM buffers
+++ * of 5 MB sized for 1280x1024). Its video modes are the ones Sun lists for
+++ * it: the standard ones up to 1280x1024 keep buffers A, B and C (double
+++ * buffering and Z), the high resolution ones above 1280x1024 (to
+++ * 1920x1200 at 75 Hz) join A and B into one buffer and leave C out (the
+++ * FBC's FBCFG0 resolution field 3; single buffered, no Z): there a write to
+++ * buffer B goes to A, the Z buffer is neither tested nor written, window
+++ * IDs are written through the X plane mask alone (not the WID plane mask)
+++ * and the window lookup's buffer B bit shows A. The start mode (properties width,
+++ * height and refresh) is set up at reset as the card's PROM sets it: the
+++ * DAC's PLL, pixel format, user control and timing generator, and FBCFG0;
+++ * the FCode gives the size and refresh as the node's width, height and
+++ * v_freq. The size shown then follows the timing generator, as on the
+++ * card: (HBS - HBE) times the pixels per clock of the pixel format (2, or
+++ * 4 with 8/2:1), by VBS - VBE, so a driver that sets a mode (Solaris's
+++ * ffbconfig, NetBSD's ffb from EDID) resizes the screen. Stereo and
+++ * interlaced modes are not modelled.
+++ *
++  * The register layout is the one the open drivers use: NetBSD's ffbreg.h,
++  * OpenBSD's creatorreg.h, Linux's ffb.c and XFree86's sunffb.
++  *
++@@ -113,10 +131,35 @@ OBJECT_DECLARE_SIMPLE_TYPE(FFBState, SUN_FFB)
++ 
++ #define DAC_DID_PAC2        0xa236e1ad      /* rev 10, part 0x236e, Brooktree */
++ #define DAC_UCTRL_MANREV    0x00000300      /* manufacturing revision 3 */
+++#define DAC_UCTRL_DOUBLE    0x04            /* double buffering */
+++#define DAC_UCTRL_OVERLAY   0x08
+++#define DAC_UCTRL_WMODE_S8  0x20            /* window mode separate 8 */
+++#define DAC_PFC_421         0x02            /* pixel format 4/2:1 */
+++#define DAC_PFC_821         0x03            /* 8/2:1: high resolution */
+++#define DAC_PFC_MASK        0x03
++ #define DAC_WTCTRL_TCMD     0x2
++ #define DAC_TGEN_VIDE       0x1
++ #define DAC_TGEN_TGE        0x2
++ 
+++/* The timing generator's registers, after its control (DAC_TGEN) */
+++#define TG_VBE              1               /* vertical blank end */
+++#define TG_VBS              2               /* vertical blank start */
+++#define TG_VSE              3
+++#define TG_VSS              4               /* vertical sync start */
+++#define TG_HRE              5
+++#define TG_HBE              6               /* horizontal blank end */
+++#define TG_HBS              7               /* horizontal blank start */
+++#define TG_HSE              8
+++#define TG_HSS              9               /* horizontal sync start */
+++#define TG_HCE              10
+++#define TG_HCS              11
+++#define TG_TVC              15              /* the counters, read only */
+++#define TG_THC              16
+++
+++/* The PLL: 13.5 MHz times M (bits 0-6), divided by D (7-10) and P (11-13) */
+++#define FFB_PLL_REF         13500000
+++#define FFB_PLL_ENABLE      0x4000
+++
++ #define WLUT_PTBL(e)        (((e) >> 4) & 3)
++ #define WLUT_PCS(e)         (((e) >> 12) & 3)
++ #define WLUT_TRUECOLOR      0x4000
++@@ -237,7 +280,79 @@ OBJECT_DECLARE_SIMPLE_TYPE(FFBState, SUN_FFB)
++ #define UCSR_FIFO_FREE      0x00000100      /* always room, never busy */
++ #define UCSR_ERRORS         0xc0000000
++ 
+++#define FBCFG0_RES_MASK     0x00000030
++ #define FBCFG0_RES_STD      0x00000020
+++#define FBCFG0_RES_HIGH     0x00000030
+++
+++/*
+++ * The video modes of a Creator3D Series 3, as Sun lists them (Solaris
+++ * Handbook for Sun Frame Buffers, ffbconfig -res): the size, refresh and
+++ * the blanking around the picture (front porch, sync, back porch). The
+++ * timings are VESA's where the mode is a VESA one and otherwise of the
+++ * same kind; only the size and the refresh they give matter here. Above
+++ * 1280x1024 the modes are high resolution (single buffered, no Z).
+++ */
+++typedef struct FFBMode {
+++    uint16_t w, h, hz;
+++    uint16_t hfp, hsync, hbp;
+++    uint16_t vfp, vsync, vbp;
+++} FFBMode;
+++
+++static const FFBMode ffb_modes[] = {
+++    {  640,  480, 60,  16,  96,  48,  10, 2, 33 },
+++    { 1024,  768, 60,  24, 136, 160,   3, 6, 29 },
+++    { 1024,  768, 70,  24, 136, 144,   3, 6, 29 },
+++    { 1024,  768, 75,  16,  96, 176,   1, 3, 28 },
+++    { 1024,  768, 77,  32, 128, 144,   2, 4, 31 },
+++    { 1024,  800, 84,  32, 128, 160,   2, 4, 31 },
+++    { 1152,  900, 66,  40, 128, 208,   2, 4, 31 },
+++    { 1152,  900, 76,  32, 128, 192,   2, 4, 31 },
+++    { 1280,  800, 76,  48, 128, 224,   3, 6, 24 },
+++    { 1280, 1024, 60,  48, 112, 248,   1, 3, 38 },
+++    { 1280, 1024, 67,  32, 128, 224,   3, 3, 33 },
+++    { 1280, 1024, 76,  32, 128, 224,   2, 8, 32 },
+++    { 1280, 1024, 85,  64, 160, 224,   1, 3, 44 },
+++    { 1440,  900, 76,  64, 152, 248,   3, 6, 26 },
+++    { 1600, 1000, 66,  64, 192, 288,   3, 6, 26 },
+++    { 1600, 1000, 76,  64, 192, 288,   3, 6, 26 },
+++    { 1600, 1200, 60,  64, 192, 304,   1, 3, 46 },
+++    { 1600, 1200, 75,  64, 192, 304,   1, 3, 46 },
+++    { 1600, 1280, 76,  64, 192, 288,   3, 6, 31 },
+++    { 1920, 1080, 72,  64, 224, 352,   3, 5, 32 },
+++    { 1920, 1200, 70,  64, 224, 352,   3, 6, 33 },
+++    { 1920, 1200, 75,  64, 224, 352,   3, 6, 33 },
+++};
+++
+++static bool ffb_mode_high(const FFBMode *m)
+++{
+++    return m->w > 1280 || m->h > 1024;
+++}
+++
+++/*
+++ * A mode by its size and refresh; with no refresh (0), 66 Hz at 1152x900
+++ * (the PROM's default without a monitor's EDID) and otherwise the size's
+++ * highest rate
+++ */
+++static const FFBMode *ffb_find_mode(unsigned w, unsigned h, unsigned hz)
+++{
+++    const FFBMode *found = NULL;
+++    int i;
+++
+++    for (i = 0; i < ARRAY_SIZE(ffb_modes); i++) {
+++        const FFBMode *m = &ffb_modes[i];
+++
+++        if (m->w != w || m->h != h) {
+++            continue;
+++        }
+++        if (hz ? m->hz == hz : (w == 1152 && h == 900 ? m->hz == 66 : true)) {
+++            found = m;
+++            if (hz || (w == 1152 && h == 900)) {
+++                break;
+++            }
+++        }
+++    }
+++    return found;
+++}
++ 
++ /* The most vertices one POLYGON takes here */
++ #define FFB_POLY_MAX        32
++@@ -266,6 +381,9 @@ struct FFBState {
++     uint8_t *rom;
++     uint32_t rom_len;
++ 
+++    /* the start mode (properties), and the size the screen has now */
+++    uint16_t cfg_width, cfg_height, cfg_refresh;
+++    const FFBMode *mode;
++     uint16_t width, height;
++ 
++     /* DAC */
++@@ -299,6 +417,12 @@ struct FFBState {
++     int cur_y_drawn;            /* top line of the cursor last drawn */
++ };
++ 
+++/* High resolution: buffers A and B are one buffer, there is no buffer C */
+++static inline bool ffb_res_high(FFBState *s)
+++{
+++    return (s->fbc_regs[FBC_FBCFG0 / 4] & FBCFG0_RES_MASK) == FBCFG0_RES_HIGH;
+++}
+++
++ /* ---- pixels ------------------------------------------------------------ */
++ 
++ static inline uint32_t *ffb_pix(FFBState *s, uint32_t idx)
++@@ -406,7 +530,10 @@ static inline uint32_t ffb_rgb_mask(FFBState *s)
++ 
++ /*
++  * The X channel (the window IDs, which the buffers share): its plane mask,
++- * with 11 also the WID plane mask.
+++ * with 11 also the WID plane mask, but at high resolution, where A and B
+++ * are one buffer, only the X plane mask: Solaris's X server writes window
+++ * IDs there with XE 11, the WID plane mask 0 and the X plane mask 0xff
+++ * (at standard resolution the WID plane mask 0x3f or 0xc0).
++  */
++ static inline uint32_t ffb_x_mask(FFBState *s)
++ {
++@@ -415,7 +542,7 @@ static inline uint32_t ffb_x_mask(FFBState *s)
++ 
++     if ((fbc & FBCR_XE_MASK) && (fbc & FBCR_XE_MASK) != FBCR_XE_OFF) {
++         xm = s->fbc_regs[FBC_XPMASK / 4] & 0xff;
++-        if ((fbc & FBCR_XE_MASK) == FBCR_XE_WIDPMASK) {
+++        if ((fbc & FBCR_XE_MASK) == FBCR_XE_WIDPMASK && !ffb_res_high(s)) {
++             xm &= s->fbc_regs[FBC_WIDPMASK / 4];
++         }
++     }
++@@ -511,7 +638,13 @@ static void ffb_pp_write_z(FFBState *s, uint32_t idx, uint32_t src,
++         z = s->fbc_regs[FBC_CONSTZ / 4];
++     }
++     cnew = (y << FFB_Y_SHIFT) | (z & FFB_Z_MASK);
++-    if (!ffb_cmp_pass(s, cnew, cold)) {
+++    if (ffb_res_high(s)) {
+++        /* one buffer of A and B, no C: nothing to test, B is A */
+++        if (wb & FBCR_WB_B) {
+++            wb = (wb & ~FBCR_WB_B) | FBCR_WB_A;
+++        }
+++        wb &= ~FBCR_WB_C;
+++    } else if (!ffb_cmp_pass(s, cnew, cold)) {
++         return;
++     }
++ 
++@@ -1162,6 +1295,10 @@ static void ffb_fbc_write(void *opaque, hwaddr addr, uint64_t val,
++     case FBC_DRAWOP:
++         s->poly_n = 0;
++         break;
+++    case FBC_FBCFG0:
+++        s->kregs[FBC_FBCFG0 / 4] = val;
+++        s->redraw = true;
+++        break;
++     }
++     s->fbc_regs[(addr & (FFB_REGS_SIZE - 1)) / 4] = val;
++     if ((s->fbc_regs[FBC_DRAWOP / 4] & 0xff) == DRAWOP_TRIANGLE) {
++@@ -1302,6 +1439,11 @@ static void ffb_kreg_write(void *opaque, hwaddr addr, uint64_t val,
++ 
++     trace_ffb_kreg_write(addr, val);
++     s->kregs[(addr & (FFB_REGS_SIZE - 1)) / 4] = val;
+++    if (addr == FBC_FBCFG0) {
+++        /* one configuration register, seen in both sets */
+++        s->fbc_regs[FBC_FBCFG0 / 4] = val;
+++        s->redraw = true;
+++    }
++ }
++ 
++ static const MemoryRegionOps ffb_kreg_ops = {
++@@ -1447,6 +1589,7 @@ static void ffb_dac_write(void *opaque, hwaddr addr, uint64_t val,
++             if (s->dac_addr >= DAC_APWLUT && s->dac_addr < DAC_APWLUT + 64) {
++                 ffb_dac_check_truecolor(s);
++             } else if (s->dac_addr < DAC_SOVWLUT ||
+++                       s->dac_addr == DAC_WAMASK ||
++                        s->dac_addr == DAC_TGEN) {
++                 s->redraw = true;
++             }
++@@ -1669,8 +1812,16 @@ static uint64_t ffb_sfb32_read(void *opaque, hwaddr addr, unsigned size)
++ {
++     FFBState *s = opaque;
++     uint32_t idx = addr / 4, val;
+++    unsigned rb = (s->fbc_regs[FBC_FBC / 4] >> FBCR_RB_SHIFT) & 3;
++ 
++-    switch ((s->fbc_regs[FBC_FBC / 4] >> FBCR_RB_SHIFT) & 3) {
+++    if (ffb_res_high(s) && rb >= 2) {
+++        /* B is part of A; there is no buffer C */
+++        rb = rb == 2 ? 1 : 4;
+++    }
+++    switch (rb) {
+++    case 4:
+++        val = 0;
+++        break;
++     case 2:
++         val = (ffb_get(s, idx) & 0xff000000) |
++               (ldl_be_p(ffb_pix_b(s, idx)) & 0x00ffffff);
++@@ -1720,15 +1871,19 @@ static const MemoryRegionOps ffb_unimp_ops = {
++ 
++ /*
++  * A pixel of buffer A (idx) as shown: its window lookup entry, from the X
++- * byte, picks the buffer whose colours are shown and how.
+++ * byte's bits that the window address mask lets through, picks the buffer
+++ * whose colours are shown and how. Solaris's X server sets the mask to 0x1f
+++ * in window mode combined (its high resolution modes), where the X byte's
+++ * top bits are the overlay's; the PROM leaves it 0x3f, which XFree86's
+++ * sunffb relies on.
++  */
++ static uint32_t ffb_color(FFBState *s, uint32_t p, uint32_t idx)
++ {
++     uint32_t e, c;
++ 
++     if (!s->truecolor || s->buffer_b) {
++-        e = s->dac_apwlut[PIX_X(p) & 0x3f];
++-        if (e & WLUT_BUFFER_B) {
+++        e = s->dac_apwlut[PIX_X(p) & s->dac_wamask & 0x3f];
+++        if ((e & WLUT_BUFFER_B) && !ffb_res_high(s)) {
++             p = (p & 0xff000000) | (ldl_be_p(ffb_pix_b(s, idx)) & 0x00ffffff);
++         }
++         if (!(e & WLUT_TRUECOLOR)) {
++@@ -1788,18 +1943,133 @@ static void ffb_draw_cursor(FFBState *s, uint8_t *d, int stride)
++     }
++ }
++ 
+++/* ---- video modes ------------------------------------------------------- */
+++
+++/* The PLL's frequency for a value of its control register */
+++static uint32_t ffb_pll_hz(uint32_t pll)
+++{
+++    static const uint8_t post[8] = { 1, 2, 4, 1, 8, 1, 1, 1 };
+++    uint32_t m = pll & 0x7f, d = (pll >> 7) & 0xf;
+++
+++    return d ? (uint64_t)FFB_PLL_REF * m / d / post[(pll >> 11) & 7] : 0;
+++}
+++
+++/*
+++ * The PLL control value nearest to a frequency, from the multipliers and
+++ * divisors the card's PROM uses (M 32 to 80, D 4 to 11, P 1, 2, 4 or 8)
+++ */
+++static uint32_t ffb_pll_value(uint32_t hz)
+++{
+++    static const uint32_t pbits[4] = { 0x0000, 0x0800, 0x1000, 0x2000 };
+++    uint32_t best = 0, bestdiff = UINT32_MAX;
+++    unsigned m, d, p;
+++
+++    for (m = 32; m <= 80; m++) {
+++        for (d = 4; d <= 11; d++) {
+++            for (p = 0; p < 4; p++) {
+++                uint32_t v = FFB_PLL_ENABLE | pbits[p] | (d << 7) | m;
+++                uint32_t f = ffb_pll_hz(v);
+++                uint32_t diff = f > hz ? f - hz : hz - f;
+++
+++                if (diff < bestdiff) {
+++                    bestdiff = diff;
+++                    best = v;
+++                }
+++            }
+++        }
+++    }
+++    return best;
+++}
+++
+++/* Pixels per clock of the timing generator's horizontal counts */
+++static int ffb_pixels_per_clock(FFBState *s)
+++{
+++    return (s->dac_pfctrl & DAC_PFC_MASK) == DAC_PFC_821 ? 4 : 2;
+++}
+++
+++/*
+++ * The mode the PROM leaves the card in: the DAC's PLL, pixel format, user
+++ * control and timing generator (as NetBSD's ffb_set_vmode converts a mode
+++ * to them: the blank and sync ends and starts counted from the start of
+++ * the sync pulse, horizontally in clocks), and FBCFG0's resolution.
+++ */
+++static void ffb_set_mode(FFBState *s, const FFBMode *m)
+++{
+++    bool high = ffb_mode_high(m);
+++    int x = high ? 4 : 2;
+++    uint32_t htotal = m->w + m->hfp + m->hsync + m->hbp;
+++    uint32_t vtotal = m->h + m->vfp + m->vsync + m->vbp;
+++    uint32_t *t = s->dac_timing;
+++
+++    s->dac_ppll = ffb_pll_value(m->hz * htotal * vtotal);
+++    s->dac_pfctrl = high ? DAC_PFC_821 : DAC_PFC_421;
+++    s->dac_uctrl = DAC_UCTRL_OVERLAY |
+++                   (high ? 0 : DAC_UCTRL_DOUBLE | DAC_UCTRL_WMODE_S8);
+++    t[TG_VBE] = m->vsync - 1 + m->vbp;
+++    t[TG_VBS] = t[TG_VBE] + m->h;
+++    t[TG_VSE] = m->vsync - 1;
+++    t[TG_VSS] = vtotal - 1;
+++    t[TG_HBE] = (m->hsync + m->hbp) / x - 1;
+++    t[TG_HBS] = (m->hsync + m->hbp + m->w) / x - 1;
+++    t[TG_HSE] = m->hsync / x - 1;
+++    t[TG_HSS] = htotal / x - 1;
+++    t[TG_HRE] = t[TG_HSS] - t[TG_HSE] - 1;
+++    t[TG_HCE] = t[TG_HBS] - 4;
+++    t[TG_HCS] = t[TG_HBE] - 4;
+++    s->fbc_regs[FBC_FBCFG0 / 4] = s->kregs[FBC_FBCFG0 / 4] =
+++        high ? FBCFG0_RES_HIGH : FBCFG0_RES_STD;
+++}
+++
+++/*
+++ * The size of the picture the timing generator makes: from the end of the
+++ * blank to its start, horizontally in clocks of 2 or 4 pixels. A size the
+++ * buffer can't hold (the generator being set up, or off) is no size.
+++ */
+++static bool ffb_timing_size(FFBState *s, int *w, int *h)
+++{
+++    uint32_t *t = s->dac_timing;
+++    int hw = ((int)t[TG_HBS] - (int)t[TG_HBE]) * ffb_pixels_per_clock(s);
+++    int vh = (int)t[TG_VBS] - (int)t[TG_VBE];
+++
+++    if (!(t[0] & DAC_TGEN_TGE) || hw < 64 || vh < 64 ||
+++        hw > FFB_STRIDE || vh > FFB_LINES) {
+++        return false;
+++    }
+++    *w = hw;
+++    *h = vh;
+++    return true;
+++}
+++
+++/* The console takes the size the timing generator gives */
+++static void ffb_follow_timing(FFBState *s)
+++{
+++    int w, h;
+++
+++    if (ffb_timing_size(s, &w, &h) && (w != s->width || h != s->height)) {
+++        trace_ffb_resize(w, h, ffb_pll_hz(s->dac_ppll));
+++        s->width = w;
+++        s->height = h;
+++        qemu_console_resize(s->con, w, h);
+++        s->redraw = true;
+++    }
+++}
+++
++ static bool ffb_update_display(void *opaque)
++ {
++     FFBState *s = opaque;
++-    DisplaySurface *surface = qemu_console_surface(s->con);
++-    uint8_t *d = surface_data(surface);
++-    int stride = surface_stride(surface);
+++    DisplaySurface *surface;
+++    uint8_t *d;
+++    int stride;
++     bool video = s->dac_timing[0] & DAC_TGEN_VIDE;
++     bool cursor = (s->cur_ctrl & 3) != 3;
++     int cur_y = ffb_cursor_top(s);
++     DirtyBitmapSnapshot *snap;
++     int y, y0 = -1;
++ 
+++    ffb_follow_timing(s);
+++    surface = qemu_console_surface(s->con);
+++    d = surface_data(surface);
+++    stride = surface_stride(surface);
++     if (surface_bits_per_pixel(surface) != 32) {
++         return true;
++     }
++@@ -1861,24 +2131,30 @@ static const GraphicHwOps ffb_gfx_ops = {
++ /* ---- device ------------------------------------------------------------ */
++ 
++ /*
++- * The FCode carries placeholders for the screen size (b(lit) 0x5a5a5a01
++- * for the width, 0x5a5a5a02 for the height), filled in here; the FCode
++- * header's checksum (a 16 bit sum of everything after the header) is
++- * fixed up afterwards.
+++ * The FCode carries placeholders for the start mode (b(lit) 0x5a5a5a01
+++ * for the width, 0x5a5a5a02 for the height, 0x5a5a5a03 for the refresh),
+++ * filled in here; the FCode header's checksum (a 16 bit sum of everything
+++ * after the header) is fixed up afterwards.
++  */
++-static void ffb_patch_fcode(uint8_t *rom, uint32_t len, uint32_t w,
++-                            uint32_t h)
+++static void ffb_patch_fcode(uint8_t *rom, uint32_t len, const FFBMode *m)
++ {
++-    static const uint8_t pw[] = { 0x10, 0x5a, 0x5a, 0x5a, 0x01 };
++-    static const uint8_t ph[] = { 0x10, 0x5a, 0x5a, 0x5a, 0x02 };
+++    static const uint8_t ph[] = { 0x10, 0x5a, 0x5a, 0x5a };
++     uint16_t sum = 0;
++     uint32_t i;
++ 
++-    for (i = 0; i + sizeof(pw) <= len; i++) {
++-        if (!memcmp(rom + i, pw, sizeof(pw))) {
++-            stl_be_p(rom + i + 1, w);
++-        } else if (!memcmp(rom + i, ph, sizeof(ph))) {
++-            stl_be_p(rom + i + 1, h);
+++    for (i = 0; i + sizeof(ph) + 1 <= len; i++) {
+++        if (!memcmp(rom + i, ph, sizeof(ph))) {
+++            switch (rom[i + 4]) {
+++            case 1:
+++                stl_be_p(rom + i + 1, m->w);
+++                break;
+++            case 2:
+++                stl_be_p(rom + i + 1, m->h);
+++                break;
+++            case 3:
+++                stl_be_p(rom + i + 1, m->hz);
+++                break;
+++            }
++         }
++     }
++     for (i = 8; i < len; i++) {
++@@ -1896,11 +2172,24 @@ static void ffb_realize(DeviceState *dev, Error **errp)
++     Object *obj = OBJECT(dev);
++     g_autofree char *fcode = NULL;
++ 
++-    if (!((s->width == 1152 && s->height == 900) ||
++-          (s->width == 1280 && s->height == 1024))) {
++-        error_setg(errp, "ffb: the screen is 1152x900 or 1280x1024");
+++    s->mode = ffb_find_mode(s->cfg_width, s->cfg_height, s->cfg_refresh);
+++    if (!s->mode) {
+++        g_autoptr(GString) list = g_string_new(NULL);
+++        g_autofree char *rate = s->cfg_refresh ?
+++            g_strdup_printf("%u Hz", s->cfg_refresh) : g_strdup("any refresh");
+++        int i;
+++
+++        for (i = 0; i < ARRAY_SIZE(ffb_modes); i++) {
+++            g_string_append_printf(list, "%s%ux%ux%u", i ? ", " : "",
+++                                   ffb_modes[i].w, ffb_modes[i].h,
+++                                   ffb_modes[i].hz);
+++        }
+++        error_setg(errp, "ffb: no video mode %ux%u at %s on a Creator3D; "
+++                   "it has %s", s->cfg_width, s->cfg_height, rate, list->str);
++         return;
++     }
+++    s->width = s->mode->w;
+++    s->height = s->mode->h;
++ 
++     memory_region_init_io(&s->slot, obj, &ffb_unimp_ops, s, "ffb",
++                           FFB_SLOT_SIZE);
++@@ -1916,7 +2205,7 @@ static void ffb_realize(DeviceState *dev, Error **errp)
++         } else {
++             s->rom = (uint8_t *)buf;
++             s->rom_len = len;
++-            ffb_patch_fcode(s->rom, len, s->width, s->height);
+++            ffb_patch_fcode(s->rom, len, s->mode);
++         }
++     } else {
++         warn_report("ffb: prom '%s' not found, the OpenBoot console will "
++@@ -1997,7 +2286,7 @@ static void ffb_reset(DeviceState *dev)
++     s->dac_addr = s->dac_addr2 = 0;
++     s->dac_ppll = s->dac_gpll = s->dac_pfctrl = s->dac_uctrl = 0;
++     s->dac_wtctrl = s->dac_tmctrl = s->dac_tcolorkey = 0;
++-    s->dac_wamask = 0;
+++    s->dac_wamask = 0x3f;
++     s->dac_sanal = s->dac_dacctrl = s->dac_mpdata = 0;
++     memset(s->dac_timing, 0, sizeof(s->dac_timing));
++     s->dac_timing[0] = DAC_TGEN_VIDE | DAC_TGEN_TGE;
++@@ -2022,11 +2311,12 @@ static void ffb_reset(DeviceState *dev)
++     s->fbc_regs[FBC_WIDPMASK / 4] = ~0;
++     s->fbc_regs[FBC_ROP / 4] = 0x83 | (0x85 << 8);
++     s->fbc_regs[FBC_FONTINC / 4] = 0x10000;
++-    s->fbc_regs[FBC_FBCFG0 / 4] = FBCFG0_RES_STD;
++     memset(s->kregs, 0, sizeof(s->kregs));
++     s->poly_n = 0;
++     s->tri_n = 0;
++-    s->kregs[FBC_FBCFG0 / 4] = FBCFG0_RES_STD;
+++    /* the start mode, as the PROM sets it up */
+++    ffb_set_mode(s, s->mode);
+++    ffb_follow_timing(s);
++ 
++     s->truecolor = true;
++     s->buffer_b = false;
++@@ -2044,6 +2334,7 @@ static int ffb_post_load(void *opaque, int version_id)
++     }
++     ffb_dac_check_truecolor(s);
++     s->cur_y_drawn = INT_MIN / 2;
+++    ffb_follow_timing(s);
++     return 0;
++ }
++ 
++@@ -2093,8 +2384,10 @@ static const VMStateDescription vmstate_ffb = {
++ };
++ 
++ static const Property ffb_properties[] = {
++-    DEFINE_PROP_UINT16("width", FFBState, width, 1152),
++-    DEFINE_PROP_UINT16("height", FFBState, height, 900),
+++    DEFINE_PROP_UINT16("width", FFBState, cfg_width, 1152),
+++    DEFINE_PROP_UINT16("height", FFBState, cfg_height, 900),
+++    /* 0: 66 Hz at 1152x900 (Sun's default), else the size's highest rate */
+++    DEFINE_PROP_UINT16("refresh", FFBState, cfg_refresh, 0),
++ };
++ 
++ static void ffb_class_init(ObjectClass *klass, const void *data)
++diff --git a/hw/display/trace-events b/hw/display/trace-events
++index 4d8807a..2e4fc83 100644
++--- a/hw/display/trace-events
+++++ b/hw/display/trace-events
++@@ -175,6 +175,7 @@ ffb_view_read(const char *view, uint64_t addr, unsigned size, uint64_t val) "%s
++ ffb_view_write(const char *view, uint64_t addr, unsigned size, uint64_t val) "%s 0x%07" PRIx64 " (%u) <- 0x%" PRIx64
++ ffb_draw(uint32_t drawop, int x, int y, int w, int h, uint32_t ppc, uint32_t fbc, uint32_t rop) "drawop 0x%x %d,%d %dx%d ppc 0x%x fbc 0x%x rop 0x%x"
++ ffb_triangle(int x0, int y0, int x1, int y1, int x2, int y2, uint32_t fbc, uint32_t cmp) "%d,%d %d,%d %d,%d fbc 0x%x cmp 0x%x"
+++ffb_resize(int w, int h, uint32_t pclk) "%dx%d, pixel clock %u Hz"
++ 
++ # dpcd.c
++ dpcd_read(uint32_t addr, uint8_t val) "read addr:0x%"PRIx32" val:0x%02x"
+diff --git a/debian/patches/wsh/0352-tests-qtest-test-the-FFB-s-video-modes-on-sun4u.patch b/debian/patches/wsh/0352-tests-qtest-test-the-FFB-s-video-modes-on-sun4u.patch
+new file mode 100644
+index 0000000..824a46b
+--- /dev/null
++++ b/debian/patches/wsh/0352-tests-qtest-test-the-FFB-s-video-modes-on-sun4u.patch
+@@ -0,0 +1,349 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test the FFB's video modes on sun4u
++
++sun4u-ffb-test cases for 0351: mode-default (1152x900 at 66 Hz as the
++PROM leaves it: FBCFG0, the pixel format, user control, the picture's
++size and the refresh from the PLL and the timing generator, the
++screendump's size), mode-max (1920x1200 at 75 Hz, high resolution),
++mode-size-only (a size without a refresh takes its highest rate),
++mode-refused (a mode the card doesn't have stops QEMU with the list),
++mode-follow (the screen follows the timing generator as NetBSD sets a
++mode, standard and high resolution, and keeps its size while the
++generator is off) and res-high (at high resolution a write to buffer B
++lands in A, the Z test isn't made, buffer C reads 0 and the window
++lookup's buffer bit shows A, window IDs are written with the WID plane
++mask 0 as Solaris's X server writes them; the same writes at standard
++resolution are held back by the Z test and the WID plane mask) and
++wamask (the window address mask picks the window lookup entry). 25 cases
++in all; the 7 new ones fail without 0351.
++---
++ tests/qtest/sun4u-ffb-test.c | 284 ++++++++++++++++++++++++++++++++++-
++ 1 file changed, 281 insertions(+), 3 deletions(-)
++
++diff --git a/tests/qtest/sun4u-ffb-test.c b/tests/qtest/sun4u-ffb-test.c
++index f9e00f6..f0a856c 100644
++--- a/tests/qtest/sun4u-ffb-test.c
+++++ b/tests/qtest/sun4u-ffb-test.c
++@@ -11,7 +11,10 @@
++  * Sun's OpenGL (its Creator pipeline) draws with: Gouraud shaded triangle
++  * strips and fans with the Z test in buffer C, buffer B, read back through
++  * sfb32's read buffer, and shown by a window lookup entry (the swap of a
++- * double-buffered window).
+++ * double-buffered window); the video modes: the start mode as the PROM
+++ * leaves it (PLL, pixel format, timing generator, FBCFG0), the screen's
+++ * size following the timing generator, and the high resolution modes'
+++ * one buffer (B part of A, no Z).
++  *
++  * SPDX-License-Identifier: GPL-2.0-or-later
++  */
++@@ -621,8 +624,12 @@ static void dac_write(QTestState *qts, uint32_t reg, uint32_t val)
++     qtest_writel(qts, DAC + DAC_VALUE, val);
++ }
++ 
++-/* The colour of a pixel of the screen, from a screendump (PPM) */
++-static uint32_t screen_pixel(QTestState *qts, int x, int y)
+++/*
+++ * The colour of a pixel of the screen, from a screendump (PPM); the
+++ * screen's size into w and h when they are not NULL (x and y then may be
+++ * -1: no pixel)
+++ */
+++static uint32_t screen_dump(QTestState *qts, int x, int y, int *pw, int *ph)
++ {
++     g_autofree char *path = NULL, *data = NULL;
++     QDict *resp;
++@@ -640,11 +647,23 @@ static uint32_t screen_pixel(QTestState *qts, int x, int y)
++     g_assert(g_file_get_contents(path, &data, &len, NULL));
++     unlink(path);
++     g_assert(sscanf(data, "P6 %d %d %d%n", &w, &h, &max, &n) == 3);
+++    if (pw) {
+++        *pw = w;
+++        *ph = h;
+++    }
+++    if (x < 0) {
+++        return 0;
+++    }
++     g_assert(x < w && y < h);
++     p = (const uint8_t *)data + n + 1 + (y * w + x) * 3;
++     return p[0] | (p[1] << 8) | (p[2] << 16);
++ }
++ 
+++static uint32_t screen_pixel(QTestState *qts, int x, int y)
+++{
+++    return screen_dump(qts, x, y, NULL, NULL);
+++}
+++
++ /*
++  * Buffer B: written with WB B (the X byte, shared, goes to A's), read back
++  * with RB B; the screen shows it where the pixel's window lookup entry has
++@@ -736,6 +755,258 @@ static void test_fastfill_bw(void)
++     qtest_quit(qts);
++ }
++ 
+++/* ---- video modes ---------------------------------------------------------- */
+++
+++#define DAC_PLL     0x0000
+++#define DAC_PFC     0x1000
+++#define DAC_UCTRL   0x1001
+++#define DAC_TGC     0x6000
+++#define DAC_VBE     0x6001
+++#define DAC_VBS     0x6002
+++#define DAC_VSS     0x6004
+++#define DAC_HBE     0x6006
+++#define DAC_HBS     0x6007
+++#define DAC_HSS     0x6009
+++#define FBC_FBCFG0  0x270
+++#define KREG_FBCFG0 (0x10000 + 0x270)
+++
+++static void assert_screen(QTestState *qts, int w, int h)
+++{
+++    int sw, sh;
+++
+++    screen_dump(qts, -1, -1, &sw, &sh);
+++    g_assert_cmpint(sw, ==, w);
+++    g_assert_cmpint(sh, ==, h);
+++}
+++
+++/* The refresh the PLL and the timing generator give, in tenths of a Hz */
+++static unsigned refresh_dhz(QTestState *qts)
+++{
+++    static const unsigned post[8] = { 1, 2, 4, 1, 8, 1, 1, 1 };
+++    uint32_t pll = dac_read(qts, DAC_PLL);
+++    uint64_t hz = 13500000ull * (pll & 0x7f) / ((pll >> 7) & 0xf) /
+++                  post[(pll >> 11) & 7];
+++    unsigned x = (dac_read(qts, DAC_PFC) & 3) == 3 ? 4 : 2;
+++    uint64_t htotal = (dac_read(qts, DAC_HSS) + 1) * x;
+++    uint64_t vtotal = dac_read(qts, DAC_VSS) + 1;
+++
+++    return hz * 10 / (htotal * vtotal);
+++}
+++
+++/*
+++ * The default mode, 1152x900 at 66 Hz, as the PROM leaves it: a standard
+++ * resolution (FBCFG0 0x20) with pixel format 4/2:1 and double buffering in
+++ * the DAC; the picture (HBS - HBE) clocks of 2 pixels wide, VBS - VBE high
+++ */
+++static void test_mode_default(void)
+++{
+++    QTestState *qts = start();
+++
+++    g_assert_cmphex(qtest_readl(qts, FBC + FBC_FBCFG0), ==, 0x20);
+++    g_assert_cmphex(qtest_readl(qts, FBC + KREG_FBCFG0), ==, 0x20);
+++    g_assert_cmphex(dac_read(qts, DAC_PFC), ==, 0x02);
+++    g_assert_cmphex(dac_read(qts, DAC_UCTRL) & 0xff, ==, 0x2c);
+++    g_assert_cmphex(dac_read(qts, DAC_TGC) & 3, ==, 3);
+++    g_assert_cmpint(dac_read(qts, DAC_HBS) - dac_read(qts, DAC_HBE), ==, 576);
+++    g_assert_cmpint(dac_read(qts, DAC_VBS) - dac_read(qts, DAC_VBE), ==, 900);
+++    g_assert_cmpuint(refresh_dhz(qts), >=, 655);
+++    g_assert_cmpuint(refresh_dhz(qts), <=, 664);
+++    assert_screen(qts, 1152, 900);
+++    qtest_quit(qts);
+++}
+++
+++/*
+++ * The top mode, 1920x1200 at 75 Hz: high resolution (FBCFG0 0x30), pixel
+++ * format 8/2:1 (clocks of 4 pixels), no double buffering in the DAC
+++ */
+++static void test_mode_max(void)
+++{
+++    QTestState *qts = qtest_init("-M sun4u -vga ffb -global sun-ffb.width=1920 "
+++                                 "-global sun-ffb.height=1200 "
+++                                 "-global sun-ffb.refresh=75");
+++
+++    g_assert_cmphex(qtest_readl(qts, FBC + FBC_FBCFG0), ==, 0x30);
+++    g_assert_cmphex(dac_read(qts, DAC_PFC), ==, 0x03);
+++    g_assert_cmphex(dac_read(qts, DAC_UCTRL) & 0xff, ==, 0x08);
+++    g_assert_cmpint(dac_read(qts, DAC_HBS) - dac_read(qts, DAC_HBE), ==, 480);
+++    g_assert_cmpint(dac_read(qts, DAC_VBS) - dac_read(qts, DAC_VBE), ==, 1200);
+++    g_assert_cmpuint(refresh_dhz(qts), >=, 745);
+++    g_assert_cmpuint(refresh_dhz(qts), <=, 764);
+++    assert_screen(qts, 1920, 1200);
+++    qtest_quit(qts);
+++}
+++
+++/* A size without a refresh takes its highest rate: 1280x1024 at 85 Hz */
+++static void test_mode_size_only(void)
+++{
+++    QTestState *qts = qtest_init("-M sun4u -vga ffb -global sun-ffb.width=1280 "
+++                                 "-global sun-ffb.height=1024");
+++
+++    g_assert_cmphex(qtest_readl(qts, FBC + FBC_FBCFG0), ==, 0x20);
+++    g_assert_cmpuint(refresh_dhz(qts), >=, 845);
+++    g_assert_cmpuint(refresh_dhz(qts), <=, 854);
+++    assert_screen(qts, 1280, 1024);
+++    qtest_quit(qts);
+++}
+++
+++/* A mode the card doesn't have is refused */
+++static void test_mode_refused(void)
+++{
+++    g_autofree char *out = NULL, *err = NULL;
+++    const char *argv[] = { qtest_qemu_binary(NULL), "-M", "sun4u", "-vga", "ffb",
+++                           "-global", "sun-ffb.width=1920",
+++                           "-global", "sun-ffb.height=1200",
+++                           "-global", "sun-ffb.refresh=85",
+++                           "-display", "none", "-S", NULL };
+++    int status = 0;
+++
+++    g_assert(g_spawn_sync(NULL, (char **)argv, NULL, 0, NULL,
+++                          NULL, &out, &err, &status, NULL));
+++    g_assert_cmpint(status, !=, 0);
+++    g_assert(strstr(err, "no video mode 1920x1200 at 85 Hz"));
+++    g_assert(strstr(err, "1920x1200x75"));
+++}
+++
+++/*
+++ * The screen follows the timing generator: NetBSD's way of setting a mode
+++ * (the generator off, the timings, FBCFG0, the generator on), first
+++ * 1280x1024 at standard resolution, then 1600x1200 at high resolution
+++ */
+++static void set_timing(QTestState *qts, int pfc, int w, int hblank, int h,
+++                       int vblank, uint32_t fbcfg0)
+++{
+++    int x = pfc == 3 ? 4 : 2;
+++
+++    dac_write(qts, DAC_TGC, 0);
+++    dac_write(qts, DAC_PFC, pfc);
+++    qtest_writel(qts, DAC + DAC_TYPE, DAC_VBE);
+++    qtest_writel(qts, DAC + DAC_VALUE, vblank);           /* VBE */
+++    qtest_writel(qts, DAC + DAC_VALUE, vblank + h);       /* VBS */
+++    qtest_writel(qts, DAC + DAC_VALUE, 2);                /* VSE */
+++    qtest_writel(qts, DAC + DAC_VALUE, vblank + h + 3);   /* VSS */
+++    qtest_writel(qts, DAC + DAC_VALUE, 0);                /* HRE */
+++    qtest_writel(qts, DAC + DAC_VALUE, hblank / x - 1);   /* HBE */
+++    qtest_writel(qts, DAC + DAC_VALUE, (hblank + w) / x - 1);   /* HBS */
+++    qtest_writel(qts, DAC + DAC_VALUE, 0);                /* HSE */
+++    qtest_writel(qts, DAC + DAC_VALUE, (hblank + w + 64) / x - 1);  /* HSS */
+++    fbc(qts, FBC_FBCFG0, fbcfg0);
+++    dac_write(qts, DAC_TGC, 0x23);
+++}
+++
+++static void test_mode_follow(void)
+++{
+++    QTestState *qts = start();
+++
+++    set_timing(qts, 2, 1280, 352, 1024, 40, 0x20);
+++    assert_screen(qts, 1280, 1024);
+++    set_timing(qts, 3, 1600, 496, 1200, 48, 0x30);
+++    assert_screen(qts, 1600, 1200);
+++    g_assert_cmphex(qtest_readl(qts, FBC + KREG_FBCFG0), ==, 0x30);
+++    /* while the generator is off the size stays */
+++    dac_write(qts, DAC_TGC, 0);
+++    dac_write(qts, 0x6007, 10);
+++    assert_screen(qts, 1600, 1200);
+++    qtest_quit(qts);
+++}
+++
+++/*
+++ * High resolution: A and B are one buffer and there is no buffer C, so a
+++ * write to B lands in A, the Z test (which fails at standard resolution
+++ * here) is not made, buffer C reads 0 and the window lookup's buffer B bit
+++ * shows A
+++ */
+++static void test_res_high(void)
+++{
+++    QTestState *qts = qtest_init("-M sun4u -vga ffb -global sun-ffb.width=1600 "
+++                                 "-global sun-ffb.height=1200");
+++
+++    setup_2d(qts);
+++    fbc(qts, FBC_ROP, 0x83);
+++    fbc(qts, FBC_FBC, 0x4000707f);              /* B */
+++    fbc(qts, FBC_FG, 0x0000ff00);
+++    rect(qts, 8, 0, 0, 4, 4);
+++    g_assert_cmphex(pix(qts, 1, 1), ==, 0x0000ff00);
+++    fbc(qts, FBC_FBC, RB_B);
+++    g_assert_cmphex(qtest_readl(qts, SFB32 + (1 * 2048 + 1) * 4), ==,
+++                    0x0000ff00);
+++
+++    /* A and C, pass when the new Z is less: C holds 0, the new Z is not */
+++    fbc(qts, FBC_PPC, PPC_2D);
+++    fbc(qts, FBC_FBC, FBC_AC_Z);
+++    fbc(qts, FBC_ZPMASK, 0x0fffffff);
+++    fbc(qts, FBC_MAGNC, 0x0fffffff);
+++    fbc(qts, FBC_CMP, CMP_Z_LT);
+++    fbc(qts, FBC_CONSTZ, 0x1000);
+++    fbc(qts, FBC_FG, 0x00ff0000);
+++    rect(qts, 8, 10, 0, 4, 4);
+++    g_assert_cmphex(pix(qts, 11, 1), ==, 0x00ff0000);
+++    fbc(qts, FBC_FBC, RB_C);
+++    g_assert_cmphex(qtest_readl(qts, SFB32 + (1 * 2048 + 11) * 4), ==, 0);
+++
+++    dac_write(qts, 0x3200, 0xc000);             /* WID 0: true colour, B */
+++    dac_write(qts, 0x3150, 2);
+++    g_assert_cmphex(screen_pixel(qts, 1, 1), ==, 0x00ff00);
+++
+++    /*
+++     * window IDs as Solaris's X server writes them here: XE 11 with the
+++     * WID plane mask 0, through the X plane mask alone
+++     */
+++    fbc(qts, FBC_PPC, 0x0000000c);              /* X from FG */
+++    fbc(qts, FBC_ROP, 0x8300);                  /* X only */
+++    fbc(qts, FBC_XPMASK, 0xff);
+++    fbc(qts, FBC_WIDPMASK, 0);
+++    fbc(qts, FBC_FG, 0xe1000000);
+++    fbc(qts, FBC_FBC, 0x600000d5);              /* A and B, XE 11 */
+++    rect(qts, 8, 20, 0, 4, 4);
+++    g_assert_cmphex(pix(qts, 21, 1) >> 24, ==, 0xe1);
+++    qtest_quit(qts);
+++
+++    /* the same at standard resolution: the Z test holds the write back */
+++    qts = start();
+++    setup_2d(qts);
+++    fbc(qts, FBC_FBC, FBC_AC_Z);
+++    fbc(qts, FBC_ZPMASK, 0x0fffffff);
+++    fbc(qts, FBC_MAGNC, 0x0fffffff);
+++    fbc(qts, FBC_CMP, CMP_Z_LT);
+++    fbc(qts, FBC_CONSTZ, 0x1000);
+++    fbc(qts, FBC_ROP, 0x83);
+++    fbc(qts, FBC_FG, 0x00ff0000);
+++    rect(qts, 8, 10, 0, 4, 4);
+++    g_assert_cmphex(pix(qts, 11, 1), ==, 0);
+++
+++    /* and the WID plane mask 0 holds the window IDs back */
+++    fbc(qts, FBC_CMP, 0);
+++    fbc(qts, FBC_PPC, 0x0000000c);
+++    fbc(qts, FBC_ROP, 0x8300);
+++    fbc(qts, FBC_XPMASK, 0xff);
+++    fbc(qts, FBC_WIDPMASK, 0);
+++    fbc(qts, FBC_FG, 0xe1000000);
+++    fbc(qts, FBC_FBC, 0x600000d5);
+++    rect(qts, 8, 20, 0, 4, 4);
+++    g_assert_cmphex(pix(qts, 21, 1) >> 24, ==, 0);
+++    qtest_quit(qts);
+++}
+++
+++/*
+++ * The window address mask: the X byte's bits that pick the window lookup
+++ * entry. Reset as the PROM leaves it (0x3f); Solaris's X server sets 0x1f
+++ * at high resolution, where the X byte's top bits are the overlay's.
+++ */
+++static void test_wamask(void)
+++{
+++    QTestState *qts = start();
+++
+++    g_assert_cmphex(dac_read(qts, 0x3153), ==, 0x3f);
+++    dac_write(qts, 0x2002, 0x00ffffff);         /* palette 0, colour 2 */
+++    dac_write(qts, 0x321e, 0x1100);             /* WID 30: R through it */
+++    dac_write(qts, 0x3150, 2);
+++    set_pix(qts, 1, 1, 0xfe000002);             /* overlay bits, WID 30 */
+++    g_assert_cmphex(screen_pixel(qts, 1, 1), !=, 0xffffff);
+++    dac_write(qts, 0x3153, 0x1f);
+++    g_assert_cmphex(screen_pixel(qts, 1, 1), ==, 0xffffff);
+++    qtest_quit(qts);
+++}
+++
++ int main(int argc, char **argv)
++ {
++     g_test_init(&argc, &argv, NULL);
++@@ -758,5 +1029,12 @@ int main(int argc, char **argv)
++     qtest_add_func("/sun4u/ffb/buffers", test_buffers);
++     qtest_add_func("/sun4u/ffb/fastfill-bw", test_fastfill_bw);
++     qtest_add_func("/sun4u/ffb/ddline", test_ddline);
+++    qtest_add_func("/sun4u/ffb/mode-default", test_mode_default);
+++    qtest_add_func("/sun4u/ffb/mode-max", test_mode_max);
+++    qtest_add_func("/sun4u/ffb/mode-size-only", test_mode_size_only);
+++    qtest_add_func("/sun4u/ffb/mode-refused", test_mode_refused);
+++    qtest_add_func("/sun4u/ffb/mode-follow", test_mode_follow);
+++    qtest_add_func("/sun4u/ffb/res-high", test_res_high);
+++    qtest_add_func("/sun4u/ffb/wamask", test_wamask);
 +     return g_test_run();
 + }
 diff --git a/debian/pve-qemu-kvm.lintian-overrides b/debian/pve-qemu-kvm.lintian-overrides

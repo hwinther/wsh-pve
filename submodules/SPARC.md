@@ -260,7 +260,7 @@ maintains the patches.
 | `0331-hw-audio-cs4231-the-Ultra-5-10-s-CS4231-on-the-ebus` | sun4u had no sound. With an audiodev (`-machine audiodev=`) it gets the Ultra 5/10's CS4231 behind the PCIO's ebus (`cs4231-ebus.c`): the codec through 0322's core, the playback and capture ebus DMA engines (Sun's `eb2dma`: CSR, address, count, a next pair with EN_NEXT, TC, RESET) and auxio, on INO 0x24 (playback) and 0x23 (capture) as OpenBoot 3.31's `interrupt-map` has them. Under OpenBoot at its node's BAR1 offsets (0x200000, 0x702000, 0x704000, 0x722000), under OpenBIOS in the ebus' I/O window at 0x7000-0x7123 with fw_cfg `FW_CFG_ARCH_LOCAL + 4` set (OpenBIOS 0051 makes the node). Playback takes a buffer only when the codec gets to it ("Sound on sun4u") | ours | not in QEMU |
 | `0332-tests-qtest-test-the-Ultra-5-10-s-CS4231-on-sun4u` | qtest `sun4u-cs4231-test` for 0331: playback of two chained u-law buffers (NA_LOADED, a TC on INO 0x24 for each when the codec has played it, the wav file exactly the two buffers), capture of two chained buffers (TCs on INO 0x23, nothing written past them), Solaris's RESET stop, and the addresses OpenBIOS gives the codec and the engines | ours | not in QEMU |
 | `0333-hw-display-the-Sun-FFB-Creator3D-a-UPA-framebuffer` | `sun-ffb`, the Creator3D: a 2048x2048 buffer of 32-bit pixels behind the dumb (`dfb8r/g/b/x`, `dfb24`, `dfb32`) and smart (`sfb8`, `sfb32`, `sfb64`) views, the Pacifica 2 DAC (window lookups, four colour tables, 64x64 cursor) and enough of the FBC for the consoles (fill, invert, VSCROLL, the FONT register, alpha blending through `sfb32`), with its FCode PROM `QEMU,ffb.bin` at the start of its UPA space. Written for wsh-pve from the open drivers (NetBSD, OpenBSD, Linux, XFree86); no LEMU or Sun code. "The Creator3D (FFB) on sun4u" | ours | not proposed yet (could go upstream) |
-| `0334-hw-sparc64-vga-ffb-a-Creator3D-in-sun4u-s-UPA-graphi` | `-vga ffb`: the card at UPA port 0x1e (`0x1fc.0000.0000`), where OpenBoot 3.31 runs its FCode; `-g` 1152x900 (default) or 1280x1024; refused on sun4v. `sun4u-ffb-test` (DAC, strapping, FBC operations, views, blending) | ours | not proposed yet |
+| `0334-hw-sparc64-vga-ffb-a-Creator3D-in-sun4u-s-UPA-graphi` | `-vga ffb`: the card at UPA port 0x1e (`0x1fc.0000.0000`), where OpenBoot 3.31 runs its FCode; `-g` 1152x900 (default) or 1280x1024 (since 0351 any of the real card's modes); refused on sun4v. `sun4u-ffb-test` (DAC, strapping, FBC operations, views, blending) | ours | not proposed yet |
 | `0335-hw-audio-cs4231-report-a-playback-underrun-PUR-in-I11` | PUR (bit 6) in I11 reads set while the codec has nothing left to play (all it was given has played, or nothing was given); I11 stays read only. Solaris 8-10's `audiocs` reads I11 up to 100,000 times for PUR after each stop of the playback DMA (`apc_p_stop`, `eb2_p_stop`); without it every stop ran out the loop and `audioplay` came back about 1 s after its sound (Solaris 9, SS-5: 3.99 s for a 3 s tone, 3.44 s with it; the rest is the driver's 0.3 s power-up `delay`). See "The delay" under "Audio" | ours, on LEMU's CS4231 (0028) and our codec split (0322) | not in QEMU (LEMU-origin code, not proposed) |
 | `0336-tests-qtest-test-the-CS4231-s-PUR-on-the-SS-5` | `sun4m-cs4231-test` case `underrun` (PUR set before anything plays, clear while a buffer plays, set after PMI and at once after the stop; a write to I11 changes nothing), and `registers` reads I11 idle as PUR only: 22 cases in all. `underrun` fails without 0335 | ours | not in QEMU (tests LEMU-origin code, not proposed) |
 | `0337-hw-sparc-sun4m-give-the-SS-10-its-parallel-port-bpp` | The SS-10's parallel port (`sun-bpp`, from LEMU's #30) in SBus slot f at `0x4800000`, as on the SS-20: Sun's SS-10 PROM makes its `SUNW,bpp` node from its own table, and NetBSD 9.3 and 11.1 faulted at attach on the unbacked slot (`bppattach`, `panic: kernel fault`). OpenBIOS makes no bpp node ("Sun's SS-10 PROM on the SS-10") | ours | not in QEMU (the device is LEMU-origin code, not proposed) |
@@ -277,6 +277,8 @@ maintains the patches.
 | `0348-tests-qtest-test-what-Solaris-s-X-server-draws-on-th` | `sun4u-ffb-test` cases `fastfill`, `pattern`, `lines`, `polygon` and `fields` for 0347: 12 cases in all, the 5 new ones fail without 0347 | ours | not proposed yet |
 | `0349-hw-display-ffb-the-3D-pipeline-Sun-s-OpenGL-draws-wi` | What Sun OpenGL 1.2.2 for Solaris (its Creator pipeline, SUNWffbgl) draws with, found by tracing `ogl_install_check` and `glaze_notexture`: TRIANGLE (vertices as RED/GREEN/BLUE/Z in 2.30 and Y/X in 16.16; RYF/RXF restart, Y/X a strip, DMYF/DMXF a fan; sample point (x, y + 1/8), top-left rule; colours and Z interpolated), DDLINE (the same vertices, one pixel a column or row, the last left out), buffers B (colour) and C (28 bits of Z, 4 of Y) with FBC's WB/RB/ZE/YE, CONSTZ/CONSTY, the Z test (CMP's MAGNC and MATCHC through their masks), the swap (a window lookup entry's buffer bit shows B), FASTFILL BLOCK also started by BW; trace event `ffb_triangle`; migration state version 3. Not modelled: line patterns, AADOT/AALINE, depth cueing, blending of triangles, stencil operations; the card has no texture unit. Written from the open drivers and Mesa's ffb driver; no LEMU or Sun code. "The Creator3D's 3D pipeline" | ours | not proposed yet (could go upstream) |
 | `0350-tests-qtest-test-the-FFB-s-3D-pipeline-on-sun4u` | `sun4u-ffb-test` cases `triangle-z`, `gouraud`, `strip-fan`, `buffers`, `fastfill-bw` and `ddline` for 0349: 18 cases in all, the 6 new ones fail without 0349 | ours | not proposed yet |
+| `0351-hw-display-ffb-the-video-modes-of-a-Creator3D-Series` | The card was one size (1152x900 or 1280x1024, `-g`) and `v_freq` 66 whatever the DAC was set to. It now has the video modes of the real board, a Creator3D Series 3 (501-4788, FFB2+): 640x480 to 1280x1024 at standard resolution (buffers A, B, C: double buffering and Z) and 1440x900 to 1920x1200x75 at high resolution (one buffer, no Z); properties `width`, `height` and the new `refresh` pick it, any other is refused with the list. At reset the DAC's PLL, pixel format (4/2:1, 8/2:1 high), user control, timing generator (as NetBSD's `ffb_set_vmode` converts a mode) and FBCFG0's resolution field are as the PROM leaves them, and the FCode's `v_freq` follows; the screen follows the timing generator, so a guest that sets a mode resizes it. At high resolution B is A and there is no C (writes to B land in A, no Z or Y test, C reads 0), and window IDs (XE 11) go through the X plane mask alone, as Xsun writes them there with the WID plane mask 0. The DAC's window address mask (`0x3153`) is applied, reset to 0x3f: Xsun sets 0x1f at high resolution, and its 8-bit windows showed as true colour without it. Not modelled: stereo and the interlaced modes | ours | not proposed yet |
+| `0352-tests-qtest-test-the-FFB-s-video-modes-on-sun4u` | `sun4u-ffb-test` cases `mode-default`, `mode-max`, `mode-size-only`, `mode-refused`, `mode-follow`, `res-high` and `wamask` for 0351: 25 cases in all, the 7 new ones fail without it | ours | not proposed yet |
 
 The ESCC, cg3, SunOS idle, `%fsr` (0026) and CS4231 sound (0028-0029) patches are by Antoni Sawicki, from [LEMU](https://github.com/tenox7/lemu), a QEMU
 fork for vintage machines (GPLv2, like QEMU). LEMU states that its code won't be sent to QEMU, so we
@@ -7334,7 +7336,7 @@ Done for sparc64 (was → now), in `submodules/qemu-server.patch` and mirrored i
 | Boot order | `bootindex=` on every device, `-boot menu=on,strict=on,...` | no `bootindex` on sparc64; `-boot 'order=d,menu=on,strict=on,...'` (or `order=c`) from the first drive of `boot: order=` that holds something: a CD-ROM with a medium `d`, a disk `c`; empty CD-ROMs, cloud-init drives and NICs are skipped; none: no `order=` (QEMU's default, the disk). A new sparc64 VM gets its CD-ROM first in the default boot order (OpenBIOS boots one device and doesn't fall back to the next), so it boots the install CD, and the disk once the CD is ejected. Network boot isn't offered (not tested) |
 | Display none | `vga: none` → `-vga none -nographic` | as was |
 | Serial console (`vga: serial0`) | `-nographic`, `-chardev ...serial0`, `-serial chardev:serial0` (since qemu-server 9.2.15+wsh3; before, an `isa-serial` that OpenBIOS never used) | as was: the ebus's first 16550 (OpenBIOS's ttya, NetBSD `com0`); OpenBIOS and the NetBSD CD to sysinst on it, tested through PVE |
-| Displays | any | `std` (default), `ati` (the ATI Rage Pro, with `sun-keyboard=on`; `memory=` 4, 6 or 8 MiB, default 4, 8 for 24 bits at 1280x1024; "The ATI Rage Pro in qemu-server"), `serial0`, `none`; others refused |
+| Displays | any | `std` (default), `ati` (the ATI Rage Pro, with `sun-keyboard=on`; `memory=` 4, 6 or 8 MiB, default 4, 8 for 24 bits at 1280x1024; "The ATI Rage Pro in qemu-server"), `ffb` (the Creator3D; `res=` one of the real card's video modes or `max`, "The Creator3D's video modes"), `serial0`, `none`; others refused |
 | NIC | `sunhme` on `pciB`, any model | `sunhme` (default), `virtio`, `e1000`, `rtl8139`, `ne2k_pci`; `pcnet` refused (no NetBSD driver) |
 | PCI slots | NIC and every SCSI/virtio controller on `pciB`; a fifth device stopped QEMU (`no slot/function available`) | only NICs go there (the controllers are refused): at most four, refused with `sparc64: at most 4 network devices fit on PCI bus B, not 5 (...)` |
 | CPUs | `-smp 1,...` from sockets × cores; QEMU refused more | sockets × cores > 1 refused; the `cpu` option refused (it was never passed) |
@@ -8870,6 +8872,107 @@ panel) and NetBSD 11.1's CD reached sysinst on the card (`nb111-cd-obp-ffb`).
 
 Not done yet: Solaris 10's OpenGL 1.3 and 1.5, stencil operations,
 AALINE and AADOT (glaze's anti-aliased lines, `a`), depth cueing and fog (`f`), blending (`b`).
+
+### The Creator3D's video modes (pve-qemu `wsh/0351`-`0352`, qemu-server, pve-manager, 2026-12-20)
+
+The card was one fixed size, 1152x900 or 1280x1024 (`-g`), whatever the DAC was programmed with,
+and its FCode gave `v_freq` 66 for both. The board is a Creator3D Series 3 (`SUNW,501-4788`,
+FFB2+, `board_type` 0x33: three 3D-RAM buffers of 5 MB, sized for 1280x1024 at 32 bits), and
+`wsh/0351` gives it that card's video modes as Sun lists them (Solaris Handbook for Sun Frame
+Buffers, `ffbconfig -res`):
+
+| Mode | Refresh (Hz) | Buffers |
+| --- | --- | --- |
+| 640x480 | 60 | standard resolution: A, B and C (double buffering, 28-bit Z) |
+| 1024x768 | 60, 70, 75, 77 | standard |
+| 1024x800 | 84 | standard |
+| 1152x900 | 66 (the default), 76 | standard |
+| 1280x800 | 76 | standard |
+| 1280x1024 | 60, 67, 76, 85 | standard |
+| 1440x900 | 76 | high resolution: one buffer (A and B as one), no Z |
+| 1600x1000 | 66, 76 | high |
+| 1600x1200 | 60, 75 | high |
+| 1600x1280 | 76 | high |
+| 1920x1080 | 72 | high |
+| 1920x1200 | 70, 75 (`max`) | high |
+
+Nothing above 1920x1200x75: that is the top of the Series 3's list. Not modelled: stereo
+(960x680x112s, 960x680x108s) and the interlaced modes (768x575x50i, 640x480x60i).
+
+Syntax: qemu-server `vga: ffb,res=<WxH[xHz]|max>` (default 1152x900 at 66 Hz, the PROM's choice
+without a monitor's EDID). `WxH` alone takes that size's highest rate; `max` is 1920x1200x75. Any
+other mode is refused with the list (`sparc64: the Creator3D (vga ffb) has no video mode
+'1920x1200x85'; it has max (1920x1200x75) and 640x480x60, ...`), and `res=` on another display
+type is refused too. qemu-server passes `-global sun-ffb.width=W -global sun-ffb.height=H
+[-global sun-ffb.refresh=Hz]`; QEMU refuses a mode the card hasn't (`ffb: no video mode 1920x1200
+at 85 Hz on a Creator3D; it has ...`). `-g WxH` still works and takes the highest rate. The
+Hardware panel's Display editor offers the modes in a list when the type is the Creator3D (as it
+offers `memory=` for the ATI Rage Pro). OpenBoot's own `output-device` syntax (`screen:r1280x1024x76`)
+is not read by the FCode: on the real card the PROM's `ffb` driver sets the mode from it, here the
+start mode is the device's.
+
+What the device does at reset with the mode, as the card's PROM leaves it (the registers as NetBSD's
+`ffb.c` and XFree86's `sunffb` read and write them):
+
+- the DAC's pixel PLL (`0x0000`): 13.5 MHz x M / D / P in the PROM's ranges, so the pixel clock
+  is the mode's (108 MHz at 1280x1024x60, 239.6 MHz at 1920x1200x75);
+- the pixel format (`0x1000`): 4/2:1 (2 at standard resolution, 2 pixels a clock), 8/2:1 (3) at
+  high resolution;
+- user control (`0x1001`): overlay on, double buffering and window mode separate 8 at standard
+  resolution; at high resolution overlay only (window mode combined);
+- the timing generator (`0x6001`-`0x600e`): blank and sync ends and starts as NetBSD's
+  `ffb_set_vmode` converts a mode (VESA timings, or ones of the same kind where VESA has none),
+  the generator on (`0x6000` = 3);
+- FBCFG0's resolution field (`0x270`, user and kernel set alike, it is one register): 2 standard,
+  3 high;
+- the FCode's `v_freq` (a third placeholder, as `width` and `height`).
+
+The screen follows the timing generator: (HBS - HBE) clocks of 2 pixels (4 with 8/2:1) by VBS -
+VBE, while the generator is on, so a guest that sets a mode itself resizes it (trace event
+`ffb_resize`). At high resolution (FBCFG0 resolution 3) buffer B is buffer A and there is no
+buffer C, as on the card (XFree86: "the buffers are combined into one single large framebuffer"):
+a write to B goes to A, nothing is written to C and the Z and Y tests are not made, C reads 0
+through `sfb32`, RB B reads A, and the window lookup's buffer bit shows A. Window IDs written
+with XE 11 go through the X plane mask alone there: Solaris's X server writes them at high
+resolution with the WID plane mask (`0x35c`) 0 and the X plane mask 0xff (the GL window's
+`0xe1`, overlay key and window ID 1; the root's `0xfe`, window ID 30), at standard resolution with
+the WID plane mask 0x3f or 0xc0, so through both masks its windows kept the IDs a full-screen
+clear had left (the root by chance right, OpenGL's window grey). The DAC's window address
+mask (`0x3153`, PAC2) now picks the X byte's bits that select the window lookup entry: Solaris's
+X server sets it to 0x1f in window mode combined, where the X byte's top bits are the overlay's.
+It was ignored, and Xsun's 8-bit windows at high resolution showed their pixels as true colour
+(near black). Its reset value is 0x3f, as the PROM leaves it (XFree86 only saves and restores it).
+
+`sun4u-ffb-test` cases (`wsh/0352`): `mode-default`, `mode-max`, `mode-size-only`,
+`mode-refused`, `mode-follow`, `res-high` and `wamask`; 25 in all, the 7 new ones fail without
+`wsh/0351`. qemu-server: `cfg2cmd` tests `sparc64-openboot-ffb-res` (1280x1024x76),
+`-res-max`, `-res-size` (1600x1200), `sparc64-ffb-res-error` and `x86-vga-res-error`.
+
+Labs (`e2e/sparc` on the runner: Sun's OpenBoot 3.31, the stored Solaris 9 install, the NetBSD
+11.1 CD):
+
+| Case | Mode | Result |
+| --- | --- | --- |
+| OpenBoot banner | 1152x900x66, 1280x1024x76, 1920x1200x75 | the banner and `ok` at the mode's size |
+| `sol9-obp-ffb-x` (CDE) | 1152x900x66 | passed |
+| `sol9-obp-ffb-x` (CDE) | 1280x1024x76 | passed: CDE in 160 s, 31 front panel colours |
+| `sol9-obp-ffb-x-max` (CDE) | 1920x1200x75 | passed: `xdpyinfo` 1920x1200, CDE in 182 s, 31 front panel colours; before the window address mask the root window was (2,0,0), near black |
+| `solaris-ffb-x`, `FFBCONFIG=-res 1600x1200x75 now noconfirm` | 1152x900x66, then 1600x1200x75 | passed: the screen follows ffbconfig to 1600x1200 and Xsun starts at 1600x1200 (ffbconfig warns that it "Cannot verify that 1600x1200x75 is a supported video resolution for this monitor": there is no EDID) |
+| `sol9-obp-ffb-gl` | 1280x1024x76 | passed: `Creator-3D, VIS`, a direct context, double buffering, the 28-bit depth buffer, 0.98 FPS (as at 1152x900), 37155 colours in its window |
+| `sol9-obp-ffb-gl`, `FFB_RES=1920x1200x75` | 1920x1200x75 | passed: Sun's OpenGL says `Creator, VIS` and still double buffering with a 28-bit depth buffer; 0.95 FPS, 34885 colours; before the change to XE 11 its window was grey (256 colours) |
+| `nb111-cd-obp-ffb`, `nb111-cd-obp-ffb-max` | 1152x900x66, 1920x1200x75 | passed: sysinst's menu on the ffb console, at the mode's size |
+
+`ffbconfig -prconf` at 1920x1200 says `Type: double-buffered FFB2+ with Z-buffer`, `Board: rev 2
+(Vertical)`, `DAC: Brooktree 9070, version 3 (Pac2)`, `Monitor Sense ID: 0 (Sun 15" monitor)` and
+`Current resolution setting: 1920x1200x75 Hi-res`. Not run: `sol9-openbios-ffb` (no OpenBIOS
+build with `wsh/0054` here), Sun OpenGL's own buffer use at high resolution (it still offers
+double buffering and Z there, which the model's one buffer can't hold: what it draws looks right in
+the test's window, but a demo that relies on the back buffer or Z there is not checked).
+
+Not changed, as nothing open shows the real values: the FBC's device ID (`0x800`), the node's
+`interrupts` (one; real boards are said to have more), `fcode_version`, `fbc_reg_id` and `ramdac_rev`
+(not in the node). The DAC's device ID (`0xa236e1ad`, revision 10) matches NetBSD's `ffb0: ...
+dac 10` for the 501-4788.
 
 ## sparc64: niagara (sun4v)
 

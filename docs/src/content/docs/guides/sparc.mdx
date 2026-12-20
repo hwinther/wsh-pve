@@ -932,6 +932,26 @@ terminal driven by the keyboard and mouse. Details: `submodules/SPARC.md`, "LEMU
 2026-12-11" and "The ATI Rage Pro in qemu-server". NetBSD 11.1 runs its console on the card too
 (`machfb0`, `wsdisplay0` at 1152x900, the Sun keyboard as `wskbd0`, the mouse as `wsmouse0`).
 
+### The Creator3D on sun4u
+
+Display **Creator3D (FFB)** (`vga: ffb`) puts Sun's Creator3D in the Ultra's UPA graphics slot:
+OpenBoot's and OpenBIOS's console, NetBSD's and Solaris's (with the FFB packages from the Solaris 9
+DVD), Xsun and Sun OpenGL on it. It starts at 1152x900, 66 Hz. **Resolution** in the Display dialog
+(`res=`) picks another of the real card's modes (a Creator3D Series 3): 640x480 to 1280x1024 are
+double buffered with a Z buffer; 1440x900, 1600x1000, 1600x1200, 1600x1280, 1920x1080 and 1920x1200
+are single buffered without Z, as on the card. `res=max` is 1920x1200 at 75 Hz, the largest; a size
+without a rate takes its highest one. A mode the card hasn't is refused. It needs a `pve-qemu-kvm`
+with pve-qemu `wsh/0351`:
+
+```sh
+qm set <vmid> --vga ffb,res=1280x1024x76   # -vga ffb -global sun-ffb.width=1280 ...height=1024 ...refresh=76
+qm set <vmid> --vga ffb,res=max            # 1920x1200 at 75 Hz
+```
+
+The guest sees the mode as the card's PROM left it, and a guest that sets another one itself
+resizes the screen. The modes, what each gives and what was tested: `submodules/SPARC.md`, "The
+Creator3D's video modes".
+
 ### Sun's OpenBoot 3.31 (Ultra 5/10)
 
 BIOS **Ultra 5/10 OpenBoot 3.31** (`bios: ultra5-obp-3.31.bin`) starts a sparc64 VM with Sun's own

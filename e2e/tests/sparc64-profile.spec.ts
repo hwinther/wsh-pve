@@ -7,15 +7,18 @@ import {
   pveApi,
   pveExec,
   pveManagerHasAtiMemory,
+  pveManagerHasFfbRes,
   pveManagerHasSparc64Ati,
   pveManagerHasSparc64Audio,
   pveManagerHasSparc64Ffb,
   pveManagerHasSparc64OpenBoot,
   pveManagerHidesSparcFwDisks,
   qemuAccepts,
+  qemuHasFfbModes,
   qemuHasOpenBootImage,
   qemuServerHasSparc64Ati,
   qemuServerHasSparc64AtiMemory,
+  qemuServerHasSparc64FfbRes,
   qemuServerHasSparc64OpenBoot,
   qemuServerHasSun4vLdom,
   qemuHasSun4vLdom,
@@ -181,6 +184,53 @@ test.describe('sparc64, created through the API', () => {
     const update = await pve.refused('PUT', `/nodes/${NODE}/qemu/${vmid}/config`, { vga: 'ati,memory=16' })
     expect(update.message).toContain(message)
     expect(await vmConfFile(vmid)).toMatch(/^vga: ati$/m)
+  })
+
+  test("the Creator3D's largest mode (vga ffb,res=max): -global sun-ffb.*, and QEMU takes it", async () => {
+    test.skip(!(await qemuServerHasSparc64FfbRes()), 'the installed qemu-server has no Creator3D video modes yet')
+    const vmid = await createVm({ ...WIZARD_LAYOUT, serial0: 'socket', vga: 'ffb,res=max' })
+
+    const cmd = await showcmd(vmid)
+    expect(cmd).toContain('-vga ffb')
+    expect(cmd).toContain('sun-ffb.width=1920')
+    expect(cmd).toContain('sun-ffb.height=1200')
+    expect(cmd).toContain('sun-ffb.refresh=75')
+
+    // the card's realize takes the mode (pve-qemu wsh/0351 refuses one the real card hasn't)
+    if (await qemuHasFfbModes()) {
+      const qemu = await qemuAccepts(vmid)
+      expect(qemu.code, qemu.output).toBe(0)
+    }
+
+    // a size alone: no refresh, QEMU takes the size's highest rate
+    await pve.put(`/nodes/${NODE}/qemu/${vmid}/config`, { vga: 'ffb,res=1600x1200' })
+    const size = await showcmd(vmid)
+    expect(size).toContain('sun-ffb.width=1600')
+    expect(size).not.toContain('sun-ffb.refresh')
+
+    // without res: the card's default, 1152x900 at 66 Hz
+    await pve.put(`/nodes/${NODE}/qemu/${vmid}/config`, { vga: 'ffb' })
+    expect(await showcmd(vmid)).not.toContain('sun-ffb.')
+  })
+
+  test("a video mode the real Creator3D hasn't, or res= on another display, is refused", async () => {
+    test.skip(!(await qemuServerHasSparc64FfbRes()), 'the installed qemu-server has no Creator3D video modes yet')
+    const message = "sparc64: the Creator3D (vga ffb) has no video mode '1920x1200x85'"
+
+    const next = Number(await pve.get<string>('/cluster/nextid'))
+    const refused = await pve.refused('POST', `/nodes/${NODE}/qemu`, {
+      ...WIZARD_LAYOUT,
+      vga: 'ffb,res=1920x1200x85',
+      vmid: next,
+    })
+    expect(refused.message).toContain(message)
+
+    const vmid = await createVm({ ...WIZARD_LAYOUT, vga: 'ffb' })
+    const update = await pve.refused('PUT', `/nodes/${NODE}/qemu/${vmid}/config`, { vga: 'ffb,res=2048x1536' })
+    expect(update.message).toContain("has no video mode '2048x1536'")
+    const std = await pve.refused('PUT', `/nodes/${NODE}/qemu/${vmid}/config`, { vga: 'std,res=1280x1024' })
+    expect(std.message).toContain("vga: 'res' is only for 'ffb' (the Creator3D), not for 'std'")
+    expect(await vmConfFile(vmid)).toMatch(/^vga: ffb$/m)
   })
 
   test("Sun's OpenBoot 3.31: -bios, the boot order as boot-device, its memory sizes, and QEMU takes it", async () => {
@@ -815,6 +865,34 @@ test.describe('web UI: the ATI Rage Pro', () => {
     expect(options).toContain('Cirrus VGA')
     for (const sparc of ['ATI Rage Pro', 'CG3 framebuffer', 'TCX framebuffer']) expect(options).not.toContain(sparc)
     await closeWindow(editor)
+  })
+})
+
+test.describe("web UI: the Creator3D's video modes", () => {
+  test.beforeEach(async ({ page }) => {
+    test.skip(!(await pveManagerHasFfbRes()), 'the installed pve-manager has no Creator3D video modes yet')
+    test.skip(!(await qemuServerHasSparc64FfbRes()), 'the installed qemu-server has no Creator3D video modes yet')
+    await login(page)
+  })
+
+  test("Hardware → Display: the Creator3D's real modes; 1920x1200x75 writes res=1920x1200x75", async ({ page }) => {
+    const vmid = await createVm({ ...WIZARD_LAYOUT, serial0: 'socket', vga: 'ffb' })
+    await page.goto(`/#v1:0:=qemu%2F${vmid}:4:=hardware`)
+    await page.reload() // the resource tree learns about VMs created after login only on a reload
+    await page.locator('.x-panel').getByText('Hardware', { exact: true }).first().click()
+    const editor = page.locator('.x-window').filter({ hasText: 'Edit: Display' })
+
+    await page.getByText(/^Display$/).dblclick()
+    const options = await comboOptions(page, editor, 'Resolution')
+    expect(options).toContain('1280x1024, 76 Hz')
+    expect(options).toContain('1920x1200, 75 Hz (single buffered, no Z)')
+    expect(options).not.toContain('2048x1536')
+    await pickCombo(page, editor, 'Resolution', '1920x1200, 75 Hz (single buffered, no Z)')
+    await editor.getByRole('button', { name: 'OK' }).click()
+    await expect(editor).toBeHidden()
+
+    expect(await vmConfFile(vmid)).toMatch(/^vga: ffb,(.+,)?res=1920x1200x75(,|$)/m)
+    expect(await showcmd(vmid)).toContain('sun-ffb.refresh=75')
   })
 })
 

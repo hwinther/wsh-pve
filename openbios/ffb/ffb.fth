@@ -7,8 +7,10 @@
 \ the properties they read, and a console drawn by the FBC (rectangle fill,
 \ copy and the FONT register) in 24 bit colour, black on white.
 \
-\ The screen size is two placeholders, 5a5a5a01 (width) and 5a5a5a02
-\ (height), that QEMU fills in when it loads the image.
+\ The video mode the card starts in is three placeholders, 5a5a5a01
+\ (width), 5a5a5a02 (height) and 5a5a5a03 (refresh, Hz), that QEMU fills
+\ in when it loads the image; it sets the card's DAC up for that mode at
+\ reset, as the card's own PROM does.
 
 fcode-version2
 hex
@@ -19,6 +21,7 @@ hex
 
 5a5a5a01 constant /width
 5a5a5a02 constant /height
+5a5a5a03 constant /v-freq
 
 \ One register set: ( offset size -- ) under this UPA port's space,
 \ two address cells and two size cells as in the sun4u root.
@@ -52,7 +55,7 @@ my-space 1 rshift 1f and encode-int " upa-portid" property
 33 encode-int " board_type" property     \ FFB2+, double buffered, Z buffer
 /width encode-int " width" property
 /height encode-int " height" property
-d# 66 encode-int " v_freq" property
+/v-freq encode-int " v_freq" property
 d# 32 encode-int " depth" property
 d# 8192 encode-int " linebytes" property
 

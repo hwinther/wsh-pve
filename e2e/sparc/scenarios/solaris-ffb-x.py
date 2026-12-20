@@ -20,22 +20,25 @@ installer adds them only when it finds an FFB. The disk is changed: give it a co
   X         x: Xsun with xsetroot, xlogo and an xterm, checked by pixels and OCR; cde: that, then
             a CDE session (Xsession: dtwm, the front panel) checked for not being blank  (x)
   X_WAIT    seconds to wait for each X client to draw            (60)
+  FFBCONFIG arguments for ffbconfig after the driver attached, e.g. "-res 1600x1200x75 now noconfirm" (the
+            mode then; ffbconfig -prconf is logged either way)  (none)
+  X_SIZE    the screen's size X then has, WIDTHxHEIGHT          (FFB_RES's, or 1152x900)
 
-The checks on the screenshot (1152x900, the X server's 8-bit PseudoColor root window): the root
-window xsetroot painted (FFB fast fill, the DAC's colour table through the window lookup), xlogo's
+The checks on the screenshot (X_SIZE, the X server's 8-bit PseudoColor root window): the root window
+xsetroot painted (FFB fast fill, the DAC's colour table through the window lookup), xlogo's
 X (POLYGON: some black, some white in its window), the xterm's text (the FONT register; OCR).
 Metrics (result.json): pkgadd_s, x_s (Xsun start to the server answering), cde_s.
 """
 import os
 import time
 
-from _sparc64 import DEFAULTS as BASE, guest_defaults, login, power_off, qemu_args as sparc64_args, shell
+from _sparc64 import DEFAULTS as BASE, ffb_size, guest_defaults, login, power_off, qemu_args as sparc64_args, shell
 
 DEFAULTS = {**BASE, "BIOS": "ultra5-obp-3.31.bin", "MEM": "1024", "VGA": "ffb", "CONSOLE": "serial",
             "BOOT": "c", "GUEST": "solaris", "PROMPT": "", "USER": "", "PASSWORD": "wshlab", "POWEROFF": "",
             "COMMANDS": "", "TIMEOUT": "1800", "PRODUCT": "Solaris_9/Product",
             "PKGS": "SUNWffb.u SUNWffbx.u SUNWffbcf SUNWffbw", "CD_DEV": "/dev/dsk/c0t2d0s0", "X": "x",
-            "X_WAIT": "60"}
+            "X_WAIT": "60", "FFBCONFIG": "", "X_SIZE": ""}
 
 # pkgadd without questions (as _sparc32.PKGADD_ADMIN); written a line at a time: the tty takes 256
 # characters a line
@@ -80,12 +83,23 @@ def add_packages(m, v):
     m.snap("packages added")
 
 
-def attach(m):
+def attach(m, v=None):
     shell(m, "devfsadm -i ffb", 300)
     check(m, "modinfo | grep ffb", r"ffb \(Creator graphics", "the driver loaded")
     check(m, "prtconf -D | grep ffb", r"SUNW,ffb, instance #0 \(driver name: ffb\)", "the driver attached")
     check(m, "ls -l /dev/fbs/ffb0", r"SUNW,ffb@1e,0:ffb0", "/dev/fbs/ffb0")
+    if v and v.get("FFBCONFIG"):
+        shell(m, f"/usr/sbin/ffbconfig -dev /dev/fbs/ffb0 {v['FFBCONFIG']}", 300)
+    shell(m, "/usr/sbin/ffbconfig -dev /dev/fbs/ffb0 -prconf", 300)
     m.snap("ffb attached")
+
+
+def x_size(v):
+    """The size of X's screen: X_SIZE, or the card's start mode"""
+    if v.get("X_SIZE"):
+        w, h = v["X_SIZE"].split("x")[:2]
+        return int(w), int(h)
+    return ffb_size(v)
 
 
 def start_x(m, v):
@@ -96,6 +110,9 @@ def start_x(m, v):
              f"sleep 10; done; {OW}/xdpyinfo -display :0 | grep 'depth of root'", r"depth of root window:\s+8",
           "Xsun on /dev/fbs/ffb0 (8-bit root window)", 300)
     m.metrics["x_s"] = round(time.time() - t0, 1)
+    w, h = x_size(v)
+    check(m, f"{OW}/xdpyinfo -display :0 | grep dimensions", rf"dimensions:\s+{w}x{h} pixels",
+          f"Xsun's screen of {w}x{h}")
     shell(m, "DISPLAY=:0; export DISPLAY")
 
 
@@ -112,14 +129,15 @@ def x_clients(m, v):
     return m.snap("X clients")["fb_png"]
 
 
-def check_pixels(m, png):
+def check_pixels(m, v, png):
     from PIL import Image
 
     img = Image.open(png).convert("RGB")
-    if img.size != (1152, 900):
-        raise AssertionError(f"screenshot is {img.size}, not 1152x900")
+    w, h = x_size(v)
+    if img.size != (w, h):
+        raise AssertionError(f"screenshot is {img.size}, not {w}x{h}")
     # the root window: xsetroot's colour, away from the windows
-    for p in ((20, 20), (1100, 850), (600, 700)):
+    for p in ((20, 20), (w - 52, h - 50), (600, 700)):
         if img.getpixel(p) != ROOT_RGB:
             raise AssertionError(f"root window at {p} is {img.getpixel(p)}, not {ROOT_RGB} (xsetroot)")
     # xlogo: black and white, both plenty, inside its window
@@ -150,11 +168,12 @@ def cde(m, v):
     m.fb_stable(15, 600)
     m.metrics["cde_s"] = round(time.time() - t0, 1)
     png = m.snap("CDE desktop")["fb_png"]
-    m.fb_check(png, (1152, 900))
+    w, h = x_size(v)
+    m.fb_check(png, (w, h))
     from PIL import Image
 
     # the front panel along the bottom: many colours where the root window has a few
-    panel = Image.open(png).convert("RGB").crop((100, 810, 1050, 900))
+    panel = Image.open(png).convert("RGB").crop((100, h - 90, w - 100, h))
     colours = len(set(panel.getdata()))
     m.metrics["cde_panel_colours"] = colours
     if colours < 8:
@@ -164,10 +183,10 @@ def cde(m, v):
 def run(m, v):
     login(m, v, int(v["TIMEOUT"]))
     add_packages(m, v)
-    attach(m)
+    attach(m, v)
     if v["X"]:
         start_x(m, v)
-        check_pixels(m, x_clients(m, v))
+        check_pixels(m, v, x_clients(m, v))
         if v["X"] == "cde":
             cde(m, v)
         shell(m, "pkill Xsun; sleep 5")
