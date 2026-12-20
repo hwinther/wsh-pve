@@ -229,6 +229,31 @@ export async function pveManagerHasSparc64Ffb(): Promise<boolean> {
 }
 
 /**
+ * Whether the installed qemu-server takes the Creator3D's video mode (`vga: ffb,res=`, the real card's
+ * modes, `-global sun-ffb.width/height/refresh`). TODO: remove with the skips once a qemu-server with it
+ * is published.
+ */
+export async function qemuServerHasSparc64FfbRes(): Promise<boolean> {
+  return installedHas('/usr/share/perl5/PVE/QemuServer/Machine.pm', "'ffb-modes' =>")
+}
+
+/**
+ * Whether the installed pve-qemu-kvm's Creator3D has the real card's video modes (pve-qemu wsh/0351: the
+ * sun-ffb property refresh). TODO: remove with the skip once a pve-qemu-kvm with it is published.
+ */
+export async function qemuHasFfbModes(): Promise<boolean> {
+  return installedHas('/usr/bin/qemu-system-sparc64', 'on a Creator3D; it has')
+}
+
+/**
+ * Whether the installed pve-manager's Display dialog offers the Creator3D's video modes.
+ * TODO: remove with the skip once a pve-manager with it is published.
+ */
+export async function pveManagerHasFfbRes(): Promise<boolean> {
+  return installedHas('/usr/share/pve-manager/js/pvemanagerlib.js', "isFfb: (get) => get('type') === 'ffb'")
+}
+
+/**
  * Whether the installed pve-manager's audio editor offers sun4u's CS4231 (before, it offered the x86
  * cards and SPICE there, which qemu-server refuses).
  * TODO: remove with the branch once a pve-manager with it is published.

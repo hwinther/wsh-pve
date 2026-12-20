@@ -2056,7 +2056,7 @@ index 5eb784c4..43bb720b 100644
          },
          formulas: {
 diff --git a/www/manager6/qemu/DisplayEdit.js b/www/manager6/qemu/DisplayEdit.js
-index 3f583adb..808da3a7 100644
+index 3f583adb..b0216737 100644
 --- a/www/manager6/qemu/DisplayEdit.js
 +++ b/www/manager6/qemu/DisplayEdit.js
 @@ -4,6 +4,12 @@ Ext.define('PVE.qemu.DisplayInputPanel', {
@@ -2093,7 +2093,7 @@ index 3f583adb..808da3a7 100644
                      return '4';
                  } else if (val === 'std' || val.match(/^qxl\d?$/) || val === 'vmware') {
                      return '16';
-@@ -35,6 +46,30 @@ Ext.define('PVE.qemu.DisplayInputPanel', {
+@@ -35,6 +46,32 @@ Ext.define('PVE.qemu.DisplayInputPanel', {
                      return Proxmox.Utils.defaultText;
                  }
              },
@@ -2121,10 +2121,12 @@ index 3f583adb..808da3a7 100644
 +                    (get('mesaDisplaySupported') && get('mesaDisplay') === 'dbus')),
 +            // sun4u's ATI Rage Pro: 4, 6 or 8 MiB (qemu-server's assert_sparc64_profile)
 +            isAti: (get) => get('type') === 'ati',
++            // sun4u's Creator3D: its video mode (qemu-server's vga res=)
++            isFfb: (get) => get('type') === 'ffb',
              isVNC: (get) => get('clipboard') === 'vnc',
              hideDefaultHint: (get) => get('isVNC') || get('matchNonGUIOption'),
              hideVNCHint: (get) => !get('isVNC') || get('matchNonGUIOption'),
-@@ -44,13 +79,15 @@ Ext.define('PVE.qemu.DisplayInputPanel', {
+@@ -44,13 +81,15 @@ Ext.define('PVE.qemu.DisplayInputPanel', {
      items: [
          {
              name: 'type',
@@ -2142,7 +2144,7 @@ index 3f583adb..808da3a7 100644
  
                  if (v.match(/^serial\d+$/) && (!cfg[v] || cfg[v] !== 'socket')) {
                      let fmt = gettext("Serial interface '{0}' is not correctly configured.");
-@@ -61,6 +98,12 @@ Ext.define('PVE.qemu.DisplayInputPanel', {
+@@ -61,6 +100,12 @@ Ext.define('PVE.qemu.DisplayInputPanel', {
              bind: {
                  value: '{type}',
              },
@@ -2155,7 +2157,7 @@ index 3f583adb..808da3a7 100644
          },
          {
              xtype: 'proxmoxintegerfield',
-@@ -70,10 +113,129 @@ Ext.define('PVE.qemu.DisplayInputPanel', {
+@@ -70,10 +115,167 @@ Ext.define('PVE.qemu.DisplayInputPanel', {
              maxValue: 512,
              step: 4,
              name: 'memory',
@@ -2179,6 +2181,44 @@ index 3f583adb..808da3a7 100644
 +            ),
 +            bind: {
 +                hidden: '{!isAti}',
++            },
++        }, {
++            // the Creator3D Series 3's video modes (qemu-server's sparc64 profile, ffb-modes):
++            // double buffered with Z up to 1280x1024, single buffered without Z above it
++            xtype: 'proxmoxKVComboBox',
++            name: 'res',
++            deleteEmpty: false,
++            value: '__default__',
++            fieldLabel: gettext('Resolution'),
++            comboItems: [
++                ['__default__', `${Proxmox.Utils.defaultText} (1152x900, 66 Hz)`],
++                ...[
++                    '640x480x60', '1024x768x60', '1024x768x70', '1024x768x75', '1024x768x77',
++                    '1024x800x84', '1152x900x66', '1152x900x76', '1280x800x76', '1280x1024x60',
++                    '1280x1024x67', '1280x1024x76', '1280x1024x85', '1440x900x76', '1600x1000x66',
++                    '1600x1000x76', '1600x1200x60', '1600x1200x75', '1600x1280x76', '1920x1080x72',
++                    '1920x1200x70', '1920x1200x75',
++                ].map((mode) => {
++                    let [w, h, hz] = mode.split('x');
++                    let high = Number(w) > 1280 || Number(h) > 1024;
++                    return [
++                        mode,
++                        `${w}x${h}, ${hz} Hz` +
++                            (high ? ` (${gettext('single buffered, no Z')})` : ''),
++                    ];
++                }),
++            ],
++            autoEl: {
++                tag: 'div',
++                'data-qtip': gettext(
++                    'The modes of a real Creator3D Series 3. Up to 1280x1024 the card is double' +
++                        ' buffered with a Z buffer (Sun OpenGL in hardware); above it the two' +
++                        ' colour buffers make one and there is no Z buffer.',
++                ),
++            },
++            bind: {
++                hidden: '{!isFfb}',
++                disabled: '{!isFfb}',
 +            },
 +        }, {
 +            xtype: 'textfield',
@@ -2285,7 +2325,7 @@ index 3f583adb..808da3a7 100644
          },
      ],
  
-@@ -157,8 +319,37 @@ Ext.define('PVE.qemu.DisplayEdit', {
+@@ -157,8 +359,43 @@ Ext.define('PVE.qemu.DisplayEdit', {
          me.load({
              success: function (response) {
                  me.vmconfig = response.result.data;
@@ -2320,6 +2360,12 @@ index 3f583adb..808da3a7 100644
 +                // 'vnc' is the default: no D-Bus display
 +                if (!values.display || values.display === 'vnc') {
 +                    values.display = '__default__';
++                }
++                // the Creator3D's mode: 'max' is its largest
++                if (values.res === 'max') {
++                    values.res = '1920x1200x75';
++                } else if (!values.res) {
++                    values.res = '__default__';
 +                }
 +                me.setValues(values);
              },

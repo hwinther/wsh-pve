@@ -34,7 +34,7 @@ import re
 import subprocess
 import time
 
-from _sparc64 import login, power_off, shell
+from _sparc64 import ffb_size, login, power_off, shell
 
 ffbx = importlib.import_module("solaris-ffb-x")
 
@@ -72,10 +72,18 @@ def install_check(m, v):
     secs = int(v["OIC_SECONDS"])
     out = ffbx.check(m, f"cd /usr/openwin/demo/GL; (sleep {secs}; pkill ogl_install) & ./ogl_install_check; cd /",
                      r"FPS", "ogl_install_check's frame rate", secs + 300)
-    for pattern, what in ((r"Context is direct", "a direct context"),
-                          (r"OpenGL Rendering in use", "OpenGL rendering"),
-                          (r"Double Buffering in use", "double buffering"),
-                          (r"Depth Buffer \(GLX_DEPTH_SIZE\) = 28 bits", "the 28-bit depth buffer")):
+    w, h = ffb_size(v)
+    depth = re.search(r"Depth Buffer \(GLX_DEPTH_SIZE\) = (\d+) bits", out)
+    m.metrics["oic_double"] = bool(re.search(r"Double Buffering in use", out))
+    m.metrics["oic_depth_bits"] = int(depth.group(1)) if depth else 0
+    m.metrics["oic_direct"] = bool(re.search(r"Context is direct", out))
+    checks = [(r"Context is direct", "a direct context"), (r"OpenGL Rendering in use", "OpenGL rendering")]
+    if w <= 1280 and h <= 1024:
+        # not in a high resolution mode, where A and B are one buffer and there is no C (what Sun's
+        # OpenGL then says of its buffers is in the metrics above, not checked)
+        checks += [(r"Double Buffering in use", "double buffering"),
+                   (r"Depth Buffer \(GLX_DEPTH_SIZE\) = 28 bits", "the 28-bit depth buffer")]
+    for pattern, what in checks:
         if not re.search(pattern, out):
             raise AssertionError(f"ogl_install_check: no {what} ({pattern!r})")
     fps = re.findall(r"frames in [\d.]+ seconds -- ([\d.]+) FPS", out)

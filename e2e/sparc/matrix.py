@@ -814,11 +814,18 @@ MATRICES["openboot-features"] = [
     # the same on the Creator3D (pve-qemu wsh/0333-0334, OpenBoot runs its FCode from the UPA slot)
     ("nb111-cd-obp-ffb", "sparc64-boot-cd.py", None, NB111_CD64,
      {"GUEST": "netbsd", **OBP, "VGA": "ffb", "CONSOLE": "fb", "EXPECT": r"menu-driven tool|Installation.messages"}),
+    # and at the card's largest mode (pve-qemu wsh/0351: 1920x1200 at 75 Hz, high resolution)
+    ("nb111-cd-obp-ffb-max", "sparc64-boot-cd.py", None, NB111_CD64,
+     {"GUEST": "netbsd", **OBP, "VGA": "ffb", "CONSOLE": "fb", "FFB_RES": "1920x1200x75",
+      "EXPECT": r"menu-driven tool|Installation.messages"}),
     # Solaris 9's own ffb driver and X on it (pve-qemu wsh/0347): the FFB packages from the Solaris 9 DVD
     # (pkgadd), the driver attached (modinfo, prtconf -D, /dev/fbs/ffb0), Xsun with xsetroot, xlogo and
     # an xterm checked by pixels and OCR, then a CDE session (solaris-ffb-x.py)
     ("sol9-obp-ffb-x", "solaris-ffb-x.py", "install-sol9-sun4u.raw", SOL9_DVD,
      {**LEMU_PW, **OBP_FAIL, **OBP, "X": "cde"}),
+    # the same at 1920x1200 (wsh/0351): high resolution, window mode combined, the window address mask
+    ("sol9-obp-ffb-x-max", "solaris-ffb-x.py", "install-sol9-sun4u.raw", SOL9_DVD,
+     {**LEMU_PW, **OBP_FAIL, **OBP, "X": "cde", "FFB_RES": "1920x1200x75"}),
     # Sun OpenGL 1.2.2 on it (pve-qemu wsh/0349): the FFB and OpenGL packages from the DVD, Xsun, then
     # ogl_install_check: a direct context, double buffering, the 28-bit depth buffer, its Gouraud-shaded
     # torus drawn as the card's triangles and lines (checked by pixels), its frame rate (solaris-ffb-gl.py)
