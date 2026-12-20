@@ -9,7 +9,7 @@ usage: wsh-wolf status [--output-format FORMAT]
        wsh-wolf unpair CLIENT-ID [--output-format FORMAT]
        wsh-wolf migrate [--restart] [--output-format FORMAT]
        wsh-wolf new-uuid [--force] [--restart] [--output-format FORMAT]
-       wsh-wolf add-vm VMID... [--force] [--restart] [--output-format FORMAT]
+       wsh-wolf add-vm VMID[=NAME]... [--force] [--restart] [--output-format FORMAT]
        wsh-wolf remove-vm VMID... [--restart] [--output-format FORMAT]
        wsh-wolf start|stop|restart [--output-format FORMAT]
 
@@ -39,8 +39,9 @@ usage: wsh-wolf status [--output-format FORMAT]
             and settings kept; the file replaced in one step). Each VM's bus is checked first as
             vms does: a bus that refuses this container stops it, with the qm set command for the
             node (--force adds it anyway); a VM that isn't running is added (its app waits for it).
-            Wolf reads WOLF_VMIDS when it starts: --restart restarts it (or starts it), which ends
-            open streams
+            VMID=NAME saves a title name to use when the bus can't give one, also for an already
+            listed VM. Wolf reads the VMs and their names when it starts. --restart applies a
+            change immediately and ends open streams
   remove-vm removes the VMs from WOLF_VMIDS (one that isn't listed is only noted); --restart as
             for add-vm (with no VM left, Wolf is stopped and the unit doesn't start it)
   start, stop, restart
@@ -82,6 +83,7 @@ SYSTEMCTL = os.environ.get("WSH_WOLF_SYSTEMCTL", "systemctl")
 SOCKET = os.environ.get("WOLF_SOCKET_PATH") or f"{ROOT}/run/wsh-wolf/wolf.sock"
 
 STATE = f"{ROOT}/var/lib/wsh-wolf"
+NAME_DIR = f"{STATE}/vm-names"
 CONF = f"{ROOT}/etc/wsh-wolf/wsh-wolf.conf"
 OLD_CFG = f"{ROOT}/etc/wolf/cfg"
 OLD_DEFAULTS = f"{ROOT}/etc/default/wsh-wolf"
@@ -188,17 +190,18 @@ def config_titles(config):
 
 def unnamed_apps(config, vmids, bus_dir):
     """the running Wolf's apps titled with the vmid alone (the VM had no bus when Wolf started)
-    whose VM's bus now gives a name: {vmid: the title the next start gives}"""
+    for which a name is now available: {vmid: the title the next start gives}"""
     wc = wolf_config()
     found = {}
     for vmid, title in config_titles(config).items():
         if vmid not in vmids or title != str(vmid):
             continue
         path = f"{ROOT}{bus_dir}/{vmid}.sock"
-        if not os.path.exists(path) or wc.bus_admits(path)[0] != "ok":
-            continue
-        name = wc.vm_name(path)[0]
-        title = wc.vm_title(str(vmid), name) if name is not None else str(vmid)
+        name = None
+        if os.path.exists(path) and wc.bus_admits(path)[0] == "ok":
+            name = wc.vm_name(path)[0]
+            wc.observe_name(NAME_DIR, vmid, name)
+        title = wc.vm_title(str(vmid), wc.clean_name(name, vmid) or wc.cached_name(NAME_DIR, vmid))
         if title != str(vmid):
             found[vmid] = title
     return found
@@ -460,8 +463,7 @@ def cmd_status(_args):
                                        f" them when it starts): {RESTART}"))
     unnamed = unnamed_apps(config, vmids, bus_dir) if running and isinstance(config, dict) else {}
     for vmid, title in sorted(unnamed.items()):
-        issues.append(issue("info", f"Moonlight shows VM {vmid}'s app as '{vmid}': the VM wasn't"
-                                    f" running when Wolf started, so Wolf has no name for it."
+        issues.append(issue("info", f"Moonlight shows VM {vmid}'s app as '{vmid}'."
                                     f" A restart shows '{title}' (it ends open streams): {RESTART}"))
     restart_needed = other_vms or bool(unnamed)
     if uuid == "":
@@ -494,7 +496,7 @@ def cmd_status(_args):
     }
 
 
-def vm_entry(vmid, bus_dir, streamed, wc, wolf_titles=None):
+def vm_entry(vmid, bus_dir, streamed, wc, wolf_titles=None, *, name_dir=None, previous_name=None):
     path = f"{ROOT}{bus_dir}/{vmid}.sock"
     state, detail = wc.bus_admits(path)
     name = None
@@ -510,13 +512,17 @@ def vm_entry(vmid, bus_dir, streamed, wc, wolf_titles=None):
         issues.append(refusal_issue(vmid, detail, wc))
     else:
         issues.append(issue("warning", f"Couldn't check its bus: {detail}"))
-    title = wc.vm_title(str(vmid), name) if name is not None else str(vmid)
+    if wc.clean_name(name, vmid):
+        wc.observe_name(name_dir, vmid, name)
+    else:
+        name = wc.cached_name(name_dir, vmid) or previous_name or name
+    title = wc.vm_title(str(vmid), name)
     in_wolf = None if streamed is None else vmid in streamed
     if in_wolf is False:
         issues.append(issue("warning", f"Wolf hasn't got its app yet: {RESTART}"))
     elif in_wolf and title != str(vmid) and (wolf_titles or {}).get(vmid) == str(vmid):
-        issues.append(issue("info", f"Moonlight shows its app as '{vmid}' (no bus when Wolf"
-                                    f" started); a restart shows '{title}': {RESTART}"))
+        issues.append(issue("info", f"Moonlight shows its app as '{vmid}';"
+                                    f" a restart shows '{title}': {RESTART}"))
     return {"vmid": vmid, "name": name, "title": title, "bus": state,
             "socket": path.removeprefix(ROOT), "streamed": in_wolf, "issues": issues}
 
@@ -530,8 +536,10 @@ def cmd_vms(_args):
     streamed = config_vmids(config) if running else None
     titles = config_titles(config) if running else None
     wc = wolf_config()
+    previous = wc.previous_vm_names(config) if isinstance(config, dict) else {}
     return {"api-version": API_VERSION, "bus-dir": bus_dir,
-            "vms": [vm_entry(vmid, bus_dir, streamed, wc, titles) for vmid in vmids],
+            "vms": [vm_entry(vmid, bus_dir, streamed, wc, titles, name_dir=NAME_DIR,
+                             previous_name=previous.get(str(vmid))) for vmid in vmids],
             "invalid": bad}
 
 
@@ -728,33 +736,65 @@ def vm_ids(words):
     return ids
 
 
-def apply_change(before, after, restart):
-    """(restarted, restart-needed) after WOLF_VMIDS changed from before to after"""
-    if before == after:
+def apply_change(before, after, restart, *, name_changed=False):
+    """(restarted, restart-needed) after a VM list or name change"""
+    if before == after and not name_changed:
         return False, False
     if restart:
         rc, out = systemctl("restart", UNIT)
         if rc != 0:
-            raise Failure(f"WOLF_VMIDS is written, but systemctl restart {UNIT} failed: {out}")
+            raise Failure(f"VM changes are saved, but systemctl restart {UNIT} failed: {out}")
         return True, False
     return False, bool(our_wolf_pids())
 
 
 def cmd_add_vm(args):
-    wanted = vm_ids(args.vmid)
+    specs = [word.partition("=") for word in args.vmid]
+    wanted = vm_ids([vmid for vmid, _, _ in specs])
+    wc = wolf_config()
+    supplied = {}
+    for vmid, sep, name in specs:
+        if sep:
+            name = wc.clean_name(name, vmid)
+            if not name:
+                raise Failure(f"VM {vmid}: give a usable name after '='")
+            supplied[int(vmid)] = name
     if args.restart:
         controllable()
     settings = read_settings() or {}
     bus_dir = settings.get("BUS_DIR") or DEFAULT_BUS_DIR
-    wc = wolf_config()
     entries = [vm_entry(vmid, bus_dir, None, wc) for vmid in wanted]
     for entry in entries:
         if entry["bus"] == "refused" and not args.force:
             errors = [i["text"] for i in entry["issues"] if i["level"] == "error"]
             raise Failure(f"VM {entry['vmid']}: {'; '.join(errors)}. Nothing was changed (--force"
                           " adds it anyway)")
-    before, after = edit_vmids(lambda ids: ids + [v for v in wanted if v not in ids])
-    restarted, needed = apply_change(before, after, args.restart)
+    name_changed = False
+
+    def add(ids):
+        nonlocal name_changed
+        for entry in entries:
+            vmid = entry["vmid"]
+            if vmid in supplied:
+                try:
+                    changed = wc.remember_name(NAME_DIR, vmid, supplied[vmid])
+                except OSError as e:
+                    raise Failure(f"VM {vmid}: couldn't save its name: {e}") from e
+                name_changed |= changed
+            else:
+                wc.observe_name(NAME_DIR, vmid, entry["name"])
+            if not wc.clean_name(entry["name"], vmid):
+                entry["name"] = wc.cached_name(NAME_DIR, vmid) or entry["name"]
+                entry["title"] = wc.vm_title(str(vmid), entry["name"])
+        return ids + [v for v in wanted if v not in ids]
+
+    before, after = edit_vmids(add)
+    if before == after and supplied and not name_changed:
+        config = read_config()
+        titles = config_titles(config) if isinstance(config, dict) else {}
+        name_changed = any(titles.get(e["vmid"]) != e["title"]
+                           for e in entries if e["vmid"] in supplied)
+    restarted, needed = apply_change(before, after, args.restart, name_changed=name_changed)
     return {"api-version": API_VERSION, "vmids": after,
             "added": [v for v in after if v not in before],
             "unchanged": [v for v in wanted if v in before],
@@ -921,7 +961,7 @@ def parser():
     new.add_argument("--force", action="store_true")
     new.add_argument("--restart", action="store_true")
     add = sub.add_parser("add-vm", parents=[common], help="add VMs to WOLF_VMIDS")
-    add.add_argument("vmid", nargs="+", metavar="VMID")
+    add.add_argument("vmid", nargs="+", metavar="VMID[=NAME]")
     add.add_argument("--force", action="store_true")
     add.add_argument("--restart", action="store_true")
     remove = sub.add_parser("remove-vm", parents=[common], help="remove VMs from WOLF_VMIDS")

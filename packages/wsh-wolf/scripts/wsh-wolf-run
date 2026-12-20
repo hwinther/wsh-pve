@@ -55,7 +55,8 @@ sh "$LIB/wsh-wolf-state" start-uuid "$STATE" >&2
 WOLF_UUID=$(cat "$STATE/uuid")
 export WOLF_UUID
 
-# VMID=address: wolf-config.py titles the app "<vmid> <name>" from the VM's bus
+# VMID=address: wolf-config.py uses the VM's bus or its saved name for the app title
+export WOLF_VM_NAME_DIR="$STATE/vm-names"
 apps=
 for vmid in "$@"; do
 	apps="$apps $vmid=unix:path=$BUS_DIR/$vmid.sock"

@@ -343,6 +343,12 @@ class Status(Base):
         texts = [i["text"] for i in r["issues"]]
         self.assertTrue(any("'101 win98'" in t and "systemctl restart" in t for t in texts), texts)
         self.assertFalse(any("VM 100" in t for t in texts), texts)
+        os.unlink(f"{bus}/101.sock")
+        rc, r = self.run_cli("status")
+        self.assertEqual(rc, 0, r)
+        self.assertTrue(r["restart-needed"])
+        self.assertTrue(any("'101 win98'" in i["text"] for i in r["issues"]))
+        self.assertEqual(self.systemctl_calls(), [])
 
     def test_app_without_name_while_its_vm_is_off(self):
         # no bus now either: a restart wouldn't name it, so no restart is asked for
@@ -366,6 +372,18 @@ class Status(Base):
 
 
 class Vms(Base):
+    def test_name_learned_while_running_is_available_after_stop(self):
+        self.fresh(vmids="101")
+        wc = ww.wolf_config()
+        with mock.patch.object(wc, "bus_admits", return_value=("ok", "")), \
+                mock.patch.object(wc, "vm_name", return_value=("guest", "")):
+            self.assertEqual(self.run_cli("vms")[0], 0)
+
+        rc, r = self.run_cli("vms")
+        self.assertEqual(rc, 0, r)
+        vm = r["vms"][0]
+        self.assertEqual((vm["bus"], vm["name"], vm["title"]), ("missing", "guest", "101 guest"))
+
     def test_missing_refused_and_named(self):
         self.fresh(vmids="100 101 102")
         bus = f"{ROOT}/srv/wsh-dbus-display"
@@ -845,6 +863,49 @@ class AddRemoveVm(Base):
         self.assertEqual(ww.parse_vmids(ww.read_settings()["WOLF_VMIDS"]), ([100, 102, 101], []))
         self.assertEqual(self.systemctl_calls(), [])
 
+    def test_add_stopped_vm_with_name_and_rename_it(self):
+        self.fresh(vmids="100")
+        rc, r = self.run_with_buses("add-vm", "101=guest", "102")
+        self.assertEqual(rc, 0, r)
+        self.assertEqual(r["vmids"], [100, 101, 102])
+        self.assertEqual(r["vms"][0]["title"], "101 guest")
+        self.assertEqual(r["vms"][0]["bus"], "missing")
+        self.assertEqual(self.systemctl_calls(), [])
+
+        mtime = os.stat(CONF).st_mtime_ns
+        os.makedirs(f"{ROOT}/run/systemd/system")
+        rc, r = self.run_with_buses("add-vm", "101=renamed", "--restart")
+        self.assertEqual(rc, 0, r)
+        self.assertTrue(r["restarted"])
+        self.assertEqual(os.stat(CONF).st_mtime_ns, mtime)
+        self.assertEqual(self.systemctl_calls(), ["restart wsh-wolf.service"])
+        self.assertEqual(self.run_cli("vms")[1]["vms"][1]["title"], "101 renamed")
+
+    def test_restart_applies_an_already_saved_name(self):
+        self.fresh(vmids="101")
+        write(f"{STATE}/config.toml", config_toml(["101"]), 0o600)
+        proc(42, "wolf", "/usr/lib/wsh-wolf/wolf")
+        os.makedirs(f"{ROOT}/run/systemd/system")
+
+        rc, r = self.run_with_buses("add-vm", "101=guest")
+        self.assertEqual(rc, 0, r)
+        self.assertTrue(r["restart-needed"])
+        self.assertEqual(self.systemctl_calls(), [])
+
+        rc, r = self.run_with_buses("add-vm", "101=guest", "--restart")
+        self.assertEqual(rc, 0, r)
+        self.assertTrue(r["restarted"])
+        self.assertEqual(self.systemctl_calls(), ["restart wsh-wolf.service"])
+
+    def test_add_rejects_unusable_name_before_changes(self):
+        self.fresh(vmids="100")
+        before = read(CONF)
+        rc, r = self.run_with_buses("add-vm", "101=guest", "102=")
+        self.assertEqual(rc, 1, r)
+        self.assertIn("give a usable name", r["error"])
+        self.assertEqual(read(CONF), before)
+        self.assertFalse(os.path.exists(ww.NAME_DIR))
+
     def test_add_without_a_vmids_line(self):
         self.fresh(vmids="100")
         write(CONF, "# only a comment\nWOLF_HOSTNAME=\"pve1\"")
@@ -866,16 +927,18 @@ class AddRemoveVm(Base):
     def test_refused_bus(self):
         self.fresh(vmids="100")
         before = read(CONF)
-        rc, r = self.run_with_buses("add-vm", "101", "102", refused=(102,))
+        rc, r = self.run_with_buses("add-vm", "101=guest", "102", refused=(102,))
         self.assertEqual(rc, 1)
         self.assertIn("VM 102: Its bus refused this container", r["error"])
         self.assertIn("qm set 102 --dbus-display-uids", r["error"])
         self.assertIn("--force", r["error"])
         self.assertEqual(read(CONF), before)
-        rc, r = self.run_with_buses("add-vm", "101", "102", "--force", refused=(102,))
+        self.assertFalse(os.path.exists(ww.NAME_DIR))
+        rc, r = self.run_with_buses("add-vm", "101", "102=guest", "--force", refused=(102,))
         self.assertEqual(rc, 0, r)
         self.assertEqual(r["vmids"], [100, 101, 102])
         self.assertEqual({vm["vmid"]: vm["bus"] for vm in r["vms"]}, {101: "missing", 102: "refused"})
+        self.assertEqual(r["vms"][1]["title"], "102 guest")
 
     def test_bad_input(self):
         self.fresh(vmids="100")
