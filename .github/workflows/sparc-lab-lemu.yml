@@ -61,6 +61,21 @@ name: sparc lab LEMU
 # set_link off/on rounds, the console answering after each, under OpenBoot 3.31 and under OpenBIOS
 # (wsh-pve's pve-qemu wsh/0196-0199 and 0263); on a ref without them the case fails ~60 s after the first
 # link change and the next one runs. ~10 min a ref (estimated). A row per case and ref.
+# sun4m-record: the `sound` matrix's record-* cases on the SS-5's CS4231 (SunOS 4.1.4, Solaris 2.6 under
+# OpenBIOS and ss5.bin, 8 and 9, NetBSD 11.1; A-law and linear; Solaris 2.6 at -v 0 and -v 100) and Red Hat
+# 6.2's play and record, the lab's tone fed through the D-Bus display (lemu.sh configures with
+# --enable-dbus-display); master has no capture DMA and records nothing. ~40 min a ref (estimated: 14
+# cases, ~3 min each; up to ~70 on a ref whose record hangs). sun4m-dbri: the `sound-dbri` cases under
+# Sun's SS-10 and SS-20 PROMs (none under OpenBIOS: they need OpenBIOS 0052's DBRI node), played and
+# recorded; master has no DBRI on the SS-10 and records silence on the SS-20. ~80 min a ref (estimated: 20
+# cases, ~4 min each with the PROMs' self test and the reconfiguration boots). ss10-bpp: NetBSD 11.1 and
+# Solaris 2.6 (-r) on the SS-10 under its PROM, whose device tree has the bpp; NetBSD panics in bppattach on
+# master. ~8 min a ref (estimated), ~25 on master (NetBSD's 15 min login wait). plan9: Plan 9 2nd Edition
+# on the SS-10 under its PROM, kernel by `boot net` (this suite's container gets NET_ADMIN and
+# /dev/net/tun), root from the CD and from the kfs disk, and awk with floating point (one-operand FPops with
+# rs1 set), which gets an illegal instruction on master. ~6 min a ref (estimated from the lab's plan9 matrix,
+# 2-5 min for six cases on 2026-12-18), up to ~20 on master (a hung case waits 15 min). A row per case and
+# ref for these four.
 # A deliberate exception to "the sparc-lab runner
 # never runs pull request code" (sparc-lab.yml): the code is the owner's own fork, the run is started
 # by hand, and the job runs only when the owner started it (github.actor and github.triggering_actor).
@@ -79,7 +94,7 @@ on:
         required: true
         type: string
       suite:
-        description: "The lab's stored-disk cases: sun4u (sparc64, plus the SS-5 Solaris boots as a sun4m regression group), sun4m (SS-5), sun4m-audio (the SS-5's CS4231: Solaris 8/9 open /dev/audio), sun4m-sound (a tone played and checked), sun4m-stopa (Stop-A and go), openboot-disks or openboot-features (sun4u under Sun's OpenBoot 3.31), sun4m-linux-idle (Linux idle on the SS-5, linux-idle on and off), sun4m-escc-pace (Red Hat 5.x installers on ttya with and without escc.tx-pace-ns), sun4u-linktoggle (Solaris 10 DVD on sun4u, QMP set_link off/on, OpenBoot and OpenBIOS)"
+        description: "The lab's stored-disk cases: sun4u (sparc64, plus the SS-5 Solaris boots as a sun4m regression group), sun4m (SS-5), sun4m-audio (the SS-5's CS4231: Solaris 8/9 open /dev/audio), sun4m-sound (a tone played and checked), sun4m-stopa (Stop-A and go), openboot-disks or openboot-features (sun4u under Sun's OpenBoot 3.31), sun4m-linux-idle (Linux idle on the SS-5, linux-idle on and off), sun4m-escc-pace (Red Hat 5.x installers on ttya with and without escc.tx-pace-ns), sun4u-linktoggle (Solaris 10 DVD on sun4u, QMP set_link off/on, OpenBoot and OpenBIOS), sun4m-record (recording through the SS-5's CS4231), sun4m-dbri (DBRI play and record under Sun's SS-10 and SS-20 PROMs), ss10-bpp (NetBSD and Solaris on the SS-10 with its bpp), plan9 (Plan 9 2nd Edition on the SS-10 by boot net, with awk)"
         type: choice
         options:
           - sun4u
@@ -92,6 +107,10 @@ on:
           - sun4m-linux-idle
           - sun4m-escc-pace
           - sun4u-linktoggle
+          - sun4m-record
+          - sun4m-dbri
+          - ss10-bpp
+          - plan9
         default: sun4u
 
 permissions: {}
@@ -402,7 +421,9 @@ jobs:
     # for sun4m-audio; sun4m-sound ~25 and sun4m-stopa ~30, openboot-disks ~30 and openboot-features
     # ~40 (estimated from the lab's own matrices, not yet measured; a play that hangs adds 2 min a case,
     # an OpenBoot case that hangs its TIMEOUT, 10 or 30 min); sun4u-linktoggle ~10 (estimated: ~5 a case,
-    # a hang after a link change fails its case 60 s later)
+    # a hang after a link change fails its case 60 s later); sun4m-record ~40 (~70 on a ref whose record
+    # hangs), sun4m-dbri ~80, ss10-bpp ~8 (~25 on master), plan9 ~6 (~20 on master) (estimated, from the
+    # cases' waits and the lab's plan9 matrix runs)
     timeout-minutes: 240
     permissions:
       contents: read
@@ -413,7 +434,7 @@ jobs:
       DISKS_DIR: /mnt/os/disks
       # The install media, read only: the sun4m-escc-pace cases start the Red Hat 5.x installers from
       # the tree ISOs (other-os/redhat-<release>-sparc-tree.iso), the sun4u-linktoggle cases the Solaris
-      # 10 DVD (sol-10-u11-ga-sparc-dvd.iso)
+      # 10 DVD (sol-10-u11-ga-sparc-dvd.iso), the plan9 cases the Plan 9 CD (other-os/plan9-2e.iso)
       ISO_DIR: /mnt/os/iso
       RUN_DIR: /mnt/runs/gh-lemu-${{ github.run_id }}-${{ github.run_attempt }}
       IMAGE: wsh-sparc-lab:gh-lemu-${{ github.run_id }}
@@ -448,9 +469,15 @@ jobs:
           # Disks that are symlinks into another mount on the host: that mount too, read only, at the
           # same path (e2e/sparc/media_mounts.py; nothing when there are no such links)
           mapfile -t links < <(python3 e2e/sparc/media_mounts.py "$DISKS_DIR")
+          # plan9: the PROM's `boot net` gets its kernel from the lab's RARP and TFTP server on a tap in
+          # the container (scenarios/_sparc32.py NETBOOT), as in sparc-lab.yml's plan9 matrix
+          net=()
+          if [ "$SUITE" = plan9 ]; then
+            net=(--cap-add NET_ADMIN --device /dev/net/tun)
+          fi
           for role in $ROLES; do
             echo "::group::$role"
-            docker run --rm --name "sparc-lab-lemu-${GITHUB_RUN_ID}" \
+            docker run --rm --name "sparc-lab-lemu-${GITHUB_RUN_ID}" "${net[@]}" \
               -v "$DISKS_DIR:$DISKS_DIR:ro" -v "$ISO_DIR:$ISO_DIR:ro" -v "$RUN_DIR:$RUN_DIR" "${links[@]}" \
               --entrypoint python3 "$IMAGE-$role" matrix.py "lemu-$SUITE" --runs "$RUN_DIR/$role" --disks "$DISKS_DIR" \
               --iso "$ISO_DIR" || rc=1

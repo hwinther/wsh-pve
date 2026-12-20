@@ -207,6 +207,8 @@ docker run --rm -v /mnt/os/iso:/mnt/os/iso:ro -v /mnt/os/disks:/mnt/os/disks:ro 
 | `lemu-sun4m-sound`, `lemu-sun4m-stopa` | A LEMU branch's build with the serial-console cases of `sound` (the tone played and checked) and all of `stopa` (keyboard and serial break); see "LEMU branches" | ~25 min, ~30 min (estimated) |
 | `lemu-sun4m-linux-idle`, `lemu-sun4m-escc-pace` | A LEMU branch's build: Linux 2.0, 2.2.5 and 2.2.14 idle on the SS-5 and 2.6.18 (`apc=noidle`) on the SS-20 with `linux-idle` on and off; the Red Hat 5.1 and 5.2 installers on ttya with `escc.tx-pace-ns` and without it (Trap 0x29 expected); see "LEMU branches" | ~25 min, ~3 min (estimated) |
 | `lemu-sun4u-linktoggle` | A LEMU branch's build: the Solaris 10 DVD (`--iso`) on `sun4u` to the installer's language menu, then eight QMP `set_link` off/on rounds, the console answering after each (`sparc64-link-toggle.py`), under OpenBoot 3.31 (`-obp`) and OpenBIOS (`-openbios`); see "LEMU branches" | ~10 min (estimated) |
+| `lemu-sun4m-record`, `lemu-sun4m-dbri` | A LEMU branch's build: the `record-*` cases of `sound` and Red Hat 6.2's play and record (the SS-5's CS4231); the `sound-dbri` cases under Sun's SS-10 and SS-20 PROMs (none under OpenBIOS: they need OpenBIOS 0052); see "LEMU branches" | ~40 min, ~80 min (estimated) |
+| `lemu-ss10-bpp`, `lemu-plan9` | A LEMU branch's build: NetBSD 11.1 and Solaris 2.6 on the SS-10 under its PROM (the bpp); Plan 9 2nd Edition on the SS-10 from the CD and the kfs disk, and its awk case (no framebuffer cases); see "LEMU branches" | ~8 min, ~6 min (estimated) |
 | `openboot` (= `openboot-disks` + `openboot-features`, which can run side by side), `openboot-known` | Sun's OpenBoot 3.31 on `sun4u` (`BIOS=ultra5-obp-3.31.bin`, needs a package with the image and pve-qemu `wsh/0254`): the install targets' stored disks (Solaris 7-10, Debian 7, FreeBSD 12.4) to login under OpenBoot and, for the times, under OpenBIOS with the same 1024 MB; Solaris 9 with 256, 512 and 768 MB (`Memory size`) and its network over the board's sunhme (`hme1`, a ping); the Solaris 7 and Debian 12 CDs with `-boot d` on ttya and NetBSD 11.1's on the Rage Pro and the Creator3D; Solaris 9's `ffb` driver and X (Xsun, CDE) on the Creator3D, its packages from the Solaris 9 DVD (`sol9-obp-ffb-x`); FreeBSD 12.4 with no NIC (the board's hme, pve-qemu `wsh/0267`); NetBSD 11.1 and OpenBSD 8.0 on ttya from their disks and CDs, and OpenBSD with a ping over the board's hme (`wsh/0264`-`wsh/0267`); and `openboot-prompt.py` on ttya and on the Rage Pro with Stop-A, and a BREAK on ttya. `openboot-known` holds what fails under OpenBoot today, each until its cause is fixed (empty since the BSD fixes). Needs `--disks /mnt/os/disks` | ~25 min side by side |
 
 `display` needs a `pve-qemu-kvm` with the cg3 patches (`submodules/SPARC.md`); with an older one
@@ -249,8 +251,9 @@ request can say how Linux, Solaris and NetBSD boot on it. It is started by hand 
 - `suite`: the lab's stored-disk cases, `sun4u`, `sun4m`, `sun4m-audio` (the SS-5's CS4231, for
   CS4231 branches; see **sun4m-audio** below), `sun4m-sound` or `sun4m-stopa` (see
   **sun4m-sound and sun4m-stopa** below), `openboot-disks`, `openboot-features`,
-  `sun4m-linux-idle`, `sun4m-escc-pace` (see **sun4m-linux-idle and sun4m-escc-pace** below) or
-  `sun4u-linktoggle` (see **sun4u-linktoggle** below).
+  `sun4m-linux-idle`, `sun4m-escc-pace` (see **sun4m-linux-idle and sun4m-escc-pace** below),
+  `sun4u-linktoggle` (see **sun4u-linktoggle** below), `sun4m-record`, `sun4m-dbri`, `ss10-bpp` or
+  `plan9` (see **sun4m-record, sun4m-dbri, ss10-bpp and plan9** below).
 
 **The baseline.** Every run builds and tests two refs of hwinther/lemu, each with its own `pc-bios`
 images: the branch, and the fork's `master`. The summary has a row for each next to the other, so it
@@ -272,7 +275,9 @@ The jobs:
    pve-qemu tree: no quilt series. The subprojects keycodemapdb, berkeley-softfloat-3,
    berkeley-testfloat-3 and dtc come from `meson subprojects download` at the revisions of the
    tree's `subprojects/*.wrap`; configure runs with `--disable-werror` (gcc 14's
-   `-Wformat-truncation` in LEMU's `system/mcp-image.c`). The artifact `sparc-lemu-<role>` has the two
+   `-Wformat-truncation` in LEMU's `system/mcp-image.c`) and `--enable-dbus-display` (the record
+   cases feed the lab's tone through the D-Bus display, `AUDIO=dbus`, so a tree that can't build it
+   fails at configure). The artifact `sparc-lemu-<role>` has the two
    binaries, the ref's own `pc-bios` images `openbios-sparc32`, `openbios-sparc64`, `QEMU,tcx.bin`
    and `QEMU,cgthree.bin` (and Sun's OpenBoot `ultra5-obp-3.31.bin` when the ref has it; else the
    lab image's, the same image), and `versions.txt` (role, ref, commit, both `--version` lines, the sha256
@@ -372,6 +377,32 @@ The jobs:
    on pciB). On a ref without the fixes the guest hangs after the first link change: the case fails
    60 s later (`ANSWER`) with "the console stopped answering after link change 1 of 8", and the next
    case and the summary still run. A row per case and ref.
+   **sun4m-record, sun4m-dbri, ss10-bpp and plan9** (`matrix.py lemu-sun4m-record`,
+   `lemu-sun4m-dbri`, `lemu-ss10-bpp`, `lemu-plan9`, chosen by hand): guest evidence for LEMU branches
+   that bring our pve-qemu audio, SS-10 and FPU fixes, each a subset of a lab matrix on the ref's
+   build, a row per case and ref. On LEMU master they are expected to fail; that is the baseline.
+   `sun4m-record` (CS4231 capture: pve-qemu `wsh/0323`, `0339`, `0345`): all `record-*` cases of
+   `sound` (SunOS 4.1.4, Solaris 2.6 under OpenBIOS and `ss5.bin`, 8 and 9, NetBSD 11.1; A-law and
+   linear on Solaris 9 and NetBSD; Solaris 2.6 at `-v 0` and `-v 100`) and Red Hat 6.2's
+   `sound-redhat62` (the close after a play, `wsh/0339`) and `record-redhat62`, with the 5 min login
+   wait of `sun4m-sound` (SunOS 3 min). The tone goes into QEMU's input through the D-Bus display,
+   which is why `lemu.sh` configures with `--enable-dbus-display`. Master has no capture DMA and
+   records nothing. `sun4m-dbri` (`wsh/0285`-`0286`, `0288`, `0341`, `0343`): the `sound-dbri` cases
+   under Sun's SS-10 and SS-20 PROMs (from the lab image; `lemu.Dockerfile` leaves them in
+   `LAB_FIRMWARE`), played and recorded, the input gain and select, `mic-in=off`. Every `-openbios-`
+   case is left out, Red Hat 6.2's too: OpenBIOS makes the DBRI's node only with our patch 0052, which
+   LEMU's OpenBIOS lacks. Reconfiguration boots (`-r`) wait 10 min for the login prompt. Master has
+   no DBRI on the SS-10 and records silence on the SS-20. `ss10-bpp`: `netbsd111-disk-ss10prom-ss10`
+   and `sol26-disk-ss10prom-ss10` (`-r`) from `machines`, under the SS-10 PROM, whose device tree has
+   the bpp; NetBSD panics in `bppattach` on master. `plan9`: `plan9-2e-cd-ss10prom-ss10`,
+   `plan9-2e-disk-ss10prom-ss10` and `plan9-2e-cd-awk-ss10prom-ss10` (awk with floating point:
+   one-operand FPops with rs1 set, `wsh/0283`; master gets an illegal instruction). The kernel comes by
+   `boot net` from the lab's RARP and TFTP server, so for this suite the job gives the container
+   `--cap-add NET_ADMIN --device /dev/net/tun`, as `sparc lab` does for its `plan9` matrix; the CD comes
+   from `/mnt/os/iso`, the kfs disk from `/mnt/os/disks`. Left out: the cg3 case (it needs OpenBIOS
+   0050, which puts "cgthree" where the kernel looks) and the cg6 case: LEMU's own `QEMU,cgsix.bin`
+   has "cgsix" at byte 390, not in the first 32 bytes the kernel reads, and `lemu.sh` doesn't take it,
+   so the case would run on the lab image's `openbios/cgsix` ROM rather than the ref's.
 5. **summary** (GitHub-hosted): `lemu_summary.py report` writes one Markdown report into the run
    summary and the `lemu-summary` artifact, for the owner to paste into the LEMU pull request: the
    drift warning when there is one, a row per lab guest and ref (boot, login, idle host CPU with the
