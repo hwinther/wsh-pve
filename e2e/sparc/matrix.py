@@ -551,6 +551,11 @@ MATRICES["sparc64"] = [
     ("nb111-cd-vga-sparc64", "sparc64-boot-cd.py", None, NB111_CD64,
      {"GUEST": "netbsd", "VGA": "std", "CONSOLE": "fb", "EXPECT": "Installation auf Deutsch", "TYPE": "b\r",
       "TYPE_EXPECT": "Festplatte|installieren"}),
+    # the same on the Creator3D in the UPA slot, whose FCode OpenBIOS runs since its patch 0054, with
+    # the Sun keyboard as qemu-server gives it (sun-keyboard=on): ffb0 and sysinst on the card
+    ("nb111-cd-ffb-sparc64", "sparc64-boot-cd.py", None, NB111_CD64,
+     {"GUEST": "netbsd", "VGA": "ffb", "CONSOLE": "fb", "MACHINE": "sun4u,sun-keyboard=on",
+      "EXPECT": "Installation auf Deutsch", "TYPE": "b\r", "TYPE_EXPECT": "Festplatte|installieren"}),
     ("nb111-install-sparc64", "netbsd-install-sparc64.py", None, NB111_CD64, {}),
     ("nb111-disk-sparc64", "sparc64-boot-disk.py", NB111_64, None, {"GUEST": "netbsd", "BOOTS": "2", **NB_NET64}),
     # virtio-net-pci as the NIC and a virtio-blk disk (the CD as a read-only disk): NetBSD drives both;
@@ -818,6 +823,16 @@ MATRICES["openboot-features"] = [
     # ogl_install_check: a direct context, double buffering, the 28-bit depth buffer, its Gouraud-shaded
     # torus drawn as the card's triangles and lines (checked by pixels), its frame rate (solaris-ffb-gl.py)
     ("sol9-obp-ffb-gl", "solaris-ffb-gl.py", "install-sol9-sun4u.raw", SOL9_DVD, {**LEMU_PW, **OBP_FAIL, **OBP}),
+    # the same two under OpenBIOS, which runs the card's FCode since its patch 0054, with the Sun
+    # keyboard and mouse as qemu-server gives them there (sun-keyboard=on): Solaris 9's console on the
+    # card to the login prompt with root typed on the keyboard, and its driver and X
+    ("sol9-openbios-ffb", "sparc64-boot-cd.py", "install-sol9-sun4u.raw", None,
+     {"GUEST": "solaris", **OBP_FAIL, "BOOT": "c", "MEM": "1024", "VGA": "ffb", "CONSOLE": "fb",
+      "MACHINE": "sun4u,sun-keyboard=on", "TIMEOUT": "1800", "EXPECT": "console login", "TYPE": "root\r",
+      "TYPE_EXPECT": "Password"}),
+    ("sol9-openbios-ffb-x", "solaris-ffb-x.py", "install-sol9-sun4u.raw", SOL9_DVD,
+     {**LEMU_PW, **OBP_FAIL, "BIOS": "openbios-sparc64", "MEM": "1024", "MACHINE": "sun4u,sun-keyboard=on",
+      "X": "cde"}),
     # the ok prompt: banner, probe-ide, show-devs, devalias and boot-device on ttya, then `boot disk`
     ("obp-ok-ttya", "openboot-prompt.py", "install-sol9-sun4u.raw", None,
      {**OBP, "GUEST": "solaris", "BOOT_CMD": "boot disk"}),

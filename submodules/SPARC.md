@@ -558,6 +558,8 @@ build date (within two days of the package's `qemu-system-sparc64`; QEMU 11.1.3'
 | `0049-sparc64-stop-the-tick-compare-when-the-client-takes-the-trap-table` | `entry.S` arms `%tick_cmpr` for the firmware's 100 Hz clock and nothing disabled it, so the client inherited an enabled compare; since `wsh/0246` a client's `%tick` write re-arms it. NetBSD 11.1 zeroes `%tick` in `cpu_initclocks()` and lowers `%pil` before it sets `ci_tick_ih`, and panicked early in about one boot in three (`data fault: pc=1011984 ... addr=0`, tt=4e). `SUNW,set-trap-table` now disables the compare and clears a pending tick interrupt, as Sun's OpenBoot 3.31 does when the client takes over ("NetBSD's early tick panic on sun4u") | not reported (the stale compare is upstream's too; only `wsh/0246` makes it fire) |
 | `0051-sparc64-the-ultra-5-10s-cs4231-on-the-ebus` | With pve-qemu `wsh/0331`'s fw_cfg key set (sun4u with an audiodev) the ebus gets a `SUNW,CS4231` node as OpenBoot 3.31 builds it on an Ultra 5/10 (`model` `SUNW,CS4231h`, four `reg` entries, `interrupts` 1 2, `dma-model` `eb2dma`, `aux1` `cdrom`, `aux2` `none`) at the I/O addresses QEMU uses under OpenBIOS (0x7000, 0x7100, 0x7110, 0x7120), and the `interrupt-map` entries for INO 0x23 and 0x24. Without the key nothing changes. See "Sound on sun4u" | not reported |
 | `0052-sparc32-a-dbri-node-on-the-ss-10-and-the-ss-20` | QEMU's SS-10 and SS-20 have the DBRI and its CS4215 (pve-qemu `wsh/0256`, `wsh/0285`-`0286`), but only Sun's PROMs made its node (from the chip's FCode), so under OpenBIOS no guest found the chip (`audioplay: cannot stat /dev/audio`). OpenBIOS now makes `SUNW,DBRIe` with the properties the 2.25 PROMs give it: `reg` (slot e offset `0x10000` on the SS-20, slot f `0x8010000` on the SS-10; 0x100 bytes), `intr` 0x39 0 and `interrupts` 5. The SS-20's sbus `ranges` gets slot e, which isn't probed for FCode (the chip's FCode PROM is at `0x1000`). The SS-20 PROM's other properties (`isdn-disabled`, `speaker`, the inputs and outputs) and the SS-10 and LX PROMs' `mmcodec` child are left out: no driver needs them. See "The DBRI under OpenBIOS" | not reported |
+| `0053-sparc64-a-register-as-it-is-with-pci-mapped-little-endian` | 0046 made `rw@`, `rl@`, `rw!` and `rl!` swap bytes on sparc64, so the Rage Pro's FCode got its little-endian registers as the card has them; the Creator3D's FCode then wrote its big-endian FBC registers swapped (QEMU: `drawop 0x8000000 not implemented`, no console). Now as OpenBoot does it: `rb@`-`rl!` load and store as they are, and the PCI node's FCode `map-in` (0046) maps with the TTE's IE bit, so the Rage Pro's FCode puts the same values on the bus as before. See "The Creator3D under OpenBIOS" | not reported |
+| `0054-sparc64-probe-the-upa-graphics-slot-for-a-card-with-fcode` | OpenBIOS didn't look at the UPA graphics slot (port 0x1e, `0x1fc.0000.0000`), so `-vga ffb` had no node and no console. After the PCI scan it now reads byte 0 there, as OpenBoot does, and runs a card's FCode in a new node under the root (`Probing UPA slot at 1e,0`): `/SUNW,ffb@1e,0` with the node OpenBoot builds from the same FCode, the console and the `screen` alias on it. An empty slot is a bus error (trap 0x32), which a new handler skips while the probe reads; the root gets `map-in`/`map-out` for the card's FCode. See "The Creator3D under OpenBIOS" | not reported |
 
 `0043-sun4v-add-the-sun4v-ldom-architecture` is the firmware of `-M sun4v-ldom` (`wsh/0325`; Tiago
 Costa's sun4v port of OpenBIOS, taken by LEMU in [LEMU `ad9980b6`](https://github.com/tenox7/lemu/commit/ad9980b6a1)). The Dockerfile builds it on its
@@ -578,6 +580,12 @@ the open drivers' view of the card: the `SUNW,ffb` node with the 16 register set
 colour (OpenBoot's `fb8-install` for the terminal state, then its own `draw-character`,
 `toggle-cursor`, scrolling and `draw-logo`). The Dockerfile tokenizes it into `QEMU,ffb.bin` in a
 step that may fail (`WARNING: QEMU,ffb.bin not built, ...`); QEMU patches the screen size into it.
+OpenBoot and, since 0054, OpenBIOS run it. Where the two differ the FCode does what works under
+both: OpenBIOS's `fontbytes` is the bytes of a whole glyph (OpenBoot's: of one line of it) and its
+`char-height` includes the line spacing, so the FCode works out a glyph's line size and line count
+from the font itself (the distance between two glyphs); and OpenBIOS's `fb8-install` clears the
+screen itself, a byte a pixel through the frame buffer address the FCode gives it (`dfb8r`, the red
+channel only), which leaves it black, so the FCode clears it again with the FBC.
 
 When QEMU updates `roms/openbios`, set `OPENBIOS_REF` to the new commit and check the patches.
 
@@ -8670,14 +8678,15 @@ FreeBSD on real hardware.
 
 ### The Creator3D (FFB) on sun4u (pve-qemu `wsh/0333`-`0334`, `wsh/0347`-`0348`, `openbios/ffb`, 2026-12-19)
 
-`-vga ffb` (qemu-server `vga: ffb`, with `bios: ultra5-obp-3.31.bin` only) puts a Creator3D in the
-Ultra's UPA graphics slot, port 0x1e at `0x1fc.0000.0000`. OpenBoot 3.31 reads byte 0 there, finds
-the FCode of `QEMU,ffb.bin` (`openbios/ffb/ffb.fth`) and runs it: `Probing UPA Slot at 1e,0
-SUNW,ffb`, then the banner with the logo and its console on the card, black on white, with the Sun
-keyboard. The device and the FCode are written for wsh-pve from the open drivers' view of the card
-(NetBSD `ffb.c`/`ffbreg.h`, OpenBSD `creator.c`, Linux `ffb.c`, XFree86 `sunffb`), with no LEMU or
-Sun code, so they could go to QEMU. OpenBIOS doesn't probe UPA: under it the card has no node and no
-console, and qemu-server refuses `vga: ffb` without OpenBoot.
+`-vga ffb` (qemu-server `vga: ffb`) puts a Creator3D in the Ultra's UPA graphics slot, port 0x1e at
+`0x1fc.0000.0000`. OpenBoot 3.31 reads byte 0 there, finds the FCode of `QEMU,ffb.bin`
+(`openbios/ffb/ffb.fth`) and runs it: `Probing UPA Slot at 1e,0 SUNW,ffb`, then the banner with the
+logo and its console on the card, black on white, with the Sun keyboard. The device and the FCode
+are written for wsh-pve from the open drivers' view of the card (NetBSD `ffb.c`/`ffbreg.h`, OpenBSD
+`creator.c`, Linux `ffb.c`, XFree86 `sunffb`), with no LEMU or Sun code, so they could go to QEMU.
+Since OpenBIOS 0053-0054 OpenBIOS probes the slot too and runs the same FCode (below, "The Creator3D
+under OpenBIOS"); before them it had no node and no console there, and qemu-server refused `vga:
+ffb` without OpenBoot.
 
 What runs on it (lab, 2026-12-19, OpenBoot 3.31, 512 or 1024 MB, `-vga ffb`):
 
@@ -8740,8 +8749,59 @@ to `wsh/0348`): passed in 446 s; pkgadd 10 s, Xsun answering 19 s after its star
 up in 188 s; xsetroot's `#ff8000` on the root window, xlogo 36% black, the xterm's `FFBTEXT` read by
 OCR. NetBSD 11.1's CD on the card is pixel for pixel the same screen with and without `wsh/0347`.
 
-Not done yet: OpenBSD's `creator`, Linux's `ffb`, the card under OpenBIOS (the UPA probe, its own
-PR), Solaris 10's packages, the e2e matrix case on qemu-server. Sun OpenGL: the next section.
+**The Creator3D under OpenBIOS** (OpenBIOS 0053-0054, 2026-12-20). OpenBIOS now probes the UPA
+graphics slot after the PCI scan, as OpenBoot does: it reads byte 0 of port 0x1e, and when that
+starts an FCode program (`QEMU,ffb.bin`) it makes a node under the root with unit address `1e,0`
+and runs the program in it (`Probing UPA slot at 1e,0`). What that needed:
+
+- an empty slot is a bus error: QEMU raises a data access error (trap 0x32) for a load from
+  unassigned physical space, which OpenBIOS's trap table sent to its generic handler for traps it
+  doesn't expect. A handler for trap 0x32 now skips the load while the probe reads (a flag set
+  around the one load) and reports any other as before. With `-vga std` or `none` QEMU logs one
+  bus error at `0x1fc00000000` and the boot goes on;
+- the root's `map-in`/`map-out`, which the card's FCode calls (`$call-parent`); the views are
+  mapped uncached, like OpenBIOS's other I/O;
+- `setup_video()` before the FCode runs, so `fb8-install` and the routines behind it are there, and
+  the size the FCode gives (as 0046 does for a PCI card's FCode);
+- `rb@`-`rl!` as they are (0053): 0046 made `rw@`/`rl@`/`rw!`/`rl!` swap bytes, for the Rage Pro's
+  little-endian registers, so the FFB's FCode wrote its big-endian FBC registers swapped (QEMU:
+  `ffb: drawop 0x8000000 not implemented`, nothing drawn). OpenBoot's r-words don't swap; the
+  parent's `map-in` gives the byte order. 0053 does the same: the PCI node's FCode `map-in` maps
+  with the TTE's IE bit (QEMU honours it), so the Rage Pro's FCode puts the same values on the bus.
+
+The node is the one OpenBoot builds from the same FCode. Compared property by property (OpenBIOS's
+`.properties` in the node, OpenBoot's after Stop-A, 1152x900): `name` `SUNW,ffb`, `device_type`
+`display`, `model` `SUNW,501-4788`, the 16 `reg` sets at `0x1fc` (`+0x0`, the DAC `+0x400000`, the
+FBC `+0x600000`, the frame buffer views; NetBSD's UCSR at `+0x600900` and FBCFG0 at `+0x610270`
+fall in them), `upa-portid` 0x1e, `interrupts` 1 (Solaris 9's root nexus panics in
+`rootnex_get_intr_impl` without it), `board_type` 0x33, `width` 1152, `height` 900, `v_freq` 66,
+`depth` 32 and `linebytes` 8192 under both; OpenBoot's has `character-set` `ISO8859-1` too, which
+its `fb8-install` adds. Both have `screen` = `/SUNW,ffb@1e,0`: OpenBIOS's `install-console` makes
+it from the first display node, and `output-device` `screen` puts the banner and the `0 >` prompt
+on the card, black on white, as OpenBoot's. With the FCode's two changes for OpenBIOS (above,
+`openbios/ffb/ffb.fth`) OpenBoot's banner, logo and console are as before.
+
+qemu-server: `vga: ffb` is no longer refused without OpenBoot. Under OpenBIOS it adds
+`sun-keyboard=on` to the machine, as with the Rage Pro: the console is on the card, and Solaris has
+no driver for the 8042's PS/2 keyboard (with it the boot says `consconfig_util_openvp failed: err
+6` and the console takes no input: root typed at `console login:` gets no `Password:`). OpenBoot's board has the Sun keyboard with any display.
+
+What runs on it under OpenBIOS (lab, 2026-12-20, `ffb-labbuild` QEMU with the series to
+`wsh/0348`, OpenBIOS from `openbios/` with 0001-0054, `-vga ffb`):
+
+| Guest | Result |
+| --- | --- |
+| OpenBIOS | `Probing UPA slot at 1e,0`, the banner and `0 >` on the card; the PS/2 keyboard (without `sun-keyboard=on`) types at the prompt |
+| NetBSD 11.1 CD | `nb111-cd-ffb-sparc64` (with `sun-keyboard=on`) passed in 48 s: `ffb0`, sysinst on the card, `b` typed on the Sun keyboard picks German; the same with the PS/2 keyboard passed too. With OpenBIOS 0001-0052 it fails: no node, the console on ttya |
+| Solaris 9 (stored disk) | `sol9-openbios-ffb` passed in 90 s: the boot messages and `console login:` on the card, root typed on the Sun keyboard gets `Password:`. `Can't find driver for console framebuffer` as under OpenBoot: SUNWffb isn't on the disk |
+| Solaris 9 with the FFB packages | `sol9-openbios-ffb-x` (`solaris-ffb-x.py`, `X=cde`) passed in 410 and 407 s, as `sol9-obp-ffb-x` under OpenBoot (420 s, with the new FCode): the DVD at `c0t2d0s0` as under OpenBoot, pkgadd 10 s, `ffb` attached, Xsun answering 19 s after its start, xsetroot's `#ff8000`, xlogo 36% black, the xterm's text by OCR, the CDE session up in 159 s (Help Viewer, File Manager, the front panel) |
+| OpenBSD 8.0 CD | `creator0`, `wsdisplay0 at creator0: console (std, sun emulation)` and the installer's `(I)nstall, (U)pgrade, (A)utoinstall or (S)hell?` on the card (screenshot); the case's OCR didn't match within 900 s: OpenBSD draws the text lines black on white over a black screen. Not run under OpenBoot on the card |
+| Debian 12 netinst CD | GRUB's menu on the card shows only part of its text (`Rescue mode`); its `color!` calls to the display fail (`call-method color! failed` on ttya: the FCode has no `color!`); Return boots, and Linux's `ffb` driver takes the console (its messages on the card, `haveged: command socket is listening at fd 3`), then the screen stays black: the installer's first screen didn't come within 900 s. Under OpenBoot on the card (`-vga ffb`, the same CD and scratch scenario) it ends on the same black screen, so it isn't OpenBIOS's |
+| OpenBoot 3.31 with the new FCode | `nb111-cd-obp-ffb` passed (54 s), `sol9-obp-ffb-x` passed (420 s); banner, logo and console as before |
+| The OpenBIOS sun4u cases without the card (regression, the same build) | all passed: `nb111-cd-sparc64`, `nb93-cd-sparc64`, `ob80-cd-sparc64`, `deb12-cd-sparc64`, `nb111-cd-vga-sparc64`, `nb111-disk-sparc64`, `sol7`/`sol8`/`sol9`/`sol10`/`debian7`/`freebsd124-openbios`, `sol10-cd-sparc64`, `debian13-sun4u-boot`, and the Rage Pro's `nb111-cd-ati-sparc64` (0053) |
+
+Not done yet: OpenBSD's `creator` under OpenBoot, Linux's `ffb`, Solaris 10's packages, the
+e2e matrix case on qemu-server. Sun OpenGL: the next section.
 
 ### The Creator3D's 3D pipeline: Sun OpenGL on sun4u (pve-qemu `wsh/0349`-`0350`, 2026-12-20)
 

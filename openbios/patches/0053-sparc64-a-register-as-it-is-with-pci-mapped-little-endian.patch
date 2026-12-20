@@ -1,0 +1,123 @@
+From: Hans Christian Winther-Sorensen <hc@wsh.no>
+Subject: [PATCH] sparc64: a register as it is, with PCI mapped little-endian
+ for a card's FCode
+
+Patch 0046 made rw@, rl@, rw! and rl! swap bytes on sparc64, so the
+Rage Pro's FCode got its little-endian PCI registers as the card has
+them. OpenBoot doesn't swap there: the r-words are plain loads and
+stores, and the parent's map-in gives the byte order. Its PCI mappings
+are little-endian, a UPA slave's (the Creator3D's FBC) big-endian. With
+the swap in rl! the Creator3D's FCode wrote its FBC registers
+byte-swapped: QEMU saw DRAWOP 0x08000000 for 0x8, and the console drew
+nothing.
+
+Do as OpenBoot does: rb@ to rl! read and write as they are, and the PCI
+bus node's map-in (0046, only a card's FCode calls it) maps with the
+TTE's IE bit, so loads and stores through it swap bytes. The Rage Pro's
+FCode gets the same values on the bus as before. OpenBIOS's own
+frame buffer routines write 8-bit pixels a byte at a time, which IE
+doesn't change; OpenBIOS's own Forth uses no r-words.
+---
+ drivers/pci.c         | 20 ++++++++++++++++++--
+ forth/device/other.fs | 14 ++++++++------
+ 2 files changed, 26 insertions(+), 8 deletions(-)
+
+diff --git a/drivers/pci.c b/drivers/pci.c
+index cccb3d2..1aa0f66 100644
+--- a/drivers/pci.c
++++ b/drivers/pci.c
+@@ -379,7 +379,14 @@ ob_pci_encode_unit(int *idx)
+ /* Map PCI MMIO or IO space from the BAR address. Note it is up to the caller
+    to understand whether the resulting address is in MEM or IO space and
+    use the appropriate accesses */
++static ucell ob_pci_map_mode(uint32_t ba, ucell size, ucell mode);
++
+ static ucell ob_pci_map(uint32_t ba, ucell size) {
++	return ob_pci_map_mode(ba, size, 0);
++}
++
++/* As ob_pci_map(), with extra translation mode bits */
++static ucell ob_pci_map_mode(uint32_t ba, ucell size, ucell mode) {
+ 	phys_addr_t phys;
+ 	uint32_t mask;
+ 	int flags, space_code;
+@@ -400,10 +407,11 @@ static ucell ob_pci_map(uint32_t ba, ucell size) {
+ 	virt = ofmem_claim_virt(-1, size, size);
+ #endif
+ 
+-	ofmem_map(phys, virt, size, ofmem_arch_io_translation_mode(phys));
++	ofmem_map(phys, virt, size, ofmem_arch_io_translation_mode(phys) | mode);
+ 
+ #else
+ 	virt = size;	/* Keep compiler quiet */
++	(void)mode;
+ 	virt = phys;
+ #endif
+ 
+@@ -491,6 +499,14 @@ ob_pci_config_l_store(int *idx)
+ 	pci_config_write32(ob_pci_cfg_dev(cfg), cfg & 0xff, POP());
+ }
+ 
++/*
++ * The TTE's IE bit (invert endianness): loads and stores through the
++ * mapping swap bytes. PCI is little-endian; OpenBoot maps it this way for
++ * a card's FCode, so rw@ to rl! (plain loads and stores) give a register's
++ * value as the card has it.
++ */
++#define SPARC64_TTE_IE		(1ULL << 59)
++
+ /* ( phys.lo phys.mid phys.hi size -- virt ) */
+ static void
+ ob_pci_map_in(int *idx)
+@@ -511,7 +527,7 @@ ob_pci_map_in(int *idx)
+ 		}
+ 		lo += bar;
+ 	}
+-	PUSH(ob_pci_map(lo, size));
++	PUSH(ob_pci_map_mode(lo, size, SPARC64_TTE_IE));
+ }
+ 
+ /* ( virt size -- ) */
+diff --git a/forth/device/other.fs b/forth/device/other.fs
+index d576eb9..a694809 100644
+--- a/forth/device/other.fs
++++ b/forth/device/other.fs
+@@ -58,18 +58,20 @@ defer (poke)
+ \ 5.3.7.2 Device-register access
+ 
+ [IFDEF] CONFIG_SPARC64
+-\ A card's registers, mapped in from little-endian PCI space: a value
+-\ read or written as the card has it (as OpenBoot's PCI mappings do)
++\ A device register, read or written as it is. The parent's map-in gives
++\ the byte order: the PCI bus maps little-endian, so a PCI card's FCode
++\ gets its registers' values as the card has them, and a UPA slave is
++\ big-endian, as OpenBoot has it.
+ : rb@    ( addr -- byte )
+   c@
+   ;
+ 
+ : rw@    ( waddr -- w )
+-  w@ wbflip
++  w@
+   ;
+ 
+ : rl@    ( qaddr -- quad )
+-  l@ lbflip
++  l@
+   ;
+ 
+ : rb!    ( byte addr -- )
+@@ -77,11 +79,11 @@ defer (poke)
+   ;
+ 
+ : rw!    ( w waddr -- )
+-  >r wbflip r> w!
++  w!
+   ;
+ 
+ : rl!    ( quad qaddr -- )
+-  >r lbflip r> l!
++  l!
+   ;
+ [ELSE]
+ : rb@    ( addr -- byte )
