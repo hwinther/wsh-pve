@@ -70,10 +70,10 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index bc240a0..c1034fb 100644
+index bc240a0..e5dbde4 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
-@@ -73,3 +73,277 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
+@@ -73,3 +73,279 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
  pve/0060-PVE-backup-vma-reader-fix-verbose-restore-of-disks-b.patch
  pve/0061-PVE-backup-vma-reader-keep-vmstate-data-at-its-offse.patch
  pve/0062-PVE-backup-pbs-process-chunks-in-parallel.patch
@@ -351,6 +351,8 @@ index bc240a0..c1034fb 100644
 +wsh/0350-tests-qtest-test-the-FFB-s-3D-pipeline-on-sun4u.patch
 +wsh/0351-hw-display-ffb-the-video-modes-of-a-Creator3D-Series.patch
 +wsh/0352-tests-qtest-test-the-FFB-s-video-modes-on-sun4u.patch
++wsh/0353-target-sparc-fp-fast-path.patch
++wsh/0354-tests-unit-test-sparc-fp-fast-path.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -80253,6 +80255,1070 @@ index 0000000..824a46b
 ++    qtest_add_func("/sun4u/ffb/wamask", test_wamask);
 +     return g_test_run();
 + }
+diff --git a/debian/patches/wsh/0353-target-sparc-fp-fast-path.patch b/debian/patches/wsh/0353-target-sparc-fp-fast-path.patch
+new file mode 100644
+index 0000000..d9c9ba7
+--- /dev/null
++++ b/debian/patches/wsh/0353-target-sparc-fp-fast-path.patch
+@@ -0,0 +1,765 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] target/sparc: use the host FPU for common floating-point operations
++
++Use the host FPU for nearest-even arithmetic, widening multiplication,
++conversions and comparisons on normal or zero operands. Use ordered
++TwoSum or a product residual to detect inexact and report it through the
++existing SPARC exception handler, including the deferred V8 trap.
++The new header shares the license of the SPARC helper it implements.
++
++Check the host control register on each call. Leave the host rounding,
++exception masks and denormal controls alone. Check the exponent range
++before trusting a fused residual, since a nonzero residual can round to
++zero if the product is too small.
++
++Set SPARC_FPU_FAST to 0 in target/sparc/fpu-fast.h and rebuild both
++emulators to measure the softfloat baseline.
++
++Signed-off-by: Hans Christian Winther-Sorensen <hc@wsh.no>
++---
++diff --git a/target/sparc/fop_helper.c b/target/sparc/fop_helper.c
++index 3ce1063..9f820ed 100644
++--- a/target/sparc/fop_helper.c
+++++ b/target/sparc/fop_helper.c
++@@ -20,7 +20,7 @@
++ #include "qemu/osdep.h"
++ #include "cpu.h"
++ #include "exec/helper-proto.h"
++-#include "fpu/softfloat.h"
+++#include "fpu-fast.h"
++ #if !defined(TARGET_SPARC64) && !defined(CONFIG_USER_ONLY)
++ #include "accel/tcg/cpu-loop.h"
++ #include "accel/tcg/cpu-ldst.h"
++@@ -137,58 +137,131 @@
++     env->fsr_cexc_ftt = cexc;
++ }
++ 
+++static inline void finish_fast_fp(CPUSPARCState *env, bool inexact,
+++                                  uintptr_t ra)
+++{
+++    if (inexact) {
+++        float_raise(float_flag_inexact, &env->fp_status);
+++    }
+++    check_ieee_exceptions(env, ra);
+++}
+++
++ float32 helper_fadds(CPUSPARCState *env, float32 src1, float32 src2)
++ {
++-    float32 ret = float32_add(src1, src2, &env->fp_status);
+++    float32 ret;
+++    bool inexact;
+++
+++    if (sparc_fpu_fast_enabled(&env->fp_status) &&
+++        fast_add32(src1, src2, &ret, &inexact)) {
+++        finish_fast_fp(env, inexact, GETPC());
+++        return ret;
+++    }
+++    ret = float32_add(src1, src2, &env->fp_status);
++     check_ieee_exceptions(env, GETPC());
++     return ret;
++ }
++ 
++ float32 helper_fsubs(CPUSPARCState *env, float32 src1, float32 src2)
++ {
++-    float32 ret = float32_sub(src1, src2, &env->fp_status);
+++    float32 ret;
+++    bool inexact;
+++
+++    if (sparc_fpu_fast_enabled(&env->fp_status) &&
+++        fast_sub32(src1, src2, &ret, &inexact)) {
+++        finish_fast_fp(env, inexact, GETPC());
+++        return ret;
+++    }
+++    ret = float32_sub(src1, src2, &env->fp_status);
++     check_ieee_exceptions(env, GETPC());
++     return ret;
++ }
++ 
++ float32 helper_fmuls(CPUSPARCState *env, float32 src1, float32 src2)
++ {
++-    float32 ret = float32_mul(src1, src2, &env->fp_status);
+++    float32 ret;
+++    bool inexact;
+++
+++    if (sparc_fpu_fast_enabled(&env->fp_status) &&
+++        fast_mul32(src1, src2, &ret, &inexact)) {
+++        finish_fast_fp(env, inexact, GETPC());
+++        return ret;
+++    }
+++    ret = float32_mul(src1, src2, &env->fp_status);
++     check_ieee_exceptions(env, GETPC());
++     return ret;
++ }
++ 
++ float32 helper_fdivs(CPUSPARCState *env, float32 src1, float32 src2)
++ {
++-    float32 ret = float32_div(src1, src2, &env->fp_status);
+++    float32 ret;
+++    bool inexact;
+++
+++    if (sparc_fpu_fast_enabled(&env->fp_status) &&
+++        fast_div32(src1, src2, &ret, &inexact)) {
+++        finish_fast_fp(env, inexact, GETPC());
+++        return ret;
+++    }
+++    ret = float32_div(src1, src2, &env->fp_status);
++     check_ieee_exceptions(env, GETPC());
++     return ret;
++ }
++ 
++ float64 helper_faddd(CPUSPARCState *env, float64 src1, float64 src2)
++ {
++-    float64 ret = float64_add(src1, src2, &env->fp_status);
+++    float64 ret;
+++    bool inexact;
+++
+++    if (sparc_fpu_fast_enabled(&env->fp_status) &&
+++        fast_add64(src1, src2, &ret, &inexact)) {
+++        finish_fast_fp(env, inexact, GETPC());
+++        return ret;
+++    }
+++    ret = float64_add(src1, src2, &env->fp_status);
++     check_ieee_exceptions(env, GETPC());
++     return ret;
++ }
++ 
++ float64 helper_fsubd(CPUSPARCState *env, float64 src1, float64 src2)
++ {
++-    float64 ret = float64_sub(src1, src2, &env->fp_status);
+++    float64 ret;
+++    bool inexact;
+++
+++    if (sparc_fpu_fast_enabled(&env->fp_status) &&
+++        fast_sub64(src1, src2, &ret, &inexact)) {
+++        finish_fast_fp(env, inexact, GETPC());
+++        return ret;
+++    }
+++    ret = float64_sub(src1, src2, &env->fp_status);
++     check_ieee_exceptions(env, GETPC());
++     return ret;
++ }
++ 
++ float64 helper_fmuld(CPUSPARCState *env, float64 src1, float64 src2)
++ {
++-    float64 ret = float64_mul(src1, src2, &env->fp_status);
+++    float64 ret;
+++    bool inexact;
+++
+++    if (sparc_fpu_fast_enabled(&env->fp_status) &&
+++        fast_mul64(src1, src2, &ret, &inexact)) {
+++        finish_fast_fp(env, inexact, GETPC());
+++        return ret;
+++    }
+++    ret = float64_mul(src1, src2, &env->fp_status);
++     check_ieee_exceptions(env, GETPC());
++     return ret;
++ }
++ 
++ float64 helper_fdivd(CPUSPARCState *env, float64 src1, float64 src2)
++ {
++-    float64 ret = float64_div(src1, src2, &env->fp_status);
+++    float64 ret;
+++    bool inexact;
+++
+++    if (sparc_fpu_fast_enabled(&env->fp_status) &&
+++        fast_div64(src1, src2, &ret, &inexact)) {
+++        finish_fast_fp(env, inexact, GETPC());
+++        return ret;
+++    }
+++    ret = float64_div(src1, src2, &env->fp_status);
++     check_ieee_exceptions(env, GETPC());
++     return ret;
++ }
++@@ -223,7 +296,15 @@
++ 
++ float64 helper_fsmuld(CPUSPARCState *env, float32 src1, float32 src2)
++ {
++-    float64 ret = float64_mul(float32_to_float64(src1, &env->fp_status),
+++    float64 ret;
+++    bool inexact;
+++
+++    if (sparc_fpu_fast_enabled(&env->fp_status) &&
+++        fast_widen_mul(src1, src2, &ret, &inexact)) {
+++        finish_fast_fp(env, inexact, GETPC());
+++        return ret;
+++    }
+++    ret = float64_mul(float32_to_float64(src1, &env->fp_status),
++                               float32_to_float64(src2, &env->fp_status),
++                               &env->fp_status);
++     check_ieee_exceptions(env, GETPC());
++@@ -242,14 +323,30 @@
++ /* Integer to float conversion.  */
++ float32 helper_fitos(CPUSPARCState *env, int32_t src)
++ {
++-    float32 ret = int32_to_float32(src, &env->fp_status);
+++    float32 ret;
+++    bool inexact;
+++
+++    if (sparc_fpu_fast_enabled(&env->fp_status) &&
+++        fast_i32_to_f32(src, &ret, &inexact)) {
+++        finish_fast_fp(env, inexact, GETPC());
+++        return ret;
+++    }
+++    ret = int32_to_float32(src, &env->fp_status);
++     check_ieee_exceptions(env, GETPC());
++     return ret;
++ }
++ 
++ float64 helper_fitod(CPUSPARCState *env, int32_t src)
++ {
++-    float64 ret = int32_to_float64(src, &env->fp_status);
+++    float64 ret;
+++    bool inexact;
+++
+++    if (sparc_fpu_fast_enabled(&env->fp_status) &&
+++        fast_i32_to_f64(src, &ret, &inexact)) {
+++        finish_fast_fp(env, inexact, GETPC());
+++        return ret;
+++    }
+++    ret = int32_to_float64(src, &env->fp_status);
++     check_ieee_exceptions(env, GETPC());
++     return ret;
++ }
++@@ -287,14 +384,30 @@
++ /* floating point conversion */
++ float32 helper_fdtos(CPUSPARCState *env, float64 src)
++ {
++-    float32 ret = float64_to_float32(src, &env->fp_status);
+++    float32 ret;
+++    bool inexact;
+++
+++    if (sparc_fpu_fast_enabled(&env->fp_status) &&
+++        fast_f64_to_f32(src, &ret, &inexact)) {
+++        finish_fast_fp(env, inexact, GETPC());
+++        return ret;
+++    }
+++    ret = float64_to_float32(src, &env->fp_status);
++     check_ieee_exceptions(env, GETPC());
++     return ret;
++ }
++ 
++ float64 helper_fstod(CPUSPARCState *env, float32 src)
++ {
++-    float64 ret = float32_to_float64(src, &env->fp_status);
+++    float64 ret;
+++    bool inexact;
+++
+++    if (sparc_fpu_fast_enabled(&env->fp_status) &&
+++        fast_f32_to_f64(src, &ret, &inexact)) {
+++        finish_fast_fp(env, inexact, GETPC());
+++        return ret;
+++    }
+++    ret = float32_to_float64(src, &env->fp_status);
++     check_ieee_exceptions(env, GETPC());
++     return ret;
++ }
++@@ -330,14 +443,30 @@
++ /* Float to integer conversion.  */
++ int32_t helper_fstoi(CPUSPARCState *env, float32 src)
++ {
++-    int32_t ret = float32_to_int32_round_to_zero(src, &env->fp_status);
+++    int32_t ret;
+++    bool inexact;
+++
+++    if (sparc_fpu_fast_enabled(&env->fp_status) &&
+++        fast_f32_to_i32(src, &ret, &inexact)) {
+++        finish_fast_fp(env, inexact, GETPC());
+++        return ret;
+++    }
+++    ret = float32_to_int32_round_to_zero(src, &env->fp_status);
++     check_ieee_exceptions(env, GETPC());
++     return ret;
++ }
++ 
++ int32_t helper_fdtoi(CPUSPARCState *env, float64 src)
++ {
++-    int32_t ret = float64_to_int32_round_to_zero(src, &env->fp_status);
+++    int32_t ret;
+++    bool inexact;
+++
+++    if (sparc_fpu_fast_enabled(&env->fp_status) &&
+++        fast_f64_to_i32(src, &ret, &inexact)) {
+++        finish_fast_fp(env, inexact, GETPC());
+++        return ret;
+++    }
+++    ret = float64_to_int32_round_to_zero(src, &env->fp_status);
++     check_ieee_exceptions(env, GETPC());
++     return ret;
++ }
++@@ -376,14 +505,30 @@
++ 
++ float32 helper_fsqrts(CPUSPARCState *env, float32 src)
++ {
++-    float32 ret = float32_sqrt(src, &env->fp_status);
+++    float32 ret;
+++    bool inexact;
+++
+++    if (sparc_fpu_fast_enabled(&env->fp_status) &&
+++        fast_sqrt32(src, &ret, &inexact)) {
+++        finish_fast_fp(env, inexact, GETPC());
+++        return ret;
+++    }
+++    ret = float32_sqrt(src, &env->fp_status);
++     check_ieee_exceptions(env, GETPC());
++     return ret;
++ }
++ 
++ float64 helper_fsqrtd(CPUSPARCState *env, float64 src)
++ {
++-    float64 ret = float64_sqrt(src, &env->fp_status);
+++    float64 ret;
+++    bool inexact;
+++
+++    if (sparc_fpu_fast_enabled(&env->fp_status) &&
+++        fast_sqrt64(src, &ret, &inexact)) {
+++        finish_fast_fp(env, inexact, GETPC());
+++        return ret;
+++    }
+++    ret = float64_sqrt(src, &env->fp_status);
++     check_ieee_exceptions(env, GETPC());
++     return ret;
++ }
++@@ -505,25 +650,45 @@
++ 
++ uint32_t helper_fcmps(CPUSPARCState *env, float32 src1, float32 src2)
++ {
++-    FloatRelation r = float32_compare_quiet(src1, src2, &env->fp_status);
+++    FloatRelation r;
+++
+++    if (!sparc_fpu_fast_enabled(&env->fp_status) ||
+++        !fast_cmp32(src1, src2, &r)) {
+++        r = float32_compare_quiet(src1, src2, &env->fp_status);
+++    }
++     return finish_fcmp(env, r, GETPC());
++ }
++ 
++ uint32_t helper_fcmpes(CPUSPARCState *env, float32 src1, float32 src2)
++ {
++-    FloatRelation r = float32_compare(src1, src2, &env->fp_status);
+++    FloatRelation r;
+++
+++    if (!sparc_fpu_fast_enabled(&env->fp_status) ||
+++        !fast_cmp32(src1, src2, &r)) {
+++        r = float32_compare(src1, src2, &env->fp_status);
+++    }
++     return finish_fcmp(env, r, GETPC());
++ }
++ 
++ uint32_t helper_fcmpd(CPUSPARCState *env, float64 src1, float64 src2)
++ {
++-    FloatRelation r = float64_compare_quiet(src1, src2, &env->fp_status);
+++    FloatRelation r;
+++
+++    if (!sparc_fpu_fast_enabled(&env->fp_status) ||
+++        !fast_cmp64(src1, src2, &r)) {
+++        r = float64_compare_quiet(src1, src2, &env->fp_status);
+++    }
++     return finish_fcmp(env, r, GETPC());
++ }
++ 
++ uint32_t helper_fcmped(CPUSPARCState *env, float64 src1, float64 src2)
++ {
++-    FloatRelation r = float64_compare(src1, src2, &env->fp_status);
+++    FloatRelation r;
+++
+++    if (!sparc_fpu_fast_enabled(&env->fp_status) ||
+++        !fast_cmp64(src1, src2, &r)) {
+++        r = float64_compare(src1, src2, &env->fp_status);
+++    }
++     return finish_fcmp(env, r, GETPC());
++ }
++ 
++diff --git a/target/sparc/fpu-fast.h b/target/sparc/fpu-fast.h
++new file mode 100644
++index 0000000..1d808c1
++--- /dev/null
+++++ b/target/sparc/fpu-fast.h
++@@ -0,0 +1,388 @@
+++/*
+++ * SPARC host floating-point arithmetic
+++ *
+++ * Copyright (c) 2026 Hans Christian Winther-Sorensen
+++ * SPDX-License-Identifier: LGPL-2.1-or-later
+++ */
+++#ifndef TARGET_SPARC_FPU_FAST_H
+++#define TARGET_SPARC_FPU_FAST_H
+++
+++#include "fpu/softfloat.h"
+++#include <float.h>
+++#include <math.h>
+++
+++/* Set to 0 and rebuild for a softfloat baseline. */
+++#define SPARC_FPU_FAST 1
+++
+++static inline bool sparc_fpu_fast_host(void)
+++{
+++#if defined(__FAST_MATH__) || FLT_EVAL_METHOD != 0 || FLT_RADIX != 2 || \
+++    FLT_MANT_DIG != 24 || DBL_MANT_DIG != 53 || \
+++    FLT_MAX_EXP != 128 || DBL_MAX_EXP != 1024
+++    return false;
+++#elif defined(__x86_64__) && defined(__SSE2__)
+++    uint32_t mxcsr;
+++
+++    asm volatile("stmxcsr %0" : "=m" (mxcsr));
+++    /* Require all exceptions masked, nearest-even, and neither FTZ nor DAZ. */
+++    return (mxcsr & 0xffc0) == 0x1f80;
+++#elif defined(__aarch64__)
+++    uint64_t fpcr;
+++
+++    asm volatile("mrs %0, fpcr" : "=r" (fpcr));
+++    /* Check rounding, exception enables, FZ, AH and FIZ. */
+++    return !(fpcr & 0x01c09f03);
+++#else
+++    return false;
+++#endif
+++}
+++
+++static inline bool sparc_fpu_fast_enabled(const float_status *status)
+++{
+++    return SPARC_FPU_FAST &&
+++           get_float_rounding_mode(status) == float_round_nearest_even &&
+++           !get_flush_inputs_to_zero(status) && !get_flush_to_zero(status) &&
+++           sparc_fpu_fast_host();
+++}
+++
+++static inline float host_float32(float32 bits)
+++{
+++    float value;
+++
+++    memcpy(&value, &bits, sizeof(value));
+++    return value;
+++}
+++
+++static inline double host_float64(float64 bits)
+++{
+++    double value;
+++
+++    memcpy(&value, &bits, sizeof(value));
+++    return value;
+++}
+++
+++static inline float32 guest_float32(float value)
+++{
+++    float32 bits;
+++
+++    memcpy(&bits, &value, sizeof(bits));
+++    return bits;
+++}
+++
+++static inline float64 guest_float64(double value)
+++{
+++    float64 bits;
+++
+++    memcpy(&bits, &value, sizeof(bits));
+++    return bits;
+++}
+++
+++static inline bool safe_result32(double result)
+++{
+++    double magnitude = fabs(result);
+++
+++    return magnitude == 0 || (magnitude >= 2 * FLT_MIN && magnitude < FLT_MAX);
+++}
+++
+++static inline bool safe_result64(double result)
+++{
+++    double magnitude = fabs(result);
+++
+++    return magnitude == 0 || (magnitude >= 2 * DBL_MIN && magnitude < DBL_MAX);
+++}
+++
+++/*
+++ * Ordered TwoSum (FastTwoSum): with |x| >= |y|, (sum - x) is exact
+++ * and y - (sum - x) is the rounding error. In particular, sum - x
+++ * cannot overflow when x and y have opposite signs.
+++ */
+++static inline bool fast_add32(float32 a, float32 b, float32 *r, bool *inexact)
+++{
+++    float x, y, sum;
+++
+++    if (!float32_is_zero_or_normal(a) || !float32_is_zero_or_normal(b)) {
+++        return false;
+++    }
+++    if (float32_abs(a) < float32_abs(b)) {
+++        x = host_float32(b);
+++        y = host_float32(a);
+++    } else {
+++        x = host_float32(a);
+++        y = host_float32(b);
+++    }
+++    sum = x + y;
+++    if (!safe_result32(sum)) {
+++        return false;
+++    }
+++    *inexact = y != sum - x;
+++    *r = guest_float32(sum);
+++    return true;
+++}
+++
+++static inline bool fast_add64(float64 a, float64 b, float64 *r, bool *inexact)
+++{
+++    double x, y, sum;
+++
+++    if (!float64_is_zero_or_normal(a) || !float64_is_zero_or_normal(b)) {
+++        return false;
+++    }
+++    if (float64_abs(a) < float64_abs(b)) {
+++        x = host_float64(b);
+++        y = host_float64(a);
+++    } else {
+++        x = host_float64(a);
+++        y = host_float64(b);
+++    }
+++    sum = x + y;
+++    if (!safe_result64(sum)) {
+++        return false;
+++    }
+++    *inexact = y != sum - x;
+++    *r = guest_float64(sum);
+++    return true;
+++}
+++
+++static inline bool fast_sub32(float32 a, float32 b, float32 *r, bool *inexact)
+++{
+++    return fast_add32(a, float32_chs(b), r, inexact);
+++}
+++
+++static inline bool fast_sub64(float64 a, float64 b, float64 *r, bool *inexact)
+++{
+++    return fast_add64(a, float64_chs(b), r, inexact);
+++}
+++
+++/* Binary32 products are exact in binary64, including their full range. */
+++static inline bool fast_widen_mul(float32 a, float32 b, float64 *r,
+++                                  bool *inexact)
+++{
+++    if (!float32_is_zero_or_normal(a) || !float32_is_zero_or_normal(b)) {
+++        return false;
+++    }
+++    *r = guest_float64((double)host_float32(a) * host_float32(b));
+++    *inexact = false;
+++    return true;
+++}
+++
+++static inline bool fast_mul32(float32 a, float32 b, float32 *r, bool *inexact)
+++{
+++    float64 wide;
+++    double product;
+++    float rounded;
+++
+++    if (!fast_widen_mul(a, b, &wide, inexact)) {
+++        return false;
+++    }
+++    product = host_float64(wide);
+++    if (!safe_result32(product)) {
+++        return false;
+++    }
+++    rounded = product;
+++    if (fabsf(rounded) == FLT_MAX) {
+++        return false;
+++    }
+++    *inexact = rounded != product;
+++    *r = guest_float32(rounded);
+++    return true;
+++}
+++
+++static inline bool fast_div32(float32 a, float32 b, float32 *r, bool *inexact)
+++{
+++    float x, y, quotient;
+++
+++    if (!float32_is_zero_or_normal(a) || !float32_is_normal(b)) {
+++        return false;
+++    }
+++    x = host_float32(a);
+++    y = host_float32(b);
+++    quotient = x / y;
+++    if (!safe_result32(quotient) || (quotient == 0 && x != 0)) {
+++        return false;
+++    }
+++    *inexact = (double)quotient * y != x;
+++    *r = guest_float32(quotient);
+++    return true;
+++}
+++
+++static inline bool fast_sqrt32(float32 a, float32 *r, bool *inexact)
+++{
+++    float x, root;
+++
+++    if (!float32_is_zero_or_normal(a)) {
+++        return false;
+++    }
+++    x = host_float32(a);
+++    if (x < 0) {
+++        return false;
+++    }
+++    root = sqrtf(x);
+++    *inexact = (double)root * root != x;
+++    *r = guest_float32(root);
+++    return true;
+++}
+++
+++/*
+++ * A product of two 53-bit significands can have 106 bits. Keep the
+++ * product (or the value it approximates) far enough from underflow
+++ * that cancellation in the fused residual cannot round a nonzero
+++ * residual to zero. The bound applies to x*y, quotient*y and root*root.
+++ */
+++#define SPARC_FPU_MIN_RESIDUAL_SCALE (1.0 / 0x1p900)
+++
+++static inline bool fast_mul64(float64 a, float64 b, float64 *r, bool *inexact)
+++{
+++    double x, y, product;
+++
+++    if (!float64_is_zero_or_normal(a) || !float64_is_zero_or_normal(b)) {
+++        return false;
+++    }
+++    x = host_float64(a);
+++    y = host_float64(b);
+++    product = x * y;
+++    if (product == 0) {
+++        if (x != 0 && y != 0) {
+++            return false;
+++        }
+++    } else if (fabs(product) < SPARC_FPU_MIN_RESIDUAL_SCALE ||
+++               !safe_result64(product)) {
+++        return false;
+++    }
+++    *inexact = fma(x, y, -product) != 0;
+++    *r = guest_float64(product);
+++    return true;
+++}
+++
+++static inline bool fast_div64(float64 a, float64 b, float64 *r, bool *inexact)
+++{
+++    double x, y, quotient;
+++
+++    if (!float64_is_zero_or_normal(a) || !float64_is_normal(b)) {
+++        return false;
+++    }
+++    x = host_float64(a);
+++    y = host_float64(b);
+++    if (x != 0 && fabs(x) < SPARC_FPU_MIN_RESIDUAL_SCALE) {
+++        return false;
+++    }
+++    quotient = x / y;
+++    if (!safe_result64(quotient) || (quotient == 0 && x != 0)) {
+++        return false;
+++    }
+++    *inexact = fma(-quotient, y, x) != 0;
+++    *r = guest_float64(quotient);
+++    return true;
+++}
+++
+++static inline bool fast_sqrt64(float64 a, float64 *r, bool *inexact)
+++{
+++    double x, root;
+++
+++    if (!float64_is_zero_or_normal(a)) {
+++        return false;
+++    }
+++    x = host_float64(a);
+++    if (x != 0 && x < SPARC_FPU_MIN_RESIDUAL_SCALE) {
+++        return false;
+++    }
+++    root = sqrt(x);
+++    *inexact = fma(-root, root, x) != 0;
+++    *r = guest_float64(root);
+++    return true;
+++}
+++
+++static inline bool fast_i32_to_f32(int32_t a, float32 *r, bool *inexact)
+++{
+++    float result = a;
+++
+++    *inexact = (double)result != a;
+++    *r = guest_float32(result);
+++    return true;
+++}
+++
+++static inline bool fast_i32_to_f64(int32_t a, float64 *r, bool *inexact)
+++{
+++    *inexact = false;
+++    *r = guest_float64(a);
+++    return true;
+++}
+++
+++static inline bool fast_f64_to_f32(float64 a, float32 *r, bool *inexact)
+++{
+++    double x;
+++    float result;
+++
+++    if (!float64_is_zero_or_normal(a)) {
+++        return false;
+++    }
+++    x = host_float64(a);
+++    if (!safe_result32(x)) {
+++        return false;
+++    }
+++    result = x;
+++    if (fabsf(result) == FLT_MAX) {
+++        return false;
+++    }
+++    *inexact = result != x;
+++    *r = guest_float32(result);
+++    return true;
+++}
+++
+++static inline bool fast_f32_to_f64(float32 a, float64 *r, bool *inexact)
+++{
+++    if (!float32_is_zero_or_normal(a)) {
+++        return false;
+++    }
+++    *inexact = false;
+++    *r = guest_float64(host_float32(a));
+++    return true;
+++}
+++
+++static inline bool fast_trunc_i32(double x, int32_t *r, bool *inexact)
+++{
+++    if (x < INT32_MIN || x > INT32_MAX) {
+++        return false;
+++    }
+++    *r = (int32_t)x;
+++    *inexact = *r != x;
+++    return true;
+++}
+++
+++static inline bool fast_f32_to_i32(float32 a, int32_t *r, bool *inexact)
+++{
+++    return float32_is_zero_or_normal(a) &&
+++           fast_trunc_i32(host_float32(a), r, inexact);
+++}
+++
+++static inline bool fast_f64_to_i32(float64 a, int32_t *r, bool *inexact)
+++{
+++    return float64_is_zero_or_normal(a) &&
+++           fast_trunc_i32(host_float64(a), r, inexact);
+++}
+++
+++static inline FloatRelation fast_compare(double x, double y)
+++{
+++    if (x == y) {
+++        return float_relation_equal;
+++    }
+++    return x < y ? float_relation_less : float_relation_greater;
+++}
+++
+++static inline bool fast_cmp32(float32 a, float32 b, FloatRelation *r)
+++{
+++    if (!float32_is_zero_or_normal(a) || !float32_is_zero_or_normal(b)) {
+++        return false;
+++    }
+++    *r = fast_compare(host_float32(a), host_float32(b));
+++    return true;
+++}
+++
+++static inline bool fast_cmp64(float64 a, float64 b, FloatRelation *r)
+++{
+++    if (!float64_is_zero_or_normal(a) || !float64_is_zero_or_normal(b)) {
+++        return false;
+++    }
+++    *r = fast_compare(host_float64(a), host_float64(b));
+++    return true;
+++}
+++
+++#endif
+diff --git a/debian/patches/wsh/0354-tests-unit-test-sparc-fp-fast-path.patch b/debian/patches/wsh/0354-tests-unit-test-sparc-fp-fast-path.patch
+new file mode 100644
+index 0000000..037a155
+--- /dev/null
++++ b/debian/patches/wsh/0354-tests-unit-test-sparc-fp-fast-path.patch
+@@ -0,0 +1,287 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/unit: compare SPARC host FPU results with softfloat
++
++Compare result bits and exception flags with a fresh softfloat status
++for every accepted input. Cover randomized operands, pairs with matching
++or nearby exponents, and the boundaries for tiny and huge results.
++
++Signed-off-by: Hans Christian Winther-Sorensen <hc@wsh.no>
++---
++diff --git a/tests/unit/meson.build b/tests/unit/meson.build
++index 885df4c..c2a8fa9 100644
++--- a/tests/unit/meson.build
+++++ b/tests/unit/meson.build
++@@ -52,6 +52,12 @@
++   'test-envlist': [],
++ }
++ 
+++if 'sparc-softmmu' in target_dirs or 'sparc64-softmmu' in target_dirs
+++  tests += {
+++    'test-sparc-fpu-fast': [files('../../fpu/softfloat.c')],
+++  }
+++endif
+++
++ if have_system or have_tools
++   tests += {
++     'test-qmp-event': [testqapi],
++diff --git a/tests/unit/test-sparc-fpu-fast.c b/tests/unit/test-sparc-fpu-fast.c
++new file mode 100644
++index 0000000..99b29a7
++--- /dev/null
+++++ b/tests/unit/test-sparc-fpu-fast.c
++@@ -0,0 +1,255 @@
+++/*
+++ * Differential tests for SPARC host floating-point arithmetic.
+++ *
+++ * Copyright (c) 2026 Hans Christian Winther-Sorensen
+++ * SPDX-License-Identifier: GPL-2.0-or-later
+++ */
+++
+++#include "qemu/osdep.h"
+++#include "target/sparc/fpu-fast.h"
+++#include <fenv.h>
+++
+++static void compare_result(const char *op, uint64_t a, uint64_t b,
+++                           uint64_t actual, bool inexact, uint64_t expected,
+++                           int flags)
+++{
+++    int actual_flags = inexact ? float_flag_inexact : 0;
+++
+++    if (actual != expected || actual_flags != flags) {
+++        g_error("%s (%016" PRIx64 ", %016" PRIx64 "): "
+++                "host=%016" PRIx64 " flags=%x soft=%016" PRIx64 " flags=%x",
+++                op, a, b, actual, actual_flags, expected, flags);
+++    }
+++}
+++
+++#define CHECK_FAST(TYPE, FAST, SOFT, A, B)                               \
+++    do {                                                                \
+++        TYPE actual;                                                    \
+++        bool inexact;                                                   \
+++        if (FAST) {                                                     \
+++            float_status status = { 0 };                                \
+++            TYPE expected = (SOFT);                                     \
+++            compare_result(#FAST, A, B, actual, inexact, expected,       \
+++                           get_float_exception_flags(&status));         \
+++        }                                                               \
+++    } while (0)
+++
+++#define CHECK_BIN(TYPE, OP, WIDTH, A, B)                                 \
+++    CHECK_FAST(TYPE, fast_##OP##WIDTH(A, B, &actual, &inexact),           \
+++               TYPE##_##OP(A, B, &status), A, B)
+++
+++static float64 soft_widen_mul(float32 a, float32 b, float_status *status)
+++{
+++    return float64_mul(float32_to_float64(a, status),
+++                       float32_to_float64(b, status), status);
+++}
+++
+++static void check32(float32 a, float32 b)
+++{
+++    FloatRelation relation;
+++
+++    CHECK_BIN(float32, add, 32, a, b);
+++    CHECK_BIN(float32, sub, 32, a, b);
+++    CHECK_BIN(float32, mul, 32, a, b);
+++    CHECK_BIN(float32, div, 32, a, b);
+++    CHECK_FAST(float32, fast_sqrt32(a, &actual, &inexact),
+++               float32_sqrt(a, &status), a, 0);
+++    CHECK_FAST(float64, fast_widen_mul(a, b, &actual, &inexact),
+++               soft_widen_mul(a, b, &status), a, b);
+++    CHECK_FAST(float64, fast_f32_to_f64(a, &actual, &inexact),
+++               float32_to_float64(a, &status), a, 0);
+++    CHECK_FAST(int32_t, fast_f32_to_i32(a, &actual, &inexact),
+++               float32_to_int32_round_to_zero(a, &status), a, 0);
+++
+++    if (fast_cmp32(a, b, &relation)) {
+++        float_status status = { 0 };
+++
+++        g_assert_cmpint(relation, ==, float32_compare(a, b, &status));
+++        g_assert_cmpint(relation, ==, float32_compare_quiet(a, b, &status));
+++        g_assert_cmpint(get_float_exception_flags(&status), ==, 0);
+++    }
+++}
+++
+++static void check64(float64 a, float64 b)
+++{
+++    FloatRelation relation;
+++
+++    CHECK_BIN(float64, add, 64, a, b);
+++    CHECK_BIN(float64, sub, 64, a, b);
+++    CHECK_BIN(float64, mul, 64, a, b);
+++    CHECK_BIN(float64, div, 64, a, b);
+++    CHECK_FAST(float64, fast_sqrt64(a, &actual, &inexact),
+++               float64_sqrt(a, &status), a, 0);
+++    CHECK_FAST(float32, fast_f64_to_f32(a, &actual, &inexact),
+++               float64_to_float32(a, &status), a, 0);
+++    CHECK_FAST(int32_t, fast_f64_to_i32(a, &actual, &inexact),
+++               float64_to_int32_round_to_zero(a, &status), a, 0);
+++
+++    if (fast_cmp64(a, b, &relation)) {
+++        float_status status = { 0 };
+++
+++        g_assert_cmpint(relation, ==, float64_compare(a, b, &status));
+++        g_assert_cmpint(relation, ==, float64_compare_quiet(a, b, &status));
+++        g_assert_cmpint(get_float_exception_flags(&status), ==, 0);
+++    }
+++}
+++
+++static void check_int(int32_t a)
+++{
+++    CHECK_FAST(float32, fast_i32_to_f32(a, &actual, &inexact),
+++               int32_to_float32(a, &status), a, 0);
+++    CHECK_FAST(float64, fast_i32_to_f64(a, &actual, &inexact),
+++               int32_to_float64(a, &status), a, 0);
+++}
+++
+++static bool have_fast_host(void)
+++{
+++    if (!sparc_fpu_fast_host()) {
+++        g_test_skip("Host floating-point mode does not support the fast path");
+++        return false;
+++    }
+++    return true;
+++}
+++
+++static void test_edges(void)
+++{
+++    static const uint32_t edge32[] = {
+++        0, 1, 0x007fffff, 0x00800000, 0x00ffffff, 0x01000000, 0x01000001,
+++        0x337fffff, 0x33800000, 0x33800001, 0x3e800000, 0x3effffff,
+++        0x3f000000, 0x3f800000, 0x3f800001, 0x40000000, 0x40400000,
+++        0x40800000, 0x4effffff, 0x4f000000, 0x7e800000, 0x7effffff,
+++        0x7f000000, 0x7f7ffffe, 0x7f7fffff, 0x7f800000, 0x7f800001,
+++        0x7fc00000,
+++    };
+++    static const uint64_t edge64[] = {
+++        0, 1, 0x000fffffffffffff, 0x0010000000000000, 0x0010000000000002,
+++        0x001fffffffffffff, 0x0020000000000000, 0x0020000000000001,
+++        0x07afffffffffffff, 0x07b0000000000000, 0x07b0000000000001,
+++        0x3690000000000000, 0x3810000000000000, 0x3820000000000000,
+++        0x3c9fffffffffffff, 0x3ca0000000000000, 0x3ca0000000000001,
+++        0x3fd0000000000000, 0x3fd0000000000001, 0x3fe0000000000000,
+++        0x3ff0000000000000, 0x3ff0000000000001, 0x4000000000000000,
+++        0x4008000000000000, 0x4010000000000000, 0x41dfffffffc00000,
+++        0x41e0000000000000, 0x47efffffdfffffff, 0x47efffffe0000000,
+++        0x7fc0000000000000, 0x7fdfffffffffffff, 0x7fe0000000000000,
+++        0x7feffffffffffffe, 0x7fefffffffffffff, 0x7ff0000000000000,
+++        0x7ff0000000000001, 0x7ff8000000000000,
+++    };
+++    static const int32_t integers[] = {
+++        INT32_MIN, INT32_MIN + 1, -16777217, -16777216, -1, 0, 1,
+++        16777216, 16777217, INT32_MAX - 1, INT32_MAX,
+++    };
+++
+++    if (!have_fast_host()) {
+++        return;
+++    }
+++    for (size_t i = 0; i < ARRAY_SIZE(edge32) * 2; i++) {
+++        uint32_t a = edge32[i / 2] | ((uint32_t)(i % 2) << 31);
+++
+++        for (size_t j = 0; j < ARRAY_SIZE(edge32) * 2; j++) {
+++            uint32_t b = edge32[j / 2] | ((uint32_t)(j % 2) << 31);
+++
+++            check32(a, b);
+++        }
+++    }
+++    for (size_t i = 0; i < ARRAY_SIZE(edge64) * 2; i++) {
+++        uint64_t a = edge64[i / 2] | ((uint64_t)(i % 2) << 63);
+++
+++        for (size_t j = 0; j < ARRAY_SIZE(edge64) * 2; j++) {
+++            uint64_t b = edge64[j / 2] | ((uint64_t)(j % 2) << 63);
+++
+++            check64(a, b);
+++        }
+++    }
+++    for (size_t i = 0; i < ARRAY_SIZE(integers); i++) {
+++        check_int(integers[i]);
+++    }
+++}
+++
+++static void test_random(void)
+++{
+++    g_autoptr(GRand) rng = g_rand_new_with_seed(0x5a4c);
+++    const uint32_t exponent32 = 0x7f800000;
+++    const uint64_t exponent64 = 0x7ff0000000000000;
+++
+++    if (!have_fast_host()) {
+++        return;
+++    }
+++    for (size_t i = 0; i < 250000; i++) {
+++        uint32_t a = g_rand_int(rng);
+++        uint32_t b = g_rand_int(rng);
+++        uint64_t c = ((uint64_t)g_rand_int(rng) << 32) | g_rand_int(rng);
+++        uint64_t d = ((uint64_t)g_rand_int(rng) << 32) | g_rand_int(rng);
+++
+++        check32(a, b);
+++        check64(c, d);
+++        check32(a, (a & exponent32) | (b & ~exponent32));
+++        check64(c, (c & exponent64) | (d & ~exponent64));
+++        check_int((int32_t)a);
+++    }
+++}
+++
+++static void test_guards(void)
+++{
+++    float_status status = { 0 };
+++    float32 r32;
+++    float64 r64;
+++    bool inexact;
+++    int original_round;
+++
+++    if (!have_fast_host()) {
+++        return;
+++    }
+++
+++    g_assert_true(fast_add32(0x3f800000, 0x33800000, &r32, &inexact));
+++    g_assert_cmphex(r32, ==, 0x3f800000);
+++    g_assert_true(inexact);
+++    g_assert_true(fast_div64(guest_float64(1), guest_float64(3),
+++                             &r64, &inexact));
+++    g_assert_true(inexact);
+++    g_assert_true(fast_sqrt64(guest_float64(4), &r64, &inexact));
+++    g_assert_false(inexact);
+++    g_assert_false(fast_div32(0x3f800000, 0, &r32, &inexact));
+++    g_assert_false(fast_add32(0x7f800001, 0, &r32, &inexact));
+++    g_assert_false(fast_add32(1, 0x3f800000, &r32, &inexact));
+++    g_assert_false(fast_add32(0x00800000, 0, &r32, &inexact));
+++    g_assert_false(fast_add32(0x7f7fffff, 0, &r32, &inexact));
+++    g_assert_false(fast_f64_to_f32(0x47efffffdfffffff, &r32, &inexact));
+++    /* The product is 2^-1001. */
+++    g_assert_false(fast_mul64(0x20b0000000000000, 0x20a0000000000000,
+++                             &r64, &inexact));
+++    /* These div and sqrt residuals round to zero despite inexact results. */
+++    g_assert_false(fast_div64(0x0020000000000000, 0x3fd0000000000001,
+++                             &r64, &inexact));
+++    g_assert_false(fast_sqrt64(0x0010000000000002, &r64, &inexact));
+++    /* The residual guard accepts exactly 2^-900. */
+++    g_assert_true(fast_sqrt64(0x07b0000000000000, &r64, &inexact));
+++    g_assert_false(inexact);
+++
+++    if (SPARC_FPU_FAST) {
+++        g_assert_true(sparc_fpu_fast_enabled(&status));
+++        set_float_rounding_mode(float_round_up, &status);
+++        g_assert_false(sparc_fpu_fast_enabled(&status));
+++        set_float_rounding_mode(float_round_nearest_even, &status);
+++        set_flush_inputs_to_zero(true, &status);
+++        g_assert_false(sparc_fpu_fast_enabled(&status));
+++        set_flush_inputs_to_zero(false, &status);
+++        set_flush_to_zero(true, &status);
+++        g_assert_false(sparc_fpu_fast_enabled(&status));
+++    }
+++
+++    original_round = fegetround();
+++    g_assert_cmpint(fesetround(FE_UPWARD), ==, 0);
+++    g_assert_false(sparc_fpu_fast_host());
+++    g_assert_cmpint(fesetround(original_round), ==, 0);
+++    g_assert_true(sparc_fpu_fast_host());
+++}
+++
+++int main(int argc, char **argv)
+++{
+++    g_test_init(&argc, &argv, NULL);
+++    g_test_add_func("/sparc-fpu/edges", test_edges);
+++    g_test_add_func("/sparc-fpu/random", test_random);
+++    g_test_add_func("/sparc-fpu/guards", test_guards);
+++    return g_test_run();
+++}
 diff --git a/debian/pve-qemu-kvm.lintian-overrides b/debian/pve-qemu-kvm.lintian-overrides
 index 6fb5116..799c744 100644
 --- a/debian/pve-qemu-kvm.lintian-overrides
