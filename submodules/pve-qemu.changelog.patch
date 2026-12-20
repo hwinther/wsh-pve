@@ -1,8 +1,14 @@
 diff --git a/debian/changelog b/debian/changelog
-index 9da9d72..8ae31fd 100644
+index 9da9d72..657d14a 100644
 --- a/debian/changelog
 +++ b/debian/changelog
-@@ -1,10 +1,585 @@
+@@ -1,10 +1,591 @@
++pve-qemu-kvm (11.1.3-4+wsh85) trixie; urgency=medium
++
++  * feat(sun4u): the Creator3D's real video modes (vga ffb,res=) (#787)
++
++ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Sun, 20 Dec 2026 14:46:11 +0000
++
 +pve-qemu-kvm (11.1.3-4+wsh84) trixie; urgency=medium
 +
 +  * Refresh patches: pve-qemu
