@@ -2056,7 +2056,7 @@ index 5eb784c4..43bb720b 100644
          },
          formulas: {
 diff --git a/www/manager6/qemu/DisplayEdit.js b/www/manager6/qemu/DisplayEdit.js
-index 3f583adb..b0216737 100644
+index 3f583adb..1adb3c6d 100644
 --- a/www/manager6/qemu/DisplayEdit.js
 +++ b/www/manager6/qemu/DisplayEdit.js
 @@ -4,6 +4,16 @@ Ext.define('PVE.qemu.DisplayInputPanel', {
