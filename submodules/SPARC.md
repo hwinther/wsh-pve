@@ -279,6 +279,10 @@ maintains the patches.
 | `0350-tests-qtest-test-the-FFB-s-3D-pipeline-on-sun4u` | `sun4u-ffb-test` cases `triangle-z`, `gouraud`, `strip-fan`, `buffers`, `fastfill-bw` and `ddline` for 0349: 18 cases in all, the 6 new ones fail without 0349 | ours | not proposed yet |
 | `0351-hw-display-ffb-the-video-modes-of-a-Creator3D-Series` | The card was one size (1152x900 or 1280x1024, `-g`) and `v_freq` 66 whatever the DAC was set to. It now has the video modes of the real board, a Creator3D Series 3 (501-4788, FFB2+): 640x480 to 1280x1024 at standard resolution (buffers A, B, C: double buffering and Z) and 1440x900 to 1920x1200x75 at high resolution (one buffer, no Z); properties `width`, `height` and the new `refresh` pick it, any other is refused with the list. At reset the DAC's PLL, pixel format (4/2:1, 8/2:1 high), user control, timing generator (as NetBSD's `ffb_set_vmode` converts a mode) and FBCFG0's resolution field are as the PROM leaves them, and the FCode's `v_freq` follows; the screen follows the timing generator, so a guest that sets a mode resizes it. At high resolution B is A and there is no C (writes to B land in A, no Z or Y test, C reads 0), and window IDs (XE 11) go through the X plane mask alone, as Xsun writes them there with the WID plane mask 0. The DAC's window address mask (`0x3153`) is applied, reset to 0x3f: Xsun sets 0x1f at high resolution, and its 8-bit windows showed as true colour without it. Not modelled: stereo and the interlaced modes | ours | not proposed yet |
 | `0352-tests-qtest-test-the-FFB-s-video-modes-on-sun4u` | `sun4u-ffb-test` cases `mode-default`, `mode-max`, `mode-size-only`, `mode-refused`, `mode-follow`, `res-high` and `wamask` for 0351: 25 cases in all, the 7 new ones fail without it | ours | not proposed yet |
+| `0360-hw-display-ffb-keep-3D-buffers-at-high-resolution` | `sun-ffb.hires-3d=on` selects the standard FBC buffer layout while keeping high-resolution DAC timings. Solaris 9 then uses hardware back and depth buffers at 1920x1200. The default keeps the physical board's buffer layout. The setting travels in an optional migration subsection. | ours | not proposed yet |
+| `0361-tests-qtest-cover-FFB-high-resolution-3D-buffers` | `sun4u-ffb-test` adds `hires-3d` for FBCFG0 in both register sets, the DAC configuration, buffer C rejection and readback, and switching from A to B and back at 1920x1200. | ours | not proposed yet |
+| `0362-hw-display-ffb-blend-triangles-with-source-alpha` | Triangle alpha interpolation and additive BLENDC factors against each selected buffer's destination colour. In-flight vertex alpha migrates in an optional subsection. | ours | not proposed yet |
+| `0363-tests-qtest-cover-FFB-triangle-blending` | `sun4u-ffb-test` adds `triangle-blend` for pixel results with different destination colours in A and B. | ours | not proposed yet |
 
 The ESCC, cg3, SunOS idle, `%fsr` (0026) and CS4231 sound (0028-0029) patches are by Antoni Sawicki, from [LEMU](https://github.com/tenox7/lemu), a QEMU
 fork for vintage machines (GPLv2, like QEMU). LEMU states that its code won't be sent to QEMU, so we
@@ -8885,11 +8889,10 @@ reference; no Sun code was read or copied:
 - FASTFILL BLOCK started by BW, with BW as the width: the window's unaligned edge when it clears
   (Mesa's driver does the same).
 
-The FFB has no texture unit and the model has none; `glaze_notexture` is the demo that needs
-none. Not modelled: line patterns, AADOT and AALINE, depth cueing, blending in triangles,
-stencil operations, the match and magnitude tests on buffers A and B (logged as unimplemented
-and passed); none was seen in these traces. The kernel driver's context switch reads and writes
-the FBC's state registers (0x100-0x3fc), which the model keeps.
+The FFB has no texture unit. `glaze_notexture` exercises the untextured geometry path.
+Those initial traces did not show line patterns, AADOT, AALINE, depth cueing, blending,
+stencil operations, or colour-buffer magnitude and match tests. The kernel driver's context
+switch reads and writes the FBC's state registers (0x100-0x3fc), which the model keeps.
 
 What runs (lab, 2026-12-20, OpenBoot 3.31, 1024 MB, `-vga ffb`, Xsun at depth 8 with no window
 manager):
@@ -8924,8 +8927,37 @@ pixel check (3 colours in `ogl_install_check`'s window). With QEMU built from th
 (`X=cde`) passed as before (xsetroot's colour, xlogo 36% black, `FFBTEXT` by OCR, CDE's front
 panel) and NetBSD 11.1's CD reached sysinst on the card (`nb111-cd-obp-ffb`).
 
-Not done yet: Solaris 10's OpenGL 1.3 and 1.5, stencil operations,
-AALINE and AADOT (glaze's anti-aliased lines, `a`), depth cueing and fog (`f`), blending (`b`).
+#### FFB hardware operations and OpenGL fallbacks
+
+- Mesa's FFB driver selects `AALINE` for smoothed lines and `AADOT` for smoothed points. It
+  falls back to software for polygon smoothing. [Mesa primitive selection](https://sources.debian.org/src/mesa/7.7.1-6/src/mesa/drivers/dri/ffb/ffb_tris.c)
+- The FFB can interpolate vertex alpha and blend with source-alpha factors. Mesa programs
+  PPC's alpha-blend enable and BLENDC's factors for the additive equation. Other equations
+  use software. [Mesa blend state](https://sources.debian.org/src/mesa/7.7.1-6/src/mesa/drivers/dri/ffb/ffb_state.c)
+  [Mesa vertex submission](https://sources.debian.org/src/mesa/7.7.1-6/src/mesa/drivers/dri/ffb/ffb_tritmp.h)
+- The FFB has depth-cueing registers. Mesa's driver falls back to software for OpenGL fog.
+  The FFB2+ also has stencil control for the four Y bits in buffer C. Mesa enables hardware
+  stencil on that board revision. [Mesa fog and stencil state](https://sources.debian.org/src/mesa/7.7.1-6/src/mesa/drivers/dri/ffb/ffb_state.c)
+
+At 1920x1200x75 with the hardware buffer layout enabled, Glaze's blend control writes
+`BLENDC=0x1b`, enables PPC ABE, and submits vertices with `ALPHA=0x1ff00000` alongside the
+RGB channels. Patches 0362–0363 implement the triangle blend after the depth test and test
+the resulting pixels. The existing smart-aperture font path also uses alpha blending.
+The before and after shaded-image checks counted 21,153 and 15,196 distinct colours in
+the rotating blend scene. The blended image shows the rear panels through the ball.
+Glaze's own frame timer had a median of 38.5 FPS in both runs across the tested scenes,
+including periods of FFB tracing.
+
+Both Glaze fog colours submit triangles with PPC depth cueing enabled
+(`PPC=0x0007a0b0`). Sun's Creator3D pipeline thus uses the depth-cueing hardware for
+these cases. In outline mode, Glaze switches from `DDLINE` (drawop 4) to `AALINE`
+(drawop 5) when antialiasing is enabled. The aliased outline had 12,381 colours and
+the unimplemented antialiased outline only showed the background and cursor. Implementing
+the line coverage filter and depth-cue coefficients remains open, as does stencil. The
+scanned Ultra Pack demo executables had no direct imports of `glStencilFunc` or
+`glStencilOp`.
+
+Solaris 10's OpenGL 1.3 and 1.5 and `glxgears` remain untested.
 
 ### The Creator3D's video modes (pve-qemu `wsh/0351`-`0352`, qemu-server, pve-manager, 2026-12-20)
 
@@ -9016,12 +9048,44 @@ Labs (`e2e/sparc` on the runner: Sun's OpenBoot 3.31, the stored Solaris 9 insta
 | `sol9-obp-ffb-gl`, `FFB_RES=1920x1200x75` | 1920x1200x75 | passed: Sun's OpenGL says `Creator, VIS` and still double buffering with a 28-bit depth buffer; 0.95 FPS, 34885 colours; before the change to XE 11 its window was grey (256 colours) |
 | `nb111-cd-obp-ffb`, `nb111-cd-obp-ffb-max` | 1152x900x66, 1920x1200x75 | passed: sysinst's menu on the ffb console, at the mode's size |
 
-`ffbconfig -prconf` at 1920x1200 says `Type: double-buffered FFB2+ with Z-buffer`, `Board: rev 2
-(Vertical)`, `DAC: Brooktree 9070, version 3 (Pac2)`, `Monitor Sense ID: 0 (Sun 15" monitor)` and
-`Current resolution setting: 1920x1200x75 Hi-res`. Not run: `sol9-openbios-ffb` (no OpenBIOS
-build with `wsh/0054` here). At high resolution, Sun OpenGL still reports double buffering and
-a 28-bit depth buffer. The model has one colour buffer and no Z buffer in those modes. Correct
-OpenGL buffer use at high resolution remains an open item.
+#### High-resolution OpenGL buffers in Solaris 9 (`wsh/0360`–`0361`)
+
+The Solaris driver reads the expansion strap byte (`0x33`), FBC ID (`0x800`), 3D-RAM ID
+(`0x2fc`), DAC ID and user control, and the FBCFG0 resolution field through kernel offset
+`0x270` at attach. Tracing `ffbconfig -prconf` separately with `truss` shows framebuffer
+ioctls and reads of the strap byte. `Type: double-buffered FFB2+ with Z-buffer` describes the
+installed board. Sun's Frame Buffer FAQ shows that same type alongside a 1920x1200 Hi-res
+mode on real hardware. The XFree86 board table also identifies `board_type` `0x33` as the
+FFB2+ Vertical Creator3D. [Sun Frame Buffer FAQ](https://www.sunhelp.org/faq/FrameBuffer.html)
+[XFree86 board table](https://fossies.org/linux/xorg-server/hw/xfree86/common/xf86sbusBus.c)
+
+By default FBCFG0 reports `0x30` at 1920x1200 and `ffbconfig` adds `Hi-res` to the current
+resolution. Sun OpenGL 1.2.2 selects `Creator, VIS` and still offers a direct context, double
+buffering and 28-bit depth. The OpenGL implementation provides the latter two in software
+and writes the result through the framebuffer aperture. Enabling the DAC's double-buffer
+bit in isolation leaves the OpenGL path unchanged.
+
+`-global sun-ffb.hires-3d=on` enables the emulated A, B and C banks at high resolutions.
+FBCFG0 reports `0x20` through both user and kernel mappings and the DAC retains the 8/2:1
+pixel format and high-resolution timing. `ffbconfig` reports the same board type and
+`Current resolution setting: 1920x1200x75`. Sun OpenGL selects `Creator-3D, VIS`.
+In the trace, the install check alternates FBC writes to A+C and B+C with CMP less-than on C.
+The DAC shadow WID lookup alternates `0x4130` and `0xc130` and transfers the entry to the
+active table. A main migration stream retains its physical layout until reset. A migration
+with the property enabled retains the extended layout through the optional subsection.
+
+Solaris 9 with OpenBoot 3.31 and Sun OpenGL 1.2.2 at 1920x1200x75. Both settings passed
+the shaded-image checks and reported direct GLX, double buffering and 28-bit depth.
+`OIC_BUFFERS=software` or `hardware` in `solaris-ffb-gl.py` checks which buffer path
+produced the image by tracing a second run.
+
+| Setting | `ffbconfig` current resolution | OIC FPS through 0361 | OIC window colours | Glaze window colours |
+| --- | --- | ---: | ---: | ---: |
+| `hires-3d=off` | `1920x1200x75 Hi-res` | 18.11 | 13,175 | 20,782 |
+| `hires-3d=on` | `1920x1200x75` | 70.52 | 13,042 | 31,072 |
+
+After 0362–0363, the hardware path passed again. An isolated OIC repeat measured
+65.13 FPS and 19,166 colours in its window.
 
 Not changed, as nothing open shows the real values: the FBC's device ID (`0x800`), the node's
 `interrupts` (one; real boards are said to have more), `fcode_version`, `fbc_reg_id` and `ramdac_rev`

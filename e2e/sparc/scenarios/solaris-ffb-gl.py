@@ -20,13 +20,14 @@ The disk is changed (packages are added): give it a copy of install-sol9-sun4u.r
   DEMOS       a directory holding Glaze/glaze_notexture (Sun's OpenGL demos, as on the Ultra Pack
               CD's OGLDemos): put on a CD of its own and run for DEMO_SECONDS; "" skips it  ("")
   DEMO_SECONDS  seconds glaze_notexture runs before the screenshot  (60)
+  OIC_BUFFERS   expected OpenGL buffer path, hardware or software  (trace check skipped)
 
 and those of solaris-ffb-x.py (PRODUCT, PKGS, CD_DEV).
 
 The checks: ogl_install_check reports a direct context with OpenGL rendering, double buffering and a
-28-bit depth buffer (its detail report), and its window (640x426 at the top left, no window manager)
-holds a shaded image: many colours, not the flat clear colour. glaze_notexture's window likewise.
-Metrics (result.json): gl_pkgadd_s, oic_fps (the calibration's frames per second), x_s.
+28-bit depth buffer. GLX reports those capabilities with either hardware or software buffers. The
+ogl_install_check window (640x426 at the top left, no window manager) and the glaze_notexture window
+both hold a shaded image. Metrics include oic_renderer and oic_fps from ogl_install_check's report.
 """
 import importlib
 import os
@@ -34,16 +35,22 @@ import re
 import subprocess
 import time
 
-from _sparc64 import ffb_size, login, power_off, shell
+from _sparc64 import login, power_off, shell
 
 ffbx = importlib.import_module("solaris-ffb-x")
 
 DEFAULTS = {**ffbx.DEFAULTS, "X": "", "GL_PRODUCT": "SW_Supp_CD/OpenGL_1.2.2/Product",
             "GL_PKGS": "SUNWglh SUNWglrt SUNWglrtu SUNWglrtx SUNWglsr SUNWglsrz SUNWglsrx SUNWffbgl SUNWffbgx",
-            "OIC_SECONDS": "90", "DEMOS": "", "DEMO_SECONDS": "60"}
-qemu_args = ffbx.qemu_args
+            "OIC_SECONDS": "90", "OIC_BUFFERS": "", "DEMOS": "", "DEMO_SECONDS": "60"}
 OIC = (640, 426)     # ogl_install_check's window at 0,0
 GLAZE = (500, 500)   # glaze_notexture's window at 0,0 (-geometry)
+
+
+def qemu_args(v, out):
+    args = ffbx.qemu_args(v, out)
+    if v["OIC_BUFFERS"] and not v.get("TRACE"):
+        args += ["-trace", "ffb_exp_read", "-D", os.path.join(out, "trace.log")]
+    return args
 
 
 def add_gl(m, v):
@@ -72,23 +79,68 @@ def install_check(m, v):
     secs = int(v["OIC_SECONDS"])
     out = ffbx.check(m, f"cd /usr/openwin/demo/GL; (sleep {secs}; pkill ogl_install) & ./ogl_install_check; cd /",
                      r"FPS", "ogl_install_check's frame rate", secs + 300)
-    w, h = ffb_size(v)
     depth = re.search(r"Depth Buffer \(GLX_DEPTH_SIZE\) = (\d+) bits", out)
+    renderer = re.search(r"OpenGL Renderer:\s+([^\n]+)", out)
     m.metrics["oic_double"] = bool(re.search(r"Double Buffering in use", out))
     m.metrics["oic_depth_bits"] = int(depth.group(1)) if depth else 0
     m.metrics["oic_direct"] = bool(re.search(r"Context is direct", out))
-    checks = [(r"Context is direct", "a direct context"), (r"OpenGL Rendering in use", "OpenGL rendering")]
-    if w <= 1280 and h <= 1024:
-        # not in a high resolution mode, where A and B are one buffer and there is no C (what Sun's
-        # OpenGL then says of its buffers is in the metrics above, not checked)
-        checks += [(r"Double Buffering in use", "double buffering"),
-                   (r"Depth Buffer \(GLX_DEPTH_SIZE\) = 28 bits", "the 28-bit depth buffer")]
-    for pattern, what in checks:
-        if not re.search(pattern, out):
-            raise AssertionError(f"ogl_install_check: no {what} ({pattern!r})")
+    m.metrics["oic_renderer"] = renderer.group(1).strip() if renderer else ""
+    if not m.metrics["oic_direct"] or "OpenGL Rendering in use" not in out:
+        raise AssertionError("ogl_install_check: no direct OpenGL rendering")
+    if not m.metrics["oic_double"] or m.metrics["oic_depth_bits"] != 28:
+        raise AssertionError("ogl_install_check: expected double buffering and 28-bit depth")
     fps = re.findall(r"frames in [\d.]+ seconds -- ([\d.]+) FPS", out)
     if fps:
         m.metrics["oic_fps"] = float(fps[-1])
+
+
+def check_oic_buffers(m, expected):
+    """Sample a separate run so MMIO tracing does not affect the measured frame rate."""
+    path = os.path.join(m.out, "trace.log")
+    events = ["ffb_triangle", "ffb_dac_write", "ffb_view_write"]
+    sample = [ev for ev in events
+              if m.qmp.cmd("trace-event-get-state", name=ev)[0]["state"] == "disabled"]
+    start = os.path.getsize(path) if os.path.exists(path) else 0
+    for event in sample:
+        m.qmp.cmd("trace-event-set-state", name=event, enable=True)
+    try:
+        time.sleep(0.4)
+    finally:
+        for event in sample:
+            m.qmp.cmd("trace-event-set-state", name=event, enable=False)
+
+    depth_banks = set()
+    windows = {}
+    writes = 0
+    transfers = 0
+    with open(path, "rb") as trace:
+        trace.seek(start)
+        for line in trace.read(os.path.getsize(path) - start).splitlines():
+            triangle = re.search(rb"ffb_triangle .* fbc (0x[0-9a-f]+) cmp (0x[0-9a-f]+)", line)
+            if triangle:
+                fbc, cmp = (int(value, 16) for value in triangle.groups())
+                if fbc & 0x80000000 and (cmp & 0x870000) == 0x870000:
+                    depth_banks.add(fbc & 0x60000000)
+            lookup = re.search(rb"ffb_dac_write (0x32[0-3][0-9a-f]) <- (0x[0-9a-f]+)", line)
+            if lookup:
+                addr, value = (int(item, 16) for item in lookup.groups())
+                windows.setdefault(addr, set()).add(bool(value & 0x8000))
+            if b"ffb_dac_write 0x3150 <- 0x00000002" in line:
+                transfers += 1
+            if b"ffb_view_write" in line:
+                writes += 1
+
+    swapped = any(len(banks) == 2 for banks in windows.values()) and transfers > 0
+    m.metrics["oic_hw_swap"] = swapped
+    m.metrics["oic_hw_depth_banks"] = len(depth_banks)
+    m.metrics["oic_fb_writes"] = writes
+    if expected == "hardware" and swapped and {0x20000000, 0x40000000} <= depth_banks:
+        return
+    if expected == "software" and writes and not swapped and not depth_banks:
+        return
+    raise AssertionError(f"ogl_install_check expected {expected} buffers, observed "
+                         f"{len(depth_banks)} depth-tested colour banks, swap={swapped}, "
+                         f"{writes} framebuffer writes")
 
 
 def install_check_shot(m, v):
@@ -97,7 +149,11 @@ def install_check_shot(m, v):
     secs = int(v["OIC_SECONDS"])
     shell(m, f"cd /usr/openwin/demo/GL; (sleep {secs}; pkill ogl_install) & "
              f"(./ogl_install_check > /tmp/oic.out 2>&1 &); cd /")
-    time.sleep(min(secs - 10, 60))
+    draw_start = time.monotonic()
+    if v["OIC_BUFFERS"]:
+        time.sleep(3)
+        check_oic_buffers(m, v["OIC_BUFFERS"])
+    time.sleep(max(0, min(secs - 10, 60) - (time.monotonic() - draw_start)))
     png = m.snap("ogl_install_check")["fb_png"]
     shaded(m, png, OIC, "oic")
     time.sleep(max(secs - 60, 10) + 5)
@@ -136,7 +192,7 @@ def run(m, v):
     login(m, v, int(v["TIMEOUT"]))
     ffbx.add_packages(m, v)
     add_gl(m, v)
-    ffbx.attach(m)
+    ffbx.attach(m, v)
     ffbx.start_x(m, v)
     install_check(m, v)
     install_check_shot(m, v)

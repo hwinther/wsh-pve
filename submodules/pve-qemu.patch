@@ -70,10 +70,10 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index bc240a0..39f54d1 100644
+index bc240a0..0428ed5 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
-@@ -73,3 +73,284 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
+@@ -73,3 +73,288 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
  pve/0060-PVE-backup-vma-reader-fix-verbose-restore-of-disks-b.patch
  pve/0061-PVE-backup-vma-reader-keep-vmstate-data-at-its-offse.patch
  pve/0062-PVE-backup-pbs-process-chunks-in-parallel.patch
@@ -358,6 +358,10 @@ index bc240a0..39f54d1 100644
 +wsh/0357-hw-display-ffb-raise-the-vertical-retrace-interrupt.patch
 +wsh/0358-tests-qtest-cover-FFB-vertical-retrace-on-sun4u.patch
 +wsh/0359-hw-display-ffb-draw-triangles-faster.patch
++wsh/0360-hw-display-ffb-keep-3D-buffers-at-high-resolution.patch
++wsh/0361-tests-qtest-cover-FFB-high-resolution-3D-buffers.patch
++wsh/0362-hw-display-ffb-blend-triangles-with-source-alpha.patch
++wsh/0363-tests-qtest-cover-FFB-triangle-blending.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -82242,6 +82246,584 @@ index 0000000..70b3b86
 ++    qtest_add_func("/sun4u/ffb/vblank-migrate", test_vblank_migrate);
 +     return g_test_run();
 + }
+diff --git a/debian/patches/wsh/0360-hw-display-ffb-keep-3D-buffers-at-high-resolution.patch b/debian/patches/wsh/0360-hw-display-ffb-keep-3D-buffers-at-high-resolution.patch
+new file mode 100644
+index 0000000..15326c4
+--- /dev/null
++++ b/debian/patches/wsh/0360-hw-display-ffb-keep-3D-buffers-at-high-resolution.patch
+@@ -0,0 +1,162 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: hw/display/ffb: keep 3D buffers at high resolution
++
++Solaris 9's driver reads the FBCFG0 resolution field during attach.
++With that field set to high resolution, ffbconfig reports Hi-res and
++Sun OpenGL uses software back and depth buffers. The board type reported
++by ffbconfig describes the hardware. Traces at 1920x1200 include the
++0x33 strapping byte, FBCFG0 and DAC user control. Setting the DAC's
++double-buffer bit alone leaves Sun OpenGL on the software buffer path.
++
++Default to the physical Creator3D layout. With hires-3d=on use the
++standard-resolution FBC layout even with high-resolution DAC timings.
++This exposes the separate A, B and C banks the model already allocates
++and lets Solaris select its Creator3D hardware path. Migrate that
++choice in an optional subsection. Older streams keep their buffer
++layout until reset. No Sun code is used.
++
++diff --git a/hw/display/ffb.c b/hw/display/ffb.c
++index 8ee7acf..b63cd7a 100644
++--- a/hw/display/ffb.c
+++++ b/hw/display/ffb.c
++@@ -31,7 +31,9 @@
++  * resolution field 3; single buffered, no Z): there a write to buffer B goes
++  * to A, the Z buffer is neither tested nor written, window IDs are written
++  * through the X plane mask alone (not the WID plane mask) and the window
++- * lookup's buffer B bit shows A. The start mode (properties width, height
+++ * lookup's buffer B bit shows A. The hires-3d property lets the emulated
+++ * board use the standard-resolution FBC buffer layout with these timings.
+++ * The start mode (properties width, height
++  * and refresh) is set up at reset as the card's PROM sets it: the DAC's PLL,
++  * pixel format, user control and timing generator, and FBCFG0; the FCode
++  * gives the size and refresh as the node's width, height and v_freq. The
++@@ -390,6 +392,8 @@
++ 
++     /* the start mode (properties), and the size the screen has now */
++     uint16_t cfg_width, cfg_height, cfg_refresh;
+++    bool cfg_hires_3d;
+++    bool hires_3d;
++     const FFBMode *mode;
++     uint16_t width, height;
++ 
++@@ -433,6 +437,16 @@
++ static inline bool ffb_res_high(FFBState *s)
++ {
++     return (s->fbc_regs[FBC_FBCFG0 / 4] & FBCFG0_RES_MASK) == FBCFG0_RES_HIGH;
+++}
+++
+++/* One FBCFG0 is visible through the user and kernel register sets. */
+++static void ffb_write_fbcfg0(FFBState *s, uint32_t val)
+++{
+++    if (s->hires_3d && (val & FBCFG0_RES_MASK) == FBCFG0_RES_HIGH) {
+++        val = (val & ~FBCFG0_RES_MASK) | FBCFG0_RES_STD;
+++    }
+++    s->fbc_regs[FBC_FBCFG0 / 4] = s->kregs[FBC_FBCFG0 / 4] = val;
+++    s->redraw = true;
++ }
++ 
++ /* ---- pixels ------------------------------------------------------------ */
++@@ -1391,9 +1405,8 @@
++         s->poly_n = 0;
++         break;
++     case FBC_FBCFG0:
++-        s->kregs[FBC_FBCFG0 / 4] = val;
++-        s->redraw = true;
++-        break;
+++        ffb_write_fbcfg0(s, val);
+++        return;
++     }
++     s->fbc_regs[(addr & (FFB_REGS_SIZE - 1)) / 4] = val;
++     if ((s->fbc_regs[FBC_DRAWOP / 4] & 0xff) == DRAWOP_TRIANGLE) {
++@@ -1607,9 +1620,7 @@
++     trace_ffb_kreg_write(addr, val);
++     s->kregs[(addr & (FFB_REGS_SIZE - 1)) / 4] = val;
++     if (addr == FBC_FBCFG0) {
++-        /* one configuration register, seen in both sets */
++-        s->fbc_regs[FBC_FBCFG0 / 4] = val;
++-        s->redraw = true;
+++        ffb_write_fbcfg0(s, val);
++     } else if ((addr & (FFB_REGS_SIZE - 1)) == KREG_VINT) {
++         s->kregs[KREG_VINT / 4] &= ~KREG_VINT_SEEN;
++         if (val & KREG_VINT_SEEN) {
++@@ -2183,8 +2194,10 @@
++ 
++     s->dac_ppll = ffb_pll_value(m->hz * htotal * vtotal);
++     s->dac_pfctrl = high ? DAC_PFC_821 : DAC_PFC_421;
++-    s->dac_uctrl = DAC_UCTRL_OVERLAY |
++-                   (high ? 0 : DAC_UCTRL_DOUBLE | DAC_UCTRL_WMODE_S8);
+++    s->dac_uctrl = DAC_UCTRL_OVERLAY | (high ? 0 : DAC_UCTRL_WMODE_S8);
+++    if (!high || s->hires_3d) {
+++        s->dac_uctrl |= DAC_UCTRL_DOUBLE;
+++    }
++     t[TG_VBE] = m->vsync - 1 + m->vbp;
++     t[TG_VBS] = t[TG_VBE] + m->h;
++     t[TG_VSE] = m->vsync - 1;
++@@ -2196,8 +2209,7 @@
++     t[TG_HRE] = t[TG_HSS] - t[TG_HSE] - 1;
++     t[TG_HCE] = t[TG_HBS] - 4;
++     t[TG_HCS] = t[TG_HBE] - 4;
++-    s->fbc_regs[FBC_FBCFG0 / 4] = s->kregs[FBC_FBCFG0 / 4] =
++-        high ? FBCFG0_RES_HIGH : FBCFG0_RES_STD;
+++    ffb_write_fbcfg0(s, high ? FBCFG0_RES_HIGH : FBCFG0_RES_STD);
++ }
++ 
++ /*
++@@ -2501,6 +2513,7 @@
++     qemu_irq_lower(s->vbl_irq);
++     s->poly_n = 0;
++     s->tri_n = 0;
+++    s->hires_3d = s->cfg_hires_3d;
++     /* the start mode, as the PROM sets it up */
++     ffb_set_mode(s, s->mode);
++     ffb_follow_timing(s);
++@@ -2517,6 +2530,8 @@
++ 
++     timer_del(s->vbl_timer);
++     s->vbl_seen = false;
+++    /* Streams from before hires-3d used the physical buffer layout. */
+++    s->hires_3d = false;
++     return 0;
++ }
++ 
++@@ -2553,6 +2568,24 @@
++     .fields = (const VMStateField[]) {
++         VMSTATE_BOOL(vbl_seen, FFBState),
++         VMSTATE_TIMER_PTR(vbl_timer, FFBState),
+++        VMSTATE_END_OF_LIST()
+++    }
+++};
+++
+++static bool ffb_hires_3d_needed(void *opaque)
+++{
+++    FFBState *s = opaque;
+++
+++    return s->hires_3d;
+++}
+++
+++static const VMStateDescription vmstate_ffb_hires_3d = {
+++    .name = "sun-ffb/hires-3d",
+++    .version_id = 1,
+++    .minimum_version_id = 1,
+++    .needed = ffb_hires_3d_needed,
+++    .fields = (const VMStateField[]) {
+++        VMSTATE_BOOL(hires_3d, FFBState),
++         VMSTATE_END_OF_LIST()
++     }
++ };
++@@ -2603,6 +2636,7 @@
++     },
++     .subsections = (const VMStateDescription * const []) {
++         &vmstate_ffb_vblank,
+++        &vmstate_ffb_hires_3d,
++         NULL
++     }
++ };
++@@ -2612,6 +2646,7 @@
++     DEFINE_PROP_UINT16("height", FFBState, cfg_height, 900),
++     /* 0: 66 Hz at 1152x900 (Sun's default), else the size's highest rate */
++     DEFINE_PROP_UINT16("refresh", FFBState, cfg_refresh, 0),
+++    DEFINE_PROP_BOOL("hires-3d", FFBState, cfg_hires_3d, false),
++ };
++ 
++ static void ffb_class_init(ObjectClass *klass, const void *data)
+diff --git a/debian/patches/wsh/0361-tests-qtest-cover-FFB-high-resolution-3D-buffers.patch b/debian/patches/wsh/0361-tests-qtest-cover-FFB-high-resolution-3D-buffers.patch
+new file mode 100644
+index 0000000..6dffb17
+--- /dev/null
++++ b/debian/patches/wsh/0361-tests-qtest-cover-FFB-high-resolution-3D-buffers.patch
+@@ -0,0 +1,96 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: tests/qtest: cover FFB high-resolution 3D buffers
++
++Cover the DAC and FBC mode registers, a window lookup swap and C readback
++after a failed depth test at 1920x1200. Keep testing the single-buffer
++register and pixel behavior with hires-3d=off. No Sun code is used.
++
++diff --git a/tests/qtest/sun4u-ffb-test.c b/tests/qtest/sun4u-ffb-test.c
++index 2f96166..e322fa4 100644
++--- a/tests/qtest/sun4u-ffb-test.c
+++++ b/tests/qtest/sun4u-ffb-test.c
++@@ -14,7 +14,7 @@
++  * double-buffered window); the video modes: the start mode as the PROM
++  * leaves it (PLL, pixel format, timing generator, FBCFG0), the screen's
++  * size following the timing generator, and the high resolution modes'
++- * one buffer (B part of A, no Z); the vertical retrace interrupt (kernel
+++ * physical and extended buffer layouts; the vertical retrace interrupt (kernel
++  * register 0x900, the Sabre's graphics ino 0x33) at the mode's refresh,
++  * and across a migration.
++  *
++@@ -967,7 +967,8 @@
++ static void test_res_high(void)
++ {
++     QTestState *qts = qtest_init("-M sun4u -vga ffb -global sun-ffb.width=1600 "
++-                                 "-global sun-ffb.height=1200");
+++                                 "-global sun-ffb.height=1200 "
+++                                 "-global sun-ffb.hires-3d=off");
++ 
++     setup_2d(qts);
++     fbc(qts, FBC_ROP, 0x83);
++@@ -1033,6 +1034,57 @@
++     fbc(qts, FBC_FBC, 0x600000d5);
++     rect(qts, 8, 20, 0, 4, 4);
++     g_assert_cmphex(pix(qts, 21, 1) >> 24, ==, 0);
+++    qtest_quit(qts);
+++}
+++
+++/*
+++ * Exercise all three buffers at a pixel beyond the standard resolution.
+++ * The rear fragment must lose the depth test and neither draw nor change C.
+++ */
+++static void test_hires_3d(void)
+++{
+++    QTestState *qts = qtest_init("-M sun4u -vga ffb -global sun-ffb.width=1920 "
+++                                 "-global sun-ffb.height=1200 "
+++                                 "-global sun-ffb.hires-3d=on");
+++    const int x = 1917, y = 1197;
+++    const uint64_t pixel = SFB32 + (y * 2048 + x) * 4;
+++
+++    g_assert_cmphex(qtest_readb(qts, EXP), ==, 0x33);
+++    g_assert_cmphex(qtest_readl(qts, FBC + FBC_FBCFG0), ==, 0x20);
+++    g_assert_cmphex(qtest_readl(qts, FBC + KREG_FBCFG0), ==, 0x20);
+++    qtest_writel(qts, FBC + KREG_FBCFG0, 0x130);
+++    g_assert_cmphex(qtest_readl(qts, FBC + FBC_FBCFG0), ==, 0x120);
+++    qtest_writel(qts, FBC + FBC_FBCFG0, 0x30);
+++    g_assert_cmphex(qtest_readl(qts, FBC + KREG_FBCFG0), ==, 0x20);
+++    g_assert_cmphex(dac_read(qts, DAC_PFC), ==, 0x03);
+++    g_assert_cmphex(dac_read(qts, DAC_UCTRL) & 0xff, ==, 0x0c);
+++
+++    setup_2d(qts);
+++    set_pix(qts, x, y, 0x000000ff);          /* A red */
+++    fbc(qts, FBC_FBC, 0xc0000a6a);          /* B and C, RGB and Z */
+++    fbc(qts, FBC_ZPMASK, 0x0fffffff);
+++    fbc(qts, FBC_MAGNC, 0x0fffffff);
+++    fbc(qts, FBC_CONSTZ, 0x1000);
+++    fbc(qts, FBC_FG, 0x0000ff00);           /* B green */
+++    rect(qts, 8, x, y, 1, 1);
+++
+++    fbc(qts, FBC_CMP, CMP_Z_LT);
+++    fbc(qts, FBC_CONSTZ, 0x2000);
+++    fbc(qts, FBC_FG, 0x00ff0000);           /* farther blue */
+++    rect(qts, 8, x, y, 1, 1);
+++
+++    fbc(qts, FBC_FBC, RB_B);
+++    g_assert_cmphex(qtest_readl(qts, pixel), ==, 0x0000ff00);
+++    fbc(qts, FBC_FBC, RB_C);
+++    g_assert_cmphex(qtest_readl(qts, pixel), ==, 0x1000);
+++    g_assert_cmphex(pix(qts, x, y), ==, 0x000000ff);
+++    g_assert_cmphex(screen_pixel(qts, x, y), ==, 0x0000ff);
+++    dac_write(qts, 0x3200, 0xc000);          /* WID 0: show B */
+++    dac_write(qts, 0x3150, 2);
+++    g_assert_cmphex(screen_pixel(qts, x, y), ==, 0x00ff00);
+++    dac_write(qts, 0x3200, 0x4000);          /* WID 0: show A */
+++    dac_write(qts, 0x3150, 2);
+++    g_assert_cmphex(screen_pixel(qts, x, y), ==, 0x0000ff);
++     qtest_quit(qts);
++ }
++ 
++@@ -1304,6 +1356,7 @@
++     qtest_add_func("/sun4u/ffb/mode-refused", test_mode_refused);
++     qtest_add_func("/sun4u/ffb/mode-follow", test_mode_follow);
++     qtest_add_func("/sun4u/ffb/res-high", test_res_high);
+++    qtest_add_func("/sun4u/ffb/hires-3d", test_hires_3d);
++     qtest_add_func("/sun4u/ffb/wamask", test_wamask);
++     qtest_add_func("/sun4u/ffb/vblank", test_vblank);
++     qtest_add_func("/sun4u/ffb/vblank-rate", test_vblank_rate);
+diff --git a/debian/patches/wsh/0362-hw-display-ffb-blend-triangles-with-source-alpha.patch b/debian/patches/wsh/0362-hw-display-ffb-blend-triangles-with-source-alpha.patch
+new file mode 100644
+index 0000000..394e7fe
+--- /dev/null
++++ b/debian/patches/wsh/0362-hw-display-ffb-blend-triangles-with-source-alpha.patch
+@@ -0,0 +1,227 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: hw/display/ffb: blend triangles with source alpha
++
++Glaze with blending enabled programs PPC ABE, BLENDC 0x1b and the
++per-vertex ALPHA register on Solaris 9. Blend triangle colours after the
++depth test against each selected colour buffer's own destination. Use
++the source and destination factors from BLENDC's additive alpha mode,
++as named in Mesa's FFB driver. Keep the existing smart-aperture font
++blending path. Migrate in-flight vertex alpha in an optional subsection.
++No Sun code is used.
++
++diff --git a/hw/display/ffb.c b/hw/display/ffb.c
++index b63cd7a..18b00bf 100644
++--- a/hw/display/ffb.c
+++++ b/hw/display/ffb.c
++@@ -16,8 +16,9 @@
++  * draws Gouraud shaded triangles (strips and fans) and lines (DDLINE) with
++  * a Z test into the three buffers of a Creator3D: A and B (colour, double
++  * buffered) and C (28 bits of Z and 4 of Y). Line patterns,
++- * anti-aliasing, depth cueing, blending of triangles and the stencil
++- * functions are not. A pixel's X byte holds its window ID (the buffers
+++ * anti-aliasing, depth cueing and stencil operations are not modelled.
+++ * Triangles support additive blending with source-alpha factors.
+++ * A pixel's X byte holds its window ID (the buffers
++  * share it), which picks the active window lookup table entry: true
++  * colour, or pseudo colour through one of the four colour tables from one
++  * of the bytes, and the buffer shown, A or B. At reset every entry is true
++@@ -268,6 +269,7 @@
++ #define FBCR_XE_WIDPMASK    0x000000c0
++ 
++ #define ROP_EDIT            0x80
+++#define BLENDC_ALPHA        0x10
++ 
++ #define DRAWOP_DOT          0x00
++ #define DRAWOP_BRLINECAP    0x02
++@@ -423,7 +425,7 @@
++     uint32_t poly_n;
++     /* the triangle's vertices: oldest first; how many since the restart */
++     int32_t tri_x[3], tri_y[3];
++-    uint32_t tri_z[3], tri_r[3], tri_g[3], tri_b[3];
+++    uint32_t tri_z[3], tri_r[3], tri_g[3], tri_b[3], tri_a[3];
++     uint32_t tri_n;
++ 
++     /* display */
++@@ -613,7 +615,7 @@
++  */
++ typedef struct FFBPP {
++     uint32_t rop, wb, rgbm, xm, y, cmp, magnc, matchc, cmask;
++-    uint32_t xs, wid, fgx, constz;
+++    uint32_t xs, wid, fgx, constz, blendc;
++     bool zconst, test, b_on;
++ } FFBPP;
++ 
++@@ -623,6 +625,7 @@
++     unsigned ab;
++ 
++     p->rop = s->fbc_regs[FBC_ROP / 4];
+++    p->blendc = 0;
++     p->wb = ffb_write_buffers(s);
++     p->rgbm = ffb_rgb_mask(s);
++     p->xm = ffb_x_mask(s);
++@@ -688,6 +691,27 @@
++ }
++ 
++ /*
+++ * BLENDC selects separate source and destination factors: zero, one,
+++ * one minus source alpha, or source alpha. The RGB sum saturates.
+++ */
+++static uint32_t ffb_blend(uint32_t control, uint32_t src, uint32_t dst,
+++                          unsigned alpha)
+++{
+++    unsigned factors[] = { 0, 255, 255 - alpha, alpha };
+++    unsigned sf = factors[control & 3];
+++    unsigned df = factors[(control >> 2) & 3];
+++    uint32_t color = 0;
+++    int shift;
+++
+++    for (shift = 0; shift < 24; shift += 8) {
+++        unsigned s = (src >> shift) & 0xff, d = (dst >> shift) & 0xff;
+++
+++        color |= MIN((s * sf + d * df + 127) / 255, 255u) << shift;
+++    }
+++    return color;
+++}
+++
+++/*
++  * One pixel through the pixel processor, with the Z the source has (the
++  * interpolated one of a triangle, the data written through sfb32): the
++  * tests on buffer C, then the raster operations (the X byte has its own),
++@@ -700,6 +724,7 @@
++     uint32_t *pc = ffb_pix_c(s, idx);
++     uint32_t cold = ldl_be_p(pc);
++     uint32_t cnew, old, res, mask;
+++    unsigned alpha = PIX_X(src);
++ 
++     if (p->zconst) {
++         z = p->constz;
++@@ -718,9 +743,11 @@
++     /* buffer A, and the X byte whichever buffer is written */
++     old = ffb_get(s, idx);
++     res = old;
++-    if (p->rop & ROP_EDIT) {
++-        res = (res & 0xff000000) |
++-              (ffb_rop4(p->rop, src, old) & 0x00ffffff);
+++    if ((p->wb & FBCR_WB_A) && (p->rop & ROP_EDIT)) {
+++        uint32_t color = p->blendc ? ffb_blend(p->blendc, src, old, alpha) :
+++                                   ffb_rop4(p->rop, src, old);
+++
+++        res = (res & 0xff000000) | (color & 0x00ffffff);
++     }
++     if ((p->rop >> 8) & ROP_EDIT) {
++         res = (res & 0x00ffffff) |
++@@ -736,7 +763,8 @@
++         uint32_t *pb = ffb_pix_b(s, idx);
++ 
++         old = ldl_be_p(pb);
++-        res = ffb_rop4(p->rop, src, old);
+++        res = p->blendc ? ffb_blend(p->blendc, src, old, alpha) :
+++                          ffb_rop4(p->rop, src, old);
++         stl_be_p(pb, (old & ~p->rgbm) | (res & p->rgbm));
++     }
++ 
++@@ -1069,6 +1097,8 @@
++                 (2 - from) * sizeof(s->tri_g[0]));
++         memmove(&s->tri_b[from], &s->tri_b[from + 1],
++                 (2 - from) * sizeof(s->tri_b[0]));
+++        memmove(&s->tri_a[from], &s->tri_a[from + 1],
+++                (2 - from) * sizeof(s->tri_a[0]));
++     }
++     s->tri_x[i] = x;
++     s->tri_y[i] = s->fbc_regs[yreg / 4];
++@@ -1076,6 +1106,7 @@
++     s->tri_r[i] = s->fbc_regs[FBC_RED / 4];
++     s->tri_g[i] = s->fbc_regs[FBC_GREEN / 4];
++     s->tri_b[i] = s->fbc_regs[FBC_BLUE / 4];
+++    s->tri_a[i] = s->fbc_regs[FBC_ALPHA / 4];
++     if (s->tri_n < 3) {
++         s->tri_n++;
++     }
++@@ -1135,10 +1166,9 @@
++     trace_ffb_triangle(x[0] >> 16, y[0] >> 16, x[1] >> 16, y[1] >> 16,
++                        x[2] >> 16, y[2] >> 16, s->fbc_regs[FBC_FBC / 4],
++                        s->fbc_regs[FBC_CMP / 4]);
++-    if ((ppc & PPC_DCE_MASK) == PPC_DCE_ENA ||
++-        (ppc & PPC_ABE_MASK) == PPC_ABE_ENA) {
++-        qemu_log_mask(LOG_UNIMP, "ffb: triangle with depth cueing or "
++-                      "blending (ppc 0x%x) not implemented\n", ppc);
+++    if ((ppc & PPC_DCE_MASK) == PPC_DCE_ENA) {
+++        qemu_log_mask(LOG_UNIMP, "ffb: triangle depth cueing "
+++                      "(ppc 0x%x) not implemented\n", ppc);
++     }
++ 
++     /* edge i is the one opposite vertex o[i] */
++@@ -1157,6 +1187,13 @@
++         return;
++     }
++     ffb_pp_prepare(s, &pp);
+++    if ((ppc & PPC_ABE_MASK) == PPC_ABE_ENA) {
+++        uint32_t blendc = s->fbc_regs[FBC_BLENDC / 4];
+++
+++        if (blendc & BLENDC_ALPHA) {
+++            pp.blendc = blendc;
+++        }
+++    }
++ 
++     /*
++      * e > 0 inside; on the edge, the top edge (going right) and the left
++@@ -1198,6 +1235,18 @@
++                 src = cvar ? ffb_color_byte(r) | ffb_color_byte(g) << 8 |
++                              ffb_color_byte(b) << 16
++                            : fg;
+++                if (pp.blendc) {
+++                    uint32_t alpha = fg & 0xff000000;
+++
+++                    if (pp.xs != PPC_XS_CONST) {
+++                        double a = l[0] * (int32_t)s->tri_a[o[0]] +
+++                                   l[1] * (int32_t)s->tri_a[o[1]] +
+++                                   l[2] * (int32_t)s->tri_a[o[2]];
+++
+++                        alpha = ffb_color_byte(a) << 24;
+++                    }
+++                    src = (src & 0x00ffffff) | alpha;
+++                }
++                 ffb_pp_put(s, &pp, py * FFB_STRIDE + px, src,
++                            z <= 0 ? 0 : MIN((uint64_t)z >> 2, FFB_Z_MASK));
++             } else if (seen) {
++@@ -2530,6 +2579,7 @@
++ 
++     timer_del(s->vbl_timer);
++     s->vbl_seen = false;
+++    memset(s->tri_a, 0, sizeof(s->tri_a));
++     /* Streams from before hires-3d used the physical buffer layout. */
++     s->hires_3d = false;
++     return 0;
++@@ -2586,6 +2636,24 @@
++     .needed = ffb_hires_3d_needed,
++     .fields = (const VMStateField[]) {
++         VMSTATE_BOOL(hires_3d, FFBState),
+++        VMSTATE_END_OF_LIST()
+++    }
+++};
+++
+++static bool ffb_tri_alpha_needed(void *opaque)
+++{
+++    FFBState *s = opaque;
+++
+++    return s->tri_n && (s->tri_a[0] || s->tri_a[1] || s->tri_a[2]);
+++}
+++
+++static const VMStateDescription vmstate_ffb_tri_alpha = {
+++    .name = "sun-ffb/tri-alpha",
+++    .version_id = 1,
+++    .minimum_version_id = 1,
+++    .needed = ffb_tri_alpha_needed,
+++    .fields = (const VMStateField[]) {
+++        VMSTATE_UINT32_ARRAY(tri_a, FFBState, 3),
++         VMSTATE_END_OF_LIST()
++     }
++ };
++@@ -2637,6 +2705,7 @@
++     .subsections = (const VMStateDescription * const []) {
++         &vmstate_ffb_vblank,
++         &vmstate_ffb_hires_3d,
+++        &vmstate_ffb_tri_alpha,
++         NULL
++     }
++ };
+diff --git a/debian/patches/wsh/0363-tests-qtest-cover-FFB-triangle-blending.patch b/debian/patches/wsh/0363-tests-qtest-cover-FFB-triangle-blending.patch
+new file mode 100644
+index 0000000..73227cf
+--- /dev/null
++++ b/debian/patches/wsh/0363-tests-qtest-cover-FFB-triangle-blending.patch
+@@ -0,0 +1,69 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: tests/qtest: cover FFB triangle blending
++
++Verify source-alpha interpolation and separate destination colours in A
++and B at the same pixel. No Sun code is used.
++
++diff --git a/tests/qtest/sun4u-ffb-test.c b/tests/qtest/sun4u-ffb-test.c
++index e322fa4..b180487 100644
++--- a/tests/qtest/sun4u-ffb-test.c
+++++ b/tests/qtest/sun4u-ffb-test.c
++@@ -38,6 +38,7 @@
++ #define DAC_TYPE    0x0
++ #define DAC_VALUE   0x4
++ 
+++#define FBC_ALPHA   0x00c
++ #define FBC_RED     0x010
++ #define FBC_GREEN   0x014
++ #define FBC_BLUE    0x018
++@@ -518,6 +519,42 @@
++ }
++ 
++ /*
+++ * Source alpha interpolates across the triangle. A and B blend against
+++ * their own destination colours.
+++ */
+++static void test_triangle_blend(void)
+++{
+++    QTestState *qts = start();
+++
+++    setup_2d(qts);
+++    fbc(qts, FBC_ROP, 0x83);
+++    fbc(qts, FBC_FBC, 0x4000707f);          /* B */
+++    fbc(qts, FBC_FG, 0x00004000);           /* green */
+++    rect(qts, 8, 10, 10, 8, 8);
+++
+++    setup_3d(qts);
+++    set_pix(qts, 10, 11, 0x00400000);
+++    set_pix(qts, 14, 11, 0x00400000);
+++    fbc(qts, FBC_FBC, 0xe0000a6a);          /* A, B and C */
+++    fbc(qts, FBC_PPC, 0x0000c008);          /* alpha blend, variable alpha */
+++    fbc(qts, FBC_BLENDC, 0x1b);             /* src alpha, one minus src alpha */
+++    fbc(qts, FBC_DRAWOP, 6);
+++    fbc(qts, FBC_ALPHA, 0);
+++    vertex(qts, FBC_RYF, 10, 10, ONE, 0, 0, ONE / 4);
+++    fbc(qts, FBC_ALPHA, ONE);
+++    vertex(qts, FBC_Y, 10, 18, ONE, 0, 0, ONE / 4);
+++    fbc(qts, FBC_ALPHA, 0);
+++    vertex(qts, FBC_Y, 18, 10, ONE, 0, 0, ONE / 4);
+++
+++    g_assert_cmphex(pix(qts, 10, 11), ==, 0x00400000);
+++    g_assert_cmphex(pix(qts, 14, 11), ==, 0x00200080);
+++    fbc(qts, FBC_FBC, RB_B);
+++    g_assert_cmphex(qtest_readl(qts, SFB32 + (11 * 2048 + 14) * 4), ==,
+++                    0x00002080);
+++    qtest_quit(qts);
+++}
+++
+++/*
++  * TRIANGLE with the Z test: a red triangle, a nearer green one over part
++  * of it, a farther blue one hidden behind both. Z goes to buffer C as 28
++  * bits (the vertex's 30 bits of fraction, shifted), read back through
++@@ -1344,6 +1381,7 @@
++     qtest_add_func("/sun4u/ffb/polygon", test_polygon);
++     qtest_add_func("/sun4u/ffb/fields", test_fields);
++     qtest_add_func("/sun4u/ffb/triangle-z", test_triangle_z);
+++    qtest_add_func("/sun4u/ffb/triangle-blend", test_triangle_blend);
++     qtest_add_func("/sun4u/ffb/triangle-clip-z", test_triangle_clip_z);
++     qtest_add_func("/sun4u/ffb/gouraud", test_gouraud);
++     qtest_add_func("/sun4u/ffb/strip-fan", test_strip_fan);
 diff --git a/debian/patches/wsh/0359-hw-display-ffb-draw-triangles-faster.patch b/debian/patches/wsh/0359-hw-display-ffb-draw-triangles-faster.patch
 new file mode 100644
 index 0000000..f56e284
