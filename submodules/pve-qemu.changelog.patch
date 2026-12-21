@@ -1,8 +1,16 @@
 diff --git a/debian/changelog b/debian/changelog
-index 9da9d72..56ca120 100644
+index 9da9d72..3037e02 100644
 --- a/debian/changelog
 +++ b/debian/changelog
-@@ -1,10 +1,597 @@
+@@ -1,10 +1,605 @@
++pve-qemu-kvm (11.1.3-4+wsh87) trixie; urgency=medium
++
++  * fix(sparc): recognise Linux 2.0 idle loops on Red Hat 4.x (#791)
++  * feat(sun4u): FFB vertical retrace interrupt and faster triangles
++    (#792)
++
++ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Mon, 21 Dec 2026 03:26:05 +0000
++
 +pve-qemu-kvm (11.1.3-4+wsh86) trixie; urgency=medium
 +
 +  * perf(sparc): host FPU fast path for common FP operations (#789)
