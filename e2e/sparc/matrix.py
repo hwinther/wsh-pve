@@ -1107,7 +1107,54 @@ MATRICES["lemu-ss10-bpp"] = [
 # host, 2026-12-18); a case that hangs waits its TIMEOUT, 15 min.
 LEMU_PLAN9_CASES = ("plan9-2e-cd-ss10prom-ss10", "plan9-2e-disk-ss10prom-ss10", "plan9-2e-cd-awk-ss10prom-ss10")
 MATRICES["lemu-plan9"] = [c for c in MATRICES["plan9"] if c[0] in LEMU_PLAN9_CASES]
+# The cg3 under Plan 9 on a LEMU branch (suite plan9-cg3, for branches with the cg3 FCode ROM's name
+# first, openbios patch 0050, which LEMU keeps in its own cgthree.fs and QEMU,cgthree.bin, and the cg3's
+# colour map read back, pve-qemu wsh/0300): 8 1/2 on the cg3 at 1152x900 under Sun's SS-10 PROM, which
+# runs the ref's cg3 FCode, and the same on the cg6 as a control. Without the name the kernel doesn't find
+# the cg3 (no 8 1/2); without the read-back 8 1/2 is inverted (its OCR fails). Booted by `boot net` as
+# plan9's. ~4 min a case.
+LEMU_PLAN9_CG3_CASES = ("plan9-2e-cd-8half-cg3-ss10prom-ss10", "plan9-2e-cd-8half-cg6-ss10prom-ss10")
+MATRICES["lemu-plan9-cg3"] = [c for c in MATRICES["plan9"] if c[0] in LEMU_PLAN9_CG3_CASES]
+# The DBRI under OpenBIOS on a LEMU branch (suite sun4m-dbri-openbios, for branches with openbios patch
+# 0052, the SUNW,DBRIe node on the SS-10 and SS-20, and the DBRI of sun4m-dbri): the -openbios- cases of
+# `sound-dbri` (Solaris 2.6, 8, 9 and NetBSD 11.1 played on the SS-20, Solaris 2.6 on the SS-10, Solaris
+# 2.6 and NetBSD recorded on the SS-20), each disk's first boot with the node a reconfiguration boot
+# (BOOT_ARGS=-r, typed at OpenBIOS's prompt). On LEMU master OpenBIOS makes no node, so the guest finds
+# no /dev/audio and each case fails at its play or record. ~4 min a case.
+MATRICES["lemu-sun4m-dbri-openbios"] = [
+    (name, scenario, disk, None, lemu_login_wait(scenario, variables))
+    for name, scenario, disk, cd, variables in MATRICES["sound-dbri"]
+    if cd is None and "-openbios-ss" in name and variables.get("BIOS") not in SUN_PROMS
+]
+# OpenBIOS's stale tick compare on a LEMU branch (suite sun4u-tick, for branches with openbios patch
+# 0049, which disables the compare in SUNW,set-trap-table): NetBSD 11.1 on sun4u under the ref's
+# OpenBIOS booted LEMU_TICK_BOOTS times, with the workflow keeping other CPUs of the host busy. Since
+# QEMU re-arms the tick compare on a %tick write (LEMU a671b6d1, pve-qemu wsh/0246), the compare
+# OpenBIOS left armed fires ~13 ms after NetBSD zeroes %tick, before NetBSD set its handler, and NetBSD
+# panics (`cpu0: data fault: pc=1011984 ... addr=0`, `kernel trap 30`) when the host stalls the guest
+# in that window: 6-8 of 20 loaded boots without 0049, 0 of 30 with it (SPARC.md, "NetBSD's early tick
+# panic on sun4u"). A boot passes at the login prompt. ~2 min a boot.
+LEMU_TICK_BOOTS = 20
+LEMU_TICK_FAIL = {"FAIL": LEMU_FAIL["FAIL"] + r"|data fault: pc=|kernel trap 30"}
+MATRICES["lemu-sun4u-tick"] = [
+    (f"netbsd111-sun4u-tick-{n:02d}", "sparc64-boot-disk.py", "install-netbsd111-sparc64.raw", None,
+     {"GUEST": "netbsd", **LEMU_PW, **LEMU_TICK_FAIL})
+    for n in range(1, LEMU_TICK_BOOTS + 1)
+]
 LEMU_PER_CASE = {
+    "plan9-cg3": ("Each case boots Plan 9 2nd Edition on the SS-10 under Sun's PROM (kernel by `boot net`, root from "
+                  "the CD) and starts 8 1/2 on the frame buffer at 1152x900: the console and login on the screen, a "
+                  "window swept with the mouse, a command typed into it and read back by OCR. The cg3 case needs the "
+                  "ref's cg3 FCode to start with its name (openbios patch 0050) and the cg3's colour map to read back "
+                  "(pve-qemu wsh/0300); the cg6 case is the control."),
+    "sun4m-dbri-openbios": ("Each case boots its stored disk under the ref's OpenBIOS on the SS-10 or SS-20 (a "
+                            "reconfiguration boot), logs in and plays a 3 s 400 Hz tone through the DBRI (or records "
+                            "the lab's tone, record-*). The guest finds the chip only by the SUNW,DBRIe node of "
+                            "openbios patch 0052; without it there is no /dev/audio."),
+    "sun4u-tick": ("NetBSD 11.1 on sun4u under the ref's OpenBIOS, booted 20 times to the login prompt while the "
+                   "workflow keeps other host CPUs busy. A boot fails on NetBSD's early panic (`data fault: pc=`, "
+                   "`kernel trap 30`): the tick compare OpenBIOS left armed fires before NetBSD set its handler. "
+                   "Openbios patch 0049 disables it; without it 6-8 of 20 loaded boots panicked in wsh-pve's lab."),
     "sun4m-sound": ("Each case boots its stored disk (SS-5, serial console, no framebuffer), logs in, makes a 3 s "
                     "400 Hz u-law tone and plays it (SunOS 4.1.4: `cat` to `/dev/audio`; Solaris: `audioplay -v "
                     "100`) into a `wav` audiodev, then powers off; it passes when the file has one burst of 3 s at "
