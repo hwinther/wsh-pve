@@ -283,6 +283,10 @@ maintains the patches.
 | `0361-tests-qtest-cover-FFB-high-resolution-3D-buffers` | `sun4u-ffb-test` adds `hires-3d` for FBCFG0 in both register sets, the DAC configuration, buffer C rejection and readback, and switching from A to B and back at 1920x1200. | ours | not proposed yet |
 | `0362-hw-display-ffb-blend-triangles-with-source-alpha` | Triangle alpha interpolation and additive BLENDC factors against each selected buffer's destination colour. In-flight vertex alpha migrates in an optional subsection. | ours | not proposed yet |
 | `0363-tests-qtest-cover-FFB-triangle-blending` | `sun4u-ffb-test` adds `triangle-blend` for pixel results with different destination colours in A and B. | ours | not proposed yet |
+| `0364-hw-display-ffb-render-antialiased-lines-and-dots` | AALINE and AADOT use subpixel coverage after the depth test, blended against each selected colour buffer. | ours | not proposed yet |
+| `0365-tests-qtest-cover-FFB-antialiased-lines-and-dots` | `sun4u-ffb-test` adds `aaline` and `aadot`, including coloured destinations and line depth rejection. | ours | not proposed yet |
+| `0366-hw-display-ffb-apply-depth-cueing-to-3D-primitives` | FFB2+ depth cueing with four slope intervals and the BLENDC1/2 colour offsets. The cued colour feeds blending after the depth test. | ours | not proposed yet |
+| `0367-tests-qtest-cover-FFB-triangle-depth-cueing` | `sun4u-ffb-test` adds `triangle-depth-cue` for the four intervals, interpolated Z, blending and depth rejection. | ours | not proposed yet |
 
 The ESCC, cg3, SunOS idle, `%fsr` (0026) and CS4231 sound (0028-0029) patches are by Antoni Sawicki, from [LEMU](https://github.com/tenox7/lemu), a QEMU
 fork for vintage machines (GPLv2, like QEMU). LEMU states that its code won't be sent to QEMU, so we
@@ -8948,16 +8952,66 @@ the rotating blend scene. The blended image shows the rear panels through the ba
 Glaze's own frame timer had a median of 38.5 FPS in both runs across the tested scenes,
 including periods of FFB tracing.
 
-Both Glaze fog colours submit triangles with PPC depth cueing enabled
-(`PPC=0x0007a0b0`). Sun's Creator3D pipeline thus uses the depth-cueing hardware for
-these cases. In outline mode, Glaze switches from `DDLINE` (drawop 4) to `AALINE`
-(drawop 5) when antialiasing is enabled. The aliased outline had 12,381 colours and
-the unimplemented antialiased outline only showed the background and cursor. Implementing
-the line coverage filter and depth-cue coefficients remains open, as does stencil. The
-scanned Ultra Pack demo executables had no direct imports of `glStencilFunc` or
-`glStencilOp`.
+In Solaris 9 Glaze, `f` cycles through black fog, light fog and fog off. The first two
+modes submit triangles with PPC `0x0007a0b0`. The driver programs four FFB2+ slope
+intervals. For example, `DCSS=0x68c00002` spans Z `0x0ab3074f` through
+`0x0ad2415f`, with endpoint scales 256 and 243 in units of 1/256. The programmed
+slopes predict the change between adjacent scale bounds to within one scale unit
+in this trace. For light fog BLENDC1 and BLENDC2 hold signed RGB offsets of -204
+and +204. The depth cue uses interpolated Z after the depth test and produces the
+source RGB for the existing per-buffer blend. These registers already migrate
+in the FBC register array. [Mesa depth-cue notes](https://sources.debian.org/src/mesa/7.7.1-6/src/mesa/drivers/dri/ffb/ffb_fog.c)
 
-Solaris 10's OpenGL 1.3 and 1.5 and `glxgears` remain untested.
+Glaze's outline mode uses `DDLINE` (drawop 4). Its antialias toggle programs
+`BLENDC=0x17` and draws with `AALINE` (drawop 5). With fog and antialiasing
+together, the line primitive sets PPC `0x0007e0b0`. The emulator shares the
+line submission and interpolation path and blends by coverage against the
+selected destination buffers. It approximates the hardware's coverage table
+with linear weights across the minor axis for a line and separable weights
+across both axes for `AADOT`. The exact filter coefficients still need a
+hardware comparison. [Mesa line submission](https://sources.debian.org/src/mesa/7.7.1-6/src/mesa/drivers/dri/ffb/ffb_linetmp.h)
+
+The `aaline`, `aadot` and `triangle-depth-cue` qtests check pixel values,
+including coloured destinations, and fail at those assertions without the
+corresponding rendering change. FFB stencil remains open. The scanned Ultra
+Pack demo executables had no direct imports of `glStencilFunc` or `glStencilOp`.
+
+The full 364-patch quilt series applied at fuzz 0 on the QEMU 005c61c0
+source used for the lab build. `qemu-system-sparc64` built and all 34 FFB
+qtests passed. The SPARC64 suite reported 29 passing programs and two skips.
+The remaining program failed at `/sparc64/qmp/oob`, which also failed on
+main. Its other eight cases passed when run with the OOB case skipped.
+Migration from main loaded and preserved both colour buffers.
+
+The Solaris 9 OpenBoot runs used the DVD's OpenGL packages and the Ultra Pack
+Glaze demo. The 1920x1200 runs set `sun-ffb.hires-3d=on`. Both drew shaded images
+in `ogl_install_check` and plain Glaze. The captures show the light fog tint
+growing toward the far edge of the sphere. At 1152x900 the mean RGB distance
+from the light fog colour on the sphere's outer annulus fell from 123 to 73
+levels per channel. AA outline captures before the change showed only the
+background and cursor. With coverage enabled they showed shaded wireframes.
+AA with fog enabled also rendered at both sizes.
+
+| Lab measurement | 1152x900 before → after | 1920x1200 before → after |
+| --- | ---: | ---: |
+| `ogl_install_check` FPS | 63.21 → 60.02 | 53.85 → 49.52 |
+| Plain Glaze median FPS | 33.3 → 33.3 | 38.5 → 38.5 |
+| Glaze median FPS across all feature scenes | 33.3 → 33.3 | 37.0 → 37.0 |
+| AA outline distinct colours | 2 → 16,877 | 2 → 18,395 |
+| AA outline pixels other than the background colour | 60 → 40,297 | 60 → 40,216 |
+
+Live captures of the rotating demos can show different angles. Replaying the
+same captured FBC writes for a steady-state frame on main and the new build
+with matching viewport and Z masks gave byte-identical colour buffers A and B
+for both programs at both sizes. The drawn banks contained 23,126 and 28,049
+colours for `ogl_install_check` and 22,653 and 22,045 for plain Glaze, in mode
+order. The lower `ogl_install_check` rates in these two paired runs leave its
+timing parity unverified.
+
+The Solaris 9 DVD's OpenGL demo directory supplied `ogl_install_check` as its
+rendering demo and `xglinfo` for capabilities. The latter reported OpenGL 1.2
+and the Creator-3D VIS renderer. Solaris 10's OpenGL 1.3 and 1.5 and `glxgears`
+remain untested.
 
 ### The Creator3D's video modes (pve-qemu `wsh/0351`-`0352`, qemu-server, pve-manager, 2026-12-20)
 

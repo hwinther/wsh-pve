@@ -70,10 +70,10 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index bc240a0..0428ed5 100644
+index bc240a0..416e91c 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
-@@ -73,3 +73,288 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
+@@ -73,3 +73,292 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
  pve/0060-PVE-backup-vma-reader-fix-verbose-restore-of-disks-b.patch
  pve/0061-PVE-backup-vma-reader-keep-vmstate-data-at-its-offse.patch
  pve/0062-PVE-backup-pbs-process-chunks-in-parallel.patch
@@ -362,6 +362,10 @@ index bc240a0..0428ed5 100644
 +wsh/0361-tests-qtest-cover-FFB-high-resolution-3D-buffers.patch
 +wsh/0362-hw-display-ffb-blend-triangles-with-source-alpha.patch
 +wsh/0363-tests-qtest-cover-FFB-triangle-blending.patch
++wsh/0364-hw-display-ffb-render-antialiased-lines-and-dots.patch
++wsh/0365-tests-qtest-cover-FFB-antialiased-lines-and-dots.patch
++wsh/0366-hw-display-ffb-apply-depth-cueing-to-3D-primitives.patch
++wsh/0367-tests-qtest-cover-FFB-triangle-depth-cueing.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -82821,6 +82825,743 @@ index 0000000..73227cf
 +     qtest_add_func("/sun4u/ffb/fields", test_fields);
 +     qtest_add_func("/sun4u/ffb/triangle-z", test_triangle_z);
 ++    qtest_add_func("/sun4u/ffb/triangle-blend", test_triangle_blend);
++     qtest_add_func("/sun4u/ffb/triangle-clip-z", test_triangle_clip_z);
++     qtest_add_func("/sun4u/ffb/gouraud", test_gouraud);
++     qtest_add_func("/sun4u/ffb/strip-fan", test_strip_fan);
+diff --git a/debian/patches/wsh/0364-hw-display-ffb-render-antialiased-lines-and-dots.patch b/debian/patches/wsh/0364-hw-display-ffb-render-antialiased-lines-and-dots.patch
+new file mode 100644
+index 0000000..626a124
+--- /dev/null
++++ b/debian/patches/wsh/0364-hw-display-ffb-render-antialiased-lines-and-dots.patch
+@@ -0,0 +1,266 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] hw/display/ffb: render antialiased lines and dots
++
++NetBSD/OpenBSD and XFree86 identify the drawops and coordinates. Mesa
++submits AALINE vertices like DDLINE and AADOT with Y/X, FG and vertex Z.
++Solaris 9 Glaze selects AALINE and BLENDC=0x17 for its outlines. Apply
++subpixel coverage after the depth test against each selected colour
++buffer. Approximate the hardware's coverage table with linear weights
++across the minor axis for lines and separable weights for dots.
++
++No Sun code is used.
++
++---
++diff --git a/hw/display/ffb.c b/hw/display/ffb.c
++index 18b00bf..01a2d20 100644
++--- a/hw/display/ffb.c
+++++ b/hw/display/ffb.c
++@@ -15,8 +15,9 @@
++  * (the FONT register), blends through the smart 32 bit view with alpha, and
++  * draws Gouraud shaded triangles (strips and fans) and lines (DDLINE) with
++  * a Z test into the three buffers of a Creator3D: A and B (colour, double
++- * buffered) and C (28 bits of Z and 4 of Y). Line patterns,
++- * anti-aliasing, depth cueing and stencil operations are not modelled.
+++ * buffered) and C (28 bits of Z and 4 of Y). AALINE and AADOT apply
+++ * subpixel coverage. Line patterns, depth cueing and stencil operations
+++ * are not modelled.
++  * Triangles support additive blending with source-alpha factors.
++  * A pixel's X byte holds its window ID (the buffers
++  * share it), which picks the active window lookup table entry: true
++@@ -270,11 +271,14 @@
++ 
++ #define ROP_EDIT            0x80
++ #define BLENDC_ALPHA        0x10
+++#define BLENDC_COVERAGE     0x1b            /* coverage, one minus coverage */
++ 
++ #define DRAWOP_DOT          0x00
+++#define DRAWOP_AADOT        0x01
++ #define DRAWOP_BRLINECAP    0x02
++ #define DRAWOP_BRLINEOPEN   0x03
++ #define DRAWOP_DDLINE       0x04
+++#define DRAWOP_AALINE       0x05
++ #define DRAWOP_TRIANGLE     0x06
++ #define DRAWOP_POLYGON      0x07
++ #define DRAWOP_RECTANGLE    0x08
++@@ -711,6 +715,17 @@
++     return color;
++ }
++ 
+++static inline uint32_t ffb_pp_color(const FFBPP *p, uint32_t src,
+++                                    uint32_t dst, unsigned alpha,
+++                                    unsigned coverage)
+++{
+++    uint32_t color = p->blendc ? ffb_blend(p->blendc, src, dst, alpha) :
+++                                ffb_rop4(p->rop, src, dst);
+++
+++    return coverage < 255 ? ffb_blend(BLENDC_COVERAGE, color, dst, coverage) :
+++                            color;
+++}
+++
++ /*
++  * One pixel through the pixel processor, with the Z the source has (the
++  * interpolated one of a triangle, the data written through sfb32): the
++@@ -718,8 +733,9 @@
++  * the plane masks and the enabled channels into each buffer written. A
++  * write to buffer B changes B's colours and the shared X byte.
++  */
++-static inline void ffb_pp_put(FFBState *s, const FFBPP *p, uint32_t idx,
++-                              uint32_t src, uint32_t z)
+++static inline void ffb_pp_put_coverage(FFBState *s, const FFBPP *p,
+++                                       uint32_t idx, uint32_t src,
+++                                       uint32_t z, unsigned coverage)
++ {
++     uint32_t *pc = ffb_pix_c(s, idx);
++     uint32_t cold = ldl_be_p(pc);
++@@ -744,8 +760,7 @@
++     old = ffb_get(s, idx);
++     res = old;
++     if ((p->wb & FBCR_WB_A) && (p->rop & ROP_EDIT)) {
++-        uint32_t color = p->blendc ? ffb_blend(p->blendc, src, old, alpha) :
++-                                   ffb_rop4(p->rop, src, old);
+++        uint32_t color = ffb_pp_color(p, src, old, alpha, coverage);
++ 
++         res = (res & 0xff000000) | (color & 0x00ffffff);
++     }
++@@ -763,14 +778,19 @@
++         uint32_t *pb = ffb_pix_b(s, idx);
++ 
++         old = ldl_be_p(pb);
++-        res = p->blendc ? ffb_blend(p->blendc, src, old, alpha) :
++-                          ffb_rop4(p->rop, src, old);
+++        res = ffb_pp_color(p, src, old, alpha, coverage);
++         stl_be_p(pb, (old & ~p->rgbm) | (res & p->rgbm));
++     }
++ 
++     if (p->cmask) {
++         stl_be_p(pc, (cold & ~p->cmask) | (cnew & p->cmask));
++     }
+++}
+++
+++static inline void ffb_pp_put(FFBState *s, const FFBPP *p, uint32_t idx,
+++                              uint32_t src, uint32_t z)
+++{
+++    ffb_pp_put_coverage(s, p, idx, src, z, 255);
++ }
++ 
++ static void ffb_pp_write_z(FFBState *s, uint32_t idx, uint32_t src,
++@@ -1261,6 +1281,42 @@
++ }
++ 
++ /*
+++ * The open drivers specify the AA drawops and vertex formats, but do not
+++ * expose the coverage table. Use linear weights across a line's minor
+++ * axis and separable weights for a one-pixel dot.
+++ */
+++static void ffb_aa_pixel(FFBState *s, const FFBPP *pp, int x, int y,
+++                         uint32_t src, uint32_t z, unsigned weight)
+++{
+++    unsigned coverage = (weight * 255 + 0x8000) >> 16;
+++
+++    if (coverage && !ffb_clipped(s, x, y)) {
+++        ffb_pp_put_coverage(s, pp, y * FFB_STRIDE + x, src, z, coverage);
+++    }
+++}
+++
+++static void ffb_aadot(FFBState *s, int32_t x, int32_t y)
+++{
+++    int64_t adjusted_y = (int64_t)y - 0x2000;
+++    int px = x >> 16, py = adjusted_y >> 16;
+++    unsigned fx = x & 0xffff, fy = adjusted_y & 0xffff;
+++    uint32_t src = s->fbc_regs[FBC_FG / 4];
+++    uint32_t z = MIN(s->fbc_regs[FBC_Z / 4] >> 2, FFB_Z_MASK);
+++    FFBPP pp;
+++
+++    ffb_pp_prepare(s, &pp);
+++    for (int row = 0; row < 2; row++) {
+++        unsigned wy = row ? fy : 0x10000 - fy;
+++
+++        ffb_aa_pixel(s, &pp, px, py + row, src, z,
+++                     ((uint64_t)(0x10000 - fx) * wy) >> 16);
+++        ffb_aa_pixel(s, &pp, px + 1, py + row, src, z,
+++                     ((uint64_t)fx * wy) >> 16);
+++    }
+++    ffb_dirty_lines(s, py, 2);
+++}
+++
+++/*
++  * DDLINE: a line of a pixel's width between two vertices given as for a
++  * triangle (16.16 X and Y, colours and Z), RYF, RXF starting a line and
++  * Y, X drawing one from the last vertex (a strip goes on with Y, X). One
++@@ -1268,13 +1324,14 @@
++  * to it at the sample point; the last one is left out, as OpenGL leaves
++  * it, so a strip draws each joint once. Colours and Z are interpolated
++  * along it and the Z test applies as for triangles. Line patterns (LPAT)
++- * are not modelled.
++- */
++-static void ffb_ddline(FFBState *s)
+++ * are not modelled. AALINE uses the same vertex stream and sample
+++ * positions, and distributes coverage across the minor axis.
+++ */
+++static void ffb_3dline(FFBState *s, bool aa)
++ {
++     /* Y less 1/8: the rows' sample points are then whole numbers */
++-    int64_t x0 = s->tri_x[0], y0 = s->tri_y[0] - 0x2000;
++-    int64_t x1 = s->tri_x[1], y1 = s->tri_y[1] - 0x2000;
+++    int64_t x0 = s->tri_x[0], y0 = (int64_t)s->tri_y[0] - 0x2000;
+++    int64_t x1 = s->tri_x[1], y1 = (int64_t)s->tri_y[1] - 0x2000;
++     int64_t dx, dy;
++     bool cvar = (s->fbc_regs[FBC_PPC / 4] & PPC_CS_MASK) != PPC_CS_CONST;
++     bool xmajor;
++@@ -1316,22 +1373,19 @@
++         b >>= 16;
++     }
++     for (i = a; i != b; i += step) {
++-        double t = xmajor ? ((double)(i << 16) - x0) / dx
++-                          : ((double)(i << 16) - y0) / dy;
+++        double t = xmajor ? (i * 65536.0 - x0) / dx
+++                          : (i * 65536.0 - y0) / dy;
++         double z, r, g, bl;
+++        int64_t minor;
++         int px, py;
++-        uint32_t src;
+++        uint32_t src, depth;
++ 
++         t = MIN(MAX(t, 0.0), 1.0);
++-        if (xmajor) {
++-            px = i;
++-            py = (int)((y0 + (int64_t)(t * dy) + 0x8000) >> 16);
++-        } else {
++-            py = i;
++-            px = (int)((x0 + (int64_t)(t * dx) + 0x8000) >> 16);
++-        }
++-        if (px < 0 || px >= FFB_STRIDE || py < 0 || py >= FFB_LINES ||
++-            ffb_clipped(s, px, py)) {
+++        minor = xmajor ? y0 + (int64_t)(t * dy) : x0 + (int64_t)(t * dx);
+++        minor += aa ? 0 : 0x8000;
+++        px = xmajor ? i : minor >> 16;
+++        py = xmajor ? minor >> 16 : i;
+++        if (!aa && ffb_clipped(s, px, py)) {
++             continue;
++         }
++         z = s->tri_z[0] + t * ((double)s->tri_z[1] - s->tri_z[0]);
++@@ -1344,10 +1398,18 @@
++         src = cvar ? ffb_color_byte(r) | ffb_color_byte(g) << 8 |
++                      ffb_color_byte(bl) << 16
++                    : s->fbc_regs[FBC_FG / 4];
++-        ffb_pp_put(s, &pp, py * FFB_STRIDE + px, src,
++-                   z <= 0 ? 0 : MIN((uint64_t)z >> 2, FFB_Z_MASK));
+++        depth = z <= 0 ? 0 : MIN((uint64_t)z >> 2, FFB_Z_MASK);
+++        if (aa) {
+++            unsigned fraction = minor & 0xffff;
+++
+++            ffb_aa_pixel(s, &pp, px, py, src, depth, 0x10000 - fraction);
+++            ffb_aa_pixel(s, &pp, px + !xmajor, py + xmajor, src, depth,
+++                         fraction);
+++        } else {
+++            ffb_pp_put(s, &pp, py * FFB_STRIDE + px, src, depth);
+++        }
++         ylo = MIN(ylo, py);
++-        yhi = MAX(yhi, py);
+++        yhi = MAX(yhi, py + (aa && xmajor));
++     }
++     if (yhi >= ylo) {
++         ffb_dirty_lines(s, ylo, yhi - ylo + 1);
++@@ -1429,6 +1491,7 @@
++                           unsigned size)
++ {
++     FFBState *s = opaque;
+++    unsigned drawop;
++ 
++     trace_ffb_fbc_write(addr, val);
++     switch (addr) {
++@@ -1458,7 +1521,8 @@
++         return;
++     }
++     s->fbc_regs[(addr & (FFB_REGS_SIZE - 1)) / 4] = val;
++-    if ((s->fbc_regs[FBC_DRAWOP / 4] & 0xff) == DRAWOP_TRIANGLE) {
+++    drawop = s->fbc_regs[FBC_DRAWOP / 4] & 0xff;
+++    if (drawop == DRAWOP_TRIANGLE) {
++         switch (addr) {
++         case FBC_RXF:
++             s->tri_n = 0;
++@@ -1475,7 +1539,7 @@
++         }
++         return;
++     }
++-    if ((s->fbc_regs[FBC_DRAWOP / 4] & 0xff) == DRAWOP_DDLINE) {
+++    if (drawop == DRAWOP_DDLINE || drawop == DRAWOP_AALINE) {
++         switch (addr) {
++         case FBC_RXF:
++             s->tri_n = 0;
++@@ -1495,10 +1559,14 @@
++             }
++             ffb_tri_vertex(s, addr == FBC_X ? FBC_Y : FBC_DMYF, val, false);
++             if (s->tri_n == 2) {
++-                ffb_ddline(s);
+++                ffb_3dline(s, drawop == DRAWOP_AALINE);
++             }
++             break;
++         }
+++        return;
+++    }
+++    if (drawop == DRAWOP_AADOT && addr == FBC_X) {
+++        ffb_aadot(s, val, s->fbc_regs[FBC_Y / 4]);
++         return;
++     }
++     if (addr == FBC_RXF || addr == FBC_X || addr == FBC_DMXF) {
+diff --git a/debian/patches/wsh/0365-tests-qtest-cover-FFB-antialiased-lines-and-dots.patch b/debian/patches/wsh/0365-tests-qtest-cover-FFB-antialiased-lines-and-dots.patch
+new file mode 100644
+index 0000000..8d91105
+--- /dev/null
++++ b/debian/patches/wsh/0365-tests-qtest-cover-FFB-antialiased-lines-and-dots.patch
+@@ -0,0 +1,91 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: cover FFB antialiased lines and dots
++
++Check the AALINE and AADOT submission formats from the open drivers.
++Check coverage on coloured destinations, separate colour buffers and
++the line's depth test. No Sun code is used.
++
++---
++diff --git a/tests/qtest/sun4u-ffb-test.c b/tests/qtest/sun4u-ffb-test.c
++index b180487..504a254 100644
++--- a/tests/qtest/sun4u-ffb-test.c
+++++ b/tests/qtest/sun4u-ffb-test.c
++@@ -820,6 +820,69 @@
++     qtest_quit(qts);
++ }
++ 
+++static void test_aaline(void)
+++{
+++    QTestState *qts = start();
+++
+++    setup_2d(qts);
+++    fbc(qts, FBC_FBC, 0x4000707f);          /* B */
+++    fbc(qts, FBC_FG, 0x00004000);
+++    rect(qts, 8, 10, 20, 11, 3);
+++
+++    setup_3d(qts);
+++    fbc(qts, FBC_FBC, 0xe0000a6a);          /* A, B and C */
+++    set_pix(qts, 15, 20, 0x00400000);
+++    set_pix(qts, 15, 21, 0x00400000);
+++    fbc(qts, FBC_DRAWOP, 5);
+++    fbc(qts, FBC_RED, ONE);
+++    fbc(qts, FBC_Z, ONE / 4);
+++    fbc(qts, FBC_RYF, (20 << 16) + 0xa000);
+++    fbc(qts, FBC_RXF, 10 << 16);
+++    fbc(qts, FBC_Y, (20 << 16) + 0xa000);
+++    fbc(qts, FBC_X, 20 << 16);
+++
+++    /* The line is halfway between two sample rows. */
+++    g_assert_cmphex(pix(qts, 15, 20), ==, 0x00200080);
+++    g_assert_cmphex(pix(qts, 15, 21), ==, 0x00200080);
+++    g_assert_cmphex(pix(qts, 15, 22) | pix(qts, 20, 20), ==, 0);
+++    fbc(qts, FBC_FBC, RB_B);
+++    g_assert_cmphex(qtest_readl(qts, SFB32 + (20 * 2048 + 15) * 4), ==,
+++                    0x00002080);
+++
+++    /* A farther line crosses both covered rows and fails their Z tests. */
+++    vertex(qts, FBC_RYF, 17, 15, 0, ONE, 0, ONE / 2);
+++    vertex(qts, FBC_Y, 25, 15, 0, ONE, 0, ONE / 2);
+++    g_assert_cmphex(pix(qts, 15, 20), ==, 0x00200080);
+++    g_assert_cmphex(pix(qts, 15, 21), ==, 0x00200080);
+++    g_assert_cmphex(pix(qts, 15, 22), ==, 0x0000ff00);
+++    qtest_quit(qts);
+++}
+++
+++static void test_aadot(void)
+++{
+++    QTestState *qts = start();
+++
+++    setup_3d(qts);
+++    fbc(qts, FBC_PPC, 3);                   /* constant RGB, variable Z */
+++    fbc(qts, FBC_FG, 0x000000ff);
+++    fbc(qts, FBC_DRAWOP, 1);
+++    for (int y = 30; y < 32; y++) {
+++        set_pix(qts, 20, y, 0x00800000);
+++        set_pix(qts, 21, y, 0x00800000);
+++    }
+++    fbc(qts, FBC_Z, ONE / 4);
+++    fbc(qts, FBC_Y, (30 << 16) + 0xa000);
+++    fbc(qts, FBC_X, (20 << 16) + 0x8000);
+++
+++    /* One quarter of the dot lands at each of the four sample points. */
+++    for (int y = 30; y < 32; y++) {
+++        g_assert_cmphex(pix(qts, 20, y), ==, 0x00600040);
+++        g_assert_cmphex(pix(qts, 21, y), ==, 0x00600040);
+++    }
+++    g_assert_cmphex(pix(qts, 22, 30) | pix(qts, 20, 32), ==, 0);
+++    qtest_quit(qts);
+++}
+++
++ /* FASTFILL BLOCK also starts with BW, the width (a GL window's edge) */
++ static void test_fastfill_bw(void)
++ {
++@@ -1388,6 +1451,8 @@
++     qtest_add_func("/sun4u/ffb/buffers", test_buffers);
++     qtest_add_func("/sun4u/ffb/fastfill-bw", test_fastfill_bw);
++     qtest_add_func("/sun4u/ffb/ddline", test_ddline);
+++    qtest_add_func("/sun4u/ffb/aaline", test_aaline);
+++    qtest_add_func("/sun4u/ffb/aadot", test_aadot);
++     qtest_add_func("/sun4u/ffb/mode-default", test_mode_default);
++     qtest_add_func("/sun4u/ffb/mode-max", test_mode_max);
++     qtest_add_func("/sun4u/ffb/mode-size-only", test_mode_size_only);
+diff --git a/debian/patches/wsh/0366-hw-display-ffb-apply-depth-cueing-to-3D-primitives.patch b/debian/patches/wsh/0366-hw-display-ffb-apply-depth-cueing-to-3D-primitives.patch
+new file mode 100644
+index 0000000..7c063e7
+--- /dev/null
++++ b/debian/patches/wsh/0366-hw-display-ffb-apply-depth-cueing-to-3D-primitives.patch
+@@ -0,0 +1,234 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] hw/display/ffb: apply depth cueing to 3D primitives
++
++Mesa describes the four FFB2+ intervals and the signed colour offsets in
++BLENDC1 and BLENDC2. Decode the breakpoint, scale and slope words traced
++when toggling black and light fog in Solaris 9 Glaze. In the trace, for
++example, DCSS=0x68c00002 covers Z=0x0ab3074f through 0x0ad2415f and
++changes the scale by about 13 units of 1/256.
++
++Cue the source after the depth test and before its blend against each
++destination. The register array already migrates the guest state. No Sun
++code is used.
++
++---
++diff --git a/hw/display/ffb.c b/hw/display/ffb.c
++index 01a2d20..a94bc23 100644
++--- a/hw/display/ffb.c
+++++ b/hw/display/ffb.c
++@@ -16,8 +16,8 @@
++  * draws Gouraud shaded triangles (strips and fans) and lines (DDLINE) with
++  * a Z test into the three buffers of a Creator3D: A and B (colour, double
++  * buffered) and C (28 bits of Z and 4 of Y). AALINE and AADOT apply
++- * subpixel coverage. Line patterns, depth cueing and stencil operations
++- * are not modelled.
+++ * subpixel coverage. The 3D primitives support depth cueing. Line
+++ * patterns and stencil operations are not modelled.
++  * Triangles support additive blending with source-alpha factors.
++  * A pixel's X byte holds its window ID (the buffers
++  * share it), which picks the active window lookup table entry: true
++@@ -62,6 +62,7 @@
++ #include "qemu/units.h"
++ #include "qemu/log.h"
++ #include "qemu/datadir.h"
+++#include "qemu/bitops.h"
++ #include "qemu/error-report.h"
++ #include "qemu/timer.h"
++ #include "qapi/error.h"
++@@ -209,9 +210,16 @@
++ #define FBC_BG              0x20c
++ #define FBC_CONSTY          0x210
++ #define FBC_CONSTZ          0x214
+++#define FBC_DCSS            0x21c
++ #define FBC_VCLIPMIN        0x220
++ #define FBC_VCLIPMAX        0x224
+++#define FBC_DCSF            0x230
+++#define FBC_DCSB            0x234
+++#define FBC_DCZF            0x238
+++#define FBC_DCZB            0x23c
++ #define FBC_BLENDC          0x244
+++#define FBC_BLENDC1         0x248
+++#define FBC_BLENDC2         0x24c
++ #define FBC_FBC             0x254
++ #define FBC_ROP             0x258
++ #define FBC_CMP             0x25c
++@@ -231,7 +239,10 @@
++ #define FBC_FONTW           0x318
++ #define FBC_FONTINC         0x31c
++ #define FBC_FONT            0x320
+++#define FBC_DCSS1           0x350          /* three more slopes on FFB2+ */
++ #define FBC_WIDPMASK        0x35c
+++#define FBC_DCS2            0x360          /* three more scale bounds */
+++#define FBC_DCD2            0x370          /* three more Z bounds */
++ #define FBC_PATTERN         0x380           /* 32 lines of 32 bits */
++ #define FBC_DEVID           0x800
++ #define FBC_UCSR            0x900
++@@ -612,6 +623,14 @@
++     }
++ }
++ 
+++typedef struct FFBDepthCue {
+++    uint32_t depth[5];
+++    unsigned scale[5];
+++    double slope[4];
+++    int color1[3], color2[3];
+++    int last;
+++} FFBDepthCue;
+++
++ /*
++  * The pixel processor's state for one primitive (a rectangle, a line, a
++  * triangle, a glyph's line, an sfb32 write), decoded once from the
++@@ -621,6 +640,7 @@
++     uint32_t rop, wb, rgbm, xm, y, cmp, magnc, matchc, cmask;
++     uint32_t xs, wid, fgx, constz, blendc;
++     bool zconst, test, b_on;
+++    const FFBDepthCue *cue;
++ } FFBPP;
++ 
++ static void ffb_pp_prepare(FFBState *s, FFBPP *p)
++@@ -630,6 +650,7 @@
++ 
++     p->rop = s->fbc_regs[FBC_ROP / 4];
++     p->blendc = 0;
+++    p->cue = NULL;
++     p->wb = ffb_write_buffers(s);
++     p->rgbm = ffb_rgb_mask(s);
++     p->xm = ffb_x_mask(s);
++@@ -671,6 +692,81 @@
++ }
++ 
++ /*
+++ * Decode the four FFB2+ intervals once per primitive. Sun OpenGL writes
+++ * scales in units of 1/256 and the breakpoints in buffer C's 28-bit Z units.
+++ * The slope words put the signed mantissa at the top and the power of two
+++ * at the bottom. Comparing the programmed scales and breakpoints gives
+++ * a mantissa scaled by 2^(exponent - 28) per unit of Z.
+++ */
+++static void ffb_pp_prepare_3d(FFBState *s, FFBPP *p, FFBDepthCue *cue)
+++{
+++    const uint32_t *regs = s->fbc_regs;
+++
+++    ffb_pp_prepare(s, p);
+++    if ((regs[FBC_PPC / 4] & PPC_DCE_MASK) != PPC_DCE_ENA) {
+++        return;
+++    }
+++    p->cue = cue;
+++    cue->depth[0] = regs[FBC_DCZF / 4] & FFB_Z_MASK;
+++    cue->depth[1] = regs[FBC_DCZB / 4] & FFB_Z_MASK;
+++    cue->scale[0] = regs[FBC_DCSF / 4] & 0x1ff;
+++    cue->scale[1] = regs[FBC_DCSB / 4] & 0x1ff;
+++    cue->last = 1;
+++    for (int i = 2; i < ARRAY_SIZE(cue->depth); i++) {
+++        uint32_t depth = regs[FBC_DCD2 / 4 + i - 2] & FFB_Z_MASK;
+++
+++        if (depth <= cue->depth[i - 1]) {
+++            break;
+++        }
+++        cue->depth[i] = depth;
+++        cue->scale[i] = regs[FBC_DCS2 / 4 + i - 2] & 0x1ff;
+++        cue->last = i;
+++    }
+++    for (int i = 0; i < cue->last; i++) {
+++        uint32_t word = regs[i ? FBC_DCSS1 / 4 + i - 1 : FBC_DCSS / 4];
+++
+++        cue->slope[i] = (double)sextract32(word, 22, 10) /
+++                        (1u << (28 - (word & 0xf)));
+++    }
+++    for (int i = 0; i < 3; i++) {
+++        cue->color1[i] = sextract32(regs[FBC_BLENDC1 / 4], 9 * i, 9);
+++        cue->color2[i] = sextract32(regs[FBC_BLENDC2 / 4], 9 * i, 9);
+++    }
+++}
+++
+++static uint32_t ffb_depth_cue(const FFBDepthCue *cue, uint32_t src, uint32_t z)
+++{
+++    double scale = cue->scale[0];
+++    uint32_t color = src & 0xff000000;
+++
+++    if (z > cue->depth[0]) {
+++        int i = 1;
+++
+++        while (i < cue->last && z > cue->depth[i]) {
+++            i++;
+++        }
+++        scale = cue->scale[i];
+++        if (z < cue->depth[i]) {
+++            scale += cue->slope[i - 1] * (cue->depth[i] - z);
+++        }
+++    }
+++    scale = MIN(MAX(scale, 0), 256) / 256;
+++
+++    /*
+++     * BLENDC1 and BLENDC2 supply signed 1:8 RGB offsets. With -fog
+++     * and +fog respectively this is src * scale + fog * (1 - scale).
+++     */
+++    for (int i = 0; i < 3; i++) {
+++        unsigned channel = extract32(src, 8 * i, 8);
+++        int value = ((int)channel + cue->color1[i]) * scale +
+++                    cue->color2[i] + 0.5;
+++
+++        color |= (uint32_t)MIN(MAX(value, 0), 255) << (8 * i);
+++    }
+++    return color;
+++}
+++
+++/*
++  * The tests of the CMP register on buffer C, before anything is written:
++  * the magnitude of Z (the depth test) and the match of Y, each through its
++  * mask register. The A and B tests are not modelled (always passes).
++@@ -750,6 +846,9 @@
++         return;
++     }
++ 
+++    if (p->cue) {
+++        src = ffb_depth_cue(p->cue, src, z & FFB_Z_MASK);
+++    }
++     if (p->xs == PPC_XS_WID) {
++         src = (src & 0x00ffffff) | (p->wid << 24);
++     } else if (p->xs == PPC_XS_CONST) {
++@@ -1168,6 +1267,7 @@
++     int i, px, py, xmin, xmax, ymin, ymax;
++     int o[3] = { 0, 1, 2 };
++     FFBPP pp;
+++    FFBDepthCue cue;
++ 
++     for (i = 0; i < 3; i++) {
++         x[i] = s->tri_x[i];
++@@ -1206,7 +1306,7 @@
++     if (!ffb_clip_box(s, &xmin, &ymin, &xmax, &ymax)) {
++         return;
++     }
++-    ffb_pp_prepare(s, &pp);
+++    ffb_pp_prepare_3d(s, &pp, &cue);
++     if ((ppc & PPC_ABE_MASK) == PPC_ABE_ENA) {
++         uint32_t blendc = s->fbc_regs[FBC_BLENDC / 4];
++ 
++@@ -1303,8 +1403,9 @@
++     uint32_t src = s->fbc_regs[FBC_FG / 4];
++     uint32_t z = MIN(s->fbc_regs[FBC_Z / 4] >> 2, FFB_Z_MASK);
++     FFBPP pp;
++-
++-    ffb_pp_prepare(s, &pp);
+++    FFBDepthCue cue;
+++
+++    ffb_pp_prepare_3d(s, &pp, &cue);
++     for (int row = 0; row < 2; row++) {
++         unsigned wy = row ? fy : 0x10000 - fy;
++ 
++@@ -1338,6 +1439,7 @@
++     int64_t a, b, step, i;
++     int ylo = FFB_LINES, yhi = -1;
++     FFBPP pp;
+++    FFBDepthCue cue;
++ 
++     dx = x1 - x0;
++     dy = y1 - y0;
++@@ -1351,7 +1453,7 @@
++     }
++     trace_ffb_triangle(x0 >> 16, y0 >> 16, x1 >> 16, y1 >> 16, -1, -1,
++                        s->fbc_regs[FBC_FBC / 4], s->fbc_regs[FBC_CMP / 4]);
++-    ffb_pp_prepare(s, &pp);
+++    ffb_pp_prepare_3d(s, &pp, &cue);
++     /*
++      * the whole numbers along the major axis from the start (in) to the end
++      * (out): a pixel's sample point is on its whole number
+diff --git a/debian/patches/wsh/0367-tests-qtest-cover-FFB-triangle-depth-cueing.patch b/debian/patches/wsh/0367-tests-qtest-cover-FFB-triangle-depth-cueing.patch
+new file mode 100644
+index 0000000..295c9b5
+--- /dev/null
++++ b/debian/patches/wsh/0367-tests-qtest-cover-FFB-triangle-depth-cueing.patch
+@@ -0,0 +1,122 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: cover FFB triangle depth cueing
++
++Check the scale bounds and four slope intervals inferred from the Glaze
++trace and Mesa's fog notes. Check interpolated triangle Z and blending
++the cued source against two different destination colours. No Sun code
++is used.
++
++---
++diff --git a/tests/qtest/sun4u-ffb-test.c b/tests/qtest/sun4u-ffb-test.c
++index 504a254..864ace8 100644
++--- a/tests/qtest/sun4u-ffb-test.c
+++++ b/tests/qtest/sun4u-ffb-test.c
++@@ -61,7 +61,14 @@
++ #define FBC_FG      0x208
++ #define FBC_BG      0x20c
++ #define FBC_CONSTZ  0x214
+++#define FBC_DCSS    0x21c
+++#define FBC_DCSF    0x230
+++#define FBC_DCSB    0x234
+++#define FBC_DCZF    0x238
+++#define FBC_DCZB    0x23c
++ #define FBC_BLENDC  0x244
+++#define FBC_BLENDC1 0x248
+++#define FBC_BLENDC2 0x24c
++ #define FBC_FBC     0x254
++ #define FBC_ROP     0x258
++ #define FBC_CMP     0x25c
++@@ -74,7 +81,10 @@
++ #define FBC_FONTW   0x318
++ #define FBC_FONTINC 0x31c
++ #define FBC_FONT    0x320
+++#define FBC_DCSS1   0x350
++ #define FBC_WIDPMASK 0x35c
+++#define FBC_DCS2    0x360
+++#define FBC_DCD2    0x370
++ #define FBC_PATTERN 0x380
++ #define FBC_UCSR    0x900
++ 
++@@ -551,6 +561,74 @@
++     fbc(qts, FBC_FBC, RB_B);
++     g_assert_cmphex(qtest_readl(qts, SFB32 + (11 * 2048 + 14) * 4), ==,
++                     0x00002080);
+++    qtest_quit(qts);
+++}
+++
+++static void test_triangle_depth_cue(void)
+++{
+++    static const struct {
+++        uint32_t z;
+++        uint32_t pixel;
+++    } sample[] = {
+++        { 0x01000000, 0x000000ff }, /* before the front bound */
+++        { 0x04000000, 0x001800df }, /* midway through the first interval */
+++        { 0x06000000, 0x003000bf }, /* at the end of the first interval */
+++        { 0x07000000, 0x00600080 },
+++        { 0x09000000, 0x009c0030 },
+++        { 0x0b000000, 0x00b40010 },
+++        { 0x0d000000, 0x00c00000 }, /* beyond the back bound */
+++    };
+++    QTestState *qts = start();
+++
+++    setup_2d(qts);
+++    fbc(qts, FBC_FBC, 0x4000707f);          /* B */
+++    fbc(qts, FBC_FG, 0x00004000);
+++    rect(qts, 8, 10, 20, 4, 4);
+++
+++    setup_3d(qts);
+++    /* Four intervals with scales 256, 192, 64, 32 and 0. */
+++    fbc(qts, FBC_DCZF, 0x02000000);
+++    fbc(qts, FBC_DCZB, 0x06000000);
+++    fbc(qts, FBC_DCD2, 0x08000000);
+++    fbc(qts, FBC_DCD2 + 4, 0x0a000000);
+++    fbc(qts, FBC_DCD2 + 8, 0x0c000000);
+++    fbc(qts, FBC_DCSF, 256);
+++    fbc(qts, FBC_DCSB, 192);
+++    fbc(qts, FBC_DCS2, 64);
+++    fbc(qts, FBC_DCS2 + 4, 32);
+++    fbc(qts, FBC_DCSS, 0x40000000);
+++    fbc(qts, FBC_DCSS1, 0x40000002);
+++    fbc(qts, FBC_DCSS1 + 4, 0x40000000);
+++    fbc(qts, FBC_DCSS1 + 8, 0x40000000);
+++    fbc(qts, FBC_BLENDC1, 0x05000000);     /* blue -192, signed 1:8 */
+++    fbc(qts, FBC_BLENDC2, 0x03000000);     /* blue +192 */
+++    fbc(qts, FBC_PPC, 0x00030000);         /* depth cue enable */
+++
+++    for (int i = 0; i < ARRAY_SIZE(sample); i++) {
+++        int x = 20 + 5 * i;
+++
+++        triangle(qts, x, 10, x + 4, 10, x, 14, 1, sample[i].z << 2);
+++        g_assert_cmphex(pix(qts, x + 1, 11), ==, sample[i].pixel);
+++    }
+++
+++    fbc(qts, FBC_DRAWOP, 6);
+++    vertex(qts, FBC_RYF, 30, 10, ONE, 0, 0, 0x08000000);
+++    vertex(qts, FBC_Y, 30, 26, ONE, 0, 0, 0x18000000);
+++    vertex(qts, FBC_Y, 45, 10, ONE, 0, 0, 0x08000000);
+++    g_assert_cmphex(pix(qts, 18, 31), ==, 0x001800df);
+++
+++    /* The fogged colour feeds blending against each destination after Z. */
+++    set_pix(qts, 11, 21, 0x00400000);
+++    fbc(qts, FBC_FBC, 0xe0000a6a);         /* A, B and C */
+++    fbc(qts, FBC_PPC, 0x0000c008);         /* alpha blend, variable alpha */
+++    fbc(qts, FBC_BLENDC, 0x1b);
+++    fbc(qts, FBC_ALPHA, ONE / 2);
+++    triangle(qts, 10, 20, 14, 20, 10, 24, 1, 0x1c000000);
+++    triangle(qts, 10, 20, 14, 20, 10, 24, 2, 0x38000000);
+++    g_assert_cmphex(pix(qts, 11, 21), ==, 0x00500040);
+++    fbc(qts, FBC_FBC, RB_B);
+++    g_assert_cmphex(qtest_readl(qts, SFB32 + (21 * 2048 + 11) * 4), ==,
+++                    0x00302040);
++     qtest_quit(qts);
++ }
++ 
++@@ -1445,6 +1523,7 @@
++     qtest_add_func("/sun4u/ffb/fields", test_fields);
++     qtest_add_func("/sun4u/ffb/triangle-z", test_triangle_z);
++     qtest_add_func("/sun4u/ffb/triangle-blend", test_triangle_blend);
+++    qtest_add_func("/sun4u/ffb/triangle-depth-cue", test_triangle_depth_cue);
 +     qtest_add_func("/sun4u/ffb/triangle-clip-z", test_triangle_clip_z);
 +     qtest_add_func("/sun4u/ffb/gouraud", test_gouraud);
 +     qtest_add_func("/sun4u/ffb/strip-fan", test_strip_fan);
