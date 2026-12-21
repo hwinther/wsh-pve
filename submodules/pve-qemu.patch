@@ -70,10 +70,10 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index bc240a0..416e91c 100644
+index bc240a0..5d67320 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
-@@ -73,3 +73,292 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
+@@ -73,3 +73,294 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
  pve/0060-PVE-backup-vma-reader-fix-verbose-restore-of-disks-b.patch
  pve/0061-PVE-backup-vma-reader-keep-vmstate-data-at-its-offse.patch
  pve/0062-PVE-backup-pbs-process-chunks-in-parallel.patch
@@ -366,6 +366,8 @@ index bc240a0..416e91c 100644
 +wsh/0365-tests-qtest-cover-FFB-antialiased-lines-and-dots.patch
 +wsh/0366-hw-display-ffb-apply-depth-cueing-to-3D-primitives.patch
 +wsh/0367-tests-qtest-cover-FFB-triangle-depth-cueing.patch
++wsh/0368-hw-display-ffb-implement-buffer-C-stencil.patch
++wsh/0369-tests-qtest-cover-FFB-buffer-C-stencil.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -84101,6 +84103,420 @@ index 0000000..295c9b5
 +     qtest_add_func("/sun4u/ffb/triangle-clip-z", test_triangle_clip_z);
 +     qtest_add_func("/sun4u/ffb/gouraud", test_gouraud);
 +     qtest_add_func("/sun4u/ffb/strip-fan", test_strip_fan);
+diff --git a/debian/patches/wsh/0368-hw-display-ffb-implement-buffer-C-stencil.patch b/debian/patches/wsh/0368-hw-display-ffb-implement-buffer-C-stencil.patch
+new file mode 100644
+index 0000000..456d3f9
+--- /dev/null
++++ b/debian/patches/wsh/0368-hw-display-ffb-implement-buffer-C-stencil.patch
+@@ -0,0 +1,218 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] hw/display: implement FFB2+ buffer C stencil
++
++Decode the four-bit Y comparison and write masks and the three
++outcome operations from Mesa's ffb_state.c, ffb_stencil.c and the
++register layout in the open FFB drivers. Linux DRM documents the
++3DRAM-III raw control write needed to load buffer C on FFB2+.
++
++Distinguish the direct Y writes used for clear and software spans
++from the stencil mode. Preserve colour and depth on stencil or depth
++rejection while applying the selected Y operation. Migrate the C
++control latch in an optional subsection. No Sun code is used.
++
++---
++diff --git a/hw/display/ffb.c b/hw/display/ffb.c
++index a94bc23..3f41412 100644
++--- a/hw/display/ffb.c
+++++ b/hw/display/ffb.c
++@@ -232,6 +232,7 @@ OBJECT_DECLARE_SIMPLE_TYPE(FFBState, SUN_FFB)
++ #define FBC_XPMASK          0x294
++ #define FBC_YPMASK          0x298
++ #define FBC_ZPMASK          0x29c
+++#define FBC_RAWSTENCILCTL   0x2cc
++ #define FBC_FBRAMID         0x2fc
++ #define FBC_DRAWOP          0x300
++ #define FBC_LPAT            0x30c
++@@ -239,6 +240,7 @@ OBJECT_DECLARE_SIMPLE_TYPE(FFBState, SUN_FFB)
++ #define FBC_FONTW           0x318
++ #define FBC_FONTINC         0x31c
++ #define FBC_FONT            0x320
+++#define FBC_STENCIL         0x338
++ #define FBC_DCSS1           0x350          /* three more slopes on FFB2+ */
++ #define FBC_WIDPMASK        0x35c
++ #define FBC_DCS2            0x360          /* three more scale bounds */
++@@ -262,6 +264,7 @@ OBJECT_DECLARE_SIMPLE_TYPE(FFBState, SUN_FFB)
++ #define PPC_ZS_MASK         0x0000c0
++ #define PPC_ZS_CONST        0x0000c0
++ #define PPC_YS_MASK         0x000030
+++#define PPC_YS_VAR          0x000020
++ #define PPC_YS_CONST        0x000030
++ #define PPC_XS_MASK         0x00000c
++ #define PPC_XS_WID          0x000004
++@@ -276,6 +279,8 @@ OBJECT_DECLARE_SIMPLE_TYPE(FFBState, SUN_FFB)
++ #define FBCR_RB_SHIFT       14              /* read buffer: 1 A, 2 B, 3 C */
++ #define FBCR_ZE_SHIFT       10              /* 2 bit enables: 01 off */
++ #define FBCR_YE_SHIFT       8
+++#define FBCR_YE_STENCIL     (3u << FBCR_YE_SHIFT)
+++#define FFB_STENCIL_LOAD    (1u << 19)
++ #define FBCR_XE_MASK        0x000000c0
++ #define FBCR_XE_OFF         0x00000040
++ #define FBCR_XE_WIDPMASK    0x000000c0
++@@ -430,6 +435,7 @@ struct FFBState {
++ 
++     /* FBC */
++     uint32_t fbc_regs[FBC_NREGS];
+++    uint32_t stencilctl_c;
++     uint32_t kregs[FBC_NREGS];
++     /* the vertical retrace interrupt (kernel register 0x900) */
++     QEMUTimer *vbl_timer;
++@@ -639,7 +645,8 @@ typedef struct FFBDepthCue {
++ typedef struct FFBPP {
++     uint32_t rop, wb, rgbm, xm, y, cmp, magnc, matchc, cmask;
++     uint32_t xs, wid, fgx, constz, blendc;
++-    bool zconst, test, b_on;
+++    uint32_t stencilctl, stencil_mask;
+++    bool zconst, yvar, test, b_on;
++     const FFBDepthCue *cue;
++ } FFBPP;
++ 
++@@ -660,6 +667,9 @@ static void ffb_pp_prepare(FFBState *s, FFBPP *p)
++     p->matchc = s->fbc_regs[FBC_MATCHC / 4];
++     p->zconst = (ppc & PPC_ZS_MASK) == PPC_ZS_CONST;
++     p->constz = s->fbc_regs[FBC_CONSTZ / 4];
+++    p->yvar = (ppc & PPC_YS_MASK) == PPC_YS_VAR;
+++    p->stencilctl = 0;
+++    p->stencil_mask = extract32(s->fbc_regs[FBC_STENCIL / 4], 20, 4);
++     p->xs = ppc & PPC_XS_MASK;
++     p->wid = s->fbc_regs[FBC_WID / 4];
++     p->fgx = s->fbc_regs[FBC_FG / 4] & 0xff000000;
++@@ -672,6 +682,10 @@ static void ffb_pp_prepare(FFBState *s, FFBPP *p)
++         p->wb &= ~FBCR_WB_C;
++         p->test = false;
++     }
+++    if (p->test && (s->fbc_regs[FBC_FBC / 4] & FBCR_YE_STENCIL) ==
+++                   FBCR_YE_STENCIL) {
+++        p->stencilctl = s->stencilctl_c;
+++    }
++     p->b_on = (p->wb & FBCR_WB_B) && (p->rop & ROP_EDIT) && p->rgbm;
++     p->cmask = 0;
++     if (p->wb & FBCR_WB_C) {
++@@ -790,6 +804,25 @@ static inline bool ffb_cmp_pass(const FFBPP *p, uint32_t cnew, uint32_t cold)
++     return true;
++ }
++ 
+++/* The 3DRAM-III stencil unit operates on the four Y bits of buffer C. */
+++static unsigned ffb_stencil_op(unsigned op, unsigned y, unsigned ref)
+++{
+++    switch (op) {
+++    case 0: /* zero */
+++        return 0;
+++    case 2: /* invert */
+++        return y ^ 0xf;
+++    case 3: /* replace */
+++        return ref;
+++    case 4: /* increment, saturating */
+++        return MIN(y + 1, 15);
+++    case 5: /* decrement, saturating */
+++        return y ? y - 1 : 0;
+++    default: /* keep, including reserved encodings */
+++        return y;
+++    }
+++}
+++
++ /*
++  * BLENDC selects separate source and destination factors: zero, one,
++  * one minus source alpha, or source alpha. The RGB sum saturates.
++@@ -837,12 +870,32 @@ static inline void ffb_pp_put_coverage(FFBState *s, const FFBPP *p,
++     uint32_t cold = ldl_be_p(pc);
++     uint32_t cnew, old, res, mask;
++     unsigned alpha = PIX_X(src);
+++    unsigned y = p->yvar ? z >> FFB_Y_SHIFT : p->y;
++ 
++     if (p->zconst) {
++         z = p->constz;
++     }
++-    cnew = (p->y << FFB_Y_SHIFT) | (z & FFB_Z_MASK);
++-    if (p->test && !ffb_cmp_pass(p, cnew, cold)) {
+++    cnew = ((uint32_t)y << FFB_Y_SHIFT) | (z & FFB_Z_MASK);
+++    if (p->stencilctl) {
+++        unsigned stored = cold >> FFB_Y_SHIFT;
+++        unsigned func = extract32(p->stencilctl, 16, 3);
+++        bool stencil_pass = ffb_magn(0x80 | func, p->y & p->stencil_mask,
+++                                     stored & p->stencil_mask);
+++        bool pass = stencil_pass && ffb_cmp_pass(p, cnew, cold);
+++        unsigned shift = !stencil_pass ? 28 : pass ? 20 : 24;
+++        unsigned op = extract32(p->stencilctl, shift, 4);
+++
+++        y = ffb_stencil_op(op, stored, p->y);
+++        cnew = ((uint32_t)y << FFB_Y_SHIFT) | (cnew & FFB_Z_MASK);
+++        if (!pass) {
+++            /* A rejected fragment can change Y, preserving Z and RGB. */
+++            mask = p->cmask & ~FFB_Z_MASK;
+++            if (mask) {
+++                stl_be_p(pc, (cold & ~mask) | (cnew & mask));
+++            }
+++            return;
+++        }
+++    } else if (p->test && !ffb_cmp_pass(p, cnew, cold)) {
++         return;
++     }
++ 
++@@ -1615,6 +1668,17 @@ static void ffb_fbc_write(void *opaque, hwaddr addr, uint64_t val,
++         s->fbc_regs[FBC_FBC / 4] = ffb_merge_fields(s->fbc_regs[FBC_FBC / 4],
++                                                     val, 28);
++         return;
+++    case FBC_RAWSTENCILCTL:
+++        /*
+++         * On FFB2+ a regular STENCILCTL write fails to reach buffer C.
+++         * Drivers select C and send the 3DRAM-III load bit through this
+++         * register to program the control word.
+++         */
+++        if ((val & FFB_STENCIL_LOAD) && !ffb_res_high(s) &&
+++            (ffb_write_buffers(s) & FBCR_WB_C)) {
+++            s->stencilctl_c = val;
+++        }
+++        break;
++     case FBC_DRAWOP:
++         s->poly_n = 0;
++         break;
++@@ -2719,6 +2783,7 @@ static void ffb_reset(DeviceState *dev)
++     memset(s->cur_color, 0, sizeof(s->cur_color));
++     s->cur_pos = 0;
++ 
+++    s->stencilctl_c = 0;
++     memset(s->fbc_regs, 0, sizeof(s->fbc_regs));
++     s->fbc_regs[FBC_PMASK / 4] = ~0;
++     s->fbc_regs[FBC_XPMASK / 4] = ~0;
++@@ -2750,6 +2815,7 @@ static int ffb_pre_load(void *opaque)
++     timer_del(s->vbl_timer);
++     s->vbl_seen = false;
++     memset(s->tri_a, 0, sizeof(s->tri_a));
+++    s->stencilctl_c = 0;
++     /* Streams from before hires-3d used the physical buffer layout. */
++     s->hires_3d = false;
++     return 0;
++@@ -2828,6 +2894,24 @@ static const VMStateDescription vmstate_ffb_tri_alpha = {
++     }
++ };
++ 
+++static bool ffb_stencil_needed(void *opaque)
+++{
+++    FFBState *s = opaque;
+++
+++    return s->stencilctl_c != 0;
+++}
+++
+++static const VMStateDescription vmstate_ffb_stencil = {
+++    .name = "sun-ffb/stencil",
+++    .version_id = 1,
+++    .minimum_version_id = 1,
+++    .needed = ffb_stencil_needed,
+++    .fields = (const VMStateField[]) {
+++        VMSTATE_UINT32(stencilctl_c, FFBState),
+++        VMSTATE_END_OF_LIST()
+++    }
+++};
+++
++ static const VMStateDescription vmstate_ffb = {
++     .name = "sun-ffb",
++     .version_id = 3,
++@@ -2876,6 +2960,7 @@ static const VMStateDescription vmstate_ffb = {
++         &vmstate_ffb_vblank,
++         &vmstate_ffb_hires_3d,
++         &vmstate_ffb_tri_alpha,
+++        &vmstate_ffb_stencil,
++         NULL
++     }
++ };
+diff --git a/debian/patches/wsh/0369-tests-qtest-cover-FFB-buffer-C-stencil.patch b/debian/patches/wsh/0369-tests-qtest-cover-FFB-buffer-C-stencil.patch
+new file mode 100644
+index 0000000..592f3b0
+--- /dev/null
++++ b/debian/patches/wsh/0369-tests-qtest-cover-FFB-buffer-C-stencil.patch
+@@ -0,0 +1,184 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: cover FFB2+ buffer C stencil
++
++Exercise the Mesa and Linux DRM buffer C programming sequence,
++the masked comparisons, the three stencil outcomes and six operations,
++and Y-only SFB32 writes. Check both rendered RGB and the packed Y/Z
++data through SFB32. No Sun code is used.
++
++---
++diff --git a/tests/qtest/sun4u-ffb-test.c b/tests/qtest/sun4u-ffb-test.c
++index 864ace8..44479f1 100644
++--- a/tests/qtest/sun4u-ffb-test.c
+++++ b/tests/qtest/sun4u-ffb-test.c
++@@ -60,6 +60,7 @@
++ #define FBC_PPC     0x200
++ #define FBC_FG      0x208
++ #define FBC_BG      0x20c
+++#define FBC_CONSTY  0x210
++ #define FBC_CONSTZ  0x214
++ #define FBC_DCSS    0x21c
++ #define FBC_DCSF    0x230
++@@ -75,12 +76,16 @@
++ #define FBC_MAGNC   0x26c
++ #define FBC_PMASK   0x290
++ #define FBC_XPMASK  0x294
+++#define FBC_YPMASK  0x298
++ #define FBC_ZPMASK  0x29c
+++#define FBC_RAWSTENCILCTL 0x2cc
++ #define FBC_DRAWOP  0x300
++ #define FBC_FONTXY  0x314
++ #define FBC_FONTW   0x318
++ #define FBC_FONTINC 0x31c
++ #define FBC_FONT    0x320
+++#define FBC_STENCIL 0x338
+++#define FBC_STENCILCTL 0x33c
++ #define FBC_DCSS1   0x350
++ #define FBC_WIDPMASK 0x35c
++ #define FBC_DCS2    0x360
++@@ -98,6 +103,7 @@
++ #define ONE         0x40000000u     /* 1.0 of a colour or Z */
++ #define FBC_AC_Z    0xa0000a6a      /* buffers A and C: RGB on, Z on, X off */
++ #define CMP_Z_LT    0x80878080      /* pass when the new Z is less */
+++#define FBC_AC_STENCIL (FBC_AC_Z | 0x300)
++ #define RB_B        0x00008000
++ #define RB_C        0x0000c000
++ 
++@@ -632,6 +638,127 @@ static void test_triangle_depth_cue(void)
++     qtest_quit(qts);
++ }
++ 
+++static uint64_t smart_pixel(int x, int y)
+++{
+++    return SFB32 + ((uint64_t)y * 2048 + x) * 4;
+++}
+++
+++static uint32_t pixel_c(QTestState *qts, int x, int y)
+++{
+++    fbc(qts, FBC_FBC, RB_C);
+++    return qtest_readl(qts, smart_pixel(x, y));
+++}
+++
+++static void seed_stencil(QTestState *qts, int x, unsigned y)
+++{
+++    fbc(qts, FBC_PPC, 0xf0);               /* constant Y and Z */
+++    fbc(qts, FBC_CMP, 0x80808080);
+++    fbc(qts, FBC_FBC, 0x80000a55);         /* C, Y and Z on, X and RGB off */
+++    fbc(qts, FBC_YPMASK, 0xf);
+++    fbc(qts, FBC_CONSTY, y);
+++    fbc(qts, FBC_CONSTZ, 0x04000000);
+++    qtest_writel(qts, smart_pixel(x, 11), 0);
+++    fbc(qts, FBC_PPC, PPC_3D | 0x30);
+++    fbc(qts, FBC_CMP, CMP_Z_LT);
+++}
+++
+++static void load_stencil_control(QTestState *qts, uint32_t control)
+++{
+++    fbc(qts, FBC_STENCILCTL, control);
+++    fbc(qts, FBC_FBC, 0x80000000);
+++    fbc(qts, FBC_RAWSTENCILCTL, control | (1u << 19));
+++    fbc(qts, FBC_FBC, FBC_AC_STENCIL);
+++}
+++
+++static void test_stencil_compare(void)
+++{
+++    static const bool pass[] = { true, false, false, false,
+++                                 false, true, true, true };
+++    QTestState *qts = start();
+++
+++    setup_3d(qts);
+++    fbc(qts, FBC_STENCIL, 0x00700000);       /* compare only low three bits */
+++    for (int func = 0; func < ARRAY_SIZE(pass); func++) {
+++        int x = 11 + 5 * func;
+++
+++        seed_stencil(qts, x, 5);
+++        fbc(qts, FBC_CONSTY, 12);           /* ref 4 < stored 5 after masking */
+++        load_stencil_control(qts, 0x11100000 | (func << 16));
+++        /* The regular write does not transfer to C on an FFB2+. */
+++        fbc(qts, FBC_STENCILCTL, 0x11140000);
+++        /* The raw request is also ignored if C is not selected. */
+++        fbc(qts, FBC_FBC, 0x20000000);
+++        fbc(qts, FBC_RAWSTENCILCTL, 0x111c0000);
+++        triangle(qts, x - 1, 10, x + 3, 10, x - 1, 14, 1, ONE / 8);
+++        g_assert_cmphex(pix(qts, x, 11), ==, pass[func] ? 0xff : 0);
+++        g_assert_cmphex(pixel_c(qts, x, 11), ==, 0x54000000);
+++    }
+++    seed_stencil(qts, 61, 5);
+++    fbc(qts, FBC_CONSTY, 13);               /* equal after masking */
+++    load_stencil_control(qts, 0x11120000);
+++    triangle(qts, 60, 10, 64, 10, 60, 14, 1, ONE / 8);
+++    g_assert_cmphex(pix(qts, 61, 11), ==, 0xff);
+++    g_assert_cmphex(pixel_c(qts, 61, 11), ==, 0x52000000);
+++    qtest_quit(qts);
+++}
+++
+++static void test_stencil_ops(void)
+++{
+++    static const struct {
+++        uint32_t control;
+++        unsigned old, ref, mask, result;
+++        bool nearer, drawn;
+++    } samples[] = {
+++        { 0x34540000,  5, 10, 15, 10, true,  false }, /* fail: replace */
+++        { 0x32100000,  5, 10, 15, 10, false, false }, /* depth fail: invert */
+++        { 0x32400000,  5, 10, 15,  6, true,  true  }, /* pass: increment */
+++        { 0x11400000, 15,  0, 15, 15, true,  true  },
+++        { 0x11500000,  0,  0, 15,  0, true,  true  },
+++        { 0x11500000,  8,  0, 15,  7, true,  true  },
+++        { 0x11000000,  9,  0, 15,  0, true,  true  },
+++        { 0x11100000,  6,  0, 15,  6, true,  true  },
+++        { 0x11300000, 10,  5,  3,  9, true,  true  }, /* partial plane mask */
+++    };
+++    QTestState *qts = start();
+++
+++    setup_3d(qts);
+++    fbc(qts, FBC_STENCIL, 0x00f00000);
+++    for (int i = 0; i < ARRAY_SIZE(samples); i++) {
+++        int x = 11 + 5 * i;
+++
+++        seed_stencil(qts, x, samples[i].old);
+++        set_pix(qts, x, 11, 0x00123456);
+++        fbc(qts, FBC_CONSTY, samples[i].ref);
+++        fbc(qts, FBC_YPMASK, samples[i].mask);
+++        load_stencil_control(qts, samples[i].control);
+++        triangle(qts, x - 1, 10, x + 3, 10, x - 1, 14, 1,
+++                 samples[i].nearer ? ONE / 8 : ONE / 2);
+++        g_assert_cmphex(pix(qts, x, 11), ==,
+++                        samples[i].drawn ? 0xff : 0x00123456);
+++        g_assert_cmphex(pixel_c(qts, x, 11), ==,
+++                        (samples[i].result << 28) |
+++                        (samples[i].drawn ? 0x02000000 : 0x04000000));
+++    }
+++    qtest_quit(qts);
+++}
+++
+++static void test_stencil_aperture(void)
+++{
+++    QTestState *qts = start();
+++
+++    setup_3d(qts);
+++    seed_stencil(qts, 11, 5);
+++    load_stencil_control(qts, 0x11140000);  /* reject only in stencil mode */
+++    fbc(qts, FBC_FBC, 0x80000655);         /* C, Y on, Z and RGB off */
+++    fbc(qts, FBC_PPC, 0xe0);               /* variable Y, constant Z */
+++    fbc(qts, FBC_CMP, 0x80808080);
+++    fbc(qts, FBC_YPMASK, 0xc);
+++    qtest_writel(qts, smart_pixel(11, 11), 0xaabcdef0);
+++    g_assert_cmphex(pixel_c(qts, 11, 11), ==, 0x94000000);
+++    g_assert_cmphex(pix(qts, 11, 11), ==, 0);
+++    qtest_quit(qts);
+++}
+++
++ /*
++  * TRIANGLE with the Z test: a red triangle, a nearer green one over part
++  * of it, a farther blue one hidden behind both. Z goes to buffer C as 28
++@@ -1525,6 +1652,9 @@ int main(int argc, char **argv)
++     qtest_add_func("/sun4u/ffb/triangle-blend", test_triangle_blend);
++     qtest_add_func("/sun4u/ffb/triangle-depth-cue", test_triangle_depth_cue);
++     qtest_add_func("/sun4u/ffb/triangle-clip-z", test_triangle_clip_z);
+++    qtest_add_func("/sun4u/ffb/stencil-compare", test_stencil_compare);
+++    qtest_add_func("/sun4u/ffb/stencil-ops", test_stencil_ops);
+++    qtest_add_func("/sun4u/ffb/stencil-aperture", test_stencil_aperture);
++     qtest_add_func("/sun4u/ffb/gouraud", test_gouraud);
++     qtest_add_func("/sun4u/ffb/strip-fan", test_strip_fan);
++     qtest_add_func("/sun4u/ffb/buffers", test_buffers);
 diff --git a/debian/pve-qemu-kvm.lintian-overrides b/debian/pve-qemu-kvm.lintian-overrides
 index 6fb5116..799c744 100644
 --- a/debian/pve-qemu-kvm.lintian-overrides
