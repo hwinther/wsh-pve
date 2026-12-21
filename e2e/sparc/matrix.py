@@ -761,6 +761,9 @@ MATRICES["lemu-sun4u"] += LEMU_SUN4M_BOOTS
 # the CDs in --iso. openboot-known holds what doesn't work under OpenBoot yet. See submodules/SPARC.md,
 # "Sun's OpenBoot 3.31 on sun4u".
 OBP = {"BIOS": "ultra5-obp-3.31.bin", "MEM": "1024"}
+SOL10_FFB = {**LEMU_PW, **OBP, "GUEST": "solaris10",
+             "PRODUCT": "Solaris_10/Product", "PKGS": "SUNWffb.u SUNWffbcf SUNWffbw",
+             "GL_PRODUCT": "Solaris_10/Product", "GL_PKGS": "SUNWglrt SUNWglh"}
 OBP_FAIL = {"FAIL": r"(^|\] )panic(\[cpu| - kernel|: )|Kernel panic|BOP_ALLOC failed|Fast Data Access MMU Miss|"
                     r"Unhandled Exception|Can't open boot device|The file just loaded does not appear to be "
                     r"executable|Boot load failed|No valid state has been set|Memory Address not Aligned"}
@@ -831,9 +834,9 @@ MATRICES["openboot-features"] = [
     # torus drawn as the card's triangles and lines (checked by pixels), its frame rate (solaris-ffb-gl.py)
     ("sol9-obp-ffb-gl", "solaris-ffb-gl.py", "install-sol9-sun4u.raw", SOL9_DVD, {**LEMU_PW, **OBP_FAIL, **OBP}),
     ("sol10-obp-ffb-gl", "solaris-ffb-gl.py", "install-sol10-sun4u.raw", SOL10_DVD,
-     {**LEMU_PW, **OBP_FAIL, **OBP, "GUEST": "solaris10", "X": "cde",
-      "PRODUCT": "Solaris_10/Product", "PKGS": "SUNWffb.u SUNWffbcf SUNWffbw",
-      "GL_PRODUCT": "Solaris_10/Product", "GL_PKGS": "SUNWglrt SUNWglh"}),
+     {**SOL10_FFB, **OBP_FAIL, "X": "cde"}),
+    ("sol10-obp-ffb-demo", "solaris-ffb-gl.py", "install-sol10-sun4u.raw", SOL10_DVD,
+     {**SOL10_FFB, **OBP_FAIL, "GLX_PROBES": "demo", "AUDIO": "wav"}),
     # the same two under OpenBIOS, which runs the card's FCode since its patch 0054, with the Sun
     # keyboard and mouse as qemu-server gives them there (sun-keyboard=on): Solaris 9's console on the
     # card to the login prompt with root typed on the keyboard, and its driver and X
