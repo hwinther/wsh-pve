@@ -1,8 +1,15 @@
 diff --git a/debian/changelog b/debian/changelog
-index 8040ad36..ada1a975 100644
+index 8040ad36..f7e89344 100644
 --- a/debian/changelog
 +++ b/debian/changelog
-@@ -1,10 +1,117 @@
+@@ -1,10 +1,124 @@
++pve-manager (9.3.1+wsh17) trixie; urgency=medium
++
++  * feat(sun4u): vga ffb hires-3d option in qemu-server and the Display
++    dialog (#795)
++
++ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Mon, 21 Dec 2026 08:51:10 +0000
++
 +pve-manager (9.3.1+wsh16) trixie; urgency=medium
 +
 +  * feat(sun4u): the Creator3D's real video modes (vga ffb,res=) (#787)
