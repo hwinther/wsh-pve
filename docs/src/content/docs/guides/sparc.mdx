@@ -948,6 +948,15 @@ qm set <vmid> --vga ffb,res=1280x1024x76   # -vga ffb -global sun-ffb.width=1280
 qm set <vmid> --vga ffb,res=max            # 1920x1200 at 75 Hz
 ```
 
+Above 1280x1024 Sun OpenGL keeps the back and depth buffers in software, as on a real card (about
+18 FPS in `ogl_install_check` at 1920x1200). **3D buffers in hardware** in the Display dialog
+(`hires-3d=1`, QEMU's `sun-ffb.hires-3d=on`, pve-qemu `wsh/0360`) keeps them in the card at those
+modes too, which no real Creator3D could do: about 65 FPS at 1920x1200.
+
+```sh
+qm set <vmid> --vga ffb,res=max,hires-3d=1 # -global sun-ffb.hires-3d=on
+```
+
 The guest sees the mode as the card's PROM left it, and a guest that sets another one itself
 resizes the screen. The modes, what each gives and what was tested: `submodules/SPARC.md`, "The
 Creator3D's video modes".
