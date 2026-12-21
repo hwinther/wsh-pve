@@ -9371,7 +9371,11 @@ as virtual disks with `cfg-handle` N (the guest's disk N; no SCSI controller), t
 serial port. Refused with a message: other displays, `serial1`-`3`, `audio0`, IDE/SATA/virtio/EFI/TPM
 disks and floppies, other NIC models, the guest agent, `cpu`, `vcpus`, another `bios`; `vnet` on
 any other machine. No boot letter: the firmware boots `disk` and stops at its `0 >` prompt when that
-has nothing to boot; `boot cdrom` there starts the CD. The web UI doesn't offer the machine yet
+has nothing to boot; `boot cdrom` there starts the CD. A virtual disk has no removable medium (QEMU's `sun4v-vdisk`
+needs a backend): an empty CD-ROM drive (`scsiN: none,media=cdrom`, what `lab.py install` leaves
+after ejecting the DVD) is left off the command line, and a medium put in or taken out while the VM
+runs stays pending until the next start (wsh-pve#798: before, the VM didn't start, `drive property
+not set`). The web UI doesn't offer the machine yet
 (pve-manager unchanged): set `machine: sun4v-ldom` and `net0: vnet=...` through `qm set` or the API.
 
 **Measured** (2026-12-19, the lab image, `scenarios/solaris10-install-sparc64.py MACHINE=sun4v-ldom`
