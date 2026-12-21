@@ -287,6 +287,8 @@ maintains the patches.
 | `0365-tests-qtest-cover-FFB-antialiased-lines-and-dots` | `sun4u-ffb-test` adds `aaline` and `aadot`, including coloured destinations and line depth rejection. | ours | not proposed yet |
 | `0366-hw-display-ffb-apply-depth-cueing-to-3D-primitives` | FFB2+ depth cueing with four slope intervals and the BLENDC1/2 colour offsets. The cued colour feeds blending after the depth test. | ours | not proposed yet |
 | `0367-tests-qtest-cover-FFB-triangle-depth-cueing` | `sun4u-ffb-test` adds `triangle-depth-cue` for the four intervals, interpolated Z, blending and depth rejection. | ours | not proposed yet |
+| `0368-hw-display-ffb-implement-buffer-C-stencil` | FFB2+ stencil comparisons and operations on buffer C's four Y bits, using the 3DRAM-III raw control write documented in the open drivers. The buffer C control latch migrates in an optional subsection. | ours | not proposed yet |
+| `0369-tests-qtest-cover-FFB-buffer-C-stencil` | `sun4u-ffb-test` checks masked comparisons, all six stencil operations across the three stencil and Z outcomes, and the SFB32 Y-only write path. | ours | not proposed yet |
 
 The ESCC, cg3, SunOS idle, `%fsr` (0026) and CS4231 sound (0028-0029) patches are by Antoni Sawicki, from [LEMU](https://github.com/tenox7/lemu), a QEMU
 fork for vintage machines (GPLv2, like QEMU). LEMU states that its code won't be sent to QEMU, so we
@@ -8973,14 +8975,29 @@ hardware comparison. [Mesa line submission](https://sources.debian.org/src/mesa/
 
 The `aaline`, `aadot` and `triangle-depth-cue` qtests check pixel values,
 including coloured destinations, and fail at those assertions without the
-corresponding rendering change. FFB stencil remains open. The scanned Ultra
-Pack demo executables had no direct imports of `glStencilFunc` or `glStencilOp`.
+corresponding rendering change. The scanned Ultra Pack demo executables had no
+direct imports of `glStencilFunc` or `glStencilOp`.
 
 The full 364-patch quilt series applied at fuzz 0 on the QEMU 005c61c0
 source used for the lab build. `qemu-system-sparc64` built and all 34 FFB
 qtests passed. The SPARC64 suite reported 29 passing programs and two skips.
 The remaining program failed at `/sparc64/qmp/oob`, which also failed on
 main. Its other eight cases passed when run with the OOB case skipped.
+
+With 0368–0369, FFB2+ stencil compares the masked `CONSTY` reference against
+the stored four Y bits. The stencil result and the existing depth comparison
+select one of the three operations. A rejected fragment can update Y through
+`YPMASK` while preserving colour and Z. A normal `STENCILCTL` write misses
+buffer C on FFB2+. The driver selects C and sends the control word with bit
+19 set through `RAWSTENCILCTL`. SFB32 can also write Y directly for software
+spans. [Mesa stencil state](https://sources.debian.org/src/mesa/7.7.1-6/src/mesa/drivers/dri/ffb/ffb_state.c)
+[Linux DRM context restore](https://kernel.googlesource.com/pub/scm/linux/kernel/git/jic23/iio/+/1da177e4c3f41524e886b7f1b8a0c1fc7321cac2/drivers/char/drm/ffb_context.c)
+
+The 366-patch series applied at fuzz 0 on QEMU 005c61c0. All 37 FFB qtests passed.
+The three stencil cases each failed a pixel assertion against the earlier model.
+Migration from main preserved framebuffer data, and migration between updated
+builds retained the programmed C stencil control. The SPARC64 suite again had
+29 passing programs, two skips, and the same QMP OOB failure.
 Migration from main loaded and preserved both colour buffers.
 
 The Solaris 9 OpenBoot runs used the DVD's OpenGL packages and the Ultra Pack
