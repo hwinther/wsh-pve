@@ -70,10 +70,10 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index bc240a0..e5dbde4 100644
+index bc240a0..807106b 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
-@@ -73,3 +73,279 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
+@@ -73,3 +73,283 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
  pve/0060-PVE-backup-vma-reader-fix-verbose-restore-of-disks-b.patch
  pve/0061-PVE-backup-vma-reader-keep-vmstate-data-at-its-offse.patch
  pve/0062-PVE-backup-pbs-process-chunks-in-parallel.patch
@@ -353,6 +353,10 @@ index bc240a0..e5dbde4 100644
 +wsh/0352-tests-qtest-test-the-FFB-s-video-modes-on-sun4u.patch
 +wsh/0353-target-sparc-fp-fast-path.patch
 +wsh/0354-tests-unit-test-sparc-fp-fast-path.patch
++wsh/0356-hw-pci-host-sabre-decode-UPA64S-graphics-inos.patch
++wsh/0357-hw-display-ffb-raise-the-vertical-retrace-interrupt.patch
++wsh/0358-tests-qtest-cover-FFB-vertical-retrace-on-sun4u.patch
++wsh/0359-hw-display-ffb-draw-triangles-faster.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -81319,6 +81323,1209 @@ index 0000000..037a155
 ++    g_test_add_func("/sparc-fpu/guards", test_guards);
 ++    return g_test_run();
 ++}
+diff --git a/debian/patches/wsh/0356-hw-pci-host-sabre-decode-UPA64S-graphics-inos.patch b/debian/patches/wsh/0356-hw-pci-host-sabre-decode-UPA64S-graphics-inos.patch
+new file mode 100644
+index 0000000..740979d
+--- /dev/null
++++ b/debian/patches/wsh/0356-hw-pci-host-sabre-decode-UPA64S-graphics-inos.patch
+@@ -0,0 +1,101 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] hw/pci-host/sabre: the UPA64S graphics inos
++
++The Sabre's interrupt mapping and clear registers of its graphics inos
++(0x32 and 0x33, at 0x1090-0x109f and 0x1890-0x189f; Linux's
++SABRE_IMAP_GFX is 0x1098) were not decoded, so the Creator3D's
++retrace interrupt (0357) could not be enabled. They are now, as the
++other OBIO inos'.
++
++These two inos are edges: Solaris's ffb driver clears the card's
++interrupt and never writes the ino's clear register, so with the
++received/pending state of the other inos (0198) the first retrace left
++the ino pending for good. Taken by the CPU, a graphics ino is idle
++again at once, and its line going down doesn't take back an edge the
++CPU hasn't taken yet.
++
++Written from the open drivers and traces of what Solaris writes; no LEMU
++or Sun code.
++
++diff --git a/hw/pci-host/sabre.c b/hw/pci-host/sabre.c
++index ef877bf..2ef021e 100644
++--- a/hw/pci-host/sabre.c
+++++ b/hw/pci-host/sabre.c
++@@ -79,6 +79,15 @@
++  * The ivec-irq line of an ino is up while its vector is on its way or
++  * pending.
++  */
+++/*
+++ * The graphics inos of the UPA64S slot (0x32, 0x33: the Creator3D's
+++ * vertical retrace on the Ultra 5/10) are edges: Solaris's ffb driver clears
+++ * the card's interrupt, not the ino's clear register. So an ino of these
+++ * the CPU has taken is idle again at once, and the card's line going down
+++ * doesn't take back an edge the CPU hasn't taken yet.
+++ */
+++#define SABRE_EDGE_INOS ((1ULL << 0x32) | (1ULL << 0x33))
+++
++ static inline bool sabre_ino_waiting(SabreState *s, unsigned int ino)
++ {
++     return s->irq_request == ino || (s->ino_pending & (1ULL << ino));
++@@ -141,14 +150,20 @@ static inline void sabre_clear_request(SabreState *s, unsigned int irq_num)
++     s->ino_pending &= ~(1ULL << irq_num);
++ }
++ 
++-/* The guest took the vector on its way: that ino is pending, send the next */
+++/* The guest took the vector on its way. Send the next one. */
++ static void sabre_ivec_taken(void *opaque, int n, int level)
++ {
++     SabreState *s = opaque;
++ 
++     if (level && s->irq_request != NO_IRQ_REQUEST) {
++         trace_sabre_ivec_taken(s->irq_request);
++-        s->ino_pending |= 1ULL << s->irq_request;
+++        if (SABRE_EDGE_INOS & (1ULL << s->irq_request)) {
+++            /* an edge: taking the vector is the whole interrupt */
+++            s->pci_irq_in &= ~(1ULL << s->irq_request);
+++            qemu_set_irq(s->ivec_irqs[s->irq_request], 0);
+++        } else {
+++            s->ino_pending |= 1ULL << s->irq_request;
+++        }
++         s->irq_request = NO_IRQ_REQUEST;
++         sabre_check_irqs(s);
++     }
++@@ -199,6 +214,7 @@ static void sabre_config_write(void *opaque, hwaddr addr,
++         }
++         break;
++     case 0x1000 ... 0x107f: /* OBIO interrupt control */
+++    case 0x1090 ... 0x109f: /* the UPA64S graphics inos' (0x32, 0x33) */
++         if (addr & 4) {
++             unsigned int ino = ((addr & 0xff) >> 3);
++             s->obio_irq_map[ino] &= PBM_PCI_IMR_MASK;
++@@ -221,8 +237,13 @@ static void sabre_config_write(void *opaque, hwaddr addr,
++         }
++         break;
++     case 0x1800 ... 0x1860: /* OBIO interrupt clear */
+++    case 0x1890 ... 0x189f:
++         if (addr & 4) {
++             unsigned int ino = ((addr & 0xff) >> 3) | 0x20;
+++
+++            if (SABRE_EDGE_INOS & (1ULL << ino)) {
+++                s->pci_irq_in &= ~(1ULL << ino);
+++            }
++             if (sabre_ino_waiting(s, ino)) {
++                 sabre_clear_request(s, ino);
++                 sabre_check_irqs(s);
++@@ -286,6 +307,7 @@ static uint64_t sabre_config_read(void *opaque,
++         }
++         break;
++     case 0x1000 ... 0x107f: /* OBIO interrupt control */
+++    case 0x1090 ... 0x109f:
++         if (addr & 4) {
++             val = s->obio_irq_map[(addr & 0xff) >> 3];
++         }
++@@ -417,7 +439,7 @@ static void pci_sabre_set_irq(void *opaque, int irq_num, int level)
++             && sabre_ino_enabled(s, irq_num)) {
++             sabre_set_request(s, irq_num);
++         }
++-    } else {
+++    } else if (!(SABRE_EDGE_INOS & (1ULL << irq_num))) {
++         s->pci_irq_in &= ~(1ULL << irq_num);
++     }
++ }
+diff --git a/debian/patches/wsh/0357-hw-display-ffb-raise-the-vertical-retrace-interrupt.patch b/debian/patches/wsh/0357-hw-display-ffb-raise-the-vertical-retrace-interrupt.patch
+new file mode 100644
+index 0000000..2f04a90
+--- /dev/null
++++ b/debian/patches/wsh/0357-hw-display-ffb-raise-the-vertical-retrace-interrupt.patch
+@@ -0,0 +1,284 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] hw/display/ffb: the vertical retrace interrupt
++
++Sun OpenGL on Solaris drew about one frame a second however little it
++drew: before each buffer swap Solaris's ffb driver waits for the card's
++vertical retrace (FBIOVERTICAL), 100 ms at a time and up to ten times,
++and the card never raised it. Found by tracing the driver's writes to
++the kernel set's register 0x900 and the Sabre's interrupt registers;
++the open drivers don't use it:
++
++- kernel register 0x900: bit 3 enables the retrace interrupt, bit 2
++  says a retrace came since it was cleared (written 1 to clear it);
++  the other bits are kept;
++- a retrace comes every frame, its time from the timing generator and
++  the pixel clock (the mode's refresh: 66 Hz at 1152x900, 75 Hz at
++  1920x1200x75), on the virtual clock;
++- while enabled and set, the card's interrupt line is up: a sysbus
++  IRQ, which sun4u connects to the Sabre's UPA64S graphics ino (0x33);
++- an optional migration subsection carries the status and timer. The
++  main device state keeps its format.
++
++Written from the open drivers and traces of what Solaris writes; no LEMU
++or Sun code.
++
++diff --git a/hw/display/ffb.c b/hw/display/ffb.c
++index ee78d1b..55216a6 100644
++--- a/hw/display/ffb.c
+++++ b/hw/display/ffb.c
++@@ -41,6 +41,11 @@
++  * from EDID) resizes the screen. Stereo and interlaced modes are not
++  * modelled.
++  *
+++ * The vertical retrace interrupt: kernel register 0x900's bit 3 enables
+++ * it, a retrace sets bit 2 (cleared by writing it 1), each frame at the
+++ * mode's refresh on the virtual clock; while both are set the card's
+++ * interrupt line is up (on sun4u the Sabre's graphics ino 0x33).
+++ *
++  * The register layout is the one the open drivers use: NetBSD's ffbreg.h,
++  * OpenBSD's creatorreg.h, Linux's ffb.c and XFree86's sunffb.
++  *
++@@ -54,9 +59,11 @@
++ #include "qemu/log.h"
++ #include "qemu/datadir.h"
++ #include "qemu/error-report.h"
+++#include "qemu/timer.h"
++ #include "qapi/error.h"
++ #include "ui/console.h"
++ #include "ui/pixel_ops.h"
+++#include "hw/core/irq.h"
++ #include "hw/core/sysbus.h"
++ #include "hw/core/qdev-properties.h"
++ #include "migration/vmstate.h"
++@@ -403,6 +410,11 @@ struct FFBState {
++     /* FBC */
++     uint32_t fbc_regs[FBC_NREGS];
++     uint32_t kregs[FBC_NREGS];
+++    /* the vertical retrace interrupt (kernel register 0x900) */
+++    QEMUTimer *vbl_timer;
+++    qemu_irq vbl_irq;
+++    bool vbl_seen;          /* a retrace came since the guest cleared it */
+++    bool vbl_line;          /* the interrupt line to the Sabre */
++     int16_t poly_x[FFB_POLY_MAX], poly_y[FFB_POLY_MAX];
++     uint32_t poly_n;
++     /* the triangle's vertices: oldest first; how many since the restart */
++@@ -1422,12 +1434,84 @@ static const MemoryRegionOps ffb_fbc_ops = {
++     .impl = { .min_access_size = 4, .max_access_size = 4 },
++ };
++ 
+++/*
+++ * The vertical retrace interrupt, the kernel set's register 0x900 (found by
+++ * tracing Solaris's ffb driver; the open drivers don't use it): bit 3
+++ * enables the interrupt, bit 2 says a retrace came since it was cleared
+++ * (by writing it 1). While both are on, the card's interrupt line to the
+++ * Sabre (the UPA64S graphics ino, 0x33) is up. Solaris waits for it in
+++ * FBIOVERTICAL (100 ms at a time, ten times) before each of Sun OpenGL's
+++ * buffer swaps: without it every swap took a second.
+++ */
+++#define KREG_VINT           0x900
+++#define KREG_VINT_SEEN      0x4
+++#define KREG_VINT_ENABLE    0x8
+++
+++static uint32_t ffb_pll_hz(uint32_t pll);
+++static int ffb_pixels_per_clock(FFBState *s);
+++
+++/*
+++ * A frame's time from the timing generator and the pixel clock (the mode's
+++ * refresh), or 66 Hz's while they make no picture
+++ */
+++static int64_t ffb_frame_ns(FFBState *s)
+++{
+++    uint64_t ht = ((uint64_t)s->dac_timing[TG_HSS] + 1) *
+++                  ffb_pixels_per_clock(s);
+++    uint64_t vt = (uint64_t)s->dac_timing[TG_VSS] + 1;
+++    uint64_t hz = ffb_pll_hz(s->dac_ppll);
+++    int64_t ns = 0;
+++
+++    /* Bound the product of the guest-writable timing values. */
+++    if ((s->dac_timing[0] & DAC_TGEN_TGE) && hz &&
+++        ht <= UINT16_MAX && vt <= UINT16_MAX) {
+++        ns = ht * vt * NANOSECONDS_PER_SECOND / hz;
+++    }
+++
+++    /* between 30 and 200 Hz, else the generator is being set up */
+++    if (ns < NANOSECONDS_PER_SECOND / 200 || ns > NANOSECONDS_PER_SECOND / 30) {
+++        ns = NANOSECONDS_PER_SECOND / 66;
+++    }
+++    return ns;
+++}
+++
+++static void ffb_vbl_update(FFBState *s)
+++{
+++    bool en = s->kregs[KREG_VINT / 4] & KREG_VINT_ENABLE;
+++    bool line = en && s->vbl_seen;
+++
+++    if (line != s->vbl_line) {
+++        s->vbl_line = line;
+++        qemu_set_irq(s->vbl_irq, line);
+++    }
+++    /* waiting for the next retrace: the timer at its time */
+++    if (!en || s->vbl_seen) {
+++        timer_del(s->vbl_timer);
+++    } else if (!timer_pending(s->vbl_timer)) {
+++        int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+++        int64_t frame = ffb_frame_ns(s);
+++
+++        timer_mod(s->vbl_timer, now - now % frame + frame);
+++    }
+++}
+++
+++static void ffb_vbl_tick(void *opaque)
+++{
+++    FFBState *s = opaque;
+++
+++    s->vbl_seen = true;
+++    ffb_vbl_update(s);
+++}
+++
++ /* The kernel registers: kept, the configuration ones read back */
++ static uint64_t ffb_kreg_read(void *opaque, hwaddr addr, unsigned size)
++ {
++     FFBState *s = opaque;
++     uint32_t val = s->kregs[(addr & (FFB_REGS_SIZE - 1)) / 4];
++ 
+++    if ((addr & (FFB_REGS_SIZE - 1)) == KREG_VINT) {
+++        val = (val & ~KREG_VINT_SEEN) | (s->vbl_seen ? KREG_VINT_SEEN : 0);
+++    }
++     trace_ffb_kreg_read(addr, val);
++     return val;
++ }
++@@ -1443,6 +1527,12 @@ static void ffb_kreg_write(void *opaque, hwaddr addr, uint64_t val,
++         /* one configuration register, seen in both sets */
++         s->fbc_regs[FBC_FBCFG0 / 4] = val;
++         s->redraw = true;
+++    } else if ((addr & (FFB_REGS_SIZE - 1)) == KREG_VINT) {
+++        s->kregs[KREG_VINT / 4] &= ~KREG_VINT_SEEN;
+++        if (val & KREG_VINT_SEEN) {
+++            s->vbl_seen = false;
+++        }
+++        ffb_vbl_update(s);
++     }
++ }
++ 
++@@ -1586,6 +1676,13 @@ static void ffb_dac_write(void *opaque, hwaddr addr, uint64_t val,
++             s->dac_wtctrl = val & ~(DAC_WTCTRL_TCMD | 1);
++         } else if ((r = ffb_dac_reg(s, s->dac_addr))) {
++             *r = val;
+++            if (timer_pending(s->vbl_timer) &&
+++                (r == &s->dac_ppll || r == &s->dac_pfctrl ||
+++                 r == &s->dac_timing[0] || r == &s->dac_timing[TG_HSS] ||
+++                 r == &s->dac_timing[TG_VSS])) {
+++                timer_del(s->vbl_timer);
+++                ffb_vbl_update(s);
+++            }
++             if (s->dac_addr >= DAC_APWLUT && s->dac_addr < DAC_APWLUT + 64) {
++                 ffb_dac_check_truecolor(s);
++             } else if (s->dac_addr < DAC_SOVWLUT ||
++@@ -2265,6 +2362,8 @@ static void ffb_realize(DeviceState *dev, Error **errp)
++     memory_region_add_subregion(&s->slot, FFB_SFB64, &s->sfb64);
++ 
++     sysbus_init_mmio(sbd, &s->slot);
+++    sysbus_init_irq(sbd, &s->vbl_irq);
+++    s->vbl_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, ffb_vbl_tick, s);
++ 
++     s->con = qemu_graphic_console_create(dev, 0, &ffb_gfx_ops, s);
++     qemu_console_resize(s->con, s->width, s->height);
++@@ -2276,6 +2375,7 @@ static void ffb_unrealize(DeviceState *dev)
++ 
++     g_free(s->rom);
++     s->rom = NULL;
+++    timer_free(s->vbl_timer);
++ }
++ 
++ static void ffb_reset(DeviceState *dev)
++@@ -2312,6 +2412,10 @@ static void ffb_reset(DeviceState *dev)
++     s->fbc_regs[FBC_ROP / 4] = 0x83 | (0x85 << 8);
++     s->fbc_regs[FBC_FONTINC / 4] = 0x10000;
++     memset(s->kregs, 0, sizeof(s->kregs));
+++    timer_del(s->vbl_timer);
+++    s->vbl_seen = false;
+++    s->vbl_line = false;
+++    qemu_irq_lower(s->vbl_irq);
++     s->poly_n = 0;
++     s->tri_n = 0;
++     /* the start mode, as the PROM sets it up */
++@@ -2324,6 +2428,15 @@ static void ffb_reset(DeviceState *dev)
++     s->cur_y_drawn = INT_MIN / 2;
++ }
++ 
+++static int ffb_pre_load(void *opaque)
+++{
+++    FFBState *s = opaque;
+++
+++    timer_del(s->vbl_timer);
+++    s->vbl_seen = false;
+++    return 0;
+++}
+++
++ static int ffb_post_load(void *opaque, int version_id)
++ {
++     FFBState *s = opaque;
++@@ -2335,13 +2448,37 @@ static int ffb_post_load(void *opaque, int version_id)
++     ffb_dac_check_truecolor(s);
++     s->cur_y_drawn = INT_MIN / 2;
++     ffb_follow_timing(s);
+++
+++    /* Sabre restores any edge it already latched. Do not raise it again. */
+++    s->vbl_line = s->vbl_seen && (s->kregs[KREG_VINT / 4] & KREG_VINT_ENABLE);
+++    ffb_vbl_update(s);
++     return 0;
++ }
++ 
+++static bool ffb_vblank_needed(void *opaque)
+++{
+++    FFBState *s = opaque;
+++
+++    return s->vbl_seen || timer_pending(s->vbl_timer);
+++}
+++
+++static const VMStateDescription vmstate_ffb_vblank = {
+++    .name = "sun-ffb/vblank",
+++    .version_id = 1,
+++    .minimum_version_id = 1,
+++    .needed = ffb_vblank_needed,
+++    .fields = (const VMStateField[]) {
+++        VMSTATE_BOOL(vbl_seen, FFBState),
+++        VMSTATE_TIMER_PTR(vbl_timer, FFBState),
+++        VMSTATE_END_OF_LIST()
+++    }
+++};
+++
++ static const VMStateDescription vmstate_ffb = {
++     .name = "sun-ffb",
++     .version_id = 3,
++     .minimum_version_id = 1,
+++    .pre_load = ffb_pre_load,
++     .post_load = ffb_post_load,
++     .fields = (const VMStateField[]) {
++         VMSTATE_UINT32(dac_addr, FFBState),
++@@ -2380,6 +2517,10 @@ static const VMStateDescription vmstate_ffb = {
++         VMSTATE_UINT32_ARRAY_V(tri_b, FFBState, 3, 3),
++         VMSTATE_UINT32_V(tri_n, FFBState, 3),
++         VMSTATE_END_OF_LIST()
+++    },
+++    .subsections = (const VMStateDescription * const []) {
+++        &vmstate_ffb_vblank,
+++        NULL
++     }
++ };
++ 
++diff --git a/hw/sparc64/sun4u.c b/hw/sparc64/sun4u.c
++index 722e891..4f6b28c 100644
++--- a/hw/sparc64/sun4u.c
+++++ b/hw/sparc64/sun4u.c
++@@ -1512,6 +1512,10 @@ static void sun4uv_init(MemoryRegion *address_space_mem,
++         }
++         sysbus_realize_and_unref(SYS_BUS_DEVICE(dev), &error_fatal);
++         sysbus_mmio_map(SYS_BUS_DEVICE(dev), 0, UPA_PORT_BASE(0x1e));
+++        /* its vertical retrace: the Sabre's UPA64S graphics ino */
+++        sysbus_connect_irq(SYS_BUS_DEVICE(dev), 0,
+++                           qdev_get_gpio_in_named(DEVICE(sabre), "pbm-irq",
+++                                                  0x33));
++         vga_interface_created = true;
++         break;
++     case VGA_NONE:
+diff --git a/debian/patches/wsh/0358-tests-qtest-cover-FFB-vertical-retrace-on-sun4u.patch b/debian/patches/wsh/0358-tests-qtest-cover-FFB-vertical-retrace-on-sun4u.patch
+new file mode 100644
+index 0000000..70b3b86
+--- /dev/null
++++ b/debian/patches/wsh/0358-tests-qtest-cover-FFB-vertical-retrace-on-sun4u.patch
+@@ -0,0 +1,264 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test the FFB's vertical retrace interrupt on sun4u
++
++sun4u-ffb-test cases for 0356-0357: vblank (kernel register 0x900
++enabled and cleared as Solaris's driver does it: the status set after a
++frame, the Sabre's graphics ino 0x33, its mapping register read back,
++sending its vector once; taken, it is idle again without a clear and no
++other comes while the status stays set; cleared, the next retrace sends
++the next; disabled, none) and vblank-rate (at 1920x1200 at 75 Hz the
++status comes at the end of the frame's 13.3 ms, not before, and the next
++a frame later), and vblank-migrate (the timer keeps its deadline on the
++destination). 28 cases in all; all three new cases fail without
++0356-0357.
++
++diff --git a/tests/qtest/sun4u-ffb-test.c b/tests/qtest/sun4u-ffb-test.c
++index f0a856c..42c42b3 100644
++--- a/tests/qtest/sun4u-ffb-test.c
+++++ b/tests/qtest/sun4u-ffb-test.c
++@@ -14,7 +14,9 @@
++  * double-buffered window); the video modes: the start mode as the PROM
++  * leaves it (PLL, pixel format, timing generator, FBCFG0), the screen's
++  * size following the timing generator, and the high resolution modes'
++- * one buffer (B part of A, no Z).
+++ * one buffer (B part of A, no Z); the vertical retrace interrupt (kernel
+++ * register 0x900, the Sabre's graphics ino 0x33) at the mode's refresh,
+++ * and across a migration.
++  *
++  * SPDX-License-Identifier: GPL-2.0-or-later
++  */
++@@ -1007,6 +1009,225 @@ static void test_wamask(void)
++     qtest_quit(qts);
++ }
++ 
+++/* ---- the vertical retrace interrupt ---------------------------------- */
+++
+++#define SABRE_CONFIG    0x1fe00000000ULL    /* sabre registers (big-endian) */
+++#define IMR_ENABLED     0x80000000
+++#define INO_GFX         0x33                /* the UPA64S graphics ino */
+++#define IMR_GFX         (SABRE_CONFIG + 0x1000 + (INO_GFX - 0x20) * 8 + 4)
+++#define KREG_VINT       (FBC + 0x10000 + 0x900)
+++#define VINT_SEEN       0x4
+++#define VINT_ENABLE     0x8
+++
+++static const char *find_sabre(QTestState *qts)
+++{
+++    static char path[64];
+++    int i;
+++
+++    for (i = 0; i < 64; i++) {
+++        QDict *rsp;
+++        bool found;
+++
+++        snprintf(path, sizeof(path), "/machine/unattached/device[%d]", i);
+++        rsp = qtest_qmp(qts, "{ 'execute': 'qom-get', 'arguments': "
+++                        "{ 'path': %s, 'property': 'type' } }", path);
+++        found = qdict_haskey(rsp, "return") &&
+++                !strcmp(qdict_get_str(rsp, "return"), "sabre");
+++        qobject_unref(rsp);
+++        if (found) {
+++            return path;
+++        }
+++    }
+++    g_assert_not_reached();
+++}
+++
+++/* A frame's time in ns, from the PLL and the timing generator */
+++static int64_t frame_ns(QTestState *qts)
+++{
+++    static const unsigned post[8] = { 1, 2, 4, 1, 8, 1, 1, 1 };
+++    uint32_t pll = dac_read(qts, DAC_PLL);
+++    uint64_t hz = 13500000ull * (pll & 0x7f) / ((pll >> 7) & 0xf) /
+++                  post[(pll >> 11) & 7];
+++    unsigned x = (dac_read(qts, DAC_PFC) & 3) == 3 ? 4 : 2;
+++    uint64_t htotal = (dac_read(qts, DAC_HSS) + 1) * x;
+++    uint64_t vtotal = dac_read(qts, DAC_VSS) + 1;
+++
+++    return htotal * vtotal * 1000000000ull / hz;
+++}
+++
+++/* The CPU took the vector on its way */
+++static void taken(QTestState *qts, const char *sabre)
+++{
+++    qtest_set_irq_in(qts, sabre, "ivec-taken", 0, 1);
+++    qtest_set_irq_in(qts, sabre, "ivec-taken", 0, 0);
+++}
+++
+++/*
+++ * Kernel register 0x900 as Solaris's driver uses it: enabled (bit 3) with
+++ * the status cleared (bit 2 written 1), a retrace sets the status and the
+++ * Sabre's graphics ino (0x33, its mapping register at 0x1098) sends its
+++ * vector once. Taken, the ino is idle again without a clear: an edge, and
+++ * no other while the status stays set. Cleared, the next retrace sends
+++ * the next one; disabled, none.
+++ */
+++static void test_vblank(void)
+++{
+++    QTestState *qts = start();
+++    const char *sabre = find_sabre(qts);
+++    int64_t frame = frame_ns(qts);
+++
+++    qtest_irq_intercept_out_named(qts, sabre, "ivec-irq");
+++    qtest_writel(qts, IMR_GFX, IMR_ENABLED);
+++    g_assert_cmphex(qtest_readl(qts, IMR_GFX) & IMR_ENABLED, ==, IMR_ENABLED);
+++
+++    /* nothing until it is enabled */
+++    qtest_clock_step(qts, 3 * frame);
+++    g_assert_cmphex(qtest_readl(qts, KREG_VINT) & VINT_SEEN, ==, 0);
+++    g_assert_false(qtest_get_irq(qts, INO_GFX));
+++
+++    qtest_writel(qts, KREG_VINT, VINT_ENABLE | VINT_SEEN | 1);
+++    g_assert_cmphex(qtest_readl(qts, KREG_VINT) & VINT_SEEN, ==, 0);
+++    qtest_clock_step(qts, frame + 1000);
+++    g_assert_cmphex(qtest_readl(qts, KREG_VINT) & VINT_SEEN, ==, VINT_SEEN);
+++    g_assert_true(qtest_get_irq(qts, INO_GFX));
+++
+++    taken(qts, sabre);
+++    g_assert_false(qtest_get_irq(qts, INO_GFX));
+++    qtest_clock_step(qts, 3 * frame);
+++    g_assert_false(qtest_get_irq(qts, INO_GFX));
+++
+++    qtest_writel(qts, KREG_VINT, VINT_ENABLE | VINT_SEEN | 1);
+++    g_assert_cmphex(qtest_readl(qts, KREG_VINT) & VINT_SEEN, ==, 0);
+++    qtest_clock_step(qts, frame + 1000);
+++    g_assert_true(qtest_get_irq(qts, INO_GFX));
+++    taken(qts, sabre);
+++
+++    /* Disable while a frame is pending. */
+++    qtest_writel(qts, KREG_VINT, VINT_ENABLE | VINT_SEEN | 1);
+++    qtest_writel(qts, KREG_VINT, 1);
+++    qtest_clock_step(qts, 3 * frame);
+++    g_assert_cmphex(qtest_readl(qts, KREG_VINT) & VINT_SEEN, ==, 0);
+++    g_assert_false(qtest_get_irq(qts, INO_GFX));
+++    qtest_quit(qts);
+++}
+++
+++/*
+++ * The retraces come at the mode's refresh: at 1920x1200 at 75 Hz a frame
+++ * is 13.3 ms (66 Hz's 15.2 ms at the default mode). The status is set at
+++ * the frame's end, not before.
+++ */
+++static void test_vblank_rate(void)
+++{
+++    QTestState *qts = qtest_init("-M sun4u -vga ffb -global sun-ffb.width=1920 "
+++                                 "-global sun-ffb.height=1200 "
+++                                 "-global sun-ffb.refresh=75");
+++    int64_t frame = frame_ns(qts);
+++    int64_t now, next;
+++
+++    g_assert_cmpint(frame, >, 1000000000 / 76);
+++    g_assert_cmpint(frame, <, 1000000000 / 75);
+++    now = qtest_clock_step(qts, 1);
+++    qtest_writel(qts, KREG_VINT, VINT_ENABLE | VINT_SEEN);
+++    next = now - now % frame + frame;
+++    qtest_clock_step(qts, next - now - 1000);
+++    g_assert_cmphex(qtest_readl(qts, KREG_VINT) & VINT_SEEN, ==, 0);
+++    qtest_clock_step(qts, 2000);
+++    g_assert_cmphex(qtest_readl(qts, KREG_VINT) & VINT_SEEN, ==, VINT_SEEN);
+++
+++    /* and the next a frame later */
+++    qtest_writel(qts, KREG_VINT, VINT_ENABLE | VINT_SEEN);
+++    qtest_clock_step(qts, frame - 2000);
+++    g_assert_cmphex(qtest_readl(qts, KREG_VINT) & VINT_SEEN, ==, 0);
+++    qtest_clock_step(qts, 2000);
+++    g_assert_cmphex(qtest_readl(qts, KREG_VINT) & VINT_SEEN, ==, VINT_SEEN);
+++    qtest_quit(qts);
+++}
+++
+++static void migrate_to_file(QTestState *qts, const char *uri)
+++{
+++    QDict *rsp;
+++    const char *status;
+++    int i;
+++
+++    qtest_qmp_assert_success(qts, "{'execute': 'migrate',"
+++                             " 'arguments': {'uri': %s}}", uri);
+++    for (i = 0; i < 3000; i++) {
+++        rsp = qtest_qmp_assert_success_ref(qts,
+++                                           "{'execute': 'query-migrate'}");
+++        status = qdict_haskey(rsp, "status") ? qdict_get_str(rsp, "status")
+++                                             : "";
+++        if (!strcmp(status, "completed")) {
+++            qobject_unref(rsp);
+++            return;
+++        }
+++        g_assert_cmpstr(status, !=, "failed");
+++        qobject_unref(rsp);
+++        g_usleep(10 * 1000);
+++    }
+++    g_assert_not_reached();
+++}
+++
+++/* The destination resumes before our QMP client connects: poll */
+++static void wait_running(QTestState *qts)
+++{
+++    QDict *rsp;
+++    bool running;
+++    int i;
+++
+++    for (i = 0; i < 1000; i++) {
+++        rsp = qtest_qmp_assert_success_ref(qts,
+++                                           "{'execute': 'query-status'}");
+++        running = !strcmp(qdict_get_str(rsp, "status"), "running");
+++        qobject_unref(rsp);
+++        if (running) {
+++            return;
+++        }
+++        g_usleep(10 * 1000);
+++    }
+++    g_error("destination not running 10 s after -incoming");
+++}
+++
+++/*
+++ * Across a migration the retrace interrupt stays enabled and its timer
+++ * runs on: on the other side the next retrace comes within a frame.
+++ */
+++static void test_vblank_migrate(void)
+++{
+++    g_autofree char *path = NULL;
+++    g_autofree char *uri = NULL;
+++    QTestState *src = qtest_init("-M sun4u -vga ffb"), *dst;
+++    int64_t frame = frame_ns(src);
+++    int64_t now, remaining;
+++    int fd;
+++
+++    qtest_writel(src, KREG_VINT, VINT_ENABLE);
+++    qtest_clock_step(src, frame + 1000);
+++    g_assert_cmphex(qtest_readl(src, KREG_VINT) & VINT_SEEN, ==, VINT_SEEN);
+++    qtest_writel(src, KREG_VINT, VINT_ENABLE | VINT_SEEN);
+++    now = qtest_clock_step(src, frame / 2);
+++    remaining = frame - now % frame;
+++
+++    fd = g_file_open_tmp("sun4u-ffb-XXXXXX.mig", &path, NULL);
+++    g_assert_cmpint(fd, >=, 0);
+++    close(fd);
+++    uri = g_strdup_printf("file:%s", path);
+++    migrate_to_file(src, uri);
+++    qtest_quit(src);
+++    dst = qtest_initf("-M sun4u -vga ffb -incoming %s", uri);
+++    wait_running(dst);
+++    unlink(path);
+++
+++    g_assert_cmphex(qtest_readl(dst, KREG_VINT) & (VINT_ENABLE | VINT_SEEN),
+++                    ==, VINT_ENABLE);
+++    /* The qtest accelerator's clock is separate from migrated VM time. */
+++    qtest_clock_set(dst, now);
+++    qtest_clock_step(dst, remaining - 1000);
+++    g_assert_cmphex(qtest_readl(dst, KREG_VINT) & VINT_SEEN, ==, 0);
+++    qtest_clock_step(dst, 2000);
+++    g_assert_cmphex(qtest_readl(dst, KREG_VINT) & VINT_SEEN, ==, VINT_SEEN);
+++    qtest_quit(dst);
+++}
+++
++ int main(int argc, char **argv)
++ {
++     g_test_init(&argc, &argv, NULL);
++@@ -1036,5 +1257,8 @@ int main(int argc, char **argv)
++     qtest_add_func("/sun4u/ffb/mode-follow", test_mode_follow);
++     qtest_add_func("/sun4u/ffb/res-high", test_res_high);
++     qtest_add_func("/sun4u/ffb/wamask", test_wamask);
+++    qtest_add_func("/sun4u/ffb/vblank", test_vblank);
+++    qtest_add_func("/sun4u/ffb/vblank-rate", test_vblank_rate);
+++    qtest_add_func("/sun4u/ffb/vblank-migrate", test_vblank_migrate);
++     return g_test_run();
++ }
+diff --git a/debian/patches/wsh/0359-hw-display-ffb-draw-triangles-faster.patch b/debian/patches/wsh/0359-hw-display-ffb-draw-triangles-faster.patch
+new file mode 100644
+index 0000000..f56e284
+--- /dev/null
++++ b/debian/patches/wsh/0359-hw-display-ffb-draw-triangles-faster.patch
+@@ -0,0 +1,530 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] hw/display/ffb: draw triangles faster
++
++Sun OpenGL's triangles were drawn testing every pixel of their bounding
++box, each with all three edge functions computed afresh, the view clip
++tested and the pixel processor's state (raster operation, buffers, plane
++masks, the Z test's registers) decoded from the registers again:
++
++- the pixel processor's state is decoded once a primitive (rectangle,
++  triangle, DDLINE, a glyph's line) into FFBPP, which the registers
++  can't change while the FBC draws it; a single pixel (sfb32) decodes
++  it as before;
++- the view clip is a box narrowing the triangle's bounding box (and a
++  rectangle's) once, not a test of each pixel;
++- along a row the edge functions are stepped (each falls by ey * 65536 a
++  pixel), and a row stops after the triangle's span: a row of a
++  triangle is one span.
++
++The pixels drawn are the same: the edge functions are integers, stepped
++exactly; the interpolation is unchanged. sun4u-ffb-test's triangle,
++Gouraud, strip and fan, buffer and DDLINE cases pass unchanged. The new
++triangle-clip-z case checks pixels in and around the clip box,
++including the shared edge and nearer and farther triangles.
++
++Written from the open drivers and traces of what Solaris writes; no LEMU
++or Sun code.
++
++diff --git a/hw/display/ffb.c b/hw/display/ffb.c
++index 55216a6..8ee7acf 100644
++--- a/hw/display/ffb.c
+++++ b/hw/display/ffb.c
++@@ -592,24 +592,77 @@ static bool ffb_magn(unsigned f, uint32_t new, uint32_t old)
++     }
++ }
++ 
+++/*
+++ * The pixel processor's state for one primitive (a rectangle, a line, a
+++ * triangle, a glyph's line, an sfb32 write), decoded once from the
+++ * registers, which don't change while the FBC draws it.
+++ */
+++typedef struct FFBPP {
+++    uint32_t rop, wb, rgbm, xm, y, cmp, magnc, matchc, cmask;
+++    uint32_t xs, wid, fgx, constz;
+++    bool zconst, test, b_on;
+++} FFBPP;
+++
+++static void ffb_pp_prepare(FFBState *s, FFBPP *p)
+++{
+++    uint32_t ppc = s->fbc_regs[FBC_PPC / 4];
+++    unsigned ab;
+++
+++    p->rop = s->fbc_regs[FBC_ROP / 4];
+++    p->wb = ffb_write_buffers(s);
+++    p->rgbm = ffb_rgb_mask(s);
+++    p->xm = ffb_x_mask(s);
+++    p->y = s->fbc_regs[FBC_CONSTY / 4] & 0xf;
+++    p->cmp = s->fbc_regs[FBC_CMP / 4];
+++    p->magnc = s->fbc_regs[FBC_MAGNC / 4];
+++    p->matchc = s->fbc_regs[FBC_MATCHC / 4];
+++    p->zconst = (ppc & PPC_ZS_MASK) == PPC_ZS_CONST;
+++    p->constz = s->fbc_regs[FBC_CONSTZ / 4];
+++    p->xs = ppc & PPC_XS_MASK;
+++    p->wid = s->fbc_regs[FBC_WID / 4];
+++    p->fgx = s->fbc_regs[FBC_FG / 4] & 0xff000000;
+++    p->test = true;
+++    if (ffb_res_high(s)) {
+++        /* one buffer of A and B, no C: nothing to test, B is A */
+++        if (p->wb & FBCR_WB_B) {
+++            p->wb = (p->wb & ~FBCR_WB_B) | FBCR_WB_A;
+++        }
+++        p->wb &= ~FBCR_WB_C;
+++        p->test = false;
+++    }
+++    p->b_on = (p->wb & FBCR_WB_B) && (p->rop & ROP_EDIT) && p->rgbm;
+++    p->cmask = 0;
+++    if (p->wb & FBCR_WB_C) {
+++        if (ffb_fbc_on(s, FBCR_ZE_SHIFT)) {
+++            p->cmask |= s->fbc_regs[FBC_ZPMASK / 4] & FFB_Z_MASK;
+++        }
+++        if (ffb_fbc_on(s, FBCR_YE_SHIFT)) {
+++            p->cmask |= (s->fbc_regs[FBC_YPMASK / 4] & 0xf) << FFB_Y_SHIFT;
+++        }
+++    }
+++    for (ab = p->cmp & 0xffff; p->test && ab; ab >>= 8) {
+++        if ((ab & 0x80) && (ab & 0x0f)) {
+++            qemu_log_mask(LOG_UNIMP, "ffb: buffer A/B compare 0x%x not "
+++                          "implemented\n", p->cmp & 0xffff);
+++            break;
+++        }
+++    }
+++}
+++
++ /*
++  * The tests of the CMP register on buffer C, before anything is written:
++  * the magnitude of Z (the depth test) and the match of Y, each through its
++  * mask register. The A and B tests are not modelled (always passes).
++  */
++-static bool ffb_cmp_pass(FFBState *s, uint32_t cnew, uint32_t cold)
+++static inline bool ffb_cmp_pass(const FFBPP *p, uint32_t cnew, uint32_t cold)
++ {
++-    uint32_t cmp = s->fbc_regs[FBC_CMP / 4];
++-    uint32_t magnc = s->fbc_regs[FBC_MAGNC / 4];
++-    uint32_t matchc = s->fbc_regs[FBC_MATCHC / 4];
++-    unsigned mc = cmp >> 24;
++-    unsigned ab;
+++    unsigned mc = p->cmp >> 24;
++ 
++-    if (!ffb_magn((cmp >> 16) & 0xff, cnew & magnc, cold & magnc)) {
+++    if (!ffb_magn((p->cmp >> 16) & 0xff, cnew & p->magnc, cold & p->magnc)) {
++         return false;
++     }
++     if ((mc & 0x80) && (mc & 3)) {
++-        bool eq = (cnew & matchc) == (cold & matchc);
+++        bool eq = (cnew & p->matchc) == (cold & p->matchc);
++ 
++         switch (mc & 3) {
++         case 1: return false;
++@@ -617,13 +670,6 @@ static bool ffb_cmp_pass(FFBState *s, uint32_t cnew, uint32_t cold)
++         case 3: if (eq) return false; break;
++         }
++     }
++-    for (ab = cmp & 0xffff; ab; ab >>= 8) {
++-        if ((ab & 0x80) && (ab & 0x0f)) {
++-            qemu_log_mask(LOG_UNIMP, "ffb: buffer A/B compare 0x%x not "
++-                          "implemented\n", cmp & 0xffff);
++-            break;
++-        }
++-    }
++     return true;
++ }
++ 
++@@ -634,77 +680,66 @@ static bool ffb_cmp_pass(FFBState *s, uint32_t cnew, uint32_t cold)
++  * the plane masks and the enabled channels into each buffer written. A
++  * write to buffer B changes B's colours and the shared X byte.
++  */
++-static void ffb_pp_write_z(FFBState *s, uint32_t idx, uint32_t src,
++-                           uint32_t z)
+++static inline void ffb_pp_put(FFBState *s, const FFBPP *p, uint32_t idx,
+++                              uint32_t src, uint32_t z)
++ {
++-    uint32_t rop = s->fbc_regs[FBC_ROP / 4];
++-    uint32_t ppc = s->fbc_regs[FBC_PPC / 4];
++-    uint32_t wb = ffb_write_buffers(s);
++-    uint32_t rgbm = ffb_rgb_mask(s);
++-    uint32_t xm = ffb_x_mask(s);
++-    uint32_t y = s->fbc_regs[FBC_CONSTY / 4] & 0xf;
++-    uint32_t cold = ldl_be_p(ffb_pix_c(s, idx));
+++    uint32_t *pc = ffb_pix_c(s, idx);
+++    uint32_t cold = ldl_be_p(pc);
++     uint32_t cnew, old, res, mask;
++ 
++-    if ((ppc & PPC_ZS_MASK) == PPC_ZS_CONST) {
++-        z = s->fbc_regs[FBC_CONSTZ / 4];
+++    if (p->zconst) {
+++        z = p->constz;
++     }
++-    cnew = (y << FFB_Y_SHIFT) | (z & FFB_Z_MASK);
++-    if (ffb_res_high(s)) {
++-        /* one buffer of A and B, no C: nothing to test, B is A */
++-        if (wb & FBCR_WB_B) {
++-            wb = (wb & ~FBCR_WB_B) | FBCR_WB_A;
++-        }
++-        wb &= ~FBCR_WB_C;
++-    } else if (!ffb_cmp_pass(s, cnew, cold)) {
+++    cnew = (p->y << FFB_Y_SHIFT) | (z & FFB_Z_MASK);
+++    if (p->test && !ffb_cmp_pass(p, cnew, cold)) {
++         return;
++     }
++ 
++-    if ((ppc & PPC_XS_MASK) == PPC_XS_WID) {
++-        src = (src & 0x00ffffff) | (s->fbc_regs[FBC_WID / 4] << 24);
++-    } else if ((ppc & PPC_XS_MASK) == PPC_XS_CONST) {
++-        src = (src & 0x00ffffff) | (s->fbc_regs[FBC_FG / 4] & 0xff000000);
+++    if (p->xs == PPC_XS_WID) {
+++        src = (src & 0x00ffffff) | (p->wid << 24);
+++    } else if (p->xs == PPC_XS_CONST) {
+++        src = (src & 0x00ffffff) | p->fgx;
++     }
++ 
++     /* buffer A, and the X byte whichever buffer is written */
++     old = ffb_get(s, idx);
++     res = old;
++-    if (rop & ROP_EDIT) {
+++    if (p->rop & ROP_EDIT) {
++         res = (res & 0xff000000) |
++-              (ffb_rop4(rop, src, old) & 0x00ffffff);
+++              (ffb_rop4(p->rop, src, old) & 0x00ffffff);
++     }
++-    if ((rop >> 8) & ROP_EDIT) {
+++    if ((p->rop >> 8) & ROP_EDIT) {
++         res = (res & 0x00ffffff) |
++-              (ffb_rop4(rop >> 8, src, old) & 0xff000000);
+++              (ffb_rop4(p->rop >> 8, src, old) & 0xff000000);
++     }
++-    mask = ((wb & FBCR_WB_A) ? rgbm : 0) | xm;
+++    mask = ((p->wb & FBCR_WB_A) ? p->rgbm : 0) | p->xm;
++     res = (old & ~mask) | (res & mask);
++     if (res != old) {
++         ffb_put(s, idx, res);
++     }
++ 
++-    if ((wb & FBCR_WB_B) && (rop & ROP_EDIT) && rgbm) {
+++    if (p->b_on) {
++         uint32_t *pb = ffb_pix_b(s, idx);
++ 
++         old = ldl_be_p(pb);
++-        res = ffb_rop4(rop, src, old);
++-        stl_be_p(pb, (old & ~rgbm) | (res & rgbm));
+++        res = ffb_rop4(p->rop, src, old);
+++        stl_be_p(pb, (old & ~p->rgbm) | (res & p->rgbm));
++     }
++ 
++-    if (wb & FBCR_WB_C) {
++-        mask = 0;
++-        if (ffb_fbc_on(s, FBCR_ZE_SHIFT)) {
++-            mask |= s->fbc_regs[FBC_ZPMASK / 4] & FFB_Z_MASK;
++-        }
++-        if (ffb_fbc_on(s, FBCR_YE_SHIFT)) {
++-            mask |= (s->fbc_regs[FBC_YPMASK / 4] & 0xf) << FFB_Y_SHIFT;
++-        }
++-        if (mask) {
++-            stl_be_p(ffb_pix_c(s, idx), (cold & ~mask) | (cnew & mask));
++-        }
+++    if (p->cmask) {
+++        stl_be_p(pc, (cold & ~p->cmask) | (cnew & p->cmask));
++     }
++ }
++ 
+++static void ffb_pp_write_z(FFBState *s, uint32_t idx, uint32_t src,
+++                           uint32_t z)
+++{
+++    FFBPP p;
+++
+++    ffb_pp_prepare(s, &p);
+++    ffb_pp_put(s, &p, idx, src, z);
+++}
+++
++ static void ffb_pp_write(FFBState *s, uint32_t idx, uint32_t src)
++ {
++     ffb_pp_write_z(s, idx, src, s->fbc_regs[FBC_CONSTZ / 4]);
++@@ -727,6 +762,30 @@ static bool ffb_clipped(FFBState *s, int x, int y)
++            x > (int)(hi & 0xfff) || y > (int)((hi >> 16) & 0xfff);
++ }
++ 
+++/*
+++ * What ffb_clipped() lets through as a box, (*x0, *y0) to (*x1, *y1) both
+++ * included, narrowed from the one given; false when nothing is left.
+++ */
+++static bool ffb_clip_box(FFBState *s, int *x0, int *y0, int *x1, int *y1)
+++{
+++    uint32_t vce = s->fbc_regs[FBC_PPC / 4] & PPC_VCE_MASK;
+++
+++    *x0 = MAX(*x0, 0);
+++    *y0 = MAX(*y0, 0);
+++    *x1 = MIN(*x1, FFB_STRIDE - 1);
+++    *y1 = MIN(*y1, FFB_LINES - 1);
+++    if (vce && vce != PPC_VCE_DIS) {
+++        uint32_t lo = s->fbc_regs[FBC_VCLIPMIN / 4];
+++        uint32_t hi = s->fbc_regs[FBC_VCLIPMAX / 4];
+++
+++        *x0 = MAX(*x0, (int)(lo & 0xfff));
+++        *y0 = MAX(*y0, (int)((lo >> 16) & 0xfff));
+++        *x1 = MIN(*x1, (int)(hi & 0xfff));
+++        *y1 = MIN(*y1, (int)((hi >> 16) & 0xfff));
+++    }
+++    return *x0 <= *x1 && *y0 <= *y1;
+++}
+++
++ /* ---- FBC operations ---------------------------------------------------- */
++ 
++ /*
++@@ -741,16 +800,21 @@ static void ffb_fill_rect(FFBState *s, int x0, int y0, int w, int h)
++     uint32_t bg = s->fbc_regs[FBC_BG / 4];
++     bool pattern = (ppc & PPC_APE_MASK) == PPC_APE_ENA;
++     bool opaque = (ppc & PPC_TBE_MASK) != PPC_TBE_TRANSPARENT;
++-    int x, y;
+++    int x, y, cx0 = x0, cy0 = y0, cx1 = x0 + w - 1, cy1 = y0 + h - 1;
+++    FFBPP pp;
++ 
++-    for (y = y0; y < y0 + h; y++) {
++-        uint32_t bits = s->fbc_regs[FBC_PATTERN / 4 + (y & 31)];
+++    if (w > 0 && h > 0 && ffb_clip_box(s, &cx0, &cy0, &cx1, &cy1)) {
+++        ffb_pp_prepare(s, &pp);
+++        for (y = cy0; y <= cy1; y++) {
+++            uint32_t bits = s->fbc_regs[FBC_PATTERN / 4 + (y & 31)];
++ 
++-        for (x = x0; x < x0 + w; x++) {
++-            bool on = !pattern || (bits & (0x80000000u >> (x & 31)));
+++            for (x = cx0; x <= cx1; x++) {
+++                bool on = !pattern || (bits & (0x80000000u >> (x & 31)));
++ 
++-            if ((on || opaque) && !ffb_clipped(s, x, y)) {
++-                ffb_pp_write(s, y * FFB_STRIDE + x, on ? fg : bg);
+++                if (on || opaque) {
+++                    ffb_pp_put(s, &pp, y * FFB_STRIDE + x, on ? fg : bg,
+++                               pp.constz);
+++                }
++             }
++         }
++     }
++@@ -1031,11 +1095,14 @@ static inline int64_t ffb_edge(int64_t ax, int64_t ay, int64_t bx, int64_t by,
++  */
++ static void ffb_triangle(FFBState *s)
++ {
++-    int64_t x[3], y[3], area, e[3], ex[3], ey[3];
+++    int64_t x[3], y[3], area, e[3], ex[3], ey[3], step[3];
++     uint32_t ppc = s->fbc_regs[FBC_PPC / 4];
+++    uint32_t fg = s->fbc_regs[FBC_FG / 4];
++     bool cvar = (ppc & PPC_CS_MASK) != PPC_CS_CONST;
+++    bool tie[3];
++     int i, px, py, xmin, xmax, ymin, ymax;
++     int o[3] = { 0, 1, 2 };
+++    FFBPP pp;
++ 
++     for (i = 0; i < 3; i++) {
++         x[i] = s->tri_x[i];
++@@ -1068,51 +1135,63 @@ static void ffb_triangle(FFBState *s)
++         ey[i] = y[b] - y[a];
++     }
++ 
++-    xmin = MAX(0, (int)(MIN(MIN(x[0], x[1]), x[2]) >> 16));
++-    xmax = MIN(FFB_STRIDE - 1, (int)(MAX(MAX(x[0], x[1]), x[2]) >> 16) + 1);
++-    ymin = MAX(0, (int)(MIN(MIN(y[0], y[1]), y[2]) >> 16) - 1);
++-    ymax = MIN(FFB_LINES - 1, (int)(MAX(MAX(y[0], y[1]), y[2]) >> 16) + 1);
+++    xmin = (int)(MIN(MIN(x[0], x[1]), x[2]) >> 16);
+++    xmax = (int)(MAX(MAX(x[0], x[1]), x[2]) >> 16) + 1;
+++    ymin = (int)(MIN(MIN(y[0], y[1]), y[2]) >> 16) - 1;
+++    ymax = (int)(MAX(MAX(y[0], y[1]), y[2]) >> 16) + 1;
+++    if (!ffb_clip_box(s, &xmin, &ymin, &xmax, &ymax)) {
+++        return;
+++    }
+++    ffb_pp_prepare(s, &pp);
++ 
+++    /*
+++     * e > 0 inside; on the edge, the top edge (going right) and the left
+++     * ones (going up) are inside. Along a row each edge function falls by
+++     * ey * 65536 per pixel, and a row of a triangle is one span: past it, the
+++     * rest of the row is outside.
+++     */
+++    for (i = 0; i < 3; i++) {
+++        step[i] = ey[i] * 65536;
+++        tie[i] = ey[i] < 0 || (ey[i] == 0 && ex[i] > 0);
+++    }
++     for (py = ymin; py <= ymax; py++) {
++         int64_t sy = ((int64_t)py << 16) + 0x2000;
+++        int64_t sx = (int64_t)xmin << 16;
+++        bool seen = false;
++ 
+++        for (i = 0; i < 3; i++) {
+++            int a = o[(i + 1) % 3];
+++
+++            e[i] = ex[i] * (sy - y[a]) - ey[i] * (sx - x[a]);
+++        }
++         for (px = xmin; px <= xmax; px++) {
++-            int64_t sx = (int64_t)px << 16;
++-            double l[3], z = 0, r = 0, g = 0, b = 0;
++-            uint32_t src;
++-            bool in = true;
+++            if ((e[0] > 0 || (e[0] == 0 && tie[0])) &&
+++                (e[1] > 0 || (e[1] == 0 && tie[1])) &&
+++                (e[2] > 0 || (e[2] == 0 && tie[2]))) {
+++                double l[3], z = 0, r = 0, g = 0, b = 0;
+++                uint32_t src;
++ 
++-            for (i = 0; i < 3; i++) {
++-                int a = o[(i + 1) % 3];
+++                seen = true;
+++                for (i = 0; i < 3; i++) {
+++                    int v = o[i];
++ 
++-                e[i] = ex[i] * (sy - y[a]) - ey[i] * (sx - x[a]);
++-                /*
++-                 * e > 0 inside; on the edge, the top edge (going right) and
++-                 * the left ones (going up) are inside
++-                 */
++-                if (e[i] < 0 ||
++-                    (e[i] == 0 && !(ey[i] < 0 || (ey[i] == 0 && ex[i] > 0)))) {
++-                    in = false;
++-                    break;
+++                    l[i] = (double)e[i] / (double)area;
+++                    z += l[i] * s->tri_z[v];
+++                    r += l[i] * (int32_t)s->tri_r[v];
+++                    g += l[i] * (int32_t)s->tri_g[v];
+++                    b += l[i] * (int32_t)s->tri_b[v];
++                 }
++-            }
++-            if (!in || ffb_clipped(s, px, py)) {
++-                continue;
++-            }
++-            for (i = 0; i < 3; i++) {
++-                int v = o[i];
++-
++-                l[i] = (double)e[i] / (double)area;
++-                z += l[i] * s->tri_z[v];
++-                r += l[i] * (int32_t)s->tri_r[v];
++-                g += l[i] * (int32_t)s->tri_g[v];
++-                b += l[i] * (int32_t)s->tri_b[v];
++-            }
++-            src = cvar ? ffb_color_byte(r) | ffb_color_byte(g) << 8 |
++-                         ffb_color_byte(b) << 16
++-                       : s->fbc_regs[FBC_FG / 4];
++-            ffb_pp_write_z(s, py * FFB_STRIDE + px, src,
+++                src = cvar ? ffb_color_byte(r) | ffb_color_byte(g) << 8 |
+++                             ffb_color_byte(b) << 16
+++                           : fg;
+++                ffb_pp_put(s, &pp, py * FFB_STRIDE + px, src,
++                            z <= 0 ? 0 : MIN((uint64_t)z >> 2, FFB_Z_MASK));
+++            } else if (seen) {
+++                break;
+++            }
+++            e[0] -= step[0];
+++            e[1] -= step[1];
+++            e[2] -= step[2];
++         }
++     }
++     ffb_dirty_lines(s, ymin, ymax - ymin + 1);
++@@ -1138,6 +1217,7 @@ static void ffb_ddline(FFBState *s)
++     bool xmajor;
++     int64_t a, b, step, i;
++     int ylo = FFB_LINES, yhi = -1;
+++    FFBPP pp;
++ 
++     dx = x1 - x0;
++     dy = y1 - y0;
++@@ -1151,6 +1231,7 @@ static void ffb_ddline(FFBState *s)
++     }
++     trace_ffb_triangle(x0 >> 16, y0 >> 16, x1 >> 16, y1 >> 16, -1, -1,
++                        s->fbc_regs[FBC_FBC / 4], s->fbc_regs[FBC_CMP / 4]);
+++    ffb_pp_prepare(s, &pp);
++     /*
++      * the whole numbers along the major axis from the start (in) to the end
++      * (out): a pixel's sample point is on its whole number
++@@ -1200,8 +1281,8 @@ static void ffb_ddline(FFBState *s)
++         src = cvar ? ffb_color_byte(r) | ffb_color_byte(g) << 8 |
++                      ffb_color_byte(bl) << 16
++                    : s->fbc_regs[FBC_FG / 4];
++-        ffb_pp_write_z(s, py * FFB_STRIDE + px, src,
++-                       z <= 0 ? 0 : MIN((uint64_t)z >> 2, FFB_Z_MASK));
+++        ffb_pp_put(s, &pp, py * FFB_STRIDE + px, src,
+++                   z <= 0 ? 0 : MIN((uint64_t)z >> 2, FFB_Z_MASK));
++         ylo = MIN(ylo, py);
++         yhi = MAX(yhi, py);
++     }
++@@ -1221,16 +1302,18 @@ static void ffb_font(FFBState *s, uint32_t val)
++     bool opaque = (s->fbc_regs[FBC_PPC / 4] & PPC_TBE_MASK) !=
++                   PPC_TBE_TRANSPARENT;
++     int i;
+++    FFBPP pp;
++ 
++     if (w > 32) {
++         w = 32;
++     }
+++    ffb_pp_prepare(s, &pp);
++     for (i = 0; i < w; i++) {
++         bool on = val & (0x80000000u >> i);
++ 
++         if ((on || opaque) && !ffb_clipped(s, x + i, y)) {
++-            ffb_pp_write(s, y * FFB_STRIDE + x + i,
++-                         s->fbc_regs[(on ? FBC_FG : FBC_BG) / 4]);
+++            ffb_pp_put(s, &pp, y * FFB_STRIDE + x + i,
+++                       s->fbc_regs[(on ? FBC_FG : FBC_BG) / 4], pp.constz);
++         }
++     }
++     ffb_dirty_lines(s, y, 1);
++diff --git a/tests/qtest/sun4u-ffb-test.c b/tests/qtest/sun4u-ffb-test.c
++index 42c42b3..2f96166 100644
++--- a/tests/qtest/sun4u-ffb-test.c
+++++ b/tests/qtest/sun4u-ffb-test.c
++@@ -554,6 +554,53 @@ static void test_triangle_z(void)
++     qtest_quit(qts);
++ }
++ 
+++/*
+++ * Adjacent triangles with opposite winding share an edge inside the clip
+++ * box. A nearer triangle overwrites part of both and a farther one fails Z.
+++ * Check every pixel inside and around the clip rectangle.
+++ */
+++static void test_triangle_clip_z(void)
+++{
+++    QTestState *qts = start();
+++    int x, y;
+++
+++    setup_3d(qts);
+++    /* View clipping enabled, constant RGB and Z. */
+++    fbc(qts, FBC_PPC, (PPC_3D & ~0x3000) | 0x2000 | 0xc3);
+++    fbc(qts, 0x220, (9 << 16) | 10);  /* VCLIPMIN */
+++    fbc(qts, 0x224, (14 << 16) | 13); /* VCLIPMAX */
+++    fbc(qts, FBC_CONSTZ, 200);
+++    fbc(qts, FBC_FG, 0x000000ff);
+++    triangle(qts, 8, 8, 16, 8, 8, 16, 0, 0);
+++    fbc(qts, FBC_FG, 0x0000ff00);
+++    triangle(qts, 16, 8, 8, 16, 16, 16, 0, 0);
+++    fbc(qts, FBC_CONSTZ, 100);
+++    fbc(qts, FBC_FG, 0x00ff0000);
+++    triangle(qts, 10, 10, 16, 10, 10, 16, 0, 0);
+++    fbc(qts, FBC_CONSTZ, 300);
+++    fbc(qts, FBC_FG, 0x00ffffff);
+++    triangle(qts, 0, 0, 64, 0, 0, 64, 0, 0);
+++
+++    for (y = 8; y <= 15; y++) {
+++        for (x = 9; x <= 14; x++) {
+++            uint32_t expected = 0;
+++
+++            if (x >= 10 && x <= 13 && y >= 9 && y <= 14) {
+++                if (y >= 10 && x + y < 26) {
+++                    expected = 0x00ff0000;
+++                } else if (x + y < 24) {
+++                    expected = 0x000000ff;
+++                } else {
+++                    expected = 0x0000ff00;
+++                }
+++            }
+++            g_assert_cmphex(pix(qts, x, y), ==, expected);
+++        }
+++    }
+++    qtest_quit(qts);
+++}
+++
+++
++ /*
++  * Gouraud shading: the colours interpolated linearly across the triangle,
++  * at the sample point (x, y + 1/8); 1.0 is 255.
++@@ -1245,6 +1292,7 @@ int main(int argc, char **argv)
++     qtest_add_func("/sun4u/ffb/polygon", test_polygon);
++     qtest_add_func("/sun4u/ffb/fields", test_fields);
++     qtest_add_func("/sun4u/ffb/triangle-z", test_triangle_z);
+++    qtest_add_func("/sun4u/ffb/triangle-clip-z", test_triangle_clip_z);
++     qtest_add_func("/sun4u/ffb/gouraud", test_gouraud);
++     qtest_add_func("/sun4u/ffb/strip-fan", test_strip_fan);
++     qtest_add_func("/sun4u/ffb/buffers", test_buffers);
 diff --git a/debian/pve-qemu-kvm.lintian-overrides b/debian/pve-qemu-kvm.lintian-overrides
 index 6fb5116..799c744 100644
 --- a/debian/pve-qemu-kvm.lintian-overrides

@@ -8857,10 +8857,22 @@ manager):
 | `ogl_install_check` (SUNWglrt, `/usr/openwin/demo/GL`) | its report as above; the window the flat clear colour | the colour torus (1620 quads, lit, Gouraud shaded) around the grey hexagonal one (72 quads) with the spokes between, depth tested and double buffered; 37155 colours in its window |
 | `glaze_notexture` (Sun's OpenGL demos, `OGLDemos/Glaze` on the Ultra Pack CD; it links `libdga.so.1`, so `LD_LIBRARY_PATH=/usr/openwin/lib`) | a black window | the lit soccer ball with its specular highlights and the revolving light spheres; 32623 colours in its window |
 
-The frame rate is the guest CPU's: `ogl_install_check`'s calibration draws 5 frames in about 5
-seconds, 0.99 FPS before and 0.98 FPS with `wsh/0349` (QEMU's TCG on the runner). Sun's pipeline
-transforms and lights every vertex on the CPU (UltraSPARC IIi under TCG); drawing the triangles
-in the model costs next to nothing beside that.
+The missing vertical retrace interrupt limited `ogl_install_check` to about 1 FPS. Before each
+buffer swap, Solaris's FFB driver waits for `FBIOVERTICAL` in up to ten 100 ms intervals.
+`wsh/0356` decodes the Sabre's UPA64S graphics interrupt registers and delivers those interrupts
+as edges. `wsh/0357` drives graphics INO 0x33 at retrace when enabled through FFB kernel register
+0x900. `wsh/0359` decodes pixel-processor state once per triangle, rectangle, DDLINE or glyph
+row, narrows triangle bounds to the view clip box, and steps the edge functions across each row.
+
+Solaris 9 with Sun OpenBoot 3.31 and Sun OpenGL 1.2.2, using `solaris-ffb-gl.py`:
+
+| FFB mode | `ogl_install_check` on main (FPS) | With `wsh/0356`–`wsh/0359` (FPS) |
+| --- | ---: | ---: |
+| 1152x900x66 | 0.99 | 65.19 |
+| 1920x1200x75 | 0.96 | 18.57 |
+
+Both builds passed the shaded-image checks for `ogl_install_check` and `glaze_notexture`
+at both resolutions.
 
 Lab (`solaris-ffb-gl.py`, matrix case `sol9-obp-ffb-gl`, a QEMU built with the series to
 `wsh/0350`): passed in 520 s; the FFB packages 10 s, the OpenGL packages 54 s, Xsun answering 19 s
@@ -8965,9 +8977,9 @@ Labs (`e2e/sparc` on the runner: Sun's OpenBoot 3.31, the stored Solaris 9 insta
 `ffbconfig -prconf` at 1920x1200 says `Type: double-buffered FFB2+ with Z-buffer`, `Board: rev 2
 (Vertical)`, `DAC: Brooktree 9070, version 3 (Pac2)`, `Monitor Sense ID: 0 (Sun 15" monitor)` and
 `Current resolution setting: 1920x1200x75 Hi-res`. Not run: `sol9-openbios-ffb` (no OpenBIOS
-build with `wsh/0054` here), Sun OpenGL's own buffer use at high resolution (it still offers
-double buffering and Z there, which the model's one buffer can't hold: what it draws looks right in
-the test's window, but a demo that relies on the back buffer or Z there is not checked).
+build with `wsh/0054` here). At high resolution, Sun OpenGL still reports double buffering and
+a 28-bit depth buffer. The model has one colour buffer and no Z buffer in those modes. Correct
+OpenGL buffer use at high resolution remains an open item.
 
 Not changed, as nothing open shows the real values: the FBC's device ID (`0x800`), the node's
 `interrupts` (one; real boards are said to have more), `fcode_version`, `fbc_reg_id` and `ramdac_rev`
