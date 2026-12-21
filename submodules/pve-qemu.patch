@@ -70,10 +70,10 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index bc240a0..5d67320 100644
+index bc240a0..009d765 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
-@@ -73,3 +73,294 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
+@@ -73,3 +73,298 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
  pve/0060-PVE-backup-vma-reader-fix-verbose-restore-of-disks-b.patch
  pve/0061-PVE-backup-vma-reader-keep-vmstate-data-at-its-offse.patch
  pve/0062-PVE-backup-pbs-process-chunks-in-parallel.patch
@@ -368,6 +368,10 @@ index bc240a0..5d67320 100644
 +wsh/0367-tests-qtest-cover-FFB-triangle-depth-cueing.patch
 +wsh/0368-hw-display-ffb-implement-buffer-C-stencil.patch
 +wsh/0369-tests-qtest-cover-FFB-buffer-C-stencil.patch
++wsh/0370-hw-display-ffb-position-the-Pac2-cursor.patch
++wsh/0371-hw-display-ffb-honour-auxiliary-clip-rectangles.patch
++wsh/0372-hw-display-ffb-bound-unaligned-block-fills.patch
++wsh/0373-hw-display-ffb-honour-unmasked-RGB-writes.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -84517,6 +84521,627 @@ index 0000000..592f3b0
 +     qtest_add_func("/sun4u/ffb/gouraud", test_gouraud);
 +     qtest_add_func("/sun4u/ffb/strip-fan", test_strip_fan);
 +     qtest_add_func("/sun4u/ffb/buffers", test_buffers);
+diff --git a/debian/patches/wsh/0370-hw-display-ffb-position-the-Pac2-cursor.patch b/debian/patches/wsh/0370-hw-display-ffb-position-the-Pac2-cursor.patch
+new file mode 100644
+index 0000000..c8f21cc
+--- /dev/null
++++ b/debian/patches/wsh/0370-hw-display-ffb-position-the-Pac2-cursor.patch
+@@ -0,0 +1,128 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] hw/display/ffb: position the Pac2 cursor at the image origin
++
++Xsun programs the top left after subtracting the hotspot. Decode
++negative positions as sign and magnitude and use the same coordinate
++for scanout and damage. A left_ptr starts with 0xc0000000 in the mask
++plane and has position 0x80018001 at the screen origin.
++
++Exercise both planes and both halves of the last row at two resolutions,
++including clipping and removal of the old cursor.
++
++---
++diff --git a/hw/display/ffb.c b/hw/display/ffb.c
++index a94bc23..76639df 100644
++--- a/hw/display/ffb.c
+++++ b/hw/display/ffb.c
++@@ -2312,22 +2312,23 @@ static uint32_t ffb_color(FFBState *s, uint32_t p, uint32_t idx)
++     return rgb_to_pixel32(PIX_R(p), PIX_G(p), PIX_B(p));
++ }
++
++-/* The position is that of the cursor's bottom right corner */
++-static int ffb_cursor_left(FFBState *s)
+++/*
+++ * The DAC takes the top left of the image in sign-magnitude coordinates.
+++ * Xsun already subtracts the hotspot (e.g. 0x80018001 at the origin
+++ * with a hotspot of (1, 1)).
+++ */
+++static int ffb_cursor_coord(uint16_t pos)
++ {
++-    return (int)(s->cur_pos & 0xfff) - ((s->cur_pos & 0x8000) ? 0x1000 : 0) -
++-           (CUR_SIZE - 1);
++-}
+++    int magnitude = pos & 0xfff;
++
++-static int ffb_cursor_top(FFBState *s)
++-{
++-    return (int)((s->cur_pos >> 16) & 0xfff) -
++-           ((s->cur_pos & 0x80000000) ? 0x1000 : 0) - (CUR_SIZE - 1);
+++    return pos & 0x8000 ? -magnitude : magnitude;
++ }
++
++ static void ffb_draw_cursor(FFBState *s, uint8_t *d, int stride)
++ {
++-    int cx = ffb_cursor_left(s), cy = ffb_cursor_top(s), x, y;
+++    int cx = ffb_cursor_coord(s->cur_pos);
+++    int cy = ffb_cursor_coord(s->cur_pos >> 16);
+++    int x, y;
++
++     if ((s->cur_ctrl & 3) == 3) {
++         return;
++@@ -2473,7 +2474,7 @@ static bool ffb_update_display(void *opaque)
++     int stride;
++     bool video = s->dac_timing[0] & DAC_TGEN_VIDE;
++     bool cursor = (s->cur_ctrl & 3) != 3;
++-    int cur_y = ffb_cursor_top(s);
+++    int cur_y = ffb_cursor_coord(s->cur_pos >> 16);
++     DirtyBitmapSnapshot *snap;
++     int y, y0 = -1;
++
++diff --git a/tests/qtest/sun4u-ffb-test.c b/tests/qtest/sun4u-ffb-test.c
++index 864ace8..d617a18 100644
++--- a/tests/qtest/sun4u-ffb-test.c
+++++ b/tests/qtest/sun4u-ffb-test.c
++@@ -37,6 +37,8 @@
++
++ #define DAC_TYPE    0x0
++ #define DAC_VALUE   0x4
+++#define DAC_TYPE2   0x8
+++#define DAC_VALUE2  0xc
++
++ #define FBC_ALPHA   0x00c
++ #define FBC_RED     0x010
++@@ -828,6 +830,47 @@ static uint32_t screen_pixel(QTestState *qts, int x, int y)
++     return screen_dump(qts, x, y, NULL, NULL);
++ }
++
+++static void cursor_write(QTestState *qts, unsigned reg, uint32_t value)
+++{
+++    qtest_writel(qts, DAC + DAC_TYPE2, reg);
+++    qtest_writel(qts, DAC + DAC_VALUE2, value);
+++}
+++
+++static void check_cursor(QTestState *qts, int x, int y)
+++{
+++    /* Two words per row per plane, most significant bit first. */
+++    cursor_write(qts, 0x000, 0xc0000001);
+++    cursor_write(qts, 0x081, 0x80000000);
+++    cursor_write(qts, 0x07f, 1);
+++    cursor_write(qts, 0x0ff, 1);
+++    cursor_write(qts, 0x101, 0xff);
+++    cursor_write(qts, 0x102, 0xff00);
+++    cursor_write(qts, 0x103, 0xff0000);
+++    cursor_write(qts, 0x104, (y << 16) | x);
+++    cursor_write(qts, 0x100, 0);
+++    g_assert_cmphex(screen_pixel(qts, x, y), ==, 0xff);
+++    g_assert_cmphex(screen_pixel(qts, x + 1, y), ==, 0xff);
+++    g_assert_cmphex(screen_pixel(qts, x + 31, y), ==, 0xff);
+++    g_assert_cmphex(screen_pixel(qts, x + 32, y), ==, 0xff00);
+++    g_assert_cmphex(screen_pixel(qts, x + 63, y), ==, 0);
+++    g_assert_cmphex(screen_pixel(qts, x + 63, y + 63), ==, 0xff0000);
+++
+++    /* Moving off the top left clears the old image and clips both axes. */
+++    cursor_write(qts, 0x104, 0x80028001);
+++    g_assert_cmphex(screen_pixel(qts, x, y), ==, 0);
+++    g_assert_cmphex(screen_pixel(qts, 62, 61), ==, 0xff0000);
+++    qtest_quit(qts);
+++}
+++
+++static void test_cursor(void)
+++{
+++    check_cursor(start(), 576, 450);
+++    check_cursor(qtest_init("-M sun4u -vga ffb -global sun-ffb.width=1920 "
+++                            "-global sun-ffb.height=1200 "
+++                            "-global sun-ffb.refresh=75 "
+++                            "-global sun-ffb.hires-3d=on"), 1856, 1136);
+++}
+++
++ /*
++  * Buffer B: written with WB B (the X byte, shared, goes to A's), read back
++  * with RB B; the screen shows it where the pixel's window lookup entry has
++@@ -1510,6 +1553,7 @@ int main(int argc, char **argv)
++     g_test_init(&argc, &argv, NULL);
++
++     qtest_add_func("/sun4u/ffb/dac", test_dac);
+++    qtest_add_func("/sun4u/ffb/cursor", test_cursor);
++     qtest_add_func("/sun4u/ffb/status", test_status);
++     qtest_add_func("/sun4u/ffb/fill", test_fill);
++     qtest_add_func("/sun4u/ffb/vscroll", test_vscroll);
+diff --git a/debian/patches/wsh/0371-hw-display-ffb-honour-auxiliary-clip-rectangles.patch b/debian/patches/wsh/0371-hw-display-ffb-honour-auxiliary-clip-rectangles.patch
+new file mode 100644
+index 0000000..b800b73
+--- /dev/null
++++ b/debian/patches/wsh/0371-hw-display-ffb-honour-auxiliary-clip-rectangles.patch
+@@ -0,0 +1,244 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] hw/display/ffb: honour auxiliary clip rectangles
++
++With PPC 0x000c2000 Xsun submits up to five disjoint pieces of an
++exposure at once. Testing only VCLIP discarded the controls, bevels and
++text in the other four. Test the union, including in the accelerated
++rectangle and triangle loops, and keep the single-box fast path.
++
++Cover lines, FONT, fills, overlapping boxes, disabling ACE and triangles.
++
++---
++diff --git a/hw/display/ffb.c b/hw/display/ffb.c
++index 76639df..0c4d70a 100644
++--- a/hw/display/ffb.c
+++++ b/hw/display/ffb.c
++@@ -213,6 +213,7 @@ OBJECT_DECLARE_SIMPLE_TYPE(FFBState, SUN_FFB)
++ #define FBC_DCSS            0x21c
++ #define FBC_VCLIPMIN        0x220
++ #define FBC_VCLIPMAX        0x224
+++#define FBC_AUXCLIP         0x2a0           /* four min/max pairs */
++ #define FBC_DCSF            0x230
++ #define FBC_DCSB            0x234
++ #define FBC_DCZF            0x238
++@@ -249,6 +250,8 @@ OBJECT_DECLARE_SIMPLE_TYPE(FFBState, SUN_FFB)
++ #define FBC_AFB_FEM         0x1540
++ #define FBC_NREGS           (FFB_REGS_SIZE / 4)
++
+++#define PPC_ACE_MASK        0x0c0000
+++#define PPC_ACE_ENA         0x0c0000
++ #define PPC_VCE_MASK        0x003000
++ #define PPC_VCE_DIS         0x001000
++ #define PPC_ABE_MASK        0x00c000
++@@ -906,26 +909,48 @@ static void ffb_pp_write(FFBState *s, uint32_t idx, uint32_t src)
++     ffb_pp_write_z(s, idx, src, s->fbc_regs[FBC_CONSTZ / 4]);
++ }
++
+++static bool ffb_aux_enabled(FFBState *s)
+++{
+++    return (s->fbc_regs[FBC_PPC / 4] & PPC_ACE_MASK) == PPC_ACE_ENA;
+++}
+++
+++static bool ffb_in_clip(FFBState *s, int reg, int x, int y)
+++{
+++    uint32_t lo = s->fbc_regs[reg / 4];
+++    uint32_t hi = s->fbc_regs[reg / 4 + 1];
+++
+++    return x >= (int)(lo & 0xfff) && y >= (int)((lo >> 16) & 0xfff) &&
+++           x <= (int)(hi & 0xfff) && y <= (int)((hi >> 16) & 0xfff);
+++}
+++
+++/*
+++ * Xsun partitions an exposure into groups of up to five inclusive boxes.
+++ * Take their union so that even an invert touches each pixel only once.
+++ * Unused auxiliary boxes have a minimum greater than their maximum.
+++ */
++ static bool ffb_clipped(FFBState *s, int x, int y)
++ {
++-    uint32_t lo, hi;
+++    uint32_t vce = s->fbc_regs[FBC_PPC / 4] & PPC_VCE_MASK;
++
++     if (x < 0 || y < 0 || x >= FFB_STRIDE || y >= FFB_LINES) {
++         return true;
++     }
++-    if ((s->fbc_regs[FBC_PPC / 4] & PPC_VCE_MASK) == PPC_VCE_DIS ||
++-        !(s->fbc_regs[FBC_PPC / 4] & PPC_VCE_MASK)) {
+++    if (!vce || vce == PPC_VCE_DIS || ffb_in_clip(s, FBC_VCLIPMIN, x, y)) {
++         return false;
++     }
++-    lo = s->fbc_regs[FBC_VCLIPMIN / 4];
++-    hi = s->fbc_regs[FBC_VCLIPMAX / 4];
++-    return x < (int)(lo & 0xfff) || y < (int)((lo >> 16) & 0xfff) ||
++-           x > (int)(hi & 0xfff) || y > (int)((hi >> 16) & 0xfff);
+++    if (ffb_aux_enabled(s)) {
+++        for (int i = 0; i < 4; i++) {
+++            if (ffb_in_clip(s, FBC_AUXCLIP + i * 8, x, y)) {
+++                return false;
+++            }
+++        }
+++    }
+++    return true;
++ }
++
++ /*
++- * What ffb_clipped() lets through as a box, (*x0, *y0) to (*x1, *y1) both
++- * included, narrowed from the one given; false when nothing is left.
+++ * Bound the raster loop. With auxiliary clips the caller must still
+++ * test individual pixels, as the visible area can be disjoint.
++  */
++ static bool ffb_clip_box(FFBState *s, int *x0, int *y0, int *x1, int *y1)
++ {
++@@ -935,7 +960,7 @@ static bool ffb_clip_box(FFBState *s, int *x0, int *y0, int *x1, int *y1)
++     *y0 = MAX(*y0, 0);
++     *x1 = MIN(*x1, FFB_STRIDE - 1);
++     *y1 = MIN(*y1, FFB_LINES - 1);
++-    if (vce && vce != PPC_VCE_DIS) {
+++    if (vce && vce != PPC_VCE_DIS && !ffb_aux_enabled(s)) {
++         uint32_t lo = s->fbc_regs[FBC_VCLIPMIN / 4];
++         uint32_t hi = s->fbc_regs[FBC_VCLIPMAX / 4];
++
++@@ -959,6 +984,7 @@ static void ffb_fill_rect(FFBState *s, int x0, int y0, int w, int h)
++     uint32_t ppc = s->fbc_regs[FBC_PPC / 4];
++     uint32_t fg = s->fbc_regs[FBC_FG / 4];
++     uint32_t bg = s->fbc_regs[FBC_BG / 4];
+++    bool aux = ffb_aux_enabled(s);
++     bool pattern = (ppc & PPC_APE_MASK) == PPC_APE_ENA;
++     bool opaque = (ppc & PPC_TBE_MASK) != PPC_TBE_TRANSPARENT;
++     int x, y, cx0 = x0, cy0 = y0, cx1 = x0 + w - 1, cy1 = y0 + h - 1;
++@@ -972,7 +998,7 @@ static void ffb_fill_rect(FFBState *s, int x0, int y0, int w, int h)
++             for (x = cx0; x <= cx1; x++) {
++                 bool on = !pattern || (bits & (0x80000000u >> (x & 31)));
++
++-                if (on || opaque) {
+++                if ((on || opaque) && (!aux || !ffb_clipped(s, x, y))) {
++                     ffb_pp_put(s, &pp, y * FFB_STRIDE + x, on ? fg : bg,
++                                pp.constz);
++                 }
++@@ -1263,6 +1289,7 @@ static void ffb_triangle(FFBState *s)
++     uint32_t ppc = s->fbc_regs[FBC_PPC / 4];
++     uint32_t fg = s->fbc_regs[FBC_FG / 4];
++     bool cvar = (ppc & PPC_CS_MASK) != PPC_CS_CONST;
+++    bool aux = ffb_aux_enabled(s);
++     bool tie[3];
++     int i, px, py, xmin, xmax, ymin, ymax;
++     int o[3] = { 0, 1, 2 };
++@@ -1318,8 +1345,8 @@ static void ffb_triangle(FFBState *s)
++     /*
++      * e > 0 inside; on the edge, the top edge (going right) and the left
++      * ones (going up) are inside. Along a row each edge function falls by
++-     * ey * 65536 per pixel, and a row of a triangle is one span: past it, the
++-     * rest of the row is outside.
+++     * ey * 65536 per pixel. Without auxiliary clips there is at most
+++     * one span per row, so we can stop at its end.
++      */
++     for (i = 0; i < 3; i++) {
++         step[i] = ey[i] * 65536;
++@@ -1338,7 +1365,8 @@ static void ffb_triangle(FFBState *s)
++         for (px = xmin; px <= xmax; px++) {
++             if ((e[0] > 0 || (e[0] == 0 && tie[0])) &&
++                 (e[1] > 0 || (e[1] == 0 && tie[1])) &&
++-                (e[2] > 0 || (e[2] == 0 && tie[2]))) {
+++                (e[2] > 0 || (e[2] == 0 && tie[2])) &&
+++                (!aux || !ffb_clipped(s, px, py))) {
++                 double l[3], z = 0, r = 0, g = 0, b = 0;
++                 uint32_t src;
++
++@@ -1369,7 +1397,7 @@ static void ffb_triangle(FFBState *s)
++                 }
++                 ffb_pp_put(s, &pp, py * FFB_STRIDE + px, src,
++                            z <= 0 ? 0 : MIN((uint64_t)z >> 2, FFB_Z_MASK));
++-            } else if (seen) {
+++            } else if (seen && !aux) {
++                 break;
++             }
++             e[0] -= step[0];
++diff --git a/tests/qtest/sun4u-ffb-test.c b/tests/qtest/sun4u-ffb-test.c
++index d617a18..16f9942 100644
++--- a/tests/qtest/sun4u-ffb-test.c
+++++ b/tests/qtest/sun4u-ffb-test.c
++@@ -410,6 +410,48 @@ static void test_lines(void)
++     qtest_quit(qts);
++ }
++
+++/* Xsun clips Motif bevels and text to VCLIP plus four auxiliary boxes. */
+++static void test_auxclip(void)
+++{
+++    QTestState *qts = start();
+++
+++    setup_2d(qts);
+++    fbc(qts, FBC_PPC, 0x000c2000);
+++    fbc(qts, 0x220, (10 << 16) | 2);
+++    fbc(qts, 0x224, (12 << 16) | 4);
+++    for (int i = 0; i < 4; i++) {
+++        fbc(qts, 0x2a0 + 8 * i, (10 << 16) | (6 + i * 4));
+++        fbc(qts, 0x2a4 + 8 * i, (12 << 16) | (8 + i * 4));
+++    }
+++
+++    fbc(qts, FBC_ROP, 0x83);
+++    fbc(qts, FBC_FG, 0x42);
+++    rect(qts, 2, 0, 10, 24, 10);               /* BRLINECAP */
+++    fbc(qts, FBC_FONTXY, 11 << 16);
+++    fbc(qts, FBC_FONTW, 24);
+++    fbc(qts, FBC_FONT, 0xffffffff);
+++    rect(qts, 8, 0, 12, 24, 2);
+++    for (int y = 10; y <= 13; y++) {
+++        for (int x = 0; x < 24; x++) {
+++            bool visible = y < 13 && x >= 2 && x <= 20 && x % 4 != 1;
+++
+++            g_assert_cmphex(pix(qts, x, y), ==, visible ? 0x42 : 0);
+++        }
+++    }
+++
+++    /* Overlap, then disable ACE without changing VCLIP. */
+++    fbc(qts, 0x2a0, (10 << 16) | 4);
+++    fbc(qts, FBC_ROP, 0x8a);
+++    rect(qts, 8, 2, 10, 7, 1);
+++    g_assert_cmphex(pix(qts, 4, 10), ==, 0xffffbd);
+++    g_assert_cmphex(pix(qts, 6, 10), ==, 0xffffbd);
+++    fbc(qts, FBC_PPC, 0x00040000);
+++    rect(qts, 8, 2, 10, 7, 1);
+++    g_assert_cmphex(pix(qts, 4, 10), ==, 0x42);
+++    g_assert_cmphex(pix(qts, 6, 10), ==, 0xffffbd);
+++    qtest_quit(qts);
+++}
+++
++ /*
++  * POLYGON: a vertex for each X written (BX, BW, EBX, with BY, BH, EBY),
++  * drawn at EBX; pixels whose centres are inside, left and top included
++@@ -717,6 +759,27 @@ static void test_triangle_clip_z(void)
++     qtest_quit(qts);
++ }
++
+++/* The bounding box optimisation must preserve gaps between clips. */
+++static void test_triangle_auxclip(void)
+++{
+++    QTestState *qts = start();
+++
+++    setup_3d(qts);
+++    fbc(qts, FBC_PPC, 0xc20c3);
+++    fbc(qts, 0x220, (10 << 16) | 10);
+++    fbc(qts, 0x224, (10 << 16) | 12);
+++    fbc(qts, 0x2a0, (10 << 16) | 14);
+++    fbc(qts, 0x2a4, (10 << 16) | 16);
+++    fbc(qts, FBC_CONSTZ, 100);
+++    fbc(qts, FBC_FG, 0xff);
+++    triangle(qts, 8, 8, 18, 8, 8, 18, 0, 0);
+++    g_assert_cmphex(pix(qts, 12, 10), ==, 0xff);
+++    g_assert_cmphex(pix(qts, 13, 10), ==, 0);
+++    g_assert_cmphex(pix(qts, 14, 10), ==, 0xff);
+++    /* Inside the second clip, past the sloping triangle edge. */
+++    g_assert_cmphex(pix(qts, 16, 10), ==, 0);
+++    qtest_quit(qts);
+++}
++
++ /*
++  * Gouraud shading: the colours interpolated linearly across the triangle,
++@@ -1563,6 +1626,8 @@ int main(int argc, char **argv)
++     qtest_add_func("/sun4u/ffb/fastfill", test_fastfill);
++     qtest_add_func("/sun4u/ffb/pattern", test_pattern);
++     qtest_add_func("/sun4u/ffb/lines", test_lines);
+++    qtest_add_func("/sun4u/ffb/auxclip", test_auxclip);
+++    qtest_add_func("/sun4u/ffb/triangle-auxclip", test_triangle_auxclip);
++     qtest_add_func("/sun4u/ffb/polygon", test_polygon);
++     qtest_add_func("/sun4u/ffb/fields", test_fields);
++     qtest_add_func("/sun4u/ffb/triangle-z", test_triangle_z);
+diff --git a/debian/patches/wsh/0372-hw-display-ffb-bound-unaligned-block-fills.patch b/debian/patches/wsh/0372-hw-display-ffb-bound-unaligned-block-fills.patch
+new file mode 100644
+index 0000000..f7e916f
+--- /dev/null
++++ b/debian/patches/wsh/0372-hw-display-ffb-bound-unaligned-block-fills.patch
+@@ -0,0 +1,121 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] hw/display/ffb: bound unaligned block fills
++
++For BX-triggered BLOCK fills Xsun includes the offset within an 8 by 4
++block in the extents. Using those values as dimensions overwrote
++adjacent pixels, including window IDs. Keep the BW path used by OpenGL
++separate. Correct the existing test inputs and check an unaligned WID
++and colour fill against the right and bottom edges of the greeter.
++
++---
++diff --git a/hw/display/ffb.c b/hw/display/ffb.c
++index 0c4d70a..aa97259 100644
++--- a/hw/display/ffb.c
+++++ b/hw/display/ffb.c
++@@ -1019,22 +1019,29 @@ static void ffb_fill(FFBState *s)
++ /*
++  * FASTFILL: the operation is in BY. COLOR_BLK loads the foreground into the
++  * 3D-RAM's block fill colour (a 4x32 block, BH and BW) and draws nothing;
++- * PAGE, BLOCK and BLOCK_X fill the rectangle at (DX, DY), BH high and BX
++- * wide, the write of BX starting them; BLOCK also starts with BW as its
++- * width (Sun's OpenGL clears a window's unaligned edge so). Each fills
++- * whole pages or blocks on the card; the drivers give them aligned
++- * rectangles, so all three are done as one fill here.
+++ * PAGE, BLOCK and BLOCK_X start with BX. For BLOCK the extents in BX
+++ * and BH count from the 8 by 4 aligned origin, but the first pixel
+++ * written is (DX, DY). E.g. Xsun clears a 15 by 245 strip at (1479, 477)
+++ * with BX = 22 and BH = 246. The BW trigger used by OpenGL takes the
+++ * dimensions directly.
++  */
++ static void ffb_fastfill(FFBState *s, uint32_t wreg)
++ {
+++    int x = (int16_t)s->fbc_regs[FBC_DX / 4];
+++    int y = (int16_t)s->fbc_regs[FBC_DY / 4];
+++    int w = s->fbc_regs[wreg / 4] & 0xfff;
+++    int h = s->fbc_regs[FBC_BH / 4] & 0xfff;
+++
++     switch (s->fbc_regs[FBC_BY / 4]) {
++-    case FASTFILL_PAGE:
++     case FASTFILL_BLOCK:
+++        if (wreg == FBC_BX) {
+++            w -= x & 7;
+++            h -= y & 3;
+++        }
+++        /* fall through */
+++    case FASTFILL_PAGE:
++     case FASTFILL_BLOCK_X:
++-        ffb_fill_rect(s, (int16_t)s->fbc_regs[FBC_DX / 4],
++-                      (int16_t)s->fbc_regs[FBC_DY / 4],
++-                      s->fbc_regs[wreg / 4] & 0xfff,
++-                      s->fbc_regs[FBC_BH / 4] & 0xfff);
+++        ffb_fill_rect(s, x, y, w, h);
++         break;
++     default:
++         break;
++diff --git a/tests/qtest/sun4u-ffb-test.c b/tests/qtest/sun4u-ffb-test.c
++index 16f9942..002de3e 100644
++--- a/tests/qtest/sun4u-ffb-test.c
+++++ b/tests/qtest/sun4u-ffb-test.c
++@@ -308,8 +308,8 @@ static void test_blend(void)
++ }
++
++ /*
++- * FASTFILL: COLOR_BLK (BY 3) draws nothing, BLOCK (BY 2) fills BH lines of
++- * BX pixels at (DX, DY) when BX is written
+++ * FASTFILL: COLOR_BLK (BY 3) draws nothing, BLOCK (BY 2) fills from (DX, DY)
+++ * to the exclusive limit measured from the aligned block origin
++  */
++ static void test_fastfill(void)
++ {
++@@ -328,8 +328,8 @@ static void test_fastfill(void)
++     fbc(qts, FBC_BY, 2);
++     fbc(qts, FBC_DY, 10);
++     fbc(qts, FBC_DX, 20);
++-    fbc(qts, FBC_BH, 5);
++-    fbc(qts, FBC_BX, 40);
+++    fbc(qts, FBC_BH, 7);                    /* 5 + (10 & 3) */
+++    fbc(qts, FBC_BX, 44);                   /* 40 + (20 & 7) */
++     g_assert_cmphex(pix(qts, 20, 10), ==, 0x00123456);
++     g_assert_cmphex(pix(qts, 59, 14), ==, 0x00123456);
++     g_assert_cmphex(pix(qts, 60, 14), ==, 0);
++@@ -338,6 +338,32 @@ static void test_fastfill(void)
++     qtest_quit(qts);
++ }
++
+++/* The right margin of the Solaris 9 greeter, including its WID. */
+++static void test_fastfill_edges(void)
+++{
+++    QTestState *qts = start();
+++
+++    setup_2d(qts);
+++    fbc(qts, FBC_PPC, 0x0c);                /* X from FG */
+++    fbc(qts, FBC_FBC, 0x201c75aa);
+++    fbc(qts, FBC_XPMASK, 0xff);
+++    fbc(qts, FBC_ROP, 0x8383);
+++    fbc(qts, FBC_FG, 0x01020304);
+++    fbc(qts, FBC_DRAWOP, 9);
+++    fbc(qts, FBC_BY, 2);
+++    fbc(qts, FBC_DY, 477);
+++    fbc(qts, FBC_DX, 1479);
+++    fbc(qts, FBC_BH, 246);
+++    fbc(qts, FBC_BX, 22);
+++    g_assert_cmphex(pix(qts, 1478, 477), ==, 0);
+++    g_assert_cmphex(pix(qts, 1479, 476), ==, 0);
+++    g_assert_cmphex(pix(qts, 1479, 477), ==, 0x01020304);
+++    g_assert_cmphex(pix(qts, 1493, 721), ==, 0x01020304);
+++    g_assert_cmphex(pix(qts, 1494, 721), ==, 0);
+++    g_assert_cmphex(pix(qts, 1493, 722), ==, 0);
+++    qtest_quit(qts);
+++}
+++
++ /* The area pattern: set bits are FG, clear ones BG or, transparent, kept */
++ static void test_pattern(void)
++ {
++@@ -1624,6 +1650,7 @@ int main(int argc, char **argv)
++     qtest_add_func("/sun4u/ffb/views", test_views);
++     qtest_add_func("/sun4u/ffb/blend", test_blend);
++     qtest_add_func("/sun4u/ffb/fastfill", test_fastfill);
+++    qtest_add_func("/sun4u/ffb/fastfill-edges", test_fastfill_edges);
++     qtest_add_func("/sun4u/ffb/pattern", test_pattern);
++     qtest_add_func("/sun4u/ffb/lines", test_lines);
++     qtest_add_func("/sun4u/ffb/auxclip", test_auxclip);
+diff --git a/debian/patches/wsh/0373-hw-display-ffb-honour-unmasked-RGB-writes.patch b/debian/patches/wsh/0373-hw-display-ffb-honour-unmasked-RGB-writes.patch
+new file mode 100644
+index 0000000..362dc38
+--- /dev/null
++++ b/debian/patches/wsh/0373-hw-display-ffb-honour-unmasked-RGB-writes.patch
+@@ -0,0 +1,104 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] hw/display/ffb: honour unmasked RGB writes
++
++Solaris 10's Java client writes the pixels of Audio Control through
++SFB32 with the RGB enables set to 10 and PMASK zero. Applying PMASK
++in this mode left only the initial background painted by Xsun.
++
++Decode 10 as a full channel write and 11 as a masked write. Exercise
++the observed setup and a mix of disabled, enabled and masked channels
++while preserving the window ID.
++
++---
++diff --git a/hw/display/ffb.c b/hw/display/ffb.c
++index aa97259..47c736f 100644
++--- a/hw/display/ffb.c
+++++ b/hw/display/ffb.c
++@@ -553,25 +553,28 @@ static inline uint32_t ffb_write_buffers(FFBState *s)
++ }
++
++ /*
++- * The colour bits of a pixel the pixel processor may change: two bits per
++- * channel in the FBC register, where 01 turns writing it off, then the
++- * plane mask.
+++ * Each RGB enable is independent. Xsun uses 11 with a plane mask.
+++ * Direct rendering clients also use 10, enabling the whole channel
+++ * even in a fresh context with PMASK zero. Keep the reset behaviour
+++ * for a field that has never been written.
++  */
++ static inline uint32_t ffb_rgb_mask(FFBState *s)
++ {
++     uint32_t fbc = s->fbc_regs[FBC_FBC / 4];
+++    uint32_t pmask = s->fbc_regs[FBC_PMASK / 4];
++     uint32_t m = 0;
++
++-    if ((fbc & 0x03) != 0x01) {
++-        m |= 0x000000ff;
++-    }
++-    if (((fbc >> 2) & 0x03) != 0x01) {
++-        m |= 0x0000ff00;
++-    }
++-    if (((fbc >> 4) & 0x03) != 0x01) {
++-        m |= 0x00ff0000;
+++    for (int i = 0; i < 3; i++) {
+++        unsigned enable = (fbc >> (2 * i)) & 3;
+++        uint32_t channel = 0xffu << (8 * i);
+++
+++        if (enable == 2) {
+++            m |= channel;
+++        } else if (enable != 1) {
+++            m |= channel & pmask;
+++        }
++     }
++-    return m & s->fbc_regs[FBC_PMASK / 4] & 0x00ffffff;
+++    return m;
++ }
++
++ /*
++diff --git a/tests/qtest/sun4u-ffb-test.c b/tests/qtest/sun4u-ffb-test.c
++index 002de3e..d22a544 100644
++--- a/tests/qtest/sun4u-ffb-test.c
+++++ b/tests/qtest/sun4u-ffb-test.c
++@@ -551,6 +551,34 @@ static void test_fields(void)
++     qtest_quit(qts);
++ }
++
+++/* The smart writes used by Java on Solaris 10, then mixed RGB enables. */
+++static void test_rgb_mask(void)
+++{
+++    QTestState *qts = start();
+++
+++    set_pix(qts, 0, 0, 0x03eeeeee);
+++    fbc(qts, FBC_PMASK, 0);
+++    fbc(qts, FBC_ROP, 0x00838383);
+++    fbc(qts, FBC_FBC, 0x2000756a);
+++    fbc(qts, FBC_PPC, 0x00069bf6);
+++    qtest_writel(qts, SFB32, 0xff998a7a);
+++    g_assert_cmphex(pix(qts, 0, 0), ==, 0x03998a7a);
+++
+++    /* All three channels masked, first with PMASK still zero. */
+++    fbc(qts, FBC_FBC, 0x0000003f);
+++    qtest_writel(qts, SFB32, 0);
+++    g_assert_cmphex(pix(qts, 0, 0), ==, 0x03998a7a);
+++    fbc(qts, FBC_PMASK, 0xff0f00);
+++    qtest_writel(qts, SFB32, 0x00334567);
+++    g_assert_cmphex(pix(qts, 0, 0), ==, 0x0333857a);
+++
+++    /* Blue off, green masked, red on. */
+++    fbc(qts, FBC_FBC, 0x0000001e);
+++    qtest_writel(qts, SFB32, 0x00abcdef);
+++    g_assert_cmphex(pix(qts, 0, 0), ==, 0x03338def);
+++    qtest_quit(qts);
+++}
+++
++ /* A vertex: its colour and Z, then Y and X (whole pixels here) */
++ static void vertex(QTestState *qts, int yreg, int y, int x, uint32_t r,
++                    uint32_t g, uint32_t b, uint32_t z)
++@@ -1657,6 +1685,7 @@ int main(int argc, char **argv)
++     qtest_add_func("/sun4u/ffb/triangle-auxclip", test_triangle_auxclip);
++     qtest_add_func("/sun4u/ffb/polygon", test_polygon);
++     qtest_add_func("/sun4u/ffb/fields", test_fields);
+++    qtest_add_func("/sun4u/ffb/rgb-mask", test_rgb_mask);
++     qtest_add_func("/sun4u/ffb/triangle-z", test_triangle_z);
++     qtest_add_func("/sun4u/ffb/triangle-blend", test_triangle_blend);
++     qtest_add_func("/sun4u/ffb/triangle-depth-cue", test_triangle_depth_cue);
 diff --git a/debian/pve-qemu-kvm.lintian-overrides b/debian/pve-qemu-kvm.lintian-overrides
 index 6fb5116..799c744 100644
 --- a/debian/pve-qemu-kvm.lintian-overrides

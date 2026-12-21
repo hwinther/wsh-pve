@@ -289,6 +289,10 @@ maintains the patches.
 | `0367-tests-qtest-cover-FFB-triangle-depth-cueing` | `sun4u-ffb-test` adds `triangle-depth-cue` for the four intervals, interpolated Z, blending and depth rejection. | ours | not proposed yet |
 | `0368-hw-display-ffb-implement-buffer-C-stencil` | FFB2+ stencil comparisons and operations on buffer C's four Y bits, using the 3DRAM-III raw control write documented in the open drivers. The buffer C control latch migrates in an optional subsection. | ours | not proposed yet |
 | `0369-tests-qtest-cover-FFB-buffer-C-stencil` | `sun4u-ffb-test` checks masked comparisons, all six stencil operations across the three stencil and Z outcomes, and the SFB32 Y-only write path. | ours | not proposed yet |
+| `0370-hw-display-ffb-position-the-Pac2-cursor` | Decode the signed image origin and test cursor scanout and clipping at both resolutions. | ours | not proposed yet |
+| `0371-hw-display-ffb-honour-auxiliary-clip-rectangles` | Include the four auxiliary clips in the drawing region. Test Motif text, lines, fills and triangles. | ours | not proposed yet |
+| `0372-hw-display-ffb-bound-unaligned-block-fills` | Account for the origin within the block on BX-triggered BLOCK fills. Check colour and WID edges. | ours | not proposed yet |
+| `0373-hw-display-ffb-honour-unmasked-RGB-writes` | Decode RGB enable 10 as a full channel write and 11 as a masked one, so Solaris 10's Java Audio Control draws its controls. Test the observed setup and mixed channels. | ours | not proposed yet |
 
 The ESCC, cg3, SunOS idle, `%fsr` (0026) and CS4231 sound (0028-0029) patches are by Antoni Sawicki, from [LEMU](https://github.com/tenox7/lemu), a QEMU
 fork for vintage machines (GPLv2, like QEMU). LEMU states that its code won't be sent to QEMU, so we
@@ -8802,6 +8806,61 @@ and LPAT was never written with anything but 0. Lab
 to `wsh/0348`): passed in 446 s; pkgadd 10 s, Xsun answering 19 s after its start, the CDE session
 up in 188 s; xsetroot's `#ff8000` on the root window, xlogo 36% black, the xterm's `FFBTEXT` read by
 OCR. NetBSD 11.1's CD on the card is pixel for pixel the same screen with and without `wsh/0347`.
+
+**CDE redraws and the Pac2 pointer** (`wsh/0370`–`0373`, 2026-12-21).
+
+Xsun subtracts the hotspot before writing DAC port 2 register `0x104`. Each half
+holds a sign bit and a 12-bit magnitude, with X in the low half. For a centred
+`left_ptr` with hotspot (1, 1) the register held `0x01c1023f` at 1152×900 and
+`0x025703bf` at 1920×1200. Moving to the origin produced `0x80018001`. Treating
+the position as the bottom right of a 64×64 image displaced the tip 63 pixels
+up and left. Scanout and damage tracking now use the same top-left coordinate.
+The two 128-word planes each have two words per row, most significant bit first.
+The mask of `left_ptr` began with `0xc0000000`, `0xe0000000`, `0xf0000000`
+in successive rows. On Solaris 10, switching from `xsetroot -cursor_name
+left_ptr` to `-cursor_name arrow` at the same point changed the mask to
+`0x00070000`, `0x001f0000`, `0x007f0000` and moved the image origin
+13 pixels left. The latter glyph points up and right, as in the Options
+menu. Both tips stayed at the pointer position. QMP motion and button
+events exercised the guest directly, outside the streaming client.
+
+Two drawing errors were visible in Xsun's FBC writes.
+
+- With PPC `0x000c2000`, Xsun describes up to five visible rectangles per
+  batch. The model tested only VCLIP (`0x220` and `0x224`). For example, the OK
+  bevel at y=667 fell in an auxiliary rectangle while the main clip ended
+  at y=665. The four min/max pairs at `0x2a0`–`0x2bc` now contribute to
+  the same inclusive region. Overlap counts once. This restores BRLINECAP
+  edges, fills and FONT text, including during exposures after a window moves.
+- For FASTFILL BLOCK (DRAWOP 9, BY 2) triggered by BX, Xsun measures the
+  exclusive end from the preceding 8×4 boundary. At (1479, 477), BX=22 and
+  BH=246 cover 15×245 pixels. Using 22×246 as the dimensions painted past
+  the right and bottom edges, including in WID fills. The BW trigger used
+  by OpenGL still takes the dimensions directly.
+
+The window manager used BRLINECAP (DRAWOP 2) with GXinvert, ROP `0x8a`
+on colour and `0x8a00` on X. The draw and erase segments paired up.
+On refresh, Xsun wrote WIDs with FBC `0x403cb5d5`, ROP `0x8300` and
+WIDPMASK `0x3f`, then repainted through the clip lists. The red byte
+selected by WID 1's `0x1100` entry was still the right source for the
+8-bit root. These fixes leave buffer selection and migration state unchanged.
+
+With OpenBoot 3.31, Solaris 9's greeter showed OK, Start Over, Options and
+Help with complete bevels at 1152×900×66 and 1920×1200×75 (high-resolution
+3D enabled for the latter). After three xterm moves back to the original
+location at 1152×900, two exposed backdrop regions had 1,427 changed pixels
+on the build through `0367` and none with the fixes. At 1920×1200 the
+position indicator's right edge also cleared. Replaying the same FBC,
+DAC and cursor writes at 1152×900 gave identical broken greeter and
+post-move images through `0367`, without `0356`–`0367`, and with
+`0349`–`0352` also removed. The oldest build does not support 1920×1200.
+The original `0333` model already used a single clip and the 63-pixel
+cursor offset. `0347` introduced the BX fill with unadjusted dimensions.
+
+On Solaris 9 at 1920×1200, the Sun OpenGL renderer drew both test scenes.
+Replaying a captured frame on each model gave identical pixels in the
+640×426 `ogl_install_check` and 500×500 `glaze_notexture` windows. The
+only full-screen differences were at the old and new cursor positions.
 
 **The Creator3D under OpenBIOS** (OpenBIOS 0053-0054, 2026-12-20). OpenBIOS now probes the UPA
 graphics slot after the PCI scan, as OpenBoot does: it reads byte 0 of port 0x1e, and when that
