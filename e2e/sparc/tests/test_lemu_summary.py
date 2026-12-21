@@ -215,6 +215,36 @@ class Matrices(unittest.TestCase):
         self.assertEqual(matrix.MATRICES["lemu-plan9"],
                          [c for c in matrix.MATRICES["plan9"] if c[0] in matrix.LEMU_PLAN9_CASES])
 
+    def test_openbios_patch_suites(self):
+        """The suites for LEMU branches with our OpenBIOS patches: plan9-cg3 (0050, the cg3 and the cg6 control
+        under the SS-10 PROM), sun4m-dbri-openbios (0052, the -openbios- cases of sound-dbri) and sun4u-tick
+        (0049, 20 NetBSD sun4u boots under OpenBIOS that fail on the early tick panic); a row per case."""
+        plan9 = {name: rest for name, *rest in matrix.MATRICES["plan9"]}
+        cg3 = matrix.MATRICES["lemu-plan9-cg3"]
+        self.assertEqual(sorted(c[0] for c in cg3),
+                         ["plan9-2e-cd-8half-cg3-ss10prom-ss10", "plan9-2e-cd-8half-cg6-ss10prom-ss10"])
+        for name, *rest in cg3:
+            self.assertEqual(rest, plan9[name], name)
+        sound = {name: rest for name, *rest in matrix.MATRICES["sound-dbri"]}
+        dbri = matrix.MATRICES["lemu-sun4m-dbri-openbios"]
+        self.assertEqual({c[0] for c in dbri}, {n for n, r in sound.items() if "-openbios-ss" in n and r[2] is None})
+        self.assertIn("sound-sol26-openbios-ss10", {c[0] for c in dbri})
+        self.assertIn("record-netbsd111-openbios-ss20", {c[0] for c in dbri})
+        for name, scenario, disk, iso, variables in dbri:
+            self.assertEqual((scenario, disk, iso), tuple(sound[name][:3]), name)
+            self.assertNotIn(variables.get("BIOS"), matrix.SUN_PROMS, name)
+        tick = matrix.MATRICES["lemu-sun4u-tick"]
+        self.assertEqual(len(tick), matrix.LEMU_TICK_BOOTS)
+        self.assertEqual(len({c[0] for c in tick}), len(tick))
+        for name, scenario, disk, iso, variables in tick:
+            self.assertEqual((scenario, disk, iso), ("sparc64-boot-disk.py", "install-netbsd111-sparc64.raw", None))
+            self.assertNotIn("BIOS", variables, name)
+            self.assertRegex("cpu0: data fault: pc=1011984 rpc=1 addr=0", variables["FAIL"])
+            self.assertRegex("kernel trap 30", variables["FAIL"])
+        for suite in ("plan9-cg3", "sun4m-dbri-openbios", "sun4u-tick"):
+            self.assertTrue(lemu_summary.per_case(suite), suite)
+            self.assertFalse(lemu_summary.audio(suite), suite)
+
     def test_expected_failure(self):
         xfail = matrix.ESCC_TRAP
         trap = {"code": 1, "status": "QEMU exited with 1: Trap 0x29 (Data Access Error) while interrupts disabled"}
