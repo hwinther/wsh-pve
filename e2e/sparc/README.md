@@ -94,6 +94,7 @@ run. `tests/test_login.py` checks this on a scripted console.
 | `solaris-framebuffer.py` | `STEP=prepare`: a temporary root login on ttya and `/reconfigure` on an installed Solaris (on ttya); `STEP=boot` (`VGA`/`CONSOLE=fb`): the reconfigure boot on the framebuffer, `/dev/fb` checked (linked by hand when missing), dtlogin on the screen, the temporary login removed; `lab.py install --vga` | ~2 min each |
 | `solaris-ffb-x.py` | Solaris 9 on sun4u under OpenBoot (or OpenBIOS with patch 0054, `BIOS=openbios-sparc64` and `MACHINE=sun4u,sun-keyboard=on`) with `VGA=ffb` and the console on ttya: adds the FFB packages (SUNWffb.u, SUNWffbx.u, SUNWffbcf, SUNWffbw) from the Solaris 9 DVD, attaches the `ffb` driver (`devfsadm -i ffb`; `modinfo`, `prtconf -D`, `/dev/fbs/ffb0`), starts Xsun on `/dev/fbs/ffb0` with `xsetroot`, `xlogo` and an `xterm` and checks the screen (the root window's colour, xlogo's black and white, the xterm's text by OCR), with `X=cde` then a CDE session (the front panel). `FFB_RES` (any scenario of `_sparc64.py` with `VGA=ffb`) starts the card in another of its video modes (`1920x1200x75`, or `max` for that one as in qemu-server's `res=`; pve-qemu `wsh/0351`) and the checks take that size; `FFBCONFIG` runs `ffbconfig` with those arguments after the driver attached (`ffbconfig -prconf` is logged either way), `X_SIZE` the size X then has; matrix cases `sol9-obp-ffb-x`, `sol9-obp-ffb-x-max` and `sol9-openbios-ffb-x` | ~8 min |
 | `solaris-ffb-gl.py` | Sun OpenGL on the Creator3D: as `solaris-ffb-x.py` (Solaris 9, OpenBoot, `VGA=ffb`), with Sun OpenGL 1.2.2 for Solaris added from the DVD (`GL_PKGS` from `SW_Supp_CD/OpenGL_1.2.2/Product`: libraries, the GLX server extension, the Creator pipeline SUNWffbgl), then Xsun and `ogl_install_check`: its report (a direct context, OpenGL rendering, double buffering, the 28-bit depth buffer) and its window by pixels (the shaded torus), with its frame rate in `result.json` (`oic_fps`); `DEMOS` (a directory with `Glaze/glaze_notexture`, as on the Ultra Pack CD's `OGLDemos`) also runs glaze on a CD of its own; matrix case `sol9-obp-ffb-gl` | ~10 min |
+| `solaris-ffb-gl.py` on Solaris 10 | The SPARC 1/13 DVD provides the FFB driver and Xsun module, and `SUNWglrt` provides Sun OpenGL 1.5, its Creator pipeline and `ogl_install_check`. The `sol10-obp-ffb-gl` case in `openboot-features` uses `install-sol10-sun4u.raw` and checks CDE after the GL clients. See [Solaris 10 FFB below](#solaris-10-ffb) for a single run and the optional stencil and gears probes. | |
 | `solaris-tcx-packages.py` | adds the TCX packages (SUNWtcx.m, SUNWtcxow, SUNWtcxu) to an installed Solaris from its CD and touches `/reconfigure`; `TTYA_LOGIN=1` also gives root a login on ttya while the console is on the framebuffer | ~3-4 min |
 | `solaris-cd-swap.py` | a diagnostic, in no matrix: swaps the CD of a running Solaris guest with the QMP commands and block nodes PVE uses (`STEPS` is the script, `CD_A`, `CD_B`... the ISOs) and records what the guest mounts and answers, the drive's tray and lock, and the QMP events in `swap.jsonl`. It doesn't check the guest's answer, so `passed` only means the steps ran; commands that didn't return in time are in `result.json` (`metrics`, `hung`) as slow, lost login, blocked, no telnet or unclear, and for the last three it collects evidence through new telnet logins before it touches anything (blocked, slow, no output and a lost login were checked on 2.5.1, 2.6 and 7; no telnet and unclear weren't). `alive` checks `vold` by PID. Lab 2026-12-01 (wsh39, OpenBIOS, 24 runs each): after one `eject cdrom` and a new CD, it was mounted in 2 runs on 2.6, 1 on 2.5.1 and 3 on 7. With an unpublished lab test build that delays the eject's status on 2.6 (2026-12-02, 12 runs per delay), `eject` still hung in some runs at 10, 20, 100 and 200 ms, so no delay in 5-200 ms was enough in every run; ROADMAP.md, "Known and not fixed", has the rest | ~2-4 min |
 | `solaris-fb-attach.py` | one boot of an installed Solaris per run (`STEP=serial` or, with `VGA`, `STEP=fb`), recording separately whether the framebuffer's driver is loaded and attached, its `/devices` node, `/dev/fbs` and `/dev/fb` exist, and (`X=1`) OpenWindows runs; see "Framebuffer and shutdown tests" | ~2-3 min |
@@ -124,6 +125,35 @@ tcg,thread=single|multi`), `VGA` (cg3, tcx, cg6, cg14, none), `RES` (`-g`, e.g. 
 `REFRESH`, `TRACE` (QEMU trace events into `trace.log`, e.g. `cg3_write` or `esp_*`), `PROM_ENV`
 (OpenBIOS variables as `-prom-env`, space separated, e.g. `auto-boot?=false` for Web Start).
 Machine options go with the type: `MACHINE=SS-5,sunos-idle=off`.
+
+### Solaris 10 FFB
+
+Use the stored sun4u installation and the Solaris 10 1/13 SPARC DVD. `TEMPLATE` makes a
+working copy of the disk. `LAB_FIRMWARE` points to the directory containing Sun OpenBoot
+3.31 and the repository's tokenized `QEMU,ffb.bin` FCode. Run from `e2e/sparc`:
+
+```sh
+python3 lab.py run scenarios/solaris-ffb-gl.py --out "$RUN" \
+    --var QEMU="$QEMU_SPARC64" --var TEMPLATE="$SOL10_DISK" --var ISO="$SOL10_DVD" \
+    --var GUEST=solaris10 --var PASSWORD="$SOL10_PASSWORD" --var X=cde \
+    --var PRODUCT=Solaris_10/Product --var 'PKGS=SUNWffb.u SUNWffbcf SUNWffbw' \
+    --var GL_PRODUCT=Solaris_10/Product --var 'GL_PKGS=SUNWglrt SUNWglh'
+```
+
+Add `--var DEMOS="$OGLDEMOS"` to run `Glaze/glaze_notexture` from an extracted Ultra Pack
+`OGLDemos` directory, and `--var DEMO_CANDLE=1` to also run Candle. Add
+`--var 'GLX_PROBES=stencil gears'` to compile the original programs
+in `ffb/` inside the guest. For a Solaris 10 installation without development packages, also
+pass these package names from the same DVD:
+
+```sh
+--var 'CC_PKGS=SUNWhea SUNWxwinc SUNWarc SUNWbtool SUNWgcmn SUNWbinutils SUNWgccruntime SUNWgcc'
+```
+
+The stencil probe checks two rendered pixels and records writes to the three FFB stencil
+registers in `result.json`. The gears probe records rendered frames and FPS, then checks its
+fixed final pose for shaded colours and all three gears. `OIC_BUFFERS=hardware` also verifies
+hardware depth and double buffering for `ogl_install_check` with a separate MMIO trace sample.
 
 ### The lab and the qemu-server profiles
 
