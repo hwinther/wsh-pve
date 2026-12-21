@@ -1,8 +1,14 @@
 diff --git a/debian/changelog b/debian/changelog
-index 8040ad36..f7e89344 100644
+index 8040ad36..7c1f32d4 100644
 --- a/debian/changelog
 +++ b/debian/changelog
-@@ -1,10 +1,124 @@
+@@ -1,10 +1,130 @@
++pve-manager (9.3.1+wsh18) trixie; urgency=medium
++
++  * Refresh patches: pve-manager,qemu-server,pve-qemu
++
++ -- hwinther <hwinther@users.noreply.github.com>  Mon, 21 Dec 2026 17:37:50 +0000
++
 +pve-manager (9.3.1+wsh17) trixie; urgency=medium
 +
 +  * feat(sun4u): vga ffb hires-3d option in qemu-server and the Display
