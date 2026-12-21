@@ -1099,7 +1099,7 @@ done:  st    %g0, [%o0 + 0x3a8]            need_resched = 0 (f0127fa8)
 its `sethi`. 0320 adds a second matcher for this, tried after 2.2's: at a call, `call`, `nop`, a
 backward `b` with a `sethi %hi(x), %r` in its delay slot (on one page), and at the branch's target
 `ld [%r + lo], %x`, `cmp %x, 1`, `bne` to the call, `nop` (up to a page back). Then in `schedule()`'s
-first 64 words: `save`, a `call` with a `sethi %hi(intr_count), %a` in its delay slot, `ld [%a + lo],
+first 64 words: `save`, an optional `call allow_interrupts`, `sethi %hi(intr_count), %a`, `ld [%a + lo],
 %x`, `cmp %x, 0`, `bne`; within 12 words an `andcc %y, %z, %g0` followed by `be` or `bne`, each operand
 traced back (through straight code) to the `ld [%b + lo]` that last wrote it and the `sethi` that last
 wrote `%b`, which gives the two bottom-half words; within 12 words after that a `sethi %hi(x), %t` and,
@@ -1112,6 +1112,15 @@ gives the four addresses; a loop whose `schedule()` doesn't match traces
 on the same conditions as 2.2's helper (PSR.ET set, PIL 0, no interrupt pending, `need_resched` 0,
 `tq_scheduler` NULL, `bh_active & bh_mask` 0, after 100 us of spinning), `need_resched` read at its
 own address.
+
+0355 accepts the scheduler prologue in the Red Hat 4.0 through 4.2 release kernels, where
+the `sethi` immediately follows `save`.
+Red Hat 4.0's 2.0.18 and 2.0.22 also have a shorter `sys_idle()`. The matcher looks for
+`mov -100, %r` and `st %r, [%task + 4]` immediately before `call schedule` with
+`add %o7, -8, %o7` in its delay slot. That adjustment makes `schedule()` return to the call.
+Both loop forms require the same scheduler checks and read the same four words before halting.
+The queue-test scan continues past a candidate whose `be` fails to reach the expected
+`need_resched` store.
 
 Why that is enough with one CPU: only an interrupt makes work. Waking a task goes through
 `wake_up_process()` and `add_to_runqueue()`, which sets `need_resched` when the woken task's counter
@@ -1140,6 +1149,35 @@ the trace `schedule() call at 0xf0016964 to 0xf002be54, need_resched 0xf012c398,
 0xf012c35c, bottom half words 0xf0130408 0xf013040c` (5.1) and `schedule() call at 0xf00168d0 to
 0xf002bc38, need_resched 0xf0127fa8, tq_scheduler 0xf0127f6c, bottom half words 0xf012c01c
 0xf012c020` (5.2); before 0320 both took about 100.7%.
+
+The C harness ran the 0320 and 0355 matchers at every call and scheduler prologue in the
+extracted images. Each match in this table is inside the mapped `sys_idle()`, and
+`schedule()` and all four data addresses agree with the corresponding `System.map`.
+Counts are per image. Addresses are hexadecimal.
+
+| Kernel | Media or package | 0320 to 0355 | `sys_idle` | Call | `schedule` | `need_resched` | `tq_scheduler` | `bh_active` / `bh_mask` |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 2.0.18-3 | `redhat-4.0-sparc-tree.iso` | 0 to 1 | f001449c | f00144c0 | f002710c | f0108d68 | f0108d2c | f010c5b4 / f010c5b8 |
+| 2.0.22-2 | Red Hat 4.0 errata RPM | 0 to 1 | f0014464 | f0014480 | f0029a04 | f01102f0 | f01102b4 | f0113b4c / f0113b50 |
+| 2.0.27-7 | `redhat-4.1-sparc.iso` | 0 to 1 | f001695c | f0016a3c | f002bdb4 | f0125750 | f0125714 | f0128fbc / f0128fc0 |
+| 2.0.30-2 | `redhat-4.2-sparc-tree.iso` | 0 to 1 | f0016874 | f0016948 | f002b8d0 | f0126dd8 | f0126d9c | f012ae48 / f012ae4c |
+| 2.0.30-3 | Red Hat 4.2 support RPM | 0 to 1 | f0016874 | f0016948 | f002b8d0 | f0126e08 | f0126dcc | f012ae78 / f012ae7c |
+| 2.0.35-15.4.2 | Red Hat 4.2 errata RPM | 1 to 1 | f00167f8 | f00168cc | f002bd94 | f0128660 | f0128624 | f012c6d4 / f012c6d8 |
+| 2.0.33-3 | `redhat-5.1-sparc-tree.iso` | 1 to 1 | f0016890 | f0016964 | f002be54 | f012c398 | f012c35c | f0130408 / f013040c |
+| 2.0.35-11 | `redhat-5.2-sparc-tree.iso` | 1 to 1 | f00167fc | f00168d0 | f002bc38 | f0127fa8 | f0127f6c | f012c01c / f012c020 |
+| 2.0.35-3 | `debian-2.1-slink-sparc-data.iso` kernel package | 1 to 1 | f001699c | f0016a70 | f002bf5c | f01231f8 | f01231bc | f012726c / f0127270 |
+
+The Red Hat 4.0, 4.1 and 4.2 TFTP images each have the same single match as their release RPM.
+All tested SMP packages still give zero matches. The Red Hat 5.1 and 5.2 installer results
+are unchanged. Slink's 2.0.35 `linux-a.out` and `tftpboot.img` also match once before and after
+0355, with the same instruction offsets as its kernel package but a different set of data
+addresses. The installer images had no matching symbol map.
+
+The Red Hat 4.1 ISO also has supplemental builds. The VGER 2.0.27 and 2.1.14 images
+each gain one match that agrees with their maps. The 2.1.6 preview in
+`vmlinux-cgrdi.gz` gains one match that agrees with its ELF symbols.
+An SS-5 boot of the Red Hat 4.2 TFTP image stayed at early kernel startup
+(`Found CPU 0`), before the installer screen, so it yielded no idle CPU result.
 
 **Linux 2.4 and 2.6 idle loops.** 2.4 and 2.6 have the APC driver: `cpu_idle()` calls `pm_idle`
 (`apc_swift_idle()`, which writes APC register 0) while `need_resched` is 0. QEMU gives the SS-5,
@@ -1219,9 +1257,13 @@ or given with `-append`:
 
 | Linux | From | Built with | `linux-idle`, SS-5 / SS-20 | `linux-idle=off`, SS-5 / SS-20 | before (wsh50), SS-20 | Matched | Idles by itself |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| 2.0.18 / 2.0.22 | `redhat-4.0-sparc-tree.iso` and Red Hat 4.0 errata RPM | | | | | yes, since 0355 (offline) | no |
+| 2.0.27 | `redhat-4.1-sparc.iso` | | | | | yes, since 0355 (offline) | no |
+| 2.0.30-2 / 2.0.30-3 | `redhat-4.2-sparc-tree.iso` and Red Hat 4.2 support RPM | | | | | yes, since 0355 (offline) | no |
+| 2.0.35-15.4.2 | Red Hat 4.2 errata RPM | | | | | yes, since 0320 (offline) | no |
 | 2.0.33 | Red Hat 5.1, installed by the lab (`redhat-old-install.py`) | gcc 2.7.2.1 | 3.2% / - (with 0320; before it about 100.7%) | not run | - | yes, since 0320 | no |
 | 2.0.35 | Red Hat 5.2, installed by the lab | egcs 1.0.2 | 3.1% / - (with 0320; before it about 100.7%) | not run | - | yes, since 0320 | no |
-| 2.0.35 | Debian 2.1 installer (`linux-a.out`, `root.bin`) | gcc 2.7.2.3 | 100.2% / 100.3% (before 0320; not run since) | not run | - | yes, since 0320 (offline, the `kernel-image-2.0.35` package's kernel) | no |
+| 2.0.35 | Debian 2.1 installer (`linux-a.out`, `root.bin`) | gcc 2.7.2.3 | 100.2% / 100.3% (before 0320; not run since) | not run | - | yes, since 0320 (offline, installer and package kernels) | no |
 | 2.0.35 | Red Hat 5.2 installer (`boot/vmlinux.gz`, `images/ramdisk.img`) | egcs 1.0.2 | QEMU stops (`Trap 0x29 (Data Access Error) while interrupts disabled`) as the installer draws its first screen; the same with wsh50 and `linux-idle=off` (before 0279) | | | yes, since 0320 (offline) | no |
 | 2.2.1 | Debian 2.1 `tftpboot-2.2.1.img` | gcc 2.7.2.3 | 100.2% / 100.2% | 100.2% / 100.2% | 100.2% | no | no |
 | 2.2.5 | Red Hat 6.0, installed by the lab (`redhat-old-install.py`) | egcs 1.1.2 | 3.4% / - (with 0315; before it 100.7%) | not run (a build without 0315: 100.8%) | - | yes, since 0315 (before it the loop was found, `schedule()` wasn't: `sparc_linux_idle_unknown`, the call at 0xf0014058 to 0xf002a014) | no |
