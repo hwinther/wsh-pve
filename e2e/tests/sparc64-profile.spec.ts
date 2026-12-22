@@ -1,6 +1,8 @@
 import { expect, type Page, test } from '@playwright/test'
 
 import {
+  addHardware,
+  closeAddMenu,
   NODE,
   openAddMenu,
   PASSWORD,
@@ -994,8 +996,7 @@ test.describe('web UI: sun4v-ldom', () => {
 
     // a disk and a CD-ROM: the next virtual disk, scsi2, on SCSI only (scsi0 to scsi15)
     for (const item of ['Hard Disk', 'CD/DVD Drive']) {
-      await page.getByRole('button', { name: 'Add' }).click()
-      await page.getByRole('menuitem', { name: new RegExp(`^${item}`) }).click()
+      await addHardware(page, item)
       const add = editor(`Add: ${item}`)
       await add.locator('input[name=controller]').click()
       await expect(page.locator('.x-boundlist:visible li')).toHaveText(['SCSI'])
@@ -1009,19 +1010,18 @@ test.describe('web UI: sun4v-ldom', () => {
       await closeWindow(add)
     }
 
-    await page.getByRole('button', { name: 'Add' }).click()
-    await page.getByRole('menuitem', { name: 'Network Device' }).click()
+    await addHardware(page, 'Network Device')
     const net = editor('Add: Network Device')
     expect(await comboOptions(page, net, 'Model')).toEqual(['Virtual network device (sun4v-ldom only)'])
     await expect(net.getByLabel(fieldLabel('Model'))).toHaveValue('Virtual network device (sun4v-ldom only)')
     await closeWindow(net)
 
     // no sound and no floppy; one console (serial0, already there)
-    await page.getByRole('button', { name: 'Add' }).click()
-    await expect(page.getByRole('menuitem', { name: 'Audio Device' })).toHaveCount(0)
-    await expect(page.getByRole('menuitem', { name: 'Floppy Drive' })).toHaveCount(0)
-    await expect(page.getByRole('menuitem', { name: 'Serial Port' })).toBeDisabled()
-    await page.keyboard.press('Escape')
+    const menu = await openAddMenu(page)
+    await expect(menu.getByRole('menuitem', { name: 'Audio Device' })).toHaveCount(0)
+    await expect(menu.getByRole('menuitem', { name: 'Floppy Drive' })).toHaveCount(0)
+    await expect(menu.getByRole('menuitem', { name: 'Serial Port' })).toBeDisabled()
+    await closeAddMenu(page)
 
     await page.getByText(/^Display$/).dblclick()
     expect(await comboOptions(page, editor('Edit: Display'), 'Graphic card')).toEqual(['Serial terminal 0', 'none'])
