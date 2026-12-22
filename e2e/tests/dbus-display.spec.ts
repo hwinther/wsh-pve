@@ -195,7 +195,8 @@ test("dbus-display-uids lets a container's uid onto that VM's bus, not others'",
   const kept = await createVm({ ...params, name: 'x86-dbus-uids-unused', vga: 'std' })
   const showcmd = await pveExec(['qm', 'showcmd', String(kept)])
   expect(showcmd.code, showcmd.output).toBe(0)
-  expect(showcmd.output).not.toContain('dbus')
+  expect(showcmd.output).not.toContain('-display')
+  expect(showcmd.output).not.toContain('wsh-dbus-display')
 
   const vmid = await createVm({ ...params, vga: 'std,display=dbus' })
   const other = await createVm({ memory: 256, name: 'x86-dbus-other', vga: 'std,display=dbus' })
