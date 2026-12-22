@@ -1,8 +1,14 @@
 diff --git a/debian/changelog b/debian/changelog
-index 9da9d72..6cb0bf1 100644
+index 9da9d72..9091b39 100644
 --- a/debian/changelog
 +++ b/debian/changelog
-@@ -1,10 +1,652 @@
+@@ -1,10 +1,658 @@
++pve-qemu-kvm (11.1.3-4+wsh95) trixie; urgency=medium
++
++  * Refresh patches: pve-qemu
++
++ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Tue, 22 Dec 2026 15:48:29 +0000
++
 +pve-qemu-kvm (11.1.3-4+wsh94) trixie; urgency=medium
 +
 +  * fix(sun4u): press the power button on system_powerdown, so qm
