@@ -264,10 +264,15 @@ on each channel; reference, "The audio signature"), which wisp's `soundtest sig`
 `display/Dockerfile` adds the x86 display matrix (`display/display_matrix.py`; workflow
 `display-matrix.yml`): the same FreeDOS floppy with our own `DISPTEST.COM` (text mode, mode 13h,
 VBE modes) and the same kind of Debian kernel + initramfs with `kmstest` (KMS modes through each
-device's DRM driver) draw 16 colour bars on std, cirrus, vmware, qxl and virtio. Each picture is
-checked in QEMU's screendump, in a VNC frame (`display/rfb.py`, one connection per run, DesktopSize)
-and, directly on QEMU, by a SPICE client (`display/spice_probe.py`, spice-gtk); through qemu-server
-(`vga:`, `qm showcmd` for every x86 value, then a real `qm start`). The results are described in the
+device's DRM driver) draw 16 colour bars on std, cirrus, vmware, qxl and virtio; the Linux guest
+also turns on two to four QXL heads (`kmstest heads N`, qxl2-qxl4) and draws through the older
+fbdev drivers (`fbtest`: cirrusfb, uvesafb with v86d, vesafb on every device, vga16fb). Each picture
+is checked in QEMU's screendump, in a VNC frame (`display/rfb.py`, one connection per run,
+DesktopSize) and by a SPICE client (`display/spice_probe.py`, spice-gtk: surfaces and the monitors
+configuration). Through qemu-server (`vga:`, `qm showcmd` for every x86 value, then a real
+`qm start`) the clients come in the way the web UI does (`display/pveconsole.py`): VNC through
+`vncproxy` and pveproxy's `vncwebsocket` with the ticket as VNC password, SPICE through
+`spiceproxy` with its remote-viewer settings. The results are described in the
 [display reference](../docs/src/content/docs/reference/display.md#how-this-is-tested).
 
 ## Downloaded media in the Actions cache

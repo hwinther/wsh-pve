@@ -11,6 +11,13 @@
  *   DISPLAYTEST phase=kms<N> w=<W> h=<H> refresh=<Hz> set=<0 or -errno> dirty=<0 or -errno> ready
  *   DISPLAYTEST kms=none <why>
  *
+ * `kmstest heads N`: several monitors at once, as a desktop spans them: the first N connectors
+ * (guest-init.sh forces them on first: QXL reports only head 0 connected until a SPICE client asks
+ * for more) each on its own CRTC with its own 1024x768 dumb buffer showing the 16 bars (QXL lays the
+ * heads' buffers out side by side in its one primary surface, N x 1024 wide):
+ *   DISPLAYTEST heads connectors=<type>-<id>:<status>:<has 1024x768>,...
+ *   DISPLAYTEST phase=heads<N> w=<N*1024> h=768 heads=<N> set=<0 or -errno> dirty=<0 or -errno> ready
+ *
  * Build: gcc -static -Os -o kmstest kmstest.c (Debian's gcc and linux-libc-dev). Own code. */
 #include <errno.h>
 #include <fcntl.h>
@@ -102,7 +109,79 @@ static void show(struct drm_mode_modeinfo *m, uint32_t crtc, uint32_t conn, int 
     wait_line();
 }
 
-int main(void)
+/* `kmstest heads N` (see the top) */
+static int heads(struct drm_mode_card_res *res, uint32_t *crtcs, uint32_t *conns, int n)
+{
+    const int W = 1024, H = 768;
+    struct drm_mode_modeinfo mode[8];
+    uint32_t ids[8];
+    int got = 0;
+    printf("DISPLAYTEST heads connectors=");
+    for (uint32_t i = 0; i < res->count_connectors && got < n && got < 8; i++) {
+        struct drm_mode_get_connector c = { .connector_id = conns[i] };
+        if (io(DRM_IOCTL_MODE_GETCONNECTOR, &c))
+            continue;
+        struct drm_mode_modeinfo *modes = calloc(c.count_modes + 1, sizeof *modes);
+        uint32_t *e = calloc(c.count_encoders + 1, 4), *props = calloc(c.count_props + 1, 4);
+        uint64_t *vals = calloc(c.count_props + 1, 8);
+        c.modes_ptr = ptru64(modes);
+        c.encoders_ptr = ptru64(e);
+        c.props_ptr = ptru64(props);
+        c.prop_values_ptr = ptru64(vals);
+        if (io(DRM_IOCTL_MODE_GETCONNECTOR, &c))
+            continue;
+        int m = find_mode(modes, c.count_modes, W, H);
+        printf("%s%u-%u:%u:%d", i ? "," : "", c.connector_type, c.connector_type_id, c.connection, m >= 0);
+        if (m >= 0) {
+            mode[got] = modes[m];
+            ids[got++] = c.connector_id;
+        }
+    }
+    printf("\n");
+    if (got < n || (uint32_t)n > res->count_crtcs) {
+        printf("DISPLAYTEST phase=heads%d w=%d h=%d heads=%d set=%d dirty=-1 ready\n", n, n * W, H, got, -ENODEV);
+        wait_line();
+        return 1;
+    }
+    int set = 0, dirty = -1;
+    uint32_t fb[8] = { 0 };
+    for (int i = 0; i < n && set == 0; i++) {
+        struct drm_mode_create_dumb cd = { .width = W, .height = H, .bpp = 32 };
+        set = io(DRM_IOCTL_MODE_CREATE_DUMB, &cd);
+        if (set)
+            break;
+        struct drm_mode_map_dumb md = { .handle = cd.handle };
+        set = io(DRM_IOCTL_MODE_MAP_DUMB, &md);
+        uint8_t *p = set ? MAP_FAILED : mmap(0, cd.size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, md.offset);
+        if (p != MAP_FAILED) {
+            for (int y = 0; y < H; y++) {
+                uint32_t *row = (uint32_t *)(p + (size_t)y * cd.pitch);
+                for (int x = 0; x < W; x++)
+                    row[x] = cga[x / (W / 16)];
+            }
+            munmap(p, cd.size);
+        }
+        struct drm_mode_fb_cmd f = { .width = W, .height = H, .pitch = cd.pitch, .bpp = 32, .depth = 24,
+                                     .handle = cd.handle };
+        if (set == 0)
+            set = io(DRM_IOCTL_MODE_ADDFB, &f);
+        fb[i] = f.fb_id;
+        if (set == 0) {
+            struct drm_mode_crtc c = { .crtc_id = crtcs[i], .fb_id = fb[i], .set_connectors_ptr = ptru64(&ids[i]),
+                                       .count_connectors = 1, .mode = mode[i], .mode_valid = 1 };
+            set = io(DRM_IOCTL_MODE_SETCRTC, &c);
+        }
+    }
+    for (int i = 0; i < n && set == 0; i++) {
+        struct drm_mode_fb_dirty_cmd d = { .fb_id = fb[i] };
+        dirty = io(DRM_IOCTL_MODE_DIRTYFB, &d);
+    }
+    printf("DISPLAYTEST phase=heads%d w=%d h=%d heads=%d set=%d dirty=%d ready\n", n, n * W, H, got, set, dirty);
+    wait_line();
+    return set != 0;
+}
+
+int main(int argc, char **argv)
 {
     fd = open("/dev/dri/card0", O_RDWR | O_CLOEXEC);
     if (fd < 0) {
@@ -126,6 +205,8 @@ int main(void)
     res.encoder_id_ptr = ptru64(encs);
     res.fb_id_ptr = ptru64(fbs);
     io(DRM_IOCTL_MODE_GETRESOURCES, &res);
+    if (argc > 2 && strcmp(argv[1], "heads") == 0)
+        return heads(&res, crtcs, conns, atoi(argv[2]));
 
     struct drm_mode_get_connector c = { 0 };
     struct drm_mode_modeinfo *modes = NULL;

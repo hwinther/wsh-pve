@@ -4,7 +4,8 @@
 #
 #   DISPTEST.COM  the DOS test program (disptest.asm, nasm); the matrix puts it on a FreeDOS boot floppy
 #   vmlinuz       Debian's kernel (linux-image-amd64)
-#   initrd.gz     busybox, kmstest (kmstest.c, static), the DRM modules and guest-init.sh as /init
+#   initrd.gz     busybox, kmstest (kmstest.c) and fbtest (fbtest.c), static, the DRM and fbdev
+#                 modules and guest-init.sh as /init
 #   versions.txt  what went in
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
@@ -22,11 +23,13 @@ cp /bin/busybox "$root/bin/busybox"
 cp "$here/guest-init.sh" "$root/init"
 chmod 755 "$root/init"
 gcc -static -Os -Wall -o "$root/bin/kmstest" "$here/kmstest.c"
+gcc -static -Os -Wall -o "$root/bin/fbtest" "$here/fbtest.c"
 
-# One load list per DRM driver the matrix uses (display_matrix.py, DRIVERS): its dependencies first
+# One load list per DRM driver the matrix uses (display_matrix.py, DRIVERS) and per fbdev driver
+# (FB_CASES: cirrusfb, vga16fb; vesafb is built into Debian's kernel): its dependencies first
 # (modprobe --show-depends), each module decompressed so busybox insmod can load it. The cirrus
 # driver is `cirrus` up to Linux 6.14 and `cirrus-qemu` from 6.15; whichever this kernel has.
-for top in bochs cirrus cirrus-qemu vmwgfx qxl virtio-gpu; do
+for top in bochs cirrus cirrus-qemu vmwgfx qxl virtio-gpu cirrusfb vga16fb; do
     modprobe -S "$kver" --show-depends "$top" > /tmp/deps 2>/dev/null || continue
     : > "$root/mods/$top.list"
     while read -r kind path rest; do
@@ -44,6 +47,24 @@ for top in bochs cirrus cirrus-qemu vmwgfx qxl virtio-gpu; do
         echo "/mods/ko/$name $rest" >> "$root/mods/$top.list"
     done < /tmp/deps
 done
+# uvesafb calls v86d (Debian's package) to run the video BIOS: it and its libraries
+if [ -x /sbin/v86d ]; then
+    mkdir -p "$root/sbin"
+    cp /sbin/v86d "$root/sbin/v86d"
+    for lib in $(ldd /sbin/v86d 2>/dev/null | grep -o '/[^ ]*'); do
+        mkdir -p "$root$(dirname "$lib")"
+        cp -L "$lib" "$root$lib"
+    done
+    modprobe -S "$kver" --show-depends uvesafb > /tmp/deps 2>/dev/null && {
+        : > "$root/mods/uvesafb.list"
+        while read -r kind path rest; do
+            [ "$kind" = insmod ] || continue
+            name=$(basename "$path"); name=${name%.xz}; name=${name%.zst}
+            [ -f "$root/mods/ko/$name" ] || xz -dc "$path" > "$root/mods/ko/$name"
+            echo "/mods/ko/$name $rest" >> "$root/mods/uvesafb.list"
+        done < /tmp/deps
+    }
+fi
 [ -f "$root/mods/cirrus-qemu.list" ] || [ ! -f "$root/mods/cirrus.list" ] || cp "$root/mods/cirrus.list" "$root/mods/cirrus-qemu.list"
 
 (cd "$root" && find . | cpio -o -H newc --quiet | gzip -9) > "$out/initrd.gz"
@@ -53,6 +74,8 @@ done
     echo "busybox-static: $(dpkg-query -W -f '${Version}' busybox-static)"
     echo "nasm: $(dpkg-query -W -f '${Version}' nasm)"
     echo "gcc: $(dpkg-query -W -f '${Version}' gcc)"
+    echo "v86d: $(dpkg-query -W -f '${Version}' v86d 2>/dev/null || echo none)"
+    echo "fbdev: $(grep -E '^CONFIG_FB_(VESA|CIRRUS|VGA16|UVESA)=' "/boot/config-$kver" | tr '\n' ' ')"
     echo "DRM module lists: $(cd "$root/mods" && ls ./*.list | sed 's|^\./||; s|\.list$||' | tr '\n' ' ')"
     echo "DISPTEST.COM: $(wc -c < "$out/DISPTEST.COM") bytes, sha256 $(sha256sum "$out/DISPTEST.COM" | cut -d' ' -f1)"
 } > "$out/versions.txt"
