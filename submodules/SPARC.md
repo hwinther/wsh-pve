@@ -2827,7 +2827,7 @@ without it. So the SS-10 is the machine for ISDN.
 - `phsock`: the test is the exchange on a UNIX socket. It checks ACT_IND, then DACT_REQ, DACT_IND
   and F3, then ACT_REQ, F6, F7 and ACT_IND, and finally F3 after the socket closes.
 
-6/6 pass, and the phsock case passed 5 runs in a row. `sun4m-dbri-test` still passes 15/15.
+6/6 pass, and the phsock case passed 5 runs in a row. `sun4m-dbri-test` still passes 15/15. All 34 sparc qtest binaries pass.
 These are builds of the series through 0375 on the lab runner (`sparc-softmmu`, `-Werror`).
 
 **Guest: Solaris 2.6 on the SS-10** (lab, 2026-12-22). Setup:
@@ -2854,6 +2854,22 @@ The trace shows the I.430 sequence:
 - NT request: G2, TE F6, G3, F7.
 - SBRI fields: F7 is `0x67` (INFO 4 received, frame sync) and G3 is `0x4f`.
 - On close, the TE goes to F1 and the NT drops back to G2, then G1.
+
+With the TE jack on a PH-socket (`-chardev socket,...,server=on -global sun-DBRI.isdn=<id>`), a logging client stands in for the exchange. It answers nothing and only logs.
+
+- A TE request from the test program reaches ACTIVATED after 0.12 s.
+- The trace shows the exchange's NT going G1, G2, G3 and the TE going F3 to F7.
+- The client logs ACT_IND on channel 3 (D, mode byte 1) when the line reaches G3, and DACT_IND when the program closes the D channel.
+
+**SunISDN 1.0.4.**
+
+1. Installation: `pkgadd -n` of SUNWisdn, SUNWisdnm, SUNWcpppk and SUNWisdni from Sun's tar ends with "Installation of <SUNWisdni> was successful", and `pkginfo` lists SUNWisdn, SUNWisdnm and SUNWisdni. SUNWcpppk's own result was not checked.
+2. First boot (`-r`): the stack, `isdn.xnet`, starts from `/etc/init.d/isdn`. It exits on "invalid Country/Operator" until `/etc/opt/SUNWisdn/te/0` names an ETSI profile (`cc_na_country europe`, `cc_na_operator etsi`).
+3. With that file, `/etc/init.d/isdn start` logs "SUCCESSFUL configuration", and the TE interface goes from OFF to DEACTIVATED. The stack has opened the D channel; the trace shows its TE commands with IRM_STATUS and the reported F3.
+4. The stack does not request activation by itself while idle. That is what an ETSI TE does: layer 1 comes up for a call. A call needs the exchange's LAPD, which is stage 2.
+5. The PPP manager (SUNWisdni) stops on its unconfigured `isppp.cf`, which is expected.
+
+The runs used a scratch copy of the build disk. A failed run killed QEMU, so the next boot's fsck repaired the root file system; nothing ISDN-related was lost.
 
 **Not done (later stages).**
 
