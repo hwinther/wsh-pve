@@ -289,6 +289,8 @@ maintains the patches.
 | `0367-tests-qtest-cover-FFB-triangle-depth-cueing` | `sun4u-ffb-test` adds `triangle-depth-cue` for the four intervals, interpolated Z, blending and depth rejection. | ours | not proposed yet |
 | `0368-hw-display-ffb-implement-buffer-C-stencil` | FFB2+ stencil comparisons and operations on buffer C's four Y bits, using the 3DRAM-III raw control write documented in the open drivers. The buffer C control latch migrates in an optional subsection. | ours | not proposed yet |
 | `0369-tests-qtest-cover-FFB-buffer-C-stencil` | `sun4u-ffb-test` checks masked comparisons, all six stencil operations across the three stencil and Z outcomes, and the SFB32 Y-only write path. | ours | not proposed yet |
+| `0374-hw-audio-sun-dbri-activate-the-ISDN-TE-and-NT-interf` | The DBRI took the TE and NT commands and did nothing with them, so no driver saw an ISDN interface activate. REG0's T and N bits now enable the interfaces, the TE and NT commands' ACT, FACT, IFA, IRM_SBRI and IRM_STATUS act, and SBRI interrupts (channel 32 for the TE, 34 for the NT) report the I.430 activation states (F1, F3-F8; G1-G3) as the drivers decode them. The S/T line steps every 1 ms of virtual time. The TE jack is plugged into nothing (default), the chip's own NT (`isdn-loopback=on`) or an exchange's NT behind a PH-socket (`isdn=<chardev>`, new `hw/audio/isdn-phsock.c`: ACT_REQ, DACT_REQ in; ACT_IND, DACT_IND out). No D or B channel data yet ("ISDN activation on the DBRI") | ours, on LEMU's DBRI (0256) | not in QEMU (changes LEMU-origin code, not proposed) |
+| `0375-tests-qtest-test-the-DBRI-s-ISDN-activation` | `sun4m-dbri-isdn-test` (SS-10): status reports of disabled and enabled interfaces, a TE request with nothing plugged in (stays in F4), FACT, both directions through the loopback plug (F4, G2, F5, F6, G3, F7; G2, F6, G3, F7) and deactivation, and the PH-socket with the test as the exchange (ACT_IND, DACT_REQ/DACT_IND, ACT_REQ, a closed socket). 6/6 pass; `sun4m-dbri-test` 15/15 still pass | ours | not in QEMU (tests LEMU-origin code, not proposed) |
 
 The ESCC, cg3, SunOS idle, `%fsr` (0026) and CS4231 sound (0028-0029) patches are by Antoni Sawicki, from [LEMU](https://github.com/tenox7/lemu), a QEMU
 fork for vintage machines (GPLv2, like QEMU). LEMU states that its code won't be sent to QEMU, so we
@@ -2767,6 +2769,74 @@ LEMU's `sun4m-sound` leaves them out (it mirrors `sound`'s playback cases).
   from their sources, not traced. SunOS 4.1.x has no `-p`.
 - The CS4231's loopback source (the DAC's output) and the DBRI's monitor path (slot 8's MA) are not
   modelled.
+
+### ISDN activation on the DBRI (pve-qemu `wsh/0374`-`0375`, 2026-12-22)
+
+Stage 1 of ISDN on the DBRI (Euro-ISDN, the SS-10 first): the S/T interfaces activate as far as
+layer 1. No D-channel frames and no B-channel data pass yet.
+
+**What the drivers use.** The DBRI has a TE interface (the machine as a terminal on an NT1) and an
+NT interface (the machine as the network side for a terminal), enabled by REG0's T and N bits and
+set up by the TE and NT commands (opcodes 0xb and 0xa). Solaris 2.6's `dbri` sets them up when a
+program connects a D channel (opens `/dev/isdn/0/te/d` or `nt/d`). It enables the interface with
+IRM_STATUS and IRM_SBRI, and on an activation request it sets ACT. Every state change of the
+interface comes back as an SBRI interrupt (code 9; channel 32 for the TE, 34 for the NT). Its low
+three bits are the I.430 state as the chip numbers it: F1 0, F8 2, F3 3, F4 4, F5 5, F6 6, F7 7 on
+the TE; G1 0, G2 6, G3 7 on the NT. Above that come ACT and the "received INFO 0/INFO 4" bits.
+The driver runs I.430's timers itself (T101, T102, T103, T104) from those reports. It calls the TE
+activated at F7 and the NT at G3.
+
+The PROM property `isdn-disabled` makes the driver skip its ISDN minor nodes: the SS-20's PROM has
+it (no S/T jack), the SS-10's does not, and OpenBIOS 0052 gives the SS-10 a DBRI node
+without it. So the SS-10 is the machine for ISDN.
+
+**The model (0374).**
+
+- The TE and NT commands are stored. IRM_STATUS reports the current state at once. ACT, FACT (forced
+  activation) and IFA are acted on. REG0's T and N enable and disable the interfaces.
+- Each side runs I.430's state machine, one transition per 1 ms of virtual time, on what the other
+  side sends (INFO 0 to INFO 4). A change is posted as an SBRI interrupt when IRM_SBRI is set.
+- The TE jack is plugged into one of three things:
+  - nothing (the default): the TE stays in F3, or in F4 while it asks;
+  - the chip's own NT (`-global sun-DBRI.isdn-loopback=on`, a loopback plug: a crossed S/T cable
+    from the TE jack to the NT jack);
+  - an exchange's NT behind a QEMU chardev (`-global sun-DBRI.isdn=<chardev id>`). The chardev
+    speaks the mISDN/osmocom PH-socket framing (`hw/audio/isdn-phsock.c`): one byte channel, one byte
+    primitive, a 16-bit length in host order, then data. The exchange sends ACT_REQ (start or allow
+    activation) and DACT_REQ (deactivate, the NT goes to G4). The model answers ACT_IND when the line
+    reaches G3 and DACT_IND when it drops. When the chardev disconnects, the line goes back to G1.
+    Data primitives are dropped for now.
+- The PH-socket primitive numbers in `include/hw/audio/isdn-phsock.h` are from memory of the osmocom
+  sources. The source sites could not be reached from the lab (bot walls), so they are marked as not
+  yet checked. Check them against the exchange (`osmo-cc-misdn-endpoint`) before stage 2.
+- Traces: `sun_dbri_ntte` (a TE or NT command), `sun_dbri_l1` (a state change, with the INFO
+  received), `sun_dbri_sbri` (the interrupt posted), `sun_dbri_isdn_line` (where the jack is plugged),
+  and `isdn_phsock_*`.
+- The state migrates in an optional subsection (`sun-DBRI/isdn`), sent only when something is
+  not zero.
+
+**qtest (0375).** `sun4m-dbri-isdn-test` (SS-10) has six cases:
+
+- `status`: IRM_STATUS reports for disabled and enabled interfaces.
+- `unplugged`: a TE activation request with nothing plugged in stays in F4. Disabling the TE goes
+  to F1.
+- `force`: FACT on both sides.
+- `loopback-te` and `loopback-nt`: activation from either side through the loopback plug (TE F4, NT
+  G2, F5, F6, G3, F7; NT G2, TE F6, G3, F7; F7 carries "INFO 4 received" and frame sync), then deactivation by
+  disabling one side.
+- `phsock`: the test is the exchange on a UNIX socket. It checks ACT_IND, then DACT_REQ, DACT_IND
+  and F3, then ACT_REQ, F6, F7 and ACT_IND, and finally F3 after the socket closes.
+
+6/6 pass, and the phsock case passed 5 runs in a row. `sun4m-dbri-test` still passes 15/15.
+These are builds of the series through 0375 on the lab runner (`sparc-softmmu`, `-Werror`).
+
+**Not done (later stages).**
+
+- HDLC on the D channel (LAPD frames to and from the PH-socket), the B channels, the RLB/LLB
+  loopbacks and the TE/NT test modes.
+- qemu-server: no `isdn` option yet. A VM uses `args` for now.
+- The exchange: osmo-cc-misdn-endpoint (or a small PH-socket NT) and its call routing are stage 2
+  and later.
 
 ### Sound through PVE (2026-12-19)
 
