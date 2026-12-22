@@ -18,5 +18,11 @@
     "asciinema-player": "3.19.0",
     "astro": "7.5.1",
     "sharp": "0.35.5"
+  },
+  "overrides": {
+    "svgo": {
+      "css-select": "7.0.0",
+      "css-what": "8.1.0"
+    }
   }
 }
