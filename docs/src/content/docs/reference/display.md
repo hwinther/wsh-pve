@@ -74,6 +74,8 @@ qm set 120 --vga std,mesa=1,mesa-display=dbus   # 3DFX/Mesa: the D-Bus display w
   node if it has none (`wsh-display-<uid>`, no home, no login shell: dbus-daemon refuses a uid it
   can't look up, whatever the policy says) and an ACL entry `--x` on `/run/wsh-dbus-display`, which
   goes when no running VM names the uid any more. Other VMs' buses still refuse the uid.
+  Without the D-Bus display the uids stay in the VM's configuration, unused, so the VM can
+  switch to another display (such as `vga: serial0`) and back without setting them again.
 - **Without GL** (`display=dbus`) it works with every graphic card that has a picture: `std`,
   `cirrus`, `vmware`, `virtio`, and on sparc `tcx`, `cg3`, `cg6` and `cg14` (SS-5 and the other
   sparc32 machines) and sun4u's `std` and `ati` (the Rage Pro, its keys and pointer going to the Sun
