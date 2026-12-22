@@ -12,6 +12,7 @@ import {
   qemuServerHasDbusDisplay,
   qemuServerHasMesaDisplay,
   showcmd,
+  SMOKE,
   vmConfFile,
 } from './_pve'
 
@@ -58,7 +59,7 @@ async function editHardware(page: Page, row: RegExp, field: string, option: stri
   await expect(win).toBeHidden()
 }
 
-test('network card: RTL8029 NE2000 PCI', async ({ page }) => {
+test('network card: RTL8029 NE2000 PCI', SMOKE, async ({ page }) => {
   await editHardware(page, /Network Device \(net0\)/, 'Model', 'RTL8029 NE2000 PCI')
 
   expect(await vmConfFile(VMID)).toMatch(/^net0: ne2k_pci=[\dA-F:]+,bridge=vmbr0/m)
@@ -86,7 +87,7 @@ test('display: Cirrus', async ({ page }) => {
   expect(qemu.code, qemu.output).toBe(0)
 })
 
-test('display: Enable 3DFX/Mesa', async ({ page }) => {
+test('display: Enable 3DFX/Mesa', SMOKE, async ({ page }) => {
   await page.getByText(/^Display$/).dblclick()
   const win = page.locator('.x-window').filter({ has: page.getByText('Graphic card:', { exact: true }) })
   await win.getByLabel('Graphic card').click()

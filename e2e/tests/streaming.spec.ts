@@ -9,6 +9,7 @@ import {
   pveManagerHasStreamingPanel,
   pveManagerManagesWolf,
   qemuHasDbusRefresh,
+  SMOKE,
   vmConfFile,
   wshStreamingInstalled,
   wshStreamingManagesWolf,
@@ -871,7 +872,7 @@ test.describe('with wsh-streaming', () => {
     }
   })
 
-  test('the panel shows the container and the VMs', async ({ page }) => {
+  test('the panel shows the container and the VMs', SMOKE, async ({ page }) => {
     await createVm({ name: 'streaming-ui', vga: 'std,display=dbus' })
     await createVm({ name: 'streaming-ui-plain', vga: 'std' })
     await openPanel(page)

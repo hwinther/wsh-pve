@@ -20,13 +20,14 @@ import {
   qemuAccepts,
   qemuHasFfbModes,
   qemuHasOpenBootImage,
+  qemuHasSun4vLdom,
   qemuServerHasSparc64Ati,
   qemuServerHasSparc64AtiMemory,
   qemuServerHasSparc64FfbRes,
   qemuServerHasSparc64OpenBoot,
   qemuServerHasSun4vLdom,
-  qemuHasSun4vLdom,
   showcmd,
+  SMOKE,
   vmConfFile,
   writeConfFile,
 } from './_pve'
@@ -99,7 +100,7 @@ function bootArg(cmd: string): string | undefined {
 }
 
 test.describe('sparc64, created through the API', () => {
-  test('the wizard layout: IDE disk and CD-ROM, the CD boots first, no bootindex or balloon', async () => {
+  test('the wizard layout: IDE disk and CD-ROM, the CD boots first, no bootindex or balloon', SMOKE, async () => {
     const vmid = await createVm(WIZARD_LAYOUT)
 
     // the install CD first: OpenBIOS boots one device and doesn't fall back to the next
@@ -536,7 +537,7 @@ test.describe('sparc64 sun4v-ldom (a logical domain), created through the API', 
     test.skip(!(await qemuServerHasSun4vLdom()), 'the installed qemu-server has no sun4v-ldom profile yet')
   })
 
-  test('4 CPUs and 4 GB: virtual disks, a virtual network device, the console, and QEMU takes it', async () => {
+  test('4 CPUs and 4 GB: virtual disks, a virtual network device, the console, and QEMU takes it', SMOKE, async () => {
     const vmid = await createVm(LDOM_LAYOUT)
 
     const cmd = await showcmd(vmid)
@@ -623,7 +624,7 @@ test.describe('web UI', () => {
     await login(page)
   })
 
-  test('create wizard: IDE disk and CD-ROM, sunhme, one CPU, 512 MB', async ({ page }) => {
+  test('create wizard: IDE disk and CD-ROM, sunhme, one CPU, 512 MB', SMOKE, async ({ page }) => {
     const vmid = Number(await pve.get<string>('/cluster/nextid'))
     const wizard = await openWizard(page, 'sparc64-ui')
 
@@ -694,7 +695,7 @@ test.describe('web UI', () => {
     expect(qemu.code, qemu.output).toBe(0)
   })
 
-  test("Hardware: the editors offer only the profile's choices", async ({ page }) => {
+  test("Hardware: the editors offer only the profile's choices", SMOKE, async ({ page }) => {
     const vmid = await createVm({
       ...WIZARD_LAYOUT,
       net1: 'sunhme,bridge=vmbr0',
@@ -908,81 +909,85 @@ test.describe('web UI: sun4v-ldom', () => {
     await login(page)
   })
 
-  test('create wizard: virtual disk and DVD on scsi0/scsi1, vnet, the console, 2 CPUs, 2048 MB', async ({ page }) => {
-    const vmid = Number(await pve.get<string>('/cluster/nextid'))
-    const wizard = await openWizard(page, 'sparc64-ldom-ui')
+  test(
+    'create wizard: virtual disk and DVD on scsi0/scsi1, vnet, the console, 2 CPUs, 2048 MB',
+    SMOKE,
+    async ({ page }) => {
+      const vmid = Number(await pve.get<string>('/cluster/nextid'))
+      const wizard = await openWizard(page, 'sparc64-ldom-ui')
 
-    await pickCombo(page, wizard, 'vCPU Architecture', 'SPARC (64-bit)')
-    await next(wizard)
-    await wizard.getByRole('combobox', { disabled: false, name: 'ISO image:' }).click()
-    await page.getByRole('gridcell', { exact: true, name: ISO_NAME }).click()
-    await pickCombo(page, wizard, 'Type', 'Solaris Kernel')
-    await next(wizard)
+      await pickCombo(page, wizard, 'vCPU Architecture', 'SPARC (64-bit)')
+      await next(wizard)
+      await wizard.getByRole('combobox', { disabled: false, name: 'ISO image:' }).click()
+      await page.getByRole('gridcell', { exact: true, name: ISO_NAME }).click()
+      await pickCombo(page, wizard, 'Type', 'Solaris Kernel')
+      await next(wizard)
 
-    // System: the machine, then only its firmware and the hypervisor console (or none); no agent, no
-    // SCSI controller
-    expect(await comboOptions(page, wizard, 'Machine')).toContain('sun4v-ldom (logical domain)')
-    await pickCombo(page, wizard, 'Machine', 'sun4v-ldom (logical domain)')
-    expect(await comboOptions(page, wizard, 'Graphic card')).toEqual(['Serial terminal 0', 'none'])
-    await expect(wizard.getByLabel(fieldLabel('Graphic card'))).toHaveValue('Serial terminal 0')
-    expect(await comboOptions(page, wizard, 'BIOS')).toEqual(['Default (OpenBIOS (sun4v))'])
-    await expect(wizard.getByLabel(fieldLabel('Qemu Agent'))).toBeHidden()
-    await expect(wizard.locator('input[name=scsihw]')).toBeHidden()
-    await next(wizard)
+      // System: the machine, then only its firmware and the hypervisor console (or none); no agent, no
+      // SCSI controller
+      expect(await comboOptions(page, wizard, 'Machine')).toContain('sun4v-ldom (logical domain)')
+      await pickCombo(page, wizard, 'Machine', 'sun4v-ldom (logical domain)')
+      expect(await comboOptions(page, wizard, 'Graphic card')).toEqual(['Serial terminal 0', 'none'])
+      await expect(wizard.getByLabel(fieldLabel('Graphic card'))).toHaveValue('Serial terminal 0')
+      expect(await comboOptions(page, wizard, 'BIOS')).toEqual(['Default (OpenBIOS (sun4v))'])
+      await expect(wizard.getByLabel(fieldLabel('Qemu Agent'))).toBeHidden()
+      await expect(wizard.locator('input[name=scsihw]')).toBeHidden()
+      await next(wizard)
 
-    // Disks: a virtual disk, scsi0 (the DVD is scsi1), on SCSI only
-    await expect(wizard.getByText('scsi0', { exact: true })).toBeVisible()
-    await wizard.locator('input[name=controller]').click()
-    await expect(page.locator('.x-boundlist:visible li')).toHaveText(['SCSI'])
-    await page.keyboard.press('Escape')
-    await next(wizard)
+      // Disks: a virtual disk, scsi0 (the DVD is scsi1), on SCSI only
+      await expect(wizard.getByText('scsi0', { exact: true })).toBeVisible()
+      await wizard.locator('input[name=controller]').click()
+      await expect(page.locator('.x-boundlist:visible li')).toHaveText(['SCSI'])
+      await page.keyboard.press('Escape')
+      await next(wizard)
 
-    // CPU: two to start with (one spins a host core), at most four
-    const cores = wizard.getByLabel(fieldLabel('Cores'))
-    await expect(cores).toHaveValue('2')
-    await cores.fill('5')
-    await expect(wizard.getByRole('button', { name: 'Next' })).toBeDisabled()
-    await cores.fill('2')
-    await next(wizard)
+      // CPU: two to start with (one spins a host core), at most four
+      const cores = wizard.getByLabel(fieldLabel('Cores'))
+      await expect(cores).toHaveValue('2')
+      await cores.fill('5')
+      await expect(wizard.getByRole('button', { name: 'Next' })).toBeDisabled()
+      await cores.fill('2')
+      await next(wizard)
 
-    // Memory: 2048 MB, at most 4096
-    const memory = wizard.getByLabel(fieldLabel('Memory (MiB)'))
-    await expect(memory).toHaveValue('2048')
-    await memory.fill('6144')
-    await expect(wizard.getByRole('button', { name: 'Next' })).toBeDisabled()
-    await memory.fill('2048')
-    await next(wizard)
+      // Memory: 2048 MB, at most 4096
+      const memory = wizard.getByLabel(fieldLabel('Memory (MiB)'))
+      await expect(memory).toHaveValue('2048')
+      await memory.fill('6144')
+      await expect(wizard.getByRole('button', { name: 'Next' })).toBeDisabled()
+      await memory.fill('2048')
+      await next(wizard)
 
-    // Network: the virtual network device only
-    expect(await comboOptions(page, wizard, 'Model')).toEqual(['Virtual network device (sun4v-ldom only)'])
-    await next(wizard)
+      // Network: the virtual network device only
+      expect(await comboOptions(page, wizard, 'Model')).toEqual(['Virtual network device (sun4v-ldom only)'])
+      await next(wizard)
 
-    await wizard.getByRole('button', { name: 'Finish' }).click()
-    await expect.poll(async () => (await pveExec(['test', '-e', `/etc/pve/qemu-server/${vmid}.conf`])).code).toBe(0)
-    await expect.poll(async () => (await vmConfFile(vmid)).includes('lock: create'), { timeout: 30_000 }).toBe(false)
+      await wizard.getByRole('button', { name: 'Finish' }).click()
+      await expect.poll(async () => (await pveExec(['test', '-e', `/etc/pve/qemu-server/${vmid}.conf`])).code).toBe(0)
+      await expect.poll(async () => (await vmConfFile(vmid)).includes('lock: create'), { timeout: 30_000 }).toBe(false)
 
-    const conf = await vmConfFile(vmid)
-    expect(conf).toMatch(/^machine: sun4v-ldom$/m)
-    expect(conf).toMatch(/^scsi0: local:\d+\/vm-\d+-disk-0/m)
-    expect(conf).toContain(`scsi1: ${ISO},media=cdrom`)
-    expect(conf).toMatch(/^net0: vnet=/m)
-    expect(conf).toMatch(/^vga: serial0$/m)
-    expect(conf).toMatch(/^serial0: socket$/m)
-    expect(conf).toMatch(/^cores: 2$/m)
-    expect(conf).toMatch(/^memory: 2048$/m)
-    for (const key of ['ide\\d+', 'cpu', 'scsihw', 'agent', 'bios', 'audio0'])
-      expect(conf).not.toMatch(new RegExp(`^${key}:`, 'm'))
+      const conf = await vmConfFile(vmid)
+      expect(conf).toMatch(/^machine: sun4v-ldom$/m)
+      expect(conf).toMatch(/^scsi0: local:\d+\/vm-\d+-disk-0/m)
+      expect(conf).toContain(`scsi1: ${ISO},media=cdrom`)
+      expect(conf).toMatch(/^net0: vnet=/m)
+      expect(conf).toMatch(/^vga: serial0$/m)
+      expect(conf).toMatch(/^serial0: socket$/m)
+      expect(conf).toMatch(/^cores: 2$/m)
+      expect(conf).toMatch(/^memory: 2048$/m)
+      for (const key of ['ide\\d+', 'cpu', 'scsihw', 'agent', 'bios', 'audio0'])
+        expect(conf).not.toMatch(new RegExp(`^${key}:`, 'm'))
 
-    const cmd = await showcmd(vmid)
-    expect(cmd).toContain('-bios openbios-sun4v')
-    expect(cmd).toMatch(/-device 'sun4v-vdisk,cfg-handle=0,drive=drive-scsi0,id=scsi0/)
-    expect(cmd).toMatch(/-device 'sun4v-vdisk,cfg-handle=1,cdrom=on,drive=drive-scsi1,id=scsi1'/)
-    expect(cmd).toMatch(/-device 'sun4v-vnet,mac=[\dA-F:]+,netdev=net0,id=net0'/)
-    if (await qemuHasSun4vLdom()) {
-      const qemu = await qemuAccepts(vmid)
-      expect(qemu.code, qemu.output).toBe(0)
-    }
-  })
+      const cmd = await showcmd(vmid)
+      expect(cmd).toContain('-bios openbios-sun4v')
+      expect(cmd).toMatch(/-device 'sun4v-vdisk,cfg-handle=0,drive=drive-scsi0,id=scsi0/)
+      expect(cmd).toMatch(/-device 'sun4v-vdisk,cfg-handle=1,cdrom=on,drive=drive-scsi1,id=scsi1'/)
+      expect(cmd).toMatch(/-device 'sun4v-vnet,mac=[\dA-F:]+,netdev=net0,id=net0'/)
+      if (await qemuHasSun4vLdom()) {
+        const qemu = await qemuAccepts(vmid)
+        expect(qemu.code, qemu.output).toBe(0)
+      }
+    },
+  )
 
   test("Hardware: the editors offer only sun4v-ldom's choices", async ({ page }) => {
     const vmid = await createVm({ ...LDOM_LAYOUT, cores: 2, memory: 2048 })
