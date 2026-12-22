@@ -1,8 +1,15 @@
 diff --git a/debian/changelog b/debian/changelog
-index 573abf11..be24b563 100644
+index 573abf11..2a675725 100644
 --- a/debian/changelog
 +++ b/debian/changelog
-@@ -1,10 +1,56 @@
+@@ -1,10 +1,63 @@
++qemu-server (9.2.26+wsh8) trixie; urgency=medium
++
++  * fix(qemu-server): leave an empty CD-ROM drive off a sun4v-ldom VM
++    (#801)
++
++ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Tue, 22 Dec 2026 07:27:04 +0000
++
 +qemu-server (9.2.26+wsh7) trixie; urgency=medium
 +
 +  * Refresh patches: pve-manager,qemu-server,pve-qemu
