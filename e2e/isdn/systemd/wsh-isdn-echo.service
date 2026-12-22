@@ -1,10 +1,14 @@
 # Osmo-CC echo peer: answers every call the exchanges route to it and
-# sends each call's B channel back. One for all lines (127.0.0.1:4201).
+# sends each call's B channel back, or gives it to PPP (--ppp <number>).
+# One for all lines (127.0.0.1:4201). Options in /etc/default/wsh-isdn-echo:
+#   CC_ECHO_ARGS="--ppp 2001"                        more options for cc-echo.py
+#   CC_ECHO_PPPD_OPTIONS="nodetach local noauth ..." pppd's options for PPP calls
 [Unit]
 Description=ISDN echo peer (Osmo-CC) for the exchanges
 
 [Service]
-ExecStart=/usr/bin/python3 /usr/local/lib/wsh-isdn/cc-echo.py --listen 127.0.0.1:4201
+EnvironmentFile=-/etc/default/wsh-isdn-echo
+ExecStart=/usr/bin/python3 /usr/local/lib/wsh-isdn/cc-echo.py --listen 127.0.0.1:4201 $CC_ECHO_ARGS
 Restart=always
 RestartSec=2
 

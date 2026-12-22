@@ -3175,6 +3175,57 @@ the echo peer's calls and keepalive, the A-law measurement).
 
 **Not done.** The NT's B channels on a PH-socket; PPP over B (stage 4).
 
+### PPP over a B channel (stage 4, 2026-12-22)
+
+Stage 4 of ISDN on the DBRI: IP over a B channel. SunISDN 1.0.4's `ispppd` on Solaris 2.6 (SS-10)
+dials a data call for packets routed to its `ifppp0`, and the call carries synchronous PPP in HDLC
+frames. No QEMU change was needed: the chip's HDLC on B1 (0390) carries PPP as it carries `isdns`'
+frames.
+
+**The exchange's side.** `e2e/isdn/cc-echo.py --ppp <number>` gives data calls to that number to
+PPP instead of echoing them: it takes the HDLC frames out of the RTP octets (first bit in bit 7,
+CLEARMODE), checks the FCS and writes them in PPP's asynchronous framing (RFC 1662) to the far end;
+the far end's frames go back as HDLC between flags, and each RTP packet from the endpoint is
+answered with as many octets. The far end is either `pppd` on a pty in the exchange's container
+(it needs `/dev/ppp`, given to the unprivileged container with `pct set -dev0 /dev/ppp`), or the
+retro net gateway's modem (`--ppp-modem`): the peer dials its PPP number, and the gateway's own
+`pppd` takes the call as it takes a dial-up guest.
+
+**Guest, `pppd` in the container** (`isppp.cf`: one path, `called_number 2001 1 isdn_0 A
+data64`, PPP not MP, no compression, no authentication; `ifconfig ifppp0 plumb` with fixed
+addresses): `ping -s <peer> 56 5` dialled, LCP (the guest rejects asyncmap, pcomp and accomp; pppd
+asks again without them), IPCP, then 5/5 replies, the first after 3.6 s with the call setup;
+`ping -s <peer> 1400 10`: 10/10, 495-513 ms. pppd's log: `local IP address 192.0.2.1`, `remote IP
+address 192.0.2.2`. The guest rejects IPV6CP with an LCP Protocol-Reject, as a 1997 stack should.
+
+**Guest, into the retro net** (the gateway on the same node; `negotiate_address on`, PAP with any
+name, `default_route`): the first ping dialled 5555 through atduck (`CONNECT 115200`), PAP, IPCP
+gave the guest 10.0.99.200, and 4 of 5 pings came back (the first was lost while the link came
+up); then `nslookup hive.com retro-gw` answered 10.0.99.1, `telnet retro-gw 80` with `GET /`
+returned `HTTP/1.0 200 OK` from VintageHive (14918 bytes), and port 21 answered `220 VintageHive
+FTP Proxy!`. 1400-byte pings: 10/10, about 0.5 s. A 225 s call: 72 frames in and 62 out, none with
+a bad FCS.
+
+Solaris 2.6 with `negotiate_address` keeps source address 0.0.0.0 in the routes it made while
+`ifppp0` was 0.0.0.0 (`ndd /dev/ip ip_ire_status` shows `src 000.000.000.000` for the gateway), so
+TCP after the first ping failed with `Cannot assign requested address`; `ifconfig ifppp0
+<negotiated> <gateway> up` renews them. With fixed addresses this does not happen.
+
+**Tests.** `e2e/isdn/test_cc_echo.py`: HDLC framing (bit stuffing, flags, aborts, the FCS check
+value `6e 90` of "123456789"), async framing, a PPP call through a stand-in pppd on the pty and one
+through a stand-in Hayes modem, and `NO CARRIER` rejecting the call (cause 34). The HDLC decoder was
+also checked against a guest data call's RTP dump (its frame with a good FCS).
+
+**Not done.**
+
+- The retro net has no unit to give an exchange's container its modem: on the test node a `socat`
+  relay on the node (the modem's socket is for the gateway's modem user and root only) did it; the
+  modem's TCP listener (`modem_tcp`, `modem_tcp_allow`) would do too. See `e2e/isdn/README.md`,
+  "To the retro net".
+- Multilink PPP (`lcp_encapsulation MP`, both B channels), an answering guest (`isdnr`, a call from
+  the exchange to the guest), and dial-in from one ISDN guest to another.
+- The NT's B channels on a PH-socket (the DBRI as the exchange for an external TE).
+
 ### Sound through PVE (2026-12-19)
 
 Every sound chip end to end through Proxmox VE on a test node: VMs made with `qm`, `audio0:
