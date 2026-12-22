@@ -403,6 +403,9 @@ merged; what is left of them is item 2 under "Next".
      client (spice-gtk); through qemu-server `qm showcmd` for every x86 `vga:` value and a real
      `qm start` of both guests. All pass. Found: Linux's `vmwgfx` refuses QEMU's `vmware-svga` (no
      pitchlock capability), so Linux on `vga: vmware` stays in text mode (documented, not fixed).
+     Open: in CI the DOS guest's COM1 output now and then loses or doubles a character right after
+     a VBE mode change (QEMU's chardev logfile shows it too); the matrix tolerates it, the cause
+     (16550 transmit retry with a socket chardev?) is not found yet.
      Stage 2: VNC and SPICE through qemu-server's ticket/password (noVNC via `vncproxy`); qxl2-4
      with a guest that turns on the extra monitors; older Linux with fbdev (`cirrusfb`, `vesafb`);
      ReactOS 0.4.16 (free media, already a lab target) as a Windows-like guest in CI. Lab only

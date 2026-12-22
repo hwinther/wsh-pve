@@ -332,6 +332,10 @@ def hexint(v):
         return None
 
 
+# The VBE modes DISPTEST.COM sets: width, height, bytes per pixel
+VBE_MODES = {0x101: (640, 480, 1), 0x111: (640, 480, 2), 0x114: (800, 600, 2), 0x117: (1024, 768, 2)}
+
+
 def expectation(guest, f):
     """What a phase line says the screen should show: {"size": (w, h) or None, "rows": (a, b) or
     None, "bars": bool, "skip": reason or None}."""
@@ -348,8 +352,23 @@ def expectation(guest, f):
             return {"size": None, "skip": f"mode info {f.get('info')}"}
         if f.get("set") != "004F":
             return {"size": None, "skip": f"not set: {f.get('set')}"}
-        w, h, rows = hexint(f.get("w")), hexint(f.get("h")), hexint(f.get("rows"))
-        return {"size": (w, h), "bars": bool(rows), "rows": (0, rows - 1) if rows else None, "skip": None}
+        # The size comes from the VESA mode number, the guest's line only confirms it: in CI the DOS
+        # guest's COM1 output now and then lost or doubled a character after a mode change
+        # ("pitch=0228h=01E0", "hh=01E0"; QEMU's own chardev logfile shows it too), so a damaged
+        # line is a note, not a wrong expectation.
+        w, h, bpp = VBE_MODES.get(hexint(phase[3:]), (None, None, None))
+        rw, rh, rows = hexint(f.get("w")), hexint(f.get("h")), hexint(f.get("rows"))
+        note = None
+        if w is None:
+            w, h = rw, rh
+        elif (rw, rh) != (w, h):
+            note = f"damaged COM1 line (w={f.get('w')} h={f.get('h')}), size from the mode number"
+        if w and h and (rows is None or rows > h):
+            pitch = hexint(f.get("pitch"))
+            pitch = pitch if pitch and pitch >= w * bpp else w * bpp
+            rows = min(0xFFFF // pitch, h)
+        return {"size": (w, h) if w and h else None, "bars": bool(rows), "rows": (0, rows - 1) if rows else None,
+                "skip": None, "note": note}
     if phase.startswith("kms"):
         if f.get("set") != "0":
             return {"size": None, "fail": f"SETCRTC {f.get('set')}"}
@@ -370,6 +389,8 @@ def judge_phase(guest, line, shot, frame):
         r.update(ok=True, skipped=e["skip"])
         return r
     ok = True
+    if e.get("note"):
+        r["notes"].append(e["note"])
     if isinstance(shot, str):
         r["notes"].append(f"screendump: {shot}")
         return dict(r, ok=False)

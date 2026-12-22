@@ -138,6 +138,13 @@ class Phases(unittest.TestCase):
                 "bpp=08 rows=0066 ready")
         e = display_matrix.expectation("dos", display_matrix.fields(line))
         self.assertEqual((e["size"], e["rows"]), ((640, 480), (0, 101)))
+        damaged = ("DISPTEST phase=vbe0101 set=004F info=004F attr=00BB win=A000 gran=0040 pitch=0228h=01E0 "
+                   "bpp=08 rows=0066 ready")
+        e = display_matrix.expectation("dos", display_matrix.fields(damaged))
+        self.assertEqual((e["size"], e["rows"]), ((640, 480), (0, 101)))
+        self.assertIn("damaged", e["note"])
+        e = display_matrix.expectation("dos", display_matrix.fields(damaged.replace(" rows=0066", "")))
+        self.assertEqual(e["rows"], (0, 101))
         e = display_matrix.expectation("dos", display_matrix.fields("DISPTEST phase=vbe0117 set=014F info=014F ready"))
         self.assertIsNone(e["size"])
         self.assertTrue(e["skip"])

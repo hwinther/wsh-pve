@@ -1318,6 +1318,11 @@ Known:
 - Through PVE, the serial socket the harness reads stopped delivering the Linux guest's last lines
   when the guest powered off right after them (the chardev's logfile had them), so the harness reads
   the console from the logfile.
+- Not explained yet: in CI the DOS guest's COM1 output (polled 16550 writes, a unix socket chardev
+  with a logfile) now and then lost or doubled a character in the line printed right after a VBE
+  mode change (`pitch=0228h=01E0`, `hh=01E0`), in QEMU's own logfile too, on `std` and `virtio`,
+  directly and through PVE. A longer transmit wait in `DISPTEST.COM` did not stop it. The matrix
+  takes each VBE mode's size from its number and notes a damaged line instead of failing.
 
 Not covered yet: Windows guests (the stored Windows 3.1 and WfW 3.11 disks with std VGA, the
 `-modern` targets with WINVBE at 1024x768x16, Windows 9x and XP) need Microsoft media and run in
