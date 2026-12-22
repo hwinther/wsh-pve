@@ -91856,25 +91856,28 @@ index 0000000..b800b73
 +     qtest_add_func("/sun4u/ffb/triangle-z", test_triangle_z);
 diff --git a/debian/patches/wsh/0394-hw-display-ffb-bound-unaligned-block-fills.patch b/debian/patches/wsh/0394-hw-display-ffb-bound-unaligned-block-fills.patch
 new file mode 100644
-index 0000000..f7e916f
+index 0000000..ed17630
 --- /dev/null
 +++ b/debian/patches/wsh/0394-hw-display-ffb-bound-unaligned-block-fills.patch
-@@ -0,0 +1,121 @@
+@@ -0,0 +1,172 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] hw/display/ffb: bound unaligned block fills
 +
-+For BX-triggered BLOCK fills Xsun includes the offset within an 8 by 4
-+block in the extents. Using those values as dimensions overwrote
-+adjacent pixels, including window IDs. Keep the BW path used by OpenGL
-+separate. Correct the existing test inputs and check an unaligned WID
-+and colour fill against the right and bottom edges of the greeter.
++For BLOCK fills Xsun and Sun's OpenGL include the offset within an 8 by 4
++block in the extents, whether BX or BW starts the fill. Using those
++values as dimensions overwrote adjacent pixels, including window IDs:
++OpenGL's clears of a window's left and right edges reached two rows into
++the window frame's bottom corners under CDE, which then showed the GL
++window's buffer. Correct the existing test inputs, check an unaligned WID
++and colour fill against the right and bottom edges of the greeter, and
++OpenGL's edge pieces against the window's frame.
 +
 +---
 +diff --git a/hw/display/ffb.c b/hw/display/ffb.c
 +index 0c4d70a..aa97259 100644
 +--- a/hw/display/ffb.c
 ++++ b/hw/display/ffb.c
-+@@ -1019,22 +1019,29 @@ static void ffb_fill(FFBState *s)
++@@ -1072,22 +1072,29 @@
 + /*
 +  * FASTFILL: the operation is in BY. COLOR_BLK loads the foreground into the
 +  * 3D-RAM's block fill colour (a 4x32 block, BH and BW) and draws nothing;
@@ -91883,11 +91886,13 @@ index 0000000..f7e916f
 +- * width (Sun's OpenGL clears a window's unaligned edge so). Each fills
 +- * whole pages or blocks on the card; the drivers give them aligned
 +- * rectangles, so all three are done as one fill here.
-++ * PAGE, BLOCK and BLOCK_X start with BX. For BLOCK the extents in BX
-++ * and BH count from the 8 by 4 aligned origin, but the first pixel
-++ * written is (DX, DY). E.g. Xsun clears a 15 by 245 strip at (1479, 477)
-++ * with BX = 22 and BH = 246. The BW trigger used by OpenGL takes the
-++ * dimensions directly.
+++ * PAGE, BLOCK and BLOCK_X start with BX, BLOCK also with BW (Sun's
+++ * OpenGL). For BLOCK the extents in BX or BW and BH count from the 8 by 4
+++ * aligned origin, but the first pixel written is (DX, DY). E.g. Xsun
+++ * clears a 15 by 245 strip at (1479, 477) with BX = 22 and BH = 246, and
+++ * OpenGL clears the 70 by 60 right edge of a window at (720, 570) with
+++ * BW = 70 and BH = 62, and its left edge at (180, 600) up to a page fill
+++ * at x = 240 with BW = 64.
 +  */
 + static void ffb_fastfill(FFBState *s, uint32_t wreg)
 + {
@@ -91899,10 +91904,8 @@ index 0000000..f7e916f
 +     switch (s->fbc_regs[FBC_BY / 4]) {
 +-    case FASTFILL_PAGE:
 +     case FASTFILL_BLOCK:
-++        if (wreg == FBC_BX) {
-++            w -= x & 7;
-++            h -= y & 3;
-++        }
+++        w -= x & 7;
+++        h -= y & 3;
 ++        /* fall through */
 ++    case FASTFILL_PAGE:
 +     case FASTFILL_BLOCK_X:
@@ -91918,9 +91921,9 @@ index 0000000..f7e916f
 +index 16f9942..002de3e 100644
 +--- a/tests/qtest/sun4u-ffb-test.c
 ++++ b/tests/qtest/sun4u-ffb-test.c
-+@@ -308,8 +308,8 @@ static void test_blend(void)
++@@ -314,8 +314,8 @@
 + }
-+
++ 
 + /*
 +- * FASTFILL: COLOR_BLK (BY 3) draws nothing, BLOCK (BY 2) fills BH lines of
 +- * BX pixels at (DX, DY) when BX is written
@@ -91929,7 +91932,7 @@ index 0000000..f7e916f
 +  */
 + static void test_fastfill(void)
 + {
-+@@ -328,8 +328,8 @@ static void test_fastfill(void)
++@@ -334,8 +334,8 @@
 +     fbc(qts, FBC_BY, 2);
 +     fbc(qts, FBC_DY, 10);
 +     fbc(qts, FBC_DX, 20);
@@ -91940,10 +91943,10 @@ index 0000000..f7e916f
 +     g_assert_cmphex(pix(qts, 20, 10), ==, 0x00123456);
 +     g_assert_cmphex(pix(qts, 59, 14), ==, 0x00123456);
 +     g_assert_cmphex(pix(qts, 60, 14), ==, 0);
-+@@ -338,6 +338,32 @@ static void test_fastfill(void)
++@@ -344,6 +344,32 @@
 +     qtest_quit(qts);
 + }
-+
++ 
 ++/* The right margin of the Solaris 9 greeter, including its WID. */
 ++static void test_fastfill_edges(void)
 ++{
@@ -91973,7 +91976,55 @@ index 0000000..f7e916f
 + /* The area pattern: set bits are FG, clear ones BG or, transparent, kept */
 + static void test_pattern(void)
 + {
-+@@ -1624,6 +1650,7 @@ int main(int argc, char **argv)
++@@ -1194,7 +1220,12 @@
++     qtest_quit(qts);
++ }
++ 
++-/* FASTFILL BLOCK also starts with BW, the width (a GL window's edge) */
+++/*
+++ * FASTFILL BLOCK also starts with BW. As with BX, the extents count from
+++ * the 8 by 4 aligned origin: Sun's OpenGL clears the left edge of a window
+++ * at (180, 600) up to a page fill at x = 240 with BW = 64, and the right
+++ * edge of one at (720, 570), 70 by 60 pixels, with BW = 70 and BH = 62.
+++ */
++ static void test_fastfill_bw(void)
++ {
++     QTestState *qts = start();
++@@ -1204,14 +1235,25 @@
++     fbc(qts, FBC_FG, 0x00654321);
++     fbc(qts, FBC_DRAWOP, 0x09);
++     fbc(qts, FBC_BY, 2);
++-    fbc(qts, FBC_DY, 0);
++-    fbc(qts, FBC_DX, 100);
++-    fbc(qts, FBC_BH, 6);
++-    fbc(qts, FBC_BW, 20);
++-    g_assert_cmphex(pix(qts, 100, 0), ==, 0x00654321);
++-    g_assert_cmphex(pix(qts, 119, 5), ==, 0x00654321);
++-    g_assert_cmphex(pix(qts, 120, 5), ==, 0);
++-    g_assert_cmphex(pix(qts, 119, 6), ==, 0);
+++    fbc(qts, FBC_DY, 600);
+++    fbc(qts, FBC_DX, 180);
+++    fbc(qts, FBC_BH, 60);
+++    fbc(qts, FBC_BW, 64);
+++    g_assert_cmphex(pix(qts, 180, 600), ==, 0x00654321);
+++    g_assert_cmphex(pix(qts, 239, 659), ==, 0x00654321);
+++    g_assert_cmphex(pix(qts, 240, 600), ==, 0);
+++    g_assert_cmphex(pix(qts, 180, 660), ==, 0);
+++
+++    fbc(qts, FBC_DY, 570);
+++    fbc(qts, FBC_DX, 720);
+++    fbc(qts, FBC_BH, 62);
+++    fbc(qts, FBC_BW, 70);
+++    g_assert_cmphex(pix(qts, 720, 570), ==, 0x00654321);
+++    g_assert_cmphex(pix(qts, 789, 629), ==, 0x00654321);
+++    g_assert_cmphex(pix(qts, 790, 629), ==, 0);
+++    /* below the window: its frame */
+++    g_assert_cmphex(pix(qts, 720, 630), ==, 0);
+++    g_assert_cmphex(pix(qts, 789, 631), ==, 0);
++     qtest_quit(qts);
++ }
++ 
++@@ -1751,6 +1793,7 @@
 +     qtest_add_func("/sun4u/ffb/views", test_views);
 +     qtest_add_func("/sun4u/ffb/blend", test_blend);
 +     qtest_add_func("/sun4u/ffb/fastfill", test_fastfill);

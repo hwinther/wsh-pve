@@ -9368,11 +9368,18 @@ Two drawing errors were visible in Xsun's FBC writes.
   at y=665. The four min/max pairs at `0x2a0`–`0x2bc` now contribute to
   the same inclusive region. Overlap counts once. This restores BRLINECAP
   edges, fills and FONT text, including during exposures after a window moves.
-- For FASTFILL BLOCK (DRAWOP 9, BY 2) triggered by BX, Xsun measures the
-  exclusive end from the preceding 8×4 boundary. At (1479, 477), BX=22 and
+- For FASTFILL BLOCK (DRAWOP 9, BY 2), whether BX or BW starts it, the
+  extents run to an exclusive end measured from the preceding 8×4 boundary. At (1479, 477), BX=22 and
   BH=246 cover 15×245 pixels. Using 22×246 as the dimensions painted past
-  the right and bottom edges, including in WID fills. The BW trigger used
-  by OpenGL still takes the dimensions directly.
+  the right and bottom edges, including in WID fills. Sun OpenGL starts
+  its edge pieces with BW the same way: clearing a 640×480 window at
+  (150, 150) in strips, it gives the 70×60 right edge of the last strip at
+  (720, 570) as BW=70 and BH=62, and a left edge at (180, 600) as BW=64,
+  ending where its PAGE fill starts at x=240. Taking BW and BH as the
+  dimensions wrote two rows of colour and the GL window's WID into the
+  frame below the window's bottom-left and bottom-right pieces (the middle
+  piece is BX-started), so under CDE the bottom corners of a GL window's
+  frame showed the window's own buffer.
 
 The window manager used BRLINECAP (DRAWOP 2) with GXinvert, ROP `0x8a`
 on colour and `0x8a00` on X. The draw and erase segments paired up.
@@ -9487,8 +9494,9 @@ reference; no Sun code was read or copied:
 - buffer B and the swap: the window is drawn into the buffer not shown, and the swap writes its
   window ID's lookup entry (`0x3203`) as `0x4130` (A) or `0xc130` (B: bit 15), then the transfer
   (`0x3150`). B shares A's X byte (the window ID);
-- FASTFILL BLOCK started by BW, with BW as the width: the window's unaligned edge when it clears
-  (Mesa's driver does the same).
+- FASTFILL BLOCK also started by BW: the window's unaligned edges when it clears (Mesa's driver
+  does the same). BW and BH count from the 8×4 block boundary, as with BX (corrected later
+  in `0394`).
 
 The FFB has no texture unit. `glaze_notexture` exercises the untextured geometry path.
 Those initial traces did not show line patterns, AADOT, AALINE, depth cueing, blending,
