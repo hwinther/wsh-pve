@@ -289,6 +289,8 @@ maintains the patches.
 | `0367-tests-qtest-cover-FFB-triangle-depth-cueing` | `sun4u-ffb-test` adds `triangle-depth-cue` for the four intervals, interpolated Z, blending and depth rejection. | ours | not proposed yet |
 | `0368-hw-display-ffb-implement-buffer-C-stencil` | FFB2+ stencil comparisons and operations on buffer C's four Y bits, using the 3DRAM-III raw control write documented in the open drivers. The buffer C control latch migrates in an optional subsection. | ours | not proposed yet |
 | `0369-tests-qtest-cover-FFB-buffer-C-stencil` | `sun4u-ffb-test` checks masked comparisons, all six stencil operations across the three stencil and Z outcomes, and the SFB32 Y-only write path. | ours | not proposed yet |
+| `0390-hw-audio-cs4231-raise-PI-with-the-PMI-when-the-last` | Solaris 2.6's `dd` or `cat` to `/dev/audio` on the SS-5 played its sound and then slept in `close()` until a signal (any audiodev). A buffer that ends with no next one loaded now raises PI with the PMI, in one interrupt; before, the pipe running empty gave PMI alone. In the last queued buffer's PI, Solaris 2.6's `audiocs` finds nothing to load and the count still nonzero, marks the buffer in flight and ignores PMI until a PI shows the count at 0; a `close()` without `AUDIO_DRAIN` waits for that (`audioplay` drains, takes another path and acts on the PMI). New vmstate subsection `cs4231/pmi-pi`, sent only while such a PMI is due. See "Solaris 2.6: close() without AUDIO_DRAIN" | ours, on LEMU's CS4231 (0028, 0122) | not in QEMU (LEMU-origin code, not proposed) |
+| `0391-tests-qtest-test-the-CS4231-s-PI-at-the-end-of-the-l` | `sun4m-cs4231-test` case `end-pi` (Solaris 2.6's order: the last buffer's PI acknowledged, the count read nonzero, nothing loaded; at the buffer's end PI and PMI in one interrupt with PD, PM and the count 0, then nothing), 26 cases in all; `playback`, `short-buffer`, `load-on-pd`, `migrate` (on the destination: the subsection), `codec-int`, `moved-unload` and `zero-reload` expect the PI with the pipe-empty PMI. Without 0390 seven fail (`codec-int` passes either way), with it all 26 pass | ours | not in QEMU |
 
 The ESCC, cg3, SunOS idle, `%fsr` (0026) and CS4231 sound (0028-0029) patches are by Antoni Sawicki, from [LEMU](https://github.com/tenox7/lemu), a QEMU
 fork for vintage machines (GPLv2, like QEMU). LEMU states that its code won't be sent to QEMU, so we
@@ -2822,6 +2824,47 @@ after 3.08 s.
 Not run through PVE: the LX, SunOS 4.1.x, NetBSD, Linux on the DBRI and on sun4u, and the web UI's
 dialog with a real login (its logic was run in the browser on the node's own pve-manager page, with
 the VM configurations handed to it).
+
+### Solaris 2.6: close() without AUDIO_DRAIN (pve-qemu `wsh/0390`-`0391`, 2026-12-22)
+
+Found in the PVE run of 2026-12-22 (SS-5, OpenBIOS, cg3 and `audio0: device=cs4231,driver=dbus`,
+pve-qemu-kvm 11.1.3-4+wsh89): `dd if=/kernel/genunix of=/dev/audio bs=8000 count=10` played its
+10 s and then never returned; Ctrl-C ended it. `audioplay` of the same bytes returned at the end of
+its sound. It is not the backend: a hand-run `qemu-system-sparc` of the same package with a `wav`
+audiodev on the VM's disk (`-snapshot`) hung the same way with `bs=8000 count=3`, and `truss` showed
+`dd` asleep in `close(4)`.
+
+The register trace (`-msg timestamp=on`, `cs4231_play*` and `cs4231_mem*`) differed from
+`audioplay`'s only at the end. In the last buffer's PI the driver acknowledged it, read the playback
+count twice (nonzero: the codec had just started the buffer), loaded nothing and read the CSR once
+more; at the PMI a second later it acknowledged the PMI and did nothing else. With `audioplay` it
+read the count (0) and the next count at the PMI and stopped the DMA (PPAUSE).
+
+Disassembled (`/usr/kernel/drv/audiocs` and `/usr/kernel/misc/diaudio` from the guest, 5.6
+Generic_105181-05): `audio_close` sets a drain flag, calls `audio_process_output` and sleeps once in
+`cv_wait_sig` until output is done. `audio_4231_apc_cintr` acts on PMI only while no buffer is
+marked in flight (byte 460 of the unit != 1), and on PI only with PD set. In `audio_4231_playintr`,
+when the buffer just started is the last queued one, the count is read through the play-cleanup op:
+at 0 the buffer is marked played and output finishes; nonzero, the driver reads the CSR, and unless
+a PI is already pending it marks the buffer in flight and returns. Only a later PI, with the count
+at 0, then finishes it. `AUDIO_DRAIN` queues a marker, which takes the driver down a path that
+leaves no buffer in flight, so `audioplay` finished on the PMI. On a real SS-5, whose APC FIFO is
+small, the count is nonzero at every last buffer's PI, so the driver must get a PI when that buffer
+ends: the APC's PI marks the end of a buffer as well as the move of the next one. The model raised
+only the PMI.
+
+With 0390 the end of a buffer with no next one raises PI and PMI together. The driver then reads
+the count (0), finishes, and `close()` stops the DMA. Hand-run on the test node with a build of the
+series to 0391 (`--target-list=sparc-softmmu`, `wav` audiodev, the VM's disk with `-snapshot`):
+`dd bs=8000 count=3` and `count=10` returned at the end of their sound (10 s for `count=10`, by the
+guest's `date`), the trace shows one interrupt with PI and PMI (CSR `0x00cdfc08`), the count read
+as 0 and the stop; `audioplay` of a 4 s file and `cat file > /dev/audio` took 4 s each; the wav held
+21.0 s, the sum of the four sounds. The same command with the installed package (`count=3`) hung.
+
+Not checked: the D-Bus backend with the fix (no package built), SunOS 4.1.4, Solaris 2.5.1 and 7,
+Red Hat 6.2 and NetBSD with 0390. Solaris 8 and 9 (`apc_intr` acts on PI or PMI alike), NetBSD and
+Linux (rings reloaded at each PI) and Linux 2.2 (its empty pair already gives the end PI) are not
+expected to notice the extra PI; SunOS 4.1.4's `audio_4231` looks like the same code (see 0122).
 
 ### SS-10 and SS-20
 
