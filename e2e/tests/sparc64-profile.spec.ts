@@ -16,6 +16,7 @@ import {
   pveManagerHasSparc64Ffb,
   pveManagerHasSparc64OpenBoot,
   pveManagerHasSun4vLdom,
+  pveManagerHidesLdomExtras,
   pveManagerHidesSparcFwDisks,
   qemuAccepts,
   qemuHasFfbModes,
@@ -26,6 +27,7 @@ import {
   qemuServerHasSparc64FfbRes,
   qemuServerHasSparc64OpenBoot,
   qemuServerHasSun4vLdom,
+  qemuServerRefusesLdomExtras,
   showcmd,
   SMOKE,
   vmConfFile,
@@ -601,6 +603,60 @@ test.describe('sparc64 sun4v-ldom (a logical domain), created through the API', 
       (await pve.refused('POST', `/nodes/${NODE}/qemu`, { memory: 512, net0: 'vnet,bridge=vmbr0', vmid: x86 })).message,
     ).toContain("net0: the network device model 'vnet' is only supported on sparc64 with machine sun4v-ldom")
   })
+
+  // what QEMU fails on or ignores there (submodules/SPARC.md, "sun4v-ldom in the web UI")
+  test('refused: no PCI, USB or ISA devices, NUMA, hotplug, balloon, RTC, ACPI off, cloud-init or a bad MTU', SMOKE, async () => {
+    test.skip(!(await qemuServerRefusesLdomExtras()), 'the installed qemu-server takes them (QEMU then fails)')
+    const vmid = await createVm(LDOM_LAYOUT)
+    const config = `/nodes/${NODE}/qemu/${vmid}/config`
+    const noBus = 'sun4v-ldom has only its virtual disks, virtual network devices and console (no PCI, USB or ISA bus)'
+    const clock = "sun4v-ldom's time of day is the host's clock (UTC)"
+    for (const [params, message] of [
+      [{ usb0: 'spice' }, `sparc64: usb0 can't be used, ${noBus}`],
+      [{ rng0: 'source=/dev/urandom' }, `sparc64: rng0 can't be used, ${noBus}`],
+      [{ watchdog: 'model=i6300esb' }, `sparc64: watchdog can't be used, ${noBus}`],
+      [{ numa: 1 }, "sparc64: numa can't be set, sun4v-ldom has no NUMA"],
+      [
+        { hotplug: 'disk,network,cpu' },
+        "sparc64: cpu hotplug is not supported, sun4v-ldom starts with all its CPUs and memory; remove it from 'hotplug'",
+      ],
+      [{ balloon: 1024 }, "sparc64: 'balloon' can't be set, sun4v-ldom has no balloon device (0 or unset)"],
+      [{ localtime: 1 }, `sparc64: 'localtime' is not supported, ${clock}`],
+      [{ startdate: '2000-01-01' }, `sparc64: 'startdate' is not supported, ${clock}`],
+      [{ acpi: 0 }, "sparc64: 'acpi' can't be turned off, sun4v-ldom has no ACPI to turn off (leave it unset)"],
+      [{ scsi2: 'local:cloudinit' }, 'sparc64: scsi2: a cloud-init drive is not supported on sun4v-ldom'],
+      [
+        { net0: 'vnet,bridge=vmbr0,mtu=1400' },
+        'sparc64: net0: the virtual network device takes an MTU of 1500 to 9000 (or 1, the default), not 1400',
+      ],
+    ] as const)
+      expect((await pve.refused('PUT', config, params)).message).toContain(message)
+
+    // what works is still taken: no balloon, a vnet MTU QEMU takes, the default ACPI
+    await pve.put(config, { acpi: 1, balloon: 0, net0: 'vnet,bridge=vmbr0,mtu=9000' })
+    expect(await showcmd(vmid)).toMatch(/-device 'sun4v-vnet,mac=[\dA-F:]+,netdev=net0,id=net0,mtu=9000'/)
+  })
+
+  test("the machine family stays: sun4u and sun4v-ldom don't change into each other", async () => {
+    test.skip(!(await qemuServerRefusesLdomExtras()), 'the installed qemu-server lets the machine change')
+    const ldom = await createVm(LDOM_LAYOUT)
+    for (const params of [{ machine: 'sun4u' }, { delete: 'machine' }])
+      expect((await pve.refused('PUT', `/nodes/${NODE}/qemu/${ldom}/config`, params)).message).toContain(
+        "sparc64: the machine can't be changed from sun4v-ldom to sun4u: their disks, NICs, displays, firmware and CPUs differ; create a new VM with machine sun4u instead",
+      )
+    const sun4u = await createVm({ arch: 'sparc64', memory: 512, name: 'sparc64-sun4u' })
+    expect((await pve.refused('PUT', `/nodes/${NODE}/qemu/${sun4u}/config`, { machine: 'sun4v-ldom' })).message).toContain(
+      "sparc64: the machine can't be changed from sun4u to sun4v-ldom",
+    )
+  })
+
+  test('no saved state: a snapshot with RAM is refused (also hibernation and live migration)', async () => {
+    test.skip(!(await qemuServerRefusesLdomExtras()), 'the installed qemu-server tries to save it')
+    const vmid = await createVm(LDOM_LAYOUT)
+    expect(
+      (await pve.refused('POST', `/nodes/${NODE}/qemu/${vmid}/snapshot`, { snapname: 'ram', vmstate: 1 })).message,
+    ).toContain('Cannot live-migrate, snapshot (with RAM), or hibernate a VM with: machine sun4v-ldom')
+  })
 })
 
 test.describe('web UI', () => {
@@ -643,6 +699,13 @@ test.describe('web UI', () => {
     expect(await comboOptions(page, wizard, 'Graphic card')).toEqual(displays)
     // no TPM on sun4u (and no OVMF among the firmware, so no EFI disk either)
     if (uiHidesFwDisks) await expect(wizard.getByLabel(fieldLabel('Add TPM'))).toBeHidden()
+    // 'sparc64 (sun)' is sun4u by name (it used to submit machine=sun, which the API refuses); no
+    // guest agent on SPARC
+    const hidesLdomExtras = await pveManagerHidesLdomExtras()
+    if (hidesLdomExtras) {
+      await pickCombo(page, wizard, 'Machine', 'sparc64 (sun)')
+      await expect(wizard.getByLabel(fieldLabel('Qemu Agent'))).toBeHidden()
+    }
     await next(wizard)
 
     // Disks: the first disk on the IDE's primary master.
@@ -681,6 +744,7 @@ test.describe('web UI', () => {
 
     const conf = await vmConfFile(vmid)
     expect(conf).toMatch(/^arch: sparc64$/m)
+    if (hidesLdomExtras) expect(conf).toMatch(/^machine: sun4u$/m)
     expect(conf).toMatch(/^ide0: local:\d+\/vm-\d+-disk-0/m)
     expect(conf).toContain(`ide2: ${ISO},media=cdrom`)
     expect(conf).toMatch(/^boot: order=ide2;ide0;net0$/m)
@@ -1050,10 +1114,93 @@ test.describe('web UI: sun4v-ldom', () => {
     await expect(editor('Edit: Machine').getByLabel(fieldLabel('Machine'))).toHaveValue('sun4v-ldom (logical domain)')
     await closeWindow(editor('Edit: Machine'))
 
-    // Options: no guest agent
+    // Options: no guest agent (its row is hidden since the UI hides what sun4v-ldom lacks)
     await page.locator('.x-panel').getByText('Options', { exact: true }).first().click()
-    await page.getByText('QEMU Guest Agent', { exact: true }).click()
-    await expect(page.getByRole('button', { exact: true, name: 'Edit' })).toBeDisabled()
+    if (await pveManagerHidesLdomExtras()) {
+      await expect(page.getByText('Protection', { exact: true })).toBeVisible()
+      await expect(page.getByText('QEMU Guest Agent', { exact: true })).toHaveCount(0)
+    } else {
+      await page.getByText('QEMU Guest Agent', { exact: true }).click()
+      await expect(page.getByRole('button', { exact: true, name: 'Edit' })).toBeDisabled()
+    }
+  })
+
+  test('Hardware and Options leave out what sun4v-ldom lacks', async ({ page }) => {
+    test.skip(!(await pveManagerHidesLdomExtras()), 'the installed pve-manager offers them')
+    const vmid = await createVm({ ...LDOM_LAYOUT, cores: 2, memory: 2048 })
+    await page.goto(`/#v1:0:=qemu%2F${vmid}:4:=hardware`)
+    await page.reload() // the resource tree learns about VMs created after login only on a reload
+    await page.locator('.x-panel').getByText('Hardware', { exact: true }).first().click()
+    const editor = (title: string) => page.locator('.x-window').filter({ hasText: title })
+
+    // Add: no USB, PCI, VirtIO RNG, Virtiofs or cloud-init (no PCI, USB or ISA bus); disks and NICs stay
+    const menu = await openAddMenu(page)
+    for (const item of ['USB Device', 'PCI Device', 'VirtIO RNG', 'Virtiofs', 'CloudInit Drive'])
+      await expect(menu.getByRole('menuitem', { name: new RegExp(`^${item}`) })).toHaveCount(0)
+    for (const item of ['Hard Disk', 'CD/DVD Drive', 'Network Device'])
+      await expect(menu.getByRole('menuitem', { name: new RegExp(`^${item}`) })).toBeVisible()
+    await closeAddMenu(page)
+
+    // the disk: no discard, IO thread or SSD emulation (they don't reach a virtual disk)
+    await page.getByText('Hard Disk (scsi0)', { exact: true }).dblclick()
+    const disk = editor('Edit: Hard Disk')
+    await disk.getByLabel('Advanced').check()
+    await expect(disk.getByLabel(fieldLabel('Cache'))).toBeVisible()
+    for (const label of ['Discard', 'IO thread', 'SSD emulation'])
+      await expect(disk.getByLabel(fieldLabel(label))).toBeHidden()
+    await closeWindow(disk)
+
+    // the NIC: the MTU reaches vnet (1500 to 9000), multiqueue doesn't
+    await page.getByText('Network Device (net0)', { exact: true }).dblclick()
+    const net = editor('Edit: Network Device')
+    await net.getByLabel('Advanced').check()
+    const mtu = net.getByLabel(fieldLabel('MTU'))
+    await expect(mtu).toBeEnabled()
+    await mtu.fill('1400')
+    await expect(mtu).toHaveAttribute('aria-invalid', 'true')
+    await mtu.fill('9000')
+    await expect(mtu).toHaveAttribute('aria-invalid', 'false')
+    await expect(net.getByLabel(fieldLabel('Multiqueue'))).toBeHidden()
+    await closeWindow(net)
+
+    // memory without ballooning, processors without NUMA
+    await page.getByText(/^Memory$/).dblclick()
+    await editor('Edit: Memory').getByLabel('Advanced').check()
+    await expect(editor('Edit: Memory').getByLabel(fieldLabel('Memory (MiB)'))).toBeVisible()
+    for (const label of ['Minimum memory (MiB)', 'Ballooning Device', 'Shares'])
+      await expect(editor('Edit: Memory').getByLabel(fieldLabel(label))).toBeHidden()
+    await closeWindow(editor('Edit: Memory'))
+    await page.getByText(/^Processors$/).dblclick()
+    await editor('Edit: Processors').getByLabel('Advanced').check()
+    await expect(editor('Edit: Processors').getByLabel(fieldLabel('Cores'))).toBeVisible()
+    await expect(editor('Edit: Processors').getByLabel(fieldLabel('Enable NUMA'))).toBeHidden()
+    await closeWindow(editor('Edit: Processors'))
+
+    // the machine family stays (qemu-server refuses sun4u for it)
+    await page.getByText(/^Machine$/).dblclick()
+    expect(await comboOptions(page, editor('Edit: Machine'), 'Machine')).toEqual(['sun4v-ldom (logical domain)'])
+    await closeWindow(editor('Edit: Machine'))
+
+    // Options: only what applies to a logical domain
+    await page.locator('.x-panel').getByText('Options', { exact: true }).first().click()
+    for (const row of ['Name', 'Start at boot', 'OS Type', 'Freeze CPU at startup', 'Protection'])
+      await expect(page.getByText(row, { exact: true })).toBeVisible()
+    for (const row of [
+      'Boot Order',
+      'Use tablet for pointer',
+      'Hotplug',
+      'ACPI support',
+      'KVM hardware virtualization',
+      'Use local time for RTC',
+      'RTC start date',
+      'SMBIOS settings (type1)',
+      'QEMU Guest Agent',
+      'Spice Enhancements',
+      'VM State storage',
+      'AMD SEV',
+      'Intel TDX',
+    ])
+      await expect(page.getByText(row, { exact: true })).toHaveCount(0)
   })
 })
 

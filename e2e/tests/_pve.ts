@@ -278,6 +278,24 @@ export async function pveManagerHasSun4vLdom(): Promise<boolean> {
 }
 
 /**
+ * Whether the installed qemu-server refuses what sun4v-ldom lacks beyond its first profile (USB, PCI, RNG,
+ * NUMA, hotplug, balloon, -rtc, ACPI off, cloud-init, a vnet MTU QEMU refuses, saved state, a change of
+ * machine family). TODO: remove with the skips once a qemu-server with it is published.
+ */
+export async function qemuServerRefusesLdomExtras(): Promise<boolean> {
+  return installedHas('/usr/share/perl5/PVE/QemuServer/Machine.pm', "'vnet-mtu' =>")
+}
+
+/**
+ * Whether the installed pve-manager hides what sun4v-ldom lacks (Hardware → Add, Options rows, the disk,
+ * NIC, memory and processor editors' fields, the machine family) and maps the wizard's 'sparc64 (sun)' to
+ * sun4u. TODO: remove with the skips once a pve-manager with it is published.
+ */
+export async function pveManagerHidesLdomExtras(): Promise<boolean> {
+  return installedHas('/usr/share/pve-manager/js/pvemanagerlib.js', 'ldomHiddenHardware')
+}
+
+/**
  * Whether the installed qemu-server has the GL display of a 3dfx VM (`vga: ...,mesa-display=...`).
  * TODO: remove with the skips once a qemu-server with it is published.
  */

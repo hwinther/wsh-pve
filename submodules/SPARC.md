@@ -10149,6 +10149,35 @@ API and `qm showcmd` gives the `sun4v-vdisk`/`sun4v-vnet` devices; sun4u's wizar
 editors offer what they did. Before, the Hardware editor offered only IDE for such a VM's disks and
 sun4u's NIC models (#798).
 
+**sun4v-ldom in the web UI** (the audit of every hardware and option choice, 2026-12-22; the table
+is in the SPARC guide, "What applies to a logical domain"). Checked on the PVE test node with `qm set`,
+`qm showcmd` and starts of a VM with an empty disk (the firmware reaches `0 >`). QEMU refused at
+start what qemu-server used to pass on: `-numa` ("NUMA is not supported by this machine-type"),
+`acpi=off` ("Property 'sun4v-ldom-machine.acpi' not found"), a vnet MTU outside 1500-9000 ("mtu must
+be 1500..9000"), and the PCI and USB devices of `usbN`, `hostpciN`, `rng0`, `virtiofsN`, `ivshmem`
+and `watchdog` (no bus for them); memory hotplug added PC DIMMs and CPU hotplug died in qemu-server.
+`localtime`/`startdate` reach only `-rtc`, which the hypervisor's `tod_get` (the host's clock plus
+the guest's own offset) doesn't read; a balloon has no device; `savevm` isn't supported (the
+machine's documentation), yet nothing blocked a snapshot with RAM, hibernation or live migration.
+**qemu-server** now refuses all of these for `machine: sun4v-ldom` (create, `qm set`, start), a
+cloud-init drive (not tried; Solaris has none) and `amd-sev`/`intel-tdx`, and a change of the
+machine between sun4u and `sun4v-ldom` (`qm set`; their disks, NICs, displays, firmware and CPUs
+differ, so a new VM is the way); the saved state through `check_non_migratable_resources` ("machine
+sun4v-ldom": a snapshot with RAM, hibernation, and the migration check's local resources for a
+running VM). The vnet MTU no longer logs "ignoring MTU ... not using VirtIO" (it is passed).
+**pve-manager** hides them: Hardware → Add has no USB, PCI, VirtIO RNG, Virtiofs or CloudInit Drive;
+the disk editor no discard, IO thread or SSD emulation (none reaches a virtual disk); the NIC editor no
+multiqueue and an MTU of 1500-9000; memory no ballooning; processors no NUMA; the Machine editor only
+the VM's family (sun4u or `sun4v-ldom`); Options no boot order, tablet, KVM, SMBIOS, SPICE or VM
+state storage, and hotplug, ACPI, local time, RTC start date, AMD SEV and Intel TDX while unset; the
+snapshot dialog no "Include RAM" and the Shutdown menu no Hibernate. The guest agent checkbox and
+Options row are gone for every SPARC machine (qemu-server refuses the agent on sparc and sparc64), and
+the wizard's `sparc64 (sun)` choice submits `sun4u` (it submitted `machine: sun`, which the API
+refuses). Works as before: memory up to 4096 MB, KSM, 1-4 CPUs, CPU limit/units/affinity, disk cache,
+async IO, read-only, backup and replication flags, bandwidth limits, the NIC's bridge, VLAN, firewall,
+rate and disconnect, `serial0` on a socket or host device, freeze at startup, pause/resume, a
+snapshot without RAM, and backups in snapshot and stop mode with a restore.
+
 **Measured** (2026-12-19, the lab image, `scenarios/solaris10-install-sparc64.py MACHINE=sun4v-ldom`
 and `sparc64-boot-disk.py`, Solaris 10 1/13 from its DVD, one guest at a time on the lab host):
 
