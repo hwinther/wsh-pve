@@ -5239,6 +5239,53 @@ clean `fsck -n` in a separate boot: done on a copy of the stored SS-5 disk and o
 was booted afterwards. Next, if it is picked up: find the program in a real damaged install (a system call
 trace from inside the installer), and make an install without the update if there is a supported way.
 
+### Sun PROMs and the MAC address (qemu-server, 2026-12-22)
+
+With PVE's MAC prefix `BC:24:11`, `boot net` under every sun4m Sun PROM stopped at `Internal loopback
+test -- Did not receive expected loopback packet.`, even with `-global lance.am7990=on` (0173);
+`52:54:00` and Sun's `08:00:20` passed. Not a QEMU bug: the PROM drops the frame itself, and a real
+machine with such an address would fail the same way.
+
+- **What QEMU does.** With a debug build (prints in `pcnet_receive()`) the PROM's 32-byte loopback
+  frame (destination and source the PROM's own address, then a walking-bit pattern) reaches the lance
+  the same way for `BC:24:11:08:E6:D5` and `52:54:00:12:34:56`: address filter match on CSR12-14 (the
+  init block's `PADR`, the right address), CSR15 `0x0044` (`LOOP`, `INTL`), the descriptor written
+  back with `STP`, `ENP`, `PAM` and a message count of 36. QEMU's FCS on a loopback frame is the CRC
+  register without the final inversion, big-endian (Ethernet's is inverted, little-endian); writing the
+  right one changed nothing, so it was left alone.
+- **What the PROM does.** The lance driver is FCode in the PROM (`ss5.bin` at offset `0x11f00`,
+  `0x3a1c` bytes; `detok` from fcode-utils). The loopback test's receive loop skips every frame whose
+  first byte has bit 7 set, with a deferred hook that is set to `noop`:
+
+  ```forth
+  : skip?  ( buf len -- buf len flag )  over c@ 80 and dup if  <hook, noop>  then ;
+  ```
+
+  so it never sees its own frame and reports `Did not receive expected loopback packet` after 2 s. The
+  first address byte with bit 7 set is the only thing that matters: `80:00:20:...` and `BC:00:20:...`
+  fail, `00:24:11:...`, `7C:24:11:...` and `08:00:20:BC:24:11` pass (SS-5, `ss5.bin`, with
+  `am7990`). `ss5-170.bin`, `ss10_v2.25_rom`, `ss20_v2.25_rom`, `lx.bin` and `ss600mp.bin` have the
+  same FCode bytes. Sun's addresses (`08:00:20`) never set the bit, so it never showed on their
+  machines. Only the self-test uses the check (the driver's `read` doesn't), but `open` runs the
+  self-test, so `boot net` fails as a whole; disks, CDs and the guest's own driver don't care.
+- **qemu-server.** A generated MAC address on `arch: sparc` (create, `qm set` with a network device
+  without one, clone, the MAC added at start) starts with Sun's `08:00:20`
+  (`PVE::QemuServer::Network::mac_prefix_for_arch`) instead of the datacenter's prefix; the other
+  three bytes are random, as PVE's. A VM with a Sun PROM (any `bios` but `openbios-sparc32`) whose
+  `net0` has bit 7 set in its first byte gets a warning at start and at `qm set`
+  (`PVE::QemuServer::Machine::warn_sun_prom_mac`); existing VMs keep their address, and an explicit
+  one is kept. sparc64 keeps the datacenter's prefix (OpenBIOS and OpenBoot's `hme` not checked). A
+  restore with `--unique` still takes the datacenter's prefix (the restore reads the configuration
+  line by line, before it knows the arch); the start warning shows it.
+- **Through PVE** (test node, SS-5, `ss5.bin`, 64 MB, `args: -global lance.am7990=on`, blank NVRAM
+  so `diag-switch?` is true and it boots from the network): `net0: lance=BC:24:11:...` stops at the
+  message above, `net0: lance=08:00:20:...` passes the self-test and waits for a RARP reply (`Timeout
+  waiting for ARP/RARP packet`, no boot server on that VLAN). Without `am7990` the SS-5 fails earlier
+  with any address (`Wrong packet length; expected 36, observed 64`, 0173).
+- **Tests.** `run_network_tests.pl`: the Sun prefix from `parse_net`, `add_random_macs` and
+  `add_missing_macs` on `arch: sparc`, the datacenter's elsewhere, which addresses the PROM drops, and
+  the warning (Sun PROM only, not OpenBIOS, not for a Sun address).
+
 ### Plan 9 2nd Edition on sun4m (lab only, pve-qemu `wsh/0283`-`0284`, 2026-12-18)
 
 Plan 9 from Bell Labs had a sun4m kernel only in its 2nd Edition (1995): `sys/src/9/ss10`, for the
