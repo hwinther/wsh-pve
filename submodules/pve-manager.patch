@@ -168,7 +168,7 @@ index cdf222a2..53092695 100644
  	qemu/RNGEdit.js					\
  	qemu/SSHKey.js					\
 diff --git a/www/manager6/Parser.js b/www/manager6/Parser.js
-index 36df8e9d..ab605518 100644
+index 36df8e9d..38540d34 100644
 --- a/www/manager6/Parser.js
 +++ b/www/manager6/Parser.js
 @@ -117,7 +117,7 @@ Ext.define('PVE.Parser', {
@@ -176,7 +176,7 @@ index 36df8e9d..ab605518 100644
                  if (
                      (match_res = p.match(
 -                        /^(ne2k_pci|e1000e?|e1000-82540em|e1000-82544gc|e1000-82545em|vmxnet3|rtl8139|pcnet|virtio|ne2k_isa|i82551|i82557b|i82559er)(=([0-9a-f]{2}(:[0-9a-f]{2}){5}))?$/i,
-+                        /^(lance|sunhme|ne2k_pci|e1000e?|e1000-82540em|e1000-82544gc|e1000-82545em|vmxnet3|rtl8139|pcnet|virtio|ne2k_isa|i82551|i82557b|i82559er)(=([0-9a-f]{2}(:[0-9a-f]{2}){5}))?$/i,
++                        /^(lance|sunhme|vnet|ne2k_pci|e1000e?|e1000-82540em|e1000-82544gc|e1000-82545em|vmxnet3|rtl8139|pcnet|virtio|ne2k_isa|i82551|i82557b|i82559er)(=([0-9a-f]{2}(:[0-9a-f]{2}){5}))?$/i,
                      )) !== null
                  ) {
                      res.model = match_res[1].toLowerCase();
@@ -3792,7 +3792,7 @@ index 556ad4c3..d11c0b21 100644
              }
          },
 diff --git a/www/manager6/qemu/Options.js b/www/manager6/qemu/Options.js
-index fa0dac3a..bea68252 100644
+index fa0dac3a..336d8f77 100644
 --- a/www/manager6/qemu/Options.js
 +++ b/www/manager6/qemu/Options.js
 @@ -403,6 +403,13 @@ Ext.define('PVE.qemu.Options', {
@@ -3809,7 +3809,7 @@ index fa0dac3a..bea68252 100644
          };
  
          var baseurl = 'nodes/' + nodename + '/qemu/' + vmid + '/config';
-@@ -455,7 +462,40 @@ Ext.define('PVE.qemu.Options', {
+@@ -455,7 +462,43 @@ Ext.define('PVE.qemu.Options', {
          me.on('destroy', () => me.rstore.stopUpdate());
          me.on('deactivate', () => me.rstore.stopUpdate());
  
@@ -3826,9 +3826,12 @@ index fa0dac3a..bea68252 100644
 +                arch,
 +                me.getObjectValue('machine', undefined, true),
 +            );
++            // the store gives an option that isn't set its row's defaultValue
 +            let unset = (key) =>
-+                me.getObjectValue(key, undefined, false) === undefined &&
-+                me.getObjectValue(key, undefined, true) === undefined;
++                [false, true].every((pending) => {
++                    let value = me.getObjectValue(key, undefined, pending);
++                    return value === undefined || value === rows[key].defaultValue;
++                });
 +            let hidden = {
 +                agent: !!arch?.startsWith('sparc') && unset('agent'),
 +            };

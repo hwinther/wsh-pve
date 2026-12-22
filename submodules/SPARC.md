@@ -10173,7 +10173,9 @@ state storage, and hotplug, ACPI, local time, RTC start date, AMD SEV and Intel 
 snapshot dialog no "Include RAM" and the Shutdown menu no Hibernate. The guest agent checkbox and
 Options row are gone for every SPARC machine (qemu-server refuses the agent on sparc and sparc64), and
 the wizard's `sparc64 (sun)` choice submits `sun4u` (it submitted `machine: sun`, which the API
-refuses). Works as before: memory up to 4096 MB, KSM, 1-4 CPUs, CPU limit/units/affinity, disk cache,
+refuses). The NIC editor couldn't open a `vnet` NIC ("Unable to parse network options": the
+parser didn't know the model); it does now.
+Works as before: memory up to 4096 MB, KSM, 1-4 CPUs, CPU limit/units/affinity, disk cache,
 async IO, read-only, backup and replication flags, bandwidth limits, the NIC's bridge, VLAN, firewall,
 rate and disconnect, `serial0` on a socket or host device, freeze at startup, pause/resume, a
 snapshot without RAM, and backups in snapshot and stop mode with a restore.
