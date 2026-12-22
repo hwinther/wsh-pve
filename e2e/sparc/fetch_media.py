@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Download pinned media and check them: those of targets.MEDIA with a "url" (such as the NetBSD CDs) and
-the FreeDOS 1.4 Floppy Edition zip (targets_dos.FREEDOS_ZIP, by its file name FD14-FloppyEdition.zip)
+the FreeDOS 1.4 Floppy Edition zip (targets_dos.FREEDOS_ZIP, by its file name FD14-FloppyEdition.zip),
+the ReactOS 0.4.16 release zip (targets_dos.REACTOS_ZIP, ReactOS-0.4.16-i386.zip)
 and the MS-DOS source archive that msdos4.py builds MS-DOS 4.00 from (msdos4.SOURCE, by its name), and
 the sources the fpu matrix builds in the guest (fpu_sources.SOURCES: GMP, MPFR, paranoia.c).
 
@@ -35,12 +36,15 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import targets_dos  # noqa: E402
 
 FREEDOS_ZIP_NAME = os.path.basename(targets_dos.FREEDOS_ZIP["url"])
+REACTOS_ZIP_NAME = os.path.basename(targets_dos.REACTOS_ZIP["url"])
 
 
 def medium(name):
     """The pin of `name` (url, size, sha256, maybe sha512 and cache), or None."""
     if name == FREEDOS_ZIP_NAME:
         return targets_dos.FREEDOS_ZIP
+    if name == REACTOS_ZIP_NAME:
+        return targets_dos.REACTOS_ZIP
     if name.startswith("MS-DOS-") and name.endswith(".tar.gz"):
         import msdos4  # noqa: E402  (standard library only, like this file)
         return msdos4.SOURCE if name == msdos4.SOURCE["name"] else None

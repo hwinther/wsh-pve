@@ -266,7 +266,9 @@ on each channel; reference, "The audio signature"), which wisp's `soundtest sig`
 VBE modes) and the same kind of Debian kernel + initramfs with `kmstest` (KMS modes through each
 device's DRM driver) draw 16 colour bars on std, cirrus, vmware, qxl and virtio; the Linux guest
 also turns on two to four QXL heads (`kmstest heads N`, qxl2-qxl4) and draws through the older
-fbdev drivers (`fbtest`: cirrusfb, uvesafb with v86d, vesafb on every device, vga16fb). Each picture
+fbdev drivers (`fbtest`: cirrusfb, uvesafb with v86d, vesafb on every device, vga16fb). ReactOS
+0.4.16's live CD runs `wintest.exe` (`display/wintest.c`, mingw-w64; started from a floppy with keys
+through QMP) in the modes its drivers list, on every device and through `qm start` on std and qxl (SPICE through spiceproxy). Each picture
 is checked in QEMU's screendump, in a VNC frame (`display/rfb.py`, one connection per run,
 DesktopSize) and by a SPICE client (`display/spice_probe.py`, spice-gtk: surfaces and the monitors
 configuration). Through qemu-server (`vga:`, `qm showcmd` for every x86 value, then a real
@@ -282,7 +284,8 @@ the repository's Actions cache: the Alpine virt CDs of the `boot` job (`pve/boot
 NetBSD CDs of `sparc-lab-netbsd.yml` (`sparc/targets.py`, fetched and checked by
 `sparc/fetch_media.py`), the fbDOOM and Freedoom archives of `wisp-boot.yml`
 (`wisp/doom/fetch.py`) and the FreeDOS 1.4 Floppy Edition zip of `3dfx-dos.yml`, `sparc-lab-dos.yml`,
-`audio-matrix.yml`, `display-matrix.yml` and `msdos400.yml` (below). Only runs on main save them (push, schedule, dispatch); a pull request
+`audio-matrix.yml`, `display-matrix.yml` and `msdos400.yml` (below), and the ReactOS 0.4.16 release
+zip of `display-matrix.yml` (`sparc/targets_dos.py`, `REACTOS_ZIP`). Only runs on main save them (push, schedule, dispatch); a pull request
 restores main's entry (a pull request can read its base branch's caches) and never saves its own
 copy, so the 10 GB cache holds each medium once instead of once per pull request, and the mirrors
 see a download only when the cache has no entry. Each job restores the entry, then runs the fetch
