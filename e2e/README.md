@@ -159,6 +159,13 @@ wisp's runner: sparc32 on the eight sun4m machines and x86_64 on pc and q35 with
 sun4u from a small boot disk. See `wisp-netbsd/README.md`; the `Wisp NetBSD` workflow runs it on pull
 requests that change `wisp-netbsd/`.
 
+## An ISDN exchange for the DBRI (`isdn/`)
+
+A runbook rather than a test: osmo-cc-misdn-endpoint in NT mode in an LXC container, joined to a VM's
+DBRI (SS-10) by `isdn/phsock-relay.py`. The relay is needed because the endpoint's PH-socket is
+an abstract socket. The directory also has systemd units for a line. See `isdn/README.md` and
+`submodules/SPARC.md`, "LAPD on the DBRI's D channel".
+
 ## The PVE container
 
 `pve/Dockerfile` (build context: the repository root) installs `pve-manager`, `qemu-server`,
