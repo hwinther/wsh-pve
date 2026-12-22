@@ -98,3 +98,9 @@ def write_ppm(path, pic):
     with open(path, "wb") as f:
         f.write(b"P6\n%d %d\n255\n" % (w, h))
         f.write(px)
+
+
+def crop(pic, x, y, w, h):
+    """The part of `pic` at (x, y), w x h."""
+    pw, _, px = pic
+    return w, h, b"".join(px[((y + r) * pw + x) * 3:((y + r) * pw + x + w) * 3] for r in range(h))

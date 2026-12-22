@@ -24,6 +24,7 @@
         org     100h
 
 READY_TICKS     equ     1092                    ; ~60 s of BIOS ticks (18.2 Hz)
+TX_TICKS        equ     182                     ; ~10 s for THRE before a byte is given up
 
 %define C565(r, g, b) ((((r) >> 3) << 11) | (((g) >> 2) << 5) | ((b) >> 3))
 
@@ -329,32 +330,36 @@ sputs:                                          ; SI = 0-terminated string, to C
 sputc:                                          ; AL to COM1 (polled, with a timeout)
         push    ax
         push    bx
-        push    cx
         push    dx
         push    si
+        push    es
         mov     bl, al
         mov     dx, [cs:com1]
         test    dx, dx
         jz      .out
         add     dx, 5                           ; bit 5 = transmit holding register empty
-        ; a long timeout: 64K polls alone passed in CI while QEMU's main loop was busy with a mode
-        ; change (VNC and SPICE redrawing) and characters were overwritten. QEMU sets THRE again
-        ; even with no client on the socket, so this only ends early on a port that is not there.
-        mov     si, 256
-.o:     mov     cx, 0FFFFh
+        ; The timeout is in BIOS ticks, not polls: when the chardev's socket is full, QEMU keeps
+        ; the byte in the shift register and the next one in THR until the socket takes more, and
+        ; a count of polls (64K once) ran out in CI and bytes were lost. Ticks stop with the
+        ; machine, so only a port that never takes a byte waits the whole TX_TICKS.
+        mov     ax, 40h
+        mov     es, ax
+        sti
+        mov     si, [es:6Ch]
 .w:     in      al, dx
         test    al, 20h
         jnz     .tx
-        loop    .w
-        dec     si
-        jnz     .o
+        mov     ax, [es:6Ch]
+        sub     ax, si
+        cmp     ax, TX_TICKS
+        jb      .w
         jmp     .out
 .tx:    sub     dx, 5
         mov     al, bl
         out     dx, al
-.out:   pop     si
+.out:   pop     es
+        pop     si
         pop     dx
-        pop     cx
         pop     bx
         pop     ax
         ret

@@ -2,6 +2,9 @@
 *
 !e2e/display/disptest.asm
 !e2e/display/kmstest.c
+!e2e/display/fbtest.c
+!e2e/display/wintest.c
+!e2e/display/pveconsole.py
 !e2e/display/guest-init.sh
 !e2e/display/build-guests.sh
 !e2e/display/display_matrix.py

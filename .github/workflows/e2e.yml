@@ -9,9 +9,30 @@ name: E2E
 # the debs job builds them from this commit (e2e/pve/build-pr-debs.sh, one +wsh entry above the
 # published version) and the image has those over the published rest (PACKAGES=mixed). Otherwise a
 # change to them couldn't pass e2e before it was published, and a push to main raced the publish.
+#
+# Two suites (e2e/README.md, "Smoke and regression"): the smoke set, the tests tagged @smoke (a few
+# per area, `--grep @smoke`), and the full suite (smoke and regression, everything else). A pull
+# request runs the full suite when it changes what the suite tests in the image (qemu-server or
+# pve-manager) or the suite itself (e2e/tests, its config and the files the tests read, the image,
+# this workflow), the smoke set when it changes only other paths the image or the suite depend on
+# (another package's patch, another part of e2e/), and nothing when it changes neither. Pushes to
+# main, the nightly run and dispatch (unless it asks for smoke) run the full suite.
 
 on:
   workflow_dispatch:
+    inputs:
+      suite:
+        description: "The Playwright suite: full (smoke and regression) or smoke (the tests tagged @smoke)"
+        type: choice
+        options:
+          - full
+          - smoke
+        default: full
+  # Nightly, the full suite against the published packages: packages are released by build-deb.yml
+  # on each merge to main, and a pull request that changes only another package's patch ran the
+  # smoke set. No boot test (pull requests and dispatch only) and no packages built from main.
+  schedule:
+    - cron: "23 2 * * *"
   # Every pull request, without a paths filter, so the required e2e-required check always reports;
   # the changes job skips the image build and the suite when the PR touches none of their paths.
   pull_request:
@@ -31,14 +52,16 @@ on:
 permissions:
   contents: read
 
+# The nightly run has its own group: it must not cancel a push to main's run (its quality artifact)
 concurrency:
-  group: "${{ github.workflow }} @ ${{ github.event.pull_request.head.label || github.head_ref || github.ref }}"
+  group: "${{ github.workflow }} @ ${{ github.event.pull_request.head.label || github.head_ref || github.ref }}${{ github.event_name == 'schedule' && ' (nightly)' || '' }}"
   cancel-in-progress: true
 
 jobs:
   # Whether this PR touches the image or the suite (changed); the packages the boot test starts, or
   # the boot test itself (boot); and which of the boot job's builds it needs besides qemu-server:
-  # pve-manager (manager) and QEMU (qemu). All always true on push and dispatch. debs: the packages
+  # pve-manager (manager) and QEMU (qemu). All always true on push, schedule and dispatch. suite:
+  # the Playwright suite to run, full or smoke (none when changed is false). debs: the packages
   # the debs job builds from this commit (space-separated, empty for none); override: whether the
   # e2e image takes them instead of the published ones (the commit changes qemu-server or
   # pve-manager). On a push the changed-files action reports everything as changed, so debs there
@@ -55,6 +78,7 @@ jobs:
       qemu: ${{ steps.qemu.outputs.changed }}
       debs: ${{ steps.debs.outputs.debs }}
       override: ${{ steps.debs.outputs.override }}
+      suite: ${{ steps.suite.outputs.suite }}
     steps:
       - name: Changed files
         id: changed
@@ -65,6 +89,53 @@ jobs:
             ^submodules/[^/]+\.patch$
             ^scripts/check-qemu-extras\.sh$
             ^\.github/workflows/e2e\.yml$
+
+      # The paths that make a pull request run the full suite, not only the smoke set: the packages
+      # the e2e image takes from this commit (qemu-server and pve-manager), the suite and its config,
+      # the files the tests read (scripts/check-qemu-extras.sh, e2e/sparc's mirror.py, matrix.py and
+      # scenarios/_sparc32.py), the image and the compose stack, the 3dfx guest the suite sets up, and
+      # this workflow. Keep in step with what the tests read and with the changed step above.
+      - name: Changed files (full suite)
+        id: full
+        uses: hwinther/reusable-workflows/.github/actions/changed-files@a06a4e2c50c67c1c7e8cef8985971b07d5b3479e # v2.54.0
+        with:
+          patterns: |
+            ^submodules/qemu-server\.patch$
+            ^submodules/qemu-server$
+            ^submodules/pve-manager\.patch$
+            ^submodules/pve-manager$
+            ^e2e/tests/
+            ^e2e/(playwright\.config\.ts|package\.json|package-lock\.json|tsconfig\.json)$
+            ^e2e/docker-compose\.e2e\.yml$
+            ^e2e/pve/
+            ^e2e/nfs/
+            ^e2e/3dfx/pve-guest-setup\.sh$
+            ^e2e/sparc/(mirror|matrix)\.py$
+            ^e2e/sparc/scenarios/_sparc32\.py$
+            ^scripts/check-qemu-extras\.sh$
+            ^\.github/workflows/e2e\.yml$
+
+      - name: Suite
+        id: suite
+        env:
+          EVENT: ${{ github.event_name }}
+          CHANGED: ${{ steps.changed.outputs.changed }}
+          FULL: ${{ steps.full.outputs.changed }}
+          REQUESTED: ${{ inputs.suite }}
+        run: |
+          if [ "$EVENT" = workflow_dispatch ]; then
+            suite=${REQUESTED:-full}
+          elif [ "$EVENT" != pull_request ]; then
+            suite=full
+          elif [ "$FULL" = true ]; then
+            suite=full
+          elif [ "$CHANGED" = true ]; then
+            suite=smoke
+          else
+            suite=none
+          fi
+          echo "Playwright suite: $suite" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "suite=$suite" >> "$GITHUB_OUTPUT"
 
       - name: Changed files (boot)
         id: boot
@@ -107,7 +178,7 @@ jobs:
 
       # Pull request and dispatch: qemu-server whenever the boot test runs (it always starts the
       # pull request's qemu-server), pve-manager when that changed. Push: the packages the push
-      # changed, from its diff.
+      # changed, from its diff. Schedule: none, the nightly run tests the published packages.
       - name: Packages to build from this commit
         id: debs
         env:
@@ -121,7 +192,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           debs=""
-          if [ "$EVENT" = push ]; then
+          if [ "$EVENT" = schedule ]; then
+            override=false
+          elif [ "$EVENT" = push ]; then
             files=$(gh api "repos/$REPO/compare/$BEFORE...$AFTER" --paginate --jq '.files[].filename') || {
               echo "::warning::no diff for $BEFORE...$AFTER: building both packages"
               files=$(printf 'submodules/qemu-server.patch\nsubmodules/pve-manager.patch\n')
@@ -251,18 +324,22 @@ jobs:
       compose_up_timeout_seconds: 300
       image_artifacts_json: |
         {"PVE_IMAGE":"pve-e2e-image"}
-      # Before the suite: the Glide guest of tests/3dfx-gl-display.spec.ts into the running PVE
-      # container (3dfx/pve-guest-setup.sh: Debian's kernel and the guest built there with apt, about
-      # a minute; PVE_GUEST_FETCH fetches the public qemu-3dfx submodule, which the checkout lacks).
-      # A failed setup doesn't stop the suite: E2E_3DFX_GUEST=required makes that one spec fail.
+      # E2E_SUITE (the changes job's suite): smoke runs the tests tagged @smoke; full runs them all,
+      # and before them puts the Glide guest of tests/3dfx-gl-display.spec.ts (not in the smoke set)
+      # into the running PVE container (3dfx/pve-guest-setup.sh: Debian's kernel and the guest built
+      # there with apt, about a minute; PVE_GUEST_FETCH fetches the public qemu-3dfx submodule, which
+      # the checkout lacks). A failed setup doesn't stop the suite: E2E_3DFX_GUEST=required makes
+      # that one spec fail.
       playwright_run_command: >-
+        if [ "$E2E_SUITE" = smoke ]; then npx playwright test --grep @smoke; else
         { PVE_GUEST_FETCH=1 sh 3dfx/pve-guest-setup.sh wsh-pve-e2e ||
         echo "::warning title=3dfx guest::pve-guest-setup.sh failed: 3dfx-gl-display.spec.ts will fail"; } &&
-        npx playwright test
+        npx playwright test; fi
       # The tests also exec into the container (qm showcmd, /etc/pve) via the runner's Docker socket.
       playwright_env: |
         PVE_URL=https://localhost:8006
         E2E_3DFX_GUEST=required
+        E2E_SUITE=${{ needs.changes.outputs.suite }}
 
   # A real boot through PVE with the pull request's packages (e2e/README.md, "Booting a guest
   # through PVE"): the suite only checks that QEMU accepts the command, and the start-up bugs fixed
@@ -276,7 +353,7 @@ jobs:
   # on main, build-deb.yml builds and publishes the packages itself.
   boot:
     needs: [changes, debs]
-    if: ${{ !cancelled() && needs.changes.outputs.boot == 'true' && github.event_name != 'push' && needs.debs.result == 'success' }}
+    if: ${{ !cancelled() && needs.changes.outputs.boot == 'true' && github.event_name != 'push' && github.event_name != 'schedule' && needs.debs.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -449,8 +526,8 @@ jobs:
         main
 
   # The required check (devops rulesets/e2e-required.json). Runs on every PR: passes when the e2e
-  # and boot jobs passed or were skipped because nothing relevant changed, fails when one failed or
-  # was cancelled.
+  # job (whichever suite was due: smoke or full) and the boot job passed or were skipped because
+  # nothing relevant changed, fails when one failed or was cancelled.
   e2e-required:
     name: e2e-required
     if: ${{ always() }}
@@ -461,7 +538,9 @@ jobs:
       - name: Check the e2e jobs' results
         env:
           RESULTS: ${{ toJSON(needs) }}
+          SUITE: ${{ needs.changes.outputs.suite }}
         run: |
+          echo "Playwright suite: ${SUITE:-none}"
           echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
           if echo "$RESULTS" | jq -e 'any(.[]; .result == "failure" or .result == "cancelled")' > /dev/null; then
             echo "::error::A job on the way to the e2e run, or the boot test, failed or was cancelled."

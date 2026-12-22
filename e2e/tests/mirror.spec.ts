@@ -2,7 +2,18 @@ import { expect, type Locator, type Page, test } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import { gzipSync } from 'node:zlib'
 
-import { addHardware, NODE, PASSWORD, pickComboEntry, type Pve, pveApi, pveExec, serviceLogs, vmConfFile } from './_pve'
+import {
+  addHardware,
+  NODE,
+  PASSWORD,
+  pickComboEntry,
+  type Pve,
+  pveApi,
+  pveExec,
+  serviceLogs,
+  SMOKE,
+  vmConfFile,
+} from './_pve'
 
 // A mirror storage (docs: reference/mirror, `wsh-lab mirror`): a storage whose template/iso and
 // template/floppy hold symlinks to media elsewhere (a NAS), the folders kept in the link name with
@@ -166,7 +177,7 @@ test('case 0: plain files renamed with __ are volumes under their names, in any 
   expect(await vmConfFile(vmid)).toMatch(new RegExp(`^ide2: ${PLAIN}:iso/${PLAIN_ISO},media=cdrom`, 'm'))
 })
 
-test('a VM with a mirrored ISO keeps the volume ID and QEMU gets the link', async () => {
+test('a VM with a mirrored ISO keeps the volume ID and QEMU gets the link', SMOKE, async () => {
   const vmid = await createVm({ ide2: `${STORAGE}:iso/${ISO},media=cdrom`, memory: 512, name: 'mirror-cd' })
   expect(await vmConfFile(vmid)).toMatch(new RegExp(`^ide2: ${STORAGE}:iso/${ISO},media=cdrom`, 'm'))
   const { code, output } = await pveExec(['qm', 'showcmd', String(vmid), '--pretty'])

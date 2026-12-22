@@ -115,6 +115,25 @@ class FakeVNC:
         c.close()
 
 
+class VNCAuth(unittest.TestCase):
+    def test_des(self):
+        # FIPS 81 / the classic DES test vector
+        self.assertEqual(rfb.des_encrypt(bytes.fromhex("0123456789ABCDEF"), bytes.fromhex("4E6F772069732074")).hex(),
+                         "3fa40e8a984d4815")
+
+    def test_response_uses_eight_characters(self):
+        challenge = bytes(range(16))
+        self.assertEqual(rfb.vnc_auth_response("abcdefgh:rest-of-ticket", challenge),
+                         rfb.vnc_auth_response("abcdefgh", challenge))
+        self.assertNotEqual(rfb.vnc_auth_response("abcdefgx", challenge), rfb.vnc_auth_response("abcdefgh", challenge))
+
+
+class Crop(unittest.TestCase):
+    def test_crop(self):
+        pic = (3, 2, bytes(range(18)))
+        self.assertEqual(shots.crop(pic, 1, 1, 2, 1), (2, 1, bytes(range(12, 18))))
+
+
 class VNC(unittest.TestCase):
     def test_frames_and_desktop_size(self):
         with tempfile.TemporaryDirectory() as d:
@@ -140,10 +159,11 @@ class Phases(unittest.TestCase):
         self.assertEqual((e["size"], e["rows"]), ((640, 480), (0, 101)))
         damaged = ("DISPTEST phase=vbe0101 set=004F info=004F attr=00BB win=A000 gran=0040 pitch=0228h=01E0 "
                    "bpp=08 rows=0066 ready")
+        # a line that disagrees with its mode number fails (no tolerance since wsh/0394 is published)
         e = display_matrix.expectation("dos", display_matrix.fields(damaged))
-        self.assertEqual((e["size"], e["rows"]), ((640, 480), (0, 101)))
-        self.assertIn("damaged", e["note"])
-        e = display_matrix.expectation("dos", display_matrix.fields(damaged.replace(" rows=0066", "")))
+        self.assertIsNone(e["size"])
+        self.assertIn("w=", e["fail"])
+        e = display_matrix.expectation("dos", display_matrix.fields(line.replace(" rows=0066", "")))
         self.assertEqual(e["rows"], (0, 101))
         e = display_matrix.expectation("dos", display_matrix.fields("DISPTEST phase=vbe0117 set=014F info=014F ready"))
         self.assertIsNone(e["size"])
@@ -156,6 +176,54 @@ class Phases(unittest.TestCase):
         e = display_matrix.expectation("linux", display_matrix.fields(
             "DISPLAYTEST phase=kms0 w=1024 h=768 refresh=60 set=-22 dirty=-1 ready"))
         self.assertTrue(e["fail"])
+
+    def test_heads_and_fb_lines(self):
+        e = display_matrix.expectation("linux", display_matrix.fields(
+            "DISPLAYTEST phase=heads2 w=2048 h=768 heads=2 set=0 dirty=0 ready"))
+        self.assertEqual((e["size"], e["heads"]), ((2048, 768), 2))
+        e = display_matrix.expectation("linux", display_matrix.fields(
+            "DISPLAYTEST phase=heads3 w=3072 h=768 heads=1 set=-19 dirty=-1 ready"))
+        self.assertTrue(e["fail"])
+        e = display_matrix.expectation("linux", display_matrix.fields(
+            "DISPLAYTEST phase=fb1 w=800 h=600 bpp=16 pitch=1600 set=0 ready"))
+        self.assertEqual(e["size"], (800, 600))
+        e = display_matrix.expectation("linux", display_matrix.fields(
+            "DISPLAYTEST phase=fb1 w=800 h=600 bpp=16 pitch=0 set=-22 ready"))
+        self.assertTrue(e["skip"])
+        # vesafb: the boot console is the VBE mode, not VGA text
+        e = display_matrix.expectation("linux", display_matrix.fields("DISPLAYTEST phase=text ready"), (1024, 768))
+        self.assertEqual((e["size"], e["bars"]), ((1024, 768), False))
+
+    def test_reactos_lines(self):
+        f = display_matrix.fields
+        e = display_matrix.expectation("reactos", f("DISPLAYTEST phase=win0 want=cur w=800 h=600 bpp=32 set=cur ready"))
+        self.assertEqual((e["size"], e["bars"]), ((800, 600), True))
+        e = display_matrix.expectation("reactos", f(
+            "DISPLAYTEST phase=win3 want=1024x768x24 w=1024 h=768 bpp=24 set=0 ready"))
+        self.assertEqual(e["size"], (1024, 768))
+        # not listed: a note; listed but refused, or "set" in another mode: a failure
+        e = display_matrix.expectation("reactos", f("DISPLAYTEST phase=win2 want=800x600x16 set=absent ready"))
+        self.assertIn("not listed", e["skip"])
+        e = display_matrix.expectation("reactos", f(
+            "DISPLAYTEST phase=win2 want=800x600x16 w=800 h=600 bpp=32 set=-2 ready"))
+        self.assertTrue(e["fail"])
+        e = display_matrix.expectation("reactos", f(
+            "DISPLAYTEST phase=win3 want=1024x768x32 w=800 h=600 bpp=32 set=0 ready"))
+        self.assertTrue(e["fail"])
+
+    def test_moved(self):
+        a = bars(160, 100)
+        self.assertFalse(display_matrix.moved(a, a))
+        self.assertTrue(display_matrix.moved(a, bars(160, 50)))
+        self.assertTrue(display_matrix.moved(None, a))
+        self.assertTrue(display_matrix.moved(a, (160, 100, bytes(160 * 100 * 3))))
+
+    def test_judge_heads(self):
+        line = "DISPLAYTEST phase=heads2 w=64 h=4 heads=2 set=0 dirty=0 ready"
+        two = bars(32, 4)
+        pic = (64, 4, b"".join(two[2][r * 96:(r + 1) * 96] * 2 for r in range(4)))
+        self.assertTrue(display_matrix.judge_phase("linux", line, pic, None)["ok"])
+        self.assertFalse(display_matrix.judge_phase("linux", line, bars(64, 4), None)["ok"])
 
     def test_judge(self):
         line = "DISPTEST phase=mode13 mode=0013 w=0140 h=00C8 ready"
