@@ -289,6 +289,8 @@ maintains the patches.
 | `0367-tests-qtest-cover-FFB-triangle-depth-cueing` | `sun4u-ffb-test` adds `triangle-depth-cue` for the four intervals, interpolated Z, blending and depth rejection. | ours | not proposed yet |
 | `0368-hw-display-ffb-implement-buffer-C-stencil` | FFB2+ stencil comparisons and operations on buffer C's four Y bits, using the 3DRAM-III raw control write documented in the open drivers. The buffer C control latch migrates in an optional subsection. | ours | not proposed yet |
 | `0369-tests-qtest-cover-FFB-buffer-C-stencil` | `sun4u-ffb-test` checks masked comparisons, all six stencil operations across the three stencil and Z outcomes, and the SFB32 Y-only write path. | ours | not proposed yet |
+| `0410-hw-sparc64-press-the-sun4u-power-button-on-system_powerdown` | sun4u had no handler for `system_powerdown`, so `qm shutdown` did nothing (Solaris 10 kept running until the timeout). A powerdown notifier now pulses the sabre's power fail INO 0x25, the Ultra 5/10 power button, where OpenBoot 3.31's and OpenBIOS's (0045) `interrupt-map` put the ebus `power` node; the sabre keeps the press as an edge until the CPU takes it. Solaris's `power` driver asks init to power off ("The power button on sun4u") | ours | not proposed yet |
+| `0411-tests-qtest-test-the-sun4u-power-button` | `sun4u-powerdown-test`: `system_powerdown` requests INO 0x25, the press waits behind another vector and for the guest to enable the INO, and a reset forgets it | ours | not proposed yet |
 
 The ESCC, cg3, SunOS idle, `%fsr` (0026) and CS4231 sound (0028-0029) patches are by Antoni Sawicki, from [LEMU](https://github.com/tenox7/lemu), a QEMU
 fork for vintage machines (GPLv2, like QEMU). LEMU states that its code won't be sent to QEMU, so we
@@ -563,7 +565,7 @@ build date (within two days of the package's `qemu-system-sparc64`; QEMU 11.1.3'
 | `0041-sparc64-boot-the-bootspec-of-a-clients-reboot-after-the-reset` | Since 0030 the client interface `boot` service reset the machine but dropped the client's bootspec, so `reboot -- disk:b` (Solaris 8's mini-root), `reboot -- netbsd -v` or `reboot -- -s` booted `boot-device` with no arguments. The service now keeps the bootspec in a page of low RAM across the reset (taken before 0030's RAM clear, so once, and never after a power-on), and with `auto-boot?` true the firmware boots it (`Rebooting with command: boot <bootspec>`; a bootspec that names no device or alias is all arguments, with `boot-device` searched as usual). Generic part: the `(reboot-bootspec!)` and `reboot-command` defers, which keep the old behaviour elsewhere ("The reboot's boot string on sun4u") | not reported |
 | `0042-sparc64-give-the-ebus-8042-an-interrupt-for-each-port` | The ebus `8042` had one interrupt. NetBSD's `pckbc_ebus` wants one per port and, with fewer, attaches only when the root node is named `OpenBiosTeam,OpenBIOS` (it then takes QEMU's INOs itself); since 0039 names the root `SUNW,Ultra-5_10`, NetBSD 11.1 on sun4u attached no PS/2 keyboard (`pckbc0 at ebus0 addr 60-67 ipl 29: no intr 1`) and keys typed on a VGA console went nowhere (the lab case `nb111-cd-vga-sparc64`). The 8042 now always has interrupts 1 and 2, with an ebus `interrupt-map` entry for 2 to the sabre's INO `0x2a` (QEMU's ISA IRQ 12): the part of 0035 that `ps2-mouse?` gated, which now adds only the `kdmouse` child, the children's interrupts and reg, and `ranges`. Linux's probe reads the children, so it sees the tree as before ("The PS/2 keyboard on sun4u after 0039") | not reported |
 | `0044-sparc64-clear-the-memory-a-client-releases` | Memory a client released went back to the free list with its old contents; Solaris 7's boot block reads UFS inodes into claimed buffers and releases them, and the 64-bit kernel took that memory for its nucleus hme blocks without clearing it, read a stale inode word as a TTE and panicked (`map_prom: mapping conflict`). `/memory` `release` and the client interface's `release` clear it first. LEMU's ([LEMU `e5679f38`](https://github.com/tenox7/lemu/commit/e5679f380b8b)) | LEMU origin, not for OpenBIOS |
-| `0045-sparc64-an-interrupt-for-the-ebus-power-node` | The ebus `interrupt-map` had no entry for the power node (`interrupts` 1): Solaris 7 didn't attach its power driver (`get_intrspec: Cannot match 14.7240.1`), Solaris 10 took another interrupt for the power button and powered off (`Power off requested from power button or SC`). Mapped to the sabre's power fail INO 0x25, as on an Ultra 5/10; QEMU never raises it. LEMU's ([LEMU `03249089`](https://github.com/tenox7/lemu/commit/0324908999)) | LEMU origin, not for OpenBIOS |
+| `0045-sparc64-an-interrupt-for-the-ebus-power-node` | The ebus `interrupt-map` had no entry for the power node (`interrupts` 1): Solaris 7 didn't attach its power driver (`get_intrspec: Cannot match 14.7240.1`), Solaris 10 took another interrupt for the power button and powered off (`Power off requested from power button or SC`). Mapped to the sabre's power fail INO 0x25, as on an Ultra 5/10; QEMU raises it on `system_powerdown` since pve-qemu `wsh/0410` ("The power button on sun4u"). LEMU's ([LEMU `03249089`](https://github.com/tenox7/lemu/commit/0324908999)) | LEMU origin, not for OpenBIOS |
 | `0046-sparc64-run-the-fcode-in-a-display-cards-expansion-rom` | OpenBIOS ran only its own VGA FCode and had no screen with `-vga ati`; it now runs the FCode in a display card's expansion ROM (the Rage Pro, 1002:4750, `wsh/0221`), with the PCI binding's `config-*` words, `map-in`/`map-out`, working `rb@`-`rl!`, the bus number in `my-space` behind a bridge, whole cells from `my-address` and an `fb8-install` that takes the card's mode. LEMU's ([LEMU `b371a483`](https://github.com/tenox7/lemu/commit/b371a483fa)) | LEMU origin, not for OpenBIOS |
 | `0047-sparc64-a-sun-keyboard-and-mouse-on-two-su-ports-of-the-ebus` | With `wsh/0222`'s fw_cfg key set: two `su` nodes with `keyboard` and `mouse`, their INOs (0x29, 0x2a), the aliases, and no 8042 node; the keyboard node reads Sun key codes at the `ok` prompt. LEMU's ([LEMU `7d83dbbd`](https://github.com/tenox7/lemu/commit/7d83dbbd17)) | LEMU origin, not for OpenBIOS |
 | `0048-sparc64-poll-the-ide-status-every-10-us` | `ob_ide_wait_stat` waited 1 ms each time it saw the drive busy, which it is between the sectors of a read; Solaris 10's boot block spent 78 s at `Evaluating FCode...` reading its boot archive (LEMU: 24 s with it). Polls every 10 us, 5 s in all. LEMU's ([LEMU `03674b7d`](https://github.com/tenox7/lemu/commit/03674b7d31cd05a802207c6f1275b399c67015d1)) | LEMU origin, not for OpenBIOS |
@@ -9162,6 +9164,54 @@ Not changed, as nothing open shows the real values: the FBC's device ID (`0x800`
 `interrupts` (one; real boards are said to have more), `fcode_version`, `fbc_reg_id` and `ramdac_rev`
 (not in the node). The DAC's device ID (`0xa236e1ad`, revision 10) matches NetBSD's `ffb0: ...
 dac 10` for the 501-4788.
+
+### The power button on sun4u: `qm shutdown` (pve-qemu `wsh/0410`-`0411`, 2026-12-22)
+
+`qm shutdown` (without a guest agent: QMP `system_powerdown`) did nothing on sun4u. Solaris 10
+kept running and PVE gave up after the timeout (`VM quit/powerdown failed - got timeout`); the
+VM had to be stopped, or powered off from a shell with `init 5`. QEMU's sun4u had no handler for
+`system_powerdown`, so the request went nowhere. sun4m has one (it raises the slavio's power-fail
+line), and `-M sun4v-ldom` has one (the `domain-shutdown` service).
+
+**The real hardware.** On an Ultra 5/10 the front power button raises the sabre's power fail
+interrupt (INO 0x25). Sun's OpenBoot 3.31 (`ultra5-obp-3.31.bin` on QEMU's sun4u, `.properties`
+at `ok`) has the `power` node at `14,724000` with `button`, `interrupts` 1 and a 4-byte `reg`, and
+its ebus `interrupt-map` entry `00000014 00724000 00000001 <pci> 00000025` sends that interrupt to
+INO 0x25; OpenBIOS has the same entry since 0045. The press itself is the event: the node's register (QEMU's `power` device at `0x724000`) only switches the power off.
+Solaris's `power` driver attaches to the node (it needs the `button` property, which OpenBIOS
+gives it) and takes the interrupt at high level. It maps no register on this machine: illumos's
+`power.c` maps one only for a `power-device-type` or the `ali1535d+-power` binding (Blade 100/150,
+V210/V240 and later), so on an Ultra 5/10 each interrupt is a press. With nothing monitoring the
+button (`/dev/power_button`), the driver logs `Power off requested from power button or SC,
+powering down the system!` and signals init, which runs the shutdown and powers off through the
+firmware. Linux's sparc `power` driver calls `orderly_poweroff()` on the same interrupt.
+
+**The fix.** pve-qemu `wsh/0410` registers a powerdown notifier on `-M sun4u` that pulses INO 0x25
+on the sabre. The sabre treats that INO as an edge, as it already treated the UPA64S graphics
+INOs (0x32, 0x33). The press is kept until the CPU takes the vector, also while another vector is
+on its way or before the guest has enabled the INO. Without the edge, a pulse during another
+interrupt was lost. The line going down doesn't take the press back, and a system reset forgets a
+press the guest never took. qemu-server needs no change: `qm shutdown` already sends
+`system_powerdown`. qtest `sun4u-powerdown-test` (`wsh/0411`, 4 cases). Without the notifier the
+`press` case fails, and without the edge the `press-waits` case fails.
+
+**Tested** (pve-test3, a full clone of the Solaris 10 1/13 sun4u disk with OpenBIOS and `vga: ati`,
+no NIC; the clone started from `qm showcmd`'s command line with only the binary swapped, so qm,
+QMP and qmeventd were PVE's own):
+
+| QEMU | `qm shutdown --timeout` at dtlogin | Result |
+| --- | --- | --- |
+| pve-qemu-kvm 11.1.3-4+wsh89 (published) | 120 s | `VM quit/powerdown failed - got timeout`; dtlogin unchanged, the VM still running |
+| the same with `wsh/0410`-`0411` | 600 s | stopped after 67 s: `syslogd: going down on signal 15` on the screen, `/var/adm/messages` has `power: WARNING: Power off requested from power button or SC, powering down the system!`, QEMU exited and qmeventd cleaned up |
+
+qtests: `sun4u-powerdown-test` 4/4; the `qtest-sparc64` suite 30 programs pass, 2 skipped, and
+`qmp-test` fails in its `oob` case as on main.
+
+Not tested: Linux, OpenBSD or NetBSD guests (NetBSD 11.1 has no driver for the node: `power at
+ebus0 ... not configured`, so nothing changes there); a Solaris guest under Sun's OpenBoot 3.31
+(its `interrupt-map`, above, was only read at `ok`); a press
+before the driver attaches, which is held and taken once Solaris enables the INO; live migration
+with a press pending (the sabre's `pci_irq_in` holds it and is already migrated).
 
 ## sparc64: niagara (sun4v)
 
