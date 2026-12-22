@@ -1,8 +1,15 @@
 diff --git a/debian/changelog b/debian/changelog
-index 9da9d72..9091b39 100644
+index 9da9d72..e562a66 100644
 --- a/debian/changelog
 +++ b/debian/changelog
-@@ -1,10 +1,658 @@
+@@ -1,10 +1,665 @@
++pve-qemu-kvm (11.1.3-4+wsh96) trixie; urgency=medium
++
++  * feat(pve-qemu): LEMU intake r6, sun4v console without a client
++    (#810)
++
++ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Tue, 22 Dec 2026 16:25:27 +0000
++
 +pve-qemu-kvm (11.1.3-4+wsh95) trixie; urgency=medium
 +
 +  * Refresh patches: pve-qemu
