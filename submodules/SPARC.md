@@ -289,8 +289,10 @@ maintains the patches.
 | `0367-tests-qtest-cover-FFB-triangle-depth-cueing` | `sun4u-ffb-test` adds `triangle-depth-cue` for the four intervals, interpolated Z, blending and depth rejection. | ours | not proposed yet |
 | `0368-hw-display-ffb-implement-buffer-C-stencil` | FFB2+ stencil comparisons and operations on buffer C's four Y bits, using the 3DRAM-III raw control write documented in the open drivers. The buffer C control latch migrates in an optional subsection. | ours | not proposed yet |
 | `0369-tests-qtest-cover-FFB-buffer-C-stencil` | `sun4u-ffb-test` checks masked comparisons, all six stencil operations across the three stencil and Z outcomes, and the SFB32 Y-only write path. | ours | not proposed yet |
-| `0390-hw-audio-cs4231-raise-PI-with-the-PMI-when-the-last` | Solaris 2.6's `dd` or `cat` to `/dev/audio` on the SS-5 played its sound and then slept in `close()` until a signal (any audiodev). A buffer that ends with no next one loaded now raises PI with the PMI, in one interrupt; before, the pipe running empty gave PMI alone. In the last queued buffer's PI, Solaris 2.6's `audiocs` finds nothing to load and the count still nonzero, marks the buffer in flight and ignores PMI until a PI shows the count at 0; a `close()` without `AUDIO_DRAIN` waits for that (`audioplay` drains, takes another path and acts on the PMI). New vmstate subsection `cs4231/pmi-pi`, sent only while such a PMI is due. See "Solaris 2.6: close() without AUDIO_DRAIN" | ours, on LEMU's CS4231 (0028, 0122) | not in QEMU (LEMU-origin code, not proposed) |
-| `0391-tests-qtest-test-the-CS4231-s-PI-at-the-end-of-the-l` | `sun4m-cs4231-test` case `end-pi` (Solaris 2.6's order: the last buffer's PI acknowledged, the count read nonzero, nothing loaded; at the buffer's end PI and PMI in one interrupt with PD, PM and the count 0, then nothing), 26 cases in all; `playback`, `short-buffer`, `load-on-pd`, `migrate` (on the destination: the subsection), `codec-int`, `moved-unload` and `zero-reload` expect the PI with the pipe-empty PMI. Without 0390 seven fail (`codec-int` passes either way), with it all 26 pass | ours | not in QEMU |
+| `0370-target-sparc-let-an-explicit-primary-or-secondary-ASI` | At TL > 0 the translator gave an explicit `ASI_P` or `ASI_S` (and their LE, twinx, block, short float, partial store and monitor forms) the nucleus index, so the access went to context 0; only the implicit ASI is the nucleus there. Linux 2.4's TLB miss handlers load the user's PTE from the virtually mapped page table with `ASI_S`/`ASI_P` at TL 1, so Aurora 1.0 and SuSE 7.3 on sun4u hung in their first 32-bit program (`/sbin/loader`, `linuxrc`), taking I-TLB and D-TLB misses on one page without end. An explicit primary ASI at TL > 0 now takes the kernel's primary index (0238's context 0 one while the primary context is 0), an explicit secondary ASI the kernel's secondary index; the `ASI_PST*_P` forms join the primary list ("Linux 2.4 on sun4u: explicit ASIs at TL > 0") | ours, in QEMU's `resolve_asi()` (plus 0238's context 0 index) | not in QEMU (upstream has the same bug; the fix without the 0238 part could go upstream) |
+| `0371-tests-qtest-test-explicit-primary-and-secondary-ASIs-a` | `sun4u-mmu-context-test` case `tl1-asi` for 0370: loads through `ASI_P` and `ASI_S` at TL 1 after writes of nonzero contexts and of context 0 to both context registers, and through the implicit ASI (context 0); 4 cases in the test. Without 0370 it fails at its second step (`ASI_P` at TL 1 sees context 0's page) | ours | not in QEMU |
+| `0372-hw-audio-cs4231-raise-PI-with-the-PMI-when-the-last` | Solaris 2.6's `dd` or `cat` to `/dev/audio` on the SS-5 played its sound and then slept in `close()` until a signal (any audiodev). A buffer that ends with no next one loaded now raises PI with the PMI, in one interrupt; before, the pipe running empty gave PMI alone. In the last queued buffer's PI, Solaris 2.6's `audiocs` finds nothing to load and the count still nonzero, marks the buffer in flight and ignores PMI until a PI shows the count at 0; a `close()` without `AUDIO_DRAIN` waits for that (`audioplay` drains, takes another path and acts on the PMI). New vmstate subsection `cs4231/pmi-pi`, sent only while such a PMI is due. See "Solaris 2.6: close() without AUDIO_DRAIN" | ours, on LEMU's CS4231 (0028, 0122) | not in QEMU (LEMU-origin code, not proposed) |
+| `0373-tests-qtest-test-the-CS4231-s-PI-at-the-end-of-the-l` | `sun4m-cs4231-test` case `end-pi` (Solaris 2.6's order: the last buffer's PI acknowledged, the count read nonzero, nothing loaded; at the buffer's end PI and PMI in one interrupt with PD, PM and the count 0, then nothing), 26 cases in all; `playback`, `short-buffer`, `load-on-pd`, `migrate` (on the destination: the subsection), `codec-int`, `moved-unload` and `zero-reload` expect the PI with the pipe-empty PMI. Without 0372 seven fail (`codec-int` passes either way), with it all 26 pass | ours | not in QEMU |
 
 The ESCC, cg3, SunOS idle, `%fsr` (0026) and CS4231 sound (0028-0029) patches are by Antoni Sawicki, from [LEMU](https://github.com/tenox7/lemu), a QEMU
 fork for vintage machines (GPLv2, like QEMU). LEMU states that its code won't be sent to QEMU, so we
@@ -2825,7 +2827,7 @@ Not run through PVE: the LX, SunOS 4.1.x, NetBSD, Linux on the DBRI and on sun4u
 dialog with a real login (its logic was run in the browser on the node's own pve-manager page, with
 the VM configurations handed to it).
 
-### Solaris 2.6: close() without AUDIO_DRAIN (pve-qemu `wsh/0390`-`0391`, 2026-12-22)
+### Solaris 2.6: close() without AUDIO_DRAIN (pve-qemu `wsh/0372`-`0373`, 2026-12-22)
 
 Found in the PVE run of 2026-12-22 (SS-5, OpenBIOS, cg3 and `audio0: device=cs4231,driver=dbus`,
 pve-qemu-kvm 11.1.3-4+wsh89): `dd if=/kernel/genunix of=/dev/audio bs=8000 count=10` played its
@@ -2853,16 +2855,16 @@ small, the count is nonzero at every last buffer's PI, so the driver must get a 
 ends: the APC's PI marks the end of a buffer as well as the move of the next one. The model raised
 only the PMI.
 
-With 0390 the end of a buffer with no next one raises PI and PMI together. The driver then reads
+With 0372 the end of a buffer with no next one raises PI and PMI together. The driver then reads
 the count (0), finishes, and `close()` stops the DMA. Hand-run on the test node with a build of the
-series to 0391 (`--target-list=sparc-softmmu`, `wav` audiodev, the VM's disk with `-snapshot`):
+series to 0373 (`--target-list=sparc-softmmu`, `wav` audiodev, the VM's disk with `-snapshot`):
 `dd bs=8000 count=3` and `count=10` returned at the end of their sound (10 s for `count=10`, by the
 guest's `date`), the trace shows one interrupt with PI and PMI (CSR `0x00cdfc08`), the count read
 as 0 and the stop; `audioplay` of a 4 s file and `cat file > /dev/audio` took 4 s each; the wav held
 21.0 s, the sum of the four sounds. The same command with the installed package (`count=3`) hung.
 
 Not checked: the D-Bus backend with the fix (no package built), SunOS 4.1.4, Solaris 2.5.1 and 7,
-Red Hat 6.2 and NetBSD with 0390. Solaris 8 and 9 (`apc_intr` acts on PI or PMI alike), NetBSD and
+Red Hat 6.2 and NetBSD with 0372. Solaris 8 and 9 (`apc_intr` acts on PI or PMI alike), NetBSD and
 Linux (rings reloaded at each PI) and Linux 2.2 (its empty pair already gives the end PI) are not
 expected to notice the extra PI; SunOS 4.1.4's `audio_4231` looks like the same code (see 0122).
 
@@ -9281,6 +9283,62 @@ Not changed, as nothing open shows the real values: the FBC's device ID (`0x800`
 `interrupts` (one; real boards are said to have more), `fcode_version`, `fbc_reg_id` and `ramdac_rev`
 (not in the node). The DAC's device ID (`0xa236e1ad`, revision 10) matches NetBSD's `ffb0: ...
 dac 10` for the 501-4788.
+
+
+### Linux 2.4 on sun4u: explicit ASIs at TL > 0 (pve-qemu `wsh/0370`-`0371`, 2026-12-22)
+
+Aurora SPARC Linux 1.0 (kernel 2.4.20) and SuSE Linux 7.3 (2.4.14) install on SS-5 but hung on
+sun4u, under OpenBIOS and OBP 3.31 alike, in the first 32-bit program after the initrd's init
+(Aurora: `running /sbin/loader`; SuSE: `linuxrc` after `Moving into tmpfs...`), at 100% CPU. The
+CPU sat at one user PC (Aurora: `ld` at `0x1fe40`, data on the same 8K page `0x1e000`) taking an
+I-TLB miss, then a D-TLB miss, then the I-TLB miss again, while `info tlb` showed the page in both
+TLBs in the user's context (3, the primary).
+
+`-d int` with `-trace mmu_helper_dmiss` and `mmu_helper_tmiss` showed every user miss followed by
+`DMISS at 0xfffffffe00000000 context 0x0` from the kernel's TL 1 handlers. Linux 2.4 keeps a
+virtually mapped linear page table (VPTE) at `0xfffffffe00000000` in the user's context; its fast
+miss handlers read the PTE from it at TL 1 with `ldxa [%g3 + %g6] ASI_S` (D-TLB) and `ASI_P`
+(I-TLB), and the TL 2 backend maps the table page in the context of the miss. QEMU's
+`resolve_asi()` kept the trap level's index, the nucleus one, for an explicit `ASI_P`/`ASI_S` at
+TL > 0, so those reads went to context 0. On SPARC V9 only the implicit ASI becomes the nucleus at
+TL > 0; an explicit primary or secondary ASI still names that context.
+
+0370 gives an explicit primary ASI at TL > 0 the kernel's primary index (`MMU_KERNEL_CTX0_IDX`
+while the primary context is 0, from 0238's TB flag, else `MMU_KERNEL_IDX`), and an explicit
+secondary ASI `MMU_KERNEL_SECONDARY_IDX`. The bug is in upstream QEMU too (the same `resolve_asi()`
+code in the 11.1 tree), not one of our patches: no `wsh/` patch is involved, and Linux 2.6 and later
+(Debian), the BSDs and Solaris don't read through these ASIs at TL > 0 on a path that showed. The
+code touched is QEMU's (`target/sparc/translate.c`), with the context 0 index from our 0238; no LEMU
+code, so the part without 0238 could be proposed to QEMU.
+
+Tested with the series through 0371 built for `sparc64-softmmu`:
+
+- `sun4u-mmu-context-test` (`switch`, `migration`, `replace`, `tl1-asi`): all pass; `tl1-asi` fails
+  without 0370.
+- `meson test --suite qtest-sparc64 --suite qtest-sparc`: 73 OK, 4 skipped, `qmp-test` fails in both
+  suites as before (the PVE patches).
+- `matrix.py`'s `lemu-sun4u` boot cases with this build (`QEMU=` the new binary, the package's
+  firmware): `debian13-sun4u-boot`, `debian7-sun4u-boot`, `sol10-sun4u-boot`, `sol9-sun4u-boot` and
+  `netbsd111-sun4u-boot` pass (login, checks, power off).
+- Aurora 1.0 on sun4u (OpenBIOS, 512 MB, `text` on ttya, Custom install, 440 packages, 1079 MB from
+  CDs 1-3): anaconda installs, the disk boots to `localhost.localdomain login:` (`2.4.20-2.3sparc ...
+  sparc64`), root logs in and runs 32-bit programs (`uname`, `file /bin/ls`, `df`), `poweroff`
+  halts. Before 0370 it hung at `running /sbin/loader`.
+- SuSE 7.3 CD 1 on sun4u (OpenBIOS, `-vga none`): past `Moving into tmpfs... done` to `SuSE
+  installation program v1.2` (linuxrc), where it used to hang; it then waits with the CPU idle and
+  no MMU misses (the install itself was not followed further).
+
+Three things showed on the way, neither from 0370 and both left as they are:
+
+- Linux 2.4.20 and 2.4.14 find no drive on the cmd646's secondary channel (`ide1` is never
+  probed), so the CD has to be on `ide.0` (unit 1) for these installers; with the CD on `ide.1`,
+  as the PVE layout has it, anaconda asks for a CD-ROM type.
+- After a CD change in the installer the 2.4 kernel kept the first disc's size: a package past
+  the end of CD 1's size on CD 2 (`xscreensaver`, 665 MB into a 669 MB disc; CD 1 is 663 MB)
+  "cannot be opened". The run above used a copy of CD 1 padded to CD 2's size. Not checked
+  whether QEMU's ATAPI or the guest is at fault.
+- OpenBIOS stopped with `Unhandled Exception 0x34` at `Trying cdrom:f...` after anaconda's
+  reboot with the CD tray empty (`-boot d`).
 
 ## sparc64: niagara (sun4v)
 

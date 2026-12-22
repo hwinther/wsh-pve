@@ -70,10 +70,10 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index bc240a0..96a7db8 100644
+index bc240a0..88acfee 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
-@@ -73,3 +73,296 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
+@@ -73,3 +73,298 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
  pve/0060-PVE-backup-vma-reader-fix-verbose-restore-of-disks-b.patch
  pve/0061-PVE-backup-vma-reader-keep-vmstate-data-at-its-offse.patch
  pve/0062-PVE-backup-pbs-process-chunks-in-parallel.patch
@@ -368,8 +368,10 @@ index bc240a0..96a7db8 100644
 +wsh/0367-tests-qtest-cover-FFB-triangle-depth-cueing.patch
 +wsh/0368-hw-display-ffb-implement-buffer-C-stencil.patch
 +wsh/0369-tests-qtest-cover-FFB-buffer-C-stencil.patch
-+wsh/0390-hw-audio-cs4231-raise-PI-with-the-PMI-when-the-last.patch
-+wsh/0391-tests-qtest-test-the-CS4231-s-PI-at-the-end-of-the-l.patch
++wsh/0370-target-sparc-let-an-explicit-primary-or-secondary-ASI.patch
++wsh/0371-tests-qtest-test-explicit-primary-and-secondary-ASIs-a.patch
++wsh/0372-hw-audio-cs4231-raise-PI-with-the-PMI-when-the-last.patch
++wsh/0373-tests-qtest-test-the-CS4231-s-PI-at-the-end-of-the-l.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -84519,11 +84521,209 @@ index 0000000..592f3b0
 +     qtest_add_func("/sun4u/ffb/gouraud", test_gouraud);
 +     qtest_add_func("/sun4u/ffb/strip-fan", test_strip_fan);
 +     qtest_add_func("/sun4u/ffb/buffers", test_buffers);
-diff --git a/debian/patches/wsh/0390-hw-audio-cs4231-raise-PI-with-the-PMI-when-the-last.patch b/debian/patches/wsh/0390-hw-audio-cs4231-raise-PI-with-the-PMI-when-the-last.patch
+diff --git a/debian/patches/wsh/0370-target-sparc-let-an-explicit-primary-or-secondary-ASI.patch b/debian/patches/wsh/0370-target-sparc-let-an-explicit-primary-or-secondary-ASI.patch
+new file mode 100644
+index 0000000..c5577d6
+--- /dev/null
++++ b/debian/patches/wsh/0370-target-sparc-let-an-explicit-primary-or-secondary-ASI.patch
+@@ -0,0 +1,79 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] target/sparc: let an explicit primary or secondary ASI name
++ its context at TL > 0
++
++At TL > 0 the implicit ASI is the nucleus, but an explicit ASI_P or ASI_S
++(and their LE, twinx, block, short float, partial store and monitor
++forms) still names the primary or the secondary context (SPARC V9: only
++the implicit ASI becomes ASI_NUCLEUS at TL > 0). The translator kept
++the softmmu index of the trap level for them, the nucleus one, so such a
++load or store at TL > 0 went to context 0.
++
++Linux 2.4 depends on it: its fast TLB miss handlers load the user's PTE
++from the virtually mapped page table with ASI_S (D-TLB) and ASI_P
++(I-TLB) at TL 1, and the dtlb_backend handler at TL 2 maps that table in
++the context of the miss. Through the nucleus every such load missed in
++context 0 (trace: DMISS at 0xfffffffe00000000 context 0x0 from the
++handlers at TL 1), and the user's instruction fetch and load took I-TLB
++and D-TLB misses on one page in turn without end, although both TLBs
++held the page in the user's context. Aurora 1.0 (kernel 2.4.20) and
++SuSE 7.3 (2.4.14) on sun4u hung at 100% CPU in their first 32-bit
++program after the initrd's init (/sbin/loader, linuxrc). The guests
++that boot on sun4u (Debian's newer kernels, the BSDs, Solaris) don't
++depend on these ASIs at TL > 0, or not on a path that showed.
++
++An explicit primary ASI at TL > 0 now uses the kernel's primary index
++(the context 0 one while the primary context is 0, as at TL 0), an
++explicit secondary ASI the kernel's secondary index. ASI_PST*_P join the
++primary list, which they were missing from.
++
++Tested: sun4u-mmu-context-test's new tl1-asi case fails without this
++patch (step 1: ASI_P at TL 1 sees context 0's page) and passes with it.
++Aurora 1.0's installer (CD 1, sun4u, OpenBIOS) now gets past
++/sbin/loader to anaconda's language screen.
++
++Forwarded: no
++---
++ target/sparc/translate.c | 19 ++++++++++++++++++-
++ 1 file changed, 18 insertions(+), 1 deletion(-)
++
++diff --git a/target/sparc/translate.c b/target/sparc/translate.c
++index f41188c009..62fa89c33e 100644
++--- a/target/sparc/translate.c
+++++ b/target/sparc/translate.c
++@@ -1721,10 +1721,17 @@ static DisasASI resolve_asi(DisasContext *dc, int asi, MemOp memop)
++         case ASI_PST16_SL:
++         case ASI_PST32_S:
++         case ASI_PST32_SL:
+++            /*
+++             * An explicit secondary ASI names the secondary context at
+++             * any trap level; only the implicit ASI is the nucleus at
+++             * TL > 0.  Linux 2.4's TLB miss handlers load the virtually
+++             * mapped page table with ASI_S at TL 1.
+++             */
++             if (mem_idx == MMU_USER_IDX || mem_idx == MMU_USER_CTX0_IDX) {
++                 mem_idx = MMU_USER_SECONDARY_IDX;
++             } else if (mem_idx == MMU_KERNEL_IDX ||
++-                       mem_idx == MMU_KERNEL_CTX0_IDX) {
+++                       mem_idx == MMU_KERNEL_CTX0_IDX ||
+++                       mem_idx == MMU_NUCLEUS_IDX) {
++                 mem_idx = MMU_KERNEL_SECONDARY_IDX;
++             }
++             break;
++@@ -1740,6 +1747,16 @@ static DisasASI resolve_asi(DisasContext *dc, int asi, MemOp memop)
++         case ASI_FL16_P:
++         case ASI_FL16_PL:
++         case ASI_MON_P:
+++        case ASI_PST8_P:
+++        case ASI_PST8_PL:
+++        case ASI_PST16_P:
+++        case ASI_PST16_PL:
+++        case ASI_PST32_P:
+++        case ASI_PST32_PL:
+++            /* likewise, an explicit primary ASI names the primary context */
+++            if (mem_idx == MMU_NUCLEUS_IDX) {
+++                mem_idx = dc->pctx0 ? MMU_KERNEL_CTX0_IDX : MMU_KERNEL_IDX;
+++            }
++             break;
++         }
++         switch (asi) {
+diff --git a/debian/patches/wsh/0371-tests-qtest-test-explicit-primary-and-secondary-ASIs-a.patch b/debian/patches/wsh/0371-tests-qtest-test-explicit-primary-and-secondary-ASIs-a.patch
+new file mode 100644
+index 0000000..a79f108
+--- /dev/null
++++ b/debian/patches/wsh/0371-tests-qtest-test-explicit-primary-and-secondary-ASIs-a.patch
+@@ -0,0 +1,107 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test explicit primary and secondary ASIs at TL 1
++ on sun4u
++
++The PROM of sun4u-mmu-context-test loads through ASI_P and ASI_S at TL 1,
++after writes of nonzero contexts and of context 0 to the primary and the
++secondary context register, and through the implicit ASI there (the
++nucleus, context 0). Each load must see the page of the context it
++names. Without the previous patch the first ASI_P load at TL 1 sees
++context 0's page.
++
++Forwarded: no
++---
++ tests/qtest/sun4u-mmu-context-test.c | 45 +++++++++++++++++++++++++++++++++++-
++ 1 file changed, 44 insertions(+), 1 deletion(-)
++
++diff --git a/tests/qtest/sun4u-mmu-context-test.c b/tests/qtest/sun4u-mmu-context-test.c
++index 41ba51bab2..9dbe2ff23f 100644
++--- a/tests/qtest/sun4u-mmu-context-test.c
+++++ b/tests/qtest/sun4u-mmu-context-test.c
++@@ -20,6 +20,12 @@
++  * while the machine is saved to a file and loaded by another QEMU, then
++  * loads through that context and switches to context 0.
++  *
+++ * An explicit primary or secondary ASI names that context at any trap
+++ * level; only the implicit ASI is the nucleus at TL > 0. Linux 2.4's TLB
+++ * miss handlers load the virtually mapped page table with ASI_S (and
+++ * ASI_P) at TL 1: the PROM loads through ASI_P and ASI_S at TL 1, with a
+++ * nonzero context and with context 0, and through the implicit ASI.
+++ *
++  * Replacing a D-TLB entry (ASI_DTLB_DATA_ACCESS) must flush the softmmu
++  * translations made from it in every index, those of context 0 too: the
++  * PROM loads through context 0 at TL 0 (the context 0 indexes), points
++@@ -75,6 +81,7 @@
++ #define ASI_DMMU        0x58
++ #define ASI_DTLB_IN     0x5c
++ #define ASI_DTLB_ACCESS 0x5d
+++#define ASI_P           0x80
++ #define ASI_S           0x81
++ 
++ /* ASI_DMMU registers */
++@@ -158,7 +165,8 @@ static uint32_t ba_to(int from, int to)
++ #define RETL            0x81c3e008
++ 
++ /* The load functions at FUNC: %o0 = [VA] */
++-enum { LOAD_P, LOAD_S, LOAD_AIUP };
+++/* LOAD_P is the implicit ASI (the nucleus at TL 1), LOAD_PA ASI_P */
+++enum { LOAD_P, LOAD_S, LOAD_AIUP, LOAD_PA };
++ 
++ /*
++  * One step of the PROM: at trap level tl, write ctx to the context
++@@ -292,6 +300,8 @@ static char *write_prom(const Step *steps, int nsteps, const int *ctxs,
++     be[load_func(LOAD_S) + 1] = ldxa(L0, ASI_S, O0);
++     be[load_func(LOAD_AIUP)] = RETL;
++     be[load_func(LOAD_AIUP) + 1] = ldxa(L0, ASI_AIUP, O0);
+++    be[load_func(LOAD_PA)] = RETL;
+++    be[load_func(LOAD_PA) + 1] = ldxa(L0, ASI_P, O0);
++ 
++     /*
++      * Trap tables at TL 0 and TL>0: store the trap type + 1 (+ 0x200 at
++@@ -438,6 +448,38 @@ static void test_replace(void)
++     unlink(prom);
++ }
++ 
+++/*
+++ * Loads through ASI_P and ASI_S at TL 1 see the primary and the secondary
+++ * context, not the nucleus; the implicit ASI at TL 1 sees context 0
+++ */
+++static void test_tl1_asi(void)
+++{
+++    static const Step steps[] = {
+++        { 0, DMMU_PCTX, 2, LOAD_P, 2 },
+++        { 1, 0, 0, LOAD_PA, 2 },
+++        { 1, 0, 0, LOAD_P, 0 },
+++        { 1, DMMU_SCTX, 5, LOAD_S, 5 },
+++        { 1, 0, 0, LOAD_PA, 2 },
+++        { 1, DMMU_PCTX, 1, LOAD_PA, 1 },
+++        { 1, DMMU_SCTX, 0, LOAD_S, 0 },
+++        { 1, DMMU_PCTX, 0, LOAD_PA, 0 },
+++        { 1, DMMU_SCTX, 2, LOAD_S, 2 },
+++        { 1, DMMU_PCTX, 5, LOAD_PA, 5 },
+++        { 1, 0, 0, LOAD_P, 0 },
+++        { 0, 0, 0, LOAD_P, 5 },
+++        { 0, 0, 0, LOAD_S, 2 },
+++    };
+++    g_autofree char *prom = write_prom(steps, ARRAY_SIZE(steps), ctxs,
+++                                       ARRAY_SIZE(ctxs));
+++    QTestState *qts = qtest_initf("-machine sun4u -accel tcg -nodefaults "
+++                                  "-bios %s", prom);
+++
+++    wait_for(qts, RAM_DONE);
+++    check_loads(qts, steps, ARRAY_SIZE(steps));
+++    qtest_quit(qts);
+++    unlink(prom);
+++}
+++
++ static void migrate_to_file(QTestState *qts, const char *uri)
++ {
++     QDict *rsp;
++@@ -543,6 +585,7 @@ int main(int argc, char **argv)
++         qtest_add_func("sun4u-mmu-context/switch", test_switch);
++         qtest_add_func("sun4u-mmu-context/migration", test_migration);
++         qtest_add_func("sun4u-mmu-context/replace", test_replace);
+++        qtest_add_func("sun4u-mmu-context/tl1-asi", test_tl1_asi);
++     }
++     return g_test_run();
++ }
+diff --git a/debian/patches/wsh/0372-hw-audio-cs4231-raise-PI-with-the-PMI-when-the-last.patch b/debian/patches/wsh/0372-hw-audio-cs4231-raise-PI-with-the-PMI-when-the-last.patch
 new file mode 100644
 index 0000000..8b36093
 --- /dev/null
-+++ b/debian/patches/wsh/0390-hw-audio-cs4231-raise-PI-with-the-PMI-when-the-last.patch
++++ b/debian/patches/wsh/0372-hw-audio-cs4231-raise-PI-with-the-PMI-when-the-last.patch
 @@ -0,0 +1,167 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] hw/audio/cs4231: raise PI with the PMI when the last
@@ -84692,11 +84892,11 @@ index 0000000..8b36093
 +         NULL
 +     }
 + };
-diff --git a/debian/patches/wsh/0391-tests-qtest-test-the-CS4231-s-PI-at-the-end-of-the-l.patch b/debian/patches/wsh/0391-tests-qtest-test-the-CS4231-s-PI-at-the-end-of-the-l.patch
+diff --git a/debian/patches/wsh/0373-tests-qtest-test-the-CS4231-s-PI-at-the-end-of-the-l.patch b/debian/patches/wsh/0373-tests-qtest-test-the-CS4231-s-PI-at-the-end-of-the-l.patch
 new file mode 100644
 index 0000000..2eb32df
 --- /dev/null
-+++ b/debian/patches/wsh/0391-tests-qtest-test-the-CS4231-s-PI-at-the-end-of-the-l.patch
++++ b/debian/patches/wsh/0373-tests-qtest-test-the-CS4231-s-PI-at-the-end-of-the-l.patch
 @@ -0,0 +1,223 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] tests/qtest: test the CS4231's PI at the end of the last
