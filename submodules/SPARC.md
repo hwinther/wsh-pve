@@ -6483,15 +6483,21 @@ other agents' builds on the host:
 The installers, booted from their CDs (`sparc64-boot-cd.py` through `serve`, 512 MB, no disk, #807's
 0400 added), host CPU over 30 s at their first question:
 
-| Installer | Kernel | Loop (sampled PC, `x/i`) | Host CPU before |
-| --- | --- | --- | --- |
-| Debian 3.1 r8 netinst | 2.4.27 | the 2.4 wait with a `b top` after the calls, load at 0x41a530 | 100.5% |
-| Debian 4.0 r9 netinst | 2.6.18 | `ldx [%g6 + 8]; btst 8; be yield`, `ld tlb_type; cmp 3; bne top`, load at 0x418490 | 100.8% |
-| Ubuntu 9.04 server | 2.6.28 | `add %g6, 8, %o1; ldx [%o1]; and 8; brnz out; cmp %g2, 3; bne top`, load at 0x428128 | 100.0% |
+| Installer | Kernel | Loop (`x/i` at the sampled PC) | Matched | Host CPU before / with / off |
+| --- | --- | --- | --- | --- |
+| Debian 3.0 r6 CD 1 | 2.4.18 | a 2.4 wait (not disassembled) | `Linux 2.4`, load at 0x418530 | not run / 1.9% / not run |
+| Debian 3.1 r8 netinst | 2.4.27 | the 2.4 wait with a `b top` after the calls | `Linux 2.4`, load at 0x41a530 | 100.5 / 2.0% / not run |
+| Debian 4.0 r9 netinst | 2.6.18 | `ldx [%g6 + 8]; btst 8; be yield`, `ld tlb_type; cmp 3; bne top` | `Linux 2.6.18`, load at 0x418490 | 100.8 / 4.4-4.5% / not run |
+| Ubuntu 9.04 server | 2.6.28 | `add %g6, 8, %o1; ldx [%o1]; and 8; brnz out; cmp %g2, 3; bne top` | `Linux 2.6.28`, load at 0x428128 | 100.0 / 0.05-0.15 / 100.0% |
 
 "Before" is the build of 0001-0431 as first written (2.4.20's layout only), which matched none of them;
-0431 and 0432 were then extended to these three loops; `sun4u-idle-test` has each of them. The three
-CDs with the final build: not run yet (the lab's guest slot was taken by another job).
+0431 and 0432 were then extended to these loops, and `sun4u-idle-test` has each of them. Ubuntu's
+2.6.28 seems to stop its tick when idle (0.05-0.15% leaves room for hardly any interrupts). The
+installers answer keys with the halt on: after 150 s idle, Tab, Down and Up keys 3-5 s apart (Ubuntu 9
+boots, one of them by hand on through its menus; Debian 4.0 2). One of the 9 Ubuntu boots panicked at
+the first key after the idle minutes (`Unable to handle kernel NULL pointer dereference` in the idle
+task, `Attempted to kill the idle task!`; the installer's console level hid the register dump); the
+other 8 didn't, nor did 3 boots with `idle-halt=off`. Not explained and not reproduced since: open.
 
 Already covered, measured again: Debian 13 installed (Linux 7.0.12; the `Linux` layout, call at
 0x43aa40) 6.2% at the shell with the published +wsh91, clock drift -0.1 s, ten `sleep 1` 10.3 s, awk
@@ -6507,7 +6513,7 @@ cpu_use 60`): 20.1% over 60 s, 60 745 halts in that minute, the 0042 layout matc
 call at 0x10621c8`, register 16, offset 208, count 36). The same as with `fmd` off (20.6%): what is left
 is Tribblix's own work, not its idle loop. `idle-halt=off` wasn't run again for it.
 
-Not tried: Debian 3.0's 2.4.18, the Red Hat 6.x sparc trees on sun4u, OpenBSD 5.8 and 5.9, Solaris 7-10 updates other than the stored
+Not tried: the Red Hat 6.x sparc trees on sun4u, OpenBSD 5.8 and 5.9, Solaris 7-10 updates other than the stored
 disks' releases, and more than one CPU (QEMU's sun4u has one).
 
 **Stability** (NetBSD 11.1): 4 boots in a row of the same disk, each a new QEMU process, login,
