@@ -578,6 +578,6 @@ export async function pickComboEntry(page: Page, field: Locator, option: string)
   }).toPass({ timeout: 30_000 })
 }
 
-function escapeRegExp(text: string): string {
+export function escapeRegExp(text: string): string {
   return text.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`)
 }

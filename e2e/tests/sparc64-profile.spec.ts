@@ -3,6 +3,7 @@ import { expect, type Page, test } from '@playwright/test'
 import {
   addHardware,
   closeAddMenu,
+  escapeRegExp,
   NODE,
   openAddMenu,
   PASSWORD,
@@ -1183,8 +1184,10 @@ test.describe('web UI: sun4v-ldom', () => {
 
     // Options: only what applies to a logical domain
     await page.locator('.x-panel').getByText('Options', { exact: true }).first().click()
+    const optionRow = (name: string) =>
+      page.locator('.x-grid-cell-inner').filter({ hasText: new RegExp(`^${escapeRegExp(name)}$`) })
     for (const row of ['Name', 'Start at boot', 'OS Type', 'Freeze CPU at startup', 'Protection'])
-      await expect(page.getByText(row, { exact: true })).toBeVisible()
+      await expect(optionRow(row)).toBeVisible()
     for (const row of [
       'Boot Order',
       'Use tablet for pointer',
@@ -1200,7 +1203,7 @@ test.describe('web UI: sun4v-ldom', () => {
       'AMD SEV',
       'Intel TDX',
     ])
-      await expect(page.getByText(row, { exact: true })).toHaveCount(0)
+      await expect(optionRow(row)).toHaveCount(0)
   })
 })
 
