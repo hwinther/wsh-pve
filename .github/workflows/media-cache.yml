@@ -12,7 +12,7 @@ name: Media cache
 #   alpine  e2e.yml, job boot (pins and key in e2e/pve/boot-media.sh)
 #   netbsd  sparc-lab-netbsd.yml, job netbsd (pins in e2e/sparc/targets.py, MEDIA)
 #   doom    wisp-boot.yml, job boot; wisp-fb.yml restores it too (pins in e2e/wisp/doom/fetch.py)
-#   freedos 3dfx-dos.yml, sparc-lab-dos.yml and audio-matrix.yml, one entry for the three (pin in
+#   freedos 3dfx-dos.yml, sparc-lab-dos.yml, audio-matrix.yml and display-matrix.yml, one entry for all (pin in
 #           e2e/sparc/targets_dos.py, FREEDOS_ZIP; key from fetch_media.py --key)
 
 on:
@@ -117,7 +117,7 @@ jobs:
           key: netbsd-cd-${{ matrix.iso }}
 
   freedos:
-    name: FreeDOS 1.4 Floppy Edition (3dfx DOS, sparc lab DOS, audio matrix)
+    name: FreeDOS 1.4 Floppy Edition (3dfx DOS, sparc lab DOS, audio and display matrices)
     if: ${{ github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
