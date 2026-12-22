@@ -12,6 +12,8 @@ Runs inside the image of e2e/display/Dockerfile (the e2e PVE node plus the guest
   --only ID[,ID]   run only these cases; an ID may be a shell pattern ('dos-*': every direct DOS case)
   FREEDOS_ZIP      the FreeDOS 1.4 Floppy Edition zip (CI: from the Actions cache), checked against its pin
   FREEDOS_CACHE    otherwise where the pinned zip is downloaded to (default /var/cache/display-freedos)
+  REACTOS_ZIP      the ReactOS 0.4.16 release zip (CI: from the Actions cache), checked against its pin
+  REACTOS_CACHE    otherwise where it is downloaded to; the CD is unpacked there (default /var/cache/display-reactos)
   DISPLAY_LOGLEVEL the Linux guest's console log level (default 3; 7 shows the DRM drivers' messages)
 
 Guests (built by build-guests.sh, nothing installed). Each draws 16 colour bars (the CGA colours,
@@ -22,6 +24,11 @@ shots.CGA) in every mode it sets, says so on its serial port and waits for the h
          driver (DRIVERS) and kmstest (kmstest.c): the preferred mode, 640x480 and 1024x768 through
          KMS; on qxl2-4 then 2-4 heads at once (`kmstest heads N`); or instead of DRM an older fbdev
          driver (FB_CASES: cirrusfb, uvesafb, vesafb, vga16fb) and fbtest (fbtest.c)
+  reactos ReactOS 0.4.16's release CD (its live environment, nothing installed) and wintest.exe
+         (wintest.c) from a floppy, started through the Run dialog with keys (QMP send-key): the
+         mode the live system starts in, then 640x480, 800x600x16, 1024x768 and 1280x1024 through
+         ChangeDisplaySettings where the driver lists them (REACTOS_ADAPTER: which driver ReactOS
+         takes for each device)
 
 For each phase the harness takes a QMP screendump (what QEMU shows) and, directly on QEMU, a full
 frame from one VNC connection kept open for the whole run (rfb.py: Raw encoding, DesktopSize, as
@@ -31,7 +38,8 @@ list, or a KMS mode the connector doesn't offer, is a note, not a failure; a mod
 that then looks wrong is a failure.
 
 Through PVE each x86 value of `vga:` is set and `qm showcmd` must have the expected arguments
-(PVE_SHOWCMD); std, cirrus, vmware, qxl and virtio then run both guests with a real `qm start`,
+(PVE_SHOWCMD); std, cirrus, vmware, qxl and virtio then run both guests with a real `qm start`
+(std and qxl also ReactOS),
 qxl2-4 the Linux guest with its heads, with screendumps through qemu-server's QMP socket and the
 console as the web UI opens it (pveconsole.py): a VNC client through vncproxy and pveproxy's
 vncwebsocket with the ticket as VNC password, and on qxl* and virtio a SPICE client through
@@ -102,7 +110,9 @@ FB_CASES = [
     # vga16fb takes the card only in a 16-colour graphics mode the boot set: BIOS mode 12h (vga=0x112).
     # Known: Debian 13's 6.12 loads it, the boot sets mode 12h (screen_info: mode 0x12, isVGA 1) and
     # sysfb makes vga-framebuffer.0, but vga16fb doesn't take it (no /dev/fb0, nothing logged). The
-    # case passes while that holds and fails (to be updated) once it binds.
+    # case passes while that holds and fails (to be updated) once it binds: with trixie-backports'
+    # 7.3.4 it does (fb0 "VGA16 VGA", 640x480x4, the bars right in the screendump and VNC; checked
+    # by hand, 2026-12-22), so this is Debian 13's 6.12 kernel, not QEMU's VGA.
     {"id": "linux-fb-vga16fb", "vga": "std", "fb": "vga16fb", "drv": "vga", "boot_vga": "0x112",
      "boot_size": (640, 480), "args": ["-device", "VGA,id=vga"],
      "known_no_fb": "vga16fb doesn't bind to vga-framebuffer.0 on Debian 13's 6.12 (mode 12h set by the boot)"},
@@ -110,6 +120,17 @@ FB_CASES = [
 ] + [{"id": f"linux-fb-vesafb-{d['vga']}", "vga": d["vga"], "fb": "vesafb", "drv": "vesa",
       "boot_vga": "0x317", "boot_size": (1024, 768), "args": d["args"]} for d in DEVICES]
 CASES += [{"guest": "linux", **c} for c in FB_CASES]
+
+# ReactOS 0.4.16 (the live environment of its release CD) on each device. REACTOS_ADAPTER: the
+# adapter ReactOS reports (EnumDisplayDevices, spaces as _): its Bochs driver (bochsmp, PCI 1234:1111)
+# on the standard VGA, its VESA driver (vga.sys through the VBE BIOS) on the others, since it has no
+# Cirrus, VMware, QXL or virtio driver. The case fails, to be updated, when that changes.
+REACTOS_ADAPTER = {"std": "Bochs_Graphics_Adapter", "cirrus": "Generic_VESA_Adapter",
+                   "vmware": "Generic_VESA_Adapter", "qxl": "Generic_VESA_Adapter",
+                   "virtio": "Generic_VESA_Adapter"}
+CASES += [{"id": f"reactos-{d['vga']}", "guest": "reactos", **d} for d in DEVICES]
+REACTOS_ISO = "ReactOS-0.4.16-i386.iso"
+REACTOS_ISO_PIN = targets_dos.MEDIA[REACTOS_ISO]
 
 # Through qemu-server: what `qm showcmd` must have for each x86 value of vga (regexes); "run": the
 # guests that run through `qm start` too, with the console as the web UI opens it (VNC through
@@ -120,10 +141,10 @@ VNC_RX = r"-vnc '?unix:/var/run/qemu-server/\d+\.vnc,password=on'?"
 SPICE_RX = r"-spice '?tls-port=\d+,addr=127\.0\.0\.1,"
 QXL_RX = r"-device '?qxl-vga,id=vga,max_outputs=4,"
 PVE_SHOWCMD = {
-    "std": {"run": ("dos", "linux"), "showcmd": [r"-device '?VGA,id=vga,", VNC_RX], "absent": [r"-spice "]},
+    "std": {"run": ("dos", "linux", "reactos"), "showcmd": [r"-device '?VGA,id=vga,", VNC_RX], "absent": [r"-spice "]},
     "cirrus": {"run": ("dos", "linux"), "showcmd": [r"-device '?cirrus-vga,id=vga,", VNC_RX], "absent": [r"-spice "]},
     "vmware": {"run": ("dos", "linux"), "showcmd": [r"-device '?vmware-svga,id=vga,", VNC_RX], "absent": [r"-spice "]},
-    "qxl": {"run": ("dos", "linux"), "showcmd": [QXL_RX, SPICE_RX, VNC_RX],
+    "qxl": {"run": ("dos", "linux", "reactos"), "showcmd": [QXL_RX, SPICE_RX, VNC_RX],
             "absent": [r"-global '?qxl-vga\.ram_size"]},
     # qxl2-4 (two to four monitors): for a Linux (or "other") guest the same single qxl-vga
     # (max_outputs=4) with more memory; the guest turns 2-4 heads on
@@ -256,10 +277,138 @@ def linux_args(case, serial_args):
             "-append", append]
 
 
+def reactos_cd():
+    """The ReactOS 0.4.16 release CD, unpacked from the pinned release zip (REACTOS_ZIP, or
+    downloaded into REACTOS_CACHE) and checked against the CD's own pin (targets_dos.MEDIA)."""
+    cache = os.environ.get("REACTOS_CACHE", "/var/cache/display-reactos")
+    os.makedirs(cache, exist_ok=True)
+    iso = os.path.join(cache, REACTOS_ISO)
+    if fetch_media.tested(iso, REACTOS_ISO_PIN):
+        return iso
+    if os.environ.get("REACTOS_ZIP"):
+        zpath = fetch_media.checked(os.environ["REACTOS_ZIP"], fetch_media.REACTOS_ZIP_NAME)
+    else:
+        log(f"ReactOS zip in {cache} (downloaded when it isn't the pinned one)")
+        zpath = fetch_media.fetch(fetch_media.REACTOS_ZIP_NAME, cache)
+    with zipfile.ZipFile(zpath) as zf, zf.open(REACTOS_ISO) as src, open(iso + ".part", "wb") as dst:
+        shutil.copyfileobj(src, dst, 1 << 20)
+    os.replace(iso + ".part", iso)
+    if not fetch_media.tested(iso, REACTOS_ISO_PIN):
+        raise fetch_media.mismatch(iso, REACTOS_ISO, REACTOS_ISO_PIN)
+    return iso
+
+
+def make_wintest_floppy(path):
+    """A 1.44 MB FAT floppy with WINTEST.EXE (wintest.c), A: in the ReactOS guest."""
+    env = dict(os.environ, MTOOLS_SKIP_CHECK="1")
+    if os.path.exists(path):
+        os.unlink(path)
+    subprocess.run(["mformat", "-C", "-f", "1440", "-v", "WINTEST", "-i", path, "::"], check=True, env=env)
+    subprocess.run(["mcopy", "-i", path, os.path.join(GUESTS, "WINTEST.EXE"), "::/WINTEST.EXE"], check=True, env=env)
+    return path
+
+
+def reactos_args(serial_args, iso, floppy):
+    """The ReactOS guest's arguments: 1 GB, its CD first (the boot loader's default after 3 s is
+    the live environment), the floppy with wintest."""
+    return ["-m", "1024", *serial_args,
+            "-drive", f"if=ide,index=2,media=cdrom,readonly=on,file={iso}",
+            "-drive", f"if=floppy,index=0,format=raw,readonly=on,file={floppy}", "-boot", "d"]
+
+
 def guest_timeout(case, kvm):
     if case["guest"] == "dos":
         return 240
+    if case["guest"] == "reactos":
+        return 300 if kvm else 1200
     return 180 if kvm else 480
+
+
+# ---------------------------------------------------------------------------------------------
+# ReactOS: from the boot to wintest by keys
+
+# US keyboard: the characters of WINTEST_RUN that aren't a qcode of their own
+QCODE_CHARS = {":": ["shift", "semicolon"], "\\": ["backslash"], ".": ["dot"]}
+WINTEST_RUN = "a:\\wintest.exe"
+
+
+def send_keys(qmp_path, *combos):
+    for c in combos:
+        qmp(qmp_path, "send-key", {"keys": [{"type": "qcode", "data": k} for k in c.split("+")]})
+        time.sleep(0.15)
+
+
+def type_text(qmp_path, text):
+    for ch in text:
+        send_keys(qmp_path, "+".join(QCODE_CHARS.get(ch, [ch])))
+
+
+def moved(a, b):
+    """Whether two screendumps differ in more than a few pixels (a caret), by a sample of them."""
+    if a is None or b is None or a[:2] != b[:2]:
+        return True
+    if a[2] == b[2]:
+        return False
+    pa, pb = a[2], b[2]
+    step = 3 * 7
+    diff = sum(1 for i in range(0, len(pa), step) if pa[i:i + 3] != pb[i:i + 3])
+    return diff > len(pa) // step // 1000
+
+
+def settled(qmp_path, path, serial, deadline, still=3.0):
+    """Wait until the screen holds still for `still` seconds in a graphics mode (not the boot
+    loader's 720x400 text): True; False at the deadline or when the guest speaks on COM1."""
+    last, since = None, time.time()
+    while time.time() < deadline:
+        if serial.pending():
+            return False
+        try:
+            qmp(qmp_path, "screendump", {"filename": path})
+            pic = shots.read_ppm(path)
+        except (OSError, RuntimeError, ValueError):
+            pic = None
+        if pic is None or pic[:2] == (720, 400) or moved(last, pic):
+            since = time.time()
+        elif time.time() - since >= still:
+            return True
+        last = pic
+        time.sleep(0.5)
+    return False
+
+
+def start_wintest(qmp_path, d, serial, deadline):
+    """Bring the live CD from its boot to wintest. On the welcome dialog Enter twice (the language
+    page's Next, then the focused "Run ReactOS Live CD"), then on the desktop Win+R and
+    A:\\WINTEST.EXE. Enter is the only key sent before the desktop: Alt+N on the second page would be
+    "Install ReactOS". The Run dialog is tried three times before the welcome keys are sent again,
+    as long as the guest stays silent on COM1. Returns the number of Run tries; RuntimeError when
+    wintest never spoke (the last screen is start.ppm)."""
+    shot = os.path.join(d, "start.ppm")
+    tries = 0
+    while time.time() < deadline and not serial.pending():
+        # the welcome dialog: the first screen that holds still for 5 s after the boot's
+        if not settled(qmp_path, shot, serial, deadline, still=5.0):
+            break
+        send_keys(qmp_path, "ret")
+        time.sleep(3)
+        send_keys(qmp_path, "ret")
+        for _ in range(3):
+            if not settled(qmp_path, shot, serial, min(deadline, time.time() + 60), still=4.0):
+                break
+            tries += 1
+            send_keys(qmp_path, "meta_l+r")
+            time.sleep(2)
+            send_keys(qmp_path, "home", "shift+end")
+            type_text(qmp_path, WINTEST_RUN)
+            send_keys(qmp_path, "ret")
+            t = time.time()
+            while time.time() - t < 20 and time.time() < deadline and not serial.pending():
+                time.sleep(0.2)
+            if serial.pending():
+                break
+    if not serial.pending():
+        raise RuntimeError(f"wintest never spoke on COM1 ({tries} tries; last screen start.ppm)")
+    return tries
 
 
 # ---------------------------------------------------------------------------------------------
@@ -392,6 +541,10 @@ class Serial:
         self.got.append(line)
         return line
 
+    def pending(self):
+        """Whether the guest has sent anything not read as a line yet."""
+        return bool(self.buf) or self._recv(0)
+
     def go_on(self):
         self.s.setblocking(True)
         self.s.sendall(b"\n")
@@ -436,24 +589,23 @@ def expectation(guest, f, boot_size=None):
             return {"size": None, "skip": f"mode info {f.get('info')}"}
         if f.get("set") != "004F":
             return {"size": None, "skip": f"not set: {f.get('set')}"}
-        # The size comes from the VESA mode number, the guest's line only confirms it: QEMU's
-        # chardev logfile, which the harness reads, doubled a byte the socket refused with EAGAIN
-        # (the 16550 sends it again; fixed by pve-qemu's wsh/0394, not yet in the published
-        # package), and DISPTEST.COM up to its tick-based wait gave up on a byte when THRE came
-        # late ("pitch=0228h=01E0", "hh=01E0"), so a damaged line is a note, not a wrong expectation.
+        # The size the VESA mode number gives, which the guest's line has to confirm. Stage 1 and 2
+        # let a damaged line through as a note: QEMU's chardev logfile doubled a byte the socket
+        # refused with EAGAIN and DISPTEST.COM gave up on bytes when THRE came late. With pve-qemu's
+        # wsh/0394 published (11.1.3-4+wsh102) and DISPTEST.COM waiting on BIOS ticks, a line that
+        # disagrees with its mode number is a failure.
         w, h, bpp = VBE_MODES.get(hexint(phase[3:]), (None, None, None))
         rw, rh, rows = hexint(f.get("w")), hexint(f.get("h")), hexint(f.get("rows"))
-        note = None
         if w is None:
             w, h = rw, rh
         elif (rw, rh) != (w, h):
-            note = f"damaged COM1 line (w={f.get('w')} h={f.get('h')}), size from the mode number"
+            return {"size": None, "fail": f"COM1 line says w={f.get('w')} h={f.get('h')}, not {w}x{h} for {phase}"}
         if w and h and (rows is None or rows > h):
             pitch = hexint(f.get("pitch"))
             pitch = pitch if pitch and pitch >= w * bpp else w * bpp
             rows = min(0xFFFF // pitch, h)
         return {"size": (w, h) if w and h else None, "bars": bool(rows), "rows": (0, rows - 1) if rows else None,
-                "skip": None, "note": note}
+                "skip": None}
     if phase.startswith("kms"):
         if f.get("set") != "0":
             return {"size": None, "fail": f"SETCRTC {f.get('set')}"}
@@ -463,6 +615,18 @@ def expectation(guest, f, boot_size=None):
             return {"size": None, "fail": f"{f.get('heads')} heads, SETCRTC {f.get('set')}"}
         return {"size": (int(f["w"]), int(f["h"])), "bars": True, "heads": int(f["heads"]), "rows": None,
                 "skip": None}
+    if phase.startswith("win"):
+        # wintest.c: set=cur (the mode the system started in), absent (not listed), or
+        # ChangeDisplaySettings's result for want=WxHxBPP
+        st, want = f.get("set"), f.get("want", "")
+        if st == "absent":
+            return {"size": None, "skip": f"{want} not listed"}
+        if st not in ("cur", "0"):
+            return {"size": None, "fail": f"{want} listed, but ChangeDisplaySettings {st}"}
+        got = f"{f.get('w')}x{f.get('h')}x{f.get('bpp')}"
+        if st == "0" and got != want:
+            return {"size": None, "fail": f"{want} set (0), but the mode is {got}"}
+        return {"size": (int(f["w"]), int(f["h"])), "bars": True, "rows": None, "skip": None}
     if phase.startswith("fb"):
         if f.get("set") != "0":
             why = "kept its mode" if f.get("set") == "kept" else f"refused ({f.get('set')})"
@@ -534,6 +698,8 @@ def drive(case, d, serial, alive, screendump, vnc, timeout):
         lines.append(line)
         if line.startswith(("DISPTEST: done", "DISPLAYTEST done")):
             finished = True
+            if case["guest"] == "reactos":
+                break  # wintest doesn't power off; the harness stops the VM
             continue
         if not line.endswith(" ready"):
             continue
@@ -592,6 +758,26 @@ def judge_case(case, phases, lines, finished, run):
                         notes.append(f"{p['phase']} not offered")
         else:
             notes.append("no VBE information line")
+    elif case["guest"] == "reactos":
+        info = next((l for l in lines if l.startswith("DISPLAYTEST win ")), None)
+        win = [p for p in phases if p["phase"].startswith("win")]
+        if "win0" not in names:
+            ok = False
+            notes.append("no phase win0")
+        if info:
+            fi = fields(info)
+            adapter, want = fi.get("device", "?"), REACTOS_ADAPTER.get(case["vga"])
+            modes = [m for m in fi.get("modes", "").split(",") if m]
+            notes.append(f"{adapter}: {len(modes)} modes, "
+                         + ", ".join(f"{fields(p['line']).get('w')}x{fields(p['line']).get('h')}x"
+                                     f"{fields(p['line']).get('bpp')}" for p in win if not p.get("skipped"))
+                         + "".join(f"; {p['skipped']}" for p in win if p.get("skipped")))
+            if want and adapter != want:
+                ok = False
+                notes.append(f"expected the adapter {want}: update REACTOS_ADAPTER")
+        else:
+            ok = False
+            notes.append("no adapter line from wintest")
     else:
         if "text" not in names:
             ok = False
@@ -755,6 +941,7 @@ def spice_result(spice, phases, heads=None):
 def run_direct(cases, out):
     kvm = kvm_usable()
     floppy = None
+    reactos = None  # (cd, wintest floppy)
     results = []
     for case in cases:
         d = os.path.join(out, case["id"])
@@ -762,10 +949,12 @@ def run_direct(cases, out):
         os.makedirs(d)
         if case["guest"] == "dos" and floppy is None:
             floppy = make_dos_floppy(os.path.join(out, "disptest-floppy.img"))
+        if case["guest"] == "reactos" and reactos is None:
+            reactos = (reactos_cd(), make_wintest_floppy(os.path.join(out, "wintest-floppy.img")))
         sock = {k: os.path.join(d, f"{k}.sock") for k in ("qmp", "vnc", "serial")}
         serial_args = ["-chardev", f"socket,id=ser0,path={sock['serial']},server=on,wait=off,logfile={d}/console.log",
                        "-serial", "chardev:ser0"]
-        accel = "kvm:tcg" if kvm and case["guest"] == "linux" else "tcg"
+        accel = "kvm:tcg" if kvm and case["guest"] in ("linux", "reactos") else "tcg"
         spice_sock = os.path.join(d, "spice.sock")
         argv = [QEMU, "-machine", f"pc,accel={accel}", "-nodefaults", "-no-reboot", "-display", "none",
                 "-vnc", f"unix:{sock['vnc']}", "-qmp", f"unix:{sock['qmp']},server=on,wait=off", *case["args"]]
@@ -774,6 +963,8 @@ def run_direct(cases, out):
         if case["guest"] == "dos":
             argv += ["-cpu", "pentium", "-m", "32", *serial_args,
                      "-drive", f"if=floppy,index=0,format=raw,file={floppy},readonly=on", "-boot", "a"]
+        elif case["guest"] == "reactos":
+            argv += reactos_args(serial_args, *reactos)
         else:
             argv += linux_args(case, serial_args)
         log(f"== {case['id']}")
@@ -790,10 +981,20 @@ def run_direct(cases, out):
             vnc = vnc_connect(sock["vnc"], r)
             if SPICE:
                 spice = spice_start(spice_sock, os.path.join(d, "spice.jsonl"))
+            timeout = guest_timeout(case, accel != "tcg")
+            if case["guest"] == "reactos":
+                r["start_tries"] = start_wintest(sock["qmp"], d, serial, t0 + timeout)
+                r["started_s"] = round(time.time() - t0, 1)
+                r.setdefault("notes", []).append(f"wintest after {r['started_s']} s ({r['start_tries']} tries)")
             phases, lines, finished = drive(
                 case, d, serial, lambda: p.poll() is None,
                 lambda path: qmp(sock["qmp"], "screendump", {"filename": path}), vnc,
-                guest_timeout(case, accel != "tcg"))
+                max(30, t0 + timeout - time.time()))
+            if case["guest"] == "reactos" and p.poll() is None:
+                try:
+                    qmp(sock["qmp"], "quit")
+                except (OSError, RuntimeError):
+                    pass
             try:
                 p.wait(timeout=30)
                 timed_out = False
@@ -837,16 +1038,18 @@ def qm(*a, check=True, timeout=120):
 
 
 PVE_FLOPPY_DIR = "/var/lib/vz/template/floppy"
+PVE_ISO_DIR = "/var/lib/vz/template/iso"
 
 
 def pve_prepare():
     if not os.path.exists("/run/pve-e2e-ready"):
         raise RuntimeError("the PVE node isn't up (/run/pve-e2e-ready missing)")
     os.makedirs(PVE_FLOPPY_DIR, exist_ok=True)
+    os.makedirs(PVE_ISO_DIR, exist_ok=True)
     cfg = sh("pvesh", "get", "/storage/local", "--output-format", "json")
     types = set(json.loads(cfg).get("content", "").split(","))
-    if "floppy" not in types:
-        sh("pvesm", "set", "local", "--content", ",".join(sorted((types - {""}) | {"floppy"})))
+    if not {"floppy", "iso"} <= types:
+        sh("pvesm", "set", "local", "--content", ",".join(sorted((types - {""}) | {"floppy", "iso"})))
 
 
 def pve_showcmd(value, vmid, d):
@@ -912,7 +1115,7 @@ def run_pve(values, out, hit=lambda cid: True):
     kvm = kvm_usable()
     api = pveconsole.Api(PVE_API, "root@pam", PVE_PASSWORD)
     results = []
-    floppy = None
+    floppy = wintest = None
     vmid = 9200
     for value in values:
         spec = PVE_SHOWCMD[value]
@@ -942,7 +1145,7 @@ def run_pve(values, out, hit=lambda cid: True):
                 if guest:
                     case = {"id": cid, "guest": guest, "vga": value.rstrip("234") if spec.get("heads") else value,
                             "heads": spec.get("heads")}
-                    use_kvm = kvm and guest == "linux"
+                    use_kvm = kvm and guest in ("linux", "reactos")
                     r["accel"] = "kvm" if use_kvm else "tcg"
                     sock = os.path.join(d, "serial.sock")
                     serial_args = ["-chardev", f"socket,id=wshser0,path={sock},server=on,wait=off,logfile={d}/console.log",
@@ -953,6 +1156,15 @@ def run_pve(values, out, hit=lambda cid: True):
                         qm("set", str(vmid), "--memory", "32", "--cpu", "pentium", "--floppy0",
                            "local:floppy/disptest.img", "--boot", "order=floppy0",
                            "--args", " ".join(shlex.quote(x) for x in serial_args))
+                    elif guest == "reactos":
+                        if wintest is None:
+                            iso = reactos_cd()
+                            if not os.path.exists(os.path.join(PVE_ISO_DIR, REACTOS_ISO)):
+                                os.symlink(iso, os.path.join(PVE_ISO_DIR, REACTOS_ISO))
+                            wintest = make_wintest_floppy(os.path.join(PVE_FLOPPY_DIR, "wintest.img"))
+                        qm("set", str(vmid), "--memory", "1024", "--kvm", "1" if use_kvm else "0",
+                           "--ide2", f"local:iso/{REACTOS_ISO},media=cdrom", "--floppy0", "local:floppy/wintest.img",
+                           "--boot", "order=ide2", "--args", " ".join(shlex.quote(x) for x in serial_args))
                     else:
                         g = linux_args(case, serial_args)
                         qm("set", str(vmid), "--memory", "256", "--kvm", "1" if use_kvm else "0",
@@ -962,14 +1174,20 @@ def run_pve(values, out, hit=lambda cid: True):
                     serial = Serial(sock, os.path.join(d, "console.log"))
                     vnc, spice = pve_console(api, vmid, value, d, r)
                     qmp_path = f"/var/run/qemu-server/{vmid}.qmp"
+                    timeout = guest_timeout(case, use_kvm)
                     try:
+                        if guest == "reactos":
+                            tries = start_wintest(qmp_path, d, serial, t0 + timeout)
+                            r["notes"].append(f"wintest after {round(time.time() - t0, 1)} s ({tries} tries)")
                         phases, lines, finished = drive(
                             case, d, serial,
                             lambda: "status: running" in qm("status", str(vmid), check=False),
                             lambda path: qmp(qmp_path, "screendump", {"filename": path}), vnc,
-                            guest_timeout(case, use_kvm))
+                            max(30, t0 + timeout - time.time()))
                     finally:
                         serial.close()
+                    if guest == "reactos":
+                        qm("stop", str(vmid), check=False)
                     t = time.time()
                     while time.time() - t < 30 and "status: stopped" not in qm("status", str(vmid), check=False):
                         time.sleep(1)

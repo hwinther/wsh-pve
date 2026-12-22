@@ -159,10 +159,11 @@ class Phases(unittest.TestCase):
         self.assertEqual((e["size"], e["rows"]), ((640, 480), (0, 101)))
         damaged = ("DISPTEST phase=vbe0101 set=004F info=004F attr=00BB win=A000 gran=0040 pitch=0228h=01E0 "
                    "bpp=08 rows=0066 ready")
+        # a line that disagrees with its mode number fails (no tolerance since wsh/0394 is published)
         e = display_matrix.expectation("dos", display_matrix.fields(damaged))
-        self.assertEqual((e["size"], e["rows"]), ((640, 480), (0, 101)))
-        self.assertIn("damaged", e["note"])
-        e = display_matrix.expectation("dos", display_matrix.fields(damaged.replace(" rows=0066", "")))
+        self.assertIsNone(e["size"])
+        self.assertIn("w=", e["fail"])
+        e = display_matrix.expectation("dos", display_matrix.fields(line.replace(" rows=0066", "")))
         self.assertEqual(e["rows"], (0, 101))
         e = display_matrix.expectation("dos", display_matrix.fields("DISPTEST phase=vbe0117 set=014F info=014F ready"))
         self.assertIsNone(e["size"])
@@ -192,6 +193,30 @@ class Phases(unittest.TestCase):
         # vesafb: the boot console is the VBE mode, not VGA text
         e = display_matrix.expectation("linux", display_matrix.fields("DISPLAYTEST phase=text ready"), (1024, 768))
         self.assertEqual((e["size"], e["bars"]), ((1024, 768), False))
+
+    def test_reactos_lines(self):
+        f = display_matrix.fields
+        e = display_matrix.expectation("reactos", f("DISPLAYTEST phase=win0 want=cur w=800 h=600 bpp=32 set=cur ready"))
+        self.assertEqual((e["size"], e["bars"]), ((800, 600), True))
+        e = display_matrix.expectation("reactos", f(
+            "DISPLAYTEST phase=win3 want=1024x768x24 w=1024 h=768 bpp=24 set=0 ready"))
+        self.assertEqual(e["size"], (1024, 768))
+        # not listed: a note; listed but refused, or "set" in another mode: a failure
+        e = display_matrix.expectation("reactos", f("DISPLAYTEST phase=win2 want=800x600x16 set=absent ready"))
+        self.assertIn("not listed", e["skip"])
+        e = display_matrix.expectation("reactos", f(
+            "DISPLAYTEST phase=win2 want=800x600x16 w=800 h=600 bpp=32 set=-2 ready"))
+        self.assertTrue(e["fail"])
+        e = display_matrix.expectation("reactos", f(
+            "DISPLAYTEST phase=win3 want=1024x768x32 w=800 h=600 bpp=32 set=0 ready"))
+        self.assertTrue(e["fail"])
+
+    def test_moved(self):
+        a = bars(160, 100)
+        self.assertFalse(display_matrix.moved(a, a))
+        self.assertTrue(display_matrix.moved(a, bars(160, 50)))
+        self.assertTrue(display_matrix.moved(None, a))
+        self.assertTrue(display_matrix.moved(a, (160, 100, bytes(160 * 100 * 3))))
 
     def test_judge_heads(self):
         line = "DISPLAYTEST phase=heads2 w=64 h=4 heads=2 set=0 dirty=0 ready"

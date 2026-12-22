@@ -9,9 +9,10 @@
 #   docker build -f e2e/display/Dockerfile --build-arg PVE_IMAGE=wsh-pve-e2e:local -t wsh-display .
 #
 # The guests are built from Debian packages and this directory only (build-guests.sh): the DOS test
-# program (nasm), Debian's kernel and busybox, kmstest (gcc). FreeDOS is given at run time
-# (FREEDOS_ZIP; CI restores it from the Actions cache) or downloaded by URL and sha256, as in the
-# audio matrix (e2e/audio): the pins and the download are e2e/sparc's.
+# program (nasm), Debian's kernel and busybox, kmstest (gcc), wintest.exe for ReactOS (mingw-w64).
+# FreeDOS and the ReactOS CD are given at run time (FREEDOS_ZIP, REACTOS_ZIP; CI restores them from
+# the Actions cache) or downloaded by URL and sha256, as in the audio matrix (e2e/audio): the pins and
+# the download are e2e/sparc's.
 ARG PVE_IMAGE=wsh-pve-e2e:local
 ARG GUEST_BASE=debian:13
 
@@ -19,9 +20,10 @@ FROM ${GUEST_BASE} AS guests
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
     && apt-get install --no-install-recommends --assume-yes nasm gcc libc6-dev linux-libc-dev \
-        linux-image-amd64 busybox-static kmod cpio gzip xz-utils zstd v86d \
+        linux-image-amd64 busybox-static kmod cpio gzip xz-utils zstd v86d gcc-mingw-w64-i686-win32 \
     && rm -rf /var/lib/apt/lists/*
-COPY e2e/display/disptest.asm e2e/display/kmstest.c e2e/display/fbtest.c e2e/display/guest-init.sh e2e/display/build-guests.sh /src/
+COPY e2e/display/disptest.asm e2e/display/kmstest.c e2e/display/fbtest.c e2e/display/wintest.c e2e/display/guest-init.sh \
+    e2e/display/build-guests.sh /src/
 RUN sh /src/build-guests.sh /guests
 
 FROM ${PVE_IMAGE}
