@@ -237,8 +237,12 @@ qemu-dbus-input --vmid 130                                                 # inp
 - **`qemudbusaudiosrc`** gives the guest's playback as raw PCM as QEMU sends it (48 kHz signed
   16-bit stereo with qemu-server's audio driver `dbus`), in 10 ms buffers. QEMU passes the guest
   mixer's volume and mute separately; the element applies them (`apply-volume=false` passes the
-  samples as they are). QEMU sends nothing while the guest plays nothing; the element fills that
-  with silence in real time (`silence=false` doesn't), so the stream has no gaps and its timestamps
+  samples as they are). A listener that registers while the guest has muted its codec gets that
+  mute with the stream (pve-qemu `wsh/0540`; before it a new listener played everything at full
+  volume until the guest changed the volume again, so a fresh `gst-launch` could hear sound a
+  running Wolf session, which had the mute, kept silent). QEMU sends nothing while the guest
+  plays nothing; the element fills that with silence in real time (`silence=false` doesn't), so
+  the stream has no gaps and its timestamps
   run on without jumping back: a gap made Wolf's `audiorate` push the whole pause as silence at
   once when the sound came, and the leaky queue before it dropped the sound's start meanwhile.
   `reconnect=true` works as for `qemudbussrc`: silence goes on while the VM is stopped, and the
