@@ -66,20 +66,26 @@ def limit_zfs_aggregation(m):
 
 
 def power_off(m):
-    """`init 5` (OpenBIOS powers sun4u off when the guest asks it to); returns the host seconds until
-    QEMU ended."""
+    """`poweroff` (OpenBIOS powers sun4u off when the guest asks it to); returns the host seconds until
+    QEMU ended.
+
+    Not `init 5`: SMF's shutdown takes 10-13 minutes under TCG (services killed only when their stop
+    methods time out) and hung twice, after `... system services are now being stopped` (a UFS
+    first boot, and the weekly boot test of the stored ZFS disk on 2026-12-20): nothing for 30
+    minutes with the CPU in the kernel's idle loop. `poweroff` skips the SMF shutdown (it stops the
+    restarters, kills the processes, syncs and calls uadmin): 1.5-2 minutes, and the next boot finds
+    the pool healthy (submodules/SPARC.md, "Tribblix on sun4u")."""
     t0 = time.time()
-    m.send("sync; init 5\r")
+    m.send("sync; poweroff\r")
     try:
-        code = m.wait_exit(1800)  # services time out on the way down under TCG: 3.5-12.5 min seen
+        code = m.wait_exit(900)
     except Exception:
-        # one UFS first boot printed nothing for 30 minutes after "70 system services are now being
-        # stopped" (submodules/SPARC.md, "Tribblix on sun4u"): keep the CPU's state for next time
+        # keep the CPU's state if it ever stops on the way down
         try:
             m.log("info registers:\n" + m.hmp("info registers"))
         except Exception as e:
             m.log(f"info registers failed: {type(e).__name__}: {e}")
         raise
     if code != 0:
-        raise AssertionError(f"QEMU exited with {code} after init 5")
+        raise AssertionError(f"QEMU exited with {code} after poweroff")
     return time.time() - t0

@@ -52,6 +52,12 @@ wsh-wolf \- Wolf of the wsh-wolf package in a streaming container: status, VMs, 
 .RB [ \-\-output\-format
 .IR FORMAT ]
 .br
+.B wsh-wolf names
+.IR VMID = NAME ...
+.RB [ \-\-restart ]
+.RB [ \-\-output\-format
+.IR FORMAT ]
+.br
 .BR "wsh-wolf start" | stop | restart
 .RB [ \-\-output\-format
 .IR FORMAT ]
@@ -138,6 +144,17 @@ Removes the VMs from WOLF_VMIDS; one that isn't listed is only noted.
 as for
 .BR add-vm ;
 with no VM left, Wolf is stopped and the unit doesn't start it.
+.TP
+.BI names " VMID=NAME..."
+Saves each VM's NAME for its app's title while its bus can't give one, as
+.B add-vm VMID=NAME
+does, without changing WOLF_VMIDS or checking a bus; a name for a VM that isn't listed is kept
+for when it is. NAME comes from the VM's configuration on the node, which this container can't
+read: the node's Streaming panel runs it with the node's VMs with the D-Bus display before it
+adds a VM or starts or restarts Wolf, so a VM that was stopped when Wolf started still gets its
+name.
+.B \-\-restart
+restarts Wolf when a listed VM's app has another title.
 .TP
 .BR start ", " stop ", " restart
 systemctl start, stop or restart wsh\-wolf.service, refused while a hand-made Wolf is in the
