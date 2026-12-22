@@ -414,7 +414,7 @@ merged; what is left of them is item 2 under "Next".
      monitor (`qm showcmd`). fbdev: `cirrusfb`, `uvesafb` (Debian's `v86d`) and `vesafb` (on all
      five devices, `vga=0x317`) pass; Debian 13's `vga16fb` does not bind after the boot set mode
      12h (recorded as known). The COM1 damage: QEMU logged a byte the socket refused with `EAGAIN`
-     and again when the 16550 sent it (pve-qemu `wsh/0480`, qtest `wsh/0481`), and `DISPTEST.COM`
+     and again when the 16550 sent it (pve-qemu `wsh/0394`, qtest `wsh/0395`), and `DISPTEST.COM`
      dropped bytes after a count of `THRE` polls (now BIOS ticks); the harness reads the socket
      promptly. Stage 3: ReactOS 0.4.16 (free media, already a lab target) as a Windows-like guest
      in CI (needs the owner's go for the download); SPICE asking for more monitors through

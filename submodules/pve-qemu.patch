@@ -70,10 +70,10 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index bc240a0..1fd32a2 100644
+index bc240a0..8faf0c0 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
-@@ -73,3 +73,318 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
+@@ -73,3 +73,320 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
  pve/0060-PVE-backup-vma-reader-fix-verbose-restore-of-disks-b.patch
  pve/0061-PVE-backup-vma-reader-keep-vmstate-data-at-its-offse.patch
  pve/0062-PVE-backup-pbs-process-chunks-in-parallel.patch
@@ -390,8 +390,10 @@ index bc240a0..1fd32a2 100644
 +wsh/0389-tests-qtest-test-the-Solaris-2.5.1-2.6-and-Linux-2.4.patch
 +wsh/0390-hw-audio-sun-dbri-carry-the-ISDN-B-channels.patch
 +wsh/0391-tests-qtest-test-the-DBRI-s-ISDN-B-channels.patch
-+wsh/0480-chardev-don-t-log-bytes-a-backend-refused-with-EAGAI.patch
-+wsh/0481-tests-qtest-test-a-serial-logfile-with-a-stalled-soc.patch
++wsh/0392-hw-audio-sun-dbri-send-the-exchange-ACT_IND-once-the.patch
++wsh/0393-tests-qtest-test-the-DBRI-s-ISDN-line-from-the-excha.patch
++wsh/0394-chardev-don-t-log-bytes-a-backend-refused-with-EAGAI.patch
++wsh/0395-tests-qtest-test-a-serial-logfile-with-a-stalled-soc.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -91468,218 +91470,598 @@ index 0000000..d4cc35c
 ++    qtest_add_func("/sun4m/dbri-isdn/b-phsock", test_b_phsock);
 +     return g_test_run();
 + }
-diff --git a/debian/patches/wsh/0480-chardev-don-t-log-bytes-a-backend-refused-with-EAGAI.patch b/debian/patches/wsh/0480-chardev-don-t-log-bytes-a-backend-refused-with-EAGAI.patch
+diff --git a/debian/patches/wsh/0392-hw-audio-sun-dbri-send-the-exchange-ACT_IND-once-the.patch b/debian/patches/wsh/0392-hw-audio-sun-dbri-send-the-exchange-ACT_IND-once-the.patch
 new file mode 100644
-index 0000000..eb24bd8
+index 0000000..429fb76
 --- /dev/null
-+++ b/debian/patches/wsh/0480-chardev-don-t-log-bytes-a-backend-refused-with-EAGAI.patch
-@@ -0,0 +1,46 @@
++++ b/debian/patches/wsh/0392-hw-audio-sun-dbri-send-the-exchange-ACT_IND-once-the.patch
+@@ -0,0 +1,142 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
-+Subject: [PATCH] chardev: don't log bytes a backend refused with EAGAIN
++Subject: [PATCH] hw/audio/sun-dbri: send the exchange ACT_IND once the TE is in F7
 +
-+qemu_chr_write_buffer() logs the whole buffer when the backend returns
-+an error, on the assumption that the caller won't write it again.  That
-+holds for a fatal error, not for EAGAIN: a 16550 (hw/char/serial.c)
-+keeps the byte in its transmit shift register, adds a watch and writes
-+the same byte again once the backend can take it.  The byte is then
-+logged twice, once for the EAGAIN and once when it is written.
++The exchange's NT on the PH-socket reached G3 on the TE's INFO 3 and sent
++ACT_IND at once, a step (1 ms) before the TE saw INFO 4 and went to F7.
++An exchange sends as soon as it hears ACT_IND when it activated the line
++itself: the SETUP of a call to the terminal, or TEI management. The TE
++takes no frame before F7, and Solaris 2.6's dbri gives the D channel's
++receive pipe its descriptors only when the F7 interrupt comes (it takes
++them away at every deactivation), so such a first frame was lost: "no
++receive descriptor" in the trace, with a network-side TEI removal sent
++right after activation.
 +
-+Seen with a socket chardev and logfile=: the guest writes one byte at a
-+time, each a socket buffer of its own, so a peer that reads every 50 ms
-+fills the send buffer after about 280 bytes.  The logfile then shows a
-+doubled character at each stall ("0179" as "01799") while the socket
-+gets every byte once.  Tools that read the logfile, such as test
-+harnesses, see corrupted lines.
++ACT_IND now goes to the exchange once its NT is in G3 and the TE in F7,
++and 10 ms of virtual time later: a real network's first frame takes at
++least that long. When the TE activated the line to send a frame of its
++own, the frame brings ACT_IND forward, so the exchange still hears the
++activation first. A repeated ACT_REQ is confirmed only once ACT_IND has
++gone. When the line came up is not migrated; after a migration the
++10 ms start again.
 +
-+Log on EAGAIN only what was written, like a short write: nothing.  A
-+caller that gives up on EAGAIN did not send the bytes either.
++With this, a network-side Identity remove (Ai 127) sent when the line
++comes up reaches SunISDN 1.0.4 on Solaris 2.6 (SS-10), which drops its
++TEI and asks for a new one at the next call.
 +
-+Forwarded: no
++Forwarded: no (changes LEMU-origin code, not for QEMU)
 +---
-+ chardev/char.c | 7 +++++--
-+ 1 file changed, 5 insertions(+), 2 deletions(-)
-+
-+diff --git a/chardev/char.c b/chardev/char.c
-+index 22e5bae..5eefdfc 100644
-+--- a/chardev/char.c
-++++ b/chardev/char.c
-+@@ -179,11 +179,14 @@ static int qemu_chr_write_buffer(Chardev *s,
-+          * method, thus we'll log the remainder at that time.
-+          */
-+         qemu_chr_write_log(s, buf, *offset);
-+-    } else if (res < 0) {
-++    } else if (res < 0 && errno != EAGAIN) {
-+         /*
-+          * If a fatal error was reported by the backend,
-+          * assume this method won't be invoked again with
-+-         * this buffer, so log it all right away.
-++         * this buffer, so log it all right away.  EAGAIN is
-++         * not fatal: the caller tries the same bytes again
-++         * (a UART from its watch) and they are logged when
-++         * they are written.
-+          */
-+         qemu_chr_write_log(s, buf, len);
-+     }
-diff --git a/debian/patches/wsh/0481-tests-qtest-test-a-serial-logfile-with-a-stalled-soc.patch b/debian/patches/wsh/0481-tests-qtest-test-a-serial-logfile-with-a-stalled-soc.patch
-new file mode 100644
-index 0000000..5982740
---- /dev/null
-+++ b/debian/patches/wsh/0481-tests-qtest-test-a-serial-logfile-with-a-stalled-soc.patch
-@@ -0,0 +1,154 @@
-+From: Hans Christian Winther-Sorensen <hc@wsh.no>
-+Subject: [PATCH] tests/qtest: test a serial logfile with a stalled socket peer
-+
-+serial-chardev-log-test runs a pc machine with COM1 on a socket chardev
-+with logfile=, the test being the socket's peer.  It writes 4096 bytes
-+through the UART, polling LSR.THRE as a guest's polled output does,
-+and only reads the socket when the UART is stalled, so the backend
-+meets EAGAIN many times.  The peer has to get every byte once and in
-+order, and the logfile has to hold exactly what the peer got.
-+
-+Without the previous patch the logfile has 4110 bytes for 4096
-+(each stall's byte twice); with it the test passes, and
-+tests/unit/test-char still passes.
-+
-+Forwarded: no
-+---
-+ tests/qtest/meson.build               |   1 +
-+ tests/qtest/serial-chardev-log-test.c | 116 ++++++++++++++++++++++++++
-+ 2 files changed, 117 insertions(+)
-+
-+diff --git a/tests/qtest/meson.build b/tests/qtest/meson.build
-+index 9a1737f..bfa9b5f 100644
-+--- a/tests/qtest/meson.build
-++++ b/tests/qtest/meson.build
-+@@ -84,6 +84,7 @@ qtests_i386 = \
-+   (config_all_devices.has_key('CONFIG_LPC_ICH9') ? ['lpc-ich9-test'] : []) +              \
-+   (config_all_devices.has_key('CONFIG_MC146818RTC') ? ['rtc-test'] : []) +                  \
-+   (config_all_devices.has_key('CONFIG_VGA') ? ['vga-ar-index-test'] : []) +                \
-++  (config_all_devices.has_key('CONFIG_SERIAL_ISA') and host_os != 'windows' ? ['serial-chardev-log-test'] : []) +       \
-+   (config_all_devices.has_key('CONFIG_USB_UHCI') ? ['usb-hcd-uhci-test'] : []) +            \
-+   (config_all_devices.has_key('CONFIG_USB_UHCI') and                                        \
-+    config_all_devices.has_key('CONFIG_USB_EHCI') ? ['usb-hcd-ehci-test'] : []) +            \
-+diff --git a/tests/qtest/serial-chardev-log-test.c b/tests/qtest/serial-chardev-log-test.c
-+new file mode 100755
-+index 0000000..2233183
-+--- /dev/null
-++++ b/tests/qtest/serial-chardev-log-test.c
-+@@ -0,0 +1,116 @@
++diff --git c/hw/audio/sun-dbri.c i/hw/audio/sun-dbri.c
++index fc89928..8301348 100644
++--- c/hw/audio/sun-dbri.c
+++++ i/hw/audio/sun-dbri.c
++@@ -192,6 +192,8 @@ OBJECT_DECLARE_SIMPLE_TYPE(DBRIState, SUN_DBRI)
++ 
++ /* One step of the S/T line: a few frames of 250 us */
++ #define DBRI_L1_STEP_NS (1000 * 1000)
+++/* from both ends activated to ACT_IND to the exchange (see dbri_xnt_up) */
+++#define DBRI_XNT_IND_NS (10 * 1000 * 1000)
++ /* From a queued D-channel frame to its sending: a few octets at 16 kbit/s */
++ #define DBRI_HDLC_DELAY_NS (1000 * 1000)
++ 
++@@ -328,6 +330,7 @@ struct DBRIState {
++     uint8_t xnt_tss;      /* NT_G* */
++     bool xnt_act;         /* the exchange asked for activation */
++     bool xnt_ind;         /* ACT_IND sent, DACT_IND not yet */
+++    int64_t xnt_up_ns;    /* when both ends were activated; not migrated */
++     /* HDLC on the D channels: transmit frames the guest queued */
++     QEMUTimer *hdlc_timer;
++     /* the B channels: [interface - 1][B1, B2] */
++@@ -662,6 +665,25 @@ static void dbri_xnt_send_b(DBRIState *s, uint8_t chan, uint8_t prim,
++                      prim == PH_PRIM_ACT_IND ? 1 : 0);
++ }
++ 
+++static bool dbri_d_up(DBRIState *s, DBRIIface iface);
+++
 ++/*
-++ * QTest: a 16550 on a socket chardev with a logfile, its peer not reading
-++ *
-++ * The UART writes one byte at a time.  When the peer stops reading, the
-++ * socket's send buffer fills and the backend answers EAGAIN; the UART keeps
-++ * the byte in its transmit shift register and sends it again from a watch
-++ * once the socket can take it.  The logfile has to show every byte once,
-++ * as the peer gets it: the byte that met EAGAIN was logged a second time.
-++ *
-++ * SPDX-License-Identifier: GPL-2.0-or-later
+++ * The line is up for the exchange once both ends are: its NT in G3 and the
+++ * TE in F7. The NT reaches G3 on the TE's INFO 3, a step before the TE
+++ * sees INFO 4 and goes to F7. ACT_IND then goes to the exchange
+++ * DBRI_XNT_IND_NS later: an exchange sends as soon as it hears it (the
+++ * TEI management or SETUP of a call to the terminal), and the drivers only
+++ * give the D channel's receive pipe its descriptors when the TE's F7
+++ * interrupt comes (Solaris 2.6 takes them away at every deactivation). A
+++ * frame that comes before then is lost, as on the chip. A real network's
+++ * first frame takes that long and more. A frame from the TE in that time
+++ * (it activated the line to send it) brings ACT_IND forward.
 ++ */
-++
-++#include "qemu/osdep.h"
-++#include <sys/socket.h>
-++#include <sys/un.h>
-++#include "libqtest.h"
-++
-++#define COM1        0x3f8
-++#define UART_LSR    5
-++#define LSR_THRE    0x20
-++#define LSR_TEMT    0x40
-++
-++/* Enough 1-byte writes to fill a unix socket's send buffer several times */
-++#define NBYTES      4096
-++
-++static uint8_t pattern(int i)
+++static bool dbri_xnt_up(DBRIState *s)
 ++{
-++    return 'A' + i % 26;
+++    return s->xnt_tss == NT_G3 && dbri_d_up(s, DBRI_IF_TE);
 ++}
 ++
-++static size_t drain(int fd, uint8_t *got, size_t have, size_t max)
-++{
-++    for (;;) {
-++        ssize_t n = recv(fd, got + have, max - have, MSG_DONTWAIT);
-++        if (n <= 0) {
-++            return have;
++ /*
++  * One step of the line. Returns whether anything changed, so the caller
++  * looks again a step later.
++@@ -708,12 +730,24 @@ static bool dbri_l1_step(DBRIState *s)
++         s->xnt_tss = xnt;
++         changed = true;
++     }
++-    if (s->xnt_tss == NT_G3 && !s->xnt_ind) {
++-        s->xnt_ind = true;
++-        dbri_xnt_send(s, PH_PRIM_ACT_IND);
++-    } else if (s->xnt_tss != NT_G3 && s->xnt_ind) {
++-        s->xnt_ind = false;
++-        dbri_xnt_send(s, PH_PRIM_DACT_IND);
+++    if (!dbri_xnt_up(s)) {
+++        s->xnt_up_ns = 0;
+++        if (s->xnt_ind) {
+++            s->xnt_ind = false;
+++            dbri_xnt_send(s, PH_PRIM_DACT_IND);
 ++        }
-++        have += n;
-++    }
-++}
+++    } else if (!s->xnt_ind) {
+++        int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
 ++
-++static void test_log_no_doubles(void)
+++        if (!s->xnt_up_ns) {
+++            s->xnt_up_ns = now;
+++        }
+++        if (now - s->xnt_up_ns >= DBRI_XNT_IND_NS) {
+++            s->xnt_ind = true;
+++            dbri_xnt_send(s, PH_PRIM_ACT_IND);
+++        } else {
+++            changed = true;     /* look again in a step */
+++        }
++     }
++     if (changed) {
++         /* frames held while the line was down may go now */
++@@ -938,6 +972,11 @@ static void dbri_hdlc_deliver(DBRIState *s, DBRIIface from,
++                                      "far end not activated");
++         }
++     } else if (from == DBRI_IF_TE && s->xnt_tss == NT_G3) {
+++        if (!s->xnt_ind) {
+++            /* the TE sends at once: the exchange hears ACT_IND first */
+++            s->xnt_ind = true;
+++            dbri_xnt_send(s, PH_PRIM_ACT_IND);
+++        }
++         isdn_phsock_send(&s->phsock, PH_CHAN_D, PH_PRIM_DATA_IND, data, len);
++     } else {
++         trace_sun_dbri_hdlc_drop(dbri_iface_name(from), -1, len,
++@@ -1517,7 +1556,7 @@ static void dbri_phsock_recv(void *opaque, uint8_t chan, uint8_t prim,
++         }
++         trace_sun_dbri_isdn_line("exchange requests activation");
++         s->xnt_act = true;
++-        if (s->xnt_tss == NT_G3) {
+++        if (s->xnt_ind) {
++             dbri_xnt_send(s, PH_PRIM_ACT_IND);  /* confirm it again */
++         }
++         dbri_l1_kick(s);
++@@ -1539,6 +1578,7 @@ static void dbri_phsock_recv(void *opaque, uint8_t chan, uint8_t prim,
++             s->xnt_tss = NT_G4;
++         }
++         s->xnt_ind = false;
+++        s->xnt_up_ns = 0;
++         dbri_xnt_send(s, PH_PRIM_DACT_IND);
++         dbri_l1_kick(s);
++         break;
++@@ -1584,6 +1624,7 @@ static void dbri_phsock_event(void *opaque, bool connected)
++                                          "exchange gone");
++     s->xnt_act = false;
++     s->xnt_ind = false;
+++    s->xnt_up_ns = 0;
++     s->xnt_tss = NT_G1;
++     s->b_active[0] = false;
++     s->b_active[1] = false;
+diff --git a/debian/patches/wsh/0393-tests-qtest-test-the-DBRI-s-ISDN-line-from-the-excha.patch b/debian/patches/wsh/0393-tests-qtest-test-the-DBRI-s-ISDN-line-from-the-excha.patch
+new file mode 100644
+index 0000000..86a9858
+--- /dev/null
++++ b/debian/patches/wsh/0393-tests-qtest-test-the-DBRI-s-ISDN-line-from-the-excha.patch
+@@ -0,0 +1,438 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test the DBRI's ISDN line from the exchange's side
++
++sun4m-dbri-isdn-test gets three cases on the PH-socket, the test being
++the exchange:
++
++ - phsock-incoming: the exchange activates the line. ACT_IND must not
++   come before the TE's F7 interrupt and 10 ms after it; the test gives
++   the receive pipe its descriptors on F7, as Solaris does, and the
++   frame it sends the moment ACT_IND arrives (an Identity remove for all
++   TEIs) must land in them with its CRC. Then the TE activates the line
++   and sends at once: ACT_IND comes before its frame.
++ - b2-phsock: two calls at once, with the pipes and time slots Solaris
++   2.6 uses for them (B1 on pipes 4 and 5 at cycle 0, B2 on pipes 6 and
++   7 at cycle 8, linked after B1's). The guest's frames come out on
++   channels 1 and 2, each on its own; the exchange's frame on channel 2
++   reaches pipe 7 only; B2's deactivation stops channel 2 and not 1.
++ - b-voice-phsock: a speech call, B1 in memory mode MSB first (SDP
++   0x21c84 and 0x20c85): the guest's A-law octets (a 1 kHz tone) reach
++   the exchange bit reversed, and its echo lands in the receive pipe as
++   the guest sent it.
++
++phsock-incoming fails on the model before the previous patch (ACT_IND
++before F7). 16/16 pass, five runs in a row; sun4m-dbri-test still passes
++15/15.
++
++Forwarded: no (tests LEMU-origin code, not proposed)
++---
++diff --git c/tests/qtest/sun4m-dbri-isdn-test.c i/tests/qtest/sun4m-dbri-isdn-test.c
++index 6ae346d..e01e7b4 100644
++--- c/tests/qtest/sun4m-dbri-isdn-test.c
+++++ i/tests/qtest/sun4m-dbri-isdn-test.c
++@@ -69,6 +69,7 @@
++ #define DTS_INS                 0x00008000
++ #define TS_D                    ((2 << 24) | (17 << 14))    /* 2 bits at 17 */
++ #define TS_B1                   (8 << 24)                   /* 8 bits at 0 */
+++#define TS_B2                   ((8 << 24) | (8 << 14))     /* 8 bits at 8 */
++ #define CMD_NT                  0xa0000000
++ #define CMD_TE                  0xb0000000
++ #define NTE_IRM_STATUS          0x00008000
++@@ -130,6 +131,9 @@
++ #define P_TE_B_RX               5
++ #define P_NT_B_TX               6
++ #define P_NT_B_RX               7
+++/* B2 on the TE, as Solaris sets it up for a second call */
+++#define P_TE_B2_TX              6
+++#define P_TE_B2_RX              7
++ #define B_OCTETS                80
++ 
++ /* PH-socket primitives */
++@@ -796,6 +800,123 @@ static void test_hdlc_phsock(void)
++     rmdir(dir);
++ }
++ 
+++/*
+++ * The exchange activates the line (a call to the terminal) and sends its
+++ * first frame as soon as it hears ACT_IND. Solaris gives the D channel's
+++ * receive pipe its descriptors only when the TE's F7 interrupt comes, so
+++ * ACT_IND waits until the TE is in F7 and then 10 ms more: the frame finds
+++ * the descriptors. When the TE activates the line and sends at once, its
+++ * frame brings ACT_IND forward.
+++ */
+++static void test_phsock_incoming(void)
 ++{
-++    g_autofree char *dir = g_dir_make_tmp("qtest-serial-log-XXXXXX", NULL);
-++    g_autofree char *sock = g_build_filename(dir, "sock", NULL);
-++    g_autofree char *logf = g_build_filename(dir, "log", NULL);
-++    g_autofree uint8_t *got = g_malloc0(NBYTES * 2);
-++    g_autofree gchar *logged = NULL;
-++    struct sockaddr_un addr = { .sun_family = AF_UNIX };
-++    size_t have = 0, loglen = 0;
-++    int lsock, fd, i, polls;
-++    gboolean blocked = FALSE;
-++    QTestState *qts;
+++    g_autofree char *dir = g_dir_make_tmp("dbri-isdn-XXXXXX", NULL);
+++    g_autofree char *path = g_strdup_printf("%s/ph", dir);
+++    g_autofree char *extra = g_strdup_printf(
+++        "-chardev socket,id=isdn0,path=%s,server=on,wait=off "
+++        "-global sun-DBRI.isdn=isdn0", path);
+++    /* TEI management: Identity remove for all TEIs, from the network */
+++    static const uint8_t remove_all[] = { 0xfe, 0xff, 0x03, 0x0f, 0x00, 0x00,
+++                                          0x06, 0xff };
+++    uint8_t m[4 + 256], want[sizeof(remove_all) + 2];
+++    Isdn t;
+++    int fd, len, i, ms = 0;
+++    bool f7 = false;
 ++
-++    g_assert_nonnull(dir);
-++    lsock = socket(AF_UNIX, SOCK_STREAM, 0);
-++    g_assert_cmpint(lsock, >=, 0);
-++    g_strlcpy(addr.sun_path, sock, sizeof(addr.sun_path));
-++    g_assert_cmpint(bind(lsock, (struct sockaddr *)&addr, sizeof(addr)), ==, 0);
-++    g_assert_cmpint(listen(lsock, 1), ==, 0);
+++    start(&t, extra);
+++    qtest_writel(t.qts, REG(0), R0_TE);
+++    cmd(&t, CMD_TE | NTE_IRM_SBRI | NTE_IRM_STATUS);
+++    expect(&t, TE_CHAN, F3);
+++    d_pipes(&t, P_TE_RX, P_TE_TX);
+++    fd = unix_connect(path, &error_abort);
+++    settle(&t);
 ++
-++    /* QEMU connects as a client while it starts: the test is the peer */
-++    qts = qtest_initf("-machine pc -nodefaults "
-++                      "-chardev socket,id=ser0,path=%s,logfile=%s "
-++                      "-serial chardev:ser0", sock, logf);
-++    fd = accept(lsock, NULL, NULL);
-++    g_assert_cmpint(fd, >=, 0);
+++    /* no ACT_IND before the TE is in F7 and the driver has had its time */
+++    ph_send(fd, PH_ACT_REQ);
+++    for (i = 0; i < 100; i++) {
+++        ssize_t n = recv(fd, m, sizeof(m), MSG_DONTWAIT | MSG_PEEK);
+++        uint32_t w;
 ++
-++    for (i = 0; i < NBYTES; i++) {
-++        /*
-++         * Wait for THRE as a guest's polled output does.  When the backend
-++         * is stuck the byte stays in THR: read what the peer has, which
-++         * lets the UART's watch send it.
-++         */
-++        for (polls = 0; !(qtest_inb(qts, COM1 + UART_LSR) & LSR_THRE);
-++             polls++) {
-++            blocked = TRUE;
-++            if (polls % 16 == 15) {
-++                have = drain(fd, got, have, NBYTES * 2);
+++        if (n > 0) {
+++            break;
+++        }
+++        while ((w = pop(&t))) {
+++            g_assert_cmphex(w & 0xfff00000U, ==,
+++                            INTQ_VALID | (TE_CHAN << 24) | (INTR_SBRI << 20));
+++            if ((w & 7) == F7) {
+++                f7 = true;
+++                ms = 0;
+++                /* the driver's answer to F7: receive descriptors */
+++                rd(&t, 1, 64, -1);
+++                give(&t, P_TE_RX, 1, false);
 ++            }
-++            g_assert_cmpint(polls, <, 100000);
 ++        }
-++        qtest_outb(qts, COM1, pattern(i));
+++        qtest_clock_step(t.qts, MS);
+++        ms++;
+++        g_usleep(2000);
 ++    }
-++    for (polls = 0; !(qtest_inb(qts, COM1 + UART_LSR) & LSR_TEMT) ||
-++         have < NBYTES; polls++) {
-++        have = drain(fd, got, have, NBYTES * 2);
-++        g_assert_cmpint(polls, <, 100000);
+++    g_assert_true(f7);
+++    g_assert_cmpint(ms, >=, 10);
+++    len = ph_read(&t, fd, m, sizeof(m));
+++    g_assert_cmpint(m[0], ==, 3);
+++    g_assert_cmphex(m[1], ==, PH_ACT_IND);
+++    g_assert_cmpint(len, ==, 1);
+++
+++    /* the exchange's first frame at once, before any time passes */
+++    ph_send_data(fd, remove_all, sizeof(remove_all));
+++    for (i = 0; i < 50 && !qtest_readl(t.qts, INTQ_PA + t.idx * 4); i++) {
+++        g_usleep(2000);
 ++    }
-++    have = drain(fd, got, have, NBYTES * 2);
+++    expect_intr(&t, P_TE_RX, INTR_BRDY);
+++    expect_intr(&t, P_TE_RX, INTR_EOL);
+++    expect_none(&t);
+++    with_fcs(remove_all, sizeof(remove_all), want);
+++    expect_rd(&t, 1, want, sizeof(want), true);
 ++
-++    /* the peer stalled the UART at least once, or this tests nothing */
-++    g_assert_true(blocked);
-++    g_assert_cmpuint(have, ==, NBYTES);
-++    for (i = 0; i < NBYTES; i++) {
-++        g_assert_cmpint(got[i], ==, pattern(i));
+++    /* deactivated by the exchange: DACT_IND at once */
+++    ph_send(fd, PH_DACT_REQ);
+++    ph_expect(&t, fd, PH_DACT_IND, 0);
+++    qtest_clock_step(t.qts, 20 * MS);
+++    expect(&t, TE_CHAN, F3);
+++    expect_none(&t);
+++
+++    /*
+++     * The TE asks and sends its frame at F7, before the 10 ms are up: the
+++     * exchange hears ACT_IND first, then the frame.
+++     */
+++    cmd(&t, CMD_TE | NTE_IRM_SBRI | NTE_ACT);
+++    expect(&t, TE_CHAN, F4);
+++    cmd(&t, CMD_TE | NTE_IRM_SBRI);
+++    for (i = 0, f7 = false; i < 20 && !f7; i++) {
+++        uint32_t w;
+++
+++        qtest_clock_step(t.qts, MS);
+++        while ((w = pop(&t))) {
+++            f7 |= (w & 7) == F7;
+++        }
+++    }
+++    g_assert_true(f7);
+++    td(&t, 0, tei_req, sizeof(tei_req), true, -1);
+++    give(&t, P_TE_TX, 0, true);
+++    len = ph_read(&t, fd, m, sizeof(m));
+++    g_assert_cmphex(m[1], ==, PH_ACT_IND);
+++    len = ph_read(&t, fd, m, sizeof(m));
+++    g_assert_cmphex(m[1], ==, PH_DATA_IND);
+++    g_assert_cmpmem(m + 4, len, tei_req, sizeof(tei_req));
+++    qtest_clock_step(t.qts, 20 * MS);
+++    while (pop(&t)) {
+++        /* XCMP, EOL */
 ++    }
 ++
-++    g_assert_true(g_file_get_contents(logf, &logged, &loglen, NULL));
-++    g_assert_cmpuint(loglen, ==, NBYTES);
-++    g_assert_cmpmem(logged, loglen, got, have);
-++
-++    qtest_quit(qts);
 ++    close(fd);
-++    close(lsock);
-++    unlink(sock);
-++    unlink(logf);
+++    settle(&t);
+++    expect(&t, TE_CHAN, F3);
+++    expect_none(&t);
+++    qtest_quit(t.qts);
+++    unlink(path);
 ++    rmdir(dir);
 ++}
 ++
-++int main(int argc, char **argv)
++ /* ---- The B channels ---- */
++ 
++ /* A B1 pipe after an anchor, in `mode`, as Solaris sets it up */
++@@ -1113,6 +1234,254 @@ static void test_b_phsock(void)
++     rmdir(dir);
++ }
++ 
+++/* A B2 pipe after the B1 pipe, as Solaris sets it up for a second call */
+++static void b2_pipe(Isdn *t, int pipe, int prev, bool to_ser, uint32_t mode)
 ++{
-++    g_test_init(&argc, &argv, NULL);
-++    qtest_add_func("/serial/chardev-log/no-doubles", test_log_no_doubles);
-++    return g_test_run();
+++    uint32_t w[5] = {
+++        CMD_SDP | mode | (to_ser ? SDP_TO_SER : 0) | SDP_EOL | SDP_P |
+++        SDP_C | pipe, 0,
+++    };
+++    int n = 2;
+++
+++    if (to_ser) {
+++        w[n++] = CMD_DTS | DTS_VO | DTS_INS | (prev << 5) | pipe;
+++        w[n++] = 0;
+++        w[n++] = TS_B2 | P_TE_TX;
+++    } else {
+++        w[n++] = CMD_DTS | DTS_VI | DTS_INS | (prev << 10) | pipe;
+++        w[n++] = TS_B2 | P_TE_RX;
+++        w[n++] = 0;
+++    }
+++    run(t, w, n);
 ++}
+++
+++/* Activate the line and the B channel `chan` (1, 2) from the exchange */
+++static void b_activate(Isdn *t, int fd, int chan, bool line)
+++{
+++    uint8_t m[4 + 256];
+++    int len;
+++
+++    if (line) {
+++        ph_send(fd, PH_ACT_REQ);
+++        len = ph_read(t, fd, m, sizeof(m));
+++        g_assert_cmphex(m[1], ==, PH_ACT_IND);
+++        expect(t, TE_CHAN, F6);
+++        expect(t, TE_CHAN, F7);
+++        expect_none(t);
+++    }
+++    m[0] = chan;
+++    m[1] = PH_ACT_REQ;
+++    stw_he_p(m + 2, 1);
+++    m[4] = 0;
+++    g_assert_cmpint(send(fd, m, 5, 0), ==, 5);
+++    do {
+++        /* the other B channel's octets may come first */
+++        len = ph_read(t, fd, m, sizeof(m));
+++    } while (m[1] == PH_DATA_IND && m[0] != chan);
+++    g_assert_cmpint(m[0], ==, chan);
+++    g_assert_cmphex(m[1], ==, PH_ACT_IND);
+++    g_assert_cmpint(len, ==, 1);
+++}
+++
+++/* The TE jack on a PH-socket, for the B-channel tests */
+++static int b_phsock_start(Isdn *t, char **dir, char **path)
+++{
+++    g_autofree char *extra = NULL;
+++    int fd;
+++
+++    *dir = g_dir_make_tmp("dbri-isdn-XXXXXX", NULL);
+++    *path = g_strdup_printf("%s/ph", *dir);
+++    extra = g_strdup_printf("-chardev socket,id=isdn0,path=%s,server=on,"
+++                            "wait=off -global sun-DBRI.isdn=isdn0", *path);
+++    start(t, extra);
+++    qtest_writel(t->qts, REG(0), R0_TE);
+++    cmd(t, CMD_TE | NTE_IRM_SBRI | NTE_IRM_STATUS);
+++    expect(t, TE_CHAN, F3);
+++    fd = unix_connect(*path, &error_abort);
+++    settle(t);
+++    return fd;
+++}
+++
+++static void b_phsock_end(Isdn *t, int fd, char *dir, char *path)
+++{
+++    close(fd);
+++    settle(t);
+++    expect(t, TE_CHAN, F3);
+++    expect_none(t);
+++    qtest_quit(t->qts);
+++    unlink(path);
+++    rmdir(dir);
+++    g_free(path);
+++    g_free(dir);
+++}
+++
+++/*
+++ * Two calls at once: B1 and B2 on the PH-socket (channels 1 and 2), each
+++ * with its own frames both ways. The pipes and time slots are Solaris
+++ * 2.6's for two `isdns -s data64` calls: B1 on pipes 4 and 5 at bit 0, B2
+++ * on pipes 6 and 7 at bit 8, linked after B1's.
+++ */
+++static void test_b2_phsock(void)
+++{
+++    static const uint8_t f1[] = "frame on B1";
+++    static const uint8_t f2[] = "the frame on B2";
+++    uint8_t m[4 + 256], frame[64], want1[sizeof(f1) + 2];
+++    uint8_t want2[sizeof(f2) + 2];
+++    bool seen1 = false, seen2 = false;
+++    char *dir, *path;
+++    Isdn t;
+++    int fd, i, len, n;
+++
+++    fd = b_phsock_start(&t, &dir, &path);
+++    b_pipe(&t, P_TE_B_TX, P_TE_TX, true, SDP_HDLC_D);
+++    b_pipe(&t, P_TE_B_RX, P_TE_RX, false, SDP_HDLC);
+++    b2_pipe(&t, P_TE_B2_TX, P_TE_B_TX, true, SDP_HDLC_D);
+++    b2_pipe(&t, P_TE_B2_RX, P_TE_B_RX, false, SDP_HDLC);
+++    b_activate(&t, fd, 1, true);
+++    b_activate(&t, fd, 2, false);
+++
+++    /* the guest sends one frame on each */
+++    td(&t, 0, f1, sizeof(f1), true, -1);
+++    give_b(&t, P_TE_B_TX, 0, true, SDP_HDLC_D);
+++    td(&t, 1, f2, sizeof(f2), true, -1);
+++    give_b(&t, P_TE_B2_TX, 1, true, SDP_HDLC_D);
+++    with_fcs(f1, sizeof(f1), want1);
+++    with_fcs(f2, sizeof(f2), want2);
+++    for (i = 0; i < 20 && !(seen1 && seen2); i++) {
+++        len = ph_read(&t, fd, m, sizeof(m));
+++        g_assert_cmphex(m[1], ==, PH_DATA_IND);
+++        g_assert_cmpint(len, ==, B_OCTETS);
+++        n = hdlc_decode(m + 4, len, frame, sizeof(frame));
+++        if (n < 0) {
+++            continue;
+++        }
+++        if (m[0] == 1) {
+++            g_assert_cmpmem(frame, n, want1, sizeof(want1));
+++            seen1 = true;
+++        } else {
+++            g_assert_cmpint(m[0], ==, 2);
+++            g_assert_cmpmem(frame, n, want2, sizeof(want2));
+++            seen2 = true;
+++        }
+++    }
+++    g_assert_true(seen1 && seen2);
+++
+++    /* the exchange sends a frame on B2 only: pipe 7 gets it, pipe 5 not */
+++    rd(&t, 2, 64, -1);
+++    give_b(&t, P_TE_B_RX, 2, false, SDP_HDLC);
+++    rd(&t, 3, 64, -1);
+++    give_b(&t, P_TE_B2_RX, 3, false, SDP_HDLC);
+++    while (pop(&t)) {
+++        /* the transmit pipes' XCMP and EOL */
+++    }
+++    m[0] = 2;
+++    m[1] = PH_DATA_REQ;
+++    stw_he_p(m + 2, B_OCTETS);
+++    hdlc_encode(want2, sizeof(want2), m + 4, B_OCTETS);
+++    g_assert_cmpint(send(fd, m, 4 + B_OCTETS, 0), ==, 4 + B_OCTETS);
+++    settle(&t);
+++    expect_intr(&t, P_TE_B2_RX, INTR_BRDY);
+++    expect_intr(&t, P_TE_B2_RX, INTR_EOL);
+++    expect_none(&t);
+++    expect_rd(&t, 3, want2, sizeof(want2), true);
+++    g_assert_cmphex(qtest_readl(t.qts, desc_pa(2)), ==, 0);
+++
+++    /* B2 deactivated: its octets stop, B1's go on */
+++    m[0] = 2;
+++    m[1] = PH_DACT_REQ;
+++    stw_he_p(m + 2, 0);
+++    g_assert_cmpint(send(fd, m, 4, 0), ==, 4);
+++    for (i = 0; i < 10; i++) {
+++        len = ph_read(&t, fd, m, sizeof(m));
+++        if (m[1] == PH_DACT_IND) {
+++            g_assert_cmpint(m[0], ==, 2);
+++            break;
+++        }
+++    }
+++    g_assert_cmpint(i, <, 10);
+++    for (i = 0; i < 5; i++) {
+++        len = ph_read(&t, fd, m, sizeof(m));
+++        g_assert_cmpint(m[0], ==, 1);
+++        g_assert_cmphex(m[1], ==, PH_DATA_IND);
+++    }
+++    while (pop(&t)) {
+++        /* B1's receive pipe filled up with flags */
+++    }
+++    b_phsock_end(&t, fd, dir, path);
+++}
+++
+++static uint8_t bitrev8(uint8_t b)
+++{
+++    b = (b & 0xf0) >> 4 | (b & 0x0f) << 4;
+++    b = (b & 0xcc) >> 2 | (b & 0x33) << 2;
+++    return (b & 0xaa) >> 1 | (b & 0x55) << 1;
+++}
+++
+++/*
+++ * A speech call (`isdns -s voice`): B1 in memory mode, MSB first (SDP
+++ * 0x21c84 and 0x20c85, Solaris 2.6), so each octet goes on the line bit 7
+++ * first; the line's octets have their first bit in bit 0, so the exchange
+++ * sees each A-law octet bit reversed, as mISDN does. The exchange's octets
+++ * come back the same way: an echo returns the guest's octets unchanged.
+++ */
+++static void test_b_voice_phsock(void)
+++{
+++    uint8_t tone[2 * B_OCTETS], got[2 * B_OCTETS], m[4 + 256];
+++    char *dir, *path;
+++    Isdn t;
+++    int fd, i, len, sent = 0;
+++
+++    for (i = 0; i < sizeof(tone); i++) {
+++        /* A-law of a 1 kHz tone at -6 dBFS: 8 samples a period */
+++        static const uint8_t period[] = { 0xd5, 0xb3, 0xa5, 0xb3,
+++                                          0xd5, 0x33, 0x3a, 0x33 };
+++        tone[i] = period[i % 8];
+++    }
+++    fd = b_phsock_start(&t, &dir, &path);
+++    b_pipe(&t, P_TE_B_TX, P_TE_TX, true, SDP_MEM | SDP_MSB);
+++    b_pipe(&t, P_TE_B_RX, P_TE_RX, false, SDP_MEM | SDP_MSB);
+++    b_activate(&t, fd, 1, true);
+++
+++    /* the guest's octets reach the exchange bit reversed */
+++    td(&t, 0, tone, sizeof(tone), true, -1);
+++    give_b(&t, P_TE_B_TX, 0, true, SDP_MEM | SDP_MSB);
+++    rd(&t, 1, sizeof(got), -1);
+++    give_b(&t, P_TE_B_RX, 1, false, SDP_MEM | SDP_MSB);
+++    for (i = 0; i < 20 && sent < sizeof(tone); i++) {
+++        int k;
+++
+++        len = ph_read(&t, fd, m, sizeof(m));
+++        g_assert_cmpint(m[0], ==, 1);
+++        g_assert_cmphex(m[1], ==, PH_DATA_IND);
+++        g_assert_cmpint(len, ==, B_OCTETS);
+++        if (!sent && m[4] == 0xff) {
+++            continue;       /* the idle line before the descriptors */
+++        }
+++        for (k = 0; k < len; k++) {
+++            g_assert_cmphex(m[4 + k], ==, bitrev8(tone[sent + k]));
+++        }
+++        /* the exchange echoes them: DATA_REQ with the same octets */
+++        m[1] = PH_DATA_REQ;
+++        g_assert_cmpint(send(fd, m, 4 + len, 0), ==, 4 + len);
+++        sent += len;
+++    }
+++    g_assert_cmpint(sent, ==, sizeof(tone));
+++    settle(&t);
+++
+++    /* the guest's receive pipe holds its own octets, as it sent them */
+++    for (i = 0; i < 50 && !(qtest_readl(t.qts, desc_pa(1)) & RD_C); i++) {
+++        settle(&t);
+++    }
+++    g_assert_cmphex(qtest_readl(t.qts, desc_pa(1)), ==,
+++                    RD_F | RD_C | sizeof(got) << 16);
+++    qtest_memread(t.qts, buf_pa(1), got, sizeof(got));
+++    g_assert_cmpmem(got, sizeof(got), tone, sizeof(tone));
+++    while (pop(&t)) {
+++        /* XCMP, EOL, BRDY */
+++    }
+++    b_phsock_end(&t, fd, dir, path);
+++}
+++
++ int main(int argc, char **argv)
++ {
++     g_test_init(&argc, &argv, NULL);
++@@ -1131,5 +1500,8 @@ int main(int argc, char **argv)
++     qtest_add_func("/sun4m/dbri-isdn/b-transparent-loopback",
++                    test_b_transparent_loopback);
++     qtest_add_func("/sun4m/dbri-isdn/b-phsock", test_b_phsock);
+++    qtest_add_func("/sun4m/dbri-isdn/phsock-incoming", test_phsock_incoming);
+++    qtest_add_func("/sun4m/dbri-isdn/b2-phsock", test_b2_phsock);
+++    qtest_add_func("/sun4m/dbri-isdn/b-voice-phsock", test_b_voice_phsock);
++     return g_test_run();
++ }
 diff --git a/debian/pve-qemu-kvm.lintian-overrides b/debian/pve-qemu-kvm.lintian-overrides
 index 6fb5116..799c744 100644
 --- a/debian/pve-qemu-kvm.lintian-overrides
@@ -91858,3 +92240,215 @@ index a6b8745..6d61c97 100755
  	dh_gencontrol
  	dh_md5sums
  	dh_builddeb
+diff --git a/debian/patches/wsh/0394-chardev-don-t-log-bytes-a-backend-refused-with-EAGAI.patch b/debian/patches/wsh/0394-chardev-don-t-log-bytes-a-backend-refused-with-EAGAI.patch
+new file mode 100644
+index 0000000..eb24bd8
+--- /dev/null
++++ b/debian/patches/wsh/0394-chardev-don-t-log-bytes-a-backend-refused-with-EAGAI.patch
+@@ -0,0 +1,46 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] chardev: don't log bytes a backend refused with EAGAIN
++
++qemu_chr_write_buffer() logs the whole buffer when the backend returns
++an error, on the assumption that the caller won't write it again.  That
++holds for a fatal error, not for EAGAIN: a 16550 (hw/char/serial.c)
++keeps the byte in its transmit shift register, adds a watch and writes
++the same byte again once the backend can take it.  The byte is then
++logged twice, once for the EAGAIN and once when it is written.
++
++Seen with a socket chardev and logfile=: the guest writes one byte at a
++time, each a socket buffer of its own, so a peer that reads every 50 ms
++fills the send buffer after about 280 bytes.  The logfile then shows a
++doubled character at each stall ("0179" as "01799") while the socket
++gets every byte once.  Tools that read the logfile, such as test
++harnesses, see corrupted lines.
++
++Log on EAGAIN only what was written, like a short write: nothing.  A
++caller that gives up on EAGAIN did not send the bytes either.
++
++Forwarded: no
++---
++ chardev/char.c | 7 +++++--
++ 1 file changed, 5 insertions(+), 2 deletions(-)
++
++diff --git a/chardev/char.c b/chardev/char.c
++index 22e5bae..5eefdfc 100644
++--- a/chardev/char.c
+++++ b/chardev/char.c
++@@ -179,11 +179,14 @@ static int qemu_chr_write_buffer(Chardev *s,
++          * method, thus we'll log the remainder at that time.
++          */
++         qemu_chr_write_log(s, buf, *offset);
++-    } else if (res < 0) {
+++    } else if (res < 0 && errno != EAGAIN) {
++         /*
++          * If a fatal error was reported by the backend,
++          * assume this method won't be invoked again with
++-         * this buffer, so log it all right away.
+++         * this buffer, so log it all right away.  EAGAIN is
+++         * not fatal: the caller tries the same bytes again
+++         * (a UART from its watch) and they are logged when
+++         * they are written.
++          */
++         qemu_chr_write_log(s, buf, len);
++     }
+diff --git a/debian/patches/wsh/0395-tests-qtest-test-a-serial-logfile-with-a-stalled-soc.patch b/debian/patches/wsh/0395-tests-qtest-test-a-serial-logfile-with-a-stalled-soc.patch
+new file mode 100644
+index 0000000..5982740
+--- /dev/null
++++ b/debian/patches/wsh/0395-tests-qtest-test-a-serial-logfile-with-a-stalled-soc.patch
+@@ -0,0 +1,154 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test a serial logfile with a stalled socket peer
++
++serial-chardev-log-test runs a pc machine with COM1 on a socket chardev
++with logfile=, the test being the socket's peer.  It writes 4096 bytes
++through the UART, polling LSR.THRE as a guest's polled output does,
++and only reads the socket when the UART is stalled, so the backend
++meets EAGAIN many times.  The peer has to get every byte once and in
++order, and the logfile has to hold exactly what the peer got.
++
++Without the previous patch the logfile has 4110 bytes for 4096
++(each stall's byte twice); with it the test passes, and
++tests/unit/test-char still passes.
++
++Forwarded: no
++---
++ tests/qtest/meson.build               |   1 +
++ tests/qtest/serial-chardev-log-test.c | 116 ++++++++++++++++++++++++++
++ 2 files changed, 117 insertions(+)
++
++diff --git a/tests/qtest/meson.build b/tests/qtest/meson.build
++index 9a1737f..bfa9b5f 100644
++--- a/tests/qtest/meson.build
+++++ b/tests/qtest/meson.build
++@@ -84,6 +84,7 @@ qtests_i386 = \
++   (config_all_devices.has_key('CONFIG_LPC_ICH9') ? ['lpc-ich9-test'] : []) +              \
++   (config_all_devices.has_key('CONFIG_MC146818RTC') ? ['rtc-test'] : []) +                  \
++   (config_all_devices.has_key('CONFIG_VGA') ? ['vga-ar-index-test'] : []) +                \
+++  (config_all_devices.has_key('CONFIG_SERIAL_ISA') and host_os != 'windows' ? ['serial-chardev-log-test'] : []) +       \
++   (config_all_devices.has_key('CONFIG_USB_UHCI') ? ['usb-hcd-uhci-test'] : []) +            \
++   (config_all_devices.has_key('CONFIG_USB_UHCI') and                                        \
++    config_all_devices.has_key('CONFIG_USB_EHCI') ? ['usb-hcd-ehci-test'] : []) +            \
++diff --git a/tests/qtest/serial-chardev-log-test.c b/tests/qtest/serial-chardev-log-test.c
++new file mode 100755
++index 0000000..2233183
++--- /dev/null
+++++ b/tests/qtest/serial-chardev-log-test.c
++@@ -0,0 +1,116 @@
+++/*
+++ * QTest: a 16550 on a socket chardev with a logfile, its peer not reading
+++ *
+++ * The UART writes one byte at a time.  When the peer stops reading, the
+++ * socket's send buffer fills and the backend answers EAGAIN; the UART keeps
+++ * the byte in its transmit shift register and sends it again from a watch
+++ * once the socket can take it.  The logfile has to show every byte once,
+++ * as the peer gets it: the byte that met EAGAIN was logged a second time.
+++ *
+++ * SPDX-License-Identifier: GPL-2.0-or-later
+++ */
+++
+++#include "qemu/osdep.h"
+++#include <sys/socket.h>
+++#include <sys/un.h>
+++#include "libqtest.h"
+++
+++#define COM1        0x3f8
+++#define UART_LSR    5
+++#define LSR_THRE    0x20
+++#define LSR_TEMT    0x40
+++
+++/* Enough 1-byte writes to fill a unix socket's send buffer several times */
+++#define NBYTES      4096
+++
+++static uint8_t pattern(int i)
+++{
+++    return 'A' + i % 26;
+++}
+++
+++static size_t drain(int fd, uint8_t *got, size_t have, size_t max)
+++{
+++    for (;;) {
+++        ssize_t n = recv(fd, got + have, max - have, MSG_DONTWAIT);
+++        if (n <= 0) {
+++            return have;
+++        }
+++        have += n;
+++    }
+++}
+++
+++static void test_log_no_doubles(void)
+++{
+++    g_autofree char *dir = g_dir_make_tmp("qtest-serial-log-XXXXXX", NULL);
+++    g_autofree char *sock = g_build_filename(dir, "sock", NULL);
+++    g_autofree char *logf = g_build_filename(dir, "log", NULL);
+++    g_autofree uint8_t *got = g_malloc0(NBYTES * 2);
+++    g_autofree gchar *logged = NULL;
+++    struct sockaddr_un addr = { .sun_family = AF_UNIX };
+++    size_t have = 0, loglen = 0;
+++    int lsock, fd, i, polls;
+++    gboolean blocked = FALSE;
+++    QTestState *qts;
+++
+++    g_assert_nonnull(dir);
+++    lsock = socket(AF_UNIX, SOCK_STREAM, 0);
+++    g_assert_cmpint(lsock, >=, 0);
+++    g_strlcpy(addr.sun_path, sock, sizeof(addr.sun_path));
+++    g_assert_cmpint(bind(lsock, (struct sockaddr *)&addr, sizeof(addr)), ==, 0);
+++    g_assert_cmpint(listen(lsock, 1), ==, 0);
+++
+++    /* QEMU connects as a client while it starts: the test is the peer */
+++    qts = qtest_initf("-machine pc -nodefaults "
+++                      "-chardev socket,id=ser0,path=%s,logfile=%s "
+++                      "-serial chardev:ser0", sock, logf);
+++    fd = accept(lsock, NULL, NULL);
+++    g_assert_cmpint(fd, >=, 0);
+++
+++    for (i = 0; i < NBYTES; i++) {
+++        /*
+++         * Wait for THRE as a guest's polled output does.  When the backend
+++         * is stuck the byte stays in THR: read what the peer has, which
+++         * lets the UART's watch send it.
+++         */
+++        for (polls = 0; !(qtest_inb(qts, COM1 + UART_LSR) & LSR_THRE);
+++             polls++) {
+++            blocked = TRUE;
+++            if (polls % 16 == 15) {
+++                have = drain(fd, got, have, NBYTES * 2);
+++            }
+++            g_assert_cmpint(polls, <, 100000);
+++        }
+++        qtest_outb(qts, COM1, pattern(i));
+++    }
+++    for (polls = 0; !(qtest_inb(qts, COM1 + UART_LSR) & LSR_TEMT) ||
+++         have < NBYTES; polls++) {
+++        have = drain(fd, got, have, NBYTES * 2);
+++        g_assert_cmpint(polls, <, 100000);
+++    }
+++    have = drain(fd, got, have, NBYTES * 2);
+++
+++    /* the peer stalled the UART at least once, or this tests nothing */
+++    g_assert_true(blocked);
+++    g_assert_cmpuint(have, ==, NBYTES);
+++    for (i = 0; i < NBYTES; i++) {
+++        g_assert_cmpint(got[i], ==, pattern(i));
+++    }
+++
+++    g_assert_true(g_file_get_contents(logf, &logged, &loglen, NULL));
+++    g_assert_cmpuint(loglen, ==, NBYTES);
+++    g_assert_cmpmem(logged, loglen, got, have);
+++
+++    qtest_quit(qts);
+++    close(fd);
+++    close(lsock);
+++    unlink(sock);
+++    unlink(logf);
+++    rmdir(dir);
+++}
+++
+++int main(int argc, char **argv)
+++{
+++    g_test_init(&argc, &argv, NULL);
+++    qtest_add_func("/serial/chardev-log/no-doubles", test_log_no_doubles);
+++    return g_test_run();
+++}

@@ -310,6 +310,8 @@ maintains the patches.
 | `0389-tests-qtest-test-the-Solaris-2.5.1-2.6-and-Linux-2.4` | qtest `sun4u-idle-test` for 0387-0388: the Solaris 2.6 and 2.5.1 layouts (the function `idle_cpu` points to is copied below 4 GB, as their pointer is 32 bits) with the cases of the others, and the waits of Linux 2.4.20, 2.4.27, 2.6.18 and 2.6.27, whose cases count the halts in the `sparc64_idle` trace as `sun4m-linux-idle-test` does for 2.6.18 on sun4m (skipped without the `log` trace backend); 129 cases, about 100 s | ours | not in QEMU |
 | `0390-hw-audio-sun-dbri-carry-the-ISDN-B-channels` | The B channels carry 64 kbit/s. A pipe on an 8-bit time slot of the TE's or NT's list (cycle 0-7 B1, 8-15 B2) moves 80 octets every 10 ms of virtual time. In memory mode (voice, or data the driver frames) the descriptors are the octets, bit-reversed with the SDP's MSB; in an HDLC mode the chip's HDLC is modelled bit by bit (flags between frames, bit stuffing, its CRC or the driver's with D; on the way in flags, unstuffing, aborts, the CRC checked, frame and CRC into the receive descriptors with the CRC bit when it is bad). Far ends: the loopback plug (TE B1/B2 to the NT's) and the PH-socket, where the exchange activates a B channel (ACT_REQ on channel 1 or 2) and gets DATA_IND every 10 ms and answers with DATA_REQ. The D channel's frame take/deliver code is shared; the audio pipe lookup skips pipes on the TE/NT lists. New state migrates in a subsection ("The DBRI's B channels") | ours, on LEMU's DBRI (0256) | not in QEMU (changes LEMU-origin code, not proposed) |
 | `0391-tests-qtest-test-the-DBRI-s-ISDN-B-channels` | `sun4m-dbri-isdn-test` cases `b-hdlc-loopback` (HDLC frames TE to NT and NT to TE through the loopback plug, LSB and MSB first, with the CRC), `b-transparent-loopback` (160 octets in two 10 ms ticks, then the idle line's ones) and `b-phsock` (the test is the exchange: activates B1, decodes the guest's frame from the DATA_IND octets, echoes them as DATA_REQ and the frame comes back into the receive descriptor; a frame with a bad CRC sets the CRC bit). 13/13 pass; `sun4m-dbri-test` 15/15 still pass | ours | not in QEMU (tests LEMU-origin code, not proposed) |
+| `0392-hw-audio-sun-dbri-send-the-exchange-ACT_IND-once-the` | The exchange heard ACT_IND when its NT reached G3, a step before the TE was in F7. Its first frame on an exchange-side activation (a SETUP to the terminal, TEI management) was then lost: Solaris' `dbri` gives the D receive pipe its descriptors only on the F7 interrupt. ACT_IND now goes once the TE is in F7, and 10 ms later; a frame from the TE brings it forward, so a TE-side activation still reports ACT_IND before the frame. A repeated ACT_REQ is confirmed only after ACT_IND ("Stage-3 loose ends") | ours, on LEMU's DBRI (0256) | not in QEMU (changes LEMU-origin code, not proposed) |
+| `0393-tests-qtest-test-the-DBRI-s-ISDN-line-from-the-excha` | `sun4m-dbri-isdn-test` cases `phsock-incoming` (exchange-side activation: ACT_IND not before F7 + 10 ms, and the frame sent at ACT_IND lands in the descriptors the test gives on F7; a TE-side activation with a frame reports ACT_IND first), `b2-phsock` (two calls at once on Solaris' pipes: B1 4/5 at cycle 0, B2 6/7 at cycle 8, each on its own PH-socket channel) and `b-voice-phsock` (speech, memory mode MSB: A-law out bit reversed, the echo back unchanged). `phsock-incoming` fails without 0392. 16/16 pass five runs in a row; `sun4m-dbri-test` 15/15 | ours | not in QEMU (tests LEMU-origin code, not proposed) |
 
 The ESCC, cg3, SunOS idle, `%fsr` (0026) and CS4231 sound (0028-0029) patches are by Antoni Sawicki, from [LEMU](https://github.com/tenox7/lemu), a QEMU
 fork for vintage machines (GPLv2, like QEMU). LEMU states that its code won't be sent to QEMU, so we
@@ -3103,9 +3105,75 @@ endpoint ran as `osmo-cc-misdn-endpoint -s <name> -n -r 0 --jitter-data-target 0
   an exchange; only the loopback plug carries them.
 - PPP over the B channel (`ispppd`, stage 4), routing calls between lines or to a SIP peer, and an
   answering side in the guest (`isdnr`).
-- B2 at cycle 8 is a guess that no trace has confirmed; the HDLC idle interrupts (IBEG/IEND) and
-  the chip's 56 kbit/s rate adaption are not modelled.
+- B2 at cycle 8 is a guess that no trace has confirmed (since then confirmed, see the next
+  section); the HDLC idle interrupts (IBEG/IEND) and the chip's 56 kbit/s rate adaption are not
+  modelled.
 - qemu-server: an `isdn` option for a VM (`args` for now).
+
+### Stage-3 loose ends: the first call, B2 and voice (pve-qemu `wsh/0392`-`0393`, 2026-12-22)
+
+Three things stage 3 left open, run down on the same guest (SunISDN 1.0.4, Solaris 2.6, SS-10).
+
+**The first call after an exchange restart failed.** `isdntrace` and the relay's log showed why.
+SunISDN keeps its automatic TEI (64) when the line goes down, as Q.921 says it should. A restarted
+osmo-cc-misdn-endpoint has no layer 2 for TEI 64, and libmisdn's `tei.c` creates one on SABME only
+for a fixed TEI (below 64); frames for an automatic TEI it doesn't know are dropped. So the guest's
+four SABMEs went unanswered, SunISDN gave up (`get_l4_conn_co: invalid message format`), removed
+its TEI, and the next call asked for a new one and went through. A real network runs a TEI audit
+after a restart (Identity check, or Identity remove for the TEIs it doesn't know). The endpoint
+doesn't, so the relay does it for the endpoint (`e2e/isdn/phsock-relay.py`): each time an endpoint
+connects, it brings the line up, sends Identity remove for all TEIs (Ai 127, twice, as Q.921 sends
+removals), takes the line down again, and only then passes the endpoint's messages on.
+
+The first version of that sent the removal the moment ACT_IND came, and the guest lost it: the
+DBRI's NT sent ACT_IND on G3, a step before the TE reached F7, and Solaris' `dbri` gives the D
+receive pipe its descriptors only when the F7 interrupt comes (it takes them away at each
+deactivation). Any exchange-side activation had that race, a SETUP to the terminal too. 0392 sends
+ACT_IND once the TE is in F7, and 10 ms later (a real NT's first frame takes at least that long);
+when the TE activated the line to send, its frame brings ACT_IND forward so the exchange still
+hears the activation first. The relay also waits 0.2 s after ACT_IND before sending.
+
+With both, after a restart of the endpoint, the guest's `isdntrace`:
+
+```text
+RCV PHYSICAL ACTIVATION INDICATION
+RCV UI c Sapi=63 Tei=127   TEI Mngt: Identity Remove  Ai=127 Ri=0
+RCV UI c Sapi=63 Tei=127   TEI Mngt: Identity Remove  Ai=127 Ri=0
+RCV PHYSICAL DEACTIVATION INDICATION
+SND PHYSICAL ACTIVATION REQUEST            (the next call)
+SND UI c Sapi=63 Tei=127   TEI Mngt: Identity Request Ai=127
+RCV UI c Sapi=63 Tei=127   TEI Mngt: Identity Assigned Ai=64
+SND SABME c Sapi=0 Tei=64 / RCV UA
+```
+
+and the first call after each restart (three tried) printed `received: hello-b-channel` and
+`Done.`. `phsock-relay.py --no-tei-audit` turns the audit off.
+
+**B2.** Two data calls at once (`isdns ... -s data64 &` and a second one a second later): the
+second got `channel_id [2]`, and Solaris' `dbri` put it on pipes 6 (SDP `0x25486`, DTS
+`0x00018086` after pipe 4, out time slot `0x08020001`: 8 bits at cycle 8) and 7 (`0x24487`, DTS
+`0x00029407` after pipe 5, in `0x08020000`). The model's guess was right. QEMU's trace: `exchange
+activates B2: 1`, `TE B2, pipe 6: sends a frame of 16 bytes 68656c6c...`, `TE B2, pipe 7:
+receives a frame of 16 bytes 68656c6c..., CRC good 1`; both calls printed their files back
+(`/etc/remote`, 1969 bytes, on B1 and `hello-b-channel` on B2) and `Done.`
+
+**Voice.** `isdns -s voice -f <file>` sends the file in 80-byte blocks and prints every block it
+reads back, so a tone shows whether speech makes the round trip. A 2 s 1 kHz A-law tone at -6 dBFS
+(16000 octets) went out; `isdns` read back 200 blocks, the tone in 66 of them from block 132 on
+(it stops reading when its file is sent, about 1 s into the echo; the rest is the idle line before
+the echo arrives). `e2e/isdn/alaw_tone.py` measured `tone 1000.0 Hz, -6.0 dBFS, 8456 octets` in
+them, and in the echo peer's dump of a call `tone 1000.0 Hz, -6.0 dBFS, 12720 octets`. The
+octets come back exactly as sent: the guest's tone period `d5 b3 a5 b3 d5 33 3a 33` repeats in
+the blocks. Runs of the exchange's fill (`0x19`, `0x16`: its jitter buffer running dry at the
+start) are left out of the measurement.
+
+**qtest (0393).** `phsock-incoming`, `b2-phsock` and `b-voice-phsock` (see the patch table):
+16/16 pass, five runs in a row; `phsock-incoming` fails on the model before 0392 (`f7` false when
+ACT_IND came). `sun4m-dbri-test` still passes 15/15. The e2e/isdn tools have unit tests of their
+own (`python3 -m unittest` in `e2e/isdn`: the relay's audit against a fake QEMU and endpoint,
+the echo peer's calls and keepalive, the A-law measurement).
+
+**Not done.** The NT's B channels on a PH-socket; PPP over B (stage 4).
 
 ### Sound through PVE (2026-12-19)
 

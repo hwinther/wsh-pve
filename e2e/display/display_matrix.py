@@ -308,7 +308,7 @@ class Serial:
     per write, each a socket buffer of its own, so a peer that reads late fills QEMU's send buffer
     after about 280 bytes. QEMU then keeps the byte and sends it again from a watch, and its
     logfile, which the harness read in stage 1, had that byte twice (QEMU logged it on EAGAIN as
-    well; pve-qemu's wsh/0480). The logfile is only the fallback for the end of a run: when the guest
+    well; pve-qemu's wsh/0394). The logfile is only the fallback for the end of a run: when the guest
     is gone and the socket has nothing more, the lines the logfile has after the last line the
     socket gave are taken from it (through PVE the socket was seen to lose the Linux guest's last
     lines when it powered off right after them)."""
@@ -438,7 +438,7 @@ def expectation(guest, f, boot_size=None):
             return {"size": None, "skip": f"not set: {f.get('set')}"}
         # The size comes from the VESA mode number, the guest's line only confirms it: QEMU's
         # chardev logfile, which the harness reads, doubled a byte the socket refused with EAGAIN
-        # (the 16550 sends it again; fixed by pve-qemu's wsh/0480, not yet in the published
+        # (the 16550 sends it again; fixed by pve-qemu's wsh/0394, not yet in the published
         # package), and DISPTEST.COM up to its tick-based wait gave up on a byte when THRE came
         # late ("pitch=0228h=01E0", "hh=01E0"), so a damaged line is a note, not a wrong expectation.
         w, h, bpp = VBE_MODES.get(hexint(phase[3:]), (None, None, None))

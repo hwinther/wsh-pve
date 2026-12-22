@@ -1362,7 +1362,7 @@ Known:
   logged the byte anyway, kept it in the shift register and logged it again when the watch sent it.
   The socket itself got every byte once. And `DISPTEST.COM` gave up on a byte after a count of
   `THRE` polls while QEMU held the next byte in THR, so bytes were lost. Fixed: QEMU no longer logs
-  a byte the backend refused with `EAGAIN` (pve-qemu `wsh/0480`, qtest `wsh/0481`),
+  a byte the backend refused with `EAGAIN` (pve-qemu `wsh/0394`, qtest `wsh/0395`),
   `DISPTEST.COM` waits up to ten seconds of BIOS ticks for `THRE`, and the harness reads the socket
   as soon as data comes (the logfile only for the lines after the last one the socket gave, at the
   end of a run). The matrix still takes each VBE mode's size from its number.
