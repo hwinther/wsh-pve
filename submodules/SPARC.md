@@ -295,6 +295,11 @@ maintains the patches.
 | `0373-tests-qtest-test-the-CS4231-s-PI-at-the-end-of-the-l` | `sun4m-cs4231-test` case `end-pi` (Solaris 2.6's order: the last buffer's PI acknowledged, the count read nonzero, nothing loaded; at the buffer's end PI and PMI in one interrupt with PD, PM and the count 0, then nothing), 26 cases in all; `playback`, `short-buffer`, `load-on-pd`, `migrate` (on the destination: the subsection), `codec-int`, `moved-unload` and `zero-reload` expect the PI with the pipe-empty PMI. Without 0372 seven fail (`codec-int` passes either way), with it all 26 pass | ours | not in QEMU |
 | `0374-hw-sparc64-press-the-sun4u-power-button-on-system_powerdown` | sun4u had no handler for `system_powerdown`, so `qm shutdown` did nothing (Solaris 10 kept running until the timeout). A powerdown notifier now pulses the sabre's power fail INO 0x25, the Ultra 5/10 power button, where OpenBoot 3.31's and OpenBIOS's (0045) `interrupt-map` put the ebus `power` node; the sabre keeps the press as an edge until the CPU takes it. Solaris's `power` driver asks init to power off ("The power button on sun4u") | ours | not proposed yet |
 | `0375-tests-qtest-test-the-sun4u-power-button` | `sun4u-powerdown-test`: `system_powerdown` requests INO 0x25, the press waits behind another vector and for the guest to enable the INO, and a reset forgets it | ours | not proposed yet |
+| `0376-hw-sparc64-sun4v_hv-drop-console-output-when-the-bac` | sun4v-ldom: the hypervisor console answered every failed write with EWOULDBLOCK, and the firmware retries on that. With the console on a socket chardev that no client has connected to (PVE's `serial0: socket` before `qm terminal`) every write fails with EIO, so OpenBIOS tried each character up to 100,000 times; only EAGAIN is retried now, other failures drop the output as a UART does ("sparc64: sun4v-ldom") | [LEMU `2e8b309d`](https://github.com/tenox7/lemu/commit/2e8b309db13616c84c39396e32c9c556f34452fc), Antoni Sawicki | not in QEMU (LEMU origin, not proposed) |
+| `0377-hw-sparc64-sun4v_ldom-free-the-nvram-and-domaining-s` | sun4v-ldom: the `nvram` and `domaining` strings freed with the machine (ASan's leak report in `qom-test`) | ours, merged in LEMU as [`b86a419e`](https://github.com/tenox7/lemu/commit/b86a419e6b318bdd52cc56c52cef0782ec285ed2) (tenox7/lemu#123) | not in QEMU (the machine is LEMU's) |
+| `0378-hw-sparc64-sun4v_ldom-hwcap-list-from-the-CPU-model-` | sun4v-ldom: the machine description's `hwcap-list` follows the CPU model, `vis` for the T1 (as before) and `popc vis vis2` for `-cpu Sun-UltraSparc-T2`, which Solaris 11.4 needs (its `gdb`, GCC's VIS 2 code). qemu-server passes no `-cpu`, so PVE's guests keep the T1 | [LEMU `fa87423a`](https://github.com/tenox7/lemu/commit/fa87423ac2653ff3650c90ac109f69fc750ee61e), Antoni Sawicki | not in QEMU (LEMU origin, not proposed) |
+| `0379-target-sparc-the-sun4v-MMU-takes-the-context-0-index` | sun4v-ldom's MMU (0325) didn't know 0238's context 0 indexes: an as-if-user access in context 0 skipped the privilege check, and a secondary non-faulting load (`ASI_SNF`) from a kernel in context 0 read the primary context's page. No guest is known to have hit either | ours, on LEMU's 0325 and our 0238 | not in QEMU |
+| `0380-tests-qtest-test-the-sun4v-ldom-console-without-a-cl` | `sun4v-ldom-test`, the first qtest of the machine (its own small ELF firmware): `console-no-client` for 0376, `ctx0-indexes` for 0379; each fails without its patch | ours | not in QEMU |
 
 The ESCC, cg3, SunOS idle, `%fsr` (0026) and CS4231 sound (0028-0029) patches are by Antoni Sawicki, from [LEMU](https://github.com/tenox7/lemu), a QEMU
 fork for vintage machines (GPLv2, like QEMU). LEMU states that its code won't be sent to QEMU, so we
@@ -9635,8 +9640,19 @@ qemu-server 9.2.26+wsh6 with the empty CD-ROM fix above): passed in 49.9 min (in
 first boot 8.3, `--check` 2.8), `vnet0` static with its default router; the installed disk also
 boots with 1024 MB and pings the router. Before the fix the first boot failed (wsh-pve#798).
 
-Not done here: Solaris 11 (not tried); a qtest (the machine needs an ELF firmware even under
-qtest).
+**Console without a client** (pve-qemu `wsh/0376`, LEMU intake r6): PVE puts the console on a
+socket (`serial0: socket`), and until `qm terminal` connects every write to it fails. The hypervisor
+used to answer that with EWOULDBLOCK, which the firmware retries (OpenBIOS: up to 100,000 times a
+character) and LEMU saw a guest loop on for ever; now the output is dropped, as a UART with nothing
+on the line does. `sun4v-ldom-test` (`wsh/0380`) checks the hypervisor's answer. Measured on the PVE
+test host (2026-12-22, a copy of the installed Solaris 10 1/13 disk, 4 CPUs, 1024 MB, nobody on the
+console): with 11.1.3-4+wsh89 (`qm start`, and by hand with the same options) the guest was not
+stuck, it reached `console login:` and went idle after about 150 s, the firmware's first 40-50 s at
+one busy core; with `wsh/0376` built in, by hand, it went idle after about 140 s, the firmware's
+part about 10 s shorter. A stall until `qm terminal` connects was not reproduced there.
+
+Not done here: Solaris 11 (not tried; LEMU installs 11.4 with `-cpu Sun-UltraSparc-T2`, which
+qemu-server doesn't pass, see `wsh/0378`).
 
 ## TCI (QEMU's TCG interpreter)
 
