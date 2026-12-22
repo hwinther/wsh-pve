@@ -289,6 +289,8 @@ maintains the patches.
 | `0367-tests-qtest-cover-FFB-triangle-depth-cueing` | `sun4u-ffb-test` adds `triangle-depth-cue` for the four intervals, interpolated Z, blending and depth rejection. | ours | not proposed yet |
 | `0368-hw-display-ffb-implement-buffer-C-stencil` | FFB2+ stencil comparisons and operations on buffer C's four Y bits, using the 3DRAM-III raw control write documented in the open drivers. The buffer C control latch migrates in an optional subsection. | ours | not proposed yet |
 | `0369-tests-qtest-cover-FFB-buffer-C-stencil` | `sun4u-ffb-test` checks masked comparisons, all six stencil operations across the three stencil and Z outcomes, and the SFB32 Y-only write path. | ours | not proposed yet |
+| `0400-target-sparc-let-an-explicit-primary-or-secondary-ASI` | At TL > 0 the translator gave an explicit `ASI_P` or `ASI_S` (and their LE, twinx, block, short float, partial store and monitor forms) the nucleus index, so the access went to context 0; only the implicit ASI is the nucleus there. Linux 2.4's TLB miss handlers load the user's PTE from the virtually mapped page table with `ASI_S`/`ASI_P` at TL 1, so Aurora 1.0 and SuSE 7.3 on sun4u hung in their first 32-bit program (`/sbin/loader`, `linuxrc`), taking I-TLB and D-TLB misses on one page without end. An explicit primary ASI at TL > 0 now takes the kernel's primary index (0238's context 0 one while the primary context is 0), an explicit secondary ASI the kernel's secondary index; the `ASI_PST*_P` forms join the primary list ("Linux 2.4 on sun4u: explicit ASIs at TL > 0") | ours, in QEMU's `resolve_asi()` (plus 0238's context 0 index) | not in QEMU (upstream has the same bug; the fix without the 0238 part could go upstream) |
+| `0401-tests-qtest-test-explicit-primary-and-secondary-ASIs-a` | `sun4u-mmu-context-test` case `tl1-asi` for 0400: loads through `ASI_P` and `ASI_S` at TL 1 after writes of nonzero contexts and of context 0 to both context registers, and through the implicit ASI (context 0); 4 cases in the test. Without 0400 it fails at its second step (`ASI_P` at TL 1 sees context 0's page) | ours | not in QEMU |
 
 The ESCC, cg3, SunOS idle, `%fsr` (0026) and CS4231 sound (0028-0029) patches are by Antoni Sawicki, from [LEMU](https://github.com/tenox7/lemu), a QEMU
 fork for vintage machines (GPLv2, like QEMU). LEMU states that its code won't be sent to QEMU, so we
@@ -9162,6 +9164,45 @@ Not changed, as nothing open shows the real values: the FBC's device ID (`0x800`
 `interrupts` (one; real boards are said to have more), `fcode_version`, `fbc_reg_id` and `ramdac_rev`
 (not in the node). The DAC's device ID (`0xa236e1ad`, revision 10) matches NetBSD's `ffb0: ...
 dac 10` for the 501-4788.
+
+
+### Linux 2.4 on sun4u: explicit ASIs at TL > 0 (pve-qemu `wsh/0400`-`0401`, 2026-12-22)
+
+Aurora SPARC Linux 1.0 (kernel 2.4.20) and SuSE Linux 7.3 (2.4.14) install on SS-5 but hung on
+sun4u, under OpenBIOS and OBP 3.31 alike, in the first 32-bit program after the initrd's init
+(Aurora: `running /sbin/loader`; SuSE: `linuxrc` after `Moving into tmpfs...`), at 100% CPU. The
+CPU sat at one user PC (Aurora: `ld` at `0x1fe40`, data on the same 8K page `0x1e000`) taking an
+I-TLB miss, then a D-TLB miss, then the I-TLB miss again, while `info tlb` showed the page in both
+TLBs in the user's context (3, the primary).
+
+`-d int` with `-trace mmu_helper_dmiss` and `mmu_helper_tmiss` showed every user miss followed by
+`DMISS at 0xfffffffe00000000 context 0x0` from the kernel's TL 1 handlers. Linux 2.4 keeps a
+virtually mapped linear page table (VPTE) at `0xfffffffe00000000` in the user's context; its fast
+miss handlers read the PTE from it at TL 1 with `ldxa [%g3 + %g6] ASI_S` (D-TLB) and `ASI_P`
+(I-TLB), and the TL 2 backend maps the table page in the context of the miss. QEMU's
+`resolve_asi()` kept the trap level's index, the nucleus one, for an explicit `ASI_P`/`ASI_S` at
+TL > 0, so those reads went to context 0. On SPARC V9 only the implicit ASI becomes the nucleus at
+TL > 0; an explicit primary or secondary ASI still names that context.
+
+0400 gives an explicit primary ASI at TL > 0 the kernel's primary index (`MMU_KERNEL_CTX0_IDX`
+while the primary context is 0, from 0238's TB flag, else `MMU_KERNEL_IDX`), and an explicit
+secondary ASI `MMU_KERNEL_SECONDARY_IDX`. The bug is in upstream QEMU too (the same `resolve_asi()`
+code in the 11.1 tree), not one of our patches: no `wsh/` patch is involved, and Linux 2.6 and later
+(Debian), the BSDs and Solaris don't read through these ASIs at TL > 0 on a path that showed. The
+code touched is QEMU's (`target/sparc/translate.c`), with the context 0 index from our 0238; no LEMU
+code, so the part without 0238 could be proposed to QEMU.
+
+Tested with the series through 0401 built for `sparc64-softmmu`:
+
+- `sun4u-mmu-context-test` (`switch`, `migration`, `replace`, `tl1-asi`): all pass; `tl1-asi` fails
+  without 0400.
+- `meson test --suite qtest-sparc64 --suite qtest-sparc`: 73 OK, 4 skipped, `qmp-test` fails in both
+  suites as before (the PVE patches).
+- `matrix.py`'s `lemu-sun4u` boot cases with this build (`QEMU=` the new binary, the package's
+  firmware): `debian13-sun4u-boot`, `debian7-sun4u-boot`, `sol10-sun4u-boot`, `sol9-sun4u-boot` and
+  `netbsd111-sun4u-boot` pass (login, checks, power off).
+- Aurora 1.0 CD 1 on sun4u (OpenBIOS, 512 MB, `text` on ttya): past `/sbin/loader` to anaconda's
+  language screen, where it hung before.
 
 ## sparc64: niagara (sun4v)
 
