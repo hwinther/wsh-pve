@@ -816,7 +816,7 @@ class ScriptedConsole:
 
     def __init__(self, text, after_cycle="", can_cycle=True):
         self.text, self.pos, self.after_cycle = text, 0, after_cycle
-        self.sent, self.cycles, self.stopped = [], 0, False
+        self.sent, self.cycles, self.stopped, self.metrics = [], 0, False, {}
         if can_cycle:
             self.power_cycle = self._power_cycle
 
@@ -879,15 +879,15 @@ class WebStartSun4u(unittest.TestCase):
                 p = install.vm_params(t, a, {m["name"]: f"local:iso/{m['name']}" for m in t["media"]}, None)
                 self.assertEqual((p["ide0"], p["ide2"]), ("local:8,format=raw", f"local:iso/{medium},media=cdrom"))
                 self.assertEqual(p["net0"], "sunhme,bridge=vmbr0")
-        # 9 runs Web Start from the DVD: no prom_env; 8 stops at `0 >` for its mini-root, and End User
-        # takes Software 1 of 2 only
+        # 9 runs Web Start from the DVD: no prom_env; 8 neither since openbios 0041 (the firmware boots
+        # the mini-root's slice from the reboot's boot string), and End User takes Software 1 of 2 only
         self.assertNotIn("prom_env", targets.TARGETS["sol9-sun4u"]["install"])
         # 9 needs openbios 0025, published in pve-qemu-kvm 11.1.3-2+wsh25: the weekly matrix runs it
         self.assertNotIn("matrix_skip", targets.TARGETS["sol9-sun4u"])
         self.assertEqual(targets.TARGETS["sol9-sun4u"]["tested"]["packages"]["pve-qemu-kvm"], "11.1.3-2+wsh25")
         self.assertNotIn("matrix_skip", targets.TARGETS["sol8-sun4u"])
         t8 = targets.TARGETS["sol8-sun4u"]
-        self.assertEqual(t8["install"]["prom_env"], {"auto-boot?": "false"})
+        self.assertNotIn("prom_env", t8["install"])
         self.assertEqual(t8["media"][1:], [{"name": "Sol8.0202.Sparc-Software_1of2.iso", "drive": "ide2",
                                             "at": "scenario"}])
 
@@ -931,6 +931,25 @@ class WebStartSun4u(unittest.TestCase):
                             "Is this OK [y,n,?,q]\n" + before, can_cycle=False)
         with self.assertRaisesRegex(RuntimeError, "through PVE"):
             self.sc.mini_root(m, {**self.sc.DEFAULTS, "ARCH": "sparc64"})
+
+    def test_mini_root_booted_by_the_firmware_on_sun4u(self):
+        # openbios 0030 resets, 0041 boots the reboot's boot string with auto-boot? true: nothing typed
+        m = ScriptedConsole("Enter a swap slice size between 384MB and 8000MB [?]\n"
+                            "Can the swap slice start at the beginning of the disk [y,n,?,q]\nIs this OK [y,n,?,q]\n"
+                            "Rebooting to continue the installation.\nsyncing file systems... done\nrebooting...\n"
+                            "OpenBIOS for Sparc64\nWelcome to OpenBIOS v1.1\n"
+                            "Rebooting with command: boot /pci@1f,0/pci@1,1/ide@3/disk@0,0:b\n"
+                            "SunOS Release 5.8 Version Generic_108528-13 64-bit\n")
+        self.sc.mini_root(m, {**self.sc.DEFAULTS, "ARCH": "sparc64", "DISK": "c0t0d0"})
+        self.assertEqual((m.cycles, m.metrics["resets"]), (0, 1))
+        self.assertFalse([s for s in m.sent if s.startswith("boot")])
+        # auto-boot? false (a prom_env): the firmware stops at `0 >` and disk:b is booted there
+        m = ScriptedConsole("Enter a swap slice size between 384MB and 8000MB [?]\n"
+                            "Can the swap slice start at the beginning of the disk [y,n,?,q]\nIs this OK [y,n,?,q]\n"
+                            "Rebooting to continue the installation.\nrebooting...\n"
+                            "OpenBIOS for Sparc64\nWelcome to OpenBIOS v1.1\n0 > SunOS Release 5.8\n")
+        self.sc.mini_root(m, {**self.sc.DEFAULTS, "ARCH": "sparc64", "DISK": "c0t0d0"})
+        self.assertEqual((m.cycles, m.sent[-1]), (0, "boot disk:b\r"))
 
     def test_prom_boot_on_sun4u(self):
         v = {**self.sparc32.DEFAULTS, "ARCH": "sparc64"}

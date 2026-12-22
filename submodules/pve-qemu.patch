@@ -70,10 +70,10 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index bc240a0..ed64d87 100644
+index bc240a0..0cb6e19 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
-@@ -73,3 +73,296 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
+@@ -73,3 +73,300 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
  pve/0060-PVE-backup-vma-reader-fix-verbose-restore-of-disks-b.patch
  pve/0061-PVE-backup-vma-reader-keep-vmstate-data-at-its-offse.patch
  pve/0062-PVE-backup-pbs-process-chunks-in-parallel.patch
@@ -368,8 +368,12 @@ index bc240a0..ed64d87 100644
 +wsh/0367-tests-qtest-cover-FFB-triangle-depth-cueing.patch
 +wsh/0368-hw-display-ffb-implement-buffer-C-stencil.patch
 +wsh/0369-tests-qtest-cover-FFB-buffer-C-stencil.patch
-+wsh/0410-hw-sparc64-press-the-sun4u-power-button-on-system_powerdown.patch
-+wsh/0411-tests-qtest-test-the-sun4u-power-button.patch
++wsh/0370-target-sparc-let-an-explicit-primary-or-secondary-ASI.patch
++wsh/0371-tests-qtest-test-explicit-primary-and-secondary-ASIs-a.patch
++wsh/0372-hw-audio-cs4231-raise-PI-with-the-PMI-when-the-last.patch
++wsh/0373-tests-qtest-test-the-CS4231-s-PI-at-the-end-of-the-l.patch
++wsh/0374-hw-sparc64-press-the-sun4u-power-button-on-system_powerdown.patch
++wsh/0375-tests-qtest-test-the-sun4u-power-button.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -84519,11 +84523,611 @@ index 0000000..592f3b0
 +     qtest_add_func("/sun4u/ffb/gouraud", test_gouraud);
 +     qtest_add_func("/sun4u/ffb/strip-fan", test_strip_fan);
 +     qtest_add_func("/sun4u/ffb/buffers", test_buffers);
-diff --git a/debian/patches/wsh/0410-hw-sparc64-press-the-sun4u-power-button-on-system_powerdown.patch b/debian/patches/wsh/0410-hw-sparc64-press-the-sun4u-power-button-on-system_powerdown.patch
+diff --git a/debian/patches/wsh/0370-target-sparc-let-an-explicit-primary-or-secondary-ASI.patch b/debian/patches/wsh/0370-target-sparc-let-an-explicit-primary-or-secondary-ASI.patch
+new file mode 100644
+index 0000000..c5577d6
+--- /dev/null
++++ b/debian/patches/wsh/0370-target-sparc-let-an-explicit-primary-or-secondary-ASI.patch
+@@ -0,0 +1,79 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] target/sparc: let an explicit primary or secondary ASI name
++ its context at TL > 0
++
++At TL > 0 the implicit ASI is the nucleus, but an explicit ASI_P or ASI_S
++(and their LE, twinx, block, short float, partial store and monitor
++forms) still names the primary or the secondary context (SPARC V9: only
++the implicit ASI becomes ASI_NUCLEUS at TL > 0). The translator kept
++the softmmu index of the trap level for them, the nucleus one, so such a
++load or store at TL > 0 went to context 0.
++
++Linux 2.4 depends on it: its fast TLB miss handlers load the user's PTE
++from the virtually mapped page table with ASI_S (D-TLB) and ASI_P
++(I-TLB) at TL 1, and the dtlb_backend handler at TL 2 maps that table in
++the context of the miss. Through the nucleus every such load missed in
++context 0 (trace: DMISS at 0xfffffffe00000000 context 0x0 from the
++handlers at TL 1), and the user's instruction fetch and load took I-TLB
++and D-TLB misses on one page in turn without end, although both TLBs
++held the page in the user's context. Aurora 1.0 (kernel 2.4.20) and
++SuSE 7.3 (2.4.14) on sun4u hung at 100% CPU in their first 32-bit
++program after the initrd's init (/sbin/loader, linuxrc). The guests
++that boot on sun4u (Debian's newer kernels, the BSDs, Solaris) don't
++depend on these ASIs at TL > 0, or not on a path that showed.
++
++An explicit primary ASI at TL > 0 now uses the kernel's primary index
++(the context 0 one while the primary context is 0, as at TL 0), an
++explicit secondary ASI the kernel's secondary index. ASI_PST*_P join the
++primary list, which they were missing from.
++
++Tested: sun4u-mmu-context-test's new tl1-asi case fails without this
++patch (step 1: ASI_P at TL 1 sees context 0's page) and passes with it.
++Aurora 1.0's installer (CD 1, sun4u, OpenBIOS) now gets past
++/sbin/loader to anaconda's language screen.
++
++Forwarded: no
++---
++ target/sparc/translate.c | 19 ++++++++++++++++++-
++ 1 file changed, 18 insertions(+), 1 deletion(-)
++
++diff --git a/target/sparc/translate.c b/target/sparc/translate.c
++index f41188c009..62fa89c33e 100644
++--- a/target/sparc/translate.c
+++++ b/target/sparc/translate.c
++@@ -1721,10 +1721,17 @@ static DisasASI resolve_asi(DisasContext *dc, int asi, MemOp memop)
++         case ASI_PST16_SL:
++         case ASI_PST32_S:
++         case ASI_PST32_SL:
+++            /*
+++             * An explicit secondary ASI names the secondary context at
+++             * any trap level; only the implicit ASI is the nucleus at
+++             * TL > 0.  Linux 2.4's TLB miss handlers load the virtually
+++             * mapped page table with ASI_S at TL 1.
+++             */
++             if (mem_idx == MMU_USER_IDX || mem_idx == MMU_USER_CTX0_IDX) {
++                 mem_idx = MMU_USER_SECONDARY_IDX;
++             } else if (mem_idx == MMU_KERNEL_IDX ||
++-                       mem_idx == MMU_KERNEL_CTX0_IDX) {
+++                       mem_idx == MMU_KERNEL_CTX0_IDX ||
+++                       mem_idx == MMU_NUCLEUS_IDX) {
++                 mem_idx = MMU_KERNEL_SECONDARY_IDX;
++             }
++             break;
++@@ -1740,6 +1747,16 @@ static DisasASI resolve_asi(DisasContext *dc, int asi, MemOp memop)
++         case ASI_FL16_P:
++         case ASI_FL16_PL:
++         case ASI_MON_P:
+++        case ASI_PST8_P:
+++        case ASI_PST8_PL:
+++        case ASI_PST16_P:
+++        case ASI_PST16_PL:
+++        case ASI_PST32_P:
+++        case ASI_PST32_PL:
+++            /* likewise, an explicit primary ASI names the primary context */
+++            if (mem_idx == MMU_NUCLEUS_IDX) {
+++                mem_idx = dc->pctx0 ? MMU_KERNEL_CTX0_IDX : MMU_KERNEL_IDX;
+++            }
++             break;
++         }
++         switch (asi) {
+diff --git a/debian/patches/wsh/0371-tests-qtest-test-explicit-primary-and-secondary-ASIs-a.patch b/debian/patches/wsh/0371-tests-qtest-test-explicit-primary-and-secondary-ASIs-a.patch
+new file mode 100644
+index 0000000..a79f108
+--- /dev/null
++++ b/debian/patches/wsh/0371-tests-qtest-test-explicit-primary-and-secondary-ASIs-a.patch
+@@ -0,0 +1,107 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test explicit primary and secondary ASIs at TL 1
++ on sun4u
++
++The PROM of sun4u-mmu-context-test loads through ASI_P and ASI_S at TL 1,
++after writes of nonzero contexts and of context 0 to the primary and the
++secondary context register, and through the implicit ASI there (the
++nucleus, context 0). Each load must see the page of the context it
++names. Without the previous patch the first ASI_P load at TL 1 sees
++context 0's page.
++
++Forwarded: no
++---
++ tests/qtest/sun4u-mmu-context-test.c | 45 +++++++++++++++++++++++++++++++++++-
++ 1 file changed, 44 insertions(+), 1 deletion(-)
++
++diff --git a/tests/qtest/sun4u-mmu-context-test.c b/tests/qtest/sun4u-mmu-context-test.c
++index 41ba51bab2..9dbe2ff23f 100644
++--- a/tests/qtest/sun4u-mmu-context-test.c
+++++ b/tests/qtest/sun4u-mmu-context-test.c
++@@ -20,6 +20,12 @@
++  * while the machine is saved to a file and loaded by another QEMU, then
++  * loads through that context and switches to context 0.
++  *
+++ * An explicit primary or secondary ASI names that context at any trap
+++ * level; only the implicit ASI is the nucleus at TL > 0. Linux 2.4's TLB
+++ * miss handlers load the virtually mapped page table with ASI_S (and
+++ * ASI_P) at TL 1: the PROM loads through ASI_P and ASI_S at TL 1, with a
+++ * nonzero context and with context 0, and through the implicit ASI.
+++ *
++  * Replacing a D-TLB entry (ASI_DTLB_DATA_ACCESS) must flush the softmmu
++  * translations made from it in every index, those of context 0 too: the
++  * PROM loads through context 0 at TL 0 (the context 0 indexes), points
++@@ -75,6 +81,7 @@
++ #define ASI_DMMU        0x58
++ #define ASI_DTLB_IN     0x5c
++ #define ASI_DTLB_ACCESS 0x5d
+++#define ASI_P           0x80
++ #define ASI_S           0x81
++ 
++ /* ASI_DMMU registers */
++@@ -158,7 +165,8 @@ static uint32_t ba_to(int from, int to)
++ #define RETL            0x81c3e008
++ 
++ /* The load functions at FUNC: %o0 = [VA] */
++-enum { LOAD_P, LOAD_S, LOAD_AIUP };
+++/* LOAD_P is the implicit ASI (the nucleus at TL 1), LOAD_PA ASI_P */
+++enum { LOAD_P, LOAD_S, LOAD_AIUP, LOAD_PA };
++ 
++ /*
++  * One step of the PROM: at trap level tl, write ctx to the context
++@@ -292,6 +300,8 @@ static char *write_prom(const Step *steps, int nsteps, const int *ctxs,
++     be[load_func(LOAD_S) + 1] = ldxa(L0, ASI_S, O0);
++     be[load_func(LOAD_AIUP)] = RETL;
++     be[load_func(LOAD_AIUP) + 1] = ldxa(L0, ASI_AIUP, O0);
+++    be[load_func(LOAD_PA)] = RETL;
+++    be[load_func(LOAD_PA) + 1] = ldxa(L0, ASI_P, O0);
++ 
++     /*
++      * Trap tables at TL 0 and TL>0: store the trap type + 1 (+ 0x200 at
++@@ -438,6 +448,38 @@ static void test_replace(void)
++     unlink(prom);
++ }
++ 
+++/*
+++ * Loads through ASI_P and ASI_S at TL 1 see the primary and the secondary
+++ * context, not the nucleus; the implicit ASI at TL 1 sees context 0
+++ */
+++static void test_tl1_asi(void)
+++{
+++    static const Step steps[] = {
+++        { 0, DMMU_PCTX, 2, LOAD_P, 2 },
+++        { 1, 0, 0, LOAD_PA, 2 },
+++        { 1, 0, 0, LOAD_P, 0 },
+++        { 1, DMMU_SCTX, 5, LOAD_S, 5 },
+++        { 1, 0, 0, LOAD_PA, 2 },
+++        { 1, DMMU_PCTX, 1, LOAD_PA, 1 },
+++        { 1, DMMU_SCTX, 0, LOAD_S, 0 },
+++        { 1, DMMU_PCTX, 0, LOAD_PA, 0 },
+++        { 1, DMMU_SCTX, 2, LOAD_S, 2 },
+++        { 1, DMMU_PCTX, 5, LOAD_PA, 5 },
+++        { 1, 0, 0, LOAD_P, 0 },
+++        { 0, 0, 0, LOAD_P, 5 },
+++        { 0, 0, 0, LOAD_S, 2 },
+++    };
+++    g_autofree char *prom = write_prom(steps, ARRAY_SIZE(steps), ctxs,
+++                                       ARRAY_SIZE(ctxs));
+++    QTestState *qts = qtest_initf("-machine sun4u -accel tcg -nodefaults "
+++                                  "-bios %s", prom);
+++
+++    wait_for(qts, RAM_DONE);
+++    check_loads(qts, steps, ARRAY_SIZE(steps));
+++    qtest_quit(qts);
+++    unlink(prom);
+++}
+++
++ static void migrate_to_file(QTestState *qts, const char *uri)
++ {
++     QDict *rsp;
++@@ -543,6 +585,7 @@ int main(int argc, char **argv)
++         qtest_add_func("sun4u-mmu-context/switch", test_switch);
++         qtest_add_func("sun4u-mmu-context/migration", test_migration);
++         qtest_add_func("sun4u-mmu-context/replace", test_replace);
+++        qtest_add_func("sun4u-mmu-context/tl1-asi", test_tl1_asi);
++     }
++     return g_test_run();
++ }
+diff --git a/debian/patches/wsh/0372-hw-audio-cs4231-raise-PI-with-the-PMI-when-the-last.patch b/debian/patches/wsh/0372-hw-audio-cs4231-raise-PI-with-the-PMI-when-the-last.patch
+new file mode 100644
+index 0000000..8b36093
+--- /dev/null
++++ b/debian/patches/wsh/0372-hw-audio-cs4231-raise-PI-with-the-PMI-when-the-last.patch
+@@ -0,0 +1,167 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] hw/audio/cs4231: raise PI with the PMI when the last
++ buffer ends
++
++When a playback buffer ends with no next one loaded, the APC now
++raises PI together with PMI, in one interrupt: PI marks the end of a
++buffer as well as the move of the next one into the current
++registers. Before, the pipe running empty gave PMI alone.
++
++Solaris 2.6's audiocs needs it. In the PI of the last queued buffer,
++audio_4231_playintr finds nothing more to load, reads the playback
++count and, while it is nonzero (the codec has just started the
++buffer), reads the CSR for a PI and otherwise marks the buffer as
++still in flight; audio_4231_apc_cintr ignores PMI while a buffer is
++in flight, and only a later PI with the count at 0 marks the buffer
++played and lets audio_process_output finish. A close() of /dev/audio
++without AUDIO_DRAIN (dd or cat to /dev/audio) waits for that in
++audio_close, so `dd if=/kernel/genunix of=/dev/audio` played its
++sound and then slept until a signal (with the D-Bus, wav and none
++audiodevs alike). audioplay issues AUDIO_DRAIN, whose marker sends
++the driver down another path that acts on the PMI, so it returned.
++
++A PMI still due with this PI is carried in a new vmstate subsection,
++cs4231/pmi-pi, sent only while one is due.
++
++Forwarded: no
++---
++diff --git a/hw/audio/cs4231.c b/hw/audio/cs4231.c
++index 8388ea2..32245e1 100644
++--- a/hw/audio/cs4231.c
+++++ b/hw/audio/cs4231.c
++@@ -79,6 +79,18 @@
++  * and a process in AUDIO_DRAIN (SimCity's audiomixer) sleeps for ever.
++  * Taking a short buffer ahead would raise both at once.
++  *
+++ * A buffer that ends with no next one loaded raises PI with the PMI, in
+++ * one interrupt: the APC's PI marks the end of a buffer as well as the
+++ * move of the next one. Solaris 2.6's audiocs depends on it: when the
+++ * last queued buffer's PI finds nothing more to load and the count still
+++ * nonzero, the driver marks the buffer as in flight and ignores PMI while
+++ * it is; only a later PI with the count at 0 marks it played. A close()
+++ * without AUDIO_DRAIN (dd or cat to /dev/audio) waits for that, and slept
+++ * for ever with the PMI alone. With AUDIO_DRAIN the driver takes another
+++ * path and acts on the PMI; the PI then finds nothing to do. Linux 2.2's
+++ * empty pair (below) already ends with a PI of its own and keeps its
+++ * separate PMI.
+++ *
++  * The codec's own interrupt flags, INT in the status register and PI in
++  * I24, are set with the APC's playback interrupts (PI and PMI), not by
++  * the codec's playback counter (I14/I15, IEN in I10), which is not
++@@ -183,6 +195,7 @@ struct CSState {
++     uint32_t buf_taken;     /* bytes taken from the current buffer */
++     int64_t pi_at;          /* PI is due then, CS_PI_AT_START, or -1 */
++     int64_t pmi_at;         /* PMI is due then, or -1 */
+++    bool pmi_pi;            /* PI comes with that PMI: a buffer ended */
++     QEMUTimer *irq_timer;   /* raises them when they are due */
++     bool cap_next;          /* the next capture registers are loaded */
++     bool cap_moved;         /* the current one moved in, its CI not yet */
++@@ -307,8 +320,13 @@ static void cs_play_irqs(CSState *s)
++         if (s->pmi_at >= 0 && !pi_pending && !s->play_next) {
++             if (now >= s->pmi_at) {
++                 s->regs[CS_CSR] |= APC_PMI;
+++                if (s->pmi_pi) {
+++                    /* the last buffer ended: its PI with the PMI */
+++                    s->regs[CS_CSR] |= APC_PI;
+++                }
++                 cs4231_codec_play_irq(&s->codec);
++                 s->pmi_at = -1;
+++                s->pmi_pi = false;
++                 trace_cs4231_play_empty();
++             } else {
++                 next = MIN(next, s->pmi_at);
++@@ -344,6 +362,7 @@ static void cs_play_next(CSState *s)
++         s->play_next = false;
++         /* loaded before the pipe ran empty: no PMI, the PI then */
++         s->pmi_at = -1;
+++        s->pmi_pi = false;
++         if (s->pi_at < 0) {
++             s->pi_at = at;
++         }
++@@ -353,7 +372,9 @@ static void cs_play_next(CSState *s)
++         }
++         trace_cs4231_play_next(s->regs[CS_PVA], s->regs[CS_PC]);
++     } else {
+++        /* the buffer ends with nothing to follow: PI and PMI then */
++         s->pmi_at = at;
+++        s->pmi_pi = true;
++     }
++     cs_play_irqs(s);
++ }
++@@ -394,6 +415,7 @@ static void cs_play_dma_error(CSState *s)
++     s->play_next = false;
++     s->pi_at = -1;
++     s->pmi_at = -1;
+++    s->pmi_pi = false;
++     cs_update_irq(s);
++ }
++ 
++@@ -427,6 +449,7 @@ static void cs_play_feed(void *opaque, int64_t now)
++              */
++             s->pi_at = MAX(s->codec.play_end, now);
++             s->pmi_at = -1;
+++            s->pmi_pi = false;
++             trace_cs4231_play_next(s->regs[CS_PVA], pc);
++             cs_play_irqs(s);
++         }
++@@ -471,6 +494,7 @@ static void cs_play_abort(CSState *s)
++     s->play_next = false;
++     s->pi_at = -1;
++     s->pmi_at = -1;
+++    s->pmi_pi = false;
++     cs4231_codec_play_drop(&s->codec, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL));
++ }
++ 
++@@ -627,6 +651,7 @@ static void cs_reset(DeviceState *d)
++     s->buf_taken = 0;
++     s->pi_at = -1;
++     s->pmi_at = -1;
+++    s->pmi_pi = false;
++     s->cap_next = false;
++     s->cap_moved = false;
++     timer_del(s->irq_timer);
++@@ -817,6 +842,7 @@ static int cs_pre_load(void *opaque)
++     s->buf_taken = 0;
++     s->pi_at = -1;
++     s->pmi_at = -1;
+++    s->pmi_pi = false;
++     s->cap_next = false;
++     s->cap_moved = false;
++     return 0;
++@@ -886,6 +912,28 @@ static const VMStateDescription vmstate_cs4231_fifo = {
++     }
++ };
++ 
+++/*
+++ * A PMI still due that brings the last buffer's PI with it: without it
+++ * the destination raises the PMI alone, and Solaris's close() sleeps
+++ */
+++static bool cs_pmi_pi_needed(void *opaque)
+++{
+++    CSState *s = opaque;
+++
+++    return s->pmi_pi;
+++}
+++
+++static const VMStateDescription vmstate_cs4231_pmi_pi = {
+++    .name = "cs4231/pmi-pi",
+++    .version_id = 1,
+++    .minimum_version_id = 1,
+++    .needed = cs_pmi_pi_needed,
+++    .fields = (const VMStateField[]) {
+++        VMSTATE_BOOL(pmi_pi, CSState),
+++        VMSTATE_END_OF_LIST()
+++    }
+++};
+++
++ /* A loaded next capture buffer, or a moved one still due its CI */
++ static bool cs_capture_needed(void *opaque)
++ {
++@@ -929,6 +977,7 @@ static const VMStateDescription vmstate_cs4231 = {
++         &vmstate_cs4231_irqs,
++         &vmstate_cs4231_fifo,
++         &vmstate_cs4231_capture,
+++        &vmstate_cs4231_pmi_pi,
++         NULL
++     }
++ };
+diff --git a/debian/patches/wsh/0373-tests-qtest-test-the-CS4231-s-PI-at-the-end-of-the-l.patch b/debian/patches/wsh/0373-tests-qtest-test-the-CS4231-s-PI-at-the-end-of-the-l.patch
+new file mode 100644
+index 0000000..2eb32df
+--- /dev/null
++++ b/debian/patches/wsh/0373-tests-qtest-test-the-CS4231-s-PI-at-the-end-of-the-l.patch
+@@ -0,0 +1,223 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test the CS4231's PI at the end of the last
++ buffer
++
++New case end-pi, in Solaris 2.6's order for a close() without
++AUDIO_DRAIN: one buffer, its PI acknowledged with the count still
++nonzero and nothing loaded; the buffer's end must raise PI and PMI in
++one interrupt with PD, PM and the count at 0, and nothing after both
++are cleared. playback, short-buffer, load-on-pd, migrate, codec-int,
++moved-unload and zero-reload now expect the PI with the pipe-empty
++PMI; migrate checks it on the destination (cs4231/pmi-pi).
++
++Forwarded: no
++---
++diff --git a/tests/qtest/sun4m-cs4231-test.c b/tests/qtest/sun4m-cs4231-test.c
++index 1ccbf75..b7c7452 100644
++--- a/tests/qtest/sun4m-cs4231-test.c
+++++ b/tests/qtest/sun4m-cs4231-test.c
++@@ -7,7 +7,8 @@
++  * its interrupts enabled, and then playback on in the codec (PEN). Driven
++  * by the virtual clock, the APC must take the first buffer (PI, the next
++  * registers free again: PD), take the second one when the first has been
++- * played and then run empty (PMI, PM), in real time at 8000 Hz, with each
+++ * played and then run empty (PMI, PM, and the second buffer's PI with
+++ * them), in real time at 8000 Hz, with each
++  * of those interrupts at SBus level 5, the CPU's level 9, as on the real
++  * machine. The samples must reach the audiodev decoded, all of them, also
++  * when the driver turns the DMA off as soon as the pipe is empty: a wav
++@@ -236,20 +237,23 @@ static void test_playback(void)
++     g_assert_true(level_pending(qts, CS_LEVEL));
++     qtest_writel(qts, APC_CSR, APC_PI | APC_ENABLES);
++ 
++-    /* No third buffer: the pipe runs empty when the second has played */
+++    /*
+++     * No third buffer: the pipe runs empty when the second has played, and
+++     * the second buffer's end gives a PI with the PMI
+++     */
++     t2 = wait_csr(qts, APC_PMI, 300);
++     g_assert_cmpint(t2, >=, 80);
++     g_assert_cmpint(t2, <=, 130);
++     csr = qtest_readl(qts, APC_CSR);
++-    g_assert_cmphex(csr & (APC_IP | APC_PM | APC_PD), ==,
++-                    APC_IP | APC_PM | APC_PD);
+++    g_assert_cmphex(csr & (APC_IP | APC_PI | APC_PM | APC_PD), ==,
+++                    APC_IP | APC_PI | APC_PM | APC_PD);
++     g_assert_cmpuint(qtest_readl(qts, APC_PC), ==, 0);
++     g_assert_cmphex(qtest_readl(qts, APC_PVA), ==,
++                     BUF_DVMA + BUF2_OFFSET + BUF_LEN);
++     g_assert_true(level_pending(qts, CS_LEVEL));
++ 
++-    /* At once PMI cleared and the DMA off, as a driver may: quiet */
++-    qtest_writel(qts, APC_CSR, APC_PMI);
+++    /* At once PI and PMI cleared and the DMA off, as a driver may: quiet */
+++    qtest_writel(qts, APC_CSR, APC_PI | APC_PMI);
++     g_assert_false(qtest_readl(qts, APC_CSR) & APC_IP);
++     g_assert_false(level_pending(qts, CS_LEVEL));
++     /* The backend still plays what was taken ahead; then the file */
++@@ -386,12 +390,14 @@ static void test_short_buffer(void)
++ 
++     /*
++      * PI cleared, nothing more loaded: the buffer has long been played,
++-     * so PMI comes at once, as an interrupt of its own
+++     * so PMI comes at once, as an interrupt of its own, with the PI of
+++     * the buffer's end
++      */
++     qtest_writel(qts, APC_CSR, APC_PI | APC_ENABLES);
++     g_assert_cmpint(wait_csr(qts, APC_PMI, 20), ==, 0);
++     csr = qtest_readl(qts, APC_CSR);
++-    g_assert_cmphex(csr & (APC_IP | APC_PI | APC_PM), ==, APC_IP | APC_PM);
+++    g_assert_cmphex(csr & (APC_IP | APC_PI | APC_PM | APC_PD), ==,
+++                    APC_IP | APC_PI | APC_PM | APC_PD);
++     g_assert_true(level_pending(qts, CS_LEVEL));
++     qtest_quit(qts);
++ }
++@@ -481,13 +487,15 @@ static void test_load_on_pd(void)
++             qtest_writel(qts, APC_PNC, SHORT_LEN);
++             loaded = true;
++         }
++-        if (csr & APC_PI) {
+++        if ((csr & (APC_PI | APC_PMI)) == APC_PI) {
++             npi++;
++             qtest_writel(qts, APC_CSR, APC_PI | APC_ENABLES);
++         }
++         if (csr & APC_PMI) {
+++            /* the last buffer's end: its PI with the PMI */
+++            g_assert_true(csr & APC_PI);
++             npmi++;
++-            qtest_writel(qts, APC_CSR, APC_PMI | APC_ENABLES);
+++            qtest_writel(qts, APC_CSR, APC_PI | APC_PMI | APC_ENABLES);
++         }
++         qtest_clock_step(qts, 1000 * 1000);
++     }
++@@ -642,9 +650,12 @@ static void test_migrate(void)
++     g_assert_cmphex(csr & (APC_PI | APC_PMI), ==, APC_PI);
++     g_assert_true(level_pending(dst, CS_LEVEL));
++ 
++-    /* The driver clears the PI; the buffer plays out, then PMI */
+++    /*
+++     * The driver clears the PI; the buffer plays out, then PMI, with the
+++     * PI of the buffer's end (the cs4231/pmi-pi subsection)
+++     */
++     qtest_writel(dst, APC_CSR, APC_PI | APC_ENABLES);
++-    g_assert_cmpint(wait_csr(dst, APC_PMI, 100), <=, 20);
+++    g_assert_cmpint(wait_csr(dst, APC_PMI | APC_PI, 100), <=, 20);
++     g_assert_true(level_pending(dst, CS_LEVEL));
++     qtest_quit(dst);
++     unlink(path);
++@@ -698,7 +709,8 @@ static void test_codec_int(void)
++     g_assert_cmphex(codec_read(qts, CS_IRQSTAT), ==, 0);
++ 
++     /*
++-     * No next buffer: PMI sets them again; a status write clears INT and
+++     * No next buffer: PMI (with the end's PI) sets them again; a status
+++     * write clears INT and
++      * I24's PI, CI and TI
++      */
++     wait_csr(qts, APC_PMI, 300);
++@@ -710,7 +722,7 @@ static void test_codec_int(void)
++     g_assert_cmphex(codec_read(qts, CS_IRQSTAT) & CS_IRQ_ALL, ==, 0);
++     /* the line still follows the APC */
++     g_assert_true(level_pending(qts, CS_LEVEL));
++-    qtest_writel(qts, APC_CSR, APC_PMI | APC_ENABLES);
+++    qtest_writel(qts, APC_CSR, APC_PI | APC_PMI | APC_ENABLES);
++     g_assert_false(level_pending(qts, CS_LEVEL));
++     qtest_quit(qts);
++ }
++@@ -1222,7 +1234,10 @@ static void test_moved_unload(void)
++     csr = qtest_readl(qts, APC_CSR);
++     g_assert_cmphex(csr & (APC_PD | APC_PM), ==, APC_PD | APC_PM);
++ 
++-    /* The short buffer alone: its PI, then PMI about 5 ms on */
+++    /*
+++     * The short buffer alone: its PI, then PMI about 5 ms on, with the PI
+++     * of its end; none for the unloaded one, which would hold the PMI back
+++     */
++     qtest_writel(qts, APC_PNVA, BUF_DVMA + BUF2_OFFSET);
++     qtest_writel(qts, APC_PNC, SHORT_LEN);
++     qtest_writel(qts, APC_CSR, APC_PI | APC_PMI | APC_ENABLES);
++@@ -1234,7 +1249,7 @@ static void test_moved_unload(void)
++     qtest_writel(qts, APC_CSR, APC_PI | APC_ENABLES);
++     t = wait_csr(qts, APC_PMI, 100);
++     g_assert_cmpint(t, <=, 20);
++-    g_assert_false(qtest_readl(qts, APC_CSR) & APC_PI);
+++    g_assert_true(qtest_readl(qts, APC_CSR) & APC_PI);
++     qtest_quit(qts);
++ }
++ 
++@@ -1731,12 +1746,65 @@ static void test_zero_reload(void)
++     t = wait_csr(qts, APC_PI, 100);
++     g_assert_cmpint(t, <=, 20);
++     qtest_writel(qts, APC_CSR, APC_PI | APC_PMI | APC_ENABLES);
+++    t = wait_csr(qts, APC_PMI | APC_PI, 300);
+++    g_assert_cmpint(t, >=, 80);
+++    g_assert_cmpint(t, <=, 130);
+++    qtest_writel(qts, APC_CSR, APC_PI | APC_PMI | APC_ENABLES);
+++    qtest_clock_step(qts, 200 * 1000 * 1000);
+++    g_assert_false(qtest_readl(qts, APC_CSR) & (APC_PI | APC_PMI));
+++    qtest_quit(qts);
+++}
+++
+++/*
+++ * Solaris 2.6's close() of /dev/audio without AUDIO_DRAIN (dd or cat to
+++ * /dev/audio): in the last buffer's PI the driver loads nothing more,
+++ * reads the count (nonzero: the codec has just started the buffer) and
+++ * the CSR, and then ignores PMI until a PI shows the count at 0. The end
+++ * of the buffer must give that PI, with the PMI, in one interrupt.
+++ */
+++static void test_end_pi(void)
+++{
+++    uint8_t buf[BUF_LEN];
+++    QTestState *qts;
+++    uint32_t csr;
+++    int64_t t;
+++
+++    qts = qtest_init("-machine SS-5,audiodev=snd0 -audiodev none,id=snd0");
+++    qtest_writel(qts, IOPTE_TABLE, (BUF_RAM >> 4) | 0x2);
+++    qtest_writel(qts, IOMMU_BASE + 4, IOPTE_TABLE >> 4);
+++    qtest_writel(qts, IOMMU_BASE, 0x1);
+++    memset(buf, ULAW_POS, sizeof(buf));
+++    qtest_memwrite(qts, BUF_RAM, buf, sizeof(buf));
+++
+++    codec_write(qts, CS_PFMT, CS_PFMT_ULAW_8K);
+++    qtest_writel(qts, APC_PNVA, BUF_DVMA);
+++    qtest_writel(qts, APC_PNC, BUF_LEN);
+++    qtest_writel(qts, APC_CSR, APC_PI | APC_PMI | APC_ENABLES);
+++    codec_write(qts, CS_ICONF, CS_PEN);
+++    t = wait_csr(qts, APC_PI, 100);
+++    g_assert_cmpint(t, <=, 20);
+++
+++    /* The driver's PI: acknowledged, the count read, nothing loaded */
+++    qtest_writel(qts, APC_CSR, APC_PI | APC_ENABLES);
+++    g_assert_cmpuint(qtest_readl(qts, APC_PC), >, BUF_LEN / 2);
+++    csr = qtest_readl(qts, APC_CSR);
+++    g_assert_cmphex(csr & (APC_PI | APC_PMI | APC_PM | APC_PD), ==, APC_PD);
+++
+++    /* The buffer's end: PI and PMI in one interrupt, the count at 0 */
++     t = wait_csr(qts, APC_PMI, 300);
++     g_assert_cmpint(t, >=, 80);
++     g_assert_cmpint(t, <=, 130);
++-    qtest_writel(qts, APC_CSR, APC_PMI | APC_ENABLES);
+++    csr = qtest_readl(qts, APC_CSR);
+++    g_assert_cmphex(csr & (APC_IP | APC_PI | APC_PMI | APC_PM | APC_PD), ==,
+++                    APC_IP | APC_PI | APC_PMI | APC_PM | APC_PD);
+++    g_assert_cmpuint(qtest_readl(qts, APC_PC), ==, 0);
+++    g_assert_true(level_pending(qts, CS_LEVEL));
+++
+++    /* Both acknowledged: quiet, no other PI or PMI */
+++    qtest_writel(qts, APC_CSR, APC_PI | APC_PMI | APC_ENABLES);
+++    g_assert_false(level_pending(qts, CS_LEVEL));
++     qtest_clock_step(qts, 200 * 1000 * 1000);
++-    g_assert_false(qtest_readl(qts, APC_CSR) & (APC_PI | APC_PMI));
+++    g_assert_false(qtest_readl(qts, APC_CSR) & (APC_PI | APC_PMI | APC_IP));
++     qtest_quit(qts);
++ }
++ 
++@@ -1763,6 +1831,7 @@ int main(int argc, char **argv)
++     qtest_add_func("sun4m-cs4231/moved-unload", test_moved_unload);
++     qtest_add_func("sun4m-cs4231/zero-end", test_zero_end);
++     qtest_add_func("sun4m-cs4231/zero-reload", test_zero_reload);
+++    qtest_add_func("sun4m-cs4231/end-pi", test_end_pi);
++     qtest_add_func("sun4m-cs4231/capture", test_capture);
++     qtest_add_func("sun4m-cs4231/capture-halt", test_capture_halt);
++     qtest_add_func("sun4m-cs4231/capture-formats", test_capture_formats);
+diff --git a/debian/patches/wsh/0374-hw-sparc64-press-the-sun4u-power-button-on-system_powerdown.patch b/debian/patches/wsh/0374-hw-sparc64-press-the-sun4u-power-button-on-system_powerdown.patch
 new file mode 100644
 index 0000000..7043b87
 --- /dev/null
-+++ b/debian/patches/wsh/0410-hw-sparc64-press-the-sun4u-power-button-on-system_powerdown.patch
++++ b/debian/patches/wsh/0374-hw-sparc64-press-the-sun4u-power-button-on-system_powerdown.patch
 @@ -0,0 +1,104 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] hw/sparc64: press the sun4u power button on system_powerdown
@@ -84629,11 +85233,11 @@ index 0000000..7043b87
 + #define OBIO_FDD_IRQ         0x27
 + #define OBIO_KBD_IRQ         0x29
 + #define OBIO_MSE_IRQ         0x2a
-diff --git a/debian/patches/wsh/0411-tests-qtest-test-the-sun4u-power-button.patch b/debian/patches/wsh/0411-tests-qtest-test-the-sun4u-power-button.patch
+diff --git a/debian/patches/wsh/0375-tests-qtest-test-the-sun4u-power-button.patch b/debian/patches/wsh/0375-tests-qtest-test-the-sun4u-power-button.patch
 new file mode 100644
 index 0000000..44e33c1
 --- /dev/null
-+++ b/debian/patches/wsh/0411-tests-qtest-test-the-sun4u-power-button.patch
++++ b/debian/patches/wsh/0375-tests-qtest-test-the-sun4u-power-button.patch
 @@ -0,0 +1,190 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] tests/qtest: test the sun4u power button
