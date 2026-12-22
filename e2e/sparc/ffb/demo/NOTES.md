@@ -21,6 +21,12 @@ sh build.sh
 
 The default (`-w`) is a resizable 640×480 window for lower fill cost
 on the lab's TCG. Use `-f` for fullscreen at the current display size.
+`-r fps` sets the frame rate cap, 1 to 60 (default 20). `-s` shows a
+statistics line in the top left corner: frames per second, audio
+samples per second against the 16,000 target, the share of time spent
+drawing, and the detail level. The F key toggles the line while the
+demo runs. It is off by default so the pictures stay clean. With the
+line on, the program also prints `DEMO_STATS` once a second.
 Escape, Q and the window manager close command end playback early.
 `build.sh` accepts the output path as its argument and a compiler via
 `CC`. It builds a 32-bit executable with the OpenWindows headers, library
@@ -45,14 +51,27 @@ The last bar fades out.
 | 60–72 | Night | A gold vector sign-off and four inclined satellite tracks close the loop. |
 
 The playback stream uses native-endian 16-bit linear PCM, mono, at
-16,000 Hz. The stored disk reported the CS4231 mixer enabled. The main
-loop polls `AUDIO_GETINFO`, feeds up to a second ahead with nonblocking
-writes and animates from `play.samples`. A missed swap skips ahead in
-the animation. The time from `gethrtime()` measures FPS and detects a
-stalled device. It never selects a scene. The program drains the last
-sixteenth before closing and flushes queued data on early exit. To avoid
-drawing near-identical frames when audio falls behind, the loop waits
-for at least 1/36 second of new samples between swaps.
+16,000 Hz. One loop polls `AUDIO_GETINFO`, feeds about a second ahead
+with nonblocking writes and animates from `play.samples`. The program
+drains the last sixteenth before closing and flushes queued data on
+early exit. The sample count selects the scene and the beat. A missed
+swap skips ahead in the animation.
+
+The loop keeps two seconds queued and draws at most at the frame rate
+cap (20 FPS), and only after new samples have played. Between frames it
+sleeps in `poll()`. Once a second it compares the samples played with
+`gethrtime()` and the time spent drawing and swapping with the second.
+When playback falls below 95% of the rate while drawing takes over 40%
+of the time, it lowers the detail one of four levels, and the cap with
+it (to 3/4, 1/2 and 1/4 of the cap, at least 4 FPS). After four seconds
+above 99%, or with drawing under 20%, it raises them a level. Lower
+detail draws fewer segments, stars, knot facets, aurora strips and
+lettering passes; every scene keeps its composition. A device clock
+that runs slow for reasons other than drawing doesn't lower the detail.
+The clear covers the window in eight horizontal strips (`CLEAR_STRIPS`),
+so no single fill blocks the emulated CPU for long. The synth advances
+phase accumulators per sample instead of multiplying; its output is
+bit-identical to the earlier version.
 
 ## Lab
 
@@ -72,9 +91,18 @@ The probes in [_ffb_demo.py](../../scenarios/_ffb_demo.py) check direct
 Creator rendering, depth and stencil sizes, colour counts and changes
 between screenshots. The demo announces each capture after a swap four
 seconds into that scene. The case waits for the final FPS line and a zero
-exit status. Once QEMU has exited, it checks the length of `audio.wav`
+exit status. Divide `samples` by `time` on the final `DEMO_FPS` line to
+get the playback rate in guest seconds. Both values are read after the
+drain. The lab records this as `demo_samples_per_s`.
+
+Once QEMU has exited, the lab checks the length of `audio.wav`
 (72 seconds within one second), sample width and variation in each
-complete second.
+complete second. It also checks for more than 50 ms of continuous
+near-silence (amplitude at most 0.0005 of full scale) between the first
+and last audible samples, and for an exact replay of 50 ms of audio
+within 250 ms. The checks operate across second boundaries. A WAV can
+contain all 72 seconds of music even when delivery takes much longer.
+Use both the rate and the WAV checks to judge a run.
 
 ## Model and timing observations
 
@@ -105,7 +133,113 @@ complete second.
   reader, which measures the PCM payload when those lengths are missing.
   The exported excerpt has a standard header.
 
-## Measurements
+## Playback experiments
+
+These tests used one emulated CPU, 1 GiB of guest RAM, the mixer enabled
+and the same 640×480 window throughout. Full speed used no quota or
+synthetic load. For half CPU, three busy workers shared four host CPUs
+with the lab container. The lab got 2,000 µs per 4,000 µs period, or
+0.5 CPU. The short period limits the time the quota itself can keep the
+codec idle. The slowdown on a particular PVE host may differ.
+
+### Format cost
+
+For each row, a guest probe played 12 seconds of Gyre without drawing.
+The timed loop synthesized once at 16 kHz, averaged pairs for 8 kHz or
+repeated samples three times for 48 kHz, duplicating them for stereo.
+The CPU figures are the guest-wide change in user plus kernel nanoseconds
+from `kstat`, divided by 12 and expressed in milliseconds per second of
+music. They include other guest activity and measurement overhead.
+Elapsed seconds include the drain. The same 16 kHz run on a later trial
+took 21.12 s even without drawing. These timings show the variability of
+the device clock as well as the cost of conversion.
+
+| PCM | Full CPU ms/s | Full elapsed s | Half CPU ms/s | Half elapsed s |
+| --- | ---: | ---: | ---: | ---: |
+| 16 kHz mono | 134 | 12.25 | 231 | 12.58 |
+| 48 kHz stereo | 169 | 21.49 | 323 | 22.13 |
+| 8 kHz mono | 154 | 19.40 | 296 | 13.22 |
+| 48 kHz mono | 152 | 17.96 | 320 | 21.27 |
+
+Generating the original 12 seconds took 0.17 s at full CPU and 0.35 s
+at half CPU. The demo keeps the original synth and 16 kHz stream.
+Disabling the mixer in the disposable guest still left a 12-second
+16 kHz trial taking 19.08 s. During a test that cut drawing to one
+frame per second of music, the queue still held over 16,000 samples.
+Increasing the queue or promoting a writer cannot speed up consumption
+of samples already queued.
+
+### 1920×1200 with high-resolution 3D
+
+Rates below are samples per guest second over all six scenes, including
+the final drain. The baseline has the same elapsed-time reporting as
+the new loop. A zero in the gaps column means neither silence nor a
+repeated buffer failed the check. The longest internal quiet run was
+11.27 ms. Trials sharing a boot used separate invocations and the byte
+offsets of the WAV at each start and finish, with up to one output
+buffer of uncertainty at the ends.
+
+| Trial | Full samples/s | FPS | Gaps | Half samples/s | FPS | Gaps |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Original loop, lab OCR | 8,825 | 18.96 | 0 | 4,716 | 8.47 | 0 |
+| Fixed 15 FPS cap, lab OCR | 8,948 | 8.06 | 0 | 5,478 | 4.94 | 0 |
+| Cap falling to 1 FPS, lab OCR | 9,750 | 0.82 | 0 | — | — | — |
+| Original loop, no scene capture | — | — | — | 7,344 | 15.47 | 0 |
+| Paced loop, no scene capture | — | — | — | 7,857 | 11.25 | 0 |
+| Paced, 50 playback interrupts/s | 15,763 | 18.42 | 0 | 13,077 | 11.45 | 0 |
+| Paced, 15 playback interrupts/s | 14,814 | 13.86 | 0 | — | — | — |
+| Paced, 10 playback interrupts/s | 15,424 | 9.65 | 0 | 14,871 | 8.83 | 0 |
+
+The last three rows also omit scene capture. They vary `play-interrupts`
+in the disposable guest's `audiocs.conf` from the Solaris default of
+175, reloading the driver between trials. The original loop at 15
+interrupts/s reached 14,892 samples/s and 13.95 FPS with no gaps at
+full CPU. The lower interrupt rates make the sample counter advance in
+larger steps. None met the rate target in this series.
+
+OCR and QEMU competed for the same quota. At half CPU both OCR trials
+missed the Night screenshot while processing earlier captures. The demo
+now requests PPM screenshots, stores them as PNG outside QEMU and skips
+OCR for these six captures. The checks still read the PNG pixels directly.
+
+### Frame cap and detail levels
+
+The previous section's trials measured earlier loops. These ran in one
+Solaris 10 boot under CDE at 1920×1200 with high-resolution 3D, the
+640×480 window placed by `dtwm`, one emulated CPU and no scene capture.
+Each row is one whole run, alternating old and new binaries. The rate is
+1,152,000 samples divided by the guest seconds to the final drain (for
+the previous loop, frames divided by FPS). Half CPU used a 0.5 CPU quota
+on the lab container.
+
+| Trial | Samples/s | FPS | Detail |
+| --- | ---: | ---: | --- |
+| Previous loop, full CPU | 15,100 | 29.55 | — |
+| New loop, full CPU | 15,660 | 15.18 | 1 |
+| Previous loop, full CPU | 15,320 | 29.44 | — |
+| New loop, full CPU | 15,800 | 19.97 | 0 |
+| Previous loop, 50 interrupts/s | 15,760 | 30.62 | — |
+| New loop, 50 interrupts/s | 15,800 | 19.97 | 0 |
+| Previous loop, half CPU | 9,010 | 19.34 | — |
+| New loop, half CPU | 9,040 | 19.24 | 0 |
+
+The new loop reaches 98–99% of the rate at full CPU with a third fewer
+frames. At half CPU both loops stall at about 9,000 samples/s while the
+new one spends only 20–30% of the time drawing. Drawing less does not
+help there: the limit is how quickly the guest answers each playback
+interrupt. An earlier version that lowered the detail on the audio rate
+alone fell to 5 FPS at the lowest detail and still played at about
+9,000 samples/s, which is why the drawing share now gates the change.
+A loop that spins on `AUDIO_GETINFO` instead of sleeping in `poll()`
+measured the same as the sleeping loop.
+
+On a slow host, set fewer, longer playback buffers in the guest. In
+`/kernel/drv/audiocs.conf`, change `play-interrupts=175;` to
+`play-interrupts=50;` and run `update_drv -f audiocs` as an
+administrator. The earlier table shows 13,077 samples/s at half CPU
+with 50 interrupts/s.
+
+## Earlier graphics measurements
 
 | Xsun display | Drawing area | Swaps | FPS | Guest elapsed |
 | --- | --- | ---: | ---: | ---: |

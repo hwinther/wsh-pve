@@ -15,6 +15,7 @@
  * widescreen displays. Positive Z comes towards the viewer. */
 static float edge;
 static GLuint knot;
+static int detail, view_width, view_height;
 
 static void color(unsigned int rgb)
 {
@@ -35,18 +36,18 @@ static void band(float left, float right, float y, float top, int lo, int hi)
 
 static void disc(float x, float y, float r, int rgb)
 {
-    int i;
+    int i, n = detail ? 32 : 64;
     color(rgb);
     glBegin(GL_TRIANGLE_FAN);
     glVertex2f(x, y);
-    for (i = 0; i <= 64; i++)
-        glVertex2f(x + r * cos(i * TAU / 64), y + r * sin(i * TAU / 64));
+    for (i = 0; i <= n; i++)
+        glVertex2f(x + r * cos(i * TAU / n), y + r * sin(i * TAU / n));
     glEnd();
 }
 
 static void arc(float r, float start, float span, int rgb)
 {
-    int i, n = 1 + (int)(span * 20);
+    int i, n = 1 + (int)(span * 20 / (1 + detail));
     color(rgb);
     glBegin(GL_LINE_STRIP);
     for (i = 0; i <= n; i++) {
@@ -78,6 +79,22 @@ static const char *const font[] = {
     "46160504133342413000", "0646 2620", "060110304146", "062046",
     "0600234046", "0640 0046", "062346 2320", "06460040"
 };
+static const char *const digits[] = {
+    "0006464000 0046", "1526 2620 1030", "064643030040", "06464000 0343",
+    "060343 4640", "460603434000", "460600404303", "064640",
+    "0006464000 0343", "430306464000"
+};
+
+static const char *glyph(int c)
+{
+    if (c >= 'A' && c <= 'Z')
+        return font[c - 'A'];
+    if (c >= '0' && c <= '9')
+        return digits[c - '0'];
+    if (c == '%')
+        return "0046 06051516 30314140";
+    return c == '/' ? "0046" : 0;
+}
 
 static void lettering(const char *s, float x, float y, float size, float wave, int rgb)
 {
@@ -86,9 +103,8 @@ static void lettering(const char *s, float x, float y, float size, float wave, i
     for (i = 0; s[i]; i++, x += 6 * size) {
         float bottom = y + wave * sin(x * 0.009);
         const char *p;
-        if (s[i] == ' ' || x < -edge - 6 * size || x > edge)
+        if (x < -edge - 6 * size || x > edge || !(p = glyph(s[i])))
             continue;
-        p = font[s[i] - 'A'];
         glBegin(GL_LINE_STRIP);
         while (*p) {
             if (*p == ' ') {
@@ -110,7 +126,7 @@ static void title(const char *s, float y, float size, int rgb)
     float x = (0.5f - 3 * (int)strlen(s)) * size;
     int i;
     smooth(1);
-    for (i = 7; i > 0; i -= 2)
+    for (i = 7; i > 0; i -= detail ? 4 : 2)
         lettering(s, x - i, y - 2 * i, size, 0, i > 4 ? ROSE : 0x724ada);
     for (i = -2; i <= 2; i++)
         lettering(s, x + i, y - i, size, 0, i ? rgb : ICE);
@@ -121,7 +137,7 @@ static void stars(double t)
 {
     int i;
     glBegin(GL_LINES);
-    for (i = 1; i < 145; i++) {
+    for (i = 1; i < 145; i += 1 + detail) {
         float x = fmod(i * 1031 + (12 + i % 34) * t, 2 * edge) - edge;
         float y = (i * i * 7 + i * 19) % 887 - 443;
         int r = 1 + i % 3;
@@ -188,7 +204,7 @@ int init_scenes(void)
     static const GLfloat pink[] = {1, 0.13f, 0.35f, 1}, blue[] = {0.1f, 0.9f, 1, 1};
     static const GLfloat fog[] = {0.035f, 0.047f, 0.149f, 1};
     static const GLfloat shine[] = {1, 1, 1, 1};
-    int i, j;
+    int i, j, k;
 
     glClearColor(fog[0], fog[1], fog[2], 1);
     glEnable(GL_LIGHT0);
@@ -203,19 +219,23 @@ int init_scenes(void)
     glFogf(GL_FOG_START, 950);
     glFogf(GL_FOG_END, 1360);
     glFogfv(GL_FOG_COLOR, fog);
-    knot = glGenLists(1);
+    /* The knot at three tessellations, for the detail levels. */
+    knot = glGenLists(3);
     if (!knot)
         return 0;
-    glNewList(knot, GL_COMPILE);
-    for (i = 0; i < 72; i++) {
-        glBegin(GL_QUAD_STRIP);
-        for (j = 0; j <= 10; j++) {
-            tube(TAU * i / 72, TAU * j / 10);
-            tube(TAU * (i + 1) / 72, TAU * j / 10);
+    for (k = 0; k < 3; k++) {
+        int around = 72 - 18 * k, across = 10 - 2 * k;
+        glNewList(knot + k, GL_COMPILE);
+        for (i = 0; i < around; i++) {
+            glBegin(GL_QUAD_STRIP);
+            for (j = 0; j <= across; j++) {
+                tube(TAU * i / around, TAU * j / across);
+                tube(TAU * (i + 1) / around, TAU * j / across);
+            }
+            glEnd();
         }
-        glEnd();
+        glEndList();
     }
-    glEndList();
     return 1;
 }
 
@@ -238,7 +258,7 @@ static void gyre(double t, float beat)
     glRotatef(60 * sin(t), 1, 0, 0);
     glRotatef(t * 41, 0, 1, 0);
     glRotatef(t * 70, 0, 0, 1);
-    glCallList(knot);
+    glCallList(knot + (detail < 2 ? detail : 2));
     glPopMatrix();
     glDisable(GL_FOG);
     glDisable(GL_LIGHTING);
@@ -272,7 +292,7 @@ static void portal(double t, float beat)
         glEnd();
     }
     band(-350, 350, -320, -30, 0x181753, 0xfa4176);
-    for (i = 0; i < 31; i++) {
+    for (i = 0; i < 31; i += 1 + detail) {
         float w = 15 + (1 + sin(0.9 * i + 4 * t)) * (50 - i);
         float y = -34 - 8 * i;
         float mid = x + 22 * cos(i + t * 2.7);
@@ -299,7 +319,7 @@ static void aurora(double t, float beat)
     /* The thin bright edge of each curtain faces down. */
     for (j = 0; j < 3; j++) {
         glBegin(GL_TRIANGLE_STRIP);
-        for (i = -40; i <= 40; i++) {
+        for (i = -40; i <= 40; i += 1 << (detail < 2 ? detail : 2)) {
             double u = i * 0.12 + t * (j + 1) * 0.7;
             float x = i * edge / 40;
             float y = -70 + 92 * sin(u) + 58 * cos(i * 0.32 - t + j);
@@ -312,7 +332,7 @@ static void aurora(double t, float beat)
     }
     glDisable(GL_BLEND);
     smooth(1);
-    for (j = 0; j < 15; j++) {
+    for (j = 0; j < 15; j += 1 + detail) {
         color(j % 4 ? 0x5362ed : MINT);
         glBegin(GL_LINE_STRIP);
         for (i = -27; i <= 27; i++) {
@@ -332,7 +352,7 @@ static void current(double t, float beat)
     float x = edge - distance * t / 12;
     int i, j;
     smooth(1);
-    for (i = 0; i < 24; i++) {
+    for (i = 0; i < 24; i += 1 + detail) {
         double d = (i + fmod(4 * t, 1)) / 24;
         float r = 27 + d * d * 840;
         float cx = 188 * sin(t * 1.45 - d * 2);
@@ -346,7 +366,7 @@ static void current(double t, float beat)
         }
         glEnd();
     }
-    for (j = -7; j <= 3; j++)
+    for (j = -7; j <= 3; j += 1 + detail)
         lettering(msg, x + j, j * 2 - 31, size, 88 + 12 * beat,
                   j < -3 ? ROSE : (j < 0 ? GOLD : ICE));
     smooth(0);
@@ -374,8 +394,25 @@ static void night(double t)
     smooth(0);
 }
 
+/* Lower levels skip stars, rings, strips and outline passes and use the
+ * coarser knots. The scenes keep their elements, colours and motion. */
+void set_detail(int level)
+{
+    detail = level < 0 ? 0 : (level < DETAIL_LEVELS ? level : DETAIL_LEVELS - 1);
+}
+
+/* A line of text at the top left, over a dark bar. */
+void draw_stats(const char *text)
+{
+    float size = 4, x = -edge + 12;
+    band(x - 6, x + (6 * strlen(text) + 1) * size, 404, 440, INK, INK);
+    lettering(text, x, 410, size, 0, MINT);
+}
+
 void resize(int width, int height)
 {
+    view_width = width;
+    view_height = height;
     edge = 450.0f * width / height;
     glViewport(0, 0, width, height);
     glMatrixMode(GL_PROJECTION);
@@ -384,19 +421,39 @@ void resize(int width, int height)
     glMatrixMode(GL_MODELVIEW);
 }
 
+/* Clear in strips. Each is one fill on the card, and the CPU can take
+ * the audio interrupt between them; a whole-window fill keeps it from
+ * doing so for as long as the fill takes in an emulator. */
+#ifndef CLEAR_STRIPS
+#define CLEAR_STRIPS 8
+#endif
+
+static void clear(GLbitfield mask)
+{
+    int i;
+    glEnable(GL_SCISSOR_TEST);
+    for (i = 0; i < CLEAR_STRIPS; i++) {
+        int bottom = view_height * i / CLEAR_STRIPS;
+        glScissor(0, bottom, view_width,
+                  view_height * (i + 1) / CLEAR_STRIPS - bottom);
+        glClear(mask);
+    }
+    glDisable(GL_SCISSOR_TEST);
+}
+
 void draw(unsigned int frame)
 {
     int scene = frame / SCENE;
     double t = (double)(frame % SCENE) / RATE;
     float beat = 1 - fmod(2 * t, 1);
-    GLbitfield clear = GL_COLOR_BUFFER_BIT;
+    GLbitfield buffers = GL_COLOR_BUFFER_BIT;
     if (scene == 1)
-        clear |= GL_DEPTH_BUFFER_BIT;
+        buffers |= GL_DEPTH_BUFFER_BIT;
     if (scene == 2)
-        clear |= GL_STENCIL_BUFFER_BIT;
+        buffers |= GL_STENCIL_BUFFER_BIT;
     /* The sky and grid already cover the whole sunrise frame. */
     if (scene != 0)
-        glClear(clear);
+        clear(buffers);
     switch (scene) {
     case 0: sunrise(t, beat); break;
     case 1: gyre(t, beat); break;

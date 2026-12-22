@@ -44,20 +44,30 @@ void synth(short *pcm, unsigned int frame)
     int bass = pitch(root + (step / 4 == 3 ? 7 : 0));
     int kick = step == 0 || step == 8 || (scene == 4 && step == 11);
     int snare = step == 4 || step == 12;
-    int i, drum_phase = 0;
+    int lead = note && scene != 0 && !(scene == 5 && bar >= 4);
+    int chime = scene != 3 || step % 2 == 0;
+    int i, drum_phase = 0, a0 = step % 2 * STEP, b0 = step % 4 * STEP;
+    /* Phase accumulators: the same values as (n * pitch) % PERIOD for
+     * sample n, without a multiply and a remainder per sample. */
+    int phase = b0 * bass % PERIOD, pulse_phase = a0 * pulse % PERIOD;
+    int bell_phase = 0;
 
     for (i = 0; i < STEP; i++) {
-        int a = i + step % 2 * STEP, b = i + step % 4 * STEP;
-        int phase = b * bass % PERIOD;
+        int a = i + a0, b = i + b0;
         int triangle = (phase < PERIOD / 2 ? phase : PERIOD - phase) - PERIOD / 4;
         int mix = triangle * envelope(b, 4 * STEP) / 1600;
-        int duty = PERIOD / 6 + a * 12;
         int drum;
 
-        if (note && scene != 0 && !(scene == 5 && bar >= 4))
-            mix += (pulse * a % PERIOD < duty ? 16 : -16) * envelope(a, 2 * STEP);
-        if (scene != 3 || step % 2 == 0)
-            mix += (bell * i % PERIOD < PERIOD / 5 ? 12 : -3) * envelope(i, STEP);
+        if (lead)
+            mix += (pulse_phase < PERIOD / 6 + a * 12 ? 16 : -16) * envelope(a, 2 * STEP);
+        if (chime)
+            mix += (bell_phase < PERIOD / 5 ? 12 : -3) * envelope(i, STEP);
+        if ((phase += bass) >= PERIOD)
+            phase -= PERIOD;
+        if ((pulse_phase += pulse) >= PERIOD)
+            pulse_phase -= PERIOD;
+        if ((bell_phase += bell) >= PERIOD)
+            bell_phase -= PERIOD;
 
         noise ^= noise << 13;
         noise ^= noise >> 17;

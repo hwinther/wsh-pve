@@ -373,17 +373,24 @@ class Machine:
 
     # --- framebuffer ----------------------------------------------------------------------------
 
-    def screendump(self, name):
+    def screendump(self, name, *, fast=False):
         """Save the framebuffer as <name>.png; returns the path."""
         png = os.path.join(self.out, f"{name}.png")
-        try:
-            self.qmp.cmd("screendump", filename=png, format="png")
-        except RuntimeError:  # no libpng in this QEMU build: dump PPM and convert
-            ppm = png[:-4] + ".ppm"
-            self.qmp.cmd("screendump", filename=ppm)
-            from PIL import Image
+        if not fast:
+            try:
+                self.qmp.cmd("screendump", filename=png, format="png")
+                return png
+            except RuntimeError:  # no libpng in this QEMU build
+                pass
+        # PNG compression in QEMU can block audio timers during playback.
+        from PIL import Image
 
-            Image.open(ppm).save(png)
+        ppm = png[:-4] + ".ppm"
+        self.qmp.cmd("screendump", filename=ppm)
+        try:
+            with Image.open(ppm) as image:
+                image.save(png, compress_level=1 if fast else 6)
+        finally:
             os.unlink(ppm)
         return png
 
@@ -619,8 +626,8 @@ class Machine:
 
     # --- the step log ---------------------------------------------------------------------------
 
-    def snap(self, title, fb=True, term=True):
-        """Record a step: the terminal screen (text + PNG) and the framebuffer screenshot."""
+    def snap(self, title, fb=True, term=True, *, fast=False):
+        """Record the terminal and framebuffer. For timed captures, fast skips OCR and encodes locally."""
         n = len(self.steps) + 1
         base = f"{n:03d}"
         step = {"n": n, "t": round(self.elapsed(), 1), "title": title}
@@ -634,9 +641,9 @@ class Machine:
             step["ttya_png"] = render_terminal(text, os.path.join(self.out, f"{base}-ttya.png"))
         if fb:
             try:
-                png = self.screendump(f"{base}-fb")
+                png = self.screendump(f"{base}-fb", fast=fast)
                 step["fb_png"] = png
-                if self.ocr:
+                if self.ocr and not fast:
                     step["fb_ocr"] = self.fb_text(png)
             except (RuntimeError, QemuDied) as e:
                 step["fb_error"] = str(e)
