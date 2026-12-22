@@ -10,6 +10,7 @@ import {
   qemuServerHasDbusDisplay,
   qemuServerHasDbusDisplayUids,
   showcmd,
+  SMOKE,
   vmConfFile,
 } from './_pve'
 
@@ -45,7 +46,7 @@ async function createVm(params: Record<string, number | string>): Promise<number
 const busArg = (vmid: number, extra = '') =>
   `-display 'dbus,addr=unix:path=/run/wsh-dbus-display/${vmid}.sock${extra}'`
 
-test('display=dbus adds the D-Bus display on the VM\'s own bus next to VNC', async () => {
+test('display=dbus adds the D-Bus display on the VM\'s own bus next to VNC', SMOKE, async () => {
   const vmid = await createVm({ memory: 512, name: 'x86-dbus', vga: 'std,display=dbus' })
   expect(await vmConfFile(vmid)).toContain('vga: std,display=dbus')
   const cmd = await showcmd(vmid)

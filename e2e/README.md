@@ -322,6 +322,48 @@ repository's own `media` release (1.44 MB, checked against its sha256 in `sparc/
 `sparc/msdos4.py`, fetched and checked by `fetch_media.py` by its name) only feeds the weekly build
 job, whose entry would be evicted between runs.
 
+## Smoke and regression
+
+The suite has two parts. The **smoke** set is the tests tagged `@smoke` (`SMOKE` from
+`tests/_pve.ts`: `test(title, SMOKE, fn)`): a few per area, chosen to be quick and to cover what a
+merge must never break: the QEMU command and QEMU accepting it on x86 (retro devices, 3dfx),
+aarch64 (OVMF) and sparc (every sparc32 profile through the API, sun4u, sun4v-ldom), the create
+wizard and the Hardware editors for sparc32, sparc64 and sun4v-ldom, the Hardware view's additions on
+x86, floppies, the mirror storage, the D-Bus display, a running VM's CD-ROM change on x86 and sun4u,
+the extras of the installed pve-qemu-kvm, a WSH theme on the page, the login page and the console
+pages, and the Streaming panel. Everything else is **regression**; it has no tag. The full suite is
+both.
+
+```bash
+npx playwright test --grep @smoke          # smoke (npm run test:smoke)
+npx playwright test --grep-invert @smoke   # regression only (npm run test:regression)
+npx playwright test                        # full suite (npm test)
+npx playwright test --list --grep @smoke   # which tests are smoke
+```
+
+e2e.yml picks the suite in its `changes` job (the job summary and the `e2e-required` log say which):
+
+| Run | Suite |
+| --- | --- |
+| Pull request changing `submodules/qemu-server.patch` or `submodules/pve-manager.patch` (or their pins), `e2e/tests/`, the Playwright config or `package.json`, the image (`e2e/pve/`, `e2e/nfs/`, the compose file), a file the tests read (`scripts/check-qemu-extras.sh`, `e2e/sparc/mirror.py`, `matrix.py`, `scenarios/_sparc32.py`), the 3dfx guest setup or `e2e.yml` | full |
+| Pull request changing only other paths of the e2e set (another package's patch, another part of `e2e/` such as `isdn/` or `wisp/`) | smoke |
+| Pull request changing none of them | none (skipped) |
+| Push to main (path-filtered as before), nightly (`schedule`) | full |
+| `workflow_dispatch` | full, or smoke with the `suite` input |
+
+The full-suite paths are the `Changed files (full suite)` step in e2e.yml; when a test starts reading
+another file outside `tests/`, add it there. The smoke run skips the 3dfx guest setup
+(`3dfx-gl-display.spec.ts` is regression). The nightly run tests the published packages (no packages
+built from main, no boot job): packages are released by build-deb.yml on each merge, so this is the
+full run against what was released, including a pve-qemu-kvm whose pull request ran only the smoke
+set. A pull request that changes qemu-server or pve-manager runs the full suite against its own
+build before the merge releases it.
+
+`e2e-required`, the required check, is unchanged: it runs on every pull request and passes when the
+e2e job (whichever suite was due) and the boot job passed or were skipped, and fails when one of them
+failed or was cancelled. Both suites upload the same `playwright-report` artifact and post the same
+PR comment.
+
 ## Running
 
 ```bash
@@ -329,6 +371,8 @@ docker build -f e2e/pve/Dockerfile -t wsh-pve-e2e:local .
 docker compose -f e2e/docker-compose.e2e.yml up -d --wait
 cd e2e && npm ci && npx playwright install chromium && npx playwright test
 ```
+
+Add `--grep @smoke` for the smoke set only (see above).
 
 Compose also builds and starts `nfs` (`nfs/Dockerfile`), the NFS server of the mirror tests.
 

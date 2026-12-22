@@ -8,7 +8,7 @@ import {
   test,
 } from '@playwright/test'
 
-import { NODE, PASSWORD, type Pve, pveApi, pveManagerHasWshThemes } from './_pve'
+import { NODE, PASSWORD, type Pve, pveApi, pveManagerHasWshThemes, SMOKE } from './_pve'
 
 // The WSH colour themes (pve-manager www/themes): entries in the user menu's Color Theme with
 // coloured icons, a teal accent, a top bar with a "WSH" mark, clearer guest status, a login page,
@@ -221,7 +221,7 @@ test.describe('WSH themes', () => {
     expect((await themeFile(request, 'theme-wsh-compact.css')).body).toContain('@import url("wsh-dense.css")')
   })
 
-  test('Color Theme lists the WSH themes and applies one', async ({ baseURL, page }) => {
+  test('Color Theme lists the WSH themes and applies one', SMOKE, async ({ baseURL, page }) => {
     await setTheme(page.context(), baseURL, undefined)
     await login(page)
 
@@ -354,7 +354,7 @@ test.describe('WSH themes', () => {
     await expect.poll(() => bodyBackground(page)).toBe(light)
   })
 
-  test('the login page has the theme too', async ({ baseURL, page }) => {
+  test('the login page has the theme too', SMOKE, async ({ baseURL, page }) => {
     // the resource tree behind the login window already shows the Datacenter
     const glyph = datacenterIcon(page)
     const mask = page.locator('body > .x-mask').first()
@@ -374,7 +374,7 @@ test.describe('WSH themes', () => {
     expect(await style(mask, 'background-image')).toContain('linear-gradient')
   })
 
-  test('the console pages get the console files with a WSH theme only', async ({ request }) => {
+  test('the console pages get the console files with a WSH theme only', SMOKE, async ({ request }) => {
     const page = async (query: string, theme?: string) =>
       (await request.get(`/?${query}`, { headers: theme ? { Cookie: `PVEThemeCookie=${theme}` } : {} })).text()
     const novnc = `console=kvm&novnc=1&vmid=${X86.vmid}&node=${NODE}`
