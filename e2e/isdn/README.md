@@ -6,10 +6,12 @@ in NT mode, reached over Osmocom's PH-socket. This directory has what it takes t
 next to Proxmox VE and join it to a VM. The results and the model are in `submodules/SPARC.md`
 ("ISDN activation on the DBRI", "LAPD on the DBRI's D channel" and "The DBRI's B channels").
 
-What works (stage 3): layer 1 activation, TEI assignment, layer 2, and calls. The exchange hands
-each call to an Osmo-CC peer, `cc-echo.py`, which answers it and sends the B channel back. A data
-call (`isdns -s data64`) gets its own HDLC frames back, and a voice call hears itself. There is no
-routing between lines yet: every call goes to the echo peer.
+What works (stage 4): layer 1 activation, TEI assignment, layer 2, calls, and IP over PPP. The
+exchange hands each call to an Osmo-CC peer, `cc-echo.py`, which answers it and sends the B
+channel back. A data call (`isdns -s data64`) gets its own HDLC frames back, and a voice call hears
+itself. Data calls to the PPP number go to `pppd` instead, in the container or in the retro net's
+gateway, so SunISDN's `ispppd` gets an IP link (see "PPP over a B channel"). There is no routing
+between lines yet.
 
 ## Why a relay
 
@@ -181,6 +183,97 @@ It exits non-zero when there is no tone or it is off by more than the tolerance 
 buffer runs dry (runs of 8 or more equal octets) are left out. `isdns` stops reading once its file
 is sent, so it sees only the first part of the echo.
 
+## PPP over a B channel
+
+SunISDN's `ispppd` runs IP over a B channel: synchronous PPP in the chip's HDLC frames (RFC 1662
+section 4), on demand when a packet is routed to its `ifppp` interface. The echo peer gives data
+calls to one number (`--ppp <number>`) to PPP instead of echoing them. It takes the HDLC frames out
+of the RTP octets, checks their FCS and passes them on in PPP's asynchronous framing, to one of two
+far ends:
+
+- **pppd in the exchange's container** (the default): each call gets a pty with `pppd` on it,
+  started with `--pppd-options` (default: `nodetach local noauth nocrtscts noccp novj nodeflate
+  nobsdcomp lcp-echo-interval 0 192.0.2.1:192.0.2.2`, which gives the guest 192.0.2.2). The
+  container needs `apt install ppp` and the device `/dev/ppp` (`pct set <ctid> -dev0
+  /dev/ppp,mode=0600`, then restart it; the node must have `ppp_generic`). For the unit, put the
+  options in `/etc/default/wsh-isdn-echo`:
+
+  ```sh
+  CC_ECHO_ARGS="--ppp 2001"
+  CC_ECHO_PPPD_OPTIONS="nodetach local noauth nocrtscts noccp novj lcp-echo-interval 0 192.0.2.1:192.0.2.2"
+  ```
+
+- **The retro net's dial-up** (`--ppp-modem unix:<path>` or `tcp:<host>:<port>`): each call dials
+  the gateway's modem (`ATDT5555`, `--ppp-modem-dial`), and the gateway's own `pppd` takes it as it
+  takes a dial-up guest: an address from `modem_range`, PAP with any name, the gateway as DNS
+  server, the same redirects and refusals (see the retro net guide, "Dial-up"). The guest is then a
+  retro net host like any other. The exchange's container needs a way to the modem; see "To the
+  retro net" below.
+
+In the guest (SunISDN 1.0.4 on Solaris 2.6), `/etc/opt/SUNWisdn/isppp.cf` for the retro net:
+
+```text
+version 1
+use_caller_id off
+ifconfig ifppp0 plumb 0.0.0.0 retro-gw up private
+isdn_path
+	name			retro-gw
+	interface		ifppp0
+	default_route
+	inactivity_timeout	300
+	negotiate_address	on
+	called_number		2001 1 isdn_0 A data64
+	ipcp_compression	off
+	lcp_compression		off
+	ccp			off
+	will_do_authentication	pap
+	require_authentication	off
+	pap_id			isdn
+	pap_password		isdn
+	lcp_encapsulation	PPP
+	encapsulate_cp		off
+```
+
+with `10.0.99.1 retro-gw` (the gateway) in `/etc/hosts`, then `/opt/SUNWisdn/bin/isppp start`. For
+pppd in the container, use fixed addresses instead: `ifconfig ifppp0 plumb <local> <peer> netmask +
+up private`, no `negotiate_address`, no PAP lines, and both names in `/etc/hosts`.
+
+```text
+# ping -s retro-gw 56 5                  # the first packet dials; IPCP gives 10.0.99.200
+64 bytes from retro-gw (10.0.99.1): icmp_seq=1. time=3095. ms
+...
+# ifconfig ifppp0 10.0.99.200 10.0.99.1 netmask 255.255.255.0 up     # see below
+# telnet retro-gw 80                     # GET / HTTP/1.0, Host: hive.com
+HTTP/1.0 200 OK
+Server: VintageHive/0.4.0-alpha
+```
+
+A 1400-byte ping takes about 0.5 s there and back: 64 kbit/s each way, plus the exchange's jitter
+buffer (0.1 s each way). With `negotiate_address`, Solaris 2.6 keeps the source address 0.0.0.0 in
+the routes it made while the interface was 0.0.0.0, so after the first ping TCP fails with `Cannot
+assign requested address`. Setting the negotiated address again with `ifconfig` (as above) renews
+them; the manual's "ping the dial-in server first" is not enough on its own. A fixed address avoids
+it.
+
+The peer's log (`-v`) names every frame: `line -> far end: LCP Configure-Request`, `PAP`, `IPCP`,
+`IP 84 bytes`, and when the call ends `PPP frames 72 in and 62 out, 0 with a bad FCS`.
+
+### To the retro net
+
+The retro net's gateway forwards nothing, so a route to it is not enough: the ISDN guest gets in
+the way a dial-up guest does, through the modem. What the exchange's container needs is a
+connection to the modem, and there are two:
+
+- the modem's TCP listener: `modem_tcp = 2323` and the container's address in `modem_tcp_allow` on
+  the gateway, and `--ppp-modem tcp:<gateway>:2323` here;
+- the modem's UNIX socket, `/run/wsh-retro/modem/modem.sock` on the node. Only the gateway's modem
+  user and the node's root may connect to it, so the container can't use a bind mount of the
+  directory as it is. On the test node a relay on the node did it:
+  `socat UNIX-LISTEN:/var/lib/wsh-isdn/retro-modem.sock,fork,mode=0666
+  UNIX-CONNECT:/run/wsh-retro/modem/modem.sock`, with `--ppp-modem
+  unix:/var/lib/wsh-isdn/retro-modem.sock`. A unit for that relay in `wsh-retronet` (as `line` has
+  for VMs) is not written yet.
+
 ## Tests
 
 The tools here have unit tests that need nothing but Python 3 (the relay's run on Linux only):
@@ -192,5 +285,6 @@ cd e2e/isdn && python3 -m unittest -v
 `test_phsock_relay.py` plays QEMU and the endpoint around a real relay (the audit, held messages,
 a line that never comes up, `--no-tei-audit`, a reconnect), `test_cc_echo.py` plays the endpoint
 against the echo peer (attach, a speech call echoed with the peer's SSRC, a wrong number, the 10 s
-keepalive) and `test_alaw_tone.py` checks the codec and the measurement. The DBRI side is in the
+keepalive; HDLC and async PPP framing; a PPP call through a stand-in pppd and through a stand-in
+modem, and a modem that answers `NO CARRIER`) and `test_alaw_tone.py` checks the codec and the measurement. The DBRI side is in the
 qtest `sun4m-dbri-isdn-test` (pve-qemu).

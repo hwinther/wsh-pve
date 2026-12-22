@@ -1,8 +1,24 @@
 diff --git a/debian/changelog b/debian/changelog
-index 9da9d72..132b662 100644
+index 9da9d72..6dbf1c6 100644
 --- a/debian/changelog
 +++ b/debian/changelog
-@@ -1,10 +1,691 @@
+@@ -1,10 +1,707 @@
++pve-qemu-kvm (11.1.3-4+wsh102) trixie; urgency=medium
++
++  * fix(pve-qemu): stop doubling refused bytes in chardev logs; display
++    matrix stage 2 (#818)
++
++ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Tue, 22 Dec 2026 21:42:39 +0000
++
++pve-qemu-kvm (11.1.3-4+wsh101) trixie; urgency=medium
++
++  * fix(isdn): first call after an exchange restart, B2 and voice on the
++    DBRI (#819)
++  * chore(pve-qemu): renumber the DBRI ISDN patches 0490-0491 to 0392-
++    0393 (#821)
++
++ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Tue, 22 Dec 2026 21:22:18 +0000
++
 +pve-qemu-kvm (11.1.3-4+wsh100) trixie; urgency=medium
 +
 +  * feat(pve-qemu): carry the DBRI's ISDN B channels and answer calls
