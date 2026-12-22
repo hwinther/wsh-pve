@@ -2,7 +2,9 @@ import { expect, type Page, test } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 
 import {
+  closeAddMenu,
   NODE,
+  openAddMenu,
   PASSWORD,
   type Pve,
   pveApi,
@@ -1899,8 +1901,8 @@ test.describe('web UI', () => {
 
     await page.getByText('vCPU Architecture').click()
     await expect(page.getByRole('button', { name: 'Edit' })).toBeDisabled()
-    await page.getByRole('button', { name: 'Add' }).click()
-    await expect(page.getByRole('menuitem', { name: 'Architecture' })).toHaveCount(0)
+    const menu = await openAddMenu(page)
+    await expect(menu.getByRole('menuitem', { name: 'Architecture' })).toHaveCount(0)
   })
 
   test('Hardware: Add offers no EFI Disk or TPM State on sparc32, but does on x86_64', async ({ page }) => {
@@ -1910,18 +1912,17 @@ test.describe('web UI', () => {
     await page.goto(`/#v1:0:=qemu%2F${sparc}:4:=hardware`)
     await page.reload() // the resource tree learns about VMs created after login only on a reload
     await page.locator('.x-panel').getByText('Hardware', { exact: true }).first().click()
-    await page.getByRole('button', { name: 'Add' }).click()
-    // a menu item's accessible name ends with its Font Awesome glyph, so `exact: true` never matches
-    await expect(page.getByRole('menuitem', { name: /^Hard Disk/ })).toBeVisible()
-    await expect(page.getByRole('menuitem', { name: 'EFI Disk' })).toHaveCount(0)
-    await expect(page.getByRole('menuitem', { name: 'TPM State' })).toHaveCount(0)
-    await page.keyboard.press('Escape')
+    // the menu shows Hard Disk: the counts of 0 below are of an open menu
+    let menu = await openAddMenu(page)
+    await expect(menu.getByRole('menuitem', { name: 'EFI Disk' })).toHaveCount(0)
+    await expect(menu.getByRole('menuitem', { name: 'TPM State' })).toHaveCount(0)
+    await closeAddMenu(page)
 
     await page.goto(`/#v1:0:=qemu%2F${x86}:4:=hardware`)
     await page.locator('.x-panel').getByText('Hardware', { exact: true }).first().click()
-    await page.getByRole('button', { name: 'Add' }).click()
-    await expect(page.getByRole('menuitem', { name: 'EFI Disk' })).toBeVisible()
-    await expect(page.getByRole('menuitem', { name: 'TPM State' })).toBeVisible()
+    menu = await openAddMenu(page)
+    await expect(menu.getByRole('menuitem', { name: 'EFI Disk' })).toBeVisible()
+    await expect(menu.getByRole('menuitem', { name: 'TPM State' })).toBeVisible()
   })
 })
 

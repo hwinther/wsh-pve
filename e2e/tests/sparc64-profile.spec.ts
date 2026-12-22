@@ -2,6 +2,7 @@ import { expect, type Page, test } from '@playwright/test'
 
 import {
   NODE,
+  openAddMenu,
   PASSWORD,
   type Pve,
   pveApi,
@@ -718,16 +719,16 @@ test.describe('web UI', () => {
     await closeWindow(editor('Memory'))
 
     // four NICs fill PCI bus B
-    await page.getByRole('button', { name: 'Add' }).click()
-    await expect(page.getByRole('menuitem', { name: 'Network Device' })).toBeDisabled()
+    const menu = await openAddMenu(page)
+    await expect(menu.getByRole('menuitem', { name: 'Network Device' })).toBeDisabled()
     // no UEFI firmware or TPM on sun4u
     if (uiHidesFwDisks) {
-      await expect(page.getByRole('menuitem', { name: 'EFI Disk' })).toHaveCount(0)
-      await expect(page.getByRole('menuitem', { name: 'TPM State' })).toHaveCount(0)
+      await expect(menu.getByRole('menuitem', { name: 'EFI Disk' })).toHaveCount(0)
+      await expect(menu.getByRole('menuitem', { name: 'TPM State' })).toHaveCount(0)
     }
     // sound: only the Ultra 5/10's CS4231, and no SPICE (no SPICE display on sun4u)
     if (await pveManagerHasSparc64Audio()) {
-      await page.getByRole('menuitem', { name: 'Audio Device' }).click()
+      await menu.getByRole('menuitem', { name: 'Audio Device' }).click()
       const audio = page.locator('.x-window').filter({ has: page.getByText('Backend Driver:', { exact: true }) })
       expect(await comboOptions(page, audio, 'Audio Device')).toEqual(['CS4231 (Ultra 5/10, built in)'])
       expect(await comboOptions(page, audio, 'Backend Driver')).not.toContain('SPICE')
