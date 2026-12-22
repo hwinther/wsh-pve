@@ -70,7 +70,7 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index bc240a0..cbcdaac 100644
+index bc240a0..41cbb78 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
 @@ -73,3 +73,318 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
@@ -390,8 +390,8 @@ index bc240a0..cbcdaac 100644
 +wsh/0389-tests-qtest-test-the-Solaris-2.5.1-2.6-and-Linux-2.4.patch
 +wsh/0390-hw-audio-sun-dbri-carry-the-ISDN-B-channels.patch
 +wsh/0391-tests-qtest-test-the-DBRI-s-ISDN-B-channels.patch
-+wsh/0490-hw-audio-sun-dbri-send-the-exchange-ACT_IND-once-the.patch
-+wsh/0491-tests-qtest-test-the-DBRI-s-ISDN-line-from-the-excha.patch
++wsh/0392-hw-audio-sun-dbri-send-the-exchange-ACT_IND-once-the.patch
++wsh/0393-tests-qtest-test-the-DBRI-s-ISDN-line-from-the-excha.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -91468,11 +91468,11 @@ index 0000000..d4cc35c
 ++    qtest_add_func("/sun4m/dbri-isdn/b-phsock", test_b_phsock);
 +     return g_test_run();
 + }
-diff --git a/debian/patches/wsh/0490-hw-audio-sun-dbri-send-the-exchange-ACT_IND-once-the.patch b/debian/patches/wsh/0490-hw-audio-sun-dbri-send-the-exchange-ACT_IND-once-the.patch
+diff --git a/debian/patches/wsh/0392-hw-audio-sun-dbri-send-the-exchange-ACT_IND-once-the.patch b/debian/patches/wsh/0392-hw-audio-sun-dbri-send-the-exchange-ACT_IND-once-the.patch
 new file mode 100644
 index 0000000..429fb76
 --- /dev/null
-+++ b/debian/patches/wsh/0490-hw-audio-sun-dbri-send-the-exchange-ACT_IND-once-the.patch
++++ b/debian/patches/wsh/0392-hw-audio-sun-dbri-send-the-exchange-ACT_IND-once-the.patch
 @@ -0,0 +1,142 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] hw/audio/sun-dbri: send the exchange ACT_IND once the TE is in F7
@@ -91616,11 +91616,11 @@ index 0000000..429fb76
 +     s->xnt_tss = NT_G1;
 +     s->b_active[0] = false;
 +     s->b_active[1] = false;
-diff --git a/debian/patches/wsh/0491-tests-qtest-test-the-DBRI-s-ISDN-line-from-the-excha.patch b/debian/patches/wsh/0491-tests-qtest-test-the-DBRI-s-ISDN-line-from-the-excha.patch
+diff --git a/debian/patches/wsh/0393-tests-qtest-test-the-DBRI-s-ISDN-line-from-the-excha.patch b/debian/patches/wsh/0393-tests-qtest-test-the-DBRI-s-ISDN-line-from-the-excha.patch
 new file mode 100644
 index 0000000..86a9858
 --- /dev/null
-+++ b/debian/patches/wsh/0491-tests-qtest-test-the-DBRI-s-ISDN-line-from-the-excha.patch
++++ b/debian/patches/wsh/0393-tests-qtest-test-the-DBRI-s-ISDN-line-from-the-excha.patch
 @@ -0,0 +1,438 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] tests/qtest: test the DBRI's ISDN line from the exchange's side
