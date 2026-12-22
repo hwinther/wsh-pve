@@ -1,8 +1,15 @@
 diff --git a/debian/changelog b/debian/changelog
-index 9da9d72..d798060 100644
+index 9da9d72..6cb0bf1 100644
 --- a/debian/changelog
 +++ b/debian/changelog
-@@ -1,10 +1,645 @@
+@@ -1,10 +1,652 @@
++pve-qemu-kvm (11.1.3-4+wsh94) trixie; urgency=medium
++
++  * fix(sun4u): press the power button on system_powerdown, so qm
++    shutdown works (#808)
++
++ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Tue, 22 Dec 2026 15:04:45 +0000
++
 +pve-qemu-kvm (11.1.3-4+wsh93) trixie; urgency=medium
 +
 +  * fix(sparc64): let explicit ASI_P/ASI_S name their context at TL > 0
