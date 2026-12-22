@@ -1,0 +1,125 @@
+name: x86 display matrix
+
+# Which display devices of the published pve-qemu-kvm show what a guest draws, and what a VNC
+# client sees of it (e2e/display/display_matrix.py): a FreeDOS boot floppy (from the Floppy Edition
+# zip in the Actions cache, which main saves and pull requests restore) running our own DISPTEST.COM
+# (text mode, mode 13h, VBE modes 101h/111h/114h/117h) and a Debian kernel + initramfs setting KMS
+# modes through each device's DRM driver (kmstest), on std, cirrus, vmware, qxl and virtio. Each
+# picture is checked in a QMP screendump and in a VNC frame from one connection kept open for the
+# whole run (Raw + DesktopSize, as noVNC asks). Directly on QEMU and through qemu-server (`vga:`:
+# `qm showcmd` for every x86 value, then a real `qm start` of both guests) on the e2e PVE node. The
+# results table goes to the job summary; the screendumps, VNC frames and logs are the artifact.
+#
+# Not a required check, so the paths filter is fine. Weekly as well, to notice a package update that
+# breaks a device.
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 6 * * 0"
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "e2e/display/**"
+      - "e2e/sparc/targets_dos.py"
+      - "e2e/sparc/fetch_media.py"
+      - "e2e/pve/**"
+      - ".github/workflows/display-matrix.yml"
+
+permissions: {}
+
+concurrency:
+  group: "${{ github.workflow }} @ ${{ github.event.pull_request.head.label || github.head_ref || github.ref }}"
+  cancel-in-progress: true
+
+jobs:
+  matrix:
+    name: Display devices x guests
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      # (the runner context isn't available at job level)
+      RUN_DIR: /tmp/display-matrix
+      NAME: display-matrix-${{ github.run_id }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Unit tests (pictures, VNC client, phase lines)
+        working-directory: e2e/display
+        run: python3 -m unittest -v test_shots.py
+
+      # The FreeDOS zip as in audio-matrix.yml: from the Actions cache, which only main fills; the
+      # same key and path as 3dfx-dos.yml, sparc-lab-dos.yml, audio-matrix.yml and media-cache.yml
+      - name: FreeDOS cache key
+        id: freedos-key
+        run: echo "key=$(python3 e2e/sparc/fetch_media.py --key FD14-FloppyEdition.zip)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the FreeDOS zip
+        id: freedos-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/freedos
+          key: ${{ steps.freedos-key.outputs.key }}
+
+      - name: Download and check the FreeDOS zip
+        run: python3 e2e/sparc/fetch_media.py "$RUNNER_TEMP/freedos" FD14-FloppyEdition.zip
+
+      - name: Save the FreeDOS zip (main only)
+        if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && steps.freedos-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/freedos
+          key: ${{ steps.freedos-key.outputs.key }}
+
+      - name: Build the images (published packages)
+        run: |
+          docker build -f e2e/pve/Dockerfile -t wsh-pve-e2e:display .
+          docker build -f e2e/display/Dockerfile --build-arg PVE_IMAGE=wsh-pve-e2e:display -t wsh-display .
+          docker run --rm --entrypoint sh wsh-display -c \
+            'dpkg-query -W pve-qemu-kvm qemu-server pve-manager; cat /display/guests/versions.txt'
+
+      - name: Start the PVE node
+        run: |
+          mkdir -p "$RUN_DIR"
+          # privileged with systemd as PID 1, like e2e/docker-compose.e2e.yml; /dev/kvm (when the
+          # runner has it) comes with --privileged and speeds up the Linux guests
+          docker run -d --name "$NAME" --hostname pve --privileged --tmpfs /run --tmpfs /run/lock \
+            -v "$RUN_DIR:/runs" -v "$RUNNER_TEMP/freedos:/freedos:ro" wsh-display
+          for _ in $(seq 1 60); do
+            docker exec "$NAME" test -f /run/pve-e2e-ready && break
+            sleep 5
+          done
+          docker exec "$NAME" test -f /run/pve-e2e-ready
+
+      - name: Run the matrix
+        run: docker exec -e FREEDOS_ZIP=/freedos/FD14-FloppyEdition.zip "$NAME" python3 display_matrix.py all --out /runs
+
+      - name: Summary
+        if: ${{ !cancelled() }}
+        run: cat "$RUN_DIR/summary.md" >> "$GITHUB_STEP_SUMMARY" || echo "no summary.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Make the results readable
+        if: ${{ !cancelled() }}
+        run: docker exec "$NAME" chmod -R a+rX /runs || true
+
+      - name: Upload the results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: display-matrix
+          path: |
+            ${{ env.RUN_DIR }}
+            !${{ env.RUN_DIR }}/*.img
+            !${{ env.RUN_DIR }}/**/*.sock
+          retention-days: 14
+          if-no-files-found: warn
+
+      - name: Clean up
+        if: ${{ always() }}
+        run: docker rm -f "$NAME" || true

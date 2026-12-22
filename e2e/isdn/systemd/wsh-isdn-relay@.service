@@ -1,0 +1,14 @@
+# PH-socket relay for one ISDN line: QEMU's DBRI (path socket) <-> the
+# exchange (abstract socket). Instance = line name, e.g. the VM ID.
+# Install in the exchange container: see e2e/isdn/README.md.
+[Unit]
+Description=PH-socket relay for ISDN line %i
+Before=wsh-isdn-exchange@%i.service
+
+[Service]
+ExecStart=/usr/bin/python3 /usr/local/lib/wsh-isdn/phsock-relay.py --name wsh-isdn-%i --path /var/lib/wsh-isdn/%i-te.sock
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

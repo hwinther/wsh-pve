@@ -289,10 +289,31 @@ maintains the patches.
 | `0367-tests-qtest-cover-FFB-triangle-depth-cueing` | `sun4u-ffb-test` adds `triangle-depth-cue` for the four intervals, interpolated Z, blending and depth rejection. | ours | not proposed yet |
 | `0368-hw-display-ffb-implement-buffer-C-stencil` | FFB2+ stencil comparisons and operations on buffer C's four Y bits, using the 3DRAM-III raw control write documented in the open drivers. The buffer C control latch migrates in an optional subsection. | ours | not proposed yet |
 | `0369-tests-qtest-cover-FFB-buffer-C-stencil` | `sun4u-ffb-test` checks masked comparisons, all six stencil operations across the three stencil and Z outcomes, and the SFB32 Y-only write path. | ours | not proposed yet |
-| `0370-hw-display-ffb-position-the-Pac2-cursor` | Decode the signed image origin and test cursor scanout and clipping at both resolutions. | ours | not proposed yet |
-| `0371-hw-display-ffb-honour-auxiliary-clip-rectangles` | Include the four auxiliary clips in the drawing region. Test Motif text, lines, fills and triangles. | ours | not proposed yet |
-| `0372-hw-display-ffb-bound-unaligned-block-fills` | Account for the origin within the block on BX-triggered BLOCK fills. Check colour and WID edges. | ours | not proposed yet |
-| `0373-hw-display-ffb-honour-unmasked-RGB-writes` | Decode RGB enable 10 as a full channel write and 11 as a masked one, so Solaris 10's Java Audio Control draws its controls. Test the observed setup and mixed channels. | ours | not proposed yet |
+| `0370-target-sparc-let-an-explicit-primary-or-secondary-ASI` | At TL > 0 the translator gave an explicit `ASI_P` or `ASI_S` (and their LE, twinx, block, short float, partial store and monitor forms) the nucleus index, so the access went to context 0; only the implicit ASI is the nucleus there. Linux 2.4's TLB miss handlers load the user's PTE from the virtually mapped page table with `ASI_S`/`ASI_P` at TL 1, so Aurora 1.0 and SuSE 7.3 on sun4u hung in their first 32-bit program (`/sbin/loader`, `linuxrc`), taking I-TLB and D-TLB misses on one page without end. An explicit primary ASI at TL > 0 now takes the kernel's primary index (0238's context 0 one while the primary context is 0), an explicit secondary ASI the kernel's secondary index; the `ASI_PST*_P` forms join the primary list ("Linux 2.4 on sun4u: explicit ASIs at TL > 0") | ours, in QEMU's `resolve_asi()` (plus 0238's context 0 index) | not in QEMU (upstream has the same bug; the fix without the 0238 part could go upstream) |
+| `0371-tests-qtest-test-explicit-primary-and-secondary-ASIs-a` | `sun4u-mmu-context-test` case `tl1-asi` for 0370: loads through `ASI_P` and `ASI_S` at TL 1 after writes of nonzero contexts and of context 0 to both context registers, and through the implicit ASI (context 0); 4 cases in the test. Without 0370 it fails at its second step (`ASI_P` at TL 1 sees context 0's page) | ours | not in QEMU |
+| `0372-hw-audio-cs4231-raise-PI-with-the-PMI-when-the-last` | Solaris 2.6's `dd` or `cat` to `/dev/audio` on the SS-5 played its sound and then slept in `close()` until a signal (any audiodev). A buffer that ends with no next one loaded now raises PI with the PMI, in one interrupt; before, the pipe running empty gave PMI alone. In the last queued buffer's PI, Solaris 2.6's `audiocs` finds nothing to load and the count still nonzero, marks the buffer in flight and ignores PMI until a PI shows the count at 0; a `close()` without `AUDIO_DRAIN` waits for that (`audioplay` drains, takes another path and acts on the PMI). New vmstate subsection `cs4231/pmi-pi`, sent only while such a PMI is due. See "Solaris 2.6: close() without AUDIO_DRAIN" | ours, on LEMU's CS4231 (0028, 0122) | not in QEMU (LEMU-origin code, not proposed) |
+| `0373-tests-qtest-test-the-CS4231-s-PI-at-the-end-of-the-l` | `sun4m-cs4231-test` case `end-pi` (Solaris 2.6's order: the last buffer's PI acknowledged, the count read nonzero, nothing loaded; at the buffer's end PI and PMI in one interrupt with PD, PM and the count 0, then nothing), 26 cases in all; `playback`, `short-buffer`, `load-on-pd`, `migrate` (on the destination: the subsection), `codec-int`, `moved-unload` and `zero-reload` expect the PI with the pipe-empty PMI. Without 0372 seven fail (`codec-int` passes either way), with it all 26 pass | ours | not in QEMU |
+| `0374-hw-sparc64-press-the-sun4u-power-button-on-system_powerdown` | sun4u had no handler for `system_powerdown`, so `qm shutdown` did nothing (Solaris 10 kept running until the timeout). A powerdown notifier now pulses the sabre's power fail INO 0x25, the Ultra 5/10 power button, where OpenBoot 3.31's and OpenBIOS's (0045) `interrupt-map` put the ebus `power` node; the sabre keeps the press as an edge until the CPU takes it. Solaris's `power` driver asks init to power off ("The power button on sun4u") | ours | not proposed yet |
+| `0375-tests-qtest-test-the-sun4u-power-button` | `sun4u-powerdown-test`: `system_powerdown` requests INO 0x25, the press waits behind another vector and for the guest to enable the INO, and a reset forgets it | ours | not proposed yet |
+| `0376-hw-sparc64-sun4v_hv-drop-console-output-when-the-bac` | sun4v-ldom: the hypervisor console answered every failed write with EWOULDBLOCK, and the firmware retries on that. With the console on a socket chardev that no client has connected to (PVE's `serial0: socket` before `qm terminal`) every write fails with EIO, so OpenBIOS tried each character up to 100,000 times; only EAGAIN is retried now, other failures drop the output as a UART does ("sparc64: sun4v-ldom") | [LEMU `2e8b309d`](https://github.com/tenox7/lemu/commit/2e8b309db13616c84c39396e32c9c556f34452fc), Antoni Sawicki | not in QEMU (LEMU origin, not proposed) |
+| `0377-hw-sparc64-sun4v_ldom-free-the-nvram-and-domaining-s` | sun4v-ldom: the `nvram` and `domaining` strings freed with the machine (ASan's leak report in `qom-test`) | ours, merged in LEMU as [`b86a419e`](https://github.com/tenox7/lemu/commit/b86a419e6b318bdd52cc56c52cef0782ec285ed2) (tenox7/lemu#123) | not in QEMU (the machine is LEMU's) |
+| `0378-hw-sparc64-sun4v_ldom-hwcap-list-from-the-CPU-model-` | sun4v-ldom: the machine description's `hwcap-list` follows the CPU model, `vis` for the T1 (as before) and `popc vis vis2` for `-cpu Sun-UltraSparc-T2`, which Solaris 11.4 needs (its `gdb`, GCC's VIS 2 code). qemu-server passes no `-cpu`, so PVE's guests keep the T1 | [LEMU `fa87423a`](https://github.com/tenox7/lemu/commit/fa87423ac2653ff3650c90ac109f69fc750ee61e), Antoni Sawicki | not in QEMU (LEMU origin, not proposed) |
+| `0379-target-sparc-the-sun4v-MMU-takes-the-context-0-index` | sun4v-ldom's MMU (0325) didn't know 0238's context 0 indexes: an as-if-user access in context 0 skipped the privilege check, and a secondary non-faulting load (`ASI_SNF`) from a kernel in context 0 read the primary context's page. No guest is known to have hit either | ours, on LEMU's 0325 and our 0238 | not in QEMU |
+| `0380-tests-qtest-test-the-sun4v-ldom-console-without-a-cl` | `sun4v-ldom-test`, the first qtest of the machine (its own small ELF firmware): `console-no-client` for 0376, `ctx0-indexes` for 0379; each fails without its patch | ours | not in QEMU |
+| `0382-hw-audio-sun-dbri-activate-the-ISDN-TE-and-NT-interf` | The DBRI took the TE and NT commands and did nothing with them, so no driver saw an ISDN interface activate. REG0's T and N bits now enable the interfaces, the TE and NT commands' ACT, FACT, IFA, IRM_SBRI and IRM_STATUS act, and SBRI interrupts (channel 32 for the TE, 34 for the NT) report the I.430 activation states (F1, F3-F8; G1-G3) as the drivers decode them. The S/T line steps every 1 ms of virtual time. The TE jack is plugged into nothing (default), the chip's own NT (`isdn-loopback=on`) or an exchange's NT behind a PH-socket (`isdn=<chardev>`, new `hw/audio/isdn-phsock.c`: ACT_REQ, DACT_REQ in; ACT_IND, DACT_IND out). No D or B channel data yet ("ISDN activation on the DBRI") | ours, on LEMU's DBRI (0256) | not in QEMU (changes LEMU-origin code, not proposed) |
+| `0383-tests-qtest-test-the-DBRI-s-ISDN-activation` | `sun4m-dbri-isdn-test` (SS-10): status reports of disabled and enabled interfaces, a TE request with nothing plugged in (stays in F4), FACT, both directions through the loopback plug (F4, G2, F5, F6, G3, F7; G2, F6, G3, F7) and deactivation, and the PH-socket with the test as the exchange (ACT_IND, DACT_REQ/DACT_IND, ACT_REQ, a closed socket). 6/6 pass; `sun4m-dbri-test` 15/15 still pass | ours | not in QEMU (tests LEMU-origin code, not proposed) |
+| `0384-hw-audio-isdn-phsock-document-the-PH-socket-as-osmo` | The PH-socket's primitive numbers, written from memory in 0382, checked against osmo-cc-misdn-endpoint's `ph_socket.h` and `ph_driver.c` (a021ee4): they match. The header now says the length is in host order on UNIX sockets, which end sends which primitive, that CTRL_REQ/IND with BLOCK and UNBLOCK are made up by each end's library and never sent, and that the endpoint is the client of an abstract socket; PH_CTRL_* values added. No change in behaviour ("LAPD on the DBRI's D channel") | ours, on LEMU's DBRI (0256) | not in QEMU (changes LEMU-origin code, not proposed) |
+| `0385-hw-audio-sun-dbri-HDLC-on-the-ISDN-D-channels` | The D channels carry HDLC frames. A pipe in an HDLC mode on a 2-bit time slot of the TE's or NT's list (DTS now records each slot's predecessor, so the list's anchor names the interface) sends whole frames of transmit descriptors once the interface is activated (F7, G3), and receives frames into its receive descriptors with the CRC's two bytes at the end (C, F, count, BRDY; EOL at the end of an HDLC pipe's list). Far ends: the loopback plug (TE to NT and back) or the PH-socket (DATA_IND/DATA_REQ on channel 3, no CRC). A B-channel ACT_REQ/DACT_REQ is now answered on that channel (0382 answered on D). SunISDN 1.0.4 gets TEI 64 and layer 2 up with osmo-cc-misdn-endpoint ("LAPD on the DBRI's D channel") | ours, on LEMU's DBRI (0256) | not in QEMU (changes LEMU-origin code, not proposed) |
+| `0386-tests-qtest-test-HDLC-on-the-DBRI-s-D-channels` | `sun4m-dbri-isdn-test` cases `hdlc-loopback` (both directions with the CRC; the CRC of "123456789" is 0x906e), `hdlc-split` (a frame over two transmit descriptors completed by CDP, into three 4-byte receive descriptors), `hdlc-hold` (queued before activation, sent at F7) and `hdlc-phsock` (the test is the exchange: DATA_IND without the CRC, DATA_REQ into a receive descriptor, frames lost before activation and without a descriptor, a B-channel ACT_REQ answered on channel 1). 10/10 pass | ours | not in QEMU (tests LEMU-origin code, not proposed) |
+| `0387-target-sparc-recognise-the-idle-loops-of-Solaris-2.5` | Solaris 2.6 5/98 and 2.5.1 11/97 (32-bit kernels) spun in `idle()` on sun4u at 100% of a host core: 0071's Solaris 7/8 layout wants an `ldx` of `idle_cpu`. 2.6 lays the loop out as 7 and 8 with an `ld`; 2.5.1 tests `disp_nrunnable` with `tst` through the `disp_t` pointer (CPU + 0x48), branches over `swtch()` to the `ncpus` test after the call and goes back with the load in an annulled delay slot. The translator recognises both and halts at the call as for 7 to 10 (`-trace sparc64_idle_match`: `Solaris 2.6`, `Solaris 2.5.1`) ("Idle, the rest of the lab's sun4u kernels") | ours, after LEMU's SunOS idle (0012) | not in QEMU |
+| `0388-target-sparc-halt-the-CPU-in-Linux-2.4-s-and-2.6-s-i` | Linux 2.4 and 2.6 on one CPU wait for `need_resched` in `cpu_idle()` without calling anything on sun4u, so there is no call to recognise, and spun at 100% of a host core: 2.4.20 (Aurora 1.0) and 2.4.27 (Debian 3.1) test `current->need_resched` (`ldx [%g6 + 0x20]; brz` back, then `schedule()` and `check_pgt_cache()`), 2.6.18 (Debian 4.0) and 2.6.27 (Ubuntu 9.04 CD) `TIF_NEED_RESCHED` with `sparc64_yield()` inlined (on sun4u the `tlb_type` test goes round again). The translator recognises the load by the words round it and halts there at `%pil` 0: 2.4 through `helper_sparc64_idle()` while the word, a long (`SPARC64_IDLE_WORD64`), is 0, as for the BSDs; 2.6 through `helper_sparc64_idle_linux()`, as for 3.2 (`-trace sparc64_idle_match`: `Linux 2.4`, `Linux 2.6.18`, `Linux 2.6.27`, with the load's address). Also fixes `s64_bpr()`, which or-ed the signed high bits of a BPr displacement with the unsigned low ones: a backward branch got a target 16 GB ahead (only NetBSD's forward `brnz` used it before) ("Idle, the rest of the lab's sun4u kernels") | ours, after LEMU's SunOS idle (0012) | not in QEMU |
+| `0389-tests-qtest-test-the-Solaris-2.5.1-2.6-and-Linux-2.4` | qtest `sun4u-idle-test` for 0387-0388: the Solaris 2.6 and 2.5.1 layouts (the function `idle_cpu` points to is copied below 4 GB, as their pointer is 32 bits) with the cases of the others, and the waits of Linux 2.4.20, 2.4.27, 2.6.18 and 2.6.27, whose cases count the halts in the `sparc64_idle` trace as `sun4m-linux-idle-test` does for 2.6.18 on sun4m (skipped without the `log` trace backend); 129 cases, about 100 s | ours | not in QEMU |
+| `0390-hw-audio-sun-dbri-carry-the-ISDN-B-channels` | The B channels carry 64 kbit/s. A pipe on an 8-bit time slot of the TE's or NT's list (cycle 0-7 B1, 8-15 B2) moves 80 octets every 10 ms of virtual time. In memory mode (voice, or data the driver frames) the descriptors are the octets, bit-reversed with the SDP's MSB; in an HDLC mode the chip's HDLC is modelled bit by bit (flags between frames, bit stuffing, its CRC or the driver's with D; on the way in flags, unstuffing, aborts, the CRC checked, frame and CRC into the receive descriptors with the CRC bit when it is bad). Far ends: the loopback plug (TE B1/B2 to the NT's) and the PH-socket, where the exchange activates a B channel (ACT_REQ on channel 1 or 2) and gets DATA_IND every 10 ms and answers with DATA_REQ. The D channel's frame take/deliver code is shared; the audio pipe lookup skips pipes on the TE/NT lists. New state migrates in a subsection ("The DBRI's B channels") | ours, on LEMU's DBRI (0256) | not in QEMU (changes LEMU-origin code, not proposed) |
+| `0391-tests-qtest-test-the-DBRI-s-ISDN-B-channels` | `sun4m-dbri-isdn-test` cases `b-hdlc-loopback` (HDLC frames TE to NT and NT to TE through the loopback plug, LSB and MSB first, with the CRC), `b-transparent-loopback` (160 octets in two 10 ms ticks, then the idle line's ones) and `b-phsock` (the test is the exchange: activates B1, decodes the guest's frame from the DATA_IND octets, echoes them as DATA_REQ and the frame comes back into the receive descriptor; a frame with a bad CRC sets the CRC bit). 13/13 pass; `sun4m-dbri-test` 15/15 still pass | ours | not in QEMU (tests LEMU-origin code, not proposed) |
+| `0392-hw-display-ffb-position-the-Pac2-cursor` | Decode the signed image origin and test cursor scanout and clipping at both resolutions. | ours | not proposed yet |
+| `0393-hw-display-ffb-honour-auxiliary-clip-rectangles` | Include the four auxiliary clips in the drawing region. Test Motif text, lines, fills and triangles. | ours | not proposed yet |
+| `0394-hw-display-ffb-bound-unaligned-block-fills` | Account for the origin within the block on BX-triggered BLOCK fills. Check colour and WID edges. | ours | not proposed yet |
+| `0395-hw-display-ffb-honour-unmasked-RGB-writes` | Decode RGB enable 10 as a full channel write and 11 as a masked one, so Solaris 10's Java Audio Control draws its controls. Test the observed setup and mixed channels. | ours | not proposed yet |
 
 The ESCC, cg3, SunOS idle, `%fsr` (0026) and CS4231 sound (0028-0029) patches are by Antoni Sawicki, from [LEMU](https://github.com/tenox7/lemu), a QEMU
 fork for vintage machines (GPLv2, like QEMU). LEMU states that its code won't be sent to QEMU, so we
@@ -567,7 +588,7 @@ build date (within two days of the package's `qemu-system-sparc64`; QEMU 11.1.3'
 | `0041-sparc64-boot-the-bootspec-of-a-clients-reboot-after-the-reset` | Since 0030 the client interface `boot` service reset the machine but dropped the client's bootspec, so `reboot -- disk:b` (Solaris 8's mini-root), `reboot -- netbsd -v` or `reboot -- -s` booted `boot-device` with no arguments. The service now keeps the bootspec in a page of low RAM across the reset (taken before 0030's RAM clear, so once, and never after a power-on), and with `auto-boot?` true the firmware boots it (`Rebooting with command: boot <bootspec>`; a bootspec that names no device or alias is all arguments, with `boot-device` searched as usual). Generic part: the `(reboot-bootspec!)` and `reboot-command` defers, which keep the old behaviour elsewhere ("The reboot's boot string on sun4u") | not reported |
 | `0042-sparc64-give-the-ebus-8042-an-interrupt-for-each-port` | The ebus `8042` had one interrupt. NetBSD's `pckbc_ebus` wants one per port and, with fewer, attaches only when the root node is named `OpenBiosTeam,OpenBIOS` (it then takes QEMU's INOs itself); since 0039 names the root `SUNW,Ultra-5_10`, NetBSD 11.1 on sun4u attached no PS/2 keyboard (`pckbc0 at ebus0 addr 60-67 ipl 29: no intr 1`) and keys typed on a VGA console went nowhere (the lab case `nb111-cd-vga-sparc64`). The 8042 now always has interrupts 1 and 2, with an ebus `interrupt-map` entry for 2 to the sabre's INO `0x2a` (QEMU's ISA IRQ 12): the part of 0035 that `ps2-mouse?` gated, which now adds only the `kdmouse` child, the children's interrupts and reg, and `ranges`. Linux's probe reads the children, so it sees the tree as before ("The PS/2 keyboard on sun4u after 0039") | not reported |
 | `0044-sparc64-clear-the-memory-a-client-releases` | Memory a client released went back to the free list with its old contents; Solaris 7's boot block reads UFS inodes into claimed buffers and releases them, and the 64-bit kernel took that memory for its nucleus hme blocks without clearing it, read a stale inode word as a TTE and panicked (`map_prom: mapping conflict`). `/memory` `release` and the client interface's `release` clear it first. LEMU's ([LEMU `e5679f38`](https://github.com/tenox7/lemu/commit/e5679f380b8b)) | LEMU origin, not for OpenBIOS |
-| `0045-sparc64-an-interrupt-for-the-ebus-power-node` | The ebus `interrupt-map` had no entry for the power node (`interrupts` 1): Solaris 7 didn't attach its power driver (`get_intrspec: Cannot match 14.7240.1`), Solaris 10 took another interrupt for the power button and powered off (`Power off requested from power button or SC`). Mapped to the sabre's power fail INO 0x25, as on an Ultra 5/10; QEMU never raises it. LEMU's ([LEMU `03249089`](https://github.com/tenox7/lemu/commit/0324908999)) | LEMU origin, not for OpenBIOS |
+| `0045-sparc64-an-interrupt-for-the-ebus-power-node` | The ebus `interrupt-map` had no entry for the power node (`interrupts` 1): Solaris 7 didn't attach its power driver (`get_intrspec: Cannot match 14.7240.1`), Solaris 10 took another interrupt for the power button and powered off (`Power off requested from power button or SC`). Mapped to the sabre's power fail INO 0x25, as on an Ultra 5/10; QEMU raises it on `system_powerdown` since pve-qemu `wsh/0374` ("The power button on sun4u"). LEMU's ([LEMU `03249089`](https://github.com/tenox7/lemu/commit/0324908999)) | LEMU origin, not for OpenBIOS |
 | `0046-sparc64-run-the-fcode-in-a-display-cards-expansion-rom` | OpenBIOS ran only its own VGA FCode and had no screen with `-vga ati`; it now runs the FCode in a display card's expansion ROM (the Rage Pro, 1002:4750, `wsh/0221`), with the PCI binding's `config-*` words, `map-in`/`map-out`, working `rb@`-`rl!`, the bus number in `my-space` behind a bridge, whole cells from `my-address` and an `fb8-install` that takes the card's mode. LEMU's ([LEMU `b371a483`](https://github.com/tenox7/lemu/commit/b371a483fa)) | LEMU origin, not for OpenBIOS |
 | `0047-sparc64-a-sun-keyboard-and-mouse-on-two-su-ports-of-the-ebus` | With `wsh/0222`'s fw_cfg key set: two `su` nodes with `keyboard` and `mouse`, their INOs (0x29, 0x2a), the aliases, and no 8042 node; the keyboard node reads Sun key codes at the `ok` prompt. LEMU's ([LEMU `7d83dbbd`](https://github.com/tenox7/lemu/commit/7d83dbbd17)) | LEMU origin, not for OpenBIOS |
 | `0048-sparc64-poll-the-ide-status-every-10-us` | `ob_ide_wait_stat` waited 1 ms each time it saw the drive busy, which it is between the sectors of a read; Solaris 10's boot block spent 78 s at `Evaluating FCode...` reading its boot archive (LEMU: 24 s with it). Polls every 10 us, 5 s in all. LEMU's ([LEMU `03674b7d`](https://github.com/tenox7/lemu/commit/03674b7d31cd05a802207c6f1275b399c67015d1)) | LEMU origin, not for OpenBIOS |
@@ -2772,6 +2793,324 @@ LEMU's `sun4m-sound` leaves them out (it mirrors `sound`'s playback cases).
 - The CS4231's loopback source (the DAC's output) and the DBRI's monitor path (slot 8's MA) are not
   modelled.
 
+### ISDN activation on the DBRI (pve-qemu `wsh/0382`-`0383`, 2026-12-22)
+
+Stage 1 of ISDN on the DBRI (Euro-ISDN, the SS-10 first): the S/T interfaces activate as far as
+layer 1. No D-channel frames and no B-channel data pass yet.
+
+**What the drivers use.** The DBRI has a TE interface (the machine as a terminal on an NT1) and an
+NT interface (the machine as the network side for a terminal), enabled by REG0's T and N bits and
+set up by the TE and NT commands (opcodes 0xb and 0xa). Solaris 2.6's `dbri` sets them up when a
+program connects a D channel (opens `/dev/isdn/0/te/d` or `nt/d`). It enables the interface with
+IRM_STATUS and IRM_SBRI, and on an activation request it sets ACT. Every state change of the
+interface comes back as an SBRI interrupt (code 9; channel 32 for the TE, 34 for the NT). Its low
+three bits are the I.430 state as the chip numbers it: F1 0, F8 2, F3 3, F4 4, F5 5, F6 6, F7 7 on
+the TE; G1 0, G2 6, G3 7 on the NT. Above that come ACT and the "received INFO 0/INFO 4" bits.
+The driver runs I.430's timers itself (T101, T102, T103, T104) from those reports. It calls the TE
+activated at F7 and the NT at G3.
+
+The PROM property `isdn-disabled` makes the driver skip its ISDN minor nodes: the SS-20's PROM has
+it (no S/T jack), the SS-10's does not, and OpenBIOS 0052 gives the SS-10 a DBRI node
+without it. So the SS-10 is the machine for ISDN.
+
+**The model (0382).**
+
+- The TE and NT commands are stored. IRM_STATUS reports the current state at once. ACT, FACT (forced
+  activation) and IFA are acted on. REG0's T and N enable and disable the interfaces.
+- Each side runs I.430's state machine, one transition per 1 ms of virtual time, on what the other
+  side sends (INFO 0 to INFO 4). A change is posted as an SBRI interrupt when IRM_SBRI is set.
+- The TE jack is plugged into one of three things:
+  - nothing (the default): the TE stays in F3, or in F4 while it asks;
+  - the chip's own NT (`-global sun-DBRI.isdn-loopback=on`, a loopback plug: a crossed S/T cable
+    from the TE jack to the NT jack);
+  - an exchange's NT behind a QEMU chardev (`-global sun-DBRI.isdn=<chardev id>`). The chardev
+    speaks the mISDN/osmocom PH-socket framing (`hw/audio/isdn-phsock.c`): one byte channel, one byte
+    primitive, a 16-bit length in host order, then data. The exchange sends ACT_REQ (start or allow
+    activation) and DACT_REQ (deactivate, the NT goes to G4). The model answers ACT_IND when the line
+    reaches G3 and DACT_IND when it drops. When the chardev disconnects, the line goes back to G1.
+    In 0382 data primitives are dropped; 0385 carries the D channel's.
+- The PH-socket primitive numbers in `include/hw/audio/isdn-phsock.h` were written from memory in
+  0382. They have since been checked against osmo-cc-misdn-endpoint's source and match (0384, see
+  "LAPD on the DBRI's D channel").
+- Traces: `sun_dbri_ntte` (a TE or NT command), `sun_dbri_l1` (a state change, with the INFO
+  received), `sun_dbri_sbri` (the interrupt posted), `sun_dbri_isdn_line` (where the jack is plugged),
+  and `isdn_phsock_*`.
+- The state migrates in an optional subsection (`sun-DBRI/isdn`), sent only when something is
+  not zero.
+
+**qtest (0383).** `sun4m-dbri-isdn-test` (SS-10) has six cases:
+
+- `status`: IRM_STATUS reports for disabled and enabled interfaces.
+- `unplugged`: a TE activation request with nothing plugged in stays in F4. Disabling the TE goes
+  to F1.
+- `force`: FACT on both sides.
+- `loopback-te` and `loopback-nt`: activation from either side through the loopback plug (TE F4, NT
+  G2, F5, F6, G3, F7; NT G2, TE F6, G3, F7; F7 carries "INFO 4 received" and frame sync), then deactivation by
+  disabling one side.
+- `phsock`: the test is the exchange on a UNIX socket. It checks ACT_IND, then DACT_REQ, DACT_IND
+  and F3, then ACT_REQ, F6, F7 and ACT_IND, and finally F3 after the socket closes.
+
+6/6 pass, and the phsock case passed 5 runs in a row. `sun4m-dbri-test` still passes 15/15. All 34 sparc qtest binaries pass.
+These are builds of the series 0001-0369 plus these two patches (then numbered 0374-0375) on the lab runner (`sparc-softmmu`, `-Werror`).
+
+**Guest: Solaris 2.6 on the SS-10** (lab, 2026-12-22). Setup:
+
+- Sun's SS-10 PROM 2.25 and the lab's Solaris 2.6 build disk (a copy), with `-global
+  sun-DBRI.isdn-loopback=on`.
+- QEMU is a build of the series 0001-0369 plus these two patches, with the trace events above.
+- A test program, compiled in the guest, opens the D channels and the `mgt` streams. It sends
+  `ISDN_PH_ACTIVATE_REQ` and polls `ISDN_ACTIVATION_STATUS`.
+- The driver takes `ISDN_PH_ACTIVATE_REQ` only on the `mgt` stream, despite `isdnio.h`'s comment that
+  it goes on the D channel; on `d` it returns EINVAL.
+
+Results:
+
+| Request on | Open | Result | Primitives on `mgt` |
+| --- | --- | --- | --- |
+| TE | TE and NT D channels | TE and NT ACTIVATED after 0.12 s | PH-AI, MPH-AI, MPH-EI2 (TE); PH-AI, MPH-AI (NT) |
+| NT | TE and NT D channels | both ACTIVATED after 0.11 s | the same |
+| TE | TE only (nothing at the other end) | ACTIVATE_REQ, then DEACTIVATED at 6.05 s, when the driver's T3 (T103, 6 s) expires | MPH-DI, PH-DI, MPH-II-D |
+
+The trace shows the I.430 sequence:
+
+- TE request: F3, F4, NT G2, F5, F6, NT G3, F7.
+- NT request: G2, TE F6, G3, F7.
+- SBRI fields: F7 is `0x67` (INFO 4 received, frame sync) and G3 is `0x4f`.
+- On close, the TE goes to F1 and the NT drops back to G2, then G1.
+
+With the TE jack on a PH-socket (`-chardev socket,...,server=on -global sun-DBRI.isdn=<id>`), a logging client stands in for the exchange. It answers nothing and only logs.
+
+- A TE request from the test program reaches ACTIVATED after 0.12 s.
+- The trace shows the exchange's NT going G1, G2, G3 and the TE going F3 to F7.
+- The client logs ACT_IND on channel 3 (D, mode byte 1) when the line reaches G3, and DACT_IND when the program closes the D channel.
+
+**SunISDN 1.0.4.**
+
+1. Installation: `pkgadd -n` of SUNWisdn, SUNWisdnm, SUNWcpppk and SUNWisdni from Sun's tar ends with "Installation of <SUNWisdni> was successful", and `pkginfo` lists SUNWisdn, SUNWisdnm and SUNWisdni. SUNWcpppk's own result was not checked.
+2. First boot (`-r`): the stack, `isdn.xnet`, starts from `/etc/init.d/isdn`. It exits on "invalid Country/Operator" until `/etc/opt/SUNWisdn/te/0` names an ETSI profile (`cc_na_country europe`, `cc_na_operator etsi`).
+3. With that file, `/etc/init.d/isdn start` logs "SUCCESSFUL configuration", and the TE interface goes from OFF to DEACTIVATED. The stack has opened the D channel; the trace shows its TE commands with IRM_STATUS and the reported F3.
+4. The stack does not request activation by itself while idle. That is what an ETSI TE does: layer 1 comes up for a call. A call needs the exchange's LAPD, which is stage 2.
+5. The PPP manager (SUNWisdni) stops on its unconfigured `isppp.cf`, which is expected.
+
+The runs used a scratch copy of the build disk. A failed run killed QEMU, so the next boot's fsck repaired the root file system; nothing ISDN-related was lost.
+
+**Not done (later stages).**
+
+- HDLC on the D channel (LAPD frames to and from the PH-socket): done in stage 2 (0385). The B
+  channels, the RLB/LLB loopbacks and the TE/NT test modes remain.
+- qemu-server: no `isdn` option yet. A VM uses `args` for now.
+- The exchange: osmo-cc-misdn-endpoint runs in stage 2 (layer 2 only); its call routing is stage 3.
+
+### LAPD on the DBRI's D channel (pve-qemu `wsh/0384`-`0386`, 2026-12-22)
+
+Stage 2 of ISDN on the DBRI: the D channels carry HDLC frames, and SunISDN 1.0.4 brings layer 2 up
+with a real exchange, osmo-cc-misdn-endpoint in NT mode. The B channels carry nothing yet.
+
+**The PH-socket, checked (0384).** osmo-cc-misdn-endpoint's `src/libph_socket/ph_socket.h` and
+`src/isdn/ph_driver.c` (commit a021ee4) agree with the numbers 0382 used: DATA_REQ 0, DATA_IND 1,
+DATA_CNF 2, CTRL_REQ 4, CTRL_IND 5, ACT_REQ 8, ACT_IND 9, DACT_REQ 0xc, DACT_IND 0xd; PH_MODE_TRANS
+0, PH_MODE_HDLC 1. What else the source shows:
+
+- The header is `uint8 channel, uint8 prim, uint16 length`, the length in host order on UNIX
+  sockets (network order on TCP, which QEMU's helper does not speak). Channels 1 and 2 are B1 and
+  B2, 3 is D.
+- The stack sends DATA_REQ (a frame for the line), ACT_REQ and DACT_REQ; the hardware sends
+  DATA_IND (a frame from the line), ACT_IND and DACT_IND. The endpoint's D-channel ACT_REQ carries
+  no mode byte (default: HDLC on D, transparent on B). It makes up its own DATA_CNF and ignores one
+  from the hardware.
+- CTRL_REQ/CTRL_IND with PH_CTRL_UNBLOCK (1) and PH_CTRL_BLOCK (0) are never sent: each end's
+  library makes them up locally when the connection comes or goes (channel 0). The hardware enables
+  its interface while a stack is connected; the stack treats a lost connection as the deactivation
+  of every channel and refuses ACT_REQ while it is down. The other PH_CTRL_* values (loopbacks 4-6,
+  errors 0x10-0x12) are in the header now; the DBRI ignores CTRL_REQ.
+- The endpoint is the client and connects to a Linux abstract socket: `\0` and the name, padded with
+  NULs to the full `sun_path`, every 2 s until it gets through.
+
+**What the drivers use.** Solaris 2.6's `dbri` sets up the TE's D channel on the TE's anchor pipes
+when a stack opens `/dev/isdn/0/te/d`:
+
+| Pipe | SDP | DTS time slot |
+| --- | --- | --- |
+| 1 (TE transmit anchor) | `0x0a7481`: HDLC with D priority (mode 3), to the serial side, EOL interrupt, change reporting | output, 2 bits at bit 17, its own predecessor |
+| 0 (TE receive anchor) | `0x024480`: HDLC (mode 2), from the serial side, EOL interrupt | input, 2 bits at bit 17 |
+
+It gives pipe 0 a list of receive descriptors at once and pipe 1 a transmit descriptor per frame
+(`0x8008a001`: F, 8 bytes, B, idle, one flag). The NT's anchors are 2 (transmit) and 3 (receive).
+
+**The model (0385).**
+
+- DTS records each time slot's predecessor, so a pipe's interface is the anchor its list starts at.
+  A D channel is a pipe in an HDLC mode on a 2-bit time slot of the TE's or NT's list.
+- The chip does HDLC itself, so the model passes whole frames. Sending: the transmit descriptors up
+  to one with F are one frame. It goes once the interface is activated (TE in F7, NT in G3) and the
+  frame is whole; a list that ends before F waits for CDP. Each descriptor gets TBC and the XCMP or
+  MINT interrupt it asks for, and the end of the list posts EOL if SDP asked for it.
+- Receiving: a frame goes into as many receive descriptors as it takes. Each gets C and its byte
+  count, the last one F, and the frame's last two bytes are its CRC (CRC-16/X.25, low byte first;
+  the CRC-error bit 7 stays clear). Solaris takes these frames as they are, so the count includes the
+  CRC as on the chip. A frame without a free descriptor, or before activation, is lost.
+- Far ends: through the loopback plug, the TE's frames arrive on the NT's receive pipe and the NT's
+  on the TE's. On the PH-socket, the TE's frames go to the exchange as DATA_IND on channel 3 without
+  flags or CRC, and the exchange's DATA_REQ frames arrive on the TE's receive pipe.
+- A B-channel ACT_REQ or DACT_REQ is answered on that B channel (ACT_IND while the line is up,
+  else DACT_IND). 0382 answered on channel 3, so osmo-cc-misdn-endpoint never saw its B channel
+  activate and asked again every second.
+- Traces: `sun_dbri_hdlc_tx`, `sun_dbri_hdlc_rx` (interface, pipe, length, first four bytes) and
+  `sun_dbri_hdlc_drop` (why a frame was lost). `sun_dbri_td` now also shows HDLC transmit descriptors.
+- The predecessors and the transmit timer migrate in an optional subsection (`sun-DBRI/hdlc`).
+- Not modelled: D-channel collisions and priority classes (one TE on the bus), the idle interrupts
+  (IBEG, IEND), aborts and bad frames, and the B channels.
+
+**qtest (0386).** `sun4m-dbri-isdn-test` gets `hdlc-loopback`, `hdlc-split`, `hdlc-hold` and
+`hdlc-phsock` (see the patch table). All 10 cases pass, and `sun4m-dbri-test` still passes 15/15. Of the
+48 sparc qtest binaries, 45 pass and 2 are skipped; `qmp-test` fails at `/sparc/qmp/oob` with or
+without these patches (the build of #806 fails it the same way).
+
+**The exchange.** osmo-cc-misdn-endpoint a021ee4 (with libosmo-cc 89bc8f6 and libosmocore 1.11),
+built from source in a Debian 13 LXC container on the test node. Its abstract socket lives in the
+container's network namespace, so a relay in the container (`e2e/isdn/phsock-relay.py`) joins it to
+a path socket in a directory the host and the container share. QEMU on the host connects to that
+path as a client. See `e2e/isdn/README.md` for the setup and the reasons.
+
+**Guest: SunISDN 1.0.4 on Solaris 2.6, SS-10** (Sun's PROM 2.25, the stage-1 disk, 256 MB,
+2026-12-22). The endpoint ran as `osmo-cc-misdn-endpoint -s <name> -n -r 0 -v 1` (NT,
+point-to-multipoint, no layer 1 or 2 hold) with no Osmo-CC peer. `isdntrace -n etsi` ran in the
+guest, and the relay logged every message with `-v`.
+
+1. While idle, the stack leaves the line deactivated (`ISDNSTATUS te=DEACTIVATED`), as an ETSI TE
+   does. The endpoint's `--layer-1-hold 1` didn't activate it either: a point-to-multipoint NT waits
+   for the TE.
+2. A call brings everything up: `isdns -a 2000 -i isdn_0 -p A -s data64 -t 20 -f /tmp/f` (SunISDN's
+   file sender; its `-d` dial-only option is in the usage text but refused).
+3. `isdntrace` in the guest:
+
+   ```text
+   SND PHYSICAL ACTIVATION REQUEST
+   RCV PHYSICAL ACTIVATION INDICATION
+   RCV MANAGEMENT ACTIVATION INDICATION
+   SND UI    c Sapi=63 Tei=127   TEI Mngt: Identity Request   Ai=127 Ri=16863
+   RCV UI    c Sapi=63 Tei=127   TEI Mngt: Identity Assigned  Ai=64  Ri=16863
+   SND SABME c Sapi=0  Tei=64  p/f=1
+   RCV UA    r Sapi=0  Tei=64  p/f=1
+   SND INFO  c Sapi=0  Tei=64  n(r)=0 n(s)=0   SETUP  Bc 88 90, Calling nb 1001, Called nb 2000, sending complete
+   RCV RR    r Sapi=0  Tei=64  n(r)=1
+   RCV INFO  c Sapi=0  Tei=64  n(r)=1 n(s)=0   RELEASE COMPLETE  Cause 81 a9
+   SND RR    r Sapi=0  Tei=64  n(r)=1
+   ```
+
+   and then RR polls both ways every 10 s (T203): layer 2 stays up.
+4. The endpoint's log: `layer 1 becomes active`, `layer 2 becomes active (tei = 64)`, `SETUP
+   INDICATION`, then `REJECT REQUEST`. The release has cause 41 (temporary failure) because no
+   Osmo-CC peer is attached to route the call to; that is stage 3.
+5. `/isdnact status` reports `te=ACTIVATED` after the call. `isdns` reports `get_l4_conn_co:
+   invalid message format` when the call is rejected.
+6. The relay saw the B-channel ACT_REQ on channel 1 answered with ACT_IND on channel 1 and the
+   DACT_REQ at the release with DACT_IND. With 0382's answer on channel 3, the endpoint retried its
+   B channel every second.
+
+The PROM and Solaris parts ran on a scratch overlay of the stage-1 disk. QEMU was the series
+0001-0369 plus these patches (then numbered 0374-0378), built on the lab runner and run by hand on the test node.
+
+**Not done (later stages).**
+
+- The B channels (stage 3: transparent voice; stage 4: HDLC data for PPP), and an Osmo-CC peer to
+  route calls to.
+- The NT side with an external TE (an exchange in TE mode on the DBRI's NT jack) and SunVTS
+  `isdntest`'s D-channel loopback (SunVTS was not on the lab media).
+- qemu-server: an `isdn` option that adds the chardev and the `-global` for a VM (see
+  `e2e/isdn/README.md`). VMs use `args` for now.
+
+### The DBRI's B channels (pve-qemu `wsh/0390`-`0391`, 2026-12-22)
+
+Stage 3 of ISDN on the DBRI: calls connect, and the B channels carry data. A call from SunISDN on
+Solaris 2.6 goes through osmo-cc-misdn-endpoint to an Osmo-CC echo peer (`e2e/isdn/cc-echo.py`),
+which answers it and sends the B channel back; `isdns` gets its own file back.
+
+**What the drivers use.** For a 64 kbit/s data call (`isdns -s data64`) Solaris 2.6's `dbri` puts
+B1 on pipes 4 (sends: SDP `0x25484`, HDLC, to the serial side, LSB first; DTS out time slot
+`0x08000001`, 8 bits at cycle 0 after the TE's anchor pipe 1) and 5 (receives: SDP `0x24485`, HDLC;
+DTS in `0x08000000` after pipe 0). For a speech call (`-s voice`) the same pipes are in memory
+mode with MSB (`0x21c84`, `0x20c85`): A-law octets, first bit in bit 7. The driver frames nothing
+itself; it relies on the chip's HDLC. B2 (cycle 8) wasn't seen in a trace; the model takes it as
+the next 8 bits.
+
+**The model (0390).**
+
+- A B channel is a pipe in memory or an HDLC mode on an 8-bit time slot of the TE's or NT's list:
+  cycle 0-7 is B1, 8-15 B2. A 10 ms timer moves 80 octets each way per channel (64 kbit/s) while
+  something is at the far end.
+- Memory mode: the transmit descriptors are the octets (TBC and XCMP per descriptor, EOL at the end
+  of the list); the receive descriptors fill up with them (C, F and the size when full, BRDY). The
+  SDP's MSB reverses each octet. With nothing to send the line carries ones.
+- HDLC modes: the frames of the transmit descriptors (the same take as the D channel's) go out bit
+  by bit with flags between them, bit stuffing and the CRC (CRC-16/X.25; with D the driver's two
+  bytes are sent as they are). On the way in the chip hunts for flags, removes stuffing, drops
+  aborts and frames too long or too short, checks the CRC and puts the frame with its CRC into the
+  receive descriptors, as on the D channel, with the CRC bit set when it is bad. With MSB each octet
+  goes out bit 7 first.
+- The line's octets carry the first bit in bit 0, as mISDN's do, so an exchange's HDLC (or a
+  CLEARMODE RTP peer, which reverses each octet) sees the frames the guest sent.
+- Far ends: with the loopback plug the TE's B1 and B2 are the NT's. On the PH-socket the exchange
+  activates a B channel for a call (ACT_REQ on channel 1 or 2, answered with ACT_IND while the line
+  is up); from then on the chip sends DATA_IND with 80 octets every 10 ms and takes the exchange's
+  DATA_REQ into the receive pipe. osmo-cc-misdn-endpoint clocks its B channel by that: it answers
+  each DATA_IND with a DATA_REQ of the same length. DACT_REQ or a dead line stops it.
+- The D channel's descriptor code is split into `dbri_hdlc_take` (one frame of transmit
+  descriptors) and `dbri_pipe_rx_frame` (a frame into receive descriptors), shared by both kinds of
+  channel. The audio paths' pipe lookup skips memory-mode pipes on the TE and NT lists, so a B pipe
+  is never taken for the codec.
+- The B channels' state (activation, the HDLC queues and decoders, the timer) migrates in a
+  subsection that is sent only while a channel is in use.
+
+**qtest (0391).** `sun4m-dbri-isdn-test` gets `b-hdlc-loopback`, `b-transparent-loopback` and
+`b-phsock` (see the patch table). All 13 cases pass, three runs in a row, and `sun4m-dbri-test`
+still passes 15/15.
+
+**The exchange's side.** `cc-echo.py` listens on 127.0.0.1:4201, where the endpoint looks for its
+Osmo-CC peer. It answers each SETUP with CALL PROCEEDING and CONNECT, picks the first codec of the
+endpoint's SDP offer (CLEARMODE for a data call) and sends every RTP packet back with its own SSRC.
+osmo-cc-misdn-endpoint a021ee4 needs `--jitter-data-target 0.1 --jitter-data-max 0.2`: its data
+defaults (meant as 100 and 200 ms) are read as seconds, so the peer's data waits 100 s in the
+jitter buffer and the line only gets the endpoint's idle 0xff (`Failed to get frame from jitter
+buffer`). The unit in `e2e/isdn/systemd` sets both.
+
+**Guest: SunISDN 1.0.4 on Solaris 2.6, SS-10** (the stage-2 disk and setup, 2026-12-22). The
+endpoint ran as `osmo-cc-misdn-endpoint -s <name> -n -r 0 --jitter-data-target 0.1
+--jitter-data-max 0.2`, `cc-echo.py -v --dump-dir ...` as its peer and the relay with `-v`.
+
+1. `isdns -a 2000 -i isdn_0 -p A -s data64 -t 10 -f /tmp/f` with a 16-byte file:
+
+   ```text
+   [isdns] Received confirm: channel_id [1], channel_rate [64000]
+   [isdns] Received B-channel fd 4
+   [isdns] File transfer in progress ...
+   [isdns] sending 16 bytes
+   [isdns] received: hello-b-channel
+   [isdns] Done.
+   ```
+
+   QEMU's trace: `exchange activates B1: 1`, `TE B1, pipe 4: sends a frame of 16 bytes
+   68656c6c...`, `TE B1, pipe 5: receives a frame of 16 bytes 68656c6c..., CRC good 1`. The echo
+   peer: SETUP from 1001 to 2000, bearer unrestricted digital, CLEARMODE (payload type 96), 106 RTP
+   packets of 160 octets in 2.1 s.
+2. A 1969-byte file (`/etc/remote`): 25 frames of up to 80 bytes each way, all with a good CRC;
+   `isdns` prints the file and `Done.`
+3. `isdns -s voice` (speech, A-law, transparent B1): the call connects and the guest's 16 octets
+   arrive at the echo peer unchanged ("hello-b-channel\n" in its RTP); `isdns` prints the first
+   block it reads, the idle line's 0xff, before they have made the round trip.
+4. Before the jitter options, the same data call timed out: QEMU sent 1985 DATA_IND and got 1986
+   DATA_REQ, all 0xff.
+
+**Not done (later stages).**
+
+- B channels for the NT jack on the PH-socket (the endpoint as a TE), and the NT's B channels with
+  an exchange; only the loopback plug carries them.
+- PPP over the B channel (`ispppd`, stage 4), routing calls between lines or to a SIP peer, and an
+  answering side in the guest (`isdnr`).
+- B2 at cycle 8 is a guess that no trace has confirmed; the HDLC idle interrupts (IBEG/IEND) and
+  the chip's 56 kbit/s rate adaption are not modelled.
+- qemu-server: an `isdn` option for a VM (`args` for now).
+
 ### Sound through PVE (2026-12-19)
 
 Every sound chip end to end through Proxmox VE on a test node: VMs made with `qm`, `audio0:
@@ -2826,6 +3165,47 @@ after 3.08 s.
 Not run through PVE: the LX, SunOS 4.1.x, NetBSD, Linux on the DBRI and on sun4u, and the web UI's
 dialog with a real login (its logic was run in the browser on the node's own pve-manager page, with
 the VM configurations handed to it).
+
+### Solaris 2.6: close() without AUDIO_DRAIN (pve-qemu `wsh/0372`-`0373`, 2026-12-22)
+
+Found in the PVE run of 2026-12-22 (SS-5, OpenBIOS, cg3 and `audio0: device=cs4231,driver=dbus`,
+pve-qemu-kvm 11.1.3-4+wsh89): `dd if=/kernel/genunix of=/dev/audio bs=8000 count=10` played its
+10 s and then never returned; Ctrl-C ended it. `audioplay` of the same bytes returned at the end of
+its sound. It is not the backend: a hand-run `qemu-system-sparc` of the same package with a `wav`
+audiodev on the VM's disk (`-snapshot`) hung the same way with `bs=8000 count=3`, and `truss` showed
+`dd` asleep in `close(4)`.
+
+The register trace (`-msg timestamp=on`, `cs4231_play*` and `cs4231_mem*`) differed from
+`audioplay`'s only at the end. In the last buffer's PI the driver acknowledged it, read the playback
+count twice (nonzero: the codec had just started the buffer), loaded nothing and read the CSR once
+more; at the PMI a second later it acknowledged the PMI and did nothing else. With `audioplay` it
+read the count (0) and the next count at the PMI and stopped the DMA (PPAUSE).
+
+Disassembled (`/usr/kernel/drv/audiocs` and `/usr/kernel/misc/diaudio` from the guest, 5.6
+Generic_105181-05): `audio_close` sets a drain flag, calls `audio_process_output` and sleeps once in
+`cv_wait_sig` until output is done. `audio_4231_apc_cintr` acts on PMI only while no buffer is
+marked in flight (byte 460 of the unit != 1), and on PI only with PD set. In `audio_4231_playintr`,
+when the buffer just started is the last queued one, the count is read through the play-cleanup op:
+at 0 the buffer is marked played and output finishes; nonzero, the driver reads the CSR, and unless
+a PI is already pending it marks the buffer in flight and returns. Only a later PI, with the count
+at 0, then finishes it. `AUDIO_DRAIN` queues a marker, which takes the driver down a path that
+leaves no buffer in flight, so `audioplay` finished on the PMI. On a real SS-5, whose APC FIFO is
+small, the count is nonzero at every last buffer's PI, so the driver must get a PI when that buffer
+ends: the APC's PI marks the end of a buffer as well as the move of the next one. The model raised
+only the PMI.
+
+With 0372 the end of a buffer with no next one raises PI and PMI together. The driver then reads
+the count (0), finishes, and `close()` stops the DMA. Hand-run on the test node with a build of the
+series to 0373 (`--target-list=sparc-softmmu`, `wav` audiodev, the VM's disk with `-snapshot`):
+`dd bs=8000 count=3` and `count=10` returned at the end of their sound (10 s for `count=10`, by the
+guest's `date`), the trace shows one interrupt with PI and PMI (CSR `0x00cdfc08`), the count read
+as 0 and the stop; `audioplay` of a 4 s file and `cat file > /dev/audio` took 4 s each; the wav held
+21.0 s, the sum of the four sounds. The same command with the installed package (`count=3`) hung.
+
+Not checked: the D-Bus backend with the fix (no package built), SunOS 4.1.4, Solaris 2.5.1 and 7,
+Red Hat 6.2 and NetBSD with 0372. Solaris 8 and 9 (`apc_intr` acts on PI or PMI alike), NetBSD and
+Linux (rings reloaded at each PI) and Linux 2.2 (its empty pair already gives the end PI) are not
+expected to notice the extra PI; SunOS 4.1.4's `audio_4231` looks like the same code (see 0122).
 
 ### SS-10 and SS-20
 
@@ -5200,6 +5580,53 @@ clean `fsck -n` in a separate boot: done on a copy of the stored SS-5 disk and o
 was booted afterwards. Next, if it is picked up: find the program in a real damaged install (a system call
 trace from inside the installer), and make an install without the update if there is a supported way.
 
+### Sun PROMs and the MAC address (qemu-server, 2026-12-22)
+
+With PVE's MAC prefix `BC:24:11`, `boot net` under every sun4m Sun PROM stopped at `Internal loopback
+test -- Did not receive expected loopback packet.`, even with `-global lance.am7990=on` (0173);
+`52:54:00` and Sun's `08:00:20` passed. Not a QEMU bug: the PROM drops the frame itself, and a real
+machine with such an address would fail the same way.
+
+- **What QEMU does.** With a debug build (prints in `pcnet_receive()`) the PROM's 32-byte loopback
+  frame (destination and source the PROM's own address, then a walking-bit pattern) reaches the lance
+  the same way for `BC:24:11:08:E6:D5` and `52:54:00:12:34:56`: address filter match on CSR12-14 (the
+  init block's `PADR`, the right address), CSR15 `0x0044` (`LOOP`, `INTL`), the descriptor written
+  back with `STP`, `ENP`, `PAM` and a message count of 36. QEMU's FCS on a loopback frame is the CRC
+  register without the final inversion, big-endian (Ethernet's is inverted, little-endian); writing the
+  right one changed nothing, so it was left alone.
+- **What the PROM does.** The lance driver is FCode in the PROM (`ss5.bin` at offset `0x11f00`,
+  `0x3a1c` bytes; `detok` from fcode-utils). The loopback test's receive loop skips every frame whose
+  first byte has bit 7 set, with a deferred hook that is set to `noop`:
+
+  ```forth
+  : skip?  ( buf len -- buf len flag )  over c@ 80 and dup if  <hook, noop>  then ;
+  ```
+
+  so it never sees its own frame and reports `Did not receive expected loopback packet` after 2 s. The
+  first address byte with bit 7 set is the only thing that matters: `80:00:20:...` and `BC:00:20:...`
+  fail, `00:24:11:...`, `7C:24:11:...` and `08:00:20:BC:24:11` pass (SS-5, `ss5.bin`, with
+  `am7990`). `ss5-170.bin`, `ss10_v2.25_rom`, `ss20_v2.25_rom`, `lx.bin` and `ss600mp.bin` have the
+  same FCode bytes. Sun's addresses (`08:00:20`) never set the bit, so it never showed on their
+  machines. Only the self-test uses the check (the driver's `read` doesn't), but `open` runs the
+  self-test, so `boot net` fails as a whole; disks, CDs and the guest's own driver don't care.
+- **qemu-server.** A generated MAC address on `arch: sparc` (create, `qm set` with a network device
+  without one, clone, the MAC added at start) starts with Sun's `08:00:20`
+  (`PVE::QemuServer::Network::mac_prefix_for_arch`) instead of the datacenter's prefix; the other
+  three bytes are random, as PVE's. A VM with a Sun PROM (any `bios` but `openbios-sparc32`) whose
+  `net0` has bit 7 set in its first byte gets a warning at start and at `qm set`
+  (`PVE::QemuServer::Machine::warn_sun_prom_mac`); existing VMs keep their address, and an explicit
+  one is kept. sparc64 keeps the datacenter's prefix (OpenBIOS and OpenBoot's `hme` not checked). A
+  restore with `--unique` still takes the datacenter's prefix (the restore reads the configuration
+  line by line, before it knows the arch); the start warning shows it.
+- **Through PVE** (test node, SS-5, `ss5.bin`, 64 MB, `args: -global lance.am7990=on`, blank NVRAM
+  so `diag-switch?` is true and it boots from the network): `net0: lance=BC:24:11:...` stops at the
+  message above, `net0: lance=08:00:20:...` passes the self-test and waits for a RARP reply (`Timeout
+  waiting for ARP/RARP packet`, no boot server on that VLAN). Without `am7990` the SS-5 fails earlier
+  with any address (`Wrong packet length; expected 36, observed 64`, 0173).
+- **Tests.** `run_network_tests.pl`: the Sun prefix from `parse_net`, `add_random_macs` and
+  `add_missing_macs` on `arch: sparc`, the datacenter's elsewhere, which addresses the PROM drops, and
+  the warning (Sun PROM only, not OpenBIOS, not for a Sun address).
+
 ### Plan 9 2nd Edition on sun4m (lab only, pve-qemu `wsh/0283`-`0284`, 2026-12-18)
 
 Plan 9 from Bell Labs had a sun4m kernel only in its 2nd Edition (1995): `sys/src/9/ss10`, for the
@@ -5972,7 +6399,7 @@ serial console unless stated.
 | Debian 13 ports netinst (snapshot 2026-06-11, Linux 7.0.12) | yes: GRUB menu, the installer's first screen in ~40 s | not tried | yes: preseeded, base system and the SSH server from deb.debian.org/debian-ports, GRUB on the disk, ~2.5 h (1024 MB; the network fetch under TCG is most of it); no `dpkg-deb` crash (below); target `debian13-sun4u` | yes: GRUB 2.14 (with openbios 0009 and 0011, below) to `login:` in ~3 min, DHCP on `enp2s0` (sunhme), `poweroff` ends QEMU, `reboot` comes back (openbios 0030) |
 | FreeBSD 12.4 | yes: bsdinstall's console-type question in 59 s (`bootonly` and `disc1`); no interrupt storm (FreeBSD bug 239068) | not tried | yes: `bsdinstall script` from the installer's shell, kernel and base from disc1, ~10 min (target `freebsd124-sun4u`) | `login:` in 84-120 s, DHCP on `hme0`; `shutdown -p now` ends QEMU (exit 0) with openbios 0032, the reboot needs 0033, idle needs pve-qemu `wsh/0114` ("FreeBSD 12.4 on sun4u") |
 | Debian 7.11 (wheezy) netinst and CD 1 | yes: SILO 1.4.14 from the CD (`Trying cdrom:f...`), Return at `boot:`, then "Select a language" (Linux 3.2.0-4) | not tried | yes, from CD 1 with a preseed file (target `debian7-sun4u`): the base system with SSH, 84 min to the reset in the lab's own QEMU, nothing fetched | yes: SILO boots `/vmlinuz` and its initrd, `login:` 152-164 s from QEMU start, DHCP and static on `eth0` (`sunhme`), `poweroff` ends QEMU (exit 0); `reboot` with pve-qemu `wsh/0112` ("Debian 7 on sun4u" below) |
-| Ubuntu 9.04 server (jaunty) | yes: SILO 1.4.14, Return at `boot:`, then "Choose language" 31 s later (Linux 2.6.28-6; the boot is `quiet`) | not tried | not tried | |
+| Ubuntu 9.04 server (jaunty) | yes: SILO 1.4.14, Return at `boot:`, then "Choose language" 31 s later (Linux 2.6.27-1 on the CD, which installs 2.6.28-6; the boot is `quiet`) | not tried | not tried | |
 
 **X on std VGA (measured).** NetBSD 11.1/sparc64 ran ctwm 4.1.0 and xterm 397 at 1024×768,
 8-bit PseudoColor (X.Org 1.21.1.25, wsfb 0.4.0, pixman 0.46.4). The run used one TCG CPU,
@@ -6439,10 +6866,90 @@ pve-qemu-kvm 11.1.3-4+wsh42 (2026-12-07, lab image, the package's firmware, a co
 the count 36 past the pointer at offset 208), 263 881 halts in the run; host CPU 20.6% over 60 s at the
 shell (21.8% on 2026-11-20), guest clock 62 s over 62.1 s, the awk job 16.4 s (18.6). Nothing new to
 recognise, so no new layout or qtest case: what is left is Tribblix's own work under emulation, as
-before. Not measured: Tribblix with `fmd` on since the 128 KB aggregation cap (the stored disk predates
-the cap and the run that would have set it with `mdb` was stopped), and `idle-halt=off` again. The installer kernels
+before. Not measured then: Tribblix with `fmd` on since the 128 KB aggregation cap (the stored disk predates
+the cap; measured on 2026-12-22, below), and `idle-halt=off` again. The installer kernels
 of NetBSD 9.3 and 11.1 and OpenBSD 8.0's `bsd.rd` (the CDs, `sparc64-boot-cd.py` with the trace) match
 the NetBSD and OpenBSD layouts as well.
+
+**Idle, the rest of the lab's sun4u kernels (pve-qemu `wsh/0387`-`0389`, 2026-12-22).** Every sun4u
+kernel the lab has a disk or a CD for that wasn't measured above, with `-trace sparc64_idle_match` and the
+host CPU at an idle prompt. Four layouts were missing, all in older kernels:
+
+- **Solaris 2.6 and 2.5.1** (the stored `install-sol26-sun4u` and `install-sol251-sun4u` disks,
+  `Generic_105181-05` and `Generic_105428-01`, 32-bit kernels with `PSTATE.AM` set) spun in `idle()`:
+  0071's Solaris 7/8 layout wants an `ldx` of `idle_cpu`. 2.6 is laid out as 7 and 8 with an `ld`; 2.5.1
+  tests `disp_nrunnable` through the `disp_t` pointer with `tst`, branches over `swtch()` to the `ncpus`
+  test after the call and goes back with the load in an annulled delay slot. 0387 recognises both and
+  halts at the call through `helper_sparc64_idle()`, as for 7 to 10.
+- **Linux 2.4** (Aurora 1.0's 2.4.20, Debian 3.1's 2.4.27) and **2.6.18 and 2.6.27** (Debian 4.0, Ubuntu
+  9.04) on one CPU wait for `need_resched` in `cpu_idle()` without calling anything: 2.4 loads
+  `current->need_resched` and branches back to the load, 2.6 tests `TIF_NEED_RESCHED` with
+  `sparc64_yield()` inlined, whose `tlb_type` test on sun4u goes round again. There is no call to halt
+  at, so 0388 recognises the load by the words round it and halts there at `%pil` 0: 2.4 through
+  `helper_sparc64_idle()` with an 8-byte word (`SPARC64_IDLE_WORD64`), 2.6 through
+  `helper_sparc64_idle_linux()` as for 3.2. On one CPU only an interrupt handler makes work, and the
+  next interrupt wakes the CPU at the load. The 2.4 layout needed a fix in `s64_bpr()`, which or-ed the
+  signed high bits of a BPr displacement with the unsigned low ones: a backward `brz` got a target 16 GB
+  ahead (only NetBSD's forward `brnz` had used it).
+- 0389: `sun4u-idle-test` has the six layouts with the cases of the others; the Linux 2.4 and 2.6 waits
+  call nothing, so their cases count the halts in the `sparc64_idle` trace (skipped without the `log`
+  trace backend), as `sun4m-linux-idle-test` does. 129 cases, about 110 s; the new cases fail against
+  the published +wsh91 binary (Solaris rounds go on, 0 Linux halts), `solaris7` passes on both.
+
+Lab build of 0001-0369 plus 0387-0389 (`qemu-system-sparc64` only, Debian 13, no warnings); the Linux 2.4 kernels need
+`wsh/0370` (#807) to boot on sun4u, so they ran on that build plus 0370. `sparc64-idle.py` on copies of
+the stored disks, 60 s at the shell; "before" is the published pve-qemu-kvm 11.1.3-4+wsh91 (#807's build
+for Aurora), "with" and "off" the new build without and with `-M sun4u,idle-halt=off`. One QEMU at a time,
+other agents' builds on the host:
+
+| Guest | Matched | Host CPU before / with / off | Clock drift | awk with / off | `sleep 1` x10 | To `login:` with / off |
+| --- | --- | --- | --- | --- | --- | --- |
+| Solaris 2.6 (1024 MB) | `Solaris 2.6`, call at 0x100378f4 | 100.7 / 2.4 / 100.4% | 0.0 s | 5.1 / 5.2 s (5.5 before) | 10.1 s | 70.9 / 69.6 s |
+| Solaris 2.5.1 (1024 MB) | `Solaris 2.5.1`, call at 0x100355ec | not run (no match) / 2.1 / 100.4% | 0.0 s | 6.0 / 6.0 s | 10.1-10.2 s | 53.3 / 52.5 s |
+| Aurora 1.0, Linux 2.4.20 (512 MB) | `Linux 2.4`, load at 0x41a51c | 100.4 / 2.0 / 100.5% | 0.0 s | 8.7 / 8.5 s | 10.2 s | 72.5 / 72.8 s |
+
+The installers, booted from their CDs (`sparc64-boot-cd.py` through `serve`, 512 MB, no disk, #807's
+0370 added), host CPU over 30 s at their first question:
+
+| Installer | Kernel | Loop (`x/i` at the sampled PC) | Matched | Host CPU before / with / off |
+| --- | --- | --- | --- | --- |
+| Debian 3.0 r6 CD 1 | 2.4.18 | a 2.4 wait (not disassembled) | `Linux 2.4`, load at 0x418530 | not run / 1.9% / not run |
+| Debian 3.1 r8 netinst | 2.4.27 | the 2.4 wait with a `b top` after the calls | `Linux 2.4`, load at 0x41a530 | 100.5 / 2.0% / not run |
+| Debian 4.0 r9 netinst | 2.6.18 | `ldx [%g6 + 8]; btst 8; be yield`, `ld tlb_type; cmp 3; bne top` | `Linux 2.6.18`, load at 0x418490 | 100.8 / 4.4-4.5% / not run |
+| Ubuntu 9.04 server CD | 2.6.27 | `add %g6, 8, %o1; ldx [%o1]; and 8; brnz out; cmp %g2, 3; bne top` | `Linux 2.6.27`, load at 0x428128 | 100.0 / 0.05-0.15 / 100.0% |
+
+"Before" is the build of 0001-0369 plus 0387-0388 as first written (2.4.20's layout only), which matched none of them;
+0388 and 0389 were then extended to these loops, and `sun4u-idle-test` has each of them. Ubuntu's
+2.6.27 seems to stop its tick when idle (0.05-0.15% leaves room for hardly any interrupts). The
+installers answer keys with the halt on: after 150 s idle, Tab, Down and Up keys 3-5 s apart (Ubuntu 9
+boots, one of them by hand on through its menus; Debian 4.0 2). One of the 9 Ubuntu boots panicked at
+the first key after the idle minutes (`Unable to handle kernel NULL pointer dereference` in the idle
+task, `Attempted to kill the idle task!`; the installer's console level hid the register dump); the
+other 8 didn't, nor did 3 boots with `idle-halt=off`. The panicking idle task was on a borrowed user mm
+(`context` 0x398), 0.9 s after the first key at 180 s guest time. A second round with the series on top of
+0370-0375 did not reproduce it: 13 boots and about 636 keys (60-250 s of idle before the first key, bursts at
+random 0-3 s gaps), no panic, so 1 in about 22 boots with the halt. A review of the 2.6 halt path found no
+flaw (the helper call syncs every global and the condition codes, the halt PC is not in a delay slot, an
+interrupt between the check and the halt is not lost, the flags probe puts the D-MMU state back). Open; next:
+many boots with `quiet` removed from the SILO label and a memory dump on panic for the TPC, and a run
+without 0370. The CD boots 2.6.27-1 (`/boot/sparc64`); 2.6.28-6 is the kernel it installs, not measured.
+
+Already covered, measured again: Debian 13 installed (Linux 7.0.12; the `Linux` layout, call at
+0x43aa40) 6.2% at the shell with the published +wsh91, clock drift -0.1 s, ten `sleep 1` 10.3 s, awk
+2.4 s, `login:` after 91.5 s (a build ran beside it).
+
+**Tribblix m34 with `fmd` on**, since the ZFS aggregation cap: the stored disk predates the cap, so FMA
+diagnosed `ZFS-8000-FD` from the 1823 ereports of the boot before a cap set at run time with `mdb`
+stopped new ones; the pool was `DEGRADED`, `rcm_daemon` spun at 92% of the guest and QEMU at 101.9%.
+With `set zfs:zfs_vdev_aggregation_limit = 0x20000` in `/etc/system` on a copy of the disk and a reboot
+there were no new ereports; after `zpool clear rpool` and `fmadm acquit` of the old fault the pool was
+`ONLINE` and `fmd` online. Idle at the shell then (published +wsh91, by hand through `serve`, `ctl
+cpu_use 60`): 20.1% over 60 s, 60 745 halts in that minute, the 0042 layout matched (`Solaris idle loop:
+call at 0x10621c8`, register 16, offset 208, count 36). The same as with `fmd` off (20.6%): what is left
+is Tribblix's own work, not its idle loop. `idle-halt=off` wasn't run again for it.
+
+Not tried: the Red Hat 6.x sparc trees on sun4u, OpenBSD 5.8 and 5.9, Solaris 7-10 updates other than the stored
+disks' releases, and more than one CPU (QEMU's sun4u has one).
 
 **Stability** (NetBSD 11.1): 4 boots in a row of the same disk, each a new QEMU process, login,
 `halt -p` (`sparc64-boot-disk.py BOOTS=4`): all passed, `login:` after 56.0, 56.1, 56.0 and 71.4 s,
@@ -6867,11 +7374,34 @@ an older Tribblix on sun4u (`no nucleus hblk8`, fixed by 0003). Lab, QEMU starte
     from the command to QEMU's exit on a copy of the installed ZFS disk, and the next boot came up
     normally with `zpool status -x`: all pools healthy (2 of 2). The install target powers off
     three times (after the install, the first boot and the check), so `poweroff` in
-    `_tribblix.power_off()` would save about 25-30 of its 257 minutes. Not changed yet: not run
-    through PVE.
+    `_tribblix.power_off()` saves about 25-30 of its 257 minutes. Through PVE on 2026-12-22
+    (pve-qemu-kvm 11.1.3-4+wsh91, qemu-server 9.2.26+wsh8, `lab.py boot-test tribblix-m34-sun4u
+    --keep` of the stored disk, then `tribblix-boot-disk.py --pve` on the same VM): `sync;
+    poweroff` ended QEMU (exit 0) 34 s and 28 s after the command, login 342 s and 337 s after the
+    start, and the boot after the `poweroff` found `zpool status -x`: all pools are healthy, `rpool`
+    ONLINE with 0 read, write and checksum errors, no FMA events (`fmdump` empty). Since then
+    `_tribblix.power_off()` sends `sync; poweroff`. `sparc64-reboot.py GUEST=tribblix` still uses
+    `init 5` for its final power-off (not changed, not measured again).
+  - The SMF import itself is not changed: 31-38 minutes on each first boot and every live CD boot,
+    ~23 s a manifest under TCG. No clean fix found: copying the live CD's imported repository into
+    the new root carries the live CD's instance states, and a pre-built repository would be
+    Tribblix's side.
   - Not tried: skipping the installed system's import by copying the live CD's imported
     repository (`/etc/svc/repository.db`) into the new root (it carries the live CD's state, so it
     needs a check of what differs), or a live CD whose repository is pre-built (Tribblix's side).
+- **The hung `init 5`, again (2026-12-20).** The weekly install matrix's `boot-test
+  tribblix-m34-sun4u` (run 50631174711, pve-qemu-kvm 11.1.3-4+wsh85, the stored ZFS disk) logged in
+  after 333 s and its commands passed. `init 5` then printed `69 system services are now being
+  stopped` and `syslogd: going down on signal 15`, and nothing more until the scenario's 1800 s
+  wait ran out. The registers `_tribblix.power_off()` saved put the CPU at `0x10621c8`, the
+  `jmpl %g1, %o7` in the idle loop that `wsh/0042` halts on ("Idle"). `%pil` was 0, `PSTATE.IE`
+  was set and `%tl` was 0, so the kernel was idle with nothing runnable. The UFS first boot's hang
+  in 2026-11 looked the same on the console (its registers weren't kept). The same signs were seen before `wsh/0036` fixed the lost tick:
+  nothing runnable, and no clock interrupt to wake a sleeper. Whether this is a lost tick, a lost
+  wakeup or a stop method that waits for something that never comes is not known: `info
+  registers` shows neither `%softint` nor `%tick_cmpr`, and the run kept no `-d int` log. How
+  often it happens in the weekly runs was not counted. `poweroff` skips the SMF shutdown, which is
+  where it hangs.
 - **The package set:** the live CD's package catalogue names older versions than the CD carries
   (the base overlay asks for `TRIBcurl.8.12.1.1.zap`, `/pkgs` has `TRIBcurl.8.19.0.0.zap`). With a
   network the installer fetched those packages from pkgs.tribblix.org (some downloads failed with
@@ -7559,10 +8089,16 @@ German after `b` within 120 s) and fails the same way, alone, with the package's
 0041 (not investigated). `nb111-reboot-bootstr-sparc64` now prints `Rebooting with command: boot
 netbsd` and passes as before.
 
-Not run: Solaris 8's own `reboot -- disk:b` into its mini-root (the `sol8-sun4u` install target
-through PVE keeps `auto-boot?` false and `boot disk:b` at `0 >` until a package carries 0041; with
-it, the target can drop `prom_env` and `solaris-webstart-serial.py` has to accept the firmware
-booting the mini-root itself, as it does for the SS-5 PROM); `auto-boot?` false with a bootspec
+Solaris 8's own reboot into its mini-root, through PVE with the published 11.1.3-4+wsh91
+(2026-12-22, `pve_matrix.py install --only install-sol8-sun4u --reinstall sol8-sun4u`, the target
+without `prom_env` since #812): passed. 1 s after the banner `Rebooting with command: boot
+/pci@1f,0/pci@1,1/ide@3/disk@0,0:b`, and the mini-root's `SunOS Release 5.8` 14 s later, with
+nothing typed at a prompt and no power cycle. The whole install took 36.6 min: install 30.0,
+first boot 4.0, `--check` 2.2, 2 resets. The two runs of 2026-11-19 (11.1.3-2+wsh23, before 0030: a power cycle for the
+mini-root) took 53-57 min; this run is not a like-for-like comparison of the reboot path alone.
+`nb111-reboot-bootstr-sparc64` expects `Rebooting with command: boot netbsd` since #812 (passed in
+the lab image with 11.1.3-4+wsh91: the banner 10 s after `reboot -- netbsd`, login again 22 s
+later). Not run: `auto-boot?` false with a bootspec
 (the code path is the unchanged `auto-boot? if`); sparc32 (its romvec reboot is separate code,
 "Known gaps"); OpenBSD and Linux with a bootspec.
 
@@ -7609,7 +8145,7 @@ target `debian7-sun4u` (e2e/sparc/README.md, "Debian GNU/Linux 7 on sun4u").
 - **Ubuntu 9.04 server sparc** (`ubuntu-9.04-server-sparc.iso` from old-releases.ubuntu.com's ports
   tree, checked against the release's `MD5SUMS` and `SHA1SUMS`; their signing key, `FBB75451`, is no
   longer in Debian's `ubuntu-keyring`, so the signatures weren't checked): the same SILO and
-  debian-installer, "Choose language" 31 s after Return at SILO. Its installer kernel (2.6.28-6)
+  debian-installer, "Choose language" 31 s after Return at SILO. Its installer kernel (2.6.27-1; it installs 2.6.28-6)
   spins at 100% with 0110 too: its idle loop isn't the 3.2 layout, and the kernel is stripped, so it
   wasn't looked at. Not installed, no target.
 
@@ -8807,7 +9343,7 @@ to `wsh/0348`): passed in 446 s; pkgadd 10 s, Xsun answering 19 s after its star
 up in 188 s; xsetroot's `#ff8000` on the root window, xlogo 36% black, the xterm's `FFBTEXT` read by
 OCR. NetBSD 11.1's CD on the card is pixel for pixel the same screen with and without `wsh/0347`.
 
-**CDE redraws and the Pac2 pointer** (`wsh/0370`–`0373`, 2026-12-21).
+**CDE redraws and the Pac2 pointer** (`wsh/0392`–`0395`, 2026-12-21).
 
 Xsun subtracts the hotspot before writing DAC port 2 register `0x104`. Each half
 holds a sign bit and a 12-bit magnitude, with X in the low half. For a centred
@@ -9222,6 +9758,110 @@ Not changed, as nothing open shows the real values: the FBC's device ID (`0x800`
 (not in the node). The DAC's device ID (`0xa236e1ad`, revision 10) matches NetBSD's `ffb0: ...
 dac 10` for the 501-4788.
 
+
+### Linux 2.4 on sun4u: explicit ASIs at TL > 0 (pve-qemu `wsh/0370`-`0371`, 2026-12-22)
+
+Aurora SPARC Linux 1.0 (kernel 2.4.20) and SuSE Linux 7.3 (2.4.14) install on SS-5 but hung on
+sun4u, under OpenBIOS and OBP 3.31 alike, in the first 32-bit program after the initrd's init
+(Aurora: `running /sbin/loader`; SuSE: `linuxrc` after `Moving into tmpfs...`), at 100% CPU. The
+CPU sat at one user PC (Aurora: `ld` at `0x1fe40`, data on the same 8K page `0x1e000`) taking an
+I-TLB miss, then a D-TLB miss, then the I-TLB miss again, while `info tlb` showed the page in both
+TLBs in the user's context (3, the primary).
+
+`-d int` with `-trace mmu_helper_dmiss` and `mmu_helper_tmiss` showed every user miss followed by
+`DMISS at 0xfffffffe00000000 context 0x0` from the kernel's TL 1 handlers. Linux 2.4 keeps a
+virtually mapped linear page table (VPTE) at `0xfffffffe00000000` in the user's context; its fast
+miss handlers read the PTE from it at TL 1 with `ldxa [%g3 + %g6] ASI_S` (D-TLB) and `ASI_P`
+(I-TLB), and the TL 2 backend maps the table page in the context of the miss. QEMU's
+`resolve_asi()` kept the trap level's index, the nucleus one, for an explicit `ASI_P`/`ASI_S` at
+TL > 0, so those reads went to context 0. On SPARC V9 only the implicit ASI becomes the nucleus at
+TL > 0; an explicit primary or secondary ASI still names that context.
+
+0370 gives an explicit primary ASI at TL > 0 the kernel's primary index (`MMU_KERNEL_CTX0_IDX`
+while the primary context is 0, from 0238's TB flag, else `MMU_KERNEL_IDX`), and an explicit
+secondary ASI `MMU_KERNEL_SECONDARY_IDX`. The bug is in upstream QEMU too (the same `resolve_asi()`
+code in the 11.1 tree), not one of our patches: no `wsh/` patch is involved, and Linux 2.6 and later
+(Debian), the BSDs and Solaris don't read through these ASIs at TL > 0 on a path that showed. The
+code touched is QEMU's (`target/sparc/translate.c`), with the context 0 index from our 0238; no LEMU
+code, so the part without 0238 could be proposed to QEMU.
+
+Tested with the series through 0371 built for `sparc64-softmmu`:
+
+- `sun4u-mmu-context-test` (`switch`, `migration`, `replace`, `tl1-asi`): all pass; `tl1-asi` fails
+  without 0370.
+- `meson test --suite qtest-sparc64 --suite qtest-sparc`: 73 OK, 4 skipped, `qmp-test` fails in both
+  suites as before (the PVE patches).
+- `matrix.py`'s `lemu-sun4u` boot cases with this build (`QEMU=` the new binary, the package's
+  firmware): `debian13-sun4u-boot`, `debian7-sun4u-boot`, `sol10-sun4u-boot`, `sol9-sun4u-boot` and
+  `netbsd111-sun4u-boot` pass (login, checks, power off).
+- Aurora 1.0 on sun4u (OpenBIOS, 512 MB, `text` on ttya, Custom install, 440 packages, 1079 MB from
+  CDs 1-3): anaconda installs, the disk boots to `localhost.localdomain login:` (`2.4.20-2.3sparc ...
+  sparc64`), root logs in and runs 32-bit programs (`uname`, `file /bin/ls`, `df`), `poweroff`
+  halts. Before 0370 it hung at `running /sbin/loader`.
+- SuSE 7.3 CD 1 on sun4u (OpenBIOS, `-vga none`): past `Moving into tmpfs... done` to `SuSE
+  installation program v1.2` (linuxrc), where it used to hang; it then waits with the CPU idle and
+  no MMU misses (the install itself was not followed further).
+
+Three things showed on the way, neither from 0370 and both left as they are:
+
+- Linux 2.4.20 and 2.4.14 find no drive on the cmd646's secondary channel (`ide1` is never
+  probed), so the CD has to be on `ide.0` (unit 1) for these installers; with the CD on `ide.1`,
+  as the PVE layout has it, anaconda asks for a CD-ROM type.
+- After a CD change in the installer the 2.4 kernel kept the first disc's size: a package past
+  the end of CD 1's size on CD 2 (`xscreensaver`, 665 MB into a 669 MB disc; CD 1 is 663 MB)
+  "cannot be opened". The run above used a copy of CD 1 padded to CD 2's size. Not checked
+  whether QEMU's ATAPI or the guest is at fault.
+- OpenBIOS stopped with `Unhandled Exception 0x34` at `Trying cdrom:f...` after anaconda's
+  reboot with the CD tray empty (`-boot d`).
+
+### The power button on sun4u: `qm shutdown` (pve-qemu `wsh/0374`-`0375`, 2026-12-22)
+
+`qm shutdown` (without a guest agent: QMP `system_powerdown`) did nothing on sun4u. Solaris 10
+kept running and PVE gave up after the timeout (`VM quit/powerdown failed - got timeout`); the
+VM had to be stopped, or powered off from a shell with `init 5`. QEMU's sun4u had no handler for
+`system_powerdown`, so the request went nowhere. sun4m has one (it raises the slavio's power-fail
+line), and `-M sun4v-ldom` has one (the `domain-shutdown` service).
+
+**The real hardware.** On an Ultra 5/10 the front power button raises the sabre's power fail
+interrupt (INO 0x25). Sun's OpenBoot 3.31 (`ultra5-obp-3.31.bin` on QEMU's sun4u, `.properties`
+at `ok`) has the `power` node at `14,724000` with `button`, `interrupts` 1 and a 4-byte `reg`, and
+its ebus `interrupt-map` entry `00000014 00724000 00000001 <pci> 00000025` sends that interrupt to
+INO 0x25; OpenBIOS has the same entry since 0045. The press itself is the event: the node's register (QEMU's `power` device at `0x724000`) only switches the power off.
+Solaris's `power` driver attaches to the node (it needs the `button` property, which OpenBIOS
+gives it) and takes the interrupt at high level. It maps no register on this machine: illumos's
+`power.c` maps one only for a `power-device-type` or the `ali1535d+-power` binding (Blade 100/150,
+V210/V240 and later), so on an Ultra 5/10 each interrupt is a press. With nothing monitoring the
+button (`/dev/power_button`), the driver logs `Power off requested from power button or SC,
+powering down the system!` and signals init, which runs the shutdown and powers off through the
+firmware. Linux's sparc `power` driver calls `orderly_poweroff()` on the same interrupt.
+
+**The fix.** pve-qemu `wsh/0374` registers a powerdown notifier on `-M sun4u` that pulses INO 0x25
+on the sabre. The sabre treats that INO as an edge, as it already treated the UPA64S graphics
+INOs (0x32, 0x33). The press is kept until the CPU takes the vector, also while another vector is
+on its way or before the guest has enabled the INO. Without the edge, a pulse during another
+interrupt was lost. The line going down doesn't take the press back, and a system reset forgets a
+press the guest never took. qemu-server needs no change: `qm shutdown` already sends
+`system_powerdown`. qtest `sun4u-powerdown-test` (`wsh/0375`, 4 cases). Without the notifier the
+`press` case fails, and without the edge the `press-waits` case fails.
+
+**Tested** (pve-test3, a full clone of the Solaris 10 1/13 sun4u disk with OpenBIOS and `vga: ati`,
+no NIC; the clone started from `qm showcmd`'s command line with only the binary swapped, so qm,
+QMP and qmeventd were PVE's own):
+
+| QEMU | `qm shutdown --timeout` at dtlogin | Result |
+| --- | --- | --- |
+| pve-qemu-kvm 11.1.3-4+wsh89 (published) | 120 s | `VM quit/powerdown failed - got timeout`; dtlogin unchanged, the VM still running |
+| the same with `wsh/0374`-`0375` | 600 s | stopped after 67 s: `syslogd: going down on signal 15` on the screen, `/var/adm/messages` has `power: WARNING: Power off requested from power button or SC, powering down the system!`, QEMU exited and qmeventd cleaned up |
+
+qtests: `sun4u-powerdown-test` 4/4; the `qtest-sparc64` suite 30 programs pass, 2 skipped, and
+`qmp-test` fails in its `oob` case as on main.
+
+Not tested: Linux, OpenBSD or NetBSD guests (NetBSD 11.1 has no driver for the node: `power at
+ebus0 ... not configured`, so nothing changes there); a Solaris guest under Sun's OpenBoot 3.31
+(its `interrupt-map`, above, was only read at `ok`); a press
+before the driver attaches, which is held and taken once Solaris enables the INO; live migration
+with a press pending (the sabre's `pci_irq_in` holds it and is already migrated).
+
 ## sparc64: niagara (sun4v)
 
 Whether Solaris 10 1/13 (u11) comes up on `-M niagara` (QEMU's sun4v machine: one UltraSPARC T1
@@ -9430,8 +10070,24 @@ as virtual disks with `cfg-handle` N (the guest's disk N; no SCSI controller), t
 serial port. Refused with a message: other displays, `serial1`-`3`, `audio0`, IDE/SATA/virtio/EFI/TPM
 disks and floppies, other NIC models, the guest agent, `cpu`, `vcpus`, another `bios`; `vnet` on
 any other machine. No boot letter: the firmware boots `disk` and stops at its `0 >` prompt when that
-has nothing to boot; `boot cdrom` there starts the CD. The web UI doesn't offer the machine yet
-(pve-manager unchanged): set `machine: sun4v-ldom` and `net0: vnet=...` through `qm set` or the API.
+has nothing to boot; `boot cdrom` there starts the CD. A virtual disk has no removable medium (QEMU's `sun4v-vdisk`
+needs a backend): an empty CD-ROM drive (`scsiN: none,media=cdrom`, what `lab.py install` leaves
+after ejecting the DVD) is left off the command line, and a medium put in or taken out while the VM
+runs stays pending until the next start (wsh-pve#798: before, the VM didn't start, `drive property
+not set`).
+
+**pve-manager** (since the PR that follows wsh-pve#798): System → Machine offers `sun4v-ldom
+(logical domain)` for sparc64, and the wizard and the Hardware editors then offer only this profile
+(`PVE.qemu.Architecture.sparc64LdomProfile`, a device category `sparc64:sun4v-ldom` for the buses, NIC
+models, displays, firmware and the CD-ROM and disk slots): disk `scsi0` and CD-ROM `scsi1` (SCSI only,
+up to `scsi15`), `vnet`, `Serial terminal 0` (the default, so `serial0` gets its socket) or none, the
+firmware left at the default (qemu-server's `bios` has no `openbios-sun4v` value; it picks it), 2 CPUs
+and 2048 MB preset (4 and 4096 at most), no guest agent, SCSI controller, audio device, floppy or
+second serial port. Checked on a test node: the wizard's VM (`scsi0` disk, `scsi1: none,media=cdrom`,
+`net0: vnet=...`, `vga: serial0`, `serial0: socket`, `cores: 2`, `memory: 2048`) is accepted by the
+API and `qm showcmd` gives the `sun4v-vdisk`/`sun4v-vnet` devices; sun4u's wizard and Hardware
+editors offer what they did. Before, the Hardware editor offered only IDE for such a VM's disks and
+sun4u's NIC models (#798).
 
 **Measured** (2026-12-19, the lab image, `scenarios/solaris10-install-sparc64.py MACHINE=sun4v-ldom`
 and `sparc64-boot-disk.py`, Solaris 10 1/13 from its DVD, one guest at a time on the lab host):
@@ -9446,9 +10102,24 @@ and `sparc64-boot-disk.py`, Solaris 10 1/13 from its DVD, one guest at a time on
 | Boot, 4 CPUs, 4096 MB | `console login:` after 101 s, `Memory size: 4096 Megabytes` |
 | Boot, 4 CPUs, 4608 and 6144 MB | **fails**: the firmware can't claim the kernel's ranges (`Ignoring failed claim for va 1000000 ...`), then `panic: boot_mapin(): No pp for pfnum = 3d62c` (6144) or `MMU miss: no translation for 0` (4608). With OpenBIOS patches 0014 and 0015 (sun4u's fixes for RAM above 4 GB) added to the sun4v build: the same. The machine's author tested 1-4 GB; qemu-server allows 4096 MB at most |
 
-Not done here: the install through PVE (`lab.py install sol10-sun4v-ldom`) needs a published
-package with `wsh/0325`; Solaris 11 (not tried); a qtest (the machine needs an ELF firmware even
-under qtest).
+Through PVE (2026-12-22, `lab.py install sol10-sun4v-ldom --check`, pve-qemu-kvm 11.1.3-4+wsh89,
+qemu-server 9.2.26+wsh6 with the empty CD-ROM fix above): passed in 49.9 min (install 38.2, the
+first boot 8.3, `--check` 2.8), `vnet0` static with its default router; the installed disk also
+boots with 1024 MB and pings the router. Before the fix the first boot failed (wsh-pve#798).
+
+**Console without a client** (pve-qemu `wsh/0376`, LEMU intake r6): PVE puts the console on a
+socket (`serial0: socket`), and until `qm terminal` connects every write to it fails. The hypervisor
+used to answer that with EWOULDBLOCK, which the firmware retries (OpenBIOS: up to 100,000 times a
+character) and LEMU saw a guest loop on for ever; now the output is dropped, as a UART with nothing
+on the line does. `sun4v-ldom-test` (`wsh/0380`) checks the hypervisor's answer. Measured on the PVE
+test host (2026-12-22, a copy of the installed Solaris 10 1/13 disk, 4 CPUs, 1024 MB, nobody on the
+console): with 11.1.3-4+wsh89 (`qm start`, and by hand with the same options) the guest was not
+stuck, it reached `console login:` and went idle after about 150 s, the firmware's first 40-50 s at
+one busy core; with `wsh/0376` built in, by hand, it went idle after about 140 s, the firmware's
+part about 10 s shorter. A stall until `qm terminal` connects was not reproduced there.
+
+Not done here: Solaris 11 (not tried; LEMU installs 11.4 with `-cpu Sun-UltraSparc-T2`, which
+qemu-server doesn't pass, see `wsh/0378`).
 
 ## TCI (QEMU's TCG interpreter)
 

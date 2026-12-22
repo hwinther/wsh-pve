@@ -12,6 +12,8 @@ come after that, not before.
 
 | Area | State | PRs |
 | --- | --- | --- |
+| sun4u: `qm shutdown` (QMP `system_powerdown`) did nothing; Solaris 10 kept running until PVE's timeout. QEMU's sun4u had no powerdown handler. pve-qemu `wsh/0374` presses the Ultra 5/10 power button: a powerdown notifier pulses the sabre's power fail INO 0x25, where OpenBoot 3.31's and OpenBIOS's (0045) ebus `interrupt-map` send the `power` node's interrupt, and the sabre keeps the press as an edge until the CPU takes it. Solaris's `power` driver then logs `Power off requested from power button or SC` and powers off. qtest `sun4u-powerdown-test` (`wsh/0375`). pve-test3, a clone of the Solaris 10 sun4u disk at dtlogin: `qm shutdown` timed out with the published package and stopped the VM after 67 s with the patch. No qemu-server change (`submodules/SPARC.md`, "The power button on sun4u") | in review | |
+| sparc64 `sun4v-ldom` in the web UI (`submodules/SPARC.md`, "sparc64: sun4v-ldom"; guide: [sun4v-ldom](docs/src/content/docs/guides/sparc.mdx)). The machine is offered as `sun4v-ldom (logical domain)`, and the wizard and the Hardware/Options editors then offer only what qemu-server's profile takes: virtual disks and the CD-ROM on SCSI `scsi0`-`scsi15` (wizard: disk `scsi0`, CD `scsi1`), `vnet` only, `Serial terminal 0` or none, the sun4v OpenBIOS as the default, 2 CPUs/2048 MB preset (4/4096 at most), no agent, SCSI controller, audio, floppy or second serial port. Before, a `qm`-made VM's Hardware editor offered only IDE and sun4u's NICs (#798). e2e: `sparc64-profile.spec.ts`, "web UI: sun4v-ldom". | follow-up to #798 |
 | Sound through PVE (`submodules/SPARC.md`, "Sound through PVE"): every sound chip played and recorded through `qm`-made VMs with `audio0: ...,driver=dbus` on the D-Bus display, heard and fed with the wsh-lab MCP: the SS-20 (Sun PROM and OpenBIOS; Solaris 2.6 and 9), the SS-10 (`ss10_v2.25_rom` and OpenBIOS), the SS-5 (OpenBIOS and `ss5.bin`; Solaris 2.6, and Red Hat 6.2 on wsh77) and sun4u (OpenBoot 3.31 and OpenBIOS; Solaris 10). pve-manager's audio editor offered the x86 cards and SPICE on sparc64; it now offers only the Ultra 5/10's CS4231. qemu-server's SPICE refusal now lists `dbus` and `wav` among the drivers it takes | (this PR) | |
 | Sound on the SS-10 and SS-20 under OpenBIOS (`submodules/SPARC.md`, "The DBRI under OpenBIOS"). QEMU had the DBRI on both, but only Sun's PROMs made its node, so OpenBIOS guests had no `/dev/audio`. OpenBIOS 0052 makes `SUNW,DBRIe` as the 2.25 PROMs do (`reg`, `intr` 0x39, `interrupts` 5; the SS-20 in slot e, the SS-10 in slot f `0x8010000`). qemu-server offers `audio0: device=dbri` on the SS-10 and on the SS-20 under both firmwares; pve-manager's Audio dialog follows. The lab's `BOOT_ARGS` (`-r` for disks installed without the node) now works under OpenBIOS. Played in the lab under OpenBIOS: Solaris 2.6, 8 and 9 and NetBSD 11.1 on the SS-20, Solaris 2.6 on the SS-10; recorded: Solaris 2.6 and NetBSD 11.1; Linux 2.6.18's `snd-sun-dbri` attaches. The LX under OpenBIOS gets no node (laid out as an SS-5; only `lx.bin` is offered) | (this PR) |
 | Sound on the SS-10, SS-20 and LX through the DBRI under Sun's boot PROMs (`submodules/SPARC.md`, "The DBRI under Sun's boot PROMs"). The SS-20 already played since `wsh/0256`. QEMU's SS-10 had no DBRI: its PROM looks in slot f at `0x8010000`, took a bus error and made no node, so Solaris had no `/dev/audio`. pve-qemu `wsh/0286` maps the chip there, with its FCode at offset 0. `wsh/0285` puts its codec in the SpeakerBox: sensed on PIO0, 8 bits later in the CHI frame. `wsh/0287` adds qtests. Played in the lab: Solaris 2.6 and SunOS 4.1.3 on the SS-10; Solaris 2.6 and 8, SunOS 4.1.3_U1B and NetBSD 9.3 on the SS-20; Solaris 2.6 on the LX. Lab: the matrix `sound-dbri`, `BOOT_ARGS` (`-r` for disks installed under OpenBIOS) and `PROM_BLIND` (the LX PROM's console to ttya without looking at the screen). Recording (`submodules/SPARC.md`, "Recording through the DBRI"): `wsh/0288` feeds the receive pipes from the audiodev's input instead of silence, `wsh/0289` adds a qtest. The lab feeds a 400 Hz tone through the D-Bus display (`AUDIO=dbus`, `dbus_audio.ToneSource`), and Solaris 2.6 and 8 (`audiorecord`) and SunOS 4.1.3/4.1.3_U1B (`dd`) record it on the SS-10 and SS-20: 24,000 bytes, 3.000 s, 399.83 Hz (`record-*` cases in `sound-dbri`). qemu-server offers `audio0: device=dbri` on the SS-20 with its Sun PROM and on the LX | |
@@ -225,6 +227,7 @@ come after that, not before.
 | SoftGPU on Windows 98 over qemu-3dfx (step 2 of the retro drivers plan; 3dfx guide, "Direct3D and an OpenGL ICD in Windows 98"): `make retro-drivers-softgpu` builds JHRobotics' VMDisp9x (std VGA display driver, Open Watcom 1.9 pinned by sha256), VMHAL9x and Wine9x (WineD3D) at the commits of SoftGPU 0.8.2025.53 into `softgpu-qemu3dfx-<n>.iso` with our installer `SGINST.EXE`, licences and corresponding source, no Microsoft file (`check_media.py`), reproducible (two builds, one sha256); the qemu-3dfx drivers zip gains the ICD `qmfxgl32.dll` (`submodules/qemu-3dfx-drivers.patch`, no host change), which turns a front-buffer frame ended by `glFlush` (WineD3D's DirectDraw flip) into a copy to the back buffer and a swap, the only frames qemu-3dfx shows; Windows 98 tests `softgpu-d3d9`, `softgpu-d3d8`, `softgpu-ddraw7`, `softgpu-opengl` (`win98-test.sh --softgpu`), each needing its own qemu-3dfx Mesa window with swaps. Found: VMDisp9x after the release hangs Windows 98 at the VxD's start; Open Watcom v2 builds a driver Windows refuses (VGA.DRV instead); key-only INF lines need an empty default value. KVM, published pve-qemu-kvm 11.1.3-4+wsh42: Direct3D 9, Direct3D 8, DirectDraw 7 and the ICD pass through qemu-3dfx (Direct3D 8/9 1040-1210 frames/s, DirectDraw 7 200, OpenGL 2070-2280); Glide and OpenGL unchanged | merged | #640 |
 | 3dfx Glide, 2D drawn into the frame buffer (a 1998 Windows game's vehicle menu under Glide showed its map but no panels, vehicle pictures or player names; soft 3D showed all): reproduced without the game by a new LFB scene (`packages/wsh-openglide/tests/lfb2d.h`: a clip window with a triangle, 2D parts written around it with `grLfbLock` in the 565, 555, 1555, 888 and 8888 write modes, a lower-left origin, `grLfbWriteRegion` and the front buffer after the swap), run by `glide-render --lfb` in the package test and by `glidetst.exe lfb` in the Windows 98 harness (optional tests `glide2-lfb`, `glide3-lfb`: the program prints its probes, the harness checks them in the console). Three faults: (1) OpenGLide drew the LFB quad through the 3D viewport and projection that `grClipWindow` sets, so everything outside the clip window was cut off (the game's symptom); it also left fog and the colour sum on, dropped 555 and 1555 pixels with the top bit clear and drew a lower-left origin upside down (`packages/wsh-openglide/patches/0006-lfb-write-window-coordinates.patch`, wsh-openglide 0.11); (2) glidept didn't refill the guest's copy of the LFB for the 32-bit write modes, so an 888/8888 unlock drew black over every pixel the guest hadn't written (`submodules/qemu-3dfx.patch`, `glidept_mm.c`). Runner, KVM, VNC console: with the published wsh42 and wsh-openglide 0.10 `glide2-lfb`/`glide3-lfb` fail (every part outside the clip window missing in the guest's read and the console, the clip window black); with the fixed library alone the 32-bit fault blacks out the rest; with both `glide2`, `glide3`, `glide2-lfb` and `glide3-lfb` pass. Package level: `glide-render --lfb` fails on the unpatched library and passes patched (EGL with llvmpipe and softpipe, the X11 window with softpipe). Not checked: the game itself, `--display egl`/`sdl`, a PVE-started VM | merged | #646 |
 | Weekly install matrix 2026-12-06 (`sparc-lab.yml` run 47672957615; the pve matrix the same day too), two of its three failures: (1) the 31 boot-tests of stored Solaris and SunOS disks and the pve matrix's `sol26-install-ss5` died in `lab.py` with `ModuleNotFoundError: No module named 'wavcheck'`: since #585 (2026-11-29, after that day's install run) `scenarios/_sound.py` imports `e2e/audio/wavcheck.py`, which the lab image and the wsh-lab package carry but the PVE node with the lab (`pve.Dockerfile`, build context `e2e/sparc`) didn't. `pve.Dockerfile` now builds from the repository root (`pve.Dockerfile.dockerignore`) and copies `wavcheck.py` next to `lab.py`. (2) the seven `*-ss600mp-prom` installs (failing since they were added, 2026-11-26) stopped at `qm start` with `could not load prom 'ss600mp.bin'`: no package has that PROM, and the node had none. The node now carries wsh-sun-proms (`/opt/wsh-sun-proms`), and `sparc-lab.yml` mounts the directory named by the secret or variable `WSH_LAB_PROM_DIR` and installs the PROMs its manifest knows from it; `pve_matrix.py` skips a target whose Sun PROM isn't in `/usr/share/kvm` instead of failing it. A case whose `lab.py` dies before `result.json` now shows the last line of its `lab.log` in the summary (before: only `no result.json`, so the job log had no error). Lab (the PVE node with the lab built from the branch, published pve-qemu-kvm 11.1.3-4+wsh43, qemu-server 9.2.24+wsh5): before, `ss600mp.bin` missing reproduced `could not load prom`; with the fix the boot-tests of the stored `sol26-ss5`, `sunos414-ss5` and `sol9-sun4u` disks passed (115, 60 and 219 s) and `sol22-ss600mp-prom` installed and passed its check (517 s) with the PROM installed by wsh-sun-proms (sha256 matched), and was skipped without it. The other boot-tests and ss600mp targets were not rerun | in review | |
+| Idle on sun4u, the rest of the lab's kernels: Solaris 2.6 and 2.5.1 (32-bit kernels, `ld` of `idle_cpu`; 2.5.1 with `tst` and the `ncpus` test after the call) and the waits for `need_resched` of Linux 2.4.20/2.4.27 and 2.6.18/2.6.27 on one CPU, which call nothing, spun at 100% of a host core. pve-qemu `wsh/0387` recognises the two Solaris layouts and halts at the call; `wsh/0388` recognises the Linux loads and halts there at `%pil` 0 (2.4 with an 8-byte word, 2.6 as 3.2), and fixes `s64_bpr()`'s backward targets; `wsh/0389` adds them to `sun4u-idle-test` (129 cases). Lab: Solaris 2.6 2.4%, 2.5.1 2.1%, Aurora 1.0 2.0% at the shell (100.4% with `idle-halt=off`), the Debian 3.0, 3.1, 4.0 and Ubuntu 9.04 installers 0.05-4.5% (100% before); one unexplained panic in 9 Ubuntu boots; Debian 13 and Tribblix with `fmd` on (20.1%) match their old layouts (SPARC.md "Idle, the rest of the lab's sun4u kernels") | in review | |
 
 ## In progress
 
@@ -233,37 +236,41 @@ merged; what is left of them is item 2 under "Next".
 
 ## Next, in this order
 
-1. **Idle on sparc64, what is left.** NetBSD, OpenBSD, Solaris 7-10, Tribblix and Linux idle on
-   sun4u (see Done: `wsh/0042`-`0044`, `wsh/0070`-`0072`). Not covered: other kernel builds than the
-   ones in `SPARC.md` (each new one: `-trace sparc64_idle_match`, and if nothing matches, read its idle
-   loop and add a layout with a qtest case); Tribblix with `fmd` on since the ZFS aggregation cap (measured
-   2026-12-07 with wsh42 and `fmd` off: the 0042 layout matches, 20.6%, as before; SPARC.md "Idle, more
-   guests"); and sun4v/`niagara` (hypervisor `cpu_yield`), out of scope.
+1. **Idle on sparc64, what is left.** NetBSD, OpenBSD, FreeBSD, Solaris 2.5.1-10, Tribblix and Linux
+   2.4 to 7.x idle on sun4u (see Done: `wsh/0042`-`0044`, `wsh/0070`-`0072`, `wsh/0387`-`0389`); the
+   rest of the lab's sun4u disks and CDs were checked with `-trace sparc64_idle_match` on 2026-12-22
+   (SPARC.md "Idle, the rest of the lab's sun4u kernels"). Tribblix with `fmd` on idles as with it off
+   (20.1%) once the disk has the ZFS aggregation cap in `/etc/system` and its old fault is cleared: the
+   stored disk itself still lacks the cap. Open: one of 9 Ubuntu 9.04 installer boots with the halt
+   panicked in the idle task at the first key after minutes of idle (none of 3 with `idle-halt=off`); not
+   explained; 13 later boots with about 636 keys did not reproduce it (1 in about 22 boots), and a review
+   of the halt path found no flaw (`submodules/SPARC.md`). Not tried: the Red Hat 6.x sparc trees and
+   OpenBSD 5.8/5.9 on sun4u, Solaris updates other than the stored disks'. A new kernel build: run it with
+   `-trace sparc64_idle_match`, and if nothing matches, read its idle loop and add a layout with a qtest
+   case. sun4v/`niagara` (hypervisor `cpu_yield`) is out of scope.
 2. **Solaris and Tribblix on sun4u, what is left.** Both install through `lab.py install`
    (`sol251-sun4u`, `sol26-sun4u`, `sol7-sun4u` to `sol10-sun4u`, `tribblix-m34-sun4u`; 2.6 and 2.5.1
-   with pve-qemu-kvm 11.1.3-4+wsh15 or later, openbios 0036-0039, Done). Open:
-   - after the firmware reboot (Done): Tribblix's `reboot` and `init 6` come back to login (lab,
-     2026-11-28; `sparc64-reboot.py GUEST=tribblix`); the reboot's boot string is kept by
-     OpenBIOS 0041 (in review: the firmware boots it after the reset when `auto-boot?` is true;
-     NetBSD and Solaris 10 verified in the lab). Once a package carries 0041: give the `sparc64`
-     matrix case `nb111-reboot-bootstr-sparc64` an `EXPECT` for `Rebooting with command: boot
-     netbsd`, and try `sol8-sun4u` without `prom_env` (its mini-root reboot;
-     `solaris-webstart-serial.py` then has to wait for the firmware to boot `disk:b`, as it does
-     for the SS-5 PROM);
-   - Tribblix: a UFS install (`ROOT_FS=ufs`) installs (97 minutes) and boots in the lab (first
-     boot 41 minutes to login, later boots 8-9; no EIO reports, so no ZFS cap needed), but its
-     first `init 5` hung once (no output for 30 minutes; the next ones finished): not
-     understood, not through PVE, so the target stays with ZFS. Shorter runs: `poweroff`
-     instead of `init 5` in `_tribblix.power_off()` (93 s instead of 10-13 minutes, pool healthy
-     afterwards; ~25-30 minutes of the target's 257) is measured but not switched; the SMF import
-     (31-38 minutes on each first boot and every live CD boot) is the rest. The ZFS root's DEGRADED disk is
-     explained (not QEMU, not `wsh/0135`'s kind): illumos ZFS aggregates I/O up to 1 MB and `dad`
-     refuses bufs over 128 KB with `EINVAL`; the install and first-boot scenarios cap
-     `zfs_vdev_aggregation_limit` at 128 KB (SPARC.md, "The DEGRADED disk"); an illumos fix is
-     not reported; the installer phase took 38 minutes with the cap in the lab (48-64 before); the
-     stored disk predates the cap until it is reinstalled;
-     the live CD's package catalogue is older than its packages (a Tribblix issue); 257 minutes
-     through PVE, too long for the weekly install matrix, so it stays out of it.
+   with pve-qemu-kvm 11.1.3-4+wsh15 or later, openbios 0036-0039, Done). Done in #812 (2026-12-22):
+   the `sparc64` matrix case `nb111-reboot-bootstr-sparc64` expects `Rebooting with command: boot
+   netbsd` (openbios 0041, published since 11.1.3-4+wsh38); `sol8-sun4u` has no `prom_env` any more
+   (the firmware boots the mini-root's slice from Solaris's reboot string, `solaris-webstart-serial.py`
+   waits for it as for the SS-5 PROM); `_tribblix.power_off()` uses `poweroff` instead of `init 5`
+   (28-34 s through PVE, pool healthy on the next boot; the stored disk's boot test 6.6 minutes
+   instead of 26), which also takes the weekly boot test past the `init 5` that hung on 2026-12-20.
+   Open:
+   - the hung `init 5` (a UFS first boot in 2026-11, the stored ZFS disk's weekly boot test on
+     2026-12-20): the CPU sits in the idle loop with nothing runnable, as before `wsh/0036` fixed the
+     lost tick; not understood (no `%softint`/`%tick_cmpr` or `-d int` from a hung run). `poweroff`
+     avoids it; the UFS install target waits on it;
+   - the SMF import (31-38 minutes on each first boot and every live CD boot): measured, no clean
+     fix (SPARC.md, "Where the time goes");
+   - the ZFS root's DEGRADED disk is explained (not QEMU, not `wsh/0135`'s kind): illumos ZFS
+     aggregates I/O up to 1 MB and `dad` refuses bufs over 128 KB with `EINVAL`; the install and
+     first-boot scenarios cap `zfs_vdev_aggregation_limit` at 128 KB (SPARC.md, "The DEGRADED disk");
+     an illumos fix is not reported; the stored disk predates the cap until it is reinstalled;
+   - the live CD's package catalogue is older than its packages (a Tribblix issue); the install
+     (257 minutes through PVE before `poweroff`, about 25-30 less with it) stays out of the weekly
+     install matrix.
    Details: `submodules/SPARC.md`, "Solaris on sun4u" and "Tribblix on sun4u".
 3. **Solaris 10/11 on `niagara`: measured, parked as a demonstration.** Reproduced on the
    published 11.1.3 without a QEMU patch: Solaris 10 1/13 reaches its text installer ("Identify
@@ -388,7 +395,22 @@ merged; what is left of them is item 2 under "Next".
      WSS configuration register at 530h).
      Next: Windows guests (9x with SB16/ES1370, XP with AC97/HDA); listening on a real node over `pa`.
    - Display: std VGA, Cirrus, VMware, QXL against noVNC and SPICE, for DOS, Windows 3.x–XP and
-     older Linux.
+     older Linux. Stage 1 (`e2e/display/`, workflow `display-matrix.yml`, GitHub-hosted, weekly;
+     reference: display, "How this is tested"): FreeDOS with our own `DISPTEST.COM` (text, 13h, VBE
+     101h/111h/114h/117h) and a Debian kernel + initramfs with `kmstest` (KMS through each DRM
+     driver) on std, cirrus, vmware, qxl and virtio; each picture checked in the screendump, in a VNC
+     client that keeps one connection (DesktopSize, as noVNC) and, directly on QEMU, in a SPICE
+     client (spice-gtk); through qemu-server `qm showcmd` for every x86 `vga:` value and a real
+     `qm start` of both guests. All pass. Found: Linux's `vmwgfx` refuses QEMU's `vmware-svga` (no
+     pitchlock capability), so Linux on `vga: vmware` stays in text mode (documented, not fixed).
+     Open: in CI the DOS guest's COM1 output now and then loses or doubles a character right after
+     a VBE mode change (QEMU's chardev logfile shows it too); the matrix tolerates it, the cause
+     (16550 transmit retry with a socket chardev?) is not found yet.
+     Stage 2: VNC and SPICE through qemu-server's ticket/password (noVNC via `vncproxy`); qxl2-4
+     with a guest that turns on the extra monitors; older Linux with fbdev (`cirrusfb`, `vesafb`);
+     ReactOS 0.4.16 (free media, already a lab target) as a Windows-like guest in CI. Lab only
+     (Microsoft media): win31/wfw311 (std VGA) and their `-modern` targets (WINVBE 1024x768x16),
+     Windows 9x and XP with each device's driver.
    - Streaming: 2D/3D video and audio in one connection (Moonlight to Sunshine or Wolf), without a
      desktop the VM dies with; keep VNC beside it. The existing `vga: …,server=` path drops VNC,
      uses `-vga` instead of a device, and sets no `XAUTHORITY`. 3dfx goes in stages, sizes are

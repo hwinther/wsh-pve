@@ -1,5 +1,5 @@
 """Boot an installed Tribblix sun4u disk to the login prompt, log in as root, record the system state
-and power off with `init 5`: what `lab.py install tribblix-m34-sun4u --check` runs after the first boot.
+and power off with `poweroff`: what `lab.py install tribblix-m34-sun4u --check` runs after the first boot.
 
     lab.py run scenarios/tribblix-boot-disk.py --pve 9401 --out /root/runs/check \
         --var ROOT_PASSWORD=wshlab --var CHECK='(?m)^target=tribblix-m34-sun4u$'
