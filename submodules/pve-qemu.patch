@@ -70,10 +70,10 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index bc240a0..88acfee 100644
+index bc240a0..0cb6e19 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
-@@ -73,3 +73,298 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
+@@ -73,3 +73,300 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
  pve/0060-PVE-backup-vma-reader-fix-verbose-restore-of-disks-b.patch
  pve/0061-PVE-backup-vma-reader-keep-vmstate-data-at-its-offse.patch
  pve/0062-PVE-backup-pbs-process-chunks-in-parallel.patch
@@ -372,6 +372,8 @@ index bc240a0..88acfee 100644
 +wsh/0371-tests-qtest-test-explicit-primary-and-secondary-ASIs-a.patch
 +wsh/0372-hw-audio-cs4231-raise-PI-with-the-PMI-when-the-last.patch
 +wsh/0373-tests-qtest-test-the-CS4231-s-PI-at-the-end-of-the-l.patch
++wsh/0374-hw-sparc64-press-the-sun4u-power-button-on-system_powerdown.patch
++wsh/0375-tests-qtest-test-the-sun4u-power-button.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -85121,6 +85123,312 @@ index 0000000..2eb32df
 +     qtest_add_func("sun4m-cs4231/capture", test_capture);
 +     qtest_add_func("sun4m-cs4231/capture-halt", test_capture_halt);
 +     qtest_add_func("sun4m-cs4231/capture-formats", test_capture_formats);
+diff --git a/debian/patches/wsh/0374-hw-sparc64-press-the-sun4u-power-button-on-system_powerdown.patch b/debian/patches/wsh/0374-hw-sparc64-press-the-sun4u-power-button-on-system_powerdown.patch
+new file mode 100644
+index 0000000..7043b87
+--- /dev/null
++++ b/debian/patches/wsh/0374-hw-sparc64-press-the-sun4u-power-button-on-system_powerdown.patch
+@@ -0,0 +1,104 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] hw/sparc64: press the sun4u power button on system_powerdown
++
++sun4u had no handler for system_powerdown, so the monitor's
++system_powerdown (Proxmox's qm shutdown) did nothing and a Solaris
++guest kept running until the VM was stopped.
++
++On an Ultra 5/10 the power button raises the sabre's power fail ino
++(0x25), the interrupt of the ebus "power" node in OpenBoot's
++interrupt-map (OpenBIOS maps it the same way). The press is the whole
++event: the node has no status register for it. Solaris's power driver
++takes the interrupt and asks init to shut down and power off ("Power
++off requested from power button or SC"); Linux's sparc power driver
++calls orderly_poweroff().
++
++Register a powerdown notifier on sun4u that pulses that ino, and treat
++the ino as an edge in the sabre, like the UPA64S graphics inos: a press
++is kept until the CPU takes the vector, also while another vector is
++on its way or before the guest has enabled the ino, and the line going
++down doesn't take it back. A system reset forgets a press the guest
++never took. sun4v keeps no handler.
++
++---
++diff --git a/hw/pci-host/sabre.c b/hw/pci-host/sabre.c
++index 2ef021e..e218454 100644
++--- a/hw/pci-host/sabre.c
+++++ b/hw/pci-host/sabre.c
++@@ -85,8 +85,15 @@
++  * the card's interrupt, not the ino's clear register. So an ino of these
++  * the CPU has taken is idle again at once, and the card's line going down
++  * doesn't take back an edge the CPU hasn't taken yet.
+++ *
+++ * The power fail ino (0x25) is the Ultra 5/10's power button: a press is
+++ * the whole event, the power node has no status bit to read or clear. A
+++ * press is kept until the CPU takes it, even when another vector is on
+++ * its way or the guest hasn't enabled the ino yet, and the line going down
+++ * after it doesn't take it back.
++  */
++-#define SABRE_EDGE_INOS ((1ULL << 0x32) | (1ULL << 0x33))
+++#define SABRE_EDGE_INOS ((1ULL << 0x32) | (1ULL << 0x33) | \
+++                         (1ULL << OBIO_POWER_IRQ))
++ 
++ static inline bool sabre_ino_waiting(SabreState *s, unsigned int ino)
++ {
++diff --git a/hw/sparc64/sun4u.c b/hw/sparc64/sun4u.c
++index 4f6b28c..5b38000 100644
++--- a/hw/sparc64/sun4u.c
+++++ b/hw/sparc64/sun4u.c
++@@ -1340,6 +1340,27 @@ static void sun4u_obp_pci_machine_done(Notifier *notifier, void *data)
++     pci_for_each_bus(s->bus, sun4u_obp_pci_bus, NULL);
++ }
++ 
+++/*
+++ * The power button. On an Ultra 5/10 a press raises the sabre's power fail
+++ * ino (0x25), where the ebus "power" node's interrupt goes in OpenBoot's
+++ * interrupt-map (and OpenBIOS's); the node has no register that tells of
+++ * the press. Solaris's power driver asks init to shut down and power off
+++ * ("Power off requested from power button or SC"), as does Linux's sparc
+++ * power driver. system_powerdown (QMP, Proxmox's qm shutdown) presses it:
+++ * before, sun4u had nothing for it and the request did nothing.
+++ */
+++typedef struct Sun4uPowerButton {
+++    Notifier powerdown;
+++    qemu_irq irq;
+++} Sun4uPowerButton;
+++
+++static void sun4u_powerdown_req(Notifier *n, void *opaque)
+++{
+++    Sun4uPowerButton *b = container_of(n, Sun4uPowerButton, powerdown);
+++
+++    qemu_irq_pulse(b->irq);
+++}
+++
++ static void sun4uv_init(MemoryRegion *address_space_mem,
++                         MachineState *machine,
++                         const struct hwdef *hwdef)
++@@ -1476,6 +1497,15 @@ static void sun4uv_init(MemoryRegion *address_space_mem,
++     qdev_connect_gpio_out_named(DEVICE(ebus), "isa-irq", 4,
++         qdev_get_gpio_in_named(DEVICE(sabre), "pbm-irq", OBIO_SER_IRQ));
++ 
+++    if (hwdef->machine_id == sun4u_id) {
+++        Sun4uPowerButton *button = g_new0(Sun4uPowerButton, 1);
+++
+++        button->irq = qdev_get_gpio_in_named(DEVICE(sabre), "pbm-irq",
+++                                             OBIO_POWER_IRQ);
+++        button->powerdown.notify = sun4u_powerdown_req;
+++        qemu_register_powerdown_notifier(&button->powerdown);
+++    }
+++
++     switch (vga_interface_type) {
++     case VGA_STD:
++         if (obp) {
++diff --git a/include/hw/pci-host/sabre.h b/include/hw/pci-host/sabre.h
++index 17f42bd..1e40407 100644
++--- a/include/hw/pci-host/sabre.h
+++++ b/include/hw/pci-host/sabre.h
++@@ -12,6 +12,7 @@
++ #define OBIO_HDD_IRQ         0x20
++ #define OBIO_NIC_IRQ         0x21
++ #define OBIO_LPT_IRQ         0x22
+++#define OBIO_POWER_IRQ       0x25    /* power fail: the power button */
++ #define OBIO_FDD_IRQ         0x27
++ #define OBIO_KBD_IRQ         0x29
++ #define OBIO_MSE_IRQ         0x2a
+diff --git a/debian/patches/wsh/0375-tests-qtest-test-the-sun4u-power-button.patch b/debian/patches/wsh/0375-tests-qtest-test-the-sun4u-power-button.patch
+new file mode 100644
+index 0000000..44e33c1
+--- /dev/null
++++ b/debian/patches/wsh/0375-tests-qtest-test-the-sun4u-power-button.patch
+@@ -0,0 +1,190 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test the sun4u power button
++
++system_powerdown makes a request for the sabre's power fail ino; the
++press waits behind another vector on its way and for the guest to
++enable the ino, is sent again for a second press after the guest
++cleared the first, and is gone after a system reset.
++
++---
++diff --git a/tests/qtest/meson.build b/tests/qtest/meson.build
++index 44e3dd6..67a7660 100644
++--- a/tests/qtest/meson.build
+++++ b/tests/qtest/meson.build
++@@ -241,7 +241,8 @@ qtests_sparc64 = \
++    'sun4u-idprom-test', 'sun4u-softint-test', 'sun4u-idle-test',
++    'sun4u-sabre-irq-test', 'sun4u-sabre-reset-test',
++    'sun4u-migration-test', 'sun4u-mmu-context-test', 'sun4u-smc-test',
++-   'sun4u-ultra5-test', 'sun4u-tick-disable-test', 'sun4u-cs4231-test'] +   (host_os != 'windows' ? ['sun4u-sunhme-reset-test', 'sun4u-sab82532-test'] : [])
+++   'sun4u-ultra5-test', 'sun4u-tick-disable-test', 'sun4u-cs4231-test',
+++   'sun4u-powerdown-test'] +   (host_os != 'windows' ? ['sun4u-sunhme-reset-test', 'sun4u-sab82532-test'] : [])
++ 
++ qtests_npcm7xx = \
++   ['npcm7xx_adc-test',
++diff --git a/tests/qtest/sun4u-powerdown-test.c b/tests/qtest/sun4u-powerdown-test.c
++new file mode 100644
++index 0000000..86b55a8
++--- /dev/null
+++++ b/tests/qtest/sun4u-powerdown-test.c
++@@ -0,0 +1,161 @@
+++/*
+++ * QTest: system_powerdown presses the power button on sun4u
+++ *
+++ * An Ultra 5/10's power button raises the sabre's power fail ino (0x25),
+++ * the interrupt of the ebus "power" node; Solaris's power driver (and
+++ * Linux's) then shut the system down. sun4u had nothing for
+++ * system_powerdown, so Proxmox's qm shutdown was ignored. The press is an
+++ * edge: it is kept until the CPU takes it, also while another vector is on
+++ * its way or before the guest has enabled the ino.
+++ *
+++ * The sabre's requests go to the test instead of the CPU.
+++ *
+++ * SPDX-License-Identifier: GPL-2.0-or-later
+++ */
+++
+++#include "qemu/osdep.h"
+++#include "libqtest.h"
+++#include "qobject/qdict.h"
+++
+++#define SABRE_CONFIG    0x1fe00000000ULL    /* sabre registers (big-endian) */
+++#define IMR_ENABLED     0x80000000
+++
+++/* ino 0x25: power fail, the power button */
+++#define INO_POWER       0x25
+++#define OBIO_IMR_POWER  (SABRE_CONFIG + 0x1000 + 0x5 * 8 + 4)
+++#define OBIO_CLR_POWER  (SABRE_CONFIG + 0x1800 + 0x5 * 8 + 4)
+++/* ino 0x20: the IDE controller */
+++#define INO_HDD         0x20
+++#define OBIO_IMR_HDD    (SABRE_CONFIG + 0x1004)
+++#define OBIO_CLR_HDD    (SABRE_CONFIG + 0x1804)
+++
+++static const char *find_sabre(QTestState *qts)
+++{
+++    static char path[64];
+++    int i;
+++
+++    for (i = 0; i < 64; i++) {
+++        QDict *rsp;
+++        bool found;
+++
+++        snprintf(path, sizeof(path), "/machine/unattached/device[%d]", i);
+++        rsp = qtest_qmp(qts, "{ 'execute': 'qom-get', 'arguments': "
+++                        "{ 'path': %s, 'property': 'type' } }", path);
+++        found = qdict_haskey(rsp, "return") &&
+++                !strcmp(qdict_get_str(rsp, "return"), "sabre");
+++        qobject_unref(rsp);
+++        if (found) {
+++            return path;
+++        }
+++    }
+++    g_assert_not_reached();
+++}
+++
+++static const char *sabre;
+++
+++static QTestState *setup(bool enable)
+++{
+++    QTestState *qts = qtest_init("-machine sun4u -nodefaults");
+++
+++    sabre = find_sabre(qts);
+++    qtest_irq_intercept_out_named(qts, sabre, "ivec-irq");
+++    qtest_writel(qts, OBIO_IMR_HDD, IMR_ENABLED);
+++    if (enable) {
+++        /* What the power driver sets up */
+++        qtest_writel(qts, OBIO_IMR_POWER, IMR_ENABLED);
+++    }
+++    return qts;
+++}
+++
+++static void powerdown(QTestState *qts)
+++{
+++    qtest_qmp_assert_success(qts, "{ 'execute': 'system_powerdown' }");
+++}
+++
+++static bool requested(QTestState *qts, int ino)
+++{
+++    return qtest_get_irq(qts, ino);
+++}
+++
+++/* The CPU tells the sabre that the guest took the vector on its way */
+++static void taken(QTestState *qts)
+++{
+++    qtest_set_irq_in(qts, sabre, "ivec-taken", 0, 1);
+++    qtest_set_irq_in(qts, sabre, "ivec-taken", 0, 0);
+++}
+++
+++/* A press makes a request; once taken and cleared, the next press another */
+++static void test_press(void)
+++{
+++    QTestState *qts = setup(true);
+++
+++    g_assert_false(requested(qts, INO_POWER));
+++    powerdown(qts);
+++    g_assert_true(requested(qts, INO_POWER));
+++
+++    /* The guest takes it and clears it: nothing more until a new press */
+++    taken(qts);
+++    qtest_writel(qts, OBIO_CLR_POWER, 0);
+++    g_assert_false(requested(qts, INO_POWER));
+++
+++    powerdown(qts);
+++    g_assert_true(requested(qts, INO_POWER));
+++    qtest_quit(qts);
+++}
+++
+++/* A press while another vector is on its way goes after that one */
+++static void test_press_waits(void)
+++{
+++    QTestState *qts = setup(true);
+++
+++    qtest_set_irq_in(qts, sabre, "pbm-irq", INO_HDD, 1);
+++    g_assert_true(requested(qts, INO_HDD));
+++
+++    powerdown(qts);
+++    g_assert_false(requested(qts, INO_POWER));
+++
+++    /* The IDE interrupt handled: the press is sent */
+++    qtest_set_irq_in(qts, sabre, "pbm-irq", INO_HDD, 0);
+++    qtest_writel(qts, OBIO_CLR_HDD, 0);
+++    g_assert_false(requested(qts, INO_HDD));
+++    g_assert_true(requested(qts, INO_POWER));
+++    qtest_quit(qts);
+++}
+++
+++/* A press before the guest enabled the ino is sent once it does */
+++static void test_press_before_enable(void)
+++{
+++    QTestState *qts = setup(false);
+++
+++    powerdown(qts);
+++    g_assert_false(requested(qts, INO_POWER));
+++    qtest_writel(qts, OBIO_IMR_POWER, IMR_ENABLED);
+++    g_assert_true(requested(qts, INO_POWER));
+++    qtest_quit(qts);
+++}
+++
+++/* A system reset forgets a press the guest never took */
+++static void test_reset_forgets_press(void)
+++{
+++    QTestState *qts = setup(false);
+++
+++    powerdown(qts);
+++    qtest_system_reset(qts);
+++    qtest_writel(qts, OBIO_IMR_POWER, IMR_ENABLED);
+++    g_assert_false(requested(qts, INO_POWER));
+++    qtest_quit(qts);
+++}
+++
+++int main(int argc, char **argv)
+++{
+++    g_test_init(&argc, &argv, NULL);
+++
+++    qtest_add_func("sun4u-powerdown/press", test_press);
+++    qtest_add_func("sun4u-powerdown/press-waits", test_press_waits);
+++    qtest_add_func("sun4u-powerdown/press-before-enable",
+++                   test_press_before_enable);
+++    qtest_add_func("sun4u-powerdown/reset-forgets-press",
+++                   test_reset_forgets_press);
+++
+++    return g_test_run();
+++}
 diff --git a/debian/pve-qemu-kvm.lintian-overrides b/debian/pve-qemu-kvm.lintian-overrides
 index 6fb5116..799c744 100644
 --- a/debian/pve-qemu-kvm.lintian-overrides
