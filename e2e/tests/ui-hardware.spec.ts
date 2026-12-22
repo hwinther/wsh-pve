@@ -1,6 +1,7 @@
 import { expect, type Page, test } from '@playwright/test'
 
 import {
+  addHardware,
   NODE,
   PASSWORD,
   type Pve,
@@ -229,8 +230,7 @@ test('display: D-Bus display with refresh, and the D-Bus audio driver', async ({
   await expect(win).toBeHidden()
 
   // Add, Audio Device, with the D-Bus driver
-  await page.getByRole('button', { name: 'Add' }).click()
-  await page.getByRole('menuitem', { name: 'Audio Device' }).click()
+  await addHardware(page, 'Audio Device')
   const audio = page.locator('.x-window').filter({ has: page.getByText('Backend Driver:', { exact: true }) })
   await audio.getByLabel('Audio Device').click()
   await page.locator('.x-boundlist:visible li', { hasText: 'Intel AC97 Audio' }).click()

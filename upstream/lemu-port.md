@@ -44,7 +44,7 @@ table gives the commits on LEMU's `master`:
   2026-12-18, LEMU intake r4).
 - [tenox7/lemu#123](https://github.com/tenox7/lemu/pull/123) to [#127](https://github.com/tenox7/lemu/pull/127),
   merged on 2026-12-20 (LEMU's `master` at `ef5efa4f07` has them): #123 the sun4v-ldom leak
-  ([`b86a419e6b`](https://github.com/tenox7/lemu/commit/b86a419e6b), carried here since r6 as `wsh/0421`), #124 `wsh/0264`-`0268` and
+  ([`b86a419e6b`](https://github.com/tenox7/lemu/commit/b86a419e6b), carried here since r6 as `wsh/0377`), #124 `wsh/0264`-`0268` and
   `0275`-`0276` (the SAB 82532, the Ultra 5/10 board under OpenBoot, the tick compare), #125
   `wsh/0196`-`0199` and `0263` (the sunhme's MIF interrupt, the sabre's state per INO), #126
   `wsh/0279`-`0280` (the sun4m ESCC's paced tx interrupt) and #127 `wsh/0215`-`0217`, `0315`-`0316`
@@ -104,20 +104,20 @@ SCSI changes in `esp.c`, or QEMU commits after 11.1 that LEMU carries (below). O
 work and nothing was taken in. The commits there that touch files we patch (ESCC, IDE, the TCG
 translator) are listed under "In LEMU, not in wsh-pve"; the rest are LEMU's Lisa, Acorn, R3000
 Jazz, OS/2 PPC, Mac, HP 300 and MCP work and three steps of its merge of a newer QEMU. On 2026-12-22 (LEMU intake r6) `master` at
-`07a854bca5` was compared again, from `1aa297ddcb`: our #123-#127 are merged (above; `wsh/0421` taken
-in), and of LEMU's own work `wsh/0420` (the sun4v console without a client), `wsh/0422` (the
-sun4v-ldom `hwcap-list` from the CPU model) and, in the x86 table, `wsh/0425` (vmmouse) were taken in.
-`wsh/0423`-`0424` are ours, found while taking them: the sun4v MMU and the context 0 indexes of
+`07a854bca5` was compared again, from `1aa297ddcb`: our #123-#127 are merged (above; `wsh/0377` taken
+in), and of LEMU's own work `wsh/0376` (the sun4v console without a client), `wsh/0378` (the
+sun4v-ldom `hwcap-list` from the CPU model) and, in the x86 table, `wsh/0381` (vmmouse) were taken in.
+`wsh/0379`-`0380` are ours, found while taking them: the sun4v MMU and the context 0 indexes of
 `wsh/0238`, and a qtest for both. What was not taken is under "In LEMU, not in wsh-pve" and in
 [lemu-not-taken.md](lemu-not-taken.md). The sparc and sun4v files of the patched tree were then
 compared with LEMU's `master`: what still differs is this repository's own patches, LEMU-only
 machines and devices, LEMU's MCP hooks and the QEMU commits after 11.1 that LEMU carries (below). The rows were matched by
 subject and then compared by content. Every patch up to `wsh/0330` has a row (the x86 ones taken
-from LEMU in their own table), and so do `0320`-`0321` and `0420`-`0425`; `0317`-`0318`, `0322`-`0324`
-and `0331`-`0369` (CS4231 and DBRI work, the FFB, the sabre's UPA64S INOs, the sparc FP fast path,
-Linux 2.0's early idle loop; ours, not offered to LEMU) have none yet. The pve-qemu series uses
+from LEMU in their own table), and so do `0320`-`0321` and `0376`-`0381`; `0317`-`0318`, `0322`-`0324`,
+`0331`-`0369` and `0370`-`0375` (CS4231 and DBRI work, the FFB, the sabre's UPA64S INOs, the sparc FP fast path,
+Linux 2.0's early idle loop, sun4u's explicit ASIs and power button; ours, not offered to LEMU) have none yet. The pve-qemu series uses
 `wsh/0001`-`0056`, `0058`-`0065`, `0068`-`0073`, `0110`-`0115`, `0120`-`0161`, `0170`-`0209` and
-`0211`-`0280`, `0283`-`0289`, `0300`-`0301`, `0315`-`0318`, `0320`-`0369` and `0420`-`0425`; the
+`0211`-`0280`, `0283`-`0289`, `0300`-`0301`, `0315`-`0318` and `0320`-`0381`; the
 numbers in between are not used (`wsh/0073` comes before `wsh/0059` in `debian/patches/series`). The code is the same as on
 LEMU's `master` for every patch in LEMU but the deliberate differences in their rows, the
 SS-600MP series and OpenBIOS 0028 included (#35). `wsh/0073`, `0218`-`0222`, `0223`-`0237`, `0240`-`0242`, `0245`-`0261` and `0269`-`0272` are LEMU's own
@@ -125,8 +125,9 @@ code. Not in LEMU: `wsh/0051`-`0052`, `0238`-`0239` (the sun4u context flush, 20
 with LEMU's range flush of `0242`), `0190`-`0191` (left out of #35, see their rows), `0273`-`0274`,
 `0277`-`0278`, `0283`-`0289` and `0300`-`0301` (2026-12-18: the Solaris 2.2 idle halt, a TCG
 page-lock fix, one-operand FPops, the SS-10's DBRI SpeakerBox codec and recording, the cg3's colour
-map read-back; not offered to LEMU yet), `0317`-`0318`, `0322`-`0324`, `0331`-`0369` (above) and
-`0423`-`0424` (r6, see their rows). The rest of 2026-12-17/18's work (`0196`-`0199`, `0215`-`0217`,
+map read-back; not offered to LEMU yet), `0317`-`0318`, `0322`-`0324`, `0331`-`0369` (above),
+`0370`-`0375` (2026-12-22: explicit ASI_P/ASI_S at TL > 0 on sun4u, the CS4231's PI at the last
+buffer's end, the sun4u power button; not offered to LEMU yet) and `0379`-`0380` (r6, see their rows). The rest of 2026-12-17/18's work (`0196`-`0199`, `0215`-`0217`,
 `0263`-`0268`, `0275`-`0276`, `0279`-`0280`, `0315`-`0316`, `0320`-`0321`) is in LEMU since #123-#127. `wsh/0130`-`0132` are for PVE only. OpenBIOS 0012, a draft that did not work, is
 gone; 0030 took its place.
 
@@ -396,11 +397,11 @@ This page is about sending our patches *to LEMU*. What may go to QEMU is decided
 | wsh/0328-docs-more-on-sun4v-ldom | LEMU origin | Documentation about sun4v-ldom | [`78d5c33b68`](https://github.com/tenox7/lemu/commit/78d5c33b68d69415e8a501269c771ad46178eefd) | master | pair only |
 | wsh/0329-hw-sparc64-sun4v-null-a-device-that-does-nothing-for | LEMU origin | Introducing sun4v-null device for libvirt compatibility | [`4b88b5466e`](https://github.com/tenox7/lemu/commit/4b88b5466e21fad54372790de93c8cccce0760af) | master | pair only (applied after the documentation, which it extends) |
 | wsh/0330-configs-a-sparc64-build-with-only-the-sun4v-ldom-mac | LEMU origin | Adding the possibility of building a lite SPARC64 emulator with only sun4v-ldom machine type | [`a9b925d975`](https://github.com/tenox7/lemu/commit/a9b925d975cf26cfb2793be39d68f49b2f038bc8) | master | pair only; the package build doesn't use it |
-| wsh/0420-hw-sparc64-sun4v_hv-drop-console-output-when-the-bac | LEMU origin | hw/sparc64/sun4v_hv: drop console output when the backend fails for good | [`2e8b309db1`](https://github.com/tenox7/lemu/commit/2e8b309db13616c84c39396e32c9c556f34452fc) | master | pair only; taken in LEMU intake r6 (2026-12-22). A sun4v-ldom guest with its console on a socket chardev and no client (PVE's `serial0: socket` until `qm terminal` connects) no longer has its output retried (OpenBIOS: up to 100,000 times a character; the stall LEMU saw was not reproduced on the PVE test host, see `submodules/SPARC.md`, "sparc64: sun4v-ldom"); `sun4v-ldom-test` case `console-no-client` (`wsh/0424`) |
-| wsh/0421-hw-sparc64-sun4v_ldom-free-the-nvram-and-domaining-s | ours | hw/sparc64/sun4v_ldom: free the nvram and domaining strings | [`b86a419e6b`](https://github.com/tenox7/lemu/commit/b86a419e6b318bdd52cc56c52cef0782ec285ed2) | master ([#123](https://github.com/tenox7/lemu/pull/123)) | equal; written for LEMU on its `master` and taken here in r6 (the leak is in `wsh/0325`) |
-| wsh/0422-hw-sparc64-sun4v_ldom-hwcap-list-from-the-CPU-model- | LEMU origin | hw/sparc64/sun4v_ldom: hwcap-list from the CPU model, T2 has vis2 and popc | [`fa87423ac2`](https://github.com/tenox7/lemu/commit/fa87423ac2653ff3650c90ac109f69fc750ee61e) | master | pair only; taken in r6. qemu-server passes no `-cpu` for sun4v-ldom, so PVE guests keep the T1's `vis` |
-| wsh/0423-target-sparc-the-sun4v-MMU-takes-the-context-0-index | built on LEMU | - | none | none | not in LEMU: a fix of LEMU's `hv_native.c` (`wsh/0325`) for this repository's context 0 softmmu indexes (`wsh/0238`, not in LEMU), so it goes with `0238` if that is offered; LEMU itself is not affected |
-| wsh/0424-tests-qtest-test-the-sun4v-ldom-console-without-a-cl | built on LEMU | - | none | none | not in LEMU; `console-no-client` tests LEMU's `2e8b309db1` (`wsh/0420`) and would apply to LEMU's `master` with its own `meson.build` line (not checked yet); `ctx0-indexes` needs `wsh/0238` and `0423` |
+| wsh/0376-hw-sparc64-sun4v_hv-drop-console-output-when-the-bac | LEMU origin | hw/sparc64/sun4v_hv: drop console output when the backend fails for good | [`2e8b309db1`](https://github.com/tenox7/lemu/commit/2e8b309db13616c84c39396e32c9c556f34452fc) | master | pair only; taken in LEMU intake r6 (2026-12-22). A sun4v-ldom guest with its console on a socket chardev and no client (PVE's `serial0: socket` until `qm terminal` connects) no longer has its output retried (OpenBIOS: up to 100,000 times a character; the stall LEMU saw was not reproduced on the PVE test host, see `submodules/SPARC.md`, "sparc64: sun4v-ldom"); `sun4v-ldom-test` case `console-no-client` (`wsh/0380`) |
+| wsh/0377-hw-sparc64-sun4v_ldom-free-the-nvram-and-domaining-s | ours | hw/sparc64/sun4v_ldom: free the nvram and domaining strings | [`b86a419e6b`](https://github.com/tenox7/lemu/commit/b86a419e6b318bdd52cc56c52cef0782ec285ed2) | master ([#123](https://github.com/tenox7/lemu/pull/123)) | equal; written for LEMU on its `master` and taken here in r6 (the leak is in `wsh/0325`) |
+| wsh/0378-hw-sparc64-sun4v_ldom-hwcap-list-from-the-CPU-model- | LEMU origin | hw/sparc64/sun4v_ldom: hwcap-list from the CPU model, T2 has vis2 and popc | [`fa87423ac2`](https://github.com/tenox7/lemu/commit/fa87423ac2653ff3650c90ac109f69fc750ee61e) | master | pair only; taken in r6. qemu-server passes no `-cpu` for sun4v-ldom, so PVE guests keep the T1's `vis` |
+| wsh/0379-target-sparc-the-sun4v-MMU-takes-the-context-0-index | built on LEMU | - | none | none | not in LEMU: a fix of LEMU's `hv_native.c` (`wsh/0325`) for this repository's context 0 softmmu indexes (`wsh/0238`, not in LEMU), so it goes with `0238` if that is offered; LEMU itself is not affected |
+| wsh/0380-tests-qtest-test-the-sun4v-ldom-console-without-a-cl | built on LEMU | - | none | none | not in LEMU; `console-no-client` tests LEMU's `2e8b309db1` (`wsh/0376`) and would apply to LEMU's `master` with its own `meson.build` line (not checked yet); `ctx0-indexes` needs `wsh/0238` and `0379` |
 
 | OpenBIOS patch | class | LEMU side (file, commit subject) | hash | branch | status |
 |---|---|---|---|---|---|
@@ -479,7 +480,7 @@ patch of our own, `wsh/0051`-`0052`, is in the table above.
 | wsh/0235-hw-display-cirrus-count-line-compare-per-field-in-in | LEMU origin | hw/display/cirrus: count line compare per field in interlaced modes | [`54f27990d4`](https://github.com/tenox7/lemu/commit/54f27990d4) | master | pair only |
 | wsh/0236-hw-audio-cs4231a-base-count-is-samples-less-one-one- | LEMU origin | hw/audio/cs4231a: base count is samples less one, one-shot dma stops | [`1d8873f2b3`](https://github.com/tenox7/lemu/commit/1d8873f2b3) | master | pair only: by Natalia Portillo; behind `exact-dma` (off) from `0237` |
 | wsh/0237-hw-audio-cs4231a-exact-dma-counts-only-when-asked | LEMU origin | hw/audio/cs4231a: exact dma counts only when asked | [`6a27ae8d00`](https://github.com/tenox7/lemu/commit/6a27ae8d00) | master | pair only: by Natalia Portillo; `exact-dma`, default off as in LEMU |
-| wsh/0425-hw-i386-vmmouse-take-only-the-low-32-bits-of-the-bac | LEMU origin | hw/i386/vmmouse: take only the low 32 bits of the backdoor registers | [`de9862f98e`](https://github.com/tenox7/lemu/commit/de9862f98e50cf0a49a9108327bdb00c77eaf5e0) | master | pair only; taken in LEMU intake r6 (2026-12-22) from `master` at `07a854bca5`. PVE's x86 machines have the VMware port (qemu-server leaves `vmport` at its default), so a 64-bit guest's vmmouse driver (Solaris 11 seen in LEMU) gets the fix |
+| wsh/0381-hw-i386-vmmouse-take-only-the-low-32-bits-of-the-bac | LEMU origin | hw/i386/vmmouse: take only the low 32 bits of the backdoor registers | [`de9862f98e`](https://github.com/tenox7/lemu/commit/de9862f98e50cf0a49a9108327bdb00c77eaf5e0) | master | pair only; taken in LEMU intake r6 (2026-12-22) from `master` at `07a854bca5`. PVE's x86 machines have the VMware port (qemu-server leaves `vmport` at its default), so a 64-bit guest's vmmouse driver (Solaris 11 seen in LEMU) gets the fix |
 
 Looked at and not taken:
 
@@ -563,7 +564,7 @@ at `1aa297ddcb` in r5, the last five at `07a854bca5` in r6):
   would select it.
 - The Solaris 11.4 kits that came with [`fa87423ac2`](https://github.com/tenox7/lemu/commit/fa87423ac2), for sun4v-ldom and the PC
   ([`8d6cc42750`](https://github.com/tenox7/lemu/commit/8d6cc42750), [`955de5dc0a`](https://github.com/tenox7/lemu/commit/955de5dc0a)) are LEMU's `machines/`, not carried. Its code and
-  documentation are `wsh/0422`.
+  documentation are `wsh/0378`.
 - LEMU's display front ends (SDL2 window size and zoom, Cocoa, the window title with the guest's
   screen size: [`409e0e677a`](https://github.com/tenox7/lemu/commit/409e0e677a), [`99a86c071a`](https://github.com/tenox7/lemu/commit/99a86c071a), [`7407805656`](https://github.com/tenox7/lemu/commit/7407805656),
   [`a384174ab3`](https://github.com/tenox7/lemu/commit/a384174ab3), [`43e82707ef`](https://github.com/tenox7/lemu/commit/43e82707ef)) and `ui/pointer` ([`d6eca19a9b`](https://github.com/tenox7/lemu/commit/d6eca19a9b), for its MCP):

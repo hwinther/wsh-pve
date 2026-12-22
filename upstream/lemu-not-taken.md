@@ -38,7 +38,7 @@ needs, on top of LEMU's device and machine code:
 | Alpha (`alpha`) | DEC Jensen (DECpc AXP 150) | Windows NT 3.1 to 4.0, OpenVMS AXP 1.5-1H1 |
 | 68k (`m68k`) | Apple Lisa, Lisa 2/5, 2/10 and Macintosh XL (#25, 2026-12-19), Apple Quadra 800, Macintosh II (`macii`, with the `nubus-toby` video card and a NuBus Ethernet card, 2026-12-17/18), HP 9000/370 (HP-UX 7.0 tape kit, 2026-12-20), Atari TT030 (since 2026-12-12; EtherNEC NE2000 on the cartridge port and modem 1 control lines, 2026-12-21), NeXT Computer/cube/station (68030/68040) | A/UX 0.7, 2.0 and 3.1.1, MachTen 2.3, HP-UX 7.0 and 9.10, Atari System V, NeXTSTEP 0.8 to 3.3, OPENSTEP 4.0/4.2 |
 | x86 (`i386`/`x86_64`), machines we lack | 486 PC AT (ISA), IBM PC XT (5160, `xt-hdc`) | 386/ix, INTERACTIVE UNIX, SCO XENIX, PC/IX; plus NT 3.x, AIX PS/2, Dell UNIX, DG/UX, SINIX-Z, UnixWare on the PCI PC |
-| SPARC | sun4v-ldom (up to 64 CPUs, Solaris 10; Solaris 11.4 with `-cpu Sun-UltraSparc-T2` since 2026-12-20) | carried since 2026-12-19 (`wsh/0325`-`0330`, `machine: sun4v-ldom`, up to 4 vCPUs and 4096 MB in PVE), with LEMU's later fixes (`wsh/0420`-`0422`, r6); qemu-server passes no `-cpu`, so the T2 and Solaris 11.4 are not offered in PVE yet; see lemu-port.md |
+| SPARC | sun4v-ldom (up to 64 CPUs, Solaris 10; Solaris 11.4 with `-cpu Sun-UltraSparc-T2` since 2026-12-20) | carried since 2026-12-19 (`wsh/0325`-`0330`, `machine: sun4v-ldom`, up to 4 vCPUs and 4096 MB in PVE), with LEMU's later fixes (`wsh/0376`-`0378`, r6); qemu-server passes no `-cpu`, so the T2 and Solaris 11.4 are not offered in PVE yet; see lemu-port.md |
 
 Merged on 2026-12-19: #24 Acorn, #25 Apple Lisa, #26 the OS/2 PPC beta kit and #12 Jazz R3000. Still open on
 2026-12-12: #27 more 43P PReP models.
@@ -69,7 +69,7 @@ All on master; each would need a qemu-server device or `vga` value.
 | CD | track lists and raw sectors (AaruFormat, #7) | READ CD returns audio sectors, but there is no analogue CD audio |
 
 The small x86 fixes (APIC after reset, PS/2 mouse, Cirrus, cs4231a DMA) are carried as `wsh/0223`-`0237`, and
-vmmouse's 32-bit backdoor registers (Solaris 11 x86) as `wsh/0425` (r6); they
+vmmouse's 32-bit backdoor registers (Solaris 11 x86) as `wsh/0381` (r6); they
 and the few looked at and not taken (the F8 wait, the GD5434 32 bpp pitch, `partial-init`) are in lemu-port.md,
 section "x86".
 

@@ -13,12 +13,14 @@ The Processors panel controls the number of vCPUs and the emulated CPU model. Wh
 | aarch64      | virt            | A CPU model is applied; defaults are provided by the `virt` machine |
 | sparc        | SS-5            | Not configurable — follows the machine and BIOS |
 | sparc64      | sun4u           | Not configurable — the machine provides a fixed CPU |
+| sparc64      | sun4v-ldom      | Not configurable — UltraSPARC T1; up to 4 CPUs (sockets × cores) |
 
 For sparc32 the CPU follows the [profile](/guides/sparc/#supported-sparc32-profiles): no `-cpu`
 argument (the machine's own CPU), except `-cpu TI-SuperSparc-50` for SS-20 with the Sun PROM. The CPU
 type can't be set. Sockets and cores can be set on SS-10 and SS-20 with OpenBIOS, up to 4 CPUs in
 total ([More than one CPU](/guides/sparc/#more-than-one-cpu)); every other sparc32 profile has one.
-sparc64 has one CPU and gets no `-cpu` argument.
+sparc64 gets no `-cpu` argument. sun4u has one CPU; `sun4v-ldom` takes up to 4 (the wizard presets 2:
+with one, the guest's idle loop keeps a host core busy).
 
 ## SPARC limitations
 

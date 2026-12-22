@@ -289,11 +289,17 @@ maintains the patches.
 | `0367-tests-qtest-cover-FFB-triangle-depth-cueing` | `sun4u-ffb-test` adds `triangle-depth-cue` for the four intervals, interpolated Z, blending and depth rejection. | ours | not proposed yet |
 | `0368-hw-display-ffb-implement-buffer-C-stencil` | FFB2+ stencil comparisons and operations on buffer C's four Y bits, using the 3DRAM-III raw control write documented in the open drivers. The buffer C control latch migrates in an optional subsection. | ours | not proposed yet |
 | `0369-tests-qtest-cover-FFB-buffer-C-stencil` | `sun4u-ffb-test` checks masked comparisons, all six stencil operations across the three stencil and Z outcomes, and the SFB32 Y-only write path. | ours | not proposed yet |
-| `0420-hw-sparc64-sun4v_hv-drop-console-output-when-the-bac` | sun4v-ldom: the hypervisor console answered every failed write with EWOULDBLOCK, and the firmware retries on that. With the console on a socket chardev that no client has connected to (PVE's `serial0: socket` before `qm terminal`) every write fails with EIO, so OpenBIOS tried each character up to 100,000 times; only EAGAIN is retried now, other failures drop the output as a UART does ("sparc64: sun4v-ldom") | [LEMU `2e8b309d`](https://github.com/tenox7/lemu/commit/2e8b309db13616c84c39396e32c9c556f34452fc), Antoni Sawicki | not in QEMU (LEMU origin, not proposed) |
-| `0421-hw-sparc64-sun4v_ldom-free-the-nvram-and-domaining-s` | sun4v-ldom: the `nvram` and `domaining` strings freed with the machine (ASan's leak report in `qom-test`) | ours, merged in LEMU as [`b86a419e`](https://github.com/tenox7/lemu/commit/b86a419e6b318bdd52cc56c52cef0782ec285ed2) (tenox7/lemu#123) | not in QEMU (the machine is LEMU's) |
-| `0422-hw-sparc64-sun4v_ldom-hwcap-list-from-the-CPU-model-` | sun4v-ldom: the machine description's `hwcap-list` follows the CPU model, `vis` for the T1 (as before) and `popc vis vis2` for `-cpu Sun-UltraSparc-T2`, which Solaris 11.4 needs (its `gdb`, GCC's VIS 2 code). qemu-server passes no `-cpu`, so PVE's guests keep the T1 | [LEMU `fa87423a`](https://github.com/tenox7/lemu/commit/fa87423ac2653ff3650c90ac109f69fc750ee61e), Antoni Sawicki | not in QEMU (LEMU origin, not proposed) |
-| `0423-target-sparc-the-sun4v-MMU-takes-the-context-0-index` | sun4v-ldom's MMU (0325) didn't know 0238's context 0 indexes: an as-if-user access in context 0 skipped the privilege check, and a secondary non-faulting load (`ASI_SNF`) from a kernel in context 0 read the primary context's page. No guest is known to have hit either | ours, on LEMU's 0325 and our 0238 | not in QEMU |
-| `0424-tests-qtest-test-the-sun4v-ldom-console-without-a-cl` | `sun4v-ldom-test`, the first qtest of the machine (its own small ELF firmware): `console-no-client` for 0420, `ctx0-indexes` for 0423; each fails without its patch | ours | not in QEMU |
+| `0370-target-sparc-let-an-explicit-primary-or-secondary-ASI` | At TL > 0 the translator gave an explicit `ASI_P` or `ASI_S` (and their LE, twinx, block, short float, partial store and monitor forms) the nucleus index, so the access went to context 0; only the implicit ASI is the nucleus there. Linux 2.4's TLB miss handlers load the user's PTE from the virtually mapped page table with `ASI_S`/`ASI_P` at TL 1, so Aurora 1.0 and SuSE 7.3 on sun4u hung in their first 32-bit program (`/sbin/loader`, `linuxrc`), taking I-TLB and D-TLB misses on one page without end. An explicit primary ASI at TL > 0 now takes the kernel's primary index (0238's context 0 one while the primary context is 0), an explicit secondary ASI the kernel's secondary index; the `ASI_PST*_P` forms join the primary list ("Linux 2.4 on sun4u: explicit ASIs at TL > 0") | ours, in QEMU's `resolve_asi()` (plus 0238's context 0 index) | not in QEMU (upstream has the same bug; the fix without the 0238 part could go upstream) |
+| `0371-tests-qtest-test-explicit-primary-and-secondary-ASIs-a` | `sun4u-mmu-context-test` case `tl1-asi` for 0370: loads through `ASI_P` and `ASI_S` at TL 1 after writes of nonzero contexts and of context 0 to both context registers, and through the implicit ASI (context 0); 4 cases in the test. Without 0370 it fails at its second step (`ASI_P` at TL 1 sees context 0's page) | ours | not in QEMU |
+| `0372-hw-audio-cs4231-raise-PI-with-the-PMI-when-the-last` | Solaris 2.6's `dd` or `cat` to `/dev/audio` on the SS-5 played its sound and then slept in `close()` until a signal (any audiodev). A buffer that ends with no next one loaded now raises PI with the PMI, in one interrupt; before, the pipe running empty gave PMI alone. In the last queued buffer's PI, Solaris 2.6's `audiocs` finds nothing to load and the count still nonzero, marks the buffer in flight and ignores PMI until a PI shows the count at 0; a `close()` without `AUDIO_DRAIN` waits for that (`audioplay` drains, takes another path and acts on the PMI). New vmstate subsection `cs4231/pmi-pi`, sent only while such a PMI is due. See "Solaris 2.6: close() without AUDIO_DRAIN" | ours, on LEMU's CS4231 (0028, 0122) | not in QEMU (LEMU-origin code, not proposed) |
+| `0373-tests-qtest-test-the-CS4231-s-PI-at-the-end-of-the-l` | `sun4m-cs4231-test` case `end-pi` (Solaris 2.6's order: the last buffer's PI acknowledged, the count read nonzero, nothing loaded; at the buffer's end PI and PMI in one interrupt with PD, PM and the count 0, then nothing), 26 cases in all; `playback`, `short-buffer`, `load-on-pd`, `migrate` (on the destination: the subsection), `codec-int`, `moved-unload` and `zero-reload` expect the PI with the pipe-empty PMI. Without 0372 seven fail (`codec-int` passes either way), with it all 26 pass | ours | not in QEMU |
+| `0374-hw-sparc64-press-the-sun4u-power-button-on-system_powerdown` | sun4u had no handler for `system_powerdown`, so `qm shutdown` did nothing (Solaris 10 kept running until the timeout). A powerdown notifier now pulses the sabre's power fail INO 0x25, the Ultra 5/10 power button, where OpenBoot 3.31's and OpenBIOS's (0045) `interrupt-map` put the ebus `power` node; the sabre keeps the press as an edge until the CPU takes it. Solaris's `power` driver asks init to power off ("The power button on sun4u") | ours | not proposed yet |
+| `0375-tests-qtest-test-the-sun4u-power-button` | `sun4u-powerdown-test`: `system_powerdown` requests INO 0x25, the press waits behind another vector and for the guest to enable the INO, and a reset forgets it | ours | not proposed yet |
+| `0376-hw-sparc64-sun4v_hv-drop-console-output-when-the-bac` | sun4v-ldom: the hypervisor console answered every failed write with EWOULDBLOCK, and the firmware retries on that. With the console on a socket chardev that no client has connected to (PVE's `serial0: socket` before `qm terminal`) every write fails with EIO, so OpenBIOS tried each character up to 100,000 times; only EAGAIN is retried now, other failures drop the output as a UART does ("sparc64: sun4v-ldom") | [LEMU `2e8b309d`](https://github.com/tenox7/lemu/commit/2e8b309db13616c84c39396e32c9c556f34452fc), Antoni Sawicki | not in QEMU (LEMU origin, not proposed) |
+| `0377-hw-sparc64-sun4v_ldom-free-the-nvram-and-domaining-s` | sun4v-ldom: the `nvram` and `domaining` strings freed with the machine (ASan's leak report in `qom-test`) | ours, merged in LEMU as [`b86a419e`](https://github.com/tenox7/lemu/commit/b86a419e6b318bdd52cc56c52cef0782ec285ed2) (tenox7/lemu#123) | not in QEMU (the machine is LEMU's) |
+| `0378-hw-sparc64-sun4v_ldom-hwcap-list-from-the-CPU-model-` | sun4v-ldom: the machine description's `hwcap-list` follows the CPU model, `vis` for the T1 (as before) and `popc vis vis2` for `-cpu Sun-UltraSparc-T2`, which Solaris 11.4 needs (its `gdb`, GCC's VIS 2 code). qemu-server passes no `-cpu`, so PVE's guests keep the T1 | [LEMU `fa87423a`](https://github.com/tenox7/lemu/commit/fa87423ac2653ff3650c90ac109f69fc750ee61e), Antoni Sawicki | not in QEMU (LEMU origin, not proposed) |
+| `0379-target-sparc-the-sun4v-MMU-takes-the-context-0-index` | sun4v-ldom's MMU (0325) didn't know 0238's context 0 indexes: an as-if-user access in context 0 skipped the privilege check, and a secondary non-faulting load (`ASI_SNF`) from a kernel in context 0 read the primary context's page. No guest is known to have hit either | ours, on LEMU's 0325 and our 0238 | not in QEMU |
+| `0380-tests-qtest-test-the-sun4v-ldom-console-without-a-cl` | `sun4v-ldom-test`, the first qtest of the machine (its own small ELF firmware): `console-no-client` for 0376, `ctx0-indexes` for 0379; each fails without its patch | ours | not in QEMU |
 
 The ESCC, cg3, SunOS idle, `%fsr` (0026) and CS4231 sound (0028-0029) patches are by Antoni Sawicki, from [LEMU](https://github.com/tenox7/lemu), a QEMU
 fork for vintage machines (GPLv2, like QEMU). LEMU states that its code won't be sent to QEMU, so we
@@ -568,7 +574,7 @@ build date (within two days of the package's `qemu-system-sparc64`; QEMU 11.1.3'
 | `0041-sparc64-boot-the-bootspec-of-a-clients-reboot-after-the-reset` | Since 0030 the client interface `boot` service reset the machine but dropped the client's bootspec, so `reboot -- disk:b` (Solaris 8's mini-root), `reboot -- netbsd -v` or `reboot -- -s` booted `boot-device` with no arguments. The service now keeps the bootspec in a page of low RAM across the reset (taken before 0030's RAM clear, so once, and never after a power-on), and with `auto-boot?` true the firmware boots it (`Rebooting with command: boot <bootspec>`; a bootspec that names no device or alias is all arguments, with `boot-device` searched as usual). Generic part: the `(reboot-bootspec!)` and `reboot-command` defers, which keep the old behaviour elsewhere ("The reboot's boot string on sun4u") | not reported |
 | `0042-sparc64-give-the-ebus-8042-an-interrupt-for-each-port` | The ebus `8042` had one interrupt. NetBSD's `pckbc_ebus` wants one per port and, with fewer, attaches only when the root node is named `OpenBiosTeam,OpenBIOS` (it then takes QEMU's INOs itself); since 0039 names the root `SUNW,Ultra-5_10`, NetBSD 11.1 on sun4u attached no PS/2 keyboard (`pckbc0 at ebus0 addr 60-67 ipl 29: no intr 1`) and keys typed on a VGA console went nowhere (the lab case `nb111-cd-vga-sparc64`). The 8042 now always has interrupts 1 and 2, with an ebus `interrupt-map` entry for 2 to the sabre's INO `0x2a` (QEMU's ISA IRQ 12): the part of 0035 that `ps2-mouse?` gated, which now adds only the `kdmouse` child, the children's interrupts and reg, and `ranges`. Linux's probe reads the children, so it sees the tree as before ("The PS/2 keyboard on sun4u after 0039") | not reported |
 | `0044-sparc64-clear-the-memory-a-client-releases` | Memory a client released went back to the free list with its old contents; Solaris 7's boot block reads UFS inodes into claimed buffers and releases them, and the 64-bit kernel took that memory for its nucleus hme blocks without clearing it, read a stale inode word as a TTE and panicked (`map_prom: mapping conflict`). `/memory` `release` and the client interface's `release` clear it first. LEMU's ([LEMU `e5679f38`](https://github.com/tenox7/lemu/commit/e5679f380b8b)) | LEMU origin, not for OpenBIOS |
-| `0045-sparc64-an-interrupt-for-the-ebus-power-node` | The ebus `interrupt-map` had no entry for the power node (`interrupts` 1): Solaris 7 didn't attach its power driver (`get_intrspec: Cannot match 14.7240.1`), Solaris 10 took another interrupt for the power button and powered off (`Power off requested from power button or SC`). Mapped to the sabre's power fail INO 0x25, as on an Ultra 5/10; QEMU never raises it. LEMU's ([LEMU `03249089`](https://github.com/tenox7/lemu/commit/0324908999)) | LEMU origin, not for OpenBIOS |
+| `0045-sparc64-an-interrupt-for-the-ebus-power-node` | The ebus `interrupt-map` had no entry for the power node (`interrupts` 1): Solaris 7 didn't attach its power driver (`get_intrspec: Cannot match 14.7240.1`), Solaris 10 took another interrupt for the power button and powered off (`Power off requested from power button or SC`). Mapped to the sabre's power fail INO 0x25, as on an Ultra 5/10; QEMU raises it on `system_powerdown` since pve-qemu `wsh/0374` ("The power button on sun4u"). LEMU's ([LEMU `03249089`](https://github.com/tenox7/lemu/commit/0324908999)) | LEMU origin, not for OpenBIOS |
 | `0046-sparc64-run-the-fcode-in-a-display-cards-expansion-rom` | OpenBIOS ran only its own VGA FCode and had no screen with `-vga ati`; it now runs the FCode in a display card's expansion ROM (the Rage Pro, 1002:4750, `wsh/0221`), with the PCI binding's `config-*` words, `map-in`/`map-out`, working `rb@`-`rl!`, the bus number in `my-space` behind a bridge, whole cells from `my-address` and an `fb8-install` that takes the card's mode. LEMU's ([LEMU `b371a483`](https://github.com/tenox7/lemu/commit/b371a483fa)) | LEMU origin, not for OpenBIOS |
 | `0047-sparc64-a-sun-keyboard-and-mouse-on-two-su-ports-of-the-ebus` | With `wsh/0222`'s fw_cfg key set: two `su` nodes with `keyboard` and `mouse`, their INOs (0x29, 0x2a), the aliases, and no 8042 node; the keyboard node reads Sun key codes at the `ok` prompt. LEMU's ([LEMU `7d83dbbd`](https://github.com/tenox7/lemu/commit/7d83dbbd17)) | LEMU origin, not for OpenBIOS |
 | `0048-sparc64-poll-the-ide-status-every-10-us` | `ob_ide_wait_stat` waited 1 ms each time it saw the drive busy, which it is between the sectors of a read; Solaris 10's boot block spent 78 s at `Evaluating FCode...` reading its boot archive (LEMU: 24 s with it). Polls every 10 us, 5 s in all. LEMU's ([LEMU `03674b7d`](https://github.com/tenox7/lemu/commit/03674b7d31cd05a802207c6f1275b399c67015d1)) | LEMU origin, not for OpenBIOS |
@@ -2827,6 +2833,47 @@ after 3.08 s.
 Not run through PVE: the LX, SunOS 4.1.x, NetBSD, Linux on the DBRI and on sun4u, and the web UI's
 dialog with a real login (its logic was run in the browser on the node's own pve-manager page, with
 the VM configurations handed to it).
+
+### Solaris 2.6: close() without AUDIO_DRAIN (pve-qemu `wsh/0372`-`0373`, 2026-12-22)
+
+Found in the PVE run of 2026-12-22 (SS-5, OpenBIOS, cg3 and `audio0: device=cs4231,driver=dbus`,
+pve-qemu-kvm 11.1.3-4+wsh89): `dd if=/kernel/genunix of=/dev/audio bs=8000 count=10` played its
+10 s and then never returned; Ctrl-C ended it. `audioplay` of the same bytes returned at the end of
+its sound. It is not the backend: a hand-run `qemu-system-sparc` of the same package with a `wav`
+audiodev on the VM's disk (`-snapshot`) hung the same way with `bs=8000 count=3`, and `truss` showed
+`dd` asleep in `close(4)`.
+
+The register trace (`-msg timestamp=on`, `cs4231_play*` and `cs4231_mem*`) differed from
+`audioplay`'s only at the end. In the last buffer's PI the driver acknowledged it, read the playback
+count twice (nonzero: the codec had just started the buffer), loaded nothing and read the CSR once
+more; at the PMI a second later it acknowledged the PMI and did nothing else. With `audioplay` it
+read the count (0) and the next count at the PMI and stopped the DMA (PPAUSE).
+
+Disassembled (`/usr/kernel/drv/audiocs` and `/usr/kernel/misc/diaudio` from the guest, 5.6
+Generic_105181-05): `audio_close` sets a drain flag, calls `audio_process_output` and sleeps once in
+`cv_wait_sig` until output is done. `audio_4231_apc_cintr` acts on PMI only while no buffer is
+marked in flight (byte 460 of the unit != 1), and on PI only with PD set. In `audio_4231_playintr`,
+when the buffer just started is the last queued one, the count is read through the play-cleanup op:
+at 0 the buffer is marked played and output finishes; nonzero, the driver reads the CSR, and unless
+a PI is already pending it marks the buffer in flight and returns. Only a later PI, with the count
+at 0, then finishes it. `AUDIO_DRAIN` queues a marker, which takes the driver down a path that
+leaves no buffer in flight, so `audioplay` finished on the PMI. On a real SS-5, whose APC FIFO is
+small, the count is nonzero at every last buffer's PI, so the driver must get a PI when that buffer
+ends: the APC's PI marks the end of a buffer as well as the move of the next one. The model raised
+only the PMI.
+
+With 0372 the end of a buffer with no next one raises PI and PMI together. The driver then reads
+the count (0), finishes, and `close()` stops the DMA. Hand-run on the test node with a build of the
+series to 0373 (`--target-list=sparc-softmmu`, `wav` audiodev, the VM's disk with `-snapshot`):
+`dd bs=8000 count=3` and `count=10` returned at the end of their sound (10 s for `count=10`, by the
+guest's `date`), the trace shows one interrupt with PI and PMI (CSR `0x00cdfc08`), the count read
+as 0 and the stop; `audioplay` of a 4 s file and `cat file > /dev/audio` took 4 s each; the wav held
+21.0 s, the sum of the four sounds. The same command with the installed package (`count=3`) hung.
+
+Not checked: the D-Bus backend with the fix (no package built), SunOS 4.1.4, Solaris 2.5.1 and 7,
+Red Hat 6.2 and NetBSD with 0372. Solaris 8 and 9 (`apc_intr` acts on PI or PMI alike), NetBSD and
+Linux (rings reloaded at each PI) and Linux 2.2 (its empty pair already gives the end PI) are not
+expected to notice the extra PI; SunOS 4.1.4's `audio_4231` looks like the same code (see 0122).
 
 ### SS-10 and SS-20
 
@@ -5201,6 +5248,53 @@ clean `fsck -n` in a separate boot: done on a copy of the stored SS-5 disk and o
 was booted afterwards. Next, if it is picked up: find the program in a real damaged install (a system call
 trace from inside the installer), and make an install without the update if there is a supported way.
 
+### Sun PROMs and the MAC address (qemu-server, 2026-12-22)
+
+With PVE's MAC prefix `BC:24:11`, `boot net` under every sun4m Sun PROM stopped at `Internal loopback
+test -- Did not receive expected loopback packet.`, even with `-global lance.am7990=on` (0173);
+`52:54:00` and Sun's `08:00:20` passed. Not a QEMU bug: the PROM drops the frame itself, and a real
+machine with such an address would fail the same way.
+
+- **What QEMU does.** With a debug build (prints in `pcnet_receive()`) the PROM's 32-byte loopback
+  frame (destination and source the PROM's own address, then a walking-bit pattern) reaches the lance
+  the same way for `BC:24:11:08:E6:D5` and `52:54:00:12:34:56`: address filter match on CSR12-14 (the
+  init block's `PADR`, the right address), CSR15 `0x0044` (`LOOP`, `INTL`), the descriptor written
+  back with `STP`, `ENP`, `PAM` and a message count of 36. QEMU's FCS on a loopback frame is the CRC
+  register without the final inversion, big-endian (Ethernet's is inverted, little-endian); writing the
+  right one changed nothing, so it was left alone.
+- **What the PROM does.** The lance driver is FCode in the PROM (`ss5.bin` at offset `0x11f00`,
+  `0x3a1c` bytes; `detok` from fcode-utils). The loopback test's receive loop skips every frame whose
+  first byte has bit 7 set, with a deferred hook that is set to `noop`:
+
+  ```forth
+  : skip?  ( buf len -- buf len flag )  over c@ 80 and dup if  <hook, noop>  then ;
+  ```
+
+  so it never sees its own frame and reports `Did not receive expected loopback packet` after 2 s. The
+  first address byte with bit 7 set is the only thing that matters: `80:00:20:...` and `BC:00:20:...`
+  fail, `00:24:11:...`, `7C:24:11:...` and `08:00:20:BC:24:11` pass (SS-5, `ss5.bin`, with
+  `am7990`). `ss5-170.bin`, `ss10_v2.25_rom`, `ss20_v2.25_rom`, `lx.bin` and `ss600mp.bin` have the
+  same FCode bytes. Sun's addresses (`08:00:20`) never set the bit, so it never showed on their
+  machines. Only the self-test uses the check (the driver's `read` doesn't), but `open` runs the
+  self-test, so `boot net` fails as a whole; disks, CDs and the guest's own driver don't care.
+- **qemu-server.** A generated MAC address on `arch: sparc` (create, `qm set` with a network device
+  without one, clone, the MAC added at start) starts with Sun's `08:00:20`
+  (`PVE::QemuServer::Network::mac_prefix_for_arch`) instead of the datacenter's prefix; the other
+  three bytes are random, as PVE's. A VM with a Sun PROM (any `bios` but `openbios-sparc32`) whose
+  `net0` has bit 7 set in its first byte gets a warning at start and at `qm set`
+  (`PVE::QemuServer::Machine::warn_sun_prom_mac`); existing VMs keep their address, and an explicit
+  one is kept. sparc64 keeps the datacenter's prefix (OpenBIOS and OpenBoot's `hme` not checked). A
+  restore with `--unique` still takes the datacenter's prefix (the restore reads the configuration
+  line by line, before it knows the arch); the start warning shows it.
+- **Through PVE** (test node, SS-5, `ss5.bin`, 64 MB, `args: -global lance.am7990=on`, blank NVRAM
+  so `diag-switch?` is true and it boots from the network): `net0: lance=BC:24:11:...` stops at the
+  message above, `net0: lance=08:00:20:...` passes the self-test and waits for a RARP reply (`Timeout
+  waiting for ARP/RARP packet`, no boot server on that VLAN). Without `am7990` the SS-5 fails earlier
+  with any address (`Wrong packet length; expected 36, observed 64`, 0173).
+- **Tests.** `run_network_tests.pl`: the Sun prefix from `parse_net`, `add_random_macs` and
+  `add_missing_macs` on `arch: sparc`, the datacenter's elsewhere, which addresses the PROM drops, and
+  the warning (Sun PROM only, not OpenBIOS, not for a Sun address).
+
 ### Plan 9 2nd Edition on sun4m (lab only, pve-qemu `wsh/0283`-`0284`, 2026-12-18)
 
 Plan 9 from Bell Labs had a sun4m kernel only in its 2nd Edition (1995): `sys/src/9/ss10`, for the
@@ -6868,11 +6962,34 @@ an older Tribblix on sun4u (`no nucleus hblk8`, fixed by 0003). Lab, QEMU starte
     from the command to QEMU's exit on a copy of the installed ZFS disk, and the next boot came up
     normally with `zpool status -x`: all pools healthy (2 of 2). The install target powers off
     three times (after the install, the first boot and the check), so `poweroff` in
-    `_tribblix.power_off()` would save about 25-30 of its 257 minutes. Not changed yet: not run
-    through PVE.
+    `_tribblix.power_off()` saves about 25-30 of its 257 minutes. Through PVE on 2026-12-22
+    (pve-qemu-kvm 11.1.3-4+wsh91, qemu-server 9.2.26+wsh8, `lab.py boot-test tribblix-m34-sun4u
+    --keep` of the stored disk, then `tribblix-boot-disk.py --pve` on the same VM): `sync;
+    poweroff` ended QEMU (exit 0) 34 s and 28 s after the command, login 342 s and 337 s after the
+    start, and the boot after the `poweroff` found `zpool status -x`: all pools are healthy, `rpool`
+    ONLINE with 0 read, write and checksum errors, no FMA events (`fmdump` empty). Since then
+    `_tribblix.power_off()` sends `sync; poweroff`. `sparc64-reboot.py GUEST=tribblix` still uses
+    `init 5` for its final power-off (not changed, not measured again).
+  - The SMF import itself is not changed: 31-38 minutes on each first boot and every live CD boot,
+    ~23 s a manifest under TCG. No clean fix found: copying the live CD's imported repository into
+    the new root carries the live CD's instance states, and a pre-built repository would be
+    Tribblix's side.
   - Not tried: skipping the installed system's import by copying the live CD's imported
     repository (`/etc/svc/repository.db`) into the new root (it carries the live CD's state, so it
     needs a check of what differs), or a live CD whose repository is pre-built (Tribblix's side).
+- **The hung `init 5`, again (2026-12-20).** The weekly install matrix's `boot-test
+  tribblix-m34-sun4u` (run 50631174711, pve-qemu-kvm 11.1.3-4+wsh85, the stored ZFS disk) logged in
+  after 333 s and its commands passed. `init 5` then printed `69 system services are now being
+  stopped` and `syslogd: going down on signal 15`, and nothing more until the scenario's 1800 s
+  wait ran out. The registers `_tribblix.power_off()` saved put the CPU at `0x10621c8`, the
+  `jmpl %g1, %o7` in the idle loop that `wsh/0042` halts on ("Idle"). `%pil` was 0, `PSTATE.IE`
+  was set and `%tl` was 0, so the kernel was idle with nothing runnable. The UFS first boot's hang
+  in 2026-11 looked the same on the console (its registers weren't kept). The same signs were seen before `wsh/0036` fixed the lost tick:
+  nothing runnable, and no clock interrupt to wake a sleeper. Whether this is a lost tick, a lost
+  wakeup or a stop method that waits for something that never comes is not known: `info
+  registers` shows neither `%softint` nor `%tick_cmpr`, and the run kept no `-d int` log. How
+  often it happens in the weekly runs was not counted. `poweroff` skips the SMF shutdown, which is
+  where it hangs.
 - **The package set:** the live CD's package catalogue names older versions than the CD carries
   (the base overlay asks for `TRIBcurl.8.12.1.1.zap`, `/pkgs` has `TRIBcurl.8.19.0.0.zap`). With a
   network the installer fetched those packages from pkgs.tribblix.org (some downloads failed with
@@ -7560,10 +7677,16 @@ German after `b` within 120 s) and fails the same way, alone, with the package's
 0041 (not investigated). `nb111-reboot-bootstr-sparc64` now prints `Rebooting with command: boot
 netbsd` and passes as before.
 
-Not run: Solaris 8's own `reboot -- disk:b` into its mini-root (the `sol8-sun4u` install target
-through PVE keeps `auto-boot?` false and `boot disk:b` at `0 >` until a package carries 0041; with
-it, the target can drop `prom_env` and `solaris-webstart-serial.py` has to accept the firmware
-booting the mini-root itself, as it does for the SS-5 PROM); `auto-boot?` false with a bootspec
+Solaris 8's own reboot into its mini-root, through PVE with the published 11.1.3-4+wsh91
+(2026-12-22, `pve_matrix.py install --only install-sol8-sun4u --reinstall sol8-sun4u`, the target
+without `prom_env` since #812): passed. 1 s after the banner `Rebooting with command: boot
+/pci@1f,0/pci@1,1/ide@3/disk@0,0:b`, and the mini-root's `SunOS Release 5.8` 14 s later, with
+nothing typed at a prompt and no power cycle. The whole install took 36.6 min: install 30.0,
+first boot 4.0, `--check` 2.2, 2 resets. The two runs of 2026-11-19 (11.1.3-2+wsh23, before 0030: a power cycle for the
+mini-root) took 53-57 min; this run is not a like-for-like comparison of the reboot path alone.
+`nb111-reboot-bootstr-sparc64` expects `Rebooting with command: boot netbsd` since #812 (passed in
+the lab image with 11.1.3-4+wsh91: the banner 10 s after `reboot -- netbsd`, login again 22 s
+later). Not run: `auto-boot?` false with a bootspec
 (the code path is the unchanged `auto-boot? if`); sparc32 (its romvec reboot is separate code,
 "Known gaps"); OpenBSD and Linux with a bootspec.
 
@@ -9168,6 +9291,110 @@ Not changed, as nothing open shows the real values: the FBC's device ID (`0x800`
 (not in the node). The DAC's device ID (`0xa236e1ad`, revision 10) matches NetBSD's `ffb0: ...
 dac 10` for the 501-4788.
 
+
+### Linux 2.4 on sun4u: explicit ASIs at TL > 0 (pve-qemu `wsh/0370`-`0371`, 2026-12-22)
+
+Aurora SPARC Linux 1.0 (kernel 2.4.20) and SuSE Linux 7.3 (2.4.14) install on SS-5 but hung on
+sun4u, under OpenBIOS and OBP 3.31 alike, in the first 32-bit program after the initrd's init
+(Aurora: `running /sbin/loader`; SuSE: `linuxrc` after `Moving into tmpfs...`), at 100% CPU. The
+CPU sat at one user PC (Aurora: `ld` at `0x1fe40`, data on the same 8K page `0x1e000`) taking an
+I-TLB miss, then a D-TLB miss, then the I-TLB miss again, while `info tlb` showed the page in both
+TLBs in the user's context (3, the primary).
+
+`-d int` with `-trace mmu_helper_dmiss` and `mmu_helper_tmiss` showed every user miss followed by
+`DMISS at 0xfffffffe00000000 context 0x0` from the kernel's TL 1 handlers. Linux 2.4 keeps a
+virtually mapped linear page table (VPTE) at `0xfffffffe00000000` in the user's context; its fast
+miss handlers read the PTE from it at TL 1 with `ldxa [%g3 + %g6] ASI_S` (D-TLB) and `ASI_P`
+(I-TLB), and the TL 2 backend maps the table page in the context of the miss. QEMU's
+`resolve_asi()` kept the trap level's index, the nucleus one, for an explicit `ASI_P`/`ASI_S` at
+TL > 0, so those reads went to context 0. On SPARC V9 only the implicit ASI becomes the nucleus at
+TL > 0; an explicit primary or secondary ASI still names that context.
+
+0370 gives an explicit primary ASI at TL > 0 the kernel's primary index (`MMU_KERNEL_CTX0_IDX`
+while the primary context is 0, from 0238's TB flag, else `MMU_KERNEL_IDX`), and an explicit
+secondary ASI `MMU_KERNEL_SECONDARY_IDX`. The bug is in upstream QEMU too (the same `resolve_asi()`
+code in the 11.1 tree), not one of our patches: no `wsh/` patch is involved, and Linux 2.6 and later
+(Debian), the BSDs and Solaris don't read through these ASIs at TL > 0 on a path that showed. The
+code touched is QEMU's (`target/sparc/translate.c`), with the context 0 index from our 0238; no LEMU
+code, so the part without 0238 could be proposed to QEMU.
+
+Tested with the series through 0371 built for `sparc64-softmmu`:
+
+- `sun4u-mmu-context-test` (`switch`, `migration`, `replace`, `tl1-asi`): all pass; `tl1-asi` fails
+  without 0370.
+- `meson test --suite qtest-sparc64 --suite qtest-sparc`: 73 OK, 4 skipped, `qmp-test` fails in both
+  suites as before (the PVE patches).
+- `matrix.py`'s `lemu-sun4u` boot cases with this build (`QEMU=` the new binary, the package's
+  firmware): `debian13-sun4u-boot`, `debian7-sun4u-boot`, `sol10-sun4u-boot`, `sol9-sun4u-boot` and
+  `netbsd111-sun4u-boot` pass (login, checks, power off).
+- Aurora 1.0 on sun4u (OpenBIOS, 512 MB, `text` on ttya, Custom install, 440 packages, 1079 MB from
+  CDs 1-3): anaconda installs, the disk boots to `localhost.localdomain login:` (`2.4.20-2.3sparc ...
+  sparc64`), root logs in and runs 32-bit programs (`uname`, `file /bin/ls`, `df`), `poweroff`
+  halts. Before 0370 it hung at `running /sbin/loader`.
+- SuSE 7.3 CD 1 on sun4u (OpenBIOS, `-vga none`): past `Moving into tmpfs... done` to `SuSE
+  installation program v1.2` (linuxrc), where it used to hang; it then waits with the CPU idle and
+  no MMU misses (the install itself was not followed further).
+
+Three things showed on the way, neither from 0370 and both left as they are:
+
+- Linux 2.4.20 and 2.4.14 find no drive on the cmd646's secondary channel (`ide1` is never
+  probed), so the CD has to be on `ide.0` (unit 1) for these installers; with the CD on `ide.1`,
+  as the PVE layout has it, anaconda asks for a CD-ROM type.
+- After a CD change in the installer the 2.4 kernel kept the first disc's size: a package past
+  the end of CD 1's size on CD 2 (`xscreensaver`, 665 MB into a 669 MB disc; CD 1 is 663 MB)
+  "cannot be opened". The run above used a copy of CD 1 padded to CD 2's size. Not checked
+  whether QEMU's ATAPI or the guest is at fault.
+- OpenBIOS stopped with `Unhandled Exception 0x34` at `Trying cdrom:f...` after anaconda's
+  reboot with the CD tray empty (`-boot d`).
+
+### The power button on sun4u: `qm shutdown` (pve-qemu `wsh/0374`-`0375`, 2026-12-22)
+
+`qm shutdown` (without a guest agent: QMP `system_powerdown`) did nothing on sun4u. Solaris 10
+kept running and PVE gave up after the timeout (`VM quit/powerdown failed - got timeout`); the
+VM had to be stopped, or powered off from a shell with `init 5`. QEMU's sun4u had no handler for
+`system_powerdown`, so the request went nowhere. sun4m has one (it raises the slavio's power-fail
+line), and `-M sun4v-ldom` has one (the `domain-shutdown` service).
+
+**The real hardware.** On an Ultra 5/10 the front power button raises the sabre's power fail
+interrupt (INO 0x25). Sun's OpenBoot 3.31 (`ultra5-obp-3.31.bin` on QEMU's sun4u, `.properties`
+at `ok`) has the `power` node at `14,724000` with `button`, `interrupts` 1 and a 4-byte `reg`, and
+its ebus `interrupt-map` entry `00000014 00724000 00000001 <pci> 00000025` sends that interrupt to
+INO 0x25; OpenBIOS has the same entry since 0045. The press itself is the event: the node's register (QEMU's `power` device at `0x724000`) only switches the power off.
+Solaris's `power` driver attaches to the node (it needs the `button` property, which OpenBIOS
+gives it) and takes the interrupt at high level. It maps no register on this machine: illumos's
+`power.c` maps one only for a `power-device-type` or the `ali1535d+-power` binding (Blade 100/150,
+V210/V240 and later), so on an Ultra 5/10 each interrupt is a press. With nothing monitoring the
+button (`/dev/power_button`), the driver logs `Power off requested from power button or SC,
+powering down the system!` and signals init, which runs the shutdown and powers off through the
+firmware. Linux's sparc `power` driver calls `orderly_poweroff()` on the same interrupt.
+
+**The fix.** pve-qemu `wsh/0374` registers a powerdown notifier on `-M sun4u` that pulses INO 0x25
+on the sabre. The sabre treats that INO as an edge, as it already treated the UPA64S graphics
+INOs (0x32, 0x33). The press is kept until the CPU takes the vector, also while another vector is
+on its way or before the guest has enabled the INO. Without the edge, a pulse during another
+interrupt was lost. The line going down doesn't take the press back, and a system reset forgets a
+press the guest never took. qemu-server needs no change: `qm shutdown` already sends
+`system_powerdown`. qtest `sun4u-powerdown-test` (`wsh/0375`, 4 cases). Without the notifier the
+`press` case fails, and without the edge the `press-waits` case fails.
+
+**Tested** (pve-test3, a full clone of the Solaris 10 1/13 sun4u disk with OpenBIOS and `vga: ati`,
+no NIC; the clone started from `qm showcmd`'s command line with only the binary swapped, so qm,
+QMP and qmeventd were PVE's own):
+
+| QEMU | `qm shutdown --timeout` at dtlogin | Result |
+| --- | --- | --- |
+| pve-qemu-kvm 11.1.3-4+wsh89 (published) | 120 s | `VM quit/powerdown failed - got timeout`; dtlogin unchanged, the VM still running |
+| the same with `wsh/0374`-`0375` | 600 s | stopped after 67 s: `syslogd: going down on signal 15` on the screen, `/var/adm/messages` has `power: WARNING: Power off requested from power button or SC, powering down the system!`, QEMU exited and qmeventd cleaned up |
+
+qtests: `sun4u-powerdown-test` 4/4; the `qtest-sparc64` suite 30 programs pass, 2 skipped, and
+`qmp-test` fails in its `oob` case as on main.
+
+Not tested: Linux, OpenBSD or NetBSD guests (NetBSD 11.1 has no driver for the node: `power at
+ebus0 ... not configured`, so nothing changes there); a Solaris guest under Sun's OpenBoot 3.31
+(its `interrupt-map`, above, was only read at `ok`); a press
+before the driver attaches, which is held and taken once Solaris enables the INO; live migration
+with a press pending (the sabre's `pci_irq_in` holds it and is already migrated).
+
 ## sparc64: niagara (sun4v)
 
 Whether Solaris 10 1/13 (u11) comes up on `-M niagara` (QEMU's sun4v machine: one UltraSPARC T1
@@ -9380,8 +9607,20 @@ has nothing to boot; `boot cdrom` there starts the CD. A virtual disk has no rem
 needs a backend): an empty CD-ROM drive (`scsiN: none,media=cdrom`, what `lab.py install` leaves
 after ejecting the DVD) is left off the command line, and a medium put in or taken out while the VM
 runs stays pending until the next start (wsh-pve#798: before, the VM didn't start, `drive property
-not set`). The web UI doesn't offer the machine yet
-(pve-manager unchanged): set `machine: sun4v-ldom` and `net0: vnet=...` through `qm set` or the API.
+not set`).
+
+**pve-manager** (since the PR that follows wsh-pve#798): System → Machine offers `sun4v-ldom
+(logical domain)` for sparc64, and the wizard and the Hardware editors then offer only this profile
+(`PVE.qemu.Architecture.sparc64LdomProfile`, a device category `sparc64:sun4v-ldom` for the buses, NIC
+models, displays, firmware and the CD-ROM and disk slots): disk `scsi0` and CD-ROM `scsi1` (SCSI only,
+up to `scsi15`), `vnet`, `Serial terminal 0` (the default, so `serial0` gets its socket) or none, the
+firmware left at the default (qemu-server's `bios` has no `openbios-sun4v` value; it picks it), 2 CPUs
+and 2048 MB preset (4 and 4096 at most), no guest agent, SCSI controller, audio device, floppy or
+second serial port. Checked on a test node: the wizard's VM (`scsi0` disk, `scsi1: none,media=cdrom`,
+`net0: vnet=...`, `vga: serial0`, `serial0: socket`, `cores: 2`, `memory: 2048`) is accepted by the
+API and `qm showcmd` gives the `sun4v-vdisk`/`sun4v-vnet` devices; sun4u's wizard and Hardware
+editors offer what they did. Before, the Hardware editor offered only IDE for such a VM's disks and
+sun4u's NIC models (#798).
 
 **Measured** (2026-12-19, the lab image, `scenarios/solaris10-install-sparc64.py MACHINE=sun4v-ldom`
 and `sparc64-boot-disk.py`, Solaris 10 1/13 from its DVD, one guest at a time on the lab host):
@@ -9401,19 +9640,19 @@ qemu-server 9.2.26+wsh6 with the empty CD-ROM fix above): passed in 49.9 min (in
 first boot 8.3, `--check` 2.8), `vnet0` static with its default router; the installed disk also
 boots with 1024 MB and pings the router. Before the fix the first boot failed (wsh-pve#798).
 
-**Console without a client** (pve-qemu `wsh/0420`, LEMU intake r6): PVE puts the console on a
+**Console without a client** (pve-qemu `wsh/0376`, LEMU intake r6): PVE puts the console on a
 socket (`serial0: socket`), and until `qm terminal` connects every write to it fails. The hypervisor
 used to answer that with EWOULDBLOCK, which the firmware retries (OpenBIOS: up to 100,000 times a
 character) and LEMU saw a guest loop on for ever; now the output is dropped, as a UART with nothing
-on the line does. `sun4v-ldom-test` (`wsh/0424`) checks the hypervisor's answer. Measured on the PVE
+on the line does. `sun4v-ldom-test` (`wsh/0380`) checks the hypervisor's answer. Measured on the PVE
 test host (2026-12-22, a copy of the installed Solaris 10 1/13 disk, 4 CPUs, 1024 MB, nobody on the
 console): with 11.1.3-4+wsh89 (`qm start`, and by hand with the same options) the guest was not
 stuck, it reached `console login:` and went idle after about 150 s, the firmware's first 40-50 s at
-one busy core; with `wsh/0420` built in, by hand, it went idle after about 140 s, the firmware's
+one busy core; with `wsh/0376` built in, by hand, it went idle after about 140 s, the firmware's
 part about 10 s shorter. A stall until `qm terminal` connects was not reproduced there.
 
 Not done here: Solaris 11 (not tried; LEMU installs 11.4 with `-cpu Sun-UltraSparc-T2`, which
-qemu-server doesn't pass, see `wsh/0422`).
+qemu-server doesn't pass, see `wsh/0378`).
 
 ## TCI (QEMU's TCG interpreter)
 

@@ -1,8 +1,15 @@
 diff --git a/debian/changelog b/debian/changelog
-index 8040ad36..7c1f32d4 100644
+index 8040ad36..9d8cf610 100644
 --- a/debian/changelog
 +++ b/debian/changelog
-@@ -1,10 +1,130 @@
+@@ -1,10 +1,137 @@
++pve-manager (9.3.1+wsh19) trixie; urgency=medium
++
++  * feat(pve-manager): create and edit sun4v-ldom VMs in the web UI
++    (#809)
++
++ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Tue, 22 Dec 2026 13:55:44 +0000
++
 +pve-manager (9.3.1+wsh18) trixie; urgency=medium
 +
 +  * Refresh patches: pve-manager,qemu-server,pve-qemu

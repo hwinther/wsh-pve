@@ -162,13 +162,15 @@ and is left to dpkg. If a package upgrade removes a file it owned, run `install`
 
 ## The sparc64 profile
 
-A sparc64 VM has one layout, the one that was tested to boot; the API refuses anything else (on
-create, on a config change and on start) with a message naming what's allowed, and the wizard and the
-Hardware editors offer only it.
+A sparc64 VM has one of two layouts, the ones that were tested to boot: sun4u (the default machine)
+or the logical domain `sun4v-ldom` ([below](#sun4v-ldom-a-logical-domain)). The API refuses anything
+else (on create, on a config change and on start) with a message naming what's allowed, and the wizard
+and the Hardware editors offer only the layout of the machine picked.
 
 | Machine | BIOS | CPU | RAM | Disks and CD-ROMs | Network | Display |
 | ------- | ---- | --- | --- | ----------------- | ------- | ------- |
 | `sun4u` | OpenBIOS (default), or Sun's OpenBoot 3.31 (`ultra5-obp-3.31.bin`, [below](#suns-openboot-331-ultra-510)) | one, the machine's UltraSPARC IIi | up to 8192 MB (512 MB in the wizard); 256, 512, 768 or 1024 MB with OpenBoot | the built-in IDE: `ide0` to `ide3` (wizard: disk `ide0`, CD-ROM `ide2`) | `sunhme` (default), `virtio`, `e1000`, `rtl8139`, `ne2k_pci`; at most four | `std` (VGA, default), `ati` (the ATI Rage Pro, with a Sun keyboard and mouse), `serial0`, none |
+| `sun4v-ldom` | its own, the sun4v OpenBIOS (`openbios-sun4v`, the default; nothing to pick) | up to 4 UltraSPARC T1 (sockets × cores; 2 in the wizard) | up to 4096 MB (2048 MB in the wizard) | virtual disks on SCSI, `scsi0` to `scsi15`, the guest's disk N being `scsiN` (wizard: disk `scsi0`, CD-ROM `scsi1`) | `vnet` (the only model); at most four | `serial0` (the hypervisor console, default) or none |
 
 - **Boot device:** OpenBIOS boots one device and doesn't try the next, and it can't follow the boot
   paths x86 VMs get. qemu-server therefore passes the first drive of the boot order that holds
@@ -185,15 +187,33 @@ Hardware editors offer only it.
   can't be changed until they match it: detach the SCSI disk and attach the volume as `ide0`, move the
   CD-ROM to `ide2`, remove a `cpu` setting. Such VMs didn't boot before either.
 
+### sun4v-ldom (a logical domain)
+
+Machine `sun4v-ldom` (System → Machine, `sun4v-ldom (logical domain)`, after picking SPARC (64-bit)
+as the vCPU Architecture) is a sun4v logical domain as a guest of a T1-based server sees it, with
+only virtual devices; it runs Solaris 10 with several CPUs (idle CPUs yield, unlike on sun4u). Once it
+is picked, the wizard switches to its layout from the table above: the BIOS is the sun4v OpenBIOS
+(the default), the graphic card `Serial terminal 0` (so `serial0` gets its socket) or none, the
+install CD goes on `scsi1` and the first disk on `scsi0`, the NIC model is `vnet`, 2 CPUs and 2048 MB
+are preset, and the guest agent and SCSI controller are left out. The Hardware editors of such a VM
+offer the same: disks and CD-ROMs on SCSI up to `scsi15`, `vnet` only, no audio device, no floppy,
+no second serial port, and Options has no guest agent to turn on.
+
+The firmware boots `disk` (the guest's disk 0, `scsi0`) and stops at its `0 >` prompt when that has
+nothing to boot; type `boot cdrom` there on the console (Console, or `qm terminal`) to start the
+install DVD. A CD changed while the VM runs takes effect at its next start (a virtual disk has no
+removable medium). Measurements and the machine's details: `submodules/SPARC.md`, "sparc64:
+sun4v-ldom".
+
 ## Recommended hardware layout
 
 - **Machine** — `SS-5`, `SS-10` or `SS-20` for sparc (the LX and SS-600MP are for their own guests, above), `sun4u` for sparc64 (see [Machine](/reference/machine/)). With packages up to 11.1.3-2+wsh7, Solaris on `SS-5` runs most user programs 4-10 times slower than on `SS-20` (or `SS-10`); packages with the SS-5 TLB fix (pve-qemu patch 0017) run them equally fast on all three, existing SS-5 installs included. An `SS-20` needs its own install on that machine type.
 - **BIOS / firmware** — OpenBIOS is the easiest and most reliable choice. Of the Sun PROMs, `ss5.bin` runs on SS-5 and `ss20_v2.25_rom` on SS-20 (see [BIOS](/reference/bios/)); the SS-10 PROM doesn't run on QEMU's SS-10 and isn't offered.
 - **Processor / memory** — one CPU by default; up to 4 on SS-10 and SS-20 with OpenBIOS (see [More than one CPU](#more-than-one-cpu)), one on SS-5, on SS-20 with the Sun PROM and on sparc64 (QEMU's sun4u has one). RAM: at most 256 MB on SS-5 (QEMU refuses more); on SS-10 and SS-20 up to 2048 MB with OpenBIOS (more than 512 MB needs pve-qemu-kvm with wsh patch 0143 and OpenBIOS patch 0040: older packages make Solaris panic at boot with more), 512 MB with the Sun PROM, which probes eight banks of 64 MB. Sizes that aren't a multiple of 64 MB lose the rest: OpenBIOS lists memory in banks of 64 MB. The CPU model follows the machine and BIOS (see [Processors](/reference/processors/)).
 - **Disk** — sparc: SCSI bus only. sparc64: the built-in IDE (see [the sparc64 profile](#the-sparc64-profile));
-  OpenBIOS can't boot from SCSI or virtio.
-- **CD-ROM** — sparc: SCSI. sparc64: IDE (`ide2`).
-- **Network** — `lance` (sparc; built into the machine, not hot-pluggable, one per VM, with the MAC address of `net0`) or `sunhme` (sparc64). See [Network device](/reference/netdev/).
+  OpenBIOS can't boot from SCSI or virtio. sun4v-ldom: virtual disks on SCSI (`scsi0`).
+- **CD-ROM** — sparc: SCSI. sparc64: IDE (`ide2`); sun4v-ldom: `scsi1`.
+- **Network** — `lance` (sparc; built into the machine, not hot-pluggable, one per VM, with the MAC address of `net0`) or `sunhme` (sparc64). See [Network device](/reference/netdev/). A sparc VM's generated MAC address starts with Sun's `08:00:20`: the Sun PROMs' network self-test drops frames from an address whose first byte is `80` or higher (PVE's usual `BC:24:11`), so `boot net` fails with "Did not receive expected loopback packet" (a real Sun would too). An older VM keeps its address; give it a Sun one if it boots from the network with a Sun PROM.
 - **Display** — sparc: `cg3` (preferred) or `tcx` framebuffer; sparc64: standard VGA (`std`) with a PS/2 keyboard, or the Ultra 5/10's ATI Rage Pro (`ati`) with a Sun keyboard and mouse, for Solaris with X (see [The ATI Rage Pro on sun4u](#the-ati-rage-pro-on-sun4u)). A serial console is also available (see [Display](/reference/display/) and [Serial port](/reference/serial/)). Solaris only runs X on TCX when it was installed with the TCX attached or has the TCX packages added, and a change of framebuffer needs a reconfigure boot; see [cg3 or TCX](#cg3-or-tcx).
 - **Audio** — SS-5 only: its built-in CS4231 (`audio0: device=cs4231,driver=none`), playback only.
   Not on SS-10/SS-20 or sparc64, and not heard in the web console; see [Sound on the SS-5](#sound-on-the-ss-5).
