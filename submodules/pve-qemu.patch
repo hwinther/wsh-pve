@@ -31314,7 +31314,7 @@ index 0000000..c078253
 + }
 diff --git a/debian/patches/wsh/0215-target-sparc-halt-the-CPU-in-the-Linux-2.2-to-2.6-id.patch b/debian/patches/wsh/0215-target-sparc-halt-the-CPU-in-the-Linux-2.2-to-2.6-id.patch
 new file mode 100644
-index 0000000..e085621
+index 0000000..a84aba9
 --- /dev/null
 +++ b/debian/patches/wsh/0215-target-sparc-halt-the-CPU-in-the-Linux-2.2-to-2.6-id.patch
 @@ -0,0 +1,900 @@
@@ -32220,7 +32220,7 @@ index 0000000..e085621
 +     /* call disp30, or call %rs1 (jmpl %rs1 + %g0 or + 0, %o7) */
 diff --git a/debian/patches/wsh/0216-hw-sparc-sun4m-add-the-linux-idle-option-on-by-defau.patch b/debian/patches/wsh/0216-hw-sparc-sun4m-add-the-linux-idle-option-on-by-defau.patch
 new file mode 100644
-index 0000000..6b4d77f
+index 0000000..f8f85c5
 --- /dev/null
 +++ b/debian/patches/wsh/0216-hw-sparc-sun4m-add-the-linux-idle-option-on-by-defau.patch
 @@ -0,0 +1,62 @@
@@ -32288,7 +32288,7 @@ index 0000000..6b4d77f
 + static void ss5_class_init(ObjectClass *oc, const void *data)
 diff --git a/debian/patches/wsh/0217-tests-qtest-test-the-Linux-2.2-to-2.6-idle-halts-on.patch b/debian/patches/wsh/0217-tests-qtest-test-the-Linux-2.2-to-2.6-idle-halts-on.patch
 new file mode 100644
-index 0000000..fe1d4ac
+index 0000000..b1fbb10
 --- /dev/null
 +++ b/debian/patches/wsh/0217-tests-qtest-test-the-Linux-2.2-to-2.6-idle-halts-on.patch
 @@ -0,0 +1,614 @@
