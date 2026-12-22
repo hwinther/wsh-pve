@@ -9371,7 +9371,11 @@ as virtual disks with `cfg-handle` N (the guest's disk N; no SCSI controller), t
 serial port. Refused with a message: other displays, `serial1`-`3`, `audio0`, IDE/SATA/virtio/EFI/TPM
 disks and floppies, other NIC models, the guest agent, `cpu`, `vcpus`, another `bios`; `vnet` on
 any other machine. No boot letter: the firmware boots `disk` and stops at its `0 >` prompt when that
-has nothing to boot; `boot cdrom` there starts the CD. The web UI doesn't offer the machine yet
+has nothing to boot; `boot cdrom` there starts the CD. A virtual disk has no removable medium (QEMU's `sun4v-vdisk`
+needs a backend): an empty CD-ROM drive (`scsiN: none,media=cdrom`, what `lab.py install` leaves
+after ejecting the DVD) is left off the command line, and a medium put in or taken out while the VM
+runs stays pending until the next start (wsh-pve#798: before, the VM didn't start, `drive property
+not set`). The web UI doesn't offer the machine yet
 (pve-manager unchanged): set `machine: sun4v-ldom` and `net0: vnet=...` through `qm set` or the API.
 
 **Measured** (2026-12-19, the lab image, `scenarios/solaris10-install-sparc64.py MACHINE=sun4v-ldom`
@@ -9387,9 +9391,13 @@ and `sparc64-boot-disk.py`, Solaris 10 1/13 from its DVD, one guest at a time on
 | Boot, 4 CPUs, 4096 MB | `console login:` after 101 s, `Memory size: 4096 Megabytes` |
 | Boot, 4 CPUs, 4608 and 6144 MB | **fails**: the firmware can't claim the kernel's ranges (`Ignoring failed claim for va 1000000 ...`), then `panic: boot_mapin(): No pp for pfnum = 3d62c` (6144) or `MMU miss: no translation for 0` (4608). With OpenBIOS patches 0014 and 0015 (sun4u's fixes for RAM above 4 GB) added to the sun4v build: the same. The machine's author tested 1-4 GB; qemu-server allows 4096 MB at most |
 
-Not done here: the install through PVE (`lab.py install sol10-sun4v-ldom`) needs a published
-package with `wsh/0325`; Solaris 11 (not tried); a qtest (the machine needs an ELF firmware even
-under qtest).
+Through PVE (2026-12-22, `lab.py install sol10-sun4v-ldom --check`, pve-qemu-kvm 11.1.3-4+wsh89,
+qemu-server 9.2.26+wsh6 with the empty CD-ROM fix above): passed in 49.9 min (install 38.2, the
+first boot 8.3, `--check` 2.8), `vnet0` static with its default router; the installed disk also
+boots with 1024 MB and pings the router. Before the fix the first boot failed (wsh-pve#798).
+
+Not done here: Solaris 11 (not tried); a qtest (the machine needs an ELF firmware even under
+qtest).
 
 ## TCI (QEMU's TCG interpreter)
 

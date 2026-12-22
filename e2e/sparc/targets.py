@@ -1178,7 +1178,13 @@ TARGETS = {
         "dhcp_note": "router and name servers from the DHCP server; the host name from the server, else as installed (/etc/nodename)",
         "dhcp_check": {"commands": "r=`/sbin/dhcpinfo -i vnet0 Router`; echo router=$r; ping $r 30",
                        "expect": [r"<[A-Z0-9,]*\bDHCP\b", r"(?m)^router=\d+\.\d+\.\d+\.\d+", r"is alive"]},
-        "minutes": 55,  # install 44 (2 CPUs), the first boot ~5, --check ~5; not yet run through PVE
+        # 49.9 min through PVE (install 38.2, the first boot 8.3, --check 2.8), one guest at a time
+        "minutes": 50,
+        "tested": {"date": "2026-12-22",
+                   "packages": {"pve-qemu-kvm": "11.1.3-4+wsh89",
+                                "qemu-server": "9.2.26+wsh6 + the empty sun4v-ldom CD-ROM fix (wsh-pve#798)",
+                                "wsh-lab": "0.170"},
+                   "with": "--check, static address; afterwards vnet0 pinged its default router"},
     },
     # Solaris 9 9/05 and 8 2/02 on sun4u: the Web Start installs of sol9-ss5/sol8-ss5
     # (solaris-webstart-serial.py) with the IDE disk (c0t0d0) and its sun4u answers (64-bit and 32-bit
