@@ -6953,11 +6953,34 @@ an older Tribblix on sun4u (`no nucleus hblk8`, fixed by 0003). Lab, QEMU starte
     from the command to QEMU's exit on a copy of the installed ZFS disk, and the next boot came up
     normally with `zpool status -x`: all pools healthy (2 of 2). The install target powers off
     three times (after the install, the first boot and the check), so `poweroff` in
-    `_tribblix.power_off()` would save about 25-30 of its 257 minutes. Not changed yet: not run
-    through PVE.
+    `_tribblix.power_off()` saves about 25-30 of its 257 minutes. Through PVE on 2026-12-22
+    (pve-qemu-kvm 11.1.3-4+wsh91, qemu-server 9.2.26+wsh8, `lab.py boot-test tribblix-m34-sun4u
+    --keep` of the stored disk, then `tribblix-boot-disk.py --pve` on the same VM): `sync;
+    poweroff` ended QEMU (exit 0) 34 s and 28 s after the command, login 342 s and 337 s after the
+    start, and the boot after the `poweroff` found `zpool status -x`: all pools are healthy, `rpool`
+    ONLINE with 0 read, write and checksum errors, no FMA events (`fmdump` empty). Since then
+    `_tribblix.power_off()` sends `sync; poweroff`. `sparc64-reboot.py GUEST=tribblix` still uses
+    `init 5` for its final power-off (not changed, not measured again).
+  - The SMF import itself is not changed: 31-38 minutes on each first boot and every live CD boot,
+    ~23 s a manifest under TCG. No clean fix found: copying the live CD's imported repository into
+    the new root carries the live CD's instance states, and a pre-built repository would be
+    Tribblix's side.
   - Not tried: skipping the installed system's import by copying the live CD's imported
     repository (`/etc/svc/repository.db`) into the new root (it carries the live CD's state, so it
     needs a check of what differs), or a live CD whose repository is pre-built (Tribblix's side).
+- **The hung `init 5`, again (2026-12-20).** The weekly install matrix's `boot-test
+  tribblix-m34-sun4u` (run 50631174711, pve-qemu-kvm 11.1.3-4+wsh85, the stored ZFS disk) logged in
+  after 333 s and its commands passed. `init 5` then printed `69 system services are now being
+  stopped` and `syslogd: going down on signal 15`, and nothing more until the scenario's 1800 s
+  wait ran out. The registers `_tribblix.power_off()` saved put the CPU at `0x10621c8`, the
+  `jmpl %g1, %o7` in the idle loop that `wsh/0042` halts on ("Idle"). `%pil` was 0, `PSTATE.IE`
+  was set and `%tl` was 0, so the kernel was idle with nothing runnable. The UFS first boot's hang
+  in 2026-11 looked the same on the console (its registers weren't kept). The same signs were seen before `wsh/0036` fixed the lost tick:
+  nothing runnable, and no clock interrupt to wake a sleeper. Whether this is a lost tick, a lost
+  wakeup or a stop method that waits for something that never comes is not known: `info
+  registers` shows neither `%softint` nor `%tick_cmpr`, and the run kept no `-d int` log. How
+  often it happens in the weekly runs was not counted. `poweroff` skips the SMF shutdown, which is
+  where it hangs.
 - **The package set:** the live CD's package catalogue names older versions than the CD carries
   (the base overlay asks for `TRIBcurl.8.12.1.1.zap`, `/pkgs` has `TRIBcurl.8.19.0.0.zap`). With a
   network the installer fetched those packages from pkgs.tribblix.org (some downloads failed with
@@ -7645,10 +7668,16 @@ German after `b` within 120 s) and fails the same way, alone, with the package's
 0041 (not investigated). `nb111-reboot-bootstr-sparc64` now prints `Rebooting with command: boot
 netbsd` and passes as before.
 
-Not run: Solaris 8's own `reboot -- disk:b` into its mini-root (the `sol8-sun4u` install target
-through PVE keeps `auto-boot?` false and `boot disk:b` at `0 >` until a package carries 0041; with
-it, the target can drop `prom_env` and `solaris-webstart-serial.py` has to accept the firmware
-booting the mini-root itself, as it does for the SS-5 PROM); `auto-boot?` false with a bootspec
+Solaris 8's own reboot into its mini-root, through PVE with the published 11.1.3-4+wsh91
+(2026-12-22, `pve_matrix.py install --only install-sol8-sun4u --reinstall sol8-sun4u`, the target
+without `prom_env` since #812): passed. 1 s after the banner `Rebooting with command: boot
+/pci@1f,0/pci@1,1/ide@3/disk@0,0:b`, and the mini-root's `SunOS Release 5.8` 14 s later, with
+nothing typed at a prompt and no power cycle. The whole install took 36.6 min: install 30.0,
+first boot 4.0, `--check` 2.2, 2 resets. The two runs of 2026-11-19 (11.1.3-2+wsh23, before 0030: a power cycle for the
+mini-root) took 53-57 min; this run is not a like-for-like comparison of the reboot path alone.
+`nb111-reboot-bootstr-sparc64` expects `Rebooting with command: boot netbsd` since #812 (passed in
+the lab image with 11.1.3-4+wsh91: the banner 10 s after `reboot -- netbsd`, login again 22 s
+later). Not run: `auto-boot?` false with a bootspec
 (the code path is the unchanged `auto-boot? if`); sparc32 (its romvec reboot is separate code,
 "Known gaps"); OpenBSD and Linux with a bootspec.
 

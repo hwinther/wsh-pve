@@ -241,29 +241,27 @@ merged; what is left of them is item 2 under "Next".
    guests"); and sun4v/`niagara` (hypervisor `cpu_yield`), out of scope.
 2. **Solaris and Tribblix on sun4u, what is left.** Both install through `lab.py install`
    (`sol251-sun4u`, `sol26-sun4u`, `sol7-sun4u` to `sol10-sun4u`, `tribblix-m34-sun4u`; 2.6 and 2.5.1
-   with pve-qemu-kvm 11.1.3-4+wsh15 or later, openbios 0036-0039, Done). Open:
-   - after the firmware reboot (Done): Tribblix's `reboot` and `init 6` come back to login (lab,
-     2026-11-28; `sparc64-reboot.py GUEST=tribblix`); the reboot's boot string is kept by
-     OpenBIOS 0041 (in review: the firmware boots it after the reset when `auto-boot?` is true;
-     NetBSD and Solaris 10 verified in the lab). Once a package carries 0041: give the `sparc64`
-     matrix case `nb111-reboot-bootstr-sparc64` an `EXPECT` for `Rebooting with command: boot
-     netbsd`, and try `sol8-sun4u` without `prom_env` (its mini-root reboot;
-     `solaris-webstart-serial.py` then has to wait for the firmware to boot `disk:b`, as it does
-     for the SS-5 PROM);
-   - Tribblix: a UFS install (`ROOT_FS=ufs`) installs (97 minutes) and boots in the lab (first
-     boot 41 minutes to login, later boots 8-9; no EIO reports, so no ZFS cap needed), but its
-     first `init 5` hung once (no output for 30 minutes; the next ones finished): not
-     understood, not through PVE, so the target stays with ZFS. Shorter runs: `poweroff`
-     instead of `init 5` in `_tribblix.power_off()` (93 s instead of 10-13 minutes, pool healthy
-     afterwards; ~25-30 minutes of the target's 257) is measured but not switched; the SMF import
-     (31-38 minutes on each first boot and every live CD boot) is the rest. The ZFS root's DEGRADED disk is
-     explained (not QEMU, not `wsh/0135`'s kind): illumos ZFS aggregates I/O up to 1 MB and `dad`
-     refuses bufs over 128 KB with `EINVAL`; the install and first-boot scenarios cap
-     `zfs_vdev_aggregation_limit` at 128 KB (SPARC.md, "The DEGRADED disk"); an illumos fix is
-     not reported; the installer phase took 38 minutes with the cap in the lab (48-64 before); the
-     stored disk predates the cap until it is reinstalled;
-     the live CD's package catalogue is older than its packages (a Tribblix issue); 257 minutes
-     through PVE, too long for the weekly install matrix, so it stays out of it.
+   with pve-qemu-kvm 11.1.3-4+wsh15 or later, openbios 0036-0039, Done). Done in #812 (2026-12-22):
+   the `sparc64` matrix case `nb111-reboot-bootstr-sparc64` expects `Rebooting with command: boot
+   netbsd` (openbios 0041, published since 11.1.3-4+wsh38); `sol8-sun4u` has no `prom_env` any more
+   (the firmware boots the mini-root's slice from Solaris's reboot string, `solaris-webstart-serial.py`
+   waits for it as for the SS-5 PROM); `_tribblix.power_off()` uses `poweroff` instead of `init 5`
+   (28-34 s through PVE, pool healthy on the next boot; the stored disk's boot test 6.6 minutes
+   instead of 26), which also takes the weekly boot test past the `init 5` that hung on 2026-12-20.
+   Open:
+   - the hung `init 5` (a UFS first boot in 2026-11, the stored ZFS disk's weekly boot test on
+     2026-12-20): the CPU sits in the idle loop with nothing runnable, as before `wsh/0036` fixed the
+     lost tick; not understood (no `%softint`/`%tick_cmpr` or `-d int` from a hung run). `poweroff`
+     avoids it; the UFS install target waits on it;
+   - the SMF import (31-38 minutes on each first boot and every live CD boot): measured, no clean
+     fix (SPARC.md, "Where the time goes");
+   - the ZFS root's DEGRADED disk is explained (not QEMU, not `wsh/0135`'s kind): illumos ZFS
+     aggregates I/O up to 1 MB and `dad` refuses bufs over 128 KB with `EINVAL`; the install and
+     first-boot scenarios cap `zfs_vdev_aggregation_limit` at 128 KB (SPARC.md, "The DEGRADED disk");
+     an illumos fix is not reported; the stored disk predates the cap until it is reinstalled;
+   - the live CD's package catalogue is older than its packages (a Tribblix issue); the install
+     (257 minutes through PVE before `poweroff`, about 25-30 less with it) stays out of the weekly
+     install matrix.
    Details: `submodules/SPARC.md`, "Solaris on sun4u" and "Tribblix on sun4u".
 3. **Solaris 10/11 on `niagara`: measured, parked as a demonstration.** Reproduced on the
    published 11.1.3 without a QEMU patch: Solaris 10 1/13 reaches its text installer ("Identify
