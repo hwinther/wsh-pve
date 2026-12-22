@@ -48,6 +48,8 @@ services:
   fakenet:
     build:
       context: test
+      additional_contexts:
+        relay: ../packages/wsh-retronet/lib
     image: retronet-testkit:${RETRONET_TAG:-local}
     # DNS, a BBS for the modem's whitelisted number, and the Wayback stand-in
     command: >-
@@ -114,6 +116,7 @@ services:
       context: test/guest
       additional_contexts:
         dialup: ../e2e/dialup
+        relay: ../packages/wsh-retronet/lib
     image: retronet-guest:${RETRONET_TAG:-local}
     network_mode: none
     volumes:

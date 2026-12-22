@@ -61,6 +61,41 @@ timeout 5 $cmd || true
 wait "$qemu" || true
 kill "$modem" 2> /dev/null || true
 check "AT through the relay comes back as OK (AT) ($(cat /tmp/serial.out))" grep -q 'OK (AT)' /tmp/serial.out
+check "the relay is /usr/lib/wsh-retronet/modem-relay, executable" test -x /usr/lib/wsh-retronet/modem-relay
+# QEMU with modemctl while the guest holds DTR low: every connection is hung up at once. The relay
+# keeps trying and never calls the modem.
+rm -f /run/wsh-retro/modem/modem.sock /var/run/qemu-server/900.serial0
+socat UNIX-LISTEN:/run/wsh-retro/modem/modem.sock,fork SYSTEM:'echo call >> /tmp/modem-calls' &
+modem=$!
+socat UNIX-LISTEN:/var/run/qemu-server/900.serial0,fork SYSTEM:'echo x >> /tmp/qemu-calls' &
+qemu=$!
+: > /tmp/modem-calls
+: > /tmp/qemu-calls
+sleep 0.5
+# shellcheck disable=SC2086 # the unit's word splitting
+timeout 2 $cmd || true
+kill "$qemu" "$modem" 2> /dev/null || true
+wait "$qemu" "$modem" 2> /dev/null || true
+check "DTR low: the relay keeps trying ($(wc -l < /tmp/qemu-calls) connections in 2 s)" test "$(wc -l < /tmp/qemu-calls)" -ge 3
+check "DTR low: the modem gets no call" test ! -s /tmp/modem-calls
+# The guest hangs up during a call: QEMU closes the connection; the relay closes the modem's.
+rm -f /run/wsh-retro/modem/modem.sock /var/run/qemu-server/900.serial0
+printf '#!/bin/sh\ncat > /tmp/modem-got\necho closed >> /tmp/modem-got\n' > /tmp/modem2.sh
+chmod +x /tmp/modem2.sh
+socat UNIX-LISTEN:/run/wsh-retro/modem/modem.sock EXEC:/tmp/modem2.sh &
+modem=$!
+(printf 'ATDT5552\r'; sleep 1) | socat - UNIX-LISTEN:/var/run/qemu-server/900.serial0 > /dev/null &
+qemu=$!
+sleep 0.5
+# shellcheck disable=SC2086 # the unit's word splitting
+$cmd &
+relay=$!
+wait "$qemu" || true
+sleep 2
+kill "$relay" 2> /dev/null || true
+kill "$modem" 2> /dev/null || true
+check "hang-up: the modem got the call and then its end ($(tr '\r' ' ' < /tmp/modem-got | tr '\n' ' '))" \
+	sh -c 'grep -q ATDT5552 /tmp/modem-got && grep -q closed /tmp/modem-got'
 
 step "The command, against stand-ins"
 stubs=/tmp/stubs
@@ -91,6 +126,7 @@ case "$c \$1" in
 	102) printf 'name: dos\nmemory: 64\n' ;;
 	103) printf 'name: sol\nserial0: socket\nvga: serial0\n' ;;
 	104) printf 'name: tty\nserial0: /dev/ttyS0\n' ;;
+	105) printf 'name: dos2\nserial0: socket\n' ;;
 	*) exit 2 ;;
 	esac ;;
 "ip link") [ "\$4" = vmbr99 ] || [ "\$4" = vmbr98 ] || [ "\$4" = vmbr0 ] || exit 1 ;;
@@ -172,11 +208,23 @@ run line 102
 check "line: serial0 socket for a VM without a serial port" grep -qx 'qm set 102 --serial0 socket' "$log"
 check "line: the relay is enabled and (re)started" sh -c "grep -qx 'systemctl enable wsh-retronet-modem@102.service' $log && grep -qx 'systemctl restart wsh-retronet-modem@102.service' $log"
 check "line: no settings file for the defaults" test ! -e /etc/wsh-retro/modem-102.env
+check "line: no modemctl with this (stock) qemu-server" sh -c "! grep -q modemctl $log"
 check "line refuses the VM's console port" sh -c "! PATH=$stubs:\$PATH /usr/sbin/wsh-retronet line 103 2>/dev/null"
 : > "$log"
 run line 103 --serial serial1 --tcp 192.0.2.10:2323
 check "line --serial --tcp: the settings file" sh -c "grep -qx SERIAL=serial1 /etc/wsh-retro/modem-103.env && grep -qx MODEM=TCP:192.0.2.10:2323 /etc/wsh-retro/modem-103.env"
 check "line refuses a port that isn't a socket" sh -c "! PATH=$stubs:\$PATH /usr/sbin/wsh-retronet line 104 2>/dev/null"
+# the wsh-pve qemu-server, which knows socket,modemctl=1
+echo "modemctl => {" > /tmp/Serial.pm
+: > "$log"
+WSH_RETRONET_QS_SERIAL=/tmp/Serial.pm run line 102
+check "line with the wsh-pve qemu-server: serial0 socket,modemctl=1" grep -qx 'qm set 102 --serial0 socket,modemctl=1' "$log"
+: > "$log"
+WSH_RETRONET_QS_SERIAL=/tmp/Serial.pm run line 105
+check "... and an existing 'serial0: socket' gets modemctl=1" grep -qx 'qm set 105 --serial0 socket,modemctl=1' "$log"
+: > "$log"
+WSH_RETRONET_QS_SERIAL=/tmp/Serial.pm run line 102 --no-modemctl
+check "line --no-modemctl: plain socket" grep -qx 'qm set 102 --serial0 socket' "$log"
 run status > /tmp/status
 sed 's/^/#   /' /tmp/status
 check "status lists the gateway" grep -q 'CT 900' /tmp/status

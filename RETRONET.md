@@ -336,6 +336,69 @@ Decided:
   synthetic dataset of made-up pages, which the test replays with the cache offline. A real warmed
   store stays on the owner's gateways and moves between them with `export` and `import`.
 
+## Modem control lines: the guest's hang-up
+
+Found on the node (2026-12-18): a terminal call survived the guest's hang-up, because a terminal
+program hangs up by dropping DTR and the modem control lines did not cross the relay's socket; the
+next call failed with Windows error 630. Fixed 2026-12-22:
+
+- **QEMU: `modemctl` on socket chardevs**, LEMU's port of Darrin M. Gorski's unmerged qemu-devel
+  patch (pve-qemu `wsh/0520`, author kept, `Origin:` the LEMU commit). With `modemctl=on` the guest
+  lowering DTR hangs up the connected peer, QEMU refuses new peers while DTR stays low, and DCD
+  shows whether a peer is connected. It is LEMU code: it may go back to LEMU, never to QEMU.
+- **QEMU: `modemctl-wait`** (ours, `wsh/0521`): a peer that connects while DTR is low stays and
+  waits for the guest instead of being hung up. Without it a relay can only poll, and what the guest
+  sends right after raising DTR (pppd's and Windows' `ATZ`) is lost until the next poll connects.
+  DTR going from high to low still hangs up; other writes to the modem control register while DTR
+  stays low do not (LEMU hangs up on each of them, and Linux's 8250 driver makes several while it
+  opens the port: with those hang-ups the tiny guest's calls failed). qtest `serial-modemctl-test`
+  (`wsh/0522`) covers both.
+- **qemu-server: `serialN: socket,modemctl=1`** (`PVE::QemuServer::Serial`, with the `bbs` value
+  below) starts QEMU with `modemctl=on,modemctl-wait=on`: the socket's peer is a program on the node
+  (the relay, or `qm terminal`). Everything that treated `socket` specially (`qm terminal`, migration, the permission
+  checks) takes `socket,modemctl=1` as a socket.
+- **The relay waits for the guest.** `wsh-retronet-modem@.service` runs
+  `/usr/lib/wsh-retronet/modem-relay` instead of a bare `socat`: it connects to the VM's port and
+  connects the modem only when the guest's first byte comes. When the guest drops DTR during a call,
+  QEMU closes the connection, the relay closes the modem's, atduck ends the call, and the relay
+  connects again (after 0.25 s) to wait for the next one. Without modemctl (stock qemu-server) the
+  line behaves as before.
+- **`line` sets `socket,modemctl=1`** when qemu-server knows it (the wsh-pve qemu-server), also on a
+  port that was plain `socket`; `--no-modemctl` keeps a plain socket. The package still depends on
+  stock packages only.
+
+Tested: the qtest (DTR low refuses, DTR up connects with DCD, DTR drop hangs up, without modemctl
+nothing changes; with modemctl-wait the waiting peer gets the guest's first byte and is still hung
+up on DTR drop). The gateway's hermetic test: a stand-in for QEMU's socket (DTR low: atduck sees no
+call; DTR up: `ATZ` on the waiting connection, a call to the whitelisted BBS, which `ss` in the
+gateway sees up; the stand-in's hang-up ends that BBS connection on the gateway), the TCP listener
+(a caller that just closes the connection ends its BBS call), and, with `MODEMCTL_QEMU_DIR` set to a
+pve-qemu build, the tiny QEMU guest with `modemctl=on,modemctl-wait=on`: PPP and the page, then a
+terminal call to the BBS, its port closed (DTR drops) and `OK` on the next open (run by hand
+2026-12-22; CI has Debian's QEMU, without modemctl, and skips it). The package test: the relay against fake QEMU and modem sockets, `line` with and without
+modemctl. Not verified: a Windows terminal program (HyperTerminal's Disconnect) through a node with
+the new packages.
+
+The other way round, the modem's carrier, does not cross yet: when the BBS ends the call, atduck
+says `NO CARRIER` on the line but the guest's DCD stays on (it shows that the relay is connected).
+
+## The bbs chardev (not part of the retro net)
+
+LEMU's `bbs` chardev gives the guest's terminal program a `lemu>` command line with ZMODEM, YMODEM,
+XMODEM and Kermit to a host folder, telnet out and `ATDT host:port` (pve-qemu `wsh/0523`-`0528`,
+author kept; qtest `serial-bbs-test`, `wsh/0529`). qemu-server offers it as
+`serialN: bbs[,dir=<storage>][,net=1][,baud=1][,rtscts=0|1][,xonxoff=1]`:
+
+- **`net` is off unless set**, and only root may set it: QEMU's default is on, and its telnet
+  connections come from the node itself, outside the VM's network, its firewall and the retro net's
+  egress filter.
+- **`ssh-keys` is never offered** (qemu-server always passes `ssh-keys=off`; it would use the node
+  root's keys). pve-qemu configures with `--disable-libssh`, so `ssh` is compiled out anyway.
+- **`dir` is a storage, not a path:** the folder is `bbs/<vmid>` under the path of that storage
+  (dir, NFS, CIFS, CephFS ...), made with mode 0700 when the VM starts; a storage without a path
+  or a disabled one is refused. A user other than root needs `Datastore.AllocateSpace` on it. With a
+  folder on a local storage the VM counts as having a local resource for migration.
+
 ## The ISP era (planned, not started)
 
 Written 2026-12-19. A plan only: nothing here is started, and the stages above stay as they are.
@@ -382,11 +445,10 @@ beside the retro subnet.
 
 ## Open
 
-- A terminal call (the BBS on 5552, `modem_telnet`) survives the guest's hang-up: DTR does not cross
-  the relay's socket, so the modem stays connected and the next call fails (Windows error 630) until
-  `+++`/`ATH` or a relay restart. Fix in the relay (carry DTR, e.g. hang up when the guest's serial
-  port closes or its modem control lines drop) or in atduck (an idle timeout on terminal calls).
-  Found 2026-12-18 with Windows 98 SE and HyperTerminal; PPP calls are not affected.
+- A terminal call survives the guest's hang-up on a node without the wsh-pve qemu-server and QEMU
+  (no `modemctl`): type `+++` and `ATH` first. Fixed with them (see "Modem control lines"); a Windows
+  terminal program through a node with the new packages is not verified yet. The modem's carrier
+  (`NO CARRIER` from the far end) does not reach the guest's DCD.
 - More guest dialers: Windows 95, NT 4 and XP, and the numbers 5557, 5559 and 5560 from a guest
   (Windows 98 SE on 5555, through `line` on a node, and by NIC on an OVS retro bridge, passed
   2026-12-18).

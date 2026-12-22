@@ -1,21 +1,33 @@
 #!/bin/sh
 # The dial-up guest as a VM on a node: QEMU with COM1 on a UNIX socket (what "serial0: socket" gives
-# a Proxmox VE VM), and the node's relay, the command of wsh-retronet-modem@.service (packages/wsh-retronet), from
-# that socket to the gateway's modem socket (/run/wsh-retro/modem, a shared volume here). Prints the
-# guest's results; exit code 0 when the guest got an address from the pool and fetched the page.
+# a Proxmox VE VM), and the node's relay, modem-relay as wsh-retronet-modem@.service runs it
+# (packages/wsh-retronet), from that socket to the gateway's modem socket (/run/wsh-retro/modem, a
+# shared volume here). Debian's QEMU has no modemctl, so the line stays up as with a plain
+# "serial0: socket". Prints the guest's results; exit code 0 when the guest got an address from the
+# pool and fetched the page.
 set -u
 SOCK=/run/wsh-retro/modem/modem.sock
 rm -f /tmp/serial0 /tmp/console.log
 accel=tcg; [ -w /dev/kvm ] && accel=kvm
-timeout 300 qemu-system-x86_64 -accel $accel -m 256 -display none -no-reboot -nic none \
-  -chardev socket,id=serial0,path=/tmp/serial0,server=on,wait=off -device isa-serial,chardev=serial0 \
+# MODEMCTL=1 (a QEMU with modemctl, e.g. pve-qemu's; QEMU= its path): the port carries DTR, and the
+# guest makes a terminal call to BBS (with BANNER) after the PPP call and hangs it up by closing it
+modemctl='' bbs='' firmware=''
+if [ "${MODEMCTL:-0}" = 1 ]; then
+  modemctl=,modemctl=on,modemctl-wait=on
+  bbs="dial.bbs=${BBS:?} dial.banner=${BANNER:?}"
+fi
+# a QEMU from a build directory finds its firmware in pc-bios/ beside it
+[ -n "${QEMU:-}" ] && [ -d "${QEMU%/*}/pc-bios" ] && firmware="-L ${QEMU%/*}/pc-bios"
+# shellcheck disable=SC2086 # $firmware is empty or two words
+timeout 300 "${QEMU:-qemu-system-x86_64}" $firmware -accel $accel -m 256 -display none -no-reboot -nic none \
+  -chardev socket,id=serial0,path=/tmp/serial0,server=on,wait=off$modemctl -device isa-serial,chardev=serial0 \
   -chardev file,id=con,path=/tmp/console.log -device isa-serial,chardev=con \
   -kernel /guest/vmlinuz -initrd /guest/initrd.gz \
-  -append "console=ttyS1 quiet panic=-1 dial.num=${NUM:-5555} dial.url=${URL:?} dial.expect=${EXPECT:?} dial.pool=${POOL:?} dial.gw=${GW:?}" &
+  -append "console=ttyS1 quiet panic=-1 dial.num=${NUM:-5555} dial.url=${URL:?} dial.expect=${EXPECT:?} dial.pool=${POOL:?} dial.gw=${GW:?} $bbs" &
 qemu=$!
 i=0; while [ ! -S /tmp/serial0 ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done
 # the relay on the node
-socat UNIX-CONNECT:/tmp/serial0 "UNIX-CONNECT:$SOCK" &
+modem-relay /tmp/serial0 "UNIX-CONNECT:$SOCK" &
 relay=$!
 s=$(date +%s)
 wait $qemu
@@ -25,4 +37,5 @@ grep '^GUEST:' /tmp/console.log | sed 's/^/# /'
 grep -q '^GUEST: ADDRESS-IN-POOL yes' /tmp/console.log \
   && grep -q '^GUEST: PEER-IS-GATEWAY yes' /tmp/console.log \
   && grep -q '^GUEST: DNS-IS-GATEWAY yes' /tmp/console.log \
-  && grep -q '^GUEST: FETCH OK' /tmp/console.log
+  && grep -q '^GUEST: FETCH OK' /tmp/console.log \
+  && { [ -z "$bbs" ] || { grep -q '^GUEST: BBS CONNECTED' /tmp/console.log && grep -q '^GUEST: BBS REDIAL OK' /tmp/console.log; }; }

@@ -46,7 +46,7 @@ index 978205f3..cb5170aa 100644
 +# made in postinst, which creates the directory itself on first installation.
 +d     /run/wsh-dbus-display    0750 root wsh-display -   -
 diff --git a/src/PVE/API2/Qemu.pm b/src/PVE/API2/Qemu.pm
-index acb46375..c527026d 100644
+index acb46375..49bfc995 100644
 --- a/src/PVE/API2/Qemu.pm
 +++ b/src/PVE/API2/Qemu.pm
 @@ -245,6 +245,8 @@ my $check_drive_param = sub {
@@ -143,7 +143,23 @@ index acb46375..c527026d 100644
  
                  # TODO PVE 9 - consider disallowing setting an explicit format for managed volumes.
                  if ($disk->{format} && $disk->{format} ne $volume_format) {
-@@ -1515,6 +1565,21 @@ __PACKAGE__->register_method({
+@@ -990,12 +1040,9 @@ my $check_vm_create_serial_perm = sub {
+ 
+     foreach my $opt (keys %{$param}) {
+         next if $opt !~ m/^serial\d+$/;
+-
+-        if ($param->{$opt} eq 'socket') {
+-            $rpcenv->check_vm_perm($authuser, $vmid, $pool, ['VM.Config.HWType']);
+-        } else {
+-            die "only root can set '$opt' config for real devices\n";
+-        }
++        PVE::QemuServer::Serial::check_perm(
++            $rpcenv, $authuser, $vmid, $pool, $opt, $param->{$opt},
++        );
+     }
+ 
+     return 1;
+@@ -1515,6 +1562,21 @@ __PACKAGE__->register_method({
              PVE::QemuServer::Network::add_random_macs($param);
          }
  
@@ -165,7 +181,7 @@ index acb46375..c527026d 100644
          my $emsg = $is_restore ? "unable to restore VM $vmid -" : "unable to create VM $vmid -";
  
          # 'force' only covers the VM that the checks above saw, not one created in the meantime, and
-@@ -1725,6 +1790,7 @@ __PACKAGE__->register_method({
+@@ -1725,6 +1787,7 @@ __PACKAGE__->register_method({
                      if (
                          (!defined($conf->{vmgenid}) || $conf->{vmgenid} eq '1')
                          && $arch ne 'aarch64'
@@ -173,7 +189,7 @@ index acb46375..c527026d 100644
                      ) {
                          $conf->{vmgenid} = PVE::QemuServer::generate_uuid();
                      }
-@@ -2403,8 +2469,10 @@ my $update_vm_api = sub {
+@@ -2403,8 +2466,10 @@ my $update_vm_api = sub {
  
      foreach my $opt (keys %$param) {
          if ($opt =~ m/^net(\d+)$/) {
@@ -186,7 +202,7 @@ index acb46375..c527026d 100644
              $param->{$opt} = PVE::QemuServer::Network::print_net($net);
          } elsif ($opt eq 'vmgenid') {
              if ($param->{$opt} eq '1') {
-@@ -2471,6 +2539,26 @@ my $update_vm_api = sub {
+@@ -2471,6 +2536,26 @@ my $update_vm_api = sub {
                  if $balloon && $balloon > $maxmem;
          }
  
@@ -213,7 +229,44 @@ index acb46375..c527026d 100644
          return $conf;
      };
  
-@@ -4845,8 +4933,8 @@ __PACKAGE__->register_method({
+@@ -2581,11 +2666,9 @@ my $update_vm_api = sub {
+                 PVE::QemuConfig->add_to_pending_delete($conf, $opt, $force);
+                 PVE::QemuConfig->write_config($vmid, $conf);
+             } elsif ($opt =~ m/^serial\d+$/) {
+-                if ($val eq 'socket') {
+-                    $rpcenv->check_vm_perm($authuser, $vmid, undef, ['VM.Config.HWType']);
+-                } elsif ($authuser ne 'root@pam') {
+-                    die "only root can delete '$opt' config for real devices\n";
+-                }
++                PVE::QemuServer::Serial::check_perm(
++                    $rpcenv, $authuser, $vmid, undef, $opt, $val, 'delete',
++                );
+                 PVE::QemuConfig->add_to_pending_delete($conf, $opt, $force);
+                 PVE::QemuConfig->write_config($vmid, $conf);
+             } elsif ($opt =~ m/^usb\d+$/) {
+@@ -2692,14 +2775,13 @@ my $update_vm_api = sub {
+                     }
+                 }
+             } elsif ($opt =~ m/^serial\d+/) {
+-                if (
+-                    (!defined($conf->{$opt}) || $conf->{$opt} eq 'socket')
+-                    && $param->{$opt} eq 'socket'
+-                ) {
+-                    $rpcenv->check_vm_perm($authuser, $vmid, undef, ['VM.Config.HWType']);
+-                } elsif ($authuser ne 'root@pam') {
+-                    die "only root can modify '$opt' config for real devices\n";
+-                }
++                # replacing a host device is root only, as is setting one
++                PVE::QemuServer::Serial::check_perm(
++                    $rpcenv, $authuser, $vmid, undef, $opt, $conf->{$opt}, 'modify',
++                ) if defined($conf->{$opt});
++                PVE::QemuServer::Serial::check_perm(
++                    $rpcenv, $authuser, $vmid, undef, $opt, $param->{$opt}, 'modify',
++                );
+                 $conf->{pending}->{$opt} = $param->{$opt};
+             } elsif ($opt eq 'vga') {
+                 my $vga = PVE::QemuServer::parse_vga($param->{$opt});
+@@ -4845,8 +4927,8 @@ __PACKAGE__->register_method({
                  # always change MAC! address
                  if ($opt =~ m/^net(\d+)$/) {
                      my $net = PVE::QemuServer::Network::parse_net($value);
@@ -224,6 +277,24 @@ index acb46375..c527026d 100644
                      $newconf->{$opt} = PVE::QemuServer::Network::print_net($net);
                  } elsif (PVE::QemuServer::is_valid_drivename($opt)) {
                      my $drive = PVE::QemuServer::parse_drive($opt, $value);
+diff --git a/src/PVE/CLI/qm.pm b/src/PVE/CLI/qm.pm
+index 0b109fc5..557f9aa3 100644
+--- a/src/PVE/CLI/qm.pm
++++ b/src/PVE/CLI/qm.pm
+@@ -836,10 +836,11 @@ __PACKAGE__->register_method({
+ 
+         if ($iface) {
+             die "serial interface '$iface' is not configured\n" if !$conf->{$iface};
+-            die "wrong serial type on interface '$iface'\n" if $conf->{$iface} ne 'socket';
++            die "wrong serial type on interface '$iface'\n"
++                if !PVE::QemuServer::Serial::is_socket($conf->{$iface});
+         } else {
+             foreach my $opt (qw(serial0 serial1 serial2 serial3)) {
+-                if ($conf->{$opt} && ($conf->{$opt} eq 'socket')) {
++                if (PVE::QemuServer::Serial::is_socket($conf->{$opt})) {
+                     $iface = $opt;
+                     last;
+                 }
 diff --git a/src/PVE/QemuConfig.pm b/src/PVE/QemuConfig.pm
 index 29a4b8b3..4a63a963 100644
 --- a/src/PVE/QemuConfig.pm
@@ -250,11 +321,43 @@ index 29a4b8b3..4a63a963 100644
      $conf->{'running-nets-host-mtu'} = $nets_host_mtu if $nets_host_mtu;
  
      return $statefile;
+diff --git a/src/PVE/QemuMigrate/Helpers.pm b/src/PVE/QemuMigrate/Helpers.pm
+index 466517da..c221ae28 100644
+--- a/src/PVE/QemuMigrate/Helpers.pm
++++ b/src/PVE/QemuMigrate/Helpers.pm
+@@ -12,6 +12,7 @@ use PVE::Mapping::PCI;
+ use PVE::Mapping::USB;
+ 
+ use PVE::QemuServer::Monitor qw(mon_cmd);
++use PVE::QemuServer::Serial;
+ use PVE::QemuServer::Virtiofs;
+ 
+ sub check_non_migratable_resources {
+@@ -103,8 +104,11 @@ sub check_local_resources {
+             $add_missing_mapping->('dir', $k, $entry->{dirid});
+             $mapped_res->{$k} = { name => $entry->{dirid} };
+         }
+-        # sockets are safe: they will recreated be on the target side post-migrate
+-        next if $k =~ m/^serial/ && ($conf->{$k} eq 'socket');
++        # sockets are safe: they will recreated be on the target side post-migrate; so is a bbs
++        # port without a folder or with one on a shared storage
++        next
++            if $k =~ m/^serial\d+$/
++            && PVE::QemuServer::Serial::is_migratable($conf->{$k});
+         push @loc_res, $k if $k =~ m/^(usb|hostpci|serial|parallel|virtiofs)\d+$/;
+     }
+ 
 diff --git a/src/PVE/QemuServer.pm b/src/PVE/QemuServer.pm
-index c17e309c..dd4e10fd 100644
+index c17e309c..fcc3b4d1 100644
 --- a/src/PVE/QemuServer.pm
 +++ b/src/PVE/QemuServer.pm
-@@ -104,6 +104,7 @@ use PVE::QemuServer::USB;
+@@ -99,11 +99,13 @@ use PVE::QemuServer::QMPHelpers
+ use PVE::QemuServer::QSD;
+ use PVE::QemuServer::RNG qw(parse_rng print_rng_device_commandline print_rng_object_commandline);
+ use PVE::QemuServer::RunState;
++use PVE::QemuServer::Serial;
+ use PVE::QemuServer::StateFile;
+ use PVE::QemuServer::USB;
  use PVE::QemuServer::Virtiofs qw(max_virtiofs start_all_virtiofsd);
  use PVE::QemuServer::VolumeChain;
  use PVE::QemuServer::DBusVMState;
@@ -262,7 +365,7 @@ index c17e309c..dd4e10fd 100644
  
  my $have_ha_config;
  eval {
-@@ -167,17 +168,21 @@ PVE::JSONSchema::register_format('pve-qm-watchdog', $watchdog_fmt);
+@@ -167,17 +169,21 @@ PVE::JSONSchema::register_format('pve-qm-watchdog', $watchdog_fmt);
  
  my $vga_fmt = {
      type => {
@@ -287,7 +390,7 @@ index c17e309c..dd4e10fd 100644
          type => 'integer',
          optional => 1,
          minimum => 4,
-@@ -192,6 +197,87 @@ my $vga_fmt = {
+@@ -192,6 +198,87 @@ my $vga_fmt = {
          enum => ['vnc'],
          optional => 1,
      },
@@ -375,7 +478,7 @@ index c17e309c..dd4e10fd 100644
  };
  
  my $ivshmem_fmt = {
-@@ -213,15 +299,33 @@ my $ivshmem_fmt = {
+@@ -213,15 +300,33 @@ my $ivshmem_fmt = {
  my $audio_fmt = {
      device => {
          type => 'string',
@@ -413,7 +516,7 @@ index c17e309c..dd4e10fd 100644
      },
  };
  
-@@ -519,7 +623,31 @@ EODESC
+@@ -519,7 +624,31 @@ EODESC
              . " versions (XP and older) which use 'cirrus'. The 'qxl' option enables the SPICE"
              . " display server. For win* OS you can select how many independent displays you want,"
              . " Linux guests can add displays them self.\nYou can also run without any graphic card,"
@@ -446,7 +549,7 @@ index c17e309c..dd4e10fd 100644
      },
      watchdog => {
          optional => 1,
-@@ -674,7 +802,10 @@ EODESCR
+@@ -674,7 +803,10 @@ EODESCR
      bios => {
          optional => 1,
          type => 'string',
@@ -458,7 +561,34 @@ index c17e309c..dd4e10fd 100644
          description => "Select BIOS implementation.",
          default => 'seabios',
      },
-@@ -1003,7 +1134,7 @@ PVE::JSONSchema::register_format('pve-qm-bootdev', \&verify_bootdev);
+@@ -914,13 +1046,25 @@ sub pve_verify_cpuset {
+ my $serialdesc = {
+     optional => 1,
+     type => 'string',
+-    pattern => '(/dev/[^,]+|socket)',
++    format => 'pve-qm-serial',
++    typetext => '(/dev/.+|socket[,modemctl=<1|0>]|bbs[,dir=<storage>][,net=<1|0>][,baud=<1|0>][,rtscts=<1|0>][,xonxoff=<1|0>])',
+     description => "Create a serial device inside the VM (n is 0 to 3)",
+     verbose_description => <<EODESCR,
+ Create a serial device inside the VM (n is 0 to 3), and pass through a
+ host serial device (i.e. /dev/ttyS0), or create a unix socket on the
+ host side (use 'qm terminal' to open a terminal connection).
+ 
++'socket,modemctl=1' lets the guest's serial port control the socket like a
++modem line: lowering DTR hangs up the connected peer, and DCD shows whether
++a peer is connected. A peer that connects while DTR is low waits for the
++guest.
++
++'bbs' gives the guest's terminal program a command line (a 'lemu>' prompt,
++AT commands) with ZMODEM, YMODEM, XMODEM and Kermit file transfers to the
++folder 'bbs/<vmid>' on the storage 'dir'. 'net=1' (root only) lets the guest
++open telnet connections, which the node makes itself, outside the VM's
++network and firewall.
++
+ NOTE: If you pass through a host serial device, it is no longer possible to migrate such machines -
+ use with special care.
+ 
+@@ -1003,7 +1147,7 @@ PVE::JSONSchema::register_format('pve-qm-bootdev', \&verify_bootdev);
  sub verify_bootdev {
      my ($dev, $noerr) = @_;
  
@@ -467,7 +597,7 @@ index c17e309c..dd4e10fd 100644
      return $dev if PVE::QemuServer::Drive::is_valid_drivename($dev) && !$special;
  
      my $check = sub {
-@@ -1090,6 +1221,8 @@ sub verify_media_type {
+@@ -1090,6 +1234,8 @@ sub verify_media_type {
          $etype = 'images';
      } elsif ($media eq 'cdrom') {
          $etype = 'iso';
@@ -476,7 +606,7 @@ index c17e309c..dd4e10fd 100644
      } else {
          die "internal error";
      }
-@@ -1102,6 +1235,9 @@ sub verify_media_type {
+@@ -1102,6 +1248,9 @@ sub verify_media_type {
  sub cleanup_drive_path {
      my ($opt, $storecfg, $drive) = @_;
  
@@ -486,7 +616,7 @@ index c17e309c..dd4e10fd 100644
      # try to convert filesystem paths to volume IDs
  
      if (
-@@ -1113,7 +1249,7 @@ sub cleanup_drive_path {
+@@ -1113,7 +1262,7 @@ sub cleanup_drive_path {
          my ($vtype, $volid) = PVE::Storage::path_to_volume_id($storecfg, $drive->{file});
          raise_param_exc({ $opt => "unable to associate path '$drive->{file}' to any storage" })
              if !$vtype;
@@ -495,7 +625,7 @@ index c17e309c..dd4e10fd 100644
          verify_media_type($opt, $vtype, $drive->{media});
          $drive->{file} = $volid;
      }
-@@ -1121,7 +1257,9 @@ sub cleanup_drive_path {
+@@ -1121,7 +1270,9 @@ sub cleanup_drive_path {
      my $file_type = classify_drive_file($drive->{file});
  
      $drive->{media} = 'cdrom'
@@ -506,7 +636,7 @@ index c17e309c..dd4e10fd 100644
  }
  
  sub parse_hotplug_features {
-@@ -1170,6 +1308,126 @@ sub assert_clipboard_config {
+@@ -1170,6 +1321,126 @@ sub assert_clipboard_config {
      }
  }
  
@@ -633,7 +763,7 @@ index c17e309c..dd4e10fd 100644
  sub print_tabletdevice_full {
      my ($conf, $arch) = @_;
  
-@@ -1210,6 +1468,8 @@ sub print_drive_commandline_full {
+@@ -1210,6 +1481,8 @@ sub print_drive_commandline_full {
      my $opts = '';
      my @qemu_drive_options = qw(media cache rerror werror discard);
      foreach my $o (@qemu_drive_options) {
@@ -642,7 +772,7 @@ index c17e309c..dd4e10fd 100644
          $opts .= ",$o=$drive->{$o}" if defined($drive->{$o});
      }
  
-@@ -1264,6 +1524,11 @@ sub print_drive_commandline_full {
+@@ -1264,6 +1537,11 @@ sub print_drive_commandline_full {
      die "$drive_id: explicit media parameter is required for iso images\n"
          if !defined($drive->{media}) && defined($vtype) && $vtype eq 'iso';
  
@@ -654,7 +784,7 @@ index c17e309c..dd4e10fd 100644
      if (!drive_is_cdrom($drive)) {
          my $detectzeroes = PVE::QemuServer::Drive::detect_zeroes_cmdline_option($drive);
  
-@@ -1319,7 +1584,8 @@ sub print_netdevice_full {
+@@ -1319,7 +1597,8 @@ sub print_netdevice_full {
          $device = 'virtio-net-pci';
      }
  
@@ -664,7 +794,7 @@ index c17e309c..dd4e10fd 100644
      my $tmpstr = "$device,mac=$net->{macaddr},netdev=$netid$pciaddr,id=$netid";
      if ($net->{queues} && $net->{queues} > 1 && $net->{model} eq 'virtio') {
          # Consider we have N queues, the number of vectors needed is 2 * N + 2, i.e., one per in
-@@ -1384,7 +1650,10 @@ sub print_netdevice_full {
+@@ -1384,7 +1663,10 @@ sub print_netdevice_full {
          }
      }
  
@@ -676,7 +806,7 @@ index c17e309c..dd4e10fd 100644
          my $romfile;
          if ($device eq 'virtio-net-pci') {
              $romfile = 'pxe-virtio.rom';
-@@ -2811,11 +3080,12 @@ sub conf_has_audio {
+@@ -2811,11 +3093,12 @@ sub conf_has_audio {
          dev_id => "audiodev$id",
          backend => $audiodriver,
          backend_id => "$audiodriver-backend${id}",
@@ -690,7 +820,7 @@ index c17e309c..dd4e10fd 100644
  
      my $devs = [];
  
-@@ -2827,6 +3097,24 @@ sub audio_devs {
+@@ -2827,6 +3110,24 @@ sub audio_devs {
  
      if ($audio->{dev} eq 'AC97') {
          push @$devs, '-device', "AC97,id=${id}${audiopciaddr}$audiodev";
@@ -715,7 +845,7 @@ index c17e309c..dd4e10fd 100644
      } elsif ($audio->{dev} =~ /intel\-hda$/) {
          push @$devs, '-device', "$audio->{dev},id=${id}${audiopciaddr}";
          push @$devs, '-device', "hda-micro,id=${id}-codec0,bus=${id}.0,cad=0$audiodev";
-@@ -2835,7 +3123,26 @@ sub audio_devs {
+@@ -2835,7 +3136,26 @@ sub audio_devs {
          die "unknown audio device '$audio->{dev}', implement me!";
      }
  
@@ -743,7 +873,7 @@ index c17e309c..dd4e10fd 100644
  
      return $devs;
  }
-@@ -2995,7 +3302,7 @@ sub vga_conf_has_spice {
+@@ -2995,7 +3315,7 @@ sub vga_conf_has_spice {
  # since kvm and tcg machines support different flags
  #
  sub query_supported_cpu_flags {
@@ -752,7 +882,7 @@ index c17e309c..dd4e10fd 100644
  
      my $host_arch = get_host_arch();
      $arch //= $host_arch;
-@@ -3004,7 +3311,7 @@ sub query_supported_cpu_flags {
+@@ -3004,7 +3324,7 @@ sub query_supported_cpu_flags {
      my $flags = {};
  
      my $kvm_supported = defined(kvm_version()) && $arch eq $host_arch;
@@ -761,7 +891,7 @@ index c17e309c..dd4e10fd 100644
      my $qemu_binary_version = kvm_user_version($qemu_cmd);
      my $fakevmid = -1;
      my $pidfile = PVE::QemuServer::Helpers::vm_pidfile_name($fakevmid);
-@@ -3089,7 +3396,7 @@ sub query_supported_cpu_flags {
+@@ -3089,7 +3409,7 @@ sub query_supported_cpu_flags {
  my sub should_disable_smm {
      my ($conf, $vga, $machine) = @_;
  
@@ -770,7 +900,7 @@ index c17e309c..dd4e10fd 100644
  
      return
          (!defined($conf->{bios}) || $conf->{bios} eq 'seabios')
-@@ -3108,6 +3415,10 @@ my sub get_vga_properties {
+@@ -3108,6 +3428,10 @@ my sub get_vga_properties {
      if (!$vga->{type}) {
          if ($arch eq 'aarch64') {
              $vga->{type} = 'virtio';
@@ -781,7 +911,7 @@ index c17e309c..dd4e10fd 100644
          } elsif (min_version($machine_version, 2, 9)) {
              $vga->{type} = (!$winversion || $winversion >= 6) ? 'std' : 'cirrus';
          } else {
-@@ -3161,7 +3472,19 @@ sub config_to_command {
+@@ -3161,7 +3485,19 @@ sub config_to_command {
      my $machine_conf = PVE::QemuServer::Machine::parse_machine($conf->{machine});
  
      my $arch = PVE::QemuServer::Helpers::get_vm_arch($conf);
@@ -802,7 +932,7 @@ index c17e309c..dd4e10fd 100644
      my $kvmver = kvm_user_version($kvm_binary);
  
      if (!$kvmver || $kvmver !~ m/^(\d+)\.(\d+)/ || $1 < 6) {
-@@ -3272,7 +3595,9 @@ sub config_to_command {
+@@ -3272,7 +3608,9 @@ sub config_to_command {
              $value =~ s/,/,,/g;
              $smbios_string .= "," . $key . "=" . $value if $value;
          }
@@ -813,7 +943,7 @@ index c17e309c..dd4e10fd 100644
      }
  
      if ($conf->{bios} && $conf->{bios} eq 'ovmf') {
-@@ -3292,6 +3617,21 @@ sub config_to_command {
+@@ -3292,6 +3630,21 @@ sub config_to_command {
          push $machineFlags->@*, $ovmf_machine_flags->@*;
      }
  
@@ -835,7 +965,7 @@ index c17e309c..dd4e10fd 100644
      if ($q35) { # tell QEMU to load q35 config early
          # we use different pcie-port hardware for qemu >= 4.0 for passthrough
          if (min_version($machine_version, 4, 0)) {
-@@ -3306,17 +3646,20 @@ sub config_to_command {
+@@ -3306,17 +3659,20 @@ sub config_to_command {
      }
  
      my $max_scsihw = PVE::QemuServer::DriveDevice::get_max_scsihw_index($conf);
@@ -858,7 +988,7 @@ index c17e309c..dd4e10fd 100644
  
      my ($vga, $qxlnum) = get_vga_properties($conf, $arch, $machine_version, $winversion);
  
-@@ -3327,6 +3670,7 @@ sub config_to_command {
+@@ -3327,6 +3683,7 @@ sub config_to_command {
          $tablet = 0 if $qxlnum; # disable for spice because it is not needed
          $tablet = 0 if $vga->{type} =~ m/^serial\d+$/; # disable if we use serial terminal (no vga card)
      }
@@ -866,7 +996,7 @@ index c17e309c..dd4e10fd 100644
  
      if ($tablet) {
          push @$devices, '-device', print_tabletdevice_full($conf, $arch) if $tablet;
-@@ -3335,7 +3679,6 @@ sub config_to_command {
+@@ -3335,7 +3692,6 @@ sub config_to_command {
      }
  
      my $bootorder = device_bootorder($conf);
@@ -874,10 +1004,21 @@ index c17e309c..dd4e10fd 100644
      # host pci device passthrough
      my ($kvm_off, $gpu_passthrough, $legacy_igd, $pci_devices) =
          PVE::QemuServer::PCI::print_hostpci_devices(
-@@ -3348,6 +3691,22 @@ sub config_to_command {
+@@ -3348,21 +3704,28 @@ sub config_to_command {
  
      # serial devices
      for (my $i = 0; $i < $MAX_SERIAL_PORTS; $i++) {
+-        my $path = $conf->{"serial$i"} or next;
+-        if ($path eq 'socket') {
+-            my $socket = "/var/run/qemu-server/${vmid}.serial$i";
+-            push @$devices, '-chardev', "socket,id=serial$i,path=$socket,server=on,wait=off";
+-            # On aarch64, serial0 is the UART device. QEMU only allows
+-            # connecting UART devices via the '-serial' command line, as
+-            # the device has a fixed slot on the hardware...
+-            if ($arch eq 'aarch64' && $i == 0) {
+-                push @$devices, '-serial', "chardev:serial$i";
+-            } else {
+-                push @$devices, '-device', "isa-serial,chardev=serial$i";
 +        if ($arch =~ m/^sparc/) {
 +            # sun4m has no ISA bus: serial0/serial1 are its two built-in ports (ttya/ttyb), which
 +            # '-serial' assigns in order; sun4u has them on its ebus (an isa-serial would be a third)
@@ -885,19 +1026,27 @@ index c17e309c..dd4e10fd 100644
 +            if (!$path) {
 +                push @$devices, '-serial', 'none' if $i == 0 && $conf->{serial1};
 +                next;
-+            }
-+            my $chardev =
-+                $path eq 'socket'
-+                ? "socket,id=serial$i,path=/var/run/qemu-server/${vmid}.serial$i,server=on,wait=off"
-+                : "serial,id=serial$i,path=$path";
-+            die "no such serial device\n" if $path ne 'socket' && !-c $path;
+             }
++            my $chardev = PVE::QemuServer::Serial::print_chardev($storecfg, $vmid, $i, $path);
 +            push @$devices, '-chardev', $chardev, '-serial', "chardev:serial$i";
 +            next;
 +        }
-         my $path = $conf->{"serial$i"} or next;
-         if ($path eq 'socket') {
-             my $socket = "/var/run/qemu-server/${vmid}.serial$i";
-@@ -3378,8 +3737,9 @@ sub config_to_command {
++        my $path = $conf->{"serial$i"} or next;
++        my $serial = PVE::QemuServer::Serial::parse_serial($path);
++        push @$devices, '-chardev',
++            PVE::QemuServer::Serial::print_chardev($storecfg, $vmid, $i, $path);
++        # On aarch64, serial0 is the UART device. QEMU only allows
++        # connecting UART devices via the '-serial' command line, as
++        # the device has a fixed slot on the hardware...
++        if ($serial->{type} ne 'device' && $arch eq 'aarch64' && $i == 0) {
++            push @$devices, '-serial', "chardev:serial$i";
+         } else {
+-            die "no such serial device\n" if !-c $path;
+-            push @$devices, '-chardev', "serial,id=serial$i,path=$path";
+             push @$devices, '-device', "isa-serial,chardev=serial$i";
+         }
+     }
+@@ -3378,8 +3741,9 @@ sub config_to_command {
      }
  
      if (min_version($machine_version, 4, 0) && (my $audio = conf_has_audio($conf))) {
@@ -909,7 +1058,7 @@ index c17e309c..dd4e10fd 100644
          push @$devices, @$audio_devs;
      }
  
-@@ -3414,18 +3774,71 @@ sub config_to_command {
+@@ -3414,18 +3778,71 @@ sub config_to_command {
      }
      push @$cmd, '-nodefaults';
  
@@ -984,7 +1133,7 @@ index c17e309c..dd4e10fd 100644
  
          my $socket = PVE::QemuServer::Helpers::vnc_socket($vmid);
          push @$cmd, '-vnc', "unix:$socket,password=on";
-@@ -3439,9 +3852,21 @@ sub config_to_command {
+@@ -3439,9 +3856,21 @@ sub config_to_command {
      my $cfg2cmd = PVE::QemuServer::Cfg2Cmd->new($conf, $defaults, $version_guard, $cfg2cmd_opts);
      my $generated = $cfg2cmd->generate();
      push $cmd->@*, '-global', $_ for ($generated->global_flags() // [])->@*;
@@ -1006,7 +1155,7 @@ index c17e309c..dd4e10fd 100644
      if ($forcecpu) {
          push @$cmd, '-cpu', $forcecpu;
      } else {
-@@ -3457,6 +3882,7 @@ sub config_to_command {
+@@ -3457,6 +3886,7 @@ sub config_to_command {
                  $kvmver,
              );
      }
@@ -1014,7 +1163,7 @@ index c17e309c..dd4e10fd 100644
  
      my $virtiofs_enabled = PVE::QemuServer::Virtiofs::virtiofs_enabled($conf);
  
-@@ -3560,8 +3986,9 @@ sub config_to_command {
+@@ -3560,8 +3990,9 @@ sub config_to_command {
          }
      }
  
@@ -1026,7 +1175,7 @@ index c17e309c..dd4e10fd 100644
          my $pciaddr = print_pci_addr("balloon0", $arch);
          my $ballooncmd = "virtio-balloon-pci,id=balloon0$pciaddr";
          $ballooncmd .= ",free-page-reporting=on" if min_version($machine_version, 6, 2);
-@@ -3578,6 +4005,7 @@ sub config_to_command {
+@@ -3578,6 +4009,7 @@ sub config_to_command {
  
      my $scsicontroller = {};
      my $ahcicontroller = {};
@@ -1034,7 +1183,7 @@ index c17e309c..dd4e10fd 100644
      my $scsihw = defined($conf->{scsihw}) ? $conf->{scsihw} : $defaults->{scsihw};
  
      # Add iscsi initiator name if available
-@@ -3594,10 +4022,19 @@ sub config_to_command {
+@@ -3594,10 +4026,19 @@ sub config_to_command {
              return if $drive->{interface} eq 'efidisk';
              # similar for TPM
              return if $drive->{interface} eq 'tpmstate';
@@ -1055,7 +1204,7 @@ index c17e309c..dd4e10fd 100644
  
              if ($drive->{interface} eq 'virtio') {
                  push @$cmd, '-object', "iothread,id=iothread-$ds" if $drive->{iothread};
-@@ -3639,9 +4076,13 @@ sub config_to_command {
+@@ -3639,9 +4080,13 @@ sub config_to_command {
                      $queues = ",num_queues=$drive->{queues}";
                  }
  
@@ -1070,7 +1219,7 @@ index c17e309c..dd4e10fd 100644
                  $scsicontroller->{$controller} = 1;
              }
  
-@@ -3653,6 +4094,17 @@ sub config_to_command {
+@@ -3653,6 +4098,17 @@ sub config_to_command {
                  $ahcicontroller->{$controller} = 1;
              }
  
@@ -1088,7 +1237,7 @@ index c17e309c..dd4e10fd 100644
              my $live_restore = $live_restore_backing->{$ds};
  
              if (min_version($machine_version, 10, 0)) { # for the switch to -blockdev
-@@ -3697,8 +4149,29 @@ sub config_to_command {
+@@ -3697,8 +4153,29 @@ sub config_to_command {
          },
      );
  
@@ -1118,7 +1267,7 @@ index c17e309c..dd4e10fd 100644
      for (my $i = 0; $i < $MAX_NETS; $i++) {
          my $netname = "net$i";
  
-@@ -3709,7 +4182,7 @@ sub config_to_command {
+@@ -3709,7 +4186,7 @@ sub config_to_command {
  
          $use_virtio = 1 if $d->{model} eq 'virtio';
  
@@ -1127,7 +1276,7 @@ index c17e309c..dd4e10fd 100644
  
          my $netdevfull = print_netdev_full($vmid, $conf, $arch, $d, $netname);
          push @$devices, '-netdev', $netdevfull;
-@@ -3727,7 +4200,31 @@ sub config_to_command {
+@@ -3727,7 +4204,31 @@ sub config_to_command {
              $nets_host_mtu->{$netname},
          );
  
@@ -1160,7 +1309,7 @@ index c17e309c..dd4e10fd 100644
      }
  
      if ($conf->{ivshmem}) {
-@@ -3750,6 +4247,11 @@ sub config_to_command {
+@@ -3750,6 +4251,11 @@ sub config_to_command {
  
      if (!$kvm) {
          push @$machineFlags, 'accel=tcg';
@@ -1172,7 +1321,7 @@ index c17e309c..dd4e10fd 100644
      }
      my $power_state_flags =
          PVE::QemuServer::Machine::get_power_state_flags($machine_conf, $arch, $version_guard);
-@@ -3766,6 +4268,14 @@ sub config_to_command {
+@@ -3766,6 +4272,14 @@ sub config_to_command {
          $machine_type_min .= "+pve$required_pve_version";
      }
      push @$machineFlags, "type=${machine_type_min}";
@@ -1187,7 +1336,7 @@ index c17e309c..dd4e10fd 100644
  
      PVE::QemuServer::Machine::assert_valid_machine_property($machine_conf);
  
-@@ -3986,7 +4496,7 @@ sub vm_deviceplug {
+@@ -3986,7 +4500,7 @@ sub vm_deviceplug {
          return if !qemu_netdevadd($vmid, $conf, $arch, $device, $deviceid);
  
          my $machine_type = PVE::QemuServer::Machine::qemu_machine_pxe($vmid, $conf);
@@ -1196,7 +1345,7 @@ index c17e309c..dd4e10fd 100644
          my $use_old_bios_files = undef;
          ($use_old_bios_files, $machine_type) = qemu_use_old_bios_files($machine_type);
  
-@@ -4557,13 +5067,16 @@ sub vmconfig_hotplug_pending {
+@@ -4557,13 +5071,16 @@ sub vmconfig_hotplug_pending {
  
      my $hotplug_features =
          parse_hotplug_features(defined($conf->{hotplug}) ? $conf->{hotplug} : '1');
@@ -1214,7 +1363,7 @@ index c17e309c..dd4e10fd 100644
          $usb_hotplug =
              $hotplug_features->{usb}
              && min_version($version, 7, 1)
-@@ -4630,7 +5143,8 @@ sub vmconfig_hotplug_pending {
+@@ -4630,7 +5147,8 @@ sub vmconfig_hotplug_pending {
                  );
              } elsif (is_valid_drivename($opt)) {
                  die "skip\n"
@@ -1224,7 +1373,7 @@ index c17e309c..dd4e10fd 100644
                  vm_deviceunplug($vmid, $conf, $opt);
                  vmconfig_delete_or_detach_drive($vmid, $storecfg, $conf, $opt, $force);
              } elsif ($opt =~ m/^memory$/) {
-@@ -4722,7 +5236,7 @@ sub vmconfig_hotplug_pending {
+@@ -4722,7 +5240,7 @@ sub vmconfig_hotplug_pending {
                      $machine_type->(),
                  );
              } elsif (is_valid_drivename($opt)) {
@@ -1233,7 +1382,7 @@ index c17e309c..dd4e10fd 100644
                  # some changes can be done without hotplug
                  my $drive = parse_drive($opt, $value);
                  if (drive_is_cloudinit($drive)) {
-@@ -4990,6 +5504,9 @@ sub vmconfig_update_net {
+@@ -4990,6 +5508,9 @@ sub vmconfig_update_net {
      if ($conf->{$opt}) {
          my $oldnet = PVE::QemuServer::Network::parse_net($conf->{$opt});
  
@@ -1243,7 +1392,7 @@ index c17e309c..dd4e10fd 100644
          if (
              safe_string_ne($oldnet->{model}, $newnet->{model})
              || safe_string_ne($oldnet->{macaddr}, $newnet->{macaddr})
-@@ -5071,6 +5588,8 @@ sub vmconfig_update_net {
+@@ -5071,6 +5592,8 @@ sub vmconfig_update_net {
          }
      }
  
@@ -1252,7 +1401,7 @@ index c17e309c..dd4e10fd 100644
      if ($hotplug) {
          PVE::Network::SDN::Vnets::add_next_free_cidr(
              $newnet->{bridge}, $conf->{name}, $newnet->{macaddr}, $vmid, undef, 1,
-@@ -5122,8 +5641,10 @@ sub vmconfig_update_disk {
+@@ -5122,8 +5645,10 @@ sub vmconfig_update_disk {
      my $drive = parse_drive($opt, $value);
  
      if ($conf->{$opt} && (my $old_drive = parse_drive($opt, $conf->{$opt}))) {
@@ -1265,7 +1414,7 @@ index c17e309c..dd4e10fd 100644
          die "unable to change media type\n" if $media ne $oldmedia;
  
          if (!drive_is_cdrom($old_drive)) {
-@@ -5207,6 +5728,13 @@ sub vmconfig_update_disk {
+@@ -5207,6 +5732,13 @@ sub vmconfig_update_disk {
              }
  
          } else { # cdrom
@@ -1279,7 +1428,7 @@ index c17e309c..dd4e10fd 100644
              eval { PVE::QemuServer::Blockdev::change_medium($storecfg, $vmid, $opt, $drive); };
              my $err = $@;
  
-@@ -5223,7 +5751,7 @@ sub vmconfig_update_disk {
+@@ -5223,7 +5755,7 @@ sub vmconfig_update_disk {
          }
      }
  
@@ -1288,16 +1437,17 @@ index c17e309c..dd4e10fd 100644
      # hotplug new disks
      PVE::Storage::activate_volumes($storecfg, [$drive->{file}]) if $drive->{file} !~ m|^/dev/.+|;
      vm_deviceplug($storecfg, $conf, $vmid, $opt, $drive, $arch, $machine_type);
-@@ -5588,6 +6116,8 @@ sub vm_start_nolock {
+@@ -5588,6 +6120,9 @@ sub vm_start_nolock {
          check_efi_vars($storecfg, $vmid, $conf) if $conf->{bios} && $conf->{bios} eq 'ovmf';
  
          PVE::QemuServer::Drive::warn_about_virtio_win_issues_in_config($conf);
 +        PVE::QemuServer::Machine::warn_sun_prom_mac($conf)
 +            if PVE::QemuServer::Helpers::get_vm_arch($conf) eq 'sparc';
++        PVE::QemuServer::Serial::prepare_bbs_dirs($storecfg, $vmid, $conf, $MAX_SERIAL_PORTS);
  
          # Note that for certain cases like templates, the configuration is minimized, so need to ensure
          # the rest of the function here uses the same configuration that was used to build the command
-@@ -5620,6 +6150,25 @@ sub vm_start_nolock {
+@@ -5620,6 +6155,25 @@ sub vm_start_nolock {
          }
  
          push @$cmd, '-uuid', $uuid if defined($uuid);
@@ -1323,7 +1473,7 @@ index c17e309c..dd4e10fd 100644
      };
      if (my $err = $@) {
          eval { PVE::Storage::deactivate_volumes($storecfg, $vollist); };
-@@ -5734,6 +6283,9 @@ sub vm_start_nolock {
+@@ -5734,6 +6288,9 @@ sub vm_start_nolock {
              }
              close($tpm_writer);
  
@@ -1333,7 +1483,7 @@ index c17e309c..dd4e10fd 100644
              my $exitcode = run_command($cmd, %run_params);
              eval { PVE::QemuServer::Virtiofs::close_sockets(@$virtiofs_sockets); };
              log_warn("closing virtiofs sockets failed - $@") if $@;
-@@ -5939,7 +6491,11 @@ sub vm_start_nolock {
+@@ -5939,7 +6496,11 @@ sub vm_start_nolock {
          PVE::QemuServer::Network::add_nets_bridge_fdb($conf, $vmid);
      }
  
@@ -1346,7 +1496,7 @@ index c17e309c..dd4e10fd 100644
          eval {
              mon_cmd(
                  $vmid,
-@@ -6159,6 +6715,9 @@ sub vm_stop_cleanup {
+@@ -6159,6 +6720,9 @@ sub vm_stop_cleanup {
          # at this point, it should never be still running, so quiesce any warnings
          PVE::QemuServer::DBusVMState::qemu_del_dbus_vmstate($vmid, quiet => 1);
  
@@ -1356,7 +1506,7 @@ index c17e309c..dd4e10fd 100644
          if (!$keepActive) {
              my $vollist = get_vm_volumes($conf);
              PVE::Storage::deactivate_volumes($storecfg, $vollist);
-@@ -6645,7 +7204,7 @@ sub restore_update_config_line {
+@@ -6645,7 +7209,7 @@ sub restore_update_config_line {
      } elsif ($line =~ m/^(net\d+):\s*(\S+)\s*$/) {
          # a backup can have network devices without a MAC address
          $res .= "$1: " . PVE::QemuServer::Network::add_missing_mac($2) . "\n";
@@ -1365,7 +1515,7 @@ index c17e309c..dd4e10fd 100644
          my $virtdev = $1;
          my $value = $3;
          my $di = parse_drive($virtdev, $value);
-@@ -7038,8 +7597,12 @@ sub restore_proxmox_backup_archive {
+@@ -7038,8 +7602,12 @@ sub restore_proxmox_backup_archive {
              my $volid = $d->{volid};
              my $path = PVE::Storage::path($storecfg, $volid);
  
@@ -1380,7 +1530,7 @@ index c17e309c..dd4e10fd 100644
  
              my @ns_arg;
              if (defined(my $ns = $scfg->{namespace})) {
-@@ -7126,6 +7689,7 @@ sub restore_proxmox_backup_archive {
+@@ -7126,6 +7694,7 @@ sub restore_proxmox_backup_archive {
          # these special drives are already restored before start
          delete $devinfo->{'drive-efidisk0'};
          delete $devinfo->{'drive-tpmstate0-backup'};
@@ -1388,7 +1538,7 @@ index c17e309c..dd4e10fd 100644
  
          my $pbs_opts = {
              repo => $repo,
-@@ -7414,7 +7978,7 @@ sub live_import_from_files {
+@@ -7414,7 +7983,7 @@ sub live_import_from_files {
      my $sources_to_remove = [];
      for my $dev (keys %$mapping) {
          die "disk not support for live-restoring: '$dev'\n"
@@ -1397,7 +1547,7 @@ index c17e309c..dd4e10fd 100644
  
          die "mapping contains disk '$dev' which does not exist in the config\n"
              if !exists($conf->{$dev});
-@@ -7905,6 +8469,8 @@ sub clone_disk {
+@@ -7905,6 +8474,8 @@ sub clone_disk {
              if $src_drivename eq 'efidisk0' || $dst_drivename eq 'efidisk0';
          die "cloning from/to TPM state requires TPM state\n"
              if $src_drivename eq 'tpmstate0' || $dst_drivename eq 'tpmstate0';
@@ -1406,7 +1556,7 @@ index c17e309c..dd4e10fd 100644
  
          # This would lead to two device nodes in QEMU pointing to the same backing image!
          die "cannot change drive name when cloning disk from/to the same VM\n"
-@@ -8116,7 +8682,12 @@ sub bootorder_from_legacy {
+@@ -8116,7 +8687,12 @@ sub bootorder_from_legacy {
          sub {
              my ($ds, $drive) = @_;
  
@@ -1420,7 +1570,7 @@ index c17e309c..dd4e10fd 100644
                  if ($bootindex_hash->{d}) {
                      $bootorder->{$ds} = $bootindex_hash->{d};
                      $bootindex_hash->{d} += 1;
-@@ -8154,9 +8725,14 @@ sub get_default_bootdevices {
+@@ -8154,9 +8730,14 @@ sub get_default_bootdevices {
      my $first = PVE::QemuServer::Drive::resolve_first_disk($conf, 0);
      push @ret, $first if $first;
  
@@ -3332,7 +3482,7 @@ index 960af5a9..bbe22fb4 100644
      if (scalar($options->@*)) {
          return $options;
 diff --git a/src/PVE/QemuServer/Makefile b/src/PVE/QemuServer/Makefile
-index 61ed1a4e..f719024c 100644
+index 61ed1a4e..6cd6e253 100644
 --- a/src/PVE/QemuServer/Makefile
 +++ b/src/PVE/QemuServer/Makefile
 @@ -10,7 +10,7 @@ SOURCES=Agent.pm	\
@@ -3344,6 +3494,14 @@ index 61ed1a4e..f719024c 100644
  	Drive.pm	\
  	DriveDevice.pm	\
  	Helpers.pm	\
+@@ -27,6 +27,7 @@ SOURCES=Agent.pm	\
+ 	QSD.pm		\
+ 	RNG.pm		\
+ 	RunState.pm	\
++	Serial.pm	\
+ 	Snapshot.pm	\
+ 	StateFile.pm	\
+ 	USB.pm		\
 diff --git a/src/PVE/QemuServer/Network.pm b/src/PVE/QemuServer/Network.pm
 index 5edde5bd..f1c4bdd6 100644
 --- a/src/PVE/QemuServer/Network.pm
@@ -3461,6 +3619,195 @@ index d54cd8a0..e96aa9dc 100644
      my $map = get_pci_addr_map();
      if (my $d = $get_addr_mapping_from_id->($map, $id)) {
          # Using same bus slots on all HW, so we need to check special cases here. For aarch64, the
+diff --git a/src/PVE/QemuServer/Serial.pm b/src/PVE/QemuServer/Serial.pm
+new file mode 100644
+index 00000000..a3bbe0d6
+--- /dev/null
++++ b/src/PVE/QemuServer/Serial.pm
+@@ -0,0 +1,183 @@
++package PVE::QemuServer::Serial;
++
++# The values of serialN: a host serial device (/dev/ttyS0), a socket on the node (socket, with
++# modemctl=1 the guest's DTR and DCD act on it like a modem line), or bbs, a command line for the
++# guest's terminal program with file transfers to a folder on a storage (QEMU's bbs chardev).
++
++use strict;
++use warnings;
++
++use File::Path;
++
++use PVE::JSONSchema qw(parse_property_string);
++use PVE::Storage;
++
++my $socket_fmt = {
++    modemctl => {
++        type => 'boolean',
++        optional => 1,
++        default => 0,
++        description => "The guest's serial port controls the socket like a modem line: lowering"
++            . " DTR hangs up the connected peer, and DCD shows whether a peer is connected. A"
++            . " peer that connects while DTR is low waits for the guest (QEMU's modemctl-wait).",
++    },
++};
++
++my $bbs_fmt = {
++    dir => {
++        type => 'string',
++        format => 'pve-storage-id',
++        optional => 1,
++        description => "A storage with a path on the node. The guest's file transfers go to and"
++            . " from the folder 'bbs/<vmid>' under that path. Without it, no file transfers.",
++    },
++    net => {
++        type => 'boolean',
++        optional => 1,
++        default => 0,
++        description => "Let the guest open telnet connections (telnet, ATDT host:port). They are"
++            . " made by the node itself, outside the VM's network and its firewall. Only root"
++            . " can set it.",
++    },
++    baud => {
++        type => 'boolean',
++        optional => 1,
++        default => 0,
++        description => "Send to the guest at the speed it set on its serial port.",
++    },
++    rtscts => {
++        type => 'boolean',
++        optional => 1,
++        default => 1,
++        description => "RTS/CTS flow control.",
++    },
++    xonxoff => {
++        type => 'boolean',
++        optional => 1,
++        default => 0,
++        description => "XON/XOFF flow control (not during XMODEM and YMODEM).",
++    },
++};
++
++# Parse a serialN value. Returns { type => 'device', path => ... }, { type => 'socket', ... } or
++# { type => 'bbs', ... }; dies on a value that is none of them.
++sub parse_serial {
++    my ($value) = @_;
++
++    die "missing serial port value\n" if !defined($value) || $value eq '';
++    return { type => 'device', path => $value } if $value =~ m!^/dev/[^,]+$!;
++    if ($value =~ m/^(socket|bbs)(?:,(.+))?$/) {
++        my ($type, $opts) = ($1, $2);
++        my $res = defined($opts)
++            ? parse_property_string($type eq 'socket' ? $socket_fmt : $bbs_fmt, $opts)
++            : {};
++        $res->{type} = $type;
++        return $res;
++    }
++    die "invalid serial port '$value': use a host device (/dev/...), 'socket' or 'bbs'\n";
++}
++
++sub verify_serial {
++    my ($value, $noerr) = @_;
++
++    eval { parse_serial($value) };
++    if (my $err = $@) {
++        return undef if $noerr;
++        die $err;
++    }
++    return $value;
++}
++PVE::JSONSchema::register_format('pve-qm-serial', \&verify_serial);
++
++sub is_socket {
++    my ($value) = @_;
++    return 0 if !defined($value);
++    my $s = eval { parse_serial($value) } or return 0;
++    return $s->{type} eq 'socket';
++}
++
++# The host folder of a bbs port: 'bbs/<vmid>' under the path of the storage in 'dir'
++sub bbs_dir {
++    my ($storecfg, $vmid, $storeid) = @_;
++
++    my $scfg = PVE::Storage::storage_config($storecfg, $storeid);
++    die "serial: storage '$storeid' is disabled\n" if $scfg->{disable};
++    my $path = $scfg->{path};
++    die "serial: storage '$storeid' has no path on the node, it cannot hold a bbs folder\n"
++        if !defined($path) || $path eq '';
++    die "serial: the path of storage '$storeid' has a comma, which QEMU cannot take\n"
++        if $path =~ m/,/;
++    return "$path/bbs/$vmid";
++}
++
++# The -chardev argument for port $i
++sub print_chardev {
++    my ($storecfg, $vmid, $i, $value) = @_;
++
++    my $s = parse_serial($value);
++    if ($s->{type} eq 'device') {
++        die "no such serial device\n" if !-c $s->{path};
++        return "serial,id=serial$i,path=$s->{path}";
++    } elsif ($s->{type} eq 'socket') {
++        my $chardev = "socket,id=serial$i,path=/var/run/qemu-server/${vmid}.serial$i,server=on,wait=off";
++        # the peer is a program on the node (a relay to a modem): it may wait while DTR is low
++        $chardev .= ",modemctl=on,modemctl-wait=on" if $s->{modemctl};
++        return $chardev;
++    }
++    # bbs: no network and never the node's ssh keys unless asked (ssh is not built in pve-qemu)
++    my $chardev = "bbs,id=serial$i";
++    $chardev .= ",dir=" . bbs_dir($storecfg, $vmid, $s->{dir}) if defined($s->{dir});
++    $chardev .= ",net=" . ($s->{net} ? 'on' : 'off');
++    $chardev .= ",ssh-keys=off";
++    for my $opt (qw(baud rtscts xonxoff)) {
++        $chardev .= ",$opt=" . ($s->{$opt} ? 'on' : 'off') if defined($s->{$opt});
++    }
++    return $chardev;
++}
++
++# Before the VM starts: the bbs ports' folders, mode 0700
++sub prepare_bbs_dirs {
++    my ($storecfg, $vmid, $conf, $max) = @_;
++
++    for (my $i = 0; $i < $max; $i++) {
++        my $value = $conf->{"serial$i"} or next;
++        my $s = parse_serial($value);
++        next if $s->{type} ne 'bbs' || !defined($s->{dir});
++        PVE::Storage::activate_storage($storecfg, $s->{dir});
++        my $dir = bbs_dir($storecfg, $vmid, $s->{dir});
++        File::Path::make_path($dir, { mode => 0700 }) if !-d $dir;
++    }
++}
++
++# Can the VM migrate with this port? Sockets are made again on the target, a bbs without a folder
++# has nothing on the node, and one with a folder needs a shared storage.
++sub is_migratable {
++    my ($value) = @_;
++
++    my $s = eval { parse_serial($value) } or return 0;
++    return 1 if $s->{type} eq 'socket';
++    return 0 if $s->{type} ne 'bbs';
++    return 1 if !defined($s->{dir});
++    my $scfg = eval { PVE::Storage::storage_config(PVE::Storage::config(), $s->{dir}) } or return 0;
++    return $scfg->{shared} ? 1 : 0;
++}
++
++# Permission check for setting (or deleting) serialN to $value. root can do everything. Others
++# need VM.Config.HWType; a host device stays root only, so does net=1 (connections from the node);
++# a bbs folder needs Datastore.AllocateSpace on its storage.
++sub check_perm {
++    my ($rpcenv, $authuser, $vmid, $pool, $opt, $value, $what) = @_;
++
++    return 1 if $authuser eq 'root@pam';
++    $what //= 'set';
++    my $s = parse_serial($value);
++    die "only root can $what '$opt' config for real devices\n" if $s->{type} eq 'device';
++    die "only root can $what '$opt' with net=1 (the guest's connections come from the node)\n"
++        if $s->{type} eq 'bbs' && $s->{net};
++    $rpcenv->check_vm_perm($authuser, $vmid, $pool, ['VM.Config.HWType']);
++    $rpcenv->check($authuser, "/storage/$s->{dir}", ['Datastore.AllocateSpace'])
++        if $s->{type} eq 'bbs' && defined($s->{dir}) && $what ne 'delete';
++    return 1;
++}
++
++1;
 diff --git a/src/PVE/QemuServer/USB.pm b/src/PVE/QemuServer/USB.pm
 index 0ab43614..ede73231 100644
 --- a/src/PVE/QemuServer/USB.pm
@@ -3484,18 +3831,18 @@ index 0ab43614..ede73231 100644
          push @$devices, '-readconfig', '/usr/share/qemu-server/pve-usb.cfg';
      }
 diff --git a/src/test/Makefile b/src/test/Makefile
-index 81ce0bcc..c2f47dbd 100644
+index 81ce0bcc..f3058b24 100644
 --- a/src/test/Makefile
 +++ b/src/test/Makefile
 @@ -1,6 +1,6 @@
  all: test
  
 -test: test_snapshot test_cfg_to_cmd test_cfg_to_cmd_aarch64 test_hotplug test_hotplug_aarch64 test_pci_addr_conflicts test_pci_reservation test_qemu_img_convert test_migration test_restore_config test_parse_config test_memory test_agent test_raw_config_write test_api test_api_cloudinit_dump test_mtunnel test_guest_identity test_network
-+test: test_snapshot test_cfg_to_cmd test_cfg_to_cmd_aarch64 test_hotplug test_hotplug_aarch64 test_pci_addr_conflicts test_pci_reservation test_qemu_img_convert test_migration test_restore_config test_parse_config test_memory test_agent test_raw_config_write test_api test_api_cloudinit_dump test_mtunnel test_guest_identity test_network test_machine_version test_qemu_3dfx_env test_dbus_display
++test: test_snapshot test_cfg_to_cmd test_cfg_to_cmd_aarch64 test_hotplug test_hotplug_aarch64 test_pci_addr_conflicts test_pci_reservation test_qemu_img_convert test_migration test_restore_config test_parse_config test_memory test_agent test_raw_config_write test_api test_api_cloudinit_dump test_mtunnel test_guest_identity test_network test_machine_version test_qemu_3dfx_env test_dbus_display test_serial
  
  test_snapshot: run_snapshot_tests.pl
  	./run_snapshot_tests.pl
-@@ -65,6 +65,15 @@ test_mtunnel: run_mtunnel_tests.pl QemuServerTest/FakeCFS.pm QemuServerTest/MTun
+@@ -65,6 +65,18 @@ test_mtunnel: run_mtunnel_tests.pl QemuServerTest/FakeCFS.pm QemuServerTest/MTun
  test_guest_identity: run_guest_identity_tests.pl QemuServerTest/FakeCFS.pm
  	./run_guest_identity_tests.pl
  
@@ -3511,6 +3858,9 @@ index 81ce0bcc..c2f47dbd 100644
  .PHONY: clean
  clean:
  	rm -rf MigrationTest/run
++
++test_serial: run_serial_tests.pl
++	./run_serial_tests.pl
 diff --git a/src/test/QemuServerTest/CommandLineMocks.pm b/src/test/QemuServerTest/CommandLineMocks.pm
 index 7fd4cc23..25a14f4b 100644
 --- a/src/test/QemuServerTest/CommandLineMocks.pm
@@ -4150,6 +4500,87 @@ index 00000000..8a6bcd82
 +  -device 'floppy,unit=0,drive=drive-floppy0,id=floppy0' \
 +  -device 'floppy,unit=1,id=floppy1' \
 +  -machine 'type=q35+pve0'
+diff --git a/src/test/cfg2cmd/serial-bbs-no-path-error.conf b/src/test/cfg2cmd/serial-bbs-no-path-error.conf
+new file mode 100644
+index 00000000..5a8984d6
+--- /dev/null
++++ b/src/test/cfg2cmd/serial-bbs-no-path-error.conf
+@@ -0,0 +1,5 @@
++# TEST: a bbs folder needs a storage with a path on the node
++# EXPECT_ERROR: serial: storage 'local-lvm' has no path on the node, it cannot hold a bbs folder
++memory: 512
++serial0: bbs,dir=local-lvm
++smbios1: uuid=7b10d7af-b932-4c66-b2c3-3996152ec465
+diff --git a/src/test/cfg2cmd/serial-modemctl-bbs.conf b/src/test/cfg2cmd/serial-modemctl-bbs.conf
+new file mode 100644
+index 00000000..e9d5bb68
+--- /dev/null
++++ b/src/test/cfg2cmd/serial-modemctl-bbs.conf
+@@ -0,0 +1,15 @@
++# TEST: serial ports as a modem line (socket,modemctl=1) and as the bbs command line
++bootdisk: scsi0
++cores: 1
++memory: 512
++name: serialbbs
++net0: virtio=A2:C0:43:77:08:A0,bridge=vmbr0
++ostype: l26
++scsi0: local:8006/vm-8006-disk-0.qcow2,size=104858K
++scsihw: virtio-scsi-pci
++serial0: socket,modemctl=1
++serial1: bbs,dir=local,baud=1
++serial2: bbs
++serial3: bbs,net=1,rtscts=0,xonxoff=1
++smbios1: uuid=7b10d7af-b932-4c66-b2c3-3996152ec465
++vmgenid: c773c261-d800-4348-9f5d-167fadd53cf8
+diff --git a/src/test/cfg2cmd/serial-modemctl-bbs.conf.cmd b/src/test/cfg2cmd/serial-modemctl-bbs.conf.cmd
+new file mode 100644
+index 00000000..5a1ccc28
+--- /dev/null
++++ b/src/test/cfg2cmd/serial-modemctl-bbs.conf.cmd
+@@ -0,0 +1,43 @@
++/usr/bin/kvm \
++  -id 8006 \
++  -name serialbbs \
++  -no-shutdown \
++  -chardev 'socket,id=qmp,path=/var/run/qemu-server/8006.qmp,server=on,wait=off' \
++  -object 'monitor-qmp,chardev=qmp,id=monitor-qmp' \
++  -chardev 'socket,id=qmp-event,path=/var/run/qmeventd.sock,reconnect-ms=5000' \
++  -object 'monitor-qmp,chardev=qmp-event,id=monitor-qmp-event' \
++  -pidfile /var/run/qemu-server/8006.pid \
++  -daemonize \
++  -smbios 'type=1,uuid=7b10d7af-b932-4c66-b2c3-3996152ec465' \
++  -smp '1,sockets=1,cores=1,maxcpus=1' \
++  -nodefaults \
++  -boot 'menu=on,strict=on,reboot-timeout=1000,splash=/usr/share/qemu-server/bootsplash.jpg' \
++  -vnc 'unix:/var/run/qemu-server/8006.vnc,password=on' \
++  -cpu kvm64,enforce,+kvm_pv_eoi,+kvm_pv_unhalt,+lahf_lm,+sep \
++  -m 512 \
++  -object '{"id":"throttle-drive-scsi0","limits":{},"qom-type":"throttle-group"}' \
++  -global 'PIIX4_PM.disable_s3=1' \
++  -global 'PIIX4_PM.disable_s4=1' \
++  -device 'pci-bridge,id=pci.1,chassis_nr=1,bus=pci.0,addr=0x1e' \
++  -device 'pci-bridge,id=pci.2,chassis_nr=2,bus=pci.0,addr=0x1f' \
++  -device 'pci-bridge,id=pci.4,chassis_nr=4,bus=pci.1,addr=0x1c' \
++  -device 'vmgenid,guid=c773c261-d800-4348-9f5d-167fadd53cf8' \
++  -device 'piix3-usb-uhci,id=uhci,bus=pci.0,addr=0x1.0x2' \
++  -device 'usb-tablet,id=tablet,bus=uhci.0,port=1' \
++  -chardev 'socket,id=serial0,path=/var/run/qemu-server/8006.serial0,server=on,wait=off,modemctl=on,modemctl-wait=on' \
++  -device 'isa-serial,chardev=serial0' \
++  -chardev 'bbs,id=serial1,dir=/var/lib/vz/bbs/8006,net=off,ssh-keys=off,baud=on' \
++  -device 'isa-serial,chardev=serial1' \
++  -chardev 'bbs,id=serial2,net=off,ssh-keys=off' \
++  -device 'isa-serial,chardev=serial2' \
++  -chardev 'bbs,id=serial3,net=on,ssh-keys=off,rtscts=off,xonxoff=on' \
++  -device 'isa-serial,chardev=serial3' \
++  -device 'VGA,id=vga,bus=pci.0,addr=0x2' \
++  -device 'virtio-balloon-pci,id=balloon0,bus=pci.0,addr=0x3,free-page-reporting=on' \
++  -iscsi 'initiator-name=iqn.1993-08.org.debian:01:aabbccddeeff' \
++  -device 'virtio-scsi-pci,id=scsihw0,bus=pci.0,addr=0x5' \
++  -blockdev '{"detect-zeroes":"on","discard":"ignore","driver":"throttle","file":{"cache":{"direct":true,"no-flush":false},"detect-zeroes":"on","discard":"ignore","driver":"qcow2","file":{"aio":"io_uring","cache":{"direct":true,"no-flush":false},"detect-zeroes":"on","discard":"ignore","driver":"file","filename":"/var/lib/vz/images/8006/vm-8006-disk-0.qcow2","node-name":"ecd04be4259153b8293415fefa2a84c","read-only":false},"node-name":"fcd04be4259153b8293415fefa2a84c","read-only":false},"node-name":"drive-scsi0","read-only":false,"throttle-group":"throttle-drive-scsi0"}' \
++  -device 'scsi-hd,bus=scsihw0.0,channel=0,scsi-id=0,lun=0,drive=drive-scsi0,id=scsi0,device_id=drive-scsi0,bootindex=100,write-cache=on' \
++  -netdev 'type=tap,id=net0,ifname=tap8006i0,script=/usr/libexec/qemu-server/pve-bridge,downscript=/usr/libexec/qemu-server/pve-bridgedown,vhost=on' \
++  -device 'virtio-net-pci,mac=A2:C0:43:77:08:A0,netdev=net0,bus=pci.0,addr=0x12,id=net0,rx_queue_size=1024,tx_queue_size=256,bootindex=300,host_mtu=1500,host_tunnel=off' \
++  -machine 'hpet=off,type=pc+pve0'
 diff --git a/src/test/cfg2cmd/sparc32-agent-error.conf b/src/test/cfg2cmd/sparc32-agent-error.conf
 new file mode 100644
 index 00000000..a6ac8e6a
@@ -9719,6 +10150,142 @@ index 00000000..3cbbd187
 +open($fh, '>', "$dri/renderD128") or die "$!\n";
 +close($fh);
 +is($gl_host->($egl), '', 'egl-headless, a render node: no refusal');
++
++done_testing();
+diff --git a/src/test/run_serial_tests.pl b/src/test/run_serial_tests.pl
+new file mode 100755
+index 00000000..217f4180
+--- /dev/null
++++ b/src/test/run_serial_tests.pl
+@@ -0,0 +1,130 @@
++#!/usr/bin/perl
++
++# PVE::QemuServer::Serial: the serialN values (a host device, socket[,modemctl=1], bbs[,...]),
++# their -chardev arguments, the bbs folder on a storage, migration and the permission checks.
++
++use strict;
++use warnings;
++
++use lib qw(..);
++
++use File::Temp qw(tempdir);
++use Test::More;
++use Test::MockModule;
++
++use PVE::QemuServer::Serial;
++
++my $base = tempdir(CLEANUP => 1);
++my $storecfg = {
++    ids => {
++        local => { type => 'dir', path => "$base/vz", shared => 0 },
++        nfs => { type => 'nfs', path => "$base/nfs", shared => 1 },
++        'local-lvm' => { type => 'lvmthin', vgname => 'pve', thinpool => 'data' },
++        off => { type => 'dir', path => "$base/off", disable => 1 },
++    },
++};
++my $storage = Test::MockModule->new('PVE::Storage');
++$storage->redefine(
++    storage_config => sub {
++        my ($cfg, $id) = @_;
++        return $cfg->{ids}->{$id} // die "storage '$id' does not exist\n";
++    },
++    config => sub { return $storecfg },
++    activate_storage => sub { return 1 },
++);
++
++sub parse { return PVE::QemuServer::Serial::parse_serial(@_) }
++sub chardev { return PVE::QemuServer::Serial::print_chardev($storecfg, 100, 1, @_) }
++
++# --- values -------------------------------------------------------------------------------------
++is_deeply(parse('socket'), { type => 'socket' }, 'socket');
++is_deeply(parse('socket,modemctl=1'), { type => 'socket', modemctl => 1 }, 'socket,modemctl=1');
++is_deeply(parse('/dev/ttyS0'), { type => 'device', path => '/dev/ttyS0' }, 'a host device');
++is_deeply(parse('bbs'), { type => 'bbs' }, 'bbs');
++is_deeply(
++    parse('bbs,dir=local,net=1,baud=1,rtscts=0,xonxoff=1'),
++    { type => 'bbs', dir => 'local', net => 1, baud => 1, rtscts => 0, xonxoff => 1 },
++    'bbs with every option',
++);
++for my $bad (
++    'socket,dir=local', 'bbs,ssh-keys=1', 'bbs,modemctl=1', 'bbs,dir=../etc', 'bbs,dir=/etc',
++    'telnet', '/dev/ttyS0,modemctl=1', 'sockets', '',
++) {
++    ok(!defined(PVE::QemuServer::Serial::verify_serial($bad, 1)), "refused: '$bad'");
++}
++ok(PVE::QemuServer::Serial::is_socket('socket,modemctl=1'), 'socket,modemctl=1 is a socket');
++ok(!PVE::QemuServer::Serial::is_socket('bbs'), 'bbs is not a socket (no qm terminal)');
++
++# --- -chardev -----------------------------------------------------------------------------------
++is(
++    chardev('socket'),
++    'socket,id=serial1,path=/var/run/qemu-server/100.serial1,server=on,wait=off',
++    'socket: as before',
++);
++is(
++    chardev('socket,modemctl=1'),
++    'socket,id=serial1,path=/var/run/qemu-server/100.serial1,server=on,wait=off,modemctl=on,modemctl-wait=on',
++    'socket,modemctl=1',
++);
++is(chardev('socket,modemctl=0'), chardev('socket'), 'modemctl=0 is the plain socket');
++is(chardev('bbs'), 'bbs,id=serial1,net=off,ssh-keys=off', 'bbs: no network, no ssh keys');
++is(
++    chardev('bbs,dir=local,net=1,baud=1,rtscts=0'),
++    "bbs,id=serial1,dir=$base/vz/bbs/100,net=on,ssh-keys=off,baud=on,rtscts=off",
++    'bbs with a folder on a storage, the network and the line options',
++);
++eval { chardev('bbs,dir=local-lvm') };
++like($@, qr/storage 'local-lvm' has no path/, 'a storage without a path is refused');
++eval { chardev('bbs,dir=off') };
++like($@, qr/storage 'off' is disabled/, 'a disabled storage is refused');
++eval { chardev('bbs,dir=nowhere') };
++like($@, qr/does not exist/, 'an unknown storage is refused');
++
++# --- the folder ---------------------------------------------------------------------------------
++PVE::QemuServer::Serial::prepare_bbs_dirs(
++    $storecfg, 100, { serial0 => 'socket', serial1 => 'bbs,dir=local', serial2 => 'bbs' }, 4,
++);
++ok(-d "$base/vz/bbs/100", 'the bbs folder is made at start');
++is((stat("$base/vz/bbs/100"))[2] & 07777, 0700, '... mode 0700');
++
++# --- migration ----------------------------------------------------------------------------------
++ok(PVE::QemuServer::Serial::is_migratable('socket,modemctl=1'), 'migrate: a socket');
++ok(PVE::QemuServer::Serial::is_migratable('bbs'), 'migrate: bbs without a folder');
++ok(PVE::QemuServer::Serial::is_migratable('bbs,dir=nfs'), 'migrate: bbs on a shared storage');
++ok(!PVE::QemuServer::Serial::is_migratable('bbs,dir=local'), 'no migration: bbs on a local storage');
++ok(!PVE::QemuServer::Serial::is_migratable('/dev/ttyS0'), 'no migration: a host device');
++
++# --- permissions --------------------------------------------------------------------------------
++{
++    package FakeRPCEnv;
++    sub new { return bless { checked => [] }, shift }
++    sub check_vm_perm { my ($self, $user, $vmid, $pool, $privs) = @_; push $self->{checked}->@*, "/vms/$vmid:@$privs"; return 1 }
++    sub check { my ($self, $user, $path, $privs) = @_; push $self->{checked}->@*, "$path:@$privs"; return 1 }
++}
++sub perm {
++    my ($user, $value, $what) = @_;
++    my $rpcenv = FakeRPCEnv->new();
++    eval { PVE::QemuServer::Serial::check_perm($rpcenv, $user, 100, undef, 'serial0', $value, $what) };
++    return ($@, $rpcenv->{checked});
++}
++my ($err, $checked);
++($err, $checked) = perm('root@pam', 'bbs,net=1,dir=local');
++is($err, '', 'root may set everything');
++($err, $checked) = perm('user@pve', 'socket,modemctl=1');
++is_deeply([$err, $checked], ['', ['/vms/100:VM.Config.HWType']], 'a user with VM.Config.HWType: socket,modemctl=1');
++($err, $checked) = perm('user@pve', 'bbs');
++is_deeply([$err, $checked], ['', ['/vms/100:VM.Config.HWType']], '... bbs');
++($err, $checked) = perm('user@pve', 'bbs,dir=local');
++is_deeply(
++    [$err, $checked],
++    ['', ['/vms/100:VM.Config.HWType', '/storage/local:Datastore.AllocateSpace']],
++    '... bbs with a folder also needs Datastore.AllocateSpace on the storage',
++);
++($err) = perm('user@pve', 'bbs,net=1');
++like($err, qr/only root can set 'serial0' with net=1/, 'net=1 is root only');
++($err) = perm('user@pve', '/dev/ttyS0');
++like($err, qr/only root can set 'serial0' config for real devices/, 'a host device is root only');
++($err) = perm('user@pve', '/dev/ttyS0', 'delete');
++like($err, qr/only root can delete/, '... also to delete');
 +
 +done_testing();
 diff --git a/src/usr/Makefile b/src/usr/Makefile

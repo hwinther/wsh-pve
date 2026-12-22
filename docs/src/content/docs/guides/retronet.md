@@ -192,16 +192,20 @@ to the modem's socket.
 With the package `wsh-retronet` (see "On a Proxmox VE node"):
 
 ```sh
-wsh-retronet line 102                            # serial0: socket if unset, and the relay
+wsh-retronet line 102                            # serial0: socket,modemctl=1 if unset, and the relay
 wsh-retronet line 103 --serial serial1           # VM 103's console is serial0
 wsh-retronet line 104 --tcp 192.0.2.10:2323      # a gateway on another node (its modem_tcp)
+wsh-retronet line 105 --no-modemctl              # a plain serial0: socket
 wsh-retronet unline 102
 ```
 
-`line` gives the VM `serial0: socket` when the port is unset (the VM sees it at its next start;
-COM1 of VM 102 becomes `/var/run/qemu-server/102.serial0`) and enables `wsh-retronet-modem@102`.
-The unit runs `socat UNIX-CONNECT:/var/run/qemu-server/102.serial0 UNIX-CONNECT:/run/wsh-retro/modem/modem.sock`
-and restarts it every 5 s when it ends (the VM stopped, the gateway restarted). For a gateway on
+`line` gives the VM `serial0: socket,modemctl=1` when the port is unset or a plain `socket` (the VM
+sees it at its next start; COM1 of VM 102 becomes `/var/run/qemu-server/102.serial0`) and enables
+`wsh-retronet-modem@102`. `modemctl=1` needs the WSH `qemu-server` and `pve-qemu-kvm`; with stock
+ones `line` sets a plain `socket` and says so. The unit runs
+`/usr/lib/wsh-retronet/modem-relay /var/run/qemu-server/102.serial0 UNIX-CONNECT:/run/wsh-retro/modem/modem.sock`,
+which connects to the VM's port, waits for the guest's first byte and only then calls the modem; the
+unit restarts it every 5 s when it fails (the gateway restarted). For a gateway on
 another node, or another serial port, put `MODEM=TCP:<gateway>:<port>` or `SERIAL=serial1` in
 `/etc/wsh-retro/modem-102.env` (`line` writes it for `--serial` and `--tcp`). While the relay holds the serial socket, `qm terminal` cannot use
 that port; if the VM uses `vga: serial0`, give the modem `serial1: socket`.
@@ -236,12 +240,20 @@ Internet Explorer showed the archived Netscape Netcenter, and Disconnect ended t
 gateway within about 2 s; the next call connected again. HyperTerminal on 5552 reached the BBS.
 
 :::caution[Hanging up a terminal call]
-A terminal program hangs up by dropping DTR, and the modem control lines do not cross the socket. After
-HyperTerminal's **Disconnect** on a 5552 or `modem_telnet` call, the modem stays connected to the BBS,
-and the next call fails (Windows error 630, "modem not responding"). Type `+++`, wait a second, then
-`ATH` before disconnecting, or restart the VM's relay on the node
-(`systemctl restart wsh-retronet-modem@<vmid>`), which ends the modem's call. PPP calls are not
-affected: the modem hangs up when PPP ends. The BBS also shows nothing until the first Enter.
+A terminal program hangs up by dropping DTR. With `serial0: socket,modemctl=1` (the WSH
+`qemu-server` and `pve-qemu-kvm`, which `line` uses when they are installed) QEMU closes the relay's
+connection when DTR drops, and the modem ends the call; the next call starts in command mode. This was
+tested with a Linux guest in QEMU that dials the BBS, closes the port and gets `OK` on the next open;
+HyperTerminal's **Disconnect** has not been tried yet.
+
+With a plain `socket` the modem control lines do not cross: after **Disconnect** on a 5552 or
+`modem_telnet` call the modem stays connected to the BBS, and the next call fails (Windows error 630,
+"modem not responding"). Type `+++`, wait a second, then `ATH` before disconnecting, or restart the
+VM's relay on the node (`systemctl restart wsh-retronet-modem@<vmid>`). PPP calls are not affected
+either way: the modem hangs up when PPP ends. The BBS also shows nothing until the first Enter.
+
+The other way round does not cross yet: when the far end ends a call, the modem says `NO CARRIER`,
+but the guest's DCD stays on while the relay is connected.
 :::
 
 ## Requirements of every form

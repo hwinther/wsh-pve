@@ -10,6 +10,7 @@
 # Exit code 0 when every check passes. The Docker host needs /dev/ppp (modprobe ppp_generic).
 #
 #   retronet/test.sh            # KEEP=1 leaves the stack running for a look afterwards
+#   MODEMCTL_QEMU_DIR=<dir> retronet/test.sh   # also the guest's hang-up with a modemctl QEMU
 set -uo pipefail
 cd "$(dirname "$0")"
 
@@ -106,10 +107,52 @@ expect "pppd published the dial-up addresses on the retro segment (proxy ARP on 
   grep -q "found interface ${retro_if:-none} for proxy arp" <<<"$logs"
 grep -i "proxy arp" <<<"$logs" | sort | uniq -c | sed 's/^/#   /'
 expect "atduck logged no Perl warnings" bash -c '! grep -q "Use of uninitialized" <<<"$1"' _ "$logs"
+
+echo "# hang-up: a terminal call ends with the line"
+# atduck's telnet connections to the whitelisted BBS (192.88.99.10:2323), seen from the gateway
+quiet() { "$@" >/dev/null; }
+bbs_calls() { dc exec -T gateway ss -Htn state established dst 192.88.99.10:2323 | grep -c . ; }
+until_calls() { local i; for i in $(seq 20); do [ "$(bbs_calls)" = "$1" ] && return 0; sleep 0.5; done; return 1; }
+expect "no BBS call is up before the hang-up checks" until_calls 0
+expect "TCP listener: a caller reaches the BBS (5553) and then just closes the connection" \
+  quiet dc run --rm -T dialer python3 modem.py tcp:192.168.97.2:6400 send:ATZ expect:OK send:ATDT5553 expect:RETRONET-TEST-BBS
+expect "TCP listener: the BBS call ends when the caller closes the connection (a PC's adapter drops it)" until_calls 0
+# the node's relay (modem-relay) with a stand-in for QEMU's socket with modemctl=on (relay-test.py)
+dc run --rm -T -e HOLD=5 dialer python3 relay-test.py UNIX-CONNECT:/run/wsh-retro/modem/modem.sock \
+  > "$tmp/relay.out" 2> "$tmp/relay.err" &
+relay_pid=$!
+wait_for() { local i; for i in $(seq 120); do grep -q "^$1" "$tmp/relay.out" && return 0; sleep 0.5; done; return 1; }
+if wait_for BBS-UP; then
+  expect "relay: the BBS call is up on the gateway during the call" until_calls 1
+  wait_for HUNG-UP
+  expect "relay: the guest's hang-up (DTR low, QEMU closes the socket) ends the BBS call on the gateway" until_calls 0
+else
+  nok "relay: the BBS call did not come up"
+fi
+wait $relay_pid
+rc=$?
+sed 's/^/#   /' "$tmp/relay.out"
+sed 's/^/#   relay: /' "$tmp/relay.err" | head -20
+[ $rc -eq 0 ] && ok "the node relay's checks passed (DTR low: no call; DTR up: AT, the BBS; hang-up; back)" \
+  || nok "the node relay's checks failed (exit $rc)"
+
 dc run --rm -T dialvm
 rc=$?
 [ $rc -eq 0 ] && ok "a QEMU guest dialled on its serial port through the node relay into the modem's UNIX socket and fetched the page" \
   || nok "the QEMU guest's dial-up failed (exit $rc)"
+# The guest's hang-up of a terminal call through QEMU itself needs a QEMU with modemctl (pve-qemu's),
+# which Debian's is not: MODEMCTL_QEMU_DIR= a directory with a pve-qemu qemu-system-x86_64 built for
+# Debian 13, its pc-bios/ and the libraries it needs beyond Debian's QEMU (libproxmox_backup_qemu)
+# runs it; CI skips it.
+if [ -n "${MODEMCTL_QEMU_DIR:-}" ]; then
+  dc run --rm -T -v "$MODEMCTL_QEMU_DIR:/q:ro" -e MODEMCTL=1 -e QEMU=/q/qemu-system-x86_64 -e LD_LIBRARY_PATH=/q \
+    -e BBS=5553 -e BANNER=RETRONET dialvm
+  rc=$?
+  [ $rc -eq 0 ] && ok "a QEMU guest with modemctl: PPP, then a BBS call it hangs up by closing its port (DTR drops), then OK on the next open" \
+    || nok "the QEMU guest's terminal call with modemctl failed (exit $rc)"
+else
+  echo "# skip: the guest's hang-up through QEMU's modemctl (set MODEMCTL_QEMU_DIR)"
+fi
 out=$(dc run --rm -T stranger)
 expect "the TCP listener ignores an address not on the allow-list ($(head -n1 <<<"$out"))" test "$(cut -d' ' -f1 <<<"$out")" = TIMEOUT
 
