@@ -1,12 +1,14 @@
 #!/bin/sh
-# purge: the relays' instances (their enable links), their settings (/etc/wsh-retro/modem-*.env) and
+# purge: the relays' and lines' instances (their enable links), their settings (/etc/wsh-retro/*.env) and
 # the modem directory's tmpfiles entry, all made by the wsh-retronet command. The gateway's container
 # and its state are the user's and stay.
 set -e
 
 if [ "$1" = "purge" ]; then
-	rm -f /etc/systemd/system/multi-user.target.wants/wsh-retronet-modem@*.service
-	rm -f /etc/wsh-retro/modem-*.env /etc/tmpfiles.d/wsh-retronet.conf
+	rm -f /etc/systemd/system/multi-user.target.wants/wsh-retronet-modem@*.service \
+		/etc/systemd/system/multi-user.target.wants/wsh-retronet-ctline@*.service \
+		/etc/systemd/system/docker.service.wants/wsh-retronet-docker-bridge@*.service
+	rm -f /etc/wsh-retro/modem-*.env /etc/wsh-retro/ctline-*.env /etc/tmpfiles.d/wsh-retronet.conf
 	if [ -d /etc/wsh-retro ]; then
 		rmdir --ignore-fail-on-non-empty /etc/wsh-retro
 	fi
