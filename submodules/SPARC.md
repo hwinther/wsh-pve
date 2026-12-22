@@ -2830,6 +2830,31 @@ without it. So the SS-10 is the machine for ISDN.
 6/6 pass, and the phsock case passed 5 runs in a row. `sun4m-dbri-test` still passes 15/15.
 These are builds of the series through 0375 on the lab runner (`sparc-softmmu`, `-Werror`).
 
+**Guest: Solaris 2.6 on the SS-10** (lab, 2026-12-22). Setup:
+
+- Sun's SS-10 PROM 2.25 and the lab's Solaris 2.6 build disk (a copy), with `-global
+  sun-DBRI.isdn-loopback=on`.
+- QEMU is a build of the series through 0375, with the trace events above.
+- A test program, compiled in the guest, opens the D channels and the `mgt` streams. It sends
+  `ISDN_PH_ACTIVATE_REQ` and polls `ISDN_ACTIVATION_STATUS`.
+- The driver takes `ISDN_PH_ACTIVATE_REQ` only on the `mgt` stream, despite `isdnio.h`'s comment that
+  it goes on the D channel; on `d` it returns EINVAL.
+
+Results:
+
+| Request on | Open | Result | Primitives on `mgt` |
+| --- | --- | --- | --- |
+| TE | TE and NT D channels | TE and NT ACTIVATED after 0.12 s | PH-AI, MPH-AI, MPH-EI2 (TE); PH-AI, MPH-AI (NT) |
+| NT | TE and NT D channels | both ACTIVATED after 0.11 s | the same |
+| TE | TE only (nothing at the other end) | ACTIVATE_REQ, then DEACTIVATED at 6.05 s, when the driver's T3 (T103, 6 s) expires | MPH-DI, PH-DI, MPH-II-D |
+
+The trace shows the I.430 sequence:
+
+- TE request: F3, F4, NT G2, F5, F6, NT G3, F7.
+- NT request: G2, TE F6, G3, F7.
+- SBRI fields: F7 is `0x67` (INFO 4 received, frame sync) and G3 is `0x4f`.
+- On close, the TE goes to F1 and the NT drops back to G2, then G1.
+
 **Not done (later stages).**
 
 - HDLC on the D channel (LAPD frames to and from the PH-socket), the B channels, the RLB/LLB
