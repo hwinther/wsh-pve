@@ -1248,7 +1248,8 @@ TARGETS = {
         "network": "hme0: a static address (10.0.2.15/24 unless --ip/--netmask; --gateway, --dns, --domain)",
         "net_modes": ["static"],
         # 53.4-56.9 min (2 runs): install 42-46 (mini-root copy, power cycle, Web Start), first boot 6.3-6.4,
-        # --check 4.4-4.5; one run with openbios 0025 mounted, one with the package's firmware
+        # --check 4.4-4.5; one run with openbios 0025 mounted, one with the package's firmware. Without
+        # prom_env (2026-12-22, 11.1.3-4+wsh91, the firmware boots the mini-root): 36.6 min (30.0, 4.0, 2.2)
         "minutes": 55,
         "tested": {"date": "2026-11-19", "packages": PACKAGES_2026_11_19_WSH23,
                    "with": "--check (the published firmware); --check (openbios 0025)"},
@@ -1342,7 +1343,7 @@ TARGETS = {
         "title": "Tribblix m34 SPARC (illumos) base install on sun4u (OpenBIOS, IDE disk, ZFS root)",
         "status": "automated",
         "matrix_skip": "takes 3.5-4.3 h, too much on top of the weekly install matrix: installed on request"
-                       " (--reinstall), its stored disk boot-tested otherwise (~26 min)",
+                       " (--reinstall), its stored disk boot-tested otherwise (~7 min)",
         "method": "scripted",
         "profile": {"arch": "sparc64", "machine": "sun4u", "bios": "openbios-sparc64", "memory": 2048,
                     "ostype": "solaris", "net0": "sunhme", "serial0": "socket", "vga": "serial0"},
@@ -1365,7 +1366,8 @@ TARGETS = {
         # Needs pve-qemu-kvm 11.1.3-2+wsh20 or later (OpenBIOS 0016-0017, QEMU wsh/0036). The live CD and the
         # installed system's first boot import the SMF manifests (~70 min each); later boots ~12-14 min
         # 2026-11-19 with the published packages: 207 (install 111, first boot 71, --check 25); 2026-11-18
-        # with a local build: 257. A boot test of the stored disk: 26 (login 14, init 5 11)
+        # with a local build: 257. A boot test of the stored disk: 26 (login 14, init 5 11); with `poweroff`
+        # (2026-12-22, 11.1.3-4+wsh91): 6.6 (login 5.6, poweroff 0.6)
         "minutes": 207,
         "tested": {"date": "2026-11-19", "packages": PACKAGES_2026_11_19, "with": "--check --export; boot-test"},
     },
