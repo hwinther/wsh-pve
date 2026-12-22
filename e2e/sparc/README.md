@@ -3940,9 +3940,9 @@ driver installed from the 2.6 CD by the steps there. `modinfo | grep pmc` then l
 Management prototype v1.1)` and `prtconf -D` shows `power-management, instance #0 (driver name: pmc)`.
 
 On sun4u (`scenarios/sparc64-idle.py`) the guests idle through the `idle-halt` machine option (pve-qemu
-`wsh/0042`-`0044`, `0070`-`0072`, `0110`-`0111`, `0114`-`0115` and `0376`-`0378`, on by default; `-M sun4u,idle-halt=off` turns it off); `TRACE=sparc64_idle_match`
+`wsh/0042`-`0044`, `0070`-`0072`, `0110`-`0111`, `0114`-`0115` and `0387`-`0389`, on by default; `-M sun4u,idle-halt=off` turns it off); `TRACE=sparc64_idle_match`
 shows which loop matched (`NetBSD`, `OpenBSD`, `Solaris`, `Solaris 7/8`, `Solaris 2.6`, `Solaris 2.5.1`, `Linux`, `Linux 3.2`,
-`Linux 2.4`, `Linux 2.6.18`, `Linux 2.6.28`, `FreeBSD`). The stored install disks
+`Linux 2.4`, `Linux 2.6.18`, `Linux 2.6.27`, `FreeBSD`). The stored install disks
 (`/mnt/os/disks/install-*-sun4u.raw`, `install-netbsd*-sparc64.raw`) take `PASSWORD=wshlab`; each guest
 does something for a while after boot, which `WAIT` ends or waits out before the measurement:
 
