@@ -846,13 +846,40 @@ subtest 'managing Wolf in a container: root@pam only' => sub {
     }
     is_deeply(\@runs, [], 'and nothing was run');
 
+    my @names = ('101=win98', '102=later');
+    is_deeply(PVE::WshStreaming::vm_names(), \@names,
+        "the names: D-Bus VMs (also pending) with a name, no template");
     for my $action (qw(start stop restart)) {
         $reset->();
         $out = "wsh-wolf.service: active, enabled";
         my $upid = call('root@pam', 'wolf_control', ctid => 150, action => $action);
         is($upid, "UPID:pve:wshwolf$action:150:root\@pam:", "$action: a task");
-        is_deeply(\@runs, [[150, $action]], "$action: wsh-wolf $action");
-        like($log, qr/^pct exec 150 -- wsh-wolf $action\nwsh-wolf.service: active/, "$action: logged");
+        my @first = $action eq 'stop' ? () : ([150, 'names', @names]);
+        is_deeply(\@runs, [@first, [150, $action]], "$action: wsh-wolf $action, names first");
+        like($log, qr/^pct exec 150 -- wsh-wolf $action\nwsh-wolf.service: active/m, "$action: logged");
+        like($log, qr/^pct exec 150 -- wsh-wolf names 101=win98 102=later\n/, "$action: names logged")
+            if @first;
+    }
+    {
+        # a wsh-wolf without 'names' in the container: only a line in the log
+        $reset->();
+        local *PVE::WshStreaming::run_wsh_wolf = sub {
+            my ($ctid, $args) = @_;
+            push @runs, [$ctid, @$args];
+            return $args->[0] eq 'names' ? 2 : 0;
+        };
+        call('root@pam', 'wolf_control', ctid => 150, action => 'restart');
+        is_deeply([map { $_->[1] } @runs], ['names', 'restart'], 'an old wsh-wolf: restarted anyway');
+        like($log, qr/names weren't passed to Wolf \(exit code 2\)/, 'and said so');
+        unlike($log, qr/TASK ERROR/, 'the task succeeds');
+    }
+    {
+        local %vm_raw = (101 => "vga: std,display=dbus\n", 103 => "name: plain\nvga: std\n",
+            106 => "name: vm106\nvga: std,display=dbus\n");
+        is_deeply(PVE::WshStreaming::vm_names(), [], 'no name, no D-Bus display, vm<id>: none');
+        $reset->();
+        call('root@pam', 'wolf_control', ctid => 150, action => 'start');
+        is_deeply(\@runs, [[150, 'start']], 'no names: wsh-wolf names not run');
     }
     is_deeply(
         PVE::WshStreaming::wsh_wolf_command(150, 'restart'),
@@ -862,10 +889,14 @@ subtest 'managing Wolf in a container: root@pam only' => sub {
 
     $reset->();
     call('root@pam', 'add_vm', ctid => 150, vmid => 101);
-    is_deeply(\@runs, [[150, 'add-vm', 101, '--restart']], 'add-vm');
+    is_deeply(\@runs, [[150, 'names', @names], [150, 'add-vm', 101, '--restart']], 'add-vm');
     $reset->();
     call('root@pam', 'add_vm', ctid => 150, vmid => 102);
-    is_deeply(\@runs, [[150, 'add-vm', 102, '--restart']], 'a VM with the D-Bus display pending');
+    is_deeply(
+        \@runs,
+        [[150, 'names', @names], [150, 'add-vm', 102, '--restart']],
+        'a VM with the D-Bus display pending',
+    );
     $reset->();
     $rc = 1;
     $err = "wsh-wolf: VM 101: Its bus refused this container";

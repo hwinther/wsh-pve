@@ -2,7 +2,9 @@ import { expect, type Page, test } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 
 import {
+  closeAddMenu,
   NODE,
+  openAddMenu,
   PASSWORD,
   type Pve,
   pveApi,
@@ -11,6 +13,7 @@ import {
   qemuAccepts,
   qemuServerRefusesSparcFwDisks,
   showcmd,
+  SMOKE,
   vmConfFile,
   writeConfFile,
 } from './_pve'
@@ -162,7 +165,7 @@ const MAC = /^net0: lance=([\dA-F:]+),bridge=vmbr0/m
 
 test.describe('profiles, created through the API', () => {
   for (const p of PROFILES) {
-    test(`${p.name}: ${p.machine}, ${p.bios}, ${p.memory} MB`, async () => {
+    test(`${p.name}: ${p.machine}, ${p.bios}, ${p.memory} MB`, SMOKE, async () => {
       const vmid = await createVm(profileParams(p))
       const conf = await vmConfFile(vmid)
       const mac = MAC.exec(conf)?.[1]
@@ -1306,6 +1309,10 @@ print(buf.decode("latin-1"))
     const vmid = await createVm(
       profileParams(SS20_PROM, {
         name: 'sparc-ss20-nvram',
+        // A MAC whose first byte has bit 7 set: the PROM's network self-test fails with it, so the
+        // network boot gives up and the PROM stops at ok. With a Sun MAC (08:00:20, the default for
+        // sparc) the self-test passes and the PROM waits for RARP forever, as a real SS-20 would.
+        net0: 'lance=BC:24:11:00:20:01,bridge=vmbr0',
         nvram0: 'local:1',
         scsi6: 'none,media=cdrom',
         serial0: 'socket',
@@ -1662,7 +1669,7 @@ test.describe('web UI', () => {
   })
 
   for (const p of PROFILES) {
-    test(`create wizard: ${p.name}`, async ({ page }) => {
+    test(`create wizard: ${p.name}`, p.name === 'ss5-openbios' ? SMOKE : {}, async ({ page }) => {
       const vmid = Number(await pve.get<string>('/cluster/nextid'))
       const wizard = await openWizard(page, `sparc-ui-${p.name}`)
 
@@ -1856,7 +1863,7 @@ test.describe('web UI', () => {
     await closeWindow(editor)
   })
 
-  test("Hardware: the editors offer only the profile's choices", async ({ page }) => {
+  test("Hardware: the editors offer only the profile's choices", SMOKE, async ({ page }) => {
     const vmid = await createVm({ arch: 'sparc', memory: 256, name: 'sparc-editors' })
     await page.goto(`/#v1:0:=qemu%2F${vmid}:4:=hardware`)
     await page.reload() // the resource tree learns about VMs created after login only on a reload
@@ -1899,8 +1906,8 @@ test.describe('web UI', () => {
 
     await page.getByText('vCPU Architecture').click()
     await expect(page.getByRole('button', { name: 'Edit' })).toBeDisabled()
-    await page.getByRole('button', { name: 'Add' }).click()
-    await expect(page.getByRole('menuitem', { name: 'Architecture' })).toHaveCount(0)
+    const menu = await openAddMenu(page)
+    await expect(menu.getByRole('menuitem', { name: 'Architecture' })).toHaveCount(0)
   })
 
   test('Hardware: Add offers no EFI Disk or TPM State on sparc32, but does on x86_64', async ({ page }) => {
@@ -1910,18 +1917,17 @@ test.describe('web UI', () => {
     await page.goto(`/#v1:0:=qemu%2F${sparc}:4:=hardware`)
     await page.reload() // the resource tree learns about VMs created after login only on a reload
     await page.locator('.x-panel').getByText('Hardware', { exact: true }).first().click()
-    await page.getByRole('button', { name: 'Add' }).click()
-    // a menu item's accessible name ends with its Font Awesome glyph, so `exact: true` never matches
-    await expect(page.getByRole('menuitem', { name: /^Hard Disk/ })).toBeVisible()
-    await expect(page.getByRole('menuitem', { name: 'EFI Disk' })).toHaveCount(0)
-    await expect(page.getByRole('menuitem', { name: 'TPM State' })).toHaveCount(0)
-    await page.keyboard.press('Escape')
+    // the menu shows Hard Disk: the counts of 0 below are of an open menu
+    let menu = await openAddMenu(page)
+    await expect(menu.getByRole('menuitem', { name: 'EFI Disk' })).toHaveCount(0)
+    await expect(menu.getByRole('menuitem', { name: 'TPM State' })).toHaveCount(0)
+    await closeAddMenu(page)
 
     await page.goto(`/#v1:0:=qemu%2F${x86}:4:=hardware`)
     await page.locator('.x-panel').getByText('Hardware', { exact: true }).first().click()
-    await page.getByRole('button', { name: 'Add' }).click()
-    await expect(page.getByRole('menuitem', { name: 'EFI Disk' })).toBeVisible()
-    await expect(page.getByRole('menuitem', { name: 'TPM State' })).toBeVisible()
+    menu = await openAddMenu(page)
+    await expect(menu.getByRole('menuitem', { name: 'EFI Disk' })).toBeVisible()
+    await expect(menu.getByRole('menuitem', { name: 'TPM State' })).toBeVisible()
   })
 })
 

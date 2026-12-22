@@ -11,6 +11,7 @@ The PVE WSH patches add graphic cards to the UI and adds support for X forwardin
 - tcx: TCX framebuffer (sparc only)
 - cg3: CG3 framebuffer (sparc only), this is the preferred graphics card for sparc
 - ati: ATI Rage Pro (sparc64 only), the Ultra 5/10's graphics, for Solaris 8-10 with X. It turns on the machine's Sun keyboard and mouse (`sun-keyboard=on`) as well; there is no separate option for them. Its video memory is 4 MiB; `memory=8` (4, 6 or 8) gives Solaris 24-bit colour at 1280x1024. See [The ATI Rage Pro on sun4u](/guides/sparc/#the-ati-rage-pro-on-sun4u)
+- On sparc64's `sun4v-ldom` there is no graphics card: the display is the hypervisor console on `serial0` (`Serial terminal 0`, the default) or none
 - ffb: Creator3D (sparc64 only), Sun's UPA graphics card, for the consoles, Solaris's X and Sun OpenGL. `res=` picks one of the real card's video modes, up to 1920x1200 at 75 Hz (`res=max`); 1152x900 at 66 Hz by default. `hires-3d=1` keeps the double buffering and Z buffer in hardware above 1280x1024 (faster Sun OpenGL; a real card can't). See [The Creator3D on sun4u](/guides/sparc/#the-creator3d-on-sun4u)
 - cirrus: Cirrus Logic GD5446 - for Windows 95 and later and other guests with a Cirrus driver; 16-bit colour works best (QEMU's default card before QEMU 2.2; see [QEMU's display options](https://www.qemu.org/docs/master/system/invocation.html#hxtool-3), `-vga cirrus`)
 
@@ -74,6 +75,8 @@ qm set 120 --vga std,mesa=1,mesa-display=dbus   # 3DFX/Mesa: the D-Bus display w
   node if it has none (`wsh-display-<uid>`, no home, no login shell: dbus-daemon refuses a uid it
   can't look up, whatever the policy says) and an ACL entry `--x` on `/run/wsh-dbus-display`, which
   goes when no running VM names the uid any more. Other VMs' buses still refuse the uid.
+  Without the D-Bus display the uids stay in the VM's configuration, unused, so the VM can
+  switch to another display (such as `vga: serial0`) and back without setting them again.
 - **Without GL** (`display=dbus`) it works with every graphic card that has a picture: `std`,
   `cirrus`, `vmware`, `virtio`, and on sparc `tcx`, `cg3`, `cg6` and `cg14` (SS-5 and the other
   sparc32 machines) and sun4u's `std` and `ati` (the Rage Pro, its keys and pointer going to the Sun
@@ -234,8 +237,12 @@ qemu-dbus-input --vmid 130                                                 # inp
 - **`qemudbusaudiosrc`** gives the guest's playback as raw PCM as QEMU sends it (48 kHz signed
   16-bit stereo with qemu-server's audio driver `dbus`), in 10 ms buffers. QEMU passes the guest
   mixer's volume and mute separately; the element applies them (`apply-volume=false` passes the
-  samples as they are). QEMU sends nothing while the guest plays nothing; the element fills that
-  with silence in real time (`silence=false` doesn't), so the stream has no gaps and its timestamps
+  samples as they are). A listener that registers while the guest has muted its codec gets that
+  mute with the stream (pve-qemu `wsh/0396`; before it a new listener played everything at full
+  volume until the guest changed the volume again, so a fresh `gst-launch` could hear sound a
+  running Wolf session, which had the mute, kept silent). QEMU sends nothing while the guest
+  plays nothing; the element fills that with silence in real time (`silence=false` doesn't), so
+  the stream has no gaps and its timestamps
   run on without jumping back: a gap made Wolf's `audiorate` push the whole pause as silence at
   once when the sound came, and the leaky queue before it dropped the sound's start meanwhile.
   `reconnect=true` works as for `qemudbussrc`: silence goes on while the VM is stopped, and the
@@ -586,8 +593,10 @@ pct exec <ctid> -- wsh-wolf pair <pin>
 `wsh-wolf pair` waits up to 60 seconds (`--timeout`) for the request and answers it; the client then lists one app
 per VM, `<vmid> <name>` (e.g. `101 win98`). On startup Wolf uses the live D-Bus name if available,
 then the saved name, then the name from the previous app title. With no name available, the
-title is `<vmid>` alone. For a stopped VM, pass the name from `qm config <vmid>` on the node,
-for example `pct exec <ctid> -- wsh-wolf add-vm 101=win98 --restart`.
+title is `<vmid>` alone. The node's Streaming panel passes the names of the node's VMs with the
+D-Bus display (`wsh-wolf names`) before it adds a VM or starts or restarts Wolf, so a VM that is
+stopped then still gets its name. By hand, pass the name from `qm config <vmid>` on the node, for
+example `pct exec <ctid> -- wsh-wolf names 101=win98 --restart` (or with `add-vm 101=win98`).
 Pairings are kept in the container's `/var/lib/wsh-wolf/config.toml`, also when Wolf
 restarts. `wsh-wolf clients` lists the paired clients by their client id (Wolf's, a hash of the
 client's certificate: Moonlight sends no name) and `wsh-wolf unpair <client-id>` removes one (its
@@ -655,6 +664,7 @@ Purging the package removes `/var/lib/wsh-wolf` and `/etc/wsh-wolf`, never the h
 | `wsh-wolf new-uuid [--force] [--restart]` | A new random uuid for a host whose uuid is empty (migrated). Moonlight clients then see a new host and must add it again; Wolf keeps their pairing (the certificates). `--force` replaces a uuid that isn't empty. Wolf takes it when it next starts (`--restart`) |
 | `wsh-wolf add-vm <vmid>[=NAME]... [--force] [--restart]` | Adds the VMs to `WOLF_VMIDS`: only that line of `wsh-wolf.conf` is written again (comments and the other settings kept, the file replaced in one step). Each VM's bus is checked first, as `vms` does: a bus that refuses the container stops it with the `qm set` command, and nothing is changed (`--force` adds it anyway). A stopped VM's app waits for its bus. Supply `=NAME` to save a name for use when the bus can't give one, including for an already listed VM. `--restart` applies app changes immediately and ends open streams |
 | `wsh-wolf remove-vm <vmid>... [--restart]` | Removes the VMs from `WOLF_VMIDS` (one that isn't listed is only noted); `--restart` as for `add-vm` (with no VM left, Wolf stops and the unit doesn't start it) |
+| `wsh-wolf names <vmid>=NAME... [--restart]` | Saves each VM's name (from `qm config` on the node: the container can't read it) for its app's title while its bus can't give one, as `add-vm <vmid>=NAME` does, without changing `WOLF_VMIDS` or checking a bus. The node's Streaming panel runs it before it adds a VM or starts or restarts Wolf. `--restart` restarts Wolf when a listed VM's app has another title |
 | `wsh-wolf start`, `stop`, `restart` | `systemctl start`, `stop` or `restart wsh-wolf.service`, refused while a hand-made Wolf is in the way. The unit stays enabled, so a stopped Wolf starts again with the container |
 
 `--output-format json` (or `json-pretty`) prints one JSON object, the form the node's Streaming
@@ -718,7 +728,10 @@ uid) or `unknown`. `name` can come from the bus, the saved name or the previous 
 "log"}`. `add-vm`: `{"vmids", "added", "unchanged", "vms", "restarted", "restart-needed"}`, with
 `vmids` the new `WOLF_VMIDS`, `unchanged` the VMs that were listed already, and `vms` the added VMs
 as `vms` lists them (a VM that isn't running has `bus` `missing`). `remove-vm`: `{"vmids",
-"removed", "unchanged", "restarted", "restart-needed"}` (`unchanged`: not listed). `start`, `stop`
+"removed", "unchanged", "restarted", "restart-needed"}` (`unchanged`: not listed). `names`:
+`{"names", "saved", "unchanged", "stale", "restarted", "restart-needed"}`, with `names` the names
+by VM id, `saved` the VMs whose saved name changed and `stale` the listed VMs whose app has
+another title until Wolf starts again. `start`, `stop`
 and `restart`: `{"action", "unit", "vmids", "issues"}`, `unit` as in `status`. `wsh-wolf --help` and `man wsh-wolf` have the rest.
 
 **NVIDIA GPU: NVENC.** Add the GPU's devices and NVIDIA's libraries of the node's driver version
@@ -913,8 +926,8 @@ that manage Wolf, below).
 | Call | What it does |
 | --- | --- |
 | `GET containers/<ctid>/wolf` | What the container's `wsh-wolf status --output-format json` says |
-| `POST containers/<ctid>/wolf` (`action`: `start`, `stop`, `restart`) | `wsh-wolf <action>`, as a task |
-| `POST containers/<ctid>/vms` (`vmid`) | `wsh-wolf add-vm <vmid> --restart`, as a task. The VM must be on the node, not a template, with the D-Bus display (now or after its pending changes) |
+| `POST containers/<ctid>/wolf` (`action`: `start`, `stop`, `restart`) | `wsh-wolf <action>`, as a task; `start` and `restart` run `wsh-wolf names` first with the names of the node's VMs with the D-Bus display (a container whose wsh-wolf has no `names` only gets a line in the task's log) |
+| `POST containers/<ctid>/vms` (`vmid`) | `wsh-wolf names` as for `start`, then `wsh-wolf add-vm <vmid> --restart`, as a task. The VM must be on the node, not a template, with the D-Bus display (now or after its pending changes) |
 | `DELETE containers/<ctid>/vms/<vmid>` | `wsh-wolf remove-vm <vmid> --restart`, as a task (also for a VM that is gone) |
 
 The container must be a running streaming container of the node; `status` has `can-manage`, true
@@ -1258,6 +1271,148 @@ Off by default: the `cirrus-vga` property `colorexpand-packed` (`wsh/0232`-`0233
 colour-expanding BLT from video memory by its packed source size instead of its source pitch, which
 drivers leave at 0 (BeOS fills rectangles that way; QEMU drops such a BLT). qemu-server doesn't set
 it; `args: -global cirrus-vga.colorexpand-packed=on` turns it on.
+
+## How this is tested
+
+`e2e/display/` in the repository, run by the `x86 display matrix` workflow on GitHub-hosted runners
+(weekly, on demand and on pull requests that touch it) against the published packages. Two guests,
+no third-party drivers:
+
+- **DOS**: FreeDOS 1.4's boot floppy (the same pinned zip as the audio matrix) running
+  `DISPTEST.COM`, a small program written for the test (`disptest.asm`, nasm). It draws 16 colour
+  bars in text mode 03h and in mode 13h, asks the video BIOS for its VBE information (`4F00h`) and
+  sets VBE modes 101h (640x480x8), 111h (640x480x16), 114h (800x600x16) and 117h (1024x768x16)
+  through the banked window, drawing the bars into the first bank. It tells the harness on COM1
+  what it set and waits there until the pictures are taken.
+- **Linux**: Debian 13's kernel with a busybox initramfs and `kmstest` (`kmstest.c`, plain DRM
+  ioctls): it loads the device's DRM driver, then sets the connector's preferred mode, 640x480
+  and 1024x768 with a 32-bit dumb buffer and the same bars. On QXL with two to four monitors
+  (`qxl2`-`qxl4`) it then forces that many connectors on (sysfs `status`) and shows the bars on
+  each head at once, one 1024x768 buffer per CRTC (`kmstest heads N`).
+- **Linux with fbdev**: the same kernel with the older framebuffer drivers instead of DRM and
+  `fbtest` (`fbtest.c`): the bars in the mode the driver starts in, then 640x480x8, 800x600x16 and
+  1024x768x16 through `FBIOPUT_VSCREENINFO` (8 bpp and planar through the palette): `cirrusfb` on
+  the Cirrus, `uvesafb` (the video BIOS through Debian's `v86d`) and `vga16fb` on the standard
+  VGA, and `vesafb` (built in; the kernel's boot sets VBE mode 117h, `vga=0x317`) on all five
+  devices.
+- **ReactOS**: ReactOS 0.4.16's release CD (its live environment, nothing installed) and
+  `wintest.exe` (`wintest.c`, built with mingw-w64) from a floppy. The harness gets there with keys
+  (QMP `send-key`): Enter twice on the welcome dialog (language, then "Run ReactOS Live CD"), then
+  Win+R and `A:\WINTEST.EXE` on the desktop. `wintest` draws the same bars in a topmost window over
+  the whole screen in the mode the live system starts in, then in 640x480, 800x600x16, 1024x768
+  and 1280x1024 through `ChangeDisplaySettings` (each size in the deepest colour depth the driver
+  lists, 800x600 at 16 bits where listed), and reports the adapter and its mode list
+  (`EnumDisplayDevices`, `EnumDisplaySettings`). A mode the driver doesn't list is a note; a listed
+  one that is refused, or set but not what was asked for, is a failure.
+
+Each picture is checked three ways: QEMU's `screendump` (size and the colour of each bar), a VNC
+client (`rfb.py`: RFB 3.8, Raw and DesktopSize like noVNC, one connection for the whole run, so every
+mode change has to reach it as a new desktop size; the frame has to match the screendump), and a
+SPICE client (`spice_probe.py`, spice-gtk's GLib library as in `remote-viewer`): every size the
+guest set has to appear as the display channel's primary surface, and with QXL heads turned on the
+channel's monitors configuration has to list them (1024x768 each, side by side).
+
+Through qemu-server, each x86 `vga:` value is created and checked with `qm showcmd` (also that VNC
+is `-vnc unix:...,password=on` and SPICE `tls-port` on 127.0.0.1), and std, cirrus, vmware, qxl and
+virtio start both guests with `qm start`, `qxl2`-`qxl4` the Linux guest with its heads. The
+clients come in the way the web UI sends them (`pveconsole.py`): VNC as noVNC, through `POST
+.../vncproxy` (`websocket=1`) and pveproxy's `vncwebsocket` with the API ticket as cookie, answering
+the VNC authentication with the returned ticket (VNC uses its first 8 characters, the password
+qemu-server set; a wrong password has to be refused); SPICE as `remote-viewer` from the console
+menu, through `POST .../spiceproxy` and its settings: the HTTP proxy (`spiceproxy`, port 3128), the
+`pvespiceproxy:` host, the TLS port, password, CA and certificate subject. std, cirrus and vmware
+have no SPICE server in qemu-server.
+
+| `vga:` | QEMU device | DOS: text, 13h | DOS: VBE (video BIOS) | Linux DRM driver | Linux KMS modes set |
+|---|---|---|---|---|---|
+| `std` | `VGA` | yes | 3.0, 16 MiB; 101h, 111h, 114h, 117h | `bochs-drm` | 1280x800, 640x480, 1024x768 |
+| `cirrus` | `cirrus-vga` | yes | 3.0, 4 MiB; 101h, 111h, 114h, 117h | `cirrus-qemu` | 1024x768, 640x480 |
+| `vmware` | `vmware-svga` | yes | 3.0, 16 MiB; 101h, 111h, 114h, 117h | `vmwgfx` refuses the device | none (text console) |
+| `qxl`, `qxl2`-`qxl4` | `qxl-vga` (+ SPICE) | yes | 3.0, 16 MiB; 101h, 111h, 114h, 117h | `qxl` | 1024x768, 640x480; 2-4 heads of 1024x768 |
+| `virtio` | `virtio-vga` (+ SPICE) | yes | 3.0, 8 MiB; 101h, 111h, 114h, 117h | `virtio_gpu` | 1280x800, 640x480, 1024x768 |
+| `virtio-gl` | `virtio-vga-gl` | - | - | - | refused without a render node (`/dev/dri/renderD*`) |
+| `none`, `serial0`-`3` | none (`-nographic`) | - | - | - | - |
+
+Mode 13h is 320x200; QEMU shows it doubled across, 640x400, as a real VGA sends it, and that is
+the size VNC and SPICE clients get. `qxl2`-`qxl4` (two to four monitors) are, for a Linux or
+"other" guest, the same single `qxl-vga` (`max_outputs=4`) with more video memory (`-global
+qxl-vga.ram_size`/`vram_size`); a Windows guest gets one `qxl` device per monitor instead (checked
+with `qm showcmd` only). QXL reports only the first head connected until a SPICE client asks for
+more (with a guest agent), so the guest forces the others on. The heads' buffers go side by side
+into QXL's one primary surface: the screendump and the VNC frame are 2048, 3072 or 4096x768 with
+the bars on each head, and the SPICE client gets the heads as monitors of its one display channel
+(the channel's maximum is 4). The heads need one buffer each: with one shared buffer and CRTC
+offsets, Linux's `qxl` driver lays out each head as wide as the whole buffer (4096x768 for two
+heads) and four heads hang the guest.
+
+On the PVE path, Linux guests use KVM when the runner has `/dev/kvm`, DOS guests TCG.
+
+ReactOS 0.4.16 has a driver of its own only for the standard VGA (`bochsmp`, PCI 1234:1111); on
+the other four it uses its VESA driver (`vga.sys` through the card's VBE BIOS). There is no Cirrus,
+VMware, QXL or virtio display driver in ReactOS. Directly on QEMU (KVM) and through qemu-server
+(`vga: std` and `qxl`, `qm start` with the CD and the floppy as `ide2` and `floppy0`; on qxl also
+the SPICE client through spiceproxy):
+
+| `vga:` | ReactOS adapter | modes listed | starts in | modes set (bars right in screendump, VNC and SPICE) |
+|---|---|---|---|---|
+| `std` | Bochs Graphics Adapter | 19, 32 bits only (640x480 to 2560x1600) | 800x600x32 | 640x480x32, 1024x768x32, 1280x1024x32; 800x600x16 not listed |
+| `cirrus` | Generic VESA Adapter | 11, 8/16/24 bits up to 1280x1024 (24 bits up to 1024x768) | 800x600x24 | 640x480x24, 800x600x16, 1024x768x24, 1280x1024x16 |
+| `vmware` | Generic VESA Adapter | 61, 8-32 bits up to 3840x2160x16 | 800x600x32 | 640x480x32, 800x600x16, 1024x768x32, 1280x1024x32 |
+| `qxl` | Generic VESA Adapter | 61, as vmware | 800x600x32 | as vmware |
+| `virtio` | Generic VESA Adapter | 55, 8-32 bits up to 2560x1600 | 800x600x32 | as vmware |
+
+The live system reaches the desktop and `wintest` about 42 s after power-on under KVM; a case
+takes about 50 s.
+
+| fbdev driver | device | modes shown |
+|---|---|---|
+| `cirrusfb` | `cirrus-vga` | 640x480x8, 800x600x16, 1024x768x16 |
+| `uvesafb` (`v86d`) | `VGA` | 640x480 (start), 640x480x8, 800x600x16, 1024x768x16 |
+| `vesafb` (`vga=0x317`) | all five | 1024x768x16 (keeps the boot's mode) |
+| `vga16fb` (`vga=0x112`) | `VGA` | none with Debian 13's 6.12: does not bind (below); 640x480x4 with 7.3 |
+
+Known:
+
+- Linux's `vmwgfx` refuses QEMU's `vmware-svga`: "Hardware has no pitchlock" (probe error -38;
+  QEMU's SVGA II offers no `SVGA_CAP_PITCHLOCK`), after warning that it runs on an unsupported
+  hypervisor. The console stays in VGA text mode; X's `vmware` driver and Windows drivers use the
+  device without it. Not fixed: `vga: std` or `virtio` are better choices for Linux guests.
+- Through PVE, the serial socket stopped delivering the Linux guest's last lines when the guest
+  powered off right after them, while the chardev's logfile had them (stage 1, with a reader every
+  50 ms: most likely bytes still waiting in the UART for a full socket, which the logfile had only
+  because QEMU logged them on `EAGAIN`). The harness now reads the socket promptly and takes the
+  lines after the last one the socket gave from the logfile.
+- Debian 13's `vga16fb` (6.12) does not bind: the module loads, the boot sets mode 12h (the kernel's
+  `screen_info` has mode 12h) and sysfb makes `vga-framebuffer.0`, but no `/dev/fb0` appears and
+  nothing is logged. The case passes while that holds and fails once it binds. With the kernel
+  of trixie-backports (7.3.4) it binds ("VGA16 VGA", 640x480x4, the bars right in the screendump,
+  VNC and SPICE; 8 and 16 bits refused, as the driver has only the planar mode), so this is the 6.12
+  kernel, not QEMU's VGA. The matrix keeps Debian 13's kernel.
+- A SPICE client asking the guest for more monitors or another size: the client sends its monitors
+  configuration only while a guest agent is connected, and Debian's `spice-vdagent` applies it
+  through X (XRandR, from the X session part of the agent; it needs GTK 3, X11, D-Bus and
+  `libsystemd`). It doesn't fit the matrix's initramfs without an X server, so it isn't tested:
+  `qxl2`-`qxl4` turn the heads on from the guest instead. A small agent of our own (announcing
+  `VD_AGENT_CAP_MONITORS_CONFIG` on the `com.redhat.spice.0` port, with `kmstest` following the
+  hotplugged preferred mode) would be the way to test it without X.
+- The DOS guest's COM1 lines were damaged in CI (stage 1), in two ways. QEMU's chardev logfile,
+  which the harness read, had a byte twice whenever the socket was full: the 16550 sends one byte
+  per write, each a socket buffer of its own, so a reader that came every 50 ms let QEMU's send
+  buffer fill after about 280 bytes (the VBE mode list is ~500); the write got `EAGAIN`, QEMU
+  logged the byte anyway, kept it in the shift register and logged it again when the watch sent it.
+  The socket itself got every byte once. And `DISPTEST.COM` gave up on a byte after a count of
+  `THRE` polls while QEMU held the next byte in THR, so bytes were lost. Fixed: QEMU no longer logs
+  a byte the backend refused with `EAGAIN` (pve-qemu `wsh/0394`, qtest `wsh/0395`),
+  `DISPTEST.COM` waits up to ten seconds of BIOS ticks for `THRE`, and the harness reads the socket
+  as soon as data comes (the logfile only for the lines after the last one the socket gave, at the
+  end of a run). Since pve-qemu-kvm 11.1.3-4+wsh102 (the first package with `wsh/0394`) a VBE line
+  whose size disagrees with its mode number fails the phase; before, it was a note.
+
+Not covered yet: Windows guests (the stored Windows 3.1 and WfW 3.11 disks with std VGA, the
+`-modern` targets with WINVBE at 1024x768x16, Windows 9x and XP) need Microsoft media and run in
+the lab only; the SPICE client asking for more monitors (needs a guest agent, above);
+`qxl2`-`qxl4` with a Windows guest (one device per monitor) beyond `qm showcmd`; ReactOS through
+qemu-server on cirrus, vmware and virtio, and installed ReactOS (the lab's `reactos0416`).
 
 ## Further reading
 

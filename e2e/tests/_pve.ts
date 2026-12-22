@@ -1,4 +1,4 @@
-import { type APIRequestContext, expect } from '@playwright/test'
+import { type APIRequestContext, expect, type Locator, type Page } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import http from 'node:http'
 
@@ -7,6 +7,12 @@ import http from 'node:http'
 // CLI. DOCKER_HOST=tcp://host:port or the default /var/run/docker.sock.
 
 export const NODE = process.env.PVE_NODE ?? 'pve'
+
+/**
+ * Puts a test in the smoke set: `test(title, SMOKE, fn)`, or `cond ? SMOKE : {}` for some cases of a
+ * test made in a loop. `--grep @smoke` runs the smoke set (e2e/README.md, "Smoke and regression").
+ */
+export const SMOKE = { tag: '@smoke' }
 export const CONTAINER = process.env.PVE_CONTAINER ?? 'wsh-pve-e2e'
 export const PASSWORD = process.env.PVE_ROOT_PASSWORD ?? 'e2e-password'
 
@@ -263,6 +269,15 @@ export async function pveManagerHasSparc64Audio(): Promise<boolean> {
 }
 
 /**
+ * Whether the installed pve-manager offers sparc64's sun4v-ldom machine (its own buses, NIC model, displays
+ * and limits in the wizard and the Hardware editors). TODO: remove with the skip once a pve-manager with it
+ * is published.
+ */
+export async function pveManagerHasSun4vLdom(): Promise<boolean> {
+  return installedHas('/usr/share/pve-manager/js/pvemanagerlib.js', "ldomCategory: 'sparc64:sun4v-ldom'")
+}
+
+/**
  * Whether the installed qemu-server has the GL display of a 3dfx VM (`vga: ...,mesa-display=...`).
  * TODO: remove with the skips once a qemu-server with it is published.
  */
@@ -489,4 +504,62 @@ function docker(method: string, path: string, body?: unknown, raw: boolean | 'bu
     if (payload) req.write(payload)
     req.end()
   })
+}
+
+// The web UI's Hardware view. ExtJS moves the focus a moment after a window opens or closes (back to
+// the Add button, or to a window's media search field), and a click that lands before that can be
+// undone: the Add button toggles its menu, and a picker closes when its field loses the focus. These
+// helpers check that each step took and do it again if not.
+
+/** The Hardware view's Add menu, while it is shown. */
+export function addMenu(page: Page): Locator {
+  return page.locator('.x-menu:visible').filter({ has: page.getByRole('menuitem', { name: /^Hard Disk/ }) })
+}
+
+/** Opens the Hardware view's Add menu and returns it once it shows. */
+export async function openAddMenu(page: Page): Promise<Locator> {
+  const menu = addMenu(page)
+  await expect(async () => {
+    if (!(await menu.isVisible())) await page.getByRole('button', { name: 'Add' }).click({ timeout: 2_000 })
+    await expect(menu).toBeVisible({ timeout: 2_000 })
+  }).toPass({ timeout: 20_000 })
+  return menu
+}
+
+/** Closes the Add menu. A menu opened by a click has no focus, so Escape doesn't reach it: click Add again. */
+export async function closeAddMenu(page: Page): Promise<void> {
+  const menu = addMenu(page)
+  await expect(async () => {
+    if (await menu.isVisible()) await page.getByRole('button', { name: 'Add' }).click({ timeout: 2_000 })
+    await expect(menu).toBeHidden({ timeout: 2_000 })
+  }).toPass({ timeout: 20_000 })
+}
+
+/** Add -> `item`. An item's accessible name ends with its Font Awesome glyph: match the start. */
+export async function addHardware(page: Page, item: string): Promise<void> {
+  const entry = addMenu(page).getByRole('menuitem', { name: new RegExp(`^${escapeRegExp(item)}`) })
+  await expect(async () => {
+    await openAddMenu(page)
+    await entry.click({ timeout: 2_000 })
+  }).toPass({ timeout: 30_000 })
+}
+
+/**
+ * Opens the combo `field` and picks the first entry whose text starts with `option`. Plain combos
+ * open a boundlist, the storage/file selectors a grid picker; either can close again before the
+ * click (its store still loading, or the window focusing its search field), so open it again.
+ */
+export async function pickComboEntry(page: Page, field: Locator, option: string): Promise<void> {
+  const entry = page
+    .locator('.x-boundlist:visible li, .x-layer.x-grid:visible .x-grid-cell-inner')
+    .filter({ hasText: new RegExp(`^${escapeRegExp(option)}`) })
+    .first()
+  await expect(async () => {
+    if (!(await entry.isVisible())) await field.click({ timeout: 2_000 })
+    await entry.click({ timeout: 2_000 })
+  }).toPass({ timeout: 30_000 })
+}
+
+function escapeRegExp(text: string): string {
+  return text.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`)
 }

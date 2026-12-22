@@ -159,6 +159,13 @@ wisp's runner: sparc32 on the eight sun4m machines and x86_64 on pc and q35 with
 sun4u from a small boot disk. See `wisp-netbsd/README.md`; the `Wisp NetBSD` workflow runs it on pull
 requests that change `wisp-netbsd/`.
 
+## An ISDN exchange for the DBRI (`isdn/`)
+
+A runbook rather than a test: osmo-cc-misdn-endpoint in NT mode in an LXC container, joined to a VM's
+DBRI (SS-10) by `isdn/phsock-relay.py`. The relay is needed because the endpoint's PH-socket is
+an abstract socket. The directory also has systemd units for a line. See `isdn/README.md` and
+`submodules/SPARC.md`, "LAPD on the DBRI's D channel".
+
 ## The PVE container
 
 `pve/Dockerfile` (build context: the repository root) installs `pve-manager`, `qemu-server`,
@@ -254,6 +261,22 @@ on each channel; reference, "The audio signature"), which wisp's `soundtest sig`
 (`wisp/sound.py`) and wshspace's `-audiotest` (`3dfx/space/audio-test.sh` on Linux,
 `3dfx/dos-test.sh` on DOS with an SB16) play; the workflow also runs `3dfx/space/audio-test.sh`.
 
+`display/Dockerfile` adds the x86 display matrix (`display/display_matrix.py`; workflow
+`display-matrix.yml`): the same FreeDOS floppy with our own `DISPTEST.COM` (text mode, mode 13h,
+VBE modes) and the same kind of Debian kernel + initramfs with `kmstest` (KMS modes through each
+device's DRM driver) draw 16 colour bars on std, cirrus, vmware, qxl and virtio; the Linux guest
+also turns on two to four QXL heads (`kmstest heads N`, qxl2-qxl4) and draws through the older
+fbdev drivers (`fbtest`: cirrusfb, uvesafb with v86d, vesafb on every device, vga16fb). ReactOS
+0.4.16's live CD runs `wintest.exe` (`display/wintest.c`, mingw-w64; started from a floppy with keys
+through QMP) in the modes its drivers list, on every device and through `qm start` on std and qxl (SPICE through spiceproxy). Each picture
+is checked in QEMU's screendump, in a VNC frame (`display/rfb.py`, one connection per run,
+DesktopSize) and by a SPICE client (`display/spice_probe.py`, spice-gtk: surfaces and the monitors
+configuration). Through qemu-server (`vga:`, `qm showcmd` for every x86 value, then a real
+`qm start`) the clients come in the way the web UI does (`display/pveconsole.py`): VNC through
+`vncproxy` and pveproxy's `vncwebsocket` with the ticket as VNC password, SPICE through
+`spiceproxy` with its remote-viewer settings. The results are described in the
+[display reference](../docs/src/content/docs/reference/display.md#how-this-is-tested).
+
 ## Downloaded media in the Actions cache
 
 The test media that CI downloads from third-party mirrors, pinned by URL and checksum, are kept in
@@ -261,7 +284,8 @@ the repository's Actions cache: the Alpine virt CDs of the `boot` job (`pve/boot
 NetBSD CDs of `sparc-lab-netbsd.yml` (`sparc/targets.py`, fetched and checked by
 `sparc/fetch_media.py`), the fbDOOM and Freedoom archives of `wisp-boot.yml`
 (`wisp/doom/fetch.py`) and the FreeDOS 1.4 Floppy Edition zip of `3dfx-dos.yml`, `sparc-lab-dos.yml`,
-`audio-matrix.yml` and `msdos400.yml` (below). Only runs on main save them (push, schedule, dispatch); a pull request
+`audio-matrix.yml`, `display-matrix.yml` and `msdos400.yml` (below), and the ReactOS 0.4.16 release
+zip of `display-matrix.yml` (`sparc/targets_dos.py`, `REACTOS_ZIP`). Only runs on main save them (push, schedule, dispatch); a pull request
 restores main's entry (a pull request can read its base branch's caches) and never saves its own
 copy, so the 10 GB cache holds each medium once instead of once per pull request, and the mirrors
 see a download only when the cache has no entry. Each job restores the entry, then runs the fetch
@@ -276,10 +300,10 @@ after 7 days unused) downloads, checks and saves that medium. Its jobs must use 
 that changes a pin downloads the new medium on each run until it is merged and main has saved it.
 A new workflow that downloads media follows the same pattern and gets a job in `media-cache.yml`.
 
-The FreeDOS zip (`FD14-FloppyEdition.zip`) is one entry for its four workflows. Its URL, size and
+The FreeDOS zip (`FD14-FloppyEdition.zip`) is one entry for its five workflows. Its URL, size and
 sha256 are pinned once, in `sparc/targets_dos.py` (`FREEDOS_ZIP`): the lab test
-(`sparc/tests/test_freedos.py`), the 3dfx DOS harness (`3dfx/dos/dos_test.py`) and the audio matrix
-(`audio/audio_matrix.py`) import it, and their images carry `targets_dos.py` and `fetch_media.py` at
+(`sparc/tests/test_freedos.py`), the 3dfx DOS harness (`3dfx/dos/dos_test.py`), the audio matrix
+(`audio/audio_matrix.py`) and the display matrix (`display/display_matrix.py`) import it, and their images carry `targets_dos.py` and `fetch_media.py` at
 the same relative path as in the repository. Each job runs `python3 e2e/sparc/fetch_media.py --key
 FD14-FloppyEdition.zip` for the key (`freedos-fd14-floppy-` and the first 16 hex digits of the
 sha256, so a new pin is a new entry), restores `${{ runner.temp }}/freedos`, runs `fetch_media.py
@@ -298,6 +322,48 @@ repository's own `media` release (1.44 MB, checked against its sha256 in `sparc/
 `sparc/msdos4.py`, fetched and checked by `fetch_media.py` by its name) only feeds the weekly build
 job, whose entry would be evicted between runs.
 
+## Smoke and regression
+
+The suite has two parts. The **smoke** set is the tests tagged `@smoke` (`SMOKE` from
+`tests/_pve.ts`: `test(title, SMOKE, fn)`): a few per area, chosen to be quick and to cover what a
+merge must never break: the QEMU command and QEMU accepting it on x86 (retro devices, 3dfx),
+aarch64 (OVMF) and sparc (every sparc32 profile through the API, sun4u, sun4v-ldom), the create
+wizard and the Hardware editors for sparc32, sparc64 and sun4v-ldom, the Hardware view's additions on
+x86, floppies, the mirror storage, the D-Bus display, a running VM's CD-ROM change on x86 and sun4u,
+the extras of the installed pve-qemu-kvm, a WSH theme on the page, the login page and the console
+pages, and the Streaming panel. Everything else is **regression**; it has no tag. The full suite is
+both.
+
+```bash
+npx playwright test --grep @smoke          # smoke (npm run test:smoke)
+npx playwright test --grep-invert @smoke   # regression only (npm run test:regression)
+npx playwright test                        # full suite (npm test)
+npx playwright test --list --grep @smoke   # which tests are smoke
+```
+
+e2e.yml picks the suite in its `changes` job (the job summary and the `e2e-required` log say which):
+
+| Run | Suite |
+| --- | --- |
+| Pull request changing `submodules/qemu-server.patch` or `submodules/pve-manager.patch` (or their pins), `e2e/tests/`, the Playwright config or `package.json`, the image (`e2e/pve/`, `e2e/nfs/`, the compose file), a file the tests read (`scripts/check-qemu-extras.sh`, `e2e/sparc/mirror.py`, `matrix.py`, `scenarios/_sparc32.py`), the 3dfx guest setup or `e2e.yml` | full |
+| Pull request changing only other paths of the e2e set (another package's patch, another part of `e2e/` such as `isdn/` or `wisp/`) | smoke |
+| Pull request changing none of them | none (skipped) |
+| Push to main (path-filtered as before), nightly (`schedule`) | full |
+| `workflow_dispatch` | full, or smoke with the `suite` input |
+
+The full-suite paths are the `Changed files (full suite)` step in e2e.yml; when a test starts reading
+another file outside `tests/`, add it there. The smoke run skips the 3dfx guest setup
+(`3dfx-gl-display.spec.ts` is regression). The nightly run tests the published packages (no packages
+built from main, no boot job): packages are released by build-deb.yml on each merge, so this is the
+full run against what was released, including a pve-qemu-kvm whose pull request ran only the smoke
+set. A pull request that changes qemu-server or pve-manager runs the full suite against its own
+build before the merge releases it.
+
+`e2e-required`, the required check, is unchanged: it runs on every pull request and passes when the
+e2e job (whichever suite was due) and the boot job passed or were skipped, and fails when one of them
+failed or was cancelled. Both suites upload the same `playwright-report` artifact and post the same
+PR comment.
+
 ## Running
 
 ```bash
@@ -305,6 +371,8 @@ docker build -f e2e/pve/Dockerfile -t wsh-pve-e2e:local .
 docker compose -f e2e/docker-compose.e2e.yml up -d --wait
 cd e2e && npm ci && npx playwright install chromium && npx playwright test
 ```
+
+Add `--grep @smoke` for the smoke set only (see above).
 
 Compose also builds and starts `nfs` (`nfs/Dockerfile`), the NFS server of the mirror tests.
 

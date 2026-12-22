@@ -47,23 +47,37 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+      # Which packages the push changed, as dorny/paths-filter did with base set to the pushed branch
+      # (replaced to drop a third-party action): a push compares its before commit with the pushed
+      # commit, a manual run looks at the last commit only. Keep the paths in step with on.push.paths.
+      - name: Find the changed packages
         id: changes
-        with:
-          base: ${{ github.ref }}
-          filters: |
-            pve-manager:
-              - 'submodules/pve-manager.patch'
-            pve-qemu:
-              - 'submodules/pve-qemu.patch'
-              - 'submodules/pve-qemu-qemu-3dfx.patch'
-              - 'submodules/qemu-3dfx'
-              - 'submodules/qemu-3dfx.patch'
-              - 'openbios/**'
-            qemu-server:
-              - 'submodules/qemu-server.patch'
-            pve-storage:
-              - 'submodules/pve-storage.patch'
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [ -n "$BEFORE" ] && [ "$BEFORE" != 0000000000000000000000000000000000000000 ]; then
+            echo "Changes between $BEFORE and $(git rev-parse HEAD)"
+            files=$(git diff --no-renames --name-only "$BEFORE" HEAD)
+          else
+            echo "No before commit: changes in the last commit $(git rev-parse HEAD)"
+            files=$(git diff-tree --no-commit-id --no-renames --name-only -r HEAD)
+          fi
+          pve_manager=false pve_qemu=false qemu_server=false pve_storage=false
+          while IFS= read -r file; do
+            case "$file" in
+              submodules/pve-manager.patch) pve_manager=true ;;
+              submodules/pve-qemu.patch | submodules/pve-qemu-qemu-3dfx.patch | submodules/qemu-3dfx | \
+                submodules/qemu-3dfx.patch | openbios/*) pve_qemu=true ;;
+              submodules/qemu-server.patch) qemu_server=true ;;
+              submodules/pve-storage.patch) pve_storage=true ;;
+            esac
+          done <<< "$files"
+          {
+            echo "pve-manager=$pve_manager"
+            echo "pve-qemu=$pve_qemu"
+            echo "qemu-server=$qemu_server"
+            echo "pve-storage=$pve_storage"
+          } | tee -a "$GITHUB_OUTPUT"
 
       - name: Count amount of commits for each patch file
         id: patch-count

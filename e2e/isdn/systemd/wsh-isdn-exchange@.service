@@ -1,0 +1,19 @@
+# osmo-cc-misdn-endpoint as the NT (the exchange) of one ISDN line.
+# Instance = line name; the relay of the same name joins it to QEMU.
+# Point-to-multipoint (no -0), as an ETSI BRI to a terminal usually is.
+# Calls go to the Osmo-CC peer at 127.0.0.1:4201 (wsh-isdn-echo); each
+# exchange takes the first free local port from 4200 on. The data-call
+# jitter buffer defaults are in seconds but read as 100 s and 200 s
+# (a021ee4), which holds the peer's B-channel data back for 100 s: 0.1 s.
+[Unit]
+Description=ISDN exchange (osmo-cc-misdn-endpoint, NT) for line %i
+Wants=wsh-isdn-relay@%i.service wsh-isdn-echo.service
+After=wsh-isdn-relay@%i.service wsh-isdn-echo.service
+
+[Service]
+ExecStart=/usr/local/bin/osmo-cc-misdn-endpoint --socket wsh-isdn-%i --nt --realtime 0 --cc "remote 127.0.0.1:4201" --jitter-data-target 0.1 --jitter-data-max 0.2 --verbose 3,DISDN,DDSS1,DPH
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

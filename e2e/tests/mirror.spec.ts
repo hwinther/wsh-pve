@@ -2,7 +2,18 @@ import { expect, type Locator, type Page, test } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import { gzipSync } from 'node:zlib'
 
-import { NODE, PASSWORD, type Pve, pveApi, pveExec, serviceLogs, vmConfFile } from './_pve'
+import {
+  addHardware,
+  NODE,
+  PASSWORD,
+  pickComboEntry,
+  type Pve,
+  pveApi,
+  pveExec,
+  serviceLogs,
+  SMOKE,
+  vmConfFile,
+} from './_pve'
 
 // A mirror storage (docs: reference/mirror, `wsh-lab mirror`): a storage whose template/iso and
 // template/floppy hold symlinks to media elsewhere (a NAS), the folders kept in the link name with
@@ -166,7 +177,7 @@ test('case 0: plain files renamed with __ are volumes under their names, in any 
   expect(await vmConfFile(vmid)).toMatch(new RegExp(`^ide2: ${PLAIN}:iso/${PLAIN_ISO},media=cdrom`, 'm'))
 })
 
-test('a VM with a mirrored ISO keeps the volume ID and QEMU gets the link', async () => {
+test('a VM with a mirrored ISO keeps the volume ID and QEMU gets the link', SMOKE, async () => {
   const vmid = await createVm({ ide2: `${STORAGE}:iso/${ISO},media=cdrom`, memory: 512, name: 'mirror-cd' })
   expect(await vmConfFile(vmid)).toMatch(new RegExp(`^ide2: ${STORAGE}:iso/${ISO},media=cdrom`, 'm'))
   const { code, output } = await pveExec(['qm', 'showcmd', String(vmid), '--pretty'])
@@ -239,7 +250,7 @@ test.describe('web UI: folder view', () => {
     await page.getByText('CD/DVD Drive (ide2)').dblclick()
     const win = page.locator('.x-window').filter({ hasText: 'Edit: CD/DVD Drive' })
     await win.getByText('Use CD/DVD disc image file (iso)').click()
-    await pickCombo(page, win.getByLabel('Storage'), STORAGE)
+    await pickComboEntry(page, win.getByLabel('Storage'), STORAGE)
     await win.getByLabel('ISO image').click()
     const option = page.locator('.x-layer.x-grid:visible .x-grid-cell-inner', {
       hasText: 'Solaris / 2.6 / solaris_2.6_598_sparc.iso',
@@ -259,11 +270,10 @@ test.describe('web UI: folder view', () => {
     const vmid = await createVm({ memory: 512, name: 'mirror-floppy-ui' })
     await login(page)
     await openHardware(page, vmid)
-    await page.getByRole('button', { name: 'Add' }).click()
-    await page.getByRole('menuitem', { name: 'Floppy Drive' }).click()
+    await addHardware(page, 'Floppy Drive')
     const win = page.locator('.x-window').filter({ hasText: 'Add: Floppy Drive' })
-    await pickCombo(page, win.getByLabel('Storage'), STORAGE)
-    await pickCombo(page, win.getByLabel('Floppy image'), 'DOS / 6.22 / disk1.img')
+    await pickComboEntry(page, win.getByLabel('Storage'), STORAGE)
+    await pickComboEntry(page, win.getByLabel('Floppy image'), 'DOS / 6.22 / disk1.img')
     await win.getByRole('button', { name: 'Add' }).click()
     await expect(win).toBeHidden()
     expect(await vmConfFile(vmid)).toMatch(new RegExp(`^floppy0: ${STORAGE}:floppy/${FLOPPY}(,|$)`, 'm'))
@@ -332,12 +342,11 @@ test.describe('web UI: the search field above the ISO and floppy selectors', () 
     const vmid = await createVm({ memory: 512, name: 'search-floppy' })
     await login(page)
     await openHardware(page, vmid)
-    await page.getByRole('button', { name: 'Add' }).click()
-    await page.getByRole('menuitem', { name: 'Floppy Drive' }).click()
+    await addHardware(page, 'Floppy Drive')
     const win = page.locator('.x-window').filter({ hasText: 'Add: Floppy Drive' })
     const search = win.getByLabel('Search')
     await expect(search).toBeFocused()
-    await pickCombo(page, win.getByLabel('Storage'), STORAGE)
+    await pickComboEntry(page, win.getByLabel('Storage'), STORAGE)
     await search.fill('dos disk')
     await expect(pickerRows(page).filter({ hasText: 'DOS / 6.22 / disk1.img' })).toBeVisible()
     await search.press('Enter')
@@ -356,7 +365,7 @@ test.describe('web UI: the search field above the ISO and floppy selectors', () 
     // the OS tab also holds the hidden selector of a second (VirtIO driver) CD: the first is the CD's
     const search = wizard.getByLabel('Search').first()
     await expect(search).toBeFocused()
-    await pickCombo(page, wizard.getByLabel('Storage').first(), STORAGE)
+    await pickComboEntry(page, wizard.getByLabel('Storage').first(), STORAGE)
     await search.fill('598')
     await expect(pickerRows(page)).toHaveCount(1)
     await search.press('Enter')
@@ -621,7 +630,7 @@ ln -sf ${NAS}/gone.iso ${MIRROR}/template/iso/Gone__gone.iso`)
       await page.getByText('CD/DVD Drive (ide2)').dblclick()
       const win = page.locator('.x-window').filter({ hasText: 'Edit: CD/DVD Drive' })
       await win.getByText('Use CD/DVD disc image file (iso)').click()
-      await pickCombo(page, win.getByLabel('Storage'), STORAGE)
+      await pickComboEntry(page, win.getByLabel('Storage'), STORAGE)
       await win.getByLabel('ISO image').click()
       await expect(pickerRows(page).filter({ hasText: 'top-level.iso' })).toBeVisible()
       await expect(pickerRows(page).filter({ hasText: 'gone.iso' })).toBeHidden()
@@ -870,19 +879,4 @@ function groupHeader(grid: Locator, folder: string): Locator {
 
 function cell(grid: Locator, text: string): Locator {
   return grid.locator('.x-grid-cell-inner', { hasText: new RegExp(`^${text.replaceAll('.', '\\.')}$`) })
-}
-
-/** Opens the combo `field` and picks the entry showing `option`. */
-async function pickCombo(page: Page, field: Locator, option: string) {
-  // Plain combos open a boundlist, the storage/file selectors a grid picker.
-  const entry = page
-    .locator('.x-boundlist:visible li, .x-layer.x-grid:visible .x-grid-cell-inner')
-    .filter({ hasText: new RegExp(`^${option.replaceAll('.', '\\.')}`) })
-    .first()
-  // A click right after the window opens can miss the picker (its store still loading): open it again.
-  await expect(async () => {
-    if (!(await entry.isVisible())) await field.click()
-    await expect(entry).toBeVisible({ timeout: 2_000 })
-  }).toPass({ timeout: 20_000 })
-  await entry.click()
 }

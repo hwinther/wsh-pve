@@ -30,9 +30,11 @@ On sun4u (sol8-sun4u, sol9-sun4u: ARCH sparc64 from the VM's config, the IDE dis
 CD on the IDE) the same answers, with three differences:
 
   - the 64-bit question defaults to "64-bit and 32-bit support"; that default is kept;
-  - a reboot resets the machine (openbios-sparc64 with patch 0030: the firmware's banner comes back)
-    and, as on sun4m, the boot string is dropped: after the mini-root copy (Solaris 8) the firmware
-    stops at `0 >` (auto-boot? false) and the mini-root is booted there (`disk:b`). At the end the VM
+  - a reboot resets the machine (openbios-sparc64 with patch 0030: the firmware's banner comes back).
+    With 0041 the firmware keeps the reboot's boot string and, with auto-boot? true (sol8-sun4u has
+    no prom_env), boots the mini-root's slice by itself after the mini-root copy (Solaris 8),
+    `Rebooting with command: boot <the slice>`, as the Sun PROM does; with auto-boot? false it
+    stops at `0 >` and the mini-root is booted there (`disk:b`). At the end the VM
     is stopped as soon as the banner shows (Solaris has synced by then; 9 has auto-boot? true and
     would boot the DVD again). With firmware before 0030 the reboot doesn't come back: the
     client-interface `boot` returns, Solaris panics on it (`prom_reboot: reboot call returned!`) and
@@ -70,6 +72,9 @@ DEFAULTS = {**BASE, "VGA": "none", "HOSTNAME": "solaris", "IP": "10.0.2.15", "NE
 REBOOT_RETURNED = r"reboot call returned"
 # ... and with 0030 the machine resets: the firmware's banner
 SUN4U_BANNER = r"OpenBIOS for Sparc64"
+# ... and with 0041 and auto-boot? true it boots the reboot's boot string: "Rebooting with command:
+# boot /pci@1f,0/.../disk@0,0:b"
+REBOOT_BOOTSPEC = r"Rebooting with command: boot \S+"
 # A Sun PROM (ss5.bin) after a reboot with a boot string: it boots that device ("Boot device:
 # /iommu/.../sd@3,0:b  File and args:") instead of stopping at a prompt
 SUN_PROM_BOOT = r"Boot device: \S+"
@@ -290,9 +295,14 @@ def mini_root(m, v):
         m.power_cycle()
         m.expect(r"0 >", 300)
     elif seen == 3:
-        # sun4u, openbios 0030: the machine reset, and the firmware stops at `0 >` (auto-boot? false)
+        # sun4u, openbios 0030: the machine reset. With 0041 and auto-boot? true the firmware boots
+        # the reboot's boot string, the mini-root's slice, by itself; with auto-boot? false (an
+        # install's prom_env) it stops at `0 >`
         m.metrics["resets"] = m.metrics.get("resets", 0) + 1
-        m.expect(r"0 >", 300)
+        if m.expect_any([r"0 >", REBOOT_BOOTSPEC], 300) == 1:
+            m.snap("the firmware boots the mini-root")
+            m.expect(r"SunOS Release 5\.\d", 600)
+            return
     m.snap("OpenBIOS prompt after the mini-root copy")
     m.send(f"boot {'disk:b' if sun4u(v) else ESP + '/sd@3,0:b'}\r")
     m.expect(r"SunOS Release 5\.\d", 600)

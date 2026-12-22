@@ -1,6 +1,19 @@
 import { expect, type Page, test } from '@playwright/test'
 
-import { NODE, PASSWORD, type Pve, pveApi, pveExec, qemuAccepts, showcmd, vmConfFile, writeConfFile } from './_pve'
+import {
+  addHardware,
+  NODE,
+  PASSWORD,
+  pickComboEntry,
+  type Pve,
+  pveApi,
+  pveExec,
+  qemuAccepts,
+  showcmd,
+  SMOKE,
+  vmConfFile,
+  writeConfFile,
+} from './_pve'
 
 // Floppy support across the three patched packages: the `floppy` storage content type
 // (libpve-storage-perl), floppy0/floppy1 drives (qemu-server) and their UI (pve-manager).
@@ -66,7 +79,7 @@ test('i440fx: a boot floppy uses the onboard controller', async () => {
   expect(qemu.code, qemu.output).toBe(0)
 })
 
-test('q35: floppies get an isa-fdc controller', async () => {
+test('q35: floppies get an isa-fdc controller', SMOKE, async () => {
   const vmid = await createVm({
     floppy0: IMAGE,
     floppy1: 'none',
@@ -104,18 +117,17 @@ test('a floppy on a non-x86 VM is refused', async () => {
 })
 
 test.describe('web UI', () => {
-  test('Hardware: Add -> Floppy Drive', async ({ page }) => {
+  test('Hardware: Add -> Floppy Drive', SMOKE, async ({ page }) => {
     // Created before logging in, so the resource tree already knows it.
     const vmid = await createVm({ memory: 512, name: 'floppy-ui' })
     await login(page)
     await page.goto(`/#v1:0:=qemu%2F${vmid}:4:=hardware`)
     await page.locator('.x-panel').getByText('Hardware', { exact: true }).first().click()
 
-    await page.getByRole('button', { name: 'Add' }).click()
-    await page.getByRole('menuitem', { name: 'Floppy Drive' }).click()
+    await addHardware(page, 'Floppy Drive')
     const win = page.locator('.x-window').filter({ hasText: 'Add: Floppy Drive' })
-    await pickCombo(page, win, 'Storage', 'local')
-    await pickCombo(page, win, 'Floppy image', IMAGE_NAME)
+    await pickComboEntry(page, win.getByLabel('Storage'), 'local')
+    await pickComboEntry(page, win.getByLabel('Floppy image'), IMAGE_NAME)
     await win.getByRole('button', { name: 'Add' }).click()
     await expect(win).toBeHidden()
 
@@ -164,15 +176,4 @@ async function login(page: Page) {
   await page.getByRole('button', { name: 'Login' }).click()
   // Every login on a node without a subscription.
   await page.getByRole('button', { name: 'OK' }).click()
-}
-
-/** Opens the combo labelled `label` in `win` and picks the entry showing `option`. */
-async function pickCombo(page: Page, win: ReturnType<Page['locator']>, label: string, option: string) {
-  await win.getByLabel(label).click()
-  // Plain combos open a boundlist, the storage/file selectors a grid picker.
-  await page
-    .locator('.x-boundlist:visible li, .x-layer.x-grid:visible .x-grid-cell-inner')
-    .filter({ hasText: new RegExp(`^${option.replaceAll('.', '\\.')}`) })
-    .first()
-    .click()
 }

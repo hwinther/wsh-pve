@@ -1,8 +1,84 @@
 diff --git a/debian/changelog b/debian/changelog
-index 9da9d72..0f977f8 100644
+index 9da9d72..6dbf1c6 100644
 --- a/debian/changelog
 +++ b/debian/changelog
-@@ -1,10 +1,631 @@
+@@ -1,10 +1,707 @@
++pve-qemu-kvm (11.1.3-4+wsh102) trixie; urgency=medium
++
++  * fix(pve-qemu): stop doubling refused bytes in chardev logs; display
++    matrix stage 2 (#818)
++
++ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Tue, 22 Dec 2026 21:42:39 +0000
++
++pve-qemu-kvm (11.1.3-4+wsh101) trixie; urgency=medium
++
++  * fix(isdn): first call after an exchange restart, B2 and voice on the
++    DBRI (#819)
++  * chore(pve-qemu): renumber the DBRI ISDN patches 0490-0491 to 0392-
++    0393 (#821)
++
++ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Tue, 22 Dec 2026 21:22:18 +0000
++
++pve-qemu-kvm (11.1.3-4+wsh100) trixie; urgency=medium
++
++  * feat(pve-qemu): carry the DBRI's ISDN B channels and answer calls
++    with an Osmo-CC echo peer (#815)
++
++ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Tue, 22 Dec 2026 19:23:53 +0000
++
++pve-qemu-kvm (11.1.3-4+wsh99) trixie; urgency=medium
++
++  * fix(sparc64): halt the idle loops of Solaris 2.5.1/2.6 and Linux
++    2.4/2.6 on sun4u (#814)
++
++ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Tue, 22 Dec 2026 17:48:19 +0000
++
++pve-qemu-kvm (11.1.3-4+wsh98) trixie; urgency=medium
++
++  * feat(pve-qemu): DBRI ISDN D channel, LAPD up with osmo-cc (#811)
++
++ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Tue, 22 Dec 2026 17:12:20 +0000
++
++pve-qemu-kvm (11.1.3-4+wsh97) trixie; urgency=medium
++
++  * feat(pve-qemu): DBRI ISDN activation on the SS-10 (#806)
++
++ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Tue, 22 Dec 2026 16:49:10 +0000
++
++pve-qemu-kvm (11.1.3-4+wsh96) trixie; urgency=medium
++
++  * feat(pve-qemu): LEMU intake r6, sun4v console without a client
++    (#810)
++
++ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Tue, 22 Dec 2026 16:25:27 +0000
++
++pve-qemu-kvm (11.1.3-4+wsh95) trixie; urgency=medium
++
++  * Refresh patches: pve-qemu
++
++ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Tue, 22 Dec 2026 15:48:29 +0000
++
++pve-qemu-kvm (11.1.3-4+wsh94) trixie; urgency=medium
++
++  * fix(sun4u): press the power button on system_powerdown, so qm
++    shutdown works (#808)
++
++ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Tue, 22 Dec 2026 15:04:45 +0000
++
++pve-qemu-kvm (11.1.3-4+wsh93) trixie; urgency=medium
++
++  * fix(sparc64): let explicit ASI_P/ASI_S name their context at TL > 0
++    (#807)
++
++ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Tue, 22 Dec 2026 14:38:31 +0000
++
++pve-qemu-kvm (11.1.3-4+wsh92) trixie; urgency=medium
++
++  * fix(sparc): raise the CS4231's PI with the PMI at the last buffer's
++    end (#804)
++
++ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Tue, 22 Dec 2026 13:19:31 +0000
++
 +pve-qemu-kvm (11.1.3-4+wsh91) trixie; urgency=medium
 +
 +  * feat(sun4u): FFB buffer C stencil and Solaris 10 OpenGL lab case

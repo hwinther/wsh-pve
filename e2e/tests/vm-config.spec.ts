@@ -11,6 +11,7 @@ import {
   qemuServerHasMesaDisplay,
   qemuServerShowcmdClean,
   showcmd,
+  SMOKE,
   vmConfFile,
   writeConfFile,
 } from './_pve'
@@ -50,7 +51,7 @@ test.afterEach(async () => {
   for (const { vmid } of vms) await pve.delete(`/nodes/${NODE}/qemu/${vmid}?purge=1&destroy-unreferenced-disks=1`)
 })
 
-test('x86: retro devices (sb16, cirrus, ne2k_pci) end up in the QEMU command', async () => {
+test('x86: retro devices (sb16, cirrus, ne2k_pci) end up in the QEMU command', SMOKE, async () => {
   const vmid = await createVm({
     audio0: 'device=sb16,driver=none',
     memory: 512,
@@ -165,7 +166,7 @@ test.describe('x86: vga retrace=precise', () => {
 // it on) with the SDL display. Pass-through itself needs the guest's wrapper drivers and the host's X
 // server and GL; these check the command and that the 3dfx binary accepts it.
 test.describe('x86: 3dfx/Mesa pass-through', () => {
-  test('mesa=1 starts the VM with the 3dfx binary', async () => {
+  test('mesa=1 starts the VM with the 3dfx binary', SMOKE, async () => {
     const vmid = await createVm({ memory: 512, name: 'x86-3dfx', vga: 'std,mesa=1' })
     expect(await vmConfFile(vmid)).toContain('vga: std,mesa=1')
 
@@ -346,7 +347,7 @@ test.describe('OVMF (UEFI)', () => {
     expect(cmd).not.toMatch(BIOS_ARG)
   })
 
-  test('aarch64: OVMF (AAVMF) with an efidisk starts, without -bios', async () => {
+  test('aarch64: OVMF (AAVMF) with an efidisk starts, without -bios', SMOKE, async () => {
     // OVMF is the only firmware for `virt`. A serial console: aarch64's default display (virtio-gpu)
     // comes with SPICE, whose TLS port and vdagent chardev qemuAccepts can't start without a node.
     const vmid = await createVm({
@@ -441,7 +442,7 @@ test.describe('sparc, created through the API', () => {
   // defaults: a sparc VM created without tablet/balloon settings must not get a usb-tablet or
   // virtio-balloon, which sparc32 doesn't have (and sparc64 has no USB bus for), nor a vmgenid.
 
-  test('sparc32 (SS-5) with cg3 and lance starts', async () => {
+  test('sparc32 (SS-5) with cg3 and lance starts', SMOKE, async () => {
     const vmid = await createVm({ arch: 'sparc', memory: 256, name: 'sparc32', net0: 'lance,bridge=vmbr0', vga: 'cg3' })
 
     const cmd = await showcmd(vmid)
@@ -453,7 +454,7 @@ test.describe('sparc, created through the API', () => {
     expect(qemu.code, qemu.output).toBe(0)
   })
 
-  test('sparc64 (sun4u) with sunhme starts', async () => {
+  test('sparc64 (sun4u) with sunhme starts', SMOKE, async () => {
     const vmid = await createVm({ arch: 'sparc64', memory: 512, name: 'sparc64', net0: 'sunhme,bridge=vmbr0' })
 
     const cmd = await showcmd(vmid)

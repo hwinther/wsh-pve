@@ -28,7 +28,8 @@ inputs:
 runs:
   using: composite
   steps:
-    - name: Checkout
+    # Keeps the token in .git/config: the next step force-pushes the fix branch with it.
+    - name: Checkout # zizmor: ignore[artipacked] the fix branch push needs the credential; nothing uploads the checkout
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         ref: main
@@ -59,8 +60,8 @@ runs:
         # Format packages for body (one per line with bullet)
         packages_formatted=$(echo "$PACKAGES" | tr ',' '\n' | sed 's/^[[:space:]]*//' | sed 's/^/- /')
 
-        git config user.name "${{ github.actor }}"
-        git config user.email "${{ github.actor }}@users.noreply.github.com"
+        git config user.name "$GITHUB_ACTOR"
+        git config user.email "${GITHUB_ACTOR}@users.noreply.github.com"
 
         # Stable, per-failure branch name (no run id) so at most ONE PR exists
         # per failure signature at a time. The checkout step above left us on

@@ -1,7 +1,7 @@
 """The first boot of Tribblix on sun4u after tribblix-install-sparc64.py, as `lab.py install
 tribblix-m34-sun4u` runs it: logs in as root with the live CD's password (the installer copied it),
 sets root's password, locks the live CD's user `jack`, writes the marker file, sets up the network
-with ipadm, optionally adds a user, and powers off with `init 5`.
+with ipadm, optionally adds a user, and powers off with `poweroff`.
 
     lab.py run scenarios/tribblix-firstboot.py --pve 9401 --out /root/runs/first \
         --var ROOT_PASSWORD=wshlab --var MARKER="$(printf 'target=tribblix-m34-sun4u\\n...')"

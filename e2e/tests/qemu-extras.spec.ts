@@ -1,13 +1,13 @@
 import { expect, test } from '@playwright/test'
 
-import { checkQemuExtra, pveExec } from './_pve'
+import { checkQemuExtra, pveExec, SMOKE } from './_pve'
 
 // The optional extras of the installed pve-qemu-kvm. The package build never fails on them (Makefile:
 // pve-qemu-3dfx, openbios-sparc32, restore-sparc), so a package without one still publishes; the
 // build reports it (build-deb.yml opens an issue), and these fail when a published package lost one.
 // Each runs scripts/check-qemu-extras.sh in the container, the check the build runs on the .deb.
 
-test('3dfx: qemu-system-x86_64-3dfx, built with qemu-3dfx', async () => {
+test('3dfx: qemu-system-x86_64-3dfx, built with qemu-3dfx', SMOKE, async () => {
   const check = await checkQemuExtra('3dfx')
   expect(check.code, check.output).toBe(0)
 
@@ -17,12 +17,12 @@ test('3dfx: qemu-system-x86_64-3dfx, built with qemu-3dfx', async () => {
   expect(version.output).toMatch(/featuring qemu-3dfx@[\da-f]{7}/)
 })
 
-test('openbios: openbios-sparc32 and QEMU,cgthree.bin built from openbios/', async () => {
+test('openbios: openbios-sparc32 and QEMU,cgthree.bin built from openbios/', SMOKE, async () => {
   const check = await checkQemuExtra('openbios')
   expect(check.code, check.output).toBe(0)
 })
 
-test('openbios-sparc64: built from openbios/', async () => {
+test('openbios-sparc64: built from openbios/', SMOKE, async () => {
   const check = await checkQemuExtra('openbios-sparc64')
   expect(check.code, check.output).toBe(0)
 })
@@ -32,7 +32,7 @@ test("openbios-m64: QEMU,m64B.bin, the ATI Rage Pro's FCode ROM (vga: ati on spa
   expect(check.code, check.output).toBe(0)
 })
 
-test('sun-proms: ss5.bin, ss10_v2.25_rom, ss20_v2.25_rom and lx.bin', async () => {
+test('sun-proms: ss5.bin, ss10_v2.25_rom, ss20_v2.25_rom and lx.bin', SMOKE, async () => {
   // Packages built before lx.bin was added (up to pve-qemu-kvm 11.1.3-3+wsh6) have the other three;
   // the build's own check on the .deb always expects all four. The PROMs count wherever they came
   // from: the check names the source of each (the package, wsh-sun-proms, or not recorded).
