@@ -994,7 +994,7 @@ test.describe('web UI: sun4v-ldom', () => {
     // a disk and a CD-ROM: the next virtual disk, scsi2, on SCSI only (scsi0 to scsi15)
     for (const item of ['Hard Disk', 'CD/DVD Drive']) {
       await page.getByRole('button', { name: 'Add' }).click()
-      await page.getByRole('menuitem', { exact: true, name: item }).click()
+      await page.getByRole('menuitem', { name: new RegExp(`^${item}`) }).click()
       const add = editor(`Add: ${item}`)
       await add.locator('input[name=controller]').click()
       await expect(page.locator('.x-boundlist:visible li')).toHaveText(['SCSI'])
