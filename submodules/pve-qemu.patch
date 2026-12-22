@@ -70,10 +70,10 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index bc240a0..e024197 100644
+index bc240a0..c457124 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
-@@ -73,3 +73,306 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
+@@ -73,3 +73,308 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
  pve/0060-PVE-backup-vma-reader-fix-verbose-restore-of-disks-b.patch
  pve/0061-PVE-backup-vma-reader-keep-vmstate-data-at-its-offse.patch
  pve/0062-PVE-backup-pbs-process-chunks-in-parallel.patch
@@ -380,6 +380,8 @@ index bc240a0..e024197 100644
 +wsh/0379-target-sparc-the-sun4v-MMU-takes-the-context-0-index.patch
 +wsh/0380-tests-qtest-test-the-sun4v-ldom-console-without-a-cl.patch
 +wsh/0381-hw-i386-vmmouse-take-only-the-low-32-bits-of-the-bac.patch
++wsh/0382-hw-audio-sun-dbri-activate-the-ISDN-TE-and-NT-interf.patch
++wsh/0383-tests-qtest-test-the-DBRI-s-ISDN-activation.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -86420,6 +86422,1322 @@ index 0000000..6d1459f
 + }
 + 
 + static void vmmouse_set_data(const uint64_t *data)
+diff --git a/debian/patches/wsh/0382-hw-audio-sun-dbri-activate-the-ISDN-TE-and-NT-interf.patch b/debian/patches/wsh/0382-hw-audio-sun-dbri-activate-the-ISDN-TE-and-NT-interf.patch
+new file mode 100644
+index 0000000..b539672
+--- /dev/null
++++ b/debian/patches/wsh/0382-hw-audio-sun-dbri-activate-the-ISDN-TE-and-NT-interf.patch
+@@ -0,0 +1,880 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] hw/audio/sun-dbri: activate the ISDN TE and NT interfaces
++
++The DBRI has an ISDN S/T interface on each side: a TE that plugs into a
++network, and an NT that a TE plugs into. The model took the TE and NT
++commands and did nothing with them, so a driver that opened an ISDN
++channel never saw the interface activate. Solaris' dbri driver (the
++SS-10's SunISDN runs on it) waits for an SBRI interrupt reporting F7 on
++the TE (G3 on the NT) before it calls the interface ISDN_ACTIVATED.
++
++This models layer 1 activation the way the chip implements it:
++
++ - REG0's T and N bits enable the TE and NT interfaces (disabled: F1 and
++   G1). The TE and NT commands set ACT (activate: the TE leaves F3 with
++   INFO 1, the NT leaves G1 with INFO 2), FACT (force activation), IFA
++   (the NT stays in G2), IRM_SBRI (an SBRI interrupt at every new state)
++   and IRM_STATUS (an SBRI interrupt with the state right away).
++ - The SBRI interrupt (channel 32 for the TE, 34 for the NT) carries the
++   state in bits 2:0 as the drivers decode it (F1 0, F8 2, F3-F7 3-7;
++   G1 0, G2 6, G3 7) with ACT, RIF0, RIF4 and frame sync.
++ - The I.430 state machines step every millisecond of virtual time, each
++   end looking at the INFO the other end sends: a TE request runs F3 F4
++   F5 F6 F7, an NT request G1 G2 G3. An NT leaves G2 and G3 only when it
++   is disabled, as the drivers do it (the chip has no G4). T101-T104 are
++   the driver's timers, not the chip's.
++
++What the TE jack is plugged into is the device's configuration:
++
++ - nothing (the default): a request stays in F4;
++ - isdn-loopback=on: a plug from the TE to the NT jack, so the two
++   interfaces activate each other (SunVTS isdntest's external loopback);
++ - isdn=<chardev>: an exchange's NT over a PH-socket (new
++   hw/audio/isdn-phsock.c): messages of channel, primitive, 16-bit length
++   and data, with the device as the server and an ISDN stack in NT mode
++   (osmo-cc-misdn-endpoint's layer 1 socket) as the client. The model
++   runs that NT's state machine with the client's ACT_REQ and DACT_REQ
++   on the D channel and sends it ACT_IND and DACT_IND. The primitive
++   values are not yet checked against that program.
++
++The D and B channels carry nothing yet (HDLC is not modelled): data
++messages from the client are dropped. New state (the two interfaces,
++the exchange's NT and the step timer) migrates in a subsection.
++
++Forwarded: no (changes LEMU-origin code, not for QEMU)
++---
++diff --git c/hw/audio/isdn-phsock.c i/hw/audio/isdn-phsock.c
++new file mode 100644
++index 0000000..4d6d58b
++--- /dev/null
+++++ i/hw/audio/isdn-phsock.c
++@@ -0,0 +1,131 @@
+++/*
+++ * ISDN layer 1 primitives over a character device ("PH-socket")
+++ *
+++ * The framing of include/hw/audio/isdn-phsock.h: the byte stream from the
+++ * client is cut into messages and each one handed to the device model;
+++ * messages longer than ISDN_PHSOCK_MAX are dropped.
+++ *
+++ * Copyright (c) 2026 Hans Christian Winther-Sorensen
+++ *
+++ * This work is licensed under the terms of the GNU GPL, version 2 or later.
+++ * See the COPYING file in the top-level directory.
+++ */
+++
+++#include "qemu/osdep.h"
+++#include "qemu/bswap.h"
+++#include "hw/audio/isdn-phsock.h"
+++#include "trace.h"
+++
+++static int isdn_phsock_can_receive(void *opaque)
+++{
+++    ISDNPhSock *ps = opaque;
+++
+++    if (ps->skip) {
+++        return MIN(ps->skip, sizeof(ps->buf));
+++    }
+++    if (ps->fill < ISDN_PHSOCK_HDR) {
+++        return ISDN_PHSOCK_HDR - ps->fill;
+++    }
+++    return ISDN_PHSOCK_HDR + lduw_he_p(ps->buf + 2) - ps->fill;
+++}
+++
+++static void isdn_phsock_receive(void *opaque, const uint8_t *buf, int size)
+++{
+++    ISDNPhSock *ps = opaque;
+++
+++    while (size > 0) {
+++        uint32_t want, n;
+++
+++        if (ps->skip) {
+++            n = MIN(ps->skip, (uint32_t)size);
+++            ps->skip -= n;
+++            buf += n;
+++            size -= n;
+++            continue;
+++        }
+++        want = ps->fill < ISDN_PHSOCK_HDR ? ISDN_PHSOCK_HDR :
+++               ISDN_PHSOCK_HDR + lduw_he_p(ps->buf + 2);
+++        n = MIN(want - ps->fill, (uint32_t)size);
+++        memcpy(ps->buf + ps->fill, buf, n);
+++        ps->fill += n;
+++        buf += n;
+++        size -= n;
+++        if (ps->fill == ISDN_PHSOCK_HDR) {
+++            uint16_t len = lduw_he_p(ps->buf + 2);
+++
+++            if (len > ISDN_PHSOCK_MAX) {
+++                trace_isdn_phsock_drop(ps->buf[0], ps->buf[1], len);
+++                ps->skip = len;
+++                ps->fill = 0;
+++                continue;
+++            }
+++            want = ISDN_PHSOCK_HDR + len;
+++        }
+++        if (ps->fill == want) {
+++            uint16_t len = want - ISDN_PHSOCK_HDR;
+++
+++            ps->fill = 0;
+++            trace_isdn_phsock_recv(ps->buf[0], ps->buf[1], len);
+++            ps->recv(ps->opaque, ps->buf[0], ps->buf[1],
+++                     ps->buf + ISDN_PHSOCK_HDR, len);
+++        }
+++    }
+++}
+++
+++static void isdn_phsock_event(void *opaque, QEMUChrEvent event)
+++{
+++    ISDNPhSock *ps = opaque;
+++    bool up;
+++
+++    switch (event) {
+++    case CHR_EVENT_OPENED:
+++        up = true;
+++        break;
+++    case CHR_EVENT_CLOSED:
+++        up = false;
+++        break;
+++    default:
+++        return;
+++    }
+++    ps->fill = 0;
+++    ps->skip = 0;
+++    if (up != ps->connected) {
+++        ps->connected = up;
+++        trace_isdn_phsock_connected(up);
+++        ps->event(ps->opaque, up);
+++    }
+++}
+++
+++void isdn_phsock_init(ISDNPhSock *ps, CharFrontend *chr,
+++                      ISDNPhSockRecv *recv, ISDNPhSockEvent *event,
+++                      void *opaque)
+++{
+++    ps->chr = chr;
+++    ps->recv = recv;
+++    ps->event = event;
+++    ps->opaque = opaque;
+++    ps->connected = false;
+++    ps->fill = 0;
+++    ps->skip = 0;
+++    qemu_chr_fe_set_handlers(chr, isdn_phsock_can_receive,
+++                             isdn_phsock_receive, isdn_phsock_event,
+++                             NULL, ps, NULL, true);
+++}
+++
+++void isdn_phsock_send(ISDNPhSock *ps, uint8_t chan, uint8_t prim,
+++                      const void *data, uint16_t len)
+++{
+++    uint8_t hdr[ISDN_PHSOCK_HDR];
+++
+++    if (!isdn_phsock_connected(ps)) {
+++        return;
+++    }
+++    trace_isdn_phsock_send(chan, prim, len);
+++    hdr[0] = chan;
+++    hdr[1] = prim;
+++    stw_he_p(hdr + 2, len);
+++    qemu_chr_fe_write_all(ps->chr, hdr, sizeof(hdr));
+++    if (len) {
+++        qemu_chr_fe_write_all(ps->chr, data, len);
+++    }
+++}
++diff --git c/hw/audio/meson.build i/hw/audio/meson.build
++index 4831d2a..12dfe67 100644
++--- c/hw/audio/meson.build
+++++ i/hw/audio/meson.build
++@@ -11,7 +11,7 @@ system_ss.add(when: 'CONFIG_HDA', if_true: files('intel-hda.c', 'hda-codec.c'))
++ system_ss.add(when: 'CONFIG_MARVELL_88W8618', if_true: files('marvell_88w8618.c'))
++ system_ss.add(when: 'CONFIG_PCSPK', if_true: files('pcspk.c'))
++ system_ss.add(when: 'CONFIG_PL041', if_true: files('pl041.c', 'lm4549.c'))
++-system_ss.add(when: 'CONFIG_SUN_DBRI', if_true: files('sun-dbri.c'))
+++system_ss.add(when: 'CONFIG_SUN_DBRI', if_true: files('sun-dbri.c', 'isdn-phsock.c'))
++ system_ss.add(when: 'CONFIG_SB16', if_true: files('sb16.c'))
++ system_ss.add(when: 'CONFIG_VT82C686', if_true: files('via-ac97.c'))
++ system_ss.add(when: 'CONFIG_WM8750', if_true: files('wm8750.c'))
++diff --git c/hw/audio/sun-dbri.c i/hw/audio/sun-dbri.c
++index 65b5fd4..15f94e7 100644
++--- c/hw/audio/sun-dbri.c
+++++ i/hw/audio/sun-dbri.c
++@@ -7,7 +7,7 @@
++  * OPENSTEP) use:
++  *
++  *  - the command queue (WAIT, PAUSE, JUMP, IIQ, REX, SDP, CDP, DTS, SSP,
++- *    CHI, CDM; NT, TE, CDEC and TEST are accepted and ignored),
+++ *    CHI, CDM, NT, TE; CDEC and TEST are accepted and ignored),
++  *  - the interrupt queue in guest memory,
++  *  - short "fixed" pipes carrying the CS4215 control and status slots,
++  *  - long pipes with transmit and receive descriptor rings for the audio
++@@ -18,8 +18,14 @@
++  * tell the drivers which, and the SpeakerBox's codec sits 8 bits later in
++  * the CHI frame.
++  *
++- * Not implemented: ISDN (NT/TE), HDLC, the test commands and
++- * non-contiguous time slots. The CS4215 is modelled as far as the format,
+++ * ISDN: the activation of the TE and NT interfaces (I.430 INFO 0-4 and
+++ * the states F1-F8 and G1-G3 as the chip reports them in its SBRI
+++ * interrupts), with the S/T line plugged into nothing, into a PH-socket
+++ * (the "isdn" chardev, an exchange in NT mode as its client) or, with
+++ * "isdn-loopback", into the chip's own NT interface (a loopback plug from
+++ * the TE to the NT jack). The timers T101-T104 are the driver's, not the
+++ * chip's. Not implemented: HDLC and the D and B channels, the loopbacks of
+++ * the TE and NT commands, the test commands and non-contiguous time slots. The CS4215 is modelled as far as the format,
++  * sample rate, output attenuation, input gain and input select go.
++  * Recording reads the machine's audiodev input; a backend without input
++  * (wav) records silence.
++@@ -47,8 +53,11 @@
++ #include "qemu/bswap.h"
++ #include "hw/core/irq.h"
++ #include "hw/core/qdev-properties.h"
+++#include "hw/core/qdev-properties-system.h"
++ #include "hw/core/sysbus.h"
++ #include "hw/sparc/sun4m_iommu.h"
+++#include "hw/audio/isdn-phsock.h"
+++#include "chardev/char-fe.h"
++ #include "migration/vmstate.h"
++ #include "system/dma.h"
++ #include "trace.h"
++@@ -71,6 +80,8 @@ OBJECT_DECLARE_SIMPLE_TYPE(DBRIState, SUN_DBRI)
++ #define REG9 0x24 /* interrupt queue pointer */
++ 
++ #define D_P  (1 << 15)  /* command pointer valid */
+++#define D_T  (1 << 6)   /* TE interface enabled */
+++#define D_N  (1 << 5)   /* NT interface enabled */
++ #define D_C  (1 << 4)   /* CHI active */
++ #define D_R  (1 << 0)   /* soft reset */
++ #define D_IR (1 << 0)   /* REG1: interrupt pending */
++@@ -122,6 +133,38 @@ OBJECT_DECLARE_SIMPLE_TYPE(DBRIState, SUN_DBRI)
++ #define D_INTR_CMD  38
++ #define D_INTR_CHIL 11   /* CHI lock, reported on the CHI channel */
++ #define D_CHI_CHAN  36
+++#define D_INTR_SBRI 9    /* BRI status change, on the TE or NT channel */
+++#define D_TE_CHAN   32
+++#define D_NT_CHAN   34
+++
+++/* NT and TE commands */
+++#define D_NTE_IRM_STATUS (1 << 15)  /* report the status now */
+++#define D_NTE_IRM_SBRI   (1 << 14)  /* report status changes */
+++#define D_NTE_IFA        (1 << 10)  /* NT: inhibit final activation */
+++#define D_NTE_ACT        (1 << 9)   /* activate (TE: leave F3, NT: G1) */
+++#define D_NTE_FACT       (1 << 1)   /* force activation */
+++
+++/* SBRI interrupt field */
+++#define D_SBRI_ACT       (1 << 3)   /* the command's ACT */
+++#define D_SBRI_RIF0      (1 << 4)   /* receiving INFO 0 (no signal) */
+++#define D_SBRI_RIF4      (1 << 5)   /* TE: receiving INFO 4 */
+++#define D_SBRI_FSC       (1 << 6)   /* frame sync */
+++
+++/* Activation states as the chip reports them (SBRI bits 2:0) */
+++#define TE_F1 0  /* inactive */
+++#define TE_F8 2  /* lost framing */
+++#define TE_F3 3  /* deactivated */
+++#define TE_F4 4  /* awaiting signal (sending INFO 1) */
+++#define TE_F5 5  /* identifying input */
+++#define TE_F6 6  /* synchronised (sending INFO 3) */
+++#define TE_F7 7  /* activated */
+++#define NT_G1 0  /* deactivated */
+++#define NT_G4 1  /* pending deactivation: the exchange's NT only */
+++#define NT_G2 6  /* pending activation (sending INFO 2) */
+++#define NT_G3 7  /* activated (sending INFO 4) */
+++
+++/* One step of the S/T line: a few frames of 250 us */
+++#define DBRI_L1_STEP_NS (1000 * 1000)
++ 
++ /* Transmit and receive descriptors */
++ #define DBRI_TD_CNT(w)  (((w) >> 16) & 0x1fff)
++@@ -155,6 +198,13 @@ OBJECT_DECLARE_SIMPLE_TYPE(DBRIState, SUN_DBRI)
++ 
++ #define DBRI_MAX_CMDS 4096
++ 
+++/* A TE or NT interface */
+++typedef struct DBRIBri {
+++    uint32_t cmd;         /* the last TE or NT command, bits 0-26 */
+++    uint8_t tss;          /* its activation state (TE_F*, NT_G*) */
+++    uint8_t rx;           /* the INFO it receives */
+++} DBRIBri;
+++
++ typedef struct DBRIPipe {
++     uint32_t sdp;
++     bool in_linked;       /* defined as an input time slot */
++@@ -183,6 +233,9 @@ struct DBRIState {
++     void *iommu;
++     bool speakerbox;      /* the codec is in the SpeakerBox */
++     bool line_in;         /* the audiodev's input is plugged into line in */
+++    bool isdn_loopback;   /* a plug from the TE to the NT jack */
+++    CharFrontend isdn_chr; /* the S/T line to an exchange (PH-socket) */
+++    ISDNPhSock phsock;
++     bool mic_in;          /* ... and into the microphone input */
++ 
++     uint32_t reg0;
++@@ -199,6 +252,15 @@ struct DBRIState {
++ 
++     DBRIPipe pipes[DBRI_NO_PIPES];
++ 
+++    /* ISDN layer 1 */
+++    DBRIBri te;
+++    DBRIBri nt;
+++    QEMUTimer *l1_timer;
+++    /* the exchange's end of the line (PH-socket): an NT */
+++    uint8_t xnt_tss;      /* NT_G* */
+++    bool xnt_act;         /* the exchange asked for activation */
+++    bool xnt_ind;         /* ACT_IND sent, DACT_IND not yet */
+++
++     /* CS4215 */
++     uint8_t ctrl[4];
++     uint8_t data[4];
++@@ -334,6 +396,317 @@ static void dbri_post_chan(DBRIState *s, int chan, int code, uint32_t val)
++     dbri_post(s, (chan << 24) | (code << 20) | (val & 0xfffff));
++ }
++ 
+++/* ---- ISDN layer 1 ---- */
+++
+++/*
+++ * The S/T interfaces as the drivers see them: each one's activation state
+++ * machine (I.430 table 5 for the TE, table 6 for the NT, the way the chip
+++ * implements them) and the INFO signals on the line between them. The line
+++ * is not timed bit by bit: every DBRI_L1_STEP_NS each end looks at what the
+++ * other one sends and makes at most one transition, and the chip reports
+++ * each new state in an SBRI interrupt when the command asked for that.
+++ *
+++ * What the TE jack is plugged into decides what it receives: nothing (INFO
+++ * 0, and it can't activate), the chip's own NT ("isdn-loopback"), or an
+++ * exchange's NT behind the PH-socket ("isdn"). That NT ("xnt" here) runs
+++ * the NT state machine with the exchange's ACT_REQ and DACT_REQ for its
+++ * activation request, and tells the exchange when it is activated
+++ * (ACT_IND) and when it no longer is (DACT_IND). The NT jack has nothing
+++ * plugged in but the loopback plug.
+++ *
+++ * The chip has no G4: the drivers make it by disabling the NT interface.
+++ * It also doesn't tell F1 from F2 (Solaris reads F1 as F3), and it has none
+++ * of the timers: T101-T104 run in the driver.
+++ */
+++
+++static const char *const dbri_te_names[8] = {
+++    "F1", "F1?", "F8", "F3", "F4", "F5", "F6", "F7",
+++};
+++static const char *const dbri_nt_names[8] = {
+++    "G1", "G4", "G?", "G?", "G?", "G?", "G2", "G3",
+++};
+++
+++static bool dbri_te_enabled(DBRIState *s)
+++{
+++    return s->reg0 & D_T;
+++}
+++
+++static bool dbri_nt_enabled(DBRIState *s)
+++{
+++    return s->reg0 & D_N;
+++}
+++
+++static bool dbri_line_connected(DBRIState *s)
+++{
+++    return isdn_phsock_connected(&s->phsock);
+++}
+++
+++/* What each end sends: INFO 0-4 */
+++static int dbri_te_tx(DBRIState *s)
+++{
+++    if (!dbri_te_enabled(s)) {
+++        return 0;
+++    }
+++    switch (s->te.tss) {
+++    case TE_F4:
+++        return 1;
+++    case TE_F6:
+++    case TE_F7:
+++        return 3;
+++    default:
+++        return 0;
+++    }
+++}
+++
+++static int dbri_nt_tx(uint8_t tss)
+++{
+++    return tss == NT_G2 ? 2 : tss == NT_G3 ? 4 : 0;
+++}
+++
+++static int dbri_te_rx(DBRIState *s)
+++{
+++    if (s->isdn_loopback) {
+++        return dbri_nt_enabled(s) ? dbri_nt_tx(s->nt.tss) : 0;
+++    }
+++    if (dbri_line_connected(s)) {
+++        return dbri_nt_tx(s->xnt_tss);
+++    }
+++    return 0;
+++}
+++
+++static int dbri_nt_rx(DBRIState *s)
+++{
+++    return s->isdn_loopback ? dbri_te_tx(s) : 0;
+++}
+++
+++static uint8_t dbri_te_next(DBRIState *s, int rx)
+++{
+++    uint8_t f = s->te.tss;
+++
+++    if (!dbri_te_enabled(s)) {
+++        return TE_F1;
+++    }
+++    if (s->te.cmd & D_NTE_FACT) {
+++        return TE_F7;
+++    }
+++    switch (f) {
+++    case TE_F3:
+++        if (rx == 2) {
+++            return TE_F6;
+++        } else if (rx == 4) {
+++            return TE_F7;
+++        }
+++        /* only F3 looks at ACT; the drivers clear it once out of F3 */
+++        return (s->te.cmd & D_NTE_ACT) ? TE_F4 : TE_F3;
+++    case TE_F4:
+++        return (rx == 2 || rx == 4) ? TE_F5 : TE_F4;
+++    case TE_F5:
+++        return rx == 2 ? TE_F6 : rx == 4 ? TE_F7 : TE_F5;
+++    case TE_F6:
+++        return rx == 4 ? TE_F7 : rx == 0 ? TE_F3 : TE_F6;
+++    case TE_F7:
+++        return rx == 0 ? TE_F3 : rx == 2 ? TE_F6 : TE_F7;
+++    case TE_F8:
+++        return rx == 0 ? TE_F3 : rx == 2 ? TE_F6 : rx == 4 ? TE_F7 : TE_F8;
+++    default:            /* F1: powered, receiving INFO 0 */
+++        return TE_F3;
+++    }
+++}
+++
+++/* The NT state machine, for the chip's NT and for the exchange's */
+++/*
+++ * An NT leaves G2 and G3 only when it is deactivated: the chip's when the
+++ * driver disables it (ACT only counts in G1), the exchange's on DACT_REQ.
+++ */
+++static uint8_t dbri_nt_next(uint8_t g, int rx, bool enabled, bool act,
+++                            bool fact, bool ifa)
+++{
+++    if (!enabled) {
+++        return NT_G1;
+++    }
+++    if (fact) {
+++        return NT_G3;
+++    }
+++    switch (g) {
+++    case NT_G2:
+++        return (rx == 3 && !ifa) ? NT_G3 : NT_G2;
+++    case NT_G3:
+++        /* lost framing: back to G2; only a deactivation leaves that */
+++        return (rx == 0 || rx == 1) ? NT_G2 : NT_G3;
+++    case NT_G4:         /* sends INFO 0 until the TE does too */
+++        return rx == 0 ? NT_G1 : NT_G4;
+++    default:            /* G1: a TE's INFO 1 or the request activates */
+++        return (act || rx == 1) ? NT_G2 : NT_G1;
+++    }
+++}
+++
+++static void dbri_sbri_report(DBRIState *s, bool te)
+++{
+++    DBRIBri *b = te ? &s->te : &s->nt;
+++    uint32_t field = b->tss;
+++
+++    if (b->cmd & D_NTE_ACT) {
+++        field |= D_SBRI_ACT;
+++    }
+++    if (b->rx == 0) {
+++        field |= D_SBRI_RIF0;
+++    }
+++    if (te && b->rx == 4) {
+++        field |= D_SBRI_RIF4;
+++    }
+++    if (te ? (b->rx == 2 || b->rx == 4) : b->rx == 3) {
+++        field |= D_SBRI_FSC;
+++    }
+++    trace_sun_dbri_sbri(te ? "TE" : "NT", field);
+++    dbri_post_chan(s, te ? D_TE_CHAN : D_NT_CHAN, D_INTR_SBRI, field);
+++}
+++
+++static void dbri_xnt_send(DBRIState *s, uint8_t prim)
+++{
+++    uint8_t mode = PH_MODE_HDLC;
+++
+++    isdn_phsock_send(&s->phsock, PH_CHAN_D, prim, &mode,
+++                     prim == PH_PRIM_ACT_IND ? 1 : 0);
+++}
+++
+++/*
+++ * One step of the line. Returns whether anything changed, so the caller
+++ * looks again a step later.
+++ */
+++static bool dbri_l1_step(DBRIState *s)
+++{
+++    int te_rx = dbri_te_rx(s), nt_rx = dbri_nt_rx(s);
+++    int xnt_rx = dbri_te_tx(s);
+++    uint8_t te = dbri_te_next(s, te_rx);
+++    uint8_t nt = dbri_nt_next(s->nt.tss, nt_rx, dbri_nt_enabled(s),
+++                              s->nt.cmd & D_NTE_ACT, s->nt.cmd & D_NTE_FACT,
+++                              s->nt.cmd & D_NTE_IFA);
+++    uint8_t xnt = dbri_nt_next(s->xnt_tss, xnt_rx, dbri_line_connected(s),
+++                               s->xnt_act, false, false);
+++    bool changed = false;
+++
+++    if (te != s->te.tss || te_rx != s->te.rx) {
+++        bool report = te != s->te.tss;
+++
+++        trace_sun_dbri_l1("TE", dbri_te_names[s->te.tss], dbri_te_names[te],
+++                          te_rx);
+++        s->te.tss = te;
+++        s->te.rx = te_rx;
+++        if (report && (s->te.cmd & D_NTE_IRM_SBRI)) {
+++            dbri_sbri_report(s, true);
+++        }
+++        changed = true;
+++    }
+++    if (nt != s->nt.tss || nt_rx != s->nt.rx) {
+++        bool report = nt != s->nt.tss;
+++
+++        trace_sun_dbri_l1("NT", dbri_nt_names[s->nt.tss], dbri_nt_names[nt],
+++                          nt_rx);
+++        s->nt.tss = nt;
+++        s->nt.rx = nt_rx;
+++        if (report && (s->nt.cmd & D_NTE_IRM_SBRI)) {
+++            dbri_sbri_report(s, false);
+++        }
+++        changed = true;
+++    }
+++    if (xnt != s->xnt_tss) {
+++        trace_sun_dbri_l1("exchange NT", dbri_nt_names[s->xnt_tss],
+++                          dbri_nt_names[xnt], xnt_rx);
+++        s->xnt_tss = xnt;
+++        changed = true;
+++    }
+++    if (s->xnt_tss == NT_G3 && !s->xnt_ind) {
+++        s->xnt_ind = true;
+++        dbri_xnt_send(s, PH_PRIM_ACT_IND);
+++    } else if (s->xnt_tss != NT_G3 && s->xnt_ind) {
+++        s->xnt_ind = false;
+++        dbri_xnt_send(s, PH_PRIM_DACT_IND);
+++    }
+++    return changed;
+++}
+++
+++/* Something changed: step now, and go on stepping until the line settles */
+++static void dbri_l1_kick(DBRIState *s)
+++{
+++    if (dbri_l1_step(s)) {
+++        timer_mod(s->l1_timer,
+++                  qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + DBRI_L1_STEP_NS);
+++    }
+++}
+++
+++static void dbri_l1_timer_cb(void *opaque)
+++{
+++    DBRIState *s = opaque;
+++
+++    dbri_l1_kick(s);
+++}
+++
+++/* The NT or TE command */
+++static void dbri_ntte_cmd(DBRIState *s, bool te, uint32_t val)
+++{
+++    DBRIBri *b = te ? &s->te : &s->nt;
+++
+++    trace_sun_dbri_ntte(te ? "TE" : "NT", val);
+++    b->cmd = val;
+++    dbri_l1_kick(s);
+++    if (val & D_NTE_IRM_STATUS) {
+++        dbri_sbri_report(s, te);
+++    }
+++}
+++
+++/* The exchange's primitives */
+++static void dbri_phsock_recv(void *opaque, uint8_t chan, uint8_t prim,
+++                             const uint8_t *data, uint16_t len)
+++{
+++    DBRIState *s = opaque;
+++
+++    switch (prim) {
+++    case PH_PRIM_ACT_REQ:
+++        if (chan != PH_CHAN_D) {
+++            /* a B channel is usable once the line is */
+++            dbri_xnt_send(s, s->xnt_tss == NT_G3 ? PH_PRIM_ACT_IND :
+++                                                  PH_PRIM_DACT_IND);
+++            break;
+++        }
+++        trace_sun_dbri_isdn_line("exchange requests activation");
+++        s->xnt_act = true;
+++        if (s->xnt_tss == NT_G3) {
+++            dbri_xnt_send(s, PH_PRIM_ACT_IND);  /* confirm it again */
+++        }
+++        dbri_l1_kick(s);
+++        break;
+++    case PH_PRIM_DACT_REQ:
+++        if (chan != PH_CHAN_D) {
+++            break;
+++        }
+++        trace_sun_dbri_isdn_line("exchange requests deactivation");
+++        s->xnt_act = false;
+++        /* the NT sends INFO 0 (G4) until the TE does too (G1) */
+++        if (s->xnt_tss != NT_G1) {
+++            s->xnt_tss = NT_G4;
+++        }
+++        s->xnt_ind = false;
+++        dbri_xnt_send(s, PH_PRIM_DACT_IND);
+++        dbri_l1_kick(s);
+++        break;
+++    default:
+++        /* D and B channel data: not carried yet */
+++        break;
+++    }
+++}
+++
+++static void dbri_phsock_event(void *opaque, bool connected)
+++{
+++    DBRIState *s = opaque;
+++
+++    trace_sun_dbri_isdn_line(connected ? "exchange connected" :
+++                                         "exchange gone");
+++    s->xnt_act = false;
+++    s->xnt_ind = false;
+++    s->xnt_tss = NT_G1;
+++    dbri_l1_kick(s);
+++}
+++
++ /* ---- CS4215 ---- */
++ 
++ static bool dbri_data_mode(DBRIState *s)
++@@ -1203,9 +1576,12 @@ static void dbri_run(DBRIState *s)
++             s->cdm = val;
++             s->cmd_ptr += 4;
++             break;
++-        case D_PAUSE:
++         case D_NT:
++         case D_TE:
+++            dbri_ntte_cmd(s, cmd == D_TE, val);
+++            s->cmd_ptr += 4;
+++            break;
+++        case D_PAUSE:
++         case D_CDEC:
++         default:
++             s->cmd_ptr += 4;
++@@ -1224,6 +1600,7 @@ static void dbri_reset_state(DBRIState *s)
++     timer_del(s->irq_timer);
++     timer_del(s->irq_hold);
++     timer_del(s->rec_timer);
+++    timer_del(s->l1_timer);
++     if (s->irq_level) {
++         s->irq_level = false;
++         qemu_set_irq(s->irq, 0);
++@@ -1243,6 +1620,10 @@ static void dbri_reset_state(DBRIState *s)
++     s->chi = 0;
++     s->cdm = 0;
++     memset(s->pipes, 0, sizeof(s->pipes));
+++    memset(&s->te, 0, sizeof(s->te));
+++    memset(&s->nt, 0, sizeof(s->nt));
+++    /* the line goes quiet: the exchange's NT loses its TE */
+++    dbri_l1_kick(s);
++     memset(s->ctrl, 0, sizeof(s->ctrl));
++     memset(s->data, 0, sizeof(s->data));
++ }
++@@ -1313,6 +1694,9 @@ static void dbri_mem_write(void *opaque, hwaddr addr, uint64_t val,
++         if (val & D_P) {
++             dbri_run(s);
++         }
+++        if ((old ^ s->reg0) & (D_T | D_N)) {
+++            dbri_l1_kick(s);
+++        }
++         if ((old ^ s->reg0) & D_C) {
++             /* a fresh CHI start reports the codec's slots again */
++             int i;
++@@ -1400,6 +1784,42 @@ static int dbri_post_load(void *opaque, int version_id)
++     return 0;
++ }
++ 
+++static const VMStateDescription vmstate_dbri_bri = {
+++    .name = "sun-DBRI/bri",
+++    .version_id = 1,
+++    .minimum_version_id = 1,
+++    .fields = (const VMStateField[]) {
+++        VMSTATE_UINT32(cmd, DBRIBri),
+++        VMSTATE_UINT8(tss, DBRIBri),
+++        VMSTATE_UINT8(rx, DBRIBri),
+++        VMSTATE_END_OF_LIST()
+++    }
+++};
+++
+++static bool dbri_isdn_needed(void *opaque)
+++{
+++    DBRIState *s = opaque;
+++
+++    return s->te.cmd || s->nt.cmd || s->te.tss || s->nt.tss ||
+++           s->xnt_tss || s->xnt_act;
+++}
+++
+++static const VMStateDescription vmstate_dbri_isdn = {
+++    .name = "sun-DBRI/isdn",
+++    .version_id = 1,
+++    .minimum_version_id = 1,
+++    .needed = dbri_isdn_needed,
+++    .fields = (const VMStateField[]) {
+++        VMSTATE_STRUCT(te, DBRIState, 1, vmstate_dbri_bri, DBRIBri),
+++        VMSTATE_STRUCT(nt, DBRIState, 1, vmstate_dbri_bri, DBRIBri),
+++        VMSTATE_UINT8(xnt_tss, DBRIState),
+++        VMSTATE_BOOL(xnt_act, DBRIState),
+++        VMSTATE_BOOL(xnt_ind, DBRIState),
+++        VMSTATE_TIMER_PTR(l1_timer, DBRIState),
+++        VMSTATE_END_OF_LIST()
+++    }
+++};
+++
++ static const VMStateDescription vmstate_dbri = {
++     .name = "sun-DBRI",
++     .version_id = 1,
++@@ -1421,6 +1841,10 @@ static const VMStateDescription vmstate_dbri = {
++         VMSTATE_UINT8_ARRAY(ctrl, DBRIState, 4),
++         VMSTATE_UINT8_ARRAY(data, DBRIState, 4),
++         VMSTATE_END_OF_LIST()
+++    },
+++    .subsections = (const VMStateDescription * const []) {
+++        &vmstate_dbri_isdn,
+++        NULL
++     }
++ };
++ 
++@@ -1462,6 +1886,16 @@ static void dbri_realize(DeviceState *dev, Error **errp)
++     s->irq_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, dbri_irq_timer_cb, s);
++     s->irq_hold = timer_new_ns(QEMU_CLOCK_VIRTUAL, dbri_irq_hold_cb, s);
++     s->rec_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, dbri_rec_timer_cb, s);
+++    s->l1_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, dbri_l1_timer_cb, s);
+++    if (qemu_chr_fe_backend_connected(&s->isdn_chr)) {
+++        if (s->isdn_loopback) {
+++            error_setg(errp, "sun-DBRI: 'isdn' and 'isdn-loopback' both plug "
+++                       "into the TE jack; choose one");
+++            return;
+++        }
+++        isdn_phsock_init(&s->phsock, &s->isdn_chr, dbri_phsock_recv,
+++                         dbri_phsock_event, s);
+++    }
++ }
++ 
++ static void dbri_unrealize(DeviceState *dev)
++@@ -1473,6 +1907,7 @@ static void dbri_unrealize(DeviceState *dev)
++     timer_free(s->irq_timer);
++     timer_free(s->irq_hold);
++     timer_free(s->rec_timer);
+++    timer_free(s->l1_timer);
++ }
++ 
++ static const Property dbri_properties[] = {
++@@ -1481,6 +1916,9 @@ static const Property dbri_properties[] = {
++     /* where the audiodev's input is plugged in: both inputs by default */
++     DEFINE_PROP_BOOL("line-in", DBRIState, line_in, true),
++     DEFINE_PROP_BOOL("mic-in", DBRIState, mic_in, true),
+++    /* the TE jack: an exchange's PH-socket, or a plug to the NT jack */
+++    DEFINE_PROP_CHR("isdn", DBRIState, isdn_chr),
+++    DEFINE_PROP_BOOL("isdn-loopback", DBRIState, isdn_loopback, false),
++ };
++ 
++ static void dbri_class_init(ObjectClass *klass, const void *data)
++diff --git c/hw/audio/trace-events i/hw/audio/trace-events
++index 1499901..54b7685 100644
++--- c/hw/audio/trace-events
+++++ i/hw/audio/trace-events
++@@ -95,3 +95,13 @@ sun_dbri_sdp(uint32_t pipe, uint32_t val, uint32_t ptr) "SDP pipe %u word 0x%08x
++ sun_dbri_cdp(uint32_t pipe, uint32_t desc, uint32_t last) "CDP pipe %u (current 0x%08x, last 0x%08x)"
++ sun_dbri_dts(uint32_t pipe, uint32_t val, uint32_t in_ts, uint32_t out_ts) "DTS pipe %u word 0x%08x in 0x%08x out 0x%08x"
++ sun_dbri_ssp(uint32_t pipe, uint32_t data) "SSP pipe %u data 0x%08x"
+++sun_dbri_ntte(const char *iface, uint32_t val) "%s command 0x%07x"
+++sun_dbri_l1(const char *iface, const char *from, const char *to, unsigned rx) "%s %s -> %s (receives INFO %u)"
+++sun_dbri_sbri(const char *iface, uint32_t field) "%s SBRI 0x%05x"
+++sun_dbri_isdn_line(const char *event) "S/T line: %s"
+++
+++# isdn-phsock.c
+++isdn_phsock_connected(bool up) "client %d"
+++isdn_phsock_recv(uint8_t chan, uint8_t prim, uint16_t len) "received channel %u primitive 0x%02x, %u bytes"
+++isdn_phsock_send(uint8_t chan, uint8_t prim, uint16_t len) "sent channel %u primitive 0x%02x, %u bytes"
+++isdn_phsock_drop(uint8_t chan, uint8_t prim, uint16_t len) "dropped channel %u primitive 0x%02x, %u bytes: too long"
++diff --git c/include/hw/audio/isdn-phsock.h i/include/hw/audio/isdn-phsock.h
++new file mode 100644
++index 0000000..28bd730
++--- /dev/null
+++++ i/include/hw/audio/isdn-phsock.h
++@@ -0,0 +1,81 @@
+++/*
+++ * ISDN layer 1 primitives over a character device ("PH-socket")
+++ *
+++ * A device model with an ISDN S/T interface is the hardware end of a
+++ * PH-socket: it serves the socket, and an ISDN stack (an exchange in NT
+++ * mode, for example osmo-cc-misdn-endpoint) connects as the client. The
+++ * two exchange layer 1 primitives, each a message of
+++ *
+++ *     uint8_t channel;   1 = B1, 2 = B2, 3 = D
+++ *     uint8_t prim;      PH_PRIM_*
+++ *     uint16_t length;   of the data that follows, in host byte order
+++ *     uint8_t data[length];
+++ *
+++ * D-channel frames travel without HDLC flags, bit stuffing or CRC.
+++ *
+++ * Copyright (c) 2026 Hans Christian Winther-Sorensen
+++ *
+++ * This work is licensed under the terms of the GNU GPL, version 2 or later.
+++ * See the COPYING file in the top-level directory.
+++ */
+++
+++#ifndef HW_AUDIO_ISDN_PHSOCK_H
+++#define HW_AUDIO_ISDN_PHSOCK_H
+++
+++#include "chardev/char-fe.h"
+++
+++/*
+++ * The primitives. The values follow the PH-socket of Osmocom's
+++ * osmo-cc-misdn-endpoint as far as known here; they have not been checked
+++ * against that header yet (see SPARC.md, "ISDN activation on the DBRI").
+++ */
+++#define PH_PRIM_DATA_REQ    0x00
+++#define PH_PRIM_DATA_IND    0x01
+++#define PH_PRIM_DATA_CNF    0x02
+++#define PH_PRIM_CTRL_REQ    0x04
+++#define PH_PRIM_CTRL_IND    0x05
+++#define PH_PRIM_ACT_REQ     0x08
+++#define PH_PRIM_ACT_IND     0x09
+++#define PH_PRIM_DACT_REQ    0x0c
+++#define PH_PRIM_DACT_IND    0x0d
+++
+++/* the mode byte of ACT_REQ and ACT_IND */
+++#define PH_MODE_TRANS       0x00
+++#define PH_MODE_HDLC        0x01
+++
+++#define PH_CHAN_B1          1
+++#define PH_CHAN_B2          2
+++#define PH_CHAN_D           3
+++
+++#define ISDN_PHSOCK_HDR     4
+++#define ISDN_PHSOCK_MAX     2048    /* longest data a message may carry */
+++
+++typedef void ISDNPhSockRecv(void *opaque, uint8_t chan, uint8_t prim,
+++                            const uint8_t *data, uint16_t len);
+++typedef void ISDNPhSockEvent(void *opaque, bool connected);
+++
+++typedef struct ISDNPhSock {
+++    CharFrontend *chr;
+++    ISDNPhSockRecv *recv;
+++    ISDNPhSockEvent *event;
+++    void *opaque;
+++    bool connected;
+++    uint32_t fill;          /* bytes of the current message in buf */
+++    uint32_t skip;          /* bytes of an over-long message still to drop */
+++    uint8_t buf[ISDN_PHSOCK_HDR + ISDN_PHSOCK_MAX];
+++} ISDNPhSock;
+++
+++/* Serve the PH-socket on @chr, which must have a chardev attached */
+++void isdn_phsock_init(ISDNPhSock *ps, CharFrontend *chr,
+++                      ISDNPhSockRecv *recv, ISDNPhSockEvent *event,
+++                      void *opaque);
+++/* Send a primitive; dropped while no client is connected */
+++void isdn_phsock_send(ISDNPhSock *ps, uint8_t chan, uint8_t prim,
+++                      const void *data, uint16_t len);
+++
+++static inline bool isdn_phsock_connected(ISDNPhSock *ps)
+++{
+++    return ps->chr && ps->connected;
+++}
+++
+++#endif
+diff --git a/debian/patches/wsh/0383-tests-qtest-test-the-DBRI-s-ISDN-activation.patch b/debian/patches/wsh/0383-tests-qtest-test-the-DBRI-s-ISDN-activation.patch
+new file mode 100644
+index 0000000..70dd9cd
+--- /dev/null
++++ b/debian/patches/wsh/0383-tests-qtest-test-the-DBRI-s-ISDN-activation.patch
+@@ -0,0 +1,424 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test the DBRI's ISDN activation
++
++sun4m-dbri-isdn-test, on the SS-10, drives the TE and NT commands through
++the command queue and reads the SBRI interrupts from the interrupt queue:
++
++ - status: IRM_STATUS reports F1 and G1 on disabled interfaces, F3 on an
++   enabled TE with nothing plugged in;
++ - unplugged: a TE request stays in F4, and disabling the TE reports F1;
++ - force: FACT activates the TE (F7) and the NT (G3) without a line;
++ - loopback-te and loopback-nt: with isdn-loopback=on, a TE request runs
++   F4, G2, F5, F6, G3, F7, an NT request G2, F6, G3, F7, and disabling
++   the other interface deactivates;
++ - phsock: with isdn=<socket chardev> the test is the exchange: a TE
++   request ends in F7 and an ACT_IND, DACT_REQ brings DACT_IND and F3,
++   ACT_REQ F6, F7 and ACT_IND, and closing the socket F3.
++
++Forwarded: no (tests LEMU-origin code, not for QEMU)
++---
++diff --git c/tests/qtest/meson.build i/tests/qtest/meson.build
++index 44e3dd6..033e1de 100644
++--- c/tests/qtest/meson.build
+++++ i/tests/qtest/meson.build
++@@ -225,6 +225,7 @@ qtests_sparc = ['prom-env-test', 'm48t59-test', 'boot-serial-test',
++                 'sun4m-ledma-test',
++                 'sun4m-ss600mp-test',
++                 'sun4m-dbri-test',
+++                'sun4m-dbri-isdn-test',
++                 'sun4m-sx-test',
++                 'sun4m-escc-break-test',
++                 'sun4m-escc-tx-test',
++diff --git c/tests/qtest/sun4m-dbri-isdn-test.c i/tests/qtest/sun4m-dbri-isdn-test.c
++new file mode 100644
++index 0000000..842dd12
++--- /dev/null
+++++ i/tests/qtest/sun4m-dbri-isdn-test.c
++@@ -0,0 +1,387 @@
+++/*
+++ * QTest: the activation of the DBRI's ISDN interfaces on the SS-10
+++ *
+++ * The drivers enable the TE and NT interfaces with REG0's T and N bits and
+++ * drive them with the TE and NT commands: ACT asks for activation, FACT
+++ * forces it, IRM_SBRI asks for an SBRI interrupt (channel 32 for the TE, 34
+++ * for the NT) at every change of the activation state and IRM_STATUS for
+++ * one right away. The state is in the interrupt's bits 2:0: F1, F3-F8 for
+++ * the TE (F1 = 0, F3 = 3, ..., F8 = 2), G1 = 0, G2 = 6, G3 = 7 for the NT.
+++ *
+++ * What the TE jack is plugged into is the device's choice:
+++ *
+++ *  - nothing: the TE asks (F4) and nobody answers;
+++ *  - "isdn-loopback": the chip's own NT, so a TE request runs F3 F4 F5 F6
+++ *    F7 with G1 G2 G3 on the NT, and an NT request G2 G3 with F3 F6 F7.
+++ *    An NT leaves G2 and G3 only when it is disabled;
+++ *  - "isdn", a PH-socket: an exchange's NT, which reports ACT_IND and
+++ *    DACT_IND to the exchange and takes its ACT_REQ and DACT_REQ. The test
+++ *    is the exchange here.
+++ *
+++ * SPDX-License-Identifier: GPL-2.0-or-later
+++ */
+++
+++#include "qemu/osdep.h"
+++#include "libqtest.h"
+++#include "qemu/sockets.h"
+++#include "qemu/bswap.h"
+++#include "qapi/error.h"
+++
+++#define DBRI_BASE               0xef8010000ULL  /* SS-10 */
+++#define IOMMU_BASE_ADDR         0xfe0000000ULL
+++#define REG(n)                  (DBRI_BASE + (n) * 4)
+++
+++#define R0_TE                   0x00000040
+++#define R0_NT                   0x00000020
+++
+++#define CMD_WAIT                0x00000000
+++#define CMD_IIQ                 0x30000000
+++#define CMD_NT                  0xa0000000
+++#define CMD_TE                  0xb0000000
+++#define NTE_IRM_STATUS          0x00008000
+++#define NTE_IRM_SBRI            0x00004000
+++#define NTE_ISNT                0x00002000
+++#define NTE_ACT                 0x00000200
+++#define NTE_FACT                0x00000002
+++
+++#define INTQ_VALID              0x80000000U
+++#define INTR_SBRI               9
+++#define TE_CHAN                 32
+++#define NT_CHAN                 34
+++#define SBRI_RIF0               0x10
+++
+++#define F1 0
+++#define F3 3
+++#define F4 4
+++#define F5 5
+++#define F6 6
+++#define F7 7
+++#define G1 0
+++#define G2 6
+++#define G3 7
+++
+++#define IOMMU_CTRL_64M_ENAB     0x9
+++#define IOPTE_WRITE             0x4
+++#define IOPTE_VALID             0x2
+++#define DVMA_START_64M          0xfc000000U
+++#define IOPT_PA                 0x100000
+++#define QUEUE_PA                0x200000
+++#define QUEUE_DVMA              0xfc010000U
+++#define INTQ_PA                 0x400000
+++#define INTQ_DVMA               0xfc030000U
+++
+++/* PH-socket primitives */
+++#define PH_ACT_REQ              0x08
+++#define PH_ACT_IND              0x09
+++#define PH_DACT_REQ             0x0c
+++#define PH_DACT_IND             0x0d
+++
+++#define MS                      (1000 * 1000)
+++
+++typedef struct {
+++    QTestState *qts;
+++    int idx;            /* the next interrupt queue word to read */
+++} Isdn;
+++
+++static void map_page(QTestState *qts, uint32_t dvma, uint32_t pa)
+++{
+++    uint32_t idx = (dvma - DVMA_START_64M) >> 12;
+++
+++    qtest_writel(qts, IOPT_PA + idx * 4,
+++                 (pa >> 4) | IOPTE_WRITE | IOPTE_VALID);
+++}
+++
+++/* Run commands: they go into the queue page, then a WAIT */
+++static void run(Isdn *t, const uint32_t *w, int n)
+++{
+++    int i;
+++
+++    for (i = 0; i < n; i++) {
+++        qtest_writel(t->qts, QUEUE_PA + i * 4, w[i]);
+++    }
+++    qtest_writel(t->qts, QUEUE_PA + n * 4, CMD_WAIT);
+++    qtest_writel(t->qts, REG(8), QUEUE_DVMA);
+++}
+++
+++static void cmd(Isdn *t, uint32_t w)
+++{
+++    run(t, &w, 1);
+++}
+++
+++static void start(Isdn *t, const char *extra)
+++{
+++    const uint32_t iiq[] = { CMD_IIQ, INTQ_DVMA };
+++
+++    t->qts = qtest_initf("-M SS-10 -m 64 -nodefaults %s", extra);
+++    t->idx = 1;         /* word 0 links to the next block */
+++    qtest_writel(t->qts, IOMMU_BASE_ADDR + 4, IOPT_PA >> 4);
+++    qtest_writel(t->qts, IOMMU_BASE_ADDR, IOMMU_CTRL_64M_ENAB);
+++    map_page(t->qts, QUEUE_DVMA, QUEUE_PA);
+++    map_page(t->qts, INTQ_DVMA, INTQ_PA);
+++    run(t, iiq, ARRAY_SIZE(iiq));
+++}
+++
+++/* The next interrupt queue word, 0 if there is none */
+++static uint32_t pop(Isdn *t)
+++{
+++    uint32_t w = qtest_readl(t->qts, INTQ_PA + t->idx * 4);
+++
+++    if (w) {
+++        t->idx++;
+++    }
+++    return w;
+++}
+++
+++/* The next interrupt must be an SBRI on `chan` with state `tss` */
+++static uint32_t expect(Isdn *t, int chan, int tss)
+++{
+++    uint32_t w = pop(t);
+++
+++    g_assert_cmphex(w & 0xfff00000U, ==,
+++                    INTQ_VALID | (chan << 24) | (INTR_SBRI << 20));
+++    g_assert_cmpint(w & 7, ==, tss);
+++    return w & 0xfffff;
+++}
+++
+++static void expect_none(Isdn *t)
+++{
+++    g_assert_cmphex(pop(t), ==, 0);
+++}
+++
+++/* A disabled interface reports F1; enabled and unplugged, F3 */
+++static void test_status(void)
+++{
+++    Isdn t;
+++
+++    start(&t, "");
+++    cmd(&t, CMD_TE | NTE_IRM_STATUS);
+++    g_assert_cmphex(expect(&t, TE_CHAN, F1), ==, F1 | SBRI_RIF0);
+++    cmd(&t, CMD_NT | NTE_ISNT | NTE_IRM_STATUS);
+++    g_assert_cmphex(expect(&t, NT_CHAN, G1), ==, G1 | SBRI_RIF0);
+++    expect_none(&t);
+++
+++    qtest_writel(t.qts, REG(0), R0_TE | R0_NT);
+++    g_assert_cmphex(qtest_readl(t.qts, REG(0)), ==, R0_TE | R0_NT);
+++    cmd(&t, CMD_TE | NTE_IRM_STATUS | NTE_IRM_SBRI);
+++    g_assert_cmphex(expect(&t, TE_CHAN, F3), ==, F3 | SBRI_RIF0);
+++    expect_none(&t);
+++    qtest_quit(t.qts);
+++}
+++
+++/* Nothing plugged in: the TE asks (F4) and stays there */
+++static void test_unplugged(void)
+++{
+++    Isdn t;
+++
+++    start(&t, "");
+++    qtest_writel(t.qts, REG(0), R0_TE);
+++    cmd(&t, CMD_TE | NTE_IRM_SBRI | NTE_ACT);
+++    expect(&t, TE_CHAN, F4);
+++    qtest_clock_step(t.qts, 50 * MS);
+++    expect_none(&t);
+++    /* the driver drops ACT out of F3: still F4 */
+++    cmd(&t, CMD_TE | NTE_IRM_SBRI | NTE_IRM_STATUS);
+++    g_assert_cmphex(expect(&t, TE_CHAN, F4), ==, F4 | SBRI_RIF0);
+++    /* disabling the TE (the driver's T3) reports F1 */
+++    qtest_writel(t.qts, REG(0), 0);
+++    expect(&t, TE_CHAN, F1);
+++    expect_none(&t);
+++    qtest_quit(t.qts);
+++}
+++
+++/* FACT activates without a line */
+++static void test_force(void)
+++{
+++    Isdn t;
+++
+++    start(&t, "");
+++    qtest_writel(t.qts, REG(0), R0_TE | R0_NT);
+++    cmd(&t, CMD_TE | NTE_IRM_SBRI | NTE_FACT);
+++    expect(&t, TE_CHAN, F7);
+++    cmd(&t, CMD_NT | NTE_ISNT | NTE_IRM_SBRI | NTE_FACT);
+++    expect(&t, NT_CHAN, G3);
+++    qtest_clock_step(t.qts, 20 * MS);
+++    expect_none(&t);
+++    /* without FACT and nothing plugged in, the TE loses its signal */
+++    cmd(&t, CMD_TE | NTE_IRM_SBRI);
+++    expect(&t, TE_CHAN, F3);
+++    expect_none(&t);
+++    qtest_quit(t.qts);
+++}
+++
+++static void loopback_on(Isdn *t)
+++{
+++    start(t, "-global sun-DBRI.isdn-loopback=on");
+++    qtest_writel(t->qts, REG(0), R0_TE | R0_NT);
+++    cmd(t, CMD_NT | NTE_ISNT | NTE_IRM_SBRI | NTE_IRM_STATUS);
+++    expect(t, NT_CHAN, G1);
+++    cmd(t, CMD_TE | NTE_IRM_SBRI | NTE_IRM_STATUS);
+++    expect(t, TE_CHAN, F3);
+++}
+++
+++/* Loopback plug, the TE asks: INFO 1, 2, 3, 4 */
+++static void test_loopback_te(void)
+++{
+++    Isdn t;
+++    uint32_t f;
+++
+++    loopback_on(&t);
+++    cmd(&t, CMD_TE | NTE_IRM_SBRI | NTE_ACT);
+++    expect(&t, TE_CHAN, F4);
+++    /* as Solaris does once out of F3 */
+++    cmd(&t, CMD_TE | NTE_IRM_SBRI);
+++    qtest_clock_step(t.qts, 20 * MS);
+++    expect(&t, NT_CHAN, G2);
+++    expect(&t, TE_CHAN, F5);
+++    expect(&t, TE_CHAN, F6);
+++    expect(&t, NT_CHAN, G3);
+++    f = expect(&t, TE_CHAN, F7);
+++    expect_none(&t);
+++    /* receiving INFO 4: RIF4 and frame sync, not RIF0 */
+++    g_assert_cmphex(f & 0x70, ==, 0x60);
+++
+++    /* the TE goes away: F1, and the NT loses framing (G2) */
+++    qtest_writel(t.qts, REG(0), R0_NT);
+++    expect(&t, TE_CHAN, F1);
+++    qtest_clock_step(t.qts, 20 * MS);
+++    expect(&t, NT_CHAN, G2);
+++    expect_none(&t);
+++    qtest_quit(t.qts);
+++}
+++
+++/* Loopback plug, the NT asks: INFO 2, 3, 4 */
+++static void test_loopback_nt(void)
+++{
+++    Isdn t;
+++
+++    loopback_on(&t);
+++    cmd(&t, CMD_NT | NTE_ISNT | NTE_IRM_SBRI | NTE_ACT);
+++    expect(&t, NT_CHAN, G2);
+++    qtest_clock_step(t.qts, 20 * MS);
+++    expect(&t, TE_CHAN, F6);
+++    expect(&t, NT_CHAN, G3);
+++    expect(&t, TE_CHAN, F7);
+++    expect_none(&t);
+++
+++    /* the driver's G4: NT disabled, it sends nothing; the TE sees that */
+++    qtest_writel(t.qts, REG(0), R0_TE);
+++    expect(&t, TE_CHAN, F3);
+++    expect(&t, NT_CHAN, G1);
+++    qtest_clock_step(t.qts, 20 * MS);
+++    expect_none(&t);
+++    qtest_quit(t.qts);
+++}
+++
+++/* Read one PH-socket message, stepping the clock while waiting for it */
+++static void ph_expect(Isdn *t, int fd, uint8_t prim, int len)
+++{
+++    uint8_t buf[8];
+++    int got = 0, i;
+++
+++    for (i = 0; i < 500 && got < 4 + len; i++) {
+++        ssize_t n = recv(fd, buf + got, 4 + len - got, MSG_DONTWAIT);
+++
+++        if (n > 0) {
+++            got += n;
+++            continue;
+++        }
+++        g_assert(n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK));
+++        qtest_clock_step(t->qts, MS);
+++        g_usleep(2000);
+++    }
+++    g_assert_cmpint(got, ==, 4 + len);
+++    g_assert_cmpint(buf[0], ==, 3);
+++    g_assert_cmphex(buf[1], ==, prim);
+++    g_assert_cmpint(lduw_he_p(buf + 2), ==, len);
+++    if (len) {
+++        g_assert_cmpint(buf[4], ==, 1);     /* HDLC on the D channel */
+++    }
+++}
+++
+++static void ph_send(int fd, uint8_t prim)
+++{
+++    uint8_t m[5] = { 3, prim, 0, 0, 1 };
+++    int len = prim == PH_ACT_REQ ? 1 : 0;
+++
+++    stw_he_p(m + 2, len);
+++    g_assert_cmpint(send(fd, m, 4 + len, 0), ==, 4 + len);
+++}
+++
+++/* Give QEMU's main loop time to see the socket */
+++static void settle(Isdn *t)
+++{
+++    int i;
+++
+++    for (i = 0; i < 20; i++) {
+++        qtest_clock_step(t->qts, MS);
+++        g_usleep(5000);
+++    }
+++}
+++
+++/* The TE jack on a PH-socket: the test is the exchange */
+++static void test_phsock(void)
+++{
+++    g_autofree char *dir = g_dir_make_tmp("dbri-isdn-XXXXXX", NULL);
+++    g_autofree char *path = g_strdup_printf("%s/ph", dir);
+++    g_autofree char *extra = g_strdup_printf(
+++        "-chardev socket,id=isdn0,path=%s,server=on,wait=off "
+++        "-global sun-DBRI.isdn=isdn0", path);
+++    Isdn t;
+++    int fd;
+++
+++    start(&t, extra);
+++    qtest_writel(t.qts, REG(0), R0_TE);
+++    cmd(&t, CMD_TE | NTE_IRM_SBRI | NTE_IRM_STATUS);
+++    expect(&t, TE_CHAN, F3);
+++    fd = unix_connect(path, &error_abort);
+++    settle(&t);
+++
+++    /* the TE asks: the exchange's NT activates and says so */
+++    cmd(&t, CMD_TE | NTE_IRM_SBRI | NTE_ACT);
+++    expect(&t, TE_CHAN, F4);
+++    cmd(&t, CMD_TE | NTE_IRM_SBRI);
+++    ph_expect(&t, fd, PH_ACT_IND, 1);
+++    qtest_clock_step(t.qts, 20 * MS);
+++    expect(&t, TE_CHAN, F5);
+++    expect(&t, TE_CHAN, F6);
+++    expect(&t, TE_CHAN, F7);
+++    expect_none(&t);
+++
+++    /* the exchange deactivates: INFO 0, the TE goes to F3 */
+++    ph_send(fd, PH_DACT_REQ);
+++    ph_expect(&t, fd, PH_DACT_IND, 0);
+++    qtest_clock_step(t.qts, 20 * MS);
+++    expect(&t, TE_CHAN, F3);
+++    expect_none(&t);
+++
+++    /* the exchange activates: INFO 2, the TE answers with INFO 3 */
+++    ph_send(fd, PH_ACT_REQ);
+++    ph_expect(&t, fd, PH_ACT_IND, 1);
+++    qtest_clock_step(t.qts, 20 * MS);
+++    expect(&t, TE_CHAN, F6);
+++    expect(&t, TE_CHAN, F7);
+++    expect_none(&t);
+++
+++    /* the exchange goes away: the line is dead */
+++    close(fd);
+++    settle(&t);
+++    expect(&t, TE_CHAN, F3);
+++    expect_none(&t);
+++
+++    qtest_quit(t.qts);
+++    unlink(path);
+++    rmdir(dir);
+++}
+++
+++int main(int argc, char **argv)
+++{
+++    g_test_init(&argc, &argv, NULL);
+++
+++    qtest_add_func("/sun4m/dbri-isdn/status", test_status);
+++    qtest_add_func("/sun4m/dbri-isdn/unplugged", test_unplugged);
+++    qtest_add_func("/sun4m/dbri-isdn/force", test_force);
+++    qtest_add_func("/sun4m/dbri-isdn/loopback-te", test_loopback_te);
+++    qtest_add_func("/sun4m/dbri-isdn/loopback-nt", test_loopback_nt);
+++    qtest_add_func("/sun4m/dbri-isdn/phsock", test_phsock);
+++    return g_test_run();
+++}
 diff --git a/debian/pve-qemu-kvm.lintian-overrides b/debian/pve-qemu-kvm.lintian-overrides
 index 6fb5116..799c744 100644
 --- a/debian/pve-qemu-kvm.lintian-overrides
