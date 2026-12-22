@@ -1,5 +1,5 @@
 """Install Tribblix m34 SPARC on sun4u from its live CD: boot the CD on the serial console, log in as
-root and run the CD's own installer, then power off with `init 5`. ROOT_FS=zfs (the default) runs
+root and run the CD's own installer, then power off with `poweroff`. ROOT_FS=zfs (the default) runs
 `/root/live_install.sh -G -n <host> <disk>` (Tribblix's default: an SMI label with one big slice 0, a
 ZFS root pool `rpool`, the base overlay from the CD, the ZFS boot block); ROOT_FS=ufs labels the disk
 (slice 0 root, slice 1 swap) and runs `/root/ufs_install.sh -n <host> <disk>s0`. The disk then boots

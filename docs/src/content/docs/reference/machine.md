@@ -36,6 +36,11 @@ In addition to `i440fx` and `q35` (x86_64), the WSH patches expose machine types
 - **virt** — the QEMU `virt` machine, used for `aarch64` guests.
 - **SS-5** (default), **SS-10**, **SS-20**, **LX**, **SS-600MP** — the SPARCstation (and SPARCserver 600MP) machines for `sparc` guests (see the [supported profiles](/guides/sparc/#supported-sparc32-profiles); the LX runs only its own PROM, with a serial console; the SS-600MP OpenBIOS or its own PROM, with one CPU, for SunOS 4.1.2 and, under its own PROM, Solaris 2.1-2.5.1).
 - **sun** — the Sun machine family for `sparc64` (sun4u) guests.
+- **sun4v-ldom (logical domain)** — the other `sparc64` machine: a sun4v (UltraSPARC T1) logical
+  domain with only virtual devices, for Solaris 10 with up to 4 CPUs. Picking it limits the rest of
+  the wizard and the Hardware editors to what it takes: virtual disks on SCSI `scsi0`-`scsi15`, the
+  `vnet` NIC, the hypervisor console on `serial0` (see
+  [sun4v-ldom](/guides/sparc/#sun4v-ldom-a-logical-domain)).
 
 The available machine types are filtered by the guest's [architecture](/reference/architecture/); selecting a non-default architecture switches the machine list accordingly.
 
