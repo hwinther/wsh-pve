@@ -605,6 +605,26 @@ sub assert_streamable_vm {
     return;
 }
 
+# "<vmid>=<name>" of each VM of this node a streaming container's Wolf may get an app for (as
+# assert_streamable_vm) that has a name, for the container's 'wsh-wolf names': its Wolf can only
+# read a name from a running VM's bus, and can't read the VMs' configurations. A VM that can't be
+# read is left out.
+sub vm_names {
+    return [] if !have_dbus_display();
+
+    my @names;
+    for my $vmid (sort { $a <=> $b } keys vm_list()->%*) {
+        my $conf = eval { vm_config($vmid) };
+        next if !$conf || PVE::QemuConfig->is_template($conf);
+        my $name = $conf->{name};
+        next if !defined($name) || $name eq '' || $name eq "vm$vmid";
+        next if display_settings($conf)->{display} ne 'dbus'
+            && display_settings(next_config($conf))->{display} ne 'dbus';
+        push @names, "$vmid=$name";
+    }
+    return \@names;
+}
+
 # The rows of this node's VMs for which $may_see->($vmid) is true, without the templates
 sub vm_rows {
     my ($cts, $may_see, $all) = @_;
