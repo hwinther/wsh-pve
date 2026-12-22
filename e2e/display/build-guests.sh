@@ -3,6 +3,7 @@
 # from Debian packages and this directory only:
 #
 #   DISPTEST.COM  the DOS test program (disptest.asm, nasm); the matrix puts it on a FreeDOS boot floppy
+#   WINTEST.EXE   the ReactOS test program (wintest.c, mingw-w64 i686); the matrix puts it on a floppy
 #   vmlinuz       Debian's kernel (linux-image-amd64)
 #   initrd.gz     busybox, kmstest (kmstest.c) and fbtest (fbtest.c), static, the DRM and fbdev
 #                 modules and guest-init.sh as /init
@@ -13,6 +14,8 @@ out=$1
 mkdir -p "$out"
 
 nasm -f bin -o "$out/DISPTEST.COM" "$here/disptest.asm"
+i686-w64-mingw32-gcc -Os -Wall -Wextra -mwindows -o "$out/WINTEST.EXE" "$here/wintest.c" -lgdi32 -luser32
+i686-w64-mingw32-strip "$out/WINTEST.EXE"
 
 kver=$(ls /lib/modules | head -n 1)
 cp "/boot/vmlinuz-$kver" "$out/vmlinuz"
@@ -78,6 +81,8 @@ fi
     echo "fbdev: $(grep -E '^CONFIG_FB_(VESA|CIRRUS|VGA16|UVESA)=' "/boot/config-$kver" | tr '\n' ' ')"
     echo "DRM module lists: $(cd "$root/mods" && ls ./*.list | sed 's|^\./||; s|\.list$||' | tr '\n' ' ')"
     echo "DISPTEST.COM: $(wc -c < "$out/DISPTEST.COM") bytes, sha256 $(sha256sum "$out/DISPTEST.COM" | cut -d' ' -f1)"
+    echo "mingw-w64: $(dpkg-query -W -f '${Version}' gcc-mingw-w64-i686-win32)"
+    echo "WINTEST.EXE: $(wc -c < "$out/WINTEST.EXE") bytes, sha256 $(sha256sum "$out/WINTEST.EXE" | cut -d' ' -f1)"
 } > "$out/versions.txt"
 rm -rf "$root"
 cat "$out/versions.txt"

@@ -6,6 +6,8 @@
   "type": "module",
   "scripts": {
     "test": "playwright test",
+    "test:smoke": "playwright test --grep @smoke",
+    "test:regression": "playwright test --grep-invert @smoke",
     "report": "playwright show-report",
     "typecheck": "tsc",
     "lint": "eslint . --report-unused-disable-directives --max-warnings 0"

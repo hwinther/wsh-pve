@@ -428,6 +428,12 @@ TARGETS["msdos71"] = _msdos(
 # answer_media.iso_replace: same size, nothing else changed). `lab.py media reactos0416 --convert
 # ReactOS-0.4.16-i386.iso` writes it and checks both checksums. The README ("ReactOS") and the DOS
 # guide's ReactOS section have the why of each option.
+# The release zip itself (only the CD in it), for CI: the x86 display matrix (e2e/display) boots the
+# CD's live environment. sha256 as the project's GitHub release publishes it (the asset's digest);
+# fetch_media.py downloads and checks it, and "cache" names its Actions cache entry.
+REACTOS_ZIP = {"url": "https://github.com/reactos/reactos/releases/download/0.4.16-release/ReactOS-0.4.16-i386.zip",
+               "sha256": "e5851510cf5b79ef51a76b8155dd5ef7faca1155f44d0a1d41c35b77ece4ce2a", "size": 198087895,
+               "cache": "reactos-0416-zip"}
 MEDIA.update({
     "ReactOS-0.4.16-i386.iso": {
         "title": "ReactOS 0.4.16 boot CD (i386, release ISO)", "content": "iso", "size": 406847488,

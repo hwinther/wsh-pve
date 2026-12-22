@@ -10,6 +10,7 @@ import {
   pveExec,
   qemuAccepts,
   showcmd,
+  SMOKE,
   vmConfFile,
   writeConfFile,
 } from './_pve'
@@ -78,7 +79,7 @@ test('i440fx: a boot floppy uses the onboard controller', async () => {
   expect(qemu.code, qemu.output).toBe(0)
 })
 
-test('q35: floppies get an isa-fdc controller', async () => {
+test('q35: floppies get an isa-fdc controller', SMOKE, async () => {
   const vmid = await createVm({
     floppy0: IMAGE,
     floppy1: 'none',
@@ -116,7 +117,7 @@ test('a floppy on a non-x86 VM is refused', async () => {
 })
 
 test.describe('web UI', () => {
-  test('Hardware: Add -> Floppy Drive', async ({ page }) => {
+  test('Hardware: Add -> Floppy Drive', SMOKE, async ({ page }) => {
     // Created before logging in, so the resource tree already knows it.
     const vmid = await createVm({ memory: 512, name: 'floppy-ui' })
     await login(page)
