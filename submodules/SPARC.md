@@ -289,8 +289,10 @@ maintains the patches.
 | `0367-tests-qtest-cover-FFB-triangle-depth-cueing` | `sun4u-ffb-test` adds `triangle-depth-cue` for the four intervals, interpolated Z, blending and depth rejection. | ours | not proposed yet |
 | `0368-hw-display-ffb-implement-buffer-C-stencil` | FFB2+ stencil comparisons and operations on buffer C's four Y bits, using the 3DRAM-III raw control write documented in the open drivers. The buffer C control latch migrates in an optional subsection. | ours | not proposed yet |
 | `0369-tests-qtest-cover-FFB-buffer-C-stencil` | `sun4u-ffb-test` checks masked comparisons, all six stencil operations across the three stencil and Z outcomes, and the SFB32 Y-only write path. | ours | not proposed yet |
-| `0400-target-sparc-let-an-explicit-primary-or-secondary-ASI` | At TL > 0 the translator gave an explicit `ASI_P` or `ASI_S` (and their LE, twinx, block, short float, partial store and monitor forms) the nucleus index, so the access went to context 0; only the implicit ASI is the nucleus there. Linux 2.4's TLB miss handlers load the user's PTE from the virtually mapped page table with `ASI_S`/`ASI_P` at TL 1, so Aurora 1.0 and SuSE 7.3 on sun4u hung in their first 32-bit program (`/sbin/loader`, `linuxrc`), taking I-TLB and D-TLB misses on one page without end. An explicit primary ASI at TL > 0 now takes the kernel's primary index (0238's context 0 one while the primary context is 0), an explicit secondary ASI the kernel's secondary index; the `ASI_PST*_P` forms join the primary list ("Linux 2.4 on sun4u: explicit ASIs at TL > 0") | ours, in QEMU's `resolve_asi()` (plus 0238's context 0 index) | not in QEMU (upstream has the same bug; the fix without the 0238 part could go upstream) |
-| `0401-tests-qtest-test-explicit-primary-and-secondary-ASIs-a` | `sun4u-mmu-context-test` case `tl1-asi` for 0400: loads through `ASI_P` and `ASI_S` at TL 1 after writes of nonzero contexts and of context 0 to both context registers, and through the implicit ASI (context 0); 4 cases in the test. Without 0400 it fails at its second step (`ASI_P` at TL 1 sees context 0's page) | ours | not in QEMU |
+| `0370-target-sparc-let-an-explicit-primary-or-secondary-ASI` | At TL > 0 the translator gave an explicit `ASI_P` or `ASI_S` (and their LE, twinx, block, short float, partial store and monitor forms) the nucleus index, so the access went to context 0; only the implicit ASI is the nucleus there. Linux 2.4's TLB miss handlers load the user's PTE from the virtually mapped page table with `ASI_S`/`ASI_P` at TL 1, so Aurora 1.0 and SuSE 7.3 on sun4u hung in their first 32-bit program (`/sbin/loader`, `linuxrc`), taking I-TLB and D-TLB misses on one page without end. An explicit primary ASI at TL > 0 now takes the kernel's primary index (0238's context 0 one while the primary context is 0), an explicit secondary ASI the kernel's secondary index; the `ASI_PST*_P` forms join the primary list ("Linux 2.4 on sun4u: explicit ASIs at TL > 0") | ours, in QEMU's `resolve_asi()` (plus 0238's context 0 index) | not in QEMU (upstream has the same bug; the fix without the 0238 part could go upstream) |
+| `0371-tests-qtest-test-explicit-primary-and-secondary-ASIs-a` | `sun4u-mmu-context-test` case `tl1-asi` for 0370: loads through `ASI_P` and `ASI_S` at TL 1 after writes of nonzero contexts and of context 0 to both context registers, and through the implicit ASI (context 0); 4 cases in the test. Without 0370 it fails at its second step (`ASI_P` at TL 1 sees context 0's page) | ours | not in QEMU |
+| `0372-hw-audio-cs4231-raise-PI-with-the-PMI-when-the-last` | Solaris 2.6's `dd` or `cat` to `/dev/audio` on the SS-5 played its sound and then slept in `close()` until a signal (any audiodev). A buffer that ends with no next one loaded now raises PI with the PMI, in one interrupt; before, the pipe running empty gave PMI alone. In the last queued buffer's PI, Solaris 2.6's `audiocs` finds nothing to load and the count still nonzero, marks the buffer in flight and ignores PMI until a PI shows the count at 0; a `close()` without `AUDIO_DRAIN` waits for that (`audioplay` drains, takes another path and acts on the PMI). New vmstate subsection `cs4231/pmi-pi`, sent only while such a PMI is due. See "Solaris 2.6: close() without AUDIO_DRAIN" | ours, on LEMU's CS4231 (0028, 0122) | not in QEMU (LEMU-origin code, not proposed) |
+| `0373-tests-qtest-test-the-CS4231-s-PI-at-the-end-of-the-l` | `sun4m-cs4231-test` case `end-pi` (Solaris 2.6's order: the last buffer's PI acknowledged, the count read nonzero, nothing loaded; at the buffer's end PI and PMI in one interrupt with PD, PM and the count 0, then nothing), 26 cases in all; `playback`, `short-buffer`, `load-on-pd`, `migrate` (on the destination: the subsection), `codec-int`, `moved-unload` and `zero-reload` expect the PI with the pipe-empty PMI. Without 0372 seven fail (`codec-int` passes either way), with it all 26 pass | ours | not in QEMU |
 
 The ESCC, cg3, SunOS idle, `%fsr` (0026) and CS4231 sound (0028-0029) patches are by Antoni Sawicki, from [LEMU](https://github.com/tenox7/lemu), a QEMU
 fork for vintage machines (GPLv2, like QEMU). LEMU states that its code won't be sent to QEMU, so we
@@ -2825,6 +2827,47 @@ Not run through PVE: the LX, SunOS 4.1.x, NetBSD, Linux on the DBRI and on sun4u
 dialog with a real login (its logic was run in the browser on the node's own pve-manager page, with
 the VM configurations handed to it).
 
+### Solaris 2.6: close() without AUDIO_DRAIN (pve-qemu `wsh/0372`-`0373`, 2026-12-22)
+
+Found in the PVE run of 2026-12-22 (SS-5, OpenBIOS, cg3 and `audio0: device=cs4231,driver=dbus`,
+pve-qemu-kvm 11.1.3-4+wsh89): `dd if=/kernel/genunix of=/dev/audio bs=8000 count=10` played its
+10 s and then never returned; Ctrl-C ended it. `audioplay` of the same bytes returned at the end of
+its sound. It is not the backend: a hand-run `qemu-system-sparc` of the same package with a `wav`
+audiodev on the VM's disk (`-snapshot`) hung the same way with `bs=8000 count=3`, and `truss` showed
+`dd` asleep in `close(4)`.
+
+The register trace (`-msg timestamp=on`, `cs4231_play*` and `cs4231_mem*`) differed from
+`audioplay`'s only at the end. In the last buffer's PI the driver acknowledged it, read the playback
+count twice (nonzero: the codec had just started the buffer), loaded nothing and read the CSR once
+more; at the PMI a second later it acknowledged the PMI and did nothing else. With `audioplay` it
+read the count (0) and the next count at the PMI and stopped the DMA (PPAUSE).
+
+Disassembled (`/usr/kernel/drv/audiocs` and `/usr/kernel/misc/diaudio` from the guest, 5.6
+Generic_105181-05): `audio_close` sets a drain flag, calls `audio_process_output` and sleeps once in
+`cv_wait_sig` until output is done. `audio_4231_apc_cintr` acts on PMI only while no buffer is
+marked in flight (byte 460 of the unit != 1), and on PI only with PD set. In `audio_4231_playintr`,
+when the buffer just started is the last queued one, the count is read through the play-cleanup op:
+at 0 the buffer is marked played and output finishes; nonzero, the driver reads the CSR, and unless
+a PI is already pending it marks the buffer in flight and returns. Only a later PI, with the count
+at 0, then finishes it. `AUDIO_DRAIN` queues a marker, which takes the driver down a path that
+leaves no buffer in flight, so `audioplay` finished on the PMI. On a real SS-5, whose APC FIFO is
+small, the count is nonzero at every last buffer's PI, so the driver must get a PI when that buffer
+ends: the APC's PI marks the end of a buffer as well as the move of the next one. The model raised
+only the PMI.
+
+With 0372 the end of a buffer with no next one raises PI and PMI together. The driver then reads
+the count (0), finishes, and `close()` stops the DMA. Hand-run on the test node with a build of the
+series to 0373 (`--target-list=sparc-softmmu`, `wav` audiodev, the VM's disk with `-snapshot`):
+`dd bs=8000 count=3` and `count=10` returned at the end of their sound (10 s for `count=10`, by the
+guest's `date`), the trace shows one interrupt with PI and PMI (CSR `0x00cdfc08`), the count read
+as 0 and the stop; `audioplay` of a 4 s file and `cat file > /dev/audio` took 4 s each; the wav held
+21.0 s, the sum of the four sounds. The same command with the installed package (`count=3`) hung.
+
+Not checked: the D-Bus backend with the fix (no package built), SunOS 4.1.4, Solaris 2.5.1 and 7,
+Red Hat 6.2 and NetBSD with 0372. Solaris 8 and 9 (`apc_intr` acts on PI or PMI alike), NetBSD and
+Linux (rings reloaded at each PI) and Linux 2.2 (its empty pair already gives the end PI) are not
+expected to notice the extra PI; SunOS 4.1.4's `audio_4231` looks like the same code (see 0122).
+
 ### SS-10 and SS-20
 
 Which machine, firmware, CPU count and RAM run Solaris, and whether anything beats SS-5 + one CPU
@@ -5197,6 +5240,53 @@ The first new install was paused for them, the second wasn't.
 clean `fsck -n` in a separate boot: done on a copy of the stored SS-5 disk and on the paused image. Neither
 was booted afterwards. Next, if it is picked up: find the program in a real damaged install (a system call
 trace from inside the installer), and make an install without the update if there is a supported way.
+
+### Sun PROMs and the MAC address (qemu-server, 2026-12-22)
+
+With PVE's MAC prefix `BC:24:11`, `boot net` under every sun4m Sun PROM stopped at `Internal loopback
+test -- Did not receive expected loopback packet.`, even with `-global lance.am7990=on` (0173);
+`52:54:00` and Sun's `08:00:20` passed. Not a QEMU bug: the PROM drops the frame itself, and a real
+machine with such an address would fail the same way.
+
+- **What QEMU does.** With a debug build (prints in `pcnet_receive()`) the PROM's 32-byte loopback
+  frame (destination and source the PROM's own address, then a walking-bit pattern) reaches the lance
+  the same way for `BC:24:11:08:E6:D5` and `52:54:00:12:34:56`: address filter match on CSR12-14 (the
+  init block's `PADR`, the right address), CSR15 `0x0044` (`LOOP`, `INTL`), the descriptor written
+  back with `STP`, `ENP`, `PAM` and a message count of 36. QEMU's FCS on a loopback frame is the CRC
+  register without the final inversion, big-endian (Ethernet's is inverted, little-endian); writing the
+  right one changed nothing, so it was left alone.
+- **What the PROM does.** The lance driver is FCode in the PROM (`ss5.bin` at offset `0x11f00`,
+  `0x3a1c` bytes; `detok` from fcode-utils). The loopback test's receive loop skips every frame whose
+  first byte has bit 7 set, with a deferred hook that is set to `noop`:
+
+  ```forth
+  : skip?  ( buf len -- buf len flag )  over c@ 80 and dup if  <hook, noop>  then ;
+  ```
+
+  so it never sees its own frame and reports `Did not receive expected loopback packet` after 2 s. The
+  first address byte with bit 7 set is the only thing that matters: `80:00:20:...` and `BC:00:20:...`
+  fail, `00:24:11:...`, `7C:24:11:...` and `08:00:20:BC:24:11` pass (SS-5, `ss5.bin`, with
+  `am7990`). `ss5-170.bin`, `ss10_v2.25_rom`, `ss20_v2.25_rom`, `lx.bin` and `ss600mp.bin` have the
+  same FCode bytes. Sun's addresses (`08:00:20`) never set the bit, so it never showed on their
+  machines. Only the self-test uses the check (the driver's `read` doesn't), but `open` runs the
+  self-test, so `boot net` fails as a whole; disks, CDs and the guest's own driver don't care.
+- **qemu-server.** A generated MAC address on `arch: sparc` (create, `qm set` with a network device
+  without one, clone, the MAC added at start) starts with Sun's `08:00:20`
+  (`PVE::QemuServer::Network::mac_prefix_for_arch`) instead of the datacenter's prefix; the other
+  three bytes are random, as PVE's. A VM with a Sun PROM (any `bios` but `openbios-sparc32`) whose
+  `net0` has bit 7 set in its first byte gets a warning at start and at `qm set`
+  (`PVE::QemuServer::Machine::warn_sun_prom_mac`); existing VMs keep their address, and an explicit
+  one is kept. sparc64 keeps the datacenter's prefix (OpenBIOS and OpenBoot's `hme` not checked). A
+  restore with `--unique` still takes the datacenter's prefix (the restore reads the configuration
+  line by line, before it knows the arch); the start warning shows it.
+- **Through PVE** (test node, SS-5, `ss5.bin`, 64 MB, `args: -global lance.am7990=on`, blank NVRAM
+  so `diag-switch?` is true and it boots from the network): `net0: lance=BC:24:11:...` stops at the
+  message above, `net0: lance=08:00:20:...` passes the self-test and waits for a RARP reply (`Timeout
+  waiting for ARP/RARP packet`, no boot server on that VLAN). Without `am7990` the SS-5 fails earlier
+  with any address (`Wrong packet length; expected 36, observed 64`, 0173).
+- **Tests.** `run_network_tests.pl`: the Sun prefix from `parse_net`, `add_random_macs` and
+  `add_missing_macs` on `arch: sparc`, the datacenter's elsewhere, which addresses the PROM drops, and
+  the warning (Sun PROM only, not OpenBIOS, not for a Sun address).
 
 ### Plan 9 2nd Edition on sun4m (lab only, pve-qemu `wsh/0283`-`0284`, 2026-12-18)
 
@@ -9166,7 +9256,7 @@ Not changed, as nothing open shows the real values: the FBC's device ID (`0x800`
 dac 10` for the 501-4788.
 
 
-### Linux 2.4 on sun4u: explicit ASIs at TL > 0 (pve-qemu `wsh/0400`-`0401`, 2026-12-22)
+### Linux 2.4 on sun4u: explicit ASIs at TL > 0 (pve-qemu `wsh/0370`-`0371`, 2026-12-22)
 
 Aurora SPARC Linux 1.0 (kernel 2.4.20) and SuSE Linux 7.3 (2.4.14) install on SS-5 but hung on
 sun4u, under OpenBIOS and OBP 3.31 alike, in the first 32-bit program after the initrd's init
@@ -9184,7 +9274,7 @@ miss handlers read the PTE from it at TL 1 with `ldxa [%g3 + %g6] ASI_S` (D-TLB)
 TL > 0, so those reads went to context 0. On SPARC V9 only the implicit ASI becomes the nucleus at
 TL > 0; an explicit primary or secondary ASI still names that context.
 
-0400 gives an explicit primary ASI at TL > 0 the kernel's primary index (`MMU_KERNEL_CTX0_IDX`
+0370 gives an explicit primary ASI at TL > 0 the kernel's primary index (`MMU_KERNEL_CTX0_IDX`
 while the primary context is 0, from 0238's TB flag, else `MMU_KERNEL_IDX`), and an explicit
 secondary ASI `MMU_KERNEL_SECONDARY_IDX`. The bug is in upstream QEMU too (the same `resolve_asi()`
 code in the 11.1 tree), not one of our patches: no `wsh/` patch is involved, and Linux 2.6 and later
@@ -9192,10 +9282,10 @@ code in the 11.1 tree), not one of our patches: no `wsh/` patch is involved, and
 code touched is QEMU's (`target/sparc/translate.c`), with the context 0 index from our 0238; no LEMU
 code, so the part without 0238 could be proposed to QEMU.
 
-Tested with the series through 0401 built for `sparc64-softmmu`:
+Tested with the series through 0371 built for `sparc64-softmmu`:
 
 - `sun4u-mmu-context-test` (`switch`, `migration`, `replace`, `tl1-asi`): all pass; `tl1-asi` fails
-  without 0400.
+  without 0370.
 - `meson test --suite qtest-sparc64 --suite qtest-sparc`: 73 OK, 4 skipped, `qmp-test` fails in both
   suites as before (the PVE patches).
 - `matrix.py`'s `lemu-sun4u` boot cases with this build (`QEMU=` the new binary, the package's
@@ -9204,12 +9294,12 @@ Tested with the series through 0401 built for `sparc64-softmmu`:
 - Aurora 1.0 on sun4u (OpenBIOS, 512 MB, `text` on ttya, Custom install, 440 packages, 1079 MB from
   CDs 1-3): anaconda installs, the disk boots to `localhost.localdomain login:` (`2.4.20-2.3sparc ...
   sparc64`), root logs in and runs 32-bit programs (`uname`, `file /bin/ls`, `df`), `poweroff`
-  halts. Before 0400 it hung at `running /sbin/loader`.
+  halts. Before 0370 it hung at `running /sbin/loader`.
 - SuSE 7.3 CD 1 on sun4u (OpenBIOS, `-vga none`): past `Moving into tmpfs... done` to `SuSE
   installation program v1.2` (linuxrc), where it used to hang; it then waits with the CPU idle and
   no MMU misses (the install itself was not followed further).
 
-Three things showed on the way, neither from 0400 and both left as they are:
+Three things showed on the way, neither from 0370 and both left as they are:
 
 - Linux 2.4.20 and 2.4.14 find no drive on the cmd646's secondary channel (`ide1` is never
   probed), so the CD has to be on `ide.0` (unit 1) for these installers; with the CD on `ide.1`,
@@ -9429,7 +9519,11 @@ as virtual disks with `cfg-handle` N (the guest's disk N; no SCSI controller), t
 serial port. Refused with a message: other displays, `serial1`-`3`, `audio0`, IDE/SATA/virtio/EFI/TPM
 disks and floppies, other NIC models, the guest agent, `cpu`, `vcpus`, another `bios`; `vnet` on
 any other machine. No boot letter: the firmware boots `disk` and stops at its `0 >` prompt when that
-has nothing to boot; `boot cdrom` there starts the CD. The web UI doesn't offer the machine yet
+has nothing to boot; `boot cdrom` there starts the CD. A virtual disk has no removable medium (QEMU's `sun4v-vdisk`
+needs a backend): an empty CD-ROM drive (`scsiN: none,media=cdrom`, what `lab.py install` leaves
+after ejecting the DVD) is left off the command line, and a medium put in or taken out while the VM
+runs stays pending until the next start (wsh-pve#798: before, the VM didn't start, `drive property
+not set`). The web UI doesn't offer the machine yet
 (pve-manager unchanged): set `machine: sun4v-ldom` and `net0: vnet=...` through `qm set` or the API.
 
 **Measured** (2026-12-19, the lab image, `scenarios/solaris10-install-sparc64.py MACHINE=sun4v-ldom`
@@ -9445,9 +9539,13 @@ and `sparc64-boot-disk.py`, Solaris 10 1/13 from its DVD, one guest at a time on
 | Boot, 4 CPUs, 4096 MB | `console login:` after 101 s, `Memory size: 4096 Megabytes` |
 | Boot, 4 CPUs, 4608 and 6144 MB | **fails**: the firmware can't claim the kernel's ranges (`Ignoring failed claim for va 1000000 ...`), then `panic: boot_mapin(): No pp for pfnum = 3d62c` (6144) or `MMU miss: no translation for 0` (4608). With OpenBIOS patches 0014 and 0015 (sun4u's fixes for RAM above 4 GB) added to the sun4v build: the same. The machine's author tested 1-4 GB; qemu-server allows 4096 MB at most |
 
-Not done here: the install through PVE (`lab.py install sol10-sun4v-ldom`) needs a published
-package with `wsh/0325`; Solaris 11 (not tried); a qtest (the machine needs an ELF firmware even
-under qtest).
+Through PVE (2026-12-22, `lab.py install sol10-sun4v-ldom --check`, pve-qemu-kvm 11.1.3-4+wsh89,
+qemu-server 9.2.26+wsh6 with the empty CD-ROM fix above): passed in 49.9 min (install 38.2, the
+first boot 8.3, `--check` 2.8), `vnet0` static with its default router; the installed disk also
+boots with 1024 MB and pings the router. Before the fix the first boot failed (wsh-pve#798).
+
+Not done here: Solaris 11 (not tried); a qtest (the machine needs an ELF firmware even under
+qtest).
 
 ## TCI (QEMU's TCG interpreter)
 
