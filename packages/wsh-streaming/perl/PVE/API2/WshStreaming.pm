@@ -82,10 +82,27 @@ my sub running_container {
 
 # A task (UPID) that runs the container's wsh-wolf with @$args, its output in the task's log
 my sub wsh_wolf_task {
-    my ($ctid, $type, $args) = @_;
+    my ($ctid, $type, $args, $with_names) = @_;
 
     my $rpcenv = PVE::RPCEnvironment::get();
     my $worker = sub {
+        # The VMs' names first, so that the apps of VMs that are stopped when Wolf starts get
+        # theirs: the container can't read the configurations. Not needed for the action: a
+        # wsh-wolf without 'names' (an older package in the container) only gets a line in the
+        # task's log.
+        my $names = $with_names ? PVE::WshStreaming::vm_names() : [];
+        if (@$names) {
+            print "pct exec $ctid -- wsh-wolf names " . join(' ', @$names) . "\n";
+            my $rc = PVE::WshStreaming::run_wsh_wolf(
+                $ctid, ['names', @$names],
+                outfunc => sub { print "$_[0]\n" },
+                errfunc => sub { print "$_[0]\n" },
+                timeout => 60,
+            );
+            print "the VMs' names weren't passed to Wolf (exit code $rc): the apps of VMs that"
+                . " are stopped when Wolf starts may show only their ID\n"
+                if $rc;
+        }
         print "pct exec $ctid -- wsh-wolf " . join(' ', @$args) . "\n";
         my $rc = PVE::WshStreaming::run_wsh_wolf(
             $ctid, $args,
@@ -384,7 +401,9 @@ __PACKAGE__->register_method({
     protected => 1,
     permissions => $manage_permissions,
     description => "Start, stop or restart Wolf in a running streaming container (its wsh-wolf"
-        . " start, stop or restart). A restart or a stop ends open streams.",
+        . " start, stop or restart). A start or a restart first passes the names of the node's"
+        . " VMs with the D-Bus display (wsh-wolf names), so that the apps of stopped VMs get"
+        . " theirs. A restart or a stop ends open streams.",
     parameters => {
         additionalProperties => 0,
         properties => {
@@ -404,7 +423,7 @@ __PACKAGE__->register_method({
         assert_may_manage_wolf();
         my ($ctid, $action) = ($param->{ctid}, $param->{action});
         running_container($ctid);
-        return wsh_wolf_task($ctid, "wshwolf$action", [$action]);
+        return wsh_wolf_task($ctid, "wshwolf$action", [$action], $action ne 'stop');
     },
 });
 
@@ -418,7 +437,9 @@ __PACKAGE__->register_method({
     description => "Let a running streaming container's Wolf stream a VM of this node (its"
         . " wsh-wolf add-vm --restart): the VM's bus is checked from the container, and a bus that"
         . " refuses the container fails the task with the 'qm set' command. Wolf is restarted"
-        . " (or started) when the VM is added, which ends open streams.",
+        . " (or started) when the VM is added, which ends open streams. The names of the node's"
+        . " VMs with the D-Bus display are passed first (wsh-wolf names), so that the apps of"
+        . " stopped VMs get theirs.",
     parameters => {
         additionalProperties => 0,
         properties => {
@@ -438,7 +459,7 @@ __PACKAGE__->register_method({
         eval { PVE::WshStreaming::assert_streamable_vm($vmid) };
         raise_param_exc({ vmid => $@ =~ s/\n$//r }) if $@;
         running_container($ctid);
-        return wsh_wolf_task($ctid, 'wshwolfaddvm', ['add-vm', $vmid, '--restart']);
+        return wsh_wolf_task($ctid, 'wshwolfaddvm', ['add-vm', $vmid, '--restart'], 1);
     },
 });
 

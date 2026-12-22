@@ -1014,6 +1014,88 @@ class AddRemoveVm(Base):
                           "WOLF_VMIDS: (none)"])
 
 
+class Names(Base):
+    """wsh-wolf names: the node passes the VMs' names from their configurations"""
+
+    def test_saves_names_without_changing_the_vm_list(self):
+        self.fresh(vmids="931 954")
+        before = read(CONF)
+        rc, r = self.run_cli("names", "954=sol26-ss10-dbri", "931=rh62-ss5", "960=later")
+        self.assertEqual(rc, 0, r)
+        self.assertEqual((r["saved"], r["unchanged"]), ([954, 931, 960], []))
+        self.assertFalse(r["restarted"])
+        self.assertFalse(r["restart-needed"])  # Wolf doesn't run
+        self.assertEqual(read(CONF), before)
+        wc = ww.wolf_config()
+        self.assertEqual(wc.cached_name(ww.NAME_DIR, 954), "sol26-ss10-dbri")
+        self.assertEqual(wc.cached_name(ww.NAME_DIR, 960), "later")  # not listed: kept for later
+        self.assertEqual(self.systemctl_calls(), [])
+        # the stopped VMs (no bus) get their names in vms, as Wolf's next start titles them
+        titles = {vm["vmid"]: vm["title"] for vm in self.run_cli("vms")[1]["vms"]}
+        self.assertEqual(titles, {931: "931 rh62-ss5", 954: "954 sol26-ss10-dbri"})
+
+        rc, r = self.run_cli("names", "954=sol26-ss10-dbri", "931=renamed")
+        self.assertEqual(rc, 0, r)
+        self.assertEqual((r["saved"], r["unchanged"]), ([931], [954]))
+        self.assertEqual(wc.cached_name(ww.NAME_DIR, 931), "renamed")
+
+    def test_a_listed_app_with_another_title_needs_a_restart(self):
+        self.fresh(vmids="101")
+        write(f"{STATE}/config.toml", config_toml(["101"]), 0o600)
+        proc(42, "wolf", "/usr/lib/wsh-wolf/wolf")
+
+        rc, r = self.run_cli("names", "102=other")
+        self.assertEqual(rc, 0, r)
+        self.assertEqual(r["stale"], [])
+        self.assertFalse(r["restart-needed"])  # 102 isn't listed
+
+        rc, r = self.run_cli("names", "101=guest")
+        self.assertEqual(rc, 0, r)
+        self.assertEqual(r["stale"], [101])
+        self.assertTrue(r["restart-needed"])
+        self.assertEqual(self.systemctl_calls(), [])
+
+        rc, r = self.run_cli("names", "101=guest", "--restart")
+        self.assertEqual(rc, 1)  # no systemd here
+        self.assertIn("needs systemd", r["error"])
+        os.makedirs(f"{ROOT}/run/systemd/system")
+        rc, r = self.run_cli("names", "101=guest", "--restart")
+        self.assertEqual(rc, 0, r)
+        self.assertEqual(r["unchanged"], [101])  # saved already, but the app still says "101"
+        self.assertTrue(r["restarted"])
+        self.assertEqual(self.systemctl_calls(), ["restart wsh-wolf.service"])
+
+        write(f"{STATE}/config.toml", config_toml(["101 guest"]), 0o600)
+        rc, r = self.run_cli("names", "101=guest", "--restart")
+        self.assertEqual(rc, 0, r)
+        self.assertEqual(r["stale"], [])
+        self.assertFalse(r["restarted"])  # the title is right: no restart
+        self.assertEqual(self.systemctl_calls(), ["restart wsh-wolf.service"])
+
+    def test_bad_input_saves_nothing(self):
+        self.fresh(vmids="100")
+        usable = "give a usable name"
+        for argv, error in ((["101"], usable), (["101=guest", "102="], usable),
+                            (["101=vm101"], usable), (["win98=x"], "isn't a VM id")):
+            rc, r = self.run_cli("names", *argv)
+            self.assertEqual(rc, 1, argv)
+            self.assertIn(error, r["error"])
+        self.assertFalse(os.path.exists(ww.NAME_DIR))
+
+    def test_text_output(self):
+        self.fresh(vmids="100")
+        write(f"{STATE}/config.toml", config_toml(["100"]), 0o600)
+        proc(42, "wolf", "/usr/lib/wsh-wolf/wolf")
+        self.run_cli("names", "101=other")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(ww.main(["names", "100=win98", "101=other"]), 0)
+        self.assertEqual(out.getvalue().splitlines(),
+                         ["saved the name of VM 100: win98", "VM 101: name other already saved",
+                          "Wolf runs: systemctl restart wsh-wolf.service (or --restart) to use the"
+                          " names (VM 100)"])
+
+
 class Unit(Base):
     def test_start_stop_restart(self):
         self.fresh(vmids="100")
