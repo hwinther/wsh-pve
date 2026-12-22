@@ -77,21 +77,24 @@ jobs:
       contents: read
 
     steps:
-      - name: Checkout
+      # Keeps WORKFLOW_TOKEN in .git/config: the next step force-pushes the rebased master with it.
+      - name: Checkout # zizmor: ignore[artipacked] the master push needs the credential; nothing uploads the checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ inputs.repository }}
           ref: "master"
           token: ${{ secrets.WORKFLOW_TOKEN }}
 
-      - run: |
-          git config user.name "${{ github.actor }}"
-          git config user.email "${{ github.actor }}@users.noreply.github.com"
+      - env:
+          REPOSITORY: ${{ inputs.repository }}
+        run: |
+          git config user.name "$GITHUB_ACTOR"
+          git config user.email "${GITHUB_ACTOR}@users.noreply.github.com"
 
-          echo basename=$(basename ${{ inputs.repository }})
-          upstream_repo=$(echo ${{ inputs.repository }} | sed -e "s/hwinther/proxmox/")
+          echo "basename=$(basename "$REPOSITORY")"
+          upstream_repo=$(echo "$REPOSITORY" | sed -e "s/hwinther/proxmox/")
 
-          if [ "${{ inputs.repository }}" == "hwinther/qemu-3dfx" ]; then
+          if [ "$REPOSITORY" == "hwinther/qemu-3dfx" ]; then
             upstream_repo="kjliew/qemu-3dfx"
           fi
 
@@ -120,7 +123,8 @@ jobs:
       submodule: ${{ steps.update-submodule.outputs.submodule }}
 
     steps:
-      - name: Checkout
+      # Keeps WORKFLOW_TOKEN in .git/config: "Update submodule" pushes the bump to main with it.
+      - name: Checkout # zizmor: ignore[artipacked] the submodule bump push needs the credential; nothing uploads the checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           token: ${{ secrets.WORKFLOW_TOKEN }}
@@ -138,11 +142,12 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ASSIGNEE: ${{ inputs.pr_assignee }}
           TRACK: ${{ inputs.track || 'released' }}
+          REPOSITORY: ${{ inputs.repository }}
         run: |
-          git config user.name "${{ github.actor }}"
-          git config user.email "${{ github.actor }}@users.noreply.github.com"
+          git config user.name "$GITHUB_ACTOR"
+          git config user.email "${GITHUB_ACTOR}@users.noreply.github.com"
 
-          submodule=$(echo ${{ inputs.repository }} | sed -e 's|hwinther/||')
+          submodule=$(echo "$REPOSITORY" | sed -e 's|hwinther/||')
           echo submodule=$submodule
           echo "submodule=$submodule" >> $GITHUB_OUTPUT
 
