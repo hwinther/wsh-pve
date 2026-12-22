@@ -1436,9 +1436,11 @@ does differently on sun4u (`ARCH` sparc64 from the VM's config, `DISK=c0t0d0`):
   Return the scenario stops the VM at that banner (`m.stop()`, i.e. `qm stop`; Solaris has synced
   the disk by then, and 9 would boot the DVD again), as `solaris10-install-sparc64.py` does;
   `install` ejects the media and sets `boot: order=ide0`. After 8's mini-root copy the firmware
-  resets and stops at `0 >` (the VM's `args: -prom-env auto-boot?=false`, the target's
-  `prom_env`), where the scenario boots `disk:b` (`resets` in `result.json`'s metrics counts the
-  resets). With firmware before 0030 the reboot returns (`prom_reboot: reboot call returned!`, a
+  resets and, with openbios 0041 (pve-qemu-kvm 11.1.3-4+wsh38 and later), boots the reboot's boot
+  string by itself (`Rebooting with command: boot ...:b`), as the SS-5 PROM does: `sol8-sun4u` has
+  no `prom_env` any more. With `auto-boot?` false (an `args: -prom-env auto-boot?=false`) it stops
+  at `0 >` instead, where the scenario boots `disk:b` (`resets` in `result.json`'s metrics counts
+  the resets). With firmware before 0030 the reboot returns (`prom_reboot: reboot call returned!`, a
   panic, `EXIT`, `0 >`): the scenario stops the VM at that prompt at the end, and after 8's
   mini-root copy calls `lab.PveMachine.power_cycle()`: `qm stop`, then `qm start` with the serial
   console connected while it starts, the same terminal, step log and recordings (a marker "power
@@ -2905,8 +2907,8 @@ sparc64 profile: sun4u, OpenBIOS, 2048 MB, a blank 8 GiB disk on `ide0`, the CD 
 11.1.3-2+wsh20 and later; see `submodules/SPARC.md`, "Tribblix on sun4u"): with the firmware of
 11.1.3-2+wsh16 the live CD stops or hangs on most boots, and a ZFS root doesn't boot. With the
 published 11.1.3-2+wsh21 the install took 207 minutes on 2026-11-19; its disk is kept as
-`install-tribblix-m34-sun4u.raw` and boot-tested in about 26 minutes (see "Install once, then
-boot-test the stored disk").
+`install-tribblix-m34-sun4u.raw` and boot-tested in about 7 minutes (26 while the scenarios
+powered off with `init 5`; see "Install once, then boot-test the stored disk").
 
 1. **Install** (`tribblix-install-sparc64.py`): the live CD boots by itself (`-boot order=d`),
    imports its SMF manifests, asks for the keyboard layout (Return) and comes to `console login:`;
@@ -2917,7 +2919,7 @@ boot-test the stored disk").
    `/etc/system` that the installer copies: illumos ZFS joins I/Os up to 1 MB, the IDE disk driver
    `dad` refuses anything over 128 KB, and FMA marked the disk DEGRADED for the retries; SPARC.md,
    "The DEGRADED disk") and runs `/root/live_install.sh -G -n <host name> c1t0d0` (Tribblix's
-   default: a ZFS root pool on the whole disk). It powers off with `init 5`.
+   default: a ZFS root pool on the whole disk). It powers off with `poweroff`.
    `ROOT_FS=ufs` labels the disk instead (`format-a-disk.sh`, then `fmthard`: slice 0 for `/`,
    `SWAP_MB` = 1 GB of swap on slice 1) and runs `echo y | /root/ufs_install.sh -n <host name>
    c1t0d0s0` (its newfs asks); in the lab that installs and boots (2026-11-28, table below), not
@@ -2928,13 +2930,13 @@ boot-test the stored disk").
    `ipadm` (`-T static` with the address and `route -p add default`, or `-T dhcp`), DNS
    (`/etc/resolv.conf`, `nsswitch.dns`), the optional user, the aggregation cap again (for disks
    installed without it) and `zpool clear rpool` (a DEGRADED mark from before),
-   `init 5`. NWAM (`network/physical:nwam`) is switched off for `network/physical:default` first; its
+   `poweroff`. NWAM (`network/physical:nwam`) is switched off for `network/physical:default` first; its
    stop method times out under TCG and leaves it in maintenance, so the scenario polls and clears it
    instead of `svcadm disable -s`. The first boot imports the SMF
    manifests again (99 of them), which takes most of its time.
 3. **Check** (`tribblix-boot-disk.py`, the target's `commands`): logs in with the password, records
    `uname -a`, `hostname`, the marker, `df -k /`, `prtvtoc` of the disk, `ipadm show-addr`, the routes
-   and `resolv.conf`, requires `target=<name>`, `init 5`.
+   and `resolv.conf`, requires `target=<name>`, `poweroff`.
 
 **Offline on purpose.** The live CD's package catalogue is older than the packages on the CD
 (the install asks for `TRIBcurl.8.12.1.1.zap`, `/pkgs` on the CD has `TRIBcurl.8.19.0.0.zap`), so the base overlay's install
@@ -2947,8 +2949,11 @@ result doesn't depend on the internet.
 **Slow.** Under TCG with other guests on the host: about 45-72 minutes from power-on to the live
 CD's login prompt (most of it the SMF import), 48-64 minutes for `live_install.sh`, 60-70 minutes
 for the installed system's first boot (it imports the 99 SMF manifests again), 12-17 minutes to the
-login prompt on later boots (no import), and `init 5` takes 4-13
-minutes because service methods time out on the way down (`_tribblix.power_off()` waits 30). Many
+login prompt on later boots (no import). The scenarios power off with `sync; poweroff`, which skips
+the SMF shutdown: 28-34 s through PVE, and the next boot finds the pool healthy. `init 5` took 4-13
+minutes because service methods time out on the way down, and it hung twice (the second time
+with the CPU in the kernel's idle loop; submodules/SPARC.md, "Tribblix on sun4u"). `_tribblix.power_off()` waits 15 minutes and saves
+the registers if QEMU hasn't ended by then. Many
 service methods time out on the way up as well (`svc:/network/location`, `rbac`, `routing/route`,
 `update-man-index`; `svc.startd` kills them); the system comes up anyway. Before pve-qemu
 `wsh/0036` the guest's clock stopped for good in about one of three long runs (submodules/SPARC.md,
@@ -3935,7 +3940,7 @@ driver installed from the 2.6 CD by the steps there. `modinfo | grep pmc` then l
 Management prototype v1.1)` and `prtconf -D` shows `power-management, instance #0 (driver name: pmc)`.
 
 On sun4u (`scenarios/sparc64-idle.py`) the guests idle through the `idle-halt` machine option (pve-qemu
-`wsh/0042`-`0044`, `0070`-`0072`, `0110`-`0111`, `0114`-`0115` and `0430`-`0432`, on by default; `-M sun4u,idle-halt=off` turns it off); `TRACE=sparc64_idle_match`
+`wsh/0042`-`0044`, `0070`-`0072`, `0110`-`0111`, `0114`-`0115` and `0376`-`0378`, on by default; `-M sun4u,idle-halt=off` turns it off); `TRACE=sparc64_idle_match`
 shows which loop matched (`NetBSD`, `OpenBSD`, `Solaris`, `Solaris 7/8`, `Solaris 2.6`, `Solaris 2.5.1`, `Linux`, `Linux 3.2`,
 `Linux 2.4`, `Linux 2.6.18`, `Linux 2.6.28`, `FreeBSD`). The stored install disks
 (`/mnt/os/disks/install-*-sun4u.raw`, `install-netbsd*-sparc64.raw`) take `PASSWORD=wshlab`; each guest
@@ -3950,7 +3955,7 @@ does something for a while after boot, which `WAIT` ends or waits out before the
 | Solaris 10 | `GUEST=solaris10`, `MEM=1024`, `TIMEOUT=1800`, `` WAIT=svcadm disable -s sendmail webconsole; while svcs -H -o state \| grep '[*]' >/dev/null \|\| [ `svcs -H -o state milestone/multi-user` != online ]; do sleep 5; done ``, `SETTLE=180` (SMF goes on starting services for minutes after the login prompt) |
 | Solaris 7, 8, 9 | `GUEST=solaris10`, `MEM=1024`, `TIMEOUT=1800`, `WAIT=/etc/init.d/sendmail stop`, `SETTLE=60` |
 | Solaris 2.5.1, 2.6 (`install-sol251-sun4u.raw`, `install-sol26-sun4u.raw`) | `GUEST=solaris`, `MEM=1024`, `TIMEOUT=1800`, `WAIT=/etc/init.d/sendmail stop`, `SETTLE=60` |
-| Aurora 1.0 (Linux 2.4.20, a disk installed by hand, not a stored one; boots on sun4u with pve-qemu `wsh/0400`, #807) | `GUEST=debian`, `PASSWORD=wshlab`, `MEM=512`, `POWEROFF_TIMEOUT=90` (its `poweroff` ends at OpenBIOS's `0 >` and QEMU stays up, so the last step times out after the measurement) |
+| Aurora 1.0 (Linux 2.4.20, a disk installed by hand, not a stored one; boots on sun4u with pve-qemu `wsh/0370`, #807) | `GUEST=debian`, `PASSWORD=wshlab`, `MEM=512`, `POWEROFF_TIMEOUT=90` (its `poweroff` ends at OpenBIOS's `0 >` and QEMU stays up, so the last step times out after the measurement) |
 | Tribblix m34 | `GUEST=tribblix`, `MEM=2048`, `TIMEOUT=2400`, `WAIT=svcadm disable network/routing/route:default; svcadm disable -s fmd; zpool clear rpool; pkill rcm_daemon;` and the Solaris 10 loop, `SETTLE=180` (`route:default` times out again and again without a router; FMA marks the ZFS disk DEGRADED and `rcm_daemon` spins, so without `fmd` off the guest is never idle). The stored disk predates the ZFS aggregation cap; with `set zfs:zfs_vdev_aggregation_limit = 0x20000` in `/etc/system` and the pool cleared once (`zpool clear rpool`, `fmadm acquit` of the old fault) a copy idles with `fmd` on (measured by hand through `serve`, not with these variables; `submodules/SPARC.md`, "Idle, the rest of the lab's sun4u kernels") |
 
 `LOAD` needs a POSIX shell, so it is for the BSDs only; on Solaris the scenario's `awk` job reads
@@ -4201,7 +4206,7 @@ works: disk on the built-in IDE's primary master, CD-ROM on its secondary master
 | `sparc64-boot-disk.py` | boots an installed disk (`GUEST=...`), logs in, runs `COMMANDS` (each output checked against `CHECK`), powers off and checks that QEMU ended; `BOOTS` times | ~1.5 min a boot |
 | `sparc64-link-toggle.py` | boots the Solaris 10 1/13 DVD on `sun4u` to the installer's language menu, then takes the sunhme's link down and up with QMP `set_link` (what qemu-server does when a running VM's bridge or VLAN tag changes) `TOGGLES` times (8), typing at the menu as the link goes down, and requires the menu's prompt after each round (`ANSWER` s, 60). Hung after the first round before pve-qemu `wsh/0196`-`wsh/0199` (`submodules/SPARC.md`, "The hang after a NIC link change on sun4u"). **Needs the Sun DVD**; the `solaris10` matrix runs it (`sol10-linktoggle-sparc64`) | ~5 min |
 | `openboot-prompt.py` | Sun's OpenBoot 3.31 on `sun4u`: stops at `ok` (`auto-boot?=false` through `PROM_ENV`), runs `COMMANDS` there (default `banner`, `probe-ide`, `show-devs` with its pager answered, `devalias`, `printenv boot-device`), each output checked against `CHECK`; then `BOOT_CMD` (`boot disk`) to `EXPECT`, and with `STOPA=keys` (Stop-A on the Sun keyboard, `VGA=ati CONSOLE=fb`) or `STOPA=break` (a BREAK on ttya) back to `ok` (`Type 'go' to resume`) and `go` to the guest again. Metrics `ok_s`, `boot_s`, `stopa_s` | ~1.5 min |
-| `sparc64-reboot.py` | boots an installed disk (`GUEST=netbsd`, `openbsd`, `solaris10`, `solaris` for 7/8/9, `tribblix`), logs in and reboots from the guest (`REBOOT`, default `reboot`; `init 6` works too) `REBOOTS` times in the same QEMU process: each time the firmware's banner must come back and the disk boot to the login prompt again; a returned reboot call, `0 >` or no banner fails it (with `info registers` in the step log). `EXPECT` is a regex the console must show after each banner (with OpenBIOS 0041 and a boot string, `Rebooting with command: boot <bootspec>`), `CHECK` one that `COMMANDS` must print after the last login. Needs openbios-sparc64 with patch 0030 (`submodules/SPARC.md`, "The firmware reboot on sun4u"). The `sparc64` matrix runs it on the NetBSD 11.1 disk (`nb111-reboot-sparc64`, `nb111-reboot-bootstr-sparc64` with `REBOOT=reboot -- netbsd`) | NetBSD ~1.5 min a reboot, Solaris 3-8 min, Tribblix 16-17 min (`reboot`) to 29 min (`init 6`) |
+| `sparc64-reboot.py` | boots an installed disk (`GUEST=netbsd`, `openbsd`, `solaris10`, `solaris` for 7/8/9, `tribblix`), logs in and reboots from the guest (`REBOOT`, default `reboot`; `init 6` works too) `REBOOTS` times in the same QEMU process: each time the firmware's banner must come back and the disk boot to the login prompt again; a returned reboot call, `0 >` or no banner fails it (with `info registers` in the step log). `EXPECT` is a regex the console must show after each banner (with OpenBIOS 0041 and a boot string, `Rebooting with command: boot <bootspec>`), `CHECK` one that `COMMANDS` must print after the last login. Needs openbios-sparc64 with patch 0030 (`submodules/SPARC.md`, "The firmware reboot on sun4u"). The `sparc64` matrix runs it on the NetBSD 11.1 disk (`nb111-reboot-sparc64`, `nb111-reboot-bootstr-sparc64` with `REBOOT=reboot -- netbsd` and `EXPECT` for `Rebooting with command: boot netbsd`, passed on 2026-12-22 with 11.1.3-4+wsh91: login again 33 s after the command) | NetBSD ~1.5 min a reboot, Solaris 3-8 min, Tribblix 16-17 min (`reboot`) to 29 min (`init 6`) |
 | `sparc64-idle.py` | the sparc64 `idle.py`: QEMU's host CPU use at the shell, the guest clock, ten `sleep 1`, the time of an `awk` loop (`JOB`), and `LOAD` seconds of CPU and file load; `WAIT` first ends or waits out what the guest does after boot; NetBSD, OpenBSD, FreeBSD, Solaris 9/10 and Tribblix (see "Idle") | ~4 min (Solaris ~15, Tribblix ~35) |
 | `debian-install-sparc.py`, `debian-firstboot.py`, `debian-boot-disk.py` with `ARCH=sparc64` | Debian 7.11 on sun4u from CD 1 with a preseed answer CD on the secondary IDE slave, its first boot and check ("Debian GNU/Linux 7 on sun4u") | install ~85 min, first boot ~3.5 min, check ~3 min |
 | `debian13-install-sparc64.py` | Debian 13 (debian-ports sid) from the sparc64 netinst with a preseed file on an answer CD (IDE secondary slave, `sr1`): the kernel options typed on the netinst's GRUB `linux` line, preseed/early_command loads the file; stops the VM when the install reboots, fails at the first question box ("Debian 13 on sun4u") | ~2.5 h |

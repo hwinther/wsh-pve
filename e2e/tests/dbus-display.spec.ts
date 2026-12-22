@@ -190,8 +190,13 @@ test('a started VM gets its own bus; VNC stays; the bus goes with the VM', async
 test("dbus-display-uids lets a container's uid onto that VM's bus, not others'", async () => {
   test.skip(!(await qemuServerHasDbusDisplayUids()), 'the installed qemu-server has no dbus-display-uids yet')
   const params = { 'dbus-display-uids': '100000', memory: 256, name: 'x86-dbus-uids' }
-  const refused = await pve.refused('POST', `/nodes/${NODE}/qemu`, { ...params, vga: 'std', vmid: 9397 })
-  expect(refused.message).toContain("dbus-display-uids needs the D-Bus display (vga: 'display=dbus')")
+  // Without the D-Bus display the uids are kept but unused, so the VM can switch to another display
+  // (such as serial0) and back without setting them again.
+  const kept = await createVm({ ...params, name: 'x86-dbus-uids-unused', vga: 'std' })
+  const showcmd = await pveExec(['qm', 'showcmd', String(kept)])
+  expect(showcmd.code, showcmd.output).toBe(0)
+  expect(showcmd.output).not.toContain('-display')
+  expect(showcmd.output).not.toContain('wsh-dbus-display')
 
   const vmid = await createVm({ ...params, vga: 'std,display=dbus' })
   const other = await createVm({ memory: 256, name: 'x86-dbus-other', vga: 'std,display=dbus' })

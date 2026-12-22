@@ -1,8 +1,21 @@
 diff --git a/debian/changelog b/debian/changelog
-index 573abf11..2a675725 100644
+index 573abf11..fac2adfe 100644
 --- a/debian/changelog
 +++ b/debian/changelog
-@@ -1,10 +1,63 @@
+@@ -1,10 +1,76 @@
++qemu-server (9.2.26+wsh10) trixie; urgency=medium
++
++  * fix(qemu-server): give sparc VMs Sun MAC addresses for the PROMs'
++    network self-test (#805)
++
++ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Tue, 22 Dec 2026 13:48:45 +0000
++
++qemu-server (9.2.26+wsh9) trixie; urgency=medium
++
++  * fix(qemu-server): allow vga serial0 with dbus-display-uids (#802)
++
++ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Tue, 22 Dec 2026 13:06:32 +0000
++
 +qemu-server (9.2.26+wsh8) trixie; urgency=medium
 +
 +  * fix(qemu-server): leave an empty CD-ROM drive off a sun4v-ldom VM

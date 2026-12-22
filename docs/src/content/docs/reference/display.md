@@ -11,6 +11,7 @@ The PVE WSH patches add graphic cards to the UI and adds support for X forwardin
 - tcx: TCX framebuffer (sparc only)
 - cg3: CG3 framebuffer (sparc only), this is the preferred graphics card for sparc
 - ati: ATI Rage Pro (sparc64 only), the Ultra 5/10's graphics, for Solaris 8-10 with X. It turns on the machine's Sun keyboard and mouse (`sun-keyboard=on`) as well; there is no separate option for them. Its video memory is 4 MiB; `memory=8` (4, 6 or 8) gives Solaris 24-bit colour at 1280x1024. See [The ATI Rage Pro on sun4u](/guides/sparc/#the-ati-rage-pro-on-sun4u)
+- On sparc64's `sun4v-ldom` there is no graphics card: the display is the hypervisor console on `serial0` (`Serial terminal 0`, the default) or none
 - ffb: Creator3D (sparc64 only), Sun's UPA graphics card, for the consoles, Solaris's X and Sun OpenGL. `res=` picks one of the real card's video modes, up to 1920x1200 at 75 Hz (`res=max`); 1152x900 at 66 Hz by default. `hires-3d=1` keeps the double buffering and Z buffer in hardware above 1280x1024 (faster Sun OpenGL; a real card can't). See [The Creator3D on sun4u](/guides/sparc/#the-creator3d-on-sun4u)
 - cirrus: Cirrus Logic GD5446 - for Windows 95 and later and other guests with a Cirrus driver; 16-bit colour works best (QEMU's default card before QEMU 2.2; see [QEMU's display options](https://www.qemu.org/docs/master/system/invocation.html#hxtool-3), `-vga cirrus`)
 
@@ -74,6 +75,8 @@ qm set 120 --vga std,mesa=1,mesa-display=dbus   # 3DFX/Mesa: the D-Bus display w
   node if it has none (`wsh-display-<uid>`, no home, no login shell: dbus-daemon refuses a uid it
   can't look up, whatever the policy says) and an ACL entry `--x` on `/run/wsh-dbus-display`, which
   goes when no running VM names the uid any more. Other VMs' buses still refuse the uid.
+  Without the D-Bus display the uids stay in the VM's configuration, unused, so the VM can
+  switch to another display (such as `vga: serial0`) and back without setting them again.
 - **Without GL** (`display=dbus`) it works with every graphic card that has a picture: `std`,
   `cirrus`, `vmware`, `virtio`, and on sparc `tcx`, `cg3`, `cg6` and `cg14` (SS-5 and the other
   sparc32 machines) and sun4u's `std` and `ati` (the Rage Pro, its keys and pointer going to the Sun
