@@ -1219,17 +1219,18 @@ TARGETS = {
         "tested": {"date": "2026-11-19", "packages": PACKAGES_2026_11_19_WSH25,
                    "with": "--check (openbios 0025 mounted on +wsh23); --check (+wsh25); boot-test of the stored disk (+wsh25)"},
     },
-    # The Installation CD copies a mini-root to the swap slice (b) and reboots into it: the firmware
-    # resets (openbios 0030; before it the reboot returned to `0 >` and the VM was power-cycled) and
-    # stops at `0 >` (auto-boot? false for the install phase), where slice b is booted; Web Start from
-    # the mini-root asks for Software 1 of 2 (End User needs no Software 2 of 2)
+    # The Installation CD copies a mini-root to the swap slice (b) and reboots into it with that
+    # slice as the boot string: the firmware resets (openbios 0030) and boots the boot string by itself
+    # (openbios 0041, pve-qemu-kvm 11.1.3-4+wsh38 and later: `Rebooting with command: boot ...:b`), so
+    # the install needs no prom_env (before 0041: auto-boot? false, and slice b booted at `0 >`); Web
+    # Start from the mini-root asks for Software 1 of 2 (End User needs no Software 2 of 2)
     "sol8-sun4u": {
         **SOLARIS_SCRIPTED,
         "title": "Solaris 8 2/02 End User on sun4u (OpenBIOS, IDE disk)",
         "status": "automated",
         "install": {"scenario": "solaris-webstart-serial.py",
                     "vars": {"TIMEZONE": "MET", "SOFTWARE": "4", "DISK": "c0t0d0", "PROMPT_TIMEOUT": "5400"},
-                    "timeout": 9000, "root_password": True, "prom_env": {"auto-boot?": "false"}},
+                    "timeout": 9000, "root_password": True},
         "firstboot": {**SOLARIS_SCRIPTED["firstboot"], "timeout": 3600},
         "check": {**SOLARIS_SCRIPTED["check"], "timeout": 2400},
         "profile": {**SUN4U_SOLARIS},
