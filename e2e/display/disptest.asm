@@ -331,21 +331,29 @@ sputc:                                          ; AL to COM1 (polled, with a tim
         push    bx
         push    cx
         push    dx
+        push    si
         mov     bl, al
         mov     dx, [cs:com1]
         test    dx, dx
         jz      .out
         add     dx, 5                           ; bit 5 = transmit holding register empty
-        mov     cx, 0FFFFh
+        ; a long timeout: 64K polls alone passed in CI while QEMU's main loop was busy with a mode
+        ; change (VNC and SPICE redrawing) and characters were overwritten. QEMU sets THRE again
+        ; even with no client on the socket, so this only ends early on a port that is not there.
+        mov     si, 256
+.o:     mov     cx, 0FFFFh
 .w:     in      al, dx
         test    al, 20h
         jnz     .tx
         loop    .w
+        dec     si
+        jnz     .o
         jmp     .out
 .tx:    sub     dx, 5
         mov     al, bl
         out     dx, al
-.out:   pop     dx
+.out:   pop     si
+        pop     dx
         pop     cx
         pop     bx
         pop     ax
