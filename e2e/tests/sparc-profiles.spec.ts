@@ -1306,6 +1306,10 @@ print(buf.decode("latin-1"))
     const vmid = await createVm(
       profileParams(SS20_PROM, {
         name: 'sparc-ss20-nvram',
+        // A MAC whose first byte has bit 7 set: the PROM's network self-test fails with it, so the
+        // network boot gives up and the PROM stops at ok. With a Sun MAC (08:00:20, the default for
+        // sparc) the self-test passes and the PROM waits for RARP forever, as a real SS-20 would.
+        net0: 'lance=BC:24:11:00:20:01,bridge=vmbr0',
         nvram0: 'local:1',
         scsi6: 'none,media=cdrom',
         serial0: 'socket',
