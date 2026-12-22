@@ -13,6 +13,7 @@ import {
   qemuAccepts,
   qemuServerRefusesSparcFwDisks,
   showcmd,
+  SMOKE,
   vmConfFile,
   writeConfFile,
 } from './_pve'
@@ -164,7 +165,7 @@ const MAC = /^net0: lance=([\dA-F:]+),bridge=vmbr0/m
 
 test.describe('profiles, created through the API', () => {
   for (const p of PROFILES) {
-    test(`${p.name}: ${p.machine}, ${p.bios}, ${p.memory} MB`, async () => {
+    test(`${p.name}: ${p.machine}, ${p.bios}, ${p.memory} MB`, SMOKE, async () => {
       const vmid = await createVm(profileParams(p))
       const conf = await vmConfFile(vmid)
       const mac = MAC.exec(conf)?.[1]
@@ -1668,7 +1669,7 @@ test.describe('web UI', () => {
   })
 
   for (const p of PROFILES) {
-    test(`create wizard: ${p.name}`, async ({ page }) => {
+    test(`create wizard: ${p.name}`, p.name === 'ss5-openbios' ? SMOKE : {}, async ({ page }) => {
       const vmid = Number(await pve.get<string>('/cluster/nextid'))
       const wizard = await openWizard(page, `sparc-ui-${p.name}`)
 
@@ -1862,7 +1863,7 @@ test.describe('web UI', () => {
     await closeWindow(editor)
   })
 
-  test("Hardware: the editors offer only the profile's choices", async ({ page }) => {
+  test("Hardware: the editors offer only the profile's choices", SMOKE, async ({ page }) => {
     const vmid = await createVm({ arch: 'sparc', memory: 256, name: 'sparc-editors' })
     await page.goto(`/#v1:0:=qemu%2F${vmid}:4:=hardware`)
     await page.reload() // the resource tree learns about VMs created after login only on a reload

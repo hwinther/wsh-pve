@@ -70,7 +70,7 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index bc240a0..f88e852 100644
+index bc240a0..966a17e 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
 @@ -73,3 +73,322 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
@@ -394,8 +394,8 @@ index bc240a0..f88e852 100644
 +wsh/0393-tests-qtest-test-the-DBRI-s-ISDN-line-from-the-excha.patch
 +wsh/0394-chardev-don-t-log-bytes-a-backend-refused-with-EAGAI.patch
 +wsh/0395-tests-qtest-test-a-serial-logfile-with-a-stalled-soc.patch
-+wsh/0540-audio-dbus-send-a-new-listener-the-streams-volume.patch
-+wsh/0541-tests-qtest-test-the-volume-a-new-D-Bus-audio-listen.patch
++wsh/0396-audio-dbus-send-a-new-listener-the-streams-volume.patch
++wsh/0397-tests-qtest-test-the-volume-a-new-D-Bus-audio-listen.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -92454,11 +92454,11 @@ index 0000000..5982740
 ++    qtest_add_func("/serial/chardev-log/no-doubles", test_log_no_doubles);
 ++    return g_test_run();
 ++}
-diff --git a/debian/patches/wsh/0540-audio-dbus-send-a-new-listener-the-streams-volume.patch b/debian/patches/wsh/0540-audio-dbus-send-a-new-listener-the-streams-volume.patch
+diff --git a/debian/patches/wsh/0396-audio-dbus-send-a-new-listener-the-streams-volume.patch b/debian/patches/wsh/0396-audio-dbus-send-a-new-listener-the-streams-volume.patch
 new file mode 100644
 index 0000000..bc36dff
 --- /dev/null
-+++ b/debian/patches/wsh/0540-audio-dbus-send-a-new-listener-the-streams-volume.patch
++++ b/debian/patches/wsh/0396-audio-dbus-send-a-new-listener-the-streams-volume.patch
 @@ -0,0 +1,38 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] audio/dbus: send a new listener the streams' volume
@@ -92498,11 +92498,11 @@ index 0000000..bc36dff
 +         }
 +     }
 + 
-diff --git a/debian/patches/wsh/0541-tests-qtest-test-the-volume-a-new-D-Bus-audio-listen.patch b/debian/patches/wsh/0541-tests-qtest-test-the-volume-a-new-D-Bus-audio-listen.patch
+diff --git a/debian/patches/wsh/0397-tests-qtest-test-the-volume-a-new-D-Bus-audio-listen.patch b/debian/patches/wsh/0397-tests-qtest-test-the-volume-a-new-D-Bus-audio-listen.patch
 new file mode 100644
 index 0000000..3496e70
 --- /dev/null
-+++ b/debian/patches/wsh/0541-tests-qtest-test-the-volume-a-new-D-Bus-audio-listen.patch
++++ b/debian/patches/wsh/0397-tests-qtest-test-the-volume-a-new-D-Bus-audio-listen.patch
 @@ -0,0 +1,223 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] tests/qtest: test the volume a new D-Bus audio listener gets

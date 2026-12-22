@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 
-import { NODE, type Pve, pveApi, pveExec } from './_pve'
+import { NODE, type Pve, pveApi, pveExec, SMOKE } from './_pve'
 
 // Changes to a RUNNING VM (submodules/SPARC.md, "Operations on a running VM"): the QEMU that PVE
 // started, under TCG and without a guest OS. Each sparc32 profile, sparc64 (sun4u) and an x86 VM as
@@ -181,7 +181,9 @@ async function mac(vmid: number): Promise<string> {
 
 test.describe('CD-ROM medium of a running VM', () => {
   for (const vm of VMS) {
-    test(`${vm.name}: change, eject and insert`, async () => {
+    const smoke = ['x86 control', 'sparc64 sun4u'].includes(vm.name) ? SMOKE : {}
+
+    test(`${vm.name}: change, eject and insert`, smoke, async () => {
       const vmid = await startVm(vm)
 
       const steps = [

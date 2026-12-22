@@ -238,7 +238,7 @@ qemu-dbus-input --vmid 130                                                 # inp
   16-bit stereo with qemu-server's audio driver `dbus`), in 10 ms buffers. QEMU passes the guest
   mixer's volume and mute separately; the element applies them (`apply-volume=false` passes the
   samples as they are). A listener that registers while the guest has muted its codec gets that
-  mute with the stream (pve-qemu `wsh/0540`; before it a new listener played everything at full
+  mute with the stream (pve-qemu `wsh/0396`; before it a new listener played everything at full
   volume until the guest changed the volume again, so a fresh `gst-launch` could hear sound a
   running Wolf session, which had the mute, kept silent). QEMU sends nothing while the guest
   plays nothing; the element fills that with silence in real time (`silence=false` doesn't), so
@@ -1295,6 +1295,15 @@ no third-party drivers:
   the Cirrus, `uvesafb` (the video BIOS through Debian's `v86d`) and `vga16fb` on the standard
   VGA, and `vesafb` (built in; the kernel's boot sets VBE mode 117h, `vga=0x317`) on all five
   devices.
+- **ReactOS**: ReactOS 0.4.16's release CD (its live environment, nothing installed) and
+  `wintest.exe` (`wintest.c`, built with mingw-w64) from a floppy. The harness gets there with keys
+  (QMP `send-key`): Enter twice on the welcome dialog (language, then "Run ReactOS Live CD"), then
+  Win+R and `A:\WINTEST.EXE` on the desktop. `wintest` draws the same bars in a topmost window over
+  the whole screen in the mode the live system starts in, then in 640x480, 800x600x16, 1024x768
+  and 1280x1024 through `ChangeDisplaySettings` (each size in the deepest colour depth the driver
+  lists, 800x600 at 16 bits where listed), and reports the adapter and its mode list
+  (`EnumDisplayDevices`, `EnumDisplaySettings`). A mode the driver doesn't list is a note; a listed
+  one that is refused, or set but not what was asked for, is a failure.
 
 Each picture is checked three ways: QEMU's `screendump` (size and the colour of each bar), a VNC
 client (`rfb.py`: RFB 3.8, Raw and DesktopSize like noVNC, one connection for the whole run, so every
@@ -1338,12 +1347,29 @@ heads) and four heads hang the guest.
 
 On the PVE path, Linux guests use KVM when the runner has `/dev/kvm`, DOS guests TCG.
 
+ReactOS 0.4.16 has a driver of its own only for the standard VGA (`bochsmp`, PCI 1234:1111); on
+the other four it uses its VESA driver (`vga.sys` through the card's VBE BIOS). There is no Cirrus,
+VMware, QXL or virtio display driver in ReactOS. Directly on QEMU (KVM) and through qemu-server
+(`vga: std` and `qxl`, `qm start` with the CD and the floppy as `ide2` and `floppy0`; on qxl also
+the SPICE client through spiceproxy):
+
+| `vga:` | ReactOS adapter | modes listed | starts in | modes set (bars right in screendump, VNC and SPICE) |
+|---|---|---|---|---|
+| `std` | Bochs Graphics Adapter | 19, 32 bits only (640x480 to 2560x1600) | 800x600x32 | 640x480x32, 1024x768x32, 1280x1024x32; 800x600x16 not listed |
+| `cirrus` | Generic VESA Adapter | 11, 8/16/24 bits up to 1280x1024 (24 bits up to 1024x768) | 800x600x24 | 640x480x24, 800x600x16, 1024x768x24, 1280x1024x16 |
+| `vmware` | Generic VESA Adapter | 61, 8-32 bits up to 3840x2160x16 | 800x600x32 | 640x480x32, 800x600x16, 1024x768x32, 1280x1024x32 |
+| `qxl` | Generic VESA Adapter | 61, as vmware | 800x600x32 | as vmware |
+| `virtio` | Generic VESA Adapter | 55, 8-32 bits up to 2560x1600 | 800x600x32 | as vmware |
+
+The live system reaches the desktop and `wintest` about 42 s after power-on under KVM; a case
+takes about 50 s.
+
 | fbdev driver | device | modes shown |
 |---|---|---|
 | `cirrusfb` | `cirrus-vga` | 640x480x8, 800x600x16, 1024x768x16 |
 | `uvesafb` (`v86d`) | `VGA` | 640x480 (start), 640x480x8, 800x600x16, 1024x768x16 |
 | `vesafb` (`vga=0x317`) | all five | 1024x768x16 (keeps the boot's mode) |
-| `vga16fb` (`vga=0x112`) | `VGA` | none: does not bind (below) |
+| `vga16fb` (`vga=0x112`) | `VGA` | none with Debian 13's 6.12: does not bind (below); 640x480x4 with 7.3 |
 
 Known:
 
@@ -1358,7 +1384,17 @@ Known:
   lines after the last one the socket gave from the logfile.
 - Debian 13's `vga16fb` (6.12) does not bind: the module loads, the boot sets mode 12h (the kernel's
   `screen_info` has mode 12h) and sysfb makes `vga-framebuffer.0`, but no `/dev/fb0` appears and
-  nothing is logged. The case passes while that holds and fails once it binds.
+  nothing is logged. The case passes while that holds and fails once it binds. With the kernel
+  of trixie-backports (7.3.4) it binds ("VGA16 VGA", 640x480x4, the bars right in the screendump,
+  VNC and SPICE; 8 and 16 bits refused, as the driver has only the planar mode), so this is the 6.12
+  kernel, not QEMU's VGA. The matrix keeps Debian 13's kernel.
+- A SPICE client asking the guest for more monitors or another size: the client sends its monitors
+  configuration only while a guest agent is connected, and Debian's `spice-vdagent` applies it
+  through X (XRandR, from the X session part of the agent; it needs GTK 3, X11, D-Bus and
+  `libsystemd`). It doesn't fit the matrix's initramfs without an X server, so it isn't tested:
+  `qxl2`-`qxl4` turn the heads on from the guest instead. A small agent of our own (announcing
+  `VD_AGENT_CAP_MONITORS_CONFIG` on the `com.redhat.spice.0` port, with `kmstest` following the
+  hotplugged preferred mode) would be the way to test it without X.
 - The DOS guest's COM1 lines were damaged in CI (stage 1), in two ways. QEMU's chardev logfile,
   which the harness read, had a byte twice whenever the socket was full: the 16550 sends one byte
   per write, each a socket buffer of its own, so a reader that came every 50 ms let QEMU's send
@@ -1369,13 +1405,14 @@ Known:
   a byte the backend refused with `EAGAIN` (pve-qemu `wsh/0394`, qtest `wsh/0395`),
   `DISPTEST.COM` waits up to ten seconds of BIOS ticks for `THRE`, and the harness reads the socket
   as soon as data comes (the logfile only for the lines after the last one the socket gave, at the
-  end of a run). The matrix still takes each VBE mode's size from its number.
+  end of a run). Since pve-qemu-kvm 11.1.3-4+wsh102 (the first package with `wsh/0394`) a VBE line
+  whose size disagrees with its mode number fails the phase; before, it was a note.
 
 Not covered yet: Windows guests (the stored Windows 3.1 and WfW 3.11 disks with std VGA, the
 `-modern` targets with WINVBE at 1024x768x16, Windows 9x and XP) need Microsoft media and run in
-the lab only; ReactOS (free, but its media would be a new download in CI); the SPICE client asking
-for more monitors (needs `spice-vdagent` in the guest); `qxl2`-`qxl4` with a Windows guest (one
-device per monitor) beyond `qm showcmd`.
+the lab only; the SPICE client asking for more monitors (needs a guest agent, above);
+`qxl2`-`qxl4` with a Windows guest (one device per monitor) beyond `qm showcmd`; ReactOS through
+qemu-server on cirrus, vmware and virtio, and installed ReactOS (the lab's `reactos0416`).
 
 ## Further reading
 

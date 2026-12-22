@@ -7,6 +7,12 @@ import http from 'node:http'
 // CLI. DOCKER_HOST=tcp://host:port or the default /var/run/docker.sock.
 
 export const NODE = process.env.PVE_NODE ?? 'pve'
+
+/**
+ * Puts a test in the smoke set: `test(title, SMOKE, fn)`, or `cond ? SMOKE : {}` for some cases of a
+ * test made in a loop. `--grep @smoke` runs the smoke set (e2e/README.md, "Smoke and regression").
+ */
+export const SMOKE = { tag: '@smoke' }
 export const CONTAINER = process.env.PVE_CONTAINER ?? 'wsh-pve-e2e'
 export const PASSWORD = process.env.PVE_ROOT_PASSWORD ?? 'e2e-password'
 
