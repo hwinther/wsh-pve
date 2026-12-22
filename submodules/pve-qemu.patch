@@ -70,10 +70,10 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index bc240a0..5d67320 100644
+index bc240a0..5ffa87e 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
-@@ -73,3 +73,294 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
+@@ -73,3 +73,300 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
  pve/0060-PVE-backup-vma-reader-fix-verbose-restore-of-disks-b.patch
  pve/0061-PVE-backup-vma-reader-keep-vmstate-data-at-its-offse.patch
  pve/0062-PVE-backup-pbs-process-chunks-in-parallel.patch
@@ -368,6 +368,12 @@ index bc240a0..5d67320 100644
 +wsh/0367-tests-qtest-cover-FFB-triangle-depth-cueing.patch
 +wsh/0368-hw-display-ffb-implement-buffer-C-stencil.patch
 +wsh/0369-tests-qtest-cover-FFB-buffer-C-stencil.patch
++wsh/0420-hw-sparc64-sun4v_hv-drop-console-output-when-the-bac.patch
++wsh/0421-hw-sparc64-sun4v_ldom-free-the-nvram-and-domaining-s.patch
++wsh/0422-hw-sparc64-sun4v_ldom-hwcap-list-from-the-CPU-model-.patch
++wsh/0423-target-sparc-the-sun4v-MMU-takes-the-context-0-index.patch
++wsh/0424-tests-qtest-test-the-sun4v-ldom-console-without-a-cl.patch
++wsh/0425-hw-i386-vmmouse-take-only-the-low-32-bits-of-the-bac.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -29258,10 +29264,10 @@ index 0000000..d74a080
 + }
 diff --git a/debian/patches/wsh/0196-hw-net-sunhme-show-the-MIF-interrupt-in-the-global-s.patch b/debian/patches/wsh/0196-hw-net-sunhme-show-the-MIF-interrupt-in-the-global-s.patch
 new file mode 100644
-index 0000000..1552a6c
+index 0000000..1e3a118
 --- /dev/null
 +++ b/debian/patches/wsh/0196-hw-net-sunhme-show-the-MIF-interrupt-in-the-global-s.patch
-@@ -0,0 +1,66 @@
+@@ -0,0 +1,69 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] hw/net/sunhme: show the MIF interrupt in the global status
 + register
@@ -29285,6 +29291,9 @@ index 0000000..1552a6c
 +a read of the global status register returns. Drivers that leave the MIF
 +interrupt masked (its reset value; Linux and NetBSD do) see no change.
 +The next patch adds qtest cases.
++
++Forwarded: https://github.com/tenox7/lemu/pull/125
++Applied-Upstream: https://github.com/tenox7/lemu/commit/b65cb60b09e42c33e609f9f9dbe6ac7bc25c111e
 +---
 + hw/net/sunhme.c | 21 +++++++++++++++++++++
 + 1 file changed, 21 insertions(+)
@@ -29330,10 +29339,10 @@ index 0000000..1552a6c
 +         sunhme_update_irq(s);
 diff --git a/debian/patches/wsh/0197-tests-qtest-test-the-sunhme-s-MIF-interrupt-on-a-lin.patch b/debian/patches/wsh/0197-tests-qtest-test-the-sunhme-s-MIF-interrupt-on-a-lin.patch
 new file mode 100644
-index 0000000..d1f67b8
+index 0000000..8d08f42
 --- /dev/null
 +++ b/debian/patches/wsh/0197-tests-qtest-test-the-sunhme-s-MIF-interrupt-on-a-lin.patch
-@@ -0,0 +1,114 @@
+@@ -0,0 +1,117 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] tests/qtest: test the sunhme's MIF interrupt on a link change
 +
@@ -29344,6 +29353,9 @@ index 0000000..d1f67b8
 +the MIF status drops MIFIRQ and the line. link-change-masked: with the
 +MIF interrupt masked, as after a reset, a link change raises nothing.
 +The first fails without the previous patch.
++
++Forwarded: https://github.com/tenox7/lemu/pull/125
++Applied-Upstream: https://github.com/tenox7/lemu/commit/a2a78d5b81861e75aebf623c9b1a5e4d795e29c9
 +---
 + tests/qtest/sun4u-sunhme-reset-test.c | 61 +++++++++++++++++++++++++++
 + 1 file changed, 61 insertions(+)
@@ -29450,10 +29462,10 @@ index 0000000..d1f67b8
 + }
 diff --git a/debian/patches/wsh/0198-hw-pci-host-sabre-keep-an-interrupt-state-per-ino.patch b/debian/patches/wsh/0198-hw-pci-host-sabre-keep-an-interrupt-state-per-ino.patch
 new file mode 100644
-index 0000000..2052ae5
+index 0000000..d407a87
 --- /dev/null
 +++ b/debian/patches/wsh/0198-hw-pci-host-sabre-keep-an-interrupt-state-per-ino.patch
-@@ -0,0 +1,431 @@
+@@ -0,0 +1,434 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] hw/pci-host/sabre: keep an interrupt state per ino
 +
@@ -29492,6 +29504,9 @@ index 0000000..2052ae5
 +
 +The "sabre" VMState goes to version 2 with the pending inos; a version 1
 +stream still loads, with none pending. The next patch adds qtest cases.
++
++Forwarded: https://github.com/tenox7/lemu/pull/125
++Applied-Upstream: https://github.com/tenox7/lemu/commit/7d924757e7212f4439c288ee80ad5e29cb56742a
 +---
 + hw/pci-host/sabre.c         | 161 ++++++++++++++++++++++++------------
 + hw/pci-host/trace-events    |   1 +
@@ -29887,10 +29902,10 @@ index 0000000..2052ae5
 +         if (unlikely((addr >= 0x20) && (addr < 0x30))) {
 diff --git a/debian/patches/wsh/0199-tests-qtest-test-the-sabre-s-interrupt-state-per-ino.patch b/debian/patches/wsh/0199-tests-qtest-test-the-sabre-s-interrupt-state-per-ino.patch
 new file mode 100644
-index 0000000..b0f9e90
+index 0000000..bb125ec
 --- /dev/null
 +++ b/debian/patches/wsh/0199-tests-qtest-test-the-sabre-s-interrupt-state-per-ino.patch
-@@ -0,0 +1,208 @@
+@@ -0,0 +1,211 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] tests/qtest: test the sabre's interrupt state per ino
 +
@@ -29906,6 +29921,9 @@ index 0000000..b0f9e90
 +request. console-after-both now expects the console's request (0x2b)
 +before the NIC's (0x10), in turn after the IDE controller's 0x20. All
 +four fail without the previous patch.
++
++Forwarded: https://github.com/tenox7/lemu/pull/125
++Applied-Upstream: https://github.com/tenox7/lemu/commit/06449464093832b94ce955cd5c8d6f5f087f5fb9
 +---
 + tests/qtest/sun4u-sabre-irq-test.c | 147 ++++++++++++++++++++++++++++-
 + 1 file changed, 143 insertions(+), 4 deletions(-)
@@ -31308,10 +31326,10 @@ index 0000000..c078253
 + }
 diff --git a/debian/patches/wsh/0215-target-sparc-halt-the-CPU-in-the-Linux-2.2-to-2.6-id.patch b/debian/patches/wsh/0215-target-sparc-halt-the-CPU-in-the-Linux-2.2-to-2.6-id.patch
 new file mode 100644
-index 0000000..e085621
+index 0000000..e240c2e
 --- /dev/null
 +++ b/debian/patches/wsh/0215-target-sparc-halt-the-CPU-in-the-Linux-2.2-to-2.6-id.patch
-@@ -0,0 +1,900 @@
+@@ -0,0 +1,901 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] target/sparc: halt the CPU in the Linux 2.2 to 2.6 idle loops
 + on sun4m
@@ -31382,7 +31400,8 @@ index 0000000..e085621
 +100.2%. With the APC (SS-5, SS-20) 2.4 and 2.6 idle at 0.8-1.0% either
 +way. The matches traced at the addresses in the kernels' System.map.
 +
-+Forwarded: no
++Forwarded: https://github.com/tenox7/lemu/pull/127
++Applied-Upstream: https://github.com/tenox7/lemu/commit/37b421435b1a8534bc0125c64349abb8b3c15ce5
 +---
 + target/sparc/cpu.h        |   9 +
 + target/sparc/helper.h     |   2 +
@@ -32214,10 +32233,10 @@ index 0000000..e085621
 +     /* call disp30, or call %rs1 (jmpl %rs1 + %g0 or + 0, %o7) */
 diff --git a/debian/patches/wsh/0216-hw-sparc-sun4m-add-the-linux-idle-option-on-by-defau.patch b/debian/patches/wsh/0216-hw-sparc-sun4m-add-the-linux-idle-option-on-by-defau.patch
 new file mode 100644
-index 0000000..6b4d77f
+index 0000000..da6cb77
 --- /dev/null
 +++ b/debian/patches/wsh/0216-hw-sparc-sun4m-add-the-linux-idle-option-on-by-defau.patch
-@@ -0,0 +1,62 @@
+@@ -0,0 +1,63 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] hw/sparc/sun4m: add the linux-idle option, on by default
 +
@@ -32230,7 +32249,8 @@ index 0000000..6b4d77f
 +2.4/off, 2.4/smp2, 2.6.18/off and 2.6.18/smp2; the boots of the
 +previous patch with linux-idle=off spin at 100% of a host core.
 +
-+Forwarded: no
++Forwarded: https://github.com/tenox7/lemu/pull/127
++Applied-Upstream: https://github.com/tenox7/lemu/commit/0a3d9ce34ecb5a1beffffa1796a6db1302fa7518
 +---
 + hw/sparc/sun4m.c | 20 ++++++++++++++++++++
 + 1 file changed, 20 insertions(+)
@@ -32282,10 +32302,10 @@ index 0000000..6b4d77f
 + static void ss5_class_init(ObjectClass *oc, const void *data)
 diff --git a/debian/patches/wsh/0217-tests-qtest-test-the-Linux-2.2-to-2.6-idle-halts-on.patch b/debian/patches/wsh/0217-tests-qtest-test-the-Linux-2.2-to-2.6-idle-halts-on.patch
 new file mode 100644
-index 0000000..fe1d4ac
+index 0000000..3769284
 --- /dev/null
 +++ b/debian/patches/wsh/0217-tests-qtest-test-the-Linux-2.2-to-2.6-idle-halts-on.patch
-@@ -0,0 +1,614 @@
+@@ -0,0 +1,615 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] tests/qtest: test the Linux 2.2 to 2.6 idle halts on sun4m
 +
@@ -32329,7 +32349,8 @@ index 0000000..fe1d4ac
 +must halt (idle and tick of 2.2.20, 2.4, 2.6.8 and 2.6.18, 2.4's
 +idle-ss10, 2.6.8's other-flag) fail and the 15 others pass.
 +
-+Forwarded: no
++Forwarded: https://github.com/tenox7/lemu/pull/127
++Applied-Upstream: https://github.com/tenox7/lemu/commit/20e13a146fd37e9aeb50e53d661a23a5c67ff5f5
 +---
 + tests/qtest/meson.build             |   1 +
 + tests/qtest/sun4m-linux-idle-test.c | 547 ++++++++++++++++++++++++++++
@@ -50247,10 +50268,10 @@ index 0000000..cd7127b
 +         { "ss600mp", "SS-600MP", NULL, true, true, true },
 diff --git a/debian/patches/wsh/0263-tests-qtest-test-the-sunhme-s-interrupt-with-the-Ult.patch b/debian/patches/wsh/0263-tests-qtest-test-the-sunhme-s-interrupt-with-the-Ult.patch
 new file mode 100644
-index 0000000..ae0b99c
+index 0000000..141cd29
 --- /dev/null
 +++ b/debian/patches/wsh/0263-tests-qtest-test-the-sunhme-s-interrupt-with-the-Ult.patch
-@@ -0,0 +1,219 @@
+@@ -0,0 +1,220 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] tests/qtest: test the sunhme's interrupt with the Ultra
 + 5/10's INOs
@@ -50267,7 +50288,8 @@ index 0000000..ae0b99c
 +
 +The other cases keep OpenBIOS's map (NIC in slot 0) and are unchanged.
 +
-+Forwarded: no
++Forwarded: https://github.com/tenox7/lemu/pull/125
++Applied-Upstream: https://github.com/tenox7/lemu/commit/a197700a723cd950e99702846393a588d82cbbcd
 +---
 + tests/qtest/sun4u-sunhme-reset-test.c | 117 ++++++++++++++++++++++++--
 + 1 file changed, 108 insertions(+), 9 deletions(-)
@@ -50472,10 +50494,10 @@ index 0000000..ae0b99c
 + 
 diff --git a/debian/patches/wsh/0264-hw-char-sab82532-hold-masked-interrupts-and-a-BREAK-.patch b/debian/patches/wsh/0264-hw-char-sab82532-hold-masked-interrupts-and-a-BREAK-.patch
 new file mode 100644
-index 0000000..1f19931
+index 0000000..03d2da1
 --- /dev/null
 +++ b/debian/patches/wsh/0264-hw-char-sab82532-hold-masked-interrupts-and-a-BREAK-.patch
-@@ -0,0 +1,167 @@
+@@ -0,0 +1,168 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] hw/char/sab82532: hold masked interrupts, and a BREAK gives
 + BRK and BRKT
@@ -50504,7 +50526,8 @@ index 0000000..1f19931
 +No new state: the held bits are the ones in isr0/isr1, which the
 +vmstate already has.
 +
-+Forwarded: no
++Forwarded: https://github.com/tenox7/lemu/pull/124
++Applied-Upstream: https://github.com/tenox7/lemu/commit/a55fd90bdb7bdb7501dccc557992a1b72c7b1072
 +---
 + hw/char/sab82532.c   | 61 ++++++++++++++++++++++++++++++++++++--------
 + hw/char/trace-events |  1 +
@@ -50645,10 +50668,10 @@ index 0000000..1f19931
 ++sab82532_break(char channel) "channel %c break"
 diff --git a/debian/patches/wsh/0265-tests-qtest-test-the-SAB-82532-s-held-interrupts-and.patch b/debian/patches/wsh/0265-tests-qtest-test-the-SAB-82532-s-held-interrupts-and.patch
 new file mode 100644
-index 0000000..5f6ae10
+index 0000000..ad9dfed
 --- /dev/null
 +++ b/debian/patches/wsh/0265-tests-qtest-test-the-SAB-82532-s-held-interrupts-and.patch
-@@ -0,0 +1,276 @@
+@@ -0,0 +1,277 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] tests/qtest: test the SAB 82532's held interrupts and BREAK
 +
@@ -50664,7 +50687,8 @@ index 0000000..5f6ae10
 +
 +Not on Windows, as the sunhme test: it uses a Unix socket.
 +
-+Forwarded: no
++Forwarded: https://github.com/tenox7/lemu/pull/124
++Applied-Upstream: https://github.com/tenox7/lemu/commit/482311c6effd7296ded94438529bcd9eafe1d984
 +---
 + tests/qtest/meson.build           |   2 +-
 + tests/qtest/sun4u-sab82532-test.c | 235 ++++++++++++++++++++++++++++++
@@ -50927,10 +50951,10 @@ index 0000000..5f6ae10
 ++}
 diff --git a/debian/patches/wsh/0266-hw-sparc64-sun4u-the-ultra-5-ebus-bar0-at-0xf0000000.patch b/debian/patches/wsh/0266-hw-sparc64-sun4u-the-ultra-5-ebus-bar0-at-0xf0000000.patch
 new file mode 100644
-index 0000000..0c8ad4d
+index 0000000..2d248d4
 --- /dev/null
 +++ b/debian/patches/wsh/0266-hw-sparc64-sun4u-the-ultra-5-ebus-bar0-at-0xf0000000.patch
-@@ -0,0 +1,75 @@
+@@ -0,0 +1,76 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] hw/sparc64/sun4u: the Ultra 5/10's ebus BAR0 at 0xf0000000
 + from reset
@@ -50958,7 +50982,8 @@ index 0000000..0c8ad4d
 +With it FreeBSD 12.4 attaches scc0/uart0 (console), eeprom0 and the
 +rest of the ebus and comes up to the login prompt on ttya.
 +
-+Forwarded: no
++Forwarded: https://github.com/tenox7/lemu/pull/124
++Applied-Upstream: https://github.com/tenox7/lemu/commit/b7b5744aa7a0b8fee0bb42419f204ecdf52cc34c
 +---
 + hw/sparc64/sun4u.c |   24 ++++++++++++++++++++++++
 + 1 file changed, 24 insertions(+)
@@ -51008,10 +51033,10 @@ index 0000000..0c8ad4d
 +     k->revision = 0x01;
 diff --git a/debian/patches/wsh/0267-hw-sparc64-sun4u-the-ultra-5-s-on-board-hme-always-th.patch b/debian/patches/wsh/0267-hw-sparc64-sun4u-the-ultra-5-s-on-board-hme-always-th.patch
 new file mode 100644
-index 0000000..596fb34
+index 0000000..267301e
 --- /dev/null
 +++ b/debian/patches/wsh/0267-hw-sparc64-sun4u-the-ultra-5-s-on-board-hme-always-th.patch
-@@ -0,0 +1,124 @@
+@@ -0,0 +1,125 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] hw/sparc64/sun4u: the Ultra 5/10's on-board hme always
 + there under OpenBoot
@@ -51038,7 +51063,8 @@ index 0000000..596fb34
 +VM with NICs on pciB keeps its MAC address. Machines with OpenBIOS don't
 +change.
 +
-+Forwarded: no
++Forwarded: https://github.com/tenox7/lemu/pull/124
++Applied-Upstream: https://github.com/tenox7/lemu/commit/aea5150a8d815cf735994dc0620c4b221417d295
 +---
 + hw/sparc64/sun4u.c |   35 ++++++++++++++++++++++++++++++++++-
 + 1 file changed, 34 insertions(+), 1 deletion(-)
@@ -51138,10 +51164,10 @@ index 0000000..596fb34
 +     }
 diff --git a/debian/patches/wsh/0268-tests-qtest-test-the-ultra-5-s-ebus-bar0-and-on-board.patch b/debian/patches/wsh/0268-tests-qtest-test-the-ultra-5-s-ebus-bar0-and-on-board.patch
 new file mode 100644
-index 0000000..682f6eb
+index 0000000..5646ef6
 --- /dev/null
 +++ b/debian/patches/wsh/0268-tests-qtest-test-the-ultra-5-s-ebus-bar0-and-on-board.patch
-@@ -0,0 +1,251 @@
+@@ -0,0 +1,252 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] tests/qtest: test the Ultra 5/10's ebus BAR0 and on-board
 + hme on sun4u
@@ -51161,7 +51187,8 @@ index 0000000..682f6eb
 +
 +ebus-bar0 and board-hme fail without 0266 and 0267.
 +
-+Forwarded: no
++Forwarded: https://github.com/tenox7/lemu/pull/124
++Applied-Upstream: https://github.com/tenox7/lemu/commit/7c77ad92c006e6483a21c435b027fda9860b21dd
 +---
 + tests/qtest/meson.build         |    2 
 + tests/qtest/sun4u-ultra5-test.c |  212 +++++++++++++++++++++++++++++++++++++++
@@ -52533,10 +52560,10 @@ index 0000000..dac9717
 ++}
 diff --git a/debian/patches/wsh/0275-hw-sparc64-turning-a-tick-compare-off-drops-the-inte.patch b/debian/patches/wsh/0275-hw-sparc64-turning-a-tick-compare-off-drops-the-inte.patch
 new file mode 100644
-index 0000000..2ba90de
+index 0000000..6f504c8
 --- /dev/null
 +++ b/debian/patches/wsh/0275-hw-sparc64-turning-a-tick-compare-off-drops-the-inte.patch
-@@ -0,0 +1,203 @@
+@@ -0,0 +1,204 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] hw/sparc64: turning a tick compare off drops the interrupt
 + it latched
@@ -52572,7 +52599,8 @@ index 0000000..2ba90de
 +left as it was. The trace event sparc64_cpu_tick_drop_latched shows
 +each drop.
 +
-+Forwarded: no
++Forwarded: https://github.com/tenox7/lemu/pull/124
++Applied-Upstream: https://github.com/tenox7/lemu/commit/25964df8271d3b56639e2cd9e4f9a4f54098d40f
 +---
 + hw/sparc64/sparc64.c        |   53 ++++++++++++++++++++++++++++++++++++++++----
 + hw/sparc64/trace-events     |    1 
@@ -52742,10 +52770,10 @@ index 0000000..2ba90de
 + #if !defined(CONFIG_USER_ONLY)
 diff --git a/debian/patches/wsh/0276-tests-qtest-test-that-turning-the-tick-compare-off-d.patch b/debian/patches/wsh/0276-tests-qtest-test-that-turning-the-tick-compare-off-d.patch
 new file mode 100644
-index 0000000..5dcd0a1
+index 0000000..f0410ef
 --- /dev/null
 +++ b/debian/patches/wsh/0276-tests-qtest-test-that-turning-the-tick-compare-off-d.patch
-@@ -0,0 +1,161 @@
+@@ -0,0 +1,162 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] tests/qtest: test that turning the tick compare off drops
 + its interrupt on sun4u
@@ -52758,7 +52786,8 @@ index 0000000..5dcd0a1
 +
 +The first check fails without 0275.
 +
-+Forwarded: no
++Forwarded: https://github.com/tenox7/lemu/pull/124
++Applied-Upstream: https://github.com/tenox7/lemu/commit/53b657148c7833cb3e1b62e0c8f2ab92b5183373
 +---
 + tests/qtest/meson.build               |    3 
 + tests/qtest/sun4u-tick-disable-test.c |  128 ++++++++++++++++++++++++++++++++++
@@ -53237,10 +53266,10 @@ index 0000000..e0da3b9
 ++}
 diff --git a/debian/patches/wsh/0279-hw-char-escc-pace-the-tx-interrupt-on-sun4m.patch b/debian/patches/wsh/0279-hw-char-escc-pace-the-tx-interrupt-on-sun4m.patch
 new file mode 100644
-index 0000000..d3d02ee
+index 0000000..eede7d6
 --- /dev/null
 +++ b/debian/patches/wsh/0279-hw-char-escc-pace-the-tx-interrupt-on-sun4m.patch
-@@ -0,0 +1,176 @@
+@@ -0,0 +1,177 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] hw/char/escc: pace the tx interrupt on sun4m
 +
@@ -53272,7 +53301,8 @@ index 0000000..d3d02ee
 +
 +Hand-written for wsh-pve.
 +
-+Forwarded: no
++Forwarded: https://github.com/tenox7/lemu/pull/126
++Applied-Upstream: https://github.com/tenox7/lemu/commit/35d16d87189441c3aeaab1c6299be9aa1ebc88b3
 +---
 + hw/char/escc.c         | 65 ++++++++++++++++++++++++++++++++++++++++--
 + include/hw/char/escc.h |  3 ++
@@ -53419,10 +53449,10 @@ index 0000000..d3d02ee
 + #endif
 diff --git a/debian/patches/wsh/0280-tests-qtest-test-the-paced-tx-interrupt-of-the-sun4m-.patch b/debian/patches/wsh/0280-tests-qtest-test-the-paced-tx-interrupt-of-the-sun4m-.patch
 new file mode 100644
-index 0000000..5e67de3
+index 0000000..42bf206
 --- /dev/null
 +++ b/debian/patches/wsh/0280-tests-qtest-test-the-paced-tx-interrupt-of-the-sun4m-.patch
-@@ -0,0 +1,215 @@
+@@ -0,0 +1,216 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] tests/qtest: test the paced tx interrupt of the sun4m
 + escc
@@ -53437,7 +53467,8 @@ index 0000000..5e67de3
 +(0) the buffer empties and interrupts at once. Without 0279 the first
 +case fails.
 +
-+Forwarded: no
++Forwarded: https://github.com/tenox7/lemu/pull/126
++Applied-Upstream: https://github.com/tenox7/lemu/commit/5d9528e63b0b3e09e01a82397b86be1764edf35a
 +---
 + tests/qtest/meson.build          |   1 +
 + tests/qtest/sun4m-escc-tx-test.c | 177 +++++++++++++++++++++++++++++++
@@ -54949,10 +54980,10 @@ index 0000000..2acb9f7
 ++}
 diff --git a/debian/patches/wsh/0315-target-sparc-recognise-Linux-2.2.5-s-schedule-for-li.patch b/debian/patches/wsh/0315-target-sparc-recognise-Linux-2.2.5-s-schedule-for-li.patch
 new file mode 100644
-index 0000000..ceadafd
+index 0000000..2f07618
 --- /dev/null
 +++ b/debian/patches/wsh/0315-target-sparc-recognise-Linux-2.2.5-s-schedule-for-li.patch
-@@ -0,0 +1,130 @@
+@@ -0,0 +1,131 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] target/sparc: recognise Linux 2.2.5's schedule() for
 + linux-idle
@@ -54996,7 +55027,8 @@ index 0000000..ceadafd
 +(sparc_linux_idle_unknown). matrix.py idle 18/18 and redhat 6/6 passed
 +(6.1's 2.2.12 3.2%, 6.2's 2.2.14 3.1%).
 +
-+Forwarded: no
++Forwarded: https://github.com/tenox7/lemu/pull/127
++Applied-Upstream: https://github.com/tenox7/lemu/commit/089c483c9556f7ee792e9f1b0f6fdb82f8bf8e71
 +---
 + target/sparc/linux_idle.c | 38 +++++++++++++++++++-----
 + 1 file changed, 30 insertions(+), 8 deletions(-)
@@ -55085,10 +55117,10 @@ index 0000000..ceadafd
 +         /* The loads use one base each, and the andcc tests what they loaded */
 diff --git a/debian/patches/wsh/0316-tests-qtest-test-the-Linux-2.2.5-idle-loop-halt-on-s.patch b/debian/patches/wsh/0316-tests-qtest-test-the-Linux-2.2.5-idle-loop-halt-on-s.patch
 new file mode 100644
-index 0000000..821acbc
+index 0000000..020f8c8
 --- /dev/null
 +++ b/debian/patches/wsh/0316-tests-qtest-test-the-Linux-2.2.5-idle-loop-halt-on-s.patch
-@@ -0,0 +1,126 @@
+@@ -0,0 +1,127 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] tests/qtest: test the Linux 2.2.5 idle loop halt on sun4m
 +
@@ -55103,7 +55135,8 @@ index 0000000..821acbc
 +The 2.2.14 layout's other-schedule case had be for bne, which wsh/0315
 +takes; it gets cmp %o0, 1 in place of the tq_scheduler test instead.
 +
-+Forwarded: no
++Forwarded: https://github.com/tenox7/lemu/pull/127
++Applied-Upstream: https://github.com/tenox7/lemu/commit/cd1135d42a84b846de3f99d4286948f0531fea73
 +---
 + tests/qtest/sun4m-linux-idle-test.c | 58 +++++++++++++++++--
 + 1 file changed, 53 insertions(+), 5 deletions(-)
@@ -55509,10 +55542,10 @@ index 0000000..5f9c114
 + }
 diff --git a/debian/patches/wsh/0320-target-sparc-recognise-Linux-2.0-s-idle-loop-for-lin.patch b/debian/patches/wsh/0320-target-sparc-recognise-Linux-2.0-s-idle-loop-for-lin.patch
 new file mode 100644
-index 0000000..d98f7bf
+index 0000000..36805e7
 --- /dev/null
 +++ b/debian/patches/wsh/0320-target-sparc-recognise-Linux-2.0-s-idle-loop-for-lin.patch
-@@ -0,0 +1,583 @@
+@@ -0,0 +1,584 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] target/sparc: recognise Linux 2.0's idle loop for
 + linux-idle
@@ -55577,7 +55610,8 @@ index 0000000..d98f7bf
 +at the System.map's addresses; before about 100.7%. matrix.py redhat
 +8/8 passed.
 +
-+Forwarded: no
++Forwarded: https://github.com/tenox7/lemu/pull/127
++Applied-Upstream: https://github.com/tenox7/lemu/commit/d9c79a76e6645f698983b1e524f101f8c30e4faa
 +---
 + target/sparc/cpu.h        |   2 +
 + target/sparc/helper.h     |   1 +
@@ -56098,10 +56132,10 @@ index 0000000..d98f7bf
 + }
 diff --git a/debian/patches/wsh/0321-tests-qtest-test-the-Linux-2.0-idle-loop-halt-on-sun.patch b/debian/patches/wsh/0321-tests-qtest-test-the-Linux-2.0-idle-loop-halt-on-sun.patch
 new file mode 100644
-index 0000000..5bf634a
+index 0000000..3c730d6
 --- /dev/null
 +++ b/debian/patches/wsh/0321-tests-qtest-test-the-Linux-2.0-idle-loop-halt-on-sun.patch
-@@ -0,0 +1,175 @@
+@@ -0,0 +1,176 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] tests/qtest: test the Linux 2.0 idle loop halt on sun4m
 +
@@ -56119,7 +56153,8 @@ index 0000000..5bf634a
 +half, at level 15, with two CPUs, with cmp %o0, 2 at the top, with
 +cmp %o0, 1 for the intr_count test, and wakes on the tick. 56 cases OK.
 +
-+Forwarded: no
++Forwarded: https://github.com/tenox7/lemu/pull/127
++Applied-Upstream: https://github.com/tenox7/lemu/commit/289075f7fdf59085d25307d44d29d0c75edc8006
 +---
 + tests/qtest/sun4m-linux-idle-test.c | 95 ++++++++++++++++++++++++++++-
 + 1 file changed, 93 insertions(+), 2 deletions(-)
@@ -84517,6 +84552,962 @@ index 0000000..592f3b0
 +     qtest_add_func("/sun4u/ffb/gouraud", test_gouraud);
 +     qtest_add_func("/sun4u/ffb/strip-fan", test_strip_fan);
 +     qtest_add_func("/sun4u/ffb/buffers", test_buffers);
+diff --git a/debian/patches/wsh/0420-hw-sparc64-sun4v_hv-drop-console-output-when-the-bac.patch b/debian/patches/wsh/0420-hw-sparc64-sun4v_hv-drop-console-output-when-the-bac.patch
+new file mode 100644
+index 0000000..466a81a
+--- /dev/null
++++ b/debian/patches/wsh/0420-hw-sparc64-sun4v_hv-drop-console-output-when-the-bac.patch
+@@ -0,0 +1,46 @@
++From: Antoni Sawicki <as@tenoware.com>
++Subject: [PATCH] hw/sparc64/sun4v_hv: drop console output when the
++ backend fails for good
++
++cons_putchar and cons_write answered EWOULDBLOCK for every failed
++write.  A socket chardev with no client fails with EIO, and the
++firmware retries on EWOULDBLOCK, so it printed its first character
++for ever (the chardev log filled with it) and never booted.  Only
++EAGAIN means "try again" now; any other error drops the output, as a
++UART does.
++
++Origin: https://github.com/tenox7/lemu/commit/2e8b309db13616c84c39396e32c9c556f34452fc
++---
++ hw/sparc64/sun4v_hv.c | 12 ++++++++++++
++ 1 file changed, 12 insertions(+)
++
++diff --git a/hw/sparc64/sun4v_hv.c b/hw/sparc64/sun4v_hv.c
++index 31cc27e..7233ac3 100644
++--- a/hw/sparc64/sun4v_hv.c
+++++ b/hw/sparc64/sun4v_hv.c
++@@ -769,6 +769,15 @@ static void hv_cons_putchar(Sun4vHv *hv, CPUSPARCState *env)
++     }
++     ch = c;
++     ret = qemu_chr_fe_write(&hv->console, &ch, 1);
+++    /*
+++     * Only a full backend is worth a retry.  A backend that failed for
+++     * good (a socket with no client: EIO) never takes the character, and
+++     * a guest that retries on EWOULDBLOCK, as the firmware does, would
+++     * spin on it for ever: drop the character, as a UART would.
+++     */
+++    if (ret < 0 && errno != EAGAIN) {
+++        ret = 1;
+++    }
++     RET(env, 0, ret == 1 ? HV_EOK : HV_EWOULDBLOCK);
++ }
++ 
++@@ -957,6 +966,9 @@ static void hv_cons_write(Sun4vHv *hv, CPUSPARCState *env)
++     address_space_read(env_cpu(env)->as, raddr, MEMTXATTRS_UNSPECIFIED,
++                        buf, size);
++     ret = qemu_chr_fe_write(&hv->console, buf, size);
+++    if (ret < 0 && errno != EAGAIN) {
+++        ret = size;                     /* backend failed for good: drop */
+++    }
++     if (ret <= 0) {
++         RET(env, 0, HV_EWOULDBLOCK);    /* nothing was written */
++         return;
+diff --git a/debian/patches/wsh/0421-hw-sparc64-sun4v_ldom-free-the-nvram-and-domaining-s.patch b/debian/patches/wsh/0421-hw-sparc64-sun4v_ldom-free-the-nvram-and-domaining-s.patch
+new file mode 100644
+index 0000000..76655e9
+--- /dev/null
++++ b/debian/patches/wsh/0421-hw-sparc64-sun4v_ldom-free-the-nvram-and-domaining-s.patch
+@@ -0,0 +1,50 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] hw/sparc64/sun4v_ldom: free the nvram and domaining
++ strings
++
++The sun4v-ldom machine keeps two strings of its own, the nvram file name
++and the domaining mode, and has no instance_finalize, so they are lost
++when the machine is freed at exit. qom-test sets both, and under ASan
++qtest-sparc64/qom-test fails:
++
++  SUMMARY: AddressSanitizer: 4 byte(s) leaked in 2 allocation(s).
++
++with sun4v_ldom_set_nvram() and sun4v_ldom_set_domaining() as the
++allocating callers. Free both in a new instance_finalize.
++
++Tested: qtest-sparc64/qom-test under ASan passes, 6 cases; without this
++patch it stops with the leak report above.
++
++Forwarded: https://github.com/tenox7/lemu/pull/123
++Applied-Upstream: https://github.com/tenox7/lemu/commit/b86a419e6b318bdd52cc56c52cef0782ec285ed2
++---
++ hw/sparc64/sun4v_ldom.c | 9 +++++++++
++ 1 file changed, 9 insertions(+)
++
++diff --git a/hw/sparc64/sun4v_ldom.c b/hw/sparc64/sun4v_ldom.c
++index 43b6775..ffa8c26 100644
++--- a/hw/sparc64/sun4v_ldom.c
+++++ b/hw/sparc64/sun4v_ldom.c
++@@ -682,6 +682,14 @@ static void sun4v_ldom_instance_init(Object *obj)
++         "(default off)");
++ }
++ 
+++static void sun4v_ldom_instance_finalize(Object *obj)
+++{
+++    Sun4vLdomMachineState *s = SUN4V_LDOM_MACHINE(obj);
+++
+++    g_free(s->nvram);
+++    g_free(s->domaining);
+++}
+++
++ static void sun4v_ldom_class_init(ObjectClass *oc, const void *data)
++ {
++     MachineClass *mc = MACHINE_CLASS(oc);
++@@ -706,6 +714,7 @@ static const TypeInfo sun4v_ldom_type = {
++     .parent = TYPE_MACHINE,
++     .instance_size = sizeof(Sun4vLdomMachineState),
++     .instance_init = sun4v_ldom_instance_init,
+++    .instance_finalize = sun4v_ldom_instance_finalize,
++     .class_init = sun4v_ldom_class_init,
++     .interfaces = (const InterfaceInfo[]) {
++         { TYPE_NMI },
+diff --git a/debian/patches/wsh/0422-hw-sparc64-sun4v_ldom-hwcap-list-from-the-CPU-model-.patch b/debian/patches/wsh/0422-hw-sparc64-sun4v_ldom-hwcap-list-from-the-CPU-model-.patch
+new file mode 100644
+index 0000000..957aa41
+--- /dev/null
++++ b/debian/patches/wsh/0422-hw-sparc64-sun4v_ldom-hwcap-list-from-the-CPU-model-.patch
+@@ -0,0 +1,164 @@
++From: Antoni Sawicki <as@tenoware.com>
++Subject: [PATCH] hw/sparc64/sun4v_ldom: hwcap-list from the CPU model,
++ T2 has vis2 and popc
++
++The machine description gave every CPU the hwcap-list "vis", what a
++real UltraSPARC T1 has in hardware.  Solaris 11.4 userland needs more:
++its gdb is tagged VIS2 and does not start ("hardware capability
++unsupported: 0x40 [ VIS2 ]"), and so is code that GCC 15 builds with
++its default -mcpu=ultrasparc3 when it uses VIS 2 instructions.
++
++The list now follows the CPU model: T1 keeps "vis", so Solaris 10
++guests see what they saw before; -cpu Sun-UltraSparc-T2 gets "popc vis
++vis2", as a real T2 has them in hardware.  QEMU executes both on either
++CPU.
++
++Tested with Solaris 11.4 SRU 90 and -cpu Sun-UltraSparc-T2: isainfo -v
++shows vis2 vis popc, gdb runs a GCC-built program to a breakpoint, and
++the libc copy paths (cp and cmp of 64 MB, digest, python) work.
++
++The guest table also says how far Solaris 11.4 goes now.
++
++Origin: https://github.com/tenox7/lemu/commit/fa87423ac2653ff3650c90ac109f69fc750ee61e
++---
++ docs/system/sparc/sun4v-ldom.rst | 16 +++++++++++++---
++ hw/sparc64/sun4v_ldom.c          | 16 ++++++++++++++++
++ hw/sparc64/sun4v_ldom_md.c       | 20 ++++++++++----------
++ include/hw/sparc/sun4v_md.h      |  4 ++++
++ 4 files changed, 43 insertions(+), 13 deletions(-)
++
++diff --git a/docs/system/sparc/sun4v-ldom.rst b/docs/system/sparc/sun4v-ldom.rst
++index 4a21895..c45cdf3 100644
++--- a/docs/system/sparc/sun4v-ldom.rst
+++++ b/docs/system/sparc/sun4v-ldom.rst
++@@ -32,7 +32,10 @@ Requirements
++ 
++ * ``qemu-system-sparc64``, with a CPU that has the sun4v hypervisor feature.
++   The default CPU is ``Sun-UltraSparc-T1``; the machine refuses CPUs
++-  without a hypervisor.
+++  without a hypervisor.  The CPU model sets the ``hwcap-list`` that the
+++  guest sees: ``vis`` for ``Sun-UltraSparc-T1``, ``popc vis vis2`` for
+++  ``-cpu Sun-UltraSparc-T2``.  Solaris 11.4 needs the T2: some of its
+++  programs (``gdb``) and code that GCC builds need VIS 2.
++ * The firmware image, a flat binary built from the sun4v port of OpenBIOS
++   (see ``Documentation/sun4v-ldom.txt`` in the OpenBIOS sources).  Pass it
++   with ``-bios``; without ``-bios`` QEMU looks for a file named
++@@ -255,8 +258,15 @@ Tried so far (boots are TCG, single process, default multi-threaded TCG):
++      - The installation DVD boots to the installer's first menu.  It needs
++        about 2.5 minutes on a current PC to get there.
++    * - Solaris 11.4
++-     - The text installer image boots to its keyboard layout prompt.  It
++-       has not been taken further.
+++     - Installs from the 11.4.42 text installer onto a virtual disk (ZFS
+++       root on a slice) and boots to a login prompt, and ``pkg update``
+++       takes it to SRU 90 (11.4.90); tried with 4 virtual CPUs and 4 GB
+++       RAM.  Use ``-cpu Sun-UltraSparc-T2`` (see Requirements).  The
+++       installer's root file system is in RAM, and its last step runs out
+++       of memory with 4 GB: before the install, add a swap volume on an
+++       extra virtual disk from the installer's shell (``zpool create``,
+++       ``zfs create -V``, ``swap -a``).  With more than 4 GB RAM the boot
+++       loader stops with an unhandled trap.
++    * - Other guests
++      - Not tried.
++ 
++diff --git a/hw/sparc64/sun4v_ldom.c b/hw/sparc64/sun4v_ldom.c
++index ffa8c26..586f79d 100644
++--- a/hw/sparc64/sun4v_ldom.c
+++++ b/hw/sparc64/sun4v_ldom.c
++@@ -477,12 +477,25 @@ static void sun4v_ldom_load_firmware(Sun4vLdomMachineState *s,
++     }
++ }
++ 
+++/*
+++ * The hwcap-list of the CPU model: what it does in hardware.  UltraSPARC T1
+++ * has VIS 1 only (popc and VIS 2 are emulated by the kernel on a real T1),
+++ * so Solaris 10 userland keeps to the code paths a T1 guest always used.
+++ * UltraSPARC T2 adds popc and VIS 2, which Solaris 11.4 userland needs
+++ * (gdb, and the VIS 2 code GCC emits for -mcpu=ultrasparc3, the default).
+++ * QEMU executes both on either CPU.
+++ */
+++static const char *const sun4v_ldom_t1_hwcaps[] = { "vis" };
+++static const char *const sun4v_ldom_t2_hwcaps[] = { "popc", "vis", "vis2" };
+++
++ static void sun4v_ldom_init(MachineState *machine)
++ {
++     Sun4vLdomMachineState *s = SUN4V_LDOM_MACHINE(machine);
++     const char *fw_name = machine->firmware ?: SUN4V_LDOM_FIRMWARE;
++     CPUSPARCState *env;
++     unsigned int i;
+++    bool t2 = !strcmp(machine->cpu_type,
+++                      SPARC_CPU_TYPE_NAME("Sun-UltraSparc-T2"));
++ 
++     sun4v_hv_init(&s->hv, serial_hd(0));
++     for (i = 0; i < machine->smp.cpus; i++) {
++@@ -519,6 +532,9 @@ static void sun4v_ldom_init(MachineState *machine)
++         .hostid = SUN4V_LDOM_HOSTID,
++         .mac = SUN4V_LDOM_MAC,
++         .serial = SUN4V_LDOM_SERIAL,
+++        .hwcaps = t2 ? sun4v_ldom_t2_hwcaps : sun4v_ldom_t1_hwcaps,
+++        .nhwcaps = t2 ? ARRAY_SIZE(sun4v_ldom_t2_hwcaps)
+++                      : ARRAY_SIZE(sun4v_ldom_t1_hwcaps),
++         .domaining = !strcmp(s->domaining, "on") ? 1 :
++                      !strcmp(s->domaining, "supported") ? 0 : -1,
++         .watchdog = s->watchdog,
++diff --git a/hw/sparc64/sun4v_ldom_md.c b/hw/sparc64/sun4v_ldom_md.c
++index 0d11eb9..c9f6a1e 100644
++--- a/hw/sparc64/sun4v_ldom_md.c
+++++ b/hw/sparc64/sun4v_ldom_md.c
++@@ -29,15 +29,14 @@
++ #include "hw/sparc/sun4v_md.h"
++ 
++ /*
++- * CPU properties.  hwcap-list is ORed into cpu_hwcap_flags by the kernel's
+++ * CPU properties.  hwcap-list (Sun4vMdParams.hwcaps, chosen by the machine
+++ * from the CPU model) is ORed into cpu_hwcap_flags by the kernel's
++  * get_hwcaps(), which accepts exactly the tokens of its names2bits table
++- * (mul32 div32 fsmuld v8plus popc vis vis2 ASIBlkInit fmaf ...).  Only "vis"
++- * is published: it matches the "sparcv9+vis" isalist that the generic sun4v
++- * CPU module sets regardless, and the VIS 1 subset UltraSPARC T1 implements.
++- * mul32/div32/v8plus are added by the kernel itself for 32-bit programs
++- * (bind_hwcap ORs 0xb), and the real S7 LDom does not list fsmuld either.
++- * popc and vis2 are executed by QEMU but are emulated on a real T1, so they
++- * stay unpublished: userland keeps to the code paths a T1 guest always used.
+++ * (mul32 div32 fsmuld v8plus popc vis vis2 ASIBlkInit fmaf ...).  The
+++ * isalist stays "sparcv9+vis": the generic sun4v CPU module sets that
+++ * regardless.  mul32/div32/v8plus are added by the kernel itself for 32-bit
+++ * programs (bind_hwcap ORs 0xb), and the real S7 LDom does not list fsmuld
+++ * either.
++  */
++ static const char *const cpu_isalist[] = {
++     "sparcv9+vis", "sparcv9", "sparcv8plus+vis", "sparcv8plus", "sparcv8",
++@@ -45,7 +44,6 @@ static const char *const cpu_isalist[] = {
++ };
++ static const char *const cpu_memory_models[] = { "tso" };
++ static const char *const cpu_compatible[] = { "SUNW,sun4v-cpu", "sun4v" };
++-static const char *const cpu_hwcaps[] = { "vis" };
++ 
++ /* MMU of the machine: the numbers the native hypervisor implements (cpu.h) */
++ #define MD_MMU_CONTEXT_BITS     13      /* = SPARC_HV_CTX_MASK + 1 */
++@@ -134,7 +132,9 @@ static void md_cpu_props(MdNode *cpu, const Sun4vMdParams *p, unsigned int id)
++     md_prop_val(cpu, "q-nonresumable-#bits", SUN4V_Q_BITS_NONRESUMABLE);
++     md_prop_strlist(cpu, "compatible", cpu_compatible,
++                     ARRAY_SIZE(cpu_compatible));
++-    md_prop_strlist(cpu, "hwcap-list", cpu_hwcaps, ARRAY_SIZE(cpu_hwcaps));
+++    if (p->nhwcaps) {
+++        md_prop_strlist(cpu, "hwcap-list", p->hwcaps, p->nhwcaps);
+++    }
++ }
++ 
++ uint8_t *sun4v_ldom_build_md(const Sun4vMdParams *p, size_t *len)
++diff --git a/include/hw/sparc/sun4v_md.h b/include/hw/sparc/sun4v_md.h
++index ae3d82a..0dcaae9 100644
++--- a/include/hw/sparc/sun4v_md.h
+++++ b/include/hw/sparc/sun4v_md.h
++@@ -95,6 +95,10 @@ typedef struct Sun4vMdParams {
++     uint64_t mac;               /* 48-bit mac-address of the domain */
++     uint64_t serial;            /* platform serial# */
++ 
+++    /* the cpus' hwcap-list (what the CPU model has in hardware) */
+++    const char *const *hwcaps;
+++    unsigned int nhwcaps;
+++
++     const Sun4vMdDisk *disks;   /* the virtual disks, in cfg-handle order */
++     unsigned int ndisks;
++     const Sun4vMdVnet *vnets;   /* the virtual network devices */
+diff --git a/debian/patches/wsh/0423-target-sparc-the-sun4v-MMU-takes-the-context-0-index.patch b/debian/patches/wsh/0423-target-sparc-the-sun4v-MMU-takes-the-context-0-index.patch
+new file mode 100644
+index 0000000..0958511
+--- /dev/null
++++ b/debian/patches/wsh/0423-target-sparc-the-sun4v-MMU-takes-the-context-0-index.patch
+@@ -0,0 +1,80 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] target/sparc: the sun4v MMU takes the context 0
++ indexes as primary
++
++wsh/0238 gave context 0 softmmu indexes of its own: while the primary
++context is 0, cpu_mmu_index() returns MMU_KERNEL_CTX0_IDX or
++MMU_USER_CTX0_IDX at TL 0, and the as-if-user primary ASIs translate
++with MMU_USER_CTX0_IDX. The sun4v-ldom machine's native MMU
++(hv_native.c, wsh/0325) came from LEMU, which has no such indexes, and
++knew only the others:
++
++- hv_translate() counted only MMU_USER_IDX and MMU_USER_SECONDARY_IDX
++  as user accesses, so an as-if-user load or store (ASI_AIUP and the
++  other AIUP ASIs) in context 0 skipped the privilege check and reached
++  a privileged page, where it must take a data access exception with
++  fault type 5 (privilege violation).
++- sparc_hv_mmu_nofault_load() moves a secondary non-faulting load
++  (ASI_SNF, ASI_SNFL) to the secondary index only from MMU_KERNEL_IDX
++  and MMU_USER_IDX. From the context 0 indexes, where a Solaris kernel
++  runs (its primary context is 0), the load stayed on the context 0
++  index and read the primary context's page in place of the secondary
++  context's.
++- hv_ctx_of() gave the context 0 indexes context 0 through its default
++  (nucleus) case: right, as the primary context is 0 then, but by
++  accident; it now names them with the primary context.
++
++No guest is known to have hit either case: Solaris copies to and from
++user space through the secondary context (ASI_AIUS), which was right.
++The next patch adds qtest cases; ctx0-indexes fails without this patch
++(the ASI_SNF load sees context 0's page, the AIUP load of the privileged
++page doesn't trap).
++
++Forwarded: no
++---
++ target/sparc/hv_native.c | 12 ++++++++++--
++ 1 file changed, 10 insertions(+), 2 deletions(-)
++
++diff --git a/target/sparc/hv_native.c b/target/sparc/hv_native.c
++index a5ab546..7b2d348 100644
++--- a/target/sparc/hv_native.c
+++++ b/target/sparc/hv_native.c
++@@ -542,11 +542,18 @@ static bool hv_va_ok(uint64_t va)
++                       (64 - SPARC_HV_VA_BITS)) == va;
++ }
++ 
+++/*
+++ * The context of a softmmu index.  The context 0 indexes (MMU_USER_CTX0_IDX,
+++ * MMU_KERNEL_CTX0_IDX) are taken while the primary context is 0, so they are
+++ * the primary context too.
+++ */
++ static uint64_t hv_ctx_of(CPUSPARCState *env, int mmu_idx)
++ {
++     switch (mmu_idx) {
++     case MMU_USER_IDX:
++     case MMU_KERNEL_IDX:
+++    case MMU_USER_CTX0_IDX:
+++    case MMU_KERNEL_CTX0_IDX:
++         return env->dmmu.mmu_primary_context & SPARC_HV_CTX_MASK;
++     case MMU_USER_SECONDARY_IDX:
++     case MMU_KERNEL_SECONDARY_IDX:
++@@ -606,6 +613,7 @@ static bool hv_translate(CPUSPARCState *env, vaddr va, MMUAccessType type,
++     const unsigned int side = insn;
++     const uint8_t sideflag = insn ? SPARC_HV_MAP_I : SPARC_HV_MAP_D;
++     const bool is_user = mmu_idx == MMU_USER_IDX ||
+++                         mmu_idx == MMU_USER_CTX0_IDX ||
++                          mmu_idx == MMU_USER_SECONDARY_IDX;
++     const int access_exc = insn ? TT_TFAULT : TT_DFAULT;
++     uint64_t ctx = 0, tte = 0, ra, pm;
++@@ -807,9 +815,9 @@ bool sparc_hv_mmu_nofault_load(CPUSPARCState *env, vaddr va, unsigned size,
++ 
++     if (secondary) {
++         /* the nucleus has no secondary context: same index as for primary */
++-        if (mmu_idx == MMU_KERNEL_IDX) {
+++        if (mmu_idx == MMU_KERNEL_IDX || mmu_idx == MMU_KERNEL_CTX0_IDX) {
++             mmu_idx = MMU_KERNEL_SECONDARY_IDX;
++-        } else if (mmu_idx == MMU_USER_IDX) {
+++        } else if (mmu_idx == MMU_USER_IDX || mmu_idx == MMU_USER_CTX0_IDX) {
++             mmu_idx = MMU_USER_SECONDARY_IDX;
++         }
++     }
+diff --git a/debian/patches/wsh/0424-tests-qtest-test-the-sun4v-ldom-console-without-a-cl.patch b/debian/patches/wsh/0424-tests-qtest-test-the-sun4v-ldom-console-without-a-cl.patch
+new file mode 100644
+index 0000000..028c676
+--- /dev/null
++++ b/debian/patches/wsh/0424-tests-qtest-test-the-sun4v-ldom-console-without-a-cl.patch
+@@ -0,0 +1,534 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test the sun4v-ldom console without a
++ client and the context 0 indexes
++
++sun4v-ldom-test boots a small firmware of its own on -M sun4v-ldom (an
++ELF file linked where openbios-sun4v is) that calls the hypervisor and
++stores the results in RAM.
++
++console-no-client: the hypervisor console on a listening socket
++chardev that no client has connected to. cons_putchar and cons_write
++must answer EOK (and cons_write take both bytes): with EWOULDBLOCK the
++firmware retried for ever and the guest did not boot until a client
++connected (wsh/0420).
++
++ctx0-indexes: with the primary context 0 at TL 0, a non-faulting load
++through the secondary context (ASI_SNF) must see the secondary
++context's page (mapped with mmu_map_addr in context 5, while context 0
++maps the same address to another page), and an as-if-user load
++(ASI_AIUP) of a privileged page must take a data access exception with
++fault type 5 in the fault status area. ASI_S, a non-privileged AIUP
++load and a plain kernel load are the controls (wsh/0423).
++
++Without wsh/0420 console-no-client fails: cons_putchar answers 9
++(EWOULDBLOCK). Without wsh/0423 ctx0-indexes fails: the ASI_SNF load
++reads 0x222, the value of context 0's page, and (with that check left
++out) the AIUP load of the privileged page returns its value, 0x111,
++without a trap. Both pass with them, on qemu-system-sparc64 built from
++the whole series.
++
++Forwarded: no
++---
++ tests/qtest/meson.build       |   3 +-
++ tests/qtest/sun4v-ldom-test.c | 478 ++++++++++++++++++++++++++++++++++
++ 2 files changed, 480 insertions(+), 1 deletion(-)
++ create mode 100644 tests/qtest/sun4v-ldom-test.c
++
++diff --git a/tests/qtest/meson.build b/tests/qtest/meson.build
++index 44e3dd6..e58de2c 100644
++--- a/tests/qtest/meson.build
+++++ b/tests/qtest/meson.build
++@@ -241,7 +241,8 @@ qtests_sparc64 = \
++    'sun4u-idprom-test', 'sun4u-softint-test', 'sun4u-idle-test',
++    'sun4u-sabre-irq-test', 'sun4u-sabre-reset-test',
++    'sun4u-migration-test', 'sun4u-mmu-context-test', 'sun4u-smc-test',
++-   'sun4u-ultra5-test', 'sun4u-tick-disable-test', 'sun4u-cs4231-test'] +   (host_os != 'windows' ? ['sun4u-sunhme-reset-test', 'sun4u-sab82532-test'] : [])
+++   'sun4u-ultra5-test', 'sun4u-tick-disable-test', 'sun4u-cs4231-test'] +   (host_os != 'windows' ? ['sun4u-sunhme-reset-test', 'sun4u-sab82532-test'] : []) + \
+++  (config_all_devices.has_key('CONFIG_SUN4V_LDOM') and host_os != 'windows' ? ['sun4v-ldom-test'] : [])
++ 
++ qtests_npcm7xx = \
++   ['npcm7xx_adc-test',
++diff --git a/tests/qtest/sun4v-ldom-test.c b/tests/qtest/sun4v-ldom-test.c
++new file mode 100644
++index 0000000..557895b
++--- /dev/null
+++++ b/tests/qtest/sun4v-ldom-test.c
++@@ -0,0 +1,478 @@
+++/*
+++ * QTest: the sun4v-ldom machine's hypervisor console and MMU
+++ *
+++ * Each case boots a small firmware of its own (an ELF file linked where
+++ * openbios-sun4v is) that calls the hypervisor and stores what it gets
+++ * back in RAM, where the test reads it.
+++ *
+++ * console-no-client: the console on a socket chardev that no client has
+++ * connected to. cons_putchar and cons_write must take the output and
+++ * drop it (EOK), as a UART with nothing on the line does: answering
+++ * EWOULDBLOCK made the firmware retry for ever, so a guest did not boot
+++ * until a client connected.
+++ *
+++ * ctx0-indexes: with the primary context 0 at TL 0, QEMU uses the
+++ * context 0 softmmu indexes (MMU_KERNEL_CTX0_IDX, and MMU_USER_CTX0_IDX
+++ * for the as-if-user ASIs). The native MMU must treat them as it treats
+++ * the other primary indexes: a non-faulting load through the secondary
+++ * context (ASI_SNF) sees the secondary context's page, and an as-if-user
+++ * load of a privileged page takes a data access exception (privilege
+++ * violation, fault type 5).
+++ *
+++ * SPDX-License-Identifier: GPL-2.0-or-later
+++ */
+++
+++#include "qemu/osdep.h"
+++#include "libqtest.h"
+++#include "qemu/bswap.h"
+++
+++/* The firmware: linked at FW_VADDR, loaded at real address 0 */
+++#define FW_VADDR        0xffc00000ULL
+++#define FW_SIZE         0x10000
+++#define CODE            (0x400 / 4)     /* power-on reset enters at + 0x20 */
+++#define TBA             0x8000          /* trap table, 0x200 entries x 2 */
+++
+++/* RAM the firmware writes: real address RAM_BASE + offset */
+++#define RAM_BASE        0x20000
+++#define RAM_TRAPLOG     0x000           /* the trap types taken, in order */
+++#define RAM_RES         0x100           /* the loads' values */
+++#define RAM_STATUS      0x200           /* the hypervisor calls' %o0 */
+++#define RAM_DONE        0x300
+++#define RAM_FA          0x400           /* MMU fault status area */
+++#define RAM_BUF         0x500           /* cons_write's buffer */
+++
+++/* Pages of the MMU case, each holding its value at its start */
+++#define PAGE_P          0x100000        /* privileged, context 0 */
+++#define PAGE_C0         0x200000        /* VA_S in context 0 */
+++#define PAGE_C5         0x300000        /* VA_S in context 5 */
+++#define VALUE_P         0x111
+++#define VALUE_C0        0x222
+++#define VALUE_C5        0x555
+++#define VA_P            0x40000000
+++#define VA_S            0x50000000
+++#define MARKER          0x7ff           /* left in place by a load that traps */
+++
+++/* Registers */
+++#define G0  0
+++#define G1  1
+++#define G2  2
+++#define G5  5
+++#define O0  8
+++#define O1  9
+++#define O2  10
+++#define O3  11
+++#define O5  13
+++#define L0  16
+++#define L1  17
+++#define L2  18
+++#define L6  22
+++#define L7  23
+++
+++/* ASIs */
+++#define ASI_AIUP        0x10
+++#define ASI_REAL        0x14
+++#define ASI_MMU         0x21
+++#define ASI_S           0x81
+++#define ASI_SNF         0x83
+++
+++/* Hypervisor calls */
+++#define FAST_TRAP       0x80
+++#define MMU_MAP_ADDR    0x83
+++#define CORE_TRAP       0xff
+++#define API_SET_VERSION 0x00
+++#define MMU_MAP_PERM    0x25
+++#define MMU_FA_CONF     0x26
+++#define MMU_ENABLE      0x27
+++#define CONS_PUTCHAR    0x61
+++#define CONS_WRITE      0x63
+++#define MAP_D           1
+++#define MAP_ID          3
+++
+++#define HV_EOK          0
+++#define TT_DFAULT       0x30
+++#define FT_PRIVILEGE    5
+++#define FA_DATA         0x40
+++
+++/* TTE bits: CP, CV, P, X, W; size 0 = 8 KB, 3 = 4 MB */
+++#define TTE_CODE        0x7c3
+++#define TTE_PRIV_W      0x740
+++#define TTE_W           0x640
+++
+++#define NOP             0x01000000
+++#define DONE            0x81f00000
+++#define BA_SELF         0x10800000
+++
+++static uint32_t sethi(uint32_t v, int rd)
+++{
+++    return (rd << 25) | (4 << 22) | (v >> 10);
+++}
+++
+++static uint32_t arith_imm(int op3, int rs1, int imm, int rd)
+++{
+++    return (2u << 30) | (rd << 25) | (op3 << 19) | (rs1 << 14) | (1 << 13) |
+++           (imm & 0x1fff);
+++}
+++
+++#define or_imm(rs1, imm, rd)    arith_imm(0x02, rs1, imm, rd)
+++#define add_imm(rs1, imm, rd)   arith_imm(0x00, rs1, imm, rd)
+++#define mov_imm(imm, rd)        or_imm(G0, imm, rd)
+++
+++static uint32_t or_reg(int rs1, int rs2, int rd)
+++{
+++    return (2u << 30) | (rd << 25) | (0x02 << 19) | (rs1 << 14) | rs2;
+++}
+++
+++static uint32_t sllx(int rs1, int cnt, int rd)
+++{
+++    return (2u << 30) | (rd << 25) | (0x25 << 19) | (rs1 << 14) | (1 << 13) |
+++           (1 << 12) | cnt;
+++}
+++
+++/* wrpr rs1, 0, %pr */
+++static uint32_t wrpr(int rs1, int pr)
+++{
+++    return (2u << 30) | (pr << 25) | (0x32 << 19) | (rs1 << 14) | (1 << 13);
+++}
+++
+++#define PR_TT           3
+++#define PR_TBA          5
+++#define PR_TL           7
+++
+++static uint32_t rdpr(int pr, int rd)
+++{
+++    return (2u << 30) | (rd << 25) | (0x2a << 19) | (pr << 14);
+++}
+++
+++/* ld/st with an ASI, [rs1 + %g0] */
+++static uint32_t mem_asi(int op3, int rd, int rs1, int asi)
+++{
+++    return (3u << 30) | (rd << 25) | (op3 << 19) | (rs1 << 14) | (asi << 5);
+++}
+++
+++#define ldxa(rs1, asi, rd)      mem_asi(0x1b, rd, rs1, asi)
+++#define stxa(rd, rs1, asi)      mem_asi(0x1e, rd, rs1, asi)
+++
+++/* ldx [rs1], rd */
+++static uint32_t ldx(int rs1, int rd)
+++{
+++    return (3u << 30) | (rd << 25) | (0x0b << 19) | (rs1 << 14) | (1 << 13);
+++}
+++
+++/* ta imm (the 8-bit trap number of a privileged sun4v guest) */
+++static uint32_t ta(int imm)
+++{
+++    return (2u << 30) | (8 << 25) | (0x3a << 19) | (1 << 13) | imm;
+++}
+++
+++typedef struct Prog {
+++    uint32_t *w;
+++    int n;
+++} Prog;
+++
+++static void emit(Prog *p, uint32_t insn)
+++{
+++    g_assert_cmpint(p->n, <, TBA / 4);
+++    p->w[p->n++] = insn;
+++}
+++
+++/* store reg at RAM_BASE + off, a real address (%l1 holds RAM_BASE) */
+++static void store_ram(Prog *p, int reg, int off)
+++{
+++    emit(p, add_imm(L1, off, G5));
+++    emit(p, stxa(reg, G5, ASI_REAL));
+++}
+++
+++/* rd = 1 << 63 | page | bits */
+++static void tte(Prog *p, uint32_t page, int bits, int rd)
+++{
+++    emit(p, mov_imm(1, G1));
+++    emit(p, sllx(G1, 63, G1));
+++    if (page) {
+++        emit(p, sethi(page, G2));
+++        emit(p, or_reg(G1, G2, G1));
+++    }
+++    emit(p, or_imm(G1, bits, rd));
+++}
+++
+++/* fast trap function fn; its status goes to RAM_STATUS slot k */
+++static void fast_trap(Prog *p, int fn, int k)
+++{
+++    emit(p, mov_imm(fn, O5));
+++    emit(p, ta(FAST_TRAP));
+++    store_ram(p, O0, RAM_STATUS + 8 * k);
+++}
+++
+++/* mmu_map_perm_addr(va, 0, tte, flags) */
+++static void map_perm(Prog *p, uint32_t va, uint32_t page, int bits, int flags,
+++                     int k)
+++{
+++    if (va) {
+++        emit(p, sethi(va, O0));
+++    } else {
+++        emit(p, mov_imm(0, O0));
+++    }
+++    emit(p, mov_imm(0, O1));
+++    tte(p, page, bits, O2);
+++    emit(p, mov_imm(flags, O3));
+++    fast_trap(p, MMU_MAP_PERM, k);
+++}
+++
+++static char *write_fw(bool mmu)
+++{
+++    g_autofree uint32_t *w = g_new0(uint32_t, FW_SIZE / 4);
+++    Prog p = { w, CODE };
+++    char *path = NULL;
+++    int fd, i, next;
+++    uint8_t ehdr[64] = { 0 }, phdr[56] = { 0 };
+++
+++    /* Power-on reset at + 0x20: ba CODE */
+++    w[8] = (8 << 25) | (2 << 22) | (CODE - 8);
+++    w[9] = NOP;
+++
+++    emit(&p, wrpr(G0, PR_TL));
+++    emit(&p, sethi(RAM_BASE, L1));
+++    emit(&p, or_reg(L1, G0, L7));               /* trap log at RAM_TRAPLOG */
+++
+++    /* api_set_version(CORE, 1, 1) */
+++    emit(&p, mov_imm(1, O0));
+++    emit(&p, mov_imm(1, O1));
+++    emit(&p, mov_imm(1, O2));
+++    emit(&p, mov_imm(API_SET_VERSION, O5));
+++    emit(&p, ta(CORE_TRAP));
+++    store_ram(&p, O0, RAM_STATUS);
+++
+++    /* mmu_fault_area_conf(RAM_FA) */
+++    emit(&p, add_imm(L1, RAM_FA, O0));
+++    fast_trap(&p, MMU_FA_CONF, 1);
+++
+++    if (!mmu) {
+++        /* cons_putchar('A') */
+++        emit(&p, mov_imm('A', O0));
+++        fast_trap(&p, CONS_PUTCHAR, 2);
+++
+++        /* cons_write("BC", 2): status in slot 3, bytes written in slot 4 */
+++        emit(&p, mov_imm(0x4243, G1));
+++        emit(&p, sllx(G1, 48, G1));
+++        store_ram(&p, G1, RAM_BUF);
+++        emit(&p, add_imm(L1, RAM_BUF, O0));
+++        emit(&p, mov_imm(2, O1));
+++        emit(&p, mov_imm(CONS_WRITE, O5));
+++        emit(&p, ta(FAST_TRAP));
+++        store_ram(&p, O0, RAM_STATUS + 8 * 3);
+++        store_ram(&p, O1, RAM_STATUS + 8 * 4);
+++    } else {
+++        /* The code and the trap table: VA = RA, one 4 MB page */
+++        map_perm(&p, 0, 0, TTE_CODE, MAP_ID, 2);
+++
+++        /* Each page holds its value */
+++        emit(&p, mov_imm(VALUE_P, G1));
+++        emit(&p, sethi(PAGE_P, G2));
+++        emit(&p, stxa(G1, G2, ASI_REAL));
+++        emit(&p, mov_imm(VALUE_C0, G1));
+++        emit(&p, sethi(PAGE_C0, G2));
+++        emit(&p, stxa(G1, G2, ASI_REAL));
+++        emit(&p, mov_imm(VALUE_C5, G1));
+++        emit(&p, sethi(PAGE_C5, G2));
+++        emit(&p, stxa(G1, G2, ASI_REAL));
+++
+++        /* VA_P: a privileged page; VA_S: PAGE_C0 in context 0 */
+++        map_perm(&p, VA_P, PAGE_P, TTE_PRIV_W, MAP_D, 3);
+++        map_perm(&p, VA_S, PAGE_C0, TTE_W, MAP_D, 4);
+++
+++        /* mmu_map_addr(VA_S, 5, PAGE_C5, D) */
+++        emit(&p, sethi(VA_S, O0));
+++        emit(&p, mov_imm(5, O1));
+++        tte(&p, PAGE_C5, TTE_W, O2);
+++        emit(&p, mov_imm(MAP_D, O3));
+++        emit(&p, ta(MMU_MAP_ADDR));
+++        store_ram(&p, O0, RAM_STATUS + 8 * 5);
+++
+++        /* secondary context 5, primary context 0 (as at reset) */
+++        emit(&p, mov_imm(5, G1));
+++        emit(&p, mov_imm(0x10, G2));
+++        emit(&p, stxa(G1, G2, ASI_MMU));
+++
+++        emit(&p, sethi(TBA, G2));
+++        emit(&p, wrpr(G2, PR_TBA));
+++
+++        /* mmu_enable(1, next) */
+++        next = p.n + 4;
+++        emit(&p, mov_imm(1, O0));
+++        emit(&p, mov_imm(next * 4, O1));
+++        emit(&p, mov_imm(MMU_ENABLE, O5));
+++        emit(&p, ta(FAST_TRAP));
+++        g_assert_cmpint(p.n, ==, next);
+++        store_ram(&p, O0, RAM_STATUS + 8 * 6);
+++
+++        /* TL 0, primary context 0: the context 0 indexes */
+++        emit(&p, sethi(VA_S, L0));
+++        emit(&p, sethi(VA_P, L2));
+++        emit(&p, ldxa(L0, ASI_SNF, O0));        /* secondary: VALUE_C5 */
+++        store_ram(&p, O0, RAM_RES);
+++        emit(&p, ldxa(L0, ASI_S, O0));          /* secondary: VALUE_C5 */
+++        store_ram(&p, O0, RAM_RES + 8);
+++        emit(&p, ldxa(L0, ASI_AIUP, O0));       /* not privileged: VALUE_C0 */
+++        store_ram(&p, O0, RAM_RES + 16);
+++        emit(&p, mov_imm(MARKER, O0));
+++        emit(&p, ldxa(L2, ASI_AIUP, O0));       /* privileged: traps */
+++        store_ram(&p, O0, RAM_RES + 24);
+++        emit(&p, ldx(L2, O0));                  /* kernel: VALUE_P */
+++        store_ram(&p, O0, RAM_RES + 32);
+++    }
+++
+++    emit(&p, mov_imm(1, G1));
+++    store_ram(&p, G1, RAM_DONE);
+++    emit(&p, BA_SELF);
+++    emit(&p, NOP);
+++
+++    /*
+++     * Every trap, at TL 0 and TL > 0: log its type at %l7 (the trap does
+++     * not change windows; the globals change with GL) and go on after the
+++     * instruction that trapped
+++     */
+++    for (i = 0; i < 0x400; i++) {
+++        uint32_t *e = &w[TBA / 4 + 8 * i];
+++
+++        e[0] = rdpr(PR_TT, L6);
+++        e[1] = stxa(L6, L7, ASI_REAL);
+++        e[2] = add_imm(L7, 8, L7);
+++        e[3] = DONE;
+++        e[4] = NOP;
+++    }
+++    for (i = 0; i < FW_SIZE / 4; i++) {
+++        w[i] = cpu_to_be32(w[i]);
+++    }
+++
+++    /* ELF64, big endian, SPARC V9, one PT_LOAD at FW_VADDR */
+++    memcpy(ehdr, "\x7f" "ELF\x02\x02\x01", 7);
+++    stw_be_p(ehdr + 16, 2);                     /* ET_EXEC */
+++    stw_be_p(ehdr + 18, 43);                    /* EM_SPARCV9 */
+++    stl_be_p(ehdr + 20, 1);
+++    stq_be_p(ehdr + 24, FW_VADDR + 0x20);
+++    stq_be_p(ehdr + 32, sizeof(ehdr));          /* e_phoff */
+++    stw_be_p(ehdr + 52, sizeof(ehdr));
+++    stw_be_p(ehdr + 54, sizeof(phdr));
+++    stw_be_p(ehdr + 56, 1);
+++    stw_be_p(ehdr + 58, 64);                    /* e_shentsize */
+++    stl_be_p(phdr, 1);                          /* PT_LOAD */
+++    stl_be_p(phdr + 4, 7);                      /* RWX */
+++    stq_be_p(phdr + 8, 0x1000);                 /* p_offset */
+++    stq_be_p(phdr + 16, FW_VADDR);
+++    stq_be_p(phdr + 24, FW_VADDR);
+++    stq_be_p(phdr + 32, FW_SIZE);
+++    stq_be_p(phdr + 40, FW_SIZE);
+++    stq_be_p(phdr + 48, 0x1000);
+++
+++    fd = g_file_open_tmp("sun4v-ldom-fw-XXXXXX", &path, NULL);
+++    g_assert_cmpint(fd, >=, 0);
+++    g_assert_cmpint(write(fd, ehdr, sizeof(ehdr)), ==, sizeof(ehdr));
+++    g_assert_cmpint(write(fd, phdr, sizeof(phdr)), ==, sizeof(phdr));
+++    g_assert_cmpint(lseek(fd, 0x1000, SEEK_SET), ==, 0x1000);
+++    g_assert_cmpint(write(fd, w, FW_SIZE), ==, FW_SIZE);
+++    close(fd);
+++    return path;
+++}
+++
+++/* Waits up to 10 s for the firmware to get to its end */
+++static void wait_done(QTestState *qts)
+++{
+++    int i;
+++
+++    for (i = 0; i < 10000; i++) {
+++        if (qtest_readq(qts, RAM_BASE + RAM_DONE)) {
+++            return;
+++        }
+++        g_usleep(1000);
+++    }
+++    g_error("the firmware did not finish in 10 s (status %" PRIx64 " %"
+++            PRIx64 " %" PRIx64 ")", qtest_readq(qts, RAM_BASE + RAM_STATUS),
+++            qtest_readq(qts, RAM_BASE + RAM_STATUS + 8),
+++            qtest_readq(qts, RAM_BASE + RAM_STATUS + 16));
+++}
+++
+++static uint64_t status(QTestState *qts, int k)
+++{
+++    return qtest_readq(qts, RAM_BASE + RAM_STATUS + 8 * k);
+++}
+++
+++static uint64_t res(QTestState *qts, int k)
+++{
+++    return qtest_readq(qts, RAM_BASE + RAM_RES + 8 * k);
+++}
+++
+++static uint64_t traplog(QTestState *qts, int k)
+++{
+++    return qtest_readq(qts, RAM_BASE + RAM_TRAPLOG + 8 * k);
+++}
+++
+++/*
+++ * The console on a listening socket with no client: the output is
+++ * dropped and both calls answer EOK
+++ */
+++static void test_console_no_client(void)
+++{
+++    g_autofree char *fw = write_fw(false);
+++    g_autofree char *tmpdir = g_dir_make_tmp("sun4v-ldom-test-XXXXXX", NULL);
+++    g_autofree char *sock = g_strdup_printf("%s/console", tmpdir);
+++    QTestState *qts;
+++
+++    g_assert(tmpdir);
+++    qts = qtest_initf("-machine sun4v-ldom -accel tcg -nodefaults -m 256 "
+++                      "-bios %s -chardev socket,id=con,path=%s,server=on,"
+++                      "wait=off -serial chardev:con", fw, sock);
+++    wait_done(qts);
+++    g_assert_cmphex(status(qts, 0), ==, HV_EOK);        /* api_set_version */
+++    g_assert_cmphex(status(qts, 1), ==, HV_EOK);        /* fault area */
+++    g_assert_cmphex(status(qts, 2), ==, HV_EOK);        /* cons_putchar */
+++    g_assert_cmphex(status(qts, 3), ==, HV_EOK);        /* cons_write */
+++    g_assert_cmphex(status(qts, 4), ==, 2);             /* bytes taken */
+++    g_assert_cmphex(traplog(qts, 0), ==, 0);
+++    qtest_quit(qts);
+++    unlink(sock);
+++    rmdir(tmpdir);
+++    unlink(fw);
+++}
+++
+++/* The context 0 indexes: ASI_SNF through the secondary context, AIUP */
+++static void test_ctx0_indexes(void)
+++{
+++    g_autofree char *fw = write_fw(true);
+++    QTestState *qts = qtest_initf("-machine sun4v-ldom -accel tcg -nodefaults "
+++                                  "-m 256 -bios %s", fw);
+++    int k;
+++
+++    wait_done(qts);
+++    for (k = 0; k <= 6; k++) {
+++        if (status(qts, k) != HV_EOK) {
+++            g_test_message("hypervisor call %d: status %" PRId64, k,
+++                           status(qts, k));
+++        }
+++        g_assert_cmphex(status(qts, k), ==, HV_EOK);
+++    }
+++    g_assert_cmphex(res(qts, 0), ==, VALUE_C5);         /* ASI_SNF */
+++    g_assert_cmphex(res(qts, 1), ==, VALUE_C5);         /* ASI_S */
+++    g_assert_cmphex(res(qts, 2), ==, VALUE_C0);         /* ASI_AIUP */
+++    g_assert_cmphex(res(qts, 3), ==, MARKER);           /* AIUP, privileged */
+++    g_assert_cmphex(res(qts, 4), ==, VALUE_P);          /* ldx */
+++    g_assert_cmphex(traplog(qts, 0), ==, TT_DFAULT);
+++    g_assert_cmphex(traplog(qts, 1), ==, 0);
+++    g_assert_cmphex(qtest_readq(qts, RAM_BASE + RAM_FA + FA_DATA), ==,
+++                    FT_PRIVILEGE);
+++    g_assert_cmphex(qtest_readq(qts, RAM_BASE + RAM_FA + FA_DATA + 8), ==,
+++                    VA_P);
+++    qtest_quit(qts);
+++    unlink(fw);
+++}
+++
+++int main(int argc, char **argv)
+++{
+++    g_test_init(&argc, &argv, NULL);
+++
+++    if (!qtest_has_machine("sun4v-ldom")) {
+++        g_test_skip("no sun4v-ldom machine");
+++        return g_test_run();
+++    }
+++    qtest_add_func("sun4v-ldom/console-no-client", test_console_no_client);
+++    qtest_add_func("sun4v-ldom/ctx0-indexes", test_ctx0_indexes);
+++    return g_test_run();
+++}
+diff --git a/debian/patches/wsh/0425-hw-i386-vmmouse-take-only-the-low-32-bits-of-the-bac.patch b/debian/patches/wsh/0425-hw-i386-vmmouse-take-only-the-low-32-bits-of-the-bac.patch
+new file mode 100644
+index 0000000..6d1459f
+--- /dev/null
++++ b/debian/patches/wsh/0425-hw-i386-vmmouse-take-only-the-low-32-bits-of-the-bac.patch
+@@ -0,0 +1,46 @@
++From: Antoni Sawicki <as@tenoware.com>
++Subject: [PATCH] hw/i386/vmmouse: take only the low 32 bits of the
++ backdoor registers
++
++The VMware backdoor passes 32-bit values, but vmmouse read the full
++64-bit registers.  Solaris 11 (x86-64) leaves junk in the upper half of
++RBX, so when Xorg stopped, VMMOUSE_DISABLE (0xf5) arrived as
++0x1000000000000f5: QEMU printed "vmmouse: unknown command" and left the
++mouse enabled.  A data request with such a size would also have been
++taken as "too much data" and turned the vmmouse off.
++
++Tested with Solaris 11.4 SRU 90 and Xorg's vmmouse driver on q35:
++restarting gdm no longer prints the message, and the pointer is
++absolute again in the new X server.
++
++Origin: https://github.com/tenox7/lemu/commit/de9862f98e50cf0a49a9108327bdb00c77eaf5e0
++---
++ hw/i386/vmmouse.c | 15 ++++++++++++---
++ 1 file changed, 12 insertions(+), 3 deletions(-)
++
++diff --git a/hw/i386/vmmouse.c b/hw/i386/vmmouse.c
++index e289bce..7d617c4 100644
++--- a/hw/i386/vmmouse.c
+++++ b/hw/i386/vmmouse.c
++@@ -80,9 +80,18 @@ static void vmmouse_get_data(uint64_t *data)
++     X86CPU *cpu = X86_CPU(current_cpu);
++     CPUX86State *env = &cpu->env;
++ 
++-    data[0] = env->regs[R_EAX]; data[1] = env->regs[R_EBX];
++-    data[2] = env->regs[R_ECX]; data[3] = env->regs[R_EDX];
++-    data[4] = env->regs[R_ESI]; data[5] = env->regs[R_EDI];
+++    /*
+++     * The backdoor takes 32-bit values.  A 64-bit guest may leave
+++     * anything in the upper halves (Solaris 11 does in RBX), which
+++     * turned VMMOUSE_DISABLE into an unknown command and a data
+++     * request into "too much data".
+++     */
+++    data[0] = (uint32_t)env->regs[R_EAX];
+++    data[1] = (uint32_t)env->regs[R_EBX];
+++    data[2] = (uint32_t)env->regs[R_ECX];
+++    data[3] = (uint32_t)env->regs[R_EDX];
+++    data[4] = (uint32_t)env->regs[R_ESI];
+++    data[5] = (uint32_t)env->regs[R_EDI];
++ }
++ 
++ static void vmmouse_set_data(const uint64_t *data)
 diff --git a/debian/pve-qemu-kvm.lintian-overrides b/debian/pve-qemu-kvm.lintian-overrides
 index 6fb5116..799c744 100644
 --- a/debian/pve-qemu-kvm.lintian-overrides

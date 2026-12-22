@@ -2,7 +2,7 @@
 
 A catalogue of what [tenox7/lemu](https://github.com/tenox7/lemu) has and wsh-pve does not carry, kept so that
 later work (PowerPC, PA-RISC, more x86 retro hardware) can start from it. Compared against tenox7/lemu master
-`bdada69621` on 2026-12-12, the commits up to `ca1051ba43` on 2026-12-18 (LEMU intake r4) and up to `1aa297ddcb` on 2026-12-19 (r5). Patch-level mapping of what *is* shared lives in [lemu-port.md](lemu-port.md); its
+`bdada69621` on 2026-12-12, the commits up to `ca1051ba43` on 2026-12-18 (LEMU intake r4) up to `1aa297ddcb` on 2026-12-19 (r5) and up to `07a854bca5` on 2026-12-22 (r6). Patch-level mapping of what *is* shared lives in [lemu-port.md](lemu-port.md); its
 section "In LEMU, not in wsh-pve" covers the SPARC side in detail and is not repeated here.
 
 LEMU code stays out of QEMU: nothing here is to be proposed upstream (see [README.md](README.md)).
@@ -34,10 +34,11 @@ needs, on top of LEMU's device and machine code:
 | Itanium (`ia64`, LEMU's import of syunnPC's qemu-system-ia64) | HP i2000, Integrity rx2660, `itanium2-vpc` | AIX 5.1, HP-UX 11.20/11i v3, OpenVMS 8.4, Windows Server 2003/2008 |
 | ARM (`arm`) | Acorn Archimedes (A420, A540, R140), A3000, A5000 and Risc PC (#24, 2026-12-19) | Arthur 1.20, RISC OS 2.00 to 3.71, RISC iX 1.21 |
 | MIPS (`mips64el`) | Siemens Nixdorf RM200/RM300, MIPS Magnum (Jazz), R3000 Jazz (`r3kjazz`, #12, 2026-12-19) | Windows NT 3.1 to 4.0 (also SMP), SINIX-N 5.45 |
+| MIPS (`mips`) | MIPS RC2030 and RS2030 workstation (R2000/R3000 with the V50 I/O processor, AIC-6250 SCSI, Am7990 Ethernet; merged 2026-12-20) | RISC/os 4.52 with X11 and RISCwindows |
 | Alpha (`alpha`) | DEC Jensen (DECpc AXP 150) | Windows NT 3.1 to 4.0, OpenVMS AXP 1.5-1H1 |
-| 68k (`m68k`) | Apple Lisa, Lisa 2/5, 2/10 and Macintosh XL (#25, 2026-12-19), Apple Quadra 800, Macintosh II (`macii`, with the `nubus-toby` video card and a NuBus Ethernet card, 2026-12-17/18), HP 9000/370, NeXT Computer/cube/station (68030/68040) | A/UX 0.7, 2.0 and 3.1.1, MachTen 2.3, HP-UX 9.10, NeXTSTEP 0.8 to 3.3, OPENSTEP 4.0/4.2 |
+| 68k (`m68k`) | Apple Lisa, Lisa 2/5, 2/10 and Macintosh XL (#25, 2026-12-19), Apple Quadra 800, Macintosh II (`macii`, with the `nubus-toby` video card and a NuBus Ethernet card, 2026-12-17/18), HP 9000/370 (HP-UX 7.0 tape kit, 2026-12-20), Atari TT030 (since 2026-12-12; EtherNEC NE2000 on the cartridge port and modem 1 control lines, 2026-12-21), NeXT Computer/cube/station (68030/68040) | A/UX 0.7, 2.0 and 3.1.1, MachTen 2.3, HP-UX 7.0 and 9.10, Atari System V, NeXTSTEP 0.8 to 3.3, OPENSTEP 4.0/4.2 |
 | x86 (`i386`/`x86_64`), machines we lack | 486 PC AT (ISA), IBM PC XT (5160, `xt-hdc`) | 386/ix, INTERACTIVE UNIX, SCO XENIX, PC/IX; plus NT 3.x, AIX PS/2, Dell UNIX, DG/UX, SINIX-Z, UnixWare on the PCI PC |
-| SPARC | sun4v-ldom (up to 64 CPUs, Solaris 10) | carried since 2026-12-19 (`wsh/0325`-`0330`, `machine: sun4v-ldom`, up to 4 vCPUs and 4096 MB in PVE); see lemu-port.md |
+| SPARC | sun4v-ldom (up to 64 CPUs, Solaris 10; Solaris 11.4 with `-cpu Sun-UltraSparc-T2` since 2026-12-20) | carried since 2026-12-19 (`wsh/0325`-`0330`, `machine: sun4v-ldom`, up to 4 vCPUs and 4096 MB in PVE), with LEMU's later fixes (`wsh/0420`-`0422`, r6); qemu-server passes no `-cpu`, so the T2 and Solaris 11.4 are not offered in PVE yet; see lemu-port.md |
 
 Merged on 2026-12-19: #24 Acorn, #25 Apple Lisa, #26 the OS/2 PPC beta kit and #12 Jazz R3000. Still open on
 2026-12-12: #27 more 43P PReP models.
@@ -63,11 +64,12 @@ All on master; each would need a qemu-server device or `vga` value.
 | Display | `s3-trio64` (PCI), ISA `s3-928`, ISA `et3000`, `laserview`, `nvidia-quadro2` (`-vga quadro2`, from the IA-64 import) | S3 cards need a video BIOS romfile; the S3 928 BIOS comes from 86Box. Quadro2 with Win9x drivers is untested |
 | Audio | `cs4281` (PCI) | has Win9x drivers |
 | Network | `3c905c`, `via-rhine`, ISA `wd8003`; pcnet `fast` mode (Am79C971) | common DOS/Win9x drivers |
-| Storage | ISA `aha154x` (needs the Adaptec BIOS ROM), `xt-hdc` | |
+| Storage | ISA `aha154x` (needs the Adaptec BIOS ROM), `xt-hdc` | `aha154x` gives one mailbox in per interrupt since `f773153ab5` (2026-12-20) |
 | Machine | `pc-i440bx` with AGP and GART and `-vga radeon` | only with #23 (open), which ships its own SeaBIOS build |
 | CD | track lists and raw sectors (AaruFormat, #7) | READ CD returns audio sectors, but there is no analogue CD audio |
 
-The small x86 fixes (APIC after reset, PS/2 mouse, Cirrus, cs4231a DMA) are carried as `wsh/0223`-`0237`; they
+The small x86 fixes (APIC after reset, PS/2 mouse, Cirrus, cs4231a DMA) are carried as `wsh/0223`-`0237`, and
+vmmouse's 32-bit backdoor registers (Solaris 11 x86) as `wsh/0425` (r6); they
 and the few looked at and not taken (the F8 wait, the GD5434 32 bpp pitch, `partial-init`) are in lemu-port.md,
 section "x86".
 
@@ -83,7 +85,15 @@ LEMU's MCP server (`mcp/`, `ui/pointer.c`, the `screen-layout` QMP command and t
 the display cards) is not carried; wsh-pve drives its lab VMs with its own `wsh-lab` MCP. Its commits of
 2026-12-14 to 12-18 (serial-connect after a reset, serial-run end markers, pointer calibration, memory
 addresses through pointers) and `62568a0286` (a qtest for `screen-layout`) were looked at in intake r4 and
-not taken.
+not taken, nor were its commits of 2026-12-20/21 in r6 (serial-run with progress meters, a VM's PID that
+is its start script, the Atari TT and GEM menu bar pointer work, a build with gcc again).
+
+## Serial lines
+
+LEMU's `bbs` chardev (2026-12-21: a command line for the guest on a serial port, Hayes commands, XMODEM,
+RTS/CTS and XON/XOFF, the guest's line speed) and the `modemctl` option of socket chardevs (the guest's
+DTR and DCD, Darrin M. Gorski's patch) are not carried (r6): qemu-server passes neither. `modemctl` is the
+one to look at again for a dial-in line in the retro network work.
 
 ## Elsewhere
 

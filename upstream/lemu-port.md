@@ -42,6 +42,15 @@ table gives the commits on LEMU's `master`:
   (`mxcc-stream-rdy`) were left out, as #30 gives every MXCC machine the RDY bit. The 32 wsh patches
   in it have `Forwarded: https://github.com/tenox7/lemu/pull/35` and `Applied-Upstream:` (since
   2026-12-18, LEMU intake r4).
+- [tenox7/lemu#123](https://github.com/tenox7/lemu/pull/123) to [#127](https://github.com/tenox7/lemu/pull/127),
+  merged on 2026-12-20 (LEMU's `master` at `ef5efa4f07` has them): #123 the sun4v-ldom leak
+  ([`b86a419e6b`](https://github.com/tenox7/lemu/commit/b86a419e6b), carried here since r6 as `wsh/0421`), #124 `wsh/0264`-`0268` and
+  `0275`-`0276` (the SAB 82532, the Ultra 5/10 board under OpenBoot, the tick compare), #125
+  `wsh/0196`-`0199` and `0263` (the sunhme's MIF interrupt, the sabre's state per INO), #126
+  `wsh/0279`-`0280` (the sun4m ESCC's paced tx interrupt) and #127 `wsh/0215`-`0217`, `0315`-`0316`
+  and `0320`-`0321` (`linux-idle` on sun4m). Same order, one commit per patch; the code is the same
+  but for the context of a `meson.build` line and two test comments (see the rows). These 21 patches
+  have `Forwarded:` with their pull request and `Applied-Upstream:` since LEMU intake r6.
 - [tenox7/lemu#30](https://github.com/tenox7/lemu/pull/30) (Jade Nekotenshi's SS-10/SS-20 work,
   with #29's pcnet, escc and scsi-disk commits), merged on 2026-12-14 as [`3cc3119ab6`](https://github.com/tenox7/lemu/commit/3cc3119ab66cf28b937b895421bc54258c13e2a1):
   not ours, carried here as one patch, `wsh/0256` (*LEMU origin*). Its DBRI replaces ours, so
@@ -59,8 +68,9 @@ table gives the commits on LEMU's `master`:
   in `machines/sun4u`). LEMU's `machines/openbios/patches` now has our OpenBIOS 0001, 0003-0011,
   0013-0027 and 0029-0042, byte-identical.
 
-Planned for LEMU, in this order (no pull requests yet; the SS-600MP series that was first is
-merged as #35, above):
+Planned for LEMU: nothing at the moment. The three pairs that were planned (the Linux idle halt on
+sun4m, the sabre's state per INO and the sunhme's MIF interrupt) are merged as #125 and #127
+(above), with more of ours in #124 and #126. Kept below for the record, as it was planned:
 
 1. `wsh/0215`-`0217`: the Linux 2.2-2.6 idle halt on sun4m; small and self-contained (`target/sparc`
    and `hw/sparc/sun4m.c`).
@@ -93,23 +103,31 @@ SCSI changes in `esp.c`, or QEMU commits after 11.1 that LEMU carries (below). O
 (LEMU intake r5) `master` at `1aa297ddcb` was compared again: since `ca1051ba43` it has no sparc
 work and nothing was taken in. The commits there that touch files we patch (ESCC, IDE, the TCG
 translator) are listed under "In LEMU, not in wsh-pve"; the rest are LEMU's Lisa, Acorn, R3000
-Jazz, OS/2 PPC, Mac, HP 300 and MCP work and three steps of its merge of a newer QEMU. The rows were matched by
-subject and then compared by content. Every patch here has a row (the x86 ones taken from LEMU in
-their own table). The pve-qemu series uses
+Jazz, OS/2 PPC, Mac, HP 300 and MCP work and three steps of its merge of a newer QEMU. On 2026-12-22 (LEMU intake r6) `master` at
+`07a854bca5` was compared again, from `1aa297ddcb`: our #123-#127 are merged (above; `wsh/0421` taken
+in), and of LEMU's own work `wsh/0420` (the sun4v console without a client), `wsh/0422` (the
+sun4v-ldom `hwcap-list` from the CPU model) and, in the x86 table, `wsh/0425` (vmmouse) were taken in.
+`wsh/0423`-`0424` are ours, found while taking them: the sun4v MMU and the context 0 indexes of
+`wsh/0238`, and a qtest for both. What was not taken is under "In LEMU, not in wsh-pve" and in
+[lemu-not-taken.md](lemu-not-taken.md). The sparc and sun4v files of the patched tree were then
+compared with LEMU's `master`: what still differs is this repository's own patches, LEMU-only
+machines and devices, LEMU's MCP hooks and the QEMU commits after 11.1 that LEMU carries (below). The rows were matched by
+subject and then compared by content. Every patch up to `wsh/0330` has a row (the x86 ones taken
+from LEMU in their own table), and so do `0320`-`0321` and `0420`-`0425`; `0317`-`0318`, `0322`-`0324`
+and `0331`-`0369` (CS4231 and DBRI work, the FFB, the sabre's UPA64S INOs, the sparc FP fast path,
+Linux 2.0's early idle loop; ours, not offered to LEMU) have none yet. The pve-qemu series uses
 `wsh/0001`-`0056`, `0058`-`0065`, `0068`-`0073`, `0110`-`0115`, `0120`-`0161`, `0170`-`0209` and
-`0211`-`0280`, `0283`-`0289`, `0300`-`0301` and `0315`-`0316`; the numbers in between are not used (`wsh/0073` comes before `wsh/0059` in `debian/patches/series`). The code is the same as on
+`0211`-`0280`, `0283`-`0289`, `0300`-`0301`, `0315`-`0318`, `0320`-`0369` and `0420`-`0425`; the
+numbers in between are not used (`wsh/0073` comes before `wsh/0059` in `debian/patches/series`). The code is the same as on
 LEMU's `master` for every patch in LEMU but the deliberate differences in their rows, the
 SS-600MP series and OpenBIOS 0028 included (#35). `wsh/0073`, `0218`-`0222`, `0223`-`0237`, `0240`-`0242`, `0245`-`0261` and `0269`-`0272` are LEMU's own
-code. Not in LEMU: `wsh/0051`-`0052`, `0196`-`0199` and `0215`-`0217` (the last three pairs
-planned, above), `0238`-`0239` (the sun4u context flush, 2026-12-12; not planned yet), `0243`-`0244` (that flush
-with LEMU's range flush of `0242`), `0190`-`0191` (left out of #35, see their rows), `0263` (a qtest
-of `0248`'s `ultra5-irqs` with `0198`), `0264`-`0265` (the SAB 82532 of `0249`: masked interrupts
-held, BREAK; 2026-12-17, not offered to LEMU yet) and `0266`-`0268` (the Ultra 5/10 board of `0254`
-under OpenBoot: the ebus' BAR0 at reset, the board's hme always there, and their qtest; 2026-12-17,
-not offered to LEMU yet), and `0273`-`0316` (2026-12-18: idle halts for Solaris 2.2 and Linux
-2.2.5, the sun4u tick compare, a TCG page-lock fix, the sun4m ESCC's paced tx interrupt, one-operand
-FPops, the SS-10's DBRI SpeakerBox codec and recording, the cg3's colour map read-back; not offered
-to LEMU yet). `wsh/0130`-`0132` are for PVE only. OpenBIOS 0012, a draft that did not work, is
+code. Not in LEMU: `wsh/0051`-`0052`, `0238`-`0239` (the sun4u context flush, 2026-12-12; not planned yet), `0243`-`0244` (that flush
+with LEMU's range flush of `0242`), `0190`-`0191` (left out of #35, see their rows), `0273`-`0274`,
+`0277`-`0278`, `0283`-`0289` and `0300`-`0301` (2026-12-18: the Solaris 2.2 idle halt, a TCG
+page-lock fix, one-operand FPops, the SS-10's DBRI SpeakerBox codec and recording, the cg3's colour
+map read-back; not offered to LEMU yet), `0317`-`0318`, `0322`-`0324`, `0331`-`0369` (above) and
+`0423`-`0424` (r6, see their rows). The rest of 2026-12-17/18's work (`0196`-`0199`, `0215`-`0217`,
+`0263`-`0268`, `0275`-`0276`, `0279`-`0280`, `0315`-`0316`, `0320`-`0321`) is in LEMU since #123-#127. `wsh/0130`-`0132` are for PVE only. OpenBIOS 0012, a draft that did not work, is
 gone; 0030 took its place.
 
 Whether a patch that LEMU doesn't have would apply: on 2026-11-25 the pve-qemu patches were
@@ -290,10 +308,10 @@ This page is about sending our patches *to LEMU*. What may go to QEMU is decided
 | wsh/0193-tests-qtest-test-the-stereo-order-of-the-GUS-output | ours | tests/qtest: test the stereo order of the gus output | [`c31fc4cc3d`](https://github.com/tenox7/lemu/commit/c31fc4cc3d) | master ([#18](https://github.com/tenox7/lemu/pull/18)) | equal |
 | wsh/0194-hw-audio-cs4231-read-back-the-index-register-I3 | ours, on LEMU's CS4231 | hw/audio/cs4231: read back the index register i3 | [`6fd0e803c1`](https://github.com/tenox7/lemu/commit/6fd0e803c1) | master ([#33](https://github.com/tenox7/lemu/pull/33)) | equal |
 | wsh/0195-tests-qtest-test-reading-back-the-CS4231-s-I3 | ours, on LEMU's CS4231 | tests/qtest: test reading back the cs4231's i3 | [`800fc04b8b`](https://github.com/tenox7/lemu/commit/800fc04b8b) | master ([#33](https://github.com/tenox7/lemu/pull/33)) | equal |
-| wsh/0196-hw-net-sunhme-show-the-MIF-interrupt-in-the-global-s | ours | - | none | none | not in LEMU: planned for LEMU, fourth (tenox7/lemu#30 is merged); LEMU's own [`796f60ae89`](https://github.com/tenox7/lemu/commit/796f60ae89) (`wsh/0220`) changes the read of the MIF status, this pair the global status: no overlap; applies: 0196 to LEMU's `sunhme.c`, 0197 not checked yet |
-| wsh/0197-tests-qtest-test-the-sunhme-s-MIF-interrupt-on-a-lin | ours | - | none | none | not in LEMU: planned for LEMU, fourth (tenox7/lemu#30 is merged); LEMU's own [`796f60ae89`](https://github.com/tenox7/lemu/commit/796f60ae89) (`wsh/0220`) changes the read of the MIF status, this pair the global status: no overlap; applies: 0196 to LEMU's `sunhme.c`, 0197 not checked yet |
-| wsh/0198-hw-pci-host-sabre-keep-an-interrupt-state-per-ino | ours | - | none | none | not in LEMU: planned for LEMU, third; applies: not checked yet |
-| wsh/0199-tests-qtest-test-the-sabre-s-interrupt-state-per-ino | ours | - | none | none | not in LEMU: planned for LEMU, third; applies: not checked yet |
+| wsh/0196-hw-net-sunhme-show-the-MIF-interrupt-in-the-global-s | ours | hw/net/sunhme: show the mif interrupt in the global status register | [`b65cb60b09`](https://github.com/tenox7/lemu/commit/b65cb60b09e42c33e609f9f9dbe6ac7bc25c111e) | master ([#125](https://github.com/tenox7/lemu/pull/125)) | equal |
+| wsh/0197-tests-qtest-test-the-sunhme-s-MIF-interrupt-on-a-lin | ours | tests/qtest: test the sunhme's mif interrupt on a link change | [`a2a78d5b81`](https://github.com/tenox7/lemu/commit/a2a78d5b81861e75aebf623c9b1a5e4d795e29c9) | master ([#125](https://github.com/tenox7/lemu/pull/125)) | accepted deviation: LEMU's test comment leaves out that qemu-server runs `set_link` when it changes a running VM's bridge or VLAN tag |
+| wsh/0198-hw-pci-host-sabre-keep-an-interrupt-state-per-ino | ours | hw/pci-host/sabre: keep an interrupt state per ino | [`7d924757e7`](https://github.com/tenox7/lemu/commit/7d924757e7212f4439c288ee80ad5e29cb56742a) | master ([#125](https://github.com/tenox7/lemu/pull/125)) | equal |
+| wsh/0199-tests-qtest-test-the-sabre-s-interrupt-state-per-ino | ours | tests/qtest: test the sabre's interrupt state per ino | [`0644946409`](https://github.com/tenox7/lemu/commit/06449464093832b94ce955cd5c8d6f5f087f5fb9) | master ([#125](https://github.com/tenox7/lemu/pull/125)) | equal |
 | wsh/0200-hw-pci-host-sabre-check-the-interrupt-request-of-a-s | ours | hw/pci-host/sabre: check the interrupt request of a saved machine | [`3bd1508d70`](https://github.com/tenox7/lemu/commit/3bd1508d70) | master ([#19](https://github.com/tenox7/lemu/pull/19)) | equal |
 | wsh/0201-tests-qtest-test-a-bad-sabre-interrupt-request-in-a- | ours | tests/qtest: test a bad sabre interrupt request in a saved machine | [`478726a8ee`](https://github.com/tenox7/lemu/commit/478726a8ee) | master ([#19](https://github.com/tenox7/lemu/pull/19)) | equal |
 | wsh/0202-target-sparc-leave-no-trace-of-a-failed-look-at-the- | built on LEMU | target/sparc: leave no trace of a failed look at the idle word on sun4u | [`f319f3f9a6`](https://github.com/tenox7/lemu/commit/f319f3f9a6) | master ([#19](https://github.com/tenox7/lemu/pull/19)) | equal |
@@ -308,9 +326,9 @@ This page is about sending our patches *to LEMU*. What may go to QEMU is decided
 | wsh/0212-tests-qtest-test-SunOS-s-abort-of-a-paused-CS4231-pl | ours, on LEMU's CS4231 | tests/qtest: test sunos's abort of a paused cs4231 play | [`9a508555bb`](https://github.com/tenox7/lemu/commit/9a508555bb) | master ([#33](https://github.com/tenox7/lemu/pull/33)) | equal |
 | wsh/0213-hw-audio-cs4231-stop-the-APC-with-EI-when-a-buffer-c | ours, on LEMU's CS4231 | hw/audio/cs4231: stop the apc with ei when a buffer cannot be read | [`71d6e1e7cf`](https://github.com/tenox7/lemu/commit/71d6e1e7cf) | master ([#33](https://github.com/tenox7/lemu/pull/33)) | equal |
 | wsh/0214-tests-qtest-test-a-CS4231-DMA-error | ours, on LEMU's CS4231 | tests/qtest: test a cs4231 dma error | [`820c1e231b`](https://github.com/tenox7/lemu/commit/820c1e231b) | master ([#33](https://github.com/tenox7/lemu/pull/33)) | equal |
-| wsh/0215-target-sparc-halt-the-CPU-in-the-Linux-2.2-to-2.6-id | built on LEMU | - | none | none | not in LEMU: planned for LEMU, second; applies: not checked yet |
-| wsh/0216-hw-sparc-sun4m-add-the-linux-idle-option-on-by-defau | built on LEMU | - | none | none | not in LEMU: planned for LEMU, second; applies: not checked yet |
-| wsh/0217-tests-qtest-test-the-Linux-2.2-to-2.6-idle-halts-on | built on LEMU | - | none | none | not in LEMU: planned for LEMU, second; applies: not checked yet |
+| wsh/0215-target-sparc-halt-the-CPU-in-the-Linux-2.2-to-2.6-id | built on LEMU | target/sparc: halt the cpu in the linux 2.2 to 2.6 idle loops on sun4m | [`37b421435b`](https://github.com/tenox7/lemu/commit/37b421435b1a8534bc0125c64349abb8b3c15ce5) | master ([#127](https://github.com/tenox7/lemu/pull/127)) | equal |
+| wsh/0216-hw-sparc-sun4m-add-the-linux-idle-option-on-by-defau | built on LEMU | hw/sparc/sun4m: add the linux-idle option, on by default | [`0a3d9ce34e`](https://github.com/tenox7/lemu/commit/0a3d9ce34ecb5a1beffffa1796a6db1302fa7518) | master ([#127](https://github.com/tenox7/lemu/pull/127)) | equal |
+| wsh/0217-tests-qtest-test-the-Linux-2.2-to-2.6-idle-halts-on | built on LEMU | tests/qtest: test the linux 2.2 to 2.6 idle halts on sun4m | [`20e13a146f`](https://github.com/tenox7/lemu/commit/20e13a146fd37e9aeb50e53d661a23a5c67ff5f5) | master ([#127](https://github.com/tenox7/lemu/pull/127)) | equal |
 | wsh/0218-hw-ide-cmd-during-drq-property-for-drivers-that-skip | LEMU origin | hw/ide: cmd-during-drq property for drivers that skip pio data | [`8b9dd26a46`](https://github.com/tenox7/lemu/commit/8b9dd26a46) | master | pair only; ported: the fields after `win2k_install_hack`, as 11.1.3 lacks LEMU's neighbouring ones; taken for `wsh/0219` |
 | wsh/0219-hw-sparc64-sun4u-turn-on-cmd-during-drq-for-the-ide- | LEMU origin | hw/sparc64/sun4u: turn on cmd-during-drq for the ide disks | [`4d226a3663`](https://github.com/tenox7/lemu/commit/4d226a3663) | master | pair only |
 | wsh/0220-hw-net-sunhme-put-the-polled-phy-register-in-the-mif | LEMU origin | hw/net/sunhme: put the polled phy register in the mif status | [`796f60ae89`](https://github.com/tenox7/lemu/commit/796f60ae89) | master | pair only; after `wsh/0196`-`0197`, which change another read (see item 4 above) |
@@ -341,24 +359,24 @@ This page is about sending our patches *to LEMU*. What may go to QEMU is decided
 | wsh/0260-hw-display-sun-sx-a-16-register-rop-after-a-32-regis | LEMU origin | hw/display/sun-sx: a 16 register rop after a 32 register load waits for its second half | [`71fa6dbe5e`](https://github.com/tenox7/lemu/commit/71fa6dbe5e9ca0b61baedde0fd38735601c9e364) | master | pair only |
 | wsh/0261-hw-display-tcx-find-tcx-8-bit-without-memmem | LEMU origin | hw/display/tcx: find tcx-8-bit without memmem | [`8e323824fe`](https://github.com/tenox7/lemu/commit/8e323824fe27a7271a9573da5e176a496782d63a) | master | pair only |
 | wsh/0262-target-sparc-read-the-MXCC-stream-source-and-destina | built on LEMU | target/sparc: read back the mxcc stream register that was written | [`83fd9cc669`](https://github.com/tenox7/lemu/commit/83fd9cc669fae8ce5c9b9e668452d0957d4706db) | master ([#35](https://github.com/tenox7/lemu/pull/35)) | accepted deviation: the code is the same (comment wording only); the test part goes further than LEMU's [`9af50d8b8e`](https://github.com/tenox7/lemu/commit/9af50d8b8e): it copies the block a second time so the source and destination registers hold different addresses |
-| wsh/0263-tests-qtest-test-the-sunhme-s-interrupt-with-the-Ult | built on LEMU | - | none | none | not in LEMU; needs `wsh/0198` (planned for LEMU, third) |
-| wsh/0264-hw-char-sab82532-hold-masked-interrupts-and-a-BREAK- | built on LEMU | - | none | none | not in LEMU; a fix of LEMU's `hw/char/sab82532.c` (`3c5e7317d1`), would apply to LEMU's `master`: not checked yet |
-| wsh/0265-tests-qtest-test-the-SAB-82532-s-held-interrupts-and | built on LEMU | - | none | none | not in LEMU; with `wsh/0264` |
-| wsh/0266-hw-sparc64-sun4u-the-ultra-5-ebus-bar0-at-0xf0000000 | built on LEMU | - | none | none | not in LEMU; a fix of the Ultra 5/10 board of LEMU's `e4822c91a6` (`wsh/0254`) in `hw/sparc64/sun4u.c`, would apply to LEMU's `master`: not checked yet |
-| wsh/0267-hw-sparc64-sun4u-the-ultra-5-s-on-board-hme-always-th | built on LEMU | - | none | none | not in LEMU; the same board, after `wsh/0266` |
-| wsh/0268-tests-qtest-test-the-ultra-5-s-ebus-bar0-and-on-board | built on LEMU | - | none | none | not in LEMU; with `wsh/0266`-`0267` |
+| wsh/0263-tests-qtest-test-the-sunhme-s-interrupt-with-the-Ult | built on LEMU | tests/qtest: test the sunhme's interrupt with the ultra 5/10's inos | [`a197700a72`](https://github.com/tenox7/lemu/commit/a197700a723cd950e99702846393a588d82cbbcd) | master ([#125](https://github.com/tenox7/lemu/pull/125)) | equal |
+| wsh/0264-hw-char-sab82532-hold-masked-interrupts-and-a-BREAK- | built on LEMU | hw/char/sab82532: hold masked interrupts, and a break gives brk and brkt | [`a55fd90bdb`](https://github.com/tenox7/lemu/commit/a55fd90bdb7bdb7501dccc557992a1b72c7b1072) | master ([#124](https://github.com/tenox7/lemu/pull/124)) | equal |
+| wsh/0265-tests-qtest-test-the-SAB-82532-s-held-interrupts-and | built on LEMU | tests/qtest: test the sab 82532's held interrupts and break | [`482311c6ef`](https://github.com/tenox7/lemu/commit/482311c6effd7296ded94438529bcd9eafe1d984) | master ([#124](https://github.com/tenox7/lemu/pull/124)) | accepted deviation: the `meson.build` line here also lists `sun4u-mmu-context-test` (`wsh/0239`, not in LEMU) |
+| wsh/0266-hw-sparc64-sun4u-the-ultra-5-ebus-bar0-at-0xf0000000 | built on LEMU | hw/sparc64/sun4u: the ultra 5/10's ebus bar0 at 0xf0000000 from reset | [`b7b5744aa7`](https://github.com/tenox7/lemu/commit/b7b5744aa7a0b8fee0bb42419f204ecdf52cc34c) | master ([#124](https://github.com/tenox7/lemu/pull/124)) | equal |
+| wsh/0267-hw-sparc64-sun4u-the-ultra-5-s-on-board-hme-always-th | built on LEMU | hw/sparc64/sun4u: the ultra 5/10's on-board hme always there under openboot | [`aea5150a8d`](https://github.com/tenox7/lemu/commit/aea5150a8d815cf735994dc0620c4b221417d295) | master ([#124](https://github.com/tenox7/lemu/pull/124)) | equal |
+| wsh/0268-tests-qtest-test-the-ultra-5-s-ebus-bar0-and-on-board | built on LEMU | tests/qtest: test the ultra 5/10's ebus bar0 and on-board hme | [`7c77ad92c0`](https://github.com/tenox7/lemu/commit/7c77ad92c006e6483a21c435b027fda9860b21dd) | master ([#124](https://github.com/tenox7/lemu/pull/124)) | accepted deviation: the `meson.build` line here also lists `sun4u-mmu-context-test` (`wsh/0239`, not in LEMU); LEMU wraps one comment in the test over more lines |
 | wsh/0269-hw-scsi-scsi-disk-mode-select-quirk-for-scsi-cd | LEMU origin | hw/scsi/scsi-disk: add READ DEFECT DATA, mode select quirk for scsi-cd | [`9a9640c332`](https://github.com/tenox7/lemu/commit/9a9640c332a774bb30e08049ba612617b37c00c2) | master | pair only; carried in part: only `scsi-cd`'s `quirk_mode_select_ignore`, with its bit and check from LEMU's RM200 commit [`bc8698da4f`](https://github.com/tenox7/lemu/commit/bc8698da4f63060aff75497a7f24bbbfbdb36146); READ DEFECT DATA left out |
 | wsh/0270-hw-sparc-sun4m-cd-rom-quirks-for-solaris-2.1-to-2.5 | LEMU origin | hw/sparc/sun4m: cd-rom quirks for solaris 2.1 to 2.5 | [`2c79752096`](https://github.com/tenox7/lemu/commit/2c79752096b9bc835183b4638ae238eb10433f41) | master | pair only; without the `machines/sun4m/README.md` hunk |
 | wsh/0271-target-sparc-halt-the-cpu-when-solaris-2.1-and-2.2-a | LEMU origin | target/sparc: halt the cpu when solaris 2.1 and 2.2 are idle | [`09d9bfd6ea`](https://github.com/tenox7/lemu/commit/09d9bfd6ea09a1bb9e1c7ec6245102f3a92b9dbb) | master | pair only; hand-merged next to the Linux idle of `wsh/0215` (its message says where); its 2.2 pattern doesn't match the lab's 2.2 kernel (ROADMAP.md, "Known and not fixed") |
 | wsh/0272-target-sparc-a-probe-that-misses-the-tlb-no-longer-a | LEMU origin | target/sparc: a probe that misses the tlb no longer aborts | [`f44aa2c940`](https://github.com/tenox7/lemu/commit/f44aa2c940343cc6a29c333a984d0f62d93378c3) | master | pair only |
 | wsh/0273-target-sparc-halt-the-cpu-in-the-idle-loop-of-solaris | built on LEMU | - | none | none | not in LEMU; applies: not checked yet |
 | wsh/0274-tests-qtest-test-the-Solaris-2.1-and-2.2-idle-halts-o | built on LEMU | - | none | none | not in LEMU; applies: not checked yet |
-| wsh/0275-hw-sparc64-turning-a-tick-compare-off-drops-the-inte | ours | - | none | none | not in LEMU; applies: not checked yet |
-| wsh/0276-tests-qtest-test-that-turning-the-tick-compare-off-d | ours | - | none | none | not in LEMU; applies: not checked yet |
+| wsh/0275-hw-sparc64-turning-a-tick-compare-off-drops-the-inte | ours | hw/sparc64: turning a tick compare off drops the interrupt it latched | [`25964df827`](https://github.com/tenox7/lemu/commit/25964df8271d3b56639e2cd9e4f9a4f54098d40f) | master ([#124](https://github.com/tenox7/lemu/pull/124)) | equal |
+| wsh/0276-tests-qtest-test-that-turning-the-tick-compare-off-d | ours | tests/qtest: test that turning the tick compare off drops its interrupt | [`53b657148c`](https://github.com/tenox7/lemu/commit/53b657148c7833cb3e1b62e0c8f2ab92b5183373) | master ([#124](https://github.com/tenox7/lemu/pull/124)) | accepted deviation: the `meson.build` line here also lists `sun4u-mmu-context-test` (`wsh/0239`, not in LEMU); LEMU's test comment leaves out "(wsh/0275)" |
 | wsh/0277-accel-tcg-look-for-a-TB-under-the-page-lock-before-l | ours | - | none | none | not in LEMU; applies: not checked yet |
 | wsh/0278-tests-qtest-test-stores-to-a-sun4u-page-that-holds-c | ours | - | none | none | not in LEMU; applies: not checked yet |
-| wsh/0279-hw-char-escc-pace-the-tx-interrupt-on-sun4m | ours | - | none | none | not in LEMU; applies: not checked yet |
-| wsh/0280-tests-qtest-test-the-paced-tx-interrupt-of-the-sun4m- | ours | - | none | none | not in LEMU; applies: not checked yet |
+| wsh/0279-hw-char-escc-pace-the-tx-interrupt-on-sun4m | ours | hw/char/escc: pace the tx interrupt on sun4m | [`35d16d8718`](https://github.com/tenox7/lemu/commit/35d16d87189441c3aeaab1c6299be9aa1ebc88b3) | master ([#126](https://github.com/tenox7/lemu/pull/126)) | equal |
+| wsh/0280-tests-qtest-test-the-paced-tx-interrupt-of-the-sun4m- | ours | tests/qtest: test the paced tx interrupt of the sun4m escc | [`5d9528e63b`](https://github.com/tenox7/lemu/commit/5d9528e63b0b3e09e01a82397b86be1764edf35a) | master ([#126](https://github.com/tenox7/lemu/pull/126)) | accepted deviation: the test is added at another place in LEMU's `qtests_sparc` list (LEMU has `sun4m-escc-test` and `sun4m-apc-test` there) |
 | wsh/0283-target-sparc-let-one-operand-fpops-ignore-rs1 | ours | - | none | none | not in LEMU; applies: not checked yet |
 | wsh/0284-tests-qtest-test-one-operand-fpops-with-rs1-set-on-sun4m | ours | - | none | none | not in LEMU; applies: not checked yet |
 | wsh/0285-hw-audio-sun-dbri-a-codec-in-the-speakerbox | built on LEMU | - | none | none | not in LEMU; applies: not checked yet |
@@ -368,14 +386,21 @@ This page is about sending our patches *to LEMU*. What may go to QEMU is decided
 | wsh/0289-tests-qtest-test-the-dbri-s-recording | built on LEMU | - | none | none | not in LEMU; applies: not checked yet |
 | wsh/0300-hw-display-cg3-read-the-colour-map-back | ours | - | none | none | not in LEMU; applies: not checked yet |
 | wsh/0301-tests-qtest-test-the-cg3-s-colour-map-read-back-on-s | ours | - | none | none | not in LEMU; applies: not checked yet |
-| wsh/0315-target-sparc-recognise-Linux-2.2.5-s-schedule-for-li | ours | - | none | none | not in LEMU; applies: not checked yet |
-| wsh/0316-tests-qtest-test-the-Linux-2.2.5-idle-loop-halt-on-s | ours | - | none | none | not in LEMU; applies: not checked yet |
+| wsh/0315-target-sparc-recognise-Linux-2.2.5-s-schedule-for-li | ours | target/sparc: recognise linux 2.2.5's schedule() for linux-idle | [`089c483c95`](https://github.com/tenox7/lemu/commit/089c483c9556f7ee792e9f1b0f6fdb82f8bf8e71) | master ([#127](https://github.com/tenox7/lemu/pull/127)) | equal |
+| wsh/0316-tests-qtest-test-the-Linux-2.2.5-idle-loop-halt-on-s | ours | tests/qtest: test the linux 2.2.5 idle loop halt on sun4m | [`cd1135d42a`](https://github.com/tenox7/lemu/commit/cd1135d42a84b846de3f99d4286948f0531fea73) | master ([#127](https://github.com/tenox7/lemu/pull/127)) | equal |
+| wsh/0320-target-sparc-recognise-Linux-2.0-s-idle-loop-for-lin | ours | target/sparc: recognise linux 2.0's idle loop for linux-idle | [`d9c79a76e6`](https://github.com/tenox7/lemu/commit/d9c79a76e6645f698983b1e524f101f8c30e4faa) | master ([#127](https://github.com/tenox7/lemu/pull/127)) | equal |
+| wsh/0321-tests-qtest-test-the-Linux-2.0-idle-loop-halt-on-sun | ours | tests/qtest: test the linux 2.0 idle loop halt on sun4m | [`289075f7fd`](https://github.com/tenox7/lemu/commit/289075f7fdf59085d25307d44d29d0c75edc8006) | master ([#127](https://github.com/tenox7/lemu/pull/127)) | equal |
 | wsh/0325-hw-sparc64-the-sun4v-ldom-machine-a-logical-domain-w | LEMU origin | Added support for sun4v-ldom SPARC64 machine type | [`a618841e03`](https://github.com/tenox7/lemu/commit/a618841e03de7a834d8718e99eae4733c62be5e4) | master | pair only; Tiago Costa's `-M sun4v-ldom`. Ported: the tick/stick callbacks' `qatomic_or` kept with this series' `timer->latched`, `sparc64_cpu_tick_irq_due()` beside the new CPU helpers, the guest-only access fault before `wsh/0245`'s guest-error log (LEMU's order), `helper_atomic_bad_asi()` before our `helper_ld_asi()`, and inject-nmi through `nmi_monitor_handler` (11.1.3 has no `raise_nmi`); the sun4v-related lines of `target/sparc`, `hw/sparc64` and `include/hw/sparc` then match LEMU master |
 | wsh/0326-hw-sparc64-sun4v-ldom-loads-its-OpenBIOS-as-an-ELF-f | LEMU origin | Load ELF format OpenBIOS instead of flat binary, pairing it with sun4u OpenBIOS format | [`8866958618`](https://github.com/tenox7/lemu/commit/886695861804a25987c8e1438a247b8fd21733f0) | master | pair only |
 | wsh/0327-docs-the-sun4v-ldom-machine | LEMU origin | Documentation added for sun4v-ldom | [`7b0b12b82e`](https://github.com/tenox7/lemu/commit/7b0b12b82e2092e33d7342c346c61a6de0a196d8) | master | pair only |
 | wsh/0328-docs-more-on-sun4v-ldom | LEMU origin | Documentation about sun4v-ldom | [`78d5c33b68`](https://github.com/tenox7/lemu/commit/78d5c33b68d69415e8a501269c771ad46178eefd) | master | pair only |
 | wsh/0329-hw-sparc64-sun4v-null-a-device-that-does-nothing-for | LEMU origin | Introducing sun4v-null device for libvirt compatibility | [`4b88b5466e`](https://github.com/tenox7/lemu/commit/4b88b5466e21fad54372790de93c8cccce0760af) | master | pair only (applied after the documentation, which it extends) |
 | wsh/0330-configs-a-sparc64-build-with-only-the-sun4v-ldom-mac | LEMU origin | Adding the possibility of building a lite SPARC64 emulator with only sun4v-ldom machine type | [`a9b925d975`](https://github.com/tenox7/lemu/commit/a9b925d975cf26cfb2793be39d68f49b2f038bc8) | master | pair only; the package build doesn't use it |
+| wsh/0420-hw-sparc64-sun4v_hv-drop-console-output-when-the-bac | LEMU origin | hw/sparc64/sun4v_hv: drop console output when the backend fails for good | [`2e8b309db1`](https://github.com/tenox7/lemu/commit/2e8b309db13616c84c39396e32c9c556f34452fc) | master | pair only; taken in LEMU intake r6 (2026-12-22). A sun4v-ldom guest with its console on a socket chardev and no client (PVE's `serial0: socket` until `qm terminal` connects) no longer has its output retried (OpenBIOS: up to 100,000 times a character; the stall LEMU saw was not reproduced on the PVE test host, see `submodules/SPARC.md`, "sparc64: sun4v-ldom"); `sun4v-ldom-test` case `console-no-client` (`wsh/0424`) |
+| wsh/0421-hw-sparc64-sun4v_ldom-free-the-nvram-and-domaining-s | ours | hw/sparc64/sun4v_ldom: free the nvram and domaining strings | [`b86a419e6b`](https://github.com/tenox7/lemu/commit/b86a419e6b318bdd52cc56c52cef0782ec285ed2) | master ([#123](https://github.com/tenox7/lemu/pull/123)) | equal; written for LEMU on its `master` and taken here in r6 (the leak is in `wsh/0325`) |
+| wsh/0422-hw-sparc64-sun4v_ldom-hwcap-list-from-the-CPU-model- | LEMU origin | hw/sparc64/sun4v_ldom: hwcap-list from the CPU model, T2 has vis2 and popc | [`fa87423ac2`](https://github.com/tenox7/lemu/commit/fa87423ac2653ff3650c90ac109f69fc750ee61e) | master | pair only; taken in r6. qemu-server passes no `-cpu` for sun4v-ldom, so PVE guests keep the T1's `vis` |
+| wsh/0423-target-sparc-the-sun4v-MMU-takes-the-context-0-index | built on LEMU | - | none | none | not in LEMU: a fix of LEMU's `hv_native.c` (`wsh/0325`) for this repository's context 0 softmmu indexes (`wsh/0238`, not in LEMU), so it goes with `0238` if that is offered; LEMU itself is not affected |
+| wsh/0424-tests-qtest-test-the-sun4v-ldom-console-without-a-cl | built on LEMU | - | none | none | not in LEMU; `console-no-client` tests LEMU's `2e8b309db1` (`wsh/0420`) and would apply to LEMU's `master` with its own `meson.build` line (not checked yet); `ctx0-indexes` needs `wsh/0238` and `0423` |
 
 | OpenBIOS patch | class | LEMU side (file, commit subject) | hash | branch | status |
 |---|---|---|---|---|---|
@@ -454,6 +479,7 @@ patch of our own, `wsh/0051`-`0052`, is in the table above.
 | wsh/0235-hw-display-cirrus-count-line-compare-per-field-in-in | LEMU origin | hw/display/cirrus: count line compare per field in interlaced modes | [`54f27990d4`](https://github.com/tenox7/lemu/commit/54f27990d4) | master | pair only |
 | wsh/0236-hw-audio-cs4231a-base-count-is-samples-less-one-one- | LEMU origin | hw/audio/cs4231a: base count is samples less one, one-shot dma stops | [`1d8873f2b3`](https://github.com/tenox7/lemu/commit/1d8873f2b3) | master | pair only: by Natalia Portillo; behind `exact-dma` (off) from `0237` |
 | wsh/0237-hw-audio-cs4231a-exact-dma-counts-only-when-asked | LEMU origin | hw/audio/cs4231a: exact dma counts only when asked | [`6a27ae8d00`](https://github.com/tenox7/lemu/commit/6a27ae8d00) | master | pair only: by Natalia Portillo; `exact-dma`, default off as in LEMU |
+| wsh/0425-hw-i386-vmmouse-take-only-the-low-32-bits-of-the-bac | LEMU origin | hw/i386/vmmouse: take only the low 32 bits of the backdoor registers | [`de9862f98e`](https://github.com/tenox7/lemu/commit/de9862f98e50cf0a49a9108327bdb00c77eaf5e0) | master | pair only; taken in LEMU intake r6 (2026-12-22) from `master` at `07a854bca5`. PVE's x86 machines have the VMware port (qemu-server leaves `vmport` at its default), so a 64-bit guest's vmmouse driver (Solaris 11 seen in LEMU) gets the fix |
 
 Looked at and not taken:
 
@@ -473,8 +499,8 @@ Looked at and not taken:
 ## In LEMU, not in wsh-pve
 
 LEMU work near our patches that this repository does not carry (on `master` at `8734e84680`; the
-items of 2026-12-12 to 12-16 checked at `4ce7fc6900`, four at `ca1051ba43` in LEMU intake r4, the last
-three at `1aa297ddcb` in r5):
+items of 2026-12-12 to 12-16 checked at `4ce7fc6900`, four at `ca1051ba43` in LEMU intake r4, three
+at `1aa297ddcb` in r5, the last five at `07a854bca5` in r6):
 
 - Sun's firmware images: `pc-bios/ultra5-obp-3.31.bin` (OpenBoot 3.31 for the Ultra 5/10, from
   [`e4822c91a6`](https://github.com/tenox7/lemu/commit/e4822c91a68678448b950996118e3fe88543ed07)) and `pc-bios/ss20-obp-2.25.bin`
@@ -527,3 +553,21 @@ three at `1aa297ddcb` in r5):
 - [`ff0e317080`](https://github.com/tenox7/lemu/commit/ff0e317080) (an insn fetched from I/O that crosses into the next page): it fixes an
   assert in `record_save()` of the QEMU after 11.1 that LEMU carries. QEMU 11.1.3's `record_save()`
   has no such assert, and SPARC instructions are aligned and never cross a page.
+- Darrin M. Gorski's `modemctl` for socket chardevs ([`a318bd1c53`](https://github.com/tenox7/lemu/commit/a318bd1c53)): the guest's DTR
+  hangs up the connection and DCD shows a peer. Off unless `modemctl=on` is given, and qemu-server
+  passes no such option; worth a look again for a dial-in serial line (the retro network work),
+  not before.
+- LEMU's `bbs` chardev, a command line for the guest on a serial port with Hayes commands, XMODEM
+  and flow control ([`379c3c6599`](https://github.com/tenox7/lemu/commit/379c3c6599) and the five `chardev/bbs` commits after it,
+  [`a7198ff0b2`](https://github.com/tenox7/lemu/commit/a7198ff0b2) the last): a new backend that LEMU's serial gateway kits use; nothing in PVE
+  would select it.
+- The Solaris 11.4 kits that came with [`fa87423ac2`](https://github.com/tenox7/lemu/commit/fa87423ac2), for sun4v-ldom and the PC
+  ([`8d6cc42750`](https://github.com/tenox7/lemu/commit/8d6cc42750), [`955de5dc0a`](https://github.com/tenox7/lemu/commit/955de5dc0a)) are LEMU's `machines/`, not carried. Its code and
+  documentation are `wsh/0422`.
+- LEMU's display front ends (SDL2 window size and zoom, Cocoa, the window title with the guest's
+  screen size: [`409e0e677a`](https://github.com/tenox7/lemu/commit/409e0e677a), [`99a86c071a`](https://github.com/tenox7/lemu/commit/99a86c071a), [`7407805656`](https://github.com/tenox7/lemu/commit/7407805656),
+  [`a384174ab3`](https://github.com/tenox7/lemu/commit/a384174ab3), [`43e82707ef`](https://github.com/tenox7/lemu/commit/43e82707ef)) and `ui/pointer` ([`d6eca19a9b`](https://github.com/tenox7/lemu/commit/d6eca19a9b), for its MCP):
+  PVE's QEMU has no local window.
+- The QEMU commits of step 4 of LEMU's merge of a newer QEMU ([`653966217c`](https://github.com/tenox7/lemu/commit/653966217c), with
+  [`3890e6289d`](https://github.com/tenox7/lemu/commit/3890e6289d)): fixes in `io/`, `net/`, virtio, USB and `whpx` of QEMU's own; they come with a
+  later QEMU and Proxmox's rebase, not by intake.
