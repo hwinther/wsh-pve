@@ -425,9 +425,9 @@ merged; what is left of them is item 2 under "Next".
      qxl and virtio get its VESA driver. `vga16fb` binds with trixie-backports' 7.3.4 kernel
      (640x480x4 right), so the known case is Debian 13's 6.12. SPICE asking for more monitors
      needs a guest agent, and Debian's `spice-vdagent` works through X (GTK 3, X11, XRandR), so it
-     doesn't fit the initramfs: documented, not tested (an agent stub of our own would). The
-     matrix still takes each VBE mode's size from its number until a published package has
-     `wsh/0394`. Lab only (Microsoft media): win31/wfw311 (std VGA) and their `-modern`
+     doesn't fit the initramfs: documented, not tested (an agent stub of our own would). With
+     `wsh/0394` published (pve-qemu-kvm 11.1.3-4+wsh102) a VBE line that disagrees with its mode
+     number fails instead of being a note. Lab only (Microsoft media): win31/wfw311 (std VGA) and their `-modern`
      targets (WINVBE 1024x768x16), Windows 9x and XP with each device's driver, `qxl2`-`qxl4` as
      one device per monitor.
    - Streaming: 2D/3D video and audio in one connection (Moonlight to Sunshine or Wolf), without a

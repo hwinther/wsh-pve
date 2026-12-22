@@ -1401,7 +1401,8 @@ Known:
   a byte the backend refused with `EAGAIN` (pve-qemu `wsh/0394`, qtest `wsh/0395`),
   `DISPTEST.COM` waits up to ten seconds of BIOS ticks for `THRE`, and the harness reads the socket
   as soon as data comes (the logfile only for the lines after the last one the socket gave, at the
-  end of a run). The matrix still takes each VBE mode's size from its number.
+  end of a run). Since pve-qemu-kvm 11.1.3-4+wsh102 (the first package with `wsh/0394`) a VBE line
+  whose size disagrees with its mode number fails the phase; before, it was a note.
 
 Not covered yet: Windows guests (the stored Windows 3.1 and WfW 3.11 disks with std VGA, the
 `-modern` targets with WINVBE at 1024x768x16, Windows 9x and XP) need Microsoft media and run in

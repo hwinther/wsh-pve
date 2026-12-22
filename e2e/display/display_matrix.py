@@ -589,24 +589,23 @@ def expectation(guest, f, boot_size=None):
             return {"size": None, "skip": f"mode info {f.get('info')}"}
         if f.get("set") != "004F":
             return {"size": None, "skip": f"not set: {f.get('set')}"}
-        # The size comes from the VESA mode number, the guest's line only confirms it: QEMU's
-        # chardev logfile, which the harness reads, doubled a byte the socket refused with EAGAIN
-        # (the 16550 sends it again; fixed by pve-qemu's wsh/0394, not yet in the published
-        # package), and DISPTEST.COM up to its tick-based wait gave up on a byte when THRE came
-        # late ("pitch=0228h=01E0", "hh=01E0"), so a damaged line is a note, not a wrong expectation.
+        # The size the VESA mode number gives, which the guest's line has to confirm. Stage 1 and 2
+        # let a damaged line through as a note: QEMU's chardev logfile doubled a byte the socket
+        # refused with EAGAIN and DISPTEST.COM gave up on bytes when THRE came late. With pve-qemu's
+        # wsh/0394 published (11.1.3-4+wsh102) and DISPTEST.COM waiting on BIOS ticks, a line that
+        # disagrees with its mode number is a failure.
         w, h, bpp = VBE_MODES.get(hexint(phase[3:]), (None, None, None))
         rw, rh, rows = hexint(f.get("w")), hexint(f.get("h")), hexint(f.get("rows"))
-        note = None
         if w is None:
             w, h = rw, rh
         elif (rw, rh) != (w, h):
-            note = f"damaged COM1 line (w={f.get('w')} h={f.get('h')}), size from the mode number"
+            return {"size": None, "fail": f"COM1 line says w={f.get('w')} h={f.get('h')}, not {w}x{h} for {phase}"}
         if w and h and (rows is None or rows > h):
             pitch = hexint(f.get("pitch"))
             pitch = pitch if pitch and pitch >= w * bpp else w * bpp
             rows = min(0xFFFF // pitch, h)
         return {"size": (w, h) if w and h else None, "bars": bool(rows), "rows": (0, rows - 1) if rows else None,
-                "skip": None, "note": note}
+                "skip": None}
     if phase.startswith("kms"):
         if f.get("set") != "0":
             return {"size": None, "fail": f"SETCRTC {f.get('set')}"}
