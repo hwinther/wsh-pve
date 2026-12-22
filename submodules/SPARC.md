@@ -308,6 +308,8 @@ maintains the patches.
 | `0387-target-sparc-recognise-the-idle-loops-of-Solaris-2.5` | Solaris 2.6 5/98 and 2.5.1 11/97 (32-bit kernels) spun in `idle()` on sun4u at 100% of a host core: 0071's Solaris 7/8 layout wants an `ldx` of `idle_cpu`. 2.6 lays the loop out as 7 and 8 with an `ld`; 2.5.1 tests `disp_nrunnable` with `tst` through the `disp_t` pointer (CPU + 0x48), branches over `swtch()` to the `ncpus` test after the call and goes back with the load in an annulled delay slot. The translator recognises both and halts at the call as for 7 to 10 (`-trace sparc64_idle_match`: `Solaris 2.6`, `Solaris 2.5.1`) ("Idle, the rest of the lab's sun4u kernels") | ours, after LEMU's SunOS idle (0012) | not in QEMU |
 | `0388-target-sparc-halt-the-CPU-in-Linux-2.4-s-and-2.6-s-i` | Linux 2.4 and 2.6 on one CPU wait for `need_resched` in `cpu_idle()` without calling anything on sun4u, so there is no call to recognise, and spun at 100% of a host core: 2.4.20 (Aurora 1.0) and 2.4.27 (Debian 3.1) test `current->need_resched` (`ldx [%g6 + 0x20]; brz` back, then `schedule()` and `check_pgt_cache()`), 2.6.18 (Debian 4.0) and 2.6.27 (Ubuntu 9.04 CD) `TIF_NEED_RESCHED` with `sparc64_yield()` inlined (on sun4u the `tlb_type` test goes round again). The translator recognises the load by the words round it and halts there at `%pil` 0: 2.4 through `helper_sparc64_idle()` while the word, a long (`SPARC64_IDLE_WORD64`), is 0, as for the BSDs; 2.6 through `helper_sparc64_idle_linux()`, as for 3.2 (`-trace sparc64_idle_match`: `Linux 2.4`, `Linux 2.6.18`, `Linux 2.6.27`, with the load's address). Also fixes `s64_bpr()`, which or-ed the signed high bits of a BPr displacement with the unsigned low ones: a backward branch got a target 16 GB ahead (only NetBSD's forward `brnz` used it before) ("Idle, the rest of the lab's sun4u kernels") | ours, after LEMU's SunOS idle (0012) | not in QEMU |
 | `0389-tests-qtest-test-the-Solaris-2.5.1-2.6-and-Linux-2.4` | qtest `sun4u-idle-test` for 0387-0388: the Solaris 2.6 and 2.5.1 layouts (the function `idle_cpu` points to is copied below 4 GB, as their pointer is 32 bits) with the cases of the others, and the waits of Linux 2.4.20, 2.4.27, 2.6.18 and 2.6.27, whose cases count the halts in the `sparc64_idle` trace as `sun4m-linux-idle-test` does for 2.6.18 on sun4m (skipped without the `log` trace backend); 129 cases, about 100 s | ours | not in QEMU |
+| `0390-hw-audio-sun-dbri-carry-the-ISDN-B-channels` | The B channels carry 64 kbit/s. A pipe on an 8-bit time slot of the TE's or NT's list (cycle 0-7 B1, 8-15 B2) moves 80 octets every 10 ms of virtual time. In memory mode (voice, or data the driver frames) the descriptors are the octets, bit-reversed with the SDP's MSB; in an HDLC mode the chip's HDLC is modelled bit by bit (flags between frames, bit stuffing, its CRC or the driver's with D; on the way in flags, unstuffing, aborts, the CRC checked, frame and CRC into the receive descriptors with the CRC bit when it is bad). Far ends: the loopback plug (TE B1/B2 to the NT's) and the PH-socket, where the exchange activates a B channel (ACT_REQ on channel 1 or 2) and gets DATA_IND every 10 ms and answers with DATA_REQ. The D channel's frame take/deliver code is shared; the audio pipe lookup skips pipes on the TE/NT lists. New state migrates in a subsection ("The DBRI's B channels") | ours, on LEMU's DBRI (0256) | not in QEMU (changes LEMU-origin code, not proposed) |
+| `0391-tests-qtest-test-the-DBRI-s-ISDN-B-channels` | `sun4m-dbri-isdn-test` cases `b-hdlc-loopback` (HDLC frames TE to NT and NT to TE through the loopback plug, LSB and MSB first, with the CRC), `b-transparent-loopback` (160 octets in two 10 ms ticks, then the idle line's ones) and `b-phsock` (the test is the exchange: activates B1, decodes the guest's frame from the DATA_IND octets, echoes them as DATA_REQ and the frame comes back into the receive descriptor; a frame with a bad CRC sets the CRC bit). 13/13 pass; `sun4m-dbri-test` 15/15 still pass | ours | not in QEMU (tests LEMU-origin code, not proposed) |
 
 The ESCC, cg3, SunOS idle, `%fsr` (0026) and CS4231 sound (0028-0029) patches are by Antoni Sawicki, from [LEMU](https://github.com/tenox7/lemu), a QEMU
 fork for vintage machines (GPLv2, like QEMU). LEMU states that its code won't be sent to QEMU, so we
@@ -3013,6 +3015,97 @@ The PROM and Solaris parts ran on a scratch overlay of the stage-1 disk. QEMU wa
   `isdntest`'s D-channel loopback (SunVTS was not on the lab media).
 - qemu-server: an `isdn` option that adds the chardev and the `-global` for a VM (see
   `e2e/isdn/README.md`). VMs use `args` for now.
+
+### The DBRI's B channels (pve-qemu `wsh/0390`-`0391`, 2026-12-22)
+
+Stage 3 of ISDN on the DBRI: calls connect, and the B channels carry data. A call from SunISDN on
+Solaris 2.6 goes through osmo-cc-misdn-endpoint to an Osmo-CC echo peer (`e2e/isdn/cc-echo.py`),
+which answers it and sends the B channel back; `isdns` gets its own file back.
+
+**What the drivers use.** For a 64 kbit/s data call (`isdns -s data64`) Solaris 2.6's `dbri` puts
+B1 on pipes 4 (sends: SDP `0x25484`, HDLC, to the serial side, LSB first; DTS out time slot
+`0x08000001`, 8 bits at cycle 0 after the TE's anchor pipe 1) and 5 (receives: SDP `0x24485`, HDLC;
+DTS in `0x08000000` after pipe 0). For a speech call (`-s voice`) the same pipes are in memory
+mode with MSB (`0x21c84`, `0x20c85`): A-law octets, first bit in bit 7. The driver frames nothing
+itself; it relies on the chip's HDLC. B2 (cycle 8) wasn't seen in a trace; the model takes it as
+the next 8 bits.
+
+**The model (0390).**
+
+- A B channel is a pipe in memory or an HDLC mode on an 8-bit time slot of the TE's or NT's list:
+  cycle 0-7 is B1, 8-15 B2. A 10 ms timer moves 80 octets each way per channel (64 kbit/s) while
+  something is at the far end.
+- Memory mode: the transmit descriptors are the octets (TBC and XCMP per descriptor, EOL at the end
+  of the list); the receive descriptors fill up with them (C, F and the size when full, BRDY). The
+  SDP's MSB reverses each octet. With nothing to send the line carries ones.
+- HDLC modes: the frames of the transmit descriptors (the same take as the D channel's) go out bit
+  by bit with flags between them, bit stuffing and the CRC (CRC-16/X.25; with D the driver's two
+  bytes are sent as they are). On the way in the chip hunts for flags, removes stuffing, drops
+  aborts and frames too long or too short, checks the CRC and puts the frame with its CRC into the
+  receive descriptors, as on the D channel, with the CRC bit set when it is bad. With MSB each octet
+  goes out bit 7 first.
+- The line's octets carry the first bit in bit 0, as mISDN's do, so an exchange's HDLC (or a
+  CLEARMODE RTP peer, which reverses each octet) sees the frames the guest sent.
+- Far ends: with the loopback plug the TE's B1 and B2 are the NT's. On the PH-socket the exchange
+  activates a B channel for a call (ACT_REQ on channel 1 or 2, answered with ACT_IND while the line
+  is up); from then on the chip sends DATA_IND with 80 octets every 10 ms and takes the exchange's
+  DATA_REQ into the receive pipe. osmo-cc-misdn-endpoint clocks its B channel by that: it answers
+  each DATA_IND with a DATA_REQ of the same length. DACT_REQ or a dead line stops it.
+- The D channel's descriptor code is split into `dbri_hdlc_take` (one frame of transmit
+  descriptors) and `dbri_pipe_rx_frame` (a frame into receive descriptors), shared by both kinds of
+  channel. The audio paths' pipe lookup skips memory-mode pipes on the TE and NT lists, so a B pipe
+  is never taken for the codec.
+- The B channels' state (activation, the HDLC queues and decoders, the timer) migrates in a
+  subsection that is sent only while a channel is in use.
+
+**qtest (0391).** `sun4m-dbri-isdn-test` gets `b-hdlc-loopback`, `b-transparent-loopback` and
+`b-phsock` (see the patch table). All 13 cases pass, three runs in a row, and `sun4m-dbri-test`
+still passes 15/15.
+
+**The exchange's side.** `cc-echo.py` listens on 127.0.0.1:4201, where the endpoint looks for its
+Osmo-CC peer. It answers each SETUP with CALL PROCEEDING and CONNECT, picks the first codec of the
+endpoint's SDP offer (CLEARMODE for a data call) and sends every RTP packet back with its own SSRC.
+osmo-cc-misdn-endpoint a021ee4 needs `--jitter-data-target 0.1 --jitter-data-max 0.2`: its data
+defaults (meant as 100 and 200 ms) are read as seconds, so the peer's data waits 100 s in the
+jitter buffer and the line only gets the endpoint's idle 0xff (`Failed to get frame from jitter
+buffer`). The unit in `e2e/isdn/systemd` sets both.
+
+**Guest: SunISDN 1.0.4 on Solaris 2.6, SS-10** (the stage-2 disk and setup, 2026-12-22). The
+endpoint ran as `osmo-cc-misdn-endpoint -s <name> -n -r 0 --jitter-data-target 0.1
+--jitter-data-max 0.2`, `cc-echo.py -v --dump-dir ...` as its peer and the relay with `-v`.
+
+1. `isdns -a 2000 -i isdn_0 -p A -s data64 -t 10 -f /tmp/f` with a 16-byte file:
+
+   ```text
+   [isdns] Received confirm: channel_id [1], channel_rate [64000]
+   [isdns] Received B-channel fd 4
+   [isdns] File transfer in progress ...
+   [isdns] sending 16 bytes
+   [isdns] received: hello-b-channel
+   [isdns] Done.
+   ```
+
+   QEMU's trace: `exchange activates B1: 1`, `TE B1, pipe 4: sends a frame of 16 bytes
+   68656c6c...`, `TE B1, pipe 5: receives a frame of 16 bytes 68656c6c..., CRC good 1`. The echo
+   peer: SETUP from 1001 to 2000, bearer unrestricted digital, CLEARMODE (payload type 96), 106 RTP
+   packets of 160 octets in 2.1 s.
+2. A 1969-byte file (`/etc/remote`): 25 frames of up to 80 bytes each way, all with a good CRC;
+   `isdns` prints the file and `Done.`
+3. `isdns -s voice` (speech, A-law, transparent B1): the call connects and the guest's 16 octets
+   arrive at the echo peer unchanged ("hello-b-channel\n" in its RTP); `isdns` prints the first
+   block it reads, the idle line's 0xff, before they have made the round trip.
+4. Before the jitter options, the same data call timed out: QEMU sent 1985 DATA_IND and got 1986
+   DATA_REQ, all 0xff.
+
+**Not done (later stages).**
+
+- B channels for the NT jack on the PH-socket (the endpoint as a TE), and the NT's B channels with
+  an exchange; only the loopback plug carries them.
+- PPP over the B channel (`ispppd`, stage 4), routing calls between lines or to a SIP peer, and an
+  answering side in the guest (`isdnr`).
+- B2 at cycle 8 is a guess that no trace has confirmed; the HDLC idle interrupts (IBEG/IEND) and
+  the chip's 56 kbit/s rate adaption are not modelled.
+- qemu-server: an `isdn` option for a VM (`args` for now).
 
 ### Sound through PVE (2026-12-19)
 

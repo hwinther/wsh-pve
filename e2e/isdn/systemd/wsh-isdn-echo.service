@@ -1,0 +1,12 @@
+# Osmo-CC echo peer: answers every call the exchanges route to it and
+# sends each call's B channel back. One for all lines (127.0.0.1:4201).
+[Unit]
+Description=ISDN echo peer (Osmo-CC) for the exchanges
+
+[Service]
+ExecStart=/usr/bin/python3 /usr/local/lib/wsh-isdn/cc-echo.py --listen 127.0.0.1:4201
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

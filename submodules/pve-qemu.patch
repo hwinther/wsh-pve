@@ -70,10 +70,10 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index bc240a0..7868076 100644
+index bc240a0..f7ab7c8 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
-@@ -73,3 +73,314 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
+@@ -73,3 +73,316 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
  pve/0060-PVE-backup-vma-reader-fix-verbose-restore-of-disks-b.patch
  pve/0061-PVE-backup-vma-reader-keep-vmstate-data-at-its-offse.patch
  pve/0062-PVE-backup-pbs-process-chunks-in-parallel.patch
@@ -388,6 +388,8 @@ index bc240a0..7868076 100644
 +wsh/0387-target-sparc-recognise-the-idle-loops-of-Solaris-2.5.patch
 +wsh/0388-target-sparc-halt-the-CPU-in-Linux-2.4-s-and-2.6-s-i.patch
 +wsh/0389-tests-qtest-test-the-Solaris-2.5.1-2.6-and-Linux-2.4.patch
++wsh/0390-hw-audio-sun-dbri-carry-the-ISDN-B-channels.patch
++wsh/0391-tests-qtest-test-the-DBRI-s-ISDN-B-channels.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -90018,6 +90020,1452 @@ index 0000000..8880e1d
 +-- 
 +2.45.1.windows.1
 +
+diff --git a/debian/patches/wsh/0390-hw-audio-sun-dbri-carry-the-ISDN-B-channels.patch b/debian/patches/wsh/0390-hw-audio-sun-dbri-carry-the-ISDN-B-channels.patch
+new file mode 100644
+index 0000000..8aec70e
+--- /dev/null
++++ b/debian/patches/wsh/0390-hw-audio-sun-dbri-carry-the-ISDN-B-channels.patch
+@@ -0,0 +1,1020 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] hw/audio/sun-dbri: carry the ISDN B channels
++
++With the D channels up, a call gets as far as CONNECT and then has
++nothing to carry: the B channels moved no data. They now do, at 64
++kbit/s each:
++
++ - A B channel is a pipe on an 8-bit time slot of the TE's or NT's time
++   slot list: cycle 0-7 is B1, 8-15 B2. Solaris' dbri puts B1 on pipe 4
++   (sends) and pipe 5 (receives) at cycle 0, after the TE's anchors.
++ - Every 10 ms of virtual time each live channel moves 80 octets each
++   way.
++ - Memory mode (voice, or data the driver frames itself): the transmit
++   descriptors are the octets, completed with TBC and XCMP as they are
++   used up; receive descriptors fill up (C, F and their size, BRDY).
++   The SDP's MSB reverses each octet. With nothing to send, the line
++   carries ones.
++ - HDLC modes: the chip's HDLC is modelled bit by bit. The frames of the
++   transmit descriptors go out between flags, bit stuffed, with the CRC
++   (or the driver's two bytes with D); on the way in the chip finds the
++   flags, removes the stuffing, drops aborts and runts, checks the CRC
++   and puts each frame with its CRC into the receive descriptors, with
++   the CRC bit set when it is bad. MSB sends bit 7 first.
++ - The line's octets carry the first bit in bit 0, as mISDN's do.
++ - Far ends: the loopback plug joins the TE's B1 and B2 to the NT's. On
++   the PH-socket the exchange activates a B channel (ACT_REQ on channel
++   1 or 2); from then on the chip sends it DATA_IND with 80 octets every
++   tick and takes its DATA_REQ into the receive pipe. DACT_REQ or a dead
++   line stops it.
++
++The D channel's frame code is split into dbri_hdlc_take() and
++dbri_pipe_rx_frame(), which both kinds of channel use. The audio paths'
++pipe lookup skips memory-mode pipes on the TE and NT lists, so a B pipe
++is never taken for the codec. The new state migrates in a subsection
++sent only while a B channel is in use.
++
++With osmo-cc-misdn-endpoint as the exchange and an Osmo-CC peer that
++echoes the B channel, SunISDN 1.0.4 on Solaris 2.6 (SS-10) sends a file
++with `isdns -s data64` and gets it back: HDLC frames on B1 out and in,
++CRC good. A speech call's A-law octets reach the peer unchanged.
++
++Not modelled: the NT's B channels on a PH-socket, the HDLC idle
++interrupts (IBEG/IEND) and rate adaption. B2 at cycle 8 is not
++confirmed by a trace.
++
++Forwarded: no (changes LEMU-origin code, not for QEMU)
++---
++diff --git c/hw/audio/sun-dbri.c i/hw/audio/sun-dbri.c
++index 5cc50f7..fc89928 100644
++--- c/hw/audio/sun-dbri.c
+++++ i/hw/audio/sun-dbri.c
++@@ -26,9 +26,13 @@
++  * the TE to the NT jack). The timers T101-T104 are the driver's, not the
++  * chip's. The D channels carry HDLC frames between the pipes linked to
++  * them and the far end of the line; the chip's HDLC (flags, bit stuffing,
++- * CRC) is modelled at the frame level. Not implemented: the B channels,
++- * the loopbacks of the TE and NT commands, the test commands, D-channel
++- * collisions and non-contiguous time slots. The CS4215 is modelled as far
+++ * CRC) is modelled at the frame level. The B channels carry 64 kbit/s
+++ * between pipes on their 8-bit time slots and the far end: an exchange's
+++ * B channel (once it activates it) or the loopback plug; in an HDLC mode the
+++ * chip's HDLC is modelled bit by bit there, as the far end sees the line's
+++ * octets. Not implemented: the loopbacks of the TE and NT commands, the
+++ * test commands, D-channel collisions, the NT's B channels on an exchange
+++ * line and non-contiguous time slots. The CS4215 is modelled as far
++  * as the format, sample rate, output attenuation, input gain and input
++  * select go.
++  * Recording reads the machine's audiodev input; a backend without input
++@@ -210,6 +214,13 @@ OBJECT_DECLARE_SIMPLE_TYPE(DBRIState, SUN_DBRI)
++ /* Descriptors one frame may span, so a looped list ends */
++ #define DBRI_HDLC_DESCS 64
++ 
+++/* The B channels: 64 kbit/s, moved every 10 ms */
+++#define DBRI_B_CHANS    2
+++#define DBRI_B_TICK_NS  (10 * 1000 * 1000)
+++#define DBRI_B_OCTETS   80
+++/* Line octets of a frame after bit stuffing, with its CRC and two flags */
+++#define DBRI_B_TXQ      (DBRI_HDLC_MAX + DBRI_HDLC_MAX / 4 + 16)
+++
++ /* CS4215 */
++ #define CS4215_CLB      (1 << 2)
++ #define CS4215_DFR_MASK 3
++@@ -252,6 +263,22 @@ typedef struct DBRIPipe {
++     bool have_reported;
++ } DBRIPipe;
++ 
+++/* HDLC as a B channel's far end sees it: octets of the line, first bit 0 */
+++typedef struct DBRIHdlcTx {
+++    uint8_t q[DBRI_B_TXQ];  /* line octets not sent yet */
+++    uint32_t qlen;
+++    uint32_t acc;           /* bits of the next line octet */
+++    uint8_t nacc;
+++    uint8_t ones;           /* ones in a row, for bit stuffing */
+++} DBRIHdlcTx;
+++
+++typedef struct DBRIHdlcRx {
+++    uint8_t frame[DBRI_HDLC_MAX + 2];   /* with its CRC */
+++    uint32_t nbits;         /* bits of the frame so far */
+++    uint8_t ones;           /* ones in a row: 5 then 0 is stuffing, 6 a flag */
+++    bool hunt;              /* after an abort: wait for a flag */
+++} DBRIHdlcRx;
+++
++ /* Which serial interface a pipe's time slot is on */
++ typedef enum DBRIIface {
++     DBRI_IF_NONE,
++@@ -303,6 +330,11 @@ struct DBRIState {
++     bool xnt_ind;         /* ACT_IND sent, DACT_IND not yet */
++     /* HDLC on the D channels: transmit frames the guest queued */
++     QEMUTimer *hdlc_timer;
+++    /* the B channels: [interface - 1][B1, B2] */
+++    QEMUTimer *b_timer;
+++    bool b_active[DBRI_B_CHANS];  /* the exchange activated it */
+++    DBRIHdlcTx b_tx[2][DBRI_B_CHANS];
+++    DBRIHdlcRx b_rx[2][DBRI_B_CHANS];
++ 
++     /* CS4215 */
++     uint8_t ctrl[4];
++@@ -605,6 +637,8 @@ static void dbri_sbri_report(DBRIState *s, bool te)
++ }
++ 
++ static void dbri_hdlc_kick(DBRIState *s);
+++static void dbri_b_kick(DBRIState *s);
+++static void dbri_b_reset(DBRIState *s, int b);
++ 
++ static void dbri_xnt_send(DBRIState *s, uint8_t prim)
++ {
++@@ -616,7 +650,8 @@ static void dbri_xnt_send(DBRIState *s, uint8_t prim)
++ 
++ /*
++  * A B channel's activation, answered on that channel: usable once the line
++- * is (the B channels carry no data yet).
+++ * is. The exchange's mode doesn't matter: the line carries octets either
+++ * way, and the pipe on the B channel's time slot decides what they are.
++  */
++ static void dbri_xnt_send_b(DBRIState *s, uint8_t chan, uint8_t prim,
++                             const uint8_t *data, uint16_t len)
++@@ -683,6 +718,7 @@ static bool dbri_l1_step(DBRIState *s)
++     if (changed) {
++         /* frames held while the line was down may go now */
++         dbri_hdlc_kick(s);
+++        dbri_b_kick(s);
++     }
++     return changed;
++ }
++@@ -813,37 +849,18 @@ static void dbri_hdlc_eol(DBRIState *s, int num)
++ }
++ 
++ /*
++- * A frame arrives on an interface's D channel: into the receive pipe's
++- * descriptors, as many as it takes. Each one is completed (C) with the
++- * bytes it got; the last one also gets F, and the frame's CRC in its last
++- * two bytes (CRC bit clear: the CRC is good).
+++ * A frame with its CRC into a receive pipe's descriptors, as many as it
+++ * takes. Each one is completed (C) with the bytes it got; the last one also
+++ * gets F, and CRC set if the CRC is bad. Returns false if the descriptors
+++ * ran out.
++  */
++-static void dbri_hdlc_rx(DBRIState *s, DBRIIface iface, const uint8_t *data,
++-                         uint32_t len)
+++static bool dbri_pipe_rx_frame(DBRIState *s, int num, const uint8_t *frame,
+++                               uint32_t total, bool crc_bad)
++ {
++-    int num = dbri_d_pipe(s, iface, false);
++-    DBRIPipe *p;
++-    uint8_t frame[DBRI_HDLC_MAX + 2];
++-    uint32_t total = len + 2, off = 0;
+++    DBRIPipe *p = &s->pipes[num];
+++    uint32_t off = 0;
++     int descs = DBRI_HDLC_DESCS;
++ 
++-    if (num < 0 || len > DBRI_HDLC_MAX) {
++-        trace_sun_dbri_hdlc_drop(dbri_iface_name(iface), num, len,
++-                                 num < 0 ? "no receive pipe" : "too long");
++-        return;
++-    }
++-    p = &s->pipes[num];
++-    if (!dbri_d_up(s, iface) || !p->desc) {
++-        trace_sun_dbri_hdlc_drop(dbri_iface_name(iface), num, len,
++-                                 p->desc ? "interface not activated" :
++-                                           "no receive descriptor");
++-        return;
++-    }
++-    memcpy(frame, data, len);
++-    dbri_hdlc_fcs(data, len, frame + len);
++-    trace_sun_dbri_hdlc_rx(dbri_iface_name(iface), num, len,
++-                           len >= 4 ? ldl_be_p(data) : 0);
++-
++     while (off < total && p->desc && descs--) {
++         uint32_t w4 = dbri_ld(s, p->desc + 12);
++         uint32_t ba = dbri_ld(s, p->desc + 4);
++@@ -855,7 +872,7 @@ static void dbri_hdlc_rx(DBRIState *s, DBRIIface iface, const uint8_t *data,
++                          MEMTXATTRS_UNSPECIFIED);
++         off += n;
++         if (off == total) {
++-            status |= DBRI_RD_F;
+++            status |= DBRI_RD_F | (crc_bad ? DBRI_RD_CRC : 0);
++         }
++         dbri_st(s, p->desc, status);
++         if (w4 & DBRI_RD_B) {
++@@ -870,7 +887,37 @@ static void dbri_hdlc_rx(DBRIState *s, DBRIIface iface, const uint8_t *data,
++             dbri_hdlc_eol(s, num);
++         }
++     }
++-    if (off < total) {
+++    return off == total;
+++}
+++
+++/*
+++ * A frame arrives on an interface's D channel: into the receive pipe's
+++ * descriptors, with the CRC the chip checked (good) at the end.
+++ */
+++static void dbri_hdlc_rx(DBRIState *s, DBRIIface iface, const uint8_t *data,
+++                         uint32_t len)
+++{
+++    int num = dbri_d_pipe(s, iface, false);
+++    DBRIPipe *p;
+++    uint8_t frame[DBRI_HDLC_MAX + 2];
+++
+++    if (num < 0 || len > DBRI_HDLC_MAX) {
+++        trace_sun_dbri_hdlc_drop(dbri_iface_name(iface), num, len,
+++                                 num < 0 ? "no receive pipe" : "too long");
+++        return;
+++    }
+++    p = &s->pipes[num];
+++    if (!dbri_d_up(s, iface) || !p->desc) {
+++        trace_sun_dbri_hdlc_drop(dbri_iface_name(iface), num, len,
+++                                 p->desc ? "interface not activated" :
+++                                           "no receive descriptor");
+++        return;
+++    }
+++    memcpy(frame, data, len);
+++    dbri_hdlc_fcs(data, len, frame + len);
+++    trace_sun_dbri_hdlc_rx(dbri_iface_name(iface), num, len,
+++                           len >= 4 ? ldl_be_p(data) : 0);
+++    if (!dbri_pipe_rx_frame(s, num, frame, len + 2, false)) {
++         /* out of descriptors: the rest of the frame is lost */
++         trace_sun_dbri_hdlc_drop(dbri_iface_name(iface), num, len,
++                                  "receive descriptors ran out");
++@@ -899,79 +946,100 @@ static void dbri_hdlc_deliver(DBRIState *s, DBRIIface from,
++ }
++ 
++ /*
++- * Send the frames queued on an interface's D channel. A frame is the
++- * transmit descriptors up to one with F; one whose list ends before that
++- * waits for the driver to add the rest (CDP).
+++ * Take the next frame queued on a transmit pipe in an HDLC mode: the
+++ * transmit descriptors up to one with F, each completed. A frame whose list
+++ * ends before that waits for the driver to add the rest (CDP): returns
+++ * false. *crc_given: the last descriptor had D, so the driver put the CRC
+++ * in the data. *len is 0 and *too_long set for a frame longer than `size`.
++  */
+++static bool dbri_hdlc_take(DBRIState *s, int num, uint8_t *frame,
+++                           uint32_t size, uint32_t *len, bool *crc_given,
+++                           bool *too_long)
+++{
+++    DBRIPipe *p = &s->pipes[num];
+++    uint32_t td = p->desc, w1 = 0, nodes = 0;
+++    bool whole = false;
+++
+++    /* find the end of the frame */
+++    while (td && nodes++ < DBRI_HDLC_DESCS) {
+++        w1 = dbri_ld(s, td);
+++        if (w1 & DBRI_TD_F) {
+++            whole = true;
+++            break;
+++        }
+++        td = dbri_ld(s, td + 8);
+++    }
+++    if (!whole) {
+++        return false;
+++    }
+++    /* take it, completing each descriptor */
+++    *len = 0;
+++    *too_long = false;
+++    td = p->desc;
+++    while (td) {
+++        uint32_t next = dbri_ld(s, td + 8);
+++        uint32_t n;
+++
+++        w1 = dbri_ld(s, td);
+++        n = DBRI_TD_CNT(w1);
+++        trace_sun_dbri_td(td, w1, dbri_ld(s, td + 4), next);
+++        if (*len + n > size) {
+++            *too_long = true;
+++        } else if (n) {
+++            dma_memory_read(dbri_dma_as(s), dbri_ld(s, td + 4),
+++                            frame + *len, n, MEMTXATTRS_UNSPECIFIED);
+++            *len += n;
+++        }
+++        dbri_st(s, td + 12, DBRI_TD_TBC);
+++        if (w1 & DBRI_TD_B) {
+++            dbri_post_chan(s, num, D_INTR_XCMP, 0);
+++        } else if (w1 & DBRI_TD_M) {
+++            dbri_post_chan(s, num, D_INTR_MINT, 0);
+++        }
+++        p->last = next ? 0 : td;
+++        p->desc = next;
+++        p->pos = 0;
+++        if (!next) {
+++            dbri_hdlc_eol(s, num);
+++        }
+++        if (w1 & DBRI_TD_F) {
+++            break;
+++        }
+++        td = next;
+++    }
+++    *crc_given = w1 & DBRI_TD_D;
+++    if (*too_long) {
+++        *len = 0;
+++    }
+++    return true;
+++}
+++
+++/* Send the frames queued on an interface's D channel */
++ static void dbri_hdlc_tx(DBRIState *s, DBRIIface iface)
++ {
++     int num = dbri_d_pipe(s, iface, true);
++-    DBRIPipe *p;
++     uint8_t frame[DBRI_HDLC_MAX];
++     int frames = DBRI_HDLC_DESCS;
+++    uint32_t len;
+++    bool crc_given, too_long;
++ 
++     if (num < 0 || !dbri_d_up(s, iface)) {
++         return;
++     }
++-    p = &s->pipes[num];
++-    while (p->desc && frames--) {
++-        uint32_t td = p->desc, w1 = 0, len = 0, nodes = 0;
++-        bool whole = false, too_long = false;
++-
++-        /* find the end of the frame */
++-        while (td && nodes++ < DBRI_HDLC_DESCS) {
++-            w1 = dbri_ld(s, td);
++-            if (w1 & DBRI_TD_F) {
++-                whole = true;
++-                break;
++-            }
++-            td = dbri_ld(s, td + 8);
++-        }
++-        if (!whole) {
+++    while (s->pipes[num].desc && frames--) {
+++        if (!dbri_hdlc_take(s, num, frame, sizeof(frame), &len, &crc_given,
+++                            &too_long)) {
++             return;
++         }
++-        /* take it, completing each descriptor */
++-        td = p->desc;
++-        while (td) {
++-            uint32_t next = dbri_ld(s, td + 8);
++-            uint32_t n;
++-
++-            w1 = dbri_ld(s, td);
++-            n = DBRI_TD_CNT(w1);
++-            trace_sun_dbri_td(td, w1, dbri_ld(s, td + 4), next);
++-            if (len + n > sizeof(frame)) {
++-                too_long = true;
++-            } else if (n) {
++-                dma_memory_read(dbri_dma_as(s), dbri_ld(s, td + 4),
++-                                frame + len, n, MEMTXATTRS_UNSPECIFIED);
++-                len += n;
++-            }
++-            dbri_st(s, td + 12, DBRI_TD_TBC);
++-            if (w1 & DBRI_TD_B) {
++-                dbri_post_chan(s, num, D_INTR_XCMP, 0);
++-            } else if (w1 & DBRI_TD_M) {
++-                dbri_post_chan(s, num, D_INTR_MINT, 0);
++-            }
++-            p->last = next ? 0 : td;
++-            p->desc = next;
++-            p->pos = 0;
++-            if (!next) {
++-                dbri_hdlc_eol(s, num);
++-            }
++-            if (w1 & DBRI_TD_F) {
++-                break;
++-            }
++-            td = next;
++-        }
++-        /* D: the driver put the CRC in the data, the chip sends it as is */
++-        if ((w1 & DBRI_TD_D) && len >= 2) {
++-            len -= 2;
++-        }
++         if (too_long) {
++             trace_sun_dbri_hdlc_drop(dbri_iface_name(iface), num, len,
++                                      "too long");
++             continue;
++         }
+++        /* D: the driver put the CRC in the data, the chip sends it as is */
+++        if (crc_given && len >= 2) {
+++            len -= 2;
+++        }
++         trace_sun_dbri_hdlc_tx(dbri_iface_name(iface), num, len,
++                                len >= 4 ? ldl_be_p(frame) : 0);
++         dbri_hdlc_deliver(s, iface, frame, len);
++@@ -1000,6 +1068,415 @@ static void dbri_hdlc_kick(DBRIState *s)
++     }
++ }
++ 
+++/* ---- The B channels ---- */
+++
+++/*
+++ * A B channel is an 8-bit time slot on the TE's or NT's time slot list:
+++ * bit 0 of the S/T frame for B1, bit 8 for B2. A pipe on it moves 64
+++ * kbit/s, every DBRI_B_TICK_NS DBRI_B_OCTETS octets. In a memory mode
+++ * (transparent: voice, or data the driver frames itself) the pipe's
+++ * descriptors are the octets; in an HDLC mode the chip frames them: flags
+++ * between frames, bit stuffing and the CRC (or the driver's CRC, D), and on
+++ * the way in it finds the frames, checks their CRC and puts each with its
+++ * CRC into the receive descriptors (CRC set when it is bad), as on the D
+++ * channel. Here that is done bit by bit, as the far end gets the line's
+++ * octets: HDLC sends each octet's bit 0 first (bit 7 with the pipe's MSB),
+++ * and the line's octets carry the first bit in bit 0, as mISDN's do. A
+++ * slot without a pipe sends ones.
+++ *
+++ * Far ends: with the loopback plug, the TE's B1 and B2 are the NT's; on
+++ * the PH-socket, the exchange activates a TE B channel (PH_PRIM_ACT_REQ on
+++ * channel 1 or 2) for a call and the chip then sends it DBRI_B_OCTETS
+++ * octets (PH_PRIM_DATA_IND) each tick; the exchange answers with as many
+++ * (PH_PRIM_DATA_REQ), which go into the receive pipe.
+++ */
+++
+++/* Which B channel a time slot carries, or -1 */
+++static int dbri_slot_b(DBRIPipe *p)
+++{
+++    if (p->length != 8) {
+++        return -1;
+++    }
+++    return p->cycle < 8 ? 0 : p->cycle < 16 ? 1 : -1;
+++}
+++
+++/* The pipe that sends (to_ser) or receives an interface's B channel b */
+++static int dbri_b_pipe(DBRIState *s, DBRIIface iface, int b, bool to_ser)
+++{
+++    int i;
+++
+++    for (i = 0; i < 16; i++) {
+++        DBRIPipe *p = &s->pipes[i];
+++
+++        if ((dbri_pipe_hdlc(p) || D_SDP_MODE(p->sdp) == D_SDP_MEM) &&
+++            !!(p->sdp & D_SDP_TO_SER) == to_ser &&
+++            (to_ser ? p->out_linked : p->in_linked) &&
+++            dbri_slot_b(p) == b && dbri_pipe_iface(s, i) == iface) {
+++            return i;
+++        }
+++    }
+++    return -1;
+++}
+++
+++/* Whether the B channels pass octets, and so the tick runs */
+++static bool dbri_b_live(DBRIState *s)
+++{
+++    if (s->isdn_loopback) {
+++        return dbri_d_up(s, DBRI_IF_TE) && dbri_d_up(s, DBRI_IF_NT);
+++    }
+++    return s->xnt_tss == NT_G3 && dbri_d_up(s, DBRI_IF_TE) &&
+++           (s->b_active[0] || s->b_active[1]);
+++}
+++
+++static void dbri_htx_bit(DBRIHdlcTx *h, int bit)
+++{
+++    h->acc |= bit << h->nacc;
+++    if (++h->nacc == 8) {
+++        if (h->qlen < sizeof(h->q)) {
+++            h->q[h->qlen++] = h->acc;
+++        }
+++        h->acc = 0;
+++        h->nacc = 0;
+++    }
+++}
+++
+++static void dbri_htx_flag(DBRIHdlcTx *h)
+++{
+++    int i;
+++
+++    for (i = 0; i < 8; i++) {
+++        dbri_htx_bit(h, (0x7e >> i) & 1);
+++    }
+++    h->ones = 0;
+++}
+++
+++/* An octet of a frame, its bits in the order they are sent, stuffed */
+++static void dbri_htx_octet(DBRIHdlcTx *h, uint8_t v, bool msb)
+++{
+++    int i;
+++
+++    for (i = 0; i < 8; i++) {
+++        int bit = msb ? (v >> (7 - i)) & 1 : (v >> i) & 1;
+++
+++        dbri_htx_bit(h, bit);
+++        if (!bit) {
+++            h->ones = 0;
+++        } else if (++h->ones == 5) {
+++            dbri_htx_bit(h, 0);
+++            h->ones = 0;
+++        }
+++    }
+++}
+++
+++/* A frame onto the line: flag, the octets, the CRC unless given, flag */
+++static void dbri_htx_frame(DBRIHdlcTx *h, const uint8_t *data, uint32_t len,
+++                           bool crc_given, bool msb)
+++{
+++    uint8_t fcs[2];
+++    uint32_t i;
+++
+++    dbri_htx_flag(h);
+++    for (i = 0; i < len; i++) {
+++        dbri_htx_octet(h, data[i], msb);
+++    }
+++    if (!crc_given) {
+++        dbri_hdlc_fcs(data, len, fcs);
+++        dbri_htx_octet(h, fcs[0], msb);
+++        dbri_htx_octet(h, fcs[1], msb);
+++    }
+++    dbri_htx_flag(h);
+++}
+++
+++/* Up to n octets from a memory-mode transmit pipe's descriptors */
+++static uint32_t dbri_pipe_read(DBRIState *s, int num, uint8_t *out,
+++                               uint32_t n)
+++{
+++    DBRIPipe *p = &s->pipes[num];
+++    uint32_t got = 0;
+++    int descs = DBRI_HDLC_DESCS;
+++
+++    while (got < n && p->desc && descs--) {
+++        uint32_t w1 = dbri_ld(s, p->desc);
+++        uint32_t cnt = DBRI_TD_CNT(w1);
+++        uint32_t k;
+++
+++        if (!p->pos) {
+++            trace_sun_dbri_td(p->desc, w1, dbri_ld(s, p->desc + 4),
+++                              dbri_ld(s, p->desc + 8));
+++            dbri_st(s, p->desc + 12, 0);
+++        }
+++        k = MIN(cnt - MIN(p->pos, cnt), n - got);
+++        if (k) {
+++            dma_memory_read(dbri_dma_as(s), dbri_ld(s, p->desc + 4) + p->pos,
+++                            out + got, k, MEMTXATTRS_UNSPECIFIED);
+++            p->pos += k;
+++            got += k;
+++        }
+++        if (p->pos >= cnt) {
+++            uint32_t next = dbri_ld(s, p->desc + 8);
+++
+++            dbri_st(s, p->desc + 12, DBRI_TD_TBC);
+++            if (w1 & DBRI_TD_B) {
+++                dbri_post_chan(s, num, D_INTR_XCMP, 0);
+++            } else if (w1 & DBRI_TD_M) {
+++                dbri_post_chan(s, num, D_INTR_MINT, 0);
+++            }
+++            p->last = next ? 0 : p->desc;
+++            p->desc = next;
+++            p->pos = 0;
+++            if (!next) {
+++                dbri_hdlc_eol(s, num);
+++            }
+++        }
+++    }
+++    return got;
+++}
+++
+++/* Octets into a memory-mode receive pipe's descriptors; the rest is lost */
+++static void dbri_pipe_write(DBRIState *s, int num, const uint8_t *data,
+++                            uint32_t n)
+++{
+++    DBRIPipe *p = &s->pipes[num];
+++    uint32_t off = 0;
+++    int descs = DBRI_HDLC_DESCS;
+++
+++    while (off < n && p->desc && descs--) {
+++        uint32_t w4 = dbri_ld(s, p->desc + 12);
+++        uint32_t size = DBRI_RD_BCNT(w4);
+++        uint32_t k = MIN(size - MIN(p->pos, size), n - off);
+++
+++        if (k) {
+++            dma_memory_write(dbri_dma_as(s), dbri_ld(s, p->desc + 4) + p->pos,
+++                             data + off, k, MEMTXATTRS_UNSPECIFIED);
+++            p->pos += k;
+++            off += k;
+++        }
+++        if (p->pos >= size) {
+++            uint32_t next = dbri_ld(s, p->desc + 8);
+++
+++            dbri_st(s, p->desc, DBRI_RD_F | DBRI_RD_C | (size << 16));
+++            if (w4 & DBRI_RD_B) {
+++                dbri_post_chan(s, num, D_INTR_BRDY, 0);
+++            } else if (w4 & DBRI_RD_M) {
+++                dbri_post_chan(s, num, D_INTR_MINT, 0);
+++            }
+++            p->last = next ? 0 : p->desc;
+++            p->desc = next;
+++            p->pos = 0;
+++            if (!next) {
+++                dbri_hdlc_eol(s, num);
+++            }
+++        }
+++    }
+++}
+++
+++/* What an interface sends on B channel b for one tick */
+++static void dbri_b_send(DBRIState *s, DBRIIface iface, int b, uint8_t *out,
+++                        uint32_t n)
+++{
+++    int num = dbri_b_pipe(s, iface, b, true);
+++    DBRIHdlcTx *h = &s->b_tx[iface - 1][b];
+++    DBRIPipe *p;
+++    bool msb;
+++    uint32_t i;
+++
+++    if (num < 0) {
+++        memset(out, 0xff, n);
+++        return;
+++    }
+++    p = &s->pipes[num];
+++    msb = p->sdp & D_SDP_MSB;
+++    if (!dbri_pipe_hdlc(p)) {
+++        uint32_t got = dbri_pipe_read(s, num, out, n);
+++
+++        for (i = 0; i < got && msb; i++) {
+++            out[i] = reverse_bits(out[i], 8);
+++        }
+++        memset(out + got, 0xff, n - got);
+++        return;
+++    }
+++    while (h->qlen < n && p->desc) {
+++        uint8_t frame[DBRI_HDLC_MAX];
+++        uint32_t len;
+++        bool crc_given, too_long;
+++
+++        if (!dbri_hdlc_take(s, num, frame, sizeof(frame), &len, &crc_given,
+++                            &too_long)) {
+++            break;
+++        }
+++        if (too_long) {
+++            trace_sun_dbri_b_drop(dbri_iface_name(iface), b + 1, num, len,
+++                                  "too long");
+++            continue;
+++        }
+++        trace_sun_dbri_b_tx(dbri_iface_name(iface), b + 1, num, len,
+++                            len >= 4 ? ldl_be_p(frame) : 0);
+++        dbri_htx_frame(h, frame, len, crc_given, msb);
+++    }
+++    /* between frames the line carries flags */
+++    while (h->qlen < n) {
+++        dbri_htx_flag(h);
+++    }
+++    memcpy(out, h->q, n);
+++    h->qlen -= n;
+++    memmove(h->q, h->q + n, h->qlen);
+++}
+++
+++/* A whole frame came in on B channel b: check its CRC, into the pipe */
+++static void dbri_b_frame(DBRIState *s, DBRIIface iface, int b, int num,
+++                         const uint8_t *frame, uint32_t len)
+++{
+++    uint16_t crc = 0xffff;
+++    uint32_t i;
+++    int k;
+++
+++    for (i = 0; i < len; i++) {
+++        crc ^= frame[i];
+++        for (k = 0; k < 8; k++) {
+++            crc = (crc & 1) ? (crc >> 1) ^ 0x8408 : crc >> 1;
+++        }
+++    }
+++    /* over the data and its CRC, a good frame leaves 0xf0b8 */
+++    trace_sun_dbri_b_rx(dbri_iface_name(iface), b + 1, num, len - 2,
+++                        len >= 6 ? ldl_be_p(frame) : 0, crc == 0xf0b8);
+++    if (!s->pipes[num].desc) {
+++        trace_sun_dbri_b_drop(dbri_iface_name(iface), b + 1, num, len - 2,
+++                              "no receive descriptor");
+++    } else if (!dbri_pipe_rx_frame(s, num, frame, len, crc != 0xf0b8)) {
+++        trace_sun_dbri_b_drop(dbri_iface_name(iface), b + 1, num, len - 2,
+++                              "receive descriptors ran out");
+++    }
+++}
+++
+++/* What an interface receives on B channel b */
+++static void dbri_b_recv(DBRIState *s, DBRIIface iface, int b,
+++                        const uint8_t *data, uint32_t n)
+++{
+++    int num = dbri_b_pipe(s, iface, b, false);
+++    DBRIHdlcRx *h = &s->b_rx[iface - 1][b];
+++    DBRIPipe *p;
+++    bool msb;
+++    uint32_t i;
+++    int k;
+++
+++    if (num < 0) {
+++        return;
+++    }
+++    p = &s->pipes[num];
+++    msb = p->sdp & D_SDP_MSB;
+++    if (!dbri_pipe_hdlc(p)) {
+++        uint8_t buf[ISDN_PHSOCK_MAX];
+++
+++        n = MIN(n, sizeof(buf));
+++        for (i = 0; i < n; i++) {
+++            buf[i] = msb ? reverse_bits(data[i], 8) : data[i];
+++        }
+++        dbri_pipe_write(s, num, buf, n);
+++        return;
+++    }
+++    for (i = 0; i < n; i++) {
+++        for (k = 0; k < 8; k++) {
+++            int bit = (data[i] >> k) & 1;
+++
+++            if (bit) {
+++                if (++h->ones >= 7) {
+++                    /* an abort, or a line of ones: no frame */
+++                    h->hunt = true;
+++                    h->ones = 7;
+++                    continue;
+++                }
+++            } else if (h->ones == 5) {
+++                h->ones = 0;          /* a stuffed zero */
+++                continue;
+++            } else if (h->ones == 6) {
+++                /* a flag: its 0111111 went into the frame */
+++                h->ones = 0;
+++                if (!h->hunt && h->nbits >= 7 + 3 * 8 &&
+++                    (h->nbits - 7) % 8 == 0) {
+++                    dbri_b_frame(s, iface, b, num, h->frame,
+++                                 (h->nbits - 7) / 8);
+++                }
+++                h->nbits = 0;
+++                h->hunt = false;
+++                continue;
+++            } else {
+++                h->ones = 0;
+++            }
+++            if (h->hunt) {
+++                continue;
+++            }
+++            if (h->nbits / 8 >= sizeof(h->frame)) {
+++                h->hunt = true;     /* too long */
+++                continue;
+++            }
+++            if (h->nbits % 8 == 0) {
+++                h->frame[h->nbits / 8] = 0;
+++            }
+++            if (bit) {
+++                h->frame[h->nbits / 8] |= msb ? 0x80 >> (h->nbits % 8) :
+++                                                1 << (h->nbits % 8);
+++            }
+++            h->nbits++;
+++        }
+++    }
+++}
+++
+++static void dbri_b_reset(DBRIState *s, int b)
+++{
+++    memset(&s->b_tx[0][b], 0, sizeof(s->b_tx[0][b]));
+++    memset(&s->b_tx[1][b], 0, sizeof(s->b_tx[1][b]));
+++    memset(&s->b_rx[0][b], 0, sizeof(s->b_rx[0][b]));
+++    memset(&s->b_rx[1][b], 0, sizeof(s->b_rx[1][b]));
+++    s->b_rx[0][b].hunt = true;
+++    s->b_rx[1][b].hunt = true;
+++}
+++
+++/* One tick of the B channels */
+++static void dbri_b_tick(DBRIState *s)
+++{
+++    uint8_t te[DBRI_B_OCTETS], nt[DBRI_B_OCTETS];
+++    int b;
+++
+++    if (!dbri_b_live(s)) {
+++        return;
+++    }
+++    for (b = 0; b < DBRI_B_CHANS; b++) {
+++        if (s->isdn_loopback) {
+++            dbri_b_send(s, DBRI_IF_TE, b, te, sizeof(te));
+++            dbri_b_send(s, DBRI_IF_NT, b, nt, sizeof(nt));
+++            dbri_b_recv(s, DBRI_IF_NT, b, te, sizeof(te));
+++            dbri_b_recv(s, DBRI_IF_TE, b, nt, sizeof(nt));
+++        } else if (s->b_active[b]) {
+++            dbri_b_send(s, DBRI_IF_TE, b, te, sizeof(te));
+++            isdn_phsock_send(&s->phsock, PH_CHAN_B1 + b, PH_PRIM_DATA_IND,
+++                             te, sizeof(te));
+++        }
+++    }
+++    timer_mod(s->b_timer,
+++              qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + DBRI_B_TICK_NS);
+++}
+++
+++static void dbri_b_timer_cb(void *opaque)
+++{
+++    DBRIState *s = opaque;
+++    MemReentrancyGuard *g = &DEVICE(s)->mem_reentrancy_guard;
+++    bool busy = g->engaged_in_io;
+++
+++    /* DMA outside an MMIO access: see dbri_out_callback */
+++    g->engaged_in_io = true;
+++    dbri_b_tick(s);
+++    g->engaged_in_io = busy;
+++}
+++
+++/* The B channels may have come alive: start ticking */
+++static void dbri_b_kick(DBRIState *s)
+++{
+++    if (dbri_b_live(s) && !timer_pending(s->b_timer)) {
+++        timer_mod(s->b_timer,
+++                  qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + DBRI_B_TICK_NS);
+++    }
+++}
+++
++ /* The NT or TE command */
++ static void dbri_ntte_cmd(DBRIState *s, bool te, uint32_t val)
++ {
++@@ -1021,10 +1498,21 @@ static void dbri_phsock_recv(void *opaque, uint8_t chan, uint8_t prim,
++ 
++     switch (prim) {
++     case PH_PRIM_ACT_REQ:
++-        if (chan != PH_CHAN_D) {
++-            dbri_xnt_send_b(s, chan, s->xnt_tss == NT_G3 ? PH_PRIM_ACT_IND :
++-                                                          PH_PRIM_DACT_IND,
+++        if (chan == PH_CHAN_B1 || chan == PH_CHAN_B2) {
+++            int b = chan - PH_CHAN_B1;
+++            bool up = s->xnt_tss == NT_G3;
+++
+++            trace_sun_dbri_b_act(b + 1, up);
+++            if (up && !s->b_active[b]) {
+++                dbri_b_reset(s, b);
+++            }
+++            s->b_active[b] = up;
+++            dbri_xnt_send_b(s, chan, up ? PH_PRIM_ACT_IND : PH_PRIM_DACT_IND,
++                             data, len);
+++            dbri_b_kick(s);
+++            break;
+++        }
+++        if (chan != PH_CHAN_D) {
++             break;
++         }
++         trace_sun_dbri_isdn_line("exchange requests activation");
++@@ -1035,10 +1523,15 @@ static void dbri_phsock_recv(void *opaque, uint8_t chan, uint8_t prim,
++         dbri_l1_kick(s);
++         break;
++     case PH_PRIM_DACT_REQ:
++-        if (chan != PH_CHAN_D) {
+++        if (chan == PH_CHAN_B1 || chan == PH_CHAN_B2) {
+++            trace_sun_dbri_b_act(chan, false);
+++            s->b_active[chan - PH_CHAN_B1] = false;
++             dbri_xnt_send_b(s, chan, PH_PRIM_DACT_IND, NULL, 0);
++             break;
++         }
+++        if (chan != PH_CHAN_D) {
+++            break;
+++        }
++         trace_sun_dbri_isdn_line("exchange requests deactivation");
++         s->xnt_act = false;
++         /* the NT sends INFO 0 (G4) until the TE does too (G1) */
++@@ -1050,8 +1543,19 @@ static void dbri_phsock_recv(void *opaque, uint8_t chan, uint8_t prim,
++         dbri_l1_kick(s);
++         break;
++     case PH_PRIM_DATA_REQ:
+++        if (chan == PH_CHAN_B1 || chan == PH_CHAN_B2) {
+++            /* the exchange's octets on a B channel: the TE receives them */
+++            if (s->b_active[chan - PH_CHAN_B1] && dbri_b_live(s)) {
+++                MemReentrancyGuard *g = &DEVICE(s)->mem_reentrancy_guard;
+++                bool busy = g->engaged_in_io;
+++
+++                g->engaged_in_io = true;
+++                dbri_b_recv(s, DBRI_IF_TE, chan - PH_CHAN_B1, data, len);
+++                g->engaged_in_io = busy;
+++            }
+++            break;
+++        }
++         if (chan != PH_CHAN_D) {
++-            /* B channel data: not carried yet */
++             break;
++         }
++         /* the exchange's NT sends a frame: the TE receives it */
++@@ -1081,6 +1585,8 @@ static void dbri_phsock_event(void *opaque, bool connected)
++     s->xnt_act = false;
++     s->xnt_ind = false;
++     s->xnt_tss = NT_G1;
+++    s->b_active[0] = false;
+++    s->b_active[1] = false;
++     dbri_l1_kick(s);
++ }
++ 
++@@ -1467,7 +1973,9 @@ static DBRIPipe *dbri_find_pipe(DBRIState *s, bool to_ser)
++         DBRIPipe *p = &s->pipes[i];
++ 
++         if (p->desc && D_SDP_MODE(p->sdp) == D_SDP_MEM &&
++-            !!(p->sdp & D_SDP_TO_SER) == to_ser) {
+++            !!(p->sdp & D_SDP_TO_SER) == to_ser &&
+++            !((p->in_linked || p->out_linked) &&
+++              dbri_pipe_iface(s, i) != DBRI_IF_NONE)) {
++             return p;
++         }
++     }
++@@ -1987,6 +2495,11 @@ static void dbri_reset_state(DBRIState *s)
++     timer_del(s->rec_timer);
++     timer_del(s->l1_timer);
++     timer_del(s->hdlc_timer);
+++    timer_del(s->b_timer);
+++    s->b_active[0] = false;
+++    s->b_active[1] = false;
+++    dbri_b_reset(s, 0);
+++    dbri_b_reset(s, 1);
++     if (s->irq_level) {
++         s->irq_level = false;
++         qemu_set_irq(s->irq, 0);
++@@ -2232,6 +2745,74 @@ static const VMStateDescription vmstate_dbri_hdlc = {
++     }
++ };
++ 
+++static const VMStateDescription vmstate_dbri_hdlc_tx = {
+++    .name = "sun-DBRI/hdlc-tx",
+++    .version_id = 1,
+++    .minimum_version_id = 1,
+++    .fields = (const VMStateField[]) {
+++        VMSTATE_UINT8_ARRAY(q, DBRIHdlcTx, DBRI_B_TXQ),
+++        VMSTATE_UINT32(qlen, DBRIHdlcTx),
+++        VMSTATE_UINT32(acc, DBRIHdlcTx),
+++        VMSTATE_UINT8(nacc, DBRIHdlcTx),
+++        VMSTATE_UINT8(ones, DBRIHdlcTx),
+++        VMSTATE_END_OF_LIST()
+++    }
+++};
+++
+++static const VMStateDescription vmstate_dbri_hdlc_rx = {
+++    .name = "sun-DBRI/hdlc-rx",
+++    .version_id = 1,
+++    .minimum_version_id = 1,
+++    .fields = (const VMStateField[]) {
+++        VMSTATE_UINT8_ARRAY(frame, DBRIHdlcRx, DBRI_HDLC_MAX + 2),
+++        VMSTATE_UINT32(nbits, DBRIHdlcRx),
+++        VMSTATE_UINT8(ones, DBRIHdlcRx),
+++        VMSTATE_BOOL(hunt, DBRIHdlcRx),
+++        VMSTATE_END_OF_LIST()
+++    }
+++};
+++
+++static bool dbri_bchan_needed(void *opaque)
+++{
+++    DBRIState *s = opaque;
+++
+++    return s->b_active[0] || s->b_active[1] || timer_pending(s->b_timer);
+++}
+++
+++static int dbri_bchan_post_load(void *opaque, int version_id)
+++{
+++    DBRIState *s = opaque;
+++    int i, b;
+++
+++    for (i = 0; i < 2; i++) {
+++        for (b = 0; b < DBRI_B_CHANS; b++) {
+++            if (s->b_tx[i][b].qlen > DBRI_B_TXQ ||
+++                s->b_tx[i][b].nacc >= 8 ||
+++                s->b_rx[i][b].nbits > 8 * (DBRI_HDLC_MAX + 2)) {
+++                return -EINVAL;
+++            }
+++        }
+++    }
+++    return 0;
+++}
+++
+++static const VMStateDescription vmstate_dbri_bchan = {
+++    .name = "sun-DBRI/bchan",
+++    .version_id = 1,
+++    .minimum_version_id = 1,
+++    .needed = dbri_bchan_needed,
+++    .post_load = dbri_bchan_post_load,
+++    .fields = (const VMStateField[]) {
+++        VMSTATE_BOOL_ARRAY(b_active, DBRIState, DBRI_B_CHANS),
+++        VMSTATE_STRUCT_2DARRAY(b_tx, DBRIState, 2, DBRI_B_CHANS, 1,
+++                               vmstate_dbri_hdlc_tx, DBRIHdlcTx),
+++        VMSTATE_STRUCT_2DARRAY(b_rx, DBRIState, 2, DBRI_B_CHANS, 1,
+++                               vmstate_dbri_hdlc_rx, DBRIHdlcRx),
+++        VMSTATE_TIMER_PTR(b_timer, DBRIState),
+++        VMSTATE_END_OF_LIST()
+++    }
+++};
+++
++ static const VMStateDescription vmstate_dbri = {
++     .name = "sun-DBRI",
++     .version_id = 1,
++@@ -2257,6 +2838,7 @@ static const VMStateDescription vmstate_dbri = {
++     .subsections = (const VMStateDescription * const []) {
++         &vmstate_dbri_isdn,
++         &vmstate_dbri_hdlc,
+++        &vmstate_dbri_bchan,
++         NULL
++     }
++ };
++@@ -2301,6 +2883,7 @@ static void dbri_realize(DeviceState *dev, Error **errp)
++     s->rec_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, dbri_rec_timer_cb, s);
++     s->l1_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, dbri_l1_timer_cb, s);
++     s->hdlc_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, dbri_hdlc_timer_cb, s);
+++    s->b_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, dbri_b_timer_cb, s);
++     if (qemu_chr_fe_backend_connected(&s->isdn_chr)) {
++         if (s->isdn_loopback) {
++             error_setg(errp, "sun-DBRI: 'isdn' and 'isdn-loopback' both plug "
++@@ -2323,6 +2906,7 @@ static void dbri_unrealize(DeviceState *dev)
++     timer_free(s->rec_timer);
++     timer_free(s->l1_timer);
++     timer_free(s->hdlc_timer);
+++    timer_free(s->b_timer);
++ }
++ 
++ static const Property dbri_properties[] = {
++diff --git c/hw/audio/trace-events i/hw/audio/trace-events
++index a31db80..2dacf0c 100644
++--- c/hw/audio/trace-events
+++++ i/hw/audio/trace-events
++@@ -102,6 +102,10 @@ sun_dbri_isdn_line(const char *event) "S/T line: %s"
++ sun_dbri_hdlc_tx(const char *iface, int pipe, uint32_t len, uint32_t head) "%s D channel, pipe %d: sends %u bytes %08x..."
++ sun_dbri_hdlc_rx(const char *iface, int pipe, uint32_t len, uint32_t head) "%s D channel, pipe %d: receives %u bytes %08x..."
++ sun_dbri_hdlc_drop(const char *iface, int pipe, uint32_t len, const char *why) "%s D channel, pipe %d: dropped %u bytes: %s"
+++sun_dbri_b_act(int b, bool up) "exchange activates B%d: %d"
+++sun_dbri_b_tx(const char *iface, int b, int pipe, uint32_t len, uint32_t head) "%s B%d, pipe %d: sends a frame of %u bytes %08x..."
+++sun_dbri_b_rx(const char *iface, int b, int pipe, uint32_t len, uint32_t head, bool crc_ok) "%s B%d, pipe %d: receives a frame of %u bytes %08x..., CRC good %d"
+++sun_dbri_b_drop(const char *iface, int b, int pipe, uint32_t len, const char *why) "%s B%d, pipe %d: dropped a frame of %u bytes: %s"
++ 
++ # isdn-phsock.c
++ isdn_phsock_connected(bool up) "client %d"
+diff --git a/debian/patches/wsh/0391-tests-qtest-test-the-DBRI-s-ISDN-B-channels.patch b/debian/patches/wsh/0391-tests-qtest-test-the-DBRI-s-ISDN-B-channels.patch
+new file mode 100644
+index 0000000..d4cc35c
+--- /dev/null
++++ b/debian/patches/wsh/0391-tests-qtest-test-the-DBRI-s-ISDN-B-channels.patch
+@@ -0,0 +1,414 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test the DBRI's ISDN B channels
++
++sun4m-dbri-isdn-test gets three cases for the B channels, with B1 on the
++pipes Solaris' dbri uses (4 sends, 5 receives on the TE; 6 and 7 on
++the NT here), 8-bit time slots at cycle 0 after the interfaces' anchors:
++
++ - b-hdlc-loopback: through the loopback plug, an HDLC frame from the
++   TE's B1 reaches the NT's receive pipe with its CRC in one 10 ms tick,
++   and one from the NT reaches the TE with both ends' pipes sending and
++   receiving MSB first.
++ - b-transparent-loopback: memory mode, 160 octets in two ticks arrive
++   unchanged, then the idle line's ones.
++ - b-phsock: the test is the exchange. It activates B1, reads the
++   DATA_IND octets (80 every tick), finds the guest's frame in them with
++   its own HDLC decoder, and echoes them as DATA_REQ; the frame comes back
++   into the receive descriptor with its CRC. A frame it encodes with a bad
++   CRC arrives with the CRC bit set.
++
++13/13 pass; sun4m-dbri-test still passes 15/15.
++
++Forwarded: no (tests LEMU-origin code, not proposed)
++---
++diff --git c/tests/qtest/sun4m-dbri-isdn-test.c i/tests/qtest/sun4m-dbri-isdn-test.c
++index 305fddb..6ae346d 100644
++--- c/tests/qtest/sun4m-dbri-isdn-test.c
+++++ i/tests/qtest/sun4m-dbri-isdn-test.c
++@@ -26,6 +26,15 @@
++  * PH-socket, frames travel without it (DATA_IND to the exchange, DATA_REQ
++  * from it).
++  *
+++ * The B channels are the 8-bit time slots at bits 0 (B1) and 8 (B2) of the
+++ * same lists. Every 10 ms the chip moves 80 octets on each: from the
+++ * transmit pipe's descriptors to the far end (the other interface with the
+++ * loopback plug; the exchange, as PH_DATA_IND on channel 1 or 2, once it
+++ * activated the channel) and from the far end into the receive pipe. In an
+++ * HDLC mode the chip frames them on the line, as the far end sees it: flags
+++ * between frames, bit stuffing and the CRC, first bit in bit 0 of an octet;
+++ * it finds the frames on the way in and checks their CRC.
+++ *
++  * SPDX-License-Identifier: GPL-2.0-or-later
++  */
++ 
++@@ -52,11 +61,14 @@
++ #define SDP_TO_SER              0x00001000
++ #define SDP_HDLC                0x00004000
++ #define SDP_HDLC_D              0x00006000
+++#define SDP_MEM                 0x00000000
+++#define SDP_MSB                 0x00000800
++ #define SDP_EOL                 0x00020000
++ #define DTS_VI                  0x00020000
++ #define DTS_VO                  0x00010000
++ #define DTS_INS                 0x00008000
++ #define TS_D                    ((2 << 24) | (17 << 14))    /* 2 bits at 17 */
+++#define TS_B1                   (8 << 24)                   /* 8 bits at 0 */
++ #define CMD_NT                  0xa0000000
++ #define CMD_TE                  0xb0000000
++ #define NTE_IRM_STATUS          0x00008000
++@@ -105,6 +117,7 @@
++ #define RD_F                    0x80000000U
++ #define RD_C                    0x40000000
++ #define RD_B                    0x00008000
+++#define RD_CRC                  0x00000080
++ 
++ /* D-channel pipes */
++ #define P_TE_RX                 0
++@@ -112,6 +125,13 @@
++ #define P_NT_TX                 2
++ #define P_NT_RX                 3
++ 
+++/* B1 pipes, as Solaris numbers them on the TE */
+++#define P_TE_B_TX               4
+++#define P_TE_B_RX               5
+++#define P_NT_B_TX               6
+++#define P_NT_B_RX               7
+++#define B_OCTETS                80
+++
++ /* PH-socket primitives */
++ #define PH_DATA_REQ             0x00
++ #define PH_DATA_IND             0x01
++@@ -776,6 +796,323 @@ static void test_hdlc_phsock(void)
++     rmdir(dir);
++ }
++ 
+++/* ---- The B channels ---- */
+++
+++/* A B1 pipe after an anchor, in `mode`, as Solaris sets it up */
+++static void b_pipe(Isdn *t, int pipe, int anchor, bool to_ser, uint32_t mode)
+++{
+++    uint32_t w[5] = {
+++        CMD_SDP | mode | (to_ser ? SDP_TO_SER : 0) | SDP_EOL | SDP_P |
+++        SDP_C | pipe, 0,
+++    };
+++    int n = 2;
+++
+++    if (to_ser) {
+++        w[n++] = CMD_DTS | DTS_VO | DTS_INS | (anchor << 5) | pipe;
+++        w[n++] = 0;
+++        w[n++] = TS_B1 | anchor;
+++    } else {
+++        w[n++] = CMD_DTS | DTS_VI | DTS_INS | (anchor << 10) | pipe;
+++        w[n++] = TS_B1 | anchor;
+++        w[n++] = 0;
+++    }
+++    run(t, w, n);
+++}
+++
+++/* Hand a B pipe its first descriptor */
+++static void give_b(Isdn *t, int pipe, int n, bool to_ser, uint32_t mode)
+++{
+++    const uint32_t w[] = {
+++        CMD_SDP | mode | (to_ser ? SDP_TO_SER : 0) | SDP_EOL | SDP_P | pipe,
+++        desc_dvma(n),
+++    };
+++
+++    run(t, w, ARRAY_SIZE(w));
+++}
+++
+++/* HDLC on the line: a bit stream, first bit in bit 0 of each octet */
+++typedef struct {
+++    uint8_t *buf;
+++    int nbits, ones;
+++} Bits;
+++
+++static void put_bit(Bits *b, int bit)
+++{
+++    if (b->nbits % 8 == 0) {
+++        b->buf[b->nbits / 8] = 0;
+++    }
+++    b->buf[b->nbits / 8] |= bit << (b->nbits % 8);
+++    b->nbits++;
+++}
+++
+++static void put_flag(Bits *b)
+++{
+++    int i;
+++
+++    for (i = 0; i < 8; i++) {
+++        put_bit(b, (0x7e >> i) & 1);
+++    }
+++    b->ones = 0;
+++}
+++
+++/* A frame (with its CRC) between flags, bit stuffed; flags to fill */
+++static int hdlc_encode(const uint8_t *frame, int len, uint8_t *out, int size)
+++{
+++    Bits b = { .buf = out };
+++    int i, k;
+++
+++    put_flag(&b);
+++    for (i = 0; i < len; i++) {
+++        for (k = 0; k < 8; k++) {
+++            int bit = (frame[i] >> k) & 1;
+++
+++            put_bit(&b, bit);
+++            b.ones = bit ? b.ones + 1 : 0;
+++            if (b.ones == 5) {
+++                put_bit(&b, 0);
+++                b.ones = 0;
+++            }
+++        }
+++    }
+++    while (b.nbits + 8 <= size * 8) {
+++        put_flag(&b);
+++    }
+++    while (b.nbits < size * 8) {
+++        put_bit(&b, 1);     /* then idle: ones */
+++    }
+++    return size;
+++}
+++
+++/* The first frame in a line's octets: its bytes (with the CRC), or -1 */
+++static int hdlc_decode(const uint8_t *line, int n, uint8_t *frame, int size)
+++{
+++    int i, ones = 0, nbits = -1;
+++
+++    for (i = 0; i < n * 8; i++) {
+++        int bit = (line[i / 8] >> (i % 8)) & 1;
+++
+++        if (bit) {
+++            ones++;
+++        } else if (ones == 5) {
+++            ones = 0;
+++            continue;
+++        } else if (ones == 6) {
+++            ones = 0;
+++            if (nbits > 7 + 16) {
+++                g_assert_cmpint((nbits - 7) % 8, ==, 0);
+++                return (nbits - 7) / 8;
+++            }
+++            nbits = 0;
+++            continue;
+++        } else {
+++            ones = 0;
+++        }
+++        if (nbits < 0) {
+++            continue;
+++        }
+++        g_assert_cmpint(nbits / 8, <, size);
+++        if (nbits % 8 == 0) {
+++            frame[nbits / 8] = 0;
+++        }
+++        frame[nbits / 8] |= bit << (nbits % 8);
+++        nbits++;
+++    }
+++    return -1;
+++}
+++
+++/* Loopback plug: HDLC frames on B1, TE to NT and NT to TE */
+++static void test_b_hdlc_loopback(void)
+++{
+++    static const uint8_t check[] = "123456789";
+++    uint8_t want[sizeof(tei_req) + 2], got[9];
+++    Isdn t;
+++
+++    d_loopback(&t);
+++    b_pipe(&t, P_TE_B_TX, P_TE_TX, true, SDP_HDLC_D);
+++    b_pipe(&t, P_TE_B_RX, P_TE_RX, false, SDP_HDLC);
+++    b_pipe(&t, P_NT_B_TX, P_NT_TX, true, SDP_HDLC_D);
+++    b_pipe(&t, P_NT_B_RX, P_NT_RX, false, SDP_HDLC);
+++
+++    /* TE to NT: the frame and its CRC, in one 10 ms tick */
+++    rd(&t, 1, 64, -1);
+++    give_b(&t, P_NT_B_RX, 1, false, SDP_HDLC);
+++    td(&t, 0, tei_req, sizeof(tei_req), true, -1);
+++    give_b(&t, P_TE_B_TX, 0, true, SDP_HDLC_D);
+++    qtest_clock_step(t.qts, 10 * MS);
+++    expect_intr(&t, P_TE_B_TX, INTR_XCMP);
+++    expect_intr(&t, P_TE_B_TX, INTR_EOL);
+++    expect_intr(&t, P_NT_B_RX, INTR_BRDY);
+++    expect_intr(&t, P_NT_B_RX, INTR_EOL);
+++    expect_none(&t);
+++    g_assert_cmphex(qtest_readl(t.qts, desc_pa(0) + 12), ==, TD_TBC);
+++    with_fcs(tei_req, sizeof(tei_req), want);
+++    expect_rd(&t, 1, want, sizeof(want), true);
+++
+++    /* NT to TE, the frame's bits sent MSB first at both ends */
+++    b_pipe(&t, P_NT_B_TX, P_NT_TX, true, SDP_HDLC_D | SDP_MSB);
+++    b_pipe(&t, P_TE_B_RX, P_TE_RX, false, SDP_HDLC | SDP_MSB);
+++    rd(&t, 3, 64, -1);
+++    give_b(&t, P_TE_B_RX, 3, false, SDP_HDLC | SDP_MSB);
+++    td(&t, 2, check, 9, true, -1);
+++    give_b(&t, P_NT_B_TX, 2, true, SDP_HDLC_D | SDP_MSB);
+++    qtest_clock_step(t.qts, 10 * MS);
+++    expect_intr(&t, P_NT_B_TX, INTR_XCMP);
+++    expect_intr(&t, P_NT_B_TX, INTR_EOL);
+++    expect_intr(&t, P_TE_B_RX, INTR_BRDY);
+++    expect_intr(&t, P_TE_B_RX, INTR_EOL);
+++    expect_none(&t);
+++    g_assert_cmphex(qtest_readl(t.qts, desc_pa(3)), ==, RD_F | RD_C | 11 << 16);
+++    qtest_memread(t.qts, buf_pa(3), got, 9);
+++    g_assert_cmpmem(got, 9, check, 9);
+++    qtest_quit(t.qts);
+++}
+++
+++/* Loopback plug: B1 in a memory mode carries the octets as they are */
+++static void test_b_transparent_loopback(void)
+++{
+++    uint8_t data[2 * B_OCTETS], got[2 * B_OCTETS];
+++    Isdn t;
+++    int i;
+++
+++    for (i = 0; i < sizeof(data); i++) {
+++        data[i] = i * 7 + 1;
+++    }
+++    d_loopback(&t);
+++    b_pipe(&t, P_TE_B_TX, P_TE_TX, true, SDP_MEM);
+++    b_pipe(&t, P_NT_B_RX, P_NT_RX, false, SDP_MEM);
+++
+++    /* two ticks' worth, received from the first tick on */
+++    td(&t, 0, data, sizeof(data), true, -1);
+++    give_b(&t, P_TE_B_TX, 0, true, SDP_MEM);
+++    rd(&t, 1, sizeof(data), -1);
+++    give_b(&t, P_NT_B_RX, 1, false, SDP_MEM);
+++    qtest_clock_step(t.qts, 10 * MS);
+++    expect_none(&t);
+++    qtest_clock_step(t.qts, 10 * MS);
+++    expect_intr(&t, P_TE_B_TX, INTR_XCMP);
+++    expect_intr(&t, P_TE_B_TX, INTR_EOL);
+++    expect_intr(&t, P_NT_B_RX, INTR_BRDY);
+++    expect_intr(&t, P_NT_B_RX, INTR_EOL);
+++    expect_none(&t);
+++    g_assert_cmphex(qtest_readl(t.qts, desc_pa(1)), ==,
+++                    RD_F | RD_C | sizeof(data) << 16);
+++    qtest_memread(t.qts, buf_pa(1), got, sizeof(got));
+++    g_assert_cmpmem(got, sizeof(got), data, sizeof(data));
+++
+++    /* nothing more to send: the line carries ones */
+++    rd(&t, 2, B_OCTETS, -1);
+++    give_b(&t, P_NT_B_RX, 2, false, SDP_MEM);
+++    qtest_clock_step(t.qts, 10 * MS);
+++    expect_intr(&t, P_NT_B_RX, INTR_BRDY);
+++    expect_intr(&t, P_NT_B_RX, INTR_EOL);
+++    expect_none(&t);
+++    qtest_memread(t.qts, buf_pa(2), got, B_OCTETS);
+++    for (i = 0; i < B_OCTETS; i++) {
+++        g_assert_cmphex(got[i], ==, 0xff);
+++    }
+++    qtest_quit(t.qts);
+++}
+++
+++/* Read B1 messages until one carries a frame; echo them all back */
+++static int b_echo_frame(Isdn *t, int fd, uint8_t *frame, int size)
+++{
+++    uint8_t m[4 + 256];
+++    int i, len, n;
+++
+++    for (i = 0; i < 10; i++) {
+++        len = ph_read(t, fd, m, sizeof(m));
+++        g_assert_cmpint(m[0], ==, 1);
+++        g_assert_cmphex(m[1], ==, PH_DATA_IND);
+++        g_assert_cmpint(len, ==, B_OCTETS);
+++        m[1] = PH_DATA_REQ;
+++        g_assert_cmpint(send(fd, m, 4 + len, 0), ==, 4 + len);
+++        n = hdlc_decode(m + 4, len, frame, size);
+++        if (n >= 0) {
+++            return n;
+++        }
+++    }
+++    g_assert_not_reached();
+++}
+++
+++/* The TE's B1 to the exchange on the PH-socket: the exchange echoes it */
+++static void test_b_phsock(void)
+++{
+++    g_autofree char *dir = g_dir_make_tmp("dbri-isdn-XXXXXX", NULL);
+++    g_autofree char *path = g_strdup_printf("%s/ph", dir);
+++    g_autofree char *extra = g_strdup_printf(
+++        "-chardev socket,id=isdn0,path=%s,server=on,wait=off "
+++        "-global sun-DBRI.isdn=isdn0", path);
+++    uint8_t m[4 + 256], want[sizeof(tei_req) + 2], frame[64];
+++    Isdn t;
+++    int fd, len;
+++
+++    start(&t, extra);
+++    qtest_writel(t.qts, REG(0), R0_TE);
+++    cmd(&t, CMD_TE | NTE_IRM_SBRI | NTE_IRM_STATUS);
+++    expect(&t, TE_CHAN, F3);
+++    b_pipe(&t, P_TE_B_TX, P_TE_TX, true, SDP_HDLC_D);
+++    b_pipe(&t, P_TE_B_RX, P_TE_RX, false, SDP_HDLC);
+++    fd = unix_connect(path, &error_abort);
+++    settle(&t);
+++
+++    /* the line, then the B channel for a call */
+++    ph_send(fd, PH_ACT_REQ);
+++    len = ph_read(&t, fd, m, sizeof(m));
+++    g_assert_cmphex(m[1], ==, PH_ACT_IND);
+++    qtest_clock_step(t.qts, 20 * MS);
+++    expect(&t, TE_CHAN, F6);
+++    expect(&t, TE_CHAN, F7);
+++    expect_none(&t);
+++    m[0] = 1;
+++    m[1] = PH_ACT_REQ;
+++    stw_he_p(m + 2, 1);
+++    m[4] = 0;
+++    g_assert_cmpint(send(fd, m, 5, 0), ==, 5);
+++    len = ph_read(&t, fd, m, sizeof(m));
+++    g_assert_cmpint(m[0], ==, 1);
+++    g_assert_cmphex(m[1], ==, PH_ACT_IND);
+++
+++    /* the guest's frame goes out on B1, and the echo comes back */
+++    rd(&t, 1, 64, -1);
+++    give_b(&t, P_TE_B_RX, 1, false, SDP_HDLC);
+++    td(&t, 0, tei_req, sizeof(tei_req), true, -1);
+++    give_b(&t, P_TE_B_TX, 0, true, SDP_HDLC_D);
+++    with_fcs(tei_req, sizeof(tei_req), want);
+++    len = b_echo_frame(&t, fd, frame, sizeof(frame));
+++    g_assert_cmpmem(frame, len, want, sizeof(want));
+++    settle(&t);
+++    expect_intr(&t, P_TE_B_TX, INTR_XCMP);
+++    expect_intr(&t, P_TE_B_TX, INTR_EOL);
+++    expect_intr(&t, P_TE_B_RX, INTR_BRDY);
+++    expect_intr(&t, P_TE_B_RX, INTR_EOL);
+++    expect_none(&t);
+++    expect_rd(&t, 1, want, sizeof(want), true);
+++
+++    /* a frame from the exchange with a bad CRC: received, CRC set */
+++    want[sizeof(want) - 1] ^= 0x40;
+++    m[0] = 1;
+++    m[1] = PH_DATA_REQ;
+++    stw_he_p(m + 2, B_OCTETS);
+++    hdlc_encode(want, sizeof(want), m + 4, B_OCTETS);
+++    rd(&t, 2, 64, -1);
+++    give_b(&t, P_TE_B_RX, 2, false, SDP_HDLC);
+++    g_assert_cmpint(send(fd, m, 4 + B_OCTETS, 0), ==, 4 + B_OCTETS);
+++    settle(&t);
+++    expect_intr(&t, P_TE_B_RX, INTR_BRDY);
+++    expect_intr(&t, P_TE_B_RX, INTR_EOL);
+++    expect_none(&t);
+++    g_assert_cmphex(qtest_readl(t.qts, desc_pa(2)), ==,
+++                    RD_F | RD_C | RD_CRC | sizeof(want) << 16);
+++
+++    close(fd);
+++    settle(&t);
+++    expect(&t, TE_CHAN, F3);
+++    expect_none(&t);
+++    qtest_quit(t.qts);
+++    unlink(path);
+++    rmdir(dir);
+++}
+++
++ int main(int argc, char **argv)
++ {
++     g_test_init(&argc, &argv, NULL);
++@@ -790,5 +1127,9 @@ int main(int argc, char **argv)
++     qtest_add_func("/sun4m/dbri-isdn/hdlc-split", test_hdlc_split);
++     qtest_add_func("/sun4m/dbri-isdn/hdlc-hold", test_hdlc_hold);
++     qtest_add_func("/sun4m/dbri-isdn/hdlc-phsock", test_hdlc_phsock);
+++    qtest_add_func("/sun4m/dbri-isdn/b-hdlc-loopback", test_b_hdlc_loopback);
+++    qtest_add_func("/sun4m/dbri-isdn/b-transparent-loopback",
+++                   test_b_transparent_loopback);
+++    qtest_add_func("/sun4m/dbri-isdn/b-phsock", test_b_phsock);
++     return g_test_run();
++ }
 diff --git a/debian/pve-qemu-kvm.lintian-overrides b/debian/pve-qemu-kvm.lintian-overrides
 index 6fb5116..799c744 100644
 --- a/debian/pve-qemu-kvm.lintian-overrides
