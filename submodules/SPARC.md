@@ -9201,8 +9201,25 @@ Tested with the series through 0401 built for `sparc64-softmmu`:
 - `matrix.py`'s `lemu-sun4u` boot cases with this build (`QEMU=` the new binary, the package's
   firmware): `debian13-sun4u-boot`, `debian7-sun4u-boot`, `sol10-sun4u-boot`, `sol9-sun4u-boot` and
   `netbsd111-sun4u-boot` pass (login, checks, power off).
-- Aurora 1.0 CD 1 on sun4u (OpenBIOS, 512 MB, `text` on ttya): past `/sbin/loader` to anaconda's
-  language screen, where it hung before.
+- Aurora 1.0 on sun4u (OpenBIOS, 512 MB, `text` on ttya, Custom install, 440 packages, 1079 MB from
+  CDs 1-3): anaconda installs, the disk boots to `localhost.localdomain login:` (`2.4.20-2.3sparc ...
+  sparc64`), root logs in and runs 32-bit programs (`uname`, `file /bin/ls`, `df`), `poweroff`
+  halts. Before 0400 it hung at `running /sbin/loader`.
+- SuSE 7.3 CD 1 on sun4u (OpenBIOS, `-vga none`): past `Moving into tmpfs... done` to `SuSE
+  installation program v1.2` (linuxrc), where it used to hang; it then waits with the CPU idle and
+  no MMU misses (the install itself was not followed further).
+
+Three things showed on the way, neither from 0400 and both left as they are:
+
+- Linux 2.4.20 and 2.4.14 find no drive on the cmd646's secondary channel (`ide1` is never
+  probed), so the CD has to be on `ide.0` (unit 1) for these installers; with the CD on `ide.1`,
+  as the PVE layout has it, anaconda asks for a CD-ROM type.
+- After a CD change in the installer the 2.4 kernel kept the first disc's size: a package past
+  the end of CD 1's size on CD 2 (`xscreensaver`, 665 MB into a 669 MB disc; CD 1 is 663 MB)
+  "cannot be opened". The run above used a copy of CD 1 padded to CD 2's size. Not checked
+  whether QEMU's ATAPI or the guest is at fault.
+- OpenBIOS stopped with `Unhandled Exception 0x34` at `Trying cdrom:f...` after anaconda's
+  reboot with the CD tray empty (`-boot d`).
 
 ## sparc64: niagara (sun4v)
 
