@@ -9494,8 +9494,20 @@ has nothing to boot; `boot cdrom` there starts the CD. A virtual disk has no rem
 needs a backend): an empty CD-ROM drive (`scsiN: none,media=cdrom`, what `lab.py install` leaves
 after ejecting the DVD) is left off the command line, and a medium put in or taken out while the VM
 runs stays pending until the next start (wsh-pve#798: before, the VM didn't start, `drive property
-not set`). The web UI doesn't offer the machine yet
-(pve-manager unchanged): set `machine: sun4v-ldom` and `net0: vnet=...` through `qm set` or the API.
+not set`).
+
+**pve-manager** (since the PR that follows wsh-pve#798): System → Machine offers `sun4v-ldom
+(logical domain)` for sparc64, and the wizard and the Hardware editors then offer only this profile
+(`PVE.qemu.Architecture.sparc64LdomProfile`, a device category `sparc64:sun4v-ldom` for the buses, NIC
+models, displays, firmware and the CD-ROM and disk slots): disk `scsi0` and CD-ROM `scsi1` (SCSI only,
+up to `scsi15`), `vnet`, `Serial terminal 0` (the default, so `serial0` gets its socket) or none, the
+firmware left at the default (qemu-server's `bios` has no `openbios-sun4v` value; it picks it), 2 CPUs
+and 2048 MB preset (4 and 4096 at most), no guest agent, SCSI controller, audio device, floppy or
+second serial port. Checked on a test node: the wizard's VM (`scsi0` disk, `scsi1: none,media=cdrom`,
+`net0: vnet=...`, `vga: serial0`, `serial0: socket`, `cores: 2`, `memory: 2048`) is accepted by the
+API and `qm showcmd` gives the `sun4v-vdisk`/`sun4v-vnet` devices; sun4u's wizard and Hardware
+editors offer what they did. Before, the Hardware editor offered only IDE for such a VM's disks and
+sun4u's NIC models (#798).
 
 **Measured** (2026-12-19, the lab image, `scenarios/solaris10-install-sparc64.py MACHINE=sun4v-ldom`
 and `sparc64-boot-disk.py`, Solaris 10 1/13 from its DVD, one guest at a time on the lab host):

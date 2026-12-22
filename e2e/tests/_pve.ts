@@ -263,6 +263,15 @@ export async function pveManagerHasSparc64Audio(): Promise<boolean> {
 }
 
 /**
+ * Whether the installed pve-manager offers sparc64's sun4v-ldom machine (its own buses, NIC model, displays
+ * and limits in the wizard and the Hardware editors). TODO: remove with the skip once a pve-manager with it
+ * is published.
+ */
+export async function pveManagerHasSun4vLdom(): Promise<boolean> {
+  return installedHas('/usr/share/pve-manager/js/pvemanagerlib.js', "ldomCategory: 'sparc64:sun4v-ldom'")
+}
+
+/**
  * Whether the installed qemu-server has the GL display of a 3dfx VM (`vga: ...,mesa-display=...`).
  * TODO: remove with the skips once a qemu-server with it is published.
  */
