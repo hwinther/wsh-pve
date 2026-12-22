@@ -1268,6 +1268,62 @@ colour-expanding BLT from video memory by its packed source size instead of its 
 drivers leave at 0 (BeOS fills rectangles that way; QEMU drops such a BLT). qemu-server doesn't set
 it; `args: -global cirrus-vga.colorexpand-packed=on` turns it on.
 
+## How this is tested
+
+`e2e/display/` in the repository, run by the `x86 display matrix` workflow on GitHub-hosted runners
+(weekly, on demand and on pull requests that touch it) against the published packages. Two guests,
+no third-party drivers:
+
+- **DOS**: FreeDOS 1.4's boot floppy (the same pinned zip as the audio matrix) running
+  `DISPTEST.COM`, a small program written for the test (`disptest.asm`, nasm). It draws 16 colour
+  bars in text mode 03h and in mode 13h, asks the video BIOS for its VBE information (`4F00h`) and
+  sets VBE modes 101h (640x480x8), 111h (640x480x16), 114h (800x600x16) and 117h (1024x768x16)
+  through the banked window, drawing the bars into the first bank. It tells the harness on COM1
+  what it set and waits there until the pictures are taken.
+- **Linux**: Debian 13's kernel with a busybox initramfs and `kmstest` (`kmstest.c`, plain DRM
+  ioctls): it loads the device's DRM driver, then sets the connector's preferred mode, 640x480
+  and 1024x768 with a 32-bit dumb buffer and the same bars.
+
+Each picture is checked three ways: QEMU's `screendump` (size and the colour of each bar), a VNC
+client (`rfb.py`: RFB 3.8, Raw and DesktopSize like noVNC, one connection for the whole run, so every
+mode change has to reach it as a new desktop size; the frame has to match the screendump), and on
+the direct QEMU path a SPICE client (`spice_probe.py`, spice-gtk's GLib library as in
+`remote-viewer`): every size the guest set has to appear as the display channel's primary surface.
+Through qemu-server, each x86 `vga:` value is created and checked with `qm showcmd`, and std, cirrus,
+vmware, qxl and virtio start both guests with `qm start`, pictures through the VM's QMP socket (its
+VNC needs a password and its SPICE TLS, so the clients run on the direct path only).
+
+| `vga:` | QEMU device | DOS: text, 13h | DOS: VBE (video BIOS) | Linux DRM driver | Linux KMS modes set |
+|---|---|---|---|---|---|
+| `std` | `VGA` | yes | 3.0, 16 MiB; 101h, 111h, 114h, 117h | `bochs-drm` | 1280x800, 640x480, 1024x768 |
+| `cirrus` | `cirrus-vga` | yes | 3.0, 4 MiB; 101h, 111h, 114h, 117h | `cirrus-qemu` | 1024x768, 640x480 |
+| `vmware` | `vmware-svga` | yes | 3.0, 16 MiB; 101h, 111h, 114h, 117h | `vmwgfx` refuses the device | none (text console) |
+| `qxl`, `qxl2`-`qxl4` | `qxl-vga` (+ SPICE) | yes | 3.0, 16 MiB; 101h, 111h, 114h, 117h | `qxl` | 1024x768, 640x480 |
+| `virtio` | `virtio-vga` (+ SPICE) | yes | 3.0, 8 MiB; 101h, 111h, 114h, 117h | `virtio_gpu` | 1280x800, 640x480, 1024x768 |
+| `virtio-gl` | `virtio-vga-gl` | - | - | - | refused without a render node (`/dev/dri/renderD*`) |
+| `none`, `serial0`-`3` | none (`-nographic`) | - | - | - | - |
+
+Mode 13h is 320x200; QEMU shows it doubled across, 640x400, as a real VGA sends it, and that is
+the size VNC and SPICE clients get. `qxl2`-`qxl4` (two to four monitors) are the same single
+`qxl-vga` (`max_outputs=4`) with more video memory (`-global qxl-vga.ram_size`/`vram_size`); the
+second to fourth monitor needs a guest driver that turns them on, so the matrix only checks their
+command line. On the PVE path, Linux guests use KVM when the runner has `/dev/kvm`, DOS guests TCG.
+
+Known:
+
+- Linux's `vmwgfx` refuses QEMU's `vmware-svga`: "Hardware has no pitchlock" (probe error -38;
+  QEMU's SVGA II offers no `SVGA_CAP_PITCHLOCK`), after warning that it runs on an unsupported
+  hypervisor. The console stays in VGA text mode; X's `vmware` driver and Windows drivers use the
+  device without it. Not fixed: `vga: std` or `virtio` are better choices for Linux guests.
+- Through PVE, the serial socket the harness reads stopped delivering the Linux guest's last lines
+  when the guest powered off right after them (the chardev's logfile had them), so the harness reads
+  the console from the logfile.
+
+Not covered yet: Windows guests (the stored Windows 3.1 and WfW 3.11 disks with std VGA, the
+`-modern` targets with WINVBE at 1024x768x16, Windows 9x and XP) need Microsoft media and run in
+the lab only; older Linux with fbdev drivers (`cirrusfb`, `vesafb`); SPICE and VNC through
+qemu-server's own ticket and password (noVNC through `vncproxy`).
+
 ## Further reading
 
 - Read [about SPARC platform graphics combinations](https://wiki.qemu.org/Documentation/Platforms/SPARC) in QEMU documentation

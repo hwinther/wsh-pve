@@ -1,0 +1,13 @@
+# Build context is the repository root, so send only what the image uses.
+*
+!e2e/display/disptest.asm
+!e2e/display/kmstest.c
+!e2e/display/guest-init.sh
+!e2e/display/build-guests.sh
+!e2e/display/display_matrix.py
+!e2e/display/shots.py
+!e2e/display/rfb.py
+!e2e/display/test_shots.py
+!e2e/sparc/targets_dos.py
+!e2e/sparc/fetch_media.py
+!e2e/display/spice_probe.py
