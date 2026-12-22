@@ -1,0 +1,15 @@
+# osmo-cc-misdn-endpoint as the NT (the exchange) of one ISDN line.
+# Instance = line name; the relay of the same name joins it to QEMU.
+# Point-to-multipoint (no -0), as an ETSI BRI to a terminal usually is.
+[Unit]
+Description=ISDN exchange (osmo-cc-misdn-endpoint, NT) for line %i
+Wants=wsh-isdn-relay@%i.service
+After=wsh-isdn-relay@%i.service
+
+[Service]
+ExecStart=/usr/local/bin/osmo-cc-misdn-endpoint --socket wsh-isdn-%i --nt --realtime 0 --verbose 3,DISDN,DDSS1,DPH
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

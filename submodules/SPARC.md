@@ -302,6 +302,9 @@ maintains the patches.
 | `0380-tests-qtest-test-the-sun4v-ldom-console-without-a-cl` | `sun4v-ldom-test`, the first qtest of the machine (its own small ELF firmware): `console-no-client` for 0376, `ctx0-indexes` for 0379; each fails without its patch | ours | not in QEMU |
 | `0382-hw-audio-sun-dbri-activate-the-ISDN-TE-and-NT-interf` | The DBRI took the TE and NT commands and did nothing with them, so no driver saw an ISDN interface activate. REG0's T and N bits now enable the interfaces, the TE and NT commands' ACT, FACT, IFA, IRM_SBRI and IRM_STATUS act, and SBRI interrupts (channel 32 for the TE, 34 for the NT) report the I.430 activation states (F1, F3-F8; G1-G3) as the drivers decode them. The S/T line steps every 1 ms of virtual time. The TE jack is plugged into nothing (default), the chip's own NT (`isdn-loopback=on`) or an exchange's NT behind a PH-socket (`isdn=<chardev>`, new `hw/audio/isdn-phsock.c`: ACT_REQ, DACT_REQ in; ACT_IND, DACT_IND out). No D or B channel data yet ("ISDN activation on the DBRI") | ours, on LEMU's DBRI (0256) | not in QEMU (changes LEMU-origin code, not proposed) |
 | `0383-tests-qtest-test-the-DBRI-s-ISDN-activation` | `sun4m-dbri-isdn-test` (SS-10): status reports of disabled and enabled interfaces, a TE request with nothing plugged in (stays in F4), FACT, both directions through the loopback plug (F4, G2, F5, F6, G3, F7; G2, F6, G3, F7) and deactivation, and the PH-socket with the test as the exchange (ACT_IND, DACT_REQ/DACT_IND, ACT_REQ, a closed socket). 6/6 pass; `sun4m-dbri-test` 15/15 still pass | ours | not in QEMU (tests LEMU-origin code, not proposed) |
+| `0384-hw-audio-isdn-phsock-document-the-PH-socket-as-osmo` | The PH-socket's primitive numbers, written from memory in 0382, checked against osmo-cc-misdn-endpoint's `ph_socket.h` and `ph_driver.c` (a021ee4): they match. The header now says the length is in host order on UNIX sockets, which end sends which primitive, that CTRL_REQ/IND with BLOCK and UNBLOCK are made up by each end's library and never sent, and that the endpoint is the client of an abstract socket; PH_CTRL_* values added. No change in behaviour ("LAPD on the DBRI's D channel") | ours, on LEMU's DBRI (0256) | not in QEMU (changes LEMU-origin code, not proposed) |
+| `0385-hw-audio-sun-dbri-HDLC-on-the-ISDN-D-channels` | The D channels carry HDLC frames. A pipe in an HDLC mode on a 2-bit time slot of the TE's or NT's list (DTS now records each slot's predecessor, so the list's anchor names the interface) sends whole frames of transmit descriptors once the interface is activated (F7, G3), and receives frames into its receive descriptors with the CRC's two bytes at the end (C, F, count, BRDY; EOL at the end of an HDLC pipe's list). Far ends: the loopback plug (TE to NT and back) or the PH-socket (DATA_IND/DATA_REQ on channel 3, no CRC). A B-channel ACT_REQ/DACT_REQ is now answered on that channel (0382 answered on D). SunISDN 1.0.4 gets TEI 64 and layer 2 up with osmo-cc-misdn-endpoint ("LAPD on the DBRI's D channel") | ours, on LEMU's DBRI (0256) | not in QEMU (changes LEMU-origin code, not proposed) |
+| `0386-tests-qtest-test-HDLC-on-the-DBRI-s-D-channels` | `sun4m-dbri-isdn-test` cases `hdlc-loopback` (both directions with the CRC; the CRC of "123456789" is 0x906e), `hdlc-split` (a frame over two transmit descriptors completed by CDP, into three 4-byte receive descriptors), `hdlc-hold` (queued before activation, sent at F7) and `hdlc-phsock` (the test is the exchange: DATA_IND without the CRC, DATA_REQ into a receive descriptor, frames lost before activation and without a descriptor, a B-channel ACT_REQ answered on channel 1). 10/10 pass | ours | not in QEMU (tests LEMU-origin code, not proposed) |
 
 The ESCC, cg3, SunOS idle, `%fsr` (0026) and CS4231 sound (0028-0029) patches are by Antoni Sawicki, from [LEMU](https://github.com/tenox7/lemu), a QEMU
 fork for vintage machines (GPLv2, like QEMU). LEMU states that its code won't be sent to QEMU, so we
@@ -2816,10 +2819,10 @@ without it. So the SS-10 is the machine for ISDN.
     primitive, a 16-bit length in host order, then data. The exchange sends ACT_REQ (start or allow
     activation) and DACT_REQ (deactivate, the NT goes to G4). The model answers ACT_IND when the line
     reaches G3 and DACT_IND when it drops. When the chardev disconnects, the line goes back to G1.
-    Data primitives are dropped for now.
-- The PH-socket primitive numbers in `include/hw/audio/isdn-phsock.h` are from memory of the osmocom
-  sources. The source sites could not be reached from the lab (bot walls), so they are marked as not
-  yet checked. Check them against the exchange (`osmo-cc-misdn-endpoint`) before stage 2.
+    In 0382 data primitives are dropped; 0385 carries the D channel's.
+- The PH-socket primitive numbers in `include/hw/audio/isdn-phsock.h` were written from memory in
+  0382. They have since been checked against osmo-cc-misdn-endpoint's source and match (0384, see
+  "LAPD on the DBRI's D channel").
 - Traces: `sun_dbri_ntte` (a TE or NT command), `sun_dbri_l1` (a state change, with the INFO
   received), `sun_dbri_sbri` (the interrupt posted), `sun_dbri_isdn_line` (where the jack is plugged),
   and `isdn_phsock_*`.
@@ -2884,11 +2887,129 @@ The runs used a scratch copy of the build disk. A failed run killed QEMU, so the
 
 **Not done (later stages).**
 
-- HDLC on the D channel (LAPD frames to and from the PH-socket), the B channels, the RLB/LLB
-  loopbacks and the TE/NT test modes.
+- HDLC on the D channel (LAPD frames to and from the PH-socket): done in stage 2 (0385). The B
+  channels, the RLB/LLB loopbacks and the TE/NT test modes remain.
 - qemu-server: no `isdn` option yet. A VM uses `args` for now.
-- The exchange: osmo-cc-misdn-endpoint (or a small PH-socket NT) and its call routing are stage 2
-  and later.
+- The exchange: osmo-cc-misdn-endpoint runs in stage 2 (layer 2 only); its call routing is stage 3.
+
+### LAPD on the DBRI's D channel (pve-qemu `wsh/0384`-`0386`, 2026-12-22)
+
+Stage 2 of ISDN on the DBRI: the D channels carry HDLC frames, and SunISDN 1.0.4 brings layer 2 up
+with a real exchange, osmo-cc-misdn-endpoint in NT mode. The B channels carry nothing yet.
+
+**The PH-socket, checked (0384).** osmo-cc-misdn-endpoint's `src/libph_socket/ph_socket.h` and
+`src/isdn/ph_driver.c` (commit a021ee4) agree with the numbers 0382 used: DATA_REQ 0, DATA_IND 1,
+DATA_CNF 2, CTRL_REQ 4, CTRL_IND 5, ACT_REQ 8, ACT_IND 9, DACT_REQ 0xc, DACT_IND 0xd; PH_MODE_TRANS
+0, PH_MODE_HDLC 1. What else the source shows:
+
+- The header is `uint8 channel, uint8 prim, uint16 length`, the length in host order on UNIX
+  sockets (network order on TCP, which QEMU's helper does not speak). Channels 1 and 2 are B1 and
+  B2, 3 is D.
+- The stack sends DATA_REQ (a frame for the line), ACT_REQ and DACT_REQ; the hardware sends
+  DATA_IND (a frame from the line), ACT_IND and DACT_IND. The endpoint's D-channel ACT_REQ carries
+  no mode byte (default: HDLC on D, transparent on B). It makes up its own DATA_CNF and ignores one
+  from the hardware.
+- CTRL_REQ/CTRL_IND with PH_CTRL_UNBLOCK (1) and PH_CTRL_BLOCK (0) are never sent: each end's
+  library makes them up locally when the connection comes or goes (channel 0). The hardware enables
+  its interface while a stack is connected; the stack treats a lost connection as the deactivation
+  of every channel and refuses ACT_REQ while it is down. The other PH_CTRL_* values (loopbacks 4-6,
+  errors 0x10-0x12) are in the header now; the DBRI ignores CTRL_REQ.
+- The endpoint is the client and connects to a Linux abstract socket: `\0` and the name, padded with
+  NULs to the full `sun_path`, every 2 s until it gets through.
+
+**What the drivers use.** Solaris 2.6's `dbri` sets up the TE's D channel on the TE's anchor pipes
+when a stack opens `/dev/isdn/0/te/d`:
+
+| Pipe | SDP | DTS time slot |
+| --- | --- | --- |
+| 1 (TE transmit anchor) | `0x0a7481`: HDLC with D priority (mode 3), to the serial side, EOL interrupt, change reporting | output, 2 bits at bit 17, its own predecessor |
+| 0 (TE receive anchor) | `0x024480`: HDLC (mode 2), from the serial side, EOL interrupt | input, 2 bits at bit 17 |
+
+It gives pipe 0 a list of receive descriptors at once and pipe 1 a transmit descriptor per frame
+(`0x8008a001`: F, 8 bytes, B, idle, one flag). The NT's anchors are 2 (transmit) and 3 (receive).
+
+**The model (0385).**
+
+- DTS records each time slot's predecessor, so a pipe's interface is the anchor its list starts at.
+  A D channel is a pipe in an HDLC mode on a 2-bit time slot of the TE's or NT's list.
+- The chip does HDLC itself, so the model passes whole frames. Sending: the transmit descriptors up
+  to one with F are one frame. It goes once the interface is activated (TE in F7, NT in G3) and the
+  frame is whole; a list that ends before F waits for CDP. Each descriptor gets TBC and the XCMP or
+  MINT interrupt it asks for, and the end of the list posts EOL if SDP asked for it.
+- Receiving: a frame goes into as many receive descriptors as it takes. Each gets C and its byte
+  count, the last one F, and the frame's last two bytes are its CRC (CRC-16/X.25, low byte first;
+  the CRC-error bit 7 stays clear). Solaris takes these frames as they are, so the count includes the
+  CRC as on the chip. A frame without a free descriptor, or before activation, is lost.
+- Far ends: through the loopback plug, the TE's frames arrive on the NT's receive pipe and the NT's
+  on the TE's. On the PH-socket, the TE's frames go to the exchange as DATA_IND on channel 3 without
+  flags or CRC, and the exchange's DATA_REQ frames arrive on the TE's receive pipe.
+- A B-channel ACT_REQ or DACT_REQ is answered on that B channel (ACT_IND while the line is up,
+  else DACT_IND). 0382 answered on channel 3, so osmo-cc-misdn-endpoint never saw its B channel
+  activate and asked again every second.
+- Traces: `sun_dbri_hdlc_tx`, `sun_dbri_hdlc_rx` (interface, pipe, length, first four bytes) and
+  `sun_dbri_hdlc_drop` (why a frame was lost). `sun_dbri_td` now also shows HDLC transmit descriptors.
+- The predecessors and the transmit timer migrate in an optional subsection (`sun-DBRI/hdlc`).
+- Not modelled: D-channel collisions and priority classes (one TE on the bus), the idle interrupts
+  (IBEG, IEND), aborts and bad frames, and the B channels.
+
+**qtest (0386).** `sun4m-dbri-isdn-test` gets `hdlc-loopback`, `hdlc-split`, `hdlc-hold` and
+`hdlc-phsock` (see the patch table). All 10 cases pass, and `sun4m-dbri-test` still passes 15/15. Of the
+48 sparc qtest binaries, 45 pass and 2 are skipped; `qmp-test` fails at `/sparc/qmp/oob` with or
+without these patches (the build of #806 fails it the same way).
+
+**The exchange.** osmo-cc-misdn-endpoint a021ee4 (with libosmo-cc 89bc8f6 and libosmocore 1.11),
+built from source in a Debian 13 LXC container on the test node. Its abstract socket lives in the
+container's network namespace, so a relay in the container (`e2e/isdn/phsock-relay.py`) joins it to
+a path socket in a directory the host and the container share. QEMU on the host connects to that
+path as a client. See `e2e/isdn/README.md` for the setup and the reasons.
+
+**Guest: SunISDN 1.0.4 on Solaris 2.6, SS-10** (Sun's PROM 2.25, the stage-1 disk, 256 MB,
+2026-12-22). The endpoint ran as `osmo-cc-misdn-endpoint -s <name> -n -r 0 -v 1` (NT,
+point-to-multipoint, no layer 1 or 2 hold) with no Osmo-CC peer. `isdntrace -n etsi` ran in the
+guest, and the relay logged every message with `-v`.
+
+1. While idle, the stack leaves the line deactivated (`ISDNSTATUS te=DEACTIVATED`), as an ETSI TE
+   does. The endpoint's `--layer-1-hold 1` didn't activate it either: a point-to-multipoint NT waits
+   for the TE.
+2. A call brings everything up: `isdns -a 2000 -i isdn_0 -p A -s data64 -t 20 -f /tmp/f` (SunISDN's
+   file sender; its `-d` dial-only option is in the usage text but refused).
+3. `isdntrace` in the guest:
+
+   ```text
+   SND PHYSICAL ACTIVATION REQUEST
+   RCV PHYSICAL ACTIVATION INDICATION
+   RCV MANAGEMENT ACTIVATION INDICATION
+   SND UI    c Sapi=63 Tei=127   TEI Mngt: Identity Request   Ai=127 Ri=16863
+   RCV UI    c Sapi=63 Tei=127   TEI Mngt: Identity Assigned  Ai=64  Ri=16863
+   SND SABME c Sapi=0  Tei=64  p/f=1
+   RCV UA    r Sapi=0  Tei=64  p/f=1
+   SND INFO  c Sapi=0  Tei=64  n(r)=0 n(s)=0   SETUP  Bc 88 90, Calling nb 1001, Called nb 2000, sending complete
+   RCV RR    r Sapi=0  Tei=64  n(r)=1
+   RCV INFO  c Sapi=0  Tei=64  n(r)=1 n(s)=0   RELEASE COMPLETE  Cause 81 a9
+   SND RR    r Sapi=0  Tei=64  n(r)=1
+   ```
+
+   and then RR polls both ways every 10 s (T203): layer 2 stays up.
+4. The endpoint's log: `layer 1 becomes active`, `layer 2 becomes active (tei = 64)`, `SETUP
+   INDICATION`, then `REJECT REQUEST`. The release has cause 41 (temporary failure) because no
+   Osmo-CC peer is attached to route the call to; that is stage 3.
+5. `/isdnact status` reports `te=ACTIVATED` after the call. `isdns` reports `get_l4_conn_co:
+   invalid message format` when the call is rejected.
+6. The relay saw the B-channel ACT_REQ on channel 1 answered with ACT_IND on channel 1 and the
+   DACT_REQ at the release with DACT_IND. With 0382's answer on channel 3, the endpoint retried its
+   B channel every second.
+
+The PROM and Solaris parts ran on a scratch overlay of the stage-1 disk. QEMU was the series
+0001-0369 plus these patches (then numbered 0374-0378), built on the lab runner and run by hand on the test node.
+
+**Not done (later stages).**
+
+- The B channels (stage 3: transparent voice; stage 4: HDLC data for PPP), and an Osmo-CC peer to
+  route calls to.
+- The NT side with an external TE (an exchange in TE mode on the DBRI's NT jack) and SunVTS
+  `isdntest`'s D-channel loopback (SunVTS was not on the lab media).
+- qemu-server: an `isdn` option that adds the chardev and the `-global` for a VM (see
+  `e2e/isdn/README.md`). VMs use `args` for now.
 
 ### Sound through PVE (2026-12-19)
 
