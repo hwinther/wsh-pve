@@ -11,6 +11,7 @@ usage: wsh-wolf status [--output-format FORMAT]
        wsh-wolf new-uuid [--force] [--restart] [--output-format FORMAT]
        wsh-wolf add-vm VMID[=NAME]... [--force] [--restart] [--output-format FORMAT]
        wsh-wolf remove-vm VMID... [--restart] [--output-format FORMAT]
+       wsh-wolf names VMID=NAME... [--restart] [--output-format FORMAT]
        wsh-wolf start|stop|restart [--output-format FORMAT]
 
   status    the unit, whether a hand-made Wolf is in the way, whether the package's Wolf runs and
@@ -44,6 +45,11 @@ usage: wsh-wolf status [--output-format FORMAT]
             change immediately and ends open streams
   remove-vm removes the VMs from WOLF_VMIDS (one that isn't listed is only noted); --restart as
             for add-vm (with no VM left, Wolf is stopped and the unit doesn't start it)
+  names     saves each VM's NAME (from its configuration on the node, which this container can't
+            read) for its app's title while its bus can't give one, as add-vm's VMID=NAME does,
+            without changing WOLF_VMIDS or checking a bus. The node's Streaming panel runs it
+            before it adds a VM or starts or restarts Wolf, so a VM that was stopped when Wolf
+            started still gets its name. --restart applies a changed title immediately
   start, stop, restart
             systemctl start, stop or restart wsh-wolf.service (refused while a hand-made Wolf is in
             the way). The unit stays enabled: a stopped Wolf starts again with the container
@@ -802,6 +808,40 @@ def cmd_add_vm(args):
             "restarted": restarted, "restart-needed": needed}
 
 
+def cmd_names(args):
+    """Save VMs' names from the node (their configurations), for the apps of VMs whose bus can't
+    give one: a stopped VM's app then gets its name too. WOLF_VMIDS isn't changed and no bus is
+    checked; a name for a VM that isn't listed is kept for when it is."""
+    specs = [word.partition("=") for word in args.vmid]
+    vm_ids([vmid for vmid, _, _ in specs])
+    wc = wolf_config()
+    names = {}
+    for vmid, sep, name in specs:
+        name = wc.clean_name(name, vmid) if sep else ""
+        if not name:
+            raise Failure(f"VM {vmid}: give a usable name after '='")
+        names[int(vmid)] = name
+    if args.restart:
+        controllable()
+    saved, unchanged = [], []
+    for vmid, name in names.items():
+        try:
+            changed = wc.remember_name(NAME_DIR, vmid, name)
+        except OSError as e:
+            raise Failure(f"VM {vmid}: couldn't save its name: {e}") from e
+        (saved if changed else unchanged).append(vmid)
+    listed, _ = parse_vmids((read_settings() or {}).get("WOLF_VMIDS"))
+    config = read_config()
+    titles = config_titles(config) if isinstance(config, dict) else {}
+    # a listed VM whose app has another title than the saved name gives: Wolf's next start fixes it
+    # (a running VM's title comes from its bus, which gives the same name)
+    stale = [v for v in listed if v in names and titles.get(v) != wc.vm_title(str(v), names[v])]
+    restarted, needed = apply_change(listed, listed, args.restart, name_changed=bool(stale))
+    return {"api-version": API_VERSION, "names": {str(v): n for v, n in names.items()},
+            "saved": saved, "unchanged": unchanged, "stale": stale,
+            "restarted": restarted, "restart-needed": needed}
+
+
 def cmd_remove_vm(args):
     wanted = vm_ids(args.vmid)
     if args.restart:
@@ -910,6 +950,17 @@ def text_vm_change(r):
     return lines
 
 
+def text_names(r):
+    lines = [f"saved the name of VM {v}: {r['names'][str(v)]}" for v in r["saved"]]
+    lines += [f"VM {v}: name {r['names'][str(v)]} already saved" for v in r["unchanged"]]
+    if r["restarted"]:
+        lines.append(f"restarted {UNIT}")
+    elif r["restart-needed"]:
+        lines.append(f"Wolf runs: {RESTART} (or --restart) to use the names (VM "
+                     f"{', '.join(map(str, r['stale']))})")
+    return lines
+
+
 def text_unit(r):
     unit = r["unit"]
     return [f"{UNIT}: {unit['active']}, {unit['enabled']}"] + text_issues(r["issues"])
@@ -934,6 +985,7 @@ COMMANDS = {
     "new-uuid": (cmd_new_uuid, text_change),
     "add-vm": (cmd_add_vm, text_vm_change),
     "remove-vm": (cmd_remove_vm, text_vm_change),
+    "names": (cmd_names, text_names),
     "start": (cmd_unit, text_unit),
     "stop": (cmd_unit, text_unit),
     "restart": (cmd_unit, text_unit),
@@ -967,6 +1019,9 @@ def parser():
     remove = sub.add_parser("remove-vm", parents=[common], help="remove VMs from WOLF_VMIDS")
     remove.add_argument("vmid", nargs="+", metavar="VMID")
     remove.add_argument("--restart", action="store_true")
+    names = sub.add_parser("names", parents=[common], help="save VMs' names from the node")
+    names.add_argument("vmid", nargs="+", metavar="VMID=NAME")
+    names.add_argument("--restart", action="store_true")
     for action in ("start", "stop", "restart"):
         sub.add_parser(action, parents=[common], help=f"systemctl {action} {UNIT}")
     return p
