@@ -1,8 +1,15 @@
 diff --git a/debian/changelog b/debian/changelog
-index 9da9d72..0b03250 100644
+index 9da9d72..430154c 100644
 --- a/debian/changelog
 +++ b/debian/changelog
-@@ -1,10 +1,677 @@
+@@ -1,10 +1,684 @@
++pve-qemu-kvm (11.1.3-4+wsh99) trixie; urgency=medium
++
++  * fix(sparc64): halt the idle loops of Solaris 2.5.1/2.6 and Linux
++    2.4/2.6 on sun4u (#814)
++
++ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Tue, 22 Dec 2026 17:48:19 +0000
++
 +pve-qemu-kvm (11.1.3-4+wsh98) trixie; urgency=medium
 +
 +  * feat(pve-qemu): DBRI ISDN D channel, LAPD up with osmo-cc (#811)
