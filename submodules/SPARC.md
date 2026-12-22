@@ -9391,9 +9391,13 @@ and `sparc64-boot-disk.py`, Solaris 10 1/13 from its DVD, one guest at a time on
 | Boot, 4 CPUs, 4096 MB | `console login:` after 101 s, `Memory size: 4096 Megabytes` |
 | Boot, 4 CPUs, 4608 and 6144 MB | **fails**: the firmware can't claim the kernel's ranges (`Ignoring failed claim for va 1000000 ...`), then `panic: boot_mapin(): No pp for pfnum = 3d62c` (6144) or `MMU miss: no translation for 0` (4608). With OpenBIOS patches 0014 and 0015 (sun4u's fixes for RAM above 4 GB) added to the sun4v build: the same. The machine's author tested 1-4 GB; qemu-server allows 4096 MB at most |
 
-Not done here: the install through PVE (`lab.py install sol10-sun4v-ldom`) needs a published
-package with `wsh/0325`; Solaris 11 (not tried); a qtest (the machine needs an ELF firmware even
-under qtest).
+Through PVE (2026-12-22, `lab.py install sol10-sun4v-ldom --check`, pve-qemu-kvm 11.1.3-4+wsh89,
+qemu-server 9.2.26+wsh6 with the empty CD-ROM fix above): passed in 49.9 min (install 38.2, the
+first boot 8.3, `--check` 2.8), `vnet0` static with its default router; the installed disk also
+boots with 1024 MB and pings the router. Before the fix the first boot failed (wsh-pve#798).
+
+Not done here: Solaris 11 (not tried); a qtest (the machine needs an ELF firmware even under
+qtest).
 
 ## TCI (QEMU's TCG interpreter)
 
