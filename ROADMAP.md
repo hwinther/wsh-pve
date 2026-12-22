@@ -403,14 +403,24 @@ merged; what is left of them is item 2 under "Next".
      client (spice-gtk); through qemu-server `qm showcmd` for every x86 `vga:` value and a real
      `qm start` of both guests. All pass. Found: Linux's `vmwgfx` refuses QEMU's `vmware-svga` (no
      pitchlock capability), so Linux on `vga: vmware` stays in text mode (documented, not fixed).
-     Open: in CI the DOS guest's COM1 output now and then loses or doubles a character right after
-     a VBE mode change (QEMU's chardev logfile shows it too); the matrix tolerates it, the cause
-     (16550 transmit retry with a socket chardev?) is not found yet.
-     Stage 2: VNC and SPICE through qemu-server's ticket/password (noVNC via `vncproxy`); qxl2-4
-     with a guest that turns on the extra monitors; older Linux with fbdev (`cirrusfb`, `vesafb`);
-     ReactOS 0.4.16 (free media, already a lab target) as a Windows-like guest in CI. Lab only
-     (Microsoft media): win31/wfw311 (std VGA) and their `-modern` targets (WINVBE 1024x768x16),
-     Windows 9x and XP with each device's driver.
+     Stage 2 (this PR): through qemu-server the clients come in as the web UI sends them
+     (`pveconsole.py`): VNC through `vncproxy` (websocket) and pveproxy's `vncwebsocket` with the
+     ticket as VNC password (a wrong one refused), SPICE through `spiceproxy` with its
+     remote-viewer settings (proxy, TLS, ticket), for std/cirrus/vmware/qxl/virtio (SPICE: qxl and
+     virtio); `qxl2`-`qxl4` start the Linux guest, which forces 2-4 heads on and shows the bars on
+     each (one buffer per CRTC; one shared buffer makes Linux's `qxl` lay out heads as wide as the
+     buffer and hangs at four), seen by the SPICE client as that many monitors of its display
+     channel, directly and through PVE; `qxl3` with a Windows ostype checked as one device per
+     monitor (`qm showcmd`). fbdev: `cirrusfb`, `uvesafb` (Debian's `v86d`) and `vesafb` (on all
+     five devices, `vga=0x317`) pass; Debian 13's `vga16fb` does not bind after the boot set mode
+     12h (recorded as known). The COM1 damage: QEMU logged a byte the socket refused with `EAGAIN`
+     and again when the 16550 sent it (pve-qemu `wsh/0480`, qtest `wsh/0481`), and `DISPTEST.COM`
+     dropped bytes after a count of `THRE` polls (now BIOS ticks); the harness reads the socket
+     promptly. Stage 3: ReactOS 0.4.16 (free media, already a lab target) as a Windows-like guest
+     in CI (needs the owner's go for the download); SPICE asking for more monitors through
+     `spice-vdagent`. Lab only (Microsoft media): win31/wfw311 (std VGA) and their `-modern`
+     targets (WINVBE 1024x768x16), Windows 9x and XP with each device's driver, `qxl2`-`qxl4` as
+     one device per monitor.
    - Streaming: 2D/3D video and audio in one connection (Moonlight to Sunshine or Wolf), without a
      desktop the VM dies with; keep VNC beside it. The existing `vga: …,server=` path drops VNC,
      uses `-vga` instead of a device, and sets no `XAUTHORITY`. 3dfx goes in stages, sizes are

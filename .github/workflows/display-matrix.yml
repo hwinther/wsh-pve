@@ -6,9 +6,12 @@ name: x86 display matrix
 # (text mode, mode 13h, VBE modes 101h/111h/114h/117h) and a Debian kernel + initramfs setting KMS
 # modes through each device's DRM driver (kmstest), on std, cirrus, vmware, qxl and virtio. Each
 # picture is checked in a QMP screendump and in a VNC frame from one connection kept open for the
-# whole run (Raw + DesktopSize, as noVNC asks). Directly on QEMU and through qemu-server (`vga:`:
-# `qm showcmd` for every x86 value, then a real `qm start` of both guests) on the e2e PVE node. The
-# results table goes to the job summary; the screendumps, VNC frames and logs are the artifact.
+# whole run (Raw + DesktopSize, as noVNC asks) and a SPICE client (spice-gtk). The Linux guest also
+# turns on 2-4 QXL heads and draws through the older fbdev drivers (cirrusfb, uvesafb, vesafb,
+# vga16fb). Directly on QEMU and through qemu-server (`vga:`: `qm showcmd` for every x86 value, then
+# a real `qm start`, with VNC through vncproxy/vncwebsocket and SPICE through spiceproxy, as the web
+# UI connects) on the e2e PVE node. The results table goes to the job summary; the screendumps, VNC
+# frames and logs are the artifact.
 #
 # Not a required check, so the paths filter is fine. Weekly as well, to notice a package update that
 # breaks a device.
@@ -117,6 +120,7 @@ jobs:
             ${{ env.RUN_DIR }}
             !${{ env.RUN_DIR }}/*.img
             !${{ env.RUN_DIR }}/**/*.sock
+            !${{ env.RUN_DIR }}/**/*.vv.json
           retention-days: 14
           if-no-files-found: warn
 
