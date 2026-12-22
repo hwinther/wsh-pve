@@ -289,6 +289,9 @@ maintains the patches.
 | `0367-tests-qtest-cover-FFB-triangle-depth-cueing` | `sun4u-ffb-test` adds `triangle-depth-cue` for the four intervals, interpolated Z, blending and depth rejection. | ours | not proposed yet |
 | `0368-hw-display-ffb-implement-buffer-C-stencil` | FFB2+ stencil comparisons and operations on buffer C's four Y bits, using the 3DRAM-III raw control write documented in the open drivers. The buffer C control latch migrates in an optional subsection. | ours | not proposed yet |
 | `0369-tests-qtest-cover-FFB-buffer-C-stencil` | `sun4u-ffb-test` checks masked comparisons, all six stencil operations across the three stencil and Z outcomes, and the SFB32 Y-only write path. | ours | not proposed yet |
+| `0430-target-sparc-recognise-the-idle-loops-of-Solaris-2.5` | Solaris 2.6 5/98 and 2.5.1 11/97 (32-bit kernels) spun in `idle()` on sun4u at 100% of a host core: 0071's Solaris 7/8 layout wants an `ldx` of `idle_cpu`. 2.6 lays the loop out as 7 and 8 with an `ld`; 2.5.1 tests `disp_nrunnable` with `tst` through the `disp_t` pointer (CPU + 0x48), branches over `swtch()` to the `ncpus` test after the call and goes back with the load in an annulled delay slot. The translator recognises both and halts at the call as for 7 to 10 (`-trace sparc64_idle_match`: `Solaris 2.6`, `Solaris 2.5.1`) ("Idle, the rest of the lab's sun4u kernels") | ours, after LEMU's SunOS idle (0012) | not in QEMU |
+| `0431-target-sparc-halt-the-CPU-in-Linux-2.4-s-and-2.6-s-i` | Linux 2.4 and 2.6 on one CPU wait for `need_resched` in `cpu_idle()` without calling anything on sun4u, so there is no call to recognise, and spun at 100% of a host core: 2.4.20 (Aurora 1.0) and 2.4.27 (Debian 3.1) test `current->need_resched` (`ldx [%g6 + 0x20]; brz` back, then `schedule()` and `check_pgt_cache()`), 2.6.18 (Debian 4.0) and 2.6.28 (Ubuntu 9.04) `TIF_NEED_RESCHED` with `sparc64_yield()` inlined (on sun4u the `tlb_type` test goes round again). The translator recognises the load by the words round it and halts there at `%pil` 0: 2.4 through `helper_sparc64_idle()` while the word, a long (`SPARC64_IDLE_WORD64`), is 0, as for the BSDs; 2.6 through `helper_sparc64_idle_linux()`, as for 3.2 (`-trace sparc64_idle_match`: `Linux 2.4`, `Linux 2.6.18`, `Linux 2.6.28`, with the load's address). Also fixes `s64_bpr()`, which or-ed the signed high bits of a BPr displacement with the unsigned low ones: a backward branch got a target 16 GB ahead (only NetBSD's forward `brnz` used it before) ("Idle, the rest of the lab's sun4u kernels") | ours, after LEMU's SunOS idle (0012) | not in QEMU |
+| `0432-tests-qtest-test-the-Solaris-2.5.1-2.6-and-Linux-2.4` | qtest `sun4u-idle-test` for 0430-0431: the Solaris 2.6 and 2.5.1 layouts (the function `idle_cpu` points to is copied below 4 GB, as their pointer is 32 bits) with the cases of the others, and the waits of Linux 2.4.20, 2.4.27, 2.6.18 and 2.6.28, whose cases count the halts in the `sparc64_idle` trace as `sun4m-linux-idle-test` does for 2.6.18 on sun4m (skipped without the `log` trace backend); 129 cases, about 100 s | ours | not in QEMU |
 
 The ESCC, cg3, SunOS idle, `%fsr` (0026) and CS4231 sound (0028-0029) patches are by Antoni Sawicki, from [LEMU](https://github.com/tenox7/lemu), a QEMU
 fork for vintage machines (GPLv2, like QEMU). LEMU states that its code won't be sent to QEMU, so we
@@ -6435,10 +6438,77 @@ pve-qemu-kvm 11.1.3-4+wsh42 (2026-12-07, lab image, the package's firmware, a co
 the count 36 past the pointer at offset 208), 263 881 halts in the run; host CPU 20.6% over 60 s at the
 shell (21.8% on 2026-11-20), guest clock 62 s over 62.1 s, the awk job 16.4 s (18.6). Nothing new to
 recognise, so no new layout or qtest case: what is left is Tribblix's own work under emulation, as
-before. Not measured: Tribblix with `fmd` on since the 128 KB aggregation cap (the stored disk predates
-the cap and the run that would have set it with `mdb` was stopped), and `idle-halt=off` again. The installer kernels
+before. Not measured then: Tribblix with `fmd` on since the 128 KB aggregation cap (the stored disk predates
+the cap; measured on 2026-12-22, below), and `idle-halt=off` again. The installer kernels
 of NetBSD 9.3 and 11.1 and OpenBSD 8.0's `bsd.rd` (the CDs, `sparc64-boot-cd.py` with the trace) match
 the NetBSD and OpenBSD layouts as well.
+
+**Idle, the rest of the lab's sun4u kernels (pve-qemu `wsh/0430`-`0432`, 2026-12-22).** Every sun4u
+kernel the lab has a disk or a CD for that wasn't measured above, with `-trace sparc64_idle_match` and the
+host CPU at an idle prompt. Four layouts were missing, all in older kernels:
+
+- **Solaris 2.6 and 2.5.1** (the stored `install-sol26-sun4u` and `install-sol251-sun4u` disks,
+  `Generic_105181-05` and `Generic_105428-01`, 32-bit kernels with `PSTATE.AM` set) spun in `idle()`:
+  0071's Solaris 7/8 layout wants an `ldx` of `idle_cpu`. 2.6 is laid out as 7 and 8 with an `ld`; 2.5.1
+  tests `disp_nrunnable` through the `disp_t` pointer with `tst`, branches over `swtch()` to the `ncpus`
+  test after the call and goes back with the load in an annulled delay slot. 0430 recognises both and
+  halts at the call through `helper_sparc64_idle()`, as for 7 to 10.
+- **Linux 2.4** (Aurora 1.0's 2.4.20, Debian 3.1's 2.4.27) and **2.6.18 and 2.6.28** (Debian 4.0, Ubuntu
+  9.04) on one CPU wait for `need_resched` in `cpu_idle()` without calling anything: 2.4 loads
+  `current->need_resched` and branches back to the load, 2.6 tests `TIF_NEED_RESCHED` with
+  `sparc64_yield()` inlined, whose `tlb_type` test on sun4u goes round again. There is no call to halt
+  at, so 0431 recognises the load by the words round it and halts there at `%pil` 0: 2.4 through
+  `helper_sparc64_idle()` with an 8-byte word (`SPARC64_IDLE_WORD64`), 2.6 through
+  `helper_sparc64_idle_linux()` as for 3.2. On one CPU only an interrupt handler makes work, and the
+  next interrupt wakes the CPU at the load. The 2.4 layout needed a fix in `s64_bpr()`, which or-ed the
+  signed high bits of a BPr displacement with the unsigned low ones: a backward `brz` got a target 16 GB
+  ahead (only NetBSD's forward `brnz` had used it).
+- 0432: `sun4u-idle-test` has the six layouts with the cases of the others; the Linux 2.4 and 2.6 waits
+  call nothing, so their cases count the halts in the `sparc64_idle` trace (skipped without the `log`
+  trace backend), as `sun4m-linux-idle-test` does. 129 cases, about 110 s; the new cases fail against
+  the published +wsh91 binary (Solaris rounds go on, 0 Linux halts), `solaris7` passes on both.
+
+Lab build of 0001-0432 (`qemu-system-sparc64` only, Debian 13, no warnings); the Linux 2.4 kernels need
+#807's `wsh/0400` to boot on sun4u, so they ran on that build plus 0400. `sparc64-idle.py` on copies of
+the stored disks, 60 s at the shell; "before" is the published pve-qemu-kvm 11.1.3-4+wsh91 (#807's build
+for Aurora), "with" and "off" the new build without and with `-M sun4u,idle-halt=off`. One QEMU at a time,
+other agents' builds on the host:
+
+| Guest | Matched | Host CPU before / with / off | Clock drift | awk with / off | `sleep 1` x10 | To `login:` with / off |
+| --- | --- | --- | --- | --- | --- | --- |
+| Solaris 2.6 (1024 MB) | `Solaris 2.6`, call at 0x100378f4 | 100.7 / 2.4 / 100.4% | 0.0 s | 5.1 / 5.2 s (5.5 before) | 10.1 s | 70.9 / 69.6 s |
+| Solaris 2.5.1 (1024 MB) | `Solaris 2.5.1`, call at 0x100355ec | not run (no match) / 2.1 / 100.4% | 0.0 s | 6.0 / 6.0 s | 10.1-10.2 s | 53.3 / 52.5 s |
+| Aurora 1.0, Linux 2.4.20 (512 MB) | `Linux 2.4`, load at 0x41a51c | 100.4 / 2.0 / 100.5% | 0.0 s | 8.7 / 8.5 s | 10.2 s | 72.5 / 72.8 s |
+
+The installers, booted from their CDs (`sparc64-boot-cd.py` through `serve`, 512 MB, no disk, #807's
+0400 added), host CPU over 30 s at their first question:
+
+| Installer | Kernel | Loop (sampled PC, `x/i`) | Host CPU before |
+| --- | --- | --- | --- |
+| Debian 3.1 r8 netinst | 2.4.27 | the 2.4 wait with a `b top` after the calls, load at 0x41a530 | 100.5% |
+| Debian 4.0 r9 netinst | 2.6.18 | `ldx [%g6 + 8]; btst 8; be yield`, `ld tlb_type; cmp 3; bne top`, load at 0x418490 | 100.8% |
+| Ubuntu 9.04 server | 2.6.28 | `add %g6, 8, %o1; ldx [%o1]; and 8; brnz out; cmp %g2, 3; bne top`, load at 0x428128 | 100.0% |
+
+"Before" is the build of 0001-0431 as first written (2.4.20's layout only), which matched none of them;
+0431 and 0432 were then extended to these three loops; `sun4u-idle-test` has each of them. The three
+CDs with the final build: not run yet (the lab's guest slot was taken by another job).
+
+Already covered, measured again: Debian 13 installed (Linux 7.0.12; the `Linux` layout, call at
+0x43aa40) 6.2% at the shell with the published +wsh91, clock drift -0.1 s, ten `sleep 1` 10.3 s, awk
+2.4 s, `login:` after 91.5 s (a build ran beside it).
+
+**Tribblix m34 with `fmd` on**, since the ZFS aggregation cap: the stored disk predates the cap, so FMA
+diagnosed `ZFS-8000-FD` from the 1823 ereports of the boot before a cap set at run time with `mdb`
+stopped new ones; the pool was `DEGRADED`, `rcm_daemon` spun at 92% of the guest and QEMU at 101.9%.
+With `set zfs:zfs_vdev_aggregation_limit = 0x20000` in `/etc/system` on a copy of the disk and a reboot
+there were no new ereports; after `zpool clear rpool` and `fmadm acquit` of the old fault the pool was
+`ONLINE` and `fmd` online. Idle at the shell then (published +wsh91, by hand through `serve`, `ctl
+cpu_use 60`): 20.1% over 60 s, 60 745 halts in that minute, the 0042 layout matched (`Solaris idle loop:
+call at 0x10621c8`, register 16, offset 208, count 36). The same as with `fmd` off (20.6%): what is left
+is Tribblix's own work, not its idle loop. `idle-halt=off` wasn't run again for it.
+
+Not tried: Debian 3.0's 2.4.18, the Red Hat 6.x sparc trees on sun4u, OpenBSD 5.8 and 5.9, Solaris 7-10 updates other than the stored
+disks' releases, and more than one CPU (QEMU's sun4u has one).
 
 **Stability** (NetBSD 11.1): 4 boots in a row of the same disk, each a new QEMU process, login,
 `halt -p` (`sparc64-boot-disk.py BOOTS=4`): all passed, `login:` after 56.0, 56.1, 56.0 and 71.4 s,
