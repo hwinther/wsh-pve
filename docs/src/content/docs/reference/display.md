@@ -75,6 +75,8 @@ qm set 120 --vga std,mesa=1,mesa-display=dbus   # 3DFX/Mesa: the D-Bus display w
   node if it has none (`wsh-display-<uid>`, no home, no login shell: dbus-daemon refuses a uid it
   can't look up, whatever the policy says) and an ACL entry `--x` on `/run/wsh-dbus-display`, which
   goes when no running VM names the uid any more. Other VMs' buses still refuse the uid.
+  Without the D-Bus display the uids stay in the VM's configuration, unused, so the VM can
+  switch to another display (such as `vga: serial0`) and back without setting them again.
 - **Without GL** (`display=dbus`) it works with every graphic card that has a picture: `std`,
   `cirrus`, `vmware`, `virtio`, and on sparc `tcx`, `cg3`, `cg6` and `cg14` (SS-5 and the other
   sparc32 machines) and sun4u's `std` and `ati` (the Rage Pro, its keys and pointer going to the Sun
@@ -587,8 +589,10 @@ pct exec <ctid> -- wsh-wolf pair <pin>
 `wsh-wolf pair` waits up to 60 seconds (`--timeout`) for the request and answers it; the client then lists one app
 per VM, `<vmid> <name>` (e.g. `101 win98`). On startup Wolf uses the live D-Bus name if available,
 then the saved name, then the name from the previous app title. With no name available, the
-title is `<vmid>` alone. For a stopped VM, pass the name from `qm config <vmid>` on the node,
-for example `pct exec <ctid> -- wsh-wolf add-vm 101=win98 --restart`.
+title is `<vmid>` alone. The node's Streaming panel passes the names of the node's VMs with the
+D-Bus display (`wsh-wolf names`) before it adds a VM or starts or restarts Wolf, so a VM that is
+stopped then still gets its name. By hand, pass the name from `qm config <vmid>` on the node, for
+example `pct exec <ctid> -- wsh-wolf names 101=win98 --restart` (or with `add-vm 101=win98`).
 Pairings are kept in the container's `/var/lib/wsh-wolf/config.toml`, also when Wolf
 restarts. `wsh-wolf clients` lists the paired clients by their client id (Wolf's, a hash of the
 client's certificate: Moonlight sends no name) and `wsh-wolf unpair <client-id>` removes one (its
@@ -656,6 +660,7 @@ Purging the package removes `/var/lib/wsh-wolf` and `/etc/wsh-wolf`, never the h
 | `wsh-wolf new-uuid [--force] [--restart]` | A new random uuid for a host whose uuid is empty (migrated). Moonlight clients then see a new host and must add it again; Wolf keeps their pairing (the certificates). `--force` replaces a uuid that isn't empty. Wolf takes it when it next starts (`--restart`) |
 | `wsh-wolf add-vm <vmid>[=NAME]... [--force] [--restart]` | Adds the VMs to `WOLF_VMIDS`: only that line of `wsh-wolf.conf` is written again (comments and the other settings kept, the file replaced in one step). Each VM's bus is checked first, as `vms` does: a bus that refuses the container stops it with the `qm set` command, and nothing is changed (`--force` adds it anyway). A stopped VM's app waits for its bus. Supply `=NAME` to save a name for use when the bus can't give one, including for an already listed VM. `--restart` applies app changes immediately and ends open streams |
 | `wsh-wolf remove-vm <vmid>... [--restart]` | Removes the VMs from `WOLF_VMIDS` (one that isn't listed is only noted); `--restart` as for `add-vm` (with no VM left, Wolf stops and the unit doesn't start it) |
+| `wsh-wolf names <vmid>=NAME... [--restart]` | Saves each VM's name (from `qm config` on the node: the container can't read it) for its app's title while its bus can't give one, as `add-vm <vmid>=NAME` does, without changing `WOLF_VMIDS` or checking a bus. The node's Streaming panel runs it before it adds a VM or starts or restarts Wolf. `--restart` restarts Wolf when a listed VM's app has another title |
 | `wsh-wolf start`, `stop`, `restart` | `systemctl start`, `stop` or `restart wsh-wolf.service`, refused while a hand-made Wolf is in the way. The unit stays enabled, so a stopped Wolf starts again with the container |
 
 `--output-format json` (or `json-pretty`) prints one JSON object, the form the node's Streaming
@@ -719,7 +724,10 @@ uid) or `unknown`. `name` can come from the bus, the saved name or the previous 
 "log"}`. `add-vm`: `{"vmids", "added", "unchanged", "vms", "restarted", "restart-needed"}`, with
 `vmids` the new `WOLF_VMIDS`, `unchanged` the VMs that were listed already, and `vms` the added VMs
 as `vms` lists them (a VM that isn't running has `bus` `missing`). `remove-vm`: `{"vmids",
-"removed", "unchanged", "restarted", "restart-needed"}` (`unchanged`: not listed). `start`, `stop`
+"removed", "unchanged", "restarted", "restart-needed"}` (`unchanged`: not listed). `names`:
+`{"names", "saved", "unchanged", "stale", "restarted", "restart-needed"}`, with `names` the names
+by VM id, `saved` the VMs whose saved name changed and `stale` the listed VMs whose app has
+another title until Wolf starts again. `start`, `stop`
 and `restart`: `{"action", "unit", "vmids", "issues"}`, `unit` as in `status`. `wsh-wolf --help` and `man wsh-wolf` have the rest.
 
 **NVIDIA GPU: NVENC.** Add the GPU's devices and NVIDIA's libraries of the node's driver version
@@ -914,8 +922,8 @@ that manage Wolf, below).
 | Call | What it does |
 | --- | --- |
 | `GET containers/<ctid>/wolf` | What the container's `wsh-wolf status --output-format json` says |
-| `POST containers/<ctid>/wolf` (`action`: `start`, `stop`, `restart`) | `wsh-wolf <action>`, as a task |
-| `POST containers/<ctid>/vms` (`vmid`) | `wsh-wolf add-vm <vmid> --restart`, as a task. The VM must be on the node, not a template, with the D-Bus display (now or after its pending changes) |
+| `POST containers/<ctid>/wolf` (`action`: `start`, `stop`, `restart`) | `wsh-wolf <action>`, as a task; `start` and `restart` run `wsh-wolf names` first with the names of the node's VMs with the D-Bus display (a container whose wsh-wolf has no `names` only gets a line in the task's log) |
+| `POST containers/<ctid>/vms` (`vmid`) | `wsh-wolf names` as for `start`, then `wsh-wolf add-vm <vmid> --restart`, as a task. The VM must be on the node, not a template, with the D-Bus display (now or after its pending changes) |
 | `DELETE containers/<ctid>/vms/<vmid>` | `wsh-wolf remove-vm <vmid> --restart`, as a task (also for a VM that is gone) |
 
 The container must be a running streaming container of the node; `status` has `can-manage`, true
