@@ -1,6 +1,6 @@
 # An ISDN exchange for the DBRI
 
-The DBRI of the SPARCstation 10 has an ISDN S/T interface (pve-qemu `wsh/0382`-`0388`). Its TE jack
+The DBRI of the SPARCstation 10 has an ISDN S/T interface (pve-qemu `wsh/0382`-`0386` and `0390`-`0391`). Its TE jack
 can be plugged into an exchange: [osmo-cc-misdn-endpoint](https://gitea.osmocom.org/cc/osmo-cc-misdn-endpoint)
 in NT mode, reached over Osmocom's PH-socket. This directory has what it takes to run that exchange
 next to Proxmox VE and join it to a VM. The results and the model are in `submodules/SPARC.md`
