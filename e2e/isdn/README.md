@@ -1,6 +1,6 @@
 # An ISDN exchange for the DBRI
 
-The DBRI of the SPARCstation 10 has an ISDN S/T interface (pve-qemu `wsh/0382`-`0386` and `0390`-`0391`). Its TE jack
+The DBRI of the SPARCstation 10 has an ISDN S/T interface (pve-qemu `wsh/0382`-`0386`, `0390`-`0391` and `0490`-`0491`). Its TE jack
 can be plugged into an exchange: [osmo-cc-misdn-endpoint](https://gitea.osmocom.org/cc/osmo-cc-misdn-endpoint)
 in NT mode, reached over Osmocom's PH-socket. This directory has what it takes to run that exchange
 next to Proxmox VE and join it to a VM. The results and the model are in `submodules/SPARC.md`
@@ -26,8 +26,16 @@ routing between lines yet: every call goes to the echo peer.
   container, root is uid 100000 on the host. A socket that host root creates can only be opened by
   the container if the socket file is world-writable. A socket the container creates can be opened by
   host root. So the relay owns the socket file (mode 0600) and QEMU connects to it.
-- The relay only copies bytes. With `-v` it also logs each message and decodes LAPD. It uses only
-  the Python standard library.
+- The relay copies bytes, with one addition: the TEI audit below. With `-v` it also logs each
+  message and decodes LAPD. It uses only the Python standard library.
+- **TEI audit.** A terminal keeps its automatic TEI (64-126) while the line is down, as Q.921 says.
+  A restarted endpoint has no layer 2 for it and ignores the terminal's SABME (libmisdn creates a
+  layer 2 on SABME only for fixed TEIs), so the first call after a restart used to fail. A real
+  network audits its TEIs after a restart; the endpoint doesn't, so the relay does: each time an
+  endpoint connects, it brings the line up (ACT_REQ), waits 0.2 s, sends Identity remove for all
+  TEIs (Ai 127) twice, and takes the line down again. Only then does it pass the endpoint's
+  messages on (any it sent meanwhile are held). If no terminal answers within 2 s, it gives up
+  quietly. `--no-tei-audit` turns it off.
 
 ```text
  host (PVE)                                 | exchange container (unprivileged)
@@ -121,8 +129,9 @@ cat /tmp/trace.txt
 ```
 
 An ETSI terminal brings the line up for a call, not while it is idle. So nothing happens on the
-line until something dials. The first call after the exchange restarts may fail with
-`get_l4_conn_co: invalid message format` while layer 2 comes back; the next one goes through.
+line until something dials, except the relay's TEI audit when the exchange starts: the trace shows
+the line come up, two `Identity Remove Ai=127` and the line go down. The next call then asks for a
+TEI (`Identity Request`) before its SABME.
 
 ## Calls and the B channels
 
@@ -151,6 +160,37 @@ The pieces on the way, with their logs:
   RTP packets and octets it echoed. With `--dump-dir` it writes each call's octets to `call-<n>.raw`
   as RTP carries them: CLEARMODE has each octet's first bit in bit 7, so an HDLC flag is still 0x7e.
 
+A second call while the first is up gets B2 (`channel_id [2]`; the DBRI's trace says `TE B2,
+pipe 6` and `pipe 7`, and the relay `channel 2`).
+
 `isdns -s voice` makes a speech call: the guest's B1 pipes are transparent (memory mode) and the
-octets are A-law. They come back too, but `isdns` prints the first block it reads, the idle line's
-0xff, before its own octets have made the round trip.
+octets are A-law. It sends its file in 80-byte blocks and prints each block it reads back, so a
+tone sent as the file can be measured on the way back. `alaw_tone.py` makes the tone and measures
+it, in `isdns`' output or in the echo peer's dump:
+
+```sh
+python3 alaw_tone.py --make t1k.al --hz 1000 --dbfs -6 --seconds 2      # then copy it to the guest
+# guest: isdns -a 2000 -i isdn_0 -p A -s voice -t 15 -f t1k.al > v.out 2>&1
+python3 alaw_tone.py --isdns v.out --hz 1000 --dbfs -6
+#   tone 1000.0 Hz, -6.0 dBFS, 8456 octets (1.06 s) and 16400 idle or flat; 200 blocks read back, ...
+python3 alaw_tone.py --raw /var/log/wsh-isdn/call-5.raw --hz 1000 --dbfs -6
+```
+
+It exits non-zero when there is no tone or it is off by more than the tolerance (`--tolerance`,
+2 % of the frequency and 2 dB). The idle line (0xff) and the exchange's fill while its jitter
+buffer runs dry (runs of 8 or more equal octets) are left out. `isdns` stops reading once its file
+is sent, so it sees only the first part of the echo.
+
+## Tests
+
+The tools here have unit tests that need nothing but Python 3 (the relay's run on Linux only):
+
+```sh
+cd e2e/isdn && python3 -m unittest -v
+```
+
+`test_phsock_relay.py` plays QEMU and the endpoint around a real relay (the audit, held messages,
+a line that never comes up, `--no-tei-audit`, a reconnect), `test_cc_echo.py` plays the endpoint
+against the echo peer (attach, a speech call echoed with the peer's SSRC, a wrong number, the 10 s
+keepalive) and `test_alaw_tone.py` checks the codec and the measurement. The DBRI side is in the
+qtest `sun4m-dbri-isdn-test` (pve-qemu).

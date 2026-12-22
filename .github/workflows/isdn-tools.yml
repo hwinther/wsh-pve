@@ -1,0 +1,37 @@
+name: ISDN exchange tools
+
+# The tools of the ISDN exchange for the DBRI (e2e/isdn: the PH-socket relay with its TEI audit,
+# the Osmo-CC echo peer and the A-law tone measurement): their unit tests, which need only Python 3.
+# The DBRI itself is tested by pve-qemu's qtest sun4m-dbri-isdn-test.
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "e2e/isdn/**"
+      - ".github/workflows/isdn-tools.yml"
+
+permissions: {}
+
+concurrency:
+  group: "${{ github.workflow }} @ ${{ github.event.pull_request.head.label || github.head_ref || github.ref }}"
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Unit tests
+        working-directory: e2e/isdn
+        run: python3 -m unittest -v
