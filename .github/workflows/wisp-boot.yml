@@ -336,6 +336,25 @@ jobs:
           done
           cat "$results/metrics.txt" >> "$GITHUB_STEP_SUMMARY"
 
+      # sun4u's Creator3D (-vga ffb, the Sun keyboard): fbDOOM maps the card's 24-bit view (dfb24) and
+      # stores whole pixels, as an X server does (e2e/wisp/doom/patches/08), instead of Linux ffb's
+      # write(), which goes a byte at a time. fbdoom-sparc64 is built with Debian's sparc64 compiler,
+      # installed on the runner for the HTTP service above. About 4 minutes.
+      - name: Run the squashfs Freedoom timedemo on sun4u's Creator3D
+        run: |
+          set -o pipefail
+          inputs="$RUNNER_TEMP/doom-inputs"
+          results="$RUNNER_TEMP/wisp/doom"
+          sh e2e/wisp/doom/build.sh sparc64 "$inputs"/fbDOOM-*.tar.gz "$inputs/fbdoom-sparc64"
+          mounts=(-v "$PWD/e2e/wisp:/wisp:ro" -v "$inputs:/inputs:ro" -v "$results:/results")
+          if [ "$QEMU_FROM" = pr ]; then
+            mounts+=(-v "$PWD/build/wisp-qemu:/qemu:ro")
+          fi
+          docker run --rm "${mounts[@]}" "$IMAGE" sh -ec 'PATH=/qemu:$PATH exec python3 doom.py "$@"' \
+            sh --arch sparc64 --display ffb --binary /inputs/fbdoom-sparc64 \
+            --wad /inputs/freedoom1.wad --output /results | tee "$results/metrics-ffb.txt"
+          cat "$results/metrics-ffb.txt" >> "$GITHUB_STEP_SUMMARY"
+
       # wshdemo (e2e/3dfx/demo) through the software renderer (e2e/3dfx/soft), built against the
       # kernels' own nolibc headers (out/<arch>/sysroot.tar.xz); wshdemo.py boots -check with a
       # screendump of the frame (its probes checked on the screen too) and -audiotest recorded and

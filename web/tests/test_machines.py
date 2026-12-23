@@ -97,7 +97,7 @@ class DisplayModes(unittest.TestCase):
         # the PC first, then the SS-5 and sun4u; Arm virt's minimal device set has no display yet
         self.assertEqual(tuple(DISPLAYS), ("sparc32", "sparc64", "x86_64"))
         self.assertEqual(tuple(DISPLAYS["x86_64"]["modes"]), ("fb", "doom"))
-        self.assertEqual(tuple(DISPLAYS["sparc64"]["modes"]), ("fb", "doom"))
+        self.assertEqual(tuple(DISPLAYS["sparc64"]["modes"]), ("fb", "doom", "ffb", "ffb-doom"))
         self.assertEqual(tuple(DISPLAYS["sparc32"]["modes"]), ("fb",))
 
     def test_fields(self):
@@ -107,22 +107,25 @@ class DisplayModes(unittest.TestCase):
                     self.assertIn(key, d)
                 self.assertEqual(d["kernel"], f"wisp-{arch}-kernel-fb")
                 self.assertLessEqual(d["memory"], MACHINES[arch]["maxMemory"])
-                for opt in ("-serial", "-chardev", "-m", "-kernel", "-append", "-display", "-drive"):
-                    self.assertNotIn(opt, d["args"])
-                self.assertIn(f"{d['width']} x {d['height']}", d["name"])
-                # the display's ROM: QEMU looks it up by name in -L
-                args = MACHINES[arch]["args"] + d["args"]
-                self.assertEqual(args[args.index("-L") + 1], "/fw")
-                self.assertEqual(len(d["files"]), 1)
-                for name, path in d["files"].items():
-                    self.assertNotIn(",", name)  # GitHub renames such release assets
-                    self.assertEqual(os.path.dirname(path), "/fw")
-                    self.assertIn(path, snap.page_files(MACHINES[arch], "fb").values())
-                    self.assertNotIn(path, snap.page_files(MACHINES[arch]).values())
                 for mode, e in d["modes"].items():
-                    self.assertIn(mode, ("fb", "doom"))
+                    # each mode's display: the default one or the mode's own device
+                    shown, _e = snap.display_mode(MACHINES[arch], mode)
+                    for opt in ("-serial", "-chardev", "-m", "-kernel", "-append", "-display", "-drive"):
+                        self.assertNotIn(opt, shown["args"])
+                    self.assertIn(f"{shown['width']} x {shown['height']}", shown["name"])
+                    # the display's ROM: QEMU looks it up by name in -L
+                    args = MACHINES[arch]["args"] + shown["args"]
+                    self.assertEqual(args[args.index("-L") + 1], "/fw")
+                    self.assertEqual(len(shown["files"]), 1)
+                    for name, path in shown["files"].items():
+                        self.assertNotIn(",", name)  # GitHub renames such release assets
+                        self.assertEqual(os.path.dirname(path), "/fw")
+                        self.assertIn(path, snap.page_files(MACHINES[arch], mode).values())
+                        self.assertNotIn(path, snap.page_files(MACHINES[arch]).values())
+                    kind = snap.kind(mode, e)
+                    self.assertIn(kind, ("fb", "doom"))
                     self.assertTrue(e["ready"])
-                    if mode == "fb":
+                    if kind == "fb":
                         self.assertEqual(e["ready"], [f"wisp:{arch}>"])
                         self.assertIn("wisp=shell", e["append"].split())
                     else:
@@ -150,6 +153,27 @@ class DisplayModes(unittest.TestCase):
         self.assertEqual(snap.modes(MACHINES["aarch64"]), ["serial"])
         self.assertEqual(snap.ready("x86_64", MACHINES["x86_64"], "doom"), "fbdoom: frame 70")
 
+    def test_sun4u_ffb_command(self):
+        # the Creator3D in place of the standard VGA, with the Sun keyboard and mouse, and the same
+        # kernel, data disk and kernel command lines as the std VGA's modes
+        for mode, other in (("ffb", "fb"), ("ffb-doom", "doom")):
+            with self.subTest(mode=mode):
+                args = snap.machine_args(MACHINES["sparc64"], mode=mode)
+                self.assertEqual(args[:10], ["-M", "sun4u", "-bios", "/fw/openbios-sparc64", "-L", "/fw",
+                                             "-vga", "ffb", "-machine", "sun-keyboard=on"])
+                self.assertNotIn("ps2-mouse?=true", args)
+                std = snap.machine_args(MACHINES["sparc64"], mode=other)
+                self.assertEqual(args[10:], std[std.index("-m"):])
+                self.assertEqual(snap.page_files(MACHINES["sparc64"], mode), {
+                    "openbios-sparc64": "/fw/openbios-sparc64", "qemu-ffb.bin": "/fw/QEMU,ffb.bin",
+                    "wisp-sparc64-kernel-fb": "/wisp/wisp-sparc64-kernel-fb",
+                    "wisp-games.squashfs": "/disk/wisp-games.squashfs",
+                })
+        self.assertEqual(snap.snapshot_name(MACHINES["sparc64"], mode="ffb-doom"), "wisp-sun4u-ffb-doom-256m")
+        self.assertEqual(snap.ready("sparc64", MACHINES["sparc64"], "ffb"), "wisp:sparc64>")
+        shown, _e = snap.display_mode(MACHINES["sparc64"], "ffb")
+        self.assertEqual((shown["width"], shown["height"]), (1152, 900))
+
     def test_ss5_fb_command(self):
         args = snap.machine_args(MACHINES["sparc32"], mode="fb")
         self.assertNotIn("-drive", args)
@@ -166,7 +190,7 @@ class DisplayModes(unittest.TestCase):
     def test_clock_check_modes(self):
         # every snapshot at wisp's prompt; nothing answers `info` while fbDOOM runs
         self.assertEqual({a: clock.shell_modes(a, m) for a, m in MACHINES.items()}, {
-            "sparc32": ["serial", "fb"], "sparc64": ["serial", "fb"], "x86_64": ["serial", "fb"],
+            "sparc32": ["serial", "fb"], "sparc64": ["serial", "fb", "ffb"], "x86_64": ["serial", "fb"],
             "aarch64": ["serial"],
         })
         self.assertIn('clock-check.py /src/machines.json "$a/all"', read("web", "Dockerfile"))
@@ -175,7 +199,7 @@ class DisplayModes(unittest.TestCase):
         text = read("web", "Dockerfile")
         games = text[text.index("AS games"):text.index("AS files")]
         for arch, d in DISPLAYS.items():
-            if "doom" in d["modes"]:
+            if any(snap.kind(mode, e) == "doom" for mode, e in d["modes"].items()):
                 with self.subTest(arch=arch):
                     self.assertIn(f"--binary {arch}=", games)
                     self.assertEqual(d["disk"]["file"], "wisp-games.squashfs")
@@ -222,7 +246,9 @@ class BuildCoversTable(unittest.TestCase):
         self.assertIn("./build.sh " + " ".join(ARCHES), text)
         bundle = text[text.index("AS bundle"):]
         for arch, m in MACHINES.items():
-            for name in [*m["files"], *m.get("display", {}).get("files", {})]:
+            devices = m.get("display", {}).get("devices", {}).values()
+            for name in [*m["files"], *m.get("display", {}).get("files", {}),
+                         *(n for dev in devices for n in dev.get("files", {}))]:
                 with self.subTest(file=name):
                     self.assertIn(name, bundle)
         # every display's kernel-fb is copied out of the kernel stage, the games disk is bundled,
@@ -256,6 +282,8 @@ class PageCoversTable(unittest.TestCase):
                     '...display.args', '"-display", "emscripten"', '"-append", entry.append',
                     'format=raw,${disk.drive}'):
             self.assertIn(opt, js)
+        # a mode's own device, as make-snapshot.py's display_mode() has it
+        self.assertIn("{ ...display, ...display.devices[entry.device] }", js)
 
     def test_page_has_screen(self):
         html = read("docs", "public", "browser-sparc", "index.html")
