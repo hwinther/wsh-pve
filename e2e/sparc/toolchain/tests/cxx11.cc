@@ -1,4 +1,4 @@
-// C++11 smoke test for a cross GCC on Solaris 8 and 9 (after the Tru64 GCC 5.5 test list).
+// C++11 smoke test for a cross GCC on Solaris 2.6 to 9 (after the Tru64 GCC 5.5 test list).
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -15,8 +15,12 @@
 struct B { virtual ~B() {} };
 struct D : B {};
 static int fails;
+// A static constructor: runs only if the linker keeps it where the runtime linker or crt looks.
+struct G { int v; G() : v(42) {} };
+static G g;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL %s\n", #c); ++fails; } else std::printf("ok   %s\n", #c); } while (0)
 int main() {
+  CHECK(g.v == 42);
   B *b = new D;
   CHECK(dynamic_cast<D *>(b) != nullptr);
   CHECK(std::string(typeid(*b).name()) == typeid(D).name());

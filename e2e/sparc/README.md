@@ -155,6 +155,12 @@ registers in `result.json`. The gears probe records rendered frames and FPS, the
 fixed final pose for shaded colours and all three gears. `OIC_BUFFERS=hardware` also verifies
 hardware depth and double buffering for `ogl_install_check` with a separate MMIO trace sample.
 
+`scenarios/solaris-ffb-waferdeep.py` takes the same variables and runs Wafer Deep
+([ffb/waferdeep](ffb/waferdeep/README.md)), a voxel game, on the card: fixed-camera pictures with
+and without fog, then keyboard-only play with its frame rate statistics. It builds the game in
+the guest by default; `--var WD_CD=... --var WD_BIN=sol9` uses a cross-built CD instead (Solaris 9
+has no compiler).
+
 ### The lab and the qemu-server profiles
 
 The variables map onto the sparc32 profiles qemu-server accepts (`submodules/SPARC.md`, "Supported

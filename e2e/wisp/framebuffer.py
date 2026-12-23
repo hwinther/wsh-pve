@@ -6,21 +6,25 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 import run
 from shell import MANDEL_ITER, MANDEL_X0, mandel_count
 
-DISPLAYS = {"sparc32": ("cg3", "tcx"), "sparc64": ("std",), "x86_64": ("std",),
+DISPLAYS = {"sparc32": ("cg3", "tcx"), "sparc64": ("std", "ffb"), "x86_64": ("std",),
             "aarch64": ("bochs-display",)}
 # The keyboard and mouse keytest and mousetest must find (evdev names): the pc's and sun4u's PS/2
-# devices on the 8042, the SS-5's on the ESCC, virt's on virtio.
+# devices on the 8042, the SS-5's on the ESCC, virt's on virtio; with the Creator3D (ffb) sun4u has
+# the Sun keyboard and mouse on two su ports of the EBus, as an Ultra 10 with the card has.
 INPUT_DEVICES = {"sparc32": ("Sun Type 5 keyboard", "Sun Mouse"),
                  "sparc64": ("AT Translated Set 2 keyboard", "ImExPS/2 Generic Explorer Mouse"),
                  "x86_64": ("AT Translated Set 2 keyboard", "ImExPS/2 Generic Explorer Mouse"),
-                 "aarch64": ("QEMU Virtio Keyboard", "QEMU Virtio Mouse")}
+                 "aarch64": ("QEMU Virtio Keyboard", "QEMU Virtio Mouse"),
+                 ("sparc64", "ffb"): ("Sun Type 5 keyboard", "Sun Mouse")}
 RGB = [bytes(255 if index & bit else 0 for bit in (4, 2, 1)) for index in range(8)]
 MODE = re.compile(rb"WISP-FB v=1 dev=/dev/fb0 xres=(\d+) yres=(\d+) bpp=(8|16|32) "
                   rb"visual=(\d+) line=(\d+) drawn=1\r?\n")
@@ -31,11 +35,50 @@ def display_args(display, arch=None):
     args = ["-device" if display == "bochs-display" else "-vga", display]
     if display == "bochs-display":
         args += ["-device", "virtio-keyboard-pci", "-device", "virtio-mouse-pci"]
+    elif display == "ffb":
+        # The Creator3D in the UPA slot (OpenBIOS probes it and runs the card's FCode), with the Sun
+        # keyboard and mouse on the EBus's su ports instead of the 8042
+        args += ["-machine", "sun-keyboard=on"]
     elif arch == "sparc64":
         # The EBus 8042's PS/2 keyboard and mouse: Linux's sparc i8042 probe needs the mouse child
         # that openbios-sparc64 0035 adds with this option (older firmware ignores it)
         args += ["-prom-env", "ps2-mouse?=true"]
     return args
+
+
+def ffb_takes_bytes(firmware=None):
+    """Whether this QEMU's Creator3D takes a byte written through its 24-bit view (dfb24), as Linux's
+    write() on /dev/fb0 stores (pve-qemu wsh/0416): without it the guest hangs in its first write().
+    Asked of the device itself through qtest, so a published package from before the patch is
+    skipped rather than failed."""
+    pixel, dfb24 = 0x1fc03000000, 0x1fc02000000
+    cmd = [run.ARCHES["sparc64"][0], "-M", "sun4u", "-vga", "ffb", "-display", "none",
+           "-accel", "qtest", "-qtest", "stdio", *(["-L", firmware] if firmware else [])]
+    try:
+        proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL, text=True)
+    except OSError:
+        return False
+    # qtest answers each command with one line and runs until it is stopped
+    timer = threading.Timer(30, proc.kill)
+    timer.start()
+    answers = []
+    try:
+        proc.stdin.write(f"writel {pixel:#x} 0\nwriteb {dfb24 + 1:#x} 0x11\nreadl {pixel:#x}\n")
+        proc.stdin.flush()
+        while len(answers) < 3:
+            line = proc.stdout.readline()
+            if not line:
+                break
+            if line.startswith(("OK", "FAIL", "ERR")):
+                answers.append(line.split())
+    except OSError:
+        pass
+    finally:
+        timer.cancel()
+        proc.kill()
+        proc.wait()
+    return len(answers) == 3 and answers[2][:1] == ["OK"] and int(answers[2][1], 16) == 0x110000
 
 
 def mandel_image(width, height):
@@ -81,11 +124,16 @@ async def qmp(reader, writer, command, **arguments):
             raise RuntimeError(f"{command}: {reply}")
 
 
-def input_device(line, kind, arch):
+def sun_input(arch, display):
+    """Whether the machine's keyboard and mouse are Sun ones (the SS-5's, sun4u's with the FFB)."""
+    return (arch, display) in INPUT_DEVICES or arch == "sparc32"
+
+
+def input_device(line, kind, arch, display=None):
     """The evdev name from keytest's or mousetest's WISP-KEYBOARD/WISP-MOUSE line, which must be the
     machine's own device: a fallback keyboard or mouse would hide a broken one."""
     match = re.search(rb"WISP-" + kind.upper().encode() + rb" dev=\S+ name=(.*?)\r?$", line)
-    want = INPUT_DEVICES[arch][kind == "mouse"]
+    want = INPUT_DEVICES.get((arch, display), INPUT_DEVICES[arch])[kind == "mouse"]
     if not match or match[1].decode(errors="replace") != want:
         raise ValueError(f"{arch}: expected the {kind} {want!r}, found {line!r}")
     return want
@@ -97,7 +145,7 @@ async def check_keyboard(proc, arch, display, reader, writer, until, prompt):
     while True:
         line = await until(b"\n")
         if b"WISP-KEYBOARD dev=" in line:
-            input_device(line, "keyboard", arch)
+            input_device(line, "keyboard", arch, display)
             break
         if b"keytest:" in line:
             raise RuntimeError(line.decode().strip())
@@ -131,7 +179,7 @@ async def check_mouse(proc, arch, display, reader, writer, until, prompt):
     while True:
         line = await until(b"\n")
         if b"WISP-MOUSE dev=" in line:
-            input_device(line, "mouse", arch)
+            input_device(line, "mouse", arch, display)
             break
         if b"mousetest:" in line:
             raise RuntimeError(line.decode().strip())
@@ -144,8 +192,8 @@ async def check_mouse(proc, arch, display, reader, writer, until, prompt):
             await qmp(reader, writer, "input-send-event", events=[
                 {"type": "btn", "data": {"button": button, "down": down}}])
             await asyncio.sleep(0.06)
-    # The SS-5's Sun mouse splits the move and adds a compensating step: only its direction counts
-    events = mouse_events(await until(prompt), None if arch == "sparc32" else move)
+    # A Sun mouse splits the move and adds a compensating step: only its direction counts
+    events = mouse_events(await until(prompt), None if sun_input(arch, display) else move)
     print(f"{arch}/{display} {line.decode().strip()} events={events}", flush=True)
 
 
@@ -236,6 +284,8 @@ async def boot(arch, display, dest, timeout):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--arch", choices=DISPLAYS, action="append")
+    parser.add_argument("--display", action="append",
+                        help="only these displays (default: each display of each architecture)")
     parser.add_argument("--output", type=Path, default=Path(run.HERE) / "out/framebuffer")
     parser.add_argument("--timeout", type=float, default=60)
     args = parser.parse_args()
@@ -243,6 +293,12 @@ def main():
     failures = 0
     for arch in args.arch or DISPLAYS:
         for display in DISPLAYS[arch]:
+            if args.display and display not in args.display:
+                continue
+            if display == "ffb" and not ffb_takes_bytes(os.getenv("WISP_FIRMWARE")):
+                print(f"{arch}/{display}: skipped, this QEMU's FFB takes no byte through dfb24 "
+                      "(pve-qemu wsh/0416)", flush=True)
+                continue
             try:
                 asyncio.run(boot(arch, display, args.output.resolve(), args.timeout))
             except (OSError, ValueError, RuntimeError, EOFError, asyncio.TimeoutError) as exc:

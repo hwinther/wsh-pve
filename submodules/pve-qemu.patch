@@ -70,10 +70,10 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index bc240a0..942c477 100644
+index bc240a0..fc0acb4 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
-@@ -73,3 +73,338 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
+@@ -73,3 +73,348 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
  pve/0060-PVE-backup-vma-reader-fix-verbose-restore-of-disks-b.patch
  pve/0061-PVE-backup-vma-reader-keep-vmstate-data-at-its-offse.patch
  pve/0062-PVE-backup-pbs-process-chunks-in-parallel.patch
@@ -406,12 +406,22 @@ index bc240a0..942c477 100644
 +wsh/0405-chardev-bbs-escape-ato-and-the-common-hayes-commands.patch
 +wsh/0406-chardev-bbs-baud-on-sends-at-the-guest-s-line-speed.patch
 +wsh/0407-tests-qtest-test-the-bbs-chardev-with-Proxmox-VE-s-o.patch
-+wsh/0408-hw-display-ffb-position-the-Pac2-cursor.patch
-+wsh/0409-hw-display-ffb-honour-auxiliary-clip-rectangles.patch
-+wsh/0410-hw-display-ffb-bound-unaligned-block-fills.patch
-+wsh/0411-hw-display-ffb-honour-unmasked-RGB-writes.patch
-+wsh/0412-hw-display-ffb-sfb64-has-a-pixel-in-each-64-bit-word.patch
-+wsh/0413-hw-display-ffb-window-IDs-through-the-WID-plane-mask.patch
++wsh/0408-hw-ide-cmd646-set-CNTRL-bit-7-at-reset-the-secondary.patch
++wsh/0409-hw-ide-atapi-report-a-UNIT-ATTENTION-once.patch
++wsh/0410-hw-ide-raise-no-INTRQ-on-a-media-change-or-an-eject-.patch
++wsh/0411-tests-qtest-test-the-cmd646-s-secondary-channel-and-.patch
++wsh/0412-hw-audio-cs4231-the-output-mixer-the-digital-loopbac.patch
++wsh/0413-tests-qtest-test-the-CS4231-s-mixer-loopback-and-mix.patch
++wsh/0414-hw-audio-sun-dbri-the-CS4215-s-monitor-path.patch
++wsh/0415-tests-qtest-test-the-DBRI-codec-s-monitor-path.patch
++wsh/0416-hw-display-ffb-a-byte-or-halfword-through-dfb24.patch
++wsh/0417-tests-qtest-test-dfb24-a-byte-at-a-time-on-the-FFB.patch
++wsh/0418-hw-display-ffb-position-the-Pac2-cursor.patch
++wsh/0419-hw-display-ffb-honour-auxiliary-clip-rectangles.patch
++wsh/0420-hw-display-ffb-bound-unaligned-block-fills.patch
++wsh/0421-hw-display-ffb-honour-unmasked-RGB-writes.patch
++wsh/0422-hw-display-ffb-sfb64-has-a-pixel-in-each-64-bit-word.patch
++wsh/0423-hw-display-ffb-window-IDs-through-the-WID-plane-mask.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -100843,11 +100853,2947 @@ index 0000000..b6b96ec
 ++    qtest_add_func("/serial/bbs/safe-defaults", test_bbs_safe_defaults);
 ++    return g_test_run();
 ++}
-diff --git a/debian/patches/wsh/0408-hw-display-ffb-position-the-Pac2-cursor.patch b/debian/patches/wsh/0408-hw-display-ffb-position-the-Pac2-cursor.patch
+diff --git a/debian/patches/wsh/0408-hw-ide-cmd646-set-CNTRL-bit-7-at-reset-the-secondary.patch b/debian/patches/wsh/0408-hw-ide-cmd646-set-CNTRL-bit-7-at-reset-the-secondary.patch
+new file mode 100644
+index 0000000..84a7855
+--- /dev/null
++++ b/debian/patches/wsh/0408-hw-ide-cmd646-set-CNTRL-bit-7-at-reset-the-secondary.patch
+@@ -0,0 +1,54 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] hw/ide/cmd646: set CNTRL bit 7 at reset, the secondary enable
++ of Linux 2.4
++
++Linux 2.4's ide-pci takes bit 7 of CNTRL (0x51) as the enable of the
++cmd646's secondary channel: enablebits {0x51, 0x80, 0x80}.  The bit is
++"read-ahead off for drive 1" in the chip; CNTRL_EN_CH1 (bit 3), which
++QEMU sets, is the real enable.  QEMU left bit 7 clear, so Linux 2.4.14
++(SuSE 7.3) and 2.4.20 (Aurora 1.0) on sun4u never probed ide1 and did
++not find a CD-ROM on ide.1.
++
++On an Ultra 5/10 Linux 2.4 finds the CD-ROM on the secondary channel,
++and OpenBoot 3.31 does not write CNTRL (with the register made writable
++and logged, its only write to the cmd646's chip registers is MRDMODE),
++so the bit is set after reset.  Set it.  QEMU has no read-ahead for it
++to turn off.
++
++With it Aurora 1.0 on sun4u lists "ide1 ... hdc: QEMU DVD-ROM" and
++installs from a CD on ide.1.
++
++Forwarded: no
++---
++ hw/ide/cmd646.c | 11 ++++++++++-
++ 1 file changed, 10 insertions(+), 1 deletion(-)
++
++diff --git a/hw/ide/cmd646.c b/hw/ide/cmd646.c
++index 0e3b112..3416de0 100644
++--- a/hw/ide/cmd646.c
+++++ b/hw/ide/cmd646.c
++@@ -42,6 +42,7 @@
++ #define CNTRL                0x51
++ #define   CNTRL_EN_CH0       0x04
++ #define   CNTRL_EN_CH1       0x08
+++#define   CNTRL_DIS_RA1      0x80
++ #define ARTTIM23             0x57
++ #define    ARTTIM23_INTR_CH1 0x10
++ #define MRDMODE              0x71
++@@ -266,7 +267,15 @@ static void pci_cmd646_ide_realize(PCIDevice *dev, Error **errp)
++ 
++     pci_conf[PCI_CLASS_PROG] = 0x8f;
++ 
++-    pci_conf[CNTRL] = CNTRL_EN_CH0; // enable IDE0
+++    /*
+++     * CNTRL_DIS_RA1 (no read-ahead for drive 1) is set at reset on the
+++     * machines with this chip: OpenBoot 3.31 for the Ultra 5/10 never
+++     * writes CNTRL, and Linux 2.4 (ide-pci enablebits {0x51, 0x80, 0x80})
+++     * takes that bit, not CNTRL_EN_CH1, as the enable of the secondary
+++     * channel, yet finds the CD-ROM there. Without it Linux 2.4 never
+++     * probes the secondary channel. QEMU has no read-ahead to turn off.
+++     */
+++    pci_conf[CNTRL] = CNTRL_EN_CH0 | CNTRL_DIS_RA1; /* enable IDE0 */
++     if (d->secondary) {
++         /* XXX: if not enabled, really disable the secondary IDE controller */
++         pci_conf[CNTRL] |= CNTRL_EN_CH1; /* enable IDE1 */
+diff --git a/debian/patches/wsh/0409-hw-ide-atapi-report-a-UNIT-ATTENTION-once.patch b/debian/patches/wsh/0409-hw-ide-atapi-report-a-UNIT-ATTENTION-once.patch
+new file mode 100644
+index 0000000..ec80101
+--- /dev/null
++++ b/debian/patches/wsh/0409-hw-ide-atapi-report-a-UNIT-ATTENTION-once.patch
+@@ -0,0 +1,89 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] hw/ide/atapi: report a UNIT ATTENTION once
++
++ide_atapi_cmd() failed every command but INQUIRY, REQUEST SENSE, GET
++CONFIGURATION and GET EVENT STATUS NOTIFICATION with a UNIT ATTENTION
++for as long as the sense key was UNIT ATTENTION, that is until the guest
++sent REQUEST SENSE.  A drive reports a unit attention condition once,
++with the CHECK CONDITION of the command that meets it, and then clears
++it (SPC); the sense data stays for a REQUEST SENSE that comes next.
++
++Linux 2.4's ide-cd takes the sense key from the error register and does
++not ask for the sense data after a UNIT ATTENTION.  After a media change
++the open of the drive sees "medium not present" from TEST UNIT READY,
++closes the tray with START STOP UNIT, which gets the UNIT ATTENTION, and
++then reads the TOC and the capacity.  Those commands all failed with the
++pending UNIT ATTENTION, so the guest kept the old disc's size: on Aurora
++1.0 (2.4.20) on sun4u the files of CD 2 past the end of CD 1 gave
++"attempt to access beyond end of device" and the installer could not
++open its packages.
++
++Drop the pending UNIT ATTENTION, and its sense data, when a command other
++than those flagged ALLOW_UA comes, and run the command.  A REQUEST SENSE
++right after the UNIT ATTENTION still gets it (ahci-test's
++cdrom-media-change sequence is unchanged).  ide_atapi_cmd_check_status()
++and its trace event have no other user.
++
++Forwarded: no
++---
++ hw/ide/atapi.c      | 25 +++++++++++--------------
++ hw/ide/trace-events |  1 -
++ 2 files changed, 11 insertions(+), 15 deletions(-)
++
++diff --git a/hw/ide/atapi.c b/hw/ide/atapi.c
++index 0ea149a..62529dc 100644
++--- a/hw/ide/atapi.c
+++++ b/hw/ide/atapi.c
++@@ -323,14 +323,6 @@ static void ide_atapi_cmd_read_pio(IDEState *s, int lba, int nb_sectors,
++     ide_atapi_cmd_reply_end(s);
++ }
++ 
++-static void ide_atapi_cmd_check_status(IDEState *s)
++-{
++-    trace_ide_atapi_cmd_check_status(s);
++-    s->error = MC_ERR | (UNIT_ATTENTION << 4);
++-    s->status = ERR_STAT;
++-    s->nsector = 0;
++-    ide_bus_set_irq(s->bus);
++-}
++ /* ATAPI DMA support */
++ 
++ static void ide_atapi_cmd_read_dma_cb(void *opaque, int ret)
++@@ -1304,14 +1296,19 @@ void ide_atapi_cmd(IDEState *s)
++     }
++ 
++     /*
++-     * If there's a UNIT_ATTENTION condition pending, only command flagged with
++-     * ALLOW_UA are allowed to complete. with other commands getting a CHECK
++-     * condition response unless a higher priority status, defined by the drive
++-     * here, is pending.
+++     * A UNIT ATTENTION is reported once, with the CHECK CONDITION of the
+++     * command that met it, and is then cleared; its sense data stays for a
+++     * REQUEST SENSE that comes next, and any other command but those flagged
+++     * ALLOW_UA drops it and runs. That is how drives behave (SPC), and
+++     * Linux 2.4's ide-cd counts on it: it takes the sense key from the
+++     * error register and does not ask for the sense data after a UNIT
+++     * ATTENTION, so a condition that stayed until REQUEST SENSE failed
+++     * the commands that followed a media change (READ TOC among them) and
+++     * left the guest with the old disc's capacity.
++      */
++     if (s->sense_key == UNIT_ATTENTION && !(cmd->flags & ALLOW_UA)) {
++-        ide_atapi_cmd_check_status(s);
++-        return;
+++        s->sense_key = NO_SENSE;
+++        s->asc = 0;
++     }
++     /*
++      * When a CD gets changed, we have to report an ejected state and
++diff --git a/hw/ide/trace-events b/hw/ide/trace-events
++index 57042ca..c81f582 100644
++--- a/hw/ide/trace-events
+++++ b/hw/ide/trace-events
++@@ -55,7 +55,6 @@ ide_atapi_cmd_reply_end(void *s, int tx_size, int elem_tx_size, int32_t index) "
++ ide_atapi_cmd_reply_end_eot(void *s, int status) "IDEState: %p; end of transfer, status=0x%x"
++ ide_atapi_cmd_reply_end_bcl(void *s, int bcl) "IDEState: %p; byte_count_limit=%d"
++ ide_atapi_cmd_reply_end_new(void *s, int status) "IDEState: %p; new transfer started, status=0x%x"
++-ide_atapi_cmd_check_status(void *s) "IDEState: %p"
++ ide_atapi_cmd_read(void *s, const char *method, int lba, int nb_sectors) "IDEState: %p; read %s: LBA=%d nb_sectors=%d"
++ ide_atapi_cmd(void *s, uint8_t cmd) "IDEState: %p; cmd: 0x%02x"
++ ide_atapi_cmd_read_dma_cb_aio(void *s, int lba, int n) "IDEState: %p; aio read: lba=%d n=%d"
+diff --git a/debian/patches/wsh/0410-hw-ide-raise-no-INTRQ-on-a-media-change-or-an-eject-.patch b/debian/patches/wsh/0410-hw-ide-raise-no-INTRQ-on-a-media-change-or-an-eject-.patch
+new file mode 100644
+index 0000000..969781e
+--- /dev/null
++++ b/debian/patches/wsh/0410-hw-ide-raise-no-INTRQ-on-a-media-change-or-an-eject-.patch
+@@ -0,0 +1,55 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] hw/ide: raise no INTRQ on a media change or an eject request
++
++ide_cd_change_cb() and ide_cd_eject_request_cb() raised the bus's
++interrupt with no command in progress.  An ATA/ATAPI drive asserts
++INTRQ only for a command; a guest learns of a new disc from the next
++command (NOT READY, then UNIT ATTENTION) or from GET EVENT STATUS
++NOTIFICATION, and neither needs the interrupt.
++
++On sun4u the cmd646's two channels share one PCI interrupt.  With the
++CD on ide.1, Aurora 1.0's installer (Linux 2.4.20) was writing to the
++disk on ide.0 when the CD was changed: Linux's handler for the busy
++primary channel does not read the secondary's status, so the INTRQ of
++the change was never cleared, the line stayed up and the guest took
++interrupts without end (millions of sabre requests a minute; the
++installer froze at "Please insert disc 2").  With the CD on the same
++channel as the disk the disk's handler cleared it, which is why it did
++not show before.
++
++Raise nothing.  ahci-test and ide-test still pass.
++
++Forwarded: no
++---
++ hw/ide/core.c | 11 +++++++++--
++ 1 file changed, 9 insertions(+), 2 deletions(-)
++
++diff --git a/hw/ide/core.c b/hw/ide/core.c
++index 7e277ac..24900b9 100644
++--- a/hw/ide/core.c
+++++ b/hw/ide/core.c
++@@ -1256,7 +1256,14 @@ static void ide_cd_change_cb(void *opaque, bool load, Error **errp)
++     s->cdrom_changed = 1;
++     s->events.new_media = true;
++     s->events.eject_request = false;
++-    ide_bus_set_irq(s->bus);
+++    /*
+++     * No INTRQ: a drive raises it only for a command, and the guest learns
+++     * of the change from the next one (or GET EVENT STATUS NOTIFICATION).
+++     * An INTRQ out of the blue is never cleared by a guest busy on the
+++     * other channel of a controller whose channels share one PCI
+++     * interrupt (the cmd646 on sun4u): the line stays up, and the guest
+++     * takes interrupts without end.
+++     */
++ }
++ 
++ static void ide_cd_eject_request_cb(void *opaque, bool force)
++@@ -1267,7 +1274,7 @@ static void ide_cd_eject_request_cb(void *opaque, bool force)
++     if (force) {
++         s->tray_locked = false;
++     }
++-    ide_bus_set_irq(s->bus);
+++    /* No INTRQ, as for a media change (ide_cd_change_cb()) */
++ }
++ 
++ static void ide_cmd_lba48_transform(IDEState *s, int lba48)
+diff --git a/debian/patches/wsh/0411-tests-qtest-test-the-cmd646-s-secondary-channel-and-.patch b/debian/patches/wsh/0411-tests-qtest-test-the-cmd646-s-secondary-channel-and-.patch
+new file mode 100644
+index 0000000..fc47df0
+--- /dev/null
++++ b/debian/patches/wsh/0411-tests-qtest-test-the-cmd646-s-secondary-channel-and-.patch
+@@ -0,0 +1,316 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test the cmd646's secondary channel and an ATAPI
++ media change
++
++sun4u-cmd646-test gets three tests:
++
++- secondary-enabled: CNTRL has CNTRL_EN_CH1 and bit 7, the bit Linux
++  2.4 takes as the secondary channel's enable, after power-on and after
++  a reset.
++- atapi-media-change: an ide-cd on ide.1, driven by PIO through BAR2/3.
++  blockdev-change-medium raises no interrupt.  Then the sequence of
++  Linux 2.4's ide-cd: TEST UNIT READY (not ready, 3a), REQUEST SENSE,
++  START STOP UNIT (unit attention, taken from the error register); then,
++  with no REQUEST SENSE, TEST UNIT READY must succeed and READ CAPACITY
++  must give the new disc's size.
++- atapi-ua-sense-kept: a REQUEST SENSE right after the UNIT ATTENTION
++  still returns it (6/28), and the next one no sense.
++
++Without the three previous patches secondary-enabled fails on bit 7 and
++atapi-media-change on the interrupt after the change and, with that
++patch alone, on the TEST UNIT READY after the UNIT ATTENTION;
++atapi-ua-sense-kept passes either way.
++
++Forwarded: no
++---
++ tests/qtest/sun4u-cmd646-test.c | 232 +++++++++++++++++++++++++++++++-
++ 1 file changed, 231 insertions(+), 1 deletion(-)
++
++diff --git a/tests/qtest/sun4u-cmd646-test.c b/tests/qtest/sun4u-cmd646-test.c
++index 1a98226..d46d53c 100644
++--- a/tests/qtest/sun4u-cmd646-test.c
+++++ b/tests/qtest/sun4u-cmd646-test.c
++@@ -1,5 +1,5 @@
++ /*
++- * QTest: the cmd646 interrupt status bits on sun4u
+++ * QTest: the cmd646 on sun4u: interrupt status bits, secondary channel, ATAPI
++  *
++  * The cmd646's interrupt status bits (MRDMODE, mirrored in CFR and
++  * ARTTIM23) latch a drive's INTRQ and stay set until the guest writes 1 to
++@@ -13,6 +13,12 @@
++  * CPU and re-raises that request when the guest clears it while the line
++  * is still up.
++  *
+++ * The secondary channel is enabled after reset in the bit that Linux 2.4
+++ * tests, and an ATAPI drive there reports a media change the way Linux
+++ * 2.4's ide-cd needs: no interrupt for the change itself, one UNIT
+++ * ATTENTION, after which the new disc's capacity can be read without a
+++ * REQUEST SENSE.
+++ *
++  * Nothing runs on the CPU, so the test sets up what OpenBIOS would: bus 1
++  * behind the simba bridge at 00:01.1 and the cmd646's I/O BARs.
++  *
++@@ -23,6 +29,7 @@
++ #include "libqtest.h"
++ #include "qobject/qdict.h"
++ #include "hw/pci/pci_regs.h"
+++#include "qemu/bswap.h"
++ 
++ #define SABRE_CONFIG    0x1fe00000000ULL    /* sabre registers (big-endian) */
++ #define PCI_CONFIG      0x1fe01000000ULL    /* PCI configuration space */
++@@ -37,18 +44,29 @@
++ #define DEVFN_CMD646    0x18                /* 01:03.0 */
++ #define IO_CMD0         0x400               /* BAR0: channel 0 command block */
++ #define IO_CTL0         0x408               /* BAR1: channel 0 control block */
+++#define IO_CMD1         0x410               /* BAR2: channel 1 command block */
+++#define IO_CTL1         0x418               /* BAR3: channel 1 control block */
++ 
++ #define CFR             0x50
++ #define CFR_INTR_CH0    0x04
+++#define CNTRL           0x51
+++#define CNTRL_EN_CH1    0x08
+++#define CNTRL_DIS_RA1   0x80
++ #define MRDMODE         0x71
++ #define MRDMODE_INTR_CH0 0x04
++ 
+++#define ATA_DATA        0
+++#define ATA_ERROR       1
++ #define ATA_FEATURE     1
+++#define ATA_LCYL        4
+++#define ATA_HCYL        5
++ #define ATA_NSECTOR     2
++ #define ATA_DEVICE      6
++ #define ATA_STATUS      7                   /* read: status, write: command */
++ #define ATA_DEVCTL      2                   /* in the control block */
++ #define CMD_SET_FEATURES 0xef
+++#define CMD_PACKET      0xa0
+++#define STATUS_DRQ      0x08
++ #define STATUS_BSY      0x80
++ #define STATUS_ERR      0x01
++ 
++@@ -227,6 +245,213 @@ static void test_reset_drops_intrq(void)
++     qtest_quit(qts);
++ }
++ 
+++/*
+++ * After a reset the secondary channel is on, and so is CNTRL_DIS_RA1, the
+++ * bit that Linux 2.4 tests instead (ide-pci enablebits {0x51, 0x80,
+++ * 0x80}); without it Linux 2.4 never probes the secondary channel and
+++ * misses a CD-ROM there.
+++ */
+++static void test_secondary_enabled(void)
+++{
+++    QTestState *qts = setup();
+++    uint8_t cntrl = cfg_read(qts, 1, DEVFN_CMD646, CNTRL);
+++
+++    g_assert_cmphex(cntrl & CNTRL_EN_CH1, ==, CNTRL_EN_CH1);
+++    g_assert_cmphex(cntrl & CNTRL_DIS_RA1, ==, CNTRL_DIS_RA1);
+++
+++    qtest_system_reset(qts);
+++    configure(qts);
+++    g_assert_cmphex(cfg_read(qts, 1, DEVFN_CMD646, CNTRL), ==, cntrl);
+++
+++    qtest_quit(qts);
+++}
+++
+++#define CD_SECTORS_A    300             /* 2048-byte sectors */
+++#define CD_SECTORS_B    500
+++
+++#define SENSE_NOT_READY         2
+++#define SENSE_UNIT_ATTENTION    6
+++
+++static char *cd_image(int sectors)
+++{
+++    char *path;
+++    int fd = g_file_open_tmp("sun4u-cmd646-cd-XXXXXX", &path, NULL);
+++
+++    g_assert_cmpint(fd, >=, 0);
+++    g_assert_cmpint(ftruncate(fd, sectors * 2048), ==, 0);
+++    close(fd);
+++    return path;
+++}
+++
+++/*
+++ * Send an ATAPI packet to the drive on the secondary channel by PIO and
+++ * read up to len bytes of its reply into buf. Returns the status; the
+++ * sense key of a CHECK CONDITION is in *sense_key, from the error
+++ * register, where Linux 2.4's ide-cd takes it.
+++ */
+++static uint8_t atapi_packet(QTestState *qts, const uint8_t *cdb,
+++                            uint8_t *buf, int len, int *sense_key)
+++{
+++    uint8_t status;
+++    int i;
+++
+++    qtest_writeb(qts, PCI_IO + IO_CMD1 + ATA_DEVICE, 0xa0);
+++    qtest_writeb(qts, PCI_IO + IO_CMD1 + ATA_FEATURE, 0);
+++    qtest_writeb(qts, PCI_IO + IO_CMD1 + ATA_LCYL, len & 0xff);
+++    qtest_writeb(qts, PCI_IO + IO_CMD1 + ATA_HCYL, len >> 8);
+++    qtest_writeb(qts, PCI_IO + IO_CMD1 + ATA_STATUS, CMD_PACKET);
+++    status = qtest_readb(qts, PCI_IO + IO_CMD1 + ATA_STATUS);
+++    g_assert_cmphex(status & (STATUS_BSY | STATUS_DRQ), ==, STATUS_DRQ);
+++
+++    /* The data port is little-endian: a big-endian word keeps byte order */
+++    for (i = 0; i < 12; i += 2) {
+++        qtest_writew(qts, PCI_IO + IO_CMD1 + ATA_DATA,
+++                     (cdb[i] << 8) | cdb[i + 1]);
+++    }
+++
+++    status = qtest_readb(qts, PCI_IO + IO_CMD1 + ATA_STATUS);
+++    g_assert_cmphex(status & STATUS_BSY, ==, 0);
+++    *sense_key = 0;
+++    if (status & STATUS_ERR) {
+++        *sense_key = qtest_readb(qts, PCI_IO + IO_CMD1 + ATA_ERROR) >> 4;
+++        return status;
+++    }
+++    for (i = 0; (status & STATUS_DRQ) && i < len; i += 2) {
+++        uint16_t w = qtest_readw(qts, PCI_IO + IO_CMD1 + ATA_DATA);
+++
+++        buf[i] = w >> 8;
+++        buf[i + 1] = w;
+++        status = qtest_readb(qts, PCI_IO + IO_CMD1 + ATA_STATUS);
+++    }
+++    return status;
+++}
+++
+++static uint32_t read_capacity(QTestState *qts)
+++{
+++    static const uint8_t cdb[12] = { 0x25 };
+++    uint8_t buf[8] = { 0 };
+++    int sense;
+++
+++    g_assert_cmphex(atapi_packet(qts, cdb, buf, sizeof(buf), &sense) &
+++                    STATUS_ERR, ==, 0);
+++    g_assert_cmphex(ldl_be_p(buf + 4), ==, 2048);
+++    return ldl_be_p(buf);       /* the last LBA */
+++}
+++
+++/*
+++ * A media change as Linux 2.4's ide-cd meets it: TEST UNIT READY says no
+++ * medium, REQUEST SENSE, START STOP UNIT (closing the tray) gets the
+++ * UNIT ATTENTION. Linux takes that sense key from the error register and
+++ * asks for no sense data. The UNIT ATTENTION was reported, so the commands
+++ * that follow must run: READ TOC and READ CAPACITY, from which Linux sets
+++ * the new disc's size.
+++ */
+++static void test_atapi_media_change(void)
+++{
+++    static const uint8_t tur[12] = { 0x00 };
+++    static const uint8_t req_sense[12] = { 0x03, 0, 0, 0, 18 };
+++    static const uint8_t start[12] = { 0x1b, 0, 0, 0, 0x03 };
+++    char *a = cd_image(CD_SECTORS_A), *b = cd_image(CD_SECTORS_B);
+++    QTestState *qts;
+++    QDict *rsp;
+++    uint8_t buf[18];
+++    int sense;
+++
+++    qts = qtest_initf("-machine sun4u -nodefaults "
+++                      "-drive if=none,id=cd,file=%s,format=raw,media=cdrom "
+++                      "-device ide-cd,drive=cd,bus=ide.1,unit=0,id=cd0", a);
+++    qtest_irq_intercept_out_named(qts, find_sabre(qts), "ivec-irq");
+++    configure(qts);
+++    cfg_write(qts, 1, DEVFN_CMD646, PCI_BASE_ADDRESS_2, IO_CMD1, 4);
+++    cfg_write(qts, 1, DEVFN_CMD646, PCI_BASE_ADDRESS_3, IO_CTL1, 4);
+++    qtest_writeb(qts, PCI_IO + IO_CTL1 + ATA_DEVCTL, 0);
+++
+++    g_assert_cmphex(atapi_packet(qts, tur, NULL, 0, &sense) & STATUS_ERR,
+++                    ==, 0);
+++    g_assert_cmpuint(read_capacity(qts), ==, CD_SECTORS_A - 1);
+++    qtest_writel(qts, OBIO_CLR_HDD, 0);
+++    g_assert_false(qtest_get_irq(qts, IVEC_HDD));
+++
+++    rsp = qtest_qmp(qts, "{ 'execute': 'blockdev-change-medium', "
+++                    "'arguments': { 'id': 'cd0', 'filename': %s, "
+++                    "'format': 'raw' } }", b);
+++    g_assert_true(qdict_haskey(rsp, "return"));
+++    qobject_unref(rsp);
+++
+++    /*
+++     * No interrupt for the change: a guest busy on the primary channel
+++     * would never clear it, and the shared line would stay up
+++     */
+++    g_assert_false(qtest_get_irq(qts, IVEC_HDD));
+++
+++    g_assert_cmphex(atapi_packet(qts, tur, NULL, 0, &sense) & STATUS_ERR,
+++                    ==, STATUS_ERR);
+++    g_assert_cmpint(sense, ==, SENSE_NOT_READY);
+++    atapi_packet(qts, req_sense, buf, sizeof(buf), &sense);
+++    g_assert_cmpint(buf[2] & 0xf, ==, SENSE_NOT_READY);
+++    g_assert_cmphex(buf[12], ==, 0x3a);
+++
+++    g_assert_cmphex(atapi_packet(qts, start, NULL, 0, &sense) & STATUS_ERR,
+++                    ==, STATUS_ERR);
+++    g_assert_cmpint(sense, ==, SENSE_UNIT_ATTENTION);
+++
+++    /* No REQUEST SENSE: the next commands run */
+++    g_assert_cmphex(atapi_packet(qts, tur, NULL, 0, &sense) & STATUS_ERR,
+++                    ==, 0);
+++    g_assert_cmpuint(read_capacity(qts), ==, CD_SECTORS_B - 1);
+++
+++    qtest_quit(qts);
+++    unlink(a);
+++    unlink(b);
+++    g_free(a);
+++    g_free(b);
+++}
+++
+++/*
+++ * The sense data of a UNIT ATTENTION is still there for a REQUEST SENSE
+++ * right after it, as before.
+++ */
+++static void test_atapi_ua_sense_kept(void)
+++{
+++    static const uint8_t tur[12] = { 0x00 };
+++    static const uint8_t req_sense[12] = { 0x03, 0, 0, 0, 18 };
+++    char *a = cd_image(CD_SECTORS_A), *b = cd_image(CD_SECTORS_B);
+++    QTestState *qts;
+++    QDict *rsp;
+++    uint8_t buf[18];
+++    int sense;
+++
+++    qts = qtest_initf("-machine sun4u -nodefaults "
+++                      "-drive if=none,id=cd,file=%s,format=raw,media=cdrom "
+++                      "-device ide-cd,drive=cd,bus=ide.1,unit=0,id=cd0", a);
+++    configure(qts);
+++    cfg_write(qts, 1, DEVFN_CMD646, PCI_BASE_ADDRESS_2, IO_CMD1, 4);
+++    cfg_write(qts, 1, DEVFN_CMD646, PCI_BASE_ADDRESS_3, IO_CTL1, 4);
+++
+++    rsp = qtest_qmp(qts, "{ 'execute': 'blockdev-change-medium', "
+++                    "'arguments': { 'id': 'cd0', 'filename': %s, "
+++                    "'format': 'raw' } }", b);
+++    g_assert_true(qdict_haskey(rsp, "return"));
+++    qobject_unref(rsp);
+++
+++    atapi_packet(qts, tur, NULL, 0, &sense);
+++    g_assert_cmpint(sense, ==, SENSE_NOT_READY);
+++    atapi_packet(qts, tur, NULL, 0, &sense);
+++    g_assert_cmpint(sense, ==, SENSE_UNIT_ATTENTION);
+++    atapi_packet(qts, req_sense, buf, sizeof(buf), &sense);
+++    g_assert_cmpint(buf[2] & 0xf, ==, SENSE_UNIT_ATTENTION);
+++    g_assert_cmphex(buf[12], ==, 0x28);
+++    atapi_packet(qts, req_sense, buf, sizeof(buf), &sense);
+++    g_assert_cmpint(buf[2] & 0xf, ==, 0);
+++    g_assert_cmpuint(read_capacity(qts), ==, CD_SECTORS_B - 1);
+++
+++    qtest_quit(qts);
+++    unlink(a);
+++    unlink(b);
+++    g_free(a);
+++    g_free(b);
+++}
+++
++ int main(int argc, char **argv)
++ {
++     g_test_init(&argc, &argv, NULL);
++@@ -234,6 +459,11 @@ int main(int argc, char **argv)
++     qtest_add_func("sun4u-cmd646/status-latched", test_status_latched);
++     qtest_add_func("sun4u-cmd646/clear-keeps-line", test_clear_keeps_line);
++     qtest_add_func("sun4u-cmd646/reset-drops-intrq", test_reset_drops_intrq);
+++    qtest_add_func("sun4u-cmd646/secondary-enabled", test_secondary_enabled);
+++    qtest_add_func("sun4u-cmd646/atapi-media-change",
+++                   test_atapi_media_change);
+++    qtest_add_func("sun4u-cmd646/atapi-ua-sense-kept",
+++                   test_atapi_ua_sense_kept);
++ 
++     return g_test_run();
++ }
+diff --git a/debian/patches/wsh/0412-hw-audio-cs4231-the-output-mixer-the-digital-loopbac.patch b/debian/patches/wsh/0412-hw-audio-cs4231-the-output-mixer-the-digital-loopbac.patch
+new file mode 100644
+index 0000000..fa75daf
+--- /dev/null
++++ b/debian/patches/wsh/0412-hw-audio-cs4231-the-output-mixer-the-digital-loopbac.patch
+@@ -0,0 +1,814 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] hw/audio/cs4231: the output mixer, the digital loopback and the mixed record source
++
++The codec's internal paths were not modelled: the fourth record source
++(I0/I1 bits 7-6 = 3, the post-mixed DAC output) recorded the audiodev's
++input like the other three, the digital loopback (I13: LBE and the LBA
++attenuation) did nothing, and the analog inputs of the output mixer
++(AUX1 in I2/I3, LINE in I18/I19) were only registers.
++
++Now the DAC's output, after its attenuation and mute (I6/I7), is summed
++with AUX1 and LINE, each +12 to -34.5 dB in 1.5 dB steps with its own
++mute; the audiodev's input is plugged into both, as it is into the line,
++aux 1 and microphone inputs of the ADC. AUX2 (I4/I5) and the mono input
++(I26) are wired to nothing on the SPARCstation 5 and the Ultra 5/10 and
++add nothing. With LBE the ADC's samples, attenuated by LBA (0 to -94.5
++dB), are added to the playback samples before the DAC: the digital
++loopback that Solaris's audiocs drives with its monitor gain. The mixed
++record source records what the mixer plays, as a PC's "stereo mix";
++with the loopback on as well it feeds the output back into the DAC, as
++on the chip, with one sample of delay. Sums are clipped to 16 bits.
++
++At reset AUX1, AUX2 and LINE now read 0x88, muted at 0 dB (the
++datasheet's 1xx0 1000); they read 0 before, which would have put the
++input on the output at +12 dB.
++
++While none of these paths is in use the codec plays as before. Once one
++is (LBE set, AUX1 or LINE unmuted, or capture recording the mixed
++output), the codec mixes its output itself: the voice becomes stereo at
++the codec's rate with the attenuations applied to the samples, and the
++mixer runs on one clock, the playback timeline. Each audio callback
++mixes the frames due since the last one by QEMU_CLOCK_VIRTUAL: the FIFO's
++samples whose time has come (silence before the first and after the
++last), as many of the input voice's frames (a backend with more keeps
++them in QEMU's input buffer, one with less gives silence for the rest),
++and the ADC's samples. Capture then takes the ADC's frames from a second
++ring, each in its place on the mixer's timeline, so recording and
++playback cannot drift apart and a late capture tick loses nothing; it
++records silence only for frames the mixer skipped or once the mixer
++has made nothing for a second. The mixer runs as fast as the backend
++takes its output, a capture that starts while it runs starts at the
++frame due then. Latency: the input reaches the output when the backend
++delivers it, held back at most by the audiodev's input buffer; the
++mixed output reaches capture after the backend's output buffer and a
++capture tick. Under qtest it all runs on the virtual clock.
++
++New trace events: cs4231_mix (the codec mixes its output, or stops),
++cs4231_mixer_input (AUX1 or LINE written), cs4231_loopback (I13
++written) and cs4231_mix_input_drop. Nothing new is migrated: the
++registers already are, and the mixer starts again after a migration.
++
++Forwarded: no (changes LEMU-origin code, not for QEMU)
++---
++diff --git a/hw/audio/cs4231-codec.c b/hw/audio/cs4231-codec.c
++--- a/hw/audio/cs4231-codec.c
+++++ b/hw/audio/cs4231-codec.c
++@@ -51,9 +51,49 @@
++  * 0 to 22.5 dB in 1.5 dB steps, and with the microphone chosen as the
++  * source, MGE adds 20 dB. Every recorded sample goes through it and is
++  * clipped to 16 bits before it is encoded. The machine has one audiodev
++- * input, plugged into the line, aux 1 and microphone inputs alike; the
++- * fourth source, the DAC's output mixed back in, is not modelled and
++- * records the audiodev's input too.
+++ * input, plugged into the line, aux 1 and microphone inputs alike. The
+++ * fourth source is the post-mixed DAC output: what the output mixer
+++ * plays (below), as a PC's "stereo mix".
+++ *
+++ * The output mixer: the DAC's output, after its attenuation and mute
+++ * (I6/I7), is summed with the analog inputs: AUX1 (I2/I3) and LINE
+++ * (I18/I19), each +12 to -34.5 dB in 1.5 dB steps with its own mute, all
+++ * muted at reset. The audiodev's input is plugged into both; AUX2 (I4/I5)
+++ * and the mono input (I26) are wired to nothing on these machines and add
+++ * nothing. With LBE in I13 the ADC's data, attenuated by LBA (0 to -94.5
+++ * dB in 1.5 dB steps), is added digitally to the playback data before the
+++ * DAC: the digital loopback that Solaris's audiocs drives with its
+++ * monitor gain. Results are clipped to 16 bits at the DAC and at the
+++ * mixer's output.
+++ *
+++ * While none of these paths is in use (LBE off, AUX1 and LINE muted, and
+++ * capture not recording the mixed output) the codec plays as before:
+++ * what the FIFO holds goes to the audiodev with the DAC attenuation as the
+++ * voice's volume. Once one is, the codec mixes its output itself, as a
+++ * stereo voice at the codec's rate with the attenuations applied to the
+++ * samples. The mixer has one clock, the playback timeline: each audio
+++ * callback mixes the frames due since the last one, by
+++ * QEMU_CLOCK_VIRTUAL, frame by frame: the playback samples whose time has
+++ * come (silence before the first and after the last), the input voice's
+++ * next frames, the ADC's frame (from its source, the mixed source being
+++ * the mixer's previous frame, one sample of loopback delay as on the
+++ * chip), the loopback and the analog inputs. Each callback reads from the
+++ * input voice the frames it mixes and no more: a backend that has more
+++ * keeps them in QEMU's input buffer (as long as the audiodev's input
+++ * buffer, which then holds the input back), one that is short gives
+++ * silence for the rest. The input path's latency is therefore what the
+++ * backend's input lags behind its output, bounded by that buffer; the
+++ * ring never holds more than 50 ms (more would be dropped). While capture
+++ * runs the ADC's frames go into a second ring that the capture clock
+++ * takes them from, each frame in its place on the mixer's timeline, so
+++ * capture neither drifts from playback nor loses frames to a late tick;
+++ * it records silence only for frames the mixer skipped, or when the mixer
+++ * has made nothing for a second (it stopped). The mixer runs as fast as
+++ * the backend takes its output, so recording the mixed output lags what
+++ * is played by the backend's output buffer plus a capture tick. When the
+++ * mixer starts, the ADC's first mixed-source sample
+++ * is silence (the frame before it ran). Under qtest everything runs on
+++ * the virtual clock and is deterministic.
++  *
++  * The codec's own interrupt flags, INT in the status register and PI or
++  * CI in I24, are set by the DMA engine with its interrupts, not by the
++@@ -90,11 +130,22 @@
++ #define CS_ESI_PUR  0x40    /* playback underrun (in CS_ESI) */
++ #define CS_LADC     0       /* left ADC input control */
++ #define CS_RADC     1       /* right ADC input control */
++-#define CS_ADC_SRC(v)  ((v) >> 6)   /* line, aux 1, microphone, loopback */
+++#define CS_ADC_SRC(v)  ((v) >> 6)   /* line, aux 1, microphone, mixed */
++ #define CS_ADC_MIC  2
+++#define CS_ADC_MIX  3       /* the post-mixed DAC output */
+++#define CS_IN_MUTE  0x80    /* mute of an analog input to the mixer */
+++#define CS_IN_GAIN  0x1f    /* +12 dB, then 1.5 dB steps down */
+++#define CS_IN_RESET 0x88    /* muted at 0 dB, the inputs' reset value */
+++#define CS_LBE      0x01    /* digital loopback on (in I13) */
+++#define CS_LBA(v)   ((v) >> 2)  /* its attenuation, 1.5 dB steps */
++ #define CS_ADC_MGE  0x20    /* the microphone's 20 dB gain */
++ #define CS_ADC_GAIN 0x0f    /* 1.5 dB steps */
++ 
+++static void cs_mix_restart(CS4231Codec *c);
+++static void cs_in_update(CS4231Codec *c);
+++static void cs_in_callback(void *opaque, int avail);
+++static void cs_mix_out(CS4231Codec *c, uint32_t room, int64_t now);
+++
++ /* units a second: one sample of each channel, two for ADPCM */
++ static uint64_t cs_play_rate(CS4231Codec *c)
++ {
++@@ -142,7 +193,7 @@
++     c->play_running = run;
++     if (c->voice) {
++         audio_be_set_active_out(c->audio_be, c->voice,
++-                                run || now < c->play_drain);
+++                                run || now < c->play_drain || c->mix);
++     }
++ }
++ 
++@@ -322,11 +373,17 @@
++     if (c->play_running) {
++         c->ops->play_feed(c->opaque, now);
++     }
++-    cs_play_out(c, MAX(avail, 0), now);
+++    if (c->mix) {
+++        cs_mix_out(c, MAX(avail, 0), now);
+++    } else {
+++        cs_play_out(c, MAX(avail, 0), now);
+++    }
++     /* stopped: the voice is on only to play out the last samples */
++     if (!c->play_running && now >= c->play_drain) {
++         c->fifo_len = 0;
++-        audio_be_set_active_out(c->audio_be, c->voice, false);
+++        if (!c->mix) {
+++            audio_be_set_active_out(c->audio_be, c->voice, false);
+++        }
++     }
++ }
++ 
++@@ -348,7 +405,10 @@
++ {
++     uint8_t l = c->dregs[CS4231_LDAC], r = c->dregs[CS4231_RDAC];
++ 
++-    if (c->voice) {
+++    if (c->voice && c->mix) {
+++        /* the mixer applies the attenuation to the samples */
+++        audio_be_set_volume_out_lr(c->audio_be, c->voice, false, 255, 255);
+++    } else if (c->voice) {
++         audio_be_set_volume_out_lr(c->audio_be, c->voice,
++                                    (l & r & CS_DAC_MUTE) != 0,
++                                    cs_dac_level(l), cs_dac_level(r));
++@@ -372,6 +432,10 @@
++         /* what the FIFO holds is in the old layout */
++         c->fifo_len = 0;
++     }
+++    if (c->mix && as.freq != c->play_freq) {
+++        /* the mixer's timeline starts again at the new rate */
+++        cs_mix_restart(c);
+++    }
++     c->play_channels = as.nchannels;
++     c->play_freq = as.freq;
++     c->play_fmt = fmt;
++@@ -379,9 +443,16 @@
++     if (!c->audio_be) {
++         return;
++     }
+++    if (c->mix) {
+++        /* the mixer's output is stereo, whatever the DAC plays */
+++        as.nchannels = 2;
+++    }
++     c->voice = audio_be_open_out(c->audio_be, c->voice, "cs4231", c,
++                                  cs_audio_callback, &as);
++     cs_set_volume(c);
+++    if (c->mix) {
+++        cs_in_update(c);
+++    }
++ }
++ 
++ /* G.711 encoders, after Sun's public domain g711.c */
++@@ -487,7 +558,7 @@
++ 
++ static void cs_trace_input(CS4231Codec *c)
++ {
++-    static const char *const src[4] = { "line", "aux1", "mic", "loopback" };
+++    static const char *const src[4] = { "line", "aux1", "mic", "mixed" };
++     uint8_t l = c->dregs[CS_LADC], r = c->dregs[CS_RADC];
++ 
++     trace_cs4231_capture_input(src[CS_ADC_SRC(l)], l & CS_ADC_GAIN,
++@@ -537,6 +608,403 @@
++     }
++ }
++ 
+++
+++/*
+++ * The output mixer; see the top. Gains are factors in 1/65536: an
+++ * attenuation of steps 1.5 dB steps from 0 dB, and the analog inputs'
+++ * gain, +12 dB less 1.5 dB a step.
+++ */
+++static uint32_t cs_att_q16(uint64_t v, unsigned steps)
+++{
+++    while (steps--) {
+++        v = v * 55142 >> 16;    /* 10^(-1.5 / 20) */
+++    }
+++    return v;
+++}
+++
+++#define CS_Q16_0DB      65536
+++#define CS_Q16_12DB     260904  /* 10^(12 / 20) */
+++
+++typedef struct CSMix {
+++    int src[2];             /* the ADC's source */
+++    int32_t adc[2];         /* the ADC's gain, in 1/256 */
+++    uint32_t lba;           /* the loopback's, 0 when off */
+++    uint32_t dac[2];        /* the DAC's, 0 when muted */
+++    uint32_t in[2];         /* AUX1 and LINE, each 0 when muted */
+++} CSMix;
+++
+++static uint32_t cs_mixer_input(uint8_t reg)
+++{
+++    return reg & CS_IN_MUTE ? 0 :
+++           cs_att_q16(CS_Q16_12DB, reg & CS_IN_GAIN);
+++}
+++
+++static void cs_mix_settings(CS4231Codec *c, CSMix *m)
+++{
+++    uint8_t lb = c->dregs[CS4231_LOOPBACK];
+++    int ch;
+++
+++    for (ch = 0; ch < 2; ch++) {
+++        uint8_t adc = c->dregs[CS4231_LADC + ch];
+++        uint8_t dac = c->dregs[CS4231_LDAC + ch];
+++
+++        m->src[ch] = CS_ADC_SRC(adc);
+++        m->adc[ch] = cs_in_factor(adc);
+++        m->dac[ch] = dac & CS_DAC_MUTE ? 0 :
+++                     cs_att_q16(CS_Q16_0DB, dac & 0x3f);
+++        m->in[ch] = cs_mixer_input(c->dregs[CS4231_LAUX1 + ch]) +
+++                    cs_mixer_input(c->dregs[CS4231_LLINE + ch]);
+++    }
+++    m->lba = lb & CS_LBE ? cs_att_q16(CS_Q16_0DB, CS_LBA(lb)) : 0;
+++}
+++
+++static int16_t cs_clip(int64_t v)
+++{
+++    return MIN(MAX(v, INT16_MIN), INT16_MAX);
+++}
+++
+++/*
+++ * Mix n stereo frames: the DAC's samples and the audiodev's input in,
+++ * the mixer's output and the ADC's samples out. The ADC takes the
+++ * mixed source from the mixer's previous frame.
+++ */
+++static void cs_mix_frames(CS4231Codec *c, const CSMix *m,
+++                          const int16_t *dac, const int16_t *in,
+++                          int16_t *out, int16_t *adc, uint32_t n)
+++{
+++    uint32_t i;
+++    int ch;
+++
+++    for (i = 0; i < n; i++) {
+++        for (ch = 0; ch < 2; ch++) {
+++            int32_t a = m->src[ch] == CS_ADC_MIX ? c->mix_prev[ch] :
+++                        in[2 * i + ch];
+++            int16_t av = cs_clip((int64_t)a * m->adc[ch] / 256);
+++            int16_t d = cs_clip(dac[2 * i + ch] +
+++                                ((int64_t)av * m->lba >> 16));
+++            int64_t o = ((int64_t)d * m->dac[ch] >> 16) +
+++                        ((int64_t)in[2 * i + ch] * m->in[ch] >> 16);
+++
+++            out[2 * i + ch] = c->mix_prev[ch] = cs_clip(o);
+++            adc[2 * i + ch] = av;
+++        }
+++    }
+++}
+++
+++/*
+++ * The DAC's next n frames, the first of them due at `at`, in stereo:
+++ * what the FIFO has whose time has come by now, after silence until its
+++ * first sample's time, and silence after it.
+++ */
+++static void cs_mix_dac(CS4231Codec *c, int16_t *dac, uint32_t n,
+++                       int64_t at, int64_t now)
+++{
+++    uint32_t ch = c->play_channels, frames = c->fifo_len / (2 * ch);
+++    uint32_t ahead = 0, pad = 0, take, i;
+++    int64_t head;
+++
+++    if (c->play_end > now) {
+++        ahead = MIN(muldiv64(c->play_end - now, c->play_freq,
+++                             NANOSECONDS_PER_SECOND), frames);
+++    }
+++    head = c->play_end - (int64_t)muldiv64(frames, NANOSECONDS_PER_SECOND,
+++                                           c->play_freq);
+++    if (frames && head > at) {
+++        pad = MIN(muldiv64(head - at, c->play_freq, NANOSECONDS_PER_SECOND),
+++                  n);
+++    }
+++    take = MIN(n - pad, frames - ahead);
+++    memset(dac, 0, pad * 4);
+++    for (i = 0; i < take; i++) {
+++        dac[2 * (pad + i)] = c->fifo[i * ch];
+++        dac[2 * (pad + i) + 1] = c->fifo[i * ch + ch - 1];
+++    }
+++    memset(dac + 2 * (pad + take), 0, (n - pad - take) * 4);
+++    c->fifo_len -= take * 2 * ch;
+++    memmove(c->fifo, c->fifo + take * ch, c->fifo_len);
+++}
+++
+++/* Read from the input voice into in_ring until it holds want frames */
+++static void cs_in_fill(CS4231Codec *c, uint64_t want)
+++{
+++    want = MIN(want, CS4231_MIX_RING);
+++    while (c->voice_in && c->in_len < want) {
+++        size_t r = audio_be_read(c->audio_be, c->voice_in,
+++                                 c->in_ring + 2 * c->in_len,
+++                                 (want - c->in_len) * 4);
+++        if (r < 4) {
+++            break;
+++        }
+++        c->in_len += r / 4;
+++    }
+++}
+++
+++/* The input's next n frames, then silence for what it doesn't have */
+++static void cs_in_take(CS4231Codec *c, int16_t *in, uint32_t n)
+++{
+++    uint32_t got = MIN(n, c->in_len);
+++
+++    memcpy(in, c->in_ring, got * 4);
+++    memset(in + 2 * got, 0, (n - got) * 4);
+++    c->in_len -= got;
+++    memmove(c->in_ring, c->in_ring + 2 * got, c->in_len * 4);
+++}
+++
+++/* Keep the frames the ring holds ahead of the mixer under 50 ms */
+++static void cs_in_trim(CS4231Codec *c)
+++{
+++    uint32_t max = c->play_freq / 20, keep = c->play_freq / 40;
+++
+++    if (c->in_len > max) {
+++        trace_cs4231_mix_input_drop(c->in_len - keep);
+++        memmove(c->in_ring, c->in_ring + 2 * (c->in_len - keep), keep * 4);
+++        c->in_len = keep;
+++    }
+++}
+++
+++/* Drop the n oldest frames of the ADC's ring */
+++static void cs_adc_drop(CS4231Codec *c, uint32_t n)
+++{
+++    c->adc_len -= n;
+++    c->adc_idx += n;
+++    memmove(c->adc_ring, c->adc_ring + 2 * n, c->adc_len * 4);
+++}
+++
+++/*
+++ * The ADC's frames for the capture clock, the first of them the mixer's
+++ * frame mix_frames; the oldest go when the ring is full
+++ */
+++static void cs_adc_put(CS4231Codec *c, const int16_t *adc, uint32_t n)
+++{
+++    if (!c->adc_len) {
+++        c->adc_idx = c->mix_frames;
+++    }
+++    if (c->adc_len + n > CS4231_MIX_RING) {
+++        cs_adc_drop(c, c->adc_len + n - CS4231_MIX_RING);
+++    }
+++    memcpy(c->adc_ring + 2 * c->adc_len, adc, n * 4);
+++    c->adc_len += n;
+++}
+++
+++/* Give the audiodev, which has room for room bytes, what the mixer plays */
+++static void cs_mix_out(CS4231Codec *c, uint32_t room, int64_t now)
+++{
+++    int16_t dac[CS4231_MIX_CHUNK * 2], in[CS4231_MIX_CHUNK * 2];
+++    int16_t out[CS4231_MIX_CHUNK * 2], adc[CS4231_MIX_CHUNK * 2];
+++    uint64_t due, n;
+++    CSMix m;
+++
+++    /* what was mixed but not taken goes first */
+++    if (c->pend_len) {
+++        size_t w = audio_be_write(c->audio_be, c->voice, c->pend,
+++                                  MIN(c->pend_len * 4, room)) / 4;
+++
+++        c->pend_len -= w;
+++        memmove(c->pend, c->pend + 2 * w, c->pend_len * 4);
+++        room -= w * 4;
+++        if (c->pend_len) {
+++            return;
+++        }
+++    }
+++    if (now <= c->mix_start) {
+++        return;
+++    }
+++    due = muldiv64(now - c->mix_start, c->play_freq,
+++                   NANOSECONDS_PER_SECOND) - c->mix_frames;
+++    n = MIN(due, room / 4);
+++    if (due - n > c->play_freq) {
+++        /* a second behind: the backend took nothing; go on from now */
+++        c->mix_frames += due - n;
+++    }
+++    cs_mix_settings(c, &m);
+++    cs_in_fill(c, n);
+++    while (n) {
+++        uint32_t k = MIN(n, CS4231_MIX_CHUNK);
+++        int64_t at = c->mix_start + muldiv64(c->mix_frames,
+++                                             NANOSECONDS_PER_SECOND,
+++                                             c->play_freq);
+++        size_t w;
+++
+++        cs_mix_dac(c, dac, k, at, now);
+++        cs_in_take(c, in, k);
+++        cs_mix_frames(c, &m, dac, in, out, adc, k);
+++        if (c->cap_running) {
+++            cs_adc_put(c, adc, k);
+++        }
+++        c->mix_frames += k;
+++        n -= k;
+++        w = audio_be_write(c->audio_be, c->voice, out, k * 4) / 4;
+++        if (w < k) {
+++            memcpy(c->pend, out + 2 * w, (k - w) * 4);
+++            c->pend_len = k - w;
+++            break;
+++        }
+++    }
+++    cs_in_trim(c);
+++}
+++
+++/* The mixer's timeline starts now, with nothing mixed or read ahead */
+++static void cs_mix_restart(CS4231Codec *c)
+++{
+++    c->mix_start = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+++    c->mix_frames = 0;
+++    c->mix_prev[0] = c->mix_prev[1] = 0;
+++    c->in_len = 0;
+++    c->adc_len = 0;
+++    c->pend_len = 0;
+++    c->cap_idx = 0;
+++}
+++
+++/* The mixer's frames due by now */
+++static uint64_t cs_mix_now(CS4231Codec *c)
+++{
+++    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+++
+++    return now > c->mix_start ?
+++           muldiv64(now - c->mix_start, c->play_freq,
+++                    NANOSECONDS_PER_SECOND) : 0;
+++}
+++
+++/* The codec mixes its output itself while one of the paths is in use */
+++static bool cs_mix_wanted(CS4231Codec *c)
+++{
+++    uint8_t *d = c->dregs;
+++
+++    if (!c->audio_be) {
+++        return false;
+++    }
+++    return (d[CS4231_LOOPBACK] & CS_LBE) ||
+++           !(d[CS4231_LAUX1] & d[CS4231_RAUX1] & CS_IN_MUTE) ||
+++           !(d[CS4231_LLINE] & d[CS4231_RLINE] & CS_IN_MUTE) ||
+++           (c->cap_running &&
+++            (CS_ADC_SRC(d[CS4231_LADC]) == CS_ADC_MIX ||
+++             CS_ADC_SRC(d[CS4231_RADC]) == CS_ADC_MIX));
+++}
+++
+++/*
+++ * The input voice: stereo for the mixer, or in capture's channels for the
+++ * capture clock, on while either needs it.
+++ */
+++static void cs_in_update(CS4231Codec *c)
+++{
+++    bool on = c->mix || c->cap_running;
+++    int fmt, channels = 2;
+++    uint32_t cfg;
+++
+++    if (!c->mix) {
+++        cs_cap_format(c, &fmt, &channels);
+++    }
+++    cfg = channels | (uint32_t)c->play_freq << 8;
+++    if (on && c->audio_be && !c->in_failed &&
+++        (!c->voice_in || c->in_vcfg != cfg)) {
+++        struct audsettings as = {
+++            .freq = c->play_freq,
+++            .nchannels = channels,
+++            .fmt = AUDIO_FORMAT_S16,
+++            .big_endian = HOST_BIG_ENDIAN,
+++        };
+++
+++        c->voice_in = audio_be_open_in(c->audio_be, c->voice_in,
+++                                       "cs4231.capture", c, cs_in_callback,
+++                                       &as);
+++        /* no input in this backend: don't ask again until a reset */
+++        c->in_failed = !c->voice_in;
+++        c->in_vcfg = cfg;
+++    }
+++    if (c->voice_in) {
+++        audio_be_set_active_in(c->audio_be, c->voice_in, on);
+++    }
+++}
+++
+++static void cs_mix_update(CS4231Codec *c)
+++{
+++    bool want = cs_mix_wanted(c);
+++    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+++
+++    if (want == c->mix) {
+++        return;
+++    }
+++    trace_cs4231_mix(want);
+++    c->mix = want;
+++    cs_mix_restart(c);
+++    /* reopen the voice: stereo while mixing, else the DAC's channels */
+++    cs_play_setup(c);
+++    cs_in_update(c);
+++    if (c->voice) {
+++        audio_be_set_active_out(c->audio_be, c->voice,
+++                                c->play_running || now < c->play_drain ||
+++                                c->mix);
+++    }
+++}
+++
+++/*
+++ * Capture while the codec mixes: the ADC's frames from the mixer's frame
+++ * cap_idx up to the frame due now, as far as the mixer has made them.
+++ * Each frame keeps its place on the mixer's timeline: what the ring lacks
+++ * at the start (the mixer skipped it) records silence, and what capture
+++ * has already passed is dropped. Capture follows the mixer however far
+++ * the backend's buffer holds it back; only when the mixer has made
+++ * nothing for a second (it stopped) does capture record silence for
+++ * what is older; see the top.
+++ */
+++static void cs_cap_record_mix(CS4231Codec *c, int fmt, int channels)
+++{
+++    uint32_t max = CS4231_CAP_BLOCK / (2 * channels);
+++    uint64_t due = cs_mix_now(c), owed, lead = 0, got = 0, total, done;
+++    int16_t pcm[512];
+++
+++    owed = due > c->cap_idx ? due - c->cap_idx : 0;
+++    if (c->adc_len && c->adc_idx < c->cap_idx) {
+++        cs_adc_drop(c, MIN(c->cap_idx - c->adc_idx, c->adc_len));
+++    }
+++    if (c->adc_len) {
+++        /* silence where the mixer skipped frames, then the ring's */
+++        lead = MIN(c->adc_idx - c->cap_idx, owed);
+++        got = MIN(c->adc_len, owed - lead);
+++        total = lead + got;
+++    } else {
+++        /* the mixer has stopped: silence for what is a second old */
+++        total = owed > c->play_freq ? owed - c->play_freq : 0;
+++        lead = total;
+++    }
+++    total = MIN(total, max);
+++    if (fmt == CS4231_FMT_ADPCM) {
+++        /* whole bytes: an odd frame waits for the next tick */
+++        total &= ~1ULL;
+++    }
+++    lead = MIN(lead, total);
+++    got = total - lead;
+++    if (lead) {
+++        trace_cs4231_capture_silence(got, lead);
+++    }
+++    for (done = 0; done < total;) {
+++        uint32_t frames = MIN(total - done, ARRAY_SIZE(pcm) / 2), i;
+++
+++        for (i = 0; i < frames; i++) {
+++            uint64_t f = done + i;
+++            int16_t l = 0, r = 0;
+++
+++            if (f >= lead) {
+++                l = c->adc_ring[2 * (f - lead)];
+++                r = c->adc_ring[2 * (f - lead) + 1];
+++            }
+++            /* mono records the left ADC */
+++            if (channels == 2) {
+++                pcm[2 * i] = l;
+++                pcm[2 * i + 1] = r;
+++            } else {
+++                pcm[i] = l;
+++            }
+++        }
+++        assert(c->cap_len + frames * channels * 2 <= CS4231_CAP_BLOCK);
+++        c->cap_len += cs_cap_encode(fmt, channels, pcm,
+++                                    c->cap_block + c->cap_len, frames);
+++        done += frames;
+++    }
+++    cs_adc_drop(c, got);
+++    c->cap_idx += total;
+++}
+++
++ /* The capture clock: record what is due, from the input voice or silence */
++ /* The input voice's samples for one tick, encoded into cap_block */
++ static void cs_cap_record(CS4231Codec *c)
++@@ -551,6 +1019,11 @@
++                    NANOSECONDS_PER_SECOND) - c->cap_frames;
++     c->cap_len = 0;
++     c->cap_done = 0;
+++    if (c->mix) {
+++        c->cap_frames += due;
+++        cs_cap_record_mix(c, fmt, channels);
+++        return;
+++    }
++     while (due) {
++         uint32_t frames = MIN(due, ARRAY_SIZE(pcm) / channels);
++         uint32_t frame = channels * 2, got = 0;
++@@ -648,44 +1121,31 @@
++         if (c->cap_running) {
++             c->cap_running = false;
++             timer_del(c->cap_timer);
++-            if (c->voice_in) {
++-                audio_be_set_active_in(c->audio_be, c->voice_in, false);
++-            }
+++            cs_mix_update(c);
+++            cs_in_update(c);
++         }
++         return;
++     }
++     cs_cap_format(c, &fmt, &channels);
++     cfg = fmt | channels << 4 | (uint32_t)c->play_freq << 8;
++-    if (c->audio_be && !c->in_failed &&
++-        (!c->voice_in || c->in_cfg != cfg)) {
++-        struct audsettings as = {
++-            .freq = c->play_freq,
++-            .nchannels = channels,
++-            .fmt = AUDIO_FORMAT_S16,
++-            .big_endian = HOST_BIG_ENDIAN,
++-        };
++-
++-        trace_cs4231_capture_format(as.freq, as.nchannels, fmt);
++-        c->voice_in = audio_be_open_in(c->audio_be, c->voice_in,
++-                                       "cs4231.capture", c, cs_in_callback,
++-                                       &as);
++-        /* no input in this backend: don't ask again until a reset */
++-        c->in_failed = !c->voice_in;
++-    }
++-    if (c->voice_in) {
++-        audio_be_set_active_in(c->audio_be, c->voice_in, true);
++-    }
++     if (!c->cap_running || c->in_cfg != cfg) {
++         /* the clock starts now, also after a change of format or rate */
+++        if (c->in_cfg != cfg) {
+++            trace_cs4231_capture_format(c->play_freq, channels, fmt);
+++        }
++         c->cap_running = true;
++         c->cap_ticks = 0;
++         c->cap_frames = 0;
++         c->cap_step = 0;
++         c->cap_len = 0;
++         c->cap_done = 0;
+++        c->adc_len = 0;
+++        c->cap_idx = c->mix ? cs_mix_now(c) : 0;
++         timer_mod(c->cap_timer, now + CS4231_CAP_TICK_NS);
++     }
++     c->in_cfg = cfg;
+++    cs_mix_update(c);
+++    cs_in_update(c);
++ }
++ 
++ void cs4231_codec_reset(CS4231Codec *c)
++@@ -694,11 +1154,16 @@
++     memset(c->dregs, 0, sizeof(c->dregs));
++     c->dregs[12] = CS_CDC_VER;
++     c->dregs[25] = CS_VER;
+++    /* the mixer's analog inputs start muted */
+++    c->dregs[CS4231_LAUX1] = c->dregs[CS4231_RAUX1] = CS_IN_RESET;
+++    c->dregs[CS4231_LAUX2] = c->dregs[CS4231_RAUX2] = CS_IN_RESET;
+++    c->dregs[CS4231_LLINE] = c->dregs[CS4231_RLINE] = CS_IN_RESET;
++     c->play_running = false;
++     c->play_drain = 0;
++     c->play_end = 0;
++     c->fifo_len = 0;
++     cs4231_codec_capture_run(c, false);
+++    cs_mix_update(c);
++     c->in_failed = false;
++     cs_play_setup(c);
++ }
++@@ -752,6 +1217,30 @@
++             if (val != old) {
++                 cs_trace_input(c);
++             }
+++            cs_mix_update(c);
+++            break;
+++        case CS4231_LAUX1:
+++        case CS4231_RAUX1:
+++        case CS4231_LLINE:
+++        case CS4231_RLINE:
+++            c->dregs[rap] = val;
+++            if (val != old) {
+++                int l = rap & ~1;
+++
+++                trace_cs4231_mixer_input(rap < CS4231_LLINE ? "aux1" : "line",
+++                                         c->dregs[l] & CS_IN_MUTE ? 1 : 0,
+++                                         c->dregs[l] & CS_IN_GAIN,
+++                                         c->dregs[l + 1] & CS_IN_MUTE ? 1 : 0,
+++                                         c->dregs[l + 1] & CS_IN_GAIN);
+++            }
+++            cs_mix_update(c);
+++            break;
+++        case CS4231_LOOPBACK:
+++            c->dregs[rap] = val;
+++            if (val != old) {
+++                trace_cs4231_loopback(val & CS_LBE, CS_LBA(val));
+++            }
+++            cs_mix_update(c);
++             break;
++         case CS4231_PFMT:
++             c->dregs[rap] = val;
++@@ -791,6 +1280,7 @@
++     c->play_running = false;
++     c->play_drain = 0;
++     c->cap_running = false;
+++    c->mix = false;
++     /* it compares the layout with the defaults here and would empty it */
++     cs_play_setup(c);
++     c->fifo_len = fifo_len;
++@@ -799,6 +1289,7 @@
++         c->play_drain = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) +
++                         CS4231_DRAIN_NS;
++     }
+++    cs_mix_update(c);
++ }
++ 
++ void cs4231_codec_init(CS4231Codec *c, const CS4231CodecOps *ops,
++diff --git a/hw/audio/trace-events b/hw/audio/trace-events
++--- a/hw/audio/trace-events
+++++ b/hw/audio/trace-events
++@@ -15,6 +15,10 @@
++ cs4231_capture_format(int freq, int channels, int fmt) "capture %d Hz, %d channels, format %d"
++ cs4231_capture_silence(uint32_t got, uint32_t frames) "capture input had %u frames, %u filled with silence"
++ cs4231_capture_input(const char *lsrc, unsigned lgain, unsigned lboost, const char *rsrc, unsigned rgain, unsigned rboost) "input left %s gain %u boost %u dB, right %s gain %u boost %u dB"
+++cs4231_mix(int on) "the codec mixes its output: %d"
+++cs4231_mixer_input(const char *input, unsigned lmute, unsigned lgain, unsigned rmute, unsigned rgain) "mixer %s left mute %u gain %u, right mute %u gain %u"
+++cs4231_loopback(unsigned on, unsigned atten) "digital loopback %u attenuation %u"
+++cs4231_mix_input_drop(uint32_t frames) "input %u frames ahead of the mixer dropped"
++ 
++ # cs4231-ebus.c
++ cs4231_ebus_dma_read(int n, uint64_t reg, uint32_t val) "engine %d reg 0x%"PRIx64": 0x%08x"
++diff --git a/include/hw/audio/cs4231-codec.h b/include/hw/audio/cs4231-codec.h
++--- a/include/hw/audio/cs4231-codec.h
+++++ b/include/hw/audio/cs4231-codec.h
++@@ -35,7 +35,9 @@
++ #define CS4231_DRAIN_NS (200 * SCALE_MS) /* well past the 50 ms taken ahead */
++ #define CS4231_CAP_TICK_NS (10 * SCALE_MS) /* the capture clock's tick */
++ #define CS4231_CAP_STEPS   10              /* DMA writes a tick */
++-#define CS4231_CAP_BLOCK   2048            /* bytes: > a tick at 48 kHz */
+++#define CS4231_CAP_BLOCK   8192            /* bytes: > four ticks at 48 kHz */
+++#define CS4231_MIX_RING    4096            /* stereo frames: 85 ms at 48 kHz */
+++#define CS4231_MIX_CHUNK   256             /* stereo frames mixed at once */
++ 
++ /* The codec's own registers, as offset / 4 */
++ #define CS4231_IAR      0       /* index */
++@@ -47,9 +49,18 @@
++ /* Indirect registers */
++ #define CS4231_LDAC     6       /* left DAC output: mute, attenuation */
++ #define CS4231_RDAC     7       /* right DAC output */
+++#define CS4231_LADC     0       /* left ADC input: source, gain */
+++#define CS4231_RADC     1       /* right ADC input */
+++#define CS4231_LAUX1    2       /* left AUX1 input to the mixer */
+++#define CS4231_RAUX1    3       /* right AUX1 input */
+++#define CS4231_LAUX2    4       /* left AUX2 input */
+++#define CS4231_RAUX2    5       /* right AUX2 input */
++ #define CS4231_PFMT     8       /* playback format and rate */
++ #define CS4231_ICONF    9       /* interface configuration */
++ #define CS4231_MODE     12      /* mode and ID */
+++#define CS4231_LOOPBACK 13      /* digital mix: LBA attenuation, LBE */
+++#define CS4231_LLINE    18      /* left LINE input to the mixer */
+++#define CS4231_RLINE    19      /* right LINE input */
++ #define CS4231_IRQSTAT  24      /* alternate feature status: PI, CI, TI */
++ #define CS4231_CFMT     28      /* capture format (mode 2) */
++ 
++@@ -119,8 +130,22 @@
++     int cap_step;           /* of the tick's CS4231_CAP_STEPS */
++     uint32_t cap_len;       /* bytes recorded in this tick */
++     uint32_t cap_done;      /* of them given to the DMA engine */
+++    uint64_t cap_idx;       /* mixing: the mixer's frame capture is at */
++     uint8_t cap_block[CS4231_CAP_BLOCK];
++     QEMUTimer *cap_timer;   /* the capture clock */
+++    uint32_t in_vcfg;       /* the voice_in's channels and rate */
+++    /* the output mixer, while the codec mixes its output itself */
+++    bool mix;
+++    int64_t mix_start;      /* QEMU_CLOCK_VIRTUAL ns of mixed frame 0 */
+++    uint64_t mix_frames;    /* mixed since mix_start */
+++    int16_t mix_prev[2];    /* the last mixed frame: the ADC's loopback */
+++    uint32_t in_len;        /* frames in in_ring */
+++    uint32_t adc_len;       /* frames in adc_ring */
+++    uint64_t adc_idx;       /* the mixer's frame adc_ring starts with */
+++    uint32_t pend_len;      /* frames in pend */
+++    int16_t in_ring[CS4231_MIX_RING * 2];   /* the audiodev's input */
+++    int16_t adc_ring[CS4231_MIX_RING * 2];  /* the ADC's, for capture */
+++    int16_t pend[CS4231_MIX_CHUNK * 2];     /* mixed, not yet taken */
++ };
++ 
++ void cs4231_codec_init(CS4231Codec *c, const CS4231CodecOps *ops,
+diff --git a/debian/patches/wsh/0413-tests-qtest-test-the-CS4231-s-mixer-loopback-and-mix.patch b/debian/patches/wsh/0413-tests-qtest-test-the-CS4231-s-mixer-loopback-and-mix.patch
+new file mode 100644
+index 0000000..e49be5c
+--- /dev/null
++++ b/debian/patches/wsh/0413-tests-qtest-test-the-CS4231-s-mixer-loopback-and-mix.patch
+@@ -0,0 +1,521 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test the CS4231's mixer, loopback and mixed record source
++
++sun4m-cs4231-test (SS-5, APC) gets four cases:
++
++- mix-record plays a steady u-law value and records the post-mixed DAC
++  output in 16-bit stereo: the value at 0 dB, 6 dB down with I6/I7 at
++  four steps, silence with the DAC muted, in the recording and in the
++  wav file;
++- mix-loopback adds LBE with LBA 6 dB down: the output fed back into the
++  DAC settles at 1 / (1 - 10^(-6/20)) times the value, in the recording
++  and in the wav file; with LBE clear LBA does nothing;
++- mix-playback plays the two buffers of the playback case with AUX1
++  unmuted, through the codec's own mixer: every sample in place,
++  without a gap;
++- mix-registers: AUX1, AUX2 and LINE read 0x88 after reset, and the
++  codec's trace shows each channel's mute and gain, LBE and LBA, and the
++  mixer going on and off.
++
++registers expected 0 in I2/I3 after a reset; it now expects the
++datasheet's 0x88, and its names for I2-I5 follow the datasheet (I2/I3
++AUX1, I4/I5 AUX2).
++
++sun4u-cs4231-test (Ultra 5/10, ebus DMA) gets mix: the mixed record
++source and the loopback through the ebus engines.
++
++All fail without the previous patch.
++
++Forwarded: no (tests LEMU-origin code, not for QEMU)
++---
++diff --git a/tests/qtest/sun4m-cs4231-test.c b/tests/qtest/sun4m-cs4231-test.c
++--- a/tests/qtest/sun4m-cs4231-test.c
+++++ b/tests/qtest/sun4m-cs4231-test.c
++@@ -19,6 +19,17 @@
++  * the input gain and source in I0 and I1 and checks that the codec takes
++  * them (its trace) and that silence stays silence.
++  *
+++ * The mixer cases at the very end use the codec's internal paths: the
+++ * post-mixed DAC output as the record source (I0/I1 source 3), with the
+++ * DAC's attenuation and mute, and the digital loopback (LBE and LBA in
+++ * I13), which with that source feeds the mixer's output back into the
+++ * DAC: a 6 dB loopback doubles a steady tone (1 / (1 - 0.5)). The wav
+++ * backend has no input, so the analog inputs AUX1 and LINE add silence;
+++ * mix-playback plays the two buffers with AUX1 unmuted, through the
+++ * codec's own mixer, and the wav file must still hold every sample in
+++ * place, without a gap. mix-registers checks the reset values (the
+++ * mixer's inputs muted) and how the codec reads the mixer registers.
+++ *
++  * SPDX-License-Identifier: GPL-2.0-or-later
++  */
++ 
++@@ -166,9 +177,14 @@
++     }
++ }
++ 
++-static void test_playback(void)
+++#define CS_LAUX1        2
+++#define CS_RAUX1        3
+++
+++static void do_playback(bool mixing)
++ {
++     g_autofree char *wav = NULL;
+++    g_autofree char *log = NULL;
+++    g_autofree char *trace = NULL;
++     uint8_t buf[BUF_LEN];
++     QTestState *qts;
++     uint32_t csr;
++@@ -178,9 +194,18 @@
++     fd = g_file_open_tmp("sun4m-cs4231-XXXXXX.wav", &wav, NULL);
++     g_assert_cmpint(fd, >=, 0);
++     close(fd);
+++    fd = g_file_open_tmp("sun4m-cs4231-mixplay-XXXXXX", &log, NULL);
+++    g_assert_cmpint(fd, >=, 0);
+++    close(fd);
++     qts = qtest_initf("-machine SS-5,audiodev=snd0 "
++                       "-audiodev wav,id=snd0,path=%s,out.frequency=8000,"
++-                      "out.channels=2,out.format=s16", wav);
+++                      "out.channels=2,out.format=s16 -trace cs4231_mix -D %s",
+++                      wav, log);
+++    if (mixing) {
+++        /* AUX1 unmuted at 0 dB: the codec mixes its output itself */
+++        codec_write(qts, CS_LAUX1, 0x08);
+++        codec_write(qts, CS_RAUX1, 0x08);
+++    }
++ 
++     /* Before anything is loaded: the pipe is empty, no interrupt */
++     csr = qtest_readl(qts, APC_CSR);
++@@ -261,6 +286,14 @@
++     qtest_quit(qts);
++     check_wav(wav);
++     unlink(wav);
+++    g_assert_true(g_file_get_contents(log, &trace, NULL, NULL));
+++    unlink(log);
+++    g_assert_true(!!strstr(trace, "the codec mixes its output: 1") == mixing);
+++}
+++
+++static void test_playback(void)
+++{
+++    do_playback(false);
++ }
++ 
++ /*
++@@ -893,10 +926,10 @@
++  * too: Solaris 8 and 9 write 0x88 to it and check. Its neighbours and the
++  * read only registers come first, as they were before I3 could be read.
++  */
++-#define CS_AUX2_L       2
++-#define CS_AUX2_R       3
++-#define CS_AUX1_L       4
++-#define CS_AUX1_R       5
+++#define CS_AUX1_L       2
+++#define CS_AUX1_R       3
+++#define CS_AUX2_L       4
+++#define CS_AUX2_R       5
++ #define CS_VERSION      25
++ 
++ static void test_registers(void)
++@@ -906,12 +939,12 @@
++     uint8_t ver = codec_read(qts, CS_VERSION);
++ 
++     /* The other auxiliary inputs read back, each its own value */
++-    codec_write(qts, CS_AUX2_L, 0x9f);
++-    codec_write(qts, CS_AUX1_L, 0x84);
++-    codec_write(qts, CS_AUX1_R, 0x85);
++-    g_assert_cmphex(codec_read(qts, CS_AUX2_L), ==, 0x9f);
++-    g_assert_cmphex(codec_read(qts, CS_AUX1_L), ==, 0x84);
++-    g_assert_cmphex(codec_read(qts, CS_AUX1_R), ==, 0x85);
+++    codec_write(qts, CS_AUX1_L, 0x9f);
+++    codec_write(qts, CS_AUX2_L, 0x84);
+++    codec_write(qts, CS_AUX2_R, 0x85);
+++    g_assert_cmphex(codec_read(qts, CS_AUX1_L), ==, 0x9f);
+++    g_assert_cmphex(codec_read(qts, CS_AUX2_L), ==, 0x84);
+++    g_assert_cmphex(codec_read(qts, CS_AUX2_R), ==, 0x85);
++ 
++     /* I11 and I25 ignore writes; idle, I11 has only PUR */
++     codec_write(qts, CS_ESI, 0xff);
++@@ -920,17 +953,18 @@
++     g_assert_cmphex(codec_read(qts, CS_VERSION), ==, ver);
++ 
++     /* I3: what was written, and its neighbours keep theirs */
++-    codec_write(qts, CS_AUX2_R, 0x88);
++-    g_assert_cmphex(codec_read(qts, CS_AUX2_R), ==, 0x88);
++-    codec_write(qts, CS_AUX2_R, 0x1f);
++-    g_assert_cmphex(codec_read(qts, CS_AUX2_R), ==, 0x1f);
++-    g_assert_cmphex(codec_read(qts, CS_AUX2_L), ==, 0x9f);
++-    g_assert_cmphex(codec_read(qts, CS_AUX1_L), ==, 0x84);
+++    codec_write(qts, CS_AUX1_R, 0x88);
+++    g_assert_cmphex(codec_read(qts, CS_AUX1_R), ==, 0x88);
+++    codec_write(qts, CS_AUX1_R, 0x1f);
+++    g_assert_cmphex(codec_read(qts, CS_AUX1_R), ==, 0x1f);
+++    g_assert_cmphex(codec_read(qts, CS_AUX1_L), ==, 0x9f);
+++    g_assert_cmphex(codec_read(qts, CS_AUX2_L), ==, 0x84);
++ 
++-    /* A reset clears it, as it does the others */
+++    /* A reset mutes them again, at 0 dB (the datasheet's 1xx0 1000) */
++     qtest_writel(qts, APC_CSR, 0x1);
++-    g_assert_cmphex(codec_read(qts, CS_AUX2_L), ==, 0);
++-    g_assert_cmphex(codec_read(qts, CS_AUX2_R), ==, 0);
+++    g_assert_cmphex(codec_read(qts, CS_AUX1_L), ==, 0x88);
+++    g_assert_cmphex(codec_read(qts, CS_AUX1_R), ==, 0x88);
+++    g_assert_cmphex(codec_read(qts, CS_AUX2_L), ==, 0x88);
++     qtest_quit(qts);
++ }
++ 
++@@ -1808,6 +1842,224 @@
++     qtest_quit(qts);
++ }
++ 
+++/*
+++ * The codec's internal paths. The play buffer is on a third page, so
+++ * that playback and capture run at once: u-law 8000 Hz mono playback of
+++ * a steady PCM_VALUE, and 16-bit big-endian stereo capture of the
+++ * post-mixed DAC output. Capture starts 30 ms into the 100 ms tone, so
+++ * the 25 ms it records lie inside it.
+++ */
+++#define CS_LDAC         6
+++#define CS_RDAC         7
+++#define CS_LOOPBACK     13
+++#define CS_LLINE        18
+++#define CS_RLINE        19
+++#define CS_ADC_MIXED    0xc0
+++#define CS_LBE          0x01
+++#define PLAY3_OFFSET    0x2000
+++#define CAP_FRAMES      (BUF_LEN / 4)
+++
+++/*
+++ * Play the tone with the DAC at dac (I6/I7) and the loopback at lb (I13),
+++ * record the mixed output, and return the frames recorded (left and right)
+++ * and the wav file's frames
+++ */
+++static void mix_run(uint8_t dac, uint8_t lb, int16_t *cap, const char *wav)
+++{
+++    uint8_t buf[BUF_LEN];
+++    uint8_t raw[BUF_LEN];
+++    QTestState *qts;
+++    int i;
+++
+++    qts = qtest_initf("-machine SS-5,audiodev=snd0 "
+++                      "-audiodev wav,id=snd0,path=%s,out.frequency=8000,"
+++                      "out.channels=2,out.format=s16", wav);
+++    for (i = 0; i < 3; i++) {
+++        qtest_writel(qts, IOPTE_TABLE + 4 * i,
+++                     ((BUF_RAM + i * BUF2_OFFSET) >> 4) | 0x6);
+++    }
+++    qtest_writel(qts, IOMMU_BASE + 4, IOPTE_TABLE >> 4);
+++    qtest_writel(qts, IOMMU_BASE, 0x1);
+++    memset(buf, CAP_FILL, sizeof(buf));
+++    qtest_memwrite(qts, BUF_RAM, buf, sizeof(buf));
+++    memset(buf, ULAW_POS, sizeof(buf));
+++    qtest_memwrite(qts, BUF_RAM + PLAY3_OFFSET, buf, sizeof(buf));
+++
+++    codec_write(qts, CS_MODE, CS_MODE2);
+++    codec_write(qts, CS_PFMT, CS_PFMT_ULAW_8K);
+++    codec_write(qts, CS_CFMT, CS_FMT_S16BE_ST);
+++    codec_write(qts, CS_LDAC, dac);
+++    codec_write(qts, CS_RDAC, dac);
+++    codec_write(qts, CS_LADC, CS_ADC_MIXED);
+++    codec_write(qts, CS_RADC, CS_ADC_MIXED);
+++    codec_write(qts, CS_LOOPBACK, lb);
+++
+++    qtest_writel(qts, APC_PNVA, BUF_DVMA + PLAY3_OFFSET);
+++    qtest_writel(qts, APC_PNC, BUF_LEN);
+++    qtest_writel(qts, APC_CSR, APC_PI | APC_PMI | APC_ENABLES);
+++    codec_write(qts, CS_ICONF, CS_PEN);
+++    qtest_clock_step(qts, 30 * 1000 * 1000);
+++
+++    qtest_writel(qts, APC_CNVA, BUF_DVMA);
+++    qtest_writel(qts, APC_CNC, BUF_LEN);
+++    qtest_writel(qts, APC_CSR, APC_ENABLES | APC_CENABLES);
+++    codec_write(qts, CS_ICONF, CS_PEN | CS_CEN);
+++    wait_csr(qts, APC_CMI, 200);
+++    qtest_memread(qts, BUF_RAM, raw, sizeof(raw));
+++    for (i = 0; i < 2 * CAP_FRAMES; i++) {
+++        cap[i] = lduw_be_p(raw + 2 * i);
+++    }
+++    qtest_clock_step(qts, 200 * 1000 * 1000);
+++    qtest_quit(qts);
+++}
+++
+++/* The largest sample in the wav file, and that left and right agree */
+++static int wav_peak(const char *path)
+++{
+++    g_autofree uint8_t *wav = NULL;
+++    gsize len, i;
+++    int peak = 0;
+++
+++    g_assert_true(g_file_get_contents(path, (gchar **)&wav, &len, NULL));
+++    g_assert_cmpuint(lduw_le_p(wav + 22), ==, 2);
+++    for (i = 44; i + 4 <= len; i += 4) {
+++        int16_t l = lduw_le_p(wav + i), r = lduw_le_p(wav + i + 2);
+++
+++        g_assert_cmpint(l, ==, r);
+++        peak = MAX(peak, abs(l));
+++    }
+++    return peak;
+++}
+++
+++/*
+++ * Every recorded frame, left and right, within 2 of value. When the mixer
+++ * starts with capture (nothing else had it on), its first frame's ADC
+++ * sample is from before it ran: silence.
+++ */
+++static void check_cap(const int16_t *cap, int value, bool starts)
+++{
+++    int i = 0;
+++
+++    if (starts) {
+++        g_assert_cmpint(cap[0], ==, 0);
+++        g_assert_cmpint(cap[1], ==, 0);
+++        i = 2;
+++    }
+++    for (; i < 2 * CAP_FRAMES; i++) {
+++        g_assert_cmpint(cap[i], >=, value - 2);
+++        g_assert_cmpint(cap[i], <=, value + 2);
+++    }
+++}
+++
+++/*
+++ * The post-mixed DAC output as the record source: capture records what
+++ * the DAC plays, after its attenuation: the tone at 0 dB, the tone 6 dB
+++ * down (four 1.5 dB steps), silence with the DAC muted.
+++ */
+++static void test_mix_record(void)
+++{
+++    g_autofree char *wav = NULL;
+++    int16_t cap[2 * CAP_FRAMES];
+++    int fd;
+++
+++    fd = g_file_open_tmp("sun4m-cs4231-mix-XXXXXX.wav", &wav, NULL);
+++    g_assert_cmpint(fd, >=, 0);
+++    close(fd);
+++
+++    mix_run(0x00, 0, cap, wav);
+++    check_cap(cap, PCM_VALUE, true);
+++    g_assert_cmpint(wav_peak(wav), ==, PCM_VALUE);
+++
+++    mix_run(0x04, 0, cap, wav);
+++    check_cap(cap, PCM_VALUE * 0.50119, true);    /* 10^(-6 / 20) */
+++    g_assert_cmpint(abs(wav_peak(wav) - (int)(PCM_VALUE * 0.50119)), <=, 2);
+++
+++    mix_run(0x80, 0, cap, wav);
+++    check_cap(cap, 0, true);
+++    g_assert_cmpint(wav_peak(wav), ==, 0);
+++    unlink(wav);
+++}
+++
+++/*
+++ * The digital loopback with the mixed output recorded: the ADC's samples,
+++ * 6 dB down (LBA 4), are added to the DAC's, so the steady tone settles at
+++ * PCM_VALUE / (1 - 10^(-6 / 20)), in the recording and in what is played.
+++ * With LBE clear the LBA does nothing.
+++ */
+++static void test_mix_loopback(void)
+++{
+++    g_autofree char *wav = NULL;
+++    int16_t cap[2 * CAP_FRAMES];
+++    int expect = PCM_VALUE / (1 - 0.50119);
+++    int fd;
+++
+++    fd = g_file_open_tmp("sun4m-cs4231-loop-XXXXXX.wav", &wav, NULL);
+++    g_assert_cmpint(fd, >=, 0);
+++    close(fd);
+++
+++    mix_run(0x00, 4 << 2 | CS_LBE, cap, wav);
+++    check_cap(cap, expect, false);
+++    g_assert_cmpint(abs(wav_peak(wav) - expect), <=, 2);
+++
+++    mix_run(0x00, 4 << 2, cap, wav);
+++    check_cap(cap, PCM_VALUE, true);
+++    g_assert_cmpint(wav_peak(wav), ==, PCM_VALUE);
+++    unlink(wav);
+++}
+++
+++/* Playback through the codec's own mixer: every sample, without a gap */
+++static void test_mix_playback(void)
+++{
+++    do_playback(true);
+++}
+++
+++/*
+++ * The mixer's inputs and the loopback, as the codec reads them (its
+++ * trace): AUX1 and LINE start muted, each channel's mute and gain, and
+++ * the codec mixes its output while one of them, or the loopback, is on.
+++ */
+++static void test_mix_registers(void)
+++{
+++    g_autofree char *log = NULL;
+++    g_autofree char *trace = NULL;
+++    g_auto(GStrv) on = NULL;
+++    g_auto(GStrv) off = NULL;
+++    QTestState *qts;
+++    int fd;
+++
+++    fd = g_file_open_tmp("sun4m-cs4231-mixreg-XXXXXX", &log, NULL);
+++    g_assert_cmpint(fd, >=, 0);
+++    close(fd);
+++    qts = qtest_initf("-machine SS-5,audiodev=snd0 -audiodev none,id=snd0 "
+++                      "-trace cs4231_mix -trace cs4231_mixer_input "
+++                      "-trace cs4231_loopback -D %s", log);
+++    g_assert_cmphex(codec_read(qts, CS_LLINE), ==, 0x88);
+++    g_assert_cmphex(codec_read(qts, CS_RLINE), ==, 0x88);
+++    g_assert_cmphex(codec_read(qts, CS_LOOPBACK), ==, 0);
+++
+++    codec_write(qts, CS_LAUX1, 0x03);
+++    codec_write(qts, CS_LAUX1, 0x83);
+++    codec_write(qts, CS_RLINE, 0x1f);
+++    codec_write(qts, CS_RLINE, 0x9f);
+++    codec_write(qts, CS_LOOPBACK, 0x3f << 2 | CS_LBE);
+++    codec_write(qts, CS_LOOPBACK, 0);
+++    qtest_quit(qts);
+++
+++    g_assert_true(g_file_get_contents(log, &trace, NULL, NULL));
+++    g_assert_nonnull(strstr(trace, "mixer aux1 left mute 0 gain 3, "
+++                                   "right mute 1 gain 8"));
+++    g_assert_nonnull(strstr(trace, "mixer line left mute 1 gain 8, "
+++                                   "right mute 0 gain 31"));
+++    g_assert_nonnull(strstr(trace, "digital loopback 1 attenuation 63"));
+++    g_assert_nonnull(strstr(trace, "digital loopback 0 attenuation 0"));
+++    /* on and off three times, not at reset */
+++    on = g_strsplit(trace, "the codec mixes its output: 1", -1);
+++    off = g_strsplit(trace, "the codec mixes its output: 0", -1);
+++    g_assert_cmpint(g_strv_length(on), ==, 4);
+++    g_assert_cmpint(g_strv_length(off), ==, 4);
+++    unlink(log);
+++}
+++
++ int main(int argc, char **argv)
++ {
++     g_test_init(&argc, &argv, NULL);
++@@ -1838,6 +2090,10 @@
++     qtest_add_func("sun4m-cs4231/capture-gain", test_capture_gain);
++     qtest_add_func("sun4m-cs4231/capture-error", test_capture_error);
++     qtest_add_func("sun4m-cs4231/capture-migrate", test_capture_migrate);
+++    qtest_add_func("sun4m-cs4231/mix-record", test_mix_record);
+++    qtest_add_func("sun4m-cs4231/mix-loopback", test_mix_loopback);
+++    qtest_add_func("sun4m-cs4231/mix-playback", test_mix_playback);
+++    qtest_add_func("sun4m-cs4231/mix-registers", test_mix_registers);
++ 
++     return g_test_run();
++ }
++diff --git a/tests/qtest/sun4u-cs4231-test.c b/tests/qtest/sun4u-cs4231-test.c
++--- a/tests/qtest/sun4u-cs4231-test.c
+++++ b/tests/qtest/sun4u-cs4231-test.c
++@@ -27,6 +27,11 @@
++  *   with its 20 dB on the left, the line input on the right): the codec
++  *   takes them (its trace), and a buffer of silence stays silent.
++  * - reset: RESET drops the buffers and the interrupt; nothing more moves.
+++ * - mix: the post-mixed DAC output as the record source (I0/I1 source 3)
+++ *   while a u-law tone plays, recorded in 16-bit stereo: the tone; and
+++ *   with the digital loopback on (LBE, LBA 6 dB down in I13) the mixed
+++ *   output fed back into the DAC doubles it, in the recording and in the
+++ *   wav file.
++  * - openbios: under OpenBIOS the codec is in the ebus' I/O space at 0x7000.
++  *
++  * SPDX-License-Identifier: GPL-2.0-or-later
++@@ -512,6 +517,97 @@
++     qtest_quit(qts);
++ }
++ 
+++#define CS_LADC_MIXED   0xc0
+++#define CS_LOOPBACK     13
+++#define CS_LBE          0x01
+++#define CS_FMT_S16BE_ST 0xd0
+++#define PLAY3_OFFSET    0x2000
+++#define CAP_FRAMES      (BUF_LEN / 4)
+++
+++/*
+++ * Play the tone with the loopback at lb (I13) and record 25 ms of the
+++ * mixed output from 30 ms in; return its frames and the wav file's peak
+++ */
+++static int mix_run(uint8_t lb, int16_t *cap)
+++{
+++    g_autofree char *wav = NULL;
+++    g_autofree char *dev = NULL;
+++    g_autofree uint8_t *data = NULL;
+++    uint8_t buf[BUF_LEN];
+++    QTestState *qts;
+++    gsize len, i;
+++    int fd, peak = 0;
+++
+++    fd = g_file_open_tmp("sun4u-cs4231-mix-XXXXXX.wav", &wav, NULL);
+++    g_assert_cmpint(fd, >=, 0);
+++    close(fd);
+++    dev = g_strdup_printf("wav,id=snd0,path=%s,out.frequency=8000,"
+++                          "out.channels=2,out.format=s16", wav);
+++    qts = setup(dev);
+++    memset(buf, CAP_FILL, sizeof(buf));
+++    qtest_memwrite(qts, BUF_RAM, buf, sizeof(buf));
+++    memset(buf, ULAW_POS, sizeof(buf));
+++    qtest_memwrite(qts, BUF_RAM + PLAY3_OFFSET, buf, sizeof(buf));
+++
+++    codec_write(qts, CODEC, CS_MODE, CS_MODE2);
+++    codec_write(qts, CODEC, CS_PFMT, CS_PFMT_ULAW_8K);
+++    codec_write(qts, CODEC, CS_CFMT, CS_FMT_S16BE_ST);
+++    codec_write(qts, CODEC, CS_LADC, CS_LADC_MIXED);
+++    codec_write(qts, CODEC, CS_RADC, CS_LADC_MIXED);
+++    codec_write(qts, CODEC, CS_LOOPBACK, lb);
+++
+++    eb_write(qts, PDMA, EB_CSR, EB_RESET);
+++    eb_write(qts, PDMA, EB_CSR, EB_GO);
+++    eb_load(qts, PDMA, BUF_RAM + PLAY3_OFFSET, BUF_LEN);
+++    codec_write(qts, CODEC, CS_ICONF, CS_PEN);
+++    qtest_clock_step(qts, 30 * 1000 * 1000);
+++
+++    eb_write(qts, CDMA, EB_CSR, EB_RESET);
+++    eb_write(qts, CDMA, EB_CSR, EB_GO | EB_WRITE);
+++    eb_load(qts, CDMA, BUF_RAM, BUF_LEN);
+++    codec_write(qts, CODEC, CS_ICONF, CS_PEN | CS_CEN);
+++    wait_tc(qts, CDMA, 100);
+++    qtest_memread(qts, BUF_RAM, buf, sizeof(buf));
+++    for (i = 0; i < 2 * CAP_FRAMES; i++) {
+++        cap[i] = lduw_be_p(buf + 2 * i);
+++    }
+++    qtest_clock_step(qts, 200 * 1000 * 1000);
+++    qtest_quit(qts);
+++
+++    g_assert_true(g_file_get_contents(wav, (gchar **)&data, &len, NULL));
+++    for (i = 44; i + 4 <= len; i += 4) {
+++        int16_t l = lduw_le_p(data + i), r = lduw_le_p(data + i + 2);
+++
+++        g_assert_cmpint(l, ==, r);
+++        peak = MAX(peak, abs(l));
+++    }
+++    unlink(wav);
+++    return peak;
+++}
+++
+++static void test_mix(void)
+++{
+++    int16_t cap[2 * CAP_FRAMES];
+++    int expect = PCM_VALUE / (1 - 0.50119);    /* 1 / (1 - 10^(-6/20)) */
+++    int i;
+++
+++    /*
+++     * The mixed output: the tone. The mixer starts with capture, and its
+++     * first ADC sample is from before it ran: silence.
+++     */
+++    g_assert_cmpint(mix_run(0, cap), ==, PCM_VALUE);
+++    g_assert_cmpint(cap[0], ==, 0);
+++    for (i = 2; i < 2 * CAP_FRAMES; i++) {
+++        g_assert_cmpint(cap[i], ==, PCM_VALUE);
+++    }
+++
+++    /* The loopback adds the recorded output to the DAC's samples */
+++    g_assert_cmpint(abs(mix_run(4 << 2 | CS_LBE, cap) - expect), <=, 2);
+++    for (i = 0; i < 2 * CAP_FRAMES; i++) {
+++        g_assert_cmpint(abs(cap[i] - expect), <=, 2);
+++    }
+++}
+++
++ int main(int argc, char **argv)
++ {
++     int ret;
++@@ -521,6 +617,7 @@
++     qtest_add_func("sun4u-cs4231/capture", test_capture);
++     qtest_add_func("sun4u-cs4231/capture-gain", test_capture_gain);
++     qtest_add_func("sun4u-cs4231/reset", test_reset);
+++    qtest_add_func("sun4u-cs4231/mix", test_mix);
++     qtest_add_func("sun4u-cs4231/openbios", test_openbios);
++     ret = g_test_run();
++     if (obp_file) {
+diff --git a/debian/patches/wsh/0414-hw-audio-sun-dbri-the-CS4215-s-monitor-path.patch b/debian/patches/wsh/0414-hw-audio-sun-dbri-the-CS4215-s-monitor-path.patch
+new file mode 100644
+index 0000000..846a0c8
+--- /dev/null
++++ b/debian/patches/wsh/0414-hw-audio-sun-dbri-the-CS4215-s-monitor-path.patch
+@@ -0,0 +1,642 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] hw/audio/sun-dbri: the CS4215's monitor path
++
++The high nibble of data slot 8 (MA) sets how much of the codec's input,
++after the input select and gain, is mixed into what it plays: 0 to 84
++dB down in 6 dB steps, 15 muting it. Solaris's monitor gain sets it;
++Linux sends 15. It was not modelled.
++
++Now, while MA lets the input through (the codec in data mode, the CHI
++running), the codec mixes its output itself, ahead of the output
++attenuation, so the output volume applies to both: native 16-bit
++samples at the codec's rate, on one clock. Each audio callback plays the
++frames due since the last one by QEMU_CLOCK_VIRTUAL: the transmit pipe's
++next frames (silence when it has none) plus the input's next frames at
++the monitor's attenuation. Each callback reads as many frames from the
++input voice as it mixes: a backend with more keeps them in QEMU's input
++buffer, one with less gives silence for the rest, so the monitor lags
++the input by what the backend's input lags its output, at most the
++audiodev's input buffer. Recording then takes the codec's samples from the
++mixer, each in its place on the mixer's timeline, as far behind as the
++backend's output buffer holds the mixer; it records silence only for
++frames the mixer skipped or once the mixer has made nothing for a
++second, and a recording that starts while the monitor is on starts at
++the mixer's frame due then. With MA at 15 the chip plays and records as before.
++
++A slot 8 that the driver doesn't send counts as muted; whether it was
++sent is migrated in a new subsection, sun-DBRI/monitor, sent only when
++it was. New trace events: sun_dbri_monitor_att (MA changed),
++sun_dbri_monitor (the codec mixes, or stops), sun_dbri_monitor_drop and
++sun_dbri_monitor_rec_silence.
++
++Forwarded: no (changes LEMU-origin code, not for QEMU)
++---
++diff --git a/hw/audio/sun-dbri.c b/hw/audio/sun-dbri.c
++--- a/hw/audio/sun-dbri.c
+++++ b/hw/audio/sun-dbri.c
++@@ -45,6 +45,26 @@
++  * and Solaris choose the microphone by default, NetBSD the line input).
++  * The "line-in" and "mic-in" properties unplug it from one of them, which
++  * then records silence, as an input with nothing plugged in does.
+++ * The monitor path: the high nibble of data slot 8 (MA) sets how much of
+++ * the input, after the input select and gain, is mixed into what the
+++ * codec plays, 0 to 84 dB down in 6 dB steps, 15 muting it (Linux
+++ * sends 15; Solaris's monitor gain sets it). It is mixed ahead of
+++ * the output attenuation, so the output volume applies to both. A slot 8
+++ * the driver doesn't send counts as muted. While the monitor is on the
+++ * codec mixes its output itself, as native 16-bit samples at the codec's
+++ * rate, on one clock: each audio callback plays the frames due since the
+++ * last one by QEMU_CLOCK_VIRTUAL, the transmit pipe's next frames (silence
+++ * when it has none) plus the input's next frames at the monitor's
+++ * attenuation. Each callback reads from the input voice the frames it
+++ * mixes and no more: a backend that has more keeps them in QEMU's input
+++ * buffer, which then holds the input back, one that is short gives
+++ * silence for the rest. The monitor lags the input by what the backend's
+++ * input lags its output, bounded by the audiodev's input buffer (the ring
+++ * never holds more than 50 ms). Recording then takes the codec's samples
+++ * from the mixer, each in its place on the mixer's timeline, as far
+++ * behind as the backend's output buffer holds the mixer (it records
+++ * silence only for frames the mixer skipped, or once the mixer has made
+++ * nothing for a second). Under qtest it all runs on the virtual clock.
++  *
++  * Copyright (c) 2026
++  *
++@@ -236,6 +256,12 @@
++ #define CS4215_GAIN_MASK 0x0f
++ #define CS4215_IS       (1 << 4) /* data slot 7: 1 microphone, 0 line */
++ #define CS4215_MLB      (1 << 4) /* control slot 1: no 20 dB mic boost */
+++#define CS4215_MA(v)    ((v) >> 4) /* data slot 8: monitor attenuation */
+++#define CS4215_MA_MUTE  15
+++
+++#define DBRI_MON_RING   4096      /* frames: 85 ms at 48 kHz */
+++#define DBRI_MON_CHUNK  256       /* frames mixed at once */
+++#define DBRI_CFG_MIX    (1u << 30) /* the voices carry the mixer's samples */
++ 
++ /* Delay between a status change and the CPU seeing the interrupt */
++ #define DBRI_IRQ_DELAY_NS (20 * 1000)
++@@ -351,6 +377,21 @@
++     uint32_t in_cfg;      /* codec settings the input voice uses */
++     bool in_failed;       /* the backend has no input: record silence */
++     int in_traced;        /* the input last traced (dbri_in_select) */
+++
+++    /* the monitor path; while it is on, the codec mixes its output */
+++    bool ma_sent;         /* the driver sends slot 8: MA is its */
+++    bool mon;
+++    int64_t mon_start;    /* QEMU_CLOCK_VIRTUAL ns of mixed frame 0 */
+++    uint64_t mon_frames;  /* mixed since mon_start */
+++    uint64_t rec_idx;     /* the mixer's frame recording is at */
+++    uint64_t adc_idx;     /* the mixer's frame mon_adc starts with */
+++    uint32_t rec_lead;    /* silent frames recording takes first */
+++    uint32_t in_len;      /* frames in mon_in */
+++    uint32_t adc_len;     /* frames in mon_adc */
+++    uint32_t pend_len;    /* frames in mon_pend */
+++    int16_t mon_in[DBRI_MON_RING * 2];  /* the audiodev's input, stereo */
+++    int16_t mon_adc[DBRI_MON_RING * 2]; /* the codec's input, for recording */
+++    int16_t mon_pend[DBRI_MON_CHUNK * 2]; /* mixed, not yet taken */
++ };
++ 
++ /* Frequencies by (crystal, divider) as programmed in control slots 2 and 3 */
++@@ -1966,7 +2007,13 @@
++                 trace_sun_dbri_rec_gain(tx[6] & CS4215_GAIN_MASK,
++                                         tx[7] & CS4215_GAIN_MASK);
++             }
+++            if (CS4215_MA(s->data[3]) != CS4215_MA(tx[7]) ||
+++                s->ma_sent != tx_has[7]) {
+++                trace_sun_dbri_monitor_att(tx_has[7] ? CS4215_MA(tx[7]) :
+++                                                       CS4215_MA_MUTE);
+++            }
++             memcpy(s->data, tx + 4, 4);
+++            s->ma_sent = tx_has[7];
++             trace_sun_dbri_data(s->data[0], s->data[1], s->data[2],
++                                 s->data[3]);
++             dbri_set_out_volume(s);
++@@ -2038,6 +2085,7 @@
++ }
++ 
++ static void dbri_out_callback(void *opaque, int avail);
+++static uint64_t dbri_mon_now(DBRIState *s);
++ 
++ static void dbri_close_in(DBRIState *s)
++ {
++@@ -2073,45 +2121,87 @@
++     }
++ }
++ 
++-static void dbri_audio_sync(DBRIState *s)
+++/* The monitor's attenuation: MA, or muted when slot 8 isn't sent */
+++static unsigned dbri_mon_att(DBRIState *s)
+++{
+++    return s->ma_sent ? CS4215_MA(s->data[3]) : CS4215_MA_MUTE;
+++}
+++
+++static bool dbri_mon_wanted(DBRIState *s)
+++{
+++    return s->audio_be && dbri_codec_live(s) && dbri_data_mode(s) &&
+++           dbri_mon_att(s) != CS4215_MA_MUTE;
+++}
+++
+++/* The mixer's timeline starts now, with nothing mixed or read ahead */
+++static void dbri_mon_restart(DBRIState *s)
++ {
++-    bool play = s->audio_be && dbri_codec_live(s) && dbri_data_mode(s) &&
++-                dbri_find_pipe(s, true);
+++    s->mon_start = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+++    s->mon_frames = 0;
+++    s->rec_idx = 0;
+++    s->adc_idx = 0;
+++    s->rec_lead = 0;
+++    s->in_len = 0;
+++    s->adc_len = 0;
+++    s->pend_len = 0;
+++}
+++
+++/* While mixing, both voices carry native 16-bit samples */
+++static void dbri_voice_settings(DBRIState *s, struct audsettings *as)
+++{
+++    dbri_cfg_to_settings(s, as);
+++    if (s->mon) {
+++        as->fmt = AUDIO_FORMAT_S16;
+++        as->big_endian = HOST_BIG_ENDIAN;
+++    }
+++}
++ 
++-    if (!play) {
+++static void dbri_audio_sync(DBRIState *s)
+++{
+++    bool live = dbri_codec_live(s) && dbri_data_mode(s);
+++    bool mon = dbri_mon_wanted(s);
+++    bool play = s->audio_be && live && dbri_find_pipe(s, true);
+++    bool rec = live && dbri_find_pipe(s, false);
+++    uint32_t cfg = dbri_codec_cfg(s) | (mon ? DBRI_CFG_MIX : 0);
+++
+++    if (mon != s->mon) {
+++        s->mon = mon;
+++        trace_sun_dbri_monitor(mon);
+++        dbri_mon_restart(s);
+++    }
+++    if (!play && !mon) {
++         if (s->voice_out) {
++             audio_be_set_active_out(s->audio_be, s->voice_out, false);
++         }
++     } else {
++-        uint32_t cfg = dbri_codec_cfg(s);
++-
++         if (!s->voice_out || s->out_cfg != cfg) {
++             struct audsettings as;
++ 
++             dbri_close_out(s);
++-            dbri_cfg_to_settings(s, &as);
+++            dbri_voice_settings(s, &as);
++             trace_sun_dbri_play_open(as.freq, as.nchannels,
++                                      dbri_codec_format(s));
++             s->voice_out = audio_be_open_out(s->audio_be, NULL, "dbri.out",
++                                              s, dbri_out_callback, &as);
++             s->out_cfg = cfg;
++             dbri_set_out_volume(s);
+++            if (mon) {
+++                /* a new rate or format: the timeline starts again */
+++                dbri_mon_restart(s);
+++            }
++         }
++         if (s->voice_out) {
++             audio_be_set_active_out(s->audio_be, s->voice_out, true);
++         }
++     }
++ 
++-    if (dbri_codec_live(s) && dbri_data_mode(s) &&
++-        dbri_find_pipe(s, false)) {
++-        uint32_t cfg = dbri_codec_cfg(s);
++-
+++    if (rec || mon) {
++         if (s->audio_be && !s->in_failed &&
++             (!s->voice_in || s->in_cfg != cfg)) {
++             struct audsettings as;
++ 
++             dbri_close_in(s);
++-            dbri_cfg_to_settings(s, &as);
+++            dbri_voice_settings(s, &as);
++             trace_sun_dbri_rec_open(as.freq, as.nchannels,
++                                     dbri_codec_format(s));
++             s->voice_in = audio_be_open_in(s->audio_be, NULL, "dbri.in",
++@@ -2123,18 +2213,280 @@
++         if (s->voice_in) {
++             audio_be_set_active_in(s->audio_be, s->voice_in, true);
++         }
+++    } else if (s->voice_in) {
+++        audio_be_set_active_in(s->audio_be, s->voice_in, false);
+++    }
+++    if (rec) {
++         if (!timer_pending(s->rec_timer)) {
+++            if (s->mon) {
+++                /* recording starts at the mixer's frame due now */
+++                s->rec_idx = dbri_mon_now(s);
+++                s->rec_lead = 0;
+++                s->adc_len = 0;
+++            }
++             timer_mod(s->rec_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) +
++                                     DBRI_REC_TICK_NS);
++         }
++     } else {
++         timer_del(s->rec_timer);
++-        if (s->voice_in) {
++-            audio_be_set_active_in(s->audio_be, s->voice_in, false);
+++    }
+++}
+++
+++/* A frame of the guest's data, bpf bytes in the codec's format, decoded */
+++static void dbri_decode_frame(DBRIState *s, const uint8_t *b, int16_t *pcm)
+++{
+++    int nch = dbri_codec_stereo(s) ? 2 : 1, ch;
+++
+++    for (ch = 0; ch < nch; ch++) {
+++        switch (dbri_codec_format(s)) {
+++        case CS4215_DFR_LINEAR16:
+++            pcm[ch] = ldsw_be_p(b + 2 * ch);
+++            break;
+++        case CS4215_DFR_LINEAR8:
+++            pcm[ch] = (b[ch] - 0x80) * 256;
+++            break;
+++        case CS4215_DFR_ULAW:
+++            pcm[ch] = dbri_ulaw_to_s16(b[ch]);
+++            break;
+++        default:
+++            pcm[ch] = dbri_alaw_to_s16(b[ch]);
+++            break;
++         }
++     }
++ }
++ 
+++/*
+++ * Up to want frames from the transmit pipe, decoded into pcm (two
+++ * samples a frame, the second unused in mono); the descriptors complete
+++ * as dbri_out_fill completes them. Returns the frames taken.
+++ */
+++static uint32_t dbri_play_take(DBRIState *s, int16_t *pcm, uint32_t want)
+++{
+++    int obpf = dbri_bytes_per_frame(s);
+++    uint8_t buf[4096], frame[8];
+++    uint32_t done = 0;
+++    int idle = 0;
+++
+++    while (done < want) {
+++        DBRIPipe *p = dbri_find_pipe(s, true);
+++        uint32_t w1, ba, n = 0, remaining, gbpf, frames, i;
+++
+++        if (!p) {
+++            break;
+++        }
+++        gbpf = p->length >= 8 && p->length <= 64 ? p->length / 8 : obpf;
+++        w1 = dbri_ld(s, p->desc);
+++        if (!p->pos) {
+++            trace_sun_dbri_td(p->desc, w1, dbri_ld(s, p->desc + 4),
+++                              dbri_ld(s, p->desc + 8));
+++            dbri_st(s, p->desc + 12, 0);
+++        }
+++        remaining = DBRI_TD_CNT(w1);
+++        ba = dbri_ld(s, p->desc + 4);
+++        if (p->pos < remaining) {
+++            n = MIN(remaining - p->pos, sizeof(buf));
+++            n = MIN(n, (want - done) * gbpf);
+++            n -= n % gbpf;
+++        }
+++        frames = n / gbpf;
+++        if (frames) {
+++            idle = 0;
+++            if (dma_memory_read(dbri_dma_as(s), ba + p->pos, buf, n,
+++                                MEMTXATTRS_UNSPECIFIED) != MEMTX_OK) {
+++                p->desc = 0;
+++                break;
+++            }
+++            trace_sun_dbri_play_data(n, gbpf, ldl_be_p(buf),
+++                                     n >= 8 ? ldl_be_p(buf + 4) : 0);
+++            for (i = 0; i < frames; i++) {
+++                /* a slot narrower than the codec's frame: zeros after it */
+++                memset(frame, 0, sizeof(frame));
+++                memcpy(frame, buf + i * gbpf, MIN(gbpf, (uint32_t)obpf));
+++                dbri_decode_frame(s, frame, pcm + 2 * (done + i));
+++            }
+++            p->pos += n;
+++            done += frames;
+++        }
+++        if (p->pos >= remaining) {
+++            uint32_t next = dbri_ld(s, p->desc + 8);
+++            int num = dbri_pipe_num(s, p);
+++
+++            dbri_st(s, p->desc + 12, DBRI_TD_TBC);
+++            if (w1 & DBRI_TD_B) {
+++                dbri_post_chan(s, num, D_INTR_XCMP, 0);
+++            } else if (w1 & DBRI_TD_M) {
+++                dbri_post_chan(s, num, D_INTR_MINT, 0);
+++            }
+++            p->last = next ? 0 : p->desc;
+++            p->desc = next;
+++            p->pos = 0;
+++        }
+++        if (!frames && (p->pos < remaining || ++idle > DBRI_NO_PIPES)) {
+++            break;
+++        }
+++    }
+++    return done;
+++}
+++
+++/* The mixer's frames due by now */
+++static uint64_t dbri_mon_now(DBRIState *s)
+++{
+++    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+++
+++    return now > s->mon_start ?
+++           muldiv64(now - s->mon_start, dbri_codec_rate(s),
+++                    NANOSECONDS_PER_SECOND) : 0;
+++}
+++
+++/* Read from the input voice into mon_in (two samples a frame) until it
+++ * holds frames */
+++static void dbri_mon_in_fill(DBRIState *s, uint64_t frames)
+++{
+++    int nch = dbri_codec_stereo(s) ? 2 : 1;
+++    int16_t tmp[DBRI_MON_CHUNK * 2];
+++    uint32_t i;
+++
+++    frames = MIN(frames, DBRI_MON_RING);
+++    while (s->voice_in && s->in_len < frames) {
+++        uint32_t want = MIN(frames - s->in_len, DBRI_MON_CHUNK);
+++        size_t r = audio_be_read(s->audio_be, s->voice_in, tmp,
+++                                 want * nch * 2) / (nch * 2);
+++
+++        if (!r) {
+++            break;
+++        }
+++        for (i = 0; i < r; i++) {
+++            s->mon_in[2 * (s->in_len + i)] = tmp[i * nch];
+++            s->mon_in[2 * (s->in_len + i) + 1] = tmp[i * nch + nch - 1];
+++        }
+++        s->in_len += r;
+++    }
+++}
+++
+++/* Drop the n oldest frames of the recording ring */
+++static void dbri_adc_drop(DBRIState *s, uint32_t n)
+++{
+++    s->adc_len -= n;
+++    s->adc_idx += n;
+++    memmove(s->mon_adc, s->mon_adc + 2 * n, s->adc_len * 4);
+++}
+++
+++/* Give the audiodev, which has room for avail bytes, what the mixer plays */
+++static void dbri_mon_out(DBRIState *s, int avail)
+++{
+++    int nch = dbri_codec_stereo(s) ? 2 : 1, fb = 2 * nch, ch;
+++    int16_t dac[DBRI_MON_CHUNK * 2], in[DBRI_MON_CHUNK * 2];
+++    int16_t out[DBRI_MON_CHUNK * 2], adc[DBRI_MON_CHUNK * 2];
+++    uint32_t att = 65536, rate = dbri_codec_rate(s), steps;
+++    bool rec = dbri_find_pipe(s, false) != NULL;
+++    uint64_t due, n;
+++
+++    for (steps = dbri_mon_att(s); steps; steps--) {
+++        att = (uint64_t)att * 32846 >> 16;      /* 10^(-6 / 20) */
+++    }
+++    avail = MAX(avail, 0);
+++    if (s->pend_len) {
+++        size_t w = audio_be_write(s->audio_be, s->voice_out, s->mon_pend,
+++                                  MIN(s->pend_len * fb, avail)) / fb;
+++
+++        s->pend_len -= w;
+++        memmove(s->mon_pend, s->mon_pend + w * nch, s->pend_len * fb);
+++        avail -= w * fb;
+++        if (s->pend_len) {
+++            return;
+++        }
+++    }
+++    due = dbri_mon_now(s) - MIN(dbri_mon_now(s), s->mon_frames);
+++    n = MIN(due, avail / fb);
+++    if (due - n > rate) {
+++        /* a second behind: the backend took nothing; go on from now */
+++        s->mon_frames += due - n;
+++    }
+++    dbri_mon_in_fill(s, n);
+++    while (n) {
+++        uint32_t k = MIN(n, DBRI_MON_CHUNK), got, i;
+++        size_t w;
+++
+++        got = dbri_play_take(s, dac, k);
+++        memset(dac + 2 * got, 0, (k - got) * 4);
+++        got = MIN(k, s->in_len);
+++        memcpy(in, s->mon_in, got * 4);
+++        memset(in + 2 * got, 0, (k - got) * 4);
+++        s->in_len -= got;
+++        memmove(s->mon_in, s->mon_in + 2 * got, s->in_len * 4);
+++        for (i = 0; i < k; i++) {
+++            for (ch = 0; ch < 2; ch++) {
+++                int16_t a = dbri_in_gain(s, ch % nch, in[2 * i + ch]);
+++                int32_t o = dac[2 * i + ch] + ((int64_t)a * att >> 16);
+++
+++                adc[2 * i + ch] = a;
+++                if (ch < nch) {
+++                    out[i * nch + ch] = MIN(MAX(o, INT16_MIN), INT16_MAX);
+++                }
+++            }
+++        }
+++        if (rec) {
+++            if (!s->adc_len) {
+++                s->adc_idx = s->mon_frames;
+++            }
+++            if (s->adc_len + k > DBRI_MON_RING) {
+++                dbri_adc_drop(s, s->adc_len + k - DBRI_MON_RING);
+++            }
+++            memcpy(s->mon_adc + 2 * s->adc_len, adc, k * 4);
+++            s->adc_len += k;
+++        }
+++        s->mon_frames += k;
+++        n -= k;
+++        w = audio_be_write(s->audio_be, s->voice_out, out, k * fb) / fb;
+++        if (w < k) {
+++            memcpy(s->mon_pend, out + w * nch, (k - w) * fb);
+++            s->pend_len = k - w;
+++            break;
+++        }
+++    }
+++    if (s->in_len > rate / 20) {
+++        uint32_t keep = rate / 40;
+++
+++        trace_sun_dbri_monitor_drop(s->in_len - keep);
+++        memmove(s->mon_in, s->mon_in + 2 * (s->in_len - keep), keep * 4);
+++        s->in_len = keep;
+++    }
+++}
+++
+++/*
+++ * Recording while the monitor mixes: the codec's samples from the
+++ * mixer's frame rec_idx up to the frame due now, as far as the mixer has
+++ * made them, each in its place on the mixer's timeline (silence where
+++ * the mixer skipped frames), however far the backend's buffer holds the
+++ * mixer back; when the mixer has made nothing for a second (it stopped),
+++ * silence for what is older. Sets rec_lead, the silent frames first;
+++ * returns the frames to record.
+++ */
+++static uint32_t dbri_mon_rec_frames(DBRIState *s)
+++{
+++    uint64_t rate = dbri_codec_rate(s);
+++    uint64_t due = dbri_mon_now(s), owed, lead, got;
+++
+++    owed = due > s->rec_idx ? due - s->rec_idx : 0;
+++    if (s->adc_len && s->adc_idx < s->rec_idx) {
+++        dbri_adc_drop(s, MIN(s->rec_idx - s->adc_idx, s->adc_len));
+++    }
+++    if (s->adc_len) {
+++        lead = MIN(s->adc_idx - s->rec_idx, owed);
+++        got = MIN(s->adc_len, owed - lead);
+++    } else {
+++        /* the mixer has stopped: silence for what is a second old */
+++        lead = owed > rate ? owed - rate : 0;
+++        got = 0;
+++    }
+++    lead = MIN(lead, DBRI_MON_RING);
+++    s->rec_lead = lead;
+++    if (lead) {
+++        trace_sun_dbri_monitor_rec_silence(got, lead);
+++    }
+++    return lead + got;
+++}
+++
++ static void dbri_out_fill(DBRIState *s, int avail)
++ {
++     int fmt = dbri_codec_format(s);
++@@ -2146,6 +2498,10 @@
++     int16_t conv[4096];
++     int idle = 0;
++ 
+++    if (s->mon) {
+++        dbri_mon_out(s, avail);
+++        return;
+++    }
++     while (avail > 0 && dbri_codec_live(s) && dbri_data_mode(s)) {
++         DBRIPipe *p = dbri_find_pipe(s, true);
++         uint32_t w1, ba, n, remaining;
++@@ -2257,6 +2613,40 @@
++     int nch = dbri_codec_stereo(s) ? 2 : 1;
++     uint32_t got = 0, i;
++ 
+++    if (s->mon) {
+++        /* the mixer's samples, gain applied; see dbri_mon_rec_frames */
+++        for (i = 0; i + bpf <= n; i += bpf) {
+++            int16_t v[2] = { 0, 0 };
+++            int ch;
+++
+++            if (s->rec_lead) {
+++                s->rec_lead--;
+++            } else if (s->adc_len && s->adc_idx == s->rec_idx) {
+++                v[0] = s->mon_adc[0];
+++                v[1] = s->mon_adc[1];
+++                dbri_adc_drop(s, 1);
+++            }
+++            s->rec_idx++;
+++            for (ch = 0; ch < nch; ch++) {
+++                switch (fmt) {
+++                case CS4215_DFR_ULAW:
+++                    buf[i + ch] = dbri_s16_to_ulaw(v[ch]);
+++                    break;
+++                case CS4215_DFR_ALAW:
+++                    buf[i + ch] = dbri_s16_to_alaw(v[ch]);
+++                    break;
+++                case CS4215_DFR_LINEAR16:
+++                    stw_be_p(buf + i + 2 * ch, v[ch]);
+++                    break;
+++                default:
+++                    buf[i + ch] = (v[ch] >> 8) + 0x80;
+++                    break;
+++                }
+++            }
+++        }
+++        memset(buf + i, dbri_silence(s), n - i);
+++        return;
+++    }
++     if (s->voice_in && s->audio_be) {
++         if (companded) {
++             int16_t pcm[512];
++@@ -2304,6 +2694,9 @@
++         return;
++     }
++     budget = dbri_codec_rate(s) / 100 * dbri_bytes_per_frame(s);
+++    if (s->mon) {
+++        budget = dbri_mon_rec_frames(s) * dbri_bytes_per_frame(s);
+++    }
++ 
++     while (budget && descs--) {
++         DBRIPipe *p = dbri_find_pipe(s, false);
++@@ -2338,6 +2731,11 @@
++             p->pos = 0;
++         }
++     }
+++    if (s->mon) {
+++        /* what no descriptor took is lost, as on the chip */
+++        s->rec_idx += budget / dbri_bytes_per_frame(s);
+++        s->rec_lead = 0;
+++    }
++     timer_mod(s->rec_timer,
++               qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + DBRI_REC_TICK_NS);
++ }
++@@ -2549,6 +2947,9 @@
++     dbri_close_in(s);
++     s->in_failed = false;
++     s->in_traced = -1;
+++    s->ma_sent = false;
+++    s->mon = false;
+++    dbri_mon_restart(s);
++     s->reg0 = 0;
++     s->reg1 = 0;
++     s->reg2 = 0;
++@@ -2721,6 +3122,7 @@
++     s->irq_level = false;
++     qemu_set_irq(s->irq, 0);
++     dbri_update_irq(s);
+++    s->mon = false;
++     dbri_audio_sync(s);
++     return 0;
++ }
++@@ -2854,6 +3256,24 @@
++     }
++ };
++ 
+++static bool dbri_monitor_needed(void *opaque)
+++{
+++    DBRIState *s = opaque;
+++
+++    return s->ma_sent;
+++}
+++
+++static const VMStateDescription vmstate_dbri_monitor = {
+++    .name = "sun-DBRI/monitor",
+++    .version_id = 1,
+++    .minimum_version_id = 1,
+++    .needed = dbri_monitor_needed,
+++    .fields = (const VMStateField[]) {
+++        VMSTATE_BOOL(ma_sent, DBRIState),
+++        VMSTATE_END_OF_LIST()
+++    }
+++};
+++
++ static const VMStateDescription vmstate_dbri = {
++     .name = "sun-DBRI",
++     .version_id = 1,
++@@ -2880,6 +3300,7 @@
++         &vmstate_dbri_isdn,
++         &vmstate_dbri_hdlc,
++         &vmstate_dbri_bchan,
+++        &vmstate_dbri_monitor,
++         NULL
++     }
++ };
++diff --git a/hw/audio/trace-events b/hw/audio/trace-events
++--- a/hw/audio/trace-events
+++++ b/hw/audio/trace-events
++@@ -94,6 +94,10 @@
++ sun_dbri_data(uint8_t a, uint8_t b, uint8_t c, uint8_t d) "CS4215 data slots %02x %02x %02x %02x"
++ sun_dbri_rec_gain(unsigned left, unsigned right) "CS4215 input gain: left %u right %u (1.5 dB steps)"
++ sun_dbri_rec_input(const char *input, unsigned boost_db, const char *plugged) "CS4215 input: %s, boost %u dB%s"
+++sun_dbri_monitor_att(unsigned att) "CS4215 monitor attenuation %u (6 dB steps, 15 mute)"
+++sun_dbri_monitor(bool on) "CS4215 mixes the monitor into its output: %d"
+++sun_dbri_monitor_drop(uint32_t frames) "input %u frames ahead of the monitor dropped"
+++sun_dbri_monitor_rec_silence(uint64_t got, uint64_t frames) "recording: %"PRIu64" frames from the mixer, %"PRIu64" of silence first"
++ sun_dbri_td(uint32_t addr, uint32_t w1, uint32_t ba, uint32_t nda) "TD @0x%08x: flags 0x%08x buffer 0x%08x next 0x%08x"
++ sun_dbri_sdp(uint32_t pipe, uint32_t val, uint32_t ptr) "SDP pipe %u word 0x%08x pointer 0x%08x"
++ sun_dbri_cdp(uint32_t pipe, uint32_t desc, uint32_t last) "CDP pipe %u (current 0x%08x, last 0x%08x)"
+diff --git a/debian/patches/wsh/0415-tests-qtest-test-the-DBRI-codec-s-monitor-path.patch b/debian/patches/wsh/0415-tests-qtest-test-the-DBRI-codec-s-monitor-path.patch
+new file mode 100644
+index 0000000..c11ad76
+--- /dev/null
++++ b/debian/patches/wsh/0415-tests-qtest-test-the-DBRI-codec-s-monitor-path.patch
+@@ -0,0 +1,245 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test the DBRI codec's monitor path
++
++sun4m-dbri-test gets monitor (SS-10 and SS-20): 100 ms of a steady u-law
++value through a transmit pipe into a wav file, with MA at 3 and at 15
++in data slot 8. The codec must take MA (its trace), mix its output
++itself while the monitor is on and not while it is muted, and the wav
++file must hold every sample in place, either way; the wav backend has
++no input, so the monitor adds silence.
++
++monitor-record-late (SS-10 and SS-20) turns the monitor on first and
++gives the receive pipe its descriptor a second later: the 50 ms buffer
++must not be full after 30 ms and must be full of silence after 100 ms,
++recording from the frame due when it started rather than making up for
++the second before it (Solaris 8 sets the monitor before it records).
++
++The record cases already send MA 0 in slot 8, so they now record
++through the monitor's mixer and must still fill their buffers in time.
++
++Both fail without the previous patch.
++
++Forwarded: no (tests LEMU-origin code, not for QEMU)
++---
++diff --git a/tests/qtest/sun4m-dbri-test.c b/tests/qtest/sun4m-dbri-test.c
++--- a/tests/qtest/sun4m-dbri-test.c
+++++ b/tests/qtest/sun4m-dbri-test.c
++@@ -35,12 +35,23 @@
++  * set in the control slots here), and, with the audiodev unplugged from
++  * that input ("mic-in" or "line-in" off), that nothing is plugged in.
++  *
+++ * The monitor test plays 100 ms of a steady u-law value through a
+++ * transmit pipe into a wav file, with the monitor attenuation (MA, the
+++ * high nibble of slot 8) at 3 (18 dB down) and at 15 (muted). The codec
+++ * must take MA (its trace), mix its output itself while the monitor is
+++ * on, and the wav file must hold every sample, in place, either way; the
+++ * machine's input is the wav backend's, which has none: silence. The
+++ * late record test turns the monitor on first and starts recording 1 s
+++ * later: the recording must start then, at the codec's rate, and not
+++ * make up for the second before it.
+++ *
++  * SPDX-License-Identifier: GPL-2.0-or-later
++  */
++ 
++ #include "qemu/osdep.h"
++ #include "libqtest.h"
++ #include "qemu/host-utils.h"
+++#include "qemu/bswap.h"
++ 
++ typedef struct {
++     const char *machine;
++@@ -471,6 +482,181 @@
++     g_free(t);
++ }
++ 
+++#define TD_PA                   0x600000    /* descriptor, then buffer */
+++#define TD_DVMA                 0xfc050000U
+++#define TD_COUNT(n)             ((n) << 16)
+++#define PLAY_BYTES              800         /* 100 ms of 8 kHz u-law */
+++#define ULAW_POS                0xa0
+++#define PCM_VALUE               7932
+++
+++/* Play PLAY_BYTES of ULAW_POS with data slots 5-8 `slots`; the trace */
+++static char *play_slots(const DbriCase *c, uint32_t slots, const char *wav)
+++{
+++    g_autofree char *log = NULL;
+++    char *trace = NULL;
+++    QTestState *qts;
+++    const uint32_t queue[] = {
+++        CMD_IIQ, INTQ_DVMA,
+++        CMD_SDP | SDP_FIXED | SDP_TO_SER | 17,
+++        CMD_DTS | DTS_VO | DTS_INS | 17, 0,
+++        (32 << 24) | (c->codec_offset << 14),
+++        CMD_SSP | 17, 0x00008000,
+++        CMD_SDP | SDP_FIXED | SDP_TO_SER | 20,
+++        CMD_DTS | DTS_VO | DTS_INS | 20, 0,
+++        (32 << 24) | ((c->codec_offset + 32) << 14),
+++        CMD_SSP | 20, revbit32(slots),
+++        CMD_SDP | SDP_TO_SER | SDP_PTR | 5, TD_DVMA,
+++        CMD_WAIT,
+++    };
+++    const uint32_t td[] = {
+++        TD_COUNT(PLAY_BYTES), TD_DVMA + 0x100, 0, 0,
+++    };
+++    uint8_t buf[PLAY_BYTES];
+++    int fd;
+++
+++    fd = g_file_open_tmp("sun4m-dbri-mon-trace-XXXXXX", &log, NULL);
+++    g_assert_cmpint(fd, >=, 0);
+++    close(fd);
+++    qts = qtest_initf("-M %s -m 64 -nodefaults "
+++                      "-audiodev wav,id=snd0,path=%s,out.frequency=8000,"
+++                      "out.channels=2,out.format=s16 -machine audiodev=snd0 "
+++                      "-trace sun_dbri_monitor* -D %s",
+++                      c->machine, wav, log);
+++    qtest_writel(qts, IOMMU_BASE(c), IOPT_PA >> 4);
+++    qtest_writel(qts, IOMMU_CTRL(c), IOMMU_CTRL_64M_ENAB);
+++    map_page(qts, QUEUE_DVMA, QUEUE_PA);
+++    map_page(qts, INTQ_DVMA, INTQ_PA);
+++    map_page(qts, TD_DVMA, TD_PA);
+++    put_words(qts, QUEUE_PA, queue, ARRAY_SIZE(queue));
+++    put_words(qts, TD_PA, td, ARRAY_SIZE(td));
+++    memset(buf, ULAW_POS, sizeof(buf));
+++    qtest_memwrite(qts, TD_PA + 0x100, buf, sizeof(buf));
+++
+++    qtest_writel(qts, REG(c, 0), R0_CHI_ACTIVE);
+++    qtest_writel(qts, REG(c, 8), QUEUE_DVMA);
+++    qtest_writel(qts, REG(c, 2), R2_DATA_MODE);
+++    qtest_clock_step(qts, 400 * 1000 * 1000);
+++    qtest_quit(qts);
+++
+++    g_assert_true(g_file_get_contents(log, &trace, NULL, NULL));
+++    unlink(log);
+++    return trace;
+++}
+++
+++/* The wav file: silence, PLAY_BYTES frames of PCM_VALUE, silence */
+++static void check_play_wav(const char *path)
+++{
+++    g_autofree uint8_t *wav = NULL;
+++    gsize len, frames, i, start;
+++
+++    g_assert_true(g_file_get_contents(path, (gchar **)&wav, &len, NULL));
+++    g_assert_cmpuint(lduw_le_p(wav + 22), ==, 2);
+++    frames = (len - 44) / 4;
+++    for (start = 0; start < frames; start++) {
+++        if (lduw_le_p(wav + 44 + 4 * start) != 0) {
+++            break;
+++        }
+++    }
+++    g_assert_cmpuint(start + PLAY_BYTES, <=, frames);
+++    for (i = start; i < frames; i++) {
+++        int16_t l = lduw_le_p(wav + 44 + 4 * i);
+++        int16_t r = lduw_le_p(wav + 44 + 4 * i + 2);
+++
+++        g_assert_cmpint(l, ==, r);
+++        if (i < start + PLAY_BYTES) {
+++            g_assert_cmpint(abs(l - PCM_VALUE), <=, 2);
+++        } else {
+++            g_assert_cmpint(l, ==, 0);
+++        }
+++    }
+++}
+++
+++static void test_monitor(const void *opaque)
+++{
+++    const DbriCase *c = opaque;
+++    g_autofree char *wav = NULL;
+++    char *t;
+++    int fd;
+++
+++    fd = g_file_open_tmp("sun4m-dbri-mon-XXXXXX.wav", &wav, NULL);
+++    g_assert_cmpint(fd, >=, 0);
+++    close(fd);
+++
+++    t = play_slots(c, 0x00000c35, wav);
+++    g_assert_nonnull(strstr(t, "CS4215 monitor attenuation 3 "));
+++    g_assert_nonnull(strstr(t, "mixes the monitor into its output: 1"));
+++    g_free(t);
+++    check_play_wav(wav);
+++
+++    t = play_slots(c, 0x00000cf5, wav);
+++    g_assert_nonnull(strstr(t, "CS4215 monitor attenuation 15 "));
+++    g_assert_null(strstr(t, "mixes the monitor into its output: 1"));
+++    g_free(t);
+++    check_play_wav(wav);
+++    unlink(wav);
+++}
+++
+++/*
+++ * The monitor on (MA 3 in slot 8) and no receive pipe for a second, then
+++ * pipe 4 gets its descriptor: 50 ms to fill at 8 kHz, not at once.
+++ */
+++static void test_monitor_record_late(const void *opaque)
+++{
+++    const DbriCase *c = opaque;
+++    QTestState *qts;
+++    const uint32_t queue[] = {
+++        CMD_IIQ, INTQ_DVMA,
+++        CMD_SDP | SDP_FIXED | SDP_TO_SER | 17,
+++        CMD_DTS | DTS_VO | DTS_INS | 17, 0,
+++        (32 << 24) | (c->codec_offset << 14),
+++        CMD_SSP | 17, 0x00008000,
+++        CMD_SDP | SDP_FIXED | SDP_TO_SER | 20,
+++        CMD_DTS | DTS_VO | DTS_INS | 20, 0,
+++        (32 << 24) | ((c->codec_offset + 32) << 14),
+++        CMD_SSP | 20, revbit32(0x00000c35),
+++        CMD_WAIT,
+++    };
+++    const uint32_t more[] = {
+++        CMD_SDP | SDP_PTR | 4, RD_DVMA,
+++        CMD_WAIT,
+++    };
+++    const uint32_t rd[] = {
+++        0, RD_DVMA + 0x100, 0, RD_BREADY | REC_BYTES,
+++    };
+++    uint8_t buf[REC_BYTES];
+++    int i;
+++
+++    qts = qtest_initf("-M %s -m 64 -nodefaults -audiodev none,id=snd0 "
+++                      "-machine audiodev=snd0", c->machine);
+++    qtest_writel(qts, IOMMU_BASE(c), IOPT_PA >> 4);
+++    qtest_writel(qts, IOMMU_CTRL(c), IOMMU_CTRL_64M_ENAB);
+++    map_page(qts, QUEUE_DVMA, QUEUE_PA);
+++    map_page(qts, INTQ_DVMA, INTQ_PA);
+++    map_page(qts, RD_DVMA, RD_PA);
+++    put_words(qts, QUEUE_PA, queue, ARRAY_SIZE(queue));
+++    put_words(qts, RD_PA, rd, ARRAY_SIZE(rd));
+++
+++    qtest_writel(qts, REG(c, 0), R0_CHI_ACTIVE);
+++    qtest_writel(qts, REG(c, 8), QUEUE_DVMA);
+++    qtest_writel(qts, REG(c, 2), R2_DATA_MODE);
+++    qtest_clock_step(qts, 1000 * 1000 * 1000);
+++
+++    /* the receive pipe, written over the WAIT */
+++    put_words(qts, QUEUE_PA + (ARRAY_SIZE(queue) - 1) * 4, more,
+++              ARRAY_SIZE(more));
+++    qtest_writel(qts, REG(c, 0), R0_CHI_ACTIVE | R0_PROGRAM);
+++    qtest_clock_step(qts, 30 * 1000 * 1000);
+++    g_assert_cmphex(qtest_readl(qts, RD_PA) & RD_FULL, ==, 0);
+++    qtest_clock_step(qts, 70 * 1000 * 1000);
+++    g_assert_cmphex(qtest_readl(qts, RD_PA), ==,
+++                    RD_FULL | RD_COMPLETE | (REC_BYTES << 16));
+++    qtest_memread(qts, RD_PA + 0x100, buf, sizeof(buf));
+++    for (i = 0; i < REC_BYTES; i++) {
+++        g_assert_cmphex(buf[i], ==, 0xff);
+++    }
+++    qtest_quit(qts);
+++}
+++
++ int main(int argc, char **argv)
++ {
++     g_test_init(&argc, &argv, NULL);
++@@ -491,6 +677,12 @@
++                         test_record_input);
++     qtest_add_data_func("/sun4m/dbri/record-input/ss20", &ss20,
++                         test_record_input);
+++    qtest_add_data_func("/sun4m/dbri/monitor/ss10", &ss10, test_monitor);
+++    qtest_add_data_func("/sun4m/dbri/monitor/ss20", &ss20, test_monitor);
+++    qtest_add_data_func("/sun4m/dbri/monitor-record-late/ss10", &ss10,
+++                        test_monitor_record_late);
+++    qtest_add_data_func("/sun4m/dbri/monitor-record-late/ss20", &ss20,
+++                        test_monitor_record_late);
++ 
++     qtest_add_data_func("/sun4m/dbri/registers/ss20", &ss20, test_registers);
++     qtest_add_data_func("/sun4m/dbri/registers/lx", &lx, test_registers);
+diff --git a/debian/patches/wsh/0416-hw-display-ffb-a-byte-or-halfword-through-dfb24.patch b/debian/patches/wsh/0416-hw-display-ffb-a-byte-or-halfword-through-dfb24.patch
+new file mode 100644
+index 0000000..31bb571
+--- /dev/null
++++ b/debian/patches/wsh/0416-hw-display-ffb-a-byte-or-halfword-through-dfb24.patch
+@@ -0,0 +1,71 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] hw/display/ffb: a byte or halfword through dfb24
++
++dfb24, the 24-bit view of buffer A (a 32-bit word a pixel, its X byte
++left alone), took only whole words: a byte or halfword was an invalid
++access, a bus error for the guest. Linux's ffb driver reads and writes
++the view a byte at a time in read() and write() on /dev/fb0
++(fb_io_write() through sbus_memcpy_toio()), and the store that faults
++is taken again and again: the kernel hangs in the first write().
++
++Take any size, as the UPA bus's byte mask allows: a byte or halfword
++reaches only the bytes of the pixel it addresses, and the X byte still
++stays as it is (reads give it as 0). Whole words are unchanged.
++
++Seen with wisp's framebuffer kernel (Linux 7.3's ffb, with the frame
++buffer's size set so that write() reaches the view): fbtest hung in its
++first row with "data write access error at physical 000001fc02000000,
++1 bytes" logged over and over; with this change it draws.
++---
++ hw/display/ffb.c | 20 +++++++++++++++-----
++ 1 file changed, 15 insertions(+), 5 deletions(-)
++
++diff --git a/hw/display/ffb.c b/hw/display/ffb.c
++index 3f41412..4c79778 100644
++--- a/hw/display/ffb.c
+++++ b/hw/display/ffb.c
++@@ -2211,11 +2211,19 @@ static const MemoryRegionOps ffb_sfb8_ops = {
++     .impl = { .min_access_size = 1, .max_access_size = 4 },
++ };
++ 
++-/* dfb24: the colour bytes of 32 bit pixels; the X byte is left alone */
+++/*
+++ * dfb24: the colour bytes of 32 bit pixels; the X byte is left alone. A
+++ * byte or halfword reaches only the bytes of the pixel it addresses, as
+++ * the UPA bus's byte mask does: Linux's ffb driver goes through this view
+++ * a byte at a time in read() and write() on /dev/fb0 (fb_io_write() and
+++ * sbus_memcpy_toio()).
+++ */
++ static uint64_t ffb_dfb24_read(void *opaque, hwaddr addr, unsigned size)
++ {
++     FFBState *s = opaque;
++-    uint32_t val = ffb_get(s, addr / 4) & 0x00ffffff;
+++    int shift = (4 - (addr & 3) - size) * 8;
+++    uint32_t val = ((ffb_get(s, addr / 4) & 0x00ffffff) >> shift) &
+++                   MAKE_64BIT_MASK(0, size * 8);
++ 
++     trace_ffb_view_read("dfb24", addr, size, val);
++     return val;
++@@ -2225,8 +2233,10 @@ static void ffb_dfb24_write(void *opaque, hwaddr addr, uint64_t val,
++                             unsigned size)
++ {
++     FFBState *s = opaque;
+++    int shift = (4 - (addr & 3) - size) * 8;
+++    uint32_t mask = MAKE_64BIT_MASK(shift, size * 8) & 0x00ffffff;
++     uint32_t old = ffb_get(s, addr / 4);
++-    uint32_t new = (old & 0xff000000) | (val & 0x00ffffff);
+++    uint32_t new = (old & ~mask) | ((val << shift) & mask);
++ 
++     trace_ffb_view_write("dfb24", addr, size, val);
++     if (new != old) {
++@@ -2239,8 +2249,8 @@ static const MemoryRegionOps ffb_dfb24_ops = {
++     .read = ffb_dfb24_read,
++     .write = ffb_dfb24_write,
++     .endianness = DEVICE_BIG_ENDIAN,
++-    .valid = { .min_access_size = 4, .max_access_size = 8 },
++-    .impl = { .min_access_size = 4, .max_access_size = 4 },
+++    .valid = { .min_access_size = 1, .max_access_size = 8 },
+++    .impl = { .min_access_size = 1, .max_access_size = 4 },
++ };
++ 
++ /*
+diff --git a/debian/patches/wsh/0417-tests-qtest-test-dfb24-a-byte-at-a-time-on-the-FFB.patch b/debian/patches/wsh/0417-tests-qtest-test-dfb24-a-byte-at-a-time-on-the-FFB.patch
+new file mode 100644
+index 0000000..dd3888b
+--- /dev/null
++++ b/debian/patches/wsh/0417-tests-qtest-test-dfb24-a-byte-at-a-time-on-the-FFB.patch
+@@ -0,0 +1,69 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test dfb24 a byte at a time on the FFB
++
++sun4u-ffb-test case dfb24-bytes: bytes and halfwords written through
++dfb24 change only their own bytes of the pixel and never its X byte,
++and read back as they were written (the X byte as 0). 38 cases in all;
++dfb24-bytes fails without the previous patch.
++---
++ tests/qtest/sun4u-ffb-test.c | 33 ++++++++++++++++++++++++++++++++-
++ 1 file changed, 32 insertions(+), 1 deletion(-)
++
++diff --git a/tests/qtest/sun4u-ffb-test.c b/tests/qtest/sun4u-ffb-test.c
++index 44479f1..85308a2 100644
++--- a/tests/qtest/sun4u-ffb-test.c
+++++ b/tests/qtest/sun4u-ffb-test.c
++@@ -4,7 +4,7 @@
++  * The DAC's indirect registers (device ID, auto-increment, the window
++  * lookup transfer), the board's strapping bits, the FBC's FIFO status and
++  * its operations (rectangle fill and invert, VSCROLL, the FONT register),
++- * the frame buffer views (dfb8 byte lanes, dfb24, dfb32) and alpha
+++ * the views (dfb8 byte lanes, dfb24 by bytes too, dfb32) and alpha
++  * blending through sfb32, read back through dfb32; what Solaris's Xsun
++  * draws with: FASTFILL, the area pattern, lines, dots and polygons, the
++  * PPC and FBC fields a write leaves alone, the window ID planes; what
++@@ -288,6 +288,36 @@ static void test_views(void)
++     qtest_quit(qts);
++ }
++ 
+++/*
+++ * dfb24 a byte and a halfword at a time, as Linux's write() on /dev/fb0
+++ * goes through it: each reaches only its own bytes, never the X byte
+++ */
+++static void test_dfb24_bytes(void)
+++{
+++    QTestState *qts = start();
+++    uint64_t a = DFB24 + (5 * 2048 + 9) * 4;
+++
+++    set_pix(qts, 9, 5, 0x5a000000);
+++    qtest_writeb(qts, a + 1, 0x11);
+++    qtest_writeb(qts, a + 3, 0x33);
+++    g_assert_cmphex(pix(qts, 9, 5), ==, 0x5a110033);
+++    qtest_writeb(qts, a + 2, 0x22);
+++    qtest_writeb(qts, a, 0xff);
+++    g_assert_cmphex(pix(qts, 9, 5), ==, 0x5a112233);
+++    qtest_writew(qts, a, 0xffab);
+++    g_assert_cmphex(pix(qts, 9, 5), ==, 0x5aab2233);
+++    qtest_writew(qts, a + 2, 0xcdef);
+++    g_assert_cmphex(pix(qts, 9, 5), ==, 0x5aabcdef);
+++    g_assert_cmphex(qtest_readb(qts, a), ==, 0);
+++    g_assert_cmphex(qtest_readb(qts, a + 1), ==, 0xab);
+++    g_assert_cmphex(qtest_readb(qts, a + 3), ==, 0xef);
+++    g_assert_cmphex(qtest_readw(qts, a + 2), ==, 0xcdef);
+++    g_assert_cmphex(qtest_readl(qts, a), ==, 0x00abcdef);
+++    /* the next pixel is untouched */
+++    g_assert_cmphex(pix(qts, 10, 5), ==, 0);
+++    qtest_quit(qts);
+++}
+++
++ /* sfb32 with blending and a constant colour: the word's top byte is alpha */
++ static void test_blend(void)
++ {
++@@ -1641,6 +1671,7 @@ int main(int argc, char **argv)
++     qtest_add_func("/sun4u/ffb/fill", test_fill);
++     qtest_add_func("/sun4u/ffb/vscroll", test_vscroll);
++     qtest_add_func("/sun4u/ffb/font", test_font);
+++    qtest_add_func("/sun4u/ffb/dfb24-bytes", test_dfb24_bytes);
++     qtest_add_func("/sun4u/ffb/views", test_views);
++     qtest_add_func("/sun4u/ffb/blend", test_blend);
++     qtest_add_func("/sun4u/ffb/fastfill", test_fastfill);
+diff --git a/debian/patches/wsh/0418-hw-display-ffb-position-the-Pac2-cursor.patch b/debian/patches/wsh/0418-hw-display-ffb-position-the-Pac2-cursor.patch
 new file mode 100644
 index 0000000..c8f21cc
 --- /dev/null
-+++ b/debian/patches/wsh/0408-hw-display-ffb-position-the-Pac2-cursor.patch
++++ b/debian/patches/wsh/0418-hw-display-ffb-position-the-Pac2-cursor.patch
 @@ -0,0 +1,128 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] hw/display/ffb: position the Pac2 cursor at the image origin
@@ -100977,11 +103923,11 @@ index 0000000..c8f21cc
 +     qtest_add_func("/sun4u/ffb/status", test_status);
 +     qtest_add_func("/sun4u/ffb/fill", test_fill);
 +     qtest_add_func("/sun4u/ffb/vscroll", test_vscroll);
-diff --git a/debian/patches/wsh/0409-hw-display-ffb-honour-auxiliary-clip-rectangles.patch b/debian/patches/wsh/0409-hw-display-ffb-honour-auxiliary-clip-rectangles.patch
+diff --git a/debian/patches/wsh/0419-hw-display-ffb-honour-auxiliary-clip-rectangles.patch b/debian/patches/wsh/0419-hw-display-ffb-honour-auxiliary-clip-rectangles.patch
 new file mode 100644
 index 0000000..b800b73
 --- /dev/null
-+++ b/debian/patches/wsh/0409-hw-display-ffb-honour-auxiliary-clip-rectangles.patch
++++ b/debian/patches/wsh/0419-hw-display-ffb-honour-auxiliary-clip-rectangles.patch
 @@ -0,0 +1,244 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] hw/display/ffb: honour auxiliary clip rectangles
@@ -101227,11 +104173,11 @@ index 0000000..b800b73
 +     qtest_add_func("/sun4u/ffb/polygon", test_polygon);
 +     qtest_add_func("/sun4u/ffb/fields", test_fields);
 +     qtest_add_func("/sun4u/ffb/triangle-z", test_triangle_z);
-diff --git a/debian/patches/wsh/0410-hw-display-ffb-bound-unaligned-block-fills.patch b/debian/patches/wsh/0410-hw-display-ffb-bound-unaligned-block-fills.patch
+diff --git a/debian/patches/wsh/0420-hw-display-ffb-bound-unaligned-block-fills.patch b/debian/patches/wsh/0420-hw-display-ffb-bound-unaligned-block-fills.patch
 new file mode 100644
 index 0000000..ed17630
 --- /dev/null
-+++ b/debian/patches/wsh/0410-hw-display-ffb-bound-unaligned-block-fills.patch
++++ b/debian/patches/wsh/0420-hw-display-ffb-bound-unaligned-block-fills.patch
 @@ -0,0 +1,172 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] hw/display/ffb: bound unaligned block fills
@@ -101405,11 +104351,11 @@ index 0000000..ed17630
 +     qtest_add_func("/sun4u/ffb/pattern", test_pattern);
 +     qtest_add_func("/sun4u/ffb/lines", test_lines);
 +     qtest_add_func("/sun4u/ffb/auxclip", test_auxclip);
-diff --git a/debian/patches/wsh/0411-hw-display-ffb-honour-unmasked-RGB-writes.patch b/debian/patches/wsh/0411-hw-display-ffb-honour-unmasked-RGB-writes.patch
+diff --git a/debian/patches/wsh/0421-hw-display-ffb-honour-unmasked-RGB-writes.patch b/debian/patches/wsh/0421-hw-display-ffb-honour-unmasked-RGB-writes.patch
 new file mode 100644
 index 0000000..362dc38
 --- /dev/null
-+++ b/debian/patches/wsh/0411-hw-display-ffb-honour-unmasked-RGB-writes.patch
++++ b/debian/patches/wsh/0421-hw-display-ffb-honour-unmasked-RGB-writes.patch
 @@ -0,0 +1,104 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] hw/display/ffb: honour unmasked RGB writes
@@ -101515,11 +104461,11 @@ index 0000000..362dc38
 +     qtest_add_func("/sun4u/ffb/triangle-z", test_triangle_z);
 +     qtest_add_func("/sun4u/ffb/triangle-blend", test_triangle_blend);
 +     qtest_add_func("/sun4u/ffb/triangle-depth-cue", test_triangle_depth_cue);
-diff --git a/debian/patches/wsh/0412-hw-display-ffb-sfb64-has-a-pixel-in-each-64-bit-word.patch b/debian/patches/wsh/0412-hw-display-ffb-sfb64-has-a-pixel-in-each-64-bit-word.patch
+diff --git a/debian/patches/wsh/0422-hw-display-ffb-sfb64-has-a-pixel-in-each-64-bit-word.patch b/debian/patches/wsh/0422-hw-display-ffb-sfb64-has-a-pixel-in-each-64-bit-word.patch
 new file mode 100644
-index 0000000..b0d2d54
+index 0000000..838df5d
 --- /dev/null
-+++ b/debian/patches/wsh/0412-hw-display-ffb-sfb64-has-a-pixel-in-each-64-bit-word.patch
++++ b/debian/patches/wsh/0422-hw-display-ffb-sfb64-has-a-pixel-in-each-64-bit-word.patch
 @@ -0,0 +1,180 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] hw/display/ffb: sfb64 has a pixel in each 64 bit word
@@ -101655,11 +104601,10 @@ index 0000000..b0d2d54
 + 
 + #define DAC_TYPE    0x0
 + #define DAC_VALUE   0x4
-+@@ -313,6 +314,37 @@ static void test_blend(void)
-+     qtest_quit(qts);
++@@ -344,6 +345,37 @@
 + }
 + 
-++/*
++ /*
 ++ * sfb64 has a pixel in each 64 bit word: Sun OpenGL's Nordic Candle writes
 ++ * the pixel at (x, y) to y * 16384 + x * 8, the colour in the low half
 ++ * and 0 in the high half. A 4 byte write of the high half changes nothing.
@@ -101690,22 +104635,23 @@ index 0000000..b0d2d54
 ++    qtest_quit(qts);
 ++}
 ++
-+ /*
+++/*
 +  * FASTFILL: COLOR_BLK (BY 3) draws nothing, BLOCK (BY 2) fills from (DX, DY)
 +  * to the exclusive limit measured from the aligned block origin
-+@@ -1820,6 +1852,7 @@ int main(int argc, char **argv)
-+     qtest_add_func("/sun4u/ffb/font", test_font);
++  */
++@@ -1851,6 +1883,7 @@
++     qtest_add_func("/sun4u/ffb/dfb24-bytes", test_dfb24_bytes);
 +     qtest_add_func("/sun4u/ffb/views", test_views);
 +     qtest_add_func("/sun4u/ffb/blend", test_blend);
 ++    qtest_add_func("/sun4u/ffb/sfb64", test_sfb64);
 +     qtest_add_func("/sun4u/ffb/fastfill", test_fastfill);
 +     qtest_add_func("/sun4u/ffb/fastfill-edges", test_fastfill_edges);
 +     qtest_add_func("/sun4u/ffb/pattern", test_pattern);
-diff --git a/debian/patches/wsh/0413-hw-display-ffb-window-IDs-through-the-WID-plane-mask.patch b/debian/patches/wsh/0413-hw-display-ffb-window-IDs-through-the-WID-plane-mask.patch
+diff --git a/debian/patches/wsh/0423-hw-display-ffb-window-IDs-through-the-WID-plane-mask.patch b/debian/patches/wsh/0423-hw-display-ffb-window-IDs-through-the-WID-plane-mask.patch
 new file mode 100644
 index 0000000..9863af4
 --- /dev/null
-+++ b/debian/patches/wsh/0413-hw-display-ffb-window-IDs-through-the-WID-plane-mask.patch
++++ b/debian/patches/wsh/0423-hw-display-ffb-window-IDs-through-the-WID-plane-mask.patch
 @@ -0,0 +1,133 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] hw/display/ffb: window IDs through the WID plane mask

@@ -238,6 +238,9 @@ jobs:
 
       - name: Verify colour bars, Mandelbrot screendumps and keyboard input
         run: |
+          # Every display of framebuffer.py: the SS-5's cg3 and tcx, sun4u's std and the Creator3D (ffb,
+          # skipped by framebuffer.py with a QEMU whose FFB lacks pve-qemu wsh/0600), the pc's std, virt's
+          # bochs-display.
           # e2e/wisp/out belongs to root (the kernel build's container): write the evidence to RUNNER_TEMP
           mkdir -p "$RUNNER_TEMP/wisp/framebuffer"
           mounts=(-v "$PWD/e2e/wisp:/wisp:ro" -v "$RUNNER_TEMP/wisp/framebuffer:/results")

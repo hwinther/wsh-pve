@@ -1,9 +1,10 @@
-# GCC for Solaris 8 and 9 (sparc)
+# GCC for Solaris 2.6, 7, 8 and 9 (sparc)
 
-Scripts that build a cross GCC for `sparc-sun-solaris2.9` and `sparc-sun-solaris2.8` on x86-64 Linux
-and test what it makes in the lab's Solaris 8 and 9 guests. GCC 4.9.4 is the last release that
-supports Solaris 9, and GCC 4.7 the last for Solaris 8. GCC 5.5.0 needs `gcc-5.5.0-solaris2.9.patch`
-and GCC 7.5.0 needs `gcc-7.5.0-solaris.patch`, which put back what later releases removed. The code
+Scripts that build a cross GCC for `sparc-sun-solaris2.9`, `2.8`, `2.7` and `2.6` on x86-64 Linux
+and test what it makes in the lab's Solaris guests. GCC 4.9.4 is the last release that supports
+Solaris 9 and GCC 4.7 the last for Solaris 8. GCC 4.4 still has Solaris 7, but no longer accepts
+Solaris 2.6. GCC 5.5.0 needs `gcc-5.5.0-solaris.patch` and GCC 7.5.0 needs
+`gcc-7.5.0-solaris.patch`, which put back what later releases removed. The code
 is built for SPARC V8 (`--with-cpu=v8`), so the same binaries run on sun4m (SS-5, SS-10, SS-20) and
 on sun4u.
 
@@ -18,16 +19,16 @@ toolchains stay on the lab host.
 
 | File | What it does |
 |---|---|
-| `mksysroot.sh` | Builds the sysroot. Runtime libraries come from the installed SS-20 disk (`install-sol9-ss20.raw`, or `install-sol8-ss20.raw` with `REL=8`, UFS mounted read-only). Headers and development files come from the install media's SVR4 packages (`SUNWhea`, `SUNWarc`, `SUNWlibm`, `SUNWlibms`, `SUNWcsl`, `SUNWtoo`, `SUNWbtool`): bzip2 cpio archives on the Solaris 9 DVD, zip archives on the Solaris 8 1/01 software CDs 1 and 2, plus the symlinks from `pkgmap`. The End User install has no headers. `REL=8` writes `sysroot-sol8`. Runs as root on the lab host. |
+| `mksysroot.sh` | Builds the sysroot. Runtime libraries come from the installed SS-20 disk (`install-sol9-ss20.raw`, or `install-sol8-ss20.raw`, `install-sol7-ss20.raw` and `install-sol26-ss20.raw` with `REL=8`, `7` and `26`; the root and, where it is a slice of its own, `/usr` UFS mounted read-only at the offsets in the Sun label). Headers and development files come from the install media's SVR4 packages (`SUNWhea`, `SUNWarc`, `SUNWlibm`, `SUNWlibms`, `SUNWcsl`, `SUNWtoo`, `SUNWbtool`): bzip2 cpio archives on the Solaris 9 DVD, zip archives on the Solaris 8 1/01 software CDs 1 and 2 and on the Solaris 7 3/99 CD, `reloc.cpio.Z` on the Solaris 2.6 5/98 CD, plus the symlinks from `pkgmap`. The End User install has no headers. `REL=8`, `7` and `26` write `sysroot-sol8`, `sysroot-sol7` and `sysroot-sol26`. Runs as root on the lab host, or in a `--privileged` container with `/dev/loop*` nodes. |
 | `build.sh` | Runs in a Debian container with gcc 14, with the work directory mounted on `/w`. `binutils NAME` builds binutils 2.29.1. `gcc VER NAME [args]` builds GCC with gmp 6.1.2, mpfr 3.1.6 and mpc 1.0.3 in-tree, and applies `gcc-VER-solaris*.patch` when one exists. `native VER CROSS NAME` is a Canadian cross: binutils and GCC that run on Solaris, installed under `/opt/NAME` in `tc/NAME-destdir`. The target is `sparc-sun-solaris2.9` unless `T` says otherwise, and the sysroot `/w/sysroot` unless `S` does. |
-| `gcc-7.5.0-solaris.patch` | The GCC 7.5.0 patch for Solaris 8 and 9. See below. |
-| `gcc-5.5.0-solaris2.9.patch` | The GCC 5.5.0 patch, applied with `patch -p1`. See below. |
+| `gcc-7.5.0-solaris.patch` | The GCC 7.5.0 patch for Solaris 2.6 to 9. See below. |
+| `gcc-5.5.0-solaris.patch` | The GCC 5.5.0 patch for Solaris 2.6 to 9, applied with `patch -p1`. See below. |
 | `port-fixincl.py` | Copies the 5 Solaris 9 fixincludes hacks from GCC 4.9.4 into 5.5.0's `inclhack.def` and its generated `fixincl.x`, because autogen is not in the build image. The patch already contains its output. |
 | `tests.sh`, `tests/` | Build `hello.c`, `cxx11.cc` and, with GCC 7 or later, `cxx17.cc` with a toolchain (`T` picks the target). Each C++ test is built twice: once with shared libstdc++, libgcc_s and libatomic (rpath to the CD and `$ORIGIN/lib`, with the libraries copied to `lib/`), once linked statically. |
 | `mkiso.sh` | Builds the test CD (`iso/gcctest.iso`) from the test builds of the toolchains it is given. |
-| `native-test.sh` | Puts the Canadian-cross GCC on a CD with an empty `include-fixed` (`strip-fixed.sh`), along with the sysroot and the test sources (the lab disks are End User installs, with no headers). A sun4u Solaris 9 guest copies the toolchain to `/var/tmp`, puts the sysroot's headers in `/usr/include`, runs `mkheaders`, then compiles and runs the tests with it. |
+| `native-test.sh` | Puts the Canadian-cross GCC on a CD with an empty `include-fixed` (`strip-fixed.sh`), along with the sysroot and the test sources (the lab disks are End User installs, with no headers). A sun4u Solaris guest (9 unless `T`, `SYSROOT` and `V` say otherwise) copies the toolchain to `/var/tmp`, puts the sysroot's headers in `/usr/include`, runs `mkheaders`, then compiles and runs the tests with it. |
 | `strip-fixed.sh` | Empties a native toolchain's `include-fixed`, keeping GCC's own `limits.h`, `syslimits.h` and `README`, before it goes on a CD for others. |
-| `guest.sh`, `guest64.sh` | Boot a copy of a stored Solaris 8 or 9 disk with the test CD and run every test. `guest.sh` uses `solaris-boot-disk.py` (sun4m, `--var MACHINE=SS-20`). `guest64.sh` uses `sparc64-boot-disk.py` (sun4u). vold mounts the CD at `/cdrom/cdrom0`. The lab image is `$LAB` (default `wsh-sparc-lab`). |
+| `guest.sh`, `guest64.sh` | Boot a copy of a stored Solaris 2.6, 7, 8 or 9 disk with the test CD and run every test. `guest.sh` uses `solaris-boot-disk.py` (sun4m, `--var MACHINE=SS-20`). `guest64.sh` uses `sparc64-boot-disk.py` (sun4u). vold mounts the CD at `/cdrom/cdrom0`. The lab image is `$LAB` (default `wsh-sparc-lab`). |
 
 The source tarballs are the GNU releases, checked with `gpgv` against `gnu-keyring.gpg`:
 
@@ -63,6 +64,17 @@ run T=sparc-sun-solaris2.8 S=/w/sysroot-sol8 sh /w/scripts/build.sh binutils x75
   T=sparc-sun-solaris2.8 S=/w/sysroot-sol8 sh /w/scripts/build.sh gcc 7.5.0 x75s8 --disable-tls
 run sh /w/scripts/tests.sh x75; run T=sparc-sun-solaris2.8 sh /w/scripts/tests.sh x75s8
 sh $G/scripts/mkiso.sh x75   # then guest.sh / guest64.sh as above; x75s8 with install-sol8-*.raw
+
+# Solaris 7 and 2.6 (no TLS either); GCC 5.5.0 the same way as x55s7 and x55s26
+REL=7 sh $G/scripts/mksysroot.sh; REL=26 sh $G/scripts/mksysroot.sh
+run T=sparc-sun-solaris2.7 S=/w/sysroot-sol7 sh /w/scripts/build.sh binutils x75s7 '&&' \
+  T=sparc-sun-solaris2.7 S=/w/sysroot-sol7 sh /w/scripts/build.sh gcc 7.5.0 x75s7 --disable-tls
+run T=sparc-sun-solaris2.6 S=/w/sysroot-sol26 sh /w/scripts/build.sh binutils x75s26 '&&' \
+  T=sparc-sun-solaris2.6 S=/w/sysroot-sol26 sh /w/scripts/build.sh gcc 7.5.0 x75s26 --disable-tls
+run T=sparc-sun-solaris2.7 sh /w/scripts/tests.sh x75s7; run T=sparc-sun-solaris2.6 sh /w/scripts/tests.sh x75s26
+sh $G/scripts/mkiso.sh x75s7 x75s26
+$G/scripts/guest.sh s7 /mnt/os/disks/install-sol7-ss20.raw x75s7 --var MACHINE=SS-20 --var MEM=512
+$G/scripts/guest64.sh u7 /mnt/os/disks/install-sol7-sun4u.raw x75s7   # and x75s26 with install-sol26-*.raw
 ```
 
 `usrperf-base:1` is any Debian 13 image with gcc, g++, make, bison, flex, m4, perl, bzip2 and xz. The
@@ -112,8 +124,8 @@ GCC 4.9.4 needs no patch, only `--enable-obsolete`.
 as well as 9. It was made by applying the 5.5.0 patch without its fixincludes part, running
 `port-fixincl.py` from 4.9.4 into 7.5.0, and widening `solaris2.9` to `solaris2.[89]`:
 
-- `gcc/config.gcc`: only `solaris2.[0-7]` stays unsupported. Solaris 8 and 9 get
-  `use_gcc_stdint=provide` and `TARGET_SOLARIS_9` (meaning "Solaris 9 or older").
+- `gcc/config.gcc`: only `solaris2.[0-7]` stays unsupported (now `[0-5]`, below). Solaris 8 and 9
+  get `use_gcc_stdint=provide` and `TARGET_SOLARIS_9` (meaning "Solaris 9 or older").
 - `gcc/config/sol2.h`, `libgcc/config.host`, `libstdc++-v3/configure.host`, `os_defines.h`,
   `crossconfig.m4`, `configure` and `gengtype-lex.c`: as for 5.5.0, with `solaris2.[89]`.
 - `fixincludes`: the same 5 hacks.
@@ -126,6 +138,62 @@ libraries.
 Two build changes came with GCC 7: `--disable-libcilkrts` (its SPARC code uses V9 instructions, and
 it is gone in GCC 8), and `build.sh` now stops when a make step fails instead of printing `DONE`.
 
+## What Solaris 2.6 and 7 needed
+
+Both patches (5.5.0 and 7.5.0 alike) now also take `sparc-sun-solaris2.7` and
+`sparc-sun-solaris2.6`; only `solaris2.[0-5]` stays unsupported. Solaris 8 was enabled for 5.5.0 on
+the way, as the `[6-9]` patterns include it. Solaris 2.6 and 7 get the Solaris 8/9 changes above plus
+`TARGET_SOLARIS_7` ("7 or older"), and 2.6 also `TARGET_SOLARIS_26`. Every addition is either
+behind those macros, behind a `solaris2.6` or `solaris2.7` case, or behind a test for something
+2.6 lacks, so the Solaris 8 and 9 builds do not change (checked below). Like Solaris 8, both have no
+TLS in the runtime linker, so they are built with `--disable-tls`.
+
+One change outside the patches applies to Solaris 8 as well: `build.sh` configures binutils for 2.6, 7
+and 8 with `--disable-initfini-array`. GNU ld otherwise moves every `.ctors` entry into
+`.init_array`, and the runtime linker of Solaris 2.6 to 8 ignores `DT_INIT_ARRAY` (Solaris 9 runs
+it). So no static constructor ran: not libstdc++'s own, not those of C++ globals, and not GCC's own
+memory pools, so the first native `cc1` for Solaris 7 crashed on the first function. With the option
+the entries stay in `.ctors`, which `crtbegin.o` and `crtend.o` run from `.init` on every release,
+and the binaries have no `DT_INIT_ARRAY`. `tests/cxx11.cc` now checks a static constructor; the
+earlier Solaris 8 toolchain fails that check on Solaris 8 (`FAIL g.v == 42`), the rebuilt one passes.
+
+What Solaris 7 needed beyond Solaris 8:
+
+- `libstdc++-v3/acinclude.m4` and `configure`: libstdc++ assumed `CLOCK_MONOTONIC` on every Solaris
+  (`os_defines.h` maps it to `CLOCK_HIGHRES`), but `CLOCK_HIGHRES` came with Solaris 8, so
+  `chrono.cc` did not compile. On 2.6 and 7, `steady_clock` uses `CLOCK_REALTIME`; `nanosleep`,
+  `sched_yield` and `clock_gettime` stay.
+
+That was all. Solaris 7's headers already have `mbstate_t` and the wide character functions, UNIX98
+recursive mutexes, `pthread_rwlock_t`, and the same `__ctype_mask` tables as Solaris 8.
+
+What Solaris 2.6 needed on top:
+
+- `libstdc++-v3/acinclude.m4` and `configure`: `clock_gettime` and `nanosleep` are in `libposix4`
+  (librt came with Solaris 7), so libstdc++ links `-lposix4`; `gcc/config/sol2.h` makes it the
+  `TIME_LIBRARY` that `g++` adds.
+- `libstdc++-v3/crossconfig.m4` and `configure`: 2.6 has no `mbstate_t`, `mbrtowc` and the rest of
+  ISO C Amendment 1, so `HAVE_MBSTATE_T` and `_GLIBCXX_USE_WCHAR_T` are no longer forced on.
+  libstdc++ is built without `wchar_t` support (below).
+- `libgcc/gthr-posix.h`: 2.6 has no `pthread_mutexattr_settype` and no `PTHREAD_MUTEX_RECURSIVE`, so
+  recursive mutexes are emulated with an owner and a depth around a plain mutex, as GCC's
+  `gthr-solaris.h` did. The emulation is used only when `<pthread.h>` on Solaris has no
+  `PTHREAD_MUTEX_RECURSIVE`, which is true on 2.6 alone (7 defines it unconditionally).
+- `libgcc/enable-execute-stack-mprotect.c`: no `_SC_STACK_PROT`; with GCC 4.4's value (515) `sysconf`
+  fails on 2.6, and the trampoline page is always made executable.
+- `libgcc/config/sparc/sol2-unwind.h`: no `STACK_BIAS` in `<sys/stack.h>` (2.6 has no 64-bit
+  kernel); it is 0.
+- `libstdc++-v3/config/os/solaris/solaris2.10/ctype_configure_char.cc`: `__trans_upper` and
+  `__trans_lower` are `long *` in 2.6 and `int *` later; same size, so a cast.
+- `fixincludes`: a new hack, `solaris_mutex_cond_init_26`, replaces 2.6's flat
+  `PTHREAD_MUTEX_INITIALIZER` (`{0, 0, 0}`) and `PTHREAD_COND_INITIALIZER` (`{0, 0}`) with Solaris
+  7's fully braced forms, which `solaris_mutex_init_2` then fixes as on 7 to 9. Without it,
+  libatomic (built with `-Werror`) failed on missing braces. It is written into `inclhack.def` and
+  `fixincl.x` by hand, in the generated format, as `port-fixincl.py` does.
+- `gcc/config/sol2.h`: 2.6 keeps `values-Xa.o` in `/usr/ccs/lib`, so a native compiler looks there
+  (`MD_STARTFILE_PREFIX`). A cross compiler ignores that prefix, so `mksysroot.sh` links the
+  `values-X*.o` files into the sysroot's `/usr/lib`.
+
 ## What works and what does not
 
 ### GCC 7.5.0
@@ -137,6 +205,17 @@ it is gone in GCC 8), and `build.sh` now stops when a make step fails instead of
 | cross `x75s8` (solaris2.8) | Solaris 8 1/01 on SS-20, OpenBIOS | the same: pass |
 | cross `x75s8` (solaris2.8) | Solaris 8 2/02 on sun4u | the same: pass |
 | native GCC 7.5.0 (`gcc-7.5.0`) | Solaris 9 9/05 on sun4u | `mkheaders` 29 s, then `hello.c` 3.1 s, the C++11 test 1 min 14 s and the C++17 test 1 min 38 s to compile; all pass |
+| cross `x75s7` (solaris2.7) | Solaris 7 3/99 on SS-20, OpenBIOS | C, C++11 and C++17, shared and static: pass |
+| cross `x75s7` (solaris2.7) | Solaris 7 3/99 on sun4u | the same: pass |
+| cross `x75s26` (solaris2.6) | Solaris 2.6 5/98 on SS-20, OpenBIOS | C, C++11 and C++17, shared and static: pass |
+| cross `x75s26` (solaris2.6) | Solaris 2.6 5/98 on sun4u | the same: pass |
+| native GCC 7.5.0 (`gcc-7.5.0-sol7`) | Solaris 7 3/99 on sun4u | `mkheaders` 8 s, then `hello.c` 2.0 s, the C++11 test 1 min 39 s and the C++17 test 1 min 55 s to compile; all pass |
+| native GCC 7.5.0 (`gcc-7.5.0-sol26`) | Solaris 2.6 5/98 on sun4u | `mkheaders` 7 s, then `hello.c` 2.0 s, the C++11 test 1 min 29 s and the C++17 test 1 min 35 s to compile; all pass |
+
+With the static constructor check added to `tests/cxx11.cc`, all of these were run again: the
+2.6 and 7 toolchains and `x75s8` as built now (`--disable-initfini-array`), and `x75` and `x55` rebuilt
+from the new patches. The Solaris 8 and 9 guests pass on SS-20 and sun4u, the earlier `x75s8` fails
+the new check.
 
 `tests/cxx17.cc` covers what GCC 5 could not give V8 code: `std::async`, `std::promise`,
 `std::packaged_task`, an exception carried through a future, and `std::exception_ptr`. In GCC 7
@@ -150,7 +229,18 @@ Limits of GCC 7.5.0:
 - Solaris 9: `std::to_string` works (GCC 7 needs only the C99 `<stdio.h>` part for it).
   `std::stoi`, `std::stod` and the other C99 `<stdlib.h>`, `<math.h>`, `<wchar.h>` and
   `<complex.h>` parts are still missing, for the same header reasons as below.
-- Solaris 8: `std::to_string` is missing too; its `<stdio.h>` fails libstdc++'s C99 check.
+- Solaris 8, 7 and 2.6: `std::to_string` is missing too; their `<stdio.h>` fails libstdc++'s C99
+  check.
+- Solaris 7 and 2.6 have no monotonic clock (`CLOCK_HIGHRES` came with Solaris 8), so
+  `steady_clock` is `CLOCK_REALTIME` there and jumps when the time is set.
+- Solaris 2.6: libstdc++ has no `wchar_t` support (no `mbstate_t`): no `wstring`, `wcout`, wide
+  streams or `codecvt`. It has no `pthread_rwlock_t` either, so `shared_mutex` and
+  `shared_timed_mutex` use libstdc++'s mutex and condition variable fallback (the C++17 test covers
+  both). Recursive mutexes (`recursive_mutex`, and C++ `once_flag` users that need them) are emulated
+  in `gthr-posix.h` with a mutex, an owner and a count, because 2.6 has no
+  `pthread_mutexattr_settype`. Programs link `-lposix4` instead of `-lrt`; g++ adds it.
+- All binaries for 2.6 and 7 run on sun4m and sun4u alike (V8 code). The tests' "static" binaries
+  link libstdc++ and libgcc statically (`-static-libstdc++ -static-libgcc`); libc stays shared.
 - `std::thread` still needs `--enable-libstdcxx-threads`, and `std::atomic` still needs `-latomic`.
 - `libstdc++fs.a` (the filesystem TS) builds, but is not tested.
 
@@ -166,6 +256,11 @@ on sun4u, with shared and static libstdc++:
 - `std::thread`, `mutex` and `condition_variable`;
 - `atomic`;
 - `chrono::steady_clock` and `sleep_for`.
+
+GCC 5.5.0 for Solaris 7 (`x55s7`) and 2.6 (`x55s26`) passed `hello.c` and the C++11 test, shared
+and static, on SS-20 and on sun4u.
+On 2.6 and 7 the 7.5.0 limits above for the clock, `wchar_t`, `pthread_rwlock_t` and recursive
+mutexes apply to 5.5.0 too.
 
 These limits apply to both GCC versions on Solaris 9 with V8 code:
 
@@ -213,3 +308,34 @@ compiles the tests, and the tests pass with the result. The toolchain tarballs o
 (`toolchains/native-gcc-{5.5.0,7.5.0}-sparc-sun-solaris2.9.tar.xz`) are the stripped ones.
 
 The test command lines must fit the Solaris tty, which takes 256 characters a line.
+
+### Native GCC 7.5.0 for Solaris 7 and 2.6
+
+```sh
+./build.sh native 7.5.0 x75s7 gcc-7.5.0-sol7 --disable-tls
+./build.sh native 7.5.0 x75s26 gcc-7.5.0-sol26 --disable-tls
+T=sparc-sun-solaris2.7 SYSROOT=$G/sysroot-sol7 V=7.5.0 DEST=/export/home \
+  ./native-test.sh n7 /mnt/os/disks/install-sol7-sun4u.raw gcc-7.5.0-sol7
+```
+
+They are built like the Solaris 9 one, from the `x75s7` and `x75s26` cross toolchains (about
+4 min each). The compilers need `libdl`, `libm`, `libc` and `librt` (Solaris 7) or `libposix4`
+(Solaris 2.6), all in the core packages. Neither release has `/bin/bash`, so `mkheaders` runs with
+`/bin/ksh` instead:
+
+```sh
+P=/opt/gcc-7.5.0-sol7
+sed s,/bin/bash,/bin/ksh, $P/libexec/gcc/sparc-sun-solaris2.7/7.5.0/install-tools/mkheaders >/tmp/mkh
+sh /tmp/mkh $P
+```
+
+The root file system of the 2.6 and 7 lab disks is too small for the toolchain, so
+`native-test.sh` copies it to `DEST` (`/export/home`). On sun4u, vold can take a minute or more to
+mount the CD, and on Solaris 7 sometimes never does, so `guest64.sh` and `native-test.sh` wait up to
+2 min for `/cdrom/cdrom0` and then mount it by hand.
+
+Both pass `native-test.sh` on sun4u (table above). The first build had no working static
+constructors and its `cc1` crashed on every function; see `--disable-initfini-array` above. The
+stripped toolchains are `toolchains/native-gcc-7.5.0-sparc-sun-solaris2.{6,7}.tar.xz` on the lab
+host, and `iso/gcc-old-solaris.iso` holds both (`gcc-7.5.0-sol7`, `gcc-7.5.0-sol26`), the test
+sources and a `README.TXT` with these steps, to mount in a guest.

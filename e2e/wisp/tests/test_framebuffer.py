@@ -3,7 +3,7 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from framebuffer import check_ppm, input_device, mandel_image, mouse_events
+from framebuffer import check_ppm, input_device, mandel_image, mouse_events, sun_input
 
 
 class Mouse(unittest.TestCase):
@@ -37,6 +37,18 @@ class InputDevice(unittest.TestCase):
         self.assertEqual(input_device(line, "keyboard", "sparc64"), "AT Translated Set 2 keyboard")
         mouse = b"WISP-MOUSE dev=/dev/input/event1 name=ImExPS/2 Generic Explorer Mouse\n"
         self.assertEqual(input_device(mouse, "mouse", "sparc64"), "ImExPS/2 Generic Explorer Mouse")
+
+    def test_ffb_sun_devices(self):
+        # sun4u with the Creator3D has the Sun keyboard and mouse, not the 8042's
+        line = b"WISP-KEYBOARD dev=/dev/input/event0 name=Sun Type 5 keyboard\n"
+        self.assertEqual(input_device(line, "keyboard", "sparc64", "ffb"), "Sun Type 5 keyboard")
+        mouse = b"WISP-MOUSE dev=/dev/input/event1 name=Sun Mouse\n"
+        self.assertEqual(input_device(mouse, "mouse", "sparc64", "ffb"), "Sun Mouse")
+        with self.assertRaises(ValueError):
+            input_device(line, "keyboard", "sparc64", "std")
+        self.assertTrue(sun_input("sparc64", "ffb"))
+        self.assertTrue(sun_input("sparc32", "cg3"))
+        self.assertFalse(sun_input("sparc64", "std"))
 
     def test_fallback_device_refused(self):
         # sun4u with a virtio keyboard next to the PS/2 one picked the virtio one first
