@@ -1,0 +1,140 @@
+From cbe230465c23c2192fdc8490f9c21a1985b3965d Mon Sep 17 00:00:00 2001
+From: Hans Christian Winther-Sorensen <hc@wsh.no>
+Date: Tue, 22 Dec 2026 23:46:46 +0000
+Subject: [PATCH] sparc64: boot past an empty cd-rom instead of trapping
+
+With no disc in the drive, "boot cdrom" (QEMU's -boot d) stopped at
+"Trying cdrom:f..." with "Unhandled Exception 0x34", and with that
+fixed at "Trying cdrom..." with 0x30.
+
+The 0x34 (mem_address_not_aligned) is in ob_ide_insw: TEST UNIT READY
+fails, and the REQUEST SENSE that follows reads its 18 bytes into
+cmd->sense, which is at an odd offset of struct atapi_command (it
+follows three chars), with 16-bit stores. Take a buffer at an odd
+address a word at a time through an aligned one, in ob_ide_pio_insw and
+ob_ide_pio_outsw.
+
+The 0x30 comes from the open that then fails: ob_ide_open opened the
+deblocker and interposed the disk-label before it returned false for a
+drive with no medium, and nothing closed them; the next open-dev of the
+same node ran on that state. Return false before setting them up.
+
+The retry in ob_ide_atapi_packet sent REQUEST SENSE again, not the
+command: REQUEST SENSE is built in the channel's command block, which
+is the caller's. Keep the command and send it again, with the sense
+data. Also retry after a UNIT ATTENTION, which a drive reports once
+after a new disc goes in, so that opening the drive then works.
+
+Now the firmware tries each boot device in turn and stops at the prompt
+with "No valid state has been set by load or init-program".
+---
+ drivers/ide.c | 53 +++++++++++++++++++++++++++++++++++++++++++++++++++
+ drivers/ide.h |  1 +
+ 2 files changed, 54 insertions(+)
+
+diff --git a/drivers/ide.c b/drivers/ide.c
+index 40e349c..ed11999 100644
+--- a/drivers/ide.c
++++ b/drivers/ide.c
+@@ -149,6 +149,22 @@ ob_ide_pio_insw(struct ide_drive *drive, unsigned int offset,
+ 		return;
+ 	}
+ 
++	/*
++	 * A word store to an odd address traps on sparc64 (0x34), and the
++	 * sense data of REQUEST SENSE lands at an odd offset of struct
++	 * atapi_command: take such a buffer a word at a time.
++	 */
++	if ((unsigned long)addr & 1) {
++		unsigned short w;
++
++		for (; len; len -= 2, addr += 2) {
++			chan->obide_insw(chan, offset, (unsigned char *)&w, 1);
++			addr[0] = ((unsigned char *)&w)[0];
++			addr[1] = ((unsigned char *)&w)[1];
++		}
++		return;
++	}
++
+ 	chan->obide_insw(chan, offset, addr, len / 2);
+ }
+ 
+@@ -163,6 +179,17 @@ ob_ide_pio_outsw(struct ide_drive *drive, unsigned int offset,
+ 		return;
+ 	}
+ 
++	if ((unsigned long)addr & 1) {
++		unsigned short w;
++
++		for (; len; len -= 2, addr += 2) {
++			((unsigned char *)&w)[0] = addr[0];
++			((unsigned char *)&w)[1] = addr[1];
++			chan->obide_outsw(chan, offset, (unsigned char *)&w, 1);
++		}
++		return;
++	}
++
+ 	chan->obide_outsw(chan, offset, addr, len / 2);
+ }
+ 
+@@ -592,6 +619,8 @@ static int
+ ob_ide_atapi_packet(struct ide_drive *drive, struct atapi_command *cmd)
+ {
+ 	int retries = 5, ret;
++	struct atapi_command orig;
++	struct request_sense sense;
+ 
+ 	if (drive->type != ide_type_atapi)
+ 		return 1;
+@@ -612,8 +641,25 @@ ob_ide_atapi_packet(struct ide_drive *drive, struct atapi_command *cmd)
+ 		if (cmd->cdb[0] == ATAPI_REQ_SENSE)
+ 			break;
+ 
++		/*
++		 * REQUEST SENSE is built in the channel's command block,
++		 * which is usually this one: keep the command, to send it
++		 * again, and give it the sense data
++		 */
++		orig = *cmd;
+ 		if (ob_ide_atapi_request_sense(drive))
+ 			break;
++		sense = drive->channel->atapi_cmd.sense;
++		*cmd = orig;
++		cmd->sense = sense;
++		cmd->sense_valid = 1;
++
++		/*
++		 * a unit attention (a new medium) was reported once and
++		 * cleared: send the command again
++		 */
++		if (cmd->sense.sense_key == ATAPI_SENSE_UNIT_ATTENTION)
++			continue;
+ 
+ 		/*
+ 		 * we know sense is valid. retry if the drive isn't ready,
+@@ -1232,6 +1278,13 @@ ob_ide_open(int *idx)
+ 	if (drive->type != ide_type_ata)
+ 		ret= !ob_ide_atapi_drive_ready(drive);
+ 
++	/*
++	 * No medium: fail the open before the deblocker and the disk-label
++	 * are set up, as nothing would close them again.
++	 */
++	if (!ret)
++		RET(0);
++
+ 	selfword("open-deblocker");
+ 
+ 	/* interpose disk-label */
+diff --git a/drivers/ide.h b/drivers/ide.h
+index f6abb7b..8bb1949 100644
+--- a/drivers/ide.h
++++ b/drivers/ide.h
+@@ -67,6 +67,7 @@
+  * atapi sense keys
+  */
+ #define ATAPI_SENSE_NOT_READY	0x02
++#define ATAPI_SENSE_UNIT_ATTENTION	0x06
+ 
+ /*
+  * supported device types

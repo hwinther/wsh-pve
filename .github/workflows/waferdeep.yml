@@ -1,0 +1,76 @@
+name: Wafer Deep
+
+# Wafer Deep (e2e/sparc/ffb/waferdeep), the voxel game for the Creator3D: its unit tests on x86-64
+# and big-endian sparc64 under qemu-user, deterministic screenshots and benchmarks with OSMesa, the
+# X11 build driven by the keyboard and mouse under Xvfb, and the offline tests of its lab case
+# (e2e/sparc/tests/test_waferdeep.py). The Solaris builds and the lab case need the Sun toolchain
+# sysroots and disks on the lab host; see the game's README.
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "e2e/sparc/ffb/waferdeep/**"
+      - "e2e/sparc/scenarios/solaris-ffb-waferdeep.py"
+      - "e2e/sparc/tests/test_waferdeep.py"
+      - ".github/workflows/waferdeep.yml"
+
+permissions: {}
+
+concurrency:
+  group: "${{ github.workflow }} @ ${{ github.event.pull_request.head.label || github.head_ref || github.ref }}"
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Tests and screenshots
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install packages
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            gcc make libc6-dev libosmesa6-dev libgl-dev libgl1-mesa-dri libx11-dev \
+            xvfb xauth xdotool qemu-user gcc-sparc64-linux-gnu libc6-dev-sparc64-cross python3-pil
+
+      - name: Build
+        working-directory: e2e/sparc/ffb/waferdeep
+        run: make
+
+      - name: Unit tests (x86-64)
+        working-directory: e2e/sparc/ffb/waferdeep
+        run: make check
+
+      - name: Unit tests (sparc64, big-endian, under qemu-user)
+        working-directory: e2e/sparc/ffb/waferdeep
+        run: make check-sparc64
+
+      - name: Screenshots and benchmarks (OSMesa)
+        working-directory: e2e/sparc/ffb/waferdeep
+        run: sh scripts/shots.sh
+
+      - name: Keyboard and mouse under Xvfb
+        working-directory: e2e/sparc/ffb/waferdeep
+        run: sh scripts/xinput-test.sh
+
+      - name: Lab case checks (offline)
+        working-directory: e2e/sparc
+        run: python3 -m unittest -v tests/test_waferdeep.py
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: waferdeep-shots
+          path: e2e/sparc/ffb/waferdeep/shots/
+          if-no-files-found: ignore
