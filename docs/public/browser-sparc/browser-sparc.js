@@ -13,7 +13,9 @@
 //
 // The display modes (?mode=fb, ?mode=doom, where machines.json gives the machine a "display"): wisp's
 // framebuffer kernel with the machine's display device and keyboard, drawn on a canvas next to the
-// terminal. QEMU runs with -display emscripten (web/patches/emscripten-display.patch): its main
+// terminal. A mode with a "device" (sun4u's ?mode=ffb and ?mode=ffb-doom, the Creator3D) runs on
+// another of the display's "devices", whose fields replace the display's own; its "kind" says
+// whether it is a framebuffer or a Doom mode. QEMU runs with -display emscripten (web/patches/emscripten-display.patch): its main
 // loop, in a worker, keeps an RGBA copy of the screen and a ring of input events in the module's
 // memory (a SharedArrayBuffer), and calls Module.wshDisplay.attach() here with their address; this
 // thread copies the updated rectangle to the canvas on every animation frame and puts keys (Linux
@@ -409,6 +411,18 @@ function watchIncoming(FS, done) {
   }, 50);
 }
 
+// A display mode's display: the machine's, with the mode's own device in its place (keep in step with
+// display_mode() in web/scripts/make-snapshot.py).
+function displayOf(machine, entry) {
+  const display = machine.display;
+  return entry && entry.device ? { ...display, ...display.devices[entry.device] } : display;
+}
+
+// What a display mode does: "fb" (wisp's shells) or "doom" (fbDOOM), by its "kind" or its key.
+function kindOf(mode, entry) {
+  return (entry && entry.kind) || mode;
+}
+
 // The machine picker (links in index.html, one per key of machines.json) and the line about the
 // machine that runs.
 function showMachine(arch, machine, mode) {
@@ -418,9 +432,10 @@ function showMachine(arch, machine, mode) {
   }
   const el = document.getElementById("machine");
   const display = machine.display;
+  const shown = mode !== "serial" ? displayOf(machine, display.modes[mode]) : null;
   if (el) {
     el.textContent = `${machine.name} (${machine.detail})` +
-      (mode !== "serial" ? `, ${display.name}, ${display.keyboard}` : "");
+      (shown ? `, ${shown.name}, ${shown.keyboard}` : "");
   }
   if (arch !== "sparc32" || mode !== "serial") {
     document.title = `Browser SPARC: ${machine.name}${mode !== "serial" ? ` (${display.modes[mode].name})` : ""}`;
@@ -465,9 +480,11 @@ async function main() {
   const machines = await (await fetch("machines.json")).json();
   const arch = Object.hasOwn(machines, params.get("arch")) ? params.get("arch") : "sparc32";
   const machine = machines[arch];
-  const display = machine.display;
-  const mode = display && Object.hasOwn(display.modes, params.get("mode")) ? params.get("mode") : "serial";
-  const entry = mode === "serial" ? null : display.modes[mode];
+  const mode =
+    machine.display && Object.hasOwn(machine.display.modes, params.get("mode")) ? params.get("mode") : "serial";
+  const entry = mode === "serial" ? null : machine.display.modes[mode];
+  const display = entry ? displayOf(machine, entry) : null;
+  const doom = kindOf(mode, entry) === "doom";
   state.arch = arch;
   state.mode = mode;
   READY = entry ? entry.ready : [`wisp:${arch}>`];
@@ -567,7 +584,7 @@ async function main() {
   if (resume) {
     args.push("-incoming", "file:/snap/state");
     term.write(snapLog);
-    setStatus(`Resuming the machine from a snapshot taken at ${mode === "doom" ? "Doom's title screen" : "wisp's prompt"}...`);
+    setStatus(`Resuming the machine from a snapshot taken at ${doom ? "Doom's title screen" : "wisp's prompt"}...`);
   } else {
     setStatus(`Booting: ${firmware.length ? "the firmware, then " : ""}Linux (this can take minutes)...`);
   }
@@ -614,7 +631,7 @@ async function main() {
             // Ask the shell for a fresh prompt: it is waiting in read() at the one in the
             // transcript. The prompt it prints marks the machine as running. In Doom mode no
             // shell reads the console: fbDOOM's next fps line does that.
-            if (mode !== "doom") serial.send("\r");
+            if (!doom) serial.send("\r");
           });
         }
       },

@@ -70,10 +70,10 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index bc240a0..df0176f 100644
+index bc240a0..20ef6dc 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
-@@ -73,3 +73,342 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
+@@ -73,3 +73,344 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
  pve/0060-PVE-backup-vma-reader-fix-verbose-restore-of-disks-b.patch
  pve/0061-PVE-backup-vma-reader-keep-vmstate-data-at-its-offse.patch
  pve/0062-PVE-backup-pbs-process-chunks-in-parallel.patch
@@ -416,6 +416,8 @@ index bc240a0..df0176f 100644
 +wsh/0415-tests-qtest-test-the-DBRI-codec-s-monitor-path.patch
 +wsh/0416-hw-display-ffb-a-byte-or-halfword-through-dfb24.patch
 +wsh/0417-tests-qtest-test-dfb24-a-byte-at-a-time-on-the-FFB.patch
++wsh/0426-migration-ram-clear-the-dirty-pages-of-a-block-at-its-own.patch
++wsh/0427-hw-pci-bridge-simba-keep-the-prefetchable-range-s-type-bits.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -103783,3 +103785,97 @@ index 0000000..dd3888b
 +     qtest_add_func("/sun4u/ffb/views", test_views);
 +     qtest_add_func("/sun4u/ffb/blend", test_blend);
 +     qtest_add_func("/sun4u/ffb/fastfill", test_fastfill);
+diff --git a/debian/patches/wsh/0426-migration-ram-clear-the-dirty-pages-of-a-block-at-its-own.patch b/debian/patches/wsh/0426-migration-ram-clear-the-dirty-pages-of-a-block-at-its-own.patch
+new file mode 100644
+index 0000000..715ebf9
+--- /dev/null
++++ b/debian/patches/wsh/0426-migration-ram-clear-the-dirty-pages-of-a-block-at-its-own.patch
+@@ -0,0 +1,38 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] migration/ram: clear the dirty pages of a block at its own
++ address
++
++physical_memory_sync_dirty_bitmap()'s fast path (a block that starts
++and ends on a word of the dirty bitmap) tells TCG that the pages it
++took are clean with physical_memory_dirty_bits_cleared(start, length),
++start being the offset in the block, where that function takes a
++ram_addr_t. For a block at ram_addr_t 0 the two are the same; for any
++other, tlb_reset_dirty_range_all() looks the range up in the wrong
++block, or across two, and its check that the range is in one block
++aborts QEMU:
++
++  tlb_reset_dirty_range_all: Assertion `block == qemu_get_ram_block(end
++  - 1)' failed.
++
++sun4u's RAM block has come after the PROM's (at 0x400000) since the
++machine sets up its PROM first, so a migration of a running sun4u guest
++under TCG aborted at its first dirty bitmap sync: savevm, a live
++migration, and the Browser SPARC build's snapshots of wisp. Pass the
++block's address, as the slow path below does with start + rb->offset.
++---
++ migration/ram.c | 2 +-
++ 1 file changed, 1 insertion(+), 1 deletion(-)
++
++diff --git a/migration/ram.c b/migration/ram.c
++index 8918b2f..c817053 100644
++--- a/migration/ram.c
+++++ b/migration/ram.c
++@@ -976,7 +976,7 @@ static uint64_t physical_memory_sync_dirty_bitmap(RAMBlock *rb,
++             }
++         }
++         if (num_dirty) {
++-            physical_memory_dirty_bits_cleared(start, length);
+++            physical_memory_dirty_bits_cleared(start + rb->offset, length);
++         }
++ 
++         if (rb->clear_bmap) {
+diff --git a/debian/patches/wsh/0427-hw-pci-bridge-simba-keep-the-prefetchable-range-s-type-bits.patch b/debian/patches/wsh/0427-hw-pci-bridge-simba-keep-the-prefetchable-range-s-type-bits.patch
+new file mode 100644
+index 0000000..ccb1fdd
+--- /dev/null
++++ b/debian/patches/wsh/0427-hw-pci-bridge-simba-keep-the-prefetchable-range-s-type-bits.patch
+@@ -0,0 +1,44 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] hw/pci-bridge/simba: keep the prefetchable range's type bits
++
++simba_apb_maps(), which turns the APB maps into the bridge's windows,
++wrote the prefetchable base and limit whole, clearing their type bits:
++the low nibble, read-only, which QEMU's PCI bridges set to 64-bit. A
++sun4u VM saved after the firmware had set the maps then failed to
++load, as the destination's bridge still had the reset value there:
++
++  get_pci_config_device: Bad config data: i=0x24 read: f0 device: 1
++  cmask: f wmask: f0 w1cmask:0
++  error while loading state for instance 0x0 of device
++  'pci:01.0/PCIDevice'
++
++Keep the type bits. The range stays closed (base 0xfff00000 above limit
++0xfffff), as before.
++---
++ hw/pci-bridge/simba.c | 13 ++++++++++---
++ 1 file changed, 10 insertions(+), 3 deletions(-)
++
++diff --git a/hw/pci-bridge/simba.c b/hw/pci-bridge/simba.c
++index d307d0c..4a93662 100644
++--- a/hw/pci-bridge/simba.c
+++++ b/hw/pci-bridge/simba.c
++@@ -82,9 +82,16 @@ static void simba_apb_maps(PCIDevice *d)
++     pci_set_word(c + PCI_MEMORY_BASE, (base >> 16) & PCI_MEMORY_RANGE_MASK);
++     pci_set_word(c + PCI_MEMORY_LIMIT, (limit >> 16) & PCI_MEMORY_RANGE_MASK);
++ 
++-    /* the maps cover prefetchable memory too */
++-    pci_set_word(c + PCI_PREF_MEMORY_BASE, PCI_PREF_RANGE_MASK & 0xffff);
++-    pci_set_word(c + PCI_PREF_MEMORY_LIMIT, 0);
+++    /*
+++     * the maps cover prefetchable memory too; the range's type bits are
+++     * read-only (64-bit), and a saved VM must load with them
+++     */
+++    pci_set_word(c + PCI_PREF_MEMORY_BASE, (PCI_PREF_RANGE_MASK & 0xffff) |
+++                 (pci_get_word(c + PCI_PREF_MEMORY_BASE) &
+++                  PCI_PREF_RANGE_TYPE_MASK));
+++    pci_set_word(c + PCI_PREF_MEMORY_LIMIT,
+++                 pci_get_word(c + PCI_PREF_MEMORY_LIMIT) &
+++                 PCI_PREF_RANGE_TYPE_MASK);
++     pci_set_long(c + PCI_PREF_BASE_UPPER32, 0);
++     pci_set_long(c + PCI_PREF_LIMIT_UPPER32, 0);
++ 
