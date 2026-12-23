@@ -1,8 +1,14 @@
 diff --git a/debian/changelog b/debian/changelog
-index 9da9d72..209afe7 100644
+index 9da9d72..fa6d9ee 100644
 --- a/debian/changelog
 +++ b/debian/changelog
-@@ -1,10 +1,742 @@
+@@ -1,10 +1,748 @@
++pve-qemu-kvm (11.1.3-4+wsh108) trixie; urgency=medium
++
++  * Refresh patches: qemu-server,pve-qemu
++
++ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Wed, 23 Dec 2026 15:40:58 +0000
++
 +pve-qemu-kvm (11.1.3-4+wsh107) trixie; urgency=medium
 +
 +  * feat(wisp): the Creator3D on sun4u's framebuffer tier, dfb24 byte
