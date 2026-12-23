@@ -12,7 +12,8 @@
 #
 # Usage (in the image): WATCOM=/opt/watcom sh /retro/build.sh /out
 # The same inputs give the same bytes: fixed serial numbers, every date the commit's date
-# (SOURCE_DATE_EPOCH, which mtools honours), files in sorted order, tarballs sorted with gzip -n.
+# (SOURCE_DATE_EPOCH, which mtools honours; __DATE__ and __TIME__ in the C sources, which Open
+# Watcom takes from the clock), files in sorted order, tarballs sorted with gzip -n.
 set -eu
 OUT=${1:-/out}
 R=/retro
@@ -53,6 +54,35 @@ if [ -e "$W/winaudio/src/firmware" ]; then
     echo "build.sh: $W/winaudio/src/firmware exists: the firmware binaries never enter the build" >&2
     exit 1
 fi
+
+# --- the build date out of the sources -----------------------------------------------------------
+# Open Watcom ignores SOURCE_DATE_EPOCH: __DATE__ and __TIME__ are the day and time of the build.
+# WINUSB's and WINAUDIO's core/corent.c put "WINDRV 1.2 " __DATE__ into WINUCORE.BIN / WINACORE.BIN
+# and WINUSB.386 / WINAUDIO.386, so their floppies came out with other bytes on every other day.
+# In the build tree only, C sources get the commit's date and time instead, in the compiler's own
+# format ("Nov  6 2026", "08:17:31", UTC); a date macro anywhere else (an assembler source, a
+# __TIMESTAMP__) fails the build until it is handled here.
+DATE_MACROS='__\??(DATE|TIME|TIMESTAMP)\??__'
+fixdate() {  # fixdate <source tree> <repository> <commit>
+    epoch=$(git -C "$2" show -s --format=%ct "$3")
+    day=$(date -u -d "@$epoch" '+%b %e %Y')
+    time=$(date -u -d "@$epoch" +%H:%M:%S)
+    for f in $(grep -rlE "$DATE_MACROS" "$1" | LC_ALL=C sort); do
+        case $f in
+        *.c|*.h)
+            sed -i "s/__DATE__/\"$day\"/g; s/__TIME__/\"$time\"/g" "$f"
+            echo "build.sh: ${f#"$W"/}: __DATE__ \"$day\", __TIME__ \"$time\" (the commit's)"
+            ;;
+        esac
+    done
+    if grep -rnE "$DATE_MACROS" "$1" >&2; then
+        echo "build.sh: $1: a build-time date macro is left (above): the bytes would depend on the day" >&2
+        exit 1
+    fi
+}
+fixdate "$W/winvbe/SRC" /upstream/winvbe "$WINVBE_COMMIT"
+fixdate "$W/winusb/src" /upstream/winusb "$WINUSB_COMMIT"
+fixdate "$W/winaudio/src" /upstream/winaudio "$WINAUDIO_COMMIT"
 
 # --- WINVBE: the Windows 1.x-3.x drivers, settings program, DOS installer, VxD and fonts ---------
 # Without msfiles/stock, tools/stockres.py gives the drivers WINVBE's own artwork (SRC/res).
