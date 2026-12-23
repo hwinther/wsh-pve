@@ -722,7 +722,7 @@ nothing else on the host (load average under 1); "busy" ones ran with builds on 
 | sun4u ffb | the mapped dfb24, QEMU without 0416 | not recorded | 3965 | 62.82 | 119.14 |
 | sun4u std | `write()` | busy, side by side | 8226 | 30.28 | 242.66 |
 | sun4u ffb | the mapped dfb24 | busy, side by side | 8958 | 27.81 | 263.36 |
-| sun4u ffb | `write()` (without patch 08) | busy | | | over 900, stopped by `--timeout` |
+| sun4u ffb | `write()` (without patch 08) | idle | | | over 1800, stopped by `--timeout` |
 | sun4u ffb, 3x (960x600), `-fps` | the mapped dfb24 | busy | 30643 | 8.13 | 882.99 |
 
 Each pixel stored through the card's view is an MMIO access in QEMU, where the standard VGA's
