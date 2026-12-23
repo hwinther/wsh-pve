@@ -70,10 +70,10 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index bc240a0..83e00d4 100644
+index bc240a0..ee75726 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
-@@ -73,3 +73,332 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
+@@ -73,3 +73,336 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
  pve/0060-PVE-backup-vma-reader-fix-verbose-restore-of-disks-b.patch
  pve/0061-PVE-backup-vma-reader-keep-vmstate-data-at-its-offse.patch
  pve/0062-PVE-backup-pbs-process-chunks-in-parallel.patch
@@ -406,6 +406,10 @@ index bc240a0..83e00d4 100644
 +wsh/0405-chardev-bbs-escape-ato-and-the-common-hayes-commands.patch
 +wsh/0406-chardev-bbs-baud-on-sends-at-the-guest-s-line-speed.patch
 +wsh/0407-tests-qtest-test-the-bbs-chardev-with-Proxmox-VE-s-o.patch
++wsh/0560-hw-ide-cmd646-set-CNTRL-bit-7-at-reset-the-secondary.patch
++wsh/0561-hw-ide-atapi-report-a-UNIT-ATTENTION-once.patch
++wsh/0562-hw-ide-raise-no-INTRQ-on-a-media-change-or-an-eject-.patch
++wsh/0563-tests-qtest-test-the-cmd646-s-secondary-channel-and-.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -100837,3 +100841,541 @@ index 0000000..b6b96ec
 ++    qtest_add_func("/serial/bbs/safe-defaults", test_bbs_safe_defaults);
 ++    return g_test_run();
 ++}
+diff --git a/debian/patches/wsh/0560-hw-ide-cmd646-set-CNTRL-bit-7-at-reset-the-secondary.patch b/debian/patches/wsh/0560-hw-ide-cmd646-set-CNTRL-bit-7-at-reset-the-secondary.patch
+new file mode 100644
+index 0000000..84a7855
+--- /dev/null
++++ b/debian/patches/wsh/0560-hw-ide-cmd646-set-CNTRL-bit-7-at-reset-the-secondary.patch
+@@ -0,0 +1,54 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] hw/ide/cmd646: set CNTRL bit 7 at reset, the secondary enable
++ of Linux 2.4
++
++Linux 2.4's ide-pci takes bit 7 of CNTRL (0x51) as the enable of the
++cmd646's secondary channel: enablebits {0x51, 0x80, 0x80}.  The bit is
++"read-ahead off for drive 1" in the chip; CNTRL_EN_CH1 (bit 3), which
++QEMU sets, is the real enable.  QEMU left bit 7 clear, so Linux 2.4.14
++(SuSE 7.3) and 2.4.20 (Aurora 1.0) on sun4u never probed ide1 and did
++not find a CD-ROM on ide.1.
++
++On an Ultra 5/10 Linux 2.4 finds the CD-ROM on the secondary channel,
++and OpenBoot 3.31 does not write CNTRL (with the register made writable
++and logged, its only write to the cmd646's chip registers is MRDMODE),
++so the bit is set after reset.  Set it.  QEMU has no read-ahead for it
++to turn off.
++
++With it Aurora 1.0 on sun4u lists "ide1 ... hdc: QEMU DVD-ROM" and
++installs from a CD on ide.1.
++
++Forwarded: no
++---
++ hw/ide/cmd646.c | 11 ++++++++++-
++ 1 file changed, 10 insertions(+), 1 deletion(-)
++
++diff --git a/hw/ide/cmd646.c b/hw/ide/cmd646.c
++index 0e3b112..3416de0 100644
++--- a/hw/ide/cmd646.c
+++++ b/hw/ide/cmd646.c
++@@ -42,6 +42,7 @@
++ #define CNTRL                0x51
++ #define   CNTRL_EN_CH0       0x04
++ #define   CNTRL_EN_CH1       0x08
+++#define   CNTRL_DIS_RA1      0x80
++ #define ARTTIM23             0x57
++ #define    ARTTIM23_INTR_CH1 0x10
++ #define MRDMODE              0x71
++@@ -266,7 +267,15 @@ static void pci_cmd646_ide_realize(PCIDevice *dev, Error **errp)
++ 
++     pci_conf[PCI_CLASS_PROG] = 0x8f;
++ 
++-    pci_conf[CNTRL] = CNTRL_EN_CH0; // enable IDE0
+++    /*
+++     * CNTRL_DIS_RA1 (no read-ahead for drive 1) is set at reset on the
+++     * machines with this chip: OpenBoot 3.31 for the Ultra 5/10 never
+++     * writes CNTRL, and Linux 2.4 (ide-pci enablebits {0x51, 0x80, 0x80})
+++     * takes that bit, not CNTRL_EN_CH1, as the enable of the secondary
+++     * channel, yet finds the CD-ROM there. Without it Linux 2.4 never
+++     * probes the secondary channel. QEMU has no read-ahead to turn off.
+++     */
+++    pci_conf[CNTRL] = CNTRL_EN_CH0 | CNTRL_DIS_RA1; /* enable IDE0 */
++     if (d->secondary) {
++         /* XXX: if not enabled, really disable the secondary IDE controller */
++         pci_conf[CNTRL] |= CNTRL_EN_CH1; /* enable IDE1 */
+diff --git a/debian/patches/wsh/0561-hw-ide-atapi-report-a-UNIT-ATTENTION-once.patch b/debian/patches/wsh/0561-hw-ide-atapi-report-a-UNIT-ATTENTION-once.patch
+new file mode 100644
+index 0000000..ec80101
+--- /dev/null
++++ b/debian/patches/wsh/0561-hw-ide-atapi-report-a-UNIT-ATTENTION-once.patch
+@@ -0,0 +1,89 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] hw/ide/atapi: report a UNIT ATTENTION once
++
++ide_atapi_cmd() failed every command but INQUIRY, REQUEST SENSE, GET
++CONFIGURATION and GET EVENT STATUS NOTIFICATION with a UNIT ATTENTION
++for as long as the sense key was UNIT ATTENTION, that is until the guest
++sent REQUEST SENSE.  A drive reports a unit attention condition once,
++with the CHECK CONDITION of the command that meets it, and then clears
++it (SPC); the sense data stays for a REQUEST SENSE that comes next.
++
++Linux 2.4's ide-cd takes the sense key from the error register and does
++not ask for the sense data after a UNIT ATTENTION.  After a media change
++the open of the drive sees "medium not present" from TEST UNIT READY,
++closes the tray with START STOP UNIT, which gets the UNIT ATTENTION, and
++then reads the TOC and the capacity.  Those commands all failed with the
++pending UNIT ATTENTION, so the guest kept the old disc's size: on Aurora
++1.0 (2.4.20) on sun4u the files of CD 2 past the end of CD 1 gave
++"attempt to access beyond end of device" and the installer could not
++open its packages.
++
++Drop the pending UNIT ATTENTION, and its sense data, when a command other
++than those flagged ALLOW_UA comes, and run the command.  A REQUEST SENSE
++right after the UNIT ATTENTION still gets it (ahci-test's
++cdrom-media-change sequence is unchanged).  ide_atapi_cmd_check_status()
++and its trace event have no other user.
++
++Forwarded: no
++---
++ hw/ide/atapi.c      | 25 +++++++++++--------------
++ hw/ide/trace-events |  1 -
++ 2 files changed, 11 insertions(+), 15 deletions(-)
++
++diff --git a/hw/ide/atapi.c b/hw/ide/atapi.c
++index 0ea149a..62529dc 100644
++--- a/hw/ide/atapi.c
+++++ b/hw/ide/atapi.c
++@@ -323,14 +323,6 @@ static void ide_atapi_cmd_read_pio(IDEState *s, int lba, int nb_sectors,
++     ide_atapi_cmd_reply_end(s);
++ }
++ 
++-static void ide_atapi_cmd_check_status(IDEState *s)
++-{
++-    trace_ide_atapi_cmd_check_status(s);
++-    s->error = MC_ERR | (UNIT_ATTENTION << 4);
++-    s->status = ERR_STAT;
++-    s->nsector = 0;
++-    ide_bus_set_irq(s->bus);
++-}
++ /* ATAPI DMA support */
++ 
++ static void ide_atapi_cmd_read_dma_cb(void *opaque, int ret)
++@@ -1304,14 +1296,19 @@ void ide_atapi_cmd(IDEState *s)
++     }
++ 
++     /*
++-     * If there's a UNIT_ATTENTION condition pending, only command flagged with
++-     * ALLOW_UA are allowed to complete. with other commands getting a CHECK
++-     * condition response unless a higher priority status, defined by the drive
++-     * here, is pending.
+++     * A UNIT ATTENTION is reported once, with the CHECK CONDITION of the
+++     * command that met it, and is then cleared; its sense data stays for a
+++     * REQUEST SENSE that comes next, and any other command but those flagged
+++     * ALLOW_UA drops it and runs. That is how drives behave (SPC), and
+++     * Linux 2.4's ide-cd counts on it: it takes the sense key from the
+++     * error register and does not ask for the sense data after a UNIT
+++     * ATTENTION, so a condition that stayed until REQUEST SENSE failed
+++     * the commands that followed a media change (READ TOC among them) and
+++     * left the guest with the old disc's capacity.
++      */
++     if (s->sense_key == UNIT_ATTENTION && !(cmd->flags & ALLOW_UA)) {
++-        ide_atapi_cmd_check_status(s);
++-        return;
+++        s->sense_key = NO_SENSE;
+++        s->asc = 0;
++     }
++     /*
++      * When a CD gets changed, we have to report an ejected state and
++diff --git a/hw/ide/trace-events b/hw/ide/trace-events
++index 57042ca..c81f582 100644
++--- a/hw/ide/trace-events
+++++ b/hw/ide/trace-events
++@@ -55,7 +55,6 @@ ide_atapi_cmd_reply_end(void *s, int tx_size, int elem_tx_size, int32_t index) "
++ ide_atapi_cmd_reply_end_eot(void *s, int status) "IDEState: %p; end of transfer, status=0x%x"
++ ide_atapi_cmd_reply_end_bcl(void *s, int bcl) "IDEState: %p; byte_count_limit=%d"
++ ide_atapi_cmd_reply_end_new(void *s, int status) "IDEState: %p; new transfer started, status=0x%x"
++-ide_atapi_cmd_check_status(void *s) "IDEState: %p"
++ ide_atapi_cmd_read(void *s, const char *method, int lba, int nb_sectors) "IDEState: %p; read %s: LBA=%d nb_sectors=%d"
++ ide_atapi_cmd(void *s, uint8_t cmd) "IDEState: %p; cmd: 0x%02x"
++ ide_atapi_cmd_read_dma_cb_aio(void *s, int lba, int n) "IDEState: %p; aio read: lba=%d n=%d"
+diff --git a/debian/patches/wsh/0562-hw-ide-raise-no-INTRQ-on-a-media-change-or-an-eject-.patch b/debian/patches/wsh/0562-hw-ide-raise-no-INTRQ-on-a-media-change-or-an-eject-.patch
+new file mode 100644
+index 0000000..969781e
+--- /dev/null
++++ b/debian/patches/wsh/0562-hw-ide-raise-no-INTRQ-on-a-media-change-or-an-eject-.patch
+@@ -0,0 +1,55 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] hw/ide: raise no INTRQ on a media change or an eject request
++
++ide_cd_change_cb() and ide_cd_eject_request_cb() raised the bus's
++interrupt with no command in progress.  An ATA/ATAPI drive asserts
++INTRQ only for a command; a guest learns of a new disc from the next
++command (NOT READY, then UNIT ATTENTION) or from GET EVENT STATUS
++NOTIFICATION, and neither needs the interrupt.
++
++On sun4u the cmd646's two channels share one PCI interrupt.  With the
++CD on ide.1, Aurora 1.0's installer (Linux 2.4.20) was writing to the
++disk on ide.0 when the CD was changed: Linux's handler for the busy
++primary channel does not read the secondary's status, so the INTRQ of
++the change was never cleared, the line stayed up and the guest took
++interrupts without end (millions of sabre requests a minute; the
++installer froze at "Please insert disc 2").  With the CD on the same
++channel as the disk the disk's handler cleared it, which is why it did
++not show before.
++
++Raise nothing.  ahci-test and ide-test still pass.
++
++Forwarded: no
++---
++ hw/ide/core.c | 11 +++++++++--
++ 1 file changed, 9 insertions(+), 2 deletions(-)
++
++diff --git a/hw/ide/core.c b/hw/ide/core.c
++index 7e277ac..24900b9 100644
++--- a/hw/ide/core.c
+++++ b/hw/ide/core.c
++@@ -1256,7 +1256,14 @@ static void ide_cd_change_cb(void *opaque, bool load, Error **errp)
++     s->cdrom_changed = 1;
++     s->events.new_media = true;
++     s->events.eject_request = false;
++-    ide_bus_set_irq(s->bus);
+++    /*
+++     * No INTRQ: a drive raises it only for a command, and the guest learns
+++     * of the change from the next one (or GET EVENT STATUS NOTIFICATION).
+++     * An INTRQ out of the blue is never cleared by a guest busy on the
+++     * other channel of a controller whose channels share one PCI
+++     * interrupt (the cmd646 on sun4u): the line stays up, and the guest
+++     * takes interrupts without end.
+++     */
++ }
++ 
++ static void ide_cd_eject_request_cb(void *opaque, bool force)
++@@ -1267,7 +1274,7 @@ static void ide_cd_eject_request_cb(void *opaque, bool force)
++     if (force) {
++         s->tray_locked = false;
++     }
++-    ide_bus_set_irq(s->bus);
+++    /* No INTRQ, as for a media change (ide_cd_change_cb()) */
++ }
++ 
++ static void ide_cmd_lba48_transform(IDEState *s, int lba48)
+diff --git a/debian/patches/wsh/0563-tests-qtest-test-the-cmd646-s-secondary-channel-and-.patch b/debian/patches/wsh/0563-tests-qtest-test-the-cmd646-s-secondary-channel-and-.patch
+new file mode 100644
+index 0000000..fc47df0
+--- /dev/null
++++ b/debian/patches/wsh/0563-tests-qtest-test-the-cmd646-s-secondary-channel-and-.patch
+@@ -0,0 +1,316 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test the cmd646's secondary channel and an ATAPI
++ media change
++
++sun4u-cmd646-test gets three tests:
++
++- secondary-enabled: CNTRL has CNTRL_EN_CH1 and bit 7, the bit Linux
++  2.4 takes as the secondary channel's enable, after power-on and after
++  a reset.
++- atapi-media-change: an ide-cd on ide.1, driven by PIO through BAR2/3.
++  blockdev-change-medium raises no interrupt.  Then the sequence of
++  Linux 2.4's ide-cd: TEST UNIT READY (not ready, 3a), REQUEST SENSE,
++  START STOP UNIT (unit attention, taken from the error register); then,
++  with no REQUEST SENSE, TEST UNIT READY must succeed and READ CAPACITY
++  must give the new disc's size.
++- atapi-ua-sense-kept: a REQUEST SENSE right after the UNIT ATTENTION
++  still returns it (6/28), and the next one no sense.
++
++Without the three previous patches secondary-enabled fails on bit 7 and
++atapi-media-change on the interrupt after the change and, with that
++patch alone, on the TEST UNIT READY after the UNIT ATTENTION;
++atapi-ua-sense-kept passes either way.
++
++Forwarded: no
++---
++ tests/qtest/sun4u-cmd646-test.c | 232 +++++++++++++++++++++++++++++++-
++ 1 file changed, 231 insertions(+), 1 deletion(-)
++
++diff --git a/tests/qtest/sun4u-cmd646-test.c b/tests/qtest/sun4u-cmd646-test.c
++index 1a98226..d46d53c 100644
++--- a/tests/qtest/sun4u-cmd646-test.c
+++++ b/tests/qtest/sun4u-cmd646-test.c
++@@ -1,5 +1,5 @@
++ /*
++- * QTest: the cmd646 interrupt status bits on sun4u
+++ * QTest: the cmd646 on sun4u: interrupt status bits, secondary channel, ATAPI
++  *
++  * The cmd646's interrupt status bits (MRDMODE, mirrored in CFR and
++  * ARTTIM23) latch a drive's INTRQ and stay set until the guest writes 1 to
++@@ -13,6 +13,12 @@
++  * CPU and re-raises that request when the guest clears it while the line
++  * is still up.
++  *
+++ * The secondary channel is enabled after reset in the bit that Linux 2.4
+++ * tests, and an ATAPI drive there reports a media change the way Linux
+++ * 2.4's ide-cd needs: no interrupt for the change itself, one UNIT
+++ * ATTENTION, after which the new disc's capacity can be read without a
+++ * REQUEST SENSE.
+++ *
++  * Nothing runs on the CPU, so the test sets up what OpenBIOS would: bus 1
++  * behind the simba bridge at 00:01.1 and the cmd646's I/O BARs.
++  *
++@@ -23,6 +29,7 @@
++ #include "libqtest.h"
++ #include "qobject/qdict.h"
++ #include "hw/pci/pci_regs.h"
+++#include "qemu/bswap.h"
++ 
++ #define SABRE_CONFIG    0x1fe00000000ULL    /* sabre registers (big-endian) */
++ #define PCI_CONFIG      0x1fe01000000ULL    /* PCI configuration space */
++@@ -37,18 +44,29 @@
++ #define DEVFN_CMD646    0x18                /* 01:03.0 */
++ #define IO_CMD0         0x400               /* BAR0: channel 0 command block */
++ #define IO_CTL0         0x408               /* BAR1: channel 0 control block */
+++#define IO_CMD1         0x410               /* BAR2: channel 1 command block */
+++#define IO_CTL1         0x418               /* BAR3: channel 1 control block */
++ 
++ #define CFR             0x50
++ #define CFR_INTR_CH0    0x04
+++#define CNTRL           0x51
+++#define CNTRL_EN_CH1    0x08
+++#define CNTRL_DIS_RA1   0x80
++ #define MRDMODE         0x71
++ #define MRDMODE_INTR_CH0 0x04
++ 
+++#define ATA_DATA        0
+++#define ATA_ERROR       1
++ #define ATA_FEATURE     1
+++#define ATA_LCYL        4
+++#define ATA_HCYL        5
++ #define ATA_NSECTOR     2
++ #define ATA_DEVICE      6
++ #define ATA_STATUS      7                   /* read: status, write: command */
++ #define ATA_DEVCTL      2                   /* in the control block */
++ #define CMD_SET_FEATURES 0xef
+++#define CMD_PACKET      0xa0
+++#define STATUS_DRQ      0x08
++ #define STATUS_BSY      0x80
++ #define STATUS_ERR      0x01
++ 
++@@ -227,6 +245,213 @@ static void test_reset_drops_intrq(void)
++     qtest_quit(qts);
++ }
++ 
+++/*
+++ * After a reset the secondary channel is on, and so is CNTRL_DIS_RA1, the
+++ * bit that Linux 2.4 tests instead (ide-pci enablebits {0x51, 0x80,
+++ * 0x80}); without it Linux 2.4 never probes the secondary channel and
+++ * misses a CD-ROM there.
+++ */
+++static void test_secondary_enabled(void)
+++{
+++    QTestState *qts = setup();
+++    uint8_t cntrl = cfg_read(qts, 1, DEVFN_CMD646, CNTRL);
+++
+++    g_assert_cmphex(cntrl & CNTRL_EN_CH1, ==, CNTRL_EN_CH1);
+++    g_assert_cmphex(cntrl & CNTRL_DIS_RA1, ==, CNTRL_DIS_RA1);
+++
+++    qtest_system_reset(qts);
+++    configure(qts);
+++    g_assert_cmphex(cfg_read(qts, 1, DEVFN_CMD646, CNTRL), ==, cntrl);
+++
+++    qtest_quit(qts);
+++}
+++
+++#define CD_SECTORS_A    300             /* 2048-byte sectors */
+++#define CD_SECTORS_B    500
+++
+++#define SENSE_NOT_READY         2
+++#define SENSE_UNIT_ATTENTION    6
+++
+++static char *cd_image(int sectors)
+++{
+++    char *path;
+++    int fd = g_file_open_tmp("sun4u-cmd646-cd-XXXXXX", &path, NULL);
+++
+++    g_assert_cmpint(fd, >=, 0);
+++    g_assert_cmpint(ftruncate(fd, sectors * 2048), ==, 0);
+++    close(fd);
+++    return path;
+++}
+++
+++/*
+++ * Send an ATAPI packet to the drive on the secondary channel by PIO and
+++ * read up to len bytes of its reply into buf. Returns the status; the
+++ * sense key of a CHECK CONDITION is in *sense_key, from the error
+++ * register, where Linux 2.4's ide-cd takes it.
+++ */
+++static uint8_t atapi_packet(QTestState *qts, const uint8_t *cdb,
+++                            uint8_t *buf, int len, int *sense_key)
+++{
+++    uint8_t status;
+++    int i;
+++
+++    qtest_writeb(qts, PCI_IO + IO_CMD1 + ATA_DEVICE, 0xa0);
+++    qtest_writeb(qts, PCI_IO + IO_CMD1 + ATA_FEATURE, 0);
+++    qtest_writeb(qts, PCI_IO + IO_CMD1 + ATA_LCYL, len & 0xff);
+++    qtest_writeb(qts, PCI_IO + IO_CMD1 + ATA_HCYL, len >> 8);
+++    qtest_writeb(qts, PCI_IO + IO_CMD1 + ATA_STATUS, CMD_PACKET);
+++    status = qtest_readb(qts, PCI_IO + IO_CMD1 + ATA_STATUS);
+++    g_assert_cmphex(status & (STATUS_BSY | STATUS_DRQ), ==, STATUS_DRQ);
+++
+++    /* The data port is little-endian: a big-endian word keeps byte order */
+++    for (i = 0; i < 12; i += 2) {
+++        qtest_writew(qts, PCI_IO + IO_CMD1 + ATA_DATA,
+++                     (cdb[i] << 8) | cdb[i + 1]);
+++    }
+++
+++    status = qtest_readb(qts, PCI_IO + IO_CMD1 + ATA_STATUS);
+++    g_assert_cmphex(status & STATUS_BSY, ==, 0);
+++    *sense_key = 0;
+++    if (status & STATUS_ERR) {
+++        *sense_key = qtest_readb(qts, PCI_IO + IO_CMD1 + ATA_ERROR) >> 4;
+++        return status;
+++    }
+++    for (i = 0; (status & STATUS_DRQ) && i < len; i += 2) {
+++        uint16_t w = qtest_readw(qts, PCI_IO + IO_CMD1 + ATA_DATA);
+++
+++        buf[i] = w >> 8;
+++        buf[i + 1] = w;
+++        status = qtest_readb(qts, PCI_IO + IO_CMD1 + ATA_STATUS);
+++    }
+++    return status;
+++}
+++
+++static uint32_t read_capacity(QTestState *qts)
+++{
+++    static const uint8_t cdb[12] = { 0x25 };
+++    uint8_t buf[8] = { 0 };
+++    int sense;
+++
+++    g_assert_cmphex(atapi_packet(qts, cdb, buf, sizeof(buf), &sense) &
+++                    STATUS_ERR, ==, 0);
+++    g_assert_cmphex(ldl_be_p(buf + 4), ==, 2048);
+++    return ldl_be_p(buf);       /* the last LBA */
+++}
+++
+++/*
+++ * A media change as Linux 2.4's ide-cd meets it: TEST UNIT READY says no
+++ * medium, REQUEST SENSE, START STOP UNIT (closing the tray) gets the
+++ * UNIT ATTENTION. Linux takes that sense key from the error register and
+++ * asks for no sense data. The UNIT ATTENTION was reported, so the commands
+++ * that follow must run: READ TOC and READ CAPACITY, from which Linux sets
+++ * the new disc's size.
+++ */
+++static void test_atapi_media_change(void)
+++{
+++    static const uint8_t tur[12] = { 0x00 };
+++    static const uint8_t req_sense[12] = { 0x03, 0, 0, 0, 18 };
+++    static const uint8_t start[12] = { 0x1b, 0, 0, 0, 0x03 };
+++    char *a = cd_image(CD_SECTORS_A), *b = cd_image(CD_SECTORS_B);
+++    QTestState *qts;
+++    QDict *rsp;
+++    uint8_t buf[18];
+++    int sense;
+++
+++    qts = qtest_initf("-machine sun4u -nodefaults "
+++                      "-drive if=none,id=cd,file=%s,format=raw,media=cdrom "
+++                      "-device ide-cd,drive=cd,bus=ide.1,unit=0,id=cd0", a);
+++    qtest_irq_intercept_out_named(qts, find_sabre(qts), "ivec-irq");
+++    configure(qts);
+++    cfg_write(qts, 1, DEVFN_CMD646, PCI_BASE_ADDRESS_2, IO_CMD1, 4);
+++    cfg_write(qts, 1, DEVFN_CMD646, PCI_BASE_ADDRESS_3, IO_CTL1, 4);
+++    qtest_writeb(qts, PCI_IO + IO_CTL1 + ATA_DEVCTL, 0);
+++
+++    g_assert_cmphex(atapi_packet(qts, tur, NULL, 0, &sense) & STATUS_ERR,
+++                    ==, 0);
+++    g_assert_cmpuint(read_capacity(qts), ==, CD_SECTORS_A - 1);
+++    qtest_writel(qts, OBIO_CLR_HDD, 0);
+++    g_assert_false(qtest_get_irq(qts, IVEC_HDD));
+++
+++    rsp = qtest_qmp(qts, "{ 'execute': 'blockdev-change-medium', "
+++                    "'arguments': { 'id': 'cd0', 'filename': %s, "
+++                    "'format': 'raw' } }", b);
+++    g_assert_true(qdict_haskey(rsp, "return"));
+++    qobject_unref(rsp);
+++
+++    /*
+++     * No interrupt for the change: a guest busy on the primary channel
+++     * would never clear it, and the shared line would stay up
+++     */
+++    g_assert_false(qtest_get_irq(qts, IVEC_HDD));
+++
+++    g_assert_cmphex(atapi_packet(qts, tur, NULL, 0, &sense) & STATUS_ERR,
+++                    ==, STATUS_ERR);
+++    g_assert_cmpint(sense, ==, SENSE_NOT_READY);
+++    atapi_packet(qts, req_sense, buf, sizeof(buf), &sense);
+++    g_assert_cmpint(buf[2] & 0xf, ==, SENSE_NOT_READY);
+++    g_assert_cmphex(buf[12], ==, 0x3a);
+++
+++    g_assert_cmphex(atapi_packet(qts, start, NULL, 0, &sense) & STATUS_ERR,
+++                    ==, STATUS_ERR);
+++    g_assert_cmpint(sense, ==, SENSE_UNIT_ATTENTION);
+++
+++    /* No REQUEST SENSE: the next commands run */
+++    g_assert_cmphex(atapi_packet(qts, tur, NULL, 0, &sense) & STATUS_ERR,
+++                    ==, 0);
+++    g_assert_cmpuint(read_capacity(qts), ==, CD_SECTORS_B - 1);
+++
+++    qtest_quit(qts);
+++    unlink(a);
+++    unlink(b);
+++    g_free(a);
+++    g_free(b);
+++}
+++
+++/*
+++ * The sense data of a UNIT ATTENTION is still there for a REQUEST SENSE
+++ * right after it, as before.
+++ */
+++static void test_atapi_ua_sense_kept(void)
+++{
+++    static const uint8_t tur[12] = { 0x00 };
+++    static const uint8_t req_sense[12] = { 0x03, 0, 0, 0, 18 };
+++    char *a = cd_image(CD_SECTORS_A), *b = cd_image(CD_SECTORS_B);
+++    QTestState *qts;
+++    QDict *rsp;
+++    uint8_t buf[18];
+++    int sense;
+++
+++    qts = qtest_initf("-machine sun4u -nodefaults "
+++                      "-drive if=none,id=cd,file=%s,format=raw,media=cdrom "
+++                      "-device ide-cd,drive=cd,bus=ide.1,unit=0,id=cd0", a);
+++    configure(qts);
+++    cfg_write(qts, 1, DEVFN_CMD646, PCI_BASE_ADDRESS_2, IO_CMD1, 4);
+++    cfg_write(qts, 1, DEVFN_CMD646, PCI_BASE_ADDRESS_3, IO_CTL1, 4);
+++
+++    rsp = qtest_qmp(qts, "{ 'execute': 'blockdev-change-medium', "
+++                    "'arguments': { 'id': 'cd0', 'filename': %s, "
+++                    "'format': 'raw' } }", b);
+++    g_assert_true(qdict_haskey(rsp, "return"));
+++    qobject_unref(rsp);
+++
+++    atapi_packet(qts, tur, NULL, 0, &sense);
+++    g_assert_cmpint(sense, ==, SENSE_NOT_READY);
+++    atapi_packet(qts, tur, NULL, 0, &sense);
+++    g_assert_cmpint(sense, ==, SENSE_UNIT_ATTENTION);
+++    atapi_packet(qts, req_sense, buf, sizeof(buf), &sense);
+++    g_assert_cmpint(buf[2] & 0xf, ==, SENSE_UNIT_ATTENTION);
+++    g_assert_cmphex(buf[12], ==, 0x28);
+++    atapi_packet(qts, req_sense, buf, sizeof(buf), &sense);
+++    g_assert_cmpint(buf[2] & 0xf, ==, 0);
+++    g_assert_cmpuint(read_capacity(qts), ==, CD_SECTORS_B - 1);
+++
+++    qtest_quit(qts);
+++    unlink(a);
+++    unlink(b);
+++    g_free(a);
+++    g_free(b);
+++}
+++
++ int main(int argc, char **argv)
++ {
++     g_test_init(&argc, &argv, NULL);
++@@ -234,6 +459,11 @@ int main(int argc, char **argv)
++     qtest_add_func("sun4u-cmd646/status-latched", test_status_latched);
++     qtest_add_func("sun4u-cmd646/clear-keeps-line", test_clear_keeps_line);
++     qtest_add_func("sun4u-cmd646/reset-drops-intrq", test_reset_drops_intrq);
+++    qtest_add_func("sun4u-cmd646/secondary-enabled", test_secondary_enabled);
+++    qtest_add_func("sun4u-cmd646/atapi-media-change",
+++                   test_atapi_media_change);
+++    qtest_add_func("sun4u-cmd646/atapi-ua-sense-kept",
+++                   test_atapi_ua_sense_kept);
++ 
++     return g_test_run();
++ }
