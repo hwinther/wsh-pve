@@ -271,7 +271,7 @@ maintains the patches.
 | `0342-tests-qtest-test-the-DBRI-codec-s-input-gain` | `sun4m-dbri-test` case `record-gain` on the SS-10 and SS-20: the record test with the codec's data slots 5-8 sent through a second fixed pipe (gains 12 and 5); the codec must take them (`sun_dbri_rec_gain` in the trace) and silence (`-audiodev none`) must stay u-law `0xff`. 13 cases in all, all pass with 0341 | ours | not in QEMU (tests LEMU-origin code, not proposed) |
 | `0343-hw-audio-sun-dbri-the-CS4215-s-input-select` | The CS4215's input select (data slot 7's IS: microphone or line) and the microphone's 20 dB (unless MLB is set in control slot 1) were not modelled. The machine's audiodev input is plugged into both inputs, so each driver's default input records it (Linux and Solaris the microphone, NetBSD the line input); the microphone's input gets its 20 dB, and the properties `line-in` and `mic-in` (on by default) unplug the audiodev from one input, which then records silence. Trace `sun_dbri_rec_input`. Solaris 2.6 under the SS-20 PROM records the lab's tone at -5.8 dBFS from the line input at `audiorecord -v 0` and clipped (-0.2) from the microphone; before 0343 both read -5.8 ("Audio inputs") | ours, on LEMU's DBRI (0256) | not in QEMU (changes LEMU-origin code, not proposed) |
 | `0344-tests-qtest-test-the-DBRI-codec-s-input-select` | `sun4m-dbri-test` case `record-input` on the SS-10 and SS-20: slot 7 with IS set and clear, with and without the audiodev unplugged from that input (`-global sun-DBRI.mic-in=off`, `line-in=off`); `sun_dbri_rec_input` must name the input, the microphone's 20 dB and "nothing plugged in", and the recording must be silence. 15 cases in all, all pass with 0343 | ours | not in QEMU (tests LEMU-origin code, not proposed) |
-| `0345-hw-audio-cs4231-the-codec-s-input-gain` | The CS4231's input gain (I0, I1: 0 to 22.5 dB in 1.5 dB steps, and 20 dB more for the microphone with MGE) was not modelled (0323). Each recorded sample now goes through its channel's gain (I0 for mono) and is clipped to 16 bits before it is encoded, in every capture format, on the SS-5's APC and the Ultra 5/10's ebus. The audiodev's input is plugged into the line, aux 1 and microphone inputs; the DAC loopback source is not modelled. Trace `cs4231_capture_input`. Solaris 2.6 on the SS-5 records the lab's tone at -5.8 dBFS at `audiorecord -v 0` and clipped at `-v 100`, Solaris 10 under OpenBoot (mixer off) at -11.9 and clipped; before 0345 the gain changed nothing ("Audio inputs") | ours, on LEMU's CS4231 (0028-0029, 0322) | not in QEMU (changes LEMU-origin code, not proposed) |
+| `0345-hw-audio-cs4231-the-codec-s-input-gain` | The CS4231's input gain (I0, I1: 0 to 22.5 dB in 1.5 dB steps, and 20 dB more for the microphone with MGE) was not modelled (0323). Each recorded sample now goes through its channel's gain (I0 for mono) and is clipped to 16 bits before it is encoded, in every capture format, on the SS-5's APC and the Ultra 5/10's ebus. The audiodev's input is plugged into the line, aux 1 and microphone inputs; the DAC loopback source was not modelled (0412). Trace `cs4231_capture_input`. Solaris 2.6 on the SS-5 records the lab's tone at -5.8 dBFS at `audiorecord -v 0` and clipped at `-v 100`, Solaris 10 under OpenBoot (mixer off) at -11.9 and clipped; before 0345 the gain changed nothing ("Audio inputs") | ours, on LEMU's CS4231 (0028-0029, 0322) | not in QEMU (changes LEMU-origin code, not proposed) |
 | `0346-tests-qtest-test-the-CS4231-s-input-gain` | `sun4m-cs4231-test` and `sun4u-cs4231-test` case `capture-gain`: the microphone with MGE and a high gain in I0, the line input in I1; `cs4231_capture_input` must show the 20 dB on the left only, and silence must stay silence (u-law; on the SS-5 also 16-bit stereo). 25 and 5 cases, all pass with 0345 | ours | not in QEMU (tests LEMU-origin code, not proposed) |
 | `0347-hw-display-ffb-what-Solaris-s-X-server-draws-with` | What Solaris 9's X server (Xsun with SUNWffbw's `ddxSUNWffb`) draws with, found by tracing its FBC writes: FASTFILL (the operation in BY; BLOCK, PAGE and BLOCK_X fill BH lines of BX pixels at DX, DY when BX is written, COLOR_BLK draws nothing), the area pattern (32x32 bits at 0x380), BRLINECAP and BRLINEOPEN (chained, OPEN without its last pixel), DOT, POLYGON (a vertex for each X written to BX, BW or EBX, X11's fill rule); PPC and FBC fields written as 00 are kept; a write to buffer B or C alone changes only the window IDs (XE 11 through the WID plane mask, 0x35c); trace events `ffb_*`; migration state version 2. No LEMU or Sun code. "The Creator3D (FFB) on sun4u" | ours | not proposed yet (could go upstream) |
 | `0348-tests-qtest-test-what-Solaris-s-X-server-draws-on-th` | `sun4u-ffb-test` cases `fastfill`, `pattern`, `lines`, `polygon` and `fields` for 0347: 12 cases in all, the 5 new ones fail without 0347 | ours | not proposed yet |
@@ -316,6 +316,10 @@ maintains the patches.
 | `0409-hw-ide-atapi-report-a-UNIT-ATTENTION-once` | After a CD change Linux 2.4 kept the old disc's size (Aurora's CD 2 packages past CD 1's end: `attempt to access beyond end of device`, "cannot be opened"). QEMU failed every command but INQUIRY, REQUEST SENSE, GET CONFIGURATION and GET EVENT STATUS NOTIFICATION with UNIT ATTENTION until the guest sent REQUEST SENSE; Linux 2.4's ide-cd takes the sense key from the error register and sends no REQUEST SENSE after a UNIT ATTENTION, so the READ TOC and READ CAPACITY of its revalidation failed. A UNIT ATTENTION is now reported once, as SPC has it; its sense data stays for a REQUEST SENSE right after it. `ide_atapi_cmd_check_status()` and its trace event go. ahci-test and ide-test (x86_64) pass | ours | not reported (QEMU code, may send) |
 | `0410-hw-ide-raise-no-INTRQ-on-a-media-change-or-an-eject-` | A media change and an eject request raised the bus's INTRQ with no command in progress. On sun4u both cmd646 channels share one PCI interrupt: with the CD on `ide.1` and Linux 2.4 busy on the disk on `ide.0`, nothing cleared it, the line stayed up and the guest took interrupts without end (Aurora's installer froze at "Please insert disc 2"). A drive raises INTRQ only for a command; guests see the change on the next one or through GET EVENT STATUS NOTIFICATION. No interrupt now. ahci-test and ide-test (x86_64) pass | ours | not reported (QEMU code, may send) |
 | `0411-tests-qtest-test-the-cmd646-s-secondary-channel-and-` | `sun4u-cmd646-test` cases `secondary-enabled` (CNTRL bits 3 and 7 after power-on and reset), `atapi-media-change` (an `ide-cd` on `ide.1`: no interrupt for `blockdev-change-medium`, then Linux 2.4's TEST UNIT READY / REQUEST SENSE / START STOP UNIT, and with no REQUEST SENSE after the UNIT ATTENTION a TEST UNIT READY that passes and READ CAPACITY of the new disc) and `atapi-ua-sense-kept` (REQUEST SENSE right after the UNIT ATTENTION still gets 6/28). The first two fail without 0408-0410 | ours | not in QEMU |
+| `0412-hw-audio-cs4231-the-output-mixer-the-digital-loopbac` | The CS4231's internal paths were not modelled: the fourth record source (I0/I1 = 3, the post-mixed DAC output) recorded the audiodev's input, the digital loopback (I13: LBE, LBA) did nothing, and AUX1 (I2/I3) and LINE (I18/I19) were only registers. Now the DAC's output after I6/I7 is summed with AUX1 and LINE (+12 to -34.5 dB, each with its mute; the audiodev's input is plugged into both), LBE adds the ADC's samples at LBA (0 to -94.5 dB) to the playback samples, and the mixed source records the mixer's output (with LBE as well, one sample of feedback delay). AUX2 and the mono input are wired to nothing on the SS-5 and Ultra 5/10. AUX1, AUX2 and LINE reset to 0x88 (muted, 0 dB; they read 0). While a path is in use the codec mixes its output itself on one clock (the audio callbacks paced by QEMU_CLOCK_VIRTUAL and the backend's room; the input voice read for the frames mixed; capture taking the mixer's frames by index, from the frame due when it starts); otherwise it plays as before. Solaris 10's monitor gain sets LBE/LBA and its `AUDIO_CODEC_LOOPB_IN` record port source 3; both record as the chip would in the lab. Traces `cs4231_mix`, `cs4231_mixer_input`, `cs4231_loopback`, `cs4231_mix_input_drop`; nothing new migrated ("The codecs' internal paths") | ours, on LEMU's CS4231 (0028-0029, 0322) | not in QEMU (changes LEMU-origin code, not proposed) |
+| `0413-tests-qtest-test-the-CS4231-s-mixer-loopback-and-mix` | `sun4m-cs4231-test` cases `mix-record` (the mixed source at 0 dB, -6 dB and muted, in the recording and the wav file), `mix-loopback` (LBE with LBA -6 dB: the output settles at 1/(1-0.501) of the value; LBA alone does nothing), `mix-playback` (both buffers through the codec's mixer with AUX1 unmuted) and `mix-registers` (the 0x88 reset values and the traces); `registers` expects the datasheet's reset values and names; `sun4u-cs4231-test` case `mix` (the mixed source and the loopback through the ebus engines). 30/30 and 6/6 pass; every new case and `registers` fail without 0412 | ours | not in QEMU (tests LEMU-origin code, not proposed) |
+| `0414-hw-audio-sun-dbri-the-CS4215-s-monitor-path` | The CS4215's monitor path (data slot 8's MA: 0 to 84 dB down in 6 dB steps, 15 mute) was not modelled. While MA lets the input through, the codec mixes its output itself, the input after its select and gain at MA ahead of the output attenuation, as native 16-bit samples paced by QEMU_CLOCK_VIRTUAL and the backend's room; recording takes the codec's samples from the mixer by index, from the frame due when it starts. Solaris 8's monitor gain 128 gives MA 7 and records the lab's tone through the mixer. A slot 8 the driver doesn't send counts as muted; that it was sent is migrated in the subsection `sun-DBRI/monitor`. Traces `sun_dbri_monitor_att`, `sun_dbri_monitor`, `sun_dbri_monitor_drop`, `sun_dbri_monitor_rec_silence` ("The codecs' internal paths") | ours, on LEMU's DBRI (0256) | not in QEMU (changes LEMU-origin code, not proposed) |
+| `0415-tests-qtest-test-the-DBRI-codec-s-monitor-path` | `sun4m-dbri-test` case `monitor` (SS-10, SS-20): MA 3 and MA 15 in slot 8 while a transmit pipe plays a steady value into a wav file: the trace shows MA and the codec mixing only at MA 3, and the wav file holds every sample either way; `monitor-record-late`: the monitor on a second before the receive pipe gets its descriptor, which must then fill at 8 kHz, not at once. The record cases (MA 0) now record through the monitor's mixer and pass. 19/19 pass; both new cases fail without 0414 | ours | not in QEMU (tests LEMU-origin code, not proposed) |
 
 The ESCC, cg3, SunOS idle, `%fsr` (0026) and CS4231 sound (0028-0029) patches are by Antoni Sawicki, from [LEMU](https://github.com/tenox7/lemu), a QEMU
 fork for vintage machines (GPLv2, like QEMU). LEMU states that its code won't be sent to QEMU, so we
@@ -2793,8 +2797,8 @@ LEMU's `sun4m-sound` leaves them out (it mirrors `sound`'s playback cases).
 - The OpenBIOS SS-20 node's input properties (above).
 - NetBSD's and Linux's input switch on the DBRI were not run in a guest; their defaults above are
   from their sources, not traced. SunOS 4.1.x has no `-p`.
-- The CS4231's loopback source (the DAC's output) and the DBRI's monitor path (slot 8's MA) are not
-  modelled.
+- The CS4231's loopback source (the DAC's output) and the DBRI's monitor path (slot 8's MA) were not
+  modelled (since then: "The codecs' internal paths").
 
 ### ISDN activation on the DBRI (pve-qemu `wsh/0382`-`0383`, 2026-12-22)
 
@@ -3326,6 +3330,105 @@ Not checked: the D-Bus backend with the fix (no package built), SunOS 4.1.4, Sol
 Red Hat 6.2 and NetBSD with 0372. Solaris 8 and 9 (`apc_intr` acts on PI or PMI alike), NetBSD and
 Linux (rings reloaded at each PI) and Linux 2.2 (its empty pair already gives the end PI) are not
 expected to notice the extra PI; SunOS 4.1.4's `audio_4231` looks like the same code (see 0122).
+
+### The codecs' internal paths (pve-qemu `wsh/0412`-`0415`, 2026-12-23)
+
+What "Audio inputs" left open: the CS4231's fourth record source (the DAC's output) and digital
+loopback, its output mixer's analog inputs, and the CS4215's monitor path on the DBRI. The real chip
+is modelled; a guest that wants something else changes its own settings.
+
+**The CS4231 (SS-5 and Ultra 5/10, 0412).**
+
+- Output mixer: the DAC's output after its attenuation and mute (I6/I7) is summed with AUX1 (I2/I3)
+  and LINE (I18/I19), each +12 to -34.5 dB in 1.5 dB steps with its own mute, and clipped to 16 bits.
+  The machine's one audiodev input is plugged into AUX1 and LINE as it is into the ADC's line, aux 1
+  and microphone inputs (0345). AUX2 (I4/I5) and the mono input (I26) are wired to nothing on these
+  machines and add nothing.
+- Digital loopback: with LBE (I13 bit 0) the ADC's samples, attenuated by LBA (I13 bits 7-2, 0 to
+  -94.5 dB), are added to the playback samples before the DAC.
+- The mixed record source (I0/I1 bits 7-6 = 3) records what the mixer plays. With LBE as well the
+  output is fed back into the DAC, as on the chip, with one sample of delay.
+- Reset: AUX1, AUX2 and LINE read 0x88 (muted, 0 dB; the datasheet's `1xx0 1000`). They read 0
+  before, which would put the input on the output at +12 dB now that it is wired.
+
+**The CS4215 (SS-10, SS-20, LX, 0414).** The high nibble of data slot 8 (MA) mixes the input, after
+the input select, gain and the microphone's boost, into the output ahead of the output attenuation:
+0 to 84 dB down in 6 dB steps, 15 muted. Linux sends 15. A slot 8 the driver doesn't send counts as
+muted.
+
+**One clock (both codecs).** While none of these paths is in use the codecs play and record as
+before. Once one is (the CS4231: LBE, AUX1 or LINE unmuted, or capture recording the mixed source;
+the CS4215: MA below 15), the codec mixes its output itself instead of handing the guest's samples
+to the backend: native 16-bit samples at the codec's rate, the CS4231's DAC attenuation applied to
+the samples (the backend volume at unity). The mixer runs on the playback timeline: each audio
+callback mixes the frames due since the last one by `QEMU_CLOCK_VIRTUAL`, as many as the backend
+has room for: the guest's samples whose time has come (silence before the first and after the last)
+and as many frames of the input voice. A backend with more input keeps it in QEMU's input buffer;
+one with less gives silence for the rest. (The first build read all the input there was into a ring
+and trimmed it to 50 ms: the lab's D-Bus tone source answers every read in full, and Solaris 10's
+monitor dropped 25 ms of input about nine times a second, `cs4231_mix_input_drop`.) The ADC's
+samples go into a second ring stamped with the mixer's frame number, and capture (APC, ebus, the
+DBRI's receive pipe) takes them by that number, so recording and playback cannot drift apart and a
+late capture tick loses nothing. A capture that starts while the mixer runs starts at the frame due
+then. Capture records silence only for frames the mixer skipped, or once the mixer has made nothing
+for a second (it stopped). (The first build also padded with silence when the mixer was two capture
+ticks behind the clock; behind the D-Bus backend's output buffer the DBRI's mixer always was, and
+Solaris 8 recorded silence with its monitor on.)
+
+Latency: the input reaches the output (monitor, loopback, AUX1, LINE) when the backend delivers it,
+held back at most by the audiodev's input buffer; the mixed output reaches capture after the
+backend's output buffer and a capture tick (10 ms). Under qtest everything runs on the virtual clock
+and is deterministic.
+
+Nothing new is migrated for the CS4231 (its registers are; the mixer starts again after a migration); the DBRI
+migrates whether slot 8 was sent (subsection `sun-DBRI/monitor`).
+
+**Tests (0413, 0415).** QEMU's `none` and `wav` audiodevs give silence on input, and the D-Bus
+display tests run only on i386, so the qtests use the playback as the known signal: the mixed source
+records a steady value at 0 dB, -6 dB (I6 at 4) and muted; LBE with LBA -6 dB feeds it back and it
+settles at 1/(1-10^(-6/20)) of the value (15,902 for 7,932), in the recording and in the wav file;
+the playback test passes through the codec's mixer with AUX1 unmuted; the DBRI's `monitor` case
+plays through the mixer with MA 3 and as before with MA 15, and `monitor-record-late` turns the
+monitor on a second before the receive pipe gets its descriptor, which must then fill at 8 kHz.
+`sun4m-cs4231-test` 30/30, `sun4u-cs4231-test` 6/6, `sun4m-dbri-test` 19/19 (its record cases send
+MA 0, so they record through the mixer), `sun4m-dbri-isdn-test` 16/16 and `sun4m-apc-test` 5/5 pass;
+every new case and `registers` fail on the series without 0412 and 0414.
+
+**Guest check** (lab, 2026-12-23: a lab image of 2026-12-20 with its `qemu-system-sparc` and
+`-sparc64` replaced by builds of the series with 0412-0415; one guest at a
+time; the record cases of `matrix.py` with traces of the new events, and the tone of `_sound.py` in
+QEMU's input). Solaris has no command for the monitor gain or the codec loopback port, so a short
+`perl` script (Solaris 8 and 10) sets them with `AUDIO_SETINFO` on `/dev/audioctl` before recording:
+
+| Machine, firmware | Guest | Set in the guest | What the codec got (traces) | Recording |
+| --- | --- | --- | --- | --- |
+| Ultra 5, OpenBoot 3.31 | Solaris 10 (`mixerctl -o`) | `monitor_gain` 128 | I13: LBE, LBA 13 (-19.5 dB); the codec mixes | the lab's tone, 3.0 s at 399.9 Hz, -11.9 dBFS, as without the monitor; no input dropped |
+| Ultra 5, OpenBoot 3.31 | Solaris 10 (`mixerctl -o`) | `record.port` `AUDIO_CODEC_LOOPB_IN` | I0/I1 source 3 (mixed); the codec mixes while it records | nothing played: silence, though the lab's tone was in the input |
+| Ultra 5, OpenBoot 3.31 | Solaris 10 (`mixerctl -o`) | the same, an 800 Hz tone played with `cat` meanwhile | as above | the played tone, 3.0 s at 791.9 Hz (the lab's 400 Hz tone not in it) |
+| SS-20, its PROM | Solaris 8 | `monitor_gain` 128 | MA 7 (-42 dB); the codec mixes | the lab's tone, 3.0 s at 400 Hz, -0.2 dBFS (gain 8 and the microphone's 20 dB clip it, as without the monitor) |
+| SS-20, its PROM | Solaris 2.6 | nothing (`record-sol26-ss20prom-ss20-line-v0`) | MA 15 | -5.8 dBFS, 399.83 Hz, as before |
+| SS-5, OpenBIOS | Solaris 2.6 | nothing (`record-sol26-openbios-ss5-v0`) | the codec doesn't mix | -5.8 dBFS, 399.83 Hz, as before |
+
+No guest wrote AUX1, AUX2 or LINE (no `cs4231_mixer_input`): they stay muted from reset. Solaris 8's
+`mixerctl -o` says the DBRI has no audio mixer to turn off. In a first run without the two
+`mixerctl` commands its monitor gain (128 read back) never reached MA (15 throughout); in the three
+runs with them it did. Why was not pinned down. In the 800 Hz case 1%
+of the tone's span (about 30 ms) was quiet, with no silence padded by capture (no
+`cs4231_capture_silence`), so it was in what the mixer took from the DAC's FIFO; its level differed
+between two runs by 10.5 dB, I0's gain 7 against 0 as Solaris left it. Neither was looked into
+further. The monitor's sound itself was not measured: the lab's D-Bus display has no output listener.
+
+**Not done.**
+
+- Mono in (I26) and AUX2 stay unwired; the CS4231's mono out (MOM) is not a separate output.
+- The output mixer's analog paths are summed digitally at the DAC's rate; the chip's analog mixing
+  after the DAC (and its clipping there) is not.
+- When the codec starts mixing while the guest plays, what the plain path had already handed the
+  backend is not in the mixer's output, so a recording of the mixed source that starts during
+  playback may miss up to 50 ms at its start; the voice is reopened as well (stereo, unity volume).
+- The monitor and the loopback were heard by no one: the guest check measured recordings only.
+- Solaris 2.6 (no `perl`) was not given a monitor gain; NetBSD and Linux were not run (Linux sends
+  MA 15).
 
 ### SS-10 and SS-20
 
