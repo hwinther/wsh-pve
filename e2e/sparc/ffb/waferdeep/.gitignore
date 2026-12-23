@@ -1,0 +1,9 @@
+/waferdeep
+/waferdeep-headless
+/waferdeep-sol*
+/wd-test
+/wd-test-sparc64
+/shots/
+*.wds
+*.o
+xtest.log
