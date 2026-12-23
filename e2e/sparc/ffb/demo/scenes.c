@@ -401,12 +401,12 @@ void set_detail(int level)
     detail = level < 0 ? 0 : (level < DETAIL_LEVELS ? level : DETAIL_LEVELS - 1);
 }
 
-/* A line of text at the top left, over a dark bar. */
-void draw_stats(const char *text)
+/* A line of text at the top left, over a dark bar: row 0 at the top. */
+void draw_stats(const char *text, int row)
 {
-    float size = 4, x = -edge + 12;
-    band(x - 6, x + (6 * strlen(text) + 1) * size, 404, 440, INK, INK);
-    lettering(text, x, 410, size, 0, MINT);
+    float size = 4, x = -edge + 12, y = 410 - 36 * row;
+    band(x - 6, x + (6 * strlen(text) + 1) * size, y - 6, y + 30, INK, INK);
+    lettering(text, x, y, size, 0, MINT);
 }
 
 void resize(int width, int height)

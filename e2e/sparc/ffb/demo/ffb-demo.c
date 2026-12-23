@@ -72,7 +72,8 @@ static int feed(int fd, unsigned int samples, unsigned int *sent, short *pcm)
 }
 
 static int max_fps = 20;    /* -r: the frame rate cap at full detail */
-static int show_stats;      /* -s, or the F key: the statistics line */
+static int show_stats;      /* -s, or the F key: the statistics lines */
+static int restart_on = 1;  /* -n turns it off: restart a starved device stream */
 
 /* The cap at each detail level: full, 3/4, 1/2, 1/4 (at least 4 FPS). */
 static int frame_cap(int level)
@@ -82,15 +83,45 @@ static int frame_cap(int level)
 }
 
 /*
- * The sample counter of the device is the clock: the pictures follow it
- * and the frame rate gives way to it. Each second the loop compares the
- * samples played with the time passed, and the time spent drawing with
- * the second. When playback falls below 95% of the rate while drawing
- * takes over 40% of the time, it lowers the detail and the frame cap a
- * level. After four seconds above 99%, or with drawing under 20%, it
- * raises them a level: a slow device clock that drawing doesn't cause
- * leaves the pictures alone. The queue holds two seconds, so a slow
- * frame doesn't let the device run dry.
+ * Drop what is queued and go on from what has played. When the queue is
+ * empty the Solaris driver stops its DMA; the next write starts it again
+ * with two buffers queued. See "Device clock" in NOTES.md for why the
+ * emulated Ultra 5/10 needs it.
+ */
+static void restart(int fd, unsigned int *sent, short *pcm)
+{
+    audio_info_t info;
+
+    ioctl(fd, I_FLUSH, FLUSHW);
+    if (ioctl(fd, AUDIO_GETINFO, &info) == -1)
+        return;
+    if (info.play.samples < *sent) {
+        *sent = info.play.samples;
+        synth(pcm, *sent - *sent % STEP);
+    }
+}
+
+/*
+ * The sample counter of the device is the clock: the pictures follow it.
+ * The audio is fed from that counter alone, two seconds ahead of what has
+ * played, so the frame rate never decides how much is synthesised.
+ *
+ * Frames are paced against absolute deadlines from gethrtime(). Solaris
+ * rounds a poll() timeout up to the next clock tick (10 ms), so the loop
+ * sleeps until one tick before the deadline and draws from there; a late
+ * frame moves the next deadline only when it is a whole frame behind.
+ *
+ * Once a second the loop measures the share of the time spent drawing
+ * and swapping. Above 60% for two seconds, or when the queue ahead of the
+ * device falls under a quarter second, it lowers the detail and the frame
+ * cap a level; when the next level up would still stay under 45% for
+ * three seconds it raises them. The device's own rate does not move the
+ * detail: on the emulated codec it can run slow with the CPU idle.
+ *
+ * A device that plays under 90% of the rate for two seconds while the
+ * queue holds over a second and drawing leaves the CPU free is starved by
+ * its DMA, not by the program: the loop restarts the stream (restart()),
+ * at most every four seconds.
  */
 static int run(Display *display, Window window, Atom wm_delete)
 {
@@ -98,18 +129,22 @@ static int run(Display *display, Window window, Atom wm_delete)
     short pcm[STEP];
     char line[64];
     int fd = open_audio();
-    int frames = 0, cue = 0, result = 1, level = 0, calm = 0, windows = 0;
-    int window_frames = 0, fps = 0, rate = 0, load = 0;
-    unsigned int samples = 0, sent = 0, next = 0, window_samples = 0;
-    hrtime_t started = gethrtime(), progress = started;
-    hrtime_t window_start = started, due = started, busy = 0;
+    int frames = 0, cue = 0, result = 1, level = 0, windows = 0;
+    int window_frames = 0, fps = 0, rate = 0, load = 0, lead = 0;
+    int hot = 0, calm = 0, slow = 0, underruns = 0, restarts = 0;
+    int late_ms = 0, late_max = 0, sleeps = 0;
+    unsigned int samples = 0, sent = 0, drawn = ~0u, window_samples = 0;
+    unsigned int min_lead = ~0u;
+    hrtime_t tick = 1000000000LL / sysconf(_SC_CLK_TCK);
+    hrtime_t started = gethrtime(), progress = started, last_restart = started;
+    hrtime_t window_start = started, due = started, busy = 0, late = 0;
     double elapsed;
 
     if (fd == -1)
         return 1;
     set_detail(0);
     for (;;) {
-        hrtime_t now;
+        hrtime_t now, period = 1000000000LL / frame_cap(level);
 
         while (XPending(display)) {
             XEvent event;
@@ -147,8 +182,17 @@ static int run(Display *display, Window window, Atom wm_delete)
         if (info.play.samples > samples)
             progress = now;
         samples = info.play.samples;
+        if (info.play.error) {
+            /* the program's queue ran dry: count it and clear the flag */
+            underruns++;
+            AUDIO_INITINFO(&info);
+            info.play.error = 0;
+            ioctl(fd, AUDIO_SETINFO, &info);
+        }
         if (feed(fd, samples, &sent, pcm) < 0)
             break;
+        if (sent - samples < min_lead)
+            min_lead = sent - samples;
         if (sent == LENGTH && samples >= LENGTH - STEP) {
             do {
                 result = ioctl(fd, AUDIO_DRAIN, 0);
@@ -160,48 +204,80 @@ static int run(Display *display, Window window, Atom wm_delete)
             break;
         }
         if (now - window_start >= 1000000000LL) {
-            double seconds = (now - window_start) / 1e9;
+            hrtime_t span = now - window_start;
+            double seconds = span / 1e9;
 
             fps = (int)((frames - window_frames) / seconds + 0.5);
             rate = (int)((samples - window_samples) / seconds + 0.5);
-            load = (int)(busy * 100 / (now - window_start));
+            load = (int)(busy * 100 / span);
+            lead = (int)(min_lead * 1000LL / RATE);
+            late_ms = sleeps ? (int)(late / sleeps / 1000000) : 0;
             /* The first second includes the start of playback. */
-            if (++windows > 1 && rate < RATE * 95 / 100 && load > 40) {
-                if (level < DETAIL_LEVELS - 1)
+            if (++windows > 1) {
+                int up = level > 0 ? load * frame_cap(level - 1) / frame_cap(level) : 100;
+
+                hot = load > 60 || (sent < LENGTH && lead < 250) ? hot + 1 : 0;
+                calm = up < 45 && lead >= 250 ? calm + 1 : 0;
+                if (hot >= 2 && level < DETAIL_LEVELS - 1) {
                     set_detail(++level);
-                calm = 0;
-            } else if (windows > 1 && (rate > RATE * 99 / 100 || load < 20)) {
-                if (++calm >= 4 && level > 0) {
+                    hot = calm = 0;
+                } else if (calm >= 3 && level > 0) {
                     set_detail(--level);
-                    calm = 0;
+                    hot = calm = 0;
                 }
-            } else {
-                calm = 0;
+                slow = rate < RATE * 9 / 10 && lead > 1000 && load < 70 ? slow + 1 : 0;
+                if (restart_on && slow >= 2 && sent < LENGTH - 2 * RATE &&
+                    now - last_restart > 4000000000LL) {
+                    restart(fd, &sent, pcm);
+                    restarts++;
+                    last_restart = now;
+                    slow = 0;
+                }
             }
             if (show_stats) {
-                printf("DEMO_STATS fps=%d samples_per_s=%d draw=%d detail=%d\n",
-                       fps, rate, load, level);
+                printf("DEMO_STATS fps=%d cap=%d samples_per_s=%d lead_ms=%d draw=%d detail=%d"
+                       " late_ms=%d late_max_ms=%d underruns=%d restarts=%d played=%u\n",
+                       fps, frame_cap(level), rate, lead, load, level, late_ms, late_max,
+                       underruns, restarts, samples);
                 fflush(stdout);
             }
             window_start = now;
             window_samples = samples;
             window_frames = frames;
-            busy = 0;
+            busy = late = 0;
+            sleeps = late_max = 0;
+            min_lead = ~0u;
+            period = 1000000000LL / frame_cap(level);
         }
-        /* Wait for the next frame time and for new samples to show. */
-        if (now < due || samples < next) {
-            hrtime_t wait = now < due ? due - now : 10000000;
-            poll(NULL, 0, wait < 20000000 ? (int)(wait / 1000000) + 1 : 20);
+        /* Sleep to one tick before the deadline; draw only once new samples have played. */
+        if (due - now > tick || samples == drawn) {
+            hrtime_t want = due - now > tick ? due - now - tick : tick;
+            int ms = (int)(want / 1000000);
+            hrtime_t woke, asked;
+
+            if (ms < 1)
+                ms = 1;
+            asked = ms * 1000000LL;
+            poll(NULL, 0, ms);
+            woke = gethrtime() - now;
+            if (woke > asked) {
+                late += woke - asked;
+                if ((woke - asked) / 1000000 > late_max)
+                    late_max = (int)((woke - asked) / 1000000);
+            }
+            sleeps++;
             continue;
         }
-        due = (now - due > 1000000000LL / frame_cap(level) ? now : due) +
-              1000000000LL / frame_cap(level);
-        next = samples + RATE / (2 * frame_cap(level));
+        due = now - due > period ? now + period : due + period;
+        drawn = samples;
         draw(samples);
         if (show_stats) {
-            sprintf(line, "FPS %d  AUDIO %d/%d  DRAW %d%%  DETAIL %d",
-                    fps, rate, RATE, load, level);
-            draw_stats(line);
+            sprintf(line, "FPS %d/%d  AUDIO %d/%d  DRAW %d%%", fps, frame_cap(level), rate,
+                    RATE, load);
+            draw_stats(line, 0);
+            sprintf(line, "LEAD %d  LATE %d  UNDER %d  RESET %d  DETAIL %d", lead, late_ms,
+                    underruns, restarts, level);
+            draw_stats(line, 1);
         }
         glXSwapBuffers(display, window);
         busy += gethrtime() - now;
@@ -226,9 +302,10 @@ done:
 
 static void usage(const char *name)
 {
-    fprintf(stderr, "usage: %s [-w|-f] [-s] [-r fps]\n"
+    fprintf(stderr, "usage: %s [-w|-f] [-s] [-n] [-r fps]\n"
             "  -w  a 640x480 window (the default)  -f  full screen\n"
-            "  -s  show frames/s, audio samples/s, drawing load and detail (key F toggles)\n"
+            "  -s  show the statistics lines (key F toggles)\n"
+            "  -n  never restart a starved audio stream\n"
             "  -r  the frame rate cap, 1-60 (20)\n", name);
 }
 
@@ -258,6 +335,8 @@ int main(int argc, char **argv)
             fullscreen = 0;
         } else if (strcmp(argv[i], "-s") == 0) {
             show_stats = 1;
+        } else if (strcmp(argv[i], "-n") == 0) {
+            restart_on = 0;
         } else if (strcmp(argv[i], "-r") == 0 && i + 1 < argc &&
                    atoi(argv[i + 1]) >= 1 && atoi(argv[i + 1]) <= 60) {
             max_fps = atoi(argv[++i]);

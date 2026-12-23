@@ -21,12 +21,19 @@ sh build.sh
 
 The default (`-w`) is a resizable 640×480 window for lower fill cost
 on the lab's TCG. Use `-f` for fullscreen at the current display size.
-`-r fps` sets the frame rate cap, 1 to 60 (default 20). `-s` shows a
-statistics line in the top left corner: frames per second, audio
-samples per second against the 16,000 target, the share of time spent
-drawing, and the detail level. The F key toggles the line while the
-demo runs. It is off by default so the pictures stay clean. With the
-line on, the program also prints `DEMO_STATS` once a second.
+`-r fps` sets the frame rate cap, 1 to 60 (default 20). `-s` shows two
+statistics lines in the top left corner. The first has frames per second
+against the current cap (`FPS 20/20`), the samples per second that the
+device played against the 16,000 target (`AUDIO`), and the share of the
+time spent drawing and swapping (`DRAW`). The second has the smallest
+queue ahead of the device in the last second in milliseconds (`LEAD`),
+the mean time a sleep overshot its timeout (`LATE`, ms), the program's
+own queue underruns from `play.error` (`UNDER`), the stream restarts
+(`RESET`, see [Device clock](#device-clock)) and the detail level. The F
+key toggles the lines while the demo runs. They are off by default so
+the pictures stay clean. With the lines on, the program also prints
+`DEMO_STATS` once a second with the same fields and the samples played.
+`-n` turns the stream restarts off.
 Escape, Q and the window manager close command end playback early.
 `build.sh` accepts the output path as its argument and a compiler via
 `CC`. It builds a 32-bit executable with the OpenWindows headers, library
@@ -57,17 +64,22 @@ drains the last sixteenth before closing and flushes queued data on
 early exit. The sample count selects the scene and the beat. A missed
 swap skips ahead in the animation.
 
-The loop keeps two seconds queued and draws at most at the frame rate
-cap (20 FPS), and only after new samples have played. Between frames it
-sleeps in `poll()`. Once a second it compares the samples played with
-`gethrtime()` and the time spent drawing and swapping with the second.
-When playback falls below 95% of the rate while drawing takes over 40%
-of the time, it lowers the detail one of four levels, and the cap with
-it (to 3/4, 1/2 and 1/4 of the cap, at least 4 FPS). After four seconds
-above 99%, or with drawing under 20%, it raises them a level. Lower
-detail draws fewer segments, stars, knot facets, aurora strips and
-lettering passes; every scene keeps its composition. A device clock
-that runs slow for reasons other than drawing doesn't lower the detail.
+The loop keeps two seconds queued ahead of `play.samples`, whatever the
+frame rate, and draws at most at the frame rate cap (20 FPS), and only
+after new samples have played. Frames follow absolute deadlines from
+`gethrtime()`. Solaris rounds a `poll()` timeout up to the next 10 ms
+clock tick, so the loop sleeps until one tick before the deadline and
+draws from there. A late frame moves the next deadline only when it is
+a whole frame behind. Once a second it measures the time spent drawing
+and swapping. When that takes over 60% of two seconds in a row, or when
+the queue ahead of the device falls under a quarter second, it lowers
+the detail one of four levels, and the cap with it (to 3/4, 1/2 and 1/4
+of the cap, at least 4 FPS). When the next level up would stay under 45%
+for three seconds, it raises them a level. Lower detail draws fewer
+segments, stars, knot facets, aurora strips and lettering passes. Every
+scene keeps its composition. The rate of the device does not change the
+detail: on the emulated codec it can drop to 57% with the CPU idle (see
+[Device clock](#device-clock)).
 The clear covers the window in eight horizontal strips (`CLEAR_STRIPS`),
 so no single fill blocks the emulated CPU for long. The synth advances
 phase accumulators per sample instead of multiplying; its output is
@@ -101,8 +113,11 @@ complete second. It also checks for more than 50 ms of continuous
 near-silence (amplitude at most 0.0005 of full scale) between the first
 and last audible samples, and for an exact replay of 50 ms of audio
 within 250 ms. The checks operate across second boundaries. A WAV can
-contain all 72 seconds of music even when delivery takes much longer.
-Use both the rate and the WAV checks to judge a run.
+contain all 72 seconds of music even when delivery takes much longer:
+the WAV backend leaves out the time the codec stood still, so a
+device that plays at half rate passes the gap check (see
+[Device clock](#device-clock)). Use both the rate and the WAV checks to
+judge a run.
 
 ## Model and timing observations
 
@@ -132,6 +147,92 @@ Use both the rate and the WAV checks to judge a run.
   shutdown. The case uses the lab's [wavcheck](../../../audio/wavcheck.py)
   reader, which measures the PCM payload when those lengths are missing.
   The exported excerpt has a standard header.
+
+## Device clock
+
+`AUDIO` in the statistics is `play.samples` per second: what the device
+has played, not what the program has written. The program keeps two
+seconds queued (`LEAD 2000`) at every frame rate, so a rate under
+16,000 means the device itself played slowly. On the lab's QEMU (series
+through wsh/0369) that rate locks at about 9,000 samples/s (57%) after
+one late playback interrupt and stays there for the rest of the stream,
+with the CPU mostly idle.
+
+The Solaris 10 mixer plays 48 kHz stereo to the codec in 1,096-byte
+buffers (5.7 ms at `play-interrupts=175`) and loads the next buffer
+from each terminal count (TC) interrupt. The model of the Ultra 5/10's
+EBus DMA (`cs4231-ebus.c`) raises TC when the codec has played a
+buffer, and takes the following buffer only after that TC. Each TC
+therefore has to be answered within one buffer, 5.7 ms. When an answer
+comes later, the codec has stopped, and the model takes the late buffer
+only at the next audio backend tick (10 ms). From then on every buffer
+is loaded after its predecessor has played and waits for a tick: one
+5.7 ms buffer per 10 ms. The driver loads two buffers only when it
+starts the DMA, so the stream doesn't recover. A listener hears a
+100 Hz chop with 43% of the time silent, and the tempo halves. The
+WAV backend writes only what the codec plays, so `audio.wav` still
+holds all 72 seconds without a gap, and the lab's gap check cannot see
+it.
+
+The demo now recognises this state: under 90% of the rate for two
+seconds while over a second stays queued and drawing takes under 70%
+of the time. It then flushes its queue (`I_FLUSH`), which stops the
+driver's DMA, and writes again from `play.samples`. The driver starts
+with two buffers and the stream plays at the full rate until the next
+late interrupt. A restart costs one short gap (at most 92 ms in the
+trials below) and happens at most every four seconds. `-n` turns it
+off. The frame rate and detail no longer follow the device rate, so a
+slow device no longer drops the pictures to 10 FPS.
+
+QEMU's model needs the real fix: take a buffer loaded after the codec
+has stopped at once instead of at the next tick, or raise TC when the
+engine has fetched a buffer, as the hardware does, rather than when the
+codec has played it. That belongs in a separate QEMU change. Larger
+buffers soften the effect from the guest side: with `play-interrupts=50`
+each buffer lasts 20 ms, longer than the tick.
+
+### Trace measurement
+
+The rows below ran in two Solaris 10 boots on the lab runner, one TCG
+CPU, 1920×1200 with high-resolution 3D, CDE, the 640×480 window and
+`-w -s`. QEMU traced `cs4231_ebus_tc` and `cs4231_ebus_load` with
+`-msg timestamp=on`. Each TC marks the end of a played buffer in host
+time, so the time between two TCs less the buffer's length is the
+silence before it: the real-time output a listener hears. Gaps count
+silences over 1 ms. The previous loop is the version at 1690f7e. A
+hiccup is a 0.4 CPU quota on the lab container for 15 s, 8 s into the
+run; half CPU is a 0.5 quota for the whole run.
+
+| Trial | Time s | Samples/s | FPS | Gaps | Silence s | Longest ms | Restarts |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Previous loop, first run after boot | 127.9 | 9,009 | 12.50 | 12,583 | 55.84 | 14.6 | — |
+| New loop, second run | 74.1 | 15,552 | 17.33 | 305 | 0.75 | 6.1 | 0 |
+| New loop, first run after boot | 75.7 | 15,212 | 17.26 | 672 | 2.41 | 44.4 | 2 |
+| Previous loop, hiccup | 118.7 | 9,703 | 12.46 | 10,617 | 46.53 | 27.5 | — |
+| New loop, hiccup | 83.1 | 13,859 | 17.06 | 1,852 | 9.92 | 57.5 | 5 |
+| Previous loop, half CPU | 126.5 | 9,105 | 12.42 | 12,295 | 54.48 | 18.7 | — |
+| New loop, half CPU | 100.3 | 11,488 | 19.17 | 5,211 | 27.52 | 92.0 | 15 |
+
+In the locked runs the previous loop played 55–57% of the time in every
+scene after the first and ran at 10 FPS with detail 2 through Gyre,
+Portal and Aurora, with drawing at 20–26% of the time: its detail rule
+read the slow device as load. The new loop's second run played 94% of
+the time in Sunrise and 97–98% in the other scenes, at 15–20 FPS with
+detail 0–1. On its first run after boot it locked in Gyre (87% there),
+restarted twice and was back at 97–98% from Portal on. After the hiccup the
+previous loop stayed at 56–57% in all five later scenes; the new loop
+was back at 97–98% from Portal on. At half CPU the lock comes back
+within seconds of each restart, so the new loop only gets to 72%; it
+keeps 20 FPS at detail 0.
+
+In a third boot, without trace timing, the previous loop locked on its
+first run as well (127.8 s) and played at the full rate on two later
+runs (73.8 s each), as the new loop did (74.0 and 74.1 s). Whether a
+run locks depends on one late interrupt, not on the loop. `LEAD` stayed at
+two seconds in every run. `play.error` reported an underrun only twice,
+in the half-CPU run with its 15 restarts. Sleeps overshot their timeout
+by 1–2 ms on average (`LATE`), and by up to 28 ms on average in a
+second under the CPU quota.
 
 ## Playback experiments
 
@@ -226,8 +327,8 @@ on the lab container.
 The new loop reaches 98–99% of the rate at full CPU with a third fewer
 frames. At half CPU both loops stall at about 9,000 samples/s while the
 new one spends only 20–30% of the time drawing. Drawing less does not
-help there: the limit is how quickly the guest answers each playback
-interrupt. An earlier version that lowered the detail on the audio rate
+help there. That rate is the locked state described under
+[Device clock](#device-clock), not a lack of CPU. An earlier version that lowered the detail on the audio rate
 alone fell to 5 FPS at the lowest detail and still played at about
 9,000 samples/s, which is why the drawing share now gates the change.
 A loop that spins on `AUDIO_GETINFO` instead of sleeping in `poll()`

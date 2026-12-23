@@ -16,6 +16,6 @@ int init_scenes(void);
 void resize(int width, int height);
 void set_detail(int level);
 void draw(unsigned int frame);
-void draw_stats(const char *text);
+void draw_stats(const char *text, int row);
 
 #endif
