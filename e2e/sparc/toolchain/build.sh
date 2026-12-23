@@ -1,8 +1,9 @@
 #!/bin/sh
-# Cross toolchain for sparc-sun-solaris2.9 or 2.8 (V8), built in a Debian container with /w = the work
-# directory (src/ with the verified GNU tarballs, sysroot/ from mksysroot.sh; build/ and tc/ are made).
-# T=sparc-sun-solaris2.8 S=/w/sysroot-sol8 selects Solaris 8. See README.md.
-# usage: build.sh binutils NAME | gcc VER NAME [extra configure args] | native VER CROSS_NAME NAME
+# Cross toolchain for sparc-sun-solaris2.9, 2.8, 2.7 or 2.6 (V8), built in a Debian container with /w =
+# the work directory (src/ with the verified GNU tarballs, sysroot/ from mksysroot.sh; build/ and tc/
+# are made). T=sparc-sun-solaris2.8 S=/w/sysroot-sol8 selects Solaris 8 (2.7 and sysroot-sol7, 2.6 and
+# sysroot-sol26 the older ones). See README.md.
+# usage: build.sh binutils NAME | gcc VER NAME [extra configure args] | native VER CROSS_NAME NAME [extra]
 set -eu
 T=${T:-sparc-sun-solaris2.9}
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -37,9 +38,9 @@ esac
 [ "$1" = native ] || { echo "DONE $*"; exit 0; }
 # Canadian cross: binutils + GCC that run on Solaris (host = target = $T), built
 # with the cross toolchain in /w/tc/$XTC; relocatable (no sysroot, found relative to bin/).
-# usage: build.sh native VER XTC NAME
+# usage: build.sh native VER XTC NAME [extra configure args, e.g. --disable-tls for Solaris 2.6 to 8]
 if [ "$1" = native ]; then
-  V=$2; XTC=$3; P=/opt/$4; D=$W/tc/$4-destdir
+  V=$2; XTC=$3; P=/opt/$4; D=$W/tc/$4-destdir; EXTRA=${5:-}
   export PATH=$W/tc/$XTC/bin:$PATH
   rm -rf $D; mkdir -p $D
   cd $B && rm -rf nbu && mkdir nbu && cd nbu
@@ -51,7 +52,7 @@ if [ "$1" = native ]; then
   ../gcc-$V/configure --build=x86_64-pc-linux-gnu --host=$T --target=$T --prefix=$P --with-build-sysroot=$S \
     --with-gnu-as --with-gnu-ld --with-cpu=v8 --disable-multilib --enable-languages=c,c++ --disable-nls \
     --enable-threads=posix --enable-shared --disable-libsanitizer --disable-libgomp \
-    --disable-libquadmath --disable-libssp --disable-libitm --disable-libcilkrts --enable-libstdcxx-threads > ../n$V.configure.log 2>&1
+    --disable-libquadmath --disable-libssp --disable-libitm --disable-libcilkrts --enable-libstdcxx-threads $EXTRA > ../n$V.configure.log 2>&1
   make -j$JOBS > ../n$V.make.log 2>&1 && make install DESTDIR=$D > ../n$V.install.log 2>&1 || exit 1
   echo "DONE native"
 fi
