@@ -260,19 +260,23 @@ The peer's log (`-v`) names every frame: `line -> far end: LCP Configure-Request
 
 ### To the retro net
 
-The retro net's gateway forwards nothing, so a route to it is not enough: the ISDN guest gets in
-the way a dial-up guest does, through the modem. What the exchange's container needs is a
-connection to the modem, and there are two:
+A route to the retro net is not enough: the ISDN guest gets in the way a dial-up guest does,
+through the modem, so it gets an address in the retro subnet and the gateway's filter. What the
+exchange's container needs is a connection to the modem:
 
-- the modem's TCP listener: `modem_tcp = 2323` and the container's address in `modem_tcp_allow` on
-  the gateway, and `--ppp-modem tcp:<gateway>:2323` here;
-- the modem's UNIX socket, `/run/wsh-retro/modem/modem.sock` on the node. Only the gateway's modem
-  user and the node's root may connect to it, so the container can't use a bind mount of the
-  directory as it is. On the test node a relay on the node did it:
-  `socat UNIX-LISTEN:/var/lib/wsh-isdn/retro-modem.sock,fork,mode=0666
-  UNIX-CONNECT:/run/wsh-retro/modem/modem.sock`, with `--ppp-modem
-  unix:/var/lib/wsh-isdn/retro-modem.sock`. A unit for that relay in `wsh-retronet` (as `line` has
-  for VMs) is not written yet.
+- on the gateway's node, a line of its own: `wsh-retronet line <ctid> --dir /var/lib/wsh-isdn` puts
+  `retro-modem.sock` (owned by the container's root, mode 0600) beside the exchange's sockets and
+  relays each connection to the modem (`wsh-retronet-ctline@<ctid>`); then `--ppp-modem
+  unix:/var/lib/wsh-isdn/retro-modem.sock` here. Without `--dir`, `line` adds a mount point at
+  `/var/lib/wsh-retro` of its own. Tried on the test node from inside the exchange's container
+  (`AT`, a call to 5555 and PPP); the exchange itself was not switched to it yet;
+- on another node, the modem's TCP listener: `modem_tcp = 2323` and the container's address in
+  `modem_tcp_allow` on the gateway, and `--ppp-modem tcp:<gateway>:2323` here. The line is plain
+  TCP with no login: keep it on a network you trust.
+
+The numbers with a login (5557, 5559, 5560) take a user of the gateway's logins; a login with an
+address gives the ISDN caller a fixed address (`retronet-dialup add <user> --address <ip>` in the
+gateway).
 
 ## Tests
 
