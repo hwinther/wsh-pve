@@ -1,0 +1,27 @@
+#!/bin/sh
+# docker-bridge add|del BRIDGE: the rule in Docker's DOCKER-USER chain that lets frames between the
+# ports of a Linux bridge pass (wsh-retronet-docker-bridge@<bridge>.service). "add" inserts it once;
+# "del" removes every copy.
+set -eu
+action=${1:?usage: docker-bridge add|del BRIDGE}
+bridge=${2:?usage: docker-bridge add|del BRIDGE}
+case $bridge in *[!A-Za-z0-9_.-]* | '') echo "docker-bridge: bad bridge name $bridge" >&2; exit 2 ;; esac
+command -v iptables > /dev/null || { echo "docker-bridge: no iptables" >&2; exit 1; }
+if ! iptables -w -n -L DOCKER-USER > /dev/null 2>&1; then
+	[ "$action" = del ] && exit 0
+	echo "docker-bridge: no DOCKER-USER chain in iptables (is Docker running, with its iptables backend?)" >&2
+	exit 1
+fi
+case $action in
+add)
+	iptables -w -C DOCKER-USER -i "$bridge" -o "$bridge" -j ACCEPT 2> /dev/null ||
+		iptables -w -I DOCKER-USER -i "$bridge" -o "$bridge" -j ACCEPT
+	echo "docker-bridge: frames on $bridge pass DOCKER-USER"
+	;;
+del)
+	while iptables -w -C DOCKER-USER -i "$bridge" -o "$bridge" -j ACCEPT 2> /dev/null; do
+		iptables -w -D DOCKER-USER -i "$bridge" -o "$bridge" -j ACCEPT
+	done
+	;;
+*) echo "usage: docker-bridge add|del BRIDGE" >&2; exit 2 ;;
+esac

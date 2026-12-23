@@ -1,8 +1,36 @@
 diff --git a/debian/changelog b/debian/changelog
-index 9da9d72..6dbf1c6 100644
+index 9da9d72..3df1246 100644
 --- a/debian/changelog
 +++ b/debian/changelog
-@@ -1,10 +1,707 @@
+@@ -1,10 +1,735 @@
++pve-qemu-kvm (11.1.3-4+wsh106) trixie; urgency=medium
++
++  * feat(pve-qemu): the CS4231's mixer and loopback and the CS4215's
++    monitor path (#830)
++
++ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Wed, 23 Dec 2026 08:59:52 +0000
++
++pve-qemu-kvm (11.1.3-4+wsh105) trixie; urgency=medium
++
++  * fix(sun4u): IDE for Linux 2.4: the cmd646 secondary, CD changes, an
++    empty tray (#833)
++
++ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Wed, 23 Dec 2026 08:35:43 +0000
++
++pve-qemu-kvm (11.1.3-4+wsh104) trixie; urgency=medium
++
++  * feat(retronet): the guest's hang-up ends a terminal call; LEMU's bbs
++    chardev (#827)
++
++ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Wed, 23 Dec 2026 00:54:40 +0000
++
++pve-qemu-kvm (11.1.3-4+wsh103) trixie; urgency=medium
++
++  * fix(pve-qemu): send a new D-Bus audio listener the stream's volume
++    (#824)
++
++ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Tue, 22 Dec 2026 23:24:13 +0000
++
 +pve-qemu-kvm (11.1.3-4+wsh102) trixie; urgency=medium
 +
 +  * fix(pve-qemu): stop doubling refused bytes in chardev logs; display

@@ -153,7 +153,9 @@ places a call.
 | Number | What | Login |
 | --- | --- | --- |
 | 5555 (`modem_number`) | PPP into the retro net | Any user name and password (PAP). Period dialers work without setup. |
-| 5557 (`modem_pap_number`) | PPP into the retro net | PAP, the users in the file `modem_pap_secrets` (`user password` per line). Answers only when that file is set. |
+| 5557 (`modem_pap_number`) | PPP into the retro net | PAP, a user of the logins (below) |
+| 5559 (`modem_mschap_number`) | PPP into the retro net | MS-CHAPv2, a user of the logins |
+| 5560 (`modem_mppe_number`) | PPP into the retro net, encrypted | MS-CHAPv2 and 128-bit MPPE, a user of the logins. The dialer must ask for encryption (Windows: "Require data encryption"; Linux `pppd`: `require-mppe-128`), or the call ends. |
 | 5552 (`modem_bbs_number`) | The gateway's telnet BBS (VintageHive) | |
 | `modem_telnet` | Telnet to a fixed host and port, e.g. `5553=bbs.example.org:23` | |
 
@@ -164,8 +166,37 @@ A PPP call gets the first free address of `modem_range` (default `.200`–`.219`
 subnet, outside the DHCP pool), with the gateway as its peer and DNS server. The address is free
 again the moment the call ends: the guest hangs up, the line goes away (the relay or the VM stops),
 or `modem_idle` (3600 s) passes without traffic. A call when every address is taken gets `CONNECT`
-and then `NO CARRIER`. `pppd` publishes each address on the retro segment (proxy ARP); dial-up and
-NIC guests still do not reach each other, because the gateway forwards nothing.
+and then `NO CARRIER`. `pppd` publishes each address on the retro segment (proxy ARP).
+
+Dial-up and NIC guests reach each other, and so do two calls (`guest_forwarding = yes`, the
+default): the gateway forwards between the segment and the calls for the retro subnet only, so
+games, NetMeeting or file sharing work between a dial-up guest and a NIC guest. Nothing is forwarded
+to or from the uplink, and the egress filter is the same. With `guest_forwarding = no` a call reaches
+the gateway only.
+
+### Logins and fixed addresses
+
+5557, 5559 and 5560 take the same logins, from two places: the file named by `modem_pap_secrets`,
+and the gateway's own list on the state volume, kept with `retronet-dialup` in the gateway (changes
+apply at once; no restart). A login is `user password [address]`; with an address the guest always
+gets that address, on any of the three numbers, so settings per guest address (in VintageHive, or a
+game server's) follow the VM.
+
+```sh
+retronet-dialup add alice --address 10.0.99.60   # prints the password it made
+retronet-dialup add bob --password secret12      # an address from modem_range per call
+retronet-dialup list
+retronet-dialup del bob
+```
+
+An address must be in the retro subnet, not the gateway's, outside the DHCP pool and `modem_range`,
+and not taken by another login; a user name is taken once across both places. A login with an
+address dials once at a time: a second call with it is hung up. Every call, with or without a fixed
+address, takes one of `modem_range`'s slots, so the range bounds the number of calls.
+
+On a node, `wsh-retronet line <vmid> --address 10.0.99.60` (or `--login` for a pool address, with
+`--user`, default `vm<vmid>`, and `--password`) makes the login for the VM in the gateway and prints
+what to dial; `unline` removes it.
 
 ### How a line reaches the modem
 
@@ -173,6 +204,7 @@ NIC guests still do not reach each other, because the gateway forwards nothing.
 | --- | --- |
 | A VM on the node that runs the gateway | The VM's serial socket, relayed on the node into the modem's UNIX socket, `/run/wsh-retro/modem/modem.sock`. The directory is shared with the gateway (a bind mount); `/var/run/qemu-server` itself never is, because it also holds every VM's QMP socket. |
 | A VM on another node | The same relay, to the modem's TCP port (`modem_tcp`) instead. |
+| Another container on the node (an ISDN exchange) | A socket in a directory the container mounts, relayed on the node into the modem's socket: `wsh-retronet line <ctid>` (see "The relay on the node"). |
 | A real PC, or an emulator elsewhere | A serial-to-TCP adapter in "TCP client" mode, `socat` on a small computer with a USB serial adapter (`socat /dev/ttyUSB0,raw,echo=0,b115200 TCP:192.0.2.10:2323`), or an emulator's serial port over TCP (DOSBox: `serial1=nullmodem server:192.0.2.10 port:2323 transparent:1`, not tried). ser2net, in its usual set-up, listens instead of connecting, so it does not fit as it is. |
 
 So one gateway can serve the whole cluster for dial-up: the TCP relay works from any node. A gateway
@@ -192,16 +224,31 @@ to the modem's socket.
 With the package `wsh-retronet` (see "On a Proxmox VE node"):
 
 ```sh
-wsh-retronet line 102                            # serial0: socket if unset, and the relay
+wsh-retronet line 102                            # serial0: socket,modemctl=1 if unset, and the relay
 wsh-retronet line 103 --serial serial1           # VM 103's console is serial0
 wsh-retronet line 104 --tcp 192.0.2.10:2323      # a gateway on another node (its modem_tcp)
+wsh-retronet line 105 --no-modemctl              # a plain serial0: socket
+wsh-retronet line 106 --address 10.0.99.60       # and a login with that address (5557, 5559, 5560)
+wsh-retronet line 940 --dir /var/lib/wsh-isdn    # container 940: its own socket to the modem
 wsh-retronet unline 102
 ```
 
-`line` gives the VM `serial0: socket` when the port is unset (the VM sees it at its next start;
-COM1 of VM 102 becomes `/var/run/qemu-server/102.serial0`) and enables `wsh-retronet-modem@102`.
-The unit runs `socat UNIX-CONNECT:/var/run/qemu-server/102.serial0 UNIX-CONNECT:/run/wsh-retro/modem/modem.sock`
-and restarts it every 5 s when it ends (the VM stopped, the gateway restarted). For a gateway on
+For a container, `line` runs `wsh-retronet-ctline@<ctid>`: a `socat` that listens on
+`retro-modem.sock` in a directory the container mounts and connects each caller to the modem.
+`--dir` names a mount point the container already has (its node side); without it `line` creates
+`/var/lib/wsh-retro/ct-<ctid>` and mounts it at `/var/lib/wsh-retro` (the container sees it at its
+next start). The socket belongs to the container's root, mode 0600, and lives outside `/run` in the
+container, where systemd would mount over it. This rather than `modem_tcp` with an allow list: no
+listener on the LAN, no trust in an address on a segment where guests choose their own, and the
+same file permissions as a VM's line.
+
+`line` gives the VM `serial0: socket,modemctl=1` when the port is unset or a plain `socket` (the VM
+sees it at its next start; COM1 of VM 102 becomes `/var/run/qemu-server/102.serial0`) and enables
+`wsh-retronet-modem@102`. `modemctl=1` needs the WSH `qemu-server` and `pve-qemu-kvm`; with stock
+ones `line` sets a plain `socket` and says so. The unit runs
+`/usr/lib/wsh-retronet/modem-relay /var/run/qemu-server/102.serial0 UNIX-CONNECT:/run/wsh-retro/modem/modem.sock`,
+which connects to the VM's port, waits for the guest's first byte and only then calls the modem; the
+unit restarts it every 5 s when it fails (the gateway restarted). For a gateway on
 another node, or another serial port, put `MODEM=TCP:<gateway>:<port>` or `SERIAL=serial1` in
 `/etc/wsh-retro/modem-102.env` (`line` writes it for `--serial` and `--tcp`). While the relay holds the serial socket, `qm terminal` cannot use
 that port; if the VM uses `vga: serial0`, give the modem `serial1: socket`.
@@ -236,12 +283,20 @@ Internet Explorer showed the archived Netscape Netcenter, and Disconnect ended t
 gateway within about 2 s; the next call connected again. HyperTerminal on 5552 reached the BBS.
 
 :::caution[Hanging up a terminal call]
-A terminal program hangs up by dropping DTR, and the modem control lines do not cross the socket. After
-HyperTerminal's **Disconnect** on a 5552 or `modem_telnet` call, the modem stays connected to the BBS,
-and the next call fails (Windows error 630, "modem not responding"). Type `+++`, wait a second, then
-`ATH` before disconnecting, or restart the VM's relay on the node
-(`systemctl restart wsh-retronet-modem@<vmid>`), which ends the modem's call. PPP calls are not
-affected: the modem hangs up when PPP ends. The BBS also shows nothing until the first Enter.
+A terminal program hangs up by dropping DTR. With `serial0: socket,modemctl=1` (the WSH
+`qemu-server` and `pve-qemu-kvm`, which `line` uses when they are installed) QEMU closes the relay's
+connection when DTR drops, and the modem ends the call; the next call starts in command mode. This was
+tested with a Linux guest in QEMU that dials the BBS, closes the port and gets `OK` on the next open;
+HyperTerminal's **Disconnect** has not been tried yet.
+
+With a plain `socket` the modem control lines do not cross: after **Disconnect** on a 5552 or
+`modem_telnet` call the modem stays connected to the BBS, and the next call fails (Windows error 630,
+"modem not responding"). Type `+++`, wait a second, then `ATH` before disconnecting, or restart the
+VM's relay on the node (`systemctl restart wsh-retronet-modem@<vmid>`). PPP calls are not affected
+either way: the modem hangs up when PPP ends. The BBS also shows nothing until the first Enter.
+
+The other way round does not cross yet: when the far end ends a call, the modem says `NO CARRIER`,
+but the guest's DCD stays on while the relay is connected.
 :::
 
 ## Requirements of every form
@@ -283,7 +338,9 @@ Keys in `/etc/retronet/retronet.conf` (mount your own copy) or as environment va
 | `modem` | `no` | The modem for dial-up guests (see "Dial-up") |
 | `modem_range` | `.200`–`.219` | Addresses for PPP calls (first,last), in the retro subnet, outside the DHCP pool |
 | `modem_number` | `5555` | PPP with any user name and password |
-| `modem_pap_number`, `modem_pap_secrets` | `5557`, none | PPP with the users in a file (`user password` per line); off without the file |
+| `modem_pap_number`, `modem_mschap_number`, `modem_mppe_number` | `5557`, `5559`, `5560` | PPP with a login: PAP, MS-CHAPv2, MS-CHAPv2 with MPPE |
+| `modem_pap_secrets` | none | A file of logins, `user password [address]` per line, beside the gateway's own list (`retronet-dialup`) |
+| `guest_forwarding` | `yes` | Dial-up and NIC guests reach each other (forwarding within the retro subnet only) |
 | `modem_bbs_number` | `5552` | The gateway's telnet BBS |
 | `modem_telnet` | | More telnet numbers to fixed hosts, `number=host:port`; a name is resolved once, at start |
 | `modem_tcp`, `modem_tcp_allow` | off | A TCP listener, `[address:]port`, and the addresses or prefixes allowed to connect |
@@ -368,7 +425,14 @@ First run on 2026-12-18 on a Proxmox VE 9.3 node (pve-manager 9.3.1+wsh6, qemu-s
 - A Windows 98 SE VM: Dial-Up Networking on 5555 through `line`, and by NIC (`rtl8139`) on an
   Open vSwitch retro bridge with DHCP (see "In the guest").
 
-Not tested yet: Windows 95, NT 4 or XP guests, and the numbers 5557, 5559 and 5560.
+Run on 2026-12-23 with `wsh-retronet` from the branch and a template and OCI image built from it:
+a VM with `line --address` dialled 5555, 5557, 5559 and 5560 (a Linux guest; MPPE 128-bit) and got
+its fixed address; a NIC guest and a call reached each other; a newer template ran on an older
+container's state volume; `bridge` let a container guest's DHCP pass Docker's `FORWARD` drop and the
+rule came back after Docker restarted; a container line worked from inside an ISDN exchange's
+container; FreeDOS by NIC (Crynwr `PCNTPK` on `pcnet`, mTCP) got a lease and fetched pages.
+
+Not tested yet: Windows 95, NT 4 or XP guests, and Windows dialers on 5557, 5559 and 5560.
 :::
 
 The package `wsh-retronet` (from the wsh-pve apt repository; it works with stock `pve-container`
@@ -397,8 +461,9 @@ iface vmbr99 inet manual
 	ovs_type OVSBridge
 ```
 
-On a node with Docker, a Linux bridge needs one more rule: see "Known issue: Docker on the node
-drops traffic on a Linux bridge" below. An Open vSwitch bridge is not affected.
+On a node with Docker, a Linux bridge needs one more rule, which `create` adds as a unit: see
+"Known issue: Docker on the node drops traffic on a Linux bridge" below. An Open vSwitch bridge is
+not affected.
 
 Then:
 
@@ -433,10 +498,24 @@ and `/dev/ppp` as a device. One container per node can have the modem's director
 The template is the gateway image with `ifupdown` and `dhcpcd` added and an `/sbin/init` that
 brings up the addresses Proxmox VE writes into `/etc/network/interfaces`, runs the image's entry
 point under `tini`, and turns the `SIGPWR` that `pct shutdown` sends into the `SIGTERM` the gateway
-stops on. There is no systemd in it, so `pct console` shows no login; use `pct enter`. To upgrade,
-make a new container from a newer template and give it the old state volume
-(`pct move-volume <old> mp0 --target-vmid <new> --target-volume mp0`); nothing else in the
-container holds state.
+stops on. There is no systemd in it, so `pct console` shows no login; use `pct enter`. Give it at
+least the default 1024 MiB: with 512 MiB VintageHive alone fills it and the container thrashes.
+
+To upgrade, make a new container from a newer template and give it the old state volume; nothing
+else in the container holds state (tried from the 0.8 template to a newer one: the settings and the
+dial-up logins were kept). With the gateway in 150 and the new one in 151:
+
+```sh
+pct shutdown 150
+pct set 150 --delete mp1                         # the modem's directory: one container per node
+wsh-retronet create 151 --template local:vztmpl/retronet-gateway_<new>_amd64.tar.zst \
+  --bridge vmbr99 --address 10.0.99.1/24 --modem
+pct set 151 --delete mp0                         # its new, empty state volume (then unused0)
+pct move-volume 150 mp0 --target-vmid 151 --target-volume mp0
+pct start 151
+```
+
+Remove `unused0` from 151 and container 150 when the new one works.
 
 ### Known issue: Docker on the node drops traffic on a Linux bridge
 
@@ -460,38 +539,29 @@ iptables -S FORWARD | head -1                    # -P FORWARD DROP
 - Use an Open vSwitch bridge as the retro bridge (above). Our test node does that, so it never
   needed the rule below; the issue still applies to every node with Docker and a Linux bridge.
 - Keep the Linux bridge and let its frames pass, in Docker's `DOCKER-USER` chain (Docker's default
-  iptables backend). By hand, `iptables -I DOCKER-USER -i vmbr99 -o vmbr99 -j ACCEPT`, which lasts
-  until Docker or the node restarts. To keep it, a unit that runs after Docker,
-  `/etc/systemd/system/retronet-docker-user.service`:
-
-  ```ini
-  [Unit]
-  Description=Retro bridge vmbr99 past Docker's FORWARD drop
-  After=docker.service
-  PartOf=docker.service
-
-  [Service]
-  Type=oneshot
-  RemainAfterExit=yes
-  ExecStart=/bin/sh -c 'iptables -C DOCKER-USER -i vmbr99 -o vmbr99 -j ACCEPT 2>/dev/null || iptables -I DOCKER-USER -i vmbr99 -o vmbr99 -j ACCEPT'
-  ExecStop=-/usr/sbin/iptables -D DOCKER-USER -i vmbr99 -o vmbr99 -j ACCEPT
-
-  [Install]
-  WantedBy=docker.service
-  ```
-
-  then `systemctl daemon-reload && systemctl enable --now retronet-docker-user.service`. The rule
-  passes only frames that stay on the retro bridge, so the guests' isolation is unchanged: the
-  gateway still refuses everything past it.
+  iptables backend): `wsh-retronet bridge vmbr99` (`--off` to undo). It enables
+  `wsh-retronet-docker-bridge@vmbr99`, which inserts `-i vmbr99 -o vmbr99 -j ACCEPT` into
+  `DOCKER-USER` after Docker starts, again whenever Docker restarts, and removes it when stopped.
+  `create` does this by itself for a Linux bridge on a node where Docker runs. By hand, the same
+  rule lasts until Docker or the node restarts. The rule passes only frames that stay on the retro
+  bridge, so the guests' isolation is unchanged: the gateway still refuses everything past it.
+  Tested on a node: without the rule a container guest got no lease, with it one did, and the rule
+  was back after `systemctl restart docker`.
 
 The Proxmox VE firewall (`firewall=1` on a guest's NIC) puts a Linux firewall bridge in front of the
 NIC, even on an Open vSwitch bridge; that combination with Docker on the node was not tried.
 
 ## As a Proxmox VE container from the OCI image
 
-:::caution[Untested]
-Not run on a node. Written from the Proxmox VE 9.1/9.2 documentation, which calls application
-containers from OCI images a technology preview and leaves several details open (noted below).
+:::note[Tried on a node]
+Run once on 2026-12-23 on Proxmox VE 9.3 (pve-container 6.1.30) with an archive of the image made
+by `docker save` (an OCI layout) placed in the template directory, not a registry pull. `pct
+create` took the entry point from the image (`/usr/bin/tini -g -- /usr/local/sbin/retronet-entrypoint`)
+and turned on host-managed networking for both devices. Unprivileged, with `dev0: /dev/ppp`, the
+gateway ran its modem and PPP calls. The settings came from the environment: `retronet.conf` on the
+state volume is read only when `RETRONET_CONFIG=/var/lib/retronet/retronet.conf` is set (the
+template's init does that; the image's entry point does not). Proxmox VE calls application
+containers a technology preview.
 :::
 
 Proxmox VE 9.1 and later can create a container from an OCI image: on a storage's container
@@ -508,19 +578,21 @@ What the image needs there, and how it is built for it:
   from the image, set it to `/usr/bin/tini -g -- /usr/local/sbin/retronet-entrypoint` (the default
   is `/sbin/init`, which this image does not have).
 - **Environment:** the container's `env` option (a NUL-separated list) can carry the `RETRONET_*`
-  keys. Or mount a `retronet.conf` at `/etc/retronet/retronet.conf`.
+  keys, at least `RETRONET_ADDRESS`, and `RETRONET_CONFIG=/var/lib/retronet/retronet.conf` to read
+  the settings from the state volume. The separators must be real NUL bytes (the API, or the web
+  interface); on the command line `pct set --env 'A=1\0B=2'` stores one variable `A=1\0B=2`. In
+  the container's file each variable is a line `lxc.environment.runtime: KEY=value`.
 - **Network:** two devices. `net0` on the retro bridge (e.g. `vmbr99`, no address on the node) with
   the static address `ip=10.0.99.1/24` and no gateway; `net1` on the LAN bridge with `ip=dhcp` or a
   static address and `gw=`. For application containers Proxmox VE enables `host-managed` network
   configuration, so the node sets the addresses; the image only reads them (or, with `ip=manual` on
   `net0`, adds `RETRONET_ADDRESS` to `retro_interface` itself) and runs no DHCP client of its own.
 - **Capabilities:** an unprivileged container has `CAP_NET_ADMIN` inside its own network namespace,
-  which is what nftables and dnsmasq need; the documentation states no capability defaults for
-  application containers, so this is to be confirmed.
+  which is what nftables, dnsmasq and the forwarding settings need (confirmed).
 - **The modem** (optional): pass the device through with `pct set <ctid> --dev0 /dev/ppp` after
-  loading the modules on the node (`ppp_generic` and `ppp_async` in `/etc/modules-load.d/`). The
-  kernel lets a process open `/dev/ppp` when it has `CAP_NET_ADMIN` in its own user namespace, so an
-  unprivileged container should do; to be confirmed. For VMs on the same node, share the modem's
+  loading the modules on the node (`wsh-retronet` loads them at boot). An unprivileged container
+  opens it (confirmed: calls from the node got PPP). Proxy ARP for a call's address answers only with
+  `guest_forwarding = yes`; with `no` the kernel does not answer it. For VMs on the same node, share the modem's
   directory: on the node, `/etc/tmpfiles.d/wsh-retro.conf` with
   `d /run/wsh-retro/modem 0770 100000 100000 -` (root of an unprivileged container is uid 100000 on
   the node), `systemd-tmpfiles --create`, then

@@ -837,6 +837,13 @@ MATRICES["openboot-features"] = [
      {**SOL10_FFB, **OBP_FAIL, "X": "cde"}),
     ("sol10-obp-ffb-demo", "solaris-ffb-gl.py", "install-sol10-sun4u.raw", SOL10_DVD,
      {**SOL10_FFB, **OBP_FAIL, "GLX_PROBES": "demo", "AUDIO": "wav"}),
+    # Wafer Deep (ffb/waferdeep), the voxel game, built in the guest with Solaris 10's GCC: fixed-camera
+    # pictures (fog must change the picture: Sun OpenGL's fog is the card's depth cueing), then play
+    # from the keyboard alone (stats while the view distance settles, place, dig, turn, fly, save)
+    ("sol10-obp-ffb-waferdeep", "solaris-ffb-waferdeep.py", "install-sol10-sun4u.raw", SOL10_DVD,
+     {**LEMU_PW, **OBP_FAIL, **OBP, "GUEST": "solaris10", "AUDIO": "wav",
+      "PRODUCT": "Solaris_10/Product", "PKGS": "SUNWffb.u SUNWffbcf SUNWffbw",
+      "GL_PRODUCT": "Solaris_10/Product", "GL_PKGS": "SUNWglrt SUNWglh"}),
     # the same two under OpenBIOS, which runs the card's FCode since its patch 0054, with the Sun
     # keyboard and mouse as qemu-server gives them there (sun-keyboard=on): Solaris 9's console on the
     # card to the login prompt with root typed on the keyboard, and its driver and X

@@ -8,6 +8,10 @@ cp /bin/busybox $R/bin/busybox
 for m in drivers/net/slip/slhc drivers/net/ppp/ppp_generic drivers/net/ppp/ppp_async drivers/net/ppp/bsd_comp drivers/net/ppp/ppp_deflate; do
   xz -dc /lib/modules/$K/kernel/$m.ko.xz > $R/lib/modules/$(basename $m).ko
 done
+# MPPE (MS-CHAPv2 numbers with encryption), where the kernel has it as modules
+for m in lib/crypto/libarc4 drivers/net/ppp/ppp_mppe; do
+  [ ! -f /lib/modules/$K/kernel/$m.ko.xz ] || xz -dc /lib/modules/$K/kernel/$m.ko.xz > $R/lib/modules/$(basename $m).ko
+done
 # pppd + chat with their shared libraries
 for b in /usr/sbin/pppd /usr/sbin/chat; do
   cp $b $R/sbin/

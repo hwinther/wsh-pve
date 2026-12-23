@@ -1,0 +1,48 @@
+#!/bin/sh
+# modem-relay SERIAL_SOCKET MODEM: one VM's serial port as a modem line to the retro net gateway
+# (wsh-retronet-modem@<vmid>.service). SERIAL_SOCKET is QEMU's socket for the port
+# (/var/run/qemu-server/<vmid>.serialN), MODEM a socat address of the gateway's modem
+# (UNIX-CONNECT:/run/wsh-retro/modem/modem.sock, or TCP:<gateway>:<port>).
+#
+# The relay connects to the VM's port and waits for the guest's first byte before it connects to the
+# modem, so the modem sees a call only when the guest speaks. With "serialN: socket,modemctl=1"
+# (QEMU's modemctl=on,modemctl-wait=on) the guest dropping DTR during a call (a terminal program's
+# hang-up) makes QEMU close the connection; the relay then closes the modem's, the modem ends the
+# call, and the relay connects again after POLL seconds (0.25) to wait for the next one. Without
+# modemctl the line stays connected as before.
+#
+# modem-relay --call is the second half, run by socat for each connection: stdin and stdout are the
+# VM's port, $MODEM the modem.
+set -u
+
+if [ "${1:-}" = --call ]; then
+	# the guest's first byte, as an octal escape for printf; nothing when QEMU hung up first
+	first=$(dd bs=1 count=1 2>/dev/null | od -An -to1 | tr -d ' \n')
+	[ -n "$first" ] || exit 0
+	# shellcheck disable=SC2059 # the format is the byte
+	{ printf "\\$first"; exec cat; } | socat - "$MODEM"
+	exit
+fi
+
+serial=${1:?usage: modem-relay SERIAL_SOCKET MODEM}
+MODEM=${2:?usage: modem-relay SERIAL_SOCKET MODEM}
+export MODEM
+poll=${POLL:-0.25}
+self=$(readlink -f "$0")
+state=
+note() {
+	[ "$state" = "$1" ] && return
+	state=$1
+	echo "$2"
+}
+
+while :; do
+	if [ ! -S "$serial" ]; then
+		note gone "waiting for $serial (the VM is not running)"
+		sleep 1
+		continue
+	fi
+	note there "$serial is there: relaying it to $MODEM"
+	socat "UNIX-CONNECT:$serial" "EXEC:$self --call" || state=
+	sleep "$poll"
+done

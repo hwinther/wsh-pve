@@ -29,6 +29,8 @@ services:
       RETRONET_MODEM_TELNET: 5553=192.88.99.10:2323
       RETRONET_MODEM_TCP: "6400"
       RETRONET_MODEM_TCP_ALLOW: 192.168.97.20
+      # forwarding between dial-up and NIC guests (test.sh also runs it with no)
+      RETRONET_GUEST_FORWARDING: ${RETRONET_TEST_FORWARDING:-yes}
     networks:
       internet:
         ipv4_address: 192.88.99.2
@@ -48,6 +50,8 @@ services:
   fakenet:
     build:
       context: test
+      additional_contexts:
+        relay: ../packages/wsh-retronet/lib
     image: retronet-testkit:${RETRONET_TAG:-local}
     # DNS, a BBS for the modem's whitelisted number, and the Wayback stand-in
     command: >-
@@ -64,6 +68,25 @@ services:
     networks:
       uplink:
         ipv4_address: 192.168.98.10
+    depends_on:
+      fakenet:
+        condition: service_started
+
+  # a NIC guest with a fixed address that dial-up guests should reach when the gateway forwards
+  # between guests: port 80 says who it is (not the archive proxy), port 8000 pings the caller back
+  # (the way from the segment to a call: proxy ARP and forwarding)
+  retrohost:
+    image: retronet-testkit:${RETRONET_TAG:-local}
+    networks:
+      retro:
+        ipv4_address: 192.168.99.50
+    command:
+      - sh
+      - -c
+      - >-
+        socat TCP-LISTEN:80,fork,reuseaddr SYSTEM:"echo RETRONET-RETROHOST" &
+        exec socat TCP-LISTEN:8000,fork,reuseaddr
+        SYSTEM:'if ping -c1 -W3 $$SOCAT_PEERADDR >/dev/null; then echo PINGBACK-OK; else echo PINGBACK-FAIL; fi'
     depends_on:
       fakenet:
         condition: service_started
@@ -105,6 +128,12 @@ services:
       POOL: 192.168.99.200 192.168.99.201
       PAP_USER: dialuser
       PAP_PASS: dial-123
+      # a login made with retronet-dialup by test.sh, with a fixed address
+      FIX_USER: fixuser
+      FIX_PASS: fix-123
+      FIX_ADDR: 192.168.99.60
+      RETROHOST: 192.168.99.50
+      FORWARDING: ${RETRONET_TEST_FORWARDING:-yes}
     command: /opt/retronet-test/dialup-tests.sh
 
   # a QEMU guest that dials on its serial port, relayed into the modem's UNIX socket as on a node
@@ -114,6 +143,7 @@ services:
       context: test/guest
       additional_contexts:
         dialup: ../e2e/dialup
+        relay: ../packages/wsh-retronet/lib
     image: retronet-guest:${RETRONET_TAG:-local}
     network_mode: none
     volumes:
@@ -123,6 +153,8 @@ services:
       EXPECT: RETRONET-FIXTURE-1999
       POOL: 192.168.99.200,192.168.99.201
       GW: 192.168.99.1
+      # after the first call: the login numbers, PAP, MS-CHAPv2, MS-CHAPv2 with MPPE
+      MORE: 5557/dialuser/dial-123,5559/dialuser/dial-123,5560/dialuser/dial-123/require-mppe-128
 
   # the same network, an address not on the modem's allow-list
   stranger:

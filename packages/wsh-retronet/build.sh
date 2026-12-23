@@ -21,12 +21,12 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 tree="$work/wsh-retronet-$WSH_RETRONET_VERSION"
 mkdir -p "$tree"
-for d in bin debian man modules-load systemd; do
+for d in bin debian lib man modules-load systemd; do
 	cp -r "$SRC/packages/wsh-retronet/$d" "$tree/"
 done
 find "$tree" -type d -exec chmod 755 {} +
 find "$tree" -type f -exec chmod 644 {} +
-chmod 755 "$tree/bin/wsh-retronet" "$tree/debian/rules" "$tree/debian/postinst" "$tree/debian/prerm" "$tree/debian/postrm"
+chmod 755 "$tree/bin/wsh-retronet" "$tree/lib/modem-relay" "$tree/lib/docker-bridge" "$tree/debian/rules" "$tree/debian/postinst" "$tree/debian/prerm" "$tree/debian/postrm"
 
 date=$(date -u -R -d "@$WSH_RETRONET_EPOCH")
 cat > "$tree/debian/changelog" <<EOT

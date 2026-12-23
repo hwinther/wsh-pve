@@ -1,0 +1,12 @@
+#!/bin/bash
+# ip-down IFNAME TTY SPEED LOCAL REMOTE [IPPARAM]: run by pppd (as root) when a call's IP link goes
+# down (the peers files' ip-down-script). pppd has just withdrawn the proxy ARP entry for the call's
+# address. When another call still has that address (a second call of a fixed-address login, hung up
+# by ip-pre-up after pppd had published the address again), publish it for that call again.
+ifname=${1:-} remote=${5:-}
+[ -n "$remote" ] || exit 0
+. /run/retronet/env || exit 0
+if ip -o -4 addr show | awk -v me="$ifname" -v r="peer $remote/" '$2 != me && $2 ~ /^ppp/ && index($0, r) { f = 1 } END { exit !f }'; then
+  ip neigh replace proxy "$remote" dev "$RETRONET_RETRO_IF"
+fi
+exit 0
