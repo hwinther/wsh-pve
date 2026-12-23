@@ -12,12 +12,16 @@ export MAKEINFO=true
 HCFLAGS="-O2 -g0 -std=gnu11 -fcommon -Wno-implicit-function-declaration -Wno-int-conversion -Wno-incompatible-pointer-types -Wno-implicit-int -Wno-return-mismatch"
 HCXXFLAGS="-O2 -g0 -std=gnu++98 -fpermissive -Wno-narrowing"
 JOBS=${JOBS:-6}
+# GNU ld moves .ctors into .init_array, and the runtime linker of Solaris 2.6 to 8 ignores
+# DT_INIT_ARRAY (Solaris 9 runs it): static constructors (C++ globals, libstdc++'s own) would never
+# run. Keep them in .ctors, which crtbegin.o and crtend.o run from .init on every release.
+case $T in *-solaris2.[678]) BUX=--disable-initfini-array ;; *) BUX= ;; esac
 case "$1" in
 binutils)
   P=$W/tc/$2
   mkdir -p $B && cd $B && rm -rf binutils-2.29.1 bu && tar xf $SRC/binutils-2.29.1.tar.xz && mkdir bu && cd bu
   CFLAGS="$HCFLAGS" CXXFLAGS="$HCXXFLAGS" ../binutils-2.29.1/configure --target=$T --prefix=$P \
-    --with-sysroot=$S --disable-nls --disable-werror --disable-gdb --disable-sim > ../bu.configure.log 2>&1
+    --with-sysroot=$S --disable-nls --disable-werror --disable-gdb --disable-sim $BUX > ../bu.configure.log 2>&1
   make -j$JOBS > ../bu.make.log 2>&1 && make install > ../bu.install.log 2>&1 || exit 1
   ;;
 gcc)
@@ -45,7 +49,7 @@ if [ "$1" = native ]; then
   rm -rf $D; mkdir -p $D
   cd $B && rm -rf nbu && mkdir nbu && cd nbu
   CFLAGS="-O2" CXXFLAGS="-O2" ../binutils-2.29.1/configure --build=x86_64-pc-linux-gnu --host=$T --target=$T \
-    --prefix=$P --disable-nls --disable-werror --disable-gdb --disable-sim > ../nbu.configure.log 2>&1
+    --prefix=$P --disable-nls --disable-werror --disable-gdb --disable-sim $BUX > ../nbu.configure.log 2>&1
   make -j$JOBS > ../nbu.make.log 2>&1 && make install DESTDIR=$D > ../nbu.install.log 2>&1 || exit 1
   cd $B && rm -rf n$V && mkdir n$V && cd n$V
   CFLAGS="-O2" CXXFLAGS="-O2" CFLAGS_FOR_BUILD="$HCFLAGS" CXXFLAGS_FOR_BUILD="$HCXXFLAGS" \

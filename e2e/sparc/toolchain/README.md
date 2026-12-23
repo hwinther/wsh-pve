@@ -148,6 +148,15 @@ behind those macros, behind a `solaris2.6` or `solaris2.7` case, or behind a tes
 2.6 lacks, so the Solaris 8 and 9 builds do not change (checked below). Like Solaris 8, both have no
 TLS in the runtime linker, so they are built with `--disable-tls`.
 
+One change outside the patches applies to Solaris 8 as well: `build.sh` configures binutils for 2.6, 7
+and 8 with `--disable-initfini-array`. GNU ld otherwise moves every `.ctors` entry into
+`.init_array`, and the runtime linker of Solaris 2.6 to 8 ignores `DT_INIT_ARRAY` (Solaris 9 runs
+it). So no static constructor ran: not libstdc++'s own, not those of C++ globals, and not GCC's own
+memory pools, so the first native `cc1` for Solaris 7 crashed on the first function. With the option
+the entries stay in `.ctors`, which `crtbegin.o` and `crtend.o` run from `.init` on every release,
+and the binaries have no `DT_INIT_ARRAY`. `tests/cxx11.cc` now checks a static constructor; the
+earlier Solaris 8 toolchain fails that check on Solaris 8 (`FAIL g.v == 42`), the rebuilt one passes.
+
 What Solaris 7 needed beyond Solaris 8:
 
 - `libstdc++-v3/acinclude.m4` and `configure`: libstdc++ assumed `CLOCK_MONOTONIC` on every Solaris
@@ -196,6 +205,17 @@ What Solaris 2.6 needed on top:
 | cross `x75s8` (solaris2.8) | Solaris 8 1/01 on SS-20, OpenBIOS | the same: pass |
 | cross `x75s8` (solaris2.8) | Solaris 8 2/02 on sun4u | the same: pass |
 | native GCC 7.5.0 (`gcc-7.5.0`) | Solaris 9 9/05 on sun4u | `mkheaders` 29 s, then `hello.c` 3.1 s, the C++11 test 1 min 14 s and the C++17 test 1 min 38 s to compile; all pass |
+| cross `x75s7` (solaris2.7) | Solaris 7 3/99 on SS-20, OpenBIOS | C, C++11 and C++17, shared and static: pass |
+| cross `x75s7` (solaris2.7) | Solaris 7 3/99 on sun4u | the same: pass |
+| cross `x75s26` (solaris2.6) | Solaris 2.6 5/98 on SS-20, OpenBIOS | C, C++11 and C++17, shared and static: pass |
+| cross `x75s26` (solaris2.6) | Solaris 2.6 5/98 on sun4u | the same: pass |
+| native GCC 7.5.0 (`gcc-7.5.0-sol7`) | Solaris 7 3/99 on sun4u | `mkheaders` 8 s, then `hello.c` 2.0 s, the C++11 test 1 min 39 s and the C++17 test 1 min 55 s to compile; all pass |
+| native GCC 7.5.0 (`gcc-7.5.0-sol26`) | Solaris 2.6 5/98 on sun4u | `mkheaders` 7 s, then `hello.c` 2.0 s, the C++11 test 1 min 29 s and the C++17 test 1 min 35 s to compile; all pass |
+
+With the static constructor check added to `tests/cxx11.cc`, all of these were run again: the
+2.6 and 7 toolchains and `x75s8` as built now (`--disable-initfini-array`), and `x75` and `x55` rebuilt
+from the new patches. The Solaris 8 and 9 guests pass on SS-20 and sun4u, the earlier `x75s8` fails
+the new check.
 
 `tests/cxx17.cc` covers what GCC 5 could not give V8 code: `std::async`, `std::promise`,
 `std::packaged_task`, an exception carried through a future, and `std::exception_ptr`. In GCC 7
@@ -209,7 +229,18 @@ Limits of GCC 7.5.0:
 - Solaris 9: `std::to_string` works (GCC 7 needs only the C99 `<stdio.h>` part for it).
   `std::stoi`, `std::stod` and the other C99 `<stdlib.h>`, `<math.h>`, `<wchar.h>` and
   `<complex.h>` parts are still missing, for the same header reasons as below.
-- Solaris 8: `std::to_string` is missing too; its `<stdio.h>` fails libstdc++'s C99 check.
+- Solaris 8, 7 and 2.6: `std::to_string` is missing too; their `<stdio.h>` fails libstdc++'s C99
+  check.
+- Solaris 7 and 2.6 have no monotonic clock (`CLOCK_HIGHRES` came with Solaris 8), so
+  `steady_clock` is `CLOCK_REALTIME` there and jumps when the time is set.
+- Solaris 2.6: libstdc++ has no `wchar_t` support (no `mbstate_t`): no `wstring`, `wcout`, wide
+  streams or `codecvt`. It has no `pthread_rwlock_t` either, so `shared_mutex` and
+  `shared_timed_mutex` use libstdc++'s mutex and condition variable fallback (the C++17 test covers
+  both). Recursive mutexes (`recursive_mutex`, and C++ `once_flag` users that need them) are emulated
+  in `gthr-posix.h` with a mutex, an owner and a count, because 2.6 has no
+  `pthread_mutexattr_settype`. Programs link `-lposix4` instead of `-lrt`; g++ adds it.
+- All binaries for 2.6 and 7 run on sun4m and sun4u alike (V8 code). The tests' "static" binaries
+  link libstdc++ and libgcc statically (`-static-libstdc++ -static-libgcc`); libc stays shared.
 - `std::thread` still needs `--enable-libstdcxx-threads`, and `std::atomic` still needs `-latomic`.
 - `libstdc++fs.a` (the filesystem TS) builds, but is not tested.
 
@@ -225,6 +256,11 @@ on sun4u, with shared and static libstdc++:
 - `std::thread`, `mutex` and `condition_variable`;
 - `atomic`;
 - `chrono::steady_clock` and `sleep_for`.
+
+GCC 5.5.0 for Solaris 7 (`x55s7`) and 2.6 (`x55s26`) passed `hello.c` and the C++11 test, shared
+and static, on SS-20 and on sun4u.
+On 2.6 and 7 the 7.5.0 limits above for the clock, `wchar_t`, `pthread_rwlock_t` and recursive
+mutexes apply to 5.5.0 too.
 
 These limits apply to both GCC versions on Solaris 9 with V8 code:
 
@@ -272,3 +308,34 @@ compiles the tests, and the tests pass with the result. The toolchain tarballs o
 (`toolchains/native-gcc-{5.5.0,7.5.0}-sparc-sun-solaris2.9.tar.xz`) are the stripped ones.
 
 The test command lines must fit the Solaris tty, which takes 256 characters a line.
+
+### Native GCC 7.5.0 for Solaris 7 and 2.6
+
+```sh
+./build.sh native 7.5.0 x75s7 gcc-7.5.0-sol7 --disable-tls
+./build.sh native 7.5.0 x75s26 gcc-7.5.0-sol26 --disable-tls
+T=sparc-sun-solaris2.7 SYSROOT=$G/sysroot-sol7 V=7.5.0 DEST=/export/home \
+  ./native-test.sh n7 /mnt/os/disks/install-sol7-sun4u.raw gcc-7.5.0-sol7
+```
+
+They are built like the Solaris 9 one, from the `x75s7` and `x75s26` cross toolchains (about
+4 min each). The compilers need `libdl`, `libm`, `libc` and `librt` (Solaris 7) or `libposix4`
+(Solaris 2.6), all in the core packages. Neither release has `/bin/bash`, so `mkheaders` runs with
+`/bin/ksh` instead:
+
+```sh
+P=/opt/gcc-7.5.0-sol7
+sed s,/bin/bash,/bin/ksh, $P/libexec/gcc/sparc-sun-solaris2.7/7.5.0/install-tools/mkheaders >/tmp/mkh
+sh /tmp/mkh $P
+```
+
+The root file system of the 2.6 and 7 lab disks is too small for the toolchain, so
+`native-test.sh` copies it to `DEST` (`/export/home`). On sun4u, vold can take a minute or more to
+mount the CD, and on Solaris 7 sometimes never does, so `guest64.sh` and `native-test.sh` wait up to
+2 min for `/cdrom/cdrom0` and then mount it by hand.
+
+Both pass `native-test.sh` on sun4u (table above). The first build had no working static
+constructors and its `cc1` crashed on every function; see `--disable-initfini-array` above. The
+stripped toolchains are `toolchains/native-gcc-7.5.0-sparc-sun-solaris2.{6,7}.tar.xz` on the lab
+host, and `iso/gcc-old-solaris.iso` holds both (`gcc-7.5.0-sol7`, `gcc-7.5.0-sol26`), the test
+sources and a `README.TXT` with these steps, to mount in a guest.
