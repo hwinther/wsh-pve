@@ -5,9 +5,14 @@
 # chat dial on the pty as a Linux guest does on its serial port. This container's only other network
 # is the one it reaches the TCP listener on; everything else must go over PPP.
 # Prints TAP-style lines; exit 1 when any check fails.
+#
+#   dialup-tests.sh            everything
+#   dialup-tests.sh guests     one call and the way to a NIC guest only (the gateway with
+#                              guest_forwarding = no: FORWARDING=no)
 set -u
 GW=${GW:?} GW_UPLINK=${GW_UPLINK:?} CANARY=${CANARY:?} HOSTGW=${HOSTGW:?} FAKE=${FAKE:?} EXAMPLE_IP=${EXAMPLE_IP:?}
 MODEM_TCP=${MODEM_TCP:?} MODEM_SOCK=${MODEM_SOCK:?} POOL=${POOL:?} PAP_USER=${PAP_USER:?} PAP_PASS=${PAP_PASS:?}
+FIX_USER=${FIX_USER:?} FIX_PASS=${FIX_PASS:?} FIX_ADDR=${FIX_ADDR:?} RETROHOST=${RETROHOST:?} FORWARDING=${FORWARDING:-yes}
 UA="Mozilla/4.0 (compatible; MSIE 5.0; Windows 98)"
 n=0 failed=0
 ok()    { n=$((n+1)); echo "ok $n - $*"; }
@@ -31,21 +36,59 @@ line() {
   # shellcheck disable=SC2217 # holds the pty open, does not read it
   sleep infinity < "/tmp/$1" &
 }
-# dial <line> <number> <user> <password>: pppd dials and stays in the background once the link is
-# up (exit code 0), as a Linux guest would; the hang-up script is the one in the dial-up guide.
+# dial <line> <number> <user> <password> [pppd option]: pppd dials and stays in the background once
+# the link is up (exit code 0), as a Linux guest would; the hang-up script is the one in the dial-up
+# guide.
 dial() {
   printf '%s\n' 'ABORT BUSY' 'ABORT "NO CARRIER"' 'ABORT ERROR' 'ABORT "NO DIALTONE"' 'TIMEOUT 15' \
     '"" ATZ' "OK ATDT$2" 'CONNECT ""' > "/tmp/chat-$1"
   printf '%s\n' 'ABORT ERROR' 'TIMEOUT 5' '"" "\d\d+++\d\d\c"' 'OK ATH0' 'OK ""' > /tmp/hangup
   pppd "/tmp/$1" 115200 connect "chat -f /tmp/chat-$1" disconnect "chat -f /tmp/hangup" \
     noauth local nocrtscts noipdefault nodefaultroute usepeerdns noipv6 user "$3" password "$4" \
-    maxfail 1 lcp-echo-interval 0 linkname "$1" updetach logfile "/tmp/ppp-$1.log" >/dev/null 2>&1
+    maxfail 1 lcp-echo-interval 0 linkname "$1" updetach logfile "/tmp/ppp-$1.log" ${5:-} >/dev/null 2>&1
 }
 pid_of()  { sed -n 1p "/run/ppp-$1.pid" 2>/dev/null; }
 if_of()   { sed -n 2p "/run/ppp-$1.pid" 2>/dev/null; }
 addr_of() { ip -4 -o addr show dev "$(if_of "$1")" 2>/dev/null | awk '{print $4; exit}'; }
 peer_of() { ip -4 -o addr show dev "$(if_of "$1")" 2>/dev/null | awk '{sub("/.*", "", $6); print $6; exit}'; }
 hangup()  { local p; p=$(pid_of "$1"); [ -n "$p" ] && kill "$p" 2>/dev/null; for _ in $(seq 100); do kill -0 "$p" 2>/dev/null || { sleep 1; return 0; }; sleep 0.2; done; return 1; }
+
+# guests <line>: the way between a call and a NIC guest on the segment (RETROHOST), as
+# guest_forwarding says; and still nothing beyond the retro subnet
+guests() {
+  local if out
+  if=$(if_of "$1")
+  ip -4 route replace "$RETROHOST" dev "$if"
+  if [ "$FORWARDING" = yes ]; then
+    check "forwarding: ping from the call to the NIC guest $RETROHOST" bash -c "ping -c1 -W3 $RETROHOST >/dev/null 2>&1"
+    check "forwarding: port 80 of the NIC guest is the guest itself, not the archive proxy" \
+      has RETRONET-RETROHOST "$(curl --http0.9 -sS -m 10 "http://$RETROHOST/" 2>&1)"
+    out=$(python3 probe.py "$RETROHOST" 8000)
+    check "forwarding: the NIC guest reaches the call's address back (proxy ARP; $(tr '\n' ' ' <<<"$out"))" has PINGBACK-OK "$out"
+  else
+    check "no forwarding: no ping from the call to the NIC guest $RETROHOST" bash -c "! ping -c1 -W2 $RETROHOST >/dev/null 2>&1"
+    out=$(curl --http0.9 -sS -m 10 "http://$RETROHOST/" 2>&1)
+    check "no forwarding: port 80 of the NIC guest ends at the archive proxy, not the guest" bash -c '! grep -q RETRONET-RETROHOST <<<"$1"' _ "$out"
+    out=$(python3 probe.py "$RETROHOST" 8000)
+    check "no forwarding: other ports of the NIC guest are refused by the gateway ($(head -n1 <<<"$out"))" test "$(first "$out")" = REFUSED
+  fi
+  check "the LAN canary $CANARY is still unreachable from the call" bash -c "! ping -c1 -W2 $CANARY >/dev/null 2>&1"
+  out=$(python3 probe.py "$CANARY" 8080)
+  check "... and its port 8080 still refused by the gateway ($(head -n1 <<<"$out"))" test "$(first "$out")" = REFUSED
+}
+
+if [ "${1:-}" = guests ]; then
+  echo "# A call with guest_forwarding = $FORWARDING"
+  line A "TCP:$MODEM_TCP"
+  if dial A 5555 any any; then ok "the call is up ($(addr_of A))"; else nok "the call did not come up"; fi
+  ip -4 route replace default dev "$(if_of A)"
+  guests A
+  hangup A
+  echo "1..$n"
+  [ $failed -eq 0 ] || { echo "# $failed of $n failed"; sed 's/^/#   /' /tmp/ppp-A.log; exit 1; }
+  echo "# all $n passed"
+  exit 0
+fi
 
 echo "# The modem, without PPP"
 check "ATZ answers OK on the TCP listener ($MODEM_TCP)" at "tcp:$MODEM_TCP" send:ATZ expect:OK send:ATI3 expect:ATduck
@@ -83,6 +126,9 @@ check "HTTP/1.0 GET http://www.example.com/ (no proxy) returns the 1999 capture"
 check "proxy $GW:1990 serves the capture" has RETRONET-FIXTURE-1999 "$(curl -0 -sS -m 30 -A "$UA" -x "http://$GW:1990" http://www.example.com/ 2>&1)"
 check "telnet to any address reaches the gateway's BBS" test "$(python3 probe.py "$EXAMPLE_IP" 23 | sed 1d | wc -c)" -gt 1
 check "instant messaging (OSCAR) to any address reaches the gateway" has CONNECTED "$(python3 probe.py "$EXAMPLE_IP" 5190)"
+
+echo "# Call A: other guests"
+guests A
 
 echo "# Call A: isolation"
 check "no ping to the LAN canary $CANARY" bash -c "! ping -c1 -W2 $CANARY >/dev/null 2>&1"
@@ -140,6 +186,56 @@ check "+++ and ATH0 during a PPP call, then a new call on the same connection" \
      send:ATDT5555 expect:CONNECT absent:"NO CARRIER":3 escape expect:OK send:ATH0 expect:OK
 check "call A is still up and working" has RETRONET-FIXTURE-1999 "$(curl -0 -sS -m 30 -A "$UA" http://www.example.com/ 2>&1)"
 hangup A
+
+echo "# Logins: MS-CHAPv2 (5559), MPPE (5560), a fixed address ($FIX_USER, made with retronet-dialup)"
+line D "TCP:$MODEM_TCP"
+line E "UNIX-CONNECT:$MODEM_SOCK"
+if dial D 5559 "$FIX_USER" "wrong-password"; then
+  nok "5559 with a wrong password came up"; hangup D
+else
+  check "5559 refuses a wrong password" grep -qi "authentication failed" /tmp/ppp-D.log
+fi
+if dial D 5559 "$FIX_USER" "$FIX_PASS"; then
+  ok "call D on 5559 (MS-CHAPv2) is up ($(if_of D))"
+else
+  nok "call D on 5559 did not come up"; sed 's/^/#   /' /tmp/ppp-D.log
+fi
+check "call D authenticated with MS-CHAPv2" grep -q "CHAP authentication succeeded" /tmp/ppp-D.log
+check "call D has its login's fixed address $FIX_ADDR ($(addr_of D))" test "$(addr_of D)" = "$FIX_ADDR"
+ip -4 route replace default dev "$(if_of D)"
+check "call D reaches the web" has RETRONET-FIXTURE-1999 "$(curl -0 -sS -m 30 -A "$UA" http://www.example.com/ 2>&1)"
+[ "$FORWARDING" = yes ] && guests D
+if dial E 5560 "$PAP_USER" "$PAP_PASS"; then
+  nok "5560 came up without MPPE"; hangup E
+else
+  check "5560 refuses a caller that does not encrypt" grep -qi "LCP terminated by peer" /tmp/ppp-E.log
+fi
+if dial E 5560 "$PAP_USER" "$PAP_PASS" require-mppe-128; then
+  ok "call E on 5560 (MS-CHAPv2 and MPPE) is up ($(if_of E))"
+else
+  nok "call E on 5560 did not come up"; sed 's/^/#   /' /tmp/ppp-E.log
+fi
+check "call E is encrypted (MPPE 128-bit)" grep -q "MPPE 128-bit" /tmp/ppp-E.log
+check "call E has an address from the pool ($(addr_of E))" in_pool "$(addr_of E)"
+check "call E hangs up" hangup E
+echo "# The fixed-address login in a second call at the same time"
+line F "TCP:$MODEM_TCP"
+dial F 5557 "$FIX_USER" "$FIX_PASS"
+p=$(pid_of F)
+gone=no
+# (the hang-up script runs first: up to about 10 s)
+for _ in $(seq 150); do { [ -z "$p" ] || ! kill -0 "$p" 2>/dev/null; } && { gone=yes; break; }; sleep 0.2; done
+check "the second call with $FIX_USER is hung up by the gateway" test $gone = yes
+ip -4 route replace default dev "$(if_of D)"
+check "call D is still up and working" has RETRONET-FIXTURE-1999 "$(curl -0 -sS -m 30 -A "$UA" http://www.example.com/ 2>&1)"
+if [ "$FORWARDING" = yes ]; then
+  out=$(python3 probe.py "$RETROHOST" 8000)
+  check "... and the NIC guest still reaches call D (its proxy ARP entry stayed)" has PINGBACK-OK "$out"
+fi
+check "call D hangs up" hangup D
+check "... and $FIX_USER dials again at once, on 5557 (PAP)" dial D 5557 "$FIX_USER" "$FIX_PASS"
+check "... with the same address ($(addr_of D))" test "$(addr_of D)" = "$FIX_ADDR"
+hangup D
 
 echo "1..$n"
 [ $failed -eq 0 ] || { echo "# $failed of $n failed"; for f in /tmp/ppp-*.log; do echo "# $f"; sed 's/^/#   /' "$f"; done; exit 1; }
