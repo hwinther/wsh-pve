@@ -7,6 +7,8 @@ set -euo pipefail
 MODEM_DIR=${WSH_RETRONET_MODEM_DIR:-/run/wsh-retro/modem}
 ENV_DIR=${WSH_RETRONET_ENV_DIR:-/etc/wsh-retro}
 TMPFILES=${WSH_RETRONET_TMPFILES:-/etc/tmpfiles.d/wsh-retronet.conf}
+# qemu-server's serial port module; the wsh-pve one knows socket,modemctl=1
+QS_SERIAL=${WSH_RETRONET_QS_SERIAL:-/usr/share/perl5/PVE/QemuServer/Serial.pm}
 UNIT=wsh-retronet-modem
 STATE_MP=/var/lib/retronet
 
@@ -30,7 +32,7 @@ usage: wsh-retronet create CTID --template VOLID --bridge BRIDGE --address CIDR 
          --modem                dial-up: the modem's directory and /dev/ppp (see `modem`)
          --start                start the container afterwards
        wsh-retronet modem CTID          share the modem's directory and /dev/ppp with a gateway
-       wsh-retronet line VMID [--serial serialN] [--tcp HOST:PORT]
+       wsh-retronet line VMID [--serial serialN] [--tcp HOST:PORT] [--no-modemctl]
                                         relay a VM's serial port to the modem
        wsh-retronet unline VMID         stop and remove a VM's relay
        wsh-retronet status              what the node has, the gateways and the lines
@@ -205,14 +207,19 @@ cmd_create() {
 	fi
 }
 
+# Does qemu-server take "socket,modemctl=1" (the guest's DTR hangs up the line)? The wsh-pve
+# qemu-server does; stock qemu-server takes "socket" only.
+has_modemctl() { [ -f "$QS_SERIAL" ] && grep -q modemctl "$QS_SERIAL"; }
+
 cmd_line() {
-	local vmid=${1:-} serial=serial0 tcp="" conf cur vga envfile
-	is_id "$vmid" || die "usage: wsh-retronet line VMID [--serial serialN] [--tcp HOST:PORT]"
+	local vmid=${1:-} serial=serial0 tcp="" modemctl=1 conf cur vga envfile want
+	is_id "$vmid" || die "usage: wsh-retronet line VMID [--serial serialN] [--tcp HOST:PORT] [--no-modemctl]"
 	shift
 	while [ $# -gt 0 ]; do
 		case $1 in
 		--serial) serial=${2:?}; shift ;;
 		--tcp) tcp=${2:?}; shift ;;
+		--no-modemctl) modemctl=0 ;;
 		*) die "unknown option $1" ;;
 		esac
 		shift
@@ -226,11 +233,19 @@ cmd_line() {
 	if [ "${vga%%,*}" = "$serial" ]; then
 		die "VM $vmid uses $serial as its console (vga: $vga); give the modem another port (--serial)"
 	fi
-	if [ -z "$cur" ]; then
-		qm set "$vmid" "--$serial" socket
-		say "VM $vmid: $serial socket (the VM sees the new port at its next start)"
-	elif [ "$cur" != socket ]; then
-		die "VM $vmid has $serial: $cur; the relay needs $serial: socket"
+	case $cur in
+	'' | socket | socket,*) ;;
+	*) die "VM $vmid has $serial: $cur; the relay needs $serial: socket" ;;
+	esac
+	if [ "$modemctl" = 1 ] && ! has_modemctl; then
+		modemctl=0
+		say "note: this qemu-server has no modemctl; a terminal call stays up after the guest hangs up (type +++ and ATH first)"
+	fi
+	want=socket
+	[ "$modemctl" = 0 ] || want=socket,modemctl=1
+	if [ "$cur" != "$want" ]; then
+		qm set "$vmid" "--$serial" "$want"
+		say "VM $vmid: $serial $want (the VM sees it at its next start)"
 	fi
 	[ -n "$tcp" ] || [ -n "$(modem_ct)" ] ||
 		say "note: no gateway container on this node has $MODEM_DIR (wsh-retronet modem CTID); the line waits for it"

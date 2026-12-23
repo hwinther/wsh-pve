@@ -99,11 +99,20 @@ modem = yes in its settings.
 .TP
 .B line \fIVMID\fP
 Relay the VM's serial port to the modem: give the VM
-.B serial0: socket
-if the port is unset (the VM sees it at its next start), and enable and start
+.B serial0: socket,modemctl=1
+if the port is unset or a plain socket (the VM sees it at its next start), and enable and start
 .BR wsh\-retronet\-modem@\fIVMID\fP.service ,
-a socat between /var/run/qemu\-server/\fIVMID\fP.serial0 and /run/wsh\-retro/modem/modem.sock. The
-guest dials 5555.
+which runs /usr/lib/wsh\-retronet/modem\-relay between /var/run/qemu\-server/\fIVMID\fP.serial0 and
+/run/wsh\-retro/modem/modem.sock: it calls the modem when the guest sends its first byte, and ends
+the call when QEMU closes the port. The guest dials 5555. With modemctl=1 the guest dropping DTR
+(a terminal program's hang-up) makes QEMU close the port, so the modem's call ends too; it needs the
+WSH qemu\-server and pve\-qemu\-kvm, and without them
+.B line
+sets a plain
+.B socket
+and says so.
+.B \-\-no\-modemctl
+keeps a plain socket.
 .B \-\-serial
 picks another port (needed when the VM's console is serial0);
 .B \-\-tcp

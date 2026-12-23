@@ -121,6 +121,44 @@ Modem" on COM1 and Dial-Up Networking's defaults were enough):
   encryption" (or dial 5559 and 5560 for those).
 - TCP/IP only. slirp never answers NetBEUI or IPX/SPX, and the connection stalls on them.
 
+## Serial port options
+
+With the WSH `qemu-server` and `pve-qemu-kvm`, `serialN` takes two more values besides a host
+device (`/dev/ttyS0`) and `socket`:
+
+- **`socket,modemctl=1`** lets the guest's modem control lines drive the socket, as a modem line
+  would. When the guest drops DTR (a terminal program's hang-up), QEMU closes the connection; DCD
+  is on while a program is connected. A program that connects while DTR is low waits for the guest.
+  The retro net's relay uses it to end a terminal call when the guest hangs up. With the setup on
+  this page, atduck holds the socket: after a hang-up it has to connect again, which atduck does not
+  do by itself, so keep a plain `socket` here.
+- **`bbs`** gives the guest's terminal program a command line instead of a modem: at `AT` it answers
+  `OK`, and `ATDT bbs` opens a `lemu>` prompt with file transfer to and from a folder on the node
+  (ZMODEM `sz`/`rz`, YMODEM, XMODEM, Kermit). It comes from LEMU. Options:
+  `bbs[,dir=<storage>][,net=1][,baud=1][,rtscts=0|1][,xonxoff=1]`.
+
+```sh
+qm set 102 --serial1 socket,modemctl=1
+qm set 103 --serial0 bbs,dir=local                   # files in /var/lib/vz/bbs/103
+```
+
+What the `bbs` options do, and the safe defaults:
+
+- **`dir`** is a storage, not a path. The folder is `bbs/<vmid>` under that storage's path (a
+  directory, NFS, CIFS or CephFS storage), made with mode 0700 when the VM starts; a storage without
+  a path, or a disabled one, is refused. Without `dir` the file commands have no folder. Users other
+  than root need `Datastore.AllocateSpace` on the storage, as well as `VM.Config.HWType` on the VM.
+  The commands cannot leave the folder.
+- **`net`** is off unless set. With `net=1` the guest can `telnet` and `ATDT host:port` out, and those
+  connections come from the node itself: outside the VM's network and firewall, and outside the retro
+  net's egress filter. Only root may set it.
+- **`ssh-keys`** is never offered: it would let the guest use the node root's SSH keys, and the
+  WSH `pve-qemu-kvm` is built without libssh, so there is no `ssh` command at all.
+- **`baud=1`** sends at the speed the guest set on the port, as a real line would; `rtscts` (on by
+  default) and `xonxoff` are the flow control.
+- A VM with `bbs,dir=` on a local storage counts as having a local resource for migration; on a
+  shared storage, and without `dir`, it migrates.
+
 ## What to expect
 
 At 115200, on a busy host: about 11–14 kB/s down and 20 kB/s up, and 3–6 ms round trip through

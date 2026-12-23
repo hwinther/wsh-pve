@@ -2,17 +2,21 @@
 # /init of the tiny dial-up guest (Debian kernel, busybox, pppd): dial the gateway's modem on COM1
 # (ttyS0), check the call, fetch a page, hang up, power off. Lines starting with "GUEST:" are the
 # results; the console is COM2 (ttyS1). Parameters on the kernel command line: dial.num= dial.url=
-# dial.expect= dial.pool= (the dial-up addresses, comma separated) dial.gw=
+# dial.expect= dial.pool= (the dial-up addresses, comma separated) dial.gw=, and for a terminal call
+# after the PPP call dial.bbs= (a BBS number) dial.banner= (a word of its banner, no "-": chat reads
+# that as a sub-expect): dial, read the banner, close
+# the port (which drops DTR), then dial "AT" again on a new open, as a terminal program would.
 /bin/busybox --install -s /bin
 export PATH=/sbin:/bin
 mount -t proc proc /proc; mount -t sysfs sys /sys; mount -t devtmpfs dev /dev
 mkdir -p /dev/pts; mount -t devpts devpts /dev/pts; mount -t tmpfs tmp /tmp
 for m in slhc ppp_generic ppp_async bsd_comp ppp_deflate; do insmod /lib/modules/$m.ko; done
 ip link set lo up
-NUM=5555 URL='' EXPECT='' POOL='' GW=''
+NUM=5555 URL='' EXPECT='' POOL='' GW='' BBS='' BANNER=''
 for a in $(cat /proc/cmdline); do case $a in
   dial.num=*) NUM=${a#*=} ;; dial.url=*) URL=${a#*=} ;; dial.expect=*) EXPECT=${a#*=} ;;
   dial.pool=*) POOL=$(echo ${a#*=} | tr , ' ') ;; dial.gw=*) GW=${a#*=} ;;
+  dial.bbs=*) BBS=${a#*=} ;; dial.banner=*) BANNER=${a#*=} ;;
 esac; done
 cat > /etc/ppp/chat <<C
 ABORT BUSY
@@ -50,6 +54,25 @@ if [ $rc = 0 ]; then
   fi
   killall pppd
   n=0; while pidof pppd >/dev/null && [ $n -lt 40 ]; do sleep 0.5; n=$((n+1)); done
+fi
+if [ -n "$BBS" ]; then
+  # A terminal call: the port is opened (DTR up), the BBS dialled, and the port closed again, which
+  # drops DTR (hupcl). The next open must find the modem in command mode, not still in the BBS.
+  printf '%s\n' 'ABORT "NO CARRIER"' 'ABORT ERROR' 'ABORT "NO DIALTONE"' 'TIMEOUT 20' \
+    '"" ATZ' "OK ATDT$BBS" 'CONNECT ""' "$BANNER" '' > /tmp/bbs.chat
+  printf '%s\n' 'TIMEOUT 10' '"" AT' 'OK ""' > /tmp/at.chat
+  exec 3<>/dev/ttyS0
+  stty -F /dev/ttyS0 115200 raw -echo clocal hupcl
+  if chat -s -v -f /tmp/bbs.chat <&3 >&3 2>/tmp/chat.log; then echo "GUEST: BBS CONNECTED"; else echo "GUEST: BBS FAILED"; fi
+  sed 's/^/GUEST: chat: /' /tmp/chat.log
+  exec 3>&-
+  echo "GUEST: BBS HUNG UP (port closed)"
+  sleep 3
+  exec 3<>/dev/ttyS0
+  stty -F /dev/ttyS0 115200 raw -echo clocal hupcl
+  if chat -s -v -f /tmp/at.chat <&3 >&3 2>/tmp/chat.log; then echo "GUEST: BBS REDIAL OK"; else echo "GUEST: BBS REDIAL FAILED"; fi
+  sed 's/^/GUEST: chat: /' /tmp/chat.log
+  exec 3>&-
 fi
 echo "GUEST: DONE"
 poweroff -f
