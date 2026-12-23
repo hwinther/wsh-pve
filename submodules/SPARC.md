@@ -330,6 +330,9 @@ maintains the patches.
 | `0425-hw-display-ffb-window-IDs-through-the-WID-plane-mask` | At standard resolution, XE 11 writes window IDs through the WID plane mask instead of the X plane mask, also through `sfb8`'s X lane, so a CDE frame that had been under an OpenGL window gets its own ID back. Test Xsun's two-pass repaint. | ours | not proposed yet (could go upstream with the FFB model) |
 | `0426-hw-audio-cs4231-ebus-play-a-buffer-loaded-after-an-u` | On the Ultra 5/10's ebus engines a playback buffer loaded after the codec had played everything it had (a TC answered late, no next buffer loaded) waited for the next audio callback, and its TC came when it had played from there. Solaris 10's mixer, which then loads one 5.7 ms buffer per TC, locked at one buffer per 10 ms callback: 57% of the time with an even 100 Hz chop until the stream ended. Such a buffer now plays from its load, as on the real engine (it fetches as soon as it gets an address, the codec in underrun plays what arrives), and its TC is due when it has played; it is read from memory at the next callback or at that TC, not in the register write (NetBSD fills a block after loading its address). A TC that is due is raised before a playback register write is applied. Trace `cs4231_ebus_resume`; nothing new migrated ("Late TC answers on sun4u's CS4231") | ours, on our cs4231-ebus (0331) | not in QEMU (changes our own device) |
 | `0427-tests-qtest-test-a-late-TC-answer-on-the-sun4u-CS423` | `sun4u-cs4231-test` case `late-tc`: after one TC answered 12 ms late, one 5 ms buffer loaded 1 ms after each TC must raise its TC 5 ms after its load (8 ms or more without 0424), the buffers are filled after their address is written and all of them, nothing older, is in the wav file (320 stale samples for a model that reads the buffer in the register write), and the stream ends with PUR. 7/7 pass; `late-tc` fails without 0424 | ours | not in QEMU |
+| `0430-hw-audio-cs4231-no-gap-when-the-next-buffer-is-taken` | A buffer loaded while the codec still played the one before restarted the codec's clock if the model took it after the codec got to it, and cs4231-ebus takes it in a QEMU timer (its TC timer) that the host runs late: every late timer left a gap that long, on every 5.7 ms buffer of Solaris 10's mixer. The codec now keeps its clock when it starts again while it still had samples to play, and makes up for up to 2 ms (`CS4231_LATE_NS`) of a late take; beyond that it goes on from now less 2 ms, so the next TC is still a buffer's time away (making up for all of a 5.6 ms stall raised two TCs in a row and Solaris went over to one buffer per TC for good). Applies to the APC on sun4m too. Trace `cs4231_play_late` ("Late QEMU timers on the CS4231") | ours, on our codec core (0322) | not in QEMU (our own device code) |
+| `0431-hw-audio-cs4231-ebus-a-late-TC-timer-does-not-delay-` | The engine keeps how late it raised the last playback TC; a buffer loaded after the codec ran dry plays from its load less that lateness (up to 2 ms, not before the codec ran dry): when the driver would have loaded it had the TC come on time. `cs4231_codec_play_resume()` takes the start. Trace `cs4231_ebus_resume` gets the lateness; not migrated | ours, on our cs4231-ebus (0331) | not in QEMU |
+| `0432-tests-qtest-test-late-TC-timers-on-the-sun4u-CS4231` | `sun4u-cs4231-test` case `late-timer`: TC timers run late by stopping the VM 1 ms before the TC with the virtual clock going on. 1 ms late with the next buffer loaded: the buffer after ends 10 ms after the first TC (11 ms without 0430); 6 ms late: the next TC at 24 ms, still due (at once without the 2 ms limit); 1 ms late after the codec ran dry: the next TC at 29 ms (30 ms without 0431); all six buffers in the wav file. 8/8 pass; `sun4m-cs4231-test` 30/30 | ours | not in QEMU |
 
 The ESCC, cg3, SunOS idle, `%fsr` (0026) and CS4231 sound (0028-0029) patches are by Antoni Sawicki, from [LEMU](https://github.com/tenox7/lemu), a QEMU
 fork for vintage machines (GPLv2, like QEMU). LEMU states that its code won't be sent to QEMU, so we
@@ -3501,6 +3504,71 @@ interval and then 5 ms per buffer, 12 buffers in 59 ms.
 earlier that the real engine's fetch would give; a driver answering within that slack plays without a
 gap on the chip and with one of its latency here. The resumed state is not migrated (such a buffer
 starts at the next callback after a migration, as before 0426).
+
+### Late QEMU timers on the CS4231 (pve-qemu `wsh/0430`-`0432`, 2026-12-23)
+
+After 0426 the owner's Solaris 10 VM (D-Bus audio, streamed to a remote client) played Tidal Lock
+with `-n` at about 13,000 of its 16,000 samples a second, with no underrun in the driver, and small
+drops could be heard. The trace on the lab runner shows two states a Solaris 10 stream is in:
+
+- **Two buffers loaded** (the mixer answers each TC within a buffer, 5.7 ms): the buffer that follows
+  is taken when the codec gets to it, in the engine's TC timer. The codec restarted its clock at that
+  take, so every timer the host ran late left a gap that long: 0.16 ms per buffer on average on the
+  runner (p99 2.2 ms, up to 8 ms), 97.5-98.8% of the time played.
+- **One buffer loaded** (after one TC answered later than a buffer; the mixer loads one buffer per
+  TC and never gets its second back): each buffer is loaded after the codec ran dry and plays from
+  the load, 0426's resume. It loses the TC timer's lateness (0.04-0.12 ms on average) plus the
+  driver's answer time (0.23-0.48 ms on average): 90.9-94.4% played.
+
+Which state a run ends up in is chance: on main 2 of 10 full-CPU runs went over to one buffer, and all
+six at half CPU (one after 18%).
+The audio backend is not in this: the model's clock is `QEMU_CLOCK_VIRTUAL` and the TCs (the
+device's `play.samples`) never wait for the backend; a backend only adds work to the host, which
+makes the timers later. A busy host (a D-Bus display and audio listener, a stream encoder, a slower
+CPU) gives both states more to lose; 81% is about 1.3 ms lost a buffer.
+
+**The fix.** On the chip the engine has fetched the next buffer before the codec gets to it, and the
+TC comes on time; the model's timers are an artefact of the host.
+
+- 0430: a codec that starts again while it still had samples to play keeps its clock: what it is
+  given then follows on, however late it is taken, up to 2 ms (`CS4231_LATE_NS`). Beyond that it goes
+  on from now less 2 ms. Making up for all of it was tried first: a 5.6 ms stall then raised two TCs
+  in a row, and the mixer went over to one buffer for good (7 of 7 runs of that build, 94.6-95.5%).
+- 0431: a buffer loaded in answer to a TC raised late, after the codec ran dry, plays from its load
+  less that lateness (up to 2 ms), when the driver would have loaded it had the TC come on time.
+- 0432: qtest `late-timer` runs TC timers late by stopping the VM with the virtual clock going on.
+
+**Lab** (Solaris 10 under OpenBoot, FFB 1920x1200 with `hires-3d`, CDE, the #799 lab disk with
+`-snapshot`, Tidal Lock from `tidal-lock-src-4.iso` with `-w -s` and no restart; WAV backend unless
+said; played = buffer time over real time from the `cs4231_ebus_tc` trace with `-msg timestamp=on`;
+the main and fixed VMs ran side by side; half CPU = each container held at 50% of a core):
+
+| Run | main | 0430-0432 |
+| --- | --- | --- |
+| full CPU, two buffers | 97.5-98.8% (72.8-73.9 s for the 72 s) | 99.7-99.8% (72.2 s) |
+| full CPU, one buffer | 93.2-94.0% | 98.4% (went over after 71%) |
+| half CPU (all one buffer) | 90.9-94.4% | 87.3-95.5% |
+| D-Bus audio with a listener, two buffers | 97.5-97.6% (5 runs) | 99.7% (2 runs) |
+| D-Bus audio with a listener, one buffer | 93.6-94.9% (2 runs) | 94.1-96.5% (5 runs) |
+| D-Bus, mean of 7 runs | 96.6% | 96.5% |
+
+Main went over to one buffer in 2 of 10 WAV runs and 2 of 7 D-Bus runs at full CPU, the fix in 1 of 6
+and 5 of 7, the fix without the 2 ms limit in 7 of 7 WAV runs. Of the fix's six changes over, five
+came from the guest answering a TC 7-52 ms late, which loses the second buffer on main too; one
+came from the limit: a take 4 ms late made the next TC come 3.8 ms after it, and the guest, held up
+by the same stall, answered 4.4 ms after it. A smaller limit (1 ms) would leave the driver more of
+the buffer and make up less (75% of the lateness on WAV, 49% on D-Bus, against 90% and 75%); which
+is better needs more runs than these.
+
+The D-Bus runs had `-audiodev dbus` with `-display dbus,p2p=yes` and a lab client registered as an
+audio out listener taking every `Write` (12.7 MB a run); no video client and no encoder, so the host
+load of the owner's streaming set-up is not reproduced.
+
+**Not done.** In the one-buffer state the driver's own answer time is still lost on every buffer.
+The chip has slack there that the model hasn't: its TC comes when the engine has fetched the last
+burst, a FIFO's worth (16 samples in the codec, up to a 64-byte burst in the engine, 0.3-0.7 ms at
+48 kHz stereo) before the codec has played it. Modelling that changes the TC time of every driver
+(NetBSD fills a block after loading its address) and needs the drain checks of all guests again.
 
 ### SS-10 and SS-20
 
