@@ -92733,13 +92733,12 @@ index 0000000..3496e70
 +     }
 diff --git a/debian/patches/wsh/0590-hw-audio-cs4231-the-output-mixer-the-digital-loopbac.patch b/debian/patches/wsh/0590-hw-audio-cs4231-the-output-mixer-the-digital-loopbac.patch
 new file mode 100644
-index 0000000..52c2b2d
+index 0000000..fa75daf
 --- /dev/null
 +++ b/debian/patches/wsh/0590-hw-audio-cs4231-the-output-mixer-the-digital-loopbac.patch
-@@ -0,0 +1,815 @@
+@@ -0,0 +1,814 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] hw/audio/cs4231: the output mixer, the digital loopback and the mixed record source
-+
 +
 +The codec's internal paths were not modelled: the fourth record source
 +(I0/I1 bits 7-6 = 3, the post-mixed DAC output) recorded the audiodev's
@@ -94081,13 +94080,12 @@ index 0000000..e49be5c
 +     if (obp_file) {
 diff --git a/debian/patches/wsh/0592-hw-audio-sun-dbri-the-CS4215-s-monitor-path.patch b/debian/patches/wsh/0592-hw-audio-sun-dbri-the-CS4215-s-monitor-path.patch
 new file mode 100644
-index 0000000..6b5ea00
+index 0000000..846a0c8
 --- /dev/null
 +++ b/debian/patches/wsh/0592-hw-audio-sun-dbri-the-CS4215-s-monitor-path.patch
-@@ -0,0 +1,643 @@
+@@ -0,0 +1,642 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] hw/audio/sun-dbri: the CS4215's monitor path
-+
 +
 +The high nibble of data slot 8 (MA) sets how much of the codec's input,
 +after the input select and gain, is mixed into what it plays: 0 to 84
@@ -94730,13 +94728,12 @@ index 0000000..6b5ea00
 + sun_dbri_cdp(uint32_t pipe, uint32_t desc, uint32_t last) "CDP pipe %u (current 0x%08x, last 0x%08x)"
 diff --git a/debian/patches/wsh/0593-tests-qtest-test-the-DBRI-codec-s-monitor-path.patch b/debian/patches/wsh/0593-tests-qtest-test-the-DBRI-codec-s-monitor-path.patch
 new file mode 100644
-index 0000000..f63a0fd
+index 0000000..c11ad76
 --- /dev/null
 +++ b/debian/patches/wsh/0593-tests-qtest-test-the-DBRI-codec-s-monitor-path.patch
-@@ -0,0 +1,246 @@
+@@ -0,0 +1,245 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] tests/qtest: test the DBRI codec's monitor path
-+
 +
 +sun4m-dbri-test gets monitor (SS-10 and SS-20): 100 ms of a steady u-law
 +value through a transmit pipe into a wav file, with MA at 3 and at 15
