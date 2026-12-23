@@ -258,8 +258,8 @@ sun4u's `kernel-fb` also drives the Creator3D in the UPA slot (`-vga ffb`) with 
 the keyboard and mouse are the Sun ones on two su ports of the EBus, as on an Ultra 10 with the card
 (`-machine sun-keyboard=on`, Linux's `sunkbd` and `sermouse` on `sunsu`'s serio ports). `fbtest`
 needs wisp's Linux patch for the driver's frame buffer size (`linux-patches/0002`) and pve-qemu
-`wsh/0600` (a byte at a time through the card's 24-bit view); `framebuffer.py` skips the `ffb`
-display on a QEMU without 0600. fbDOOM maps `/dev/fb0`, where Linux's `ffb` puts its 8-bit view
+`wsh/0416` (a byte at a time through the card's 24-bit view); `framebuffer.py` skips the `ffb`
+display on a QEMU without 0416. fbDOOM maps `/dev/fb0`, where Linux's `ffb` puts its 8-bit view
 of the red channel, so it stays on the standard VGA. Details: `e2e/wisp/README.md`, "The
 Creator3D".
 

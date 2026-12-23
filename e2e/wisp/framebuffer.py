@@ -48,7 +48,7 @@ def display_args(display, arch=None):
 
 def ffb_takes_bytes(firmware=None):
     """Whether this QEMU's Creator3D takes a byte written through its 24-bit view (dfb24), as Linux's
-    write() on /dev/fb0 stores (pve-qemu wsh/0600): without it the guest hangs in its first write().
+    write() on /dev/fb0 stores (pve-qemu wsh/0416): without it the guest hangs in its first write().
     Asked of the device itself through qtest, so a published package from before the patch is
     skipped rather than failed."""
     pixel, dfb24 = 0x1fc03000000, 0x1fc02000000
@@ -297,7 +297,7 @@ def main():
                 continue
             if display == "ffb" and not ffb_takes_bytes(os.getenv("WISP_FIRMWARE")):
                 print(f"{arch}/{display}: skipped, this QEMU's FFB takes no byte through dfb24 "
-                      "(pve-qemu wsh/0600)", flush=True)
+                      "(pve-qemu wsh/0416)", flush=True)
                 continue
             try:
                 asyncio.run(boot(arch, display, args.output.resolve(), args.timeout))

@@ -2,9 +2,12 @@
 # usage: guest64.sh NAME DISK "TC..." [extra lab --var ...]: boot a copy of a sun4u Solaris DISK with the
 # test CD (iso/gcctest.iso, vold mounts it at /cdrom/cdrom0) and run each toolchain's tests.
 G=${G:-/mnt/runs/gcc}; N=$1; D=$2; TCS=$3; shift 3
+# Wait for vold to mount the CD and link /cdrom/cdrom0 (up to 2 min; it can be slow), else mount it by
+# hand: on Solaris 7 on sun4u vold sometimes never mounts it (secondary IDE master, c0t2d0)
+CDMOUNT='for i in 1 2 3 4 5 6 7 8 9 10 11 12; do [ -d /cdrom/cdrom0 ] || sleep 10; done; [ -d /cdrom/cdrom0 ] || { mkdir -p /cdrom/cdrom0; mount -F hsfs -o ro /dev/dsk/c0t2d0s0 /cdrom/cdrom0; }'
 rm -rf $G/runs/$N; mkdir -p $G/runs/$N $G/guest
 cp --sparse=always $D $G/guest/$N.raw
-FIRST=${TCS%% *}; C="uname -a ;; sleep 10; ls /cdrom/cdrom0"; E="sun4u ;; $FIRST"
+FIRST=${TCS%% *}; C="uname -a ;; $CDMOUNT ;; ls /cdrom/cdrom0"; E="sun4u ;; ;; $FIRST"
 for TC in $TCS; do
   C="$C ;; /cdrom/cdrom0/$TC/hello ;; /cdrom/cdrom0/$TC/cxx11-dyn ;; /cdrom/cdrom0/$TC/cxx11-static"
   E="$E ;; hello C sqrt2=1.414214 ;; RESULT PASS ;; RESULT PASS"

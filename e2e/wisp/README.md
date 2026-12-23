@@ -405,14 +405,14 @@ fixes were needed:
   length and the 24-bit view's address. The driver's `mmap()` is its own and unchanged: offset 0
   is its 8-bit view of the red channel, so fbDOOM, which maps `/dev/fb0`, stays on the standard
   VGA (`wisp-fb.yml` passes `--display std` on sun4u).
-- pve-qemu `wsh/0600`: `fb_io_write()` stores a byte at a time (`sbus_memcpy_toio()`), and the
+- pve-qemu `wsh/0416`: `fb_io_write()` stores a byte at a time (`sbus_memcpy_toio()`), and the
   model's dfb24 took whole words only: the first `write()` hung on a bus error taken again and
   again. `framebuffer.py` first asks the card through qtest whether a byte written to dfb24
   reaches the pixel (`ffb_takes_bytes()`), and skips the `ffb` case with a line saying so when it
-  doesn't: the published package before 0600, which the push runs of `wisp-boot.yml` use.
+  doesn't: the published package before 0416, which the push runs of `wisp-boot.yml` use.
 
-Tested (2026-12-23, pve-qemu with the series to `wsh/0397` and 0600-0601, and again with PR #800's
-`wsh/0398`-`0401` under them; the published openbios-sparc64 and `QEMU,ffb.bin`): every pixel of the
+Tested (2026-12-23, pve-qemu with the series to `wsh/0397` and 0416-0417, and again with PR #800's
+FFB patches under them; the published openbios-sparc64 and `QEMU,ffb.bin`): every pixel of the
 colour bars and of the Mandelbrot set passed (1,036,800 each), `mandel fb` took 1.1 s, keys 30, 48,
 28 and 1 from the Sun keyboard, the Sun mouse's buttons and direction; sun4u's `std` display passed
 with the same kernel.
