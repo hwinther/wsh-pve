@@ -127,7 +127,9 @@ jobs:
       superseded: ${{ steps.take3dfx.outputs.superseded }}
 
     steps:
-      - name: Checkout
+      # Keeps WORKFLOW_TOKEN in .git/config: "Build and push" pushes the changelog commit to the
+      # branch with it. Nothing in this job uploads the checkout (only build/ and the extras report).
+      - name: Checkout # zizmor: ignore[artipacked] the changelog push to the branch needs the credential
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           token: ${{ secrets.WORKFLOW_TOKEN }}
@@ -220,15 +222,15 @@ jobs:
         env:
           PACKAGE: ${{ inputs.package }}
         run: |
-          git config user.name "${{ github.actor }}"
-          git config user.email "${{ github.actor }}@users.noreply.github.com"
+          git config user.name "$GITHUB_ACTOR"
+          git config user.email "${GITHUB_ACTOR}@users.noreply.github.com"
 
           sed -i -e 's|git@github.com:|https://github.com/|' .gitmodules # switch from ssh to https because we don't have ssh keys in the pipeline
-          git submodule update --init submodules/${{ inputs.package }}
+          git submodule update --init "submodules/${PACKAGE}"
 
-          if [ -f submodules/${{ inputs.package }}.changelog.patch ]; then
-            pushd submodules/${{ inputs.package }}
-            patch -p1 -u --no-backup-if-mismatch --reject-file=/dev/null -i ../${{ inputs.package }}.changelog.patch || rm ../${{ inputs.package }}.changelog.patch
+          if [ -f "submodules/${PACKAGE}.changelog.patch" ]; then
+            pushd "submodules/${PACKAGE}"
+            patch -p1 -u --no-backup-if-mismatch --reject-file=/dev/null -i "../${PACKAGE}.changelog.patch" || rm "../${PACKAGE}.changelog.patch"
             popd
           fi
 
@@ -238,20 +240,20 @@ jobs:
           # For pve-qemu the Makefile's pve-qemu target writes the shipped entry the same way.
           WSH_CHANGELOG_ENTRIES=$(scripts/wsh-changelog-entries.sh "$PACKAGE")
           printf '%s\n' "$WSH_CHANGELOG_ENTRIES" > "$RUNNER_TEMP/wsh-changes.txt"
-          GIT_AUTHOR=$(git log -1 --pretty=format:%an -- submodules/${{ inputs.package }}.patch)
-          GIT_EMAIL=$(git log -1 --pretty=format:%ae -- submodules/${{ inputs.package }}.patch)
+          GIT_AUTHOR=$(git log -1 --pretty=format:%an -- "submodules/${PACKAGE}.patch")
+          GIT_EMAIL=$(git log -1 --pretty=format:%ae -- "submodules/${PACKAGE}.patch")
           docker run --rm \
             -v .:/src \
-            -w /src/submodules/${{ inputs.package }} \
+            -w "/src/submodules/${PACKAGE}" \
             -e DEBEMAIL="$GIT_EMAIL" \
             -e DEBFULLNAME="$GIT_AUTHOR" \
             -e WSH_CHANGELOG_ENTRIES="$WSH_CHANGELOG_ENTRIES" \
             ghcr.io/hwinther/wsh-pve/pve-build:13 \
             bash /src/scripts/wsh-changelog-dch.sh trixie
           echo -e "\n\n\n\n*********************************\n\nChangelog entries related to WSH:\n\n"
-          grep -A4 "\+wsh" submodules/${{ inputs.package }}/debian/changelog
+          grep -A4 "\+wsh" "submodules/${PACKAGE}/debian/changelog"
           echo -e "\n\n*********************************\n\n\n\n"
-          WSH_VERSION=$(grep "\+wsh" submodules/${{ inputs.package }}/debian/changelog | head -1 | sed -E "s/^.*\(([0-9a-z\.\+\-]+)\).*$/\1/; s/\+/\-/")
+          WSH_VERSION=$(grep "\+wsh" "submodules/${PACKAGE}/debian/changelog" | head -1 | sed -E "s/^.*\(([0-9a-z\.\+\-]+)\).*$/\1/; s/\+/\-/")
           echo "WSH_VERSION=$WSH_VERSION"
           echo "WSH_VERSION=$WSH_VERSION" >> $GITHUB_ENV
           echo "::endgroup::"
@@ -267,7 +269,7 @@ jobs:
                 exit
               }
             }
-          ' submodules/${{ inputs.package }}/debian/changelog)
+          ' "submodules/${PACKAGE}/debian/changelog")
           [ -z "$PROXMOX_CHANGELOG" ] && PROXMOX_CHANGELOG="(upstream changelog not found)"
           echo "PROXMOX_CHANGELOG<<PROXMOX_END" >> $GITHUB_ENV
           echo "$PROXMOX_CHANGELOG" >> $GITHUB_ENV
@@ -278,7 +280,7 @@ jobs:
 
           # For the 3dfx-enabled pve-qemu bundle, record the qemu-3dfx revision so users
           # can pair the host binary with the correct guest driver release.
-          if [ "${{ inputs.package }}" = "pve-qemu" ]; then
+          if [ "$PACKAGE" = "pve-qemu" ]; then
             QEMU3DFX_SHA=$(git rev-parse HEAD:submodules/qemu-3dfx)
             QEMU3DFX_SHORT=${QEMU3DFX_SHA:0:7}
             QEMU3DFX_NOTE="Bundled with the 3dfx/Mesa passthrough patch from qemu-3dfx ${QEMU3DFX_SHORT}. For 3D acceleration in Windows 9x/2000/ME guests, install the matching drivers from the qemu-3dfx-drivers-${QEMU3DFX_SHORT} release; the guest driver revision must match the host binary."
@@ -289,8 +291,8 @@ jobs:
             PROXMOX_CHANGELOG_ONELINE=$(echo "${PROXMOX_CHANGELOG_ONELINE} | ${QEMU3DFX_NOTE}" | head -c 480)
           fi
 
-          tag_wsh_version=ghcr.io/hwinther/wsh-pve/${{ inputs.package }}:$WSH_VERSION
-          tag_latest=ghcr.io/hwinther/wsh-pve/${{ inputs.package }}:latest
+          tag_wsh_version="ghcr.io/hwinther/wsh-pve/${PACKAGE}:$WSH_VERSION"
+          tag_latest="ghcr.io/hwinther/wsh-pve/${PACKAGE}:latest"
 
           # The log is also the build log excerpt of the optional-extras report (pve-qemu). For
           # pve-qemu these are pve-qemu-bundle's targets except pve-qemu-3dfx, which build-3dfx ran
@@ -320,18 +322,18 @@ jobs:
           ls -la build/*
           buildPath=$(realpath build)
           echo "Building and pushing with org.opencontainers.image.description from upstream changelog"
-          podman build . -f submodules/${{ inputs.package }}.Dockerfile -v $buildPath:/build \
+          podman build . -f "submodules/${PACKAGE}.Dockerfile" -v "$buildPath:/build" \
             --build-arg "IMAGE_DESCRIPTION=Proxmox upstream: $PROXMOX_CHANGELOG_ONELINE" \
-            -t $tag_wsh_version -t $tag_latest
-          podman push $tag_wsh_version
-          podman push $tag_latest
+            -t "$tag_wsh_version" -t "$tag_latest"
+          podman push "$tag_wsh_version"
+          podman push "$tag_latest"
 
           git pull
-          pushd submodules/${{ inputs.package }}
-          git diff -p -U10 debian/changelog > ../${{ inputs.package }}.changelog.patch
+          pushd "submodules/${PACKAGE}"
+          git diff -p -U10 debian/changelog > "../${PACKAGE}.changelog.patch"
           popd
-          git add submodules/${{ inputs.package }}.changelog.patch
-          git commit -m "Update changelog for ${{ inputs.package }} ($WSH_VERSION)"
+          git add "submodules/${PACKAGE}.changelog.patch"
+          git commit -m "Update changelog for ${PACKAGE} ($WSH_VERSION)"
           # When one change touches two packages, their jobs push a changelog commit to main at
           # about the same time and the later push is rejected. The commits touch different files,
           # so put this one on top of the new main and try again.
@@ -388,6 +390,7 @@ jobs:
         if: steps.take3dfx.outputs.superseded != 'true'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PACKAGE: ${{ inputs.package }}
           WSH_VERSION: ${{ env.WSH_VERSION }}
           PROXMOX_CHANGELOG: ${{ env.PROXMOX_CHANGELOG }}
           QEMU3DFX_NOTE: ${{ env.QEMU3DFX_NOTE }}
@@ -412,10 +415,10 @@ jobs:
             exit 1
           fi
 
-          RELEASE_TAG="${{ inputs.package }}-${WSH_VERSION/+/-}"
+          RELEASE_TAG="${PACKAGE}-${WSH_VERSION/+/-}"
           echo "Creating release with tag: $RELEASE_TAG"
 
-          RELEASE_NOTES="Release of ${{ inputs.package }} version $WSH_VERSION"
+          RELEASE_NOTES="Release of ${PACKAGE} version $WSH_VERSION"
 
           # The changelog entry's lines (scripts/wsh-changelog-entries.sh, saved by Build and push);
           # GitHub links the (#N) at their ends
@@ -453,7 +456,7 @@ jobs:
           fi
 
           gh release create "$RELEASE_TAG" \
-            --title "${{ inputs.package }} v$WSH_VERSION" \
+            --title "${PACKAGE} v$WSH_VERSION" \
             --notes "$RELEASE_NOTES" \
             "$DEB_FILE"
 

@@ -168,7 +168,7 @@ index cdf222a2..53092695 100644
  	qemu/RNGEdit.js					\
  	qemu/SSHKey.js					\
 diff --git a/www/manager6/Parser.js b/www/manager6/Parser.js
-index 36df8e9d..ab605518 100644
+index 36df8e9d..38540d34 100644
 --- a/www/manager6/Parser.js
 +++ b/www/manager6/Parser.js
 @@ -117,7 +117,7 @@ Ext.define('PVE.Parser', {
@@ -176,7 +176,7 @@ index 36df8e9d..ab605518 100644
                  if (
                      (match_res = p.match(
 -                        /^(ne2k_pci|e1000e?|e1000-82540em|e1000-82544gc|e1000-82545em|vmxnet3|rtl8139|pcnet|virtio|ne2k_isa|i82551|i82557b|i82559er)(=([0-9a-f]{2}(:[0-9a-f]{2}){5}))?$/i,
-+                        /^(lance|sunhme|ne2k_pci|e1000e?|e1000-82540em|e1000-82544gc|e1000-82545em|vmxnet3|rtl8139|pcnet|virtio|ne2k_isa|i82551|i82557b|i82559er)(=([0-9a-f]{2}(:[0-9a-f]{2}){5}))?$/i,
++                        /^(lance|sunhme|vnet|ne2k_pci|e1000e?|e1000-82540em|e1000-82544gc|e1000-82545em|vmxnet3|rtl8139|pcnet|virtio|ne2k_isa|i82551|i82557b|i82559er)(=([0-9a-f]{2}(:[0-9a-f]{2}){5}))?$/i,
                      )) !== null
                  ) {
                      res.model = match_res[1].toLowerCase();
@@ -1647,7 +1647,7 @@ index 00000000..d1e092f2
 +    },
 +});
 diff --git a/www/manager6/qemu/Architecture.js b/www/manager6/qemu/Architecture.js
-index b8412b6f..36d842dc 100644
+index b8412b6f..2338cb7f 100644
 --- a/www/manager6/qemu/Architecture.js
 +++ b/www/manager6/qemu/Architecture.js
 @@ -10,6 +10,8 @@ Ext.define('PVE.qemu.Architecture', {
@@ -1674,7 +1674,7 @@ index b8412b6f..36d842dc 100644
      },
  
      defaultProcessorModel: {
-@@ -32,11 +42,300 @@ Ext.define('PVE.qemu.Architecture', {
+@@ -32,11 +42,318 @@ Ext.define('PVE.qemu.Architecture', {
      defaultMachines: {
          x86_64: 'pc',
          aarch64: 'virt',
@@ -1805,6 +1805,24 @@ index b8412b6f..36d842dc 100644
 +    // the device category of the sun4v-ldom machine: its own buses, NIC models, displays and firmware
 +    // in the per-architecture lists below
 +    ldomCategory: 'sparc64:sun4v-ldom',
++
++    // What sun4v-ldom doesn't have (submodules/SPARC.md, "sun4v-ldom in the web UI"): the Hardware
++    // view's Add menu items it hides (qemu-server refuses USB, PCI, RNG, Virtiofs and cloud-init
++    // there: no PCI, USB or ISA bus), and the Options rows it hides. ldomIgnoredOptions have no
++    // effect on the machine (no boot letter: the firmware boots `disk`; no tablet, KVM, SMBIOS,
++    // SPICE or saved state) and are hidden whatever their value; qemu-server refuses the values
++    // that matter of ldomRefusedOptions (CPU or memory hotplug, ACPI off, an RTC moved, the x86
++    // features), so they are hidden only while unset (a set one stays, to be removed).
++    ldomHiddenHardware: ['addUsb', 'addPci', 'addRng', 'addVirtiofs', 'addCloudinitDrive'],
++    ldomIgnoredOptions: [
++        'boot',
++        'tablet',
++        'kvm',
++        'smbios1',
++        'spice_enhancements',
++        'vmstatestorage',
++    ],
++    ldomRefusedOptions: ['hotplug', 'acpi', 'localtime', 'startdate', 'amd-sev', 'intel-tdx'],
 +
 +    // true for a sparc64 VM with machine sun4v-ldom; machine as in the config ('sun4v-ldom',
 +    // 'type=sun4v-ldom,...', a snapshot's 'sun4v-ldom+pve0') or the selector's value
@@ -1975,7 +1993,7 @@ index b8412b6f..36d842dc 100644
      },
  
      allowedScsiHw: {
-@@ -50,21 +349,65 @@ Ext.define('PVE.qemu.Architecture', {
+@@ -50,21 +367,69 @@ Ext.define('PVE.qemu.Architecture', {
              'pvscsi',
          ],
          aarch64: ['virtio-scsi-pci', 'virtio-scsi-single'],
@@ -1989,6 +2007,10 @@ index b8412b6f..36d842dc 100644
 +        aarch64: ['__default__', 'virt'],
 +        sparc: ['__default__', 'SS-10', 'SS-20', 'SS-600MP', 'LX'], // __default__ is SS-5
 +        sparc64: ['__default__', 'sun', 'sun4v-ldom'],
++        // an existing sparc64 VM keeps its machine family: qemu-server refuses a change between
++        // sun4u and sun4v-ldom (their disks, NICs, displays, firmware and CPUs differ)
++        'sparc64:sun4u': ['__default__', 'sun'],
++        'sparc64:sun4v-ldom': ['sun4v-ldom'],
      },
  
      allowedBusses: {
@@ -2042,7 +2064,7 @@ index b8412b6f..36d842dc 100644
      },
  
      allowedTPMVersions: {
-@@ -79,6 +422,10 @@ Ext.define('PVE.qemu.Architecture', {
+@@ -79,6 +444,10 @@ Ext.define('PVE.qemu.Architecture', {
                  return gettext('x86 (64-bit)');
              case 'aarch64':
                  return gettext('ARM (64-bit)');
@@ -2053,7 +2075,7 @@ index b8412b6f..36d842dc 100644
              default:
                  return Proxmox.Utils.unknownText;
          }
-@@ -103,9 +450,51 @@ Ext.define('PVE.qemu.Architecture', {
+@@ -103,9 +472,51 @@ Ext.define('PVE.qemu.Architecture', {
      },
  
      // returns if the given architecture is the native host architecture of the given nodename
@@ -2233,6 +2255,30 @@ index 22e511a2..c17a227a 100644
                  nodename: me.nodename,
              });
              items.push(me.bussel);
+diff --git a/www/manager6/qemu/Config.js b/www/manager6/qemu/Config.js
+index 842d35de..bef638b9 100644
+--- a/www/manager6/qemu/Config.js
++++ b/www/manager6/qemu/Config.js
+@@ -188,6 +188,7 @@ Ext.define('PVE.qemu.Config', {
+                     },
+                     {
+                         text: gettext('Hibernate'),
++                        itemId: 'hibernate',
+                         disabled: !caps.vms['VM.PowerMgmt'],
+                         confirmMsg: PVE.Utils.formatGuestTaskConfirmation(
+                             'qmsuspend',
+@@ -504,6 +505,11 @@ Ext.define('PVE.qemu.Config', {
+             startBtn.setDisabled(!caps.vms['VM.PowerMgmt'] || template || guest_running);
+ 
+             shutdownBtn.setDisabled(!caps.vms['VM.PowerMgmt'] || status !== 'running');
++            // sparc64's sun4v-ldom can't save its state: no hibernation (qemu-server refuses it)
++            let runningMachine = s.data.get('running-machine')?.data.value ?? '';
++            shutdownBtn.menu
++                .down('#hibernate')
++                .setHidden(/^sun4v-ldom(\+pve\d+)?$/.test(runningMachine));
+             me.down('#removeBtn').setDisabled(!caps.vms['VM.Allocate'] || status !== 'stopped');
+             consoleBtn.setDisabled(template);
+ 
 diff --git a/www/manager6/qemu/CreateWizard.js b/www/manager6/qemu/CreateWizard.js
 index 5eb784c4..8de0d64f 100644
 --- a/www/manager6/qemu/CreateWizard.js
@@ -2801,7 +2847,7 @@ index 00000000..39eb1788
 +    },
 +});
 diff --git a/www/manager6/qemu/HDEdit.js b/www/manager6/qemu/HDEdit.js
-index 33411cdd..a920485a 100644
+index 33411cdd..51017c51 100644
 --- a/www/manager6/qemu/HDEdit.js
 +++ b/www/manager6/qemu/HDEdit.js
 @@ -18,6 +18,11 @@ Ext.define('PVE.qemu.HDInputPanel', {
@@ -2858,8 +2904,53 @@ index 33411cdd..a920485a 100644
                        },
                  renderer: PVE.Utils.render_scsihw,
                  submitValue: false,
+@@ -312,10 +329,16 @@ Ext.define('PVE.qemu.HDInputPanel', {
+                 fieldLabel: gettext('Cache'),
+             },
+             {
++                // (sun4v-ldom: neither discard nor an IO thread reach its virtual disks, nor SSD
++                // emulation below)
+                 xtype: 'proxmoxcheckbox',
+                 fieldLabel: gettext('Discard'),
+                 reference: 'discard',
+                 name: 'discard',
++                bind: {
++                    hidden: '{isLdom}',
++                    disabled: '{isLdom}',
++                },
+             },
+             {
+                 xtype: 'proxmoxcheckbox',
+@@ -325,12 +348,14 @@ Ext.define('PVE.qemu.HDInputPanel', {
+                 bind:
+                     me.insideWizard || me.isCreate
+                         ? {
+-                              disabled: '{!isVirtIO && !isSCSI}',
++                              hidden: '{isLdom}',
++                              disabled: '{isLdom || (!isVirtIO && !isSCSI)}',
+                               // Checkbox.setValue handles Arrays in a different way, therefore cast to bool
+-                              value: '{!!isVirtIO || (isSCSI && isSCSISingle)}',
++                              value: '{!isLdom && (!!isVirtIO || (isSCSI && isSCSISingle))}',
+                           }
+                         : {
+-                              disabled: '{!isVirtIO && !isSCSI}',
++                              hidden: '{isLdom}',
++                              disabled: '{isLdom || (!isVirtIO && !isSCSI)}',
+                           },
+             },
+         );
+@@ -342,7 +367,8 @@ Ext.define('PVE.qemu.HDInputPanel', {
+                 name: 'ssd',
+                 clearOnDisable: true,
+                 bind: {
+-                    disabled: '{isVirtIO}',
++                    hidden: '{isLdom}',
++                    disabled: '{isVirtIO || isLdom}',
+                 },
+             },
+             {
 diff --git a/www/manager6/qemu/HardwareView.js b/www/manager6/qemu/HardwareView.js
-index fdb1802c..ad403b8c 100644
+index fdb1802c..628f4840 100644
 --- a/www/manager6/qemu/HardwareView.js
 +++ b/www/manager6/qemu/HardwareView.js
 @@ -65,6 +65,13 @@ Ext.define('PVE.qemu.HardwareView', {
@@ -2938,7 +3029,7 @@ index fdb1802c..ad403b8c 100644
          for (let i = 0; i < PVE.Utils.hardware_counts.usb; i++) {
              let confid = 'usb' + i.toString();
              rows[confid] = {
-@@ -743,15 +787,37 @@ Ext.define('PVE.qemu.HardwareView', {
+@@ -743,15 +787,41 @@ Ext.define('PVE.qemu.HardwareView', {
              me.down('#addUsb').setDisabled(noVMConfigHWTypePerm || isAtUsbLimit());
              me.down('#addPci').setDisabled(noVMConfigHWTypePerm || isAtLimit('hostpci'));
              me.down('#addAudio').setDisabled(noVMConfigHWTypePerm || isAtLimit('audio'));
@@ -2974,11 +3065,15 @@ index fdb1802c..ad403b8c 100644
              me.down('#addCloudinitDrive').setDisabled(
                  noVMConfigCDROMPerm || noVMConfigCloudinitPerm || hasCloudInit,
              );
++            // sun4v-ldom has no PCI, USB or ISA bus and no cloud-init (qemu-server refuses them)
++            for (const item of PVE.qemu.Architecture.ldomHiddenHardware) {
++                me.down(`#${item}`).setHidden(isLdom());
++            }
 +            me.down('#addFloppy').setDisabled(noVMConfigCDROMPerm || isAtLimit('floppy'));
  
              if (!rec) {
                  remove_btn.disable();
-@@ -775,6 +841,7 @@ Ext.define('PVE.qemu.HardwareView', {
+@@ -775,6 +845,7 @@ Ext.define('PVE.qemu.HardwareView', {
              const isDisk = isUnusedDisk || isUsedDisk;
              const isEfi = key === 'efidisk0';
              const tpmMoveable = key === 'tpmstate0' && !isRunning;
@@ -2986,7 +3081,7 @@ index fdb1802c..ad403b8c 100644
  
              let cannotDelete = deleted || row.never_delete;
              cannotDelete ||= isCDRom && !cdromCap;
-@@ -800,10 +867,10 @@ Ext.define('PVE.qemu.HardwareView', {
+@@ -800,10 +871,10 @@ Ext.define('PVE.qemu.HardwareView', {
  
              edit_btn.setDisabled(
                  deleted ||
@@ -3001,7 +3096,7 @@ index fdb1802c..ad403b8c 100644
              );
  
              edit_btn.setText(
-@@ -811,9 +878,12 @@ Ext.define('PVE.qemu.HardwareView', {
+@@ -811,9 +882,12 @@ Ext.define('PVE.qemu.HardwareView', {
              );
  
              diskaction_btn.setDisabled(
@@ -3016,7 +3111,7 @@ index fdb1802c..ad403b8c 100644
              resize_menuitem.setDisabled(pending || !isUsedDisk);
  
              revert_btn.setDisabled(!pending);
-@@ -864,6 +934,13 @@ Ext.define('PVE.qemu.HardwareView', {
+@@ -864,6 +938,13 @@ Ext.define('PVE.qemu.HardwareView', {
                                  disabled: !caps.vms['VM.Config.CDROM'],
                                  handler: editorFactory('CDEdit'),
                              },
@@ -3030,7 +3125,7 @@ index fdb1802c..ad403b8c 100644
                              {
                                  text: gettext('Network Device'),
                                  itemId: 'addNet',
-@@ -885,6 +962,14 @@ Ext.define('PVE.qemu.HardwareView', {
+@@ -885,6 +966,14 @@ Ext.define('PVE.qemu.HardwareView', {
                                          ),
                                      })(),
                              },
@@ -3046,19 +3141,27 @@ index fdb1802c..ad403b8c 100644
                                  text: gettext('USB Device'),
                                  itemId: 'addUsb',
 diff --git a/www/manager6/qemu/MachineEdit.js b/www/manager6/qemu/MachineEdit.js
-index cd759703..891fefce 100644
+index cd759703..c7a10b05 100644
 --- a/www/manager6/qemu/MachineEdit.js
 +++ b/www/manager6/qemu/MachineEdit.js
-@@ -9,6 +9,8 @@ Ext.define('PVE.qemu.MachineInputPanel', {
+@@ -9,6 +9,16 @@ Ext.define('PVE.qemu.MachineInputPanel', {
          },
          formulas: {
              q35: (get) => get('type') === 'q35',
 +            sparc32: (get) => get('arch') === 'sparc',
 +            x86: (get) => !get('arch') || get('arch') === 'x86_64',
++            // a sparc64 VM keeps its machine family (sun4u or sun4v-ldom): qemu-server refuses
++            // the change, their devices differ
++            machineCategory: (get) =>
++                get('arch') === 'sparc64'
++                    ? get('ldomVm')
++                        ? PVE.qemu.Architecture.ldomCategory
++                        : 'sparc64:sun4u'
++                    : get('arch'),
          },
      },
  
-@@ -51,7 +53,18 @@ Ext.define('PVE.qemu.MachineInputPanel', {
+@@ -51,7 +61,18 @@ Ext.define('PVE.qemu.MachineInputPanel', {
              if (defaultMachine === 'pc') {
                  defaultMachine = 'i440fx'; // the default in the backend is 'pc' which means 'i440fx' for the qemu machinetype
              }
@@ -3078,7 +3181,7 @@ index cd759703..891fefce 100644
              let store = me.lookup('version').getStore();
              store.clearFilter();
              store.addFilter((val) => val.data.id === 'latest' || val.data.type === type);
-@@ -72,7 +85,14 @@ Ext.define('PVE.qemu.MachineInputPanel', {
+@@ -72,7 +93,14 @@ Ext.define('PVE.qemu.MachineInputPanel', {
          // arch is a hidden field used only for the machine-default lookup; do not submit it.
          let arch = values.arch;
          delete values.arch;
@@ -3094,7 +3197,7 @@ index cd759703..891fefce 100644
              delete values.delete;
              values.machine = PVE.qemu.Architecture.defaultMachines[arch];
          }
-@@ -80,8 +100,13 @@ Ext.define('PVE.qemu.MachineInputPanel', {
+@@ -80,8 +108,13 @@ Ext.define('PVE.qemu.MachineInputPanel', {
              values.machine = values.version;
              delete values.delete;
          }
@@ -3109,7 +3212,7 @@ index cd759703..891fefce 100644
              return values;
          }
          let ret = {};
-@@ -91,6 +116,7 @@ Ext.define('PVE.qemu.MachineInputPanel', {
+@@ -91,6 +124,7 @@ Ext.define('PVE.qemu.MachineInputPanel', {
  
      setValues: function (values) {
          let me = this;
@@ -3117,7 +3220,7 @@ index cd759703..891fefce 100644
  
          let machineConf = PVE.Parser.parsePropertyString(values.machine, 'type');
          values.machine = machineConf.type;
-@@ -116,15 +142,45 @@ Ext.define('PVE.qemu.MachineInputPanel', {
+@@ -116,15 +150,47 @@ Ext.define('PVE.qemu.MachineInputPanel', {
          }
  
          values.viommu = machineConf.viommu || '__default__';
@@ -3130,7 +3233,9 @@ index cd759703..891fefce 100644
 -        if (values.machine !== '__default__' && values.machine !== 'q35') {
 +        // sparc32: SS-5 (the default), SS-10, SS-20, SS-600MP or LX, without versions; sparc64's
 +        // sun4v-ldom (a logical domain, PVE.qemu.Architecture.sparc64LdomProfile) has none either
-+        if (PVE.qemu.Architecture.isSparc64Ldom(values.arch, values.machine)) {
++        let ldomVm = PVE.qemu.Architecture.isSparc64Ldom(values.arch, values.machine);
++        me.getViewModel().set('ldomVm', ldomVm);
++        if (ldomVm) {
 +            values.machine = PVE.qemu.Architecture.sparc64LdomProfile.machine;
 +        } else if (values.arch === 'sparc') {
 +            values.machine = values.machine.replace(/\+pve\d+$/, '');
@@ -3165,7 +3270,16 @@ index cd759703..891fefce 100644
          this.callParent(arguments);
          this.getController().setVersionFilter(values.machine);
          this.getController().setArch(values.arch);
-@@ -240,6 +296,54 @@ Ext.define('PVE.qemu.MachineInputPanel', {
+@@ -139,7 +205,7 @@ Ext.define('PVE.qemu.MachineInputPanel', {
+             value: '__default__',
+             bind: {
+                 value: '{type}',
+-                category: '{arch}',
++                category: '{machineCategory}',
+             },
+         },
+         {
+@@ -240,6 +306,54 @@ Ext.define('PVE.qemu.MachineInputPanel', {
                  disabled: '{q35}',
              },
          },
@@ -3221,10 +3335,10 @@ index cd759703..891fefce 100644
  });
  
 diff --git a/www/manager6/qemu/MemoryEdit.js b/www/manager6/qemu/MemoryEdit.js
-index 0f6bd656..19891905 100644
+index 0f6bd656..5b743956 100644
 --- a/www/manager6/qemu/MemoryEdit.js
 +++ b/www/manager6/qemu/MemoryEdit.js
-@@ -16,6 +16,48 @@ Ext.define('PVE.qemu.MemoryInputPanel', {
+@@ -16,6 +16,55 @@ Ext.define('PVE.qemu.MemoryInputPanel', {
              },
          },
  
@@ -3268,12 +3382,19 @@ index 0f6bd656..19891905 100644
 +                memory.setValue(sparc.preset);
 +            }
 +            me.sparcPreset = sparc?.preset;
++            let vm = me.getViewModel();
++            me.getView().setBalloonHidden(
++                PVE.qemu.Architecture.isSparc64Ldom(
++                    vm.get('current.architecture'),
++                    vm.get('current.machine'),
++                ),
++            );
 +        },
 +
          setMemory: function () {
              let me = this;
              let view = me.getView(),
-@@ -23,15 +65,38 @@ Ext.define('PVE.qemu.MemoryInputPanel', {
+@@ -23,15 +72,52 @@ Ext.define('PVE.qemu.MemoryInputPanel', {
              if (view.insideWizard) {
                  let memory = view.down('pveMemoryField[name=memory]');
                  // NOTE: we only set memory but that then sets balloon in its change handler
@@ -3310,10 +3431,24 @@ index 0f6bd656..19891905 100644
 +        memory.validate();
 +    },
 +
++    // sun4v-ldom has no balloon device (qemu-server refuses balloon there): no ballooning fields;
++    // the minimum memory then follows the memory and is left out of the config
++    setBalloonHidden: function (hidden) {
++        let me = this;
++        for (const name of ['balloon', 'shares', 'ballooning']) {
++            me.down(`field[name=${name}]`)?.setHidden(hidden);
++        }
++        let ballooning = me.down('field[name=ballooning]');
++        if (hidden && ballooning?.getValue()) {
++            let memory = me.down('field[name=memory]');
++            me.down('field[name=balloon]')?.setValue(memory.getValue());
++        }
++    },
++
      onGetValues: function (values) {
          let res = {};
  
-@@ -219,6 +284,14 @@ Ext.define('PVE.qemu.MemoryEdit', {
+@@ -219,6 +305,15 @@ Ext.define('PVE.qemu.MemoryEdit', {
                  };
  
                  ipanel.setValues(values);
@@ -3325,6 +3460,7 @@ index 0f6bd656..19891905 100644
 +                if (sparc) {
 +                    ipanel.setMaxMemory(sparc.max, sparc.sizes);
 +                }
++                ipanel.setBalloonHidden(PVE.qemu.Architecture.isSparc64Ldom(arch, machine));
              },
          });
      },
@@ -3356,10 +3492,55 @@ index f6b35121..266cbc83 100644
                  ostype: vm.get('current.ostype'),
              };
 diff --git a/www/manager6/qemu/NetworkEdit.js b/www/manager6/qemu/NetworkEdit.js
-index 9f992d1d..e36834aa 100644
+index 9f992d1d..c728d8f9 100644
 --- a/www/manager6/qemu/NetworkEdit.js
 +++ b/www/manager6/qemu/NetworkEdit.js
-@@ -162,7 +162,9 @@ Ext.define('PVE.qemu.NetworkInputPanel', {
+@@ -40,7 +40,10 @@ Ext.define('PVE.qemu.NetworkInputPanel', {
+             mtu: '',
+         },
+         formulas: {
+-            isVirtio: (get) => get('networkModel') === 'virtio',
++            // the MTU reaches VirtIO and sun4v-ldom's virtual network device (vnet); vnet has
++            // no multiqueue
++            hasMtu: (get) => ['virtio', 'vnet'].includes(get('networkModel')),
++            isVnet: (get) => get('networkModel') === 'vnet',
+             showMtuHint: (get) => get('mtu') === 1,
+         },
+     },
+@@ -110,19 +113,28 @@ Ext.define('PVE.qemu.NetworkInputPanel', {
+                 name: 'mtu',
+                 fieldLabel: 'MTU',
+                 bind: {
+-                    disabled: '{!isVirtio}',
++                    disabled: '{!hasMtu}',
+                     value: '{mtu}',
+                 },
+                 emptyText: gettext('Same as bridge'),
+                 minValue: 1,
+                 maxValue: 65520,
+                 allowBlank: true,
+-                validator: (val) =>
+-                    val === '' || val >= 576 || val === '1'
++                validator: function (val) {
++                    // sun4v-ldom's virtual network device takes 1500 to 9000 (qemu-server checks)
++                    if (this.lookupViewModel()?.get('isVnet')) {
++                        return val === '' || val === '1' || (val >= 1500 && val <= 9000)
++                            ? true
++                            : gettext(
++                                  'The virtual network device takes an MTU of 1500 to 9000, or 1 to inherit the MTU from the underlying bridge.',
++                              );
++                    }
++                    return val === '' || val >= 576 || val === '1'
+                         ? true
+                         : gettext(
+                               'MTU needs to be >= 576 or 1 to inherit the MTU from the underlying bridge.',
+-                          ),
++                          );
++                },
+             },
+         ];
+ 
+@@ -162,7 +174,9 @@ Ext.define('PVE.qemu.NetworkInputPanel', {
                  xtype: 'pveNetworkCardSelector',
                  name: 'model',
                  fieldLabel: gettext('Model'),
@@ -3370,7 +3551,18 @@ index 9f992d1d..e36834aa 100644
                  value: PVE.qemu.OSDefaults.getDefaults().networkCard,
                  allowBlank: false,
              },
-@@ -245,6 +247,15 @@ Ext.define('PVE.qemu.NetworkEdit', {
+@@ -194,6 +208,10 @@ Ext.define('PVE.qemu.NetworkInputPanel', {
+                 maxValue: 64,
+                 value: '',
+                 allowBlank: true,
++                bind: {
++                    hidden: '{isVnet}',
++                    disabled: '{isVnet}',
++                },
+             },
+         ];
+         me.advancedColumnB = [
+@@ -245,6 +263,15 @@ Ext.define('PVE.qemu.NetworkEdit', {
              success: function (response, options) {
                  var i, confid;
                  me.vmconfig = response.result.data;
@@ -3386,7 +3578,7 @@ index 9f992d1d..e36834aa 100644
                  if (!me.isCreate) {
                      let value = me.vmconfig[me.confid];
                      let network = PVE.Parser.parseQemuNetwork(me.confid, value);
-@@ -268,7 +279,10 @@ Ext.define('PVE.qemu.NetworkEdit', {
+@@ -268,7 +295,10 @@ Ext.define('PVE.qemu.NetworkEdit', {
                          me.vmconfig.arch,
                          me.nodename,
                      );
@@ -3600,14 +3792,14 @@ index 556ad4c3..d11c0b21 100644
              }
          },
 diff --git a/www/manager6/qemu/Options.js b/www/manager6/qemu/Options.js
-index fa0dac3a..a02073f1 100644
+index fa0dac3a..336d8f77 100644
 --- a/www/manager6/qemu/Options.js
 +++ b/www/manager6/qemu/Options.js
 @@ -403,6 +403,13 @@ Ext.define('PVE.qemu.Options', {
              hookscript: {
                  header: gettext('Hookscript'),
              },
-+            // not shown, read for the guest agent row (no agent on sun4v-ldom)
++            // not shown, read for the rows a SPARC machine has no use for
 +            arch: {
 +                visible: false,
 +            },
@@ -3617,14 +3809,15 @@ index fa0dac3a..a02073f1 100644
          };
  
          var baseurl = 'nodes/' + nodename + '/qemu/' + vmid + '/config';
-@@ -455,7 +462,19 @@ Ext.define('PVE.qemu.Options', {
+@@ -455,7 +462,43 @@ Ext.define('PVE.qemu.Options', {
          me.on('destroy', () => me.rstore.stopUpdate());
          me.on('deactivate', () => me.rstore.stopUpdate());
  
-+        // sun4v-ldom has no guest agent (qemu-server refuses it): no editor for it there
-+        let agentEditor = rows.agent.editor;
-+
-         me.mon(me.getStore(), 'datachanged', function () {
+-        me.mon(me.getStore(), 'datachanged', function () {
++        // Rows a SPARC machine has no use for: no SPARC machine has a guest agent, and sun4v-ldom
++        // ignores or refuses more (PVE.qemu.Architecture.ldomIgnoredOptions, ldomRefusedOptions).
++        // A refused option that is set stays shown, so that it can be removed.
++        me.mon(me.getStore(), 'datachanged', function (store) {
 +            let arch = PVE.qemu.Architecture.getGuestArchitecture(
 +                me.getObjectValue('arch', undefined, true),
 +                nodename,
@@ -3633,12 +3826,36 @@ index fa0dac3a..a02073f1 100644
 +                arch,
 +                me.getObjectValue('machine', undefined, true),
 +            );
-+            rows.agent.editor = ldom ? undefined : agentEditor;
++            // the store gives an option that isn't set its row's defaultValue
++            let unset = (key) =>
++                [false, true].every((pending) => {
++                    let value = me.getObjectValue(key, undefined, pending);
++                    return value === undefined || value === rows[key].defaultValue;
++                });
++            let hidden = {
++                agent: !!arch?.startsWith('sparc') && unset('agent'),
++            };
++            for (const key of PVE.qemu.Architecture.ldomIgnoredOptions) {
++                hidden[key] = ldom;
++            }
++            for (const key of PVE.qemu.Architecture.ldomRefusedOptions) {
++                hidden[key] = ldom && unset(key);
++            }
++            let changed = false;
++            for (const [key, hide] of Object.entries(hidden)) {
++                if ((rows[key].visible === false) !== hide) {
++                    rows[key].visible = !hide;
++                    changed = true;
++                }
++            }
++            if (changed) {
++                store.filter(); // re-applies the grid's row filter (rows[key].visible)
++            }
              set_button_status();
          });
      },
 diff --git a/www/manager6/qemu/ProcessorEdit.js b/www/manager6/qemu/ProcessorEdit.js
-index bc8e4723..04dad150 100644
+index bc8e4723..87416a64 100644
 --- a/www/manager6/qemu/ProcessorEdit.js
 +++ b/www/manager6/qemu/ProcessorEdit.js
 @@ -23,11 +23,19 @@ Ext.define('PVE.qemu.ProcessorInputPanel', {
@@ -3662,7 +3879,7 @@ index bc8e4723..04dad150 100644
          },
      },
  
-@@ -115,6 +123,115 @@ Ext.define('PVE.qemu.ProcessorInputPanel', {
+@@ -115,6 +123,118 @@ Ext.define('PVE.qemu.ProcessorInputPanel', {
          me.arch = arch;
          me.lookup('cputype').setArch(arch);
          me.lookup('cpuFlags').setArch(arch);
@@ -3736,6 +3953,9 @@ index bc8e4723..04dad150 100644
 +        for (const ref of ['cputype', 'cpuFlags', 'vcpus']) {
 +            me.lookup(ref)?.setDisabled(sparc);
 +        }
++        // sun4v-ldom has no NUMA (QEMU refuses -numa there, and so does qemu-server)
++        me.lookup('numa')?.setHidden(ldom);
++        me.lookup('numa')?.setDisabled(ldom);
 +        me.lookup('sparc32Hint')?.setHidden(!(arch === 'sparc' && oneCpu));
 +        let smpHint = me.lookup('sparc32SmpHint');
 +        if (smpHint) {
@@ -3778,7 +3998,7 @@ index bc8e4723..04dad150 100644
      },
  
      setKvm: function (kvm) {
-@@ -129,10 +246,14 @@ Ext.define('PVE.qemu.ProcessorInputPanel', {
+@@ -129,10 +249,14 @@ Ext.define('PVE.qemu.ProcessorInputPanel', {
          {
              xtype: 'proxmoxintegerfield',
              name: 'sockets',
@@ -3793,7 +4013,7 @@ index bc8e4723..04dad150 100644
              bind: {
                  value: '{socketCount}',
              },
-@@ -140,11 +261,15 @@ Ext.define('PVE.qemu.ProcessorInputPanel', {
+@@ -140,11 +264,15 @@ Ext.define('PVE.qemu.ProcessorInputPanel', {
          {
              xtype: 'proxmoxintegerfield',
              name: 'cores',
@@ -3809,7 +4029,7 @@ index bc8e4723..04dad150 100644
              bind: {
                  value: '{coreCount}',
              },
-@@ -170,6 +295,37 @@ Ext.define('PVE.qemu.ProcessorInputPanel', {
+@@ -170,6 +298,37 @@ Ext.define('PVE.qemu.ProcessorInputPanel', {
      ],
  
      columnB: [
@@ -3847,7 +4067,7 @@ index bc8e4723..04dad150 100644
          {
              xtype: 'displayfield',
              userCls: 'pmx-hint',
-@@ -187,6 +343,7 @@ Ext.define('PVE.qemu.ProcessorInputPanel', {
+@@ -187,6 +346,7 @@ Ext.define('PVE.qemu.ProcessorInputPanel', {
          {
              xtype: 'proxmoxintegerfield',
              name: 'vcpus',
@@ -3855,7 +4075,15 @@ index bc8e4723..04dad150 100644
              minValue: 1,
              maxValue: 1,
              value: '',
-@@ -329,6 +486,8 @@ Ext.define('PVE.qemu.ProcessorEdit', {
+@@ -246,6 +406,7 @@ Ext.define('PVE.qemu.ProcessorInputPanel', {
+             xtype: 'proxmoxcheckbox',
+             fieldLabel: gettext('Enable NUMA'),
+             name: 'numa',
++            reference: 'numa',
+             uncheckedValue: 0,
+         },
+     ],
+@@ -329,6 +490,8 @@ Ext.define('PVE.qemu.ProcessorEdit', {
                      }
                  }
                  me.setValues(data);
@@ -3881,17 +4109,19 @@ index a637ed25..4aabaa2c 100644
              });
          }
 diff --git a/www/manager6/qemu/SystemEdit.js b/www/manager6/qemu/SystemEdit.js
-index 8d01c0c4..3c8dc7a7 100644
+index 8d01c0c4..b6b92a45 100644
 --- a/www/manager6/qemu/SystemEdit.js
 +++ b/www/manager6/qemu/SystemEdit.js
-@@ -14,6 +14,28 @@ Ext.define('PVE.qemu.SystemInputPanel', {
+@@ -14,10 +14,39 @@ Ext.define('PVE.qemu.SystemInputPanel', {
              efidisk: function (get) {
                  return get('efi') && get('addefi');
              },
 +            // sun4m and sun4u have no TPM (and no UEFI: their firmware list has no OVMF)
 +            tpmSupported: (get) => !(get('current.architecture') ?? '').startsWith('sparc'),
 +            tpm: (get) => get('addtpm') && get('tpmSupported'),
-+            // sun4v-ldom has no guest agent (qemu-server's $SPARC64_LDOM_PROFILE)
++            // no SPARC machine has a guest agent (qemu-server refuses it on sparc and sparc64)
++            sparc: (get) => (get('current.architecture') ?? '').startsWith('sparc'),
++            // sun4v-ldom has no SCSI controller (its scsiN are virtual disks)
 +            ldom: (get) =>
 +                PVE.qemu.Architecture.isSparc64Ldom(
 +                    get('current.architecture'),
@@ -3913,7 +4143,16 @@ index 8d01c0c4..3c8dc7a7 100644
          },
      },
  
-@@ -42,10 +64,94 @@ Ext.define('PVE.qemu.SystemInputPanel', {
+     onGetValues: function (values) {
++        // sparc64's 'sparc64 (sun)' is sun4u under the name the Machine editor's version filter
++        // uses; qemu-server knows it as sun4u
++        if (values.machine === 'sun') {
++            values.machine = 'sun4u';
++        }
+         if (values.vga && values.vga.substr(0, 6) === 'serial') {
+             values['serial' + values.vga.substr(6, 1)] = 'socket';
+         }
+@@ -42,10 +71,94 @@ Ext.define('PVE.qemu.SystemInputPanel', {
              }
          },
  
@@ -4008,7 +4247,7 @@ index 8d01c0c4..3c8dc7a7 100644
              }
          },
  
-@@ -56,6 +162,9 @@ Ext.define('PVE.qemu.SystemInputPanel', {
+@@ -56,6 +169,9 @@ Ext.define('PVE.qemu.SystemInputPanel', {
              pveQemuBiosSelector: {
                  change: 'biosChange',
              },
@@ -4018,7 +4257,7 @@ index 8d01c0c4..3c8dc7a7 100644
              '#': {
                  afterrender: 'setDefaults',
              },
-@@ -80,12 +189,18 @@ Ext.define('PVE.qemu.SystemInputPanel', {
+@@ -80,12 +196,18 @@ Ext.define('PVE.qemu.SystemInputPanel', {
  
      column1: [
          {
@@ -4038,7 +4277,7 @@ index 8d01c0c4..3c8dc7a7 100644
          },
          {
              xtype: 'pveQemuMachineSelector',
-@@ -108,7 +223,7 @@ Ext.define('PVE.qemu.SystemInputPanel', {
+@@ -108,7 +230,7 @@ Ext.define('PVE.qemu.SystemInputPanel', {
              value: '__default__',
              fieldLabel: 'BIOS',
              bind: {
@@ -4047,7 +4286,7 @@ index 8d01c0c4..3c8dc7a7 100644
              },
          },
          {
-@@ -149,6 +264,9 @@ Ext.define('PVE.qemu.SystemInputPanel', {
+@@ -149,6 +271,9 @@ Ext.define('PVE.qemu.SystemInputPanel', {
              bind: {
                  category: '{current.architecture}',
                  value: '{current.scsihw}',
@@ -4057,18 +4296,18 @@ index 8d01c0c4..3c8dc7a7 100644
              },
              fieldLabel: gettext('SCSI Controller'),
          },
-@@ -159,6 +277,10 @@ Ext.define('PVE.qemu.SystemInputPanel', {
+@@ -159,6 +284,10 @@ Ext.define('PVE.qemu.SystemInputPanel', {
              defaultValue: 0,
              deleteDefaultValue: true,
              fieldLabel: gettext('Qemu Agent'),
 +            bind: {
-+                hidden: '{ldom}',
-+                disabled: '{ldom}',
++                hidden: '{sparc}',
++                disabled: '{sparc}',
 +            },
          },
          {
              // fake for spacing
-@@ -170,6 +292,7 @@ Ext.define('PVE.qemu.SystemInputPanel', {
+@@ -170,6 +299,7 @@ Ext.define('PVE.qemu.SystemInputPanel', {
              reference: 'addtpmbox',
              bind: {
                  value: '{addtpm}',
@@ -4076,7 +4315,7 @@ index 8d01c0c4..3c8dc7a7 100644
              },
              submitValue: false,
              fieldLabel: gettext('Add TPM'),
-@@ -181,8 +304,8 @@ Ext.define('PVE.qemu.SystemInputPanel', {
+@@ -181,8 +311,8 @@ Ext.define('PVE.qemu.SystemInputPanel', {
              bind: {
                  nodename: '{nodename}',
                  arch: '{current.architecture}',
@@ -4688,6 +4927,25 @@ index 00000000..95f53ff4
 +        });
 +    },
 +});
+diff --git a/www/manager6/window/Snapshot.js b/www/manager6/window/Snapshot.js
+index a2134bd3..95d4cd57 100644
+--- a/www/manager6/window/Snapshot.js
++++ b/www/manager6/window/Snapshot.js
+@@ -55,6 +55,14 @@ Ext.define('PVE.window.Snapshot', {
+                     let res = response.result.data;
+                     let enabled = PVE.Parser.parsePropertyString(res.agent, 'enabled');
+                     vm.set('guestAgentEnabled', !!PVE.Parser.parseBoolean(enabled.enabled));
++                    // sparc64's sun4v-ldom can't save its state (qemu-server refuses the RAM)
++                    let arch = PVE.qemu.Architecture.getGuestArchitecture(res.arch, me.nodename);
++                    if (PVE.qemu.Architecture.isSparc64Ldom(arch, res.machine)) {
++                        let vmstate = me.down('field[name=vmstate]');
++                        vmstate.setValue(0);
++                        vmstate.setHidden(true);
++                        vmstate.setDisabled(true);
++                    }
+                 },
+             });
+         }
 diff --git a/www/manager6/window/UploadToStorage.js b/www/manager6/window/UploadToStorage.js
 index a5fa1773..09682ce4 100644
 --- a/www/manager6/window/UploadToStorage.js

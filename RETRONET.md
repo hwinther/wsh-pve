@@ -343,16 +343,16 @@ program hangs up by dropping DTR and the modem control lines did not cross the r
 next call failed with Windows error 630. Fixed 2026-12-22:
 
 - **QEMU: `modemctl` on socket chardevs**, LEMU's port of Darrin M. Gorski's unmerged qemu-devel
-  patch (pve-qemu `wsh/0520`, author kept, `Origin:` the LEMU commit). With `modemctl=on` the guest
+  patch (pve-qemu `wsh/0398`, author kept, `Origin:` the LEMU commit). With `modemctl=on` the guest
   lowering DTR hangs up the connected peer, QEMU refuses new peers while DTR stays low, and DCD
   shows whether a peer is connected. It is LEMU code: it may go back to LEMU, never to QEMU.
-- **QEMU: `modemctl-wait`** (ours, `wsh/0521`): a peer that connects while DTR is low stays and
+- **QEMU: `modemctl-wait`** (ours, `wsh/0399`): a peer that connects while DTR is low stays and
   waits for the guest instead of being hung up. Without it a relay can only poll, and what the guest
   sends right after raising DTR (pppd's and Windows' `ATZ`) is lost until the next poll connects.
   DTR going from high to low still hangs up; other writes to the modem control register while DTR
   stays low do not (LEMU hangs up on each of them, and Linux's 8250 driver makes several while it
   opens the port: with those hang-ups the tiny guest's calls failed). qtest `serial-modemctl-test`
-  (`wsh/0522`) covers both.
+  (`wsh/0400`) covers both.
 - **qemu-server: `serialN: socket,modemctl=1`** (`PVE::QemuServer::Serial`, with the `bbs` value
   below) starts QEMU with `modemctl=on,modemctl-wait=on`: the socket's peer is a program on the node
   (the relay, or `qm terminal`). Everything that treated `socket` specially (`qm terminal`, migration, the permission
@@ -385,8 +385,8 @@ says `NO CARRIER` on the line but the guest's DCD stays on (it shows that the re
 ## The bbs chardev (not part of the retro net)
 
 LEMU's `bbs` chardev gives the guest's terminal program a `lemu>` command line with ZMODEM, YMODEM,
-XMODEM and Kermit to a host folder, telnet out and `ATDT host:port` (pve-qemu `wsh/0523`-`0528`,
-author kept; qtest `serial-bbs-test`, `wsh/0529`). qemu-server offers it as
+XMODEM and Kermit to a host folder, telnet out and `ATDT host:port` (pve-qemu `wsh/0401`-`0406`,
+author kept; qtest `serial-bbs-test`, `wsh/0407`). qemu-server offers it as
 `serialN: bbs[,dir=<storage>][,net=1][,baud=1][,rtscts=0|1][,xonxoff=1]`:
 
 - **`net` is off unless set**, and only root may set it: QEMU's default is on, and its telnet

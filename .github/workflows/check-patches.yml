@@ -19,7 +19,8 @@ jobs:
   check-patches:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
+      # Keeps WORKFLOW_TOKEN in .git/config: "Push updated patches" pushes to main with it.
+      - name: Checkout # zizmor: ignore[artipacked] the refreshed-patch push needs the credential; nothing uploads the checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           token: ${{ secrets.WORKFLOW_TOKEN }}
@@ -34,8 +35,8 @@ jobs:
         env:
           PR_ASSIGNEE: ${{ github.event.inputs.pr_assignee || 'hwinther' }}
         run: |
-          git config user.name "${{ github.actor }}"
-          git config user.email "${{ github.actor }}@users.noreply.github.com"
+          git config user.name "$GITHUB_ACTOR"
+          git config user.email "${GITHUB_ACTOR}@users.noreply.github.com"
 
           failed_packages=""
           changed_packages=""
@@ -98,8 +99,10 @@ jobs:
 
       - name: Push updated patches
         if: success() && steps.check.outputs.changed != ''
+        env:
+          CHANGED_PACKAGES: ${{ steps.check.outputs.changed }}
         run: |
-          packages="${{ steps.check.outputs.changed }}"
+          packages="$CHANGED_PACKAGES"
           git add $(echo "$packages" | tr ' ' '\n' | sed 's|^|submodules/|;s|$|.patch|')
           git commit -m "Refresh patches: $(echo $packages | tr ' ' ',')"
           git pull --rebase origin main
