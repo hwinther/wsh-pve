@@ -1,16 +1,18 @@
 # A VM's serial port as a modem line to the retro net gateway (package wsh-retronet). One instance
 # per VM, made by `wsh-retronet line VMID` (or: systemctl enable --now wsh-retronet-modem@102).
 #
-# The VM needs "serial0: socket" (QEMU listens on /var/run/qemu-server/<vmid>.serial0). The relay
-# connects that socket to the gateway's modem: by default the UNIX socket of a gateway on this node,
+# The VM needs "serial0: socket" (QEMU listens on /var/run/qemu-server/<vmid>.serial0), with the
+# wsh-pve qemu-server and QEMU "serial0: socket,modemctl=1", so that the guest's DTR hangs up. The
+# relay (/usr/lib/wsh-retronet/modem-relay) connects that socket to the gateway's modem when the
+# guest speaks: by default the UNIX socket of a gateway on this node,
 # whose /run/wsh-retro/modem directory is bind-mounted into the container (wsh-retronet modem CTID);
 # or, with /etc/wsh-retro/modem-<vmid>.env, another serial port or a gateway on another node:
 #   SERIAL=serial1
 #   MODEM=TCP:192.0.2.10:2323      (the gateway's modem_tcp; this node's address on its allow-list)
 # The gateway answers each connection with a modem of its own; the guest dials ATDT5555.
 #
-# While the relay holds the serial socket, "qm terminal" cannot use that port. When the VM stops,
-# the relay exits and is restarted every 5 s until the VM is back.
+# While the relay holds the serial socket, "qm terminal" cannot use that port. While the VM is
+# stopped the relay waits for its socket; after a hang-up (with modemctl) it connects again at once.
 [Unit]
 Description=Modem line from VM %i to the retro net gateway
 Documentation=man:wsh-retronet(8)
@@ -20,15 +22,40 @@ After=pve-guests.service
 Type=simple
 Environment=SERIAL=serial0 MODEM=UNIX-CONNECT:/run/wsh-retro/modem/modem.sock
 EnvironmentFile=-/etc/wsh-retro/modem-%i.env
-ExecStart=/usr/bin/socat UNIX-CONNECT:/var/run/qemu-server/%i.${SERIAL} ${MODEM}
+ExecStart=/usr/lib/wsh-retronet/modem-relay /var/run/qemu-server/%i.${SERIAL} ${MODEM}
 Restart=always
 RestartSec=5
-# root only for the two sockets (the gateway's belongs to the container's users)
+# Hardened: root only to open the two sockets (QEMU's belongs to root, the modem's to the gateway
+# container's users), with no other privilege. `systemd-analyze security wsh-retronet-modem@<vmid>`
+# rates it.
 CapabilityBoundingSet=CAP_DAC_OVERRIDE
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
+PrivateDevices=yes
+DevicePolicy=closed
+PrivateIPC=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+UMask=0077
+# UNIX sockets, and TCP for a gateway on another node (MODEM=TCP:...)
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 
 [Install]

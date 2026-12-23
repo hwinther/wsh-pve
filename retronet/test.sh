@@ -10,6 +10,7 @@
 # Exit code 0 when every check passes. The Docker host needs /dev/ppp (modprobe ppp_generic).
 #
 #   retronet/test.sh            # KEEP=1 leaves the stack running for a look afterwards
+#   MODEMCTL_QEMU_DIR=<dir> retronet/test.sh   # also the guest's hang-up with a modemctl QEMU
 set -uo pipefail
 cd "$(dirname "$0")"
 
@@ -21,6 +22,7 @@ ok()  { n=$((n+1)); echo "ok $n - $*"; }
 nok() { n=$((n+1)); failed=$((failed+1)); echo "not ok $n - $*"; }
 expect() { local d=$1; shift; if "$@"; then ok "$d"; else nok "$d"; fi; }
 tmp=$(mktemp -d)
+quiet() { "$@" >/dev/null; }
 
 # requests the upstream stub has seen for one key ("cdx <url>" or "web <url>"), or all
 stub() {
@@ -63,7 +65,7 @@ fi
 
 dc down -v --remove-orphans >/dev/null 2>&1 # leftovers of a KEEP=1 run
 echo "# start the gateway (archive cache offline), the fake internet and the LAN canary"
-if ! dc up -d --wait --wait-timeout 180 gateway fakenet canary; then
+if ! dc up -d --wait --wait-timeout 180 gateway fakenet canary retrohost; then
   nok "the gateway became healthy"; exit 1
 fi
 ok "the gateway is healthy"
@@ -88,6 +90,24 @@ dc run --rm -T client /opt/retronet-test/cache-tests.sh offline
 rc=$?
 [ $rc -eq 0 ] && ok "the retro client's offline cache checks passed" || nok "the retro client's offline cache checks failed (exit $rc)"
 
+echo "# dial-up logins (retronet-dialup)"
+expect "retronet-dialup adds a login with a fixed address" \
+  quiet dc exec -T gateway retronet-dialup add fixuser --password fix-123 --address 192.168.99.60
+for bad in 192.168.99.150 192.168.99.201 192.168.99.1 192.168.98.60; do
+  if dc exec -T gateway retronet-dialup add baduser --address $bad >/dev/null 2>&1; then
+    nok "retronet-dialup took $bad (DHCP pool, modem_range, the gateway, another subnet)"
+  else
+    ok "retronet-dialup refuses the address $bad"
+  fi
+done
+if dc exec -T gateway retronet-dialup add dialuser >/dev/null 2>&1; then
+  nok "retronet-dialup took a user that modem_pap_secrets has"
+else
+  ok "retronet-dialup refuses a user that modem_pap_secrets has"
+fi
+expect "the login is in chap-secrets with its address" \
+  dc exec -T gateway grep -q '^"fixuser"[[:space:]]retronet-chap[[:space:]]"fix-123"[[:space:]]192.168.99.60$' /etc/ppp/chap-secrets
+
 echo "# dial-up client"
 dc run --rm -T dialer
 rc=$?
@@ -98,6 +118,8 @@ for _ in $(seq 20); do
   sleep 0.5
 done
 expect "every call ended with the client's connection (no pppd, no ppp interface left)" test $gone = yes
+expect "the gateway refused the second call of the fixed-address login (ip-pre-up)" \
+  dc exec -T gateway grep -q '192.168.99.60 is in another call already' /run/retronet/modem/fixed/refused.log
 logs=$(dc logs --no-color gateway 2>&1)
 # The interface name depends on the order Docker attaches the networks, which differs between Docker
 # versions: look up the one that has the gateway's retro address.
@@ -106,10 +128,51 @@ expect "pppd published the dial-up addresses on the retro segment (proxy ARP on 
   grep -q "found interface ${retro_if:-none} for proxy arp" <<<"$logs"
 grep -i "proxy arp" <<<"$logs" | sort | uniq -c | sed 's/^/#   /'
 expect "atduck logged no Perl warnings" bash -c '! grep -q "Use of uninitialized" <<<"$1"' _ "$logs"
+
+echo "# hang-up: a terminal call ends with the line"
+# atduck's telnet connections to the whitelisted BBS (192.88.99.10:2323), seen from the gateway
+bbs_calls() { dc exec -T gateway ss -Htn state established dst 192.88.99.10:2323 | grep -c . ; }
+until_calls() { local i; for i in $(seq 20); do [ "$(bbs_calls)" = "$1" ] && return 0; sleep 0.5; done; return 1; }
+expect "no BBS call is up before the hang-up checks" until_calls 0
+expect "TCP listener: a caller reaches the BBS (5553) and then just closes the connection" \
+  quiet dc run --rm -T dialer python3 modem.py tcp:192.168.97.2:6400 send:ATZ expect:OK send:ATDT5553 expect:RETRONET-TEST-BBS
+expect "TCP listener: the BBS call ends when the caller closes the connection (a PC's adapter drops it)" until_calls 0
+# the node's relay (modem-relay) with a stand-in for QEMU's socket with modemctl=on (relay-test.py)
+dc run --rm -T -e HOLD=5 dialer python3 relay-test.py UNIX-CONNECT:/run/wsh-retro/modem/modem.sock \
+  > "$tmp/relay.out" 2> "$tmp/relay.err" &
+relay_pid=$!
+wait_for() { local i; for i in $(seq 120); do grep -q "^$1" "$tmp/relay.out" && return 0; sleep 0.5; done; return 1; }
+if wait_for BBS-UP; then
+  expect "relay: the BBS call is up on the gateway during the call" until_calls 1
+  wait_for HUNG-UP
+  expect "relay: the guest's hang-up (DTR low, QEMU closes the socket) ends the BBS call on the gateway" until_calls 0
+else
+  nok "relay: the BBS call did not come up"
+fi
+wait $relay_pid
+rc=$?
+sed 's/^/#   /' "$tmp/relay.out"
+sed 's/^/#   relay: /' "$tmp/relay.err" | head -20
+[ $rc -eq 0 ] && ok "the node relay's checks passed (DTR low: no call; DTR up: AT, the BBS; hang-up; back)" \
+  || nok "the node relay's checks failed (exit $rc)"
+
 dc run --rm -T dialvm
 rc=$?
-[ $rc -eq 0 ] && ok "a QEMU guest dialled on its serial port through the node relay into the modem's UNIX socket and fetched the page" \
+[ $rc -eq 0 ] && ok "a QEMU guest dialled on its serial port through the node relay into the modem's UNIX socket and fetched the page, on 5555, 5557 (PAP), 5559 (MS-CHAPv2) and 5560 (MPPE)" \
   || nok "the QEMU guest's dial-up failed (exit $rc)"
+# The guest's hang-up of a terminal call through QEMU itself needs a QEMU with modemctl (pve-qemu's),
+# which Debian's is not: MODEMCTL_QEMU_DIR= a directory with a pve-qemu qemu-system-x86_64 built for
+# Debian 13, its pc-bios/ and the libraries it needs beyond Debian's QEMU (libproxmox_backup_qemu)
+# runs it; CI skips it.
+if [ -n "${MODEMCTL_QEMU_DIR:-}" ]; then
+  dc run --rm -T -v "$MODEMCTL_QEMU_DIR:/q:ro" -e MODEMCTL=1 -e QEMU=/q/qemu-system-x86_64 -e LD_LIBRARY_PATH=/q \
+    -e BBS=5553 -e BANNER=RETRONET dialvm
+  rc=$?
+  [ $rc -eq 0 ] && ok "a QEMU guest with modemctl: PPP, then a BBS call it hangs up by closing its port (DTR drops), then OK on the next open" \
+    || nok "the QEMU guest's terminal call with modemctl failed (exit $rc)"
+else
+  echo "# skip: the guest's hang-up through QEMU's modemctl (set MODEMCTL_QEMU_DIR)"
+fi
 out=$(dc run --rm -T stranger)
 expect "the TCP listener ignores an address not on the allow-list ($(head -n1 <<<"$out"))" test "$(cut -d' ' -f1 <<<"$out")" = TIMEOUT
 
@@ -162,6 +225,20 @@ else
   nok "the gateway did not come back"
 fi
 grep -qx alice <<<"$(dc exec -T gateway retronet-user list)" && ok "accounts survive the restart" || nok "accounts lost on restart"
+grep -qx "fixuser 192.168.99.60" <<<"$(dc exec -T gateway retronet-dialup list)" && ok "dial-up logins survive the restart" || nok "dial-up logins lost on restart"
+
+echo "# guest_forwarding = no (gateway recreated)"
+export RETRONET_TEST_FORWARDING=no
+if dc up -d --wait --wait-timeout 120 gateway >/dev/null 2>&1; then
+  ok "the gateway is recreated with guest_forwarding = no"
+else
+  nok "the gateway did not come back with guest_forwarding = no"
+fi
+expect "... and its forward chain accepts nothing" bash -c '! grep -q accept <<<"$1"' _ "$(dc exec -T gateway nft list chain inet retronet forward)"
+dc run --rm -T dialer /opt/retronet-test/dialup-tests.sh guests
+rc=$?
+[ $rc -eq 0 ] && ok "with guest_forwarding = no a call reaches the gateway only" || nok "the checks with guest_forwarding = no failed (exit $rc)"
+export RETRONET_TEST_FORWARDING=yes
 expect "the archive store survives the restart ($web_before captures)" test "$(acstat web)" = "$web_before"
 
 echo "# archive cache, online, and the modem off (gateway recreated)"

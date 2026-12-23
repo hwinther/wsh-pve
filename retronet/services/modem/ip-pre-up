@@ -1,0 +1,25 @@
+#!/bin/bash
+# ip-pre-up IFNAME TTY SPEED LOCAL REMOTE [IPPARAM]: run by pppd (as root, $PPPD_PID set) for each
+# call, after the login and before the call's interface gets its addresses (the peers files'
+# ip-pre-up-script). A login with a fixed address (secrets) may be in one call at a time: the address
+# has a lock file, held by a watcher for as long as this pppd runs. A second call with the same
+# address is hung up here, before it can take the address from the first. Pool addresses have their
+# own lock (the answer script) and pass.
+remote=${5:-}
+[ -n "$remote" ] && [ -n "${PPPD_PID:-}" ] || exit 0
+. /run/retronet/modem.env || exit 0
+ip2int() { local IFS=.; set -- $1; echo $(( ($1 << 24) + ($2 << 16) + ($3 << 8) + $4 )); }
+r=$(ip2int "$remote")
+[ "$r" -ge "$(ip2int "${MODEM_POOL%,*}")" ] && [ "$r" -le "$(ip2int "${MODEM_POOL#*,}")" ] && exit 0
+dir=/run/retronet/modem/fixed
+mkdir -p "$dir"
+exec 9>"$dir/$remote.lock"
+# a redial right after a hang-up waits for the last call's watcher to let go
+if ! flock -w 3 9; then
+  echo "$(date -Is) $1: $remote is in another call already; this call is hung up" >> "$dir/refused.log"
+  kill -TERM "$PPPD_PID"
+  exit 0
+fi
+# the watcher keeps fd 9, and so the lock, until pppd exits
+( while kill -0 "$PPPD_PID" 2>/dev/null; do sleep 0.5; done ) </dev/null >/dev/null 2>&1 &
+exit 0
