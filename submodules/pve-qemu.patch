@@ -92086,184 +92086,6 @@ index 0000000..86a9858
 ++    qtest_add_func("/sun4m/dbri-isdn/b-voice-phsock", test_b_voice_phsock);
 +     return g_test_run();
 + }
-diff --git a/debian/pve-qemu-kvm.lintian-overrides b/debian/pve-qemu-kvm.lintian-overrides
-index 6fb5116..799c744 100644
---- a/debian/pve-qemu-kvm.lintian-overrides
-+++ b/debian/pve-qemu-kvm.lintian-overrides
-@@ -1,7 +1,13 @@
- pve-qemu-kvm: arch-dependent-file-in-usr-share [usr/share/kvm/hppa-firmware.img]
-+pve-qemu-kvm: arch-dependent-file-in-usr-share [usr/share/kvm/openbios-sparc32]
-+pve-qemu-kvm: arch-dependent-file-in-usr-share [usr/share/kvm/openbios-sparc64]
- pve-qemu-kvm: binary-from-other-architecture [usr/share/kvm/hppa-firmware.img]
-+pve-qemu-kvm: binary-from-other-architecture [usr/share/kvm/openbios-sparc32]
-+pve-qemu-kvm: binary-from-other-architecture [usr/share/kvm/openbios-sparc64]
- pve-qemu-kvm: embedded-javascript-library please use * [usr/share/doc/pve-qemu-kvm/kvm/_static/*]
- pve-qemu-kvm: groff-message *: warning [*]: can't break line [usr/share/man/*]
- pve-qemu-kvm: groff-message *: warning [*]: cannot adjust line [usr/share/man/*]
- pve-qemu-kvm: statically-linked-binary [usr/share/kvm/hppa-firmware.img]
-+pve-qemu-kvm: statically-linked-binary [usr/share/kvm/openbios-sparc32]
-+pve-qemu-kvm: statically-linked-binary [usr/share/kvm/openbios-sparc64]
- pve-qemu-kvm: unstripped-binary-or-object [usr/share/kvm/hppa-firmware.img]
-diff --git a/debian/rules b/debian/rules
-index a6b8745..6d61c97 100755
---- a/debian/rules
-+++ b/debian/rules
-@@ -13,6 +13,8 @@ flagfile := $(destdir)/usr/share/kvm/recognized-CPUID-flags-x86_64
- 
- machine_file_x86_64 := $(destdir)/usr/share/kvm/machine-versions-x86_64.json
- machine_file_aarch64 := $(destdir)/usr/share/kvm/machine-versions-aarch64.json
-+machine_file_sparc := $(destdir)/usr/share/kvm/machine-versions-sparc.json
-+machine_file_sparc64 := $(destdir)/usr/share/kvm/machine-versions-sparc64.json
- 
- cpu_models_file_x86_64 := $(destdir)/usr/share/kvm/cpu-models-x86_64.json
- cpu_models_file_aarch64 := $(destdir)/usr/share/kvm/cpu-models-aarch64.json
-@@ -21,7 +23,7 @@ cpu_models_file_aarch64 := $(destdir)/usr/share/kvm/cpu-models-aarch64.json
- BUILDDIR=build
- 
- # FIXME: pass to configure as --extra-cflags=CFLAGS ?! also LDFLAGS?
--CFLAGS += -Wall
-+CFLAGS += -Wall -mcrc32  # crc32 added for qemu-3dfx mesa hw
- 
- export CFLAGS
- 
-@@ -46,19 +48,19 @@ endif
- 	    --localstatedir=/var \
- 	    --prefix=/usr \
- 	    --sysconfdir=/etc \
--	    --target-list=x86_64-softmmu,aarch64-softmmu \
-+	    --target-list=x86_64-softmmu,aarch64-softmmu,sparc-softmmu,sparc64-softmmu \
- 	    --with-suffix="kvm" \
- 	    --with-pkgversion="${DEB_SOURCE}_${DEB_VERSION_UPSTREAM_REVISION}" \
--	    --audio-drv-list="alsa" \
-+	    --audio-drv-list="alsa,pa,pipewire" \
- 	    --datadir=/usr/share \
- 	    --libexecdir=/usr/lib/kvm \
- 	    --disable-capstone \
--	    --disable-gtk \
-+	    --enable-gtk \
- 	    --disable-guest-agent \
- 	    --disable-guest-agent-msi \
- 	    --disable-libnfs \
- 	    --disable-libssh \
--	    --disable-sdl \
-+	    --enable-sdl \
- 	    --disable-smartcard \
- 	    --disable-strip \
- 	    --disable-xen \
-@@ -126,6 +128,80 @@ install: build
- 	rm -f $(destdir)/usr/lib/kvm/qemu-bridge-helper
- 	rm -f $(destdir)/usr/lib/kvm/virtfs-proxy-helper
- 
-+# Add extra binaries: 3dfx passthrough
-+ifneq ("$(wildcard ../../../build/pve-qemu-3dfx/qemu-system-x86_64)", "")
-+	cp ../../../build/pve-qemu-3dfx/qemu-system-x86_64 $(destdir)/usr/bin/qemu-system-x86_64-3dfx
-+endif
-+
-+# openbios-sparc32 with the fixes in wsh-pve's openbios/, over QEMU's prebuilt image
-+ifneq ("$(wildcard ../../../build/openbios/openbios-sparc32)", "")
-+	cp ../../../build/openbios/openbios-sparc32 $(destdir)/usr/share/kvm/openbios-sparc32
-+endif
-+
-+# The cg3 FCode ROM from the same build (screens other than 1024x768), over QEMU's prebuilt one
-+ifneq ("$(wildcard ../../../build/openbios/QEMU,cgthree.bin)", "")
-+	cp ../../../build/openbios/QEMU,cgthree.bin $(destdir)/usr/share/kvm/QEMU,cgthree.bin
-+endif
-+
-+# The Rage Pro's FCode ROM from the same build (wsh/0221, -vga ati on sun4u); QEMU has none, so
-+# without it -vga ati on sun4u does not start
-+ifneq ("$(wildcard ../../../build/openbios/QEMU,m64B.bin)", "")
-+	cp ../../../build/openbios/QEMU,m64B.bin $(destdir)/usr/share/kvm/QEMU,m64B.bin
-+endif
-+
-+# The cg6's FCode ROM from the same build (wsh/0256, -vga cg6 on sun4m); QEMU has none, so without it
-+# the cg6 starts with a warning and the PROM console is not on it
-+ifneq ("$(wildcard ../../../build/openbios/QEMU,cgsix.bin)", "")
-+	cp ../../../build/openbios/QEMU,cgsix.bin $(destdir)/usr/share/kvm/QEMU,cgsix.bin
-+endif
-+
-+# The Creator3D's FCode ROM from the same build (wsh/0333, -vga ffb on sun4u, openbios/ffb); QEMU
-+# has none, so without it neither OpenBoot nor OpenBIOS makes the card's node and Solaris's driver
-+# finds no card
-+ifneq ("$(wildcard ../../../build/openbios/QEMU,ffb.bin)", "")
-+	cp ../../../build/openbios/QEMU,ffb.bin $(destdir)/usr/share/kvm/QEMU,ffb.bin
-+endif
-+
-+# openbios-sparc64 from the same build (Solaris 10 on sun4u), over QEMU's prebuilt image; the
-+# Dockerfile builds it as an optional extra, so it may be absent and QEMU's image stays
-+ifneq ("$(wildcard ../../../build/openbios/openbios-sparc64)", "")
-+	cp ../../../build/openbios/openbios-sparc64 $(destdir)/usr/share/kvm/openbios-sparc64
-+endif
-+
-+# openbios-sun4v from the same build: the firmware of -M sun4v-ldom (wsh/0325), which QEMU has no
-+# image of; the Dockerfile builds it as an optional extra, and without it the machine doesn't start
-+ifneq ("$(wildcard ../../../build/openbios/openbios-sun4v)", "")
-+	cp ../../../build/openbios/openbios-sun4v $(destdir)/usr/share/kvm/openbios-sun4v
-+endif
-+
-+# Add extra system-sparc bios images
-+ifneq ("$(wildcard ../../sparc/ss5.bin)", "")
-+	cp ../../sparc/ss5.bin $(destdir)/usr/share/kvm/
-+endif
-+
-+ifneq ("$(wildcard ../../sparc/ss10_v2.25_rom)", "")
-+	cp ../../sparc/ss10_v2.25_rom $(destdir)/usr/share/kvm/
-+endif
-+
-+ifneq ("$(wildcard ../../sparc/ss20_v2.25_rom)", "")
-+	cp ../../sparc/ss20_v2.25_rom $(destdir)/usr/share/kvm/
-+endif
-+
-+ifneq ("$(wildcard ../../sparc/lx.bin)", "")
-+	cp ../../sparc/lx.bin $(destdir)/usr/share/kvm/
-+endif
-+
-+# Sun's SPARCserver 600MP PROM (ROM Rev. 2.14) for -M SS-600MP -bios ss600mp.bin
-+ifneq ("$(wildcard ../../sparc/ss600mp.bin)", "")
-+	cp ../../sparc/ss600mp.bin $(destdir)/usr/share/kvm/
-+endif
-+
-+# Sun's OpenBoot 3.31 for the Ultra 5/10 (wsh/0254): qemu-server passes it as -bios for a sparc64
-+# VM with bios: ultra5-obp-3.31.bin; QEMU itself would also boot it on sun4u when no -bios is given
-+ifneq ("$(wildcard ../../sparc/ultra5-obp-3.31.bin)", "")
-+	cp ../../sparc/ultra5-obp-3.31.bin $(destdir)/usr/share/kvm/
-+endif
-+
- 	# CPU flags are static for QEMU version, allows avoiding more costly checks
- 	./debian/parse-cpu-flags.pl $(destdir)/usr/bin/qemu-system-x86_64 max-x86_64-cpu > $(flagfile)
- 	# NOTE: If the diff fails here after upgrading the QEMU submodule, check which new flags
-@@ -136,6 +212,8 @@ install: build
- 	# Supported machine versions are static for a given QEMU binary.
- 	$(destdir)/usr/bin/qemu-system-x86_64 -machine help | ./debian/parse-machines.pl > $(machine_file_x86_64)
- 	$(destdir)/usr/bin/qemu-system-aarch64 -machine help | ./debian/parse-machines.pl > $(machine_file_aarch64)
-+	$(destdir)/usr/bin/qemu-system-sparc -machine help | ./debian/parse-machines.pl > $(machine_file_sparc)
-+	$(destdir)/usr/bin/qemu-system-sparc64 -machine help | ./debian/parse-machines.pl > $(machine_file_sparc64)
- 
- 	# Supported CPU models are static for a given QEMU binary.
- 	$(destdir)/usr/bin/qemu-system-x86_64 -cpu help | ./debian/parse-cpu-models.pl > $(cpu_models_file_x86_64)
-@@ -170,7 +248,7 @@ binary-arch: build install
- #	dh_installinfo
- 	dh_installman
- 	dh_link
--	dh_strip --dbgsym-migration='pve-qemu-kvm-dbg (<<8.0.0-1~)'
-+	dh_strip --dbgsym-migration='pve-qemu-kvm-dbg (<<8.0.0-1~)' --exclude="openbios"
- 	dh_compress
- 	dh_fixperms
- #	dh_perl
-@@ -179,6 +257,14 @@ binary-arch: build install
- 	# Debian >= Buster has libglusterfs0 and lots of libgfFOO, upstream has the libs in glusterfs-common
- 	# pass -x to dpkg-shlibdeps and specify dependencies in d/control instead
- 	dh_shlibdeps -- -xlibglusterfs0 -xlibgfxdr0 -xlibgfrpc0 -xlibgfdb0 -xlibgfchangelog0 -xlibgfapi0
-+	# qemu-system-x86_64-3dfx (an optional extra) dlopen()s OpenGLide's libglide2x.so/libglide3x.so
-+	# (wsh-openglide) and its SDL window loads libEGL.so.1: without either the 3dfx VM stops, so
-+	# both are dependencies whenever the binary is in the package
-+	if [ -e $(destdir)/usr/bin/qemu-system-x86_64-3dfx ]; then \
-+		echo 'wsh:Depends=wsh-openglide, libegl1' >> debian/$(PACKAGE).substvars; \
-+	else \
-+		echo 'wsh:Depends=' >> debian/$(PACKAGE).substvars; \
-+	fi
- 	dh_gencontrol
- 	dh_md5sums
- 	dh_builddeb
 diff --git a/debian/patches/wsh/0394-chardev-don-t-log-bytes-a-backend-refused-with-EAGAI.patch b/debian/patches/wsh/0394-chardev-don-t-log-bytes-a-backend-refused-with-EAGAI.patch
 new file mode 100644
 index 0000000..eb24bd8
@@ -103785,6 +103607,184 @@ index 0000000..dd3888b
 +     qtest_add_func("/sun4u/ffb/views", test_views);
 +     qtest_add_func("/sun4u/ffb/blend", test_blend);
 +     qtest_add_func("/sun4u/ffb/fastfill", test_fastfill);
+diff --git a/debian/pve-qemu-kvm.lintian-overrides b/debian/pve-qemu-kvm.lintian-overrides
+index 6fb5116..799c744 100644
+--- a/debian/pve-qemu-kvm.lintian-overrides
++++ b/debian/pve-qemu-kvm.lintian-overrides
+@@ -1,7 +1,13 @@
+ pve-qemu-kvm: arch-dependent-file-in-usr-share [usr/share/kvm/hppa-firmware.img]
++pve-qemu-kvm: arch-dependent-file-in-usr-share [usr/share/kvm/openbios-sparc32]
++pve-qemu-kvm: arch-dependent-file-in-usr-share [usr/share/kvm/openbios-sparc64]
+ pve-qemu-kvm: binary-from-other-architecture [usr/share/kvm/hppa-firmware.img]
++pve-qemu-kvm: binary-from-other-architecture [usr/share/kvm/openbios-sparc32]
++pve-qemu-kvm: binary-from-other-architecture [usr/share/kvm/openbios-sparc64]
+ pve-qemu-kvm: embedded-javascript-library please use * [usr/share/doc/pve-qemu-kvm/kvm/_static/*]
+ pve-qemu-kvm: groff-message *: warning [*]: can't break line [usr/share/man/*]
+ pve-qemu-kvm: groff-message *: warning [*]: cannot adjust line [usr/share/man/*]
+ pve-qemu-kvm: statically-linked-binary [usr/share/kvm/hppa-firmware.img]
++pve-qemu-kvm: statically-linked-binary [usr/share/kvm/openbios-sparc32]
++pve-qemu-kvm: statically-linked-binary [usr/share/kvm/openbios-sparc64]
+ pve-qemu-kvm: unstripped-binary-or-object [usr/share/kvm/hppa-firmware.img]
+diff --git a/debian/rules b/debian/rules
+index a6b8745..6d61c97 100755
+--- a/debian/rules
++++ b/debian/rules
+@@ -13,6 +13,8 @@ flagfile := $(destdir)/usr/share/kvm/recognized-CPUID-flags-x86_64
+ 
+ machine_file_x86_64 := $(destdir)/usr/share/kvm/machine-versions-x86_64.json
+ machine_file_aarch64 := $(destdir)/usr/share/kvm/machine-versions-aarch64.json
++machine_file_sparc := $(destdir)/usr/share/kvm/machine-versions-sparc.json
++machine_file_sparc64 := $(destdir)/usr/share/kvm/machine-versions-sparc64.json
+ 
+ cpu_models_file_x86_64 := $(destdir)/usr/share/kvm/cpu-models-x86_64.json
+ cpu_models_file_aarch64 := $(destdir)/usr/share/kvm/cpu-models-aarch64.json
+@@ -21,7 +23,7 @@ cpu_models_file_aarch64 := $(destdir)/usr/share/kvm/cpu-models-aarch64.json
+ BUILDDIR=build
+ 
+ # FIXME: pass to configure as --extra-cflags=CFLAGS ?! also LDFLAGS?
+-CFLAGS += -Wall
++CFLAGS += -Wall -mcrc32  # crc32 added for qemu-3dfx mesa hw
+ 
+ export CFLAGS
+ 
+@@ -46,19 +48,19 @@ endif
+ 	    --localstatedir=/var \
+ 	    --prefix=/usr \
+ 	    --sysconfdir=/etc \
+-	    --target-list=x86_64-softmmu,aarch64-softmmu \
++	    --target-list=x86_64-softmmu,aarch64-softmmu,sparc-softmmu,sparc64-softmmu \
+ 	    --with-suffix="kvm" \
+ 	    --with-pkgversion="${DEB_SOURCE}_${DEB_VERSION_UPSTREAM_REVISION}" \
+-	    --audio-drv-list="alsa" \
++	    --audio-drv-list="alsa,pa,pipewire" \
+ 	    --datadir=/usr/share \
+ 	    --libexecdir=/usr/lib/kvm \
+ 	    --disable-capstone \
+-	    --disable-gtk \
++	    --enable-gtk \
+ 	    --disable-guest-agent \
+ 	    --disable-guest-agent-msi \
+ 	    --disable-libnfs \
+ 	    --disable-libssh \
+-	    --disable-sdl \
++	    --enable-sdl \
+ 	    --disable-smartcard \
+ 	    --disable-strip \
+ 	    --disable-xen \
+@@ -126,6 +128,80 @@ install: build
+ 	rm -f $(destdir)/usr/lib/kvm/qemu-bridge-helper
+ 	rm -f $(destdir)/usr/lib/kvm/virtfs-proxy-helper
+ 
++# Add extra binaries: 3dfx passthrough
++ifneq ("$(wildcard ../../../build/pve-qemu-3dfx/qemu-system-x86_64)", "")
++	cp ../../../build/pve-qemu-3dfx/qemu-system-x86_64 $(destdir)/usr/bin/qemu-system-x86_64-3dfx
++endif
++
++# openbios-sparc32 with the fixes in wsh-pve's openbios/, over QEMU's prebuilt image
++ifneq ("$(wildcard ../../../build/openbios/openbios-sparc32)", "")
++	cp ../../../build/openbios/openbios-sparc32 $(destdir)/usr/share/kvm/openbios-sparc32
++endif
++
++# The cg3 FCode ROM from the same build (screens other than 1024x768), over QEMU's prebuilt one
++ifneq ("$(wildcard ../../../build/openbios/QEMU,cgthree.bin)", "")
++	cp ../../../build/openbios/QEMU,cgthree.bin $(destdir)/usr/share/kvm/QEMU,cgthree.bin
++endif
++
++# The Rage Pro's FCode ROM from the same build (wsh/0221, -vga ati on sun4u); QEMU has none, so
++# without it -vga ati on sun4u does not start
++ifneq ("$(wildcard ../../../build/openbios/QEMU,m64B.bin)", "")
++	cp ../../../build/openbios/QEMU,m64B.bin $(destdir)/usr/share/kvm/QEMU,m64B.bin
++endif
++
++# The cg6's FCode ROM from the same build (wsh/0256, -vga cg6 on sun4m); QEMU has none, so without it
++# the cg6 starts with a warning and the PROM console is not on it
++ifneq ("$(wildcard ../../../build/openbios/QEMU,cgsix.bin)", "")
++	cp ../../../build/openbios/QEMU,cgsix.bin $(destdir)/usr/share/kvm/QEMU,cgsix.bin
++endif
++
++# The Creator3D's FCode ROM from the same build (wsh/0333, -vga ffb on sun4u, openbios/ffb); QEMU
++# has none, so without it neither OpenBoot nor OpenBIOS makes the card's node and Solaris's driver
++# finds no card
++ifneq ("$(wildcard ../../../build/openbios/QEMU,ffb.bin)", "")
++	cp ../../../build/openbios/QEMU,ffb.bin $(destdir)/usr/share/kvm/QEMU,ffb.bin
++endif
++
++# openbios-sparc64 from the same build (Solaris 10 on sun4u), over QEMU's prebuilt image; the
++# Dockerfile builds it as an optional extra, so it may be absent and QEMU's image stays
++ifneq ("$(wildcard ../../../build/openbios/openbios-sparc64)", "")
++	cp ../../../build/openbios/openbios-sparc64 $(destdir)/usr/share/kvm/openbios-sparc64
++endif
++
++# openbios-sun4v from the same build: the firmware of -M sun4v-ldom (wsh/0325), which QEMU has no
++# image of; the Dockerfile builds it as an optional extra, and without it the machine doesn't start
++ifneq ("$(wildcard ../../../build/openbios/openbios-sun4v)", "")
++	cp ../../../build/openbios/openbios-sun4v $(destdir)/usr/share/kvm/openbios-sun4v
++endif
++
++# Add extra system-sparc bios images
++ifneq ("$(wildcard ../../sparc/ss5.bin)", "")
++	cp ../../sparc/ss5.bin $(destdir)/usr/share/kvm/
++endif
++
++ifneq ("$(wildcard ../../sparc/ss10_v2.25_rom)", "")
++	cp ../../sparc/ss10_v2.25_rom $(destdir)/usr/share/kvm/
++endif
++
++ifneq ("$(wildcard ../../sparc/ss20_v2.25_rom)", "")
++	cp ../../sparc/ss20_v2.25_rom $(destdir)/usr/share/kvm/
++endif
++
++ifneq ("$(wildcard ../../sparc/lx.bin)", "")
++	cp ../../sparc/lx.bin $(destdir)/usr/share/kvm/
++endif
++
++# Sun's SPARCserver 600MP PROM (ROM Rev. 2.14) for -M SS-600MP -bios ss600mp.bin
++ifneq ("$(wildcard ../../sparc/ss600mp.bin)", "")
++	cp ../../sparc/ss600mp.bin $(destdir)/usr/share/kvm/
++endif
++
++# Sun's OpenBoot 3.31 for the Ultra 5/10 (wsh/0254): qemu-server passes it as -bios for a sparc64
++# VM with bios: ultra5-obp-3.31.bin; QEMU itself would also boot it on sun4u when no -bios is given
++ifneq ("$(wildcard ../../sparc/ultra5-obp-3.31.bin)", "")
++	cp ../../sparc/ultra5-obp-3.31.bin $(destdir)/usr/share/kvm/
++endif
++
+ 	# CPU flags are static for QEMU version, allows avoiding more costly checks
+ 	./debian/parse-cpu-flags.pl $(destdir)/usr/bin/qemu-system-x86_64 max-x86_64-cpu > $(flagfile)
+ 	# NOTE: If the diff fails here after upgrading the QEMU submodule, check which new flags
+@@ -136,6 +212,8 @@ install: build
+ 	# Supported machine versions are static for a given QEMU binary.
+ 	$(destdir)/usr/bin/qemu-system-x86_64 -machine help | ./debian/parse-machines.pl > $(machine_file_x86_64)
+ 	$(destdir)/usr/bin/qemu-system-aarch64 -machine help | ./debian/parse-machines.pl > $(machine_file_aarch64)
++	$(destdir)/usr/bin/qemu-system-sparc -machine help | ./debian/parse-machines.pl > $(machine_file_sparc)
++	$(destdir)/usr/bin/qemu-system-sparc64 -machine help | ./debian/parse-machines.pl > $(machine_file_sparc64)
+ 
+ 	# Supported CPU models are static for a given QEMU binary.
+ 	$(destdir)/usr/bin/qemu-system-x86_64 -cpu help | ./debian/parse-cpu-models.pl > $(cpu_models_file_x86_64)
+@@ -170,7 +248,7 @@ binary-arch: build install
+ #	dh_installinfo
+ 	dh_installman
+ 	dh_link
+-	dh_strip --dbgsym-migration='pve-qemu-kvm-dbg (<<8.0.0-1~)'
++	dh_strip --dbgsym-migration='pve-qemu-kvm-dbg (<<8.0.0-1~)' --exclude="openbios"
+ 	dh_compress
+ 	dh_fixperms
+ #	dh_perl
+@@ -179,6 +257,14 @@ binary-arch: build install
+ 	# Debian >= Buster has libglusterfs0 and lots of libgfFOO, upstream has the libs in glusterfs-common
+ 	# pass -x to dpkg-shlibdeps and specify dependencies in d/control instead
+ 	dh_shlibdeps -- -xlibglusterfs0 -xlibgfxdr0 -xlibgfrpc0 -xlibgfdb0 -xlibgfchangelog0 -xlibgfapi0
++	# qemu-system-x86_64-3dfx (an optional extra) dlopen()s OpenGLide's libglide2x.so/libglide3x.so
++	# (wsh-openglide) and its SDL window loads libEGL.so.1: without either the 3dfx VM stops, so
++	# both are dependencies whenever the binary is in the package
++	if [ -e $(destdir)/usr/bin/qemu-system-x86_64-3dfx ]; then \
++		echo 'wsh:Depends=wsh-openglide, libegl1' >> debian/$(PACKAGE).substvars; \
++	else \
++		echo 'wsh:Depends=' >> debian/$(PACKAGE).substvars; \
++	fi
+ 	dh_gencontrol
+ 	dh_md5sums
+ 	dh_builddeb
 diff --git a/debian/patches/wsh/0426-migration-ram-clear-the-dirty-pages-of-a-block-at-its-own.patch b/debian/patches/wsh/0426-migration-ram-clear-the-dirty-pages-of-a-block-at-its-own.patch
 new file mode 100644
 index 0000000..715ebf9
