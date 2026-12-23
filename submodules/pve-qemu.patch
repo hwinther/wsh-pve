@@ -70,10 +70,10 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index bc240a0..290e2f5 100644
+index bc240a0..942c477 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
-@@ -73,3 +73,336 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
+@@ -73,3 +73,338 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
  pve/0060-PVE-backup-vma-reader-fix-verbose-restore-of-disks-b.patch
  pve/0061-PVE-backup-vma-reader-keep-vmstate-data-at-its-offse.patch
  pve/0062-PVE-backup-pbs-process-chunks-in-parallel.patch
@@ -410,6 +410,8 @@ index bc240a0..290e2f5 100644
 +wsh/0409-hw-display-ffb-honour-auxiliary-clip-rectangles.patch
 +wsh/0410-hw-display-ffb-bound-unaligned-block-fills.patch
 +wsh/0411-hw-display-ffb-honour-unmasked-RGB-writes.patch
++wsh/0412-hw-display-ffb-sfb64-has-a-pixel-in-each-64-bit-word.patch
++wsh/0413-hw-display-ffb-window-IDs-through-the-WID-plane-mask.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -101513,3 +101515,328 @@ index 0000000..362dc38
 +     qtest_add_func("/sun4u/ffb/triangle-z", test_triangle_z);
 +     qtest_add_func("/sun4u/ffb/triangle-blend", test_triangle_blend);
 +     qtest_add_func("/sun4u/ffb/triangle-depth-cue", test_triangle_depth_cue);
+diff --git a/debian/patches/wsh/0412-hw-display-ffb-sfb64-has-a-pixel-in-each-64-bit-word.patch b/debian/patches/wsh/0412-hw-display-ffb-sfb64-has-a-pixel-in-each-64-bit-word.patch
+new file mode 100644
+index 0000000..b0d2d54
+--- /dev/null
++++ b/debian/patches/wsh/0412-hw-display-ffb-sfb64-has-a-pixel-in-each-64-bit-word.patch
+@@ -0,0 +1,180 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] hw/display/ffb: sfb64 has a pixel in each 64 bit word
++
++Nordic Candle (Ultra Pack 3's OpenGL demo CD) draws its window through
++sfb64: the pixel at (x, y) at y * 16384 + x * 8, as a 64 bit word with
++the colour in its low half and 0 in its high half. The view is twice the
++size of sfb32 (32 MB), so it holds a pixel in each word. sfb64 shared
++sfb32's handlers, so each word became two pixels at twice the
++coordinates: a striped copy of the window at (2x, 2y), the window itself
++left black, and in fullscreen the drawing mostly off the screen.
++
++Give sfb64 its own handlers: a pixel per 64 bit word, the low half
++written and read as through sfb32. What the card does with the high
++half is not known here; it is ignored and reads as 0.
++
++---
++diff --git a/hw/display/ffb.c b/hw/display/ffb.c
++index 0cb4ac7..0f020f6 100644
++--- a/hw/display/ffb.c
+++++ b/hw/display/ffb.c
++@@ -2287,14 +2287,10 @@ static const MemoryRegionOps ffb_dfb24_ops = {
++  * of the foreground over what is there (what NetBSD's anti-aliased
++  * console font uses).
++  */
++-static void ffb_sfb32_write(void *opaque, hwaddr addr, uint64_t val,
++-                            unsigned size)
+++static void ffb_sfb_write(FFBState *s, uint32_t idx, uint32_t val)
++ {
++-    FFBState *s = opaque;
++     uint32_t ppc = s->fbc_regs[FBC_PPC / 4];
++-    uint32_t idx = addr / 4;
++ 
++-    trace_ffb_view_write("sfb32", addr, size, val);
++     if ((ppc & PPC_ABE_MASK) == PPC_ABE_ENA &&
++         (ppc & PPC_CS_MASK) == PPC_CS_CONST) {
++         uint32_t fg = s->fbc_regs[FBC_FG / 4];
++@@ -2319,11 +2315,17 @@ static void ffb_sfb32_write(void *opaque, hwaddr addr, uint64_t val,
++     ffb_dirty(s, idx, 1);
++ }
++ 
++-/* Reads through the smart views come from the read buffer FBC picks */
++-static uint64_t ffb_sfb32_read(void *opaque, hwaddr addr, unsigned size)
+++static void ffb_sfb32_write(void *opaque, hwaddr addr, uint64_t val,
+++                            unsigned size)
++ {
++-    FFBState *s = opaque;
++-    uint32_t idx = addr / 4, val;
+++    trace_ffb_view_write("sfb32", addr, size, val);
+++    ffb_sfb_write(opaque, addr / 4, val);
+++}
+++
+++/* Reads through the smart views come from the read buffer FBC picks */
+++static uint32_t ffb_sfb_read(FFBState *s, uint32_t idx)
+++{
+++    uint32_t val;
++     unsigned rb = (s->fbc_regs[FBC_FBC / 4] >> FBCR_RB_SHIFT) & 3;
++ 
++     if (ffb_res_high(s) && rb >= 2) {
++@@ -2345,6 +2347,12 @@ static uint64_t ffb_sfb32_read(void *opaque, hwaddr addr, unsigned size)
++         val = ffb_get(s, idx);
++         break;
++     }
+++    return val;
+++}
+++
+++static uint64_t ffb_sfb32_read(void *opaque, hwaddr addr, unsigned size)
+++{
+++    uint32_t val = ffb_sfb_read(opaque, addr / 4);
++ 
++     trace_ffb_view_read("sfb32", addr, size, val);
++     return val;
++@@ -2358,6 +2366,41 @@ static const MemoryRegionOps ffb_sfb32_ops = {
++     .impl = { .min_access_size = 4, .max_access_size = 4 },
++ };
++ 
+++/*
+++ * sfb64: one pixel in each 64 bit word, so lines of 16 KiB (the view is
+++ * twice sfb32's size). Sun OpenGL's Creator pipeline draws pixels
+++ * through it as a word whose low half is the colour, as written through
+++ * sfb32, and whose high half is 0. What the card does with the high
+++ * half is not modelled: it is ignored, and reads as 0.
+++ */
+++static void ffb_sfb64_write(void *opaque, hwaddr addr, uint64_t val,
+++                            unsigned size)
+++{
+++    trace_ffb_view_write("sfb64", addr, size, val);
+++    if (size == 8 || (addr & 4)) {
+++        ffb_sfb_write(opaque, addr / 8, val);
+++    }
+++}
+++
+++static uint64_t ffb_sfb64_read(void *opaque, hwaddr addr, unsigned size)
+++{
+++    uint64_t val = 0;
+++
+++    if (size == 8 || (addr & 4)) {
+++        val = ffb_sfb_read(opaque, addr / 8);
+++    }
+++    trace_ffb_view_read("sfb64", addr, size, val);
+++    return val;
+++}
+++
+++static const MemoryRegionOps ffb_sfb64_ops = {
+++    .read = ffb_sfb64_read,
+++    .write = ffb_sfb64_write,
+++    .endianness = DEVICE_BIG_ENDIAN,
+++    .valid = { .min_access_size = 4, .max_access_size = 8 },
+++    .impl = { .min_access_size = 4, .max_access_size = 8 },
+++};
+++
++ static uint64_t ffb_unimp_read(void *opaque, hwaddr addr, unsigned size)
++ {
++     qemu_log_mask(LOG_UNIMP, "ffb: read of 0x%" HWADDR_PRIx " (%u)\n",
++@@ -2774,7 +2817,7 @@ static void ffb_realize(DeviceState *dev, Error **errp)
++     memory_region_init_io(&s->sfb32, obj, &ffb_sfb32_ops, s, "ffb.sfb32",
++                           FFB_VIEW_SIZE);
++     memory_region_add_subregion(&s->slot, FFB_SFB32, &s->sfb32);
++-    memory_region_init_io(&s->sfb64, obj, &ffb_sfb32_ops, s, "ffb.sfb64",
+++    memory_region_init_io(&s->sfb64, obj, &ffb_sfb64_ops, s, "ffb.sfb64",
++                           FFB_SFB64_SIZE);
++     memory_region_add_subregion(&s->slot, FFB_SFB64, &s->sfb64);
++ 
++diff --git a/tests/qtest/sun4u-ffb-test.c b/tests/qtest/sun4u-ffb-test.c
++index 630685c..128d69c 100644
++--- a/tests/qtest/sun4u-ffb-test.c
+++++ b/tests/qtest/sun4u-ffb-test.c
++@@ -34,6 +34,7 @@
++ #define DFB24       (FFB + 0x2000000)
++ #define DFB32       (FFB + 0x3000000)
++ #define SFB32       (FFB + 0x5000000)
+++#define SFB64       (FFB + 0x6000000)
++ 
++ #define DAC_TYPE    0x0
++ #define DAC_VALUE   0x4
++@@ -313,6 +314,37 @@ static void test_blend(void)
++     qtest_quit(qts);
++ }
++ 
+++/*
+++ * sfb64 has a pixel in each 64 bit word: Sun OpenGL's Nordic Candle writes
+++ * the pixel at (x, y) to y * 16384 + x * 8, the colour in the low half
+++ * and 0 in the high half. A 4 byte write of the high half changes nothing.
+++ */
+++static void test_sfb64(void)
+++{
+++    QTestState *qts = start();
+++    uint64_t at = SFB64 + (300 * 2048 + 200) * 8;
+++
+++    setup_2d(qts);
+++    fbc(qts, FBC_PPC, 0x00000002);              /* colour from the data */
+++    fbc(qts, FBC_ROP, 0x83);
+++    set_pix(qts, 400, 600, 0x00123456);
+++    set_pix(qts, 401, 600, 0x00654321);
+++    qtest_writeq(qts, at, 0x00000000ff00ff80ULL);
+++    g_assert_cmphex(pix(qts, 200, 300), ==, 0x0000ff80);
+++    g_assert_cmphex(pix(qts, 201, 300), ==, 0);
+++    g_assert_cmphex(pix(qts, 400, 600), ==, 0x00123456);
+++    g_assert_cmphex(pix(qts, 401, 600), ==, 0x00654321);
+++    g_assert_cmphex(qtest_readq(qts, at), ==, 0x0000ff80);
+++
+++    qtest_writel(qts, at + 8 + 4, 0x00102030);  /* the low half: x 201 */
+++    qtest_writel(qts, at + 16, 0x00405060);     /* a high half: nothing */
+++    g_assert_cmphex(pix(qts, 201, 300), ==, 0x00102030);
+++    g_assert_cmphex(pix(qts, 202, 300), ==, 0);
+++    g_assert_cmphex(qtest_readl(qts, at + 8), ==, 0);
+++    g_assert_cmphex(qtest_readl(qts, at + 8 + 4), ==, 0x00102030);
+++    qtest_quit(qts);
+++}
+++
++ /*
++  * FASTFILL: COLOR_BLK (BY 3) draws nothing, BLOCK (BY 2) fills from (DX, DY)
++  * to the exclusive limit measured from the aligned block origin
++@@ -1820,6 +1852,7 @@ int main(int argc, char **argv)
++     qtest_add_func("/sun4u/ffb/font", test_font);
++     qtest_add_func("/sun4u/ffb/views", test_views);
++     qtest_add_func("/sun4u/ffb/blend", test_blend);
+++    qtest_add_func("/sun4u/ffb/sfb64", test_sfb64);
++     qtest_add_func("/sun4u/ffb/fastfill", test_fastfill);
++     qtest_add_func("/sun4u/ffb/fastfill-edges", test_fastfill_edges);
++     qtest_add_func("/sun4u/ffb/pattern", test_pattern);
+diff --git a/debian/patches/wsh/0413-hw-display-ffb-window-IDs-through-the-WID-plane-mask.patch b/debian/patches/wsh/0413-hw-display-ffb-window-IDs-through-the-WID-plane-mask.patch
+new file mode 100644
+index 0000000..9863af4
+--- /dev/null
++++ b/debian/patches/wsh/0413-hw-display-ffb-window-IDs-through-the-WID-plane-mask.patch
+@@ -0,0 +1,133 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] hw/display/ffb: window IDs through the WID plane mask
++
++After an OpenGL window (window ID 3, double buffered) was made fullscreen
++and back, or a window was moved over where it had been, part of the CDE
++window frame kept ID 3 and showed the OpenGL window's buffer B instead of
++the frame; in fullscreen the same pixels flickered with each buffer
++swap. Solaris 10's X server repaints a moved window's IDs through sfb8's
++X lane with XE 11, the X plane mask 0 and two passes of the WID plane
++mask (0xc0, then 0x3f). The model applied the X plane mask to sfb8's X
++lane and ANDed it into the WID plane mask, so these writes were dropped.
++
++At standard resolution, XE 11 now selects the WID plane mask instead of
++the X plane mask, for the pixel processor and for sfb8's X lane. The X
++server's fills write window IDs with the X plane mask 0xff, where both
++readings agree. High resolution keeps the X plane mask.
++
++---
++diff --git a/hw/display/ffb.c b/hw/display/ffb.c
++index 0f020f6..6d2618e 100644
++--- a/hw/display/ffb.c
+++++ b/hw/display/ffb.c
++@@ -585,21 +585,22 @@ static inline uint32_t ffb_rgb_mask(FFBState *s)
++ 
++ /*
++  * The X channel (the window IDs, which the buffers share): its plane mask,
++- * with 11 also the WID plane mask, but at high resolution, where A and B
++- * are one buffer, only the X plane mask: Solaris's X server writes window
++- * IDs there with XE 11, the WID plane mask 0 and the X plane mask 0xff
++- * (at standard resolution the WID plane mask 0x3f or 0xc0).
+++ * with 11 the WID plane mask instead, but at high resolution, where A and
+++ * B are one buffer, the X plane mask: Solaris's X server writes window IDs
+++ * there with XE 11, the WID plane mask 0 and the X plane mask 0xff. At
+++ * standard resolution it writes them in two passes, the WID plane mask
+++ * 0xc0 then 0x3f; the X plane mask is then 0xff for its fills, but 0 when
+++ * it repaints a moved window's IDs through sfb8's X lane.
++  */
++ static inline uint32_t ffb_x_mask(FFBState *s)
++ {
++     uint32_t fbc = s->fbc_regs[FBC_FBC / 4];
++     uint32_t xm = 0;
++ 
++-    if ((fbc & FBCR_XE_MASK) && (fbc & FBCR_XE_MASK) != FBCR_XE_OFF) {
+++    if ((fbc & FBCR_XE_MASK) == FBCR_XE_WIDPMASK && !ffb_res_high(s)) {
+++        xm = s->fbc_regs[FBC_WIDPMASK / 4] & 0xff;
+++    } else if ((fbc & FBCR_XE_MASK) && (fbc & FBCR_XE_MASK) != FBCR_XE_OFF) {
++         xm = s->fbc_regs[FBC_XPMASK / 4] & 0xff;
++-        if ((fbc & FBCR_XE_MASK) == FBCR_XE_WIDPMASK && !ffb_res_high(s)) {
++-            xm &= s->fbc_regs[FBC_WIDPMASK / 4];
++-        }
++     }
++     return xm << 24;
++ }
++@@ -2206,8 +2207,13 @@ static void ffb_fb8_write_common(FFBState *s, hwaddr addr, uint64_t val,
++ 
++     trace_ffb_view_write(smart ? "sfb8" : "dfb8", addr, size, val);
++     if (smart) {
++-        mask &= (s->fbc_regs[FBC_PMASK / 4] & 0x00ffffff) |
++-                (s->fbc_regs[FBC_XPMASK / 4] << 24);
+++        uint32_t xm = s->fbc_regs[FBC_XPMASK / 4] << 24;
+++
+++        /* with XE 11 the window IDs go through the WID plane mask */
+++        if ((s->fbc_regs[FBC_FBC / 4] & FBCR_XE_MASK) == FBCR_XE_WIDPMASK) {
+++            xm = ffb_x_mask(s);
+++        }
+++        mask &= (s->fbc_regs[FBC_PMASK / 4] & 0x00ffffff) | xm;
++     }
++     for (i = 0; i < size; i++) {
++         uint32_t b = (val >> ((size - 1 - i) * 8)) & 0xff;
++diff --git a/tests/qtest/sun4u-ffb-test.c b/tests/qtest/sun4u-ffb-test.c
++index 128d69c..b2a1fc8 100644
++--- a/tests/qtest/sun4u-ffb-test.c
+++++ b/tests/qtest/sun4u-ffb-test.c
++@@ -33,6 +33,7 @@
++ #define DFB8X       (FFB + 0x1c00000)
++ #define DFB24       (FFB + 0x2000000)
++ #define DFB32       (FFB + 0x3000000)
+++#define SFB8X       (FFB + 0x4c00000)
++ #define SFB32       (FFB + 0x5000000)
++ #define SFB64       (FFB + 0x6000000)
++ 
++@@ -589,6 +590,43 @@ static void test_fields(void)
++     qtest_quit(qts);
++ }
++ 
+++/*
+++ * Window IDs through sfb8's X lane as Solaris 10's X server repaints them
+++ * after a window moves: XE 11, the X plane mask 0 and two passes of the
+++ * WID plane mask (0xc0, then 0x3f). A frame that had been under an OpenGL
+++ * window (ID 3) kept its ID, showing the OpenGL window's buffer.
+++ */
+++static void test_sfb8_wid(void)
+++{
+++    QTestState *qts = start();
+++    int x;
+++
+++    for (x = 120; x < 128; x++) {
+++        set_pix(qts, x, 128, 0x03000002);
+++    }
+++    fbc(qts, FBC_PPC, 0x00869808);
+++    fbc(qts, FBC_ROP, 0x8300);
+++    fbc(qts, FBC_PMASK, 0xffffffff);
+++    fbc(qts, FBC_XPMASK, 0);
+++    fbc(qts, FBC_FBC, 0x403cb0d5);              /* B, XE 11 */
+++    fbc(qts, FBC_WIDPMASK, 0xc0);
+++    qtest_writel(qts, SFB8X + 128 * 2048 + 120, 0x01010101);
+++    qtest_writel(qts, SFB8X + 128 * 2048 + 124, 0x01010303);
+++    fbc(qts, FBC_WIDPMASK, 0x3f);
+++    qtest_writel(qts, SFB8X + 128 * 2048 + 120, 0x01010101);
+++    qtest_writel(qts, SFB8X + 128 * 2048 + 124, 0x01010303);
+++    g_assert_cmphex(pix(qts, 120, 128), ==, 0x01000002);
+++    g_assert_cmphex(pix(qts, 123, 128), ==, 0x01000002);
+++    g_assert_cmphex(pix(qts, 125, 128), ==, 0x01000002);
+++    g_assert_cmphex(pix(qts, 126, 128), ==, 0x03000002);
+++
+++    /* the WID plane mask 0 still holds them back */
+++    fbc(qts, FBC_WIDPMASK, 0);
+++    qtest_writel(qts, SFB8X + 128 * 2048 + 120, 0x05050505);
+++    g_assert_cmphex(pix(qts, 121, 128), ==, 0x01000002);
+++    qtest_quit(qts);
+++}
+++
++ /* The smart writes used by Java on Solaris 10, then mixed RGB enables. */
++ static void test_rgb_mask(void)
++ {
++@@ -1861,6 +1899,7 @@ int main(int argc, char **argv)
++     qtest_add_func("/sun4u/ffb/triangle-auxclip", test_triangle_auxclip);
++     qtest_add_func("/sun4u/ffb/polygon", test_polygon);
++     qtest_add_func("/sun4u/ffb/fields", test_fields);
+++    qtest_add_func("/sun4u/ffb/sfb8-wid", test_sfb8_wid);
++     qtest_add_func("/sun4u/ffb/rgb-mask", test_rgb_mask);
++     qtest_add_func("/sun4u/ffb/triangle-z", test_triangle_z);
++     qtest_add_func("/sun4u/ffb/triangle-blend", test_triangle_blend);

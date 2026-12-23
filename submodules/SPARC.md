@@ -316,6 +316,8 @@ maintains the patches.
 | `0409-hw-display-ffb-honour-auxiliary-clip-rectangles` | Include the four auxiliary clips in the drawing region. Test Motif text, lines, fills and triangles. | ours | not proposed yet |
 | `0410-hw-display-ffb-bound-unaligned-block-fills` | Account for the origin within the block on BX-triggered BLOCK fills. Check colour and WID edges. | ours | not proposed yet |
 | `0411-hw-display-ffb-honour-unmasked-RGB-writes` | Decode RGB enable 10 as a full channel write and 11 as a masked one, so Solaris 10's Java Audio Control draws its controls. Test the observed setup and mixed channels. | ours | not proposed yet |
+| `0412-hw-display-ffb-sfb64-has-a-pixel-in-each-64-bit-word` | Give `sfb64` a pixel per 64-bit word (lines of 16 KiB), the colour in the low half, so Nordic Candle draws in its window instead of a striped copy at twice the coordinates. Test the layout and both halves. | ours | not proposed yet (could go upstream with the FFB model) |
+| `0413-hw-display-ffb-window-IDs-through-the-WID-plane-mask` | At standard resolution, XE 11 writes window IDs through the WID plane mask instead of the X plane mask, also through `sfb8`'s X lane, so a CDE frame that had been under an OpenGL window gets its own ID back. Test Xsun's two-pass repaint. | ours | not proposed yet (could go upstream with the FFB model) |
 
 The ESCC, cg3, SunOS idle, `%fsr` (0026) and CS4231 sound (0028-0029) patches are by Antoni Sawicki, from [LEMU](https://github.com/tenox7/lemu), a QEMU
 fork for vintage machines (GPLv2, like QEMU). LEMU states that its code won't be sent to QEMU, so we
@@ -9462,7 +9464,7 @@ to `wsh/0348`): passed in 446 s; pkgadd 10 s, Xsun answering 19 s after its star
 up in 188 s; xsetroot's `#ff8000` on the root window, xlogo 36% black, the xterm's `FFBTEXT` read by
 OCR. NetBSD 11.1's CD on the card is pixel for pixel the same screen with and without `wsh/0347`.
 
-**CDE redraws and the Pac2 pointer** (`wsh/0408`–`0411`, 2026-12-21).
+**CDE redraws and the Pac2 pointer** (`wsh/0408`–`0413`, 2026-12-21 and 2026-12-23).
 
 Xsun subtracts the hotspot before writing DAC port 2 register `0x104`. Each half
 holds a sign bit and a 12-bit magnitude, with X in the low half. For a centred
@@ -9523,6 +9525,38 @@ On Solaris 9 at 1920×1200, the Sun OpenGL renderer drew both test scenes.
 Replaying a captured frame on each model gave identical pixels in the
 640×426 `ogl_install_check` and 500×500 `glaze_notexture` windows. The
 only full-screen differences were at the old and new cursor positions.
+
+The owner's test of the package with `0408`–`0411` (Solaris 9 and 10 at 1920×1200, high-resolution
+3D on, Ultra Pack 3's OpenGL demos and Tidal Lock) found three more OpenGL problems; the first two
+are `0412` and `0413`. The lab runs used Solaris 10 1/13 under CDE with Sun OpenGL 1.5 and the
+Ultra Pack 3 binaries, and a small Xlib tool that moves and resizes a window by name to stand in for
+going fullscreen and back.
+
+- Nordic Candle in a 512×512 window at (126, 143) left the window black and drew a striped
+  copy at twice the coordinates. It draws through `sfb64` (`0x06000000`): in 3 s, 2.2 million
+  writes between offsets `0x23c3f0` and `0xa393ec`, which is lines 143 to 654 and columns 126 to
+  637 at 16 KiB a line and 8 bytes a pixel. Every word's high half was 0 and its low half the
+  colour (`0xffBBGGRR`), to buffer A or B (FBC `0x201c757f` or `0x401cb57f`, Z off). The view is
+  32 MB, twice `sfb32`, so a pixel per word fits; the model had mapped it with `sfb32`'s
+  handlers, so each word became two pixels at (2x, 2y), every other line. `0412` gives `sfb64` a
+  pixel per word, the low half written and read as through `sfb32`. The high half is ignored
+  and reads as 0: no client seen writes anything but 0 there, so what the card does with it is
+  not modelled. In fullscreen the demo now draws on the screen instead of mostly past its end.
+- After the Candle window was resized to the whole screen and back (the frame went to (0, 0) and
+  back to (120, 120)), the frame's title bar and left edge where the OpenGL window had been
+  showed the window's colour bytes as true colour: the pixels held `0x03000002`, the frame's
+  colour index 2 under the OpenGL window's ID 3. Its window lookup entry (`0x3203`) changes
+  between `0x4130` and `0xc130` (buffer A or B) on each swap, which is the flicker seen in
+  fullscreen. Xsun moved the frame with 849,000 `sfb32` reads and 808,000 writes (XE off), then
+  repainted the IDs through `sfb8`'s X lane: 147,000 writes over (120..647, 120..660) in 8 s,
+  `0x01010101` on the frame, `0x03030303` in the OpenGL window and mixed words at its edges, with
+  FBC `0x403cb0d5` (XE 11), the X plane mask 0 and the WID plane mask `0xc0` and then `0x3f`. The
+  model masked `sfb8`'s X lane with the X plane mask and, for fills, ANDed it with the WID plane
+  mask, so the repaint changed nothing. Xsun's WID fills use the X plane mask `0xff` with the same
+  two WID plane masks, where both readings give the same result. `0413` makes XE 11 select the
+  WID plane mask instead of the X plane mask at standard resolution, for fills and for `sfb8`'s X
+  lane; high resolution (one buffer, the WID plane mask 0) keeps the X plane mask. After it the
+  frame is pink around the whole window after the same resize and back.
 
 **The Creator3D under OpenBIOS** (OpenBIOS 0053-0054, 2026-12-20). OpenBIOS now probes the UPA
 graphics slot after the PCI scan, as OpenBoot does: it reads byte 0 of port 0x1e, and when that
