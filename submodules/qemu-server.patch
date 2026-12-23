@@ -281,7 +281,7 @@ index acb46375..843ab684 100644
                  } elsif (PVE::QemuServer::is_valid_drivename($opt)) {
                      my $drive = PVE::QemuServer::parse_drive($opt, $value);
 diff --git a/src/PVE/CLI/qm.pm b/src/PVE/CLI/qm.pm
-index 0b109fc5..557f9aa3 100644
+index 0b109fc5..557f9aa3 100755
 --- a/src/PVE/CLI/qm.pm
 +++ b/src/PVE/CLI/qm.pm
 @@ -836,10 +836,11 @@ __PACKAGE__->register_method({
