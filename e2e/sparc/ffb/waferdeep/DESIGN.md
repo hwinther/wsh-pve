@@ -198,48 +198,88 @@ Mesh build per chunk: mesher alone 0.64 ms on x86-64 and 6.5 ms under
 qemu-user sparc64; with display list compile 1.6-2.4 ms average on x86-64.
 World generation: 130 ms x86-64, 650 ms qemu-user sparc64.
 
-Budget for the Sun: Tidal Lock reaches 15-20 FPS on TCG with a few thousand
-primitives. Our default view sends ~6 000 quads (12 000 triangles), so
-expect view distance 2 or less at first; the adaptive loop will find it.
-If transform is the limit, the next steps are in the stage-2 plan.
+On the emulated Sun the loop settles at view distance 1: see "Lab
+results" below.
 
-## Stage 2: Solaris + Creator3D
+## Solaris and the Creator3D
 
-1. Build `plat_x11.c` on Solaris 8-10 with GCC 5.5 (or the Solaris 10 disk's
-   GCC 3.4.3) as a 32-bit program: `-m32 -I/usr/openwin/include
-   -L/usr/openwin/lib -R/usr/openwin/lib -lGL -lX11 -lm`, like Tidal Lock's
-   `build.sh`. `gethrtime` is already used on `__sun`.
-2. Sound: replace the OSS block with Tidal Lock's `/dev/audio` code
-   (`AUDIO_SETINFO` 8000 Hz, mono, 16-bit linear; room from
-   `AUDIO_GETINFO` `play.samples` against the samples written; nonblocking
-   writes; `I_FLUSH` on exit).
-3. GLX: the window already sets its own border pixel for the deeper visual
-   on an 8-bit Xsun root.
-4. Lab scenario next to `sol10-obp-ffb-demo`: install the FFB and OpenGL
-   packages, build from the source CD, run `waferdeep -s -frames N` (plus a
-   fixed camera run for screenshots) and record the `WD_STATS` lines.
-5. If transform-bound: vertical sections (16 high) with their own frustum
-   test, a lower world height, and lists without per-vertex colour changes
-   for flat runs. If fill-bound: a smaller window and clearing in strips.
-6. Mesh time on TCG may reach tens of ms a chunk: mesh only the touched
-   direction lists, or spread a rebuild over two frames.
+### Port
 
-What it will stress in the FFB model:
+- `plat_x11.c` builds unchanged in its X11/GLX part: OpenWindows' Xlib and
+  Sun OpenGL's GLX. The window sets its own border pixel for the 24-bit GLX
+  visual on Xsun's 8-bit root. On its first `MapNotify` it takes the
+  keyboard focus, because a bare Xsun has no window manager to give it.
+- Time comes from `gethrtime()`.
+- Sound: `/dev/audio` with `AUDIO_SETINFO` (16-bit linear, mono, 16 kHz),
+  nonblocking writes, the queue measured as samples written minus
+  `play.samples`, `I_FLUSH` on exit.
+- `sun` is a predefined macro on Solaris (GCC's `-std=gnu99`): the sky's
+  sun direction is `sun_dir`.
+- Builds: `build.sh` in the guest (Solaris 10's GCC 3.4.3: 27 s for the
+  whole game under TCG), or `cross/` with the toolchain's GCC 7.5.0 (`x75`
+  for Solaris 9 and 10, `x75s8` for Solaris 8), 52 KB stripped. The cross
+  binaries link only `libGL.so.1`, `libX11.so.4`, `libm.so.1` and
+  `libc.so.1`, with `/usr/openwin/lib` as the run path and libgcc static.
 
-- **Z buffer**: every frame clears and tests depth over the whole window,
-  many small overlapping quads at grazing angles (terrain steps), and
-  `GL_LEQUAL` against coplanar edges.
-- **Double buffering**: one `glXSwapBuffers` a frame at the cap, with a full
-  colour + depth clear before it.
-- **Many polygons**: 6 000-7 000 Gouraud quads a frame (Sun OpenGL splits
-  them into triangles), mostly small, and short display lists called up
-  to 250 times a frame.
-- **Fog**: linear fog on every world polygon. If Sun OpenGL maps it to the
-  Creator's depth cueing, it reaches a part of the model the demo never
-  touched (Tidal Lock's fog was on one display list).
-- **Lines** for the selection box and flat 2D quads for the HUD.
-- **Lighting state** changes inside display lists (ambient only, no lights);
-  `-L` turns GL lighting off if it costs too much.
+### Lab results
+
+`solaris-ffb-waferdeep.py` on the lab's QEMU (pve-qemu-kvm 11.1.3-4+wsh103:
+FFB vblank, depth cueing, stencil), Sun OpenBoot 3.31, one TCG CPU, 1 GiB,
+Xsun at 1152x900 with the game's 640x480 window at the top left. Frame cap 20.
+
+| Guest | OpenGL | Binary | Result | Settled |
+| --- | --- | --- | --- | --- |
+| Solaris 10 1/13 | `Creator-3D, VIS` 1.3, Sun OpenGL 1.5 (patch 120812-32) | built in the guest, GCC 3.4.3 | passed (911 s) | view distance 1, 17.5 FPS, 4 150 triangles, load 99 % |
+| Solaris 9 9/05 | `Creator-3D, VIS` 1.2, Sun OpenGL 1.2.2 (DVD) | cross `x75` | passed (529 s) | view distance 1, 20 FPS (the cap), 4 150 triangles, load 93 % |
+| Solaris 9 9/05, `-r 15` | as above | cross `x75` | passed (415 s, no pictures) | view distance 2, 15 FPS (the cap), 5 900 triangles, load 84-96 % |
+| Solaris 8 2/02 | Sun OpenGL 1.2.1 (8 1/01 supplement CD) | cross `x75s8` | Xsun hangs on the FFB (below) | - |
+
+The frame loop starts at view distance 3 (8 830 triangles, 19 chunks):
+10 FPS on Solaris 10 and 13 FPS on Solaris 9. Both are below 90 % of the
+cap with the CPU busy, so the loop steps down to 2 (5 900 triangles,
+11-17 FPS) and then 1 (4 150 triangles, 13-22 FPS). The loop never has
+spare time on TCG (load stays above 85 %), so it does not step up again.
+A chunk mesh takes 37-44 ms with GCC 3.4.3 and 24-28 ms with GCC 7.5.0;
+the start (46 chunks in range at once) 1.7 s and 1.1 s.
+
+Pictures. The four fixed-camera views drawn by Sun OpenGL on the
+emulated Creator3D match the llvmpipe references from `scripts/shots.sh`
+almost exactly: 0.1-1.0 % of the pixels differ by more than 24 levels in
+a channel, mean differences 0.5-1.8 levels (edges, the X pointer, and a
+slightly redder far fog). Solaris 9 and 10 give the same pictures. Triangle
+counts are the same as on Linux (13 180 for the spire views, 8 426 for
+the overview).
+
+Fog. Sun OpenGL draws GL linear fog with the Creator's depth cueing
+(pve-qemu wsh/0366): the dusk overview with fog differs from the same view
+without it in 33 % of the window, and matches the llvmpipe fog to within
+2 levels on average. Night (glowing quartz, lumen and lit sockets drawn
+unlit) is right too.
+
+Keyboard-only play: C placed a brick on the pillar, X dug it and the
+pillar block behind it (each heard in the guest's audio: three effects at
+16 kHz), the left arrow turned the view, G switched to flying, K saved
+(124 bytes), Q quit. A QMP screendump stalls the guest for about a second
+(the one-second stats line around a screenshot shows 1-8 FPS).
+
+Solaris 8: the Solaris 8 1/01 FFB driver (`ffb` 1.28) attaches on the
+2/02 disk, but when Xsun starts the kernel prints `invalid vector intr:
+number 0x7f3, pil 0x0` and Xsun never draws or answers. Solaris 9 and 10
+don't print it. The Solaris 8 binary is built and on the CD, but untested
+on the card. It may be the FFB's vertical retrace interrupt
+on a vector the older driver doesn't register, or the 1/01 packages on a
+2/02 system; see the fix list.
+
+### Next steps for speed
+
+- The frame cap: at `-r 15` the loop keeps view distance 2 on Solaris 9
+  (above). A softer step-down rule (for example 75 % of the cap) would
+  do the same at 20.
+- Transform: Sun OpenGL transforms on the guest CPU, so fewer vertices
+  per frame count most: vertical sections (16 high) with their own frustum
+  test, and a lower world height.
+- Mesh time (25-45 ms a chunk on TCG): mesh only the touched direction
+  lists, or spread a rebuild over two frames.
 
 ## Tests
 
@@ -258,5 +298,10 @@ What it will stress in the FFB model:
   compared byte for byte; pixel comparisons for the culling options; the
   sound effects as `shots/sfx.wav`; benchmarks.
 - `scripts/xinput-test.sh`: the X11 build under Xvfb driven by xdotool
-  (walk, look, dig, place, grab the mouse and turn, save, quit), then the
-  save is loaded by the headless build.
+  (walk, look, dig, place, grab the mouse and turn, save, quit); the
+  `WD_DIG`, `WD_PLACE` and `WD_MSG SAVED` lines and the save's size are
+  checked.
+- The `Wafer Deep` workflow runs all of the above on each pull request
+  that touches the game, and `tests/test_waferdeep.py` (in `e2e/sparc`)
+  checks the lab case's picture and stats parsing offline.
+- The lab case `solaris-ffb-waferdeep.py` (above) on Solaris 9 and 10.

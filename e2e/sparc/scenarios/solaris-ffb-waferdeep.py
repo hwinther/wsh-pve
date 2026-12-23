@@ -247,6 +247,10 @@ def play(m, v):
 
 def run(m, v):
     login(m, v, int(v["TIMEOUT"]))
+    # Solaris 8's vold keeps a plain ISO 9660 disc (no Sun label, as a media ISO for its FFB and
+    # OpenGL packages would be) busy after its stop script: stop it for good before add_packages
+    shell(m, "for d in `mount | awk '$1 ~ /^[/]cdrom[/]/ {print $1}'`; do umount $d; done; "
+             "/etc/init.d/volmgt stop; sleep 3; pkill -9 vold; sleep 2; umount /vol 2>/dev/null; true")
     ffbx.add_packages(m, v)
     ffbgl.add_gl(m, v)
     ffbx.attach(m, v)
