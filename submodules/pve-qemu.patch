@@ -70,10 +70,10 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index bc240a0..f7cffd5 100644
+index bc240a0..c8e6d36 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
-@@ -73,3 +73,352 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
+@@ -73,3 +73,354 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
  pve/0060-PVE-backup-vma-reader-fix-verbose-restore-of-disks-b.patch
  pve/0061-PVE-backup-vma-reader-keep-vmstate-data-at-its-offse.patch
  pve/0062-PVE-backup-pbs-process-chunks-in-parallel.patch
@@ -426,6 +426,8 @@ index bc240a0..f7cffd5 100644
 +wsh/0425-hw-display-ffb-window-IDs-through-the-WID-plane-mask.patch
 +wsh/0426-hw-audio-cs4231-ebus-play-a-buffer-loaded-after-an-u.patch
 +wsh/0427-tests-qtest-test-a-late-TC-answer-on-the-sun4u-CS423.patch
++wsh/0440-hw-char-a-Sun-mouse-sends-at-1200-baud-whatever-the-.patch
++wsh/0441-tests-qtest-test-the-Sun-mouse-at-other-rates-than-1.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -105339,3 +105341,933 @@ index 0000000..0a45b3e
 +     qtest_add_func("sun4u-cs4231/capture", test_capture);
 +     qtest_add_func("sun4u-cs4231/capture-gain", test_capture_gain);
 +     qtest_add_func("sun4u-cs4231/reset", test_reset);
+diff --git a/debian/patches/wsh/0440-hw-char-a-Sun-mouse-sends-at-1200-baud-whatever-the-.patch b/debian/patches/wsh/0440-hw-char-a-Sun-mouse-sends-at-1200-baud-whatever-the-.patch
+new file mode 100644
+index 0000000..2bef982
+--- /dev/null
++++ b/debian/patches/wsh/0440-hw-char-a-Sun-mouse-sends-at-1200-baud-whatever-the-.patch
+@@ -0,0 +1,569 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] hw/char: a Sun mouse sends at 1200 baud, whatever the
++ receiver's rate
++
++A Sun mouse sends at 1200 baud. The escc's mouse channel and sun4u's
++mouse chardev gave the guest the mouse's bytes as they were, at any rate
++the guest had set its receiver to. Solaris's ms module finds the mouse's
++rate from what a receiver at another rate makes of it: it opens the port
++at 9600 baud, steps to 4800 at a break and to 1200 at the next one, and
++after each change holds back that many packets and throws them away (48
++after the open, 24 at 4800, 8 at 1200: MS_HOLD_BAUD_STUP in ms.c). With
++clean bytes at 9600 no break came, so it took the mouse for a 9600 baud
++one and threw away the first 48 packets after each open of the mouse,
++that is each start of the X server: a few small moves (QEMU monitor
++mouse_move, a remote desktop's first moves) never reached the pointer,
++on sun4m (2.5.1 on the SS-600MP) and on sun4u (Solaris 10, sun-keyboard).
++
++The mouse's packet now goes through a model of the line: its bits at
++1200 baud, 8N1, sampled by a receiver at the rate, data bits and parity
++the guest set (the escc's BRG, WR3 and WR4; the 16550's divisor and LCR,
++which the chardev learns from CHR_IOCTL_SERIAL_SET_PARAMS). The receiver
++hunts for a start bit at 16 times its rate and samples each bit in its
++middle, as a UART does, and gives the characters it assembles and a
++break where it sees nothing but 0 and no stop bit: the same bytes at
++1200 baud, other characters and breaks at other rates (at 9600 the
++packet 87 03 00 00 00 gives 80, a break, 80 and four more breaks). The
++escc raises a break (RR0's Break/Abort, then the NUL) once the guest has
++read the characters before it, and sends the rest of the packet after
++it; the chardev raises CHR_EVENT_BREAK a character time after the
++characters before it, once the 16550 has room, so that the guest reads
++them first. A new packet waits until the last one is through. The
++escc's mouse channel gets the chip's clock, as a serial channel has, to
++know its rate.
++
++Solaris now reaches 1200 baud in the first two packets and delivers
++motion from the 11th packet after an open (Solaris 10 on sun4u) or the
++15th (2.5.1 on the SS-600MP), not the 49th. A real mouse
++loses packets in this search too; their number here is close to, not
++exactly, a real one's: a packet is received whole at the rate it began
++at, also when the guest changes the rate in the middle of it, and the
++characters after the change count as garbage in ms's hold. Framing and
++parity errors are not flagged. The keyboard is unchanged: Solaris's kb
++module sets 1200 baud and doesn't search.
++---
++ chardev/sunkbd.c         | 199 ++++++++++++++++++++++++++++++++++-----
++ hw/char/escc.c           |  87 ++++++++++++++---
++ hw/char/trace-events     |   1 +
++ include/chardev/sunkbd.h |  15 +++
++ include/hw/char/escc.h   |   4 +
++ 5 files changed, 269 insertions(+), 37 deletions(-)
++
++diff --git a/chardev/sunkbd.c b/chardev/sunkbd.c
++index 0e26b5c..dc42ae9 100644
++--- a/chardev/sunkbd.c
+++++ b/chardev/sunkbd.c
++@@ -16,6 +16,7 @@
++ #include "qemu/osdep.h"
++ #include "qemu/bitmap.h"
++ #include "qemu/fifo8.h"
+++#include "qemu/host-utils.h"
++ #include "qemu/timer.h"
++ #include "chardev/char.h"
++ #include "chardev/char-serial.h"
++@@ -43,6 +44,84 @@ static void sun_serial_flush(Chardev *chr, Fifo8 *out)
++     }
++ }
++ 
+++/*
+++ * The line at time @t while a Sun mouse sends @buf at 1200 baud, 8N1, and
+++ * then rests at 1 (mark). Time is in units of 1 / (1200 * @baud) seconds:
+++ * a bit of the mouse lasts @baud units, a bit of the receiver 1200.
+++ */
+++static int sun_serial_level(const uint8_t *buf, int len, int64_t t, int baud)
+++{
+++    int64_t bit = t / baud;
+++    int i = bit % 10;
+++
+++    if (bit / 10 >= len) {
+++        return 1;
+++    }
+++    if (i == 0) {
+++        return 0;                       /* the start bit */
+++    }
+++    if (i == 9) {
+++        return 1;                       /* the stop bit */
+++    }
+++    return (buf[bit / 10] >> (i - 1)) & 1;
+++}
+++
+++/*
+++ * A UART at another rate than the mouse's still finds start bits and
+++ * assembles characters, from bits that are not the mouse's: wrong ones,
+++ * and breaks where it sees nothing but 0 (no stop bit) in a character.
+++ * Solaris's ms module finds the mouse's rate from those breaks: it opens
+++ * the port at 9600, steps to 4800 at a break and to 1200 at the next one.
+++ * This receiver hunts for a start bit at 16 times its rate, checks it in
+++ * the middle of the bit and samples each bit in its middle. Framing and
+++ * parity errors are not flagged; a break ends when the line goes back to 1.
+++ */
+++int sun_serial_rx(const uint8_t *buf, int len, int baud, int data_bits,
+++                  int parity, uint16_t *out, int max)
+++{
+++    const int64_t bit = SUN_SERIAL_BAUD;   /* a bit of the receiver */
+++    const int64_t hunt = bit / 16;
+++    int64_t end = (int64_t)len * 10 * baud;
+++    int64_t t = 0, at;
+++    int n = 0, i, c, zero;
+++
+++    if (baud <= 0) {
+++        return 0;
+++    }
+++    while (t < end && n < max) {
+++        if (sun_serial_level(buf, len, t, baud)) {
+++            t += hunt;
+++            continue;
+++        }
+++        at = t + bit / 2;
+++        if (sun_serial_level(buf, len, at, baud)) {
+++            t += hunt;                  /* too short for a start bit */
+++            continue;
+++        }
+++        c = 0;
+++        for (i = 0; i < data_bits; i++) {
+++            at += bit;
+++            c |= sun_serial_level(buf, len, at, baud) << i;
+++        }
+++        zero = c == 0;
+++        if (parity != 'N') {
+++            at += bit;
+++            zero = zero && !sun_serial_level(buf, len, at, baud);
+++        }
+++        at += bit;
+++        if (zero && !sun_serial_level(buf, len, at, baud)) {
+++            out[n++] = SUN_SERIAL_RX_BREAK;
+++            while (at < end && !sun_serial_level(buf, len, at, baud)) {
+++                at += hunt;
+++            }
+++        } else {
+++            out[n++] = c;
+++        }
+++        t = at;
+++    }
+++    return n;
+++}
+++
++ /* Keyboard */
++ 
++ #define SUNKBD_KEYS         0x300   /* Linux key codes */
++@@ -223,42 +302,95 @@ static void sunkbd_class_init(ObjectClass *oc, const void *data)
++ /* Mouse: Mouse Systems protocol, 5 bytes a packet */
++ 
++ #define SUNMOUSE_PACKET     5
+++#define SUNMOUSE_LINE       64      /* a packet as a UART receives it */
++ 
++ typedef struct SunMouseChardev {
++     Chardev parent;
++ 
++     QemuInputHandlerState *hs;
++-    Fifo8 out;
++     int tiocm;
++     int dx, dy;
++     int buttons;
++     bool buttons_changed;
+++
+++    /* The UART's receiver, as the guest sets it up */
+++    int baud, data_bits, parity;
+++    int64_t char_ns;
+++
+++    /* The packet on the line, as the UART receives it */
+++    uint16_t line[SUNMOUSE_LINE];
+++    int line_len, line_pos;
+++    int since_break;            /* characters since the last break */
+++    QEMUTimer *brk_timer;       /* runs until the next break */
++ } SunMouseChardev;
++ 
++ DECLARE_INSTANCE_CHECKER(SunMouseChardev, SUNMOUSE_CHARDEV,
++                          TYPE_CHARDEV_SUNMOUSE)
++ 
++ /*
++- * Queue the motion and the buttons as one packet. While the guest has
++- * two packets or more to read, motion alone waits and adds up, so a burst
++- * of host events can't leave the pointer behind the mouse. What waited,
++- * or did not fit in one packet, goes once the queue is empty.
+++ * Give the UART what it receives of the packet, as far as it takes it. A
+++ * break waits for the characters before it to cross the line at the
+++ * UART's rate, and for the guest to read them: a 16550 shows a break in
+++ * its LSR at once, not in order with the characters in its FIFO.
++  */
++-static void sunmouse_queue(SunMouseChardev *ms)
+++static void sunmouse_feed(SunMouseChardev *ms)
+++{
+++    Chardev *chr = CHARDEV(ms);
+++
+++    while (ms->line_pos < ms->line_len) {
+++        uint16_t c = ms->line[ms->line_pos];
+++        uint8_t b = c;
+++
+++        if (c == SUN_SERIAL_RX_BREAK) {
+++            if (!timer_pending(ms->brk_timer)) {
+++                timer_mod(ms->brk_timer,
+++                          qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) +
+++                          (ms->since_break + 1) * ms->char_ns);
+++            }
+++            return;
+++        }
+++        if (qemu_chr_be_can_write(chr) <= 0) {
+++            return;
+++        }
+++        qemu_chr_be_write(chr, &b, 1);
+++        ms->line_pos++;
+++        ms->since_break++;
+++    }
+++}
+++
+++static void sunmouse_break(void *opaque)
+++{
+++    SunMouseChardev *ms = opaque;
+++
+++    if (qemu_chr_be_can_write(CHARDEV(ms)) <= 0) {
+++        /* The guest hasn't read what came before: the break waits */
+++        timer_mod(ms->brk_timer,
+++                  qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + ms->char_ns);
+++        return;
+++    }
+++    qemu_chr_be_event(CHARDEV(ms), CHR_EVENT_BREAK);
+++    ms->line_pos++;
+++    ms->since_break = 0;
+++    sunmouse_feed(ms);
+++}
+++
+++/*
+++ * Send the motion and the buttons as one packet, once the last one is
+++ * off the line: until then motion waits and adds up, so a burst of host
+++ * events can't leave the pointer behind the mouse. What did not fit in
+++ * one packet goes in the next.
+++ */
+++static void sunmouse_send(SunMouseChardev *ms)
++ {
++     uint8_t pkt[SUNMOUSE_PACKET] = { 0 };
++     int d;
++ 
+++    if (ms->line_pos < ms->line_len) {
+++        return;
+++    }
++     if (ms->dx == 0 && ms->dy == 0 && !ms->buttons_changed) {
++         return;
++     }
++-    if (fifo8_num_free(&ms->out) < SUNMOUSE_PACKET) {
++-        return;
++-    }
++-    if (!ms->buttons_changed &&
++-        fifo8_num_used(&ms->out) >= 2 * SUNMOUSE_PACKET) {
++-        return;
++-    }
++     ms->buttons_changed = false;
++ 
++     /* Start byte: 0x80, and bits 2-0 clear for left, middle, right down */
++@@ -276,7 +408,10 @@ static void sunmouse_queue(SunMouseChardev *ms)
++      * The second pair stays empty: SunOS adds both pairs of a packet in
++      * one signed byte and stops at 127, so it would lose what is more.
++      */
++-    fifo8_push_all(&ms->out, pkt, sizeof(pkt));
+++    ms->line_len = sun_serial_rx(pkt, sizeof(pkt), ms->baud, ms->data_bits,
+++                                 ms->parity, ms->line, SUNMOUSE_LINE);
+++    ms->line_pos = 0;
+++    sunmouse_feed(ms);
++ }
++ 
++ static void sunmouse_input_event(DeviceState *dev, QemuConsole *src,
++@@ -314,10 +449,7 @@ static void sunmouse_input_event(DeviceState *dev, QemuConsole *src,
++ 
++ static void sunmouse_input_sync(DeviceState *dev)
++ {
++-    SunMouseChardev *ms = SUNMOUSE_CHARDEV(dev);
++-
++-    sunmouse_queue(ms);
++-    sun_serial_flush(CHARDEV(ms), &ms->out);
+++    sunmouse_send(SUNMOUSE_CHARDEV(dev));
++ }
++ 
++ static const QemuInputHandler sunmouse_handler = {
++@@ -331,11 +463,8 @@ static void sunmouse_chr_accept_input(Chardev *chr)
++ {
++     SunMouseChardev *ms = SUNMOUSE_CHARDEV(chr);
++ 
++-    sun_serial_flush(chr, &ms->out);
++-    if (fifo8_is_empty(&ms->out)) {
++-        sunmouse_queue(ms);
++-        sun_serial_flush(chr, &ms->out);
++-    }
+++    sunmouse_feed(ms);
+++    sunmouse_send(ms);
++ }
++ 
++ static int sunmouse_chr_write(Chardev *chr, const uint8_t *buf, int len)
++@@ -344,12 +473,28 @@ static int sunmouse_chr_write(Chardev *chr, const uint8_t *buf, int len)
++     return len;
++ }
++ 
+++static void sunmouse_set_params(SunMouseChardev *ms, int baud, int data_bits,
+++                                int parity, int stop_bits)
+++{
+++    ms->baud = baud;
+++    ms->data_bits = data_bits;
+++    ms->parity = parity;
+++    ms->char_ns = muldiv64(1 + data_bits + (parity != 'N') + stop_bits,
+++                           NANOSECONDS_PER_SECOND, MAX(baud, 1));
+++}
+++
++ static int sunmouse_chr_ioctl(Chardev *chr, int cmd, void *arg)
++ {
++     SunMouseChardev *ms = SUNMOUSE_CHARDEV(chr);
+++    QEMUSerialSetParams *ssp = arg;
++     int on = CHR_TIOCM_DTR | CHR_TIOCM_RTS;
++ 
++     switch (cmd) {
+++    case CHR_IOCTL_SERIAL_SET_PARAMS:
+++        /* The guest sets up its UART: what it receives follows */
+++        sunmouse_set_params(ms, ssp->speed, ssp->data_bits, ssp->parity,
+++                            ssp->stop_bits);
+++        return 0;
++     case CHR_IOCTL_SERIAL_SET_TIOCM:
++         /* The guest opened the port: this mouse gets the host's mouse */
++         if ((*(int *)arg & on) && !(ms->tiocm & on)) {
++@@ -372,7 +517,9 @@ static bool sunmouse_chr_open(Chardev *chr, ChardevBackend *backend,
++ 
++     ms->hs = qemu_input_handler_register((DeviceState *)ms,
++                                          &sunmouse_handler);
++-    fifo8_create(&ms->out, SUN_SERIAL_BUF_SZ);
+++    ms->brk_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, sunmouse_break, ms);
+++    /* A 16550's divisor after a reset: 9600 baud, 8N1 */
+++    sunmouse_set_params(ms, 9600, 8, 'N', 1);
++     return true;
++ }
++ 
++@@ -383,7 +530,9 @@ static void sunmouse_finalize(Object *obj)
++     if (ms->hs) {
++         qemu_input_handler_unregister(ms->hs);
++     }
++-    fifo8_destroy(&ms->out);
+++    if (ms->brk_timer) {
+++        timer_free(ms->brk_timer);
+++    }
++ }
++ 
++ static void sunmouse_class_init(ObjectClass *oc, const void *data)
++diff --git a/hw/char/escc.c b/hw/char/escc.c
++index 99ab52a..faeb8de 100644
++--- a/hw/char/escc.c
+++++ b/hw/char/escc.c
++@@ -30,6 +30,7 @@
++ #include "migration/vmstate.h"
++ #include "qemu/module.h"
++ #include "hw/char/escc.h"
+++#include "chardev/sunkbd.h"
++ #include "standard-headers/linux/input-event-codes.h"
++ #include "ui/console.h"
++ 
++@@ -201,6 +202,7 @@
++ static uint8_t sunkbd_layout_dip_switch(const char *sunkbd_layout);
++ static void handle_kbd_command(ESCCChannelState *s, int val);
++ static void sunmouse_send(ESCCChannelState *s);
+++static void sunmouse_feed(ESCCChannelState *s);
++ static int serial_can_receive(void *opaque);
++ static void serial_receive_byte(ESCCChannelState *s, int ch);
++ 
++@@ -257,7 +259,11 @@ static uint32_t get_queue(void *opaque)
++     if (q->count > 0) {
++         serial_receive_byte(s, 0);
++     } else if (s->type == escc_mouse) {
++-        /* The guest has caught up: send the motion that was held back */
+++        /*
+++         * The guest has caught up: the rest of the packet on the line, or
+++         * the motion that was held back
+++         */
+++        sunmouse_feed(s);
++         sunmouse_send(s);
++     }
++     return val;
++@@ -434,6 +440,15 @@ static void escc_break_end(ESCCChannelState *s)
++     }
++     trace_escc_serial_break(CHN_C(s), 0);
++     s->brk = false;
+++    if (s->type == escc_mouse) {
+++        /* The mouse's characters come from the queue: the NUL too */
+++        if (s->wregs[W_RXCTRL] & RXCTRL_RXEN) {
+++            put_queue(s, 0);
+++        }
+++        escc_update_ext(s);
+++        sunmouse_feed(s);
+++        return;
+++    }
++     if ((s->wregs[W_RXCTRL] & RXCTRL_RXEN) &&
++         !(s->rregs[R_STATUS] & STATUS_RXAV)) {
++         serial_receive_byte(s, 0);
++@@ -478,6 +493,7 @@ static void escc_reset_chn(ESCCChannelState *s)
++     bitmap_zero(s->sunkbd_down, ESCC_SUNKBD_KEYS);
++     memset(s->sunkbd_count, 0, sizeof(s->sunkbd_count));
++     s->sunmouse_dx = s->sunmouse_dy = s->sunmouse_buttons = 0;
+++    s->sunmouse_line_len = s->sunmouse_line_pos = 0;
++     clear_queue(s);
++ }
++ 
++@@ -1276,17 +1292,54 @@ static void sunmouse_handle_event(DeviceState *dev, QemuConsole *src,
++ /* MSC protocol: a start byte with the buttons, then two pairs of motion */
++ #define SUNMOUSE_PACKET 5
++ 
+++/*
+++ * Give the guest what its receiver takes of the packet on the line. A
+++ * break waits until the guest has read the characters before it, and the
+++ * rest of the packet until the break is over (escc_break_end()).
+++ */
+++static void sunmouse_feed(ESCCChannelState *s)
+++{
+++    while (s->sunmouse_line_pos < s->sunmouse_line_len) {
+++        uint16_t c = s->sunmouse_line[s->sunmouse_line_pos];
+++
+++        if (c == SUN_SERIAL_RX_BREAK) {
+++            if (s->queue.count || s->brk) {
+++                return;
+++            }
+++            s->sunmouse_line_pos++;
+++            serial_receive_break(s);
+++            return;
+++        }
+++        if (s->queue.count >= ESCC_SERIO_QUEUE_SIZE) {
+++            return;
+++        }
+++        put_queue(s, c);
+++        s->sunmouse_line_pos++;
+++    }
+++}
+++
++ /*
++  * Send the motion and the buttons as one packet. While the guest has two
++- * packets or more to read, motion alone waits and adds up, so a burst of
++- * host events can't fill the queue and leave the pointer behind the mouse.
++- * get_queue() sends what waited, and what did not fit in one packet, once
++- * the guest has read everything.
+++ * packets or more to read, or the last packet is not all through, motion
+++ * alone waits and adds up, so a burst of host events can't fill the queue
+++ * and leave the pointer behind the mouse. get_queue() sends what waited,
+++ * and what did not fit in one packet, once the guest has read everything.
+++ *
+++ * The mouse sends at 1200 baud, 8N1, whatever the channel is set up for:
+++ * at another rate the receiver gets what a real one would, other
+++ * characters and breaks (sun_serial_rx()).
++  */
++ static void sunmouse_send(ESCCChannelState *s)
++ {
+++    static const int rx_bits[4] = { 5, 7, 6, 8 };    /* WR3 bits 7-6 */
+++    QEMUSerialSetParams ssp;
+++    uint8_t pkt[SUNMOUSE_PACKET];
++     int ch;
++ 
+++    if (s->sunmouse_line_pos < s->sunmouse_line_len) {
+++        /* The last packet is still on its way */
+++        return;
+++    }
++     if (s->sunmouse_dx == 0 && s->sunmouse_dy == 0 &&
++         (s->sunmouse_buttons & 0x80) == 0) {
++         /* Nothing to do after button event filter */
++@@ -1305,24 +1358,31 @@ static void sunmouse_send(ESCCChannelState *s)
++     s->sunmouse_buttons &= ~0x80;
++     trace_escc_sunmouse_event(s->sunmouse_dx, s->sunmouse_dy,
++                               s->sunmouse_buttons);
++-    ch = 0x80 | 0x7; /* protocol start byte, no buttons pressed */
++-    ch ^= s->sunmouse_buttons;
++-    put_queue(s, ch);
+++    /* protocol start byte, no buttons pressed */
+++    pkt[0] = (0x80 | 0x7) ^ s->sunmouse_buttons;
++ 
++     ch = MAX(-127, MIN(127, s->sunmouse_dx));
++-    put_queue(s, ch & 0xff);
+++    pkt[1] = ch;
++     s->sunmouse_dx -= ch;
++ 
++     ch = MAX(-127, MIN(127, s->sunmouse_dy));
++-    put_queue(s, ch & 0xff);
+++    pkt[2] = ch;
++     s->sunmouse_dy -= ch;
++ 
++     /*
++      * The second pair stays empty: SunOS adds both pairs of a packet in
++      * one signed byte and stops at 127, so it would lose what is more.
++      */
++-    put_queue(s, 0);
++-    put_queue(s, 0);
+++    pkt[3] = pkt[4] = 0;
+++
+++    escc_get_parameters(s, &ssp);
+++    s->sunmouse_line_len = sun_serial_rx(pkt, SUNMOUSE_PACKET, ssp.speed,
+++                                         rx_bits[s->wregs[W_RXCTRL] >> 6],
+++                                         ssp.parity, s->sunmouse_line,
+++                                         ESCC_SUNMOUSE_LINE);
+++    s->sunmouse_line_pos = 0;
+++    trace_escc_sunmouse_line(ssp.speed, s->sunmouse_line_len);
+++    sunmouse_feed(s);
++ }
++ 
++ static void sunmouse_sync(DeviceState *dev)
++@@ -1369,6 +1429,9 @@ static void escc_realize(DeviceState *dev, Error **errp)
++                                            escc_break_timer, &s->chn[i]);
++         s->chn[i].tx_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL,
++                                           escc_tx_timer, &s->chn[i]);
+++        if (s->chn[i].type == escc_mouse) {
+++            s->chn[i].clock = s->frequency / 2;
+++        }
++         if (qemu_chr_fe_backend_connected(&s->chn[i].chr)) {
++             s->chn[i].clock = s->frequency / 2;
++             qemu_chr_fe_set_handlers(&s->chn[i].chr, serial_can_receive,
++diff --git a/hw/char/trace-events b/hw/char/trace-events
++index 8c2b6a4..9be6473 100644
++--- a/hw/char/trace-events
+++++ b/hw/char/trace-events
++@@ -52,6 +52,7 @@ escc_sunkbd_event_in(int ch, const char *name, int down) "QKeyCode 0x%2.2x [%s],
++ escc_sunkbd_event_out(int ch) "Translated keycode 0x%2.2x"
++ escc_kbd_command(int val) "Command %d"
++ escc_sunmouse_event(int dx, int dy, int buttons_state) "dx=%d dy=%d buttons=0x%01x"
+++escc_sunmouse_line(int baud, int n) "receiver at %d baud: %d characters and breaks"
++ 
++ # imx_serial.c
++ imx_serial_read(const char *chrname, uint64_t addr, uint64_t value) "%s:[0x%03" PRIu64 "] -> 0x%08" PRIx64
++diff --git a/include/chardev/sunkbd.h b/include/chardev/sunkbd.h
++index 09c69bb..b532a7e 100644
++--- a/include/chardev/sunkbd.h
+++++ b/include/chardev/sunkbd.h
++@@ -10,4 +10,19 @@
++ #define TYPE_CHARDEV_SUNKBD   "chardev-sunkbd"
++ #define TYPE_CHARDEV_SUNMOUSE "chardev-sunmouse"
++ 
+++/* The rate of the Sun keyboard and mouse: 1200 baud, 8 data bits, no parity */
+++#define SUN_SERIAL_BAUD       1200
+++
+++/* In what sun_serial_rx() gives: a break, not a character */
+++#define SUN_SERIAL_RX_BREAK   0x100
+++
+++/*
+++ * What a UART receives at @baud, with @data_bits and @parity ('N', 'E' or
+++ * 'O'), when a Sun mouse sends the @len bytes of @buf back to back at its
+++ * own 1200 baud, 8N1: the characters it assembles and SUN_SERIAL_RX_BREAK
+++ * for each break, at most @max of them in @out. Returns how many.
+++ */
+++int sun_serial_rx(const uint8_t *buf, int len, int baud, int data_bits,
+++                  int parity, uint16_t *out, int max);
+++
++ #endif
++diff --git a/include/hw/char/escc.h b/include/hw/char/escc.h
++index a9b33c2..c136b4b 100644
++--- a/include/hw/char/escc.h
+++++ b/include/hw/char/escc.h
++@@ -31,6 +31,7 @@ typedef struct {
++ } ESCCSERIOQueue;
++ 
++ #define ESCC_SERIAL_REGS 16
+++#define ESCC_SUNMOUSE_LINE 64
++ #define ESCC_SUNKBD_KEYS 0x300
++ typedef struct ESCCChannelState {
++     qemu_irq irq;
++@@ -55,6 +56,9 @@ typedef struct ESCCChannelState {
++     int sunmouse_dx;
++     int sunmouse_dy;
++     int sunmouse_buttons;
+++    /* a mouse packet as the receiver takes it, at its rate: bytes, breaks */
+++    uint16_t sunmouse_line[ESCC_SUNMOUSE_LINE];
+++    int sunmouse_line_len, sunmouse_line_pos;
++     /* a break on the line, and the latched external/status interrupt */
++     bool brk;
++     bool brk_wait;
+diff --git a/debian/patches/wsh/0441-tests-qtest-test-the-Sun-mouse-at-other-rates-than-1.patch b/debian/patches/wsh/0441-tests-qtest-test-the-Sun-mouse-at-other-rates-than-1.patch
+new file mode 100644
+index 0000000..d0bc5d9
+--- /dev/null
++++ b/debian/patches/wsh/0441-tests-qtest-test-the-Sun-mouse-at-other-rates-than-1.patch
+@@ -0,0 +1,349 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test the Sun mouse at other rates than 1200
++ baud
++
++sun4m-escc-test sets the mouse's channel to 1200 baud, 8N1, as the
++guest's zs driver does (the tests before ran it at the reset's rate),
++and its new case mouse-baud reads one packet at 1200, 9600 and 4800
++baud: the packet as it was sent, then the characters and breaks a real
++receiver gets (at 9600 87 03 00 00 00 gives 80, a break, 80 and four
++more breaks; each break with RR0's Break/Abort, then the NUL its end
++leaves), and back at 1200 nothing left over. sun4u-sunmouse-test does
++the same on sun4u's 16550 (sun-keyboard=on), where a break is LSR's BI
++with a NUL.
++---
++ tests/qtest/meson.build           |   2 +-
++ tests/qtest/sun4m-escc-test.c     | 106 +++++++++++++++++++++
++ tests/qtest/sun4u-sunmouse-test.c | 150 ++++++++++++++++++++++++++++++
++ 3 files changed, 257 insertions(+), 1 deletion(-)
++ create mode 100644 tests/qtest/sun4u-sunmouse-test.c
++
++diff --git a/tests/qtest/meson.build b/tests/qtest/meson.build
++index efada22..10aad0d 100644
++--- a/tests/qtest/meson.build
+++++ b/tests/qtest/meson.build
++@@ -246,7 +246,7 @@ qtests_sparc64 = \
++    'sun4u-sabre-irq-test', 'sun4u-sabre-reset-test',
++    'sun4u-migration-test', 'sun4u-mmu-context-test', 'sun4u-smc-test',
++    'sun4u-ultra5-test', 'sun4u-tick-disable-test', 'sun4u-cs4231-test',
++-   'sun4u-powerdown-test'] +   (host_os != 'windows' ? ['sun4u-sunhme-reset-test', 'sun4u-sab82532-test'] : []) + \
+++   'sun4u-powerdown-test', 'sun4u-sunmouse-test'] +   (host_os != 'windows' ? ['sun4u-sunhme-reset-test', 'sun4u-sab82532-test'] : []) + \
++   (config_all_devices.has_key('CONFIG_SUN4V_LDOM') and host_os != 'windows' ? ['sun4v-ldom-test'] : [])
++ 
++ qtests_npcm7xx = \
++diff --git a/tests/qtest/sun4m-escc-test.c b/tests/qtest/sun4m-escc-test.c
++index ac76f87..4533e76 100644
++--- a/tests/qtest/sun4m-escc-test.c
+++++ b/tests/qtest/sun4m-escc-test.c
++@@ -11,6 +11,10 @@
++  * mouse must send whole packets of five bytes. A channel reset must take
++  * the interrupt down.
++  *
+++ * The mouse sends at 1200 baud. With its channel at another rate the
+++ * guest receives what a real receiver would: other characters and breaks,
+++ * from which Solaris's ms module finds the mouse's rate.
+++ *
++  * SPDX-License-Identifier: GPL-2.0-or-later
++  */
++ 
++@@ -28,8 +32,15 @@
++ #define INTCTL_PENDING  0x71e10000ULL
++ #define KBD_MS_IRQ      (1 << 14)
++ 
+++#define WR0_RES_EXT_INT 0x10
++ #define WR1_RXINTALL    0x10
+++#define WR3_RX8_EN      0xc1    /* 8 bits a character, receiver on */
+++#define WR4_X16_1STOP   0x44    /* x16 clock, 1 stop bit, no parity */
++ #define WR9_RESET_A     0x80
+++#define WR14_BRG_EN     0x01
+++
+++#define RR0_RXAV        0x01
+++#define RR0_BRK         0x80
++ 
++ #define RR3_RXINTA      0x20
++ #define RR3_RXINTB      0x04
++@@ -47,6 +58,10 @@
++ 
++ #define MS_START        0x87    /* start of a packet, no button down */
++ 
+++/* The channels' clock, 4.9152 MHz / 2; the rate is clock / 16 / (BRG + 2) */
+++#define ESCC_PCLK       2457600
+++#define BRG(baud)       (ESCC_PCLK / 16 / (baud) - 2)
+++
++ static uint8_t rreg(QTestState *qts, uint64_t ctrl, uint8_t reg)
++ {
++     qtest_writeb(qts, ctrl, reg);
++@@ -64,12 +79,23 @@ static bool irq(QTestState *qts)
++     return qtest_readl(qts, INTCTL_PENDING) & KBD_MS_IRQ;
++ }
++ 
+++/* The mouse's channel at @baud, 8N1, as the guest's zs driver sets it */
+++static void ms_baud(QTestState *qts, int baud)
+++{
+++    wreg(qts, MS_CTRL, 4, WR4_X16_1STOP);
+++    wreg(qts, MS_CTRL, 3, WR3_RX8_EN);
+++    wreg(qts, MS_CTRL, 12, BRG(baud) & 0xff);
+++    wreg(qts, MS_CTRL, 13, BRG(baud) >> 8);
+++    wreg(qts, MS_CTRL, 14, WR14_BRG_EN);
+++}
+++
++ static QTestState *start(void)
++ {
++     QTestState *qts = qtest_init("-machine SS-5 -display none");
++ 
++     wreg(qts, KBD_CTRL, 1, WR1_RXINTALL);
++     wreg(qts, MS_CTRL, 1, WR1_RXINTALL);
+++    ms_baud(qts, 1200);
++     return qts;
++ }
++ 
++@@ -237,6 +263,85 @@ static void test_mouse_packets(void)
++     qtest_quit(qts);
++ }
++ 
+++/*
+++ * What the mouse channel receives of one packet, read the way the zs
+++ * driver does: a character, or a break (RR0's Break/Abort bit, then the
+++ * NUL that its end leaves). Returns the characters, -1 for a break.
+++ */
+++static int ms_receive(QTestState *qts, int *got, int max)
+++{
+++    int n = 0, i;
+++
+++    for (i = 0; i < 100 && n < max; i++) {
+++        uint8_t rr0 = rreg(qts, MS_CTRL, 0);
+++
+++        if (rr0 & RR0_BRK) {
+++            got[n++] = -1;
+++            /* the break ends a character time later: the NUL comes */
+++            wreg(qts, MS_CTRL, 0, WR0_RES_EXT_INT);
+++            qtest_clock_step(qts, 10 * 1000 * 1000);
+++            g_assert_cmphex(rreg(qts, MS_CTRL, 0) & RR0_BRK, ==, 0);
+++            g_assert_cmphex(rreg(qts, MS_CTRL, 0) & RR0_RXAV, ==, RR0_RXAV);
+++            g_assert_cmphex(qtest_readb(qts, MS_DATA), ==, 0);
+++        } else if (rr0 & RR0_RXAV) {
+++            got[n++] = qtest_readb(qts, MS_DATA);
+++        } else {
+++            qtest_clock_step(qts, 10 * 1000 * 1000);
+++            if (!(rreg(qts, MS_CTRL, 0) & (RR0_RXAV | RR0_BRK))) {
+++                break;
+++            }
+++        }
+++    }
+++    return n;
+++}
+++
+++static void test_mouse_baud(void)
+++{
+++    QTestState *qts = start();
+++    /* 0x87 0x03 0x00 0x00 0x00 sampled at 9600 and 4800 baud */
+++    static const int at_9600[] = { 0x80, -1, 0x80, -1, -1, -1, -1 };
+++    static const int at_4800[] = { 0xf8, -1, 0xf8, -1, -1, -1, -1 };
+++    static const int at_1200[] = { MS_START, 3, 0, 0, 0 };
+++    int got[32], n, i;
+++
+++    /* 1200 baud: the packet as it was sent */
+++    move(qts, 3);
+++    n = ms_receive(qts, got, ARRAY_SIZE(got));
+++    g_assert_cmpint(n, ==, ARRAY_SIZE(at_1200));
+++    for (i = 0; i < n; i++) {
+++        g_assert_cmphex(got[i], ==, at_1200[i]);
+++    }
+++
+++    /* 9600 baud: each 1200 baud bit is 8 of the receiver's */
+++    ms_baud(qts, 9600);
+++    move(qts, 3);
+++    n = ms_receive(qts, got, ARRAY_SIZE(got));
+++    g_assert_cmpint(n, ==, ARRAY_SIZE(at_9600));
+++    for (i = 0; i < n; i++) {
+++        g_assert_cmpint(got[i], ==, at_9600[i]);
+++    }
+++
+++    /* 4800 baud */
+++    ms_baud(qts, 4800);
+++    move(qts, 3);
+++    n = ms_receive(qts, got, ARRAY_SIZE(got));
+++    g_assert_cmpint(n, ==, ARRAY_SIZE(at_4800));
+++    for (i = 0; i < n; i++) {
+++        g_assert_cmpint(got[i], ==, at_4800[i]);
+++    }
+++
+++    /* Back at 1200 baud nothing is left over, and the motion arrives */
+++    ms_baud(qts, 1200);
+++    move(qts, -5);
+++    n = ms_receive(qts, got, ARRAY_SIZE(got));
+++    g_assert_cmpint(n, ==, 5);
+++    g_assert_cmphex(got[0], ==, MS_START);
+++    g_assert_cmpint((int8_t)got[1], ==, -5);
+++    g_assert_false(irq(qts));
+++
+++    qtest_quit(qts);
+++}
+++
++ static void test_channel_reset(void)
++ {
++     QTestState *qts = start();
++@@ -262,6 +367,7 @@ int main(int argc, char **argv)
++     qtest_add_func("/sun4m/escc/keys", test_keys);
++     qtest_add_func("/sun4m/escc/mouse-packets", test_mouse_packets);
++     qtest_add_func("/sun4m/escc/channel-reset", test_channel_reset);
+++    qtest_add_func("/sun4m/escc/mouse-baud", test_mouse_baud);
++ 
++     return g_test_run();
++ }
++diff --git a/tests/qtest/sun4u-sunmouse-test.c b/tests/qtest/sun4u-sunmouse-test.c
++new file mode 100644
++index 0000000..283889a
++--- /dev/null
+++++ b/tests/qtest/sun4u-sunmouse-test.c
++@@ -0,0 +1,150 @@
+++/*
+++ * QTest: the Sun mouse on the sun4u's 16550 (sun-keyboard=on)
+++ *
+++ * The Sun mouse sends its 5-byte packets at 1200 baud, 8N1. At that rate
+++ * the UART receives them as they were sent. At another rate it receives
+++ * what a real 16550 would: other characters, and breaks (LSR's BI with a
+++ * NUL) where it sees nothing but 0 in a character. Solaris's ms module
+++ * opens the mouse at 9600 baud and finds the mouse's rate from the breaks:
+++ * with clean bytes at any rate it took the mouse for a 9600 baud one and
+++ * threw away its first 48 packets after each open.
+++ *
+++ * The mouse's 16550 is at I/O 0x2e8 on the ebus's bus (bus 1, behind the
+++ * simba bridge at 00:01.1). Nothing runs on the CPU, so the test opens
+++ * the bridge's I/O window over it, as OpenBIOS would.
+++ *
+++ * SPDX-License-Identifier: GPL-2.0-or-later
+++ */
+++
+++#include "qemu/osdep.h"
+++#include "libqtest.h"
+++#include "hw/pci/pci_regs.h"
+++
+++#define PCI_CONFIG      0x1fe01000000ULL    /* PCI configuration space */
+++#define PCI_IO          0x1fe02000000ULL    /* PCI I/O space */
+++#define DEVFN_SIMBA_A   0x09                /* 00:01.1 */
+++
+++#define MS_UART         (PCI_IO + 0x2e8)
+++#define UART_RBR        0
+++#define UART_DLL        0
+++#define UART_DLM        1
+++#define UART_LCR        3
+++#define UART_MCR        4
+++#define UART_LSR        5
+++
+++#define LCR_8N1         0x03
+++#define LCR_DLAB        0x80
+++#define MCR_DTR_RTS     0x03
+++#define LSR_DR          0x01
+++#define LSR_BI          0x10
+++
+++#define UART_BASE_BAUD  115200
+++#define MS_START        0x87    /* start of a packet, no button down */
+++#define BREAK           (-1)
+++
+++static void cfg_writeb(QTestState *qts, int bus, int devfn, int reg,
+++                       uint8_t val)
+++{
+++    qtest_writeb(qts, PCI_CONFIG + (bus << 16) + (devfn << 8) + reg, val);
+++}
+++
+++static void uart_baud(QTestState *qts, int baud)
+++{
+++    int div = UART_BASE_BAUD / baud;
+++
+++    qtest_writeb(qts, MS_UART + UART_LCR, LCR_DLAB | LCR_8N1);
+++    qtest_writeb(qts, MS_UART + UART_DLL, div & 0xff);
+++    qtest_writeb(qts, MS_UART + UART_DLM, div >> 8);
+++    qtest_writeb(qts, MS_UART + UART_LCR, LCR_8N1);
+++}
+++
+++static QTestState *start(void)
+++{
+++    QTestState *qts = qtest_init("-machine sun4u,sun-keyboard=on "
+++                                 "-nodefaults -display none");
+++
+++    /* Bus 1 behind 00:01.1, its I/O window over 0x0000-0x0fff */
+++    cfg_writeb(qts, 0, DEVFN_SIMBA_A, PCI_SECONDARY_BUS, 1);
+++    cfg_writeb(qts, 0, DEVFN_SIMBA_A, PCI_SUBORDINATE_BUS, 1);
+++    cfg_writeb(qts, 0, DEVFN_SIMBA_A, PCI_IO_BASE, 0);
+++    cfg_writeb(qts, 0, DEVFN_SIMBA_A, PCI_IO_LIMIT, 0);
+++
+++    /* The guest opens the port: DTR and RTS */
+++    qtest_writeb(qts, MS_UART + UART_MCR, MCR_DTR_RTS);
+++    return qts;
+++}
+++
+++static void move(QTestState *qts, int dx)
+++{
+++    qtest_qmp_assert_success(qts,
+++        "{ 'execute': 'input-send-event', 'arguments': { 'events': ["
+++        "  { 'type': 'rel', 'data': { 'axis': 'x', 'value': %d } } ] } }",
+++        dx);
+++}
+++
+++/* What the UART receives of one packet: characters, BREAK for a break */
+++static int receive(QTestState *qts, int *got, int max)
+++{
+++    int n = 0, idle = 0;
+++
+++    while (n < max && idle < 50) {
+++        uint8_t lsr = qtest_readb(qts, MS_UART + UART_LSR);
+++
+++        if (lsr & LSR_BI) {
+++            g_assert_true(lsr & LSR_DR);
+++            g_assert_cmphex(qtest_readb(qts, MS_UART + UART_RBR), ==, 0);
+++            got[n++] = BREAK;
+++        } else if (lsr & LSR_DR) {
+++            got[n++] = qtest_readb(qts, MS_UART + UART_RBR);
+++        } else {
+++            /* a break comes when the characters before it are through */
+++            qtest_clock_step(qts, 1000 * 1000);
+++            idle++;
+++            continue;
+++        }
+++        idle = 0;
+++    }
+++    return n;
+++}
+++
+++static void check(QTestState *qts, int baud, int dx, const int *want, int len)
+++{
+++    int got[32], n, i;
+++
+++    uart_baud(qts, baud);
+++    move(qts, dx);
+++    n = receive(qts, got, ARRAY_SIZE(got));
+++    g_assert_cmpint(n, ==, len);
+++    for (i = 0; i < n; i++) {
+++        g_assert_cmpint(got[i], ==, want[i]);
+++    }
+++}
+++
+++static void test_rates(void)
+++{
+++    QTestState *qts = start();
+++    static const int at_1200[] = { MS_START, 3, 0, 0, 0 };
+++    static const int left_1200[] = { MS_START, 0xfb, 0, 0, 0 };
+++    /* 0x87 0x03 0x00 0x00 0x00 sampled at 9600 and 4800 baud */
+++    static const int at_9600[] = { 0x80, BREAK, 0x80, BREAK, BREAK, BREAK,
+++                                   BREAK };
+++    static const int at_4800[] = { 0xf8, BREAK, 0xf8, BREAK, BREAK, BREAK,
+++                                   BREAK };
+++
+++    check(qts, 1200, 3, at_1200, ARRAY_SIZE(at_1200));
+++    check(qts, 9600, 3, at_9600, ARRAY_SIZE(at_9600));
+++    check(qts, 4800, 3, at_4800, ARRAY_SIZE(at_4800));
+++    /* back at the mouse's rate: nothing left over, the motion arrives */
+++    check(qts, 1200, -5, left_1200, ARRAY_SIZE(left_1200));
+++
+++    qtest_quit(qts);
+++}
+++
+++int main(int argc, char **argv)
+++{
+++    g_test_init(&argc, &argv, NULL);
+++
+++    qtest_add_func("/sun4u/sunmouse/rates", test_rates);
+++
+++    return g_test_run();
+++}
