@@ -1,0 +1,80 @@
+On Sun's Creator (Linux ffb), draw through the 24-bit view mapped as the X server maps it, storing only the pixels that changed.
+
+--- a/fbdoom/i_video_fbdev.c
++++ b/fbdoom/i_video_fbdev.c
+@@ -51,6 +51,7 @@
+ #include <time.h>
+ #include "i_system.h"
+ #include <sys/ioctl.h>
++#include <sys/mman.h>
+ 
+ //#define CMAP256
+ 
+@@ -72,6 +73,16 @@
+ byte *I_VideoBuffer = NULL;
+ byte *I_VideoBuffer_FB = NULL;
+ 
++/* Sun's Creator and Elite 3D (Linux ffb, FB_ACCEL_SUN_CREATOR): the driver's mmap() at offset 0 is
++ * the card's 8-bit view of the red channel, and its write() reaches the 24-bit view a byte at a
++ * time. As the X server does, map the 24-bit view (dfb24: a 32-bit word a pixel, X B G R, at the
++ * driver's offset FFB_DFB24_VOFF) and store whole pixels, only those that changed since the last
++ * frame (`shown`). */
++#define FFB_DFB24_VOFF 0x05004000
++static volatile uint32_t *dfb24;
++static size_t dfb24_size;
++static uint32_t *shown;
++
+ /* framebuffer file descriptor */
+ int fd_fb = 0;
+ 
+@@ -256,6 +267,18 @@
+     I_VideoBuffer_FB = calloc(SCREENHEIGHT * fb_scaling, fix.line_length);
+     if (!I_VideoBuffer_FB)
+         I_Error("Allocating framebuffer");
++    if (fix.accel == FB_ACCEL_SUN_CREATOR && fb.bits_per_pixel == 32) {
++        void *view;
++        dfb24_size = (size_t)(fb.yoffset + fb.yres) * fix.line_length;
++        view = mmap(NULL, dfb24_size, PROT_READ | PROT_WRITE, MAP_SHARED, fd_fb, FFB_DFB24_VOFF);
++        shown = malloc((size_t)SCREENHEIGHT * fb_scaling * fix.line_length);
++        if (view == MAP_FAILED || !shown)
++            I_Error("Mapping the Creator's 24-bit view");
++        dfb24 = view;
++        /* no pixel value has the X byte set: every pixel is stored once */
++        memset(shown, 0xff, (size_t)SCREENHEIGHT * fb_scaling * fix.line_length);
++        printf("I_InitGraphics: %s: drawing through the 24-bit view (dfb24)\n", fix.id);
++    }
+ 
+ 	screenvisible = true;
+ 
+@@ -271,6 +294,11 @@
+ {
+ 	Z_Free (I_VideoBuffer);
+ 	free(I_VideoBuffer_FB);
++    if (dfb24) {
++        munmap((void *)dfb24, dfb24_size);
++        free(shown);
++        dfb24 = NULL;
++    }
+ }
+ 
+ void I_StartFrame (void)
+@@ -493,7 +521,18 @@
+     }
+     if (fps_on)
+         fps_frame(left);
+-    if (lseek(fd_fb, (off_t)top * fix.line_length, SEEK_SET) < 0 ||
++    if (dfb24) {
++        size_t stride = fix.line_length / 4;
++        for (int y = 0; y < height; y++) {
++            size_t at = y * stride + left / 4;
++            const uint32_t *in = (const uint32_t *)I_VideoBuffer_FB + at;
++            uint32_t *was = shown + at;
++            volatile uint32_t *out = dfb24 + (size_t)(top + y) * stride + left / 4;
++            for (int x = 0; x < width; x++)
++                if (was[x] != in[x])
++                    out[x] = was[x] = in[x];
++        }
++    } else if (lseek(fd_fb, (off_t)top * fix.line_length, SEEK_SET) < 0 ||
+         write(fd_fb, I_VideoBuffer_FB, size) != (ssize_t)size)
+         I_Error("Writing framebuffer");
+ 

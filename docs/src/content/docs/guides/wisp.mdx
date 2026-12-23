@@ -259,9 +259,12 @@ the keyboard and mouse are the Sun ones on two su ports of the EBus, as on an Ul
 (`-machine sun-keyboard=on`, Linux's `sunkbd` and `sermouse` on `sunsu`'s serio ports). `fbtest`
 needs wisp's Linux patch for the driver's frame buffer size (`linux-patches/0002`) and pve-qemu
 `wsh/0416` (a byte at a time through the card's 24-bit view); `framebuffer.py` skips the `ffb`
-display on a QEMU without 0416. fbDOOM maps `/dev/fb0`, where Linux's `ffb` puts its 8-bit view
-of the red channel, so it stays on the standard VGA. Details: `e2e/wisp/README.md`, "The
-Creator3D".
+display on a QEMU without 0416. fbDOOM, which uses `write()` on other framebuffers, maps the
+card's 24-bit view there (at the driver's `FFB_DFB24_VOFF`, as X servers do) and stores whole
+pixels, since Linux's `ffb` maps its 8-bit view of the red channel at offset 0 and its `write()` goes
+a byte at a time: the timedemo plays at 1x at about two thirds of the standard VGA's rate under TCG, and
+`wisp-boot.yml` runs it on pull requests. Details: `e2e/wisp/README.md`, "The Creator3D" and "On
+the Creator3D".
 
 | Architecture (machine) | Display | `kernel-t2` | `kernel-fb` | Increase | Verified screendump |
 | --- | --- | ---: | ---: | ---: | --- |

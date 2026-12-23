@@ -70,10 +70,10 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index bc240a0..fc0acb4 100644
+index bc240a0..867da6e 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
-@@ -73,3 +73,348 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
+@@ -73,3 +73,350 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
  pve/0060-PVE-backup-vma-reader-fix-verbose-restore-of-disks-b.patch
  pve/0061-PVE-backup-vma-reader-keep-vmstate-data-at-its-offse.patch
  pve/0062-PVE-backup-pbs-process-chunks-in-parallel.patch
@@ -416,12 +416,14 @@ index bc240a0..fc0acb4 100644
 +wsh/0415-tests-qtest-test-the-DBRI-codec-s-monitor-path.patch
 +wsh/0416-hw-display-ffb-a-byte-or-halfword-through-dfb24.patch
 +wsh/0417-tests-qtest-test-dfb24-a-byte-at-a-time-on-the-FFB.patch
-+wsh/0418-hw-display-ffb-position-the-Pac2-cursor.patch
-+wsh/0419-hw-display-ffb-honour-auxiliary-clip-rectangles.patch
-+wsh/0420-hw-display-ffb-bound-unaligned-block-fills.patch
-+wsh/0421-hw-display-ffb-honour-unmasked-RGB-writes.patch
-+wsh/0422-hw-display-ffb-sfb64-has-a-pixel-in-each-64-bit-word.patch
-+wsh/0423-hw-display-ffb-window-IDs-through-the-WID-plane-mask.patch
++wsh/0418-migration-ram-clear-the-dirty-pages-of-a-block-at-its-own.patch
++wsh/0419-hw-pci-bridge-simba-keep-the-prefetchable-range-s-type-bits.patch
++wsh/0420-hw-display-ffb-position-the-Pac2-cursor.patch
++wsh/0421-hw-display-ffb-honour-auxiliary-clip-rectangles.patch
++wsh/0422-hw-display-ffb-bound-unaligned-block-fills.patch
++wsh/0423-hw-display-ffb-honour-unmasked-RGB-writes.patch
++wsh/0424-hw-display-ffb-sfb64-has-a-pixel-in-each-64-bit-word.patch
++wsh/0425-hw-display-ffb-window-IDs-through-the-WID-plane-mask.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -92090,184 +92092,6 @@ index 0000000..86a9858
 ++    qtest_add_func("/sun4m/dbri-isdn/b-voice-phsock", test_b_voice_phsock);
 +     return g_test_run();
 + }
-diff --git a/debian/pve-qemu-kvm.lintian-overrides b/debian/pve-qemu-kvm.lintian-overrides
-index 6fb5116..799c744 100644
---- a/debian/pve-qemu-kvm.lintian-overrides
-+++ b/debian/pve-qemu-kvm.lintian-overrides
-@@ -1,7 +1,13 @@
- pve-qemu-kvm: arch-dependent-file-in-usr-share [usr/share/kvm/hppa-firmware.img]
-+pve-qemu-kvm: arch-dependent-file-in-usr-share [usr/share/kvm/openbios-sparc32]
-+pve-qemu-kvm: arch-dependent-file-in-usr-share [usr/share/kvm/openbios-sparc64]
- pve-qemu-kvm: binary-from-other-architecture [usr/share/kvm/hppa-firmware.img]
-+pve-qemu-kvm: binary-from-other-architecture [usr/share/kvm/openbios-sparc32]
-+pve-qemu-kvm: binary-from-other-architecture [usr/share/kvm/openbios-sparc64]
- pve-qemu-kvm: embedded-javascript-library please use * [usr/share/doc/pve-qemu-kvm/kvm/_static/*]
- pve-qemu-kvm: groff-message *: warning [*]: can't break line [usr/share/man/*]
- pve-qemu-kvm: groff-message *: warning [*]: cannot adjust line [usr/share/man/*]
- pve-qemu-kvm: statically-linked-binary [usr/share/kvm/hppa-firmware.img]
-+pve-qemu-kvm: statically-linked-binary [usr/share/kvm/openbios-sparc32]
-+pve-qemu-kvm: statically-linked-binary [usr/share/kvm/openbios-sparc64]
- pve-qemu-kvm: unstripped-binary-or-object [usr/share/kvm/hppa-firmware.img]
-diff --git a/debian/rules b/debian/rules
-index a6b8745..6d61c97 100755
---- a/debian/rules
-+++ b/debian/rules
-@@ -13,6 +13,8 @@ flagfile := $(destdir)/usr/share/kvm/recognized-CPUID-flags-x86_64
- 
- machine_file_x86_64 := $(destdir)/usr/share/kvm/machine-versions-x86_64.json
- machine_file_aarch64 := $(destdir)/usr/share/kvm/machine-versions-aarch64.json
-+machine_file_sparc := $(destdir)/usr/share/kvm/machine-versions-sparc.json
-+machine_file_sparc64 := $(destdir)/usr/share/kvm/machine-versions-sparc64.json
- 
- cpu_models_file_x86_64 := $(destdir)/usr/share/kvm/cpu-models-x86_64.json
- cpu_models_file_aarch64 := $(destdir)/usr/share/kvm/cpu-models-aarch64.json
-@@ -21,7 +23,7 @@ cpu_models_file_aarch64 := $(destdir)/usr/share/kvm/cpu-models-aarch64.json
- BUILDDIR=build
- 
- # FIXME: pass to configure as --extra-cflags=CFLAGS ?! also LDFLAGS?
--CFLAGS += -Wall
-+CFLAGS += -Wall -mcrc32  # crc32 added for qemu-3dfx mesa hw
- 
- export CFLAGS
- 
-@@ -46,19 +48,19 @@ endif
- 	    --localstatedir=/var \
- 	    --prefix=/usr \
- 	    --sysconfdir=/etc \
--	    --target-list=x86_64-softmmu,aarch64-softmmu \
-+	    --target-list=x86_64-softmmu,aarch64-softmmu,sparc-softmmu,sparc64-softmmu \
- 	    --with-suffix="kvm" \
- 	    --with-pkgversion="${DEB_SOURCE}_${DEB_VERSION_UPSTREAM_REVISION}" \
--	    --audio-drv-list="alsa" \
-+	    --audio-drv-list="alsa,pa,pipewire" \
- 	    --datadir=/usr/share \
- 	    --libexecdir=/usr/lib/kvm \
- 	    --disable-capstone \
--	    --disable-gtk \
-+	    --enable-gtk \
- 	    --disable-guest-agent \
- 	    --disable-guest-agent-msi \
- 	    --disable-libnfs \
- 	    --disable-libssh \
--	    --disable-sdl \
-+	    --enable-sdl \
- 	    --disable-smartcard \
- 	    --disable-strip \
- 	    --disable-xen \
-@@ -126,6 +128,80 @@ install: build
- 	rm -f $(destdir)/usr/lib/kvm/qemu-bridge-helper
- 	rm -f $(destdir)/usr/lib/kvm/virtfs-proxy-helper
- 
-+# Add extra binaries: 3dfx passthrough
-+ifneq ("$(wildcard ../../../build/pve-qemu-3dfx/qemu-system-x86_64)", "")
-+	cp ../../../build/pve-qemu-3dfx/qemu-system-x86_64 $(destdir)/usr/bin/qemu-system-x86_64-3dfx
-+endif
-+
-+# openbios-sparc32 with the fixes in wsh-pve's openbios/, over QEMU's prebuilt image
-+ifneq ("$(wildcard ../../../build/openbios/openbios-sparc32)", "")
-+	cp ../../../build/openbios/openbios-sparc32 $(destdir)/usr/share/kvm/openbios-sparc32
-+endif
-+
-+# The cg3 FCode ROM from the same build (screens other than 1024x768), over QEMU's prebuilt one
-+ifneq ("$(wildcard ../../../build/openbios/QEMU,cgthree.bin)", "")
-+	cp ../../../build/openbios/QEMU,cgthree.bin $(destdir)/usr/share/kvm/QEMU,cgthree.bin
-+endif
-+
-+# The Rage Pro's FCode ROM from the same build (wsh/0221, -vga ati on sun4u); QEMU has none, so
-+# without it -vga ati on sun4u does not start
-+ifneq ("$(wildcard ../../../build/openbios/QEMU,m64B.bin)", "")
-+	cp ../../../build/openbios/QEMU,m64B.bin $(destdir)/usr/share/kvm/QEMU,m64B.bin
-+endif
-+
-+# The cg6's FCode ROM from the same build (wsh/0256, -vga cg6 on sun4m); QEMU has none, so without it
-+# the cg6 starts with a warning and the PROM console is not on it
-+ifneq ("$(wildcard ../../../build/openbios/QEMU,cgsix.bin)", "")
-+	cp ../../../build/openbios/QEMU,cgsix.bin $(destdir)/usr/share/kvm/QEMU,cgsix.bin
-+endif
-+
-+# The Creator3D's FCode ROM from the same build (wsh/0333, -vga ffb on sun4u, openbios/ffb); QEMU
-+# has none, so without it neither OpenBoot nor OpenBIOS makes the card's node and Solaris's driver
-+# finds no card
-+ifneq ("$(wildcard ../../../build/openbios/QEMU,ffb.bin)", "")
-+	cp ../../../build/openbios/QEMU,ffb.bin $(destdir)/usr/share/kvm/QEMU,ffb.bin
-+endif
-+
-+# openbios-sparc64 from the same build (Solaris 10 on sun4u), over QEMU's prebuilt image; the
-+# Dockerfile builds it as an optional extra, so it may be absent and QEMU's image stays
-+ifneq ("$(wildcard ../../../build/openbios/openbios-sparc64)", "")
-+	cp ../../../build/openbios/openbios-sparc64 $(destdir)/usr/share/kvm/openbios-sparc64
-+endif
-+
-+# openbios-sun4v from the same build: the firmware of -M sun4v-ldom (wsh/0325), which QEMU has no
-+# image of; the Dockerfile builds it as an optional extra, and without it the machine doesn't start
-+ifneq ("$(wildcard ../../../build/openbios/openbios-sun4v)", "")
-+	cp ../../../build/openbios/openbios-sun4v $(destdir)/usr/share/kvm/openbios-sun4v
-+endif
-+
-+# Add extra system-sparc bios images
-+ifneq ("$(wildcard ../../sparc/ss5.bin)", "")
-+	cp ../../sparc/ss5.bin $(destdir)/usr/share/kvm/
-+endif
-+
-+ifneq ("$(wildcard ../../sparc/ss10_v2.25_rom)", "")
-+	cp ../../sparc/ss10_v2.25_rom $(destdir)/usr/share/kvm/
-+endif
-+
-+ifneq ("$(wildcard ../../sparc/ss20_v2.25_rom)", "")
-+	cp ../../sparc/ss20_v2.25_rom $(destdir)/usr/share/kvm/
-+endif
-+
-+ifneq ("$(wildcard ../../sparc/lx.bin)", "")
-+	cp ../../sparc/lx.bin $(destdir)/usr/share/kvm/
-+endif
-+
-+# Sun's SPARCserver 600MP PROM (ROM Rev. 2.14) for -M SS-600MP -bios ss600mp.bin
-+ifneq ("$(wildcard ../../sparc/ss600mp.bin)", "")
-+	cp ../../sparc/ss600mp.bin $(destdir)/usr/share/kvm/
-+endif
-+
-+# Sun's OpenBoot 3.31 for the Ultra 5/10 (wsh/0254): qemu-server passes it as -bios for a sparc64
-+# VM with bios: ultra5-obp-3.31.bin; QEMU itself would also boot it on sun4u when no -bios is given
-+ifneq ("$(wildcard ../../sparc/ultra5-obp-3.31.bin)", "")
-+	cp ../../sparc/ultra5-obp-3.31.bin $(destdir)/usr/share/kvm/
-+endif
-+
- 	# CPU flags are static for QEMU version, allows avoiding more costly checks
- 	./debian/parse-cpu-flags.pl $(destdir)/usr/bin/qemu-system-x86_64 max-x86_64-cpu > $(flagfile)
- 	# NOTE: If the diff fails here after upgrading the QEMU submodule, check which new flags
-@@ -136,6 +212,8 @@ install: build
- 	# Supported machine versions are static for a given QEMU binary.
- 	$(destdir)/usr/bin/qemu-system-x86_64 -machine help | ./debian/parse-machines.pl > $(machine_file_x86_64)
- 	$(destdir)/usr/bin/qemu-system-aarch64 -machine help | ./debian/parse-machines.pl > $(machine_file_aarch64)
-+	$(destdir)/usr/bin/qemu-system-sparc -machine help | ./debian/parse-machines.pl > $(machine_file_sparc)
-+	$(destdir)/usr/bin/qemu-system-sparc64 -machine help | ./debian/parse-machines.pl > $(machine_file_sparc64)
- 
- 	# Supported CPU models are static for a given QEMU binary.
- 	$(destdir)/usr/bin/qemu-system-x86_64 -cpu help | ./debian/parse-cpu-models.pl > $(cpu_models_file_x86_64)
-@@ -170,7 +248,7 @@ binary-arch: build install
- #	dh_installinfo
- 	dh_installman
- 	dh_link
--	dh_strip --dbgsym-migration='pve-qemu-kvm-dbg (<<8.0.0-1~)'
-+	dh_strip --dbgsym-migration='pve-qemu-kvm-dbg (<<8.0.0-1~)' --exclude="openbios"
- 	dh_compress
- 	dh_fixperms
- #	dh_perl
-@@ -179,6 +257,14 @@ binary-arch: build install
- 	# Debian >= Buster has libglusterfs0 and lots of libgfFOO, upstream has the libs in glusterfs-common
- 	# pass -x to dpkg-shlibdeps and specify dependencies in d/control instead
- 	dh_shlibdeps -- -xlibglusterfs0 -xlibgfxdr0 -xlibgfrpc0 -xlibgfdb0 -xlibgfchangelog0 -xlibgfapi0
-+	# qemu-system-x86_64-3dfx (an optional extra) dlopen()s OpenGLide's libglide2x.so/libglide3x.so
-+	# (wsh-openglide) and its SDL window loads libEGL.so.1: without either the 3dfx VM stops, so
-+	# both are dependencies whenever the binary is in the package
-+	if [ -e $(destdir)/usr/bin/qemu-system-x86_64-3dfx ]; then \
-+		echo 'wsh:Depends=wsh-openglide, libegl1' >> debian/$(PACKAGE).substvars; \
-+	else \
-+		echo 'wsh:Depends=' >> debian/$(PACKAGE).substvars; \
-+	fi
- 	dh_gencontrol
- 	dh_md5sums
- 	dh_builddeb
 diff --git a/debian/patches/wsh/0394-chardev-don-t-log-bytes-a-backend-refused-with-EAGAI.patch b/debian/patches/wsh/0394-chardev-don-t-log-bytes-a-backend-refused-with-EAGAI.patch
 new file mode 100644
 index 0000000..eb24bd8
@@ -103789,11 +103613,283 @@ index 0000000..dd3888b
 +     qtest_add_func("/sun4u/ffb/views", test_views);
 +     qtest_add_func("/sun4u/ffb/blend", test_blend);
 +     qtest_add_func("/sun4u/ffb/fastfill", test_fastfill);
-diff --git a/debian/patches/wsh/0418-hw-display-ffb-position-the-Pac2-cursor.patch b/debian/patches/wsh/0418-hw-display-ffb-position-the-Pac2-cursor.patch
+diff --git a/debian/pve-qemu-kvm.lintian-overrides b/debian/pve-qemu-kvm.lintian-overrides
+index 6fb5116..799c744 100644
+--- a/debian/pve-qemu-kvm.lintian-overrides
++++ b/debian/pve-qemu-kvm.lintian-overrides
+@@ -1,7 +1,13 @@
+ pve-qemu-kvm: arch-dependent-file-in-usr-share [usr/share/kvm/hppa-firmware.img]
++pve-qemu-kvm: arch-dependent-file-in-usr-share [usr/share/kvm/openbios-sparc32]
++pve-qemu-kvm: arch-dependent-file-in-usr-share [usr/share/kvm/openbios-sparc64]
+ pve-qemu-kvm: binary-from-other-architecture [usr/share/kvm/hppa-firmware.img]
++pve-qemu-kvm: binary-from-other-architecture [usr/share/kvm/openbios-sparc32]
++pve-qemu-kvm: binary-from-other-architecture [usr/share/kvm/openbios-sparc64]
+ pve-qemu-kvm: embedded-javascript-library please use * [usr/share/doc/pve-qemu-kvm/kvm/_static/*]
+ pve-qemu-kvm: groff-message *: warning [*]: can't break line [usr/share/man/*]
+ pve-qemu-kvm: groff-message *: warning [*]: cannot adjust line [usr/share/man/*]
+ pve-qemu-kvm: statically-linked-binary [usr/share/kvm/hppa-firmware.img]
++pve-qemu-kvm: statically-linked-binary [usr/share/kvm/openbios-sparc32]
++pve-qemu-kvm: statically-linked-binary [usr/share/kvm/openbios-sparc64]
+ pve-qemu-kvm: unstripped-binary-or-object [usr/share/kvm/hppa-firmware.img]
+diff --git a/debian/rules b/debian/rules
+index a6b8745..6d61c97 100755
+--- a/debian/rules
++++ b/debian/rules
+@@ -13,6 +13,8 @@ flagfile := $(destdir)/usr/share/kvm/recognized-CPUID-flags-x86_64
+ 
+ machine_file_x86_64 := $(destdir)/usr/share/kvm/machine-versions-x86_64.json
+ machine_file_aarch64 := $(destdir)/usr/share/kvm/machine-versions-aarch64.json
++machine_file_sparc := $(destdir)/usr/share/kvm/machine-versions-sparc.json
++machine_file_sparc64 := $(destdir)/usr/share/kvm/machine-versions-sparc64.json
+ 
+ cpu_models_file_x86_64 := $(destdir)/usr/share/kvm/cpu-models-x86_64.json
+ cpu_models_file_aarch64 := $(destdir)/usr/share/kvm/cpu-models-aarch64.json
+@@ -21,7 +23,7 @@ cpu_models_file_aarch64 := $(destdir)/usr/share/kvm/cpu-models-aarch64.json
+ BUILDDIR=build
+ 
+ # FIXME: pass to configure as --extra-cflags=CFLAGS ?! also LDFLAGS?
+-CFLAGS += -Wall
++CFLAGS += -Wall -mcrc32  # crc32 added for qemu-3dfx mesa hw
+ 
+ export CFLAGS
+ 
+@@ -46,19 +48,19 @@ endif
+ 	    --localstatedir=/var \
+ 	    --prefix=/usr \
+ 	    --sysconfdir=/etc \
+-	    --target-list=x86_64-softmmu,aarch64-softmmu \
++	    --target-list=x86_64-softmmu,aarch64-softmmu,sparc-softmmu,sparc64-softmmu \
+ 	    --with-suffix="kvm" \
+ 	    --with-pkgversion="${DEB_SOURCE}_${DEB_VERSION_UPSTREAM_REVISION}" \
+-	    --audio-drv-list="alsa" \
++	    --audio-drv-list="alsa,pa,pipewire" \
+ 	    --datadir=/usr/share \
+ 	    --libexecdir=/usr/lib/kvm \
+ 	    --disable-capstone \
+-	    --disable-gtk \
++	    --enable-gtk \
+ 	    --disable-guest-agent \
+ 	    --disable-guest-agent-msi \
+ 	    --disable-libnfs \
+ 	    --disable-libssh \
+-	    --disable-sdl \
++	    --enable-sdl \
+ 	    --disable-smartcard \
+ 	    --disable-strip \
+ 	    --disable-xen \
+@@ -126,6 +128,80 @@ install: build
+ 	rm -f $(destdir)/usr/lib/kvm/qemu-bridge-helper
+ 	rm -f $(destdir)/usr/lib/kvm/virtfs-proxy-helper
+ 
++# Add extra binaries: 3dfx passthrough
++ifneq ("$(wildcard ../../../build/pve-qemu-3dfx/qemu-system-x86_64)", "")
++	cp ../../../build/pve-qemu-3dfx/qemu-system-x86_64 $(destdir)/usr/bin/qemu-system-x86_64-3dfx
++endif
++
++# openbios-sparc32 with the fixes in wsh-pve's openbios/, over QEMU's prebuilt image
++ifneq ("$(wildcard ../../../build/openbios/openbios-sparc32)", "")
++	cp ../../../build/openbios/openbios-sparc32 $(destdir)/usr/share/kvm/openbios-sparc32
++endif
++
++# The cg3 FCode ROM from the same build (screens other than 1024x768), over QEMU's prebuilt one
++ifneq ("$(wildcard ../../../build/openbios/QEMU,cgthree.bin)", "")
++	cp ../../../build/openbios/QEMU,cgthree.bin $(destdir)/usr/share/kvm/QEMU,cgthree.bin
++endif
++
++# The Rage Pro's FCode ROM from the same build (wsh/0221, -vga ati on sun4u); QEMU has none, so
++# without it -vga ati on sun4u does not start
++ifneq ("$(wildcard ../../../build/openbios/QEMU,m64B.bin)", "")
++	cp ../../../build/openbios/QEMU,m64B.bin $(destdir)/usr/share/kvm/QEMU,m64B.bin
++endif
++
++# The cg6's FCode ROM from the same build (wsh/0256, -vga cg6 on sun4m); QEMU has none, so without it
++# the cg6 starts with a warning and the PROM console is not on it
++ifneq ("$(wildcard ../../../build/openbios/QEMU,cgsix.bin)", "")
++	cp ../../../build/openbios/QEMU,cgsix.bin $(destdir)/usr/share/kvm/QEMU,cgsix.bin
++endif
++
++# The Creator3D's FCode ROM from the same build (wsh/0333, -vga ffb on sun4u, openbios/ffb); QEMU
++# has none, so without it neither OpenBoot nor OpenBIOS makes the card's node and Solaris's driver
++# finds no card
++ifneq ("$(wildcard ../../../build/openbios/QEMU,ffb.bin)", "")
++	cp ../../../build/openbios/QEMU,ffb.bin $(destdir)/usr/share/kvm/QEMU,ffb.bin
++endif
++
++# openbios-sparc64 from the same build (Solaris 10 on sun4u), over QEMU's prebuilt image; the
++# Dockerfile builds it as an optional extra, so it may be absent and QEMU's image stays
++ifneq ("$(wildcard ../../../build/openbios/openbios-sparc64)", "")
++	cp ../../../build/openbios/openbios-sparc64 $(destdir)/usr/share/kvm/openbios-sparc64
++endif
++
++# openbios-sun4v from the same build: the firmware of -M sun4v-ldom (wsh/0325), which QEMU has no
++# image of; the Dockerfile builds it as an optional extra, and without it the machine doesn't start
++ifneq ("$(wildcard ../../../build/openbios/openbios-sun4v)", "")
++	cp ../../../build/openbios/openbios-sun4v $(destdir)/usr/share/kvm/openbios-sun4v
++endif
++
++# Add extra system-sparc bios images
++ifneq ("$(wildcard ../../sparc/ss5.bin)", "")
++	cp ../../sparc/ss5.bin $(destdir)/usr/share/kvm/
++endif
++
++ifneq ("$(wildcard ../../sparc/ss10_v2.25_rom)", "")
++	cp ../../sparc/ss10_v2.25_rom $(destdir)/usr/share/kvm/
++endif
++
++ifneq ("$(wildcard ../../sparc/ss20_v2.25_rom)", "")
++	cp ../../sparc/ss20_v2.25_rom $(destdir)/usr/share/kvm/
++endif
++
++ifneq ("$(wildcard ../../sparc/lx.bin)", "")
++	cp ../../sparc/lx.bin $(destdir)/usr/share/kvm/
++endif
++
++# Sun's SPARCserver 600MP PROM (ROM Rev. 2.14) for -M SS-600MP -bios ss600mp.bin
++ifneq ("$(wildcard ../../sparc/ss600mp.bin)", "")
++	cp ../../sparc/ss600mp.bin $(destdir)/usr/share/kvm/
++endif
++
++# Sun's OpenBoot 3.31 for the Ultra 5/10 (wsh/0254): qemu-server passes it as -bios for a sparc64
++# VM with bios: ultra5-obp-3.31.bin; QEMU itself would also boot it on sun4u when no -bios is given
++ifneq ("$(wildcard ../../sparc/ultra5-obp-3.31.bin)", "")
++	cp ../../sparc/ultra5-obp-3.31.bin $(destdir)/usr/share/kvm/
++endif
++
+ 	# CPU flags are static for QEMU version, allows avoiding more costly checks
+ 	./debian/parse-cpu-flags.pl $(destdir)/usr/bin/qemu-system-x86_64 max-x86_64-cpu > $(flagfile)
+ 	# NOTE: If the diff fails here after upgrading the QEMU submodule, check which new flags
+@@ -136,6 +212,8 @@ install: build
+ 	# Supported machine versions are static for a given QEMU binary.
+ 	$(destdir)/usr/bin/qemu-system-x86_64 -machine help | ./debian/parse-machines.pl > $(machine_file_x86_64)
+ 	$(destdir)/usr/bin/qemu-system-aarch64 -machine help | ./debian/parse-machines.pl > $(machine_file_aarch64)
++	$(destdir)/usr/bin/qemu-system-sparc -machine help | ./debian/parse-machines.pl > $(machine_file_sparc)
++	$(destdir)/usr/bin/qemu-system-sparc64 -machine help | ./debian/parse-machines.pl > $(machine_file_sparc64)
+ 
+ 	# Supported CPU models are static for a given QEMU binary.
+ 	$(destdir)/usr/bin/qemu-system-x86_64 -cpu help | ./debian/parse-cpu-models.pl > $(cpu_models_file_x86_64)
+@@ -170,7 +248,7 @@ binary-arch: build install
+ #	dh_installinfo
+ 	dh_installman
+ 	dh_link
+-	dh_strip --dbgsym-migration='pve-qemu-kvm-dbg (<<8.0.0-1~)'
++	dh_strip --dbgsym-migration='pve-qemu-kvm-dbg (<<8.0.0-1~)' --exclude="openbios"
+ 	dh_compress
+ 	dh_fixperms
+ #	dh_perl
+@@ -179,6 +257,14 @@ binary-arch: build install
+ 	# Debian >= Buster has libglusterfs0 and lots of libgfFOO, upstream has the libs in glusterfs-common
+ 	# pass -x to dpkg-shlibdeps and specify dependencies in d/control instead
+ 	dh_shlibdeps -- -xlibglusterfs0 -xlibgfxdr0 -xlibgfrpc0 -xlibgfdb0 -xlibgfchangelog0 -xlibgfapi0
++	# qemu-system-x86_64-3dfx (an optional extra) dlopen()s OpenGLide's libglide2x.so/libglide3x.so
++	# (wsh-openglide) and its SDL window loads libEGL.so.1: without either the 3dfx VM stops, so
++	# both are dependencies whenever the binary is in the package
++	if [ -e $(destdir)/usr/bin/qemu-system-x86_64-3dfx ]; then \
++		echo 'wsh:Depends=wsh-openglide, libegl1' >> debian/$(PACKAGE).substvars; \
++	else \
++		echo 'wsh:Depends=' >> debian/$(PACKAGE).substvars; \
++	fi
+ 	dh_gencontrol
+ 	dh_md5sums
+ 	dh_builddeb
+diff --git a/debian/patches/wsh/0418-migration-ram-clear-the-dirty-pages-of-a-block-at-its-own.patch b/debian/patches/wsh/0418-migration-ram-clear-the-dirty-pages-of-a-block-at-its-own.patch
+new file mode 100644
+index 0000000..715ebf9
+--- /dev/null
++++ b/debian/patches/wsh/0418-migration-ram-clear-the-dirty-pages-of-a-block-at-its-own.patch
+@@ -0,0 +1,38 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] migration/ram: clear the dirty pages of a block at its own
++ address
++
++physical_memory_sync_dirty_bitmap()'s fast path (a block that starts
++and ends on a word of the dirty bitmap) tells TCG that the pages it
++took are clean with physical_memory_dirty_bits_cleared(start, length),
++start being the offset in the block, where that function takes a
++ram_addr_t. For a block at ram_addr_t 0 the two are the same; for any
++other, tlb_reset_dirty_range_all() looks the range up in the wrong
++block, or across two, and its check that the range is in one block
++aborts QEMU:
++
++  tlb_reset_dirty_range_all: Assertion `block == qemu_get_ram_block(end
++  - 1)' failed.
++
++sun4u's RAM block has come after the PROM's (at 0x400000) since the
++machine sets up its PROM first, so a migration of a running sun4u guest
++under TCG aborted at its first dirty bitmap sync: savevm, a live
++migration, and the Browser SPARC build's snapshots of wisp. Pass the
++block's address, as the slow path below does with start + rb->offset.
++---
++ migration/ram.c | 2 +-
++ 1 file changed, 1 insertion(+), 1 deletion(-)
++
++diff --git a/migration/ram.c b/migration/ram.c
++index 8918b2f..c817053 100644
++--- a/migration/ram.c
+++++ b/migration/ram.c
++@@ -976,7 +976,7 @@ static uint64_t physical_memory_sync_dirty_bitmap(RAMBlock *rb,
++             }
++         }
++         if (num_dirty) {
++-            physical_memory_dirty_bits_cleared(start, length);
+++            physical_memory_dirty_bits_cleared(start + rb->offset, length);
++         }
++ 
++         if (rb->clear_bmap) {
+diff --git a/debian/patches/wsh/0419-hw-pci-bridge-simba-keep-the-prefetchable-range-s-type-bits.patch b/debian/patches/wsh/0419-hw-pci-bridge-simba-keep-the-prefetchable-range-s-type-bits.patch
+new file mode 100644
+index 0000000..ccb1fdd
+--- /dev/null
++++ b/debian/patches/wsh/0419-hw-pci-bridge-simba-keep-the-prefetchable-range-s-type-bits.patch
+@@ -0,0 +1,44 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] hw/pci-bridge/simba: keep the prefetchable range's type bits
++
++simba_apb_maps(), which turns the APB maps into the bridge's windows,
++wrote the prefetchable base and limit whole, clearing their type bits:
++the low nibble, read-only, which QEMU's PCI bridges set to 64-bit. A
++sun4u VM saved after the firmware had set the maps then failed to
++load, as the destination's bridge still had the reset value there:
++
++  get_pci_config_device: Bad config data: i=0x24 read: f0 device: 1
++  cmask: f wmask: f0 w1cmask:0
++  error while loading state for instance 0x0 of device
++  'pci:01.0/PCIDevice'
++
++Keep the type bits. The range stays closed (base 0xfff00000 above limit
++0xfffff), as before.
++---
++ hw/pci-bridge/simba.c | 13 ++++++++++---
++ 1 file changed, 10 insertions(+), 3 deletions(-)
++
++diff --git a/hw/pci-bridge/simba.c b/hw/pci-bridge/simba.c
++index d307d0c..4a93662 100644
++--- a/hw/pci-bridge/simba.c
+++++ b/hw/pci-bridge/simba.c
++@@ -82,9 +82,16 @@ static void simba_apb_maps(PCIDevice *d)
++     pci_set_word(c + PCI_MEMORY_BASE, (base >> 16) & PCI_MEMORY_RANGE_MASK);
++     pci_set_word(c + PCI_MEMORY_LIMIT, (limit >> 16) & PCI_MEMORY_RANGE_MASK);
++ 
++-    /* the maps cover prefetchable memory too */
++-    pci_set_word(c + PCI_PREF_MEMORY_BASE, PCI_PREF_RANGE_MASK & 0xffff);
++-    pci_set_word(c + PCI_PREF_MEMORY_LIMIT, 0);
+++    /*
+++     * the maps cover prefetchable memory too; the range's type bits are
+++     * read-only (64-bit), and a saved VM must load with them
+++     */
+++    pci_set_word(c + PCI_PREF_MEMORY_BASE, (PCI_PREF_RANGE_MASK & 0xffff) |
+++                 (pci_get_word(c + PCI_PREF_MEMORY_BASE) &
+++                  PCI_PREF_RANGE_TYPE_MASK));
+++    pci_set_word(c + PCI_PREF_MEMORY_LIMIT,
+++                 pci_get_word(c + PCI_PREF_MEMORY_LIMIT) &
+++                 PCI_PREF_RANGE_TYPE_MASK);
++     pci_set_long(c + PCI_PREF_BASE_UPPER32, 0);
++     pci_set_long(c + PCI_PREF_LIMIT_UPPER32, 0);
++ 
+diff --git a/debian/patches/wsh/0420-hw-display-ffb-position-the-Pac2-cursor.patch b/debian/patches/wsh/0420-hw-display-ffb-position-the-Pac2-cursor.patch
 new file mode 100644
 index 0000000..c8f21cc
 --- /dev/null
-+++ b/debian/patches/wsh/0418-hw-display-ffb-position-the-Pac2-cursor.patch
++++ b/debian/patches/wsh/0420-hw-display-ffb-position-the-Pac2-cursor.patch
 @@ -0,0 +1,128 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] hw/display/ffb: position the Pac2 cursor at the image origin
@@ -103923,11 +104019,11 @@ index 0000000..c8f21cc
 +     qtest_add_func("/sun4u/ffb/status", test_status);
 +     qtest_add_func("/sun4u/ffb/fill", test_fill);
 +     qtest_add_func("/sun4u/ffb/vscroll", test_vscroll);
-diff --git a/debian/patches/wsh/0419-hw-display-ffb-honour-auxiliary-clip-rectangles.patch b/debian/patches/wsh/0419-hw-display-ffb-honour-auxiliary-clip-rectangles.patch
+diff --git a/debian/patches/wsh/0421-hw-display-ffb-honour-auxiliary-clip-rectangles.patch b/debian/patches/wsh/0421-hw-display-ffb-honour-auxiliary-clip-rectangles.patch
 new file mode 100644
 index 0000000..b800b73
 --- /dev/null
-+++ b/debian/patches/wsh/0419-hw-display-ffb-honour-auxiliary-clip-rectangles.patch
++++ b/debian/patches/wsh/0421-hw-display-ffb-honour-auxiliary-clip-rectangles.patch
 @@ -0,0 +1,244 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] hw/display/ffb: honour auxiliary clip rectangles
@@ -104173,11 +104269,11 @@ index 0000000..b800b73
 +     qtest_add_func("/sun4u/ffb/polygon", test_polygon);
 +     qtest_add_func("/sun4u/ffb/fields", test_fields);
 +     qtest_add_func("/sun4u/ffb/triangle-z", test_triangle_z);
-diff --git a/debian/patches/wsh/0420-hw-display-ffb-bound-unaligned-block-fills.patch b/debian/patches/wsh/0420-hw-display-ffb-bound-unaligned-block-fills.patch
+diff --git a/debian/patches/wsh/0422-hw-display-ffb-bound-unaligned-block-fills.patch b/debian/patches/wsh/0422-hw-display-ffb-bound-unaligned-block-fills.patch
 new file mode 100644
 index 0000000..ed17630
 --- /dev/null
-+++ b/debian/patches/wsh/0420-hw-display-ffb-bound-unaligned-block-fills.patch
++++ b/debian/patches/wsh/0422-hw-display-ffb-bound-unaligned-block-fills.patch
 @@ -0,0 +1,172 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] hw/display/ffb: bound unaligned block fills
@@ -104351,11 +104447,11 @@ index 0000000..ed17630
 +     qtest_add_func("/sun4u/ffb/pattern", test_pattern);
 +     qtest_add_func("/sun4u/ffb/lines", test_lines);
 +     qtest_add_func("/sun4u/ffb/auxclip", test_auxclip);
-diff --git a/debian/patches/wsh/0421-hw-display-ffb-honour-unmasked-RGB-writes.patch b/debian/patches/wsh/0421-hw-display-ffb-honour-unmasked-RGB-writes.patch
+diff --git a/debian/patches/wsh/0423-hw-display-ffb-honour-unmasked-RGB-writes.patch b/debian/patches/wsh/0423-hw-display-ffb-honour-unmasked-RGB-writes.patch
 new file mode 100644
 index 0000000..362dc38
 --- /dev/null
-+++ b/debian/patches/wsh/0421-hw-display-ffb-honour-unmasked-RGB-writes.patch
++++ b/debian/patches/wsh/0423-hw-display-ffb-honour-unmasked-RGB-writes.patch
 @@ -0,0 +1,104 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] hw/display/ffb: honour unmasked RGB writes
@@ -104461,11 +104557,11 @@ index 0000000..362dc38
 +     qtest_add_func("/sun4u/ffb/triangle-z", test_triangle_z);
 +     qtest_add_func("/sun4u/ffb/triangle-blend", test_triangle_blend);
 +     qtest_add_func("/sun4u/ffb/triangle-depth-cue", test_triangle_depth_cue);
-diff --git a/debian/patches/wsh/0422-hw-display-ffb-sfb64-has-a-pixel-in-each-64-bit-word.patch b/debian/patches/wsh/0422-hw-display-ffb-sfb64-has-a-pixel-in-each-64-bit-word.patch
+diff --git a/debian/patches/wsh/0424-hw-display-ffb-sfb64-has-a-pixel-in-each-64-bit-word.patch b/debian/patches/wsh/0424-hw-display-ffb-sfb64-has-a-pixel-in-each-64-bit-word.patch
 new file mode 100644
 index 0000000..838df5d
 --- /dev/null
-+++ b/debian/patches/wsh/0422-hw-display-ffb-sfb64-has-a-pixel-in-each-64-bit-word.patch
++++ b/debian/patches/wsh/0424-hw-display-ffb-sfb64-has-a-pixel-in-each-64-bit-word.patch
 @@ -0,0 +1,180 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] hw/display/ffb: sfb64 has a pixel in each 64 bit word
@@ -104647,11 +104743,11 @@ index 0000000..838df5d
 +     qtest_add_func("/sun4u/ffb/fastfill", test_fastfill);
 +     qtest_add_func("/sun4u/ffb/fastfill-edges", test_fastfill_edges);
 +     qtest_add_func("/sun4u/ffb/pattern", test_pattern);
-diff --git a/debian/patches/wsh/0423-hw-display-ffb-window-IDs-through-the-WID-plane-mask.patch b/debian/patches/wsh/0423-hw-display-ffb-window-IDs-through-the-WID-plane-mask.patch
+diff --git a/debian/patches/wsh/0425-hw-display-ffb-window-IDs-through-the-WID-plane-mask.patch b/debian/patches/wsh/0425-hw-display-ffb-window-IDs-through-the-WID-plane-mask.patch
 new file mode 100644
 index 0000000..9863af4
 --- /dev/null
-+++ b/debian/patches/wsh/0423-hw-display-ffb-window-IDs-through-the-WID-plane-mask.patch
++++ b/debian/patches/wsh/0425-hw-display-ffb-window-IDs-through-the-WID-plane-mask.patch
 @@ -0,0 +1,133 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] hw/display/ffb: window IDs through the WID plane mask

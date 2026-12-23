@@ -30,11 +30,17 @@ A second row of buttons picks the mode (`?mode=`) on the three machines that hav
 | Serial shell (the default) | | all four | The shell above, in the terminal alone |
 | Framebuffer | `fb` | SS-5, sun4u, PC | wisp's framebuffer kernel with a second shell on the machine's own screen, a canvas next to the terminal, and its own keyboard. Try `fbtest` (colour bars), `mandel fb` or `keytest` at either prompt |
 | Doom | `doom` | sun4u, PC | fbDOOM with Freedoom: Phase 1, resumed at its title screen. It runs, but far too slowly to play (see "How fast") |
+| Creator3D | `ffb` | sun4u | The framebuffer mode on sun4u's Creator3D (FFB) in the UPA slot instead of the std VGA: 1152 x 900 in 24 bits, with the Sun keyboard and mouse |
+| Creator3D Doom | `ffb-doom` | sun4u | Doom on the Creator3D, at 3x (960 x 600) |
 
 Click the screen to type on the machine's keyboard, and the terminal to type on the serial line.
 "Capture the mouse" hands the pointer to the machine until Esc. The screens are the SS-5's cg3
-(1024 x 768, 8 bits) with a Sun Type 5 keyboard, and the std VGA (640 x 480) with a PS/2 keyboard on
-sun4u and the PC.
+(1024 x 768, 8 bits) with a Sun Type 5 keyboard, the std VGA (640 x 480) with a PS/2 keyboard on
+sun4u and the PC, and sun4u's Creator3D (1152 x 900, 24 bits) with a Sun Type 5 keyboard and mouse
+on the EBus su ports (`-vga ffb -machine sun-keyboard=on`, as an Ultra 10 with the card and as
+qemu-server sets it). OpenBIOS runs the card's FCode (`QEMU,ffb.bin`) since its patch 0054; Linux's
+`ffb` draws the console with the card's FBC, and fbDOOM draws through the card's 24-bit view, which
+it maps as an X server does (`e2e/wisp/README.md`, "On the Creator3D").
 
 The page only runs free software: QEMU, OpenBIOS, SeaBIOS, wisp's Linux kernel and shell, fbDOOM
 and Freedoom. No
@@ -50,21 +56,21 @@ Sun PROM, Sun disk or other Sun or Oracle software is part of it, and none ever 
 | `qemu-system-aarch64.wasm`, `.js` | 26.5 MB, 0.4 MB | The same for Arm, with the virt board only (QEMU's `minimal` device set: all of Arm's boards made it 52 MB) |
 | `openbios-sparc32`, `openbios-sparc64` | 0.4 MB, 1.6 MB | OpenBIOS from the published `pve-qemu-kvm` package, the firmware a PVE sparc VM uses |
 | `bios-256k.bin`, `linuxboot_dma.bin`, `kvmvapic.bin` | 0.3 MB | SeaBIOS and the option ROMs QEMU's PC loads (for `-kernel`, and the APIC's), from the same package |
-| `qemu-cgthree.bin`, `vgabios-stdvga.bin` | 1 KB, 39 KB | The displays' ROMs, from the same package: the cg3's FCode and the std VGA's BIOS (display modes only) |
+| `qemu-cgthree.bin`, `qemu-ffb.bin`, `vgabios-stdvga.bin` | 1 KB, 2 KB, 39 KB | The displays' ROMs, from the same package: the cg3's and the Creator3D's FCode and the std VGA's BIOS (display modes only) |
 | `wisp-<arch>-kernel` | 1.3-3.1 MB | wisp's tier-1 kernel per architecture: Linux 7.3 `tinyconfig` with a one-program initramfs (PID 1 built with nolibc) |
 | `wisp-<arch>-kernel-fb` | 3.6, 4.9, 2.1 MB | The framebuffer kernel for the display modes of the SS-5, sun4u and the PC: the display, keyboard, disk and sound drivers on top |
 | `wisp-games.squashfs` | 17.5 MB | The games disk (sun4u and the PC, display modes only): fbDOOM for both and Freedoom 0.13.0. `fbdoom-source.tar.gz` is fbDOOM's source (GPL-2.0) |
 | `wisp-ss5-128m`, `wisp-sun4u-256m`, `wisp-pc-128m`, `wisp-virt-256m` `.state` and `.log` | 4.8, 14.3, 12.9, 9.7 MB | Each machine saved at wisp's first prompt, and the console output up to there (see below) |
-| `wisp-ss5-fb-128m`, `wisp-sun4u-fb-256m`, `wisp-pc-fb-256m` | 7.2, 18.5, 17.9 MB | The same for the framebuffer mode |
-| `wisp-sun4u-doom-256m`, `wisp-pc-doom-256m` | 46.8, 44.0 MB | The machine with fbDOOM at its title screen |
+| `wisp-ss5-fb-128m`, `wisp-sun4u-fb-256m`, `wisp-pc-fb-256m`, `wisp-sun4u-ffb-256m` | 6.9, 18.6, 18.0, 19.7 MB | The same for the framebuffer mode (the last on the Creator3D) |
+| `wisp-sun4u-doom-256m`, `wisp-pc-doom-256m`, `wisp-sun4u-ffb-doom-256m` | 46.9, 44.0, 64.3 MB | The machine with fbDOOM at its title screen (the last on the Creator3D) |
 | `machines.json` | 4 KB | The machines' QEMU options, firmware and kernel, read by the page and by the build's snapshot scripts |
 | `xterm.js`, `xterm.css` | 0.3 MB | The terminal, from Debian's `libjs-xterm` 5.5.0 |
 | `coi-sw.js` | 2 KB | A service worker that makes the page cross-origin isolated (see below) |
 
 The WebAssembly modules and the snapshots compress well: gzip takes the four modules to 4.9, 6.8,
 8.3 and 8.3 MB, the serial shells' snapshots to 1.3-2.5 MB, the framebuffer ones to 2.0-4.2 MB and
-Doom's to 12-13 MB. All the files together are 299 MB; a page downloads only its own machine's and
-mode's.
+Doom's to 12-13 MB (the Creator3D's: 3.1 and 12.9 MB). All the files together are 398 MB; a page
+downloads only its own machine's and mode's.
 
 On the SS-5, QEMU starts as
 
@@ -92,6 +98,13 @@ never answered. pve-qemu's `wsh/0133` migrates the sabre's interrupt state, the 
 PCI configuration space of the ebus and of the sabre's own function, and the sparc64 CPU's SOFTINT
 and interrupt vector (it began as a patch of this page's own, and PVE's snapshots and migrations of
 sun4u VMs need it as well). The PC and Arm virt machines migrate as they are.
+
+Since sun4u sets up its PROM before its RAM (2026-12-17, OpenBoot's default), its RAM is not at
+QEMU's RAM address 0, and two more fixes were needed for its snapshots, both in PVE's sun4u VMs
+too: `wsh/0418`, in QEMU's migration code (TCG was told the pages of a block were clean at the
+block's offset instead of its address, and the assertion that checks the range aborted QEMU at the
+first pass), and `wsh/0419`, in the simba PCI bridges (the APB maps cleared the read-only type
+bits of the prefetchable window, so the saved machine failed to load: `Bad config data: i=0x24`).
 
 **The serial console.** `/dev/wsh-serial` is a character device the page registers in
 Emscripten's file system. The file system lives on the page's main thread and QEMU's threads reach
@@ -159,6 +172,24 @@ the page served from `localhost`:
 | Doom, frames per second over a minute, demo / game, with one level load in each | | 0.33 / 0.34 | 0.85 / 0.94 |
 | Doom, the longest wait without a frame (loading a level) | | 13-17 s | 7-18 s |
 | Canvas redraws per second while Doom runs | | 9 | 11-12 |
+
+sun4u's Creator3D modes, measured 2026-12-23 the same way (headless Chromium from Playwright
+1.64.1, the same 14-vCPU virtual machine; sun4u's std VGA in the same run for comparison):
+
+| | sun4u std VGA (640 x 400, 2x) | sun4u Creator3D (960 x 600, 3x) |
+| --- | --- | --- |
+| Framebuffer: from the snapshot to a running prompt, after QEMU starts | | 2.1 s |
+| Framebuffer: `fbtest` (Linux's `write()` on `/dev/fb0`) | | 105 s |
+| Doom: from the snapshot to its first line | | 6.6 s |
+| Doom, a frame in the demo after the title (median) | 3.4 s | 4.0-5.1 s |
+| Doom, a frame in a started game (median) | 3.0 s | 7.2 s |
+| Doom, frames per second over a minute, demo / game | 0.24 / 0.23 | 0.14 / 0.09-0.10 |
+| Doom, the longest wait without a frame | 18-23 s | 16-30 s |
+
+On the Creator3D a frame has 2.25 times the pixels, and each one fbDOOM stores through the card's
+24-bit view is an access to a device in QEMU, where the std VGA's frame is copied into RAM. Linux's
+`write()` on the card goes a byte at a time, so `fbtest` takes almost two minutes there; fbDOOM maps the view
+instead and stores whole pixels, only those that changed.
 
 So Doom runs, with the right picture and the keyboard working, at about a frame a second on the PC and
 one every two to three seconds on sun4u: a demonstration, not a game. The same fbDOOM holds 60-70

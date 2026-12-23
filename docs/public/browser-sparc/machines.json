@@ -62,6 +62,32 @@
           "append": "console=ttyS0 quiet wisp=run wisp_after=shell wisp_data=/dev/sda wisp_run=/data/fbdoom-sparc64 -- @/data/freedoom1.rsp -fps",
           "snapshot": "wisp-sun4u-doom",
           "ready": ["fbdoom: frame 70", "fbdoom: fps "]
+        },
+        "ffb": {
+          "name": "Creator3D",
+          "kind": "fb",
+          "device": "ffb",
+          "append": "console=ttyS0 wisp=shell wisp_data=/dev/sda",
+          "snapshot": "wisp-sun4u-ffb",
+          "ready": ["wisp:sparc64>"]
+        },
+        "ffb-doom": {
+          "name": "Creator3D Doom",
+          "kind": "doom",
+          "device": "ffb",
+          "append": "console=ttyS0 quiet wisp=run wisp_after=shell wisp_data=/dev/sda wisp_run=/data/fbdoom-sparc64 -- @/data/freedoom1.rsp -fps",
+          "snapshot": "wisp-sun4u-ffb-doom",
+          "ready": ["fbdoom: frame 70", "fbdoom: fps "]
+        }
+      },
+      "devices": {
+        "ffb": {
+          "name": "Creator3D (FFB), 1152 x 900, 24 bits",
+          "width": 1152,
+          "height": 900,
+          "keyboard": "Sun Type 5 keyboard and mouse on the EBus su ports",
+          "args": ["-L", "/fw", "-vga", "ffb", "-machine", "sun-keyboard=on"],
+          "files": { "qemu-ffb.bin": "/fw/QEMU,ffb.bin" }
         }
       }
     }

@@ -16,7 +16,9 @@ transcript up to the prompt, which the page shows in the terminal before it resu
 Modes: without one, the serial shell (the machine's own options and kernel). A machine with a
 "display" in the table has display modes as well (its "modes": "fb", wisp's framebuffer kernel
 at its shells, "doom", fbDOOM at its title screen), each with the display's devices, kernel,
-data disk and kernel command line and a snapshot of its own; `<arch>/<mode>` makes one of them,
+data disk and kernel command line and a snapshot of its own. A mode with a "device" runs on
+another of the machine's displays (the display's "devices": sun4u's Creator3D next to its standard
+VGA), whose fields replace the display's own, and says with "kind" which of the two it is; `<arch>/<mode>` makes one of them,
 `<arch>/all` the serial one and every display mode. The snapshot is taken once the console shows
 the mode's first "ready" string (the prompt; fbDOOM's 70th frame). The display devices run with
 -display none here and -display emscripten in the page: the display backend has no migration
@@ -55,11 +57,20 @@ def modes(machine):
 
 
 def display_mode(machine, mode):
-    """(display, mode entry) for a display mode; (None, None) for the serial shell."""
+    """(display, mode entry) for a display mode, the display with the mode's own device in place of
+    its default one ("device", one of the display's "devices"); (None, None) for the serial shell."""
     if mode in (None, SERIAL):
         return None, None
     display = machine["display"]
-    return display, display["modes"][mode]
+    entry = display["modes"][mode]
+    if "device" in entry:
+        display = {**display, **display["devices"][entry["device"]]}
+    return display, entry
+
+
+def kind(mode, entry):
+    """What a display mode does: "fb" (wisp's shells) or "doom" (fbDOOM), by its "kind" or its key."""
+    return entry.get("kind", mode)
 
 
 def ready(arch, machine, mode=None):

@@ -322,12 +322,12 @@ maintains the patches.
 | `0415-tests-qtest-test-the-DBRI-codec-s-monitor-path` | `sun4m-dbri-test` case `monitor` (SS-10, SS-20): MA 3 and MA 15 in slot 8 while a transmit pipe plays a steady value into a wav file: the trace shows MA and the codec mixing only at MA 3, and the wav file holds every sample either way; `monitor-record-late`: the monitor on a second before the receive pipe gets its descriptor, which must then fill at 8 kHz, not at once. The record cases (MA 0) now record through the monitor's mixer and pass. 19/19 pass; both new cases fail without 0414 | ours | not in QEMU (tests LEMU-origin code, not proposed) |
 | `0416-hw-display-ffb-a-byte-or-halfword-through-dfb24` | dfb24, the 24-bit view of buffer A (the X byte left alone), took whole words only: a byte or halfword was an invalid access, a bus error for the guest. Linux's `fb_io_write()` (`write()` on `/dev/fb0`) stores a byte at a time (`sbus_memcpy_toio()`) and took the faulting store again and again: wisp's `fbtest` hung in its first row (`data write access error at physical 000001fc02000000, 1 bytes` over and over). A byte or halfword now reaches only the bytes of the pixel it addresses, never the X byte (reads give it as 0). See "Linux's ffb on the Creator3D" | ours | not proposed yet (could go upstream) |
 | `0417-tests-qtest-test-dfb24-a-byte-at-a-time-on-the-FFB` | `sun4u-ffb-test` case `dfb24-bytes`: bytes and halfwords through dfb24 change only their own bytes of the pixel, never X, and read back; 38 cases in all (43 with PR #800's 0398-0401 under it), `dfb24-bytes` fails without 0416 | ours | not proposed yet |
-| `0418-hw-display-ffb-position-the-Pac2-cursor` | Decode the signed image origin and test cursor scanout and clipping at both resolutions. | ours | not proposed yet |
-| `0419-hw-display-ffb-honour-auxiliary-clip-rectangles` | Include the four auxiliary clips in the drawing region. Test Motif text, lines, fills and triangles. | ours | not proposed yet |
-| `0420-hw-display-ffb-bound-unaligned-block-fills` | Account for the origin within the block on BX-triggered BLOCK fills. Check colour and WID edges. | ours | not proposed yet |
-| `0421-hw-display-ffb-honour-unmasked-RGB-writes` | Decode RGB enable 10 as a full channel write and 11 as a masked one, so Solaris 10's Java Audio Control draws its controls. Test the observed setup and mixed channels. | ours | not proposed yet |
-| `0422-hw-display-ffb-sfb64-has-a-pixel-in-each-64-bit-word` | Give `sfb64` a pixel per 64-bit word (lines of 16 KiB), the colour in the low half, so Nordic Candle draws in its window instead of a striped copy at twice the coordinates. Test the layout and both halves. | ours | not proposed yet (could go upstream with the FFB model) |
-| `0423-hw-display-ffb-window-IDs-through-the-WID-plane-mask` | At standard resolution, XE 11 writes window IDs through the WID plane mask instead of the X plane mask, also through `sfb8`'s X lane, so a CDE frame that had been under an OpenGL window gets its own ID back. Test Xsun's two-pass repaint. | ours | not proposed yet (could go upstream with the FFB model) |
+| `0420-hw-display-ffb-position-the-Pac2-cursor` | Decode the signed image origin and test cursor scanout and clipping at both resolutions. | ours | not proposed yet |
+| `0421-hw-display-ffb-honour-auxiliary-clip-rectangles` | Include the four auxiliary clips in the drawing region. Test Motif text, lines, fills and triangles. | ours | not proposed yet |
+| `0422-hw-display-ffb-bound-unaligned-block-fills` | Account for the origin within the block on BX-triggered BLOCK fills. Check colour and WID edges. | ours | not proposed yet |
+| `0423-hw-display-ffb-honour-unmasked-RGB-writes` | Decode RGB enable 10 as a full channel write and 11 as a masked one, so Solaris 10's Java Audio Control draws its controls. Test the observed setup and mixed channels. | ours | not proposed yet |
+| `0424-hw-display-ffb-sfb64-has-a-pixel-in-each-64-bit-word` | Give `sfb64` a pixel per 64-bit word (lines of 16 KiB), the colour in the low half, so Nordic Candle draws in its window instead of a striped copy at twice the coordinates. Test the layout and both halves. | ours | not proposed yet (could go upstream with the FFB model) |
+| `0425-hw-display-ffb-window-IDs-through-the-WID-plane-mask` | At standard resolution, XE 11 writes window IDs through the WID plane mask instead of the X plane mask, also through `sfb8`'s X lane, so a CDE frame that had been under an OpenGL window gets its own ID back. Test Xsun's two-pass repaint. | ours | not proposed yet (could go upstream with the FFB model) |
 
 The ESCC, cg3, SunOS idle, `%fsr` (0026) and CS4231 sound (0028-0029) patches are by Antoni Sawicki, from [LEMU](https://github.com/tenox7/lemu), a QEMU
 fork for vintage machines (GPLv2, like QEMU). LEMU states that its code won't be sent to QEMU, so we
@@ -9576,7 +9576,7 @@ to `wsh/0348`): passed in 446 s; pkgadd 10 s, Xsun answering 19 s after its star
 up in 188 s; xsetroot's `#ff8000` on the root window, xlogo 36% black, the xterm's `FFBTEXT` read by
 OCR. NetBSD 11.1's CD on the card is pixel for pixel the same screen with and without `wsh/0347`.
 
-**CDE redraws and the Pac2 pointer** (`wsh/0418`–`0423`, 2026-12-21 and 2026-12-23).
+**CDE redraws and the Pac2 pointer** (`wsh/0420`–`0425`, 2026-12-21 and 2026-12-23).
 
 Xsun subtracts the hotspot before writing DAC port 2 register `0x104`. Each half
 holds a sign bit and a 12-bit magnitude, with X in the low half. For a centred
@@ -9638,9 +9638,9 @@ Replaying a captured frame on each model gave identical pixels in the
 640×426 `ogl_install_check` and 500×500 `glaze_notexture` windows. The
 only full-screen differences were at the old and new cursor positions.
 
-The owner's test of the package with `0418`–`0421` (Solaris 9 and 10 at 1920×1200, high-resolution
+The owner's test of the package with `0420`–`0423` (Solaris 9 and 10 at 1920×1200, high-resolution
 3D on, Ultra Pack 3's OpenGL demos and Tidal Lock) found three more OpenGL problems; the first two
-are `0422` and `0423`. The lab runs used Solaris 10 1/13 under CDE with Sun OpenGL 1.5 and the
+are `0424` and `0425`. The lab runs used Solaris 10 1/13 under CDE with Sun OpenGL 1.5 and the
 Ultra Pack 3 binaries, and a small Xlib tool that moves and resizes a window by name to stand in for
 going fullscreen and back.
 
@@ -9650,7 +9650,7 @@ going fullscreen and back.
   637 at 16 KiB a line and 8 bytes a pixel. Every word's high half was 0 and its low half the
   colour (`0xffBBGGRR`), to buffer A or B (FBC `0x201c757f` or `0x401cb57f`, Z off). The view is
   32 MB, twice `sfb32`, so a pixel per word fits; the model had mapped it with `sfb32`'s
-  handlers, so each word became two pixels at (2x, 2y), every other line. `0422` gives `sfb64` a
+  handlers, so each word became two pixels at (2x, 2y), every other line. `0424` gives `sfb64` a
   pixel per word, the low half written and read as through `sfb32`. The high half is ignored
   and reads as 0: no client seen writes anything but 0 there, so what the card does with it is
   not modelled. In fullscreen the demo now draws on the screen instead of mostly past its end.
@@ -9665,7 +9665,7 @@ going fullscreen and back.
   FBC `0x403cb0d5` (XE 11), the X plane mask 0 and the WID plane mask `0xc0` and then `0x3f`. The
   model masked `sfb8`'s X lane with the X plane mask and, for fills, ANDed it with the WID plane
   mask, so the repaint changed nothing. Xsun's WID fills use the X plane mask `0xff` with the same
-  two WID plane masks, where both readings give the same result. `0423` makes XE 11 select the
+  two WID plane masks, where both readings give the same result. `0425` makes XE 11 select the
   WID plane mask instead of the X plane mask at standard resolution, for fills and for `sfb8`'s X
   lane; high resolution (one buffer, the WID plane mask 0) keeps the X plane mask. After it the
   frame is pink around the whole window after the same resize and back.
@@ -9793,7 +9793,7 @@ reference; no Sun code was read or copied:
   (`0x3150`). B shares A's X byte (the window ID);
 - FASTFILL BLOCK also started by BW: the window's unaligned edges when it clears (Mesa's driver
   does the same). BW and BH count from the 8×4 block boundary, as with BX (corrected later
-  in `0420`).
+  in `0422`).
 
 The FFB has no texture unit. `glaze_notexture` exercises the untextured geometry path.
 Those initial traces did not show line patterns, AADOT, AALINE, depth cueing, blending,

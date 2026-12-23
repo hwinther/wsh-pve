@@ -91,9 +91,8 @@ jobs:
             fi
             display=
             if [ "$arch" = sparc32 ]; then display="--display cg3"; fi
-            # sun4u's standard VGA: fbDOOM maps /dev/fb0, and the Creator3D's mapping at offset 0 is
-            # Linux ffb's 8-bit view of the red channel
-            if [ "$arch" = sparc64 ]; then display="--display std"; fi
+            # sun4u: both displays, the standard VGA and the Creator3D (-vga ffb), where fbDOOM draws
+            # through the card's 24-bit view (e2e/wisp/doom/patches/08)
             # shellcheck disable=SC2086 # $display is empty or two words
             docker run --rm -v "$PWD/e2e/wisp:/wisp:ro" -v "$inputs:/inputs:ro" -v "$results:/results" "$IMAGE" \
               python3 doom.py --arch "$arch" $display --fps --binary "/inputs/fbdoom-$arch" \
