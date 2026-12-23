@@ -52,7 +52,7 @@ jobs:
         # the gateway's modem and the dial-up client open /dev/ppp; load the modules up front rather
         # than rely on loading on demand from inside a container
         run: |
-          sudo modprobe -a ppp_generic ppp_async
+          sudo modprobe -a ppp_generic ppp_async ppp_mppe
           ls -l /dev/ppp
 
       - name: Build and run the hermetic test
@@ -73,7 +73,8 @@ jobs:
       - name: Install LXC
         run: |
           sudo apt-get update -qq
-          sudo apt-get install --no-install-recommends --assume-yes -qq lxc uidmap busybox socat zstd
+          sudo apt-get install --no-install-recommends --assume-yes -qq lxc uidmap busybox socat zstd ppp
+          sudo modprobe -a ppp_generic ppp_async
 
       - name: Build the gateway and its template
         run: |

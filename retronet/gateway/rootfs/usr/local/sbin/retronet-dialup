@@ -1,0 +1,83 @@
+#!/bin/bash
+# The modem's dial-up logins (numbers 5557 PAP, 5559 MS-CHAPv2, 5560 MS-CHAPv2 with MPPE), kept on
+# the state volume in /var/lib/retronet/dialup-users. A login with an address always gets that
+# address: a fixed address for one VM. A login without one gets a free address of modem_range.
+# Changes apply to the next call, without a restart.
+#   retronet-dialup add <name> [--password <password>] [--address <address> | --pool]
+#                              a new login (a random password unless given), or a change to one
+#   retronet-dialup del <name>
+#   retronet-dialup list       names and addresses
+#   retronet-dialup show <name>   name, password and address, as "user password address"
+# The users of modem_pap_secrets (the operator's own file) are listed but not changed here.
+set -euo pipefail
+LIST=${RETRONET_DIALUP_USERS:-/var/lib/retronet/dialup-users}
+SECRETS=/etc/retronet/services.d/modem/secrets
+
+die() { echo "retronet-dialup: $*" >&2; exit 1; }
+usage() { sed -n '6,11s/^# \{0,1\}//p' "$0" >&2; exit 2; }
+[ -d "$(dirname "$LIST")" ] || die "no $(dirname "$LIST"): is this the gateway?"
+# one change at a time
+exec 8>>"$LIST.lock"
+flock 8
+[ -e "$LIST" ] || install -m 0600 /dev/null "$LIST"
+
+# <name>: "password address" of a login of the own list, or nothing
+get() { awk -v u="$1" '$1 == u { print $2, ($3 == "" ? "*" : $3); exit }' "$LIST"; }
+
+case ${1:-} in
+add)
+  name=${2:-}
+  [ -n "$name" ] || usage
+  shift 2
+  pass="" addr=""
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --password) pass=${2:?--password needs a value}; shift ;;
+      --address) addr=${2:?--address needs a value}; shift ;;
+      --pool) addr='*' ;;
+      *) usage ;;
+    esac
+    shift
+  done
+  read -r old_pass old_addr <<<"$(get "$name")" || true
+  [ -n "$pass" ] || pass=${old_pass:-}
+  # period dialers take short passwords; 10 letters and digits
+  # (tr ends on SIGPIPE when head has enough)
+  [ -n "$pass" ] || pass=$(LC_ALL=C tr -dc 'a-z0-9' </dev/urandom | head -c 10 || true)
+  [ -n "$addr" ] || addr=${old_addr:-*}
+  tmp=$(mktemp "$LIST.XXXXXX")
+  trap 'rm -f "$tmp"' EXIT
+  awk -v u="$name" '$1 != u' "$LIST" > "$tmp"
+  printf '%s %s %s\n' "$name" "$pass" "$addr" >> "$tmp"
+  OWN_NAME=$LIST "$SECRETS" --check "$tmp" || exit 1
+  chmod 0600 "$tmp"
+  mv "$tmp" "$LIST"
+  "$SECRETS"
+  echo "$name ${addr/#\*/pool}"
+  ;;
+del)
+  [ $# -eq 2 ] || usage
+  [ -n "$(get "$2")" ] || die "no login $2 in $LIST"
+  tmp=$(mktemp "$LIST.XXXXXX")
+  trap 'rm -f "$tmp"' EXIT
+  awk -v u="$2" '$1 != u' "$LIST" > "$tmp"
+  chmod 0600 "$tmp"
+  mv "$tmp" "$LIST"
+  "$SECRETS"
+  ;;
+list)
+  awk '$1 !~ /^(#|$)/ { print $1, ($3 == "" || $3 == "*" ? "pool" : $3) }' "$LIST"
+  if [ -f /run/retronet/modem.env ]; then
+    f=$(. /run/retronet/modem.env; echo "${MODEM_PAP_SECRETS:-}")
+    [ -z "$f" ] || [ ! -r "$f" ] || awk -v f="$f" '$1 !~ /^(#|$)/ { print $1, ($3 == "" || $3 == "*" ? "pool" : $3), "(" f ")" }' "$f"
+  fi
+  ;;
+show)
+  [ $# -eq 2 ] || usage
+  r=$(get "$2")
+  [ -n "$r" ] || die "no login $2 in $LIST"
+  read -r p a <<<"$r"
+  echo "$2 $p ${a/#\*/pool}"
+  ;;
+*) usage ;;
+esac

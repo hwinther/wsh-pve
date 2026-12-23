@@ -25,7 +25,9 @@ declare -A cfg=(
   [archive_mode]=online [archive_upstream]=https://web.archive.org [archive_min_interval]=5 [archive_max_mb]=4096
   [address]="" [retro_interface]="" [uplink_gateway]="" [upstream_dns]="" [dhcp_range]=""
   [admin_password]="" [admin_password_file]=""
+  [guest_forwarding]=yes
   [modem]=no [modem_range]="" [modem_number]=5555 [modem_pap_number]=5557 [modem_pap_secrets]=""
+  [modem_mschap_number]=5559 [modem_mppe_number]=5560
   [modem_bbs_number]=5552 [modem_telnet]="" [modem_tcp]="" [modem_tcp_allow]="" [modem_idle]=3600
 )
 if [ -f "$CONF" ]; then
@@ -54,6 +56,8 @@ prefix=${BASH_REMATCH[3]}
 [ "$prefix" -ge 8 ] && [ "$prefix" -le 30 ] || die "prefix /$prefix is not supported"
 case $(conf protoweb) in yes|no) ;; *) die "protoweb must be yes or no" ;; esac
 case $(conf archive_mode) in online|offline) ;; *) die "archive_mode must be online or offline" ;; esac
+forwarding=$(conf guest_forwarding)
+case $forwarding in yes|no) ;; *) die "guest_forwarding must be yes or no" ;; esac
 upstream_url=$(conf archive_upstream)
 [[ $upstream_url =~ ^https?://[A-Za-z0-9.-]+(:[0-9]+)?/?$ ]] || die "archive_upstream must be a plain http(s)://host URL"
 upstream_url=${upstream_url%/}
@@ -164,9 +168,12 @@ if [ "$modem" = yes ]; then
     [[ " $numbers " != *" $2 "* ]] || die "$1: number $2 is used twice"
     numbers+=" $2"
   }
-  [ -z "$(conf modem_number)" ] || add_number modem_number "$(conf modem_number)"
-  if [ -n "$(conf modem_pap_secrets)" ] && [ -n "$(conf modem_pap_number)" ]; then
-    add_number modem_pap_number "$(conf modem_pap_number)"
+  # the login numbers: 5555 any PAP login; 5557, 5559 and 5560 the users of modem_pap_secrets and of
+  # the gateway's own list (retronet-dialup), by PAP, MS-CHAPv2, and MS-CHAPv2 with 128-bit MPPE
+  for key in modem_number modem_pap_number modem_mschap_number modem_mppe_number; do
+    [ -z "$(conf $key)" ] || add_number $key "$(conf $key)"
+  done
+  if [ -n "$(conf modem_pap_secrets)" ]; then
     [[ $(conf modem_pap_secrets) =~ ^/[A-Za-z0-9._/-]+$ ]] || die "modem_pap_secrets must be an absolute path (letters, digits, . _ - /)"
     [ -r "$(conf modem_pap_secrets)" ] || die "cannot read modem_pap_secrets $(conf modem_pap_secrets)"
   fi
@@ -248,6 +255,10 @@ cat <<EOF
   chain from_retro {
     # the gateway's other addresses (the uplink side) are not services for guests: no redirect, dropped in input
     ip daddr != $gw fib daddr type local return
+EOF
+[ "$forwarding" = yes ] && echo "    # guest_forwarding: another guest in the retro subnet is reached as it is (dial-up and NIC guests)
+    ip daddr != $gw ip daddr $retro_net return"
+cat <<EOF
     # any DNS server a guest has configured is answered by the gateway
     meta l4proto { tcp, udp } th dport 53 dnat ip to $gw:53
 ${dnat_rules}    # everything else addressed beyond the gateway (443 included) ends at the gateway and is refused
@@ -284,6 +295,13 @@ cat <<EOF
 
   chain forward {
     type filter hook forward priority filter; policy drop;
+EOF
+[ "$forwarding" = yes ] && echo "    # guest_forwarding: within the retro subnet only, between the segment and the calls and between
+    # calls; never to or from the uplink
+    iifname \"$retro_if\" oifname \"ppp*\" ip saddr $retro_net ip daddr $retro_net counter accept
+    iifname \"ppp*\" oifname \"$retro_if\" ip saddr $retro_net ip daddr $retro_net counter accept
+    iifname \"ppp*\" oifname \"ppp*\" ip saddr $retro_net ip daddr $retro_net counter accept"
+cat <<EOF
     iifname "$retro_if" counter reject with icmpx admin-prohibited
     iifname "ppp*" counter reject with icmpx admin-prohibited
   }
@@ -327,8 +345,19 @@ EOF
 
 nft list table inet retronet >/dev/null 2>&1 && nft delete table inet retronet
 nft -f "$RUN/nftables.nft" || die "nftables rules did not load (does the container have NET_ADMIN?)"
-# No routing on the segment even if the filter were gone. Not writable in every runtime.
+# No routing to or from the uplink even if the filter were gone. Not writable in every runtime.
+# Writing ip_forward sets every interface's own switch, so the retro side's comes after it.
 { echo 0 > /proc/sys/net/ipv4/ip_forward; } 2>/dev/null || log "note: ip_forward is read-only here (Docker); the forward chain drops instead"
+# guest_forwarding: forwarding on the retro interface and on the calls' ppp interfaces (which take
+# the "default" value when pppd creates them), never on the uplink. The kernel answers ARP for the
+# calls' addresses that pppd publishes (proxy ARP) only on an interface that forwards.
+fwd=0
+[ "$forwarding" = yes ] && fwd=1
+for f in "/proc/sys/net/ipv4/conf/$retro_if/forwarding" /proc/sys/net/ipv4/conf/default/forwarding; do
+  { echo $fwd > "$f"; } 2>/dev/null || log "note: $f is read-only here; the forward chain decides"
+done
+{ echo 0 > "/proc/sys/net/ipv4/conf/$retro_if/send_redirects"; } 2>/dev/null || true
+log "forwarding between guests: $forwarding"
 
 # --- dnsmasq --------------------------------------------------------------------------------------
 domain=$(conf domain)
@@ -388,10 +417,12 @@ EOF
     printf "MODEM_LISTEN='%s'\n" "$modem_listen"
     printf "MODEM_POOL='%s'\n" "$modem_pool"
     printf "MODEM_NUMBER='%s'\n" "$(conf modem_number)"
-    if [ -n "$(conf modem_pap_secrets)" ] && [ -n "$(conf modem_pap_number)" ]; then
-      printf "MODEM_PAP_NUMBER='%s'\n" "$(conf modem_pap_number)"
-      printf "MODEM_PAP_SECRETS='%s'\n" "$(conf modem_pap_secrets)"
-    fi
+    printf "MODEM_PAP_NUMBER='%s'\n" "$(conf modem_pap_number)"
+    printf "MODEM_MSCHAP_NUMBER='%s'\n" "$(conf modem_mschap_number)"
+    printf "MODEM_MPPE_NUMBER='%s'\n" "$(conf modem_mppe_number)"
+    printf "MODEM_PAP_SECRETS='%s'\n" "$(conf modem_pap_secrets)"
+    # what the logins' fixed addresses are checked against (the modem's secrets, retronet-dialup)
+    printf "MODEM_GW='%s'\nMODEM_PREFIX='%s'\nMODEM_DHCP_RANGE='%s'\n" "$gw" "$prefix" "$dhcp_range"
     printf "MODEM_TELNET='%s'\n" "$modem_telnet"
     printf "MODEM_IDLE='%s'\n" "$(conf modem_idle)"
   fi

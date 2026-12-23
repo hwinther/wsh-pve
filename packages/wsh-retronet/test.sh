@@ -11,7 +11,10 @@
 # systemctl, modprobe, systemd-tmpfiles and ip that record their arguments, creates the container
 # as documented (VLAN tags, a Linux or an OVS retro bridge), writes the settings on the state mount point with the container root's owner,
 # shares the modem, refuses a second gateway and a VM whose console is the port, and makes and
-# removes lines; after `apt purge` none of its files are left. The gateway itself and its template
+# removes lines (a VM's, with a dial-up login made in the gateway by `pct exec`, and a container's,
+# whose socket the container's root owns and which reaches the modem), lets a Linux bridge past
+# Docker's FORWARD drop (the helper against a stand-in iptables); the three units pass
+# systemd-analyze verify; after `apt purge` none of its files are left. The gateway itself and its template
 # are tested by retronet/test.sh and retronet/test/ct-lxc.sh. Exit 0 when everything passed.
 set -eu
 DEB=${1:?usage: test.sh /path/to/wsh-retronet_VERSION_all.deb}
@@ -37,11 +40,19 @@ dpkg-query -W -f '${Package} ${Version} ${Status}\n' wsh-retronet pve-container 
 check "installed" test "$(dpkg-query -W -f '${Status}' wsh-retronet)" = 'install ok installed'
 check "the command is /usr/sbin/wsh-retronet" test -x /usr/sbin/wsh-retronet
 check "the PPP modules load at boot" grep -qx ppp_async /usr/lib/modules-load.d/wsh-retronet.conf
+check "... MPPE too" grep -qx ppp_mppe /usr/lib/modules-load.d/wsh-retronet.conf
 unit=/usr/lib/systemd/system/wsh-retronet-modem@.service
 check "the relay unit is installed" test -f "$unit"
 check "no relay is enabled by the installation" sh -c '! ls /etc/systemd/system/multi-user.target.wants/wsh-retronet-modem@* 2>/dev/null'
 systemd-analyze verify --man=no wsh-retronet-modem@900.service
 ok "systemd-analyze verifies wsh-retronet-modem@900.service"
+mkdir -p /etc/wsh-retro
+printf 'SOCKET=/tmp/x.sock\nOWNER=100000\nGROUP=100000\nMODEM=UNIX-CONNECT:/tmp/y.sock\n' > /etc/wsh-retro/ctline-901.env
+systemd-analyze verify --man=no wsh-retronet-ctline@901.service
+ok "systemd-analyze verifies wsh-retronet-ctline@901.service"
+rm -f /etc/wsh-retro/ctline-901.env
+systemd-analyze verify --man=no wsh-retronet-docker-bridge@vmbr99.service 2>&1 | grep -v 'docker.service' >&2 || true
+ok "systemd-analyze verifies wsh-retronet-docker-bridge@vmbr99.service (docker.service is not installed here)"
 
 step "The relay's command line"
 mkdir -p /var/run/qemu-server /run/wsh-retro/modem
@@ -97,6 +108,49 @@ kill "$modem" 2> /dev/null || true
 check "hang-up: the modem got the call and then its end ($(tr '\r' ' ' < /tmp/modem-got | tr '\n' ' '))" \
 	sh -c 'grep -q ATDT5552 /tmp/modem-got && grep -q closed /tmp/modem-got'
 
+step "A container's line: the unit's command line"
+cunit=/usr/lib/systemd/system/wsh-retronet-ctline@.service
+ccmd=$(sed -n 's/^ExecStart=//p' "$cunit" | sed 's|\${SOCKET}|/tmp/ctdir/retro-modem.sock|; s/\${OWNER}/100000/; s/\${GROUP}/100000/; s|\${MODEM}|UNIX-CONNECT:/run/wsh-retro/modem/modem.sock|')
+echo "# $ccmd"
+mkdir -p /tmp/ctdir
+rm -f /run/wsh-retro/modem/modem.sock
+socat UNIX-LISTEN:/run/wsh-retro/modem/modem.sock,fork EXEC:/tmp/modem.sh &
+modem=$!
+# shellcheck disable=SC2086 # the unit's word splitting
+$ccmd &
+cline=$!
+for _ in $(seq 50); do [ -S /tmp/ctdir/retro-modem.sock ] && break; sleep 0.1; done
+check "the container's socket belongs to its root (100000) with mode 0600 ($(stat -c '%u:%g %a' /tmp/ctdir/retro-modem.sock))" \
+	test "$(stat -c '%u:%g %a' /tmp/ctdir/retro-modem.sock)" = "100000:100000 600"
+out1=$(printf 'AT1\n' | timeout 3 socat - UNIX-CONNECT:/tmp/ctdir/retro-modem.sock)
+out2=$(printf 'AT2\n' | timeout 3 socat - UNIX-CONNECT:/tmp/ctdir/retro-modem.sock)
+check "two connections through it reach the modem, each its own ($out1, $out2)" sh -c "[ '$out1' = 'OK (AT1)' ] && [ '$out2' = 'OK (AT2)' ]"
+kill "$cline" "$modem" 2> /dev/null || true
+wait "$cline" "$modem" 2> /dev/null || true
+
+step "Docker's FORWARD drop: the helper, against a stand-in iptables"
+mkdir -p /tmp/ipt
+cat > /tmp/ipt/iptables <<'EOF'
+#!/bin/sh
+# a DOCKER-USER chain in a file, one rule per line
+f=/tmp/ipt/rules
+touch $f
+[ "$1" = -w ] && shift
+case $1 in
+-n) exit 0 ;;
+-C) shift 2; grep -qx -- "$*" $f ;;
+-I) shift 2; echo "$*" >> $f ;;
+-D) shift 2; grep -vx -- "$*" $f > $f.new; mv $f.new $f ;;
+esac
+EOF
+chmod +x /tmp/ipt/iptables
+PATH=/tmp/ipt:$PATH /usr/lib/wsh-retronet/docker-bridge add vmbr99 > /dev/null
+PATH=/tmp/ipt:$PATH /usr/lib/wsh-retronet/docker-bridge add vmbr99 > /dev/null
+check "add inserts one rule, once ($(cat /tmp/ipt/rules))" test "$(cat /tmp/ipt/rules)" = "-i vmbr99 -o vmbr99 -j ACCEPT"
+PATH=/tmp/ipt:$PATH /usr/lib/wsh-retronet/docker-bridge del vmbr99
+check "del removes it" test ! -s /tmp/ipt/rules
+check "a bad bridge name is refused" sh -c "! PATH=/tmp/ipt:\$PATH /usr/lib/wsh-retronet/docker-bridge add 'vmbr99 -j DROP' 2>/dev/null"
+
 step "The command, against stand-ins"
 stubs=/tmp/stubs
 mkdir -p "$stubs" /tmp/ct900
@@ -109,8 +163,10 @@ echo "$c \$*" >> $log
 case "$c \$1" in
 "pct config")
 	case "\$2" in
-	900 | 902 | 903) printf 'arch: amd64\nhostname: retronet\nunprivileged: 1\nnet0: name=retro,bridge=vmbr99\n' ;;
+	900 | 902 | 903 | 904 | 905) printf 'arch: amd64\nhostname: retronet\nunprivileged: 1\nnet0: name=retro,bridge=vmbr99\n' ;;
 	901) printf 'arch: amd64\nhostname: other\nunprivileged: 1\nlxc.idmap: u 0 200000 65536\nlxc.idmap: g 0 200000 65536\n' ;;
+	910) printf 'arch: amd64\nhostname: isdn\nunprivileged: 1\nmp0: /tmp/wsh-isdn,mp=/var/lib/wsh-isdn\n' ;;
+	911) printf 'arch: amd64\nhostname: other2\nunprivileged: 1\n' ;;
 	*) exit 2 ;;
 	esac
 	[ -f /tmp/ct\$2.mp ] && cat /tmp/ct\$2.mp
@@ -120,7 +176,11 @@ case "$c \$1" in
 "pct set")
 	case "\$3" in --mp*) echo "\${3#--}: \$4" >> /tmp/ct\$2.mp ;; --dev*) echo "\${3#--}: \$4" >> /tmp/ct\$2.mp ;; esac ;;
 "pct mount") mkdir -p /tmp/ct\$2/var/lib/retronet; echo "mounted CT \$2 in '/tmp/ct\$2'" ;;
-"pct status") echo "status: stopped" ;;
+"pct status") if [ -e /tmp/ct\$2.running ]; then echo "status: running"; else echo "status: stopped"; fi ;;
+"pct exec")
+	shift 3
+	echo "\$*" >> /tmp/dialup-calls
+	case "\$2 \$3" in "show vm102") echo "vm102 secret12 10.0.99.30" ;; "show vm105") exit 1 ;; esac ;;
 "qm config")
 	case "\$2" in
 	102) printf 'name: dos\nmemory: 64\n' ;;
@@ -129,10 +189,11 @@ case "$c \$1" in
 	105) printf 'name: dos2\nserial0: socket\n' ;;
 	*) exit 2 ;;
 	esac ;;
-"ip link") [ "\$4" = vmbr99 ] || [ "\$4" = vmbr98 ] || [ "\$4" = vmbr0 ] || exit 1 ;;
+"ip link") [ "\$4" = vmbr99 ] || [ "\$4" = vmbr98 ] || [ "\$4" = vmbr0 ] || [ "\$4" = vmbr96 ] || exit 1 ;;
 "ip -o") [ "\$6" = vmbr0 ] && echo "2: vmbr0 inet 192.0.2.5/24 scope global vmbr0" ;;
-"systemctl list-unit-files") ls /etc/wsh-retro-test-enabled 2> /dev/null | sed 's/\$/ enabled enabled/' ;;
-"systemctl is-active") echo inactive ;;
+"systemctl list-unit-files") ls /etc/wsh-retro-test-enabled 2> /dev/null | grep "^\$(echo "\$3" | sed 's/[*].*//')" | sed 's/\$/ enabled enabled/' ;;
+"systemctl is-active") [ "\$2" = --quiet ] && [ -e /tmp/docker-active ] && [ "\$3" = docker.service ] && exit 0; [ "\$2" = --quiet ] && exit 3; echo inactive ;;
+"systemctl is-enabled") [ -e /tmp/docker-active ] && [ "\$3" = docker.service ] && exit 0; [ -e "/etc/wsh-retro-test-enabled/\$3" ] && exit 0; exit 1 ;;
 "systemctl enable") mkdir -p /etc/wsh-retro-test-enabled; touch "/etc/wsh-retro-test-enabled/\$2" ;;
 "systemctl disable") rm -f "/etc/wsh-retro-test-enabled/\$3" ;;
 esac
@@ -232,6 +293,66 @@ check "status lists line 103 with its target" grep -q 'VM 103: inactive, serial1
 : > "$log"
 run unline 103
 check "unline disables the relay and removes its settings" sh -c "grep -qx 'systemctl disable --now wsh-retronet-modem@103.service' $log && test ! -e /etc/wsh-retro/modem-103.env"
+
+# a dial-up login with a fixed address, made in the gateway (CT 900, running)
+touch /tmp/ct900.running
+: > "$log"
+: > /tmp/dialup-calls
+run line 102 --address 10.0.99.30 > /tmp/out
+sed 's/^/#   /' /tmp/out
+check "line --address: the login is made in the gateway with retronet-dialup" \
+	grep -qx -- '/usr/local/sbin/retronet-dialup add vm102 --address 10.0.99.30' /tmp/dialup-calls
+check "... and line says what to dial, with the password" grep -q 'login vm102, password secret12, address 10.0.99.30: dial 5557' /tmp/out
+: > /tmp/dialup-calls
+run line 105 --login --user dos5 --password pw5 > /dev/null 2>&1 || true
+check "line --login --user --password: a pool login" \
+	grep -qx -- '/usr/local/sbin/retronet-dialup add dos5 --password pw5 --pool' /tmp/dialup-calls
+check "line refuses a bad --address" sh -c "! PATH=$stubs:\$PATH /usr/sbin/wsh-retronet line 102 --address 10.0.99 2>/dev/null"
+: > /tmp/dialup-calls
+run unline 102 > /dev/null
+check "unline removes the VM's login" grep -qx -- '/usr/local/sbin/retronet-dialup del vm102' /tmp/dialup-calls
+rm -f /tmp/ct900.running
+
+# a container's line: a directory it mounts (--dir), or a mount point of its own
+mkdir -p /tmp/wsh-isdn
+: > "$log"
+run line 910 --dir /tmp/wsh-isdn > /tmp/out
+sed 's/^/#   /' /tmp/out
+check "line CTID --dir: the settings" sh -c "grep -qx SOCKET=/tmp/wsh-isdn/retro-modem.sock /etc/wsh-retro/ctline-910.env && grep -qx OWNER=100000 /etc/wsh-retro/ctline-910.env && grep -qx MODEM=UNIX-CONNECT:/tmp/wsh-retro/modem/modem.sock /etc/wsh-retro/ctline-910.env"
+check "... the unit is enabled and started" sh -c "grep -qx 'systemctl enable wsh-retronet-ctline@910.service' $log && grep -qx 'systemctl restart wsh-retronet-ctline@910.service' $log"
+check "... and line says where the container finds it" grep -q '/var/lib/wsh-isdn/retro-modem.sock in the container' /tmp/out
+check "... no VM serial port is touched" sh -c "! grep -q '^qm set' $log"
+check "line CTID --dir refuses a directory the container does not mount" sh -c "! PATH=$stubs:\$PATH /usr/sbin/wsh-retronet line 910 --dir /tmp/elsewhere 2>/dev/null"
+check "line refuses the gateway itself" sh -c "! PATH=$stubs:\$PATH /usr/sbin/wsh-retronet line 900 2>/dev/null"
+: > "$log"
+WSH_RETRONET_CT_LINE_DIR=/tmp/ctlines run line 911 > /dev/null
+check "line CTID: a mount point of its own" grep -qx 'pct set 911 --mp0 /tmp/ctlines/ct-911,mp=/var/lib/wsh-retro' "$log"
+check "... with the socket in it" grep -qx SOCKET=/tmp/ctlines/ct-911/retro-modem.sock /etc/wsh-retro/ctline-911.env
+run status > /tmp/status
+check "status lists the container's line" grep -q 'CT 910: inactive, /tmp/wsh-isdn/retro-modem.sock to UNIX-CONNECT' /tmp/status
+: > "$log"
+run unline 910 > /dev/null
+check "unline CTID disables its line and removes its settings" sh -c "grep -qx 'systemctl disable --now wsh-retronet-ctline@910.service' $log && test ! -e /etc/wsh-retro/ctline-910.env"
+
+# Docker's FORWARD drop: a Linux bridge (a "bridge" directory in sysfs) and an OVS bridge (none)
+export WSH_RETRONET_SYSFS_NET=/tmp/sysfs
+mkdir -p /tmp/sysfs/vmbr99/bridge /tmp/sysfs/vmbr98
+: > "$log"
+run bridge vmbr99 > /dev/null
+check "bridge: the unit for vmbr99 is enabled" grep -qx 'systemctl enable wsh-retronet-docker-bridge@vmbr99.service' "$log"
+check "bridge refuses an Open vSwitch bridge" sh -c "! PATH=$stubs:\$PATH /usr/sbin/wsh-retronet bridge vmbr98 2>/dev/null"
+: > "$log"
+run bridge vmbr99 --off > /dev/null
+check "bridge --off disables it" grep -qx 'systemctl disable --now wsh-retronet-docker-bridge@vmbr99.service' "$log"
+touch /tmp/docker-active
+mkdir -p /tmp/sysfs/vmbr96/bridge
+: > "$log"
+run create 904 --template local:vztmpl/t.tar.zst --bridge vmbr96 --address 10.0.96.1/24 --storage tank > /dev/null
+check "create on a node with Docker and a Linux bridge turns the rule on" grep -qx 'systemctl enable wsh-retronet-docker-bridge@vmbr96.service' "$log"
+: > "$log"
+run create 905 --template local:vztmpl/t.tar.zst --bridge vmbr98 --address 10.0.98.1/24 --storage tank > /dev/null
+check "... and not for an OVS bridge" sh -c "! grep -q docker-bridge $log"
+rm -f /tmp/docker-active
 
 step "apt purge"
 dpkg -L wsh-retronet | while read -r f; do [ -d "$f" ] || echo "$f"; done > /tmp/files

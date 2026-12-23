@@ -6,17 +6,21 @@
 # after the PPP call dial.bbs= (a BBS number) dial.banner= (a word of its banner, no "-": chat reads
 # that as a sub-expect): dial, read the banner, close
 # the port (which drops DTR), then dial "AT" again on a new open, as a terminal program would.
+# dial.more= more PPP calls after the first, comma separated, each number/user/password[/option]
+# (option: a pppd option such as require-mppe-128): each must get a pool address and the page.
 /bin/busybox --install -s /bin
 export PATH=/sbin:/bin
 mount -t proc proc /proc; mount -t sysfs sys /sys; mount -t devtmpfs dev /dev
 mkdir -p /dev/pts; mount -t devpts devpts /dev/pts; mount -t tmpfs tmp /tmp
-for m in slhc ppp_generic ppp_async bsd_comp ppp_deflate; do insmod /lib/modules/$m.ko; done
+for m in slhc ppp_generic ppp_async bsd_comp ppp_deflate libarc4 ppp_mppe; do
+  [ -f /lib/modules/$m.ko ] && insmod /lib/modules/$m.ko
+done
 ip link set lo up
-NUM=5555 URL='' EXPECT='' POOL='' GW='' BBS='' BANNER=''
+NUM=5555 URL='' EXPECT='' POOL='' GW='' BBS='' BANNER='' MORE=''
 for a in $(cat /proc/cmdline); do case $a in
   dial.num=*) NUM=${a#*=} ;; dial.url=*) URL=${a#*=} ;; dial.expect=*) EXPECT=${a#*=} ;;
   dial.pool=*) POOL=$(echo ${a#*=} | tr , ' ') ;; dial.gw=*) GW=${a#*=} ;;
-  dial.bbs=*) BBS=${a#*=} ;; dial.banner=*) BANNER=${a#*=} ;;
+  dial.bbs=*) BBS=${a#*=} ;; dial.banner=*) BANNER=${a#*=} ;; dial.more=*) MORE=$(echo ${a#*=} | tr , ' ') ;;
 esac; done
 cat > /etc/ppp/chat <<C
 ABORT BUSY
@@ -55,6 +59,32 @@ if [ $rc = 0 ]; then
   killall pppd
   n=0; while pidof pppd >/dev/null && [ $n -lt 40 ]; do sleep 0.5; n=$((n+1)); done
 fi
+# more calls: another number, login and option each
+for call in $MORE; do
+  set -- $(echo "$call" | tr / ' ')
+  num=$1 user=$2 pass=$3 opt=${4:-}
+  # the modem's NO CARRIER of the last call is still on the line; chat would take it for this one's
+  sleep 2
+  stty -F /dev/ttyS0 115200 raw -echo clocal
+  timeout 2 cat /dev/ttyS0 > /dev/null
+  sed "s/ATDT[0-9]*/ATDT$num/" /etc/ppp/chat > /tmp/chat.more
+  echo "GUEST: dialling $num as $user ${opt:+($opt)}"
+  pppd /dev/ttyS0 115200 connect "chat -f /tmp/chat.more" updetach noauth local nocrtscts noipdefault \
+    defaultroute usepeerdns noipv6 user "$user" password "$pass" maxfail 1 lcp-echo-interval 0 \
+    linkname more logfile /tmp/pppd-$num.log $opt
+  rc=$?
+  grep -E 'authentication|MPPE|local  IP' /tmp/pppd-$num.log | sed "s/^/GUEST: pppd $num: /"
+  addr=$(ip -4 -o addr show dev ppp0 2>/dev/null | awk '{print $4; exit}')
+  ok=no
+  for p in $POOL; do [ "$p" = "$addr" ] && ok=yes; done
+  if [ $rc = 0 ] && [ $ok = yes ] && wget -q -T 60 -O /tmp/page "$URL" && grep -q "$EXPECT" /tmp/page; then
+    echo "GUEST: CALL $num OK ($addr)"
+  else
+    echo "GUEST: CALL $num FAILED (rc $rc, address ${addr:-none})"
+  fi
+  killall pppd 2>/dev/null
+  n=0; while pidof pppd >/dev/null && [ $n -lt 40 ]; do sleep 0.5; n=$((n+1)); done
+done
 if [ -n "$BBS" ]; then
   # A terminal call: the port is opened (DTR up), the BBS dialled, and the port closed again, which
   # drops DTR (hupcl). The next open must find the modem in command mode, not still in the BBS.
