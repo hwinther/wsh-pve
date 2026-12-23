@@ -1,8 +1,15 @@
 diff --git a/debian/changelog b/debian/changelog
-index 573abf11..fac2adfe 100644
+index 573abf11..bf0370a5 100644
 --- a/debian/changelog
 +++ b/debian/changelog
-@@ -1,10 +1,76 @@
+@@ -1,10 +1,83 @@
++qemu-server (9.2.26+wsh11) trixie; urgency=medium
++
++  * fix(sun4v-ldom): hide and refuse what the logical domain lacks
++    (#828)
++
++ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Wed, 23 Dec 2026 00:35:10 +0000
++
 +qemu-server (9.2.26+wsh10) trixie; urgency=medium
 +
 +  * fix(qemu-server): give sparc VMs Sun MAC addresses for the PROMs'
