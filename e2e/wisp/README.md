@@ -389,6 +389,34 @@ SS-5 uses `FB_SBUS`, `FB_CG3` and `FB_TCX`. The pc and sun4u use `DRM_BOCHS` wit
 mode (`vga=0x317`). With identical base options and PID 1, the compressed Bochs image was
 4,096 bytes smaller.
 
+**The Creator3D (`-vga ffb`).** sun4u's `kernel-fb` also has Linux's fbdev `ffb` driver
+(`FB_SBUS`, `FB_FFB`; `config/tier-fb/sparc64.config`), so `framebuffer.py` runs a second sun4u
+display, `ffb`: the card in the UPA slot, whose FCode OpenBIOS runs since its patch 0054, at
+1152x900 in 32 bits (`visual=2`, `line=8192`). The console is drawn by the card's FBC (rectangle
+fills and the FONT register); `fbtest` and `mandel fb` write rows with `write()` on `/dev/fb0`,
+through the card's 24-bit view (dfb24). As an Ultra 10 with the card has, and as qemu-server sets
+it, the keyboard and mouse are the Sun ones on two su ports of the EBus
+(`-machine sun-keyboard=on`): `sunsu` registers them as serio ports, for `sunkbd` and `sermouse`
+(`Sun Type 5 keyboard`, `Sun Mouse`; only the mouse's direction is checked, as on the SS-5). Two
+fixes were needed:
+
+- `linux-patches/0002`: Linux's `ffb` sets no `smem_len`, so `write()` on `/dev/fb0` returned
+  `-EFBIG` (`fbtest` printed `drawn=0`). The patch gives the size of a screen at the card's line
+  length and the 24-bit view's address. The driver's `mmap()` is its own and unchanged: offset 0
+  is its 8-bit view of the red channel, so fbDOOM, which maps `/dev/fb0`, stays on the standard
+  VGA (`wisp-fb.yml` passes `--display std` on sun4u).
+- pve-qemu `wsh/0600`: `fb_io_write()` stores a byte at a time (`sbus_memcpy_toio()`), and the
+  model's dfb24 took whole words only: the first `write()` hung on a bus error taken again and
+  again. `framebuffer.py` first asks the card through qtest whether a byte written to dfb24
+  reaches the pixel (`ffb_takes_bytes()`), and skips the `ffb` case with a line saying so when it
+  doesn't: the published package before 0600, which the push runs of `wisp-boot.yml` use.
+
+Tested (2026-12-23, pve-qemu with the series to `wsh/0397` and 0600-0601, and again with PR #800's
+`wsh/0398`-`0401` under them; the published openbios-sparc64 and `QEMU,ffb.bin`): every pixel of the
+colour bars and of the Mandelbrot set passed (1,036,800 each), `mandel fb` took 1.1 s, keys 30, 48,
+28 and 1 from the Sun keyboard, the Sun mouse's buttons and direction; sun4u's `std` display passed
+with the same kernel.
+
 Framebuffer and keyboard measurements before the DOOM data disk, with Linux 7.3.4 and
 QEMU 11.1.3 under TCG. Kernel sizes are bytes. Disabling
 unused mouse drivers in this tier kept all three framebuffer images smaller than the

@@ -312,6 +312,8 @@ maintains the patches.
 | `0391-tests-qtest-test-the-DBRI-s-ISDN-B-channels` | `sun4m-dbri-isdn-test` cases `b-hdlc-loopback` (HDLC frames TE to NT and NT to TE through the loopback plug, LSB and MSB first, with the CRC), `b-transparent-loopback` (160 octets in two 10 ms ticks, then the idle line's ones) and `b-phsock` (the test is the exchange: activates B1, decodes the guest's frame from the DATA_IND octets, echoes them as DATA_REQ and the frame comes back into the receive descriptor; a frame with a bad CRC sets the CRC bit). 13/13 pass; `sun4m-dbri-test` 15/15 still pass | ours | not in QEMU (tests LEMU-origin code, not proposed) |
 | `0392-hw-audio-sun-dbri-send-the-exchange-ACT_IND-once-the` | The exchange heard ACT_IND when its NT reached G3, a step before the TE was in F7. Its first frame on an exchange-side activation (a SETUP to the terminal, TEI management) was then lost: Solaris' `dbri` gives the D receive pipe its descriptors only on the F7 interrupt. ACT_IND now goes once the TE is in F7, and 10 ms later; a frame from the TE brings it forward, so a TE-side activation still reports ACT_IND before the frame. A repeated ACT_REQ is confirmed only after ACT_IND ("Stage-3 loose ends") | ours, on LEMU's DBRI (0256) | not in QEMU (changes LEMU-origin code, not proposed) |
 | `0393-tests-qtest-test-the-DBRI-s-ISDN-line-from-the-excha` | `sun4m-dbri-isdn-test` cases `phsock-incoming` (exchange-side activation: ACT_IND not before F7 + 10 ms, and the frame sent at ACT_IND lands in the descriptors the test gives on F7; a TE-side activation with a frame reports ACT_IND first), `b2-phsock` (two calls at once on Solaris' pipes: B1 4/5 at cycle 0, B2 6/7 at cycle 8, each on its own PH-socket channel) and `b-voice-phsock` (speech, memory mode MSB: A-law out bit reversed, the echo back unchanged). `phsock-incoming` fails without 0392. 16/16 pass five runs in a row; `sun4m-dbri-test` 15/15 | ours | not in QEMU (tests LEMU-origin code, not proposed) |
+| `0600-hw-display-ffb-a-byte-or-halfword-through-dfb24` | dfb24, the 24-bit view of buffer A (the X byte left alone), took whole words only: a byte or halfword was an invalid access, a bus error for the guest. Linux's `fb_io_write()` (`write()` on `/dev/fb0`) stores a byte at a time (`sbus_memcpy_toio()`) and took the faulting store again and again: wisp's `fbtest` hung in its first row (`data write access error at physical 000001fc02000000, 1 bytes` over and over). A byte or halfword now reaches only the bytes of the pixel it addresses, never the X byte (reads give it as 0). See "Linux's ffb on the Creator3D" | ours | not proposed yet (could go upstream) |
+| `0601-tests-qtest-test-dfb24-a-byte-at-a-time-on-the-FFB` | `sun4u-ffb-test` case `dfb24-bytes`: bytes and halfwords through dfb24 change only their own bytes of the pixel, never X, and read back; 38 cases in all (43 with PR #800's 0398-0401 under it), `dfb24-bytes` fails without 0600 | ours | not proposed yet |
 
 The ESCC, cg3, SunOS idle, `%fsr` (0026) and CS4231 sound (0028-0029) patches are by Antoni Sawicki, from [LEMU](https://github.com/tenox7/lemu), a QEMU
 fork for vintage machines (GPLv2, like QEMU). LEMU states that its code won't be sent to QEMU, so we
@@ -620,7 +622,9 @@ both: OpenBIOS's `fontbytes` is the bytes of a whole glyph (OpenBoot's: of one l
 `char-height` includes the line spacing, so the FCode works out a glyph's line size and line count
 from the font itself (the distance between two glyphs); and OpenBIOS's `fb8-install` clears the
 screen itself, a byte a pixel through the frame buffer address the FCode gives it (`dfb8r`, the red
-channel only), which leaves it black, so the FCode clears it again with the FBC.
+channel only), which leaves it black, so the FCode clears it again with the FBC. `color!` and
+`color@` (2026-12-23) keep a colour map of 256 entries that nothing draws with: GRUB sets its 16
+text colours with `color!` and reported each as failed without it.
 
 When QEMU updates `roms/openbios`, set `OPENBIOS_REF` to the new commit and check the patches.
 
@@ -9509,8 +9513,40 @@ What runs on it under OpenBIOS (lab, 2026-12-20, `ffb-labbuild` QEMU with the se
 | OpenBoot 3.31 with the new FCode | `nb111-cd-obp-ffb` passed (54 s), `sol9-obp-ffb-x` passed (420 s); banner, logo and console as before |
 | The OpenBIOS sun4u cases without the card (regression, the same build) | all passed: `nb111-cd-sparc64`, `nb93-cd-sparc64`, `ob80-cd-sparc64`, `deb12-cd-sparc64`, `nb111-cd-vga-sparc64`, `nb111-disk-sparc64`, `sol7`/`sol8`/`sol9`/`sol10`/`debian7`/`freebsd124-openbios`, `sol10-cd-sparc64`, `debian13-sun4u-boot`, and the Rage Pro's `nb111-cd-ati-sparc64` (0053) |
 
-Not done yet: OpenBSD's `creator` under OpenBoot, Linux's `ffb`, Solaris 10's packages, the
-e2e matrix case on qemu-server. Sun OpenGL: the next section.
+Not done yet: OpenBSD's `creator` under OpenBoot, Solaris 10's packages, the e2e matrix case on
+qemu-server, GRUB's text on the card (below). Sun OpenGL: the next section.
+
+**Linux's ffb on the Creator3D** (pve-qemu `wsh/0600`-`0601`, wisp, 2026-12-23). Linux's fbdev
+`ffb` driver (Linux 7.3's in wisp's `kernel-fb`, Debian 12's 6.1 on its installer CD) attaches to
+the card under OpenBIOS and draws its console with the FBC (`ffb_fillrect()`: RECTANGLE started
+by BW; `ffb_imageblit()`: text and fbcon's cursor through FONTW, FONTXY and FONT, with FG and BG
+written as one doubleword; no copies, fbcon redraws to scroll). All of that was right already:
+Debian's installer screen below is drawn that way. What wasn't:
+
+- *wisp's `fbtest`* writes rows with `write()` on `/dev/fb0`. Linux's `ffb` sets no `smem_len`,
+  so `fb_io_write()` refused every write (`-EFBIG`, `drawn=0`), on the card as on the model:
+  `e2e/wisp/linux-patches/0002` gives the size. Then the first `write()` hung: `fb_io_write()`
+  stores a byte at a time into screen_base, the 24-bit view (dfb24), which the model took in whole
+  words only, so every byte was a bus error (`-d guest_errors`: `data write access error at
+  physical 000001fc02000000, 1 bytes`, 18.8 million times in 60 s). 0600 takes any size there, as
+  the UPA bus's byte mask does. With both, `framebuffer.py --arch sparc64 --display ffb` passes:
+  every pixel of the colour bars and the Mandelbrot set at 1152x900 (1,036,800 each), the Sun
+  keyboard's keys and the Sun mouse (`-machine sun-keyboard=on`), on the series to `wsh/0397` with
+  0600-0601 and again with PR #800's `wsh/0398`-`0401` under them (#800 changes nothing here).
+- *Debian 12's installer* (the black screen in the table above) is not the model's: its
+  `S70menu` starts `bterm` (bogl, for UTF-8) when `/dev/fb0` exists, and bterm puts the console
+  into graphics mode, then maps `smem_len` bytes of `/dev/fb0`: 0 on `ffb`, so the map fails and
+  the screen stays black with fbcon's cursor in its bottom left corner (screendumps at 60, 150, 300
+  and 480 s with 0600, as without it in the table above and under OpenBoot). The same kernel and initrd
+  booted with `debian-installer/framebuffer=false` (`-kernel /install/vmlinux -initrd
+  /install/initrd.gz`, from the netinst CD) show the installer's "Select a language" screen on the
+  card within 150 s, drawn by `ffb` through the FBC. On a real Creator3D Debian's own kernel has
+  the same size of 0, so the boot option is the answer there too; wisp's 0002 would let bterm map
+  the driver's 8-bit view, which isn't what it expects either.
+- *GRUB* (the CD's menu): the FCode now has `color!` and `color@` (IEEE 1275's colour map methods;
+  the entries are only kept, as the console draws in 24-bit colour), so `call-method color!
+  failed` is gone from ttya. GRUB's menu text is still not on the card: a white screen with the
+  cursor at the right of its menu, with the new FCode and the old. Not looked into further.
 
 ### The Creator3D's 3D pipeline: Sun OpenGL on sun4u (pve-qemu `wsh/0349`-`0350`, 2026-12-20)
 

@@ -261,6 +261,9 @@ class Play(unittest.TestCase):
         # sun4u: the 8042's PS/2 keyboard and mouse (openbios-sparc64 0035)
         self.assertEqual(framebuffer.display_args("std", "sparc64"),
                          ["-vga", "std", "-prom-env", "ps2-mouse?=true"])
+        # the Creator3D: the Sun keyboard and mouse on the EBus's su ports
+        self.assertEqual(framebuffer.display_args("ffb", "sparc64"),
+                         ["-vga", "ffb", "-machine", "sun-keyboard=on"])
         self.assertEqual(framebuffer.display_args("bochs-display", "aarch64"),
                          ["-device", "bochs-display", "-device", "virtio-keyboard-pci",
                           "-device", "virtio-mouse-pci"])
