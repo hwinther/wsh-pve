@@ -182,7 +182,8 @@ Decided:
 - **Login.** The default number (5555) takes PAP with any user name and password (an empty secret
   for client `*` in `pap-secrets`), which period Windows dialers send without setup. 5557 takes the
   users of a file (`modem_pap_secrets`). The two use different `pppd` names (`retronet-open`,
-  `retronet-pap`), so their `pap-secrets` lines cannot be mixed up. No CHAP or MPPE numbers yet.
+  `retronet-pap`), so their `pap-secrets` lines cannot be mixed up. 5559 (MS-CHAPv2) and 5560
+  (MS-CHAPv2 and MPPE) came later (see "Guests reach each other, logins and the node's pieces").
 - **Privileges.** atduck runs as user `modem` (group `dip`); `pppd` is Debian's setuid binary and
   reads every option of a call from root-owned peers files, which the modem user can only name with
   `call`. `/etc/ppp/options` is empty in the image. `noktune` keeps `pppd` from turning on IP
@@ -215,9 +216,9 @@ Learned:
   eth0 for proxy arp"; `ip neigh show proxy`). Under Docker, where the container has forwarding on,
   the gateway then answers ARP for that address with its own MAC (checked by hand with `arping` from
   the retro network). The kernel answers for a published address only on an interface with
-  forwarding on (`arp_process` in `net/ipv4/arp.c`), and the gateway turns forwarding off where it
-  can, so in a Proxmox VE container it probably will not answer; not tried. Either way a NIC guest
-  does not reach a dial-up guest, because nothing is forwarded; see "Open".
+  forwarding on (`arp_process` in `net/ipv4/arp.c`). Confirmed later in a Proxmox VE container: with
+  forwarding off it does not answer, so `guest_forwarding` (below) turns forwarding on for the retro
+  side and the calls' interfaces.
 - `/dev/ppp`: the Docker host used for development (Ubuntu 24.04, kernel 6.8) has `ppp_generic`
   built in; `ppp_async` and `ppp_deflate` were loaded on demand when `pppd` in a container set the
   line discipline and negotiated compression. The workflow loads the modules with `modprobe` on the
@@ -336,6 +337,162 @@ Decided:
   synthetic dataset of made-up pages, which the test replays with the cache offline. A real warmed
   store stays on the owner's gateways and moves between them with `export` and `import`.
 
+## Modem control lines: the guest's hang-up
+
+Found on the node (2026-12-18): a terminal call survived the guest's hang-up, because a terminal
+program hangs up by dropping DTR and the modem control lines did not cross the relay's socket; the
+next call failed with Windows error 630. Fixed 2026-12-22:
+
+- **QEMU: `modemctl` on socket chardevs**, LEMU's port of Darrin M. Gorski's unmerged qemu-devel
+  patch (pve-qemu `wsh/0398`, author kept, `Origin:` the LEMU commit). With `modemctl=on` the guest
+  lowering DTR hangs up the connected peer, QEMU refuses new peers while DTR stays low, and DCD
+  shows whether a peer is connected. It is LEMU code: it may go back to LEMU, never to QEMU.
+- **QEMU: `modemctl-wait`** (ours, `wsh/0399`): a peer that connects while DTR is low stays and
+  waits for the guest instead of being hung up. Without it a relay can only poll, and what the guest
+  sends right after raising DTR (pppd's and Windows' `ATZ`) is lost until the next poll connects.
+  DTR going from high to low still hangs up; other writes to the modem control register while DTR
+  stays low do not (LEMU hangs up on each of them, and Linux's 8250 driver makes several while it
+  opens the port: with those hang-ups the tiny guest's calls failed). qtest `serial-modemctl-test`
+  (`wsh/0400`) covers both.
+- **qemu-server: `serialN: socket,modemctl=1`** (`PVE::QemuServer::Serial`, with the `bbs` value
+  below) starts QEMU with `modemctl=on,modemctl-wait=on`: the socket's peer is a program on the node
+  (the relay, or `qm terminal`). Everything that treated `socket` specially (`qm terminal`, migration, the permission
+  checks) takes `socket,modemctl=1` as a socket.
+- **The relay waits for the guest.** `wsh-retronet-modem@.service` runs
+  `/usr/lib/wsh-retronet/modem-relay` instead of a bare `socat`: it connects to the VM's port and
+  connects the modem only when the guest's first byte comes. When the guest drops DTR during a call,
+  QEMU closes the connection, the relay closes the modem's, atduck ends the call, and the relay
+  connects again (after 0.25 s) to wait for the next one. Without modemctl (stock qemu-server) the
+  line behaves as before.
+- **`line` sets `socket,modemctl=1`** when qemu-server knows it (the wsh-pve qemu-server), also on a
+  port that was plain `socket`; `--no-modemctl` keeps a plain socket. The package still depends on
+  stock packages only.
+
+Tested: the qtest (DTR low refuses, DTR up connects with DCD, DTR drop hangs up, without modemctl
+nothing changes; with modemctl-wait the waiting peer gets the guest's first byte and is still hung
+up on DTR drop). The gateway's hermetic test: a stand-in for QEMU's socket (DTR low: atduck sees no
+call; DTR up: `ATZ` on the waiting connection, a call to the whitelisted BBS, which `ss` in the
+gateway sees up; the stand-in's hang-up ends that BBS connection on the gateway), the TCP listener
+(a caller that just closes the connection ends its BBS call), and, with `MODEMCTL_QEMU_DIR` set to a
+pve-qemu build, the tiny QEMU guest with `modemctl=on,modemctl-wait=on`: PPP and the page, then a
+terminal call to the BBS, its port closed (DTR drops) and `OK` on the next open (run by hand
+2026-12-22; CI has Debian's QEMU, without modemctl, and skips it). The package test: the relay against fake QEMU and modem sockets, `line` with and without
+modemctl. Not verified: a Windows terminal program (HyperTerminal's Disconnect) through a node with
+the new packages.
+
+The other way round, the modem's carrier, does not cross yet: when the BBS ends the call, atduck
+says `NO CARRIER` on the line but the guest's DCD stays on (it shows that the relay is connected).
+
+## Guests reach each other, logins and the node's pieces
+
+Built 2026-12-22 on top of the modem control lines.
+
+- **`guest_forwarding = yes` by default.** NIC guests already reach each other at layer 2, so
+  dial-up guests get the same: the gateway forwards between the retro interface and `ppp*`, and
+  between calls, for the retro subnet only (`ip saddr` and `ip daddr` both in it), and connections
+  between guests are not redirected to the proxies. Forwarding is switched on per interface (the
+  retro interface and `default`, which new `ppp` interfaces inherit) after `ip_forward = 0`, which
+  resets every interface; the uplink keeps forwarding off, the nftables `forward` chain still drops
+  everything else, and the egress filter is unchanged (the canary stays unreachable in the tests).
+  `no` keeps stage 2's behaviour: a call reaches the gateway only, and the kernel does not answer
+  ARP for the call's address. Under Docker, where `/proc/sys/net` is read-only and forwarding is on,
+  the nftables chain alone decides.
+- **5559 (MS-CHAPv2) and 5560 (MS-CHAPv2 with 128-bit MPPE)** next to 5557 (PAP), as in
+  `e2e/dialup`; all three always answer (an empty number key switches one off) and take the same
+  logins. A caller on 5560 must ask for MPPE (Linux `pppd`: `require-mppe-128`; Windows: "require
+  data encryption"); without it the call ends. The node loads `ppp_mppe` with the other modules.
+- **Logins with a fixed address.** A login line is `user password [address|*]`, from
+  `modem_pap_secrets` or the gateway's own list on the state volume (`retronet-dialup add|del|list|
+  show`, applied at once, no restart). An address must be in the subnet, not the gateway, outside
+  the DHCP range and `modem_range`, and unique; user names are unique across both lists. The address
+  is the fourth field of `pap-secrets` and `chap-secrets`; with one address there `pppd` replaces
+  the peers file's pool address with it. Each call still takes one of `modem_range`'s slots (the
+  slot is picked before the login). A second call with the same login is hung up by an
+  `ip-pre-up` script holding a lock per address; `ip-down` restores the first call's proxy ARP entry
+  when a refused second call removes it.
+- **`wsh-retronet line VMID --address IP`** (or `--login`, with `--user`, default `vm<vmid>`, and
+  `--password`, else a random one) makes the login in the gateway with `pct exec … retronet-dialup`
+  and prints what to dial; `unline` removes it. With `--tcp` or a gateway on another node it prints
+  the command to run there.
+- **The ISDN exchange (or any container) reaches the modem through a relay unit**, not through
+  `modem_tcp` with an allow list: `wsh-retronet line CTID [--dir DIR]` runs
+  `wsh-retronet-ctline@<ctid>`, a `socat` that listens on `retro-modem.sock` in a directory the
+  container mounts (its own `--dir` mount point, or a new one at `/var/lib/wsh-retro`) and connects
+  each caller to the node's modem socket. Chosen because a socket owned by the container's root
+  with mode 0600 is the VMs' model (file permissions on the node), nothing listens on the LAN, an
+  allow list by address is spoofable on the segment and breaks with DHCP, and it does not depend
+  on the gateway's uplink address. `modem_tcp` stays for callers on other nodes.
+- **The relay units are hardened** (`systemd-analyze security`: 1.8 for `wsh-retronet-modem@`, 2.2
+  for `wsh-retronet-ctline@`): a system call filter, no kernel, proc, device or IPC access, address
+  families UNIX and IP only. The relay keeps `CAP_DAC_OVERRIDE` to open QEMU's socket and the
+  modem's; the container line also `CAP_CHOWN` and `CAP_FOWNER` to hand its socket to the
+  container's root.
+- **The Docker bridge rule is a unit:** `wsh-retronet bridge BRIDGE [--off]` enables
+  `wsh-retronet-docker-bridge@<bridge>` (`iptables -I DOCKER-USER -i BR -o BR -j ACCEPT`, wanted by
+  and part of `docker.service`, so it comes back when Docker restarts). `create` turns it on for a
+  Linux bridge on a node where Docker runs; an Open vSwitch bridge needs none and is refused.
+
+Tested: the hermetic test (CI) with a NIC guest (`retrohost`) that the calls ping and fetch from and
+that connects back to the call's address (proxy ARP), the same with `guest_forwarding = no`, the
+logins (refusals of addresses in the pool, the DHCP range, the gateway and another subnet, and of a
+duplicate user), MS-CHAPv2 with a wrong and the right password and the fixed address, MPPE refused
+without and accepted with `require-mppe-128`, a second call with the fixed-address login hung up
+while the first goes on, and the tiny QEMU guest dialling 5555, 5557, 5559 and 5560. The package
+test: the container line's unit command line (socket owner and mode, two callers), the bridge unit
+against a stub `iptables`, `line --address|--login`, `line CTID`, `bridge`, `create` on a node with
+Docker. `ct-lxc.sh` (CI): forwarding and proxy ARP in unprivileged LXC, on and off.
+
+On a node (the test node, 2026-12-23, `wsh-retronet` 0.5+g1ed55ad, a template and an OCI archive built
+from this branch; all removed afterwards):
+
+- A Proxmox VE VM (the tiny guest booted with `-kernel`) on a `line --address` relay, the hardened
+  unit: 5555 from the pool and the page from a NIC guest on the segment, then 5557, 5559 and 5560
+  (MPPE 128-bit) with its fixed address.
+- A new container from the newer template on the state volume of one made from the 0.8 template
+  (`pct move-volume`): settings, a hand-written login list and other files kept; forwarding on for
+  the retro side, off for the uplink and `ip_forward`.
+- **A container from the OCI image** (`docker save` output, which is an OCI layout; Proxmox VE 9.3
+  `pct create` takes it, sets `entrypoint` from the image and turns on host-managed networking):
+  unprivileged, `dev0: /dev/ppp`, it ran the modem and PPP calls from the node. Proxy ARP: with
+  forwarding off no answer and no ping either way; with `guest_forwarding = yes` the gateway answers
+  ARP for the call's address, and the call and a NIC guest ping each other and the call fetches the
+  guest's page. The image's settings had to come from the container's environment
+  (`RETRONET_ADDRESS`, …): `retronet.conf` on the state volume is read only by the template's init
+  or with `RETRONET_CONFIG` set. `pct set --env` writes one `lxc.environment.runtime` line per
+  variable only when the NUL bytes are real; with a literal `\0` it wrote one line.
+- The bridge unit on a transient Linux bridge with Docker running: off, a container guest got no
+  DHCP lease; on, it did; the rule came back after `systemctl restart docker`.
+- The ISDN exchange container: `line <ctid> --dir /var/lib/wsh-isdn` put `retro-modem.sock` (owner its
+  root, 0600) beside its existing socket; from inside, `AT`, `ATI` and a call to 5555 (`CONNECT`,
+  then PPP) worked. osmo-cc was not switched to it (`--ppp-modem unix:…` untried).
+- **A DOS guest by NIC:** FreeDOS 1.3 with the Crynwr `PCNTPK` packet driver (QEMU's `pcnet`) and
+  mTCP from the FreeDOS packages: `DHCP` got a lease, the gateway as router and DNS server; `HTGET`
+  fetched VintageHive's home page and the archived `www.netscape.com` ("Netcenter").
+
+Learned:
+
+- A gateway with 512 MiB thrashed (VintageHive alone near 480 MiB, cgroup `memory.high` hit 1.8
+  million times, `pct exec` hung); `create`'s default 1024 MiB is the floor.
+- Not verified: Windows GUI dialers on 5557, 5559 and 5560 (Windows 95, NT 4, XP); the owner's
+  Windows VMs were not changed for it.
+
+## The bbs chardev (not part of the retro net)
+
+LEMU's `bbs` chardev gives the guest's terminal program a `lemu>` command line with ZMODEM, YMODEM,
+XMODEM and Kermit to a host folder, telnet out and `ATDT host:port` (pve-qemu `wsh/0401`-`0406`,
+author kept; qtest `serial-bbs-test`, `wsh/0407`). qemu-server offers it as
+`serialN: bbs[,dir=<storage>][,net=1][,baud=1][,rtscts=0|1][,xonxoff=1]`:
+
+- **`net` is off unless set**, and only root may set it: QEMU's default is on, and its telnet
+  connections come from the node itself, outside the VM's network, its firewall and the retro net's
+  egress filter.
+- **`ssh-keys` is never offered** (qemu-server always passes `ssh-keys=off`; it would use the node
+  root's keys). pve-qemu configures with `--disable-libssh`, so `ssh` is compiled out anyway.
+- **`dir` is a storage, not a path:** the folder is `bbs/<vmid>` under the path of that storage
+  (dir, NFS, CIFS, CephFS ...), made with mode 0700 when the VM starts; a storage without a path
+  or a disabled one is refused. A user other than root needs `Datastore.AllocateSpace` on it. With a
+  folder on a local storage the VM counts as having a local resource for migration.
+
 ## The ISP era (planned, not started)
 
 Written 2026-12-19. A plan only: nothing here is started, and the stages above stay as they are.
@@ -382,14 +539,16 @@ beside the retro subnet.
 
 ## Open
 
-- A terminal call (the BBS on 5552, `modem_telnet`) survives the guest's hang-up: DTR does not cross
-  the relay's socket, so the modem stays connected and the next call fails (Windows error 630) until
-  `+++`/`ATH` or a relay restart. Fix in the relay (carry DTR, e.g. hang up when the guest's serial
-  port closes or its modem control lines drop) or in atduck (an idle timeout on terminal calls).
-  Found 2026-12-18 with Windows 98 SE and HyperTerminal; PPP calls are not affected.
-- More guest dialers: Windows 95, NT 4 and XP, and the numbers 5557, 5559 and 5560 from a guest
+- A terminal call survives the guest's hang-up on a node without the wsh-pve qemu-server and QEMU
+  (no `modemctl`): type `+++` and `ATH` first. Fixed with them (see "Modem control lines"); a Windows
+  terminal program through a node with the new packages is not verified yet. The modem's carrier
+  (`NO CARRIER` from the far end) does not reach the guest's DCD.
+- More guest dialers: Windows 95, NT 4 and XP, with their own dialers on 5557, 5559 and 5560
   (Windows 98 SE on 5555, through `line` on a node, and by NIC on an OVS retro bridge, passed
-  2026-12-18).
+  2026-12-18; the numbers from a Linux guest in a VM on a node, and a DOS guest by NIC, passed
+  2026-12-23).
+- The ISDN exchange's `--ppp-modem` pointed at its container line (the socket works from inside).
+- A DOS dial-up guest (a packet driver over a serial line, e.g. EtherSLIP or a PPP driver).
 - One gateway for the cluster or one per node. A shared gateway needs the retro network as a VLAN or
   SDN VNet on every node; dial-up works with either since stage 2 (a TCP relay from the node that runs
   the VM, or the UNIX socket for a gateway on the same node). The image works either way.
@@ -397,13 +556,7 @@ beside the retro subnet.
 - Where VintageHive is built from. The image builds a pinned commit of FoxCouncil/VintageHive. A
   fork exists (hwinther/VintageHive) so the source survives if upstream disappears. Later: a
   workflow that keeps the fork equal to upstream, then build from the fork. Not started.
-- Addressing for fixed-address guests (an address derived from the VM id is the simplest), and
-  whether settings per guest key on the address. Dial-up guests get an address per call from a pool
-  (stage 2), so per-address settings follow the call, not the VM; a fixed address per VM would need
-  a login per VM (a `modem_pap_secrets` user whose fourth `pap-secrets` field is the address).
-- Traffic between guests: NIC guests reach each other at layer 2, but dial-up guests reach only the
-  gateway, because the gateway forwards nothing. Allowing dial-up to NIC guests (games, NetMeeting,
-  file sharing between two old machines) would take forwarding on the retro and `ppp*` interfaces
-  and a forward rule for the retro subnet only; proxy ARP is already in place.
+- Whether settings per guest key on the address. A dial-up guest has a fixed address only with its
+  own login (`line --address`); NIC guests get theirs from DHCP (a reservation per MAC is not built).
 - Names: nothing in a package or the UI is named after AIM, ICQ, MSN or Battle.net. Client software
   for them is the user's own and is neither shipped nor downloaded by tests.

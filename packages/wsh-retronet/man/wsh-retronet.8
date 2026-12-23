@@ -21,9 +21,25 @@ wsh-retronet \- the retro net gateway on a Proxmox VE node: its container and th
 .IR serialN ]
 .RB [ \-\-tcp
 .IR HOST:PORT ]
+.RB [ \-\-address
+.IR IP " | " \-\-login ]
+.RB [ \-\-user
+.IR NAME ]
+.RB [ \-\-password
+.IR PW ]
+.br
+.B wsh-retronet line
+.I CTID
+.RB [ \-\-dir
+.IR DIR ]
 .br
 .B wsh-retronet unline
-.I VMID
+.I ID
+.RB [ \-\-keep\-login ]
+.br
+.B wsh-retronet bridge
+.I BRIDGE
+.RB [ \-\-off ]
 .br
 .B wsh-retronet status
 .SH DESCRIPTION
@@ -99,23 +115,73 @@ modem = yes in its settings.
 .TP
 .B line \fIVMID\fP
 Relay the VM's serial port to the modem: give the VM
-.B serial0: socket
-if the port is unset (the VM sees it at its next start), and enable and start
+.B serial0: socket,modemctl=1
+if the port is unset or a plain socket (the VM sees it at its next start), and enable and start
 .BR wsh\-retronet\-modem@\fIVMID\fP.service ,
-a socat between /var/run/qemu\-server/\fIVMID\fP.serial0 and /run/wsh\-retro/modem/modem.sock. The
-guest dials 5555.
+which runs /usr/lib/wsh\-retronet/modem\-relay between /var/run/qemu\-server/\fIVMID\fP.serial0 and
+/run/wsh\-retro/modem/modem.sock: it calls the modem when the guest sends its first byte, and ends
+the call when QEMU closes the port. The guest dials 5555. With modemctl=1 the guest dropping DTR
+(a terminal program's hang-up) makes QEMU close the port, so the modem's call ends too; it needs the
+WSH qemu\-server and pve\-qemu\-kvm, and without them
+.B line
+sets a plain
+.B socket
+and says so.
+.B \-\-no\-modemctl
+keeps a plain socket.
 .B \-\-serial
 picks another port (needed when the VM's console is serial0);
 .B \-\-tcp
 relays to a gateway's TCP listener (modem_tcp) on another node instead, which must have this node's
 address in modem_tcp_allow. Both are kept in /etc/wsh\-retro/modem\-\fIVMID\fP.env.
+.B \-\-address \fIIP\fP
+also makes the VM a dial-up login with that fixed address in the gateway
+.RB ( "pct exec" " ... retronet\-dialup add" ),
+.B \-\-login
+one with an address from the pool;
+.B \-\-user
+names it (default vm\fIVMID\fP),
+.B \-\-password
+sets its password (default: a random one). The guest then dials 5557 (PAP), 5559 (MS-CHAPv2) or
+5560 (MS-CHAPv2 and MPPE) with it;
+.B line
+prints the password. With
+.B \-\-tcp
+or no gateway on this node it prints the command to run on the gateway's node instead.
 .TP
-.B unline \fIVMID\fP
-Stop and disable the VM's relay and remove its settings. The VM's serial port stays.
+.B line \fICTID\fP
+Give another container on the node (an ISDN exchange) a socket to the modem: enable
+.BR wsh\-retronet\-ctline@\fICTID\fP.service ,
+a socat that listens on retro\-modem.sock, owned by the container's root with mode 0600, and
+connects each caller to the modem.
+.B \-\-dir
+names the node side of a mount point the container has; without it
+.B line
+creates /var/lib/wsh\-retro/ct\-\fICTID\fP and mounts it at /var/lib/wsh\-retro in the container.
+.TP
+.B unline \fIID\fP
+Stop and disable the VM's or container's relay and remove its settings, and the VM's login
+vm\fIID\fP in the gateway unless
+.BR \-\-keep\-login .
+The VM's serial port, and a mount point that line added, stay.
+.TP
+.B bridge \fIBRIDGE\fP
+On a node with Docker, let frames between the ports of a Linux retro bridge pass Docker's FORWARD
+drop: enable
+.BR wsh\-retronet\-docker\-bridge@\fIBRIDGE\fP.service ,
+which inserts
+.B \-i BRIDGE \-o BRIDGE \-j ACCEPT
+into the DOCKER\-USER chain after docker.service starts, again when Docker restarts, and removes it
+when stopped.
+.B \-\-off
+disables it. An Open vSwitch bridge needs none and is refused.
+.B create
+does this by itself for a Linux bridge when Docker runs.
 .TP
 .B status
 Whether the node has /dev/ppp and the PPP modules, the modem's directory and socket, the gateway
-container that has the directory, and the lines with their state.
+container that has the directory, the lines with their state, the containers' lines, and the
+bridges with the Docker rule.
 .SH FILES
 .TP
 /run/wsh\-retro/modem
@@ -124,11 +190,17 @@ The modem's directory, shared with the gateway; its socket is modem.sock.
 /etc/wsh\-retro/modem\-\fIVMID\fP.env
 A line's port and target (SERIAL=, MODEM=).
 .TP
+/etc/wsh\-retro/ctline\-\fICTID\fP.env
+A container line's socket, its owner and the modem (SOCKET=, OWNER=, GROUP=, MODEM=).
+.TP
+/var/lib/wsh\-retro/ct\-\fICTID\fP
+A container line's directory when no \-\-dir was given.
+.TP
 /etc/tmpfiles.d/wsh\-retronet.conf
 The modem directory's owner.
 .TP
 /usr/lib/modules\-load.d/wsh\-retronet.conf
-The PPP modules, loaded at boot.
+The PPP modules (with ppp_mppe), loaded at boot.
 .SH NOTES
 While a relay holds a VM's serial socket,
 .B qm terminal

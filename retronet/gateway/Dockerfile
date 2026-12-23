@@ -73,6 +73,8 @@ COPY gateway/rootfs/ /
 COPY services/ /etc/retronet/services.d/
 RUN chmod 0755 /usr/local/sbin/retronet-* /usr/local/bin/retronet-* /etc/retronet/services.d/*/run /etc/retronet/services.d/*/init 2>/dev/null; \
     chmod 0755 /opt/vintagehive/VintageHive /opt/atduck/atduck /etc/retronet/services.d/modem/answer \
+      /etc/retronet/services.d/modem/secrets /etc/retronet/services.d/modem/ip-pre-up \
+      /etc/retronet/services.d/modem/ip-down \
  # VintageHive opens libs/geonames.db in WAL mode, which needs a writable directory
  && chown -R vintagehive:vintagehive /opt/vintagehive/libs \
  # VintageHive keeps its state in <app dir>/vfs; point that at the state directory.

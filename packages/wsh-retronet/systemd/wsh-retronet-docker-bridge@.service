@@ -1,0 +1,22 @@
+# A Linux retro bridge past Docker's FORWARD drop (package wsh-retronet), instance = the bridge
+# (wsh-retronet-docker-bridge@vmbr99). Docker sets the iptables FORWARD policy to DROP, and with
+# br_netfilter (which Docker loads) frames between the ports of a Linux bridge go through that chain:
+# guests on the bridge would never reach the gateway. This inserts one rule in Docker's DOCKER-USER
+# chain that passes frames staying on the bridge (in and out on it), after Docker has started and
+# again whenever it restarts. Nothing leaves the bridge through it; the gateway still refuses
+# everything past itself. Open vSwitch bridges bypass br_netfilter and need none.
+# Made by `wsh-retronet bridge <bridge>` (and by `create` on a node with Docker).
+[Unit]
+Description=Retro bridge %i past Docker's FORWARD drop
+Documentation=man:wsh-retronet(8)
+After=docker.service
+PartOf=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/wsh-retronet/docker-bridge add %i
+ExecStop=/usr/lib/wsh-retronet/docker-bridge del %i
+
+[Install]
+WantedBy=docker.service

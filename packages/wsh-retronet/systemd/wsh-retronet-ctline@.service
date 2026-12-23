@@ -1,0 +1,54 @@
+# A container's line to the retro net gateway's modem (package wsh-retronet): a UNIX socket in a
+# directory the container mounts from the node, owned by the container's root, and relayed for each
+# connection to the modem; every connection is a modem of its own. For an ISDN exchange container
+# that hands its data calls to the retro net's dial-up, or any other program in a container on this
+# node that dials the modem. Made by `wsh-retronet line CTID [--dir DIR]`, which writes
+# /etc/wsh-retro/ctline-<ctid>.env:
+#   SOCKET=/var/lib/wsh-isdn/retro-modem.sock    the socket on the node (in a mounted directory)
+#   OWNER=100000 GROUP=100000                    the container's root on the node
+#   MODEM=UNIX-CONNECT:/run/wsh-retro/modem/modem.sock   or TCP:<gateway>:<port>
+# The modem's own socket belongs to the gateway's users, and an unprivileged container's root is
+# another user on the node: a bind mount of the modem's directory would not let it connect.
+[Unit]
+Description=Modem line for container %i to the retro net gateway
+Documentation=man:wsh-retronet(8)
+ConditionPathExists=/etc/wsh-retro/ctline-%i.env
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/wsh-retro/ctline-%i.env
+ExecStart=/usr/bin/socat UNIX-LISTEN:${SOCKET},fork,unlink-early,user=${OWNER},group=${GROUP},mode=0600 ${MODEM}
+ExecStopPost=/bin/rm -f ${SOCKET}
+Restart=always
+RestartSec=5
+# Hardened: root only to create the socket and give it to the container's root, and to open the
+# modem's socket
+CapabilityBoundingSet=CAP_DAC_OVERRIDE CAP_CHOWN CAP_FOWNER
+NoNewPrivileges=yes
+ProtectSystem=full
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+DevicePolicy=closed
+PrivateIPC=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target

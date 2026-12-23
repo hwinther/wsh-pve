@@ -5,6 +5,7 @@ set -e
 
 if [ "$1" = "configure" ]; then
 	modprobe -a ppp_generic ppp_async 2> /dev/null || true
+	modprobe ppp_mppe 2> /dev/null || true
 fi
 
 #DEBHELPER#
