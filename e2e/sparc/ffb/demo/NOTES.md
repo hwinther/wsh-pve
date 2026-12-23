@@ -33,7 +33,8 @@ own queue underruns from `play.error` (`UNDER`), the stream restarts
 key toggles the lines while the demo runs. They are off by default so
 the pictures stay clean. With the lines on, the program also prints
 `DEMO_STATS` once a second with the same fields and the samples played.
-`-n` turns the stream restarts off.
+`-R` turns the stream restarts on; they are off by default, and `-n`
+keeps them off.
 Escape, Q and the window manager close command end playback early.
 `build.sh` accepts the output path as its argument and a compiler via
 `CC`. It builds a 32-bit executable with the OpenWindows headers, library
@@ -174,22 +175,33 @@ WAV backend writes only what the codec plays, so `audio.wav` still
 holds all 72 seconds without a gap, and the lab's gap check cannot see
 it.
 
-The demo now recognises this state: under 90% of the rate for two
-seconds while over a second stays queued and drawing takes under 70%
-of the time. It then flushes its queue (`I_FLUSH`), which stops the
+With `-R` the demo recognises this state: under 75% of the rate for
+two seconds while over a second stays queued and drawing takes under
+70% of the time. It then flushes its queue (`I_FLUSH`), which stops the
 driver's DMA, and writes again from `play.samples`. The driver starts
 with two buffers and the stream plays at the full rate until the next
 late interrupt. A restart costs one short gap (at most 92 ms in the
-trials below) and happens at most every four seconds. `-n` turns it
-off. The frame rate and detail no longer follow the device rate, so a
-slow device no longer drops the pictures to 10 FPS.
+trials below) and happens at most every four seconds. The frame rate
+and detail no longer follow the device rate, so a slow device no
+longer drops the pictures to 10 FPS.
 
-QEMU's model needs the real fix: take a buffer loaded after the codec
-has stopped at once instead of at the next tick, or raise TC when the
-engine has fetched a buffer, as the hardware does, rather than when the
-codec has played it. That belongs in a separate QEMU change. Larger
-buffers soften the effect from the guest side: with `play-interrupts=50`
-each buffer lasts 20 ms, longer than the tick.
+The restart is opt-in. On a Solaris 10 VM with D-Bus audio, streamed
+to a remote client, the device played about 13,000 samples a second
+with `-n` on a build with PR #836: no lock any more, but the model lost
+a little time on every buffer. QEMU's timers run late on a busy host,
+and with one buffer loaded the codec waits for the driver's answer to
+each TC (PR #839 takes care of the first). Without `-n` the restart, at
+the old 90% threshold, fired six times in 30 s and only added gaps. The
+threshold is now 75%: under the 81% of that case and above the 57% of
+the lock. The trials below used the restart at 90%, the default then.
+
+QEMU's model needed the real fix: take a buffer loaded after the codec
+has stopped at once instead of at the next tick. PR #836 did that, so a
+locked stream now loses only the driver's answer time per buffer, not
+a tick. The model still raises TC when the codec has played a buffer,
+not a FIFO's worth earlier when the engine has fetched it as the
+hardware does. Larger buffers soften the effect from the guest side:
+with `play-interrupts=50` each buffer lasts 20 ms.
 
 ### Trace measurement
 

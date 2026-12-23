@@ -73,7 +73,7 @@ static int feed(int fd, unsigned int samples, unsigned int *sent, short *pcm)
 
 static int max_fps = 20;    /* -r: the frame rate cap at full detail */
 static int show_stats;      /* -s, or the F key: the statistics lines */
-static int restart_on = 1;  /* -n turns it off: restart a starved device stream */
+static int restart_on;      /* -R: restart a locked device stream (off; -n too) */
 
 /* The cap at each detail level: full, 3/4, 1/2, 1/4 (at least 4 FPS). */
 static int frame_cap(int level)
@@ -118,10 +118,13 @@ static void restart(int fd, unsigned int *sent, short *pcm)
  * three seconds it raises them. The device's own rate does not move the
  * detail: on the emulated codec it can run slow with the CPU idle.
  *
- * A device that plays under 90% of the rate for two seconds while the
- * queue holds over a second and drawing leaves the CPU free is starved by
- * its DMA, not by the program: the loop restarts the stream (restart()),
- * at most every four seconds.
+ * With -R, a device that plays under 75% of the rate for two seconds
+ * while the queue holds over a second and drawing leaves the CPU free is
+ * starved by its DMA, not by the program: the loop restarts the stream
+ * (restart()), at most every four seconds. It is off by default: a
+ * restart costs a gap of its own, and a device that is only a little
+ * slow (a model that loses a little time per buffer) does not get faster
+ * from it.
  */
 static int run(Display *display, Window window, Atom wm_delete)
 {
@@ -225,7 +228,7 @@ static int run(Display *display, Window window, Atom wm_delete)
                     set_detail(--level);
                     hot = calm = 0;
                 }
-                slow = rate < RATE * 9 / 10 && lead > 1000 && load < 70 ? slow + 1 : 0;
+                slow = rate < RATE * 3 / 4 && lead > 1000 && load < 70 ? slow + 1 : 0;
                 if (restart_on && slow >= 2 && sent < LENGTH - 2 * RATE &&
                     now - last_restart > 4000000000LL) {
                     restart(fd, &sent, pcm);
@@ -302,10 +305,10 @@ done:
 
 static void usage(const char *name)
 {
-    fprintf(stderr, "usage: %s [-w|-f] [-s] [-n] [-r fps]\n"
+    fprintf(stderr, "usage: %s [-w|-f] [-s] [-R|-n] [-r fps]\n"
             "  -w  a 640x480 window (the default)  -f  full screen\n"
             "  -s  show the statistics lines (key F toggles)\n"
-            "  -n  never restart a starved audio stream\n"
+            "  -R  restart a locked audio stream (I_FLUSH)  -n  never (the default)\n"
             "  -r  the frame rate cap, 1-60 (20)\n", name);
 }
 
@@ -335,6 +338,8 @@ int main(int argc, char **argv)
             fullscreen = 0;
         } else if (strcmp(argv[i], "-s") == 0) {
             show_stats = 1;
+        } else if (strcmp(argv[i], "-R") == 0) {
+            restart_on = 1;
         } else if (strcmp(argv[i], "-n") == 0) {
             restart_on = 0;
         } else if (strcmp(argv[i], "-r") == 0 && i + 1 < argc &&
