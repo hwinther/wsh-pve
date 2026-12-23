@@ -312,6 +312,10 @@ maintains the patches.
 | `0391-tests-qtest-test-the-DBRI-s-ISDN-B-channels` | `sun4m-dbri-isdn-test` cases `b-hdlc-loopback` (HDLC frames TE to NT and NT to TE through the loopback plug, LSB and MSB first, with the CRC), `b-transparent-loopback` (160 octets in two 10 ms ticks, then the idle line's ones) and `b-phsock` (the test is the exchange: activates B1, decodes the guest's frame from the DATA_IND octets, echoes them as DATA_REQ and the frame comes back into the receive descriptor; a frame with a bad CRC sets the CRC bit). 13/13 pass; `sun4m-dbri-test` 15/15 still pass | ours | not in QEMU (tests LEMU-origin code, not proposed) |
 | `0392-hw-audio-sun-dbri-send-the-exchange-ACT_IND-once-the` | The exchange heard ACT_IND when its NT reached G3, a step before the TE was in F7. Its first frame on an exchange-side activation (a SETUP to the terminal, TEI management) was then lost: Solaris' `dbri` gives the D receive pipe its descriptors only on the F7 interrupt. ACT_IND now goes once the TE is in F7, and 10 ms later; a frame from the TE brings it forward, so a TE-side activation still reports ACT_IND before the frame. A repeated ACT_REQ is confirmed only after ACT_IND ("Stage-3 loose ends") | ours, on LEMU's DBRI (0256) | not in QEMU (changes LEMU-origin code, not proposed) |
 | `0393-tests-qtest-test-the-DBRI-s-ISDN-line-from-the-excha` | `sun4m-dbri-isdn-test` cases `phsock-incoming` (exchange-side activation: ACT_IND not before F7 + 10 ms, and the frame sent at ACT_IND lands in the descriptors the test gives on F7; a TE-side activation with a frame reports ACT_IND first), `b2-phsock` (two calls at once on Solaris' pipes: B1 4/5 at cycle 0, B2 6/7 at cycle 8, each on its own PH-socket channel) and `b-voice-phsock` (speech, memory mode MSB: A-law out bit reversed, the echo back unchanged). `phsock-incoming` fails without 0392. 16/16 pass five runs in a row; `sun4m-dbri-test` 15/15 | ours | not in QEMU (tests LEMU-origin code, not proposed) |
+| `0408-hw-ide-cmd646-set-CNTRL-bit-7-at-reset-the-secondary` | Linux 2.4 on sun4u (SuSE 7.3's 2.4.14, Aurora 1.0's 2.4.20) never probed the cmd646's secondary channel, so a CD on `ide.1`, where PVE puts it, was not found and anaconda asked for a CD-ROM type. Linux 2.4's ide-pci takes CNTRL (0x51) bit 7, the chip's read-ahead disable for drive 1, as the secondary channel's enable (enablebits `{0x51, 0x80, 0x80}`); QEMU set only bit 3, the real enable. OpenBoot 3.31 never writes CNTRL (checked with every chip-register write logged: its only one is MRDMODE) and Linux 2.4 finds the CD on the secondary channel of an Ultra 5/10, so the bit is set after reset; QEMU now sets it. See "IDE for Linux 2.4 on sun4u" | ours | not reported (QEMU code, may send) |
+| `0409-hw-ide-atapi-report-a-UNIT-ATTENTION-once` | After a CD change Linux 2.4 kept the old disc's size (Aurora's CD 2 packages past CD 1's end: `attempt to access beyond end of device`, "cannot be opened"). QEMU failed every command but INQUIRY, REQUEST SENSE, GET CONFIGURATION and GET EVENT STATUS NOTIFICATION with UNIT ATTENTION until the guest sent REQUEST SENSE; Linux 2.4's ide-cd takes the sense key from the error register and sends no REQUEST SENSE after a UNIT ATTENTION, so the READ TOC and READ CAPACITY of its revalidation failed. A UNIT ATTENTION is now reported once, as SPC has it; its sense data stays for a REQUEST SENSE right after it. `ide_atapi_cmd_check_status()` and its trace event go. ahci-test and ide-test (x86_64) pass | ours | not reported (QEMU code, may send) |
+| `0410-hw-ide-raise-no-INTRQ-on-a-media-change-or-an-eject-` | A media change and an eject request raised the bus's INTRQ with no command in progress. On sun4u both cmd646 channels share one PCI interrupt: with the CD on `ide.1` and Linux 2.4 busy on the disk on `ide.0`, nothing cleared it, the line stayed up and the guest took interrupts without end (Aurora's installer froze at "Please insert disc 2"). A drive raises INTRQ only for a command; guests see the change on the next one or through GET EVENT STATUS NOTIFICATION. No interrupt now. ahci-test and ide-test (x86_64) pass | ours | not reported (QEMU code, may send) |
+| `0411-tests-qtest-test-the-cmd646-s-secondary-channel-and-` | `sun4u-cmd646-test` cases `secondary-enabled` (CNTRL bits 3 and 7 after power-on and reset), `atapi-media-change` (an `ide-cd` on `ide.1`: no interrupt for `blockdev-change-medium`, then Linux 2.4's TEST UNIT READY / REQUEST SENSE / START STOP UNIT, and with no REQUEST SENSE after the UNIT ATTENTION a TEST UNIT READY that passes and READ CAPACITY of the new disc) and `atapi-ua-sense-kept` (REQUEST SENSE right after the UNIT ATTENTION still gets 6/28). The first two fail without 0408-0410 | ours | not in QEMU |
 
 The ESCC, cg3, SunOS idle, `%fsr` (0026) and CS4231 sound (0028-0029) patches are by Antoni Sawicki, from [LEMU](https://github.com/tenox7/lemu), a QEMU
 fork for vintage machines (GPLv2, like QEMU). LEMU states that its code won't be sent to QEMU, so we
@@ -595,6 +599,7 @@ build date (within two days of the package's `qemu-system-sparc64`; QEMU 11.1.3'
 | `0052-sparc32-a-dbri-node-on-the-ss-10-and-the-ss-20` | QEMU's SS-10 and SS-20 have the DBRI and its CS4215 (pve-qemu `wsh/0256`, `wsh/0285`-`0286`), but only Sun's PROMs made its node (from the chip's FCode), so under OpenBIOS no guest found the chip (`audioplay: cannot stat /dev/audio`). OpenBIOS now makes `SUNW,DBRIe` with the properties the 2.25 PROMs give it: `reg` (slot e offset `0x10000` on the SS-20, slot f `0x8010000` on the SS-10; 0x100 bytes), `intr` 0x39 0 and `interrupts` 5. The SS-20's sbus `ranges` gets slot e, which isn't probed for FCode (the chip's FCode PROM is at `0x1000`). The SS-20 PROM's other properties (`isdn-disabled`, `speaker`, the inputs and outputs) and the SS-10 and LX PROMs' `mmcodec` child are left out: no driver needs them. See "The DBRI under OpenBIOS" | not reported |
 | `0053-sparc64-a-register-as-it-is-with-pci-mapped-little-endian` | 0046 made `rw@`, `rl@`, `rw!` and `rl!` swap bytes on sparc64, so the Rage Pro's FCode got its little-endian registers as the card has them; the Creator3D's FCode then wrote its big-endian FBC registers swapped (QEMU: `drawop 0x8000000 not implemented`, no console). Now as OpenBoot does it: `rb@`-`rl!` load and store as they are, and the PCI node's FCode `map-in` (0046) maps with the TTE's IE bit, so the Rage Pro's FCode puts the same values on the bus as before. See "The Creator3D under OpenBIOS" | not reported |
 | `0054-sparc64-probe-the-upa-graphics-slot-for-a-card-with-fcode` | OpenBIOS didn't look at the UPA graphics slot (port 0x1e, `0x1fc.0000.0000`), so `-vga ffb` had no node and no console. After the PCI scan it now reads byte 0 there, as OpenBoot does, and runs a card's FCode in a new node under the root (`Probing UPA slot at 1e,0`): `/SUNW,ffb@1e,0` with the node OpenBoot builds from the same FCode, the console and the `screen` alias on it. An empty slot is a bus error (trap 0x32), which a new handler skips while the probe reads; the root gets `map-in`/`map-out` for the card's FCode. See "The Creator3D under OpenBIOS" | not reported |
+| `0055-sparc64-boot-past-an-empty-cd-rom-instead-of-trapping` | `-boot d` with no disc stopped at `Trying cdrom:f...` with `Unhandled Exception 0x34`: the REQUEST SENSE after the failed TEST UNIT READY read into `cmd->sense`, at an odd offset of `struct atapi_command`, with 16-bit stores. A buffer at an odd address now goes a word at a time. Then `Trying cdrom...` took 0x30: `ob_ide_open` had opened the deblocker and interposed the disk-label before it failed; it now fails first. The retry in `ob_ide_atapi_packet` sent REQUEST SENSE again rather than the command (both share the channel's command block): it keeps the command, and retries after a UNIT ATTENTION too. With no disc the firmware now tries each boot device and stops at `0 >` | not reported (OpenBIOS code, may send) |
 
 `0043-sun4v-add-the-sun4v-ldom-architecture` is the firmware of `-M sun4v-ldom` (`wsh/0325`; Tiago
 Costa's sun4v port of OpenBIOS, taken by LEMU in [LEMU `ad9980b6`](https://github.com/tenox7/lemu/commit/ad9980b6a1)). The Dockerfile builds it on its
@@ -9862,7 +9867,8 @@ Tested with the series through 0371 built for `sparc64-softmmu`:
   installation program v1.2` (linuxrc), where it used to hang; it then waits with the CPU idle and
   no MMU misses (the install itself was not followed further).
 
-Three things showed on the way, neither from 0370 and both left as they are:
+Three things showed on the way, none from 0370; all three are fixed since (see "IDE for Linux 2.4 on
+sun4u" below):
 
 - Linux 2.4.20 and 2.4.14 find no drive on the cmd646's secondary channel (`ide1` is never
   probed), so the CD has to be on `ide.0` (unit 1) for these installers; with the CD on `ide.1`,
@@ -9873,6 +9879,55 @@ Three things showed on the way, neither from 0370 and both left as they are:
   whether QEMU's ATAPI or the guest is at fault.
 - OpenBIOS stopped with `Unhandled Exception 0x34` at `Trying cdrom:f...` after anaconda's
   reboot with the CD tray empty (`-boot d`).
+
+### IDE for Linux 2.4 on sun4u (pve-qemu `wsh/0408`-`0411`, OpenBIOS `0055`, 2026-12-23)
+
+The three things the Aurora run above left open.
+
+**The secondary channel (`0408`).** Linux 2.4's ide-pci checks a channel's enable bit before it
+probes it; for the CMD646 its table is `{0x51, 0x80, 0x80}` for the secondary, so it reads CNTRL
+bit 7. On the chip that bit is the read-ahead disable for drive 1 (bit 3 is the enable), and QEMU
+set only bit 3, so `ide1` was skipped and a CD on `ide.1` was not found. OpenBoot 3.31 does not
+write CNTRL (run to SILO with every cmd646 register write logged: the only one is MRDMODE), and
+Linux 2.4 finds the CD on the secondary of an Ultra 5/10, so on the board the bit is set after
+reset. QEMU now sets bits 2 and 7 at reset; it has no read-ahead to turn off.
+
+**The size of a changed CD (`0409`, `0410`).** QEMU failed every command but a few with UNIT
+ATTENTION after a media change until the guest sent REQUEST SENSE. Linux 2.4's ide-cd takes the
+sense key from the error register and sends no REQUEST SENSE after a UNIT ATTENTION, so the READ TOC
+and READ CAPACITY that revalidate the disc failed and the kernel kept CD 1's 647616 sectors
+(`attempt to access beyond end of device` for the last packages of CD 2). A UNIT ATTENTION is now
+reported once, as SPC has it; its sense data stays for a REQUEST SENSE right after it. With that
+alone, the first full install with the CD on `ide.1` froze at "Please insert disc 2": QEMU raised
+INTRQ for the change itself, with no command running; both cmd646 channels share one PCI
+interrupt, Linux was busy on the disk on `ide.0` and never read the CD's status, so the line stayed
+up and the guest took interrupts without end. A drive raises INTRQ only for a command, so a media
+change and an eject request now raise nothing (with the CD on `ide.0` the disk's handler cleared
+it, which is why it did not show before). x86_64 `ahci-test` (73) and `ide-test` (19) pass.
+
+**The empty tray (`0055`).** With `-boot d` and no disc, OpenBIOS's REQUEST SENSE after the failed
+TEST UNIT READY read into `struct atapi_command`'s `sense`, at an odd address, with 16-bit stores:
+`Unhandled Exception 0x34`. A buffer at an odd address now goes a word at a time. Then `Trying
+cdrom...` took 0x30: `ob_ide_open` had already opened the deblocker and interposed the disk-label
+when it failed; it now fails first. Its retry sent REQUEST SENSE again rather than the command
+(both use the channel's one command block); it keeps the command, and retries after a UNIT
+ATTENTION as well.
+
+Tests:
+
+- `sun4u-cmd646-test` (`0411`): `secondary-enabled` (fails without 0408), `atapi-media-change`
+  (an `ide-cd` on `ide.1`: no interrupt for `blockdev-change-medium`, then Linux 2.4's TEST UNIT
+  READY, REQUEST SENSE, START STOP UNIT, and with no REQUEST SENSE a TEST UNIT READY that passes and
+  the new READ CAPACITY; fails without 0409 or 0410) and `atapi-ua-sense-kept`. All six cases pass.
+- Aurora 1.0 on sun4u (OpenBIOS with 0055, 512 MB, CD on `ide.1`, `-boot d`, the CDs as they are,
+  not padded): `hdc: QEMU DVD-ROM` on `ide1`, the Custom install of 440 packages (1079 MB) takes CD 2
+  and CD 3 when asked and ends at "Congratulations". At the reboot with the tray empty OpenBIOS tries
+  `cdrom:f` and `cdrom` and stops at `0 >`; `boot cdrom` with no disc gives the same; with CD 1
+  inserted at `0 >`, `boot cdrom` starts the installer. `boot disk` with the tray empty comes up to
+  `login:`; root sees 440 packages, and with CD 2 put in, `/proc/partitions` gives `hdc` 653696 KB
+  and its last package (`zlib-devel`) reads in full. `poweroff` halts.
+- The installed system with the old build (CD on `ide.0`): CD 1 then CD 2, the size stays 647616
+  sectors and four files at the end of CD 2 give EIO; the new build reads them.
 
 ### The power button on sun4u: `qm shutdown` (pve-qemu `wsh/0374`-`0375`, 2026-12-22)
 
