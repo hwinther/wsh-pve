@@ -70,7 +70,7 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index bc240a0..ee75726 100644
+index bc240a0..aa1d879 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
 @@ -73,3 +73,336 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
@@ -406,10 +406,10 @@ index bc240a0..ee75726 100644
 +wsh/0405-chardev-bbs-escape-ato-and-the-common-hayes-commands.patch
 +wsh/0406-chardev-bbs-baud-on-sends-at-the-guest-s-line-speed.patch
 +wsh/0407-tests-qtest-test-the-bbs-chardev-with-Proxmox-VE-s-o.patch
-+wsh/0560-hw-ide-cmd646-set-CNTRL-bit-7-at-reset-the-secondary.patch
-+wsh/0561-hw-ide-atapi-report-a-UNIT-ATTENTION-once.patch
-+wsh/0562-hw-ide-raise-no-INTRQ-on-a-media-change-or-an-eject-.patch
-+wsh/0563-tests-qtest-test-the-cmd646-s-secondary-channel-and-.patch
++wsh/0408-hw-ide-cmd646-set-CNTRL-bit-7-at-reset-the-secondary.patch
++wsh/0409-hw-ide-atapi-report-a-UNIT-ATTENTION-once.patch
++wsh/0410-hw-ide-raise-no-INTRQ-on-a-media-change-or-an-eject-.patch
++wsh/0411-tests-qtest-test-the-cmd646-s-secondary-channel-and-.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -100841,11 +100841,11 @@ index 0000000..b6b96ec
 ++    qtest_add_func("/serial/bbs/safe-defaults", test_bbs_safe_defaults);
 ++    return g_test_run();
 ++}
-diff --git a/debian/patches/wsh/0560-hw-ide-cmd646-set-CNTRL-bit-7-at-reset-the-secondary.patch b/debian/patches/wsh/0560-hw-ide-cmd646-set-CNTRL-bit-7-at-reset-the-secondary.patch
+diff --git a/debian/patches/wsh/0408-hw-ide-cmd646-set-CNTRL-bit-7-at-reset-the-secondary.patch b/debian/patches/wsh/0408-hw-ide-cmd646-set-CNTRL-bit-7-at-reset-the-secondary.patch
 new file mode 100644
 index 0000000..84a7855
 --- /dev/null
-+++ b/debian/patches/wsh/0560-hw-ide-cmd646-set-CNTRL-bit-7-at-reset-the-secondary.patch
++++ b/debian/patches/wsh/0408-hw-ide-cmd646-set-CNTRL-bit-7-at-reset-the-secondary.patch
 @@ -0,0 +1,54 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] hw/ide/cmd646: set CNTRL bit 7 at reset, the secondary enable
@@ -100901,11 +100901,11 @@ index 0000000..84a7855
 +     if (d->secondary) {
 +         /* XXX: if not enabled, really disable the secondary IDE controller */
 +         pci_conf[CNTRL] |= CNTRL_EN_CH1; /* enable IDE1 */
-diff --git a/debian/patches/wsh/0561-hw-ide-atapi-report-a-UNIT-ATTENTION-once.patch b/debian/patches/wsh/0561-hw-ide-atapi-report-a-UNIT-ATTENTION-once.patch
+diff --git a/debian/patches/wsh/0409-hw-ide-atapi-report-a-UNIT-ATTENTION-once.patch b/debian/patches/wsh/0409-hw-ide-atapi-report-a-UNIT-ATTENTION-once.patch
 new file mode 100644
 index 0000000..ec80101
 --- /dev/null
-+++ b/debian/patches/wsh/0561-hw-ide-atapi-report-a-UNIT-ATTENTION-once.patch
++++ b/debian/patches/wsh/0409-hw-ide-atapi-report-a-UNIT-ATTENTION-once.patch
 @@ -0,0 +1,89 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] hw/ide/atapi: report a UNIT ATTENTION once
@@ -100996,11 +100996,11 @@ index 0000000..ec80101
 + ide_atapi_cmd_read(void *s, const char *method, int lba, int nb_sectors) "IDEState: %p; read %s: LBA=%d nb_sectors=%d"
 + ide_atapi_cmd(void *s, uint8_t cmd) "IDEState: %p; cmd: 0x%02x"
 + ide_atapi_cmd_read_dma_cb_aio(void *s, int lba, int n) "IDEState: %p; aio read: lba=%d n=%d"
-diff --git a/debian/patches/wsh/0562-hw-ide-raise-no-INTRQ-on-a-media-change-or-an-eject-.patch b/debian/patches/wsh/0562-hw-ide-raise-no-INTRQ-on-a-media-change-or-an-eject-.patch
+diff --git a/debian/patches/wsh/0410-hw-ide-raise-no-INTRQ-on-a-media-change-or-an-eject-.patch b/debian/patches/wsh/0410-hw-ide-raise-no-INTRQ-on-a-media-change-or-an-eject-.patch
 new file mode 100644
 index 0000000..969781e
 --- /dev/null
-+++ b/debian/patches/wsh/0562-hw-ide-raise-no-INTRQ-on-a-media-change-or-an-eject-.patch
++++ b/debian/patches/wsh/0410-hw-ide-raise-no-INTRQ-on-a-media-change-or-an-eject-.patch
 @@ -0,0 +1,55 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] hw/ide: raise no INTRQ on a media change or an eject request
@@ -101057,11 +101057,11 @@ index 0000000..969781e
 + }
 + 
 + static void ide_cmd_lba48_transform(IDEState *s, int lba48)
-diff --git a/debian/patches/wsh/0563-tests-qtest-test-the-cmd646-s-secondary-channel-and-.patch b/debian/patches/wsh/0563-tests-qtest-test-the-cmd646-s-secondary-channel-and-.patch
+diff --git a/debian/patches/wsh/0411-tests-qtest-test-the-cmd646-s-secondary-channel-and-.patch b/debian/patches/wsh/0411-tests-qtest-test-the-cmd646-s-secondary-channel-and-.patch
 new file mode 100644
 index 0000000..fc47df0
 --- /dev/null
-+++ b/debian/patches/wsh/0563-tests-qtest-test-the-cmd646-s-secondary-channel-and-.patch
++++ b/debian/patches/wsh/0411-tests-qtest-test-the-cmd646-s-secondary-channel-and-.patch
 @@ -0,0 +1,316 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] tests/qtest: test the cmd646's secondary channel and an ATAPI
