@@ -328,6 +328,8 @@ maintains the patches.
 | `0423-hw-display-ffb-honour-unmasked-RGB-writes` | Decode RGB enable 10 as a full channel write and 11 as a masked one, so Solaris 10's Java Audio Control draws its controls. Test the observed setup and mixed channels. | ours | not proposed yet |
 | `0424-hw-display-ffb-sfb64-has-a-pixel-in-each-64-bit-word` | Give `sfb64` a pixel per 64-bit word (lines of 16 KiB), the colour in the low half, so Nordic Candle draws in its window instead of a striped copy at twice the coordinates. Test the layout and both halves. | ours | not proposed yet (could go upstream with the FFB model) |
 | `0425-hw-display-ffb-window-IDs-through-the-WID-plane-mask` | At standard resolution, XE 11 writes window IDs through the WID plane mask instead of the X plane mask, also through `sfb8`'s X lane, so a CDE frame that had been under an OpenGL window gets its own ID back. Test Xsun's two-pass repaint. | ours | not proposed yet (could go upstream with the FFB model) |
+| `0426-hw-audio-cs4231-ebus-play-a-buffer-loaded-after-an-u` | On the Ultra 5/10's ebus engines a playback buffer loaded after the codec had played everything it had (a TC answered late, no next buffer loaded) waited for the next audio callback, and its TC came when it had played from there. Solaris 10's mixer, which then loads one 5.7 ms buffer per TC, locked at one buffer per 10 ms callback: 57% of the time with an even 100 Hz chop until the stream ended. Such a buffer now plays from its load, as on the real engine (it fetches as soon as it gets an address, the codec in underrun plays what arrives), and its TC is due when it has played; it is read from memory at the next callback or at that TC, not in the register write (NetBSD fills a block after loading its address). A TC that is due is raised before a playback register write is applied. Trace `cs4231_ebus_resume`; nothing new migrated ("Late TC answers on sun4u's CS4231") | ours, on our cs4231-ebus (0331) | not in QEMU (changes our own device) |
+| `0427-tests-qtest-test-a-late-TC-answer-on-the-sun4u-CS423` | `sun4u-cs4231-test` case `late-tc`: after one TC answered 12 ms late, one 5 ms buffer loaded 1 ms after each TC must raise its TC 5 ms after its load (8 ms or more without 0424), the buffers are filled after their address is written and all of them, nothing older, is in the wav file (320 stale samples for a model that reads the buffer in the register write), and the stream ends with PUR. 7/7 pass; `late-tc` fails without 0424 | ours | not in QEMU |
 
 The ESCC, cg3, SunOS idle, `%fsr` (0026) and CS4231 sound (0028-0029) patches are by Antoni Sawicki, from [LEMU](https://github.com/tenox7/lemu), a QEMU
 fork for vintage machines (GPLv2, like QEMU). LEMU states that its code won't be sent to QEMU, so we
@@ -3439,6 +3441,66 @@ further. The monitor's sound itself was not measured: the lab's D-Bus display ha
 - The monitor and the loopback were heard by no one: the guest check measured recordings only.
 - Solaris 2.6 (no `perl`) was not given a monitor gain; NetBSD and Linux were not run (Linux sends
   MA 15).
+
+### Late TC answers on sun4u's CS4231 (pve-qemu `wsh/0426`-`0427`, 2026-12-23)
+
+Found with the Tidal Lock demo (PR #799) on Solaris 10: about 9,000 of its 16,000 samples a second
+and an even 100 Hz chop. The ebus model raised a buffer's TC when the codec had played it, and took
+the next buffer only then. Solaris 10's mixer loads one 1,096-byte buffer (5.7 ms at 48 kHz stereo)
+per TC. As long as it answers each TC within a buffer's time, two buffers stay loaded. Once one TC
+was answered late, the codec ran dry, and the buffer loaded then waited for the next 10 ms audio
+callback before the codec started it; its TC came 5.7 ms after that, the driver loaded one buffer in
+that interrupt, which came after the codec had run dry again, and so on: one buffer per callback,
+57%, until the stream ended. The WAV backend drops idle time, so the lab's wav checks never saw it.
+
+**What the hardware does.** The eb2dma engine has a current and a next address and count. An address
+written with no current buffer loaded is taken at once and the engine starts fetching; it fetches in
+bursts (Solaris's `audiocs` programs 64-byte bursts) as the codec's 16-sample FIFO drains, and TC
+comes when the count reaches 0, that is when the last burst has been fetched, a fraction of a
+millisecond before the codec has played it. Solaris's driver treats TC with a zero count as all of
+the buffer gone to the codec and waits 1 ms for the engine's FIFO to drain before it resets it. So
+the guest gets a whole buffer of time only from the next-address double buffering (which the model
+already has), not from an early TC: raising TC when the model has taken a buffer into its 50 ms
+look-ahead, a buffer early, is not what the chip does, and NetBSD, which loads a block's address in
+the interrupt and fills the block afterwards, would play stale blocks. A driver that keeps one buffer
+loaded after an underrun stays single-buffered on the real machine too; it loses only its interrupt
+latency per buffer, not a callback period.
+
+**The fix (0426).** A buffer loaded after the codec ran dry plays from its load: the codec's clock
+restarts at the load (`cs4231_codec_play_resume()`), the buffer's TC is due when it has played, and
+the engine reads it from memory at the next audio callback or at that TC, whichever comes first, never
+in the register write. A TC that is due when the guest writes a playback register is raised before the
+write is applied, as the timer would have done, so a load that races the timer takes the same path.
+The double-buffered path and the read-back of address and count are unchanged. `late-tc` (0427)
+plays one 5 ms buffer per TC after a late answer: 5 ms load to TC with the fix, 8 ms before; a variant
+that read the buffer in the register write played 320 stale samples and fails it too.
+
+**Lab** (Solaris 10 under OpenBoot, FFB 1920x1200, CDE, the #799 lab disk with `-snapshot`, WAV
+backend; samples/s = the demo's 1,152,000 samples over its run time; played = buffer time over real
+time from the `cs4231_ebus_tc`/`cs4231_ebus_load` trace with `-msg timestamp=on`; half CPU = the lab
+container held at 50% of one core for the whole run):
+
+| Run | before (main) | after (0426) |
+| --- | --- | --- |
+| old demo (no I_FLUSH restart), full CPU | 73.6 s, 15,642/s; 97.8% played, 0.37 s silence | 73.5 s, 15,669/s; 98.0%, 0.47 s |
+| old demo, half CPU | 128.4 s, 8,970/s; 56.1% played, 98 gaps/s, 56.4 s silence | 76.4 s, 15,071/s; 94.2%, 3.8 gaps/s, 0.90 s |
+| #799's demo (I_FLUSH restart), half CPU | 119.5 s, 9,640/s; 60.4%, 47.0 s silence | 78.9 s, 14,606/s; 91.3%, 3.15 s |
+
+At full CPU this boot did not lock on main (the first run after boot did for #799's agent). With the
+fix nearly every buffer is a resumed one (25,217 `cs4231_ebus_resume` in the three runs): Solaris 10
+answers TC after the codec has run dry even at full CPU, so what is left is its interrupt latency per
+5.7 ms buffer.
+
+**APC (SS-5).** Not affected: the APC raises PI when the codec starts a buffer (the next registers are
+free again), so after a late answer the buffer moved into the empty current registers waits for one
+callback, its PI comes at its start, and the driver's next load goes into the next registers. A
+scratch qtest (one 5 ms buffer per PI, loaded 1 ms after it, after a 12 ms stall) got one 9 ms
+interval and then 5 ms per buffer, 12 buffers in 59 ms.
+
+**Not done.** TC still comes when the codec has played the buffer, not the fraction of a millisecond
+earlier that the real engine's fetch would give; a driver answering within that slack plays without a
+gap on the chip and with one of its latency here. The resumed state is not migrated (such a buffer
+starts at the next callback after a migration, as before 0426).
 
 ### SS-10 and SS-20
 
