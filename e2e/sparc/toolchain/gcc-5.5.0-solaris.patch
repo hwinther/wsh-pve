@@ -1,4 +1,3 @@
-diff -ruN a/fixincludes/fixincl.x b/fixincludes/fixincl.x
 --- a/fixincludes/fixincl.x
 +++ b/fixincludes/fixincl.x
 @@ -7056,6 +7056,92 @@
@@ -94,10 +93,47 @@ diff -ruN a/fixincludes/fixincl.x b/fixincludes/fixincl.x
   *  Description of Solaris_Math_1 fix
   */
  tSCC zSolaris_Math_1Name[] =
-@@ -7448,6 +7534,50 @@
+@@ -7448,6 +7534,87 @@
  
  /* * * * * * * * * * * * * * * * * * * * * * * * * *
   *
++ *  Description of Solaris_Mutex_Cond_Init_26 fix
++ */
++tSCC zSolaris_Mutex_Cond_Init_26Name[] =
++     "solaris_mutex_cond_init_26";
++
++/*
++ *  File name selection pattern
++ */
++tSCC zSolaris_Mutex_Cond_Init_26List[] =
++  "pthread.h\0";
++/*
++ *  Machine/OS name selection pattern
++ */
++tSCC* apzSolaris_Mutex_Cond_Init_26Machs[] = {
++        "*-*-solaris2.6",
++        (const char*)NULL };
++
++/*
++ *  content selection pattern - do fix if pattern found
++ */
++tSCC zSolaris_Mutex_Cond_Init_26Select0[] =
++       "@\\(#\\)pthread.h[ \t]+1.[0-9]+[ \t]+[0-9/]+ SMI";
++
++#define    SOLARIS_MUTEX_COND_INIT_26_TEST_CT  1
++static tTestDesc aSolaris_Mutex_Cond_Init_26Tests[] = {
++  { TT_EGREP,    zSolaris_Mutex_Cond_Init_26Select0, (regex_t*)NULL }, };
++
++/*
++ *  Fix Command Arguments for Solaris_Mutex_Cond_Init_26
++ */
++static const char* apzSolaris_Mutex_Cond_Init_26Patch[] = { sed_cmd_z,
++    "-e", "s/^#define[ \t]*PTHREAD_MUTEX_INITIALIZER[ \t]*{0, 0, 0}/#define\tPTHREAD_MUTEX_INITIALIZER\t{{{0}, 0}, {{{0}}}, 0}/",
++    "-e", "s/^#define[ \t]*PTHREAD_COND_INITIALIZER[ \t]*{0, 0}/#define\tPTHREAD_COND_INITIALIZER\t{{{0}, 0}, 0}/",
++    (char*)NULL };
++
++/* * * * * * * * * * * * * * * * * * * * * * * * * *
++ *
 + *  Description of Solaris_Mutex_Init_2 fix
 + */
 +tSCC zSolaris_Mutex_Init_2Name[] =
@@ -145,7 +181,7 @@ diff -ruN a/fixincludes/fixincl.x b/fixincludes/fixincl.x
   *  Description of Solaris_Once_Init_1 fix
   */
  tSCC zSolaris_Once_Init_1Name[] =
-@@ -7486,6 +7616,49 @@
+@@ -7486,6 +7653,49 @@
  
  /* * * * * * * * * * * * * * * * * * * * * * * * * *
   *
@@ -195,7 +231,7 @@ diff -ruN a/fixincludes/fixincl.x b/fixincludes/fixincl.x
   *  Description of Solaris_Posix_Spawn_Restrict fix
   */
  tSCC zSolaris_Posix_Spawn_RestrictName[] =
-@@ -7771,6 +7944,51 @@
+@@ -7771,6 +7981,51 @@
  
  /* * * * * * * * * * * * * * * * * * * * * * * * * *
   *
@@ -247,19 +283,19 @@ diff -ruN a/fixincludes/fixincl.x b/fixincludes/fixincl.x
   *  Description of Statsswtch fix
   */
  tSCC zStatsswtchName[] =
-@@ -9818,9 +10036,9 @@
+@@ -9818,9 +10073,9 @@
   *
   *  List of all fixes
   */
 -#define REGEX_COUNT          276
-+#define REGEX_COUNT          283
++#define REGEX_COUNT          284
  #define MACH_LIST_SIZE_LIMIT 187
 -#define FIX_COUNT            240
-+#define FIX_COUNT            245
++#define FIX_COUNT            246
  
  /*
   *  Enumerate the fixes
-@@ -9997,6 +10215,8 @@
+@@ -9997,6 +10252,8 @@
      SOLARIS_INT_LIMITS_1_FIXIDX,
      SOLARIS_INT_LIMITS_2_FIXIDX,
      SOLARIS_INT_LIMITS_3_FIXIDX,
@@ -268,17 +304,18 @@ diff -ruN a/fixincludes/fixincl.x b/fixincludes/fixincl.x
      SOLARIS_MATH_1_FIXIDX,
      SOLARIS_MATH_10_FIXIDX,
      SOLARIS_MATH_2_FIXIDX,
-@@ -10006,7 +10226,9 @@
+@@ -10006,7 +10263,10 @@
      SOLARIS_MATH_9_FIXIDX,
      SOLARIS_MATH_11_FIXIDX,
      SOLARIS_MATH_12_FIXIDX,
++    SOLARIS_MUTEX_COND_INIT_26_FIXIDX,
 +    SOLARIS_MUTEX_INIT_2_FIXIDX,
      SOLARIS_ONCE_INIT_1_FIXIDX,
 +    SOLARIS_ONCE_INIT_2_FIXIDX,
      SOLARIS_POSIX_SPAWN_RESTRICT_FIXIDX,
      SOLARIS_POW_INT_OVERLOAD_FIXIDX,
      SOLARIS_RWLOCK_INIT_1_FIXIDX,
-@@ -10014,6 +10236,7 @@
+@@ -10014,6 +10274,7 @@
      SOLARIS_STD_GETS_CXX14_FIXIDX,
      SOLARIS_STDIO_TAG_FIXIDX,
      SOLARIS_STDLIB_NORETURN_FIXIDX,
@@ -286,7 +323,7 @@ diff -ruN a/fixincludes/fixincl.x b/fixincludes/fixincl.x
      STATSSWTCH_FIXIDX,
      STDIO_STDARG_H_FIXIDX,
      STDIO_VA_LIST_FIXIDX,
-@@ -10924,6 +11147,16 @@
+@@ -10924,6 +11185,16 @@
       SOLARIS_INT_LIMITS_3_TEST_CT, FD_MACH_ONLY | FD_SUBROUTINE,
       aSolaris_Int_Limits_3Tests,   apzSolaris_Int_Limits_3Patch, 0 },
  
@@ -303,10 +340,15 @@ diff -ruN a/fixincludes/fixincl.x b/fixincludes/fixincl.x
    {  zSolaris_Math_1Name,    zSolaris_Math_1List,
       apzSolaris_Math_1Machs,
       SOLARIS_MATH_1_TEST_CT, FD_MACH_ONLY | FD_SUBROUTINE,
-@@ -10969,11 +11202,21 @@
+@@ -10969,11 +11240,26 @@
       SOLARIS_MATH_12_TEST_CT, FD_MACH_ONLY,
       aSolaris_Math_12Tests,   apzSolaris_Math_12Patch, 0 },
  
++  {  zSolaris_Mutex_Cond_Init_26Name,    zSolaris_Mutex_Cond_Init_26List,
++     apzSolaris_Mutex_Cond_Init_26Machs,
++     SOLARIS_MUTEX_COND_INIT_26_TEST_CT, FD_MACH_ONLY,
++     aSolaris_Mutex_Cond_Init_26Tests,   apzSolaris_Mutex_Cond_Init_26Patch, 0 },
++
 +  {  zSolaris_Mutex_Init_2Name,    zSolaris_Mutex_Init_2List,
 +     apzSolaris_Mutex_Init_2Machs,
 +     SOLARIS_MUTEX_INIT_2_TEST_CT, FD_MACH_ONLY | FD_SUBROUTINE,
@@ -325,7 +367,7 @@ diff -ruN a/fixincludes/fixincl.x b/fixincludes/fixincl.x
    {  zSolaris_Posix_Spawn_RestrictName,    zSolaris_Posix_Spawn_RestrictList,
       apzSolaris_Posix_Spawn_RestrictMachs,
       SOLARIS_POSIX_SPAWN_RESTRICT_TEST_CT, FD_MACH_ONLY | FD_SUBROUTINE,
-@@ -11009,6 +11252,11 @@
+@@ -11009,6 +11295,11 @@
       SOLARIS_STDLIB_NORETURN_TEST_CT, FD_MACH_ONLY | FD_SUBROUTINE,
       aSolaris_Stdlib_NoreturnTests,   apzSolaris_Stdlib_NoreturnPatch, 0 },
  
@@ -337,7 +379,6 @@ diff -ruN a/fixincludes/fixincl.x b/fixincludes/fixincl.x
    {  zStatsswtchName,    zStatsswtchList,
       apzStatsswtchMachs,
       STATSSWTCH_TEST_CT, FD_MACH_ONLY | FD_SUBROUTINE,
-diff -ruN a/fixincludes/inclhack.def b/fixincludes/inclhack.def
 --- a/fixincludes/inclhack.def
 +++ b/fixincludes/inclhack.def
 @@ -3590,6 +3590,42 @@
@@ -383,10 +424,31 @@ diff -ruN a/fixincludes/inclhack.def b/fixincludes/inclhack.def
   * Sun Solaris 10 defines several C99 math macros in terms of
   * builtins specific to the Studio compiler, in particular not
   * compatible with the GNU compiler.
-@@ -3811,6 +3847,44 @@
+@@ -3811,6 +3847,65 @@
  };
  
  /*
++ * Solaris 2.6 initializes its pthread mutexes and condition variables with
++ * flat lists, so GCC warns about missing braces, an error in libatomic, which
++ * builds with -Werror.  Use the fully braced forms of Solaris 7 instead, which
++ * solaris_mutex_init_2 then fixes as on Solaris 7 to 9.
++ */
++fix = {
++    hackname = solaris_mutex_cond_init_26;
++    select = '@\(#\)pthread.h' "[ \t]+1.[0-9]+[ \t]+[0-9/]+ SMI";
++    files = pthread.h;
++    mach = '*-*-solaris2.6';
++    sed = "s/^#define[ \t]*PTHREAD_MUTEX_INITIALIZER[ \t]*{0, 0, 0}/"
++          "#define\tPTHREAD_MUTEX_INITIALIZER\t{{{0}, 0}, {{{0}}}, 0}/";
++    sed = "s/^#define[ \t]*PTHREAD_COND_INITIALIZER[ \t]*{0, 0}/"
++          "#define\tPTHREAD_COND_INITIALIZER\t{{{0}, 0}, 0}/";
++    test_text =
++    '#pragma ident	"@(#)pthread.h	1.16	97/05/05 SMI"'"\n"
++    "#define	PTHREAD_MUTEX_INITIALIZER	{0, 0, 0}	/* = DEFAULTMUTEX */\n"
++    "#define	PTHREAD_COND_INITIALIZER	{0, 0}		/* = DEFAULTCV */";
++};
++
++/*
 + * Sun Solaris defines PTHREAD_MUTEX_INITIALIZER with a trailing
 + * "0" for the last field of the pthread_mutex_t structure, which is
 + * of type upad64_t, which itself is typedef'd to int64_t, but with
@@ -428,7 +490,7 @@ diff -ruN a/fixincludes/inclhack.def b/fixincludes/inclhack.def
   * Sun Solaris defines PTHREAD_ONCE_INIT as an array containing a
   * structure.  As such, it need two levels of brackets, but only
   * contains one.  Wrap the macro definition in an extra layer.
-@@ -3829,6 +3903,38 @@
+@@ -3829,6 +3924,38 @@
  };
  
  /*
@@ -467,7 +529,7 @@ diff -ruN a/fixincludes/inclhack.def b/fixincludes/inclhack.def
   * Solaris 10+ <spawn.h> uses char *const argv[_RESTRICT_KYWD] in the
   * posix_spawn declarations, which doesn't work with C++.
   */
-@@ -3956,6 +4062,33 @@
+@@ -3956,6 +4083,33 @@
  };
  
  /*
@@ -501,23 +563,33 @@ diff -ruN a/fixincludes/inclhack.def b/fixincludes/inclhack.def
   *  a missing semi-colon at the end of the statsswtch structure definition.
   */
  fix = {
-diff -ruN a/gcc/config/sol2.h b/gcc/config/sol2.h
 --- a/gcc/config/sol2.h
 +++ b/gcc/config/sol2.h
-@@ -411,7 +411,12 @@
+@@ -411,7 +411,24 @@
  /* Solaris 10 has the float and long double forms of math functions.
     We redefine this hook so the version from elfos.h header won't be used.  */
  #undef TARGET_LIBC_HAS_FUNCTION
 +#ifdef TARGET_SOLARIS_9
-+/* Solaris 9 lacks the C99 float and long double math functions.  */
++/* Solaris 2.6 to 9 lack the C99 float and long double math functions.  */
 +#define TARGET_LIBC_HAS_FUNCTION no_c99_libc_has_function
++#ifdef TARGET_SOLARIS_7
++/* Solaris 2.6 keeps values-Xa.o and the other startfiles in /usr/ccs/lib.
++   Only native compilers use this; a cross compiler's sysroot needs links to
++   them in /usr/lib (mksysroot.sh).  */
++#undef MD_STARTFILE_PREFIX
++#define MD_STARTFILE_PREFIX "/usr/ccs/lib/"
++#endif
++#ifdef TARGET_SOLARIS_26
++/* Solaris 2.6 has nanosleep in libposix4; librt came with Solaris 7.  */
++#undef TIME_LIBRARY
++#define TIME_LIBRARY "posix4"
++#endif
 +#else
  #define TARGET_LIBC_HAS_FUNCTION default_libc_has_function
 +#endif
  
  extern GTY(()) tree solaris_pending_aligns;
  extern GTY(()) tree solaris_pending_inits;
-diff -ruN a/gcc/config.gcc b/gcc/config.gcc
 --- a/gcc/config.gcc
 +++ b/gcc/config.gcc
 @@ -277,8 +277,8 @@
@@ -526,22 +598,30 @@ diff -ruN a/gcc/config.gcc b/gcc/config.gcc
   | *-*-solaris2				\
 - | *-*-solaris2.[0-9]			\
 - | *-*-solaris2.[0-9].*			\
-+ | *-*-solaris2.[0-8]			\
-+ | *-*-solaris2.[0-8].*			\
++ | *-*-solaris2.[0-5]			\
++ | *-*-solaris2.[0-5].*			\
   | *-*-sysv*				\
   | vax-*-vms*				\
   )
-@@ -830,7 +830,17 @@
+@@ -830,7 +830,25 @@
        default_use_cxa_atexit=yes
        ;;
    esac
 -  use_gcc_stdint=wrap
 +  case ${target} in
-+    *-*-solaris2.9*)
-+      # Solaris 9 has no <stdint.h> and no C99 libm (removed in GCC 5;
-+      # restored here for cross builds, see wsh-pve e2e/sparc/toolchain).
++    *-*-solaris2.[6-9]*)
++      # Solaris 2.6 to 9 have no <stdint.h> and no C99 libm (removed in GCC 4.4
++      # to 5; restored for cross builds, see wsh-pve e2e/sparc/toolchain).
 +      use_gcc_stdint=provide
 +      tm_defines="${tm_defines} TARGET_SOLARIS_9=1"
++      case ${target} in
++        *-*-solaris2.6*)
++          tm_defines="${tm_defines} TARGET_SOLARIS_7=1 TARGET_SOLARIS_26=1"
++          ;;
++        *-*-solaris2.7*)
++          tm_defines="${tm_defines} TARGET_SOLARIS_7=1"
++          ;;
++      esac
 +      ;;
 +    *)
 +      use_gcc_stdint=wrap
@@ -550,7 +630,6 @@ diff -ruN a/gcc/config.gcc b/gcc/config.gcc
    if test x$gnu_ld = xyes; then
      tm_file="usegld.h ${tm_file}"
    fi
-diff -ruN a/gcc/gengtype-lex.c b/gcc/gengtype-lex.c
 --- a/gcc/gengtype-lex.c
 +++ b/gcc/gengtype-lex.c
 @@ -1,4 +1,3 @@
@@ -558,7 +637,6 @@ diff -ruN a/gcc/gengtype-lex.c b/gcc/gengtype-lex.c
  #line 2 "gengtype-lex.c"
  
  #line 4 "gengtype-lex.c"
-diff -ruN a/libgcc/config.host b/libgcc/config.host
 --- a/libgcc/config.host
 +++ b/libgcc/config.host
 @@ -290,6 +290,10 @@
@@ -566,40 +644,79 @@ diff -ruN a/libgcc/config.host b/libgcc/config.host
          extra_parts="$extra_parts crt1.o gcrt1.o"
          ;;
 +      *)
-+        # Solaris 9 provides none of crt1.o, crti.o, crtn.o, and gcrt1.o.
++        # Solaris 2.6 to 9 provide none of crt1.o, crti.o, crtn.o, and gcrt1.o.
 +        extra_parts="$extra_parts crt1.o crti.o crtn.o gcrt1.o"
 +        ;;
      esac
    fi
    ;;
-diff -ruN a/libstdc++-v3/config/os/solaris/solaris2.10/os_defines.h b/libstdc++-v3/config/os/solaris/solaris2.10/os_defines.h
 --- a/libstdc++-v3/config/os/solaris/solaris2.10/os_defines.h
 +++ b/libstdc++-v3/config/os/solaris/solaris2.10/os_defines.h
-@@ -35,5 +35,10 @@
+@@ -35,5 +35,11 @@
  #define __CORRECT_ISO_CPP_WCHAR_H_PROTO
  #endif
  
-+/* Solaris 9 uses the non-standard CLOCK_HIGHRES instead.  */
++/* Solaris 8 and 9 use the non-standard CLOCK_HIGHRES instead (2.6 and 7 have
++   neither, and libstdc++ uses no monotonic clock there).  */
 +#ifndef CLOCK_MONOTONIC
 +#define CLOCK_MONOTONIC CLOCK_HIGHRES
 +#endif
 +
  #endif
  
-diff -ruN a/libstdc++-v3/configure b/libstdc++-v3/configure
 --- a/libstdc++-v3/configure
 +++ b/libstdc++-v3/configure
-@@ -71426,6 +71426,9 @@
+@@ -19745,6 +19745,19 @@
+         ac_has_clock_realtime=yes
+         ac_has_nanosleep=yes
+         ;;
++      solaris2.6)
++        # wsh-pve: librt came with Solaris 7, CLOCK_HIGHRES with Solaris 8
++        GLIBCXX_LIBS="$GLIBCXX_LIBS -lposix4"
++        ac_has_clock_realtime=yes
++        ac_has_nanosleep=yes
++        ac_has_sched_yield=yes
++        ;;
++      solaris2.7)
++        GLIBCXX_LIBS="$GLIBCXX_LIBS -lrt"
++        ac_has_clock_realtime=yes
++        ac_has_nanosleep=yes
++        ac_has_sched_yield=yes
++        ;;
+       solaris*)
+         GLIBCXX_LIBS="$GLIBCXX_LIBS -lrt"
+         ac_has_clock_monotonic=yes
+@@ -71416,7 +71429,11 @@
+ 
+ 
+ 
+-    $as_echo "#define HAVE_MBSTATE_T 1" >>confdefs.h
++    case "$target" in
++      *-solaris2.6) ;;  # mbstate_t came with Solaris 7
++      *) $as_echo "#define HAVE_MBSTATE_T 1" >>confdefs.h
++      ;;
++    esac
+ 
+     $as_echo "#define HAVE_FINITE 1" >>confdefs.h
+ 
+@@ -71424,8 +71441,15 @@
+ 
+     # All of the dependencies for wide character support are here, so
      # turn it on.
-     $as_echo "#define _GLIBCXX_USE_WCHAR_T 1" >>confdefs.h
+-    $as_echo "#define _GLIBCXX_USE_WCHAR_T 1" >>confdefs.h
++    case "$target" in
++      *-solaris2.6) ;;  # no mbstate_t, mbrtowc and the rest of ISO C Amendment 1
++      *) $as_echo "#define _GLIBCXX_USE_WCHAR_T 1" >>confdefs.h
++      ;;
++    esac
  
 +    case "$target" in
-+      *-solaris2.9) ;;  # Solaris 9 lacks the C99 functions below
++      *-solaris2.[6-9]) ;;  # Solaris 2.6 to 9 lack the C99 functions below
 +      *)
      # These two C99 functions are present only in Solaris >= 10
      $as_echo "#define HAVE_STRTOF 1" >>confdefs.h
  
-@@ -71438,6 +71441,8 @@
+@@ -71438,6 +71462,8 @@
      $as_echo "#define HAVE_MODFF 1" >>confdefs.h
  
      $as_echo "#define HAVE_HYPOT 1" >>confdefs.h
@@ -608,7 +725,6 @@ diff -ruN a/libstdc++-v3/configure b/libstdc++-v3/configure
  
      ;;
    *-tpf)
-diff -ruN a/libstdc++-v3/configure.host b/libstdc++-v3/configure.host
 --- a/libstdc++-v3/configure.host
 +++ b/libstdc++-v3/configure.host
 @@ -314,7 +314,7 @@
@@ -616,24 +732,39 @@ diff -ruN a/libstdc++-v3/configure.host b/libstdc++-v3/configure.host
      exit 1
      ;;
 -  solaris2.1[0-9])
-+  solaris2.9 | solaris2.1[0-9])
++  solaris2.[6-9] | solaris2.1[0-9])
      os_include_dir="os/solaris/solaris2.10"
      ;;
    tpf)
-diff -ruN a/libstdc++-v3/crossconfig.m4 b/libstdc++-v3/crossconfig.m4
 --- a/libstdc++-v3/crossconfig.m4
 +++ b/libstdc++-v3/crossconfig.m4
-@@ -212,6 +212,9 @@
+@@ -206,12 +206,23 @@
+     ;;
+   *-solaris*)
+     GLIBCXX_CHECK_LINKER_FEATURES
+-    AC_DEFINE(HAVE_MBSTATE_T)
++    case "$target" in
++      *-solaris2.6) ;;  # mbstate_t came with Solaris 7
++      *) AC_DEFINE(HAVE_MBSTATE_T)
++      ;;
++    esac
+     AC_DEFINE(HAVE_FINITE)
+     AC_DEFINE(HAVE_FPCLASS)
      # All of the dependencies for wide character support are here, so
      # turn it on. 
-     AC_DEFINE(_GLIBCXX_USE_WCHAR_T) 
+-    AC_DEFINE(_GLIBCXX_USE_WCHAR_T) 
 +    case "$target" in
-+      *-solaris2.9) ;;  # Solaris 9 lacks the C99 functions below
++      *-solaris2.6) ;;  # no mbstate_t, mbrtowc and the rest of ISO C Amendment 1
++      *) AC_DEFINE(_GLIBCXX_USE_WCHAR_T)
++      ;;
++    esac
++    case "$target" in
++      *-solaris2.[6-9]) ;;  # Solaris 2.6 to 9 lack the C99 functions below
 +      *)
      # These two C99 functions are present only in Solaris >= 10
      AC_DEFINE(HAVE_STRTOF)
      AC_DEFINE(HAVE_STRTOLD)
-@@ -219,6 +222,8 @@
+@@ -219,6 +230,8 @@
      AC_DEFINE(HAVE_ISNANF)
      AC_DEFINE(HAVE_MODFF)
      AC_DEFINE(HAVE_HYPOT)
@@ -642,3 +773,261 @@ diff -ruN a/libstdc++-v3/crossconfig.m4 b/libstdc++-v3/crossconfig.m4
      ;;
    *-tpf)
      SECTION_FLAGS='-ffunction-sections -fdata-sections'
+--- a/libstdc++-v3/acinclude.m4
++++ b/libstdc++-v3/acinclude.m4
+@@ -1232,6 +1232,19 @@
+         ac_has_clock_realtime=yes
+         ac_has_nanosleep=yes
+         ;;
++      solaris2.6)
++        # wsh-pve: librt came with Solaris 7, CLOCK_HIGHRES with Solaris 8
++        GLIBCXX_LIBS="$GLIBCXX_LIBS -lposix4"
++        ac_has_clock_realtime=yes
++        ac_has_nanosleep=yes
++        ac_has_sched_yield=yes
++        ;;
++      solaris2.7)
++        GLIBCXX_LIBS="$GLIBCXX_LIBS -lrt"
++        ac_has_clock_realtime=yes
++        ac_has_nanosleep=yes
++        ac_has_sched_yield=yes
++        ;;
+       solaris*)
+         GLIBCXX_LIBS="$GLIBCXX_LIBS -lrt"
+         ac_has_clock_monotonic=yes
+--- a/libgcc/enable-execute-stack-mprotect.c
++++ b/libgcc/enable-execute-stack-mprotect.c
+@@ -34,6 +34,11 @@
+ extern void __enable_execute_stack (void *);
+ 
+ #if defined __sun__ && defined __svr4__
++#ifndef _SC_STACK_PROT
++/* Solaris 2.6 can change the stack protection but has no way to query it:
++   sysconf fails there, so the mprotect call is always made (as in GCC 4.4).  */
++#define _SC_STACK_PROT 515
++#endif
+ static void __attribute__ ((constructor))
+ check_enabling (void)
+ {
+--- a/libgcc/gthr-posix.h
++++ b/libgcc/gthr-posix.h
+@@ -48,7 +48,19 @@
+ typedef pthread_key_t __gthread_key_t;
+ typedef pthread_once_t __gthread_once_t;
+ typedef pthread_mutex_t __gthread_mutex_t;
++#if defined(__sun__) && defined(__svr4__) && !defined(PTHREAD_MUTEX_RECURSIVE)
++/* Solaris 2.6 has no recursive POSIX mutexes (pthread_mutexattr_settype came
++   with Solaris 7), so emulate them with an owner and a depth, as GCC's
++   gthr-solaris.h did.  */
++#define _GTHREAD_EMULATE_RECURSIVE_MUTEX 1
++typedef struct {
++  pthread_mutex_t actual;
++  pthread_t owner;
++  unsigned long depth;
++} __gthread_recursive_mutex_t;
++#else
+ typedef pthread_mutex_t __gthread_recursive_mutex_t;
++#endif
+ typedef pthread_cond_t __gthread_cond_t;
+ typedef struct timespec __gthread_time_t;
+ 
+@@ -131,7 +143,9 @@
+ __gthrw(pthread_key_create)
+ __gthrw(pthread_key_delete)
+ __gthrw(pthread_mutexattr_init)
++#ifndef _GTHREAD_EMULATE_RECURSIVE_MUTEX
+ __gthrw(pthread_mutexattr_settype)
++#endif
+ __gthrw(pthread_mutexattr_destroy)
+ 
+ 
+@@ -780,6 +794,116 @@
+     return 0;
+ }
+ 
++#ifdef _GTHREAD_EMULATE_RECURSIVE_MUTEX
++static inline int
++__gthread_recursive_mutex_init_function (__gthread_recursive_mutex_t *__mutex)
++{
++  __mutex->owner = (pthread_t) 0;
++  __mutex->depth = 0;
++  if (__gthread_active_p ())
++    return __gthrw_(pthread_mutex_init) (&__mutex->actual, NULL);
++  return 0;
++}
++
++/* Only the owner sets OWNER to itself and clears it again, so a thread that
++   reads its own id there holds the mutex.  */
++static inline int
++__gthread_recursive_mutex_lock (__gthread_recursive_mutex_t *__mutex)
++{
++  if (__gthread_active_p ())
++    {
++      pthread_t __self = __gthrw_(pthread_self) ();
++      int __r;
++
++      if (__mutex->owner == __self)
++	{
++	  ++__mutex->depth;
++	  return 0;
++	}
++      __r = __gthread_mutex_lock (&__mutex->actual);
++      if (!__r)
++	{
++	  __mutex->owner = __self;
++	  __mutex->depth = 1;
++	}
++      return __r;
++    }
++  return 0;
++}
++
++static inline int
++__gthread_recursive_mutex_trylock (__gthread_recursive_mutex_t *__mutex)
++{
++  if (__gthread_active_p ())
++    {
++      pthread_t __self = __gthrw_(pthread_self) ();
++      int __r;
++
++      if (__mutex->owner == __self)
++	{
++	  ++__mutex->depth;
++	  return 0;
++	}
++      __r = __gthread_mutex_trylock (&__mutex->actual);
++      if (!__r)
++	{
++	  __mutex->owner = __self;
++	  __mutex->depth = 1;
++	}
++      return __r;
++    }
++  return 0;
++}
++
++#if _GTHREAD_USE_MUTEX_TIMEDLOCK
++static inline int
++__gthread_recursive_mutex_timedlock (__gthread_recursive_mutex_t *__mutex,
++				     const __gthread_time_t *__abs_timeout)
++{
++  if (__gthread_active_p ())
++    {
++      pthread_t __self = __gthrw_(pthread_self) ();
++      int __r;
++
++      if (__mutex->owner == __self)
++	{
++	  ++__mutex->depth;
++	  return 0;
++	}
++      __r = __gthread_mutex_timedlock (&__mutex->actual, __abs_timeout);
++      if (!__r)
++	{
++	  __mutex->owner = __self;
++	  __mutex->depth = 1;
++	}
++      return __r;
++    }
++  return 0;
++}
++#endif
++
++static inline int
++__gthread_recursive_mutex_unlock (__gthread_recursive_mutex_t *__mutex)
++{
++  if (__gthread_active_p ())
++    {
++      if (--__mutex->depth == 0)
++	{
++	  __mutex->owner = (pthread_t) 0;
++	  return __gthread_mutex_unlock (&__mutex->actual);
++	}
++    }
++  return 0;
++}
++
++static inline int
++__gthread_recursive_mutex_destroy (__gthread_recursive_mutex_t *__mutex)
++{
++  return __gthread_mutex_destroy (&__mutex->actual);
++}
++
++#else /* !_GTHREAD_EMULATE_RECURSIVE_MUTEX */
++
+ #if !defined( PTHREAD_RECURSIVE_MUTEX_INITIALIZER_NP) \
+   || defined(_GTHREAD_USE_RECURSIVE_MUTEX_INIT_FUNC)
+ static inline int
+@@ -837,6 +961,8 @@
+   return __gthread_mutex_destroy (__mutex);
+ }
+ 
++#endif /* _GTHREAD_EMULATE_RECURSIVE_MUTEX */
++
+ #ifdef _GTHREAD_USE_COND_INIT_FUNC
+ static inline void
+ __gthread_cond_init_function (__gthread_cond_t *__cond)
+@@ -875,7 +1001,20 @@
+ __gthread_cond_wait_recursive (__gthread_cond_t *__cond,
+ 			       __gthread_recursive_mutex_t *__mutex)
+ {
++#ifdef _GTHREAD_EMULATE_RECURSIVE_MUTEX
++  unsigned long __depth = __mutex->depth;
++  pthread_t __self = __mutex->owner;
++  int __r;
++
++  __mutex->owner = (pthread_t) 0;
++  __mutex->depth = 0;
++  __r = __gthread_cond_wait (__cond, &__mutex->actual);
++  __mutex->owner = __self;
++  __mutex->depth = __depth;
++  return __r;
++#else
+   return __gthread_cond_wait (__cond, __mutex);
++#endif
+ }
+ 
+ static inline int
+--- a/libgcc/config/sparc/sol2-unwind.h
++++ b/libgcc/config/sparc/sol2-unwind.h
+@@ -29,6 +29,11 @@
+ #include <sys/frame.h>
+ #include <sys/stack.h>
+ 
++#ifndef STACK_BIAS
++/* Solaris 2.6 is 32-bit only, and its <sys/stack.h> has no STACK_BIAS.  */
++#define STACK_BIAS 0
++#endif
++
+ #ifdef __arch64__
+ 
+ #define IS_SIGHANDLER sparc64_is_sighandler
+--- a/libstdc++-v3/config/os/solaris/solaris2.10/ctype_configure_char.cc
++++ b/libstdc++-v3/config/os/solaris/solaris2.10/ctype_configure_char.cc
+@@ -37,6 +37,8 @@
+ _GLIBCXX_BEGIN_NAMESPACE_VERSION
+ 
+ // Information as gleaned from /usr/include/ctype.h
++// (Solaris 2.6 declares __trans_upper and __trans_lower as long *, the same
++// size as int on SPARC, hence the casts.)
+   
+   const ctype_base::mask* 
+   ctype<char>::classic_table() throw()
+@@ -45,7 +47,7 @@
+   ctype<char>::ctype(__c_locale, const mask* __table, bool __del, 
+ 		     size_t __refs)
+   : facet(__refs), _M_del(__table != 0 && __del), 
+-  _M_toupper(__trans_upper), _M_tolower(__trans_lower),
++  _M_toupper((__to_type) __trans_upper), _M_tolower((__to_type) __trans_lower),
+   _M_table(__table ? __table : classic_table()) 
+   { 
+     memset(_M_widen, 0, sizeof(_M_widen));
+@@ -56,7 +58,7 @@
+ 
+   ctype<char>::ctype(const mask* __table, bool __del, size_t __refs)
+   : facet(__refs), _M_del(__table != 0 && __del), 
+-  _M_toupper(__trans_upper), _M_tolower(__trans_lower),
++  _M_toupper((__to_type) __trans_upper), _M_tolower((__to_type) __trans_lower),
+   _M_table(__table ? __table : classic_table()) 
+   { 
+     memset(_M_widen, 0, sizeof(_M_widen));
