@@ -1,0 +1,42 @@
+From: Hans Christian Winther-Sorensen <hc@wsh.no>
+Subject: [PATCH] fbdev: ffb: give the size of the frame buffer
+
+ffb_init_fix() sets no smem_start and no smem_len, so the frame
+buffer's fb_info says it is 0 bytes long. fb_io_read() and
+fb_io_write() (read() and write() on /dev/fb0, through screen_base,
+the card's 24-bit view) then refuse every access: write() returns
+-EFBIG. The driver's mmap() doesn't use them: it maps the card's
+views by its own table, which X's sunffb knows.
+
+Give the 24-bit view's address and the size of a screen at the
+card's line length. Then write() draws. mmap() is unchanged: a
+program that maps /dev/fb0 at offset 0 still gets the driver's 8-bit
+view of the red channel there.
+
+Seen under QEMU's sun4u with wsh-pve's Creator3D model (-vga ffb):
+wisp's fbtest (row writes to /dev/fb0) printed drawn=0 without this
+change and draws its colour bars with it. fb_io_write() stores a byte
+at a time (sbus_memcpy_toio()), which the model takes since wsh-pve's
+pve-qemu patch wsh/0600.
+
+Debian 12's installer shows the same size of 0: its bterm (bogl) maps
+smem_len bytes of /dev/fb0 after putting the console into graphics
+mode, and on the card the screen stays black; with
+debian-installer/framebuffer=false the installer runs on fbcon there.
+---
+ drivers/video/fbdev/ffb.c | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+--- a/drivers/video/fbdev/ffb.c
++++ b/drivers/video/fbdev/ffb.c
+@@ -903,6 +903,10 @@
+ 	/* Framebuffer length is the same regardless of resolution. */
+ 	info->fix.line_length = 8192;
+ 
++	/* read() and write() go through screen_base, the 24-bit view. */
++	info->fix.smem_start = par->physbase + FFB_DFB24_POFF;
++	info->fix.smem_len = info->fix.line_length * info->var.yres;
++
+ 	info->fix.accel = FB_ACCEL_SUN_CREATOR;
+ }
+ 

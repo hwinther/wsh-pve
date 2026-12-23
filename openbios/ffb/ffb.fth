@@ -191,6 +191,23 @@ d# 8192 encode-int " linebytes" property
    loop  2drop
 ;
 
+\ ---- the colour map -------------------------------------------------------
+
+\ IEEE 1275's colour map methods of a display. The console draws in 24-bit
+\ colour and the card's colour tables are for X, so the entries are only
+\ kept for color@; GRUB sets its 16 text colours with color! and reported
+\ each as "call-method color! failed" without it.
+d# 256 4 * buffer: ffb-cmap
+external
+: color!  ( r g b c# -- )
+   >r  rot 10 lshift  rot 8 lshift or or  r> ff and 4 * ffb-cmap + l!
+;
+: color@  ( c# -- r g b )
+   ff and 4 * ffb-cmap + l@
+   dup 10 rshift ff and  over 8 rshift ff and  rot ff and
+;
+headerless
+
 \ ---- install -------------------------------------------------------------
 
 -1 value fb

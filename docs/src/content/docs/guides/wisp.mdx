@@ -253,10 +253,21 @@ for the `kb_ps2` child, and Linux's `i8042-sparcio` driver needs both IRQs, so i
 `-ENODEV`. Its `kernel-fb` has a virtio keyboard driver instead, and QEMU gets
 `-device virtio-keyboard-pci`, as on virt.
 
+sun4u's `kernel-fb` also drives the Creator3D in the UPA slot (`-vga ffb`) with Linux's fbdev
+`ffb` driver, whose console the card's FBC draws (rectangle fills and its FONT register). There
+the keyboard and mouse are the Sun ones on two su ports of the EBus, as on an Ultra 10 with the card
+(`-machine sun-keyboard=on`, Linux's `sunkbd` and `sermouse` on `sunsu`'s serio ports). `fbtest`
+needs wisp's Linux patch for the driver's frame buffer size (`linux-patches/0002`) and pve-qemu
+`wsh/0416` (a byte at a time through the card's 24-bit view); `framebuffer.py` skips the `ffb`
+display on a QEMU without 0416. fbDOOM maps `/dev/fb0`, where Linux's `ffb` puts its 8-bit view
+of the red channel, so it stays on the standard VGA. Details: `e2e/wisp/README.md`, "The
+Creator3D".
+
 | Architecture (machine) | Display | `kernel-t2` | `kernel-fb` | Increase | Verified screendump |
 | --- | --- | ---: | ---: | ---: | --- |
 | sparc32 (SS-5) | cg3 and tcx | 3,315,656 bytes | 3,397,612 bytes | 81,956 bytes | 1024x768, 8 bpp, both passed |
 | sparc64 (sun4u) | std | 4,125,576 bytes | 4,654,240 bytes | 528,664 bytes | 1280x800, 32 bpp, passed |
+| sparc64 (sun4u) | ffb (Creator3D) | | the same kernel (4,698,720 bytes with `FB_FFB`, 2026-12-23) | | 1152x900, 32 bpp, passed |
 | x86_64 (pc) | std | 1,836,032 bytes | 2,016,256 bytes | 180,224 bytes | 1280x800, 32 bpp, passed |
 
 `framebuffer.py` checks the colour bars and the Mandelbrot image pixel by pixel from QEMU

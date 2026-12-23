@@ -70,10 +70,10 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index bc240a0..c29a02a 100644
+index bc240a0..df0176f 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
-@@ -73,3 +73,340 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
+@@ -73,3 +73,342 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
  pve/0060-PVE-backup-vma-reader-fix-verbose-restore-of-disks-b.patch
  pve/0061-PVE-backup-vma-reader-keep-vmstate-data-at-its-offse.patch
  pve/0062-PVE-backup-pbs-process-chunks-in-parallel.patch
@@ -414,6 +414,8 @@ index bc240a0..c29a02a 100644
 +wsh/0413-tests-qtest-test-the-CS4231-s-mixer-loopback-and-mix.patch
 +wsh/0414-hw-audio-sun-dbri-the-CS4215-s-monitor-path.patch
 +wsh/0415-tests-qtest-test-the-DBRI-codec-s-monitor-path.patch
++wsh/0416-hw-display-ffb-a-byte-or-halfword-through-dfb24.patch
++wsh/0417-tests-qtest-test-dfb24-a-byte-at-a-time-on-the-FFB.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -103629,3 +103631,155 @@ index 0000000..c11ad76
 + 
 +     qtest_add_data_func("/sun4m/dbri/registers/ss20", &ss20, test_registers);
 +     qtest_add_data_func("/sun4m/dbri/registers/lx", &lx, test_registers);
+diff --git a/debian/patches/wsh/0416-hw-display-ffb-a-byte-or-halfword-through-dfb24.patch b/debian/patches/wsh/0416-hw-display-ffb-a-byte-or-halfword-through-dfb24.patch
+new file mode 100644
+index 0000000..31bb571
+--- /dev/null
++++ b/debian/patches/wsh/0416-hw-display-ffb-a-byte-or-halfword-through-dfb24.patch
+@@ -0,0 +1,71 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] hw/display/ffb: a byte or halfword through dfb24
++
++dfb24, the 24-bit view of buffer A (a 32-bit word a pixel, its X byte
++left alone), took only whole words: a byte or halfword was an invalid
++access, a bus error for the guest. Linux's ffb driver reads and writes
++the view a byte at a time in read() and write() on /dev/fb0
++(fb_io_write() through sbus_memcpy_toio()), and the store that faults
++is taken again and again: the kernel hangs in the first write().
++
++Take any size, as the UPA bus's byte mask allows: a byte or halfword
++reaches only the bytes of the pixel it addresses, and the X byte still
++stays as it is (reads give it as 0). Whole words are unchanged.
++
++Seen with wisp's framebuffer kernel (Linux 7.3's ffb, with the frame
++buffer's size set so that write() reaches the view): fbtest hung in its
++first row with "data write access error at physical 000001fc02000000,
++1 bytes" logged over and over; with this change it draws.
++---
++ hw/display/ffb.c | 20 +++++++++++++++-----
++ 1 file changed, 15 insertions(+), 5 deletions(-)
++
++diff --git a/hw/display/ffb.c b/hw/display/ffb.c
++index 3f41412..4c79778 100644
++--- a/hw/display/ffb.c
+++++ b/hw/display/ffb.c
++@@ -2211,11 +2211,19 @@ static const MemoryRegionOps ffb_sfb8_ops = {
++     .impl = { .min_access_size = 1, .max_access_size = 4 },
++ };
++ 
++-/* dfb24: the colour bytes of 32 bit pixels; the X byte is left alone */
+++/*
+++ * dfb24: the colour bytes of 32 bit pixels; the X byte is left alone. A
+++ * byte or halfword reaches only the bytes of the pixel it addresses, as
+++ * the UPA bus's byte mask does: Linux's ffb driver goes through this view
+++ * a byte at a time in read() and write() on /dev/fb0 (fb_io_write() and
+++ * sbus_memcpy_toio()).
+++ */
++ static uint64_t ffb_dfb24_read(void *opaque, hwaddr addr, unsigned size)
++ {
++     FFBState *s = opaque;
++-    uint32_t val = ffb_get(s, addr / 4) & 0x00ffffff;
+++    int shift = (4 - (addr & 3) - size) * 8;
+++    uint32_t val = ((ffb_get(s, addr / 4) & 0x00ffffff) >> shift) &
+++                   MAKE_64BIT_MASK(0, size * 8);
++ 
++     trace_ffb_view_read("dfb24", addr, size, val);
++     return val;
++@@ -2225,8 +2233,10 @@ static void ffb_dfb24_write(void *opaque, hwaddr addr, uint64_t val,
++                             unsigned size)
++ {
++     FFBState *s = opaque;
+++    int shift = (4 - (addr & 3) - size) * 8;
+++    uint32_t mask = MAKE_64BIT_MASK(shift, size * 8) & 0x00ffffff;
++     uint32_t old = ffb_get(s, addr / 4);
++-    uint32_t new = (old & 0xff000000) | (val & 0x00ffffff);
+++    uint32_t new = (old & ~mask) | ((val << shift) & mask);
++ 
++     trace_ffb_view_write("dfb24", addr, size, val);
++     if (new != old) {
++@@ -2239,8 +2249,8 @@ static const MemoryRegionOps ffb_dfb24_ops = {
++     .read = ffb_dfb24_read,
++     .write = ffb_dfb24_write,
++     .endianness = DEVICE_BIG_ENDIAN,
++-    .valid = { .min_access_size = 4, .max_access_size = 8 },
++-    .impl = { .min_access_size = 4, .max_access_size = 4 },
+++    .valid = { .min_access_size = 1, .max_access_size = 8 },
+++    .impl = { .min_access_size = 1, .max_access_size = 4 },
++ };
++ 
++ /*
+diff --git a/debian/patches/wsh/0417-tests-qtest-test-dfb24-a-byte-at-a-time-on-the-FFB.patch b/debian/patches/wsh/0417-tests-qtest-test-dfb24-a-byte-at-a-time-on-the-FFB.patch
+new file mode 100644
+index 0000000..dd3888b
+--- /dev/null
++++ b/debian/patches/wsh/0417-tests-qtest-test-dfb24-a-byte-at-a-time-on-the-FFB.patch
+@@ -0,0 +1,69 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test dfb24 a byte at a time on the FFB
++
++sun4u-ffb-test case dfb24-bytes: bytes and halfwords written through
++dfb24 change only their own bytes of the pixel and never its X byte,
++and read back as they were written (the X byte as 0). 38 cases in all;
++dfb24-bytes fails without the previous patch.
++---
++ tests/qtest/sun4u-ffb-test.c | 33 ++++++++++++++++++++++++++++++++-
++ 1 file changed, 32 insertions(+), 1 deletion(-)
++
++diff --git a/tests/qtest/sun4u-ffb-test.c b/tests/qtest/sun4u-ffb-test.c
++index 44479f1..85308a2 100644
++--- a/tests/qtest/sun4u-ffb-test.c
+++++ b/tests/qtest/sun4u-ffb-test.c
++@@ -4,7 +4,7 @@
++  * The DAC's indirect registers (device ID, auto-increment, the window
++  * lookup transfer), the board's strapping bits, the FBC's FIFO status and
++  * its operations (rectangle fill and invert, VSCROLL, the FONT register),
++- * the frame buffer views (dfb8 byte lanes, dfb24, dfb32) and alpha
+++ * the views (dfb8 byte lanes, dfb24 by bytes too, dfb32) and alpha
++  * blending through sfb32, read back through dfb32; what Solaris's Xsun
++  * draws with: FASTFILL, the area pattern, lines, dots and polygons, the
++  * PPC and FBC fields a write leaves alone, the window ID planes; what
++@@ -288,6 +288,36 @@ static void test_views(void)
++     qtest_quit(qts);
++ }
++ 
+++/*
+++ * dfb24 a byte and a halfword at a time, as Linux's write() on /dev/fb0
+++ * goes through it: each reaches only its own bytes, never the X byte
+++ */
+++static void test_dfb24_bytes(void)
+++{
+++    QTestState *qts = start();
+++    uint64_t a = DFB24 + (5 * 2048 + 9) * 4;
+++
+++    set_pix(qts, 9, 5, 0x5a000000);
+++    qtest_writeb(qts, a + 1, 0x11);
+++    qtest_writeb(qts, a + 3, 0x33);
+++    g_assert_cmphex(pix(qts, 9, 5), ==, 0x5a110033);
+++    qtest_writeb(qts, a + 2, 0x22);
+++    qtest_writeb(qts, a, 0xff);
+++    g_assert_cmphex(pix(qts, 9, 5), ==, 0x5a112233);
+++    qtest_writew(qts, a, 0xffab);
+++    g_assert_cmphex(pix(qts, 9, 5), ==, 0x5aab2233);
+++    qtest_writew(qts, a + 2, 0xcdef);
+++    g_assert_cmphex(pix(qts, 9, 5), ==, 0x5aabcdef);
+++    g_assert_cmphex(qtest_readb(qts, a), ==, 0);
+++    g_assert_cmphex(qtest_readb(qts, a + 1), ==, 0xab);
+++    g_assert_cmphex(qtest_readb(qts, a + 3), ==, 0xef);
+++    g_assert_cmphex(qtest_readw(qts, a + 2), ==, 0xcdef);
+++    g_assert_cmphex(qtest_readl(qts, a), ==, 0x00abcdef);
+++    /* the next pixel is untouched */
+++    g_assert_cmphex(pix(qts, 10, 5), ==, 0);
+++    qtest_quit(qts);
+++}
+++
++ /* sfb32 with blending and a constant colour: the word's top byte is alpha */
++ static void test_blend(void)
++ {
++@@ -1641,6 +1671,7 @@ int main(int argc, char **argv)
++     qtest_add_func("/sun4u/ffb/fill", test_fill);
++     qtest_add_func("/sun4u/ffb/vscroll", test_vscroll);
++     qtest_add_func("/sun4u/ffb/font", test_font);
+++    qtest_add_func("/sun4u/ffb/dfb24-bytes", test_dfb24_bytes);
++     qtest_add_func("/sun4u/ffb/views", test_views);
++     qtest_add_func("/sun4u/ffb/blend", test_blend);
++     qtest_add_func("/sun4u/ffb/fastfill", test_fastfill);
