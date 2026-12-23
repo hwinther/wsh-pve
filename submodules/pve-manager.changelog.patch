@@ -1,8 +1,15 @@
 diff --git a/debian/changelog b/debian/changelog
-index 8040ad36..9d8cf610 100644
+index 8040ad36..f36d79c7 100644
 --- a/debian/changelog
 +++ b/debian/changelog
-@@ -1,10 +1,137 @@
+@@ -1,10 +1,144 @@
++pve-manager (9.3.1+wsh20) trixie; urgency=medium
++
++  * fix(sun4v-ldom): hide and refuse what the logical domain lacks
++    (#828)
++
++ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Wed, 23 Dec 2026 00:35:03 +0000
++
 +pve-manager (9.3.1+wsh19) trixie; urgency=medium
 +
 +  * feat(pve-manager): create and edit sun4v-ldom VMs in the web UI
