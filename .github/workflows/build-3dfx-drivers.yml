@@ -50,6 +50,8 @@ jobs:
         with:
           token: ${{ secrets.WORKFLOW_TOKEN }}
           fetch-depth: 0
+          # nothing here pushes; the submodules and the main fetch in the release step are public
+          persist-credentials: false
 
       - name: Fix .gitmodules for CI
         run: sed -i -e 's|git@github.com:|https://github.com/|' .gitmodules

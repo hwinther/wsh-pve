@@ -205,6 +205,60 @@ install DVD. A CD changed while the VM runs takes effect at its next start (a vi
 removable medium). Measurements and the machine's details: `submodules/SPARC.md`, "sparc64:
 sun4v-ldom".
 
+#### What applies to a logical domain
+
+Every hardware and option choice of the web UI, checked against the machine (2026-12-22: `qm set`,
+`qm showcmd` and starts on a test node). **Works**: offered and passed on. **Hidden**: the web UI
+leaves it out for a `sun4v-ldom` VM. **Refused**: qemu-server refuses it on create, `qm set` and
+start, with a message naming what the machine has instead. **No effect**: accepted, but nothing
+reaches the guest.
+
+| Choice | Result | Why |
+| --- | --- | --- |
+| Memory | works, up to 4096 MB | more stops Solaris early |
+| Ballooning (minimum memory, shares) | hidden; `balloon` other than 0 refused | no balloon device |
+| Allow KSM | works | host side |
+| Memory hotplug | refused (`hotplug: memory`) | QEMU would add PC DIMMs |
+| Processors (sockets × cores) | works, up to 4 | the most measured |
+| CPU type, CPU flags, vCPUs | disabled; `cpu`, `vcpus` refused | the UltraSPARC T1 only, all CPUs start |
+| NUMA | hidden; `numa`, `numaN` refused | QEMU: "NUMA is not supported by this machine-type" |
+| CPU hotplug | refused (`hotplug: cpu`) | qemu-server can't plug a SPARC CPU |
+| CPU limit, units, affinity | works | host side |
+| Display | `Serial terminal 0` or none; others refused | no framebuffer, the hypervisor console |
+| Machine | `sun4v-ldom` only; a change to or from sun4u refused | their disks, NICs, displays, firmware and CPUs differ: create a new VM |
+| BIOS | the sun4v OpenBIOS only | |
+| SCSI controller | hidden (ignored) | `scsiN` are virtual disks, no controller |
+| Hard disk / CD-ROM bus | SCSI only, `scsi0`-`scsi15`; IDE, SATA, VirtIO refused | virtual disks, `scsiN` = the guest's disk N |
+| Disk cache, async IO, read-only, backup, replication, bandwidth limits | works | host side (the block layer) |
+| Discard, IO thread, SSD emulation | hidden (no effect) | not passed to, or not used by, the virtual disk |
+| CD-ROM: ISO image | works; a change while running takes effect at the next start | a virtual disk has no removable medium |
+| CD-ROM: the host's drive | starts, untried with a disc | |
+| EFI disk, TPM state, floppy | hidden; refused | no UEFI, no TPM, no floppy controller |
+| Serial port | `serial0` only (socket or a host device); `serial1`-`3` refused | one console |
+| Parallel port, watchdog | refused (not in the web UI) | no ISA or PCI bus |
+| Audio device | hidden; refused | no sound |
+| Network device | model `vnet` only, at most 4 | virtual network devices |
+| NIC bridge, VLAN tag, firewall, rate limit, disconnect | works | host side |
+| NIC MTU | works, 1500-9000 (or 1, the bridge's); other values refused | QEMU's `sun4v-vnet` takes 1500-9000 |
+| NIC multiqueue | hidden (no effect) | |
+| USB device, PCI device, VirtIO RNG, Virtiofs | hidden; refused (also `ivshmem`) | no PCI or USB bus |
+| CloudInit drive | hidden; refused | not tried; Solaris has no cloud-init |
+| Options → Name, Start at boot, Start/Shutdown order, OS type, Protection, Hookscript | works | host side |
+| Options → Freeze CPU at startup | works | `-S` |
+| Options → Boot Order | hidden (no effect) | the firmware boots `disk`; `boot cdrom` at `0 >` |
+| Options → Use tablet for pointer, KVM hardware virtualization, SMBIOS, Spice enhancements | hidden (no effect) | no USB, TCG only, no SMBIOS, no SPICE |
+| Options → Hotplug | hidden while unset; `cpu`, `memory` refused | nothing is hot-pluggable on SPARC: changes wait for the next start |
+| Options → ACPI support | hidden while unset; off refused | the machine has no ACPI property |
+| Options → Use local time for RTC, RTC start date | hidden while unset; refused when set | the time of day is the host's clock (UTC) |
+| Options → QEMU Guest Agent | hidden while unset (every SPARC machine); refused | no agent |
+| Options → AMD SEV, Intel TDX | hidden while unset; refused | x86 only |
+| Options → VM State storage | hidden | no saved state |
+| Snapshot | works without RAM ("Include RAM" hidden); with RAM refused | the machine can't save its state |
+| Hibernate | hidden; refused | the same |
+| Pause / resume | works | |
+| Backup (snapshot and stop mode) and restore | works | |
+| Migration | live refused (the migration dialog lists the machine as a local resource); offline not tried, nothing in it is machine-specific | no saved state |
+
 ## Recommended hardware layout
 
 - **Machine** — `SS-5`, `SS-10` or `SS-20` for sparc (the LX and SS-600MP are for their own guests, above), `sun4u` for sparc64 (see [Machine](/reference/machine/)). With packages up to 11.1.3-2+wsh7, Solaris on `SS-5` runs most user programs 4-10 times slower than on `SS-20` (or `SS-10`); packages with the SS-5 TLB fix (pve-qemu patch 0017) run them equally fast on all three, existing SS-5 installs included. An `SS-20` needs its own install on that machine type.

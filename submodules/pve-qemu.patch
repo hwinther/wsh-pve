@@ -70,10 +70,10 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index bc240a0..185bec9 100644
+index bc240a0..83e00d4 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
-@@ -73,3 +73,330 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
+@@ -73,3 +73,332 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
  pve/0060-PVE-backup-vma-reader-fix-verbose-restore-of-disks-b.patch
  pve/0061-PVE-backup-vma-reader-keep-vmstate-data-at-its-offse.patch
  pve/0062-PVE-backup-pbs-process-chunks-in-parallel.patch
@@ -394,16 +394,18 @@ index bc240a0..185bec9 100644
 +wsh/0393-tests-qtest-test-the-DBRI-s-ISDN-line-from-the-excha.patch
 +wsh/0394-chardev-don-t-log-bytes-a-backend-refused-with-EAGAI.patch
 +wsh/0395-tests-qtest-test-a-serial-logfile-with-a-stalled-soc.patch
-+wsh/0520-chardev-socket-let-the-guest-s-dtr-and-dcd-control-t.patch
-+wsh/0521-chardev-socket-modemctl-wait-a-peer-that-waits-while.patch
-+wsh/0522-tests-qtest-test-a-socket-chardev-with-modemctl-on.patch
-+wsh/0523-chardev-add-bbs-a-command-line-for-the-guest-on-a-se.patch
-+wsh/0524-chardev-bbs-rts-cts-and-xon-xoff-flow-control.patch
-+wsh/0525-chardev-bbs-let-xmodem-receivers-flush-before-the-ne.patch
-+wsh/0526-chardev-bbs-skip-before-a-command-at-the-prompt.patch
-+wsh/0527-chardev-bbs-escape-ato-and-the-common-hayes-commands.patch
-+wsh/0528-chardev-bbs-baud-on-sends-at-the-guest-s-line-speed.patch
-+wsh/0529-tests-qtest-test-the-bbs-chardev-with-Proxmox-VE-s-o.patch
++wsh/0396-audio-dbus-send-a-new-listener-the-streams-volume.patch
++wsh/0397-tests-qtest-test-the-volume-a-new-D-Bus-audio-listen.patch
++wsh/0398-chardev-socket-let-the-guest-s-dtr-and-dcd-control-t.patch
++wsh/0399-chardev-socket-modemctl-wait-a-peer-that-waits-while.patch
++wsh/0400-tests-qtest-test-a-socket-chardev-with-modemctl-on.patch
++wsh/0401-chardev-add-bbs-a-command-line-for-the-guest-on-a-se.patch
++wsh/0402-chardev-bbs-rts-cts-and-xon-xoff-flow-control.patch
++wsh/0403-chardev-bbs-let-xmodem-receivers-flush-before-the-ne.patch
++wsh/0404-chardev-bbs-skip-before-a-command-at-the-prompt.patch
++wsh/0405-chardev-bbs-escape-ato-and-the-common-hayes-commands.patch
++wsh/0406-chardev-bbs-baud-on-sends-at-the-guest-s-line-speed.patch
++wsh/0407-tests-qtest-test-the-bbs-chardev-with-Proxmox-VE-s-o.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -92462,11 +92464,284 @@ index 0000000..5982740
 ++    qtest_add_func("/serial/chardev-log/no-doubles", test_log_no_doubles);
 ++    return g_test_run();
 ++}
-diff --git a/debian/patches/wsh/0520-chardev-socket-let-the-guest-s-dtr-and-dcd-control-t.patch b/debian/patches/wsh/0520-chardev-socket-let-the-guest-s-dtr-and-dcd-control-t.patch
+diff --git a/debian/patches/wsh/0396-audio-dbus-send-a-new-listener-the-streams-volume.patch b/debian/patches/wsh/0396-audio-dbus-send-a-new-listener-the-streams-volume.patch
+new file mode 100644
+index 0000000..bc36dff
+--- /dev/null
++++ b/debian/patches/wsh/0396-audio-dbus-send-a-new-listener-the-streams-volume.patch
+@@ -0,0 +1,38 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] audio/dbus: send a new listener the streams' volume
++
++A client that registers an audio listener gets Init and SetEnabled for
++each stream that exists, but not the stream's volume: SetVolume goes
++only to the listeners registered when the guest sets it.  A listener
++that registers later plays the stream at full volume and unmuted until
++the guest changes the volume again, so two listeners on one VM can
++disagree, one silent (the guest muted its codec) and one loud.
++
++Send SetVolume after SetEnabled when the backend has the stream's
++volume, for playback and recording streams.
++
++Forwarded: no
++---
++ audio/dbusaudio.c | 2 ++
++ 1 file changed, 2 insertions(+)
++
++diff --git a/audio/dbusaudio.c b/audio/dbusaudio.c
++index e9bdf6a..5f3ef11 100644
++--- a/audio/dbusaudio.c
+++++ b/audio/dbusaudio.c
++@@ -600,6 +600,7 @@ dbus_audio_register_listener(AudioMixengBackend *s,
++             qemu_dbus_display1_audio_out_listener_call_set_enabled(
++                 l, (uintptr_t)hw, vo->enabled,
++                 G_DBUS_CALL_FLAGS_NONE, -1, NULL, NULL, NULL);
+++            dbus_volume_out_listener(hw, l);
++         }
++     } else {
++         HWVoiceIn *hw;
++@@ -614,6 +615,7 @@ dbus_audio_register_listener(AudioMixengBackend *s,
++             qemu_dbus_display1_audio_in_listener_call_set_enabled(
++                 l, (uintptr_t)hw, vo->enabled,
++                 G_DBUS_CALL_FLAGS_NONE, -1, NULL, NULL, NULL);
+++            dbus_volume_in_listener(hw, l);
++         }
++     }
++ 
+diff --git a/debian/patches/wsh/0397-tests-qtest-test-the-volume-a-new-D-Bus-audio-listen.patch b/debian/patches/wsh/0397-tests-qtest-test-the-volume-a-new-D-Bus-audio-listen.patch
+new file mode 100644
+index 0000000..3496e70
+--- /dev/null
++++ b/debian/patches/wsh/0397-tests-qtest-test-the-volume-a-new-D-Bus-audio-listen.patch
+@@ -0,0 +1,223 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test the volume a new D-Bus audio listener gets
++
++/dbus-display/audio/volume starts a pc machine with an AC97 on the
++D-Bus audio backend; AC97's reset mutes the master volume.  The test
++then registers an audio output listener peer to peer and has to get
++Init and a SetVolume with mute for the stream.
++
++Without the previous patch no SetVolume comes and the test fails after
++10 seconds; with it the test passes.
++
++Forwarded: no
++---
++ tests/qtest/dbus-display-test.c | 189 ++++++++++++++++++++++++++++++++
++ 1 file changed, 189 insertions(+)
++
++diff --git a/tests/qtest/dbus-display-test.c b/tests/qtest/dbus-display-test.c
++index 07bc535..5633bab 100644
++--- a/tests/qtest/dbus-display-test.c
+++++ b/tests/qtest/dbus-display-test.c
++@@ -488,6 +488,189 @@ test_dbus_display_hotplug(void)
++     qtest_quit(qts);
++ }
++ 
+++#ifndef WIN32
+++typedef struct TestDBusAudioOut {
+++    GMainLoop *loop;
+++    int fd;
+++    GDBusConnection *listener_conn;
+++    QemuDBusDisplay1AudioOutListener *iface;
+++    bool init;
+++    bool volume;
+++    bool mute;
+++} TestDBusAudioOut;
+++
+++static gboolean
+++audio_out_handle_init(QemuDBusDisplay1AudioOutListener *object,
+++                      GDBusMethodInvocation *invocation,
+++                      guint64 id, guchar bits, gboolean is_signed,
+++                      gboolean is_float, guint freq, guchar nchannels,
+++                      guint bytes_per_frame, guint bytes_per_second,
+++                      gboolean be, TestDBusAudioOut *test)
+++{
+++    test->init = true;
+++    qemu_dbus_display1_audio_out_listener_complete_init(object, invocation);
+++    return DBUS_METHOD_INVOCATION_HANDLED;
+++}
+++
+++static gboolean
+++audio_out_handle_set_enabled(QemuDBusDisplay1AudioOutListener *object,
+++                             GDBusMethodInvocation *invocation,
+++                             guint64 id, gboolean enabled,
+++                             TestDBusAudioOut *test)
+++{
+++    qemu_dbus_display1_audio_out_listener_complete_set_enabled(object,
+++                                                               invocation);
+++    return DBUS_METHOD_INVOCATION_HANDLED;
+++}
+++
+++static gboolean
+++audio_out_handle_set_volume(QemuDBusDisplay1AudioOutListener *object,
+++                            GDBusMethodInvocation *invocation,
+++                            guint64 id, gboolean mute, GVariant *volume,
+++                            TestDBusAudioOut *test)
+++{
+++    test->volume = true;
+++    test->mute = mute;
+++    qemu_dbus_display1_audio_out_listener_complete_set_volume(object,
+++                                                              invocation);
+++    g_main_loop_quit(test->loop);
+++    return DBUS_METHOD_INVOCATION_HANDLED;
+++}
+++
+++static gboolean
+++audio_out_handle_write(QemuDBusDisplay1AudioOutListener *object,
+++                       GDBusMethodInvocation *invocation,
+++                       guint64 id, GVariant *data, TestDBusAudioOut *test)
+++{
+++    qemu_dbus_display1_audio_out_listener_complete_write(object, invocation);
+++    return DBUS_METHOD_INVOCATION_HANDLED;
+++}
+++
+++/*
+++ * QEMU sets up its end of the listener's connection before it answers
+++ * RegisterOutListener and reads the listener's properties on it: connect
+++ * and export the listener on a thread while the main loop waits for the
+++ * answer.  The listener's calls are dispatched in the main loop.
+++ */
+++static gpointer
+++audio_out_listener_thread(gpointer data)
+++{
+++    TestDBusAudioOut *test = data;
+++    g_autoptr(GError) err = NULL;
+++
+++    test->listener_conn = test_dbus_p2p_from_fd(test->fd);
+++    g_dbus_interface_skeleton_export(G_DBUS_INTERFACE_SKELETON(test->iface),
+++                                     test->listener_conn,
+++                                     "/org/qemu/Display1/AudioOutListener",
+++                                     &err);
+++    g_assert_no_error(err);
+++    g_dbus_connection_start_message_processing(test->listener_conn);
+++    return NULL;
+++}
+++
+++static void
+++audio_out_registered(GObject *source_object, GAsyncResult *res,
+++                     gpointer user_data)
+++{
+++    g_autoptr(GError) err = NULL;
+++
+++    qemu_dbus_display1_audio_call_register_out_listener_finish(
+++        QEMU_DBUS_DISPLAY1_AUDIO(source_object), NULL, res, &err);
+++    g_assert_no_error(err);
+++}
+++
+++static gboolean
+++audio_out_timeout(gpointer data)
+++{
+++    TestDBusAudioOut *test = data;
+++
+++    g_main_loop_quit(test->loop);
+++    return G_SOURCE_REMOVE;
+++}
+++
+++/*
+++ * A listener that registers after the guest set the playback volume gets
+++ * it with the stream: AC97's reset mutes the master volume, so a listener
+++ * that registers then must hear SetVolume with mute.
+++ */
+++static void
+++test_dbus_display_audio_volume(void)
+++{
+++    g_autoptr(GError) err = NULL;
+++    g_autoptr(GDBusConnection) conn = NULL;
+++    g_autoptr(QemuDBusDisplay1AudioProxy) audio = NULL;
+++    g_autoptr(GUnixFDList) fd_list = NULL;
+++    g_autoptr(GMainLoop) loop = NULL;
+++    TestDBusAudioOut test = { 0 };
+++    QTestState *qts = NULL;
+++    GThread *thread;
+++    int pair[2];
+++    int idx;
+++    guint timeout;
+++
+++    test_setup_args(&qts, &conn,
+++                    "-display dbus,p2p=yes,audiodev=snd0 "
+++                    "-audiodev dbus,id=snd0 -device AC97,audiodev=snd0 "
+++                    "-name dbus-test");
+++
+++    audio = QEMU_DBUS_DISPLAY1_AUDIO_PROXY(
+++        qemu_dbus_display1_audio_proxy_new_sync(
+++            conn,
+++            G_DBUS_PROXY_FLAGS_NONE,
+++            NULL,
+++            DBUS_DISPLAY1_ROOT "/Audio",
+++            NULL,
+++            &err));
+++    g_assert_no_error(err);
+++
+++    g_assert_cmpint(qemu_socketpair(AF_UNIX, SOCK_STREAM, 0, pair), ==, 0);
+++    fd_list = g_unix_fd_list_new();
+++    idx = g_unix_fd_list_append(fd_list, pair[1], NULL);
+++    close(pair[1]);
+++
+++    test.loop = loop = g_main_loop_new(NULL, FALSE);
+++    test.fd = pair[0];
+++    test.iface = QEMU_DBUS_DISPLAY1_AUDIO_OUT_LISTENER(
+++        qemu_dbus_display1_audio_out_listener_skeleton_new());
+++    g_object_connect(test.iface,
+++                     "signal::handle-init", audio_out_handle_init, &test,
+++                     "signal::handle-set-enabled",
+++                     audio_out_handle_set_enabled, &test,
+++                     "signal::handle-set-volume",
+++                     audio_out_handle_set_volume, &test,
+++                     "signal::handle-write", audio_out_handle_write, &test,
+++                     NULL);
+++    thread = g_thread_new(NULL, audio_out_listener_thread, &test);
+++
+++    qemu_dbus_display1_audio_call_register_out_listener(
+++        QEMU_DBUS_DISPLAY1_AUDIO(audio),
+++        g_variant_new_handle(idx),
+++        G_DBUS_CALL_FLAGS_NONE,
+++        -1,
+++        fd_list,
+++        NULL,
+++        audio_out_registered,
+++        NULL);
+++
+++    timeout = g_timeout_add_seconds(10, audio_out_timeout, &test);
+++    g_main_loop_run(loop);
+++    if (test.volume) {
+++        g_source_remove(timeout);
+++    }
+++    g_thread_join(thread);
+++
+++    g_assert_true(test.init);
+++    g_assert_true(test.volume);
+++    g_assert_true(test.mute);
+++
+++    g_dbus_interface_skeleton_unexport(G_DBUS_INTERFACE_SKELETON(test.iface));
+++    g_clear_object(&test.iface);
+++    g_clear_object(&test.listener_conn);
+++    g_clear_object(&conn);
+++    qtest_quit(qts);
+++}
+++#endif
+++
++ int
++ main(int argc, char **argv)
++ {
++@@ -501,6 +684,12 @@ main(int argc, char **argv)
++                         test_dbus_display_console);
++     qtest_add_func("/dbus-display/refresh-ms", test_dbus_display_refresh_ms);
++     qtest_add_func("/dbus-display/keyboard", test_dbus_display_keyboard);
+++#ifndef WIN32
+++    if (qtest_has_device("AC97")) {
+++        qtest_add_func("/dbus-display/audio/volume",
+++                       test_dbus_display_audio_volume);
+++    }
+++#endif
++     if (qtest_has_machine("q35") && qtest_has_device("bochs-display")) {
++         qtest_add_func("/dbus-display/hotplug", test_dbus_display_hotplug);
++     }
+diff --git a/debian/patches/wsh/0398-chardev-socket-let-the-guest-s-dtr-and-dcd-control-t.patch b/debian/patches/wsh/0398-chardev-socket-let-the-guest-s-dtr-and-dcd-control-t.patch
 new file mode 100644
 index 0000000..df4c9b4
 --- /dev/null
-+++ b/debian/patches/wsh/0520-chardev-socket-let-the-guest-s-dtr-and-dcd-control-t.patch
++++ b/debian/patches/wsh/0398-chardev-socket-let-the-guest-s-dtr-and-dcd-control-t.patch
 @@ -0,0 +1,214 @@
 +From: "Darrin M. Gorski" <darrin@gorski.net>
 +Subject: [PATCH] chardev/socket: let the guest's dtr and dcd control the
@@ -92682,11 +92957,11 @@ index 0000000..df4c9b4
 +     ``reconnect-ms`` sets the timeout for reconnecting on non-server
 +     sockets when the remote end goes away. qemu will delay this many
 +     milliseconds and then attempt to reconnect. Zero disables reconnecting,
-diff --git a/debian/patches/wsh/0521-chardev-socket-modemctl-wait-a-peer-that-waits-while.patch b/debian/patches/wsh/0521-chardev-socket-modemctl-wait-a-peer-that-waits-while.patch
+diff --git a/debian/patches/wsh/0399-chardev-socket-modemctl-wait-a-peer-that-waits-while.patch b/debian/patches/wsh/0399-chardev-socket-modemctl-wait-a-peer-that-waits-while.patch
 new file mode 100644
 index 0000000..71701c3
 --- /dev/null
-+++ b/debian/patches/wsh/0521-chardev-socket-modemctl-wait-a-peer-that-waits-while.patch
++++ b/debian/patches/wsh/0399-chardev-socket-modemctl-wait-a-peer-that-waits-while.patch
 @@ -0,0 +1,176 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] chardev/socket: modemctl-wait, a peer that waits while DTR is
@@ -92864,11 +93139,11 @@ index 0000000..71701c3
 +     ``reconnect-ms`` sets the timeout for reconnecting on non-server
 +     sockets when the remote end goes away. qemu will delay this many
 +     milliseconds and then attempt to reconnect. Zero disables reconnecting,
-diff --git a/debian/patches/wsh/0522-tests-qtest-test-a-socket-chardev-with-modemctl-on.patch b/debian/patches/wsh/0522-tests-qtest-test-a-socket-chardev-with-modemctl-on.patch
+diff --git a/debian/patches/wsh/0400-tests-qtest-test-a-socket-chardev-with-modemctl-on.patch b/debian/patches/wsh/0400-tests-qtest-test-a-socket-chardev-with-modemctl-on.patch
 new file mode 100644
 index 0000000..6a87a0b
 --- /dev/null
-+++ b/debian/patches/wsh/0522-tests-qtest-test-a-socket-chardev-with-modemctl-on.patch
++++ b/debian/patches/wsh/0400-tests-qtest-test-a-socket-chardev-with-modemctl-on.patch
 @@ -0,0 +1,319 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] tests/qtest: test a socket chardev with modemctl=on
@@ -93189,11 +93464,11 @@ index 0000000..6a87a0b
 ++                   test_wait_needs_modemctl);
 ++    return g_test_run();
 ++}
-diff --git a/debian/patches/wsh/0523-chardev-add-bbs-a-command-line-for-the-guest-on-a-se.patch b/debian/patches/wsh/0523-chardev-add-bbs-a-command-line-for-the-guest-on-a-se.patch
+diff --git a/debian/patches/wsh/0401-chardev-add-bbs-a-command-line-for-the-guest-on-a-se.patch b/debian/patches/wsh/0401-chardev-add-bbs-a-command-line-for-the-guest-on-a-se.patch
 new file mode 100644
 index 0000000..cb657fe
 --- /dev/null
-+++ b/debian/patches/wsh/0523-chardev-add-bbs-a-command-line-for-the-guest-on-a-se.patch
++++ b/debian/patches/wsh/0401-chardev-add-bbs-a-command-line-for-the-guest-on-a-se.patch
 @@ -0,0 +1,4924 @@
 +From: Antoni Sawicki <as@tenoware.com>
 +Subject: [PATCH] chardev: add bbs, a command line for the guest on a serial
@@ -98119,11 +98394,11 @@ index 0000000..cb657fe
 + ERST
 + 
 + DEF("parallel", HAS_ARG, QEMU_OPTION_parallel, \
-diff --git a/debian/patches/wsh/0524-chardev-bbs-rts-cts-and-xon-xoff-flow-control.patch b/debian/patches/wsh/0524-chardev-bbs-rts-cts-and-xon-xoff-flow-control.patch
+diff --git a/debian/patches/wsh/0402-chardev-bbs-rts-cts-and-xon-xoff-flow-control.patch b/debian/patches/wsh/0402-chardev-bbs-rts-cts-and-xon-xoff-flow-control.patch
 new file mode 100644
 index 0000000..30755b3
 --- /dev/null
-+++ b/debian/patches/wsh/0524-chardev-bbs-rts-cts-and-xon-xoff-flow-control.patch
++++ b/debian/patches/wsh/0402-chardev-bbs-rts-cts-and-xon-xoff-flow-control.patch
 @@ -0,0 +1,670 @@
 +From: Antoni Sawicki <as@tenoware.com>
 +Subject: [PATCH] chardev/bbs: rts/cts and xon/xoff flow control
@@ -98795,11 +99070,11 @@ index 0000000..30755b3
 + ``-chardev file,id=id,path=path[,input-path=input-path]``
 +     Log all traffic received from the guest to a file.
 + 
-diff --git a/debian/patches/wsh/0525-chardev-bbs-let-xmodem-receivers-flush-before-the-ne.patch b/debian/patches/wsh/0525-chardev-bbs-let-xmodem-receivers-flush-before-the-ne.patch
+diff --git a/debian/patches/wsh/0403-chardev-bbs-let-xmodem-receivers-flush-before-the-ne.patch b/debian/patches/wsh/0403-chardev-bbs-let-xmodem-receivers-flush-before-the-ne.patch
 new file mode 100644
 index 0000000..aace23f
 --- /dev/null
-+++ b/debian/patches/wsh/0525-chardev-bbs-let-xmodem-receivers-flush-before-the-ne.patch
++++ b/debian/patches/wsh/0403-chardev-bbs-let-xmodem-receivers-flush-before-the-ne.patch
 @@ -0,0 +1,58 @@
 +From: Antoni Sawicki <as@tenoware.com>
 +Subject: [PATCH] chardev/bbs: let xmodem receivers flush before the next block
@@ -98859,11 +99134,11 @@ index 0000000..aace23f
 +                 return 0;
 +             }
 +             if (c == NAK) {
-diff --git a/debian/patches/wsh/0526-chardev-bbs-skip-before-a-command-at-the-prompt.patch b/debian/patches/wsh/0526-chardev-bbs-skip-before-a-command-at-the-prompt.patch
+diff --git a/debian/patches/wsh/0404-chardev-bbs-skip-before-a-command-at-the-prompt.patch b/debian/patches/wsh/0404-chardev-bbs-skip-before-a-command-at-the-prompt.patch
 new file mode 100644
 index 0000000..b64e823
 --- /dev/null
-+++ b/debian/patches/wsh/0526-chardev-bbs-skip-before-a-command-at-the-prompt.patch
++++ b/debian/patches/wsh/0404-chardev-bbs-skip-before-a-command-at-the-prompt.patch
 @@ -0,0 +1,36 @@
 +From: Antoni Sawicki <as@tenoware.com>
 +Subject: [PATCH] chardev/bbs: skip +++ before a command at the prompt
@@ -98901,11 +99176,11 @@ index 0000000..b64e823
 +     if (!line[0]) {
 +         if (!b->greeted) {
 +             bbs_greet(b);
-diff --git a/debian/patches/wsh/0527-chardev-bbs-escape-ato-and-the-common-hayes-commands.patch b/debian/patches/wsh/0527-chardev-bbs-escape-ato-and-the-common-hayes-commands.patch
+diff --git a/debian/patches/wsh/0405-chardev-bbs-escape-ato-and-the-common-hayes-commands.patch b/debian/patches/wsh/0405-chardev-bbs-escape-ato-and-the-common-hayes-commands.patch
 new file mode 100644
 index 0000000..d040dae
 --- /dev/null
-+++ b/debian/patches/wsh/0527-chardev-bbs-escape-ato-and-the-common-hayes-commands.patch
++++ b/debian/patches/wsh/0405-chardev-bbs-escape-ato-and-the-common-hayes-commands.patch
 @@ -0,0 +1,1245 @@
 +From: Antoni Sawicki <as@tenoware.com>
 +Subject: [PATCH] chardev/bbs: +++ escape, ato and the common hayes commands
@@ -100152,11 +100427,11 @@ index 0000000..d040dae
 +     Without ``dir`` there are no file transfers. ``net=off`` turns off
 +     telnet and ssh. ``ssh-keys=on`` lets ssh log in with the host
 +     user's keys and ssh agent, and use their ssh configuration and
-diff --git a/debian/patches/wsh/0528-chardev-bbs-baud-on-sends-at-the-guest-s-line-speed.patch b/debian/patches/wsh/0528-chardev-bbs-baud-on-sends-at-the-guest-s-line-speed.patch
+diff --git a/debian/patches/wsh/0406-chardev-bbs-baud-on-sends-at-the-guest-s-line-speed.patch b/debian/patches/wsh/0406-chardev-bbs-baud-on-sends-at-the-guest-s-line-speed.patch
 new file mode 100644
 index 0000000..9f8ea3b
 --- /dev/null
-+++ b/debian/patches/wsh/0528-chardev-bbs-baud-on-sends-at-the-guest-s-line-speed.patch
++++ b/debian/patches/wsh/0406-chardev-bbs-baud-on-sends-at-the-guest-s-line-speed.patch
 @@ -0,0 +1,233 @@
 +From: Antoni Sawicki <as@tenoware.com>
 +Subject: [PATCH] chardev/bbs: baud=on sends at the guest's line speed
@@ -100391,11 +100666,11 @@ index 0000000..9f8ea3b
 + ``-chardev file,id=id,path=path[,input-path=input-path]``
 +     Log all traffic received from the guest to a file.
 + 
-diff --git a/debian/patches/wsh/0529-tests-qtest-test-the-bbs-chardev-with-Proxmox-VE-s-o.patch b/debian/patches/wsh/0529-tests-qtest-test-the-bbs-chardev-with-Proxmox-VE-s-o.patch
+diff --git a/debian/patches/wsh/0407-tests-qtest-test-the-bbs-chardev-with-Proxmox-VE-s-o.patch b/debian/patches/wsh/0407-tests-qtest-test-the-bbs-chardev-with-Proxmox-VE-s-o.patch
 new file mode 100644
 index 0000000..b6b96ec
 --- /dev/null
-+++ b/debian/patches/wsh/0529-tests-qtest-test-the-bbs-chardev-with-Proxmox-VE-s-o.patch
++++ b/debian/patches/wsh/0407-tests-qtest-test-the-bbs-chardev-with-Proxmox-VE-s-o.patch
 @@ -0,0 +1,165 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] tests/qtest: test the bbs chardev with Proxmox VE's options
