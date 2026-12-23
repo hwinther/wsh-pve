@@ -91,7 +91,15 @@ hangup_node() {
 	return 0
 }
 fwd() { att cat "/proc/sys/net/ipv4/conf/$1/forwarding" 2> /dev/null; }
-arp_answer() { ip netns exec "$NS" busybox arping -c 2 -w 3 -I rntestv1 "$1" 2> /dev/null | grep -q 'reply from'; }
+# whether the guest's ARP request for an address gets the gateway's MAC (proxy ARP): a fresh
+# neighbour entry from one ping (it resolves even when the ping itself gets no answer)
+arp_answer() {
+	local mac
+	mac=$(att cat /sys/class/net/retro/address)
+	ip -n "$NS" neigh flush dev rntestv1
+	ip netns exec "$NS" ping -c 1 -W 2 "$1" > /dev/null 2>&1
+	ip -n "$NS" neigh show "$1" dev rntestv1 | grep -q "lladdr ${mac:-none}"
+}
 trap cleanup EXIT
 
 [ "$(id -u)" = 0 ] || { echo "needs root" >&2; exit 2; }
@@ -267,7 +275,7 @@ if dial_node; then ok "the node's pppd is connected ($call_if, $call_addr)"; els
 gw_call_if=$(att sh -c "ip -o -4 addr show | awk '/ peer ${call_addr:-none}\\// { print \$2; exit }'")
 expect "forwarding is off: retro side $(fwd retro), the call's interface $(fwd "${gw_call_if:-none}"), uplink $(fwd uplink)" \
 	test "$(fwd retro)$(fwd "${gw_call_if:-none}")$(fwd uplink)" = 000
-expect "the gateway does not answer ARP for the call's address" sh -c "! ip netns exec $NS busybox arping -c 2 -w 3 -I rntestv1 ${call_addr:-10.0.99.200} 2>/dev/null | grep -q 'reply from'"
+if arp_answer "${call_addr:-10.0.99.200}"; then nok "the gateway does not answer ARP for the call's address"; else ok "the gateway does not answer ARP for the call's address"; fi
 expect "the guest does not reach the dial-up call" sh -c "! ip netns exec $NS ping -c 1 -W 2 ${call_addr:-10.0.99.200} > /dev/null 2>&1"
 expect "the dial-up call reaches the gateway only, not the guest" sh -c "ping -c 1 -W 2 $ADDR > /dev/null && ! ping -c 1 -W 2 10.0.99.50 > /dev/null 2>&1"
 hangup_node
