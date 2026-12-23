@@ -46,9 +46,10 @@ look comes from colour alone:
 - 8-bit safe: all colours are `glColor3ub`, and the scene reads with few
   shades. A 5x7 pixel font drawn as quads (runs merged) for the HUD.
 
-Screenshots (640x480, llvmpipe, from `scripts/shots.sh`):
+`scripts/shots.sh` renders the reference pictures (640x480, llvmpipe):
 `shots/spire-day.png`, `shots/spire-night.png` (five sockets lit),
-`shots/cave.png`, `shots/overview-dusk.png`.
+`shots/cave.png`, `shots/overview-dusk.png`; the CI workflow keeps them as
+an artifact.
 
 ## Blocks
 
@@ -117,7 +118,7 @@ Dependencies: libc, libm, GL 1.1, and the platform layer.
 | `src/render.c` | OpenGL 1.1 renderer, HUD, font |
 | `src/game.c` | game loop, input, HUD, headless shot and bench modes |
 | `src/plat.h` | the platform interface |
-| `src/plat_x11.c` | X11/GLX + OSS sound (Linux); the base of the Solaris layer |
+| `src/plat_x11.c` | X11/GLX; OSS sound on Linux, `/dev/audio` and `gethrtime` on Solaris |
 | `src/plat_osmesa.c` | headless OSMesa |
 | `tests/test.c` | unit tests |
 
@@ -151,7 +152,7 @@ Dependencies: libc, libm, GL 1.1, and the platform layer.
 - **Incremental rebuilds**: an edit marks its chunk and the neighbours it
   touches dirty; the loop rebuilds at most `-m` (1) dirty chunks a frame,
   nearest first. Chunks come into range the same way.
-- **Frame loop**: like Tidal Lock: a frame cap (`-r`, 20), and once a
+- **Frame loop**: as in the Tidal Lock demo: a frame cap (`-r`, 20), and once a
   second the frame rate and the share of time spent working decide the
   view distance: below 90 % of the cap with over 60 % load lowers it, four
   calm seconds under 45 % load raise it again (to `-v`, 3). `-s` / F shows
