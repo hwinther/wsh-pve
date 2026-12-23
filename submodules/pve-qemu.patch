@@ -92733,12 +92733,13 @@ index 0000000..3496e70
 +     }
 diff --git a/debian/patches/wsh/0590-hw-audio-cs4231-the-output-mixer-the-digital-loopbac.patch b/debian/patches/wsh/0590-hw-audio-cs4231-the-output-mixer-the-digital-loopbac.patch
 new file mode 100644
-index 0000000..8c2b965
+index 0000000..52c2b2d
 --- /dev/null
 +++ b/debian/patches/wsh/0590-hw-audio-cs4231-the-output-mixer-the-digital-loopbac.patch
-@@ -0,0 +1,807 @@
+@@ -0,0 +1,815 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] hw/audio/cs4231: the output mixer, the digital loopback and the mixed record source
++
 +
 +The codec's internal paths were not modelled: the fourth record source
 +(I0/I1 bits 7-6 = 3, the post-mixed DAC output) recorded the audiodev's
@@ -92769,16 +92770,18 @@ index 0000000..8c2b965
 +mixer runs on one clock, the playback timeline. Each audio callback
 +mixes the frames due since the last one by QEMU_CLOCK_VIRTUAL: the FIFO's
 +samples whose time has come (silence before the first and after the
-+last), the input voice's next frames from a ring that is read at each
-+callback (silence for what it lacks, frames beyond 50 ms dropped), and
-+the ADC's samples. Capture then takes the ADC's frames from a second
++last), as many of the input voice's frames (a backend with more keeps
++them in QEMU's input buffer, one with less gives silence for the rest),
++and the ADC's samples. Capture then takes the ADC's frames from a second
 +ring, each in its place on the mixer's timeline, so recording and
 +playback cannot drift apart and a late capture tick loses nothing; it
-+records silence only for frames the mixer skipped or when the mixer is
-+more than two capture ticks behind. Latency: the input reaches the
-+output when the backend's input is ready (up to 50 ms), the mixed
-+output reaches capture within an audio timer period plus a capture tick
-+(10 ms each by default). Under qtest it all runs on the virtual clock.
++records silence only for frames the mixer skipped or once the mixer
++has made nothing for a second. The mixer runs as fast as the backend
++takes its output, a capture that starts while it runs starts at the
++frame due then. Latency: the input reaches the output when the backend
++delivers it, held back at most by the audiodev's input buffer; the
++mixed output reaches capture after the backend's output buffer and a
++capture tick. Under qtest it all runs on the virtual clock.
 +
 +New trace events: cs4231_mix (the codec mixes its output, or stops),
 +cs4231_mixer_input (AUX1 or LINE written), cs4231_loopback (I13
@@ -92790,7 +92793,7 @@ index 0000000..8c2b965
 +diff --git a/hw/audio/cs4231-codec.c b/hw/audio/cs4231-codec.c
 +--- a/hw/audio/cs4231-codec.c
 ++++ b/hw/audio/cs4231-codec.c
-+@@ -51,9 +51,46 @@
++@@ -51,9 +51,49 @@
 +  * 0 to 22.5 dB in 1.5 dB steps, and with the microphone chosen as the
 +  * source, MGE adds 20 dB. Every recorded sample goes through it and is
 +  * clipped to 16 bits before it is encoded. The machine has one audiodev
@@ -92823,24 +92826,27 @@ index 0000000..8c2b965
 ++ * come (silence before the first and after the last), the input voice's
 ++ * next frames, the ADC's frame (from its source, the mixed source being
 ++ * the mixer's previous frame, one sample of loopback delay as on the
-++ * chip), the loopback and the analog inputs. The input voice is read into
-++ * a ring at each callback and taken frame for frame; a voice that is
-++ * short records silence at the end of the callback's frames, and what it
-++ * has beyond 50 ms is dropped, so the input path's latency is what the
-++ * backend's input lags behind its output, at most 50 ms. While capture
+++ * chip), the loopback and the analog inputs. Each callback reads from the
+++ * input voice the frames it mixes and no more: a backend that has more
+++ * keeps them in QEMU's input buffer (as long as the audiodev's input
+++ * buffer, which then holds the input back), one that is short gives
+++ * silence for the rest. The input path's latency is therefore what the
+++ * backend's input lags behind its output, bounded by that buffer; the
+++ * ring never holds more than 50 ms (more would be dropped). While capture
 ++ * runs the ADC's frames go into a second ring that the capture clock
 ++ * takes them from, each frame in its place on the mixer's timeline, so
 ++ * capture neither drifts from playback nor loses frames to a late tick;
 ++ * it records silence only for frames the mixer skipped, or when the mixer
-++ * is more than two ticks (CS4231_CAP_TICK_NS) behind. Recording the
-++ * mixed output thus lags what is played by up to one audio timer period
-++ * plus a tick. When the mixer starts, the ADC's first mixed-source sample
+++ * has made nothing for a second (it stopped). The mixer runs as fast as
+++ * the backend takes its output, so recording the mixed output lags what
+++ * is played by the backend's output buffer plus a capture tick. When the
+++ * mixer starts, the ADC's first mixed-source sample
 ++ * is silence (the frame before it ran). Under qtest everything runs on
 ++ * the virtual clock and is deterministic.
 +  *
 +  * The codec's own interrupt flags, INT in the status register and PI or
 +  * CI in I24, are set by the DMA engine with its interrupts, not by the
-+@@ -90,11 +127,22 @@
++@@ -90,11 +130,22 @@
 + #define CS_ESI_PUR  0x40    /* playback underrun (in CS_ESI) */
 + #define CS_LADC     0       /* left ADC input control */
 + #define CS_RADC     1       /* right ADC input control */
@@ -92864,7 +92870,7 @@ index 0000000..8c2b965
 + /* units a second: one sample of each channel, two for ADPCM */
 + static uint64_t cs_play_rate(CS4231Codec *c)
 + {
-+@@ -142,7 +190,7 @@
++@@ -142,7 +193,7 @@
 +     c->play_running = run;
 +     if (c->voice) {
 +         audio_be_set_active_out(c->audio_be, c->voice,
@@ -92873,7 +92879,7 @@ index 0000000..8c2b965
 +     }
 + }
 + 
-+@@ -322,11 +370,17 @@
++@@ -322,11 +373,17 @@
 +     if (c->play_running) {
 +         c->ops->play_feed(c->opaque, now);
 +     }
@@ -92893,7 +92899,7 @@ index 0000000..8c2b965
 +     }
 + }
 + 
-+@@ -348,7 +402,10 @@
++@@ -348,7 +405,10 @@
 + {
 +     uint8_t l = c->dregs[CS4231_LDAC], r = c->dregs[CS4231_RDAC];
 + 
@@ -92905,7 +92911,7 @@ index 0000000..8c2b965
 +         audio_be_set_volume_out_lr(c->audio_be, c->voice,
 +                                    (l & r & CS_DAC_MUTE) != 0,
 +                                    cs_dac_level(l), cs_dac_level(r));
-+@@ -372,6 +429,10 @@
++@@ -372,6 +432,10 @@
 +         /* what the FIFO holds is in the old layout */
 +         c->fifo_len = 0;
 +     }
@@ -92916,7 +92922,7 @@ index 0000000..8c2b965
 +     c->play_channels = as.nchannels;
 +     c->play_freq = as.freq;
 +     c->play_fmt = fmt;
-+@@ -379,9 +440,16 @@
++@@ -379,9 +443,16 @@
 +     if (!c->audio_be) {
 +         return;
 +     }
@@ -92933,7 +92939,7 @@ index 0000000..8c2b965
 + }
 + 
 + /* G.711 encoders, after Sun's public domain g711.c */
-+@@ -487,7 +555,7 @@
++@@ -487,7 +558,7 @@
 + 
 + static void cs_trace_input(CS4231Codec *c)
 + {
@@ -92942,7 +92948,7 @@ index 0000000..8c2b965
 +     uint8_t l = c->dregs[CS_LADC], r = c->dregs[CS_RADC];
 + 
 +     trace_cs4231_capture_input(src[CS_ADC_SRC(l)], l & CS_ADC_GAIN,
-+@@ -537,6 +605,401 @@
++@@ -537,6 +608,403 @@
 +     }
 + }
 + 
@@ -93062,13 +93068,14 @@ index 0000000..8c2b965
 ++    memmove(c->fifo, c->fifo + take * ch, c->fifo_len);
 ++}
 ++
-++/* Read what the input voice has into in_ring */
-++static void cs_in_fill(CS4231Codec *c)
+++/* Read from the input voice into in_ring until it holds want frames */
+++static void cs_in_fill(CS4231Codec *c, uint64_t want)
 ++{
-++    while (c->voice_in && c->in_len < CS4231_MIX_RING) {
+++    want = MIN(want, CS4231_MIX_RING);
+++    while (c->voice_in && c->in_len < want) {
 ++        size_t r = audio_be_read(c->audio_be, c->voice_in,
 ++                                 c->in_ring + 2 * c->in_len,
-++                                 (CS4231_MIX_RING - c->in_len) * 4);
+++                                 (want - c->in_len) * 4);
 ++        if (r < 4) {
 ++            break;
 ++        }
@@ -93154,7 +93161,7 @@ index 0000000..8c2b965
 ++        c->mix_frames += due - n;
 ++    }
 ++    cs_mix_settings(c, &m);
-++    cs_in_fill(c);
+++    cs_in_fill(c, n);
 ++    while (n) {
 ++        uint32_t k = MIN(n, CS4231_MIX_CHUNK);
 ++        int64_t at = c->mix_start + muldiv64(c->mix_frames,
@@ -93279,13 +93286,13 @@ index 0000000..8c2b965
 ++ * cap_idx up to the frame due now, as far as the mixer has made them.
 ++ * Each frame keeps its place on the mixer's timeline: what the ring lacks
 ++ * at the start (the mixer skipped it) records silence, and what capture
-++ * has already passed is dropped. When the mixer is more than two ticks
-++ * behind, capture records silence for the rest; see the top.
+++ * has already passed is dropped. Capture follows the mixer however far
+++ * the backend's buffer holds it back; only when the mixer has made
+++ * nothing for a second (it stopped) does capture record silence for
+++ * what is older; see the top.
 ++ */
 ++static void cs_cap_record_mix(CS4231Codec *c, int fmt, int channels)
 ++{
-++    uint32_t tick = muldiv64(CS4231_CAP_TICK_NS, c->play_freq,
-++                             NANOSECONDS_PER_SECOND);
 ++    uint32_t max = CS4231_CAP_BLOCK / (2 * channels);
 ++    uint64_t due = cs_mix_now(c), owed, lead = 0, got = 0, total, done;
 ++    int16_t pcm[512];
@@ -93300,7 +93307,8 @@ index 0000000..8c2b965
 ++        got = MIN(c->adc_len, owed - lead);
 ++        total = lead + got;
 ++    } else {
-++        total = owed > 2 * tick ? owed - 2 * tick : 0;
+++        /* the mixer has stopped: silence for what is a second old */
+++        total = owed > c->play_freq ? owed - c->play_freq : 0;
 ++        lead = total;
 ++    }
 ++    total = MIN(total, max);
@@ -93344,7 +93352,7 @@ index 0000000..8c2b965
 + /* The capture clock: record what is due, from the input voice or silence */
 + /* The input voice's samples for one tick, encoded into cap_block */
 + static void cs_cap_record(CS4231Codec *c)
-+@@ -551,6 +1014,11 @@
++@@ -551,6 +1019,11 @@
 +                    NANOSECONDS_PER_SECOND) - c->cap_frames;
 +     c->cap_len = 0;
 +     c->cap_done = 0;
@@ -93356,7 +93364,7 @@ index 0000000..8c2b965
 +     while (due) {
 +         uint32_t frames = MIN(due, ARRAY_SIZE(pcm) / channels);
 +         uint32_t frame = channels * 2, got = 0;
-+@@ -648,44 +1116,31 @@
++@@ -648,44 +1121,31 @@
 +         if (c->cap_running) {
 +             c->cap_running = false;
 +             timer_del(c->cap_timer);
@@ -93410,7 +93418,7 @@ index 0000000..8c2b965
 + }
 + 
 + void cs4231_codec_reset(CS4231Codec *c)
-+@@ -694,11 +1149,16 @@
++@@ -694,11 +1154,16 @@
 +     memset(c->dregs, 0, sizeof(c->dregs));
 +     c->dregs[12] = CS_CDC_VER;
 +     c->dregs[25] = CS_VER;
@@ -93427,7 +93435,7 @@ index 0000000..8c2b965
 +     c->in_failed = false;
 +     cs_play_setup(c);
 + }
-+@@ -752,6 +1212,30 @@
++@@ -752,6 +1217,30 @@
 +             if (val != old) {
 +                 cs_trace_input(c);
 +             }
@@ -93458,7 +93466,7 @@ index 0000000..8c2b965
 +             break;
 +         case CS4231_PFMT:
 +             c->dregs[rap] = val;
-+@@ -791,6 +1275,7 @@
++@@ -791,6 +1280,7 @@
 +     c->play_running = false;
 +     c->play_drain = 0;
 +     c->cap_running = false;
@@ -93466,7 +93474,7 @@ index 0000000..8c2b965
 +     /* it compares the layout with the defaults here and would empty it */
 +     cs_play_setup(c);
 +     c->fifo_len = fifo_len;
-+@@ -799,6 +1284,7 @@
++@@ -799,6 +1289,7 @@
 +         c->play_drain = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) +
 +                         CS4231_DRAIN_NS;
 +     }
@@ -94073,12 +94081,13 @@ index 0000000..e49be5c
 +     if (obp_file) {
 diff --git a/debian/patches/wsh/0592-hw-audio-sun-dbri-the-CS4215-s-monitor-path.patch b/debian/patches/wsh/0592-hw-audio-sun-dbri-the-CS4215-s-monitor-path.patch
 new file mode 100644
-index 0000000..e4f6229
+index 0000000..6b5ea00
 --- /dev/null
 +++ b/debian/patches/wsh/0592-hw-audio-sun-dbri-the-CS4215-s-monitor-path.patch
-@@ -0,0 +1,618 @@
+@@ -0,0 +1,643 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] hw/audio/sun-dbri: the CS4215's monitor path
++
 +
 +The high nibble of data slot 8 (MA) sets how much of the codec's input,
 +after the input select and gain, is mixed into what it plays: 0 to 84
@@ -94091,13 +94100,16 @@ index 0000000..e4f6229
 +samples at the codec's rate, on one clock. Each audio callback plays the
 +frames due since the last one by QEMU_CLOCK_VIRTUAL: the transmit pipe's
 +next frames (silence when it has none) plus the input's next frames at
-+the monitor's attenuation. The input voice is read into a ring at each
-+callback; what it lacks is silence, what it has beyond 50 ms is dropped,
-+so the monitor lags the input by what the backend's input lags its
-+output, at most 50 ms. Recording then takes the codec's samples from the
-+mixer, each in its place on the mixer's timeline, lagging it by up to
-+two recording ticks (10 ms each) before it records silence for what is
-+missing. With MA at 15 the chip plays and records as before.
++the monitor's attenuation. Each callback reads as many frames from the
++input voice as it mixes: a backend with more keeps them in QEMU's input
++buffer, one with less gives silence for the rest, so the monitor lags
++the input by what the backend's input lags its output, at most the
++audiodev's input buffer. Recording then takes the codec's samples from the
++mixer, each in its place on the mixer's timeline, as far behind as the
++backend's output buffer holds the mixer; it records silence only for
++frames the mixer skipped or once the mixer has made nothing for a
++second, and a recording that starts while the monitor is on starts at
++the mixer's frame due then. With MA at 15 the chip plays and records as before.
 +
 +A slot 8 that the driver doesn't send counts as muted; whether it was
 +sent is migrated in a new subsection, sun-DBRI/monitor, sent only when
@@ -94110,7 +94122,7 @@ index 0000000..e4f6229
 +diff --git a/hw/audio/sun-dbri.c b/hw/audio/sun-dbri.c
 +--- a/hw/audio/sun-dbri.c
 ++++ b/hw/audio/sun-dbri.c
-+@@ -45,6 +45,23 @@
++@@ -45,6 +45,26 @@
 +  * and Solaris choose the microphone by default, NetBSD the line input).
 +  * The "line-in" and "mic-in" properties unplug it from one of them, which
 +  * then records silence, as an input with nothing plugged in does.
@@ -94124,17 +94136,20 @@ index 0000000..e4f6229
 ++ * rate, on one clock: each audio callback plays the frames due since the
 ++ * last one by QEMU_CLOCK_VIRTUAL, the transmit pipe's next frames (silence
 ++ * when it has none) plus the input's next frames at the monitor's
-++ * attenuation. The input voice is read into a ring at each callback;
-++ * what it lacks is silence at the end, what it has beyond 50 ms is
-++ * dropped, so the monitor lags the input by what the backend's input lags
-++ * its output, at most 50 ms. Recording then takes the codec's samples
-++ * from the mixer, each in its place on the mixer's timeline, lagging it
-++ * by up to two of its ticks before it records silence for what is
-++ * missing. Under qtest it all runs on the virtual clock.
+++ * attenuation. Each callback reads from the input voice the frames it
+++ * mixes and no more: a backend that has more keeps them in QEMU's input
+++ * buffer, which then holds the input back, one that is short gives
+++ * silence for the rest. The monitor lags the input by what the backend's
+++ * input lags its output, bounded by the audiodev's input buffer (the ring
+++ * never holds more than 50 ms). Recording then takes the codec's samples
+++ * from the mixer, each in its place on the mixer's timeline, as far
+++ * behind as the backend's output buffer holds the mixer (it records
+++ * silence only for frames the mixer skipped, or once the mixer has made
+++ * nothing for a second). Under qtest it all runs on the virtual clock.
 +  *
 +  * Copyright (c) 2026
 +  *
-+@@ -236,6 +253,12 @@
++@@ -236,6 +256,12 @@
 + #define CS4215_GAIN_MASK 0x0f
 + #define CS4215_IS       (1 << 4) /* data slot 7: 1 microphone, 0 line */
 + #define CS4215_MLB      (1 << 4) /* control slot 1: no 20 dB mic boost */
@@ -94147,7 +94162,7 @@ index 0000000..e4f6229
 + 
 + /* Delay between a status change and the CPU seeing the interrupt */
 + #define DBRI_IRQ_DELAY_NS (20 * 1000)
-+@@ -351,6 +374,21 @@
++@@ -351,6 +377,21 @@
 +     uint32_t in_cfg;      /* codec settings the input voice uses */
 +     bool in_failed;       /* the backend has no input: record silence */
 +     int in_traced;        /* the input last traced (dbri_in_select) */
@@ -94169,7 +94184,7 @@ index 0000000..e4f6229
 + };
 + 
 + /* Frequencies by (crystal, divider) as programmed in control slots 2 and 3 */
-+@@ -1966,7 +2004,13 @@
++@@ -1966,7 +2007,13 @@
 +                 trace_sun_dbri_rec_gain(tx[6] & CS4215_GAIN_MASK,
 +                                         tx[7] & CS4215_GAIN_MASK);
 +             }
@@ -94183,7 +94198,15 @@ index 0000000..e4f6229
 +             trace_sun_dbri_data(s->data[0], s->data[1], s->data[2],
 +                                 s->data[3]);
 +             dbri_set_out_volume(s);
-+@@ -2073,45 +2117,87 @@
++@@ -2038,6 +2085,7 @@
++ }
++ 
++ static void dbri_out_callback(void *opaque, int avail);
+++static uint64_t dbri_mon_now(DBRIState *s);
++ 
++ static void dbri_close_in(DBRIState *s)
++ {
++@@ -2073,45 +2121,87 @@
 +     }
 + }
 + 
@@ -94283,7 +94306,7 @@ index 0000000..e4f6229
 +             trace_sun_dbri_rec_open(as.freq, as.nchannels,
 +                                     dbri_codec_format(s));
 +             s->voice_in = audio_be_open_in(s->audio_be, NULL, "dbri.in",
-+@@ -2123,18 +2209,270 @@
++@@ -2123,18 +2213,280 @@
 +         if (s->voice_in) {
 +             audio_be_set_active_in(s->audio_be, s->voice_in, true);
 +         }
@@ -94292,6 +94315,12 @@ index 0000000..e4f6229
 ++    }
 ++    if (rec) {
 +         if (!timer_pending(s->rec_timer)) {
+++            if (s->mon) {
+++                /* recording starts at the mixer's frame due now */
+++                s->rec_idx = dbri_mon_now(s);
+++                s->rec_lead = 0;
+++                s->adc_len = 0;
+++            }
 +             timer_mod(s->rec_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) +
 +                                     DBRI_REC_TICK_NS);
 +         }
@@ -94408,15 +94437,17 @@ index 0000000..e4f6229
 ++                    NANOSECONDS_PER_SECOND) : 0;
 ++}
 ++
-++/* Read what the input voice has into mon_in (two samples a frame) */
-++static void dbri_mon_in_fill(DBRIState *s)
+++/* Read from the input voice into mon_in (two samples a frame) until it
+++ * holds frames */
+++static void dbri_mon_in_fill(DBRIState *s, uint64_t frames)
 ++{
 ++    int nch = dbri_codec_stereo(s) ? 2 : 1;
 ++    int16_t tmp[DBRI_MON_CHUNK * 2];
 ++    uint32_t i;
 ++
-++    while (s->voice_in && s->in_len < DBRI_MON_RING) {
-++        uint32_t want = MIN(DBRI_MON_RING - s->in_len, DBRI_MON_CHUNK);
+++    frames = MIN(frames, DBRI_MON_RING);
+++    while (s->voice_in && s->in_len < frames) {
+++        uint32_t want = MIN(frames - s->in_len, DBRI_MON_CHUNK);
 ++        size_t r = audio_be_read(s->audio_be, s->voice_in, tmp,
 ++                                 want * nch * 2) / (nch * 2);
 ++
@@ -94470,7 +94501,7 @@ index 0000000..e4f6229
 ++        /* a second behind: the backend took nothing; go on from now */
 ++        s->mon_frames += due - n;
 ++    }
-++    dbri_mon_in_fill(s);
+++    dbri_mon_in_fill(s, n);
 ++    while (n) {
 ++        uint32_t k = MIN(n, DBRI_MON_CHUNK), got, i;
 ++        size_t w;
@@ -94525,13 +94556,14 @@ index 0000000..e4f6229
 ++ * Recording while the monitor mixes: the codec's samples from the
 ++ * mixer's frame rec_idx up to the frame due now, as far as the mixer has
 ++ * made them, each in its place on the mixer's timeline (silence where
-++ * the mixer skipped frames); when the mixer is two ticks behind,
-++ * silence for the rest. Sets rec_lead, the silent frames first; returns
-++ * the frames to record.
+++ * the mixer skipped frames), however far the backend's buffer holds the
+++ * mixer back; when the mixer has made nothing for a second (it stopped),
+++ * silence for what is older. Sets rec_lead, the silent frames first;
+++ * returns the frames to record.
 ++ */
 ++static uint32_t dbri_mon_rec_frames(DBRIState *s)
 ++{
-++    uint64_t tick = dbri_codec_rate(s) / 100;
+++    uint64_t rate = dbri_codec_rate(s);
 ++    uint64_t due = dbri_mon_now(s), owed, lead, got;
 ++
 ++    owed = due > s->rec_idx ? due - s->rec_idx : 0;
@@ -94542,7 +94574,8 @@ index 0000000..e4f6229
 ++        lead = MIN(s->adc_idx - s->rec_idx, owed);
 ++        got = MIN(s->adc_len, owed - lead);
 ++    } else {
-++        lead = owed > 2 * tick ? owed - 2 * tick : 0;
+++        /* the mixer has stopped: silence for what is a second old */
+++        lead = owed > rate ? owed - rate : 0;
 ++        got = 0;
 ++    }
 ++    lead = MIN(lead, DBRI_MON_RING);
@@ -94556,7 +94589,7 @@ index 0000000..e4f6229
 + static void dbri_out_fill(DBRIState *s, int avail)
 + {
 +     int fmt = dbri_codec_format(s);
-+@@ -2146,6 +2484,10 @@
++@@ -2146,6 +2498,10 @@
 +     int16_t conv[4096];
 +     int idle = 0;
 + 
@@ -94567,7 +94600,7 @@ index 0000000..e4f6229
 +     while (avail > 0 && dbri_codec_live(s) && dbri_data_mode(s)) {
 +         DBRIPipe *p = dbri_find_pipe(s, true);
 +         uint32_t w1, ba, n, remaining;
-+@@ -2257,6 +2599,40 @@
++@@ -2257,6 +2613,40 @@
 +     int nch = dbri_codec_stereo(s) ? 2 : 1;
 +     uint32_t got = 0, i;
 + 
@@ -94608,7 +94641,7 @@ index 0000000..e4f6229
 +     if (s->voice_in && s->audio_be) {
 +         if (companded) {
 +             int16_t pcm[512];
-+@@ -2304,6 +2680,9 @@
++@@ -2304,6 +2694,9 @@
 +         return;
 +     }
 +     budget = dbri_codec_rate(s) / 100 * dbri_bytes_per_frame(s);
@@ -94618,7 +94651,7 @@ index 0000000..e4f6229
 + 
 +     while (budget && descs--) {
 +         DBRIPipe *p = dbri_find_pipe(s, false);
-+@@ -2338,6 +2717,11 @@
++@@ -2338,6 +2731,11 @@
 +             p->pos = 0;
 +         }
 +     }
@@ -94630,7 +94663,7 @@ index 0000000..e4f6229
 +     timer_mod(s->rec_timer,
 +               qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + DBRI_REC_TICK_NS);
 + }
-+@@ -2549,6 +2933,9 @@
++@@ -2549,6 +2947,9 @@
 +     dbri_close_in(s);
 +     s->in_failed = false;
 +     s->in_traced = -1;
@@ -94640,7 +94673,7 @@ index 0000000..e4f6229
 +     s->reg0 = 0;
 +     s->reg1 = 0;
 +     s->reg2 = 0;
-+@@ -2721,6 +3108,7 @@
++@@ -2721,6 +3122,7 @@
 +     s->irq_level = false;
 +     qemu_set_irq(s->irq, 0);
 +     dbri_update_irq(s);
@@ -94648,7 +94681,7 @@ index 0000000..e4f6229
 +     dbri_audio_sync(s);
 +     return 0;
 + }
-+@@ -2854,6 +3242,24 @@
++@@ -2854,6 +3256,24 @@
 +     }
 + };
 + 
@@ -94673,7 +94706,7 @@ index 0000000..e4f6229
 + static const VMStateDescription vmstate_dbri = {
 +     .name = "sun-DBRI",
 +     .version_id = 1,
-+@@ -2880,6 +3286,7 @@
++@@ -2880,6 +3300,7 @@
 +         &vmstate_dbri_isdn,
 +         &vmstate_dbri_hdlc,
 +         &vmstate_dbri_bchan,
@@ -94697,12 +94730,13 @@ index 0000000..e4f6229
 + sun_dbri_cdp(uint32_t pipe, uint32_t desc, uint32_t last) "CDP pipe %u (current 0x%08x, last 0x%08x)"
 diff --git a/debian/patches/wsh/0593-tests-qtest-test-the-DBRI-codec-s-monitor-path.patch b/debian/patches/wsh/0593-tests-qtest-test-the-DBRI-codec-s-monitor-path.patch
 new file mode 100644
-index 0000000..15213ee
+index 0000000..f63a0fd
 --- /dev/null
 +++ b/debian/patches/wsh/0593-tests-qtest-test-the-DBRI-codec-s-monitor-path.patch
-@@ -0,0 +1,171 @@
+@@ -0,0 +1,246 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] tests/qtest: test the DBRI codec's monitor path
++
 +
 +sun4m-dbri-test gets monitor (SS-10 and SS-20): 100 ms of a steady u-law
 +value through a transmit pipe into a wav file, with MA at 3 and at 15
@@ -94711,17 +94745,23 @@ index 0000000..15213ee
 +file must hold every sample in place, either way; the wav backend has
 +no input, so the monitor adds silence.
 +
++monitor-record-late (SS-10 and SS-20) turns the monitor on first and
++gives the receive pipe its descriptor a second later: the 50 ms buffer
++must not be full after 30 ms and must be full of silence after 100 ms,
++recording from the frame due when it started rather than making up for
++the second before it (Solaris 8 sets the monitor before it records).
++
 +The record cases already send MA 0 in slot 8, so they now record
 +through the monitor's mixer and must still fill their buffers in time.
 +
-+Fails without the previous patch.
++Both fail without the previous patch.
 +
 +Forwarded: no (tests LEMU-origin code, not for QEMU)
 +---
 +diff --git a/tests/qtest/sun4m-dbri-test.c b/tests/qtest/sun4m-dbri-test.c
 +--- a/tests/qtest/sun4m-dbri-test.c
 ++++ b/tests/qtest/sun4m-dbri-test.c
-+@@ -35,12 +35,20 @@
++@@ -35,12 +35,23 @@
 +  * set in the control slots here), and, with the audiodev unplugged from
 +  * that input ("mic-in" or "line-in" off), that nothing is plugged in.
 +  *
@@ -94730,7 +94770,10 @@ index 0000000..15213ee
 ++ * high nibble of slot 8) at 3 (18 dB down) and at 15 (muted). The codec
 ++ * must take MA (its trace), mix its output itself while the monitor is
 ++ * on, and the wav file must hold every sample, in place, either way; the
-++ * machine's input is the wav backend's, which has none: silence.
+++ * machine's input is the wav backend's, which has none: silence. The
+++ * late record test turns the monitor on first and starts recording 1 s
+++ * later: the recording must start then, at the codec's rate, and not
+++ * make up for the second before it.
 ++ *
 +  * SPDX-License-Identifier: GPL-2.0-or-later
 +  */
@@ -94742,7 +94785,7 @@ index 0000000..15213ee
 + 
 + typedef struct {
 +     const char *machine;
-+@@ -471,6 +479,120 @@
++@@ -471,6 +482,181 @@
 +     g_free(t);
 + }
 + 
@@ -94860,15 +94903,80 @@ index 0000000..15213ee
 ++    unlink(wav);
 ++}
 ++
+++/*
+++ * The monitor on (MA 3 in slot 8) and no receive pipe for a second, then
+++ * pipe 4 gets its descriptor: 50 ms to fill at 8 kHz, not at once.
+++ */
+++static void test_monitor_record_late(const void *opaque)
+++{
+++    const DbriCase *c = opaque;
+++    QTestState *qts;
+++    const uint32_t queue[] = {
+++        CMD_IIQ, INTQ_DVMA,
+++        CMD_SDP | SDP_FIXED | SDP_TO_SER | 17,
+++        CMD_DTS | DTS_VO | DTS_INS | 17, 0,
+++        (32 << 24) | (c->codec_offset << 14),
+++        CMD_SSP | 17, 0x00008000,
+++        CMD_SDP | SDP_FIXED | SDP_TO_SER | 20,
+++        CMD_DTS | DTS_VO | DTS_INS | 20, 0,
+++        (32 << 24) | ((c->codec_offset + 32) << 14),
+++        CMD_SSP | 20, revbit32(0x00000c35),
+++        CMD_WAIT,
+++    };
+++    const uint32_t more[] = {
+++        CMD_SDP | SDP_PTR | 4, RD_DVMA,
+++        CMD_WAIT,
+++    };
+++    const uint32_t rd[] = {
+++        0, RD_DVMA + 0x100, 0, RD_BREADY | REC_BYTES,
+++    };
+++    uint8_t buf[REC_BYTES];
+++    int i;
+++
+++    qts = qtest_initf("-M %s -m 64 -nodefaults -audiodev none,id=snd0 "
+++                      "-machine audiodev=snd0", c->machine);
+++    qtest_writel(qts, IOMMU_BASE(c), IOPT_PA >> 4);
+++    qtest_writel(qts, IOMMU_CTRL(c), IOMMU_CTRL_64M_ENAB);
+++    map_page(qts, QUEUE_DVMA, QUEUE_PA);
+++    map_page(qts, INTQ_DVMA, INTQ_PA);
+++    map_page(qts, RD_DVMA, RD_PA);
+++    put_words(qts, QUEUE_PA, queue, ARRAY_SIZE(queue));
+++    put_words(qts, RD_PA, rd, ARRAY_SIZE(rd));
+++
+++    qtest_writel(qts, REG(c, 0), R0_CHI_ACTIVE);
+++    qtest_writel(qts, REG(c, 8), QUEUE_DVMA);
+++    qtest_writel(qts, REG(c, 2), R2_DATA_MODE);
+++    qtest_clock_step(qts, 1000 * 1000 * 1000);
+++
+++    /* the receive pipe, written over the WAIT */
+++    put_words(qts, QUEUE_PA + (ARRAY_SIZE(queue) - 1) * 4, more,
+++              ARRAY_SIZE(more));
+++    qtest_writel(qts, REG(c, 0), R0_CHI_ACTIVE | R0_PROGRAM);
+++    qtest_clock_step(qts, 30 * 1000 * 1000);
+++    g_assert_cmphex(qtest_readl(qts, RD_PA) & RD_FULL, ==, 0);
+++    qtest_clock_step(qts, 70 * 1000 * 1000);
+++    g_assert_cmphex(qtest_readl(qts, RD_PA), ==,
+++                    RD_FULL | RD_COMPLETE | (REC_BYTES << 16));
+++    qtest_memread(qts, RD_PA + 0x100, buf, sizeof(buf));
+++    for (i = 0; i < REC_BYTES; i++) {
+++        g_assert_cmphex(buf[i], ==, 0xff);
+++    }
+++    qtest_quit(qts);
+++}
+++
 + int main(int argc, char **argv)
 + {
 +     g_test_init(&argc, &argv, NULL);
-+@@ -491,6 +613,8 @@
++@@ -491,6 +677,12 @@
 +                         test_record_input);
 +     qtest_add_data_func("/sun4m/dbri/record-input/ss20", &ss20,
 +                         test_record_input);
 ++    qtest_add_data_func("/sun4m/dbri/monitor/ss10", &ss10, test_monitor);
 ++    qtest_add_data_func("/sun4m/dbri/monitor/ss20", &ss20, test_monitor);
+++    qtest_add_data_func("/sun4m/dbri/monitor-record-late/ss10", &ss10,
+++                        test_monitor_record_late);
+++    qtest_add_data_func("/sun4m/dbri/monitor-record-late/ss20", &ss20,
+++                        test_monitor_record_late);
 + 
 +     qtest_add_data_func("/sun4m/dbri/registers/ss20", &ss20, test_registers);
 +     qtest_add_data_func("/sun4m/dbri/registers/lx", &lx, test_registers);
