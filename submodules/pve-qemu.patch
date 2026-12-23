@@ -70,7 +70,7 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index bc240a0..20ef6dc 100644
+index bc240a0..839766f 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
 @@ -73,3 +73,344 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
@@ -416,8 +416,8 @@ index bc240a0..20ef6dc 100644
 +wsh/0415-tests-qtest-test-the-DBRI-codec-s-monitor-path.patch
 +wsh/0416-hw-display-ffb-a-byte-or-halfword-through-dfb24.patch
 +wsh/0417-tests-qtest-test-dfb24-a-byte-at-a-time-on-the-FFB.patch
-+wsh/0426-migration-ram-clear-the-dirty-pages-of-a-block-at-its-own.patch
-+wsh/0427-hw-pci-bridge-simba-keep-the-prefetchable-range-s-type-bits.patch
++wsh/0418-migration-ram-clear-the-dirty-pages-of-a-block-at-its-own.patch
++wsh/0419-hw-pci-bridge-simba-keep-the-prefetchable-range-s-type-bits.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -103785,11 +103785,11 @@ index a6b8745..6d61c97 100755
  	dh_gencontrol
  	dh_md5sums
  	dh_builddeb
-diff --git a/debian/patches/wsh/0426-migration-ram-clear-the-dirty-pages-of-a-block-at-its-own.patch b/debian/patches/wsh/0426-migration-ram-clear-the-dirty-pages-of-a-block-at-its-own.patch
+diff --git a/debian/patches/wsh/0418-migration-ram-clear-the-dirty-pages-of-a-block-at-its-own.patch b/debian/patches/wsh/0418-migration-ram-clear-the-dirty-pages-of-a-block-at-its-own.patch
 new file mode 100644
 index 0000000..715ebf9
 --- /dev/null
-+++ b/debian/patches/wsh/0426-migration-ram-clear-the-dirty-pages-of-a-block-at-its-own.patch
++++ b/debian/patches/wsh/0418-migration-ram-clear-the-dirty-pages-of-a-block-at-its-own.patch
 @@ -0,0 +1,38 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] migration/ram: clear the dirty pages of a block at its own
@@ -103829,11 +103829,11 @@ index 0000000..715ebf9
 +         }
 + 
 +         if (rb->clear_bmap) {
-diff --git a/debian/patches/wsh/0427-hw-pci-bridge-simba-keep-the-prefetchable-range-s-type-bits.patch b/debian/patches/wsh/0427-hw-pci-bridge-simba-keep-the-prefetchable-range-s-type-bits.patch
+diff --git a/debian/patches/wsh/0419-hw-pci-bridge-simba-keep-the-prefetchable-range-s-type-bits.patch b/debian/patches/wsh/0419-hw-pci-bridge-simba-keep-the-prefetchable-range-s-type-bits.patch
 new file mode 100644
 index 0000000..ccb1fdd
 --- /dev/null
-+++ b/debian/patches/wsh/0427-hw-pci-bridge-simba-keep-the-prefetchable-range-s-type-bits.patch
++++ b/debian/patches/wsh/0419-hw-pci-bridge-simba-keep-the-prefetchable-range-s-type-bits.patch
 @@ -0,0 +1,44 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] hw/pci-bridge/simba: keep the prefetchable range's type bits

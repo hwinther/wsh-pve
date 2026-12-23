@@ -101,9 +101,9 @@ sun4u VMs need it as well). The PC and Arm virt machines migrate as they are.
 
 Since sun4u sets up its PROM before its RAM (2026-12-17, OpenBoot's default), its RAM is not at
 QEMU's RAM address 0, and two more fixes were needed for its snapshots, both in PVE's sun4u VMs
-too: `wsh/0426`, in QEMU's migration code (TCG was told the pages of a block were clean at the
+too: `wsh/0418`, in QEMU's migration code (TCG was told the pages of a block were clean at the
 block's offset instead of its address, and the assertion that checks the range aborted QEMU at the
-first pass), and `wsh/0427`, in the simba PCI bridges (the APB maps cleared the read-only type
+first pass), and `wsh/0419`, in the simba PCI bridges (the APB maps cleared the read-only type
 bits of the prefetchable window, so the saved machine failed to load: `Bad config data: i=0x24`).
 
 **The serial console.** `/dev/wsh-serial` is a character device the page registers in
