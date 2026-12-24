@@ -70,7 +70,7 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index bc240a0..a874203 100644
+index bc240a0..5f806ba 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
 @@ -73,3 +73,353 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
@@ -426,7 +426,7 @@ index bc240a0..a874203 100644
 +wsh/0425-hw-display-ffb-window-IDs-through-the-WID-plane-mask.patch
 +wsh/0426-hw-audio-cs4231-ebus-play-a-buffer-loaded-after-an-u.patch
 +wsh/0427-tests-qtest-test-a-late-TC-answer-on-the-sun4u-CS423.patch
-+wsh/0436-tests-qtest-test-FONT-on-the-FFB-as-Linux-fbcon-draws-it.patch
++wsh/0428-tests-qtest-test-FONT-on-the-FFB-as-Linux-fbcon-draws-it.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -105340,11 +105340,11 @@ index 0000000..0a45b3e
 +     qtest_add_func("sun4u-cs4231/capture", test_capture);
 +     qtest_add_func("sun4u-cs4231/capture-gain", test_capture_gain);
 +     qtest_add_func("sun4u-cs4231/reset", test_reset);
-diff --git a/debian/patches/wsh/0436-tests-qtest-test-FONT-on-the-FFB-as-Linux-fbcon-draws-it.patch b/debian/patches/wsh/0436-tests-qtest-test-FONT-on-the-FFB-as-Linux-fbcon-draws-it.patch
+diff --git a/debian/patches/wsh/0428-tests-qtest-test-FONT-on-the-FFB-as-Linux-fbcon-draws-it.patch b/debian/patches/wsh/0428-tests-qtest-test-FONT-on-the-FFB-as-Linux-fbcon-draws-it.patch
 new file mode 100644
 index 0000000..0a20f3f
 --- /dev/null
-+++ b/debian/patches/wsh/0436-tests-qtest-test-FONT-on-the-FFB-as-Linux-fbcon-draws-it.patch
++++ b/debian/patches/wsh/0428-tests-qtest-test-FONT-on-the-FFB-as-Linux-fbcon-draws-it.patch
 @@ -0,0 +1,113 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] tests/qtest: test FONT on the FFB as Linux fbcon draws it
