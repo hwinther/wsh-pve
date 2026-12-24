@@ -331,8 +331,8 @@ maintains the patches.
 | `0426-hw-audio-cs4231-ebus-play-a-buffer-loaded-after-an-u` | On the Ultra 5/10's ebus engines a playback buffer loaded after the codec had played everything it had (a TC answered late, no next buffer loaded) waited for the next audio callback, and its TC came when it had played from there. Solaris 10's mixer, which then loads one 5.7 ms buffer per TC, locked at one buffer per 10 ms callback: 57% of the time with an even 100 Hz chop until the stream ended. Such a buffer now plays from its load, as on the real engine (it fetches as soon as it gets an address, the codec in underrun plays what arrives), and its TC is due when it has played; it is read from memory at the next callback or at that TC, not in the register write (NetBSD fills a block after loading its address). A TC that is due is raised before a playback register write is applied. Trace `cs4231_ebus_resume`; nothing new migrated ("Late TC answers on sun4u's CS4231") | ours, on our cs4231-ebus (0331) | not in QEMU (changes our own device) |
 | `0427-tests-qtest-test-a-late-TC-answer-on-the-sun4u-CS423` | `sun4u-cs4231-test` case `late-tc`: after one TC answered 12 ms late, one 5 ms buffer loaded 1 ms after each TC must raise its TC 5 ms after its load (8 ms or more without 0424), the buffers are filled after their address is written and all of them, nothing older, is in the wav file (320 stale samples for a model that reads the buffer in the register write), and the stream ends with PUR. 7/7 pass; `late-tc` fails without 0424 | ours | not in QEMU |
 | `0428-tests-qtest-test-FONT-on-the-FFB-as-Linux-fbcon-draws-it` | `sun4u-ffb-test` case `font-linux`: Linux `ffb`'s register sequence (`ffb_switch_from_graph`, then `ffb_imageblit` with FG and BG in one 64-bit store, FONTW 8, a FONT word per line) draws an 8x8 glyph opaque; with an invert left in ROP the cell is the inverse of what was there. Passes with and without the FCode fix (`openbios/ffb/ffb.fth`), which is where fbcon's white cells came from | ours | not proposed yet |
-| `0429-hw-char-a-Sun-mouse-sends-at-1200-baud-whatever-the-` | The Sun mouse (sun4m's escc channel, sun4u's `chardev-sunmouse` on the 16550) gave its bytes as they were at any rate the guest's receiver was set to. Solaris's `ms` opens the mouse at 9600 baud and finds a 1200 baud mouse from the breaks a receiver at 9600, then 4800, gets; with no break it took the mouse for a 9600 baud one and threw away the first 48 packets after each open (each X server start): a few `mouse_move`s or a remote desktop's first moves never reached the pointer. The packet now goes through a model of the line: its bits at 1200 baud 8N1, sampled by a receiver at the guest's rate, data bits and parity (`sun_serial_rx()`): the same bytes at 1200, other characters and breaks at other rates. The escc raises a break (RR0 Break/Abort, then its NUL) when the guest has read what came before it; the chardev sends `CHR_EVENT_BREAK` a character time after them, once the 16550 has room. Solaris then finds 1200 in two packets and delivers from the 11th (sun4u) or 15th (SS-600MP) packet, not the 49th. Trace `escc_sunmouse_line`; nothing new migrated ("The Sun mouse's rate") | ours | not in QEMU; upstream's escc mouse has the same 48-packet loss (upstream candidate, not reported) |
-| `0430-tests-qtest-test-the-Sun-mouse-at-other-rates-than-1` | `sun4m-escc-test` sets the mouse's channel to 1200 baud (the cases before ran at the reset's rate) and its case `mouse-baud` reads one packet at 1200, 9600 and 4800 baud: as sent, then `80`, break, `80` and four breaks at 9600 (`f8` and so on at 4800), each break with RR0's Break/Abort and its NUL, and nothing left over back at 1200. New `sun4u-sunmouse-test`: the same on sun4u's 16550 (LSR BI with a NUL). 5/5 and 1/1 pass | ours | not in QEMU |
+| `0429-hw-char-a-Sun-mouse-sends-at-1200-baud-whatever-the-` | The Sun mouse (sun4m's escc channel, sun4u's `chardev-sunmouse` on the 16550) gave its bytes as they were at any rate the guest's receiver was set to. Solaris's `ms` opens the mouse at 9600 baud and finds a 1200 baud mouse from the breaks a receiver at 9600, then 4800, gets; with no break it took the mouse for a 9600 baud one and threw away the first 48 packets after each open (each X server start): a few `mouse_move`s or a remote desktop's first moves never reached the pointer. The packet now goes through a model of the line: its bits at 1200 baud 8N1, sampled by a receiver at the guest's rate, data bits and parity (`sun_serial_rx()`): the same bytes at 1200, other characters and breaks at other rates. The escc raises a break (RR0 Break/Abort, then its NUL) when the guest has read what came before it, and the next packet waits until the break is over; a break whose start shows in RR0 only when the guest resets an earlier change with its interrupts off ends without waiting for a reset, and a WR1 write updates the interrupt line (a character that came with the interrupts off interrupts when they are turned on). The chardev sends `CHR_EVENT_BREAK` once the guest has read the characters before it and a character time has passed, and the character or packet after a break waits a character time and for the guest to read the NUL (a 16550's BI is not in order with its FIFO, and Linux's sunsu takes the whole FIFO as one LSR read says). Solaris then finds 1200 in two packets and delivers from the 11th (sun4u) or 15th (SS-600MP) packet, not the 49th; Linux, which opens the mouse at 4800 and searches on breaks too, loses about 3 packets on sun4m and 9 on sun4u, as with a real mouse (after #840 it lost the mouse for good on sun4u, and at times on sun4m). Trace `escc_sunmouse_line`; nothing new migrated ("The Sun mouse's rate") | ours | not in QEMU; upstream's escc mouse has the same 48-packet loss (upstream candidate, not reported) |
+| `0430-tests-qtest-test-the-Sun-mouse-at-other-rates-than-1` | `sun4m-escc-test` sets the mouse's channel to 1200 baud (the cases before ran at the reset's rate) and its case `mouse-baud` reads one packet at 1200, 9600 and 4800 baud: as sent, then `80`, break, `80` and four breaks at 9600 (`f8` and so on at 4800), each break with RR0's Break/Abort and its NUL, and nothing left over back at 1200. New `sun4u-sunmouse-test`: the same on sun4u's 16550 (LSR BI with a NUL). Linux: case `linux` runs Linux's sunsu/suncore rate search on the 16550 (FIFO at 8, one LSR read for the FIFO, 4800 to start) and needs 1200 within 12 packets, whole packets after and a break's NUL alone in the FIFO; `fifo-reset` (sun4u) clears the FIFO with the mouse's character in it and needs the breaks after it within 32 character times and a few more; `break-then-packet` (sun4u) and `mouse-break-then-packet` (sun4m) move the mouse during a packet's last break; `mouse-break-ints-off` (sun4m) resets a latched break with the interrupts off, as Linux's register reload does; `rx-int-enable` (sun4m) turns a receive interrupt on with a character waiting. 8/8 and 4/4 pass | ours | not in QEMU |
 | `0431-hw-audio-cs4231-no-gap-when-the-next-buffer-is-taken` | A buffer loaded while the codec still played the one before restarted the codec's clock if the model took it after the codec got to it, and cs4231-ebus takes it in a QEMU timer (its TC timer) that the host runs late: every late timer left a gap that long, on every 5.7 ms buffer of Solaris 10's mixer. The codec now keeps its clock when it starts again while it still had samples to play, and makes up for up to 2 ms (`CS4231_LATE_NS`) of a late take; beyond that it goes on from now less 2 ms, so the next TC is still a buffer's time away (making up for all of a 5.6 ms stall raised two TCs in a row and Solaris went over to one buffer per TC for good). Applies to the APC on sun4m too. Trace `cs4231_play_late` ("Late QEMU timers on the CS4231") | ours, on our codec core (0322) | not in QEMU (our own device code) |
 | `0432-hw-audio-cs4231-ebus-a-late-TC-timer-does-not-delay-` | The engine keeps how late it raised the last playback TC; a buffer loaded after the codec ran dry plays from its load less that lateness (up to 2 ms, not before the codec ran dry): when the driver would have loaded it had the TC come on time. `cs4231_codec_play_resume()` takes the start. Trace `cs4231_ebus_resume` gets the lateness; not migrated | ours, on our cs4231-ebus (0331) | not in QEMU |
 | `0433-tests-qtest-test-late-TC-timers-on-the-sun4u-CS4231` | `sun4u-cs4231-test` case `late-timer`: TC timers run late by stopping the VM 1 ms before the TC with the virtual clock going on. 1 ms late with the next buffer loaded: the buffer after ends 10 ms after the first TC (11 ms without 0431); 6 ms late: the next TC at 24 ms, still due (at once without the 2 ms limit); 1 ms late after the codec ran dry: the next TC at 29 ms (30 ms without 0432); all six buffers in the wav file. 8/8 pass; `sun4m-cs4231-test` 30/30 | ours | not in QEMU |
@@ -3545,9 +3545,10 @@ gives `80`, break, `80` and four breaks; at 4800 `f8`, break, `f8` and four brea
 channel (which now gets the chip's clock, to know its rate from BRG, WR3 and WR4) queues the characters
 and raises a break (RR0's Break/Abort, then the NUL its end leaves) once the guest has read what came
 before it. The sun4u chardev learns the 16550's rate from `CHR_IOCTL_SERIAL_SET_PARAMS` and sends
-`CHR_EVENT_BREAK` a character time after the characters before it, once the UART has room (a 16550
-shows BI at once, not in order with its FIFO). A new packet waits until the last one is through, so
-motion adds up meanwhile.
+`CHR_EVENT_BREAK` once the characters before it have crossed the line, the guest has read them and a
+character time has passed (a 16550 shows BI at once, not in order with its FIFO); the character after
+a break waits a character time and for the guest to read the NUL. A new packet waits until the last
+one is through, its last break included, so motion adds up meanwhile.
 
 **Lab** (2026-12-24, lab runner, `-snapshot` on the stored disks; ttya shell, `cat /dev/mouse > file`
 with no X, then one 3-count packet every ~3 s and the file's size after each; and `sun-mouse.py`):
@@ -3567,11 +3568,64 @@ while a packet with breaks was still on the line.
 
 **Not done, not tested.** Framing and parity errors are not flagged (no error bits from the mouse). The
 keyboard is unchanged (Solaris's `kb` sets 1200 and doesn't search). Other guests of the Sun mouse were
-not run: NetBSD, OpenBSD and Linux set 1200 themselves (OpenBSD and Linux also search on breaks); SunOS
-4, NeXTSTEP and Plan 9 not checked. A guest that never sets the mouse channel's rate now gets garbage,
+not run: NetBSD and OpenBSD set 1200 themselves (OpenBSD also searches on breaks); SunOS 4, NeXTSTEP
+and Plan 9 not checked. Linux: below. A guest that never sets the mouse channel's rate now gets garbage,
 as on the real machine. The lab's wake (56 packets) is still needed, for about 10-14. The JDS session on
 the same VM with no window focused was not reproduced: JDS's window manager focuses on a click, so with
 the pointer stuck no window got focus; whether that is all of it is not known.
+
+**Linux (after #840, same day).** The wisp boot check (e2e/wisp `framebuffer.py`) failed on the SS-5
+(cg3, tcx: one right-button press and nothing else) and on sun4u with the Creator3D (no mouse input at
+all). Linux searches the rate too (`suncore_mouse_baud_detection()`, drivers/tty/serial/suncore.c,
+same in 6.12 and 7.3): sunzilog and sunsu open the mouse at 4800 baud; a break makes it try the next
+rate (9600, 1200, 2400, ...), but not within 8 characters of its last try, and after a try it takes
+nothing until a `87` byte. So on real hardware Linux loses the first packets after boot too, about 3
+on the escc and 9 on the su port: invisible to a user, whose first moves they are, but the check sent
+one move and four button events, and lost them. `framebuffer.py` now moves a Sun mouse 24 times before
+`mousetest`, as a user would, and so does the browser-sparc check (`web/scripts/browser-check.mjs`,
+which failed the same way on the SS-5 and the Creator3D: `x 0, y 0`, no buttons). The model had five
+faults that Linux found:
+
+- sun4u: the 16550 shows a break in its LSR at once, not in order with its FIFO, and sunsu reads the
+  LSR once and then drains the whole FIFO with it. The chardev raised the break while the characters
+  before it were still in the FIFO (the FIFO interrupts at 8, or after 4 character times) and fed the
+  characters after it at once: sunsu took all of them for breaks, never counted its 8 characters and
+  stayed at 9600 baud for good. On a real line the guest has long read the characters before a break,
+  and the next one comes a character time after it. The chardev now counts the characters it gives
+  and the guest's reads (`accept_input()`): a break waits for the reads and a character time after
+  the last one, the character after it for a character time and the read of its NUL (a guest that
+  reads nothing for 32 character times is taken to have cleared its FIFO).
+- sun4u: sunsu turns the FIFO on at its first change of rate (`sunsu_change_speed()`), which clears it,
+  with the 9600 baud packet's first character in it. The chardev took 32 character times without a
+  read as a cleared FIFO, but went on counting that character as unread: every break after it waited
+  32 character times again, and at 9600 baud Linux got about one packet a second. In one wisp run of
+  three to seven the Creator3D's `mousetest` timed out ("timed out or input stopped"). The count now
+  goes to nothing then, and the breaks come a character time apart.
+- sun4m: a new packet could start while the last packet's final break was still on, so its characters
+  reached the guest before the break showed in RR0 (latched behind the previous break's end); taken
+  late, that break moved Linux off 1200 once it had found it. A packet is now through when its break
+  is over, and the next one is sampled at the rate the guest set at the break.
+- sun4m: a break ends only after RR0 has shown its start and the guest has reset the interrupt for it.
+  A break that started behind a latched change, while Linux reloaded the registers for a new rate
+  (`__load_zsregs()`: interrupts off, two resets of the external/status interrupts, interrupts on),
+  showed in RR0 with no interrupt, and waited for a reset that never came: the mouse stopped for good
+  (the break model's wait, older than 0429; only the mouse's breaks reached it). Such a break now waits
+  for nothing more than its character time.
+- sun4m: a character of the mouse that came during that reload, with the interrupts off, waited for
+  the next interrupt of anything else on the chip (1.5 s in a failing wisp run, which used up the
+  check's moves): a write of WR1 did not update the interrupt line. On the chip an enabled interrupt
+  whose condition is there is pending at once; the escc now updates the line on every WR1 write, for
+  every channel (QEMU's escc has the same gap, older than these patches).
+
+`sun4u-sunmouse-test` case `linux` runs sunsu's interrupt handler and suncore's search against the
+16550 and fails on main (the FIFO holds characters with the break); the sun4m and sun4u
+`break-then-packet` cases, `fifo-reset`, `mouse-break-ints-off` and `rx-int-enable` fail on main too.
+Each guard of the fix, removed on its own, fails one of them. The wisp check (sparc32 cg3/tcx, sparc64
+std/ffb) passed 24 times in a row with the fix and the moves (before the last two faults were fixed,
+the Creator3D timed out in about one run of six and the SS-5 lost the test's moves in one of seven);
+with the moves and main's QEMU sun4u still got nothing, and with the fix and no moves Linux lost the
+test's events on both. The browser-sparc check was not run locally. Solaris was not run again in a guest; its qtest
+cases pass unchanged.
 ### Late QEMU timers on the CS4231 (pve-qemu `wsh/0431`-`0433`, 2026-12-23)
 
 After 0426 the owner's Solaris 10 VM (D-Bus audio, streamed to a remote client) played Tidal Lock

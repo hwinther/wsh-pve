@@ -26,6 +26,8 @@ INPUT_DEVICES = {"sparc32": ("Sun Type 5 keyboard", "Sun Mouse"),
                  "x86_64": ("AT Translated Set 2 keyboard", "ImExPS/2 Generic Explorer Mouse"),
                  "aarch64": ("QEMU Virtio Keyboard", "QEMU Virtio Mouse"),
                  ("sparc64", "ffb"): ("Sun Type 5 keyboard", "Sun Mouse")}
+# Packets a Sun mouse sends before mousetest, for Linux to find its rate (find_sun_mouse_rate())
+SUN_MOUSE_SEARCH_PACKETS = 24
 RGB = [bytes(255 if index & bit else 0 for bit in (4, 2, 1)) for index in range(8)]
 MODE = re.compile(rb"WISP-FB v=1 dev=/dev/fb0 xres=(\d+) yres=(\d+) bpp=(8|16|32) "
                   rb"visual=(\d+) line=(\d+) drawn=1\r?\n")
@@ -205,7 +207,23 @@ def mouse_events(answer, exact=None):
     return events
 
 
+async def find_sun_mouse_rate(reader, writer):
+    """Move a Sun mouse until Linux has its rate. A Sun mouse sends at 1200 baud;
+    Linux opens it at 4800 and finds 1200 from what a receiver at another rate makes of the packets:
+    a break makes it try the next rate, 9600, 1200, but not within 8 characters of the last try, and
+    after a try it takes nothing until a 0x87, the first byte of a packet with no button down
+    (suncore_mouse_baud_detection()). The first packets are lost, as when one first moves the mouse
+    of a real Sun: about 3 on the ESCC and 9 on the su port (sun4u-sunmouse-test), here 24. Always the
+    same way: the moves the mouse adds up while a packet is on its way must not cancel out to none."""
+    for _ in range(SUN_MOUSE_SEARCH_PACKETS):
+        await qmp(reader, writer, "input-send-event", events=[
+            {"type": "rel", "data": {"axis": "x", "value": 2}}])
+        await asyncio.sleep(0.06)
+
+
 async def check_mouse(proc, arch, display, reader, writer, until, prompt):
+    if sun_input(arch, display):
+        await find_sun_mouse_rate(reader, writer)
     proc.stdin.write(b"mousetest\n")
     while True:
         line = await until(b"\n")
