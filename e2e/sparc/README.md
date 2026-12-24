@@ -88,7 +88,7 @@ run. `tests/test_login.py` checks this on a scripted console.
 | `solaris-boot-cd.py` | boots an install CD to the installer's first question (language or terminal type) and stops; `IDLE` measures QEMU's host CPU use there | ~1 min |
 | `cg3-display.py` | the cg3 at the size `RES` gives, console on the framebuffer: the PROM banner and, with `DISK`, Solaris to `console login:` (first-boot questions answered by OCR), each screenshot checked for that size and for not being blank | banner: seconds; disk: ~4 min |
 | `fb-display.py` | cg3, TCX, cg6 or cg14 (`VGA`, `RES=1024x768x24` for TCX's 24-bit mode, `RES=` for the size QEMU gives the card without `-g`, as qemu-server starts it), console on the framebuffer (a Sun PROM's network boot ended with Stop-A, then `boot disk`): the banner, Solaris to its login prompt and, with `X=1`, dtlogin, a root login into CDE, the depth (`DEPTH`), the keyboard (`INPUT`), idle CPU (`IDLE`), a drawing benchmark (`BENCH`, `ACCEL` counts TCX's blitter writes) and a soak (`SOAK`); `EXPECT=console` checks why X doesn't start instead. Its checks run on a ttya shell, so the disk needs `PREPARE=1` (or `solaris-tcx-packages.py TTYA_LOGIN=1` first) | X: ~4-5 min; `BENCH=3`: ~8 min |
-| `sun-mouse.py` | the Sun mouse under X: the 2.6 disk to dtlogin on the framebuffer (`VGA`), `lab.sun_mouse_wake`'s wiggle (`WAKE=1`), then `ROUNDS` moves of `DX` pixels in `STEP`-pixel `input-send-event`s, right and left; each must move the pointer on the screen. `WAKE=0` shows Solaris throwing away the first 48 packets (MCP server, "The Sun mouse and Solaris") | ~4 min |
+| `sun-mouse.py` | the Sun mouse under X: the 2.6 disk to dtlogin on the framebuffer (`VGA`), `lab.sun_mouse_wake`'s wiggle (`WAKE=1`), then `ROUNDS` moves of `DX` pixels in `STEP`-pixel `input-send-event`s, right and left; each must move the pointer on the screen. `WAKE=0` shows Solaris throwing away the first packets (48 before pve-qemu `wsh/0440`, about 10-14 since; MCP server, "The Sun mouse and Solaris") | ~4 min |
 | `fb-bell.py` | BEL on the cg3 console (keyboard and framebuffer): `7 emit` at the OpenBIOS prompt, then `GUEST` (`solaris`/`sunos4`: `boot disk:a -s`; `netbsd`: a root login) echoes a BEL in its shell, then three; the screenshots show whether the screen inverted and came back, OCR whether the shell answered. `EXPECT=hang` shows the hang of firmware without openbios 0026 (with `info registers`, `$tbr` and the firmware's tick count, `TICKS_SYM`); `LOOP=1` times the firmware's wait loop. Not in a matrix | ~2 min |
 | `solaris-packages.py` | adds `PKGS` from the install CD's `PRODUCT` directory to an installed Solaris (`pkgadd -n` with an admin file, each package's own BASEDIR), checks each with `pkginfo -q`, shuts down; `lab.py install --packages` | ~3 min for two small packages |
 | `solaris-framebuffer.py` | `STEP=prepare`: a temporary root login on ttya and `/reconfigure` on an installed Solaris (on ttya); `STEP=boot` (`VGA`/`CONSOLE=fb`): the reconfigure boot on the framebuffer, `/dev/fb` checked (linked by hand when missing), dtlogin on the screen, the temporary login removed; `lab.py install --vga` | ~2 min each |
@@ -4460,11 +4460,14 @@ to +-127. Buttons go down and up as separate events with `hold_ms` between them;
 motion, release (the button is released even when the motion fails). Lab VMs get the same through
 `Machine.mice` and `Machine.pointer` on `ctl.sock`.
 
-**The Sun mouse and Solaris:** Solaris's `ms` module, the Sun mouse under X, opens the mouse as if
-its baud rate had just changed: it holds the first 48 packets and then throws them away as garbage
-(`MS_HOLD_BAUD_STUP` in `ms.c`), each time X opens the mouse (dtlogin, a login, an X restart). A real
-mouse sends that many in its first swipe; a scripted move of 10 packets went nowhere, and the first
-five such moves after dtlogin did (`sun-mouse.py WAKE=0`). So on a Sun mouse (sparc32's ESCC, sun4u's
+**The Sun mouse and Solaris:** Solaris's `ms` module, the Sun mouse under X, opens the mouse at 9600
+baud and finds a 1200 baud mouse from the breaks it gets at 9600 and 4800; after each rate change it
+holds back packets and throws them away as garbage (`MS_HOLD_BAUD_STUP` in `ms.c`), each time X opens
+the mouse (dtlogin, a login, an X restart). Before pve-qemu `wsh/0440` QEMU's mouse sent clean bytes at
+any rate, so `ms` took it for a 9600 baud mouse and threw away the first 48 packets: a scripted move of
+10 packets went nowhere, and the first four such moves after dtlogin did (`sun-mouse.py WAKE=0`). Since
+0440 the mouse sends at 1200 baud as a real one does: `ms` finds the rate in two packets and throws away
+about 10-14 (the first two moves of 10). So on a Sun mouse (sparc32's ESCC, sun4u's
 `sun-keyboard=on`) the tool first wiggles the pointer a pixel right and left 56 times (`wake`, on by
 default, ~0.6 s; `lab.sun_mouse_wake`): it ends where it started, Solaris counts the wiggle off its 48,
 and any other guest sees the pointer twitch. Packets that change nothing don't count.

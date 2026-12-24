@@ -331,6 +331,8 @@ maintains the patches.
 | `0426-hw-audio-cs4231-ebus-play-a-buffer-loaded-after-an-u` | On the Ultra 5/10's ebus engines a playback buffer loaded after the codec had played everything it had (a TC answered late, no next buffer loaded) waited for the next audio callback, and its TC came when it had played from there. Solaris 10's mixer, which then loads one 5.7 ms buffer per TC, locked at one buffer per 10 ms callback: 57% of the time with an even 100 Hz chop until the stream ended. Such a buffer now plays from its load, as on the real engine (it fetches as soon as it gets an address, the codec in underrun plays what arrives), and its TC is due when it has played; it is read from memory at the next callback or at that TC, not in the register write (NetBSD fills a block after loading its address). A TC that is due is raised before a playback register write is applied. Trace `cs4231_ebus_resume`; nothing new migrated ("Late TC answers on sun4u's CS4231") | ours, on our cs4231-ebus (0331) | not in QEMU (changes our own device) |
 | `0427-tests-qtest-test-a-late-TC-answer-on-the-sun4u-CS423` | `sun4u-cs4231-test` case `late-tc`: after one TC answered 12 ms late, one 5 ms buffer loaded 1 ms after each TC must raise its TC 5 ms after its load (8 ms or more without 0424), the buffers are filled after their address is written and all of them, nothing older, is in the wav file (320 stale samples for a model that reads the buffer in the register write), and the stream ends with PUR. 7/7 pass; `late-tc` fails without 0424 | ours | not in QEMU |
 | `0428-tests-qtest-test-FONT-on-the-FFB-as-Linux-fbcon-draws-it` | `sun4u-ffb-test` case `font-linux`: Linux `ffb`'s register sequence (`ffb_switch_from_graph`, then `ffb_imageblit` with FG and BG in one 64-bit store, FONTW 8, a FONT word per line) draws an 8x8 glyph opaque; with an invert left in ROP the cell is the inverse of what was there. Passes with and without the FCode fix (`openbios/ffb/ffb.fth`), which is where fbcon's white cells came from | ours | not proposed yet |
+| `0429-hw-char-a-Sun-mouse-sends-at-1200-baud-whatever-the-` | The Sun mouse (sun4m's escc channel, sun4u's `chardev-sunmouse` on the 16550) gave its bytes as they were at any rate the guest's receiver was set to. Solaris's `ms` opens the mouse at 9600 baud and finds a 1200 baud mouse from the breaks a receiver at 9600, then 4800, gets; with no break it took the mouse for a 9600 baud one and threw away the first 48 packets after each open (each X server start): a few `mouse_move`s or a remote desktop's first moves never reached the pointer. The packet now goes through a model of the line: its bits at 1200 baud 8N1, sampled by a receiver at the guest's rate, data bits and parity (`sun_serial_rx()`): the same bytes at 1200, other characters and breaks at other rates. The escc raises a break (RR0 Break/Abort, then its NUL) when the guest has read what came before it; the chardev sends `CHR_EVENT_BREAK` a character time after them, once the 16550 has room. Solaris then finds 1200 in two packets and delivers from the 11th (sun4u) or 15th (SS-600MP) packet, not the 49th. Trace `escc_sunmouse_line`; nothing new migrated ("The Sun mouse's rate") | ours | not in QEMU; upstream's escc mouse has the same 48-packet loss (upstream candidate, not reported) |
+| `0430-tests-qtest-test-the-Sun-mouse-at-other-rates-than-1` | `sun4m-escc-test` sets the mouse's channel to 1200 baud (the cases before ran at the reset's rate) and its case `mouse-baud` reads one packet at 1200, 9600 and 4800 baud: as sent, then `80`, break, `80` and four breaks at 9600 (`f8` and so on at 4800), each break with RR0's Break/Abort and its NUL, and nothing left over back at 1200. New `sun4u-sunmouse-test`: the same on sun4u's 16550 (LSR BI with a NUL). 5/5 and 1/1 pass | ours | not in QEMU |
 
 The ESCC, cg3, SunOS idle, `%fsr` (0026) and CS4231 sound (0028-0029) patches are by Antoni Sawicki, from [LEMU](https://github.com/tenox7/lemu), a QEMU
 fork for vintage machines (GPLv2, like QEMU). LEMU states that its code won't be sent to QEMU, so we
@@ -800,7 +802,8 @@ colour-map delay with no display refresh (README) can't happen there (from the c
 from QEMU's monitor (`mouse_move`) reaches the guest (the ESCC trace shows each 5-byte packet read by
 the kernel), but the X pointer doesn't move, on cg3 and TCX, OpenBIOS and `ss5.bin` alike, and reading
 `/dev/mouse` with dtlogin stopped gets nothing; so it's not a framebuffer matter, and it is open (not
-tried with a VNC client in these tests). The owner reports that the mouse worked through Moonlight on
+tried with a VNC client in these tests). Cause found 2026-12-24: Solaris's `ms` threw away the first 48
+packets after each open ("The Sun mouse's rate", pve-qemu `wsh/0429`). The owner reports that the mouse worked through Moonlight on
 an SS-5 with a cg3 and Solaris 2.6 (2026-11-30, by hand; display reference, "A Solaris desktop on an
 SS-5"). Why the lab's test differs isn't known. The TCX hardware cursor is drawn where X put it (the
 screen centre); with no movement the X server never wrote the cursor position register.
@@ -3507,6 +3510,61 @@ interval and then 5 ms per buffer, 12 buffers in 59 ms.
 earlier that the real engine's fetch would give; a driver answering within that slack plays without a
 gap on the chip and with one of its latency here. The resumed state is not migrated (such a buffer
 starts at the next callback after a migration, as before 0426).
+
+### The Sun mouse's rate (pve-qemu `wsh/0429`-`0430`, 2026-12-24)
+
+Found from the fix list: QEMU's monitor `mouse_move` did nothing on a sun4u Solaris 10 VM (OpenBIOS,
+`sun-keyboard=on`), and small moves were lost on the SS-600MP with Solaris 2.5.1. The TCX/cg3 note
+("reading `/dev/mouse` with dtlogin stopped gets nothing") and the lab's mouse wake
+(`lab.sun_mouse_wake`, e2e/sparc README, "The Sun mouse and Solaris") are the same thing.
+
+**Cause.** Solaris's `ms` STREAMS module (illumos `usr/src/uts/sun/io/ms.c`; 2.5.1 and 10 behave the
+same) supports mice at 1200, 4800 and 9600 baud. It opens the port at 9600 and, at each break, steps
+down (9600 to 4800, then to 1200 when at most 7 characters came since the last change); after a change
+it holds back `MS_HOLD_BAUD_STUP` packets (48 after the open, 24 at 4800, 8 at 1200) and throws them
+away as garbage once that many are in. A real Sun mouse sends at 1200, so a receiver at 9600 or 4800
+gets garbage and breaks from its first packet (a 1200 baud bit is 8 of the receiver's at 9600; a `00`
+byte is 72 bits of 0, a break). QEMU's mouse handed the guest the clean bytes at any rate: `ms` saw a
+9600 baud mouse, no break ever came, and the first 48 packets after each open of the mouse (each X
+server start) were lost. Each `mouse_move` is one packet (one per 127 counts), so a few moves, large or
+small, did nothing; a remote desktop's first swipe used them up. Upstream QEMU's escc mouse behaves the
+same (not reported).
+
+**The fix (0429).** `sun_serial_rx()` (chardev/sunkbd.c) models the line: the packet's bits at 1200
+baud 8N1, and a receiver at the guest's rate, data bits and parity that hunts for a start bit at 16
+times its rate and samples each bit in its middle; it returns the characters it assembles and a break
+where it sees only 0 and no stop bit. At 1200 8N1 that is the packet as sent. At 9600 `87 03 00 00 00`
+gives `80`, break, `80` and four breaks; at 4800 `f8`, break, `f8` and four breaks. The escc's mouse
+channel (which now gets the chip's clock, to know its rate from BRG, WR3 and WR4) queues the characters
+and raises a break (RR0's Break/Abort, then the NUL its end leaves) once the guest has read what came
+before it. The sun4u chardev learns the 16550's rate from `CHR_IOCTL_SERIAL_SET_PARAMS` and sends
+`CHR_EVENT_BREAK` a character time after the characters before it, once the UART has room (a 16550
+shows BI at once, not in order with its FIFO). A new packet waits until the last one is through, so
+motion adds up meanwhile.
+
+**Lab** (2026-12-24, lab runner, `-snapshot` on the stored disks; ttya shell, `cat /dev/mouse > file`
+with no X, then one 3-count packet every ~3 s and the file's size after each; and `sun-mouse.py`):
+
+| Guest | before (main) | after (0429) |
+| --- | --- | --- |
+| Solaris 2.5.1, SS-600MP, `ss600mp.bin` (3-byte samples) | first sample after packet 49 | rate 9600, 4800, 1200 in packets 1-2; first sample after packet 15 |
+| Solaris 10, sun4u `sun-keyboard=on`, OpenBIOS (VUID events) | first motion event after packet 49 | 16550 set to 9600, 4800, 1200; first motion after packet 11 |
+| Solaris 2.6 at dtlogin, SS-20 PROM, cg3 (`sun-mouse.py WAKE=0`, 8 rounds of 10 packets) | rounds 1-4 lost, round 5 moved 6 of 40 pixels | rounds 1-2 lost, 3-8 followed |
+
+On sun4u the search costs what ms.c predicts (1 + 1 + 8 packets). On sun4m 4 more, probably (not
+traced in the guest) because the model receives a packet whole at the rate it began at: the characters
+after `ms`'s rate change still come at the old rate and each one `ms` takes for garbage adds a packet to
+its hold (a real receiver switches in the middle of the packet; how many a real mouse loses depends on
+that timing). Under X the lost rounds also hold motion that added up
+while a packet with breaks was still on the line.
+
+**Not done, not tested.** Framing and parity errors are not flagged (no error bits from the mouse). The
+keyboard is unchanged (Solaris's `kb` sets 1200 and doesn't search). Other guests of the Sun mouse were
+not run: NetBSD, OpenBSD and Linux set 1200 themselves (OpenBSD and Linux also search on breaks); SunOS
+4, NeXTSTEP and Plan 9 not checked. A guest that never sets the mouse channel's rate now gets garbage,
+as on the real machine. The lab's wake (56 packets) is still needed, for about 10-14. The JDS session on
+the same VM with no window focused was not reproduced: JDS's window manager focuses on a click, so with
+the pointer stuck no window got focus; whether that is all of it is not known.
 
 ### SS-10 and SS-20
 
