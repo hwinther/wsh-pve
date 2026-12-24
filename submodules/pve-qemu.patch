@@ -70,10 +70,10 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index bc240a0..94ad692 100644
+index bc240a0..4271f1e 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
-@@ -73,3 +73,360 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
+@@ -73,3 +73,362 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
  pve/0060-PVE-backup-vma-reader-fix-verbose-restore-of-disks-b.patch
  pve/0061-PVE-backup-vma-reader-keep-vmstate-data-at-its-offse.patch
  pve/0062-PVE-backup-pbs-process-chunks-in-parallel.patch
@@ -434,6 +434,8 @@ index bc240a0..94ad692 100644
 +wsh/0433-tests-qtest-test-late-TC-timers-on-the-sun4u-CS4231.patch
 +wsh/0434-audio-dbus-a-mixing-buffer-for-a-late-audio-timer.patch
 +wsh/0435-tests-qtest-test-the-sun4u-CS4231-s-rate-on-the-D-Bu.patch
++wsh/0436-hw-audio-cs4231-ebus-no-gap-for-a-buffer-loaded-just.patch
++wsh/0437-tests-qtest-test-the-sun4u-CS4231-s-rate-with-late-T.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -106921,6 +106923,230 @@ index 0000000..90d2087
 +     ret = g_test_run();
 +     if (obp_file) {
 +         unlink(obp_file);
+diff --git a/debian/patches/wsh/0436-hw-audio-cs4231-ebus-no-gap-for-a-buffer-loaded-just.patch b/debian/patches/wsh/0436-hw-audio-cs4231-ebus-no-gap-for-a-buffer-loaded-just.patch
+new file mode 100644
+index 0000000..de3f2d3
+--- /dev/null
++++ b/debian/patches/wsh/0436-hw-audio-cs4231-ebus-no-gap-for-a-buffer-loaded-just.patch
+@@ -0,0 +1,110 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] hw/audio/cs4231-ebus: no gap for a buffer loaded just after
++ the codec ran dry
++
++Once Solaris 10's mixer has run dry, it has one 5.7 ms buffer loaded at a
++time: it loads the next on each TC, which the model raises when the codec
++has played the buffer, so the codec runs dry at every TC until the driver
++answers. That buffer played from its load (less the TC timer's lateness),
++so each one lost the driver's answer time. In TCG that is about 0.9 ms,
++and a 48 kHz stream played at 40.8 kHz (85%) on a Solaris 10 guest with
++the D-Bus display: the Tidal Lock demo's 72 s of music took 84.5 s. A
++guest that keeps a buffer ahead (until a host stall makes it run dry once)
++does not show it.
++
++On the chip the TC comes when the engine has fetched the last of the
++buffer, before the codec has played it, and the driver answers while the
++FIFO still plays. A buffer loaded within CS4231_LATE_NS (2 ms) of the
++codec running dry now follows on from there without a gap; one loaded
++later plays as before. The late-tc qtest's one-buffer-per-TC stream,
++answered 1 ms after each TC, keeps its rate: each TC 4 ms after the
++load, 5 ms after the one before.
++
++Forwarded: no
++---
++ hw/audio/cs4231-ebus.c          | 35 ++++++++++++++++++++++++-----------
++ tests/qtest/sun4u-cs4231-test.c | 10 ++++++----
++ 2 files changed, 30 insertions(+), 15 deletions(-)
++
++diff --git a/hw/audio/cs4231-ebus.c b/hw/audio/cs4231-ebus.c
++index 14e3529..08261e4 100644
++--- a/hw/audio/cs4231-ebus.c
+++++ b/hw/audio/cs4231-ebus.c
++@@ -62,7 +62,12 @@
++  * less that lateness, up to CS4231_LATE_NS (not before the codec ran
++  * dry): when the driver would have loaded it had the TC come on time.
++  * Otherwise a driver that loads one buffer per TC lost the host's timer
++- * latency on every buffer.
+++ * latency on every buffer. A buffer loaded within CS4231_LATE_NS of the
+++ * codec running dry follows on without a gap, whatever made it late: on
+++ * the chip the driver answers the TC while the FIFO still plays, and an
+++ * emulated CPU answers later than a real one. Solaris 10's mixer, one
+++ * buffer per TC after a run dry, answered each TC about 1 ms late in
+++ * TCG, and its 48 kHz stream played at 41 kHz with a gap each time.
++  *
++  * Capture writes what the codec recorded into the current buffer; its TC
++  * comes when it is full, and it moves on to the next one at once.
++@@ -573,17 +578,25 @@ static void eb_dma_write(CSEbusState *s, int n, hwaddr addr, uint32_t val)
++         } else if (addr == EB_ADDR && !was_running && s->codec.voice &&
++                    s->codec.play_running && e->tc_at < 0) {
++             /*
++-             * Loaded after the codec ran dry: it plays from now on, and
++-             * its TC comes when it has played, not a callback period on
++-             * (above). It is taken at the next callback or by then. The
++-             * TC it answers was due when the codec ran dry: if the host
++-             * ran its timer late, the driver saw it that much late, and
++-             * on the chip would have loaded that much earlier, so the
++-             * buffer plays from then (up to CS4231_LATE_NS earlier).
+++             * Loaded after the codec ran dry: its TC comes when it has
+++             * played, not a callback period on (above). It is taken at
+++             * the next callback or by then. Loaded within CS4231_LATE_NS
+++             * of the codec running dry, it follows on from there without
+++             * a gap: on the chip the TC comes when the engine has fetched
+++             * the last of the buffer, before the codec has played it, and
+++             * the driver answers in the FIFO's time; an emulated CPU takes
+++             * longer (a Solaris 10 guest about 1 ms), and a gap each time
+++             * played its one-buffer-per-TC stream at 85% of its rate.
+++             * Loaded later, it plays from its load, or from when the TC
+++             * it answers was due if the host ran that timer late (the
+++             * driver saw it that much late), up to CS4231_LATE_NS.
++              */
++-            late = MIN(e->tc_late, CS4231_LATE_NS);
++-            e->take_at = cs4231_codec_play_resume(&s->codec,
++-                                                  MAX(now - late, end),
+++            if (now - end <= CS4231_LATE_NS) {
+++                late = now - end;
+++            } else {
+++                late = MIN(e->tc_late, CS4231_LATE_NS);
+++            }
+++            e->take_at = cs4231_codec_play_resume(&s->codec, now - late,
++                                                   e->count);
++             trace_cs4231_ebus_resume(e->addr, e->count, e->tc_late);
++             e->tc_late = 0;
++diff --git a/tests/qtest/sun4u-cs4231-test.c b/tests/qtest/sun4u-cs4231-test.c
++index ac30be9..9f2b7f7 100644
++--- a/tests/qtest/sun4u-cs4231-test.c
+++++ b/tests/qtest/sun4u-cs4231-test.c
++@@ -22,9 +22,11 @@
++  *   both buffers, every sample in order.
++  * - late-tc: Solaris 10's mixer keeps one buffer loaded and loads the
++  *   next one on each TC. Answered late once, after the codec ran dry, it
++- *   loads one 5 ms buffer per TC from then on: each must play from its
++- *   load and raise its TC 5 ms later, not wait for the next 10 ms audio
++- *   callback (which kept the stream at one buffer per callback). The
+++ *   loads one 5 ms buffer per TC from then on: the first, loaded 7 ms
+++ *   after the codec ran dry, plays from its load and raises its TC 5 ms
+++ *   later, not at the next 10 ms audio callback (which kept the stream at
+++ *   one buffer per callback); each of the others, loaded 1 ms after its
+++ *   TC, follows on from that TC, its own TC 4 ms after the load. The
++  *   buffers are filled after their address is loaded, as NetBSD does, and
++  *   all of them are played, none of what was there before.
++  * - late-timer: the host runs the engine's TC timer late (here: the VM
++@@ -422,7 +424,7 @@ static void test_late_tc(void)
++         addr = BUF_RAM + 0x100 * (i + 2);
++         eb_load(qts, PDMA, addr, LATE_LEN);
++         qtest_memwrite(qts, addr, fresh, sizeof(fresh));
++-        g_assert_cmpint(wait_tc(qts, PDMA, 30), ==, 5);
+++        g_assert_cmpint(wait_tc(qts, PDMA, 30), ==, (i ? 4 : 5));
++         g_assert_cmpuint(eb_read(qts, PDMA, EB_COUNT), ==, 0);
++         qtest_clock_step(qts, 1000 * 1000);
++     }
+diff --git a/debian/patches/wsh/0437-tests-qtest-test-the-sun4u-CS4231-s-rate-with-late-T.patch b/debian/patches/wsh/0437-tests-qtest-test-the-sun4u-CS4231-s-rate-with-late-T.patch
+new file mode 100644
+index 0000000..4c4bcaa
+--- /dev/null
++++ b/debian/patches/wsh/0437-tests-qtest-test-the-sun4u-CS4231-s-rate-with-late-T.patch
+@@ -0,0 +1,102 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test the sun4u CS4231's rate with late TC
++ answers
++
++sun4u-cs4231-test case answer-rate: 48 kHz 16-bit stereo, one 5.7 ms
++buffer loaded at a time and each TC answered 1 ms late with the next, as
++Solaris 10's mixer on an emulated CPU loads them once it has run dry. In
++2 s of virtual time 350 TCs are due; on the none backend and, with
++CONFIG_DBUS_DISPLAY, the D-Bus one, 348 come. Without the previous patch
++292 came (83%), the rate the guest played at.
++
++Forwarded: no
++---
++ tests/qtest/sun4u-cs4231-test.c | 58 ++++++++++++++++++++++++++++++++++++++-
++ 1 file changed, 57 insertions(+), 1 deletion(-)
++
++diff --git a/tests/qtest/sun4u-cs4231-test.c b/tests/qtest/sun4u-cs4231-test.c
++index 9f2b7f7..541bc28 100644
++--- a/tests/qtest/sun4u-cs4231-test.c
+++++ b/tests/qtest/sun4u-cs4231-test.c
++@@ -52,6 +52,12 @@
++  *   output fed back into the DAC doubles it, in the recording and in the
++  *   wav file.
++  * - openbios: under OpenBIOS the codec is in the ebus' I/O space at 0x7000.
+++ * - answer-rate: 48 kHz 16-bit stereo, one 5.7 ms buffer loaded at a
+++ *   time, each TC answered 1 ms late with the next, as Solaris 10's mixer
+++ *   on an emulated CPU does after it once ran dry: the 350 TCs of 2 s
+++ *   come in 2 s, on the none backend and (with the D-Bus display) the
+++ *   D-Bus one. With a gap of the answer's time after each buffer, the
+++ *   stream played at 85% of its rate (298 TCs).
++  * - dbus-rate: 48 kHz 16-bit stereo on the D-Bus audio backend, two
++  *   5.7 ms buffers kept loaded as Solaris 10's mixer loads them: all the
++  *   TCs of 2 s come in 2 s, with the audio timer on time and with one
++@@ -835,10 +841,59 @@ static void test_mix(void)
++     }
++ }
++ 
++-#ifdef CONFIG_DBUS_DISPLAY
++ #define RATE_PFMT_S16_48K   0x5c        /* S16LE stereo, 24.576 MHz / 512 */
++ #define RATE_LEN            1096        /* 274 frames: 5.7 ms at 48 kHz */
++ #define RATE_MS             2000
+++#define RATE_TCS            (RATE_MS * 48 / (RATE_LEN / 4))     /* 350 */
+++
+++/*
+++ * The TCs in RATE_MS of virtual time while the driver keeps one buffer
+++ * loaded and answers each TC answer_ns after it with the next
+++ */
+++static int answer_tcs(const char *audiodev, int64_t answer_ns)
+++{
+++    QTestState *qts = setup(audiodev);
+++    int64_t now, end, answer = -1;
+++    int tcs = 0, next = 1;
+++
+++    eb_write(qts, PDMA, EB_CSR, EB_GO);
+++    codec_write(qts, CODEC, CS_PFMT, RATE_PFMT_S16_48K);
+++    eb_load(qts, PDMA, BUF_RAM, RATE_LEN);
+++    codec_write(qts, CODEC, CS_ICONF, CS_PEN);
+++    now = qtest_clock_step(qts, 1);
+++    end = now + RATE_MS * MS;
+++    while (now < end) {
+++        now = qtest_clock_step(qts, STEP_NS);
+++        if (answer < 0 && (eb_read(qts, PDMA, EB_CSR) & EB_TC)) {
+++            answer = now + answer_ns;
+++            tcs++;
+++        }
+++        if (answer >= 0 && now >= answer) {
+++            handle(qts, PDMA, INO_PLAY);
+++            eb_load(qts, PDMA, BUF_RAM + 0x800 * (next++ & 1), RATE_LEN);
+++            answer = -1;
+++        }
+++    }
+++    qtest_quit(qts);
+++    return tcs;
+++}
+++
+++static void test_answer_rate(void)
+++{
+++    int tcs;
+++
+++    tcs = answer_tcs("none,id=snd0,out.frequency=48000", MS);
+++    g_test_message("none: %d TCs of %d", tcs, RATE_TCS);
+++    g_assert_cmpint(abs(tcs - RATE_TCS), <=, 2);
+++#ifdef CONFIG_DBUS_DISPLAY
+++    tcs = answer_tcs("dbus,id=snd0,out.frequency=48000 -display dbus,p2p=yes",
+++                     MS);
+++    g_test_message("dbus: %d TCs of %d", tcs, RATE_TCS);
+++    g_assert_cmpint(abs(tcs - RATE_TCS), <=, 2);
+++#endif
+++}
+++
+++#ifdef CONFIG_DBUS_DISPLAY
++ 
++ /*
++  * The TCs in RATE_MS of virtual time while the driver keeps two buffers
++@@ -897,6 +952,7 @@ int main(int argc, char **argv)
++     qtest_add_func("sun4u-cs4231/reset", test_reset);
++     qtest_add_func("sun4u-cs4231/mix", test_mix);
++     qtest_add_func("sun4u-cs4231/openbios", test_openbios);
+++    qtest_add_func("sun4u-cs4231/answer-rate", test_answer_rate);
++ #ifdef CONFIG_DBUS_DISPLAY
++     qtest_add_func("sun4u-cs4231/dbus-rate", test_dbus_rate);
++ #endif
 diff --git a/debian/pve-qemu-kvm.lintian-overrides b/debian/pve-qemu-kvm.lintian-overrides
 index 6fb5116..799c744 100644
 --- a/debian/pve-qemu-kvm.lintian-overrides

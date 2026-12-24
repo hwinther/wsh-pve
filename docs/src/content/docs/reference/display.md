@@ -241,9 +241,11 @@ qemu-dbus-input --vmid 130                                                 # inp
   mute with the stream (pve-qemu `wsh/0396`; before it a new listener played everything at full
   volume until the guest changed the volume again, so a fresh `gst-launch` could hear sound a
   running Wolf session, which had the mute, kept silent). The guest plays at its rate when the
-  host runs QEMU's audio timer late (pve-qemu `wsh/0460`; before it the backend's mixing buffer
-  was one 10 ms Write, and a timer 2 ms late at every run played a Solaris 10 guest's 48 kHz at
-  40 kHz: its 72 s of music took 86 s). QEMU sends nothing while the guest
+  host runs QEMU's audio timer late (pve-qemu `wsh/0434`; before it the backend's mixing buffer
+  was one 10 ms Write, and a timer 2 ms late at every run played 48 kHz at 40 kHz). A Solaris 10
+  guest on the Ultra 5/10's CS4231 played its 72 s demo in 84.5 s behind the D-Bus display for
+  another reason, the codec's gap after each buffer once the mixer has one buffer loaded
+  (`wsh/0436`, see `submodules/SPARC.md`). QEMU sends nothing while the guest
   plays nothing; the element fills that with silence in real time (`silence=false` doesn't), so
   the stream has no gaps and its timestamps
   run on without jumping back: a gap made Wolf's `audiorate` push the whole pause as silence at

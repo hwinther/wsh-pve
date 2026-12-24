@@ -336,6 +336,10 @@ maintains the patches.
 | `0431-hw-audio-cs4231-no-gap-when-the-next-buffer-is-taken` | A buffer loaded while the codec still played the one before restarted the codec's clock if the model took it after the codec got to it, and cs4231-ebus takes it in a QEMU timer (its TC timer) that the host runs late: every late timer left a gap that long, on every 5.7 ms buffer of Solaris 10's mixer. The codec now keeps its clock when it starts again while it still had samples to play, and makes up for up to 2 ms (`CS4231_LATE_NS`) of a late take; beyond that it goes on from now less 2 ms, so the next TC is still a buffer's time away (making up for all of a 5.6 ms stall raised two TCs in a row and Solaris went over to one buffer per TC for good). Applies to the APC on sun4m too. Trace `cs4231_play_late` ("Late QEMU timers on the CS4231") | ours, on our codec core (0322) | not in QEMU (our own device code) |
 | `0432-hw-audio-cs4231-ebus-a-late-TC-timer-does-not-delay-` | The engine keeps how late it raised the last playback TC; a buffer loaded after the codec ran dry plays from its load less that lateness (up to 2 ms, not before the codec ran dry): when the driver would have loaded it had the TC come on time. `cs4231_codec_play_resume()` takes the start. Trace `cs4231_ebus_resume` gets the lateness; not migrated | ours, on our cs4231-ebus (0331) | not in QEMU |
 | `0433-tests-qtest-test-late-TC-timers-on-the-sun4u-CS4231` | `sun4u-cs4231-test` case `late-timer`: TC timers run late by stopping the VM 1 ms before the TC with the virtual clock going on. 1 ms late with the next buffer loaded: the buffer after ends 10 ms after the first TC (11 ms without 0431); 6 ms late: the next TC at 24 ms, still due (at once without the 2 ms limit); 1 ms late after the codec ran dry: the next TC at 29 ms (30 ms without 0432); all six buffers in the wav file. 8/8 pass; `sun4m-cs4231-test` 30/30 | ours | not in QEMU |
+| `0434-audio-dbus-a-mixing-buffer-for-a-late-audio-timer` | The D-Bus audio backend's playback mixing buffer was one `Write` (`nsamples`, 480 frames, 10 ms at 48 kHz, the default timer period), so a run of the audio timer played 10 ms at most and a timer 2 ms late at every run played 48 kHz at 40 kHz. The buffer is sized from `out.buffer-length`, by default three timer periods, never less than `nsamples`; each `Write` keeps `nsamples` frames. | ours | not proposed yet (QEMU code, an upstream candidate) |
+| `0435-tests-qtest-test-the-sun4u-CS4231-s-rate-on-the-D-Bu` | `sun4u-cs4231-test` case `dbus-rate` (with `CONFIG_DBUS_DISPLAY`): 48 kHz on `-audiodev dbus` with `-display dbus,p2p=yes`, two 5.7 ms buffers kept loaded: 348 of 350 TCs in 2 s with a 10 ms and a 12 ms timer period (301 with 12 ms without 0434). | ours | not in QEMU |
+| `0436-hw-audio-cs4231-ebus-no-gap-for-a-buffer-loaded-just` | In the one-buffer state (Solaris 10's mixer after it once ran dry) a buffer loaded after the codec ran dry played from its load less the TC timer's lateness, so every buffer lost the driver's answer time: about 0.9 ms a 5.7 ms buffer on the owner's VM with the D-Bus display, 85% of the rate. A buffer loaded within `CS4231_LATE_NS` (2 ms) of the codec running dry now follows on without a gap, as the chip's FIFO lets a real CPU's answer; later ones play as before. `late-tc` (0427) now expects each TC 4 ms after a load 1 ms after the TC before (5 ms apart), not 5 ms after the load. With 0437 all 10 cases of `sun4u-cs4231-test` pass, `sun4m-cs4231-test` 30/30. | ours | not in QEMU |
+| `0437-tests-qtest-test-the-sun4u-CS4231-s-rate-with-late-T` | `sun4u-cs4231-test` case `answer-rate`: 48 kHz 16-bit stereo, one 5.7 ms buffer loaded at a time, each TC answered 1 ms late: 348 of 350 TCs in 2 s on `-audiodev none` and on `-audiodev dbus` (with `CONFIG_DBUS_DISPLAY`); 292 without 0436. | ours | not in QEMU |
 
 The ESCC, cg3, SunOS idle, `%fsr` (0026) and CS4231 sound (0028-0029) patches are by Antoni Sawicki, from [LEMU](https://github.com/tenox7/lemu), a QEMU
 fork for vintage machines (GPLv2, like QEMU). LEMU states that its code won't be sent to QEMU, so we
@@ -3627,11 +3631,49 @@ The D-Bus runs had `-audiodev dbus` with `-display dbus,p2p=yes` and a lab clien
 audio out listener taking every `Write` (12.7 MB a run); no video client and no encoder, so the host
 load of the owner's streaming set-up is not reproduced.
 
-**Not done.** In the one-buffer state the driver's own answer time is still lost on every buffer.
-The chip has slack there that the model hasn't: its TC comes when the engine has fetched the last
-burst, a FIFO's worth (16 samples in the codec, up to a 64-byte burst in the engine, 0.3-0.7 ms at
-48 kHz stereo) before the codec has played it. Modelling that changes the TC time of every driver
-(NetBSD fills a block after loading its address) and needs the drain checks of all guests again.
+**Not done here; done in 0436 (below).** In the one-buffer state the driver's own answer time is
+still lost on every buffer. The chip has slack there that the model hasn't: its TC comes when the
+engine has fetched the last burst, a FIFO's worth (16 samples in the codec, up to a 64-byte burst in
+the engine, 0.3-0.7 ms at 48 kHz stereo) before the codec has played it. Modelling that changes the
+TC time of every driver (NetBSD fills a block after loading its address) and needs the drain checks
+of all guests again.
+
+### The one-buffer state behind the D-Bus display (pve-qemu `wsh/0434`-`0437`, 2026-12-24)
+
+With 0431-0433 and #844's 0434 installed (`11.1.3-4+wsh111+pr839.840.844.1`), the owner's Solaris
+10 VM (FFB 1920x1200, `-audiodev dbus,out.frequency=48000`, the D-Bus display on a bus daemon with
+Wolf's `qemudbusaudiosrc` and the input bridge as clients) still played Tidal Lock's 72 s of music in
+84.5 s, at 12,900-13,700 of 16,000 samples a second, with no underrun in the driver. HMP traces of
+two runs on the VM (`audio_run_poll`, `audio_out_played`, `audio_sw_write`, `cs4231_ebus_tc`,
+`cs4231_ebus_load`, `cs4231_ebus_resume`, `cs4231_play_*`, 30-40 s each):
+
+- The backend is not the limit: every run of the audio timer played all the codec had given it
+  (`played` = `write size`, the mixing buffer empty at each callback), and its rate control fell
+  behind by 65,536 frames every ~10 s (`audio_rate_reset`): it would have taken more.
+- The codec gave too little. The run starts with a buffer loaded ahead (each load comes while the
+  codec still plays the buffer before), until a 15.7 ms main-loop stall (`audio_timer_delayed`) made
+  the guest miss one TC by more than a buffer. From then on every buffer was a resume: 4,106
+  `cs4231_ebus_resume` for 4,666 TCs, every load `next 0`, `cs4231_play_empty` after each take.
+  Over the 27.6 s after the change: 4,156 TCs, 6.634 ms a 5.708 ms buffer, a gap of 0.925 ms each;
+  40,764 frames a second played, 84.9%. The TC timers were on time (`tc_late` 12-28 us), so 0432
+  made up for almost nothing: the gap is the guest's answer time, three times the lab's.
+
+**The fix (0436).** A buffer loaded within `CS4231_LATE_NS` (2 ms) of the codec running dry follows
+on from there without a gap, whatever made it late (host timer or guest); one loaded later plays
+from its load less the TC's lateness (up to 2 ms), as before. On the chip the driver answers the TC
+while the FIFO still plays; an emulated CPU answers later. The buffer's TC then comes a buffer after
+the one before, the driver still has the rest of the buffer (3.7 ms or more) to answer it, and the
+state stays one buffer, gapless. Nothing changes for a driver that keeps a buffer ahead, or one that
+starts a stream after the codec has been idle more than 2 ms.
+
+**Tests.** `answer-rate` (0437): one buffer at a time, each TC answered 1 ms late: 348/350 TCs in 2 s
+on `none` and `dbus`, 292 (83%) without 0436, the rate 958 played at. `late-tc` changed with 0436.
+All 10 cases of `sun4u-cs4231-test` and the 30 of `sun4m-cs4231-test` pass; checkpatch clean.
+Not yet measured on 958 with the fix: Tidal Lock should take about 72 s, with `cs4231_ebus_resume`
+still on every buffer but each TC 5.7 ms after the one before.
+
+0434 stays: a timer 2 ms late at every run still plays at 40 kHz without it (`dbus-rate`), and the
+owner heard fewer clicks with it; in the traces above it was not the limit.
 
 ### SS-10 and SS-20
 
