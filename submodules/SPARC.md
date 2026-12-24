@@ -330,10 +330,20 @@ maintains the patches.
 | `0425-hw-display-ffb-window-IDs-through-the-WID-plane-mask` | At standard resolution, XE 11 writes window IDs through the WID plane mask instead of the X plane mask, also through `sfb8`'s X lane, so a CDE frame that had been under an OpenGL window gets its own ID back. Test Xsun's two-pass repaint. | ours | not proposed yet (could go upstream with the FFB model) |
 | `0426-hw-audio-cs4231-ebus-play-a-buffer-loaded-after-an-u` | On the Ultra 5/10's ebus engines a playback buffer loaded after the codec had played everything it had (a TC answered late, no next buffer loaded) waited for the next audio callback, and its TC came when it had played from there. Solaris 10's mixer, which then loads one 5.7 ms buffer per TC, locked at one buffer per 10 ms callback: 57% of the time with an even 100 Hz chop until the stream ended. Such a buffer now plays from its load, as on the real engine (it fetches as soon as it gets an address, the codec in underrun plays what arrives), and its TC is due when it has played; it is read from memory at the next callback or at that TC, not in the register write (NetBSD fills a block after loading its address). A TC that is due is raised before a playback register write is applied. Trace `cs4231_ebus_resume`; nothing new migrated ("Late TC answers on sun4u's CS4231") | ours, on our cs4231-ebus (0331) | not in QEMU (changes our own device) |
 | `0427-tests-qtest-test-a-late-TC-answer-on-the-sun4u-CS423` | `sun4u-cs4231-test` case `late-tc`: after one TC answered 12 ms late, one 5 ms buffer loaded 1 ms after each TC must raise its TC 5 ms after its load (8 ms or more without 0424), the buffers are filled after their address is written and all of them, nothing older, is in the wav file (320 stale samples for a model that reads the buffer in the register write), and the stream ends with PUR. 7/7 pass; `late-tc` fails without 0424 | ours | not in QEMU |
-| `0450-target-sparc-raise-window-traps-without-unwinding-th` | The save, restore and flushw helpers (and return) raised the spill and fill traps (and sun4u's clean_window, sun4m's window overflow and underflow) after unwinding the TB to find pc and npc: a search of the TB tree under a mutex and a decode of its unwind data, which cost more than the trap. The translator now stores pc and npc before calling them and they raise the trap without the unwind (with it under icount); the guest sees the same trap. NetBSD 11.1 sun4u: C recursion 24 deep 1.53x, `dd bs=1` 1.29x, `getppid()` 1.16x, awk 1.09x faster ("Speed, round 2") | ours | not in QEMU (could be proposed) |
-| `0451-tests-qtest-test-the-npc-of-sun4u-window-traps` | qtest `sun4u-wintrap-test` for 0450: spill and fill traps from a save after a plain instruction, in the delay slot of a `be` taken and not taken, a restore in a `jmpl`'s delay slot, `flushw` (two traps) and `return`; the logged `%tt`, `%tpc` and `%tnpc` must be right and each instruction must complete after `retry`; again under `-icount`. Passes without 0450, fails with 0450's `save_state()` calls taken out | ours | not in QEMU |
-| `0452-accel-tcg-keep-a-map-of-a-code-page-s-TBs-for-stores` | After 0277 a store to a RAM page with translated code still walked the page's list of TBs (a cache miss per TB); pages where code and data share a page (SPARC's PLT, pages that held code once) have long lists. A bitmap per page, a bit per 16 bytes where a TB lies (built on the first such store, kept as TBs are added, dropped when one is removed), answers most stores without the walk. Generic accel/tcg. NetBSD 11.1 sun4u: `sh` loop 1.17x, awk 1.05x on top of 0450 | ours | not in QEMU (could be proposed) |
-| `0453-tests-qtest-test-the-map-of-a-code-page-s-TBs` | `sun4u-smc-test` case `code-map` (a block run before the map is built and one after, each rewritten and run again, the map dropped and built again) and `x86-smc-cross-page-test` (a store into a TB's part on its second page). Both pass without 0452 and fail with the bits of TBs added later left out, the map built empty, or the second page's part given its first page's bits | ours | not in QEMU |
+| `0428-tests-qtest-test-FONT-on-the-FFB-as-Linux-fbcon-draws-it` | `sun4u-ffb-test` case `font-linux`: Linux `ffb`'s register sequence (`ffb_switch_from_graph`, then `ffb_imageblit` with FG and BG in one 64-bit store, FONTW 8, a FONT word per line) draws an 8x8 glyph opaque; with an invert left in ROP the cell is the inverse of what was there. Passes with and without the FCode fix (`openbios/ffb/ffb.fth`), which is where fbcon's white cells came from | ours | not proposed yet |
+| `0429-hw-char-a-Sun-mouse-sends-at-1200-baud-whatever-the-` | The Sun mouse (sun4m's escc channel, sun4u's `chardev-sunmouse` on the 16550) gave its bytes as they were at any rate the guest's receiver was set to. Solaris's `ms` opens the mouse at 9600 baud and finds a 1200 baud mouse from the breaks a receiver at 9600, then 4800, gets; with no break it took the mouse for a 9600 baud one and threw away the first 48 packets after each open (each X server start): a few `mouse_move`s or a remote desktop's first moves never reached the pointer. The packet now goes through a model of the line: its bits at 1200 baud 8N1, sampled by a receiver at the guest's rate, data bits and parity (`sun_serial_rx()`): the same bytes at 1200, other characters and breaks at other rates. The escc raises a break (RR0 Break/Abort, then its NUL) when the guest has read what came before it, and the next packet waits until the break is over; a break whose start shows in RR0 only when the guest resets an earlier change with its interrupts off ends without waiting for a reset, and a WR1 write updates the interrupt line (a character that came with the interrupts off interrupts when they are turned on). The chardev sends `CHR_EVENT_BREAK` once the guest has read the characters before it and a character time has passed, and the character or packet after a break waits a character time and for the guest to read the NUL (a 16550's BI is not in order with its FIFO, and Linux's sunsu takes the whole FIFO as one LSR read says). Solaris then finds 1200 in two packets and delivers from the 11th (sun4u) or 15th (SS-600MP) packet, not the 49th; Linux, which opens the mouse at 4800 and searches on breaks too, loses about 3 packets on sun4m and 9 on sun4u, as with a real mouse (after #840 it lost the mouse for good on sun4u, and at times on sun4m). Trace `escc_sunmouse_line`; nothing new migrated ("The Sun mouse's rate") | ours | not in QEMU; upstream's escc mouse has the same 48-packet loss (upstream candidate, not reported) |
+| `0430-tests-qtest-test-the-Sun-mouse-at-other-rates-than-1` | `sun4m-escc-test` sets the mouse's channel to 1200 baud (the cases before ran at the reset's rate) and its case `mouse-baud` reads one packet at 1200, 9600 and 4800 baud: as sent, then `80`, break, `80` and four breaks at 9600 (`f8` and so on at 4800), each break with RR0's Break/Abort and its NUL, and nothing left over back at 1200. New `sun4u-sunmouse-test`: the same on sun4u's 16550 (LSR BI with a NUL). Linux: case `linux` runs Linux's sunsu/suncore rate search on the 16550 (FIFO at 8, one LSR read for the FIFO, 4800 to start) and needs 1200 within 12 packets, whole packets after and a break's NUL alone in the FIFO; `fifo-reset` (sun4u) clears the FIFO with the mouse's character in it and needs the breaks after it within 32 character times and a few more; `break-then-packet` (sun4u) and `mouse-break-then-packet` (sun4m) move the mouse during a packet's last break; `mouse-break-ints-off` (sun4m) resets a latched break with the interrupts off, as Linux's register reload does; `rx-int-enable` (sun4m) turns a receive interrupt on with a character waiting. 8/8 and 4/4 pass | ours | not in QEMU |
+| `0431-hw-audio-cs4231-no-gap-when-the-next-buffer-is-taken` | A buffer loaded while the codec still played the one before restarted the codec's clock if the model took it after the codec got to it, and cs4231-ebus takes it in a QEMU timer (its TC timer) that the host runs late: every late timer left a gap that long, on every 5.7 ms buffer of Solaris 10's mixer. The codec now keeps its clock when it starts again while it still had samples to play, and makes up for up to 2 ms (`CS4231_LATE_NS`) of a late take; beyond that it goes on from now less 2 ms, so the next TC is still a buffer's time away (making up for all of a 5.6 ms stall raised two TCs in a row and Solaris went over to one buffer per TC for good). Applies to the APC on sun4m too. Trace `cs4231_play_late` ("Late QEMU timers on the CS4231") | ours, on our codec core (0322) | not in QEMU (our own device code) |
+| `0432-hw-audio-cs4231-ebus-a-late-TC-timer-does-not-delay-` | The engine keeps how late it raised the last playback TC; a buffer loaded after the codec ran dry plays from its load less that lateness (up to 2 ms, not before the codec ran dry): when the driver would have loaded it had the TC come on time. `cs4231_codec_play_resume()` takes the start. Trace `cs4231_ebus_resume` gets the lateness; not migrated | ours, on our cs4231-ebus (0331) | not in QEMU |
+| `0433-tests-qtest-test-late-TC-timers-on-the-sun4u-CS4231` | `sun4u-cs4231-test` case `late-timer`: TC timers run late by stopping the VM 1 ms before the TC with the virtual clock going on. 1 ms late with the next buffer loaded: the buffer after ends 10 ms after the first TC (11 ms without 0431); 6 ms late: the next TC at 24 ms, still due (at once without the 2 ms limit); 1 ms late after the codec ran dry: the next TC at 29 ms (30 ms without 0432); all six buffers in the wav file. 8/8 pass; `sun4m-cs4231-test` 30/30 | ours | not in QEMU |
+| `0434-audio-dbus-a-mixing-buffer-for-a-late-audio-timer` | The D-Bus audio backend's playback mixing buffer was one `Write` (`nsamples`, 480 frames, 10 ms at 48 kHz, the default timer period), so a run of the audio timer played 10 ms at most and a timer 2 ms late at every run played 48 kHz at 40 kHz. The buffer is sized from `out.buffer-length`, by default three timer periods, never less than `nsamples`; each `Write` keeps `nsamples` frames. | ours | not proposed yet (QEMU code, an upstream candidate) |
+| `0435-tests-qtest-test-the-sun4u-CS4231-s-rate-on-the-D-Bu` | `sun4u-cs4231-test` case `dbus-rate` (with `CONFIG_DBUS_DISPLAY`): 48 kHz on `-audiodev dbus` with `-display dbus,p2p=yes`, two 5.7 ms buffers kept loaded: 348 of 350 TCs in 2 s with a 10 ms and a 12 ms timer period (301 with 12 ms without 0434). | ours | not in QEMU |
+| `0436-hw-audio-cs4231-ebus-no-gap-for-a-buffer-loaded-just` | In the one-buffer state (Solaris 10's mixer after it once ran dry) a buffer loaded after the codec ran dry played from its load less the TC timer's lateness, so every buffer lost the driver's answer time: about 0.9 ms a 5.7 ms buffer on the owner's VM with the D-Bus display, 85% of the rate. A buffer loaded within `CS4231_LATE_NS` (2 ms) of the codec running dry now follows on without a gap, as the chip's FIFO lets a real CPU's answer; later ones play as before. `late-tc` (0427) now expects each TC 4 ms after a load 1 ms after the TC before (5 ms apart), not 5 ms after the load. With 0437 all 10 cases of `sun4u-cs4231-test` pass, `sun4m-cs4231-test` 30/30. | ours | not in QEMU |
+| `0437-tests-qtest-test-the-sun4u-CS4231-s-rate-with-late-T` | `sun4u-cs4231-test` case `answer-rate`: 48 kHz 16-bit stereo, one 5.7 ms buffer loaded at a time, each TC answered 1 ms late: 348 of 350 TCs in 2 s on `-audiodev none` and on `-audiodev dbus` (with `CONFIG_DBUS_DISPLAY`); 292 without 0436. | ours | not in QEMU |
+| `0438-target-sparc-raise-window-traps-without-unwinding-th` | The save, restore and flushw helpers (and return) raised the spill and fill traps (and sun4u's clean_window, sun4m's window overflow and underflow) after unwinding the TB to find pc and npc: a search of the TB tree under a mutex and a decode of its unwind data, which cost more than the trap. The translator now stores pc and npc before calling them and they raise the trap without the unwind (with it under icount); the guest sees the same trap. NetBSD 11.1 sun4u: C recursion 24 deep 1.53x, `dd bs=1` 1.29x, `getppid()` 1.16x, awk 1.09x faster ("Speed, round 2") | ours | not in QEMU (could be proposed) |
+| `0439-tests-qtest-test-the-npc-of-sun4u-window-traps` | qtest `sun4u-wintrap-test` for 0438: spill and fill traps from a save after a plain instruction, in the delay slot of a `be` taken and not taken, a restore in a `jmpl`'s delay slot, `flushw` (two traps) and `return`; the logged `%tt`, `%tpc` and `%tnpc` must be right and each instruction must complete after `retry`; again under `-icount`. Passes without 0438, fails with 0438's `save_state()` calls taken out | ours | not in QEMU |
+| `0440-accel-tcg-keep-a-map-of-a-code-page-s-TBs-for-stores` | After 0277 a store to a RAM page with translated code still walked the page's list of TBs (a cache miss per TB); pages where code and data share a page (SPARC's PLT, pages that held code once) have long lists. A bitmap per page, a bit per 16 bytes where a TB lies (built on the first such store, kept as TBs are added, dropped when one is removed), answers most stores without the walk. Generic accel/tcg. NetBSD 11.1 sun4u: `sh` loop 1.17x, awk 1.05x on top of 0438 | ours | not in QEMU (could be proposed) |
+| `0441-tests-qtest-test-the-map-of-a-code-page-s-TBs` | `sun4u-smc-test` case `code-map` (a block run before the map is built and one after, each rewritten and run again, the map dropped and built again) and `x86-smc-cross-page-test` (a store into a TB's part on its second page). Both pass without 0440 and fail with the bits of TBs added later left out, the map built empty, or the second page's part given its first page's bits | ours | not in QEMU |
 
 The ESCC, cg3, SunOS idle, `%fsr` (0026) and CS4231 sound (0028-0029) patches are by Antoni Sawicki, from [LEMU](https://github.com/tenox7/lemu), a QEMU
 fork for vintage machines (GPLv2, like QEMU). LEMU states that its code won't be sent to QEMU, so we
@@ -645,7 +655,12 @@ from the font itself (the distance between two glyphs); and OpenBIOS's `fb8-inst
 screen itself, a byte a pixel through the frame buffer address the FCode gives it (`dfb8r`, the red
 channel only), which leaves it black, so the FCode clears it again with the FBC. `color!` and
 `color@` (2026-12-23) keep a colour map of 256 entries that nothing draws with: GRUB sets its 16
-text colours with `color!` and reported each as failed without it.
+text colours with `color!` and reported each as failed without it. Each drawing method saves the FBC
+registers it sets (PPC, FG, BG, FBC, ROP, PMASK, DRAWOP, FONTINC) and puts them back when it is done
+(2026-12-23): Linux's `ffb` writes ROP, FG and BG only when its cached value changes, and its early
+console still prints through this console after the driver set the card up, so fbcon drew every glyph
+with the console's last ROP, the cursor's invert (`0x8a`), and the text came out as white cells.
+`sun4u-ffb-test` case `font-linux` (`wsh/0428`) runs Linux's register sequence on the model.
 
 When QEMU updates `roms/openbios`, set `OPENBIOS_REF` to the new commit and check the patches.
 
@@ -798,7 +813,8 @@ colour-map delay with no display refresh (README) can't happen there (from the c
 from QEMU's monitor (`mouse_move`) reaches the guest (the ESCC trace shows each 5-byte packet read by
 the kernel), but the X pointer doesn't move, on cg3 and TCX, OpenBIOS and `ss5.bin` alike, and reading
 `/dev/mouse` with dtlogin stopped gets nothing; so it's not a framebuffer matter, and it is open (not
-tried with a VNC client in these tests). The owner reports that the mouse worked through Moonlight on
+tried with a VNC client in these tests). Cause found 2026-12-24: Solaris's `ms` threw away the first 48
+packets after each open ("The Sun mouse's rate", pve-qemu `wsh/0429`). The owner reports that the mouse worked through Moonlight on
 an SS-5 with a cg3 and Solaris 2.6 (2026-11-30, by hand; display reference, "A Solaris desktop on an
 SS-5"). Why the lab's test differs isn't known. The TCX hardware cursor is drawn where X put it (the
 screen centre); with no movement the X server never wrote the cursor position register.
@@ -3505,6 +3521,217 @@ interval and then 5 ms per buffer, 12 buffers in 59 ms.
 earlier that the real engine's fetch would give; a driver answering within that slack plays without a
 gap on the chip and with one of its latency here. The resumed state is not migrated (such a buffer
 starts at the next callback after a migration, as before 0426).
+
+### The Sun mouse's rate (pve-qemu `wsh/0429`-`0430`, 2026-12-24)
+
+Found from the fix list: QEMU's monitor `mouse_move` did nothing on a sun4u Solaris 10 VM (OpenBIOS,
+`sun-keyboard=on`), and small moves were lost on the SS-600MP with Solaris 2.5.1. The TCX/cg3 note
+("reading `/dev/mouse` with dtlogin stopped gets nothing") and the lab's mouse wake
+(`lab.sun_mouse_wake`, e2e/sparc README, "The Sun mouse and Solaris") are the same thing.
+
+**Cause.** Solaris's `ms` STREAMS module (illumos `usr/src/uts/sun/io/ms.c`; 2.5.1 and 10 behave the
+same) supports mice at 1200, 4800 and 9600 baud. It opens the port at 9600 and, at each break, steps
+down (9600 to 4800, then to 1200 when at most 7 characters came since the last change); after a change
+it holds back `MS_HOLD_BAUD_STUP` packets (48 after the open, 24 at 4800, 8 at 1200) and throws them
+away as garbage once that many are in. A real Sun mouse sends at 1200, so a receiver at 9600 or 4800
+gets garbage and breaks from its first packet (a 1200 baud bit is 8 of the receiver's at 9600; a `00`
+byte is 72 bits of 0, a break). QEMU's mouse handed the guest the clean bytes at any rate: `ms` saw a
+9600 baud mouse, no break ever came, and the first 48 packets after each open of the mouse (each X
+server start) were lost. Each `mouse_move` is one packet (one per 127 counts), so a few moves, large or
+small, did nothing; a remote desktop's first swipe used them up. Upstream QEMU's escc mouse behaves the
+same (not reported).
+
+**The fix (0429).** `sun_serial_rx()` (chardev/sunkbd.c) models the line: the packet's bits at 1200
+baud 8N1, and a receiver at the guest's rate, data bits and parity that hunts for a start bit at 16
+times its rate and samples each bit in its middle; it returns the characters it assembles and a break
+where it sees only 0 and no stop bit. At 1200 8N1 that is the packet as sent. At 9600 `87 03 00 00 00`
+gives `80`, break, `80` and four breaks; at 4800 `f8`, break, `f8` and four breaks. The escc's mouse
+channel (which now gets the chip's clock, to know its rate from BRG, WR3 and WR4) queues the characters
+and raises a break (RR0's Break/Abort, then the NUL its end leaves) once the guest has read what came
+before it. The sun4u chardev learns the 16550's rate from `CHR_IOCTL_SERIAL_SET_PARAMS` and sends
+`CHR_EVENT_BREAK` once the characters before it have crossed the line, the guest has read them and a
+character time has passed (a 16550 shows BI at once, not in order with its FIFO); the character after
+a break waits a character time and for the guest to read the NUL. A new packet waits until the last
+one is through, its last break included, so motion adds up meanwhile.
+
+**Lab** (2026-12-24, lab runner, `-snapshot` on the stored disks; ttya shell, `cat /dev/mouse > file`
+with no X, then one 3-count packet every ~3 s and the file's size after each; and `sun-mouse.py`):
+
+| Guest | before (main) | after (0429) |
+| --- | --- | --- |
+| Solaris 2.5.1, SS-600MP, `ss600mp.bin` (3-byte samples) | first sample after packet 49 | rate 9600, 4800, 1200 in packets 1-2; first sample after packet 15 |
+| Solaris 10, sun4u `sun-keyboard=on`, OpenBIOS (VUID events) | first motion event after packet 49 | 16550 set to 9600, 4800, 1200; first motion after packet 11 |
+| Solaris 2.6 at dtlogin, SS-20 PROM, cg3 (`sun-mouse.py WAKE=0`, 8 rounds of 10 packets) | rounds 1-4 lost, round 5 moved 6 of 40 pixels | rounds 1-2 lost, 3-8 followed |
+
+On sun4u the search costs what ms.c predicts (1 + 1 + 8 packets). On sun4m 4 more, probably (not
+traced in the guest) because the model receives a packet whole at the rate it began at: the characters
+after `ms`'s rate change still come at the old rate and each one `ms` takes for garbage adds a packet to
+its hold (a real receiver switches in the middle of the packet; how many a real mouse loses depends on
+that timing). Under X the lost rounds also hold motion that added up
+while a packet with breaks was still on the line.
+
+**Not done, not tested.** Framing and parity errors are not flagged (no error bits from the mouse). The
+keyboard is unchanged (Solaris's `kb` sets 1200 and doesn't search). Other guests of the Sun mouse were
+not run: NetBSD and OpenBSD set 1200 themselves (OpenBSD also searches on breaks); SunOS 4, NeXTSTEP
+and Plan 9 not checked. Linux: below. A guest that never sets the mouse channel's rate now gets garbage,
+as on the real machine. The lab's wake (56 packets) is still needed, for about 10-14. The JDS session on
+the same VM with no window focused was not reproduced: JDS's window manager focuses on a click, so with
+the pointer stuck no window got focus; whether that is all of it is not known.
+
+**Linux (after #840, same day).** The wisp boot check (e2e/wisp `framebuffer.py`) failed on the SS-5
+(cg3, tcx: one right-button press and nothing else) and on sun4u with the Creator3D (no mouse input at
+all). Linux searches the rate too (`suncore_mouse_baud_detection()`, drivers/tty/serial/suncore.c,
+same in 6.12 and 7.3): sunzilog and sunsu open the mouse at 4800 baud; a break makes it try the next
+rate (9600, 1200, 2400, ...), but not within 8 characters of its last try, and after a try it takes
+nothing until a `87` byte. So on real hardware Linux loses the first packets after boot too, about 3
+on the escc and 9 on the su port: invisible to a user, whose first moves they are, but the check sent
+one move and four button events, and lost them. `framebuffer.py` now moves a Sun mouse 24 times before
+`mousetest`, as a user would, and so does the browser-sparc check (`web/scripts/browser-check.mjs`,
+which failed the same way on the SS-5 and the Creator3D: `x 0, y 0`, no buttons). The model had five
+faults that Linux found:
+
+- sun4u: the 16550 shows a break in its LSR at once, not in order with its FIFO, and sunsu reads the
+  LSR once and then drains the whole FIFO with it. The chardev raised the break while the characters
+  before it were still in the FIFO (the FIFO interrupts at 8, or after 4 character times) and fed the
+  characters after it at once: sunsu took all of them for breaks, never counted its 8 characters and
+  stayed at 9600 baud for good. On a real line the guest has long read the characters before a break,
+  and the next one comes a character time after it. The chardev now counts the characters it gives
+  and the guest's reads (`accept_input()`): a break waits for the reads and a character time after
+  the last one, the character after it for a character time and the read of its NUL (a guest that
+  reads nothing for 32 character times is taken to have cleared its FIFO).
+- sun4u: sunsu turns the FIFO on at its first change of rate (`sunsu_change_speed()`), which clears it,
+  with the 9600 baud packet's first character in it. The chardev took 32 character times without a
+  read as a cleared FIFO, but went on counting that character as unread: every break after it waited
+  32 character times again, and at 9600 baud Linux got about one packet a second. In one wisp run of
+  three to seven the Creator3D's `mousetest` timed out ("timed out or input stopped"). The count now
+  goes to nothing then, and the breaks come a character time apart.
+- sun4m: a new packet could start while the last packet's final break was still on, so its characters
+  reached the guest before the break showed in RR0 (latched behind the previous break's end); taken
+  late, that break moved Linux off 1200 once it had found it. A packet is now through when its break
+  is over, and the next one is sampled at the rate the guest set at the break.
+- sun4m: a break ends only after RR0 has shown its start and the guest has reset the interrupt for it.
+  A break that started behind a latched change, while Linux reloaded the registers for a new rate
+  (`__load_zsregs()`: interrupts off, two resets of the external/status interrupts, interrupts on),
+  showed in RR0 with no interrupt, and waited for a reset that never came: the mouse stopped for good
+  (the break model's wait, older than 0429; only the mouse's breaks reached it). Such a break now waits
+  for nothing more than its character time.
+- sun4m: a character of the mouse that came during that reload, with the interrupts off, waited for
+  the next interrupt of anything else on the chip (1.5 s in a failing wisp run, which used up the
+  check's moves): a write of WR1 did not update the interrupt line. On the chip an enabled interrupt
+  whose condition is there is pending at once; the escc now updates the line on every WR1 write, for
+  every channel (QEMU's escc has the same gap, older than these patches).
+
+`sun4u-sunmouse-test` case `linux` runs sunsu's interrupt handler and suncore's search against the
+16550 and fails on main (the FIFO holds characters with the break); the sun4m and sun4u
+`break-then-packet` cases, `fifo-reset`, `mouse-break-ints-off` and `rx-int-enable` fail on main too.
+Each guard of the fix, removed on its own, fails one of them. The wisp check (sparc32 cg3/tcx, sparc64
+std/ffb) passed 24 times in a row with the fix and the moves (before the last two faults were fixed,
+the Creator3D timed out in about one run of six and the SS-5 lost the test's moves in one of seven);
+with the moves and main's QEMU sun4u still got nothing, and with the fix and no moves Linux lost the
+test's events on both. The browser-sparc check was not run locally. Solaris was not run again in a guest; its qtest
+cases pass unchanged.
+### Late QEMU timers on the CS4231 (pve-qemu `wsh/0431`-`0433`, 2026-12-23)
+
+After 0426 the owner's Solaris 10 VM (D-Bus audio, streamed to a remote client) played Tidal Lock
+with `-n` at about 13,000 of its 16,000 samples a second, with no underrun in the driver, and small
+drops could be heard. The trace on the lab runner shows two states a Solaris 10 stream is in:
+
+- **Two buffers loaded** (the mixer answers each TC within a buffer, 5.7 ms): the buffer that follows
+  is taken when the codec gets to it, in the engine's TC timer. The codec restarted its clock at that
+  take, so every timer the host ran late left a gap that long: 0.16 ms per buffer on average on the
+  runner (p99 2.2 ms, up to 8 ms), 97.5-98.8% of the time played.
+- **One buffer loaded** (after one TC answered later than a buffer; the mixer loads one buffer per
+  TC and never gets its second back): each buffer is loaded after the codec ran dry and plays from
+  the load, 0426's resume. It loses the TC timer's lateness (0.04-0.12 ms on average) plus the
+  driver's answer time (0.23-0.48 ms on average): 90.9-94.4% played.
+
+Which state a run ends up in is chance: on main 2 of 10 full-CPU runs went over to one buffer, and all
+six at half CPU (one after 18%).
+The audio backend is not in this: the model's clock is `QEMU_CLOCK_VIRTUAL` and the TCs (the
+device's `play.samples`) never wait for the backend; a backend only adds work to the host, which
+makes the timers later. A busy host (a D-Bus display and audio listener, a stream encoder, a slower
+CPU) gives both states more to lose; 81% is about 1.3 ms lost a buffer.
+
+**The fix.** On the chip the engine has fetched the next buffer before the codec gets to it, and the
+TC comes on time; the model's timers are an artefact of the host.
+
+- 0431: a codec that starts again while it still had samples to play keeps its clock: what it is
+  given then follows on, however late it is taken, up to 2 ms (`CS4231_LATE_NS`). Beyond that it goes
+  on from now less 2 ms. Making up for all of it was tried first: a 5.6 ms stall then raised two TCs
+  in a row, and the mixer went over to one buffer for good (7 of 7 runs of that build, 94.6-95.5%).
+- 0432: a buffer loaded in answer to a TC raised late, after the codec ran dry, plays from its load
+  less that lateness (up to 2 ms), when the driver would have loaded it had the TC come on time.
+- 0433: qtest `late-timer` runs TC timers late by stopping the VM with the virtual clock going on.
+
+**Lab** (Solaris 10 under OpenBoot, FFB 1920x1200 with `hires-3d`, CDE, the #799 lab disk with
+`-snapshot`, Tidal Lock from `tidal-lock-src-4.iso` with `-w -s` and no restart; WAV backend unless
+said; played = buffer time over real time from the `cs4231_ebus_tc` trace with `-msg timestamp=on`;
+the main and fixed VMs ran side by side; half CPU = each container held at 50% of a core):
+
+| Run | main | 0431-0433 |
+| --- | --- | --- |
+| full CPU, two buffers | 97.5-98.8% (72.8-73.9 s for the 72 s) | 99.7-99.8% (72.2 s) |
+| full CPU, one buffer | 93.2-94.0% | 98.4% (went over after 71%) |
+| half CPU (all one buffer) | 90.9-94.4% | 87.3-95.5% |
+| D-Bus audio with a listener, two buffers | 97.5-97.6% (5 runs) | 99.7% (2 runs) |
+| D-Bus audio with a listener, one buffer | 93.6-94.9% (2 runs) | 94.1-96.5% (5 runs) |
+| D-Bus, mean of 7 runs | 96.6% | 96.5% |
+
+Main went over to one buffer in 2 of 10 WAV runs and 2 of 7 D-Bus runs at full CPU, the fix in 1 of 6
+and 5 of 7, the fix without the 2 ms limit in 7 of 7 WAV runs. Of the fix's six changes over, five
+came from the guest answering a TC 7-52 ms late, which loses the second buffer on main too; one
+came from the limit: a take 4 ms late made the next TC come 3.8 ms after it, and the guest, held up
+by the same stall, answered 4.4 ms after it. A smaller limit (1 ms) would leave the driver more of
+the buffer and make up less (75% of the lateness on WAV, 49% on D-Bus, against 90% and 75%); which
+is better needs more runs than these.
+
+The D-Bus runs had `-audiodev dbus` with `-display dbus,p2p=yes` and a lab client registered as an
+audio out listener taking every `Write` (12.7 MB a run); no video client and no encoder, so the host
+load of the owner's streaming set-up is not reproduced.
+
+**Not done here; done in 0436 (below).** In the one-buffer state the driver's own answer time is
+still lost on every buffer. The chip has slack there that the model hasn't: its TC comes when the
+engine has fetched the last burst, a FIFO's worth (16 samples in the codec, up to a 64-byte burst in
+the engine, 0.3-0.7 ms at 48 kHz stereo) before the codec has played it. Modelling that changes the
+TC time of every driver (NetBSD fills a block after loading its address) and needs the drain checks
+of all guests again.
+
+### The one-buffer state behind the D-Bus display (pve-qemu `wsh/0434`-`0437`, 2026-12-24)
+
+With 0431-0433 and #844's 0434 installed (`11.1.3-4+wsh111+pr839.840.844.1`), the owner's Solaris
+10 VM (FFB 1920x1200, `-audiodev dbus,out.frequency=48000`, the D-Bus display on a bus daemon with
+Wolf's `qemudbusaudiosrc` and the input bridge as clients) still played Tidal Lock's 72 s of music in
+84.5 s, at 12,900-13,700 of 16,000 samples a second, with no underrun in the driver. HMP traces of
+two runs on the VM (`audio_run_poll`, `audio_out_played`, `audio_sw_write`, `cs4231_ebus_tc`,
+`cs4231_ebus_load`, `cs4231_ebus_resume`, `cs4231_play_*`, 30-40 s each):
+
+- The backend is not the limit: every run of the audio timer played all the codec had given it
+  (`played` = `write size`, the mixing buffer empty at each callback), and its rate control fell
+  behind by 65,536 frames every ~10 s (`audio_rate_reset`): it would have taken more.
+- The codec gave too little. The run starts with a buffer loaded ahead (each load comes while the
+  codec still plays the buffer before), until a 15.7 ms main-loop stall (`audio_timer_delayed`) made
+  the guest miss one TC by more than a buffer. From then on every buffer was a resume: 4,106
+  `cs4231_ebus_resume` for 4,666 TCs, every load `next 0`, `cs4231_play_empty` after each take.
+  Over the 27.6 s after the change: 4,156 TCs, 6.634 ms a 5.708 ms buffer, a gap of 0.925 ms each;
+  40,764 frames a second played, 84.9%. The TC timers were on time (`tc_late` 12-28 us), so 0432
+  made up for almost nothing: the gap is the guest's answer time, three times the lab's.
+
+**The fix (0436).** A buffer loaded within `CS4231_LATE_NS` (2 ms) of the codec running dry follows
+on from there without a gap, whatever made it late (host timer or guest); one loaded later plays
+from its load less the TC's lateness (up to 2 ms), as before. On the chip the driver answers the TC
+while the FIFO still plays; an emulated CPU answers later. The buffer's TC then comes a buffer after
+the one before, the driver still has the rest of the buffer (3.7 ms or more) to answer it, and the
+state stays one buffer, gapless. Nothing changes for a driver that keeps a buffer ahead, or one that
+starts a stream after the codec has been idle more than 2 ms.
+
+**Tests.** `answer-rate` (0437): one buffer at a time, each TC answered 1 ms late: 348/350 TCs in 2 s
+on `none` and `dbus`, 292 (83%) without 0436, the rate 958 played at. `late-tc` changed with 0436.
+All 10 cases of `sun4u-cs4231-test` and the 30 of `sun4m-cs4231-test` pass; checkpatch clean.
+Not yet measured on 958 with the fix: Tidal Lock should take about 72 s, with `cs4231_ebus_resume`
+still on every buffer but each TC 5.7 ms after the one before.
+
+0434 stays: a timer 2 ms late at every run still plays at 40 kHz without it (`dbus-rate`), and the
+owner heard fewer clicks with it; in the traces above it was not the limit.
 
 ### SS-10 and SS-20
 
@@ -7251,18 +7478,18 @@ is Tribblix's own work, not its idle loop. `idle-halt=off` wasn't run again for 
 Not tried: the Red Hat 6.x sparc trees on sun4u, OpenBSD 5.8 and 5.9, Solaris 7-10 updates other than the stored
 disks' releases, and more than one CPU (QEMU's sun4u has one).
 
-**Speed, round 2 (pve-qemu `wsh/0450`-`0453`, 2026-12-24).** After `wsh/0238` (context switches) and
+**Speed, round 2 (pve-qemu `wsh/0438`-`0441`, 2026-12-24).** After `wsh/0238` (context switches) and
 `wsh/0277` (stores to code pages), `perf` (QEMU built with frame pointers, run in a container with
 `CAP_PERFMON`) on NetBSD 11.1 sun4u's workloads showed where QEMU's host time still goes:
 
 - A C loop recursing 24 deep (window spill and fill traps): a fifth of the time unwound the TB at
   each trap (`tb_tc_cmp`, `cpu_unwind_data_from_tb`, the mutex of `tcg_tb_lookup`), only to find pc
-  and npc. `wsh/0450` stores pc and npc before the save, restore and flushw helpers, which then raise
-  the trap without the unwind (still with it under icount). `wsh/0451` is its qtest.
+  and npc. `wsh/0438` stores pc and npc before the save, restore and flushw helpers, which then raise
+  the trap without the unwind (still with it under icount). `wsh/0439` is its qtest.
 - The `sh` arithmetic loop: 14% in `tb_invalidate_phys_range_fast` itself, the walk of a long list
   of TBs on pages that hold code and data (`perf annotate`: the loads of each TB's size, page and
-  next pointer). `wsh/0452` keeps a bitmap per such page (a bit per 16 bytes where a TB lies), so a
-  store that overlaps no TB returns without the walk. Generic accel/tcg; `wsh/0453` is its qtest
+  next pointer). `wsh/0440` keeps a bitmap per such page (a bit per 16 bytes where a TB lies), so a
+  store that overlaps no TB returns without the walk. Generic accel/tcg; `wsh/0441` is its qtest
   (sun4u, and an x86 one for a TB that runs into the next page).
 - What is left is spread out: `helper_lookup_tb_ptr` with `sparc_get_tb_cpu_state` and
   `sparc_cpu_mmu_index` (25-30% of awk: each `ret`, `retl` and call through the PLT is an indirect
@@ -7275,7 +7502,7 @@ disks' releases, and more than one CPU (QEMU's sun4u has one).
 The range flush in `replace_tlb_entry` (one `tlb_flush_range_by_mmuidx` instead of one flush per
 8K page) is in already (`wsh/0242`-`0243`). The "4x slower than SS-20" above was measured before
 `wsh/0238` and `wsh/0277`; the awk loop now takes 10.4 s on sun4u and 6.8 s on the SS-20 with the same series on
-the same host (1.5x), 9.0 s and 6.1 s with `wsh/0450`-`0453`.
+the same host (1.5x), 9.0 s and 6.1 s with `wsh/0438`-`0441`.
 
 Measured with a scratch harness on the lab host (a VM with 14 vCPUs; another agent's kernel build
 ran beside it at nice 10 for part of the time): the series through `wsh/0427` built twice with the
@@ -7290,10 +7517,10 @@ an awk function recursing 100 deep 2000 times (`nawk` on Solaris); `sh`, `i=$((i
 compiler skip them) for an ALU loop, recursion 24 deep, `getppid()` 3,000,000 times, a 64 MB page
 walk and a 256 KB loop.
 
-Each patch on NetBSD 11.1 sun4u (3 pairs each; `wsh/0450` alone against the series without it, then
-`wsh/0452` with `wsh/0450` in both):
+Each patch on NetBSD 11.1 sun4u (3 pairs each; `wsh/0438` alone against the series without it, then
+`wsh/0440` with `wsh/0438` in both):
 
-| Workload | without | `0450` | | `0450` | `0450`, `0452` | |
+| Workload | without | `0438` | | `0438` | `0438`, `0440` | |
 | --- | --- | --- | --- | --- | --- | --- |
 | C recursion 24 deep | 3.41 | 2.26 | 1.53x (1.51-1.55) | 2.46 | 2.41 | 1.02x |
 | `dd bs=1` | 8.13 | 6.22 | 1.29x (1.19-1.31) | 5.26 | 5.46 | 0.99x |
@@ -7323,8 +7550,8 @@ of 3 pairs, its other rows from the first; "without / with" in seconds):
 Solaris 8 has no `gzip` and its Bourne `sh` no `$((...))`; its `dd bs=1` takes about a second, too
 short to compare, as do Debian 7's `awkrec` and `dd bs=1` (`mawk` is fast). Debian 7's boot varies
 by tens of seconds from run to run (a second set: 1.03-1.56x). Its fork and exec came out at
-0.99x and 0.98x in the two sets, inside their spread. The SS-20 gains through `wsh/0450`'s sparc32
-helpers (window overflow and underflow) and `wsh/0452`. On Tribblix m34 some process keeps the CPU busy after boot
+0.99x and 0.98x in the two sets, inside their spread. The SS-20 gains through `wsh/0438`'s sparc32
+helpers (window overflow and underflow) and `wsh/0440`. On Tribblix m34 some process keeps the CPU busy after boot
 with and without the patches (QEMU at 100% while the shell is idle), so its 2 pairs are not in the
 table: the awk loop took 36 and 111 s without and 13 and 20 s with, boot 381 s and 348 s (medians). The ALU loop, the page walk and the 256 KB loop on
 NetBSD sun4u: 1.00-1.05x.
@@ -9872,9 +10099,11 @@ What runs on it under OpenBIOS (lab, 2026-12-20, `ffb-labbuild` QEMU with the se
 | OpenBSD 8.0 CD | `creator0`, `wsdisplay0 at creator0: console (std, sun emulation)` and the installer's `(I)nstall, (U)pgrade, (A)utoinstall or (S)hell?` on the card (screenshot); the case's OCR didn't match within 900 s: OpenBSD draws the text lines black on white over a black screen. Not run under OpenBoot on the card |
 | Debian 12 netinst CD | GRUB's menu on the card shows only part of its text (`Rescue mode`); its `color!` calls to the display fail (`call-method color! failed` on ttya: the FCode has no `color!`); Return boots, and Linux's `ffb` driver takes the console (its messages on the card, `haveged: command socket is listening at fd 3`), then the screen stays black: the installer's first screen didn't come within 900 s. Under OpenBoot on the card (`-vga ffb`, the same CD and scratch scenario) it ends on the same black screen, so it isn't OpenBIOS's |
 | OpenBoot 3.31 with the new FCode | `nb111-cd-obp-ffb` passed (54 s), `sol9-obp-ffb-x` passed (420 s); banner, logo and console as before |
+| OpenBSD 8.0 CD under OpenBoot 3.31 (2026-12-24) | `creator0 at mainbus0: Creator3D, model SUNW,501-4788, dac 10, 1152x900`, `wsdisplay0 at creator0: console (std, sun emulation)` and the installer's `(I)nstall, (U)pgrade, (A)utoinstall or (S)hell?` on the card, black on white over the whole screen as under OpenBoot's own console (scratch case, `sparc64-boot-cd.py` with `BIOS=ultra5-obp-3.31.bin`, `VGA=ffb`, `CONSOLE=fb`) |
+| The FCode that puts back the FBC state (2026-12-24, `openbios/ffb/ffb.fth`, below) | the same 8 cases with main's FCode and with the new one, the same QEMU: `nb111-cd-ffb-sparc64`, `sol9-openbios-ffb`, `sol9-openbios-ffb-x`, `nb111-cd-obp-ffb`, `nb111-cd-obp-ffb-max`, `sol9-obp-ffb-x` and OpenBSD 8.0's CD under OpenBIOS and OpenBoot all passed with both; their screendumps are the same pixel for pixel but for the clock (Solaris's log times, CDE's front panel clock) |
 | The OpenBIOS sun4u cases without the card (regression, the same build) | all passed: `nb111-cd-sparc64`, `nb93-cd-sparc64`, `ob80-cd-sparc64`, `deb12-cd-sparc64`, `nb111-cd-vga-sparc64`, `nb111-disk-sparc64`, `sol7`/`sol8`/`sol9`/`sol10`/`debian7`/`freebsd124-openbios`, `sol10-cd-sparc64`, `debian13-sun4u-boot`, and the Rage Pro's `nb111-cd-ati-sparc64` (0053) |
 
-Not done yet: OpenBSD's `creator` under OpenBoot, Solaris 10's packages, the e2e matrix case on
+Not done yet: Solaris 10's packages, the e2e matrix case on
 qemu-server, GRUB's text on the card (below). Sun OpenGL: the next section.
 
 **Linux's ffb on the Creator3D** (pve-qemu `wsh/0416`-`0417`, wisp, 2026-12-23). Linux's fbdev

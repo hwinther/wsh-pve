@@ -1,0 +1,83 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Kohei Tokunaga <ktokunaga.mail@gmail.com>
+Date: Mon, 25 Aug 2025 14:51:22 +0900
+Subject: [PATCH] tcg/wasm64: Add constraint definitions
+
+The Wasm backend integrates a forked TCI so its constraints are defined to
+remain compatible with TCI.
+
+Signed-off-by: Kohei Tokunaga <ktokunaga.mail@gmail.com>
+---
+ tcg/wasm64/tcg-target-con-set.h | 19 +++++++++++++++++++
+ tcg/wasm64/tcg-target-con-str.h | 14 ++++++++++++++
+ tcg/wasm64/tcg-target.c.inc     | 13 +++++++++++++
+ 3 files changed, 46 insertions(+)
+ create mode 100644 tcg/wasm64/tcg-target-con-set.h
+ create mode 100644 tcg/wasm64/tcg-target-con-str.h
+
+diff --git a/tcg/wasm64/tcg-target-con-set.h b/tcg/wasm64/tcg-target-con-set.h
+new file mode 100644
+index 00000000..0dc41ebe
+--- /dev/null
++++ b/tcg/wasm64/tcg-target-con-set.h
+@@ -0,0 +1,19 @@
++/* SPDX-License-Identifier: MIT */
++/*
++ * Wasm target-specific constraint sets.
++ *
++ * Based on tci/tcg-target-con-set.h
++ *
++ * Copyright (c) 2021 Linaro
++ */
++
++/*
++ * C_On_Im(...) defines a constraint set with <n> outputs and <m> inputs.
++ * Each operand should be a sequence of constraint letters as defined by
++ * tcg-target-con-str.h; the constraint combination is inclusive or.
++ */
++C_O0_I1(r)
++C_O0_I2(r, r)
++C_O1_I1(r, r)
++C_O1_I2(r, r, r)
++C_O1_I4(r, r, r, r, r)
+diff --git a/tcg/wasm64/tcg-target-con-str.h b/tcg/wasm64/tcg-target-con-str.h
+new file mode 100644
+index 00000000..21ddbcc0
+--- /dev/null
++++ b/tcg/wasm64/tcg-target-con-str.h
+@@ -0,0 +1,14 @@
++/* SPDX-License-Identifier: MIT */
++/*
++ * Define Wasm target-specific operand constraints.
++ *
++ * Based on tci/tcg-target-con-str.h
++ *
++ * Copyright (c) 2021 Linaro
++ */
++
++/*
++ * Define constraint letters for register sets:
++ * REGS(letter, register_mask)
++ */
++REGS('r', MAKE_64BIT_MASK(0, TCG_TARGET_NB_REGS))
+diff --git a/tcg/wasm64/tcg-target.c.inc b/tcg/wasm64/tcg-target.c.inc
+index 3affc172..0b12c4ea 100644
+--- a/tcg/wasm64/tcg-target.c.inc
++++ b/tcg/wasm64/tcg-target.c.inc
+@@ -75,3 +75,16 @@ static TCGReg tcg_target_call_oarg_reg(TCGCallReturnKind kind, int slot)
+     tcg_debug_assert(slot >= 0 && slot < 128 / TCG_TARGET_REG_BITS);
+     return TCG_REG_R0 + slot;
+ }
++
++static TCGConstraintSetIndex
++tcg_target_op_def(TCGOpcode op, TCGType type, unsigned flags)
++{
++    return C_NotImplemented;
++}
++
++/* Test if a constant matches the constraint. */
++static bool tcg_target_const_match(int64_t val, int ct,
++                                   TCGType type, TCGCond cond, int vece)
++{
++    return ct & TCG_CT_CONST;
++}
