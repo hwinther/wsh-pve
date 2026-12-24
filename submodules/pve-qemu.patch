@@ -70,10 +70,10 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index bc240a0..f7cffd5 100644
+index bc240a0..c372768 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
-@@ -73,3 +73,352 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
+@@ -73,3 +73,356 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
  pve/0060-PVE-backup-vma-reader-fix-verbose-restore-of-disks-b.patch
  pve/0061-PVE-backup-vma-reader-keep-vmstate-data-at-its-offse.patch
  pve/0062-PVE-backup-pbs-process-chunks-in-parallel.patch
@@ -426,6 +426,10 @@ index bc240a0..f7cffd5 100644
 +wsh/0425-hw-display-ffb-window-IDs-through-the-WID-plane-mask.patch
 +wsh/0426-hw-audio-cs4231-ebus-play-a-buffer-loaded-after-an-u.patch
 +wsh/0427-tests-qtest-test-a-late-TC-answer-on-the-sun4u-CS423.patch
++wsh/0450-target-sparc-raise-window-traps-without-unwinding-th.patch
++wsh/0451-tests-qtest-test-the-npc-of-sun4u-window-traps.patch
++wsh/0452-accel-tcg-keep-a-map-of-a-code-page-s-TBs-for-stores.patch
++wsh/0453-tests-qtest-test-the-map-of-a-code-page-s-TBs.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -105339,3 +105343,1125 @@ index 0000000..0a45b3e
 +     qtest_add_func("sun4u-cs4231/capture", test_capture);
 +     qtest_add_func("sun4u-cs4231/capture-gain", test_capture_gain);
 +     qtest_add_func("sun4u-cs4231/reset", test_reset);
+diff --git a/debian/patches/wsh/0450-target-sparc-raise-window-traps-without-unwinding-th.patch b/debian/patches/wsh/0450-target-sparc-raise-window-traps-without-unwinding-th.patch
+new file mode 100644
+index 0000000..d6ec452
+--- /dev/null
++++ b/debian/patches/wsh/0450-target-sparc-raise-window-traps-without-unwinding-th.patch
+@@ -0,0 +1,176 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] target/sparc: raise window traps without unwinding the TB
++
++The save, restore and flushw helpers (and return, which calls the
++restore helper) raise their traps with cpu_raise_exception_ra(...,
++GETPC()): the spill and fill traps and clean_window on sparc64, window
++overflow and underflow on sparc32. Each trap therefore first unwinds
++the TB to find pc and npc: tcg_tb_lookup() searches the tree of TBs by
++host address under a mutex, and cpu_unwind_data_from_tb() decodes the
++TB's unwind data up to the call. A program that recurses deeper than
++the register windows takes a spill and a fill trap per call level, and
++on sun4u the kernel takes them too at every system call that goes a
++few calls deep. In a C loop recursing 24 deep on NetBSD 11.1 sun4u,
++tb_tc_cmp (the tree's compare), cpu_unwind_data_from_tb and the
++mutex took about a fifth of QEMU's host time (perf, with symbols),
++more than the trap itself.
++
++The translator now stores pc and npc before it calls these helpers
++(save_state(), as it already does for the ASI load and store helpers),
++and the helpers raise the trap with no return address, so
++cpu_loop_exit() doesn't unwind. In the delay slot of a conditional
++branch save_state() computes npc from the condition and the TB ends
++with a lookup instead of the two direct jumps, as for other helpers that
++may trap there. Under icount the unwind also gives the TB's instructions
++that didn't run back to the budget, so with icount the helpers still
++pass GETPC().
++
++The trap the guest sees is the same: the same %tt, %tpc, %tnpc and
++window registers.
++
++Measured on NetBSD 11.1 sun4u (OpenBIOS, 512 MB, the stored lab disk
++from an overlay, serial console), the series through wsh/0427 built
++twice with the same configure, without and with this patch; the two
++run side by side on two CPUs each, swapped each round, 3 pairs,
++medians of wall seconds:
++
++  C, recursion 24 deep (300000)    3.41 s   2.26 s  1.53x (1.51-1.55)
++  dd bs=1 count=200000             8.13 s   6.22 s  1.29x (1.19-1.31)
++  getppid() (3000000)              3.71 s   3.21 s  1.16x (1.08-1.22)
++  awk loop (1M rounds)            13.12 s  11.33 s  1.09x (1.08-1.16)
++  sh arithmetic loop (40000)       4.98 s   4.62 s  1.06x (1.06-1.08)
++
++fork and exec, gzip, ls -lR, a compiled ALU loop, a 64 MB page walk
++and boot to login come out at 0.98-1.05x (medians), within their
++spread. Every output was the same with and without.
++
++Tested: sun4u-wintrap-test (next patch) passes with and without this
++patch and fails with the save_state() calls taken out (the trap lands
++on a stale pc); the sparc and sparc64 qtests pass as before.
++
++Forwarded: no
++---
++ target/sparc/translate.c  |  6 ++++++
++ target/sparc/win_helper.c | 26 ++++++++++++++++++++------
++ 2 files changed, 26 insertions(+), 6 deletions(-)
++
++diff --git a/target/sparc/translate.c b/target/sparc/translate.c
++index def1fc6..3a36310 100644
++--- a/target/sparc/translate.c
+++++ b/target/sparc/translate.c
++@@ -3414,6 +3414,7 @@ TRANS(RDPR_ver, 64, do_rd_special, supervisor(dc), a->rd, do_rdver)
++ static bool trans_FLUSHW(DisasContext *dc, arg_FLUSHW *a)
++ {
++     if (avail_64(dc)) {
+++        save_state(dc);
++         gen_helper_flushw(tcg_env);
++         return advance_pc(dc);
++     }
++@@ -4491,6 +4492,7 @@ TRANS(RETT, 32, do_add_special, a, do_rett)
++ static bool do_return(DisasContext *dc, int rd, TCGv src)
++ {
++     gen_check_align(dc, src, 3);
+++    save_state(dc);
++     gen_helper_restore(tcg_env);
++ 
++     gen_mov_pc_npc(dc);
++@@ -4505,6 +4507,8 @@ TRANS(RETURN, 64, do_add_special, a, do_return)
++ 
++ static bool do_save(DisasContext *dc, int rd, TCGv src)
++ {
+++    /* pc and npc for a window trap: the helper raises it without unwinding */
+++    save_state(dc);
++     gen_helper_save(tcg_env);
++     gen_store_gpr(dc, rd, src);
++     return advance_pc(dc);
++@@ -4514,6 +4518,8 @@ TRANS(SAVE, ALL, do_add_special, a, do_save)
++ 
++ static bool do_restore(DisasContext *dc, int rd, TCGv src)
++ {
+++    /* pc and npc for a window trap: the helper raises it without unwinding */
+++    save_state(dc);
++     gen_helper_restore(tcg_env);
++     gen_store_gpr(dc, rd, src);
++     return advance_pc(dc);
++diff --git a/target/sparc/win_helper.c b/target/sparc/win_helper.c
++index 4d3c795..94279f5 100644
++--- a/target/sparc/win_helper.c
+++++ b/target/sparc/win_helper.c
++@@ -21,6 +21,7 @@
++ #include "qemu/main-loop.h"
++ #include "cpu.h"
++ #include "exec/helper-proto.h"
+++#include "exec/icount.h"
++ #include "trace.h"
++ 
++ void cpu_set_cwp(CPUSPARCState *env, int new_cwp)
++@@ -120,6 +121,19 @@ int cpu_cwp_dec(CPUSPARCState *env, int cwp)
++     return cwp;
++ }
++ 
+++/*
+++ * The translator stores pc and npc before it calls the save, restore and
+++ * flushw helpers, so a window trap they raise needs no unwind of the TB to
+++ * find the instruction. Looking the TB up by its host address and decoding
+++ * its unwind data cost more than the trap itself in programs that recurse
+++ * deeper than the register windows. Under icount the unwind also gives back
+++ * the TB's instructions that didn't run, so it stays there.
+++ */
+++static inline uintptr_t win_trap_ra(uintptr_t ra)
+++{
+++    return icount_enabled() ? ra : 0;
+++}
+++
++ #ifndef TARGET_SPARC64
++ void helper_rett(CPUSPARCState *env)
++ {
++@@ -146,7 +160,7 @@ void helper_save(CPUSPARCState *env)
++ 
++     cwp = cpu_cwp_dec(env, env->cwp - 1);
++     if (env->wim & (1 << cwp)) {
++-        cpu_raise_exception_ra(env, TT_WIN_OVF, GETPC());
+++        cpu_raise_exception_ra(env, TT_WIN_OVF, win_trap_ra(GETPC()));
++     }
++     cpu_set_cwp(env, cwp);
++ }
++@@ -157,7 +171,7 @@ void helper_restore(CPUSPARCState *env)
++ 
++     cwp = cpu_cwp_inc(env, env->cwp + 1);
++     if (env->wim & (1 << cwp)) {
++-        cpu_raise_exception_ra(env, TT_WIN_UNF, GETPC());
+++        cpu_raise_exception_ra(env, TT_WIN_UNF, win_trap_ra(GETPC()));
++     }
++     cpu_set_cwp(env, cwp);
++ }
++@@ -196,11 +210,11 @@ void helper_save(CPUSPARCState *env)
++         int tt = TT_SPILL | (env->otherwin != 0
++                              ? (TT_WOTHER | ((env->wstate & 0x38) >> 1))
++                              : ((env->wstate & 0x7) << 2));
++-        cpu_raise_exception_ra(env, tt, GETPC());
+++        cpu_raise_exception_ra(env, tt, win_trap_ra(GETPC()));
++     } else {
++         if (env->cleanwin - env->canrestore == 0) {
++             /* XXX Clean windows without trap */
++-            cpu_raise_exception_ra(env, TT_CLRWIN, GETPC());
+++            cpu_raise_exception_ra(env, TT_CLRWIN, win_trap_ra(GETPC()));
++         } else {
++             env->cansave--;
++             env->canrestore++;
++@@ -218,7 +232,7 @@ void helper_restore(CPUSPARCState *env)
++         int tt = TT_FILL | (env->otherwin != 0
++                             ? (TT_WOTHER | ((env->wstate & 0x38) >> 1))
++                             : ((env->wstate & 0x7) << 2));
++-        cpu_raise_exception_ra(env, tt, GETPC());
+++        cpu_raise_exception_ra(env, tt, win_trap_ra(GETPC()));
++     } else {
++         env->cansave++;
++         env->canrestore--;
++@@ -232,7 +246,7 @@ void helper_flushw(CPUSPARCState *env)
++         int tt = TT_SPILL | (env->otherwin != 0
++                              ? (TT_WOTHER | ((env->wstate & 0x38) >> 1))
++                              : ((env->wstate & 0x7) << 2));
++-        cpu_raise_exception_ra(env, tt, GETPC());
+++        cpu_raise_exception_ra(env, tt, win_trap_ra(GETPC()));
++     }
++ }
++ 
+diff --git a/debian/patches/wsh/0451-tests-qtest-test-the-npc-of-sun4u-window-traps.patch b/debian/patches/wsh/0451-tests-qtest-test-the-npc-of-sun4u-window-traps.patch
+new file mode 100644
+index 0000000..271d1cc
+--- /dev/null
++++ b/debian/patches/wsh/0451-tests-qtest-test-the-npc-of-sun4u-window-traps.patch
+@@ -0,0 +1,417 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test the npc of sun4u window traps
++
++sun4u-wintrap-test: the PROM jumps to a program in RAM, MMU off, that
++sets TL 0, a trap table and the window registers (%cansave,
++%canrestore, %cleanwin, %otherwin, %wstate) so that each window
++instruction traps once. The spill_0_normal and fill_0_normal handlers
++log %tt, %tpc, %tnpc and %cwp, then saved or restored, and retry. Each
++trap must name the instruction and its npc, and the instruction must
++complete once retried:
++
++- save after a plain instruction (npc = pc + 4);
++- save in the delay slot of a be taken (npc = the target) and not
++  taken (npc = pc + 4);
++- restore in the delay slot of a jmpl (ret; restore: npc from a
++  register);
++- flushw with two windows to spill (two traps at flushw);
++- return with no window to restore.
++
++npc runs the program as is, npc-icount under -icount shift=0, where the
++helpers still unwind.
++
++It guards wsh/0450: both cases pass without and with it, and fail with
++its save_state() calls taken out (the program goes astray at the first
++trap, %tpc and %tnpc are a stale pc).
++
++Forwarded: no
++---
++ tests/qtest/meson.build          |   1 +
++ tests/qtest/sun4u-wintrap-test.c | 366 +++++++++++++++++++++++++++++++
++ 2 files changed, 367 insertions(+)
++ create mode 100644 tests/qtest/sun4u-wintrap-test.c
++
++diff --git a/tests/qtest/meson.build b/tests/qtest/meson.build
++index efada22..5f3d2f9 100644
++--- a/tests/qtest/meson.build
+++++ b/tests/qtest/meson.build
++@@ -245,6 +245,7 @@ qtests_sparc64 = \
++    'sun4u-idprom-test', 'sun4u-softint-test', 'sun4u-idle-test',
++    'sun4u-sabre-irq-test', 'sun4u-sabre-reset-test',
++    'sun4u-migration-test', 'sun4u-mmu-context-test', 'sun4u-smc-test',
+++   'sun4u-wintrap-test',
++    'sun4u-ultra5-test', 'sun4u-tick-disable-test', 'sun4u-cs4231-test',
++    'sun4u-powerdown-test'] +   (host_os != 'windows' ? ['sun4u-sunhme-reset-test', 'sun4u-sab82532-test'] : []) + \
++   (config_all_devices.has_key('CONFIG_SUN4V_LDOM') and host_os != 'windows' ? ['sun4v-ldom-test'] : [])
++diff --git a/tests/qtest/sun4u-wintrap-test.c b/tests/qtest/sun4u-wintrap-test.c
++new file mode 100644
++index 0000000..40ae135
++--- /dev/null
+++++ b/tests/qtest/sun4u-wintrap-test.c
++@@ -0,0 +1,366 @@
+++/*
+++ * QTest: register window traps on sun4u
+++ *
+++ * save, restore, return and flushw raise the spill and fill traps from
+++ * their helpers. The translator stores pc and npc before it calls them,
+++ * and the helpers raise the trap without unwinding the TB (pve-qemu
+++ * wsh/0450), so the stored npc must be right wherever the instruction
+++ * sits: after a plain instruction, in the delay slot of a conditional
+++ * branch taken and not taken, in the delay slot of a jmpl (a dynamic
+++ * npc), and as return.
+++ *
+++ * The PROM jumps to a program in RAM with the MMU off. It sets TL 0, a
+++ * trap table and the window registers so that each window instruction
+++ * traps once. The spill_0_normal and fill_0_normal handlers log %tt,
+++ * %tpc, %tnpc and %cwp, then saved or restored and retry. The test
+++ * checks the log and the values the instructions wrote once retried.
+++ * The second case runs the same program under -icount, where the
+++ * helpers still unwind.
+++ *
+++ * Copyright (c) 2026 Hans Christian Winther-Sorensen
+++ *
+++ * SPDX-License-Identifier: GPL-2.0-or-later
+++ */
+++
+++#include "qemu/osdep.h"
+++#include "libqtest.h"
+++#include "qemu/bswap.h"
+++
+++#define CODE_PA         0x10000ULL
+++#define TBA_PA          0x20000ULL      /* 32K aligned */
+++#define SPILL0_PA       (TBA_PA + (0x80 << 5))
+++#define FILL0_PA        (TBA_PA + (0xc0 << 5))
+++#define LOG_PA          0x30000ULL      /* count, then 32-byte entries */
+++#define RES_OFF         0x800           /* results, from LOG_PA */
+++#define RES_PA          (LOG_PA + RES_OFF)
+++#define DONE_OFF        (RES_OFF + 0x100)
+++
+++enum { G0, G1, G2, G3, G4, G5, G6, G7 };
+++#define L0 16
+++#define L1 17
+++#define L2 18
+++
+++/* privileged registers */
+++enum { PR_TPC = 0, PR_TNPC = 1, PR_TT = 3, PR_TBA = 5, PR_PSTATE = 6,
+++       PR_TL = 7, PR_CWP = 9, PR_CANSAVE = 10, PR_CANRESTORE = 11,
+++       PR_CLEANWIN = 12, PR_OTHERWIN = 13, PR_WSTATE = 14 };
+++
+++#define NOP             0x01000000u
+++
+++static uint32_t sethi(uint32_t v, int rd)
+++{
+++    return (rd << 25) | (4 << 22) | (v >> 10);
+++}
+++
+++static uint32_t arith_imm(int op3, int rs1, int imm, int rd)
+++{
+++    return (2u << 30) | (rd << 25) | (op3 << 19) | (rs1 << 14) | (1 << 13) |
+++           (imm & 0x1fff);
+++}
+++
+++static uint32_t arith_reg(int op3, int rs1, int rs2, int rd)
+++{
+++    return (2u << 30) | (rd << 25) | (op3 << 19) | (rs1 << 14) | rs2;
+++}
+++
+++#define or_imm(rs1, imm, rd)    arith_imm(0x02, rs1, imm, rd)
+++#define mov_imm(imm, rd)        or_imm(G0, imm, rd)
+++#define add_imm(rs1, imm, rd)   arith_imm(0x00, rs1, imm, rd)
+++#define add_reg(rs1, rs2, rd)   arith_reg(0x00, rs1, rs2, rd)
+++#define subcc_imm(rs1, imm)     arith_imm(0x14, rs1, imm, G0)
+++#define jmpl_imm(rs1, imm, rd)  arith_imm(0x38, rs1, imm, rd)
+++#define return_imm(rs1, imm)    arith_imm(0x39, rs1, imm, 0)
+++#define save_imm(rs1, imm, rd)  arith_imm(0x3c, rs1, imm, rd)
+++#define restore_imm(rs1, imm, rd) arith_imm(0x3d, rs1, imm, rd)
+++#define wrpr_imm(imm, pr)       arith_imm(0x32, G0, imm, pr)
+++#define wrpr_reg(rs1, pr)       arith_imm(0x32, rs1, 0, pr)
+++#define rdpr(pr, rd)            ((2u << 30) | ((rd) << 25) | (0x2a << 19) | \
+++                                 ((pr) << 14))
+++#define SAVED                   ((2u << 30) | (0 << 25) | (0x31 << 19))
+++#define RESTORED                ((2u << 30) | (1 << 25) | (0x31 << 19))
+++#define RETRY                   ((2u << 30) | (1 << 25) | (0x3e << 19))
+++#define FLUSHW                  ((2u << 30) | (0x2b << 19))
+++
+++static uint32_t sllx_imm(int rs1, int cnt, int rd)
+++{
+++    return (2u << 30) | (rd << 25) | (0x25 << 19) | (rs1 << 14) | (1 << 13) |
+++           (1 << 12) | cnt;
+++}
+++
+++static uint32_t mem_imm(int op3, int rd, int rs1, int imm)
+++{
+++    return (3u << 30) | (rd << 25) | (op3 << 19) | (rs1 << 14) | (1 << 13) |
+++           (imm & 0x1fff);
+++}
+++
+++#define ldx_imm(rd, rs1, imm)   mem_imm(0x0b, rd, rs1, imm)
+++#define stx_imm(rd, rs1, imm)   mem_imm(0x0e, rd, rs1, imm)
+++
+++/* Bicc cond from word index from to word index to */
+++static uint32_t bicc_to(int cond, int from, int to)
+++{
+++    return (cond << 25) | (2 << 22) | ((to - from) & 0x3fffff);
+++}
+++
+++#define COND_A  8
+++#define COND_E  1
+++
+++typedef struct Prog {
+++    uint32_t w[256];
+++    int n;
+++} Prog;
+++
+++static int emit(Prog *p, uint32_t insn)
+++{
+++    g_assert_cmpint(p->n, <, ARRAY_SIZE(p->w));
+++    p->w[p->n] = insn;
+++    return p->n++;
+++}
+++
+++static uint64_t pa_of(int idx)
+++{
+++    return CODE_PA + 4 * idx;
+++}
+++
+++/* What the log must hold: one entry per trap */
+++typedef struct Expect {
+++    uint64_t tt, tpc, tnpc;
+++} Expect;
+++
+++typedef struct Built {
+++    Expect exp[16];
+++    int nexp;
+++    struct {
+++        int off;
+++        uint64_t val;
+++    } res[8];
+++    int nres;
+++} Built;
+++
+++static void expect(Built *b, uint64_t tt, uint64_t tpc, uint64_t tnpc)
+++{
+++    b->exp[b->nexp++] = (Expect){ tt, tpc, tnpc };
+++}
+++
+++static void result(Built *b, int off, uint64_t val)
+++{
+++    b->res[b->nres].off = off;
+++    b->res[b->nres++].val = val;
+++}
+++
+++/* Set %cansave and %canrestore (otherwin 0, cleanwin 7) */
+++static void windows(Prog *p, int cansave, int canrestore)
+++{
+++    emit(p, wrpr_imm(cansave, PR_CANSAVE));
+++    emit(p, wrpr_imm(canrestore, PR_CANRESTORE));
+++}
+++
+++/* Store rd to the result at RES_OFF + off; %g1 holds LOG_PA */
+++static void store_res(Prog *p, int rd, int off)
+++{
+++    emit(p, stx_imm(rd, G1, RES_OFF + off));
+++}
+++
+++static void write_program(QTestState *qts, Built *b)
+++{
+++    Prog p = { .n = 0 };
+++    int i, br, tgt, s;
+++
+++    /* TL 0, the trap table, privileged without AG, RED or IE */
+++    emit(&p, wrpr_imm(0, PR_TL));
+++    emit(&p, sethi(TBA_PA, G1));
+++    emit(&p, wrpr_reg(G1, PR_TBA));
+++    emit(&p, wrpr_imm(4, PR_PSTATE));
+++    emit(&p, wrpr_imm(0, PR_WSTATE));
+++    emit(&p, wrpr_imm(0, PR_OTHERWIN));
+++    emit(&p, wrpr_imm(7, PR_CLEANWIN));
+++    emit(&p, wrpr_imm(0, PR_CWP));
+++    emit(&p, sethi(LOG_PA, G1));
+++
+++    /* 1: a save after a plain instruction */
+++    windows(&p, 0, 6);
+++    s = emit(&p, save_imm(G0, 5, L0));
+++    expect(b, 0x80, pa_of(s), pa_of(s + 1));
+++    store_res(&p, L0, 0x00);
+++    result(b, 0x00, 5);
+++
+++    /* 2: a save in the delay slot of a taken be */
+++    windows(&p, 0, 6);
+++    emit(&p, mov_imm(1, G2));
+++    emit(&p, subcc_imm(G2, 1));
+++    br = emit(&p, 0);
+++    s = emit(&p, save_imm(G0, 7, L1));
+++    emit(&p, mov_imm(0x77, L1));            /* skipped */
+++    tgt = emit(&p, NOP);
+++    p.w[br] = bicc_to(COND_E, br, tgt);
+++    expect(b, 0x80, pa_of(s), pa_of(tgt));
+++    store_res(&p, L1, 0x08);
+++    result(b, 0x08, 7);
+++
+++    /* 3: a save in the delay slot of a be not taken */
+++    windows(&p, 0, 6);
+++    emit(&p, subcc_imm(G2, 2));
+++    br = emit(&p, 0);
+++    s = emit(&p, save_imm(G0, 9, L2));
+++    store_res(&p, L2, 0x10);
+++    emit(&p, mov_imm(0x99, L2));
+++    tgt = emit(&p, NOP);
+++    p.w[br] = bicc_to(COND_E, br, tgt);
+++    expect(b, 0x80, pa_of(s), pa_of(s + 1));
+++    result(b, 0x10, 9);
+++
+++    /* 4: a restore in the delay slot of a jmpl (ret; restore) */
+++    windows(&p, 6, 0);
+++    i = emit(&p, sethi(CODE_PA, G5));
+++    emit(&p, 0);                            /* or %g5, target, %g5 */
+++    emit(&p, jmpl_imm(G5, 0, G0));
+++    s = emit(&p, restore_imm(G0, 11, G3));
+++    emit(&p, mov_imm(0x55, G3));            /* skipped */
+++    tgt = emit(&p, NOP);
+++    p.w[i + 1] = or_imm(G5, (int)(pa_of(tgt) & 0x3ff), G5);
+++    g_assert_cmphex(pa_of(tgt) & ~0x3ffULL, ==, CODE_PA);
+++    expect(b, 0xc0, pa_of(s), pa_of(tgt));
+++    store_res(&p, G3, 0x18);
+++    result(b, 0x18, 11);
+++
+++    /* 5: flushw with two windows to spill: two traps, both at flushw */
+++    windows(&p, 4, 2);
+++    s = emit(&p, FLUSHW);
+++    expect(b, 0x80, pa_of(s), pa_of(s + 1));
+++    expect(b, 0x80, pa_of(s), pa_of(s + 1));
+++    emit(&p, rdpr(PR_CANSAVE, G3));
+++    store_res(&p, G3, 0x20);
+++    result(b, 0x20, 6);
+++
+++    /* 6: return with nothing to restore */
+++    windows(&p, 6, 0);
+++    i = emit(&p, sethi(CODE_PA, G5));
+++    emit(&p, 0);
+++    s = emit(&p, return_imm(G5, 0));
+++    emit(&p, mov_imm(13, G3));              /* the delay slot */
+++    emit(&p, mov_imm(0x33, G3));            /* skipped */
+++    tgt = emit(&p, NOP);
+++    p.w[i + 1] = or_imm(G5, (int)(pa_of(tgt) & 0x3ff), G5);
+++    expect(b, 0xc0, pa_of(s), pa_of(s + 1));
+++    store_res(&p, G3, 0x28);
+++    result(b, 0x28, 13);
+++
+++    /* done */
+++    emit(&p, mov_imm(1, G4));
+++    emit(&p, stx_imm(G4, G1, DONE_OFF));
+++    i = emit(&p, 0);
+++    p.w[i] = bicc_to(COND_A, i, i);
+++    emit(&p, NOP);
+++
+++    for (i = 0; i < p.n; i++) {
+++        qtest_writel(qts, CODE_PA + 4 * i, p.w[i]);
+++    }
+++}
+++
+++/* spill_0_normal and fill_0_normal: log the trap, then saved/restored, retry */
+++static void write_handler(QTestState *qts, uint64_t pa, bool spill)
+++{
+++    const uint32_t h[] = {
+++        sethi(LOG_PA, G1),
+++        ldx_imm(G2, G1, 0),
+++        sllx_imm(G2, 5, G3),
+++        add_reg(G1, G3, G3),
+++        rdpr(PR_TT, G4),
+++        stx_imm(G4, G3, 32),
+++        rdpr(PR_TPC, G4),
+++        stx_imm(G4, G3, 40),
+++        rdpr(PR_TNPC, G4),
+++        stx_imm(G4, G3, 48),
+++        rdpr(PR_CWP, G4),
+++        stx_imm(G4, G3, 56),
+++        add_imm(G2, 1, G2),
+++        stx_imm(G2, G1, 0),
+++        spill ? SAVED : RESTORED,
+++        RETRY,
+++    };
+++    int i;
+++
+++    for (i = 0; i < ARRAY_SIZE(h); i++) {
+++        qtest_writel(qts, pa + 4 * i, h[i]);
+++    }
+++}
+++
+++/* PROM: at the power-on reset vector (+ 0x20), jump to the program */
+++static char *write_prom(void)
+++{
+++    uint32_t be[16] = { 0 };
+++    char *path = NULL;
+++    int fd;
+++
+++    be[8] = cpu_to_be32(sethi(CODE_PA, G1));
+++    be[9] = cpu_to_be32(jmpl_imm(G1, 0, G0));
+++    be[10] = cpu_to_be32(NOP);
+++    fd = g_file_open_tmp("sun4u-wintrap-XXXXXX.bin", &path, NULL);
+++    g_assert_cmpint(fd, >=, 0);
+++    g_assert_cmpint(write(fd, be, sizeof(be)), ==, sizeof(be));
+++    close(fd);
+++    return path;
+++}
+++
+++static void run(const char *extra)
+++{
+++    g_autofree char *prom = write_prom();
+++    QTestState *qts = qtest_initf("-machine sun4u -accel tcg -nodefaults "
+++                                  "-bios %s -S %s", prom, extra);
+++    Built b = { .nexp = 0 };
+++    uint64_t n;
+++    int i;
+++
+++    write_program(qts, &b);
+++    write_handler(qts, SPILL0_PA, true);
+++    write_handler(qts, FILL0_PA, false);
+++    qtest_qmp_assert_success(qts, "{'execute': 'cont'}");
+++    for (i = 0; i < 500 && !qtest_readq(qts, LOG_PA + DONE_OFF); i++) {
+++        g_usleep(10 * 1000);
+++    }
+++    n = MIN(qtest_readq(qts, LOG_PA), 16);
+++    for (i = 0; i < (int)n; i++) {
+++        uint64_t e = LOG_PA + 32 + 32 * i;
+++
+++        g_test_message("trap %d: tt 0x%" PRIx64 " tpc 0x%" PRIx64
+++                       " tnpc 0x%" PRIx64 " cwp %" PRIu64, i,
+++                       qtest_readq(qts, e), qtest_readq(qts, e + 8),
+++                       qtest_readq(qts, e + 16), qtest_readq(qts, e + 24));
+++    }
+++    g_assert_cmphex(qtest_readq(qts, LOG_PA + DONE_OFF), ==, 1);
+++    g_assert_cmpuint(qtest_readq(qts, LOG_PA), ==, b.nexp);
+++    for (i = 0; i < b.nexp; i++) {
+++        uint64_t e = LOG_PA + 32 + 32 * i;
+++
+++        g_assert_cmphex(qtest_readq(qts, e), ==, b.exp[i].tt);
+++        g_assert_cmphex(qtest_readq(qts, e + 8), ==, b.exp[i].tpc);
+++        g_assert_cmphex(qtest_readq(qts, e + 16), ==, b.exp[i].tnpc);
+++    }
+++    for (i = 0; i < b.nres; i++) {
+++        g_assert_cmphex(qtest_readq(qts, RES_PA + b.res[i].off), ==,
+++                        b.res[i].val);
+++    }
+++    qtest_quit(qts);
+++    unlink(prom);
+++}
+++
+++static void test_wintrap(void)
+++{
+++    run("");
+++}
+++
+++static void test_wintrap_icount(void)
+++{
+++    run("-icount shift=0");
+++}
+++
+++int main(int argc, char **argv)
+++{
+++    g_test_init(&argc, &argv, NULL);
+++
+++    if (qtest_has_accel("tcg")) {
+++        qtest_add_func("/sun4u/wintrap/npc", test_wintrap);
+++        qtest_add_func("/sun4u/wintrap/npc-icount", test_wintrap_icount);
+++    }
+++    return g_test_run();
+++}
+diff --git a/debian/patches/wsh/0452-accel-tcg-keep-a-map-of-a-code-page-s-TBs-for-stores.patch b/debian/patches/wsh/0452-accel-tcg-keep-a-map-of-a-code-page-s-TBs-for-stores.patch
+new file mode 100644
+index 0000000..bbd2267
+--- /dev/null
++++ b/debian/patches/wsh/0452-accel-tcg-keep-a-map-of-a-code-page-s-TBs-for-stores.patch
+@@ -0,0 +1,176 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] accel/tcg: keep a map of a code page's TBs for stores to it
++
++Since wsh/0277 a store to a RAM page that holds translated code walks
++the page's list of TBs under the page lock, to see whether the store
++overlaps one, before anything else. The pages that take such stores
++over and over are the ones where code and data share a page: on SPARC
++the PLT in the data segment, and pages that held code once and hold
++data now (a TB stays on its page until a store overlaps it or the TB
++cache is flushed). Their lists are long, and the walk, a cache miss
++per TB, was 14% of QEMU's host time in NetBSD 11.1's sh arithmetic loop
++on sun4u and 6% in its awk loop (perf annotate: the loads of each TB's
++size, page address and next pointer).
++
++Give each page a bitmap, a bit per 16 bytes, set where a TB on the
++page lies. It is built from the list on the first store that comes
++this way, TBs added later set their bits, and the removal of a TB drops
++it (built again on the next store). A store whose granule has no bit
++set returns at once; otherwise the list walk decides as before. A TB
++that runs on into the next page sets its bits there from the page's
++start. The map is 64 bytes for an 8K page (32 for 4K) and exists only
++for pages that have taken such a store.
++
++Generic accel/tcg: every TCG target with system emulation takes this
++path.
++
++Measured on NetBSD 11.1 sun4u as for wsh/0450, with 0450 in both
++builds, without and with this patch, 3 pairs, medians:
++
++  sh arithmetic loop (40000)       3.86 s   3.36 s  1.17x (1.14-1.47)
++  awk loop (1M rounds)             8.97 s   8.57 s  1.05x (1.04-1.23)
++
++The other workloads (dd bs=1, fork and exec, gzip, ls -lR, C loops,
++boot to login) come out at 0.98-1.03x, within their spread. Every
++output was the same with and without.
++
++Tested: the sparc and sparc64 qtests pass as before; sun4u-smc-test's
++new case code-map and x86-smc-cross-page-test (next patch) pass, and
++fail with the bits of TBs added after the map was built left out, with
++the map built empty, and with a TB's part on its second page given the
++bits of its first page. The x86_64 qtests pass but for qmp-test (oob)
++and migration-test (analyze-script, the pbs-state section), which fail
++without these patches too.
++
++Forwarded: no
++---
++ accel/tcg/tb-maint.c | 77 +++++++++++++++++++++++++++++++++++++++-----
++ 1 file changed, 69 insertions(+), 8 deletions(-)
++
++diff --git a/accel/tcg/tb-maint.c b/accel/tcg/tb-maint.c
++index ca6681e..584154f 100644
++--- a/accel/tcg/tb-maint.c
+++++ b/accel/tcg/tb-maint.c
++@@ -191,8 +191,18 @@ struct PageDesc {
++     QemuSpin lock;
++     /* list of TBs intersecting this ram page */
++     uintptr_t first_tb;
+++    /*
+++     * One bit per 16 bytes of the page (CODE_MAP_SHIFT), set where a TB on
+++     * first_tb may lie: a filter for stores to the page, so that a store
+++     * no TB overlaps needn't walk the list. Built on the first such store,
+++     * kept up to date as TBs are added, and dropped (NULL) when one is
+++     * removed. Protected by lock.
+++     */
+++    unsigned long *code_map;
++ };
++ 
+++#define CODE_MAP_SHIFT 4
+++
++ void page_table_config_init(void)
++ {
++     uint32_t v_l1_bits;
++@@ -672,6 +682,8 @@ static void tb_remove_all_1(int level, void **lp)
++         for (i = 0; i < V_L2_SIZE; ++i) {
++             page_lock(&pd[i]);
++             pd[i].first_tb = (uintptr_t)NULL;
+++            g_free(pd[i].code_map);
+++            pd[i].code_map = NULL;
++             page_unlock(&pd[i]);
++         }
++     } else {
++@@ -692,6 +704,37 @@ static void tb_remove_all(void)
++     }
++ }
++ 
+++/*
+++ * The ram addresses of the first and last byte of @tb on its page @n
+++ * (0 for the page of its first byte, 1 for the next page).
+++ */
+++static void tb_page_span(TranslationBlock *tb, unsigned int n,
+++                         tb_page_addr_t *first, tb_page_addr_t *last)
+++{
+++    tb_page_addr_t tb_start = tb_page_addr0(tb);
+++    tb_page_addr_t tb_last = tb_start + tb->size - 1;
+++
+++    if (n == 0) {
+++        tb_last = MIN(tb_last, tb_start | ~TARGET_PAGE_MASK);
+++    } else {
+++        tb_start = tb_page_addr1(tb);
+++        tb_last = tb_start + (tb_last & ~TARGET_PAGE_MASK);
+++    }
+++    *first = tb_start;
+++    *last = tb_last;
+++}
+++
+++static void code_map_set(PageDesc *p, TranslationBlock *tb, unsigned int n)
+++{
+++    tb_page_addr_t first, last;
+++    unsigned long b0, b1;
+++
+++    tb_page_span(tb, n, &first, &last);
+++    b0 = (first & ~TARGET_PAGE_MASK) >> CODE_MAP_SHIFT;
+++    b1 = (last & ~TARGET_PAGE_MASK) >> CODE_MAP_SHIFT;
+++    bitmap_set(p->code_map, b0, b1 - b0 + 1);
+++}
+++
++ /*
++  * Add the tb in the target page and protect it if necessary.
++  * Called with @p->lock held.
++@@ -702,6 +745,9 @@ static void tb_page_add(PageDesc *p, TranslationBlock *tb, unsigned int n)
++ 
++     assert_page_locked(p);
++ 
+++    if (p->code_map) {
+++        code_map_set(p, tb, n);
+++    }
++     tb->page_next[n] = p->first_tb;
++     page_already_protected = p->first_tb != 0;
++     p->first_tb = (uintptr_t)tb | n;
++@@ -737,6 +783,9 @@ static void tb_page_remove(PageDesc *pd, TranslationBlock *tb)
++     PageForEachNext n1;
++ 
++     assert_page_locked(pd);
+++    /* The map would still have tb's bits: build it again when needed */
+++    g_free(pd->code_map);
+++    pd->code_map = NULL;
++     pprev = &pd->first_tb;
++     PAGE_FOR_EACH_TB(unused, unused, pd, tb1, n1) {
++         if (tb1 == tb) {
++@@ -1219,16 +1268,28 @@ static bool tb_page_range_has_tb(PageDesc *p, tb_page_addr_t start,
++     bool hit = false;
++ 
++     page_lock(p);
+++    if (p->first_tb) {
+++        unsigned long b0 = (start & ~TARGET_PAGE_MASK) >> CODE_MAP_SHIFT;
+++        unsigned long b1 = (last & ~TARGET_PAGE_MASK) >> CODE_MAP_SHIFT;
+++
+++        if (!p->code_map) {
+++            p->code_map = bitmap_new(TARGET_PAGE_SIZE >> CODE_MAP_SHIFT);
+++            PAGE_FOR_EACH_TB(unused, unused, p, tb, n) {
+++                code_map_set(p, tb, n);
+++            }
+++        }
+++        /* Stores are aligned and at most 8 bytes, so b1 is b0 in practice */
+++        if (b0 == b1 ? !test_bit(b0, p->code_map)
+++                     : find_next_bit(p->code_map, b1 + 1, b0) > b1) {
+++            /* No TB in the granules the store touches */
+++            page_unlock(p);
+++            return false;
+++        }
+++    }
++     PAGE_FOR_EACH_TB(start, last, p, tb, n) {
++-        tb_page_addr_t tb_start = tb_page_addr0(tb);
++-        tb_page_addr_t tb_last = tb_start + tb->size - 1;
+++        tb_page_addr_t tb_start, tb_last;
++ 
++-        if (n == 0) {
++-            tb_last = MIN(tb_last, tb_start | ~TARGET_PAGE_MASK);
++-        } else {
++-            tb_start = tb_page_addr1(tb);
++-            tb_last = tb_start + (tb_last & ~TARGET_PAGE_MASK);
++-        }
+++        tb_page_span(tb, n, &tb_start, &tb_last);
++         if (!(tb_last < start || tb_start > last)) {
++             hit = true;
++             break;
+diff --git a/debian/patches/wsh/0453-tests-qtest-test-the-map-of-a-code-page-s-TBs.patch b/debian/patches/wsh/0453-tests-qtest-test-the-map-of-a-code-page-s-TBs.patch
+new file mode 100644
+index 0000000..1158346
+--- /dev/null
++++ b/debian/patches/wsh/0453-tests-qtest-test-the-map-of-a-code-page-s-TBs.patch
+@@ -0,0 +1,329 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test the map of a code page's TBs
++
++sun4u-smc-test, new case code-map: a program in one 8K page calls block
++C, then stores to a data word of the page a thousand times (the map is
++built, with C in it), then calls block B (B's TB is added to the map).
++It rewrites B's first instruction and calls B, rewrites C's and calls
++C (the TB's removal drops the map), rewrites B's again and calls it
++(the map is built again). Each call must run the new instruction.
++
++x86-smc-cross-page-test: a real-mode program calls a routine whose
++first instruction, mov ax, imm16 at 0xfff, has its immediate on the
++next page, so the TB covers the start of the page at 0x1000. The
++routine stores ax to that page (the map is built), the program rewrites
++the immediate and calls the routine again: it must store the new
++value. A target with fixed-size instructions has no TB that crosses a
++page; x86 does.
++
++They guard wsh/0452: both pass without and with it. code-map fails
++with the bits of TBs added after the map was built left out (B's second
++call returns 1) and with the map built empty (C's second call returns
++0x11); x86-smc-cross-page-test fails with a TB's part on its second
++page given the bits of its first page (0x11). The case code-page-stores
++passes in all three.
++
++Forwarded: no
++---
++ tests/qtest/meson.build               |   1 +
++ tests/qtest/sun4u-smc-test.c          | 102 ++++++++++++++++++++
++ tests/qtest/x86-smc-cross-page-test.c | 131 ++++++++++++++++++++++++++
++ 3 files changed, 234 insertions(+)
++ create mode 100644 tests/qtest/x86-smc-cross-page-test.c
++
++diff --git a/tests/qtest/meson.build b/tests/qtest/meson.build
++index 5f3d2f9..01b6f79 100644
++--- a/tests/qtest/meson.build
+++++ b/tests/qtest/meson.build
++@@ -63,6 +63,7 @@ qtests_i386 = \
++   (config_all_devices.has_key('CONFIG_FW_CFG_DMA') ? ['vmcoreinfo-test'] : []) +            \
++   (config_all_devices.has_key('CONFIG_Q35') ? ['dump-test'] : []) +                         \
++   (config_all_devices.has_key('CONFIG_I440FX') ? ['i440fx-test'] : []) +                    \
+++  (config_all_devices.has_key('CONFIG_I440FX') ? ['x86-smc-cross-page-test'] : []) +        \
++   (config_all_devices.has_key('CONFIG_I440FX') ? ['ide-test'] : []) +                       \
++   (config_all_devices.has_key('CONFIG_I440FX') ? ['numa-test'] : []) +                      \
++   (config_all_devices.has_key('CONFIG_I440FX') ? ['test-x86-cpuid-compat'] : []) +          \
++diff --git a/tests/qtest/sun4u-smc-test.c b/tests/qtest/sun4u-smc-test.c
++index 23da149..76a5bbc 100644
++--- a/tests/qtest/sun4u-smc-test.c
+++++ b/tests/qtest/sun4u-smc-test.c
++@@ -13,6 +13,12 @@
++  * "mov 2, %g1"), flushes it and runs N more passes. The last result must
++  * come from the new instruction, the one before the rewrite from the old.
++  *
+++ * code-map (pve-qemu wsh/0452): the stores consult a map of the parts of
+++ * the page that hold TBs, built on the first store to the page and kept
+++ * as TBs come and go. Block C runs before the map is built, block B
+++ * after; each is rewritten and run again, B twice (the second time after
+++ * C's rewrite dropped the map). Each run must see its new instruction.
+++ *
++  * SPDX-License-Identifier: GPL-2.0-or-later
++  */
++ 
++@@ -63,6 +69,7 @@ static uint32_t mem_imm(int op3, int rd, int rs1, int imm)
++ }
++ 
++ #define stx_imm(rd, rs1, imm)   mem_imm(0x0e, rd, rs1, imm)
+++#define G6  6
++ #define stw_imm(rd, rs1, imm)   mem_imm(0x04, rd, rs1, imm)
++ 
++ /* brz/brnz rs1, from word index from to to */
++@@ -75,6 +82,7 @@ static uint32_t br_to(int rcond, int rs1, int from, int to)
++ }
++ 
++ #define brz_to(rs1, from, to)   br_to(1, rs1, from, to)
+++#define brnz_to(rs1, from, to)  br_to(5, rs1, from, to)
++ 
++ static uint32_t ba_to(int from, int to)
++ {
++@@ -120,6 +128,76 @@ static void write_loop(QTestState *qts)
++     }
++ }
++ 
+++/* code-map: blocks B and C, results */
+++#define B_W             64
+++#define C_W             96
+++#define RES_C1          (DATA_PA + 0x40)
+++#define RES_B1          (DATA_PA + 0x48)
+++#define RES_B2          (DATA_PA + 0x50)
+++#define RES_C2          (DATA_PA + 0x58)
+++#define RES_B3          (DATA_PA + 0x60)
+++#define RES_MAP_DONE    (DATA_PA + 0x68)
+++
+++/* rewrite word index w with insn: sethi, or, st, flush (4 words) */
+++static int put_rewrite(uint32_t *code, int i, int w, uint32_t insn)
+++{
+++    code[i++] = sethi(insn, G5);
+++    code[i++] = or_imm(G5, insn & 0x3ff, G5);
+++    code[i++] = stw_imm(G5, G2, w * 4);
+++    code[i++] = flush_imm(G2, w * 4);
+++    return i;
+++}
+++
+++/* call the block at word index w (jmpl, link in %g6), store %g1 to res */
+++static int put_call(uint32_t *code, int i, int w, uint64_t res)
+++{
+++    code[i++] = jmpl_imm(G2, w * 4, G6);
+++    code[i++] = NOP;
+++    code[i++] = stx_imm(G1, G2, res - CODE_PA);
+++    return i;
+++}
+++
+++static void write_map_program(QTestState *qts)
+++{
+++    uint32_t code[128] = { 0 };
+++    int i = 0, loop;
+++
+++    code[i++] = sethi(CODE_PA, G2);
+++    i = put_call(code, i, C_W, RES_C1);         /* C before the map */
+++    code[i++] = mov_imm(0, G3);
+++    loop = i;                                   /* data stores: the map */
+++    code[i++] = stx_imm(G3, G2, RES_COUNT - CODE_PA);
+++    code[i++] = add_imm(G3, 1, G3);
+++    code[i++] = sub_imm(G3, PASSES, G4);
+++    code[i] = brnz_to(G4, i, loop);
+++    i++;
+++    code[i++] = NOP;
+++    i = put_call(code, i, B_W, RES_B1);         /* B's TB added to it */
+++    i = put_rewrite(code, i, B_W, mov_imm(2, G1));
+++    i = put_call(code, i, B_W, RES_B2);
+++    i = put_rewrite(code, i, C_W, mov_imm(0x12, G1));
+++    i = put_call(code, i, C_W, RES_C2);         /* map dropped */
+++    i = put_rewrite(code, i, B_W, mov_imm(3, G1));
+++    i = put_call(code, i, B_W, RES_B3);         /* map built again */
+++    code[i++] = mov_imm(1, G5);
+++    code[i++] = stx_imm(G5, G2, RES_MAP_DONE - CODE_PA);
+++    code[i] = ba_to(i, i);
+++    i++;
+++    code[i++] = NOP;
+++    g_assert_cmpint(i, <=, B_W);
+++
+++    code[B_W] = mov_imm(1, G1);
+++    code[B_W + 1] = jmpl_imm(G6, 8, G0);
+++    code[B_W + 2] = NOP;
+++    code[C_W] = mov_imm(0x11, G1);
+++    code[C_W + 1] = jmpl_imm(G6, 8, G0);
+++    code[C_W + 2] = NOP;
+++
+++    for (i = 0; i < ARRAY_SIZE(code); i++) {
+++        qtest_writel(qts, CODE_PA + 4 * i, code[i]);
+++    }
+++}
+++
++ /* PROM: at the power-on reset vector (+ 0x20), jump to the loop */
++ static char *write_prom(void)
++ {
++@@ -157,12 +235,36 @@ static void test_smc(void)
++     unlink(prom);
++ }
++ 
+++static void test_code_map(void)
+++{
+++    g_autofree char *prom = write_prom();
+++    QTestState *qts = qtest_initf("-machine sun4u -accel tcg -nodefaults "
+++                                  "-bios %s -S", prom);
+++    int i;
+++
+++    write_map_program(qts);
+++    qtest_qmp_assert_success(qts, "{'execute': 'cont'}");
+++    for (i = 0; i < 1000 && !qtest_readq(qts, RES_MAP_DONE); i++) {
+++        g_usleep(10 * 1000);
+++    }
+++    g_assert_cmphex(qtest_readq(qts, RES_MAP_DONE), ==, 1);
+++    g_assert_cmpuint(qtest_readq(qts, RES_COUNT), ==, PASSES - 1);
+++    g_assert_cmphex(qtest_readq(qts, RES_C1), ==, 0x11);
+++    g_assert_cmphex(qtest_readq(qts, RES_B1), ==, 1);
+++    g_assert_cmphex(qtest_readq(qts, RES_B2), ==, 2);
+++    g_assert_cmphex(qtest_readq(qts, RES_C2), ==, 0x12);
+++    g_assert_cmphex(qtest_readq(qts, RES_B3), ==, 3);
+++    qtest_quit(qts);
+++    unlink(prom);
+++}
+++
++ int main(int argc, char **argv)
++ {
++     g_test_init(&argc, &argv, NULL);
++ 
++     if (qtest_has_accel("tcg")) {
++         qtest_add_func("/sun4u/smc/code-page-stores", test_smc);
+++        qtest_add_func("/sun4u/smc/code-map", test_code_map);
++     }
++     return g_test_run();
++ }
++diff --git a/tests/qtest/x86-smc-cross-page-test.c b/tests/qtest/x86-smc-cross-page-test.c
++new file mode 100644
++index 0000000..8602e36
++--- /dev/null
+++++ b/tests/qtest/x86-smc-cross-page-test.c
++@@ -0,0 +1,131 @@
+++/*
+++ * QTest: a store into the part of a TB on its second page (x86, TCG)
+++ *
+++ * Stores to a RAM page that holds translated code consult a map of the
+++ * parts of the page that TBs cover (pve-qemu wsh/0452). A TB that starts
+++ * on one page and ends on the next covers the start of the second page;
+++ * x86 has such TBs, a target with fixed-size instructions doesn't (the
+++ * sun4u qtest sun4u-smc-test covers the rest of the map).
+++ *
+++ * The ROM jumps to a real-mode program the test wrote to RAM. Its routine
+++ * X starts with "mov ax, 0x11" at 0xfff, the immediate on the next page.
+++ * The program calls X, which stores ax to that page and so builds the
+++ * map, rewrites the immediate's low byte to 0x22 and calls X again: the
+++ * second call must store 0x22.
+++ *
+++ * Copyright (c) 2026 Hans Christian Winther-Sorensen
+++ *
+++ * SPDX-License-Identifier: GPL-2.0-or-later
+++ */
+++
+++#include "qemu/osdep.h"
+++#include "qemu/units.h"
+++#include "libqtest.h"
+++
+++#define PROG_PA     0x0f00
+++#define X_PA        0x0fff      /* mov ax, imm16 across 0x1000 */
+++#define RES_PA      0x1820      /* ax of each call of X */
+++#define DONE_PA     0x1810
+++
+++typedef struct Code {
+++    uint8_t b[512];
+++    int n;
+++} Code;
+++
+++static void emit(Code *c, int len, ...)
+++{
+++    va_list ap;
+++    int i;
+++
+++    va_start(ap, len);
+++    for (i = 0; i < len; i++) {
+++        c->b[c->n++] = va_arg(ap, int);
+++    }
+++    va_end(ap);
+++}
+++
+++/* call rel16 to the physical address to (CS is 0) */
+++static void emit_call(Code *c, int to)
+++{
+++    int rel = to - (PROG_PA + c->n + 3);
+++
+++    emit(c, 3, 0xe8, rel & 0xff, (rel >> 8) & 0xff);
+++}
+++
+++static void write_program(QTestState *qts)
+++{
+++    Code c = { .n = 0 };
+++    uint8_t x[] = {
+++        0xb8, 0x11, 0x00,       /* mov ax, 0x0011 (rewritten to 0x22) */
+++        0x89, 0x07,             /* mov [bx], ax */
+++        0x83, 0xc3, 0x02,       /* add bx, 2 */
+++        0xc3,                   /* ret */
+++    };
+++
+++    emit(&c, 1, 0xfa);                              /* cli */
+++    emit(&c, 2, 0x31, 0xc0);                        /* xor ax, ax */
+++    emit(&c, 2, 0x8e, 0xd8);                        /* mov ds, ax */
+++    emit(&c, 2, 0x8e, 0xd0);                        /* mov ss, ax */
+++    emit(&c, 3, 0xbc, 0x00, 0x7c);                  /* mov sp, 0x7c00 */
+++    emit(&c, 3, 0xbb, RES_PA & 0xff, RES_PA >> 8);  /* mov bx, RES */
+++    emit_call(&c, X_PA);
+++    /* mov byte [X_PA + 1], 0x22: into the TB's part on the second page */
+++    emit(&c, 5, 0xc6, 0x06, (X_PA + 1) & 0xff, (X_PA + 1) >> 8, 0x22);
+++    emit_call(&c, X_PA);
+++    /* mov word [DONE], 1 */
+++    emit(&c, 6, 0xc7, 0x06, DONE_PA & 0xff, DONE_PA >> 8, 0x01, 0x00);
+++    emit(&c, 1, 0xf4);                              /* hlt */
+++    emit(&c, 2, 0xeb, 0xfd);                        /* jmp hlt */
+++    g_assert_cmpint(PROG_PA + c.n, <=, X_PA);
+++
+++    qtest_memwrite(qts, PROG_PA, c.b, c.n);
+++    qtest_memwrite(qts, X_PA, x, sizeof(x));
+++}
+++
+++/* ROM: the reset vector jumps to 0000:PROG_PA */
+++static char *write_rom(void)
+++{
+++    g_autofree uint8_t *rom = g_malloc0(64 * KiB);
+++    char *path = NULL;
+++    int fd;
+++
+++    rom[0xfff0] = 0xea;
+++    rom[0xfff1] = PROG_PA & 0xff;
+++    rom[0xfff2] = PROG_PA >> 8;
+++    rom[0xfff3] = 0x00;
+++    rom[0xfff4] = 0x00;
+++    fd = g_file_open_tmp("x86-smc-XXXXXX.bin", &path, NULL);
+++    g_assert_cmpint(fd, >=, 0);
+++    g_assert_cmpint(write(fd, rom, 64 * KiB), ==, 64 * KiB);
+++    close(fd);
+++    return path;
+++}
+++
+++static void test_cross_page(void)
+++{
+++    g_autofree char *rom = write_rom();
+++    QTestState *qts = qtest_initf("-machine pc -accel tcg -nodefaults "
+++                                  "-bios %s -S", rom);
+++    int i;
+++
+++    write_program(qts);
+++    qtest_qmp_assert_success(qts, "{'execute': 'cont'}");
+++    for (i = 0; i < 500 && qtest_readw(qts, DONE_PA) != 1; i++) {
+++        g_usleep(10 * 1000);
+++    }
+++    g_assert_cmphex(qtest_readw(qts, DONE_PA), ==, 1);
+++    g_assert_cmphex(qtest_readw(qts, RES_PA), ==, 0x11);
+++    g_assert_cmphex(qtest_readw(qts, RES_PA + 2), ==, 0x22);
+++    qtest_quit(qts);
+++    unlink(rom);
+++}
+++
+++int main(int argc, char **argv)
+++{
+++    g_test_init(&argc, &argv, NULL);
+++
+++    if (qtest_has_accel("tcg") && qtest_has_machine("pc")) {
+++        qtest_add_func("/x86/smc/cross-page", test_cross_page);
+++    }
+++    return g_test_run();
+++}

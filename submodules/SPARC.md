@@ -330,6 +330,10 @@ maintains the patches.
 | `0425-hw-display-ffb-window-IDs-through-the-WID-plane-mask` | At standard resolution, XE 11 writes window IDs through the WID plane mask instead of the X plane mask, also through `sfb8`'s X lane, so a CDE frame that had been under an OpenGL window gets its own ID back. Test Xsun's two-pass repaint. | ours | not proposed yet (could go upstream with the FFB model) |
 | `0426-hw-audio-cs4231-ebus-play-a-buffer-loaded-after-an-u` | On the Ultra 5/10's ebus engines a playback buffer loaded after the codec had played everything it had (a TC answered late, no next buffer loaded) waited for the next audio callback, and its TC came when it had played from there. Solaris 10's mixer, which then loads one 5.7 ms buffer per TC, locked at one buffer per 10 ms callback: 57% of the time with an even 100 Hz chop until the stream ended. Such a buffer now plays from its load, as on the real engine (it fetches as soon as it gets an address, the codec in underrun plays what arrives), and its TC is due when it has played; it is read from memory at the next callback or at that TC, not in the register write (NetBSD fills a block after loading its address). A TC that is due is raised before a playback register write is applied. Trace `cs4231_ebus_resume`; nothing new migrated ("Late TC answers on sun4u's CS4231") | ours, on our cs4231-ebus (0331) | not in QEMU (changes our own device) |
 | `0427-tests-qtest-test-a-late-TC-answer-on-the-sun4u-CS423` | `sun4u-cs4231-test` case `late-tc`: after one TC answered 12 ms late, one 5 ms buffer loaded 1 ms after each TC must raise its TC 5 ms after its load (8 ms or more without 0424), the buffers are filled after their address is written and all of them, nothing older, is in the wav file (320 stale samples for a model that reads the buffer in the register write), and the stream ends with PUR. 7/7 pass; `late-tc` fails without 0424 | ours | not in QEMU |
+| `0450-target-sparc-raise-window-traps-without-unwinding-th` | The save, restore and flushw helpers (and return) raised the spill and fill traps (and sun4u's clean_window, sun4m's window overflow and underflow) after unwinding the TB to find pc and npc: a search of the TB tree under a mutex and a decode of its unwind data, which cost more than the trap. The translator now stores pc and npc before calling them and they raise the trap without the unwind (with it under icount); the guest sees the same trap. NetBSD 11.1 sun4u: C recursion 24 deep 1.53x, `dd bs=1` 1.29x, `getppid()` 1.16x, awk 1.09x faster ("Speed, round 2") | ours | not in QEMU (could be proposed) |
+| `0451-tests-qtest-test-the-npc-of-sun4u-window-traps` | qtest `sun4u-wintrap-test` for 0450: spill and fill traps from a save after a plain instruction, in the delay slot of a `be` taken and not taken, a restore in a `jmpl`'s delay slot, `flushw` (two traps) and `return`; the logged `%tt`, `%tpc` and `%tnpc` must be right and each instruction must complete after `retry`; again under `-icount`. Passes without 0450, fails with 0450's `save_state()` calls taken out | ours | not in QEMU |
+| `0452-accel-tcg-keep-a-map-of-a-code-page-s-TBs-for-stores` | After 0277 a store to a RAM page with translated code still walked the page's list of TBs (a cache miss per TB); pages where code and data share a page (SPARC's PLT, pages that held code once) have long lists. A bitmap per page, a bit per 16 bytes where a TB lies (built on the first such store, kept as TBs are added, dropped when one is removed), answers most stores without the walk. Generic accel/tcg. NetBSD 11.1 sun4u: `sh` loop 1.17x, awk 1.05x on top of 0450 | ours | not in QEMU (could be proposed) |
+| `0453-tests-qtest-test-the-map-of-a-code-page-s-TBs` | `sun4u-smc-test` case `code-map` (a block run before the map is built and one after, each rewritten and run again, the map dropped and built again) and `x86-smc-cross-page-test` (a store into a TB's part on its second page). Both pass without 0452 and fail with the bits of TBs added later left out, the map built empty, or the second page's part given its first page's bits | ours | not in QEMU |
 
 The ESCC, cg3, SunOS idle, `%fsr` (0026) and CS4231 sound (0028-0029) patches are by Antoni Sawicki, from [LEMU](https://github.com/tenox7/lemu), a QEMU
 fork for vintage machines (GPLv2, like QEMU). LEMU states that its code won't be sent to QEMU, so we
@@ -6977,7 +6981,8 @@ the host had a load of 5-7 from other guests on its 14 cores):
   as long as the VM ran, and so did every other sun4u guest. See "Idle" below. The sparc32 kernel
   idles through the sun4m APC.
 - The same user-space job runs about 4x slower on sparc64 than on sparc32 SS-20 (median 36.7 s vs
-  9.3 s), so sparc64 is not a faster way to run NetBSD. Not analysed further.
+  9.3 s), so sparc64 is not a faster way to run NetBSD. Measured again on 2026-12-24 ("Speed, round
+  2"): 1.5x since `wsh/0238` and `wsh/0277`.
 - Ten `sleep 1` take 10.3-10.4 s; the guest clock keeps time.
 - Boot to `login:` 46-68 s; `halt -p` to QEMU's exit 8.7-9.1 s.
 
@@ -7245,6 +7250,90 @@ is Tribblix's own work, not its idle loop. `idle-halt=off` wasn't run again for 
 
 Not tried: the Red Hat 6.x sparc trees on sun4u, OpenBSD 5.8 and 5.9, Solaris 7-10 updates other than the stored
 disks' releases, and more than one CPU (QEMU's sun4u has one).
+
+**Speed, round 2 (pve-qemu `wsh/0450`-`0453`, 2026-12-24).** After `wsh/0238` (context switches) and
+`wsh/0277` (stores to code pages), `perf` (QEMU built with frame pointers, run in a container with
+`CAP_PERFMON`) on NetBSD 11.1 sun4u's workloads showed where QEMU's host time still goes:
+
+- A C loop recursing 24 deep (window spill and fill traps): a fifth of the time unwound the TB at
+  each trap (`tb_tc_cmp`, `cpu_unwind_data_from_tb`, the mutex of `tcg_tb_lookup`), only to find pc
+  and npc. `wsh/0450` stores pc and npc before the save, restore and flushw helpers, which then raise
+  the trap without the unwind (still with it under icount). `wsh/0451` is its qtest.
+- The `sh` arithmetic loop: 14% in `tb_invalidate_phys_range_fast` itself, the walk of a long list
+  of TBs on pages that hold code and data (`perf annotate`: the loads of each TB's size, page and
+  next pointer). `wsh/0452` keeps a bitmap per such page (a bit per 16 bytes where a TB lies), so a
+  store that overlaps no TB returns without the walk. Generic accel/tcg; `wsh/0453` is its qtest
+  (sun4u, and an x86 one for a TB that runs into the next page).
+- What is left is spread out: `helper_lookup_tb_ptr` with `sparc_get_tb_cpu_state` and
+  `sparc_cpu_mmu_index` (25-30% of awk: each `ret`, `retl` and call through the PLT is an indirect
+  jump; a third of `helper_lookup_tb_ptr`'s own samples land right after its 16-byte load of the
+  `TCGTBCPUState` it just stored in parts, most likely a store-forwarding stall), the dirty-bitmap lookups of `notdirty_write`
+  (`physical_memory_get_dirty`, `bitmap_set_atomic`: 15-20% of `sh`, 10% of awk) and, in the
+  recursion loop, the trap delivery itself (`cpu_exec_loop`, `sparc_cpu_do_interrupt`, `helper_retry`,
+  `cpu_change_pstate`). Not changed.
+
+The range flush in `replace_tlb_entry` (one `tlb_flush_range_by_mmuidx` instead of one flush per
+8K page) is in already (`wsh/0242`-`0243`). The "4x slower than SS-20" above was measured before
+`wsh/0238` and `wsh/0277`; the awk loop now takes 10.4 s on sun4u and 6.8 s on the SS-20 with the same series on
+the same host (1.5x), 9.0 s and 6.1 s with `wsh/0450`-`0453`.
+
+Measured with a scratch harness on the lab host (a VM with 14 vCPUs; another agent's kernel build
+ran beside it at nice 10 for part of the time): the series through `wsh/0427` built twice with the
+same `configure` (sparc and sparc64 targets, frame pointers), without and with the patches; the two
+QEMUs run side by side on two pinned CPUs each, swapped each round, each workload started in step;
+guests from throwaway overlays of the stored lab disks, one CPU, OpenBIOS, serial console, root's
+`/bin/sh`; NetBSD's `makemandb` killed first. Wall seconds, medians, the ratio's range in brackets;
+every output was the same without and with. Workloads: the awk loop of "Idle and speed"; `awkrec`,
+an awk function recursing 100 deep 2000 times (`nawk` on Solaris); `sh`, `i=$((i+1))` 40000 times;
+`dd bs=1 count=200000`; 200 fork and exec of `/usr/bin/true` from a shell loop; `gzip -6` of a
+384-768 KB file 16 times; `ls -lR /usr/include /etc`; C programs (NetBSD only: the guests without a
+compiler skip them) for an ALU loop, recursion 24 deep, `getppid()` 3,000,000 times, a 64 MB page
+walk and a 256 KB loop.
+
+Each patch on NetBSD 11.1 sun4u (3 pairs each; `wsh/0450` alone against the series without it, then
+`wsh/0452` with `wsh/0450` in both):
+
+| Workload | without | `0450` | | `0450` | `0450`, `0452` | |
+| --- | --- | --- | --- | --- | --- | --- |
+| C recursion 24 deep | 3.41 | 2.26 | 1.53x (1.51-1.55) | 2.46 | 2.41 | 1.02x |
+| `dd bs=1` | 8.13 | 6.22 | 1.29x (1.19-1.31) | 5.26 | 5.46 | 0.99x |
+| `getppid()` | 3.71 | 3.21 | 1.16x (1.08-1.22) | 3.31 | 3.41 | 1.02x |
+| awk loop | 13.12 | 11.33 | 1.09x (1.08-1.16) | 8.97 | 8.57 | 1.05x (1.04-1.23) |
+| `sh` loop | 4.98 | 4.62 | 1.06x (1.06-1.08) | 3.86 | 3.36 | 1.17x (1.14-1.47) |
+| fork and exec | 11.43 | 11.79 | 1.02x | 9.48 | 9.23 | 1.01x |
+| boot to login | 34.7 | 33.9 | 1.02x | 54.1 | 55.7 | 1.01x |
+
+The rest (gzip, `ls -lR`, the ALU loop, the page walk, the 256 KB loop) 0.96-1.05x either way.
+
+Both together against neither (3 pairs each, the SS-20 2; Debian 7's `awkrec` from a second set
+of 3 pairs, its other rows from the first; "without / with" in seconds):
+
+| Workload | NetBSD 11.1 sun4u | Solaris 8 2/02 sun4u | Debian 7 sun4u | NetBSD 11.1 SS-20 (sun4m) |
+| --- | --- | --- | --- | --- |
+| awk loop | 10.38 / 8.97, 1.15x (1.14-1.16) | 6.32 / 5.76, 1.15x (1.08-1.17) | 6.32 / 6.02, 1.10x (1.03-1.19) | 6.84 / 6.07, 1.13x |
+| `awkrec` | 2.36 / 1.85, 1.26x (1.16-1.27) | 1.35 / 1.00, 1.35x (1.30-1.44) | 0.70 / 0.60, 1.17x (1.09-1.25) | |
+| `sh` loop | 4.67 / 3.56, 1.24x (1.17-1.31) | | 5.06 / 4.41, 1.15x (1.14-1.20) | 4.46 / 3.73, 1.20x (1.17-1.22) |
+| `dd bs=1` | 7.40 / 5.74, 1.32x (1.29-1.33) | | 1.15 / 1.05, 1.10x | 7.04 / 5.79, 1.22x (1.18-1.25) |
+| fork and exec | 11.28 / 10.58, 1.05x (1.04-1.07) | 5.66 / 5.51, 1.03x (0.99-1.05) | 9.52 / 9.28, 0.99x (0.96-1.03) | 9.68 / 9.05, 1.07x |
+| gzip | 4.07 / 3.86, 1.02x | | 19.45 / 18.10, 1.07x (1.07-1.12) | 3.18 / 3.11, 1.02x |
+| C recursion 24 deep | 3.81 / 2.56, 1.54x (1.49-1.56) | | | |
+| `getppid()` | 3.81 / 3.61, 1.08x (1.06-1.13) | | | |
+| boot to login | 33.4 / 31.4, 1.04x | 55.2 / 55.0, 1.00x | 94.8 / 90.7, 1.02x | 47.1 / 43.1, 1.09x |
+
+Solaris 8 has no `gzip` and its Bourne `sh` no `$((...))`; its `dd bs=1` takes about a second, too
+short to compare, as do Debian 7's `awkrec` and `dd bs=1` (`mawk` is fast). Debian 7's boot varies
+by tens of seconds from run to run (a second set: 1.03-1.56x). Its fork and exec came out at
+0.99x and 0.98x in the two sets, inside their spread. The SS-20 gains through `wsh/0450`'s sparc32
+helpers (window overflow and underflow) and `wsh/0452`. The ALU loop, the page walk and the 256 KB loop on
+NetBSD sun4u: 1.00-1.05x.
+
+Correctness: the sparc and sparc64 qtests pass (`sun4u-ffb-test` in a build with pixman; `qmp-test`
+fails its `oob` case as before, the PVE patches); the x86_64 qtests pass but `qmp-test` (`oob`) and
+`migration-test` (`analyze-script` doesn't know PVE's `pbs-state` section), which fail without the
+patches too. With both patches NetBSD 11.1, OpenBSD 8.0, FreeBSD 12.4, Solaris 8, 9 and
+10, Tribblix m34 and Debian 7 and 13 (sun4u) boot to `login:`, run the awk loop to the same result
+and halt; NetBSD's `savevm` and `loadvm` round trip comes back to the saved state (a file written
+after `savevm` is gone) and runs on.
 
 **Stability** (NetBSD 11.1): 4 boots in a row of the same disk, each a new QEMU process, login,
 `halt -p` (`sparc64-boot-disk.py BOOTS=4`): all passed, `login:` after 56.0, 56.1, 56.0 and 71.4 s,
