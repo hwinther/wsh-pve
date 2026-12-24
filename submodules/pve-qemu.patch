@@ -70,10 +70,10 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index bc240a0..f7cffd5 100644
+index bc240a0..cc13c53 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
-@@ -73,3 +73,352 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
+@@ -73,3 +73,354 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
  pve/0060-PVE-backup-vma-reader-fix-verbose-restore-of-disks-b.patch
  pve/0061-PVE-backup-vma-reader-keep-vmstate-data-at-its-offse.patch
  pve/0062-PVE-backup-pbs-process-chunks-in-parallel.patch
@@ -426,6 +426,8 @@ index bc240a0..f7cffd5 100644
 +wsh/0425-hw-display-ffb-window-IDs-through-the-WID-plane-mask.patch
 +wsh/0426-hw-audio-cs4231-ebus-play-a-buffer-loaded-after-an-u.patch
 +wsh/0427-tests-qtest-test-a-late-TC-answer-on-the-sun4u-CS423.patch
++wsh/0460-audio-dbus-a-mixing-buffer-for-a-late-audio-timer.patch
++wsh/0461-tests-qtest-test-the-sun4u-CS4231-s-rate-on-the-D-Bu.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -105339,3 +105341,190 @@ index 0000000..0a45b3e
 +     qtest_add_func("sun4u-cs4231/capture", test_capture);
 +     qtest_add_func("sun4u-cs4231/capture-gain", test_capture_gain);
 +     qtest_add_func("sun4u-cs4231/reset", test_reset);
+diff --git a/debian/patches/wsh/0460-audio-dbus-a-mixing-buffer-for-a-late-audio-timer.patch b/debian/patches/wsh/0460-audio-dbus-a-mixing-buffer-for-a-late-audio-timer.patch
+new file mode 100644
+index 0000000..ca1378e
+--- /dev/null
++++ b/debian/patches/wsh/0460-audio-dbus-a-mixing-buffer-for-a-late-audio-timer.patch
+@@ -0,0 +1,76 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] audio/dbus: a mixing buffer for a late audio timer
++
++The D-Bus backend's playback mixing buffer (hw->samples) was nsamples
++frames, the size of each Write to the listeners: 480 by default, 10 ms
++at 48 kHz, the same as the default timer period.  Each run of the audio
++timer plays what the voices have mixed into that buffer, at most the
++time since the last run, and the voices then mix into the room that
++leaves.  So a run plays nsamples at most, and a timer that runs later
++than its period plays less than the stream's rate: the timer is re-armed
++one period after it ran, so each run that comes 2 ms late (a busy main
++loop: TCG, a display, the D-Bus traffic) makes a 12 ms period, and the
++guest's sound plays at 10/12 of its rate.  A Solaris 10 guest's CS4231,
++programmed for 48 kHz, played at 40.1 kHz behind Wolf: its 72 s demo
++took 85.8 s.  The wav and none backends have a 1024-frame buffer and
++did not show it.
++
++Size the mixing buffer like the other backends do, from
++out.buffer-length, by default three timer periods (30 ms), and never
++less than nsamples; the Writes keep nsamples frames each, as the
++listeners are told in NSamples.  A device that writes only what is due
++(the CS4231) adds no latency; one that fills the voice can be up to the
++buffer's length ahead, as with the other backends.
++
++Forwarded: no
++---
++ audio/dbusaudio.c | 17 +++++++++++++++--
++ 1 file changed, 15 insertions(+), 2 deletions(-)
++
++diff --git a/audio/dbusaudio.c b/audio/dbusaudio.c
++index 5f3ef11..68f781f 100644
++--- a/audio/dbusaudio.c
+++++ b/audio/dbusaudio.c
++@@ -69,6 +69,7 @@ typedef struct DBusVoiceOut {
++     void *buf;
++     size_t buf_pos;
++     size_t buf_size;
+++    size_t nsamples;            /* frames in each Write */
++ 
++     bool has_volume;
++     Volume volume;
++@@ -88,7 +89,7 @@ static void *dbus_get_buffer_out(HWVoiceOut *hw, size_t *size)
++     DBusVoiceOut *vo = container_of(hw, DBusVoiceOut, hw);
++ 
++     if (!vo->buf) {
++-        vo->buf_size = hw->samples * hw->info.bytes_per_frame;
+++        vo->buf_size = vo->nsamples * hw->info.bytes_per_frame;
++         vo->buf = g_malloc(vo->buf_size);
++         vo->buf_pos = 0;
++     }
++@@ -174,12 +175,24 @@ static int
++ dbus_init_out(HWVoiceOut *hw, struct audsettings *as)
++ {
++     AudioDbus *da = AUDIO_DBUS(hw->s);
+++    Audiodev *dev = AUDIO_MIXENG_BACKEND(da)->dev;
++     DBusVoiceOut *vo = container_of(hw, DBusVoiceOut, hw);
++     GHashTableIter iter;
++     QemuDBusDisplay1AudioOutListener *listener = NULL;
++ 
++     audio_pcm_init_info(&hw->info, as);
++-    hw->samples = dbus_audio_get_nsamples(da);
+++    /*
+++     * Each Write has nsamples frames, but the mixing buffer has to hold
+++     * what plays from one run of the audio timer to the next. With only
+++     * nsamples (10 ms at 48 kHz, the timer period) a run took nsamples at
+++     * most, and a timer that ran 2 ms late every time played 48 kHz at
+++     * 40 kHz. By default the buffer holds three timer periods;
+++     * out.buffer-length sets it.
+++     */
+++    vo->nsamples = dbus_audio_get_nsamples(da);
+++    hw->samples = MAX(vo->nsamples,
+++                      audio_buffer_frames(dev->u.dbus.out, as,
+++                                          3 * dev->timer_period));
++     audio_rate_start(&vo->rate);
++ 
++     g_hash_table_iter_init(&iter, da->out_listeners);
+diff --git a/debian/patches/wsh/0461-tests-qtest-test-the-sun4u-CS4231-s-rate-on-the-D-Bu.patch b/debian/patches/wsh/0461-tests-qtest-test-the-sun4u-CS4231-s-rate-on-the-D-Bu.patch
+new file mode 100644
+index 0000000..90d2087
+--- /dev/null
++++ b/debian/patches/wsh/0461-tests-qtest-test-the-sun4u-CS4231-s-rate-on-the-D-Bu.patch
+@@ -0,0 +1,99 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test the sun4u CS4231's rate on the D-Bus audio
++ backend
++
++sun4u-cs4231-test case dbus-rate: 48 kHz 16-bit stereo through the D-Bus
++audio backend (-display dbus,p2p=yes, no listener), with two 5.7 ms
++buffers kept loaded as Solaris 10's mixer loads them, one on each TC,
++for 2 s of virtual time: 350 TCs are due.  With a 10 ms audio timer
++period they come; with a 12 ms period (a timer that runs 2 ms late at
++every run) only 301 came before the previous patch, the codec playing
++at 41 kHz.  With it, 348 in both cases.
++
++Forwarded: no
++---
++ tests/qtest/sun4u-cs4231-test.c | 57 +++++++++++++++++++++++++++++++++
++ 1 file changed, 57 insertions(+)
++
++diff --git a/tests/qtest/sun4u-cs4231-test.c b/tests/qtest/sun4u-cs4231-test.c
++index 26927bb..132780e 100644
++--- a/tests/qtest/sun4u-cs4231-test.c
+++++ b/tests/qtest/sun4u-cs4231-test.c
++@@ -40,6 +40,11 @@
++  *   output fed back into the DAC doubles it, in the recording and in the
++  *   wav file.
++  * - openbios: under OpenBIOS the codec is in the ebus' I/O space at 0x7000.
+++ * - dbus-rate: 48 kHz 16-bit stereo on the D-Bus audio backend, two
+++ *   5.7 ms buffers kept loaded as Solaris 10's mixer loads them: all the
+++ *   TCs of 2 s come in 2 s, with the audio timer on time and with one
+++ *   2 ms late at every run (a 12 ms period), which played at 40 kHz when
+++ *   the backend's mixing buffer was only its 10 ms Write.
++  *
++  * SPDX-License-Identifier: GPL-2.0-or-later
++  */
++@@ -700,6 +705,55 @@ static void test_mix(void)
++     }
++ }
++ 
+++#ifdef CONFIG_DBUS_DISPLAY
+++#define RATE_PFMT_S16_48K   0x5c        /* S16LE stereo, 24.576 MHz / 512 */
+++#define RATE_LEN            1096        /* 274 frames: 5.7 ms at 48 kHz */
+++#define RATE_MS             2000
+++
+++/*
+++ * The TCs in RATE_MS of virtual time while the driver keeps two buffers
+++ * loaded, loading the next one on each TC
+++ */
+++static int rate_tcs(const char *audiodev)
+++{
+++    QTestState *qts = setup(audiodev);
+++    int ms, tcs = 0, next = 2;
+++
+++    eb_write(qts, PDMA, EB_CSR, EB_GO);
+++    codec_write(qts, CODEC, CS_PFMT, RATE_PFMT_S16_48K);
+++    eb_load(qts, PDMA, BUF_RAM, RATE_LEN);
+++    eb_load(qts, PDMA, BUF_RAM + 0x800, RATE_LEN);
+++    codec_write(qts, CODEC, CS_ICONF, CS_PEN);
+++    for (ms = 0; ms < RATE_MS; ms++) {
+++        qtest_clock_step(qts, 1000 * 1000);
+++        if (eb_read(qts, PDMA, EB_CSR) & EB_TC) {
+++            handle(qts, PDMA, INO_PLAY);
+++            eb_load(qts, PDMA, BUF_RAM + 0x800 * (next++ & 1), RATE_LEN);
+++            tcs++;
+++        }
+++    }
+++    qtest_quit(qts);
+++    return tcs;
+++}
+++
+++static void test_dbus_rate(void)
+++{
+++    int expect = RATE_MS * 48 / (RATE_LEN / 4);
+++    int tcs;
+++
+++    tcs = rate_tcs("dbus,id=snd0,out.frequency=48000,timer-period=10000 "
+++                   "-display dbus,p2p=yes");
+++    g_test_message("10 ms audio timer: %d TCs of %d", tcs, expect);
+++    g_assert_cmpint(abs(tcs - expect), <=, 2);
+++
+++    /* the timer 2 ms late at every run */
+++    tcs = rate_tcs("dbus,id=snd0,out.frequency=48000,timer-period=12000 "
+++                   "-display dbus,p2p=yes");
+++    g_test_message("12 ms audio timer: %d TCs of %d", tcs, expect);
+++    g_assert_cmpint(abs(tcs - expect), <=, 2);
+++}
+++#endif
+++
++ int main(int argc, char **argv)
++ {
++     int ret;
++@@ -712,6 +766,9 @@ int main(int argc, char **argv)
++     qtest_add_func("sun4u-cs4231/reset", test_reset);
++     qtest_add_func("sun4u-cs4231/mix", test_mix);
++     qtest_add_func("sun4u-cs4231/openbios", test_openbios);
+++#ifdef CONFIG_DBUS_DISPLAY
+++    qtest_add_func("sun4u-cs4231/dbus-rate", test_dbus_rate);
+++#endif
++     ret = g_test_run();
++     if (obp_file) {
++         unlink(obp_file);
