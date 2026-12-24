@@ -1,0 +1,210 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Kohei Tokunaga <ktokunaga.mail@gmail.com>
+Date: Fri, 22 Aug 2025 15:34:45 +0900
+Subject: [PATCH] meson.build: enable to build Wasm backend
+
+Enable to use tcg/wasm64 as the TCG backend for the WebAssembly (wasm64)
+build.
+
+Signed-off-by: Kohei Tokunaga <ktokunaga.mail@gmail.com>
+---
+ include/accel/tcg/getpc.h |  2 +-
+ include/tcg/helper-info.h |  4 ++--
+ include/tcg/tcg.h         |  2 +-
+ meson.build               |  4 ----
+ tcg/meson.build           |  5 +++++
+ tcg/region.c              | 10 +++++-----
+ tcg/tcg.c                 | 14 +++++++-------
+ 7 files changed, 21 insertions(+), 20 deletions(-)
+
+diff --git a/include/accel/tcg/getpc.h b/include/accel/tcg/getpc.h
+index 8a97ce34..78acb4a3 100644
+--- a/include/accel/tcg/getpc.h
++++ b/include/accel/tcg/getpc.h
+@@ -13,7 +13,7 @@
+ #endif
+ 
+ /* GETPC is the true target of the return instruction that we'll execute.  */
+-#ifdef CONFIG_TCG_INTERPRETER
++#if defined(CONFIG_TCG_INTERPRETER) || defined(EMSCRIPTEN)
+ extern __thread uintptr_t tci_tb_ptr;
+ # define GETPC() tci_tb_ptr
+ #else
+diff --git a/include/tcg/helper-info.h b/include/tcg/helper-info.h
+index d5bda83a..a586b904 100644
+--- a/include/tcg/helper-info.h
++++ b/include/tcg/helper-info.h
+@@ -9,7 +9,7 @@
+ #ifndef TCG_HELPER_INFO_H
+ #define TCG_HELPER_INFO_H
+ 
+-#ifdef CONFIG_TCG_INTERPRETER
++#if defined(CONFIG_TCG_INTERPRETER) || defined(EMSCRIPTEN)
+ /*
+  * MacOSX 15 uses an old version of libffi which contains
+  *   #if FFI_GO_CLOSURES
+@@ -60,7 +60,7 @@ struct TCGHelperInfo {
+     const char *name;
+ 
+     /* Used with g_once_init_enter. */
+-#ifdef CONFIG_TCG_INTERPRETER
++#if defined(CONFIG_TCG_INTERPRETER) || defined(EMSCRIPTEN)
+     ffi_cif *cif;
+ #else
+     uintptr_t init;
+diff --git a/include/tcg/tcg.h b/include/tcg/tcg.h
+index 7669dc1c..0ac043b7 100644
+--- a/include/tcg/tcg.h
++++ b/include/tcg/tcg.h
+@@ -934,7 +934,7 @@ static inline size_t tcg_current_code_size(TCGContext *s)
+ #define TB_EXIT_IDXMAX    1
+ #define TB_EXIT_REQUESTED 3
+ 
+-#ifdef CONFIG_TCG_INTERPRETER
++#if defined(CONFIG_TCG_INTERPRETER) || defined(EMSCRIPTEN)
+ uintptr_t tcg_qemu_tb_exec(CPUArchState *env, const void *tb_ptr);
+ #else
+ typedef uintptr_t tcg_prologue_fn(CPUArchState *env, const void *tb_ptr);
+diff --git a/meson.build b/meson.build
+index 42ce8129..6d165735 100644
+--- a/meson.build
++++ b/meson.build
+@@ -932,10 +932,6 @@ if have_tcg
+     if not get_option('tcg_interpreter')
+       error('Unsupported CPU @0@, try --enable-tcg-interpreter'.format(cpu))
+     endif
+-  elif host_arch == 'wasm64'
+-    if not get_option('tcg_interpreter')
+-      error('WebAssembly host requires --enable-tcg-interpreter')
+-    endif
+   elif get_option('tcg_interpreter')
+     warning('Use of the TCG interpreter is not recommended on this host')
+     warning('architecture. There is a native TCG execution backend available')
+diff --git a/tcg/meson.build b/tcg/meson.build
+index 706a6eb2..b67d8579 100644
+--- a/tcg/meson.build
++++ b/tcg/meson.build
+@@ -20,6 +20,11 @@ if get_option('tcg_interpreter')
+                       method: 'pkg-config')
+   tcg_ss.add(libffi)
+   tcg_ss.add(files('tci.c'))
++elif host_os == 'emscripten'
++  libffi = dependency('libffi', version: '>=3.0', required: true,
++                      method: 'pkg-config')
++  specific_ss.add(libffi)
++  specific_ss.add(files('wasm64.c'))
+ endif
+ 
+ tcg_ss.add(when: libdw, if_true: files('debuginfo.c'))
+diff --git a/tcg/region.c b/tcg/region.c
+index 1145f350..c85153a3 100644
+--- a/tcg/region.c
++++ b/tcg/region.c
+@@ -94,7 +94,7 @@ bool in_code_gen_buffer(const void *p)
+     return (size_t)(p - region.start_aligned) <= region.total_size;
+ }
+ 
+-#ifndef CONFIG_TCG_INTERPRETER
++#if !defined(CONFIG_TCG_INTERPRETER) && !defined(EMSCRIPTEN)
+ static int host_prot_read_exec(void)
+ {
+ #if defined(CONFIG_LINUX) && defined(HOST_AARCH64) && defined(PROT_BTI)
+@@ -577,7 +577,7 @@ static int alloc_code_gen_buffer_anon(size_t size, int prot,
+     return prot;
+ }
+ 
+-#ifndef CONFIG_TCG_INTERPRETER
++#if !defined(CONFIG_TCG_INTERPRETER) && !defined(EMSCRIPTEN)
+ #ifdef CONFIG_POSIX
+ #include "qemu/memfd.h"
+ 
+@@ -675,11 +675,11 @@ static int alloc_code_gen_buffer_splitwx_vmremap(size_t size, Error **errp)
+     return PROT_READ | PROT_WRITE;
+ }
+ #endif /* CONFIG_DARWIN */
+-#endif /* CONFIG_TCG_INTERPRETER */
++#endif /* !CONFIG_TCG_INTERPRETER && !EMSCRIPTEN */
+ 
+ static int alloc_code_gen_buffer_splitwx(size_t size, Error **errp)
+ {
+-#ifndef CONFIG_TCG_INTERPRETER
++#if !defined(CONFIG_TCG_INTERPRETER) && !defined(EMSCRIPTEN)
+ # ifdef CONFIG_DARWIN
+     return alloc_code_gen_buffer_splitwx_vmremap(size, errp);
+ # endif
+@@ -821,7 +821,7 @@ void tcg_region_init(size_t tb_size, int splitwx, unsigned max_threads)
+      * Work with the page protections set up with the initial mapping.
+      */
+     need_prot = PROT_READ | PROT_WRITE;
+-#ifndef CONFIG_TCG_INTERPRETER
++#if !defined(CONFIG_TCG_INTERPRETER) && !defined(EMSCRIPTEN)
+     if (tcg_splitwx_diff == 0) {
+         need_prot |= host_prot_read_exec();
+     }
+diff --git a/tcg/tcg.c b/tcg/tcg.c
+index c07013ac..42b803a0 100644
+--- a/tcg/tcg.c
++++ b/tcg/tcg.c
+@@ -248,7 +248,7 @@ TCGv_env tcg_env;
+ const void *tcg_code_gen_epilogue;
+ ptrdiff_t tcg_splitwx_diff;
+ 
+-#ifndef CONFIG_TCG_INTERPRETER
++#if !defined(CONFIG_TCG_INTERPRETER) && !defined(EMSCRIPTEN)
+ tcg_prologue_fn *tcg_qemu_tb_exec;
+ #endif
+ 
+@@ -1411,7 +1411,7 @@ static TCGHelperInfo info_helper_st128_mmu = {
+               | dh_typemask(ptr, 5)  /* uintptr_t ra */
+ };
+ 
+-#ifdef CONFIG_TCG_INTERPRETER
++#if defined(CONFIG_TCG_INTERPRETER) || defined(EMSCRIPTEN)
+ static ffi_type *typecode_to_ffi(int argmask)
+ {
+     /*
+@@ -1488,7 +1488,7 @@ static ffi_cif *init_ffi_layout(TCGHelperInfo *info)
+ #else
+ #define HELPER_INFO_INIT(I)      (&(I)->init)
+ #define HELPER_INFO_INIT_VAL(I)  1
+-#endif /* CONFIG_TCG_INTERPRETER */
++#endif /* CONFIG_TCG_INTERPRETER || EMSCRIPTEN */
+ 
+ static inline bool arg_slot_reg_p(unsigned arg_slot)
+ {
+@@ -1862,7 +1862,7 @@ void tcg_prologue_init(void)
+     s->code_buf = s->code_gen_ptr;
+     s->data_gen_ptr = NULL;
+ 
+-#ifndef CONFIG_TCG_INTERPRETER
++#if !defined(CONFIG_TCG_INTERPRETER) && !defined(EMSCRIPTEN)
+     tcg_qemu_tb_exec = (tcg_prologue_fn *)tcg_splitwx_to_rx(s->code_ptr);
+ #endif
+ 
+@@ -1881,7 +1881,7 @@ void tcg_prologue_init(void)
+     prologue_size = tcg_current_code_size(s);
+     perf_report_prologue(s->code_gen_ptr, prologue_size);
+ 
+-#ifndef CONFIG_TCG_INTERPRETER
++#if !defined(CONFIG_TCG_INTERPRETER) && !defined(EMSCRIPTEN)
+     flush_idcache_range((uintptr_t)tcg_splitwx_to_rx(s->code_buf),
+                         (uintptr_t)s->code_buf, prologue_size);
+ #endif
+@@ -1918,7 +1918,7 @@ void tcg_prologue_init(void)
+         }
+     }
+ 
+-#ifndef CONFIG_TCG_INTERPRETER
++#if !defined(CONFIG_TCG_INTERPRETER) && !defined(EMSCRIPTEN)
+     /*
+      * Assert that goto_ptr is implemented completely, setting an epilogue.
+      * For tci, we use NULL as the signal to return from the interpreter,
+@@ -6769,7 +6769,7 @@ int tcg_gen_code(TCGContext *s, TranslationBlock *tb, uint64_t pc_start)
+         return i;
+     }
+ 
+-#ifndef CONFIG_TCG_INTERPRETER
++#if !defined(CONFIG_TCG_INTERPRETER) && !defined(EMSCRIPTEN)
+     /* flush instruction cache */
+     flush_idcache_range((uintptr_t)tcg_splitwx_to_rx(s->code_buf),
+                         (uintptr_t)s->code_buf,

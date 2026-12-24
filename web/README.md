@@ -15,6 +15,7 @@ python3 -m unittest discover -s web/tests -v
 | `Dockerfile` | the stages: Emscripten toolchain (Debian sid), QEMU's libraries (`scripts/build-deps.sh`), QEMU (`scripts/build-qemu.sh`), wisp's kernels (tier 1 and `kernel-fb`), the games disk (fbDOOM and Freedoom), firmware and xterm.js, the snapshots, the bundle |
 | `build.sh` | `docker build --target dist` into `web/dist/` and a copy next to the page |
 | `patches/` | the page's own QEMU patches, applied after pve-qemu's `wsh/` series, each with its reason at the top |
+| `patches/wasm-tcg/` | the WebAssembly TCG backend (Kohei Tokunaga's series, forward-ported; its README), applied only with `TCG=wasm` |
 | `scripts/build-deps.sh`, `scripts/build-qemu.sh` | glib, pixman, libffi, pcre2, zlib, libfdt, then QEMU, for wasm64; `build-qemu.sh` also builds the native QEMUs the snapshots come from |
 | `scripts/make-snapshot.py` | boots each machine in each mode on a native QEMU and saves it as a migration stream at its prompt (or at fbDOOM's title) |
 | `scripts/clock-check.py` | the guest's clock against the wall clock with QEMU held up (`SIGSTOP`), natively, in every mode with a shell |
@@ -32,6 +33,17 @@ python3 -m unittest discover -s web/tests -v
 `submodules/pve-qemu.patch`, so a change to that series can stop one from applying: the build
 then fails at once with the patch's name. Refresh it against the series as it is (apply the
 `wsh/` patches to QEMU 11.1.3, make the change, diff).
+
+**The TCG backend.** By default the modules run the guest's code with TCI, the interpreter.
+`docker build --build-arg TCG=wasm` (`TCG=wasm` for `build-qemu.sh`, the `tcg` input of
+`browser-sparc.yml`) applies `patches/wasm-tcg/` in the order of its `series` after the others and
+configures without `--enable-tcg-interpreter`: a translation block that has run often enough becomes
+a WebAssembly module of its own. The files keep their names, so a build is one or the other, and
+`versions.txt` says which (`tcg: ...`). The native QEMUs that make the snapshots get the patches too
+(they add two hooks to every TCG backend). TCG is not part of a migration stream, so a snapshot
+loads into either build (the first measurements ran the Wasm-TCG modules from a TCI build's
+snapshots); no two builds make byte-identical snapshots anyway. The guide's
+"How fast" has the numbers. `--build-arg JOBS=<n>` limits the build's parallel jobs.
 
 The QEMU and libffi versions are pinned and come from sid, so the `Dockerfile` takes sid from
 snapshot.debian.org at a fixed date (`SID_SNAPSHOT`); move the date and the pins together.
