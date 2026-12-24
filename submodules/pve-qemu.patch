@@ -70,10 +70,10 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index bc240a0..84257c1 100644
+index bc240a0..7bd12d9 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
-@@ -73,3 +73,355 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
+@@ -73,3 +73,358 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
  pve/0060-PVE-backup-vma-reader-fix-verbose-restore-of-disks-b.patch
  pve/0061-PVE-backup-vma-reader-keep-vmstate-data-at-its-offse.patch
  pve/0062-PVE-backup-pbs-process-chunks-in-parallel.patch
@@ -429,6 +429,9 @@ index bc240a0..84257c1 100644
 +wsh/0428-tests-qtest-test-FONT-on-the-FFB-as-Linux-fbcon-draws-it.patch
 +wsh/0429-hw-char-a-Sun-mouse-sends-at-1200-baud-whatever-the-.patch
 +wsh/0430-tests-qtest-test-the-Sun-mouse-at-other-rates-than-1.patch
++wsh/0431-hw-audio-cs4231-no-gap-when-the-next-buffer-is-taken.patch
++wsh/0432-hw-audio-cs4231-ebus-a-late-TC-timer-does-not-delay-.patch
++wsh/0433-tests-qtest-test-late-TC-timers-on-the-sun4u-CS4231.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -106213,6 +106216,522 @@ index 0000000..d0bc5d9
 ++
 ++    return g_test_run();
 ++}
+diff --git a/debian/patches/wsh/0431-hw-audio-cs4231-no-gap-when-the-next-buffer-is-taken.patch b/debian/patches/wsh/0431-hw-audio-cs4231-no-gap-when-the-next-buffer-is-taken.patch
+new file mode 100644
+index 0000000..0cfeb06
+--- /dev/null
++++ b/debian/patches/wsh/0431-hw-audio-cs4231-no-gap-when-the-next-buffer-is-taken.patch
+@@ -0,0 +1,133 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] hw/audio/cs4231: no gap when the next buffer is taken a
++ little late
++
++A buffer loaded while the codec still played the one before restarted
++the codec's clock if the model took it after the codec got to it: the
++first take after cs4231_codec_play_run() moved play_start to "now".
++cs4231-ebus takes such a buffer in its TC timer, when the codec has
++played the one before, or in an audio callback; the host runs both late
++by however long its main loop or the vCPU thread kept it. Each late
++timer then left a gap of that length in the codec's timeline, and the
++next TC came that much later. Solaris 10's mixer, while it keeps up,
++loads its next buffer on each TC while the codec plays the one it has,
++one 5.7 ms buffer at 48 kHz: in the lab such streams played 97.5-98.8%
++of the time, the rest lost in these gaps.
++
++On the chip the DMA engine has fetched the next buffer before the codec
++gets to it, so the codec plays on without a gap. The codec now keeps
++its clock when it starts again while it still had samples to play, and
++what it is given then follows on from them however late it is taken, up
++to CS4231_LATE_NS (2 ms). Samples whose time has passed go to the
++audiodev at once. Beyond 2 ms the codec goes on from now less 2 ms:
++making up for a whole buffer would raise that buffer's TC at once, two
++TCs in a row, and Solaris's mixer, which loads one buffer per TC, would
++lose its second buffer for good (a lab run without the limit went over
++to one buffer per TC on the first 5.6 ms timer stall). A codec that had
++run dry still starts when it is first given samples. The APC glue on
++sun4m uses the same codec and gets the same behaviour.
++
++Trace `cs4231_play_late` shows how late such a take was.
++---
++ hw/audio/cs4231-codec.c         | 35 +++++++++++++++++++++++++++------
++ hw/audio/trace-events           |  1 +
++ include/hw/audio/cs4231-codec.h |  3 +++
++ 3 files changed, 33 insertions(+), 6 deletions(-)
++
++diff --git a/hw/audio/cs4231-codec.c b/hw/audio/cs4231-codec.c
++index f3df01f..998e32c 100644
++--- a/hw/audio/cs4231-codec.c
+++++ b/hw/audio/cs4231-codec.c
++@@ -183,11 +183,17 @@ void cs4231_codec_play_stopped(CS4231Codec *c, int64_t now)
++ void cs4231_codec_play_run(CS4231Codec *c, bool run, int64_t now)
++ {
++     if (run && !c->play_running) {
++-        /* the codec goes on after what it still has to play */
+++        /*
+++         * The codec goes on after what it still has to play. While it
+++         * still plays, what it is given next follows on without a gap,
+++         * however late the model takes it (at a DMA engine's TC timer or
+++         * an audio callback that the host ran late): the chip's DMA
+++         * engine fetches it before the codec gets there.
+++         */
+++        c->play_resumed = c->play_follows = c->play_end > now;
++         c->play_start = MAX(now, c->play_end);
++         c->play_end = c->play_start;
++         c->play_units = 0;
++-        c->play_resumed = false;
++     } else if (!run && c->play_running) {
++         cs4231_codec_play_stopped(c, now);
++     }
++@@ -294,11 +300,27 @@ uint64_t cs4231_codec_play_budget(CS4231Codec *c, int64_t now)
++ 
++     /*
++      * The codec starts when it asks for its first samples: now. A codec
++-     * that resumed after running dry asked when the buffer was loaded.
+++     * that resumed after running dry asked when the buffer was loaded,
+++     * and one that went on playing when it got to them.
++      */
++-    if (c->play_units == 0 && !c->play_resumed && now > c->play_start) {
++-        c->play_start = now;
++-        c->play_end = now;
+++    if (c->play_units == 0 && now > c->play_start) {
+++        if (c->play_follows) {
+++            /*
+++             * Up to CS4231_LATE_NS: beyond that, the codec goes on from
+++             * now less that, so that the driver keeps the rest of the
+++             * next buffer's time to answer its TC. Making up for a whole
+++             * buffer would raise that TC at once, and a driver that loads
+++             * one buffer per TC would lose its second buffer for good.
+++             */
+++            trace_cs4231_play_late(now - c->play_start);
+++            if (now - c->play_start > CS4231_LATE_NS) {
+++                c->play_start = now - CS4231_LATE_NS;
+++                c->play_end = c->play_start;
+++            }
+++        } else if (!c->play_resumed) {
+++            c->play_start = now;
+++            c->play_end = now;
+++        }
++     }
++     /* up to 50 ms ahead of the codec, which may start in the future */
++     rate = cs_play_rate(c);
++@@ -316,6 +338,7 @@ int64_t cs4231_codec_play_resume(CS4231Codec *c, int64_t now, uint32_t len)
++     c->play_end = c->play_start;
++     c->play_units = 0;
++     c->play_resumed = true;
+++    c->play_follows = false;
++     return c->play_start +
++         muldiv64(len / unit_in, NANOSECONDS_PER_SECOND, cs_play_rate(c));
++ }
++diff --git a/hw/audio/trace-events b/hw/audio/trace-events
++index ff163f5..a31872b 100644
++--- a/hw/audio/trace-events
+++++ b/hw/audio/trace-events
++@@ -26,6 +26,7 @@ cs4231_ebus_dma_write(int n, uint64_t reg, uint32_t val) "engine %d reg 0x%"PRIx
++ cs4231_ebus_load(int n, int next, uint32_t addr, uint32_t count) "engine %d next %d: 0x%08x, %u bytes"
++ cs4231_ebus_tc(int n, uint32_t addr, uint32_t count) "engine %d TC, buffer end 0x%08x, %u left"
++ cs4231_ebus_resume(uint32_t addr, uint32_t count) "playback resumes at 0x%08x, %u bytes"
+++cs4231_play_late(int64_t ns) "playback samples taken %" PRId64 " ns after their time"
++ 
++ # es1370.c
++ es1370_frame_address_rd(int ch, uint32_t addr) "ch=%d addr=0x%08x"
++diff --git a/include/hw/audio/cs4231-codec.h b/include/hw/audio/cs4231-codec.h
++index cbd8651..548d8ae 100644
++--- a/include/hw/audio/cs4231-codec.h
+++++ b/include/hw/audio/cs4231-codec.h
++@@ -33,6 +33,8 @@
++ #define CS4231_FIFO     16384           /* bytes: > 50 ms at 48 kHz stereo */
++ #define CS4231_DREGS    32
++ #define CS4231_DRAIN_NS (200 * SCALE_MS) /* well past the 50 ms taken ahead */
+++/* how late a timer the host ran late may be and still be made up for */
+++#define CS4231_LATE_NS  (2 * SCALE_MS)
++ #define CS4231_CAP_TICK_NS (10 * SCALE_MS) /* the capture clock's tick */
++ #define CS4231_CAP_STEPS   10              /* DMA writes a tick */
++ #define CS4231_CAP_BLOCK   8192            /* bytes: > four ticks at 48 kHz */
++@@ -115,6 +117,7 @@ struct CS4231Codec {
++     int play_freq;
++     bool play_running;      /* since play_start, without a gap */
++     bool play_resumed;      /* play_start is fixed before the first take */
+++    bool play_follows;      /* ... where what was played before ended */
++     int64_t play_start;     /* QEMU_CLOCK_VIRTUAL ns */
++     uint64_t play_units;    /* taken since play_start */
++     int64_t play_drain;     /* the voice stays on until then */
+diff --git a/debian/patches/wsh/0432-hw-audio-cs4231-ebus-a-late-TC-timer-does-not-delay-.patch b/debian/patches/wsh/0432-hw-audio-cs4231-ebus-a-late-TC-timer-does-not-delay-.patch
+new file mode 100644
+index 0000000..8abba62
+--- /dev/null
++++ b/debian/patches/wsh/0432-hw-audio-cs4231-ebus-a-late-TC-timer-does-not-delay-.patch
+@@ -0,0 +1,187 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] hw/audio/cs4231-ebus: a late TC timer does not delay the next
++ buffer
++
++The playback TC is raised by a QEMU timer when the codec has played the
++buffer. When the host runs that timer late, the driver sees the TC that
++much late. If the codec had nothing more (Solaris 10's mixer keeps one
++buffer loaded once it has answered a TC late, and loads the next on
++each TC), the buffer loaded in answer played from its load, so every
++buffer lost the timer's lateness on top of the driver's own latency. On
++the chip the TC comes on time and the driver's answer comes its own
++latency later.
++
++The engine now keeps how late it raised the last playback TC, and a
++buffer loaded after the codec ran dry plays from its load less that
++lateness, up to CS4231_LATE_NS (2 ms) and not before the end of what
++the codec played last: when the driver would have loaded it had the TC
++come on time. cs4231_codec_play_resume() takes the start instead of
++"now" for that. The lateness is not migrated (a buffer loaded after a
++migration plays from its load, as before).
++
++On the lab runner the TC timer ran 88 us late on average (p99 1.3 ms),
++the driver answered 0.25-0.38 ms after the TC; what remains in that
++mode is the driver's own answer time, which the chip's engine covers
++with its FIFO (its TC comes when it has fetched the last burst, not
++when the codec has played it; not modelled).
++
++Trace `cs4231_ebus_resume` gets the TC's lateness.
++---
++ hw/audio/cs4231-codec.c         |  7 ++++---
++ hw/audio/cs4231-ebus.c          | 35 +++++++++++++++++++++++++++------
++ hw/audio/trace-events           |  2 +-
++ include/hw/audio/cs4231-codec.h |  8 +++++---
++ 4 files changed, 39 insertions(+), 13 deletions(-)
++
++diff --git a/hw/audio/cs4231-codec.c b/hw/audio/cs4231-codec.c
++index 998e32c..5985471 100644
++--- a/hw/audio/cs4231-codec.c
+++++ b/hw/audio/cs4231-codec.c
++@@ -329,13 +329,14 @@ uint64_t cs4231_codec_play_budget(CS4231Codec *c, int64_t now)
++     return due > c->play_units ? due - c->play_units : 0;
++ }
++ 
++-int64_t cs4231_codec_play_resume(CS4231Codec *c, int64_t now, uint32_t len)
+++int64_t cs4231_codec_play_resume(CS4231Codec *c, int64_t start,
+++                                 uint32_t len)
++ {
++     uint32_t unit_in, unit_out;
++ 
++     cs4231_codec_play_units(c, &unit_in, &unit_out);
++-    c->play_start = MAX(now, c->play_end);
++-    c->play_end = c->play_start;
+++    c->play_start = start;
+++    c->play_end = start;
++     c->play_units = 0;
++     c->play_resumed = true;
++     c->play_follows = false;
++diff --git a/hw/audio/cs4231-ebus.c b/hw/audio/cs4231-ebus.c
++index 11ed2f0..14e3529 100644
++--- a/hw/audio/cs4231-ebus.c
+++++ b/hw/audio/cs4231-ebus.c
++@@ -57,6 +57,13 @@
++  * TC with a zero count as all of the buffer gone to the codec, and waits
++  * 1 ms for the engine's FIFO to drain before it resets the engine.
++  *
+++ * The model's TC comes from a timer, which the host may run late. A
+++ * buffer loaded in answer to a TC that came late plays from its load
+++ * less that lateness, up to CS4231_LATE_NS (not before the codec ran
+++ * dry): when the driver would have loaded it had the TC come on time.
+++ * Otherwise a driver that loads one buffer per TC lost the host's timer
+++ * latency on every buffer.
+++ *
++  * Capture writes what the codec recorded into the current buffer; its TC
++  * comes when it is full, and it moves on to the next one at once.
++  */
++@@ -120,6 +127,7 @@ typedef struct EbdmaEngine {
++     uint32_t done_end;      /* playback: that buffer's end address */
++     uint32_t done_len;      /* playback: and its length */
++     int64_t take_at;        /* playback: a resumed buffer is taken by then */
+++    int64_t tc_late;        /* playback: the last TC was raised this late */
++ } EbdmaEngine;
++ 
++ OBJECT_DECLARE_SIMPLE_TYPE(CSEbusState, CS4231_EBUS)
++@@ -223,6 +231,7 @@ static bool eb_play_irqs(CSEbusState *s)
++     if (e->tc_at >= 0 && !(e->csr & EB_RESET)) {
++         if (now >= e->tc_at) {
++             e->tc = true;
+++            e->tc_late = now - e->tc_at;
++             e->tc_at = -1;
++             raised = true;
++             cs4231_codec_play_irq(&s->codec);
++@@ -456,6 +465,7 @@ static void eb_engine_reset(CSEbusState *s, int n)
++     e->taken = 0;
++     e->tc_at = -1;
++     e->take_at = -1;
+++    e->tc_late = 0;
++     if (n == EB_PLAY) {
++         timer_del(s->tc_timer);
++         if (had) {
++@@ -500,7 +510,7 @@ static void eb_dma_write(CSEbusState *s, int n, hwaddr addr, uint32_t val)
++ {
++     EbdmaEngine *e = &s->eng[n];
++     bool was_running;
++-    int64_t now;
+++    int64_t now, end, late;
++     bool feed;
++ 
++     trace_cs4231_ebus_dma_write(n, addr, val);
++@@ -551,7 +561,8 @@ static void eb_dma_write(CSEbusState *s, int n, hwaddr addr, uint32_t val)
++     }
++     if (n == EB_PLAY) {
++         now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
++-        feed = addr == EB_ADDR && now < s->codec.play_end;
+++        end = s->codec.play_end;
+++        feed = addr == EB_ADDR && now < end;
++         eb_play_update(s);
++         /*
++          * Loaded while the codec still plays the end of the last buffer:
++@@ -564,10 +575,18 @@ static void eb_dma_write(CSEbusState *s, int n, hwaddr addr, uint32_t val)
++             /*
++              * Loaded after the codec ran dry: it plays from now on, and
++              * its TC comes when it has played, not a callback period on
++-             * (above). It is taken at the next callback or by then.
+++             * (above). It is taken at the next callback or by then. The
+++             * TC it answers was due when the codec ran dry: if the host
+++             * ran its timer late, the driver saw it that much late, and
+++             * on the chip would have loaded that much earlier, so the
+++             * buffer plays from then (up to CS4231_LATE_NS earlier).
++              */
++-            e->take_at = cs4231_codec_play_resume(&s->codec, now, e->count);
++-            trace_cs4231_ebus_resume(e->addr, e->count);
+++            late = MIN(e->tc_late, CS4231_LATE_NS);
+++            e->take_at = cs4231_codec_play_resume(&s->codec,
+++                                                  MAX(now - late, end),
+++                                                  e->count);
+++            trace_cs4231_ebus_resume(e->addr, e->count, e->tc_late);
+++            e->tc_late = 0;
++         }
++         eb_play_irqs(s);
++     } else {
++@@ -683,8 +702,12 @@ static int eb_post_load(void *opaque, int version_id)
++         return -EINVAL;
++     }
++     cs4231_codec_post_load(&s->codec);
++-    /* not migrated: a resumed buffer is taken at the next callback */
+++    /*
+++     * not migrated: a resumed buffer is taken at the next callback, and
+++     * one loaded after a late TC plays from its load
+++     */
++     s->eng[EB_PLAY].take_at = -1;
+++    s->eng[EB_PLAY].tc_late = 0;
++     eb_play_update(s);
++     eb_cap_update(s);
++     eb_play_irqs(s);
++diff --git a/hw/audio/trace-events b/hw/audio/trace-events
++index a31872b..856440d 100644
++--- a/hw/audio/trace-events
+++++ b/hw/audio/trace-events
++@@ -25,7 +25,7 @@ cs4231_ebus_dma_read(int n, uint64_t reg, uint32_t val) "engine %d reg 0x%"PRIx6
++ cs4231_ebus_dma_write(int n, uint64_t reg, uint32_t val) "engine %d reg 0x%"PRIx64" <- 0x%08x"
++ cs4231_ebus_load(int n, int next, uint32_t addr, uint32_t count) "engine %d next %d: 0x%08x, %u bytes"
++ cs4231_ebus_tc(int n, uint32_t addr, uint32_t count) "engine %d TC, buffer end 0x%08x, %u left"
++-cs4231_ebus_resume(uint32_t addr, uint32_t count) "playback resumes at 0x%08x, %u bytes"
+++cs4231_ebus_resume(uint32_t addr, uint32_t count, int64_t late) "playback resumes at 0x%08x, %u bytes, its TC %" PRId64 " ns late"
++ cs4231_play_late(int64_t ns) "playback samples taken %" PRId64 " ns after their time"
++ 
++ # es1370.c
++diff --git a/include/hw/audio/cs4231-codec.h b/include/hw/audio/cs4231-codec.h
++index 548d8ae..e49235b 100644
++--- a/include/hw/audio/cs4231-codec.h
+++++ b/include/hw/audio/cs4231-codec.h
++@@ -177,10 +177,12 @@ void cs4231_codec_play_run(CS4231Codec *c, bool run, int64_t now);
++ void cs4231_codec_play_stopped(CS4231Codec *c, int64_t now);
++ /*
++  * The DMA engine has a buffer for the codec that ran dry: it plays from
++- * now on, whenever the engine takes it. Returns when len guest bytes
++- * of it have been played.
+++ * start on (now, or a little before; not before the end of what the codec
+++ * played last), whenever the engine takes it. Returns when len guest
+++ * bytes of it have been played.
++  */
++-int64_t cs4231_codec_play_resume(CS4231Codec *c, int64_t now, uint32_t len);
+++int64_t cs4231_codec_play_resume(CS4231Codec *c, int64_t start,
+++                                 uint32_t len);
++ /* Units the DMA engine may take now: up to 50 ms ahead of the codec */
++ uint64_t cs4231_codec_play_budget(CS4231Codec *c, int64_t now);
++ /* Guest bytes and FIFO bytes per unit */
+diff --git a/debian/patches/wsh/0433-tests-qtest-test-late-TC-timers-on-the-sun4u-CS4231.patch b/debian/patches/wsh/0433-tests-qtest-test-late-TC-timers-on-the-sun4u-CS4231.patch
+new file mode 100644
+index 0000000..a0b0e5c
+--- /dev/null
++++ b/debian/patches/wsh/0433-tests-qtest-test-late-TC-timers-on-the-sun4u-CS4231.patch
+@@ -0,0 +1,178 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test late TC timers on the sun4u CS4231
++
++sun4u-cs4231-test case late-timer: two 5 ms u-law buffers loaded, then
++one more loaded on each TC, as Solaris 10's mixer does. TC timers run
++late: the VM is stopped 1 ms before the TC is due, the virtual clock
++goes on (no timer runs while the VM is stopped), and the VM goes on.
++
++- 1 ms late, with the next buffer loaded: the buffer after it must end
++  10 ms after the first TC, as without the late timer. Without 0431 it
++  ends 11 ms after it.
++- 6 ms late, with the next buffer loaded: only 2 ms are made up for;
++  the next TC must still be due (A_LOADED, no NA_LOADED) and come at
++  24 ms. Making up for all of it, the next TC came at once.
++- 1 ms late after the codec ran dry: the buffer loaded in answer must
++  play from when that TC was due, its TC at 29 ms. Without 0432 it
++  comes at 30 ms.
++
++The wav file holds all six buffers and nothing of what the memory held
++before.
++---
++ tests/qtest/sun4u-cs4231-test.c | 129 ++++++++++++++++++++++++++++++++
++ 1 file changed, 129 insertions(+)
++
++diff --git a/tests/qtest/sun4u-cs4231-test.c b/tests/qtest/sun4u-cs4231-test.c
++index 26927bb..7867c41 100644
++--- a/tests/qtest/sun4u-cs4231-test.c
+++++ b/tests/qtest/sun4u-cs4231-test.c
++@@ -27,6 +27,16 @@
++  *   callback (which kept the stream at one buffer per callback). The
++  *   buffers are filled after their address is loaded, as NetBSD does, and
++  *   all of them are played, none of what was there before.
+++ * - late-timer: the host runs the engine's TC timer late (here: the VM
+++ *   stopped with the clock going on). While the mixer keeps up, it loads
+++ *   each buffer on the TC of the one before, while the codec still plays
+++ *   that one: the codec goes on with the loaded buffer on time, as the
+++ *   engine fetched it before the codec got there, and its TC comes a
+++ *   buffer after the one before, not a buffer after the late timer. A
+++ *   timer 6 ms late is made up for by only 2 ms: the next TC comes 3 ms
+++ *   after it, not at once, so the driver can still load a buffer ahead.
+++ *   Once the codec runs dry at a TC, the buffer the mixer loads in answer
+++ *   to that late TC plays from when the TC was due.
++  * - capture: two buffers filled with u-law silence; TC and the capture
++  *   interrupt when each is full, the second 100 ms after the first, and
++  *   nothing written past them.
++@@ -426,6 +436,124 @@ static void test_late_tc(void)
++     unlink(wav);
++ }
++ 
+++#define STEP_NS         (100 * 1000)    /* 0.1 ms */
+++
+++/* Step the virtual clock 0.1 ms at a time until the CSR has TC: the clock */
+++static int64_t wait_tc_at(QTestState *qts, uint64_t eng, int64_t limit_ms)
+++{
+++    int64_t now = qtest_clock_step(qts, 1);
+++    int64_t end = now + limit_ms * 1000 * 1000;
+++
+++    while (now < end) {
+++        if (eb_read(qts, eng, EB_CSR) & EB_TC) {
+++            return now;
+++        }
+++        now = qtest_clock_step(qts, STEP_NS);
+++    }
+++    g_assert_not_reached();
+++}
+++
+++#define MS              (1000 * 1000)
+++
+++/*
+++ * The TC due at due comes late ms late: the VM stops 1 ms before it, the
+++ * clock goes on with no timer run, and the VM goes on; the timer runs then.
+++ * The CSR then has TC.
+++ */
+++static void late_tc(QTestState *qts, int64_t now, int64_t due, int late)
+++{
+++    qtest_clock_step(qts, due - MS - now);
+++    qtest_qmp_assert_success(qts, "{ 'execute': 'stop' }");
+++    qtest_clock_step(qts, MS + late * MS);
+++    g_assert_false(eb_read(qts, PDMA, EB_CSR) & EB_TC);
+++    qtest_qmp_assert_success(qts, "{ 'execute': 'cont' }");
+++    qtest_clock_step(qts, 1);
+++    g_assert_true(eb_read(qts, PDMA, EB_CSR) & EB_TC);
+++}
+++
+++/* TC came within 0.1 ms of ms after the first one */
+++static void tc_after(int64_t tc, int64_t tc0, int64_t ms)
+++{
+++    g_assert_cmpint(tc - tc0, >=, ms * MS - STEP_NS);
+++    g_assert_cmpint(tc - tc0, <=, ms * MS + STEP_NS);
+++}
+++
+++static void test_late_timer(void)
+++{
+++    g_autofree char *wav = NULL;
+++    g_autofree char *dev = NULL;
+++    uint8_t fresh[LATE_LEN], stale[0x100 * 6];
+++    QTestState *qts;
+++    int64_t tc0, tc;
+++    gsize pos, neg;
+++    int i, fd;
+++
+++    fd = g_file_open_tmp("sun4u-cs4231-XXXXXX.wav", &wav, NULL);
+++    g_assert_cmpint(fd, >=, 0);
+++    close(fd);
+++    dev = g_strdup_printf("wav,id=snd0,path=%s,out.frequency=8000,"
+++                          "out.channels=2,out.format=s16,timer-period=10000",
+++                          wav);
+++    qts = setup(dev);
+++
+++    memset(stale, ULAW_NEG, sizeof(stale));
+++    qtest_memwrite(qts, BUF_RAM, stale, sizeof(stale));
+++    memset(fresh, ULAW_POS, sizeof(fresh));
+++    for (i = 0; i < 6; i++) {
+++        qtest_memwrite(qts, BUF_RAM + 0x100 * i, fresh, sizeof(fresh));
+++    }
+++
+++    /* two buffers loaded at the start, then one on each TC */
+++    eb_write(qts, PDMA, EB_CSR, EB_GO);
+++    codec_write(qts, CODEC, CS_PFMT, CS_PFMT_ULAW_8K);
+++    eb_load(qts, PDMA, BUF_RAM, LATE_LEN);
+++    eb_load(qts, PDMA, BUF_RAM + 0x100, LATE_LEN);
+++    codec_write(qts, CODEC, CS_ICONF, CS_PEN);
+++    tc0 = wait_tc_at(qts, PDMA, 50);
+++    handle(qts, PDMA, INO_PLAY);
+++    eb_load(qts, PDMA, BUF_RAM + 0x200, LATE_LEN);
+++
+++    /* the second TC, due 5 ms after the first, comes 1 ms late */
+++    late_tc(qts, tc0, tc0 + 5 * MS, 1);
+++    handle(qts, PDMA, INO_PLAY);
+++    eb_load(qts, PDMA, BUF_RAM + 0x300, LATE_LEN);
+++
+++    /* the third buffer follows the second: its TC 10 ms after the first */
+++    tc = wait_tc_at(qts, PDMA, 30);
+++    tc_after(tc, tc0, 10);
+++    handle(qts, PDMA, INO_PLAY);
+++    eb_load(qts, PDMA, BUF_RAM + 0x400, LATE_LEN);
+++
+++    /*
+++     * The fourth TC, due at 15 ms, comes 6 ms late: 2 ms of it are made up
+++     * for, the fifth buffer plays from 19 ms, its TC at 24 ms
+++     */
+++    late_tc(qts, tc, tc0 + 15 * MS, 6);
+++    g_assert_cmphex(eb_read(qts, PDMA, EB_CSR) &
+++                    (EB_A_LOADED | EB_NA_LOADED), ==, EB_A_LOADED);
+++    handle(qts, PDMA, INO_PLAY);
+++
+++    /* none loaded on it: that TC comes 1 ms late, the codec dry */
+++    late_tc(qts, tc0 + 21 * MS, tc0 + 24 * MS, 1);
+++    g_assert_cmphex(eb_read(qts, PDMA, EB_CSR) &
+++                    (EB_A_LOADED | EB_NA_LOADED), ==, 0);
+++    handle(qts, PDMA, INO_PLAY);
+++    eb_load(qts, PDMA, BUF_RAM + 0x500, LATE_LEN);
+++
+++    /* the sixth plays from when that TC was due: its TC at 29 ms */
+++    tc = wait_tc_at(qts, PDMA, 30);
+++    tc_after(tc, tc0, 29);
+++    handle(qts, PDMA, INO_PLAY);
+++    qtest_clock_step(qts, 300 * MS);
+++    qtest_quit(qts);
+++
+++    /* all six buffers, nothing of what they held before */
+++    wav_signs(wav, &pos, &neg);
+++    g_assert_cmpuint(neg, ==, 0);
+++    g_assert_cmpuint(pos, ==, LATE_LEN * 6);
+++    unlink(wav);
+++}
+++
++ /* Bytes equal to val in len bytes at addr */
++ static gsize count_bytes(QTestState *qts, uint64_t addr, gsize len,
++                          uint8_t val)
++@@ -707,6 +835,7 @@ int main(int argc, char **argv)
++     g_test_init(&argc, &argv, NULL);
++     qtest_add_func("sun4u-cs4231/playback", test_playback);
++     qtest_add_func("sun4u-cs4231/late-tc", test_late_tc);
+++    qtest_add_func("sun4u-cs4231/late-timer", test_late_timer);
++     qtest_add_func("sun4u-cs4231/capture", test_capture);
++     qtest_add_func("sun4u-cs4231/capture-gain", test_capture_gain);
++     qtest_add_func("sun4u-cs4231/reset", test_reset);
 diff --git a/debian/pve-qemu-kvm.lintian-overrides b/debian/pve-qemu-kvm.lintian-overrides
 index 6fb5116..799c744 100644
 --- a/debian/pve-qemu-kvm.lintian-overrides

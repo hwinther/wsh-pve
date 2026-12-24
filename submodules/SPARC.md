@@ -333,6 +333,9 @@ maintains the patches.
 | `0428-tests-qtest-test-FONT-on-the-FFB-as-Linux-fbcon-draws-it` | `sun4u-ffb-test` case `font-linux`: Linux `ffb`'s register sequence (`ffb_switch_from_graph`, then `ffb_imageblit` with FG and BG in one 64-bit store, FONTW 8, a FONT word per line) draws an 8x8 glyph opaque; with an invert left in ROP the cell is the inverse of what was there. Passes with and without the FCode fix (`openbios/ffb/ffb.fth`), which is where fbcon's white cells came from | ours | not proposed yet |
 | `0429-hw-char-a-Sun-mouse-sends-at-1200-baud-whatever-the-` | The Sun mouse (sun4m's escc channel, sun4u's `chardev-sunmouse` on the 16550) gave its bytes as they were at any rate the guest's receiver was set to. Solaris's `ms` opens the mouse at 9600 baud and finds a 1200 baud mouse from the breaks a receiver at 9600, then 4800, gets; with no break it took the mouse for a 9600 baud one and threw away the first 48 packets after each open (each X server start): a few `mouse_move`s or a remote desktop's first moves never reached the pointer. The packet now goes through a model of the line: its bits at 1200 baud 8N1, sampled by a receiver at the guest's rate, data bits and parity (`sun_serial_rx()`): the same bytes at 1200, other characters and breaks at other rates. The escc raises a break (RR0 Break/Abort, then its NUL) when the guest has read what came before it; the chardev sends `CHR_EVENT_BREAK` a character time after them, once the 16550 has room. Solaris then finds 1200 in two packets and delivers from the 11th (sun4u) or 15th (SS-600MP) packet, not the 49th. Trace `escc_sunmouse_line`; nothing new migrated ("The Sun mouse's rate") | ours | not in QEMU; upstream's escc mouse has the same 48-packet loss (upstream candidate, not reported) |
 | `0430-tests-qtest-test-the-Sun-mouse-at-other-rates-than-1` | `sun4m-escc-test` sets the mouse's channel to 1200 baud (the cases before ran at the reset's rate) and its case `mouse-baud` reads one packet at 1200, 9600 and 4800 baud: as sent, then `80`, break, `80` and four breaks at 9600 (`f8` and so on at 4800), each break with RR0's Break/Abort and its NUL, and nothing left over back at 1200. New `sun4u-sunmouse-test`: the same on sun4u's 16550 (LSR BI with a NUL). 5/5 and 1/1 pass | ours | not in QEMU |
+| `0431-hw-audio-cs4231-no-gap-when-the-next-buffer-is-taken` | A buffer loaded while the codec still played the one before restarted the codec's clock if the model took it after the codec got to it, and cs4231-ebus takes it in a QEMU timer (its TC timer) that the host runs late: every late timer left a gap that long, on every 5.7 ms buffer of Solaris 10's mixer. The codec now keeps its clock when it starts again while it still had samples to play, and makes up for up to 2 ms (`CS4231_LATE_NS`) of a late take; beyond that it goes on from now less 2 ms, so the next TC is still a buffer's time away (making up for all of a 5.6 ms stall raised two TCs in a row and Solaris went over to one buffer per TC for good). Applies to the APC on sun4m too. Trace `cs4231_play_late` ("Late QEMU timers on the CS4231") | ours, on our codec core (0322) | not in QEMU (our own device code) |
+| `0432-hw-audio-cs4231-ebus-a-late-TC-timer-does-not-delay-` | The engine keeps how late it raised the last playback TC; a buffer loaded after the codec ran dry plays from its load less that lateness (up to 2 ms, not before the codec ran dry): when the driver would have loaded it had the TC come on time. `cs4231_codec_play_resume()` takes the start. Trace `cs4231_ebus_resume` gets the lateness; not migrated | ours, on our cs4231-ebus (0331) | not in QEMU |
+| `0433-tests-qtest-test-late-TC-timers-on-the-sun4u-CS4231` | `sun4u-cs4231-test` case `late-timer`: TC timers run late by stopping the VM 1 ms before the TC with the virtual clock going on. 1 ms late with the next buffer loaded: the buffer after ends 10 ms after the first TC (11 ms without 0431); 6 ms late: the next TC at 24 ms, still due (at once without the 2 ms limit); 1 ms late after the codec ran dry: the next TC at 29 ms (30 ms without 0432); all six buffers in the wav file. 8/8 pass; `sun4m-cs4231-test` 30/30 | ours | not in QEMU |
 
 The ESCC, cg3, SunOS idle, `%fsr` (0026) and CS4231 sound (0028-0029) patches are by Antoni Sawicki, from [LEMU](https://github.com/tenox7/lemu), a QEMU
 fork for vintage machines (GPLv2, like QEMU). LEMU states that its code won't be sent to QEMU, so we
@@ -3565,6 +3568,70 @@ not run: NetBSD, OpenBSD and Linux set 1200 themselves (OpenBSD and Linux also s
 as on the real machine. The lab's wake (56 packets) is still needed, for about 10-14. The JDS session on
 the same VM with no window focused was not reproduced: JDS's window manager focuses on a click, so with
 the pointer stuck no window got focus; whether that is all of it is not known.
+### Late QEMU timers on the CS4231 (pve-qemu `wsh/0431`-`0433`, 2026-12-23)
+
+After 0426 the owner's Solaris 10 VM (D-Bus audio, streamed to a remote client) played Tidal Lock
+with `-n` at about 13,000 of its 16,000 samples a second, with no underrun in the driver, and small
+drops could be heard. The trace on the lab runner shows two states a Solaris 10 stream is in:
+
+- **Two buffers loaded** (the mixer answers each TC within a buffer, 5.7 ms): the buffer that follows
+  is taken when the codec gets to it, in the engine's TC timer. The codec restarted its clock at that
+  take, so every timer the host ran late left a gap that long: 0.16 ms per buffer on average on the
+  runner (p99 2.2 ms, up to 8 ms), 97.5-98.8% of the time played.
+- **One buffer loaded** (after one TC answered later than a buffer; the mixer loads one buffer per
+  TC and never gets its second back): each buffer is loaded after the codec ran dry and plays from
+  the load, 0426's resume. It loses the TC timer's lateness (0.04-0.12 ms on average) plus the
+  driver's answer time (0.23-0.48 ms on average): 90.9-94.4% played.
+
+Which state a run ends up in is chance: on main 2 of 10 full-CPU runs went over to one buffer, and all
+six at half CPU (one after 18%).
+The audio backend is not in this: the model's clock is `QEMU_CLOCK_VIRTUAL` and the TCs (the
+device's `play.samples`) never wait for the backend; a backend only adds work to the host, which
+makes the timers later. A busy host (a D-Bus display and audio listener, a stream encoder, a slower
+CPU) gives both states more to lose; 81% is about 1.3 ms lost a buffer.
+
+**The fix.** On the chip the engine has fetched the next buffer before the codec gets to it, and the
+TC comes on time; the model's timers are an artefact of the host.
+
+- 0431: a codec that starts again while it still had samples to play keeps its clock: what it is
+  given then follows on, however late it is taken, up to 2 ms (`CS4231_LATE_NS`). Beyond that it goes
+  on from now less 2 ms. Making up for all of it was tried first: a 5.6 ms stall then raised two TCs
+  in a row, and the mixer went over to one buffer for good (7 of 7 runs of that build, 94.6-95.5%).
+- 0432: a buffer loaded in answer to a TC raised late, after the codec ran dry, plays from its load
+  less that lateness (up to 2 ms), when the driver would have loaded it had the TC come on time.
+- 0433: qtest `late-timer` runs TC timers late by stopping the VM with the virtual clock going on.
+
+**Lab** (Solaris 10 under OpenBoot, FFB 1920x1200 with `hires-3d`, CDE, the #799 lab disk with
+`-snapshot`, Tidal Lock from `tidal-lock-src-4.iso` with `-w -s` and no restart; WAV backend unless
+said; played = buffer time over real time from the `cs4231_ebus_tc` trace with `-msg timestamp=on`;
+the main and fixed VMs ran side by side; half CPU = each container held at 50% of a core):
+
+| Run | main | 0431-0433 |
+| --- | --- | --- |
+| full CPU, two buffers | 97.5-98.8% (72.8-73.9 s for the 72 s) | 99.7-99.8% (72.2 s) |
+| full CPU, one buffer | 93.2-94.0% | 98.4% (went over after 71%) |
+| half CPU (all one buffer) | 90.9-94.4% | 87.3-95.5% |
+| D-Bus audio with a listener, two buffers | 97.5-97.6% (5 runs) | 99.7% (2 runs) |
+| D-Bus audio with a listener, one buffer | 93.6-94.9% (2 runs) | 94.1-96.5% (5 runs) |
+| D-Bus, mean of 7 runs | 96.6% | 96.5% |
+
+Main went over to one buffer in 2 of 10 WAV runs and 2 of 7 D-Bus runs at full CPU, the fix in 1 of 6
+and 5 of 7, the fix without the 2 ms limit in 7 of 7 WAV runs. Of the fix's six changes over, five
+came from the guest answering a TC 7-52 ms late, which loses the second buffer on main too; one
+came from the limit: a take 4 ms late made the next TC come 3.8 ms after it, and the guest, held up
+by the same stall, answered 4.4 ms after it. A smaller limit (1 ms) would leave the driver more of
+the buffer and make up less (75% of the lateness on WAV, 49% on D-Bus, against 90% and 75%); which
+is better needs more runs than these.
+
+The D-Bus runs had `-audiodev dbus` with `-display dbus,p2p=yes` and a lab client registered as an
+audio out listener taking every `Write` (12.7 MB a run); no video client and no encoder, so the host
+load of the owner's streaming set-up is not reproduced.
+
+**Not done.** In the one-buffer state the driver's own answer time is still lost on every buffer.
+The chip has slack there that the model hasn't: its TC comes when the engine has fetched the last
+burst, a FIFO's worth (16 samples in the codec, up to a 64-byte burst in the engine, 0.3-0.7 ms at
+48 kHz stereo) before the codec has played it. Modelling that changes the TC time of every driver
+(NetBSD fills a block after loading its address) and needs the drain checks of all guests again.
 
 ### SS-10 and SS-20
 
