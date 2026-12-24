@@ -105288,10 +105288,10 @@ index 0000000..0a20f3f
 +     qtest_add_func("/sun4u/ffb/blend", test_blend);
 diff --git a/debian/patches/wsh/0429-hw-char-a-Sun-mouse-sends-at-1200-baud-whatever-the-.patch b/debian/patches/wsh/0429-hw-char-a-Sun-mouse-sends-at-1200-baud-whatever-the-.patch
 new file mode 100644
-index 0000000..2bef982
+index 0000000..99e9dcc
 --- /dev/null
 +++ b/debian/patches/wsh/0429-hw-char-a-Sun-mouse-sends-at-1200-baud-whatever-the-.patch
-@@ -0,0 +1,569 @@
+@@ -0,0 +1,728 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] hw/char: a Sun mouse sends at 1200 baud, whatever the
 + receiver's rate
@@ -105320,11 +105320,30 @@ index 0000000..2bef982
 +packet 87 03 00 00 00 gives 80, a break, 80 and four more breaks). The
 +escc raises a break (RR0's Break/Abort, then the NUL) once the guest has
 +read the characters before it, and sends the rest of the packet after
-+it; the chardev raises CHR_EVENT_BREAK a character time after the
-+characters before it, once the 16550 has room, so that the guest reads
-+them first. A new packet waits until the last one is through. The
-+escc's mouse channel gets the chip's clock, as a serial channel has, to
-+know its rate.
++it. A new packet waits until the last one is through, its last break
++included: nothing crosses the line while it is at space, and the next
++packet comes at the rate the guest set at the break. A break ends a
++character time after it began, once RR0 has shown its start and the
++guest has reset the interrupt that showed it, if one did: a start that
++shows only when the guest resets an earlier change with its interrupts
++off has nothing to wait for. The escc's mouse channel gets the chip's
++clock, as a serial channel has, to know its rate.
++
++A 16550 shows a break in its LSR at once, not in order with the
++characters in its FIFO, and Linux's sunsu reads the LSR once and then
++the whole FIFO, each character as that LSR says. On a real line the
++guest has long read the characters before a break when it comes, and
++the next character comes a character time or more after it. So the
++chardev raises CHR_EVENT_BREAK when the characters before it have
++crossed the line, the guest has read them (the chardev counts the
++characters it gives and the guest's reads, accept_input()) and a
++character time has passed since; the character after a break, and a
++new packet after one, wait for a character time and for the guest to
++read the break's NUL. A guest that reads nothing for 32 character
++times is taken to have cleared its FIFO, as sunsu does when it turns
++the FIFO on at its first change of rate: from then on the chardev
++counts nothing as unread, and the breaks after it come a character time
++apart, not 32 character times each.
 +
 +Solaris now reaches 1200 baud in the first two packets and delivers
 +motion from the 11th packet after an open (Solaris 10 on sun4u) or the
@@ -105335,16 +105354,37 @@ index 0000000..2bef982
 +characters after the change count as garbage in ms's hold. Framing and
 +parity errors are not flagged. The keyboard is unchanged: Solaris's kb
 +module sets 1200 baud and doesn't search.
++
++Linux searches too (suncore_mouse_baud_detection()): sunzilog and sunsu
++open the mouse at 4800 baud, a break makes Linux try the next rate
++(9600, 1200, 2400), but not within 8 characters of its last try, and
++after a try it takes nothing until a 0x87. It loses the first packets,
++as with a real mouse: about 3 on the escc and 9 on the 16550. With the
++characters after a break in the FIFO with it, sunsu took them for
++breaks as well, never counted its 8 characters and stayed at 9600 baud
++for good; and once sunsu had cleared its FIFO with a character in it,
++each break after it waited 32 character times, so that at 9600 baud
++Linux took one packet in about a second, and the mouse seemed to stop
++now and then on sun4u. On the escc a packet sent while the last packet's break was
++on came before the break showed in RR0, and that break, taken late,
++moved Linux off 1200 baud once it had found it; and a break that began
++while Linux reloaded the registers for a new rate (interrupts off, then
++two resets of the external/status interrupts) never ended, and the
++mouse with it. A character of the mouse that came in that reload,
++with the interrupts off, waited until something else interrupted
++(a second and more): writing WR1 did not update the interrupt. It does
++now, for every channel, as on the chip, where an enabled interrupt with
++its condition there is pending.
 +---
-+ chardev/sunkbd.c         | 199 ++++++++++++++++++++++++++++++++++-----
-+ hw/char/escc.c           |  87 ++++++++++++++---
++ chardev/sunkbd.c         | 257 +++++++++++++++++++++++++++++++++++++++++++----
++ hw/char/escc.c           | 114 ++++++++++++++++++---
 + hw/char/trace-events     |   1 +
-+ include/chardev/sunkbd.h |  15 +++
-+ include/hw/char/escc.h   |   4 +
-+ 5 files changed, 269 insertions(+), 37 deletions(-)
++ include/chardev/sunkbd.h |  15 +++++++++++++++
++ include/hw/char/escc.h   |   4 ++++
++ 5 files changed, 352 insertions(+), 39 deletions(-)
 +
 +diff --git a/chardev/sunkbd.c b/chardev/sunkbd.c
-+index 0e26b5c..dc42ae9 100644
++index 0e26b5c..049ace5 100644
 +--- a/chardev/sunkbd.c
 ++++ b/chardev/sunkbd.c
 +@@ -16,6 +16,7 @@
@@ -105440,7 +105480,7 @@ index 0000000..2bef982
 + /* Keyboard */
 + 
 + #define SUNKBD_KEYS         0x300   /* Linux key codes */
-+@@ -223,42 +302,95 @@ static void sunkbd_class_init(ObjectClass *oc, const void *data)
++@@ -223,41 +302,143 @@ static void sunkbd_class_init(ObjectClass *oc, const void *data)
 + /* Mouse: Mouse Systems protocol, 5 bytes a packet */
 + 
 + #define SUNMOUSE_PACKET     5
@@ -105464,7 +105504,12 @@ index 0000000..2bef982
 ++    uint16_t line[SUNMOUSE_LINE];
 ++    int line_len, line_pos;
 ++    int since_break;            /* characters since the last break */
-++    QEMUTimer *brk_timer;       /* runs until the next break */
+++    int64_t brk_at;             /* the next break, once it is due */
+++    int64_t free_at;            /* no character before: a break just ended */
+++    int unread;                 /* in the UART, not yet read by the guest */
+++    int64_t last_read;          /* the guest's last read */
+++    int64_t last_io;            /* the last character in or out */
+++    QEMUTimer *line_timer;      /* runs until the next break or character */
 + } SunMouseChardev;
 + 
 + DECLARE_INSTANCE_CHECKER(SunMouseChardev, SUNMOUSE_CHARDEV,
@@ -105475,51 +105520,78 @@ index 0000000..2bef982
 +- * two packets or more to read, motion alone waits and adds up, so a burst
 +- * of host events can't leave the pointer behind the mouse. What waited,
 +- * or did not fit in one packet, goes once the queue is empty.
-++ * Give the UART what it receives of the packet, as far as it takes it. A
-++ * break waits for the characters before it to cross the line at the
-++ * UART's rate, and for the guest to read them: a 16550 shows a break in
-++ * its LSR at once, not in order with the characters in its FIFO.
+++ * Whether the guest has read all the UART holds. A guest that reads nothing
+++ * for 32 character times has reset its FIFO, as Linux's sunsu does when it
+++ * turns the FIFO on at its first change of rate: the UART holds nothing.
 +  */
 +-static void sunmouse_queue(SunMouseChardev *ms)
+++static bool sunmouse_read_all(SunMouseChardev *ms, int64_t now)
+++{
+++    if (ms->unread && now - ms->last_io >= 32 * ms->char_ns) {
+++        ms->unread = 0;
+++    }
+++    return ms->unread == 0;
+++}
+++
+++/*
+++ * Give the UART what it receives of the packet, as far as it takes it.
+++ *
+++ * A 16550 shows a break in its LSR at once, not in order with the
+++ * characters in its FIFO, and a guest takes every character it reads
+++ * after one look at the LSR as that LSR says: Linux's sunsu reads the LSR
+++ * once and then the whole FIFO. On a real line a break comes after the
+++ * characters before it have crossed it at the UART's rate, and the guest
+++ * has long read them when it does; the next character comes a character
+++ * time or more after the break. So a break waits for the characters
+++ * before it to cross the line, for the guest to read them and for a
+++ * character time after that, and the character after a break for a
+++ * character time after it and after the guest has read its NUL.
+++ */
 ++static void sunmouse_feed(SunMouseChardev *ms)
 ++{
 ++    Chardev *chr = CHARDEV(ms);
+++    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
 ++
 ++    while (ms->line_pos < ms->line_len) {
 ++        uint16_t c = ms->line[ms->line_pos];
+++        bool brk = c == SUN_SERIAL_RX_BREAK;
 ++        uint8_t b = c;
+++        int64_t at;
 ++
-++        if (c == SUN_SERIAL_RX_BREAK) {
-++            if (!timer_pending(ms->brk_timer)) {
-++                timer_mod(ms->brk_timer,
-++                          qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) +
-++                          (ms->since_break + 1) * ms->char_ns);
+++        if (brk && !ms->brk_at) {
+++            ms->brk_at = MAX(now, ms->free_at) +
+++                         (ms->since_break + 1) * ms->char_ns;
+++        }
+++        if (brk || ms->free_at) {
+++            if (!sunmouse_read_all(ms, now)) {
+++                /* accept_input() goes on once the guest has read it all */
+++                timer_mod(ms->line_timer, now + ms->char_ns);
+++                return;
 ++            }
-++            return;
+++            at = MAX(brk ? ms->brk_at : ms->free_at,
+++                     ms->last_read + ms->char_ns);
+++            if (now < at) {
+++                timer_mod(ms->line_timer, at);
+++                return;
+++            }
 ++        }
 ++        if (qemu_chr_be_can_write(chr) <= 0) {
 ++            return;
 ++        }
-++        qemu_chr_be_write(chr, &b, 1);
+++        if (brk) {
+++            qemu_chr_be_event(chr, CHR_EVENT_BREAK);
+++            ms->since_break = 0;
+++            ms->brk_at = 0;
+++            ms->free_at = now + ms->char_ns;
+++        } else {
+++            qemu_chr_be_write(chr, &b, 1);
+++            ms->since_break++;
+++            ms->free_at = 0;
+++        }
 ++        ms->line_pos++;
-++        ms->since_break++;
+++        ms->unread++;
+++        ms->last_io = now;
 ++    }
-++}
-++
-++static void sunmouse_break(void *opaque)
-++{
-++    SunMouseChardev *ms = opaque;
-++
-++    if (qemu_chr_be_can_write(CHARDEV(ms)) <= 0) {
-++        /* The guest hasn't read what came before: the break waits */
-++        timer_mod(ms->brk_timer,
-++                  qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + ms->char_ns);
-++        return;
-++    }
-++    qemu_chr_be_event(CHARDEV(ms), CHR_EVENT_BREAK);
-++    ms->line_pos++;
-++    ms->since_break = 0;
-++    sunmouse_feed(ms);
 ++}
 ++
 ++/*
@@ -105545,11 +105617,26 @@ index 0000000..2bef982
 +-    if (!ms->buttons_changed &&
 +-        fifo8_num_used(&ms->out) >= 2 * SUNMOUSE_PACKET) {
 +-        return;
-+-    }
+++    if (ms->free_at) {
+++        /*
+++         * The last packet ended in a break: the next one starts when the
+++         * guest has taken it, at the rate the guest then has
+++         */
+++        int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+++        int64_t at = MAX(ms->free_at, ms->last_read + ms->char_ns);
+++
+++        if (!sunmouse_read_all(ms, now)) {
+++            timer_mod(ms->line_timer, now + ms->char_ns);
+++            return;
+++        }
+++        if (now < at) {
+++            timer_mod(ms->line_timer, at);
+++            return;
+++        }
++     }
 +     ms->buttons_changed = false;
 + 
-+     /* Start byte: 0x80, and bits 2-0 clear for left, middle, right down */
-+@@ -276,7 +408,10 @@ static void sunmouse_queue(SunMouseChardev *ms)
++@@ -276,7 +457,18 @@ static void sunmouse_queue(SunMouseChardev *ms)
 +      * The second pair stays empty: SunOS adds both pairs of a packet in
 +      * one signed byte and stops at 127, so it would lose what is more.
 +      */
@@ -105558,10 +105645,18 @@ index 0000000..2bef982
 ++                                 ms->parity, ms->line, SUNMOUSE_LINE);
 ++    ms->line_pos = 0;
 ++    sunmouse_feed(ms);
+++}
+++
+++static void sunmouse_line_timer(void *opaque)
+++{
+++    SunMouseChardev *ms = opaque;
+++
+++    sunmouse_feed(ms);
+++    sunmouse_send(ms);
 + }
 + 
 + static void sunmouse_input_event(DeviceState *dev, QemuConsole *src,
-+@@ -314,10 +449,7 @@ static void sunmouse_input_event(DeviceState *dev, QemuConsole *src,
++@@ -314,10 +506,7 @@ static void sunmouse_input_event(DeviceState *dev, QemuConsole *src,
 + 
 + static void sunmouse_input_sync(DeviceState *dev)
 + {
@@ -105573,7 +105668,7 @@ index 0000000..2bef982
 + }
 + 
 + static const QemuInputHandler sunmouse_handler = {
-+@@ -331,11 +463,8 @@ static void sunmouse_chr_accept_input(Chardev *chr)
++@@ -331,11 +520,13 @@ static void sunmouse_chr_accept_input(Chardev *chr)
 + {
 +     SunMouseChardev *ms = SUNMOUSE_CHARDEV(chr);
 + 
@@ -105581,13 +105676,17 @@ index 0000000..2bef982
 +-    if (fifo8_is_empty(&ms->out)) {
 +-        sunmouse_queue(ms);
 +-        sun_serial_flush(chr, &ms->out);
-+-    }
+++    /* The guest read a character */
+++    if (ms->unread > 0) {
+++        ms->unread--;
++     }
+++    ms->last_read = ms->last_io = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
 ++    sunmouse_feed(ms);
 ++    sunmouse_send(ms);
 + }
 + 
 + static int sunmouse_chr_write(Chardev *chr, const uint8_t *buf, int len)
-+@@ -344,12 +473,28 @@ static int sunmouse_chr_write(Chardev *chr, const uint8_t *buf, int len)
++@@ -344,12 +535,28 @@ static int sunmouse_chr_write(Chardev *chr, const uint8_t *buf, int len)
 +     return len;
 + }
 + 
@@ -105616,30 +105715,30 @@ index 0000000..2bef982
 +     case CHR_IOCTL_SERIAL_SET_TIOCM:
 +         /* The guest opened the port: this mouse gets the host's mouse */
 +         if ((*(int *)arg & on) && !(ms->tiocm & on)) {
-+@@ -372,7 +517,9 @@ static bool sunmouse_chr_open(Chardev *chr, ChardevBackend *backend,
++@@ -372,7 +579,9 @@ static bool sunmouse_chr_open(Chardev *chr, ChardevBackend *backend,
 + 
 +     ms->hs = qemu_input_handler_register((DeviceState *)ms,
 +                                          &sunmouse_handler);
 +-    fifo8_create(&ms->out, SUN_SERIAL_BUF_SZ);
-++    ms->brk_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, sunmouse_break, ms);
+++    ms->line_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, sunmouse_line_timer, ms);
 ++    /* A 16550's divisor after a reset: 9600 baud, 8N1 */
 ++    sunmouse_set_params(ms, 9600, 8, 'N', 1);
 +     return true;
 + }
 + 
-+@@ -383,7 +530,9 @@ static void sunmouse_finalize(Object *obj)
++@@ -383,7 +592,9 @@ static void sunmouse_finalize(Object *obj)
 +     if (ms->hs) {
 +         qemu_input_handler_unregister(ms->hs);
 +     }
 +-    fifo8_destroy(&ms->out);
-++    if (ms->brk_timer) {
-++        timer_free(ms->brk_timer);
+++    if (ms->line_timer) {
+++        timer_free(ms->line_timer);
 ++    }
 + }
 + 
 + static void sunmouse_class_init(ObjectClass *oc, const void *data)
 +diff --git a/hw/char/escc.c b/hw/char/escc.c
-+index 99ab52a..faeb8de 100644
++index 99ab52a..f818bb4 100644
 +--- a/hw/char/escc.c
 ++++ b/hw/char/escc.c
 +@@ -30,6 +30,7 @@
@@ -105671,7 +105770,31 @@ index 0000000..2bef982
 +         sunmouse_send(s);
 +     }
 +     return val;
-+@@ -434,6 +440,15 @@ static void escc_break_end(ESCCChannelState *s)
++@@ -417,13 +423,21 @@ static void escc_update_ext(ESCCChannelState *s)
++             s->ext_ip = true;
++         }
++     }
+++    if (s->brk_wait && (s->rregs[R_STATUS] & STATUS_BRK) && !s->ext_ip) {
+++        /* RR0 shows the break, and no interrupt is there to reset */
+++        s->brk_wait = false;
+++    }
++     escc_update_irq(s);
++ }
++ 
++ /*
++  * A break ends one character time after it began (the chardev gives no
++- * length), but not before the guest has reset the interrupt that showed
++- * its start: the guest must see the bit go to 1 and back to 0. The line
+++ * length), but not before RR0 has shown its start and the guest has
+++ * reset the interrupt that showed it, if one did: the guest must see the
+++ * bit go to 1 and back to 0. A start that shows only when the guest resets
+++ * an earlier change, with the interrupt off by then (Linux's zs driver
+++ * reloading the registers for another rate), has no interrupt to wait
+++ * for. The line
++  * back at mark leaves a NUL character in the receiver, as on a real SCC;
++  * the drivers take it as part of the break.
++  */
++@@ -434,6 +448,15 @@ static void escc_break_end(ESCCChannelState *s)
 +     }
 +     trace_escc_serial_break(CHN_C(s), 0);
 +     s->brk = false;
@@ -105687,7 +105810,16 @@ index 0000000..2bef982
 +     if ((s->wregs[W_RXCTRL] & RXCTRL_RXEN) &&
 +         !(s->rregs[R_STATUS] & STATUS_RXAV)) {
 +         serial_receive_byte(s, 0);
-+@@ -478,6 +493,7 @@ static void escc_reset_chn(ESCCChannelState *s)
++@@ -456,6 +479,8 @@ static void escc_reset_ext(ESCCChannelState *s)
++     s->ext_ip = false;
++     escc_break_end(s);
++     escc_update_ext(s);
+++    /* A break that showed only now, with the interrupt off, may be over */
+++    escc_break_end(s);
++ }
++ 
++ static void escc_reset_chn(ESCCChannelState *s)
++@@ -478,6 +503,7 @@ static void escc_reset_chn(ESCCChannelState *s)
 +     bitmap_zero(s->sunkbd_down, ESCC_SUNKBD_KEYS);
 +     memset(s->sunkbd_count, 0, sizeof(s->sunkbd_count));
 +     s->sunmouse_dx = s->sunmouse_dy = s->sunmouse_buttons = 0;
@@ -105695,7 +105827,31 @@ index 0000000..2bef982
 +     clear_queue(s);
 + }
 + 
-+@@ -1276,17 +1292,54 @@ static void sunmouse_handle_event(DeviceState *dev, QemuConsole *src,
++@@ -764,6 +790,13 @@ static void escc_mem_write(void *opaque, hwaddr addr,
++             if (serial->txint_follows_ie && !(val & INTR_TXINT) && s->txint) {
++                 clr_txint(s);
++             }
+++            /*
+++             * An interrupt the guest enables with its condition there, a
+++             * character it has not read, is pending at once: Linux's zs
+++             * driver turns the interrupts off to set a new rate, and a
+++             * character of the mouse can come meanwhile.
+++             */
+++            escc_update_irq(s);
++             break;
++         case W_IVEC:
++         case W_SYNC1 ... W_TXBUF:
++@@ -958,8 +991,7 @@ static void serial_receive_break(ESCCChannelState *s)
++     trace_escc_serial_break(CHN_C(s), 1);
++     if (!s->brk) {
++         s->brk = true;
++-        s->brk_wait = (s->wregs[W_INTR] & INTR_INTALL) &&
++-                      (s->wregs[W_EXTINT] & EXTINT_BRKINT);
+++        s->brk_wait = true;
++         escc_update_ext(s);
++     }
++     timer_mod(s->brk_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) +
++@@ -1276,17 +1308,57 @@ static void sunmouse_handle_event(DeviceState *dev, QemuConsole *src,
 + /* MSC protocol: a start byte with the buttons, then two pairs of motion */
 + #define SUNMOUSE_PACKET 5
 + 
@@ -105735,6 +105891,9 @@ index 0000000..2bef982
 ++ * alone waits and adds up, so a burst of host events can't fill the queue
 ++ * and leave the pointer behind the mouse. get_queue() sends what waited,
 ++ * and what did not fit in one packet, once the guest has read everything.
+++ * A packet that ends in a break is through when the break is over: no
+++ * character crosses the line while it is at space, and the next packet
+++ * comes at the rate the guest set at the break.
 ++ *
 ++ * The mouse sends at 1200 baud, 8N1, whatever the channel is set up for:
 ++ * at another rate the receiver gets what a real one would, other
@@ -105747,14 +105906,14 @@ index 0000000..2bef982
 ++    uint8_t pkt[SUNMOUSE_PACKET];
 +     int ch;
 + 
-++    if (s->sunmouse_line_pos < s->sunmouse_line_len) {
-++        /* The last packet is still on its way */
+++    if (s->sunmouse_line_pos < s->sunmouse_line_len || s->brk) {
+++        /* The last packet, or the break that ends it, is still on its way */
 ++        return;
 ++    }
 +     if (s->sunmouse_dx == 0 && s->sunmouse_dy == 0 &&
 +         (s->sunmouse_buttons & 0x80) == 0) {
 +         /* Nothing to do after button event filter */
-+@@ -1305,24 +1358,31 @@ static void sunmouse_send(ESCCChannelState *s)
++@@ -1305,24 +1377,31 @@ static void sunmouse_send(ESCCChannelState *s)
 +     s->sunmouse_buttons &= ~0x80;
 +     trace_escc_sunmouse_event(s->sunmouse_dx, s->sunmouse_dy,
 +                               s->sunmouse_buttons);
@@ -105793,7 +105952,7 @@ index 0000000..2bef982
 + }
 + 
 + static void sunmouse_sync(DeviceState *dev)
-+@@ -1369,6 +1429,9 @@ static void escc_realize(DeviceState *dev, Error **errp)
++@@ -1369,6 +1448,9 @@ static void escc_realize(DeviceState *dev, Error **errp)
 +                                            escc_break_timer, &s->chn[i]);
 +         s->chn[i].tx_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL,
 +                                           escc_tx_timer, &s->chn[i]);
@@ -105863,10 +106022,10 @@ index 0000000..2bef982
 +     bool brk_wait;
 diff --git a/debian/patches/wsh/0430-tests-qtest-test-the-Sun-mouse-at-other-rates-than-1.patch b/debian/patches/wsh/0430-tests-qtest-test-the-Sun-mouse-at-other-rates-than-1.patch
 new file mode 100644
-index 0000000..d0bc5d9
+index 0000000..25ee335
 --- /dev/null
 +++ b/debian/patches/wsh/0430-tests-qtest-test-the-Sun-mouse-at-other-rates-than-1.patch
-@@ -0,0 +1,349 @@
+@@ -0,0 +1,781 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] tests/qtest: test the Sun mouse at other rates than 1200
 + baud
@@ -105880,11 +106039,29 @@ index 0000000..d0bc5d9
 +leaves), and back at 1200 nothing left over. sun4u-sunmouse-test does
 +the same on sun4u's 16550 (sun-keyboard=on), where a break is LSR's BI
 +with a NUL.
++
++Linux's search for the rate: sun4u-sunmouse-test's case linux runs
++Linux's sunsu and suncore on the 16550 (FIFO, interrupt at 8
++characters, the LSR read once for the whole FIFO, 4800 baud with the
++FIFO off to start with): it must have 1200 baud within 12 packets and
++then get each packet whole, and the FIFO must hold a break's NUL alone.
++The case fifo-reset (sun4u) clears the FIFO with the mouse's character
++in it: the breaks after it must come within 32 character times and a
++few more, not 32 character times each. The cases
++break-then-packet (sun4u) and mouse-break-then-packet (sun4m, with the
++external/status interrupt on, as Linux has it) move the mouse while a
++packet's last break is on: nothing may come before the break is over,
++and the next packet comes at the rate the guest set meanwhile. The case
++mouse-break-ints-off (sun4m) lets a break start behind a latched one
++and resets the external/status interrupt with the interrupts off, as
++Linux reloads the registers: the break must end. The case
++rx-int-enable (sun4m) turns the keyboard's receive interrupt on with a
++character waiting: it must interrupt.
 +---
 + tests/qtest/meson.build           |   2 +-
-+ tests/qtest/sun4m-escc-test.c     | 106 +++++++++++++++++++++
-+ tests/qtest/sun4u-sunmouse-test.c | 150 ++++++++++++++++++++++++++++++
-+ 3 files changed, 257 insertions(+), 1 deletion(-)
++ tests/qtest/sun4m-escc-test.c     | 272 ++++++++++++++++++++++++++
++ tests/qtest/sun4u-sunmouse-test.c | 391 ++++++++++++++++++++++++++++++++++++++
++ 3 files changed, 664 insertions(+), 1 deletion(-)
 + create mode 100644 tests/qtest/sun4u-sunmouse-test.c
 +
 +diff --git a/tests/qtest/meson.build b/tests/qtest/meson.build
@@ -105901,7 +106078,7 @@ index 0000000..d0bc5d9
 + 
 + qtests_npcm7xx = \
 +diff --git a/tests/qtest/sun4m-escc-test.c b/tests/qtest/sun4m-escc-test.c
-+index ac76f87..4533e76 100644
++index ac76f87..fca9fd1 100644
 +--- a/tests/qtest/sun4m-escc-test.c
 ++++ b/tests/qtest/sun4m-escc-test.c
 +@@ -11,6 +11,10 @@
@@ -105915,23 +106092,25 @@ index 0000000..d0bc5d9
 +  * SPDX-License-Identifier: GPL-2.0-or-later
 +  */
 + 
-+@@ -28,8 +32,15 @@
++@@ -28,8 +32,17 @@
 + #define INTCTL_PENDING  0x71e10000ULL
 + #define KBD_MS_IRQ      (1 << 14)
 + 
 ++#define WR0_RES_EXT_INT 0x10
 + #define WR1_RXINTALL    0x10
+++#define WR1_EXTINT      0x01
 ++#define WR3_RX8_EN      0xc1    /* 8 bits a character, receiver on */
 ++#define WR4_X16_1STOP   0x44    /* x16 clock, 1 stop bit, no parity */
 + #define WR9_RESET_A     0x80
 ++#define WR14_BRG_EN     0x01
+++#define WR15_BRKIE      0x80
 ++
 ++#define RR0_RXAV        0x01
 ++#define RR0_BRK         0x80
 + 
 + #define RR3_RXINTA      0x20
 + #define RR3_RXINTB      0x04
-+@@ -47,6 +58,10 @@
++@@ -47,6 +60,10 @@
 + 
 + #define MS_START        0x87    /* start of a packet, no button down */
 + 
@@ -105942,7 +106121,7 @@ index 0000000..d0bc5d9
 + static uint8_t rreg(QTestState *qts, uint64_t ctrl, uint8_t reg)
 + {
 +     qtest_writeb(qts, ctrl, reg);
-+@@ -64,12 +79,23 @@ static bool irq(QTestState *qts)
++@@ -64,12 +81,23 @@ static bool irq(QTestState *qts)
 +     return qtest_readl(qts, INTCTL_PENDING) & KBD_MS_IRQ;
 + }
 + 
@@ -105966,7 +106145,7 @@ index 0000000..d0bc5d9
 +     return qts;
 + }
 + 
-+@@ -237,6 +263,85 @@ static void test_mouse_packets(void)
++@@ -237,6 +265,85 @@ static void test_mouse_packets(void)
 +     qtest_quit(qts);
 + }
 + 
@@ -106052,20 +106231,191 @@ index 0000000..d0bc5d9
 + static void test_channel_reset(void)
 + {
 +     QTestState *qts = start();
-+@@ -262,6 +367,7 @@ int main(int argc, char **argv)
++@@ -254,6 +361,165 @@ static void test_channel_reset(void)
++     qtest_quit(qts);
++ }
++ 
+++/*
+++ * ms_receive() with the external/status interrupt on, as Linux's zs driver
+++ * has it: the end of a break latches RR0 too, and the driver takes it
+++ * (resets the external/status interrupts) after the NUL. Stops at the
+++ * start of the @last-th break, left on.
+++ */
+++static int ms_receive_ext(QTestState *qts, int *got, int max, int last)
+++{
+++    int n = 0, breaks = 0, i;
+++
+++    for (i = 0; i < 100 && n < max; i++) {
+++        uint8_t rr0 = rreg(qts, MS_CTRL, 0);
+++
+++        if (rr0 & RR0_BRK) {
+++            got[n++] = -1;
+++            if (++breaks == last) {
+++                break;
+++            }
+++            /* A read of the empty receiver brings nothing while it is on */
+++            qtest_readb(qts, MS_DATA);
+++            g_assert_cmphex(rreg(qts, MS_CTRL, 0) & RR0_RXAV, ==, 0);
+++            wreg(qts, MS_CTRL, 0, WR0_RES_EXT_INT);
+++            qtest_clock_step(qts, 10 * 1000 * 1000);
+++            g_assert_cmphex(rreg(qts, MS_CTRL, 0) & RR0_BRK, ==, 0);
+++            g_assert_cmphex(qtest_readb(qts, MS_DATA), ==, 0);
+++            wreg(qts, MS_CTRL, 0, WR0_RES_EXT_INT);
+++        } else if (rr0 & RR0_RXAV) {
+++            got[n++] = qtest_readb(qts, MS_DATA);
+++        } else {
+++            qtest_clock_step(qts, 10 * 1000 * 1000);
+++            if (!(rreg(qts, MS_CTRL, 0) & (RR0_RXAV | RR0_BRK))) {
+++                break;
+++            }
+++        }
+++    }
+++    return n;
+++}
+++
+++/*
+++ * Nothing crosses the line while a break is on it: a packet that ends in
+++ * a break holds the next one back until the break is over, and the next
+++ * one comes at the rate the guest has then. Linux's zs driver steps the
+++ * mouse's rate at a break: with the next packet's characters in the
+++ * receiver before the break was over it took them at the old rate, and
+++ * the break, which showed in RR0 after them, made it leave 1200 baud once
+++ * it had found it.
+++ */
+++static void test_mouse_break_then_packet(void)
+++{
+++    QTestState *qts = start();
+++    /* 0x87 0x03 0x00 0x00 0x00 sampled at 9600 baud: ends in a break */
+++    static const int at_9600[] = { 0x80, -1, 0x80, -1, -1, -1, -1 };
+++    int got[32], n, i;
+++
+++    wreg(qts, MS_CTRL, 1, WR1_RXINTALL | WR1_EXTINT);
+++    wreg(qts, MS_CTRL, 15, WR15_BRKIE);
+++    ms_baud(qts, 9600);
+++    move(qts, 3);
+++    n = ms_receive_ext(qts, got, ARRAY_SIZE(got), 5);
+++    g_assert_cmpint(n, ==, ARRAY_SIZE(at_9600));
+++    for (i = 0; i < n; i++) {
+++        g_assert_cmpint(got[i], ==, at_9600[i]);
+++    }
+++
+++    /* The last break is on: the mouse moves meanwhile, nothing comes */
+++    move(qts, 5);
+++    qtest_clock_step(qts, 10 * 1000 * 1000);
+++    g_assert_cmphex(rreg(qts, MS_CTRL, 0) & (RR0_BRK | RR0_RXAV), ==,
+++                    RR0_BRK);
+++
+++    /* The guest takes the break and sets 1200 baud: its NUL, the packet */
+++    ms_baud(qts, 1200);
+++    wreg(qts, MS_CTRL, 0, WR0_RES_EXT_INT);
+++    qtest_clock_step(qts, 10 * 1000 * 1000);
+++    g_assert_cmphex(rreg(qts, MS_CTRL, 0) & RR0_BRK, ==, 0);
+++    g_assert_cmphex(qtest_readb(qts, MS_DATA), ==, 0);
+++    wreg(qts, MS_CTRL, 0, WR0_RES_EXT_INT);
+++    n = ms_receive_ext(qts, got, ARRAY_SIZE(got), 0);
+++    g_assert_cmpint(n, ==, 5);
+++    g_assert_cmphex(got[0], ==, MS_START);
+++    g_assert_cmpint(got[1], ==, 5);
+++    g_assert_cmpint(got[2], ==, 0);
+++
+++    qtest_quit(qts);
+++}
+++
+++/*
+++ * A break whose start shows in RR0 only when the guest resets the
+++ * external/status interrupt of the break before, with the interrupt off
+++ * by then, still ends: Linux's zs driver reloads the registers for
+++ * another rate that way, at a break, and the next break stayed on for
+++ * good, and with it the mouse.
+++ */
+++static void test_mouse_break_ints_off(void)
+++{
+++    QTestState *qts = start();
+++    int i;
+++
+++    wreg(qts, MS_CTRL, 1, WR1_RXINTALL | WR1_EXTINT);
+++    wreg(qts, MS_CTRL, 15, WR15_BRKIE);
+++    ms_baud(qts, 9600);
+++    /* 0x87 0x03 0x00 0x00 0x00 at 9600 baud: 0x80, a break, 0x80, ... */
+++    move(qts, 3);
+++    g_assert_cmphex(rreg(qts, MS_CTRL, 0) & RR0_RXAV, ==, RR0_RXAV);
+++    g_assert_cmphex(qtest_readb(qts, MS_DATA), ==, 0x80);
+++    qtest_clock_step(qts, 10 * 1000 * 1000);
+++    g_assert_cmphex(rreg(qts, MS_CTRL, 0) & RR0_BRK, ==, RR0_BRK);
+++
+++    /* The guest takes the break; its end latches RR0 and interrupts */
+++    wreg(qts, MS_CTRL, 0, WR0_RES_EXT_INT);
+++    qtest_clock_step(qts, 10 * 1000 * 1000);
+++    g_assert_cmphex(rreg(qts, MS_CTRL, 0) & (RR0_BRK | RR0_RXAV), ==,
+++                    RR0_RXAV);
+++    /* The NUL and 0x80: the next break comes, behind the latched end */
+++    g_assert_cmphex(qtest_readb(qts, MS_DATA), ==, 0);
+++    g_assert_cmphex(qtest_readb(qts, MS_DATA), ==, 0x80);
+++    qtest_clock_step(qts, 10 * 1000 * 1000);
+++    g_assert_cmphex(rreg(qts, MS_CTRL, 0) & (RR0_BRK | RR0_RXAV), ==, 0);
+++
+++    /*
+++     * As Linux's __load_zsregs(): interrupts off, the new rate, a reset of
+++     * the external/status interrupts (Linux does two), interrupts on
+++     */
+++    wreg(qts, MS_CTRL, 1, 0);
+++    ms_baud(qts, 1200);
+++    wreg(qts, MS_CTRL, 0, WR0_RES_EXT_INT);
+++    wreg(qts, MS_CTRL, 1, WR1_RXINTALL | WR1_EXTINT);
+++
+++    /* The break ends, and the rest of the packet comes */
+++    for (i = 0; i < 10 && (rreg(qts, MS_CTRL, 0) & RR0_BRK); i++) {
+++        qtest_clock_step(qts, 10 * 1000 * 1000);
+++    }
+++    g_assert_cmphex(rreg(qts, MS_CTRL, 0) & (RR0_BRK | RR0_RXAV), ==,
+++                    RR0_RXAV);
+++    g_assert_cmphex(qtest_readb(qts, MS_DATA), ==, 0);
+++
+++    qtest_quit(qts);
+++}
+++
+++/*
+++ * A character that came with the receive interrupt off interrupts once the
+++ * guest turns it on, as Linux's zs driver does after setting a new rate
+++ */
+++static void test_rx_int_enable(void)
+++{
+++    QTestState *qts = start();
+++
+++    wreg(qts, KBD_CTRL, 1, 0);
+++    key(qts, "x", true);
+++    g_assert_cmphex(rreg(qts, KBD_CTRL, 0) & RR0_RXAV, ==, RR0_RXAV);
+++    g_assert_false(irq(qts));
+++    wreg(qts, KBD_CTRL, 1, WR1_RXINTALL);
+++    g_assert_true(irq(qts));
+++    g_assert_cmphex(qtest_readb(qts, KBD_DATA), ==, SUN_KEY_X);
+++    g_assert_false(irq(qts));
+++
+++    qtest_quit(qts);
+++}
+++
++ int main(int argc, char **argv)
++ {
++     g_test_init(&argc, &argv, NULL);
++@@ -262,6 +528,12 @@ int main(int argc, char **argv)
 +     qtest_add_func("/sun4m/escc/keys", test_keys);
 +     qtest_add_func("/sun4m/escc/mouse-packets", test_mouse_packets);
 +     qtest_add_func("/sun4m/escc/channel-reset", test_channel_reset);
 ++    qtest_add_func("/sun4m/escc/mouse-baud", test_mouse_baud);
+++    qtest_add_func("/sun4m/escc/mouse-break-then-packet",
+++                   test_mouse_break_then_packet);
+++    qtest_add_func("/sun4m/escc/mouse-break-ints-off",
+++                   test_mouse_break_ints_off);
+++    qtest_add_func("/sun4m/escc/rx-int-enable", test_rx_int_enable);
 + 
 +     return g_test_run();
 + }
 +diff --git a/tests/qtest/sun4u-sunmouse-test.c b/tests/qtest/sun4u-sunmouse-test.c
 +new file mode 100644
-+index 0000000..283889a
++index 0000000..e40e8cd
 +--- /dev/null
 ++++ b/tests/qtest/sun4u-sunmouse-test.c
-+@@ -0,0 +1,150 @@
++@@ -0,0 +1,391 @@
 ++/*
 ++ * QTest: the Sun mouse on the sun4u's 16550 (sun-keyboard=on)
 ++ *
@@ -106096,6 +106446,9 @@ index 0000000..d0bc5d9
 ++#define UART_RBR        0
 ++#define UART_DLL        0
 ++#define UART_DLM        1
+++#define UART_IER        1
+++#define UART_IIR        2
+++#define UART_FCR        2
 ++#define UART_LCR        3
 ++#define UART_MCR        4
 ++#define UART_LSR        5
@@ -106105,6 +106458,10 @@ index 0000000..d0bc5d9
 ++#define MCR_DTR_RTS     0x03
 ++#define LSR_DR          0x01
 ++#define LSR_BI          0x10
+++#define IER_RDI_RLSI    0x05
+++#define IIR_NO_INT      0x01
+++#define FCR_FIFO_TRIG1  0x01
+++#define FCR_FIFO_TRIG8  0x81
 ++
 ++#define UART_BASE_BAUD  115200
 ++#define MS_START        0x87    /* start of a packet, no button down */
@@ -106208,11 +106565,245 @@ index 0000000..d0bc5d9
 ++    qtest_quit(qts);
 ++}
 ++
+++/*
+++ * Linux's sunsu and suncore, as they take the mouse: the port opens at
+++ * 4800 baud and steps through 9600, 1200 and 2400 at a break, but not at
+++ * one less than 8 characters after the last step, and from a step on
+++ * takes nothing until a 0x87 (suncore_mouse_baud_detection()). The
+++ * interrupt handler reads the LSR once, and then the FIFO with that LSR's
+++ * break bit for each character (receive_kbd_ms_chars()). The FIFO is off
+++ * at 4800 baud; from the first step on it interrupts at 1 character below
+++ * 2400 baud, else at 8 (sunsu_change_speed()).
+++ */
+++typedef struct LinuxMouse {
+++    int baud;
+++    bool got_break;
+++    int ctr;
+++    int got[512];
+++    int n;
+++} LinuxMouse;
+++
+++static void linux_baud(QTestState *qts, LinuxMouse *lm, int baud)
+++{
+++    lm->baud = baud;
+++    uart_baud(qts, baud);
+++    /* In two steps, as sunsu_change_speed() */
+++    qtest_writeb(qts, MS_UART + UART_FCR, FCR_FIFO_TRIG1);
+++    qtest_writeb(qts, MS_UART + UART_FCR,
+++                 baud < 2400 ? FCR_FIFO_TRIG1 : FCR_FIFO_TRIG8);
+++}
+++
+++static void linux_rx(QTestState *qts, LinuxMouse *lm, uint8_t ch, bool brk)
+++{
+++    static const int next[][2] = { { 1200, 2400 }, { 2400, 4800 },
+++                                   { 4800, 9600 }, { 9600, 1200 } };
+++    int i;
+++
+++    if (brk) {
+++        if (lm->got_break && lm->ctr < 8) {
+++            return;
+++        }
+++        lm->ctr = 0;
+++        lm->got_break = true;
+++        for (i = 0; i < ARRAY_SIZE(next); i++) {
+++            if (next[i][0] == lm->baud) {
+++                linux_baud(qts, lm, next[i][1]);
+++                break;
+++            }
+++        }
+++        return;
+++    }
+++    if (lm->got_break) {
+++        lm->ctr++;
+++        if (ch == MS_START) {
+++            lm->got_break = false;
+++        }
+++        return;
+++    }
+++    g_assert_cmpint(lm->n, <, ARRAY_SIZE(lm->got));
+++    lm->got[lm->n++] = ch;
+++}
+++
+++/* Run Linux's interrupt handler for @ns nanoseconds, each 0.1 ms */
+++static void linux_run(QTestState *qts, LinuxMouse *lm, int64_t ns)
+++{
+++    for (; ns > 0; ns -= 100 * 1000) {
+++        uint8_t lsr;
+++        bool brk;
+++
+++        qtest_clock_step(qts, 100 * 1000);
+++        if (qtest_readb(qts, MS_UART + UART_IIR) & IIR_NO_INT) {
+++            continue;
+++        }
+++        lsr = qtest_readb(qts, MS_UART + UART_LSR);
+++        if (!(lsr & (LSR_DR | LSR_BI))) {
+++            continue;
+++        }
+++        brk = lsr & LSR_BI;
+++        do {
+++            uint8_t ch = qtest_readb(qts, MS_UART + UART_RBR);
+++
+++            linux_rx(qts, lm, ch, brk);
+++            /*
+++             * On a real line a break comes when Linux has long read the
+++             * characters before it, and the next character a character
+++             * time after it: the FIFO holds the break's NUL alone, and no
+++             * break comes while Linux reads.
+++             */
+++            g_assert_true(!brk || ch == 0);
+++            lsr = qtest_readb(qts, MS_UART + UART_LSR);
+++            g_assert_true(!brk || !(lsr & LSR_DR));
+++            g_assert_false(lsr & LSR_BI);
+++        } while (lsr & LSR_DR);
+++    }
+++}
+++
+++/*
+++ * Linux finds the mouse's rate from what it receives at 4800 and 9600
+++ * baud, and then gets the packets whole. The characters after a break
+++ * come a character time after it, as on a real line, not in the FIFO
+++ * with the break's NUL: Linux took them for breaks too, never counted
+++ * the 8 characters it waits for, and stayed at 9600 baud.
+++ */
+++static void test_linux(void)
+++{
+++    QTestState *qts = start();
+++    LinuxMouse lm = { 0 };
+++    int i, dx = 2;
+++
+++    qtest_writeb(qts, MS_UART + UART_IER, IER_RDI_RLSI);
+++    linux_baud(qts, &lm, 4800);
+++    /*
+++     * sunsu_startup() then turns the FIFO off: it is on again at the first
+++     * change of rate, which empties it
+++     */
+++    qtest_writeb(qts, MS_UART + UART_FCR, 0);
+++    /* A user's first moves: Linux searches the rate, and loses them */
+++    for (i = 0; i < 12 && (lm.baud != 1200 || lm.got_break); i++) {
+++        move(qts, dx);
+++        dx = -dx;
+++        linux_run(qts, &lm, 60 * 1000 * 1000);
+++    }
+++    g_test_message("Linux has the rate after %d packets", i);
+++    g_assert_cmpint(lm.baud, ==, 1200);
+++    g_assert_false(lm.got_break);
+++
+++    /* From now on each packet arrives as it was sent */
+++    for (i = 0; i < 3; i++) {
+++        lm.n = 0;
+++        move(qts, dx);
+++        linux_run(qts, &lm, 60 * 1000 * 1000);
+++        g_assert_cmpint(lm.n, ==, 5);
+++        g_assert_cmphex(lm.got[0], ==, MS_START);
+++        g_assert_cmphex(lm.got[1], ==, dx & 0xff);
+++        g_assert_cmphex(lm.got[2], ==, 0);
+++        g_assert_cmphex(lm.got[3], ==, 0);
+++        g_assert_cmphex(lm.got[4], ==, 0);
+++        dx = -dx;
+++    }
+++    qtest_quit(qts);
+++}
+++
+++/*
+++ * A packet that ends in a break is through when the guest has taken the
+++ * break: the next one comes at the rate the guest set at the break, here
+++ * 1200 baud, also when the mouse moved before.
+++ */
+++static void test_break_then_packet(void)
+++{
+++    QTestState *qts = start();
+++    static const int at_9600[] = { 0x80, BREAK, BREAK, BREAK, BREAK, BREAK,
+++                                   BREAK };
+++    int got[32], n = 0, i, idle;
+++    uint8_t lsr;
+++
+++    /* 0x87 0x02 0x00 0x00 0x00 at 9600 baud: 0x80, then only breaks */
+++    uart_baud(qts, 9600);
+++    move(qts, 2);
+++    for (idle = 0; n < ARRAY_SIZE(at_9600) - 1 && idle < 50; idle++) {
+++        lsr = qtest_readb(qts, MS_UART + UART_LSR);
+++        if (lsr & (LSR_BI | LSR_DR)) {
+++            got[n++] = lsr & LSR_BI ? BREAK
+++                                    : qtest_readb(qts, MS_UART + UART_RBR);
+++            if (got[n - 1] == BREAK) {
+++                g_assert_cmphex(qtest_readb(qts, MS_UART + UART_RBR), ==, 0);
+++            }
+++            idle = 0;
+++        } else {
+++            qtest_clock_step(qts, 1000 * 1000);
+++        }
+++    }
+++    /* The last break: the mouse moves, then the guest sets 1200 baud */
+++    while (!(qtest_readb(qts, MS_UART + UART_LSR) & LSR_BI)) {
+++        qtest_clock_step(qts, 1000 * 1000);
+++        g_assert_cmpint(++idle, <, 100);
+++    }
+++    got[n++] = BREAK;
+++    for (i = 0; i < n; i++) {
+++        g_assert_cmpint(got[i], ==, at_9600[i]);
+++    }
+++    move(qts, 5);
+++    uart_baud(qts, 1200);
+++    g_assert_cmphex(qtest_readb(qts, MS_UART + UART_RBR), ==, 0);
+++
+++    n = receive(qts, got, ARRAY_SIZE(got));
+++    g_assert_cmpint(n, ==, 5);
+++    g_assert_cmphex(got[0], ==, MS_START);
+++    g_assert_cmphex(got[1], ==, 5);
+++    g_assert_cmphex(got[2], ==, 0);
+++
+++    qtest_quit(qts);
+++}
+++
+++/*
+++ * A guest that resets its FIFO with characters of the mouse in it (Linux's
+++ * sunsu turns the FIFO on at its first change of rate) never reads them:
+++ * after 32 character times the mouse goes on, and from then on a break
+++ * comes when the guest has read what came before it, not 32 character
+++ * times later each.
+++ */
+++static void test_fifo_reset(void)
+++{
+++    QTestState *qts = start();
+++    int i, breaks = 0;
+++
+++    uart_baud(qts, 9600);
+++    qtest_writeb(qts, MS_UART + UART_FCR, FCR_FIFO_TRIG8);
+++    /* 0x87 0x02 0x00 0x00 0x00 at 9600 baud: 0x80 and six breaks */
+++    move(qts, 2);
+++    qtest_clock_step(qts, 100 * 1000);
+++    g_assert_cmphex(qtest_readb(qts, MS_UART + UART_LSR) & LSR_DR, ==,
+++                    LSR_DR);
+++    /* The guest resets the FIFO: the 0x80 is gone */
+++    qtest_writeb(qts, MS_UART + UART_FCR, FCR_FIFO_TRIG8 | 0x02);
+++    g_assert_cmphex(qtest_readb(qts, MS_UART + UART_LSR) & LSR_DR, ==, 0);
+++
+++    /* The first break comes after 32 character times, the rest at once */
+++    for (i = 0; i < 3000 && breaks < 6; i++) {
+++        uint8_t lsr = qtest_readb(qts, MS_UART + UART_LSR);
+++
+++        if (lsr & LSR_BI) {
+++            g_assert_cmphex(qtest_readb(qts, MS_UART + UART_RBR), ==, 0);
+++            breaks++;
+++        }
+++        qtest_clock_step(qts, 100 * 1000);
+++    }
+++    g_assert_cmpint(breaks, ==, 6);
+++    /* In 0.1 ms steps: 32 character times of 1.04 ms, then about 2 a break */
+++    g_assert_cmpint(i, <, 800);
+++
+++    qtest_quit(qts);
+++}
+++
 ++int main(int argc, char **argv)
 ++{
 ++    g_test_init(&argc, &argv, NULL);
 ++
 ++    qtest_add_func("/sun4u/sunmouse/rates", test_rates);
+++    qtest_add_func("/sun4u/sunmouse/linux", test_linux);
+++    qtest_add_func("/sun4u/sunmouse/break-then-packet",
+++                   test_break_then_packet);
+++    qtest_add_func("/sun4u/sunmouse/fifo-reset", test_fifo_reset);
 ++
 ++    return g_test_run();
 ++}
