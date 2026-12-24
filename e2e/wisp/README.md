@@ -397,7 +397,7 @@ fills and the FONT register); `fbtest` and `mandel fb` write rows with `write()`
 through the card's 24-bit view (dfb24). As an Ultra 10 with the card has, and as qemu-server sets
 it, the keyboard and mouse are the Sun ones on two su ports of the EBus
 (`-machine sun-keyboard=on`): `sunsu` registers them as serio ports, for `sunkbd` and `sermouse`
-(`Sun Type 5 keyboard`, `Sun Mouse`; only the mouse's direction is checked, as on the SS-5). Two
+(`Sun Type 5 keyboard`, `Sun Mouse`; only the mouse's direction is checked, as on the SS-5). Three
 fixes were needed:
 
 - `linux-patches/0002`: Linux's `ffb` sets no `smem_len`, so `write()` on `/dev/fb0` returned
@@ -412,6 +412,16 @@ fixes were needed:
   again. `framebuffer.py` first asks the card through qtest whether a byte written to dfb24
   reaches the pixel (`ffb_takes_bytes()`), and skips the `ffb` case with a line saying so when it
   doesn't: the published package before 0416, which the push runs of `wisp-boot.yml` use.
+- the card's FCode (`openbios/ffb/ffb.fth`) left its cursor's invert in the FBC's raster op, and
+  Linux's `ffb` writes ROP, FG and BG only when its cached copy changes, so fbcon drew every glyph
+  as a white cell. The boots above have the console on serial and draw over the screen, so they
+  never saw it: before them `framebuffer.py` boots the card once more with `console=tty0` ahead
+  of `console=ttyS0` (PID 1's shell stays on serial, the VT shell's on the screen) and checks the
+  VT shell's prompt in fbcon's bold green and blue (`check_fbcon()`, at least 16 pixels of each;
+  `sun4u-ffb-fbcon.ppm`). `wisp-boot.yml` tokenizes the FCode from the commit for it
+  (`WISP_FIRMWARE`: the image's firmware with that `QEMU,ffb.bin`). With the FCode before the fix
+  the check fails: `no shell prompt in fbcon's colours on the console (green 0, blue 0 pixels; 12%
+  of the screen white: text drawn as solid cells?)`.
 
 Tested (2026-12-23, pve-qemu with the series to `wsh/0397` and 0416-0417, and again with PR #800's
 FFB patches under them; the published openbios-sparc64 and `QEMU,ffb.bin`): every pixel of the

@@ -3,7 +3,7 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from framebuffer import check_ppm, input_device, mandel_image, mouse_events, sun_input
+from framebuffer import check_fbcon, check_ppm, input_device, mandel_image, mouse_events, sun_input
 
 
 class Mouse(unittest.TestCase):
@@ -89,3 +89,25 @@ class Mandelbrot(unittest.TestCase):
         check_ppm(ppm, 19, 7, rows)
         with self.assertRaisesRegex(ValueError, r"pixel \(18,6\)"):
             check_ppm(ppm[:-1] + bytes([ppm[-1] ^ 1]), 19, 7, rows)
+
+
+class Fbcon(unittest.TestCase):
+    """fbcon's text: the VT shell's prompt in bold green and blue, or cells of one colour."""
+
+    @staticmethod
+    def screen(green, blue, white=0):
+        pixels = (bytes((85, 255, 85)) * green + bytes((85, 85, 255)) * blue + b"\xff" * 3 * white)
+        return b"P6\n32 32\n255\n" + pixels + b"\x00" * (32 * 32 * 3 - len(pixels))
+
+    def test_prompt_in_its_colours(self):
+        self.assertEqual(check_fbcon(self.screen(20, 30)), {"green": 20, "blue": 30})
+
+    def test_solid_cells_or_no_prompt(self):
+        for image in (self.screen(0, 0, 512), self.screen(20, 3), self.screen(0, 30)):
+            with self.subTest(), self.assertRaisesRegex(ValueError, "no shell prompt"):
+                check_fbcon(image)
+
+    def test_not_a_screendump(self):
+        for image in (b"P5\n32 32\n255\n", self.screen(20, 30)[:-1]):
+            with self.subTest(), self.assertRaises(ValueError):
+                check_fbcon(image)

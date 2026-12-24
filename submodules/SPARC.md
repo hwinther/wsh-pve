@@ -330,9 +330,12 @@ maintains the patches.
 | `0425-hw-display-ffb-window-IDs-through-the-WID-plane-mask` | At standard resolution, XE 11 writes window IDs through the WID plane mask instead of the X plane mask, also through `sfb8`'s X lane, so a CDE frame that had been under an OpenGL window gets its own ID back. Test Xsun's two-pass repaint. | ours | not proposed yet (could go upstream with the FFB model) |
 | `0426-hw-audio-cs4231-ebus-play-a-buffer-loaded-after-an-u` | On the Ultra 5/10's ebus engines a playback buffer loaded after the codec had played everything it had (a TC answered late, no next buffer loaded) waited for the next audio callback, and its TC came when it had played from there. Solaris 10's mixer, which then loads one 5.7 ms buffer per TC, locked at one buffer per 10 ms callback: 57% of the time with an even 100 Hz chop until the stream ended. Such a buffer now plays from its load, as on the real engine (it fetches as soon as it gets an address, the codec in underrun plays what arrives), and its TC is due when it has played; it is read from memory at the next callback or at that TC, not in the register write (NetBSD fills a block after loading its address). A TC that is due is raised before a playback register write is applied. Trace `cs4231_ebus_resume`; nothing new migrated ("Late TC answers on sun4u's CS4231") | ours, on our cs4231-ebus (0331) | not in QEMU (changes our own device) |
 | `0427-tests-qtest-test-a-late-TC-answer-on-the-sun4u-CS423` | `sun4u-cs4231-test` case `late-tc`: after one TC answered 12 ms late, one 5 ms buffer loaded 1 ms after each TC must raise its TC 5 ms after its load (8 ms or more without 0424), the buffers are filled after their address is written and all of them, nothing older, is in the wav file (320 stale samples for a model that reads the buffer in the register write), and the stream ends with PUR. 7/7 pass; `late-tc` fails without 0424 | ours | not in QEMU |
-| `0430-hw-audio-cs4231-no-gap-when-the-next-buffer-is-taken` | A buffer loaded while the codec still played the one before restarted the codec's clock if the model took it after the codec got to it, and cs4231-ebus takes it in a QEMU timer (its TC timer) that the host runs late: every late timer left a gap that long, on every 5.7 ms buffer of Solaris 10's mixer. The codec now keeps its clock when it starts again while it still had samples to play, and makes up for up to 2 ms (`CS4231_LATE_NS`) of a late take; beyond that it goes on from now less 2 ms, so the next TC is still a buffer's time away (making up for all of a 5.6 ms stall raised two TCs in a row and Solaris went over to one buffer per TC for good). Applies to the APC on sun4m too. Trace `cs4231_play_late` ("Late QEMU timers on the CS4231") | ours, on our codec core (0322) | not in QEMU (our own device code) |
-| `0431-hw-audio-cs4231-ebus-a-late-TC-timer-does-not-delay-` | The engine keeps how late it raised the last playback TC; a buffer loaded after the codec ran dry plays from its load less that lateness (up to 2 ms, not before the codec ran dry): when the driver would have loaded it had the TC come on time. `cs4231_codec_play_resume()` takes the start. Trace `cs4231_ebus_resume` gets the lateness; not migrated | ours, on our cs4231-ebus (0331) | not in QEMU |
-| `0432-tests-qtest-test-late-TC-timers-on-the-sun4u-CS4231` | `sun4u-cs4231-test` case `late-timer`: TC timers run late by stopping the VM 1 ms before the TC with the virtual clock going on. 1 ms late with the next buffer loaded: the buffer after ends 10 ms after the first TC (11 ms without 0430); 6 ms late: the next TC at 24 ms, still due (at once without the 2 ms limit); 1 ms late after the codec ran dry: the next TC at 29 ms (30 ms without 0431); all six buffers in the wav file. 8/8 pass; `sun4m-cs4231-test` 30/30 | ours | not in QEMU |
+| `0428-tests-qtest-test-FONT-on-the-FFB-as-Linux-fbcon-draws-it` | `sun4u-ffb-test` case `font-linux`: Linux `ffb`'s register sequence (`ffb_switch_from_graph`, then `ffb_imageblit` with FG and BG in one 64-bit store, FONTW 8, a FONT word per line) draws an 8x8 glyph opaque; with an invert left in ROP the cell is the inverse of what was there. Passes with and without the FCode fix (`openbios/ffb/ffb.fth`), which is where fbcon's white cells came from | ours | not proposed yet |
+| `0429-hw-char-a-Sun-mouse-sends-at-1200-baud-whatever-the-` | The Sun mouse (sun4m's escc channel, sun4u's `chardev-sunmouse` on the 16550) gave its bytes as they were at any rate the guest's receiver was set to. Solaris's `ms` opens the mouse at 9600 baud and finds a 1200 baud mouse from the breaks a receiver at 9600, then 4800, gets; with no break it took the mouse for a 9600 baud one and threw away the first 48 packets after each open (each X server start): a few `mouse_move`s or a remote desktop's first moves never reached the pointer. The packet now goes through a model of the line: its bits at 1200 baud 8N1, sampled by a receiver at the guest's rate, data bits and parity (`sun_serial_rx()`): the same bytes at 1200, other characters and breaks at other rates. The escc raises a break (RR0 Break/Abort, then its NUL) when the guest has read what came before it; the chardev sends `CHR_EVENT_BREAK` a character time after them, once the 16550 has room. Solaris then finds 1200 in two packets and delivers from the 11th (sun4u) or 15th (SS-600MP) packet, not the 49th. Trace `escc_sunmouse_line`; nothing new migrated ("The Sun mouse's rate") | ours | not in QEMU; upstream's escc mouse has the same 48-packet loss (upstream candidate, not reported) |
+| `0430-tests-qtest-test-the-Sun-mouse-at-other-rates-than-1` | `sun4m-escc-test` sets the mouse's channel to 1200 baud (the cases before ran at the reset's rate) and its case `mouse-baud` reads one packet at 1200, 9600 and 4800 baud: as sent, then `80`, break, `80` and four breaks at 9600 (`f8` and so on at 4800), each break with RR0's Break/Abort and its NUL, and nothing left over back at 1200. New `sun4u-sunmouse-test`: the same on sun4u's 16550 (LSR BI with a NUL). 5/5 and 1/1 pass | ours | not in QEMU |
+| `0431-hw-audio-cs4231-no-gap-when-the-next-buffer-is-taken` | A buffer loaded while the codec still played the one before restarted the codec's clock if the model took it after the codec got to it, and cs4231-ebus takes it in a QEMU timer (its TC timer) that the host runs late: every late timer left a gap that long, on every 5.7 ms buffer of Solaris 10's mixer. The codec now keeps its clock when it starts again while it still had samples to play, and makes up for up to 2 ms (`CS4231_LATE_NS`) of a late take; beyond that it goes on from now less 2 ms, so the next TC is still a buffer's time away (making up for all of a 5.6 ms stall raised two TCs in a row and Solaris went over to one buffer per TC for good). Applies to the APC on sun4m too. Trace `cs4231_play_late` ("Late QEMU timers on the CS4231") | ours, on our codec core (0322) | not in QEMU (our own device code) |
+| `0432-hw-audio-cs4231-ebus-a-late-TC-timer-does-not-delay-` | The engine keeps how late it raised the last playback TC; a buffer loaded after the codec ran dry plays from its load less that lateness (up to 2 ms, not before the codec ran dry): when the driver would have loaded it had the TC come on time. `cs4231_codec_play_resume()` takes the start. Trace `cs4231_ebus_resume` gets the lateness; not migrated | ours, on our cs4231-ebus (0331) | not in QEMU |
+| `0433-tests-qtest-test-late-TC-timers-on-the-sun4u-CS4231` | `sun4u-cs4231-test` case `late-timer`: TC timers run late by stopping the VM 1 ms before the TC with the virtual clock going on. 1 ms late with the next buffer loaded: the buffer after ends 10 ms after the first TC (11 ms without 0431); 6 ms late: the next TC at 24 ms, still due (at once without the 2 ms limit); 1 ms late after the codec ran dry: the next TC at 29 ms (30 ms without 0432); all six buffers in the wav file. 8/8 pass; `sun4m-cs4231-test` 30/30 | ours | not in QEMU |
 
 The ESCC, cg3, SunOS idle, `%fsr` (0026) and CS4231 sound (0028-0029) patches are by Antoni Sawicki, from [LEMU](https://github.com/tenox7/lemu), a QEMU
 fork for vintage machines (GPLv2, like QEMU). LEMU states that its code won't be sent to QEMU, so we
@@ -644,7 +647,12 @@ from the font itself (the distance between two glyphs); and OpenBIOS's `fb8-inst
 screen itself, a byte a pixel through the frame buffer address the FCode gives it (`dfb8r`, the red
 channel only), which leaves it black, so the FCode clears it again with the FBC. `color!` and
 `color@` (2026-12-23) keep a colour map of 256 entries that nothing draws with: GRUB sets its 16
-text colours with `color!` and reported each as failed without it.
+text colours with `color!` and reported each as failed without it. Each drawing method saves the FBC
+registers it sets (PPC, FG, BG, FBC, ROP, PMASK, DRAWOP, FONTINC) and puts them back when it is done
+(2026-12-23): Linux's `ffb` writes ROP, FG and BG only when its cached value changes, and its early
+console still prints through this console after the driver set the card up, so fbcon drew every glyph
+with the console's last ROP, the cursor's invert (`0x8a`), and the text came out as white cells.
+`sun4u-ffb-test` case `font-linux` (`wsh/0428`) runs Linux's register sequence on the model.
 
 When QEMU updates `roms/openbios`, set `OPENBIOS_REF` to the new commit and check the patches.
 
@@ -797,7 +805,8 @@ colour-map delay with no display refresh (README) can't happen there (from the c
 from QEMU's monitor (`mouse_move`) reaches the guest (the ESCC trace shows each 5-byte packet read by
 the kernel), but the X pointer doesn't move, on cg3 and TCX, OpenBIOS and `ss5.bin` alike, and reading
 `/dev/mouse` with dtlogin stopped gets nothing; so it's not a framebuffer matter, and it is open (not
-tried with a VNC client in these tests). The owner reports that the mouse worked through Moonlight on
+tried with a VNC client in these tests). Cause found 2026-12-24: Solaris's `ms` threw away the first 48
+packets after each open ("The Sun mouse's rate", pve-qemu `wsh/0429`). The owner reports that the mouse worked through Moonlight on
 an SS-5 with a cg3 and Solaris 2.6 (2026-11-30, by hand; display reference, "A Solaris desktop on an
 SS-5"). Why the lab's test differs isn't known. The TCX hardware cursor is drawn where X put it (the
 screen centre); with no movement the X server never wrote the cursor position register.
@@ -3505,7 +3514,61 @@ earlier that the real engine's fetch would give; a driver answering within that 
 gap on the chip and with one of its latency here. The resumed state is not migrated (such a buffer
 starts at the next callback after a migration, as before 0426).
 
-### Late QEMU timers on the CS4231 (pve-qemu `wsh/0430`-`0432`, 2026-12-23)
+### The Sun mouse's rate (pve-qemu `wsh/0429`-`0430`, 2026-12-24)
+
+Found from the fix list: QEMU's monitor `mouse_move` did nothing on a sun4u Solaris 10 VM (OpenBIOS,
+`sun-keyboard=on`), and small moves were lost on the SS-600MP with Solaris 2.5.1. The TCX/cg3 note
+("reading `/dev/mouse` with dtlogin stopped gets nothing") and the lab's mouse wake
+(`lab.sun_mouse_wake`, e2e/sparc README, "The Sun mouse and Solaris") are the same thing.
+
+**Cause.** Solaris's `ms` STREAMS module (illumos `usr/src/uts/sun/io/ms.c`; 2.5.1 and 10 behave the
+same) supports mice at 1200, 4800 and 9600 baud. It opens the port at 9600 and, at each break, steps
+down (9600 to 4800, then to 1200 when at most 7 characters came since the last change); after a change
+it holds back `MS_HOLD_BAUD_STUP` packets (48 after the open, 24 at 4800, 8 at 1200) and throws them
+away as garbage once that many are in. A real Sun mouse sends at 1200, so a receiver at 9600 or 4800
+gets garbage and breaks from its first packet (a 1200 baud bit is 8 of the receiver's at 9600; a `00`
+byte is 72 bits of 0, a break). QEMU's mouse handed the guest the clean bytes at any rate: `ms` saw a
+9600 baud mouse, no break ever came, and the first 48 packets after each open of the mouse (each X
+server start) were lost. Each `mouse_move` is one packet (one per 127 counts), so a few moves, large or
+small, did nothing; a remote desktop's first swipe used them up. Upstream QEMU's escc mouse behaves the
+same (not reported).
+
+**The fix (0429).** `sun_serial_rx()` (chardev/sunkbd.c) models the line: the packet's bits at 1200
+baud 8N1, and a receiver at the guest's rate, data bits and parity that hunts for a start bit at 16
+times its rate and samples each bit in its middle; it returns the characters it assembles and a break
+where it sees only 0 and no stop bit. At 1200 8N1 that is the packet as sent. At 9600 `87 03 00 00 00`
+gives `80`, break, `80` and four breaks; at 4800 `f8`, break, `f8` and four breaks. The escc's mouse
+channel (which now gets the chip's clock, to know its rate from BRG, WR3 and WR4) queues the characters
+and raises a break (RR0's Break/Abort, then the NUL its end leaves) once the guest has read what came
+before it. The sun4u chardev learns the 16550's rate from `CHR_IOCTL_SERIAL_SET_PARAMS` and sends
+`CHR_EVENT_BREAK` a character time after the characters before it, once the UART has room (a 16550
+shows BI at once, not in order with its FIFO). A new packet waits until the last one is through, so
+motion adds up meanwhile.
+
+**Lab** (2026-12-24, lab runner, `-snapshot` on the stored disks; ttya shell, `cat /dev/mouse > file`
+with no X, then one 3-count packet every ~3 s and the file's size after each; and `sun-mouse.py`):
+
+| Guest | before (main) | after (0429) |
+| --- | --- | --- |
+| Solaris 2.5.1, SS-600MP, `ss600mp.bin` (3-byte samples) | first sample after packet 49 | rate 9600, 4800, 1200 in packets 1-2; first sample after packet 15 |
+| Solaris 10, sun4u `sun-keyboard=on`, OpenBIOS (VUID events) | first motion event after packet 49 | 16550 set to 9600, 4800, 1200; first motion after packet 11 |
+| Solaris 2.6 at dtlogin, SS-20 PROM, cg3 (`sun-mouse.py WAKE=0`, 8 rounds of 10 packets) | rounds 1-4 lost, round 5 moved 6 of 40 pixels | rounds 1-2 lost, 3-8 followed |
+
+On sun4u the search costs what ms.c predicts (1 + 1 + 8 packets). On sun4m 4 more, probably (not
+traced in the guest) because the model receives a packet whole at the rate it began at: the characters
+after `ms`'s rate change still come at the old rate and each one `ms` takes for garbage adds a packet to
+its hold (a real receiver switches in the middle of the packet; how many a real mouse loses depends on
+that timing). Under X the lost rounds also hold motion that added up
+while a packet with breaks was still on the line.
+
+**Not done, not tested.** Framing and parity errors are not flagged (no error bits from the mouse). The
+keyboard is unchanged (Solaris's `kb` sets 1200 and doesn't search). Other guests of the Sun mouse were
+not run: NetBSD, OpenBSD and Linux set 1200 themselves (OpenBSD and Linux also search on breaks); SunOS
+4, NeXTSTEP and Plan 9 not checked. A guest that never sets the mouse channel's rate now gets garbage,
+as on the real machine. The lab's wake (56 packets) is still needed, for about 10-14. The JDS session on
+the same VM with no window focused was not reproduced: JDS's window manager focuses on a click, so with
+the pointer stuck no window got focus; whether that is all of it is not known.
+### Late QEMU timers on the CS4231 (pve-qemu `wsh/0431`-`0433`, 2026-12-23)
 
 After 0426 the owner's Solaris 10 VM (D-Bus audio, streamed to a remote client) played Tidal Lock
 with `-n` at about 13,000 of its 16,000 samples a second, with no underrun in the driver, and small
@@ -3530,20 +3593,20 @@ CPU) gives both states more to lose; 81% is about 1.3 ms lost a buffer.
 **The fix.** On the chip the engine has fetched the next buffer before the codec gets to it, and the
 TC comes on time; the model's timers are an artefact of the host.
 
-- 0430: a codec that starts again while it still had samples to play keeps its clock: what it is
+- 0431: a codec that starts again while it still had samples to play keeps its clock: what it is
   given then follows on, however late it is taken, up to 2 ms (`CS4231_LATE_NS`). Beyond that it goes
   on from now less 2 ms. Making up for all of it was tried first: a 5.6 ms stall then raised two TCs
   in a row, and the mixer went over to one buffer for good (7 of 7 runs of that build, 94.6-95.5%).
-- 0431: a buffer loaded in answer to a TC raised late, after the codec ran dry, plays from its load
+- 0432: a buffer loaded in answer to a TC raised late, after the codec ran dry, plays from its load
   less that lateness (up to 2 ms), when the driver would have loaded it had the TC come on time.
-- 0432: qtest `late-timer` runs TC timers late by stopping the VM with the virtual clock going on.
+- 0433: qtest `late-timer` runs TC timers late by stopping the VM with the virtual clock going on.
 
 **Lab** (Solaris 10 under OpenBoot, FFB 1920x1200 with `hires-3d`, CDE, the #799 lab disk with
 `-snapshot`, Tidal Lock from `tidal-lock-src-4.iso` with `-w -s` and no restart; WAV backend unless
 said; played = buffer time over real time from the `cs4231_ebus_tc` trace with `-msg timestamp=on`;
 the main and fixed VMs ran side by side; half CPU = each container held at 50% of a core):
 
-| Run | main | 0430-0432 |
+| Run | main | 0431-0433 |
 | --- | --- | --- |
 | full CPU, two buffers | 97.5-98.8% (72.8-73.9 s for the 72 s) | 99.7-99.8% (72.2 s) |
 | full CPU, one buffer | 93.2-94.0% | 98.4% (went over after 71%) |
@@ -9849,9 +9912,11 @@ What runs on it under OpenBIOS (lab, 2026-12-20, `ffb-labbuild` QEMU with the se
 | OpenBSD 8.0 CD | `creator0`, `wsdisplay0 at creator0: console (std, sun emulation)` and the installer's `(I)nstall, (U)pgrade, (A)utoinstall or (S)hell?` on the card (screenshot); the case's OCR didn't match within 900 s: OpenBSD draws the text lines black on white over a black screen. Not run under OpenBoot on the card |
 | Debian 12 netinst CD | GRUB's menu on the card shows only part of its text (`Rescue mode`); its `color!` calls to the display fail (`call-method color! failed` on ttya: the FCode has no `color!`); Return boots, and Linux's `ffb` driver takes the console (its messages on the card, `haveged: command socket is listening at fd 3`), then the screen stays black: the installer's first screen didn't come within 900 s. Under OpenBoot on the card (`-vga ffb`, the same CD and scratch scenario) it ends on the same black screen, so it isn't OpenBIOS's |
 | OpenBoot 3.31 with the new FCode | `nb111-cd-obp-ffb` passed (54 s), `sol9-obp-ffb-x` passed (420 s); banner, logo and console as before |
+| OpenBSD 8.0 CD under OpenBoot 3.31 (2026-12-24) | `creator0 at mainbus0: Creator3D, model SUNW,501-4788, dac 10, 1152x900`, `wsdisplay0 at creator0: console (std, sun emulation)` and the installer's `(I)nstall, (U)pgrade, (A)utoinstall or (S)hell?` on the card, black on white over the whole screen as under OpenBoot's own console (scratch case, `sparc64-boot-cd.py` with `BIOS=ultra5-obp-3.31.bin`, `VGA=ffb`, `CONSOLE=fb`) |
+| The FCode that puts back the FBC state (2026-12-24, `openbios/ffb/ffb.fth`, below) | the same 8 cases with main's FCode and with the new one, the same QEMU: `nb111-cd-ffb-sparc64`, `sol9-openbios-ffb`, `sol9-openbios-ffb-x`, `nb111-cd-obp-ffb`, `nb111-cd-obp-ffb-max`, `sol9-obp-ffb-x` and OpenBSD 8.0's CD under OpenBIOS and OpenBoot all passed with both; their screendumps are the same pixel for pixel but for the clock (Solaris's log times, CDE's front panel clock) |
 | The OpenBIOS sun4u cases without the card (regression, the same build) | all passed: `nb111-cd-sparc64`, `nb93-cd-sparc64`, `ob80-cd-sparc64`, `deb12-cd-sparc64`, `nb111-cd-vga-sparc64`, `nb111-disk-sparc64`, `sol7`/`sol8`/`sol9`/`sol10`/`debian7`/`freebsd124-openbios`, `sol10-cd-sparc64`, `debian13-sun4u-boot`, and the Rage Pro's `nb111-cd-ati-sparc64` (0053) |
 
-Not done yet: OpenBSD's `creator` under OpenBoot, Solaris 10's packages, the e2e matrix case on
+Not done yet: Solaris 10's packages, the e2e matrix case on
 qemu-server, GRUB's text on the card (below). Sun OpenGL: the next section.
 
 **Linux's ffb on the Creator3D** (pve-qemu `wsh/0416`-`0417`, wisp, 2026-12-23). Linux's fbdev
