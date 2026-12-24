@@ -21,6 +21,13 @@ on:
         description: "Replace the assets of the browser-sparc release with this build"
         type: boolean
         default: false
+      tcg:
+        description: "TCG backend of the WebAssembly QEMUs: tci (the interpreter) or wasm (web/patches/wasm-tcg/)"
+        type: choice
+        options:
+          - tci
+          - wasm
+        default: tci
 
 permissions: {}
 
@@ -45,8 +52,10 @@ jobs:
         run: python3 -m unittest discover -s web/tests -v
 
       - name: Build
+        env:
+          TCG: ${{ inputs.tcg }}
         run: |
-          DOCKER_BUILDKIT=1 docker build -f web/Dockerfile --target dist -o type=local,dest=web/dist .
+          DOCKER_BUILDKIT=1 docker build -f web/Dockerfile --target dist --build-arg "TCG=$TCG" -o type=local,dest=web/dist .
           cat web/dist/versions.txt
           ls -l web/dist
 

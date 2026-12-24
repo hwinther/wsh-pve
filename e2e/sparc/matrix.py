@@ -185,7 +185,7 @@ MATRICES = {
           if disk],
 
         # The Sun mouse under X at dtlogin (sun-mouse.py): Solaris's ms module throws away the first 48
-        # packets after X opens the mouse; after lab.sun_mouse_wake (what the MCP mouse tool sends first)
+        # packets after X opens the mouse (about 10-14 since pve-qemu wsh/0440); after lab.sun_mouse_wake (what the MCP mouse tool sends first)
         # every move must reach the pointer
         *[(f"sol26-disk-{vga}-ss20prom-ss20-mouse", "sun-mouse.py", SOL26SS20PROM, None,
            {"VGA": vga, "RES": "", "MEM": "512", "ROUNDS": "8", **SS20PROM}) for vga in ("cg3", "cg6")],

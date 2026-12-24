@@ -1,0 +1,95 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Kohei Tokunaga <ktokunaga.mail@gmail.com>
+Date: Fri, 22 Aug 2025 17:33:17 +0900
+Subject: [PATCH] tcg/wasm64: Add add/sub/mul instructions
+
+The add, sub and mul operations are implemented using the corresponding
+instructions in Wasm. TCI instructions are also generated in the same way as
+the original TCI backend.
+
+Signed-off-by: Kohei Tokunaga <ktokunaga.mail@gmail.com>
+---
+ tcg/wasm64.c                | 12 ++++++++++++
+ tcg/wasm64/tcg-target.c.inc | 39 +++++++++++++++++++++++++++++++++++++
+ 2 files changed, 51 insertions(+)
+
+diff --git a/tcg/wasm64.c b/tcg/wasm64.c
+index 9f3b1344..ba8a89d9 100644
+--- a/tcg/wasm64.c
++++ b/tcg/wasm64.c
+@@ -59,6 +59,18 @@ static uintptr_t tcg_qemu_tb_exec_tci(CPUArchState *env, const void *v_tb_ptr)
+             tci_args_rrr(insn, &r0, &r1, &r2);
+             regs[r0] = regs[r1] ^ regs[r2];
+             break;
++        case INDEX_op_add:
++            tci_args_rrr(insn, &r0, &r1, &r2);
++            regs[r0] = regs[r1] + regs[r2];
++            break;
++        case INDEX_op_sub:
++            tci_args_rrr(insn, &r0, &r1, &r2);
++            regs[r0] = regs[r1] - regs[r2];
++            break;
++        case INDEX_op_mul:
++            tci_args_rrr(insn, &r0, &r1, &r2);
++            regs[r0] = regs[r1] * regs[r2];
++            break;
+         default:
+             g_assert_not_reached();
+         }
+diff --git a/tcg/wasm64/tcg-target.c.inc b/tcg/wasm64/tcg-target.c.inc
+index a1757b4d..d5cf324e 100644
+--- a/tcg/wasm64/tcg-target.c.inc
++++ b/tcg/wasm64/tcg-target.c.inc
+@@ -140,6 +140,9 @@ typedef enum {
+     OPC_GLOBAL_GET = 0x23,
+     OPC_GLOBAL_SET = 0x24,
+ 
++    OPC_I64_ADD = 0x7c,
++    OPC_I64_SUB = 0x7d,
++    OPC_I64_MUL = 0x7e,
+     OPC_I64_AND = 0x83,
+     OPC_I64_OR = 0x84,
+     OPC_I64_XOR = 0x85,
+@@ -265,6 +268,42 @@ static const TCGOutOpBinary outop_xor = {
+     .out_rrr = tgen_xor,
+ };
+ 
++static void tgen_add(TCGContext *s, TCGType type,
++                     TCGReg a0, TCGReg a1, TCGReg a2)
++{
++    tcg_out_op_rrr(s, INDEX_op_add, a0, a1, a2);
++    tcg_wasm_out_o1_i2(s, OPC_I64_ADD, a0, a1, a2);
++}
++
++static const TCGOutOpBinary outop_add = {
++    .base.static_constraint = C_O1_I2(r, r, r),
++    .out_rrr = tgen_add,
++};
++
++static void tgen_sub(TCGContext *s, TCGType type,
++                     TCGReg a0, TCGReg a1, TCGReg a2)
++{
++    tcg_out_op_rrr(s, INDEX_op_sub, a0, a1, a2);
++    tcg_wasm_out_o1_i2(s, OPC_I64_SUB, a0, a1, a2);
++}
++
++static const TCGOutOpSubtract outop_sub = {
++    .base.static_constraint = C_O1_I2(r, r, r),
++    .out_rrr = tgen_sub,
++};
++
++static void tgen_mul(TCGContext *s, TCGType type,
++                     TCGReg a0, TCGReg a1, TCGReg a2)
++{
++    tcg_out_op_rrr(s, INDEX_op_mul, a0, a1, a2);
++    tcg_wasm_out_o1_i2(s, OPC_I64_MUL, a0, a1, a2);
++}
++
++static const TCGOutOpBinary outop_mul = {
++    .base.static_constraint = C_O1_I2(r, r, r),
++    .out_rrr = tgen_mul,
++};
++
+ static void tcg_out_tb_start(TCGContext *s)
+ {
+     init_sub_buf();

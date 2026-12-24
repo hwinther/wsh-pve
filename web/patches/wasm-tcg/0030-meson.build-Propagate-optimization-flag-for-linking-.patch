@@ -1,0 +1,36 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Kohei Tokunaga <ktokunaga.mail@gmail.com>
+Date: Sat, 23 Aug 2025 13:09:25 +0900
+Subject: [PATCH] meson.build: Propagate optimization flag for linking on
+ Emscripten
+
+Emscripten uses the optimization flag at the link time to enable
+optimizations via Binaryen [1]. While meson.build currently recognizes the
+-Doptimization option, it does not propagate it to the linking. This commit
+updates meson.build to propagate the optimization flag to the linking when
+targeting WebAssembly.
+
+[1] https://emscripten.org/docs/optimizing/Optimizing-Code.html#how-emscripten-optimizes
+
+Signed-off-by: Kohei Tokunaga <ktokunaga.mail@gmail.com>
+---
+ meson.build | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/meson.build b/meson.build
+index 6d165735..491ca0b3 100644
+--- a/meson.build
++++ b/meson.build
+@@ -873,6 +873,12 @@ elif host_os == 'openbsd'
+     # Disable OpenBSD W^X if available
+     emulator_link_args = cc.get_supported_link_arguments('-Wl,-z,wxneeded')
+   endif
++elif host_os == 'emscripten'
++  # Emscripten uses the optimization flag also during the link time.
++  # https://emscripten.org/docs/optimizing/Optimizing-Code.html#how-emscripten-optimizes
++  if get_option('optimization') != 'plain'
++    emulator_link_args += ['-O' + get_option('optimization')]
++  endif
+ endif
+ 
+ ###############################################

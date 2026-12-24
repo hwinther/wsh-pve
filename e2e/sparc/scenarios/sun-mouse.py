@@ -2,9 +2,10 @@
 relative QMP input-send-event batches (what wsh-lab's MCP mouse tool and the D-Bus display send), each
 round checked on the screen: the pointer must travel about as far as it was moved.
 
-Solaris's ms module throws away the first 48 packets after X opens the mouse (lab.py SUN_MOUSE_WAKE):
+Solaris's ms module throws away the first packets after X opens the mouse (lab.py SUN_MOUSE_WAKE):
 with WAKE=1 the scenario sends lab.sun_mouse_wake's burst first, as the MCP mouse tool does, and every
-round must move the pointer; WAKE=0 shows the loss (the first ~5 rounds of 10 packets go nowhere).
+round must move the pointer; WAKE=0 shows the loss (the first 4 rounds of 10 packets go nowhere before
+pve-qemu wsh/0440, the first 2 since).
 
     lab.py run scenarios/sun-mouse.py --out /mnt/runs/mouse --var TEMPLATE=<installed 2.6 disk> \
         --var BIOS=ss20_v2.25_rom --var MACHINE=SS-20 --var CPU=TI-SuperSparc-50 [--var VGA=cg6]

@@ -1,0 +1,203 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Kohei Tokunaga <ktokunaga.mail@gmail.com>
+Date: Thu, 21 Aug 2025 13:59:25 +0900
+Subject: [PATCH] tcg/wasm64: Add shl/shr/sar instructions
+
+This commit implements the shl, shr and sar operations using Wasm
+instructions. Since the Wasm backend uses 64bit variables, right shifts on
+32bit values extract the lower 32bit of the operand before shifting. TCI
+instructions are also generated in the same way as the original TCI backend.
+
+Signed-off-by: Kohei Tokunaga <ktokunaga.mail@gmail.com>
+---
+ tcg/wasm64.c                | 31 +++++++++++++
+ tcg/wasm64/tcg-target.c.inc | 93 +++++++++++++++++++++++++++++++++++++
+ 2 files changed, 124 insertions(+)
+
+diff --git a/tcg/wasm64.c b/tcg/wasm64.c
+index ba8a89d9..b63b88e0 100644
+--- a/tcg/wasm64.c
++++ b/tcg/wasm64.c
+@@ -28,6 +28,15 @@ static void tci_args_rrr(uint32_t insn, TCGReg *r0, TCGReg *r1, TCGReg *r2)
+     *r2 = extract32(insn, 16, 4);
+ }
+ 
++static void tci_args_rrbb(uint32_t insn, TCGReg *r0, TCGReg *r1,
++                          uint8_t *i2, uint8_t *i3)
++{
++    *r0 = extract32(insn, 8, 4);
++    *r1 = extract32(insn, 12, 4);
++    *i2 = extract32(insn, 16, 6);
++    *i3 = extract32(insn, 22, 6);
++}
++
+ static uintptr_t tcg_qemu_tb_exec_tci(CPUArchState *env, const void *v_tb_ptr)
+ {
+     const uint32_t *tb_ptr = v_tb_ptr;
+@@ -42,6 +51,7 @@ static uintptr_t tcg_qemu_tb_exec_tci(CPUArchState *env, const void *v_tb_ptr)
+         uint32_t insn;
+         TCGOpcode opc;
+         TCGReg r0, r1, r2;
++        uint8_t pos, len;
+ 
+         insn = *tb_ptr++;
+         opc = extract32(insn, 0, 8);
+@@ -71,6 +81,27 @@ static uintptr_t tcg_qemu_tb_exec_tci(CPUArchState *env, const void *v_tb_ptr)
+             tci_args_rrr(insn, &r0, &r1, &r2);
+             regs[r0] = regs[r1] * regs[r2];
+             break;
++        case INDEX_op_extract:
++            tci_args_rrbb(insn, &r0, &r1, &pos, &len);
++            regs[r0] = extract64(regs[r1], pos, len);
++            break;
++        case INDEX_op_sextract:
++            tci_args_rrbb(insn, &r0, &r1, &pos, &len);
++            regs[r0] = sextract64(regs[r1], pos, len);
++            break;
++        case INDEX_op_shl:
++            tci_args_rrr(insn, &r0, &r1, &r2);
++            regs[r0] = regs[r1] << (regs[r2] % TCG_TARGET_REG_BITS);
++            break;
++        case INDEX_op_shr:
++            tci_args_rrr(insn, &r0, &r1, &r2);
++            regs[r0] = regs[r1] >> (regs[r2] % TCG_TARGET_REG_BITS);
++            break;
++        case INDEX_op_sar:
++            tci_args_rrr(insn, &r0, &r1, &r2);
++            regs[r0] = ((tcg_target_long)regs[r1]
++                        >> (regs[r2] % TCG_TARGET_REG_BITS));
++            break;
+         default:
+             g_assert_not_reached();
+         }
+diff --git a/tcg/wasm64/tcg-target.c.inc b/tcg/wasm64/tcg-target.c.inc
+index d5cf324e..3a2a7076 100644
+--- a/tcg/wasm64/tcg-target.c.inc
++++ b/tcg/wasm64/tcg-target.c.inc
+@@ -140,12 +140,21 @@ typedef enum {
+     OPC_GLOBAL_GET = 0x23,
+     OPC_GLOBAL_SET = 0x24,
+ 
++    OPC_I32_SHR_S = 0x75,
++    OPC_I32_SHR_U = 0x76,
++
+     OPC_I64_ADD = 0x7c,
+     OPC_I64_SUB = 0x7d,
+     OPC_I64_MUL = 0x7e,
+     OPC_I64_AND = 0x83,
+     OPC_I64_OR = 0x84,
+     OPC_I64_XOR = 0x85,
++    OPC_I64_SHL = 0x86,
++    OPC_I64_SHR_S = 0x87,
++    OPC_I64_SHR_U = 0x88,
++
++    OPC_I32_WRAP_I64 = 0xa7,
++    OPC_I64_EXTEND_I32_U = 0xad,
+ } WasmInsn;
+ 
+ #define BUF_SIZE 1024
+@@ -219,6 +228,27 @@ static void tcg_wasm_out_o1_i2(
+     tcg_wasm_out_op(s, opc);
+     tcg_wasm_out_op_idx(s, OPC_GLOBAL_SET, REG_IDX(ret));
+ }
++static void tcg_wasm_out_o1_i2_type(
++    TCGContext *s, TCGType type, WasmInsn opc32, WasmInsn opc64,
++    TCGReg ret, TCGReg arg1, TCGReg arg2)
++{
++    switch (type) {
++    case TCG_TYPE_I32:
++        tcg_wasm_out_op_idx(s, OPC_GLOBAL_GET, REG_IDX(arg1));
++        tcg_wasm_out_op(s, OPC_I32_WRAP_I64);
++        tcg_wasm_out_op_idx(s, OPC_GLOBAL_GET, REG_IDX(arg2));
++        tcg_wasm_out_op(s, OPC_I32_WRAP_I64);
++        tcg_wasm_out_op(s, opc32);
++        tcg_wasm_out_op(s, OPC_I64_EXTEND_I32_U);
++        tcg_wasm_out_op_idx(s, OPC_GLOBAL_SET, REG_IDX(ret));
++        break;
++    case TCG_TYPE_I64:
++        tcg_wasm_out_o1_i2(s, opc64, ret, arg1, arg2);
++        break;
++    default:
++        g_assert_not_reached();
++    }
++}
+ 
+ static void tcg_out_op_rrr(TCGContext *s, TCGOpcode op,
+                            TCGReg r0, TCGReg r1, TCGReg r2)
+@@ -232,6 +262,21 @@ static void tcg_out_op_rrr(TCGContext *s, TCGOpcode op,
+     tcg_out32(s, insn);
+ }
+ 
++static void tcg_out_op_rrbb(TCGContext *s, TCGOpcode op, TCGReg r0,
++                            TCGReg r1, uint8_t b2, uint8_t b3)
++{
++    tcg_insn_unit_tci insn = 0;
++
++    tcg_debug_assert(b2 == extract32(b2, 0, 6));
++    tcg_debug_assert(b3 == extract32(b3, 0, 6));
++    insn = deposit32(insn, 0, 8, op);
++    insn = deposit32(insn, 8, 4, r0);
++    insn = deposit32(insn, 12, 4, r1);
++    insn = deposit32(insn, 16, 6, b2);
++    insn = deposit32(insn, 22, 6, b3);
++    tcg_out32(s, insn);
++}
++
+ static void tgen_and(TCGContext *s, TCGType type,
+                      TCGReg a0, TCGReg a1, TCGReg a2)
+ {
+@@ -304,6 +349,54 @@ static const TCGOutOpBinary outop_mul = {
+     .out_rrr = tgen_mul,
+ };
+ 
++static void tgen_shl(TCGContext *s, TCGType type,
++                     TCGReg a0, TCGReg a1, TCGReg a2)
++{
++    tcg_out_op_rrr(s, INDEX_op_shl, a0, a1, a2);
++    tcg_wasm_out_o1_i2(s, OPC_I64_SHL, a0, a1, a2);
++}
++
++static const TCGOutOpBinary outop_shl = {
++    .base.static_constraint = C_O1_I2(r, r, r),
++    .out_rrr = tgen_shl,
++};
++
++static void tgen_shr(TCGContext *s, TCGType type,
++                     TCGReg a0, TCGReg a1, TCGReg a2)
++{
++    TCGReg orig_a1 = a1;
++    if (type < TCG_TYPE_REG) {
++        tcg_out_op_rrbb(s, INDEX_op_extract, TCG_REG_TMP, a1, 0, 32);
++        a1 = TCG_REG_TMP;
++    }
++    tcg_out_op_rrr(s, INDEX_op_shr, a0, a1, a2);
++    tcg_wasm_out_o1_i2_type(s, type, OPC_I32_SHR_U, OPC_I64_SHR_U,
++                            a0, orig_a1, a2);
++}
++
++static const TCGOutOpBinary outop_shr = {
++    .base.static_constraint = C_O1_I2(r, r, r),
++    .out_rrr = tgen_shr,
++};
++
++static void tgen_sar(TCGContext *s, TCGType type,
++                     TCGReg a0, TCGReg a1, TCGReg a2)
++{
++    TCGReg orig_a1 = a1;
++    if (type < TCG_TYPE_REG) {
++        tcg_out_op_rrbb(s, INDEX_op_sextract, TCG_REG_TMP, a1, 0, 32);
++        a1 = TCG_REG_TMP;
++    }
++    tcg_out_op_rrr(s, INDEX_op_sar, a0, a1, a2);
++    tcg_wasm_out_o1_i2_type(s, type, OPC_I32_SHR_S, OPC_I64_SHR_S,
++                            a0, orig_a1, a2);
++}
++
++static const TCGOutOpBinary outop_sar = {
++    .base.static_constraint = C_O1_I2(r, r, r),
++    .out_rrr = tgen_sar,
++};
++
+ static void tcg_out_tb_start(TCGContext *s)
+ {
+     init_sub_buf();

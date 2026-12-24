@@ -291,5 +291,24 @@ class PageCoversTable(unittest.TestCase):
             self.assertIn(element, html)
 
 
+class WasmTcgPatches(unittest.TestCase):
+    """web/patches/wasm-tcg/: the series file and the patches agree, and every patch is the author's"""
+
+    def test_series(self):
+        folder = os.path.join(ROOT, "web", "patches", "wasm-tcg")
+        series = [line for line in read("web", "patches", "wasm-tcg", "series").splitlines()
+                  if line and not line.startswith("#")]
+        files = sorted(f for f in os.listdir(folder) if f.endswith(".patch"))
+        self.assertEqual(series, files)
+        for name in series:
+            with self.subTest(patch=name):
+                text = read("web", "patches", "wasm-tcg", name)
+                self.assertIn("\nSigned-off-by: Kohei Tokunaga <ktokunaga.mail@gmail.com>\n", text)
+        # build-qemu.sh applies them only with TCG=wasm, and configures without the interpreter then
+        build = read("web", "scripts", "build-qemu.sh")
+        self.assertIn('"$WEB_PATCHES/wasm-tcg/series"', build)
+        self.assertIn("wasm) tcg_flags= ;;", build)
+
+
 if __name__ == "__main__":
     unittest.main()
