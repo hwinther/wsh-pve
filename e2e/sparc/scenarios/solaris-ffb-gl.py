@@ -22,7 +22,8 @@ The disk is changed (packages are added): give it a copy of install-sol9-sun4u.r
   DEMO_CANDLE run Candle/candle from the same OGLDemos directory as well  (0)
   DEMO_SECONDS  seconds glaze_notexture runs before the screenshot  (60)
   OIC_BUFFERS   expected OpenGL buffer path, hardware or software  (trace check skipped)
-  GLX_PROBES    space-separated stencil and/or gears, compiled in the guest  ("")
+  GLX_PROBES    space-separated stencil and/or gears, or demo for Tidal Lock with AUDIO=wav
+                in place of ogl_install_check, compiled in the guest  ("")
   CC_PKGS      DVD compiler and development packages to add if missing  ("")
 
 and those of solaris-ffb-x.py (PRODUCT, PKGS, CD_DEV, and X=cde to check CDE after the GL clients).
@@ -39,6 +40,7 @@ import subprocess
 import time
 from pathlib import Path
 
+import _ffb_demo
 from _sparc64 import login, power_off, shell
 
 ffbx = importlib.import_module("solaris-ffb-x")
@@ -196,7 +198,9 @@ def mount_demo_cd(m, v, probes):
     m.change_medium("drive-cd", cd)
     time.sleep(5)
     shell(m, "mkdir -p /demo")
-    ffbx.check(m, f"mount -F hsfs -o ro {v['CD_DEV']} /demo && echo demo-mounted",
+    # Solaris 10 can report "no such device" on the first open after a media change.
+    ffbx.check(m, f"for i in 1 2 3; do mount -F hsfs -o ro {v['CD_DEV']} /demo && "
+                  "echo demo-mounted && break; sleep 5; done",
                r"^demo-mounted$", "the demo CD")
 
 
@@ -288,6 +292,12 @@ def gears_probe(m):
 
 
 def run_probes(m, probes, cc):
+    if probes == ["demo"]:
+        shell(m, "devfsadm -i audiocs", 300)
+        ffbx.check(m, f"CC={cc} sh /demo/probes/demo/build.sh /tmp/tidal && echo compiled",
+                   r"^compiled$", "compile Tidal Lock", 600)
+        _ffb_demo.play(m)
+        return
     for probe in probes:
         ffbx.check(m, f"{cc} -O2 -I/usr/openwin/include -I/usr/openwin/share/include "
                    f"-L/usr/openwin/lib -o /tmp/{probe} /demo/probes/{probe}.c -lGL -lX11 -lm && echo compiled",
@@ -300,8 +310,11 @@ def run_probes(m, probes, cc):
 
 def run(m, v):
     probes = v["GLX_PROBES"].split()
-    if set(probes) - {"stencil", "gears"}:
-        raise ValueError("GLX_PROBES accepts stencil and gears")
+    if probes == ["demo"]:
+        if v.get("AUDIO") != "wav":
+            raise ValueError("GLX_PROBES=demo requires AUDIO=wav")
+    elif set(probes) - {"stencil", "gears"}:
+        raise ValueError("GLX_PROBES accepts stencil and gears, or demo alone")
     if v["DEMO_CANDLE"] == "1" and not v["DEMOS"]:
         raise ValueError("DEMO_CANDLE requires DEMOS")
     login(m, v, int(v["TIMEOUT"]))
@@ -309,8 +322,9 @@ def run(m, v):
     add_gl(m, v)
     ffbx.attach(m, v)
     ffbx.start_x(m, v)
-    install_check(m, v)
-    install_check_shot(m, v)
+    if probes != ["demo"]:
+        install_check(m, v)
+        install_check_shot(m, v)
     if v["DEMOS"] or probes:
         cc = probe_compiler(m, v) if probes else None
         mount_demo_cd(m, v, probes)
@@ -325,3 +339,5 @@ def run(m, v):
         ffbx.cde(m, v)
     shell(m, "pkill Xsun; sleep 5")
     power_off(m, v)
+    if probes == ["demo"]:
+        _ffb_demo.check_sound(m)
