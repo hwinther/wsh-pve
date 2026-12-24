@@ -7324,7 +7324,9 @@ Solaris 8 has no `gzip` and its Bourne `sh` no `$((...))`; its `dd bs=1` takes a
 short to compare, as do Debian 7's `awkrec` and `dd bs=1` (`mawk` is fast). Debian 7's boot varies
 by tens of seconds from run to run (a second set: 1.03-1.56x). Its fork and exec came out at
 0.99x and 0.98x in the two sets, inside their spread. The SS-20 gains through `wsh/0450`'s sparc32
-helpers (window overflow and underflow) and `wsh/0452`. The ALU loop, the page walk and the 256 KB loop on
+helpers (window overflow and underflow) and `wsh/0452`. On Tribblix m34 some process keeps the CPU busy after boot
+with and without the patches (QEMU at 100% while the shell is idle), so its 2 pairs are not in the
+table: the awk loop took 36 and 111 s without and 13 and 20 s with, boot 381 s and 348 s (medians). The ALU loop, the page walk and the 256 KB loop on
 NetBSD sun4u: 1.00-1.05x.
 
 Correctness: the sparc and sparc64 qtests pass (`sun4u-ffb-test` in a build with pixman; `qmp-test`
