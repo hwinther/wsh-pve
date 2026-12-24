@@ -242,16 +242,27 @@ async function checkFb(page, arch, rec, mode, entry) {
   await page.click("#capture");
   await page.waitForFunction(() => document.pointerLockElement?.id === "screen", null, { timeout: 10000 });
   await page.waitForTimeout(500);
-  await page.focus("#terminal textarea");
-  await page.keyboard.type("mousetest\r");
-  await page.waitForFunction(
-    ([b]) => /WISP-MOUSE dev=\S+ name=.*\r?\n|mousetest:/.test(window.browserSparc.output.slice(b)),
-    [from], { timeout: 120000, polling: 100 });
   // As DOM events: headless Chromium reports a locked pointer's movement wrongly for the mouse
   // Playwright drives (each press jumps by the pointer's position on the page).
   const send = (type, init) => page.evaluate(([t, o]) => {
     document.getElementById("screen").dispatchEvent(new MouseEvent(t, { bubbles: true, ...o }));
   }, [type, init]);
+  // A Sun mouse sends at 1200 baud, and Linux opens it at 4800 and finds its rate from the breaks
+  // a receiver at another rate gets: it loses the first packets, about 3 on the SS-5 and 9 on the
+  // Creator3D sun4u, as when one first moves a real Sun's mouse. Move it first, as
+  // e2e/wisp/framebuffer.py does (find_sun_mouse_rate()); always the same way, so that moves the
+  // mouse sums while a packet is on its way never cancel out to no packet.
+  if (mouseName === "Sun Mouse") {
+    for (let i = 0; i < 24; i++) {
+      await send("mousemove", { movementX: 2, movementY: 0 });
+      await page.waitForTimeout(100);
+    }
+  }
+  await page.focus("#terminal textarea");
+  await page.keyboard.type("mousetest\r");
+  await page.waitForFunction(
+    ([b]) => /WISP-MOUSE dev=\S+ name=.*\r?\n|mousetest:/.test(window.browserSparc.output.slice(b)),
+    [from], { timeout: 120000, polling: 100 });
   // Two moves, not more: the SS-5's kernel makes five events of each, mousetest prints a line for every
   // one, and at the SS-5's console speed (up to half a second a line on a CI runner) five moves
   // used up mousetest's 10 seconds before it got to the buttons.
