@@ -75,10 +75,37 @@ d# 8192 encode-int " linebytes" property
 : fg-color  ( -- color )  inverted? if  white  else  black  then  ;
 : bg-color  ( -- color )  inverted? if  black  else  white  then  ;
 
+\ What the console changes in the FBC, put back when it is done. A driver
+\ sets these once and keeps them in a cache of its own (Linux's ffb writes
+\ PPC, FBC, PMASK and FONTINC when it takes the card over and ROP, FG and
+\ BG only when its cached value changes), but the OS can still print
+\ through this console after that: Linux's early console does until fbcon
+\ starts. Linux then drew its text with the console's last raster op, the
+\ cursor's invert, and every glyph came out as a white cell.
+0 value saved-ppc
+0 value saved-fg
+0 value saved-bg
+0 value saved-fbc
+0 value saved-rop
+0 value saved-pmask
+0 value saved-drawop
+0 value saved-fontinc
+: fbc-save  ( -- )
+   200 fbc@ to saved-ppc   208 fbc@ to saved-fg   20c fbc@ to saved-bg
+   254 fbc@ to saved-fbc   258 fbc@ to saved-rop  290 fbc@ to saved-pmask
+   300 fbc@ to saved-drawop  31c fbc@ to saved-fontinc
+;
+: ffb-2d-done  ( -- )
+   saved-ppc 200 fbc!   saved-fg 208 fbc!   saved-bg 20c fbc!
+   saved-fbc 254 fbc!   saved-rop 258 fbc!  saved-pmask 290 fbc!
+   saved-drawop 300 fbc!  saved-fontinc 31c fbc!
+;
+
 \ The pixel processor set for 2D work: no clip, blend, pattern or depth
-\ cue, constant colour, the X byte (the window ID) left alone.
+\ cue, constant colour, the X byte (the window ID) left alone. Each
+\ drawing method ends with ffb-2d-done.
 : ffb-2d  ( -- )
-   fbc-idle
+   fbc-idle  fbc-save
    041a03 200 fbc!                 \ ppc: ace, dce, vce off, tbe opaque, cs const
    2000707f 254 fbc!               \ fbc: buffer A, x off, rgb on
    ffffffff 290 fbc!               \ pmask
@@ -130,11 +157,17 @@ d# 8192 encode-int " linebytes" property
    >font  char-height 0 do
       i glyph-lines < if  dup glyph-line  else  0  then  320 fbc!
       glyph-linebytes +
-   loop  drop
+   loop  drop  ffb-2d-done
 ;
-: ffb-toggle-cursor  ( -- )  ffb-2d  cursor-xy char-width char-height invert-rect  ;
-: ffb-erase-screen  ( -- )  ffb-2d  bg-color 0 0 screen-width screen-height fill-rect  ;
-: ffb-invert-screen  ( -- )  ffb-2d  0 0 screen-width screen-height invert-rect  ;
+: ffb-toggle-cursor  ( -- )
+   ffb-2d  cursor-xy char-width char-height invert-rect  ffb-2d-done
+;
+: ffb-erase-screen  ( -- )
+   ffb-2d  bg-color 0 0 screen-width screen-height fill-rect  ffb-2d-done
+;
+: ffb-invert-screen  ( -- )
+   ffb-2d  0 0 screen-width screen-height invert-rect  ffb-2d-done
+;
 : ffb-blink-screen  ( -- )  ffb-invert-screen ffb-invert-screen  ;
 : ffb-reset-screen  ( -- )  ;
 
@@ -145,7 +178,7 @@ d# 8192 encode-int " linebytes" property
       over r@ char-width * + over       ( x y x' y )
       #columns column# - r@ - char-width *  char-height  copy-rect
       bg-color cursor-xy r> char-width * char-height fill-rect
-   else  drop  then
+   else  drop  then  ffb-2d-done
 ;
 \ ( n -- ) n characters at the cursor go, the rest move left, blanks at the end
 : ffb-delete-characters  ( n -- )
@@ -154,7 +187,7 @@ d# 8192 encode-int " linebytes" property
       #columns column# - r@ - char-width *  char-height  copy-rect
       bg-color  #columns r@ - char-x  line# line-y
       r> char-width *  char-height  fill-rect
-   else  drop  then
+   else  drop  then  ffb-2d-done
 ;
 \ ( n -- ) lines from the cursor's move down by n, blank lines at the cursor
 : ffb-insert-lines  ( n -- )
@@ -162,7 +195,7 @@ d# 8192 encode-int " linebytes" property
       >r  window-left line# line-y  window-left line# r@ + line-y
       text-width  #lines line# - r@ - char-height *  copy-rect
       bg-color window-left line# line-y text-width r> char-height * fill-rect
-   else  drop  then
+   else  drop  then  ffb-2d-done
 ;
 \ ( n -- ) n lines at the cursor go, the rest move up, blank lines at the end
 : ffb-delete-lines  ( n -- )
@@ -171,7 +204,7 @@ d# 8192 encode-int " linebytes" property
       text-width  #lines line# - r@ - char-height *  copy-rect
       bg-color window-left #lines r@ - line-y text-width r> char-height *
       fill-rect
-   else  drop  then
+   else  drop  then  ffb-2d-done
 ;
 \ ( line# adr width height -- ) a one bit image, rows of width/8 bytes
 0 value logo-x
@@ -188,7 +221,7 @@ d# 8192 encode-int " linebytes" property
          4 0 do  8 lshift  over i + c@ or  loop  nip  320 fbc!
       20 +loop
       1+  swap logo-w 8 / + swap
-   loop  2drop
+   loop  2drop  ffb-2d-done
 ;
 
 \ ---- the colour map -------------------------------------------------------

@@ -397,19 +397,31 @@ fills and the FONT register); `fbtest` and `mandel fb` write rows with `write()`
 through the card's 24-bit view (dfb24). As an Ultra 10 with the card has, and as qemu-server sets
 it, the keyboard and mouse are the Sun ones on two su ports of the EBus
 (`-machine sun-keyboard=on`): `sunsu` registers them as serio ports, for `sunkbd` and `sermouse`
-(`Sun Type 5 keyboard`, `Sun Mouse`; only the mouse's direction is checked, as on the SS-5). Two
+(`Sun Type 5 keyboard`, `Sun Mouse`; only the mouse's direction is checked, as on the SS-5). Three
 fixes were needed:
 
 - `linux-patches/0002`: Linux's `ffb` sets no `smem_len`, so `write()` on `/dev/fb0` returned
   `-EFBIG` (`fbtest` printed `drawn=0`). The patch gives the size of a screen at the card's line
-  length and the 24-bit view's address. The driver's `mmap()` is its own and unchanged: offset 0
-  is its 8-bit view of the red channel, so fbDOOM, which maps `/dev/fb0`, stays on the standard
-  VGA (`wisp-fb.yml` passes `--display std` on sun4u).
+  length and the 24-bit view's address. The driver's `mmap()` is its own and unchanged, as on a
+  real card: offset 0 is its 8-bit view of the red channel, and the 24-bit view is at
+  `FFB_DFB24_VOFF` (0x05004000), where X servers map it. fbDOOM, which uses `write()` on other
+  framebuffers, maps that view on this card (`doom/patches/08`; "On the Creator3D" under the
+  timedemo).
 - pve-qemu `wsh/0416`: `fb_io_write()` stores a byte at a time (`sbus_memcpy_toio()`), and the
   model's dfb24 took whole words only: the first `write()` hung on a bus error taken again and
   again. `framebuffer.py` first asks the card through qtest whether a byte written to dfb24
   reaches the pixel (`ffb_takes_bytes()`), and skips the `ffb` case with a line saying so when it
   doesn't: the published package before 0416, which the push runs of `wisp-boot.yml` use.
+- the card's FCode (`openbios/ffb/ffb.fth`) left its cursor's invert in the FBC's raster op, and
+  Linux's `ffb` writes ROP, FG and BG only when its cached copy changes, so fbcon drew every glyph
+  as a white cell. The boots above have the console on serial and draw over the screen, so they
+  never saw it: before them `framebuffer.py` boots the card once more with `console=tty0` ahead
+  of `console=ttyS0` (PID 1's shell stays on serial, the VT shell's on the screen) and checks the
+  VT shell's prompt in fbcon's bold green and blue (`check_fbcon()`, at least 16 pixels of each;
+  `sun4u-ffb-fbcon.ppm`). `wisp-boot.yml` tokenizes the FCode from the commit for it
+  (`WISP_FIRMWARE`: the image's firmware with that `QEMU,ffb.bin`). With the FCode before the fix
+  the check fails: `no shell prompt in fbcon's colours on the console (green 0, blue 0 pixels; 12%
+  of the screen white: text drawn as solid cells?)`.
 
 Tested (2026-12-23, pve-qemu with the series to `wsh/0397` and 0416-0417, and again with PR #800's
 FFB patches under them; the published openbios-sparc64 and `QEMU,ffb.bin`): every pixel of the
@@ -615,7 +627,7 @@ centered integer-scaled pixels and game colours in a QMP capture during playback
 successful child exit on serial and QEMU's exit. `--fps` adds `-fps` to the response file (the FPS
 overlay and its serial lines, see "Play DOOM"); the count stays 7,117. A matching count
 checks playback length across byte orders. `doom.py --scale` sets fbDOOM's `-scaling`: 1 by default and in CI (the timedemo's gametics don't depend on it, and 1x keeps the run short under TCG), 0 for the largest integer factor that fits, as when playing (3x on cg3/TCX, 4x on bochs). Wisp boot CI runs the complete demo on pc, virt and
-SS-5 cg3 on relevant PRs, with sound effects enabled on pc and virt. It caches
+SS-5 cg3 on relevant PRs, with sound effects enabled on pc and virt, and on sun4u's Creator3D ("On the Creator3D" below). It caches
 both verified archives (saved by main only, restored by pull requests: `e2e/README.md`, "Downloaded
 media in the Actions cache") and writes serial logs, PPMs, WAV captures and timing report under `RUNNER_TEMP`.
 
@@ -694,6 +706,39 @@ Docker host, each line one boot; every Phase 2 boot reported 2,664 gametics and 
 and quit with Backspace on pc (4x, from the games disk) and SS-5 cg3 (3x, from the games disk, and
 with `--fps` from a disk built by `doom.py`: `fbdoom: fps 70` at the title, the overlay toggled
 off and on).
+
+### On the Creator3D
+
+`doom.py --arch sparc64 --display ffb` runs the timedemo on sun4u's Creator3D (`-vga ffb`, the Sun
+keyboard). Linux's `ffb` maps its 8-bit view of the red channel at `mmap()` offset 0, and its
+`write()`, which fbDOOM uses elsewhere, goes to the 24-bit view one byte at a time
+(`sbus_memcpy_toio()`, pve-qemu `wsh/0416`). So fbDOOM, when `FBIOGET_FSCREENINFO` reports
+`FB_ACCEL_SUN_CREATOR`, maps the 24-bit view (dfb24) at the driver's `FFB_DFB24_VOFF`, as X servers
+do, and stores whole 32-bit pixels, only those that changed since the last frame
+(`doom/patches/08`; serial shows `I_InitGraphics: Creator 3D: drawing through the 24-bit view
+(dfb24)`). Stores of whole words need nothing newer than the Creator3D model itself, so the mapped
+view also works with a QEMU before 0416. Linux's driver is unchanged, as on a real card.
+`wisp-boot.yml` runs it at 1x on pull requests, and `wisp-fb.yml` runs both sun4u displays.
+
+Measured 2026-12-23 with Linux 7.3 (`linux-patches/0001`-`0002`) and QEMU 11.1.3 with the `wsh/`
+series to 0417 under TCG at 1x, on a 14-vCPU Docker host. "Idle" runs ran one at a time with
+nothing else on the host (load average under 1); "busy" ones ran with builds on the host (load
+8-20), and the two "side by side" ones at the same time. Every finished run reported 7,117 gametics and passed the screendump check:
+
+| Display | fbDOOM draws with | Host | Realtics | FPS | Wall (s) |
+| --- | --- | --- | ---: | ---: | ---: |
+| sun4u std | `write()` | idle | 2548 | 97.76 | 78.44 |
+| sun4u ffb | the mapped dfb24 (patch 08) | idle | 3995 | 62.35 | 119.55 |
+| sun4u ffb | the mapped dfb24, QEMU without 0416 | not recorded | 3965 | 62.82 | 119.14 |
+| sun4u std | `write()` | busy, side by side | 8226 | 30.28 | 242.66 |
+| sun4u ffb | the mapped dfb24 | busy, side by side | 8958 | 27.81 | 263.36 |
+| sun4u ffb | `write()` (without patch 08) | idle | | | over 1800, stopped by `--timeout` |
+| sun4u ffb, 3x (960x600), `-fps` | the mapped dfb24 | busy | 30643 | 8.13 | 882.99 |
+
+Each pixel stored through the card's view is an MMIO access in QEMU, where the standard VGA's
+`write()` copies into RAM: on an idle host the Creator3D plays at about two thirds of the standard
+VGA's rate at 1x, and `write()` there costs one access per byte of every line, padding included
+(8,192 bytes a line).
 
 ## Play DOOM
 

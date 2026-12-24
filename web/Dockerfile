@@ -52,11 +52,16 @@ FROM toolchain AS deps
 COPY web/scripts/build-deps.sh /usr/local/bin/
 RUN build-deps.sh /work/deps && rm -rf /work/deps
 
+# TCG: the WebAssembly build's TCG backend, tci (the interpreter) or wasm (web/patches/wasm-tcg/,
+# the WebAssembly-emitting backend; the files keep their names, so a build is one or the other);
+# JOBS: ninja's parallel jobs (default: every processor).
 FROM deps AS qemu
+ARG TCG=tci
+ARG JOBS
 COPY web/scripts/build-qemu.sh /usr/local/bin/
 COPY submodules/pve-qemu.patch /src/pve-qemu.patch
 COPY web/patches/ /src/web-patches/
-RUN build-qemu.sh /work/qemu /src/pve-qemu.patch /out /native && rm -rf /work/qemu
+RUN TCG=$TCG JOBS=${JOBS:-$(nproc)} build-qemu.sh /work/qemu /src/pve-qemu.patch /out /native && rm -rf /work/qemu
 
 # wisp's kernels with its interactive shell (e2e/wisp) for the four machines, as e2e/wisp/Dockerfile
 # builds them: tier 1 for the serial shell, and kernel-fb (TIER_FB=1, without tier 2's own image)
@@ -99,8 +104,9 @@ RUN mkdir -p /inputs /games /tmp/src/fbdoom-source && python3 /wisp/doom/fetch.p
 # The firmware from the published pve-qemu-kvm (the project's own patched build, the files a PVE VM
 # uses): OpenBIOS for sparc32 and sparc64, SeaBIOS and the option ROMs QEMU's PC loads with -kernel
 # (linuxboot_dma.bin) and always (kvmvapic.bin); the Arm virt machine boots its kernel directly. The
-# displays have a ROM each: the cg3's FCode (QEMU,cgthree.bin, without the comma here because release
-# assets can't have one) and the std VGA's BIOS, without which QEMU doesn't start. And xterm.js from
+# displays have a ROM each: the cg3's and the Creator3D's FCode (QEMU,cgthree.bin and QEMU,ffb.bin,
+# without the comma here because release assets can't have one; OpenBIOS runs the Creator3D's since
+# its patch 0054) and the std VGA's BIOS, without which QEMU doesn't start. And xterm.js from
 # Debian's libjs-xterm. Unpacked from the .debs without installing them.
 FROM ${DEBIAN} AS files
 ARG SID_SNAPSHOT
@@ -120,6 +126,7 @@ RUN apt-get update && apt-get install --no-install-recommends --assume-yes gnupg
     && for f in openbios-sparc32 openbios-sparc64 bios-256k.bin linuxboot_dma.bin kvmvapic.bin \
         vgabios-stdvga.bin; do cp "/tmp/root/usr/share/kvm/$f" /files/; done \
     && cp /tmp/root/usr/share/kvm/QEMU,cgthree.bin /files/qemu-cgthree.bin \
+    && cp /tmp/root/usr/share/kvm/QEMU,ffb.bin /files/qemu-ffb.bin \
     && cp /tmp/root/usr/share/javascript/xterm/xterm/lib/xterm.js \
         /tmp/root/usr/share/javascript/xterm/xterm/css/xterm.css /files/ \
     && for d in ./*.deb; do dpkg-deb -W --showformat='${Package} ${Version}\n' "$d"; done > /files/versions-files.txt
@@ -149,7 +156,7 @@ COPY --from=snapshot /snap/ /bundle/
 COPY --from=games /games/wisp-games.squashfs /games/fbdoom-source.tar.gz /bundle/
 COPY --from=games /games/versions-games.txt /tmp/
 RUN cd /tmp/files && cp openbios-sparc32 openbios-sparc64 bios-256k.bin linuxboot_dma.bin kvmvapic.bin \
-        vgabios-stdvga.bin qemu-cgthree.bin xterm.js xterm.css /bundle/ \
+        vgabios-stdvga.bin qemu-cgthree.bin qemu-ffb.bin xterm.js xterm.css /bundle/ \
     && cat /tmp/kernels-versions.txt versions-files.txt /tmp/versions-games.txt >> /bundle/versions.txt \
     && cd /bundle && sha256sum qemu-system-* openbios-* *.bin wisp-* xterm.* fbdoom-* > SHA256SUMS \
     && ls -l /bundle && cat /bundle/versions.txt

@@ -1,0 +1,84 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Kohei Tokunaga <ktokunaga.mail@gmail.com>
+Date: Thu, 21 Aug 2025 16:59:09 +0900
+Subject: [PATCH] tcg/wasm64: Add mov/movi instructions
+
+Theese operations are implemented using the corresponding instructions in
+Wasm. TCI instructions are also generated in the same way as the original
+TCI backend.
+
+Signed-off-by: Kohei Tokunaga <ktokunaga.mail@gmail.com>
+---
+ tcg/wasm64.c                |  4 ++++
+ tcg/wasm64/tcg-target.c.inc | 36 ++++++++++++++++++++++++++++++++++++
+ 2 files changed, 40 insertions(+)
+
+diff --git a/tcg/wasm64.c b/tcg/wasm64.c
+index fa7413fc..2c8a7b81 100644
+--- a/tcg/wasm64.c
++++ b/tcg/wasm64.c
+@@ -260,6 +260,10 @@ static uintptr_t tcg_qemu_tb_exec_tci(CPUArchState *env, const void *v_tb_ptr)
+             tmp32 = tci_compare32(regs[r1], regs[r2], condition);
+             regs[r0] = regs[tmp32 ? r3 : r4];
+             break;
++        case INDEX_op_mov:
++            tci_args_rr(insn, &r0, &r1);
++            regs[r0] = regs[r1];
++            break;
+         case INDEX_op_tci_movi:
+             tci_args_ri(insn, &r0, &t1);
+             regs[r0] = t1;
+diff --git a/tcg/wasm64/tcg-target.c.inc b/tcg/wasm64/tcg-target.c.inc
+index 6b6d6402..f308cc68 100644
+--- a/tcg/wasm64/tcg-target.c.inc
++++ b/tcg/wasm64/tcg-target.c.inc
+@@ -501,6 +501,28 @@ static void tcg_wasm_out_st(
+     tcg_wasm_out_op_ldst(s, opc, 0, offset);
+ }
+ 
++static void tcg_wasm_out_mov(TCGContext *s, TCGReg ret, TCGReg arg)
++{
++    tcg_wasm_out_op_idx(s, OPC_GLOBAL_GET, REG_IDX(arg));
++    tcg_wasm_out_op_idx(s, OPC_GLOBAL_SET, REG_IDX(ret));
++}
++
++static void tcg_wasm_out_movi(TCGContext *s, TCGType type,
++                              TCGReg ret, tcg_target_long arg)
++{
++   switch (type) {
++   case TCG_TYPE_I32:
++       tcg_wasm_out_op_const(s, OPC_I64_CONST, (int32_t)arg);
++       break;
++   case TCG_TYPE_I64:
++       tcg_wasm_out_op_const(s, OPC_I64_CONST, arg);
++       break;
++   default:
++       g_assert_not_reached();
++   }
++   tcg_wasm_out_op_idx(s, OPC_GLOBAL_SET, REG_IDX(ret));
++}
++
+ static void tcg_out_op_ri(TCGContext *s, TCGOpcode op, TCGReg r0, int32_t i1)
+ {
+     tcg_insn_unit_tci insn = 0;
+@@ -798,6 +820,20 @@ static void tcg_tci_out_movi(TCGContext *s, TCGType type,
+     }
+ }
+ 
++static bool tcg_out_mov(TCGContext *s, TCGType type, TCGReg ret, TCGReg arg)
++{
++    tcg_out_op_rr(s, INDEX_op_mov, ret, arg);
++    tcg_wasm_out_mov(s, ret, arg);
++    return true;
++}
++
++static void tcg_out_movi(TCGContext *s, TCGType type,
++                         TCGReg ret, tcg_target_long arg)
++{
++    tcg_tci_out_movi(s, type, ret, arg);
++    tcg_wasm_out_movi(s, type, ret, arg);
++}
++
+ static void stack_bounds_check(TCGReg base, intptr_t offset)
+ {
+     if (base == TCG_REG_CALL_STACK) {

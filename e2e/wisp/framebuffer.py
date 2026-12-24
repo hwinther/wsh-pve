@@ -2,6 +2,7 @@
 """Verify framebuffer images, keyboard input and mouse input through serial and QMP."""
 import argparse
 import asyncio
+from collections import Counter
 import json
 import os
 from pathlib import Path
@@ -25,9 +26,21 @@ INPUT_DEVICES = {"sparc32": ("Sun Type 5 keyboard", "Sun Mouse"),
                  "x86_64": ("AT Translated Set 2 keyboard", "ImExPS/2 Generic Explorer Mouse"),
                  "aarch64": ("QEMU Virtio Keyboard", "QEMU Virtio Mouse"),
                  ("sparc64", "ffb"): ("Sun Type 5 keyboard", "Sun Mouse")}
+# Packets a Sun mouse sends before mousetest, for Linux to find its rate (find_sun_mouse_rate())
+SUN_MOUSE_SEARCH_PACKETS = 24
 RGB = [bytes(255 if index & bit else 0 for bit in (4, 2, 1)) for index in range(8)]
 MODE = re.compile(rb"WISP-FB v=1 dev=/dev/fb0 xres=(\d+) yres=(\d+) bpp=(8|16|32) "
                   rb"visual=(\d+) line=(\d+) drawn=1\r?\n")
+# Displays whose firmware draws a console of its own with the card's engine, which Linux's driver
+# then draws with too: the Creator3D's FCode (openbios/ffb) draws with the FBC, and Linux's ffb
+# writes the raster op and colours only when its cached copy changes. If the firmware leaves the
+# FBC set otherwise, fbcon's text comes out as cells of one colour. check_fbcon() boots these with
+# fbcon on the screen (console=tty0) and looks at the text.
+FBCON_DISPLAYS = {("sparc64", "ffb")}
+# The VT shell's prompt (init.c) in fbcon's colours: "wisp" bold green, the architecture bold blue
+# (the VT palette's 10 and 12), and the fewest pixels of each that count as drawn text
+FBCON_COLOURS = {"green": (85, 255, 85), "blue": (85, 85, 255)}
+FBCON_MIN_PIXELS = 16
 
 
 def display_args(display, arch=None):
@@ -113,6 +126,26 @@ def check_ppm(data, width, height, rows=None):
                              f"expected {tuple(expected[3*x:3*x+3])}")
 
 
+def check_fbcon(data):
+    """The VT shell's prompt as fbcon draws it: its green and blue on the screen, not cells of one
+    colour. Returns the pixel count of each prompt colour."""
+    header = re.match(rb"P6\s+(\d+)\s+(\d+)\s+255\n", data)
+    if not header:
+        raise ValueError("expected a P6 screendump")
+    width, height = map(int, header.groups())
+    pixels = data[header.end():]
+    if len(pixels) != width * height * 3:
+        raise ValueError("invalid raster length")
+    counts = Counter(zip(pixels[0::3], pixels[1::3], pixels[2::3]))
+    found = {name: counts[colour] for name, colour in FBCON_COLOURS.items()}
+    if min(found.values()) < FBCON_MIN_PIXELS:
+        white = counts[(255, 255, 255)] * 100 // (width * height)
+        raise ValueError("no shell prompt in fbcon's colours on the console (" +
+                         ", ".join(f"{name} {n}" for name, n in found.items()) +
+                         f" pixels; {white}% of the screen white: text drawn as solid cells?)")
+    return found
+
+
 async def qmp(reader, writer, command, **arguments):
     writer.write(json.dumps({"execute": command, "arguments": arguments}).encode() + b"\n")
     await writer.drain()
@@ -174,7 +207,23 @@ def mouse_events(answer, exact=None):
     return events
 
 
+async def find_sun_mouse_rate(reader, writer):
+    """Move a Sun mouse until Linux has its rate. A Sun mouse sends at 1200 baud;
+    Linux opens it at 4800 and finds 1200 from what a receiver at another rate makes of the packets:
+    a break makes it try the next rate, 9600, 1200, but not within 8 characters of the last try, and
+    after a try it takes nothing until a 0x87, the first byte of a packet with no button down
+    (suncore_mouse_baud_detection()). The first packets are lost, as when one first moves the mouse
+    of a real Sun: about 3 on the ESCC and 9 on the su port (sun4u-sunmouse-test), here 24. Always the
+    same way: the moves the mouse adds up while a packet is on its way must not cancel out to none."""
+    for _ in range(SUN_MOUSE_SEARCH_PACKETS):
+        await qmp(reader, writer, "input-send-event", events=[
+            {"type": "rel", "data": {"axis": "x", "value": 2}}])
+        await asyncio.sleep(0.06)
+
+
 async def check_mouse(proc, arch, display, reader, writer, until, prompt):
+    if sun_input(arch, display):
+        await find_sun_mouse_rate(reader, writer)
     proc.stdin.write(b"mousetest\n")
     while True:
         line = await until(b"\n")
@@ -261,20 +310,60 @@ async def exercise(proc, arch, display, monitor, ppm, log):
         raise RuntimeError(f"{arch}/{display}: QEMU exited with {proc.returncode}")
 
 
-async def boot(arch, display, dest, timeout):
+async def exercise_fbcon(proc, arch, display, monitor, ppm, log):
+    """fbcon's text on the screen: the VT shell's prompt in its colours (check_fbcon)."""
+    prompt = b"\x1b[0m> "
+    try:
+        log.write(await proc.stdout.readuntil(prompt))
+    except asyncio.IncompleteReadError as exc:
+        log.write(exc.partial)
+        raise RuntimeError(f"QEMU exited before {prompt!r}; see {log.name}") from exc
+    reader, writer = await asyncio.open_unix_connection(monitor)
+    try:
+        if "QMP" not in json.loads(await reader.readline()):
+            raise RuntimeError("missing QMP greeting")
+        await qmp(reader, writer, "qmp_capabilities")
+        # PID 1 waits for the VT shell's first prompt (up to 5 s) before it prints its own
+        for attempt in range(20):
+            await qmp(reader, writer, "screendump", filename=str(ppm))
+            try:
+                found = check_fbcon(ppm.read_bytes())
+                break
+            except ValueError:
+                if attempt == 19:
+                    raise
+                await asyncio.sleep(0.5)
+        print(f"{ppm.name}: fbcon's prompt in its colours (" +
+              ", ".join(f"{name} {n}" for name, n in found.items()) + " pixels)", flush=True)
+    finally:
+        writer.close()
+        await writer.wait_closed()
+    proc.stdin.write(b"poweroff\n")
+    log.write(await proc.stdout.read())
+    if await proc.wait():
+        raise RuntimeError(f"{arch}/{display}: QEMU exited with {proc.returncode}")
+
+
+async def boot(arch, display, dest, timeout, fbcon=False):
+    """One boot of the framebuffer kernel: fbtest, mandel fb, keyboard and mouse, or with fbcon,
+    fbcon's text with console=tty0 (before console=ttyS0, which stays /dev/console: PID 1's shell
+    on serial, the VT shell's on the screen)."""
     machine = run.ARCHES[arch][1][1]
-    stem = dest / f"{machine}-{display}"
+    stem = dest / f"{machine}-{display}{'-fbcon' if fbcon else ''}"
     with tempfile.TemporaryDirectory() as tmp, stem.with_suffix(".log").open("wb") as log:
         monitor = Path(tmp) / "qmp"
         extra = [*display_args(display, arch), "-qmp", f"unix:{monitor},server=on,wait=off"]
         cmd = run.qemu_command(arch, kernel=str(Path(run.HERE) / "out" / arch / "kernel-fb"),
                                firmware=os.getenv("WISP_FIRMWARE"), interactive=True, extra=extra)
+        if fbcon:
+            at = cmd.index("-append") + 1
+            cmd[at] = "console=tty0 " + cmd[at]
         proc = await asyncio.create_subprocess_exec(*cmd, stdin=asyncio.subprocess.PIPE,
                                                     stdout=asyncio.subprocess.PIPE,
                                                     stderr=asyncio.subprocess.STDOUT)
         try:
-            await asyncio.wait_for(exercise(proc, arch, display, monitor,
-                                            stem.with_suffix(".ppm"), log), timeout)
+            await asyncio.wait_for((exercise_fbcon if fbcon else exercise)(
+                proc, arch, display, monitor, stem.with_suffix(".ppm"), log), timeout)
         finally:
             if proc.returncode is None:
                 proc.kill()
@@ -295,6 +384,12 @@ def main():
         for display in DISPLAYS[arch]:
             if args.display and display not in args.display:
                 continue
+            if (arch, display) in FBCON_DISPLAYS:
+                try:
+                    asyncio.run(boot(arch, display, args.output.resolve(), args.timeout, fbcon=True))
+                except (OSError, ValueError, RuntimeError, EOFError, asyncio.TimeoutError) as exc:
+                    print(f"{arch}/{display} fbcon: {type(exc).__name__}: {exc}", file=sys.stderr)
+                    failures += 1
             if display == "ffb" and not ffb_takes_bytes(os.getenv("WISP_FIRMWARE")):
                 print(f"{arch}/{display}: skipped, this QEMU's FFB takes no byte through dfb24 "
                       "(pve-qemu wsh/0416)", flush=True)

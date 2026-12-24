@@ -12,7 +12,10 @@
 # a tree of their own with only their configs/devices/<target>/minimal.mak, default
 # aarch64-softmmu: the virt board alone), QEMU (source package spec, default qemu=1:11.1.3+ds-2),
 # QEMU_VERSION (the upstream version the tree must have, default 11.1.3), WEB_PATCHES (the directory
-# of web/patches/*.patch, default /src/web-patches).
+# of web/patches/*.patch, default /src/web-patches), TCG (the TCG backend of the WebAssembly
+# build: tci, the interpreter, by default; wasm, the WebAssembly-emitting backend of
+# web/patches/wasm-tcg/, which runs a translation block in the interpreter until it has run often
+# enough and then as a WebAssembly module of its own).
 set -eu
 
 WORK=$1
@@ -23,6 +26,12 @@ JOBS=${JOBS:-$(nproc)}
 QEMU=${QEMU:-qemu=1:11.1.3+ds-2}
 QEMU_VERSION=${QEMU_VERSION:-11.1.3}
 WEB_PATCHES=${WEB_PATCHES:-/src/web-patches}
+TCG=${TCG:-tci}
+case $TCG in
+tci) tcg_flags=--enable-tcg-interpreter ;;
+wasm) tcg_flags= ;;
+*) echo "build-qemu: TCG is tci or wasm, not $TCG" >&2; exit 1 ;;
+esac
 TARGETS=${TARGETS:-sparc-softmmu,sparc64-softmmu,x86_64-softmmu}
 MINIMAL_TARGETS=${MINIMAL_TARGETS-aarch64-softmmu}
 # qemu-system-<arch> for each target in a comma-separated list
@@ -83,6 +92,21 @@ for p in "$WEB_PATCHES"/*.patch; do
 	log "web patch applied: $(basename "$p")"
 done
 
+# With TCG=wasm, the WebAssembly TCG backend (web/patches/wasm-tcg/, Kohei Tokunaga's series for
+# upstream QEMU, see its README) after them, in the order of its series file. It changes TCG's
+# backend interface for every host (two hooks each backend has to have), so the native build below
+# gets it too; the device models and the migration stream don't change.
+w=0
+if [ "$TCG" = wasm ]; then
+	while read -r p; do
+		case $p in '' | '#'*) continue ;; esac
+		patch -p1 --fuzz=0 --no-backup-if-mismatch -s < "$WEB_PATCHES/wasm-tcg/$p" || { log "wasm-tcg/$p does not apply"; exit 1; }
+		w=$((w + 1))
+	done < "$WEB_PATCHES/wasm-tcg/series"
+	[ "$w" -gt 0 ] || { log "no patches in $WEB_PATCHES/wasm-tcg/series"; exit 1; }
+	log "$w wasm-tcg patches applied"
+fi
+
 # QEMU unpacks its compressed EDK2 images (pc-bios/edk2-*.fd.bz2) for the Arm and x86 targets
 # whenever bzip2 is installed, and --disable-install-blobs doesn't stop it; Debian's +ds tarball has
 # none of them (Debian builds EDK2 separately), and the page boots without UEFI. Not a change to
@@ -90,8 +114,8 @@ done
 grep -q '^ *unpack_edk2_blobs = bzip2\.found()$' meson.build || { log "meson.build: no edk2 unpack line"; exit 1; }
 sed -i 's/^\( *unpack_edk2_blobs = \)bzip2\.found()$/\1false/' meson.build
 
-# Configure as QEMU's CI wasm64 jobs do (--static --cpu=wasm64 --disable-tools
-# --enable-tcg-interpreter), without optional features (no display, audio, network or image formats
+# Configure as QEMU's CI wasm64 jobs do (--static --cpu=wasm64 --disable-tools, and
+# --enable-tcg-interpreter unless TCG=wasm), without optional features (no display, audio, network or image formats
 # beyond the defaults the build needs) but libfdt, which the Arm virt machine needs. Each target
 # links into a module of its own, so a machine's page loads only its own. The targets with their
 # default devices share one tree; MINIMAL_TARGETS get one of their own with only the boards and
@@ -120,7 +144,7 @@ for tree in default minimal; do
 	mkdir -p "$WORK/build-$tree"
 	cd "$WORK/build-$tree"
 	# shellcheck disable=SC2046
-	emconfigure ../qemu/src/configure --static --cpu=wasm64 --disable-tools --enable-tcg-interpreter \
+	emconfigure ../qemu/src/configure --static --cpu=wasm64 --disable-tools $tcg_flags \
 		--target-list="$targets" $(tree_flags "$tree") --without-default-features --enable-fdt=system \
 		--disable-docs --disable-werror --disable-debug-info --disable-download --disable-install-blobs \
 		--with-pkgversion="wsh-pve wasm" ||
@@ -134,6 +158,7 @@ for tree in default minimal; do
 done
 {
 	echo "qemu $ver + $n wsh patches + $m web patches ($(sed -n 's/^Version: //p' "$WORK/qemu/$dsc"))"
+	if [ "$TCG" = wasm ]; then echo "tcg: wasm (+ $w wasm-tcg patches)"; else echo "tcg: tci"; fi
 	echo "emscripten $(emcc --version | head -n 1 | sed 's/.*) \([0-9.]*\).*/\1/')"
 	cat "$TARGET/versions"
 } > "$OUT/versions.txt"

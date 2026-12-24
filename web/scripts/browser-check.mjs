@@ -28,7 +28,9 @@
 // snapshot resumes fbDOOM at its title (with -fps). The frame rate, from the frames and times fbDOOM
 // prints (its demo follows the title, and loading a level is part of it), and the canvas's redraws
 // are measured for DOOM_SECONDS (default 30), then Esc, Enter, Enter, Enter start a game and both
-// are measured again; there must be frames each time and the canvas must change.
+// are measured again; there must be frames each time and the canvas must change. A mode's "kind" in
+// machines.json says which of the two it is (sun4u's `ffb` and `ffb-doom`, on the Creator3D with the
+// Sun keyboard and mouse, are an `fb` and a `doom` mode); MODES takes kinds or the modes' own names.
 // Prints a JSON line per machine with the numbers. Exits 1 when a check fails.
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
@@ -62,6 +64,9 @@ const MICE = {
   sparc32: "Sun Mouse", sparc64: "ImExPS/2 Generic Explorer Mouse",
   x86_64: "ImExPS/2 Generic Explorer Mouse", aarch64: "QEMU Virtio Mouse",
 };
+// A mode's own display device with other input devices: the Creator3D's sun4u has the Sun keyboard and
+// mouse on the EBus su ports (-machine sun-keyboard=on)
+const DEVICE_INPUT = { ffb: ["Sun Type 5 keyboard", "Sun Mouse"] };
 
 const types = {
   ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css",
@@ -177,30 +182,32 @@ function fbtestMismatch({ width, height, rgba }) {
   return null;
 }
 
-async function checkFb(page, arch, rec) {
-  const query = `${arch === "sparc32" ? "" : `arch=${arch}&`}mode=fb`;
+async function checkFb(page, arch, rec, mode, entry) {
+  const query = `${arch === "sparc32" ? "" : `arch=${arch}&`}mode=${mode}`;
+  const [keyboard, mouseName] = DEVICE_INPUT[entry.device] || [KEYBOARDS[arch], MICE[arch]];
   const st = await start(page, query, 300000);
-  rec.fb = { resume: st.resume, promptAfterQemuStartMs: st.times.prompt - st.times.qemuStart };
-  check(rec, "fb snapshot start", st.phase === "running" && st.resume, st.error || st.phase);
+  const r = (rec[mode] = { resume: st.resume, promptAfterQemuStartMs: st.times.prompt - st.times.qemuStart });
+  check(rec, `${mode} snapshot start`, st.phase === "running" && st.resume, st.error || st.phase);
   if (st.phase !== "running") return;
   const shown = await page.evaluate(() => window.browserSparc.display);
-  rec.fb.canvas = `${shown.width}x${shown.height}`;
-  check(rec, "fb canvas", shown.attached && shown.width > 0 && shown.drawn > 0, JSON.stringify(shown));
+  r.canvas = `${shown.width}x${shown.height}`;
+  check(rec, `${mode} canvas`, shown.attached && shown.width > 0 && shown.drawn > 0, JSON.stringify(shown));
 
   const t = await run(page, "fbtest", /WISP-FB v=1 .* drawn=\d/, 300000);
-  const mode = /WISP-FB v=1 dev=\S+ xres=(\d+) yres=(\d+) bpp=(\d+)/.exec(t.out);
-  rec.fb.fbtest = mode ? `${mode[1]}x${mode[2]}x${mode[3]}` : t.out.slice(-200);
+  const fb = /WISP-FB v=1 dev=\S+ xres=(\d+) yres=(\d+) bpp=(\d+)/.exec(t.out);
+  r.fbtest = fb ? `${fb[1]}x${fb[2]}x${fb[3]}` : t.out.slice(-200);
+  r.fbtestMs = t.ms;
   let bad = "no WISP-FB line";
   let shot = null;
-  for (let i = 0; mode && i < 20; i++) {
+  for (let i = 0; fb && i < 20; i++) {
     await page.waitForTimeout(500);
     shot = await canvasPixels(page);
-    bad = shot.width === Number(mode[1]) && shot.height === Number(mode[2])
-      ? fbtestMismatch(shot) : `canvas ${shot.width}x${shot.height}, fbtest ${mode[1]}x${mode[2]}`;
+    bad = shot.width === Number(fb[1]) && shot.height === Number(fb[2])
+      ? fbtestMismatch(shot) : `canvas ${shot.width}x${shot.height}, fbtest ${fb[1]}x${fb[2]}`;
     if (!bad) break;
   }
-  if (shot) rec.fb.sha256 = shot.sha256;
-  check(rec, "fb colour bars on the canvas", !bad, bad || `sha256 ${shot.sha256}`);
+  if (shot) r.sha256 = shot.sha256;
+  check(rec, `${mode} colour bars on the canvas`, !bad, bad || `sha256 ${shot.sha256}`);
   await run(page, "clear", new RegExp(`wisp:${arch}>`), 60000);
 
   // keytest on the serial shell; the keys pressed on the canvas
@@ -223,8 +230,8 @@ async function checkFb(page, arch, rec) {
     [before, `wisp:${arch}>`], { timeout: 120000, polling: 100 }).catch(() => {});
   const answer = plain(await page.evaluate((b) => window.browserSparc.output.slice(b), before));
   const codes = [...answer.matchAll(/^WISP-KEY v=1 code=(\d+) value=1\r?$/gm)].map((m) => Number(m[1]));
-  rec.fb.keys = { keyboard: name, codes, ms: Date.now() - t0 };
-  check(rec, "fb keyboard", name === KEYBOARDS[arch] && codes.join() === "30,48,28,1",
+  r.keys = { keyboard: name, codes, ms: Date.now() - t0 };
+  check(rec, `${mode} keyboard`, name === keyboard && codes.join() === "30,48,28,1",
     `${name}: ${codes.join(" ")}`);
 
   // mousetest the same way, with the pointer locked to the canvas ("Capture the mouse"): motion right
@@ -235,16 +242,27 @@ async function checkFb(page, arch, rec) {
   await page.click("#capture");
   await page.waitForFunction(() => document.pointerLockElement?.id === "screen", null, { timeout: 10000 });
   await page.waitForTimeout(500);
-  await page.focus("#terminal textarea");
-  await page.keyboard.type("mousetest\r");
-  await page.waitForFunction(
-    ([b]) => /WISP-MOUSE dev=\S+ name=.*\r?\n|mousetest:/.test(window.browserSparc.output.slice(b)),
-    [from], { timeout: 120000, polling: 100 });
   // As DOM events: headless Chromium reports a locked pointer's movement wrongly for the mouse
   // Playwright drives (each press jumps by the pointer's position on the page).
   const send = (type, init) => page.evaluate(([t, o]) => {
     document.getElementById("screen").dispatchEvent(new MouseEvent(t, { bubbles: true, ...o }));
   }, [type, init]);
+  // A Sun mouse sends at 1200 baud, and Linux opens it at 4800 and finds its rate from the breaks
+  // a receiver at another rate gets: it loses the first packets, about 3 on the SS-5 and 9 on the
+  // Creator3D sun4u, as when one first moves a real Sun's mouse. Move it first, as
+  // e2e/wisp/framebuffer.py does (find_sun_mouse_rate()); always the same way, so that moves the
+  // mouse sums while a packet is on its way never cancel out to no packet.
+  if (mouseName === "Sun Mouse") {
+    for (let i = 0; i < 24; i++) {
+      await send("mousemove", { movementX: 2, movementY: 0 });
+      await page.waitForTimeout(100);
+    }
+  }
+  await page.focus("#terminal textarea");
+  await page.keyboard.type("mousetest\r");
+  await page.waitForFunction(
+    ([b]) => /WISP-MOUSE dev=\S+ name=.*\r?\n|mousetest:/.test(window.browserSparc.output.slice(b)),
+    [from], { timeout: 120000, polling: 100 });
   // Two moves, not more: the SS-5's kernel makes five events of each, mousetest prints a line for every
   // one, and at the SS-5's console speed (up to half a second a line on a CI runner) five moves
   // used up mousetest's 10 seconds before it got to the buttons.
@@ -267,19 +285,19 @@ async function checkFb(page, arch, rec) {
   const sum = (code) => events.filter(([t, c]) => t === 2 && c === code).reduce((n, [, , v]) => n + v, 0);
   const buttons = events.filter(([t]) => t === 1).map(([, c, v]) => `${c}:${v}`).join(" ");
   const device = (/WISP-MOUSE dev=\S+ name=(.*?)\r?\n/.exec(mouse) || [])[1];
-  rec.fb.mouse = { device, x: sum(0), y: sum(1), buttons };
-  // The SS-5's Sun mouse splits a move and adds a compensating step: only its direction counts, as
-  // in e2e/wisp/framebuffer.py.
-  const moved = arch === "sparc32" ? sum(0) > 0 && sum(1) > 0 : sum(0) === 30 && sum(1) === 15;
-  check(rec, "fb mouse", device === MICE[arch] && moved && buttons === "272:1 272:0 273:1",
+  r.mouse = { device, x: sum(0), y: sum(1), buttons };
+  // The Sun mouse (the SS-5's, the Creator3D sun4u's) splits a move and adds a compensating step:
+  // only its direction counts, as in e2e/wisp/framebuffer.py.
+  const moved = mouseName === "Sun Mouse" ? sum(0) > 0 && sum(1) > 0 : sum(0) === 30 && sum(1) === 15;
+  check(rec, `${mode} mouse`, device === mouseName && moved && buttons === "272:1 272:0 273:1",
     `${device}: x ${sum(0)}, y ${sum(1)}, buttons ${buttons}`);
 }
 
-async function checkDoom(page, arch, rec) {
-  const query = `${arch === "sparc32" ? "" : `arch=${arch}&`}mode=doom`;
+async function checkDoom(page, arch, rec, mode) {
+  const query = `${arch === "sparc32" ? "" : `arch=${arch}&`}mode=${mode}`;
   const st = await start(page, query, 600000);
-  rec.doom = { resume: st.resume, readyAfterQemuStartMs: st.times.prompt - st.times.qemuStart };
-  check(rec, "doom snapshot start", st.phase === "running" && st.resume, st.error || st.phase);
+  const r = (rec[mode] = { resume: st.resume, readyAfterQemuStartMs: st.times.prompt - st.times.qemuStart });
+  check(rec, `${mode} snapshot start`, st.phase === "running" && st.resume, st.error || st.phase);
   if (st.phase !== "running") return;
   // fbDOOM's own frame rate (-fps: a line a second) and the canvas's redraws over a while
   const measure = async () => {
@@ -305,19 +323,19 @@ async function checkDoom(page, arch, rec) {
       medianMs: each[each.length >> 1] ?? null, slowestMs: each.at(-1) ?? null,
       canvasRedrawsPerS: Number(((drawn - b[1]) / secs).toFixed(2)) };
   };
-  rec.doom.title = await measure();
+  r.title = await measure();
   const shotA = await canvasPixels(page);
   await page.focus("#screen");
   for (const key of ["Escape", "Enter", "Enter", "Enter"]) {
     await page.keyboard.press(key, { delay: 60 });
     await page.waitForTimeout(3000);
   }
-  rec.doom.game = await measure();
+  r.game = await measure();
   const shotB = await canvasPixels(page);
-  rec.doom.sha256 = [shotA.sha256, shotB.sha256];
-  console.log(`${arch} doom: title ${JSON.stringify(rec.doom.title)}, game ${JSON.stringify(rec.doom.game)}`);
-  check(rec, "doom frames", rec.doom.title.frames > 0 && rec.doom.game.frames > 0 && shotA.sha256 !== shotB.sha256,
-    `title ${rec.doom.title.fps} fps, game ${rec.doom.game.fps} fps, canvas ${shotA.sha256 === shotB.sha256 ? "unchanged" : "changed"}`);
+  r.sha256 = [shotA.sha256, shotB.sha256];
+  console.log(`${arch} ${mode}: title ${JSON.stringify(r.title)}, game ${JSON.stringify(r.game)}`);
+  check(rec, `${mode} frames`, r.title.frames > 0 && r.game.frames > 0 && shotA.sha256 !== shotB.sha256,
+    `title ${r.title.fps} fps, game ${r.game.fps} fps, canvas ${shotA.sha256 === shotB.sha256 ? "unchanged" : "changed"}`);
 }
 
 async function checkMachine(arch) {
@@ -325,9 +343,13 @@ async function checkMachine(arch) {
   const page = await browser.newPage();
   page.on("pageerror", (e) => console.log(`${arch} page error:`, e.message));
   try {
-    const display = machines[arch].display;
-    if (display && modes.includes("fb") && display.modes.fb) await checkFb(page, arch, rec);
-    if (display && modes.includes("doom") && display.modes.doom) await checkDoom(page, arch, rec);
+    // the display modes in the table's order, each by its kind
+    for (const [mode, entry] of Object.entries(machines[arch].display?.modes || {})) {
+      const kind = entry.kind || mode;
+      if (!modes.includes(kind) && !modes.includes(mode)) continue;
+      if (kind === "fb") await checkFb(page, arch, rec, mode, entry);
+      else if (kind === "doom") await checkDoom(page, arch, rec, mode);
+    }
     if (!modes.includes("serial")) return rec;
     const query = arch === "sparc32" ? "" : `arch=${arch}`;
     const early = await earlyInput(page, query);

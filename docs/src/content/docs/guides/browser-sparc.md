@@ -30,11 +30,17 @@ A second row of buttons picks the mode (`?mode=`) on the three machines that hav
 | Serial shell (the default) | | all four | The shell above, in the terminal alone |
 | Framebuffer | `fb` | SS-5, sun4u, PC | wisp's framebuffer kernel with a second shell on the machine's own screen, a canvas next to the terminal, and its own keyboard. Try `fbtest` (colour bars), `mandel fb` or `keytest` at either prompt |
 | Doom | `doom` | sun4u, PC | fbDOOM with Freedoom: Phase 1, resumed at its title screen. It runs, but far too slowly to play (see "How fast") |
+| Creator3D | `ffb` | sun4u | The framebuffer mode on sun4u's Creator3D (FFB) in the UPA slot instead of the std VGA: 1152 x 900 in 24 bits, with the Sun keyboard and mouse |
+| Creator3D Doom | `ffb-doom` | sun4u | Doom on the Creator3D, at 3x (960 x 600) |
 
 Click the screen to type on the machine's keyboard, and the terminal to type on the serial line.
 "Capture the mouse" hands the pointer to the machine until Esc. The screens are the SS-5's cg3
-(1024 x 768, 8 bits) with a Sun Type 5 keyboard, and the std VGA (640 x 480) with a PS/2 keyboard on
-sun4u and the PC.
+(1024 x 768, 8 bits) with a Sun Type 5 keyboard, the std VGA (640 x 480) with a PS/2 keyboard on
+sun4u and the PC, and sun4u's Creator3D (1152 x 900, 24 bits) with a Sun Type 5 keyboard and mouse
+on the EBus su ports (`-vga ffb -machine sun-keyboard=on`, as an Ultra 10 with the card and as
+qemu-server sets it). OpenBIOS runs the card's FCode (`QEMU,ffb.bin`) since its patch 0054; Linux's
+`ffb` draws the console with the card's FBC, and fbDOOM draws through the card's 24-bit view, which
+it maps as an X server does (`e2e/wisp/README.md`, "On the Creator3D").
 
 The page only runs free software: QEMU, OpenBIOS, SeaBIOS, wisp's Linux kernel and shell, fbDOOM
 and Freedoom. No
@@ -44,27 +50,27 @@ Sun PROM, Sun disk or other Sun or Oracle software is part of it, and none ever 
 
 | File | Size | What it is |
 | --- | --- | --- |
-| `qemu-system-sparc.wasm`, `.js` | 13.0 MB, 0.4 MB | Upstream QEMU 11.1.3 with this project's patches (pve-qemu's `wsh/` series: all of them apply to upstream as they are) and the page's own `web/patches/` (see "How fast"), built with Emscripten for a wasm64 host. QEMU has no code generator for WebAssembly, so it runs the guest's code with TCI, its TCG interpreter |
+| `qemu-system-sparc.wasm`, `.js` | 13.0 MB, 0.4 MB | Upstream QEMU 11.1.3 with this project's patches (pve-qemu's `wsh/` series: all of them apply to upstream as they are) and the page's own `web/patches/` (see "How fast"), built with Emscripten for a wasm64 host. QEMU has no code generator for WebAssembly, so it runs the guest's code with TCI, its TCG interpreter (a build with `TCG=wasm` uses an out-of-tree one instead: "How fast") |
 | `qemu-system-sparc64.wasm`, `.js` | 18.6 MB, 0.4 MB | The same for sun4u |
 | `qemu-system-x86_64.wasm`, `.js` | 36.3 MB, 0.4 MB | The same for the PC (every x86 board and device QEMU builds by default) |
 | `qemu-system-aarch64.wasm`, `.js` | 26.5 MB, 0.4 MB | The same for Arm, with the virt board only (QEMU's `minimal` device set: all of Arm's boards made it 52 MB) |
 | `openbios-sparc32`, `openbios-sparc64` | 0.4 MB, 1.6 MB | OpenBIOS from the published `pve-qemu-kvm` package, the firmware a PVE sparc VM uses |
 | `bios-256k.bin`, `linuxboot_dma.bin`, `kvmvapic.bin` | 0.3 MB | SeaBIOS and the option ROMs QEMU's PC loads (for `-kernel`, and the APIC's), from the same package |
-| `qemu-cgthree.bin`, `vgabios-stdvga.bin` | 1 KB, 39 KB | The displays' ROMs, from the same package: the cg3's FCode and the std VGA's BIOS (display modes only) |
+| `qemu-cgthree.bin`, `qemu-ffb.bin`, `vgabios-stdvga.bin` | 1 KB, 2 KB, 39 KB | The displays' ROMs, from the same package: the cg3's and the Creator3D's FCode and the std VGA's BIOS (display modes only) |
 | `wisp-<arch>-kernel` | 1.3-3.1 MB | wisp's tier-1 kernel per architecture: Linux 7.3 `tinyconfig` with a one-program initramfs (PID 1 built with nolibc) |
 | `wisp-<arch>-kernel-fb` | 3.6, 4.9, 2.1 MB | The framebuffer kernel for the display modes of the SS-5, sun4u and the PC: the display, keyboard, disk and sound drivers on top |
 | `wisp-games.squashfs` | 17.5 MB | The games disk (sun4u and the PC, display modes only): fbDOOM for both and Freedoom 0.13.0. `fbdoom-source.tar.gz` is fbDOOM's source (GPL-2.0) |
 | `wisp-ss5-128m`, `wisp-sun4u-256m`, `wisp-pc-128m`, `wisp-virt-256m` `.state` and `.log` | 4.8, 14.3, 12.9, 9.7 MB | Each machine saved at wisp's first prompt, and the console output up to there (see below) |
-| `wisp-ss5-fb-128m`, `wisp-sun4u-fb-256m`, `wisp-pc-fb-256m` | 7.2, 18.5, 17.9 MB | The same for the framebuffer mode |
-| `wisp-sun4u-doom-256m`, `wisp-pc-doom-256m` | 46.8, 44.0 MB | The machine with fbDOOM at its title screen |
+| `wisp-ss5-fb-128m`, `wisp-sun4u-fb-256m`, `wisp-pc-fb-256m`, `wisp-sun4u-ffb-256m` | 6.9, 18.6, 18.0, 19.7 MB | The same for the framebuffer mode (the last on the Creator3D) |
+| `wisp-sun4u-doom-256m`, `wisp-pc-doom-256m`, `wisp-sun4u-ffb-doom-256m` | 46.9, 44.0, 64.3 MB | The machine with fbDOOM at its title screen (the last on the Creator3D) |
 | `machines.json` | 4 KB | The machines' QEMU options, firmware and kernel, read by the page and by the build's snapshot scripts |
 | `xterm.js`, `xterm.css` | 0.3 MB | The terminal, from Debian's `libjs-xterm` 5.5.0 |
 | `coi-sw.js` | 2 KB | A service worker that makes the page cross-origin isolated (see below) |
 
 The WebAssembly modules and the snapshots compress well: gzip takes the four modules to 4.9, 6.8,
 8.3 and 8.3 MB, the serial shells' snapshots to 1.3-2.5 MB, the framebuffer ones to 2.0-4.2 MB and
-Doom's to 12-13 MB. All the files together are 299 MB; a page downloads only its own machine's and
-mode's.
+Doom's to 12-13 MB (the Creator3D's: 3.1 and 12.9 MB). All the files together are 398 MB; a page
+downloads only its own machine's and mode's.
 
 On the SS-5, QEMU starts as
 
@@ -92,6 +98,13 @@ never answered. pve-qemu's `wsh/0133` migrates the sabre's interrupt state, the 
 PCI configuration space of the ebus and of the sabre's own function, and the sparc64 CPU's SOFTINT
 and interrupt vector (it began as a patch of this page's own, and PVE's snapshots and migrations of
 sun4u VMs need it as well). The PC and Arm virt machines migrate as they are.
+
+Since sun4u sets up its PROM before its RAM (2026-12-17, OpenBoot's default), its RAM is not at
+QEMU's RAM address 0, and two more fixes were needed for its snapshots, both in PVE's sun4u VMs
+too: `wsh/0418`, in QEMU's migration code (TCG was told the pages of a block were clean at the
+block's offset instead of its address, and the assertion that checks the range aborted QEMU at the
+first pass), and `wsh/0419`, in the simba PCI bridges (the APB maps cleared the read-only type
+bits of the prefetchable window, so the saved machine failed to load: `Bad config data: i=0x24`).
 
 **The serial console.** `/dev/wsh-serial` is a character device the page registers in
 Emscripten's file system. The file system lives on the page's main thread and QEMU's threads reach
@@ -160,7 +173,25 @@ the page served from `localhost`:
 | Doom, the longest wait without a frame (loading a level) | | 13-17 s | 7-18 s |
 | Canvas redraws per second while Doom runs | | 9 | 11-12 |
 
-So Doom runs, with the right picture and the keyboard working, at about a frame a second on the PC and
+sun4u's Creator3D modes, measured 2026-12-23 the same way (headless Chromium from Playwright
+1.64.1, the same 14-vCPU virtual machine; sun4u's std VGA in the same run for comparison):
+
+| | sun4u std VGA (640 x 400, 2x) | sun4u Creator3D (960 x 600, 3x) |
+| --- | --- | --- |
+| Framebuffer: from the snapshot to a running prompt, after QEMU starts | | 2.1 s |
+| Framebuffer: `fbtest` (Linux's `write()` on `/dev/fb0`) | | 105 s |
+| Doom: from the snapshot to its first line | | 6.6 s |
+| Doom, a frame in the demo after the title (median) | 3.4 s | 4.0-5.1 s |
+| Doom, a frame in a started game (median) | 3.0 s | 7.2 s |
+| Doom, frames per second over a minute, demo / game | 0.24 / 0.23 | 0.14 / 0.09-0.10 |
+| Doom, the longest wait without a frame | 18-23 s | 16-30 s |
+
+On the Creator3D a frame has 2.25 times the pixels, and each one fbDOOM stores through the card's
+24-bit view is an access to a device in QEMU, where the std VGA's frame is copied into RAM. Linux's
+`write()` on the card goes a byte at a time, so `fbtest` takes almost two minutes there; fbDOOM maps the view
+instead and stores whole pixels, only those that changed.
+
+So under the interpreter Doom runs, with the right picture and the keyboard working, at about a frame a second on the PC and
 one every two to three seconds on sun4u: a demonstration, not a game. The same fbDOOM holds 60-70
 frames a second at its title in the native QEMU that makes the snapshot. The canvas is redrawn more
 often than Doom finishes a frame because a frame arrives in pieces: the guest takes long enough to
@@ -169,6 +200,61 @@ write it that several screen refreshes catch it half way.
 The framebuffer shell is quick enough to use, and what it draws is exact: `fbtest`'s colour bars are
 on the canvas pixel for pixel on all three machines, `keytest` reports the machine's own keyboard and
 the keys pressed on the canvas, and `mousetest` the captured mouse's motion and buttons.
+
+### With the WebAssembly code generator (`TCG=wasm`)
+
+The numbers above are the interpreter's. A build with `--build-arg TCG=wasm` (`web/README.md`) uses
+Kohei Tokunaga's WebAssembly TCG backend instead (`tcg/wasm64`, version 4 of his series for upstream
+QEMU, not merged; `web/patches/wasm-tcg/README.md` has where it comes from and what changed for this
+tree). QEMU then translates a guest block to TCI bytecode and to a small WebAssembly module at once:
+the block runs in the interpreter until it has run 1,500 times, and from then on as its own module,
+compiled by the browser. Memory accesses take QEMU's TLB fast path inside the module.
+
+Measured 2026-12-24 with headless Chromium 156 (Playwright 1.64.1) on a 14-vCPU virtual machine
+(Core i9-9900K), the page served from `localhost`, every check of `browser-check.mjs` with `BENCH=1
+COLD=1`: the build as it is (TCI), the same build linked with `-O3` (the series' patch 30, below), and
+the WebAssembly backend, all three built from the same tree. Each number is the median of three runs (five for the WebAssembly backend),
+with the same snapshots. Every check passed in every run, on all four machines and in every mode.
+
+| | SS-5 | sun4u | PC | Arm virt |
+| --- | --- | --- | --- | --- |
+| `bench`, TCI / TCI `-O3` / WebAssembly | 35.8 / 31.6 / 3.0 s | 30.0 / 20.7 / 3.1 s | 35.8 / 27.0 / 3.3 s | 38.7 / 27.2 / 2.0 s |
+| Boot from the firmware to the prompt (`?cold`) | 136 / 124 / 18.5 s | 143 / 119 / 20.4 s | 60 / 44 / 17.5 s | 12.3 / 9.7 / 7.8 s |
+| of which until Linux starts | 102 / 96 / 9.9 s | 79 / 66 / 8.8 s | 47 / 34 / 7.9 s | 6.4 / 5.0 / 4.0 s |
+| From the snapshot to a running prompt, any of the three | 0.7-0.9 s | 0.6-0.8 s | 0.5-0.8 s | 0.6-1.3 s |
+| `fbtest`, framebuffer mode | 5.1 / 3.7 / 2.1 s | 3.3 / 2.6 / 1.4 s (Creator3D: 102 / 82 / 56 s) | 3.7 / 2.4 / 0.8 s | |
+
+| Doom, TCI / TCI `-O3` / WebAssembly | sun4u std VGA | sun4u Creator3D | PC |
+| --- | --- | --- | --- |
+| Frames per second, demo after the title | 0.27 / 0.33 / 0.87 | 0.14 / 0.22 / 0.31 | 0.66 / 1.11 / 4.5 |
+| Frames per second, a started game | 0.22 / 0.32 / 1.26 | 0.06 / 0.07 / 0.73 | 0.60 / 1.11 / 6.6 |
+| A frame in the game (median) | 2.6 / 1.8 / 0.46 s | 26 / 22 / 0.62 s | 0.83 / 0.54 / 0.14 s |
+| The longest wait without a frame | 18 / 15 / 9.6 s | 26 / 22 / 9.7 s | 16.7 / 12.5 / 1.2 s |
+
+So the compute loop runs 10-19 times faster than under the interpreter, a boot from the firmware 7
+times faster on the sparc machines (OpenBIOS and Linux both), and Doom on the PC goes from a frame
+a second to six or seven, a frame in 0.13-0.15 s: slow, but a game. On sun4u it gets to one to
+three frames a second with the std VGA (below) and under one on the Creator3D, where every pixel
+fbDOOM stores is still an access to a device. The resumed snapshots were already quick and stay so.
+
+**Doom varies with the host's load, more than under the interpreter.** In the slow runs Doom fell to
+1.9-2.8 frames a second on the PC and 0.3-0.5 on sun4u, near the interpreter's numbers, while
+`bench` mostly stayed within 10%; another job shared the VM then (a load average of 4-6 on its 14
+vCPUs where it was recorded). On the idle VM sun4u's Doom held 2.3-2.8 frames a second in a game in
+three runs (two of them sun4u's display modes alone), the PC's 7.6-8.0. A build that prints the
+backend's own counters showed it isn't the limit of 12,000 modules: two minutes into sun4u's Doom
+about 5,000 exist and 98-99% of the blocks QEMU enters run as modules. That leaves the browser's own
+compiler, which compiles each module quickly first and optimises it later on background threads, as
+the likely cause; this is not measured.
+
+**Size and memory.** The modules are smaller: 7.8, 11.0, 13.1 and 14.3 MB (gzip 2.3, 3.2, 3.7 and
+3.3 MB) against the published 13.6, 19.5, 36.5 and 26.8 MB (gzip 5.1, 7.2, 8.4 and 8.4). That is not
+the backend: its patch 30 passes `-O3` to Emscripten's link step as well, so Binaryen optimises the
+module after Asyncify has instrumented it, and that alone makes the interpreter's modules as small
+(7.4, 10.6, 12.9, 14.1 MB) and `bench` 1.1-1.5 times faster (the middle numbers above). The
+browser, sampled every 10 s through the checks (Chromium and the page's server, without the files
+in the page cache), used a median of 0.95 GB with the WebAssembly backend against 0.82 GB with the
+interpreter, 1.3 GB at the 90th percentile with either, at most 1.6 GB.
 
 **The guest's clock.** It keeps to the wall clock on all four (`info`'s uptime, `bench`'s time).
 Builds before `web/patches/slavio-timer-missed-ticks.patch` let the SS-5's fall behind, about 3
@@ -208,8 +294,10 @@ SHA-256 sums. sid is taken from snapshot.debian.org at a fixed date, since sid i
 versions within weeks.
 QEMU gets pve-qemu's `wsh/` patches and then the page's own in `web/patches/`, each with its reason
 at the top (the display and the SS-5 timer fix above); they go into the native QEMU
-that makes the snapshots too, since a migration stream only loads into the same device models. The
-SS-5, sun4u and PC emulators share one build tree with QEMU's default devices; the Arm one has a
+that makes the snapshots too, since a migration stream only loads into the same device models.
+`--build-arg TCG=wasm` builds the emulators with the WebAssembly TCG backend of
+`web/patches/wasm-tcg/` instead of the interpreter (the files keep their names; the workflow's `tcg`
+input). The SS-5, sun4u and PC emulators share one build tree with QEMU's default devices; the Arm one has a
 tree of its own with only the virt board. The `Browser SPARC` workflow
 (`.github/workflows/browser-sparc.yml`, run by hand) builds them, checks every machine in headless
 Chrome, and can publish them as the assets of the `browser-sparc` release, which every Pages deploy
@@ -234,5 +322,7 @@ service worker is allowed without HTTPS. `python3 -m unittest discover -s web/te
 - A smaller PC module: like Arm's, it could leave out the boards and devices the `pc` machine
   doesn't use.
 - A local file picker for a user's own PROM or disk images, which never leave the browser.
-- Speed: QEMU's WebAssembly code generator (an out-of-tree series, not in QEMU 11.2) instead of
-  the interpreter. Doom needs it.
+- Speed: the published files use the interpreter. The WebAssembly code generator (an out-of-tree
+  series, not in QEMU 11.2) is a build option (`TCG=wasm`, "How fast"): 10-19 times the
+  interpreter's speed, Doom at six or seven frames a second on the PC. Publishing a build with it is
+  still to decide, and Doom with it slows down more on a busy machine.

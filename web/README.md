@@ -15,6 +15,7 @@ python3 -m unittest discover -s web/tests -v
 | `Dockerfile` | the stages: Emscripten toolchain (Debian sid), QEMU's libraries (`scripts/build-deps.sh`), QEMU (`scripts/build-qemu.sh`), wisp's kernels (tier 1 and `kernel-fb`), the games disk (fbDOOM and Freedoom), firmware and xterm.js, the snapshots, the bundle |
 | `build.sh` | `docker build --target dist` into `web/dist/` and a copy next to the page |
 | `patches/` | the page's own QEMU patches, applied after pve-qemu's `wsh/` series, each with its reason at the top |
+| `patches/wasm-tcg/` | the WebAssembly TCG backend (Kohei Tokunaga's series, forward-ported; its README), applied only with `TCG=wasm` |
 | `scripts/build-deps.sh`, `scripts/build-qemu.sh` | glib, pixman, libffi, pcre2, zlib, libfdt, then QEMU, for wasm64; `build-qemu.sh` also builds the native QEMUs the snapshots come from |
 | `scripts/make-snapshot.py` | boots each machine in each mode on a native QEMU and saves it as a migration stream at its prompt (or at fbDOOM's title) |
 | `scripts/clock-check.py` | the guest's clock against the wall clock with QEMU held up (`SIGSTOP`), natively, in every mode with a shell |
@@ -33,6 +34,17 @@ python3 -m unittest discover -s web/tests -v
 then fails at once with the patch's name. Refresh it against the series as it is (apply the
 `wsh/` patches to QEMU 11.1.3, make the change, diff).
 
+**The TCG backend.** By default the modules run the guest's code with TCI, the interpreter.
+`docker build --build-arg TCG=wasm` (`TCG=wasm` for `build-qemu.sh`, the `tcg` input of
+`browser-sparc.yml`) applies `patches/wasm-tcg/` in the order of its `series` after the others and
+configures without `--enable-tcg-interpreter`: a translation block that has run often enough becomes
+a WebAssembly module of its own. The files keep their names, so a build is one or the other, and
+`versions.txt` says which (`tcg: ...`). The native QEMUs that make the snapshots get the patches too
+(they add two hooks to every TCG backend). TCG is not part of a migration stream, so a snapshot
+loads into either build (the first measurements ran the Wasm-TCG modules from a TCI build's
+snapshots); no two builds make byte-identical snapshots anyway. The guide's
+"How fast" has the numbers. `--build-arg JOBS=<n>` limits the build's parallel jobs.
+
 The QEMU and libffi versions are pinned and come from sid, so the `Dockerfile` takes sid from
 snapshot.debian.org at a fixed date (`SID_SNAPSHOT`); move the date and the pins together.
 
@@ -45,11 +57,18 @@ scripts alike. A machine with a `display` has display modes next to the serial s
 | --- | --- | --- |
 | SS-5 | cg3, 1024 x 768 at 8 bits; Sun keyboard and mouse on the ESCC | `fb` |
 | sun4u | std VGA at 640 x 480; PS/2 on the EBus 8042 (`-prom-env ps2-mouse?=true`) | `fb`, `doom` |
+| sun4u | Creator3D (`-vga ffb`, `QEMU,ffb.bin`) at 1152 x 900 in 24 bits; the Sun keyboard and mouse on the EBus su ports (`-machine sun-keyboard=on`) | `ffb`, `ffb-doom` |
 | PC | std VGA at 640 x 480; PS/2 on the i8042 | `fb`, `doom` |
 | Arm virt | none yet (the `minimal` device set has no bochs-display or virtio-keyboard) | |
 
 `fb` boots `kernel-fb` with `wisp=shell` (a shell on the serial console and one on the screen),
-`doom` starts fbDOOM from the games disk with `freedoom1.rsp -fps`. Each mode has its own snapshot
+`doom` starts fbDOOM from the games disk with `freedoom1.rsp -fps`. sun4u's `ffb` and `ffb-doom` are
+the same on its Creator3D: a mode with a `device` takes that entry of the display's `devices` in
+place of the display's own name, size, keyboard, options and ROM, and its `kind` (`fb` or `doom`)
+says which of the two it is, for the page, `make-snapshot.py`, `clock-check.py` and
+`browser-check.mjs` alike. OpenBIOS runs the card's FCode since its patch 0054, Linux's `ffb`
+driver needs wisp's `linux-patches/0002` for `write()` on `/dev/fb0` (and pve-qemu `wsh/0416` for
+its byte stores), and fbDOOM draws through the card's mapped 24-bit view (`e2e/wisp/doom/patches/08`). Each mode has its own snapshot
 (`wisp-pc-fb-256m`, `wisp-pc-doom-256m`, ...): `make-snapshot.py ... <arch>/all` makes them all.
 Doom runs at under one frame a second in the browser (the guide, "How fast"): it shows that the
 machine works, and is the thing to measure a faster QEMU with, not a game to play.

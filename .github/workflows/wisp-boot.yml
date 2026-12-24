@@ -49,6 +49,7 @@ on:
       - 'e2e/3dfx/demo/**'
       - 'e2e/3dfx/soft/**'
       - 'e2e/3dfx/audio/snd_oss.h'
+      - 'openbios/ffb/**'
       - '.github/workflows/wisp-boot.yml'
 
 permissions: {}
@@ -79,6 +80,7 @@ jobs:
             ^e2e/3dfx/demo/
             ^e2e/3dfx/soft/
             ^e2e/3dfx/audio/snd_oss\.h$
+            ^openbios/ffb/
             ^submodules/pve-qemu\.patch$
             ^submodules/pve-qemu$
             ^\.github/workflows/wisp-boot\.yml$
@@ -236,14 +238,28 @@ jobs:
             2> "$RUNNER_TEMP/wisp/table-tier2-shell.md" || rc=1
           exit "$rc"
 
+      # The Creator3D's FCode PROM (QEMU,ffb.bin) tokenized from this commit's openbios/ffb, next to
+      # the image's other firmware: framebuffer.py's fbcon check on the card is about that console,
+      # which the published package has only from its next build
+      - name: Tokenize the Creator3D's FCode
+        run: |
+          mkdir -p "$RUNNER_TEMP/wisp-firmware"
+          docker run --rm -v "$PWD/openbios/ffb:/ffb:ro" -v "$RUNNER_TEMP/wisp-firmware:/firmware" "$IMAGE" sh -euc '
+            apt-get update -qq
+            apt-get install -y -qq --no-install-recommends fcode-utils >/dev/null
+            cp -aL /usr/share/kvm/. /firmware/
+            toke -o /firmware/QEMU,ffb.bin /ffb/ffb.fth
+            sha256sum /firmware/QEMU,ffb.bin'
+
       - name: Verify colour bars, Mandelbrot screendumps and keyboard input
         run: |
           # Every display of framebuffer.py: the SS-5's cg3 and tcx, sun4u's std and the Creator3D (ffb,
           # skipped by framebuffer.py with a QEMU whose FFB lacks pve-qemu wsh/0600), the pc's std, virt's
-          # bochs-display.
+          # bochs-display; on the Creator3D also fbcon's text (console=tty0) after the FCode's console.
           # e2e/wisp/out belongs to root (the kernel build's container): write the evidence to RUNNER_TEMP
           mkdir -p "$RUNNER_TEMP/wisp/framebuffer"
-          mounts=(-v "$PWD/e2e/wisp:/wisp:ro" -v "$RUNNER_TEMP/wisp/framebuffer:/results")
+          mounts=(-v "$PWD/e2e/wisp:/wisp:ro" -v "$RUNNER_TEMP/wisp/framebuffer:/results"
+            -v "$RUNNER_TEMP/wisp-firmware:/firmware:ro" -e WISP_FIRMWARE=/firmware)
           if [ "$QEMU_FROM" = pr ]; then
             mounts+=(-v "$PWD/build/wisp-qemu:/qemu:ro")
           fi
@@ -335,6 +351,25 @@ jobs:
               --wad /inputs/freedoom1.wad --output /results | tee -a "$results/metrics.txt"
           done
           cat "$results/metrics.txt" >> "$GITHUB_STEP_SUMMARY"
+
+      # sun4u's Creator3D (-vga ffb, the Sun keyboard): fbDOOM maps the card's 24-bit view (dfb24) and
+      # stores whole pixels, as an X server does (e2e/wisp/doom/patches/08), instead of Linux ffb's
+      # write(), which goes a byte at a time. fbdoom-sparc64 is built with Debian's sparc64 compiler,
+      # installed on the runner for the HTTP service above. About 4 minutes.
+      - name: Run the squashfs Freedoom timedemo on sun4u's Creator3D
+        run: |
+          set -o pipefail
+          inputs="$RUNNER_TEMP/doom-inputs"
+          results="$RUNNER_TEMP/wisp/doom"
+          sh e2e/wisp/doom/build.sh sparc64 "$inputs"/fbDOOM-*.tar.gz "$inputs/fbdoom-sparc64"
+          mounts=(-v "$PWD/e2e/wisp:/wisp:ro" -v "$inputs:/inputs:ro" -v "$results:/results")
+          if [ "$QEMU_FROM" = pr ]; then
+            mounts+=(-v "$PWD/build/wisp-qemu:/qemu:ro")
+          fi
+          docker run --rm "${mounts[@]}" "$IMAGE" sh -ec 'PATH=/qemu:$PATH exec python3 doom.py "$@"' \
+            sh --arch sparc64 --display ffb --binary /inputs/fbdoom-sparc64 \
+            --wad /inputs/freedoom1.wad --output /results | tee "$results/metrics-ffb.txt"
+          cat "$results/metrics-ffb.txt" >> "$GITHUB_STEP_SUMMARY"
 
       # wshdemo (e2e/3dfx/demo) through the software renderer (e2e/3dfx/soft), built against the
       # kernels' own nolibc headers (out/<arch>/sysroot.tar.xz); wshdemo.py boots -check with a
