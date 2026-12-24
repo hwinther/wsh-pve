@@ -50,7 +50,7 @@ Sun PROM, Sun disk or other Sun or Oracle software is part of it, and none ever 
 
 | File | Size | What it is |
 | --- | --- | --- |
-| `qemu-system-sparc.wasm`, `.js` | 13.0 MB, 0.4 MB | Upstream QEMU 11.1.3 with this project's patches (pve-qemu's `wsh/` series: all of them apply to upstream as they are) and the page's own `web/patches/` (see "How fast"), built with Emscripten for a wasm64 host. QEMU has no code generator for WebAssembly, so it runs the guest's code with TCI, its TCG interpreter |
+| `qemu-system-sparc.wasm`, `.js` | 13.0 MB, 0.4 MB | Upstream QEMU 11.1.3 with this project's patches (pve-qemu's `wsh/` series: all of them apply to upstream as they are) and the page's own `web/patches/` (see "How fast"), built with Emscripten for a wasm64 host. QEMU has no code generator for WebAssembly, so it runs the guest's code with TCI, its TCG interpreter (a build with `TCG=wasm` uses an out-of-tree one instead: "How fast") |
 | `qemu-system-sparc64.wasm`, `.js` | 18.6 MB, 0.4 MB | The same for sun4u |
 | `qemu-system-x86_64.wasm`, `.js` | 36.3 MB, 0.4 MB | The same for the PC (every x86 board and device QEMU builds by default) |
 | `qemu-system-aarch64.wasm`, `.js` | 26.5 MB, 0.4 MB | The same for Arm, with the virt board only (QEMU's `minimal` device set: all of Arm's boards made it 52 MB) |
@@ -191,7 +191,7 @@ On the Creator3D a frame has 2.25 times the pixels, and each one fbDOOM stores t
 `write()` on the card goes a byte at a time, so `fbtest` takes almost two minutes there; fbDOOM maps the view
 instead and stores whole pixels, only those that changed.
 
-So Doom runs, with the right picture and the keyboard working, at about a frame a second on the PC and
+So under the interpreter Doom runs, with the right picture and the keyboard working, at about a frame a second on the PC and
 one every two to three seconds on sun4u: a demonstration, not a game. The same fbDOOM holds 60-70
 frames a second at its title in the native QEMU that makes the snapshot. The canvas is redrawn more
 often than Doom finishes a frame because a frame arrives in pieces: the guest takes long enough to
@@ -200,6 +200,61 @@ write it that several screen refreshes catch it half way.
 The framebuffer shell is quick enough to use, and what it draws is exact: `fbtest`'s colour bars are
 on the canvas pixel for pixel on all three machines, `keytest` reports the machine's own keyboard and
 the keys pressed on the canvas, and `mousetest` the captured mouse's motion and buttons.
+
+### With the WebAssembly code generator (`TCG=wasm`)
+
+The numbers above are the interpreter's. A build with `--build-arg TCG=wasm` (`web/README.md`) uses
+Kohei Tokunaga's WebAssembly TCG backend instead (`tcg/wasm64`, version 4 of his series for upstream
+QEMU, not merged; `web/patches/wasm-tcg/README.md` has where it comes from and what changed for this
+tree). QEMU then translates a guest block to TCI bytecode and to a small WebAssembly module at once:
+the block runs in the interpreter until it has run 1,500 times, and from then on as its own module,
+compiled by the browser. Memory accesses take QEMU's TLB fast path inside the module.
+
+Measured 2026-12-24 with headless Chromium 156 (Playwright 1.64.1) on a 14-vCPU virtual machine
+(Core i9-9900K), the page served from `localhost`, every check of `browser-check.mjs` with `BENCH=1
+COLD=1`: the build as it is (TCI), the same build linked with `-O3` (the series' patch 30, below), and
+the WebAssembly backend, all three built from the same tree. Each number is the median of three runs (five for the WebAssembly backend),
+with the same snapshots. Every check passed in every run, on all four machines and in every mode.
+
+| | SS-5 | sun4u | PC | Arm virt |
+| --- | --- | --- | --- | --- |
+| `bench`, TCI / TCI `-O3` / WebAssembly | 35.8 / 31.6 / 3.0 s | 30.0 / 20.7 / 3.1 s | 35.8 / 27.0 / 3.3 s | 38.7 / 27.2 / 2.0 s |
+| Boot from the firmware to the prompt (`?cold`) | 136 / 124 / 18.5 s | 143 / 119 / 20.4 s | 60 / 44 / 17.5 s | 12.3 / 9.7 / 7.8 s |
+| of which until Linux starts | 102 / 96 / 9.9 s | 79 / 66 / 8.8 s | 47 / 34 / 7.9 s | 6.4 / 5.0 / 4.0 s |
+| From the snapshot to a running prompt, any of the three | 0.7-0.9 s | 0.6-0.8 s | 0.5-0.8 s | 0.6-1.3 s |
+| `fbtest`, framebuffer mode | 5.1 / 3.7 / 2.1 s | 3.3 / 2.6 / 1.4 s (Creator3D: 102 / 82 / 56 s) | 3.7 / 2.4 / 0.8 s | |
+
+| Doom, TCI / TCI `-O3` / WebAssembly | sun4u std VGA | sun4u Creator3D | PC |
+| --- | --- | --- | --- |
+| Frames per second, demo after the title | 0.27 / 0.33 / 0.87 | 0.14 / 0.22 / 0.31 | 0.66 / 1.11 / 4.5 |
+| Frames per second, a started game | 0.22 / 0.32 / 1.26 | 0.06 / 0.07 / 0.73 | 0.60 / 1.11 / 6.6 |
+| A frame in the game (median) | 2.6 / 1.8 / 0.46 s | 26 / 22 / 0.62 s | 0.83 / 0.54 / 0.14 s |
+| The longest wait without a frame | 18 / 15 / 9.6 s | 26 / 22 / 9.7 s | 16.7 / 12.5 / 1.2 s |
+
+So the compute loop runs 10-19 times faster than under the interpreter, a boot from the firmware 7
+times faster on the sparc machines (OpenBIOS and Linux both), and Doom on the PC goes from a frame
+a second to six or seven, a frame in 0.13-0.15 s: slow, but a game. On sun4u it gets to one to
+three frames a second with the std VGA (below) and under one on the Creator3D, where every pixel
+fbDOOM stores is still an access to a device. The resumed snapshots were already quick and stay so.
+
+**Doom varies with the host's load, more than under the interpreter.** In the slow runs Doom fell to
+1.9-2.8 frames a second on the PC and 0.3-0.5 on sun4u, near the interpreter's numbers, while
+`bench` mostly stayed within 10%; another job shared the VM then (a load average of 4-6 on its 14
+vCPUs where it was recorded). On the idle VM sun4u's Doom held 2.3-2.8 frames a second in a game in
+three runs (two of them sun4u's display modes alone), the PC's 7.6-8.0. A build that prints the
+backend's own counters showed it isn't the limit of 12,000 modules: two minutes into sun4u's Doom
+about 5,000 exist and 98-99% of the blocks QEMU enters run as modules. That leaves the browser's own
+compiler, which compiles each module quickly first and optimises it later on background threads, as
+the likely cause; this is not measured.
+
+**Size and memory.** The modules are smaller: 7.8, 11.0, 13.1 and 14.3 MB (gzip 2.3, 3.2, 3.7 and
+3.3 MB) against the published 13.6, 19.5, 36.5 and 26.8 MB (gzip 5.1, 7.2, 8.4 and 8.4). That is not
+the backend: its patch 30 passes `-O3` to Emscripten's link step as well, so Binaryen optimises the
+module after Asyncify has instrumented it, and that alone makes the interpreter's modules as small
+(7.4, 10.6, 12.9, 14.1 MB) and `bench` 1.1-1.5 times faster (the middle numbers above). The
+browser, sampled every 10 s through the checks (Chromium and the page's server, without the files
+in the page cache), used a median of 0.95 GB with the WebAssembly backend against 0.82 GB with the
+interpreter, 1.3 GB at the 90th percentile with either, at most 1.6 GB.
 
 **The guest's clock.** It keeps to the wall clock on all four (`info`'s uptime, `bench`'s time).
 Builds before `web/patches/slavio-timer-missed-ticks.patch` let the SS-5's fall behind, about 3
@@ -239,8 +294,10 @@ SHA-256 sums. sid is taken from snapshot.debian.org at a fixed date, since sid i
 versions within weeks.
 QEMU gets pve-qemu's `wsh/` patches and then the page's own in `web/patches/`, each with its reason
 at the top (the display and the SS-5 timer fix above); they go into the native QEMU
-that makes the snapshots too, since a migration stream only loads into the same device models. The
-SS-5, sun4u and PC emulators share one build tree with QEMU's default devices; the Arm one has a
+that makes the snapshots too, since a migration stream only loads into the same device models.
+`--build-arg TCG=wasm` builds the emulators with the WebAssembly TCG backend of
+`web/patches/wasm-tcg/` instead of the interpreter (the files keep their names; the workflow's `tcg`
+input). The SS-5, sun4u and PC emulators share one build tree with QEMU's default devices; the Arm one has a
 tree of its own with only the virt board. The `Browser SPARC` workflow
 (`.github/workflows/browser-sparc.yml`, run by hand) builds them, checks every machine in headless
 Chrome, and can publish them as the assets of the `browser-sparc` release, which every Pages deploy
@@ -265,5 +322,7 @@ service worker is allowed without HTTPS. `python3 -m unittest discover -s web/te
 - A smaller PC module: like Arm's, it could leave out the boards and devices the `pc` machine
   doesn't use.
 - A local file picker for a user's own PROM or disk images, which never leave the browser.
-- Speed: QEMU's WebAssembly code generator (an out-of-tree series, not in QEMU 11.2) instead of
-  the interpreter. Doom needs it.
+- Speed: the published files use the interpreter. The WebAssembly code generator (an out-of-tree
+  series, not in QEMU 11.2) is a build option (`TCG=wasm`, "How fast"): 10-19 times the
+  interpreter's speed, Doom at six or seven frames a second on the PC. Publishing a build with it is
+  still to decide, and Doom with it slows down more on a busy machine.

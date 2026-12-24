@@ -16,6 +16,7 @@ ideas", item 3), built from numbers the lab already has plus two rungs it doesn'
 | 3. TCG | the same loop, `-accel tcg` | an x86_64 **or** a cross-architecture (sparc32/sparc64) guest | measured |
 | 4. TCI | the same loop, QEMU built `--enable-tcg-interpreter` | any guest, same host | measured |
 | 5. TCI in Wasm | the same loop, QEMU compiled with Emscripten | a sparc32 guest, in a browser tab | measured |
+| 5b. TCG to Wasm | the same loop, QEMU's translator emitting WebAssembly (an out-of-tree backend) | the same four guests, in a browser tab | measured |
 | 6. Nested | a sparc32 guest's loop, under TCG, inside an x86_64 guest, under TCI, in a browser | sparc in x86 in Wasm | open |
 
 Rungs 3-5 remove something a real CPU does for every other rung: rung 3 (on a cross-architecture
@@ -62,6 +63,27 @@ running in a browser tab. `bench` (4,096 rounds of the same kind of compute loop
 seconds there against 0.37 seconds for the published package's native TCG — about 100x — and about
 5x slower than QEMU's TCI built natively (26 seconds, OpenBIOS reset to `bootpath:`), the added cost
 of the interpreter itself running inside WebAssembly with 64-bit memory and Asyncify.
+
+## Rung 5b: translating to WebAssembly
+
+Rung 5 is slow because the interpreter itself runs inside WebAssembly. Kohei Tokunaga's WebAssembly
+TCG backend (an out-of-tree series for upstream QEMU; Browser SPARC's `TCG=wasm` build, see
+[How fast](/guides/browser-sparc/#with-the-webassembly-code-generator-tcgwasm)) puts the translator
+back: a block that has run 1,500 times becomes a WebAssembly module of its own, which the browser
+compiles to machine code. Measured 2026-12-24 in headless Chromium 156 on the lab host, `bench`
+(median of three runs under TCI, five under the backend):
+
+| Architecture | TCI in Wasm | TCI in Wasm, linked with `-O3` | TCG to Wasm | TCI/Wasm TCG |
+| --- | --- | --- | --- | --- |
+| sparc32 (`SS-5`) | 35.8 s | 31.6 s | 3.0 s | ~12x |
+| sparc64 (`sun4u`) | 30.0 s | 20.7 s | 3.1 s | ~10x |
+| x86_64 (`pc`) | 35.8 s | 27.0 s | 3.3 s | ~11x |
+| aarch64 (`virt`) | 38.7 s | 27.2 s | 2.0 s | ~19x |
+
+That puts the SS-5's `bench` at about 9x the published package's native TCG (0.34-0.37 s) instead of
+about 100x, faster in a browser than TCI is natively (rung 4 is ~17-20x TCG). The middle
+column is only the link step: the series also passes `-O3` to Emscripten's linker, which lets
+Binaryen optimise the module after Asyncify and makes the interpreter 1.1-1.5x faster by itself.
 
 ## What's still open (rungs 1, 2 and 6)
 

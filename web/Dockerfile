@@ -52,11 +52,16 @@ FROM toolchain AS deps
 COPY web/scripts/build-deps.sh /usr/local/bin/
 RUN build-deps.sh /work/deps && rm -rf /work/deps
 
+# TCG: the WebAssembly build's TCG backend, tci (the interpreter) or wasm (web/patches/wasm-tcg/,
+# the WebAssembly-emitting backend; the files keep their names, so a build is one or the other);
+# JOBS: ninja's parallel jobs (default: every processor).
 FROM deps AS qemu
+ARG TCG=tci
+ARG JOBS
 COPY web/scripts/build-qemu.sh /usr/local/bin/
 COPY submodules/pve-qemu.patch /src/pve-qemu.patch
 COPY web/patches/ /src/web-patches/
-RUN build-qemu.sh /work/qemu /src/pve-qemu.patch /out /native && rm -rf /work/qemu
+RUN TCG=$TCG JOBS=${JOBS:-$(nproc)} build-qemu.sh /work/qemu /src/pve-qemu.patch /out /native && rm -rf /work/qemu
 
 # wisp's kernels with its interactive shell (e2e/wisp) for the four machines, as e2e/wisp/Dockerfile
 # builds them: tier 1 for the serial shell, and kernel-fb (TIER_FB=1, without tier 2's own image)
