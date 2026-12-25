@@ -31,11 +31,12 @@
 // are measured again; there must be frames each time and the canvas must change. `wshdemo`: the
 // snapshot resumes wshdemo in its cube; it goes through its three parts by itself (10 s of the guest's
 // time each) and prints `WSHDEMO: FPS part=P fps=F ms=M` on the serial console about once a second
-// (once a frame when a frame takes longer). The check waits until each part has run and the cube has
-// come round again (at most WSHDEMO_TIMEOUT seconds, default 900), and reports each part's frame rate:
-// the frames drawn in the part over the time they took, from the FPS lines, less each part's first
-// line, which can hold the end of the part before. There must be FPS
-// lines for all three parts and the canvas must change. A mode's "kind" in machines.json says which
+// (once a frame when a frame takes longer). The check waits for the cube, the tunnel, the plasma, the
+// cube and the tunnel again (at most WSHDEMO_TIMEOUT seconds, default 900), so that each part has had
+// a whole turn after the one it was resumed in (whose frames include QEMU translating the code anew),
+// and reports each part's frame rate over that turn: the frames drawn over the time they took, from
+// the FPS lines, less the turn's first line, which can hold the end of the part before. There must
+// be FPS lines for all three parts and the canvas must change. A mode's "kind" in machines.json says which
 // of the three it is (sun4u's `ffb` and `ffb-doom`, on the Creator3D with the Sun keyboard and
 // mouse, are an `fb` and a `doom` mode); MODES takes kinds or the modes' own names.
 // Prints a JSON line per machine with the numbers. Exits 1 when a check fails.
@@ -353,8 +354,9 @@ function wshdemoLines(text) {
     .map((m) => [m[1], Number(m[2]), Number(m[3])]);
 }
 
-// Per part: the frames and their time from the FPS lines, each run of a part without its first line
-// (its window can start in the part before), unless that is the part's only line. A line covers a
+// Per part: the frames and their time from the FPS lines of its whole turns (not the first turn, the
+// one the snapshot resumed, nor an unfinished last one, while there are others), each turn without its
+// first line (its window can start in the part before) unless that is the turn's only line. A line covers a
 // second, or one frame when a frame takes longer, and ms is its mean frame time: the frames over the
 // time of all those windows (from ms, since fps has one decimal, which says little at 0.1-0.3).
 function wshdemoRates(lines) {
@@ -363,11 +365,12 @@ function wshdemoRates(lines) {
     if (!runs.length || runs.at(-1).part !== part) runs.push({ part, lines: [] });
     runs.at(-1).lines.push([fps, ms]);
   }
+  const whole = runs.length > 2 ? runs.slice(1, -1) : runs;
   const out = {};
   for (const part of WSHDEMO_PARTS) {
-    const mine = runs.filter((r) => r.part === part);
-    let use = mine.flatMap((r) => r.lines.slice(1));
-    if (!use.length) use = mine.flatMap((r) => r.lines);
+    let mine = whole.filter((r) => r.part === part);
+    if (!mine.length) mine = runs.filter((r) => r.part === part);
+    const use = mine.flatMap((r) => (r.lines.length > 1 ? r.lines.slice(1) : r.lines));
     if (!use.length) continue;
     const windowMs = (ms) => Math.max(1000, ms);
     const frames = use.reduce((n, [, ms]) => n + windowMs(ms) / ms, 0);
@@ -389,13 +392,13 @@ async function checkWshdemo(page, arch, rec, mode) {
   const b = await page.evaluate(() => [window.browserSparc.output.length, window.browserSparc.display.drawn]);
   const t0 = Date.now();
   const shotA = await canvasPixels(page);
-  // every part, then the cube again: the plasma has had its whole turn
+  // the cube it was resumed in, the tunnel, the plasma, the cube and the tunnel again: every part has
+  // had a whole turn after the first
   await page.waitForFunction(
     (from) => {
       const parts = [...window.browserSparc.output.slice(from).replace(/\x1b\[[0-9;]*[A-Za-z]/g, "")
-        .matchAll(/^WSHDEMO: FPS part=(\w+) /gm)].map((m) => m[1]);
-      const plasma = parts.indexOf("plasma");
-      return parts.includes("tunnel") && plasma >= 0 && parts.slice(plasma).includes("cube");
+        .matchAll(/^WSHDEMO: FPS part=(\w+) /gm)].map((m) => m[1]).filter((p, i, a) => p !== a[i - 1]);
+      return parts.join(" ").includes("cube tunnel plasma cube tunnel");
     },
     b[0], { timeout: wshdemoTimeout * 1000, polling: 500 }).catch(() => {});
   const [out, drawn] = await page.evaluate((x) => [window.browserSparc.output.slice(x), window.browserSparc.display.drawn], b[0]);
