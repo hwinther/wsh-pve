@@ -11,11 +11,13 @@
 // in poll(); typing wakes it through the device node's listener queue (Emscripten's asynchronous
 // poll for threads).
 //
-// The display modes (?mode=fb, ?mode=doom, where machines.json gives the machine a "display"): wisp's
-// framebuffer kernel with the machine's display device and keyboard, drawn on a canvas next to the
-// terminal. A mode with a "device" (sun4u's ?mode=ffb and ?mode=ffb-doom, the Creator3D) runs on
-// another of the display's "devices", whose fields replace the display's own; its "kind" says
-// whether it is a framebuffer or a Doom mode. QEMU runs with -display emscripten (web/patches/emscripten-display.patch): its main
+// The display modes (?mode=fb, ?mode=doom, ?mode=wshdemo, where machines.json gives the machine a
+// "display"): wisp's framebuffer kernel with the machine's display device and keyboard, drawn on a
+// canvas next to the terminal; in Doom and wshdemo modes PID 1 runs the program from the games disk.
+// A mode with a "device" (sun4u's ?mode=ffb, ?mode=ffb-doom and ?mode=ffb-wshdemo, the Creator3D)
+// runs on another of the display's "devices", whose fields replace the display's own; its "kind"
+// says whether it is a framebuffer, a Doom or a wshdemo mode. A mode with "disk": false runs
+// without the display's disk. QEMU runs with -display emscripten (web/patches/emscripten-display.patch): its main
 // loop, in a worker, keeps an RGBA copy of the screen and a ring of input events in the module's
 // memory (a SharedArrayBuffer), and calls Module.wshDisplay.attach() here with their address; this
 // thread copies the updated rectangle to the canvas on every animation frame and puts keys (Linux
@@ -24,7 +26,7 @@
 const params = new URLSearchParams(location.search);
 const DEVICE = "/dev/wsh-serial";
 // Set by main() from machines.json before QEMU starts: what the console shows once the machine is
-// ready (wisp's prompt; in Doom mode fbDOOM's frame and fps lines).
+// ready (wisp's prompt; in Doom mode fbDOOM's frame and fps lines, in wshdemo mode its FPS lines).
 let READY = [];
 
 const statusEl = document.getElementById("status");
@@ -418,7 +420,8 @@ function displayOf(machine, entry) {
   return entry && entry.device ? { ...display, ...display.devices[entry.device] } : display;
 }
 
-// What a display mode does: "fb" (wisp's shells) or "doom" (fbDOOM), by its "kind" or its key.
+// What a display mode does: "fb" (wisp's shells), "doom" (fbDOOM) or "wshdemo" (the 3dfx demo through
+// the software renderer), by its "kind" or its key.
 function kindOf(mode, entry) {
   return (entry && entry.kind) || mode;
 }
@@ -484,7 +487,9 @@ async function main() {
     machine.display && Object.hasOwn(machine.display.modes, params.get("mode")) ? params.get("mode") : "serial";
   const entry = mode === "serial" ? null : machine.display.modes[mode];
   const display = entry ? displayOf(machine, entry) : null;
-  const doom = kindOf(mode, entry) === "doom";
+  const kind = entry ? kindOf(mode, entry) : "serial";
+  // Doom and wshdemo: a program on the screen, no shell reading the console
+  const program = kind === "doom" || kind === "wshdemo";
   state.arch = arch;
   state.mode = mode;
   READY = entry ? entry.ready : [`wisp:${arch}>`];
@@ -498,7 +503,8 @@ async function main() {
   // page file name to path in QEMU's file system; a display has a ROM of its own
   const firmwarePaths = { ...machine.files, ...(entry ? display.files : {}) };
   const firmware = Object.keys(firmwarePaths);
-  const disk = entry && display.disk ? display.disk : null;
+  // keep in step with machine_args() in web/scripts/make-snapshot.py
+  const disk = entry && entry.disk !== false && display.disk ? display.disk : null;
 
   let screen = null;
   if (entry) {
@@ -518,7 +524,8 @@ async function main() {
     `Downloading QEMU, ${firmware.length ? "the firmware, " : ""}the wisp kernel` +
       `${disk ? " and the games disk" : ""}...`,
   );
-  // The snapshot: the machine saved at wisp's first prompt (in Doom mode at fbDOOM's title screen)
+  // The snapshot: the machine saved at wisp's first prompt (in Doom mode at fbDOOM's title screen, in
+  // wshdemo mode in its first part)
   // by a native QEMU built from the same tree (web/scripts/make-snapshot.py), with the console
   // transcript up to there. Optional: without it (or with ?cold) the page boots from the firmware.
   const snapName = `${(entry || machine).snapshot}-${memoryMb}m`;
@@ -584,7 +591,8 @@ async function main() {
   if (resume) {
     args.push("-incoming", "file:/snap/state");
     term.write(snapLog);
-    setStatus(`Resuming the machine from a snapshot taken at ${doom ? "Doom's title screen" : "wisp's prompt"}...`);
+    const at = { doom: "Doom's title screen", wshdemo: "wshdemo's cube" }[kind] || "wisp's prompt";
+    setStatus(`Resuming the machine from a snapshot taken at ${at}...`);
   } else {
     setStatus(`Booting: ${firmware.length ? "the firmware, then " : ""}Linux (this can take minutes)...`);
   }
@@ -629,9 +637,9 @@ async function main() {
           watchIncoming(module.FS, () => {
             mark("restored");
             // Ask the shell for a fresh prompt: it is waiting in read() at the one in the
-            // transcript. The prompt it prints marks the machine as running. In Doom mode no
-            // shell reads the console: fbDOOM's next fps line does that.
-            if (!doom) serial.send("\r");
+            // transcript. The prompt it prints marks the machine as running. In Doom and wshdemo
+            // modes no shell reads the console: the program's next fps line does that.
+            if (!program) serial.send("\r");
           });
         }
       },

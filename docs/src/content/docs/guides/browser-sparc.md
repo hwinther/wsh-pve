@@ -32,6 +32,8 @@ A second row of buttons picks the mode (`?mode=`) on the three machines that hav
 | Doom | `doom` | sun4u, PC | fbDOOM with Freedoom: Phase 1, resumed at its title screen. It runs, but far too slowly to play (see "How fast") |
 | Creator3D | `ffb` | sun4u | The framebuffer mode on sun4u's Creator3D (FFB) in the UPA slot instead of the std VGA: 1152 x 900 in 24 bits, with the Sun keyboard and mouse |
 | Creator3D Doom | `ffb-doom` | sun4u | Doom on the Creator3D, at 3x (960 x 600) |
+| wshdemo | `wshdemo` | SS-5, sun4u, PC | wshdemo (`e2e/3dfx/demo`, the 3dfx guide's demo) through its software renderer: a lit cube, a tunnel and a plasma, 10 s each, round and round, drawn at 320 x 240 and shown at 2x (3x on the SS-5's cg3, through a 6x7x6 colour cube with a dither). Its frame rate is in the corner and on the serial console once a second: the speed test (see "How fast"). Space: next part, F: frame rate on or off, Esc: the shell |
+| Creator3D wshdemo | `ffb-wshdemo` | sun4u | wshdemo on the Creator3D, at 3x (960 x 720) |
 
 Click the screen to type on the machine's keyboard, and the terminal to type on the serial line.
 "Capture the mouse" hands the pointer to the machine until Esc. The screens are the SS-5's cg3

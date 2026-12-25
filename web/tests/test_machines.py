@@ -96,9 +96,10 @@ class DisplayModes(unittest.TestCase):
     def test_which(self):
         # the PC first, then the SS-5 and sun4u; Arm virt's minimal device set has no display yet
         self.assertEqual(tuple(DISPLAYS), ("sparc32", "sparc64", "x86_64"))
-        self.assertEqual(tuple(DISPLAYS["x86_64"]["modes"]), ("fb", "doom"))
-        self.assertEqual(tuple(DISPLAYS["sparc64"]["modes"]), ("fb", "doom", "ffb", "ffb-doom"))
-        self.assertEqual(tuple(DISPLAYS["sparc32"]["modes"]), ("fb",))
+        self.assertEqual(tuple(DISPLAYS["x86_64"]["modes"]), ("fb", "doom", "wshdemo"))
+        self.assertEqual(tuple(DISPLAYS["sparc64"]["modes"]),
+                         ("fb", "doom", "wshdemo", "ffb", "ffb-doom", "ffb-wshdemo"))
+        self.assertEqual(tuple(DISPLAYS["sparc32"]["modes"]), ("fb", "wshdemo"))
 
     def test_fields(self):
         for arch, d in DISPLAYS.items():
@@ -123,11 +124,22 @@ class DisplayModes(unittest.TestCase):
                         self.assertIn(path, snap.page_files(MACHINES[arch], mode).values())
                         self.assertNotIn(path, snap.page_files(MACHINES[arch]).values())
                     kind = snap.kind(mode, e)
-                    self.assertIn(kind, ("fb", "doom"))
+                    self.assertIn(kind, ("fb", "doom", "wshdemo"))
                     self.assertTrue(e["ready"])
                     if kind == "fb":
                         self.assertEqual(e["ready"], [f"wisp:{arch}>"])
                         self.assertIn("wisp=shell", e["append"].split())
+                    elif kind == "wshdemo":
+                        # wshdemo from the games disk, silent (the page has no sound device), with
+                        # the shell after it; saved in the cube, running once any part's FPS line comes
+                        self.assertIn("disk", d)
+                        self.assertNotEqual(e.get("disk"), False)
+                        words = e["append"].split()
+                        self.assertIn(f"wisp_run=/data/wshdemo-{arch}", words)
+                        self.assertIn("wisp_data=/dev/sda", words)
+                        self.assertIn("wisp_after=shell", words)
+                        self.assertEqual(words[words.index("--") + 1:], ["-nosound"])
+                        self.assertEqual(e["ready"], ["WSHDEMO: FPS part=cube", "WSHDEMO: FPS part="])
                     else:
                         self.assertIn("disk", d)
                         self.assertIn(f"wisp_run=/data/fbdoom-{arch}", e["append"].split())
@@ -149,7 +161,7 @@ class DisplayModes(unittest.TestCase):
         # the serial shell is unchanged, and ?mem= does not apply to a display mode
         self.assertEqual(snap.snapshot_name(MACHINES["x86_64"]), "wisp-pc-128m")
         self.assertEqual(snap.snapshot_name(MACHINES["x86_64"], 64, "fb"), "wisp-pc-fb-256m")
-        self.assertEqual(snap.modes(MACHINES["x86_64"]), ["serial", "fb", "doom"])
+        self.assertEqual(snap.modes(MACHINES["x86_64"]), ["serial", "fb", "doom", "wshdemo"])
         self.assertEqual(snap.modes(MACHINES["aarch64"]), ["serial"])
         self.assertEqual(snap.ready("x86_64", MACHINES["x86_64"], "doom"), "fbdoom: frame 70")
 
@@ -175,6 +187,7 @@ class DisplayModes(unittest.TestCase):
         self.assertEqual((shown["width"], shown["height"]), (1152, 900))
 
     def test_ss5_fb_command(self):
+        # the framebuffer mode without the games disk ("disk": false), as before wshdemo
         args = snap.machine_args(MACHINES["sparc32"], mode="fb")
         self.assertNotIn("-drive", args)
         self.assertEqual(args[:8], ["-M", "SS-5", "-bios", "/fw/openbios-sparc32", "-L", "/fw",
@@ -186,6 +199,23 @@ class DisplayModes(unittest.TestCase):
         })
         self.assertEqual(snap.page_files(MACHINES["sparc64"], "doom")["wisp-games.squashfs"],
                          "/disk/wisp-games.squashfs")
+
+    def test_ss5_wshdemo_command(self):
+        # the games disk on the ESP's first SCSI target, which wisp's kernel-fb sees as /dev/sda
+        args = snap.machine_args(MACHINES["sparc32"], mode="wshdemo")
+        self.assertEqual(args[args.index("-drive") + 1],
+                         "file=/disk/wisp-games.squashfs,format=raw,if=scsi,index=0")
+        self.assertEqual(args[args.index("-kernel") + 1], "/wisp/wisp-sparc32-kernel-fb")
+        self.assertEqual(snap.page_files(MACHINES["sparc32"], "wshdemo")["wisp-games.squashfs"],
+                         "/disk/wisp-games.squashfs")
+        self.assertEqual(snap.snapshot_name(MACHINES["sparc32"], mode="wshdemo"), "wisp-ss5-wshdemo-128m")
+        # the Creator3D's wshdemo: the Creator3D's devices, the std VGA's command line
+        ffb = snap.machine_args(MACHINES["sparc64"], mode="ffb-wshdemo")
+        std = snap.machine_args(MACHINES["sparc64"], mode="wshdemo")
+        self.assertEqual(ffb[6:10], ["-vga", "ffb", "-machine", "sun-keyboard=on"])
+        self.assertEqual(ffb[10:], std[std.index("-m"):])
+        js = read("docs", "public", "browser-sparc", "browser-sparc.js")
+        self.assertIn("entry.disk !== false", js)
 
     def test_clock_check_modes(self):
         # every snapshot at wisp's prompt; nothing answers `info` while fbDOOM runs
@@ -199,10 +229,20 @@ class DisplayModes(unittest.TestCase):
         text = read("web", "Dockerfile")
         games = text[text.index("AS games"):text.index("AS files")]
         for arch, d in DISPLAYS.items():
-            if any(snap.kind(mode, e) == "doom" for mode, e in d["modes"].items()):
-                with self.subTest(arch=arch):
+            kinds = {snap.kind(mode, e) for mode, e in d["modes"].items()}
+            if "doom" in kinds:
+                with self.subTest(arch=arch, program="fbdoom"):
                     self.assertIn(f"--binary {arch}=", games)
                     self.assertEqual(d["disk"]["file"], "wisp-games.squashfs")
+            if "wshdemo" in kinds:
+                with self.subTest(arch=arch, program="wshdemo"):
+                    self.assertIn(f"--wshdemo {arch}=/inputs/wshdemo/wshdemo-{arch}", games)
+                    self.assertEqual(d["disk"]["file"], "wisp-games.squashfs")
+        # every display machine has wshdemo, built in the wshdemo stage for each of them
+        stage = text[text.index("AS wshdemo"):text.index("AS games")]
+        built = re.search(r"for d in ([a-z0-9_ ]+); do", stage).group(1).split()
+        self.assertEqual(sorted(built), sorted(DISPLAYS))
+        self.assertIn("build-wisp.sh", stage)
 
     def test_patch(self):
         patch = read("web", "patches", "emscripten-display.patch")
