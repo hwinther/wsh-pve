@@ -1,0 +1,25 @@
+WRP as a proxy: refuse addresses that are not http:// or https://
+
+A proxy request names any URL, file:///etc/passwd included; WRP navigated its browser there and
+sent the picture of the file. The form's url box already only takes http(s) (navURL), so only
+the proxy path needed the check. Chromium's URLBlocklist policy would do it too, but the headless
+shell does not read policies.
+
+diff --git a/wrp.go b/wrp.go
+index 6d957ad..c850ccd 100644
+--- a/wrp.go
++++ b/wrp.go
+@@ -334,6 +334,13 @@ func proxyServer(w http.ResponseWriter, r *http.Request) {
+ 		purl = r.URL.String()
+ 	}
+ 	log.Printf("%s Proxy Request for %s\n", r.RemoteAddr, purl)
++	// Only the web: a proxy request for file:// (or any other scheme) would
++	// show the browser's own files to the client.
++	if u, err := url.Parse(purl); err != nil || (u.Scheme != "http" && u.Scheme != "https") {
++		log.Printf("%s Proxy Request refused, not http or https: %s\n", r.RemoteAddr, purl)
++		http.Error(w, "WRP proxies http:// and https:// addresses only", http.StatusForbidden)
++		return
++	}
+ 	rq := wrpReq{
+ 		r:       r,
+ 		w:       w,

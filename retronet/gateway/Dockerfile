@@ -5,6 +5,11 @@
 #
 #   docker build -f retronet/gateway/Dockerfile -t retronet-gateway retronet
 #
+# The same image with WRP, the Web Rendering Proxy, and a headless Chromium for it (today's web as
+# pictures for old browsers; off unless `wrp = yes`), is the stage gateway-wrp:
+#
+#   docker build -f retronet/gateway/Dockerfile --target gateway-wrp -t retronet-gateway:wrp retronet
+#
 # amd64 only: VintageHive is published self-contained for linux-x64.
 
 # VintageHive, built from a pinned commit (https://github.com/FoxCouncil/VintageHive, MIT).
@@ -48,7 +53,41 @@ RUN git init -q . \
  && cp COPYING /out/COPYING.atduck \
  && echo "$ATDUCK_COMMIT" > /out/ATDUCK_COMMIT
 
-FROM debian:13-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+# WRP, the Web Rendering Proxy (https://github.com/tenox7/wrp, Apache-2.0), built from a pinned
+# commit for the stage gateway-wrp only, with one local change (gateway/patches: its proxy refuses
+# addresses that are not http or https, such as file://). Its Go modules come through the Go module
+# proxy, checked against go.sum; their licence files go into the image with the program.
+FROM golang:1.26-trixie@sha256:b2c8c53becd3d01a624909c470eb30447fd04bbdd6785b24dfc6ec9842f73045 AS wrp
+ARG WRP_COMMIT=df6efb1a3bd89d23ab269f411ad8b4a72023bc79
+ENV CGO_ENABLED=0 GOFLAGS=-mod=readonly GOTOOLCHAIN=local
+WORKDIR /src
+COPY gateway/patches/wrp-*.patch /patches/
+RUN git init -q . \
+ && git remote add origin https://github.com/tenox7/wrp.git \
+ && git fetch -q --depth 1 origin "$WRP_COMMIT" \
+ && git checkout -q FETCH_HEAD \
+ && test "$(git rev-parse HEAD)" = "$WRP_COMMIT" \
+ && git apply --verbose /patches/wrp-*.patch \
+ && go build -trimpath -ldflags='-s -w' -o /out/wrp . \
+ && cp LICENSE /out/LICENSE.wrp \
+ && echo "$WRP_COMMIT" > /out/WRP_COMMIT \
+ # the licences of the modules linked into the program
+ && mkdir /out/licenses \
+ && go list -deps -f '{{with .Module}}{{.Path}} {{.Dir}}{{end}}' . | sort -u | while read -r mod dir; do \
+      [ -n "$mod" ] && [ "$mod" != github.com/tenox7/wrp ] || continue; \
+      found=0; \
+      for f in "$dir"/LICENSE* "$dir"/LICENCE* "$dir"/COPYING* "$dir"/NOTICE* "$dir"/PATENTS; do \
+        [ -f "$f" ] || continue; \
+        cp "$f" "/out/licenses/$(echo "$mod" | tr / _).$(basename "$f")"; found=1; \
+      done; \
+      # tenox7/gip v1.0.2 has no licence file; its README says "Same as Go's standard library (BSD-style)"
+      if [ $found = 0 ] && [ "$mod" = github.com/tenox7/gip ]; then \
+        cp "$dir/README.md" /out/licenses/github.com_tenox7_gip.README.md; found=1; \
+      fi; \
+      [ $found = 1 ] || { echo "no licence file for $mod"; exit 1; }; \
+    done
+
+FROM debian:13-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS gateway
 LABEL org.opencontainers.image.source="https://github.com/hwinther/wsh-pve" \
       org.opencontainers.image.description="Retro net gateway: DHCP, DNS, filtered egress and the web of 1999 (VintageHive) for retro guests"
 ENV DEBIAN_FRONTEND=noninteractive
@@ -92,3 +131,20 @@ VOLUME /var/lib/retronet
 HEALTHCHECK --interval=10s --timeout=5s --start-period=60s --retries=3 CMD ["/usr/local/sbin/retronet-health"]
 STOPSIGNAL SIGTERM
 ENTRYPOINT ["/usr/bin/tini", "-g", "--", "/usr/local/sbin/retronet-entrypoint"]
+
+# The gateway with WRP: Debian's headless Chromium (the "headless shell", without GTK, as WRP's own
+# image uses), a few fonts, and WRP as user "wrp". The service is off unless `wrp = yes`; the egress
+# filter lets this user reach ports 80 and 443 on the internet and nothing else (retronet-init).
+FROM gateway AS gateway-wrp
+LABEL org.opencontainers.image.description="Retro net gateway with WRP: the web of 1999 (VintageHive) and today's web rendered as pictures (WRP) for retro guests"
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      chromium-headless-shell fonts-liberation fonts-dejavu-core \
+ && rm -rf /var/lib/apt/lists/* \
+ && useradd --system --home-dir /run/retronet/wrp-home --no-create-home --shell /usr/sbin/nologin wrp
+COPY --from=wrp /out /opt/wrp
+RUN chmod 0755 /opt/wrp/wrp /etc/retronet/services.d/wrp/browser \
+ && test -x "$(command -v chromium-headless-shell)"
+
+# The default image (no --target): the gateway without WRP.
+FROM gateway

@@ -1,0 +1,14 @@
+#!/bin/sh
+# WRP, the Web Rendering Proxy (https://github.com/tenox7/wrp, Apache-2.0): today's web rendered by a
+# headless Chromium into a picture with a clickable image map, or into simple HTML, for old browsers.
+# Runs as "wrp"; its browser is the wrapper next to this script. No update checks, no downloads of
+# Archaic from GitHub (both off by their flags).
+. /run/retronet/wrp.env || exit 1
+# a browser left over from a WRP that died, and its profile
+pkill -KILL -u wrp 2>/dev/null
+find /run/retronet/wrp-home/tmp -mindepth 1 -delete 2>/dev/null
+cd /opt/wrp || exit 1
+exec setpriv --reuid=wrp --regid=wrp --init-groups --inh-caps=-all \
+  env -i PATH=/usr/bin:/bin HOME=/run/retronet/wrp-home TMPDIR=/run/retronet/wrp-home/tmp \
+  /opt/wrp/wrp -l "$WRP_LISTEN" -m "$WRP_MODE" -t "$WRP_IMAGE" -g "$WRP_GEOMETRY" \
+    -b /etc/retronet/services.d/wrp/browser -vercheck= -archaic=

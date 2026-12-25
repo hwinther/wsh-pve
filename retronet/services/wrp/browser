@@ -1,0 +1,4 @@
+#!/bin/sh
+# The browser WRP starts (its -b): Debian's headless Chromium with the flags wrp's init hook chose.
+# shellcheck disable=SC2046 # the flags are a list
+exec /usr/bin/chromium-headless-shell $(cat /run/retronet/wrp-browser-flags) "$@"
