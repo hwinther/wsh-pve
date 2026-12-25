@@ -11,7 +11,8 @@ xvfb=$!
 sleep 2
 export DISPLAY=:9
 rm -f xtest.wds
-./waferdeep -q -s -o xtest.wds -r 30 > xtest.log 2>&1 &
+# each game gets at most a minute, so a lost key fails the test instead of hanging it
+timeout 60 ./waferdeep -q -s -o xtest.wds -r 30 > xtest.log 2>&1 &
 game=$!
 sleep 3
 win=$(xdotool search --name "Wafer Deep" | head -1)
@@ -25,7 +26,7 @@ xdotool mousemove_relative -- 80 0; sleep 0.5           # turn right
 xdotool key k; sleep 0.5                               # save
 xdotool key q
 wait $game || true
-grep -E "WD_MSG|WD_DIG|WD_PLACE|WD_EXIT" xtest.log
+grep -E "WD_MSG|WD_DIG|WD_PLACE|WD_EXIT" xtest.log || true
 size=$(wc -c < xtest.wds)
 echo "save size: $size"
 ok=1
@@ -33,7 +34,7 @@ grep -q "WD_MSG SAVED" xtest.log && grep -q "^WD_DIG " xtest.log && grep -q "^WD
 
 # the ending
 rm -f xend.wds
-./waferdeep -q -s -c -lit 7 -o xend.wds -r 30 > xend.log 2>&1 &
+timeout 60 ./waferdeep -q -s -c -lit 7 -o xend.wds -r 30 > xend.log 2>&1 &
 game=$!
 sleep 3
 win=$(xdotool search --name "Wafer Deep" | head -1)
@@ -49,7 +50,7 @@ xdotool key q
 wait $game || true
 kill $xvfb 2>/dev/null || true
 wait $xvfb 2>/dev/null || true
-grep -E "WD_MSG|WD_WIN|WD_ENDING|WD_SUMMARY|WD_DIG|WD_PLACE|WD_LOAD|WD_EXIT" xend.log
+grep -E "WD_MSG|WD_WIN|WD_ENDING|WD_SUMMARY|WD_DIG|WD_PLACE|WD_LOAD|WD_EXIT" xend.log || true
 # the save: version 2, and the won byte after the inventory
 head=$(od -An -tu1 -j4 -N2 xend.wds | tr -s ' ')
 wonb=$(od -An -tu1 -j74 -N1 xend.wds | tr -d ' ')
@@ -59,4 +60,4 @@ grep -q "^WD_MSG SPIRE 8/8" xend.log && grep -q "^WD_WIN .*shards=8" xend.log &&
     grep -q "^WD_ENDING dismissed" xend.log && grep -q "^WD_PLACE " xend.log &&
     grep -q "^WD_DIG " xend.log && grep -q "^WD_LOAD won=1" xend.log &&
     [ "$head" = " 0 2" ] && [ "$wonb" = 1 ] || ok=0
-[ $ok = 1 ] && echo "XTEST PASSED" || { echo "XTEST FAILED"; exit 1; }
+[ $ok = 1 ] && echo "XTEST PASSED" || { echo "XTEST FAILED"; tail -n 40 xtest.log xend.log; exit 1; }
