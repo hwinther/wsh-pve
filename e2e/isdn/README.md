@@ -10,7 +10,8 @@ What works (stage 4): layer 1 activation, TEI assignment, layer 2, calls both wa
 PPP. The exchange hands each call to an Osmo-CC peer, `cc-echo.py`, which answers it and sends the
 B channel back. A data call (`isdns -s data64`) gets its own HDLC frames back, and a voice call hears
 itself. Data calls to the PPP number go to `pppd` instead, in the container or in the retro net's
-gateway, so SunISDN's `ispppd` gets an IP link (see "PPP over a B channel"). `cc-call.py` makes
+gateway, so SunISDN's `ispppd` gets an IP link (see "PPP over a B channel"), on one B channel or
+on both with PPP Multilink (see "PPP Multilink over both B channels"). `cc-call.py` makes
 calls the other way, from the exchange to the guest (see "Calls to the guest"). There is no routing
 between lines yet.
 
@@ -287,6 +288,77 @@ The numbers with a login (5557, 5559, 5560) take a user of the gateway's logins;
 address gives the ISDN caller a fixed address (`retronet-dialup add <user> --address <ip>` in the
 gateway).
 
+## PPP Multilink over both B channels
+
+SunISDN 1.0.4 does PPP Multilink (MP, RFC 1717, now RFC 1990): with `lcp_encapsulation MP`, ispppd
+dials a second call on B2 and spreads its packets over both calls, for twice the bandwidth (about
+110 kbit/s each way instead of 59). The far end is `pppd` in the container: `cc-echo.py
+--ppp-multilink` (or `CC_ECHO_ARGS="--ppp 2001 --ppp-multilink"` for the unit) adds `multilink mrru
+1600` to its options. Each call still gets its own pppd on its own pty; pppd keeps a bundle per peer
+(its endpoint discriminator, or its PAP/CHAP name), so the first call's pppd makes `ppp0` (`New bundle
+ppp0 created`), the second call's pppd joins it (`Link attached to ppp0`), and the kernel's
+multilink sends each packet as MP fragments over both. The retro net's modem is one line to one
+pppd, so `--ppp-multilink` does not go with `--ppp-modem`.
+
+The guest's `/etc/opt/SUNWisdn/isppp.cf`, with `192.0.2.2 isdn-local` and `192.0.2.1 isdn-peer` in
+`/etc/hosts`:
+
+```text
+version 1
+use_caller_id off
+ifconfig ifppp0 plumb isdn-local isdn-peer netmask + up private
+isdn_path
+	name			isdn-peer
+	interface		ifppp0
+	inactivity_timeout	300
+	called_number		2001 1 isdn_0 A data64
+	called_number		2001 1 isdn_0 A data64
+	ipcp_compression	off
+	lcp_compression		off
+	ccp			off
+	require_authentication	off
+	lcp_encapsulation	MP
+	lcp_mrru		1600
+	bandwidth_controller	on
+	clamp			2
+	bandwidth		2
+```
+
+One `called_number` line per link (SunISDN's sample config, "Bandwidth On Demand"); with
+`bandwidth_controller on` ispppd adds the second call by itself. `lcp_endpoint` may be left out:
+ispppd then sends a class 1 (locally assigned) discriminator, and pppd bundles by that. In the lab
+the second call came 10 s after the first (twice), and once only 70 s later, under load.
+
+What the peer logs with `-v` (`MP seq <n> <B/E flags>`, and the packet's protocol in a first
+fragment) shows the two ways of using a bundle. pppd cuts each full-size packet in two, the first
+fragment (B) on one call and the last (E) on the other; ispppd sends whole packets (BE), one call
+after the other:
+
+```text
+call 2: far end -> line: MP seq 899 E: 748 bytes
+call 3: far end -> line: MP seq 900 B: IP 748 bytes
+call 2: far end -> line: MP seq 901 E: 748 bytes
+call 3: line -> far end: MP seq 599 BE: IP 52 bytes
+call 2: line -> far end: MP seq 600 BE: IP 52 bytes
+```
+
+Each call's summary counts its MP fragments and their sequence numbers, which run on across both
+calls: `MP fragments 696 (seq 0..1352) in and 1124 (seq 0..2169) out` on B1 and `657 (seq
+39..1351) in and 1046 (seq 78..2168) out` on B2. The DBRI's trace has the same split: pipes 4/5
+(B1) and 6/7 (B2) each carry about half the frames, all with a good CRC.
+
+Transfers (FTP to and from the guest's `in.ftpd`, 300,000 random bytes, Python's `ftplib` in the
+container, the data compared after the round trip):
+
+| Link | To the guest | From the guest |
+| --- | --- | --- |
+| one B channel (`lcp_encapsulation PPP`) | 40.7 s, 59.0 kbit/s | 40.8 s, 58.8 kbit/s |
+| MP over B1 and B2 | 21.0 s, 114.5 kbit/s | 22.1 s, 108.5 kbit/s |
+
+The first MP transfer after the second call joined took 23.9 s and 22.0 s (100.6 and 108.9
+kbit/s); the later ones 21.0 s and 22.1-22.2 s. A single B channel gives 92 % of its 64 kbit/s to
+TCP payload; the bundle 85-89 % of 128.
+
 ## Calls to the guest
 
 `cc-call.py` places a call from the exchange to the guest. It runs in the exchange's container and
@@ -369,5 +441,6 @@ up, PPP through a stand-in pppd and pppd exiting).
 a line that never comes up, `--no-tei-audit`, a reconnect), `test_cc_echo.py` plays the endpoint
 against the echo peer (attach, a speech call echoed with the peer's SSRC, a wrong number, the 10 s
 keepalive; HDLC and async PPP framing; a PPP call through a stand-in pppd and through a stand-in
-modem, and a modem that answers `NO CARRIER`) and `test_alaw_tone.py` checks the codec and the measurement. The DBRI side is in the
+modem, and a modem that answers `NO CARRIER`; MP headers in both sequence number formats, and two
+calls with `--ppp-multilink` carrying fragments of one bundle) and `test_alaw_tone.py` checks the codec and the measurement. The DBRI side is in the
 qtest `sun4m-dbri-isdn-test` (pve-qemu).
