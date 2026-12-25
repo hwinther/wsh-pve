@@ -37,8 +37,11 @@
 // and reports each part's frame rate over that turn: the frames drawn over the time they took, from
 // the FPS lines, less the turn's first line, which can hold the end of the part before. There must
 // be FPS lines for all three parts and the canvas must change. A mode's "kind" in machines.json says which
-// of the three it is (sun4u's `ffb` and `ffb-doom`, on the Creator3D with the Sun keyboard and
-// mouse, are an `fb` and a `doom` mode); MODES takes kinds or the modes' own names.
+// of the three it is (sun4u's `ffb`, `ffb-doom` and `ffb-wshdemo`, on the Creator3D with the Sun
+// keyboard and mouse, are an `fb`, a `doom` and a `wshdemo` mode); MODES takes kinds or the modes'
+// own names. On the Creator3D wshdemo must store its frames into the card's mapped 32-bit view
+// (e2e/3dfx/soft/fbdev.c) rather than write() them a byte at a time: its snapshot's transcript
+// (<snapshot>-<memory>m.log next to the page) must say so.
 // Prints a JSON line per machine with the numbers. Exits 1 when a check fails.
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
@@ -383,7 +386,12 @@ function wshdemoRates(lines) {
   return out;
 }
 
-async function checkWshdemo(page, arch, rec, mode) {
+async function checkWshdemo(page, arch, rec, mode, entry) {
+  if (entry.device === "ffb") {
+    const log = await readFile(join(dir, `${entry.snapshot}-${machines[arch].display.memory}m.log`), "latin1").catch(() => "");
+    const line = (/^WSHDEMO: INFO fb .*$/m.exec(plain(log)) || [""])[0].trim();
+    check(rec, `${mode} dfb32`, line.includes("(dfb32)"), line || "no WSHDEMO: INFO fb line in the snapshot's transcript");
+  }
   const query = `${arch === "sparc32" ? "" : `arch=${arch}&`}mode=${mode}`;
   const st = await start(page, query, 600000);
   const r = (rec[mode] = { resume: st.resume, readyAfterQemuStartMs: st.times.prompt - st.times.qemuStart });
@@ -428,7 +436,7 @@ async function checkMachine(arch) {
       if (!modes.includes(kind) && !modes.includes(mode)) continue;
       if (kind === "fb") await checkFb(page, arch, rec, mode, entry);
       else if (kind === "doom") await checkDoom(page, arch, rec, mode);
-      else if (kind === "wshdemo") await checkWshdemo(page, arch, rec, mode);
+      else if (kind === "wshdemo") await checkWshdemo(page, arch, rec, mode, entry);
     }
     if (!modes.includes("serial")) return rec;
     const query = arch === "sparc32" ? "" : `arch=${arch}`;

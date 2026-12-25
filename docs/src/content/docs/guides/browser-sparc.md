@@ -33,6 +33,7 @@ A second row of buttons picks the mode (`?mode=`) on the three machines that hav
 | Creator3D | `ffb` | sun4u | The framebuffer mode on sun4u's Creator3D (FFB) in the UPA slot instead of the std VGA: 1152 x 900 in 24 bits, with the Sun keyboard and mouse |
 | Creator3D Doom | `ffb-doom` | sun4u | Doom on the Creator3D, at 3x (960 x 600) |
 | wshdemo | `wshdemo` | SS-5, sun4u, PC | wshdemo (`e2e/3dfx/demo`, the 3dfx guide's demo) through its software renderer: a lit cube, a tunnel and a plasma, 10 s each, round and round, drawn at 320 x 240 and shown at 2x (3x on the SS-5's cg3, through a 6x7x6 colour cube with a dither). Its frame rate is in the corner and on the serial console once a second: the speed test (see "How fast"). Space: next part, F: frame rate on or off, Esc: the shell |
+| Creator3D wshdemo | `ffb-wshdemo` | sun4u | wshdemo on the Creator3D, at 3x (960 x 720) |
 
 Click the screen to type on the machine's keyboard, and the terminal to type on the serial line.
 "Capture the mouse" hands the pointer to the machine until Esc. The screens are the SS-5's cg3
@@ -40,8 +41,9 @@ Click the screen to type on the machine's keyboard, and the terminal to type on 
 sun4u and the PC, and sun4u's Creator3D (1152 x 900, 24 bits) with a Sun Type 5 keyboard and mouse
 on the EBus su ports (`-vga ffb -machine sun-keyboard=on`, as an Ultra 10 with the card and as
 qemu-server sets it). OpenBIOS runs the card's FCode (`QEMU,ffb.bin`) since its patch 0054; Linux's
-`ffb` draws the console with the card's FBC, and fbDOOM draws through the card's 24-bit view, which
-it maps as an X server does (`e2e/wisp/README.md`, "On the Creator3D").
+`ffb` draws the console with the card's FBC, fbDOOM draws through the card's 24-bit view, which
+it maps as an X server does (`e2e/wisp/README.md`, "On the Creator3D"), and wshdemo stores into
+the card's 32-bit view, mapped the same way (`e2e/3dfx/soft/fbdev.c`).
 
 The page only runs free software: QEMU, OpenBIOS, SeaBIOS, wisp's Linux kernel and shell, fbDOOM
 and Freedoom. No
@@ -317,6 +319,23 @@ than native TCG with the WebAssembly backend and 180-230 times with the interpre
 dithered into the cg3's 256 colours and shown at 3x, 960 x 720, where the others show it at 2x.
 The workflow's checks print the same numbers for its runner (`wshdemo frames`).
 
+sun4u's Creator3D (`ffb-wshdemo`, 3x, 960 x 720) keeps up with its std VGA although it shows 2.25
+times the pixels. wshdemo maps the card's 32-bit view, as an X server does, and stores each pixel
+there; QEMU's model keeps that view as plain RAM (`e2e/3dfx/soft/fbdev.c`). Measured on 2026-12-25
+in the same way, frames a second:
+
+| Cube / tunnel / plasma | sun4u Creator3D (3x) | sun4u std VGA (2x), same runs |
+| --- | --- | --- |
+| TCI, the VM above (median of three runs) | 0.40 / 0.18 / 0.33 | 0.42 / 0.18 / 0.33 |
+| WebAssembly, the workflow's runner (one run) | 3.44 / 2.12 / 3.01 | 3.78 / 2.21 / 3.29 |
+| Native TCG, the snapshot's transcript | 49-50 in the cube | 63-64 in the cube |
+
+Before that, wshdemo wrote each frame to `/dev/fb0`, which Linux's `ffb` driver passes to the card's
+24-bit view a byte at a time, each byte an access to a device in QEMU. A frame then took 160-165 s
+under the interpreter, 100-200 s with the WebAssembly backend (on a busy host) and about 1.1 s in a
+native QEMU, in every part alike. With the WebAssembly backend the VM above was shared with other
+jobs during these measurements, and its numbers varied too much to give.
+
 ## Building it
 
 `web/Dockerfile` builds the files from Debian packages only: Emscripten 6.0.5 from Debian sid,
@@ -352,10 +371,6 @@ service worker is allowed without HTTPS. `python3 -m unittest discover -s web/te
 
 - A display for Arm virt (ramfb or virtio-gpu, with a virtio keyboard): its module has neither device.
 - Doom on the SS-5: fbDOOM for sparc32 needs the uClibc-ng toolchain, which this build doesn't have.
-- wshdemo on the Creator3D: wshdemo shows each frame with `write()` on `/dev/fb0`, which Linux's
-  `ffb` driver passes to the card a byte at a time, so a frame at 3x took about 155 s under the
-  interpreter (it measures that path, not the CPU). It would need to draw through the card's mapped
-  24-bit view, as fbDOOM does there.
 - The SS-5's OpenBIOS stops with an illegal instruction trap after "switching to new context", before
   Linux starts, when the kernel command line has the word `-nosound` in it, at its end or at its
   start (the same line with `--` and no `-nosound` boots). The wshdemo mode passes its `-nosound` in
