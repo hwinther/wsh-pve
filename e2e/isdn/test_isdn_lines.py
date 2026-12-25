@@ -67,10 +67,10 @@ class ConfigTest(unittest.TestCase):
 
     def test_no_msn_and_host(self):
         plan = lines.parse_plan(PLAN)
-        text = lines.line_config(plan, "a", host="10.77.0.5", msn=False)
+        text = lines.line_config(plan, "a", host="192.0.2.5", msn=False)
         self.assertNotIn("msn", text)
-        self.assertIn('cc "local 10.77.0.5:4210"', text)
-        self.assertIn("1002@10.77.0.5:4211", text)
+        self.assertIn('cc "local 192.0.2.5:4210"', text)
+        self.assertIn("1002@192.0.2.5:4211", text)
 
     def test_one_line_routes_nowhere(self):
         plan = lines.parse_plan("a 4210 1001\n")
