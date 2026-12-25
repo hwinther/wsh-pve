@@ -430,7 +430,7 @@ a VM with `line --address` dialled 5555, 5557, 5559 and 5560 (a Linux guest; MPP
 its fixed address; a NIC guest and a call reached each other; a newer template ran on an older
 container's state volume; `bridge` let a container guest's DHCP pass Docker's `FORWARD` drop and the
 rule came back after Docker restarted; a container line worked from inside an ISDN exchange's
-container; FreeDOS by NIC (Crynwr `PCNTPK` on `pcnet`, mTCP) got a lease and fetched pages.
+container (and on 2026-12-25 carried an ISDN guest's PPP call through the exchange); FreeDOS by NIC (Crynwr `PCNTPK` on `pcnet`, mTCP) got a lease and fetched pages.
 
 Not tested yet: Windows 95, NT 4 or XP guests, and Windows dialers on 5557, 5559 and 5560.
 :::
