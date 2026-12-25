@@ -64,7 +64,8 @@ scripts alike. A machine with a `display` has display modes next to the serial s
 `fb` boots `kernel-fb` with `wisp=shell` (a shell on the serial console and one on the screen),
 `doom` starts fbDOOM from the games disk with `freedoom1.rsp -fps`, and `wshdemo` starts wshdemo
 (`e2e/3dfx/demo`: the lit cube, the tunnel and the plasma through the software renderer
-`e2e/3dfx/soft`, 320 x 240 shown at the largest integer scale) with `-nosound`: it goes through its
+`e2e/3dfx/soft`, 320 x 240 shown at the largest integer scale) with `@/data/wshdemo.rsp` (`-nosound`:
+a word the SS-5's OpenBIOS stops on when it is on the kernel command line itself): it goes through its
 three parts in turn for as long as it runs, shows its frame rate on the screen and prints
 `WSHDEMO: FPS part=... fps=... ms=...` on the serial console about once a second; Space switches the
 part, F hides the frame rate, Esc quits to the shell. sun4u's `ffb`, `ffb-doom` and `ffb-wshdemo`

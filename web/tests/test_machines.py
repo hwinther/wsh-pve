@@ -138,7 +138,9 @@ class DisplayModes(unittest.TestCase):
                         self.assertIn(f"wisp_run=/data/wshdemo-{arch}", words)
                         self.assertIn("wisp_data=/dev/sda", words)
                         self.assertIn("wisp_after=shell", words)
-                        self.assertEqual(words[words.index("--") + 1:], ["-nosound"])
+                        # -nosound in a response file: the SS-5's OpenBIOS stops on that word on
+                        # the command line (e2e/wisp/gamesdisk.py, WSHDEMO_RSP)
+                        self.assertEqual(words[words.index("--") + 1:], ["@/data/wshdemo.rsp"])
                         self.assertEqual(e["ready"], ["WSHDEMO: FPS part=cube", "WSHDEMO: FPS part="])
                     else:
                         self.assertIn("disk", d)
