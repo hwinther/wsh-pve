@@ -132,6 +132,12 @@ device (`/dev/ttyS0`) and `socket`:
   The retro net's relay uses it to end a terminal call when the guest hangs up. With the setup on
   this page, atduck holds the socket: after a hang-up it has to connect again, which atduck does not
   do by itself, so keep a plain `socket` here.
+- **`socket,modemctl=1,carrier=1`** also lets the program act as the modem: DCD (carrier) and RI
+  (ring) follow what it sends instead of the connection, so the guest sees carrier only during a
+  call and loses it when the far end hangs up. In its data `0xff` starts a status byte (`0xff 0xff`
+  is one `0xff`, `0xff` then `0x00` to `0x03` sets DCD as bit 0 and RI as bit 1); DSR shows that a
+  program is connected. The retro net's relay speaks it (`wsh-retronet line` sets it); for
+  `qm terminal` leave it off, or the guest sees no carrier.
 - **`bbs`** gives the guest's terminal program a command line instead of a modem: at `AT` it answers
   `OK`, and `ATDT bbs` opens a `lemu>` prompt with file transfer to and from a folder on the node
   (ZMODEM `sz`/`rz`, YMODEM, XMODEM, Kermit). It comes from LEMU. Options:

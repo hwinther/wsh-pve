@@ -11,11 +11,19 @@
 # call, and the relay connects again after POLL seconds (0.25) to wait for the next one. Without
 # modemctl the line stays connected as before.
 #
+# With QEMU's modemctl-carrier too ("serialN: socket,modemctl=1,carrier=1") each call goes through
+# modem-carrier, which gives the guest the modem's DCD (on at CONNECT, off at NO CARRIER: the far
+# end's hang-up reaches the guest) and RI. CARRIER=auto (the default) looks at the running QEMU's
+# command line (the pid file beside the socket, /var/run/qemu-server/<vmid>.pid) at each
+# connection, so a VM started before or after the change gets what its QEMU expects; CARRIER=1 or 0
+# says it.
+#
 # modem-relay --call is the second half, run by socat for each connection: stdin and stdout are the
 # VM's port, $MODEM the modem.
 set -u
 
 if [ "${1:-}" = --call ]; then
+	[ "${CARRIER:-0}" = 1 ] && exec "${0%/*}/modem-carrier" "$MODEM"
 	# the guest's first byte, as an octal escape for printf; nothing when QEMU hung up first
 	first=$(dd bs=1 count=1 2>/dev/null | od -An -to1 | tr -d ' \n')
 	[ -n "$first" ] || exit 0
@@ -28,6 +36,18 @@ serial=${1:?usage: modem-relay SERIAL_SOCKET MODEM}
 MODEM=${2:?usage: modem-relay SERIAL_SOCKET MODEM}
 export MODEM
 poll=${POLL:-0.25}
+carrier=${CARRIER:-auto}
+# Does the QEMU that listens on $serial have modemctl-carrier=on for it? Its pid file is beside the
+# socket (Proxmox VE: /var/run/qemu-server/<vmid>.pid for <vmid>.serialN); PROC is /proc (tests)
+qemu_carrier() {
+	local base pidfile pid
+	base=${serial##*/}
+	pidfile=${serial%/*}/${base%%.*}.pid
+	# QEMU writes its pid file before it makes the socket
+	[ -r "$pidfile" ] && read -r pid < "$pidfile" && [ -n "$pid" ] || return 1
+	tr '\0' '\n' < "${PROC:-/proc}/$pid/cmdline" 2> /dev/null |
+		awk -v p="path=$serial," 'index($0, p) && /(^|,)modemctl-carrier=on(,|$)/ { f = 1 } END { exit !f }'
+}
 self=$(readlink -f "$0")
 state=
 note() {
@@ -42,7 +62,12 @@ while :; do
 		sleep 1
 		continue
 	fi
-	note there "$serial is there: relaying it to $MODEM"
+	case $carrier in
+	auto) if qemu_carrier; then CARRIER=1; else CARRIER=0; fi ;;
+	*) CARRIER=$carrier ;;
+	esac
+	export CARRIER
+	note "there$CARRIER" "$serial is there: relaying it to $MODEM$([ "$CARRIER" = 1 ] && echo ', with the modem'"'"'s carrier')"
 	socat "UNIX-CONNECT:$serial" "EXEC:$self --call" || state=
 	sleep "$poll"
 done

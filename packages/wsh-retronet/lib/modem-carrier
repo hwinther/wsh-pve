@@ -1,0 +1,138 @@
+#!/usr/bin/perl
+# modem-carrier MODEM: one call of modem-relay for a VM port with QEMU's modemctl-carrier
+# ("serialN: socket,modemctl=1,carrier=1"). stdin and stdout are the VM's port, MODEM the gateway's
+# modem (a socat address). Like modem-relay --call it waits for the guest's first byte, then
+# connects the modem with socat, and it also gives the guest the modem's status lines: the
+# modem's output is passed on with each 0xff doubled, and a status byte (0xff, then 0x01 for DCD,
+# 0x02 for RI, 0x00 for neither) is put in where the modem's state changes:
+#
+#   CONNECT ...             carrier on (after the result code's line)
+#   NO CARRIER              carrier off (the far end hung up, or the call failed)
+#   OK after ATH, ATZ, AT&F carrier off (the guest hung up in online command mode, after +++)
+#   RING                    RI on for a second or two (as a modem's ring signal)
+#
+# atduck's verbal result codes (ATV1, its default) are what it reads; with ATV0 the lines do not
+# change. Exits when either side closes: QEMU then drops DSR and DCD, and modem-relay connects again.
+use strict;
+use warnings;
+
+my $modem = shift or die "usage: modem-carrier MODEM\n";
+my $ESC = "\xff";
+my $RING_SECONDS = 2;    # whole seconds: RI stays on for 1-2 s
+
+# the guest's first byte
+my $first = '';
+my $n = sysread(STDIN, $first, 1);
+exit 0 unless $n;
+
+pipe(my $to_modem_r, my $to_modem_w) or die "pipe: $!";
+pipe(my $from_modem_r, my $from_modem_w) or die "pipe: $!";
+my $pid = fork() // die "fork: $!";
+if ($pid == 0) {
+	close $to_modem_w;
+	close $from_modem_r;
+	open(STDIN, '<&', $to_modem_r) or die "dup: $!";
+	open(STDOUT, '>&', $from_modem_w) or die "dup: $!";
+	exec('socat', '-', $modem) or die "socat: $!";
+}
+close $to_modem_r;
+close $from_modem_w;
+
+sub put {
+	my ($fh, $data) = @_;
+	while (length $data) {
+		my $w = syswrite($fh, $data);
+		return 0 unless defined $w && $w > 0;
+		substr($data, 0, $w) = '';
+	}
+	return 1;
+}
+
+my ($carrier, $ring, $ring_until) = (0, 0, 0);
+my $modem_line = '';    # the modem's current output line, for its result codes
+my $guest_line = '';    # the guest's current command line
+my $hangup_asked = 0;   # the guest's last command hangs up (ATH, ATZ, AT&F)
+
+sub status {
+	return $ESC . chr(($carrier ? 1 : 0) | ($ring ? 2 : 0));
+}
+
+put($to_modem_w, $first) or exit 0;
+guest_bytes($first);
+
+sub guest_bytes {
+	for my $c (split //, $_[0]) {
+		if ($c eq "\r" || $c eq "\n") {
+			my $cmd = uc $guest_line;
+			$cmd =~ s/\s+//g;
+			$hangup_asked = $cmd =~ /^AT(?:H0?|Z\d?|&F\d?)$/ ? 1 : 0 if length $cmd;
+			$guest_line = '';
+		} elsif (length $guest_line < 64) {
+			$guest_line .= $c;
+		}
+	}
+}
+
+# returns the status byte to send after this output, or ''
+sub modem_line_done {
+	my $line = $modem_line;
+	$modem_line = '';
+	$line =~ s/^\s+|\s+$//g;
+	return '' unless length $line;
+	my $was = status();
+	if ($line =~ /^CONNECT\b/) {
+		$carrier = 1;
+		$ring = 0;
+	} elsif ($line eq 'NO CARRIER') {
+		$carrier = 0;
+	} elsif ($line eq 'OK' && $carrier && $hangup_asked) {
+		$carrier = 0;
+		$hangup_asked = 0;
+	} elsif ($line eq 'RING' && !$carrier) {
+		$ring = 1;
+		$ring_until = time + $RING_SECONDS;
+	}
+	my $now = status();
+	return $now eq $was ? '' : $now;
+}
+
+my ($rin, $buf) = ('', '');
+vec($rin, fileno(STDIN), 1) = 1;
+vec($rin, fileno($from_modem_r), 1) = 1;
+while (1) {
+	my $timeout = $ring ? 0.2 : undef;
+	my $nfound = select(my $rout = $rin, undef, undef, $timeout);
+	next if $nfound < 0 && $!{EINTR};
+	if ($ring && time >= $ring_until) {
+		$ring = 0;
+		put(\*STDOUT, status()) or last;
+	}
+	next unless $nfound > 0;
+	if (vec($rout, fileno(STDIN), 1)) {
+		my $r = sysread(STDIN, $buf, 4096);
+		last unless $r;
+		guest_bytes($buf);
+		put($to_modem_w, $buf) or last;
+	}
+	if (vec($rout, fileno($from_modem_r), 1)) {
+		my $r = sysread($from_modem_r, $buf, 4096);
+		last unless $r;
+		my $out = '';
+		for my $c (split //, $buf) {
+			$out .= $c eq $ESC ? $ESC . $ESC : $c;
+			if ($c eq "\r" || $c eq "\n") {
+				$out .= modem_line_done();
+			} elsif (length $modem_line < 40) {
+				$modem_line .= $c;
+			} else {
+				$modem_line = "\x00";    # too long for a result code
+			}
+		}
+		put(\*STDOUT, $out) or last;
+	}
+}
+close $to_modem_w;
+close $from_modem_r;
+kill 'TERM', $pid;
+waitpid($pid, 0);
+exit 0;

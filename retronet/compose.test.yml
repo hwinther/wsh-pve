@@ -21,12 +21,13 @@ services:
       RETRONET_ARCHIVE_MODE: ${RETRONET_TEST_ARCHIVE_MODE:-offline}
       RETRONET_ARCHIVE_UPSTREAM: http://web.archive.org
       RETRONET_ARCHIVE_MIN_INTERVAL: "0.2"
-      # the modem: two dial-up addresses (so a third call finds none), a PAP number, one whitelisted
-      # BBS on the fake internet, the TCP listener for the dial-up client's address only
+      # the modem: two dial-up addresses (so a third call finds none), a PAP number, two whitelisted
+      # BBSes on the fake internet (5554 hangs up by itself), the TCP listener for the dial-up
+      # client's address only
       RETRONET_MODEM: ${RETRONET_TEST_MODEM:-yes}
       RETRONET_MODEM_RANGE: 192.168.99.200,192.168.99.201
       RETRONET_MODEM_PAP_SECRETS: /etc/retronet/ppp-users
-      RETRONET_MODEM_TELNET: 5553=192.88.99.10:2323
+      RETRONET_MODEM_TELNET: 5553=192.88.99.10:2323 5554=192.88.99.10:2324
       RETRONET_MODEM_TCP: "6400"
       # an answering line: 5570 rings the stand-in ISP's modems (isp below)
       RETRONET_MODEM_LINES: "5570"
@@ -55,10 +56,12 @@ services:
       additional_contexts:
         relay: ../packages/wsh-retronet/lib
     image: retronet-testkit:${RETRONET_TAG:-local}
-    # DNS, a BBS for the modem's whitelisted number, and the Wayback stand-in
+    # DNS, a BBS for the modem's whitelisted number, one that hangs up after 3 s (the far end's
+    # hang-up), and the Wayback stand-in
     command: >-
       sh -c 'dnsmasq --conf-file=/opt/retronet-test/fakenet-dns.conf --keep-in-foreground &
       socat TCP-LISTEN:2323,fork,reuseaddr SYSTEM:"echo RETRONET-TEST-BBS; cat" &
+      socat TCP-LISTEN:2324,fork,reuseaddr SYSTEM:"echo BYEBBS; sleep 3" &
       exec python3 -u fakenet.py'
     networks:
       internet:

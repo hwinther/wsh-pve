@@ -8,6 +8,10 @@
 # the port (which drops DTR), then dial "AT" again on a new open, as a terminal program would.
 # dial.more= more PPP calls after the first, comma separated, each number/user/password[/option]
 # (option: a pppd option such as require-mppe-128): each must get a pool address and the page.
+# dial.carrier=1 (QEMU's modemctl-carrier and the relay's carrier): the first call waits for DCD
+# (pppd's "modem" instead of "local"), and at the end dial.far= (a BBS that hangs up by itself,
+# dial.farbanner= a word of its banner) is called: DCD off before, on after CONNECT, and off again
+# after its NO CARRIER, as /proc/tty/driver/serial shows the lines.
 /bin/busybox --install -s /bin
 export PATH=/sbin:/bin
 mount -t proc proc /proc; mount -t sysfs sys /sys; mount -t devtmpfs dev /dev
@@ -16,11 +20,12 @@ for m in slhc ppp_generic ppp_async bsd_comp ppp_deflate libarc4 ppp_mppe; do
   [ -f /lib/modules/$m.ko ] && insmod /lib/modules/$m.ko
 done
 ip link set lo up
-NUM=5555 URL='' EXPECT='' POOL='' GW='' BBS='' BANNER='' MORE=''
+NUM=5555 URL='' EXPECT='' POOL='' GW='' BBS='' BANNER='' MORE='' CARRIER=0 FAR='' FARBANNER=''
 for a in $(cat /proc/cmdline); do case $a in
   dial.num=*) NUM=${a#*=} ;; dial.url=*) URL=${a#*=} ;; dial.expect=*) EXPECT=${a#*=} ;;
   dial.pool=*) POOL=$(echo ${a#*=} | tr , ' ') ;; dial.gw=*) GW=${a#*=} ;;
   dial.bbs=*) BBS=${a#*=} ;; dial.banner=*) BANNER=${a#*=} ;; dial.more=*) MORE=$(echo ${a#*=} | tr , ' ') ;;
+  dial.carrier=*) CARRIER=${a#*=} ;; dial.far=*) FAR=${a#*=} ;; dial.farbanner=*) FARBANNER=${a#*=} ;;
 esac; done
 cat > /etc/ppp/chat <<C
 ABORT BUSY
@@ -32,9 +37,15 @@ TIMEOUT 20
 OK ATDT$NUM
 CONNECT ""
 C
+# COM1's modem lines as the kernel sees them (RTS|CTS|DTR|DSR|CD|RI)
+lines() { awk '$1 == "0:" { print $NF }' /proc/tty/driver/serial; }
+dcd() { case "|$(lines)|" in *'|CD|'*) echo on ;; *) echo off ;; esac; }
 echo "GUEST: dialling $NUM on ttyS0"
+# with the modem's carrier pppd waits for DCD after CONNECT and treats its loss as a hang-up
+line_opt=local
+[ "$CARRIER" = 1 ] && line_opt=modem
 # any user name and password: the gateway's default number accepts every PAP login
-pppd /dev/ttyS0 115200 connect "chat -f /etc/ppp/chat" updetach noauth local nocrtscts noipdefault \
+pppd /dev/ttyS0 115200 connect "chat -f /etc/ppp/chat" updetach noauth $line_opt nocrtscts noipdefault \
   defaultroute usepeerdns noipv6 user retro password guest maxfail 1 lcp-echo-interval 0 \
   linkname guest logfile /tmp/pppd.log
 rc=$?
@@ -44,7 +55,7 @@ if [ $rc = 0 ]; then
   addr=$(ip -4 -o addr show dev ppp0 | awk '{print $4; exit}')
   peer=$(ip -4 -o addr show dev ppp0 | awk '{sub("/.*", "", $6); print $6; exit}')
   echo "GUEST: address $addr peer $peer"
-  ok=no
+  ok=no fetched=no
   for p in $POOL; do [ "$p" = "$addr" ] && ok=yes; done
   echo "GUEST: ADDRESS-IN-POOL $ok"
   [ "$peer" = "$GW" ] && echo "GUEST: PEER-IS-GATEWAY yes"
@@ -52,9 +63,12 @@ if [ $rc = 0 ]; then
   grep -qx "nameserver $GW" /etc/resolv.conf && echo "GUEST: DNS-IS-GATEWAY yes"
   if wget -q -T 60 -O /tmp/page "$URL"; then
     echo "GUEST: fetched $URL, $(wc -c < /tmp/page) bytes"
-    grep -q "$EXPECT" /tmp/page && echo "GUEST: FETCH OK"
+    grep -q "$EXPECT" /tmp/page && echo "GUEST: FETCH OK" && fetched=yes
   else
     echo "GUEST: FETCH FAILED"
+  fi
+  if [ "$CARRIER" = 1 ] && [ "$ok" = yes ] && [ "$fetched" = yes ]; then
+    echo "GUEST: CARRIER PPP OK (pppd waited for DCD; lines $(lines))"
   fi
   killall pppd
   n=0; while pidof pppd >/dev/null && [ $n -lt 40 ]; do sleep 0.5; n=$((n+1)); done
@@ -67,6 +81,9 @@ for call in $MORE; do
   sleep 2
   stty -F /dev/ttyS0 115200 raw -echo clocal
   timeout 2 cat /dev/ttyS0 > /dev/null
+  # closing the port dropped DTR, and with modemctl QEMU hung up the relay, which needs a moment to
+  # connect again: what the guest sends before then is lost (chat would wait for OK in vain)
+  sleep 1
   sed "s/ATDT[0-9]*/ATDT$num/" /etc/ppp/chat > /tmp/chat.more
   echo "GUEST: dialling $num as $user ${opt:+($opt)}"
   pppd /dev/ttyS0 115200 connect "chat -f /tmp/chat.more" updetach noauth local nocrtscts noipdefault \
@@ -91,16 +108,52 @@ if [ -n "$BBS" ]; then
   printf '%s\n' 'ABORT "NO CARRIER"' 'ABORT ERROR' 'ABORT "NO DIALTONE"' 'TIMEOUT 20' \
     '"" ATZ' "OK ATDT$BBS" 'CONNECT ""' "$BANNER" '' > /tmp/bbs.chat
   printf '%s\n' 'TIMEOUT 10' '"" AT' 'OK ""' > /tmp/at.chat
+  # clocal first (stty opens without waiting): with the modem's carrier an open waits for DCD
+  stty -F /dev/ttyS0 clocal
   exec 3<>/dev/ttyS0
   stty -F /dev/ttyS0 115200 raw -echo clocal hupcl
+  # stty's own open and close dropped DTR, a hang-up: wait for the relay again
+  sleep 1
   if chat -s -v -f /tmp/bbs.chat <&3 >&3 2>/tmp/chat.log; then echo "GUEST: BBS CONNECTED"; else echo "GUEST: BBS FAILED"; fi
   sed 's/^/GUEST: chat: /' /tmp/chat.log
   exec 3>&-
   echo "GUEST: BBS HUNG UP (port closed)"
   sleep 3
+  stty -F /dev/ttyS0 clocal
   exec 3<>/dev/ttyS0
   stty -F /dev/ttyS0 115200 raw -echo clocal hupcl
+  # stty's own open and close dropped DTR, a hang-up: wait for the relay again
+  sleep 1
   if chat -s -v -f /tmp/at.chat <&3 >&3 2>/tmp/chat.log; then echo "GUEST: BBS REDIAL OK"; else echo "GUEST: BBS REDIAL FAILED"; fi
+  sed 's/^/GUEST: chat: /' /tmp/chat.log
+  exec 3>&-
+fi
+if [ -n "$FAR" ]; then
+  # The far end hangs up: the modem says NO CARRIER and DCD must fall. The port stays open with
+  # clocal, so the hang-up does not end this shell's reads.
+  sleep 2
+  stty -F /dev/ttyS0 clocal
+  exec 3<>/dev/ttyS0
+  stty -F /dev/ttyS0 115200 raw -echo clocal hupcl
+  # stty's own open and close dropped DTR, a hang-up: wait for the relay again
+  sleep 1
+  timeout 2 cat /dev/ttyS0 > /dev/null
+  echo "GUEST: FAR DCD BEFORE $(dcd) ($(lines))"
+  printf '%s\n' 'ABORT "NO CARRIER"' 'ABORT ERROR' 'TIMEOUT 20' '"" ATZ' "OK ATDT$FAR" 'CONNECT ""' "$FARBANNER" '' > /tmp/far.chat
+  if chat -s -v -f /tmp/far.chat <&3 >&3 2>/tmp/chat.log; then
+    sleep 0.5
+    echo "GUEST: FAR DCD CONNECTED $(dcd) ($(lines))"
+    printf '%s\n' 'TIMEOUT 20' '"NO CARRIER" ""' > /tmp/nocarrier.chat
+    if chat -s -v -f /tmp/nocarrier.chat <&3 >&3 2>>/tmp/chat.log; then
+      echo "GUEST: FAR NO CARRIER"
+      sleep 0.5
+      echo "GUEST: FAR DCD AFTER $(dcd) ($(lines))"
+    else
+      echo "GUEST: FAR NO NO CARRIER"
+    fi
+  else
+    echo "GUEST: FAR FAILED"
+  fi
   sed 's/^/GUEST: chat: /' /tmp/chat.log
   exec 3>&-
 fi

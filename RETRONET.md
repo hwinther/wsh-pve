@@ -381,8 +381,9 @@ terminal call to the BBS, its port closed (DTR drops) and `OK` on the next open 
 modemctl. Not verified: a Windows terminal program (HyperTerminal's Disconnect) through a node with
 the new packages.
 
-The other way round, the modem's carrier, does not cross yet: when the BBS ends the call, atduck
-says `NO CARRIER` on the line but the guest's DCD stays on (it shows that the relay is connected).
+The other way round, the modem's carrier, did not cross: when the BBS ended the call, atduck said
+`NO CARRIER` on the line but the guest's DCD stayed on (it showed that the relay was connected).
+Built 2026-12-25, see "The modem's carrier" below.
 
 ## Guests reach each other, logins and the node's pieces
 
@@ -478,6 +479,126 @@ Learned:
   million times, `pct exec` hung); `create`'s default 1024 MiB is the floor.
 - Not verified: Windows GUI dialers on 5557, 5559 and 5560 (Windows 95, NT 4, XP); the owner's
   Windows VMs were not changed for it.
+
+## The modem's carrier, the bridge unit, upgrades and macvlan
+
+Four leftovers of stage 3, done 2026-12-25.
+
+### The modem's carrier: the far end's hang-up reaches the guest
+
+With `modemctl` DCD showed whether a peer was connected, and the relay is connected all the time
+(with `modemctl-wait` it waits for the guest's first byte), so the guest saw carrier in command mode
+and kept it after the far end hung up. A guest that waits for carrier, or ends a call when it goes
+(pppd's `modem`, Windows' modem driver, a terminal program's status), never noticed.
+
+- **QEMU: `modemctl-carrier`** (ours, pve-qemu `wsh/0461`, qtest additions `wsh/0462`): the peer
+  acts as the modem and sends the modem's status lines in its data. `0xff` starts a status byte:
+  `0xff 0xff` is one `0xff` of data, `0xff` followed by `0x00`-`0x03` sets DCD (bit 0) and RI
+  (bit 1), any other byte after `0xff` is dropped with it. DSR is on while a peer is connected (the
+  modem is there), every line is off without one, and DCD starts off for each new peer. The
+  guest's data to the peer is unchanged (nothing to escape that way). It needs `modemctl` and is
+  refused with `telnet`, whose IAC handling uses the same byte. Our code, so a QEMU candidate as
+  well as a LEMU one (LEMU's `modemctl` is the base).
+- **qemu-server: `serialN: socket,modemctl=1,carrier=1`** adds `modemctl-carrier=on`; `carrier=1`
+  without `modemctl=1` is refused. `qm terminal` on such a port works, but the guest sees no carrier.
+- **The relay: `modem-carrier`.** For a port with `modemctl-carrier` each call goes through
+  `/usr/lib/wsh-retronet/modem-carrier` (Perl, `perl-base` only) instead of `cat`: it doubles each
+  `0xff` from the modem and reads atduck's result codes: `CONNECT` turns the carrier on (after the
+  line), `NO CARRIER` off, `OK` after the guest's `ATH`, `ATZ` or `AT&F` in online command mode off,
+  and `RING` raises RI for a second or two. The relay decides at each connection whether to use it,
+  from the running QEMU's command line (the pid file beside the socket and `/proc/<pid>/cmdline`),
+  so a VM still running with the old setting keeps working and one restarted with `carrier=1` gets it;
+  `CARRIER=0|1` in the unit's environment overrides that. The unit's `ProtectProc=invisible` became
+  `default` for it: without `CAP_SYS_PTRACE` the relay could not see QEMU's process.
+- **`wsh-retronet line`** sets `socket,modemctl=1,carrier=1` when qemu-server knows `carrier`
+  (`--no-carrier` keeps `modemctl=1` alone, `--no-modemctl` a plain socket).
+
+Decided:
+
+- **In-band, escaped with `0xff`, from the peer only.** QEMU's socket chardev has one connection
+  and no side channel; telnet's RFC 2217 (`NOTIFY-MODEMSTATE`) would need IAC escaping both ways, and
+  QEMU's telnet mode does not escape what it sends, which breaks PPP (every frame starts `0xff
+  0x03`). A QMP property set by the relay would need the VM's QMP socket, which Proxmox VE uses
+  itself. A second socket per port would need qemu-server and the unit to carry two paths.
+- **The relay reads the result codes, not atduck.** atduck has no out-of-band carrier signal; its
+  verbal result codes (`ATV1`, the default and what Windows and chat use) are what a terminal
+  program reads too. With `ATV0` (numeric codes) DCD stays off; text such as `NO CARRIER` sent by a
+  BBS inside a call would end the carrier early.
+- **DSR follows the relay**, as a modem that is switched on; CTS stays on (no flow control on the
+  socket). RI pulses at `RING`, which the retro net's modem does not send today (no calls into a
+  guest); it is there for the ISDN exchange's calls later.
+
+Learned:
+
+- With the carrier, opening the port without `clocal` waits for DCD, as with a real modem: the
+  tiny guest's terminal calls set `clocal` with `stty` (which opens without waiting) first. pppd
+  with `modem` (its default) waited for DCD after `CONNECT` and then ran as before.
+- A Linux guest that redials at once after a hang-up can lose its first command: the hang-up (DTR
+  drops, also when a program only opens and closes the port) makes QEMU close the relay's
+  connection, and the relay connects again after 0.25 s; what the guest sends before then is
+  dropped. The tiny guest waits a second; Windows' dialers wait longer by themselves.
+- QEMU applies the status byte when it reads it, before the guest has read the bytes before it from
+  its FIFO, so a guest can see DCD drop just before it reads `NO CARRIER`, as with a real modem.
+
+Tested: qtest `serial-modemctl-test` (6/6, three runs; the carrier: no lines without a peer, DSR
+with one, DCD and RI on and off, `0xff 0xff` as data, a reserved byte dropped, a status byte split
+over two reads, every line off when DTR drops, a new peer without carrier after a half escape;
+without the option a `0xff` is data; refused without `modemctl` and with `telnet`); qemu-server's
+`run_serial_tests.pl` (45); the package test (96: the relay against a stand-in QEMU with and
+without `modemctl-carrier` in its command line, RI for `RING`, DCD at `CONNECT`, `NO CARRIER` and
+`ATH`, `0xff` doubled; `line` with and without `carrier` in qemu-server). The gateway's test:
+`relay-test.py` against the real atduck (a new whitelisted BBS, 5554, hangs up 3 s after its
+banner: `CONNECT`, DCD on, `NO CARRIER`, DCD off, the modem back in command mode), and with
+`MODEMCTL_QEMU_DIR` the tiny guest in QEMU with `modemctl-carrier`: pppd with `modem` waited for
+DCD, and a call to 5554 ended with `NO CARRIER` and DCD off in `/proc/tty/driver/serial`. On the
+test node: the tiny guest in a QEMU built from this branch (run by hand, no Proxmox VE VM: the
+node's `pve-qemu-kvm` was not changed) through the hardened `wsh-retronet-modem@` unit, which found
+`modemctl-carrier` in QEMU's command line, and the node's gateway container: PPP on 5555 with `modem`
+and the page from VintageHive, then a terminal call to VintageHive's BBS (5552): DCD off before the
+call, on after `CONNECT`, and when the BBS's connection was cut inside the gateway (`ss -K`) the
+guest read `NO CARRIER` and DCD was off. The unit stopped cleanly (not `failed`). Not verified: Windows (HyperTerminal's status,
+DUN on a far hang-up), which needs the new `pve-qemu-kvm` on a node.
+
+### The Docker bridge unit, against the real iptables
+
+`wsh-retronet-docker-bridge@<bridge>` came with the container lines (above). New:
+`packages/wsh-retronet/bridge-test.sh` runs the helper against the real iptables and a real Linux
+bridge with `br_netfilter`, in a network namespace of its own (a privileged container in CI, `ip
+netns exec` on a node): two namespaces on the bridge, the `FORWARD` policy `DROP` and the jump to
+`DOCKER-USER` as Docker sets them. On the test node (iptables legacy, `br_netfilter`): the guests
+did not reach each other, did with the rule (inserted once however often `add` ran), did not after
+`del` (every copy removed), and did again after a flush and `add`; without a `DOCKER-USER` chain
+`add` fails and `del` does nothing (11 checks). The node's own rules were the same before and
+after. On a host without `br_netfilter` (the runner, nftables backend) only the rule handling runs
+(7). The units now count exit 143 (socat's and the relay's on a stop's `SIGTERM`) as success, so a
+stopped `wsh-retronet-ctline@` or `wsh-retronet-modem@` is no longer `failed`.
+
+### A newer template on the same state volume
+
+Run again 2026-12-25 on the test node, by the guide's steps, with the released templates: a
+gateway from `retronet-gateway_0.8-gcee7ce9` on a throwaway bridge, with an extra setting
+(`year = 1998`), a login written by hand to `dialup-users` and a file of its own on the state
+volume; shut down; a new container from `retronet-gateway_0.10-g1b490bc` (`wsh-retronet create`),
+its own state volume removed, the old one moved over (`pct move-volume`), the old container
+destroyed, the new one started. Kept: `retronet.conf` (the year in the gateway's environment), the
+admin password, the login (`retronet-dialup list`), the file, VintageHive's data (same files;
+its databases changed as it ran). Healthy, forwarding on for the retro side and off for the uplink
+and `ip_forward`. Nothing to fix.
+
+### Docker with macvlan
+
+The guide's compose file for a Docker host, run by `retronet/test/macvlan.sh` (by hand, as root on
+the Docker host: it makes a dummy interface as the VLAN's parent, so never the host's uplink, and
+removes everything afterwards). Docker 27.5: Docker made the VLAN interface on the parent; the
+gateway was healthy; a client container on the same macvlan network got a lease from the pool, the
+gateway as router and DNS server, VintageHive's home page and the archived `www.netscape.com`; it
+had no ping to the internet, and TCP to the Docker host's uplink address was refused; the Docker
+host had no address on the segment and could not reach the gateway there (13 checks).
+
+Found and fixed (guide): Docker picked the retro network for the container's default route, which
+the gateway removes, so the gateway had no default route and the archived web failed while
+everything on the segment worked. The compose file now gives the uplink a fixed subnet and the
+gateway `RETRONET_UPLINK_GATEWAY`. Not tried: the modem under Docker with macvlan.
 
 ## The bbs chardev (not part of the retro net)
 
@@ -701,9 +822,10 @@ Found in atduck and fixed in the same patch (none of it showed with one modem pe
   caller's `ATH` that followed left the ISP's getty waiting on a line with nobody on it.
 - `-l` became an ambiguous abbreviation with `--line`; `--listen` is now `listen|l`.
 
-Carrier: with #853's `serialN: socket,modemctl=1,carrier=1` the ISP's ports would also get DCD
-(on at `CONNECT`, off at `NO CARRIER`) and RI with each `RING`, through `modem-carrier`, with no
-change here. This branch does not depend on it: mgetty reads `RING` and `CONNECT` as text and the
+Carrier: `answer` sets `serialN: socket,modemctl=1,carrier=1` where qemu-server knows it (as
+`line` does; `--no-carrier` leaves it out), so the ISP's ports also get DCD (on at `CONNECT`, off
+at `NO CARRIER`) and RI with each `RING`, through `modem-carrier`; the answer unit has
+`ProtectProc=default` for the relay's look at QEMU's command line, as the modem unit has. The line side works without it too: mgetty reads `RING` and `CONNECT` as text and the
 stand-in watches no modem lines; a FreeBSD ISP without it uses the call-out devices (`cuaa0`,
 which do not wait for DCD) and notices a caller's hang-up by `NO CARRIER` and LCP echo instead of
 DCD.
@@ -747,7 +869,7 @@ hermetic test's line is a pty); the FreeBSD ISP.
 - A terminal call survives the guest's hang-up on a node without the wsh-pve qemu-server and QEMU
   (no `modemctl`): type `+++` and `ATH` first. Fixed with them (see "Modem control lines"); a Windows
   terminal program through a node with the new packages is not verified yet. The modem's carrier
-  (`NO CARRIER` from the far end) does not reach the guest's DCD.
+  reaches the guest's DCD with `carrier=1` (see "The modem's carrier"); not verified with Windows.
 - More guest dialers: Windows 95, NT 4 and XP, with their own dialers on 5557, 5559 and 5560
   (Windows 98 SE on 5555, through `line` on a node, and by NIC on an OVS retro bridge, passed
   2026-12-18; the numbers from a Linux guest in a VM on a node, and a DOS guest by NIC, passed

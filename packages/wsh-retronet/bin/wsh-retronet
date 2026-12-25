@@ -43,7 +43,7 @@ usage: wsh-retronet create CTID --template VOLID --bridge BRIDGE --address CIDR 
          --modem                dial-up: the modem's directory and /dev/ppp (see `modem`)
          --start                start the container afterwards
        wsh-retronet modem CTID          share the modem's directory and /dev/ppp with a gateway
-       wsh-retronet line VMID [--serial serialN] [--tcp HOST:PORT] [--no-modemctl]
+       wsh-retronet line VMID [--serial serialN] [--tcp HOST:PORT] [--no-modemctl] [--no-carrier]
                          [--address IP | --login] [--user NAME] [--password PASSWORD]
                                         relay a VM's serial port to the modem; --address: a
                                         dial-up login with that fixed address (--login: without)
@@ -51,7 +51,7 @@ usage: wsh-retronet create CTID --template VOLID --bridge BRIDGE --address CIDR 
                                         a socket to the modem for another container (e.g. an
                                         ISDN exchange), in DIR (a directory it mounts from the
                                         node) or in a mount point of its own
-       wsh-retronet answer VMID NUMBER [--serial serialN[,serialN...]] [--no-modemctl]
+       wsh-retronet answer VMID NUMBER [--serial serialN[,serialN...]] [--no-modemctl] [--no-carrier]
                                         a dial-in machine (an ISP guest): its serial ports
                                         (default serial0) become modems of the gateway's
                                         answering line NUMBER (modem_lines); a call to NUMBER
@@ -270,6 +270,8 @@ cmd_create() {
 # Does qemu-server take "socket,modemctl=1" (the guest's DTR hangs up the line)? The wsh-pve
 # qemu-server does; stock qemu-server takes "socket" only.
 has_modemctl() { [ -f "$QS_SERIAL" ] && grep -q modemctl "$QS_SERIAL"; }
+# ... and "socket,modemctl=1,carrier=1" (the relay gives the guest the modem's DCD and RI)?
+has_carrier() { [ -f "$QS_SERIAL" ] && grep -q 'carrier =>' "$QS_SERIAL"; }
 
 # The VM id or the container id: "vm" or "ct" (ids are unique across both on a cluster)
 kind_of() {
@@ -357,7 +359,7 @@ cmd_line_ct() {
 }
 
 cmd_line() {
-	local vmid=${1:-} serial=serial0 tcp="" modemctl=1 conf cur vga envfile want
+	local vmid=${1:-} serial=serial0 tcp="" modemctl=1 carrier=1 conf cur vga envfile want
 	local login=0 user="" pass="" addr=""
 	is_id "$vmid" || die "usage: wsh-retronet line ID [options]; see wsh-retronet help"
 	shift
@@ -370,6 +372,7 @@ cmd_line() {
 		--serial) serial=${2:?}; shift ;;
 		--tcp) tcp=${2:?}; shift ;;
 		--no-modemctl) modemctl=0 ;;
+		--no-carrier) carrier=0 ;;
 		--address) addr=${2:?}; login=1; shift ;;
 		--login) login=1 ;;
 		--user) user=${2:?}; login=1; shift ;;
@@ -399,8 +402,10 @@ cmd_line() {
 		modemctl=0
 		say "note: this qemu-server has no modemctl; a terminal call stays up after the guest hangs up (type +++ and ATH first)"
 	fi
+	[ "$modemctl" = 1 ] && has_carrier || carrier=0
 	want=socket
 	[ "$modemctl" = 0 ] || want=socket,modemctl=1
+	[ "$carrier" = 0 ] || want=socket,modemctl=1,carrier=1
 	if [ "$cur" != "$want" ]; then
 		qm set "$vmid" "--$serial" "$want"
 		say "VM $vmid: $serial $want (the VM sees it at its next start)"
@@ -424,16 +429,17 @@ cmd_line() {
 	[ "$login" = 0 ] || make_login "$vmid" "$user" "$pass" "$addr" "$tcp"
 }
 
-# answer VMID NUMBER [--serial serialN[,...]] [--no-modemctl]: one relay per port, to line-<NUMBER>.sock
+# answer VMID NUMBER [--serial serialN[,...]] [--no-modemctl] [--no-carrier]: one relay per port, to line-<NUMBER>.sock
 cmd_answer() {
-	local vmid=${1:-} number=${2:-} serials=serial0 modemctl=1 conf cur vga want s envfile
+	local vmid=${1:-} number=${2:-} serials=serial0 modemctl=1 carrier=1 conf cur vga want s envfile
 	is_id "$vmid" && [[ $number =~ ^[0-9]{1,15}$ ]] ||
-		die "usage: wsh-retronet answer VMID NUMBER [--serial serialN[,serialN...]] [--no-modemctl]"
+		die "usage: wsh-retronet answer VMID NUMBER [--serial serialN[,serialN...]] [--no-modemctl] [--no-carrier]"
 	shift 2
 	while [ $# -gt 0 ]; do
 		case $1 in
 		--serial) serials=${2:?}; shift ;;
 		--no-modemctl) modemctl=0 ;;
+		--no-carrier) carrier=0 ;;
 		*) die "unknown option $1" ;;
 		esac
 		shift
@@ -447,8 +453,10 @@ cmd_answer() {
 		modemctl=0
 		say "note: this qemu-server has no modemctl; the guest's DTR drop does not end a call (its pppd's LCP echo does)"
 	fi
+	[ "$modemctl" = 1 ] && has_carrier || carrier=0
 	want=socket
 	[ "$modemctl" = 0 ] || want=socket,modemctl=1
+	[ "$carrier" = 0 ] || want=socket,modemctl=1,carrier=1
 	for s in ${serials//,/ }; do
 		[ "${vga%%,*}" != "$s" ] || die "VM $vmid uses $s as its console (vga: $vga)"
 		cur=$(cfg "$s" <<<"$conf")

@@ -7,7 +7,8 @@
 # line-<NUMBER>.sock in the modem's directory, where every connection is one modem of the line
 # (the gateway's modem_lines). A caller dialling NUMBER rings the first idle one: the guest sees
 # RING, answers with ATA (mgetty, getty's answer chat), and both sides get CONNECT. With
-# "serialN: socket,modemctl=1" the guest's DTR drop hangs the call up, and the relay connects a
+# "serialN: socket,modemctl=1" the guest's DTR drop hangs the call up (with ",carrier=1" the guest
+# also gets the modem's DCD and RI), and the relay connects a
 # fresh modem when the guest speaks again (its next modem init). /etc/wsh-retro/answer-<instance>.env
 # holds NUMBER=<the line's number>. The gateway must be on this node (no TCP answering lines yet).
 [Unit]
@@ -20,6 +21,8 @@ Type=simple
 EnvironmentFile=/etc/wsh-retro/answer-%i.env
 ExecStart=/usr/lib/wsh-retronet/modem-relay /var/run/qemu-server/%i UNIX-CONNECT:/run/wsh-retro/modem/line-${NUMBER}.sock
 Restart=always
+# socat and the relay's shell end with 143 on the SIGTERM of a stop: a stop, not a failure
+SuccessExitStatus=143
 RestartSec=5
 # Hardened: root only to open the two sockets (QEMU's belongs to root, the modem's to the gateway
 # container's users), with no other privilege. `systemd-analyze security wsh-retronet-modem@<vmid>`
@@ -38,7 +41,9 @@ ProtectKernelLogs=yes
 ProtectControlGroups=yes
 ProtectClock=yes
 ProtectHostname=yes
-ProtectProc=invisible
+# not "invisible": the relay reads the VM's QEMU command line (/proc/<pid>/cmdline) to learn whether
+# it has modemctl-carrier
+ProtectProc=default
 ProcSubset=pid
 RestrictNamespaces=yes
 RestrictRealtime=yes

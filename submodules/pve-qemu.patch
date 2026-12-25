@@ -70,10 +70,10 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index bc240a0..8896fa2 100644
+index bc240a0..80f7fda 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
-@@ -73,3 +73,385 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
+@@ -73,3 +73,387 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
  pve/0060-PVE-backup-vma-reader-fix-verbose-restore-of-disks-b.patch
  pve/0061-PVE-backup-vma-reader-keep-vmstate-data-at-its-offse.patch
  pve/0062-PVE-backup-pbs-process-chunks-in-parallel.patch
@@ -459,6 +459,8 @@ index bc240a0..8896fa2 100644
 +wsh/0458-tests-qtest-test-the-interrupt-number-of-sun4u-vector.patch
 +wsh/0459-hw-audio-sun-dbri-run-the-B-channels-while-the-line.patch
 +wsh/0460-tests-qtest-test-a-DBRI-B-pipe-after-the-exchange-cl.patch
++wsh/0461-chardev-socket-modemctl-carrier-the-peer-sends-DCD-a.patch
++wsh/0462-tests-qtest-test-a-socket-chardev-with-modemctl-carr.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -113329,6 +113331,481 @@ index 0000000..570847c
 +     qtest_add_func("/sun4m/dbri-isdn/b2-phsock", test_b2_phsock);
 ++    qtest_add_func("/sun4m/dbri-isdn/b-cleared-phsock", test_b_cleared_phsock);
 +     qtest_add_func("/sun4m/dbri-isdn/b-voice-phsock", test_b_voice_phsock);
++     return g_test_run();
++ }
+diff --git a/debian/patches/wsh/0461-chardev-socket-modemctl-carrier-the-peer-sends-DCD-a.patch b/debian/patches/wsh/0461-chardev-socket-modemctl-carrier-the-peer-sends-DCD-a.patch
+new file mode 100644
+index 0000000..8f06f45
+--- /dev/null
++++ b/debian/patches/wsh/0461-chardev-socket-modemctl-carrier-the-peer-sends-DCD-a.patch
+@@ -0,0 +1,241 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] chardev/socket: modemctl-carrier, the peer sends DCD and
++ RI
++
++With modemctl=on, DCD shows whether a peer is connected.  A relay on
++the host that holds the connection for a modem emulator (the retro
++net's relay on a Proxmox VE node, with modemctl-wait) is connected
++all the time, so the guest sees carrier even in command mode, and
++when the far end hangs up the modem says NO CARRIER but DCD stays on.
++A guest that waits for carrier, or ends a call when it drops (pppd's
++"modem", Windows' modem driver, a terminal program), never notices.
++
++modemctl-carrier=on lets such a peer act as the modem: DCD and RI
++follow what it sends instead of the connection.  In the peer's data
++0xff starts a status byte: 0xff 0xff is one 0xff of data, 0xff
++followed by 0x00-0x03 sets DCD (bit 0) and RI (bit 1), and any other
++byte after 0xff is dropped with it.  DSR is on while a peer is
++connected (the modem is there), and every line is off without one.
++The guest's data to the peer is not changed.  It needs modemctl, and
++cannot be used with telnet, whose IAC handling uses the same byte.
++
++Forwarded: no
++---
++ chardev/char-socket.c         | 74 ++++++++++++++++++++++++++++++++++-
++ chardev/char.c                |  3 ++
++ include/chardev/char-socket.h |  2 +
++ qapi/char.json                |  7 ++++
++ qemu-options.hx               | 14 +++++--
++ 5 files changed, 95 insertions(+), 5 deletions(-)
++
++diff --git a/chardev/char-socket.c b/chardev/char-socket.c
++index 4494e0e..f92cab4 100644
++--- a/chardev/char-socket.c
+++++ b/chardev/char-socket.c
++@@ -48,13 +48,23 @@ static void tcp_chr_change_state(SocketChardev *s, TCPChardevState state)
++     switch (state) {
++     case TCP_CHARDEV_STATE_DISCONNECTED:
++         s->modem_state &= ~CHR_TIOCM_CAR;
+++        if (s->is_modemctl_carrier) {
+++            /* no modem on the line: no DSR, carrier or ring */
+++            s->modem_state &= ~(CHR_TIOCM_DSR | CHR_TIOCM_RI);
+++        }
++         break;
++     case TCP_CHARDEV_STATE_CONNECTING:
++         assert(s->state == TCP_CHARDEV_STATE_DISCONNECTED);
++         break;
++     case TCP_CHARDEV_STATE_CONNECTED:
++         assert(s->state == TCP_CHARDEV_STATE_CONNECTING);
++-        s->modem_state |= CHR_TIOCM_CAR;
+++        if (s->is_modemctl_carrier) {
+++            /* the modem is there (DSR); the peer sends its carrier */
+++            s->modem_state |= CHR_TIOCM_DSR;
+++            s->modem_escape = false;
+++        } else {
+++            s->modem_state |= CHR_TIOCM_CAR;
+++        }
++         break;
++     }
++     s->state = state;
++@@ -487,6 +497,48 @@ static void tcp_chr_disconnect(Chardev *chr)
++     qemu_mutex_unlock(&chr->chr_write_lock);
++ }
++ 
+++/*
+++ * modemctl-carrier: the peer, which acts as the modem, sends the modem's
+++ * status lines in its data.  0xff starts a status byte: 0xff 0xff is one
+++ * 0xff of data, 0xff followed by 0x00-0x03 sets DCD (0x01) and RI (0x02),
+++ * and any other byte after 0xff is dropped with it.
+++ */
+++#define MODEM_ESCAPE        0xff
+++#define MODEM_STATUS_DCD    0x01
+++#define MODEM_STATUS_RI     0x02
+++
+++static void tcp_chr_process_modem_status(SocketChardev *s, uint8_t *buf,
+++                                         int *size)
+++{
+++    int i, j = 0;
+++
+++    for (i = 0; i < *size; i++) {
+++        uint8_t c = buf[i];
+++
+++        if (!s->modem_escape) {
+++            if (c == MODEM_ESCAPE) {
+++                s->modem_escape = true;
+++            } else {
+++                buf[j++] = c;
+++            }
+++            continue;
+++        }
+++        s->modem_escape = false;
+++        if (c == MODEM_ESCAPE) {
+++            buf[j++] = c;
+++        } else if (c <= (MODEM_STATUS_DCD | MODEM_STATUS_RI)) {
+++            s->modem_state &= ~(CHR_TIOCM_CAR | CHR_TIOCM_RI);
+++            if (c & MODEM_STATUS_DCD) {
+++                s->modem_state |= CHR_TIOCM_CAR;
+++            }
+++            if (c & MODEM_STATUS_RI) {
+++                s->modem_state |= CHR_TIOCM_RI;
+++            }
+++        }
+++    }
+++    *size = j;
+++}
+++
++ static gboolean tcp_chr_read(QIOChannel *chan, GIOCondition cond, void *opaque)
++ {
++     Chardev *chr = CHARDEV(opaque);
++@@ -510,6 +562,9 @@ static gboolean tcp_chr_read(QIOChannel *chan, GIOCondition cond, void *opaque)
++         if (s->do_telnetopt) {
++             tcp_chr_process_IAC_bytes(chr, s, buf, &size);
++         }
+++        if (s->is_modemctl_carrier) {
+++            tcp_chr_process_modem_status(s, buf, &size);
+++        }
++         if (size > 0) {
++             qemu_chr_be_write(chr, buf, size);
++         }
++@@ -1371,7 +1426,20 @@ static bool tcp_chr_open(Chardev *chr, ChardevBackend *backend, Error **errp)
++         error_setg(errp, "'modemctl-wait' requires 'modemctl'");
++         return false;
++     }
++-    s->modem_state = CHR_TIOCM_CTS | CHR_TIOCM_DSR;
+++    s->is_modemctl_carrier = sock->has_modemctl_carrier &&
+++                             sock->modemctl_carrier;
+++    if (s->is_modemctl_carrier && !s->is_modemctl) {
+++        error_setg(errp, "'modemctl-carrier' requires 'modemctl'");
+++        return false;
+++    }
+++    if (s->is_modemctl_carrier && (is_telnet || is_tn3270)) {
+++        error_setg(errp, "'modemctl-carrier' cannot be used with 'telnet'");
+++        return false;
+++    }
+++    s->modem_state = CHR_TIOCM_CTS;
+++    if (!s->is_modemctl_carrier) {
+++        s->modem_state |= CHR_TIOCM_DSR;
+++    }
++     s->do_nodelay = do_nodelay;
++     if (sock->tls_creds) {
++         Object *creds;
++@@ -1495,6 +1563,8 @@ static void tcp_chr_parse(QemuOpts *opts, ChardevBackend *backend, Error **errp)
++     sock->modemctl = qemu_opt_get_bool(opts, "modemctl", false);
++     sock->has_modemctl_wait = qemu_opt_get(opts, "modemctl-wait");
++     sock->modemctl_wait = qemu_opt_get_bool(opts, "modemctl-wait", false);
+++    sock->has_modemctl_carrier = qemu_opt_get(opts, "modemctl-carrier");
+++    sock->modemctl_carrier = qemu_opt_get_bool(opts, "modemctl-carrier", false);
++     sock->websocket = qemu_opt_get_bool(opts, "websocket", false);
++     /*
++      * We have different default to QMP for 'wait' when 'server'
++diff --git a/chardev/char.c b/chardev/char.c
++index 6aa9cdd..cf8cffd 100644
++--- a/chardev/char.c
+++++ b/chardev/char.c
++@@ -984,6 +984,9 @@ QemuOptsList qemu_chardev_opts = {
++         },{
++             .name = "modemctl-wait",
++             .type = QEMU_OPT_BOOL,
+++        },{
+++            .name = "modemctl-carrier",
+++            .type = QEMU_OPT_BOOL,
++         },{
++             .name = "dir",
++             .type = QEMU_OPT_STRING,
++diff --git a/include/chardev/char-socket.h b/include/chardev/char-socket.h
++index ea402c3..8fab2dd 100644
++--- a/include/chardev/char-socket.h
+++++ b/include/chardev/char-socket.h
++@@ -74,6 +74,8 @@ struct SocketChardev {
++     bool is_websock;
++     bool is_modemctl;
++     bool is_modemctl_wait;      /* a peer may connect while DTR is low */
+++    bool is_modemctl_carrier;   /* the peer sends DCD and RI in its data */
+++    bool modem_escape;          /* modemctl-carrier: after a 0xff */
++     int modem_state;            /* CHR_TIOCM_* lines, with modemctl */
++ 
++     GSource *reconnect_timer;
++diff --git a/qapi/char.json b/qapi/char.json
++index b23f2a3..58fe748 100644
++--- a/qapi/char.json
+++++ b/qapi/char.json
++@@ -282,6 +282,12 @@
++ #     low is not hung up but waits for the guest, as a program on the
++ #     host that relays the line does (default: false) (Since: 11.2)
++ #
+++# @modemctl-carrier: with @modemctl, the peer acts as the modem and
+++#     sends DCD (carrier) and RI (ring) in its data: 0xff 0xff is one
+++#     0xff, 0xff followed by a byte 0x00-0x03 sets DCD (bit 0) and RI
+++#     (bit 1).  DSR is on while a peer is connected, DCD only while
+++#     the peer says so (default: false) (Since: 11.2)
+++#
++ # @reconnect-ms: For a client socket, if a socket is disconnected,
++ #     then attempt a reconnect after the given number of milliseconds.
++ #     Setting this to zero disables this function.
++@@ -301,6 +307,7 @@
++             '*websocket': 'bool',
++             '*modemctl': 'bool',
++             '*modemctl-wait': 'bool',
+++            '*modemctl-carrier': 'bool',
++             '*reconnect-ms': 'int' },
++   'base': 'ChardevCommon' }
++ 
++diff --git a/qemu-options.hx b/qemu-options.hx
++index 1dca8d6..0ce2566 100644
++--- a/qemu-options.hx
+++++ b/qemu-options.hx
++@@ -4111,9 +4111,9 @@ DEF("chardev", HAS_ARG, QEMU_OPTION_chardev,
++     "-chardev null,id=id[,mux=on|off][,logfile=PATH][,logappend=on|off]\n"
++     "-chardev socket,id=id[,host=host],port=port[,to=to][,ipv4=on|off][,ipv6=on|off][,nodelay=on|off]\n"
++     "         [,server=on|off][,wait=on|off][,telnet=on|off][,websocket=on|off][,reconnect-ms=milliseconds][,mux=on|off]\n"
++-    "         [,modemctl=on|off][,modemctl-wait=on|off][,logfile=PATH][,logappend=on|off][,tls-creds=ID][,tls-authz=ID] (tcp)\n"
+++    "         [,modemctl=on|off][,modemctl-wait=on|off][,modemctl-carrier=on|off][,logfile=PATH][,logappend=on|off][,tls-creds=ID][,tls-authz=ID] (tcp)\n"
++     "-chardev socket,id=id,path=path[,server=on|off][,wait=on|off][,telnet=on|off][,websocket=on|off][,reconnect-ms=milliseconds]\n"
++-    "         [,modemctl=on|off][,modemctl-wait=on|off][,mux=on|off][,logfile=PATH][,logappend=on|off][,abstract=on|off][,tight=on|off] (unix)\n"
+++    "         [,modemctl=on|off][,modemctl-wait=on|off][,modemctl-carrier=on|off][,mux=on|off][,logfile=PATH][,logappend=on|off][,abstract=on|off][,tight=on|off] (unix)\n"
++     "-chardev udp,id=id[,host=host],port=port[,localaddr=localaddr]\n"
++     "         [,localport=localport][,ipv4=on|off][,ipv6=on|off][,mux=on|off]\n"
++     "         [,logfile=PATH][,logappend=on|off]\n"
++@@ -4229,7 +4229,7 @@ The available backends are:
++     A void device. This device will not emit any data, and will drop any
++     data it receives. The null backend does not take any options.
++ 
++-``-chardev socket,id=id[,TCP options or unix options][,server=on|off][,wait=on|off][,telnet=on|off][,websocket=on|off][,reconnect-ms=milliseconds][,modemctl=on|off][,modemctl-wait=on|off][,tls-creds=id][,tls-authz=id]``
+++``-chardev socket,id=id[,TCP options or unix options][,server=on|off][,wait=on|off][,telnet=on|off][,websocket=on|off][,reconnect-ms=milliseconds][,modemctl=on|off][,modemctl-wait=on|off][,modemctl-carrier=on|off][,tls-creds=id][,tls-authz=id]``
++     Create a two-way stream socket, which can be either a TCP or a unix
++     socket. A unix socket will be created if ``path`` is specified.
++     Behaviour is undefined if TCP options are specified for a unix
++@@ -4258,6 +4258,14 @@ The available backends are:
++     modem emulator: it can connect again right after a hang-up, and
++     nothing the guest sends once it raises DTR is lost while it does.
++ 
+++    ``modemctl-carrier=on|off``, with ``modemctl=on``, is for a peer that
+++    acts as the modem, such as a relay to a modem emulator: DCD (carrier)
+++    and RI (ring) follow what the peer sends instead of the connection.
+++    In the peer's data, 0xff starts a status byte: 0xff 0xff is one 0xff
+++    of data, and 0xff followed by a byte from 0x00 to 0x03 sets DCD (bit
+++    0) and RI (bit 1); any other byte after 0xff is dropped. DSR is on
+++    while a peer is connected. What the guest sends is not changed.
+++
++     ``reconnect-ms`` sets the timeout for reconnecting on non-server
++     sockets when the remote end goes away. qemu will delay this many
++     milliseconds and then attempt to reconnect. Zero disables reconnecting,
+diff --git a/debian/patches/wsh/0462-tests-qtest-test-a-socket-chardev-with-modemctl-carr.patch b/debian/patches/wsh/0462-tests-qtest-test-a-socket-chardev-with-modemctl-carr.patch
+new file mode 100644
+index 0000000..5ecc9f8
+--- /dev/null
++++ b/debian/patches/wsh/0462-tests-qtest-test-a-socket-chardev-with-modemctl-carr.patch
+@@ -0,0 +1,222 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test a socket chardev with modemctl-carrier
++
++The peer's status bytes: no lines without a peer, DSR with one, DCD
++on and off and RI from 0xff 0x01/0x00/0x02, 0xff 0xff as data, a
++reserved byte dropped, a status byte split over two reads, every line
++off when the guest drops DTR, and a new peer that starts without
++carrier after a half escape.  Without modemctl-carrier a 0xff is
++data.  modemctl-carrier without modemctl, or with telnet, is refused.
++
++Forwarded: no
++---
++ tests/qtest/serial-modemctl-test.c | 149 ++++++++++++++++++++++++++++-
++ 1 file changed, 144 insertions(+), 5 deletions(-)
++
++diff --git a/tests/qtest/serial-modemctl-test.c b/tests/qtest/serial-modemctl-test.c
++index 73a8c5e..0ec3df9 100644
++--- a/tests/qtest/serial-modemctl-test.c
+++++ b/tests/qtest/serial-modemctl-test.c
++@@ -5,7 +5,9 @@
++  * line: dropping DTR hangs up the peer, a peer that connects while DTR is
++  * low is hung up at once, and DCD in the MSR shows whether a peer is
++  * connected.  With modemctl-wait a peer that connects while DTR is low
++- * stays and waits for the guest.  Without modemctl, DTR changes nothing.
+++ * stays and waits for the guest.  With modemctl-carrier the peer sends
+++ * DCD and RI in its data (0xff escapes), and DSR shows a peer.  Without
+++ * modemctl, DTR changes nothing.
++  *
++  * Copyright (c) 2026 Hans Christian Winther-Sorensen
++  *
++@@ -29,6 +31,8 @@
++ #define MCR_OUT2    0x08
++ #define LSR_DR      0x01
++ #define LSR_THRE    0x20
+++#define MSR_DSR     0x20
+++#define MSR_RI      0x40
++ #define MSR_DCD     0x80
++ 
++ #define TRIES       2000
++@@ -109,6 +113,42 @@ static bool dcd_is(Line *l, bool want)
++     return false;
++ }
++ 
+++/* Wait until the MSR's DCD, RI and DSR bits are as wanted */
+++static bool lines_are(Line *l, uint8_t want)
+++{
+++    int i;
+++
+++    for (i = 0; i < TRIES; i++) {
+++        uint8_t msr = qtest_inb(l->qts, COM1 + UART_MSR);
+++        if ((msr & (MSR_DCD | MSR_RI | MSR_DSR)) == want) {
+++            return true;
+++        }
+++        g_usleep(500);
+++    }
+++    return false;
+++}
+++
+++/* The peer sends bytes */
+++static void peer_sends(int fd, const uint8_t *bytes, size_t n)
+++{
+++    g_assert_cmpint(send(fd, bytes, n, 0), ==, n);
+++}
+++
+++/* The guest reads a byte from the RBR */
+++static void guest_reads(Line *l, uint8_t byte)
+++{
+++    int i;
+++
+++    for (i = 0; i < TRIES; i++) {
+++        if (qtest_inb(l->qts, COM1 + UART_LSR) & LSR_DR) {
+++            g_assert_cmphex(qtest_inb(l->qts, COM1 + UART_RBR), ==, byte);
+++            return;
+++        }
+++        g_usleep(500);
+++    }
+++    g_assert_not_reached();
+++}
+++
++ /* The peer sends a byte, the guest reads it from the RBR */
++ static void guest_gets(Line *l, int fd, uint8_t byte)
++ {
++@@ -232,6 +272,9 @@ static void test_modemctl_wait(void)
++     qtest_outb(l.qts, COM1 + UART_MCR, MCR_OUT2 | MCR_RTS | MCR_DTR);
++     peer_gets(&l, fd, 'A');
++     guest_gets(&l, fd, 'O');
+++    /* without modemctl-carrier a 0xff is data, and DSR stays on */
+++    guest_gets(&l, fd, 0xff);
+++    g_assert_true(lines_are(&l, MSR_DCD | MSR_DSR));
++ 
++     /* the guest drops DTR: the peer is hung up all the same */
++     qtest_outb(l.qts, COM1 + UART_MCR, MCR_OUT2 | MCR_RTS);
++@@ -247,12 +290,94 @@ static void test_modemctl_wait(void)
++     line_stop(&l);
++ }
++ 
++-static void test_wait_needs_modemctl(void)
+++static void test_modemctl_carrier(void)
+++{
+++    static const uint8_t carrier_on[] = { 0xff, 0x01 };
+++    static const uint8_t ring[] = { 0xff, 0x02 };
+++    static const uint8_t idle[] = { 0xff, 0x00 };
+++    static const uint8_t ff_data[] = { 0xff, 0xff, 'B' };
+++    static const uint8_t reserved[] = { 0xff, 0x41, 'C' };
+++    static const uint8_t half[] = { 0xff };
+++    static const uint8_t other_half[] = { 0x01, 'D' };
+++    Line l;
+++    int fd;
+++
+++    line_start(&l, "modemctl=on,modemctl-wait=on,modemctl-carrier=on");
+++
+++    /* no peer: no modem on the line, so no DSR and no carrier */
+++    g_assert_true(lines_are(&l, 0));
+++
+++    /* a peer connects while DTR is low and waits: DSR, but no carrier */
+++    fd = peer_connect(&l);
+++    g_assert_true(lines_are(&l, MSR_DSR));
+++    g_assert_false(peer_hung_up(&l, fd));
+++
+++    /* the guest dials; the peer's data comes through, still no carrier */
+++    qtest_outb(l.qts, COM1 + UART_MCR, MCR_OUT2 | MCR_RTS | MCR_DTR);
+++    peer_gets(&l, fd, 'A');
+++    guest_gets(&l, fd, 'O');
+++    g_assert_true(lines_are(&l, MSR_DSR));
+++
+++    /* the modem connects: 0xff 0x01 raises DCD and is not data */
+++    peer_sends(fd, carrier_on, sizeof(carrier_on));
+++    g_assert_true(lines_are(&l, MSR_DCD | MSR_DSR));
+++    g_assert_false(qtest_inb(l.qts, COM1 + UART_LSR) & LSR_DR);
+++
+++    /* 0xff 0xff is one 0xff of data */
+++    peer_sends(fd, ff_data, sizeof(ff_data));
+++    guest_reads(&l, 0xff);
+++    guest_reads(&l, 'B');
+++
+++    /* a reserved status byte is dropped with its 0xff, nothing changes */
+++    peer_sends(fd, reserved, sizeof(reserved));
+++    guest_reads(&l, 'C');
+++    g_assert_true(lines_are(&l, MSR_DCD | MSR_DSR));
+++
+++    /* the far end hangs up: carrier off, the line stays connected */
+++    peer_sends(fd, idle, sizeof(idle));
+++    g_assert_true(lines_are(&l, MSR_DSR));
+++    g_assert_false(peer_hung_up(&l, fd));
+++
+++    /* ring */
+++    peer_sends(fd, ring, sizeof(ring));
+++    g_assert_true(lines_are(&l, MSR_RI | MSR_DSR));
+++    peer_sends(fd, idle, sizeof(idle));
+++    g_assert_true(lines_are(&l, MSR_DSR));
+++
+++    /* a status byte split over two reads */
+++    peer_sends(fd, half, sizeof(half));
+++    g_assert_true(lines_are(&l, MSR_DSR));
+++    peer_sends(fd, other_half, sizeof(other_half));
+++    guest_reads(&l, 'D');
+++    g_assert_true(lines_are(&l, MSR_DCD | MSR_DSR));
+++
+++    /* the guest drops DTR during the call: hung up, every line off */
+++    qtest_outb(l.qts, COM1 + UART_MCR, MCR_OUT2 | MCR_RTS);
+++    g_assert_true(peer_hung_up(&l, fd));
+++    close(fd);
+++    g_assert_true(lines_are(&l, 0));
+++
+++    /* the next peer starts without carrier, even after a half escape */
+++    fd = peer_connect(&l);
+++    g_assert_true(lines_are(&l, MSR_DSR));
+++    peer_sends(fd, half, sizeof(half));
+++    close(fd);
+++    g_assert_true(lines_are(&l, 0));
+++    fd = peer_connect(&l);
+++    g_assert_true(lines_are(&l, MSR_DSR));
+++    qtest_outb(l.qts, COM1 + UART_MCR, MCR_OUT2 | MCR_RTS | MCR_DTR);
+++    guest_gets(&l, fd, 'E');
+++    close(fd);
+++
+++    line_stop(&l);
+++}
+++
+++static void refused(const char *opts, const char *message)
++ {
++     g_autofree char *dir = g_dir_make_tmp("qtest-modemctl-XXXXXX", NULL);
++     g_autofree char *chardev = g_strdup_printf("socket,id=ser0,path=%s/sock,"
++-                                               "server=on,wait=off,"
++-                                               "modemctl-wait=on", dir);
+++                                               "server=on,wait=off,%s",
+++                                               dir, opts);
++     const char *argv[] = {
++         qtest_qemu_binary(NULL), "-machine", "none", "-nodefaults",
++         "-display", "none", "-chardev", chardev, NULL,
++@@ -264,10 +389,22 @@ static void test_wait_needs_modemctl(void)
++                                G_SPAWN_STDOUT_TO_DEV_NULL, NULL, NULL,
++                                NULL, &err, &status, NULL));
++     g_assert_true(WIFEXITED(status) && WEXITSTATUS(status) != 0);
++-    g_assert_nonnull(strstr(err, "'modemctl-wait' requires 'modemctl'"));
+++    g_assert_nonnull(strstr(err, message));
++     rmdir(dir);
++ }
++ 
+++static void test_wait_needs_modemctl(void)
+++{
+++    refused("modemctl-wait=on", "'modemctl-wait' requires 'modemctl'");
+++}
+++
+++static void test_carrier_refused(void)
+++{
+++    refused("modemctl-carrier=on", "'modemctl-carrier' requires 'modemctl'");
+++    refused("modemctl=on,modemctl-carrier=on,telnet=on",
+++            "'modemctl-carrier' cannot be used with 'telnet'");
+++}
+++
++ int main(int argc, char **argv)
++ {
++     g_test_init(&argc, &argv, NULL);
++@@ -276,5 +413,7 @@ int main(int argc, char **argv)
++     qtest_add_func("/serial/modemctl/wait", test_modemctl_wait);
++     qtest_add_func("/serial/modemctl/wait-needs-modemctl",
++                    test_wait_needs_modemctl);
+++    qtest_add_func("/serial/modemctl/carrier", test_modemctl_carrier);
+++    qtest_add_func("/serial/modemctl/carrier-refused", test_carrier_refused);
 +     return g_test_run();
 + }
 diff --git a/debian/pve-qemu-kvm.lintian-overrides b/debian/pve-qemu-kvm.lintian-overrides

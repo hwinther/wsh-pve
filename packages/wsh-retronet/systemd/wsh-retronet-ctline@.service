@@ -20,6 +20,8 @@ EnvironmentFile=/etc/wsh-retro/ctline-%i.env
 ExecStart=/usr/bin/socat UNIX-LISTEN:${SOCKET},fork,unlink-early,user=${OWNER},group=${GROUP},mode=0600 ${MODEM}
 ExecStopPost=/bin/rm -f ${SOCKET}
 Restart=always
+# socat and the relay's shell end with 143 on the SIGTERM of a stop: a stop, not a failure
+SuccessExitStatus=143
 RestartSec=5
 # Hardened: root only to create the socket and give it to the container's root, and to open the
 # modem's socket
