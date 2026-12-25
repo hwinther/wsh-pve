@@ -351,6 +351,10 @@ maintains the patches.
 | `0446-tests-qtest-test-migrating-stores-to-a-sun4u-code-pa` | qtest `sun4u-dirty-code-test`: a guest increments a counter in the page of its own loop while the machine migrates to a file at limited bandwidth; the destination must load the source's last value. Passes without 0445, fails when 0445 sets the bits only when the VGA bit is clear | ours | not in QEMU |
 | `0447-accel-tcg-pass-the-TB-lookup-s-CPU-state-by-referenc` | `tb_lookup()` took its `TCGTBCPUState` by value; gcc reloaded it with one 16-byte load right after storing its fields, a store-forwarding stall that held a third of `helper_lookup_tb_ptr`'s own samples. Passed by reference now. Generic accel/tcg, no change in behaviour; 1.02-1.05x | ours | not in QEMU (could be proposed) |
 | `0448-accel-tcg-keep-the-jump-cache-on-a-sun4u-D-TLB-repla` | Each sun4u D-TLB refill replaces an entry, and its range flush also cleared the jump cache slots of the range (all of them for a 4M page), although the D-TLB maps no instructions. `tlb_flush_data_range_by_mmuidx()` flushes the range and keeps the jump cache; `replace_tlb_entry()` uses it for D-TLB entries. Empty-slot misses 42.5M to 23.9M; NetBSD 11.1 sun4u fork and exec 1.08x, `ls -lR` 1.13x, boot 1.07x. Covered by `sun4u-mmu-context-test` (fails with the flush made a no-op) | ours | not in QEMU (could be proposed) |
+| `0449-hw-audio-cs4231-ebus-a-late-TC-answer-loses-only-its` | 0436's window was a cliff: a buffer loaded within `CS4231_LATE_NS` (2 ms) of the codec running dry followed on, one loaded later lost the whole answer time (2 ms more for an answer 2.1 ms late than for one 1.9 ms late). A buffer loaded in answer to a TC (raised in the last 50 ms, not yet answered) now plays from when the codec ran dry or from its load less the TC's lateness and 2 ms, whichever is later: it loses only what it was later than the window. The TC's lateness counts from when the codec ran dry (`tc_due`), also when the engine took the buffer at a late TC timer (it read 0 then). `late-tc` now expects the TC 3 ms after the load, not 5. Lab Tidal Lock: 97.2-98.9% of the rate played before, 99.2-99.8% after ("Late answers past the window"). | ours, on our cs4231-ebus (0331) | not in QEMU (changes our own device) |
+| `0450-tests-qtest-test-late-TC-answers-on-the-sun4u-CS4231` | `sun4u-cs4231-test` case `late-answer`: one 5.7 ms buffer at a time, each TC answered 2.5 ms late: 315 TCs in 2 s (312-322 allowed; 240 without 0449); then TCs raised 1 ms late by the host, each answered 1.5 ms after: the next TC a buffer after the one before, within a 0.1 ms step (0.59 ms later without `tc_due`). | ours | not in QEMU |
+| `0451-hw-audio-cs4231-the-APC-takes-a-buffer-loaded-after` | On the SS-5's APC a buffer loaded after an underrun (PEN and the DMA on) waited for the next audio callback, up to a callback period lost each time. Loaded within 50 ms of the codec running dry it now plays from its load (without a gap within 2 ms), taken and its PI raised 1 ms after the load so that Linux 2.2's second write of the same pair still loads it once. Lab Solaris 9, 60 s at 48 kHz: about 329 ms of silence a 2-play run on half a CPU before, 31 ms after ("Late answers past the window"). | ours | not in QEMU |
+| `0452-tests-qtest-test-a-buffer-loaded-after-an-underrun-o` | `sun4m-cs4231-test` case `underrun-resume`: after the pipe ran empty, a buffer loaded 1 ms later gets its PI within 1 ms and the pipe runs empty 8-10 ms after the load (9 and 19 ms without 0451, 20 ms callback period); one loaded 105 ms later starts at the next callback. All 31 cases pass. | ours | not in QEMU |
 
 The ESCC, cg3, SunOS idle, `%fsr` (0026) and CS4231 sound (0028-0029) patches are by Antoni Sawicki, from [LEMU](https://github.com/tenox7/lemu), a QEMU
 fork for vintage machines (GPLv2, like QEMU). LEMU states that its code won't be sent to QEMU, so we
@@ -3845,6 +3849,49 @@ still on every buffer but each TC 5.7 ms after the one before.
 
 0434 stays: a timer 2 ms late at every run still plays at 40 kHz without it (`dbus-rate`), and the
 owner heard fewer clicks with it; in the traces above it was not the limit.
+
+### Late answers past the window (pve-qemu `wsh/0449`-`0452`, 2026-12-25)
+
+After #844 the owner's Solaris 10 VM played Tidal Lock at about 94% (76.6 s for 72 s of music). That
+VM was not traced; the lab shows two leaks left in 0436's resume rule and one on the SS-5:
+
+- **A cliff at the window.** A buffer loaded within 2 ms of the codec running dry followed on without
+  a gap; one loaded 2.1 ms after lost the whole 2.1 ms, not 0.1 ms. In the one-buffer state every
+  answer past the window cost all of its time. 958's mean answer was 0.9 ms, three times the lab's,
+  so it likely has more answers past 2 ms than the lab (not traced).
+- **Lateness read as 0.** When the engine took a resumed buffer at its TC timer and that timer ran
+  late, `tc_at` was the late take, and the next TC's `tc_late` counted from there: the host's
+  lateness then came out of the driver's window.
+- **The APC waited for a callback.** On the SS-5 a buffer loaded after an underrun started at the
+  next audio callback, 9.8 ms after the PMI on average in a Solaris 9 run on a busy host (142
+  underruns in two 60 s plays, about 1.2% of the time).
+
+**The fix.** 0449: a buffer loaded in answer to a TC (raised in the last 50 ms and not answered yet)
+plays from when the codec ran dry or from its load less the TC's lateness (up to 2 ms) and 2 ms,
+whichever is later, so it loses only what it was later than that; the lateness counts from when the
+codec ran dry (`tc_due`). A load with no TC to answer starts a stream as before. 0451: the APC takes a
+buffer loaded within 50 ms of the codec running dry 1 ms after the load and plays it from the load
+(without a gap within 2 ms of running dry); its PI comes then. The 1 ms keeps Linux 2.2's second
+write of the same pair (`zero-reload`) a single load.
+
+**Lab** (2026-12-25, shared runner with another agent's TCG jobs, load 9-26 on 14 vCPUs; base and fix
+side by side, each in its own container):
+
+| Guest, load | Before | After |
+| --- | --- | --- |
+| Solaris 10 U5, Tidal Lock `-w -s`, full CPU (2 runs) | 98.9%, 97.2% played | 99.8%, 99.2% |
+| Same, 0.75 CPU each (2 runs) | 88.4%, 80.3% | 92.6%, 83.6% |
+| Solaris 9 SS-5, 60 s .au x2, 0.5 CPU each | 42 underruns, ~329 ms silence | 55, ~31 ms |
+| Same, 0.35 CPU each | 192 underruns, ~2.1 s | 223, ~1.0 s |
+
+Played rate from the `cs4231_ebus_tc` trace (`tracegaps.py`); the SS-5's silence is estimated from
+the PMI, load and take times. At 0.75 CPU the guest stalls for 100-400 ms at a time, which no model
+change hides; on the SS-5 most of what is left is loads more than 50 ms after the PMI.
+
+**Tests.** `late-answer` (0450) and `underrun-resume` (0452) fail without the fixes (240 TCs instead of
+312-322; PI 9 ms after the load instead of 1). `late-tc` changed with 0449. 11/11 `sun4u-cs4231-test`
+and 31/31 `sun4m-cs4231-test` pass; checkpatch clean. Lab sound cases with the fix: see the PR.
+Not measured on 958.
 
 ### SS-10 and SS-20
 
