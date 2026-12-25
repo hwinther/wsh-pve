@@ -356,7 +356,8 @@ function wshdemoLines(text) {
 
 // Per part: the frames and their time from the FPS lines, each run of a part without its first line
 // (its window can start in the part before), unless that is the part's only line. A line covers a
-// second, or one frame when a frame takes longer (its ms): the frames over all those windows.
+// second, or one frame when a frame takes longer, and ms is its mean frame time: the frames over the
+// time of all those windows (from ms, since fps has one decimal, which says little at 0.1-0.3).
 function wshdemoRates(lines) {
   const runs = [];
   for (const [part, fps, ms] of lines) {
@@ -370,10 +371,10 @@ function wshdemoRates(lines) {
     if (!use.length) use = mine.flatMap((r) => r.lines);
     if (!use.length) continue;
     const windowMs = (ms) => Math.max(1000, ms);
-    const frames = use.reduce((n, [fps, ms]) => n + (fps * windowMs(ms)) / 1000, 0);
+    const frames = use.reduce((n, [, ms]) => n + windowMs(ms) / ms, 0);
     const ms = use.reduce((n, [, ms]) => n + windowMs(ms), 0);
     const each = use.map(([, m]) => m).sort((x, y) => x - y);
-    out[part] = { lines: use.length, fps: Number(((frames * 1000) / ms).toFixed(2)),
+    out[part] = { lines: use.length, fps: Number(((frames * 1000) / ms).toFixed(frames * 1000 < ms * 10 ? 3 : 2)),
       medianFrameMs: each[each.length >> 1], minFps: Math.min(...use.map(([f]) => f)),
       maxFps: Math.max(...use.map(([f]) => f)) };
   }
