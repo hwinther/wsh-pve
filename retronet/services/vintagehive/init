@@ -98,8 +98,18 @@ INSERT OR IGNORE INTO links (name, link) VALUES
   ('DogPile Open Directory', 'http://opendir.dogpile.com/');
 EOF
   fi
+  # WRP (wrp = yes): a link on the portal. A guest without a proxy (the default for DHCP and dial-up
+  # guests) goes from there straight to WRP; through VintageHive as a proxy the link does not work.
+  if [ -n "${RETRONET_WRP_URL:-}" ]; then
+    echo "INSERT INTO links (name, link) VALUES ('Today''s web (WRP)', $(q "$RETRONET_WRP_URL")) ON CONFLICT(name) DO UPDATE SET link = excluded.link;"
+  else
+    echo "DELETE FROM links WHERE name = 'Today''s web (WRP)';"
+  fi
   echo "COMMIT;"
 } | sqlite3 "$db"
 
 chown -R vintagehive:vintagehive "$home"
+# its databases hold the admin password and the members' logins: VintageHive's alone (WRP's browser,
+# also a local user, must not read them)
+chmod 0750 "$home" "$home/data"
 log "seeded $db (year $RETRONET_CFG_YEAR, archive through the archive cache, ProtoWeb $([ $protoweb = 1 ] && echo on || echo off))"

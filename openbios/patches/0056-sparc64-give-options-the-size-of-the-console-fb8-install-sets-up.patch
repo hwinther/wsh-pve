@@ -1,0 +1,50 @@
+From: Hans Christian Winther-Sorensen <hc@wsh.no>
+Date: Fri, 25 Dec 2026 02:30:00 +0000
+Subject: [PATCH] sparc64: give options the size of the console fb8-install sets up
+
+GRUB (Debian 12's CD, grub-ieee1275 2.06) writes its menu to the screen
+through the firmware's terminal emulator, cursor addressing and all, and
+takes the size of the screen from /options screen-#columns and
+screen-#rows. setup_video() sets them from QEMU's width and height over
+an 8x8 cell: 128 and 96 at QEMU's default 1024x768. The console that
+fb8-install then sets up has other numbers: a card's own FCode gives
+its own (the Creator3D's: 80 x 34 at 1152x900, as OpenBoot's console),
+and OpenBIOS's VGA divides by its 8x10 cell (128 x 76). On the
+Creator3D GRUB drew a box 126 columns wide and 90 lines high into an
+80 x 34 console: its lines wrapped, the console scrolled, and the menu
+went off the top, leaving a white screen with the cursor.
+
+On OpenBoot the two agree: screen-#columns and screen-#rows (80 and 34)
+are the size of the console text window. Set them in fb8-install to the
+#columns and #lines it installs, as decimal strings like setup_video()'s.
+
+With it GRUB's menu is on the Creator3D under OpenBIOS as it is under
+OpenBoot.
+---
+ forth/device/display.fs | 13 +++++++++++++
+ 1 file changed, 13 insertions(+)
+
+diff --git a/forth/device/display.fs b/forth/device/display.fs
+index 8e9ebe9..4654c1e 100644
+--- a/forth/device/display.fs
++++ b/forth/device/display.fs
+@@ -382,6 +382,19 @@ defer fb8-invertrect
+   then
+   active-package! to my-self
+ 
++  \ /options screen-#columns and screen-#rows: the size of this console,
++  \ as on OpenBoot, where a client that writes to the screen through
++  \ the terminal emulator (GRUB) takes its size from them
++  my-self active-package 0 to my-self
++  " /options" (find-dev) 0<> if
++    active-package!
++    base @ >r decimal
++    #columns (u.) encode-string " screen-#columns" property
++    #lines (u.) encode-string " screen-#rows" property
++    r> base !
++  then
++  active-package! to my-self
++
+   \ set defer functions to 8bit versions
+ 
+   ['] fb8-draw-character to draw-character

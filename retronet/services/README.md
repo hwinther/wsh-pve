@@ -30,5 +30,11 @@ The services so far:
   Its filter rules (`ppp*` like the retro segment, the TCP listener's allow-list, the telnet numbers'
   destinations) are written by `retronet-init`.
 
+- `wrp`: [WRP](https://github.com/tenox7/wrp) (Apache-2.0), the Web Rendering Proxy, with Debian's
+  headless Chromium (`browser` is the wrapper WRP starts, with the flags `init` chose); only in the
+  image's stage `gateway-wrp`, off unless `wrp = yes`. Its port (`wrp_port`) and its filter rules
+  (today's web on 80 and 443 for the user `wrp`, little on loopback) are written by `retronet-init`,
+  not by a `redirects` file, since the port is configurable.
+
 A service that needs the internet needs its own rule in the `output` chain written by
 `retronet-init`; keep that the exception.

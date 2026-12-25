@@ -1,0 +1,72 @@
+# WRP's hermetic test (retronet/test-wrp.sh), on top of compose.yml: the gateway with WRP (the stage
+# gateway-wrp) renders a page from the fake internet (live.example.net, a small page server; the fake
+# internet's DNS answers for it) for a retro client that speaks HTTP/1.0, and must not reach the
+# "LAN" canary next to its uplink, the gateway's other services or loopback. Nothing leaves the Docker
+# host. The fake internet is 192.88.99.0/24, as in compose.test.yml.
+services:
+  gateway:
+    build:
+      target: gateway-wrp
+    image: retronet-gateway-wrp:${RETRONET_TAG:-local}
+    environment:
+      RETRONET_ADMIN_PASSWORD: retronet-test-admin
+      RETRONET_UPSTREAM_DNS: 192.88.99.10
+      RETRONET_ARCHIVE_MODE: offline
+      RETRONET_ARCHIVE_UPSTREAM: http://web.archive.org
+      RETRONET_MODEM: "no"
+      RETRONET_WRP: "yes"
+      RETRONET_WRP_GEOMETRY: 640x480x216
+    networks:
+      internet:
+        ipv4_address: 192.88.99.2
+    depends_on:
+      fakenet:
+        condition: service_started
+      livesite:
+        condition: service_started
+
+  fakenet:
+    build:
+      context: test
+      additional_contexts:
+        relay: ../packages/wsh-retronet/lib
+    image: retronet-testkit:${RETRONET_TAG:-local}
+    command: dnsmasq --conf-file=/opt/retronet-test/fakenet-dns.conf --keep-in-foreground
+    networks:
+      internet:
+        ipv4_address: 192.88.99.10
+
+  # today's web: the test pages (test/wrp), logged so the test sees what WRP's browser asked for
+  livesite:
+    image: retronet-testkit:${RETRONET_TAG:-local}
+    command: python3 -u -m http.server 80 --directory /opt/retronet-test/wrp
+    networks:
+      internet:
+        ipv4_address: 192.88.99.30
+
+  canary:
+    image: retronet-testkit:${RETRONET_TAG:-local}
+    command: python3 -u canary.py
+    networks:
+      uplink:
+        ipv4_address: 192.168.98.10
+
+  client:
+    profiles: [test]
+    image: retronet-testkit:${RETRONET_TAG:-local}
+    networks: [retro]
+    environment:
+      GW: 192.168.99.1
+      CANARY: 192.168.98.10
+      LIVE: http://live.example.net/
+    command: python3 -u /opt/retronet-test/wrp-client.py
+
+networks:
+  internet:
+    internal: true
+    driver_opts:
+      com.docker.network.bridge.inhibit_ipv4: "true"
+    ipam:
+      config:
+        - subnet: 192.88.99.0/24
+          gateway: 192.88.99.254
