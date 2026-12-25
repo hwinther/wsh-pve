@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<html><head><title>WRP test page</title>
+<style>body { margin: 0; background: #ffffff; font-family: sans-serif; }
+#box { position: absolute; left: 0; top: 0; width: 240px; height: 120px; background: #ffffff; }
+#next { position: absolute; left: 0; top: 200px; width: 320px; height: 120px; display: block; background: #00ff00; }</style>
+</head><body>
+<noscript>RETRONET-WRP-NO-SCRIPT</noscript>
+<div id="box"></div>
+<div id="text" style="position: absolute; left: 300px; top: 20px">RETRONET-WRP-STATIC</div>
+<a id="next" href="/second.html">next page</a>
+<script>
+  // only a browser that runs scripts paints the box red and writes the marker
+  document.getElementById('box').style.background = 'rgb(255, 0, 0)';
+  document.getElementById('text').textContent = 'RETRONET-WRP-' + 'SCRIPTED';
+</script>
+</body></html>

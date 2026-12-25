@@ -59,7 +59,7 @@ guest where that can be avoided. The guest must not reach the node or the LAN th
 | Archive web, portal, period services | [VintageHive](https://github.com/FoxCouncil/VintageHive) (MIT, .NET) | Wayback Machine for a chosen year (1997–2021, per client address) and ProtoWeb; AIM/ICQ, Yahoo, MSN, FTP, a telnet BBS, news, Gopher, radio in one process | Alpha, one maintainer, last tagged release 2023: pin a commit and build it. No PPP, DHCP or NTP. Default admin password, an open SOCKS proxy, an HTTPS proxy that fetches any address, and Wayback lookups through the author's own relay by default: all to be changed or switched off. Its HTTPS side loads a bundled x86-64 OpenSSL 1.0.2a |
 | Today's web for old browsers | [WebOne](https://github.com/atauenis/webone) | HTTPS fetched upstream and served as HTTP, image conversion, PAC and WPAD, SSL 3 and TLS 1.0 on Linux | Not for the first network (1999 only). Its licence asks that users are told their traffic is changed |
 | AIM/ICQ, if VintageHive's is not enough | [Open OSCAR Server](https://github.com/mk6i/open-oscar-server) (MIT) | The more mature implementation; TOC and old ICQ over UDP | Uses the same port as VintageHive's: one of them per network. Creates users without a password by default |
-| Pages that need JavaScript | [WRP](https://github.com/tenox7/wrp) (Apache-2.0) | Renders the page to an image map | Needs Chromium; later |
+| Pages that need JavaScript | [WRP](https://github.com/tenox7/wrp) (Apache-2.0) | Renders the page to an image map | Built as an optional image variant with Chromium (see "Today's web: WRP") |
 | Fallback archive proxy | [WaybackProxy](https://github.com/richardg867/WaybackProxy) (GPL-3.0) | Simple, has an image | |
 
 Later additions the owner has material for: a Battle.net-compatible server for StarCraft, and a
@@ -495,6 +495,90 @@ author kept; qtest `serial-bbs-test`, `wsh/0407`). qemu-server offers it as
   or a disabled one is refused. A user other than root needs `Datastore.AllocateSpace` on it. With a
   folder on a local storage the VM counts as having a local resource for migration.
 
+## Today's web: WRP (built)
+
+Built 2026-12-25 (the owner's request of 2026-11-21). [WRP](https://github.com/tenox7/wrp), the Web
+Rendering Proxy by Antoni Sawicki (Apache-2.0, Go, actively maintained: version 4.16.0 on the day),
+drives a headless Chromium and sends old browsers the page as a GIF/PNG/JPEG image map, or as simple
+HTML. It is the live counterpart of the archive proxy. Guide: "Today's web: WRP".
+
+Decided:
+
+- **In the gateway, as an image variant, off by default.** WRP and Debian's
+  `chromium-headless-shell` add 587 MB to the image (381 to 968 MB; the template 116 to 292 MB
+  compressed, 936 MB unpacked), and WRP takes 150 MiB idle and about 340 MiB after a few pages
+  (Docker's count; 581 MiB for the gateway with WRP off, 918 MiB after eight real pages). Too much
+  for every gateway, so it is the Dockerfile's stage `gateway-wrp` (published as the image's
+  `<version>-wrp` and `wrp` tags and the template `retronet-gateway-wrp_<version>_amd64.tar.zst`);
+  the default build (no `--target`) stays the image without it. A separate container next to the
+  gateway was not chosen: it would be a second way out of the segment with its own uplink and its
+  own filter, a second template, and guests would reach it past the gateway's redirects. Inside the
+  gateway WRP sits behind the same egress filter as the other services, and its `wrp = yes` is one
+  key in the same `retronet.conf`. `wrp = yes` in the image without WRP stops the gateway with a
+  clear error.
+- **Guests choose by address.** WRP listens on the gateway's address, port 8080 (`wrp_port`), with
+  the name `wrp.<domain>` (`wrp_name`). With no proxy set (DHCP and dial-up guests by default) the
+  guest opens `http://wrp.retro.lan:8080/`, linked from VintageHive's portal as "Today's web (WRP)"
+  (a row in its `links` table, removed again when WRP is off). As an HTTP proxy, `gateway:8080`
+  gives today's web for every address, `gateway:1990` stays the web of `year`: "other kinds of page
+  conversion can be chosen by the proxy address", as decided at the start. VintageHive cannot pass a
+  request on to WRP (it has no pass-through for local hosts), so a guest that uses VintageHive as
+  its proxy needs `wrp.retro.lan` in its "No proxy for" list to reach WRP's page.
+- **Today's web, for WRP only.** The first stage decided "Today's internet: no"; `wrp = yes` is the
+  owner's explicit exception, and nothing else changes: guests still reach nothing beyond the
+  gateway. The filter lets the user `wrp` (WRP and its Chromium) open TCP 80 and 443 on the internet
+  (the private and reserved ranges stay refused), DNS through dnsmasq and, on loopback, only the
+  ephemeral ports (Chromium's debugging port, which WRP drives); not the gateway's services (the
+  archive cache, VintageHive, WRP's own pages), not the guests, not QUIC. `year`, `archive_mode` and
+  `protoweb` do not apply to it; with `archive_mode = offline` the log says that WRP still goes out.
+- **WRP's own calls home are off:** `-vercheck=` and `-archaic=` (both asked GitHub's API at start
+  and daily); MCP, VNC and sixel are off by default in WRP.
+- **Built from source.** A `golang:1.26-trixie` stage (pinned by digest) builds WRP at commit
+  `df6efb1a3b` with `-trimpath`, modules checked against `go.sum`, and copies the licence files of
+  every linked module into `/opt/wrp/licenses`; no release binary is downloaded. Chromium is
+  Debian's `chromium-headless-shell` (no GTK, 104 packages instead of 170 for `chromium`; WRP's own
+  image uses the headless shell too).
+- **Licence.** WRP is Apache-2.0, its modules MIT, BSD-style and ISC, Mozilla's CA list in
+  `breml/rootcerts` MPL-2.0; all allow shipping in the image with their licence texts.
+  `tenox7/gip` has no licence file (its README: "Same as Go's standard library (BSD-style)").
+
+Learned:
+
+- **WRP's proxy showed local files.** A proxy request names a whole URL, and WRP navigated Chromium
+  to whatever it was: `GET file:///etc/passwd HTTP/1.0` came back as a picture of the file, and
+  every world-readable file in the gateway with it (VintageHive's `hive.db`, with the admin password
+  and the members' logins, was mode 0644). Chromium's `URLBlocklist` policy did not help: Debian's
+  headless shell reads no policies (checked: `--dump-dom file:///etc/passwd` printed the file with
+  the policy in place). Fixed twice: a WRP patch (`retronet/gateway/patches/wrp-proxy-http-only.patch`,
+  403 for anything but http and https; WRP's form already took only http(s)), and the state of the
+  other services is no longer world-readable (VintageHive's directory and the archive cache 0750,
+  the leases 0640). Worth offering to WRP's author through the owner.
+- **One browser for all.** WRP is a single-user tool: one Chromium, one page at a time (a mutex),
+  shared history, cookies and logins. Fine for a small retro net; documented. Any guest can use the
+  *Shutdown* link; the supervisor restarts WRP after 3 s.
+- **Chromium's sandbox** needs user namespaces: under Docker's default seccomp profile and in an
+  unprivileged Proxmox VE container without nesting they are refused, so the init hook probes with
+  `unshare` as `wrp` and adds `--no-sandbox` when it fails (logged). With `nesting=1` the sandbox
+  works (tried on a node). Chromium still runs as `wrp`, without capabilities, behind the filter.
+- Proxy mode serves the picture and the map under the site's own host name (`/img/…`, `/map/…`);
+  WRP routes them by path whatever the host, so a browser that sends every request to the proxy
+  works without settings.
+- The picture of a page at 1152×600 in 216 colours was 16–43 kB for example.com, Hacker News,
+  Wikipedia and BBC News, rendered in 0.6–2 s.
+
+Tested: `retronet/test-wrp.sh` (CI job "Gateway with WRP"): the gateway with WRP between a retro
+client, a LAN canary and a fake internet with a page server; the form page without `Host:`, simple
+HTML mode with the page's script run, a PNG decoded (the box the script paints is red, the link
+green), a click on the image map landing on the linked page (blue), WRP as the proxy with a GIF,
+`file://` refused, and nothing reached on the LAN, a public name with a LAN address, the archive
+cache, VintageHive or WRP's shutdown page (the canary saw nothing; the filter counted the refusals).
+`retronet/test.sh` unchanged (74 checks) with the image without WRP. By hand: real pages through the
+image under Docker with internet, and on a Proxmox VE node in a throwaway container made by
+`wsh-retronet create` from a `-wrp` template (guide, "Tested on a node").
+
+Not done: a retro browser in a VM guest through WRP (Netscape or IE on Windows 9x, a Sun), and a
+dial-up guest using it; the guide's browser settings are from the period manuals, not tried here.
+
 ## The ISP era (planned, not started)
 
 Written 2026-12-19. A plan only: nothing here is started, and the stages above stay as they are.
@@ -561,3 +645,6 @@ beside the retro subnet.
   own login (`line --address`); NIC guests get theirs from DHCP (a reservation per MAC is not built).
 - Names: nothing in a package or the UI is named after AIM, ICQ, MSN or Battle.net. Client software
   for them is the user's own and is neither shipped nor downloaded by tests.
+- WRP: a retro browser in a VM guest and a dial-up guest through it; whether `wsh-retronet create`
+  should take `--wrp` (memory 2048, `nesting=1`, `wrp = yes`); offering the `file://` fix to WRP's
+  author; WRP behind a period-looking start page instead of its own form.
