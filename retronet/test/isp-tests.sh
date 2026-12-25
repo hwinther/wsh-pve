@@ -26,9 +26,10 @@ line() {
   sleep infinity < "/tmp/$1" &
 }
 dial() {
-  # the ISP answers after the first RING (up to 6 s), and mgetty's answer takes a moment more
-  printf '%s\n' 'ABORT BUSY' 'ABORT "NO CARRIER"' 'ABORT ERROR' 'ABORT "NO DIALTONE"' 'TIMEOUT 30' \
-    '"" ATZ' "OK ATDT$2" 'CONNECT ""' > "/tmp/chat-$1"
+  # the ISP answers after the first RING (up to 6 s), and mgetty's answer takes a moment more; the
+  # "\rAT" first ends what a refused call may have left in the modem (see dialup-tests.sh)
+  printf '%s\n' 'TIMEOUT 30' '"" "\rAT"' 'OK "\c"' 'ABORT BUSY' 'ABORT "NO CARRIER"' 'ABORT ERROR' \
+    'ABORT "NO DIALTONE"' '"" ATZ' "OK ATDT$2" 'CONNECT ""' > "/tmp/chat-$1"
   printf '%s\n' 'ABORT ERROR' 'TIMEOUT 5' '"" "\d\d+++\d\d\c"' 'OK ATH0' 'OK ""' > /tmp/hangup
   pppd "/tmp/$1" 115200 connect "chat -f /tmp/chat-$1" disconnect "chat -f /tmp/hangup" \
     noauth local nocrtscts noipdefault nodefaultroute usepeerdns noipv6 user "$3" password "$4" \

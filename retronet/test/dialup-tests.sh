@@ -37,11 +37,14 @@ line() {
   sleep infinity < "/tmp/$1" &
 }
 # dial <line> <number> <user> <password> [pppd option]: pppd dials and stays in the background once
-# the link is up (exit code 0), as a Linux guest would; the hang-up script is the one in the dial-up
-# guide.
+# the link is up (exit code 0), as a Linux guest would; the scripts are the ones in the dial-up
+# guide. The dial script ends a partial command line first ("\rAT", before the ABORTs): when the far
+# end hangs up before the guest's pppd is done (a refused login), the guest's last LCP frames reach
+# the modem in command mode, and their text ("Failed to authenticate ourselves to peer") leaves an
+# "at" with no line end, which the next ATZ completes into a command that answers NO CARRIER.
 dial() {
-  printf '%s\n' 'ABORT BUSY' 'ABORT "NO CARRIER"' 'ABORT ERROR' 'ABORT "NO DIALTONE"' 'TIMEOUT 15' \
-    '"" ATZ' "OK ATDT$2" 'CONNECT ""' > "/tmp/chat-$1"
+  printf '%s\n' 'TIMEOUT 15' '"" "\rAT"' 'OK "\c"' 'ABORT BUSY' 'ABORT "NO CARRIER"' 'ABORT ERROR' \
+    'ABORT "NO DIALTONE"' '"" ATZ' "OK ATDT$2" 'CONNECT ""' > "/tmp/chat-$1"
   printf '%s\n' 'ABORT ERROR' 'TIMEOUT 5' '"" "\d\d+++\d\d\c"' 'OK ATH0' 'OK ""' > /tmp/hangup
   pppd "/tmp/$1" 115200 connect "chat -f /tmp/chat-$1" disconnect "chat -f /tmp/hangup" \
     noauth local nocrtscts noipdefault nodefaultroute usepeerdns noipv6 user "$3" password "$4" \

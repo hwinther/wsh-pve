@@ -199,7 +199,22 @@ case "$c \$1" in
 	esac ;;
 "ip link") [ "\$4" = vmbr99 ] || [ "\$4" = vmbr98 ] || [ "\$4" = vmbr0 ] || [ "\$4" = vmbr96 ] || exit 1 ;;
 "ip -o") [ "\$6" = vmbr0 ] && echo "2: vmbr0 inet 192.0.2.5/24 scope global vmbr0" ;;
-"systemctl list-unit-files") ls /etc/wsh-retro-test-enabled 2> /dev/null | grep "^\$(echo "\$3" | sed 's/[*].*//')" | sed 's/\$/ enabled enabled/' ;;
+"systemctl list-unit-files")
+	# as systemd 257 does: the glob is matched against unit files, which are the templates (an
+	# enabled instance is a link, not listed), and no match is exit status 1
+	found=1
+	for u in wsh-retronet-modem@.service wsh-retronet-ctline@.service wsh-retronet-answer@.service \
+		wsh-retronet-docker-bridge@.service; do
+		case "\$u" in \$3) found=0; echo "\$u disabled enabled" ;; esac
+	done
+	exit \$found ;;
+"systemctl list-units")
+	# the loaded units that match the glob (the last argument): here the enabled ones, which the
+	# command also started
+	for g; do :; done
+	for u in \$(ls /etc/wsh-retro-test-enabled 2> /dev/null); do
+		case "\$u" in \$g) echo "\$u loaded active running stand-in" ;; esac
+	done ;;
 "systemctl is-active") [ "\$2" = --quiet ] && [ -e /tmp/docker-active ] && [ "\$3" = docker.service ] && exit 0; [ "\$2" = --quiet ] && exit 3; echo inactive ;;
 "systemctl is-enabled") [ -e /tmp/docker-active ] && [ "\$3" = docker.service ] && exit 0; [ -e "/etc/wsh-retro-test-enabled/\$3" ] && exit 0; exit 1 ;;
 "systemctl enable") mkdir -p /etc/wsh-retro-test-enabled; touch "/etc/wsh-retro-test-enabled/\$2" ;;

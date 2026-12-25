@@ -93,10 +93,15 @@ pppd /dev/ttyS0 115200 connect "chat -v -f /etc/ppp/chat" disconnect "chat -v -f
 `/etc/ppp/chat`:
 
 ```text
-"" ATZ
+"" "\rAT"
+OK ATZ
 OK ATDT5555
 CONNECT ""
 ```
+
+The `\rAT` first ends whatever the modem holds from the last call. When the far end hangs up first
+(a refused login), the guest's last PPP frames reach the modem in command mode, and the "at" in
+their text ("Failed to authenticate ...") turns the next `ATZ` into a bad command.
 
 `/etc/ppp/hangup`:
 
