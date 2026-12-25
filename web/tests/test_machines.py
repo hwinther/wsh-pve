@@ -98,7 +98,7 @@ class DisplayModes(unittest.TestCase):
         self.assertEqual(tuple(DISPLAYS), ("sparc32", "sparc64", "x86_64"))
         self.assertEqual(tuple(DISPLAYS["x86_64"]["modes"]), ("fb", "doom", "wshdemo"))
         self.assertEqual(tuple(DISPLAYS["sparc64"]["modes"]),
-                         ("fb", "doom", "wshdemo", "ffb", "ffb-doom", "ffb-wshdemo"))
+                         ("fb", "doom", "wshdemo", "ffb", "ffb-doom"))
         self.assertEqual(tuple(DISPLAYS["sparc32"]["modes"]), ("fb", "wshdemo"))
 
     def test_fields(self):
@@ -211,11 +211,6 @@ class DisplayModes(unittest.TestCase):
         self.assertEqual(snap.page_files(MACHINES["sparc32"], "wshdemo")["wisp-games.squashfs"],
                          "/disk/wisp-games.squashfs")
         self.assertEqual(snap.snapshot_name(MACHINES["sparc32"], mode="wshdemo"), "wisp-ss5-wshdemo-128m")
-        # the Creator3D's wshdemo: the Creator3D's devices, the std VGA's command line
-        ffb = snap.machine_args(MACHINES["sparc64"], mode="ffb-wshdemo")
-        std = snap.machine_args(MACHINES["sparc64"], mode="wshdemo")
-        self.assertEqual(ffb[6:10], ["-vga", "ffb", "-machine", "sun-keyboard=on"])
-        self.assertEqual(ffb[10:], std[std.index("-m"):])
         js = read("docs", "public", "browser-sparc", "browser-sparc.js")
         self.assertIn("entry.disk !== false", js)
 

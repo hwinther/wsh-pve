@@ -36,9 +36,8 @@
 // the frames drawn in the part over the time they took, from the FPS lines, less each part's first
 // line, which can hold the end of the part before. There must be FPS
 // lines for all three parts and the canvas must change. A mode's "kind" in machines.json says which
-// of the three it is (sun4u's `ffb`, `ffb-doom` and `ffb-wshdemo`, on the Creator3D with the Sun
-// keyboard and mouse, are an `fb`, a `doom` and a `wshdemo` mode); MODES takes kinds or the modes'
-// own names.
+// of the three it is (sun4u's `ffb` and `ffb-doom`, on the Creator3D with the Sun keyboard and
+// mouse, are an `fb` and a `doom` mode); MODES takes kinds or the modes' own names.
 // Prints a JSON line per machine with the numbers. Exits 1 when a check fails.
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
