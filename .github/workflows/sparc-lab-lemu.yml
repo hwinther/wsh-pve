@@ -480,9 +480,9 @@ jobs:
       - name: Run the lemu-${{ inputs.suite }} matrix for each ref
         run: |
           rc=0
-          # Disks that are symlinks into another mount on the host: that mount too, read only, at the
+          # Disks and ISOs that are symlinks into another mount on the host: that mount too, read only, at the
           # same path (e2e/sparc/media_mounts.py; nothing when there are no such links)
-          mapfile -t links < <(python3 e2e/sparc/media_mounts.py "$DISKS_DIR")
+          mapfile -t links < <(python3 e2e/sparc/media_mounts.py "$DISKS_DIR" "$ISO_DIR")
           # plan9: the PROM's `boot net` gets its kernel from the lab's RARP and TFTP server on a tap in
           # the container (scenarios/_sparc32.py NETBOOT), as in sparc-lab.yml's plan9 matrix
           net=()
