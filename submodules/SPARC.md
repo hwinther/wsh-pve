@@ -3255,13 +3255,68 @@ also checked against a guest data call's RTP dump (its frame with a good FCS).
 
 **Not done.**
 
-- The retro net has no unit to give an exchange's container its modem: on the test node a `socat`
-  relay on the node (the modem's socket is for the gateway's modem user and root only) did it; the
-  modem's TCP listener (`modem_tcp`, `modem_tcp_allow`) would do too. See `e2e/isdn/README.md`,
-  "To the retro net".
-- Multilink PPP (`lcp_encapsulation MP`, both B channels), an answering guest (`isdnr`, a call from
-  the exchange to the guest), and dial-in from one ISDN guest to another.
+- ~~The retro net has no unit to give an exchange's container its modem~~: done with
+  `wsh-retronet line <ctid> --dir /var/lib/wsh-isdn` (`wsh-retronet-ctline@<ctid>`); the exchange
+  uses it since 2026-12-25 (see "Calls to the guest", below).
+- Multilink PPP (`lcp_encapsulation MP`, both B channels), and dial-in from one ISDN guest to
+  another. ~~An answering guest~~: see the next section.
 - The NT's B channels on a PH-socket (the DBRI as the exchange for an external TE).
+
+### Calls to the guest (2026-12-25)
+
+The exchange calls the guest, and SunISDN answers. No QEMU change was needed: the endpoint brings
+the line up from its side (I.430 INFO 2, the DBRI's TE goes to F7 and reports ACT_IND), sends the
+SETUP to every terminal (TEI 127), SunISDN 1.0.4 answers on its TEI (64), and the B channel the
+endpoint picked (`channel_id 1`, or 2 when the guest already has a call on B1) carries the call as
+it carries the guest's own.
+
+**The exchange's side.** `e2e/isdn/cc-call.py` places a call through the endpoint's own Osmo-CC
+port (127.0.0.1:4200): a SETUP to the guest's number (its `cc_calling_nb`, 1001 in the lab) with
+an SDP offer (CLEARMODE for data, PCMA and PCMU for speech) and sending complete. Once the guest
+answers it sends a file as HDLC frames (`--send`, 256 octets a frame), keeps what comes back
+(`--save`), sends each frame back (`--echo`), or carries PPP to `pppd` on a pty (`--ppp`). The
+endpoint's log has one `unhandled message: cmd(0x11000)` per call: `MT_ASSIGN`, its layer 3 giving
+the answering terminal a process ID of its own (`0x18001` becomes `0xff008001`), harmless.
+
+**Who answers in SunISDN 1.0.4.** The stack hands an incoming data call to whatever holds the FIFO
+`/tmp/.isppp.fifo` (a `connld` pipe): normally `ispppd`. `isdnr -f <file>` (SunISDN's test
+receiver, the other half of `isdns`) takes that FIFO over, so `isppp stop` first. It writes each
+frame to the file and sends `ACK` (3 octets) back for each one. A speech call is not given to
+either: the guest alerts, then clears it after about 6 s (cause 16).
+
+**Results** (Solaris 2.6 on the SS-10, `ss10_v2.25_rom`, pve-qemu-kvm 11.1.3-4+wsh115):
+
+- `cc-call.py --to 1001 --send f` (24 bytes) to `isdnr -f /tmp/rx`: `Received connection
+  indication calling_adddress 2000 channel_id 1 channel_rate 64000`, `received 24 bytes`, the file
+  equal, `ACK` back. 20,000 random bytes: 79 frames out, 79 `ACK`s in, `cksum` equal on both sides
+  (4023301279), in about 3 s (64 kbit/s), none with a bad FCS; the DBRI's trace shows
+  `TE B1, pipe 5: receives a frame of 256 bytes ..., CRC good 1` for each.
+- The first event after an exchange restart being a call to the guest: the relay's TEI audit, then
+  the endpoint's SETUP; the guest asked for a TEI and answered. Worked.
+- A call to the guest while the guest's own call to the echo peer holds B1: the incoming one got
+  B2 (`ACT_REQ channel 2` in the relay's log), 20,000 bytes again equal; the guest's own call was
+  echoed meanwhile.
+- PPP into the guest: `ispppd` with `use_caller_id on` and a path whose `called_number` is the
+  caller's (2000), fixed addresses; `cc-call.py --ppp --to 1001 --from 2000` with `pppd` in the
+  exchange's container: LCP, IPCP (`remote IP address 192.0.2.2`), and `ping 192.0.2.2` from the
+  container 5/5, 144-160 ms. The guest's ispppd matches an incoming call to a path by the calling
+  number (or by PAP/CHAP with `use_caller_id off`).
+
+**The retro net's modem through the unit.** The exchange's `--ppp-modem` now uses the socket of
+`wsh-retronet-ctline@<ctid>` instead of a hand-run `socat` on the node. The guest's call to 2001:
+`CONNECT 115200`, 10.0.99.200, `HTTP/1.0 200 OK` from VintageHive and the FTP proxy's banner (the
+`ifconfig` step for `negotiate_address` above still needed), in two calls. The first `ping` right
+after `isppp start` is unreliable: once 3 pings dialled no call at all (the guest's routes had no
+`ifppp0` entry yet, so they may have left by `le0`), once 8 got 4 replies, once none while the call
+came up. TCP afterwards was fine both times.
+
+**Tests.** `e2e/isdn/test_cc_call.py` plays the endpoint against `cc-call.py`: the SETUP's
+numbers, bearer, sending complete and offer; a file in frames with an `ACK` for each (as `isdnr`);
+a frame with a bad FCS (exit status 2); `--echo`; a speech call (the file's octets, then A-law
+idle); a rejected call; the guest hanging up; PPP through a stand-in `pppd`, and `pppd` exiting.
+
+**Not done.** Multilink PPP; a guest-to-guest call (the exchange routes only to its Osmo-CC peers);
+a speech-answering program on the guest; callback (`callback on` in `isppp.cf`).
 
 ### Sound through PVE (2026-12-19)
 

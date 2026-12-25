@@ -6,11 +6,12 @@ in NT mode, reached over Osmocom's PH-socket. This directory has what it takes t
 next to Proxmox VE and join it to a VM. The results and the model are in `submodules/SPARC.md`
 ("ISDN activation on the DBRI", "LAPD on the DBRI's D channel" and "The DBRI's B channels").
 
-What works (stage 4): layer 1 activation, TEI assignment, layer 2, calls, and IP over PPP. The
-exchange hands each call to an Osmo-CC peer, `cc-echo.py`, which answers it and sends the B
-channel back. A data call (`isdns -s data64`) gets its own HDLC frames back, and a voice call hears
+What works (stage 4): layer 1 activation, TEI assignment, layer 2, calls both ways, and IP over
+PPP. The exchange hands each call to an Osmo-CC peer, `cc-echo.py`, which answers it and sends the
+B channel back. A data call (`isdns -s data64`) gets its own HDLC frames back, and a voice call hears
 itself. Data calls to the PPP number go to `pppd` instead, in the container or in the retro net's
-gateway, so SunISDN's `ispppd` gets an IP link (see "PPP over a B channel"). There is no routing
+gateway, so SunISDN's `ispppd` gets an IP link (see "PPP over a B channel"). `cc-call.py` makes
+calls the other way, from the exchange to the guest (see "Calls to the guest"). There is no routing
 between lines yet.
 
 ## Why a relay
@@ -80,6 +81,7 @@ A Debian 13 LXC container, unprivileged. 1 GB of memory is plenty.
    ```sh
    install -D -m 0755 phsock-relay.py /usr/local/lib/wsh-isdn/phsock-relay.py
    install -D -m 0755 cc-echo.py /usr/local/lib/wsh-isdn/cc-echo.py
+   install -D -m 0755 cc-call.py /usr/local/lib/wsh-isdn/cc-call.py   # calls to the guest
    install -m 0644 systemd/wsh-isdn-relay@.service systemd/wsh-isdn-exchange@.service \
      systemd/wsh-isdn-echo.service /etc/systemd/system/
    systemctl daemon-reload
@@ -266,10 +268,17 @@ exchange's container needs is a connection to the modem:
 
 - on the gateway's node, a line of its own: `wsh-retronet line <ctid> --dir /var/lib/wsh-isdn` puts
   `retro-modem.sock` (owned by the container's root, mode 0600) beside the exchange's sockets and
-  relays each connection to the modem (`wsh-retronet-ctline@<ctid>`); then `--ppp-modem
-  unix:/var/lib/wsh-isdn/retro-modem.sock` here. Without `--dir`, `line` adds a mount point at
-  `/var/lib/wsh-retro` of its own. Tried on the test node from inside the exchange's container
-  (`AT`, a call to 5555 and PPP); the exchange itself was not switched to it yet;
+  relays each connection to the modem (`wsh-retronet-ctline@<ctid>`, package `wsh-retronet` 0.4 or
+  later); then `--ppp-modem unix:/var/lib/wsh-isdn/retro-modem.sock` here, for the unit in
+  `/etc/default/wsh-isdn-echo`:
+
+  ```sh
+  CC_ECHO_ARGS="--ppp 2001 --ppp-modem unix:/var/lib/wsh-isdn/retro-modem.sock"
+  ```
+
+  Without `--dir`, `line` adds a mount point at `/var/lib/wsh-retro` of its own. On the test node
+  the exchange used it for the guest's calls to 2001 (`CONNECT 115200`, 10.0.99.200, HTTP from
+  VintageHive), with no `socat` of our own on the node;
 - on another node, the modem's TCP listener: `modem_tcp = 2323` and the container's address in
   `modem_tcp_allow` on the gateway, and `--ppp-modem tcp:<gateway>:2323` here. The line is plain
   TCP with no login: keep it on a network you trust.
@@ -278,6 +287,72 @@ The numbers with a login (5557, 5559, 5560) take a user of the gateway's logins;
 address gives the ISDN caller a fixed address (`retronet-dialup add <user> --address <ip>` in the
 gateway).
 
+## Calls to the guest
+
+`cc-call.py` places a call from the exchange to the guest. It runs in the exchange's container and
+talks to the endpoint's own Osmo-CC port (`--endpoint`, default 127.0.0.1:4200: each exchange
+takes the first free port from 4200 on, so with more than one line check which is whose). The endpoint brings the line up from its side and sends the SETUP to
+every terminal on it; the terminal whose number it is answers.
+
+```sh
+cc-call.py --to 1001 --send f                  # a data call: f in HDLC frames of 256 octets
+cc-call.py --to 1001 --send f --save reply     # and keep what the guest sends back
+cc-call.py --to 1001 --echo --hold 30          # send every frame the guest sends back to it
+cc-call.py --to 1001 --voice --send t1k.al --save in.al     # a speech call (A-law octets)
+cc-call.py --to 1001 --from 2000 --ppp         # PPP: pppd on a pty here (--pppd-options)
+```
+
+`--to` is the guest's own number (SunISDN: `cc_calling_nb` in `/etc/opt/SUNWisdn/te/0`), `--from`
+the calling number it is shown (default 2000). The call ends when the guest hangs up, `--hold`
+seconds after the file is sent, when `pppd` exits, or at `--timeout` (60 s). The exit status is 0
+when the guest answered, 1 when it did not (rejected, not answered, the endpoint gone) and 2 when a
+frame came with a bad FCS. `-v` logs every Osmo-CC message.
+
+In SunISDN 1.0.4 an incoming data call goes to the program holding the FIFO `/tmp/.isppp.fifo`,
+normally `ispppd`:
+
+- **`isdnr`**, SunISDN's test receiver: `isppp stop`, then `isdnr -f /tmp/rx`. It writes every
+  frame to the file and answers each with `ACK`:
+
+  ```text
+  # isdnr -f /tmp/rx                       (guest)
+  [isdns] Received connection indication calling_adddress 2000 channel_id 1 channel_rate 64000
+  [isdns] received 24 bytes
+  [isdns] Done.
+  $ cc-call.py --to 1001 --send f          (exchange)
+  answered: CLEARMODE/8000/1, RTP to 127.0.0.1:16384
+  call 1: <- line: frame of 3 octets: ACK
+  call held 5 s after the file, hanging up
+  ```
+
+  20,000 random bytes came through in 79 frames with equal `cksum` on both sides. With the guest's
+  own call to the echo peer on B1, a call to the guest gets B2.
+- **`ispppd`**: a path whose `called_number` is the caller's number, with `use_caller_id on` (the
+  default); ispppd finds the path for an incoming call by the calling number, or by PAP/CHAP with
+  `use_caller_id off`. For `cc-call.py --from 2000 --ppp` and its default pppd options:
+
+  ```text
+  version 1
+  use_caller_id on
+  ifconfig ifppp0 plumb isdn-local isdn-peer netmask + up private
+  isdn_path
+  	name			isdn-peer
+  	interface		ifppp0
+  	called_number		2000 1 isdn_0 A data64
+  	require_authentication	off
+  	lcp_encapsulation	PPP
+  	ipcp_compression	off
+  	lcp_compression		off
+  	ccp			off
+  ```
+
+  with `192.0.2.2 isdn-local` and `192.0.2.1 isdn-peer` in `/etc/hosts`. Then `ping 192.0.2.2` in
+  the container goes over the call (about 150 ms).
+
+A speech call is offered to neither: SunISDN alerts and clears it after about 6 s. The endpoint logs
+`unhandled message: cmd(0x11000)` once a call: that is `MT_ASSIGN` (the answering terminal's own
+layer 3 process), harmless.
+
 ## Tests
 
 The tools here have unit tests that need nothing but Python 3 (the relay's run on Linux only):
@@ -285,6 +360,10 @@ The tools here have unit tests that need nothing but Python 3 (the relay's run o
 ```sh
 cd e2e/isdn && python3 -m unittest -v
 ```
+
+`test_cc_call.py` plays the endpoint against the caller (the SETUP's IEs and offer, a file in frames
+acknowledged as `isdnr` does, a bad FCS, `--echo`, a speech call, a rejected call, the guest hanging
+up, PPP through a stand-in pppd and pppd exiting).
 
 `test_phsock_relay.py` plays QEMU and the endpoint around a real relay (the audit, held messages,
 a line that never comes up, `--no-tei-audit`, a reconnect), `test_cc_echo.py` plays the endpoint

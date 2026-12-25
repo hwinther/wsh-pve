@@ -464,7 +464,9 @@ from this branch; all removed afterwards):
   DHCP lease; on, it did; the rule came back after `systemctl restart docker`.
 - The ISDN exchange container: `line <ctid> --dir /var/lib/wsh-isdn` put `retro-modem.sock` (owner its
   root, 0600) beside its existing socket; from inside, `AT`, `ATI` and a call to 5555 (`CONNECT`,
-  then PPP) worked. osmo-cc was not switched to it (`--ppp-modem unix:…` untried).
+  then PPP) worked. On 2026-12-25 (package 0.4+g1b490bc) the exchange itself used it
+  (`cc-echo.py --ppp-modem unix:/var/lib/wsh-isdn/retro-modem.sock`): an SS-10 guest's ISDN call to
+  2001 got `CONNECT 115200`, 10.0.99.200 and VintageHive's page, with no hand-run relay on the node.
 - **A DOS guest by NIC:** FreeDOS 1.3 with the Crynwr `PCNTPK` packet driver (QEMU's `pcnet`) and
   mTCP from the FreeDOS packages: `DHCP` got a lease, the gateway as router and DNS server; `HTGET`
   fetched VintageHive's home page and the archived `www.netscape.com` ("Netcenter").
@@ -547,7 +549,6 @@ beside the retro subnet.
   (Windows 98 SE on 5555, through `line` on a node, and by NIC on an OVS retro bridge, passed
   2026-12-18; the numbers from a Linux guest in a VM on a node, and a DOS guest by NIC, passed
   2026-12-23).
-- The ISDN exchange's `--ppp-modem` pointed at its container line (the socket works from inside).
 - A DOS dial-up guest (a packet driver over a serial line, e.g. EtherSLIP or a PPP driver).
 - One gateway for the cluster or one per node. A shared gateway needs the retro network as a VLAN or
   SDN VNet on every node; dial-up works with either since stage 2 (a TCP relay from the node that runs
