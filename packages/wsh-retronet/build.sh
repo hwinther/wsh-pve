@@ -26,7 +26,7 @@ for d in bin debian lib man modules-load systemd; do
 done
 find "$tree" -type d -exec chmod 755 {} +
 find "$tree" -type f -exec chmod 644 {} +
-chmod 755 "$tree/bin/wsh-retronet" "$tree/lib/modem-relay" "$tree/lib/docker-bridge" "$tree/debian/rules" "$tree/debian/postinst" "$tree/debian/prerm" "$tree/debian/postrm"
+chmod 755 "$tree/bin/wsh-retronet" "$tree/lib/modem-relay" "$tree/lib/modem-carrier" "$tree/lib/docker-bridge" "$tree/debian/rules" "$tree/debian/postinst" "$tree/debian/prerm" "$tree/debian/postrm"
 
 date=$(date -u -R -d "@$WSH_RETRONET_EPOCH")
 cat > "$tree/debian/changelog" <<EOT

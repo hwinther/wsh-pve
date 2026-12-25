@@ -8,7 +8,8 @@ name: wsh-retronet package
 #
 # Pull requests: build, lintian, then packages/wsh-retronet/test.sh in a clean Debian 13, with
 # pve-container and qemu-server from Proxmox's repository: install, the relay, the command against
-# stand-ins for pct and qm, purge. Nothing is published. main (or by
+# stand-ins for pct and qm, purge; and bridge-test.sh, the Docker bridge helper against the real
+# iptables in a privileged container's own network namespace. Nothing is published. main (or by
 # hand on main): the same, then a GitHub release wsh-retronet-<version> with the .deb, tagged on the
 # tip of main, unless one exists already (the same version is never uploaded twice), and the Pages
 # deploy (repo-update.yml), which adds the newest wsh-retronet release's .deb to the apt repository.
@@ -68,6 +69,10 @@ jobs:
         run: |
           docker run --rm -v "$PWD:/src:ro" -v "$PWD/build/wsh-retronet:/deb:ro" \
             debian:trixie sh /src/packages/wsh-retronet/test.sh "/deb/wsh-retronet_${VERSION}_all.deb"
+
+      - name: The Docker bridge helper against the real iptables, in a throwaway network namespace
+        run: |
+          docker run --rm --privileged -v "$PWD:/src:ro" debian:trixie sh /src/packages/wsh-retronet/bridge-test.sh
 
       - name: Upload the package
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

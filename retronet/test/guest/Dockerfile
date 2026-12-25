@@ -11,6 +11,6 @@ RUN apt-get update \
 COPY --from=dialup scripts/build-guest.sh /guest-src/build-guest
 COPY init /guest-src/init
 COPY run.sh /usr/local/bin/run-guest
-COPY --from=relay --chmod=0755 modem-relay /usr/local/bin/modem-relay
+COPY --from=relay --chmod=0755 modem-relay modem-carrier /usr/local/bin/
 RUN chmod 0755 /usr/local/bin/run-guest && sh /guest-src/build-guest
 CMD ["/usr/local/bin/run-guest"]

@@ -41,7 +41,7 @@ usage: wsh-retronet create CTID --template VOLID --bridge BRIDGE --address CIDR 
          --modem                dial-up: the modem's directory and /dev/ppp (see `modem`)
          --start                start the container afterwards
        wsh-retronet modem CTID          share the modem's directory and /dev/ppp with a gateway
-       wsh-retronet line VMID [--serial serialN] [--tcp HOST:PORT] [--no-modemctl]
+       wsh-retronet line VMID [--serial serialN] [--tcp HOST:PORT] [--no-modemctl] [--no-carrier]
                          [--address IP | --login] [--user NAME] [--password PASSWORD]
                                         relay a VM's serial port to the modem; --address: a
                                         dial-up login with that fixed address (--login: without)
@@ -262,6 +262,8 @@ cmd_create() {
 # Does qemu-server take "socket,modemctl=1" (the guest's DTR hangs up the line)? The wsh-pve
 # qemu-server does; stock qemu-server takes "socket" only.
 has_modemctl() { [ -f "$QS_SERIAL" ] && grep -q modemctl "$QS_SERIAL"; }
+# ... and "socket,modemctl=1,carrier=1" (the relay gives the guest the modem's DCD and RI)?
+has_carrier() { [ -f "$QS_SERIAL" ] && grep -q 'carrier =>' "$QS_SERIAL"; }
 
 # The VM id or the container id: "vm" or "ct" (ids are unique across both on a cluster)
 kind_of() {
@@ -349,7 +351,7 @@ cmd_line_ct() {
 }
 
 cmd_line() {
-	local vmid=${1:-} serial=serial0 tcp="" modemctl=1 conf cur vga envfile want
+	local vmid=${1:-} serial=serial0 tcp="" modemctl=1 carrier=1 conf cur vga envfile want
 	local login=0 user="" pass="" addr=""
 	is_id "$vmid" || die "usage: wsh-retronet line ID [options]; see wsh-retronet help"
 	shift
@@ -362,6 +364,7 @@ cmd_line() {
 		--serial) serial=${2:?}; shift ;;
 		--tcp) tcp=${2:?}; shift ;;
 		--no-modemctl) modemctl=0 ;;
+		--no-carrier) carrier=0 ;;
 		--address) addr=${2:?}; login=1; shift ;;
 		--login) login=1 ;;
 		--user) user=${2:?}; login=1; shift ;;
@@ -391,8 +394,10 @@ cmd_line() {
 		modemctl=0
 		say "note: this qemu-server has no modemctl; a terminal call stays up after the guest hangs up (type +++ and ATH first)"
 	fi
+	[ "$modemctl" = 1 ] && has_carrier || carrier=0
 	want=socket
 	[ "$modemctl" = 0 ] || want=socket,modemctl=1
+	[ "$carrier" = 0 ] || want=socket,modemctl=1,carrier=1
 	if [ "$cur" != "$want" ]; then
 		qm set "$vmid" "--$serial" "$want"
 		say "VM $vmid: $serial $want (the VM sees it at its next start)"

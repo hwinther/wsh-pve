@@ -170,6 +170,13 @@ if [ -n "${MODEMCTL_QEMU_DIR:-}" ]; then
   rc=$?
   [ $rc -eq 0 ] && ok "a QEMU guest with modemctl: PPP, then a BBS call it hangs up by closing its port (DTR drops), then OK on the next open" \
     || nok "the QEMU guest's terminal call with modemctl failed (exit $rc)"
+  # the modem's carrier (modemctl-carrier): pppd waits for DCD, and a BBS that hangs up by itself
+  # ends the call with NO CARRIER and DCD off in the guest
+  dc run --rm -T -v "$MODEMCTL_QEMU_DIR:/q:ro" -e MODEMCTL=1 -e CARRIER=1 -e QEMU=/q/qemu-system-x86_64 \
+    -e LD_LIBRARY_PATH=/q -e BBS=5553 -e BANNER=RETRONET -e FAR=5554 -e FARBANNER=BYEBBS -e MORE= dialvm
+  rc=$?
+  [ $rc -eq 0 ] && ok "a QEMU guest with modemctl-carrier: PPP waits for DCD; the far end's hang-up gives NO CARRIER and DCD off" \
+    || nok "the QEMU guest's carrier checks failed (exit $rc)"
 else
   echo "# skip: the guest's hang-up through QEMU's modemctl (set MODEMCTL_QEMU_DIR)"
 fi

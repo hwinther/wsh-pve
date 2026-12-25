@@ -9,6 +9,6 @@ RUN apt-get update \
       python3 curl busybox dnsmasq-base bind9-dnsutils iproute2 iputils-ping ca-certificates ppp socat \
  && rm -rf /var/lib/apt/lists/*
 COPY . /opt/retronet-test/
-COPY --from=relay --chmod=0755 modem-relay /usr/local/bin/modem-relay
+COPY --from=relay --chmod=0755 modem-relay modem-carrier /usr/local/bin/
 RUN chmod 0755 /opt/retronet-test/*.sh /opt/retronet-test/*.py /opt/retronet-test/udhcpc.script
 WORKDIR /opt/retronet-test

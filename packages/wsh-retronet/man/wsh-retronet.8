@@ -115,7 +115,7 @@ modem = yes in its settings.
 .TP
 .B line \fIVMID\fP
 Relay the VM's serial port to the modem: give the VM
-.B serial0: socket,modemctl=1
+.B serial0: socket,modemctl=1,carrier=1
 if the port is unset or a plain socket (the VM sees it at its next start), and enable and start
 .BR wsh\-retronet\-modem@\fIVMID\fP.service ,
 which runs /usr/lib/wsh\-retronet/modem\-relay between /var/run/qemu\-server/\fIVMID\fP.serial0 and
@@ -129,6 +129,12 @@ sets a plain
 and says so.
 .B \-\-no\-modemctl
 keeps a plain socket.
+With carrier=1 (a qemu\-server that knows it) the relay also gives the guest the modem's carrier
+and ring: DCD comes on at CONNECT and goes off at NO CARRIER (the far end hung up) or after the
+guest's ATH, RI follows RING, and DSR shows the relay; the relay reads the running QEMU's command
+line at each connection, so a VM still running with the old setting keeps working until it restarts.
+.B \-\-no\-carrier
+keeps socket,modemctl=1, where DCD only shows that the relay is connected.
 .B \-\-serial
 picks another port (needed when the VM's console is serial0);
 .B \-\-tcp

@@ -4,4 +4,5 @@ systemd/wsh-retronet-modem@.service usr/lib/systemd/system
 systemd/wsh-retronet-ctline@.service usr/lib/systemd/system
 systemd/wsh-retronet-docker-bridge@.service usr/lib/systemd/system
 lib/modem-relay usr/lib/wsh-retronet
+lib/modem-carrier usr/lib/wsh-retronet
 lib/docker-bridge usr/lib/wsh-retronet

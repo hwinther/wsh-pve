@@ -295,8 +295,12 @@ With a plain `socket` the modem control lines do not cross: after **Disconnect**
 VM's relay on the node (`systemctl restart wsh-retronet-modem@<vmid>`). PPP calls are not affected
 either way: the modem hangs up when PPP ends. The BBS also shows nothing until the first Enter.
 
-The other way round does not cross yet: when the far end ends a call, the modem says `NO CARRIER`,
-but the guest's DCD stays on while the relay is connected.
+The other way round, the modem's carrier, needs `carrier=1` as well (`line` sets it when
+`qemu-server` knows it; the VM sees it at its next start): DCD is then on only during a call, and
+when the far end ends it the modem says `NO CARRIER` and DCD drops, so the terminal program shows
+the call as ended. Without it DCD stays on while the relay is connected. With the carrier, a program
+that opens the port without "local" mode waits for a call's carrier, as with a real modem; the
+tiny Linux guest's pppd (its default `modem`) and terminal calls were tested, Windows not yet.
 :::
 
 ## Requirements of every form
@@ -360,8 +364,12 @@ ipvlan in L2 mode) on it. A Docker bridge network is not enough: it only reaches
 the same host. This also works with a remote Docker host (`DOCKER_HOST`), as long as that host has
 the retro VLAN.
 
-:::caution[Untested]
-The compose file below has not been run. Only Docker bridge networks are tested (CI).
+:::note[Tested by hand]
+The compose file below was run on a Docker host (Docker 27.5) with a dummy interface as the VLAN's
+parent, by `retronet/test/macvlan.sh`, which also checks it: Docker made the VLAN interface; a
+client container on the same macvlan network got a lease, DNS, the gateway's pages and the
+archived web; it could not reach the internet or the Docker host; and the Docker host could not
+reach the gateway on the segment. CI tests Docker bridge networks only.
 :::
 
 ```yaml
@@ -375,6 +383,7 @@ services:
       RETRONET_ADDRESS: 10.0.99.1/24
       RETRONET_UPSTREAM_DNS: 9.9.9.9 149.112.112.112
       RETRONET_ADMIN_PASSWORD_FILE: /run/secrets/retronet_admin_password
+      RETRONET_UPLINK_GATEWAY: 172.31.99.1   # the uplink's gateway (below)
     secrets: [retronet_admin_password]
     networks:
       retro:
@@ -392,7 +401,11 @@ networks:
         - subnet: 10.0.99.0/24
           ip_range: 10.0.99.240/29   # Docker's own allocations, outside the DHCP pool
           gateway: 10.0.99.254       # required by Docker; nothing on the segment should use it
-  uplink: {}
+  uplink:
+    ipam:
+      config:
+        - subnet: 172.31.99.0/24     # any free subnet; its gateway is RETRONET_UPLINK_GATEWAY
+          gateway: 172.31.99.1
 secrets:
   retronet_admin_password:
     file: ./admin-password
@@ -401,8 +414,14 @@ volumes:
 ```
 
 Notes: with macvlan the Docker host itself cannot talk to the gateway's retro address (a macvlan
-property), which is what you want here. If Docker makes the retro network the default route, the
-gateway removes it at start; set `RETRONET_UPLINK_GATEWAY` if the uplink then has no default route.
+property), which is what you want here. Docker gives a container one default route, and with these
+two networks it picked the retro one (Docker 27.5); the gateway removes a default route through the
+retro side at start, so without `RETRONET_UPLINK_GATEWAY` it had none, and the archived web failed
+while everything on the segment worked. Hence the uplink's fixed subnet and gateway above (Docker
+28 and later can also prefer the uplink with `gw_priority`). For dial-up add `devices: [/dev/ppp]`
+and `RETRONET_MODEM: "yes"` (the host needs `modprobe ppp_generic`); callers then reach the modem
+through `RETRONET_MODEM_TCP` or the modem's socket in a volume, as `retronet/compose.test.yml`
+does (the modem was not tried with macvlan).
 
 ## On a Proxmox VE node
 
