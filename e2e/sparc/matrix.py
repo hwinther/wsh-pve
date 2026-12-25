@@ -780,6 +780,7 @@ OBP_DISKS = [
 ]
 SOL7_CD = "Sol7.399InstallationSparc.iso"
 SOL9_DVD = "SOL_9_SPARC_DVD.iso"
+SOL8_SW1 = "Solaris_8_0202_Bonus/Sol8.0202.Sparc-Software_1of2.iso"
 # (openboot-disks and openboot-features can run side by side: the pairs that are compared stay in one)
 MATRICES["openboot-disks"] = [
     case
@@ -826,6 +827,11 @@ MATRICES["openboot-features"] = [
     # an xterm checked by pixels and OCR, then a CDE session (solaris-ffb-x.py)
     ("sol9-obp-ffb-x", "solaris-ffb-x.py", "install-sol9-sun4u.raw", SOL9_DVD,
      {**LEMU_PW, **OBP_FAIL, **OBP, "X": "cde"}),
+    # Solaris 8 2/02 with its own FFB packages (Software 1 of 2): it maps the retrace interrupt
+    # with the card's UPA port id as the interrupt group (pve-qemu wsh/0480); without it
+    # the vectors found no handler ("invalid vector intr: number 0x7f3") and the 8 1/01 driver's Xsun hung
+    ("sol8-obp-ffb-x", "solaris-ffb-x.py", "install-sol8-sun4u.raw", SOL8_SW1,
+     {**LEMU_PW, **OBP_FAIL, **OBP, "PRODUCT": "Solaris_8/Product"}),
     # the same at 1920x1200 (wsh/0351): high resolution, window mode combined, the window address mask
     ("sol9-obp-ffb-x-max", "solaris-ffb-x.py", "install-sol9-sun4u.raw", SOL9_DVD,
      {**LEMU_PW, **OBP_FAIL, **OBP, "X": "cde", "FFB_RES": "1920x1200x75"}),

@@ -68,8 +68,10 @@ def check(m, command, pattern, what, timeout=600):
 
 
 def add_packages(m, v):
-    # vold holds the CD-ROM: stop it and mount the DVD's slice 0 by hand
-    shell(m, "/etc/init.d/volmgt stop; sleep 3; mkdir -p /dvd")
+    # vold holds the CD-ROM: unmount its mounts, stop it and mount the DVD's slice 0 by hand (Solaris
+    # 8's vold may still hold the mount after volmgt stop)
+    shell(m, "for d in `mount | awk '$1 ~ /^[/]cdrom[/]/ {print $1}'`; do umount $d; done; "
+             "/etc/init.d/volmgt stop; sleep 3; pkill -9 vold; sleep 2; umount /vol 2>/dev/null; mkdir -p /dvd")
     check(m, f"mount -F hsfs -o ro {v['CD_DEV']} /dvd && ls /dvd/{v['PRODUCT']} | grep -c SUNWffb",
           r"^\s*[1-9]", "the DVD's FFB packages")
     shell(m, "rm -f /tmp/admin")

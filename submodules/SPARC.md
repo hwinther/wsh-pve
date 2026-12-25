@@ -340,6 +340,8 @@ maintains the patches.
 | `0435-tests-qtest-test-the-sun4u-CS4231-s-rate-on-the-D-Bu` | `sun4u-cs4231-test` case `dbus-rate` (with `CONFIG_DBUS_DISPLAY`): 48 kHz on `-audiodev dbus` with `-display dbus,p2p=yes`, two 5.7 ms buffers kept loaded: 348 of 350 TCs in 2 s with a 10 ms and a 12 ms timer period (301 with 12 ms without 0434). | ours | not in QEMU |
 | `0436-hw-audio-cs4231-ebus-no-gap-for-a-buffer-loaded-just` | In the one-buffer state (Solaris 10's mixer after it once ran dry) a buffer loaded after the codec ran dry played from its load less the TC timer's lateness, so every buffer lost the driver's answer time: about 0.9 ms a 5.7 ms buffer on the owner's VM with the D-Bus display, 85% of the rate. A buffer loaded within `CS4231_LATE_NS` (2 ms) of the codec running dry now follows on without a gap, as the chip's FIFO lets a real CPU's answer; later ones play as before. `late-tc` (0427) now expects each TC 4 ms after a load 1 ms after the TC before (5 ms apart), not 5 ms after the load. With 0437 all 10 cases of `sun4u-cs4231-test` pass, `sun4m-cs4231-test` 30/30. | ours | not in QEMU |
 | `0437-tests-qtest-test-the-sun4u-CS4231-s-rate-with-late-T` | `sun4u-cs4231-test` case `answer-rate`: 48 kHz 16-bit stereo, one 5.7 ms buffer loaded at a time, each TC answered 1 ms late: 348 of 350 TCs in 2 s on `-audiodev none` and on `-audiodev dbus` (with `CONFIG_DBUS_DISPLAY`); 292 without 0436. | ours | not in QEMU |
+| `0480-hw-pci-host-sabre-the-graphics-inos-vectors-carry-the` | Solaris 8's Xsun hung on the Creator3D after `invalid vector intr: number 0x7f3, pil 0x0`: Solaris 8 maps the UPA64S graphics INO 0x33 with the card's UPA port id as the interrupt group (`0x800007b3` at 0x1098) and registers vector 0x7b3, but the CPU got `(0x1f << 6) \| ino` for every vector. The Sabre now sends the mapping register's INR, and the two graphics INOs take the IGN the guest writes ("Solaris 8's Xsun on the Creator3D") | ours | not proposed yet |
+| `0481-tests-qtest-test-the-interrupt-number-of-sun4u-vector` | qtest `sun4u-ivec-inr-test` for 0480 (TCG; a boot PROM stores the CPU's incoming vector data): `gfx-card-ign`, `gfx-sabre-ign`, `ign-only-gfx`, `gfx-reset`. The first and the third fail without 0480 | ours | not proposed yet |
 
 The ESCC, cg3, SunOS idle, `%fsr` (0026) and CS4231 sound (0028-0029) patches are by Antoni Sawicki, from [LEMU](https://github.com/tenox7/lemu), a QEMU
 fork for vintage machines (GPLv2, like QEMU). LEMU states that its code won't be sent to QEMU, so we
@@ -10507,6 +10509,77 @@ ebus0 ... not configured`, so nothing changes there); a Solaris guest under Sun'
 (its `interrupt-map`, above, was only read at `ok`); a press
 before the driver attaches, which is held and taken once Solaris enables the INO; live migration
 with a press pending (the sabre's `pci_irq_in` holds it and is already migrated).
+
+### Solaris 8's Xsun on the Creator3D: the graphics INOs' interrupt group (pve-qemu `wsh/0480`-`0481`, 2026-12-25)
+
+**Symptom** (fix list, Wafer Deep, PR #832): Solaris 8 2/02 on sun4u under Sun's OpenBoot 3.31, the
+FFB packages from the 8 1/01 CD 1 (`ffb`, "Creator graphics v1.28"): the driver attaches,
+`/dev/fbs/ffb0` exists and `ffbconfig -prconf` is fine, but `Xsun :0 -dev /dev/fbs/ffb0` gets
+`unix: WARNING: invalid vector intr: number 0x7f3, pil 0x0`, the screen stays black and `xdpyinfo`
+never answers. Solaris 9 and 10 never print that warning.
+
+**What the guests write.** The mapping register of the Sabre's UPA64S graphics INO 0x33 (0x1098,
+the value in its low word at 0x109c) as the ffb driver attaches (`-trace sabre_config_write`):
+
+| Guest | `ffb` driver | IMR 0x1098 written | Vector registered |
+| --- | --- | --- | --- |
+| Solaris 8 2/02 | v1.28 (8 1/01 CD 1) and v1.36 (8 2/02 Software 1 of 2) | `0x800007b3` | 0x7b3 |
+| Solaris 9 9/05 | Solaris 9 DVD | `0x800007f3` | 0x7f3 |
+| Solaris 10 1/13 | Solaris 10 DVD | `0x800007f3` | 0x7f3 |
+
+The interrupt number (INR, bits 10:0) is the interrupt group (IGN, bits 10:6) and the INO. Solaris
+9 and 10 use the Sabre's group, 0x1f. Solaris 8 gives the card's interrupt the card's own UPA
+port id, 0x1e, as the group: the UPA64S slot is slave-only, so the Sabre sends the vector
+on its behalf, with the number the guest wrote. The model kept only the valid bit of a mapping
+register write, and the CPU got `(0x1f << 6) | ino` for every vector, so every retrace interrupt
+(`wsh/0357`) reached Solaris 8 as 0x7f3, where it has no handler. Both Solaris 8 drivers wait for
+the retrace (`FBIOVERTICAL`). v1.36 gets by on its timeouts, logging the warning for each retrace
+interrupt ("last message repeated 162 times" by its first clients). v1.28 waits for good: Xsun
+never answers, and `xdpyinfo` and `xsetroot` hang. The 1/01 packages on a 2/02 system are not the
+cause: the 2/02 driver programs the same vector.
+
+**The fix.** pve-qemu `wsh/0480`: the Sabre raises the CPU's interrupt vector line with the
+mapping register's INR as its level, and the CPU puts that in the vector's first data word (level
+1, as before, still means `(0x1f << 6) | ino`). The two graphics INOs (0x32, 0x33) keep the IGN
+the guest writes. Their INO and the IGN of the other INOs stay read-only, so those vectors are
+unchanged. A reset gives the graphics INOs the Sabre's group again. The mapping registers are
+already in the Sabre's migration state. qtest `sun4u-ivec-inr-test` (`wsh/0481`, 4 cases, TCG: a
+boot PROM reads the CPU's incoming vector data and stores it in RAM): `gfx-card-ign` and
+`ign-only-gfx` fail without 0480 (vector 0x7f3, the register reads `0x800007f3`).
+
+**Lab** (QEMU built from main's series with and without `wsh/0480`-`0481`, Sun OpenBoot 3.31,
+`-vga ffb`, 1152x900x66, the stored `install-sol8-sun4u.raw`, `install-sol9-sun4u.raw` and
+`install-sol10-sun4u.raw` disks with `-snapshot`):
+
+| Case | main | With `wsh/0480` |
+| --- | --- | --- |
+| Solaris 8, 8 1/01 `ffb` v1.28: Xsun, `xdpyinfo`, `xsetroot -solid orange`, `xlogo` | the warning, one retrace interrupt, Xsun never answers, `xdpyinfo` and `xsetroot` hang, the screen black | no warning, Xsun answers, the orange root and xlogo drawn |
+| Solaris 8, the Wafer Deep set: 8 1/01 `ffb` v1.28 and Sun OpenGL 1.2.1 (8 1/01 Software Supplement), `ogl_install_check` | not reached (Xsun) | Xsun answers 9.2 s after its start, direct rendering, 63.32 FPS |
+| Solaris 8, 8 2/02 `ffb` v1.36: Xsun and the same clients | the warning for each retrace interrupt, Xsun answers, clients drawn | no warning |
+| Solaris 8, 8 2/02 `ffb` v1.36 and Sun OpenGL 1.2.2 (8 2/02 Software Supplement), `ogl_install_check` | 0.99 FPS (every swap waits out its retrace timeouts) | 50.63 FPS, 28978 colours in its window |
+| `sol8-obp-ffb-x` (new), `X=cde` | not run | passed (`x_s` 9.2, `cde_s` 171) |
+| Solaris 9 9/05, CDE, then `ogl_install_check` | not rerun | CDE desktop, 33.96 FPS under CDE, 10067 colours |
+| Solaris 10 1/13, CDE, then `ogl_install_check` | not rerun | 55.97 FPS, 12263 colours |
+| `nb111-cd-obp-ffb` (NetBSD 11.1 CD, console on the card) | not rerun | passed |
+
+The retrace interrupts reach Solaris 8 as 0x7b3 with the fix (`sabre_set_request ... inr 0x7b3`),
+Solaris 9 and 10 as 0x7f3. The new matrix case `sol8-obp-ffb-x` (`openboot-features`) runs
+`solaris-ffb-x.py` on the 2/02 packages; its `add_packages` now unmounts vold's CD mounts and kills
+vold before mounting the CD by hand, since Solaris 8's vold still held the mount after `volmgt
+stop`. The same QEMU's `sun4u-ffb-test` (38 of 39; `mode-refused` fails on main too, firmware
+path), `sun4u-sabre-irq-test`, `sun4u-cmd646-test`, `sun4u-cs4231-test`, `sun4u-migration-test`,
+`sun4u-powerdown-test`, `sun4u-sunhme-reset-test`, `sun4u-sab82532-test`,
+`sun4u-sabre-reset-test`, `sun4u-softint-test`, `sun4u-idle-test` and `sun4u-ultra5-test` pass as
+on main (`sun4u-sunmouse-test`'s `rates` fails on both builds on the busy runner).
+
+For Solaris 8 on the Creator3D, the 2/02 media alone are enough: Software 1 of 2 has SUNWffb.u,
+SUNWffbx.u, SUNWffbcf and SUNWffbw (driver v1.36), and its Software Supplement has Sun OpenGL
+1.2.2 (`OpenGL_1.2.2/Product`).
+
+Not tested: OpenBSD's and Linux's FFB console in the lab (they don't use the interrupt; the
+qtests above cover the model), the 1920x1200 mode on Solaris 8, Wafer Deep on Solaris 8, CDE on
+Solaris 8 beyond the scenario's front panel check, and live migration with a graphics INO's IGN
+changed (the register array is migrated).
 
 ## sparc64: niagara (sun4v)
 
