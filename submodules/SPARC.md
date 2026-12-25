@@ -340,8 +340,27 @@ maintains the patches.
 | `0435-tests-qtest-test-the-sun4u-CS4231-s-rate-on-the-D-Bu` | `sun4u-cs4231-test` case `dbus-rate` (with `CONFIG_DBUS_DISPLAY`): 48 kHz on `-audiodev dbus` with `-display dbus,p2p=yes`, two 5.7 ms buffers kept loaded: 348 of 350 TCs in 2 s with a 10 ms and a 12 ms timer period (301 with 12 ms without 0434). | ours | not in QEMU |
 | `0436-hw-audio-cs4231-ebus-no-gap-for-a-buffer-loaded-just` | In the one-buffer state (Solaris 10's mixer after it once ran dry) a buffer loaded after the codec ran dry played from its load less the TC timer's lateness, so every buffer lost the driver's answer time: about 0.9 ms a 5.7 ms buffer on the owner's VM with the D-Bus display, 85% of the rate. A buffer loaded within `CS4231_LATE_NS` (2 ms) of the codec running dry now follows on without a gap, as the chip's FIFO lets a real CPU's answer; later ones play as before. `late-tc` (0427) now expects each TC 4 ms after a load 1 ms after the TC before (5 ms apart), not 5 ms after the load. With 0437 all 10 cases of `sun4u-cs4231-test` pass, `sun4m-cs4231-test` 30/30. | ours | not in QEMU |
 | `0437-tests-qtest-test-the-sun4u-CS4231-s-rate-with-late-T` | `sun4u-cs4231-test` case `answer-rate`: 48 kHz 16-bit stereo, one 5.7 ms buffer loaded at a time, each TC answered 1 ms late: 348 of 350 TCs in 2 s on `-audiodev none` and on `-audiodev dbus` (with `CONFIG_DBUS_DISPLAY`); 292 without 0436. | ours | not in QEMU |
-| `0480-hw-pci-host-sabre-the-graphics-inos-vectors-carry-the` | Solaris 8's Xsun hung on the Creator3D after `invalid vector intr: number 0x7f3, pil 0x0`: Solaris 8 maps the UPA64S graphics INO 0x33 with the card's UPA port id as the interrupt group (`0x800007b3` at 0x1098) and registers vector 0x7b3, but the CPU got `(0x1f << 6) \| ino` for every vector. The Sabre now sends the mapping register's INR, and the two graphics INOs take the IGN the guest writes ("Solaris 8's Xsun on the Creator3D") | ours | not proposed yet |
-| `0481-tests-qtest-test-the-interrupt-number-of-sun4u-vector` | qtest `sun4u-ivec-inr-test` for 0480 (TCG; a boot PROM stores the CPU's incoming vector data): `gfx-card-ign`, `gfx-sabre-ign`, `ign-only-gfx`, `gfx-reset`. The first and the third fail without 0480 | ours | not proposed yet |
+| `0438-target-sparc-raise-window-traps-without-unwinding-th` | The save, restore and flushw helpers (and return) raised the spill and fill traps (and sun4u's clean_window, sun4m's window overflow and underflow) after unwinding the TB to find pc and npc: a search of the TB tree under a mutex and a decode of its unwind data, which cost more than the trap. The translator now stores pc and npc before calling them and they raise the trap without the unwind (with it under icount); the guest sees the same trap. NetBSD 11.1 sun4u: C recursion 24 deep 1.53x, `dd bs=1` 1.29x, `getppid()` 1.16x, awk 1.09x faster ("Speed, round 2") | ours | not in QEMU (could be proposed) |
+| `0439-tests-qtest-test-the-npc-of-sun4u-window-traps` | qtest `sun4u-wintrap-test` for 0438: spill and fill traps from a save after a plain instruction, in the delay slot of a `be` taken and not taken, a restore in a `jmpl`'s delay slot, `flushw` (two traps) and `return`; the logged `%tt`, `%tpc` and `%tnpc` must be right and each instruction must complete after `retry`; again under `-icount`. Passes without 0438, fails with 0438's `save_state()` calls taken out | ours | not in QEMU |
+| `0440-accel-tcg-keep-a-map-of-a-code-page-s-TBs-for-stores` | After 0277 a store to a RAM page with translated code still walked the page's list of TBs (a cache miss per TB); pages where code and data share a page (SPARC's PLT, pages that held code once) have long lists. A bitmap per page, a bit per 16 bytes where a TB lies (built on the first such store, kept as TBs are added, dropped when one is removed), answers most stores without the walk. Generic accel/tcg. NetBSD 11.1 sun4u: `sh` loop 1.17x, awk 1.05x on top of 0438 | ours | not in QEMU (could be proposed) |
+| `0441-tests-qtest-test-the-map-of-a-code-page-s-TBs` | `sun4u-smc-test` case `code-map` (a block run before the map is built and one after, each rewritten and run again, the map dropped and built again) and `x86-smc-cross-page-test` (a store into a TB's part on its second page). Both pass without 0440 and fail with the bits of TBs added later left out, the map built empty, or the second page's part given its first page's bits | ours | not in QEMU |
+| `0442-target-sparc-enter-sparc64-window-traps-in-place` | After 0438 a window trap no longer unwound the TB but still left it for the main loop, which took the BQL around `do_interrupt` and looked the vector's TB up. On sparc64 without icount the save, restore and flushw helpers now enter the trap themselves and the TB continues at the vector through a TB lookup (traps at MAXTL-1, the sun4v hypervisor, icount and sparc32 as before). The guest sees the same trap. Measured with 0443 ("Speed, round 3") | ours | not in QEMU (could be proposed) |
+| `0443-target-sparc-chain-traps-and-state-writes-by-TB-look` | sparc64 without icount: `ta` enters its trap in the helper like 0442; `done`, `retry` and writes of `%pstate`, `%pil`, `%tl`, `%asi` and `%fprs` end the TB with a TB lookup instead of an exit to the main loop, and an interrupt waiting for them is still taken before the next instruction (the helper asks the next TB to exit); `done`, `retry` and the `%pstate`/`%pil` writes skip `cpu_check_irqs()` and its BQL when nothing is pending (a barrier pairs with one added to `cpu_check_irqs()`). NetBSD 11.1 sun4u with 0442: C recursion 1.66x, `getppid()` 1.38x, `dd bs=1` 1.18x, awk 1.08x | ours | not in QEMU (could be proposed) |
+| `0444-tests-qtest-test-sun4u-traps-chained-by-TB-lookup` | qtest `sun4u-trap-chain-test` for 0442-0443: `ta` after a plain instruction and in a taken branch's delay slot (logged `%tt`/`%tpc`/`%tnpc`/`%tl`), an `ldxa` through `%asi` run with ASI_P, ASI_P, ASI_PL from the same TBs, and softints that must be taken right after the `done`, `retry`, `%pstate` write, `%pil` write or system call that lets them through; again under `-icount`. Passes without 0442-0443; fails with each of their parts taken out (lookup after an in-place trap, the interrupt checks, the exit requests, the TB end after `%pil`, the lookup after `wr %asi`) | ours | not in QEMU |
+| `0445-accel-tcg-read-the-dirty-bits-once-in-notdirty_write` | Every store to a RAM page with TBs goes through `notdirty_write()` (SPARC's PLT is code in the data segment: 31 million calls in NetBSD's `sh` loop, all on pages with live TBs). It looked the page's dirty bits up four times and set the VGA and migration bits with atomic ORs and a barrier although they were set already. Now one lookup, the bits set only when one is clear, and `tb_invalidate_phys_range_fast()` reports a page that keeps its code (plus a per-thread cache of the last page's `PageDesc`). Generic accel/tcg. NetBSD 11.1 sun4u: `sh` loop 1.35x, awk 1.23x | ours | not in QEMU (could be proposed) |
+| `0446-tests-qtest-test-migrating-stores-to-a-sun4u-code-pa` | qtest `sun4u-dirty-code-test`: a guest increments a counter in the page of its own loop while the machine migrates to a file at limited bandwidth; the destination must load the source's last value. Passes without 0445, fails when 0445 sets the bits only when the VGA bit is clear | ours | not in QEMU |
+| `0447-accel-tcg-pass-the-TB-lookup-s-CPU-state-by-referenc` | `tb_lookup()` took its `TCGTBCPUState` by value; gcc reloaded it with one 16-byte load right after storing its fields, a store-forwarding stall that held a third of `helper_lookup_tb_ptr`'s own samples. Passed by reference now. Generic accel/tcg, no change in behaviour; 1.02-1.05x | ours | not in QEMU (could be proposed) |
+| `0448-accel-tcg-keep-the-jump-cache-on-a-sun4u-D-TLB-repla` | Each sun4u D-TLB refill replaces an entry, and its range flush also cleared the jump cache slots of the range (all of them for a 4M page), although the D-TLB maps no instructions. `tlb_flush_data_range_by_mmuidx()` flushes the range and keeps the jump cache; `replace_tlb_entry()` uses it for D-TLB entries. Empty-slot misses 42.5M to 23.9M; NetBSD 11.1 sun4u fork and exec 1.08x, `ls -lR` 1.13x, boot 1.07x. Covered by `sun4u-mmu-context-test` (fails with the flush made a no-op) | ours | not in QEMU (could be proposed) |
+| `0449-hw-audio-cs4231-ebus-a-late-TC-answer-loses-only-its` | 0436's window was a cliff: a buffer loaded within `CS4231_LATE_NS` (2 ms) of the codec running dry followed on, one loaded later lost the whole answer time (2 ms more for an answer 2.1 ms late than for one 1.9 ms late). A buffer loaded in answer to a TC (raised in the last 50 ms, not yet answered) now plays from when the codec ran dry or from its load less the TC's lateness and 2 ms, whichever is later: it loses only what it was later than the window. The TC's lateness counts from when the codec ran dry (`tc_due`), also when the engine took the buffer at a late TC timer (it read 0 then). `late-tc` now expects the TC 3 ms after the load, not 5. Lab Tidal Lock: 97.2-98.9% of the rate played before, 99.2-99.8% after ("Late answers past the window"). | ours, on our cs4231-ebus (0331) | not in QEMU (changes our own device) |
+| `0450-tests-qtest-test-late-TC-answers-on-the-sun4u-CS4231` | `sun4u-cs4231-test` case `late-answer`: one 5.7 ms buffer at a time, each TC answered 2.5 ms late: 315 TCs in 2 s (312-322 allowed; 240 without 0449); then TCs raised 1 ms late by the host, each answered 1.5 ms after: the next TC a buffer after the one before, within a 0.1 ms step (0.59 ms later without `tc_due`). | ours | not in QEMU |
+| `0451-hw-audio-cs4231-the-APC-takes-a-buffer-loaded-after` | On the SS-5's APC a buffer loaded after an underrun (PEN and the DMA on) waited for the next audio callback, up to a callback period lost each time. Loaded within 50 ms of the codec running dry it now plays from its load (without a gap within 2 ms), taken and its PI raised 1 ms after the load so that Linux 2.2's second write of the same pair still loads it once. Lab Solaris 9, 60 s at 48 kHz: about 329 ms of silence a 2-play run on half a CPU before, 31 ms after ("Late answers past the window"). | ours | not in QEMU |
+| `0452-tests-qtest-test-a-buffer-loaded-after-an-underrun-o` | `sun4m-cs4231-test` case `underrun-resume`: after the pipe ran empty, a buffer loaded 1 ms later gets its PI within 1 ms and the pipe runs empty 8-10 ms after the load (9 and 19 ms without 0451, 20 ms callback period); one loaded 105 ms later starts at the next callback. All 31 cases pass. | ours | not in QEMU |
+| `0453-target-sparc-enter-sun4u-MMU-traps-without-the-main-` | A guest TLB miss or MMU fault (sun4u refills its TLBs in software) left the TB with `cpu_loop_exit_restore()` and `cpu_handle_exception()` took the BQL around `do_interrupt` to enter the trap. `sparc_cpu_tlb_fill()` now unwinds and enters the trap itself, then leaves the TB with nothing pending (not under icount or single-stepping, nor at MAXTL-1 and above). The guest sees the same trap. NetBSD 11.1 sun4u fork and exec 1.08x ("Speed, round 4") | ours | not in QEMU (could be proposed) |
+| `0454-tcg-cache-the-TB-of-a-host-pc-in-tcg_tb_lookup` | The unwind of each such trap looked the TB up from the host pc in the region tree under its mutex (`tb_tc_cmp` 4% of fork and exec). A per-thread cache of the last TB per 64 bytes of generated code, valid for one generation (bumped by `tcg_tb_remove()` and the tree reset at a TB flush). Generic tcg. NetBSD 11.1 sun4u `ls -lR` 1.08x, boot 1.04x, fork and exec 1.02x | ours | not in QEMU (could be proposed) |
+| `0455-accel-tcg-make-the-jump-cache-two-way-set-associativ` | The jump cache is two-way: the hash gives the first of two adjacent entries, a TB from the hash table goes to the first way and the old one to the second; page flushes and TB invalidation clear both. Same size and flush cost. Hash-table lookups 13.6% to 8.3% of lookups on NetBSD, 17.2% to 14.1% on Debian 7; awk 1.07-1.09x, Debian's awk recursion 1.2-1.5x; NetBSD's C recursion 0.98x (0.94-1.00) and the SS-20's awk 0.97x with the whole round. Generic accel/tcg | ours | not in QEMU (could be proposed) |
+| `0456-tests-qtest-test-the-precise-state-of-sun4u-MMU-trap` | qtest `sun4u-mmu-trap-test` for 0453-0455: data misses after a plain instruction and in delay slots, a protection fault, an instruction miss after a jmpl, a demapped load trapping again, and routines in one page (two in one jump-cache set) remapped in the I-TLB; logged `%tt`/`%tpc`/`%tnpc`/`%tl`/tag access, each instruction run once; again under `-icount`. Passes without 0453-0455; fails with 0453's unwind left out, with the page flush clearing another block or only the first way, and with the second way matched without its pc | ours | not in QEMU |
+| `0457-hw-pci-host-sabre-the-graphics-inos-vectors-carry-the` | Solaris 8's Xsun hung on the Creator3D after `invalid vector intr: number 0x7f3, pil 0x0`: Solaris 8 maps the UPA64S graphics INO 0x33 with the card's UPA port id as the interrupt group (`0x800007b3` at 0x1098) and registers vector 0x7b3, but the CPU got `(0x1f << 6) \| ino` for every vector. The Sabre now sends the mapping register's INR, and the two graphics INOs take the IGN the guest writes ("Solaris 8's Xsun on the Creator3D") | ours | not proposed yet |
+| `0458-tests-qtest-test-the-interrupt-number-of-sun4u-vector` | qtest `sun4u-ivec-inr-test` for 0457 (TCG; a boot PROM stores the CPU's incoming vector data): `gfx-card-ign`, `gfx-sabre-ign`, `ign-only-gfx`, `gfx-reset`. The first and the third fail without 0457 | ours | not proposed yet |
 
 The ESCC, cg3, SunOS idle, `%fsr` (0026) and CS4231 sound (0028-0029) patches are by Antoni Sawicki, from [LEMU](https://github.com/tenox7/lemu), a QEMU
 fork for vintage machines (GPLv2, like QEMU). LEMU states that its code won't be sent to QEMU, so we
@@ -626,6 +645,7 @@ build date (within two days of the package's `qemu-system-sparc64`; QEMU 11.1.3'
 | `0053-sparc64-a-register-as-it-is-with-pci-mapped-little-endian` | 0046 made `rw@`, `rl@`, `rw!` and `rl!` swap bytes on sparc64, so the Rage Pro's FCode got its little-endian registers as the card has them; the Creator3D's FCode then wrote its big-endian FBC registers swapped (QEMU: `drawop 0x8000000 not implemented`, no console). Now as OpenBoot does it: `rb@`-`rl!` load and store as they are, and the PCI node's FCode `map-in` (0046) maps with the TTE's IE bit, so the Rage Pro's FCode puts the same values on the bus as before. See "The Creator3D under OpenBIOS" | not reported |
 | `0054-sparc64-probe-the-upa-graphics-slot-for-a-card-with-fcode` | OpenBIOS didn't look at the UPA graphics slot (port 0x1e, `0x1fc.0000.0000`), so `-vga ffb` had no node and no console. After the PCI scan it now reads byte 0 there, as OpenBoot does, and runs a card's FCode in a new node under the root (`Probing UPA slot at 1e,0`): `/SUNW,ffb@1e,0` with the node OpenBoot builds from the same FCode, the console and the `screen` alias on it. An empty slot is a bus error (trap 0x32), which a new handler skips while the probe reads; the root gets `map-in`/`map-out` for the card's FCode. See "The Creator3D under OpenBIOS" | not reported |
 | `0055-sparc64-boot-past-an-empty-cd-rom-instead-of-trapping` | `-boot d` with no disc stopped at `Trying cdrom:f...` with `Unhandled Exception 0x34`: the REQUEST SENSE after the failed TEST UNIT READY read into `cmd->sense`, at an odd offset of `struct atapi_command`, with 16-bit stores. A buffer at an odd address now goes a word at a time. Then `Trying cdrom...` took 0x30: `ob_ide_open` had opened the deblocker and interposed the disk-label before it failed; it now fails first. The retry in `ob_ide_atapi_packet` sent REQUEST SENSE again rather than the command (both share the channel's command block): it keeps the command, and retries after a UNIT ATTENTION too. With no disc the firmware now tries each boot device and stops at `0 >` | not reported (OpenBIOS code, may send) |
+| `0056-sparc64-give-options-the-size-of-the-console-fb8-install-sets-up` | GRUB (Debian 12's CD) sizes its menu by `/options` `screen-#columns` and `screen-#rows`, which `setup_video()` set from QEMU's width and height over an 8x8 cell (128 x 96 at the default 1024x768); the console `fb8-install` sets up had other numbers (the Creator3D's FCode: 80 x 34; OpenBIOS's VGA: 128 x 76 with its 8x10 cell). On the Creator3D GRUB drew a 126-column box into an 80 x 34 console, the lines wrapped and scrolled, and the menu went off the top: a white screen with the cursor. `fb8-install` now sets both to the `#columns` and `#lines` it installs, as OpenBoot's are the size of its console (80 and 34). See "GRUB's menu on the Creator3D under OpenBIOS" | not reported (OpenBIOS code, may send) |
 
 `0043-sun4v-add-the-sun4v-ldom-architecture` is the firmware of `-M sun4v-ldom` (`wsh/0325`; Tiago
 Costa's sun4v port of OpenBIOS, taken by LEMU in [LEMU `ad9980b6`](https://github.com/tenox7/lemu/commit/ad9980b6a1)). The Dockerfile builds it on its
@@ -3257,13 +3277,118 @@ also checked against a guest data call's RTP dump (its frame with a good FCS).
 
 **Not done.**
 
-- The retro net has no unit to give an exchange's container its modem: on the test node a `socat`
-  relay on the node (the modem's socket is for the gateway's modem user and root only) did it; the
-  modem's TCP listener (`modem_tcp`, `modem_tcp_allow`) would do too. See `e2e/isdn/README.md`,
-  "To the retro net".
-- Multilink PPP (`lcp_encapsulation MP`, both B channels), an answering guest (`isdnr`, a call from
-  the exchange to the guest), and dial-in from one ISDN guest to another.
+- ~~The retro net has no unit to give an exchange's container its modem~~: done with
+  `wsh-retronet line <ctid> --dir /var/lib/wsh-isdn` (`wsh-retronet-ctline@<ctid>`); the exchange
+  uses it since 2026-12-25 (see "Calls to the guest", below).
+- Multilink PPP (`lcp_encapsulation MP`, both B channels), and dial-in from one ISDN guest to
+  another. ~~An answering guest~~: see the next section.
 - The NT's B channels on a PH-socket (the DBRI as the exchange for an external TE).
+
+### Calls to the guest (2026-12-25)
+
+The exchange calls the guest, and SunISDN answers. No QEMU change was needed: the endpoint brings
+the line up from its side (I.430 INFO 2, the DBRI's TE goes to F7 and reports ACT_IND), sends the
+SETUP to every terminal (TEI 127), SunISDN 1.0.4 answers on its TEI (64), and the B channel the
+endpoint picked (`channel_id 1`, or 2 when the guest already has a call on B1) carries the call as
+it carries the guest's own.
+
+**The exchange's side.** `e2e/isdn/cc-call.py` places a call through the endpoint's own Osmo-CC
+port (127.0.0.1:4200): a SETUP to the guest's number (its `cc_calling_nb`, 1001 in the lab) with
+an SDP offer (CLEARMODE for data, PCMA and PCMU for speech) and sending complete. Once the guest
+answers it sends a file as HDLC frames (`--send`, 256 octets a frame), keeps what comes back
+(`--save`), sends each frame back (`--echo`), or carries PPP to `pppd` on a pty (`--ppp`). The
+endpoint's log has one `unhandled message: cmd(0x11000)` per call: `MT_ASSIGN`, its layer 3 giving
+the answering terminal a process ID of its own (`0x18001` becomes `0xff008001`), harmless.
+
+**Who answers in SunISDN 1.0.4.** The stack hands an incoming data call to whatever holds the FIFO
+`/tmp/.isppp.fifo` (a `connld` pipe): normally `ispppd`. `isdnr -f <file>` (SunISDN's test
+receiver, the other half of `isdns`) takes that FIFO over, so `isppp stop` first. It writes each
+frame to the file and sends `ACK` (3 octets) back for each one. A speech call is not given to
+either: the guest alerts, then clears it after about 6 s (cause 16).
+
+**Results** (Solaris 2.6 on the SS-10, `ss10_v2.25_rom`, pve-qemu-kvm 11.1.3-4+wsh115):
+
+- `cc-call.py --to 1001 --send f` (24 bytes) to `isdnr -f /tmp/rx`: `Received connection
+  indication calling_adddress 2000 channel_id 1 channel_rate 64000`, `received 24 bytes`, the file
+  equal, `ACK` back. 20,000 random bytes: 79 frames out, 79 `ACK`s in, `cksum` equal on both sides
+  (4023301279), in about 3 s (64 kbit/s), none with a bad FCS; the DBRI's trace shows
+  `TE B1, pipe 5: receives a frame of 256 bytes ..., CRC good 1` for each.
+- The first event after an exchange restart being a call to the guest: the relay's TEI audit, then
+  the endpoint's SETUP; the guest asked for a TEI and answered. Worked.
+- A call to the guest while the guest's own call to the echo peer holds B1: the incoming one got
+  B2 (`ACT_REQ channel 2` in the relay's log), 20,000 bytes again equal; the guest's own call was
+  echoed meanwhile.
+- PPP into the guest: `ispppd` with `use_caller_id on` and a path whose `called_number` is the
+  caller's (2000), fixed addresses; `cc-call.py --ppp --to 1001 --from 2000` with `pppd` in the
+  exchange's container: LCP, IPCP (`remote IP address 192.0.2.2`), and `ping 192.0.2.2` from the
+  container 5/5, 144-160 ms. The guest's ispppd matches an incoming call to a path by the calling
+  number (or by PAP/CHAP with `use_caller_id off`).
+
+**The retro net's modem through the unit.** The exchange's `--ppp-modem` now uses the socket of
+`wsh-retronet-ctline@<ctid>` instead of a hand-run `socat` on the node. The guest's call to 2001:
+`CONNECT 115200`, 10.0.99.200, `HTTP/1.0 200 OK` from VintageHive and the FTP proxy's banner (the
+`ifconfig` step for `negotiate_address` above still needed), in two calls. The first `ping` right
+after `isppp start` is unreliable: once 3 pings dialled no call at all (the guest's routes had no
+`ifppp0` entry yet, so they may have left by `le0`), once 8 got 4 replies, once none while the call
+came up. TCP afterwards was fine both times.
+
+**Tests.** `e2e/isdn/test_cc_call.py` plays the endpoint against `cc-call.py`: the SETUP's
+numbers, bearer, sending complete and offer; a file in frames with an `ACK` for each (as `isdnr`);
+a frame with a bad FCS (exit status 2); `--echo`; a speech call (the file's octets, then A-law
+idle); a rejected call; the guest hanging up; PPP through a stand-in `pppd`, and `pppd` exiting.
+
+**Not done.** Multilink PPP (done since: see the next section); a guest-to-guest call (the exchange routes only to its Osmo-CC peers);
+a speech-answering program on the guest; callback (`callback on` in `isppp.cf`).
+
+### PPP Multilink over both B channels (2026-12-25)
+
+SunISDN 1.0.4 bundles both B channels with PPP Multilink (MP, RFC 1717, now RFC 1990), and the
+exchange's `pppd` takes the bundle. No QEMU change was needed: the DBRI carried two HDLC calls at
+once as it did in "Calls to the guest" (B1 on pipes 4/5, B2 on pipes 6/7), now for minutes at full
+rate, with no frame with a bad CRC.
+
+**The guest's side.** SunISDN's sample `isppp.cf` ("Encapsulation", "Bandwidth On Demand")
+documents it: `lcp_encapsulation MP`, `lcp_mrru` (60-3000), `lcp_sseqnum` (short sequence numbers),
+`lcp_endpoint` (classes 0-5), and a bandwidth controller (`bandwidth_controller on`, `bandwidth`,
+`clamp`, `hiwat`/`lowat`) that adds and drops calls, one `called_number` line for each link. The
+path used: two `called_number 2001 1 isdn_0 A data64` lines, `lcp_encapsulation MP`, `lcp_mrru
+1600`, `bandwidth_controller on`, `bandwidth 2`, `clamp 2`, fixed addresses (the whole file is in
+e2e/isdn/README.md, "PPP Multilink over both B channels"). ispppd sends long sequence numbers and,
+without `lcp_endpoint`, a class 1 endpoint discriminator.
+
+**The exchange's side.** `cc-echo.py --ppp 2001 --ppp-multilink`: each call still gets its own
+`pppd` on a pty, now with `multilink mrru 1600`. pppd keeps one bundle per peer (by endpoint
+discriminator), so the first call's pppd creates `ppp0` and the second call's pppd attaches its link
+to it; Linux's `ppp_generic` (`CONFIG_PPP_MULTILINK`, on in the PVE kernel) does the fragmenting
+and reassembly. The bridge between the B channel's HDLC frames and pppd's async framing needed no
+change; `cc-echo.py` now names MP fragments in its `-v` log (`MP seq 900 B: IP 748 bytes`) and
+counts them in each call's summary.
+
+**Results** (Solaris 2.6 on the SS-10, `ss10_v2.25_rom`, pve-qemu-kvm 11.1.3-4+wsh115; pppd 2.5.2
+in the exchange's container):
+
+- LCP on each call: `<mrru 1600> <endpoint [local:...]>` from the guest, `<mrru 1600> <endpoint
+  [...]>` from pppd, both acked. The second call came 10 s after the first in two runs, once only
+  after 70 s, under load; pppd logged `New bundle ppp0 created`, then `Link attached to ppp0`. IPCP
+  ran once, over the bundle.
+- pppd cuts each full-size packet (1496 bytes here) in two fragments of about 750 bytes, B on one
+  call and E on the other; ispppd sends whole packets (B and E in one fragment) on the calls in
+  turn. The fragments arrive out of order across the two calls (seq 323 on B2, 334 on B1, 325 on
+  B2) and both ends put them back in order. One run's summaries: B1 `MP fragments 696 (seq 0..1352) in and 1124 (seq 0..2169)
+  out`, B2 `657 (seq 39..1351) in and 1046 (seq 78..2168) out`, 0 with a bad FCS. The DBRI's
+  trace for the same run: pipe 4 sent 706 frames and pipe 5 received 1132 (B1), pipe 6 665 and
+  pipe 7 1053 (B2), none with `CRC good 0`.
+- FTP of 300,000 random bytes to and from the guest's `in.ftpd` (Python's `ftplib` in the
+  container), the data equal after the round trip: one B channel (`lcp_encapsulation PPP`) 59.0
+  kbit/s to the guest and 58.8 kbit/s from it (40.7 s and 40.8 s, twice); MP over both 114.5
+  kbit/s and 108.5 kbit/s (21.0 s and 22.1 s; the first transfer after the second call joined
+  100.6 and 108.9).
+
+**Not verified.** ispppd dropping a call again: with `clamp 1` the second call stayed up through 4
+minutes without traffic; when the bandwidth controller lets a link go (`lowat`, `locnt`) was not
+found. MP for calls from the exchange to the guest (`cc-call.py`), short sequence numbers
+(`lcp_sseqnum on`), authentication on the bundle, and MP to the retro net (the modem is one line to
+one pppd there) were not tried.
 
 ### Sound through PVE (2026-12-19)
 
@@ -3730,6 +3855,49 @@ still on every buffer but each TC 5.7 ms after the one before.
 
 0434 stays: a timer 2 ms late at every run still plays at 40 kHz without it (`dbus-rate`), and the
 owner heard fewer clicks with it; in the traces above it was not the limit.
+
+### Late answers past the window (pve-qemu `wsh/0449`-`0452`, 2026-12-25)
+
+After #844 the owner's Solaris 10 VM played Tidal Lock at about 94% (76.6 s for 72 s of music). That
+VM was not traced; the lab shows two leaks left in 0436's resume rule and one on the SS-5:
+
+- **A cliff at the window.** A buffer loaded within 2 ms of the codec running dry followed on without
+  a gap; one loaded 2.1 ms after lost the whole 2.1 ms, not 0.1 ms. In the one-buffer state every
+  answer past the window cost all of its time. 958's mean answer was 0.9 ms, three times the lab's,
+  so it likely has more answers past 2 ms than the lab (not traced).
+- **Lateness read as 0.** When the engine took a resumed buffer at its TC timer and that timer ran
+  late, `tc_at` was the late take, and the next TC's `tc_late` counted from there: the host's
+  lateness then came out of the driver's window.
+- **The APC waited for a callback.** On the SS-5 a buffer loaded after an underrun started at the
+  next audio callback, 9.8 ms after the PMI on average in a Solaris 9 run on a busy host (142
+  underruns in two 60 s plays, about 1.2% of the time).
+
+**The fix.** 0449: a buffer loaded in answer to a TC (raised in the last 50 ms and not answered yet)
+plays from when the codec ran dry or from its load less the TC's lateness (up to 2 ms) and 2 ms,
+whichever is later, so it loses only what it was later than that; the lateness counts from when the
+codec ran dry (`tc_due`). A load with no TC to answer starts a stream as before. 0451: the APC takes a
+buffer loaded within 50 ms of the codec running dry 1 ms after the load and plays it from the load
+(without a gap within 2 ms of running dry); its PI comes then. The 1 ms keeps Linux 2.2's second
+write of the same pair (`zero-reload`) a single load.
+
+**Lab** (2026-12-25, shared runner with another agent's TCG jobs, load 9-26 on 14 vCPUs; base and fix
+side by side, each in its own container):
+
+| Guest, load | Before | After |
+| --- | --- | --- |
+| Solaris 10 U5, Tidal Lock `-w -s`, full CPU (2 runs) | 98.9%, 97.2% played | 99.8%, 99.2% |
+| Same, 0.75 CPU each (2 runs) | 88.4%, 80.3% | 92.6%, 83.6% |
+| Solaris 9 SS-5, 60 s .au x2, 0.5 CPU each | 42 underruns, ~329 ms silence | 55, ~31 ms |
+| Same, 0.35 CPU each | 192 underruns, ~2.1 s | 223, ~1.0 s |
+
+Played rate from the `cs4231_ebus_tc` trace (`tracegaps.py`); the SS-5's silence is estimated from
+the PMI, load and take times. At 0.75 CPU the guest stalls for 100-400 ms at a time, which no model
+change hides; on the SS-5 most of what is left is loads more than 50 ms after the PMI.
+
+**Tests.** `late-answer` (0450) and `underrun-resume` (0452) fail without the fixes (240 TCs instead of
+312-322; PI 9 ms after the load instead of 1). `late-tc` changed with 0449. 11/11 `sun4u-cs4231-test`
+and 31/31 `sun4m-cs4231-test` pass; checkpatch clean. Lab sound cases with the fix: see the PR.
+Not measured on 958.
 
 ### SS-10 and SS-20
 
@@ -7206,7 +7374,9 @@ the host had a load of 5-7 from other guests on its 14 cores):
   as long as the VM ran, and so did every other sun4u guest. See "Idle" below. The sparc32 kernel
   idles through the sun4m APC.
 - The same user-space job runs about 4x slower on sparc64 than on sparc32 SS-20 (median 36.7 s vs
-  9.3 s), so sparc64 is not a faster way to run NetBSD. Not analysed further.
+  9.3 s), so sparc64 is not a faster way to run NetBSD. Measured again on 2026-12-24 ("Speed, round
+  2"): 1.5x since `wsh/0238` and `wsh/0277`. After round 3 (`wsh/0442`-`0448`) the awk
+  loop takes 6.9 s on sun4u and 5.3 s on the SS-20 (1.3x).
 - Ten `sleep 1` take 10.3-10.4 s; the guest clock keeps time.
 - Boot to `login:` 46-68 s; `halt -p` to QEMU's exit 8.7-9.1 s.
 
@@ -7474,6 +7644,266 @@ is Tribblix's own work, not its idle loop. `idle-halt=off` wasn't run again for 
 
 Not tried: the Red Hat 6.x sparc trees on sun4u, OpenBSD 5.8 and 5.9, Solaris 7-10 updates other than the stored
 disks' releases, and more than one CPU (QEMU's sun4u has one).
+
+**Speed, round 2 (pve-qemu `wsh/0438`-`0441`, 2026-12-24).** After `wsh/0238` (context switches) and
+`wsh/0277` (stores to code pages), `perf` (QEMU built with frame pointers, run in a container with
+`CAP_PERFMON`) on NetBSD 11.1 sun4u's workloads showed where QEMU's host time still goes:
+
+- A C loop recursing 24 deep (window spill and fill traps): a fifth of the time unwound the TB at
+  each trap (`tb_tc_cmp`, `cpu_unwind_data_from_tb`, the mutex of `tcg_tb_lookup`), only to find pc
+  and npc. `wsh/0438` stores pc and npc before the save, restore and flushw helpers, which then raise
+  the trap without the unwind (still with it under icount). `wsh/0439` is its qtest.
+- The `sh` arithmetic loop: 14% in `tb_invalidate_phys_range_fast` itself, the walk of a long list
+  of TBs on pages that hold code and data (`perf annotate`: the loads of each TB's size, page and
+  next pointer). `wsh/0440` keeps a bitmap per such page (a bit per 16 bytes where a TB lies), so a
+  store that overlaps no TB returns without the walk. Generic accel/tcg; `wsh/0441` is its qtest
+  (sun4u, and an x86 one for a TB that runs into the next page).
+- What is left is spread out: `helper_lookup_tb_ptr` with `sparc_get_tb_cpu_state` and
+  `sparc_cpu_mmu_index` (25-30% of awk: each `ret`, `retl` and call through the PLT is an indirect
+  jump; a third of `helper_lookup_tb_ptr`'s own samples land right after its 16-byte load of the
+  `TCGTBCPUState` it just stored in parts, most likely a store-forwarding stall), the dirty-bitmap lookups of `notdirty_write`
+  (`physical_memory_get_dirty`, `bitmap_set_atomic`: 15-20% of `sh`, 10% of awk) and, in the
+  recursion loop, the trap delivery itself (`cpu_exec_loop`, `sparc_cpu_do_interrupt`, `helper_retry`,
+  `cpu_change_pstate`). Not changed.
+
+The range flush in `replace_tlb_entry` (one `tlb_flush_range_by_mmuidx` instead of one flush per
+8K page) is in already (`wsh/0242`-`0243`). The "4x slower than SS-20" above was measured before
+`wsh/0238` and `wsh/0277`; the awk loop now takes 10.4 s on sun4u and 6.8 s on the SS-20 with the same series on
+the same host (1.5x), 9.0 s and 6.1 s with `wsh/0438`-`0441`.
+
+Measured with a scratch harness on the lab host (a VM with 14 vCPUs; another agent's kernel build
+ran beside it at nice 10 for part of the time): the series through `wsh/0427` built twice with the
+same `configure` (sparc and sparc64 targets, frame pointers), without and with the patches; the two
+QEMUs run side by side on two pinned CPUs each, swapped each round, each workload started in step;
+guests from throwaway overlays of the stored lab disks, one CPU, OpenBIOS, serial console, root's
+`/bin/sh`; NetBSD's `makemandb` killed first. Wall seconds, medians, the ratio's range in brackets;
+every output was the same without and with. Workloads: the awk loop of "Idle and speed"; `awkrec`,
+an awk function recursing 100 deep 2000 times (`nawk` on Solaris); `sh`, `i=$((i+1))` 40000 times;
+`dd bs=1 count=200000`; 200 fork and exec of `/usr/bin/true` from a shell loop; `gzip -6` of a
+384-768 KB file 16 times; `ls -lR /usr/include /etc`; C programs (NetBSD only: the guests without a
+compiler skip them) for an ALU loop, recursion 24 deep, `getppid()` 3,000,000 times, a 64 MB page
+walk and a 256 KB loop.
+
+Each patch on NetBSD 11.1 sun4u (3 pairs each; `wsh/0438` alone against the series without it, then
+`wsh/0440` with `wsh/0438` in both):
+
+| Workload | without | `0438` | | `0438` | `0438`, `0440` | |
+| --- | --- | --- | --- | --- | --- | --- |
+| C recursion 24 deep | 3.41 | 2.26 | 1.53x (1.51-1.55) | 2.46 | 2.41 | 1.02x |
+| `dd bs=1` | 8.13 | 6.22 | 1.29x (1.19-1.31) | 5.26 | 5.46 | 0.99x |
+| `getppid()` | 3.71 | 3.21 | 1.16x (1.08-1.22) | 3.31 | 3.41 | 1.02x |
+| awk loop | 13.12 | 11.33 | 1.09x (1.08-1.16) | 8.97 | 8.57 | 1.05x (1.04-1.23) |
+| `sh` loop | 4.98 | 4.62 | 1.06x (1.06-1.08) | 3.86 | 3.36 | 1.17x (1.14-1.47) |
+| fork and exec | 11.43 | 11.79 | 1.02x | 9.48 | 9.23 | 1.01x |
+| boot to login | 34.7 | 33.9 | 1.02x | 54.1 | 55.7 | 1.01x |
+
+The rest (gzip, `ls -lR`, the ALU loop, the page walk, the 256 KB loop) 0.96-1.05x either way.
+
+Both together against neither (3 pairs each, the SS-20 2; Debian 7's `awkrec` from a second set
+of 3 pairs, its other rows from the first; "without / with" in seconds):
+
+| Workload | NetBSD 11.1 sun4u | Solaris 8 2/02 sun4u | Debian 7 sun4u | NetBSD 11.1 SS-20 (sun4m) |
+| --- | --- | --- | --- | --- |
+| awk loop | 10.38 / 8.97, 1.15x (1.14-1.16) | 6.32 / 5.76, 1.15x (1.08-1.17) | 6.32 / 6.02, 1.10x (1.03-1.19) | 6.84 / 6.07, 1.13x |
+| `awkrec` | 2.36 / 1.85, 1.26x (1.16-1.27) | 1.35 / 1.00, 1.35x (1.30-1.44) | 0.70 / 0.60, 1.17x (1.09-1.25) | |
+| `sh` loop | 4.67 / 3.56, 1.24x (1.17-1.31) | | 5.06 / 4.41, 1.15x (1.14-1.20) | 4.46 / 3.73, 1.20x (1.17-1.22) |
+| `dd bs=1` | 7.40 / 5.74, 1.32x (1.29-1.33) | | 1.15 / 1.05, 1.10x | 7.04 / 5.79, 1.22x (1.18-1.25) |
+| fork and exec | 11.28 / 10.58, 1.05x (1.04-1.07) | 5.66 / 5.51, 1.03x (0.99-1.05) | 9.52 / 9.28, 0.99x (0.96-1.03) | 9.68 / 9.05, 1.07x |
+| gzip | 4.07 / 3.86, 1.02x | | 19.45 / 18.10, 1.07x (1.07-1.12) | 3.18 / 3.11, 1.02x |
+| C recursion 24 deep | 3.81 / 2.56, 1.54x (1.49-1.56) | | | |
+| `getppid()` | 3.81 / 3.61, 1.08x (1.06-1.13) | | | |
+| boot to login | 33.4 / 31.4, 1.04x | 55.2 / 55.0, 1.00x | 94.8 / 90.7, 1.02x | 47.1 / 43.1, 1.09x |
+
+Solaris 8 has no `gzip` and its Bourne `sh` no `$((...))`; its `dd bs=1` takes about a second, too
+short to compare, as do Debian 7's `awkrec` and `dd bs=1` (`mawk` is fast). Debian 7's boot varies
+by tens of seconds from run to run (a second set: 1.03-1.56x). Its fork and exec came out at
+0.99x and 0.98x in the two sets, inside their spread. The SS-20 gains through `wsh/0438`'s sparc32
+helpers (window overflow and underflow) and `wsh/0440`. On Tribblix m34 some process keeps the CPU busy after boot
+with and without the patches (QEMU at 100% while the shell is idle), so its 2 pairs are not in the
+table: the awk loop took 36 and 111 s without and 13 and 20 s with, boot 381 s and 348 s (medians). The ALU loop, the page walk and the 256 KB loop on
+NetBSD sun4u: 1.00-1.05x.
+
+Correctness: the sparc and sparc64 qtests pass (`sun4u-ffb-test` in a build with pixman; `qmp-test`
+fails its `oob` case as before, the PVE patches); the x86_64 qtests pass but `qmp-test` (`oob`) and
+`migration-test` (`analyze-script` doesn't know PVE's `pbs-state` section), which fail without the
+patches too. With both patches NetBSD 11.1, OpenBSD 8.0, FreeBSD 12.4, Solaris 8, 9 and
+10, Tribblix m34 and Debian 7 and 13 (sun4u) boot to `login:`, run the awk loop to the same result
+and halt; NetBSD's `savevm` and `loadvm` round trip comes back to the saved state (a file written
+after `savevm` is gone) and runs on.
+
+**Speed, round 3 (pve-qemu `wsh/0442`-`0448`, 2026-12-24).** `perf` and counters on round 2's build
+(NetBSD 11.1 sun4u) for the four leads that round 2 left:
+
+- `notdirty_write`: in the `sh` loop 31 million calls, every one on a page that had TBs at the time:
+  14 million on `sh`'s own data page with 21 live PLT TBs (SPARC's PLT is executable code in the
+  data segment, so these stores need the slow path), 7.8 million on one kernel page with up to 17
+  TBs. Each call did four dirty-bitmap lookups and two atomic ORs with a barrier. `wsh/0445` makes
+  it one lookup and sets the bits only when one is clear; `wsh/0446` is a migration qtest for it.
+- `helper_lookup_tb_ptr`: 35% of its own samples on a store-forwarding stall (the `TCGTBCPUState`
+  stored in parts, then reloaded as one 16-byte vector); `wsh/0447` passes it by reference. The rest
+  is cache misses on the jump cache and the TBs. Over boot, awk and the recursion loop 659 million
+  lookups: 85% hits, 6.5% empty slots, 8% pc collisions. Every D-TLB refill cleared the slots of
+  the replaced range; `wsh/0448` keeps them for D-TLB entries (empty slots 42.5 to 23.9 million).
+  `sparc_get_tb_cpu_state` (8% of awk) and `sparc_cpu_mmu_index` are cheap per call; calling the
+  latter directly made no measurable change and was dropped.
+- Trap delivery: in the recursion loop `cpu_change_pstate`, `cpu_exec_loop` and the BQL took 17%:
+  each window trap, system call (`ta`), `done`/`retry` and write of `%pstate`, `%pil`, `%asi` or
+  `%fprs` went back to the main loop. `wsh/0442` enters window traps in the helper and continues at
+  the vector through a TB lookup; `wsh/0443` does the same for `ta`, ends the TB after the others
+  with a TB lookup, asks the next TB to exit when an interrupt waits for them, and skips
+  `cpu_check_irqs()` and its BQL when nothing is pending (sparc64, not under icount). `wsh/0444` is
+  the qtest. TLB-miss traps still unwind through `tcg_tb_lookup` (`tb_tc_cmp` 4% of fork and exec).
+- Tribblix m34 at 100% after boot (round 2): `prstat` right after `login:` shows `svc.configd` 41%,
+  `man` (the man index) 8.5%, `zpool-rpool` 5% and a load of 3.7: SMF's first-boot work, which every
+  run repeats on a fresh overlay. Two and five minutes later the guest is idle (load 0.04, no process
+  above 1%) and QEMU at 18% of a host core. ZFS-8000-FD (`rpool` DEGRADED after I/O errors) also
+  comes at every boot, the known fault with its own item. Guest work, not an emulation bug.
+
+Tried and dropped: a 4x larger jump cache (`TB_JMP_CACHE_BITS` 14): awk 1.09x faster, but the
+recursion loop 1.60x, `awkrec` 1.23x and `getppid()` 1.07x slower (a flush clears 4x the slots).
+
+Each patch on NetBSD 11.1 sun4u (3 pairs each, each against the series up to the patch before it;
+`wsh/0442` and `wsh/0443` together):
+
+| Workload | `0442`-`0443` | `0445` | `0447` | `0448` |
+| --- | --- | --- | --- | --- |
+| C recursion 24 deep | 2.21 / 1.30, 1.66x (1.60-1.69) | 1.25 / 1.25, 1.00x | 1.20 / 1.15, 1.04x | 1.20 / 1.15, 1.04x |
+| `getppid()` | 3.11 / 2.26, 1.38x (1.20-1.39) | 2.31 / 2.26, 1.02x | 2.26 / 2.16, 1.05x | 2.21 / 2.16, 1.02x |
+| `dd bs=1` | 5.36 / 4.56, 1.18x (1.18-1.18) | 4.46 / 4.26, 1.05x | 4.31 / 4.26, 1.01x | 4.26 / 4.31, 0.99x |
+| awk loop | 8.62 / 8.07, 1.08x (1.06-1.08) | 8.12 / 6.57, 1.23x (1.23-1.24) | 6.82 / 6.62, 1.02x | 6.47 / 6.62, 0.98x |
+| `awkrec` | 1.75 / 1.55, 1.16x (1.10-1.17) | 1.50 / 1.25, 1.20x (1.20-1.25) | 1.25 / 1.25, 1.00x | 1.25 / 1.25, 1.00x |
+| `sh` loop | 3.36 / 3.26, 1.02x | 3.26 / 2.41, 1.35x (1.33-1.35) | 2.51 / 2.46, 1.02x | 2.46 / 2.51, 0.98x |
+| fork and exec | 8.87 / 8.62, 1.03x | 8.47 / 8.37, 1.01x | 8.32 / 8.52, 0.98x | 8.52 / 7.92, 1.08x (1.02-1.09) |
+| `ls -lR` | 1.00 / 0.90, 1.11x | 0.90 / 0.85, 1.06x | 0.90 / 0.90, 1.06x | 0.90 / 0.80, 1.13x |
+| boot to login | 30.5 / 30.5, 1.01x | 30.8 / 29.5, 1.06x | 28.9 / 28.6, 1.01x | 29.2 / 27.8, 1.07x |
+
+The ALU loop, gzip, the page walk and the 256 KB loop 0.96-1.05x in every column.
+
+All of `wsh/0442`-`0448` against round 2 (3 pairs each; "without / with" in seconds):
+
+| Workload | NetBSD 11.1 sun4u | Solaris 8 2/02 sun4u | Debian 7 sun4u | NetBSD 11.1 SS-20 (sun4m) |
+| --- | --- | --- | --- | --- |
+| awk loop | 8.68 / 6.92, 1.25x (1.14-1.29) | 7.13 / 8.25, 1.06x (0.87-1.11) | 5.92 / 4.51, 1.40x (1.24-1.41) | 5.36 / 5.26, 1.03x (1.02-1.04) |
+| `awkrec` | 1.80 / 1.35, 1.33x (1.15-1.46) | 1.06 / 0.80, 1.25x (1.14-1.32) | 0.55 / 0.40, 1.37x | 1.75 / 1.75, 1.00x |
+| `sh` loop | 3.36 / 2.51, 1.37x (1.34-1.40) | | 4.31 / 3.51, 1.24x (1.21-1.24) | 3.81 / 2.86, 1.33x (1.30-1.36) |
+| `dd bs=1` | 5.57 / 4.31, 1.27x (1.23-1.29) | | 1.00 / 0.80, 1.27x | 5.71 / 5.46, 1.04x (1.02-1.07) |
+| fork and exec | 9.68 / 8.32, 1.16x (1.13-1.16) | 6.07 / 5.57, 1.09x (1.06-1.11) | 8.52 / 8.77, 0.97x (0.94-0.98) | 8.77 / 8.52, 1.01x |
+| gzip | 2.96 / 2.76, 1.06x | | 17.50 / 12.28, 1.44x (1.43-1.46) | 3.11 / 3.01, 1.05x |
+| `ls -lR` | 1.00 / 0.85, 1.18x (1.15-1.25) | 0.75 / 0.60, 1.17x (1.06-1.25) | 0.40 / 0.40, 1.00x | 0.50 / 0.50, 1.10x |
+| C recursion 24 deep | 2.16 / 1.20, 1.79x (1.79-1.82) | | | |
+| `getppid()` | 3.41 / 2.26, 1.40x (1.38-1.51) | | | |
+| 64 MB page walk | 2.11 / 1.85, 1.14x (1.14-1.15) | | | |
+| boot to login | 31.7 / 27.9, 1.14x (1.12-1.14) | 73.7 / 73.4, 1.00x | 92.6 / 90.0, 1.01x | 26.1 / 25.3, 1.04x |
+
+The ALU loop and the 256 KB loop on NetBSD sun4u: 1.00x and 0.99x. The Solaris 8 rows had another
+agent's load on the host for one of the pairs (its awk loop's medians cross for that reason; the ratio
+is per pair); its `dd bs=1` takes about a second. Debian 7's `awkrec`, `dd bs=1` and `ls -lR` are too
+short to compare. Debian 7's fork and exec is 0.97x (0.94-0.98), the one row slower than round 2. Measured in steps
+(3 pairs each, ranges of about 0.1x): window traps in place 1.00x, `done` and `retry` ending in a TB
+lookup 0.95x (0.91-0.98), the notdirty change 1.04x, the rest 0.97x and 0.99x; not pinned down
+further (Linux returns from every TLB miss with `retry`). The SS-20 gains through `wsh/0445` (generic);
+`wsh/0442`-`0443` are sparc64 only. `wsh/0443`'s %pstate and %pil part alone: `getppid()` 1.12x
+(1.02-1.15, 5 pairs), the rest 0.96-1.02x.
+
+Correctness: the sparc and sparc64 qtests pass (`sun4u-ffb-test` in a build with pixman; `qmp-test`
+fails its `oob` case as before); the x86_64 qtests pass but `qmp-test` (`oob`) and `migration-test`
+(`analyze-script`), as before; `make check-tcg` for x86_64-softmmu passes. NetBSD 11.1, OpenBSD 8.0,
+FreeBSD 12.4, Solaris 8, 9 and 10, Tribblix m34 and Debian 7 and 13 (sun4u) boot to `login:`, run the
+awk loop to the same result and halt; NetBSD's `savevm` and `loadvm` round trip comes back to the
+saved state and runs on.
+
+**Speed, round 4 (pve-qemu `wsh/0453`-`0456`, 2026-12-25).** The three leads that round 3 left, on
+round 3's build:
+
+- Debian 7's fork and exec at 0.97x against round 2: counted over Debian 7's boot and the fork and
+  exec loop, `retry` led to 5.8 million TB lookups, 62% of them jump-cache hits and 342,000 that
+  the hash table did not have either; `irq_check_needed()` was true 79,600 times in 19 million
+  `done`, `retry`, `%pstate` and `%pil` writes. The lookups after `retry` are not the cost. `perf` shows
+  fork and exec on Debian 7 is about 40% TB translation (`liveness_pass_1` alone 15%), and
+  `info jit` shows why: each fork and exec makes 1,700-3,300 new TBs. Linux 3.2 places `ld.so` and
+  the libraries at random addresses at each exec, and a sparc TB is found by its virtual pc (sparc
+  has no `CF_PCREL`), so the same library code is translated again for each process. With
+  `randomize_va_space` at 0 it makes 130-150 TBs per exec, and the 200 fork and exec take 5.5 s
+  instead of 39.5 s (one run of round 3's build on a loaded host; NetBSD 11.1 makes 350-430 TBs per
+  exec with or without its ASLR). Measured again (3 pairs each, with instruction counts), round 2
+  against round 3: 1.00x (0.98-1.02) with ASLR, 1.04x (1.03-1.07) without; round 3's first two
+  steps (window traps in place, then `done` and `retry` ending in a TB lookup) 1.01x each. Host instruction counts of the loop vary by 8% from run to run with the
+  amount of translation, so the 0.97x was within the noise. Nothing to fix in round 3; making
+  sparc's translation position-independent (`CF_PCREL`) is the lever, and a large one.
+- TLB-miss traps: every guest TLB miss and MMU fault left the TB through `cpu_loop_exit_restore()`,
+  and `cpu_handle_exception()` took the BQL around `do_interrupt`. `wsh/0453` enters the trap in
+  `sparc_cpu_tlb_fill()` after the unwind (not under icount or single-stepping, nor at MAXTL-1);
+  the exit from the TB stays, as the access is in the middle of an instruction. The unwind itself
+  looked the TB up in the region tree under its mutex; `wsh/0454` caches the last TB per 64 bytes
+  of generated code per thread, invalidated by a generation count that `tcg_tb_remove()` and the
+  tree reset bump. `wsh/0456` is the qtest.
+- Jump-cache collisions: over NetBSD's boot, awk, awk recursion, fork and exec and `ls -lR` 13.6% of
+  the lookups went to the hash table (Debian 7: 17.2%). In system mode a page's entries share one
+  block of 64, and on sparc64 the slot comes from pc bits 2-5 xor 9-12 and 7-8 (bit 6 never
+  counts), so two hot TBs of a page often take the same slot. `wsh/0455` makes the cache two-way
+  (sets of two adjacent entries, same size and flush cost): 8.3% and 14.1%. With the second way
+  gcc no longer inlined `tb_lookup()` into `helper_lookup_tb_ptr()`; the miss path is out of line.
+
+Tried and dropped: hashes that fold every bit of the page offset into the set, with and without
+moving a second-way hit to the first way. They sent fewer lookups to the hash table over the boot
+and the runs above but made other loops much slower: `getppid()` 0.85x, Debian 7's `awkrec` 0.53x
+(awk 1.33x). The jump cache's layout decides which loops collide; the plain hash with two ways was
+the only variant without such a loss.
+
+Each patch on NetBSD 11.1 sun4u (3 pairs each, each against the series up to the patch before it;
+`wsh/0455` measured before its miss path went out of line):
+
+| Workload | `0453` | `0454` | `0455` |
+| --- | --- | --- | --- |
+| fork and exec | 16.47 / 15.17, 1.08x (0.99-1.09) | 12.71 / 12.46, 1.02x (1.01-1.03) | 9.64 / 9.54, 1.01x (1.00-1.02) |
+| `ls -lR` | 1.46 / 1.46, 1.00x | 1.36 / 1.26, 1.08x (1.07-1.08) | 0.95 / 1.00, 1.00x |
+| 64 MB page walk | 2.68 / 2.58, 1.03x (0.94-1.04) | 2.52 / 2.47, 1.02x (1.00-1.04) | |
+| boot to login | 39.6 / 39.2, 0.99x | 37.1 / 33.5, 1.04x (1.03-1.11) | 29.3 / 29.7, 0.98x |
+| awk loop | | | 7.72 / 7.07, 1.09x (0.95-1.10) |
+| `dd bs=1` | | | 5.02 / 4.31, 1.07x (1.06-1.16) |
+| `sh` loop | | | 3.02 / 3.02, 1.04x (1.00-1.09) |
+| `getppid()` | | | 2.31 / 2.26, 1.02x (1.00-1.02) |
+| C recursion 24 deep | | | 1.30 / 1.45, 0.93x (0.90-0.93) |
+| `awkrec` | | | 1.40 / 1.41, 1.00x (0.80-1.04) |
+
+All of `wsh/0453`-`0456` against round 3 ("without / with" in seconds; NetBSD sun4u 6 pairs, Debian 7
+6 pairs and 9 for fork and exec, the others 3):
+
+| Workload | NetBSD 11.1 sun4u | Solaris 8 2/02 sun4u | Debian 7 sun4u | NetBSD 11.1 SS-20 (sun4m) |
+| --- | --- | --- | --- | --- |
+| awk loop | 6.97 / 6.29, 1.14x (1.05-1.20) | 5.11 / 4.06, 1.27x (1.25-1.29) | 4.84 / 4.51, 1.07x (0.97-1.17) | 5.36 / 5.46, 0.97x (0.97-0.98) |
+| `awkrec` | 1.28 / 1.33, 0.98x (0.96-1.13) | 0.80 / 0.80, 1.00x | 0.43 / 0.35, 1.22x (1.12-3.20) | 1.96 / 1.90, 1.03x (1.03-1.05) |
+| `sh` loop | 2.94 / 2.66, 1.07x (1.04-1.16) | | 3.81 / 3.96, 0.99x (0.92-1.06) | 3.06 / 2.86, 1.08x (1.05-1.11) |
+| `dd bs=1` | 5.16 / 4.36, 1.15x (1.00-1.64) | | 0.95 / 0.90, 1.00x | 5.62 / 5.71, 0.95x (0.92-0.98) |
+| fork and exec | 9.97 / 8.98, 1.07x (1.06-1.21) | 4.81 / 4.46, 1.06x (1.01-1.08) | 10.38 / 10.28, 1.01x (0.94-1.08) | 8.62 / 8.62, 1.02x (0.95-1.02) |
+| fork and exec, no ASLR | | | 2.96 / 2.86, 1.03x (1.00-1.03) | |
+| gzip | 5.33 / 5.34, 1.05x (1.00-1.11) | | 24.3 / 24.8, 1.01x (0.98-1.01) | 3.06 / 3.01, 0.98x (0.98-1.02) |
+| `ls -lR` | 1.05 / 0.88, 1.13x (1.07-1.26) | 0.25 / 0.30, 1.00x (0.83-1.00) | 0.43 / 0.40, 1.04x (0.94-1.15) | 0.50 / 0.50, 1.10x (1.00-1.11) |
+| C recursion 24 deep | 1.28 / 1.30, 0.98x (0.94-1.00) | | | |
+| `getppid()` | 2.36 / 2.23, 1.02x (0.96-1.09) | | | |
+| 64 MB page walk | 1.98 / 1.80, 1.11x (0.93-1.16) | | | |
+| boot to login | 33.5 / 32.2, 1.06x (1.01-1.14) | 54.0 / 54.7, 0.99x (0.98-0.99) | 126.0 / 127.3, 1.02x (0.98-1.05) | 26.4 / 25.8, 1.00x (1.00-1.03) |
+
+The ALU loop and the 256 KB loop on NetBSD sun4u: 0.99x and 1.00x. The pairs ran on a host with
+another agent's builds for part of the night (load 1-38); the wide ranges are those rounds, and
+the second NetBSD set (load about 1) gave the same medians. Debian 7's three fork-and-exec sets
+gave 1.01x, 0.95x and 1.05x: its translation volume changes from run to run (above). The SS-20
+sees only the generic `wsh/0454`-`0455`: awk 0.97x and `dd bs=1` 0.95x there, `sh` 1.08x; the
+jump cache's layout moves which loops collide, as on sun4u.
+
+Correctness: the sparc and sparc64 qtests pass with the new `sun4u-mmu-trap-test`
+(`sun4u-ffb-test`, 46 cases, in a build with pixman; `qmp-test` fails its `oob` case as before);
+the x86_64 qtests pass but `qmp-test` (`oob`) and `migration-test` (`analyze-script`, and
+`postcopy/recovery/plain` on the same missing `oob` capability), as in round 3; `make check-tcg`
+for x86_64-softmmu passes (its gdbstub tests skipped, no gdb). The new test passes on round 2's
+and round 3's builds, and fails with 0453's unwind left out, with the page flush clearing another
+block of the jump cache or only the first way of each set, and with the second way matched
+without its pc (QEMU's own assertion stops it). Taking out the cache's range check or the
+invalidation of the second way is not caught: a stale cached unwind needs a removed TB's code
+space in use again, and an invalidated TB never matches anyway (`CF_INVALID`). NetBSD 11.1,
+OpenBSD 8.0, FreeBSD 12.4, Solaris 8, 9 and 10, Tribblix m34 and Debian 7 and 13 (sun4u) boot to
+`login:`, run the awk loop to the same result and halt; NetBSD's `savevm` and `loadvm` round trip
+comes back to the saved state and runs on.
 
 **Stability** (NetBSD 11.1): 4 boots in a row of the same disk, each a new QEMU process, login,
 `halt -p` (`sparc64-boot-disk.py BOOTS=4`): all passed, `login:` after 56.0, 56.1, 56.0 and 71.4 s,
@@ -10008,14 +10438,14 @@ What runs on it under OpenBIOS (lab, 2026-12-20, `ffb-labbuild` QEMU with the se
 | Solaris 9 (stored disk) | `sol9-openbios-ffb` passed in 90 s: the boot messages and `console login:` on the card, root typed on the Sun keyboard gets `Password:`. `Can't find driver for console framebuffer` as under OpenBoot: SUNWffb isn't on the disk |
 | Solaris 9 with the FFB packages | `sol9-openbios-ffb-x` (`solaris-ffb-x.py`, `X=cde`) passed in 410 and 407 s, as `sol9-obp-ffb-x` under OpenBoot (420 s, with the new FCode): the DVD at `c0t2d0s0` as under OpenBoot, pkgadd 10 s, `ffb` attached, Xsun answering 19 s after its start, xsetroot's `#ff8000`, xlogo 36% black, the xterm's text by OCR, the CDE session up in 159 s (Help Viewer, File Manager, the front panel) |
 | OpenBSD 8.0 CD | `creator0`, `wsdisplay0 at creator0: console (std, sun emulation)` and the installer's `(I)nstall, (U)pgrade, (A)utoinstall or (S)hell?` on the card (screenshot); the case's OCR didn't match within 900 s: OpenBSD draws the text lines black on white over a black screen. Not run under OpenBoot on the card |
-| Debian 12 netinst CD | GRUB's menu on the card shows only part of its text (`Rescue mode`); its `color!` calls to the display fail (`call-method color! failed` on ttya: the FCode has no `color!`); Return boots, and Linux's `ffb` driver takes the console (its messages on the card, `haveged: command socket is listening at fd 3`), then the screen stays black: the installer's first screen didn't come within 900 s. Under OpenBoot on the card (`-vga ffb`, the same CD and scratch scenario) it ends on the same black screen, so it isn't OpenBIOS's |
+| Debian 12 netinst CD | GRUB's menu on the card shows only part of its text (`Rescue mode`); its `color!` calls to the display fail (`call-method color! failed` on ttya: the FCode has no `color!`); Return boots, and Linux's `ffb` driver takes the console (its messages on the card, `haveged: command socket is listening at fd 3`), then the screen stays black: the installer's first screen didn't come within 900 s. Under OpenBoot on the card (`-vga ffb`, the same CD and scratch scenario) it ends on the same black screen, so it isn't OpenBIOS's. Both fixed or explained since (2026-12-25): GRUB's menu by OpenBIOS 0056, the black screen is the installer's `bterm` (`debian-installer/framebuffer=false`, below); lab case `deb12-cd-ffb-sparc64` |
 | OpenBoot 3.31 with the new FCode | `nb111-cd-obp-ffb` passed (54 s), `sol9-obp-ffb-x` passed (420 s); banner, logo and console as before |
 | OpenBSD 8.0 CD under OpenBoot 3.31 (2026-12-24) | `creator0 at mainbus0: Creator3D, model SUNW,501-4788, dac 10, 1152x900`, `wsdisplay0 at creator0: console (std, sun emulation)` and the installer's `(I)nstall, (U)pgrade, (A)utoinstall or (S)hell?` on the card, black on white over the whole screen as under OpenBoot's own console (scratch case, `sparc64-boot-cd.py` with `BIOS=ultra5-obp-3.31.bin`, `VGA=ffb`, `CONSOLE=fb`) |
 | The FCode that puts back the FBC state (2026-12-24, `openbios/ffb/ffb.fth`, below) | the same 8 cases with main's FCode and with the new one, the same QEMU: `nb111-cd-ffb-sparc64`, `sol9-openbios-ffb`, `sol9-openbios-ffb-x`, `nb111-cd-obp-ffb`, `nb111-cd-obp-ffb-max`, `sol9-obp-ffb-x` and OpenBSD 8.0's CD under OpenBIOS and OpenBoot all passed with both; their screendumps are the same pixel for pixel but for the clock (Solaris's log times, CDE's front panel clock) |
 | The OpenBIOS sun4u cases without the card (regression, the same build) | all passed: `nb111-cd-sparc64`, `nb93-cd-sparc64`, `ob80-cd-sparc64`, `deb12-cd-sparc64`, `nb111-cd-vga-sparc64`, `nb111-disk-sparc64`, `sol7`/`sol8`/`sol9`/`sol10`/`debian7`/`freebsd124-openbios`, `sol10-cd-sparc64`, `debian13-sun4u-boot`, and the Rage Pro's `nb111-cd-ati-sparc64` (0053) |
 
 Not done yet: Solaris 10's packages, the e2e matrix case on
-qemu-server, GRUB's text on the card (below). Sun OpenGL: the next section.
+qemu-server. Sun OpenGL: the next section.
 
 **Linux's ffb on the Creator3D** (pve-qemu `wsh/0416`-`0417`, wisp, 2026-12-23). Linux's fbdev
 `ffb` driver (Linux 7.3's in wisp's `kernel-fb`, Debian 12's 6.1 on its installer CD) attaches to
@@ -10046,8 +10476,49 @@ Debian's installer screen below is drawn that way. What wasn't:
   the driver's 8-bit view, which isn't what it expects either.
 - *GRUB* (the CD's menu): the FCode now has `color!` and `color@` (IEEE 1275's colour map methods;
   the entries are only kept, as the console draws in 24-bit colour), so `call-method color!
-  failed` is gone from ttya. GRUB's menu text is still not on the card: a white screen with the
-  cursor at the right of its menu, with the new FCode and the old. Not looked into further.
+  failed` is gone from ttya. The menu text itself came with OpenBIOS 0056 (below).
+
+**GRUB's menu on the Creator3D under OpenBIOS** (OpenBIOS 0056, 2026-12-25). GRUB 2.06 from Debian
+12's CD (`grub-ieee1275`, its `ofconsole` terminal) writes its menu through the firmware's terminal
+emulator with ANSI cursor addressing (`ESC[row;colH`) and takes the size of the screen from
+`/options` `screen-#columns` and `screen-#rows`; only on a `serial` device does it take 80 x 24.
+OpenBIOS's `setup_video()` set those two from QEMU's width and height over the 8x8 font cell: 128 and
+96 at QEMU's default 1024x768. The Creator3D's FCode installs its console at 80 x 34 (1152x900, as
+OpenBoot's), so GRUB drew a box 126 columns wide and 90 lines high into it: the long lines wrapped,
+every wrap on the last line scrolled the console, and by the time GRUB waited for a key its menu had
+scrolled off the top. What was left was a white screen with the cursor. A tee of the console's
+`fb-emit` to ttya showed GRUB's stream (`ESC[2;52HGNU GRUB  version 2.06-12`, `ESC[90;2H+---...`);
+with the console on ttya it is `ESC[2;28H` and `ESC[17;2H`, and that stream replayed into the card's
+console (`key emit` at the prompt) draws the menu right, so the console's escape handling and the
+FCode's drawing were fine. The model wasn't involved.
+
+On OpenBoot the two agree: `screen-#columns` and `screen-#rows` are the size of the console text
+window, 80 and 34 by default, and GRUB's menu is on the card there. 0056 makes OpenBIOS's
+`fb8-install` set them to the `#columns` and `#lines` it installs (decimal strings, as
+`setup_video()`'s). Only the sparc64 build has it (the name), so sparc32's cg3, TCX and cg6 consoles
+keep the old values. On sun4u's `-vga std` the rows change from 96 to 76 (OpenBIOS's VGA console
+divides by its 8x10 cell); GRUB's menu there is still black on black for another reason: OpenBIOS's
+terminal emulator draws with colour indices 0xff on 0 and ignores GRUB's `ESC[3xm`/`ESC[4xm`, and
+GRUB's `color!` sets index 0 to black (not fixed, not the card's). The FFB's FCode draws in fixed
+24-bit black on white, so GRUB's colour settings don't reach the card either: the highlighted entry
+looks like the others, only its `*` marks it.
+
+Lab case `deb12-cd-ffb-sparc64` (`sparc64-boot-cd.py`, `GUEST=debian`, `VGA=ffb`, `CONSOLE=fb`,
+`sun-keyboard=on`): GRUB's menu by OCR (`installer boot menu`), `c` on the Sun keyboard, then
+`set options=debian-installer/framebuffer=false`, `boot_one` and `boot` on GRUB's command line, and the
+installer's "Select a language" on the card. Main's QEMU with:
+
+| OpenBIOS | Result |
+| --- | --- |
+| main's (0001-0055) | fails at the first step: no menu on the card within 300 s, the screen white with the cursor |
+| with 0056 | passed in 62 s: the menu (`GNU GRUB  version 2.06-12`, the box, the four entries, the help text), GRUB's command line, the installer's first screen on fbcon |
+| with 0056, no `DI_ARGS` (Return) | the menu, then a black screen with fbcon's cursor until the 420 s timeout: the installer's `bterm` (above) |
+| OpenBoot 3.31 (`BIOS=ultra5-obp-3.31.bin`, `MEM=1024`) | passed in 97 s. The menu is the same size (80 x 34), white on black in OpenBoot's 12x22 font: OpenBoot's terminal emulator takes GRUB's colours, OpenBIOS's doesn't |
+
+Regression with 0056 (same QEMU, OpenBIOS with 0001-0056): `deb12-cd-sparc64` (serial console),
+`nb111-cd-ffb-sparc64`, `nb111-cd-vga-sparc64` (the VGA's rows now 76) and `sol9-openbios-ffb` passed
+(the last once failed on OCR, `Passuord`, with `Password:` on the screen; passed on the rerun, as with
+main's OpenBIOS). The sparc32 image doesn't take the patch.
 
 ### The Creator3D's 3D pipeline: Sun OpenGL on sun4u (pve-qemu `wsh/0349`-`0350`, 2026-12-20)
 
@@ -10510,7 +10981,7 @@ ebus0 ... not configured`, so nothing changes there); a Solaris guest under Sun'
 before the driver attaches, which is held and taken once Solaris enables the INO; live migration
 with a press pending (the sabre's `pci_irq_in` holds it and is already migrated).
 
-### Solaris 8's Xsun on the Creator3D: the graphics INOs' interrupt group (pve-qemu `wsh/0480`-`0481`, 2026-12-25)
+### Solaris 8's Xsun on the Creator3D: the graphics INOs' interrupt group (pve-qemu `wsh/0457`-`0458`, 2026-12-25)
 
 **Symptom** (fix list, Wafer Deep, PR #832): Solaris 8 2/02 on sun4u under Sun's OpenBoot 3.31, the
 FFB packages from the 8 1/01 CD 1 (`ffb`, "Creator graphics v1.28"): the driver attaches,
@@ -10538,20 +11009,20 @@ interrupt ("last message repeated 162 times" by its first clients). v1.28 waits 
 never answers, and `xdpyinfo` and `xsetroot` hang. The 1/01 packages on a 2/02 system are not the
 cause: the 2/02 driver programs the same vector.
 
-**The fix.** pve-qemu `wsh/0480`: the Sabre raises the CPU's interrupt vector line with the
+**The fix.** pve-qemu `wsh/0457`: the Sabre raises the CPU's interrupt vector line with the
 mapping register's INR as its level, and the CPU puts that in the vector's first data word (level
 1, as before, still means `(0x1f << 6) | ino`). The two graphics INOs (0x32, 0x33) keep the IGN
 the guest writes. Their INO and the IGN of the other INOs stay read-only, so those vectors are
 unchanged. A reset gives the graphics INOs the Sabre's group again. The mapping registers are
-already in the Sabre's migration state. qtest `sun4u-ivec-inr-test` (`wsh/0481`, 4 cases, TCG: a
+already in the Sabre's migration state. qtest `sun4u-ivec-inr-test` (`wsh/0458`, 4 cases, TCG: a
 boot PROM reads the CPU's incoming vector data and stores it in RAM): `gfx-card-ign` and
-`ign-only-gfx` fail without 0480 (vector 0x7f3, the register reads `0x800007f3`).
+`ign-only-gfx` fail without 0457 (vector 0x7f3, the register reads `0x800007f3`).
 
-**Lab** (QEMU built from main's series with and without `wsh/0480`-`0481`, Sun OpenBoot 3.31,
+**Lab** (QEMU built from main's series with and without `wsh/0457`-`0458`, Sun OpenBoot 3.31,
 `-vga ffb`, 1152x900x66, the stored `install-sol8-sun4u.raw`, `install-sol9-sun4u.raw` and
 `install-sol10-sun4u.raw` disks with `-snapshot`):
 
-| Case | main | With `wsh/0480` |
+| Case | main | With `wsh/0457` |
 | --- | --- | --- |
 | Solaris 8, 8 1/01 `ffb` v1.28: Xsun, `xdpyinfo`, `xsetroot -solid orange`, `xlogo` | the warning, one retrace interrupt, Xsun never answers, `xdpyinfo` and `xsetroot` hang, the screen black | no warning, Xsun answers, the orange root and xlogo drawn |
 | Solaris 8, the Wafer Deep set: 8 1/01 `ffb` v1.28 and Sun OpenGL 1.2.1 (8 1/01 Software Supplement), `ogl_install_check` | not reached (Xsun) | Xsun answers 9.2 s after its start, direct rendering, 63.32 FPS |

@@ -15,6 +15,9 @@ the serial console (or, with CONSOLE=fb, on the VGA screen through OCR), then st
   TIMEOUT   seconds to wait for EXPECT                         (900)
   TYPE      text typed on the VGA keyboard (QMP send-key) once EXPECT matched with CONSOLE=fb, and
             TYPE_EXPECT a regex that must appear on the screen after it (does the keyboard work?)
+  DI_ARGS   GUEST=debian with CONSOLE=fb: kernel arguments for the installer, typed on the guest
+            keyboard on GRUB's command line (c) as its `options` before the CD's boot_one, once
+            GRUB's menu is on the screen (OCR)       (none: Return boots "Default install")
 
 Other variables: scenarios/_sparc64.py (DISK_BUS, CD_BUS, NIC, VGA, MEM, SMP, CPU, LAYOUT, ...).
 """
@@ -36,7 +39,7 @@ FAIL = (r"Can't open boot device|No valid state has been set|Unhandled Exception
         r"Fast Data Access MMU Miss|No bootable|Trap 0x|BOOT: Failed|failed to boot|Boot load failed")
 
 DEFAULTS = {**BASE, "GUEST": "", "EXPECT": "", "FAIL": FAIL, "TIMEOUT": "900", "TYPE": "", "TYPE_EXPECT": "",
-            "SOL10_EXPECT": SOL10_AFTER_TERMINAL}
+            "SOL10_EXPECT": SOL10_AFTER_TERMINAL, "DI_ARGS": ""}
 
 
 def qemu_args(v, out):
@@ -50,6 +53,8 @@ def run(m, v):
     if not expect:
         raise SystemExit("set GUEST or EXPECT")
     if v["CONSOLE"] == "fb":
+        if v["GUEST"] == "debian":
+            debian_grub_fb(m, v)
         i = m.fb_expect_any([expect, v["FAIL"]], int(v["TIMEOUT"]), interval=10)
         m.snap("framebuffer")
         if i == 1:
@@ -74,6 +79,25 @@ def run(m, v):
     if i == 1:
         raise AssertionError("failure text on the console")
     m.stop()
+
+
+def debian_grub_fb(m, v):
+    """GRUB's menu on the framebuffer (the CD's grub.cfg has no timeout; OCR reads the 8x8 font's
+    "*Default install" badly, so another line of it), then Return, or with DI_ARGS its command line
+    on the guest keyboard. The menu is the check: GRUB sizes its screen by /options
+    screen-#columns and screen-#rows, and when they weren't the console's (a card's FCode console
+    under OpenBIOS before its patch 0056) the menu scrolled off and left a blank screen."""
+    m.fb_expect(r"installer boot menu|Expert install", 300, interval=5)
+    m.fb_stable(5, 120)
+    m.snap("GRUB menu")
+    if not v["DI_ARGS"]:
+        m.fb_type("\r")
+        return
+    m.fb_type("c")
+    m.fb_expect(r"ESC at any time exits", 60, interval=3)
+    for line in (f"set options={v['DI_ARGS']}", "boot_one", "boot"):
+        m.fb_type(line + "\r")
+        time.sleep(3)
 
 
 def solaris10(m, v):

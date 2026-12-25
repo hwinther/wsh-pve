@@ -556,6 +556,13 @@ MATRICES["sparc64"] = [
     ("nb111-cd-ffb-sparc64", "sparc64-boot-cd.py", None, NB111_CD64,
      {"GUEST": "netbsd", "VGA": "ffb", "CONSOLE": "fb", "MACHINE": "sun4u,sun-keyboard=on",
       "EXPECT": "Installation auf Deutsch", "TYPE": "b\r", "TYPE_EXPECT": "Festplatte|installieren"}),
+    # Debian 12's CD on the Creator3D: GRUB's menu on the card (OpenBIOS patch 0056: /options
+    # screen-#columns and screen-#rows are the FCode console's 80x34), then the installer on fbcon.
+    # Linux's ffb gives /dev/fb0 no memory size (smem_len 0, on a real card too), so the installer's
+    # bterm can't map it and the screen stays black; framebuffer=false keeps it on fbcon
+    ("deb12-cd-ffb-sparc64", "sparc64-boot-cd.py", None, DEB12_CD64,
+     {"GUEST": "debian", "VGA": "ffb", "CONSOLE": "fb", "MACHINE": "sun4u,sun-keyboard=on",
+      "DI_ARGS": "debian-installer/framebuffer=false", "EXPECT": r"Select a language|Choose a language"}),
     ("nb111-install-sparc64", "netbsd-install-sparc64.py", None, NB111_CD64, {}),
     ("nb111-disk-sparc64", "sparc64-boot-disk.py", NB111_64, None, {"GUEST": "netbsd", "BOOTS": "2", **NB_NET64}),
     # virtio-net-pci as the NIC and a virtio-blk disk (the CD as a read-only disk): NetBSD drives both;
