@@ -3315,8 +3315,58 @@ numbers, bearer, sending complete and offer; a file in frames with an `ACK` for 
 a frame with a bad FCS (exit status 2); `--echo`; a speech call (the file's octets, then A-law
 idle); a rejected call; the guest hanging up; PPP through a stand-in `pppd`, and `pppd` exiting.
 
-**Not done.** Multilink PPP; a guest-to-guest call (the exchange routes only to its Osmo-CC peers);
+**Not done.** Multilink PPP (done since: see the next section); a guest-to-guest call (the exchange routes only to its Osmo-CC peers);
 a speech-answering program on the guest; callback (`callback on` in `isppp.cf`).
+
+### PPP Multilink over both B channels (2026-12-25)
+
+SunISDN 1.0.4 bundles both B channels with PPP Multilink (MP, RFC 1717, now RFC 1990), and the
+exchange's `pppd` takes the bundle. No QEMU change was needed: the DBRI carried two HDLC calls at
+once as it did in "Calls to the guest" (B1 on pipes 4/5, B2 on pipes 6/7), now for minutes at full
+rate, with no frame with a bad CRC.
+
+**The guest's side.** SunISDN's sample `isppp.cf` ("Encapsulation", "Bandwidth On Demand")
+documents it: `lcp_encapsulation MP`, `lcp_mrru` (60-3000), `lcp_sseqnum` (short sequence numbers),
+`lcp_endpoint` (classes 0-5), and a bandwidth controller (`bandwidth_controller on`, `bandwidth`,
+`clamp`, `hiwat`/`lowat`) that adds and drops calls, one `called_number` line for each link. The
+path used: two `called_number 2001 1 isdn_0 A data64` lines, `lcp_encapsulation MP`, `lcp_mrru
+1600`, `bandwidth_controller on`, `bandwidth 2`, `clamp 2`, fixed addresses (the whole file is in
+e2e/isdn/README.md, "PPP Multilink over both B channels"). ispppd sends long sequence numbers and,
+without `lcp_endpoint`, a class 1 endpoint discriminator.
+
+**The exchange's side.** `cc-echo.py --ppp 2001 --ppp-multilink`: each call still gets its own
+`pppd` on a pty, now with `multilink mrru 1600`. pppd keeps one bundle per peer (by endpoint
+discriminator), so the first call's pppd creates `ppp0` and the second call's pppd attaches its link
+to it; Linux's `ppp_generic` (`CONFIG_PPP_MULTILINK`, on in the PVE kernel) does the fragmenting
+and reassembly. The bridge between the B channel's HDLC frames and pppd's async framing needed no
+change; `cc-echo.py` now names MP fragments in its `-v` log (`MP seq 900 B: IP 748 bytes`) and
+counts them in each call's summary.
+
+**Results** (Solaris 2.6 on the SS-10, `ss10_v2.25_rom`, pve-qemu-kvm 11.1.3-4+wsh115; pppd 2.5.2
+in the exchange's container):
+
+- LCP on each call: `<mrru 1600> <endpoint [local:...]>` from the guest, `<mrru 1600> <endpoint
+  [...]>` from pppd, both acked. The second call came 10 s after the first in two runs, once only
+  after 70 s, under load; pppd logged `New bundle ppp0 created`, then `Link attached to ppp0`. IPCP
+  ran once, over the bundle.
+- pppd cuts each full-size packet (1496 bytes here) in two fragments of about 750 bytes, B on one
+  call and E on the other; ispppd sends whole packets (B and E in one fragment) on the calls in
+  turn. The fragments arrive out of order across the two calls (seq 323 on B2, 334 on B1, 325 on
+  B2) and both ends put them back in order. One run's summaries: B1 `MP fragments 696 (seq 0..1352) in and 1124 (seq 0..2169)
+  out`, B2 `657 (seq 39..1351) in and 1046 (seq 78..2168) out`, 0 with a bad FCS. The DBRI's
+  trace for the same run: pipe 4 sent 706 frames and pipe 5 received 1132 (B1), pipe 6 665 and
+  pipe 7 1053 (B2), none with `CRC good 0`.
+- FTP of 300,000 random bytes to and from the guest's `in.ftpd` (Python's `ftplib` in the
+  container), the data equal after the round trip: one B channel (`lcp_encapsulation PPP`) 59.0
+  kbit/s to the guest and 58.8 kbit/s from it (40.7 s and 40.8 s, twice); MP over both 114.5
+  kbit/s and 108.5 kbit/s (21.0 s and 22.1 s; the first transfer after the second call joined
+  100.6 and 108.9).
+
+**Not verified.** ispppd dropping a call again: with `clamp 1` the second call stayed up through 4
+minutes without traffic; when the bandwidth controller lets a link go (`lowat`, `locnt`) was not
+found. MP for calls from the exchange to the guest (`cc-call.py`), short sequence numbers
+(`lcp_sseqnum on`), authentication on the bundle, and MP to the retro net (the modem is one line to
+one pppd there) were not tried.
 
 ### Sound through PVE (2026-12-19)
 

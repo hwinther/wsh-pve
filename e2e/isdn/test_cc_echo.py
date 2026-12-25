@@ -132,6 +132,53 @@ class FramingTest(unittest.TestCase):
         self.assertEqual(cc.describe_ppp(b"\x21" + bytes(20)), "IP 20 bytes")
 
 
+class MultilinkTest(unittest.TestCase):
+    # RFC 1990 long sequence number format: B E 000000, then 24 bits of sequence number
+    IP = b"\x00\x21" + bytes(84)
+    WHOLE = b"\xff\x03\x00\x3d" + b"\xc0\x00\x00\x0c" + IP              # seq 12, B and E
+    FIRST = b"\xff\x03\x00\x3d" + b"\x80\x01\x02\x03" + IP[:40]         # seq 0x010203, B
+    MIDDLE = b"\x00\x3d" + b"\x00\x01\x02\x04" + bytes(30)              # no address/control
+    LAST = b"\x3d" + b"\x40\x01\x02\x05" + bytes(16)                    # compressed protocol
+
+    def test_header(self):
+        self.assertEqual(cc.mp_header(self.WHOLE), (True, True, 12, self.IP))
+        self.assertEqual(cc.mp_header(self.FIRST)[:3], (True, False, 0x010203))
+        self.assertEqual(cc.mp_header(self.MIDDLE)[:3], (False, False, 0x010204))
+        self.assertEqual(cc.mp_header(self.LAST)[:3], (False, True, 0x010205))
+        self.assertIsNone(cc.mp_header(FramingTest.LCP))
+        self.assertIsNone(cc.mp_header(b"\x00\x3d\x80"))                # too short
+
+    def test_short_sequence_numbers(self):
+        # B E 00 and 12 bits: 0x8a 0xbc = B, seq 0xabc
+        frame = b"\x00\x3d\x8a\xbc" + self.IP
+        self.assertEqual(cc.mp_header(frame, short_seq=True), (True, False, 0xABC, self.IP))
+        self.assertEqual(cc.describe_ppp(frame, short_seq=True), "MP seq 2748 B: IP 84 bytes")
+
+    def test_describe(self):
+        self.assertEqual(cc.describe_ppp(self.WHOLE), "MP seq 12 BE: IP 84 bytes")
+        self.assertEqual(cc.describe_ppp(self.FIRST), "MP seq 66051 B: IP 38 bytes")
+        self.assertEqual(cc.describe_ppp(self.MIDDLE), "MP seq 66052 -: 30 bytes")
+        self.assertEqual(cc.describe_ppp(self.LAST), "MP seq 66053 E: 16 bytes")
+        self.assertEqual(cc.describe_ppp(b"\x00\x3d\x80"), "MP 1 bytes")
+
+    def test_count(self):
+        n = cc.MpCount()
+        self.assertEqual(str(n), "0")
+        for frame in (FramingTest.LCP, self.FIRST, self.MIDDLE, self.LAST):
+            n.add(frame)
+        self.assertEqual(n.fragments, 3)
+        self.assertEqual(str(n), "3 (seq 66051..66053)")
+
+    def test_pppd_command(self):
+        self.assertEqual(cc.pppd_command("pppd", "nodetach 192.0.2.1:192.0.2.2"),
+                         ["pppd", "nodetach", "192.0.2.1:192.0.2.2"])
+        self.assertEqual(cc.pppd_command("pppd", "nodetach", multilink=True),
+                         ["pppd", "nodetach", "multilink", "mrru", "1600"])
+        # options that already ask for multilink are left as they are
+        self.assertEqual(cc.pppd_command("pppd", "multilink mrru 1500", multilink=True),
+                         ["pppd", "multilink", "mrru", "1500"])
+
+
 class CcEchoTest(unittest.TestCase):
     extra = ()
 
@@ -153,8 +200,9 @@ class CcEchoTest(unittest.TestCase):
     def tearDown(self):
         while Conn.opened:
             Conn.opened.pop().close()
-        self.proc.kill()
-        self.proc.communicate()
+        if self.proc.returncode is None:        # a test may have stopped it to read its log
+            self.proc.kill()
+            self.proc.communicate()
 
     def test_attach(self):
         c = Conn(self.port)
@@ -266,6 +314,76 @@ class CcPppTest(CcEchoTest):
         t, ies = c.recv()
         self.assertEqual(t, 0x10)
         self.assertEqual(ies[IE_CAUSE][1], 65)          # bearer capability not implemented
+
+
+class CcMultilinkTest(CcPppTest):
+    """--ppp-multilink: two calls to 2001 at once (B1 and B2), each to its own pppd with the
+    multilink options, MP fragments on both, counted in each call's summary."""
+
+    test_ppp_frames_through_pppd = test_ppp_needs_a_data_call = None    # CcPppTest's own
+
+    def setUp(self):
+        super().setUp()
+        self.proc.kill()
+        self.proc.communicate()
+        # the stand-in pppd also notes its options
+        self.argv_file = os.path.join(self.dir.name, "argv")
+        fake = os.path.join(self.dir.name, "fake-pppd.py")
+        with open(fake, "w") as f:
+            f.write(f"import sys\nopen({self.argv_file!r}, 'a').write(' '.join(sys.argv[2:]) + '\\n')\n"
+                    + FAKE_PPPD)
+        self.extra = ["--ppp", "2001", "--pppd", sys.executable, "--pppd-options", f"{fake} {{tty}}",
+                      "--ppp-multilink", "-v"]
+        CcEchoTest.setUp(self)
+
+    def exchange(self, rtp, port, frames):
+        enc = cc.HdlcEncoder()
+        for f in frames:
+            enc.frame(f)
+        dec = cc.HdlcDecoder()
+        got = []
+        for seq in range(40):
+            rtp.sendto(self.rtp(seq, enc.octets(160)), ("127.0.0.1", port))
+            back, _ = rtp.recvfrom(2048)
+            got += dec.feed(back[12:])
+            if len(got) == len(frames):
+                break
+            time.sleep(0.02)
+        return got
+
+    def test_two_calls_in_one_bundle(self):
+        calls = []
+        for _ in range(2):
+            c, rtp = self.call(b"2001", data=True)
+            answer = self.answer(c)
+            calls.append((c, rtp, int(answer.split("m=audio ")[1].split()[0])))
+        # one packet in three fragments: seq 7 (B) on B1, 8 on B2, 9 (E) on B1; then seq 10 (BE)
+        mp = lambda flags, seq, data: b"\xff\x03\x00\x3d" + bytes([flags]) + seq.to_bytes(3, "big") + data
+        b1 = [cc.with_fcs(mp(0x80, 7, b"\x00\x21" + bytes(40))), cc.with_fcs(mp(0x40, 9, bytes(20)))]
+        b2 = [cc.with_fcs(mp(0x00, 8, bytes(40))), cc.with_fcs(mp(0xC0, 10, b"\x00\x21" + bytes(20)))]
+        self.assertEqual(self.exchange(calls[0][1], calls[0][2], b1), b1)
+        self.assertEqual(self.exchange(calls[1][1], calls[1][2], b2), b2)
+        for c, _, _ in calls:
+            c.send(DISC_REQ, ie(IE_CAUSE, b"\x01\x10\x00\x00\x00"))
+            self.assertEqual(c.recv()[0], REL_REQ)
+        while Conn.opened:                      # the endpoint goes: each call's summary
+            Conn.opened.pop().close()
+        time.sleep(0.5)
+        self.proc.kill()
+        out = self.proc.communicate()[0].decode()
+        self.assertIn("PPP on 2001 (Multilink)", out)
+        self.assertIn("MP fragments 2 (seq 7..9) in and 2 (seq 7..9) out", out)
+        self.assertIn("MP fragments 2 (seq 8..10) in and 2 (seq 8..10) out", out)
+        self.assertIn("line -> far end: MP seq 7 B: IP 40 bytes", out)
+        self.assertIn("line -> far end: MP seq 8 -: 40 bytes", out)
+        with open(self.argv_file) as f:
+            self.assertEqual(f.read().split("\n")[:2], ["multilink mrru 1600"] * 2)
+
+    def test_not_with_the_modem(self):
+        out = subprocess.run([sys.executable, ECHO, "--ppp", "2001", "--ppp-multilink",
+                              "--ppp-modem", "unix:/nonexistent"], capture_output=True, text=True)
+        self.assertEqual(out.returncode, 2)
+        self.assertIn("--ppp-multilink needs pppd here", out.stderr)
 
 
 

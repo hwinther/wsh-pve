@@ -3,6 +3,7 @@
 # One for all lines (127.0.0.1:4201). Options in /etc/default/wsh-isdn-echo:
 #   CC_ECHO_ARGS="--ppp 2001"                        more options for cc-echo.py
 #   CC_ECHO_PPPD_OPTIONS="nodetach local noauth ..." pppd's options for PPP calls
+#   CC_ECHO_ARGS="--ppp 2001 --ppp-multilink"        PPP Multilink: both B channels, one bundle
 [Unit]
 Description=ISDN echo peer (Osmo-CC) for the exchanges
 

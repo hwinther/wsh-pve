@@ -20,7 +20,8 @@ _IND/_CNF. Each side sends a DUMMY message every 10 s and drops a connection tha
 Only the Python standard library. Run it next to the endpoint (same network namespace):
 
     cc-echo.py [--listen 127.0.0.1:4201] [--number <called number>] [-v]
-               [--ppp <number> [--pppd-options "..." | --ppp-modem unix:<path>|tcp:<host>:<port>]]
+               [--ppp <number> [--pppd-options "..."] [--ppp-multilink]
+                               | --ppp-modem unix:<path>|tcp:<host>:<port>]]
 
 With --number, calls to other numbers are rejected (cause 1, unassigned number).
 
@@ -33,6 +34,13 @@ endpoint is answered with as many octets, so the line clocks both ways. pppd run
 --pppd-options (the addresses, noauth and so on) for as long as the call lasts. With
 --ppp-modem the far end is a Hayes modem instead, the retro net gateway's atduck: the peer dials
 its PPP number for each call and the gateway's own pppd takes the call, as for a dial-up guest.
+
+PPP Multilink: with --ppp-multilink, pppd offers MP (RFC 1990) on each call. A terminal that
+dials the PPP number on both B channels with MP (SunISDN's `lcp_encapsulation MP`) gets one
+bundle in pppd: the first call's pppd makes it, the second call's pppd joins it, and the kernel
+spreads the packets over both calls in MP fragments. Each call is still bridged on its own; the
+peer only counts the MP fragments each way (in the call's summary, and in -v's frame log with
+their sequence numbers).
 """
 
 import argparse
@@ -373,20 +381,57 @@ class AsyncDecoder:
         return frames
 
 
-def describe_ppp(frame):
-    """A frame's protocol and, for the control protocols, the code: 'LCP Configure-Request'."""
+PPP_MP = 0x003D     # PPP Multilink (RFC 1990, formerly RFC 1717)
+
+
+def ppp_protocol(frame):
+    """(protocol, information) of a PPP frame without its FCS; the address and control field
+    and a compressed (one-octet) protocol field are allowed. (None, b"") for an empty frame."""
     if frame[:2] == b"\xff\x03":
         frame = frame[2:]
     if not frame:
+        return None, b""
+    if frame[0] & 1:
+        return frame[0], frame[1:]
+    if len(frame) < 2:
+        return frame[0], b""
+    return frame[0] << 8 | frame[1], frame[2:]
+
+
+def mp_header(frame, short_seq=False):
+    """The Multilink header of an MP fragment: (begin, end, sequence number, the fragment's data),
+    or None when the frame is not MP. RFC 1990 section 3: the long format has B, E and six
+    reserved bits, then a 24-bit sequence number; the short format (when SSNHF was negotiated)
+    has B, E, two reserved bits and a 12-bit number."""
+    proto, info = ppp_protocol(frame)
+    if proto != PPP_MP:
+        return None
+    if short_seq:
+        if len(info) < 2:
+            return None
+        return bool(info[0] & 0x80), bool(info[0] & 0x40), (info[0] & 0x0F) << 8 | info[1], info[2:]
+    if len(info) < 4:
+        return None
+    return bool(info[0] & 0x80), bool(info[0] & 0x40), int.from_bytes(info[1:4], "big"), info[4:]
+
+
+def describe_ppp(frame, short_seq=False):
+    """A frame's protocol and, for the control protocols, the code: 'LCP Configure-Request'. An MP
+    fragment shows its sequence number and B/E flags, and the first fragment of a packet (B) the
+    packet's protocol too: 'MP seq 12 BE: IP 84 bytes', 'MP seq 13 B: IP 700 bytes',
+    'MP seq 14 E: 600 bytes'."""
+    mp = mp_header(frame, short_seq)
+    if mp:
+        begin, end, seq, data = mp
+        flags = ("B" if begin else "") + ("E" if end else "") or "-"
+        if begin:
+            return f"MP seq {seq} {flags}: {describe_ppp(data)}"
+        return f"MP seq {seq} {flags}: {len(data)} bytes"
+    proto, frame = ppp_protocol(frame)
+    if proto is None:
         return "empty"
-    proto = frame[0]
-    if not proto & 1:
-        proto = frame[0] << 8 | frame[1] if len(frame) > 1 else proto
-        frame = frame[2:]
-    else:
-        frame = frame[1:]
     names = {0xC021: "LCP", 0x8021: "IPCP", 0xC023: "PAP", 0xC223: "CHAP", 0x80FD: "CCP",
-             0x0021: "IP", 0x8057: "IPV6CP", 0x0057: "IPv6"}
+             0x0021: "IP", 0x8057: "IPV6CP", 0x0057: "IPv6", PPP_MP: "MP"}
     codes = {1: "Configure-Request", 2: "Configure-Ack", 3: "Configure-Nak", 4: "Configure-Reject",
              5: "Terminate-Request", 6: "Terminate-Ack", 7: "Code-Reject", 8: "Protocol-Reject",
              9: "Echo-Request", 10: "Echo-Reply", 11: "Discard-Request"}
@@ -394,6 +439,29 @@ def describe_ppp(frame):
     if proto & 0x8000 and frame:
         return f"{name} {codes.get(frame[0], frame[0])}"
     return f"{name} {len(frame)} bytes"
+
+
+class MpCount:
+    """Counts the MP fragments one way of a call and the range of their sequence numbers, so the
+    end of a call shows that the link was a member of a bundle and how much of it it carried."""
+
+    def __init__(self):
+        self.fragments = 0
+        self.first = self.last = None
+
+    def add(self, frame):
+        mp = mp_header(frame)
+        if mp is None:
+            return
+        self.fragments += 1
+        if self.first is None:
+            self.first = mp[2]
+        self.last = mp[2]
+
+    def __str__(self):
+        if not self.fragments:
+            return "0"
+        return f"{self.fragments} (seq {self.first}..{self.last})"
 
 
 class PppdOnPty:
@@ -492,6 +560,7 @@ class RtpPpp(asyncio.DatagramProtocol):
         self.packets = 0
         self.octets = 0
         self.frames_in = self.frames_out = self.bad = 0
+        self.mp_in, self.mp_out = MpCount(), MpCount()
         self.hdlc_in = HdlcDecoder()
         self.hdlc_out = HdlcEncoder()
         self.async_in = AsyncDecoder()
@@ -518,6 +587,7 @@ class RtpPpp(asyncio.DatagramProtocol):
                 debug(f"call {self.call}: far end sent a frame with a bad FCS, dropped")
                 continue
             self.frames_out += 1
+            self.mp_out.add(frame[:-2])
             debug(f"call {self.call}: far end -> line: {describe_ppp(frame[:-2])}")
             self.hdlc_out.frame(frame)
 
@@ -537,6 +607,7 @@ class RtpPpp(asyncio.DatagramProtocol):
                 debug(f"call {self.call}: line sent a frame of {len(frame)} bytes with a bad FCS")
                 continue
             self.frames_in += 1
+            self.mp_in.add(frame[:-2])
             debug(f"call {self.call}: line -> far end: {describe_ppp(frame[:-2])}")
             try:
                 os.write(self.far.fd, async_encode(frame))
@@ -547,8 +618,11 @@ class RtpPpp(asyncio.DatagramProtocol):
         self.transport.sendto(bytes(out) + self.hdlc_out.octets(len(payload)), self.remote or addr)
 
     def summary(self):
-        return (f"{self.packets} RTP packets, {self.octets} octets, PPP frames {self.frames_in} "
+        text = (f"{self.packets} RTP packets, {self.octets} octets, PPP frames {self.frames_in} "
                 f"in and {self.frames_out} out, {self.bad} with a bad FCS")
+        if self.mp_in.fragments or self.mp_out.fragments:
+            text += f", MP fragments {self.mp_in} in and {self.mp_out} out"
+        return text
 
     def stop(self):
         asyncio.get_running_loop().remove_reader(self.far.fd)
@@ -731,6 +805,21 @@ DEFAULT_PPPD_OPTIONS = ("nodetach local noauth nocrtscts noccp novj nodeflate no
                         "lcp-echo-interval 0 192.0.2.1:192.0.2.2")
 
 
+# What --ppp-multilink adds to pppd's options: offer MP (RFC 1990) with an MRRU of 1600 on each
+# call. pppd then puts every call from the same peer (the same endpoint discriminator, or the
+# same authenticated name) into one bundle, ppp0, and spreads the bundle's packets over the
+# calls in MP fragments; the second call's pppd only adds its link ("Link attached to ppp0").
+MULTILINK_OPTIONS = "multilink mrru 1600"
+
+
+def pppd_command(pppd, options, multilink=False):
+    """pppd's argv for a call: the program and its options ({tty} is filled in per call)."""
+    argv = [pppd] + options.split()
+    if multilink and "multilink" not in argv:
+        argv += MULTILINK_OPTIONS.split()
+    return argv
+
+
 async def main():
     global VERBOSE
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -747,6 +836,11 @@ async def main():
                         help="pppd's options after the pty; {tty} stands for the pty, and "
                         "without it the pty comes first (default: $CC_ECHO_PPPD_OPTIONS, else "
                         f"{DEFAULT_PPPD_OPTIONS!r})")
+    parser.add_argument("--ppp-multilink", action="store_true",
+                        default=os.environ.get("CC_ECHO_PPP_MULTILINK") == "1",
+                        help=f"offer PPP Multilink: add {MULTILINK_OPTIONS!r} to pppd's options, "
+                        "so the calls of one peer form one bundle (default: on if "
+                        "$CC_ECHO_PPP_MULTILINK is 1)")
     parser.add_argument("--ppp-modem", metavar="unix:PATH|tcp:HOST:PORT",
                         help="instead of pppd here, call a PPP number on this Hayes modem "
                         "(the retro net gateway's)")
@@ -754,14 +848,18 @@ async def main():
                         help="the number --ppp-modem dials (default 5555, the retro net's PPP)")
     parser.add_argument("-v", "--verbose", action="store_true")
     args = parser.parse_args()
+    if args.ppp_multilink and args.ppp_modem:
+        parser.error("--ppp-multilink needs pppd here: the modem carries one call to one pppd")
     VERBOSE = args.verbose
     host, port = args.listen.rsplit(":", 1)
     server = Server(args.number, args.dump_dir, args.ppp,
-                    [args.pppd] + args.pppd_options.split(), args.ppp_modem, args.ppp_modem_dial)
+                    pppd_command(args.pppd, args.pppd_options, args.ppp_multilink),
+                    args.ppp_modem, args.ppp_modem_dial)
     srv = await asyncio.start_server(server.connection, host, int(port))
     log(f"listening on {host}:{port}"
         + (f", answering {args.number}" if args.number else ", answering every number")
         + (f", PPP on {args.ppp}" if args.ppp else "")
+        + (" (Multilink)" if args.ppp and args.ppp_multilink else "")
         + (f" through the modem {args.ppp_modem}, {args.ppp_modem_dial}" if args.ppp and args.ppp_modem else ""))
     async with srv:
         await srv.serve_forever()
