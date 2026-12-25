@@ -624,6 +624,7 @@ build date (within two days of the package's `qemu-system-sparc64`; QEMU 11.1.3'
 | `0053-sparc64-a-register-as-it-is-with-pci-mapped-little-endian` | 0046 made `rw@`, `rl@`, `rw!` and `rl!` swap bytes on sparc64, so the Rage Pro's FCode got its little-endian registers as the card has them; the Creator3D's FCode then wrote its big-endian FBC registers swapped (QEMU: `drawop 0x8000000 not implemented`, no console). Now as OpenBoot does it: `rb@`-`rl!` load and store as they are, and the PCI node's FCode `map-in` (0046) maps with the TTE's IE bit, so the Rage Pro's FCode puts the same values on the bus as before. See "The Creator3D under OpenBIOS" | not reported |
 | `0054-sparc64-probe-the-upa-graphics-slot-for-a-card-with-fcode` | OpenBIOS didn't look at the UPA graphics slot (port 0x1e, `0x1fc.0000.0000`), so `-vga ffb` had no node and no console. After the PCI scan it now reads byte 0 there, as OpenBoot does, and runs a card's FCode in a new node under the root (`Probing UPA slot at 1e,0`): `/SUNW,ffb@1e,0` with the node OpenBoot builds from the same FCode, the console and the `screen` alias on it. An empty slot is a bus error (trap 0x32), which a new handler skips while the probe reads; the root gets `map-in`/`map-out` for the card's FCode. See "The Creator3D under OpenBIOS" | not reported |
 | `0055-sparc64-boot-past-an-empty-cd-rom-instead-of-trapping` | `-boot d` with no disc stopped at `Trying cdrom:f...` with `Unhandled Exception 0x34`: the REQUEST SENSE after the failed TEST UNIT READY read into `cmd->sense`, at an odd offset of `struct atapi_command`, with 16-bit stores. A buffer at an odd address now goes a word at a time. Then `Trying cdrom...` took 0x30: `ob_ide_open` had opened the deblocker and interposed the disk-label before it failed; it now fails first. The retry in `ob_ide_atapi_packet` sent REQUEST SENSE again rather than the command (both share the channel's command block): it keeps the command, and retries after a UNIT ATTENTION too. With no disc the firmware now tries each boot device and stops at `0 >` | not reported (OpenBIOS code, may send) |
+| `0056-sparc64-give-options-the-size-of-the-console-fb8-install-sets-up` | GRUB (Debian 12's CD) sizes its menu by `/options` `screen-#columns` and `screen-#rows`, which `setup_video()` set from QEMU's width and height over an 8x8 cell (128 x 96 at the default 1024x768); the console `fb8-install` sets up had other numbers (the Creator3D's FCode: 80 x 34; OpenBIOS's VGA: 128 x 76 with its 8x10 cell). On the Creator3D GRUB drew a 126-column box into an 80 x 34 console, the lines wrapped and scrolled, and the menu went off the top: a white screen with the cursor. `fb8-install` now sets both to the `#columns` and `#lines` it installs, as OpenBoot's are the size of its console (80 and 34). See "GRUB's menu on the Creator3D under OpenBIOS" | not reported (OpenBIOS code, may send) |
 
 `0043-sun4v-add-the-sun4v-ldom-architecture` is the firmware of `-M sun4v-ldom` (`wsh/0325`; Tiago
 Costa's sun4v port of OpenBIOS, taken by LEMU in [LEMU `ad9980b6`](https://github.com/tenox7/lemu/commit/ad9980b6a1)). The Dockerfile builds it on its
@@ -10006,14 +10007,14 @@ What runs on it under OpenBIOS (lab, 2026-12-20, `ffb-labbuild` QEMU with the se
 | Solaris 9 (stored disk) | `sol9-openbios-ffb` passed in 90 s: the boot messages and `console login:` on the card, root typed on the Sun keyboard gets `Password:`. `Can't find driver for console framebuffer` as under OpenBoot: SUNWffb isn't on the disk |
 | Solaris 9 with the FFB packages | `sol9-openbios-ffb-x` (`solaris-ffb-x.py`, `X=cde`) passed in 410 and 407 s, as `sol9-obp-ffb-x` under OpenBoot (420 s, with the new FCode): the DVD at `c0t2d0s0` as under OpenBoot, pkgadd 10 s, `ffb` attached, Xsun answering 19 s after its start, xsetroot's `#ff8000`, xlogo 36% black, the xterm's text by OCR, the CDE session up in 159 s (Help Viewer, File Manager, the front panel) |
 | OpenBSD 8.0 CD | `creator0`, `wsdisplay0 at creator0: console (std, sun emulation)` and the installer's `(I)nstall, (U)pgrade, (A)utoinstall or (S)hell?` on the card (screenshot); the case's OCR didn't match within 900 s: OpenBSD draws the text lines black on white over a black screen. Not run under OpenBoot on the card |
-| Debian 12 netinst CD | GRUB's menu on the card shows only part of its text (`Rescue mode`); its `color!` calls to the display fail (`call-method color! failed` on ttya: the FCode has no `color!`); Return boots, and Linux's `ffb` driver takes the console (its messages on the card, `haveged: command socket is listening at fd 3`), then the screen stays black: the installer's first screen didn't come within 900 s. Under OpenBoot on the card (`-vga ffb`, the same CD and scratch scenario) it ends on the same black screen, so it isn't OpenBIOS's |
+| Debian 12 netinst CD | GRUB's menu on the card shows only part of its text (`Rescue mode`); its `color!` calls to the display fail (`call-method color! failed` on ttya: the FCode has no `color!`); Return boots, and Linux's `ffb` driver takes the console (its messages on the card, `haveged: command socket is listening at fd 3`), then the screen stays black: the installer's first screen didn't come within 900 s. Under OpenBoot on the card (`-vga ffb`, the same CD and scratch scenario) it ends on the same black screen, so it isn't OpenBIOS's. Both fixed or explained since (2026-12-25): GRUB's menu by OpenBIOS 0056, the black screen is the installer's `bterm` (`debian-installer/framebuffer=false`, below); lab case `deb12-cd-ffb-sparc64` |
 | OpenBoot 3.31 with the new FCode | `nb111-cd-obp-ffb` passed (54 s), `sol9-obp-ffb-x` passed (420 s); banner, logo and console as before |
 | OpenBSD 8.0 CD under OpenBoot 3.31 (2026-12-24) | `creator0 at mainbus0: Creator3D, model SUNW,501-4788, dac 10, 1152x900`, `wsdisplay0 at creator0: console (std, sun emulation)` and the installer's `(I)nstall, (U)pgrade, (A)utoinstall or (S)hell?` on the card, black on white over the whole screen as under OpenBoot's own console (scratch case, `sparc64-boot-cd.py` with `BIOS=ultra5-obp-3.31.bin`, `VGA=ffb`, `CONSOLE=fb`) |
 | The FCode that puts back the FBC state (2026-12-24, `openbios/ffb/ffb.fth`, below) | the same 8 cases with main's FCode and with the new one, the same QEMU: `nb111-cd-ffb-sparc64`, `sol9-openbios-ffb`, `sol9-openbios-ffb-x`, `nb111-cd-obp-ffb`, `nb111-cd-obp-ffb-max`, `sol9-obp-ffb-x` and OpenBSD 8.0's CD under OpenBIOS and OpenBoot all passed with both; their screendumps are the same pixel for pixel but for the clock (Solaris's log times, CDE's front panel clock) |
 | The OpenBIOS sun4u cases without the card (regression, the same build) | all passed: `nb111-cd-sparc64`, `nb93-cd-sparc64`, `ob80-cd-sparc64`, `deb12-cd-sparc64`, `nb111-cd-vga-sparc64`, `nb111-disk-sparc64`, `sol7`/`sol8`/`sol9`/`sol10`/`debian7`/`freebsd124-openbios`, `sol10-cd-sparc64`, `debian13-sun4u-boot`, and the Rage Pro's `nb111-cd-ati-sparc64` (0053) |
 
 Not done yet: Solaris 10's packages, the e2e matrix case on
-qemu-server, GRUB's text on the card (below). Sun OpenGL: the next section.
+qemu-server. Sun OpenGL: the next section.
 
 **Linux's ffb on the Creator3D** (pve-qemu `wsh/0416`-`0417`, wisp, 2026-12-23). Linux's fbdev
 `ffb` driver (Linux 7.3's in wisp's `kernel-fb`, Debian 12's 6.1 on its installer CD) attaches to
@@ -10044,8 +10045,49 @@ Debian's installer screen below is drawn that way. What wasn't:
   the driver's 8-bit view, which isn't what it expects either.
 - *GRUB* (the CD's menu): the FCode now has `color!` and `color@` (IEEE 1275's colour map methods;
   the entries are only kept, as the console draws in 24-bit colour), so `call-method color!
-  failed` is gone from ttya. GRUB's menu text is still not on the card: a white screen with the
-  cursor at the right of its menu, with the new FCode and the old. Not looked into further.
+  failed` is gone from ttya. The menu text itself came with OpenBIOS 0056 (below).
+
+**GRUB's menu on the Creator3D under OpenBIOS** (OpenBIOS 0056, 2026-12-25). GRUB 2.06 from Debian
+12's CD (`grub-ieee1275`, its `ofconsole` terminal) writes its menu through the firmware's terminal
+emulator with ANSI cursor addressing (`ESC[row;colH`) and takes the size of the screen from
+`/options` `screen-#columns` and `screen-#rows`; only on a `serial` device does it take 80 x 24.
+OpenBIOS's `setup_video()` set those two from QEMU's width and height over the 8x8 font cell: 128 and
+96 at QEMU's default 1024x768. The Creator3D's FCode installs its console at 80 x 34 (1152x900, as
+OpenBoot's), so GRUB drew a box 126 columns wide and 90 lines high into it: the long lines wrapped,
+every wrap on the last line scrolled the console, and by the time GRUB waited for a key its menu had
+scrolled off the top. What was left was a white screen with the cursor. A tee of the console's
+`fb-emit` to ttya showed GRUB's stream (`ESC[2;52HGNU GRUB  version 2.06-12`, `ESC[90;2H+---...`);
+with the console on ttya it is `ESC[2;28H` and `ESC[17;2H`, and that stream replayed into the card's
+console (`key emit` at the prompt) draws the menu right, so the console's escape handling and the
+FCode's drawing were fine. The model wasn't involved.
+
+On OpenBoot the two agree: `screen-#columns` and `screen-#rows` are the size of the console text
+window, 80 and 34 by default, and GRUB's menu is on the card there. 0056 makes OpenBIOS's
+`fb8-install` set them to the `#columns` and `#lines` it installs (decimal strings, as
+`setup_video()`'s). Only the sparc64 build has it (the name), so sparc32's cg3, TCX and cg6 consoles
+keep the old values. On sun4u's `-vga std` the rows change from 96 to 76 (OpenBIOS's VGA console
+divides by its 8x10 cell); GRUB's menu there is still black on black for another reason: OpenBIOS's
+terminal emulator draws with colour indices 0xff on 0 and ignores GRUB's `ESC[3xm`/`ESC[4xm`, and
+GRUB's `color!` sets index 0 to black (not fixed, not the card's). The FFB's FCode draws in fixed
+24-bit black on white, so GRUB's colour settings don't reach the card either: the highlighted entry
+looks like the others, only its `*` marks it.
+
+Lab case `deb12-cd-ffb-sparc64` (`sparc64-boot-cd.py`, `GUEST=debian`, `VGA=ffb`, `CONSOLE=fb`,
+`sun-keyboard=on`): GRUB's menu by OCR (`installer boot menu`), `c` on the Sun keyboard, then
+`set options=debian-installer/framebuffer=false`, `boot_one` and `boot` on GRUB's command line, and the
+installer's "Select a language" on the card. Main's QEMU with:
+
+| OpenBIOS | Result |
+| --- | --- |
+| main's (0001-0055) | fails at the first step: no menu on the card within 300 s, the screen white with the cursor |
+| with 0056 | passed in 62 s: the menu (`GNU GRUB  version 2.06-12`, the box, the four entries, the help text), GRUB's command line, the installer's first screen on fbcon |
+| with 0056, no `DI_ARGS` (Return) | the menu, then a black screen with fbcon's cursor until the 420 s timeout: the installer's `bterm` (above) |
+| OpenBoot 3.31 (`BIOS=ultra5-obp-3.31.bin`, `MEM=1024`) | passed in 97 s. The menu is the same size (80 x 34), white on black in OpenBoot's 12x22 font: OpenBoot's terminal emulator takes GRUB's colours, OpenBIOS's doesn't |
+
+Regression with 0056 (same QEMU, OpenBIOS with 0001-0056): `deb12-cd-sparc64` (serial console),
+`nb111-cd-ffb-sparc64`, `nb111-cd-vga-sparc64` (the VGA's rows now 76) and `sol9-openbios-ffb` passed
+(the last once failed on OCR, `Passuord`, with `Password:` on the screen; passed on the rerun, as with
+main's OpenBIOS). The sparc32 image doesn't take the patch.
 
 ### The Creator3D's 3D pipeline: Sun OpenGL on sun4u (pve-qemu `wsh/0349`-`0350`, 2026-12-20)
 
