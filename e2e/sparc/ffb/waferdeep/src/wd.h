@@ -138,12 +138,23 @@ void player_look_dir(const struct player *p, float dir[3]);
 
 /* ---- save files (big-endian, own format) --------------------------------- */
 
+/* What the summary shows when the spire is lit; kept in the save (version 2). */
+struct game_stats {
+    unsigned long play_ms;          /* real time played */
+    unsigned long ticks;            /* game time played, 65536 a day */
+    unsigned long dug, placed;      /* blocks */
+    int deepest;                    /* lowest block y the feet reached; WORLD_H: none yet */
+    int won;                        /* the spire is lit */
+    unsigned long won_ms, won_ticks;    /* play_ms and ticks when it was lit */
+};
+
 struct game_state {
     struct world *world;
     struct player player;
     unsigned long tod;              /* time of day, 0..65535 */
     unsigned short inv[B_COUNT];    /* inventory counts */
     int selected;                   /* hotbar slot */
+    struct game_stats stats;
 };
 
 void put16(unsigned char *p, unsigned int v);
@@ -159,9 +170,30 @@ int save_decode(struct game_state *g, const unsigned char *buf, size_t n);
 int save_file(const struct game_state *g, const char *path);
 int load_file(struct game_state *g, const char *path);
 
+/* ---- play: the rules for digging, placing and the spire ------------------ */
+
+#define SPIRE_SOCKETS 8
+
+void stats_reset(struct game_stats *s);
+/* Adds real milliseconds and game ticks played, and the feet's height. */
+void stats_tick(struct game_stats *s, unsigned long ms, unsigned long ticks, float feet_y);
+/* Digs the block at (x, y, z) into the inventory. Returns its type, or 0 when
+ * there is nothing to dig (air, or a fixed block). */
+int play_dig(struct game_state *g, int x, int y, int z);
+/* Places block type t from the inventory at (x, y, z). 1 placed, 0 not. */
+int play_place(struct game_state *g, int x, int y, int z, int t, int creative);
+/* Sets a lumen shard into the socket at (x, y, z). Returns PLAY_NOT_SOCKET,
+ * PLAY_NO_SHARD, PLAY_SET, or PLAY_LIT when this shard lit the spire. */
+enum { PLAY_NOT_SOCKET, PLAY_NO_SHARD, PLAY_SET, PLAY_LIT };
+int play_socket(struct game_state *g, int x, int y, int z, int creative);
+/* The ending's summary: up to max lines of at most 31 characters. Returns the count. */
+int play_summary(const struct game_state *g, char lines[][32], int max);
+
 /* ---- sound effects (mono 16-bit) ----------------------------------------- */
 
-enum { SFX_DIG, SFX_PLACE, SFX_STEP, SFX_SOCKET, SFX_COUNT };
+enum { SFX_DIG, SFX_PLACE, SFX_STEP, SFX_SOCKET, SFX_FANFARE, SFX_COUNT };
+
+#define SFX_FANFARE_MS 1800     /* how long the fanfare plays */
 
 void sfx_init(int rate);
 void sfx_play(int id, int variant);

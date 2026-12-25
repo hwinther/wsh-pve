@@ -40,6 +40,7 @@ static struct part_list lists[NCHUNKS][2][6];
 static int chunk_built[NCHUNKS];
 static struct mesh scratch;
 static int view_w = 640, view_h = 480;
+static float last_far = 64.0f;     /* render_world's far plane, for the beam */
 
 int render_init(void)
 {
@@ -333,6 +334,24 @@ void sky_at(unsigned long tod, struct sky *s)
     s->sun_dir[2] = 0.35f;
 }
 
+void sky_lit(struct sky *s, float level)
+{
+    /* k: 0 by full day, 1 at full night */
+    float k = (1.0f - s->ambient) / 0.72f;
+
+    if (level <= 0.0f)
+        return;
+    if (k < 0.0f)
+        k = 0.0f;
+    if (k > 1.0f)
+        k = 1.0f;
+    k *= level;
+    s->ambient += 0.17f * k;
+    s->rgb[0] += 0.07f * k;
+    s->rgb[1] += 0.05f * k;
+    s->rgb[2] += 0.06f * k;
+}
+
 static void draw_sky_disc(const struct sky *sky, float dist)
 {
     float d[3], u[3], v[3], len, r = dist * 0.06f;
@@ -400,6 +419,7 @@ void render_world(const struct world *w, const struct camera *cam, const struct 
     float far_z = (float)vd * CH_X + CH_X;
     int c, under, ccx, ccz, part;
 
+    last_far = far_z;
     glClearColor(sky->rgb[0], sky->rgb[1], sky->rgb[2], 1.0f);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
@@ -494,6 +514,92 @@ void render_world(const struct world *w, const struct camera *cam, const struct 
     if (sel != NULL && sel->hit)
         draw_selection(sel);
     glDisable(GL_FOG);
+}
+
+/* ---- the spire's beam ---------------------------------------------------- */
+
+/* A point of the beam; one past radius r from the eye is pulled in along its
+ * line of sight to r. That keeps its place on the screen (the projection of
+ * a point does not change along the ray from the eye) but brings it inside
+ * the far plane, so the beam shows from anywhere in the world, and the
+ * terrain that is drawn still hides it. */
+static void beam_vertex(const struct camera *cam, float x, float y, float z, float r)
+{
+    float dx = x - cam->x, dy = y - cam->y, dz = z - cam->z;
+    float d = (float)sqrt(dx * dx + dy * dy + dz * dz);
+
+    if (d > r) {
+        dx *= r / d;
+        dy *= r / d;
+        dz *= r / d;
+    }
+    glVertex3f(cam->x + dx, cam->y + dy, cam->z + dz);
+}
+
+/* One layer: a camera-facing band, bright along its axis and clear at its
+ * edges, fading out as it rises. rx, rz: the unit vector across the beam. */
+static void beam_layer(const struct camera *cam, float x, float y, float z, float rx, float rz,
+                       float half, const unsigned char rgb[3], float alpha, float rise, float r)
+{
+    /* heights of the band's rows above the foot, and how much light is left there */
+    static const float rows[5] = {0.0f, 4.0f, 16.0f, 48.0f, 160.0f};
+    static const float fade[5] = {1.0f, 0.9f, 0.65f, 0.3f, 0.0f};
+    int i, side;
+
+    glBegin(GL_QUADS);
+    for (i = 0; i < 4; i++) {
+        float y0 = y + rows[i] * rise, y1 = y + rows[i + 1] * rise;
+        float a0 = alpha * fade[i], a1 = alpha * fade[i + 1];
+
+        for (side = -1; side <= 1; side += 2) {
+            float ex = x + rx * half * (float)side, ez = z + rz * half * (float)side;
+
+            glColor4ub(rgb[0], rgb[1], rgb[2], (GLubyte)(a0 * 255.0f));
+            beam_vertex(cam, x, y0, z, r);
+            glColor4ub(rgb[0], rgb[1], rgb[2], 0);
+            beam_vertex(cam, ex, y0, ez, r);
+            beam_vertex(cam, ex, y1, ez, r);
+            glColor4ub(rgb[0], rgb[1], rgb[2], (GLubyte)(a1 * 255.0f));
+            beam_vertex(cam, x, y1, z, r);
+        }
+    }
+    glEnd();
+}
+
+void render_beam(const struct camera *cam, const struct sky *sky, float x, float y, float z,
+                 float rise, float t)
+{
+    static const unsigned char core[3] = {0xff, 0xf6, 0xd8}, halo[3] = {0xff, 0xd0, 0x70};
+    float dx = x - cam->x, dz = z - cam->z, d = (float)sqrt(dx * dx + dz * dz);
+    float rx = 1.0f, rz = 0.0f, r = last_far * 0.9f, shimmer, wide;
+
+    if (rise <= 0.0f)
+        return;
+    if (rise > 1.0f)
+        rise = 1.0f;
+    if (d > 0.05f) {
+        rx = -dz / d;
+        rz = dx / d;
+    }
+    /* a slow breathing of the light, and a flare while it climbs */
+    shimmer = 0.9f + 0.1f * (float)sin(t * 1.7f) + 0.6f * (1.0f - rise);
+    /* far off it widens a little, so it stays more than a hairline */
+    wide = 1.0f + d * 0.012f;
+    glDisable(GL_LIGHTING);
+    glDisable(GL_FOG);
+    glDisable(GL_CULL_FACE);
+    glDepthMask(GL_FALSE);
+    glEnable(GL_BLEND);
+    /* the halo adds light; the core covers the sky, so it reads by day too */
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE);
+    beam_layer(cam, x, y, z, rx, rz, 1.2f * wide, halo, (sky->night ? 0.5f : 0.4f) * shimmer,
+               rise, r);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    beam_layer(cam, x, y, z, rx, rz, 0.45f * wide, core, 0.9f * shimmer > 1.0f ? 1.0f :
+               0.9f * shimmer, rise, r);
+    glDisable(GL_BLEND);
+    glDepthMask(GL_TRUE);
+    glEnable(GL_CULL_FACE);
 }
 
 /* ---- 2D overlay ---------------------------------------------------------- */

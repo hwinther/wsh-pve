@@ -14,6 +14,6 @@ export PATH
 d=`dirname "$0"`
 s=$d/src
 exec "${CC:-gcc}" -O2 -std=gnu99 -Wall -I/usr/openwin/include -I/usr/openwin/share/include \
-    -o "${1:-waferdeep}" "$s/world.c" "$s/mesh.c" "$s/player.c" "$s/save.c" "$s/sfx.c" "$s/png.c" \
-    "$s/render.c" "$s/game.c" "$s/plat_x11.c" \
+    -o "${1:-waferdeep}" "$s/world.c" "$s/mesh.c" "$s/player.c" "$s/play.c" "$s/save.c" \
+    "$s/sfx.c" "$s/png.c" "$s/render.c" "$s/game.c" "$s/plat_x11.c" \
     -L/usr/openwin/lib -Wl,-R,/usr/openwin/lib -lGL -lX11 -lm

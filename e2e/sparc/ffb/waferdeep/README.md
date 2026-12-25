@@ -7,6 +7,12 @@ the caves under the wafer of rock strata, and set eight of them into the
 spire at the centre of the world. Everything can be played from the
 keyboard.
 
+When the eighth shard is set, a fanfare plays, a beam of light climbs from
+the spire into the sky (seen from anywhere, by day and night), a summary
+shows the time played, the blocks dug and placed and the deepest point
+reached, and the nights grow lighter. Then play goes on; the save keeps the
+win and the statistics.
+
 [DESIGN.md](DESIGN.md) has the design, the numbers and the Solaris and lab
 results.
 

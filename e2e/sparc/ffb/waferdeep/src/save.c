@@ -4,12 +4,15 @@
  *
  *   "WDSV" u16 version u16 sx u16 sy u16 sz u32 seed u32 tod
  *   s32 x y z (1/256 block) s32 yaw pitch (1/10000 rad) u8 fly u8 selected
- *   u16 inv[16] u32 runs, runs x (u8 type, u16 length) in column order
+ *   u16 inv[16]
+ *   version 2 only: u8 won u8 deepest u32 play_ms won_ms ticks won_ticks dug placed
+ *   u32 runs, runs x (u8 type, u16 length) in column order
  *   (z, x, then y upwards), u32 CRC-32 of all preceding bytes
  *
  * The runs hold the difference from the world the seed generates: type 0xff
  * means "as generated", so an untouched world is a few hundred bytes and
  * each edit costs about six. A new generator needs a new version number.
+ * Version 1 files (before the ending) still load: not won, statistics zero.
  *
  * Copyright (c) 2026 Hans Christian Winther-Sorensen
  * SPDX-License-Identifier: GPL-3.0-only
@@ -20,9 +23,12 @@
 
 #include "wd.h"
 
-#define SAVE_VERSION 1
+#define SAVE_VERSION 2
 #define SAME 0xff
-#define HEADER_SIZE (4 + 2 * 4 + 4 * 2 + 4 * 5 + 2 + 2 * B_COUNT + 4)
+#define STATS_AT (4 + 2 * 4 + 4 * 2 + 4 * 5 + 2 + 2 * B_COUNT)   /* 74 */
+#define STATS_SIZE (2 + 4 * 6)
+#define HEADER_V1 (STATS_AT + 4)
+#define HEADER_SIZE (STATS_AT + STATS_SIZE + 4)
 
 void put16(unsigned char *p, unsigned int v)
 {
@@ -148,6 +154,15 @@ size_t save_encode(const struct game_state *g, unsigned char **out)
     p[41] = (unsigned char)g->selected;
     for (i = 0; i < B_COUNT; i++)
         put16(p + 42 + 2 * i, g->inv[i]);
+    p[STATS_AT] = (unsigned char)(g->stats.won != 0);
+    p[STATS_AT + 1] = (unsigned char)(g->stats.deepest < 0 ? 0 : g->stats.deepest > WORLD_H
+                                      ? WORLD_H : g->stats.deepest);
+    put32(p + STATS_AT + 2, g->stats.play_ms);
+    put32(p + STATS_AT + 6, g->stats.won_ms);
+    put32(p + STATS_AT + 10, g->stats.ticks);
+    put32(p + STATS_AT + 14, g->stats.won_ticks);
+    put32(p + STATS_AT + 18, g->stats.dug);
+    put32(p + STATS_AT + 22, g->stats.placed);
     p += HEADER_SIZE;   /* run count filled in below */
 
     for (z = 0; z < WORLD_Z; z++)
@@ -189,15 +204,20 @@ int save_decode(struct game_state *g, const unsigned char *buf, size_t n)
     unsigned char *tmp;
     struct world *ref;
     long pos = 0;
-    int i;
+    int i, version;
+    size_t hs;
 
-    if (n < HEADER_SIZE + 4 || memcmp(buf, "WDSV", 4) != 0 || get16(buf + 4) != SAVE_VERSION ||
-        get16(buf + 6) != WORLD_X || get16(buf + 8) != WORLD_H || get16(buf + 10) != WORLD_Z)
+    if (n < HEADER_V1 + 4 || memcmp(buf, "WDSV", 4) != 0)
+        return -1;
+    version = (int)get16(buf + 4);
+    hs = version == 1 ? HEADER_V1 : HEADER_SIZE;
+    if ((version != 1 && version != SAVE_VERSION) || n < hs + 4 || get16(buf + 6) != WORLD_X ||
+        get16(buf + 8) != WORLD_H || get16(buf + 10) != WORLD_Z)
         return -1;
     if (wd_crc32(0, buf, n - 4) != get32(buf + n - 4))
         return -2;
-    runs = get32(buf + HEADER_SIZE - 4);
-    if ((size_t)HEADER_SIZE + runs * 3 + 4 != n)
+    runs = get32(buf + hs - 4);
+    if (hs + runs * 3 + 4 != n || (version > 1 && buf[STATS_AT + 1] > WORLD_H))
         return -3;
     /* decode into a fresh copy of the generated world, so a bad file
      * leaves the current world alone */
@@ -205,7 +225,7 @@ int save_decode(struct game_state *g, const unsigned char *buf, size_t n)
     if (ref == NULL)
         return -3;
     tmp = ref->blocks;
-    p = buf + HEADER_SIZE;
+    p = buf + hs;
     for (r = 0; r < runs; r++, p += 3) {
         unsigned int len = get16(p + 1);
 
@@ -239,6 +259,17 @@ int save_decode(struct game_state *g, const unsigned char *buf, size_t n)
     g->selected = buf[41];
     for (i = 0; i < B_COUNT; i++)
         g->inv[i] = (unsigned short)get16(buf + 42 + 2 * i);
+    stats_reset(&g->stats);
+    if (version > 1) {
+        g->stats.won = buf[STATS_AT] != 0;
+        g->stats.deepest = buf[STATS_AT + 1];
+        g->stats.play_ms = get32(buf + STATS_AT + 2);
+        g->stats.won_ms = get32(buf + STATS_AT + 6);
+        g->stats.ticks = get32(buf + STATS_AT + 10);
+        g->stats.won_ticks = get32(buf + STATS_AT + 14);
+        g->stats.dug = get32(buf + STATS_AT + 18);
+        g->stats.placed = get32(buf + STATS_AT + 22);
+    }
     /* the spire position follows from the world: the socket ring's centre */
     w->spawn_x = WORLD_X / 2;
     w->spawn_z = WORLD_Z / 2;

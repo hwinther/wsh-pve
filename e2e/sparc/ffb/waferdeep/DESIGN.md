@@ -48,8 +48,10 @@ look comes from colour alone:
 
 `scripts/shots.sh` renders the reference pictures (640x480, llvmpipe):
 `shots/spire-day.png`, `shots/spire-night.png` (five sockets lit),
-`shots/cave.png`, `shots/overview-dusk.png`; the CI workflow keeps them as
-an artifact.
+`shots/cave.png`, `shots/overview-dusk.png`, and the ending:
+`shots/spire-lit-day.png`, `shots/spire-lit-night.png`,
+`shots/overview-lit-night.png` (the beam from the world's corner) and
+`shots/ending-summary.png`; the CI workflow keeps them as an artifact.
 
 ## Blocks
 
@@ -78,10 +80,44 @@ All blocks are opaque cubes: no transparency sorting, no alpha.
 Sandbox with one goal. The world has a spire at its centre: a wafer
 platform with a ring of eight dark sockets. Lumen shards grow only deep in
 caves (below y 14, on walls next to air). Dig them out and set one into each
-socket (use/place on a socket). `SPIRE n/8` is always on screen; at 8/8 the
-spire glows and the game says so. Digging gives the block; placing uses it
+socket (use/place on a socket). `SPIRE n/8` is always on screen. Digging gives the block; placing uses it
 (`-c` creative: endless blocks). Day and night pass every 8 minutes (`-day`),
 and the night is dark enough that glowing blocks are your landmarks.
+
+### The ending
+
+The eighth shard lights the spire:
+
+- **A fanfare** instead of the socket chime: a rising G major arpeggio
+  (G4 B4 D5 G5, one note every 130 ms) that rings on as a chord for 1.8 s.
+  Each note is a triangle with a quarter of its octave on top; integer
+  synthesis like the other effects, in one voice.
+- **A beam of light** climbs from the top of the pillar into the sky over
+  4 s (eased), then stays, with a slow shimmer. It is two camera-facing
+  bands of 8 quads each, drawn after the world with the depth test on and
+  depth writes, fog and lighting off: a gold halo blended additively
+  (`GL_SRC_ALPHA, GL_ONE`) and a pale core blended over the sky
+  (`GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA`), so it reads by day as well as
+  by night. Each vertex further than 90 % of the far plane is pulled in
+  along its line of sight to that distance: its place on the screen stays
+  the same, the terrain that is drawn still hides it, and the beam shows
+  through the fog and from anywhere in the world, even at view distance 1.
+  Far off it widens a little (1.2 % of the distance) to stay more than a
+  hairline.
+- **A summary** comes up 2.5 s after the shard is set: time played (real
+  time, `H:MM:SS`), days passed (game time), blocks dug and placed, the
+  deepest y the player's feet reached, and the shards set. Any key or button
+  closes it (keys in its first 0.8 s are ignored, so the held place key
+  doesn't), and it goes by itself after 12 s. Play goes on.
+- **The world answers**: once lit, nights are lighter (ambient 0.28 ->
+  0.45) and the night sky warmer and less dark, faded in with the beam.
+  Day is unchanged.
+
+The win and the statistics are kept in the save. A game loaded with all
+eight sockets lit shows the beam at once, without the summary; that includes
+version 1 saves, which load as not won with zero statistics. `-lit 8` lights
+the spire for screenshots (`-ending` adds the summary), and `-lit 7` leaves
+the socket in front of the start for last.
 
 ## Controls
 
@@ -112,6 +148,7 @@ Dependencies: libc, libm, GL 1.1, and the platform layer.
 | `src/world.c` | block table, integer noise, generation, edits |
 | `src/mesh.c` | greedy mesher (GL-free) |
 | `src/player.c` | DDA ray picking, player physics and collision |
+| `src/play.c` | the rules: digging, placing, the spire's sockets, the win, statistics |
 | `src/save.c` | save files, CRC-32, big-endian helpers |
 | `src/sfx.c` | procedural sound effects, integer synthesis |
 | `src/png.c` | PNG writer (stored deflate) |
@@ -163,13 +200,17 @@ Dependencies: libc, libm, GL 1.1, and the platform layer.
   the contact, gravity, jump, fly; fixed sub-steps of at most 1/50 s.
 - **Saves**: big-endian fields written byte by byte, never a struct. The
   file stores the seed and only the difference from the generated world
-  as runs (type 0xff = "as generated"): an untouched world is 121 bytes,
+  as runs (type 0xff = "as generated"): an untouched world is 147 bytes,
   each edit about 3-6 more. Positions are fixed point (1/256 block),
-  angles 1/10000 rad. CRC-32 at the end; a bad file leaves the world as
-  it was. A change to the generator needs a new save version.
+  angles 1/10000 rad. Version 2 adds 26 bytes after the inventory: won,
+  deepest y, and as u32 the play time in ms, the game ticks (65536 a day),
+  both again at the win, blocks dug and placed. Version 1 files (121
+  bytes untouched) still load. CRC-32 at the end; a bad file leaves the
+  world as it was. A change to the generator needs a new save version.
 - **Sound**: four voices, mono 16-bit, integer synthesis: dig (low-passed
   noise, pitch by block), place (falling square knock), step (soft
-  scuff), socket chime (rising triangle). 16 kHz, which the CS4231
+  scuff), socket chime (rising triangle), and the fanfare for the eighth
+  shard (above). 16 kHz, which the CS4231
   takes as it is. The loop keeps 1.5 frames of sound queued (0.1-0.5 s),
   so a slow frame on the emulated CPU doesn't run the device dry.
 
@@ -193,6 +234,12 @@ orbits the spire for 120 frames and digs every fifth frame.
 | 4 | 14 800 / 17 200 | 8-16 |
 
 Over the whole world greedy meshing gives 39 800 quads against 102 400 (2.6x).
+
+The beam adds 16 quads (32 triangles, 64 vertices) and one blended band
+across the screen: on llvmpipe the orbit at view distance 1 measured 2.9-3.3
+ms a frame without it and 3.2-3.5 ms with it, within the runs' noise. On
+the Creator3D, where Sun OpenGL transforms on the CPU, 64 vertices are under
+2 % of the 4 150 triangles at view distance 1; not measured in the guest yet.
 
 Mesh build per chunk: mesher alone 0.64 ms on x86-64 and 6.5 ms under
 qemu-user sparc64; with display list compile 1.6-2.4 ms average on x86-64.
@@ -283,24 +330,32 @@ on a vector the older driver doesn't register, or the 1/01 packages on a
 
 ## Tests
 
-- `make check`: `tests/test.c`, 57 checks: byte order helpers and CRC,
+- `make check`: `tests/test.c`, 98 checks: byte order helpers and CRC,
   noise range, generation determinism and golden hash, lumen/socket counts,
   mesher face counts (single block, cube, two types, sky-light split, chunk
   border, dirty flags, winding), golden world quad count, ray picking
   (straight, diagonal, negative, out of reach), landing and collision, save
   round trip in memory and through a file, golden save bytes, corrupt and
-  wrong-version files, sound effects audible and silent after.
+  wrong-version files, the statistics and the win through a save, a
+  version 1 file written by the game before the ending, the dig and place
+  counters, the sockets and the win, the summary's text, sound effects
+  audible and silent after, and the fanfare (golden samples, loud but not
+  clipped, notes entering in turn, the same every time).
 - `make check-sparc64`: the same tests built with Debian's
   `sparc64-linux-gnu-gcc` (static) and run with `qemu-sparc64`: big-endian,
   strict alignment. Golden values match. Also passes as an ILP32 x86 build
   (`gcc -m32`), with `-O0`, and under ASan + UBSan.
-- `scripts/shots.sh`: four fixed-camera screenshots, each rendered twice and
-  compared byte for byte; pixel comparisons for the culling options; the
+- `scripts/shots.sh`: eight fixed-camera screenshots (four of them the
+  ending), each rendered twice and compared byte for byte; pixel comparisons for the culling options; the
   sound effects as `shots/sfx.wav`; benchmarks.
 - `scripts/xinput-test.sh`: the X11 build under Xvfb driven by xdotool
   (walk, look, dig, place, grab the mouse and turn, save, quit); the
   `WD_DIG`, `WD_PLACE` and `WD_MSG SAVED` lines and the save's size are
-  checked.
+  checked. A second run plays the ending: `-c -lit 7`, look down at the
+  last socket, set the shard (`WD_WIN`, `WD_ENDING shown`, the summary's
+  `WD_SUMMARY` lines), close the summary with a key (`WD_ENDING
+  dismissed`), place and dig a block, save and load (`WD_LOAD won=1`, and
+  the file's version and won bytes).
 - The `Wafer Deep` workflow runs all of the above on each pull request
   that touches the game, and `tests/test_waferdeep.py` (in `e2e/sparc`)
   checks the lab case's picture and stats parsing offline.
