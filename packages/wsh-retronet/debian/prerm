@@ -1,11 +1,11 @@
 #!/bin/sh
-# remove: stop the VMs' relays (wsh-retronet-modem@<vmid>), the containers' lines
+# remove: stop the VMs' relays (wsh-retronet-modem@<vmid>, wsh-retronet-answer@<vmid>.<port>), the containers' lines
 # (wsh-retronet-ctline@<ctid>) and the bridges' Docker rules (wsh-retronet-docker-bridge@<bridge>,
 # which takes its rule out), whose units go with the package
 set -e
 
 if [ "$1" = "remove" ] && [ -d /run/systemd/system ]; then
-	systemctl stop 'wsh-retronet-modem@*.service' 'wsh-retronet-ctline@*.service' \
+	systemctl stop 'wsh-retronet-modem@*.service' 'wsh-retronet-answer@*.service' 'wsh-retronet-ctline@*.service' \
 		'wsh-retronet-docker-bridge@*.service' > /dev/null 2>&1 || true
 fi
 

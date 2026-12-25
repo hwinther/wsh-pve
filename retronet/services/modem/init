@@ -12,7 +12,7 @@ int2ip() { echo "$(( $1 >> 24 & 255 )).$(( $1 >> 16 & 255 )).$(( $1 >> 8 & 255 )
 
 if [ "$MODEM" != yes ]; then
   : > "$RETRONET_RUN/off/modem"
-  rm -f /run/wsh-retro/modem/modem.sock /etc/ppp/peers/retronet-*
+  rm -f /run/wsh-retro/modem/modem.sock /run/wsh-retro/modem/line-*.sock /etc/ppp/peers/retronet-*
   exit 0
 fi
 
@@ -100,6 +100,10 @@ done
   for e in $MODEM_TELNET; do
     printf '<%s> type=Telnet insuffix=%s\n' "${e%%=*}" "${e#*=}"
   done
+  # answering lines (modem_lines): the first idle modem on line-<number>.sock rings (atduck --line)
+  for num in $MODEM_LINES; do
+    printf '<%s> type=Line line=%s\n' "$num" "$num"
+  done
 } > "$dir/DialPlan.pm"
 perl -c "$dir/DialPlan.pm" >/dev/null 2>&1 || die "atduck's dial plan does not compile"
-log "numbers: ${MODEM_NUMBER:+$MODEM_NUMBER (PPP, any login) }${MODEM_PAP_NUMBER:+$MODEM_PAP_NUMBER (PPP, PAP) }${MODEM_MSCHAP_NUMBER:+$MODEM_MSCHAP_NUMBER (PPP, MS-CHAPv2) }${MODEM_MPPE_NUMBER:+$MODEM_MPPE_NUMBER (PPP, MS-CHAPv2 and MPPE) }$MODEM_TELNET; $((last - first + 1)) dial-up addresses from ${MODEM_POOL%,*}"
+log "numbers: ${MODEM_NUMBER:+$MODEM_NUMBER (PPP, any login) }${MODEM_PAP_NUMBER:+$MODEM_PAP_NUMBER (PPP, PAP) }${MODEM_MSCHAP_NUMBER:+$MODEM_MSCHAP_NUMBER (PPP, MS-CHAPv2) }${MODEM_MPPE_NUMBER:+$MODEM_MPPE_NUMBER (PPP, MS-CHAPv2 and MPPE) }$MODEM_TELNET${MODEM_LINES:+ answering lines $MODEM_LINES}; $((last - first + 1)) dial-up addresses from ${MODEM_POOL%,*}"

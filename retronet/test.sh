@@ -3,7 +3,8 @@
 # the gateway between a retro network, a LAN and a fake internet, and checks it from the retro client
 # (DHCP, DNS, the 1999 web transparently and through the proxy, instant messaging, isolation), from
 # a dial-up client (the modem over TCP and over its UNIX socket, PPP, the same web and isolation),
-# from a QEMU guest dialling on its serial port through the node relay, and from the LAN. The 1999
+# from a QEMU guest dialling on its serial port through the node relay, from a caller of a stand-in
+# ISP behind one of the modem's answering lines (stage 5), and from the LAN. The 1999
 # web comes from the gateway's archive cache replaying a synthetic dataset (offline); then the
 # gateway is recreated online, with the modem off, to check the cache's miss path, its store, the
 # warm-up command and export/import against a small upstream stub. Everything is removed at the end.
@@ -65,7 +66,7 @@ fi
 
 dc down -v --remove-orphans >/dev/null 2>&1 # leftovers of a KEEP=1 run
 echo "# start the gateway (archive cache offline), the fake internet and the LAN canary"
-if ! dc up -d --wait --wait-timeout 180 gateway fakenet canary retrohost; then
+if ! dc up -d --wait --wait-timeout 180 gateway fakenet canary retrohost isp; then
   nok "the gateway became healthy"; exit 1
 fi
 ok "the gateway is healthy"
@@ -129,6 +130,14 @@ expect "pppd published the dial-up addresses on the retro segment (proxy ARP on 
 grep -i "proxy arp" <<<"$logs" | sort | uniq -c | sed 's/^/#   /'
 expect "atduck logged no Perl warnings" bash -c '! grep -q "Use of uninitialized" <<<"$1"' _ "$logs"
 
+echo "# stage 5: a caller dials the stand-in ISP on the answering line 5570"
+expect "the gateway listens for the ISP's lines (line-5570.sock)" dc exec -T gateway test -S /run/wsh-retro/modem/line-5570.sock
+expect "the dial plan has the answering line" dc exec -T gateway grep -q '^<5570> type=Line line=5570$' /run/retronet/modem/DialPlan.pm
+dc run --rm -T ispcaller
+rc=$?
+[ $rc -eq 0 ] && ok "the ISP caller's checks passed" || nok "the ISP caller's checks failed (exit $rc)"
+expect "atduck is still up after the ISP calls" quiet dc exec -T gateway pgrep -f /opt/atduck/atduck
+
 echo "# hang-up: a terminal call ends with the line"
 # atduck's telnet connections to the whitelisted BBS (192.88.99.10:2323), seen from the gateway
 bbs_calls() { dc exec -T gateway ss -Htn state established dst 192.88.99.10:2323 | grep -c . ; }
@@ -160,6 +169,12 @@ dc run --rm -T dialvm
 rc=$?
 [ $rc -eq 0 ] && ok "a QEMU guest dialled on its serial port through the node relay into the modem's UNIX socket and fetched the page, on 5555, 5557 (PAP), 5559 (MS-CHAPv2) and 5560 (MPPE)" \
   || nok "the QEMU guest's dial-up failed (exit $rc)"
+# the same guest calls the stand-in ISP after its first call: the ISP's own login and pool, the
+# archived web through the ISP (stage 5)
+dc run --rm -T -e MORE=5570/alice/alice-isp -e POOL=192.168.99.200,192.168.99.201,192.168.99.71,192.168.99.72 dialvm
+rc=$?
+[ $rc -eq 0 ] && ok "the QEMU guest dialled the ISP (5570) with the ISP's login, got the ISP's address and the page through it" \
+  || nok "the QEMU guest's call to the ISP failed (exit $rc)"
 # The guest's hang-up of a terminal call through QEMU itself needs a QEMU with modemctl (pve-qemu's),
 # which Debian's is not: MODEMCTL_QEMU_DIR= a directory with a pve-qemu qemu-system-x86_64 built for
 # Debian 13, its pc-bios/ and the libraries it needs beyond Debian's QEMU (libproxmox_backup_qemu)
@@ -170,6 +185,13 @@ if [ -n "${MODEMCTL_QEMU_DIR:-}" ]; then
   rc=$?
   [ $rc -eq 0 ] && ok "a QEMU guest with modemctl: PPP, then a BBS call it hangs up by closing its port (DTR drops), then OK on the next open" \
     || nok "the QEMU guest's terminal call with modemctl failed (exit $rc)"
+  # the modem's carrier (modemctl-carrier): pppd waits for DCD, and a BBS that hangs up by itself
+  # ends the call with NO CARRIER and DCD off in the guest
+  dc run --rm -T -v "$MODEMCTL_QEMU_DIR:/q:ro" -e MODEMCTL=1 -e CARRIER=1 -e QEMU=/q/qemu-system-x86_64 \
+    -e LD_LIBRARY_PATH=/q -e BBS=5553 -e BANNER=RETRONET -e FAR=5554 -e FARBANNER=BYEBBS -e MORE= dialvm
+  rc=$?
+  [ $rc -eq 0 ] && ok "a QEMU guest with modemctl-carrier: PPP waits for DCD; the far end's hang-up gives NO CARRIER and DCD off" \
+    || nok "the QEMU guest's carrier checks failed (exit $rc)"
 else
   echo "# skip: the guest's hang-up through QEMU's modemctl (set MODEMCTL_QEMU_DIR)"
 fi

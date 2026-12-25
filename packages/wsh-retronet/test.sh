@@ -7,7 +7,8 @@
 #
 # Checks: apt installs it with its dependencies; systemd-analyze verifies the relay unit; the relay's
 # own command line (the unit's ExecStart, as systemd expands it) carries bytes both ways between a
-# fake QEMU serial socket and a fake modem; the wsh-retronet command, against stand-ins for pct, qm,
+# fake QEMU serial socket and a fake modem, and with QEMU's modemctl-carrier gives the guest the
+# modem's DCD and RI (and doubles 0xff); the wsh-retronet command, against stand-ins for pct, qm,
 # systemctl, modprobe, systemd-tmpfiles and ip that record their arguments, creates the container
 # as documented (VLAN tags, a Linux or an OVS retro bridge), writes the settings on the state mount point with the container root's owner,
 # shares the modem, refuses a second gateway and a VM whose console is the port, and makes and
@@ -51,6 +52,13 @@ printf 'SOCKET=/tmp/x.sock\nOWNER=100000\nGROUP=100000\nMODEM=UNIX-CONNECT:/tmp/
 systemd-analyze verify --man=no wsh-retronet-ctline@901.service
 ok "systemd-analyze verifies wsh-retronet-ctline@901.service"
 rm -f /etc/wsh-retro/ctline-901.env
+printf 'NUMBER=5570\n' > /etc/wsh-retro/answer-120.serial0.env
+systemd-analyze verify --man=no wsh-retronet-answer@120.serial0.service
+ok "systemd-analyze verifies wsh-retronet-answer@120.serial0.service"
+acmd=$(sed -n 's/^ExecStart=//p' /usr/lib/systemd/system/wsh-retronet-answer@.service | sed 's/%i/120.serial0/g; s/\${NUMBER}/5570/')
+check "the answering line's relay: the VM's port to line-5570.sock ($acmd)" \
+	test "$acmd" = "/usr/lib/wsh-retronet/modem-relay /var/run/qemu-server/120.serial0 UNIX-CONNECT:/run/wsh-retro/modem/line-5570.sock"
+rm -f /etc/wsh-retro/answer-120.serial0.env
 systemd-analyze verify --man=no wsh-retronet-docker-bridge@vmbr99.service 2>&1 | grep -v 'docker.service' >&2 || true
 ok "systemd-analyze verifies wsh-retronet-docker-bridge@vmbr99.service (docker.service is not installed here)"
 
@@ -107,6 +115,67 @@ kill "$relay" 2> /dev/null || true
 kill "$modem" 2> /dev/null || true
 check "hang-up: the modem got the call and then its end ($(tr '\r' ' ' < /tmp/modem-got | tr '\n' ' '))" \
 	sh -c 'grep -q ATDT5552 /tmp/modem-got && grep -q closed /tmp/modem-got'
+
+step "The relay with the modem's carrier (QEMU's modemctl-carrier)"
+check "modem-carrier is installed, executable" test -x /usr/lib/wsh-retronet/modem-carrier
+# QEMU's pid file beside the socket and its command line, under a stand-in /proc (PROC)
+echo 4242 > /var/run/qemu-server/900.pid
+mkdir -p /tmp/proc/4242
+qemu_cmdline() { printf '%s\0' /usr/bin/kvm -id 900 -chardev "socket,id=serial0,path=/var/run/qemu-server/900.serial0,server=on,wait=off$1" > /tmp/proc/4242/cmdline; }
+# one call: the modem rings, answers the dial with CONNECT, sends data with a 0xff, and the far end
+# hangs up (NO CARRIER); QEMU's side dials and keeps what comes back
+cat > /tmp/modem3.sh <<'EOF'
+#!/bin/sh
+printf '\r\nRING\r\n'
+sleep 2.5
+read -r l
+printf '%s\r\r\nCONNECT 115200\r\n' "$(echo "$l" | tr -d '\r')"
+printf 'x\377y'
+sleep 0.3
+printf '\r\nNO CARRIER\r\n'
+sleep 1
+EOF
+chmod +x /tmp/modem3.sh
+carrier_call() {
+	rm -f /run/wsh-retro/modem/modem.sock /var/run/qemu-server/900.serial0
+	socat UNIX-LISTEN:/run/wsh-retro/modem/modem.sock EXEC:/tmp/modem3.sh &
+	modem=$!
+	(printf 'ATDT5552\r\n'; sleep 5) | socat - UNIX-LISTEN:/var/run/qemu-server/900.serial0 > "$1" &
+	qemu=$!
+	sleep 0.5
+	# shellcheck disable=SC2086 # the unit's word splitting
+	PROC=/tmp/proc timeout 6 $cmd > /tmp/relay3.log || true
+	wait "$qemu" || true
+	kill "$modem" 2> /dev/null || true
+}
+qemu_cmdline ,modemctl=on,modemctl-wait=on,modemctl-carrier=on
+carrier_call /tmp/serial3.out
+printf '\r\nRING\r\377\002\n\377\000ATDT5552\r\r\nCONNECT 115200\r\377\001\nx\377\377y\r\nNO CARRIER\r\377\000\n' > /tmp/serial3.want
+cmp -s /tmp/serial3.out /tmp/serial3.want || od -An -c /tmp/serial3.out
+check "carrier: RI for the ring, DCD on at CONNECT and off at NO CARRIER, 0xff doubled" \
+	cmp -s /tmp/serial3.out /tmp/serial3.want
+check "... the relay says so in its log" grep -q "with the modem's carrier" /tmp/relay3.log
+qemu_cmdline ,modemctl=on,modemctl-wait=on
+carrier_call /tmp/serial4.out
+printf '\r\nRING\r\nATDT5552\r\r\nCONNECT 115200\r\nx\377y\r\nNO CARRIER\r\n' > /tmp/serial4.want
+check "a QEMU without modemctl-carrier gets the modem's bytes unchanged" cmp -s /tmp/serial4.out /tmp/serial4.want
+# the guest hangs up in online command mode (+++ then ATH): OK ends the carrier
+qemu_cmdline ,modemctl=on,modemctl-wait=on,modemctl-carrier=on
+rm -f /run/wsh-retro/modem/modem.sock /var/run/qemu-server/900.serial0
+printf '#!/bin/sh\nread -r l\nprintf "CONNECT\\r\\n"\nread -r l\nprintf "OK\\r\\n"\nsleep 1\n' > /tmp/modem4.sh
+chmod +x /tmp/modem4.sh
+socat UNIX-LISTEN:/run/wsh-retro/modem/modem.sock EXEC:/tmp/modem4.sh &
+modem=$!
+(printf 'ATDT5555\r\n'; sleep 0.5; printf 'ATH\r\n'; sleep 2) | socat - UNIX-LISTEN:/var/run/qemu-server/900.serial0 > /tmp/serial5.out &
+qemu=$!
+sleep 0.5
+# shellcheck disable=SC2086 # the unit's word splitting
+PROC=/tmp/proc timeout 4 $cmd > /dev/null || true
+wait "$qemu" || true
+kill "$modem" 2> /dev/null || true
+printf 'CONNECT\r\377\001\nOK\r\377\000\n' > /tmp/serial5.want
+check "carrier: the guest's ATH in online command mode ends it at OK" cmp -s /tmp/serial5.out /tmp/serial5.want
+rm -f /var/run/qemu-server/900.pid
 
 step "A container's line: the unit's command line"
 cunit=/usr/lib/systemd/system/wsh-retronet-ctline@.service
@@ -187,11 +256,27 @@ case "$c \$1" in
 	103) printf 'name: sol\nserial0: socket\nvga: serial0\n' ;;
 	104) printf 'name: tty\nserial0: /dev/ttyS0\n' ;;
 	105) printf 'name: dos2\nserial0: socket\n' ;;
+	120) printf 'name: isp\nserial0: socket\nvga: std\n' ;;
 	*) exit 2 ;;
 	esac ;;
 "ip link") [ "\$4" = vmbr99 ] || [ "\$4" = vmbr98 ] || [ "\$4" = vmbr0 ] || [ "\$4" = vmbr96 ] || exit 1 ;;
 "ip -o") [ "\$6" = vmbr0 ] && echo "2: vmbr0 inet 192.0.2.5/24 scope global vmbr0" ;;
-"systemctl list-unit-files") ls /etc/wsh-retro-test-enabled 2> /dev/null | grep "^\$(echo "\$3" | sed 's/[*].*//')" | sed 's/\$/ enabled enabled/' ;;
+"systemctl list-unit-files")
+	# as systemd 257 does: the glob is matched against unit files, which are the templates (an
+	# enabled instance is a link, not listed), and no match is exit status 1
+	found=1
+	for u in wsh-retronet-modem@.service wsh-retronet-ctline@.service wsh-retronet-answer@.service \
+		wsh-retronet-docker-bridge@.service; do
+		case "\$u" in \$3) found=0; echo "\$u disabled enabled" ;; esac
+	done
+	exit \$found ;;
+"systemctl list-units")
+	# the loaded units that match the glob (the last argument): here the enabled ones, which the
+	# command also started
+	for g; do :; done
+	for u in \$(ls /etc/wsh-retro-test-enabled 2> /dev/null); do
+		case "\$u" in \$g) echo "\$u loaded active running stand-in" ;; esac
+	done ;;
 "systemctl is-active") [ "\$2" = --quiet ] && [ -e /tmp/docker-active ] && [ "\$3" = docker.service ] && exit 0; [ "\$2" = --quiet ] && exit 3; echo inactive ;;
 "systemctl is-enabled") [ -e /tmp/docker-active ] && [ "\$3" = docker.service ] && exit 0; [ -e "/etc/wsh-retro-test-enabled/\$3" ] && exit 0; exit 1 ;;
 "systemctl enable") mkdir -p /etc/wsh-retro-test-enabled; touch "/etc/wsh-retro-test-enabled/\$2" ;;
@@ -286,6 +371,18 @@ check "... and an existing 'serial0: socket' gets modemctl=1" grep -qx 'qm set 1
 : > "$log"
 WSH_RETRONET_QS_SERIAL=/tmp/Serial.pm run line 102 --no-modemctl
 check "line --no-modemctl: plain socket" grep -qx 'qm set 102 --serial0 socket' "$log"
+# the wsh-pve qemu-server that also knows carrier=1
+printf 'modemctl => {\ncarrier => {\n' > /tmp/Serial.pm
+: > "$log"
+WSH_RETRONET_QS_SERIAL=/tmp/Serial.pm run line 102
+check "line with carrier=1 in qemu-server: serial0 socket,modemctl=1,carrier=1" grep -qx 'qm set 102 --serial0 socket,modemctl=1,carrier=1' "$log"
+: > "$log"
+WSH_RETRONET_QS_SERIAL=/tmp/Serial.pm run line 102 --no-carrier
+check "line --no-carrier: socket,modemctl=1" grep -qx 'qm set 102 --serial0 socket,modemctl=1' "$log"
+: > "$log"
+WSH_RETRONET_QS_SERIAL=/tmp/Serial.pm run line 102 --no-modemctl
+check "line --no-modemctl: no carrier either" grep -qx 'qm set 102 --serial0 socket' "$log"
+echo "modemctl => {" > /tmp/Serial.pm
 run status > /tmp/status
 sed 's/^/#   /' /tmp/status
 check "status lists the gateway" grep -q 'CT 900' /tmp/status
@@ -293,6 +390,35 @@ check "status lists line 103 with its target" grep -q 'VM 103: inactive, serial1
 : > "$log"
 run unline 103
 check "unline disables the relay and removes its settings" sh -c "grep -qx 'systemctl disable --now wsh-retronet-modem@103.service' $log && test ! -e /etc/wsh-retro/modem-103.env"
+
+# a dial-in machine (an ISP guest): its ports as answering lines
+: > "$log"
+WSH_RETRONET_QS_SERIAL=/tmp/Serial.pm run answer 120 5570 --serial serial0,serial1 > /tmp/out
+sed 's/^/#   /' /tmp/out
+check "answer: serial0 (socket) gets modemctl=1" grep -qx 'qm set 120 --serial0 socket,modemctl=1' "$log"
+check "answer: serial1 (none) becomes socket,modemctl=1" grep -qx 'qm set 120 --serial1 socket,modemctl=1' "$log"
+check "answer: one relay per port, enabled and started" sh -c "grep -qx 'systemctl enable wsh-retronet-answer@120.serial0.service' $log && grep -qx 'systemctl restart wsh-retronet-answer@120.serial1.service' $log"
+check "answer: the settings name the number" sh -c "grep -qx NUMBER=5570 /etc/wsh-retro/answer-120.serial0.env && grep -qx NUMBER=5570 /etc/wsh-retro/answer-120.serial1.env"
+check "answer: says that the gateway needs modem_lines" grep -q 'modem_lines = 5570' /tmp/out
+check "answer refuses the VM's console port" sh -c "! PATH=$stubs:\$PATH /usr/sbin/wsh-retronet answer 103 5570 2>/dev/null"
+check "answer refuses a port that is the VM's dial-out line" sh -c "! PATH=$stubs:\$PATH /usr/sbin/wsh-retronet answer 105 5570 2>/dev/null"
+check "answer refuses a number that is not digits" sh -c "! PATH=$stubs:\$PATH /usr/sbin/wsh-retronet answer 120 55-70 2>/dev/null"
+check "answer refuses serial4" sh -c "! PATH=$stubs:\$PATH /usr/sbin/wsh-retronet answer 120 5570 --serial serial4 2>/dev/null"
+check "answer refuses a container" sh -c "! PATH=$stubs:\$PATH /usr/sbin/wsh-retronet answer 900 5570 2>/dev/null"
+run status > /tmp/status
+check "status lists the answering lines" sh -c "grep -q 'VM 120 serial0: inactive, answers 5570' /tmp/status && grep -q 'VM 120 serial1: inactive, answers 5570' /tmp/status"
+: > "$log"
+run unanswer 120 > /dev/null
+check "unanswer disables both relays and removes their settings" sh -c "grep -qx 'systemctl disable --now wsh-retronet-answer@120.serial0.service' $log && grep -qx 'systemctl disable --now wsh-retronet-answer@120.serial1.service' $log && ! ls /etc/wsh-retro/answer-120.* 2>/dev/null"
+printf 'modemctl => {\ncarrier => {\n' > /tmp/Serial.pm
+: > "$log"
+WSH_RETRONET_QS_SERIAL=/tmp/Serial.pm run answer 120 5570 > /dev/null
+check "answer with a qemu-server that knows carrier: socket,modemctl=1,carrier=1" grep -qx 'qm set 120 --serial0 socket,modemctl=1,carrier=1' "$log"
+: > "$log"
+WSH_RETRONET_QS_SERIAL=/tmp/Serial.pm run answer 120 5570 --no-carrier > /dev/null
+check "answer --no-carrier keeps socket,modemctl=1" grep -qx 'qm set 120 --serial0 socket,modemctl=1' "$log"
+run unanswer 120 > /dev/null
+echo "modemctl => {" > /tmp/Serial.pm
 
 # a dial-up login with a fixed address, made in the gateway (CT 900, running)
 touch /tmp/ct900.running

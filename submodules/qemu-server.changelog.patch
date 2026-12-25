@@ -1,8 +1,15 @@
 diff --git a/debian/changelog b/debian/changelog
-index 573abf11..34642eba 100644
+index 573abf11..95056d4d 100644
 --- a/debian/changelog
 +++ b/debian/changelog
-@@ -1,10 +1,96 @@
+@@ -1,10 +1,103 @@
++qemu-server (9.2.26+wsh14) trixie; urgency=medium
++
++  * feat(retronet): the far end's NO CARRIER reaches the guest's DCD
++    (#853)
++
++ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Fri, 25 Dec 2026 16:10:11 +0000
++
 +qemu-server (9.2.26+wsh13) trixie; urgency=medium
 +
 +  * Refresh patches: qemu-server,pve-qemu

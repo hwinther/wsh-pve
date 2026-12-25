@@ -2,7 +2,8 @@
 # per VM, made by `wsh-retronet line VMID` (or: systemctl enable --now wsh-retronet-modem@102).
 #
 # The VM needs "serial0: socket" (QEMU listens on /var/run/qemu-server/<vmid>.serial0), with the
-# wsh-pve qemu-server and QEMU "serial0: socket,modemctl=1", so that the guest's DTR hangs up. The
+# wsh-pve qemu-server and QEMU "serial0: socket,modemctl=1", so that the guest's DTR hangs up, and
+# "socket,modemctl=1,carrier=1", so that the modem's carrier (DCD) reaches the guest. The
 # relay (/usr/lib/wsh-retronet/modem-relay) connects that socket to the gateway's modem when the
 # guest speaks: by default the UNIX socket of a gateway on this node,
 # whose /run/wsh-retro/modem directory is bind-mounted into the container (wsh-retronet modem CTID);
@@ -24,6 +25,8 @@ Environment=SERIAL=serial0 MODEM=UNIX-CONNECT:/run/wsh-retro/modem/modem.sock
 EnvironmentFile=-/etc/wsh-retro/modem-%i.env
 ExecStart=/usr/lib/wsh-retronet/modem-relay /var/run/qemu-server/%i.${SERIAL} ${MODEM}
 Restart=always
+# socat and the relay's shell end with 143 on the SIGTERM of a stop: a stop, not a failure
+SuccessExitStatus=143
 RestartSec=5
 # Hardened: root only to open the two sockets (QEMU's belongs to root, the modem's to the gateway
 # container's users), with no other privilege. `systemd-analyze security wsh-retronet-modem@<vmid>`
@@ -42,7 +45,9 @@ ProtectKernelLogs=yes
 ProtectControlGroups=yes
 ProtectClock=yes
 ProtectHostname=yes
-ProtectProc=invisible
+# not "invisible": the relay reads the VM's QEMU command line (/proc/<pid>/cmdline) to learn whether
+# it has modemctl-carrier
+ProtectProc=default
 ProcSubset=pid
 RestrictNamespaces=yes
 RestrictRealtime=yes
