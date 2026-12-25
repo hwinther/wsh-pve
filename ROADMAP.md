@@ -1293,15 +1293,27 @@ merged; what is left of them is item 2 under "Next".
   - publishing: run `browser-sparc.yml` with `publish` once, so the `browser-sparc` release exists
     and the next Pages deploy carries the files;
   - the rest of phase 2 (the canvas, keyboard and mouse on the SS-5, sun4u and the PC are in the table):
-    a display and keyboard for Arm virt (ramfb or virtio-gpu and virtio-keyboard in its device set)
-    and Doom on the SS-5 (fbDOOM for sparc32 with the uClibc-ng toolchain of the `wisp-fb` release).
+    a display and keyboard for Arm virt, and Doom on the SS-5 (fbDOOM for sparc32 with the uClibc-ng toolchain of the `wisp-fb` release).
     Doom at a useful speed needs the WebAssembly code generator (below): it runs at a frame a second on
     the PC and less on sun4u under the interpreter, 6-7 with the generator;
+  - Arm virt's display, keyboard and mouse (medium): `bochs-display` on virt's PCIe bus (a linear
+    framebuffer with no legacy VGA ports, made for machines that are not x86; Linux's `bochs` DRM
+    driver with fbdev emulation gives `/dev/fb0` without firmware, so no ramfb or EDK2) plus
+    `virtio-keyboard-pci` and `virtio-mouse-pci`. wisp already has the guest side: the fb-tier
+    aarch64 kernel has `DRM_BOCHS`, `DRM_FBDEV_EMULATION` and `VIRTIO_INPUT`
+    (`e2e/wisp/config/tier-fb/aarch64.config`), `e2e/wisp/framebuffer.py` runs virt with
+    `bochs-display`, and wshdemo there gives 73.8/37.2/56.4 fps natively (e2e/wisp README). Left:
+    those devices (and virtio-pci) in the web build's aarch64 device set (`web/scripts/build-qemu.sh`
+    builds with `--without-default-devices` and Arm's `minimal.mak`), `fb`, `wshdemo` and `doom`
+    modes for Arm virt in `machines.json` with their snapshots, `browser-check.mjs`, and the guide's
+    machine and speed tables;
   - phase 3, WebAudio: an Emscripten audio backend (QEMU's audio driver API into an AudioWorklet
-    through a ring buffer in shared memory), the CS4231 on the SS-5, a PC sound card and Arm's
-    virtio-sound or an emulated HDA, and wisp's tier-sound kernels. Estimate 3-5 days, the clock
-    coupling (the device runs on the virtual clock, the worklet on the sound card's) being the hard
-    part;
+    through a ring buffer in shared memory) and the machines' own sound devices, those wisp's
+    tier-sound kernels already drive under native QEMU (e2e/wisp README, sound): the CS4231 on the
+    SS-5, AC97 (`SND_INTEL8X0`) on the PC, on sun4u and on Arm virt's PCIe bus. Then sound in the
+    display modes: wshdemo's music (its modes run with `-nosound` today) and Doom's effects.
+    Estimate 3-5 days, the clock coupling (the device runs on the virtual clock, the worklet on the
+    sound card's) being the hard part;
   - a smaller PC module (36 MB of WebAssembly with every x86 board and device; a device file with
     the `pc` machine's devices only, as Arm's `minimal`);
   - speed: the interpreter in WebAssembly is about 5x slower than native TCI (Memory64, Asyncify);
