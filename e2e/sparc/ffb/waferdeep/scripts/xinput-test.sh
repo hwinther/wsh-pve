@@ -10,13 +10,23 @@ Xvfb :9 -screen 0 1024x768x24 >/dev/null 2>&1 &
 xvfb=$!
 sleep 2
 export DISPLAY=:9
+# Waits until the game's loop runs (its first message), then focuses its window.
+# A fixed sleep was not enough on a slow runner: keys sent earlier were lost.
+ready() {
+    i=0
+    while ! grep -q "^WD_MSG FIND LUMEN" "$1" 2>/dev/null && [ $i -lt 200 ]; do
+        sleep 0.1
+        i=$((i + 1))
+    done
+    sleep 0.5
+    win=$(xdotool search --onlyvisible --name "Wafer Deep" | head -1)
+    xdotool windowfocus --sync "$win" || true
+}
 rm -f xtest.wds
 # each game gets at most a minute, so a lost key fails the test instead of hanging it
 timeout 60 ./waferdeep -q -s -o xtest.wds -r 30 > xtest.log 2>&1 &
 game=$!
-sleep 3
-win=$(xdotool search --name "Wafer Deep" | head -1)
-xdotool windowfocus --sync "$win" || true
+ready xtest.log
 xdotool keydown s; sleep 0.4; xdotool keyup s          # step back from the socket ring
 xdotool keydown Down; sleep 0.5; xdotool keyup Down    # look down at the ground ahead
 xdotool key x; sleep 0.3                               # dig a wafer block
@@ -36,9 +46,7 @@ grep -q "WD_MSG SAVED" xtest.log && grep -q "^WD_DIG " xtest.log && grep -q "^WD
 rm -f xend.wds
 timeout 60 ./waferdeep -q -s -c -lit 7 -o xend.wds -r 30 > xend.log 2>&1 &
 game=$!
-sleep 3
-win=$(xdotool search --name "Wafer Deep" | head -1)
-xdotool windowfocus --sync "$win" || true
+ready xend.log
 xdotool keydown Down; sleep 0.35; xdotool keyup Down   # look down at the last socket
 xdotool key c; sleep 3.6                               # set the eighth shard; the summary comes up
 xdotool key space; sleep 0.3                           # any key closes it
