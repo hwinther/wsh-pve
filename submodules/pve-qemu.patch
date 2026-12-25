@@ -70,10 +70,10 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index bc240a0..5958808 100644
+index bc240a0..9c77e7c 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
-@@ -73,3 +73,377 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
+@@ -73,3 +73,381 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
  pve/0060-PVE-backup-vma-reader-fix-verbose-restore-of-disks-b.patch
  pve/0061-PVE-backup-vma-reader-keep-vmstate-data-at-its-offse.patch
  pve/0062-PVE-backup-pbs-process-chunks-in-parallel.patch
@@ -451,6 +451,10 @@ index bc240a0..5958808 100644
 +wsh/0450-tests-qtest-test-late-TC-answers-on-the-sun4u-CS4231.patch
 +wsh/0451-hw-audio-cs4231-the-APC-takes-a-buffer-loaded-after.patch
 +wsh/0452-tests-qtest-test-a-buffer-loaded-after-an-underrun-o.patch
++wsh/0453-target-sparc-enter-sun4u-MMU-traps-without-the-main-.patch
++wsh/0454-tcg-cache-the-TB-of-a-host-pc-in-tcg_tb_lookup.patch
++wsh/0455-accel-tcg-make-the-jump-cache-two-way-set-associativ.patch
++wsh/0456-tests-qtest-test-the-precise-state-of-sun4u-MMU-trap.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -111620,6 +111624,1112 @@ index 0000000..4beffdf
 +     qtest_add_func("sun4m-cs4231/short-buffer", test_short_buffer);
 +     qtest_add_func("sun4m-cs4231/short-tail", test_short_tail);
 +     qtest_add_func("sun4m-cs4231/load-on-pd", test_load_on_pd);
+diff --git a/debian/patches/wsh/0453-target-sparc-enter-sun4u-MMU-traps-without-the-main-.patch b/debian/patches/wsh/0453-target-sparc-enter-sun4u-MMU-traps-without-the-main-.patch
+new file mode 100644
+index 0000000..b557418
+--- /dev/null
++++ b/debian/patches/wsh/0453-target-sparc-enter-sun4u-MMU-traps-without-the-main-.patch
+@@ -0,0 +1,84 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] target/sparc: enter sun4u MMU traps without the main loop's
++ BQL
++
++The sun4u kernels refill the TLBs in software: every guest TLB miss
++(fast_instruction_access_MMU_miss, fast_data_access_MMU_miss) and
++protection fault is a trap, found by sparc_cpu_tlb_fill() in the slow
++path of a guest load or store, or when the next TB is looked up or
++translated. It left with cpu_loop_exit_restore(): the TB is unwound for
++pc and npc, the vCPU goes back to cpu_exec(), and
++cpu_handle_exception() takes the BQL around do_interrupt() to enter
++the trap.
++
++The trap entry only touches the CPU's own state (as for the window
++traps that wsh/0442 enters in the helper). sparc_cpu_tlb_fill() now
++unwinds and enters the trap itself, and exits with no exception
++pending; the main loop then only looks the vector's TB up. The leave
++from the TB stays: the access is in the middle of an instruction.
++
++Not under icount (record/replay logs each exception in
++cpu_handle_exception()) and not while single-stepping (the gdbstub
++stops there after an exception); both go through the main loop as
++before. The trap state is the same either way: a miss found with no
++return address (in a TB lookup or in translation) has pc and npc in
++env already, as before.
++
++Measured on NetBSD 11.1 sun4u (OpenBIOS, 512 MB, the stored lab disk
++from an overlay, serial console): the series built with and without
++this patch, otherwise the same; the two QEMUs run side by side on two
++pinned CPUs each, swapped each round, 3 pairs, medians of wall
++seconds, the ratio's range in brackets:
++
++  fork and exec (200)             16.47 s  15.17 s  1.08x (0.99-1.09)
++  64 MB page walk (200)            2.68 s   2.58 s  1.03x (0.94-1.04)
++  ls -lR /usr/include /etc         1.46 s   1.46 s  1.00x (0.98-1.00)
++  boot to login                   39.6 s   39.2 s   0.99x (0.99-1.01)
++
++With wsh/0454 the gain is larger (the unwind is the rest of the cost).
++
++Tested: the new qtest sun4u-mmu-trap-test (wsh/0456) checks %tt,
++%tpc, %tnpc, %tl and the tag access register of each kind of MMU trap
++from loads and stores in delay slots and after plain instructions,
++that each instruction runs once, and the same under -icount; it fails
++with the unwind left out of the in-place path.
++
++Forwarded: no
++---
++ target/sparc/mmu_helper.c | 16 ++++++++++++++++
++ 1 file changed, 16 insertions(+)
++
++diff --git a/target/sparc/mmu_helper.c b/target/sparc/mmu_helper.c
++index c388cd6..8c4e702 100644
++--- a/target/sparc/mmu_helper.c
+++++ b/target/sparc/mmu_helper.c
++@@ -18,6 +18,7 @@
++  */
++ 
++ #include "qemu/osdep.h"
+++#include "exec/icount.h"
++ #include "qemu/log.h"
++ #include "cpu.h"
++ #include "exec/cputlb.h"
++@@ -954,6 +955,21 @@ bool sparc_cpu_tlb_fill(CPUState *cs, vaddr address, int size,
++     if (probe) {
++         return false;
++     }
+++#if !defined(CONFIG_USER_ONLY)
+++    /*
+++     * A guest TLB miss or MMU fault: enter the trap here, as
+++     * cpu_handle_exception() would after the exit, but without the BQL it
+++     * takes around do_interrupt.  The trap only touches the CPU state.
+++     * Not under icount or single-stepping (cpu_handle_exception() has
+++     * more to do for them), nor at the last trap levels (RED state).
+++     */
+++    if (!icount_enabled() && !cpu_single_stepping(cs) &&
+++        env->tl < env->maxtl - 1) {
+++        cpu_restore_state(cs, retaddr);
+++        sparc_cpu_do_interrupt(cs);
+++        cpu_loop_exit(cs);
+++    }
+++#endif
++     cpu_loop_exit_restore(cs, retaddr);
++ }
++ 
+diff --git a/debian/patches/wsh/0454-tcg-cache-the-TB-of-a-host-pc-in-tcg_tb_lookup.patch b/debian/patches/wsh/0454-tcg-cache-the-TB-of-a-host-pc-in-tcg_tb_lookup.patch
+new file mode 100644
+index 0000000..2add82b
+--- /dev/null
++++ b/debian/patches/wsh/0454-tcg-cache-the-TB-of-a-host-pc-in-tcg_tb_lookup.patch
+@@ -0,0 +1,124 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tcg: cache the TB of a host pc in tcg_tb_lookup()
++
++A guest TLB miss or MMU fault found in a translated block unwinds the
++block for the guest pc: cpu_restore_state() looks the TB up from the
++host pc with tcg_tb_lookup(), a search of the region's TB tree
++(tb_tc_cmp()) under the region's mutex. On sun4u every software TLB
++refill pays it: tb_tc_cmp() was 4% of NetBSD's fork and exec loop.
++
++The same few code paths take the misses (the guest's loads in copyin
++and the page zeroing, its user code), so tcg_tb_lookup() now keeps the
++last TB found for each 64-byte line of generated code in a per-thread
++cache of 1024 entries, and returns it when the host pc lies within the
++TB's code. An entry is valid only for the generation it was filled in:
++tcg_tb_remove() and the tree reset at a TB flush bump the generation
++before the code space can be used again, so a TB that left the tree is
++never returned.
++
++Measured as in wsh/0453 (NetBSD 11.1 sun4u, 3 pairs, without / with):
++
++  ls -lR /usr/include /etc         1.36 s   1.26 s  1.08x (1.07-1.08)
++  fork and exec (200)             12.71 s  12.46 s  1.02x (1.01-1.03)
++  64 MB page walk (200)            2.52 s   2.47 s  1.02x (1.00-1.04)
++  boot to login                   37.1 s   33.5 s   1.04x (1.03-1.11)
++
++wsh/0453 and this patch together against the series before them:
++fork and exec 1.08x (1.07-1.08), ls -lR 1.10x (1.10-1.21), boot 1.05x
++(1.05-1.07); Debian 7 sun4u 0.99-1.03x (there fork and exec is mostly
++translating the same code again after each exec: Linux places the
++libraries at random addresses, and a sparc TB is found by its virtual
++pc).
++
++Not covered by a test that fails without it: a stale entry needs a
++removed TB's code space in use again, which a qtest cannot arrange.
++The unwinds it serves are checked by sun4u-mmu-trap-test (wsh/0456),
++the x86_64 qtests and check-tcg.
++
++Forwarded: no
++---
++ tcg/region.c | 40 +++++++++++++++++++++++++++++++++++++++-
++ 1 file changed, 39 insertions(+), 1 deletion(-)
++
++diff --git a/tcg/region.c b/tcg/region.c
++index 1145f35..05c48d4 100644
++--- a/tcg/region.c
+++++ b/tcg/region.c
++@@ -140,6 +140,28 @@ static int ptr_cmp_tb_tc(const void *ptr, const struct tb_tc *s)
++     return 0;
++ }
++ 
+++/*
+++ * A per-thread cache in front of the region trees for tcg_tb_lookup().
+++ * A guest load or store that faults (a guest TLB miss) unwinds from the
+++ * same few return addresses again and again, and each lookup otherwise
+++ * takes a region tree lock and walks the tree.  An entry holds the TB that
+++ * was found for an address in the same small block of code.  It is used
+++ * only while tb_lookup_gen is unchanged: every removal of a TB from the
+++ * trees (a discarded translation, a reset of all regions) bumps it before
+++ * the TB's code space can be used for another TB.
+++ */
+++#define TB_LOOKUP_CACHE_BITS 10
+++#define TB_LOOKUP_CACHE_SIZE (1 << TB_LOOKUP_CACHE_BITS)
+++#define TB_LOOKUP_CACHE_SHIFT 6
+++
+++typedef struct {
+++    TranslationBlock *tb;
+++    unsigned int gen;
+++} TBLookupCacheEntry;
+++
+++static __thread TBLookupCacheEntry tb_lookup_cache[TB_LOOKUP_CACHE_SIZE];
+++static unsigned int tb_lookup_gen = 1;
+++
++ static gint tb_tc_cmp(gconstpointer ap, gconstpointer bp, gpointer userdata)
++ {
++     const struct tb_tc *a = ap;
++@@ -237,6 +259,8 @@ void tcg_tb_remove(TranslationBlock *tb)
++     g_assert(rt != NULL);
++     qemu_mutex_lock(&rt->lock);
++     q_tree_remove(rt->tree, &tb->tc);
+++    /* Before the TB's code space can be used again: see tb_lookup_cache */
+++    qatomic_inc(&tb_lookup_gen);
++     qemu_mutex_unlock(&rt->lock);
++ }
++ 
++@@ -247,10 +271,19 @@ void tcg_tb_remove(TranslationBlock *tb)
++  */
++ TranslationBlock *tcg_tb_lookup(uintptr_t tc_ptr)
++ {
++-    struct tcg_region_tree *rt = tc_ptr_to_region_tree((void *)tc_ptr);
+++    struct tcg_region_tree *rt;
++     TranslationBlock *tb;
++     struct tb_tc s = { .ptr = (void *)tc_ptr };
+++    unsigned int gen = qatomic_load_acquire(&tb_lookup_gen);
+++    TBLookupCacheEntry *e = &tb_lookup_cache[(tc_ptr >> TB_LOOKUP_CACHE_SHIFT) &
+++                                             (TB_LOOKUP_CACHE_SIZE - 1)];
+++
+++    tb = e->tb;
+++    if (tb && e->gen == gen && ptr_cmp_tb_tc((void *)tc_ptr, &tb->tc) == 0) {
+++        return tb;
+++    }
++ 
+++    rt = tc_ptr_to_region_tree((void *)tc_ptr);
++     if (rt == NULL) {
++         return NULL;
++     }
++@@ -258,6 +291,10 @@ TranslationBlock *tcg_tb_lookup(uintptr_t tc_ptr)
++     qemu_mutex_lock(&rt->lock);
++     tb = q_tree_lookup(rt->tree, &s);
++     qemu_mutex_unlock(&rt->lock);
+++    if (tb) {
+++        e->tb = tb;
+++        e->gen = gen;
+++    }
++     return tb;
++ }
++ 
++@@ -323,6 +360,7 @@ static void tcg_region_tree_reset_all(void)
++         q_tree_ref(rt->tree);
++         q_tree_destroy(rt->tree);
++     }
+++    qatomic_inc(&tb_lookup_gen);
++     tcg_region_tree_unlock_all();
++ }
++ 
+diff --git a/debian/patches/wsh/0455-accel-tcg-make-the-jump-cache-two-way-set-associativ.patch b/debian/patches/wsh/0455-accel-tcg-make-the-jump-cache-two-way-set-associativ.patch
+new file mode 100644
+index 0000000..cc8c3ac
+--- /dev/null
++++ b/debian/patches/wsh/0455-accel-tcg-make-the-jump-cache-two-way-set-associativ.patch
+@@ -0,0 +1,237 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] accel/tcg: make the jump cache two-way set associative
++
++The jump cache finds a TB by its virtual pc for indirect jumps and
++returns (helper_lookup_tb_ptr()) and in the main loop. In system mode
++its hash keeps all entries of a guest page in one block of 64, so that
++a TLB flush of the page can clear just that block. On sparc64 a page
++holds 2048 instructions and the slot in the block is pc bits 2-5 xor
++9-12 and 7-8, so two hot TBs of a page often share a slot and push each
++other out. Counted over NetBSD 11.1 sun4u's boot and its awk, awk
++recursion, fork and exec and ls -lR runs: 13.6% of all lookups missed
++the cache and went to the hash table (Debian 7 with awk, fork and exec
++and ls -lR: 17.2%).
++
++The cache now has two ways: tb_jmp_cache_hash_func() returns the first
++entry of a set of two adjacent entries, the old slot with its lowest
++bit cleared. A TB found in the hash table goes to the first way and
++the TB there moves to the second. The size (4096 entries), the page
++blocks and so the cost of flushes stay the same; the page flush clears
++both ways, and so does the invalidation of a TB. A TB that another CPU
++invalidates while it moves to the second way can stay in the cache: as
++before, it never matches again (CF_INVALID in its cflags).
++
++Hash-table lookups over the same runs: NetBSD 13.6% to 8.3%, Debian 7
++17.2% to 14.1%.
++
++Measured as in wsh/0453 (3 pairs, without / with), before the miss
++path was moved out of line:
++
++  NetBSD 11.1 sun4u
++  awk loop                         7.72 s   7.07 s  1.09x (0.95-1.10)
++  dd bs=1 (system calls)           5.02 s   4.31 s  1.07x (1.06-1.16)
++  sh loop                          3.02 s   3.02 s  1.04x (1.00-1.09)
++  getppid() loop                   2.31 s   2.26 s  1.02x (1.00-1.02)
++  C recursion 24 deep              1.30 s   1.45 s  0.93x (0.90-0.93)
++  Debian 7 sun4u
++  awk loop                         5.31 s   4.93 s  1.07x (1.05-1.08)
++  awk recursion                    0.50 s   0.30 s  1.50x (1.29-1.66)
++
++Fork and exec, ls -lR and boot 0.98-1.02x. The second way made
++tb_lookup() too large for gcc to inline into helper_lookup_tb_ptr(),
++and the recursion loop ran 8% more host instructions. The miss path is
++now out of line (tb_lookup_slow()); with it the whole round
++(wsh/0453-0455) runs 3% more there, and the loop is 0.94x (0.94-1.00).
++
++Tried and dropped: hashes that fold every bit of the page offset into
++the set, with and without moving a second-way hit to the first way.
++They missed the cache less often in total but made other loops slower:
++getppid() 0.85x and Debian's awk recursion 0.53x.
++
++Tested: sun4u-mmu-trap-test's new case (next patch) calls routines in
++a page, two of them in the same set, through the jump cache, remaps
++the page in the I-TLB and calls them again; it fails when the page's
++flush clears another block or only the first way of each set, and when
++the second way matches without comparing its pc.
++
++Forwarded: no
++---
++ accel/tcg/cpu-exec.c     | 75 +++++++++++++++++++++++++++++++---------
++ accel/tcg/tb-hash.h      | 16 ++++++---
++ accel/tcg/tb-jmp-cache.h |  2 ++
++ accel/tcg/tb-maint.c     |  6 ++--
++ 4 files changed, 75 insertions(+), 24 deletions(-)
++
++diff --git a/accel/tcg/cpu-exec.c b/accel/tcg/cpu-exec.c
++index 5c82d24..b62dd02 100644
++--- a/accel/tcg/cpu-exec.c
+++++ b/accel/tcg/cpu-exec.c
++@@ -214,6 +214,58 @@ static TranslationBlock *tb_htable_lookup(CPUState *cpu,
++     return qht_lookup_custom(&tb_ctx.htable, &desc, h, tb_lookup_cmp);
++ }
++ 
+++static inline bool tb_jmp_cache_match(CPUJumpCache *jc, uint32_t h,
+++                                      TranslationBlock *tb,
+++                                      const TCGTBCPUState *s)
+++{
+++    return tb &&
+++           jc->array[h].pc == s->pc &&
+++           tb->cs_base == s->cs_base &&
+++           tb->flags == s->flags &&
+++           tb_cflags(tb) == s->cflags;
+++}
+++
+++/*
+++ * Put @tb in the first way of set @h; the TB there moves to the second
+++ * way.  A TB that another CPU invalidates meanwhile can stay in the cache:
+++ * tb_lookup() never matches it, as its cflags have CF_INVALID.
+++ */
+++static inline void tb_jmp_cache_set(CPUJumpCache *jc, uint32_t h, vaddr pc,
+++                                    TranslationBlock *tb)
+++{
+++#if TB_JMP_CACHE_WAYS == 2
+++    jc->array[h + 1].pc = jc->array[h].pc;
+++    qatomic_set(&jc->array[h + 1].tb, qatomic_read(&jc->array[h].tb));
+++#endif
+++    jc->array[h].pc = pc;
+++    qatomic_set(&jc->array[h].tb, tb);
+++}
+++
+++/*
+++ * The rest of tb_lookup() after a miss in the jump cache's first way: the
+++ * second way, then the hash table.  Out of line, so that the hit in the
+++ * first way stays small enough to be inlined into its callers.
+++ */
+++static __attribute__((noinline)) TranslationBlock *
+++tb_lookup_slow(CPUState *cpu, CPUJumpCache *jc, uint32_t hash,
+++               const TCGTBCPUState *s)
+++{
+++    TranslationBlock *tb;
+++
+++#if TB_JMP_CACHE_WAYS == 2
+++    tb = qatomic_read(&jc->array[hash + 1].tb);
+++    if (tb_jmp_cache_match(jc, hash + 1, tb, s)) {
+++        return tb;
+++    }
+++#endif
+++
+++    tb = tb_htable_lookup(cpu, s);
+++    if (tb) {
+++        tb_jmp_cache_set(jc, hash, s->pc, tb);
+++    }
+++    return tb;
+++}
+++
++ /**
++  * tb_lookup:
++  * @cpu: CPU that will execute the returned translation block
++@@ -246,23 +298,13 @@ static inline TranslationBlock *tb_lookup(CPUState *cpu,
++     jc = cpu->tb_jmp_cache;
++ 
++     tb = qatomic_read(&jc->array[hash].tb);
++-    if (likely(tb &&
++-               jc->array[hash].pc == s->pc &&
++-               tb->cs_base == s->cs_base &&
++-               tb->flags == s->flags &&
++-               tb_cflags(tb) == s->cflags)) {
++-        goto hit;
++-    }
++-
++-    tb = tb_htable_lookup(cpu, s);
++-    if (tb == NULL) {
++-        return NULL;
+++    if (unlikely(!tb_jmp_cache_match(jc, hash, tb, s))) {
+++        tb = tb_lookup_slow(cpu, jc, hash, s);
+++        if (tb == NULL) {
+++            return NULL;
+++        }
++     }
++ 
++-    jc->array[hash].pc = s->pc;
++-    qatomic_set(&jc->array[hash].tb, tb);
++-
++-hit:
++     /*
++      * As long as tb is not NULL, the contents are consistent.  Therefore,
++      * the virtual PC has to match for non-CF_PCREL translations.
++@@ -987,8 +1029,7 @@ cpu_exec_loop(CPUState *cpu, SyncClocks *sc)
++                  */
++                 h = tb_jmp_cache_hash_func(s.pc);
++                 jc = cpu->tb_jmp_cache;
++-                jc->array[h].pc = s.pc;
++-                qatomic_set(&jc->array[h].tb, tb);
+++                tb_jmp_cache_set(jc, h, s.pc, tb);
++             }
++ 
++ #ifndef CONFIG_USER_ONLY
++diff --git a/accel/tcg/tb-hash.h b/accel/tcg/tb-hash.h
++index f7b159f..20c0e1e 100644
++--- a/accel/tcg/tb-hash.h
+++++ b/accel/tcg/tb-hash.h
++@@ -28,9 +28,14 @@
++ 
++ #ifdef CONFIG_SOFTMMU
++ 
++-/* Only the bottom TB_JMP_PAGE_BITS of the jump cache hash bits vary for
++-   addresses on the same page.  The top bits are the same.  This allows
++-   TLB invalidation to quickly clear a subset of the hash table.  */
+++/*
+++ * Only the bottom TB_JMP_PAGE_BITS of the jump cache hash bits vary for
+++ * addresses on the same page.  The top bits are the same.  This allows
+++ * TLB invalidation to quickly clear a subset of the hash table.
+++ *
+++ * The cache is set associative: tb_jmp_cache_hash_func() returns the
+++ * first entry of a set of TB_JMP_CACHE_WAYS adjacent entries.
+++ */
++ #define TB_JMP_PAGE_BITS (TB_JMP_CACHE_BITS / 2)
++ #define TB_JMP_PAGE_SIZE (1 << TB_JMP_PAGE_BITS)
++ #define TB_JMP_ADDR_MASK (TB_JMP_PAGE_SIZE - 1)
++@@ -48,7 +53,7 @@ static inline unsigned int tb_jmp_cache_hash_func(vaddr pc)
++     vaddr tmp;
++     tmp = pc ^ (pc >> (TARGET_PAGE_BITS - TB_JMP_PAGE_BITS));
++     return (((tmp >> (TARGET_PAGE_BITS - TB_JMP_PAGE_BITS)) & TB_JMP_PAGE_MASK)
++-           | (tmp & TB_JMP_ADDR_MASK));
+++           | (tmp & TB_JMP_ADDR_MASK & ~(TB_JMP_CACHE_WAYS - 1)));
++ }
++ 
++ #else
++@@ -56,7 +61,8 @@ static inline unsigned int tb_jmp_cache_hash_func(vaddr pc)
++ /* In user-mode we can get better hashing because we do not have a TLB */
++ static inline unsigned int tb_jmp_cache_hash_func(vaddr pc)
++ {
++-    return (pc ^ (pc >> TB_JMP_CACHE_BITS)) & (TB_JMP_CACHE_SIZE - 1);
+++    return (pc ^ (pc >> TB_JMP_CACHE_BITS)) &
+++           (TB_JMP_CACHE_SIZE - TB_JMP_CACHE_WAYS);
++ }
++ 
++ #endif /* CONFIG_SOFTMMU */
++diff --git a/accel/tcg/tb-jmp-cache.h b/accel/tcg/tb-jmp-cache.h
++index c3a505e..6b06f23 100644
++--- a/accel/tcg/tb-jmp-cache.h
+++++ b/accel/tcg/tb-jmp-cache.h
++@@ -14,6 +14,8 @@
++ 
++ #define TB_JMP_CACHE_BITS 12
++ #define TB_JMP_CACHE_SIZE (1 << TB_JMP_CACHE_BITS)
+++#define TB_JMP_CACHE_WAY_BITS 1
+++#define TB_JMP_CACHE_WAYS (1 << TB_JMP_CACHE_WAY_BITS)
++ 
++ /*
++  * Invalidated in parallel; all accesses to 'tb' must be atomic.
++diff --git a/accel/tcg/tb-maint.c b/accel/tcg/tb-maint.c
++index 6e421c6..9c07d1e 100644
++--- a/accel/tcg/tb-maint.c
+++++ b/accel/tcg/tb-maint.c
++@@ -956,8 +956,10 @@ static void tb_jmp_cache_inval_tb(TranslationBlock *tb)
++         CPU_FOREACH(cpu) {
++             CPUJumpCache *jc = cpu->tb_jmp_cache;
++ 
++-            if (qatomic_read(&jc->array[h].tb) == tb) {
++-                qatomic_set(&jc->array[h].tb, NULL);
+++            for (int i = 0; i < TB_JMP_CACHE_WAYS; i++) {
+++                if (qatomic_read(&jc->array[h + i].tb) == tb) {
+++                    qatomic_set(&jc->array[h + i].tb, NULL);
+++                }
++             }
++         }
++     }
+diff --git a/debian/patches/wsh/0456-tests-qtest-test-the-precise-state-of-sun4u-MMU-trap.patch b/debian/patches/wsh/0456-tests-qtest-test-the-precise-state-of-sun4u-MMU-trap.patch
+new file mode 100644
+index 0000000..8c0ebfb
+--- /dev/null
++++ b/debian/patches/wsh/0456-tests-qtest-test-the-precise-state-of-sun4u-MMU-trap.patch
+@@ -0,0 +1,637 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test the precise state of sun4u MMU traps
++
++wsh/0453 enters sun4u MMU traps where the miss is found, wsh/0454
++caches the TB lookup of the unwind, and wsh/0455 makes the jump cache
++two-way. sun4u-mmu-trap-test runs a program from RAM that maps the
++pages it touches at a virtual base from its own miss handlers:
++
++1. a load after a plain instruction: fast_data_access_MMU_miss;
++2. a load in the delay slot of a taken branch;
++3. a store in the delay slot of an untaken branch;
++4. a store to a page mapped read-only: fast_data_access_protection
++   (the handler demaps and maps the page writable);
++5. a load in the delay slot of a jmpl to an unmapped page: the data
++   miss, then fast_instruction_access_MMU_miss at the target;
++6. the same load eight times, its D-TLB entry demapped each time;
++7. four routines in one page called through jmpl (found in the jump
++   cache from the second call; two of them in the same set), the page
++   then remapped in the I-TLB to other routines and called again.
++
++The handlers log %tt, %tpc, %tnpc, %tl and the tag access register;
++the test checks the log against the program's faulting instructions,
++and counters that each instruction ran once and that the remapped page
++ran its new routines. The second case runs it under -icount, where the
++traps still go through the main loop.
++
++Passes on the series without wsh/0453-0455. Fails with 0453's unwind
++left out (%tpc of the block's start), with the page flush clearing
++another block of the jump cache or only the first way of each set (an
++old routine runs), and with the second way matched without its pc.
++
++Forwarded: no
++---
++ tests/qtest/meson.build           |   2 +-
++ tests/qtest/sun4u-mmu-trap-test.c | 580 ++++++++++++++++++++++++++++++
++ 2 files changed, 581 insertions(+), 1 deletion(-)
++ create mode 100644 tests/qtest/sun4u-mmu-trap-test.c
++
++diff --git a/tests/qtest/meson.build b/tests/qtest/meson.build
++index 5f80687..ee1dac8 100644
++--- a/tests/qtest/meson.build
+++++ b/tests/qtest/meson.build
++@@ -247,7 +247,7 @@ qtests_sparc64 = \
++    'sun4u-sabre-irq-test', 'sun4u-sabre-reset-test',
++    'sun4u-migration-test', 'sun4u-mmu-context-test', 'sun4u-smc-test',
++    'sun4u-wintrap-test', 'sun4u-trap-chain-test',
++-   'sun4u-dirty-code-test',
+++   'sun4u-dirty-code-test', 'sun4u-mmu-trap-test',
++    'sun4u-ultra5-test', 'sun4u-tick-disable-test', 'sun4u-cs4231-test',
++    'sun4u-powerdown-test', 'sun4u-sunmouse-test'] +   (host_os != 'windows' ? ['sun4u-sunhme-reset-test', 'sun4u-sab82532-test'] : []) + \
++   (config_all_devices.has_key('CONFIG_SUN4V_LDOM') and host_os != 'windows' ? ['sun4v-ldom-test'] : [])
++diff --git a/tests/qtest/sun4u-mmu-trap-test.c b/tests/qtest/sun4u-mmu-trap-test.c
++new file mode 100644
++index 0000000..5b41bc8
++--- /dev/null
+++++ b/tests/qtest/sun4u-mmu-trap-test.c
++@@ -0,0 +1,580 @@
+++/*
+++ * QTest: precise state of sun4u MMU traps
+++ *
+++ * A guest TLB miss or protection fault on a load or store is found in the
+++ * middle of a translated block; the trap is entered with the pc and npc
+++ * of the faulting instruction, unwound from the block. Without icount
+++ * the trap is entered where the miss is found instead of after the exit
+++ * to the main loop (pve-qemu wsh/0453), and the lookup of the block that
+++ * the unwind needs is cached (wsh/0454). So:
+++ *
+++ * - fast_data_access_MMU_miss, fast_data_access_protection and
+++ *   fast_instruction_access_MMU_miss must log the faulting instruction's
+++ *   %tpc and %tnpc (after a plain instruction, in the delay slot of a
+++ *   taken and of an untaken branch, in the delay slot of a jmpl), %tt,
+++ *   %tl and the tag access register;
+++ * - after the handler fills the TLB and retries, the instruction runs
+++ *   once, and so does each instruction before it in the block: none is
+++ *   run twice, none is skipped;
+++ * - the same faulting instruction, run again after its TLB entry was
+++ *   demapped, traps again with the same state (the cached unwind);
+++ * - code found through the jump cache (two-way since wsh/0455) is
+++ *   dropped from it when its page is remapped in the I-TLB.
+++ *
+++ * The PROM jumps to a program in RAM. The program maps the first 4M
+++ * one to one with locked I- and D-TLB entries and turns the MMUs on; the
+++ * pages it then touches at VBASE are mapped by the miss handlers, to
+++ * PBASE. The second case runs the same program under -icount, where the
+++ * traps go through the main loop.
+++ *
+++ * Copyright (c) 2026 Hans Christian Winther-Sorensen
+++ *
+++ * SPDX-License-Identifier: GPL-2.0-or-later
+++ */
+++
+++#include "qemu/osdep.h"
+++#include "libqtest.h"
+++#include "qemu/bswap.h"
+++
+++#define CODE_PA         0x10000ULL
+++#define TBA_PA          0x20000ULL      /* 32K aligned */
+++#define VEC_PA(tt)      (TBA_PA + ((tt) << 5))
+++#define LOG_PA          0x30000ULL      /* count, then 64-byte entries */
+++#define RES_OFF         0x800           /* results, from LOG_PA */
+++#define RES_PA          (LOG_PA + RES_OFF)
+++#define DONE_OFF        (RES_OFF + 0x100)
+++#define DELTA_OFF       (RES_OFF + 0x108)   /* TTE = tag access + delta */
+++#define IDELTA_OFF      (RES_OFF + 0x110)
+++#define DELTA_RW_OFF    (RES_OFF + 0x118)
+++
+++/* Pages the handlers map: VBASE + x to PBASE + x */
+++#define VBASE           0x40000000ULL
+++#define PBASE           0x00800000ULL
+++#define VA(n)           (VBASE + 0x2000 * (n))
+++#define PA(n)           (PBASE + 0x2000 * (n))
+++#define VAL(n)          (0x1111111100000000ULL + (n))
+++
+++#define TTE_V           (1ULL << 63)
+++#define TTE_4M          (3ULL << 61)
+++#define TTE_L           0x40
+++#define TTE_CP          0x20
+++#define TTE_CV          0x10
+++#define TTE_P           0x04
+++#define TTE_W           0x02
+++
+++#define TT_IMISS        0x64
+++#define TT_DMISS        0x68
+++#define TT_DPROT        0x6c
+++
+++enum { G0, G1, G2, G3, G4, G5, G6, G7, O0, O1, O2, O3, O4, O5, O6, O7 };
+++#define L0 16
+++#define L1 17
+++
+++/* privileged registers */
+++enum { PR_TPC = 0, PR_TNPC = 1, PR_TT = 3, PR_TBA = 5, PR_PSTATE = 6,
+++       PR_TL = 7, PR_PIL = 8, PR_CWP = 9, PR_CANSAVE = 10,
+++       PR_CANRESTORE = 11, PR_CLEANWIN = 12, PR_OTHERWIN = 13,
+++       PR_WSTATE = 14 };
+++
+++#define PSTATE_PRIV     0x04
+++
+++#define ASI_LSU         0x45
+++#define ASI_IMMU        0x50
+++#define ASI_ITLB_IN     0x54
+++#define ASI_IMMU_DEMAP  0x57
+++#define ASI_DMMU        0x58
+++#define ASI_DTLB_IN     0x5c
+++#define ASI_DMMU_DEMAP  0x5f
+++#define MMU_TAG_ACCESS  0x30
+++#define LSU_IM          0x04
+++#define LSU_DM          0x08
+++
+++#define NOP             0x01000000u
+++
+++static uint32_t sethi(uint32_t v, int rd)
+++{
+++    return (rd << 25) | (4 << 22) | (v >> 10);
+++}
+++
+++static uint32_t arith_imm(int op3, int rs1, int imm, int rd)
+++{
+++    return (2u << 30) | (rd << 25) | (op3 << 19) | (rs1 << 14) | (1 << 13) |
+++           (imm & 0x1fff);
+++}
+++
+++static uint32_t arith_reg(int op3, int rs1, int rs2, int rd)
+++{
+++    return (2u << 30) | (rd << 25) | (op3 << 19) | (rs1 << 14) | rs2;
+++}
+++
+++#define or_imm(rs1, imm, rd)    arith_imm(0x02, rs1, imm, rd)
+++#define mov_imm(imm, rd)        or_imm(G0, imm, rd)
+++#define add_imm(rs1, imm, rd)   arith_imm(0x00, rs1, imm, rd)
+++#define add_reg(rs1, rs2, rd)   arith_reg(0x00, rs1, rs2, rd)
+++#define subcc_imm(rs1, imm)     arith_imm(0x14, rs1, imm, G0)
+++#define wrpr_imm(imm, pr)       arith_imm(0x32, G0, imm, pr)
+++#define wrpr_reg(rs1, pr)       arith_imm(0x32, rs1, 0, pr)
+++#define jmpl_imm(rs1, imm, rd)  arith_imm(0x38, rs1, imm, rd)
+++#define rdpr(pr, rd)            ((2u << 30) | ((rd) << 25) | (0x2a << 19) | \
+++                                 ((pr) << 14))
+++#define RETRY                   ((2u << 30) | (1 << 25) | (0x3e << 19))
+++
+++static uint32_t sllx_imm(int rs1, int cnt, int rd)
+++{
+++    return (2u << 30) | (rd << 25) | (0x25 << 19) | (rs1 << 14) | (1 << 13) |
+++           (1 << 12) | cnt;
+++}
+++
+++static uint32_t mem_imm(int op3, int rd, int rs1, int imm)
+++{
+++    return (3u << 30) | (rd << 25) | (op3 << 19) | (rs1 << 14) | (1 << 13) |
+++           (imm & 0x1fff);
+++}
+++
+++/* op3 rd, [rs1 + rs2] asi */
+++static uint32_t mem_asi(int op3, int rd, int rs1, int rs2, int asi)
+++{
+++    return (3u << 30) | (rd << 25) | (op3 << 19) | (rs1 << 14) |
+++           (asi << 5) | rs2;
+++}
+++
+++#define ldx_imm(rd, rs1, imm)   mem_imm(0x0b, rd, rs1, imm)
+++#define stx_imm(rd, rs1, imm)   mem_imm(0x0e, rd, rs1, imm)
+++#define ldxa(rd, rs1, rs2, asi) mem_asi(0x1b, rd, rs1, rs2, asi)
+++#define stxa(rd, rs1, rs2, asi) mem_asi(0x1e, rd, rs1, rs2, asi)
+++
+++/* Bicc cond from word index from to word index to */
+++static uint32_t bicc_to(int cond, int from, int to)
+++{
+++    return (cond << 25) | (2 << 22) | ((to - from) & 0x3fffff);
+++}
+++
+++#define COND_A  8
+++#define COND_E  1
+++#define COND_NE 9
+++
+++typedef struct Prog {
+++    uint32_t w[512];
+++    int n;
+++} Prog;
+++
+++static int emit(Prog *p, uint32_t insn)
+++{
+++    g_assert_cmpint(p->n, <, ARRAY_SIZE(p->w));
+++    p->w[p->n] = insn;
+++    return p->n++;
+++}
+++
+++static uint64_t pa_of(int idx)
+++{
+++    return CODE_PA + 4 * idx;
+++}
+++
+++/* What the log must hold: one entry per trap */
+++typedef struct Expect {
+++    uint64_t tt, tpc, tnpc, tl, tag;
+++} Expect;
+++
+++typedef struct Built {
+++    Expect exp[32];
+++    int nexp;
+++    struct {
+++        int off;
+++        uint64_t val;
+++    } res[32];
+++    int nres;
+++} Built;
+++
+++static void expect(Built *b, uint64_t tt, uint64_t tpc, uint64_t tnpc,
+++                   uint64_t va)
+++{
+++    g_assert(b->nexp < ARRAY_SIZE(b->exp));
+++    b->exp[b->nexp++] = (Expect){ tt, tpc, tnpc, 1, va & ~0x1fffULL };
+++}
+++
+++static void result(Built *b, int off, uint64_t val)
+++{
+++    g_assert(b->nres < ARRAY_SIZE(b->res));
+++    b->res[b->nres].off = off;
+++    b->res[b->nres++].val = val;
+++}
+++
+++/* Store rd to the result at RES_OFF + off; %g1 holds LOG_PA */
+++static void store_res(Prog *p, int rd, int off)
+++{
+++    emit(p, stx_imm(rd, G1, RES_OFF + off));
+++}
+++
+++/* rd = a 64-bit constant (%g7 is clobbered) */
+++static void set64(Prog *p, uint64_t v, int rd)
+++{
+++    emit(p, sethi(v >> 32, rd));
+++    emit(p, or_imm(rd, (v >> 32) & 0x3ff, rd));
+++    emit(p, sllx_imm(rd, 32, rd));
+++    if ((uint32_t)v) {
+++        emit(p, sethi((uint32_t)v, G7));
+++        emit(p, or_imm(G7, (uint32_t)v & 0x3ff, G7));
+++        emit(p, add_reg(rd, G7, rd));
+++    }
+++}
+++
+++/* Map the first 4M one to one, locked, in the I- or D-TLB */
+++static void map_4m(Prog *p, int mmu_asi, int in_asi)
+++{
+++    emit(p, mov_imm(MMU_TAG_ACCESS, G3));
+++    emit(p, stxa(G0, G3, G0, mmu_asi));             /* VA 0, context 0 */
+++    set64(p, TTE_V | TTE_4M | TTE_L | TTE_CP | TTE_CV | TTE_P | TTE_W, G2);
+++    emit(p, stxa(G2, G0, G0, in_asi));
+++}
+++
+++/*
+++ * Offsets of the routines of case 7 in their page; 0 and 0x80 fall in
+++ * the same set of the jump cache
+++ */
+++static const int rtn_off[4] = { 0x000, 0x080, 0x100, 0x200 };
+++
+++static void write_program(QTestState *qts, Built *b)
+++{
+++    Prog p = { .n = 0 };
+++    int i, br, tgt, s, s2, back, top;
+++
+++    /* TL 0, the trap table, privileged, interrupts off */
+++    emit(&p, wrpr_imm(0, PR_TL));
+++    emit(&p, sethi(TBA_PA, G1));
+++    emit(&p, wrpr_reg(G1, PR_TBA));
+++    emit(&p, wrpr_imm(PSTATE_PRIV, PR_PSTATE));
+++    emit(&p, wrpr_imm(0, PR_WSTATE));
+++    emit(&p, wrpr_imm(0, PR_OTHERWIN));
+++    emit(&p, wrpr_imm(7, PR_CLEANWIN));
+++    emit(&p, wrpr_imm(0, PR_CWP));
+++    map_4m(&p, ASI_IMMU, ASI_ITLB_IN);
+++    map_4m(&p, ASI_DMMU, ASI_DTLB_IN);
+++    emit(&p, mov_imm(LSU_IM | LSU_DM, G2));
+++    emit(&p, stxa(G2, G0, G0, ASI_LSU));
+++    emit(&p, sethi(LOG_PA, G1));
+++    emit(&p, mov_imm(0, G5));
+++
+++    /* 1: a load after a plain instruction; the add before it runs once */
+++    set64(&p, VA(1), O0);
+++    emit(&p, add_imm(G5, 1, G5));
+++    s = emit(&p, ldx_imm(L0, O0, 0));
+++    emit(&p, add_imm(G5, 1, G5));
+++    expect(b, TT_DMISS, pa_of(s), pa_of(s + 1), VA(1));
+++    store_res(&p, L0, 0x00);
+++    store_res(&p, G5, 0x08);
+++    result(b, 0x00, VAL(1));
+++    result(b, 0x08, 2);
+++
+++    /* 2: a load in the delay slot of a taken be */
+++    set64(&p, VA(2), O0);
+++    emit(&p, mov_imm(1, G2));
+++    emit(&p, subcc_imm(G2, 1));
+++    br = emit(&p, 0);
+++    s = emit(&p, ldx_imm(L0, O0, 0));
+++    emit(&p, add_imm(G5, 0x40, G5));            /* skipped */
+++    tgt = emit(&p, add_imm(G5, 1, G5));
+++    p.w[br] = bicc_to(COND_E, br, tgt);
+++    expect(b, TT_DMISS, pa_of(s), pa_of(tgt), VA(2));
+++    store_res(&p, L0, 0x10);
+++    store_res(&p, G5, 0x18);
+++    result(b, 0x10, VAL(2));
+++    result(b, 0x18, 3);
+++
+++    /*
+++     * 3: a store in the delay slot of an untaken bne, then a load back
+++     * (mapped now, no trap)
+++     */
+++    set64(&p, VA(3), O0);
+++    emit(&p, mov_imm(0x5a, G3));
+++    emit(&p, mov_imm(1, G2));
+++    emit(&p, subcc_imm(G2, 1));
+++    br = emit(&p, 0);
+++    s = emit(&p, stx_imm(G3, O0, 0));
+++    tgt = emit(&p, add_imm(G5, 1, G5));
+++    p.w[br] = bicc_to(COND_NE, br, tgt);
+++    expect(b, TT_DMISS, pa_of(s), pa_of(s + 1), VA(3));
+++    emit(&p, ldx_imm(L0, O0, 0));
+++    store_res(&p, L0, 0x20);
+++    store_res(&p, G5, 0x28);
+++    result(b, 0x20, 0x5a);
+++    result(b, 0x28, 4);
+++
+++    /*
+++     * 4: a page mapped read-only by the miss handler (the program sets
+++     * its delta), then a store to it: fast_data_access_protection, whose
+++     * handler demaps the page and maps it writable
+++     */
+++    set64(&p, VA(4), O0);
+++    emit(&p, ldx_imm(G2, G1, DELTA_RW_OFF));
+++    emit(&p, add_imm(G2, -TTE_W, G2));
+++    emit(&p, stx_imm(G2, G1, DELTA_OFF));
+++    s = emit(&p, ldx_imm(L0, O0, 0));
+++    expect(b, TT_DMISS, pa_of(s), pa_of(s + 1), VA(4));
+++    emit(&p, ldx_imm(G2, G1, DELTA_RW_OFF));
+++    emit(&p, stx_imm(G2, G1, DELTA_OFF));
+++    emit(&p, add_imm(G5, 1, G5));
+++    s2 = emit(&p, stx_imm(G5, O0, 8));
+++    emit(&p, add_imm(G5, 1, G5));
+++    expect(b, TT_DPROT, pa_of(s2), pa_of(s2 + 1), VA(4));
+++    emit(&p, ldx_imm(L1, O0, 8));
+++    store_res(&p, L0, 0x30);
+++    store_res(&p, L1, 0x38);
+++    store_res(&p, G5, 0x40);
+++    result(b, 0x30, VAL(4));
+++    result(b, 0x38, 5);
+++    result(b, 0x40, 6);
+++
+++    /*
+++     * 5: a load in the delay slot of a jmpl to a page that isn't mapped
+++     * in the I-TLB: first the D-TLB miss (%tnpc is the jump target), then
+++     * the I-TLB miss at the target. The code there adds and jumps back.
+++     */
+++    set64(&p, VA(6), O0);
+++    set64(&p, VA(5), O2);
+++    back = p.n + 4;
+++    emit(&p, sethi(pa_of(back), O7));
+++    emit(&p, or_imm(O7, pa_of(back) & 0x3ff, O7));
+++    s = emit(&p, jmpl_imm(O2, 0, G0));
+++    s2 = emit(&p, ldx_imm(L0, O0, 0));
+++    g_assert_cmpint(p.n, ==, back);
+++    expect(b, TT_DMISS, pa_of(s2), VA(5), VA(6));
+++    expect(b, TT_IMISS, VA(5), VA(5) + 4, VA(5));
+++    store_res(&p, L0, 0x48);
+++    store_res(&p, G5, 0x50);
+++    result(b, 0x48, VAL(6));
+++    result(b, 0x50, 7);
+++
+++    /*
+++     * 6: the load of case 1 again, eight times in a loop, with its page
+++     * demapped before each: it traps each time with the same state.
+++     */
+++    set64(&p, VA(7), O0);
+++    emit(&p, mov_imm(0, G6));
+++    tgt = emit(&p, stxa(G0, O0, G0, ASI_DMMU_DEMAP));
+++    emit(&p, add_imm(G5, 1, G5));
+++    s = emit(&p, ldx_imm(L0, O0, 0));
+++    emit(&p, add_imm(G6, 1, G6));
+++    emit(&p, subcc_imm(G6, 8));
+++    br = emit(&p, 0);
+++    emit(&p, NOP);
+++    p.w[br] = bicc_to(COND_NE, br, tgt);
+++    for (i = 0; i < 8; i++) {
+++        expect(b, TT_DMISS, pa_of(s), pa_of(s + 1), VA(7));
+++    }
+++    store_res(&p, L0, 0x58);
+++    store_res(&p, G5, 0x60);
+++    result(b, 0x58, VAL(7));
+++    result(b, 0x60, 15);
+++
+++    /*
+++     * 7: four routines in the page at VA(8), each called through jmpl
+++     * (its TB found by virtual pc, in the jump cache from the second
+++     * call), twice; then the page remapped in the I-TLB to the next
+++     * physical page, which holds other routines (the program demaps it,
+++     * and the miss handler maps it with a delta one page further), and
+++     * the same calls twice again: they must run the new routines. A jump
+++     * cache entry left from before the remap runs an old one. The first
+++     * two routines share a set of the jump cache (both of its ways).
+++     */
+++    set64(&p, VA(8), O2);
+++    emit(&p, mov_imm(0, G6));
+++    top = emit(&p, jmpl_imm(O2, rtn_off[0], O7));
+++    emit(&p, NOP);
+++    for (i = 1; i < 4; i++) {
+++        emit(&p, jmpl_imm(O2, rtn_off[i], O7));
+++        emit(&p, NOP);
+++    }
+++    emit(&p, add_imm(G6, 1, G6));
+++    emit(&p, subcc_imm(G6, 2));
+++    br = emit(&p, 0);
+++    emit(&p, NOP);
+++    emit(&p, stxa(G0, O2, G0, ASI_IMMU_DEMAP));
+++    emit(&p, ldx_imm(G2, G1, IDELTA_OFF));
+++    emit(&p, sethi(0x2000, G3));
+++    emit(&p, add_reg(G2, G3, G2));
+++    emit(&p, stx_imm(G2, G1, IDELTA_OFF));
+++    tgt = emit(&p, subcc_imm(G6, 4));
+++    p.w[br] = bicc_to(COND_NE, br, tgt);
+++    br = emit(&p, 0);
+++    emit(&p, NOP);
+++    p.w[br] = bicc_to(COND_NE, br, top);
+++    expect(b, TT_IMISS, VA(8), VA(8) + 4, VA(8));
+++    expect(b, TT_IMISS, VA(8), VA(8) + 4, VA(8));
+++    store_res(&p, G5, 0x68);
+++    result(b, 0x68, 15 + 2 * (1 + 2 + 3 + 4) + 2 * 16 * (1 + 2 + 3 + 4));
+++
+++    /* done */
+++    emit(&p, mov_imm(1, G4));
+++    emit(&p, stx_imm(G4, G1, DONE_OFF));
+++    i = emit(&p, 0);
+++    p.w[i] = bicc_to(COND_A, i, i);
+++    emit(&p, NOP);
+++
+++    for (i = 0; i < p.n; i++) {
+++        qtest_writel(qts, CODE_PA + 4 * i, p.w[i]);
+++    }
+++
+++    /* the code at VA(5): add, jump back to %o7 */
+++    qtest_writel(qts, PA(5), add_imm(G5, 1, G5));
+++    qtest_writel(qts, PA(5) + 4, jmpl_imm(O7, 0, G0));
+++    qtest_writel(qts, PA(5) + 8, NOP);
+++    /* the routines of case 7: add (r + 1), or 16 * (r + 1), return */
+++    for (i = 0; i < 4; i++) {
+++        uint64_t a = PA(8) + rtn_off[i], c = PA(9) + rtn_off[i];
+++
+++        qtest_writel(qts, a, add_imm(G5, i + 1, G5));
+++        qtest_writel(qts, c, add_imm(G5, 16 * (i + 1), G5));
+++        qtest_writel(qts, a + 4, jmpl_imm(O7, 8, G0));
+++        qtest_writel(qts, c + 4, jmpl_imm(O7, 8, G0));
+++        qtest_writel(qts, a + 8, NOP);
+++        qtest_writel(qts, c + 8, NOP);
+++    }
+++    for (i = 0; i < 8; i++) {
+++        if (i != 5) {                       /* page 5 holds code */
+++            qtest_writeq(qts, PA(i), VAL(i));
+++        }
+++    }
+++}
+++
+++/*
+++ * A handler at trap type tt: log %tt, %tpc, %tnpc, %tl and the tag
+++ * access register of the MMU at mmu_asi, then map the page with the TTE
+++ * tag access + the delta at delta_off, through in_asi, and retry. With
+++ * demap, demap the page first. These traps switch to the MMU globals, so
+++ * the handler has %g1-%g7 to itself.
+++ */
+++static void write_handler(QTestState *qts, int tt, int mmu_asi, int in_asi,
+++                          int delta_off, bool demap)
+++{
+++    uint32_t h[40];
+++    int n = 0, i;
+++
+++    h[n++] = sethi(LOG_PA, G1);
+++    h[n++] = ldx_imm(G2, G1, 0);
+++    h[n++] = sllx_imm(G2, 6, G4);
+++    h[n++] = add_reg(G1, G4, G4);
+++    h[n++] = add_imm(G4, 64, G4);
+++    h[n++] = rdpr(PR_TT, G2);
+++    h[n++] = stx_imm(G2, G4, 0);
+++    h[n++] = rdpr(PR_TPC, G2);
+++    h[n++] = stx_imm(G2, G4, 8);
+++    h[n++] = rdpr(PR_TNPC, G2);
+++    h[n++] = stx_imm(G2, G4, 16);
+++    h[n++] = rdpr(PR_TL, G2);
+++    h[n++] = stx_imm(G2, G4, 24);
+++    h[n++] = mov_imm(MMU_TAG_ACCESS, G3);
+++    h[n++] = ldxa(G2, G3, G0, mmu_asi);
+++    h[n++] = stx_imm(G2, G4, 32);
+++    h[n++] = ldx_imm(G5, G1, 0);
+++    h[n++] = add_imm(G5, 1, G5);
+++    h[n++] = stx_imm(G5, G1, 0);
+++    if (demap) {
+++        h[n++] = stxa(G0, G2, G0, ASI_DMMU_DEMAP);
+++    }
+++    h[n++] = ldx_imm(G5, G1, delta_off);
+++    h[n++] = add_reg(G2, G5, G2);
+++    h[n++] = stxa(G2, G0, G0, in_asi);
+++    h[n++] = RETRY;
+++    g_assert_cmpint(n, <=, ARRAY_SIZE(h));
+++    for (i = 0; i < n; i++) {
+++        qtest_writel(qts, VEC_PA(tt) + 4 * i, h[i]);
+++    }
+++}
+++
+++static void write_handlers(QTestState *qts)
+++{
+++    /* tag access (VA, context 0) + delta = the TTE mapping VA to PA */
+++    uint64_t delta = (TTE_V | TTE_CP | TTE_CV | TTE_P | TTE_W) +
+++                     (PBASE - VBASE);
+++
+++    /* 0x64, 0x68 and 0x6c are 4 vectors apart: room for 32 instructions */
+++    write_handler(qts, TT_IMISS, ASI_IMMU, ASI_ITLB_IN, IDELTA_OFF, false);
+++    write_handler(qts, TT_DMISS, ASI_DMMU, ASI_DTLB_IN, DELTA_OFF, false);
+++    write_handler(qts, TT_DPROT, ASI_DMMU, ASI_DTLB_IN, DELTA_RW_OFF, true);
+++    qtest_writeq(qts, LOG_PA + DELTA_OFF, delta);
+++    qtest_writeq(qts, LOG_PA + IDELTA_OFF, delta & ~(uint64_t)TTE_W);
+++    qtest_writeq(qts, LOG_PA + DELTA_RW_OFF, delta);
+++}
+++
+++/* PROM: at the power-on reset vector (+ 0x20), jump to the program */
+++static char *write_prom(void)
+++{
+++    uint32_t be[16] = { 0 };
+++    char *path = NULL;
+++    int fd;
+++
+++    be[8] = cpu_to_be32(sethi(CODE_PA, G1));
+++    be[9] = cpu_to_be32(jmpl_imm(G1, 0, G0));
+++    be[10] = cpu_to_be32(NOP);
+++    fd = g_file_open_tmp("sun4u-mmutrap-XXXXXX.bin", &path, NULL);
+++    g_assert_cmpint(fd, >=, 0);
+++    g_assert_cmpint(write(fd, be, sizeof(be)), ==, sizeof(be));
+++    close(fd);
+++    return path;
+++}
+++
+++static void run(const char *extra)
+++{
+++    g_autofree char *prom = write_prom();
+++    QTestState *qts = qtest_initf("-machine sun4u -accel tcg -nodefaults "
+++                                  "-bios %s -S %s", prom, extra);
+++    Built b = { .nexp = 0 };
+++    uint64_t n;
+++    int i;
+++
+++    write_program(qts, &b);
+++    write_handlers(qts);
+++    qtest_qmp_assert_success(qts, "{'execute': 'cont'}");
+++    for (i = 0; i < 500 && !qtest_readq(qts, LOG_PA + DONE_OFF); i++) {
+++        g_usleep(10 * 1000);
+++    }
+++    n = MIN(qtest_readq(qts, LOG_PA), ARRAY_SIZE(b.exp));
+++    for (i = 0; i < (int)n; i++) {
+++        uint64_t e = LOG_PA + 64 + 64 * i;
+++
+++        g_test_message("trap %d: tt 0x%" PRIx64 " tpc 0x%" PRIx64
+++                       " tnpc 0x%" PRIx64 " tl %" PRIu64 " tag 0x%" PRIx64,
+++                       i, qtest_readq(qts, e), qtest_readq(qts, e + 8),
+++                       qtest_readq(qts, e + 16), qtest_readq(qts, e + 24),
+++                       qtest_readq(qts, e + 32));
+++    }
+++    g_assert_cmphex(qtest_readq(qts, LOG_PA + DONE_OFF), ==, 1);
+++    g_assert_cmpuint(qtest_readq(qts, LOG_PA), ==, b.nexp);
+++    for (i = 0; i < b.nexp; i++) {
+++        uint64_t e = LOG_PA + 64 + 64 * i;
+++
+++        g_assert_cmphex(qtest_readq(qts, e), ==, b.exp[i].tt);
+++        g_assert_cmphex(qtest_readq(qts, e + 8), ==, b.exp[i].tpc);
+++        g_assert_cmphex(qtest_readq(qts, e + 16), ==, b.exp[i].tnpc);
+++        g_assert_cmphex(qtest_readq(qts, e + 24), ==, b.exp[i].tl);
+++        g_assert_cmphex(qtest_readq(qts, e + 32), ==, b.exp[i].tag);
+++    }
+++    for (i = 0; i < b.nres; i++) {
+++        g_assert_cmphex(qtest_readq(qts, RES_PA + b.res[i].off), ==,
+++                        b.res[i].val);
+++    }
+++    qtest_quit(qts);
+++    unlink(prom);
+++}
+++
+++static void test_mmu_trap(void)
+++{
+++    run("");
+++}
+++
+++static void test_mmu_trap_icount(void)
+++{
+++    run("-icount shift=0");
+++}
+++
+++int main(int argc, char **argv)
+++{
+++    g_test_init(&argc, &argv, NULL);
+++
+++    if (qtest_has_accel("tcg")) {
+++        qtest_add_func("/sun4u/mmu-trap/precise", test_mmu_trap);
+++        qtest_add_func("/sun4u/mmu-trap/precise-icount",
+++                       test_mmu_trap_icount);
+++    }
+++    return g_test_run();
+++}
 diff --git a/debian/pve-qemu-kvm.lintian-overrides b/debian/pve-qemu-kvm.lintian-overrides
 index 6fb5116..799c744 100644
 --- a/debian/pve-qemu-kvm.lintian-overrides
