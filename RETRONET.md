@@ -3,7 +3,8 @@
 A design note, written 2026-11-16 from a study of existing projects. Built so far: the dial-up part
 (`docs/src/content/docs/guides/dialup.md`, `e2e/dialup`), stages 0 and 1, the gateway image
 (`retronet/`, `docs/src/content/docs/guides/retronet.md`; see "Stages 0 and 1: built"), and stage 2,
-dial-up into the gateway (see "Stage 2: built"). "Read" below means read in the project's source or
+dial-up into the gateway (see "Stage 2: built"), and the line side of stage 5, the ISP era (see
+"Stage 5: the line side"). "Read" below means read in the project's source or
 documentation.
 
 The aim: a retro guest reaches a period "ISP" through its network card or through a modem on its
@@ -82,7 +83,7 @@ period IRC network (server, services, eggdrop bots, mIRC set-ups).
 | 2 | Dial-up into the same network: modem emulator and `pppd` in the container, the relay on the node | the same compose stack: a client dials over TCP and over the UNIX socket with `pppd` and `chat` (address, DNS, the fixture, isolation, two calls, a full pool, hang-up and redial, the allow-list), and `e2e/dialup`'s tiny guest in QEMU dials through the node relay's command and fetches the fixture. **Built**: `retronet/test.sh`; the relay unit has not run on a node |
 | 3 | Packaging: an optional package for the node (relay unit, a small command), the container as a template | install tests in containers. **Built**: `packages/wsh-retronet/test.sh` (the package in Debian 13 with stock pve-container and qemu-server) and `retronet/test/ct-lxc.sh` (the template in unprivileged LXC as Proxmox VE runs it). **Run on a node** 2026-12-18 (see "Stage 3: on a node"); a guest dialer through `line` end to end not yet |
 | 4 | GUI, if still wanted | Playwright |
-| 5 | A period ISP machine behind the gateway: FreeBSD 3.x/4.x in QEMU with dial-in lines and its own services ("The ISP era", below) | planned, not started |
+| 5 | A period ISP machine behind the gateway: FreeBSD 3.x/4.x in QEMU with dial-in lines and its own services ("The ISP era", below) | **started** 2026-12-25: the line side (the modem's answering lines, `wsh-retronet answer`) with a stand-in ISP (mgetty, PPP, a shell account, a home page) in the hermetic test; the FreeBSD guest itself not yet (no install media in the archive) |
 | 6 | ISDN dial-in to that ISP through an emulated exchange, and a Sun variant (SS-20 with an SPC/S) | planned, not started; needs the DBRI's ISDN side |
 | 7 | Several ISPs with their own AS numbers, peering with BGP over a shared exchange LAN, upstream links with period bandwidth | planned, not started |
 
@@ -579,9 +580,9 @@ image under Docker with internet, and on a Proxmox VE node in a throwaway contai
 Not done: a retro browser in a VM guest through WRP (Netscape or IE on Windows 9x, a Sun), and a
 dial-up guest using it; the guide's browser settings are from the period manuals, not tried here.
 
-## The ISP era (planned, not started)
+## The ISP era
 
-Written 2026-12-19. A plan only: nothing here is started, and the stages above stay as they are.
+Written 2026-12-19 as a plan; stage 5 started 2026-12-25 (see "Stage 5: the line side", below).
 The aim is to go from "a guest reaches the 1999 web" to "a guest dials a small ISP of its time",
 which in turn sits on a network of ISPs, as in the late 1990s.
 
@@ -622,6 +623,124 @@ Open for later: where the ISP guests run (on a node as VMs next to the gateway, 
 whether the exchange container runs with host networking (its socket to QEMU is an abstract UNIX
 socket, so the same network namespace) or behind a TCP relay, and how the ISPs' addresses fit
 beside the retro subnet.
+
+### Stage 5: the line side
+
+Built 2026-12-25: everything between a caller's modem and the ISP's serial ports, tested with a
+stand-in ISP. The FreeBSD guest is not installed yet: no FreeBSD 3.x or 4.x i386 media is in the
+owner's software archive (only FreeBSD 12.4 for sparc64), and tests download no installers.
+
+Decided:
+
+- **The ISP's modems are the gateway's modems.** atduck already has incoming calls (`RING`,
+  auto-answer in `S0`, `ATA`) and modem-to-modem calls, so each ISP port is one more atduck modem,
+  reached through a relay exactly like a caller's port. A patch (`atduck-answering-lines.patch`)
+  adds answering lines: `atduck --line NUMBER=ADDRESS` listens for a line's modems, and the dial
+  plan entry `<NUMBER> type=Line line=NUMBER` rings the first one not in a call; `BUSY` when all
+  are in calls or none is connected (the ISP is down). The caller's `CONNECT` comes only when the
+  ISP answers, as on a real line, and a hang-up on either side ends the call on both (`NO
+  CARRIER`). Considered: a second modem emulator on the node per ISP port (tcpser, or our own),
+  joined to the gateway by TCP; it would duplicate the AT handling, the relay and the dial plan
+  that the gateway already has.
+- **The gateway's setting is a list of numbers,** `modem_lines` (e.g. `5570`). Each makes
+  `line-<number>.sock` in the modem's directory, beside `modem.sock`; the numbers share the dial
+  plan's namespace with the others (a number used twice is refused).
+- **The node's side is `wsh-retronet answer VMID NUMBER [--serial serial0,serial1]`:** one relay
+  per port, `wsh-retronet-answer@<vmid>.<port>.service`, the same `modem-relay` as a caller's line
+  (it connects a modem when the guest first speaks, which mgetty's modem init does; with
+  `modemctl` the guest's DTR drop at the end of a call hangs up and the next init gets a fresh
+  modem). `unanswer` removes them; `status` lists them. The gateway must be on the same node (no TCP
+  answering lines yet).
+- **Two lines on COM1 and COM2 first, no new device code.** FreeBSD 4.11's GENERIC kernel has
+  `sio0` (COM1, IRQ 4) and `sio1` (COM2, IRQ 3) on, which are qemu-server's `serial0` and
+  `serial1`, so an ISP with a VGA console has two dial-in lines as installed. `pci-serial-4x`, the
+  plan's card, does not work with a period FreeBSD: its PCI ID (`1b36:0004`, Red Hat's, from 2012)
+  is in neither `puc`'s table nor `sio`'s PCI list, and `puc` is not in 4.11's GENERIC (read in
+  `sys/dev/puc/pucdata.c`, `sys/isa/sio.c` and `sys/i386/conf/GENERIC` on `releng/4.11`).
+  `sio2`/`sio3` are in GENERIC but disabled, at IRQ 5 and 9; QEMU's own COM3/COM4 use IRQ 4 and 3,
+  shared with COM1/COM2, which `sio` cannot share.
+- **The ISP's callers live in the retro subnet,** from a small pool of the ISP's own, published on
+  the segment by proxy ARP, and the ISP routes them to the gateway: they get the 1999 web, DNS and
+  the redirects like any NIC guest, with no change to the gateway. A real ISP had its own block;
+  that comes with stage 7.
+
+The stand-in ISP (`retronet/test/isp.sh`, in the hermetic test) is Debian's mgetty and pppd as a
+Linux ISP of the time ran them: mgetty answers the `RING` with `ATA`, shows a banner and `login:`,
+and starts `pppd` when the caller speaks PPP instead (AutoPPP); PAP checks the system's own
+accounts (`login`); a call takes the first free address of the pool by a lock file, as the
+gateway's own calls do; busybox serves the ISP's home page. Its two "serial ports" are ptys that
+`isp-line.py` connects to `line-5570.sock` at mgetty's first byte, as the node's relay does, and
+hangs the pty up at `NO CARRIER`, as DCD would (a pty has no modem lines). Connecting before the
+getty spoke made a call ring a line whose mgetty was still starting, whose `ATZ` then dropped it.
+
+Tested (`retronet/test.sh`, CI): atduck listens on `line-5570.sock`; a caller with no network but
+its modem dials 5570: `CONNECT` after the ISP's `ATA`, the banner, a login to a shell account and a
+command there, `NO CARRIER` after `exit`; a wrong password gets no shell; PPP with PAP as the ISP's
+user gets an address of the ISP's pool with the ISP as peer and the gateway as DNS server, the
+ISP's home page, and the archived web through the ISP's route to the gateway; the LAN canary stays
+unreachable; a second call takes the second line, a third gets `BUSY`; a line comes back after a
+hang-up; a wrong PAP password is refused. The patch's own cases by hand (a Python caller and line
+against atduck): hunting past a line in a call, `BUSY`, both hang-up directions, the ISP's port
+closing while it rings (the caller gets `NO CARRIER`), an unknown number. The package test: the
+unit's command line, `answer` on two ports, its refusals (the console port, a dial-out port, a bad
+number, a container), `status`, `unanswer`.
+
+Found in atduck and fixed in the same patch (none of it showed with one modem per call to a shell):
+
+- Modem IDs, which a modem-to-modem call finds the far modem by, were not unique: the lowest free
+  ID was looked for in a list assumed sorted but appended to, so a modem connected after one in
+  the middle had gone got an ID already in use, and a call rang the wrong modem.
+- A modem whose connection closed during a modem-to-modem call stayed in the call (the two
+  carriers refer to each other's modem), and one that closed while ringing killed atduck: its
+  `RING` timer kept it alive with its handle still in the event loop. It now hangs up first and
+  leaves the event loop at once.
+- A lost call said nothing in online command mode, and a call waiting for the far modem to answer
+  ended silently when that modem went away; both now end with `NO CARRIER` (a modem's own `ATH`
+  still says only `OK`). It mattered at once: a caller's `+++` reaches the ISP as data, the login
+  prompt echoes it, and the echo escapes the ISP's own modem (as on a real Hayes modem), so the
+  caller's `ATH` that followed left the ISP's getty waiting on a line with nobody on it.
+- `-l` became an ambiguous abbreviation with `--line`; `--listen` is now `listen|l`.
+
+Carrier: with #853's `serialN: socket,modemctl=1,carrier=1` the ISP's ports would also get DCD
+(on at `CONNECT`, off at `NO CARRIER`) and RI with each `RING`, through `modem-carrier`, with no
+change here. This branch does not depend on it: mgetty reads `RING` and `CONNECT` as text and the
+stand-in watches no modem lines; a FreeBSD ISP without it uses the call-out devices (`cuaa0`,
+which do not wait for DCD) and notices a caller's hang-up by `NO CARRIER` and LCP echo instead of
+DCD.
+
+Not verified: a QEMU guest on an answering line (the relay unit and `answer` on a node; the
+hermetic test's line is a pty); the FreeBSD ISP.
+
+#### Stage 5: what is left
+
+1. **Install media.** FreeBSD 4.11-RELEASE i386 (the last 4.x, 2005: `4.11-RELEASE-i386-disc1.iso`,
+   with its packages disc; from memory, not checked: sendmail and BIND 8 are in the base system,
+   and mgetty+sendfax, Apache 1.3, INN, Squid 2 and wu-ftpd are packages of that release), or a FreeBSD 3.5.1 disc set for an earlier
+   year. The owner puts them into the software archive; then a scripted install over the serial
+   console (sysinstall's scripted mode or a hand-made disk from the `bin` distribution with
+   `fdisk`/`disklabel`/`newfs` from the fixit shell).
+2. **The ISP guest on a node:** a VM with `serial0` and `serial1` as answering lines (`wsh-retronet
+   answer VMID 5570 --serial serial0,serial1`), a NIC on the retro bridge with a fixed address,
+   `mgetty` on `cuaa0`/`cuaa1` from `/etc/ttys` (or getty with `ic`/`ac` chat entries in
+   `gettytab`), `ppp -direct` or `pppd` from mgetty's AutoPPP with PAP against `/etc/master.passwd`,
+   proxy ARP, a pool from the retro subnet, the gateway as the default route. Then the period
+   services in turn: sendmail and qpopper for the users' mail, Apache 1.3 with `~user` pages, BIND
+   8 as the ISP's own resolver (forwarding to the gateway), INN, wu-ftpd, Squid 2 as the users'
+   proxy, an ircd (stage 7's IRC network starts here). RADIUS (an Ascend/Livingston-style RADIUS
+   server on the ISP for its own `pppd`) only if a second access server comes.
+3. **More lines.** `sio2`/`sio3` at IRQ 5 and 9 (a custom kernel, or 4.x's `boot -c` user
+   configuration) with qemu-server placing `serial2`/`serial3` there (qemu-server gives no IRQ per
+   port today), or a multiport card that period FreeBSD knows: QEMU's `pci-serial-4x` with the IDs
+   of the Oxford OX16PCI954 (`1415:9501`, the same layout: one I/O BAR, ports 8 bytes apart, the
+   standard clock), which `puc` attaches in a kernel built with `device puc`, as many ISPs' were.
+   That is device code (a new PCI ID for an existing model) and a qemu-server option, so it waits
+   for the first two lines working on a node.
+4. **Answering lines over TCP** (the ISP on another node than the gateway): a `modem_tcp`-style
+   listener per line with its own allow list, or the container line's way (`line CTID`) turned
+   round.
+5. **Stage 6 and 7** stay as planned above; the answering line is what the ISDN exchange's B
+   channels will also ring (an `isdnr` incoming call to the ISP number) once the ISP has an ISDN
+   side.
 
 ## Open
 

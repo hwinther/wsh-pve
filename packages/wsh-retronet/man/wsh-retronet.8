@@ -33,6 +33,15 @@ wsh-retronet \- the retro net gateway on a Proxmox VE node: its container and th
 .RB [ \-\-dir
 .IR DIR ]
 .br
+.B wsh-retronet answer
+.I VMID NUMBER
+.RB [ \-\-serial
+.IR serialN [, serialN ...]]
+.RB [ \-\-no\-modemctl ]
+.br
+.B wsh-retronet unanswer
+.I VMID
+.br
 .B wsh-retronet unline
 .I ID
 .RB [ \-\-keep\-login ]
@@ -159,6 +168,27 @@ names the node side of a mount point the container has; without it
 .B line
 creates /var/lib/wsh\-retro/ct\-\fICTID\fP and mounts it at /var/lib/wsh\-retro in the container.
 .TP
+.B answer \fIVMID NUMBER\fP
+Make the VM a dial-in machine (an ISP guest): each of its serial ports (default serial0) becomes
+one modem of the gateway's answering line
+.IR NUMBER ,
+whose socket is line\-\fINUMBER\fP.sock in the modem's directory (the gateway's
+.BR modem_lines ).
+A caller dialling
+.I NUMBER
+rings the first idle one; the guest answers with ATA (mgetty, or getty's answer chat). Sets
+.B serialN: socket,modemctl=1
+where qemu-server knows it (else plain
+.BR socket ;
+.B \-\-no\-modemctl
+for that) and enables
+.BR wsh\-retronet\-answer@\fIVMID\fP.\fIserialN\fP.service ,
+the same relay as a caller's line. Refuses the VM's console and a port that is its dial-out line.
+The gateway must be on this node.
+.TP
+.B unanswer \fIVMID\fP
+Stop and remove the VM's answering lines and their settings; the ports stay in its configuration.
+.TP
 .B unline \fIID\fP
 Stop and disable the VM's or container's relay and remove its settings, and the VM's login
 vm\fIID\fP in the gateway unless
@@ -180,7 +210,7 @@ does this by itself for a Linux bridge when Docker runs.
 .TP
 .B status
 Whether the node has /dev/ppp and the PPP modules, the modem's directory and socket, the gateway
-container that has the directory, the lines with their state, the containers' lines, and the
+container that has the directory, the lines with their state, the answering lines, the containers' lines, and the
 bridges with the Docker rule.
 .SH FILES
 .TP
@@ -189,6 +219,9 @@ The modem's directory, shared with the gateway; its socket is modem.sock.
 .TP
 /etc/wsh\-retro/modem\-\fIVMID\fP.env
 A line's port and target (SERIAL=, MODEM=).
+.TP
+/etc/wsh\-retro/answer\-\fIVMID\fP.\fIserialN\fP.env
+An answering line's number (NUMBER=).
 .TP
 /etc/wsh\-retro/ctline\-\fICTID\fP.env
 A container line's socket, its owner and the modem (SOCKET=, OWNER=, GROUP=, MODEM=).

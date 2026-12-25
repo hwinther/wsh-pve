@@ -1,5 +1,5 @@
-# prerm stops every instance of the template unit wsh-retronet-modem@.service (made at run time by
-# `wsh-retronet line`, one per VM) with a glob; deb-systemd-invoke takes unit names, not patterns.
+# prerm stops every instance of the template units wsh-retronet-modem@.service (made at run time by
+# `wsh-retronet line`, one per VM) and wsh-retronet-answer@.service (`answer`, one per port) with a glob; deb-systemd-invoke takes unit names, not patterns.
 wsh-retronet: maintainer-script-calls-systemctl [prerm:*]
 # wsh-retronet-docker-bridge@<bridge> must run after Docker has made its DOCKER-USER chain, and
 # again whenever Docker restarts: it belongs to docker.service, not to a boot target.

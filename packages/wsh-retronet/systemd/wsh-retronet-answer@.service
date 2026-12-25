@@ -1,0 +1,58 @@
+# One serial port of a dial-in machine on the retro net (an ISP guest, "The ISP era") as an
+# answering modem line of the retro net gateway (package wsh-retronet). One instance per port,
+# <vmid>.<port>, made by `wsh-retronet answer VMID NUMBER` (e.g. wsh-retronet-answer@120.serial0).
+#
+# The relay (/usr/lib/wsh-retronet/modem-relay, as for a caller's line) connects the VM's port
+# (/var/run/qemu-server/<vmid>.serialN) to the gateway's answering line NUMBER: the socket
+# line-<NUMBER>.sock in the modem's directory, where every connection is one modem of the line
+# (the gateway's modem_lines). A caller dialling NUMBER rings the first idle one: the guest sees
+# RING, answers with ATA (mgetty, getty's answer chat), and both sides get CONNECT. With
+# "serialN: socket,modemctl=1" the guest's DTR drop hangs the call up, and the relay connects a
+# fresh modem when the guest speaks again (its next modem init). /etc/wsh-retro/answer-<instance>.env
+# holds NUMBER=<the line's number>. The gateway must be on this node (no TCP answering lines yet).
+[Unit]
+Description=Answering modem line from VM port %i to the retro net gateway
+Documentation=man:wsh-retronet(8)
+After=pve-guests.service
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/wsh-retro/answer-%i.env
+ExecStart=/usr/lib/wsh-retronet/modem-relay /var/run/qemu-server/%i UNIX-CONNECT:/run/wsh-retro/modem/line-${NUMBER}.sock
+Restart=always
+RestartSec=5
+# Hardened: root only to open the two sockets (QEMU's belongs to root, the modem's to the gateway
+# container's users), with no other privilege. `systemd-analyze security wsh-retronet-modem@<vmid>`
+# rates it.
+CapabilityBoundingSet=CAP_DAC_OVERRIDE
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+DevicePolicy=closed
+PrivateIPC=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+UMask=0077
+# UNIX sockets only (the gateway on this node)
+RestrictAddressFamilies=AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

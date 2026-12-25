@@ -27,8 +27,9 @@ Description: retro net gateway on a Proxmox VE node: container and modem lines
  (pct create with the retro bridge, the uplink, a state mount point and the
  settings), shares the modem's directory and /dev/ppp with it, and connects a
  VM's serial port to the modem (the unit wsh-retronet-modem@<vmid>, a socat
- relay), on this node or over TCP to a gateway on another node. It loads the
- PPP modules at boot.
+ relay), on this node or over TCP to a gateway on another node. A dial-in
+ machine's serial ports (an ISP guest) can be the modems of an answering line
+ instead (wsh-retronet-answer@<vmid>.<port>). It loads the PPP modules at boot.
  .
  The template is published with the project's releases; the package works with
  stock pve-container and qemu-server and depends on none of the wsh-pve
