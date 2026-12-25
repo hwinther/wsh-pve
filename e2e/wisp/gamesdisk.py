@@ -4,7 +4,8 @@ e2e/wisp/games.py in the repository (which also fetches Freedoom and checks its 
 wisp-vm` (e2e/sparc/wisp_vm.py; the wsh-lab package ships this file next to it).
 
 On the disk: <program>-<arch> for each program and architecture given (fbdoom, wshdemo), both Freedoom
-WADs under their own names, fbDOOM's response files, Freedoom's licence, games.txt and README.txt. PID 1's
+WADs under their own names, fbDOOM's response files, with wshdemo its response file wshdemo.rsp,
+Freedoom's licence, games.txt and README.txt. PID 1's
 shell lists games.txt with `games` and starts an entry with `play <name>` (init.c, "Programs and games").
 
 Copyright (c) 2026 Hans Christian Winther-Sorensen
@@ -38,8 +39,10 @@ MODES = (
     ("-demo", "the DEMO1 timedemo at 1x, no sound (prints 'timed N gametics')", False, True),
 )
 # wshdemo's entries (e2e/3dfx/demo through the software renderer, e2e/3dfx/soft): name, arguments,
-# what it does. Its arguments are short, so they go into games.txt (and on the kernel command line)
-# without a response file.
+# what it does. Its arguments are short, so they go into games.txt without a response file.
+# WSHDEMO_RSP holds the first entry's arguments for the kernel command line (wisp_run=... --
+# @/data/wshdemo.rsp): the SS-5's OpenBIOS stops with an illegal instruction trap before Linux
+# starts when the command line has the word -nosound in it (the Browser SPARC page's SS-5).
 WSHDEMO_MODES = (
     ("wshdemo", "-nosound",
      "wshdemo, the cube, tunnel and plasma (software renderer), no music; Space: next part, Esc quits"),
@@ -47,6 +50,7 @@ WSHDEMO_MODES = (
     ("wshdemo-check", "-check -hold 3",
      "wshdemo -check: each part drawn once and its probe pixels checked, then it ends"),
 )
+WSHDEMO_RSP = "wshdemo.rsp"
 
 
 def fbdoom_response(game, sound=False, demo=False):
@@ -137,7 +141,8 @@ def about(root, header="wisp games disk", fbdoom_commit=None):
     if demo_archs:
         lines += ["", "wshdemo (play <name>):"]
         lines += [f"    {name:<15} {args or '(no arguments)'}" for name, args, _ in WSHDEMO_MODES]
-        lines += ["Space goes to the next part, M toggles the music, Esc quits."]
+        lines += [f"{WSHDEMO_RSP} holds the first one's arguments for the kernel command line (-- @/data/{WSHDEMO_RSP}).",
+                  "Space goes to the next part, M toggles the music, Esc quits."]
     lines += [""]
     if doom_archs:
         lines += [f"fbDOOM is GPL-2.0: commit {fbdoom_commit} of" if fbdoom_commit else "fbDOOM is GPL-2.0:"]
@@ -165,14 +170,16 @@ def write(path, text):
 
 def stage(root, fbdoom, wads, licence, wshdemo=None, header="wisp games disk", fbdoom_commit=None):
     """Lay the disk out in the new directory root: fbdoom-<arch> ({arch: path}), the WADs ({game: path},
-    under their own names) with their response files, Freedoom's licence, wshdemo-<arch> ({arch: path}),
-    games.txt and README.txt; executables 0755, the rest 0644."""
+    under their own names) with their response files, Freedoom's licence, wshdemo-<arch> ({arch: path})
+    with wshdemo.rsp, games.txt and README.txt; executables 0755, the rest 0644."""
     os.makedirs(root, mode=0o755)
     for program, binaries in ((FBDOOM, fbdoom), (WSHDEMO, wshdemo or {})):
         for arch, path in binaries.items():
             if arch not in MACHINES:
                 raise ValueError(f"{program}: unknown architecture {arch}")
             shutil.copyfile(path, os.path.join(root, f"{program}-{arch}"))
+    if wshdemo:
+        write(os.path.join(root, WSHDEMO_RSP), WSHDEMO_MODES[0][1] + "\n")
     for game, path in wads.items():
         shutil.copyfile(path, os.path.join(root, GAMES[game][0]))
     for name, text in response_files(list(wads)).items():

@@ -102,12 +102,15 @@ class Disk(unittest.TestCase):
                 "COPYING-freedoom.txt", "README.txt", "fbdoom-sparc32", "fbdoom-x86_64",
                 "freedoom1-demo.rsp", "freedoom1-sound.rsp", "freedoom1.rsp", "freedoom1.wad",
                 "freedoom2-demo.rsp", "freedoom2-sound.rsp", "freedoom2.rsp", "freedoom2.wad", "games.txt",
-                "wshdemo-x86_64"])
+                "wshdemo-x86_64", "wshdemo.rsp"])
             entries = [line.split("\t") for line in (root / "games.txt").read_text().splitlines()
                        if not line.startswith("#")]
-            # every response file is a game in the manifest, run by fbdoom-<arch> with it
+            # every response file but wshdemo's is a game in the manifest, run by fbdoom-<arch> with it
             doom_entries = [e for e in entries if e[1] == "fbdoom"]
-            self.assertEqual(sorted(e[0] + ".rsp" for e in doom_entries), sorted(p.name for p in root.glob("*.rsp")))
+            self.assertEqual(sorted(e[0] + ".rsp" for e in doom_entries),
+                             sorted(p.name for p in root.glob("*.rsp") if p.name != gamesdisk.WSHDEMO_RSP))
+            # wshdemo.rsp: the wshdemo entry's arguments, for the kernel command line
+            self.assertEqual((root / "wshdemo.rsp").read_text(), "-nosound\n")
             self.assertTrue(all(e[2] == f"@/data/{e[0]}.rsp" for e in doom_entries))
             self.assertEqual({len(e) for e in entries}, {4})
             self.assertEqual({e[1] for e in entries}, {"fbdoom", "wshdemo"})

@@ -32,6 +32,7 @@ A second row of buttons picks the mode (`?mode=`) on the three machines that hav
 | Doom | `doom` | sun4u, PC | fbDOOM with Freedoom: Phase 1, resumed at its title screen. It runs, but far too slowly to play (see "How fast") |
 | Creator3D | `ffb` | sun4u | The framebuffer mode on sun4u's Creator3D (FFB) in the UPA slot instead of the std VGA: 1152 x 900 in 24 bits, with the Sun keyboard and mouse |
 | Creator3D Doom | `ffb-doom` | sun4u | Doom on the Creator3D, at 3x (960 x 600) |
+| wshdemo | `wshdemo` | SS-5, sun4u, PC | wshdemo (`e2e/3dfx/demo`, the 3dfx guide's demo) through its software renderer: a lit cube, a tunnel and a plasma, 10 s each, round and round, drawn at 320 x 240 and shown at 2x (3x on the SS-5's cg3, through a 6x7x6 colour cube with a dither). Its frame rate is in the corner and on the serial console once a second: the speed test (see "How fast"). Space: next part, F: frame rate on or off, Esc: the shell |
 
 Click the screen to type on the machine's keyboard, and the terminal to type on the serial line.
 "Capture the mouse" hands the pointer to the machine until Esc. The screens are the SS-5's cg3
@@ -59,17 +60,18 @@ Sun PROM, Sun disk or other Sun or Oracle software is part of it, and none ever 
 | `qemu-cgthree.bin`, `qemu-ffb.bin`, `vgabios-stdvga.bin` | 1 KB, 2 KB, 39 KB | The displays' ROMs, from the same package: the cg3's and the Creator3D's FCode and the std VGA's BIOS (display modes only) |
 | `wisp-<arch>-kernel` | 1.3-3.1 MB | wisp's tier-1 kernel per architecture: Linux 7.3 `tinyconfig` with a one-program initramfs (PID 1 built with nolibc) |
 | `wisp-<arch>-kernel-fb` | 3.6, 4.9, 2.1 MB | The framebuffer kernel for the display modes of the SS-5, sun4u and the PC: the display, keyboard, disk and sound drivers on top |
-| `wisp-games.squashfs` | 17.5 MB | The games disk (sun4u and the PC, display modes only): fbDOOM for both and Freedoom 0.13.0. `fbdoom-source.tar.gz` is fbDOOM's source (GPL-2.0) |
+| `wisp-games.squashfs` | 17.7 MB | The games disk (Doom and wshdemo modes only): fbDOOM for sun4u and the PC, Freedoom 0.13.0, and wshdemo for the SS-5, sun4u and the PC (`e2e/3dfx/demo`, GPL-3, about 0.2 MB each). `fbdoom-source.tar.gz` is fbDOOM's source (GPL-2.0) |
 | `wisp-ss5-128m`, `wisp-sun4u-256m`, `wisp-pc-128m`, `wisp-virt-256m` `.state` and `.log` | 4.8, 14.3, 12.9, 9.7 MB | Each machine saved at wisp's first prompt, and the console output up to there (see below) |
 | `wisp-ss5-fb-128m`, `wisp-sun4u-fb-256m`, `wisp-pc-fb-256m`, `wisp-sun4u-ffb-256m` | 6.9, 18.6, 18.0, 19.7 MB | The same for the framebuffer mode (the last on the Creator3D) |
 | `wisp-sun4u-doom-256m`, `wisp-pc-doom-256m`, `wisp-sun4u-ffb-doom-256m` | 46.9, 44.0, 64.3 MB | The machine with fbDOOM at its title screen (the last on the Creator3D) |
+| `wisp-ss5-wshdemo-128m`, `wisp-sun4u-wshdemo-256m`, `wisp-pc-wshdemo-256m` | 15.8, 27.6, 26.3 MB | The machine with wshdemo running in its cube |
 | `machines.json` | 4 KB | The machines' QEMU options, firmware and kernel, read by the page and by the build's snapshot scripts |
 | `xterm.js`, `xterm.css` | 0.3 MB | The terminal, from Debian's `libjs-xterm` 5.5.0 |
 | `coi-sw.js` | 2 KB | A service worker that makes the page cross-origin isolated (see below) |
 
 The WebAssembly modules and the snapshots compress well: gzip takes the four modules to 4.9, 6.8,
 8.3 and 8.3 MB, the serial shells' snapshots to 1.3-2.5 MB, the framebuffer ones to 2.0-4.2 MB and
-Doom's to 12-13 MB (the Creator3D's: 3.1 and 12.9 MB). All the files together are 398 MB; a page
+Doom's to 12-13 MB (the Creator3D's: 3.1 and 12.9 MB). All the files together are 468 MB; a page
 downloads only its own machine's and mode's.
 
 On the SS-5, QEMU starts as
@@ -283,6 +285,38 @@ a browser can be too slow to finish one in the 10 ms between them: the ticks nes
 kernel's stack ran out and QEMU stopped. The patch makes up for the system timer's ticks only, the
 ones Linux counts, so that it doesn't do the same to an SMP kernel.
 
+### wshdemo
+
+wshdemo (the `wshdemo` mode) draws everything with the emulated CPU: a software renderer
+(`e2e/3dfx/soft`) fills a 320 x 240 frame with textured, lit, fogged and blended triangles, converts
+it for the display and writes it to `/dev/fb0`. It has no files to load and no waits of its own, so
+its frame rate is a speed test of the emulator; it prints `WSHDEMO: FPS part=... fps=... ms=...` on
+the serial console about once a second (once a frame when a frame takes longer) as well as showing
+it on the screen. Each part runs for 10 s of the guest's time, round and round.
+
+Measured 2026-12-25 with headless Chromium 156 (Debian's `chromium`, driven by Playwright 1.64.1) in
+a container on a 14-vCPU virtual machine (Core i9-9900K), the page served from `localhost`, with
+`MODES=wshdemo browser-check.mjs`, three runs each of a TCI and a `TCG=wasm` build made from the
+same tree with `web/Dockerfile`. The check resumes the snapshot (taken in the cube), waits for the
+cube, the tunnel, the plasma, the cube and the tunnel again, and takes each part's frame rate over
+its first whole turn after the one it was resumed in, from the frame times on the FPS lines, less
+each turn's first line. Frames a second, the median of three runs:
+
+| TCI / WebAssembly | SS-5 (cg3, 8 bits, 3x) | sun4u (std VGA, 2x) | PC (std VGA, 2x) |
+| --- | --- | --- | --- |
+| Cube | 0.27 / 2.54 | 0.40 / 3.17 | 0.56 / 4.13 |
+| Tunnel | 0.12 / 1.43 | 0.17 / 1.62 | 0.21 / 2.33 |
+| Plasma | 0.21 / 2.44 | 0.33 / 2.81 | 0.45 / 3.17 |
+
+So a frame takes 2-8 s under the interpreter and 0.25-0.7 s with the WebAssembly backend, 7-12 times
+faster, more in the tunnel (its fog and blending, per pixel) than in the cube. The runs agreed within
+10% except the SS-5's cube (0.22-0.27 and 2.2-2.9). The native QEMU (TCG on the same host) that makes
+the snapshots shows 62, 68-75 and 105-110 frames a second in the cube on the SS-5, sun4u and the PC
+(on the transcript the page shows before it resumes), so the browser runs this 22-26 times slower
+than native TCG with the WebAssembly backend and 180-230 times with the interpreter. The SS-5 is the slowest of the three: its frame is
+dithered into the cg3's 256 colours and shown at 3x, 960 x 720, where the others show it at 2x.
+The workflow's checks print the same numbers for its runner (`wshdemo frames`).
+
 ## Building it
 
 `web/Dockerfile` builds the files from Debian packages only: Emscripten 6.0.5 from Debian sid,
@@ -318,6 +352,14 @@ service worker is allowed without HTTPS. `python3 -m unittest discover -s web/te
 
 - A display for Arm virt (ramfb or virtio-gpu, with a virtio keyboard): its module has neither device.
 - Doom on the SS-5: fbDOOM for sparc32 needs the uClibc-ng toolchain, which this build doesn't have.
+- wshdemo on the Creator3D: wshdemo shows each frame with `write()` on `/dev/fb0`, which Linux's
+  `ffb` driver passes to the card a byte at a time, so a frame at 3x took about 155 s under the
+  interpreter (it measures that path, not the CPU). It would need to draw through the card's mapped
+  24-bit view, as fbDOOM does there.
+- The SS-5's OpenBIOS stops with an illegal instruction trap after "switching to new context", before
+  Linux starts, when the kernel command line has the word `-nosound` in it, at its end or at its
+  start (the same line with `--` and no `-nosound` boots). The wshdemo mode passes its `-nosound` in
+  `wshdemo.rsp` on the games disk instead; the cause in OpenBIOS is not looked into.
 - Sound (the CS4231 and the PC's sound cards through WebAudio) and networking (a WebSocket proxy).
 - A smaller PC module: like Arm's, it could leave out the boards and devices the `pc` machine
   doesn't use.

@@ -6,7 +6,7 @@
     <title>Browser SPARC</title>
     <meta
       name="description"
-      content="A SPARCstation 5 emulated in the browser, and a sun4u, a PC and an Arm virt machine: QEMU built for WebAssembly and wisp's Linux shell on the serial console, and on a canvas with the framebuffer and Doom."
+      content="A SPARCstation 5 emulated in the browser, and a sun4u, a PC and an Arm virt machine: QEMU built for WebAssembly and wisp's Linux shell on the serial console, and on a canvas with the framebuffer, Doom and wshdemo."
     />
     <link rel="icon" href="../favicon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="xterm.css" />
@@ -234,6 +234,13 @@
         Sun Ultra, and loading a level ten to twenty seconds. Esc also releases a captured mouse.
         <em>Creator3D</em> and <em>Creator3D Doom</em> do the same on the Sun Ultra's Creator3D (FFB)
         at 1152 x 900, with a Sun keyboard and mouse; Doom is slower there still.
+      </p>
+      <p class="help">
+        <em>wshdemo</em> on the SS-5, the Sun Ultra and the PC runs this project's demo: a lit, textured cube, a tunnel with fog and stars, and a
+        plasma, all drawn by the emulated CPU in software, one after the other for as long as it
+        runs. Its frame rate is in the corner of the screen, and on the serial console once a
+        second: a speed test for the emulator. Space switches the part, F hides the frame rate, Esc
+        quits to the shell.
       </p>
     </main>
     <script src="xterm.js"></script>
