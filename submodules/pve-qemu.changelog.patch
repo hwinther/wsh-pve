@@ -1,8 +1,14 @@
 diff --git a/debian/changelog b/debian/changelog
-index 9da9d72..04881c0 100644
+index 9da9d72..6f9ab2b 100644
 --- a/debian/changelog
 +++ b/debian/changelog
-@@ -1,10 +1,854 @@
+@@ -1,10 +1,860 @@
++pve-qemu-kvm (11.1.3-4+wsh124) trixie; urgency=medium
++
++  * feat(isdn): an HFC-S PCI ISDN card for x86 guests (stage 1) (#857)
++
++ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Fri, 25 Dec 2026 20:03:42 +0000
++
 +pve-qemu-kvm (11.1.3-4+wsh123) trixie; urgency=medium
 +
 +  * feat(retronet): the far end's NO CARRIER reaches the guest's DCD
