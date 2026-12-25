@@ -319,6 +319,23 @@ than native TCG with the WebAssembly backend and 180-230 times with the interpre
 dithered into the cg3's 256 colours and shown at 3x, 960 x 720, where the others show it at 2x.
 The workflow's checks print the same numbers for its runner (`wshdemo frames`).
 
+sun4u's Creator3D (`ffb-wshdemo`, 3x, 960 x 720) keeps up with its std VGA although it shows 2.25
+times the pixels. wshdemo maps the card's 32-bit view, as an X server does, and stores each pixel
+there; QEMU's model keeps that view as plain RAM (`e2e/3dfx/soft/fbdev.c`). Measured on 2026-12-25
+in the same way, frames a second:
+
+| Cube / tunnel / plasma | sun4u Creator3D (3x) | sun4u std VGA (2x), same runs |
+| --- | --- | --- |
+| TCI, the VM above (median of three runs) | 0.40 / 0.18 / 0.33 | 0.42 / 0.18 / 0.33 |
+| WebAssembly, the workflow's runner (one run) | 3.44 / 2.12 / 3.01 | 3.78 / 2.21 / 3.29 |
+| Native TCG, the snapshot's transcript | 49-50 in the cube | 63-64 in the cube |
+
+Before that, wshdemo wrote each frame to `/dev/fb0`, which Linux's `ffb` driver passes to the card's
+24-bit view a byte at a time, each byte an access to a device in QEMU. A frame then took 160-165 s
+under the interpreter, 100-200 s with the WebAssembly backend (on a busy host) and about 1.1 s in a
+native QEMU, in every part alike. With the WebAssembly backend the VM above was shared with other
+jobs during these measurements, and its numbers varied too much to give.
+
 ## Building it
 
 `web/Dockerfile` builds the files from Debian packages only: Emscripten 6.0.5 from Debian sid,
