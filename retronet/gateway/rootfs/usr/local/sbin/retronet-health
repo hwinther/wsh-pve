@@ -16,4 +16,11 @@ if [ -n "$gw" ]; then
   exec 3<>"/dev/tcp/$gw/1990" || { echo "HTTP proxy not answering on $gw:1990"; exit 1; }
   exec 3>&-
 fi
+if [ ! -e /run/retronet/off/wrp ] && [ -n "$gw" ]; then
+  port=$(sed -n "s/^WRP_PORT='\(.*\)'$/\1/p" /run/retronet/wrp.env 2>/dev/null)
+  if [ -n "$port" ]; then
+    exec 3<>"/dev/tcp/$gw/$port" || { echo "WRP not answering on $gw:$port"; exit 1; }
+    exec 3>&-
+  fi
+fi
 echo ok

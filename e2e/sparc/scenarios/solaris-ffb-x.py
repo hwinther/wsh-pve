@@ -106,12 +106,13 @@ def start_x(m, v):
     # (a command ending in & would end in "&;" before shell()'s marker: & true)
     shell(m, f"{OW}/Xsun :0 -dev /dev/fbs/ffb0 -nobanner > /tmp/x.log 2>&1 & true")
     t0 = time.time()
-    check(m, f"for i in 1 2 3 4 5 6 7 8 9 10 11 12; do {OW}/xdpyinfo -display :0 >/dev/null 2>&1 && break; "
-             f"sleep 10; done; {OW}/xdpyinfo -display :0 | grep 'depth of root'", r"depth of root window:\s+8",
+    # Xsun may refuse the next connection while resetting after its last client.
+    check(m, f"for i in 1 2 3 4 5 6 7 8 9 10 11 12; do {OW}/xdpyinfo -display :0 >/tmp/ffb.info 2>&1 && break; "
+             "sleep 10; done; grep 'depth of root' /tmp/ffb.info", r"depth of root window:\s+8",
           "Xsun on /dev/fbs/ffb0 (8-bit root window)", 300)
     m.metrics["x_s"] = round(time.time() - t0, 1)
     w, h = x_size(v)
-    check(m, f"{OW}/xdpyinfo -display :0 | grep dimensions", rf"dimensions:\s+{w}x{h} pixels",
+    check(m, "grep dimensions /tmp/ffb.info", rf"dimensions:\s+{w}x{h} pixels",
           f"Xsun's screen of {w}x{h}")
     shell(m, "DISPLAY=:0; export DISPLAY")
 

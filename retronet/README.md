@@ -17,6 +17,7 @@ serial port (off by default), and an egress filter so the guests reach neither t
 | `compose.yml` | The gateway between a retro network and an uplink, for a trial by hand |
 | `compose.online.yml` | Adds the real internet to the trial |
 | `compose.test.yml`, `test/`, `test.sh` | The hermetic test |
+| `compose.wrp-test.yml`, `test/wrp-client.py`, `test/wrp/`, `test-wrp.sh` | WRP's hermetic test, with the image with WRP (the Dockerfile's stage `gateway-wrp`) |
 
 ## Test
 
@@ -37,6 +38,14 @@ redial). A QEMU guest (`test/guest/`, built with `e2e/dialup`'s `build-guest.sh`
 port through the node relay's command. Then the gateway is recreated with the cache online and the
 modem off: misses, the store, `retronet-warm`, export and import. The workflow
 `.github/workflows/retronet.yml` runs it on pull requests that touch `retronet/`.
+
+WRP, today's web as pictures, is in the image's stage `gateway-wrp` only (Chromium makes it 968 MB
+instead of 381 MB) and off until `wrp = yes`. Its test builds that stage and checks it against a page
+server on the same fake internet (`live.example.net`, `test/wrp/`):
+
+```sh
+retronet/test-wrp.sh      # KEEP=1 keeps the stack running
+```
 
 The Docker host needs `/dev/ppp` (`modprobe ppp_generic ppp_async`); so does `compose.yml`.
 `RETRONET_TAG` sets the tag of the images it builds (default `local`).

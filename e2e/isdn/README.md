@@ -6,11 +6,13 @@ in NT mode, reached over Osmocom's PH-socket. This directory has what it takes t
 next to Proxmox VE and join it to a VM. The results and the model are in `submodules/SPARC.md`
 ("ISDN activation on the DBRI", "LAPD on the DBRI's D channel" and "The DBRI's B channels").
 
-What works (stage 4): layer 1 activation, TEI assignment, layer 2, calls, and IP over PPP. The
-exchange hands each call to an Osmo-CC peer, `cc-echo.py`, which answers it and sends the B
-channel back. A data call (`isdns -s data64`) gets its own HDLC frames back, and a voice call hears
+What works (stage 4): layer 1 activation, TEI assignment, layer 2, calls both ways, and IP over
+PPP. The exchange hands each call to an Osmo-CC peer, `cc-echo.py`, which answers it and sends the
+B channel back. A data call (`isdns -s data64`) gets its own HDLC frames back, and a voice call hears
 itself. Data calls to the PPP number go to `pppd` instead, in the container or in the retro net's
-gateway, so SunISDN's `ispppd` gets an IP link (see "PPP over a B channel"). There is no routing
+gateway, so SunISDN's `ispppd` gets an IP link (see "PPP over a B channel"), on one B channel or
+on both with PPP Multilink (see "PPP Multilink over both B channels"). `cc-call.py` makes
+calls the other way, from the exchange to the guest (see "Calls to the guest"). There is no routing
 between lines yet.
 
 ## Why a relay
@@ -80,6 +82,7 @@ A Debian 13 LXC container, unprivileged. 1 GB of memory is plenty.
    ```sh
    install -D -m 0755 phsock-relay.py /usr/local/lib/wsh-isdn/phsock-relay.py
    install -D -m 0755 cc-echo.py /usr/local/lib/wsh-isdn/cc-echo.py
+   install -D -m 0755 cc-call.py /usr/local/lib/wsh-isdn/cc-call.py   # calls to the guest
    install -m 0644 systemd/wsh-isdn-relay@.service systemd/wsh-isdn-exchange@.service \
      systemd/wsh-isdn-echo.service /etc/systemd/system/
    systemctl daemon-reload
@@ -266,10 +269,17 @@ exchange's container needs is a connection to the modem:
 
 - on the gateway's node, a line of its own: `wsh-retronet line <ctid> --dir /var/lib/wsh-isdn` puts
   `retro-modem.sock` (owned by the container's root, mode 0600) beside the exchange's sockets and
-  relays each connection to the modem (`wsh-retronet-ctline@<ctid>`); then `--ppp-modem
-  unix:/var/lib/wsh-isdn/retro-modem.sock` here. Without `--dir`, `line` adds a mount point at
-  `/var/lib/wsh-retro` of its own. Tried on the test node from inside the exchange's container
-  (`AT`, a call to 5555 and PPP); the exchange itself was not switched to it yet;
+  relays each connection to the modem (`wsh-retronet-ctline@<ctid>`, package `wsh-retronet` 0.4 or
+  later); then `--ppp-modem unix:/var/lib/wsh-isdn/retro-modem.sock` here, for the unit in
+  `/etc/default/wsh-isdn-echo`:
+
+  ```sh
+  CC_ECHO_ARGS="--ppp 2001 --ppp-modem unix:/var/lib/wsh-isdn/retro-modem.sock"
+  ```
+
+  Without `--dir`, `line` adds a mount point at `/var/lib/wsh-retro` of its own. On the test node
+  the exchange used it for the guest's calls to 2001 (`CONNECT 115200`, 10.0.99.200, HTTP from
+  VintageHive), with no `socat` of our own on the node;
 - on another node, the modem's TCP listener: `modem_tcp = 2323` and the container's address in
   `modem_tcp_allow` on the gateway, and `--ppp-modem tcp:<gateway>:2323` here. The line is plain
   TCP with no login: keep it on a network you trust.
@@ -277,6 +287,143 @@ exchange's container needs is a connection to the modem:
 The numbers with a login (5557, 5559, 5560) take a user of the gateway's logins; a login with an
 address gives the ISDN caller a fixed address (`retronet-dialup add <user> --address <ip>` in the
 gateway).
+
+## PPP Multilink over both B channels
+
+SunISDN 1.0.4 does PPP Multilink (MP, RFC 1717, now RFC 1990): with `lcp_encapsulation MP`, ispppd
+dials a second call on B2 and spreads its packets over both calls, for twice the bandwidth (about
+110 kbit/s each way instead of 59). The far end is `pppd` in the container: `cc-echo.py
+--ppp-multilink` (or `CC_ECHO_ARGS="--ppp 2001 --ppp-multilink"` for the unit) adds `multilink mrru
+1600` to its options. Each call still gets its own pppd on its own pty; pppd keeps a bundle per peer
+(its endpoint discriminator, or its PAP/CHAP name), so the first call's pppd makes `ppp0` (`New bundle
+ppp0 created`), the second call's pppd joins it (`Link attached to ppp0`), and the kernel's
+multilink sends each packet as MP fragments over both. The retro net's modem is one line to one
+pppd, so `--ppp-multilink` does not go with `--ppp-modem`.
+
+The guest's `/etc/opt/SUNWisdn/isppp.cf`, with `192.0.2.2 isdn-local` and `192.0.2.1 isdn-peer` in
+`/etc/hosts`:
+
+```text
+version 1
+use_caller_id off
+ifconfig ifppp0 plumb isdn-local isdn-peer netmask + up private
+isdn_path
+	name			isdn-peer
+	interface		ifppp0
+	inactivity_timeout	300
+	called_number		2001 1 isdn_0 A data64
+	called_number		2001 1 isdn_0 A data64
+	ipcp_compression	off
+	lcp_compression		off
+	ccp			off
+	require_authentication	off
+	lcp_encapsulation	MP
+	lcp_mrru		1600
+	bandwidth_controller	on
+	clamp			2
+	bandwidth		2
+```
+
+One `called_number` line per link (SunISDN's sample config, "Bandwidth On Demand"); with
+`bandwidth_controller on` ispppd adds the second call by itself. `lcp_endpoint` may be left out:
+ispppd then sends a class 1 (locally assigned) discriminator, and pppd bundles by that. In the lab
+the second call came 10 s after the first (twice), and once only 70 s later, under load.
+
+What the peer logs with `-v` (`MP seq <n> <B/E flags>`, and the packet's protocol in a first
+fragment) shows the two ways of using a bundle. pppd cuts each full-size packet in two, the first
+fragment (B) on one call and the last (E) on the other; ispppd sends whole packets (BE), one call
+after the other:
+
+```text
+call 2: far end -> line: MP seq 899 E: 748 bytes
+call 3: far end -> line: MP seq 900 B: IP 748 bytes
+call 2: far end -> line: MP seq 901 E: 748 bytes
+call 3: line -> far end: MP seq 599 BE: IP 52 bytes
+call 2: line -> far end: MP seq 600 BE: IP 52 bytes
+```
+
+Each call's summary counts its MP fragments and their sequence numbers, which run on across both
+calls: `MP fragments 696 (seq 0..1352) in and 1124 (seq 0..2169) out` on B1 and `657 (seq
+39..1351) in and 1046 (seq 78..2168) out` on B2. The DBRI's trace has the same split: pipes 4/5
+(B1) and 6/7 (B2) each carry about half the frames, all with a good CRC.
+
+Transfers (FTP to and from the guest's `in.ftpd`, 300,000 random bytes, Python's `ftplib` in the
+container, the data compared after the round trip):
+
+| Link | To the guest | From the guest |
+| --- | --- | --- |
+| one B channel (`lcp_encapsulation PPP`) | 40.7 s, 59.0 kbit/s | 40.8 s, 58.8 kbit/s |
+| MP over B1 and B2 | 21.0 s, 114.5 kbit/s | 22.1 s, 108.5 kbit/s |
+
+The first MP transfer after the second call joined took 23.9 s and 22.0 s (100.6 and 108.9
+kbit/s); the later ones 21.0 s and 22.1-22.2 s. A single B channel gives 92 % of its 64 kbit/s to
+TCP payload; the bundle 85-89 % of 128.
+
+## Calls to the guest
+
+`cc-call.py` places a call from the exchange to the guest. It runs in the exchange's container and
+talks to the endpoint's own Osmo-CC port (`--endpoint`, default 127.0.0.1:4200: each exchange
+takes the first free port from 4200 on, so with more than one line check which is whose). The endpoint brings the line up from its side and sends the SETUP to
+every terminal on it; the terminal whose number it is answers.
+
+```sh
+cc-call.py --to 1001 --send f                  # a data call: f in HDLC frames of 256 octets
+cc-call.py --to 1001 --send f --save reply     # and keep what the guest sends back
+cc-call.py --to 1001 --echo --hold 30          # send every frame the guest sends back to it
+cc-call.py --to 1001 --voice --send t1k.al --save in.al     # a speech call (A-law octets)
+cc-call.py --to 1001 --from 2000 --ppp         # PPP: pppd on a pty here (--pppd-options)
+```
+
+`--to` is the guest's own number (SunISDN: `cc_calling_nb` in `/etc/opt/SUNWisdn/te/0`), `--from`
+the calling number it is shown (default 2000). The call ends when the guest hangs up, `--hold`
+seconds after the file is sent, when `pppd` exits, or at `--timeout` (60 s). The exit status is 0
+when the guest answered, 1 when it did not (rejected, not answered, the endpoint gone) and 2 when a
+frame came with a bad FCS. `-v` logs every Osmo-CC message.
+
+In SunISDN 1.0.4 an incoming data call goes to the program holding the FIFO `/tmp/.isppp.fifo`,
+normally `ispppd`:
+
+- **`isdnr`**, SunISDN's test receiver: `isppp stop`, then `isdnr -f /tmp/rx`. It writes every
+  frame to the file and answers each with `ACK`:
+
+  ```text
+  # isdnr -f /tmp/rx                       (guest)
+  [isdns] Received connection indication calling_adddress 2000 channel_id 1 channel_rate 64000
+  [isdns] received 24 bytes
+  [isdns] Done.
+  $ cc-call.py --to 1001 --send f          (exchange)
+  answered: CLEARMODE/8000/1, RTP to 127.0.0.1:16384
+  call 1: <- line: frame of 3 octets: ACK
+  call held 5 s after the file, hanging up
+  ```
+
+  20,000 random bytes came through in 79 frames with equal `cksum` on both sides. With the guest's
+  own call to the echo peer on B1, a call to the guest gets B2.
+- **`ispppd`**: a path whose `called_number` is the caller's number, with `use_caller_id on` (the
+  default); ispppd finds the path for an incoming call by the calling number, or by PAP/CHAP with
+  `use_caller_id off`. For `cc-call.py --from 2000 --ppp` and its default pppd options:
+
+  ```text
+  version 1
+  use_caller_id on
+  ifconfig ifppp0 plumb isdn-local isdn-peer netmask + up private
+  isdn_path
+  	name			isdn-peer
+  	interface		ifppp0
+  	called_number		2000 1 isdn_0 A data64
+  	require_authentication	off
+  	lcp_encapsulation	PPP
+  	ipcp_compression	off
+  	lcp_compression		off
+  	ccp			off
+  ```
+
+  with `192.0.2.2 isdn-local` and `192.0.2.1 isdn-peer` in `/etc/hosts`. Then `ping 192.0.2.2` in
+  the container goes over the call (about 150 ms).
+
+A speech call is offered to neither: SunISDN alerts and clears it after about 6 s. The endpoint logs
+`unhandled message: cmd(0x11000)` once a call: that is `MT_ASSIGN` (the answering terminal's own
+layer 3 process), harmless.
 
 ## Tests
 
@@ -286,9 +433,14 @@ The tools here have unit tests that need nothing but Python 3 (the relay's run o
 cd e2e/isdn && python3 -m unittest -v
 ```
 
+`test_cc_call.py` plays the endpoint against the caller (the SETUP's IEs and offer, a file in frames
+acknowledged as `isdnr` does, a bad FCS, `--echo`, a speech call, a rejected call, the guest hanging
+up, PPP through a stand-in pppd and pppd exiting).
+
 `test_phsock_relay.py` plays QEMU and the endpoint around a real relay (the audit, held messages,
 a line that never comes up, `--no-tei-audit`, a reconnect), `test_cc_echo.py` plays the endpoint
 against the echo peer (attach, a speech call echoed with the peer's SSRC, a wrong number, the 10 s
 keepalive; HDLC and async PPP framing; a PPP call through a stand-in pppd and through a stand-in
-modem, and a modem that answers `NO CARRIER`) and `test_alaw_tone.py` checks the codec and the measurement. The DBRI side is in the
+modem, and a modem that answers `NO CARRIER`; MP headers in both sequence number formats, and two
+calls with `--ppp-multilink` carrying fragments of one bundle) and `test_alaw_tone.py` checks the codec and the measurement. The DBRI side is in the
 qtest `sun4m-dbri-isdn-test` (pve-qemu).

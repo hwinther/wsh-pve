@@ -556,6 +556,13 @@ MATRICES["sparc64"] = [
     ("nb111-cd-ffb-sparc64", "sparc64-boot-cd.py", None, NB111_CD64,
      {"GUEST": "netbsd", "VGA": "ffb", "CONSOLE": "fb", "MACHINE": "sun4u,sun-keyboard=on",
       "EXPECT": "Installation auf Deutsch", "TYPE": "b\r", "TYPE_EXPECT": "Festplatte|installieren"}),
+    # Debian 12's CD on the Creator3D: GRUB's menu on the card (OpenBIOS patch 0056: /options
+    # screen-#columns and screen-#rows are the FCode console's 80x34), then the installer on fbcon.
+    # Linux's ffb gives /dev/fb0 no memory size (smem_len 0, on a real card too), so the installer's
+    # bterm can't map it and the screen stays black; framebuffer=false keeps it on fbcon
+    ("deb12-cd-ffb-sparc64", "sparc64-boot-cd.py", None, DEB12_CD64,
+     {"GUEST": "debian", "VGA": "ffb", "CONSOLE": "fb", "MACHINE": "sun4u,sun-keyboard=on",
+      "DI_ARGS": "debian-installer/framebuffer=false", "EXPECT": r"Select a language|Choose a language"}),
     ("nb111-install-sparc64", "netbsd-install-sparc64.py", None, NB111_CD64, {}),
     ("nb111-disk-sparc64", "sparc64-boot-disk.py", NB111_64, None, {"GUEST": "netbsd", "BOOTS": "2", **NB_NET64}),
     # virtio-net-pci as the NIC and a virtio-blk disk (the CD as a read-only disk): NetBSD drives both;
@@ -761,6 +768,9 @@ MATRICES["lemu-sun4u"] += LEMU_SUN4M_BOOTS
 # the CDs in --iso. openboot-known holds what doesn't work under OpenBoot yet. See submodules/SPARC.md,
 # "Sun's OpenBoot 3.31 on sun4u".
 OBP = {"BIOS": "ultra5-obp-3.31.bin", "MEM": "1024"}
+SOL10_FFB = {**LEMU_PW, **OBP, "GUEST": "solaris10",
+             "PRODUCT": "Solaris_10/Product", "PKGS": "SUNWffb.u SUNWffbcf SUNWffbw",
+             "GL_PRODUCT": "Solaris_10/Product", "GL_PKGS": "SUNWglrt SUNWglh"}
 OBP_FAIL = {"FAIL": r"(^|\] )panic(\[cpu| - kernel|: )|Kernel panic|BOP_ALLOC failed|Fast Data Access MMU Miss|"
                     r"Unhandled Exception|Can't open boot device|The file just loaded does not appear to be "
                     r"executable|Boot load failed|No valid state has been set|Memory Address not Aligned"}
@@ -831,9 +841,9 @@ MATRICES["openboot-features"] = [
     # torus drawn as the card's triangles and lines (checked by pixels), its frame rate (solaris-ffb-gl.py)
     ("sol9-obp-ffb-gl", "solaris-ffb-gl.py", "install-sol9-sun4u.raw", SOL9_DVD, {**LEMU_PW, **OBP_FAIL, **OBP}),
     ("sol10-obp-ffb-gl", "solaris-ffb-gl.py", "install-sol10-sun4u.raw", SOL10_DVD,
-     {**LEMU_PW, **OBP_FAIL, **OBP, "GUEST": "solaris10", "X": "cde",
-      "PRODUCT": "Solaris_10/Product", "PKGS": "SUNWffb.u SUNWffbcf SUNWffbw",
-      "GL_PRODUCT": "Solaris_10/Product", "GL_PKGS": "SUNWglrt SUNWglh"}),
+     {**SOL10_FFB, **OBP_FAIL, "X": "cde"}),
+    ("sol10-obp-ffb-demo", "solaris-ffb-gl.py", "install-sol10-sun4u.raw", SOL10_DVD,
+     {**SOL10_FFB, **OBP_FAIL, "GLX_PROBES": "demo", "AUDIO": "wav"}),
     # Wafer Deep (ffb/waferdeep), the voxel game, built in the guest with Solaris 10's GCC: fixed-camera
     # pictures (fog must change the picture: Sun OpenGL's fog is the card's depth cueing), then play
     # from the keyboard alone (stats while the view distance settles, place, dig, turn, fly, save)

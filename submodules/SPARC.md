@@ -635,6 +635,7 @@ build date (within two days of the package's `qemu-system-sparc64`; QEMU 11.1.3'
 | `0053-sparc64-a-register-as-it-is-with-pci-mapped-little-endian` | 0046 made `rw@`, `rl@`, `rw!` and `rl!` swap bytes on sparc64, so the Rage Pro's FCode got its little-endian registers as the card has them; the Creator3D's FCode then wrote its big-endian FBC registers swapped (QEMU: `drawop 0x8000000 not implemented`, no console). Now as OpenBoot does it: `rb@`-`rl!` load and store as they are, and the PCI node's FCode `map-in` (0046) maps with the TTE's IE bit, so the Rage Pro's FCode puts the same values on the bus as before. See "The Creator3D under OpenBIOS" | not reported |
 | `0054-sparc64-probe-the-upa-graphics-slot-for-a-card-with-fcode` | OpenBIOS didn't look at the UPA graphics slot (port 0x1e, `0x1fc.0000.0000`), so `-vga ffb` had no node and no console. After the PCI scan it now reads byte 0 there, as OpenBoot does, and runs a card's FCode in a new node under the root (`Probing UPA slot at 1e,0`): `/SUNW,ffb@1e,0` with the node OpenBoot builds from the same FCode, the console and the `screen` alias on it. An empty slot is a bus error (trap 0x32), which a new handler skips while the probe reads; the root gets `map-in`/`map-out` for the card's FCode. See "The Creator3D under OpenBIOS" | not reported |
 | `0055-sparc64-boot-past-an-empty-cd-rom-instead-of-trapping` | `-boot d` with no disc stopped at `Trying cdrom:f...` with `Unhandled Exception 0x34`: the REQUEST SENSE after the failed TEST UNIT READY read into `cmd->sense`, at an odd offset of `struct atapi_command`, with 16-bit stores. A buffer at an odd address now goes a word at a time. Then `Trying cdrom...` took 0x30: `ob_ide_open` had opened the deblocker and interposed the disk-label before it failed; it now fails first. The retry in `ob_ide_atapi_packet` sent REQUEST SENSE again rather than the command (both share the channel's command block): it keeps the command, and retries after a UNIT ATTENTION too. With no disc the firmware now tries each boot device and stops at `0 >` | not reported (OpenBIOS code, may send) |
+| `0056-sparc64-give-options-the-size-of-the-console-fb8-install-sets-up` | GRUB (Debian 12's CD) sizes its menu by `/options` `screen-#columns` and `screen-#rows`, which `setup_video()` set from QEMU's width and height over an 8x8 cell (128 x 96 at the default 1024x768); the console `fb8-install` sets up had other numbers (the Creator3D's FCode: 80 x 34; OpenBIOS's VGA: 128 x 76 with its 8x10 cell). On the Creator3D GRUB drew a 126-column box into an 80 x 34 console, the lines wrapped and scrolled, and the menu went off the top: a white screen with the cursor. `fb8-install` now sets both to the `#columns` and `#lines` it installs, as OpenBoot's are the size of its console (80 and 34). See "GRUB's menu on the Creator3D under OpenBIOS" | not reported (OpenBIOS code, may send) |
 
 `0043-sun4v-add-the-sun4v-ldom-architecture` is the firmware of `-M sun4v-ldom` (`wsh/0325`; Tiago
 Costa's sun4v port of OpenBIOS, taken by LEMU in [LEMU `ad9980b6`](https://github.com/tenox7/lemu/commit/ad9980b6a1)). The Dockerfile builds it on its
@@ -3266,13 +3267,118 @@ also checked against a guest data call's RTP dump (its frame with a good FCS).
 
 **Not done.**
 
-- The retro net has no unit to give an exchange's container its modem: on the test node a `socat`
-  relay on the node (the modem's socket is for the gateway's modem user and root only) did it; the
-  modem's TCP listener (`modem_tcp`, `modem_tcp_allow`) would do too. See `e2e/isdn/README.md`,
-  "To the retro net".
-- Multilink PPP (`lcp_encapsulation MP`, both B channels), an answering guest (`isdnr`, a call from
-  the exchange to the guest), and dial-in from one ISDN guest to another.
+- ~~The retro net has no unit to give an exchange's container its modem~~: done with
+  `wsh-retronet line <ctid> --dir /var/lib/wsh-isdn` (`wsh-retronet-ctline@<ctid>`); the exchange
+  uses it since 2026-12-25 (see "Calls to the guest", below).
+- Multilink PPP (`lcp_encapsulation MP`, both B channels), and dial-in from one ISDN guest to
+  another. ~~An answering guest~~: see the next section.
 - The NT's B channels on a PH-socket (the DBRI as the exchange for an external TE).
+
+### Calls to the guest (2026-12-25)
+
+The exchange calls the guest, and SunISDN answers. No QEMU change was needed: the endpoint brings
+the line up from its side (I.430 INFO 2, the DBRI's TE goes to F7 and reports ACT_IND), sends the
+SETUP to every terminal (TEI 127), SunISDN 1.0.4 answers on its TEI (64), and the B channel the
+endpoint picked (`channel_id 1`, or 2 when the guest already has a call on B1) carries the call as
+it carries the guest's own.
+
+**The exchange's side.** `e2e/isdn/cc-call.py` places a call through the endpoint's own Osmo-CC
+port (127.0.0.1:4200): a SETUP to the guest's number (its `cc_calling_nb`, 1001 in the lab) with
+an SDP offer (CLEARMODE for data, PCMA and PCMU for speech) and sending complete. Once the guest
+answers it sends a file as HDLC frames (`--send`, 256 octets a frame), keeps what comes back
+(`--save`), sends each frame back (`--echo`), or carries PPP to `pppd` on a pty (`--ppp`). The
+endpoint's log has one `unhandled message: cmd(0x11000)` per call: `MT_ASSIGN`, its layer 3 giving
+the answering terminal a process ID of its own (`0x18001` becomes `0xff008001`), harmless.
+
+**Who answers in SunISDN 1.0.4.** The stack hands an incoming data call to whatever holds the FIFO
+`/tmp/.isppp.fifo` (a `connld` pipe): normally `ispppd`. `isdnr -f <file>` (SunISDN's test
+receiver, the other half of `isdns`) takes that FIFO over, so `isppp stop` first. It writes each
+frame to the file and sends `ACK` (3 octets) back for each one. A speech call is not given to
+either: the guest alerts, then clears it after about 6 s (cause 16).
+
+**Results** (Solaris 2.6 on the SS-10, `ss10_v2.25_rom`, pve-qemu-kvm 11.1.3-4+wsh115):
+
+- `cc-call.py --to 1001 --send f` (24 bytes) to `isdnr -f /tmp/rx`: `Received connection
+  indication calling_adddress 2000 channel_id 1 channel_rate 64000`, `received 24 bytes`, the file
+  equal, `ACK` back. 20,000 random bytes: 79 frames out, 79 `ACK`s in, `cksum` equal on both sides
+  (4023301279), in about 3 s (64 kbit/s), none with a bad FCS; the DBRI's trace shows
+  `TE B1, pipe 5: receives a frame of 256 bytes ..., CRC good 1` for each.
+- The first event after an exchange restart being a call to the guest: the relay's TEI audit, then
+  the endpoint's SETUP; the guest asked for a TEI and answered. Worked.
+- A call to the guest while the guest's own call to the echo peer holds B1: the incoming one got
+  B2 (`ACT_REQ channel 2` in the relay's log), 20,000 bytes again equal; the guest's own call was
+  echoed meanwhile.
+- PPP into the guest: `ispppd` with `use_caller_id on` and a path whose `called_number` is the
+  caller's (2000), fixed addresses; `cc-call.py --ppp --to 1001 --from 2000` with `pppd` in the
+  exchange's container: LCP, IPCP (`remote IP address 192.0.2.2`), and `ping 192.0.2.2` from the
+  container 5/5, 144-160 ms. The guest's ispppd matches an incoming call to a path by the calling
+  number (or by PAP/CHAP with `use_caller_id off`).
+
+**The retro net's modem through the unit.** The exchange's `--ppp-modem` now uses the socket of
+`wsh-retronet-ctline@<ctid>` instead of a hand-run `socat` on the node. The guest's call to 2001:
+`CONNECT 115200`, 10.0.99.200, `HTTP/1.0 200 OK` from VintageHive and the FTP proxy's banner (the
+`ifconfig` step for `negotiate_address` above still needed), in two calls. The first `ping` right
+after `isppp start` is unreliable: once 3 pings dialled no call at all (the guest's routes had no
+`ifppp0` entry yet, so they may have left by `le0`), once 8 got 4 replies, once none while the call
+came up. TCP afterwards was fine both times.
+
+**Tests.** `e2e/isdn/test_cc_call.py` plays the endpoint against `cc-call.py`: the SETUP's
+numbers, bearer, sending complete and offer; a file in frames with an `ACK` for each (as `isdnr`);
+a frame with a bad FCS (exit status 2); `--echo`; a speech call (the file's octets, then A-law
+idle); a rejected call; the guest hanging up; PPP through a stand-in `pppd`, and `pppd` exiting.
+
+**Not done.** Multilink PPP (done since: see the next section); a guest-to-guest call (the exchange routes only to its Osmo-CC peers);
+a speech-answering program on the guest; callback (`callback on` in `isppp.cf`).
+
+### PPP Multilink over both B channels (2026-12-25)
+
+SunISDN 1.0.4 bundles both B channels with PPP Multilink (MP, RFC 1717, now RFC 1990), and the
+exchange's `pppd` takes the bundle. No QEMU change was needed: the DBRI carried two HDLC calls at
+once as it did in "Calls to the guest" (B1 on pipes 4/5, B2 on pipes 6/7), now for minutes at full
+rate, with no frame with a bad CRC.
+
+**The guest's side.** SunISDN's sample `isppp.cf` ("Encapsulation", "Bandwidth On Demand")
+documents it: `lcp_encapsulation MP`, `lcp_mrru` (60-3000), `lcp_sseqnum` (short sequence numbers),
+`lcp_endpoint` (classes 0-5), and a bandwidth controller (`bandwidth_controller on`, `bandwidth`,
+`clamp`, `hiwat`/`lowat`) that adds and drops calls, one `called_number` line for each link. The
+path used: two `called_number 2001 1 isdn_0 A data64` lines, `lcp_encapsulation MP`, `lcp_mrru
+1600`, `bandwidth_controller on`, `bandwidth 2`, `clamp 2`, fixed addresses (the whole file is in
+e2e/isdn/README.md, "PPP Multilink over both B channels"). ispppd sends long sequence numbers and,
+without `lcp_endpoint`, a class 1 endpoint discriminator.
+
+**The exchange's side.** `cc-echo.py --ppp 2001 --ppp-multilink`: each call still gets its own
+`pppd` on a pty, now with `multilink mrru 1600`. pppd keeps one bundle per peer (by endpoint
+discriminator), so the first call's pppd creates `ppp0` and the second call's pppd attaches its link
+to it; Linux's `ppp_generic` (`CONFIG_PPP_MULTILINK`, on in the PVE kernel) does the fragmenting
+and reassembly. The bridge between the B channel's HDLC frames and pppd's async framing needed no
+change; `cc-echo.py` now names MP fragments in its `-v` log (`MP seq 900 B: IP 748 bytes`) and
+counts them in each call's summary.
+
+**Results** (Solaris 2.6 on the SS-10, `ss10_v2.25_rom`, pve-qemu-kvm 11.1.3-4+wsh115; pppd 2.5.2
+in the exchange's container):
+
+- LCP on each call: `<mrru 1600> <endpoint [local:...]>` from the guest, `<mrru 1600> <endpoint
+  [...]>` from pppd, both acked. The second call came 10 s after the first in two runs, once only
+  after 70 s, under load; pppd logged `New bundle ppp0 created`, then `Link attached to ppp0`. IPCP
+  ran once, over the bundle.
+- pppd cuts each full-size packet (1496 bytes here) in two fragments of about 750 bytes, B on one
+  call and E on the other; ispppd sends whole packets (B and E in one fragment) on the calls in
+  turn. The fragments arrive out of order across the two calls (seq 323 on B2, 334 on B1, 325 on
+  B2) and both ends put them back in order. One run's summaries: B1 `MP fragments 696 (seq 0..1352) in and 1124 (seq 0..2169)
+  out`, B2 `657 (seq 39..1351) in and 1046 (seq 78..2168) out`, 0 with a bad FCS. The DBRI's
+  trace for the same run: pipe 4 sent 706 frames and pipe 5 received 1132 (B1), pipe 6 665 and
+  pipe 7 1053 (B2), none with `CRC good 0`.
+- FTP of 300,000 random bytes to and from the guest's `in.ftpd` (Python's `ftplib` in the
+  container), the data equal after the round trip: one B channel (`lcp_encapsulation PPP`) 59.0
+  kbit/s to the guest and 58.8 kbit/s from it (40.7 s and 40.8 s, twice); MP over both 114.5
+  kbit/s and 108.5 kbit/s (21.0 s and 22.1 s; the first transfer after the second call joined
+  100.6 and 108.9).
+
+**Not verified.** ispppd dropping a call again: with `clamp 1` the second call stayed up through 4
+minutes without traffic; when the bandwidth controller lets a link go (`lowat`, `locnt`) was not
+found. MP for calls from the exchange to the guest (`cc-call.py`), short sequence numbers
+(`lcp_sseqnum on`), authentication on the bundle, and MP to the retro net (the modem is one line to
+one pppd there) were not tried.
 
 ### Sound through PVE (2026-12-19)
 
@@ -10186,14 +10292,14 @@ What runs on it under OpenBIOS (lab, 2026-12-20, `ffb-labbuild` QEMU with the se
 | Solaris 9 (stored disk) | `sol9-openbios-ffb` passed in 90 s: the boot messages and `console login:` on the card, root typed on the Sun keyboard gets `Password:`. `Can't find driver for console framebuffer` as under OpenBoot: SUNWffb isn't on the disk |
 | Solaris 9 with the FFB packages | `sol9-openbios-ffb-x` (`solaris-ffb-x.py`, `X=cde`) passed in 410 and 407 s, as `sol9-obp-ffb-x` under OpenBoot (420 s, with the new FCode): the DVD at `c0t2d0s0` as under OpenBoot, pkgadd 10 s, `ffb` attached, Xsun answering 19 s after its start, xsetroot's `#ff8000`, xlogo 36% black, the xterm's text by OCR, the CDE session up in 159 s (Help Viewer, File Manager, the front panel) |
 | OpenBSD 8.0 CD | `creator0`, `wsdisplay0 at creator0: console (std, sun emulation)` and the installer's `(I)nstall, (U)pgrade, (A)utoinstall or (S)hell?` on the card (screenshot); the case's OCR didn't match within 900 s: OpenBSD draws the text lines black on white over a black screen. Not run under OpenBoot on the card |
-| Debian 12 netinst CD | GRUB's menu on the card shows only part of its text (`Rescue mode`); its `color!` calls to the display fail (`call-method color! failed` on ttya: the FCode has no `color!`); Return boots, and Linux's `ffb` driver takes the console (its messages on the card, `haveged: command socket is listening at fd 3`), then the screen stays black: the installer's first screen didn't come within 900 s. Under OpenBoot on the card (`-vga ffb`, the same CD and scratch scenario) it ends on the same black screen, so it isn't OpenBIOS's |
+| Debian 12 netinst CD | GRUB's menu on the card shows only part of its text (`Rescue mode`); its `color!` calls to the display fail (`call-method color! failed` on ttya: the FCode has no `color!`); Return boots, and Linux's `ffb` driver takes the console (its messages on the card, `haveged: command socket is listening at fd 3`), then the screen stays black: the installer's first screen didn't come within 900 s. Under OpenBoot on the card (`-vga ffb`, the same CD and scratch scenario) it ends on the same black screen, so it isn't OpenBIOS's. Both fixed or explained since (2026-12-25): GRUB's menu by OpenBIOS 0056, the black screen is the installer's `bterm` (`debian-installer/framebuffer=false`, below); lab case `deb12-cd-ffb-sparc64` |
 | OpenBoot 3.31 with the new FCode | `nb111-cd-obp-ffb` passed (54 s), `sol9-obp-ffb-x` passed (420 s); banner, logo and console as before |
 | OpenBSD 8.0 CD under OpenBoot 3.31 (2026-12-24) | `creator0 at mainbus0: Creator3D, model SUNW,501-4788, dac 10, 1152x900`, `wsdisplay0 at creator0: console (std, sun emulation)` and the installer's `(I)nstall, (U)pgrade, (A)utoinstall or (S)hell?` on the card, black on white over the whole screen as under OpenBoot's own console (scratch case, `sparc64-boot-cd.py` with `BIOS=ultra5-obp-3.31.bin`, `VGA=ffb`, `CONSOLE=fb`) |
 | The FCode that puts back the FBC state (2026-12-24, `openbios/ffb/ffb.fth`, below) | the same 8 cases with main's FCode and with the new one, the same QEMU: `nb111-cd-ffb-sparc64`, `sol9-openbios-ffb`, `sol9-openbios-ffb-x`, `nb111-cd-obp-ffb`, `nb111-cd-obp-ffb-max`, `sol9-obp-ffb-x` and OpenBSD 8.0's CD under OpenBIOS and OpenBoot all passed with both; their screendumps are the same pixel for pixel but for the clock (Solaris's log times, CDE's front panel clock) |
 | The OpenBIOS sun4u cases without the card (regression, the same build) | all passed: `nb111-cd-sparc64`, `nb93-cd-sparc64`, `ob80-cd-sparc64`, `deb12-cd-sparc64`, `nb111-cd-vga-sparc64`, `nb111-disk-sparc64`, `sol7`/`sol8`/`sol9`/`sol10`/`debian7`/`freebsd124-openbios`, `sol10-cd-sparc64`, `debian13-sun4u-boot`, and the Rage Pro's `nb111-cd-ati-sparc64` (0053) |
 
 Not done yet: Solaris 10's packages, the e2e matrix case on
-qemu-server, GRUB's text on the card (below). Sun OpenGL: the next section.
+qemu-server. Sun OpenGL: the next section.
 
 **Linux's ffb on the Creator3D** (pve-qemu `wsh/0416`-`0417`, wisp, 2026-12-23). Linux's fbdev
 `ffb` driver (Linux 7.3's in wisp's `kernel-fb`, Debian 12's 6.1 on its installer CD) attaches to
@@ -10224,8 +10330,49 @@ Debian's installer screen below is drawn that way. What wasn't:
   the driver's 8-bit view, which isn't what it expects either.
 - *GRUB* (the CD's menu): the FCode now has `color!` and `color@` (IEEE 1275's colour map methods;
   the entries are only kept, as the console draws in 24-bit colour), so `call-method color!
-  failed` is gone from ttya. GRUB's menu text is still not on the card: a white screen with the
-  cursor at the right of its menu, with the new FCode and the old. Not looked into further.
+  failed` is gone from ttya. The menu text itself came with OpenBIOS 0056 (below).
+
+**GRUB's menu on the Creator3D under OpenBIOS** (OpenBIOS 0056, 2026-12-25). GRUB 2.06 from Debian
+12's CD (`grub-ieee1275`, its `ofconsole` terminal) writes its menu through the firmware's terminal
+emulator with ANSI cursor addressing (`ESC[row;colH`) and takes the size of the screen from
+`/options` `screen-#columns` and `screen-#rows`; only on a `serial` device does it take 80 x 24.
+OpenBIOS's `setup_video()` set those two from QEMU's width and height over the 8x8 font cell: 128 and
+96 at QEMU's default 1024x768. The Creator3D's FCode installs its console at 80 x 34 (1152x900, as
+OpenBoot's), so GRUB drew a box 126 columns wide and 90 lines high into it: the long lines wrapped,
+every wrap on the last line scrolled the console, and by the time GRUB waited for a key its menu had
+scrolled off the top. What was left was a white screen with the cursor. A tee of the console's
+`fb-emit` to ttya showed GRUB's stream (`ESC[2;52HGNU GRUB  version 2.06-12`, `ESC[90;2H+---...`);
+with the console on ttya it is `ESC[2;28H` and `ESC[17;2H`, and that stream replayed into the card's
+console (`key emit` at the prompt) draws the menu right, so the console's escape handling and the
+FCode's drawing were fine. The model wasn't involved.
+
+On OpenBoot the two agree: `screen-#columns` and `screen-#rows` are the size of the console text
+window, 80 and 34 by default, and GRUB's menu is on the card there. 0056 makes OpenBIOS's
+`fb8-install` set them to the `#columns` and `#lines` it installs (decimal strings, as
+`setup_video()`'s). Only the sparc64 build has it (the name), so sparc32's cg3, TCX and cg6 consoles
+keep the old values. On sun4u's `-vga std` the rows change from 96 to 76 (OpenBIOS's VGA console
+divides by its 8x10 cell); GRUB's menu there is still black on black for another reason: OpenBIOS's
+terminal emulator draws with colour indices 0xff on 0 and ignores GRUB's `ESC[3xm`/`ESC[4xm`, and
+GRUB's `color!` sets index 0 to black (not fixed, not the card's). The FFB's FCode draws in fixed
+24-bit black on white, so GRUB's colour settings don't reach the card either: the highlighted entry
+looks like the others, only its `*` marks it.
+
+Lab case `deb12-cd-ffb-sparc64` (`sparc64-boot-cd.py`, `GUEST=debian`, `VGA=ffb`, `CONSOLE=fb`,
+`sun-keyboard=on`): GRUB's menu by OCR (`installer boot menu`), `c` on the Sun keyboard, then
+`set options=debian-installer/framebuffer=false`, `boot_one` and `boot` on GRUB's command line, and the
+installer's "Select a language" on the card. Main's QEMU with:
+
+| OpenBIOS | Result |
+| --- | --- |
+| main's (0001-0055) | fails at the first step: no menu on the card within 300 s, the screen white with the cursor |
+| with 0056 | passed in 62 s: the menu (`GNU GRUB  version 2.06-12`, the box, the four entries, the help text), GRUB's command line, the installer's first screen on fbcon |
+| with 0056, no `DI_ARGS` (Return) | the menu, then a black screen with fbcon's cursor until the 420 s timeout: the installer's `bterm` (above) |
+| OpenBoot 3.31 (`BIOS=ultra5-obp-3.31.bin`, `MEM=1024`) | passed in 97 s. The menu is the same size (80 x 34), white on black in OpenBoot's 12x22 font: OpenBoot's terminal emulator takes GRUB's colours, OpenBIOS's doesn't |
+
+Regression with 0056 (same QEMU, OpenBIOS with 0001-0056): `deb12-cd-sparc64` (serial console),
+`nb111-cd-ffb-sparc64`, `nb111-cd-vga-sparc64` (the VGA's rows now 76) and `sol9-openbios-ffb` passed
+(the last once failed on OCR, `Passuord`, with `Password:` on the screen; passed on the rerun, as with
+main's OpenBIOS). The sparc32 image doesn't take the patch.
 
 ### The Creator3D's 3D pipeline: Sun OpenGL on sun4u (pve-qemu `wsh/0349`-`0350`, 2026-12-20)
 
