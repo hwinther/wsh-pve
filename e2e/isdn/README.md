@@ -566,7 +566,8 @@ args: -chardev socket,id=isdn0,path=/var/lib/wsh-isdn/<line>-te.sock,server=off,
 ```
 
 Without `bus=` and `addr=`, QEMU puts the card in the first free slot of the root bus after the
-devices qemu-server placed. This has not been tried on a VM that qemu-server starts yet (see below).
+devices qemu-server placed: on a default `pc` VM that is 00:04.0, after the VGA (02) and the balloon
+(03). Add `,bus=pci.0,addr=0x..` to pin it to a slot when the VM gets more devices later.
 
 ### Checking a guest
 
@@ -577,29 +578,40 @@ it with the card on a line. `isdn-te-test` opens layer 2 (TEI from the network).
 `-c <number>` it also makes a speech call, sends a pseudo-random A-law sequence on the B channel for
 `-s` seconds, and looks for it in what comes back.
 
-On the lab exchange (`lab3.sh start`, Ubuntu 24.04's kernel 6.8.0, KVM), 2026-12-25:
+On the lab node, a VM that qemu-server starts with the `args` above and the test initramfs as
+`-kernel`/`-initrd`, against the lab exchange (`lab3.sh start`, Ubuntu 24.04's kernel 6.8.0), the
+same with KVM and with TCG (`kvm: 0`), 2026-12-25:
 
 ```text
-mISDN_hfcpci: found adapter CCD/Billion/Asuscom 2BD0 at 0000:00:02.0
+mISDN_hfcpci: found adapter CCD/Billion/Asuscom 2BD0 at 0000:00:04.0
 HFC_PCI: resetting HFC ChipId(30)
 ph_state_te: TE newstate 7
-L2: TEI 69
-L2: DL_ESTABLISH_CNF (0x5008) id 0x14500 after 1133 ms
+L2: TEI 71
+L2: DL_ESTABLISH_CNF (0x5008) id 0x14700 after 126 ms
 OK: layer 2 established
 Q.931: CONNECT after 7 ms, B1
-B1: sent 80000 octets, received 96000; the echo starts at octet 497 (62.1 ms); 2500 of 2500 blocks of 32 octets came back in order, with 2 slips
+B1: sent 80000 octets, received 96000; the echo starts at octet 497 (62.1 ms); 2500 of 2500 blocks of 32 octets came back in order, with 0 slips (0 packets refused by the driver, 500 confirmed)
 OK: the echo matched
 ```
 
-The exchange's log has `layer 1 becomes active`, `layer 2 becomes active (tei = 69)`, `SETUP
-INDICATION`, and `DISCONNECT`/`RELEASE-COMPLETE` when the test hangs up.
+The exchange's log has `layer 1 becomes active`, `layer 2 becomes active (tei = 71)`, `SETUP
+INDICATION`, and `DISCONNECT`/`RELEASE-COMPLETE` when the test hangs up. 60 s of echo: 15000 of
+15000 blocks with no slip under TCG, and one slip under KVM while the node was busy with other VMs.
 
-The first attempt after QEMU connects always fails. The relay's TEI audit brings the line up and
-then down again under it (`MPH_DEACTIVATE_IND`, `DL_RELEASE_IND`), so the test asks again, as a
-dialer would.
+When the guest comes up while the exchange is starting, the relay's TEI audit brings the line up and
+then down again under the first attempt (`MPH_DEACTIVATE_IND`, `DL_RELEASE_IND`), so the test asks
+again, as a dialer would.
 
-The two slips in 10 s are a 160-octet packet dropped or repeated somewhere between the card and the
-echo peer. They have not been traced to the exchange's jitter buffer or to the card yet.
+**Slips.** The card sends a B channel from its FIFO at the line's 8000 octets a second, and a FIFO
+that runs empty repeats its last octet, as the chip does. The first version of the test sent a
+packet every 20 ms by its own clock, starting with an empty FIFO; the echo peer's recording of
+what came from the card (`cc-echo.py --dump-dir`) had the repeated octets right at the start of the
+call (+31 and +32 octets under TCG, +64 under KVM), and those were all the slips the test counted:
+the way back through the exchange's jitter buffer added none. A longer run also had the driver
+refuse packets (mISDN holds one beyond the one it is sending and refuses a third). The test now
+keeps one packet queued in the driver and sends the next on each `PH_DATA_CNF`, so it runs at the
+card's clock with about 50 ms in hand. A slip that remains comes from the guest or QEMU being held
+up for longer than that.
 
 ### Not done yet
 
@@ -607,7 +619,8 @@ echo peer. They have not been traced to the exchange's jitter buffer or to the c
   first), then the dialers.
 - PPP over a B channel into the retro net, first from Linux (pppd on mISDN's `ISDN_P_B_HDLC`), then
   from Windows.
-- Calls between two guests on one exchange (needs routing between lines).
+- Calls to the card (incoming), B2, and calls to and from guests on other lines (the exchange routes
+  between lines, see "Calls between lines"; not tried with this card yet).
 - A qemu-server option (`isdn0: line=<line>` for both cards).
 
 ## Tests

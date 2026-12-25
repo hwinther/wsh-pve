@@ -245,6 +245,7 @@ static int b_echo(int dev, int ch, int seconds)
     struct sockaddr_mISDN a = { .family = MISDN_AF, .dev = dev, .channel = ch };
     int fd = socket(MISDN_AF, SOCK_DGRAM, ISDN_P_B_RAW);
     int total = seconds * 8000, sent = 0, got = 0, i, best = 0, at = -1;
+    int refused = 0, queued = 0, cnf = 0;
     uint8_t *tx = malloc(total), *rx = malloc(2 * total + 8000);
     uint8_t buf[4096];
     double t0, next;
@@ -265,19 +266,39 @@ static int b_echo(int dev, int ch, int seconds)
             break;
         }
     }
+    /*
+     * The card sends from its FIFO at the line's own 8000 octets a second,
+     * and a FIFO that runs empty repeats its last octet: the far end sees a
+     * slip. The driver fills the FIFO from one packet, confirms it
+     * (PH_DATA_CNF) when it takes it, holds one more and refuses a third.
+     * So the test keeps one unconfirmed packet queued and sends the next as
+     * the driver confirms it: it runs at the card's clock, about 50 ms
+     * ahead. Until the first confirm (or without any), every 20 ms.
+     */
     t0 = now();
     next = t0;
     while (now() < t0 + seconds + 2) {
         int n;
 
-        if (sent < total && now() >= next) {
+        while (sent < total && (cnf ? queued < 1 : now() >= next)) {
             int len = total - sent < 160 ? total - sent : 160;
 
-            send_prim(fd, PH_DATA_REQ, MISDN_ID_ANY, tx + sent, len);
+            if (send_prim(fd, PH_DATA_REQ, MISDN_ID_ANY, tx + sent, len) < 0) {
+                refused++;      /* the driver's queue was full: lost */
+            }
             sent += len;
+            queued++;
             next += 0.02;
+            if (!cnf && sent == 160) {
+                next = now();   /* a second packet at once: 40 ms ahead */
+            }
         }
         n = recv_msg(fd, buf, sizeof(buf), 5);
+        if (n >= (int)HDR && ((struct mISDNhead *)buf)->prim == PH_DATA_CNF) {
+            cnf++;
+            queued--;
+            continue;
+        }
         if (n > (int)HDR && ((struct mISDNhead *)buf)->prim == PH_DATA_IND &&
             got + n - (int)HDR <= 2 * total + 8000) {
             memcpy(rx + got, buf + HDR, n - HDR);
@@ -294,7 +315,9 @@ static int b_echo(int dev, int ch, int seconds)
         int blocks = total / 32, found = 0, slips = 0, from = 0, delta = 0;
 
         for (i = 0; i < blocks; i++) {
-            uint8_t *p = memmem(rx + from, got - from, tx + i * 32, 32);
+            /* near the last block found: the sequence repeats every 65535 */
+            int span = got - from < 4096 ? got - from : 4096;
+            uint8_t *p = memmem(rx + from, span, tx + i * 32, 32);
 
             if (!p) {
                 continue;
@@ -311,8 +334,9 @@ static int b_echo(int dev, int ch, int seconds)
         best = found * 32;
         printf("B%d: sent %d octets, received %d; the echo starts at octet %d "
                "(%.1f ms); %d of %d blocks of 32 octets came back in order, "
-               "with %d slips\n", ch, sent, got, at, at * 0.125, found,
-               blocks, slips);
+               "with %d slips (%d packets refused by the driver, %d confirmed)"
+               "\n", ch, sent, got, at, at * 0.125, found, blocks, slips,
+               refused, cnf);
     }
     close(fd);
     return best * 10 >= total * 9 ? 0 : -1;
