@@ -158,6 +158,7 @@ places a call.
 | 5560 (`modem_mppe_number`) | PPP into the retro net, encrypted | MS-CHAPv2 and 128-bit MPPE, a user of the logins. The dialer must ask for encryption (Windows: "Require data encryption"; Linux `pppd`: `require-mppe-128`), or the call ends. |
 | 5552 (`modem_bbs_number`) | The gateway's telnet BBS (VintageHive) | |
 | `modem_telnet` | Telnet to a fixed host and port, e.g. `5553=bbs.example.org:23` | |
+| `modem_lines` | A dial-in machine on the retro net (an ISP guest), e.g. `5570`: rings its first idle line (see "Answering lines: a dial-in ISP") | The ISP's own |
 
 Any other number gets `NO DIALTONE`: there is no shell number, no telnet to a host of the caller's
 choice and no dial-out, unlike atduck's own dial plan. An empty key switches its number off.
@@ -299,6 +300,45 @@ The other way round does not cross yet: when the far end ends a call, the modem 
 but the guest's DCD stays on while the relay is connected.
 :::
 
+### Answering lines: a dial-in ISP
+
+Stage 5 of the retro net (RETRONET.md, "The ISP era") puts a period ISP on the retro net: a guest
+with modems on its serial ports that callers dial, as a small ISP of the late 1990s answered its
+modem bank. Each of its ports is one more modem of the gateway, on an answering line: a call to the
+line's number rings the first port not in a call (`RING` in the ISP guest), and both sides get
+`CONNECT` when the guest answers with `ATA`. `BUSY` when every port is in a call, or when the ISP is
+not running.
+
+1. On the gateway, name the number: `modem_lines = 5570` (several numbers separated by spaces), then
+   restart the gateway. It listens on `line-5570.sock` in the modem's directory.
+2. On the node, make the ISP VM's ports the line's modems (the gateway on the same node):
+
+   ```sh
+   wsh-retronet answer 120 5570 --serial serial0,serial1
+   ```
+
+   Each port gets `socket,modemctl=1` (with the WSH `qemu-server`) and a relay,
+   `wsh-retronet-answer@120.serial0` and `@120.serial1`; the VM sees new ports at its next start.
+   `wsh-retronet unanswer 120` removes the relays.
+3. In the ISP guest: a getty that answers a modem on each port (mgetty with `rings 1`, or a getty
+   with an answer chat), with `login:` for shell accounts and PPP for dial-up (mgetty's AutoPPP, or
+   a PPP login shell), an address pool from the retro subnet published with proxy ARP, and the
+   gateway as the default route. The ISP's callers then reach the 1999 web through the gateway like
+   any guest, and the ISP's own services directly.
+
+A caller dials the number like any other: `ATDT5570`, then a terminal login or PPP with the ISP's
+own account.
+
+For a FreeBSD 4.x ISP, use `serial0` and `serial1` (COM1 and COM2, `sio0` and `sio1` in the GENERIC
+kernel) with a VGA console: QEMU's PCI serial cards are unknown to period FreeBSD, and COM3/COM4
+share their IRQs with COM1/COM2 in QEMU. The modem's DCD and RI reach the ISP's ports only with a
+`qemu-server` and QEMU that pass the modem's carrier; without them the ISP's getty reads `RING`
+and `CONNECT` as text, and a caller's hang-up reaches it as `NO CARRIER` (and PPP's LCP echo).
+
+Tested in the hermetic test (`retronet/test.sh`) with a stand-in ISP (Debian's mgetty and pppd,
+two lines): a terminal login to a shell account, PPP with the ISP's PAP login, its home page and the
+archived web through it, two calls at once, `BUSY` for a third. Not yet run with a VM on a node.
+
 ## Requirements of every form
 
 - **Layer 2 next to the guests.** DHCP and the redirects only work when the gateway sits on the
@@ -344,6 +384,7 @@ Keys in `/etc/retronet/retronet.conf` (mount your own copy) or as environment va
 | `modem_bbs_number` | `5552` | The gateway's telnet BBS |
 | `modem_telnet` | | More telnet numbers to fixed hosts, `number=host:port`; a name is resolved once, at start |
 | `modem_tcp`, `modem_tcp_allow` | off | A TCP listener, `[address:]port`, and the addresses or prefixes allowed to connect |
+| `modem_lines` | none | Answering lines: numbers that ring a dial-in machine's modems (`line-<number>.sock` in the modem's directory) |
 | `modem_idle` | `3600` | Seconds without traffic before a call is hung up (0: never) |
 
 Written into VintageHive on every start: its address, the admin password, the year, the archive

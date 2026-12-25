@@ -28,7 +28,7 @@ declare -A cfg=(
   [guest_forwarding]=yes
   [modem]=no [modem_range]="" [modem_number]=5555 [modem_pap_number]=5557 [modem_pap_secrets]=""
   [modem_mschap_number]=5559 [modem_mppe_number]=5560
-  [modem_bbs_number]=5552 [modem_telnet]="" [modem_tcp]="" [modem_tcp_allow]="" [modem_idle]=3600
+  [modem_bbs_number]=5552 [modem_telnet]="" [modem_lines]="" [modem_tcp]="" [modem_tcp_allow]="" [modem_idle]=3600
 )
 if [ -f "$CONF" ]; then
   while IFS= read -r line || [ -n "$line" ]; do
@@ -136,7 +136,7 @@ bbs_port=$(cat "$SERVICES"/*/redirects 2>/dev/null | awk '$1 == "tcp" && $2 == "
 # server. Calls (ppp*) are handled like the retro segment: the same redirects, the same refusals.
 modem=$(conf modem)
 case $modem in yes|no) ;; *) die "modem must be yes or no" ;; esac
-modem_listen="" modem_tcp_port="" modem_allow="" modem_out="" modem_telnet="" modem_pool=""
+modem_listen="" modem_listen_lines="" modem_tcp_port="" modem_allow="" modem_out="" modem_telnet="" modem_pool=""
 if [ "$modem" = yes ]; then
   [ -c /dev/ppp ] || die "modem = yes needs the device /dev/ppp in the container (and NET_ADMIN)"
   mask=$(( (0xffffffff << (32 - prefix)) & 0xffffffff ))
@@ -199,6 +199,16 @@ if [ "$modem" = yes ]; then
     modem_out+="    meta skuid MODEM_UID ip daddr $host tcp dport $port counter accept"$'\n'
   done
   modem_telnet=${modem_telnet# }
+  # answering lines: the modems of a dial-in machine on the retro net (the ISP of "The ISP era"),
+  # one per serial port, connect to line-<number>.sock in the modem's directory (a relay on the node,
+  # like a caller's); a call to the number rings the first idle one, BUSY when none is
+  modem_lines=""
+  for num in $(conf modem_lines); do
+    add_number modem_lines "$num"
+    modem_lines+=" $num"
+    modem_listen_lines+=" --line $num=unix:/run/wsh-retro/modem/line-$num.sock"
+  done
+  modem_lines=${modem_lines# }
   [ -n "$numbers" ] || die "modem = yes, but every number is switched off"
 
   modem_listen="-l unix:/run/wsh-retro/modem/modem.sock"
@@ -218,8 +228,9 @@ if [ "$modem" = yes ]; then
     [ -n "$modem_allow" ] || die "modem_tcp needs modem_tcp_allow, the addresses that may connect"
     modem_listen+=" -l tcp4:$tcp_addr:$modem_tcp_port"
   fi
+  modem_listen+=$modem_listen_lines
   [[ $(conf modem_idle) =~ ^[0-9]+$ ]] || die "modem_idle must be a number of seconds (0: no limit)"
-  log "modem: numbers$numbers; dial-up addresses $modem_pool; TCP listener ${modem_tcp_port:-off}"
+  log "modem: numbers$numbers; dial-up addresses $modem_pool; TCP listener ${modem_tcp_port:-off}; answering lines ${modem_lines:-none}"
 fi
 
 uid_vh=$(id -u vintagehive) uid_ac=$(id -u archivecache) uid_dns=$(id -u dnsmasq) uid_modem=$(id -u modem)
@@ -424,6 +435,7 @@ EOF
     # what the logins' fixed addresses are checked against (the modem's secrets, retronet-dialup)
     printf "MODEM_GW='%s'\nMODEM_PREFIX='%s'\nMODEM_DHCP_RANGE='%s'\n" "$gw" "$prefix" "$dhcp_range"
     printf "MODEM_TELNET='%s'\n" "$modem_telnet"
+    printf "MODEM_LINES='%s'\n" "$modem_lines"
     printf "MODEM_IDLE='%s'\n" "$(conf modem_idle)"
   fi
 } > "$RUN/modem.env"

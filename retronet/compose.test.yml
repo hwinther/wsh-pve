@@ -28,6 +28,8 @@ services:
       RETRONET_MODEM_PAP_SECRETS: /etc/retronet/ppp-users
       RETRONET_MODEM_TELNET: 5553=192.88.99.10:2323
       RETRONET_MODEM_TCP: "6400"
+      # an answering line: 5570 rings the stand-in ISP's modems (isp below)
+      RETRONET_MODEM_LINES: "5570"
       RETRONET_MODEM_TCP_ALLOW: 192.168.97.20
       # forwarding between dial-up and NIC guests (test.sh also runs it with no)
       RETRONET_GUEST_FORWARDING: ${RETRONET_TEST_FORWARDING:-yes}
@@ -90,6 +92,32 @@ services:
     depends_on:
       fakenet:
         condition: service_started
+
+  # the stand-in for stage 5's ISP machine (test/isp.sh): two dial-in lines on the gateway modem's
+  # answering line 5570 (the shared modem directory, as a node's relay would connect a VM's serial
+  # ports), mgetty, PPP with PAP against its own accounts, its callers' addresses in the retro subnet
+  # by proxy ARP, a home page, and a route to the gateway
+  isp:
+    image: retronet-testkit:${RETRONET_TAG:-local}
+    hostname: retro-isp
+    cap_add: [NET_ADMIN]
+    devices: [/dev/ppp]
+    sysctls:
+      net.ipv4.ip_forward: "1"
+    networks:
+      retro:
+        ipv4_address: 192.168.99.70
+    volumes:
+      - modem:/run/wsh-retro/modem
+    environment:
+      ISP_ADDR: 192.168.99.70
+      ISP_POOL: 192.168.99.71 192.168.99.72
+      ISP_NUMBER: "5570"
+      GW: 192.168.99.1
+    command: /opt/retronet-test/isp.sh
+    depends_on:
+      gateway:
+        condition: service_healthy
 
   client:
     profiles: [test]
@@ -155,6 +183,24 @@ services:
       GW: 192.168.99.1
       # after the first call: the login numbers, PAP, MS-CHAPv2, MS-CHAPv2 with MPPE
       MORE: 5557/dialuser/dial-123,5559/dialuser/dial-123,5560/dialuser/dial-123/require-mppe-128
+
+  # a caller of the ISP: no network, a modem line only (the gateway's UNIX socket)
+  ispcaller:
+    profiles: [test]
+    image: retronet-testkit:${RETRONET_TAG:-local}
+    cap_add: [NET_ADMIN]
+    devices: [/dev/ppp]
+    network_mode: none
+    volumes:
+      - modem:/run/wsh-retro/modem
+    environment:
+      MODEM_SOCK: /run/wsh-retro/modem/modem.sock
+      ISP_NUMBER: "5570"
+      ISP_ADDR: 192.168.99.70
+      ISP_POOL: 192.168.99.71 192.168.99.72
+      GW: 192.168.99.1
+      CANARY: 192.168.98.10
+    command: /opt/retronet-test/isp-tests.sh
 
   # the same network, an address not on the modem's allow-list
   stranger:
