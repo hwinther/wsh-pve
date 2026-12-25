@@ -52,6 +52,13 @@ printf 'SOCKET=/tmp/x.sock\nOWNER=100000\nGROUP=100000\nMODEM=UNIX-CONNECT:/tmp/
 systemd-analyze verify --man=no wsh-retronet-ctline@901.service
 ok "systemd-analyze verifies wsh-retronet-ctline@901.service"
 rm -f /etc/wsh-retro/ctline-901.env
+printf 'NUMBER=5570\n' > /etc/wsh-retro/answer-120.serial0.env
+systemd-analyze verify --man=no wsh-retronet-answer@120.serial0.service
+ok "systemd-analyze verifies wsh-retronet-answer@120.serial0.service"
+acmd=$(sed -n 's/^ExecStart=//p' /usr/lib/systemd/system/wsh-retronet-answer@.service | sed 's/%i/120.serial0/g; s/\${NUMBER}/5570/')
+check "the answering line's relay: the VM's port to line-5570.sock ($acmd)" \
+	test "$acmd" = "/usr/lib/wsh-retronet/modem-relay /var/run/qemu-server/120.serial0 UNIX-CONNECT:/run/wsh-retro/modem/line-5570.sock"
+rm -f /etc/wsh-retro/answer-120.serial0.env
 systemd-analyze verify --man=no wsh-retronet-docker-bridge@vmbr99.service 2>&1 | grep -v 'docker.service' >&2 || true
 ok "systemd-analyze verifies wsh-retronet-docker-bridge@vmbr99.service (docker.service is not installed here)"
 
@@ -249,6 +256,7 @@ case "$c \$1" in
 	103) printf 'name: sol\nserial0: socket\nvga: serial0\n' ;;
 	104) printf 'name: tty\nserial0: /dev/ttyS0\n' ;;
 	105) printf 'name: dos2\nserial0: socket\n' ;;
+	120) printf 'name: isp\nserial0: socket\nvga: std\n' ;;
 	*) exit 2 ;;
 	esac ;;
 "ip link") [ "\$4" = vmbr99 ] || [ "\$4" = vmbr98 ] || [ "\$4" = vmbr0 ] || [ "\$4" = vmbr96 ] || exit 1 ;;
@@ -367,6 +375,35 @@ check "status lists line 103 with its target" grep -q 'VM 103: inactive, serial1
 : > "$log"
 run unline 103
 check "unline disables the relay and removes its settings" sh -c "grep -qx 'systemctl disable --now wsh-retronet-modem@103.service' $log && test ! -e /etc/wsh-retro/modem-103.env"
+
+# a dial-in machine (an ISP guest): its ports as answering lines
+: > "$log"
+WSH_RETRONET_QS_SERIAL=/tmp/Serial.pm run answer 120 5570 --serial serial0,serial1 > /tmp/out
+sed 's/^/#   /' /tmp/out
+check "answer: serial0 (socket) gets modemctl=1" grep -qx 'qm set 120 --serial0 socket,modemctl=1' "$log"
+check "answer: serial1 (none) becomes socket,modemctl=1" grep -qx 'qm set 120 --serial1 socket,modemctl=1' "$log"
+check "answer: one relay per port, enabled and started" sh -c "grep -qx 'systemctl enable wsh-retronet-answer@120.serial0.service' $log && grep -qx 'systemctl restart wsh-retronet-answer@120.serial1.service' $log"
+check "answer: the settings name the number" sh -c "grep -qx NUMBER=5570 /etc/wsh-retro/answer-120.serial0.env && grep -qx NUMBER=5570 /etc/wsh-retro/answer-120.serial1.env"
+check "answer: says that the gateway needs modem_lines" grep -q 'modem_lines = 5570' /tmp/out
+check "answer refuses the VM's console port" sh -c "! PATH=$stubs:\$PATH /usr/sbin/wsh-retronet answer 103 5570 2>/dev/null"
+check "answer refuses a port that is the VM's dial-out line" sh -c "! PATH=$stubs:\$PATH /usr/sbin/wsh-retronet answer 105 5570 2>/dev/null"
+check "answer refuses a number that is not digits" sh -c "! PATH=$stubs:\$PATH /usr/sbin/wsh-retronet answer 120 55-70 2>/dev/null"
+check "answer refuses serial4" sh -c "! PATH=$stubs:\$PATH /usr/sbin/wsh-retronet answer 120 5570 --serial serial4 2>/dev/null"
+check "answer refuses a container" sh -c "! PATH=$stubs:\$PATH /usr/sbin/wsh-retronet answer 900 5570 2>/dev/null"
+run status > /tmp/status
+check "status lists the answering lines" sh -c "grep -q 'VM 120 serial0: inactive, answers 5570' /tmp/status && grep -q 'VM 120 serial1: inactive, answers 5570' /tmp/status"
+: > "$log"
+run unanswer 120 > /dev/null
+check "unanswer disables both relays and removes their settings" sh -c "grep -qx 'systemctl disable --now wsh-retronet-answer@120.serial0.service' $log && grep -qx 'systemctl disable --now wsh-retronet-answer@120.serial1.service' $log && ! ls /etc/wsh-retro/answer-120.* 2>/dev/null"
+printf 'modemctl => {\ncarrier => {\n' > /tmp/Serial.pm
+: > "$log"
+WSH_RETRONET_QS_SERIAL=/tmp/Serial.pm run answer 120 5570 > /dev/null
+check "answer with a qemu-server that knows carrier: socket,modemctl=1,carrier=1" grep -qx 'qm set 120 --serial0 socket,modemctl=1,carrier=1' "$log"
+: > "$log"
+WSH_RETRONET_QS_SERIAL=/tmp/Serial.pm run answer 120 5570 --no-carrier > /dev/null
+check "answer --no-carrier keeps socket,modemctl=1" grep -qx 'qm set 120 --serial0 socket,modemctl=1' "$log"
+run unanswer 120 > /dev/null
+echo "modemctl => {" > /tmp/Serial.pm
 
 # a dial-up login with a fixed address, made in the gateway (CT 900, running)
 touch /tmp/ct900.running

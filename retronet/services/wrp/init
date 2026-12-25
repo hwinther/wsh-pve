@@ -1,0 +1,34 @@
+#!/bin/bash
+# WRP's init hook: off unless `wrp = yes` (retronet-init checked the rest and wrote wrp.env). Prepares
+# the browser's home and decides whether Chromium can use its own sandbox here.
+set -euo pipefail
+. "$RETRONET_RUN/wrp.env"
+log() { echo "wrp-init: $*" >&2; }
+if [ "$WRP" != yes ]; then
+  touch "$RETRONET_RUN/off/wrp"
+  exit 0
+fi
+
+home=$RETRONET_RUN/wrp-home
+rm -rf "$home"
+mkdir -p "$home/tmp"
+chown -R wrp:wrp "$home"
+chmod 0700 "$home"
+
+# Chromium's flags (read by the browser wrapper): /dev/shm is small under Docker; no QUIC (the filter
+# lets only TCP out); nothing in the background (updates, metrics, field trials).
+flags="--disable-dev-shm-usage --disable-quic --no-first-run --no-default-browser-check
+--disable-background-networking --disable-component-update --disable-domain-reliability
+--disable-breakpad --metrics-recording-only --no-pings"
+# Chromium's sandbox needs user namespaces. A Proxmox VE container (unprivileged, nesting off) or
+# Docker's default seccomp profile may refuse them; then the browser runs without its sandbox, still
+# as the unprivileged user wrp behind the egress filter.
+if setpriv --reuid=wrp --regid=wrp --init-groups --inh-caps=-all unshare --user --pid --net --fork true 2>/dev/null; then
+  log "Chromium's sandbox: user namespaces work"
+else
+  flags+=" --no-sandbox"
+  log "note: no user namespaces here; Chromium runs without its sandbox (as user wrp, behind the filter)"
+fi
+printf '%s\n' "$flags" | tr '\n' ' ' > "$RETRONET_RUN/wrp-browser-flags"
+echo >> "$RETRONET_RUN/wrp-browser-flags"
+log "WRP at $WRP_URL"
