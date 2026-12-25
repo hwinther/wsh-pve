@@ -488,10 +488,20 @@ cmd_answer() {
 	say "the gateway needs the number in modem_lines (e.g. modem_lines = $number in retronet.conf, then restart it)"
 }
 
-# the answering lines' instances of a VM (<vmid>.<port>), enabled or running
+# The answering lines (units $ANSUNIT@VMID.PORT.service), of one VM or of all: the units systemd
+# has loaded (an enabled instance is loaded even when stopped) and the settings that `answer` wrote.
+# Not list-unit-files: it lists the template only, never an enabled instance, and exits 1 when its
+# glob matches no unit file (always the case for "@*.*"), which under pipefail ended the list.
 answer_units() {
-	{ systemctl list-unit-files --no-legend "$ANSUNIT@${1:-*}.*.service" 2>/dev/null | awk '$2 == "enabled" { print $1 }'
-		systemctl list-units --no-legend --plain "$ANSUNIT@${1:-*}.*.service" 2>/dev/null | awk '{ print $1 }'; } | sort -u
+	local f
+	{ systemctl list-units --all --no-legend --plain "$ANSUNIT@*.service" 2> /dev/null || true
+		for f in "$ENV_DIR"/answer-*.env; do
+			[ -e "$f" ] || continue
+			f=${f##*/answer-}
+			echo "$ANSUNIT@${f%.env}.service"
+		done; } |
+		awk -v pre="$ANSUNIT@" -v id="${1:-}" 'index($1, pre) == 1 { i = substr($1, length(pre) + 1)
+			if (i ~ /^[0-9]+[.][^.@]+[.]service$/ && (id == "" || index(i, id ".") == 1)) print $1 }' | sort -u
 }
 
 cmd_unanswer() {
