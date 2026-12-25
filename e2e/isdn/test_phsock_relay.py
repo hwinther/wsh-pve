@@ -4,7 +4,8 @@
     python3 -m unittest -v test_phsock_relay.py
 
 The test plays both ends: QEMU's DBRI on the path socket and osmo-cc-misdn-endpoint on the
-abstract one, and checks what the relay passes on, holds back and adds (the TEI audit).
+abstract one, and checks what the relay passes on, holds back and adds (the TEI audit, and the
+unplugged line while QEMU is gone).
 """
 
 import os
@@ -183,6 +184,106 @@ class RelayTest(unittest.TestCase):
             except OSError:
                 o.close()
                 time.sleep(0.05)
+        self.osmo = Peer(o)
+        self.audit()
+
+    def connect_qemu(self):
+        q = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        for _ in range(50):
+            try:
+                q.connect(self.path)
+                break
+            except OSError:
+                time.sleep(0.05)
+        self.qemu = Peer(q)
+
+    def call_up(self):
+        """The line and B1 come up, as for a call."""
+        self.qemu.send(3, ACT_IND, b"\x01")
+        self.assertEqual(self.osmo.recv(), (3, ACT_IND, b"\x01"))
+        self.osmo.send(1, ACT_REQ, b"\x00")
+        self.assertEqual(self.qemu.recv(), (1, ACT_REQ, b"\x00"))
+        self.qemu.send(1, ACT_IND, b"\x00")
+        self.assertEqual(self.osmo.recv(), (1, ACT_IND, b"\x00"))
+
+    def test_qemu_gone_the_endpoint_stays(self):
+        # the VM stops during a call: the endpoint hears the channels go down, B1 first
+        self.start()
+        self.audit()
+        self.call_up()
+        self.qemu.close()
+        self.assertEqual(self.osmo.recv(), (1, DACT_IND, b""))
+        self.assertEqual(self.osmo.recv(), (3, DACT_IND, b""))
+        self.assertIsNone(self.osmo.recv(timeout=0.3))
+        self.assertFalse(self.osmo.eof)
+        # an unplugged line: ACT_REQ fails after the NT's T1 (1 s), DACT_REQ at once,
+        # frames go nowhere
+        t0 = time.monotonic()
+        self.osmo.send(3, ACT_REQ)
+        self.osmo.send(3, DATA_REQ, b"\x02\xff\x03\x08\x01\x01\x05")
+        self.assertEqual(self.osmo.recv(), (3, DACT_IND, b""))
+        self.assertGreaterEqual(time.monotonic() - t0, 0.8)
+        self.osmo.send(1, DACT_REQ, b"\x00")
+        self.assertEqual(self.osmo.recv(timeout=0.5), (1, DACT_IND, b""))
+        self.assertIsNone(self.osmo.recv(timeout=0.3))
+
+    def test_qemu_comes_back(self):
+        # the VM restarts: same endpoint, a TEI audit, then the line is QEMU's again
+        self.start()
+        self.audit()
+        self.call_up()
+        self.qemu.close()
+        self.assertEqual(self.osmo.recv(), (1, DACT_IND, b""))
+        self.assertEqual(self.osmo.recv(), (3, DACT_IND, b""))
+        self.osmo.send(3, ACT_REQ)         # owed a DACT_IND when QEMU comes back
+        self.connect_qemu()
+        self.assertEqual(self.osmo.recv(), (3, DACT_IND, b""))
+        self.audit()
+        self.assertIsNone(self.osmo.recv(timeout=0.3))
+        self.osmo.send(3, ACT_REQ)
+        self.assertEqual(self.qemu.recv(), (3, ACT_REQ, b""))
+        self.qemu.send(3, ACT_IND, b"\x01")
+        self.assertEqual(self.osmo.recv(), (3, ACT_IND, b"\x01"))
+
+    def test_qemu_gone_during_the_audit(self):
+        # the endpoint's held request gets the unplugged line's answer
+        self.start()
+        self.assertEqual(self.qemu.recv(), (3, ACT_REQ, b"\x01"))
+        self.osmo.send(3, ACT_REQ)
+        self.qemu.close()
+        self.assertEqual(self.osmo.recv(), (3, DACT_IND, b""))
+        self.assertFalse(self.osmo.eof)
+
+    def test_endpoint_gone_while_unplugged(self):
+        # with no QEMU and no endpoint, the abstract name goes until QEMU is back
+        self.start()
+        self.audit()
+        self.qemu.close()
+        time.sleep(0.3)
+        self.osmo.close()
+        addr = b"\0" + self.name.encode() + b"\0" * (107 - len(self.name))
+        for _ in range(40):
+            o = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            try:
+                o.connect(addr)
+            except OSError:
+                o.close()
+                break
+            o.close()
+            time.sleep(0.05)
+        else:
+            self.fail("the abstract name is still bound")
+        self.connect_qemu()
+        for _ in range(100):
+            o = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            try:
+                o.connect(addr)
+                break
+            except OSError:
+                o.close()
+                time.sleep(0.05)
+        else:
+            self.fail("the relay never bound the abstract name again")
         self.osmo = Peer(o)
         self.audit()
 

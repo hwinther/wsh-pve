@@ -9,21 +9,34 @@ container directly. This relay runs next to the endpoint and serves both ends:
 
   - a path socket (--path) for QEMU, which connects to it as a client
     (-chardev socket,path=...,server=off,reconnect-ms=...);
-  - the abstract name (--name) for the endpoint, bound only while QEMU is
-    connected, so the endpoint sees the line only when there is hardware.
+  - the abstract name (--name) for the endpoint, bound once QEMU connects,
+    so the endpoint sees no line before there is hardware.
 
 Messages pass through unchanged (one PH-socket message: uint8 channel, uint8
-primitive, uint16 length in host order, then the data). When either side
-goes away the relay closes the other; QEMU's DBRI then takes the line down and
-the endpoint treats it as a deactivation. With -v the relay logs every
-message, and decodes LAPD frames on the D channel.
+primitive, uint16 length in host order, then the data). When the endpoint goes
+away the relay closes QEMU too; QEMU's DBRI then takes the line down. With -v
+the relay logs every message, and decodes LAPD frames on the D channel.
+
+When QEMU goes away (the VM stops, crashes or restarts), the relay keeps the
+endpoint: the terminal is unplugged, the exchange's port is still there. It
+tells the endpoint that each channel that was up went down (DACT_IND, the B
+channels first), and from then on answers every ACT_REQ with DACT_IND after
+1 s, as an NT does when no terminal answers before its timer T1 runs out, and
+every DACT_REQ at once; it drops the endpoint's frames. The endpoint clears a
+call on the line as it would on a real one. When QEMU comes back, the line
+is QEMU's again, after a TEI audit (below). Closing the endpoint instead, as
+the relay used to, hangs osmo-cc-misdn-endpoint (a021ee4) when a call is up:
+its PH-socket driver answers the ACT_REQs of a closed socket with
+DEACTIVATE_IND from within the same call, layer 2 asks again at once, and
+the loop fills the endpoint's own wake-up pipe until write() blocks for good.
 
 The TEI audit. A terminal keeps the TEI the network assigned it (Q.921
 automatic TEI, 64-126) across deactivations of the line, but an endpoint that
 restarts has forgotten every TEI, and it ignores frames for a TEI it doesn't
 know. The terminal's first call after a restart then fails: its SABME goes
 unanswered until T200 x N200 runs out, it removes its TEI, and only the next
-call asks for a new one. So each time an endpoint connects, before it sees
+call asks for a new one. So each time an endpoint connects, and each time
+QEMU comes back to an endpoint that stayed, before the endpoint sees
 anything of the line, the relay does what a network does after losing its TEI
 state: it activates the line (ACT_REQ on the D channel), sends TEI management's
 Identity remove for all TEIs (Ai 127) twice, and deactivates it again, with
@@ -90,6 +103,7 @@ def lapd(f):
 PH_DATA_REQ, PH_DATA_IND, PH_ACT_REQ, PH_ACT_IND = 0x00, 0x01, 0x08, 0x09
 PH_DACT_REQ, PH_DACT_IND = 0x0c, 0x0d
 CHAN_D = 3
+NT_T1 = 1.0     # an unplugged line: ACT_REQ gets DACT_IND this much later
 PH_MODE_HDLC = 1
 
 # TEI management's Identity remove for every TEI (Ai 127), as the network
@@ -227,6 +241,8 @@ def main():
     qemu = osmo = olisten = audit = None
     split = {}
     held = []           # the endpoint's messages while the audit runs
+    active = set()      # channels QEMU reported up to the endpoint
+    pending = []        # (deadline, channel): DACT_IND owed to the endpoint, unplugged
 
     def drop(why):
         nonlocal qemu, osmo, olisten, audit
@@ -236,7 +252,48 @@ def main():
                 s.close()
         qemu = osmo = olisten = audit = None
         held.clear()
+        active.clear()
+        pending.clear()
         log(f"{why}; waiting for QEMU")
+
+    def unplug(why):
+        """QEMU is gone, the endpoint stays: the channels that were up go down."""
+        nonlocal qemu, audit
+        if osmo is None:
+            drop(why)
+            return
+        if qemu is not None:
+            sel.unregister(qemu)
+            qemu.close()
+        qemu = audit = None
+        waiting = [struct.unpack("=BBH", raw[:4])[:2] for raw in held]
+        held.clear()
+        gone = sorted(active, key=lambda c: (c == CHAN_D, c))
+        active.clear()
+        log(f"{why}: the line is unplugged, the endpoint stays"
+            + (f"; DACT_IND on channel {', '.join(map(str, gone))}" if gone else ""))
+        for chan in gone:
+            if not send(osmo, ph_msg(chan, PH_DACT_IND)):
+                return
+        for chan, prim in waiting:      # held back by an audit QEMU didn't finish
+            unplugged(chan, prim, time.monotonic())
+
+    def unplugged(chan, prim, now):
+        """The endpoint's message while no QEMU is there: what an NT does with no TE."""
+        if prim == PH_ACT_REQ:
+            pending.append((now + NT_T1, chan))
+        elif prim == PH_DACT_REQ:
+            send(osmo, ph_msg(chan, PH_DACT_IND))
+
+    def owed(now, flush=False):
+        """The DACT_INDs whose time has come (all of them with flush)."""
+        due = [p for p in pending if flush or p[0] <= now]
+        for p in due:
+            pending.remove(p)
+            if args.verbose:
+                log(describe("relay -> exchange", p[1], PH_DACT_IND, b""))
+            if not send(osmo, ph_msg(p[1], PH_DACT_IND)):
+                return
 
     def send(dst, data):
         if dst is None:
@@ -245,7 +302,10 @@ def main():
             dst.sendall(data)
             return True
         except OSError:
-            drop("send failed")
+            if dst is qemu:
+                unplug("send to QEMU failed")
+            else:
+                drop("send to the endpoint failed")
             return False
 
     def end_audit():
@@ -259,6 +319,8 @@ def main():
     while True:
         events = sel.select(timeout=0.2)
         now = time.monotonic()
+        if pending:
+            owed(now)
         if audit is not None:
             audit.tick(now)
             if audit.done and not end_audit():
@@ -272,11 +334,20 @@ def main():
                     continue
                 qemu = conn
                 sel.register(qemu, selectors.EVENT_READ, "qemu")
-                olisten = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-                olisten.bind(abstract_addr(args.name))
-                olisten.listen(1)
-                sel.register(olisten, selectors.EVENT_READ, "olisten")
-                split = {"qemu": Splitter(), "osmo": Splitter()}
+                split["qemu"] = Splitter()
+                if osmo is not None:
+                    # plugged in again: the endpoint stayed
+                    owed(now, flush=True)
+                    log("QEMU connected again; the endpoint is still there")
+                    if args.tei_audit and qemu is not None:
+                        audit = TeiAudit(lambda m: send(qemu, m), now)  # noqa: B023
+                    continue
+                if olisten is None:
+                    olisten = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                    olisten.bind(abstract_addr(args.name))
+                    olisten.listen(1)
+                    sel.register(olisten, selectors.EVENT_READ, "olisten")
+                split["osmo"] = Splitter()
                 log(f"QEMU connected; waiting for the endpoint on @{args.name}")
             elif what == "olisten":
                 conn, _ = olisten.accept()
@@ -292,35 +363,51 @@ def main():
                     audit = TeiAudit(lambda m: send(qemu, m), now)  # noqa: B023
             elif what in ("qemu", "osmo"):
                 src = qemu if what == "qemu" else osmo
+                if src is None:
+                    continue            # closed by an earlier event of this round
                 try:
                     data = src.recv(65536)
                 except OSError:
                     data = b""
                 if not data:
-                    drop(f"{what} disconnected")
+                    if what == "qemu":
+                        unplug("QEMU disconnected")
+                    else:
+                        drop("the endpoint disconnected")
                     break
                 dst = osmo if what == "qemu" else qemu
                 label = "line -> exchange" if what == "qemu" else "exchange -> line"
                 out = []
                 for chan, prim, body, raw in split[what].feed(data):
+                    if what == "osmo" and qemu is None:
+                        if args.verbose:
+                            log(describe("exchange -> unplugged line", chan, prim, body))
+                        unplugged(chan, prim, now)
+                        continue
                     if dst is None:
                         continue        # QEMU talks before the endpoint is there
                     if audit is not None and what == "qemu" and \
                             audit.from_line(chan, prim, now):
                         if args.verbose:
                             log(describe("line -> relay", chan, prim, body))
+                        if audit.done and not end_audit():
+                            break       # the rest of this read is the endpoint's
                         continue
                     if args.verbose:
                         log(describe(label, chan, prim, body))
                     if audit is not None and what == "osmo":
                         held.append(raw)
                         continue
+                    if what == "qemu":
+                        if prim == PH_ACT_IND:
+                            active.add(chan)
+                        elif prim == PH_DACT_IND:
+                            active.discard(chan)
                     out.append(raw)
                 if audit is not None and audit.done and not end_audit():
                     break
                 if out and dst is not None and not send(dst, b"".join(out)):
                     break
-
 
 if __name__ == "__main__":
     main()

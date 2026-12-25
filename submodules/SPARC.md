@@ -361,6 +361,8 @@ maintains the patches.
 | `0456-tests-qtest-test-the-precise-state-of-sun4u-MMU-trap` | qtest `sun4u-mmu-trap-test` for 0453-0455: data misses after a plain instruction and in delay slots, a protection fault, an instruction miss after a jmpl, a demapped load trapping again, and routines in one page (two in one jump-cache set) remapped in the I-TLB; logged `%tt`/`%tpc`/`%tnpc`/`%tl`/tag access, each instruction run once; again under `-icount`. Passes without 0453-0455; fails with 0453's unwind left out, with the page flush clearing another block or only the first way, and with the second way matched without its pc | ours | not in QEMU |
 | `0457-hw-pci-host-sabre-the-graphics-inos-vectors-carry-the` | Solaris 8's Xsun hung on the Creator3D after `invalid vector intr: number 0x7f3, pil 0x0`: Solaris 8 maps the UPA64S graphics INO 0x33 with the card's UPA port id as the interrupt group (`0x800007b3` at 0x1098) and registers vector 0x7b3, but the CPU got `(0x1f << 6) \| ino` for every vector. The Sabre now sends the mapping register's INR, and the two graphics INOs take the IGN the guest writes ("Solaris 8's Xsun on the Creator3D") | ours | not proposed yet |
 | `0458-tests-qtest-test-the-interrupt-number-of-sun4u-vector` | qtest `sun4u-ivec-inr-test` for 0457 (TCG; a boot PROM stores the CPU's incoming vector data): `gfx-card-ign`, `gfx-sabre-ign`, `ign-only-gfx`, `gfx-reset`. The first and the third fail without 0457 | ours | not proposed yet |
+| `0459-hw-audio-sun-dbri-run-the-B-channels-while-the-line` | The TE's B pipes on the PH-socket ran only while the exchange had that B channel active. When the far guest hung up, the exchange took B1 back with a transmit descriptor still queued on the near guest's B1 pipe, and SunISDN 1.0.4 on Solaris 2.6 stalled until a B channel ran again: its PPP path didn't end, it dialled nothing, once its D channel stopped answering. On the S/T bus both B channels run while the line is up: the B channels now tick as long as the exchange's NT is in G3 and the TE in F7; on a channel the exchange hasn't activated the TE's octets go nowhere and it receives ones ("Calls between two guests") | ours, on LEMU's DBRI (0256) | not in QEMU (changes LEMU-origin code, not proposed) |
+| `0460-tests-qtest-test-a-DBRI-B-pipe-after-the-exchange-cl` | `sun4m-dbri-isdn-test` case `b-cleared-phsock`: line and B1 up, the exchange takes B1 back, a frame then queued on B1's transmit pipe must complete (XCMP, EOL) and nothing may reach the exchange on B1. Fails without 0459 | ours | not in QEMU (tests LEMU-origin code, not proposed) |
 
 The ESCC, cg3, SunOS idle, `%fsr` (0026) and CS4231 sound (0028-0029) patches are by Antoni Sawicki, from [LEMU](https://github.com/tenox7/lemu), a QEMU
 fork for vintage machines (GPLv2, like QEMU). LEMU states that its code won't be sent to QEMU, so we
@@ -3389,6 +3391,91 @@ minutes without traffic; when the bandwidth controller lets a link go (`lowat`, 
 found. MP for calls from the exchange to the guest (`cc-call.py`), short sequence numbers
 (`lcp_sseqnum on`), authentication on the bundle, and MP to the retro net (the modem is one line to
 one pppd there) were not tried.
+
+### Calls between two guests (pve-qemu `wsh/0459`-`0460`, 2026-12-25)
+
+Two SS-10s, each with SunISDN 1.0.4 on its own ISDN line, call each other through the exchange.
+Each DBRI stays a TE on its own line, and the exchange connects the lines. One DBRI fix was needed
+(0459, below).
+
+**Routing.** Each line has its own osmo-cc-misdn-endpoint, which sent every call to the echo peer.
+libosmo-cc routes by itself: a screening rule `screen-called-in 1002 1002@127.0.0.1:4211` in line
+A's endpoint sends a call to 1002 to line B's endpoint instead, which takes it on its own Osmo-CC
+port, brings line B up and offers the call to its terminal. The two endpoints then exchange the B
+channel as RTP (CLEARMODE), with nothing in between. `e2e/isdn/isdn-lines.py` writes these rules
+from a numbering plan (`/etc/wsh-isdn/lines`: line, fixed port, numbers) into one config per line,
+which `wsh-isdn-exchange@<line>` passes with `--config`: the line's own port, its numbers as MSNs
+and a route for every other line's number. Other numbers still go to the echo peer.
+
+**Results** (Solaris 2.6, `ss10_v2.25_rom`, 128 MB each, MSNs 1001 and 1002 in `cc_calling_nb`;
+the exchange, its relays and both VMs in one Debian 13 container). With main's DBRI
+(pve-qemu-kvm 11.1.3-4+wsh114 with #844 and #846, and the #819 build before it):
+
+- `isdns -a 1002 ... -s data64 -f f` (20,000 bytes) on A to `isdnr -f /tmp/rx` on B: `Received
+  connection indication calling_adddress 1001 channel_id 1`, 250 frames of 80 bytes each with an
+  `ACK`, `cksum` 4113386202 on both sides. The other way, B to A, 12,000 bytes, `cksum` 2583567519
+  on both. `isdns` waits for each `ACK`, and the frame and its `ACK` each wait 0.1 s in a jitter
+  buffer, so the 20,000 bytes took 68 s. The DBRI's trace on B: 250 frames received, CRC good.
+- PPP: `ispppd` on each guest with a path whose `called_number` is the other's number
+  (`use_caller_id on`), fixed addresses. `ping -s isdn-b 56 8` on A: the first packet dials, replies
+  after 3.9 s, then 263-270 ms; 8/8. `rcp` of 20,000 bytes A to B in 4.2 s and 12,000 bytes back
+  in 3.1 s, 200,000 bytes in 27.7 s (58 kbit/s), `cksum` equal. B dialled A the same way (6/6).
+- With the PPP call on B1, A's call to the echo peer got B2 and its frame back.
+
+With 0459 (a build of main plus 0459-0460, both VMs rebooted on it, a fresh exchange): `isdns`
+both ways again (`cksum` equal, 250 and 150 `ACK`s), then eight PPP calls in a row, alternating
+the caller, each ended by the other guest's `isppp stop` or by the idle timeout: 4/4 pings in
+every round. Then the case 0459 is for, both ways: A calls B, A's `isppp stop` makes the exchange
+clear B's call, and B's next ping dials A at once (4/4).
+
+**The B channels stopped with the exchange's (0459).** The DBRI ran a TE's B pipes on the
+PH-socket only while the exchange had that B channel active. When A hung up, the exchange cleared
+B's call and sent DACT_REQ for B's B1 while B's driver still had a transmit descriptor queued on
+the B1 pipe, which then never completed. SunISDN's stack on B stalled, by all signs in `dbri`'s
+close of the channel waiting for that descriptor: its PPP path didn't end and it dialled nothing.
+On main's DBRI, B's `ping -s isdn-a` half a minute after the clear sent no SETUP (0/4); 20 s later
+A's next call activated B1 on line B again, and in the same second B went on: it answered that call, cleared
+it and placed its own queued call, which got B2. Earlier, on line A, the same stall (probably) went further: A no
+longer answered the exchange's `RR` polls (P=1) or the SETUPs of B's calls (`isdntrace` showed them
+arriving, the DBRI took them, and the driver issued no command), until `/etc/rc2.d/S91isdn stop`
+and `start`. This is what the PPP paths' trouble with a network clear was: before 0459 the
+answering `ispppd` seemed to ignore the clear (`ACU_CLEAR_IN`, cause 16, and no `terminate_path`).
+On the S/T bus every frame carries both B channels while the line is up, given to a call or not;
+the NT sends ones on one it hasn't given and ignores what the TE sends there. 0459 runs the B
+channels as long as the line is up (the exchange's NT in G3, the TE in F7); on a channel the
+exchange hasn't activated, the TE's octets go nowhere and it receives ones (a pipe in HDLC mode
+hunts, a memory pipe fills with 0xff). `sun4m-dbri-isdn-test` case `b-cleared-phsock` (0460):
+line and B1 up, the exchange takes B1 back, a frame then queued on B1's transmit pipe must end with
+XCMP and EOL, and nothing may reach the exchange on B1. 17/17 three times, `sun4m-dbri-test`
+19/19, `checkpatch.pl` clean; `b-cleared-phsock` fails without 0459 (no XCMP).
+
+**The endpoint hung when a VM went away during a call.** The relay closed the endpoint's PH-socket
+when QEMU disconnected. With a call up, osmo-cc-misdn-endpoint a021ee4 then hangs for good: its
+PH-socket driver (`ph_driver.c`) answers each PH_ACTIVATE_REQ of a closed socket with
+PH_DEACTIVATE_IND from within the same call, layer 2 (which still has frames for the call) asks again
+at once, and each round queues a message for the main thread and writes a byte to its own wake-up
+pipe. After about 22,000 rounds the pipe is full and `write()` blocks (`wchan` `pipe_write`), in
+the only thread that reads it. The process ignores `SIGTERM`, takes no more calls (its Osmo-CC
+port's backlog fills) and never reconnects to the relay. It happened with a call to the echo peer
+too, so it is not new with routing, but a guest-to-guest call makes it likely: a VM that stops
+during a call. The relay now keeps the endpoint when QEMU goes away, as an exchange keeps its port
+when a terminal is unplugged: it sends DACT_IND for the channels that were up (B first), answers
+each ACT_REQ with DACT_IND after 1 s (an NT's T1 running out with no terminal) and each DACT_REQ at
+once, and drops the endpoint's frames. The endpoint then asks once a second, and its layer 3 clears
+the call after T309 (the echo peer's call ended 90 s after the VM did, cause 16; B's `ispppd` got
+the clear). When QEMU comes back, the relay does a TEI audit and the line is QEMU's again. Line A's
+VM killed during a call to the echo peer and during a PPP call to B: both endpoints lived on and
+took new calls. The exchange unit is now `PartOf` the relay's, so that a relay restart stops the
+endpoint before the socket closes. The driver's loop itself is upstream's; not reported.
+
+**Not done.**
+
+- The NT's B channels on a PH-socket (the DBRI as the exchange for an external TE). Not needed for
+  calls between guests.
+- Speech between guests (no speech program on the guests).
+- A far VM killed during a call with 0459 (the near guest then gets the network's clear after
+  T309; tried on main's DBRI only).
+- Reporting the endpoint's activation loop upstream.
 
 ### Sound through PVE (2026-12-19)
 

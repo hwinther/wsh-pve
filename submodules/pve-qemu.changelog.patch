@@ -1,8 +1,15 @@
 diff --git a/debian/changelog b/debian/changelog
-index 9da9d72..0a65dbe 100644
+index 9da9d72..d38f5a7 100644
 --- a/debian/changelog
 +++ b/debian/changelog
-@@ -1,10 +1,834 @@
+@@ -1,10 +1,841 @@
++pve-qemu-kvm (11.1.3-4+wsh121) trixie; urgency=medium
++
++  * fix(sparc64): Solaris 8's Xsun on the FFB gets its retrace
++    interrupts (#849)
++
++ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Fri, 25 Dec 2026 14:37:04 +0000
++
 +pve-qemu-kvm (11.1.3-4+wsh120) trixie; urgency=medium
 +
 +  * perf(sparc64): enter sun4u MMU traps in place, cache the unwind's TB

@@ -12,8 +12,9 @@ B channel back. A data call (`isdns -s data64`) gets its own HDLC frames back, a
 itself. Data calls to the PPP number go to `pppd` instead, in the container or in the retro net's
 gateway, so SunISDN's `ispppd` gets an IP link (see "PPP over a B channel"), on one B channel or
 on both with PPP Multilink (see "PPP Multilink over both B channels"). `cc-call.py` makes
-calls the other way, from the exchange to the guest (see "Calls to the guest"). There is no routing
-between lines yet.
+calls the other way, from the exchange to the guest (see "Calls to the guest"). Calls between
+two lines go from one endpoint to the other, so two VMs can call each other (see "Calls between
+lines").
 
 ## Why a relay
 
@@ -22,10 +23,20 @@ between lines yet.
 - Abstract sockets belong to a network namespace. The endpoint runs in a container with its own
   namespace, and QEMU runs on the host, so the two can't meet directly.
 - `phsock-relay.py` runs in the container. It listens on a path socket in a directory the host and
-  the container share, and binds the abstract name only while QEMU is connected. The endpoint
-  sees a line only when there is a VM behind it. When either side goes away, the relay closes the
-  other one. QEMU's DBRI then takes the line down, and the endpoint treats the lost connection as
-  a deactivation.
+  the container share, and binds the abstract name once QEMU connects: the endpoint sees no line
+  before there is a VM behind it. When the endpoint goes away, the relay closes QEMU too, and
+  QEMU's DBRI takes the line down.
+- When QEMU goes away (the VM stops, crashes or restarts), the relay keeps the endpoint, as an
+  exchange keeps its port when a terminal is unplugged. It tells the endpoint that the channels
+  that were up went down (`DACT_IND`, the B channels first), answers each `ACT_REQ` with
+  `DACT_IND` 1 s later (an NT's timer T1 running out with no terminal there) and each `DACT_REQ`
+  at once, and drops the endpoint's frames. A call on the line is cleared as on a real line: the
+  endpoint's layer 3 gives up after T309, 90 s. When QEMU comes back, the line is QEMU's again,
+  after a TEI audit. The relay used to close the endpoint here, which hangs the endpoint (a021ee4)
+  for good if a call is up: its PH-socket driver answers each `ACT_REQ` of a closed socket with a
+  deactivation in the same call, layer 2 asks again at once, and the loop fills the endpoint's
+  own wake-up pipe until `write()` blocks. Such an endpoint ignores `SIGTERM`; the exchange unit
+  is therefore `PartOf` the relay's, so that restarting the relay stops the endpoint first.
 - QEMU is the **client** of the path socket (`server=off,reconnect-ms=...`). In an unprivileged
   container, root is uid 100000 on the host. A socket that host root creates can only be opened by
   the container if the socket file is world-writable. A socket the container creates can be opened by
@@ -91,7 +102,8 @@ A Debian 13 LXC container, unprivileged. 1 GB of memory is plenty.
 
    `<line>` names one ISDN line, for example the VM ID. The relay serves
    `/var/lib/wsh-isdn/<line>-te.sock`, and the endpoint uses the abstract name `wsh-isdn-<line>`.
-   Run one pair of units for each VM.
+   Run one pair of units for each VM. For calls between the lines, also install `isdn-lines.py`
+   (see "Calls between lines").
 
 The endpoint runs point-to-multipoint, the usual ETSI BRI to a terminal. Its log
 (`journalctl -u wsh-isdn-exchange@<line>`) shows `layer 1 becomes active` and
@@ -99,7 +111,8 @@ The endpoint runs point-to-multipoint, the usual ETSI BRI to a terminal. Its log
 relay with `-v`.
 
 Each exchange sends its calls to the Osmo-CC peer at 127.0.0.1:4201 (`--cc "remote ..."`) and takes
-the first free local port from 4200 on. The unit also sets the data-call jitter buffer to 0.1 s:
+the first free local port from 4200 on, unless its line's config (`/etc/wsh-isdn/<line>.conf`, read
+with `--config` when it exists) gives one. The unit also sets the data-call jitter buffer to 0.1 s:
 the endpoint's defaults (a021ee4) are meant as 100 and 200 ms but are read as seconds, so without
 `--jitter-data-target`/`--jitter-data-max` the peer's B-channel data never reaches the line during a
 call (the log shows `Failed to get frame from jitter buffer`).
@@ -424,6 +437,86 @@ normally `ispppd`:
 A speech call is offered to neither: SunISDN alerts and clears it after about 6 s. The endpoint logs
 `unhandled message: cmd(0x11000)` once a call: that is `MT_ASSIGN` (the answering terminal's own
 layer 3 process), harmless.
+## Calls between lines
+
+Each line has its own endpoint, and each endpoint hands its line's calls to the echo peer. For a
+call from one line to another, libosmo-cc routes by itself: a screening rule
+`screen-called-in <number> <number>@<host>:<port>` sends a call to that number to another Osmo-CC
+peer, here the called line's endpoint. That endpoint takes the call on its own port, brings its
+line up and offers the call to its terminal, and the two endpoints send the B channel to each other
+as RTP (CLEARMODE for a data call). Nothing sits between them, and each DBRI stays a TE on its
+own line. One DBRI fix was needed (pve-qemu `wsh/0459`, below).
+
+`isdn-lines.py` writes the rules from a numbering plan, `/etc/wsh-isdn/lines`, one line per ISDN
+line with a fixed Osmo-CC port and the numbers of its terminals:
+
+```text
+# line  port  numbers
+101     4210  1001
+102     4211  1002
+```
+
+```sh
+install -D -m 0755 isdn-lines.py /usr/local/lib/wsh-isdn/isdn-lines.py
+/usr/local/lib/wsh-isdn/isdn-lines.py               # writes /etc/wsh-isdn/101.conf and 102.conf
+systemctl restart wsh-isdn-exchange@101 wsh-isdn-exchange@102
+```
+
+`101.conf` then has the line's own port, its numbers as the only MSNs a terminal may send as its
+own (`msn`; `--no-msn` leaves them out) and a route for each number of every other line:
+
+```text
+cc "local 127.0.0.1:4210"
+msn 1001
+cc "screen-called-in 1002 1002@127.0.0.1:4211"
+```
+
+A number that is in no line's list still goes to the echo peer (2000, 2001 for PPP, and so on),
+so a plan must not give a line those numbers. Run the tool again and restart the exchanges after
+each change to the plan. `--check` only checks the plan, and `--print` shows the configs. With a
+plan, each line's Osmo-CC port is the plan's, so `cc-call.py --endpoint 127.0.0.1:4210` calls a
+terminal on line 101.
+
+In each guest, the number is SunISDN's `cc_calling_nb` in `/etc/opt/SUNWisdn/te/0` (restart with
+`/etc/rc2.d/S91isdn stop` and `start`, or reboot). With 1001 and 1002:
+
+- **A file**, both ways: `isppp stop` and `isdnr -f /tmp/rx` on one guest, `isdns -a 1002 -i isdn_0
+  -p A -s data64 -f <file>` on the other. `isdns` waits for `isdnr`'s `ACK` after each 80-byte
+  frame, so 20,000 bytes take about a minute: the frame and its `ACK` each wait 0.1 s in a
+  jitter buffer (the receiving endpoint's).
+- **PPP**: on each guest an `ispppd` path whose `called_number` is the other guest's number, with
+  `use_caller_id on`, so the guest answers the other's call on the same path:
+
+  ```text
+  version 1
+  use_caller_id on
+  ifconfig ifppp0 plumb isdn-a isdn-b netmask + up private
+  isdn_path
+  	name			isdn-b
+  	interface		ifppp0
+  	inactivity_timeout	120
+  	called_number		1002 1 isdn_0 A data64
+  	ipcp_compression	off
+  	lcp_compression		off
+  	ccp			off
+  	require_authentication	off
+  	lcp_encapsulation	PPP
+  	encapsulate_cp		off
+  ```
+
+  and the other way round on the second guest (`plumb isdn-b isdn-a`, `name isdn-a`,
+  `called_number 1001 ...`), with `192.0.2.11 isdn-a` and `192.0.2.12 isdn-b` in both
+  `/etc/hosts`. The first packet either way dials: `ping -s isdn-b 56 5` gives replies after about
+  4 s, then 265 ms each, and `rcp` moves 200,000 bytes in 28 s (58 kbit/s).
+
+A guest whose call the network clears (tried with the far guest's `isppp stop`) needs
+pve-qemu `wsh/0459`. Before it, the DBRI's B pipes stopped when the exchange took the B channel
+back with a transmit descriptor still queued, and SunISDN's stack stalled (by all signs in
+`dbri`'s close of the channel, waiting for that descriptor): the PPP path didn't end, and the guest
+dialled nothing (its pings went nowhere) until the exchange activated a B channel for it again
+with the next incoming call, when it went on at once. Once the D channel stopped answering the
+exchange's `RR` polls too, until `/etc/rc2.d/S91isdn stop` and `start`. With 0459 the B channels
+run as long as the line is up, as on the S/T bus, and both guests take and make call after call.
 
 ## Tests
 
@@ -438,7 +531,8 @@ acknowledged as `isdnr` does, a bad FCS, `--echo`, a speech call, a rejected cal
 up, PPP through a stand-in pppd and pppd exiting).
 
 `test_phsock_relay.py` plays QEMU and the endpoint around a real relay (the audit, held messages,
-a line that never comes up, `--no-tei-audit`, a reconnect), `test_cc_echo.py` plays the endpoint
+a line that never comes up, `--no-tei-audit`, a reconnect, a VM gone during a call and back
+again), `test_isdn_lines.py` checks the numbering plan and the configs, `test_cc_echo.py` plays the endpoint
 against the echo peer (attach, a speech call echoed with the peer's SSRC, a wrong number, the 10 s
 keepalive; HDLC and async PPP framing; a PPP call through a stand-in pppd and through a stand-in
 modem, and a modem that answers `NO CARRIER`; MP headers in both sequence number formats, and two
