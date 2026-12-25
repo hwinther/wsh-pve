@@ -1,8 +1,14 @@
 diff --git a/debian/changelog b/debian/changelog
-index 9da9d72..d38f5a7 100644
+index 9da9d72..7272d71 100644
 --- a/debian/changelog
 +++ b/debian/changelog
-@@ -1,10 +1,841 @@
+@@ -1,10 +1,847 @@
++pve-qemu-kvm (11.1.3-4+wsh122) trixie; urgency=medium
++
++  * feat(isdn): calls between two guests through the exchange (#854)
++
++ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Fri, 25 Dec 2026 16:00:42 +0000
++
 +pve-qemu-kvm (11.1.3-4+wsh121) trixie; urgency=medium
 +
 +  * fix(sparc64): Solaris 8's Xsun on the FFB gets its retrace
