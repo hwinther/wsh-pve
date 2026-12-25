@@ -70,10 +70,10 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index bc240a0..80f7fda 100644
+index bc240a0..5b15c4b 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
-@@ -73,3 +73,387 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
+@@ -73,3 +73,390 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
  pve/0060-PVE-backup-vma-reader-fix-verbose-restore-of-disks-b.patch
  pve/0061-PVE-backup-vma-reader-keep-vmstate-data-at-its-offse.patch
  pve/0062-PVE-backup-pbs-process-chunks-in-parallel.patch
@@ -461,6 +461,9 @@ index bc240a0..80f7fda 100644
 +wsh/0460-tests-qtest-test-a-DBRI-B-pipe-after-the-exchange-cl.patch
 +wsh/0461-chardev-socket-modemctl-carrier-the-peer-sends-DCD-a.patch
 +wsh/0462-tests-qtest-test-a-socket-chardev-with-modemctl-carr.patch
++wsh/0463-hw-audio-a-Kconfig-symbol-for-the-ISDN-PH-socket.patch
++wsh/0464-hw-net-the-Cologne-Chip-HFC-S-PCI-A-ISDN-card.patch
++wsh/0465-tests-qtest-test-the-HFC-S-PCI-A-ISDN-card.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -113808,6 +113811,2183 @@ index 0000000..5ecc9f8
 ++    qtest_add_func("/serial/modemctl/carrier-refused", test_carrier_refused);
 +     return g_test_run();
 + }
+diff --git a/debian/patches/wsh/0463-hw-audio-a-Kconfig-symbol-for-the-ISDN-PH-socket.patch b/debian/patches/wsh/0463-hw-audio-a-Kconfig-symbol-for-the-ISDN-PH-socket.patch
+new file mode 100644
+index 0000000..4633e03
+--- /dev/null
++++ b/debian/patches/wsh/0463-hw-audio-a-Kconfig-symbol-for-the-ISDN-PH-socket.patch
+@@ -0,0 +1,43 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] hw/audio: a Kconfig symbol for the ISDN PH-socket
++
++The PH-socket (hw/audio/isdn-phsock.c, the framing that carries an ISDN
++line's layer 1 primitives to an exchange such as osmo-cc-misdn-endpoint)
++was built only with the DBRI. A second ISDN card, the HFC-S PCI A for x86
++guests (next patch), uses it as well, so it gets its own symbol,
++ISDN_PHSOCK, which each card selects. No change in what is built for the
++SPARC machines.
++
++Forwarded: no (the PH-socket is ours, not proposed)
++---
++diff --git c/hw/audio/Kconfig i/hw/audio/Kconfig
++index 0ab5d2a..e4a72e9 100644
++--- c/hw/audio/Kconfig
+++++ i/hw/audio/Kconfig
++@@ -53,8 +53,12 @@ config CS4231_EBUS
++     depends on PCI
++     select CS4231
++ 
+++config ISDN_PHSOCK
+++    bool
+++
++ config SUN_DBRI
++     bool
+++    select ISDN_PHSOCK
++ 
++ config ASC
++     bool
++diff --git c/hw/audio/meson.build i/hw/audio/meson.build
++index 12dfe67..877cfbb 100644
++--- c/hw/audio/meson.build
+++++ i/hw/audio/meson.build
++@@ -11,7 +11,8 @@ system_ss.add(when: 'CONFIG_HDA', if_true: files('intel-hda.c', 'hda-codec.c'))
++ system_ss.add(when: 'CONFIG_MARVELL_88W8618', if_true: files('marvell_88w8618.c'))
++ system_ss.add(when: 'CONFIG_PCSPK', if_true: files('pcspk.c'))
++ system_ss.add(when: 'CONFIG_PL041', if_true: files('pl041.c', 'lm4549.c'))
++-system_ss.add(when: 'CONFIG_SUN_DBRI', if_true: files('sun-dbri.c', 'isdn-phsock.c'))
+++system_ss.add(when: 'CONFIG_SUN_DBRI', if_true: files('sun-dbri.c'))
+++system_ss.add(when: 'CONFIG_ISDN_PHSOCK', if_true: files('isdn-phsock.c'))
++ system_ss.add(when: 'CONFIG_SB16', if_true: files('sb16.c'))
++ system_ss.add(when: 'CONFIG_VT82C686', if_true: files('via-ac97.c'))
++ system_ss.add(when: 'CONFIG_WM8750', if_true: files('wm8750.c'))
+diff --git a/debian/patches/wsh/0464-hw-net-the-Cologne-Chip-HFC-S-PCI-A-ISDN-card.patch b/debian/patches/wsh/0464-hw-net-the-Cologne-Chip-HFC-S-PCI-A-ISDN-card.patch
+new file mode 100644
+index 0000000..ad473eb
+--- /dev/null
++++ b/debian/patches/wsh/0464-hw-net-the-Cologne-Chip-HFC-S-PCI-A-ISDN-card.patch
+@@ -0,0 +1,1605 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] hw/net: the Cologne Chip HFC-S PCI A ISDN card
++
++The HFC-S PCI A (PCI 1397:2BD0) is one chip that makes a whole ISDN basic
++rate card: the S/T transceiver with the I.430 activation state machine,
++HDLC controllers for D and both B channels, and a PCI bus master whose
++FIFOs are ring buffers in a 32 KiB window of host memory. Many cards of
++the late 1990s were this chip and a transformer (Billion, Asuscom,
++Sitecom, Digitus, the Telekom A1T and T-Concept), with CAPI 2.0 drivers
++for Windows and the mISDN "hfcpci" driver in Linux. Its data sheet is
++public, so the model follows it rather than a driver.
++
++What is modelled:
++
++ - The configuration space of the reference design without an EEPROM:
++   1397:2BD0 rev 01, class 0280, subsystem 1397:2BD0, the power
++   management capability at 40h (PMC 7E21h; any state but D0 stops the
++   bus master), and the memory window base (MWBA) at 80h, bits 31:15.
++   The registers are in BAR 1 (256 bytes of memory) and behind the
++   I/O port in BAR 0 (CIP at offset 4, data at 0).
++ - The registers the drivers use: CIRM's soft reset (it writes all ones
++   to the FIFO counters in the window, as the chip does), CHIP_ID (30h),
++   STATUS, INT_S1/S2 (cleared on read, set whatever the mask), INT_M1/M2
++   with the interrupt output enable, the CTMT timer (3.125 ms to 800 ms,
++   reset by CLTIMER or, with bit 5, by every access), FIFO_EN, TRM,
++   B_MODE, SCTRL/SCTRL_E/SCTRL_R, CONNECT and STATES.
++ - The TE's I.430 state machine (F0 to F8): STATES loads a state and
++   holds the machine (F0 goes to F2 on release), and DO_ACTION with
++   ACTIVATE asks for activation (F3, F4 sending INFO 1, F5, F6, F7).
++ - The FIFOs in host memory: the D FIFOs (512 bytes, 16 frames) and the
++   B FIFOs (7.5 KiB, 32 frames), each with its F1/F2 and Z1/Z2 counters
++   where the data sheet puts them. In HDLC mode a frame the driver queues
++   (Z1 and F1 moved on) is sent whole, and a received frame is written
++   with its two CRC bytes and the STAT byte (00) the chip adds. In
++   transparent mode (CTMT bits 0-1) a B channel moves 8000 octets a
++   second each way, repeats its last octet when the driver gives none,
++   sends ones while SCTRL doesn't enable it, and raises its interrupt
++   when Z crosses the TRM boundary.
++
++The S/T line is the TE jack, plugged into an exchange's NT behind the
++PH-socket (`isdn=<chardev>`), as the DBRI's is: the exchange's NT state
++machine runs here, takes the exchange's ACT_REQ and DACT_REQ, and QEMU
++sends ACT_IND once its NT is in G3 and the TE in F7. D-channel frames
++are DATA_IND/DATA_REQ on channel 3 without the CRC; a B channel the
++exchange activates (ACT_REQ on channel 1 or 2) carries its octets as
++DATA_IND/DATA_REQ, in steps of 64 octets every 8 ms on a grid of virtual
++time. Without a chardev the jack is unplugged and a request stays in F4.
++
++Not modelled: NT mode, the GCI/IOM2 bus, the AUX port, S/Q multiframes,
++56 kbit/s, D-channel priority, and a B channel in HDLC mode on a line the
++exchange runs transparent (that needs bit-level HDLC as in the DBRI).
++
++Linux 6.8's hfcpci finds the card ("CCD/Billion/Asuscom 2BD0"), gets its
++timer interrupts, activates the line against osmo-cc-misdn-endpoint
++(TE state 7), gets a TEI and layer 2 up (SABME/UA), and a speech call to
++an echo peer comes back octet for octet.
++
++Forwarded: no (new device, not proposed yet)
++---
++diff --git c/hw/net/Kconfig i/hw/net/Kconfig
++index 1477536..5c84e35 100644
++--- c/hw/net/Kconfig
+++++ i/hw/net/Kconfig
++@@ -54,6 +54,12 @@ config RTL8139_PCI
++     default y if PCI_DEVICES
++     depends on PCI
++ 
+++config HFC_S_PCI
+++    bool
+++    default y if PCI_DEVICES
+++    depends on PCI
+++    select ISDN_PHSOCK
+++
++ config VMXNET3_PCI
++     bool
++     default y if PCI_DEVICES
++diff --git c/hw/net/hfc-s-pci.c i/hw/net/hfc-s-pci.c
++new file mode 100644
++index 0000000..b3d1295
++--- /dev/null
+++++ i/hw/net/hfc-s-pci.c
++@@ -0,0 +1,1490 @@
+++/*
+++ * Cologne Chip HFC-S PCI A: an ISDN S/T controller for the PCI bus
+++ *
+++ * One chip makes a whole ISDN basic-rate card: the S/T transceiver with the
+++ * I.430 activation state machine, six HDLC controllers (D and both B
+++ * channels, each way) and a PCI bus master. The FIFOs are not in the chip:
+++ * they are ring buffers in a 32 KiB window of host memory (MWBA, PCI
+++ * configuration offset 80h), and the chip reads and writes their data and
+++ * their counters there by DMA. Many OEM cards were this chip with a
+++ * transformer: Billion, Asuscom, Sitecom, Digitus, the Telekom A1T and
+++ * T-Concept, and more. The model is the reference design with no EEPROM,
+++ * so the configuration space holds the chip's defaults (1397:2BD0).
+++ *
+++ * Everything here follows the HFC-S PCI A data sheet (Cologne Chip,
+++ * February 1999) and the way the mISDN "hfcpci" driver of Linux uses it.
+++ *
+++ * The S/T line is the TE jack, plugged into an exchange's NT behind a
+++ * PH-socket (hw/audio/isdn-phsock.h): the "isdn" chardev. As with the
+++ * DBRI, the line is not timed bit by bit. Each end makes at most one
+++ * transition of its state machine every HFC_L1_STEP_NS, looking at the
+++ * INFO signal the other end sends; the exchange's NT runs here and takes
+++ * the exchange's ACT_REQ and DACT_REQ for its activation request, and
+++ * QEMU tells the exchange ACT_IND once its NT is in G3 and the TE in F7.
+++ *
+++ * The HDLC controllers work on whole frames: a frame the driver queues in
+++ * a transmit FIFO goes to the exchange as one PH_PRIM_DATA_IND, without
+++ * flags or CRC, and a PH_PRIM_DATA_REQ from it becomes a frame in the
+++ * receive FIFO with its CRC and the STAT byte the chip adds. In
+++ * transparent mode a B channel moves HFC_B_OCTETS octets each way every
+++ * HFC_B_TICK_NS (8000 octets a second).
+++ *
+++ * Not modelled: NT mode (SCTRL bit 2; there is nothing to be NT for on
+++ * the PH-socket), the GCI/IOM2 bus and its time slots, the AUX port, S/Q
+++ * multiframes, 56 kbit/s mode, D-channel contention and priority, and a
+++ * B channel in HDLC mode on a line the exchange runs transparent (that
+++ * needs bit-level HDLC on the line, as the DBRI does).
+++ *
+++ * Copyright (c) 2026 Hans Christian Winther-Sorensen <hc@wsh.no>
+++ * SPDX-License-Identifier: GPL-2.0-or-later
+++ */
+++
+++#include "qemu/osdep.h"
+++#include "qemu/host-utils.h"
+++#include "qemu/log.h"
+++#include "qemu/timer.h"
+++#include "qemu/module.h"
+++#include "qapi/error.h"
+++#include "hw/pci/pci_device.h"
+++#include "hw/core/qdev-properties.h"
+++#include "hw/core/qdev-properties-system.h"
+++#include "migration/vmstate.h"
+++#include "chardev/char-fe.h"
+++#include "hw/audio/isdn-phsock.h"
+++#include "qom/object.h"
+++#include "trace.h"
+++
+++#define TYPE_HFC_S_PCI "hfc-s-pci"
+++OBJECT_DECLARE_SIMPLE_TYPE(HFCSPCIState, HFC_S_PCI)
+++
+++#define PCI_VENDOR_ID_CCD           0x1397
+++#define PCI_DEVICE_ID_CCD_2BD0      0x2bd0
+++
+++/* Configuration space beyond the header */
+++#define HFC_CFG_PM                  0x40    /* power management capability */
+++#define HFC_CFG_MWBA                0x80    /* 32K memory window base */
+++#define HFC_MWBA_MASK               0xffff8000U
+++#define HFC_MW_SIZE                 0x8000
+++
+++/* Registers (byte wide, at these offsets in BAR 1, or through the CIP) */
+++#define R_CI                0x08
+++#define R_TRXR              0x0c
+++#define R_MON1_D            0x28
+++#define R_MON2_D            0x2c
+++#define R_FIFO_EN           0x44
+++#define R_TRM               0x48
+++#define R_B_MODE            0x4c
+++#define R_CHIP_ID           0x58
+++#define R_CIRM              0x60
+++#define R_CTMT              0x64
+++#define R_INT_M1            0x68
+++#define R_INT_M2            0x6c
+++#define R_STATUS            0x70
+++#define R_INT_S1            0x78
+++#define R_INT_S2            0x7c
+++#define R_B1_SSL            0x80
+++#define R_B1_D              0xa0
+++#define R_MST_EMOD          0xb4
+++#define R_MST_MODE          0xb8
+++#define R_CONNECT           0xbc
+++#define R_STATES            0xc0
+++#define R_SCTRL             0xc4
+++#define R_SCTRL_E           0xc8
+++#define R_SCTRL_R           0xcc
+++#define R_SQ                0xd0
+++#define R_CLKDEL            0xdc
+++#define R_B1_REC            0xf0
+++#define R_B2_REC            0xf4
+++#define R_D_REC             0xf8
+++#define R_E_REC             0xfc
+++
+++/* CHIP_ID: 0011b in bits 7..4 is the HFC-S PCI; bit 0 is 0 on 5 V PCI */
+++#define HFC_CHIP_ID         0x30
+++
+++/* STATUS */
+++#define STATUS_TIMER        0x10
+++#define STATUS_STATINT      0x20
+++#define STATUS_FRAMEINT     0x40
+++#define STATUS_ANYINT       0x80
+++
+++/* CIRM */
+++#define CIRM_RESET          0x08
+++#define CIRM_B1_REV         0x40
+++#define CIRM_B2_REV         0x80
+++
+++/* CTMT */
+++#define CTMT_TRANSB1        0x01
+++#define CTMT_TRANSB2        0x02
+++#define CTMT_TIMER_SHIFT    2
+++#define CTMT_TIMER_MASK     0x1c
+++#define CTMT_AUTO_TIMER     0x20
+++#define CTMT_CLTIMER        0x80
+++
+++/* INT_M1 and INT_S1 */
+++#define INT_B1TRANS         0x01
+++#define INT_B2TRANS         0x02
+++#define INT_DTRANS          0x04
+++#define INT_B1REC           0x08
+++#define INT_B2REC           0x10
+++#define INT_DREC            0x20
+++#define INT_L1STATE         0x40
+++#define INT_TIMER           0x80
+++#define INT_FRAME_MASK      0x3f
+++
+++/* INT_M2 */
+++#define INT_M2_S2_MASK      0x07
+++#define INT_M2_IRQ_ENABLE   0x08
+++
+++/* STATES */
+++#define STATES_STATE        0x0f
+++#define STATES_LOAD         0x10
+++#define STATES_ACTIVATE     0x20
+++#define STATES_DO_ACTION    0x40
+++
+++/* SCTRL, SCTRL_E, SCTRL_R */
+++#define SCTRL_B1_ENA        0x01
+++#define SCTRL_B2_ENA        0x02
+++#define SCTRL_MODE_NT       0x04
+++#define SCTRL_E_CHG_B1_B2   0x80
+++
+++/* FIFO_EN: one bit per FIFO, in the order of HFCFifo */
+++#define FIFO_EN_ALL         0x3f
+++
+++/* B_MODE */
+++#define B_MODE_INV_B1       0x40
+++#define B_MODE_INV_B2       0x80
+++
+++/* The TE's states (F0 reset ... F8 lost framing) and the NT's */
+++enum { F0 = 0, F2 = 2, F3, F4, F5, F6, F7, F8 };
+++enum { G1 = 1, G2, G3, G4 };
+++
+++/* How the line moves: a transition per step, B octets per tick */
+++#define HFC_L1_STEP_NS      (1000 * 1000)
+++#define HFC_FIFO_STEP_NS    (1000 * 1000)
+++#define HFC_B_TICK_STEPS    8
+++#define HFC_B_OCTETS        64      /* 8 ms of a 64 kbit/s B channel */
+++#define HFC_B_RXQ           2048
+++#define HFC_TIMER_TICK_NS   125000  /* the timer counts F0IO: 8 kHz */
+++
+++#define HFC_FRAME_MAX       (ISDN_PHSOCK_MAX)
+++
+++/*
+++ * The six FIFOs in the memory window: their data, their F1/F2 pair and
+++ * their array of Z1/Z2 pairs (data sheet 3.4.1-3.4.2). A Z counter is the
+++ * data's offset from data_add; the B channels' run from 0200h to 1FFFh,
+++ * the D channel's from 000h to 1FFh. The D channel's F counters run from
+++ * 10h to 1Fh (bit 4 is always set).
+++ */
+++typedef enum {
+++    FIFO_B1_TX, FIFO_B1_RX, FIFO_B2_TX, FIFO_B2_RX, FIFO_D_TX, FIFO_D_RX,
+++    FIFO_COUNT
+++} HFCFifo;
+++
+++typedef struct HFCFifoLayout {
+++    uint16_t data_add;
+++    uint16_t f_off;     /* F1; F2 is at the next byte */
+++    uint16_t z_off;     /* Z1 of entry Fx at z_off + Fx * 4, Z2 at +2 */
+++    uint16_t z_min;
+++    uint16_t z_size;
+++    uint8_t f_mask;
+++    uint8_t f_bits;     /* always set in an F counter */
+++} HFCFifoLayout;
+++
+++static const HFCFifoLayout hfc_fifos[FIFO_COUNT] = {
+++    [FIFO_B1_TX] = { 0x0000, 0x2080, 0x2000, 0x200, 0x1e00, 0x1f, 0x00 },
+++    [FIFO_B1_RX] = { 0x4000, 0x6080, 0x6000, 0x200, 0x1e00, 0x1f, 0x00 },
+++    [FIFO_B2_TX] = { 0x2000, 0x2180, 0x2100, 0x200, 0x1e00, 0x1f, 0x00 },
+++    [FIFO_B2_RX] = { 0x6000, 0x6180, 0x6100, 0x200, 0x1e00, 0x1f, 0x00 },
+++    [FIFO_D_TX]  = { 0x0000, 0x20a0, 0x2080, 0x000, 0x0200, 0x0f, 0x10 },
+++    [FIFO_D_RX]  = { 0x4000, 0x60a0, 0x6080, 0x000, 0x0200, 0x0f, 0x10 },
+++};
+++
+++/* The highest frame count a FIFO holds (31 for B, 15 for D) */
+++#define FIFO_MAX_FRAMES(l)  ((l)->f_mask)
+++
+++struct HFCSPCIState {
+++    PCIDevice parent_obj;
+++
+++    MemoryRegion io;
+++    MemoryRegion mmio;
+++    CharFrontend isdn_chr;
+++    ISDNPhSock phsock;
+++
+++    /* registers */
+++    uint8_t cip;                /* register selected in I/O mode */
+++    uint8_t fifo_en;
+++    uint8_t trm;
+++    uint8_t b_mode;
+++    uint8_t cirm;
+++    uint8_t ctmt;
+++    uint8_t int_m1;
+++    uint8_t int_m2;
+++    uint8_t int_s1;
+++    uint8_t int_s2;
+++    uint8_t sctrl;
+++    uint8_t sctrl_e;
+++    uint8_t sctrl_r;
+++    uint8_t clkdel;
+++    uint8_t mst_emod;
+++    uint8_t mst_mode;
+++    uint8_t connect;
+++    uint8_t ci;
+++    uint8_t mon[2];
+++    uint8_t slot[8];            /* B1/B2/AUX1/AUX2 SSL, then RSL */
+++    uint8_t gci_d[4];
+++
+++    /* the timer: elapses every period counted from timer_start */
+++    int64_t timer_start;
+++    bool timer_elapsed;
+++
+++    /* the TE's state machine */
+++    uint8_t st;
+++    bool st_held;               /* STATES bit 4: loaded and stopped */
+++    bool act_req;               /* an activate request not yet taken */
+++    uint8_t te_rx;              /* the INFO the TE receives */
+++
+++    /* the exchange's NT behind the PH-socket */
+++    uint8_t xnt;
+++    bool xnt_act;
+++    bool xnt_ind;               /* ACT_IND sent, DACT_IND not yet */
+++    bool b_act[2];              /* the exchange activated this B channel */
+++    uint8_t b_xmode[2];         /* in this PH_MODE */
+++    uint8_t b_last[2];          /* transparent: the last octet sent */
+++    uint32_t b_rxq_len[2];
+++    uint8_t b_rxq[2][HFC_B_RXQ];
+++    uint32_t fifo_steps;
+++    int64_t fifo_next;          /* when the next FIFO step is due */
+++
+++    QEMUTimer *l1_timer;
+++    QEMUTimer *ctmt_timer;
+++    QEMUTimer *fifo_timer;
+++};
+++
+++/* ---- interrupts ---- */
+++
+++static bool hfc_irq_pending(HFCSPCIState *s)
+++{
+++    return (s->int_s1 & s->int_m1) ||
+++           (s->int_s2 & s->int_m2 & INT_M2_S2_MASK);
+++}
+++
+++static void hfc_update_irq(HFCSPCIState *s)
+++{
+++    bool level = (s->int_m2 & INT_M2_IRQ_ENABLE) && hfc_irq_pending(s);
+++
+++    pci_set_irq(PCI_DEVICE(s), level);
+++}
+++
+++static void hfc_raise(HFCSPCIState *s, uint8_t bits)
+++{
+++    s->int_s1 |= bits;
+++    hfc_update_irq(s);
+++}
+++
+++/* ---- the memory window ---- */
+++
+++static bool hfc_master(HFCSPCIState *s, uint32_t *mwba)
+++{
+++    PCIDevice *d = PCI_DEVICE(s);
+++    uint16_t pmcsr = pci_get_word(d->config + HFC_CFG_PM + PCI_PM_CTRL);
+++
+++    *mwba = pci_get_long(d->config + HFC_CFG_MWBA) & HFC_MWBA_MASK;
+++    /* all power states but D0 disable master accesses */
+++    return *mwba && !(pmcsr & PCI_PM_CTRL_STATE_MASK) &&
+++           (pci_get_word(d->config + PCI_COMMAND) & PCI_COMMAND_MASTER);
+++}
+++
+++static uint8_t hfc_mw_readb(HFCSPCIState *s, uint32_t off)
+++{
+++    uint32_t mwba;
+++    uint8_t v = 0xff;
+++
+++    if (hfc_master(s, &mwba)) {
+++        pci_dma_read(PCI_DEVICE(s), mwba + (off & (HFC_MW_SIZE - 1)), &v, 1);
+++    }
+++    return v;
+++}
+++
+++static void hfc_mw_writeb(HFCSPCIState *s, uint32_t off, uint8_t v)
+++{
+++    uint32_t mwba;
+++
+++    if (hfc_master(s, &mwba)) {
+++        pci_dma_write(PCI_DEVICE(s), mwba + (off & (HFC_MW_SIZE - 1)), &v, 1);
+++    }
+++}
+++
+++static uint16_t hfc_mw_readw(HFCSPCIState *s, uint32_t off)
+++{
+++    return hfc_mw_readb(s, off) | (hfc_mw_readb(s, off + 1) << 8);
+++}
+++
+++static void hfc_mw_writew(HFCSPCIState *s, uint32_t off, uint16_t v)
+++{
+++    hfc_mw_writeb(s, off, v);
+++    hfc_mw_writeb(s, off + 1, v >> 8);
+++}
+++
+++/* A FIFO's counters, as they are in the memory window */
+++static uint8_t fifo_f(HFCSPCIState *s, HFCFifo f, int n)
+++{
+++    const HFCFifoLayout *l = &hfc_fifos[f];
+++
+++    return hfc_mw_readb(s, l->f_off + n) & (l->f_mask | l->f_bits);
+++}
+++
+++static void fifo_set_f(HFCSPCIState *s, HFCFifo f, int n, uint8_t v)
+++{
+++    const HFCFifoLayout *l = &hfc_fifos[f];
+++
+++    hfc_mw_writeb(s, l->f_off + n, (v & l->f_mask) | l->f_bits);
+++}
+++
+++static uint32_t fifo_zaddr(HFCFifo f, uint8_t fx, int n)
+++{
+++    const HFCFifoLayout *l = &hfc_fifos[f];
+++
+++    /* the D channel's Fx keeps bit 4: its array starts at 2080h + 40h */
+++    return l->z_off + ((fx & l->f_mask) | l->f_bits) * 4 + n * 2;
+++}
+++
+++/* A Z counter, brought into its FIFO's range */
+++static uint16_t fifo_znorm(HFCFifo f, uint32_t z)
+++{
+++    const HFCFifoLayout *l = &hfc_fifos[f];
+++
+++    return l->z_min + ((z + l->z_size - l->z_min % l->z_size) % l->z_size);
+++}
+++
+++static uint16_t fifo_z(HFCSPCIState *s, HFCFifo f, uint8_t fx, int n)
+++{
+++    return fifo_znorm(f, hfc_mw_readw(s, fifo_zaddr(f, fx, n)) & 0x1fff);
+++}
+++
+++static void fifo_set_z(HFCSPCIState *s, HFCFifo f, uint8_t fx, int n,
+++                       uint16_t z)
+++{
+++    hfc_mw_writew(s, fifo_zaddr(f, fx, n), z);
+++}
+++
+++/* Bytes from Z counter a up to b */
+++static uint32_t fifo_zdist(HFCFifo f, uint16_t a, uint16_t b)
+++{
+++    const HFCFifoLayout *l = &hfc_fifos[f];
+++
+++    return (b + l->z_size - a) % l->z_size;
+++}
+++
+++static uint16_t fifo_zadd(HFCFifo f, uint16_t z, uint32_t n)
+++{
+++    return fifo_znorm(f, z + n);
+++}
+++
+++static uint8_t fifo_data(HFCSPCIState *s, HFCFifo f, uint16_t z)
+++{
+++    return hfc_mw_readb(s, hfc_fifos[f].data_add + z);
+++}
+++
+++static void fifo_set_data(HFCSPCIState *s, HFCFifo f, uint16_t z, uint8_t v)
+++{
+++    hfc_mw_writeb(s, hfc_fifos[f].data_add + z, v);
+++}
+++
+++static bool fifo_enabled(HFCSPCIState *s, HFCFifo f)
+++{
+++    return s->fifo_en & (1 << f);
+++}
+++
+++/* Reset: every Z1, Z2, F1 and F2 to all 1s, written to the window */
+++static void fifo_init_all(HFCSPCIState *s)
+++{
+++    HFCFifo f;
+++
+++    for (f = 0; f < FIFO_COUNT; f++) {
+++        const HFCFifoLayout *l = &hfc_fifos[f];
+++        uint16_t z = l->z_min + l->z_size - 1;
+++
+++        fifo_set_f(s, f, 0, 0x1f);
+++        fifo_set_f(s, f, 1, 0x1f);
+++        fifo_set_z(s, f, 0x1f, 0, z);
+++        fifo_set_z(s, f, 0x1f, 1, z);
+++    }
+++}
+++
+++/*
+++ * The CRC the HDLC controller checks on the way in (CRC-16/X.25, sent
+++ * least significant byte first); the receive FIFO keeps it.
+++ */
+++static uint16_t hfc_fcs(const uint8_t *data, uint32_t len)
+++{
+++    uint16_t crc = 0xffff;
+++    uint32_t i;
+++    int b;
+++
+++    for (i = 0; i < len; i++) {
+++        crc ^= data[i];
+++        for (b = 0; b < 8; b++) {
+++            crc = (crc & 1) ? (crc >> 1) ^ 0x8408 : crc >> 1;
+++        }
+++    }
+++    return ~crc;
+++}
+++
+++/*
+++ * Take the next frame from a transmit FIFO in HDLC mode: the one at F2,
+++ * from Z2(F2) up to its end Z1(F2), once the driver has closed it by
+++ * moving F1 on. F2 moves on and the next entry's Z2 starts at the end.
+++ * Returns the frame's length, or -1 if there is none.
+++ */
+++static int fifo_take_frame(HFCSPCIState *s, HFCFifo f, uint8_t *buf,
+++                           uint32_t max)
+++{
+++    const HFCFifoLayout *l = &hfc_fifos[f];
+++    uint8_t f1 = fifo_f(s, f, 0), f2 = fifo_f(s, f, 1);
+++    uint16_t z1, z2;
+++    uint32_t len, i;
+++    uint8_t nf2;
+++
+++    if (!((f1 ^ f2) & l->f_mask)) {
+++        return -1;
+++    }
+++    z1 = fifo_z(s, f, f2, 0);
+++    z2 = fifo_z(s, f, f2, 1);
+++    len = fifo_zdist(f, z2, z1);
+++    trace_hfc_s_pci_fifo_take(f, f1, f2, z1, z2);
+++    for (i = 0; i < len && i < max; i++) {
+++        buf[i] = fifo_data(s, f, fifo_zadd(f, z2, i));
+++    }
+++    nf2 = f2 + 1;
+++    fifo_set_z(s, f, nf2, 1, z1);
+++    fifo_set_f(s, f, 1, nf2);
+++    return MIN(len, max);
+++}
+++
+++/*
+++ * Put a received frame into a receive FIFO in HDLC mode: its data, the two
+++ * CRC bytes and STAT (00h: CRC correct) from Z1(F1) on. Z1(F1) then points
+++ * at STAT, F1 moves on and the next entry's Z1 starts behind it. There is
+++ * no FIFO full condition in the chip: a frame that doesn't fit overwrites
+++ * what the driver has not read, as it would on the card.
+++ */
+++static void fifo_put_frame(HFCSPCIState *s, HFCFifo f, const uint8_t *data,
+++                           uint32_t len)
+++{
+++    const HFCFifoLayout *l = &hfc_fifos[f];
+++    uint8_t f1 = fifo_f(s, f, 0), f2 = fifo_f(s, f, 1);
+++    uint16_t z1 = fifo_z(s, f, f1, 0), fcs = hfc_fcs(data, len);
+++    uint32_t i;
+++    uint8_t nf1 = f1 + 1;
+++
+++    if (((f1 - f2) & l->f_mask) == FIFO_MAX_FRAMES(l) ||
+++        len + 3 >= l->z_size) {
+++        trace_hfc_s_pci_fifo_overflow(f, len);
+++        return;
+++    }
+++    for (i = 0; i < len; i++) {
+++        fifo_set_data(s, f, fifo_zadd(f, z1, i), data[i]);
+++    }
+++    fifo_set_data(s, f, fifo_zadd(f, z1, len), fcs & 0xff);
+++    fifo_set_data(s, f, fifo_zadd(f, z1, len + 1), fcs >> 8);
+++    fifo_set_data(s, f, fifo_zadd(f, z1, len + 2), 0);
+++    fifo_set_z(s, f, f1, 0, fifo_zadd(f, z1, len + 2));
+++    fifo_set_z(s, f, nf1, 0, fifo_zadd(f, z1, len + 3));
+++    fifo_set_f(s, f, 0, nf1);
+++}
+++
+++/*
+++ * Transparent mode: an interrupt each time Z1 (receive) or Z2 (transmit)
+++ * passes the boundary TRM bits 1..0 select (every 128, 256, 512 or 4096
+++ * octets).
+++ */
+++static bool fifo_trans_crossed(HFCSPCIState *s, HFCFifo f, uint16_t z,
+++                               uint32_t n)
+++{
+++    static const int bit[4] = { 6, 7, 8, 11 };
+++    int k = bit[s->trm & 3];
+++    uint32_t mask = (2u << k) - 1, i;
+++
+++    for (i = 1; i <= n; i++) {
+++        if ((fifo_zadd(f, z, i) & mask) == (1u << k)) {
+++            return true;
+++        }
+++    }
+++    return false;
+++}
+++
+++/* ---- the S/T line ---- */
+++
+++static const char *const hfc_te_names[16] = {
+++    "F0", "F1?", "F2", "F3", "F4", "F5", "F6", "F7", "F8",
+++    "F9?", "F10?", "F11?", "F12?", "F13?", "F14?", "F15?",
+++};
+++static const char *const hfc_nt_names[5] = { "G0", "G1", "G2", "G3", "G4" };
+++
+++static bool hfc_te_mode(HFCSPCIState *s)
+++{
+++    return !(s->sctrl & SCTRL_MODE_NT);
+++}
+++
+++static bool hfc_line_connected(HFCSPCIState *s)
+++{
+++    return isdn_phsock_connected(&s->phsock);
+++}
+++
+++/* What the TE sends: INFO 1 while awaiting a signal, INFO 3 synchronized */
+++static int hfc_te_tx(HFCSPCIState *s)
+++{
+++    if (!hfc_te_mode(s)) {
+++        return 0;
+++    }
+++    switch (s->st) {
+++    case F4:
+++        return 1;
+++    case F6:
+++    case F7:
+++        return 3;
+++    default:
+++        return 0;
+++    }
+++}
+++
+++static int hfc_xnt_tx(HFCSPCIState *s)
+++{
+++    if (!hfc_line_connected(s)) {
+++        return 0;
+++    }
+++    return s->xnt == G2 ? 2 : s->xnt == G3 ? 4 : 0;
+++}
+++
+++/* The TE's activation state machine: data sheet table 5 (I.430 table 5) */
+++static uint8_t hfc_te_next(HFCSPCIState *s, int rx)
+++{
+++    uint8_t f = s->st;
+++    bool act = s->act_req;
+++
+++    s->act_req = false;
+++    if (s->st_held || !hfc_te_mode(s)) {
+++        return f;
+++    }
+++    switch (f) {
+++    case F2:
+++    case F8:
+++        return rx == 0 ? F3 : rx == 2 ? F6 : rx == 4 ? F7 : f;
+++    case F3:
+++        if (rx == 2) {
+++            return F6;
+++        } else if (rx == 4) {
+++            return F7;
+++        }
+++        return act ? (rx == 0 ? F4 : F5) : F3;
+++    case F4:
+++        /* a signal: identifying it takes a step */
+++        return rx ? F5 : F4;
+++    case F5:
+++        return rx == 2 ? F6 : rx == 4 ? F7 : F5;
+++    case F6:
+++        return rx == 0 ? F3 : rx == 4 ? F7 : F6;
+++    case F7:
+++        return rx == 0 ? F3 : rx == 2 ? F6 : F7;
+++    default:            /* F0 stays until the state machine is released */
+++        return f;
+++    }
+++}
+++
+++/*
+++ * The exchange's NT (I.430 table 6): G1 to G2 on its activation request or
+++ * a TE's INFO 1, G2 to G3 on INFO 3. Only its deactivation leaves G2 or G3
+++ * for G4, and G4 ends in G1 once the TE sends INFO 0.
+++ */
+++static uint8_t hfc_xnt_next(HFCSPCIState *s, int rx)
+++{
+++    if (!hfc_line_connected(s)) {
+++        return G1;
+++    }
+++    switch (s->xnt) {
+++    case G2:
+++        return rx == 3 ? G3 : G2;
+++    case G3:
+++        return (rx == 0 || rx == 1) ? G2 : G3;
+++    case G4:
+++        return rx == 0 ? G1 : G4;
+++    default:
+++        return (s->xnt_act || rx == 1) ? G2 : G1;
+++    }
+++}
+++
+++static bool hfc_line_up(HFCSPCIState *s)
+++{
+++    return hfc_te_mode(s) && s->st == F7 && s->xnt == G3;
+++}
+++
+++static void hfc_xnt_send(HFCSPCIState *s, uint8_t chan, uint8_t prim,
+++                         uint8_t mode)
+++{
+++    isdn_phsock_send(&s->phsock, chan, prim, &mode,
+++                     prim == PH_PRIM_ACT_IND ? 1 : 0);
+++}
+++
+++static void hfc_fifo_kick(HFCSPCIState *s);
+++
+++/* One step of the line; whether anything changed */
+++static bool hfc_l1_step(HFCSPCIState *s)
+++{
+++    int te_rx = hfc_xnt_tx(s), xnt_rx = hfc_te_tx(s);
+++    uint8_t st = hfc_te_next(s, te_rx);
+++    uint8_t xnt = hfc_xnt_next(s, xnt_rx);
+++    bool changed = false;
+++
+++    s->te_rx = te_rx;
+++    if (st != s->st) {
+++        trace_hfc_s_pci_l1("TE", hfc_te_names[s->st & 15],
+++                           hfc_te_names[st & 15], te_rx);
+++        s->st = st;
+++        hfc_raise(s, INT_L1STATE);
+++        changed = true;
+++    }
+++    if (xnt != s->xnt) {
+++        trace_hfc_s_pci_l1("exchange NT", hfc_nt_names[s->xnt],
+++                           hfc_nt_names[xnt], xnt_rx);
+++        s->xnt = xnt;
+++        changed = true;
+++    }
+++    if (hfc_line_up(s) != s->xnt_ind) {
+++        s->xnt_ind = !s->xnt_ind;
+++        hfc_xnt_send(s, PH_CHAN_D,
+++                     s->xnt_ind ? PH_PRIM_ACT_IND : PH_PRIM_DACT_IND,
+++                     PH_MODE_HDLC);
+++    }
+++    if (changed) {
+++        hfc_fifo_kick(s);
+++    }
+++    return changed;
+++}
+++
+++static void hfc_l1_kick(HFCSPCIState *s)
+++{
+++    if (hfc_l1_step(s)) {
+++        timer_mod(s->l1_timer,
+++                  qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + HFC_L1_STEP_NS);
+++    }
+++}
+++
+++static void hfc_l1_timer_cb(void *opaque)
+++{
+++    hfc_l1_kick(opaque);
+++}
+++
+++/* STATES: load a state and hold it, release, activate or deactivate */
+++static void hfc_write_states(HFCSPCIState *s, uint8_t v)
+++{
+++    if (v & STATES_LOAD) {
+++        uint8_t st = v & STATES_STATE;
+++
+++        /* an invalid state is the deactivated one (F2) */
+++        if (st == 1 || st > F8) {
+++            st = F2;
+++        }
+++        trace_hfc_s_pci_l1("TE (loaded)", hfc_te_names[s->st & 15],
+++                           hfc_te_names[st], s->te_rx);
+++        s->st = st;
+++        s->st_held = true;
+++    } else if (s->st_held) {
+++        s->st_held = false;
+++        /* released from reset, the TE senses the line */
+++        if (s->st == F0) {
+++            s->st = F2;
+++            hfc_raise(s, INT_L1STATE);
+++        }
+++    }
+++    if ((v & STATES_DO_ACTION) && (v & STATES_ACTIVATE)) {
+++        s->act_req = true;
+++    }
+++    hfc_l1_kick(s);
+++}
+++
+++/* ---- the FIFOs and the line ---- */
+++
+++/* The FIFO a line B channel uses (SCTRL_E bit 7 swaps them) */
+++static int hfc_b_fifo(HFCSPCIState *s, int lb)
+++{
+++    return (s->sctrl_e & SCTRL_E_CHG_B1_B2) ? lb ^ 1 : lb;
+++}
+++
+++static bool hfc_b_trans(HFCSPCIState *s, int b)
+++{
+++    return s->ctmt & (CTMT_TRANSB1 << b);
+++}
+++
+++static uint8_t hfc_b_octet(HFCSPCIState *s, int b, uint8_t v)
+++{
+++    if (s->cirm & (CIRM_B1_REV << b)) {
+++        v = revbit8(v);
+++    }
+++    if (s->b_mode & (B_MODE_INV_B1 << b)) {
+++        v = ~v;
+++    }
+++    return v;
+++}
+++
+++/* The D channel: send the frames the driver closed */
+++static void hfc_d_tx(HFCSPCIState *s)
+++{
+++    uint8_t frame[HFC_FRAME_MAX];
+++    int len;
+++
+++    if (!fifo_enabled(s, FIFO_D_TX)) {
+++        return;
+++    }
+++    len = fifo_take_frame(s, FIFO_D_TX, frame, sizeof(frame));
+++    if (len < 0) {
+++        return;
+++    }
+++    trace_hfc_s_pci_d_tx(len);
+++    if (len > 0) {
+++        isdn_phsock_send(&s->phsock, PH_CHAN_D, PH_PRIM_DATA_IND, frame, len);
+++    }
+++    hfc_raise(s, INT_DTRANS);
+++}
+++
+++/* A line B channel's octets for one tick, from its FIFO */
+++static void hfc_b_tx(HFCSPCIState *s, int lb)
+++{
+++    int b = hfc_b_fifo(s, lb);
+++    HFCFifo f = b ? FIFO_B2_TX : FIFO_B1_TX;
+++    uint8_t out[HFC_FRAME_MAX];
+++    bool from_fifo = (s->sctrl & (SCTRL_B1_ENA << lb)) &&
+++                     !(s->connect & (0x02 << (3 * b))) && fifo_enabled(s, f);
+++    uint32_t n = 0;
+++
+++    if (hfc_b_trans(s, b)) {
+++        if (from_fifo) {
+++            uint8_t f1 = fifo_f(s, f, 0), f2 = fifo_f(s, f, 1);
+++            uint16_t z1 = fifo_z(s, f, f1, 0), z2 = fifo_z(s, f, f2, 1);
+++            uint32_t avail = fifo_zdist(f, z2, z1), i;
+++
+++            n = MIN(avail, HFC_B_OCTETS);
+++            for (i = 0; i < n; i++) {
+++                s->b_last[b] = fifo_data(s, f, fifo_zadd(f, z2, i));
+++                out[i] = hfc_b_octet(s, b, s->b_last[b]);
+++            }
+++            if (n) {
+++                fifo_set_z(s, f, f2, 1, fifo_zadd(f, z2, n));
+++                if (fifo_trans_crossed(s, f, z2, n)) {
+++                    hfc_raise(s, b ? INT_B2TRANS : INT_B1TRANS);
+++                }
+++            }
+++            /* an empty FIFO repeats the last octet written to it */
+++            for (; n < HFC_B_OCTETS; n++) {
+++                out[n] = hfc_b_octet(s, b, s->b_last[b]);
+++            }
+++        } else {
+++            memset(out, 0xff, HFC_B_OCTETS);    /* send disabled: all 1s */
+++            n = HFC_B_OCTETS;
+++        }
+++        if (s->b_act[lb] && s->b_xmode[lb] == PH_MODE_TRANS) {
+++            isdn_phsock_send(&s->phsock, PH_CHAN_B1 + lb, PH_PRIM_DATA_IND,
+++                             out, n);
+++        }
+++        return;
+++    }
+++    /* HDLC: frames */
+++    if (!from_fifo) {
+++        return;
+++    }
+++    while (true) {
+++        int len = fifo_take_frame(s, f, out, sizeof(out));
+++
+++        if (len < 0) {
+++            break;
+++        }
+++        hfc_raise(s, b ? INT_B2TRANS : INT_B1TRANS);
+++        if (s->b_act[lb] && s->b_xmode[lb] == PH_MODE_HDLC && len) {
+++            isdn_phsock_send(&s->phsock, PH_CHAN_B1 + lb, PH_PRIM_DATA_IND,
+++                             out, len);
+++        } else {
+++            trace_hfc_s_pci_b_drop(lb + 1, len, "line not in HDLC mode");
+++        }
+++    }
+++}
+++
+++static bool hfc_b_rx_ok(HFCSPCIState *s, int lb, HFCFifo *f, int *b)
+++{
+++    *b = hfc_b_fifo(s, lb);
+++    *f = *b ? FIFO_B2_RX : FIFO_B1_RX;
+++    return (s->sctrl_r & (SCTRL_B1_ENA << lb)) &&
+++           !(s->connect & (0x01 << (3 * *b))) && fifo_enabled(s, *f);
+++}
+++
+++/* Transparent receive: octets from the line into the FIFO at Z1 */
+++static void hfc_b_rx_trans(HFCSPCIState *s, int lb, const uint8_t *data,
+++                           uint32_t len)
+++{
+++    HFCFifo f;
+++    int b;
+++    uint8_t f1;
+++    uint16_t z1;
+++    uint32_t i;
+++
+++    if (!hfc_b_rx_ok(s, lb, &f, &b) || !hfc_b_trans(s, b) || !len) {
+++        return;
+++    }
+++    f1 = fifo_f(s, f, 0);
+++    z1 = fifo_z(s, f, f1, 0);
+++    for (i = 0; i < len; i++) {
+++        fifo_set_data(s, f, fifo_zadd(f, z1, i), hfc_b_octet(s, b, data[i]));
+++    }
+++    fifo_set_z(s, f, f1, 0, fifo_zadd(f, z1, len));
+++    if (fifo_trans_crossed(s, f, z1, len)) {
+++        hfc_raise(s, b ? INT_B2REC : INT_B1REC);
+++    }
+++}
+++
+++/* Every tick each line B channel moves its octets both ways */
+++static void hfc_b_tick(HFCSPCIState *s)
+++{
+++    int lb;
+++
+++    for (lb = 0; lb < 2; lb++) {
+++        uint8_t idle[HFC_B_OCTETS];
+++
+++        hfc_b_tx(s, lb);
+++        if (!hfc_b_trans(s, hfc_b_fifo(s, lb))) {
+++            continue;
+++        }
+++        if (s->b_act[lb] && s->b_xmode[lb] == PH_MODE_TRANS) {
+++            /* what the exchange sent, at most two ticks' worth */
+++            uint32_t n = MIN(s->b_rxq_len[lb], 2 * HFC_B_OCTETS);
+++
+++            hfc_b_rx_trans(s, lb, s->b_rxq[lb], n);
+++            memmove(s->b_rxq[lb], s->b_rxq[lb] + n, s->b_rxq_len[lb] - n);
+++            s->b_rxq_len[lb] -= n;
+++        } else {
+++            /* nothing on the B channel: all 1s */
+++            memset(idle, 0xff, sizeof(idle));
+++            hfc_b_rx_trans(s, lb, idle, sizeof(idle));
+++        }
+++    }
+++}
+++
+++static bool hfc_fifo_running(HFCSPCIState *s)
+++{
+++    return hfc_te_mode(s) && s->st == F7 && !(s->cirm & CIRM_RESET);
+++}
+++
+++static void hfc_fifo_step(HFCSPCIState *s)
+++{
+++    hfc_d_tx(s);
+++    if (++s->fifo_steps >= HFC_B_TICK_STEPS) {
+++        s->fifo_steps = 0;
+++        hfc_b_tick(s);
+++    }
+++}
+++
+++/*
+++ * The steps keep to a fixed grid: the line's clock runs at exactly 8000
+++ * octets a second, however late the timer fires.
+++ */
+++static void hfc_fifo_timer_cb(void *opaque)
+++{
+++    HFCSPCIState *s = opaque;
+++    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+++
+++    if (!hfc_fifo_running(s)) {
+++        return;
+++    }
+++    hfc_fifo_step(s);
+++    s->fifo_next += HFC_FIFO_STEP_NS;
+++    if (s->fifo_next < now - 100 * HFC_FIFO_STEP_NS) {
+++        s->fifo_next = now + HFC_FIFO_STEP_NS;    /* far behind: start over */
+++    }
+++    timer_mod(s->fifo_timer, s->fifo_next);
+++}
+++
+++/* While the line is activated the chip polls its FIFOs */
+++static void hfc_fifo_kick(HFCSPCIState *s)
+++{
+++    if (hfc_fifo_running(s) && !timer_pending(s->fifo_timer)) {
+++        s->fifo_next = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) +
+++                       HFC_FIFO_STEP_NS;
+++        timer_mod(s->fifo_timer, s->fifo_next);
+++    }
+++}
+++
+++/* ---- the PH-socket ---- */
+++
+++static void hfc_phsock_recv(void *opaque, uint8_t chan, uint8_t prim,
+++                            const uint8_t *data, uint16_t len)
+++{
+++    HFCSPCIState *s = opaque;
+++
+++    switch (prim) {
+++    case PH_PRIM_ACT_REQ:
+++        if (chan == PH_CHAN_B1 || chan == PH_CHAN_B2) {
+++            int lb = chan - PH_CHAN_B1;
+++            bool up = s->xnt == G3;
+++
+++            s->b_act[lb] = up;
+++            s->b_xmode[lb] = len ? data[0] : PH_MODE_TRANS;
+++            s->b_rxq_len[lb] = 0;
+++            trace_hfc_s_pci_b_act(lb + 1, up, s->b_xmode[lb]);
+++            hfc_xnt_send(s, chan, up ? PH_PRIM_ACT_IND : PH_PRIM_DACT_IND,
+++                         s->b_xmode[lb]);
+++            break;
+++        }
+++        if (chan != PH_CHAN_D) {
+++            break;
+++        }
+++        trace_hfc_s_pci_line("exchange requests activation");
+++        s->xnt_act = true;
+++        if (s->xnt_ind) {
+++            hfc_xnt_send(s, PH_CHAN_D, PH_PRIM_ACT_IND, PH_MODE_HDLC);
+++        }
+++        hfc_l1_kick(s);
+++        break;
+++    case PH_PRIM_DACT_REQ:
+++        if (chan == PH_CHAN_B1 || chan == PH_CHAN_B2) {
+++            int lb = chan - PH_CHAN_B1;
+++
+++            trace_hfc_s_pci_b_act(lb + 1, false, s->b_xmode[lb]);
+++            s->b_act[lb] = false;
+++            s->b_rxq_len[lb] = 0;
+++            hfc_xnt_send(s, chan, PH_PRIM_DACT_IND, 0);
+++            break;
+++        }
+++        if (chan != PH_CHAN_D) {
+++            break;
+++        }
+++        trace_hfc_s_pci_line("exchange requests deactivation");
+++        s->xnt_act = false;
+++        /* the NT sends INFO 0 (G4) until the TE does too (G1) */
+++        if (s->xnt != G1) {
+++            s->xnt = G4;
+++        }
+++        if (s->xnt_ind) {
+++            s->xnt_ind = false;
+++        }
+++        hfc_xnt_send(s, PH_CHAN_D, PH_PRIM_DACT_IND, 0);
+++        hfc_l1_kick(s);
+++        break;
+++    case PH_PRIM_DATA_REQ:
+++        if (chan == PH_CHAN_B1 || chan == PH_CHAN_B2) {
+++            int lb = chan - PH_CHAN_B1;
+++            HFCFifo f;
+++            int b;
+++
+++            if (!s->b_act[lb] || !hfc_line_up(s)) {
+++                break;
+++            }
+++            if (s->b_xmode[lb] == PH_MODE_HDLC) {
+++                if (hfc_b_rx_ok(s, lb, &f, &b) && !hfc_b_trans(s, b)) {
+++                    fifo_put_frame(s, f, data, len);
+++                    hfc_raise(s, b ? INT_B2REC : INT_B1REC);
+++                } else {
+++                    trace_hfc_s_pci_b_drop(lb + 1, len, "FIFO not in HDLC");
+++                }
+++            } else {
+++                uint32_t n = MIN(len, HFC_B_RXQ - s->b_rxq_len[lb]);
+++
+++                memcpy(s->b_rxq[lb] + s->b_rxq_len[lb], data, n);
+++                s->b_rxq_len[lb] += n;
+++            }
+++            break;
+++        }
+++        if (chan != PH_CHAN_D) {
+++            break;
+++        }
+++        /* the exchange's NT sends a frame: the TE receives it */
+++        if (hfc_line_up(s) && fifo_enabled(s, FIFO_D_RX)) {
+++            trace_hfc_s_pci_d_rx(len);
+++            fifo_put_frame(s, FIFO_D_RX, data, len);
+++            hfc_raise(s, INT_DREC);
+++        } else {
+++            trace_hfc_s_pci_d_drop(len);
+++        }
+++        break;
+++    default:
+++        /* PH_PRIM_CTRL_REQ (loopbacks): not modelled */
+++        break;
+++    }
+++}
+++
+++static void hfc_phsock_event(void *opaque, bool connected)
+++{
+++    HFCSPCIState *s = opaque;
+++
+++    trace_hfc_s_pci_line(connected ? "exchange connected" : "exchange gone");
+++    s->xnt_act = false;
+++    s->xnt_ind = false;
+++    s->xnt = G1;
+++    s->b_act[0] = s->b_act[1] = false;
+++    s->b_rxq_len[0] = s->b_rxq_len[1] = 0;
+++    hfc_l1_kick(s);
+++}
+++
+++/* ---- the timer ---- */
+++
+++static int64_t hfc_timer_period(HFCSPCIState *s)
+++{
+++    static const int ticks[8] = { 0, 25, 50, 100, 200, 400, 3200, 6400 };
+++
+++    return (int64_t)ticks[(s->ctmt & CTMT_TIMER_MASK) >> CTMT_TIMER_SHIFT] *
+++           HFC_TIMER_TICK_NS;
+++}
+++
+++static void hfc_timer_arm(HFCSPCIState *s)
+++{
+++    int64_t period = hfc_timer_period(s);
+++
+++    if (!period) {
+++        timer_del(s->ctmt_timer);
+++        return;
+++    }
+++    timer_mod(s->ctmt_timer, s->timer_start + period);
+++}
+++
+++static void hfc_timer_reset(HFCSPCIState *s)
+++{
+++    s->timer_start = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+++    s->timer_elapsed = false;
+++    hfc_timer_arm(s);
+++}
+++
+++static void hfc_timer_cb(void *opaque)
+++{
+++    HFCSPCIState *s = opaque;
+++
+++    s->timer_elapsed = true;
+++    s->timer_start = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+++    hfc_raise(s, INT_TIMER);
+++    hfc_timer_arm(s);
+++}
+++
+++/* ---- registers ---- */
+++
+++static void hfc_soft_reset(HFCSPCIState *s, bool hard)
+++{
+++    if (hard) {
+++        s->cip = 0;
+++        s->cirm = 0;
+++        s->ctmt = 0;
+++    }
+++    s->fifo_en = FIFO_EN_ALL;
+++    s->trm = 0;
+++    s->b_mode = 0;
+++    s->int_m1 = 0;
+++    s->int_m2 = 0;
+++    s->int_s1 = 0;
+++    s->int_s2 = 0;
+++    s->sctrl = 0;
+++    s->sctrl_e = 0;
+++    s->sctrl_r = 0;
+++    s->mst_emod = 0;
+++    s->mst_mode = 0;
+++    s->connect = 0;
+++    s->ci = 0;
+++    memset(s->mon, 0, sizeof(s->mon));
+++    memset(s->slot, 0, sizeof(s->slot));
+++    memset(s->gci_d, 0, sizeof(s->gci_d));
+++    memset(s->b_last, 0xff, sizeof(s->b_last));
+++    /* the state machine is stuck in F0 until released */
+++    s->st = F0;
+++    s->st_held = true;
+++    s->act_req = false;
+++    s->fifo_steps = 0;
+++    timer_del(s->fifo_timer);
+++    fifo_init_all(s);
+++    hfc_update_irq(s);
+++    hfc_l1_kick(s);
+++}
+++
+++static uint8_t hfc_status(HFCSPCIState *s)
+++{
+++    uint8_t v = 0;
+++
+++    if (s->timer_elapsed) {
+++        v |= STATUS_TIMER;
+++    }
+++    if (s->int_s1 & INT_L1STATE) {
+++        v |= STATUS_STATINT;
+++    }
+++    if (s->int_s1 & s->int_m1 & INT_FRAME_MASK) {
+++        v |= STATUS_FRAMEINT;
+++    }
+++    if (hfc_irq_pending(s)) {
+++        v |= STATUS_ANYINT;
+++    }
+++    return v;
+++}
+++
+++static void hfc_access(HFCSPCIState *s)
+++{
+++    if (s->ctmt & CTMT_AUTO_TIMER) {
+++        hfc_timer_reset(s);
+++    }
+++}
+++
+++static uint8_t hfc_reg_read(HFCSPCIState *s, uint8_t reg)
+++{
+++    uint8_t v = 0;
+++
+++    hfc_access(s);
+++    switch (reg) {
+++    case R_STATES:
+++        v = s->st;
+++        break;
+++    case R_CHIP_ID:
+++        v = HFC_CHIP_ID;
+++        break;
+++    case R_STATUS:
+++        v = hfc_status(s);
+++        break;
+++    case R_INT_S1:
+++        v = s->int_s1;
+++        s->int_s1 = 0;
+++        hfc_update_irq(s);
+++        break;
+++    case R_INT_S2:
+++        v = s->int_s2;
+++        s->int_s2 = 0;
+++        hfc_update_irq(s);
+++        break;
+++    case R_CI:
+++        v = s->ci;
+++        break;
+++    case R_TRXR:
+++        v = 0x02;               /* monitor transmitter ready */
+++        break;
+++    case R_MON1_D:
+++    case R_MON2_D:
+++        v = s->mon[reg == R_MON2_D];
+++        break;
+++    case R_B1_D ... R_B1_D + 0x0f:
+++        v = s->gci_d[(reg - R_B1_D) >> 2];
+++        break;
+++    case R_B1_REC:
+++    case R_B2_REC:
+++    case R_D_REC:
+++    case R_E_REC:
+++        v = 0xff;               /* the line's idle 1s */
+++        break;
+++    default:
+++        /* the other registers are write only */
+++        break;
+++    }
+++    trace_hfc_s_pci_reg_read(reg, v);
+++    return v;
+++}
+++
+++static void hfc_reg_write(HFCSPCIState *s, uint8_t reg, uint8_t v)
+++{
+++    trace_hfc_s_pci_reg_write(reg, v);
+++    hfc_access(s);
+++    switch (reg) {
+++    case R_FIFO_EN:
+++        s->fifo_en = v & FIFO_EN_ALL;
+++        hfc_fifo_kick(s);
+++        break;
+++    case R_TRM:
+++        s->trm = v;
+++        break;
+++    case R_B_MODE:
+++        s->b_mode = v;
+++        break;
+++    case R_CIRM:
+++        if ((v & CIRM_RESET) && !(s->cirm & CIRM_RESET)) {
+++            s->cirm = v;
+++            hfc_soft_reset(s, false);
+++        }
+++        s->cirm = v;
+++        hfc_fifo_kick(s);
+++        break;
+++    case R_CTMT:
+++        s->ctmt = v & ~CTMT_CLTIMER;
+++        if ((v & CTMT_CLTIMER) || !timer_pending(s->ctmt_timer)) {
+++            hfc_timer_reset(s);
+++        } else {
+++            hfc_timer_arm(s);
+++        }
+++        break;
+++    case R_INT_M1:
+++        s->int_m1 = v;
+++        hfc_update_irq(s);
+++        break;
+++    case R_INT_M2:
+++        s->int_m2 = v;
+++        hfc_update_irq(s);
+++        break;
+++    case R_STATES:
+++        hfc_write_states(s, v);
+++        break;
+++    case R_SCTRL:
+++        s->sctrl = v;
+++        if (!hfc_te_mode(s)) {
+++            qemu_log_mask(LOG_UNIMP, "hfc-s-pci: NT mode is not modelled\n");
+++        }
+++        hfc_l1_kick(s);
+++        break;
+++    case R_SCTRL_E:
+++        s->sctrl_e = v;
+++        break;
+++    case R_SCTRL_R:
+++        s->sctrl_r = v;
+++        break;
+++    case R_CLKDEL:
+++        s->clkdel = v;
+++        break;
+++    case R_MST_EMOD:
+++        s->mst_emod = v;
+++        break;
+++    case R_MST_MODE:
+++        s->mst_mode = v;
+++        break;
+++    case R_CONNECT:
+++        s->connect = v;
+++        break;
+++    case R_CI:
+++        s->ci = v & 0x0f;
+++        break;
+++    case R_MON1_D:
+++    case R_MON2_D:
+++        s->mon[reg == R_MON2_D] = v;
+++        break;
+++    case R_B1_SSL ... R_B1_SSL + 0x1f:
+++        s->slot[(reg - R_B1_SSL) >> 2] = v;
+++        break;
+++    case R_B1_D ... R_B1_D + 0x0f:
+++        s->gci_d[(reg - R_B1_D) >> 2] = v;
+++        break;
+++    default:
+++        /* SQ_SEND and the channel registers: nothing to do */
+++        break;
+++    }
+++}
+++
+++/* BAR 1: the registers, each at its CIP address */
+++static uint64_t hfc_mmio_read(void *opaque, hwaddr addr, unsigned size)
+++{
+++    if (addr & 3) {
+++        return 0;
+++    }
+++    return hfc_reg_read(opaque, addr);
+++}
+++
+++static void hfc_mmio_write(void *opaque, hwaddr addr, uint64_t val,
+++                           unsigned size)
+++{
+++    if (!(addr & 3)) {
+++        hfc_reg_write(opaque, addr, val);
+++    }
+++}
+++
+++static const MemoryRegionOps hfc_mmio_ops = {
+++    .read = hfc_mmio_read,
+++    .write = hfc_mmio_write,
+++    .endianness = DEVICE_LITTLE_ENDIAN,
+++    .valid = { .min_access_size = 1, .max_access_size = 4 },
+++    .impl = { .min_access_size = 1, .max_access_size = 4 },
+++};
+++
+++/* BAR 0: 8 bytes of I/O, data at byte 0 and the register select (CIP) at 4 */
+++static uint64_t hfc_io_read(void *opaque, hwaddr addr, unsigned size)
+++{
+++    HFCSPCIState *s = opaque;
+++
+++    switch (addr) {
+++    case 0:
+++        return hfc_reg_read(s, s->cip);
+++    case 4:
+++        return s->cip;
+++    default:
+++        return 0xff;            /* the AUX port: nothing on it */
+++    }
+++}
+++
+++static void hfc_io_write(void *opaque, hwaddr addr, uint64_t val,
+++                         unsigned size)
+++{
+++    HFCSPCIState *s = opaque;
+++
+++    switch (addr) {
+++    case 0:
+++        hfc_reg_write(s, s->cip, val);
+++        break;
+++    case 4:
+++        s->cip = val;
+++        break;
+++    default:
+++        break;
+++    }
+++}
+++
+++static const MemoryRegionOps hfc_io_ops = {
+++    .read = hfc_io_read,
+++    .write = hfc_io_write,
+++    .endianness = DEVICE_LITTLE_ENDIAN,
+++    .valid = { .min_access_size = 1, .max_access_size = 4 },
+++    .impl = { .min_access_size = 1, .max_access_size = 1 },
+++};
+++
+++/* ---- the device ---- */
+++
+++static void hfc_realize(PCIDevice *d, Error **errp)
+++{
+++    HFCSPCIState *s = HFC_S_PCI(d);
+++    uint8_t *c = d->config;
+++
+++    /* the defaults of the chip without an EEPROM (data sheet table 2) */
+++    pci_set_word(c + PCI_STATUS, PCI_STATUS_CAP_LIST |
+++                 PCI_STATUS_DEVSEL_MEDIUM);
+++    c[PCI_LATENCY_TIMER] = 0x10;
+++    c[PCI_INTERRUPT_PIN] = 1;
+++    c[PCI_MAX_LAT] = 0x10;
+++    if (pci_pm_init(d, HFC_CFG_PM, errp) < 0) {
+++        return;
+++    }
+++    pci_set_word(c + HFC_CFG_PM + PCI_PM_PMC, 0x7e21);
+++    pci_set_word(d->wmask + HFC_CFG_PM + PCI_PM_CTRL,
+++                 PCI_PM_CTRL_STATE_MASK | PCI_PM_CTRL_PME_ENABLE);
+++    pci_set_word(d->w1cmask + HFC_CFG_PM + PCI_PM_CTRL,
+++                 PCI_PM_CTRL_PME_STATUS);
+++    pci_set_long(d->wmask + HFC_CFG_MWBA, HFC_MWBA_MASK);
+++
+++    memory_region_init_io(&s->io, OBJECT(s), &hfc_io_ops, s,
+++                          "hfc-s-pci-io", 8);
+++    memory_region_init_io(&s->mmio, OBJECT(s), &hfc_mmio_ops, s,
+++                          "hfc-s-pci-mmio", 0x100);
+++    pci_register_bar(d, 0, PCI_BASE_ADDRESS_SPACE_IO, &s->io);
+++    pci_register_bar(d, 1, PCI_BASE_ADDRESS_SPACE_MEMORY, &s->mmio);
+++
+++    s->l1_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, hfc_l1_timer_cb, s);
+++    s->ctmt_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, hfc_timer_cb, s);
+++    s->fifo_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, hfc_fifo_timer_cb, s);
+++    if (qemu_chr_fe_backend_connected(&s->isdn_chr)) {
+++        isdn_phsock_init(&s->phsock, &s->isdn_chr, hfc_phsock_recv,
+++                         hfc_phsock_event, s);
+++    }
+++}
+++
+++static void hfc_exit(PCIDevice *d)
+++{
+++    HFCSPCIState *s = HFC_S_PCI(d);
+++
+++    timer_free(s->l1_timer);
+++    timer_free(s->ctmt_timer);
+++    timer_free(s->fifo_timer);
+++    qemu_chr_fe_deinit(&s->isdn_chr, false);
+++}
+++
+++static void hfc_reset(DeviceState *dev)
+++{
+++    HFCSPCIState *s = HFC_S_PCI(dev);
+++
+++    timer_del(s->ctmt_timer);
+++    s->timer_elapsed = false;
+++    s->xnt = G1;
+++    s->xnt_act = false;
+++    s->xnt_ind = false;
+++    s->b_act[0] = s->b_act[1] = false;
+++    s->b_rxq_len[0] = s->b_rxq_len[1] = 0;
+++    hfc_soft_reset(s, true);
+++}
+++
+++static int hfc_post_load(void *opaque, int version_id)
+++{
+++    HFCSPCIState *s = opaque;
+++
+++    hfc_update_irq(s);
+++    return 0;
+++}
+++
+++static const VMStateDescription vmstate_hfc_s_pci = {
+++    .name = "hfc-s-pci",
+++    .version_id = 1,
+++    .minimum_version_id = 1,
+++    .post_load = hfc_post_load,
+++    .fields = (const VMStateField[]) {
+++        VMSTATE_PCI_DEVICE(parent_obj, HFCSPCIState),
+++        VMSTATE_UINT8(cip, HFCSPCIState),
+++        VMSTATE_UINT8(fifo_en, HFCSPCIState),
+++        VMSTATE_UINT8(trm, HFCSPCIState),
+++        VMSTATE_UINT8(b_mode, HFCSPCIState),
+++        VMSTATE_UINT8(cirm, HFCSPCIState),
+++        VMSTATE_UINT8(ctmt, HFCSPCIState),
+++        VMSTATE_UINT8(int_m1, HFCSPCIState),
+++        VMSTATE_UINT8(int_m2, HFCSPCIState),
+++        VMSTATE_UINT8(int_s1, HFCSPCIState),
+++        VMSTATE_UINT8(int_s2, HFCSPCIState),
+++        VMSTATE_UINT8(sctrl, HFCSPCIState),
+++        VMSTATE_UINT8(sctrl_e, HFCSPCIState),
+++        VMSTATE_UINT8(sctrl_r, HFCSPCIState),
+++        VMSTATE_UINT8(clkdel, HFCSPCIState),
+++        VMSTATE_UINT8(mst_emod, HFCSPCIState),
+++        VMSTATE_UINT8(mst_mode, HFCSPCIState),
+++        VMSTATE_UINT8(connect, HFCSPCIState),
+++        VMSTATE_UINT8(ci, HFCSPCIState),
+++        VMSTATE_UINT8_ARRAY(mon, HFCSPCIState, 2),
+++        VMSTATE_UINT8_ARRAY(slot, HFCSPCIState, 8),
+++        VMSTATE_UINT8_ARRAY(gci_d, HFCSPCIState, 4),
+++        VMSTATE_INT64(timer_start, HFCSPCIState),
+++        VMSTATE_BOOL(timer_elapsed, HFCSPCIState),
+++        VMSTATE_UINT8(st, HFCSPCIState),
+++        VMSTATE_BOOL(st_held, HFCSPCIState),
+++        VMSTATE_BOOL(act_req, HFCSPCIState),
+++        VMSTATE_UINT8(te_rx, HFCSPCIState),
+++        VMSTATE_UINT8(xnt, HFCSPCIState),
+++        VMSTATE_BOOL(xnt_act, HFCSPCIState),
+++        VMSTATE_BOOL(xnt_ind, HFCSPCIState),
+++        VMSTATE_BOOL_ARRAY(b_act, HFCSPCIState, 2),
+++        VMSTATE_UINT8_ARRAY(b_xmode, HFCSPCIState, 2),
+++        VMSTATE_UINT8_ARRAY(b_last, HFCSPCIState, 2),
+++        VMSTATE_UINT32(fifo_steps, HFCSPCIState),
+++        VMSTATE_INT64(fifo_next, HFCSPCIState),
+++        VMSTATE_TIMER_PTR(l1_timer, HFCSPCIState),
+++        VMSTATE_TIMER_PTR(ctmt_timer, HFCSPCIState),
+++        VMSTATE_TIMER_PTR(fifo_timer, HFCSPCIState),
+++        VMSTATE_END_OF_LIST()
+++    },
+++};
+++
+++static const Property hfc_properties[] = {
+++    /* the TE jack: an exchange's PH-socket */
+++    DEFINE_PROP_CHR("isdn", HFCSPCIState, isdn_chr),
+++};
+++
+++static void hfc_class_init(ObjectClass *klass, const void *data)
+++{
+++    DeviceClass *dc = DEVICE_CLASS(klass);
+++    PCIDeviceClass *k = PCI_DEVICE_CLASS(klass);
+++
+++    k->realize = hfc_realize;
+++    k->exit = hfc_exit;
+++    k->vendor_id = PCI_VENDOR_ID_CCD;
+++    k->device_id = PCI_DEVICE_ID_CCD_2BD0;
+++    k->revision = 0x01;
+++    k->class_id = PCI_CLASS_NETWORK_OTHER;
+++    k->subsystem_vendor_id = PCI_VENDOR_ID_CCD;
+++    k->subsystem_id = PCI_DEVICE_ID_CCD_2BD0;
+++    device_class_set_legacy_reset(dc, hfc_reset);
+++    device_class_set_props(dc, hfc_properties);
+++    dc->vmsd = &vmstate_hfc_s_pci;
+++    dc->desc = "Cologne Chip HFC-S PCI A ISDN S/T controller";
+++    set_bit(DEVICE_CATEGORY_NETWORK, dc->categories);
+++}
+++
+++static const TypeInfo hfc_s_pci_info = {
+++    .name          = TYPE_HFC_S_PCI,
+++    .parent        = TYPE_PCI_DEVICE,
+++    .instance_size = sizeof(HFCSPCIState),
+++    .class_init    = hfc_class_init,
+++    .interfaces = (const InterfaceInfo[]) {
+++        { INTERFACE_CONVENTIONAL_PCI_DEVICE },
+++        { },
+++    },
+++};
+++
+++static void hfc_s_pci_register_types(void)
+++{
+++    type_register_static(&hfc_s_pci_info);
+++}
+++
+++type_init(hfc_s_pci_register_types)
++diff --git c/hw/net/meson.build i/hw/net/meson.build
++index edf814c..dd3750d 100644
++--- c/hw/net/meson.build
+++++ i/hw/net/meson.build
++@@ -13,6 +13,7 @@ system_ss.add(when: 'CONFIG_E1000E_PCI_EXPRESS', if_true: files('e1000e.c', 'e10
++ system_ss.add(when: 'CONFIG_IGB_PCI_EXPRESS', if_true: files('net_tx_pkt.c', 'net_rx_pkt.c'))
++ system_ss.add(when: 'CONFIG_IGB_PCI_EXPRESS', if_true: files('igb.c', 'igbvf.c', 'igb_core.c'))
++ system_ss.add(when: 'CONFIG_RTL8139_PCI', if_true: files('rtl8139.c'))
+++system_ss.add(when: 'CONFIG_HFC_S_PCI', if_true: files('hfc-s-pci.c'))
++ system_ss.add(when: 'CONFIG_TULIP', if_true: files('tulip.c'))
++ system_ss.add(when: 'CONFIG_VMXNET3_PCI', if_true: files('net_tx_pkt.c', 'net_rx_pkt.c'))
++ system_ss.add(when: 'CONFIG_VMXNET3_PCI', if_true: files('vmxnet3.c'))
++diff --git c/hw/net/trace-events i/hw/net/trace-events
++index de3a2c5..a682d40 100644
++--- c/hw/net/trace-events
+++++ i/hw/net/trace-events
++@@ -529,3 +529,16 @@ xen_netdev_rx(int dev, int idx, int status, int flags) "vif%u idx %d status %d f
++ ethlite_pkt_lost(uint32_t rx_ctrl) "rx_ctrl:0x%" PRIx32
++ ethlite_pkt_size_too_big(uint64_t size) "size:0x%" PRIx64
++ ethlite_pkt_tx_size_too_big(uint64_t size) "size:0x%" PRIx64
+++
+++# hfc-s-pci.c
+++hfc_s_pci_reg_read(uint8_t reg, uint8_t val) "register 0x%02x read 0x%02x"
+++hfc_s_pci_reg_write(uint8_t reg, uint8_t val) "register 0x%02x write 0x%02x"
+++hfc_s_pci_l1(const char *side, const char *from, const char *to, int rx) "%s %s -> %s (receiving INFO %d)"
+++hfc_s_pci_line(const char *event) "S/T line: %s"
+++hfc_s_pci_d_tx(int len) "D channel: sent a frame of %d bytes"
+++hfc_s_pci_d_rx(int len) "D channel: received a frame of %d bytes"
+++hfc_s_pci_d_drop(int len) "D channel: dropped a frame of %d bytes: line not activated or FIFO disabled"
+++hfc_s_pci_b_act(int b, bool up, uint8_t mode) "B%d activated %d (mode %u)"
+++hfc_s_pci_b_drop(int b, int len, const char *why) "B%d: dropped %d bytes: %s"
+++hfc_s_pci_fifo_overflow(int fifo, int len) "FIFO %d: no room for a frame of %d bytes"
+++hfc_s_pci_fifo_take(int fifo, uint8_t f1, uint8_t f2, uint16_t z1, uint16_t z2) "FIFO %d: frame at F1 0x%02x F2 0x%02x, Z1(F2) 0x%04x Z2(F2) 0x%04x"
+diff --git a/debian/patches/wsh/0465-tests-qtest-test-the-HFC-S-PCI-A-ISDN-card.patch b/debian/patches/wsh/0465-tests-qtest-test-the-HFC-S-PCI-A-ISDN-card.patch
+new file mode 100644
+index 0000000..10b96df
+--- /dev/null
++++ b/debian/patches/wsh/0465-tests-qtest-test-the-HFC-S-PCI-A-ISDN-card.patch
+@@ -0,0 +1,511 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test the HFC-S PCI A ISDN card
++
++hfc-s-pci-test does what Linux's hfcpci driver does, with the test as
++the exchange on the PH-socket where one is needed:
++
++ - ids: the configuration space (IDs, class, subsystem, the PM
++   capability, the MWBA's writable bits) and CHIP_ID;
++ - reset-counters: a soft reset writes the counters into the window
++   (F 1Fh, D Z 1FFh, B Z 1FFFh);
++ - timer: the 3.125 ms timer sets its INT_S1 bit masked or not, a read
++   clears it, and unmasked it sets STATUS's ANYINT;
++ - no-line: the machine stuck in F0, loaded and released to F3, and an
++   activation with nothing plugged in stays in F4;
++ - activation: the driver's reset sequence brings ACT_IND and F7; the
++   exchange's DACT_REQ brings F3 and DACT_IND, its ACT_REQ F7 again;
++ - d-channel: a frame queued in the D transmit FIFO arrives as
++   DATA_IND, F2 and Z2 catch up; a DATA_REQ lands in the receive FIFO
++   with its CRC (A77Ch for 02 81 73) and STAT 00;
++ - b-transparent: B1 transparent sends the driver's 64 octets, then its
++   last octet again, and the exchange's octets land at Z1.
++
++7/7 pass.
++
++Forwarded: no (tests a device that is not proposed yet)
++---
++diff --git c/tests/qtest/hfc-s-pci-test.c i/tests/qtest/hfc-s-pci-test.c
++new file mode 100644
++index 0000000..5cedb24
++--- /dev/null
+++++ i/tests/qtest/hfc-s-pci-test.c
++@@ -0,0 +1,467 @@
+++/*
+++ * QTest: the Cologne Chip HFC-S PCI A ISDN card (hfc-s-pci)
+++ *
+++ * The chip keeps its FIFOs in a 32 KiB window of host memory (MWBA,
+++ * configuration offset 80h) and its registers in BAR 1. The tests do what
+++ * Linux's mISDN hfcpci driver does: reset the chip, which writes the FIFO
+++ * counters into the window, release and activate the TE's state machine,
+++ * queue frames in the D transmit FIFO by moving Z1 and F1, and read frames
+++ * from the D receive FIFO between F2 and F1. The test is the exchange on
+++ * the PH-socket (the "isdn" chardev): it answers the TE's activation, takes
+++ * its frames (PH_PRIM_DATA_IND, channel 3) and sends some (DATA_REQ).
+++ *
+++ * SPDX-License-Identifier: GPL-2.0-or-later
+++ */
+++
+++#include "qemu/osdep.h"
+++#include "libqtest.h"
+++#include "libqos/pci-pc.h"
+++#include "qemu/sockets.h"
+++#include "qemu/bswap.h"
+++#include "qapi/error.h"
+++
+++#define MS                  (1000 * 1000)
+++
+++#define MW                  0x00800000ULL   /* the memory window */
+++
+++/* registers */
+++#define R_FIFO_EN           0x44
+++#define R_CHIP_ID           0x58
+++#define R_CIRM              0x60
+++#define R_CTMT              0x64
+++#define R_INT_M1            0x68
+++#define R_INT_M2            0x6c
+++#define R_STATUS            0x70
+++#define R_INT_S1            0x78
+++#define R_STATES            0xc0
+++#define R_SCTRL             0xc4
+++#define R_SCTRL_R           0xcc
+++
+++#define INT_B1TRANS         0x01
+++#define INT_DTRANS          0x04
+++#define INT_B1REC           0x08
+++#define INT_DREC            0x20
+++#define INT_L1STATE         0x40
+++#define INT_TIMER           0x80
+++#define STATUS_ANYINT       0x80
+++
+++/* the D FIFOs and B1 */
+++#define D_TX_F1             0x20a0
+++#define D_TX_Z(f)           (0x20c0 + ((f) & 0xf) * 4)
+++#define D_RX_DATA           0x4000
+++#define D_RX_F1             0x60a0
+++#define D_RX_Z(f)           (0x60c0 + ((f) & 0xf) * 4)
+++#define B1_TX_Z31           (0x2000 + 31 * 4)
+++#define B1_RX_Z31           (0x6000 + 31 * 4)
+++#define B1_RX_DATA          0x4000
+++
+++/* PH-socket primitives */
+++#define PH_DATA_REQ         0x00
+++#define PH_DATA_IND         0x01
+++#define PH_ACT_REQ          0x08
+++#define PH_ACT_IND          0x09
+++#define PH_DACT_REQ         0x0c
+++#define PH_DACT_IND         0x0d
+++
+++typedef struct Hfc {
+++    QTestState *qts;
+++    QPCIBus *bus;
+++    QPCIDevice *dev;
+++    QPCIBar bar;
+++    int fd;
+++    char *dir;
+++    char *path;
+++} Hfc;
+++
+++static uint8_t rd(Hfc *t, uint8_t reg)
+++{
+++    return qpci_io_readb(t->dev, t->bar, reg);
+++}
+++
+++static void wr(Hfc *t, uint8_t reg, uint8_t v)
+++{
+++    qpci_io_writeb(t->dev, t->bar, reg, v);
+++}
+++
+++static uint8_t mw_rb(Hfc *t, uint32_t off)
+++{
+++    return qtest_readb(t->qts, MW + off);
+++}
+++
+++static uint16_t mw_rw(Hfc *t, uint32_t off)
+++{
+++    return qtest_readw(t->qts, MW + off);
+++}
+++
+++static void mw_wb(Hfc *t, uint32_t off, uint8_t v)
+++{
+++    qtest_writeb(t->qts, MW + off, v);
+++}
+++
+++static void mw_ww(Hfc *t, uint32_t off, uint16_t v)
+++{
+++    qtest_writew(t->qts, MW + off, v);
+++}
+++
+++static void start(Hfc *t, bool line)
+++{
+++    g_autofree char *args = NULL;
+++
+++    memset(t, 0, sizeof(*t));
+++    t->fd = -1;
+++    if (line) {
+++        t->dir = g_dir_make_tmp("hfc-s-pci-XXXXXX", NULL);
+++        t->path = g_strdup_printf("%s/ph", t->dir);
+++        args = g_strdup_printf("-M pc -nodefaults "
+++                               "-chardev socket,id=isdn0,path=%s,server=on,"
+++                               "wait=off -device hfc-s-pci,addr=04.0,"
+++                               "isdn=isdn0", t->path);
+++    } else {
+++        args = g_strdup("-M pc -nodefaults -device hfc-s-pci,addr=04.0");
+++    }
+++    t->qts = qtest_init(args);
+++    t->bus = qpci_new_pc(t->qts, NULL);
+++    t->dev = qpci_device_find(t->bus, QPCI_DEVFN(4, 0));
+++    g_assert(t->dev);
+++    qpci_device_enable(t->dev);
+++    t->bar = qpci_iomap(t->dev, 1, NULL);
+++    if (line) {
+++        t->fd = unix_connect(t->path, &error_abort);
+++    }
+++}
+++
+++static void end(Hfc *t)
+++{
+++    if (t->fd >= 0) {
+++        close(t->fd);
+++    }
+++    g_free(t->dev);
+++    qpci_free_pc(t->bus);
+++    qtest_quit(t->qts);
+++    if (t->path) {
+++        unlink(t->path);
+++        rmdir(t->dir);
+++        g_free(t->path);
+++        g_free(t->dir);
+++    }
+++}
+++
+++/* What the driver does at open: the window, a soft reset, the interrupts */
+++static void init_chip(Hfc *t)
+++{
+++    qpci_config_writel(t->dev, 0x80, MW);
+++    wr(t, R_CIRM, 0x08);
+++    wr(t, R_CIRM, 0x00);
+++    wr(t, R_FIFO_EN, 0x30);
+++    wr(t, R_INT_M1, INT_DTRANS | INT_DREC | INT_L1STATE);
+++    wr(t, R_INT_M2, 0x08);
+++    rd(t, R_INT_S1);
+++}
+++
+++/* Read one PH-socket message, stepping the clock while waiting for it */
+++static int ph_recv(Hfc *t, uint8_t *m, int max)
+++{
+++    int got = 0, want = 4, i;
+++
+++    for (i = 0; i < 1000 && got < want; i++) {
+++        ssize_t n = recv(t->fd, m + got, want - got, MSG_DONTWAIT);
+++
+++        if (n > 0) {
+++            got += n;
+++            if (got == 4) {
+++                want = 4 + lduw_he_p(m + 2);
+++                g_assert_cmpint(want, <=, max);
+++            }
+++            continue;
+++        }
+++        g_assert(n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK));
+++        qtest_clock_step(t->qts, MS);
+++        g_usleep(1000);
+++    }
+++    g_assert_cmpint(got, ==, want);
+++    return want - 4;
+++}
+++
+++/* The next message on a channel, skipping the others' */
+++static int ph_expect(Hfc *t, uint8_t chan, uint8_t prim, uint8_t *m, int max)
+++{
+++    int len;
+++
+++    do {
+++        len = ph_recv(t, m, max);
+++    } while (m[0] != chan);
+++    g_assert_cmphex(m[1], ==, prim);
+++    return len;
+++}
+++
+++static void ph_send(Hfc *t, uint8_t chan, uint8_t prim, const uint8_t *data,
+++                    int len)
+++{
+++    uint8_t m[4 + 512];
+++
+++    m[0] = chan;
+++    m[1] = prim;
+++    stw_he_p(m + 2, len);
+++    memcpy(m + 4, data, len);
+++    g_assert_cmpint(send(t->fd, m, 4 + len, 0), ==, 4 + len);
+++}
+++
+++/* Give QEMU's main loop time to see the socket */
+++static void settle(Hfc *t)
+++{
+++    int i;
+++
+++    for (i = 0; i < 20; i++) {
+++        qtest_clock_step(t->qts, MS);
+++        g_usleep(5000);
+++    }
+++}
+++
+++/* The identity and the configuration space of the chip without EEPROM */
+++static void test_ids(void)
+++{
+++    Hfc t;
+++
+++    start(&t, false);
+++    g_assert_cmphex(qpci_config_readw(t.dev, 0x00), ==, 0x1397);
+++    g_assert_cmphex(qpci_config_readw(t.dev, 0x02), ==, 0x2bd0);
+++    g_assert_cmphex(qpci_config_readb(t.dev, 0x08), ==, 0x01);
+++    g_assert_cmphex(qpci_config_readl(t.dev, 0x08) >> 8, ==, 0x028000);
+++    g_assert_cmphex(qpci_config_readw(t.dev, 0x2c), ==, 0x1397);
+++    g_assert_cmphex(qpci_config_readw(t.dev, 0x2e), ==, 0x2bd0);
+++    g_assert_cmphex(qpci_config_readb(t.dev, 0x34), ==, 0x40);
+++    g_assert_cmphex(qpci_config_readb(t.dev, 0x40), ==, 0x01);
+++    g_assert_cmphex(qpci_config_readw(t.dev, 0x42), ==, 0x7e21);
+++    g_assert_cmphex(qpci_config_readb(t.dev, 0x3d), ==, 0x01);
+++    /* the memory window: bits 31..15 */
+++    qpci_config_writel(t.dev, 0x80, 0xffffffff);
+++    g_assert_cmphex(qpci_config_readl(t.dev, 0x80), ==, 0xffff8000);
+++    g_assert_cmphex(rd(&t, R_CHIP_ID), ==, 0x30);
+++    end(&t);
+++}
+++
+++/* A soft reset writes all 1s to the counters in the window */
+++static void test_reset_counters(void)
+++{
+++    Hfc t;
+++
+++    start(&t, false);
+++    qpci_config_writel(t.dev, 0x80, MW);
+++    wr(&t, R_CIRM, 0x08);
+++    wr(&t, R_CIRM, 0x00);
+++    g_assert_cmphex(rd(&t, R_STATUS) & 0x02, ==, 0);
+++    g_assert_cmphex(mw_rb(&t, D_TX_F1), ==, 0x1f);
+++    g_assert_cmphex(mw_rb(&t, D_TX_F1 + 1), ==, 0x1f);
+++    g_assert_cmphex(mw_rw(&t, D_TX_Z(0x1f)), ==, 0x1ff);
+++    g_assert_cmphex(mw_rw(&t, D_TX_Z(0x1f) + 2), ==, 0x1ff);
+++    g_assert_cmphex(mw_rb(&t, D_RX_F1), ==, 0x1f);
+++    g_assert_cmphex(mw_rw(&t, D_RX_Z(0x1f)), ==, 0x1ff);
+++    g_assert_cmphex(mw_rb(&t, 0x2080), ==, 0x1f);       /* B1 transmit */
+++    g_assert_cmphex(mw_rw(&t, B1_TX_Z31), ==, 0x1fff);
+++    g_assert_cmphex(mw_rw(&t, B1_RX_Z31 + 2), ==, 0x1fff);
+++    g_assert_cmphex(mw_rb(&t, 0x6181), ==, 0x1f);       /* B2 receive F2 */
+++    end(&t);
+++}
+++
+++/* The timer: every 3.125 ms, reported regardless of the mask */
+++static void test_timer(void)
+++{
+++    Hfc t;
+++
+++    start(&t, false);
+++    init_chip(&t);
+++    wr(&t, R_CTMT, 0x04 | 0x80);        /* 3.125 ms, reset */
+++    qtest_clock_step(t.qts, 2 * MS);
+++    g_assert_cmphex(rd(&t, R_INT_S1) & INT_TIMER, ==, 0);
+++    qtest_clock_step(t.qts, 2 * MS);
+++    g_assert_cmphex(rd(&t, R_STATUS) & 0x90, ==, 0x10);   /* masked */
+++    g_assert_cmphex(rd(&t, R_INT_S1) & INT_TIMER, ==, INT_TIMER);
+++    g_assert_cmphex(rd(&t, R_INT_S1) & INT_TIMER, ==, 0); /* read clears */
+++    wr(&t, R_INT_M1, INT_TIMER);
+++    qtest_clock_step(t.qts, 4 * MS);
+++    g_assert_cmphex(rd(&t, R_STATUS) & STATUS_ANYINT, ==, STATUS_ANYINT);
+++    g_assert_cmphex(rd(&t, R_INT_S1), ==, INT_TIMER);
+++    end(&t);
+++}
+++
+++/* Without a line the TE asks (F4) and nobody answers */
+++static void test_no_line(void)
+++{
+++    Hfc t;
+++
+++    start(&t, false);
+++    init_chip(&t);
+++    g_assert_cmpint(rd(&t, R_STATES), ==, 0);   /* stuck in F0 */
+++    wr(&t, R_STATES, 0x10 | 2);                 /* load F2 */
+++    wr(&t, R_STATES, 0x40 | 2);                 /* release */
+++    qtest_clock_step(t.qts, 5 * MS);
+++    g_assert_cmpint(rd(&t, R_STATES), ==, 3);
+++    g_assert_cmphex(rd(&t, R_INT_S1) & INT_L1STATE, ==, INT_L1STATE);
+++    wr(&t, R_STATES, 0x60);                     /* activate */
+++    qtest_clock_step(t.qts, 20 * MS);
+++    g_assert_cmpint(rd(&t, R_STATES), ==, 4);
+++    end(&t);
+++}
+++
+++/* Activate as hfcpci does (HW_RESET_REQ); the exchange sees ACT_IND */
+++static void activate(Hfc *t)
+++{
+++    uint8_t m[64];
+++
+++    init_chip(t);
+++    settle(t);
+++    wr(t, R_STATES, 0x10 | 3);
+++    wr(t, R_STATES, 3);
+++    wr(t, R_STATES, 0x60);
+++    ph_expect(t, 3, PH_ACT_IND, m, sizeof(m));
+++    g_assert_cmpint(rd(t, R_STATES), ==, 7);
+++}
+++
+++static void test_activation(void)
+++{
+++    Hfc t;
+++    uint8_t m[64];
+++
+++    start(&t, true);
+++    activate(&t);
+++    g_assert_cmphex(rd(&t, R_INT_S1) & INT_L1STATE, ==, INT_L1STATE);
+++
+++    /* the exchange deactivates: INFO 0, the TE goes to F3 */
+++    ph_send(&t, 3, PH_DACT_REQ, NULL, 0);
+++    ph_expect(&t, 3, PH_DACT_IND, m, sizeof(m));
+++    qtest_clock_step(t.qts, 5 * MS);
+++    g_assert_cmpint(rd(&t, R_STATES), ==, 3);
+++
+++    /* and activates again: INFO 2, then INFO 4, F6 and F7 on their own */
+++    rd(&t, R_INT_S1);
+++    ph_send(&t, 3, PH_ACT_REQ, (const uint8_t []){ 1 }, 1);
+++    ph_expect(&t, 3, PH_ACT_IND, m, sizeof(m));
+++    g_assert_cmpint(rd(&t, R_STATES), ==, 7);
+++    end(&t);
+++}
+++
+++/* A frame the driver queues goes to the exchange; one from it comes in */
+++static void test_d_channel(void)
+++{
+++    static const uint8_t tei_req[] = { 0xfc, 0xff, 0x03, 0x0f, 0x12, 0x34,
+++                                       0x01, 0xff };
+++    static const uint8_t ua[] = { 0x02, 0x81, 0x73 };
+++    Hfc t;
+++    uint8_t m[64], f1, f2;
+++    uint16_t z1, z2;
+++    int len, i;
+++
+++    start(&t, true);
+++    activate(&t);
+++    rd(&t, R_INT_S1);
+++
+++    /* as hfcpci_fill_dfifo: data from Z1(F1), then Z1 and F1 move on */
+++    f1 = mw_rb(&t, D_TX_F1);
+++    z1 = mw_rw(&t, D_TX_Z(f1));
+++    g_assert_cmphex(z1, ==, 0x1ff);
+++    for (i = 0; i < sizeof(tei_req); i++) {
+++        mw_wb(&t, (z1 + i) & 0x1ff, tei_req[i]);
+++    }
+++    z1 = (z1 + sizeof(tei_req)) & 0x1ff;
+++    mw_ww(&t, D_TX_Z(f1 + 1), z1);
+++    mw_ww(&t, D_TX_Z(f1), z1);
+++    mw_wb(&t, D_TX_F1, ((f1 + 1) & 0xf) | 0x10);
+++    len = ph_expect(&t, 3, PH_DATA_IND, m, sizeof(m));
+++    g_assert_cmpint(len, ==, sizeof(tei_req));
+++    g_assert(!memcmp(m + 4, tei_req, sizeof(tei_req)));
+++    g_assert_cmphex(rd(&t, R_INT_S1) & INT_DTRANS, ==, INT_DTRANS);
+++    /* F2 caught up, and Z2 of the next entry is the frame's end */
+++    g_assert_cmphex(mw_rb(&t, D_TX_F1 + 1), ==, 0x10);
+++    g_assert_cmphex(mw_rw(&t, D_TX_Z(0x10) + 2), ==, z1);
+++
+++    /* the exchange's frame: data, CRC, STAT 00 from Z2(F2) to Z1(F2) */
+++    ph_send(&t, 3, PH_DATA_REQ, ua, sizeof(ua));
+++    for (i = 0; i < 100 && mw_rb(&t, D_RX_F1) == 0x1f; i++) {
+++        qtest_clock_step(t.qts, MS);
+++        g_usleep(1000);
+++    }
+++    g_assert_cmphex(mw_rb(&t, D_RX_F1), ==, 0x10);
+++    g_assert_cmphex(rd(&t, R_INT_S1) & INT_DREC, ==, INT_DREC);
+++    f2 = mw_rb(&t, D_RX_F1 + 1);
+++    g_assert_cmphex(f2, ==, 0x1f);
+++    z1 = mw_rw(&t, D_RX_Z(f2));
+++    z2 = mw_rw(&t, D_RX_Z(f2) + 2);
+++    g_assert_cmpint(((z1 - z2) & 0x1ff) + 1, ==, sizeof(ua) + 3);
+++    for (i = 0; i < sizeof(ua); i++) {
+++        g_assert_cmphex(mw_rb(&t, D_RX_DATA + ((z2 + i) & 0x1ff)), ==, ua[i]);
+++    }
+++    /* CRC-16/X.25 of 02 81 73, low byte first, then STAT */
+++    g_assert_cmphex(mw_rb(&t, D_RX_DATA + ((z2 + 3) & 0x1ff)) |
+++                    mw_rb(&t, D_RX_DATA + ((z2 + 4) & 0x1ff)) << 8, ==,
+++                    0xa77c);
+++    g_assert_cmphex(mw_rb(&t, D_RX_DATA + z1), ==, 0);
+++    end(&t);
+++}
+++
+++/* B1 in transparent mode: 64 octets each way every 8 ms */
+++static void test_b_trans(void)
+++{
+++    Hfc t;
+++    uint8_t m[256], out[64];
+++    uint16_t z1, z2;
+++    int len, i;
+++
+++    start(&t, true);
+++    activate(&t);
+++    ph_send(&t, 1, PH_ACT_REQ, (const uint8_t []){ 0 }, 1);
+++    ph_expect(&t, 1, PH_ACT_IND, m, sizeof(m));
+++
+++    /* as mode_hfcpci(ISDN_P_B_RAW) on B1 */
+++    wr(&t, R_FIFO_EN, 0x33);
+++    wr(&t, R_CTMT, 0x04 | 0x20 | 0x01);
+++    wr(&t, R_SCTRL, 0x01);
+++    wr(&t, R_SCTRL_R, 0x01);
+++    wr(&t, R_INT_M1, INT_B1TRANS | INT_B1REC);
+++
+++    /* the driver queues 64 octets at Z1; the chip sends from Z2 */
+++    z1 = mw_rw(&t, B1_TX_Z31);
+++    for (i = 0; i < 64; i++) {
+++        out[i] = i * 3 + 1;
+++        mw_wb(&t, 0x200 + ((z1 - 0x200 + i) % 0x1e00), out[i]);
+++    }
+++    mw_ww(&t, B1_TX_Z31, 0x200 + ((z1 - 0x200 + 64) % 0x1e00));
+++    len = ph_expect(&t, 1, PH_DATA_IND, m, sizeof(m));
+++    g_assert_cmpint(len, ==, 64);
+++    g_assert(!memcmp(m + 4, out, 64));
+++    z2 = mw_rw(&t, B1_TX_Z31 + 2);
+++    g_assert_cmphex(z2, ==, mw_rw(&t, B1_TX_Z31));
+++    /* an empty FIFO repeats its last octet */
+++    len = ph_expect(&t, 1, PH_DATA_IND, m, sizeof(m));
+++    g_assert_cmpint(len, ==, 64);
+++    g_assert_cmphex(m[4], ==, out[63]);
+++    g_assert_cmphex(m[4 + 63], ==, out[63]);
+++
+++    /* the exchange's octets land at Z1 of the receive FIFO */
+++    z1 = mw_rw(&t, B1_RX_Z31);
+++    for (i = 0; i < 64; i++) {
+++        out[i] = 0xa5 ^ i;
+++    }
+++    ph_send(&t, 1, PH_DATA_REQ, out, 64);
+++    for (i = 0; i < 100 && mw_rw(&t, B1_RX_Z31) == z1; i++) {
+++        qtest_clock_step(t.qts, MS);
+++        g_usleep(1000);
+++    }
+++    for (i = 0; i < 64; i++) {
+++        g_assert_cmphex(mw_rb(&t, B1_RX_DATA +
+++                              0x200 + ((z1 - 0x200 + i) % 0x1e00)), ==, out[i]);
+++    }
+++    end(&t);
+++}
+++
+++int main(int argc, char **argv)
+++{
+++    g_test_init(&argc, &argv, NULL);
+++    qtest_add_func("/hfc-s-pci/ids", test_ids);
+++    qtest_add_func("/hfc-s-pci/reset-counters", test_reset_counters);
+++    qtest_add_func("/hfc-s-pci/timer", test_timer);
+++    qtest_add_func("/hfc-s-pci/no-line", test_no_line);
+++    qtest_add_func("/hfc-s-pci/activation", test_activation);
+++    qtest_add_func("/hfc-s-pci/d-channel", test_d_channel);
+++    qtest_add_func("/hfc-s-pci/b-transparent", test_b_trans);
+++    return g_test_run();
+++}
++diff --git c/tests/qtest/meson.build i/tests/qtest/meson.build
++index 10aad0d..4057e69 100644
++--- c/tests/qtest/meson.build
+++++ i/tests/qtest/meson.build
++@@ -96,6 +96,7 @@ qtests_i386 = \
++   (config_all_devices.has_key('CONFIG_TPM_TIS_ISA') ? ['tpm-tis-test'] : []) +              \
++   (config_all_devices.has_key('CONFIG_TPM_TIS_ISA') ? ['tpm-tis-swtpm-test'] : []) +        \
++   (config_all_devices.has_key('CONFIG_RTL8139_PCI') ? ['rtl8139-test'] : []) +              \
+++  (config_all_devices.has_key('CONFIG_HFC_S_PCI') ? ['hfc-s-pci-test'] : []) +              \
++   (config_all_devices.has_key('CONFIG_E1000E_PCI_EXPRESS') ? ['fuzz-e1000e-test'] : []) +   \
++   (config_all_devices.has_key('CONFIG_MEGASAS_SCSI_PCI') ? ['fuzz-megasas-test'] : []) +    \
++   (config_all_devices.has_key('CONFIG_LSI_SCSI_PCI') ? ['fuzz-lsi53c895a-test'] : []) +     \
 diff --git a/debian/pve-qemu-kvm.lintian-overrides b/debian/pve-qemu-kvm.lintian-overrides
 index 6fb5116..799c744 100644
 --- a/debian/pve-qemu-kvm.lintian-overrides

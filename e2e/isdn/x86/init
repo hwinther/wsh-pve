@@ -1,0 +1,26 @@
+#!/bin/busybox sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (c) 2026 Hans Christian Winther-Sorensen
+# /init of the hfc-s-pci test initramfs: load mISDN and hfcpci, then run isdn-te-test
+/bin/busybox --install -s /bin
+mount -t proc proc /proc
+mount -t sysfs sys /sys
+mount -t devtmpfs dev /dev
+echo "== PCI"
+for d in /sys/bus/pci/devices/*; do
+  echo "$(basename $d) $(cat $d/vendor):$(cat $d/device) class $(cat $d/class) rev $(cat $d/revision) sub $(cat $d/subsystem_vendor):$(cat $d/subsystem_device)"
+done
+dbg=$(sed -n 's/.*hfcdebug=\([^ ]*\).*/\1/p' /proc/cmdline)
+insmod /lib/mISDN_core.ko
+insmod /lib/hfcpci.ko debug=${dbg:-0x1}
+sleep 1
+echo "== dmesg"
+dmesg | grep -i -E 'isdn|hfc'
+args=$(sed -n 's/.*isdntest=\([^ ]*\).*/\1/p' /proc/cmdline | tr ',' ' ')
+echo "== isdn-te-test $args"
+/bin/isdn-te-test $args
+echo "isdn-te-test exit $?"
+echo "== dmesg (after)"
+dmesg | grep -i -E 'hfc|isdn|newstate|ph_state' | tail -40
+echo "== done"
+poweroff -f
