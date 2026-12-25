@@ -1319,7 +1319,20 @@ merged; what is left of them is item 2 under "Next".
   - speed: the interpreter in WebAssembly is about 5x slower than native TCI (Memory64, Asyncify);
     the Wasm TCG backend is a build option now (`TCG=wasm`, see the table: 10-19x the interpreter,
     Doom at 6-7 fps on the PC); left: deciding to publish with it, its slowdown on a busy host, and
-    taking it from upstream once it is merged;
+    taking it from upstream once it is merged. Where the time goes, measured with wshdemo on the PC
+    (2026-12-25, headless Chromium, 3 runs): cube 3.8-4.1, tunnel 2.3-2.4, plasma 3.1 fps (native
+    TCG: 105-110). A V8 CPU profile of the vCPU worker in each part's second turn (cube / tunnel):
+    40 / 45% in the blocks' own modules, 14 / 21% in the helpers they call (softfloat, the softmmu
+    slow path, longjmp), 36 / 22% in the backend's interpreter for blocks that have not yet run 1500
+    times, 7 / 8% in the dispatch loop between modules, under 1% compiling modules; the display runs
+    on other threads. On the guest side (callgrind on the x86_64 build) a frame is 5.0 / 18.4 / 16.1
+    M instructions (cube / tunnel / plasma), 2.9 / 6.9 / 0.4% of them SSE floating point (a softfloat
+    helper call each under TCG) and 26 / 40 / 56% bilinear texture sampling. Next, in order:
+    (1) count interpreted block runs by guest PC, then lower or adapt the 1500 threshold (the
+    largest share); (2) fixed point for the edges, row set-up and perspective steps in
+    `e2e/3dfx/soft/soft.c` (the tunnel, 10-15%); (3) `mmap` of linear framebuffers in
+    `e2e/3dfx/soft/fbdev.c` in place of the row band and `write()`, next to #863's dfb32 path (not
+    measured); (4) chaining blocks between modules (the dispatch share);
   - networking (a WebSocket proxy), a NetBSD/sparc disk fetched in ranges (the sun4u IOMMU's
     migration state is in pve-qemu `wsh/0133`), and a local-only picker
     for a user's `ss5.bin` and Sun disks (Sun firmware and installed Sun systems are never
