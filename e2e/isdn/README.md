@@ -15,6 +15,9 @@ on both with PPP Multilink (see "PPP Multilink over both B channels"). `cc-call.
 calls the other way, from the exchange to the guest (see "Calls to the guest"). There is no routing
 between lines yet.
 
+x86 guests get an ISDN card of their own, the Cologne Chip HFC-S PCI A (pve-qemu `wsh/0580`-`0582`),
+on the same exchange: see "x86 guests: the HFC-S PCI A".
+
 ## Why a relay
 
 - The endpoint's PH-socket (`--socket <name>`) is a Linux **abstract** UNIX socket: `\0<name>`,
@@ -425,6 +428,95 @@ A speech call is offered to neither: SunISDN alerts and clears it after about 6 
 `unhandled message: cmd(0x11000)` once a call: that is `MT_ASSIGN` (the answering terminal's own
 layer 3 process), harmless.
 
+## x86 guests: the HFC-S PCI A
+
+The DBRI is a SPARC chip. For x86 guests (Linux now, and later Windows with a CAPI driver and a
+dialer) QEMU has `hfc-s-pci`, a model of the Cologne Chip HFC-S PCI A (pve-qemu `wsh/0580`-`0582`).
+Its TE jack takes the same PH-socket chardev as the DBRI's, so it plugs into the same exchange, relay
+and echo peer.
+
+### Why this card
+
+| | HFC-S PCI A | AVM Fritz!Card PCI | Teles 16.3 (ISAC + HSCX) |
+|---|---|---|---|
+| Bus | PCI (1397:2BD0), bus master | PCI (1244:0A00) | ISA, PnP on later models |
+| Register documentation | Cologne Chip's data sheet (1999), public | none: AVM's own ASIC; Linux's driver was reverse-engineered | Siemens' ISAC-S and HSCX data sheets, public |
+| Linux driver | mISDN `hfcpci` (in the kernel today) | mISDN `avmfritz` | HiSax only (removed from Linux in 5.x) |
+| Windows drivers of the time | CAPI 2.0 drivers from the OEMs (Billion, Asuscom, Sitecom, Digitus, Telekom A1T/T-Concept) | AVM's CAPI 2.0 drivers | Teles' CAPI drivers |
+| Cards sold | many OEM cards on one chip | the most common card in Germany | early and mid 1990s |
+
+The Fritz!Card was the most common card, but there is nothing to model it from except a driver.
+The Teles cards have documented chips, but they are ISA, two chips each, and their Linux driver is
+gone. The HFC-S PCI A is one documented chip on PCI that a current kernel drives, on many cards that
+shipped with Windows CAPI drivers.
+
+### What the model does
+
+Everything follows the data sheet. The configuration space is the reference design without an
+EEPROM (1397:2BD0 rev 01, class 0280, subsystem 1397:2BD0, a PM capability), the registers are in
+BAR 1 and behind the I/O port in BAR 0, and the FIFOs are where the chip keeps them: ring buffers in
+a 32 KiB window of guest memory (MWBA, configuration offset 80h), counters included. Modelled: the
+soft reset, the timer, the interrupts, the TE's I.430 states (F0-F8), and the D and B FIFOs in HDLC
+and transparent mode. Not modelled: NT mode, the GCI/IOM2 bus, the AUX port, S/Q multiframes,
+56 kbit/s, and a B channel in HDLC mode on a line the exchange runs transparent.
+
+On the PH-socket the card is a TE like the DBRI's: the exchange's NT state machine runs in QEMU
+(ACT_REQ, DACT_REQ in; ACT_IND, DACT_IND out), D frames go without their CRC, and a B channel the
+exchange activates carries its octets, 64 every 8 ms of virtual time.
+
+### The VM
+
+There is no qemu-server option for it yet. Use `args`, as for the DBRI:
+
+```text
+args: -chardev socket,id=isdn0,path=/var/lib/wsh-isdn/<line>-te.sock,server=off,reconnect-ms=2000 -device hfc-s-pci,isdn=isdn0
+```
+
+Without `bus=` and `addr=`, QEMU puts the card in the first free slot of the root bus after the
+devices qemu-server placed. This has not been tried on a VM that qemu-server starts yet (see below).
+
+### Checking a guest
+
+`x86/` has a guest that needs no disk: a busybox initramfs with the kernel's `mISDN_core` and
+`hfcpci` modules and `isdn-te-test`, a small program on mISDN's sockets (mISDNuser is no longer
+packaged). `mkinitrd.sh` builds it from an Ubuntu 24.04 kernel's modules, and `run-guest.sh` boots
+it with the card on a line. `isdn-te-test` opens layer 2 (TEI from the network). With
+`-c <number>` it also makes a speech call, sends a pseudo-random A-law sequence on the B channel for
+`-s` seconds, and looks for it in what comes back.
+
+On the lab exchange (`lab3.sh start`, Ubuntu 24.04's kernel 6.8.0, KVM), 2026-12-25:
+
+```text
+mISDN_hfcpci: found adapter CCD/Billion/Asuscom 2BD0 at 0000:00:02.0
+HFC_PCI: resetting HFC ChipId(30)
+ph_state_te: TE newstate 7
+L2: TEI 69
+L2: DL_ESTABLISH_CNF (0x5008) id 0x14500 after 1133 ms
+OK: layer 2 established
+Q.931: CONNECT after 7 ms, B1
+B1: sent 80000 octets, received 96000; the echo starts at octet 497 (62.1 ms); 2500 of 2500 blocks of 32 octets came back in order, with 2 slips
+OK: the echo matched
+```
+
+The exchange's log has `layer 1 becomes active`, `layer 2 becomes active (tei = 69)`, `SETUP
+INDICATION`, and `DISCONNECT`/`RELEASE-COMPLETE` when the test hangs up.
+
+The first attempt after QEMU connects always fails. The relay's TEI audit brings the line up and
+then down again under it (`MPH_DEACTIVATE_IND`, `DL_RELEASE_IND`), so the test asks again, as a
+dialer would.
+
+The two slips in 10 s are a 160-octet packet dropped or repeated somewhere between the card and the
+echo peer. They have not been traced to the exchange's jitter buffer or to the card yet.
+
+### Not done yet
+
+- Windows: a CAPI 2.0 driver of the time for an HFC-S PCI card (an OEM's, on Windows 98 or NT 4
+  first), then the dialers.
+- PPP over a B channel into the retro net, first from Linux (pppd on mISDN's `ISDN_P_B_HDLC`), then
+  from Windows.
+- Calls between two guests on one exchange (needs routing between lines).
+- A qemu-server option (`isdn0: line=<line>` for both cards).
+
 ## Tests
 
 The tools here have unit tests that need nothing but Python 3 (the relay's run on Linux only):
@@ -443,4 +535,4 @@ against the echo peer (attach, a speech call echoed with the peer's SSRC, a wron
 keepalive; HDLC and async PPP framing; a PPP call through a stand-in pppd and through a stand-in
 modem, and a modem that answers `NO CARRIER`; MP headers in both sequence number formats, and two
 calls with `--ppp-multilink` carrying fragments of one bundle) and `test_alaw_tone.py` checks the codec and the measurement. The DBRI side is in the
-qtest `sun4m-dbri-isdn-test` (pve-qemu).
+qtest `sun4m-dbri-isdn-test` (pve-qemu), the HFC-S PCI A's in `hfc-s-pci-test`.
