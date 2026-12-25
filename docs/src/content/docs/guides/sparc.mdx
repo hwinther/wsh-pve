@@ -1031,6 +1031,20 @@ modes too, which no real Creator3D could do: about 65 FPS at 1920x1200.
 qm set <vmid> --vga ffb,res=max,hires-3d=1 # -global sun-ffb.hires-3d=on
 ```
 
+Debian's installer on the card: Linux's `ffb` driver gives `/dev/fb0` no memory size, as it does on
+a real Creator3D, so the installer's graphical terminal (`bterm`) can't map it and the screen stays
+black after the kernel's messages. Boot it with `debian-installer/framebuffer=false` and the installer
+runs on the card's text console. On Debian 12's CD press `c` in GRUB's menu and type:
+
+```
+set options=debian-installer/framebuffer=false
+boot_one
+boot
+```
+
+Under OpenBIOS GRUB's menu needs its patch 0056 (the `openbios-sparc64` of this repository's
+`pve-qemu-kvm`); before it the menu scrolled off and left a white screen.
+
 The guest sees the mode as the card's PROM left it, and a guest that sets another one itself
 resizes the screen. The modes, what each gives and what was tested: `submodules/SPARC.md`, "The
 Creator3D's video modes".

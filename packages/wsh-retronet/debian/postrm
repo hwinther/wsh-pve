@@ -6,9 +6,10 @@ set -e
 
 if [ "$1" = "purge" ]; then
 	rm -f /etc/systemd/system/multi-user.target.wants/wsh-retronet-modem@*.service \
+		/etc/systemd/system/multi-user.target.wants/wsh-retronet-answer@*.service \
 		/etc/systemd/system/multi-user.target.wants/wsh-retronet-ctline@*.service \
 		/etc/systemd/system/docker.service.wants/wsh-retronet-docker-bridge@*.service
-	rm -f /etc/wsh-retro/modem-*.env /etc/wsh-retro/ctline-*.env /etc/tmpfiles.d/wsh-retronet.conf
+	rm -f /etc/wsh-retro/modem-*.env /etc/wsh-retro/answer-*.env /etc/wsh-retro/ctline-*.env /etc/tmpfiles.d/wsh-retronet.conf
 	if [ -d /etc/wsh-retro ]; then
 		rmdir --ignore-fail-on-non-empty /etc/wsh-retro
 	fi

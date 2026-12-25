@@ -1,0 +1,175 @@
+atduck: answering lines (a hunt group of modems that a number rings).
+
+A dial-in machine (the retro net's ISP) has one modem per serial port, and a call to its number
+must ring the first of them that is free. "--line NUMBER=ADDRESS" starts a listener whose
+connections are the modems of line NUMBER; the dial plan entry "<NUMBER> type=Line line=NUMBER"
+(ATduck::Carrier::Line) rings the first idle one through atduck's own modem-to-modem carrier, and
+gives BUSY when all are in calls or none is connected. "-l" stays "--listen" (it would now be an
+ambiguous abbreviation). When a modem's serial side closes during a modem-to-modem call it now
+hangs up first, so the other end hears NO CARRIER: the two carriers refer to each other's modem,
+and the call did not end while that reference was kept; its handle also leaves the event loop at
+once (a pending RING timer kept the modem alive, and atduck died on the handle no modem owned).
+A lost call now says NO CARRIER also in online command mode (after +++: an answering host that
+echoes the caller's "+++", as a login prompt does, escapes its own modem too, and its getty never
+heard of the hang-up) and while still waiting for the far modem to answer; ATH itself still says
+only OK. And modem IDs,
+which the modem-to-modem carrier finds the far modem by, are unique again: add_modem looked for
+the lowest free ID in a list it assumed sorted but appended to, so a modem made after one in the
+middle had gone got an ID already in use (and a call rang the wrong modem).
+
+diff --git i/atduck w/atduck
+index e106e41..af38e42 100755
+--- i/atduck
++++ w/atduck
+@@ -27,13 +27,15 @@ use warnings;
+ use strict;
+ 
+ my @listenargs = ();
+-GetOptions("listen=s" => sub { push @listenargs, $_[1] },
++my @lineargs = ();
++GetOptions("listen|l=s" => sub { push @listenargs, $_[1] },
++           "line=s" => sub { push @lineargs, $_[1] },
+            "debug|verbose|D" => sub { $ATduck::Main::debuglevel++ },
+            "quiet|q" => sub { $ATduck::Main::debuglevel-- },
+            "help|?" => \&usage,
+            "version" => \&version) or usage();
+ 
+-usage() if @listenargs + @ARGV == 0;
++usage() if @listenargs + @lineargs + @ARGV == 0;
+ 
+ # Start listeners
+ foreach my $str ( @listenargs ) {
+@@ -43,6 +45,18 @@ foreach my $str ( @listenargs ) {
+     ATduck::EventLoop->add_listener($t);
+ }
+ 
++# Start the listeners of answering lines: NUMBER=ADDRESS. Each connection to ADDRESS is a modem on
++# the line NUMBER, which a "type=Line line=NUMBER" entry of the dial plan rings (the first idle one).
++foreach my $str ( @lineargs ) {
++    my ($number, $addr) = $str =~ m/^(\d+)=(.+)$/
++        or die "--line wants NUMBER=ADDRESS, not $str\n";
++    my $parsed = ATduck::Main->parse_transport_address($addr);
++    die "Can't parse transport address $addr\n" unless $parsed;
++    my $t = $parsed->[0]->new_server($parsed->[1]);
++    $t->{line} = $number;
++    ATduck::EventLoop->add_listener($t);
++}
++
+ # Start client connections
+ foreach my $str ( @ARGV ) {
+     my $parsed = ATduck::Main->parse_transport_address($str);
+diff --git i/lib/ATduck/Carrier/Line.pm w/lib/ATduck/Carrier/Line.pm
+new file mode 100644
+index 0000000..a9f497a
+--- /dev/null
++++ w/lib/ATduck/Carrier/Line.pm
+@@ -0,0 +1,26 @@
++package ATduck::Carrier::Line;
++# This file is part of ATduck
++# A hunt group of answering modems: the modems connected to the listener of "atduck --line
++# NUMBER=ADDRESS" (one per serial port of a dial-in machine). Dialling the dial plan entry
++# "<NUMBER> type=Line line=NUMBER" rings the first of them that is not in a call; BUSY when all
++# are, or when none is connected. The call itself is an ordinary modem-to-modem call
++# (ATduck::Carrier::Modem): RING on the answering side, CONNECT on both once it answers.
++# ATduck::Carrier::Modem is loaded with the other carriers (ATduck::Main)
++use warnings;
++use strict;
++
++sub new {
++    my ($class, $modem, $arg) = @_;
++    my $line = $arg->{line};
++    return undef unless defined($line);
++    foreach my $m ( @{ ATduck::EventLoop->modems } ) {
++        next unless defined($m->{line}) and $m->{line} eq $line;
++        next if $modem and $m == $modem;
++        next if $m->is_busy;
++        my $c = ATduck::Carrier::Modem->new($modem, { %$arg, input => $m->id });
++        return $c if $c;
++    }
++    return undef;
++}
++
++1;
+diff --git i/lib/ATduck/EventLoop.pm w/lib/ATduck/EventLoop.pm
+index dcac011..5a5cac4 100644
+--- i/lib/ATduck/EventLoop.pm
++++ w/lib/ATduck/EventLoop.pm
+@@ -66,7 +66,12 @@ sub main {
+             if ( $modem ) { $modem->receive(); next }
+             # Maybe it's not a modem, but a listener?
+             $modem = ATduck::EventLoop->find_listener_by_listener($fh);
+-            if ( $modem ) { ATduck::Modem->new($modem->accept()); next }
++            if ( $modem ) {
++                my $m = ATduck::Modem->new($modem->accept());
++                # a modem on an answering line (atduck --line)
++                $m->{line} = $modem->{line} if $m and defined($modem->{line});
++                next;
++            }
+             # Or maybe something's wrong?
+             die
+         }
+@@ -112,13 +117,16 @@ Assign an ID to the modem and add it to the event loop.
+ 
+ sub add_modem {
+     my ($self, $modem) = @_;
++    # The lowest free ID; the list stays sorted by ID, which this search needs (with a push at
++    # the end, a modem made after one in the middle had gone got an ID already in use).
+     my $id = 1;
+-    foreach ( @modems ) {
+-        last if $_->{id} > $id;
++    my $i = 0;
++    for ( ; $i < @modems; $i++ ) {
++        last if $modems[$i]{id} > $id;
+         $id++;
+     }
+     $modem->id($id);
+-    push @modems, $modem;
++    splice(@modems, $i, 0, $modem);
+     $self->register_fh($modem->serial->reader);
+     return $id;
+ }
+diff --git i/lib/ATduck/Modem.pm w/lib/ATduck/Modem.pm
+index afe006f..f35f1e5 100644
+--- i/lib/ATduck/Modem.pm
++++ w/lib/ATduck/Modem.pm
+@@ -89,6 +89,12 @@ sub ready {
+     my ($self) = @_;
+     my $buf = $self->serial->read(512);
+     if ( !defined($buf) ) {
++        # The serial side went away: end a call first, so that a modem at the other end of a
++        # modem-to-modem call hears NO CARRIER (the two carriers refer to each other's modem).
++        $self->hangup() if $self->{carrier};
++        # A timer (the next RING) may keep this modem alive for a while: stop watching its
++        # serial side now, or the event loop finds a readable handle that no modem owns.
++        ATduck::EventLoop->unregister_fh($self->serial->reader);
+         ATduck::EventLoop->remove_modem($self);
+     }
+     elsif ( $self->command_mode ) { # Handle command
+@@ -270,10 +276,15 @@ sub poll_outgoing {
+ }
+ 
+ sub hangup {
+-    my ($self) = @_;
+-    $self->{carrier} = undef;
+-    $self->_reply(undef, 'NO CARRIER', undef) if $self->online_mode;
++    my ($self, $local) = @_;
++    # NO CARRIER when the call is lost: also in online command mode (after +++; the far end's
++    # "+++" echoed back escapes the answering modem too) and for a call still waiting to be
++    # answered (the far modem went away); not for this modem's own ATH
++    my $tell = !$local && ($self->is_online || $self->is_placing);
++    # command mode first: dropping the carrier may hang up the far modem, which calls back here
+     $self->{mode} = $MODE_COMMAND;
++    $self->{carrier} = undef;
++    $self->_reply(undef, 'NO CARRIER', undef) if $tell;
+ }
+ 
+ # Commands
+@@ -312,7 +323,7 @@ sub E {
+ sub H {
+     my ($self, $arg) = @_;
+     return ERROR if $arg;
+-    $self->hangup();
++    $self->hangup(1);
+     return OK;
+ }
+ 
