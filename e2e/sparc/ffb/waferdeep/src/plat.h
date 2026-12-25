@@ -1,7 +1,8 @@
 /*
  * Wafer Deep: the platform layer. One file per platform implements these
  * functions and main(), which calls game_main(). plat_x11.c: X11 + GLX (Linux,
- * Solaris 8-10 on the Creator3D); plat_osmesa.c: headless, for tests.
+ * Solaris 8-10 on the Creator3D); plat_osmesa.c: headless, for tests;
+ * plat_win32.c: Win32 + WGL + waveOut (64-bit Windows).
  * Copyright (c) 2026 Hans Christian Winther-Sorensen
  * SPDX-License-Identifier: GPL-3.0-only
  */
