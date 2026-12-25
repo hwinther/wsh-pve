@@ -2,6 +2,9 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Drives the X11 build under Xvfb with xdotool: walk, look down, dig, place,
 # grab the mouse and turn, save, quit. Checks the save file and the messages.
+# Then the ending: with seven sockets lit (-lit 7) and endless blocks (-c), set
+# the eighth shard, wait for the summary, close it with a key, play on, save
+# and load. Checks the WD_WIN and WD_ENDING lines and the won state in the save.
 set -e
 Xvfb :9 -screen 0 1024x768x24 >/dev/null 2>&1 &
 xvfb=$!
@@ -22,9 +25,38 @@ xdotool mousemove_relative -- 80 0; sleep 0.5           # turn right
 xdotool key k; sleep 0.5                               # save
 xdotool key q
 wait $game || true
-kill $xvfb 2>/dev/null || true
-wait $xvfb 2>/dev/null || true
 grep -E "WD_MSG|WD_DIG|WD_PLACE|WD_EXIT" xtest.log
 size=$(wc -c < xtest.wds)
 echo "save size: $size"
-grep -q "WD_MSG SAVED" xtest.log && grep -q "^WD_DIG " xtest.log && grep -q "^WD_PLACE " xtest.log && [ "$size" -gt 121 ] && echo "XTEST PASSED" || { echo "XTEST FAILED"; exit 1; }
+ok=1
+grep -q "WD_MSG SAVED" xtest.log && grep -q "^WD_DIG " xtest.log && grep -q "^WD_PLACE " xtest.log && [ "$size" -gt 147 ] || ok=0
+
+# the ending
+rm -f xend.wds
+./waferdeep -q -s -c -lit 7 -o xend.wds -r 30 > xend.log 2>&1 &
+game=$!
+sleep 3
+win=$(xdotool search --name "Wafer Deep" | head -1)
+xdotool windowfocus --sync "$win" || true
+xdotool keydown Down; sleep 0.35; xdotool keyup Down   # look down at the last socket
+xdotool key c; sleep 3.6                               # set the eighth shard; the summary comes up
+xdotool key space; sleep 0.3                           # any key closes it
+xdotool key c; sleep 0.3                               # play on: a brick on the lit socket
+xdotool key x; sleep 0.3                               # and dig it again
+xdotool key k; sleep 0.5                               # save
+xdotool key l; sleep 0.5                               # load: still won
+xdotool key q
+wait $game || true
+kill $xvfb 2>/dev/null || true
+wait $xvfb 2>/dev/null || true
+grep -E "WD_MSG|WD_WIN|WD_ENDING|WD_SUMMARY|WD_DIG|WD_PLACE|WD_LOAD|WD_EXIT" xend.log
+# the save: version 2, and the won byte after the inventory
+head=$(od -An -tu1 -j4 -N2 xend.wds | tr -s ' ')
+wonb=$(od -An -tu1 -j74 -N1 xend.wds | tr -d ' ')
+echo "ending save: version bytes$head, won $wonb"
+grep -q "^WD_MSG SPIRE 8/8" xend.log && grep -q "^WD_WIN .*shards=8" xend.log &&
+    grep -q "^WD_ENDING shown" xend.log && grep -q "^WD_SUMMARY SHARDS SET .*8/8" xend.log &&
+    grep -q "^WD_ENDING dismissed" xend.log && grep -q "^WD_PLACE " xend.log &&
+    grep -q "^WD_DIG " xend.log && grep -q "^WD_LOAD won=1" xend.log &&
+    [ "$head" = " 0 2" ] && [ "$wonb" = 1 ] || ok=0
+[ $ok = 1 ] && echo "XTEST PASSED" || { echo "XTEST FAILED"; exit 1; }

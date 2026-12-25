@@ -11,9 +11,17 @@
 
 #define VOICES 4
 
+/* The fanfare: a rising arpeggio that rings on as a chord. Each note is a
+ * triangle with a quarter of its octave on top, entering FANFARE_STEP ms
+ * after the one before and decaying to the end of the sound. */
+#define FANFARE_NOTES 4
+#define FANFARE_STEP 130
+static const int fanfare_hz[FANFARE_NOTES] = {392, 494, 587, 784};   /* G4 B4 D5 G5 */
+
 struct voice {
     int id, left, length;
     unsigned long phase, inc, inc_end;  /* 16.16 cycles per sample */
+    unsigned long ph[FANFARE_NOTES];    /* the fanfare's note phases */
     int lp;                             /* one-pole low-pass state */
     int cutoff;                         /* 0..256 */
 };
@@ -58,6 +66,9 @@ void sfx_play(int id, int variant)
         v->length = rate / 20;
         v->cutoff = 24 + (variant & 3) * 6;
         break;
+    case SFX_FANFARE:
+        v->length = (int)((long)rate * SFX_FANFARE_MS / 1000);
+        break;
     default:            /* the socket chime: a rising triangle */
         v->length = rate / 2;
         v->inc = hz(523);
@@ -73,6 +84,34 @@ static int noise(void)
     lfsr = (lfsr >> 1) ^ (-(long)(lfsr & 1) & 0xb400UL);
     lfsr &= 0xffffUL;
     return (int)lfsr - 32768;
+}
+
+static long tri(unsigned long phase)
+{
+    long ph = (long)(phase & 0xffffUL);
+
+    return (ph < 32768 ? ph : 65535 - ph) - 16384;
+}
+
+/* One sample of the fanfare, before the voice's own envelope (none). */
+static long fanfare(struct voice *v)
+{
+    long t = v->length - v->left, step = (long)rate * FANFARE_STEP / 1000, s = 0;
+    int k;
+
+    for (k = 0; k < FANFARE_NOTES; k++) {
+        long start = step * k, len = v->length - start, env;
+
+        if (t < start)
+            break;
+        /* a short attack, then a linear decay to the end */
+        env = (t - start) < 64 ? (t - start) * 4 : 256 - (t - start) * 256 / len;
+        if (k == FANFARE_NOTES - 1)
+            env = env * 5 / 4;  /* the top note sings out */
+        s += (tri(v->ph[k]) + tri(v->ph[k] << 1) / 4) * env / 768;
+        v->ph[k] += hz(fanfare_hz[k]);
+    }
+    return s;
 }
 
 /* the phase step, gliding from inc to inc_end over the sound */
@@ -106,13 +145,14 @@ void sfx_mix(short *pcm, int n)
                 s = (v->phase & 0x8000UL) ? 9000 : -9000;
                 v->phase += sweep(v);
                 break;
-            default: {
-                long ph = (long)(v->phase & 0xffffUL);
-
-                s = (ph < 32768 ? ph : 65535 - ph) - 16384;
+            case SFX_FANFARE:
+                s = fanfare(v);
+                env = 256;
+                break;
+            default:
+                s = tri(v->phase);
                 v->phase += sweep(v);
                 break;
-            }
             }
             out = pcm[i] + s * env / 256;
             pcm[i] = (short)(out > 32767 ? 32767 : out < -32768 ? -32768 : out);

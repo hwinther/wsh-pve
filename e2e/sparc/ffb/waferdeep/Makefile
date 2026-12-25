@@ -5,7 +5,7 @@ WARN = -Wall -Wextra -Wvla -Wdeclaration-after-statement -Wno-unused-parameter
 CFLAGS ?= -O2 -g
 CFLAGS += -std=gnu99 $(WARN)
 
-CORE = src/world.c src/mesh.c src/player.c src/save.c src/sfx.c src/png.c
+CORE = src/world.c src/mesh.c src/player.c src/play.c src/save.c src/sfx.c src/png.c
 GAME = $(CORE) src/render.c src/game.c
 HDRS = src/wd.h src/plat.h src/render.h
 

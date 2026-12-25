@@ -14,8 +14,8 @@ exe=${1:-waferdeep.exe}
 CC=${CC:-x86_64-w64-mingw32-gcc}
 OBJDUMP=${OBJDUMP:-x86_64-w64-mingw32-objdump}
 "$CC" -O2 -std=gnu99 -Wall -Wextra -Wvla -Wdeclaration-after-statement -Wno-unused-parameter \
-    -static -mwindows -s -o "$exe" "$s/world.c" "$s/mesh.c" "$s/player.c" "$s/save.c" "$s/sfx.c" \
-    "$s/png.c" "$s/render.c" "$s/game.c" "$s/plat_win32.c" \
+    -static -mwindows -s -o "$exe" "$s/world.c" "$s/mesh.c" "$s/player.c" "$s/play.c" "$s/save.c" \
+    "$s/sfx.c" "$s/png.c" "$s/render.c" "$s/game.c" "$s/plat_win32.c" \
     -lopengl32 -lgdi32 -lwinmm -luser32 -lkernel32 -lm
 dlls=$("$OBJDUMP" -p "$exe" | sed -n 's/^\tDLL Name: //p' | tr '[:lower:]' '[:upper:]' | sort | tr '\n' ' ')
 for dll in $dlls; do

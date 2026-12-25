@@ -54,5 +54,14 @@ void render_read(unsigned char *rgb);   /* w*h*3, top row first */
 int render_width(void);
 int render_height(void);
 void sky_at(unsigned long tod, struct sky *s);
+/* After the spire is lit: nights grow lighter and the night sky warmer.
+ * level 0..1 fades it in with the beam. */
+void sky_lit(struct sky *s, float level);
+/* The light beam from the lit spire: called after render_world, with its
+ * matrices. (x, y, z) is the foot of the beam, rise 0..1 how far it has
+ * climbed, t seconds for its slow shimmer. Seen through fog and from beyond
+ * the view distance. */
+void render_beam(const struct camera *cam, const struct sky *sky, float x, float y, float z,
+                 float rise, float t);
 
 #endif

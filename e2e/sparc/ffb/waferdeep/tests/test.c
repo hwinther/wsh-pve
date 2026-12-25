@@ -14,8 +14,9 @@
 
 /* Golden values from the x86-64 build; any host must reproduce them. */
 #define GOLDEN_WORLD_HASH 0x6b3fb1f0UL
-#define GOLDEN_SAVE_CRC 0x59402ce2UL
-#define GOLDEN_SAVE_SIZE 121UL
+#define GOLDEN_SAVE_CRC 0x45ccee3fUL
+#define GOLDEN_SAVE_SIZE 147UL
+#define GOLDEN_FANFARE_HASH 0x9e7da10dUL
 #define GOLDEN_CHUNK_QUADS 38601L
 
 static int failures, checks;
@@ -311,7 +312,7 @@ static void test_save(void)
     CHECK(memcmp(w.blocks, w2.blocks, (size_t)WORLD_VOL) == 0, "world unchanged after errors");
 
     /* through a file */
-    buf[5] = 1;
+    buf[5] = 2;
     {
         struct game_state c;
 
@@ -333,7 +334,7 @@ static void test_sfx(void)
     int i, peak = 0, k;
 
     sfx_init(8000);
-    for (k = 0; k < SFX_COUNT; k++) {
+    for (k = 0; k < SFX_FANFARE; k++) {
         peak = 0;
         sfx_play(k, 2);
         sfx_mix(pcm, 4000);
@@ -347,6 +348,201 @@ static void test_sfx(void)
         if (abs(pcm[i]) > peak)
             peak = abs(pcm[i]);
     CHECK(peak == 0, "silence after the effects end (%d)", peak);
+}
+
+/* The fanfare at the game's 16 kHz: golden samples, loud but never clipped,
+ * notes entering one after another, and quiet once it is over. */
+static void test_fanfare(void)
+{
+    enum { RATE = 16000, LEN = RATE * SFX_FANFARE_MS / 1000 };
+    static short pcm[LEN + RATE / 4], again[LEN];
+    unsigned long h = 2166136261UL;
+    int i, peak = 0, clipped = 0, tail = 0, early = 0, late = 0;
+
+    sfx_init(RATE);
+    sfx_play(SFX_FANFARE, 0);
+    for (i = 0; i < LEN + RATE / 4; i += 500)
+        sfx_mix(pcm + i, LEN + RATE / 4 - i < 500 ? LEN + RATE / 4 - i : 500);
+    for (i = 0; i < LEN; i++) {
+        int a = abs(pcm[i]);
+
+        if (a > peak)
+            peak = a;
+        if (a >= 32767)
+            clipped++;
+        h = ((h ^ (unsigned long)(pcm[i] & 0xffff)) * 16777619UL) & 0xffffffffUL;
+    }
+    for (i = LEN; i < LEN + RATE / 4; i++)
+        if (pcm[i] != 0)
+            tail++;
+    /* zero crossings: the first note alone against all four ringing */
+    for (i = 1; i < RATE / 10; i++)
+        if ((pcm[i - 1] < 0) != (pcm[i] < 0))
+            early++;
+    for (i = RATE / 2 + 1; i < RATE * 6 / 10; i++)
+        if ((pcm[i - 1] < 0) != (pcm[i] < 0))
+            late++;
+    printf("fanfare: %d samples, peak %d, crossings %d -> %d, hash %08lx\n", LEN, peak, early,
+           late, h);
+    CHECK(peak > 12000 && clipped == 0, "fanfare loud, not clipped (peak %d, %d clipped)", peak,
+          clipped);
+    CHECK(tail == 0, "fanfare over after %d ms (%d samples after)", SFX_FANFARE_MS, tail);
+    CHECK(pcm[0] == 0 && late > early, "fanfare rises (crossings %d -> %d)", early, late);
+    if (GOLDEN_FANFARE_HASH)
+        CHECK(h == GOLDEN_FANFARE_HASH, "golden fanfare %08lx", h);
+    /* the same again, from a fresh start */
+    sfx_init(RATE);
+    sfx_play(SFX_FANFARE, 0);
+    sfx_mix(again, LEN);
+    CHECK(memcmp(pcm, again, sizeof(again)) == 0, "fanfare repeats exactly");
+}
+
+/* the rules: dig and place counters, the sockets and the win, the summary */
+static void test_play(void)
+{
+    struct game_state g;
+    char lines[8][32];
+    int i, n, r, sx, sy, sz;
+    static const int ring[8][2] = {
+        {-2, -2}, {0, -2}, {2, -2}, {2, 0}, {2, 2}, {0, 2}, {-2, 2}, {-2, 0}
+    };
+
+    world_generate(&w, 1234);
+    memset(&g, 0, sizeof(g));
+    g.world = &w;
+    stats_reset(&g.stats);
+    sx = w.spawn_x;
+    sy = w.spawn_y;
+    sz = w.spawn_z;
+    CHECK(g.stats.deepest == WORLD_H && g.stats.dug == 0 && !g.stats.won, "stats start empty");
+
+    CHECK(play_dig(&g, 5, 0, 5) == 0 && g.stats.dug == 0, "basalt cannot be dug");
+    CHECK(play_dig(&g, sx, sy + 8, sz) == 0 && g.stats.dug == 0, "air is not dug");
+    r = play_dig(&g, sx, sy, sz);   /* the pillar */
+    CHECK(r == B_WAFER && g.stats.dug == 1 && g.inv[B_WAFER] == 1 &&
+          world_get(&w, sx, sy, sz) == B_AIR, "dig counts (%d, %lu)", r, g.stats.dug);
+    CHECK(play_place(&g, sx, sy, sz, B_WAFER, 0) == 1 && g.stats.placed == 1 &&
+          g.inv[B_WAFER] == 0, "place counts");
+    CHECK(play_place(&g, sx, sy + 6, sz, B_WAFER, 0) == 0 && g.stats.placed == 1,
+          "no block left to place");
+    CHECK(play_place(&g, sx, sy, sz, B_WAFER, 1) == 0, "the cell is full");
+
+    stats_tick(&g.stats, 1500, 65536UL * 2 + 6554, 20.7f);
+    stats_tick(&g.stats, 61000, 100, 3.2f);
+    stats_tick(&g.stats, 1, 0, 30.0f);
+    CHECK(g.stats.play_ms == 62501 && g.stats.ticks == 65536UL * 2 + 6654 && g.stats.deepest == 3,
+          "time and depth (%lu %lu %d)", g.stats.play_ms, g.stats.ticks, g.stats.deepest);
+
+    CHECK(play_socket(&g, sx, sy, sz, 0) == PLAY_NOT_SOCKET, "not a socket");
+    CHECK(play_socket(&g, sx + ring[0][0], sy, sz + ring[0][1], 0) == PLAY_NO_SHARD,
+          "a socket needs a shard");
+    g.inv[B_LUMEN] = 8;
+    for (i = 0; i < 7; i++)
+        CHECK(play_socket(&g, sx + ring[i][0], sy, sz + ring[i][1], 0) == PLAY_SET,
+              "shard %d set", i + 1);
+    CHECK(!g.stats.won && world_sockets_lit(&w) == 7, "seven: not yet");
+    CHECK(play_socket(&g, sx + ring[7][0], sy, sz + ring[7][1], 0) == PLAY_LIT && g.stats.won &&
+          g.inv[B_LUMEN] == 0, "the eighth lights the spire");
+    CHECK(g.stats.won_ms == 62501 && g.stats.won_ticks == 65536UL * 2 + 6654, "time of the win");
+    CHECK(play_socket(&g, sx + ring[7][0], sy, sz + ring[7][1], 0) == PLAY_NOT_SOCKET,
+          "a lit socket takes no more");
+
+    stats_tick(&g.stats, 3600000UL, 65536, 2.0f);   /* play on: the summary keeps the win */
+    n = play_summary(&g, lines, 8);
+    for (i = 0; i < n; i++)
+        printf("summary: [%s]\n", lines[i]);
+    CHECK(n == 6, "six summary lines (%d)", n);
+    CHECK(n == 6 && !strcmp(lines[0], "TIME PLAYED      0:01:02") &&
+          !strcmp(lines[1], "DAYS PASSED          2.1") &&
+          !strcmp(lines[2], "BLOCKS DUG             1") &&
+          !strcmp(lines[3], "BLOCKS PLACED          1") &&
+          !strcmp(lines[4], "DEEPEST              Y 2") &&
+          !strcmp(lines[5], "SHARDS SET           8/8"), "summary text");
+    CHECK(play_summary(&g, lines, 2) == 2, "summary limited to max");
+}
+
+/* the statistics survive a save; a version 1 file (before the ending) loads */
+static const unsigned char save_v1[] = {
+    0x57, 0x44, 0x53, 0x56, 0x00, 0x01, 0x00, 0x80, 0x00, 0x30, 0x00, 0x80,
+    0x00, 0x00, 0x04, 0xd2, 0x00, 0x00, 0x9c, 0x40, 0x00, 0x00, 0x40, 0x80,
+    0x00, 0x00, 0x16, 0x00, 0x00, 0x00, 0x43, 0x80, 0xff, 0xff, 0xcf, 0x2c,
+    0x00, 0x00, 0x13, 0x88, 0x00, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x3f, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x0f, 0xff, 0x48, 0xae, 0x0c, 0x00, 0x01,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xc3, 0x0c, 0x0e, 0x00, 0x01, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xf4, 0x4e, 0xf4, 0x7e, 0x44, 0x79
+};
+
+static void test_save_stats(void)
+{
+    struct game_state a, b;
+    struct world w2;
+    unsigned char *buf, old[sizeof(save_v1)];
+    size_t n;
+    int r;
+
+    world_generate(&w, 1234);
+    memset(&a, 0, sizeof(a));
+    a.world = &w;
+    player_spawn(&a.player, &w);
+    stats_reset(&a.stats);
+    a.stats.play_ms = 4000000123UL;
+    a.stats.ticks = 0x89abcdefUL;
+    a.stats.dug = 1234567;
+    a.stats.placed = 89;
+    a.stats.deepest = 2;
+    a.stats.won = 1;
+    a.stats.won_ms = 3999999999UL;
+    a.stats.won_ticks = 0x89abcdeeUL;
+    world_set(&w, 40, 40, 40, B_BRICK);
+    n = save_encode(&a, &buf);
+    CHECK(n > 0 && get16(buf + 4) == 2, "version 2 written");
+
+    world_alloc(&w2);
+    memset(&b, 0, sizeof(b));
+    b.world = &w2;
+    r = save_decode(&b, buf, n);
+    CHECK(r == 0, "decode v2 (%d)", r);
+    CHECK(b.stats.won == 1 && b.stats.play_ms == 4000000123UL && b.stats.ticks == 0x89abcdefUL &&
+          b.stats.dug == 1234567 && b.stats.placed == 89 && b.stats.deepest == 2 &&
+          b.stats.won_ms == 3999999999UL && b.stats.won_ticks == 0x89abcdeeUL,
+          "statistics round trip");
+    CHECK(memcmp(w.blocks, w2.blocks, (size_t)WORLD_VOL) == 0, "blocks round trip (v2)");
+    /* not won, nothing deep yet */
+    stats_reset(&a.stats);
+    free(buf);
+    n = save_encode(&a, &buf);
+    CHECK(save_decode(&b, buf, n) == 0 && !b.stats.won && b.stats.deepest == WORLD_H &&
+          b.stats.dug == 0, "empty statistics round trip");
+    /* a depth past the world is bad data */
+    buf[74 + 1] = WORLD_H + 1;
+    put32(buf + n - 4, wd_crc32(0, buf, n - 4));
+    CHECK(save_decode(&b, buf, n) == -3, "bad depth rejected");
+    free(buf);
+
+    /* a file from version 1, written by the game before the ending */
+    memset(&b, 0, sizeof(b));
+    b.world = &w2;
+    b.stats.won = 1;
+    b.stats.dug = 77;
+    r = save_decode(&b, save_v1, sizeof(save_v1));
+    CHECK(r == 0, "version 1 file loads (%d)", r);
+    CHECK(!b.stats.won && b.stats.dug == 0 && b.stats.placed == 0 && b.stats.play_ms == 0 &&
+          b.stats.ticks == 0 && b.stats.deepest == WORLD_H, "version 1: not won, statistics zero");
+    CHECK(b.tod == 40000 && b.inv[B_BRICK] == 63 && b.inv[B_LUMEN] == 2 && b.selected == 4 &&
+          fabs(b.player.yaw + 1.25f) < 0.0002f, "version 1: player state");
+    CHECK(w2.seed == 1234 && world_get(&w2, 3, 30, 3) == B_BRICK && world_sockets_lit(&w2) == 1,
+          "version 1: world edits");
+    memcpy(old, save_v1, sizeof(old));
+    old[sizeof(old) / 2] ^= 1;
+    CHECK(save_decode(&b, old, sizeof(old)) == -2, "version 1: corrupt file rejected");
+    memcpy(old, save_v1, sizeof(old));
+    old[5] = 3;
+    CHECK(save_decode(&b, old, sizeof(old)) == -1, "version 3 rejected");
+    world_free(&w2);
 }
 
 /* not a check: how long meshing and generation take on this host */
@@ -384,7 +580,10 @@ int main(void)
     test_ray();
     test_player();
     test_save();
+    test_save_stats();
+    test_play();
     test_sfx();
+    test_fanfare();
     timing();
     world_free(&w);
     printf("%s: %d checks, %d failed\n", failures ? "FAILED" : "PASSED", checks, failures);

@@ -15,6 +15,10 @@
 
 #define REACH 6.0f
 #define AUDIO_RATE 16000   /* the CS4231 and /dev/audio take it as it is */
+#define BEAM_RISE_S 4.0     /* the beam climbs into the sky this long */
+#define SUMMARY_DELAY_S 2.5 /* the summary comes up once the beam is well on its way */
+#define SUMMARY_S 12.0      /* and goes after this long, or at a key */
+#define SUMMARY_GUARD_S 0.8 /* keys held from setting the shard don't close it */
 
 static const int hotbar[] = {
     B_BRICK, B_WAFER, B_SLATE, B_OCHRE, B_LOAM, B_TURF,
@@ -33,15 +37,19 @@ static unsigned long opt_seed = 1993;
 static long opt_tod = -1;
 static int opt_day = 480;  /* seconds per day */
 static const char *opt_save = "wafer.wds", *opt_load, *opt_shot, *opt_wav;
-static int opt_bench, opt_lit, opt_hold;
+static int opt_bench, opt_lit, opt_hold, opt_ending;
 
 /* runtime */
 static int keys[K_MAX];
 static int buttons[6];
-static int grabbed, view_dist, won;
+static int grabbed, view_dist;
 static char message[64];
 static double message_until, now_s;
 static float dig_cool;
+/* the ending: when the spire was lit in this session (-1: not, or before
+ * it, from a save), and the summary's time on screen */
+static double lit_at = -1.0, summary_from = -1.0, summary_until = -1.0;
+static int summary_logged;
 
 static void say(const char *s)
 {
@@ -64,6 +72,7 @@ static void new_game(void)
     memset(game.inv, 0, sizeof(game.inv));
     game.inv[B_BRICK] = 64;
     game.inv[B_WAFER] = 32;
+    stats_reset(&game.stats);
     if (opt_creative)
         for (i = 0; i < B_COUNT; i++)
             game.inv[i] = 999;
@@ -95,14 +104,8 @@ static void dig(void)
 {
     int t;
 
-    if (!target.hit)
+    if (!target.hit || (t = play_dig(&game, target.x, target.y, target.z)) == 0)
         return;
-    t = world_get(&world, target.x, target.y, target.z);
-    if (block_table[t].flags & BF_FIXED)
-        return;
-    world_set(&world, target.x, target.y, target.z, B_AIR);
-    if (game.inv[t] < 999)
-        game.inv[t]++;
     sfx_play(SFX_DIG, t);
     if (opt_stats) {
         printf("WD_DIG %s %d %d %d\n", block_table[t].name, target.x, target.y, target.z);
@@ -114,40 +117,103 @@ static void dig(void)
 
 static void place(void)
 {
-    int t = hotbar[game.selected], x, y, z;
+    int t = hotbar[game.selected], x, y, z, r;
     char line[48];
 
     if (!target.hit)
         return;
-    if (world_get(&world, target.x, target.y, target.z) == B_SOCKET) {
-        if (game.inv[B_LUMEN] == 0) {
-            say("THE SOCKET NEEDS A LUMEN SHARD");
+    r = play_socket(&game, target.x, target.y, target.z, opt_creative);
+    if (r == PLAY_NO_SHARD) {
+        say("THE SOCKET NEEDS A LUMEN SHARD");
+        return;
+    }
+    if (r != PLAY_NOT_SOCKET) {
+        sprintf(line, "SPIRE %d/%d", world_sockets_lit(&world), SPIRE_SOCKETS);
+        say(line);
+        if (r == PLAY_SET) {
+            sfx_play(SFX_SOCKET, 0);
             return;
         }
-        world_set(&world, target.x, target.y, target.z, B_SOCKET_LIT);
-        if (!opt_creative)
-            game.inv[B_LUMEN]--;
-        sfx_play(SFX_SOCKET, 0);
-        sprintf(line, "SPIRE %d/8", world_sockets_lit(&world));
-        say(line);
-        if (world_sockets_lit(&world) == 8 && !won) {
-            won = 1;
-            say("THE SPIRE IS LIT!");
-        }
+        /* the eighth shard: the ending */
+        sfx_play(SFX_FANFARE, 0);
+        say("THE SPIRE IS LIT!");
+        lit_at = now_s;
+        summary_from = now_s + SUMMARY_DELAY_S;
+        summary_until = summary_from + SUMMARY_S;
+        summary_logged = 0;
+        printf("WD_WIN time_ms=%lu ticks=%lu dug=%lu placed=%lu deepest=%d shards=%d\n",
+               game.stats.won_ms, game.stats.won_ticks, game.stats.dug, game.stats.placed,
+               game.stats.deepest, world_sockets_lit(&world));
+        fflush(stdout);
         return;
     }
     x = target.x + target.nx;
     y = target.y + target.ny;
     z = target.z + target.nz;
-    if (game.inv[t] == 0 || y < 0 || y >= WORLD_H || world_get(&world, x, y, z) != B_AIR ||
-        player_overlaps(&game.player, x, y, z))
+    if (player_overlaps(&game.player, x, y, z) || !play_place(&game, x, y, z, t, opt_creative))
         return;
-    world_set(&world, x, y, z, t);
-    if (!opt_creative)
-        game.inv[t]--;
     sfx_play(SFX_PLACE, t);
     if (opt_stats) {
         printf("WD_PLACE %s %d %d %d\n", block_table[t].name, x, y, z);
+        fflush(stdout);
+    }
+}
+
+/* ---- the ending ---------------------------------------------------------- */
+
+/* How far the beam has climbed: 0 none, 1 all the way. */
+static float beam_level(void)
+{
+    double f;
+
+    if (!game.stats.won)
+        return 0.0f;
+    if (lit_at < 0.0)
+        return 1.0f;
+    f = (now_s - lit_at) / BEAM_RISE_S;
+    if (f >= 1.0)
+        return 1.0f;
+    if (f <= 0.0)
+        return 0.0f;
+    return (float)(f * f * (3.0 - 2.0 * f));   /* eases in and out */
+}
+
+static int summary_visible(void)
+{
+    return summary_from >= 0.0 && now_s >= summary_from && now_s < summary_until;
+}
+
+static void summary_close(const char *why)
+{
+    if (summary_from < 0.0)
+        return;
+    summary_from = summary_until = -1.0;
+    printf("WD_ENDING %s\n", why);
+    fflush(stdout);
+}
+
+static void draw_summary(void)
+{
+    static const unsigned char ink[3] = {0x14, 0x15, 0x22}, gold[3] = {0xff, 0xcc, 0x48};
+    static const unsigned char white[3] = {0xf4, 0xf0, 0xe6}, dim[3] = {0x9a, 0x94, 0x86};
+    static const char *title = "THE SPIRE IS LIT", *foot = "PRESS ANY KEY TO PLAY ON";
+    char lines[8][32];
+    int n = play_summary(&game, lines, 8), w = render_width(), h = render_height();
+    int pw = 24 * 12 + 40, ph = 16 + 21 + 16 + n * 20 + 10 + 7 + 14, x0, y0, i;
+
+    x0 = (w - pw) / 2;
+    y0 = (h - ph) / 2;
+    render_rect(x0, y0, pw, ph, ink);
+    render_frame_rect(x0 + 3, y0 + 3, pw - 6, ph - 6, gold);
+    render_text(x0 + (pw - (int)strlen(title) * 18) / 2, y0 + 16, 3, title, gold);
+    for (i = 0; i < n; i++)
+        render_text(x0 + 20, y0 + 53 + i * 20, 2, lines[i], white);
+    render_text(x0 + (pw - (int)strlen(foot) * 6) / 2, y0 + ph - 21, 1, foot, dim);
+    if (!summary_logged) {
+        summary_logged = 1;
+        printf("WD_ENDING shown\n");
+        for (i = 0; i < n; i++)
+            printf("WD_SUMMARY %s\n", lines[i]);
         fflush(stdout);
     }
 }
@@ -181,7 +247,7 @@ static void draw_hud(const char *stats)
             render_text(x + 2, y - 10, 1, line, game.inv[t] ? white : ink);
         }
     }
-    sprintf(line, "SPIRE %d/8", world_sockets_lit(&world));
+    sprintf(line, "SPIRE %d/%d", world_sockets_lit(&world), SPIRE_SOCKETS);
     render_text(w - 6 * 2 * 10 - 6, 6, 2, line, gold);
     if (message[0] && now_s < message_until)
         render_text(w / 2 - (int)strlen(message) * 6, h / 2 + 30, 2, message, white);
@@ -189,6 +255,8 @@ static void draw_hud(const char *stats)
         render_rect(4, 4, (int)strlen(stats) * 6 + 6, 13, ink);
         render_text(7, 7, 1, stats, white);
     }
+    if (summary_visible())
+        draw_summary();
     render_hud_end();
 }
 
@@ -196,10 +264,15 @@ static void draw(const char *stats, int hud)
 {
     struct camera cam;
     struct sky sky;
+    float beam = beam_level();
 
     camera_of(&game.player, &cam);
     sky_at(game.tod, &sky);
+    sky_lit(&sky, beam);
     render_world(&world, &cam, &sky, view_dist, hud ? &target : NULL);
+    if (beam > 0.0f)
+        render_beam(&cam, &sky, world.spawn_x + 0.5f, world.spawn_y + 4.0f, world.spawn_z + 0.5f,
+                    beam, (float)now_s);
     if (hud)
         draw_hud(stats);
 }
@@ -240,6 +313,21 @@ static void audio_pump(void)
 
 /* ---- input --------------------------------------------------------------- */
 
+/* A loaded game: a spire lit in a save from before the ending (version 1)
+ * still shines, without a summary. */
+static void after_load(void)
+{
+    if (world_sockets_lit(&world) == SPIRE_SOCKETS)
+        game.stats.won = 1;
+    lit_at = -1.0;
+    summary_close("closed");
+    if (opt_stats) {
+        printf("WD_LOAD won=%d play_ms=%lu dug=%lu placed=%lu deepest=%d\n", game.stats.won,
+               game.stats.play_ms, game.stats.dug, game.stats.placed, game.stats.deepest);
+        fflush(stdout);
+    }
+}
+
 static int handle_events(void)
 {
     struct plat_event ev;
@@ -258,6 +346,10 @@ static int handle_events(void)
             }
             break;
         case EV_BUTTONDOWN:
+            if (summary_visible() && now_s >= summary_from + SUMMARY_GUARD_S) {
+                summary_close("dismissed");
+                break;
+            }
             if (!grabbed) {
                 grabbed = 1;
                 plat_grab(1);
@@ -286,6 +378,10 @@ static int handle_events(void)
                 keys[ev.key] = 0;
             break;
         case EV_KEYDOWN:
+            if (summary_visible() && now_s >= summary_from + SUMMARY_GUARD_S) {
+                summary_close("dismissed");
+                break;  /* the key only closes it */
+            }
             if (ev.key >= 0 && ev.key < K_MAX)
                 keys[ev.key] = 1;
             switch (ev.key) {
@@ -321,7 +417,7 @@ static int handle_events(void)
             case 'l':
             case K_F9:
                 if (load_file(&game, opt_save) == 0) {
-                    won = world_sockets_lit(&world) == 8;
+                    after_load();
                     say("LOADED");
                 } else {
                     say("LOAD FAILED");
@@ -329,6 +425,7 @@ static int handle_events(void)
                 break;
             case 'n':
                 game.tod = (game.tod + 8192) & 0xffff;
+                stats_tick(&game.stats, 0, 8192, game.player.y);
                 break;
             case K_PGUP:
                 if (opt_vd < 6)
@@ -359,7 +456,7 @@ static int handle_events(void)
     return 1;
 }
 
-static void update(float dt)
+static void update(float dt, float real_dt)
 {
     struct player *p = &game.player;
     float fwd = (float)(keys['w'] - keys['s']), side = (float)(keys['d'] - keys['a']);
@@ -390,7 +487,20 @@ static void update(float dt)
             dig_cool = 0.3f;
         }
     }
-    game.tod = (game.tod + (unsigned long)(dt * 65536.0f / (float)opt_day)) & 0xffff;
+    {
+        unsigned long ticks = (unsigned long)(dt * 65536.0f / (float)opt_day);
+        static double ms_left;
+        unsigned long ms;
+
+        game.tod = (game.tod + ticks) & 0xffff;
+        /* real time in whole milliseconds; the fraction is carried */
+        ms_left += real_dt * 1000.0;
+        ms = (unsigned long)ms_left;
+        ms_left -= (double)ms;
+        stats_tick(&game.stats, ms, ticks, p->y);
+    }
+    if (summary_from >= 0.0 && now_s >= summary_until)
+        summary_close("timeout");
 }
 
 /* ---- interactive loop ---------------------------------------------------- */
@@ -404,17 +514,19 @@ static int run_interactive(void)
     stats[0] = 0;
     for (;;) {
         double t;
-        float dt;
+        float dt, real_dt;
 
         t0 = now_s = plat_seconds();
         if (!handle_events())
             break;
         dt = (float)(t0 - last);
         frame_dt = dt;
+        /* played time counts slow frames in full, but not a stopped process */
+        real_dt = dt > 1.0f ? 1.0f : dt;
         if (dt > 0.1f)
             dt = 0.1f;
         last = t0;
-        update(dt);
+        update(dt, real_dt);
         render_build(&world, game.player.x, game.player.z, view_dist, opt_mesh);
         if (opt_stats)
             sprintf(stats, "FPS %d  TRIS %ld  CH %d  VD %d  LOAD %d%%  MESH %.1fMS",
@@ -556,6 +668,11 @@ static int run_shot(void)
     preset(opt_cam < 0 ? 0 : opt_cam);
     if (opt_tod >= 0)
         game.tod = (unsigned long)opt_tod;
+    now_s = 0.0;
+    if (opt_ending) {
+        summary_from = 0.0;
+        summary_until = 1e9;
+    }
     n = render_build(&world, game.player.x, game.player.z, view_dist, -1);
     printf("WD_BUILD chunks=%d total_ms=%.1f avg_ms=%.2f max_ms=%.2f\n", n,
            (plat_seconds() - t0) * 1000.0, render_stats.build_ms_total / (n ? n : 1),
@@ -676,7 +793,7 @@ static int run_bench(void)
 /* Writes each effect into a WAV file (mono 16-bit little-endian), for listening tests. */
 static int write_wav(const char *path)
 {
-    int rate = AUDIO_RATE, n = rate * 3, i;
+    int rate = AUDIO_RATE, n = rate * 5, i;
     short *pcm = (short *)malloc((size_t)n * sizeof(short));
     unsigned char hdr[44];
     FILE *f;
@@ -684,10 +801,13 @@ static int write_wav(const char *path)
     if (pcm == NULL)
         return 2;
     sfx_init(rate);
-    for (i = 0; i < 4; i++) {
+    /* the four short effects 0.75 s apart, then the fanfare */
+    for (i = 0; i < SFX_FANFARE; i++) {
         sfx_play(i, 3);
         sfx_mix(pcm + i * rate * 3 / 4, rate * 3 / 4);
     }
+    sfx_play(SFX_FANFARE, 0);
+    sfx_mix(pcm + rate * 3, rate * 2);
     f = fopen(path, "wb");
     if (f == NULL) {
         free(pcm);
@@ -731,7 +851,10 @@ static void usage(void)
             "  -q          no sound                     -day N  seconds per day (480)\n"
             "  -frames N   quit after N frames\n");
     fprintf(stderr,
-            "headless:  -shot FILE.png [-cam 0-3] [-tod 0..65535] [-lit N]   -bench N   -wav FILE\n"
+            "headless:  -shot FILE.png [-cam 0-3] [-tod 0..65535] [-lit N] [-ending]\n"
+            "           -bench N   -wav FILE\n"
+            "           -lit N: N spire sockets lit (8: the spire is lit); the socket in front\n"
+            "           of the start is lit last.  -ending: the shot shows the summary.\n"
             "           -hold N: with a window, also show the shot for N seconds\n");
 }
 
@@ -759,6 +882,8 @@ int game_main(int argc, char **argv)
             render_fog = 0;
         else if (!strcmp(a, "-naive"))
             render_greedy = 0;
+        else if (!strcmp(a, "-ending"))
+            opt_ending = 1;
         else if (!strcmp(a, "-q"))
             opt_sound = 0;
         else if (v && !strcmp(a, "-w") && sscanf(v, "%dx%d", &opt_w, &opt_h) == 2)
@@ -805,19 +930,31 @@ int game_main(int argc, char **argv)
         return 2;
     }
     new_game();
-    if (opt_load && (r = load_file(&game, opt_load)) != 0)
-        fprintf(stderr, "cannot load %s (%d), new world\n", opt_load, r);
+    if (opt_load) {
+        if ((r = load_file(&game, opt_load)) != 0)
+            fprintf(stderr, "cannot load %s (%d), new world\n", opt_load, r);
+        else
+            after_load();
+    }
     view_dist = opt_vd;
-    /* -lit N: light N spire sockets (for screenshots) */
+    /* -lit N: light N spire sockets (for screenshots and tests). The socket
+     * right in front of the start comes last, so -lit 7 leaves the player
+     * facing the last one. */
     {
-        int x, z;
+        int x, z, pass;
 
-        for (z = world.spawn_z - 2; z <= world.spawn_z + 2 && opt_lit > 0; z++)
-            for (x = world.spawn_x - 2; x <= world.spawn_x + 2 && opt_lit > 0; x++)
-                if (world_get(&world, x, world.spawn_y, z) == B_SOCKET) {
-                    world_set(&world, x, world.spawn_y, z, B_SOCKET_LIT);
-                    opt_lit--;
+        for (pass = 0; pass < 2; pass++)
+            for (z = world.spawn_z - 2; z <= world.spawn_z + 2 && opt_lit > 0; z++)
+                for (x = world.spawn_x - 2; x <= world.spawn_x + 2 && opt_lit > 0; x++) {
+                    int front = x == world.spawn_x && z == world.spawn_z + 2;
+
+                    if (front == pass && world_get(&world, x, world.spawn_y, z) == B_SOCKET) {
+                        world_set(&world, x, world.spawn_y, z, B_SOCKET_LIT);
+                        opt_lit--;
+                    }
                 }
+        if (world_sockets_lit(&world) == SPIRE_SOCKETS)
+            game.stats.won = 1;
     }
 
     cfg.title = "Wafer Deep";
