@@ -24,6 +24,10 @@ cp /usr/sbin/pppd $T/usr/sbin/pppd
 for l in $(ldd /usr/sbin/pppd | grep -o '/[^ ]*'); do
   mkdir -p $T$(dirname $l); cp -L $l $T$l
 done
+# pppd 2.5 loads OpenSSL's legacy provider (MD4, for MS-CHAP) at start and exits without it
+for p in /usr/lib/*/ossl-modules/legacy.so; do
+  [ -f $p ] && { mkdir -p $T$(dirname $p); cp $p $T$p; }
+done
 : > $T/etc/ppp/options
 cp $D/ip-up $T/etc/ppp/ip-up; chmod +x $T/etc/ppp/ip-up
 (cd $T && find . | cpio -o -H newc 2>/dev/null | gzip -9) > $OUT

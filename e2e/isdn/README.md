@@ -122,19 +122,25 @@ call (the log shows `Failed to get frame from jitter buffer`).
 
 ## The VM
 
-The DBRI's TE jack takes a chardev. For a PVE VM of machine type SS-10, add it with `args` (there is
-no qemu-server option yet):
+The DBRI's TE jack takes a chardev. For a PVE VM of machine type SS-10, SS-20 or LX, the
+qemu-server option `isdn0` plugs it into a line:
 
 ```text
-args: -chardev socket,id=isdn0,path=/var/lib/wsh-isdn/<line>-te.sock,server=off,reconnect-ms=2000 -global sun-DBRI.isdn=isdn0
+isdn0: line=<line>
 ```
 
-The VM and the exchange can start in either order. Until the relay is there, QEMU keeps trying to
-connect. When the exchange restarts, the VM's line drops and comes back by itself.
+qemu-server then adds the chardev and the `-global`:
 
-A later qemu-server option could do this for each VM, for example `isdn0: line=<line>`: qemu-server
-would add the chardev and the `-global` and check that the socket's directory exists. The exchange
-would still be its own service, like retronet.
+```text
+-chardev socket,id=isdn0,path=/var/lib/wsh-isdn/<line>-te.sock,server=off,reconnect-ms=2000 -global sun-DBRI.isdn=isdn0
+```
+
+On another sparc32 machine (the SS-5 has no DBRI) the VM doesn't start and the API refuses the
+option. Before the option, the same went into `args`, which still works.
+
+The VM and the exchange can start in either order. Until the relay is there, QEMU keeps trying to
+connect. When the exchange restarts, the VM's line drops and comes back by itself. The exchange is
+its own service, like retronet.
 
 ## Checking a guest
 
@@ -524,7 +530,8 @@ run as long as the line is up, as on the S/T bus, and both guests take and make 
 ## x86 guests: the HFC-S PCI A
 
 The DBRI is a SPARC chip. For x86 guests (Linux now, and later Windows with a CAPI driver and a
-dialer) QEMU has `hfc-s-pci`, a model of the Cologne Chip HFC-S PCI A (pve-qemu `wsh/0463`-`0465`).
+dialer) QEMU has `hfc-s-pci`, a model of the Cologne Chip HFC-S PCI A (pve-qemu `wsh/0463`-`0465`, and
+`wsh/0466`-`0467` for HDLC on a transparent B channel).
 Its TE jack takes the same PH-socket chardev as the DBRI's, so it plugs into the same exchange, relay
 and echo peer.
 
@@ -550,53 +557,123 @@ EEPROM (1397:2BD0 rev 01, class 0280, subsystem 1397:2BD0, a PM capability), the
 BAR 1 and behind the I/O port in BAR 0, and the FIFOs are where the chip keeps them: ring buffers in
 a 32 KiB window of guest memory (MWBA, configuration offset 80h), counters included. Modelled: the
 soft reset, the timer, the interrupts, the TE's I.430 states (F0-F8), and the D and B FIFOs in HDLC
-and transparent mode. Not modelled: NT mode, the GCI/IOM2 bus, the AUX port, S/Q multiframes,
-56 kbit/s, and a B channel in HDLC mode on a line the exchange runs transparent.
+and transparent mode. Not modelled: NT mode, the GCI/IOM2 bus, the AUX port, S/Q multiframes and
+56 kbit/s.
 
 On the PH-socket the card is a TE like the DBRI's: the exchange's NT state machine runs in QEMU
 (ACT_REQ, DACT_REQ in; ACT_IND, DACT_IND out), D frames go without their CRC, and a B channel the
 exchange activates carries its octets, 64 every 8 ms of virtual time.
 
+The exchange runs every B channel transparent, data calls included, so a driver that opens a B
+channel for HDLC (mISDN's `ISDN_P_B_HDLC`, which pppd uses) gets the chip's HDLC on the line bit by
+bit (`wsh/0466`): flags between frames, a zero stuffed after five ones, the CRC the chip adds, the
+least significant bit of each octet first. Frames from the line with a good CRC go into the receive
+FIFO with CRC and STAT, as the chip puts them there; bad ones are dropped (trace
+`hfc_s_pci_b_hdlc`). Two things the model does as Linux's `hfcpci` expects: a B transmit FIFO in
+HDLC mode is read from one past Z2 up to the next entry's Z1 (the driver starts Z2 one behind Z1 and
+writes only the next entry's Z1), and while the receive FIFO holds frames the driver has not read,
+each tick raises the receive interrupt again (the driver reads only one frame per interrupt when
+just one more is left, and a tick can end two frames).
+
 ### The VM
 
-There is no qemu-server option for it yet. Use `args`, as for the DBRI:
+The same option as for the DBRI: on an x86_64 VM (`pc` or `q35`), `isdn0: line=<line>` adds the
+chardev and the card at a fixed address behind the second PCI bridge (the guest sees it at 03:19.0
+on `pc`):
 
 ```text
-args: -chardev socket,id=isdn0,path=/var/lib/wsh-isdn/<line>-te.sock,server=off,reconnect-ms=2000 -device hfc-s-pci,isdn=isdn0
+-chardev socket,id=isdn0,path=/var/lib/wsh-isdn/<line>-te.sock,server=off,reconnect-ms=2000 -device hfc-s-pci,id=isdn0-card,isdn=isdn0,bus=pci.2,addr=0x19
 ```
 
-Without `bus=` and `addr=`, QEMU puts the card in the first free slot of the root bus after the
-devices qemu-server placed: on a default `pc` VM that is 00:04.0, after the VGA (02) and the balloon
-(03). Add `,bus=pci.0,addr=0x..` to pin it to a slot when the VM gets more devices later.
+`model=hfc-s-pci` or `model=dbri` names the card; each architecture's default is its only one, and
+the other is refused.
 
 ### Checking a guest
 
 `x86/` has a guest that needs no disk: a busybox initramfs with the kernel's `mISDN_core` and
-`hfcpci` modules and `isdn-te-test`, a small program on mISDN's sockets (mISDNuser is no longer
-packaged). `mkinitrd.sh` builds it from an Ubuntu 24.04 kernel's modules, and `run-guest.sh` boots
-it with the card on a line. `isdn-te-test` opens layer 2 (TEI from the network). With
-`-c <number>` it also makes a speech call, sends a pseudo-random A-law sequence on the B channel for
-`-s` seconds, and looks for it in what comes back.
+`hfcpci` modules, `isdn-te-test`, a small program on mISDN's sockets (mISDNuser is no longer
+packaged), and pppd. `mkinitrd.sh` builds it from an Ubuntu 24.04 kernel's modules and Debian 13's
+pppd, and `run-guest.sh` boots it with the card on a line. `isdn-te-test` opens layer 2 (TEI from
+the network), then, with its arguments on the kernel command line (`isdntest=`, commas for spaces):
 
-On the lab node, a VM that qemu-server starts with the `args` above and the test initramfs as
-`-kernel`/`-initrd`, against the lab exchange (`lab3.sh start`, Ubuntu 24.04's kernel 6.8.0), the
-same with KVM and with TCG (`kvm: 0`), 2026-12-25:
+- `-c <number>`: a speech call; `-s` seconds of a pseudo-random A-law sequence on the B channel,
+  looked for in what comes back (the echo peer, 2000).
+- `-c <number> -D`: a data call, the B channel in HDLC; numbered 100-byte frames every 20 ms for
+  `-s` seconds, which the echo peer sends back.
+- `-c <number> -D -P <pppd options>`: pppd on the call (`+` for spaces in its options); the
+  initramfs's `/etc/ppp/ip-up` pings the far end, fetches `pppurl=` (with `ppphost=` as the Host
+  header), waits `ppphold=` seconds and ends the call.
+- `-c <number> -D -f <file>`: the file in 80-byte frames, each answered with `ACK`, as SunISDN's
+  `isdns` sends (`isdnfile=<octets>` makes a random `/tmp/f`).
+- `-a [-w <s>]`: answer a call from the network: speech and data are echoed back, `-o <file>`
+  keeps a data call's frames and answers each with `ACK` (as `isdnr`), `-P` runs pppd on it.
+
+`isdntest2=` runs a second test at the same time, for calls on both B channels (`run-guest.sh`
+passes more kernel arguments in `EXTRA`).
+
+On the lab node, a VM that qemu-server starts with `isdn0: lab` and the test initramfs as
+`-kernel`/`-initrd` in `args`, against the lab exchange (`lab3.sh start --jitter-data-target 0.1
+--jitter-data-max 0.2`, Ubuntu 24.04's kernel 6.8.0), the same with KVM and with TCG (`kvm: 0`),
+2026-12-25. A speech call to the echo peer:
 
 ```text
-mISDN_hfcpci: found adapter CCD/Billion/Asuscom 2BD0 at 0000:00:04.0
+mISDN_hfcpci: found adapter CCD/Billion/Asuscom 2BD0 at 0000:03:19.0
 HFC_PCI: resetting HFC ChipId(30)
 ph_state_te: TE newstate 7
-L2: TEI 71
-L2: DL_ESTABLISH_CNF (0x5008) id 0x14700 after 126 ms
+L2: TEI 82
+L2: DL_ESTABLISH_CNF (0x5008) id 0x15200 after 126 ms
 OK: layer 2 established
 Q.931: CONNECT after 7 ms, B1
 B1: sent 80000 octets, received 96000; the echo starts at octet 497 (62.1 ms); 2500 of 2500 blocks of 32 octets came back in order, with 0 slips (0 packets refused by the driver, 500 confirmed)
 OK: the echo matched
 ```
 
-The exchange's log has `layer 1 becomes active`, `layer 2 becomes active (tei = 71)`, `SETUP
+The exchange's log has `layer 1 becomes active`, `layer 2 becomes active (tei = 82)`, `SETUP
 INDICATION`, and `DISCONNECT`/`RELEASE-COMPLETE` when the test hangs up. 60 s of echo: 15000 of
 15000 blocks with no slip under TCG, and one slip under KVM while the node was busy with other VMs.
+
+A data call to the echo peer (`-c 2000 -D -s 30`), KVM and TCG alike:
+
+```text
+B1: PH_ACTIVATE_IND (HDLC)
+DATA: sent 1250 frames, 1250 came back in order
+B1: HDLC frames 1250 out (125000 octets), 1250 in (125000 octets), 0 dropped
+OK: the data call
+```
+
+PPP into the retro net (`-c 2001 -D -P noauth+user+isdn+password+isdn+local+noipdefault`,
+`pppurl=http://10.0.99.1/ ppphost=hive.com`), KVM (TCG: 167 ms):
+
+```text
+PAP authentication succeeded
+local  IP address 10.0.99.200
+remote IP address 10.0.99.1
+5 packets transmitted, 5 packets received, 0% packet loss
+round-trip min/avg/max = 156.420/159.882/172.984 ms
+== GET http://10.0.99.1/ (Host: hive.com)
+    <title>Home - VintageHive</title>
+PPP: pppd exited, status 5
+```
+
+Calls from the exchange (`cc-call.py --to 1001`, the test answering with `-a`): a data call with
+20,000 random bytes came back identical (79 frames each way); a speech call was echoed.
+
+Calls between lines, with a SPARCstation 10 (Solaris 2.6, SunISDN 1.0.4) on line `a` (1001) and the
+x86 guest on line `b` (1002), both TCG, the exchange as in "Calls between lines":
+
+- PPP, both ways: the SS-10's `ispppd` path to 1002 (`ping -s isdn-b`) to the x86 guest's pppd
+  (`-a -P noauth+local+192.0.2.12:192.0.2.11`), and the other way `-c 1001 -D -P ...`: 6 of 6
+  and 5 of 5 pings, about 270 ms.
+- A file, both ways: `isdns` to the x86 guest's `-o` (4000 bytes, `cksum` equal) and the x86
+  guest's `-f` to `isdnr` (8000 bytes, `cksum` equal). Two longer runs from `isdns` (17,440 bytes)
+  stopped after 62 and 151 frames: `isdns` timed out waiting for an `ACK`. The relays' logs show
+  the missing frame leave one line and never reach the other (once a data frame, once an `ACK`),
+  so it went missing in the exchange between the two endpoints, not in a card.
+
+A call from the exchange while the test's own data call held B1 (`isdntest2=-c,2000,-D,-s,25
+isdntest=-a`) was offered on B1 as well (`18 01 89` in both the CALL PROCEEDING and the SETUP);
+the speech call's echo was garbage while the data call went on unharmed. With SunISDN the second
+call got B2 (see "Calls to the guest"); not looked into yet.
 
 When the guest comes up while the exchange is starting, the relay's TEI audit brings the line up and
 then down again under the first attempt (`MPH_DEACTIVATE_IND`, `DL_RELEASE_IND`), so the test asks
@@ -616,12 +693,10 @@ up for longer than that.
 ### Not done yet
 
 - Windows: a CAPI 2.0 driver of the time for an HFC-S PCI card (an OEM's, on Windows 98 or NT 4
-  first), then the dialers.
-- PPP over a B channel into the retro net, first from Linux (pppd on mISDN's `ISDN_P_B_HDLC`), then
-  from Windows.
-- Calls to the card (incoming), B2, and calls to and from guests on other lines (the exchange routes
-  between lines, see "Calls between lines"; not tried with this card yet).
-- A qemu-server option (`isdn0: line=<line>` for both cards).
+  first), then the dialers, and PPP from Windows.
+- B2 for a call from the exchange while B1 is busy (above), and two calls of the card's own at
+  once.
+- The frame lost between two lines' endpoints on long `isdns` transfers (above).
 
 ## Tests
 

@@ -832,6 +832,9 @@ static int ppp_start(const char *opts, pid_t *pid)
     tcsetattr(s, TCSANOW, &t);
     argv[argc++] = "/usr/sbin/pppd";
     argv[argc++] = slave;
+    argv[argc++] = "nodetach";          /* its exit ends the call */
+    argv[argc++] = "logfd";             /* no syslog here: its log to stderr */
+    argv[argc++] = "2";
     for (p = args; *p; p++) {
         if (*p == '+') {
             *p = ' ';
@@ -857,6 +860,32 @@ static int ppp_start(const char *opts, pid_t *pid)
     return m;
 }
 
+/* POSIX cksum (CRC-32, polynomial 04C11DB7h, the length after the data) */
+static uint32_t cksum_add(uint32_t crc, const uint8_t *d, size_t n)
+{
+    size_t i;
+    int k;
+
+    for (i = 0; i < n; i++) {
+        crc ^= (uint32_t)d[i] << 24;
+        for (k = 0; k < 8; k++) {
+            crc = (crc & 0x80000000u) ? (crc << 1) ^ 0x04c11db7u : crc << 1;
+        }
+    }
+    return crc;
+}
+
+static uint32_t cksum_end(uint32_t crc, unsigned long len)
+{
+    uint8_t c;
+
+    for (; len; len >>= 8) {
+        c = len & 0xff;
+        crc = cksum_add(crc, &c, 1);
+    }
+    return ~crc;
+}
+
 /* ---- data calls ---- */
 
 enum { DATA_ECHO_CHECK, DATA_ECHO, DATA_SEND, DATA_RECV, DATA_PPP };
@@ -878,6 +907,7 @@ static int data_call(int dev, int lapd, uint8_t cref, int bch, int mode,
     pid_t pid = 0;
     double t0 = now(), last = now();
     long fileoct = 0;
+    uint32_t crc = 0;
 
     if (fd < 0) {
         return 1;
@@ -920,11 +950,13 @@ static int data_call(int dev, int lapd, uint8_t cref, int bch, int mode,
             n = fread(frame, 1, 80, f);
             if (n > 0) {
                 bq_put(&q, frame, n);
+                crc = cksum_add(crc, frame, n);
                 fileoct += n;
                 waiting_ack = 1;
                 last = now();
             } else {
-                printf("DATA: sent %ld octets, %d ACKs\n", fileoct, acks);
+                printf("DATA: sent %ld octets, %d ACKs, cksum %u\n", fileoct,
+                       acks, cksum_end(crc, fileoct));
                 ret = 0;
                 break;
             }
@@ -943,10 +975,11 @@ static int data_call(int dev, int lapd, uint8_t cref, int bch, int mode,
             int st;
 
             if (waitpid(pid, &st, WNOHANG) == pid) {
-                printf("PPP: pppd exited, status %d\n",
-                       WIFEXITED(st) ? WEXITSTATUS(st) : -1);
+                st = WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+                printf("PPP: pppd exited, status %d\n", st);
                 pid = 0;
-                ret = 0;
+                /* 5: stopped by a signal (ip-up's kill once it is done) */
+                ret = (st == 0 || st == 5) && q.frames_in ? 0 : 1;
                 break;
             }
         }
@@ -996,6 +1029,7 @@ static int data_call(int dev, int lapd, uint8_t cref, int bch, int mode,
                 break;
             case DATA_RECV:
                 fwrite(frame, 1, n, f);
+                crc = cksum_add(crc, frame, n);
                 fileoct += n;
                 bq_put(&q, (const uint8_t *)"ACK", 3);
                 break;
@@ -1017,7 +1051,8 @@ static int data_call(int dev, int lapd, uint8_t cref, int bch, int mode,
         printf("PPP: %ld frames from pppd with a bad FCS\n", ai.bad);
     }
     if (mode == DATA_RECV) {
-        printf("DATA: received %ld octets\n", fileoct);
+        printf("DATA: received %ld octets, cksum %u\n", fileoct,
+               cksum_end(crc, fileoct));
     }
 out:
     if (f) {

@@ -115992,10 +115992,10 @@ index 0000000..10b96df
 +   (config_all_devices.has_key('CONFIG_LSI_SCSI_PCI') ? ['fuzz-lsi53c895a-test'] : []) +     \
 diff --git a/debian/patches/wsh/0466-hw-net-hfc-s-pci-HDLC-on-a-transparent-B-channel.patch b/debian/patches/wsh/0466-hw-net-hfc-s-pci-HDLC-on-a-transparent-B-channel.patch
 new file mode 100644
-index 0000000..0dab46b
+index 0000000..27ade71
 --- /dev/null
 +++ b/debian/patches/wsh/0466-hw-net-hfc-s-pci-HDLC-on-a-transparent-B-channel.patch
-@@ -0,0 +1,399 @@
+@@ -0,0 +1,477 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] hw/net/hfc-s-pci: HDLC on a transparent B channel
 +
@@ -116019,10 +116019,25 @@ index 0000000..0dab46b
 +deactivates the B channel and when it connects or goes, and it is
 +migrated (vmstate version 2).
 +
++A B transmit FIFO in HDLC mode is now read the way Linux's hfcpci sets
++it up and fills it: Z2 is the last octet the chip took (the driver
++starts it one behind Z1) and a frame ends at the next entry's Z1, the
++only one hfcpci_fill_fifo writes. The model read from Z2 to Z1(F2), so
++the driver's first frame went out as one stale octet and the frame
++itself only after the next one. The D FIFO is read as before.
++
++A tick can end two frames from the line, where on the line each ends at
++its own time with its own interrupt; hfcpci reads only one frame per
++interrupt when just one more is left (main_rec_hfcpci), so the second
++waited for the next frame, and the last one of a burst for good (a PPP
++peer's Configure-Ack, an ACK). While an HDLC receive FIFO holds frames
++the driver has not read, each tick raises the B channel's receive
++interrupt again.
++
 +Signed-off-by: Hans Christian Winther-Sorensen <hc@wsh.no>
 +---
 +diff --git c/hw/net/hfc-s-pci.c i/hw/net/hfc-s-pci.c
-+index b3d1295..8d46a45 100644
++index b3d1295..ae62714 100644
 +--- c/hw/net/hfc-s-pci.c
 ++++ i/hw/net/hfc-s-pci.c
 +@@ -29,11 +29,14 @@
@@ -116079,7 +116094,55 @@ index 0000000..0dab46b
 +     uint32_t fifo_steps;
 +     int64_t fifo_next;          /* when the next FIFO step is due */
 + 
-+@@ -746,6 +771,181 @@ static void hfc_d_tx(HFCSPCIState *s)
++@@ -432,8 +457,12 @@ static uint16_t hfc_fcs(const uint8_t *data, uint32_t len)
++ 
++ /*
++  * Take the next frame from a transmit FIFO in HDLC mode: the one at F2,
++- * from Z2(F2) up to its end Z1(F2), once the driver has closed it by
++- * moving F1 on. F2 moves on and the next entry's Z2 starts at the end.
+++ * once the driver has closed it by moving F1 on. F2 moves on.
+++ * D: from Z2(F2) up to its end Z1(F2); the next entry's Z2 starts at the
+++ * end. B: Z2 is the last octet the chip took and the frame ends at
+++ * Z1(F2 + 1), as Linux's hfcpci sets the FIFO up (hfcpci_clear_fifo_tx:
+++ * Z2 = Z1 - 1) and fills it (hfcpci_fill_fifo writes only the next
+++ * entry's Z1); the next entry's Z2 is the frame's last octet.
++  * Returns the frame's length, or -1 if there is none.
++  */
++ static int fifo_take_frame(HFCSPCIState *s, HFCFifo f, uint8_t *buf,
++@@ -441,22 +470,27 @@ static int fifo_take_frame(HFCSPCIState *s, HFCFifo f, uint8_t *buf,
++ {
++     const HFCFifoLayout *l = &hfc_fifos[f];
++     uint8_t f1 = fifo_f(s, f, 0), f2 = fifo_f(s, f, 1);
+++    uint8_t nf2 = f2 + 1;
+++    bool d = f == FIFO_D_TX;
++     uint16_t z1, z2;
++     uint32_t len, i;
++-    uint8_t nf2;
++ 
++     if (!((f1 ^ f2) & l->f_mask)) {
++         return -1;
++     }
++-    z1 = fifo_z(s, f, f2, 0);
++-    z2 = fifo_z(s, f, f2, 1);
+++    if (d) {
+++        z1 = fifo_z(s, f, f2, 0);
+++        z2 = fifo_z(s, f, f2, 1);
+++    } else {
+++        z1 = fifo_z(s, f, nf2, 0);
+++        z2 = fifo_zadd(f, fifo_z(s, f, f2, 1), 1);
+++    }
++     len = fifo_zdist(f, z2, z1);
++     trace_hfc_s_pci_fifo_take(f, f1, f2, z1, z2);
++     for (i = 0; i < len && i < max; i++) {
++         buf[i] = fifo_data(s, f, fifo_zadd(f, z2, i));
++     }
++-    nf2 = f2 + 1;
++-    fifo_set_z(s, f, nf2, 1, z1);
+++    fifo_set_z(s, f, nf2, 1, d ? z1 : fifo_zadd(f, z1, l->z_size - 1));
++     fifo_set_f(s, f, 1, nf2);
++     return MIN(len, max);
++ }
++@@ -746,6 +780,181 @@ static void hfc_d_tx(HFCSPCIState *s)
 +     hfc_raise(s, INT_DTRANS);
 + }
 + 
@@ -116261,7 +116324,7 @@ index 0000000..0dab46b
 + /* A line B channel's octets for one tick, from its FIFO */
 + static void hfc_b_tx(HFCSPCIState *s, int lb)
 + {
-+@@ -787,7 +987,11 @@ static void hfc_b_tx(HFCSPCIState *s, int lb)
++@@ -787,7 +996,11 @@ static void hfc_b_tx(HFCSPCIState *s, int lb)
 +         }
 +         return;
 +     }
@@ -116274,9 +116337,24 @@ index 0000000..0dab46b
 +     if (!from_fifo) {
 +         return;
 +     }
-+@@ -849,6 +1053,14 @@ static void hfc_b_tick(HFCSPCIState *s)
++@@ -846,9 +1059,29 @@ static void hfc_b_tick(HFCSPCIState *s)
++ 
++     for (lb = 0; lb < 2; lb++) {
++         uint8_t idle[HFC_B_OCTETS];
+++        HFCFifo rf;
+++        int rb;
 + 
 +         hfc_b_tx(s, lb);
+++        /*
+++         * HDLC frames the driver has not read yet: on the line each frame
+++         * ends at its own time and raises its own interrupt, here a tick
+++         * can end two. hfcpci reads one frame per interrupt when only one
+++         * more is left (main_rec_hfcpci), so ask again every tick.
+++         */
+++        if (hfc_b_rx_ok(s, lb, &rf, &rb) && !hfc_b_trans(s, rb) &&
+++            ((fifo_f(s, rf, 0) ^ fifo_f(s, rf, 1)) & hfc_fifos[rf].f_mask)) {
+++            hfc_raise(s, rb ? INT_B2REC : INT_B1REC);
+++        }
 +         if (!hfc_b_trans(s, hfc_b_fifo(s, lb))) {
 ++            if (s->b_act[lb] && s->b_xmode[lb] == PH_MODE_TRANS) {
 ++                /* HDLC on a transparent line: the octets, bit by bit */
@@ -116289,7 +116367,7 @@ index 0000000..0dab46b
 +             continue;
 +         }
 +         if (s->b_act[lb] && s->b_xmode[lb] == PH_MODE_TRANS) {
-+@@ -926,6 +1138,7 @@ static void hfc_phsock_recv(void *opaque, uint8_t chan, uint8_t prim,
++@@ -926,6 +1159,7 @@ static void hfc_phsock_recv(void *opaque, uint8_t chan, uint8_t prim,
 +             s->b_act[lb] = up;
 +             s->b_xmode[lb] = len ? data[0] : PH_MODE_TRANS;
 +             s->b_rxq_len[lb] = 0;
@@ -116297,7 +116375,7 @@ index 0000000..0dab46b
 +             trace_hfc_s_pci_b_act(lb + 1, up, s->b_xmode[lb]);
 +             hfc_xnt_send(s, chan, up ? PH_PRIM_ACT_IND : PH_PRIM_DACT_IND,
 +                          s->b_xmode[lb]);
-+@@ -948,6 +1161,7 @@ static void hfc_phsock_recv(void *opaque, uint8_t chan, uint8_t prim,
++@@ -948,6 +1182,7 @@ static void hfc_phsock_recv(void *opaque, uint8_t chan, uint8_t prim,
 +             trace_hfc_s_pci_b_act(lb + 1, false, s->b_xmode[lb]);
 +             s->b_act[lb] = false;
 +             s->b_rxq_len[lb] = 0;
@@ -116305,7 +116383,7 @@ index 0000000..0dab46b
 +             hfc_xnt_send(s, chan, PH_PRIM_DACT_IND, 0);
 +             break;
 +         }
-+@@ -1018,6 +1232,8 @@ static void hfc_phsock_event(void *opaque, bool connected)
++@@ -1018,6 +1253,8 @@ static void hfc_phsock_event(void *opaque, bool connected)
 +     s->xnt = G1;
 +     s->b_act[0] = s->b_act[1] = false;
 +     s->b_rxq_len[0] = s->b_rxq_len[1] = 0;
@@ -116314,7 +116392,7 @@ index 0000000..0dab46b
 +     hfc_l1_kick(s);
 + }
 + 
-+@@ -1386,20 +1602,57 @@ static void hfc_reset(DeviceState *dev)
++@@ -1386,20 +1623,57 @@ static void hfc_reset(DeviceState *dev)
 +     s->xnt_ind = false;
 +     s->b_act[0] = s->b_act[1] = false;
 +     s->b_rxq_len[0] = s->b_rxq_len[1] = 0;
@@ -116373,7 +116451,7 @@ index 0000000..0dab46b
 +     .minimum_version_id = 1,
 +     .post_load = hfc_post_load,
 +     .fields = (const VMStateField[]) {
-+@@ -1442,6 +1695,10 @@ static const VMStateDescription vmstate_hfc_s_pci = {
++@@ -1442,6 +1716,10 @@ static const VMStateDescription vmstate_hfc_s_pci = {
 +         VMSTATE_TIMER_PTR(l1_timer, HFCSPCIState),
 +         VMSTATE_TIMER_PTR(ctmt_timer, HFCSPCIState),
 +         VMSTATE_TIMER_PTR(fifo_timer, HFCSPCIState),
@@ -116397,10 +116475,10 @@ index 0000000..0dab46b
 + hfc_s_pci_fifo_take(int fifo, uint8_t f1, uint8_t f2, uint16_t z1, uint16_t z2) "FIFO %d: frame at F1 0x%02x F2 0x%02x, Z1(F2) 0x%04x Z2(F2) 0x%04x"
 diff --git a/debian/patches/wsh/0467-tests-qtest-test-HDLC-on-a-transparent-HFC-S-B-chann.patch b/debian/patches/wsh/0467-tests-qtest-test-HDLC-on-a-transparent-HFC-S-B-chann.patch
 new file mode 100644
-index 0000000..9dbfc6a
+index 0000000..0738e20
 --- /dev/null
 +++ b/debian/patches/wsh/0467-tests-qtest-test-HDLC-on-a-transparent-HFC-S-B-chann.patch
-@@ -0,0 +1,261 @@
+@@ -0,0 +1,265 @@
 +From: Hans Christian Winther-Sorensen <hc@wsh.no>
 +Subject: [PATCH] tests/qtest: test HDLC on a transparent HFC-S B channel
 +
@@ -116414,7 +116492,7 @@ index 0000000..9dbfc6a
 +Signed-off-by: Hans Christian Winther-Sorensen <hc@wsh.no>
 +---
 +diff --git c/tests/qtest/hfc-s-pci-test.c i/tests/qtest/hfc-s-pci-test.c
-+index 5cedb24..a0c59a6 100644
++index 5cedb24..b9b4d78 100644
 +--- c/tests/qtest/hfc-s-pci-test.c
 ++++ i/tests/qtest/hfc-s-pci-test.c
 +@@ -54,6 +54,11 @@
@@ -116429,7 +116507,7 @@ index 0000000..9dbfc6a
 + 
 + /* PH-socket primitives */
 + #define PH_DATA_REQ         0x00
-+@@ -453,6 +458,225 @@ static void test_b_trans(void)
++@@ -453,6 +458,229 @@ static void test_b_trans(void)
 +     end(&t);
 + }
 + 
@@ -116596,15 +116674,18 @@ index 0000000..9dbfc6a
 ++    g_assert_cmphex(m[4], ==, 0x7e);
 ++    g_assert_cmphex(m[4 + 63], ==, 0x7e);
 ++
-++    /* as hfcpci_fill_fifo: the frame from Z1(F1), then Z1 and F1 move on */
+++    /*
+++     * as hfcpci_clear_fifo_tx (Z2 one behind Z1), then hfcpci_fill_fifo:
+++     * the frame from Z1(F1), the next entry's Z1 behind it, F1 moves on
+++     */
 ++    f1 = mw_rb(&t, B1_TX_F1);
 ++    z1 = mw_rw(&t, B1_TX_Z(f1));
+++    mw_ww(&t, B1_TX_Z(f1) + 2, B_Z(z1, 0x1e00 - 1));
 ++    for (i = 0; i < sizeof(lcp); i++) {
 ++        mw_wb(&t, B_Z(z1, i), lcp[i]);
 ++    }
 ++    z1 = B_Z(z1, sizeof(lcp));
 ++    mw_ww(&t, B1_TX_Z(f1 + 1), z1);
-++    mw_ww(&t, B1_TX_Z(f1), z1);
 ++    mw_wb(&t, B1_TX_F1, (f1 + 1) & 0x1f);
 ++    for (i = 0; i < 4; i++) {
 ++        len = ph_expect(&t, 1, PH_DATA_IND, m, sizeof(m));
@@ -116619,6 +116700,7 @@ index 0000000..9dbfc6a
 ++                    fcs16(lcp, sizeof(lcp)));
 ++    g_assert_cmphex(rd(&t, R_INT_S1) & INT_B1TRANS, ==, INT_B1TRANS);
 ++    g_assert_cmphex(mw_rb(&t, B1_TX_F1 + 1), ==, (f1 + 1) & 0x1f);
+++    g_assert_cmphex(mw_rw(&t, B1_TX_Z(f1 + 1) + 2), ==, B_Z(z1, 0x1e00 - 1));
 ++
 ++    /* the far end: flags, a frame with a bad CRC, a good one, flags */
 ++    ho_flag(&ho);
@@ -116655,7 +116737,7 @@ index 0000000..9dbfc6a
 + int main(int argc, char **argv)
 + {
 +     g_test_init(&argc, &argv, NULL);
-+@@ -463,5 +687,6 @@ int main(int argc, char **argv)
++@@ -463,5 +691,6 @@ int main(int argc, char **argv)
 +     qtest_add_func("/hfc-s-pci/activation", test_activation);
 +     qtest_add_func("/hfc-s-pci/d-channel", test_d_channel);
 +     qtest_add_func("/hfc-s-pci/b-transparent", test_b_trans);

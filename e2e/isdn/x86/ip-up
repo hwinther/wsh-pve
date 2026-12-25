@@ -2,13 +2,16 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # /etc/ppp/ip-up of the test initramfs: pppd runs it once IPCP is up (interface, tty, speed,
 # local address, remote address). It pings the far end, fetches pppurl=<url> if the kernel command
-# line has one, waits ppphold=<seconds>, and stops pppd, which ends the call.
+# line has one (with the Host header ppphost=<name>), waits ppphold=<seconds>, and stops pppd,
+# which ends the call.
+exec > /dev/console 2>&1      # pppd gives its scripts no output
 arg() { sed -n "s/.*$1=\([^ ]*\).*/\1/p" /proc/cmdline; }
 echo "== PPP up: $1 $4 -> $5"
 ip route 2>/dev/null
 ping -c 5 -W 5 "$5"
 u=$(arg pppurl)
-[ -n "$u" ] && { echo "== GET $u"; wget -q -O - "$u" 2>&1 | head -c 300; echo; }
+h=$(arg ppphost)
+[ -n "$u" ] && { echo "== GET $u${h:+ (Host: $h)}"; wget -q -O - ${h:+--header "Host: $h"} "$u" 2>&1 | head -c 300; echo; }
 sleep "$(arg ppphold)" 2>/dev/null
 echo "== PPP done"
 kill "$(cat /run/$1.pid)"
