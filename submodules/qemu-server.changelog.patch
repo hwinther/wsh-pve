@@ -1,8 +1,15 @@
 diff --git a/debian/changelog b/debian/changelog
-index 573abf11..95056d4d 100644
+index 573abf11..30d717a7 100644
 --- a/debian/changelog
 +++ b/debian/changelog
-@@ -1,10 +1,103 @@
+@@ -1,10 +1,110 @@
++qemu-server (9.2.26+wsh15) trixie; urgency=medium
++
++  * feat(isdn): HDLC B channels on the HFC-S PCI A and an isdn0 VM
++    option (#864)
++
++ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Fri, 25 Dec 2026 20:44:26 +0000
++
 +qemu-server (9.2.26+wsh14) trixie; urgency=medium
 +
 +  * feat(retronet): the far end's NO CARRIER reaches the guest's DCD
