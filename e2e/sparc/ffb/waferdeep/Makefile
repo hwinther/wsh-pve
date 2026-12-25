@@ -30,6 +30,12 @@ check: wd-test
 check-sparc64: wd-test-sparc64
 	qemu-sparc64 ./wd-test-sparc64
 
+# 64-bit Windows (Win32 + WGL + waveOut), cross-built with Debian's mingw-w64
+waferdeep.exe: $(GAME) src/plat_win32.c $(HDRS) build-win.sh
+	sh build-win.sh $@
+
+windows: waferdeep.exe
+
 # Solaris (32-bit SPARC V8, runs on sun4m and sun4u): the repository's cross GCC
 # (e2e/sparc/toolchain) with a sysroot that has OpenWindows and Sun OpenGL
 # (cross/sysroot-x11.sh). make solaris SOL_CC=.../sparc-sun-solaris2.9-gcc SOL_SYSROOT=...
@@ -45,6 +51,6 @@ solaris: $(GAME) src/plat_x11.c $(HDRS)
 	    -static-libgcc -lGL -lX11 -lm
 
 clean:
-	rm -f waferdeep waferdeep-headless wd-test wd-test-sparc64 waferdeep-sol*
+	rm -f waferdeep waferdeep-headless waferdeep.exe wd-test wd-test-sparc64 waferdeep-sol*
 
-.PHONY: all check check-sparc64 clean solaris
+.PHONY: all check check-sparc64 clean solaris windows

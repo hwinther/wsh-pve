@@ -3,8 +3,9 @@ name: Wafer Deep
 # Wafer Deep (e2e/sparc/ffb/waferdeep), the voxel game for the Creator3D: its unit tests on x86-64
 # and big-endian sparc64 under qemu-user, deterministic screenshots and benchmarks with OSMesa, the
 # X11 build driven by the keyboard and mouse under Xvfb, and the offline tests of its lab case
-# (e2e/sparc/tests/test_waferdeep.py). The Solaris builds and the lab case need the Sun toolchain
-# sysroots and disks on the lab host; see the game's README.
+# (e2e/sparc/tests/test_waferdeep.py), and the Windows build (waferdeep.exe, cross-built with
+# mingw-w64, uploaded as the waferdeep-windows artifact). The Solaris builds and the lab case need
+# the Sun toolchain sysroots and disks on the lab host; see the game's README.
 
 on:
   workflow_dispatch:
@@ -74,3 +75,36 @@ jobs:
           name: waferdeep-shots
           path: e2e/sparc/ffb/waferdeep/shots/
           if-no-files-found: ignore
+
+  windows:
+    name: Windows build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install packages
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64
+
+      - name: Build waferdeep.exe
+        working-directory: e2e/sparc/ffb/waferdeep
+        run: |
+          sh build-win.sh waferdeep.exe
+          x86_64-w64-mingw32-objdump -p waferdeep.exe | grep 'DLL Name'
+
+      - name: Upload waferdeep.exe
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: waferdeep-windows
+          path: |
+            e2e/sparc/ffb/waferdeep/waferdeep.exe
+            e2e/sparc/ffb/waferdeep/README.md
+          if-no-files-found: error

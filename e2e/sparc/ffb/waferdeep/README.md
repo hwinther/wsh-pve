@@ -49,6 +49,26 @@ sh scripts/xinput-test.sh   # the X11 build under Xvfb, driven by xdotool
 command in it with this tree copied in (set `DOCKER_HOST`). The
 `Wafer Deep` workflow runs all of these.
 
+## Build for Windows
+
+`build-win.sh` cross-builds `waferdeep.exe` for 64-bit Windows with
+Debian's mingw-w64 (`gcc-mingw-w64-x86-64`, in `docker/Dockerfile`), on the
+Win32 platform layer in `src/plat_win32.c`: a window with an OpenGL 1.1
+context from `opengl32.dll` (WGL), raw mouse input while the pointer is
+grabbed, and sound through WinMM's waveOut. The program is static and
+imports only Windows' own DLLs (KERNEL32, USER32, GDI32, OPENGL32, WINMM
+and msvcrt); the script fails if it imports anything else.
+
+```sh
+sh build-win.sh               # or: make windows
+OUT=win scripts/docker.sh 'mkdir -p win && sh build-win.sh win/waferdeep.exe'   # in the container
+```
+
+The `Wafer Deep` workflow uploads it as the `waferdeep-windows` artifact.
+Start it from a console to see the `-s` statistics and the other output
+there. F11 or Alt+Enter switches to a borderless full screen; `-f` starts
+in it. The frame rate cap is 20 unless `-r` (up to 60) raises it.
+
 ## Build on Solaris
 
 With OpenWindows and Sun OpenGL installed (`SUNWxwinc`, `SUNWglh`,
