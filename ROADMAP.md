@@ -1328,8 +1328,31 @@ merged; what is left of them is item 2 under "Next".
   LEMU-derived code stays in wsh-pve.
 - **More architectures.** In order of fit: HP-UX on PA-RISC (`qemu-system-hppa`, open firmware,
   upstream), PowerPC (AIX 5.1 on `40p`, AIX 7 on `pseries`, Mac OS), Quadra 800 with A/UX. AIX 3.2.5
-  needs LEMU's MCA machine, which is a large out-of-tree model. IRIX and DG/UX are not feasible in
-  QEMU today.
+  needs LEMU's MCA machine, which is a large out-of-tree model. DG/UX is not feasible in QEMU today.
+- **SGI Indy (IRIX 5.3 and 6.5) in PVE (long term).** LEMU (tenox7/lemu, `machines/indy/`) has
+  `-M indy` for `qemu-system-mips64`: an IP24 with an R4400SC or an R5000 and Newport (XL)
+  graphics, with IRIX 5.3 and 6.5 running their desktop, OpenGL, sound and network. Its device
+  models are C ports of those in IRIS (Dominik Behr, BSD-3-Clause). Taking it into wsh-pve means:
+  the machine and its devices into the pve-qemu series (LEMU-derived, so it stays in wsh-pve and
+  never goes to QEMU), `qemu-system-mips64` in the package, qemu-server knowing `arch: mips64` and
+  the machine's options (`nvram=`, `graphics=`, `host-gl=`, `irix-idle=`, the PROM with `-bios`,
+  the CD-ROM at SCSI ID 4), the PVE UI's machine and OS choices, and lab targets. The PROM
+  (`ip24prom.bin`) and IRIX media are never published: the owner supplies them, as with Sun's
+  firmware.
+- **Host OpenGL for Solaris on the Creator3D and the cg14 (optional, off by default).** LEMU's
+  `hw/display/hostgl/` (2026-12-23, GPL-2.0-or-later) runs a guest library's OpenGL calls on the
+  host's OpenGL (EGL on Linux) in its own thread and puts finished frames into the display's
+  memory through a `present` hook; on the Indy a replacement `libGL.so` (iris-guest-tools,
+  BSD-3-Clause) takes a 1920-triangle torus from 16 to 60 fps (900 without the refresh limit).
+  LEMU's cg14 already has that hook (`sun_cg14_present()`, 32-bit mode, 8-bit windows and the X
+  byte left alone); there is no Solaris guest library yet. For wsh-pve: the hook on our FFB model
+  (dfb32, the window's place from the X server) and on the cg14, a SPARC call path from the guest
+  library to QEMU (the Indy's is MIPS-specific; a trap or an MMIO window on SBus or UPA), a Solaris
+  `libGL.so` that falls back to Sun's OpenGL when the host offers none (as the Indy's boot script
+  does), and a qemu-server option. This is paravirtualisation, not the hardware, so it stays an
+  option next to the faithful Creator3D and Sun OpenGL, like qemu-3dfx on x86 (memory: faithful
+  hardware over nice defaults). The measure: Tidal Lock and Wafer Deep on the Creator3D (20 fps
+  under the emulated CPU today).
 - **More sparc32 guests and older releases.** QEMU emulates sun4m only (no sun4c or sun4), so the
   floor is set by when each machine got support (Sun's System Handbook, its SPARC module guide, the
   Solaris FAQ): SunOS 4.1.3 (Solaris 1.1) on the SS-10 (one CPU; SunOS 4 has no MP on it);
