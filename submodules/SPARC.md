@@ -351,6 +351,10 @@ maintains the patches.
 | `0446-tests-qtest-test-migrating-stores-to-a-sun4u-code-pa` | qtest `sun4u-dirty-code-test`: a guest increments a counter in the page of its own loop while the machine migrates to a file at limited bandwidth; the destination must load the source's last value. Passes without 0445, fails when 0445 sets the bits only when the VGA bit is clear | ours | not in QEMU |
 | `0447-accel-tcg-pass-the-TB-lookup-s-CPU-state-by-referenc` | `tb_lookup()` took its `TCGTBCPUState` by value; gcc reloaded it with one 16-byte load right after storing its fields, a store-forwarding stall that held a third of `helper_lookup_tb_ptr`'s own samples. Passed by reference now. Generic accel/tcg, no change in behaviour; 1.02-1.05x | ours | not in QEMU (could be proposed) |
 | `0448-accel-tcg-keep-the-jump-cache-on-a-sun4u-D-TLB-repla` | Each sun4u D-TLB refill replaces an entry, and its range flush also cleared the jump cache slots of the range (all of them for a 4M page), although the D-TLB maps no instructions. `tlb_flush_data_range_by_mmuidx()` flushes the range and keeps the jump cache; `replace_tlb_entry()` uses it for D-TLB entries. Empty-slot misses 42.5M to 23.9M; NetBSD 11.1 sun4u fork and exec 1.08x, `ls -lR` 1.13x, boot 1.07x. Covered by `sun4u-mmu-context-test` (fails with the flush made a no-op) | ours | not in QEMU (could be proposed) |
+| `0470-target-sparc-enter-sun4u-MMU-traps-without-the-main-` | A guest TLB miss or MMU fault (sun4u refills its TLBs in software) left the TB with `cpu_loop_exit_restore()` and `cpu_handle_exception()` took the BQL around `do_interrupt` to enter the trap. `sparc_cpu_tlb_fill()` now unwinds and enters the trap itself, then leaves the TB with nothing pending (not under icount or single-stepping, nor at MAXTL-1 and above). The guest sees the same trap. NetBSD 11.1 sun4u fork and exec 1.08x ("Speed, round 4") | ours | not in QEMU (could be proposed) |
+| `0471-tcg-cache-the-TB-of-a-host-pc-in-tcg_tb_lookup` | The unwind of each such trap looked the TB up from the host pc in the region tree under its mutex (`tb_tc_cmp` 4% of fork and exec). A per-thread cache of the last TB per 64 bytes of generated code, valid for one generation (bumped by `tcg_tb_remove()` and the tree reset at a TB flush). Generic tcg. NetBSD 11.1 sun4u `ls -lR` 1.08x, boot 1.04x, fork and exec 1.02x | ours | not in QEMU (could be proposed) |
+| `0472-accel-tcg-make-the-jump-cache-two-way-set-associativ` | The jump cache is two-way: the hash gives the first of two adjacent entries, a TB from the hash table goes to the first way and the old one to the second; page flushes and TB invalidation clear both. Same size and flush cost. Hash-table lookups 13.6% to 8.3% of lookups on NetBSD, 17.2% to 14.1% on Debian 7; awk 1.07-1.09x, Debian's awk recursion 1.2-1.5x; NetBSD's C recursion 0.98x (0.94-1.00) and the SS-20's awk 0.97x with the whole round. Generic accel/tcg | ours | not in QEMU (could be proposed) |
+| `0473-tests-qtest-test-the-precise-state-of-sun4u-MMU-trap` | qtest `sun4u-mmu-trap-test` for 0470-0472: data misses after a plain instruction and in delay slots, a protection fault, an instruction miss after a jmpl, a demapped load trapping again, and routines in one page (two in one jump-cache set) remapped in the I-TLB; logged `%tt`/`%tpc`/`%tnpc`/`%tl`/tag access, each instruction run once; again under `-icount`. Passes without 0470-0472; fails with 0470's unwind left out, with the page flush clearing another block or only the first way, and with the second way matched without its pc | ours | not in QEMU |
 
 The ESCC, cg3, SunOS idle, `%fsr` (0026) and CS4231 sound (0028-0029) patches are by Antoni Sawicki, from [LEMU](https://github.com/tenox7/lemu), a QEMU
 fork for vintage machines (GPLv2, like QEMU). LEMU states that its code won't be sent to QEMU, so we
@@ -7652,6 +7656,99 @@ fails its `oob` case as before); the x86_64 qtests pass but `qmp-test` (`oob`) a
 FreeBSD 12.4, Solaris 8, 9 and 10, Tribblix m34 and Debian 7 and 13 (sun4u) boot to `login:`, run the
 awk loop to the same result and halt; NetBSD's `savevm` and `loadvm` round trip comes back to the
 saved state and runs on.
+
+**Speed, round 4 (pve-qemu `wsh/0470`-`0473`, 2026-12-25).** The three leads that round 3 left, on
+round 3's build:
+
+- Debian 7's fork and exec at 0.97x against round 2: counted over Debian 7's boot and the fork and
+  exec loop, `retry` led to 5.8 million TB lookups, 62% of them jump-cache hits and 342,000 that
+  the hash table did not have either; `irq_check_needed()` was true 79,600 times in 19 million
+  `done`, `retry`, `%pstate` and `%pil` writes. The lookups after `retry` are not the cost. `perf` shows
+  fork and exec on Debian 7 is about 40% TB translation (`liveness_pass_1` alone 15%), and
+  `info jit` shows why: each fork and exec makes 1,700-3,300 new TBs. Linux 3.2 places `ld.so` and
+  the libraries at random addresses at each exec, and a sparc TB is found by its virtual pc (sparc
+  has no `CF_PCREL`), so the same library code is translated again for each process. With
+  `randomize_va_space` at 0 it makes 130-150 TBs per exec, and the 200 fork and exec take 5.5 s
+  instead of 39.5 s (one run of round 3's build on a loaded host; NetBSD 11.1 makes 350-430 TBs per
+  exec with or without its ASLR). Measured again (3 pairs each, with instruction counts), round 2
+  against round 3: 1.00x (0.98-1.02) with ASLR, 1.04x (1.03-1.07) without; round 3's first two
+  steps (window traps in place, then `done` and `retry` ending in a TB lookup) 1.01x each. Host instruction counts of the loop vary by 8% from run to run with the
+  amount of translation, so the 0.97x was within the noise. Nothing to fix in round 3; making
+  sparc's translation position-independent (`CF_PCREL`) is the lever, and a large one.
+- TLB-miss traps: every guest TLB miss and MMU fault left the TB through `cpu_loop_exit_restore()`,
+  and `cpu_handle_exception()` took the BQL around `do_interrupt`. `wsh/0470` enters the trap in
+  `sparc_cpu_tlb_fill()` after the unwind (not under icount or single-stepping, nor at MAXTL-1);
+  the exit from the TB stays, as the access is in the middle of an instruction. The unwind itself
+  looked the TB up in the region tree under its mutex; `wsh/0471` caches the last TB per 64 bytes
+  of generated code per thread, invalidated by a generation count that `tcg_tb_remove()` and the
+  tree reset bump. `wsh/0473` is the qtest.
+- Jump-cache collisions: over NetBSD's boot, awk, awk recursion, fork and exec and `ls -lR` 13.6% of
+  the lookups went to the hash table (Debian 7: 17.2%). In system mode a page's entries share one
+  block of 64, and on sparc64 the slot comes from pc bits 2-5 xor 9-12 and 7-8 (bit 6 never
+  counts), so two hot TBs of a page often take the same slot. `wsh/0472` makes the cache two-way
+  (sets of two adjacent entries, same size and flush cost): 8.3% and 14.1%. With the second way
+  gcc no longer inlined `tb_lookup()` into `helper_lookup_tb_ptr()`; the miss path is out of line.
+
+Tried and dropped: hashes that fold every bit of the page offset into the set, with and without
+moving a second-way hit to the first way. They sent fewer lookups to the hash table over the boot
+and the runs above but made other loops much slower: `getppid()` 0.85x, Debian 7's `awkrec` 0.53x
+(awk 1.33x). The jump cache's layout decides which loops collide; the plain hash with two ways was
+the only variant without such a loss.
+
+Each patch on NetBSD 11.1 sun4u (3 pairs each, each against the series up to the patch before it;
+`wsh/0472` measured before its miss path went out of line):
+
+| Workload | `0470` | `0471` | `0472` |
+| --- | --- | --- | --- |
+| fork and exec | 16.47 / 15.17, 1.08x (0.99-1.09) | 12.71 / 12.46, 1.02x (1.01-1.03) | 9.64 / 9.54, 1.01x (1.00-1.02) |
+| `ls -lR` | 1.46 / 1.46, 1.00x | 1.36 / 1.26, 1.08x (1.07-1.08) | 0.95 / 1.00, 1.00x |
+| 64 MB page walk | 2.68 / 2.58, 1.03x (0.94-1.04) | 2.52 / 2.47, 1.02x (1.00-1.04) | |
+| boot to login | 39.6 / 39.2, 0.99x | 37.1 / 33.5, 1.04x (1.03-1.11) | 29.3 / 29.7, 0.98x |
+| awk loop | | | 7.72 / 7.07, 1.09x (0.95-1.10) |
+| `dd bs=1` | | | 5.02 / 4.31, 1.07x (1.06-1.16) |
+| `sh` loop | | | 3.02 / 3.02, 1.04x (1.00-1.09) |
+| `getppid()` | | | 2.31 / 2.26, 1.02x (1.00-1.02) |
+| C recursion 24 deep | | | 1.30 / 1.45, 0.93x (0.90-0.93) |
+| `awkrec` | | | 1.40 / 1.41, 1.00x (0.80-1.04) |
+
+All of `wsh/0470`-`0473` against round 3 ("without / with" in seconds; NetBSD sun4u 6 pairs, Debian 7
+6 pairs and 9 for fork and exec, the others 3):
+
+| Workload | NetBSD 11.1 sun4u | Solaris 8 2/02 sun4u | Debian 7 sun4u | NetBSD 11.1 SS-20 (sun4m) |
+| --- | --- | --- | --- | --- |
+| awk loop | 6.97 / 6.29, 1.14x (1.05-1.20) | 5.11 / 4.06, 1.27x (1.25-1.29) | 4.84 / 4.51, 1.07x (0.97-1.17) | 5.36 / 5.46, 0.97x (0.97-0.98) |
+| `awkrec` | 1.28 / 1.33, 0.98x (0.96-1.13) | 0.80 / 0.80, 1.00x | 0.43 / 0.35, 1.22x (1.12-3.20) | 1.96 / 1.90, 1.03x (1.03-1.05) |
+| `sh` loop | 2.94 / 2.66, 1.07x (1.04-1.16) | | 3.81 / 3.96, 0.99x (0.92-1.06) | 3.06 / 2.86, 1.08x (1.05-1.11) |
+| `dd bs=1` | 5.16 / 4.36, 1.15x (1.00-1.64) | | 0.95 / 0.90, 1.00x | 5.62 / 5.71, 0.95x (0.92-0.98) |
+| fork and exec | 9.97 / 8.98, 1.07x (1.06-1.21) | 4.81 / 4.46, 1.06x (1.01-1.08) | 10.38 / 10.28, 1.01x (0.94-1.08) | 8.62 / 8.62, 1.02x (0.95-1.02) |
+| fork and exec, no ASLR | | | 2.96 / 2.86, 1.03x (1.00-1.03) | |
+| gzip | 5.33 / 5.34, 1.05x (1.00-1.11) | | 24.3 / 24.8, 1.01x (0.98-1.01) | 3.06 / 3.01, 0.98x (0.98-1.02) |
+| `ls -lR` | 1.05 / 0.88, 1.13x (1.07-1.26) | 0.25 / 0.30, 1.00x (0.83-1.00) | 0.43 / 0.40, 1.04x (0.94-1.15) | 0.50 / 0.50, 1.10x (1.00-1.11) |
+| C recursion 24 deep | 1.28 / 1.30, 0.98x (0.94-1.00) | | | |
+| `getppid()` | 2.36 / 2.23, 1.02x (0.96-1.09) | | | |
+| 64 MB page walk | 1.98 / 1.80, 1.11x (0.93-1.16) | | | |
+| boot to login | 33.5 / 32.2, 1.06x (1.01-1.14) | 54.0 / 54.7, 0.99x (0.98-0.99) | 126.0 / 127.3, 1.02x (0.98-1.05) | 26.4 / 25.8, 1.00x (1.00-1.03) |
+
+The ALU loop and the 256 KB loop on NetBSD sun4u: 0.99x and 1.00x. The pairs ran on a host with
+another agent's builds for part of the night (load 1-38); the wide ranges are those rounds, and
+the second NetBSD set (load about 1) gave the same medians. Debian 7's three fork-and-exec sets
+gave 1.01x, 0.95x and 1.05x: its translation volume changes from run to run (above). The SS-20
+sees only the generic `wsh/0471`-`0472`: awk 0.97x and `dd bs=1` 0.95x there, `sh` 1.08x; the
+jump cache's layout moves which loops collide, as on sun4u.
+
+Correctness: the sparc and sparc64 qtests pass with the new `sun4u-mmu-trap-test`
+(`sun4u-ffb-test`, 46 cases, in a build with pixman; `qmp-test` fails its `oob` case as before);
+the x86_64 qtests pass but `qmp-test` (`oob`) and `migration-test` (`analyze-script`, and
+`postcopy/recovery/plain` on the same missing `oob` capability), as in round 3; `make check-tcg`
+for x86_64-softmmu passes (its gdbstub tests skipped, no gdb). The new test passes on round 2's
+and round 3's builds, and fails with 0470's unwind left out, with the page flush clearing another
+block of the jump cache or only the first way of each set, and with the second way matched
+without its pc (QEMU's own assertion stops it). Taking out the cache's range check or the
+invalidation of the second way is not caught: a stale cached unwind needs a removed TB's code
+space in use again, and an invalidated TB never matches anyway (`CF_INVALID`). NetBSD 11.1,
+OpenBSD 8.0, FreeBSD 12.4, Solaris 8, 9 and 10, Tribblix m34 and Debian 7 and 13 (sun4u) boot to
+`login:`, run the awk loop to the same result and halt; NetBSD's `savevm` and `loadvm` round trip
+comes back to the saved state and runs on.
 
 **Stability** (NetBSD 11.1): 4 boots in a row of the same disk, each a new QEMU process, login,
 `halt -p` (`sparc64-boot-disk.py BOOTS=4`): all passed, `login:` after 56.0, 56.1, 56.0 and 71.4 s,
