@@ -1,26 +1,45 @@
 #!/bin/busybox sh
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (c) 2026 Hans Christian Winther-Sorensen
-# /init of the hfc-s-pci test initramfs: load mISDN and hfcpci, then run isdn-te-test
+# /init of the hfc-s-pci test initramfs: load mISDN and hfcpci, then run isdn-te-test.
+# Kernel command line: isdntest=<args, comma separated> (isdntest2=<args> runs a second test at the
+# same time, started first), isdnfile=<octets> (random /tmp/f to send with -f), ppphold=<seconds>,
+# pppurl=<url> and ppphost=<name> (what /etc/ppp/ip-up does once PPP is up), hfcdebug=<mask>.
 /bin/busybox --install -s /bin
 mount -t proc proc /proc
 mount -t sysfs sys /sys
 mount -t devtmpfs dev /dev
+mkdir -p /dev/pts /run /tmp
+mount -t devpts devpts /dev/pts
+arg() { sed -n "s/.*$1=\([^ ]*\).*/\1/p" /proc/cmdline; }
 echo "== PCI"
 for d in /sys/bus/pci/devices/*; do
   echo "$(basename $d) $(cat $d/vendor):$(cat $d/device) class $(cat $d/class) rev $(cat $d/revision) sub $(cat $d/subsystem_vendor):$(cat $d/subsystem_device)"
 done
-dbg=$(sed -n 's/.*hfcdebug=\([^ ]*\).*/\1/p' /proc/cmdline)
+dbg=$(arg hfcdebug)
 insmod /lib/mISDN_core.ko
 insmod /lib/hfcpci.ko debug=${dbg:-0x1}
+[ -f /lib/ppp_async.ko ] && insmod /lib/ppp_async.ko
 sleep 1
 echo "== dmesg"
 dmesg | grep -i -E 'isdn|hfc'
-args=$(sed -n 's/.*isdntest=\([^ ]*\).*/\1/p' /proc/cmdline | tr ',' ' ')
+n=$(arg isdnfile)
+if [ -n "$n" ]; then
+  dd if=/dev/urandom of=/tmp/f bs=$n count=1 2>/dev/null
+  echo "== /tmp/f: $n octets"
+fi
+args2=$(arg isdntest2 | tr ',' ' ')
+if [ -n "$args2" ]; then
+  echo "== isdn-te-test $args2 (in the background)"
+  /bin/isdn-te-test $args2 2>&1 | sed 's/^/[2] /' &
+  sleep 3
+fi
+args=$(arg isdntest | tr ',' ' ')
 echo "== isdn-te-test $args"
 /bin/isdn-te-test $args
 echo "isdn-te-test exit $?"
+wait
 echo "== dmesg (after)"
-dmesg | grep -i -E 'hfc|isdn|newstate|ph_state' | tail -40
+dmesg | grep -i -E 'hfc|isdn|newstate|ph_state|ppp' | tail -40
 echo "== done"
 poweroff -f
