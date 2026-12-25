@@ -49710,7 +49710,7 @@ index 0000000..306b748
 + #endif
 diff --git a/debian/patches/wsh/0258-hw-audio-sun-dbri-refuse-dma-to-the-chip-s-own-regis.patch b/debian/patches/wsh/0258-hw-audio-sun-dbri-refuse-dma-to-the-chip-s-own-regis.patch
 new file mode 100644
-index 0000000..4977506
+index 0000000..0948b5c
 --- /dev/null
 +++ b/debian/patches/wsh/0258-hw-audio-sun-dbri-refuse-dma-to-the-chip-s-own-regis.patch
 @@ -0,0 +1,77 @@
@@ -49730,7 +49730,7 @@ index 0000000..4977506
 + 1 file changed, 31 insertions(+), 4 deletions(-)
 +
 +diff --git a/hw/audio/sun-dbri.c b/hw/audio/sun-dbri.c
-+index eec7138849..3ab5ecee2b 100644
++index eec7138849..53cd7ca145 100644
 +--- a/hw/audio/sun-dbri.c
 ++++ b/hw/audio/sun-dbri.c
 +@@ -667,9 +667,8 @@ static void dbri_audio_sync(DBRIState *s)
@@ -49770,22 +49770,22 @@ index 0000000..4977506
 ++{
 ++    DBRIState *s = opaque;
 ++    MemReentrancyGuard *g = &DEVICE(s)->mem_reentrancy_guard;
-++    bool busy = g->engaged_in_io;
+++    bool busy = check_reentrancy_guard(g);
 ++
-++    g->engaged_in_io = true;
+++    engage_reentrancy_guard(g);
 ++    dbri_out_fill(s, avail);
-++    g->engaged_in_io = busy;
+++    restore_reentrancy_guard(g, busy);
 ++}
 ++
 ++static void dbri_rec_timer_cb(void *opaque)
 ++{
 ++    DBRIState *s = opaque;
 ++    MemReentrancyGuard *g = &DEVICE(s)->mem_reentrancy_guard;
-++    bool busy = g->engaged_in_io;
+++    bool busy = check_reentrancy_guard(g);
 ++
-++    g->engaged_in_io = true;
+++    engage_reentrancy_guard(g);
 ++    dbri_rec_tick(s);
-++    g->engaged_in_io = busy;
+++    restore_reentrancy_guard(g, busy);
 ++}
 ++
 + /* ---- command processor ---- */
@@ -57894,7 +57894,7 @@ index 0000000..6918a6d
 ++#endif
 diff --git a/debian/patches/wsh/0323-hw-audio-cs4231-record-through-the-APC-s-capture-DMA.patch b/debian/patches/wsh/0323-hw-audio-cs4231-record-through-the-APC-s-capture-DMA.patch
 new file mode 100644
-index 0000000..0239fd5
+index 0000000..749e14a
 --- /dev/null
 +++ b/debian/patches/wsh/0323-hw-audio-cs4231-record-through-the-APC-s-capture-DMA.patch
 @@ -0,0 +1,825 @@
@@ -58301,7 +58301,7 @@ index 0000000..0239fd5
 + 
 + /*
 +diff --git a/hw/audio/cs4231.c b/hw/audio/cs4231.c
-+index b25dc21..11db29d 100644
++index b25dc21..e116be4 100644
 +--- a/hw/audio/cs4231.c
 ++++ b/hw/audio/cs4231.c
 +@@ -93,8 +93,18 @@
@@ -58426,10 +58426,10 @@ index 0000000..0239fd5
 ++{
 ++    CSState *s = opaque;
 ++    MemReentrancyGuard *g = &DEVICE(s)->mem_reentrancy_guard;
-++    bool busy = g->engaged_in_io;
+++    bool busy = check_reentrancy_guard(g);
 ++    uint32_t n;
 ++
-++    g->engaged_in_io = true;
+++    engage_reentrancy_guard(g);
 ++    while (len && cs_cap_go(s)) {
 ++        if (s->regs[CS_CC] == 0) {
 ++            /* the pipe is empty: the samples are lost */
@@ -58458,7 +58458,7 @@ index 0000000..0239fd5
 ++            cs_cap_next(s);
 ++        }
 ++    }
-++    g->engaged_in_io = busy;
+++    restore_reentrancy_guard(g, busy);
 ++}
 ++
 + /* The codec's register reg was written: what it means for the APC */
@@ -72314,7 +72314,7 @@ index 0000000..a7969f3
 ++CONFIG_SUN4V_LDOM=y
 diff --git a/debian/patches/wsh/0331-hw-audio-cs4231-the-Ultra-5-10-s-CS4231-on-the-ebus.patch b/debian/patches/wsh/0331-hw-audio-cs4231-the-Ultra-5-10-s-CS4231-on-the-ebus.patch
 new file mode 100644
-index 0000000..adac221
+index 0000000..922fb53
 --- /dev/null
 +++ b/debian/patches/wsh/0331-hw-audio-cs4231-the-Ultra-5-10-s-CS4231-on-the-ebus.patch
 @@ -0,0 +1,1012 @@
@@ -72381,7 +72381,7 @@ index 0000000..adac221
 + 
 +diff --git a/hw/audio/cs4231-ebus.c b/hw/audio/cs4231-ebus.c
 +new file mode 100644
-+index 0000000..18c71a3
++index 0000000..e7b58e2
 +--- /dev/null
 ++++ b/hw/audio/cs4231-ebus.c
 +@@ -0,0 +1,751 @@
@@ -72734,10 +72734,10 @@ index 0000000..adac221
 ++    CSEbusState *s = opaque;
 ++    EbdmaEngine *e = &s->eng[EB_CAP];
 ++    MemReentrancyGuard *g = &DEVICE(s)->mem_reentrancy_guard;
-++    bool busy = g->engaged_in_io;
+++    bool busy = check_reentrancy_guard(g);
 ++    uint32_t n;
 ++
-++    g->engaged_in_io = true;
+++    engage_reentrancy_guard(g);
 ++    while (len && eb_go(s, EB_CAP) && e->a_loaded) {
 ++        n = MIN(len, e->count);
 ++        if (dma_memory_write(s->dma_as, e->addr, data, n,
@@ -72763,7 +72763,7 @@ index 0000000..adac221
 ++            eb_update_irq(s);
 ++        }
 ++    }
-++    g->engaged_in_io = busy;
+++    restore_reentrancy_guard(g, busy);
 ++}
 ++
 ++static void eb_reg_written(void *opaque, int reg, uint8_t old)
@@ -87972,7 +87972,7 @@ index 0000000..d9a428f
 +                       void *opaque);
 diff --git a/debian/patches/wsh/0385-hw-audio-sun-dbri-HDLC-on-the-ISDN-D-channels.patch b/debian/patches/wsh/0385-hw-audio-sun-dbri-HDLC-on-the-ISDN-D-channels.patch
 new file mode 100644
-index 0000000..db69a28
+index 0000000..8dd70f4
 --- /dev/null
 +++ b/debian/patches/wsh/0385-hw-audio-sun-dbri-HDLC-on-the-ISDN-D-channels.patch
 @@ -0,0 +1,682 @@
@@ -88027,7 +88027,7 @@ index 0000000..db69a28
 +Forwarded: no (changes LEMU-origin code, not for QEMU)
 +---
 +diff --git c/hw/audio/sun-dbri.c i/hw/audio/sun-dbri.c
-+index 15f94e7..5cc50f7 100644
++index 52dad99..e7d0beb 100644
 +--- c/hw/audio/sun-dbri.c
 ++++ i/hw/audio/sun-dbri.c
 +@@ -21,12 +21,16 @@
@@ -88467,13 +88467,13 @@ index 0000000..db69a28
 ++{
 ++    DBRIState *s = opaque;
 ++    MemReentrancyGuard *g = &DEVICE(s)->mem_reentrancy_guard;
-++    bool busy = g->engaged_in_io;
+++    bool busy = check_reentrancy_guard(g);
 ++
 ++    /* DMA outside an MMIO access: see dbri_out_callback */
-++    g->engaged_in_io = true;
+++    engage_reentrancy_guard(g);
 ++    dbri_hdlc_tx(s, DBRI_IF_TE);
 ++    dbri_hdlc_tx(s, DBRI_IF_NT);
-++    g->engaged_in_io = busy;
+++    restore_reentrancy_guard(g, busy);
 ++}
 ++
 ++/* The driver queued a frame, or a line came up: send soon */
@@ -88521,11 +88521,11 @@ index 0000000..db69a28
 ++        /* the exchange's NT sends a frame: the TE receives it */
 ++        if (s->xnt_tss == NT_G3) {
 ++            MemReentrancyGuard *g = &DEVICE(s)->mem_reentrancy_guard;
-++            bool busy = g->engaged_in_io;
+++            bool busy = check_reentrancy_guard(g);
 ++
-++            g->engaged_in_io = true;
+++            engage_reentrancy_guard(g);
 ++            dbri_hdlc_rx(s, DBRI_IF_TE, data, len);
-++            g->engaged_in_io = busy;
+++            restore_reentrancy_guard(g, busy);
 ++        } else {
 ++            trace_sun_dbri_hdlc_drop("TE", -1, len, "line not activated");
 ++        }
@@ -90110,7 +90110,7 @@ index 0000000..8880e1d
 +
 diff --git a/debian/patches/wsh/0390-hw-audio-sun-dbri-carry-the-ISDN-B-channels.patch b/debian/patches/wsh/0390-hw-audio-sun-dbri-carry-the-ISDN-B-channels.patch
 new file mode 100644
-index 0000000..8aec70e
+index 0000000..09e99d9
 --- /dev/null
 +++ b/debian/patches/wsh/0390-hw-audio-sun-dbri-carry-the-ISDN-B-channels.patch
 @@ -0,0 +1,1020 @@
@@ -90162,7 +90162,7 @@ index 0000000..8aec70e
 +Forwarded: no (changes LEMU-origin code, not for QEMU)
 +---
 +diff --git c/hw/audio/sun-dbri.c i/hw/audio/sun-dbri.c
-+index 5cc50f7..fc89928 100644
++index e7d0beb..2083417 100644
 +--- c/hw/audio/sun-dbri.c
 ++++ i/hw/audio/sun-dbri.c
 +@@ -26,9 +26,13 @@
@@ -90905,12 +90905,12 @@ index 0000000..8aec70e
 ++{
 ++    DBRIState *s = opaque;
 ++    MemReentrancyGuard *g = &DEVICE(s)->mem_reentrancy_guard;
-++    bool busy = g->engaged_in_io;
+++    bool busy = check_reentrancy_guard(g);
 ++
 ++    /* DMA outside an MMIO access: see dbri_out_callback */
-++    g->engaged_in_io = true;
+++    engage_reentrancy_guard(g);
 ++    dbri_b_tick(s);
-++    g->engaged_in_io = busy;
+++    restore_reentrancy_guard(g, busy);
 ++}
 ++
 ++/* The B channels may have come alive: start ticking */
@@ -90975,11 +90975,11 @@ index 0000000..8aec70e
 ++            /* the exchange's octets on a B channel: the TE receives them */
 ++            if (s->b_active[chan - PH_CHAN_B1] && dbri_b_live(s)) {
 ++                MemReentrancyGuard *g = &DEVICE(s)->mem_reentrancy_guard;
-++                bool busy = g->engaged_in_io;
+++                bool busy = check_reentrancy_guard(g);
 ++
-++                g->engaged_in_io = true;
+++                engage_reentrancy_guard(g);
 ++                dbri_b_recv(s, DBRI_IF_TE, chan - PH_CHAN_B1, data, len);
-++                g->engaged_in_io = busy;
+++                restore_reentrancy_guard(g, busy);
 ++            }
 ++            break;
 ++        }
