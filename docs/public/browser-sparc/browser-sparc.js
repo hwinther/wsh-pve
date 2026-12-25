@@ -14,10 +14,10 @@
 // The display modes (?mode=fb, ?mode=doom, ?mode=wshdemo, where machines.json gives the machine a
 // "display"): wisp's framebuffer kernel with the machine's display device and keyboard, drawn on a
 // canvas next to the terminal; in Doom and wshdemo modes PID 1 runs the program from the games disk.
-// A mode with a "device" (sun4u's ?mode=ffb and ?mode=ffb-doom, the Creator3D) runs on another of
-// the display's "devices", whose fields replace the display's own; its "kind" says whether it is a
-// framebuffer, a Doom or a wshdemo mode. A mode with "disk": false runs without the display's disk.
-// QEMU runs with -display emscripten (web/patches/emscripten-display.patch): its main
+// A mode with a "device" (sun4u's ?mode=ffb, ?mode=ffb-doom and ?mode=ffb-wshdemo, the Creator3D)
+// runs on another of the display's "devices", whose fields replace the display's own; its "kind"
+// says whether it is a framebuffer, a Doom or a wshdemo mode. A mode with "disk": false runs
+// without the display's disk. QEMU runs with -display emscripten (web/patches/emscripten-display.patch): its main
 // loop, in a worker, keeps an RGBA copy of the screen and a ring of input events in the module's
 // memory (a SharedArrayBuffer), and calls Module.wshDisplay.attach() here with their address; this
 // thread copies the updated rectangle to the canvas on every animation frame and puts keys (Linux

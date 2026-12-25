@@ -57,7 +57,7 @@ scripts alike. A machine with a `display` has display modes next to the serial s
 | --- | --- | --- |
 | SS-5 | cg3, 1024 x 768 at 8 bits; Sun keyboard and mouse on the ESCC | `fb`, `wshdemo` |
 | sun4u | std VGA at 640 x 480; PS/2 on the EBus 8042 (`-prom-env ps2-mouse?=true`) | `fb`, `doom`, `wshdemo` |
-| sun4u | Creator3D (`-vga ffb`, `QEMU,ffb.bin`) at 1152 x 900 in 24 bits; the Sun keyboard and mouse on the EBus su ports (`-machine sun-keyboard=on`) | `ffb`, `ffb-doom` |
+| sun4u | Creator3D (`-vga ffb`, `QEMU,ffb.bin`) at 1152 x 900 in 24 bits; the Sun keyboard and mouse on the EBus su ports (`-machine sun-keyboard=on`) | `ffb`, `ffb-doom`, `ffb-wshdemo` |
 | PC | std VGA at 640 x 480; PS/2 on the i8042 | `fb`, `doom`, `wshdemo` |
 | Arm virt | none yet (the `minimal` device set has no bochs-display or virtio-keyboard) | |
 
@@ -68,13 +68,14 @@ scripts alike. A machine with a `display` has display modes next to the serial s
 a word the SS-5's OpenBIOS stops on when it is on the kernel command line itself): it goes through its
 three parts in turn for as long as it runs, shows its frame rate on the screen and prints
 `WSHDEMO: FPS part=... fps=... ms=...` on the serial console about once a second; Space switches the
-part, F hides the frame rate, Esc quits to the shell. sun4u's `ffb` and `ffb-doom` are the same on
-its Creator3D: a mode with a `device` takes that entry of the display's `devices` in
+part, F hides the frame rate, Esc quits to the shell. sun4u's `ffb`, `ffb-doom` and `ffb-wshdemo`
+are the same on its Creator3D: a mode with a `device` takes that entry of the display's `devices` in
 place of the display's own name, size, keyboard, options and ROM, and its `kind` (`fb`, `doom` or
 `wshdemo`) says which of the three it is, for the page, `make-snapshot.py`, `clock-check.py` and
 `browser-check.mjs` alike. OpenBIOS runs the card's FCode since its patch 0054, Linux's `ffb`
 driver needs wisp's `linux-patches/0002` for `write()` on `/dev/fb0` (and pve-qemu `wsh/0416` for
-its byte stores), and fbDOOM draws through the card's mapped 24-bit view (`e2e/wisp/doom/patches/08`). Each mode has its own snapshot
+its byte stores), fbDOOM draws through the card's mapped 24-bit view (`e2e/wisp/doom/patches/08`) and wshdemo
+stores into its mapped 32-bit view, which the model keeps as plain RAM (`e2e/3dfx/soft/fbdev.c`). Each mode has its own snapshot
 (`wisp-pc-fb-256m`, `wisp-pc-doom-256m`, ...): `make-snapshot.py ... <arch>/all` makes them all.
 Doom runs at under one frame a second in the browser (the guide, "How fast"): it shows that the
 machine works, and is the thing to measure a faster QEMU with, not a game to play.
@@ -84,7 +85,4 @@ The SS-5 has no `doom`: fbDOOM there needs the uClibc-ng toolchain of the `wisp-
 the games disk here is built with Debian's glibc compilers (`FBDOOM_CROSS` in
 `e2e/wisp/doom/build.sh`). wshdemo is static against the kernel's nolibc, so it is on the disk for
 the SS-5 as well; its `wshdemo` mode has the games disk on the ESP's first target (`if=scsi`), and
-its `fb` mode keeps running without one (`"disk": false`). sun4u's Creator3D has no wshdemo mode:
-wshdemo shows each frame with `write()` on `/dev/fb0`, which Linux's `ffb` driver passes to the card a
-byte at a time, so a frame at 3x took about 155 s under the interpreter in a browser (`fbtest` takes
-56-105 s there for the same reason). That measures the driver's path, not the emulated CPU.
+its `fb` mode keeps running without one (`"disk": false`).
