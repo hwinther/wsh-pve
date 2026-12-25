@@ -19,12 +19,20 @@
       "memory": 128,
       "args": ["-L", "/fw", "-vga", "cg3"],
       "files": { "qemu-cgthree.bin": "/fw/QEMU,cgthree.bin" },
+      "disk": { "file": "wisp-games.squashfs", "drive": "if=scsi,index=0" },
       "modes": {
         "fb": {
           "name": "Framebuffer",
+          "disk": false,
           "append": "console=ttyS0 wisp=shell",
           "snapshot": "wisp-ss5-fb",
           "ready": ["wisp:sparc32>"]
+        },
+        "wshdemo": {
+          "name": "wshdemo",
+          "append": "console=ttyS0 quiet wisp=run wisp_after=shell wisp_data=/dev/sda wisp_run=/data/wshdemo-sparc32 -- @/data/wshdemo.rsp",
+          "snapshot": "wisp-ss5-wshdemo",
+          "ready": ["WSHDEMO: FPS part=cube", "WSHDEMO: FPS part="]
         }
       }
     }
@@ -62,6 +70,12 @@
           "append": "console=ttyS0 quiet wisp=run wisp_after=shell wisp_data=/dev/sda wisp_run=/data/fbdoom-sparc64 -- @/data/freedoom1.rsp -fps",
           "snapshot": "wisp-sun4u-doom",
           "ready": ["fbdoom: frame 70", "fbdoom: fps "]
+        },
+        "wshdemo": {
+          "name": "wshdemo",
+          "append": "console=ttyS0 quiet wisp=run wisp_after=shell wisp_data=/dev/sda wisp_run=/data/wshdemo-sparc64 -- @/data/wshdemo.rsp",
+          "snapshot": "wisp-sun4u-wshdemo",
+          "ready": ["WSHDEMO: FPS part=cube", "WSHDEMO: FPS part="]
         },
         "ffb": {
           "name": "Creator3D",
@@ -129,6 +143,12 @@
           "append": "console=ttyS0 quiet wisp=run wisp_after=shell wisp_data=/dev/sda wisp_run=/data/fbdoom-x86_64 -- @/data/freedoom1.rsp -fps",
           "snapshot": "wisp-pc-doom",
           "ready": ["fbdoom: frame 70", "fbdoom: fps "]
+        },
+        "wshdemo": {
+          "name": "wshdemo",
+          "append": "console=ttyS0 quiet wisp=run wisp_after=shell wisp_data=/dev/sda wisp_run=/data/wshdemo-x86_64 -- @/data/wshdemo.rsp",
+          "snapshot": "wisp-pc-wshdemo",
+          "ready": ["WSHDEMO: FPS part=cube", "WSHDEMO: FPS part="]
         }
       }
     }

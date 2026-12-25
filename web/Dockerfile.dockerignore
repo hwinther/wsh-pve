@@ -5,6 +5,9 @@
 !submodules/pve-qemu.patch
 !repo/conf/wsh-pve.gpg.key
 !e2e/wisp/
+!e2e/3dfx/demo/
+!e2e/3dfx/soft/
+!e2e/3dfx/audio/
 !docs/public/browser-sparc/machines.json
 e2e/wisp/out/
 e2e/wisp/build/

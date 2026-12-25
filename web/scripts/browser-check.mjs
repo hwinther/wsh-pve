@@ -18,7 +18,7 @@
 // ARCHES (comma-separated keys of machines.json, default all), MIN_RATIO (default 0.9), MANDEL
 // (the expected rows, default e2e/wisp/tests/mandel.txt next to this script's checkout), BENCH=1
 // (also runs `bench`), COLD=1 (also boots each machine from its firmware, ?cold, and times it).
-// MODES (comma-separated, default serial,fb,doom): besides the serial shell (`serial`, the checks
+// MODES (comma-separated, default serial,fb,doom,wshdemo): besides the serial shell (`serial`, the checks
 // above), the display modes of the machines that have them in machines.json. `fb`: the canvas gets
 // the machine's screen at the display's size; `fbtest` on the serial shell draws wisp's colour bars
 // (a white border around eight vertical bars), which must be on the canvas pixel for pixel (and the
@@ -28,9 +28,17 @@
 // snapshot resumes fbDOOM at its title (with -fps). The frame rate, from the frames and times fbDOOM
 // prints (its demo follows the title, and loading a level is part of it), and the canvas's redraws
 // are measured for DOOM_SECONDS (default 30), then Esc, Enter, Enter, Enter start a game and both
-// are measured again; there must be frames each time and the canvas must change. A mode's "kind" in
-// machines.json says which of the two it is (sun4u's `ffb` and `ffb-doom`, on the Creator3D with the
-// Sun keyboard and mouse, are an `fb` and a `doom` mode); MODES takes kinds or the modes' own names.
+// are measured again; there must be frames each time and the canvas must change. `wshdemo`: the
+// snapshot resumes wshdemo in its cube; it goes through its three parts by itself (10 s of the guest's
+// time each) and prints `WSHDEMO: FPS part=P fps=F ms=M` on the serial console about once a second
+// (once a frame when a frame takes longer). The check waits for the cube, the tunnel, the plasma, the
+// cube and the tunnel again (at most WSHDEMO_TIMEOUT seconds, default 900), so that each part has had
+// a whole turn after the one it was resumed in (whose frames include QEMU translating the code anew),
+// and reports each part's frame rate over that turn: the frames drawn over the time they took, from
+// the FPS lines, less the turn's first line, which can hold the end of the part before. There must
+// be FPS lines for all three parts and the canvas must change. A mode's "kind" in machines.json says which
+// of the three it is (sun4u's `ffb` and `ffb-doom`, on the Creator3D with the Sun keyboard and
+// mouse, are an `fb` and a `doom` mode); MODES takes kinds or the modes' own names.
 // Prints a JSON line per machine with the numbers. Exits 1 when a check fails.
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
@@ -53,8 +61,10 @@ const mandelPath = process.env.MANDEL || join(here, "..", "..", "e2e", "wisp", "
 const mandelWant = (await readFile(mandelPath, "utf8")).split("\n").filter(Boolean).map((l) => l.replace(/\|$/, ""));
 const machines = JSON.parse(await readFile(join(dir, "machines.json"), "utf8"));
 const arches = (process.env.ARCHES || Object.keys(machines).join(",")).split(",");
-const modes = (process.env.MODES || "serial,fb,doom").split(",");
+const modes = (process.env.MODES || "serial,fb,doom,wshdemo").split(",");
 const doomSeconds = Number(process.env.DOOM_SECONDS || 30);
+const wshdemoTimeout = Number(process.env.WSHDEMO_TIMEOUT || 900);
+const WSHDEMO_PARTS = ["cube", "tunnel", "plasma"];
 // The keyboard and mouse keytest and mousetest must find on each machine (e2e/wisp/framebuffer.py INPUT_DEVICES)
 const KEYBOARDS = {
   sparc32: "Sun Type 5 keyboard", sparc64: "AT Translated Set 2 keyboard",
@@ -338,6 +348,75 @@ async function checkDoom(page, arch, rec, mode) {
     `title ${r.title.fps} fps, game ${r.game.fps} fps, canvas ${shotA.sha256 === shotB.sha256 ? "unchanged" : "changed"}`);
 }
 
+// wshdemo's FPS lines, in order: [part, fps, ms] (ms: the mean frame time in the line's window)
+function wshdemoLines(text) {
+  return [...plain(text).matchAll(/^WSHDEMO: FPS part=(\w+) fps=([\d.]+) ms=([\d.]+)\r?$/gm)]
+    .map((m) => [m[1], Number(m[2]), Number(m[3])]);
+}
+
+// Per part: the frames and their time from the FPS lines of its whole turns (not the first turn, the
+// one the snapshot resumed, nor an unfinished last one, while there are others), each turn without its
+// first line (its window can start in the part before) unless that is the turn's only line. A line covers a
+// second, or one frame when a frame takes longer, and ms is its mean frame time: the frames over the
+// time of all those windows (from ms, since fps has one decimal, which says little at 0.1-0.3).
+function wshdemoRates(lines) {
+  const runs = [];
+  for (const [part, fps, ms] of lines) {
+    if (!runs.length || runs.at(-1).part !== part) runs.push({ part, lines: [] });
+    runs.at(-1).lines.push([fps, ms]);
+  }
+  const whole = runs.length > 2 ? runs.slice(1, -1) : runs;
+  const out = {};
+  for (const part of WSHDEMO_PARTS) {
+    let mine = whole.filter((r) => r.part === part);
+    if (!mine.length) mine = runs.filter((r) => r.part === part);
+    const use = mine.flatMap((r) => (r.lines.length > 1 ? r.lines.slice(1) : r.lines));
+    if (!use.length) continue;
+    const windowMs = (ms) => Math.max(1000, ms);
+    const frames = use.reduce((n, [, ms]) => n + windowMs(ms) / ms, 0);
+    const ms = use.reduce((n, [, ms]) => n + windowMs(ms), 0);
+    const each = use.map(([, m]) => m).sort((x, y) => x - y);
+    out[part] = { lines: use.length, fps: Number(((frames * 1000) / ms).toFixed(frames * 1000 < ms * 10 ? 3 : 2)),
+      medianFrameMs: each[each.length >> 1], minFps: Math.min(...use.map(([f]) => f)),
+      maxFps: Math.max(...use.map(([f]) => f)) };
+  }
+  return out;
+}
+
+async function checkWshdemo(page, arch, rec, mode) {
+  const query = `${arch === "sparc32" ? "" : `arch=${arch}&`}mode=${mode}`;
+  const st = await start(page, query, 600000);
+  const r = (rec[mode] = { resume: st.resume, readyAfterQemuStartMs: st.times.prompt - st.times.qemuStart });
+  check(rec, `${mode} snapshot start`, st.phase === "running" && st.resume, st.error || st.phase);
+  if (st.phase !== "running") return;
+  const b = await page.evaluate(() => [window.browserSparc.output.length, window.browserSparc.display.drawn]);
+  const t0 = Date.now();
+  const shotA = await canvasPixels(page);
+  // the cube it was resumed in, the tunnel, the plasma, the cube and the tunnel again: every part has
+  // had a whole turn after the first
+  await page.waitForFunction(
+    (from) => {
+      const parts = [...window.browserSparc.output.slice(from).replace(/\x1b\[[0-9;]*[A-Za-z]/g, "")
+        .matchAll(/^WSHDEMO: FPS part=(\w+) /gm)].map((m) => m[1]).filter((p, i, a) => p !== a[i - 1]);
+      return parts.join(" ").includes("cube tunnel plasma cube tunnel");
+    },
+    b[0], { timeout: wshdemoTimeout * 1000, polling: 500 }).catch(() => {});
+  const [out, drawn] = await page.evaluate((x) => [window.browserSparc.output.slice(x), window.browserSparc.display.drawn], b[0]);
+  const secs = (Date.now() - t0) / 1000;
+  const shotB = await canvasPixels(page);
+  const lines = wshdemoLines(out);
+  r.wallS = Number(secs.toFixed(1));
+  r.lines = lines.length;
+  r.parts = wshdemoRates(lines);
+  r.canvasRedrawsPerS = Number(((drawn - b[1]) / secs).toFixed(2));
+  r.sha256 = [shotA.sha256, shotB.sha256];
+  const summary = WSHDEMO_PARTS.map((p) => `${p} ${r.parts[p]?.fps ?? "-"} fps`).join(", ");
+  console.log(`${arch} ${mode}: ${summary} (${JSON.stringify(r.parts)}), ${r.canvasRedrawsPerS} canvas redraws/s in ${r.wallS} s`);
+  const missing = WSHDEMO_PARTS.filter((p) => !(r.parts[p]?.fps > 0));
+  check(rec, `${mode} frames`, !missing.length && shotA.sha256 !== shotB.sha256,
+    `${summary}${missing.length ? `, no frames in ${missing.join(" ")}` : ""}, canvas ${shotA.sha256 === shotB.sha256 ? "unchanged" : "changed"}`);
+}
+
 async function checkMachine(arch) {
   const rec = { arch, checks: {} };
   const page = await browser.newPage();
@@ -349,6 +428,7 @@ async function checkMachine(arch) {
       if (!modes.includes(kind) && !modes.includes(mode)) continue;
       if (kind === "fb") await checkFb(page, arch, rec, mode, entry);
       else if (kind === "doom") await checkDoom(page, arch, rec, mode);
+      else if (kind === "wshdemo") await checkWshdemo(page, arch, rec, mode);
     }
     if (!modes.includes("serial")) return rec;
     const query = arch === "sparc32" ? "" : `arch=${arch}`;

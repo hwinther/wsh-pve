@@ -26,11 +26,11 @@
 # snapshot scripts both read.
 #
 # The display modes (phase 2: a canvas, web/patches/emscripten-display.patch) add wisp's
-# framebuffer kernels (kernel-fb) for the SS-5, sun4u and the PC, and a games disk for sun4u and the
-# PC: fbDOOM built from the pinned source with e2e/wisp/doom/'s patches (with Debian's glibc
-# compilers: the uClibc-ng toolchains of the wisp-fb release are images of their own) and Freedoom
-# 0.13.0, both fetched and checked against e2e/wisp/doom/fetch.py's pinned SHA-256, laid out by
-# e2e/wisp/games.py.
+# framebuffer kernels (kernel-fb) for the SS-5, sun4u and the PC, and a games disk for them: fbDOOM
+# for sun4u and the PC, built from the pinned source with e2e/wisp/doom/'s patches (with Debian's
+# glibc compilers: the uClibc-ng toolchains of the wisp-fb release are images of their own) and
+# Freedoom 0.13.0, both fetched and checked against e2e/wisp/doom/fetch.py's pinned SHA-256, and
+# wshdemo (e2e/3dfx/demo) for all three, laid out by e2e/wisp/games.py.
 ARG DEBIAN=debian:13
 ARG SID_SNAPSHOT=20261124T150000Z
 
@@ -81,25 +81,44 @@ RUN cd /wisp && TIER2=0 TIER_FB=1 TIER_FB_UP=1 JOBS=$(nproc) ./build.sh sparc32 
     done > /kernels-versions.txt \
     && for fb in sparc32 sparc64 x86_64; do cp "out/$fb/kernel-fb" "/kernels/wisp-$fb-kernel-fb"; done
 
+# wshdemo (e2e/3dfx/demo: the lit cube, the tunnel and the plasma through the software renderer
+# e2e/3dfx/soft, with its frame rate on the screen and on the serial console) for the machines with
+# a display, built by e2e/3dfx/demo/build-wisp.sh static against the nolibc and UAPI headers each
+# wisp kernel's init was built with (out/<arch>/sysroot.tar.xz), with the kernel stage's compilers.
+# The x86_64 build also runs `wshdemo -headless -check` here.
+FROM kernel AS wshdemo
+COPY e2e/3dfx/demo/ /src/e2e/3dfx/demo/
+COPY e2e/3dfx/soft/ /src/e2e/3dfx/soft/
+COPY e2e/3dfx/audio/ /src/e2e/3dfx/audio/
+COPY e2e/wisp/audiosig.h /src/e2e/wisp/audiosig.h
+RUN for d in sparc32 sparc64 x86_64; do \
+        sh /src/e2e/3dfx/demo/build-wisp.sh "$d" /wshdemo "/wisp/out/$d/sysroot.tar.xz" || exit 1; \
+    done
+
 # The games disk for the display modes: fbdoom for sun4u and the PC (static, glibc; the SS-5 would
-# need the uClibc-ng toolchain) and both Freedoom WADs with Freedoom's licence, laid out by
-# e2e/wisp/games.py as for wsh-lab wisp-vm; fbdoom-source.tar.gz is the corresponding source of the
-# GPL-2.0 executables (the pinned archive, the patches, build.sh), as in the wisp-fb release.
+# need the uClibc-ng toolchain), both Freedoom WADs with Freedoom's licence and wshdemo for the SS-5,
+# sun4u and the PC, laid out by e2e/wisp/games.py as for wsh-lab wisp-vm; fbdoom-source.tar.gz is
+# the corresponding source of the GPL-2.0 executables (the pinned archive, the patches, build.sh), as
+# in the wisp-fb release. wshdemo's source is this repository's e2e/3dfx (GPL-3).
 FROM ${DEBIAN} AS games
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
     && apt-get install --no-install-recommends --assume-yes python3 make patch gcc libc6-dev \
         gcc-sparc64-linux-gnu libc6-dev-sparc64-cross squashfs-tools ca-certificates
 COPY e2e/wisp/ /wisp/
+COPY --from=wshdemo /wshdemo/ /inputs/wshdemo/
 RUN mkdir -p /inputs /games /tmp/src/fbdoom-source && python3 /wisp/doom/fetch.py /inputs \
     && FBDOOM_CROSS=x86_64-linux-gnu- sh /wisp/doom/build.sh x86_64 /inputs/fbDOOM-*.tar.gz /inputs/fbdoom-x86_64 \
     && sh /wisp/doom/build.sh sparc64 /inputs/fbDOOM-*.tar.gz /inputs/fbdoom-sparc64 \
     && cd /wisp && python3 games.py --binary x86_64=/inputs/fbdoom-x86_64 \
-        --binary sparc64=/inputs/fbdoom-sparc64 --cache /inputs --output /games/wisp-games.squashfs \
+        --binary sparc64=/inputs/fbdoom-sparc64 --wshdemo sparc32=/inputs/wshdemo/wshdemo-sparc32 \
+        --wshdemo sparc64=/inputs/wshdemo/wshdemo-sparc64 --wshdemo x86_64=/inputs/wshdemo/wshdemo-x86_64 \
+        --cache /inputs --output /games/wisp-games.squashfs \
     && cp /inputs/fbDOOM-*.tar.gz /wisp/doom/build.sh /wisp/doom/README.md /tmp/src/fbdoom-source/ \
     && cp -r /wisp/doom/patches /tmp/src/fbdoom-source/ \
     && tar -C /tmp/src --owner=0 --group=0 --numeric-owner --mtime=@0 -czf /games/fbdoom-source.tar.gz fbdoom-source \
-    && ls /inputs/fbDOOM-*.tar.gz /inputs/freedoom-*.zip | sed 's|.*/|games disk: |' > /games/versions-games.txt
+    && ls /inputs/fbDOOM-*.tar.gz /inputs/freedoom-*.zip | sed 's|.*/|games disk: |' > /games/versions-games.txt \
+    && for d in /inputs/wshdemo/wshdemo-*; do echo "games disk: ${d##*/} $(sha256sum < "$d" | cut -c1-16)"; done >> /games/versions-games.txt
 
 # The firmware from the published pve-qemu-kvm (the project's own patched build, the files a PVE VM
 # uses): OpenBIOS for sparc32 and sparc64, SeaBIOS and the option ROMs QEMU's PC loads with -kernel

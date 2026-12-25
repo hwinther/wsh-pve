@@ -15,14 +15,15 @@ transcript up to the prompt, which the page shows in the terminal before it resu
 
 Modes: without one, the serial shell (the machine's own options and kernel). A machine with a
 "display" in the table has display modes as well (its "modes": "fb", wisp's framebuffer kernel
-at its shells, "doom", fbDOOM at its title screen), each with the display's devices, kernel,
-data disk and kernel command line and a snapshot of its own. A mode with a "device" runs on
+at its shells, "doom", fbDOOM at its title screen, "wshdemo", wshdemo in its first part), each
+with the display's devices, kernel, data disk (unless the mode has "disk": false) and kernel
+command line and a snapshot of its own. A mode with a "device" runs on
 another of the machine's displays (the display's "devices": sun4u's Creator3D next to its standard
-VGA), whose fields replace the display's own, and says with "kind" which of the two it is; `<arch>/<mode>` makes one of them,
-`<arch>/all` the serial one and every display mode. The snapshot is taken once the console shows
-the mode's first "ready" string (the prompt; fbDOOM's 70th frame). The display devices run with
--display none here and -display emscripten in the page: the display backend has no migration
-state, the devices do.
+VGA), whose fields replace the display's own, and says with "kind" which of the three it is;
+`<arch>/<mode>` makes one of them, `<arch>/all` the serial one and every display mode. The snapshot
+is taken once the console shows the mode's first "ready" string (the prompt; fbDOOM's 70th frame;
+wshdemo's first frame-rate line in the cube). The display devices run with -display none here and
+-display emscripten in the page: the display backend has no migration state, the devices do.
 Standard library only.
 """
 import json
@@ -69,7 +70,8 @@ def display_mode(machine, mode):
 
 
 def kind(mode, entry):
-    """What a display mode does: "fb" (wisp's shells) or "doom" (fbDOOM), by its "kind" or its key."""
+    """What a display mode does: "fb" (wisp's shells), "doom" (fbDOOM) or "wshdemo" (the 3dfx demo
+    through the software renderer), by its "kind" or its key."""
     return entry.get("kind", mode)
 
 
