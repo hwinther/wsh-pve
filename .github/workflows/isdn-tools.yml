@@ -1,8 +1,8 @@
 name: ISDN exchange tools
 
-# The tools of the ISDN exchange for the DBRI (e2e/isdn: the PH-socket relay with its TEI audit,
-# the Osmo-CC echo peer, the caller cc-call.py and the A-law tone measurement): their unit tests,
-# which need only Python 3.
+# The tools of the ISDN exchange for the DBRI (e2e/isdn: the PH-socket relay with its TEI audit
+# and unplugged line, the Osmo-CC echo peer, the caller cc-call.py, the A-law tone measurement and
+# the per-line routing configs): their unit tests, which need only Python 3.
 # The DBRI itself is tested by pve-qemu's qtest sun4m-dbri-isdn-test.
 
 on:

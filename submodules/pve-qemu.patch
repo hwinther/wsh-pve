@@ -70,10 +70,10 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index bc240a0..4271f1e 100644
+index bc240a0..5efe7b8 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
-@@ -73,3 +73,362 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
+@@ -73,3 +73,364 @@ pve/0059-PVE-backup-vma-reader-reject-invalid-block-info-inst.patch
  pve/0060-PVE-backup-vma-reader-fix-verbose-restore-of-disks-b.patch
  pve/0061-PVE-backup-vma-reader-keep-vmstate-data-at-its-offse.patch
  pve/0062-PVE-backup-pbs-process-chunks-in-parallel.patch
@@ -436,6 +436,8 @@ index bc240a0..4271f1e 100644
 +wsh/0435-tests-qtest-test-the-sun4u-CS4231-s-rate-on-the-D-Bu.patch
 +wsh/0436-hw-audio-cs4231-ebus-no-gap-for-a-buffer-loaded-just.patch
 +wsh/0437-tests-qtest-test-the-sun4u-CS4231-s-rate-with-late-T.patch
++wsh/0520-hw-audio-sun-dbri-run-the-B-channels-while-the-line.patch
++wsh/0521-tests-qtest-test-a-DBRI-B-pipe-after-the-exchange-cl.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -107738,6 +107740,191 @@ index 0000000..4c4bcaa
 + #ifdef CONFIG_DBUS_DISPLAY
 +     qtest_add_func("sun4u-cs4231/dbus-rate", test_dbus_rate);
 + #endif
+diff --git a/debian/patches/wsh/0520-hw-audio-sun-dbri-run-the-B-channels-while-the-line.patch b/debian/patches/wsh/0520-hw-audio-sun-dbri-run-the-B-channels-while-the-line.patch
+new file mode 100644
+index 0000000..20f6ddb
+--- /dev/null
++++ b/debian/patches/wsh/0520-hw-audio-sun-dbri-run-the-B-channels-while-the-line.patch
+@@ -0,0 +1,96 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] hw/audio/sun-dbri: run the B channels while the line is up
++
++The TE's B pipes on the PH-socket ran only while the exchange had a B
++channel active, and stopped when it took the channel back (DACT_REQ at
++the end of a call). On the S/T bus every frame carries both B channels
++while the line is up, whether or not the network has given them to a
++call; on one it hasn't, the NT sends ones and ignores the TE's octets.
++
++Two SS-10 guests with SunISDN 1.0.4 on Solaris 2.6 called each other
++through the exchange (PPP over B1). When one hung up, the exchange
++cleared the other's call and took its B1 back while a transmit
++descriptor was still queued on the B1 pipe. That guest's stack then
++stalled, by all signs in the dbri driver's close of the channel waiting
++for the descriptor: its PPP path did not end and it dialled nothing
++until the exchange activated a B channel for it again with the next
++incoming call, when it went on at once. Once its D channel also stopped
++answering the exchange's RR polls until the stack was restarted.
++
++The B channels now tick as long as the line is up (the exchange's NT in
++G3 and the TE in F7). A channel the exchange has activated works as
++before; on one it has not, the TE's octets go nowhere and the TE
++receives ones, so a pipe in HDLC mode hunts and a memory pipe fills
++with 0xff, as on the chip.
++
++Forwarded: no (changes LEMU-origin code, not for QEMU)
++---
++diff --git a/hw/audio/sun-dbri.c b/hw/audio/sun-dbri.c
++index 68c62c6..3e6b765 100644
++--- a/hw/audio/sun-dbri.c
+++++ b/hw/audio/sun-dbri.c
++@@ -28,13 +28,13 @@
++  * them and the far end of the line; the chip's HDLC (flags, bit stuffing,
++  * CRC) is modelled at the frame level. The B channels carry 64 kbit/s
++  * between pipes on their 8-bit time slots and the far end: an exchange's
++- * B channel (once it activates it) or the loopback plug; in an HDLC mode the
++- * chip's HDLC is modelled bit by bit there, as the far end sees the line's
++- * octets. Not implemented: the loopbacks of the TE and NT commands, the
++- * test commands, D-channel collisions, the NT's B channels on an exchange
++- * line and non-contiguous time slots. The CS4215 is modelled as far
++- * as the format, sample rate, output attenuation, input gain and input
++- * select go.
+++ * B channel (once it activates it; before and after, the line's B channels
+++ * still run, idle) or the loopback plug; in an HDLC mode the chip's HDLC is
+++ * modelled bit by bit there, as the far end sees the line's octets. Not
+++ * implemented: the loopbacks of the TE and NT commands, the test commands,
+++ * D-channel collisions, the NT's B channels on an exchange line and
+++ * non-contiguous time slots. The CS4215 is modelled as far as the format,
+++ * sample rate, output attenuation, input gain and input select go.
++  * Recording reads the machine's audiodev input; a backend without input
++  * (wav) records silence.
++  *
++@@ -1169,6 +1169,14 @@ static void dbri_hdlc_kick(DBRIState *s)
++  * channel 1 or 2) for a call and the chip then sends it DBRI_B_OCTETS
++  * octets (PH_PRIM_DATA_IND) each tick; the exchange answers with as many
++  * (PH_PRIM_DATA_REQ), which go into the receive pipe.
+++ *
+++ * Every frame on the S/T bus carries both B channels while the line is up,
+++ * whether or not the exchange has given them to a call: on one it hasn't,
+++ * the NT sends ones and ignores what the TE sends. So the TE's B pipes run
+++ * as long as the line is up. SunISDN on Solaris 2.6 stalls when the
+++ * exchange clears its call with a transmit descriptor still queued on the
+++ * B pipe until that descriptor is done: a pipe that stopped with the
+++ * exchange's B channel left it waiting for the next call.
++  */
++ 
++ /* Which B channel a time slot carries, or -1 */
++@@ -1198,14 +1206,13 @@ static int dbri_b_pipe(DBRIState *s, DBRIIface iface, int b, bool to_ser)
++     return -1;
++ }
++ 
++-/* Whether the B channels pass octets, and so the tick runs */
+++/* Whether the B channels pass octets, and so the tick runs: the line is up */
++ static bool dbri_b_live(DBRIState *s)
++ {
++     if (s->isdn_loopback) {
++         return dbri_d_up(s, DBRI_IF_TE) && dbri_d_up(s, DBRI_IF_NT);
++     }
++-    return s->xnt_tss == NT_G3 && dbri_d_up(s, DBRI_IF_TE) &&
++-           (s->b_active[0] || s->b_active[1]);
+++    return s->xnt_tss == NT_G3 && dbri_d_up(s, DBRI_IF_TE);
++ }
++ 
++ static void dbri_htx_bit(DBRIHdlcTx *h, int bit)
++@@ -1530,6 +1537,11 @@ static void dbri_b_tick(DBRIState *s)
++             dbri_b_send(s, DBRI_IF_TE, b, te, sizeof(te));
++             isdn_phsock_send(&s->phsock, PH_CHAN_B1 + b, PH_PRIM_DATA_IND,
++                              te, sizeof(te));
+++        } else {
+++            /* not the exchange's: the TE's octets go nowhere, ones come */
+++            dbri_b_send(s, DBRI_IF_TE, b, te, sizeof(te));
+++            memset(nt, 0xff, sizeof(nt));
+++            dbri_b_recv(s, DBRI_IF_TE, b, nt, sizeof(nt));
++         }
++     }
++     timer_mod(s->b_timer,
+diff --git a/debian/patches/wsh/0521-tests-qtest-test-a-DBRI-B-pipe-after-the-exchange-cl.patch b/debian/patches/wsh/0521-tests-qtest-test-a-DBRI-B-pipe-after-the-exchange-cl.patch
+new file mode 100644
+index 0000000..570847c
+--- /dev/null
++++ b/debian/patches/wsh/0521-tests-qtest-test-a-DBRI-B-pipe-after-the-exchange-cl.patch
+@@ -0,0 +1,77 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test a DBRI B pipe after the exchange clears
++
++sun4m-dbri-isdn-test gets b-cleared-phsock: the exchange activates the
++line and B1, then takes B1 back (DACT_REQ) with the line still up. A
++frame the guest then queues on B1's transmit pipe must complete (XCMP
++and EOL), and nothing more may reach the exchange on B1.
++
++It fails without the previous patch: the B pipes stopped with the
++exchange's B channel, and the descriptor never completed.
++
++Forwarded: no (tests LEMU-origin code, not for QEMU)
++---
++diff --git a/tests/qtest/sun4m-dbri-isdn-test.c b/tests/qtest/sun4m-dbri-isdn-test.c
++index e01e7b4..28d7b56 100644
++--- a/tests/qtest/sun4m-dbri-isdn-test.c
+++++ b/tests/qtest/sun4m-dbri-isdn-test.c
++@@ -1410,6 +1410,51 @@ static void test_b2_phsock(void)
++     b_phsock_end(&t, fd, dir, path);
++ }
++ 
+++/*
+++ * The exchange clears the call and takes B1 back; the line stays up. The
+++ * B channel still runs on the line, so a frame the guest queued after
+++ * that goes (nowhere) and its descriptor completes: Solaris 2.6's dbri
+++ * waits for that when the channel is closed. Nothing reaches the exchange
+++ * on B1 any more.
+++ */
+++static void test_b_cleared_phsock(void)
+++{
+++    static const uint8_t f[] = "after the clear";
+++    uint8_t m[4 + 256];
+++    char *dir, *path;
+++    Isdn t;
+++    int fd, i;
+++
+++    fd = b_phsock_start(&t, &dir, &path);
+++    b_pipe(&t, P_TE_B_TX, P_TE_TX, true, SDP_HDLC_D);
+++    b_pipe(&t, P_TE_B_RX, P_TE_RX, false, SDP_HDLC);
+++    b_activate(&t, fd, 1, true);
+++
+++    m[0] = 1;
+++    m[1] = PH_DACT_REQ;
+++    stw_he_p(m + 2, 0);
+++    g_assert_cmpint(send(fd, m, 4, 0), ==, 4);
+++    for (i = 0; i < 10; i++) {
+++        ph_read(&t, fd, m, sizeof(m));
+++        g_assert_cmpint(m[0], ==, 1);
+++        if (m[1] == PH_DACT_IND) {
+++            break;
+++        }
+++        g_assert_cmphex(m[1], ==, PH_DATA_IND);
+++    }
+++    g_assert_cmpint(i, <, 10);
+++
+++    td(&t, 0, f, sizeof(f), true, -1);
+++    give_b(&t, P_TE_B_TX, 0, true, SDP_HDLC_D);
+++    settle(&t);
+++    expect_intr(&t, P_TE_B_TX, INTR_XCMP);
+++    expect_intr(&t, P_TE_B_TX, INTR_EOL);
+++    expect_none(&t);
+++    g_assert_cmpint(recv(fd, m, sizeof(m), MSG_DONTWAIT), ==, -1);
+++    g_assert(errno == EAGAIN || errno == EWOULDBLOCK);
+++    b_phsock_end(&t, fd, dir, path);
+++}
+++
++ static uint8_t bitrev8(uint8_t b)
++ {
++     b = (b & 0xf0) >> 4 | (b & 0x0f) << 4;
++@@ -1502,6 +1547,7 @@ int main(int argc, char **argv)
++     qtest_add_func("/sun4m/dbri-isdn/b-phsock", test_b_phsock);
++     qtest_add_func("/sun4m/dbri-isdn/phsock-incoming", test_phsock_incoming);
++     qtest_add_func("/sun4m/dbri-isdn/b2-phsock", test_b2_phsock);
+++    qtest_add_func("/sun4m/dbri-isdn/b-cleared-phsock", test_b_cleared_phsock);
++     qtest_add_func("/sun4m/dbri-isdn/b-voice-phsock", test_b_voice_phsock);
++     return g_test_run();
++ }
 diff --git a/debian/pve-qemu-kvm.lintian-overrides b/debian/pve-qemu-kvm.lintian-overrides
 index 6fb5116..799c744 100644
 --- a/debian/pve-qemu-kvm.lintian-overrides
