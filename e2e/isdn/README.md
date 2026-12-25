@@ -445,7 +445,7 @@ call from one line to another, libosmo-cc routes by itself: a screening rule
 peer, here the called line's endpoint. That endpoint takes the call on its own port, brings its
 line up and offers the call to its terminal, and the two endpoints send the B channel to each other
 as RTP (CLEARMODE for a data call). Nothing sits between them, and each DBRI stays a TE on its
-own line. One DBRI fix was needed (pve-qemu `wsh/0520`, below).
+own line. One DBRI fix was needed (pve-qemu `wsh/0459`, below).
 
 `isdn-lines.py` writes the rules from a numbering plan, `/etc/wsh-isdn/lines`, one line per ISDN
 line with a fixed Osmo-CC port and the numbers of its terminals:
@@ -510,12 +510,12 @@ In each guest, the number is SunISDN's `cc_calling_nb` in `/etc/opt/SUNWisdn/te/
   4 s, then 265 ms each, and `rcp` moves 200,000 bytes in 28 s (58 kbit/s).
 
 A guest whose call the network clears (tried with the far guest's `isppp stop`) needs
-pve-qemu `wsh/0520`. Before it, the DBRI's B pipes stopped when the exchange took the B channel
+pve-qemu `wsh/0459`. Before it, the DBRI's B pipes stopped when the exchange took the B channel
 back with a transmit descriptor still queued, and SunISDN's stack stalled (by all signs in
 `dbri`'s close of the channel, waiting for that descriptor): the PPP path didn't end, and the guest
 dialled nothing (its pings went nowhere) until the exchange activated a B channel for it again
 with the next incoming call, when it went on at once. Once the D channel stopped answering the
-exchange's `RR` polls too, until `/etc/rc2.d/S91isdn stop` and `start`. With 0520 the B channels
+exchange's `RR` polls too, until `/etc/rc2.d/S91isdn stop` and `start`. With 0459 the B channels
 run as long as the line is up, as on the S/T bus, and both guests take and make call after call.
 
 ## Tests
