@@ -78,7 +78,12 @@ place of the display's own name, size, keyboard, options and ROM, and its `kind`
 `browser-check.mjs` alike. OpenBIOS runs the card's FCode since its patch 0054, Linux's `ffb`
 driver needs wisp's `linux-patches/0002` for `write()` on `/dev/fb0` (and pve-qemu `wsh/0416` for
 its byte stores), fbDOOM draws through the card's mapped 24-bit view (`e2e/wisp/doom/patches/08`) and wshdemo
-stores into its mapped 32-bit view, which the model keeps as plain RAM (`e2e/3dfx/soft/fbdev.c`). Each mode has its own snapshot
+stores into its mapped 32-bit view, which the model keeps as plain RAM (`e2e/3dfx/soft/fbdev.c`). On
+the SS-5 it maps the cg3 the same way. The std VGA's framebuffer it writes with `write()`: `/dev/fb0`
+belongs to a DRM driver there (`bochs`), and mapped, every page of every frame takes a write fault,
+which is slower (cube / tunnel / plasma 3.14 / 1.78 / 2.61 frames a second mapped against 4.54 / 2.21 /
+3.22 written on the PC, 2.25 / 1.16 / 1.92 against 2.58 / 1.29 / 2.22 on sun4u; `TCG=wasm`, the
+page's scripts in Node, medians of three runs, 2026-12-26). Each mode has its own snapshot
 (`wisp-pc-fb-256m`, `wisp-pc-doom-256m`, ...): `make-snapshot.py ... <arch>/all` makes them all.
 Doom runs at under one frame a second in the browser (the guide, "How fast"): it shows that the
 machine works, and is the thing to measure a faster QEMU with, not a game to play.
