@@ -15,6 +15,8 @@ this way too.
   PRODUCT        the package directory on the CD's slice 0  (Solaris 7: Solaris_2.7/Product)
                                                                                      (Solaris_2.6/Product)
   CD             the CD-ROM as Solaris names it (scsi6: c0t6d0)                       (c0t6d0)
+  AFTER          commands to run after the packages, one per line, in one shell,
+                 each at most 240 characters; one that fails fails the run            (none)
   RECONFIGURE    1: touch /reconfigure before the shutdown (a driver package)         (none)
 
 What it leaves in the guest: /var/sadm/wsh-lab-packages.log (pkgadd's output) and
@@ -27,7 +29,7 @@ import re
 from _sparc32 import DEFAULTS as BASE, PKGADD_ADMIN, login, power_off, prom_boot, qemu_args as sparc32_args
 
 DEFAULTS = {**BASE, "VGA": "none", "BOOT": "c", "ROOT_PASSWORD": "", "PKGS": "", "PRODUCT": "Solaris_2.6/Product",
-            "CD": "c0t6d0", "RECONFIGURE": ""}
+            "CD": "c0t6d0", "AFTER": "", "RECONFIGURE": ""}
 ADMIN = "/var/sadm/wsh-lab-admin"
 LOG = "/var/sadm/wsh-lab-packages.log"
 # what a package directory may be called (SVR4 abbreviations, per-platform suffixes like .m)
@@ -88,6 +90,10 @@ def run(m, v):
     m.snap(f"packages: {len(pkgs) - len(failed)} added, {len(failed)} failed")
     m.metrics["packages"] = pkgs
     m.metrics["packages_failed"] = failed + [f"{p} (unknown to pkginfo)" for p in unknown if p not in failed]
+    after = [c for c in v["AFTER"].split("\n") if c.strip()] if not failed and not unknown else []
+    bad = next((c for c in after if sh(m, c)), None)
+    if after:
+        m.snap("commands after the packages: " + ("failed" if bad else "done"))
     sh(m, "cd /; umount /mnt; /etc/init.d/volmgt start", 120)
     if v["RECONFIGURE"]:
         sh(m, "touch /reconfigure")
@@ -95,3 +101,5 @@ def run(m, v):
     if failed or unknown:
         raise AssertionError(f"packages: failed {', '.join(failed) or 'none'}; unknown to pkginfo afterwards"
                              f" {', '.join(unknown) or 'none'} ({LOG} in the guest)")
+    if bad:
+        raise AssertionError(f"failed after the packages: {bad}")
