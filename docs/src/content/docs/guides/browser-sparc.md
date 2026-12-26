@@ -345,9 +345,10 @@ Debian's kernel source and xterm.js, and OpenBIOS and SeaBIOS from this project'
 The two things from elsewhere are fbDOOM's source and Freedoom's release, checked against pinned
 SHA-256 sums. sid is taken from snapshot.debian.org at a fixed date, since sid itself drops the pinned
 versions within weeks.
-QEMU gets pve-qemu's `wsh/` patches and then the page's own in `web/patches/`, each with its reason
-at the top (the display and the SS-5 timer fix above); they go into the native QEMU
-that makes the snapshots too, since a migration stream only loads into the same device models.
+QEMU gets the upstream fixes pve-qemu carries (`debian/patches/extra/`), its `wsh/` patches and then
+the page's own in `web/patches/`, each with its reason at the top (the display and the SS-5 timer
+fix above); they go into the native QEMU that makes the snapshots too, since a migration stream only
+loads into the same device models.
 `--build-arg TCG=wasm` builds the emulators with the WebAssembly TCG backend of
 `web/patches/wasm-tcg/` instead of the interpreter (the files keep their names; the workflow's `tcg`
 input). The SS-5, sun4u and PC emulators share one build tree with QEMU's default devices; the Arm one has a

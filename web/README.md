@@ -29,10 +29,13 @@ python3 -m unittest discover -s web/tests -v
 | `emscripten-display.patch` | `-display emscripten`: the console's surface as RGBA in the module's shared memory for the page's canvas, and the page's keys (Linux key codes) and mouse into QEMU's input layer. Generic: written against plain upstream QEMU |
 | `slavio-timer-missed-ticks.patch` | the SS-5's system timer makes up for ticks a late main loop missed, so the guest's clock keeps to the wall clock (the system timer only: an SMP kernel can't take a burst of the processors' own) |
 
-`build-qemu.sh` applies them with `patch --fuzz=0` after the `wsh/` series taken from
-`submodules/pve-qemu.patch`, so a change to that series can stop one from applying: the build
-then fails at once with the patch's name. Refresh it against the series as it is (apply the
-`wsh/` patches to QEMU 11.1.3, make the change, diff).
+`build-qemu.sh` applies them with `patch --fuzz=0` after two series of pve-qemu's: its `extra/`
+patches (upstream fixes, from the `submodules/pve-qemu` commit this repository pins, so that
+submodule has to be checked out; `web/build.sh` does it) and the `wsh/` series taken from
+`submodules/pve-qemu.patch`. The `wsh/` patches are written against the package's tree and need the
+`extra/` ones; pve-qemu's `pve/` and `bitmap-mirror/` patches are not applied. A change to those
+series can stop a patch from applying: the build then fails at once with the patch's name. Refresh
+it against the series as they are (apply `extra/` and `wsh/` to QEMU 11.1.3, make the change, diff).
 
 **The TCG backend.** By default the modules run the guest's code with TCI, the interpreter.
 `docker build --build-arg TCG=wasm` (`TCG=wasm` for `build-qemu.sh`, the `tcg` input of

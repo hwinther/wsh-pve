@@ -3,7 +3,8 @@ name: Browser SPARC
 # Builds the binary files of the Browser SPARC page (docs/public/browser-sparc/, served at
 # /browser-sparc/) for its four machines (docs/public/browser-sparc/machines.json: the SS-5, sun4u,
 # PC and Arm virt): qemu-system-sparc, -sparc64, -x86_64 and -aarch64 for WebAssembly (wasm64, TCG
-# interpreter; upstream QEMU from Debian's source package with the wsh patches), OpenBIOS and SeaBIOS
+# interpreter; upstream QEMU from Debian's source package with pve-qemu's extra/ patches and the
+# wsh ones), OpenBIOS and SeaBIOS
 # from the published pve-qemu-kvm, wisp's kernels, Debian's xterm.js and the snapshots the page
 # resumes from (web/Dockerfile; the docs guide "Browser SPARC"), then runs every machine in headless
 # Chrome (mandel and the guest's clock; on the machines with a display, the canvas, the keyboard,
@@ -46,6 +47,9 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: The pve-qemu submodule (its patches, which the build applies in part)
+        run: git submodule update --init --depth 1 submodules/pve-qemu
 
       # The machine table against the build and the page (seconds; before the long build)
       - name: Machine table tests

@@ -279,6 +279,15 @@ class BuildCoversTable(unittest.TestCase):
         bins = {"qemu-system-" + t.removesuffix("-softmmu") for t in targets}
         self.assertEqual(bins, {m["qemu"] for m in MACHINES.values()})
 
+    def test_pve_patches(self):
+        # the wsh series is written on top of pve-qemu's extra/ patches: they are in the build
+        # context, the workflow checks the submodule out, and they go in before the wsh ones
+        self.assertIn("COPY submodules/pve-qemu/debian/patches/ /src/pve-patches/\n", read("web", "Dockerfile"))
+        self.assertIn("\n!submodules/pve-qemu/debian/patches/\n", read("web", "Dockerfile.dockerignore"))
+        self.assertIn("submodules/pve-qemu\n", read(".github", "workflows", "browser-sparc.yml"))
+        build = read("web", "scripts", "build-qemu.sh")
+        self.assertLess(build.index('< "$WORK/extra-series"'), build.index('< "$WORK/wsh-series"'))
+
     def test_dockerfile(self):
         text = read("web", "Dockerfile")
         loops = re.findall(r"for a in ([a-z0-9_ ]+); do", text)
