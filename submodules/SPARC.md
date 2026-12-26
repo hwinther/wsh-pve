@@ -10279,7 +10279,15 @@ configuration space as before. Without the file QEMU starts with a warning.
 the address of the IDPROM, which is the first NIC's; with true each takes its own. Linux's `sunhme`
 takes the IDPROM's for every card but a Quattro, whatever the variable says. OpenBSD and FreeBSD read
 the card's own in the runs below (made with true). Two NICs with one address are fine on two networks,
-not on one, and the PVE firewall's MAC filter would drop the second one's frames.
+not on one, and the PVE firewall's MAC filter should drop the second one's frames.
+
+**qemu-server** passes `-prom-env local-mac-address?=true` for a VM with OpenBoot and more than one
+`sunhme`, whatever else it has; one `sunhme`, OpenBIOS and the other machines have the command line
+they had. `args` comes last and QEMU takes the last value, so a `-prom-env local-mac-address?=...`
+there wins. A pve-qemu-kvm without `wsh/0471` warns (`OpenBoot: -prom-env local-mac-address? is not
+supported`) and starts the VM. cfg2cmd: `sparc64-openboot-serial` (two `sunhme`),
+`sparc64-openboot-local-mac-args`, `sparc64-openboot-one-sunhme` (and an e1000) and
+`sparc64-two-sunhme` (OpenBIOS).
 
 **Results** (lab, QEMU built from the series, run directly, OpenBoot 3.31, 1024 MB, ttya, the stored
 disks; the board's hme on 10.0.2.0/24, a `sunhme` with 52:54:00:aa:bb:02 on pciB on 10.0.3.0/24,
@@ -10295,8 +10303,9 @@ disks; the board's hme on 10.0.2.0/24, a `sunhme` with 52:54:00:aa:bb:02 on pciB
 | Solaris 9, the default (false) | | `hme2` has a driver and the first NIC's address; no traffic tried |
 | Solaris 9 and NetBSD 11.1 under OpenBIOS | | both cards have a driver, no ROM, the IDPROM's address on both; Solaris pings over the first; the second's traffic not tried |
 
-**Snapshots and migration.** NetBSD 11.1 saved and loaded: both NICs keep their addresses, the second pings after the load, and a reboot in the guest finds both again. A state from before the ROM loads into a QEMU that has it; the card
-stays as it was until QEMU is started again (NetBSD, also after a reboot in the guest). The other way
+**Snapshots and migration.** NetBSD 11.1 saved and loaded: both NICs keep their addresses, the second
+pings after the load, and a reboot in the guest finds both again. A state from before the ROM loads
+into a QEMU that has it; the card stays as it was until QEMU is started again (NetBSD, also after a reboot in the guest). The other way
 round fails (`Unknown ramblock "pci:01.0:01.0/sunhme.rom"`): a live migration to a node with an older
 pve-qemu-kvm, or a rollback to a new snapshot there, for an OpenBoot VM with a second `sunhme`.
 
@@ -10304,8 +10313,21 @@ pve-qemu-kvm, or a rollback to a new snapshot there, for an OpenBoot VM with a s
 the hme alone, with the ROM on it. The FCode has no `open` and `read`, so no network boot from the
 card.
 
-Not tested: anything through PVE, more than two NICs in a guest (three at `ok` and in the qtest), and
-two NICs on one network.
+**With qemu-server's command line** (what cfg2cmd generates for net0 BC:24:11:B2:46:03 and net1 ...:04,
+1024 MB, `serial0`; run in the lab without its PVE sockets, with the tap devices on Linux bridges, the
+bridges' addresses as peers, 1000-byte pings both ways):
+
+| Case | Result |
+| --- | --- |
+| Solaris 9, a bridge per NIC | `hme1` ...:3, `hme2` ...:4; 5 of 5 out and 3 of 3 in on each; the bridges learn each address on its own tap |
+| Solaris 9, both on one bridge | the same, the traffic of each address on its own NIC (a host route sends one peer over `hme2`) |
+| NetBSD 11.1, both on one bridge | ...:03 and ...:04; 3 of 3 in to each address, each arriving at its own NIC. The replies leave by `hme0`, the route of the network. The test's own route for a ping out of `hme1` was wrong, so that way is not shown |
+| The same with `local-mac-address?=false` in `args` | both ...:03; the bridge sends both to the first tap |
+| NetBSD, QEMU without `wsh/0470`-`0472` | the warning, boots; the second NIC is 00:00:00:00:00:00 and dead, as before |
+| NetBSD started without the option, saved, loaded with it | both ...:03 as before the save, both ping; after a reboot in the guest the second has ...:04 and pings |
+
+Not tested: anything through PVE (the MAC filter, a live migration between nodes), and more than two
+NICs in a guest (three at `ok` and in the qtest).
 
 ### NetBSD's early tick panic on sun4u (OpenBIOS 0049, 2026-12-18)
 
@@ -11940,9 +11962,8 @@ Tested in the e2e container (`e2e/tests/sparc-profiles.spec.ts`), without a gues
 
 ## Known gaps
 
-- **Sun's OpenBoot on sun4u:** no `nvram0`; NICs after the first share the first one's MAC address
-  in Solaris and NetBSD until `local-mac-address?` is true, and always in Linux ("A second NIC under
-  OpenBoot").
+- **Sun's OpenBoot on sun4u:** no `nvram0`; in Linux a second `sunhme` has the first one's MAC
+  address until it gets its own in the guest ("A second NIC under OpenBoot").
 - **Sound:** SS-5 only, playback only, and not in the web console ("Audio").
 - **CD as a disk in the web UI:** `cd_as_disk=1` (see "Supported profiles") has no field in the CD/DVD
   editor; the editor keeps it when the medium is changed or ejected.
