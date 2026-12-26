@@ -15,11 +15,6 @@ static float ui_scale(void)
 	return cnc_view.h * (1.0f / 480.0f);
 }
 
-static float text_scale(float u)
-{
-	return u >= 2.2f ? 2.0f : u >= 1.45f ? 1.5f : 1.0f;
-}
-
 static int sidebar_width(int h)
 {
 	return (int)(172.0f * (h * (1.0f / 480.0f)));
@@ -390,7 +385,7 @@ static void draw_vet_chevrons(float cx, float cy, int rank, float u)
 static void draw_battlefield_overlays(int pteam, int check_mode)
 {
 	float u = ui_scale();
-	float ts = text_scale(u);
+	float ts = u; /* hud_text() rounds it to whole pixels */
 
 	/* Building placement footprint preview on terrain */
 	if (gs.cursor_mode == MODE_PLACE && gs.sides[pteam].b_ready && gs.hover_gx >= 0) {
@@ -584,7 +579,7 @@ static void draw_selection_name_chip(int pteam, int check_mode)
 	if (check_mode)
 		return;
 	float u = ui_scale();
-	float ts = text_scale(u);
+	float ts = u; /* hud_text() rounds it to whole pixels */
 	char line[72];
 	int n_u = 0, n_b = 0, type_counts[UT_COUNT];
 	int first_uid = -1, first_bid = -1, dominant = -1, dom_n = 0;
@@ -686,6 +681,36 @@ static void draw_selection_name_chip(int pteam, int check_mode)
 	}
 }
 
+/* Word-wrapped text at most max_w wide; returns the y below its last line */
+static float hud_text_wrap(float x, float y, float sc, float max_w, float line_h, uint32_t argb, const char *t)
+{
+	char line[72];
+	int max_c = (int)(max_w / text_face(sc).adv);
+	if (max_c > (int)sizeof(line) - 1)
+		max_c = (int)sizeof(line) - 1;
+	if (max_c < 1)
+		max_c = 1;
+	while (*t) {
+		int n = 0, brk = 0;
+		while (t[n] && n < max_c) {
+			if (t[n] == ' ')
+				brk = n;
+			n++;
+		}
+		if (t[n] && t[n] != ' ' && brk > 0)
+			n = brk;
+		for (int i = 0; i < n; i++)
+			line[i] = t[i];
+		line[n] = 0;
+		hud_text(x, y, sc, argb, line);
+		y += line_h;
+		t += n;
+		while (*t == ' ')
+			t++;
+	}
+	return y;
+}
+
 /* Draw the Classic Right Sidebar, Minimap, Compute Meter, Production Strips & Banners */
 static void draw_sidebar_and_hud(const char *api_name, float fps, int show_fps, int check_mode)
 {
@@ -696,7 +721,7 @@ static void draw_sidebar_and_hud(const char *api_name, float fps, int show_fps, 
 
 	float W = (float)cnc_view.w, H = (float)cnc_view.h;
 	float u = ui_scale();
-	float ts = text_scale(u);
+	float ts = u; /* hud_text() rounds it to whole pixels */
 	float sbx = ui_lay.sb_x0;
 	char buf[112];
 
@@ -890,16 +915,16 @@ static void draw_sidebar_and_hud(const char *api_name, float fps, int show_fps, 
 		draw_bldg_icon(bt, bx1 - 7.5f * u, (by0 + by1) * 0.5f, u, locked ? 0xff4a5568U : accent);
 		if (locked)
 			hud_quad(bx0 + 1.0f, by0 + 1.0f, bx1 - 1.0f, by1 - 1.0f, 0x6610141cU);
-		hud_text(bx0 + 3.0f * u, by0 + 2.0f * u, ts * 0.80f, locked ? 0xff6a7488U : 0xfff0f4ffU, binfo[bt].short_name);
+		hud_text(bx0 + 3.0f * u, by0 + 1.0f * u, ts * 0.80f, locked ? 0xff6a7488U : 0xfff0f4ffU, binfo[bt].short_name);
 		if (locked)
-			hud_text(bx0 + 3.0f * u, by0 + 10.5f * u, ts * 0.72f, 0xff8896acU, "LOCKED");
+			hud_text(bx0 + 3.0f * u, by0 + 9.0f * u, ts * 0.72f, 0xff8896acU, "LOCKED");
 		else if (building_this && ps->b_ready)
-			hud_text(bx0 + 3.0f * u, by0 + 10.5f * u, ts * 0.78f, 0xff78ff90U, "READY!");
+			hud_text(bx0 + 3.0f * u, by0 + 9.0f * u, ts * 0.78f, 0xff78ff90U, "READY!");
 		else if (building_this && ps->b_paused)
-			hud_text(bx0 + 3.0f * u, by0 + 10.5f * u, ts * 0.78f, 0xffffb848U, "HOLD");
+			hud_text(bx0 + 3.0f * u, by0 + 9.0f * u, ts * 0.78f, 0xffffb848U, "HOLD");
 		else {
 			cnc_fmt(buf, sizeof(buf), "%dT", binfo[bt].cost);
-			hud_text(bx0 + 3.0f * u, by0 + 10.5f * u, ts * 0.78f, 0xff58e8c0U, buf);
+			hud_text(bx0 + 3.0f * u, by0 + 9.0f * u, ts * 0.78f, 0xff58e8c0U, buf);
 		}
 		if (is_hov) {
 			str_copy(ui_lay.tip_title, binfo[bt].name, sizeof(ui_lay.tip_title));
@@ -942,15 +967,15 @@ static void draw_sidebar_and_hud(const char *api_name, float fps, int show_fps, 
 		draw_unit_icon(ut, bx1 - 7.5f * u, (by0 + by1) * 0.5f, u, locked ? 0xff4a5568U : accent);
 		if (locked)
 			hud_quad(bx0 + 1.0f, by0 + 1.0f, bx1 - 1.0f, by1 - 1.0f, 0x6610141cU);
-		hud_text(bx0 + 3.0f * u, by0 + 2.0f * u, ts * 0.80f, locked ? 0xff6a7488U : 0xfff0f4ffU, uinfo[ut].short_name);
+		hud_text(bx0 + 3.0f * u, by0 + 1.0f * u, ts * 0.80f, locked ? 0xff6a7488U : 0xfff0f4ffU, uinfo[ut].short_name);
 		if (locked) {
-			hud_text(bx0 + 3.0f * u, by0 + 10.5f * u, ts * 0.72f, 0xff8896acU, "LOCKED");
+			hud_text(bx0 + 3.0f * u, by0 + 9.0f * u, ts * 0.72f, 0xff8896acU, "LOCKED");
 		} else if (qcnt > 0) {
 			cnc_fmt(buf, sizeof(buf), "%dT X%d", uinfo[ut].cost, qcnt);
-			hud_text(bx0 + 3.0f * u, by0 + 10.5f * u, ts * 0.78f, 0xffffdf68U, buf);
+			hud_text(bx0 + 3.0f * u, by0 + 9.0f * u, ts * 0.78f, 0xffffdf68U, buf);
 		} else {
 			cnc_fmt(buf, sizeof(buf), "%dT", uinfo[ut].cost);
-			hud_text(bx0 + 3.0f * u, by0 + 10.5f * u, ts * 0.78f, 0xff58e8c0U, buf);
+			hud_text(bx0 + 3.0f * u, by0 + 9.0f * u, ts * 0.78f, 0xff58e8c0U, buf);
 		}
 		if (is_hov) {
 			str_copy(ui_lay.tip_title, uinfo[ut].name, sizeof(ui_lay.tip_title));
@@ -978,7 +1003,8 @@ static void draw_sidebar_and_hud(const char *api_name, float fps, int show_fps, 
 	if (tip_on) {
 		hud_text(sbx + 10.0f * u, fy0 + 4.0f * u, ts * 0.85f, 0xffffe488U, ui_lay.tip_title);
 		hud_text(sbx + 10.0f * u, fy0 + 18.0f * u, ts * 0.78f, 0xff58e8c0U, ui_lay.tip_stats);
-		hud_text(sbx + 10.0f * u, fy0 + 34.0f * u, ts * 0.80f, 0xffd0dcf0U, ui_lay.tip_desc);
+		hud_text_wrap(sbx + 10.0f * u, fy0 + 32.0f * u, ts * 0.80f, W - sbx - 15.0f * u, 9.0f * u, 0xffd0dcf0U,
+			      ui_lay.tip_desc);
 	} else {
 		cnc_fmt(buf, sizeof(buf), "PWR: %d/%dW", ps->power_use, ps->power_out);
 		hud_text(sbx + 10.0f * u, fy0 + 5.0f * u, ts * 0.85f,
@@ -1149,7 +1175,7 @@ static void draw_rts_cursor(int mx, int my, int ctype, int check_mode)
 	} else if (ctype == CURSOR_REPAIR || ctype == CURSOR_SELL || ctype == CURSOR_ENTER) {
 		uint32_t col = ctype == CURSOR_SELL ? 0xffff5848U : 0xffffdf48U;
 		hud_box_outline(x - 7.0f * u, y - 7.0f * u, x + 7.0f * u, y + 7.0f * u, 1.8f * u, col);
-		hud_text(x + 9.0f * u, y - 4.0f * u, text_scale(u) * 0.85f, col,
+		hud_text(x + 9.0f * u, y - 4.0f * u, u * 0.85f, col,
 			 ctype == CURSOR_SELL ? "SELL" : ctype == CURSOR_REPAIR ? "FIX" : "MERGE");
 	} else {
 		/* Classic crisp tactical pointer arrow with dark outline */
@@ -1190,40 +1216,10 @@ static int menu_btn(float x0, float y0, float x1, float y1, int mx, int my,
 		hud_box_outline(x0, y0, x1, y1, sel ? 1.6f * u : 1.0f * u, brd);
 		float tw = text_w(label, ts);
 		float tx = (x0 + x1 - tw) * 0.5f;
-		float ty = (y0 + y1 - 8.0f * ts) * 0.5f;
+		float ty = (y0 + y1 - 9.0f * text_face(ts).k) * 0.5f;
 		hud_text(tx, ty, ts, tc, label);
 	}
 	return hov;
-}
-
-/* Word-wrapped text at most max_w wide; returns the y below its last line */
-static float hud_text_wrap(float x, float y, float sc, float max_w, float line_h, uint32_t argb, const char *t)
-{
-	char line[72];
-	int max_c = (int)(max_w / (6.0f * sc));
-	if (max_c > (int)sizeof(line) - 1)
-		max_c = (int)sizeof(line) - 1;
-	if (max_c < 1)
-		max_c = 1;
-	while (*t) {
-		int n = 0, brk = 0;
-		while (t[n] && n < max_c) {
-			if (t[n] == ' ')
-				brk = n;
-			n++;
-		}
-		if (t[n] && t[n] != ' ' && brk > 0)
-			n = brk;
-		for (int i = 0; i < n; i++)
-			line[i] = t[i];
-		line[n] = 0;
-		hud_text(x, y, sc, argb, line);
-		y += line_h;
-		t += n;
-		while (*t == ' ')
-			t++;
-	}
-	return y;
 }
 
 static const char *map_title_by_id(int id)
@@ -1244,7 +1240,7 @@ static int skirmish_menu_ui(struct menu_cfg *mc, int mx, int my, int do_draw, in
 {
 	float W = (float)cnc_view.w, H = (float)cnc_view.h;
 	float u = ui_scale();
-	float ts = text_scale(u);
+	float ts = u; /* hud_text() rounds it to whole pixels */
 	float pw = 576.0f * u, ph = 392.0f * u;
 	if (pw > W - 24.0f * u) pw = W - 24.0f * u;
 	float px0 = (W - pw) * 0.5f, py0 = (H - ph) * 0.5f;

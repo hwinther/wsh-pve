@@ -1717,6 +1717,8 @@ static void sim_tick(float dt)
 	/* Freeze the battlefield while the mission briefing overlay is up */
 	if (gs.briefing_open)
 		return;
+	/* Captures below and the campaign objectives can win the mission too: section 5 compares with this */
+	int prev_victory = gs.victory;
 
 	/* Regrow Token Shards slowly around Data Stream Vents */
 	gs.vent_t += dt;
@@ -2335,7 +2337,6 @@ static void sim_tick(float dt)
 		campaign_tick_objectives(dt);
 	{
 		int cnt[MAX_TEAMS] = {0, 0, 0, 0};
-		int prev_victory = gs.victory;
 		for (int i = 0; i < MAX_BLDGS; i++)
 			if (gs.bldgs[i].active && !bldg_is_fort(gs.bldgs[i].type) && gs.bldgs[i].team < MAX_TEAMS)
 				cnt[gs.bldgs[i].team]++;

@@ -166,14 +166,15 @@ static int gen_mipmaps(uint32_t *buf, int size)
 
 static void build_textures(const struct backend *be)
 {
-	/* 0: TEX_FONT (128x128 ARGB shadowed pixel font) */
+	/* 0: TEX_FONT (128x128 ARGB shadowed pixel fonts: 5x7 in the upper half, 4x7 in the lower) */
 	memset(mipbuf, 0, 128 * 128 * 4);
-	for (int ch = 32; ch < 96; ch++) {
-		int gx = ((ch - 32) & 15) * 8, gy = ((ch - 32) >> 4) * 16;
-		const uint8_t *gl = font_glyph(ch);
+	for (int i = 0; i < 128; i++) {
+		int narrow = i >> 6, cols = narrow ? 4 : 5;
+		int gx = (i & 15) * 8, gy = (i >> 4) * 16;
+		const uint8_t *gl = font_glyph(32 + (i & 63), narrow);
 		for (int ry = 0; ry < 7; ry++) {
-			for (int rx = 0; rx < 5; rx++) {
-				if ((gl[ry] >> (4 - rx)) & 1) {
+			for (int rx = 0; rx < cols; rx++) {
+				if ((gl[ry] >> (cols - 1 - rx)) & 1) {
 					int px = gx + 1 + rx, py = gy + 2 + ry;
 					if (!mipbuf[(py + 1) * 128 + px + 1])
 						mipbuf[(py + 1) * 128 + px + 1] = 0xe0000000U;
