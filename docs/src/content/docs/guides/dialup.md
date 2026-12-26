@@ -78,6 +78,10 @@ as `dialup * secret *` in `/etc/ppp/pap-secrets` and `/etc/ppp/chap-secrets` (mo
 Run it by hand with `cd /opt/atduck && ./atduck unix:/var/run/qemu-server/102.serial0`, or per VM
 with `e2e/dialup/files/atduck@.service` and the hookscript `dialup-hook.sh`. QEMU creates the socket
 as `root:root 0755`, so an unprivileged atduck cannot open it until the hookscript changes its group.
+To use the hookscript, copy it to the snippets directory of a storage with the content type
+**Snippets** (`/var/lib/vz/snippets` for `local`), make it executable (`chmod +x`), and choose it as
+root@pam in the VM's **Options → Hookscript**, or run
+`qm set 102 --hookscript local:snippets/dialup-hook.sh`.
 atduck exits when the VM stops (the unit restarts it), and its children outlive a plain kill (the
 unit kills the whole control group).
 

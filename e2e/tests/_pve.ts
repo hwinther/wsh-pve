@@ -396,6 +396,14 @@ export async function wshStreamingManagesWolf(): Promise<boolean> {
   return installedHas('/usr/share/perl5/PVE/API2/WshStreaming.pm', 'may_manage_wolf')
 }
 
+/**
+ * Whether the installed pve-manager has the Hookscript editor in the VM and container Options.
+ * TODO: remove with the skip once a pve-manager with it is published.
+ */
+export async function pveManagerHasHookscriptEditor(): Promise<boolean> {
+  return installedHas('/usr/share/pve-manager/js/pvemanagerlib.js', 'pveHookscriptEdit')
+}
+
 /** Whether the optional package wsh-streaming is installed. */
 export async function wshStreamingInstalled(): Promise<boolean> {
   return (await pveExec(['test', '-e', '/usr/share/perl5/PVE/API2/WshStreaming.pm'])).code === 0

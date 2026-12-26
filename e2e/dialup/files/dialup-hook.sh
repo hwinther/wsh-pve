@@ -1,5 +1,6 @@
 #!/bin/sh
-# PVE hookscript: qm set <vmid> --hookscript local:snippets/dialup-hook.sh
+# PVE hookscript: Options -> Hookscript in the web UI, or
+#   qm set <vmid> --hookscript local:snippets/dialup-hook.sh
 # Starts/stops the per-VM modem emulator together with the VM.  (Untested on a real PVE host.)
 vmid=$1; phase=$2
 sock=/var/run/qemu-server/$vmid.serial0
