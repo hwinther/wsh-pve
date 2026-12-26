@@ -15,6 +15,7 @@ python3 -m unittest discover -s web/tests -v
 | `Dockerfile` | the stages: Emscripten toolchain (Debian sid), QEMU's libraries (`scripts/build-deps.sh`), QEMU (`scripts/build-qemu.sh`), wisp's kernels (tier 1 and `kernel-fb`), wshdemo (`e2e/3dfx/demo/build-wisp.sh`), the games disk (fbDOOM, Freedoom and wshdemo), firmware and xterm.js, the snapshots, the bundle |
 | `build.sh` | `docker build --target dist` into `web/dist/` and a copy next to the page |
 | `patches/` | the page's own QEMU patches, applied after pve-qemu's `wsh/` series, each with its reason at the top |
+| `devices/` | `<target>.mak`: the devices of a target built without QEMU's default ones (Arm: the virt board and what its display modes attach); a device a mode in `machines.json` names has to be in it |
 | `patches/wasm-tcg/` | the WebAssembly TCG backend (Kohei Tokunaga's series, forward-ported; its README), applied only with `TCG=wasm` |
 | `scripts/build-deps.sh`, `scripts/build-qemu.sh` | glib, pixman, libffi, pcre2, zlib, libfdt, then QEMU, for wasm64; `build-qemu.sh` also builds the native QEMUs the snapshots come from |
 | `scripts/make-snapshot.py` | boots each machine in each mode on a native QEMU and saves it as a migration stream at its prompt (or at fbDOOM's title, or in wshdemo's cube) |
@@ -46,7 +47,8 @@ a WebAssembly module of its own. The files keep their names, so a build is one o
 (they add two hooks to every TCG backend). TCG is not part of a migration stream, so a snapshot
 loads into either build (the first measurements ran the Wasm-TCG modules from a TCI build's
 snapshots); no two builds make byte-identical snapshots anyway. The guide's
-"How fast" has the numbers. `--build-arg JOBS=<n>` limits the build's parallel jobs.
+"How fast" has the numbers. `--build-arg JOBS=<n>` limits the parallel jobs of each stage that compiles
+the libraries, QEMU and the kernels.
 
 The QEMU and libffi versions are pinned and come from sid, so the `Dockerfile` takes sid from
 snapshot.debian.org at a fixed date (`SID_SNAPSHOT`); move the date and the pins together.
@@ -62,7 +64,7 @@ scripts alike. A machine with a `display` has display modes next to the serial s
 | sun4u | std VGA at 640 x 480; PS/2 on the EBus 8042 (`-prom-env ps2-mouse?=true`) | `fb`, `doom`, `wshdemo` |
 | sun4u | Creator3D (`-vga ffb`, `QEMU,ffb.bin`) at 1152 x 900 in 24 bits; the Sun keyboard and mouse on the EBus su ports (`-machine sun-keyboard=on`) | `ffb`, `ffb-doom`, `ffb-wshdemo` |
 | PC | std VGA at 640 x 480; PS/2 on the i8042 | `fb`, `doom`, `wshdemo` |
-| Arm virt | none yet (the `minimal` device set has no bochs-display or virtio-keyboard) | |
+| Arm virt | `bochs-display` at 640 x 480 without its ROM (`romfile=`: there is no firmware to run it); `virtio-keyboard-pci` and `virtio-mouse-pci`; the games disk on `virtio-blk-pci` (`/dev/vda`) | `fb`, `doom`, `wshdemo` |
 
 `fb` boots `kernel-fb` with `wisp=shell` (a shell on the serial console and one on the screen),
 `doom` starts fbDOOM from the games disk with `freedoom1.rsp -fps`, and `wshdemo` starts wshdemo
@@ -85,10 +87,13 @@ which is slower (cube / tunnel / plasma 3.14 / 1.78 / 2.61 frames a second mappe
 3.22 written on the PC, 2.25 / 1.16 / 1.92 against 2.58 / 1.29 / 2.22 on sun4u; `TCG=wasm`, the
 page's scripts in Node, medians of three runs, 2026-12-26). Each mode has its own snapshot
 (`wisp-pc-fb-256m`, `wisp-pc-doom-256m`, ...): `make-snapshot.py ... <arch>/all` makes them all.
-Doom runs at under one frame a second in the browser (the guide, "How fast"): it shows that the
+Doom runs at under one frame a second in the browser with the interpreter, 11-14 on Arm virt with
+`TCG=wasm` (the guide, "How fast"): it shows that the
 machine works, and is the thing to measure a faster QEMU with, not a game to play.
 The SS-5's `kernel-fb` is built for one CPU (`TIER_FB_UP=1`): the SMP one's per-processor ticks nest
-until its stack runs out when the interpreter is too slow to finish one before the next.
+until its stack runs out when the interpreter is too slow to finish one before the next. Arm virt's
+has a 100 Hz tick (`TIER_FB_HZ100=1`): at arm64's 250 Hz the interpreter spent nearly all its time on
+the ticks, and the guest stood still for up to minutes (the guide, "How fast").
 The SS-5 has no `doom`: fbDOOM there needs the uClibc-ng toolchain of the `wisp-fb` release, and
 the games disk here is built with Debian's glibc compilers (`FBDOOM_CROSS` in
 `e2e/wisp/doom/build.sh`). wshdemo is static against the kernel's nolibc, so it is on the disk for

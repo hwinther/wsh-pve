@@ -7,9 +7,9 @@ name: Browser SPARC
 # wsh ones), OpenBIOS and SeaBIOS
 # from the published pve-qemu-kvm, wisp's kernels, Debian's xterm.js and the snapshots the page
 # resumes from (web/Dockerfile; the docs guide "Browser SPARC"), then runs every machine in headless
-# Chrome (mandel and the guest's clock; on the machines with a display, the canvas, the keyboard,
-# fbDOOM's frame rate and wshdemo's frame rate per part). The result is an artifact; with `publish`,
-# it also replaces the assets of the `browser-sparc` release, which repo-update.yml copies into the
+# Chrome (mandel and the guest's clock; in every display mode of machines.json, the canvas, the
+# keyboard and mouse, fbDOOM's frame rate or wshdemo's frame rate per part). The result is an
+# artifact; with `publish`, it also replaces the assets of the `browser-sparc` release, which repo-update.yml copies into the
 # Pages site on its next deploy.
 #
 # By hand only: the build takes a while (Emscripten builds glib and QEMU) and its inputs change
