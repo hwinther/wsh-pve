@@ -317,7 +317,10 @@ def link_media(target, a):
     which the lab keeps with the DOS floppies). A converted medium (MEDIA "from", e.g. the SunOS CD,
     OpenBSD 5.9's sets CD from the release's directory, the FreeDOS CD-ROM driver floppy from the FreeDOS
     disks in --floppy) that isn't there is made from its source with `lab.py media --convert`, as a user
-    would, and kept."""
+    would, and kept. A target whose answers go on a floppy (FreeBSD 4.11, its media CDs) needs the storage's
+    `floppy` content too: `lab.py install` makes that floppy there."""
+    if targets.TARGETS[target]["install"].get("answers", {}).get("drive", "").startswith("floppy"):
+        enable_floppy_content()
     for med in targets.TARGETS[target]["media"]:
         m = targets.MEDIA[med["name"]]
         if m["content"] == "floppy":

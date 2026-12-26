@@ -12,6 +12,7 @@ import sys
 import tempfile
 import types
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, HERE)
@@ -19,6 +20,7 @@ sys.path.insert(0, HERE)
 import answer_media  # noqa: E402
 import install  # noqa: E402
 import lab  # noqa: E402
+import pve_matrix  # noqa: E402
 import targets  # noqa: E402
 
 ISP = targets.TARGETS["freebsd411-isp"]
@@ -48,6 +50,29 @@ class Targets(unittest.TestCase):
         self.assertEqual((net["ip"], net["gateway"]), ("10.1.2.3", None))
         net = install.network_choice(targets.TARGETS["freebsd411"], argparse.Namespace(**args))
         self.assertEqual((net["ip"], net["gateway"]), (install.DEFAULT_IP, None))
+
+
+class Matrix(unittest.TestCase):
+    """Both targets are in the weekly install matrix (sparc-lab.yml, pve_matrix.py install)."""
+    def test_in_the_matrix(self):
+        with tempfile.TemporaryDirectory() as d:
+            for name in ("freebsd411", "freebsd411-isp"):
+                t = targets.TARGETS[name]
+                self.assertNotIn("matrix_skip", t)
+                self.assertNotIn("matrix_needs", t)
+                self.assertEqual(pve_matrix.plan(name, d), ("install", "no stored disk"))
+                self.assertEqual([targets.MEDIA[m["name"]]["lab"] for m in t["media"]],
+                                 [f"other-os/freebsd4.11/{m['name']}" for m in t["media"]])
+
+    def test_floppy_content_for_the_answers(self):
+        """The media are CDs, but the answers go on a floppy in the node's `local` storage."""
+        with tempfile.TemporaryDirectory() as d:
+            a = argparse.Namespace(iso=os.path.join(d, "iso"), floppy=os.path.join(d, "floppy"))
+            for name, times in (("freebsd411", 1), ("freebsd411-isp", 1), ("netbsd111-sparc64", 0)):
+                with mock.patch.object(pve_matrix, "enable_floppy_content") as enable, \
+                        mock.patch.object(pve_matrix, "ISO_DIR", os.path.join(d, "template", "iso")):
+                    pve_matrix.link_media(name, a)
+                self.assertEqual(enable.call_count, times, name)
 
 
 class AnswerFloppy(unittest.TestCase):

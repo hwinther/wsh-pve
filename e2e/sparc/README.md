@@ -2283,8 +2283,10 @@ autoconf`), more memory, the VGA console.
 
 `freebsd411` and `freebsd411-isp` (in `targets_dos.py` with the other x86 targets) install FreeBSD
 4.11-RELEASE i386; the second is the retro net's dial-in ISP (RETRONET.md, "Stage 5: the FreeBSD
-ISP": what it runs and why). The media are the user's own and not in the lab's ISO directory
-(`matrix_skip`).
+ISP": what it runs and why). The media are the user's own; the lab has them in
+`other-os/freebsd4.11/` of its ISO directory, and both targets are in the weekly install matrix
+(`pve_matrix.py install`, 2026-12-26: installed in 342 and 419 s, the stored disks boot-tested in 93 and
+118 s).
 
 - **Install** (`freebsd4-install.py`, `_freebsd4.py`): the loader's prompt on the screen gets `set
   console=comconsole` and `boot`; on COM1 the kernel configuration menu, the terminal type and
