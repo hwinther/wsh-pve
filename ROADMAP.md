@@ -1223,8 +1223,10 @@ merged; what is left of them is item 2 under "Next".
   - `nvram0` for sparc64 with OpenBoot (the M48T59; the lab showed `setenv` persists in a file):
     the profile, `-global sysbus-m48t59.drive=`, the qdev path for snapshots and backups, the UI,
     and leaving `boot-device` alone when the boot order hasn't changed. Owner decides.
-  - NICs after the first on pciB: OpenBoot gives them no MAC and Solaris no driver. A sunhme
-    FCode/VPD ROM in QEMU would fix both; not started.
+  - (NICs after the first: a driver in Solaris and a MAC address of their own since
+    `wsh/0470`-`0471` (`QEMU,hme.bin`) and qemu-server, which passes `-prom-env
+    local-mac-address?=true` for a VM with more than one `sunhme`. Linux's `sunhme` driver uses the
+    first NIC's address all the same.)
   - Solaris installed under OpenBIOS gets `hme1` under OpenBoot (a new instance for the board's
     NIC); the install targets could install under OpenBoot, or the guide's rename stays the answer.
   - Not tried: network boot (`net` alias), installs under OpenBoot, snapshots and migration of an

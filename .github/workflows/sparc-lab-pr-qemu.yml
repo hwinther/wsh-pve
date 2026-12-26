@@ -6,7 +6,7 @@ name: sparc lab PR QEMU
 # run from the pull request's sources: qemu-system-sparc and qemu-system-sparc64 from its patched
 # pve-qemu tree (e2e/sparc/pr-qemu.sh: the whole debian/patches series applied without fuzz,
 # --target-list=sparc-softmmu,sparc64-softmmu) and openbios-sparc32, openbios-sparc64,
-# QEMU,cgthree.bin, QEMU,m64B.bin and QEMU,ffb.bin from openbios/Dockerfile. pr-qemu.Dockerfile puts
+# QEMU,cgthree.bin, QEMU,m64B.bin, QEMU,ffb.bin and QEMU,hme.bin from openbios/Dockerfile. pr-qemu.Dockerfile puts
 # them into the lab image over the package's, and the same four targets install from their CDs: 11.1
 # and 9.3 on sun4u, 9.3 on an SS-5 and an SS-20 (e2e/sparc/tests/test_netbsd.py). What was built
 # (commit, QEMU --version, the series' last patch, the OpenBIOS commit and patches, the images'
@@ -68,7 +68,7 @@ jobs:
         run: |
           mkdir -p "$OUT/firmware"
           docker build --output "type=local,dest=$OUT/firmware" -f openbios/Dockerfile openbios
-          for f in openbios-sparc32 openbios-sparc64 "QEMU,cgthree.bin" "QEMU,m64B.bin" "QEMU,ffb.bin"; do
+          for f in openbios-sparc32 openbios-sparc64 "QEMU,cgthree.bin" "QEMU,m64B.bin" "QEMU,ffb.bin" "QEMU,hme.bin"; do
             if [ ! -s "$OUT/firmware/$f" ]; then
               echo "::error title=OpenBIOS::$f was not built: a patch in openbios/patches doesn't apply or the build failed (log above)"
               exit 1
@@ -115,7 +115,7 @@ jobs:
             echo "pve-qemu.patch: sha256 $(sha256sum submodules/pve-qemu.patch | cut -d' ' -f1)"
             echo "series: $(grep -cv '^[[:space:]]*\(#\|$\)' "$series") patches, last $(grep -v '^[[:space:]]*\(#\|$\)' "$series" | tail -n 1)"
             echo "openbios: $openbios_ref, ${#patches[@]} patches, last ${patches[-1]##*/}"
-            (cd "$OUT/firmware" && sha256sum openbios-sparc32 openbios-sparc64 "QEMU,cgthree.bin" "QEMU,m64B.bin" "QEMU,ffb.bin" | sed 's/^/firmware: /')
+            (cd "$OUT/firmware" && sha256sum openbios-sparc32 openbios-sparc64 "QEMU,cgthree.bin" "QEMU,m64B.bin" "QEMU,ffb.bin" "QEMU,hme.bin" | sed 's/^/firmware: /')
           } > "$OUT/versions.txt"
           rm "$OUT/bin/qemu-version.txt"
           { echo '```'; cat "$OUT/versions.txt"; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"

@@ -1087,10 +1087,20 @@ qm set <vmid> --bios ultra5-obp-3.31.bin --memory 1024   # back: qm set <vmid> -
   with `std`). With `serial0` or none it says `Keyboard not present. Using ttya` and the console is
   the serial port.
 - **NICs:** at most four as before. The first `sunhme` becomes the board's own NIC, OpenBoot's
-  `network@1,1` (qemu-server passes it with `-net nic`); further NICs go on PCI bus B, where
-  OpenBoot gives them no MAC address and Solaris has no driver for them. Without a `sunhme` (no NIC,
+  `network@1,1` (qemu-server passes it with `-net nic`); further NICs go on PCI bus B. With
+  pve-qemu-kvm `wsh/0470` a `sunhme` there has an FCode ROM, as a real card has: Solaris has a driver
+  for it (`hme2`), and its node in OpenBoot has its MAC address. Before it, and for other models,
+  OpenBoot gives them no MAC address, and Solaris has no driver for them. Without a `sunhme` (no NIC,
   or only virtio, e1000 or rtl8139) the board still has its own one, with no network behind it, as
   a real Ultra 5/10 does: FreeBSD's loader needs it.
+- **MAC addresses with two or more `sunhme`.** Each has the address of its `netX`: qemu-server sets
+  OpenBoot's `local-mac-address?` to true for such a VM. It is false by default, as on a real Ultra
+  5/10, and Solaris and NetBSD then use the first NIC's address on all of them;
+  `qm set <vmid> --args '-prom-env local-mac-address?=false'` brings that back. With a pve-qemu-kvm
+  without `wsh/0471` the VM starts with a warning and the NICs are as before. A VM that is migrated
+  live to an updated node keeps its addresses until the guest reboots. Linux's `sunhme` driver always
+  takes the first NIC's address; give the second its own in the guest
+  (`ip link set eth1 address ...`).
 - **Settings don't persist yet.** No NVRAM volume on sparc64: a `setenv` at the `ok` prompt lasts
   until the VM stops, and qemu-server sets `boot-device` at every start.
 - **Solaris installed under OpenBIOS boots under OpenBoot** (and back) without changes, but its NIC
