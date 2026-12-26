@@ -298,8 +298,15 @@ def disk_choice(t, name):
     return {**disk, "size": targets.DISKS[name]["size"], "geometry": targets.DISKS[name]["geometry"], "name": name}
 
 
-DATA_DISK_BUS = "scsi4"  # SCSI target 4: after the boot disk (3) in OpenBIOS's probe, before the CD (6)
-DATA_DISK_DEVICE = "c0t4d0"  # what Solaris calls it
+def data_disk_bus(t):
+    """--data-disk's drive: scsi4 (SCSI target 4: after the boot disk (3) in OpenBIOS's probe, before the
+    CD (6)), or ide1 on sun4u, where qemu-server takes IDE disks only."""
+    return "ide1" if t["disk"]["bus"].startswith("ide") else "scsi4"
+
+
+def data_disk_device(t):
+    """What Solaris calls it: c0t4d0, c0t1d0 on sun4u."""
+    return solaris_cd(data_disk_bus(t))
 
 
 DATA_MOUNTS = ("/data", "/usr/local")  # --data-mount
@@ -589,13 +596,13 @@ def save_config(vmid, work):
 
 
 def add_data_disk(a, work):
-    """--data-disk: a second disk on DATA_DISK_BUS with a Sun label (sunlabel.data_geometry), added
+    """--data-disk: a second disk on data_disk_bus() with a Sun label (sunlabel.data_geometry), added
     after the install so the installer's disk selection never sees it; the first boot makes its
     device nodes, newfs's slice 0 and mounts it on /data (solaris-firstboot.py, DATA_DISK)."""
     image = sunlabel.write_disk(os.path.join(work, "data-disk-label.raw"), a.data_disk,
                                 sunlabel.data_geometry(a.data_disk))
     try:
-        run("qm", "set", a.vmid, f"--{DATA_DISK_BUS}", f"{a.storage}:0,import-from={image},format=raw")
+        run("qm", "set", a.vmid, f"--{data_disk_bus(targets.TARGETS[a.target])}", f"{a.storage}:0,import-from={image},format=raw")
     finally:
         os.unlink(image)
     save_config(a.vmid, work)
@@ -963,7 +970,7 @@ class Scripted:
         t = job.target
         v = {**t["firstboot"].get("vars", {}), "ROOT_PASSWORD": job.root_password, "MARKER": job.marker(),
              "USER": job.a.user or "", "USER_PASSWORD": job.user_password if job.a.user else "",
-             "DATA_DISK": DATA_DISK_DEVICE if job.a.data_disk else "", "DATA_MOUNT": job.data_mount, **net_vars(job),
+             "DATA_DISK": data_disk_device(t) if job.a.data_disk else "", "DATA_MOUNT": job.data_mount, **net_vars(job),
              "KEYBOARD": getattr(job.a, "keyboard", None) or "us", "NIC_NAME": job.nic}
         # "at": "firstboot": media the first boot inserts itself (Windows 3.x on top of MS-DOS)
         v["SWAPS"] = scenario_swaps(later_media(job), "firstboot")
@@ -988,7 +995,7 @@ class Scripted:
             # without the password field: SunOS 4 keeps the hash in /etc/passwd itself
             v["COMMANDS"] += f"; grep '^{job.a.user}:' /etc/passwd | cut -d: -f1,3-"
         if job.a.data_disk:
-            v["COMMANDS"] += f"; prtvtoc /dev/rdsk/{DATA_DISK_DEVICE}s2; df -k {job.data_mount}"
+            v["COMMANDS"] += f"; prtvtoc /dev/rdsk/{data_disk_device(t)}s2; df -k {job.data_mount}"
         more = post_install_checks(job) if getattr(job.a, "post_install", None) else {}
         if getattr(job, "packages", None):
             pk = media_package_checks(job)
@@ -1037,19 +1044,19 @@ class PostInstall:
     --local-env, sets up PATH and the user's login shell."""
 
     def run(self, job):
-        a, b = job.a, targets.POST_INSTALL[job.a.post_install]
-        volid = job.volids[b["medium"]]
+        a, b, t = job.a, targets.POST_INSTALL[job.a.post_install], targets.TARGETS[job.a.target]
+        volid, drive = job.volids[b["medium"]], targets.bundle_drive(b, t)
         try:
-            run("qm", "set", a.vmid, f"--{b['drive']}", f"{volid},media=cdrom")
-            job.log(f"post-install {a.post_install}: {volid} in {b['drive']}")
+            run("qm", "set", a.vmid, f"--{drive}", f"{volid},media=cdrom")
+            job.log(f"post-install {a.post_install}: {volid} in {drive}")
             save_config(a.vmid, a.out)
-            v = {"ROOT_PASSWORD": job.root_password, "BUNDLE": a.post_install, "CD": f"c0t{b['drive'][4:]}d0",
-                 "DIR": b["dir"], "DATA_DISK": DATA_DISK_DEVICE, "BASEDIR": b["basedir"],
+            v = {"ROOT_PASSWORD": job.root_password, "BUNDLE": a.post_install, "CD": solaris_cd(drive),
+                 "DIR": b["dir"], "ORDER": b.get("order", ""), "DATA_DISK": data_disk_device(t), "BASEDIR": b["basedir"],
                  "USER": a.user or "", "LOCAL_ENV": "1" if a.local_env else "", "LOGIN_SHELL": b["shell"]}
             job.phase("postinstall", "solaris-post-install.py", v, b["timeout"])
         finally:
-            run("qm", "set", a.vmid, "--delete", b["drive"], check=False)
-            job.log(f"post-install CD removed ({b['drive']})")
+            run("qm", "set", a.vmid, "--delete", drive, check=False)
+            job.log(f"post-install CD removed ({drive})")
 
 
 def post_install_checks(job):
@@ -1059,7 +1066,8 @@ def post_install_checks(job):
     One command per console line (the tty takes 256 characters)."""
     a, b = job.a, targets.POST_INSTALL[job.a.post_install]
     base, pkgs = b["basedir"], f"/etc/wsh-lab-{a.post_install}.pkgs"
-    pairs = [(f"df -k {base} | tail -1 | sed 's/^/df: /'", rf"df: /dev/dsk/{DATA_DISK_DEVICE}s0\s.*\s{re.escape(base)}[ \t]*$")]
+    disk = data_disk_device(targets.TARGETS[a.target])
+    pairs = [(f"df -k {base} | tail -1 | sed 's/^/df: /'", rf"df: /dev/dsk/{disk}s0\s.*\s{re.escape(base)}[ \t]*$")]
     pairs += list(b["check"])
     pairs.append((f"n=0; for p in `cat {pkgs}`; do pkginfo -q $p && n=`expr $n + 1`; done;"
                   f" echo pkginfo knows $n of `cat {pkgs} | wc -w` packages", r"pkginfo knows ([1-9]\d*) of \1 packages"))
@@ -1198,7 +1206,7 @@ class Job:
         lines.append(f"network={self.net_text()}")
         lines.append(f"disk={self.disk_text()}")
         if self.a.data_disk:
-            lines.append(f"data_disk={DATA_DISK_DEVICE} {self.a.data_disk}G on {self.data_mount}")
+            lines.append(f"data_disk={data_disk_device(t)} {self.a.data_disk}G on {self.data_mount}")
         if getattr(self.a, "post_install", None):
             lines.append(f"post_install={self.a.post_install}" + (" local_env" if self.a.local_env else ""))
         if self.packages:
@@ -1284,7 +1292,7 @@ class Job:
             f"Console: {self.console_text()}",
             f"Hostname: {self.hostname}",
             f"Network: {self.net_text()}",
-            f"Disk: {self.disk_text()}" + (f"; data disk {DATA_DISK_DEVICE} ({DATA_DISK_BUS}) {a.data_disk} GiB on"
+            f"Disk: {self.disk_text()}" + (f"; data disk {data_disk_device(t)} ({data_disk_bus(t)}) {a.data_disk} GiB on"
                                          f" {self.data_mount}" if a.data_disk else ""),
             f"Marker: {t.get('marker', '/etc/wsh-lab-target')}",
         ]
@@ -1378,7 +1386,7 @@ def cmd_install(a):
         job.finish()
         if a.data_disk:
             add_data_disk(a, a.out)
-            job.log(f"data disk: {a.data_disk} GiB on {DATA_DISK_BUS} ({DATA_DISK_DEVICE}), Sun-labelled")
+            job.log(f"data disk: {a.data_disk} GiB on {data_disk_bus(t)} ({data_disk_device(t)}), Sun-labelled")
         method.firstboot(job)
         if a.post_install:
             PostInstall().run(job)
@@ -1553,13 +1561,14 @@ def add_commands(sub):
                    help="the first disk: one of the sizes the target was tested with (`targets` lists them; "
                         "Solaris 2.6: 3G, the default, or 9G)")
     i.add_argument("--data-disk", type=int, metavar="GIB",
-                   help="also a second, Sun-labelled disk of 1-32 GiB on scsi4, newfs'd and mounted on /data "
-                        "(or --data-mount)")
+                   help="also a second, Sun-labelled disk of 1-32 GiB on scsi4 (ide1 on sun4u), newfs'd and "
+                        "mounted on /data (or --data-mount)")
     i.add_argument("--data-mount", choices=DATA_MOUNTS,
                    help="with --data-disk: where it is mounted (/data; /usr/local with --post-install)")
     i.add_argument("--post-install", metavar="BUNDLE", choices=sorted(targets.POST_INSTALL),
                    help="Solaris: after the first boot, add a bundle's packages from its local CD onto the data "
-                        "disk on /usr/local (sun26gnu: the owner's GNU package CD, sun26gnu.iso; needs --data-disk)")
+                        "disk on /usr/local (sun26gnu: the owner's GNU package CD; wsh-sol-apps: a larger one made "
+                        "in the lab, with gcc, perl, python and openssh; needs --data-disk)")
     i.add_argument("--local-env", action="store_true",
                    help="with --post-install: /usr/local/bin and sbin on PATH (/etc/profile, the user's .profile), "
                         "MANPATH, and bash as --user's login shell (root keeps /sbin/sh)")

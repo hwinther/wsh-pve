@@ -136,7 +136,11 @@ For Solaris 2.6 and 7,
 .BI \-\-post\-install " sun26gnu"
 adds the SVR4 packages of the owner's own GNU package CD
 .RI ( sun26gnu.iso ,
-a local medium: not published, not downloaded) after the first boot, with
+a local medium: not published, not downloaded) after the first boot;
+.BI \-\-post\-install " wsh\-sol\-apps"
+(Solaris 2.6 on the SS-5 and SS-20, 7 on sun4u) those of a larger local CD
+.RI ( wsh\-sol\-apps.iso ,
+which needs a data disk of 2 GiB). Both use
 .B pkgadd \-n
 and an admin file, onto the data disk, which
 .B \-\-data\-disk
