@@ -70,10 +70,10 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index 542c06b..96743b6 100644
+index 542c06b..d3de5d1 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
-@@ -95,3 +95,397 @@ extra/0026-vhost-only-start-enabled-queues-and-only-stop-starte.patch
+@@ -95,3 +95,401 @@ extra/0026-vhost-only-start-enabled-queues-and-only-stop-starte.patch
  extra/0027-vhost-net-do-not-attach-the-backend-to-a-queue-that-.patch
  extra/0028-vhost-refuse-rings-outside-of-guest-RAM.patch
  extra/0029-vhost-use-the-started-state-for-dirty-logging-and-ri.patch
@@ -471,6 +471,10 @@ index 542c06b..96743b6 100644
 +wsh/0470-hw-sparc64-sun4u-FCode-for-a-sunhme-in-a-PCI-slot-un.patch
 +wsh/0471-hw-sparc64-sun4u-local-mac-address-for-OpenBoot-from.patch
 +wsh/0472-tests-qtest-test-the-ROM-of-a-sunhme-in-a-PCI-slot-u.patch
++wsh/0473-target-sparc-pil-keeps-4-bits.patch
++wsh/0474-tests-qtest-test-that-sun4u-s-pil-keeps-4-bits.patch
++wsh/0475-target-sparc-only-PSTATE.IE-and-PIL-hold-a-sun4u-int.patch
++wsh/0476-tests-qtest-test-what-holds-a-sun4u-interrupt-back.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -117852,6 +117856,445 @@ index 0000000..5a1617e
 ++    g_free(rom_file);
 ++    g_free(dir);
 ++    return ret;
+++}
+diff --git a/debian/patches/wsh/0473-target-sparc-pil-keeps-4-bits.patch b/debian/patches/wsh/0473-target-sparc-pil-keeps-4-bits.patch
+new file mode 100644
+index 0000000..d088a96
+--- /dev/null
++++ b/debian/patches/wsh/0473-target-sparc-pil-keeps-4-bits.patch
+@@ -0,0 +1,22 @@
++From: Jade Nekotenshi <nekotenshi0@gmail.com>
++Subject: [PATCH] target/sparc: %pil keeps 4 bits
++
++A write of %pil took the whole value. Solaris' boot loader writes 0x100
++and means 0: %pil then read back 0x100 and held every interrupt back.
++
++Origin: https://github.com/tenox7/lemu/commit/1c188f54769e4c7e3d9ea180aa1d7884b1b760c9
++---
++diff --git a/target/sparc/win_helper.c b/target/sparc/win_helper.c
++index d57186b..4125fe8 100644
++--- a/target/sparc/win_helper.c
+++++ b/target/sparc/win_helper.c
++@@ -532,7 +532,8 @@ void helper_wrpil(CPUSPARCState *env, target_ulong new_pil)
++ #if !defined(CONFIG_USER_ONLY)
++     trace_win_helper_wrpil(env->psrpil, (uint32_t)new_pil);
++ 
++-    env->psrpil = new_pil;
+++    /* PIL is 4 bits: Solaris's boot loader writes 0x100 and means 0 */
+++    env->psrpil = new_pil & 0xf;
++ 
++     if (cpu_interrupts_enabled(env) && irq_check_needed(env)) {
++         bql_lock();
+diff --git a/debian/patches/wsh/0474-tests-qtest-test-that-sun4u-s-pil-keeps-4-bits.patch b/debian/patches/wsh/0474-tests-qtest-test-that-sun4u-s-pil-keeps-4-bits.patch
+new file mode 100644
+index 0000000..22deca5
+--- /dev/null
++++ b/debian/patches/wsh/0474-tests-qtest-test-that-sun4u-s-pil-keeps-4-bits.patch
+@@ -0,0 +1,159 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test that sun4u's %pil keeps 4 bits
++
++New sun4u-pil-test: a program in RAM writes 0x100, 0x105 and 0x104 to
++%pil, reads it back and posts soft interrupt 5, which has to be taken at
++0, held back at 5 and taken at 4. Without the fix %pil reads 0x100.
++
++Signed-off-by: Hans Christian Winther-Sorensen <hc@wsh.no>
++---
++diff --git a/tests/qtest/meson.build b/tests/qtest/meson.build
++index 6a92031..c3cf2bc 100644
++--- a/tests/qtest/meson.build
+++++ b/tests/qtest/meson.build
++@@ -251,7 +251,8 @@ qtests_sparc64 = \
++    'sun4u-dirty-code-test', 'sun4u-mmu-trap-test',
++    'sun4u-ultra5-test', 'sun4u-tick-disable-test', 'sun4u-cs4231-test',
++    'sun4u-hme-rom-test',
++-   'sun4u-powerdown-test', 'sun4u-sunmouse-test', 'sun4u-ivec-inr-test'] +   (host_os != 'windows' ? ['sun4u-sunhme-reset-test', 'sun4u-sab82532-test'] : []) + \
+++   'sun4u-powerdown-test', 'sun4u-sunmouse-test', 'sun4u-ivec-inr-test',
+++   'sun4u-pil-test'] +   (host_os != 'windows' ? ['sun4u-sunhme-reset-test', 'sun4u-sab82532-test'] : []) + \
++   (config_all_devices.has_key('CONFIG_SUN4V_LDOM') and host_os != 'windows' ? ['sun4v-ldom-test'] : [])
++ 
++ qtests_npcm7xx = \
++diff --git a/tests/qtest/sun4u-pil-test.c b/tests/qtest/sun4u-pil-test.c
++new file mode 100644
++index 0000000..dd52bce
++--- /dev/null
+++++ b/tests/qtest/sun4u-pil-test.c
++@@ -0,0 +1,130 @@
+++/*
+++ * QTest: %pil keeps 4 bits on sun4u
+++ *
+++ * PIL is a 4-bit register: a write takes the low 4 bits of the value.
+++ * Solaris's boot loader writes 0x100 and means 0. With the whole value
+++ * kept, %pil read back 0x100 and no interrupt level was above it: a soft
+++ * interrupt that was posted then waited until the next write of %pil.
+++ *
+++ * The PROM jumps to a program in RAM with the MMU off. It writes %pil,
+++ * reads it back, and posts soft interrupt 5. The handler of level 5 counts
+++ * and clears it. A write of %pstate ends a translation block, and
+++ * QEMU takes an interrupt between two of them.
+++ *
+++ * SPDX-License-Identifier: GPL-2.0-or-later
+++ */
+++
+++#include "qemu/osdep.h"
+++#include "libqtest.h"
+++#include "qemu/bswap.h"
+++
+++#define CODE_PA         0x10000ULL
+++#define TBA_PA          0x20000ULL      /* 32K aligned */
+++#define VEC_PA(tt)      (TBA_PA + ((tt) << 5))
+++#define TT_LEVEL5       0x45
+++
+++/* RAM, reached from %g0: what the program saw */
+++#define RAM_COUNT       0x800ULL        /* level 5 interrupts taken */
+++#define RAM_PIL_0       0x808ULL        /* %pil after a write of 0x100 */
+++#define RAM_COUNT_0     0x810ULL        /* taken at that %pil */
+++#define RAM_PIL_5       0x818ULL        /* %pil after a write of 0x105 */
+++#define RAM_COUNT_5     0x820ULL        /* taken at that %pil */
+++#define RAM_COUNT_4     0x828ULL        /* taken after a write of 0x104 */
+++#define RAM_DONE        0x830ULL
+++
+++static const uint32_t code[] = {
+++    0x8f902000,     /*        wrpr  %g0, 0, %tl */
+++    0x03000080,     /*        sethi %hi(0x20000), %g1 */
+++    0x8b906000,     /*        wrpr  %g1, 0, %tba */
+++    0x91902100,     /*        wrpr  %g0, 0x100, %pil */
+++    0x8d902006,     /*        wrpr  %g0, 6, %pstate    PRIV, IE */
+++    0x85520000,     /*        rdpr  %pil, %g2 */
+++    0xc4702808,     /*        stx   %g2, [%g0 + 0x808] */
+++    0xa9802020,     /*        wr    %g0, 0x20, %set_softint */
+++    0x8d902006,     /*        wrpr  %g0, 6, %pstate    the same */
+++    0xc4582800,     /*        ldx   [%g0 + 0x800], %g2 */
+++    0xc4702810,     /*        stx   %g2, [%g0 + 0x810] */
+++    0x91902105,     /*        wrpr  %g0, 0x105, %pil */
+++    0x85520000,     /*        rdpr  %pil, %g2 */
+++    0xc4702818,     /*        stx   %g2, [%g0 + 0x818] */
+++    0xa9802020,     /*        wr    %g0, 0x20, %set_softint */
+++    0x8d902006,     /*        wrpr  %g0, 6, %pstate    the same */
+++    0xc4582800,     /*        ldx   [%g0 + 0x800], %g2 */
+++    0xc4702820,     /*        stx   %g2, [%g0 + 0x820] */
+++    0x91902104,     /*        wrpr  %g0, 0x104, %pil */
+++    0x8d902006,     /*        wrpr  %g0, 6, %pstate    the same */
+++    0xc4582800,     /*        ldx   [%g0 + 0x800], %g2 */
+++    0xc4702828,     /*        stx   %g2, [%g0 + 0x828] */
+++    0x84102001,     /*        mov   1, %g2 */
+++    0xc4702830,     /*        stx   %g2, [%g0 + 0x830] */
+++    0x10800000,     /* done:  ba    done */
+++    0x01000000,     /*         nop */
+++};
+++
+++static const uint32_t level5[] = {
+++    0xc2582800,     /*        ldx   [%g0 + 0x800], %g1 */
+++    0x82006001,     /*        inc   %g1 */
+++    0xc2702800,     /*        stx   %g1, [%g0 + 0x800] */
+++    0xab802020,     /*        wr    %g0, 0x20, %clear_softint */
+++    0x83f00000,     /*        retry */
+++};
+++
+++/* PROM: at the power-on reset vector (+ 0x20), jump to the program */
+++static char *write_prom(void)
+++{
+++    uint32_t be[16] = { 0 };
+++    char *path = NULL;
+++    int fd;
+++
+++    be[8] = cpu_to_be32(0x03000040);    /* sethi %hi(0x10000), %g1 */
+++    be[9] = cpu_to_be32(0x81c06000);    /* jmpl  %g1, %g0 */
+++    be[10] = cpu_to_be32(0x01000000);   /* nop */
+++    fd = g_file_open_tmp("sun4u-pil-prom-XXXXXX", &path, NULL);
+++    g_assert_cmpint(fd, >=, 0);
+++    g_assert_cmpint(write(fd, be, sizeof(be)), ==, sizeof(be));
+++    close(fd);
+++    return path;
+++}
+++
+++static void test_four_bits(void)
+++{
+++    g_autofree char *prom = write_prom();
+++    gint64 end = g_get_monotonic_time() + 10 * G_TIME_SPAN_SECOND;
+++    QTestState *qts = qtest_initf("-machine sun4u -accel tcg -nodefaults "
+++                                  "-bios %s -S", prom);
+++    int i;
+++
+++    for (i = 0; i < ARRAY_SIZE(code); i++) {
+++        qtest_writel(qts, CODE_PA + 4 * i, code[i]);
+++    }
+++    for (i = 0; i < ARRAY_SIZE(level5); i++) {
+++        qtest_writel(qts, VEC_PA(TT_LEVEL5) + 4 * i, level5[i]);
+++    }
+++    qtest_qmp_assert_success(qts, "{'execute': 'cont'}");
+++    while (!qtest_readq(qts, RAM_DONE) && g_get_monotonic_time() < end) {
+++        g_usleep(10 * 1000);
+++    }
+++    g_assert_cmpuint(qtest_readq(qts, RAM_DONE), ==, 1);
+++
+++    /* 0x100 is 0: level 5 is taken at once */
+++    g_assert_cmphex(qtest_readq(qts, RAM_PIL_0), ==, 0);
+++    g_assert_cmpuint(qtest_readq(qts, RAM_COUNT_0), ==, 1);
+++    /* 0x105 is 5: level 5 waits, until 0x104 makes it 4 */
+++    g_assert_cmphex(qtest_readq(qts, RAM_PIL_5), ==, 5);
+++    g_assert_cmpuint(qtest_readq(qts, RAM_COUNT_5), ==, 1);
+++    g_assert_cmpuint(qtest_readq(qts, RAM_COUNT_4), ==, 2);
+++
+++    qtest_quit(qts);
+++    unlink(prom);
+++}
+++
+++int main(int argc, char **argv)
+++{
+++    g_test_init(&argc, &argv, NULL);
+++
+++    if (qtest_has_accel("tcg")) {
+++        qtest_add_func("sun4u-pil/four-bits", test_four_bits);
+++    }
+++
+++    return g_test_run();
+++}
+diff --git a/debian/patches/wsh/0475-target-sparc-only-PSTATE.IE-and-PIL-hold-a-sun4u-int.patch b/debian/patches/wsh/0475-target-sparc-only-PSTATE.IE-and-PIL-hold-a-sun4u-int.patch
+new file mode 100644
+index 0000000..e13f1f7
+--- /dev/null
++++ b/debian/patches/wsh/0475-target-sparc-only-PSTATE.IE-and-PIL-hold-a-sun4u-int.patch
+@@ -0,0 +1,46 @@
++From: Jade Nekotenshi <nekotenshi0@gmail.com>
++Subject: [PATCH] target/sparc: only PSTATE.IE and PIL hold a sun4u interrupt back
++
++An interrupt also waited while the trap type at the current trap level was
++that of a higher interrupt level, whether that interrupt was done or not.
++FreeBSD runs its kernel at TL 1: after a tick interrupt from a process the
++type stayed, and lower interrupts waited until the kernel went back to a
++process. The CPU looks at PSTATE.IE and PIL only.
++
++Origin: https://github.com/tenox7/lemu/commit/e9f7e924134a89eb41de15fbd5ed35bb8d20a642
++---
++diff --git a/target/sparc/int64_helper.c b/target/sparc/int64_helper.c
++index cde69c8..a8d5b58 100644
++--- a/target/sparc/int64_helper.c
+++++ b/target/sparc/int64_helper.c
++@@ -139,12 +139,12 @@ void cpu_check_irqs(CPUSPARCState *env)
++                 int old_interrupt = env->interrupt_index;
++                 int new_interrupt = TT_EXTINT | i;
++ 
++-                if (unlikely(env->tl > 0 && cpu_tsptr(env)->tt > new_interrupt
++-                  && ((cpu_tsptr(env)->tt & 0x1f0) == TT_EXTINT))) {
++-                    trace_sparc64_cpu_check_irqs_noset_irq(env->tl,
++-                                                      cpu_tsptr(env)->tt,
++-                                                      new_interrupt);
++-                } else if (old_interrupt != new_interrupt) {
+++                /*
+++                 * Only PSTATE.IE and PIL hold an interrupt back. The trap
+++                 * type at this trap level does not: FreeBSD runs its kernel
+++                 * at TL 1, where TT may be of a tick interrupt long done.
+++                 */
+++                if (old_interrupt != new_interrupt) {
++                     env->interrupt_index = new_interrupt;
++                     trace_sparc64_cpu_check_irqs_set_irq(i, old_interrupt,
++                                                          new_interrupt);
++diff --git a/target/sparc/trace-events b/target/sparc/trace-events
++index 99850bf..a3ce9a2 100644
++--- a/target/sparc/trace-events
+++++ b/target/sparc/trace-events
++@@ -51,7 +51,6 @@ int_helper_set_softint(uint32_t softint) "new 0x%08x"
++ int_helper_clear_softint(uint32_t softint) "new 0x%08x"
++ int_helper_write_softint(uint32_t softint) "new 0x%08x"
++ sparc64_cpu_check_irqs_reset_irq(int intno) "Reset CPU IRQ (current interrupt 0x%x)"
++-sparc64_cpu_check_irqs_noset_irq(uint32_t tl, uint32_t tt, int intno) "Not setting CPU IRQ: TL=%d current 0x%x >= pending 0x%x"
++ sparc64_cpu_check_irqs_set_irq(unsigned int i, int old, int new) "Set CPU IRQ %d old=0x%x new=0x%x"
++ sparc64_cpu_check_irqs_disabled(uint32_t pil, uint32_t pil_in, uint32_t softint, int intno) "Interrupts disabled, pil=0x%08x pil_in=0x%08x softint=0x%08x current interrupt 0x%x"
++ 
+diff --git a/debian/patches/wsh/0476-tests-qtest-test-what-holds-a-sun4u-interrupt-back.patch b/debian/patches/wsh/0476-tests-qtest-test-what-holds-a-sun4u-interrupt-back.patch
+new file mode 100644
+index 0000000..48ece35
+--- /dev/null
++++ b/debian/patches/wsh/0476-tests-qtest-test-what-holds-a-sun4u-interrupt-back.patch
+@@ -0,0 +1,188 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test what holds a sun4u interrupt back
++
++New sun4u-irq-level-test: the handler of soft interrupt 14 stays at TL 1
++and posts soft interrupt 5. It has to wait while %pil is 5 and while
++PSTATE.IE is off, and come at TL 2 once neither holds it. Without the
++fix it waited until the level 14 handler had returned.
++
++Signed-off-by: Hans Christian Winther-Sorensen <hc@wsh.no>
++---
++diff --git a/tests/qtest/meson.build b/tests/qtest/meson.build
++index c3cf2bc..4728efd 100644
++--- a/tests/qtest/meson.build
+++++ b/tests/qtest/meson.build
++@@ -252,7 +252,7 @@ qtests_sparc64 = \
++    'sun4u-ultra5-test', 'sun4u-tick-disable-test', 'sun4u-cs4231-test',
++    'sun4u-hme-rom-test',
++    'sun4u-powerdown-test', 'sun4u-sunmouse-test', 'sun4u-ivec-inr-test',
++-   'sun4u-pil-test'] +   (host_os != 'windows' ? ['sun4u-sunhme-reset-test', 'sun4u-sab82532-test'] : []) + \
+++   'sun4u-pil-test', 'sun4u-irq-level-test'] +   (host_os != 'windows' ? ['sun4u-sunhme-reset-test', 'sun4u-sab82532-test'] : []) + \
++   (config_all_devices.has_key('CONFIG_SUN4V_LDOM') and host_os != 'windows' ? ['sun4v-ldom-test'] : [])
++ 
++ qtests_npcm7xx = \
++diff --git a/tests/qtest/sun4u-irq-level-test.c b/tests/qtest/sun4u-irq-level-test.c
++new file mode 100644
++index 0000000..95e026a
++--- /dev/null
+++++ b/tests/qtest/sun4u-irq-level-test.c
++@@ -0,0 +1,159 @@
+++/*
+++ * QTest: only PSTATE.IE and PIL hold an interrupt back on sun4u
+++ *
+++ * The CPU takes interrupt_level_n when PSTATE.IE is set and n is above
+++ * %pil, whatever the trap level and the type of the last trap are. QEMU
+++ * also held it back while %tt at this trap level was that of a higher
+++ * interrupt level. FreeBSD runs its whole kernel at TL 1: after a tick
+++ * interrupt (level 14) from a process %tt stayed 0x4e there, and lower
+++ * interrupts waited until the kernel went back to a process.
+++ *
+++ * The PROM jumps to a program in RAM with the MMU off. It posts soft
+++ * interrupt 14; the handler stays at TL 1, sets %pil and turns interrupts
+++ * on, as FreeBSD does, and posts soft interrupt 5. The handler of level 5
+++ * stores %tl and %tt of the level it interrupted. A write of
+++ * %pstate or %pil ends a translation block, and QEMU takes an interrupt
+++ * between two of them.
+++ *
+++ * SPDX-License-Identifier: GPL-2.0-or-later
+++ */
+++
+++#include "qemu/osdep.h"
+++#include "libqtest.h"
+++#include "qemu/bswap.h"
+++
+++#define CODE_PA         0x10000ULL
+++#define TBA_PA          0x20000ULL      /* 32K aligned */
+++#define VEC_PA(tt)      (TBA_PA + ((tt) << 5))
+++#define VEC_TL1_PA(tt)  (VEC_PA(tt) + 0x4000)   /* for a trap at TL > 0 */
+++#define TT_LEVEL5       0x45
+++#define TT_LEVEL14      0x4e
+++
+++/* RAM, reached from %g0: what the program saw */
+++#define RAM_COUNT       0x800ULL        /* level 5 interrupts taken */
+++#define RAM_TL          0x808ULL        /* %tl in the last one */
+++#define RAM_TT          0x810ULL        /* %tt of the trap level below */
+++#define RAM_PIL_HOLDS   0x818ULL        /* taken at TL 1 with %pil 5 */
+++#define RAM_IE_HOLDS    0x820ULL        /* ... with %pil 0, IE off */
+++#define RAM_TAKEN       0x828ULL        /* ... with %pil 0, IE on */
+++#define RAM_DONE        0x830ULL
+++
+++static const uint32_t code[] = {
+++    0x8f902000,     /*        wrpr  %g0, 0, %tl */
+++    0x03000080,     /*        sethi %hi(0x20000), %g1 */
+++    0x8b906000,     /*        wrpr  %g1, 0, %tba */
+++    0x91902000,     /*        wrpr  %g0, 0, %pil */
+++    0x8d902006,     /*        wrpr  %g0, 6, %pstate    PRIV, IE */
+++    0x03000010,     /*        sethi %hi(0x4000), %g1 */
+++    0xa9804000,     /*        wr    %g1, 0, %set_softint   level 14 */
+++    0x8d902006,     /*        wrpr  %g0, 6, %pstate    the same */
+++    0x84102001,     /*        mov   1, %g2 */
+++    0xc4702830,     /*        stx   %g2, [%g0 + 0x830] */
+++    0x10800000,     /* done:  ba    done */
+++    0x01000000,     /*         nop */
+++};
+++
+++/* Its 16 instructions take the slots of 0x4f and 0x50 too */
+++static const uint32_t level14[] = {
+++    0x03000010,     /*        sethi %hi(0x4000), %g1 */
+++    0xab804000,     /*        wr    %g1, 0, %clear_softint */
+++    0xa9802020,     /*        wr    %g0, 0x20, %set_softint   level 5 */
+++    0x91902005,     /*        wrpr  %g0, 5, %pil */
+++    0x8d902006,     /*        wrpr  %g0, 6, %pstate    PRIV, IE */
+++    0xc4582800,     /*        ldx   [%g0 + 0x800], %g2 */
+++    0xc4702818,     /*        stx   %g2, [%g0 + 0x818] */
+++    0x8d902004,     /*        wrpr  %g0, 4, %pstate    PRIV */
+++    0x91902000,     /*        wrpr  %g0, 0, %pil */
+++    0xc4582800,     /*        ldx   [%g0 + 0x800], %g2 */
+++    0xc4702820,     /*        stx   %g2, [%g0 + 0x820] */
+++    0x8d902006,     /*        wrpr  %g0, 6, %pstate    PRIV, IE */
+++    0xc4582800,     /*        ldx   [%g0 + 0x800], %g2 */
+++    0xc4702828,     /*        stx   %g2, [%g0 + 0x828] */
+++    0x8d902004,     /*        wrpr  %g0, 4, %pstate    PRIV */
+++    0x83f00000,     /*        retry */
+++};
+++
+++/* Its 12 instructions take the slots of 0x46 too */
+++static const uint32_t level5[] = {
+++    0xab802020,     /*        wr    %g0, 0x20, %clear_softint */
+++    0xc2582800,     /*        ldx   [%g0 + 0x800], %g1 */
+++    0x82006001,     /*        inc   %g1 */
+++    0xc2702800,     /*        stx   %g1, [%g0 + 0x800] */
+++    0x8551c000,     /*        rdpr  %tl, %g2 */
+++    0xc4702808,     /*        stx   %g2, [%g0 + 0x808] */
+++    0x8620a001,     /*        sub   %g2, 1, %g3 */
+++    0x8f90e000,     /*        wrpr  %g3, 0, %tl */
+++    0x8750c000,     /*        rdpr  %tt, %g3 */
+++    0xc6702810,     /*        stx   %g3, [%g0 + 0x810] */
+++    0x8f90a000,     /*        wrpr  %g2, 0, %tl */
+++    0x83f00000,     /*        retry */
+++};
+++
+++/* PROM: at the power-on reset vector (+ 0x20), jump to the program */
+++static char *write_prom(void)
+++{
+++    uint32_t be[16] = { 0 };
+++    char *path = NULL;
+++    int fd;
+++
+++    be[8] = cpu_to_be32(0x03000040);    /* sethi %hi(0x10000), %g1 */
+++    be[9] = cpu_to_be32(0x81c06000);    /* jmpl  %g1, %g0 */
+++    be[10] = cpu_to_be32(0x01000000);   /* nop */
+++    fd = g_file_open_tmp("sun4u-irq-level-prom-XXXXXX", &path, NULL);
+++    g_assert_cmpint(fd, >=, 0);
+++    g_assert_cmpint(write(fd, be, sizeof(be)), ==, sizeof(be));
+++    close(fd);
+++    return path;
+++}
+++
+++static void write_code(QTestState *qts, uint64_t pa, const uint32_t *insn,
+++                       int n)
+++{
+++    int i;
+++
+++    for (i = 0; i < n; i++) {
+++        qtest_writel(qts, pa + 4 * i, insn[i]);
+++    }
+++}
+++
+++static void test_nested(void)
+++{
+++    g_autofree char *prom = write_prom();
+++    gint64 end = g_get_monotonic_time() + 10 * G_TIME_SPAN_SECOND;
+++    QTestState *qts = qtest_initf("-machine sun4u -accel tcg -nodefaults "
+++                                  "-bios %s -S", prom);
+++
+++    write_code(qts, CODE_PA, code, ARRAY_SIZE(code));
+++    write_code(qts, VEC_PA(TT_LEVEL14), level14, ARRAY_SIZE(level14));
+++    write_code(qts, VEC_PA(TT_LEVEL5), level5, ARRAY_SIZE(level5));
+++    write_code(qts, VEC_TL1_PA(TT_LEVEL5), level5, ARRAY_SIZE(level5));
+++    qtest_qmp_assert_success(qts, "{'execute': 'cont'}");
+++    while (!qtest_readq(qts, RAM_DONE) && g_get_monotonic_time() < end) {
+++        g_usleep(10 * 1000);
+++    }
+++    g_assert_cmpuint(qtest_readq(qts, RAM_DONE), ==, 1);
+++
+++    /* %pil and PSTATE.IE hold it back in the level 14 handler */
+++    g_assert_cmpuint(qtest_readq(qts, RAM_PIL_HOLDS), ==, 0);
+++    g_assert_cmpuint(qtest_readq(qts, RAM_IE_HOLDS), ==, 0);
+++    /* The handler's %tt, 0x4e, does not: taken there, at TL 2 */
+++    g_assert_cmpuint(qtest_readq(qts, RAM_TAKEN), ==, 1);
+++    g_assert_cmpuint(qtest_readq(qts, RAM_TL), ==, 2);
+++    g_assert_cmphex(qtest_readq(qts, RAM_TT), ==, TT_LEVEL14);
+++    /* and once */
+++    g_assert_cmpuint(qtest_readq(qts, RAM_COUNT), ==, 1);
+++
+++    qtest_quit(qts);
+++    unlink(prom);
+++}
+++
+++int main(int argc, char **argv)
+++{
+++    g_test_init(&argc, &argv, NULL);
+++
+++    if (qtest_has_accel("tcg")) {
+++        qtest_add_func("sun4u-irq-level/nested", test_nested);
+++    }
+++
+++    return g_test_run();
 ++}
 diff --git a/debian/pve-qemu-kvm.lintian-overrides b/debian/pve-qemu-kvm.lintian-overrides
 index 6fb5116..799c744 100644
