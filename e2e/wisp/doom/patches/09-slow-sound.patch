@@ -1,0 +1,107 @@
+Add -slowsnd: effects mixed at 11025 Hz into a buffer that outlasts slow frames.
+
+--- a/fbdoom/i_oss.c
++++ b/fbdoom/i_oss.c
+@@ -3,14 +3,17 @@
+ #include <linux/soundcard.h>
+ #include <stdint.h>
+ #include <stdio.h>
++#include <string.h>
+ #include <sys/ioctl.h>
++#include <time.h>
+ #include <unistd.h>
+ 
+ #include "i_sound.h"
++#include "m_argv.h"
+ #include "w_wad.h"
+ #include "z_zone.h"
+ 
+-enum { RATE = 44100, CHANNELS = 8, FRAMES = 2048 };
++enum { RATE = 44100, SLOW_RATE = 11025, CHANNELS = 8, FRAMES = 8192 };
+ static struct voice {
+     const byte *pcm;
+     unsigned count, pos, rate, phase;
+@@ -18,18 +21,29 @@
+ } voices[CHANNELS];
+ static int dsp = -1;
+ static boolean prefix;
++/* -slowsnd, for a machine that takes longer to draw a frame than the 46 ms the usual buffer holds:
++ * the effects' own rate (a quarter of the mixing) and 743 ms of buffer, filled for about two frames
++ * at the speed the game runs at. */
++static boolean slow;
++static int out_rate = RATE;
+ 
+ static boolean init(boolean use_prefix)
+ {
+-    int fmt = AFMT_S16_LE, channels = 2, rate = RATE;
++    int fmt = AFMT_S16_LE, channels = 2, rate;
+     int fragments = (8 << 16) | 10;  /* Eight 1024-byte fragments. */
+     int mixer, level = 0x6464;
+ 
+     prefix = use_prefix;
++    slow = M_CheckParm("-slowsnd") > 0;
++    if (slow) {
++        out_rate = SLOW_RATE;
++        fragments = (8 << 16) | 12;  /* Eight 4096-byte fragments. */
++    }
++    rate = out_rate;
+     dsp = open("/dev/dsp", O_WRONLY | O_NONBLOCK);
+     if (dsp < 0 || ioctl(dsp, SNDCTL_DSP_SETFMT, &fmt) < 0 || fmt != AFMT_S16_LE ||
+         ioctl(dsp, SNDCTL_DSP_CHANNELS, &channels) < 0 || channels != 2 ||
+-        ioctl(dsp, SNDCTL_DSP_SPEED, &rate) < 0 || rate != RATE) {
++        ioctl(dsp, SNDCTL_DSP_SPEED, &rate) < 0 || rate != out_rate) {
+         fprintf(stderr, "fbdoom: OSS playback unavailable on /dev/dsp\n");
+         if (dsp >= 0)
+             close(dsp);
+@@ -112,6 +126,21 @@
+     return ch;
+ }
+ 
++/* How many frames to add for -slowsnd: enough for twice the time a frame takes. */
++static int slow_fill(const audio_buf_info *space)
++{
++    static struct timespec last;
++    static int frame_ms = 50;
++    struct timespec now;
++    clock_gettime(CLOCK_MONOTONIC, &now);
++    long ms = (now.tv_sec - last.tv_sec) * 1000L + (now.tv_nsec - last.tv_nsec) / 1000000L;
++    last = now;
++    if (ms <= 700)  /* Not loading a level, nor the first call. */
++        frame_ms = ms > frame_ms ? ms : (frame_ms * 7 + ms) / 8;
++    int queued = (space->fragstotal * space->fragsize - space->bytes) / 4;
++    return out_rate * 2 * frame_ms / 1000 - queued;
++}
++
+ static void update(void)
+ {
+     static byte output[FRAMES * 4];
+@@ -122,11 +151,17 @@
+         if (ioctl(dsp, SNDCTL_DSP_GETOSPACE, &space) < 0)
+             return;
+         int frames = space.bytes / 4;
++        if (slow) {
++            int fill = slow_fill(&space);
++            if (frames > fill)
++                frames = fill;
++        }
+         if (frames <= 0)
+             return;
+         if (frames > FRAMES)
+             frames = FRAMES;
+-        int mix[FRAMES][2] = {{0}};
++        static int mix[FRAMES][2];
++        memset(mix, 0, frames * sizeof(mix[0]));
+         for (int ch = 0; ch < CHANNELS; ch++) {
+             struct voice *v = &voices[ch];
+             if (!playing(ch))
+@@ -136,8 +171,8 @@
+                 mix[i][0] += sample * v->left;
+                 mix[i][1] += sample * v->right;
+                 v->phase += v->rate;
+-                while (v->phase >= RATE) {
+-                    v->phase -= RATE;
++                while (v->phase >= (unsigned)out_rate) {
++                    v->phase -= out_rate;
+                     v->pos++;
+                 }
+                 if (v->pos >= v->count) {
