@@ -1,8 +1,15 @@
 diff --git a/debian/changelog b/debian/changelog
-index 97b459f..9de151f 100644
+index 97b459f..d7a7a8a 100644
 --- a/debian/changelog
 +++ b/debian/changelog
-@@ -1,10 +1,44 @@
+@@ -1,10 +1,51 @@
++pve-qemu-kvm (11.1.3-7+wsh6) trixie; urgency=medium
++
++  * fix(pve-qemu): trap movcc on %fcc and alignaddr with the FPU off on
++    sparc64 (#891)
++
++ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Sat, 26 Dec 2026 22:29:35 +0000
++
 +pve-qemu-kvm (11.1.3-7+wsh5) trixie; urgency=medium
 +
 +  * fix(pve-qemu): draw the cg6 right, and Sun mouse, ESCC and x86 TCG
