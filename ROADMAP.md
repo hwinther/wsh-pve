@@ -1374,8 +1374,9 @@ merged; what is left of them is item 2 under "Next".
   - the PROM by the same route as the other Sun PROMs (never in this repository);
   - the machine in qemu-server and the web UI, and lab targets.
 
-  The pull request's two interrupt fixes for the sun4u we already have (`%pil`, interrupts at TL 1) are
-  taken ahead of it, `wsh/0473`-`0476`; drop them from the intake.
+  The pull request's fixes to code we already have (`%pil`, interrupts at TL 1, the cg6's text and
+  shapes, the Sun mouse, the ESCC's RR1) are taken ahead of it, `wsh/0473`-`0483`; drop them from the
+  intake.
 - **Host OpenGL for Solaris on the Creator3D and the cg14 (optional, off by default).** LEMU's
   `hw/display/hostgl/` (2026-12-23, GPL-2.0-or-later) runs a guest library's OpenGL calls on the
   host's OpenGL (EGL on Linux) in its own thread and puts finished frames into the display's

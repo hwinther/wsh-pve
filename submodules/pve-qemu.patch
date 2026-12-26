@@ -70,10 +70,10 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index 542c06b..d3de5d1 100644
+index 542c06b..e17aa0e 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
-@@ -95,3 +95,401 @@ extra/0026-vhost-only-start-enabled-queues-and-only-stop-starte.patch
+@@ -95,3 +95,410 @@ extra/0026-vhost-only-start-enabled-queues-and-only-stop-starte.patch
  extra/0027-vhost-net-do-not-attach-the-backend-to-a-queue-that-.patch
  extra/0028-vhost-refuse-rings-outside-of-guest-RAM.patch
  extra/0029-vhost-use-the-started-state-for-dirty-logging-and-ri.patch
@@ -475,6 +475,15 @@ index 542c06b..d3de5d1 100644
 +wsh/0474-tests-qtest-test-that-sun4u-s-pil-keeps-4-bits.patch
 +wsh/0475-target-sparc-only-PSTATE.IE-and-PIL-hold-a-sun4u-int.patch
 +wsh/0476-tests-qtest-test-what-holds-a-sun4u-interrupt-back.patch
++wsh/0477-hw-display-cg6-a-font-write-moves-the-right-edge-alo.patch
++wsh/0478-hw-display-cg6-a-read-of-the-draw-register-draws-the.patch
++wsh/0479-tests-qtest-test-the-cg6-s-font-rows-and-shapes.patch
++wsh/0480-hw-char-a-Sun-mouse-sends-its-motion-in-both-pairs-o.patch
++wsh/0481-tests-qtest-test-the-two-pairs-of-a-Sun-mouse-s-pack.patch
++wsh/0482-hw-char-escc-RR1-says-all-sent-after-a-reset.patch
++wsh/0483-tests-qtest-test-RR1-of-the-ESCC-after-a-reset.patch
++wsh/0484-target-i386-tcg-sync-the-flags-before-far-jumps-call.patch
++wsh/0485-tests-qtest-test-the-flags-a-task-switch-saves.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -118294,6 +118303,1525 @@ index 0000000..48ece35
 ++        qtest_add_func("sun4u-irq-level/nested", test_nested);
 ++    }
 ++
+++    return g_test_run();
+++}
+diff --git a/debian/patches/wsh/0477-hw-display-cg6-a-font-write-moves-the-right-edge-alo.patch b/debian/patches/wsh/0477-hw-display-cg6-a-font-write-moves-the-right-edge-alo.patch
+new file mode 100644
+index 0000000..92058f3
+--- /dev/null
++++ b/debian/patches/wsh/0477-hw-display-cg6-a-font-write-moves-the-right-edge-alo.patch
+@@ -0,0 +1,26 @@
++From: Jade Nekotenshi <nekotenshi0@gmail.com>
++Subject: [PATCH] hw/display/cg6: a font write moves the right edge along too
++
++INCX moves X0 and X1. We moved X0 only, so of a row of text only the
++first write, 4 pixels at 8 bits a pixel, was drawn: X1 stayed behind it.
++
++Origin: https://github.com/tenox7/lemu/commit/4b27745c80e3cdf08d492d4d1de5869e5e4ad9f1
++---
++diff --git a/hw/display/cg6.c b/hw/display/cg6.c
++index 48476bc..9218d9a 100644
++--- a/hw/display/cg6.c
+++++ b/hw/display/cg6.c
++@@ -481,8 +481,12 @@ static void cg6_do_font(CG6State *s, uint32_t bits)
++         }
++     }
++     memory_region_set_dirty(&s->vram_mem, 0, memory_region_size(&s->vram_mem));
++-    /* the position advances by the increment registers */
+++    /*
+++     * Both ends of the row advance by the increment registers: NetBSD and
+++     * Solaris 8 write images four pixels at a time, with X1 set once.
+++     */
++     s->fbc[FBC_X0 / 4] += s->fbc[FBC_INCX / 4];
+++    s->fbc[FBC_X1 / 4] += s->fbc[FBC_INCX / 4];
++     s->fbc[FBC_Y0 / 4] += s->fbc[FBC_INCY / 4];
++     trace_sun_cg6_font(x0, y, n, bits, rop, s->fbc[FBC_FG / 4], s->fbc[FBC_BG / 4],
++                        (s->fbc[FBC_OFFX / 4] << 16) | (s->fbc[FBC_OFFY / 4] & 0xffff),
+diff --git a/debian/patches/wsh/0478-hw-display-cg6-a-read-of-the-draw-register-draws-the.patch b/debian/patches/wsh/0478-hw-display-cg6-a-read-of-the-draw-register-draws-the.patch
+new file mode 100644
+index 0000000..a74a638
+--- /dev/null
++++ b/debian/patches/wsh/0478-hw-display-cg6-a-read-of-the-draw-register-draws-the.patch
+@@ -0,0 +1,340 @@
++From: Jade Nekotenshi <nekotenshi0@gmail.com>
++Subject: [PATCH] hw/display/cg6: a read of the draw register draws the shape
++
++Solaris 8's X server loads the vertices of a shape, and then for every
++clip rectangle of the window sets the clip and reads the register. We
++drew once, when the shape was loaded, in the last window's clip, and not
++at all when it crossed the clip rectangle.
++
++Lines that follow no point come in pairs of vertices, a point and an X
++are a span, and the pattern is the source of a shape's pixels. The new
++state is migrated (vmstate version 2; version 1 still loads).
++
++Origin: https://github.com/tenox7/lemu/commit/720cbf15df717ec1f124b647abf8e6b5cdcebbe0
++---
++diff --git a/hw/display/cg6.c b/hw/display/cg6.c
++index 9218d9a..7b1a3a0 100644
++--- a/hw/display/cg6.c
+++++ b/hw/display/cg6.c
++@@ -99,6 +99,8 @@
++ #define FBC_ALU             0x108
++ #define FBC_PM              0x10c
++ #define FBC_PIXELM          0x110
+++#define FBC_PATALIGN        0x11c   /* added to X (top half) and Y */
+++#define FBC_PATTERN0        0x120   /* 16 lines of 16 pixels */
++ #define FBC_ARECTX          0x900
++ #define FBC_ARECTY          0x904
++ #define FBC_RRECTX          0x910
++@@ -116,14 +118,24 @@
++ /* ALU word */
++ #define ALU_PLANE_SHIFT     30
++ #define ALU_PIXEL_MASK      0x30000000
+++#define ALU_PATTERN         0x0c000000
+++#define ALU_PATTERN_ONES    0x08000000
+++#define ALU_PATTERN_MASK    0x0c000000
++ 
++ /* FBC mode word */
++ #define FBC_MODE_MASK       0x00060000
++ #define FBC_MODE_COLOR8     0x00020000
++ #define FBC_MODE_COLOR1     0x00040000
++ #define FBC_POLYG_NONOVERLAP 0x02000000 /* ALU: a rectangle excludes its far edges */
+++enum {
+++    SHAPE_NONE,
+++    SHAPE_POINT,
+++    SHAPE_LINE,
+++    SHAPE_RECT,
+++};
+++
++ #define FBC_DRAW_HARDWARE   0x10   /* draw status: the hardware drew it */
++-#define FBC_DRAW_SOFTWARE   0x08   /* ... or software has to */
+++#define FBC_DRAW_SOFTWARE   0x08   /* ... or software has to: never here */
++ #define FBC_DRAW_HIDDEN     0x04
++ #define FBC_DRAW_INTERSECT  0x02
++ #define FBC_DRAW_VISIBLE    0x01
++@@ -184,6 +196,10 @@ struct CG6State {
++     bool vblank;                    /* FBC_MODE_VBLANK: a retrace since it was cleared */
++     bool intr;                      /* vertical retrace interrupt pending */
++     bool line_chain;                /* the last vertex starts the next line */
+++    bool line_run;                  /* ... and so does the one after that */
+++    uint32_t shape;                 /* SHAPE_*: what the vertices are */
+++    int32_t vertex[4];
+++    bool shape_loaded;              /* the next read of FBC_DRAW draws it */
++ };
++ 
++ /* ---- palette ---------------------------------------------------------- */
++@@ -268,6 +284,28 @@ static inline void cg6_pixel(CG6State *s, uint8_t *vram, int x, int y,
++     *p = (d & ~pm) | (n & pm);
++ }
++ 
+++/* A pixel of a shape: the pattern is the source */
+++static inline void cg6_shape_pixel(CG6State *s, uint8_t *vram, int x, int y,
+++                                   uint32_t rop, uint8_t pm)
+++{
+++    uint32_t align = s->fbc[FBC_PATALIGN / 4], line;
+++    uint8_t z = 0;
+++
+++    switch (rop & ALU_PATTERN) {
+++    case ALU_PATTERN_ONES:
+++        z = 0xff;
+++        break;
+++    case ALU_PATTERN_MASK:
+++        line = (y + align) & 15;
+++        line = s->fbc[FBC_PATTERN0 / 4 + line / 2] >> (line & 1 ? 0 : 16);
+++        z = (line >> (15 - ((x + (align >> 16)) & 15))) & 1 ? 0xff : 0;
+++        break;
+++    default:
+++        break;
+++    }
+++    cg6_pixel(s, vram, x, y, z, rop, pm);
+++}
+++
++ /* 0: entirely outside the clip rectangle, 1: partly, 2: entirely inside */
++ static int cg6_clip_class(CG6State *s, int x0, int y0, int x1, int y1)
++ {
++@@ -280,11 +318,7 @@ static int cg6_clip_class(CG6State *s, int x0, int y0, int x1, int y1)
++     return (x0 >= cx0 && y0 >= cy0 && x1 <= cx1 && y1 <= cy1) ? 2 : 1;
++ }
++ 
++-/*
++- * Only a primitive that lies entirely inside the clip rectangle is drawn by
++- * the hardware; one that crosses its edge is left to software, and the draw
++- * status register says which case it was. Returns whether to draw.
++- */
+++/* The hardware clips, and tells what became of it. Returns whether to draw. */
++ static bool cg6_set_draw_status(CG6State *s, int x0, int y0, int x1, int y1)
++ {
++     switch (cg6_clip_class(s, x0, y0, x1, y1)) {
++@@ -292,8 +326,8 @@ static bool cg6_set_draw_status(CG6State *s, int x0, int y0, int x1, int y1)
++         s->draw_status = FBC_DRAW_HARDWARE | FBC_DRAW_HIDDEN;
++         return false;
++     case 1:
++-        s->draw_status = FBC_DRAW_SOFTWARE | FBC_DRAW_INTERSECT;
++-        return false;
+++        s->draw_status = FBC_DRAW_HARDWARE | FBC_DRAW_INTERSECT;
+++        return true;
++     default:
++         s->draw_status = FBC_DRAW_HARDWARE | FBC_DRAW_VISIBLE;
++         return true;
++@@ -338,7 +372,7 @@ static void cg6_do_rect(CG6State *s, int x0, int y0, int x1, int y1)
++     y1 = MIN(y1, (int)s->height - 1);
++     for (y = y0; y <= y1; y++) {
++         for (x = x0; x <= x1; x++) {
++-            cg6_pixel(s, vram, x, y, 0, rop, pm);
+++            cg6_shape_pixel(s, vram, x, y, rop, pm);
++         }
++     }
++     memory_region_set_dirty(&s->vram_mem, 0, memory_region_size(&s->vram_mem));
++@@ -355,9 +389,9 @@ static void cg6_do_point(CG6State *s, int x, int y)
++         return;
++     }
++ 
++-    cg6_pixel(s, vram, x + (int32_t)s->fbc[FBC_OFFX / 4],
++-              y + (int32_t)s->fbc[FBC_OFFY / 4], 0, s->fbc[FBC_ALU / 4],
++-              cg6_planemask(s));
+++    cg6_shape_pixel(s, vram, x + (int32_t)s->fbc[FBC_OFFX / 4],
+++                    y + (int32_t)s->fbc[FBC_OFFY / 4], s->fbc[FBC_ALU / 4],
+++                    cg6_planemask(s));
++     memory_region_set_dirty(&s->vram_mem, 0, memory_region_size(&s->vram_mem));
++ }
++ 
++@@ -386,7 +420,7 @@ static void cg6_do_line(CG6State *s, int x0, int y0, int x1, int y1)
++     for (;;) {
++         int e2;
++ 
++-        cg6_pixel(s, vram, x0 + offx, y0 + offy, 0, rop, pm);
+++        cg6_shape_pixel(s, vram, x0 + offx, y0 + offy, rop, pm);
++         if (x0 == x1 && y0 == y1) {
++             break;
++         }
++@@ -494,6 +528,45 @@ static void cg6_do_font(CG6State *s, uint32_t bits)
++                        (s->fbc[FBC_CLIPMAXX / 4] << 16) | (s->fbc[FBC_CLIPMAXY / 4] & 0xffff));
++ }
++ 
+++/*
+++ * Vertices only load a shape, and a read of FBC_DRAW draws it. Solaris 8 sets
+++ * the clip and reads it for every clip rectangle of a window, so not at all
+++ * for a window that can't be seen.
+++ */
+++static void cg6_load(CG6State *s, uint32_t shape, int x0, int y0, int x1,
+++                     int y1)
+++{
+++    s->shape = shape;
+++    s->vertex[0] = x0;
+++    s->vertex[1] = y0;
+++    s->vertex[2] = x1;
+++    s->vertex[3] = y1;
+++    s->shape_loaded = true;
+++}
+++
+++static void cg6_draw_shape(CG6State *s)
+++{
+++    const int32_t *v = s->vertex;
+++
+++    if (!s->shape_loaded) {
+++        return;
+++    }
+++    s->shape_loaded = false;
+++    switch (s->shape) {
+++    case SHAPE_POINT:
+++        cg6_do_point(s, v[0], v[1]);
+++        break;
+++    case SHAPE_LINE:
+++        cg6_do_line(s, v[0], v[1], v[2], v[3]);
+++        break;
+++    case SHAPE_RECT:
+++        cg6_do_rect(s, v[0], v[1], v[2], v[3]);
+++        break;
+++    default:
+++        break;
+++    }
+++}
+++
++ static uint64_t cg6_fbc_read(void *opaque, hwaddr addr, unsigned size)
++ {
++     CG6State *s = opaque;
++@@ -508,6 +581,7 @@ static uint64_t cg6_fbc_read(void *opaque, hwaddr addr, unsigned size)
++         }
++         return s->blit_status;
++     case FBC_DRAW:
+++        cg6_draw_shape(s);
++         return s->draw_status;
++     case FBC_S:
++         return 0;               /* never busy */
++@@ -529,9 +603,17 @@ static void cg6_fbc_write(void *opaque, hwaddr addr, uint64_t val,
++     addr &= 0xfff;
++     s->last_wr = addr;
++     trace_sun_cg6_fbc_write(addr, v);
++-    if (addr < FBC_APOINTX || addr > FBC_RLINEY) {
+++    if (addr >= FBC_CLIPMINX && addr <= FBC_CLIPMAXY) {
+++        /* it can be drawn again, in another clip rectangle */
+++        s->shape_loaded = s->shape != SHAPE_NONE;
+++    } else if (addr < FBC_APOINTX && !s->shape_loaded) {
+++        s->shape = SHAPE_NONE;
+++    }
+++    if (addr < FBC_APOINTX || (addr > FBC_RLINEY && addr != FBC_ARECTX &&
+++                               addr != FBC_ARECTY)) {
++         /* any other write ends a run of connected vertices */
++         s->line_chain = false;
+++        s->line_run = false;
++     }
++     if (addr >= 0x880 && addr < 0x900) {
++         trace_sun_cg6_poly(addr, v, (int32_t)s->fbc[FBC_OFFX / 4],
++@@ -563,16 +645,27 @@ static void cg6_fbc_write(void *opaque, hwaddr addr, uint64_t val,
++         break;
++     case FBC_ARECTX:
++         s->fbc[addr / 4] = v;
+++        if (s->line_chain) {
+++            /* a point was the first corner; with no Y, it is a span */
+++            if (prev != FBC_ARECTY) {
+++                s->fbc[FBC_ARECTY / 4] = s->cur_y;
+++            }
+++            s->rect_pts = 1;
+++            s->rect_x0 = s->cur_x;
+++            s->rect_y0 = s->cur_y;
+++            s->line_chain = s->line_run = false;
+++        }
++         if (s->rect_pts++ == 0) {
++             /* the first corner */
+++            s->shape_loaded = false;
++             s->rect_x0 = s->cur_x = v;
++             s->rect_y0 = s->cur_y = s->fbc[FBC_ARECTY / 4];
++         } else {
++             s->rect_pts = 0;
++             s->last_ry0 = s->rect_y0;
++             s->last_ry1 = s->fbc[FBC_ARECTY / 4];
++-            cg6_do_rect(s, s->rect_x0, s->rect_y0, v,
++-                        s->fbc[FBC_ARECTY / 4]);
+++            cg6_load(s, SHAPE_RECT, s->rect_x0, s->rect_y0, v,
+++                     s->fbc[FBC_ARECTY / 4]);
++             s->cur_x = v;
++             s->cur_y = s->fbc[FBC_ARECTY / 4];
++         }
++@@ -589,7 +682,7 @@ static void cg6_fbc_write(void *opaque, hwaddr addr, uint64_t val,
++         s->cur_y += (int32_t)s->fbc[FBC_RRECTY / 4];
++         s->last_ry0 = s->rect_y0;
++         s->last_ry1 = s->cur_y;
++-        cg6_do_rect(s, s->rect_x0, s->rect_y0, s->cur_x, s->cur_y);
+++        cg6_load(s, SHAPE_RECT, s->rect_x0, s->rect_y0, s->cur_x, s->cur_y);
++         return;
++     case 0x880:
++         /*
++@@ -600,7 +693,7 @@ static void cg6_fbc_write(void *opaque, hwaddr addr, uint64_t val,
++         s->fbc[addr / 4] = v;
++         if (s->pt_pending) {
++             s->pt_pending = false;
++-            cg6_do_rect(s, s->pt_x0, s->last_ry0, v, s->last_ry1);
+++            cg6_load(s, SHAPE_RECT, s->pt_x0, s->last_ry0, v, s->last_ry1);
++         }
++         return;
++     case FBC_APOINTX:
++@@ -619,8 +712,14 @@ static void cg6_fbc_write(void *opaque, hwaddr addr, uint64_t val,
++             s->cur_x += (int32_t)v;
++             s->cur_y += (int32_t)s->fbc[FBC_RPOINTY / 4];
++         }
++-        cg6_do_point(s, s->cur_x, s->cur_y);
+++        if (s->shape == SHAPE_POINT) {
+++            /* one of several points */
+++            cg6_draw_shape(s);
+++        }
+++        s->rect_pts = 0;
+++        cg6_load(s, SHAPE_POINT, s->cur_x, s->cur_y, 0, 0);
++         s->line_chain = true;
+++        s->line_run = true;
++         return;
++     case FBC_ALINEX:
++     case FBC_RLINEX: {
++@@ -634,11 +733,19 @@ static void cg6_fbc_write(void *opaque, hwaddr addr, uint64_t val,
++             nx = s->cur_x + (int32_t)v;
++             ny = s->cur_y + (int32_t)s->fbc[FBC_RLINEY / 4];
++         }
++-        /* the first vertex of a run only sets the starting point */
++-        if (s->line_chain) {
++-            cg6_do_line(s, s->cur_x, s->cur_y, nx, ny);
+++        /*
+++         * The first vertex only sets the starting point. After a point the
+++         * lines are connected; else every two vertices are a line.
+++         */
+++        if (s->line_run && s->shape == SHAPE_LINE) {
+++            cg6_draw_shape(s);
++         }
++-        s->line_chain = true;
+++        if (s->line_chain) {
+++            cg6_load(s, SHAPE_LINE, s->cur_x, s->cur_y, nx, ny);
+++        } else {
+++            s->shape_loaded = false;
+++        }
+++        s->line_chain = s->line_run || !s->line_chain;
++         s->cur_x = nx;
++         s->cur_y = ny;
++         return;
++@@ -1107,7 +1214,9 @@ static void cg6_reset(DeviceState *dev)
++     s->lut_dirty = true;
++     s->redraw = true;
++     s->intr = false;
++-    s->line_chain = false;
+++    s->line_chain = s->line_run = false;
+++    s->shape = SHAPE_NONE;
+++    s->shape_loaded = false;
++     qemu_set_irq(s->irq, 0);
++ }
++ 
++@@ -1126,7 +1235,7 @@ static int cg6_post_load(void *opaque, int version_id)
++ 
++ static const VMStateDescription vmstate_cg6 = {
++     .name = "sun-cg6",
++-    .version_id = 1,
+++    .version_id = 2,
++     .minimum_version_id = 1,
++     .post_load = cg6_post_load,
++     .fields = (const VMStateField[]) {
++@@ -1148,6 +1257,10 @@ static const VMStateDescription vmstate_cg6 = {
++         VMSTATE_INT32(cur_x, CG6State),
++         VMSTATE_INT32(cur_y, CG6State),
++         VMSTATE_BOOL(line_chain, CG6State),
+++        VMSTATE_BOOL_V(line_run, CG6State, 2),
+++        VMSTATE_UINT32_V(shape, CG6State, 2),
+++        VMSTATE_INT32_ARRAY_V(vertex, CG6State, 4, 2),
+++        VMSTATE_BOOL_V(shape_loaded, CG6State, 2),
++         VMSTATE_END_OF_LIST()
++     }
++ };
+diff --git a/debian/patches/wsh/0479-tests-qtest-test-the-cg6-s-font-rows-and-shapes.patch b/debian/patches/wsh/0479-tests-qtest-test-the-cg6-s-font-rows-and-shapes.patch
+new file mode 100644
+index 0000000..ffc7e0c
+--- /dev/null
++++ b/debian/patches/wsh/0479-tests-qtest-test-the-cg6-s-font-rows-and-shapes.patch
+@@ -0,0 +1,364 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test the cg6's font rows and shapes
++
++New sun4m-cg6-test on an SS-5 with -vga cg6: rows of text at 8 and 1 bits
++a pixel, a rectangle inside, across and outside the clip rectangle, one
++rectangle drawn in several clip rectangles, shapes that are loaded and
++never drawn, connected and separate lines, a span, and the pattern. All
++8 cases fail without the two fixes.
++
++Signed-off-by: Hans Christian Winther-Sorensen <hc@wsh.no>
++---
++diff --git a/tests/qtest/meson.build b/tests/qtest/meson.build
++index 4728efd..6866836 100644
++--- a/tests/qtest/meson.build
+++++ b/tests/qtest/meson.build
++@@ -237,7 +237,8 @@ qtests_sparc = ['prom-env-test', 'm48t59-test', 'boot-serial-test',
++                 'sun4m-ecc-test',
++                 'sun4m-iommu-regs-test',
++                 'sun4m-sbus-error-test',
++-                'sun4m-cg3-dac-test'] + \
+++                'sun4m-cg3-dac-test',
+++                'sun4m-cg6-test'] + \
++   qtests_filter
++ 
++ qtests_sparc64 = \
++diff --git a/tests/qtest/sun4m-cg6-test.c b/tests/qtest/sun4m-cg6-test.c
++new file mode 100644
++index 0000000..a23ec3e
++--- /dev/null
+++++ b/tests/qtest/sun4m-cg6-test.c
++@@ -0,0 +1,333 @@
+++/*
+++ * QTest: the drawing engine of the cg6
+++ *
+++ * A write to the font register draws one row, from X0 to X1, and then
+++ * moves on by INCX and INCY. NetBSD and Solaris 8 write images that way,
+++ * four 8-bit pixels at a time, with X1 set once for each line: both ends of
+++ * the row must move. With only X0 moving, the row had no pixels left after
+++ * the first write.
+++ *
+++ * Vertices only load a shape: a read of the draw register draws it, clipped,
+++ * and says what became of it. Solaris 8's X server loads a rectangle once,
+++ * and for every clip rectangle of the window sets the clip and reads the
+++ * register, so not at all for a window that can't be seen.
+++ *
+++ * SPDX-License-Identifier: GPL-2.0-or-later
+++ */
+++
+++#include "qemu/osdep.h"
+++#include "libqtest.h"
+++
+++/* the SS-5's cg6 in SBus slot 2 */
+++#define CG6         0x50000000ULL
+++#define FBC         (CG6 + 0x700000)
+++#define VRAM        (CG6 + 0x800000)
+++#define WIDTH       1152
+++
+++#define FBC_MODE    0x004
+++#define FBC_X0      0x080
+++#define FBC_Y0      0x084
+++#define FBC_X1      0x090
+++#define FBC_OFFX    0x0c0
+++#define FBC_OFFY    0x0c4
+++#define FBC_INCX    0x0d0
+++#define FBC_INCY    0x0d4
+++#define FBC_CLIPMINX 0x0e0
+++#define FBC_CLIPMINY 0x0e4
+++#define FBC_CLIPMAXX 0x0f0
+++#define FBC_CLIPMAXY 0x0f4
+++#define FBC_FG      0x100
+++#define FBC_BG      0x104
+++#define FBC_ALU     0x108
+++#define FBC_PM      0x10c
+++#define FBC_FONT    0x01c
+++#define FBC_DRAW    0x014
+++#define FBC_PATALIGN 0x11c
+++#define FBC_PATTERN(n) (0x120 + 4 * (n))
+++#define FBC_APOINTX 0x800
+++#define FBC_APOINTY 0x804
+++#define FBC_ALINEX  0x840
+++#define FBC_ALINEY  0x844
+++#define FBC_ARECTX  0x900
+++#define FBC_ARECTY  0x904
+++
+++#define DRAW_HARDWARE   0x10
+++#define DRAW_HIDDEN     0x04
+++#define DRAW_INTERSECT  0x02
+++#define DRAW_VISIBLE    0x01
+++
+++#define MODE_COLOR8 0x00220000
+++#define MODE_COLOR1 0x00240000
+++
+++#define ROP_SRC     0x0000cccc  /* the source's bits, all planes from PM */
+++#define ROP_FG_BG   0x0000fc30  /* foreground for 1, background for 0 */
+++#define ROP_FG      0x0000ff00  /* the foreground */
+++#define ALU_PATTERN 0x0c000000  /* 1 and 0 come from the pattern */
+++
+++static void fbc(QTestState *qts, int reg, uint32_t val)
+++{
+++    qtest_writel(qts, FBC + reg, val);
+++}
+++
+++static uint8_t pixel(QTestState *qts, int x, int y)
+++{
+++    return qtest_readb(qts, VRAM + y * WIDTH + x);
+++}
+++
+++static void clip(QTestState *qts, int x0, int y0, int x1, int y1)
+++{
+++    fbc(qts, FBC_CLIPMINX, x0);
+++    fbc(qts, FBC_CLIPMINY, y0);
+++    fbc(qts, FBC_CLIPMAXX, x1);
+++    fbc(qts, FBC_CLIPMAXY, y1);
+++}
+++
+++static QTestState *start(void)
+++{
+++    QTestState *qts = qtest_init("-machine SS-5 -vga cg6 -g 1152x900");
+++
+++    fbc(qts, FBC_OFFX, 0);
+++    fbc(qts, FBC_OFFY, 0);
+++    fbc(qts, FBC_PM, 0xff);
+++    clip(qts, 0, 0, WIDTH - 1, 899);
+++    return qts;
+++}
+++
+++/* Two lines of an 8-bit image, as NetBSD's console draws one */
+++static void test_font_color8(void)
+++{
+++    QTestState *qts = start();
+++    int x, y;
+++
+++    fbc(qts, FBC_MODE, MODE_COLOR8);
+++    fbc(qts, FBC_ALU, ROP_SRC);
+++    fbc(qts, FBC_INCX, 4);
+++    fbc(qts, FBC_INCY, 0);
+++    for (y = 0; y < 2; y++) {
+++        fbc(qts, FBC_X0, 100);
+++        fbc(qts, FBC_X1, 103);
+++        fbc(qts, FBC_Y0, 50 + y);
+++        for (x = 0; x < 12; x += 4) {
+++            uint32_t p = (y << 4) + x + 1;
+++
+++            fbc(qts, FBC_FONT, p << 24 | (p + 1) << 16 | (p + 2) << 8 |
+++                               (p + 3));
+++        }
+++    }
+++    for (y = 0; y < 2; y++) {
+++        g_assert_cmphex(pixel(qts, 99, 50 + y), ==, 0);
+++        for (x = 0; x < 12; x++) {
+++            g_assert_cmphex(pixel(qts, 100 + x, 50 + y), ==,
+++                            (y << 4) + x + 1);
+++        }
+++        g_assert_cmphex(pixel(qts, 112, 50 + y), ==, 0);
+++    }
+++    qtest_quit(qts);
+++}
+++
+++/* A row of a glyph wider than 32 pixels, one bit a pixel */
+++static void test_font_color1(void)
+++{
+++    QTestState *qts = start();
+++    int x;
+++
+++    fbc(qts, FBC_MODE, MODE_COLOR1);
+++    fbc(qts, FBC_ALU, ROP_FG_BG);
+++    fbc(qts, FBC_FG, 0x55);
+++    fbc(qts, FBC_BG, 0x22);
+++    fbc(qts, FBC_INCX, 32);
+++    fbc(qts, FBC_INCY, 0);
+++    fbc(qts, FBC_X0, 8);
+++    fbc(qts, FBC_X1, 39);
+++    fbc(qts, FBC_Y0, 10);
+++    fbc(qts, FBC_FONT, 0xffff0000);
+++    fbc(qts, FBC_FONT, 0x0000ffff);
+++    for (x = 0; x < 64; x++) {
+++        g_assert_cmphex(pixel(qts, 8 + x, 10), ==,
+++                        x < 16 || x >= 48 ? 0x55 : 0x22);
+++    }
+++    g_assert_cmphex(pixel(qts, 72, 10), ==, 0);
+++    qtest_quit(qts);
+++}
+++
+++static uint32_t draw(QTestState *qts)
+++{
+++    return qtest_readl(qts, FBC + FBC_DRAW);
+++}
+++
+++static void rect(QTestState *qts, int x0, int y0, int x1, int y1)
+++{
+++    fbc(qts, FBC_ARECTY, y0);
+++    fbc(qts, FBC_ARECTX, x0);
+++    fbc(qts, FBC_ARECTY, y1);
+++    fbc(qts, FBC_ARECTX, x1);
+++}
+++
+++static QTestState *start_fg(uint8_t fg)
+++{
+++    QTestState *qts = start();
+++
+++    fbc(qts, FBC_MODE, MODE_COLOR8);
+++    fbc(qts, FBC_ALU, ROP_FG);
+++    fbc(qts, FBC_FG, fg);
+++    return qts;
+++}
+++
+++/* One rectangle, as Linux and NetBSD fill, and what the clip does to it */
+++static void test_rect_clip(void)
+++{
+++    QTestState *qts = start_fg(0x11);
+++    int x, y;
+++
+++    rect(qts, 10, 10, 19, 19);
+++    g_assert_cmphex(draw(qts), ==, DRAW_HARDWARE | DRAW_VISIBLE);
+++    for (y = 9; y <= 20; y++) {
+++        for (x = 9; x <= 20; x++) {
+++            bool in = x >= 10 && x <= 19 && y >= 10 && y <= 19;
+++
+++            g_assert_cmphex(pixel(qts, x, y), ==, in ? 0x11 : 0);
+++        }
+++    }
+++
+++    /* across the edge of the clip rectangle: what is inside is drawn */
+++    clip(qts, 100, 100, 199, 199);
+++    rect(qts, 95, 95, 104, 104);
+++    g_assert_cmphex(draw(qts), ==, DRAW_HARDWARE | DRAW_INTERSECT);
+++    g_assert_cmphex(pixel(qts, 100, 100), ==, 0x11);
+++    g_assert_cmphex(pixel(qts, 104, 104), ==, 0x11);
+++    g_assert_cmphex(pixel(qts, 99, 100), ==, 0);
+++    g_assert_cmphex(pixel(qts, 100, 99), ==, 0);
+++
+++    /* outside: nothing */
+++    rect(qts, 50, 50, 59, 59);
+++    g_assert_cmphex(draw(qts), ==, DRAW_HARDWARE | DRAW_HIDDEN);
+++    g_assert_cmphex(pixel(qts, 55, 55), ==, 0);
+++    qtest_quit(qts);
+++}
+++
+++/* Loaded once, drawn in each clip rectangle, and in no other */
+++static void test_clip_list(void)
+++{
+++    QTestState *qts = start_fg(0x22);
+++
+++    clip(qts, 300, 300, 309, 309);
+++    rect(qts, 0, 0, 99, 99);
+++    clip(qts, 10, 10, 19, 19);
+++    g_assert_cmphex(draw(qts), ==, DRAW_HARDWARE | DRAW_INTERSECT);
+++    clip(qts, 50, 50, 59, 59);
+++    g_assert_cmphex(draw(qts), ==, DRAW_HARDWARE | DRAW_INTERSECT);
+++    g_assert_cmphex(pixel(qts, 10, 10), ==, 0x22);
+++    g_assert_cmphex(pixel(qts, 19, 19), ==, 0x22);
+++    g_assert_cmphex(pixel(qts, 50, 50), ==, 0x22);
+++    g_assert_cmphex(pixel(qts, 59, 59), ==, 0x22);
+++    g_assert_cmphex(pixel(qts, 20, 20), ==, 0);
+++    g_assert_cmphex(pixel(qts, 49, 50), ==, 0);
+++    g_assert_cmphex(pixel(qts, 60, 59), ==, 0);
+++    qtest_quit(qts);
+++}
+++
+++/* A shape of a window that can't be seen is loaded and never drawn */
+++static void test_not_read(void)
+++{
+++    QTestState *qts = start_fg(0x33);
+++
+++    rect(qts, 10, 10, 19, 19);
+++    fbc(qts, FBC_ALINEY, 30);
+++    fbc(qts, FBC_ALINEX, 10);
+++    fbc(qts, FBC_ALINEY, 30);
+++    fbc(qts, FBC_ALINEX, 19);
+++    fbc(qts, FBC_FG, 0x34);
+++    g_assert_cmphex(pixel(qts, 15, 15), ==, 0);
+++    g_assert_cmphex(pixel(qts, 15, 30), ==, 0);
+++    qtest_quit(qts);
+++}
+++
+++/* Lines: connected after a point, else two vertices each */
+++static void test_lines(void)
+++{
+++    QTestState *qts = start_fg(0x44);
+++    int y;
+++
+++    /* a point and two vertices: down and to the right */
+++    fbc(qts, FBC_APOINTY, 10);
+++    fbc(qts, FBC_APOINTX, 10);
+++    fbc(qts, FBC_ALINEY, 20);
+++    fbc(qts, FBC_ALINEX, 10);
+++    fbc(qts, FBC_ALINEY, 20);
+++    fbc(qts, FBC_ALINEX, 20);
+++    draw(qts);
+++    g_assert_cmphex(pixel(qts, 10, 15), ==, 0x44);
+++    g_assert_cmphex(pixel(qts, 15, 20), ==, 0x44);
+++
+++    /*
+++     * Another write ends the run. Then two lines of two vertices each:
+++     * nothing joins them.
+++     */
+++    fbc(qts, FBC_FG, 0x44);
+++    for (y = 40; y <= 60; y += 20) {
+++        fbc(qts, FBC_ALINEY, y);
+++        fbc(qts, FBC_ALINEX, 10);
+++        fbc(qts, FBC_ALINEY, y);
+++        fbc(qts, FBC_ALINEX, 20);
+++        draw(qts);
+++    }
+++    g_assert_cmphex(pixel(qts, 15, 40), ==, 0x44);
+++    g_assert_cmphex(pixel(qts, 15, 60), ==, 0x44);
+++    g_assert_cmphex(pixel(qts, 15, 50), ==, 0);
+++    qtest_quit(qts);
+++}
+++
+++/* A point and the X of a rectangle's corner: one line of pixels */
+++static void test_span(void)
+++{
+++    QTestState *qts = start_fg(0x55);
+++
+++    fbc(qts, FBC_APOINTY, 40);
+++    fbc(qts, FBC_APOINTX, 10);
+++    fbc(qts, FBC_ARECTX, 13);
+++    draw(qts);
+++    g_assert_cmphex(pixel(qts, 9, 40), ==, 0);
+++    g_assert_cmphex(pixel(qts, 10, 40), ==, 0x55);
+++    g_assert_cmphex(pixel(qts, 13, 40), ==, 0x55);
+++    g_assert_cmphex(pixel(qts, 14, 40), ==, 0);
+++    g_assert_cmphex(pixel(qts, 10, 39), ==, 0);
+++    g_assert_cmphex(pixel(qts, 10, 41), ==, 0);
+++    qtest_quit(qts);
+++}
+++
+++/* The pattern, 16 lines of 16 pixels, is the source of a shape's pixels */
+++static void test_pattern(void)
+++{
+++    QTestState *qts = start_fg(0x66);
+++    int i, x, y;
+++
+++    fbc(qts, FBC_BG, 0x77);
+++    fbc(qts, FBC_ALU, ROP_FG_BG | ALU_PATTERN);
+++    for (i = 0; i < 8; i++) {
+++        fbc(qts, FBC_PATTERN(i), 0xaaaa5555);
+++    }
+++    fbc(qts, FBC_PATALIGN, 0);
+++    rect(qts, 0, 0, 31, 31);
+++    draw(qts);
+++    for (y = 0; y < 32; y++) {
+++        for (x = 0; x < 32; x++) {
+++            g_assert_cmphex(pixel(qts, x, y), ==,
+++                            (x + y) & 1 ? 0x77 : 0x66);
+++        }
+++    }
+++    qtest_quit(qts);
+++}
+++
+++int main(int argc, char **argv)
+++{
+++    g_test_init(&argc, &argv, NULL);
+++    qtest_add_func("/sun4m/cg6/font-color8", test_font_color8);
+++    qtest_add_func("/sun4m/cg6/font-color1", test_font_color1);
+++    qtest_add_func("/sun4m/cg6/rect-clip", test_rect_clip);
+++    qtest_add_func("/sun4m/cg6/clip-list", test_clip_list);
+++    qtest_add_func("/sun4m/cg6/not-read", test_not_read);
+++    qtest_add_func("/sun4m/cg6/lines", test_lines);
+++    qtest_add_func("/sun4m/cg6/span", test_span);
+++    qtest_add_func("/sun4m/cg6/pattern", test_pattern);
+++    return g_test_run();
+++}
+diff --git a/debian/patches/wsh/0480-hw-char-a-Sun-mouse-sends-its-motion-in-both-pairs-o.patch b/debian/patches/wsh/0480-hw-char-a-Sun-mouse-sends-its-motion-in-both-pairs-o.patch
+new file mode 100644
+index 0000000..8f5da9b
+--- /dev/null
++++ b/debian/patches/wsh/0480-hw-char-a-Sun-mouse-sends-its-motion-in-both-pairs-o.patch
+@@ -0,0 +1,140 @@
++From: Jade Nekotenshi <nekotenshi0@gmail.com>
++Subject: [PATCH] hw/char: a Sun mouse sends its motion in both pairs of a packet
++
++A packet of the Sun mouse has two pairs of movements. We sent all motion
++in the first and 0 in the second. Up and down, Linux expects the second to
++go on like the first: it moved the pointer half as far again and then
++back. Two thirds now go in the first pair and one third in the second.
++
++NetBSD takes 0x80 to 0x8f and 0xc0 to 0xcf for the first byte of a packet
++wherever they come, and is out of step after it: no movement is one of
++them.
++
++[wsh: two LEMU commits in one, the split in a function that sun4u's mouse,
++ chardev-sunmouse, uses too]
++
++Origin: https://github.com/tenox7/lemu/commit/75dce4264ca15213e1f0bedee6e3bb63c443829d
++Origin: https://github.com/tenox7/lemu/commit/81e051d7b00b307aba951954763fb8ab8d0de1bc
++---
++diff --git a/chardev/sunkbd.c b/chardev/sunkbd.c
++index 049ace5..3b1b906 100644
++--- a/chardev/sunkbd.c
+++++ b/chardev/sunkbd.c
++@@ -301,6 +301,23 @@ static void sunkbd_class_init(ObjectClass *oc, const void *data)
++ 
++ /* Mouse: Mouse Systems protocol, 5 bytes a packet */
++ 
+++/*
+++ * Linux expects the second pair to go on like the first: if it is empty,
+++ * the pointer goes half as far again up or down and then back, and where
+++ * the screen ends only the way back is seen. Two thirds and one third avoid
+++ * that, and leave little for Linux to correct with the next packet. The sum of both
+++ * stays within 127: SunOS adds them in one signed byte.
+++ *
+++ * NetBSD takes 0x80 to 0x8f and 0xc0 to 0xcf for the first byte of a packet
+++ * wherever they come, and is then out of step: neither part is one of them.
+++ */
+++int sun_mouse_first(int d)
+++{
+++    int first = d - d / 3;
+++
+++    return first <= -49 && first >= -64 ? -48 : first;
+++}
+++
++ #define SUNMOUSE_PACKET     5
++ #define SUNMOUSE_LINE       64      /* a packet as a UART receives it */
++ 
++@@ -415,7 +432,7 @@ static void sunmouse_feed(SunMouseChardev *ms)
++ static void sunmouse_send(SunMouseChardev *ms)
++ {
++     uint8_t pkt[SUNMOUSE_PACKET] = { 0 };
++-    int d;
+++    int dx, dy;
++ 
++     if (ms->line_pos < ms->line_len) {
++         return;
++@@ -445,18 +462,17 @@ static void sunmouse_send(SunMouseChardev *ms)
++     /* Start byte: 0x80, and bits 2-0 clear for left, middle, right down */
++     pkt[0] = 0x87 ^ ms->buttons;
++ 
++-    d = MAX(-127, MIN(127, ms->dx));
++-    pkt[1] = d;
++-    ms->dx -= d;
+++    /* SunOS adds both pairs in one signed byte: 127 is the most it takes */
+++    dx = MAX(-127, MIN(127, ms->dx));
+++    dy = MAX(-127, MIN(127, ms->dy));
+++    ms->dx -= dx;
+++    ms->dy -= dy;
++ 
++-    d = MAX(-127, MIN(127, ms->dy));
++-    pkt[2] = d;
++-    ms->dy -= d;
+++    pkt[1] = sun_mouse_first(dx);
+++    pkt[2] = sun_mouse_first(dy);
+++    pkt[3] = dx - sun_mouse_first(dx);
+++    pkt[4] = dy - sun_mouse_first(dy);
++ 
++-    /*
++-     * The second pair stays empty: SunOS adds both pairs of a packet in
++-     * one signed byte and stops at 127, so it would lose what is more.
++-     */
++     ms->line_len = sun_serial_rx(pkt, sizeof(pkt), ms->baud, ms->data_bits,
++                                  ms->parity, ms->line, SUNMOUSE_LINE);
++     ms->line_pos = 0;
++diff --git a/hw/char/escc.c b/hw/char/escc.c
++index f818bb4..94fa011 100644
++--- a/hw/char/escc.c
+++++ b/hw/char/escc.c
++@@ -1353,7 +1353,7 @@ static void sunmouse_send(ESCCChannelState *s)
++     static const int rx_bits[4] = { 5, 7, 6, 8 };    /* WR3 bits 7-6 */
++     QEMUSerialSetParams ssp;
++     uint8_t pkt[SUNMOUSE_PACKET];
++-    int ch;
+++    int dx, dy;
++ 
++     if (s->sunmouse_line_pos < s->sunmouse_line_len || s->brk) {
++         /* The last packet, or the break that ends it, is still on its way */
++@@ -1380,19 +1380,16 @@ static void sunmouse_send(ESCCChannelState *s)
++     /* protocol start byte, no buttons pressed */
++     pkt[0] = (0x80 | 0x7) ^ s->sunmouse_buttons;
++ 
++-    ch = MAX(-127, MIN(127, s->sunmouse_dx));
++-    pkt[1] = ch;
++-    s->sunmouse_dx -= ch;
+++    /* SunOS adds both pairs in one signed byte: 127 is the most it takes */
+++    dx = MAX(-127, MIN(127, s->sunmouse_dx));
+++    dy = MAX(-127, MIN(127, s->sunmouse_dy));
+++    s->sunmouse_dx -= dx;
+++    s->sunmouse_dy -= dy;
++ 
++-    ch = MAX(-127, MIN(127, s->sunmouse_dy));
++-    pkt[2] = ch;
++-    s->sunmouse_dy -= ch;
++-
++-    /*
++-     * The second pair stays empty: SunOS adds both pairs of a packet in
++-     * one signed byte and stops at 127, so it would lose what is more.
++-     */
++-    pkt[3] = pkt[4] = 0;
+++    pkt[1] = sun_mouse_first(dx);
+++    pkt[2] = sun_mouse_first(dy);
+++    pkt[3] = dx - sun_mouse_first(dx);
+++    pkt[4] = dy - sun_mouse_first(dy);
++ 
++     escc_get_parameters(s, &ssp);
++     s->sunmouse_line_len = sun_serial_rx(pkt, SUNMOUSE_PACKET, ssp.speed,
++diff --git a/include/chardev/sunkbd.h b/include/chardev/sunkbd.h
++index b532a7e..c874f9c 100644
++--- a/include/chardev/sunkbd.h
+++++ b/include/chardev/sunkbd.h
++@@ -25,4 +25,10 @@
++ int sun_serial_rx(const uint8_t *buf, int len, int baud, int data_bits,
++                   int parity, uint16_t *out, int max);
++ 
+++/*
+++ * The part of a movement of @d, -127 to 127, that goes in the first of the
+++ * two pairs of a Sun mouse's packet; the rest goes in the second.
+++ */
+++int sun_mouse_first(int d);
+++
++ #endif
+diff --git a/debian/patches/wsh/0481-tests-qtest-test-the-two-pairs-of-a-Sun-mouse-s-pack.patch b/debian/patches/wsh/0481-tests-qtest-test-the-two-pairs-of-a-Sun-mouse-s-pack.patch
+new file mode 100644
+index 0000000..cabb2be
+--- /dev/null
++++ b/debian/patches/wsh/0481-tests-qtest-test-the-two-pairs-of-a-Sun-mouse-s-pack.patch
+@@ -0,0 +1,271 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test the two pairs of a Sun mouse's packet
++
++sun4m-escc-test gets mouse-pairs and sun4u-sunmouse-test gets pairs: for
++every movement from -130 to 130 the pairs add up to it, the second goes
++on like the first, and none looks like the start of a packet to NetBSD.
++The cases that read whole packets move by 1 where they need an empty
++second pair, and expect 4 and 1 of a movement by 5.
++
++Signed-off-by: Hans Christian Winther-Sorensen <hc@wsh.no>
++---
++diff --git a/tests/qtest/sun4m-escc-test.c b/tests/qtest/sun4m-escc-test.c
++index fca9fd1..2aaac82 100644
++--- a/tests/qtest/sun4m-escc-test.c
+++++ b/tests/qtest/sun4m-escc-test.c
++@@ -235,6 +235,23 @@ static void test_keys(void)
++     qtest_quit(qts);
++ }
++ 
+++/* Read a packet of the mouse, with motion in x only, and return the motion */
+++static int packet(QTestState *qts, int *first, int *second)
+++{
+++    int x1, x2;
+++
+++    g_assert_cmphex(qtest_readb(qts, MS_DATA), ==, MS_START);
+++    x1 = (int8_t)qtest_readb(qts, MS_DATA);
+++    g_assert_cmphex(qtest_readb(qts, MS_DATA), ==, 0);
+++    x2 = (int8_t)qtest_readb(qts, MS_DATA);
+++    g_assert_cmphex(qtest_readb(qts, MS_DATA), ==, 0);
+++    if (first) {
+++        *first = x1;
+++        *second = x2;
+++    }
+++    return x1 + x2;
+++}
+++
++ static void test_mouse_packets(void)
++ {
++     QTestState *qts = start();
++@@ -251,11 +268,7 @@ static void test_mouse_packets(void)
++     move(qts, 300);
++ 
++     for (n = 0; n < 100 && (rreg(qts, MS_CTRL, 0) & 1); n++) {
++-        g_assert_cmphex(qtest_readb(qts, MS_DATA), ==, MS_START);
++-        sum += (int8_t)qtest_readb(qts, MS_DATA);
++-        g_assert_cmphex(qtest_readb(qts, MS_DATA), ==, 0);
++-        g_assert_cmphex(qtest_readb(qts, MS_DATA), ==, 0);
++-        g_assert_cmphex(qtest_readb(qts, MS_DATA), ==, 0);
+++        sum += packet(qts, NULL, NULL);
++     }
++     g_assert_cmpint(sum, ==, 400);
++     /* 2 packets waited, then the rest came 127 at a time */
++@@ -265,6 +278,36 @@ static void test_mouse_packets(void)
++     qtest_quit(qts);
++ }
++ 
+++/*
+++ * NetBSD takes 0x80 to 0x8f and 0xc0 to 0xcf for the start of a packet also
+++ * where a movement is due. None of that size may be sent, and none of the
+++ * motion may be lost.
+++ *
+++ * Up and down, Linux moves the pointer by half of the first pair too far and
+++ * back again when nothing follows in the second: that must be half as much
+++ * or more, but for the rounding, and go the same way.
+++ */
+++static void test_mouse_pairs(void)
+++{
+++    QTestState *qts = start();
+++    int dx, sum, x1, x2;
+++
+++    for (dx = -130; dx <= 130; dx++) {
+++        move(qts, dx);
+++        for (sum = 0; rreg(qts, MS_CTRL, 0) & 1;) {
+++            sum += packet(qts, &x1, &x2);
+++            g_assert_cmphex(x1 & 0xb0, !=, 0x80);
+++            g_assert_cmphex(x2 & 0xb0, !=, 0x80);
+++            g_assert_cmpint(x1 * x2, >=, 0);
+++            g_assert_cmpint(abs(x2), >=, abs(x1) / 2 - 1);
+++            g_assert_cmpint(abs(x2), <=, abs(x1));
+++        }
+++        g_assert_cmpint(sum, ==, dx);
+++    }
+++
+++    qtest_quit(qts);
+++}
+++
++ /*
++  * What the mouse channel receives of one packet, read the way the zs
++  * driver does: a character, or a break (RR0's Break/Abort bit, then the
++@@ -300,14 +343,14 @@ static int ms_receive(QTestState *qts, int *got, int max)
++ static void test_mouse_baud(void)
++ {
++     QTestState *qts = start();
++-    /* 0x87 0x03 0x00 0x00 0x00 sampled at 9600 and 4800 baud */
+++    /* 0x87 0x01 0x00 0x00 0x00 sampled at 9600 and 4800 baud */
++     static const int at_9600[] = { 0x80, -1, 0x80, -1, -1, -1, -1 };
++-    static const int at_4800[] = { 0xf8, -1, 0xf8, -1, -1, -1, -1 };
++-    static const int at_1200[] = { MS_START, 3, 0, 0, 0 };
+++    static const int at_4800[] = { 0xf8, -1, 0x78, -1, -1, -1, -1 };
+++    static const int at_1200[] = { MS_START, 1, 0, 0, 0 };
++     int got[32], n, i;
++ 
++     /* 1200 baud: the packet as it was sent */
++-    move(qts, 3);
+++    move(qts, 1);
++     n = ms_receive(qts, got, ARRAY_SIZE(got));
++     g_assert_cmpint(n, ==, ARRAY_SIZE(at_1200));
++     for (i = 0; i < n; i++) {
++@@ -316,7 +359,7 @@ static void test_mouse_baud(void)
++ 
++     /* 9600 baud: each 1200 baud bit is 8 of the receiver's */
++     ms_baud(qts, 9600);
++-    move(qts, 3);
+++    move(qts, 1);
++     n = ms_receive(qts, got, ARRAY_SIZE(got));
++     g_assert_cmpint(n, ==, ARRAY_SIZE(at_9600));
++     for (i = 0; i < n; i++) {
++@@ -325,7 +368,7 @@ static void test_mouse_baud(void)
++ 
++     /* 4800 baud */
++     ms_baud(qts, 4800);
++-    move(qts, 3);
+++    move(qts, 1);
++     n = ms_receive(qts, got, ARRAY_SIZE(got));
++     g_assert_cmpint(n, ==, ARRAY_SIZE(at_4800));
++     for (i = 0; i < n; i++) {
++@@ -338,7 +381,8 @@ static void test_mouse_baud(void)
++     n = ms_receive(qts, got, ARRAY_SIZE(got));
++     g_assert_cmpint(n, ==, 5);
++     g_assert_cmphex(got[0], ==, MS_START);
++-    g_assert_cmpint((int8_t)got[1], ==, -5);
+++    g_assert_cmpint((int8_t)got[1], ==, -4);
+++    g_assert_cmpint((int8_t)got[3], ==, -1);
++     g_assert_false(irq(qts));
++ 
++     qtest_quit(qts);
++@@ -411,14 +455,14 @@ static int ms_receive_ext(QTestState *qts, int *got, int max, int last)
++ static void test_mouse_break_then_packet(void)
++ {
++     QTestState *qts = start();
++-    /* 0x87 0x03 0x00 0x00 0x00 sampled at 9600 baud: ends in a break */
+++    /* 0x87 0x01 0x00 0x00 0x00 sampled at 9600 baud: ends in a break */
++     static const int at_9600[] = { 0x80, -1, 0x80, -1, -1, -1, -1 };
++     int got[32], n, i;
++ 
++     wreg(qts, MS_CTRL, 1, WR1_RXINTALL | WR1_EXTINT);
++     wreg(qts, MS_CTRL, 15, WR15_BRKIE);
++     ms_baud(qts, 9600);
++-    move(qts, 3);
+++    move(qts, 1);
++     n = ms_receive_ext(qts, got, ARRAY_SIZE(got), 5);
++     g_assert_cmpint(n, ==, ARRAY_SIZE(at_9600));
++     for (i = 0; i < n; i++) {
++@@ -441,8 +485,9 @@ static void test_mouse_break_then_packet(void)
++     n = ms_receive_ext(qts, got, ARRAY_SIZE(got), 0);
++     g_assert_cmpint(n, ==, 5);
++     g_assert_cmphex(got[0], ==, MS_START);
++-    g_assert_cmpint(got[1], ==, 5);
+++    g_assert_cmpint(got[1], ==, 4);
++     g_assert_cmpint(got[2], ==, 0);
+++    g_assert_cmpint(got[3], ==, 1);
++ 
++     qtest_quit(qts);
++ }
++@@ -462,8 +507,8 @@ static void test_mouse_break_ints_off(void)
++     wreg(qts, MS_CTRL, 1, WR1_RXINTALL | WR1_EXTINT);
++     wreg(qts, MS_CTRL, 15, WR15_BRKIE);
++     ms_baud(qts, 9600);
++-    /* 0x87 0x03 0x00 0x00 0x00 at 9600 baud: 0x80, a break, 0x80, ... */
++-    move(qts, 3);
+++    /* 0x87 0x01 0x00 0x00 0x00 at 9600 baud: 0x80, a break, 0x80, ... */
+++    move(qts, 1);
++     g_assert_cmphex(rreg(qts, MS_CTRL, 0) & RR0_RXAV, ==, RR0_RXAV);
++     g_assert_cmphex(qtest_readb(qts, MS_DATA), ==, 0x80);
++     qtest_clock_step(qts, 10 * 1000 * 1000);
++@@ -527,6 +572,7 @@ int main(int argc, char **argv)
++     qtest_add_func("/sun4m/escc/kbd-and-mouse", test_kbd_and_mouse);
++     qtest_add_func("/sun4m/escc/keys", test_keys);
++     qtest_add_func("/sun4m/escc/mouse-packets", test_mouse_packets);
+++    qtest_add_func("/sun4m/escc/mouse-pairs", test_mouse_pairs);
++     qtest_add_func("/sun4m/escc/channel-reset", test_channel_reset);
++     qtest_add_func("/sun4m/escc/mouse-baud", test_mouse_baud);
++     qtest_add_func("/sun4m/escc/mouse-break-then-packet",
++diff --git a/tests/qtest/sun4u-sunmouse-test.c b/tests/qtest/sun4u-sunmouse-test.c
++index e40e8cd..58aa5cb 100644
++--- a/tests/qtest/sun4u-sunmouse-test.c
+++++ b/tests/qtest/sun4u-sunmouse-test.c
++@@ -130,23 +130,57 @@ static void check(QTestState *qts, int baud, int dx, const int *want, int len)
++ static void test_rates(void)
++ {
++     QTestState *qts = start();
++-    static const int at_1200[] = { MS_START, 3, 0, 0, 0 };
++-    static const int left_1200[] = { MS_START, 0xfb, 0, 0, 0 };
++-    /* 0x87 0x03 0x00 0x00 0x00 sampled at 9600 and 4800 baud */
+++    static const int at_1200[] = { MS_START, 1, 0, 0, 0 };
+++    static const int left_1200[] = { MS_START, 0xfc, 0, 0xff, 0 };
+++    /* 0x87 0x01 0x00 0x00 0x00 sampled at 9600 and 4800 baud */
++     static const int at_9600[] = { 0x80, BREAK, 0x80, BREAK, BREAK, BREAK,
++                                    BREAK };
++-    static const int at_4800[] = { 0xf8, BREAK, 0xf8, BREAK, BREAK, BREAK,
+++    static const int at_4800[] = { 0xf8, BREAK, 0x78, BREAK, BREAK, BREAK,
++                                    BREAK };
++ 
++-    check(qts, 1200, 3, at_1200, ARRAY_SIZE(at_1200));
++-    check(qts, 9600, 3, at_9600, ARRAY_SIZE(at_9600));
++-    check(qts, 4800, 3, at_4800, ARRAY_SIZE(at_4800));
+++    check(qts, 1200, 1, at_1200, ARRAY_SIZE(at_1200));
+++    check(qts, 9600, 1, at_9600, ARRAY_SIZE(at_9600));
+++    check(qts, 4800, 1, at_4800, ARRAY_SIZE(at_4800));
++     /* back at the mouse's rate: nothing left over, the motion arrives */
++     check(qts, 1200, -5, left_1200, ARRAY_SIZE(left_1200));
++ 
++     qtest_quit(qts);
++ }
++ 
+++/*
+++ * A movement is split over the two pairs of a packet, none of it is lost,
+++ * and neither part looks like the start of a packet to NetBSD (0x80 to 0x8f,
+++ * 0xc0 to 0xcf). See the same case of sun4m-escc-test.
+++ */
+++static void test_pairs(void)
+++{
+++    QTestState *qts = start();
+++    int dx, got[32], n, i;
+++
+++    uart_baud(qts, 1200);
+++    for (dx = -130; dx <= 130; dx++) {
+++        int sum = 0;
+++
+++        move(qts, dx);
+++        n = receive(qts, got, ARRAY_SIZE(got));
+++        g_assert_cmpint(n % 5, ==, 0);
+++        for (i = 0; i < n; i += 5) {
+++            int x1 = (int8_t)got[i + 1], x2 = (int8_t)got[i + 3];
+++
+++            g_assert_cmphex(got[i], ==, MS_START);
+++            g_assert_cmphex(got[i + 2] | got[i + 4], ==, 0);
+++            g_assert_cmphex(x1 & 0xb0, !=, 0x80);
+++            g_assert_cmphex(x2 & 0xb0, !=, 0x80);
+++            g_assert_cmpint(x1 * x2, >=, 0);
+++            g_assert_cmpint(abs(x2), >=, abs(x1) / 2 - 1);
+++            g_assert_cmpint(abs(x2), <=, abs(x1));
+++            sum += x1 + x2;
+++        }
+++        g_assert_cmpint(sum, ==, dx);
+++    }
+++    qtest_quit(qts);
+++}
+++
++ /*
++  * Linux's sunsu and suncore, as they take the mouse: the port opens at
++  * 4800 baud and steps through 9600, 1200 and 2400 at a break, but not at
++@@ -331,8 +365,9 @@ static void test_break_then_packet(void)
++     n = receive(qts, got, ARRAY_SIZE(got));
++     g_assert_cmpint(n, ==, 5);
++     g_assert_cmphex(got[0], ==, MS_START);
++-    g_assert_cmphex(got[1], ==, 5);
+++    g_assert_cmphex(got[1], ==, 4);
++     g_assert_cmphex(got[2], ==, 0);
+++    g_assert_cmphex(got[3], ==, 1);
++ 
++     qtest_quit(qts);
++ }
++@@ -382,6 +417,7 @@ int main(int argc, char **argv)
++     g_test_init(&argc, &argv, NULL);
++ 
++     qtest_add_func("/sun4u/sunmouse/rates", test_rates);
+++    qtest_add_func("/sun4u/sunmouse/pairs", test_pairs);
++     qtest_add_func("/sun4u/sunmouse/linux", test_linux);
++     qtest_add_func("/sun4u/sunmouse/break-then-packet",
++                    test_break_then_packet);
+diff --git a/debian/patches/wsh/0482-hw-char-escc-RR1-says-all-sent-after-a-reset.patch b/debian/patches/wsh/0482-hw-char-escc-RR1-says-all-sent-after-a-reset.patch
+new file mode 100644
+index 0000000..f0f66db
+--- /dev/null
++++ b/debian/patches/wsh/0482-hw-char-escc-RR1-says-all-sent-after-a-reset.patch
+@@ -0,0 +1,28 @@
++From: Jade Nekotenshi <nekotenshi0@gmail.com>
++Subject: [PATCH] hw/char/escc: RR1 says all sent after a reset
++
++The device reset left RR1 at 0. When a guest restarts the machine, the
++OpenBoot of the Ultra 2 waits for "all sent" before it sets the port up,
++so every restart of Solaris there stopped. No machine here waits for it;
++0x07 is what the chip has after a reset.
++
++Origin: https://github.com/tenox7/lemu/commit/a7ff8df124b363e70f73e47557e4e279df37605e
++---
++diff --git a/hw/char/escc.c b/hw/char/escc.c
++index 94fa011..f0198ef 100644
++--- a/hw/char/escc.c
+++++ b/hw/char/escc.c
++@@ -591,6 +591,13 @@ static void escc_reset(DeviceState *d)
++          */
++         cs->rregs[R_STATUS] |= STATUS_TXEMPTY;
++ 
+++        /*
+++         * RR1 is 0x07 after a reset: nothing is left to send. The OpenBoot of
+++         * the Ultra 2 waits for "all sent" when a guest restarts the machine,
+++         * before it sets the port up.
+++         */
+++        cs->rregs[R_SPEC] |= SPEC_ALLSENT | SPEC_BITS8;
+++
++         cs->brk = cs->brk_wait = cs->ext_ip = false;
++         timer_del(cs->brk_timer);
++ 
+diff --git a/debian/patches/wsh/0483-tests-qtest-test-RR1-of-the-ESCC-after-a-reset.patch b/debian/patches/wsh/0483-tests-qtest-test-RR1-of-the-ESCC-after-a-reset.patch
+new file mode 100644
+index 0000000..b8fbc4a
+--- /dev/null
++++ b/debian/patches/wsh/0483-tests-qtest-test-RR1-of-the-ESCC-after-a-reset.patch
+@@ -0,0 +1,40 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test RR1 of the ESCC after a reset
++
++sun4m-escc-test gets all-sent: RR1 of both channels is 0x07 at power-on
++and after a system reset. It was 0.
++
++Signed-off-by: Hans Christian Winther-Sorensen <hc@wsh.no>
++---
++diff --git a/tests/qtest/sun4m-escc-test.c b/tests/qtest/sun4m-escc-test.c
++index 2aaac82..674a7ae 100644
++--- a/tests/qtest/sun4m-escc-test.c
+++++ b/tests/qtest/sun4m-escc-test.c
++@@ -235,6 +235,19 @@ static void test_keys(void)
++     qtest_quit(qts);
++ }
++ 
+++/* RR1 after a reset: nothing is left to send, on both channels */
+++static void test_all_sent(void)
+++{
+++    QTestState *qts = qtest_init("-machine SS-5 -display none");
+++
+++    g_assert_cmphex(rreg(qts, KBD_CTRL, 1), ==, 0x07);
+++    g_assert_cmphex(rreg(qts, MS_CTRL, 1), ==, 0x07);
+++    qtest_system_reset(qts);
+++    g_assert_cmphex(rreg(qts, KBD_CTRL, 1), ==, 0x07);
+++    g_assert_cmphex(rreg(qts, MS_CTRL, 1), ==, 0x07);
+++    qtest_quit(qts);
+++}
+++
++ /* Read a packet of the mouse, with motion in x only, and return the motion */
++ static int packet(QTestState *qts, int *first, int *second)
++ {
++@@ -572,6 +585,7 @@ int main(int argc, char **argv)
++     qtest_add_func("/sun4m/escc/kbd-and-mouse", test_kbd_and_mouse);
++     qtest_add_func("/sun4m/escc/keys", test_keys);
++     qtest_add_func("/sun4m/escc/mouse-packets", test_mouse_packets);
+++    qtest_add_func("/sun4m/escc/all-sent", test_all_sent);
++     qtest_add_func("/sun4m/escc/mouse-pairs", test_mouse_pairs);
++     qtest_add_func("/sun4m/escc/channel-reset", test_channel_reset);
++     qtest_add_func("/sun4m/escc/mouse-baud", test_mouse_baud);
+diff --git a/debian/patches/wsh/0484-target-i386-tcg-sync-the-flags-before-far-jumps-call.patch b/debian/patches/wsh/0484-target-i386-tcg-sync-the-flags-before-far-jumps-call.patch
+new file mode 100644
+index 0000000..93d69d9
+--- /dev/null
++++ b/debian/patches/wsh/0484-target-i386-tcg-sync-the-flags-before-far-jumps-call.patch
+@@ -0,0 +1,46 @@
++From: Jade Nekotenshi <nekotenshi0@gmail.com>
++Subject: [PATCH] target/i386/tcg: sync the flags before far jumps, calls and returns
++
++A far jump, call or return through a task gate or TSS saves EFLAGS in the
++old TSS. Its helper reads cc_op, which the translator had not written:
++the task came back with the flags of some earlier instruction. NeXTSTEP
++3.1's kernel jumps to its own TSS while it starts, got a debug exception
++from a stale TF and stopped.
++
++Origin: https://github.com/tenox7/lemu/commit/3ae738c96450103db49b56ecf23c812b85dfcab7
++---
++diff --git a/target/i386/tcg/emit.c.inc b/target/i386/tcg/emit.c.inc
++index 0c35403..19b66da 100644
++--- a/target/i386/tcg/emit.c.inc
+++++ b/target/i386/tcg/emit.c.inc
++@@ -2274,6 +2274,8 @@ static void gen_IRET(DisasContext *s, X86DecodedInsn *decode)
++     if (!PE(s) || VM86(s)) {
++         gen_helper_iret_real(tcg_env, tcg_constant_i32(s->dflag - 1));
++     } else {
+++        /* A task switch saves the flags. */
+++        gen_update_cc_op(s);
++         gen_helper_iret_protected(tcg_env, tcg_constant_i32(s->dflag - 1),
++                                   eip_next_i32(s));
++     }
++diff --git a/target/i386/tcg/translate.c b/target/i386/tcg/translate.c
++index 2115c5c..ce56425 100644
++--- a/target/i386/tcg/translate.c
+++++ b/target/i386/tcg/translate.c
++@@ -1780,6 +1780,8 @@ static void gen_far_call(DisasContext *s)
++     TCGv_i32 new_cs = tcg_temp_new_i32();
++     tcg_gen_trunc_tl_i32(new_cs, s->T1);
++     if (PE(s) && !VM86(s)) {
+++        /* A task switch saves and replaces the flags. */
+++        gen_update_cc_op(s);
++         gen_helper_lcall_protected(tcg_env, new_cs, s->T0,
++                                    tcg_constant_i32(s->dflag - 1),
++                                    eip_next_tl(s));
++@@ -1798,6 +1800,8 @@ static void gen_far_jmp(DisasContext *s)
++     if (PE(s) && !VM86(s)) {
++         TCGv_i32 new_cs = tcg_temp_new_i32();
++         tcg_gen_trunc_tl_i32(new_cs, s->T1);
+++        /* A task switch saves and replaces the flags. */
+++        gen_update_cc_op(s);
++         gen_helper_ljmp_protected(tcg_env, new_cs, s->T0,
++                                   eip_next_tl(s));
++     } else {
+diff --git a/debian/patches/wsh/0485-tests-qtest-test-the-flags-a-task-switch-saves.patch b/debian/patches/wsh/0485-tests-qtest-test-the-flags-a-task-switch-saves.patch
+new file mode 100644
+index 0000000..39892e4
+--- /dev/null
++++ b/debian/patches/wsh/0485-tests-qtest-test-the-flags-a-task-switch-saves.patch
+@@ -0,0 +1,210 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test the flags a task switch saves
++
++New x86-task-switch-flags-test: a program in protected mode switches
++tasks with a far jump, a far call and an iret right after an instruction
++that sets the flags, and compares the EFLAGS in the old TSS. Without the
++fix all three were stale (0x102, not 0x46).
++
++Signed-off-by: Hans Christian Winther-Sorensen <hc@wsh.no>
++---
++diff --git a/tests/qtest/meson.build b/tests/qtest/meson.build
++index 6866836..907a521 100644
++--- a/tests/qtest/meson.build
+++++ b/tests/qtest/meson.build
++@@ -69,6 +69,7 @@ qtests_i386 = \
++   (config_all_devices.has_key('CONFIG_I440FX') ? ['test-x86-cpuid-compat'] : []) +          \
++   (config_all_devices.has_key('CONFIG_I440FX') and                                          \
++    config_all_accel.has_key('CONFIG_TCG') ? ['apic-reset-test'] : []) +                     \
+++  (config_all_devices.has_key('CONFIG_I440FX') ? ['x86-task-switch-flags-test'] : []) +     \
++   (config_all_devices.has_key('CONFIG_ISA_TESTDEV') ? ['endianness-test'] : []) +           \
++   (config_all_devices.has_key('CONFIG_SGA') ? ['boot-serial-test'] : []) +                  \
++   (config_all_devices.has_key('CONFIG_ISA_IPMI_KCS') ? ['ipmi-kcs-test'] : []) +            \
++diff --git a/tests/qtest/x86-task-switch-flags-test.c b/tests/qtest/x86-task-switch-flags-test.c
++new file mode 100644
++index 0000000..b79312d
++--- /dev/null
+++++ b/tests/qtest/x86-task-switch-flags-test.c
++@@ -0,0 +1,182 @@
+++/*
+++ * QTest: the flags a hardware task switch saves (x86, TCG)
+++ *
+++ * A far jump, a far call or an iret can switch tasks, and the CPU then
+++ * saves EFLAGS in the TSS of the task it leaves. The translator keeps the
+++ * condition codes of the last instructions aside and had not written them
+++ * back before these three: the saved EFLAGS held an operand of the last
+++ * compare. The kernel of NeXTSTEP 3.1 got TF back from its own TSS that
+++ * way, and stopped in a debug exception.
+++ *
+++ * The program runs in protected mode without paging, as task A. Each time
+++ * it compares %ebx with 0x100 (equal: ZF and PF; 0x100 as EFLAGS is TF)
+++ * and switches: A jumps to B, B jumps back, A calls C, C returns with
+++ * iret. The next task copies the EFLAGS that the switch saved and puts
+++ * clean ones there, so a TF is seen but never loaded.
+++ *
+++ * SPDX-License-Identifier: GPL-2.0-or-later
+++ */
+++
+++#include "qemu/osdep.h"
+++#include "qemu/units.h"
+++#include "libqtest.h"
+++
+++#define PROG_PA         0x1000
+++#define PROG_TASK_B     0x1074
+++#define PROG_TASK_C     0x1098
+++#define GDT_PA          0x5000
+++#define TSS_A           0x6100
+++#define TSS_B           0x6200
+++#define TSS_C           0x6300
+++#define TSS_SIZE        0x68
+++#define RES_LJMP        0x7000
+++#define RES_LCALL       0x7004
+++#define RES_IRET        0x7008
+++#define DONE_PA         0x700c
+++
+++#define SEL_CODE        0x08
+++#define SEL_DATA        0x10
+++
+++#define EFLAGS_WANT     0x46    /* ZF, PF and bit 1, which is always set */
+++
+++static const uint8_t prog[] = {
+++    /* 16 bit: to protected mode, flat segments */
+++    0xfa,                                       /* cli */
+++    0x31, 0xc0,                                 /* xor  %ax, %ax */
+++    0x8e, 0xd8,                                 /* mov  %ax, %ds */
+++    0x66, 0x0f, 0x01, 0x16, 0x1c, 0x10,         /* lgdtl 0x101c */
+++    0x66, 0xb8, 0x01, 0x00, 0x00, 0x00,         /* mov  $1, %eax */
+++    0x0f, 0x22, 0xc0,                           /* mov  %eax, %cr0 */
+++    0x66, 0xea, 0x22, 0x10, 0x00, 0x00, 0x08, 0x00, /* ljmpl $8, $0x1022 */
+++    /* 0x101c: the GDT's limit and address */
+++    0x2f, 0x00, 0x00, 0x50, 0x00, 0x00,
+++    /* 0x1022, 32 bit: task A */
+++    0x66, 0xb8, 0x10, 0x00,                     /* mov  $0x10, %ax */
+++    0x8e, 0xd8,                                 /* mov  %ax, %ds */
+++    0x8e, 0xc0,                                 /* mov  %ax, %es */
+++    0x8e, 0xd0,                                 /* mov  %ax, %ss */
+++    0xbc, 0x00, 0x40, 0x00, 0x00,               /* mov  $0x4000, %esp */
+++    0x66, 0xb8, 0x18, 0x00,                     /* mov  $0x18, %ax */
+++    0x0f, 0x00, 0xd8,                           /* ltr  %ax */
+++    0xbb, 0x00, 0x01, 0x00, 0x00,               /* mov  $0x100, %ebx */
+++    0x6a, 0x02,                                 /* push $2 */
+++    0x9d,                                       /* popf */
+++    0x81, 0xfb, 0x00, 0x01, 0x00, 0x00,         /* cmp  $0x100, %ebx */
+++    0xea, 0x00, 0x00, 0x00, 0x00, 0x20, 0x00,   /* ljmp $0x20, $0  to B */
+++    0x6a, 0x02,                                 /* push $2 */
+++    0x9d,                                       /* popf */
+++    0x81, 0xfb, 0x00, 0x01, 0x00, 0x00,         /* cmp  $0x100, %ebx */
+++    0x9a, 0x00, 0x00, 0x00, 0x00, 0x28, 0x00,   /* lcall $0x28, $0  C */
+++    0xa1, 0x24, 0x63, 0x00, 0x00,               /* mov  TSS_C+0x24, %eax */
+++    0xa3, 0x08, 0x70, 0x00, 0x00,               /* mov  %eax, RES_IRET */
+++    0xc7, 0x05, 0x0c, 0x70, 0x00, 0x00,
+++    0x01, 0x00, 0x00, 0x00,                     /* movl $1, DONE */
+++    0xf4,                                       /* hlt */
+++    0xeb, 0xfd,                                 /* jmp  hlt */
+++    /* 0x1074: task B */
+++    0xa1, 0x24, 0x61, 0x00, 0x00,               /* mov  TSS_A+0x24, %eax */
+++    0xa3, 0x00, 0x70, 0x00, 0x00,               /* mov  %eax, RES_LJMP */
+++    0xc7, 0x05, 0x24, 0x61, 0x00, 0x00,
+++    0x02, 0x00, 0x00, 0x00,                     /* movl $2, TSS_A+0x24 */
+++    0x6a, 0x02,                                 /* push $2 */
+++    0x9d,                                       /* popf */
+++    0x81, 0xfb, 0x00, 0x01, 0x00, 0x00,         /* cmp  $0x100, %ebx */
+++    0xea, 0x00, 0x00, 0x00, 0x00, 0x18, 0x00,   /* ljmp $0x18, $0  to A */
+++    /* 0x1098: task C */
+++    0xa1, 0x24, 0x61, 0x00, 0x00,               /* mov  TSS_A+0x24, %eax */
+++    0xa3, 0x04, 0x70, 0x00, 0x00,               /* mov  %eax, RES_LCALL */
+++    0xc7, 0x05, 0x24, 0x61, 0x00, 0x00,
+++    0x02, 0x00, 0x00, 0x00,                     /* movl $2, TSS_A+0x24 */
+++    0x68, 0x02, 0x40, 0x00, 0x00,               /* push $0x4002    NT */
+++    0x9d,                                       /* popf */
+++    0x81, 0xfb, 0x00, 0x01, 0x00, 0x00,         /* cmp  $0x100, %ebx */
+++    0xcf,                                       /* iret            to A */
+++};
+++
+++static void gdt_entry(QTestState *qts, int sel, uint32_t base, uint32_t limit,
+++                      uint8_t access, uint8_t flags)
+++{
+++    qtest_writel(qts, GDT_PA + sel, (base << 16) | (limit & 0xffff));
+++    qtest_writel(qts, GDT_PA + sel + 4,
+++                 (base & 0xff000000) | (flags << 20) | (limit & 0xf0000) |
+++                 (access << 8) | ((base >> 16) & 0xff));
+++}
+++
+++/* A 32-bit TSS, not busy, and the task's state in it */
+++static void tss(QTestState *qts, int sel, uint32_t pa, uint32_t eip,
+++                uint32_t esp)
+++{
+++    int i;
+++
+++    gdt_entry(qts, sel, pa, TSS_SIZE - 1, 0x89, 0);
+++    qtest_memset(qts, pa, 0, TSS_SIZE);
+++    qtest_writel(qts, pa + 0x20, eip);
+++    qtest_writel(qts, pa + 0x24, 2);
+++    qtest_writel(qts, pa + 0x34, 0x100);        /* %ebx */
+++    qtest_writel(qts, pa + 0x38, esp);
+++    for (i = 0; i < 6; i++) {                   /* es, cs, ss, ds, fs, gs */
+++        qtest_writel(qts, pa + 0x48 + 4 * i, i == 1 ? SEL_CODE : SEL_DATA);
+++    }
+++    qtest_writel(qts, pa + 0x64, TSS_SIZE << 16);   /* no I/O map */
+++}
+++
+++/* ROM: the reset vector jumps to 0000:PROG_PA */
+++static char *write_rom(void)
+++{
+++    g_autofree uint8_t *rom = g_malloc0(64 * KiB);
+++    char *path = NULL;
+++    int fd;
+++
+++    rom[0xfff0] = 0xea;
+++    rom[0xfff1] = PROG_PA & 0xff;
+++    rom[0xfff2] = PROG_PA >> 8;
+++    fd = g_file_open_tmp("x86-task-switch-XXXXXX.bin", &path, NULL);
+++    g_assert_cmpint(fd, >=, 0);
+++    g_assert_cmpint(write(fd, rom, 64 * KiB), ==, 64 * KiB);
+++    close(fd);
+++    return path;
+++}
+++
+++static void test_flags(void)
+++{
+++    g_autofree char *rom = write_rom();
+++    QTestState *qts = qtest_initf("-machine pc -accel tcg -nodefaults "
+++                                  "-bios %s -S", rom);
+++    uint32_t ljmp, lcall, iret;
+++    int i;
+++
+++    qtest_memwrite(qts, PROG_PA, prog, sizeof(prog));
+++    qtest_memset(qts, GDT_PA, 0, 8);
+++    gdt_entry(qts, SEL_CODE, 0, 0xfffff, 0x9b, 0xc);
+++    gdt_entry(qts, SEL_DATA, 0, 0xfffff, 0x93, 0xc);
+++    tss(qts, 0x18, TSS_A, 0, 0);
+++    tss(qts, 0x20, TSS_B, PROG_TASK_B, 0x3800);
+++    tss(qts, 0x28, TSS_C, PROG_TASK_C, 0x3c00);
+++
+++    qtest_qmp_assert_success(qts, "{'execute': 'cont'}");
+++    for (i = 0; i < 500 && qtest_readl(qts, DONE_PA) != 1; i++) {
+++        g_usleep(10 * 1000);
+++    }
+++    g_assert_cmphex(qtest_readl(qts, DONE_PA), ==, 1);
+++    ljmp = qtest_readl(qts, RES_LJMP);
+++    lcall = qtest_readl(qts, RES_LCALL);
+++    iret = qtest_readl(qts, RES_IRET);
+++    g_test_message("EFLAGS saved by ljmp 0x%x, lcall 0x%x, iret 0x%x",
+++                   ljmp, lcall, iret);
+++    qtest_quit(qts);
+++    unlink(rom);
+++
+++    g_assert_cmphex(ljmp, ==, EFLAGS_WANT);
+++    g_assert_cmphex(lcall, ==, EFLAGS_WANT);
+++    g_assert_cmphex(iret, ==, EFLAGS_WANT);
+++}
+++
+++int main(int argc, char **argv)
+++{
+++    g_test_init(&argc, &argv, NULL);
+++
+++    if (qtest_has_accel("tcg") && qtest_has_machine("pc")) {
+++        qtest_add_func("/x86/task-switch/flags", test_flags);
+++    }
 ++    return g_test_run();
 ++}
 diff --git a/debian/pve-qemu-kvm.lintian-overrides b/debian/pve-qemu-kvm.lintian-overrides
