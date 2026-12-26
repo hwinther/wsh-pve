@@ -377,6 +377,15 @@ maintains the patches.
 | `0474-tests-qtest-test-that-sun4u-s-pil-keeps-4-bits` | New `sun4u-pil-test`: a RAM program writes 0x100, 0x105 and 0x104, reads `%pil` back and posts soft interrupt 5 | ours | not in QEMU (tests LEMU code) |
 | `0475-target-sparc-only-PSTATE.IE-and-PIL-hold-a-sun4u-int` | sun4u: an interrupt also waited while `%tt` of the current trap level was that of a higher interrupt level, done or not. FreeBSD runs its kernel at TL 1, so after a tick interrupt from a process lower interrupts waited until the kernel went back to a process. Now only PSTATE.IE and `%pil` hold one back ("What holds a sun4u interrupt back") | [LEMU `e9f7e924`](https://github.com/tenox7/lemu/commit/e9f7e924134a89eb41de15fbd5ed35bb8d20a642) ([#150](https://github.com/tenox7/lemu/pull/150)) | not in QEMU (LEMU origin, never proposed there) |
 | `0476-tests-qtest-test-what-holds-a-sun4u-interrupt-back` | New `sun4u-irq-level-test`: in a level 14 handler at TL 1, soft interrupt 5 waits for `%pil` 5 and for PSTATE.IE off, and is taken at TL 2 with neither | ours | not in QEMU (tests LEMU code) |
+| `0477-hw-display-cg6-a-font-write-moves-the-right-edge-alo` | cg6: a write of the font register moved X0 on by INCX but not X1, so only the first 4 pixels (8 bpp) of a row of text were drawn | [LEMU `4b27745c`](https://github.com/tenox7/lemu/commit/4b27745c80e3cdf08d492d4d1de5869e5e4ad9f1) ([#150](https://github.com/tenox7/lemu/pull/150)) | not in QEMU (LEMU origin, never proposed there) |
+| `0478-hw-display-cg6-a-read-of-the-draw-register-draws-the` | cg6: a shape is drawn by a read of the draw register, in the clip rectangle of that moment, not by its last vertex. Shapes that cross the clip rectangle are drawn clipped (they were not drawn), lines without a point come in pairs, a point and an X are a span, and the pattern is used. vmstate version 2: a running VM with a cg6 can't be migrated back to an older pve-qemu ("cg6: text, clip rectangles and shapes") | [LEMU `720cbf15`](https://github.com/tenox7/lemu/commit/720cbf15df717ec1f124b647abf8e6b5cdcebbe0) ([#150](https://github.com/tenox7/lemu/pull/150)) | not in QEMU (LEMU origin, never proposed there) |
+| `0479-tests-qtest-test-the-cg6-s-font-rows-and-shapes` | New `sun4m-cg6-test` (SS-5, `-vga cg6`), 8 cases: font rows at 8 and 1 bpp, clipping, one shape in several clip rectangles, shapes never drawn, lines, a span, the pattern | ours | not in QEMU (tests LEMU code) |
+| `0480-hw-char-a-Sun-mouse-sends-its-motion-in-both-pairs-o` | The Sun mouse (sun4m's ESCC and sun4u's `chardev-sunmouse`): 2/3 of a movement goes in a packet's first pair and 1/3 in the second, which was always 0: up and down, Linux moved the pointer half as far again and then back. No movement looks like the first byte of a packet to NetBSD ("The Sun mouse's two pairs") | [LEMU `81e051d7`](https://github.com/tenox7/lemu/commit/81e051d7b00b307aba951954763fb8ab8d0de1bc) ([#150](https://github.com/tenox7/lemu/pull/150)) and `75dce426`, the split moved to a function both mice use | not in QEMU (LEMU origin, never proposed there) |
+| `0481-tests-qtest-test-the-two-pairs-of-a-Sun-mouse-s-pack` | `sun4m-escc-test` `mouse-pairs` and `sun4u-sunmouse-test` `pairs`: every movement from -130 to 130; the older cases follow the split | ours | not in QEMU (tests LEMU code) |
+| `0482-hw-char-escc-RR1-says-all-sent-after-a-reset` | ESCC: RR1 is 0x07 after a reset, as on the chip; it was 0. The Ultra 2's OpenBoot waits for "all sent"; no machine offered here is known to | [LEMU `a7ff8df1`](https://github.com/tenox7/lemu/commit/a7ff8df124b363e70f73e47557e4e279df37605e) ([#150](https://github.com/tenox7/lemu/pull/150)) | not in QEMU (LEMU origin, never proposed there) |
+| `0483-tests-qtest-test-RR1-of-the-ESCC-after-a-reset` | `sun4m-escc-test` `all-sent` | ours | not in QEMU (tests LEMU code) |
+| `0484-target-i386-tcg-sync-the-flags-before-far-jumps-call` | x86 under TCG: a far jump, call or `iret` that switches tasks saved stale EFLAGS in the old TSS (NeXTSTEP 3.1 stops there, seen in LEMU). See upstream/lemu-port.md, "x86" | [LEMU `3ae738c9`](https://github.com/tenox7/lemu/commit/3ae738c96450103db49b56ecf23c812b85dfcab7) ([#145](https://github.com/tenox7/lemu/pull/145)) | not in QEMU (LEMU origin, never proposed there) |
+| `0485-tests-qtest-test-the-flags-a-task-switch-saves` | New `x86-task-switch-flags-test`: a task switch by each of the three, right after an instruction that sets the flags | ours | not in QEMU (tests LEMU code) |
 
 The ESCC, cg3, SunOS idle, `%fsr` (0026) and CS4231 sound (0028-0029) patches are by Antoni Sawicki, from [LEMU](https://github.com/tenox7/lemu), a QEMU
 fork for vintage machines (GPLv2, like QEMU). LEMU states that its code won't be sent to QEMU, so we
@@ -932,6 +941,28 @@ Open:
 - Not tested: X on the SS-600MP PROM, NetBSD and other systems on either card under the Sun PROMs,
   `lab.py install --vga cg6` on PVE (`sol8-ss5-prom` lists it in `vga_after` from the lab's run of
   the same two steps); no target lists the cg14.
+
+#### cg6: text, clip rectangles and shapes (pve-qemu `wsh/0477`-`0479`, 2026-12-26)
+
+Two faults of the cg6's drawing engine, found and fixed in LEMU (#150):
+
+- **Text.** A write of the font register draws up to 32 pixels between X0 and X1 and then adds INCX
+  to both. The model moved X0 only, so of a row that takes several writes only the first was drawn.
+- **Shapes.** Vertices only load a shape. A read of the draw register draws it, in the clip rectangle
+  of that moment, and returns what became of it. Solaris 8's X server loads a rectangle once and then,
+  for each clip rectangle of the window, sets the clip and reads the register. The model drew when the
+  last vertex was written, in whatever clip was set, and drew nothing when the shape crossed it.
+
+Also from the same commit: two vertices make a line unless a point came before them, a point followed
+by a rectangle's X is a span, and the pattern registers are the source of a shape's pixels. The shape
+that is loaded is migrated (vmstate version 2; a VM from an older package still loads).
+
+Lab (2026-12-26, lab runner, Solaris 8 on the SS-5 with `ss5.bin`, 1152x900, `fb-display.py X=1`): before,
+dtlogin's buttons had no left and right edges and its logo panel was blank, and in CDE the backdrop, the
+icons of the front panel and of the file manager and the window frames' buttons were missing or white,
+with stray lines from other windows. After, all of it is drawn. The drawing benchmark takes about as long
+as before (one run each: text 9.7 s and 11.1 s, the others within 0.1 s). `sun4m-cg6-test`'s 8 cases fail
+before and pass after. Not run: Solaris 2.6 and 2.5.1, NetBSD and Linux on the cg6, and the SS-20.
 
 ### Idle
 
@@ -3854,6 +3885,27 @@ the Creator3D timed out in about one run of six and the SS-5 lost the test's mov
 with the moves and main's QEMU sun4u still got nothing, and with the fix and no moves Linux lost the
 test's events on both. The browser-sparc check was not run locally. Solaris was not run again in a guest; its qtest
 cases pass unchanged.
+
+### The Sun mouse's two pairs (pve-qemu `wsh/0480`-`0481`, 2026-12-26)
+
+A packet of the Sun mouse is a byte with the buttons and two pairs of movements. The model sent all
+motion in the first pair and 0 in the second (since SunOS adds both in one signed byte, which stops at
+127). Up and down, Linux's `sermouse` moves the pointer by half of the first pair more, ahead of the
+second, and takes that back when the second pair is empty: a movement of 30 gave +30, +15, -15, and at
+the edge of the screen only the way back showed. Now 2/3 of a movement goes in the first pair and 1/3 in
+the second, and the sum still stays within 127. A movement of 1 is unchanged.
+
+NetBSD takes 0x80-0x8f and 0xc0-0xcf for the first byte of a packet also where a movement is due, and is
+out of step after it. The split avoids both ranges (0xc0-0xcf, -64 to -49, becomes -48 and the rest).
+
+The code is LEMU's (#150) for the sun4m ESCC; here the split is `sun_mouse_first()` in
+`chardev/sunkbd.c`, and sun4u's `chardev-sunmouse` uses it too.
+
+Lab (Debian 4.0 on the SS-5, `/dev/input/event1`, one movement of 30 up or down): `+30, +15, -15` before,
+`+20, +10` after; the next movement starts with a correction of up to a sixth (5), Linux's own. Left and
+right were right before too (`+15, +15`; now `+10, +10, +5, +5`). qtests: `mouse-pairs` (sun4m) and
+`pairs` (sun4u). The NetBSD part is LEMU's finding, not reproduced in a guest here; sun4u's mouse was not
+run in a guest.
 
 ### What holds a sun4u interrupt back (pve-qemu `wsh/0473`-`0476`, 2026-12-26)
 
@@ -11942,8 +11994,8 @@ Tested in the e2e container (`e2e/tests/sparc-profiles.spec.ts`), without a gues
   `sun4m-cs4231-test` (0033), `sun4m-esp-test` (0039), `sun4m-nvram-test` (0060),
   `sun4m-ledma-test` (0062),
   `sun4u-cmd646-test` (0022), `sun4u-idprom-test` (0035), `sun4u-softint-test` (0037),
-  `sun4u-idle-test` (0044), `sun4u-pil-test` (0474), `sun4u-irq-level-test` (0476)
-  and `am53c974-test` with 0007;
+  `sun4u-idle-test` (0044), `sun4u-pil-test` (0474), `sun4u-irq-level-test` (0476),
+  `sun4m-cg6-test` (0479), `x86-task-switch-flags-test` (0485) and `am53c974-test` with 0007;
   they
   build in a QEMU tree with the series applied.
 - cg3 sizes: the lab's `display` matrix (`scenarios/cg3-display.py`).

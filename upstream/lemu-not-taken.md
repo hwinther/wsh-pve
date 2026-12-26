@@ -79,12 +79,11 @@ section "x86".
 `wsh/0256` (2026-12-17); its DBRI replaced our wsh/0057, 0066-0067 and 0210. #35 (our SS-600MP series) is
 merged too (2026-12-18); the patches in it now have `Applied-Upstream:`. Details in lemu-port.md.
 
-[#150](https://github.com/tenox7/lemu/pull/150) (the Ultra 2) is open (2026-12-26). Its two interrupt fixes
-that also apply to our sun4u are carried: `wsh/0473` and `0475` (lemu-port.md). Left out: the machine and its
+[#150](https://github.com/tenox7/lemu/pull/150) (the Ultra 2) and [#145](https://github.com/tenox7/lemu/pull/145) are open (2026-12-26). Their small
+fixes that also apply here are carried: `wsh/0473`-`0485` (lemu-port.md). Left out: the machine and its
 devices (ROADMAP.md, "Sun Ultra 2"), and
 [`6297443ae1`](https://github.com/tenox7/lemu/commit/6297443ae15945edea56ba293166923d14fdb79a), an ESCC Tx interrupt kept when one CPU resets it while another
-writes the next character: FreeBSD with two CPUs hits it on the Ultra 2; no guest here is known to. Its fixes
-to the cg6, the Sun mouse and the ESCC's RR1, and [#145](https://github.com/tenox7/lemu/pull/145) (x86, open), are not carried yet.
+writes the next character: FreeBSD with two CPUs hits it on the Ultra 2; no guest here is known to.
 
 ## LEMU's MCP
 
