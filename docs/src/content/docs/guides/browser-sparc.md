@@ -211,7 +211,8 @@ The numbers above are the interpreter's. A build with `--build-arg TCG=wasm` (`w
 Kohei Tokunaga's WebAssembly TCG backend instead (`tcg/wasm64`, version 4 of his series for upstream
 QEMU, not merged; `web/patches/wasm-tcg/README.md` has where it comes from and what changed for this
 tree). QEMU then translates a guest block to TCI bytecode and to a small WebAssembly module at once:
-the block runs in the interpreter until it has run 1,500 times, and from then on as its own module,
+the block runs in the interpreter until it has run 50 times (1,500 in the measurements of 2026-12-24
+and 2026-12-25 below; "wshdemo" has what the change gave), and from then on as its own module,
 compiled by the browser. Memory accesses take QEMU's TLB fast path inside the module.
 
 Measured 2026-12-24 with headless Chromium 156 (Playwright 1.64.1) on a 14-vCPU virtual machine
@@ -335,6 +336,21 @@ Before that, wshdemo wrote each frame to `/dev/fb0`, which Linux's `ffb` driver 
 under the interpreter, 100-200 s with the WebAssembly backend (on a busy host) and about 1.1 s in a
 native QEMU, in every part alike. With the WebAssembly backend the VM above was shared with other
 jobs during these measurements, and its numbers varied too much to give.
+
+**Compiling blocks earlier (2026-12-26).** The WebAssembly backend made a block a module after 1,500
+runs; now after 50 (`web/patches/wasm-tcg/README.md`). Frames a second in Chrome on the workflow's
+runner, `TCG=wasm`. GitHub's runners come in two speeds, told apart by how long the build takes, and
+these three runs were all on the slower one (two runs before, one after):
+
+| Cube / tunnel / plasma | 1,500 runs | 50 runs |
+| --- | --- | --- |
+| PC | 3.04-3.07 / 1.81-1.84 / 2.31-2.33 | 3.97 / 2.06 / 2.91 |
+| SS-5 | 2.42-2.49 / 1.18-1.24 / 1.89-1.95 | 2.39 / 1.25 / 1.91 |
+| sun4u, std VGA | 2.57-2.62 / 1.33 / 2.07-2.09 | 2.66 / 1.41 / 2.24 |
+| sun4u, Creator3D | 2.37-2.39 / 1.28 / 2.04-2.08 | 2.34 / 1.34 / 1.96 |
+
+Doom in a game went from 4.5-4.6 to 5.1 frames a second on the PC and from 2.2-2.3 to 2.3 on sun4u's
+std VGA. So the PC gains 13-30%; the SPARC machines stay about where they were.
 
 ## Building it
 

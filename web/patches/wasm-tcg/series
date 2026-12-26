@@ -28,3 +28,4 @@
 0028-tcg-wasm64-Add-tcg_target_init-function.patch
 0029-meson.build-enable-to-build-Wasm-backend.patch
 0030-meson.build-Propagate-optimization-flag-for-linking-.patch
+wsh-0001-tcg-wasm64-Instantiate-TBs-earlier.patch

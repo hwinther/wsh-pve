@@ -343,7 +343,8 @@ class PageCoversTable(unittest.TestCase):
 
 
 class WasmTcgPatches(unittest.TestCase):
-    """web/patches/wasm-tcg/: the series file and the patches agree, and every patch is the author's"""
+    """web/patches/wasm-tcg/: the series file and the patches agree, and every patch is the author's
+    but our own (wsh-*), which come after them"""
 
     def test_series(self):
         folder = os.path.join(ROOT, "web", "patches", "wasm-tcg")
@@ -352,6 +353,8 @@ class WasmTcgPatches(unittest.TestCase):
         files = sorted(f for f in os.listdir(folder) if f.endswith(".patch"))
         self.assertEqual(series, files)
         for name in series:
+            if name.startswith("wsh-"):
+                continue
             with self.subTest(patch=name):
                 text = read("web", "patches", "wasm-tcg", name)
                 self.assertIn("\nSigned-off-by: Kohei Tokunaga <ktokunaga.mail@gmail.com>\n", text)
