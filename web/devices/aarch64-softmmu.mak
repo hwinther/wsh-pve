@@ -12,3 +12,5 @@ CONFIG_VIRTIO_PCI=y
 CONFIG_VIRTIO_INPUT=y
 # -drive if=virtio: the games disk
 CONFIG_VIRTIO_BLK=y
+# -device AC97: the sound card
+CONFIG_AC97=y

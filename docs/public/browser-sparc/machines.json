@@ -19,6 +19,7 @@
       "memory": 128,
       "args": ["-L", "/fw", "-vga", "cg3"],
       "files": { "qemu-cgthree.bin": "/fw/QEMU,cgthree.bin" },
+      "sound": { "name": "CS4231 sound", "args": ["-machine", "audiodev=snd0"] },
       "disk": { "file": "wisp-games.squashfs", "drive": "if=scsi,index=0" },
       "modes": {
         "fb": {
@@ -30,7 +31,7 @@
         },
         "wshdemo": {
           "name": "wshdemo",
-          "append": "console=ttyS0 quiet wisp=run wisp_after=shell wisp_data=/dev/sda wisp_run=/data/wshdemo-sparc32 -- @/data/wshdemo.rsp",
+          "append": "console=ttyS0 quiet wisp=run wisp_after=shell wisp_data=/dev/sda wisp_run=/data/wshdemo-sparc32 -- @/data/wshdemo-sound.rsp",
           "snapshot": "wisp-ss5-wshdemo",
           "ready": ["WSHDEMO: FPS part=cube", "WSHDEMO: FPS part="]
         }
@@ -57,6 +58,7 @@
       "memory": 256,
       "args": ["-L", "/fw", "-vga", "std", "-global", "VGA.xres=640", "-global", "VGA.yres=480", "-prom-env", "ps2-mouse?=true"],
       "files": { "vgabios-stdvga.bin": "/fw/vgabios-stdvga.bin" },
+      "sound": { "name": "AC97 sound", "args": ["-device", "AC97,audiodev=snd0"] },
       "disk": { "file": "wisp-games.squashfs", "drive": "if=ide,index=0" },
       "modes": {
         "fb": {
@@ -67,13 +69,13 @@
         },
         "doom": {
           "name": "Doom",
-          "append": "console=ttyS0 quiet wisp=run wisp_after=shell wisp_data=/dev/sda wisp_run=/data/fbdoom-sparc64 -- @/data/freedoom1.rsp -fps",
+          "append": "console=ttyS0 quiet wisp=run wisp_after=shell wisp_data=/dev/sda wisp_run=/data/fbdoom-sparc64 -- @/data/freedoom1-sound.rsp -fps -slowsnd",
           "snapshot": "wisp-sun4u-doom",
           "ready": ["fbdoom: frame 70", "fbdoom: fps "]
         },
         "wshdemo": {
           "name": "wshdemo",
-          "append": "console=ttyS0 quiet wisp=run wisp_after=shell wisp_data=/dev/sda wisp_run=/data/wshdemo-sparc64 -- @/data/wshdemo.rsp",
+          "append": "console=ttyS0 quiet wisp=run wisp_after=shell wisp_data=/dev/sda wisp_run=/data/wshdemo-sparc64 -- @/data/wshdemo-sound.rsp",
           "snapshot": "wisp-sun4u-wshdemo",
           "ready": ["WSHDEMO: FPS part=cube", "WSHDEMO: FPS part="]
         },
@@ -89,7 +91,7 @@
           "name": "Creator3D Doom",
           "kind": "doom",
           "device": "ffb",
-          "append": "console=ttyS0 quiet wisp=run wisp_after=shell wisp_data=/dev/sda wisp_run=/data/fbdoom-sparc64 -- @/data/freedoom1.rsp -fps",
+          "append": "console=ttyS0 quiet wisp=run wisp_after=shell wisp_data=/dev/sda wisp_run=/data/fbdoom-sparc64 -- @/data/freedoom1-sound.rsp -fps -slowsnd",
           "snapshot": "wisp-sun4u-ffb-doom",
           "ready": ["fbdoom: frame 70", "fbdoom: fps "]
         },
@@ -97,7 +99,7 @@
           "name": "Creator3D wshdemo",
           "kind": "wshdemo",
           "device": "ffb",
-          "append": "console=ttyS0 quiet wisp=run wisp_after=shell wisp_data=/dev/sda wisp_run=/data/wshdemo-sparc64 -- @/data/wshdemo.rsp",
+          "append": "console=ttyS0 quiet wisp=run wisp_after=shell wisp_data=/dev/sda wisp_run=/data/wshdemo-sparc64 -- @/data/wshdemo-sound.rsp",
           "snapshot": "wisp-sun4u-ffb-wshdemo",
           "ready": ["WSHDEMO: FPS part=cube", "WSHDEMO: FPS part="]
         }
@@ -138,6 +140,7 @@
       "memory": 256,
       "args": ["-vga", "std", "-global", "VGA.xres=640", "-global", "VGA.yres=480"],
       "files": { "vgabios-stdvga.bin": "/fw/vgabios-stdvga.bin" },
+      "sound": { "name": "AC97 sound", "args": ["-device", "AC97,audiodev=snd0"] },
       "disk": { "file": "wisp-games.squashfs", "drive": "if=ide,index=0" },
       "modes": {
         "fb": {
@@ -148,13 +151,13 @@
         },
         "doom": {
           "name": "Doom",
-          "append": "console=ttyS0 quiet wisp=run wisp_after=shell wisp_data=/dev/sda wisp_run=/data/fbdoom-x86_64 -- @/data/freedoom1.rsp -fps",
+          "append": "console=ttyS0 quiet wisp=run wisp_after=shell wisp_data=/dev/sda wisp_run=/data/fbdoom-x86_64 -- @/data/freedoom1-sound.rsp -fps -slowsnd",
           "snapshot": "wisp-pc-doom",
           "ready": ["fbdoom: frame 70", "fbdoom: fps "]
         },
         "wshdemo": {
           "name": "wshdemo",
-          "append": "console=ttyS0 quiet wisp=run wisp_after=shell wisp_data=/dev/sda wisp_run=/data/wshdemo-x86_64 -- @/data/wshdemo.rsp",
+          "append": "console=ttyS0 quiet wisp=run wisp_after=shell wisp_data=/dev/sda wisp_run=/data/wshdemo-x86_64 -- @/data/wshdemo-sound.rsp",
           "snapshot": "wisp-pc-wshdemo",
           "ready": ["WSHDEMO: FPS part=cube", "WSHDEMO: FPS part="]
         }
@@ -181,6 +184,7 @@
       "memory": 256,
       "args": ["-device", "bochs-display,xres=640,yres=480,romfile=", "-device", "virtio-keyboard-pci", "-device", "virtio-mouse-pci"],
       "files": {},
+      "sound": { "name": "AC97 sound", "args": ["-device", "AC97,audiodev=snd0"] },
       "disk": { "file": "wisp-games.squashfs", "drive": "if=virtio,index=0" },
       "modes": {
         "fb": {
@@ -191,13 +195,13 @@
         },
         "doom": {
           "name": "Doom",
-          "append": "console=ttyAMA0 quiet wisp=run wisp_after=shell wisp_data=/dev/vda wisp_run=/data/fbdoom-aarch64 -- @/data/freedoom1.rsp -fps",
+          "append": "console=ttyAMA0 quiet wisp=run wisp_after=shell wisp_data=/dev/vda wisp_run=/data/fbdoom-aarch64 -- @/data/freedoom1-sound.rsp -fps -slowsnd",
           "snapshot": "wisp-virt-doom",
           "ready": ["fbdoom: frame 70", "fbdoom: fps "]
         },
         "wshdemo": {
           "name": "wshdemo",
-          "append": "console=ttyAMA0 quiet wisp=run wisp_after=shell wisp_data=/dev/vda wisp_run=/data/wshdemo-aarch64 -- @/data/wshdemo.rsp",
+          "append": "console=ttyAMA0 quiet wisp=run wisp_after=shell wisp_data=/dev/vda wisp_run=/data/wshdemo-aarch64 -- @/data/wshdemo-sound.rsp",
           "snapshot": "wisp-virt-wshdemo",
           "ready": ["WSHDEMO: FPS part=cube", "WSHDEMO: FPS part="]
         }

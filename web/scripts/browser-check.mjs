@@ -42,9 +42,23 @@
 // own names. On the Creator3D wshdemo must store its frames into the card's mapped 32-bit view
 // (e2e/3dfx/soft/fbdev.c) rather than write() them a byte at a time: its snapshot's transcript
 // (<snapshot>-<memory>m.log next to the page) must say so.
+// Sound (SOUND=0 leaves it out), in the display modes, after the checks above, which run with the
+// page's sound off. What is checked is what the page's audio worklet puts out: a tap in it (audio-worklet.js)
+// hands every block to the check, which writes them to a WAV file at the AudioContext's rate, so the
+// ring, the rate conversion and the clock matching are all in it; only the browser's own mixer and the
+// sound card are not. `fb`: the button starts "off" and QEMU then keeps nothing for the page; a tone plays
+// at the wall clock's pace with the sound off, on, and with a reader that has stopped (the
+// ring full, frames dropped); and with the sound on, wisp's `soundtest sig` at SOUND_RATES (default
+// 22050,44100; 11025,22050 on the SS-5) must pass e2e/audio/wavcheck.py's signature check: per 500 ms segment and channel the
+// frequency, the length, no gap, the channels not swapped. `wshdemo`: SOUND_SECONDS (default 25)
+// of the music, with its level and its silent stretches; there must be sound, and no more than
+// SOUND_MAX_GAPS (default 0.02) of the time silent for 20 ms or longer. `doom`: the pistol is fired in the
+// started game; at least three effects must be heard. SOUND_DIR keeps the WAV files (<machine>-<mode>.wav).
 // Prints a JSON line per machine with the numbers. Exits 1 when a check fails.
+import { spawnSync } from "node:child_process";
 import { createServer } from "node:http";
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { createRequire } from "node:module";
 import { dirname, extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -67,6 +81,12 @@ const arches = (process.env.ARCHES || Object.keys(machines).join(",")).split(","
 const modes = (process.env.MODES || "serial,fb,doom,wshdemo").split(",");
 const doomSeconds = Number(process.env.DOOM_SECONDS || 30);
 const wshdemoTimeout = Number(process.env.WSHDEMO_TIMEOUT || 900);
+const soundOn = process.env.SOUND !== "0";
+const soundRatesSet = process.env.SOUND_RATES?.split(",").map(Number);
+const soundSeconds = Number(process.env.SOUND_SECONDS || 25);
+const soundMaxGaps = Number(process.env.SOUND_MAX_GAPS || 0.02);
+const soundDir = process.env.SOUND_DIR || (await mkdtemp(join(tmpdir(), "browser-sound-")));
+const wavcheck = process.env.WAVCHECK || join(here, "..", "..", "e2e", "audio", "wavcheck.py");
 const WSHDEMO_PARTS = ["cube", "tunnel", "plasma"];
 // The keyboard and mouse keytest and mousetest must find on each machine (e2e/wisp/framebuffer.py INPUT_DEVICES)
 const KEYBOARDS = {
@@ -195,6 +215,220 @@ function fbtestMismatch({ width, height, rgba }) {
   return null;
 }
 
+// The page's Sound button: clicks it and waits for the state it should lead to.
+async function sound(page, on) {
+  await page.click("#sound");
+  await page.waitForFunction((want) => window.browserSparc.sound.on === want &&
+    window.browserSparc.sound.context === (want ? "running" : "suspended"), on, { timeout: 20000 });
+}
+
+const counters = (page) => page.evaluate(() => window.browserSparc.soundClient.counters());
+
+// Everything the worklet puts out from now until the returned function is called, which writes it to a
+// WAV file (16-bit stereo at the context's rate). Pieces that don't follow each other are an error.
+async function record(page, name) {
+  const rate = await page.evaluate(() => {
+    const pieces = (window.soundPieces = []);
+    return window.browserSparc.soundClient.tap((piece) => pieces.push(piece));
+  });
+  return async () => {
+    const got = await page.evaluate(() => {
+      window.browserSparc.soundClient.tap(null);
+      const pieces = window.soundPieces;
+      const total = pieces.reduce((n, p) => n + p.left.length, 0);
+      const pcm = new Int16Array(total * 2);
+      const clip = (x) => Math.max(-32768, Math.min(32767, Math.round(x * 32768)));
+      let at = 0;
+      let jumps = 0;
+      pieces.forEach((p, k) => {
+        if (k && p.frame !== pieces[k - 1].frame + pieces[k - 1].left.length) jumps++;
+        for (let i = 0; i < p.left.length; i++, at += 2) {
+          pcm[at] = clip(p.left[i]);
+          pcm[at + 1] = clip(p.right[i]);
+        }
+      });
+      const bytes = new Uint8Array(pcm.buffer);
+      let bin = "";
+      for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+      return { jumps, pcm: btoa(bin) };
+    });
+    const pcm = Buffer.from(got.pcm, "base64");
+    const head = Buffer.alloc(44);
+    head.write("RIFF", 0);
+    head.writeUInt32LE(36 + pcm.length, 4);
+    head.write("WAVEfmt ", 8);
+    head.writeUInt32LE(16, 16);
+    head.writeUInt16LE(1, 20);
+    head.writeUInt16LE(2, 22);
+    head.writeUInt32LE(rate, 24);
+    head.writeUInt32LE(rate * 4, 28);
+    head.writeUInt16LE(4, 32);
+    head.writeUInt16LE(16, 34);
+    head.write("data", 36);
+    head.writeUInt32LE(pcm.length, 40);
+    const path = join(soundDir, `${name}.wav`);
+    await writeFile(path, Buffer.concat([head, pcm]));
+    const samples = new Int16Array(pcm.buffer, pcm.byteOffset, pcm.length / 2);
+    return { path, rate, jumps: got.jumps, samples };
+  };
+}
+
+// The level of a recording, from its first sound on: RMS in dBFS, the share of the time in silent
+// stretches of 20 ms or longer (every sample within 1/1000 of full scale), the longest of them, and how
+// many separate stretches of sound there are.
+function loudness({ rate, samples }) {
+  const quiet = (i) => Math.abs(samples[2 * i]) < 33 && Math.abs(samples[2 * i + 1]) < 33;
+  const n = samples.length / 2;
+  let first = 0;
+  while (first < n && quiet(first)) first++;
+  let sum = 0;
+  let run = 0;
+  let silent = 0;
+  let longest = 0;
+  let bursts = first < n ? 1 : 0;
+  for (let i = first; i <= n; i++) {
+    if (i < n && quiet(i)) {
+      run++;
+      continue;
+    }
+    if (run >= rate * 0.02) {
+      silent += run;
+      longest = Math.max(longest, run);
+      if (i < n) bursts++;
+    }
+    run = 0;
+    if (i < n) sum += samples[2 * i] ** 2 + samples[2 * i + 1] ** 2;
+  }
+  const span = n - first;
+  return { seconds: Number((span / rate).toFixed(2)),
+    rmsDbfs: sum ? Number((10 * Math.log10(sum / (2 * span) / 32768 ** 2)).toFixed(1)) : null,
+    silentShare: span ? Number((silent / span).toFixed(4)) : 1,
+    longestGapMs: Math.round((longest * 1000) / rate), bursts };
+}
+
+// A build without sound (versions.txt has no audiodev line: TCI) must not offer it.
+async function hasSound(page, rec, mode) {
+  if (/^audiodev: emscripten$/m.test(await readFile(join(dir, "versions.txt"), "utf8").catch(() => ""))) return true;
+  check(rec, `${mode} no sound offered`, !(await page.isVisible("#sound")), "a build without sound");
+  return false;
+}
+
+class DriverStall extends Error {}
+
+async function checkSound(page, arch, rec, mode) {
+  // the SS-5's driver holds 32 KB: twice as long at half the rate (see stalled5 below)
+  const soundRates = soundRatesSet || (arch === "sparc32" ? [11025, 22050] : [22050, 44100]);
+  const r = (rec[mode].sound = {});
+  const label = await page.textContent("#sound");
+  const before = await counters(page);
+  // The SS-5's driver (Linux's sun-cs4231) stops for good when the CPU answers one of its interrupts a
+  // buffer late, which a busy host can cause: write() then fails with EIO (5), and opening the device
+  // again starts it afresh, or the drain at the end never returns. So there a sound that failed is played
+  // again, twice at most; after that, or when soundtest hangs, the rest isn't checked, which the log says
+  // (the music of the wshdemo mode must play all the same: its player copes with the driver).
+  const stalled5 = (out) => arch === "sparc32" && /ok=0 errno=5/.test(out);
+  r.driverStalls = 0;
+  const again = async (play) => {
+    for (let k = 0; ; k++) {
+      const got = await play().catch((e) => {
+        if (arch === "sparc32" && /Timeout/.test(e.message)) throw new DriverStall("soundtest hung");
+        throw e;
+      });
+      if (!stalled5(got.out)) return got;
+      r.driverStalls++;
+      if (k === 2) throw new DriverStall("soundtest failed three times with errno=5");
+    }
+  };
+  const tone = async (ms) => {
+    const t = await again(() => run(page, `soundtest 440 ${ms}`, /WISP-SOUND v=1 .*\r?\n/, 240000));
+    return { ok: new RegExp(`hz=440 ms=${ms} frames=${(ms * 441) / 10} ok=1`).test(t.out), ms: t.ms,
+      line: (/WISP-SOUND.*/.exec(t.out) || [""])[0].trim() };
+  };
+  // soundtest's tone is always at 44,100 Hz, so the SS-5 plays the signature (4 s and a silence of 0.5 s)
+  // at 11,025 Hz once and twice instead: the difference is 4.5 s.
+  const wantMs = arch === "sparc32" ? 4500 : 3000;
+  const signature = async (n) => {
+    const t = await again(() => run(page, `soundtest sig ${Array(n).fill(11025).join(" ")}`,
+      new RegExp(`(WISP-SOUND v=1 .*sig=1 [^]*?ok=1\\s[^]*?){${n}}|ok=0 errno=\\d+\\s`), 240000));
+    return { ok: !/ok=0/.test(t.out), ms: t.ms, line: (/WISP-SOUND.*/.exec(t.out) || [""])[0].trim() };
+  };
+  // 4 s of a tone: the machine must play it in that time whatever the page does with it. A tone of 1 s
+  // before it, on code that has run once, gives what typing, starting and ending take, to within some
+  // tenths of a second on a busy host (the exact rate is the signature's to check).
+  const pace = async () => {
+    const short = arch === "sparc32" ? await signature(1) : await tone(1000);
+    const long = arch === "sparc32" ? await signature(2) : await tone(4000);
+    return { ...long, ok: short.ok && long.ok, shortMs: short.ms, longMs: long.ms };
+  };
+  await (arch === "sparc32" ? signature(1) : tone(1000));
+  const off = await pace();
+  const after = await counters(page);
+  check(rec, `${mode} sound off`, label === "Sound: off" && off.ok && after && after.written === (before?.written ?? 0),
+    `${label}; ${off.line}; ${after?.written} frames kept`);
+  // a reader that has stopped: the page says it listens and nothing reads
+  await page.evaluate(() => window.browserSparc.soundClient.pretend(true));
+  const stalled = await pace();
+  const full = await counters(page);
+  await page.evaluate(() => window.browserSparc.soundClient.pretend(false));
+  check(rec, `${mode} sound with a stopped reader`, stalled.ok && full.dropped > 0,
+    `${stalled.line}; ${full.dropped} frames dropped`);
+  await sound(page, true);
+  const on = await pace();
+  // (the quickest of the three short ones: a busy host only ever adds to them)
+  const shortest = Math.min(off.shortMs, stalled.shortMs, on.shortMs);
+  for (const p of [off, stalled, on]) p.ms = p.longMs - shortest;
+  r.toneMs = { off: off.ms, stalled: stalled.ms, on: on.ms };
+  const all = [off.ms, stalled.ms, on.ms];
+  check(rec, `${mode} sound pace`, on.ok && Math.min(...all) >= 0.9 * wantMs && (r.driverStalls > 0 || Math.max(...all) <= 1.5 * wantMs),
+    `${wantMs / 1000} s of sound in ${all.join(", ")} ms with the sound off, a stopped reader, on${r.driverStalls ? `; ${r.driverStalls} driver stalls` : ""}`);
+  await page.waitForTimeout(1000);
+  let c0;
+  let c1;
+  let wav;
+  const sig = await again(async () => {
+    const stop = await record(page, `${arch}-${mode}-signature`);
+    c0 = await counters(page);
+    const played = await run(page, `soundtest sig ${soundRates.join(" ")}`,
+      new RegExp(`(WISP-SOUND v=1 .*sig=1 [^]*?ok=1\\s[^]*?){${soundRates.length}}|ok=0 errno=\\d+\\s`), 300000);
+    await page.waitForTimeout(1500);
+    wav = await stop();
+    c1 = await counters(page);
+    return played;
+  });
+  await sound(page, false);
+  const py = spawnSync("python3", [wavcheck, wav.path, "--signature", String(soundRates.length)], { encoding: "utf8", maxBuffer: 1 << 24 });
+  let result = null;
+  try {
+    result = JSON.parse(py.stdout);
+  } catch {
+    // reported below
+  }
+  r.contextRate = wav.rate;
+  r.underruns = c1.underruns - c0.underruns;
+  r.dropped = c1.dropped - c0.dropped;
+  r.signatures = result?.signatures.map((s) => ({ s: s.duration_s, maxGapMs: Math.max(...s.max_gap_ms), rmsDbfs: s.rms_dbfs,
+    leftHz: s.segments.map((x) => x.left_hz), rightHz: s.segments.map((x) => x.right_hz) }));
+  r.wav = wav.path;
+  check(rec, `${mode} sound signature`, Boolean(result?.ok) && wav.jumps === 0 && !/ok=0/.test(sig.out),
+    result ? `${soundRates.join(", ")} Hz in a ${wav.rate} Hz context: ${result.signatures.map((s) => `${s.duration_s} s, longest gap ${Math.max(...s.max_gap_ms)} ms, ${s.rms_dbfs[0]} dBFS`).join("; ")}` +
+      `; ${r.underruns} underruns, ${r.dropped} dropped${wav.jumps ? `, ${wav.jumps} pieces missing` : ""}${result.reasons.length ? `; ${result.reasons.slice(0, 6).join("; ")}` : ""}`
+      : `wavcheck.py: ${(py.stderr || String(py.error)).trim().slice(-300)}`);
+}
+
+// Records what the page plays while the program in a Doom or wshdemo mode runs.
+async function listen(page, arch, rec, mode, during) {
+  await sound(page, true);
+  const stop = await record(page, `${arch}-${mode}`);
+  const c0 = await counters(page);
+  await during();
+  const wav = await stop();
+  const c1 = await counters(page);
+  await sound(page, false);
+  const r = (rec[mode].sound = { ...loudness(wav), contextRate: wav.rate, jumps: wav.jumps,
+    underruns: c1.underruns - c0.underruns, dropped: c1.dropped - c0.dropped, wav: wav.path });
+  return r;
+}
+
 async function checkFb(page, arch, rec, mode, entry) {
   const query = `${arch === "sparc32" ? "" : `arch=${arch}&`}mode=${mode}`;
   const [keyboard, mouseName] = DEVICE_INPUT[entry.device] || [KEYBOARDS[arch], MICE[arch]];
@@ -304,6 +538,13 @@ async function checkFb(page, arch, rec, mode, entry) {
   const moved = mouseName === "Sun Mouse" ? sum(0) > 0 && sum(1) > 0 : sum(0) === 30 && sum(1) === 15;
   check(rec, `${mode} mouse`, device === mouseName && moved && buttons === "272:1 272:0 273:1",
     `${device}: x ${sum(0)}, y ${sum(1)}, buttons ${buttons}`);
+  if (soundOn && await hasSound(page, rec, mode)) {
+    await checkSound(page, arch, rec, mode).catch((e) => {
+      if (!(e instanceof DriverStall)) throw e;
+      rec[mode].sound.notChecked = e.message;
+      console.log(`${arch} ${mode} sound: NOT CHECKED further (the guest's sound driver: ${e.message})`);
+    });
+  }
 }
 
 async function checkDoom(page, arch, rec, mode) {
@@ -349,6 +590,23 @@ async function checkDoom(page, arch, rec, mode) {
   console.log(`${arch} ${mode}: title ${JSON.stringify(r.title)}, game ${JSON.stringify(r.game)}`);
   check(rec, `${mode} frames`, r.title.frames > 0 && r.game.frames > 0 && shotA.sha256 !== shotB.sha256,
     `title ${r.title.fps} fps, game ${r.game.fps} fps, canvas ${shotA.sha256 === shotB.sha256 ? "unchanged" : "changed"}`);
+  if (!soundOn || !(await hasSound(page, rec, mode))) return;
+  // The game takes a key once a frame, so a slow one gets it held for two frames and time for two more. Below
+  // a frame in 5 s (the Creator3D on a busy host) there are too few of them to judge the sound by.
+  if (r.game.fps < 0.2) {
+    console.log(`${arch} ${mode} sound: NOT CHECKED (the game runs at ${r.game.fps} fps)`);
+    return;
+  }
+  const frameMs = 1000 / r.game.fps;
+  const heard = await listen(page, arch, rec, mode, async () => {
+    await page.focus("#screen");
+    for (let i = 0; i < 6; i++) {
+      await page.keyboard.press("ControlLeft", { delay: Math.max(400, 2 * frameMs) });
+      await page.waitForTimeout(Math.max(3000, 2 * frameMs));
+    }
+  });
+  check(rec, `${mode} sound`, heard.bursts >= 3 && heard.rmsDbfs > -50,
+    `${heard.bursts} separate effects in ${heard.seconds} s, ${heard.rmsDbfs} dBFS, ${heard.underruns} underruns`);
 }
 
 // wshdemo's FPS lines, in order: [part, fps, ms] (ms: the mean frame time in the line's window)
@@ -423,6 +681,12 @@ async function checkWshdemo(page, arch, rec, mode, entry) {
   const missing = WSHDEMO_PARTS.filter((p) => !(r.parts[p]?.fps > 0));
   check(rec, `${mode} frames`, !missing.length && shotA.sha256 !== shotB.sha256,
     `${summary}${missing.length ? `, no frames in ${missing.join(" ")}` : ""}, canvas ${shotA.sha256 === shotB.sha256 ? "unchanged" : "changed"}`);
+  if (!soundOn || !(await hasSound(page, rec, mode))) return;
+  const from = await page.evaluate(() => window.browserSparc.output.length);
+  const heard = await listen(page, arch, rec, mode, () => page.waitForTimeout(soundSeconds * 1000));
+  heard.lines = wshdemoLines(await page.evaluate((x) => window.browserSparc.output.slice(x), from));
+  check(rec, `${mode} music`, heard.rmsDbfs > -40 && heard.silentShare <= soundMaxGaps,
+    `${heard.seconds} s at ${heard.rmsDbfs} dBFS, silent ${(heard.silentShare * 100).toFixed(1)}% of the time, longest gap ${heard.longestGapMs} ms, ${heard.underruns} underruns`);
 }
 
 async function checkMachine(arch) {

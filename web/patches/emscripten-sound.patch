@@ -1,0 +1,311 @@
+audio: an Emscripten audio driver for the Browser SPARC page (-audiodev emscripten)
+
+Browser SPARC only (web/scripts/build-qemu.sh applies web/patches/*.patch after the wsh series, this
+one after emscripten-display.patch, whose CONFIG_EMSCRIPTEN it uses). Written against plain upstream
+QEMU; nothing in it is LEMU-derived or sparc-specific. Only the WebAssembly build compiles it
+(host_os == 'emscripten'); the native build that makes the snapshots has no such driver and runs the
+same sound devices with -audiodev none, which changes no device state (an audio backend's migration
+section is empty).
+
+QEMU's memory is a fixed 2 GB SharedArrayBuffer, which an AudioWorkletProcessor can read from the
+browser's audio thread. The driver puts the mixed 16-bit stereo frames into a ring there and never
+waits for the reader: as with the "none" and "wav" drivers, QEMU's virtual clock paces the guest's
+sound device, and frames that don't fit, or that nobody listens to, are dropped. A stalled, suspended
+or missing reader therefore changes nothing for the guest. The page gets the block's address and the
+module's heap through Module.wshAudio.attach(), called on its own thread when the voice is opened.
+The reader (docs/public/browser-sparc/audio-worklet.js) converts the ring's rate to the sound card's
+and evens out the drift between the two clocks.
+
+The QAPI AudiodevDriver gains 'emscripten' under CONFIG_EMSCRIPTEN.
+
+--- a/audio/audio.c
++++ b/audio/audio.c
+@@ -198,6 +198,9 @@
+ #ifdef CONFIG_AUDIO_DSOUND
+         CASE(DSOUND, dsound, );
+ #endif
++#ifdef CONFIG_EMSCRIPTEN
++        CASE(EMSCRIPTEN, emscripten, );
++#endif
+ #ifdef CONFIG_AUDIO_JACK
+         CASE(JACK, jack, Jack);
+ #endif
+@@ -288,6 +291,10 @@
+     case AUDIODEV_DRIVER_DSOUND:
+         return dev->u.dsound.out;
+ #endif
++#ifdef CONFIG_EMSCRIPTEN
++    case AUDIODEV_DRIVER_EMSCRIPTEN:
++        return dev->u.emscripten.out;
++#endif
+ #ifdef CONFIG_AUDIO_JACK
+     case AUDIODEV_DRIVER_JACK:
+         return qapi_AudiodevJackPerDirectionOptions_base(dev->u.jack.out);
+@@ -347,6 +354,10 @@
+     case AUDIODEV_DRIVER_DSOUND:
+         return dev->u.dsound.in;
+ #endif
++#ifdef CONFIG_EMSCRIPTEN
++    case AUDIODEV_DRIVER_EMSCRIPTEN:
++        return dev->u.emscripten.in;
++#endif
+ #ifdef CONFIG_AUDIO_JACK
+     case AUDIODEV_DRIVER_JACK:
+         return qapi_AudiodevJackPerDirectionOptions_base(dev->u.jack.in);
+--- a/audio/audio_template.h
++++ b/audio/audio_template.h
+@@ -358,6 +358,10 @@
+     case AUDIODEV_DRIVER_DSOUND:
+         return dev->u.dsound.TYPE;
+ #endif
++#ifdef CONFIG_EMSCRIPTEN
++    case AUDIODEV_DRIVER_EMSCRIPTEN:
++        return dev->u.emscripten.TYPE;
++#endif
+ #ifdef CONFIG_AUDIO_JACK
+     case AUDIODEV_DRIVER_JACK:
+         return qapi_AudiodevJackPerDirectionOptions_base(dev->u.jack.TYPE);
+--- /dev/null
++++ b/audio/emscriptenaudio.c
+@@ -0,0 +1,199 @@
++/*
++ * Emscripten audio: playback through a ring buffer that a web page's audio
++ * worklet reads
++ *
++ * Copyright (c) 2026 Hans Christian Winther-Sorensen <hc@wsh.no>
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ *
++ * QEMU runs in a WebAssembly module whose memory is a SharedArrayBuffer, and
++ * its main loop in a worker (PROXY_TO_PTHREAD). A browser plays sound from an
++ * AudioWorkletProcessor, on a real-time thread of its own that can read the
++ * same memory. This driver shares one small block with it: the format, a ring
++ * of 16-bit stereo frames, and its two positions.
++ *
++ * The guest's sound device is paced by QEMU's virtual clock, as with the
++ * "none" and "wav" drivers, never by the listener: what does not fit in the
++ * ring is dropped and counted. So the guest runs the same whether the page
++ * plays the sound, has it off, is suspended by the browser or was never there.
++ * Matching the ring's rate to the sound card's, whose clock is another one and
++ * whose rate may differ, is the reader's business.
++ *
++ * The page gets the block's address and the module's heap from a call on its
++ * own thread, Module.wshAudio.attach(), once the machine opens a voice.
++ */
++
++#include "qemu/osdep.h"
++#include "qemu/atomic.h"
++#include "qemu/audio.h"
++#include "qemu/module.h"
++#include "qom/object.h"
++#include <emscripten.h>
++
++#include "audio_int.h"
++
++#define TYPE_AUDIO_EMSCRIPTEN "audio-emscripten"
++OBJECT_DECLARE_SIMPLE_TYPE(AudioEmscripten, AUDIO_EMSCRIPTEN)
++
++struct AudioEmscripten {
++    AudioMixengBackend parent_obj;
++};
++
++/*
++ * The block shared with the page, as 32-bit words. Keep in step with the page.
++ * The positions count frames and wrap at 2^32; a position's place in the ring
++ * is its remainder by WA_FRAMES, a power of two.
++ */
++enum {
++    WA_MAGIC,           /* 0x57534841 ("WSHA") once set up */
++    WA_VERSION,         /* 1 */
++    WA_RATE,            /* frames a second */
++    WA_FRAMES,          /* the ring's size in frames */
++    WA_DATA_LO,         /* address of the ring: int16_t left, right, ... */
++    WA_DATA_HI,
++    WA_HEAD,            /* frames written, by QEMU */
++    WA_TAIL,            /* frames read, by the reader */
++    WA_LISTEN,          /* set by the page while something reads the ring */
++    WA_ACTIVE,          /* the guest is playing */
++    WA_DROPPED,         /* frames that did not fit while WA_LISTEN was set */
++    WA_UNDERRUNS,       /* times the reader ran dry while the guest played */
++    WA_HEADER = 16,
++};
++
++#define WA_RING_FRAMES 65536    /* 1.5 s at 44100 Hz */
++
++static uint32_t wa[WA_HEADER] QEMU_ALIGNED(64);
++static int16_t wa_ring[WA_RING_FRAMES * 2] QEMU_ALIGNED(64);
++
++typedef struct EmscriptenVoiceOut {
++    HWVoiceOut hw;
++    RateCtl rate;
++} EmscriptenVoiceOut;
++
++static void wa_put(const int16_t *src, uint32_t frames)
++{
++    uint32_t head = wa[WA_HEAD];
++    uint32_t used = head - qatomic_load_acquire(&wa[WA_TAIL]);
++    uint32_t space = used < WA_RING_FRAMES ? WA_RING_FRAMES - used : 0;
++    uint32_t n = MIN(frames, space);
++    uint32_t at = head % WA_RING_FRAMES;
++    uint32_t first = MIN(n, WA_RING_FRAMES - at);
++
++    memcpy(wa_ring + at * 2, src, first * 4);
++    memcpy(wa_ring, src + first * 2, (n - first) * 4);
++    qatomic_store_release(&wa[WA_HEAD], head + n);
++    if (n < frames) {
++        qatomic_set(&wa[WA_DROPPED], wa[WA_DROPPED] + (frames - n));
++    }
++}
++
++static size_t emscripten_write_out(HWVoiceOut *hw, void *buf, size_t len)
++{
++    EmscriptenVoiceOut *v = container_of(hw, EmscriptenVoiceOut, hw);
++    size_t bytes = audio_rate_get_bytes(&v->rate, &hw->info, len);
++
++    if (qatomic_read(&wa[WA_LISTEN])) {
++        wa_put(buf, bytes / hw->info.bytes_per_frame);
++    }
++    return bytes;
++}
++
++static int emscripten_init_out(HWVoiceOut *hw, struct audsettings *as)
++{
++    EmscriptenVoiceOut *v = container_of(hw, EmscriptenVoiceOut, hw);
++    AudiodevPerDirectionOptions *pdo = hw->s->dev->u.emscripten.out;
++    struct audsettings obt = {
++        .freq = as->freq,
++        .nchannels = 2,
++        .fmt = AUDIO_FORMAT_S16,
++        .big_endian = HOST_BIG_ENDIAN,
++    };
++
++    audio_pcm_init_info(&hw->info, &obt);
++    /*
++     * The main loop's timers can be tens of milliseconds late in a browser: it
++     * sleeps in a poll() whose timeout runs on the page's thread. At most this
++     * much goes out each time, so with less the sound would fall behind. With
++     * more, a device model that takes what there is room for empties the
++     * guest's own buffer at the start of a sound, before the guest can refill
++     * it (seen with AC97 and 93 ms).
++     */
++    hw->samples = audio_buffer_samples(pdo, &obt, 46440);
++    audio_rate_start(&v->rate);
++
++    wa[WA_VERSION] = 1;
++    wa[WA_RATE] = obt.freq;
++    wa[WA_FRAMES] = WA_RING_FRAMES;
++    wa[WA_DATA_LO] = (uint32_t)(uintptr_t)wa_ring;
++    wa[WA_DATA_HI] = (uint32_t)((uint64_t)(uintptr_t)wa_ring >> 32);
++    qatomic_store_release(&wa[WA_MAGIC], 0x57534841);
++    /* The module's heap is HEAPU8 in the page's thread too (fixed memory). */
++    MAIN_THREAD_ASYNC_EM_ASM({
++        if (Module.wshAudio && Module.wshAudio.attach) {
++            Module.wshAudio.attach(HEAPU8, Number($0));
++        }
++    }, wa);
++    return 0;
++}
++
++static void emscripten_fini_out(HWVoiceOut *hw)
++{
++    qatomic_set(&wa[WA_ACTIVE], 0);
++}
++
++static void emscripten_enable_out(HWVoiceOut *hw, bool enable)
++{
++    EmscriptenVoiceOut *v = container_of(hw, EmscriptenVoiceOut, hw);
++
++    if (enable) {
++        audio_rate_start(&v->rate);
++    } else {
++        /*
++         * The sound's last samples, up to hw->samples of them, still wait for
++         * their time in the emulated buffer, and nothing runs it once the
++         * voice is off: they would come out in front of the next sound. The
++         * reader keeps its own time, so it can have them now.
++         */
++        while (hw->pending_emul) {
++            size_t start = audio_ring_posb(hw->pos_emul, hw->pending_emul,
++                                           hw->size_emul);
++            size_t len = MIN(hw->pending_emul, hw->size_emul - start);
++
++            if (qatomic_read(&wa[WA_LISTEN])) {
++                wa_put((int16_t *)((uint8_t *)hw->buf_emul + start),
++                       len / hw->info.bytes_per_frame);
++            }
++            hw->pending_emul -= len;
++        }
++    }
++    qatomic_set(&wa[WA_ACTIVE], enable);
++}
++
++static void audio_emscripten_class_init(ObjectClass *klass, const void *data)
++{
++    AudioMixengBackendClass *k = AUDIO_MIXENG_BACKEND_CLASS(klass);
++
++    k->max_voices_out = 1;
++    k->max_voices_in = 0;
++    k->voice_size_out = sizeof(EmscriptenVoiceOut);
++    k->voice_size_in = 0;
++
++    k->init_out = emscripten_init_out;
++    k->fini_out = emscripten_fini_out;
++    k->write = emscripten_write_out;
++    k->buffer_get_free = audio_generic_buffer_get_free;
++    k->run_buffer_out = audio_generic_run_buffer_out;
++    k->enable_out = emscripten_enable_out;
++}
++
++static const TypeInfo audio_types[] = {
++    {
++        .name = TYPE_AUDIO_EMSCRIPTEN,
++        .parent = TYPE_AUDIO_MIXENG_BACKEND,
++        .instance_size = sizeof(AudioEmscripten),
++        .class_init = audio_emscripten_class_init,
++    },
++};
++
++DEFINE_TYPES(audio_types)
++module_obj(TYPE_AUDIO_EMSCRIPTEN);
+--- a/audio/meson.build
++++ b/audio/meson.build
+@@ -8,6 +8,10 @@
+   'wavaudio.c',
+ ))
+ 
++if host_os == 'emscripten'
++  audio_ss.add(files('emscriptenaudio.c'))
++endif
++
+ # deprecated since v10.2, to be removed
+ system_ss.add(files('audio-hmp-cmds.c', 'wavcapture.c'))
+ 
+--- a/qapi/audio.json
++++ b/qapi/audio.json
+@@ -469,6 +469,9 @@
+ #
+ # @jack: JACK audio backend (since 5.1)
+ #
++# @emscripten: A ring buffer that an audio worklet of the web page
++#     running QEMU built with Emscripten plays (since 11.1)
++#
+ # Since: 4.0
+ ##
+ { 'enum': 'AudiodevDriver',
+@@ -477,6 +480,7 @@
+             { 'name': 'coreaudio', 'if': 'CONFIG_AUDIO_COREAUDIO' },
+             { 'name': 'dbus', 'if': 'CONFIG_DBUS_DISPLAY' },
+             { 'name': 'dsound', 'if': 'CONFIG_AUDIO_DSOUND' },
++            { 'name': 'emscripten', 'if': 'CONFIG_EMSCRIPTEN' },
+             { 'name': 'jack', 'if': 'CONFIG_AUDIO_JACK' },
+             { 'name': 'oss', 'if': 'CONFIG_AUDIO_OSS' },
+             { 'name': 'pa', 'if': 'CONFIG_AUDIO_PA' },
+@@ -516,6 +520,8 @@
+                    'if': 'CONFIG_DBUS_DISPLAY' },
+     'dsound':    { 'type': 'AudiodevDsoundOptions',
+                    'if': 'CONFIG_AUDIO_DSOUND' },
++    'emscripten': { 'type': 'AudiodevGenericOptions',
++                    'if': 'CONFIG_EMSCRIPTEN' },
+     'jack':      { 'type': 'AudiodevJackOptions',
+                    'if': 'CONFIG_AUDIO_JACK' },
+     'oss':       { 'type': 'AudiodevOssOptions',

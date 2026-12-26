@@ -23,7 +23,8 @@ VGA), whose fields replace the display's own, and says with "kind" which of the 
 `<arch>/<mode>` makes one of them, `<arch>/all` the serial one and every display mode. The snapshot
 is taken once the console shows the mode's first "ready" string (the prompt; fbDOOM's 70th frame;
 wshdemo's first frame-rate line in the cube). The display devices run with -display none here and
--display emscripten in the page: the display backend has no migration state, the devices do.
+-display emscripten in the page, the sound card on -audiodev none here and -audiodev emscripten there:
+the display and audio backends have no migration state, the devices do.
 Standard library only.
 """
 import json
@@ -39,9 +40,20 @@ import time
 ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 
 
-def load_machines(path):
+def load_machines(path, sound=None):
+    """machines.json. Without sound (SOUND=0, for the interpreter's build, which is too slow to mix it) the
+    display modes lose their card and start their programs silent, as the page does then."""
     with open(path, encoding="utf-8") as f:
-        return json.load(f)
+        machines = json.load(f)
+    if sound is None:
+        sound = os.environ.get("SOUND", "1") != "0"
+    if not sound:
+        for machine in machines.values():
+            display = machine.get("display") or {}
+            display.pop("sound", None)
+            for entry in display.get("modes", {}).values():
+                entry["append"] = entry["append"].replace("-sound.rsp", ".rsp").replace(" -slowsnd", "")
+    return machines
 
 
 def prompt(arch):
@@ -102,8 +114,8 @@ def memory_of(machine, mode=None, memory=None):
 
 def machine_args(machine, memory=None, mode=None):
     """The page's QEMU options for one machine and mode, less the console's -chardev (the page's
-    is a pipe, these scripts use a socket) and with -display none (the page's is emscripten). Keep
-    in step with docs/public/browser-sparc/browser-sparc.js."""
+    is a pipe, these scripts use a socket) and with -display none and -audiodev none (the page's are
+    emscripten). Keep in step with docs/public/browser-sparc/browser-sparc.js."""
     display, entry = display_mode(machine, mode)
     if not display:
         return [
@@ -114,8 +126,9 @@ def machine_args(machine, memory=None, mode=None):
     disk = []
     if entry.get("disk", True) and display.get("disk"):
         disk = ["-drive", f"file={disk_path(display)},format=raw,{display['disk']['drive']}"]
+    sound = ["-audiodev", "none,id=snd0", *display["sound"]["args"]] if display.get("sound") else []
     return [
-        *machine["args"], *display["args"], "-m", str(display["memory"]), "-nodefaults",
+        *machine["args"], *display["args"], *sound, "-m", str(display["memory"]), "-nodefaults",
         "-display", "none", "-monitor", "none", "-serial", "chardev:console", *disk,
         "-kernel", kernel_path(machine, mode), "-append", entry["append"],
     ]
