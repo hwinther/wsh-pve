@@ -12,6 +12,7 @@ come after that, not before.
 
 | Area | State | PRs |
 | --- | --- | --- |
+| Hookscripts in the web UI (from the old TODO.md): a guest's `hookscript` is set, changed and removed in its Options (**Hookscript**), instead of only with `qm set --hookscript`; containers have the same row and editor. The row is always shown (`none` when unset). The editor offers the storages with the content type `Snippets` and their snippets, and says when the node has no such storage or when the configured storage or script is gone (it can still be removed). Only root@pam gets the editor, as the API refuses everyone else whatever their privileges (qemu-server's `$check_vm_modify_config_perm`, pve-container's `check_ct_modify_config_perm`); others see the value and a tooltip with the reason. No backend change. e2e: `ui-hookscript.spec.ts` | in review | #876 |
 | Install targets: `--script FILE` (repeatable) runs the user's own scripts in the installed guest as root, once, in a boot of its own after the first boot and before `--check` (#860): ssh keys, packages and settings without a manual login. On every automated Unix target; the scripts go in on a CD in the target's own drive, all output is in `/var/wsh-lab-scripts.log` in the guest, and a script with a non-zero exit status stops the rest and fails the install (`e2e/sparc/guest_scripts.py`; README "User scripts"). Tested on a PVE node: `sol24-ss5`, `sol26-ss5`, `sol9-sun4u`, `sol10-sun4u`, `sol10-sun4v-ldom`, `redhat62-ss5` and `netbsd93-sparc64` | in review | #870 |
 | sun4u: `qm shutdown` (QMP `system_powerdown`) did nothing; Solaris 10 kept running until PVE's timeout. QEMU's sun4u had no powerdown handler. pve-qemu `wsh/0374` presses the Ultra 5/10 power button: a powerdown notifier pulses the sabre's power fail INO 0x25, where OpenBoot 3.31's and OpenBIOS's (0045) ebus `interrupt-map` send the `power` node's interrupt, and the sabre keeps the press as an edge until the CPU takes it. Solaris's `power` driver then logs `Power off requested from power button or SC` and powers off. qtest `sun4u-powerdown-test` (`wsh/0375`). pve-test3, a clone of the Solaris 10 sun4u disk at dtlogin: `qm shutdown` timed out with the published package and stopped the VM after 67 s with the patch. No qemu-server change (`submodules/SPARC.md`, "The power button on sun4u") | in review | |
 | sparc64 `sun4v-ldom` in the web UI (`submodules/SPARC.md`, "sparc64: sun4v-ldom"; guide: [sun4v-ldom](docs/src/content/docs/guides/sparc.mdx)). The machine is offered as `sun4v-ldom (logical domain)`, and the wizard and the Hardware/Options editors then offer only what qemu-server's profile takes: virtual disks and the CD-ROM on SCSI `scsi0`-`scsi15` (wizard: disk `scsi0`, CD `scsi1`), `vnet` only, `Serial terminal 0` or none, the sun4v OpenBIOS as the default, 2 CPUs/2048 MB preset (4/4096 at most), no agent, SCSI controller, audio, floppy or second serial port. Before, a `qm`-made VM's Hardware editor offered only IDE and sun4u's NICs (#798). e2e: `sparc64-profile.spec.ts`, "web UI: sun4v-ldom". | follow-up to #798 |
@@ -1213,8 +1214,6 @@ merged; what is left of them is item 2 under "Next".
   - whether a `done` with only free-block-count findings (t05) should count as synced; a rule change,
     for new runs only;
   - step 3 of the plan (the arm that gave up and the idle arm on another machine, the SS-5 first).
-- **Hookscripts in the web UI** (from the old TODO.md). Add, change and remove a VM's `hookscript`
-  (a snippet volume) in the VM's Options, instead of only through `qm set --hookscript`. Not started.
 - **Sun's OpenBoot on sun4u, what is left** (`submodules/SPARC.md`, "Sun's OpenBoot 3.31 on sun4u";
   `e2e/sparc/matrix.py openboot-known`):
   - NetBSD's ddb on ttya (polled `sabtty_cngetc()`) frees the whole receive FIFO after each
@@ -1561,16 +1560,18 @@ merged; what is left of them is item 2 under "Next".
   - **Why parked:** on TCG more CPUs only help parallel CPU-bound work (sparc32 measured 1.6-2.7x throughput with 2-4 CPUs, `submodules/SPARC.md` "SMP"). Installs and interactive use, what the sparc64 profile serves, gain nothing, and the open sun4u items give more.
   - **If picked up:** a time-boxed proof of steps 1-3 with wisp and NetBSD; go on only if NetBSD shows `hw.ncpu = 2` and passes a 30-minute soak. SMP on sun4v/`niagara` stays out of scope: it has no mondo queues, disk or network.
 - **Linux idle on sun4m, what is left** (after `wsh/0215`-`0217` and their widening).
-  - **Linux 2.0 (Red Hat 5.2's 2.0.35) and Debian 2.1's 2.2.1:** their idle loops call `schedule()`
-    in another layout, so the matcher doesn't recognise them and they spin at 100% as before. Both
-    kernels are on the lab host (the Red Hat 5.2 tree and the slink data CD). Teach the matcher the
-    two layouts, with qtest cases; likely small (a few days).
+  - **Debian 2.1's optional 2.2.1:** neither its idle loop nor its `schedule()` is recognised
+    (`submodules/SPARC.md`, "Not matched, and why"), so it spins at 100% of a core. It is one kernel,
+    not the slink default (2.0.35), and no install target. The kernel is on the lab host (the slink
+    data CD). Teaching the matcher its layout, with a qtest case, is likely small (a few days).
+    Linux 2.0 (Red Hat 5.1 and 5.2, slink's 2.0.35) is done: `wsh/0320`-`0321`.
   - **More than one CPU:** `linux-idle` turns itself off with `-smp` > 1, so an SMP Linux 2.2/2.4 on
     SS-10/SS-20 keeps every vCPU busy (2.6 may idle through the APC; to check). A per-CPU halt that
     never loses an IPI, as `solaris-smp-idle` (`wsh/0023`-`0025`) does for Solaris; per kernel
     series, medium (1-2 weeks).
-  - Separate and not investigated: Red Hat 5.2's installer stops QEMU with a Data Access Error at
-    its first screen.
+  - Separate: Red Hat 5.1's and 5.2's installers stop QEMU with a Data Access Error at their first
+    screen on a serial console, unless `-global escc.tx-pace-ns=100000` is set (`wsh/0279`, off by
+    default because it limits the serial output's speed).
 
 - **Retro net dial-up, left after stage 2.** On a node: the relay unit, the modem's directory as a
   mount point, `/dev/ppp` passed into an unprivileged container from the OCI image (and whether proxy

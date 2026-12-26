@@ -117,7 +117,7 @@ index a8cbbb8f..e0587c75 100644
  all:
  
 diff --git a/www/manager6/Makefile b/www/manager6/Makefile
-index cdf222a2..53092695 100644
+index cdf222a2..9e30dbd8 100644
 --- a/www/manager6/Makefile
 +++ b/www/manager6/Makefile
 @@ -98,6 +98,7 @@ JSSRC= 							\
@@ -128,15 +128,16 @@ index cdf222a2..53092695 100644
  	grid/BackupView.js				\
  	grid/FirewallAliases.js				\
  	grid/FirewallOptions.js				\
-@@ -145,6 +146,7 @@ JSSRC= 							\
+@@ -145,6 +146,8 @@ JSSRC= 							\
  	window/StartupEdit.js				\
  	window/DownloadUrlToStorage.js			\
  	window/UploadToStorage.js 			\
 +	window/MediaVolumeEdit.js			\
++	window/HookscriptEdit.js			\
  	window/ScheduleSimulator.js			\
  	window/Wizard.js				\
  	window/GuestDiskReassign.js			\
-@@ -256,6 +258,7 @@ JSSRC= 							\
+@@ -256,6 +259,7 @@ JSSRC= 							\
  	node/NVMeOFControllers.js			\
  	node/SANLuns.js					\
  	node/StatusView.js				\
@@ -144,7 +145,7 @@ index cdf222a2..53092695 100644
  	node/Subscription.js				\
  	node/Summary.js					\
  	node/ZFS.js					\
-@@ -266,6 +269,7 @@ JSSRC= 							\
+@@ -266,6 +270,7 @@ JSSRC= 							\
  	qemu/AudioEdit.js				\
  	qemu/BootOrderEdit.js				\
  	qemu/CDEdit.js					\
@@ -152,7 +153,7 @@ index cdf222a2..53092695 100644
  	qemu/CIDriveEdit.js				\
  	qemu/CloudInit.js				\
  	qemu/CmdMenu.js					\
-@@ -285,12 +289,14 @@ JSSRC= 							\
+@@ -285,12 +290,14 @@ JSSRC= 							\
  	qemu/Monitor.js					\
  	qemu/MultiHDEdit.js				\
  	qemu/NetworkEdit.js				\
@@ -204,7 +205,7 @@ index 2fea13e4..f653038e 100644
 +    comboItems: Proxmox.Utils.theme_array(),
 +});
 diff --git a/www/manager6/Utils.js b/www/manager6/Utils.js
-index fc3667f5..9f325b9a 100644
+index fc3667f5..a6728f8b 100644
 --- a/www/manager6/Utils.js
 +++ b/www/manager6/Utils.js
 @@ -145,7 +145,7 @@ Ext.define('PVE.Utils', {
@@ -278,7 +279,32 @@ index fc3667f5..9f325b9a 100644
              } else if (value === 'lsi') {
                  return 'LSI 53C895A';
              } else if (value === 'lsi53c810') {
-@@ -666,6 +683,13 @@ Ext.define('PVE.Utils', {
+@@ -624,6 +641,24 @@ Ext.define('PVE.Utils', {
+             return output.join(', ');
+         },
+ 
++        // The Hookscript row of the VM and container Options. The API lets only root@pam set or
++        // delete it, whatever the privileges, so the others get no editor and a tooltip that says so.
++        hookscript_row: function (nodename) {
++            let isRoot = Proxmox.UserName === 'root@pam';
++            return {
++                header: gettext('Hookscript'),
++                defaultValue: Proxmox.Utils.noneText,
++                renderer: function (value, metaData) {
++                    if (!isRoot && metaData) {
++                        let reason = gettext('Only root@pam can change the hookscript.');
++                        metaData.tdAttr = `data-qtip="${Ext.htmlEncode(reason)}"`;
++                    }
++                    return Ext.htmlEncode(value);
++                },
++                editor: isRoot ? { xtype: 'pveHookscriptEdit', nodename } : undefined,
++            };
++        },
++
+         // fixme: auto-generate this
+         // for now, please keep in sync with PVE::Tools::kvmkeymaps
+         kvm_keymaps: {
+@@ -666,6 +701,13 @@ Ext.define('PVE.Utils', {
          kvm_vga_drivers: {
              __default__: Proxmox.Utils.defaultText,
              std: gettext('Standard VGA'),
@@ -292,7 +318,7 @@ index fc3667f5..9f325b9a 100644
              vmware: gettext('VMware compatible'),
              qxl: 'SPICE',
              qxl2: 'SPICE dual monitor',
-@@ -758,6 +782,7 @@ Ext.define('PVE.Utils', {
+@@ -758,6 +800,7 @@ Ext.define('PVE.Utils', {
              backup: gettext('Backup'),
              vztmpl: gettext('Container template'),
              iso: gettext('ISO image'),
@@ -300,7 +326,7 @@ index fc3667f5..9f325b9a 100644
              rootdir: gettext('Container'),
              snippets: gettext('Snippets'),
              import: gettext('Import'),
-@@ -1162,6 +1187,160 @@ Ext.define('PVE.Utils', {
+@@ -1162,6 +1205,160 @@ Ext.define('PVE.Utils', {
              }
          },
  
@@ -461,7 +487,7 @@ index fc3667f5..9f325b9a 100644
          render_serverity: function (value) {
              return PVE.Utils.log_severity_hash[value] || value;
          },
-@@ -1845,7 +2024,9 @@ Ext.define('PVE.Utils', {
+@@ -1845,7 +2042,9 @@ Ext.define('PVE.Utils', {
              serial: 4,
              rng: 1,
              tpmstate: 1,
@@ -471,7 +497,7 @@ index fc3667f5..9f325b9a 100644
          },
  
          // we can have usb6 and up only for specific machine/ostypes
-@@ -1987,8 +2168,8 @@ Ext.define('PVE.Utils', {
+@@ -1987,8 +2186,8 @@ Ext.define('PVE.Utils', {
                      container.mask(
                          Ext.String.format(
                              gettext('{0} not installed.') +
@@ -482,7 +508,7 @@ index fc3667f5..9f325b9a 100644
                              'Ceph',
                          ),
                          ['pve-static-mask'],
-@@ -2102,7 +2283,12 @@ Ext.define('PVE.Utils', {
+@@ -2102,7 +2301,12 @@ Ext.define('PVE.Utils', {
              }
  
              let arch = PVE.qemu.Architecture.getGuestArchitecture(vmconfig.arch, nodename);
@@ -496,7 +522,7 @@ index fc3667f5..9f325b9a 100644
  
              let sortedList = Ext.clone(controllerList);
              sortedList.sort(function (a, b) {
-@@ -2308,6 +2494,11 @@ Ext.define('PVE.Utils', {
+@@ -2308,6 +2512,11 @@ Ext.define('PVE.Utils', {
              suspendall: ['', gettext('Suspend all VMs')],
              unknownimgdel: ['', gettext('Destroy image from unknown guest')],
              wipedisk: ['Device', gettext('Wipe Disk')],
@@ -1019,6 +1045,22 @@ index faeb530a..25129378 100644
      ],
  
      allowedValuesPerCategory: PVE.qemu.Architecture.allowedMachines,
+diff --git a/www/manager6/lxc/Options.js b/www/manager6/lxc/Options.js
+index d475d4d8..671f5b24 100644
+--- a/www/manager6/lxc/Options.js
++++ b/www/manager6/lxc/Options.js
+@@ -149,10 +149,7 @@ Ext.define('PVE.lxc.Options', {
+                 defaultValue: Proxmox.Utils.noneText,
+                 editor: 'PVE.lxc.FeaturesEdit',
+             },
+-            hookscript: {
+-                header: gettext('Hookscript'),
+-                renderer: Ext.htmlEncode,
+-            },
++            hookscript: PVE.Utils.hookscript_row(nodename),
+             entrypoint: {
+                 header: gettext('Entrypoint'),
+                 defaultValue: '/sbin/init',
 diff --git a/www/manager6/node/Config.js b/www/manager6/node/Config.js
 index 830e8542..df18012b 100644
 --- a/www/manager6/node/Config.js
@@ -3792,24 +3834,26 @@ index 556ad4c3..d11c0b21 100644
              }
          },
 diff --git a/www/manager6/qemu/Options.js b/www/manager6/qemu/Options.js
-index fa0dac3a..336d8f77 100644
+index fa0dac3a..2ee4bfa8 100644
 --- a/www/manager6/qemu/Options.js
 +++ b/www/manager6/qemu/Options.js
-@@ -403,6 +403,13 @@ Ext.define('PVE.qemu.Options', {
-             hookscript: {
-                 header: gettext('Hookscript'),
+@@ -400,8 +400,13 @@ Ext.define('PVE.qemu.Options', {
+                     return value;
+                 },
              },
+-            hookscript: {
+-                header: gettext('Hookscript'),
++            hookscript: PVE.Utils.hookscript_row(nodename),
 +            // not shown, read for the rows a SPARC machine has no use for
 +            arch: {
 +                visible: false,
 +            },
 +            machine: {
 +                visible: false,
-+            },
+             },
          };
  
-         var baseurl = 'nodes/' + nodename + '/qemu/' + vmid + '/config';
-@@ -455,7 +462,43 @@ Ext.define('PVE.qemu.Options', {
+@@ -455,7 +460,43 @@ Ext.define('PVE.qemu.Options', {
          me.on('destroy', () => me.rstore.stopUpdate());
          me.on('deactivate', () => me.rstore.stopUpdate());
  
@@ -4574,6 +4618,192 @@ index 5d96bffb..5eebed23 100644
          ];
  
          // special case ids from the tag view, since they change the id in the state
+diff --git a/www/manager6/window/HookscriptEdit.js b/www/manager6/window/HookscriptEdit.js
+new file mode 100644
+index 00000000..8cb93701
+--- /dev/null
++++ b/www/manager6/window/HookscriptEdit.js
+@@ -0,0 +1,180 @@
++// The hookscript of a VM or container: a snippet volume that Proxmox VE runs at the guest's start and
++// stop. qemu-server and pve-container let only root@pam set or delete it, so the Options views offer
++// this editor (PVE.Utils.hookscript_row) to that user alone.
++Ext.define('PVE.window.HookscriptInputPanel', {
++    extend: 'Proxmox.panel.InputPanel',
++    alias: 'widget.pveHookscriptInputPanel',
++
++    nodename: undefined,
++
++    onGetValues: function (values) {
++        return values.mode === 'script'
++            ? { hookscript: values.hookscript }
++            : { delete: 'hookscript' };
++    },
++
++    onSetValues: function (values) {
++        let me = this;
++        let hookscript = values.hookscript;
++        me.configured = hookscript;
++        if (!hookscript) {
++            return { mode: 'none' };
++        }
++        return {
++            mode: 'script',
++            storage: hookscript.split(':')[0],
++            hookscript,
++        };
++    },
++
++    // A selector's value as a string: one without a value can return an empty array.
++    selected: function (field) {
++        return String(field.getValue() ?? '');
++    },
++
++    // Says why there is nothing to select, or why the current script is marked as invalid.
++    updateHint: function () {
++        let me = this;
++        let storage = me.down('field[name=storage]');
++        let file = me.down('field[name=hookscript]');
++        let storageId = me.selected(storage);
++        // the selector drops a value that the storage doesn't have
++        let volid = me.selected(file) || me.configured;
++        if (volid?.split(':')[0] !== storageId) {
++            volid = undefined;
++        }
++
++        let text = '';
++        if (storage.isDisabled()) {
++            // no hookscript wanted
++        } else if (storage.getStore().isLoaded() && !storage.getStore().getCount()) {
++            text = gettext(
++                "No storage of this node holds snippets. Enable the content type 'Snippets' on one" +
++                    ' under Datacenter, Storage.',
++            );
++        } else if (
++            storageId &&
++            storage.getStore().isLoaded() &&
++            !storage.isValueInStore(storageId)
++        ) {
++            text = Ext.String.format(
++                gettext("Storage '{0}' is not on this node or holds no snippets."),
++                Ext.htmlEncode(storageId),
++            );
++        } else if (storageId && file.getStore().isLoaded()) {
++            if (volid && !file.isValueInStore(volid)) {
++                text = Ext.String.format(
++                    gettext("Snippet '{0}' does not exist."),
++                    Ext.htmlEncode(volid),
++                );
++            } else if (!file.getStore().getCount()) {
++                text = gettext(
++                    'This storage has no snippets. Put the script in its snippets directory.',
++                );
++            }
++        }
++
++        let hint = me.down('#hint');
++        hint.setValue(text);
++        hint.setHidden(!text);
++    },
++
++    initComponent: function () {
++        let me = this;
++
++        me.items = [
++            {
++                xtype: 'radiofield',
++                name: 'mode',
++                inputValue: 'none',
++                boxLabel: gettext('Do not use a hookscript'),
++                checked: true,
++            },
++            {
++                xtype: 'radiofield',
++                name: 'mode',
++                inputValue: 'script',
++                boxLabel: gettext('Use a snippet as the hookscript'),
++                listeners: {
++                    change: function (field, value) {
++                        me.down('field[name=storage]').setDisabled(!value);
++                        me.down('field[name=hookscript]').setDisabled(!value);
++                        me.updateHint();
++                    },
++                },
++            },
++            {
++                xtype: 'pveStorageSelector',
++                name: 'storage',
++                fieldLabel: gettext('Storage'),
++                labelAlign: 'right',
++                storageContent: 'snippets',
++                nodename: me.nodename,
++                autoSelect: false,
++                disabled: true,
++                listeners: {
++                    change: function (field, value) {
++                        let file = me.down('field[name=hookscript]');
++                        // another storage's script is no choice here
++                        if (me.selected(file).split(':')[0] !== value) {
++                            file.setValue('');
++                        }
++                        file.setStorage(value);
++                        me.updateHint();
++                    },
++                },
++            },
++            {
++                xtype: 'pveFileSelector',
++                name: 'hookscript',
++                fieldLabel: gettext('Script'),
++                labelAlign: 'right',
++                storageContent: 'snippets',
++                nodename: me.nodename,
++                disabled: true,
++                listeners: {
++                    change: () => me.updateHint(),
++                },
++            },
++            {
++                xtype: 'displayfield',
++                itemId: 'hint',
++                userCls: 'pmx-hint',
++                hidden: true,
++            },
++        ];
++
++        me.callParent();
++
++        for (const name of ['storage', 'hookscript']) {
++            me.mon(me.down(`field[name=${name}]`).getStore(), 'load', () => me.updateHint());
++        }
++    },
++});
++
++Ext.define('PVE.window.HookscriptEdit', {
++    extend: 'Proxmox.window.Edit',
++    alias: 'widget.pveHookscriptEdit',
++
++    nodename: undefined,
++
++    subject: gettext('Hookscript'),
++    width: 450,
++
++    initComponent: function () {
++        let me = this;
++
++        if (!me.nodename) {
++            throw 'no node name specified';
++        }
++
++        me.items = [
++            {
++                xtype: 'pveHookscriptInputPanel',
++                nodename: me.nodename,
++            },
++        ];
++
++        me.callParent();
++    },
++});
 diff --git a/www/manager6/window/MediaVolumeEdit.js b/www/manager6/window/MediaVolumeEdit.js
 new file mode 100644
 index 00000000..95f53ff4

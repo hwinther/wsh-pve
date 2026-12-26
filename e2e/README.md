@@ -7,6 +7,9 @@ Playwright tests against a single-node Proxmox VE running in a container with th
   x86 (q35, i440fx, with and without an efidisk) and aarch64: two pflash drives and no `-bios`.
 - `tests/ui-hardware.spec.ts`: the pve-manager additions, set through the web UI's Hardware view,
   with the same checks.
+- `tests/ui-hookscript.spec.ts`: Options → Hookscript of a VM and a container: set, change and remove,
+  a script that isn't executable, a script or storage that is gone, a pending change, no storage for
+  snippets, and no editor for anyone but root@pam (whom alone the API lets change it).
 - `tests/floppy.spec.ts`: floppy support across all three packages: the `floppy` storage content
   type and its upload tab, floppy drives on i440fx and q35 (and their refusal on other
   architectures), and Hardware → Add → Floppy Drive.
