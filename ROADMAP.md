@@ -1327,9 +1327,11 @@ merged; what is left of them is item 2 under "Next".
     times, 7 / 8% in the dispatch loop between modules, under 1% compiling modules; the display runs
     on other threads. On the guest side (callgrind on the x86_64 build) a frame is 5.0 / 18.4 / 16.1
     M instructions (cube / tunnel / plasma), 2.9 / 6.9 / 0.4% of them SSE floating point (a softfloat
-    helper call each under TCG) and 26 / 40 / 56% bilinear texture sampling. Next, in order:
-    (1) count interpreted block runs by guest PC, then lower or adapt the 1500 threshold (the
-    largest share); (2) fixed point for the edges, row set-up and perspective steps in
+    helper call each under TCG) and 26 / 40 / 56% bilinear texture sampling. Done
+    (2026-12-26): (1) blocks become modules after 50 runs, rising to 1500 as the 12,000 modules
+    fill up (`wasm-tcg/wsh-0001`; nearly all interpreted runs were the kernel's): the PC's cube
+    +30%, tunnel +13%, plasma +25% in Chrome, the SPARC machines about as before. Next, in order:
+    (2) fixed point for the edges, row set-up and perspective steps in
     `e2e/3dfx/soft/soft.c` (the tunnel, 10-15%); (3) `mmap` of linear framebuffers in
     `e2e/3dfx/soft/fbdev.c` in place of the row band and `write()`, next to #863's dfb32 path (not
     measured); (4) chaining blocks between modules (the dispatch share);
