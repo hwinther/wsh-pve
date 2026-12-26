@@ -175,6 +175,7 @@ the x86 patches from LEMU (0223-0237) are in [lemu-port.md](lemu-port.md) ("x86"
 | 0261 | tcx: the FCode searched without `memmem()` | Antoni Sawicki, [LEMU `8e323824`](https://github.com/tenox7/lemu/commit/8e323824fe27a7271a9573da5e176a496782d63a) | LEMU origin: not for QEMU | | |
 | 0262 | sun4m MXCC: since 0256 the stream source and destination registers read back each other's address; each from its own. `sun4m-viking-diag-test` stream cases (fail without it) | wsh-pve, on LEMU's 0256 | built on LEMU: not for QEMU | | |
 | 0263 | qtest: the sunhme's interrupt with 0248's `ultra5-irqs` and 0198's per-INO state together (`sun4u-sunhme-reset-test/ultra5-irqs`) | wsh-pve, on LEMU's 0248 | built on LEMU: not for QEMU | | |
+| 0486-0488 | sparc64: `movcc` on `%fcc` (since 0.9.1 or before) and `alignaddr`, `alignaddrl`, `bmask` (since 8.2) don't raise `fp_disabled` with the FPU off; Linux programs that use the FPU at the same time take each other's condition codes | wsh-pve | may send | not searched (added 2026-12-26) | [qemu-sparc64-fp-disabled.md](qemu-sparc64-fp-disabled.md) |
 
 Counts: may send 91 (0001, 0007, 0011, 0017-0022, 0034-0041, 0045-0056, 0058, 0061-0065, 0068-0069, 0112-0113,
 0120-0121, 0130-0138, 0143-0161, 0170-0187, 0190-0193); LEMU origin 54 (0002-0006, 0008-0010,

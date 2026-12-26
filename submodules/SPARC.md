@@ -386,6 +386,9 @@ maintains the patches.
 | `0483-tests-qtest-test-RR1-of-the-ESCC-after-a-reset` | `sun4m-escc-test` `all-sent` | ours | not in QEMU (tests LEMU code) |
 | `0484-target-i386-tcg-sync-the-flags-before-far-jumps-call` | x86 under TCG: a far jump, call or `iret` that switches tasks saved stale EFLAGS in the old TSS (NeXTSTEP 3.1 stops there, seen in LEMU). See upstream/lemu-port.md, "x86" | [LEMU `3ae738c9`](https://github.com/tenox7/lemu/commit/3ae738c96450103db49b56ecf23c812b85dfcab7) ([#145](https://github.com/tenox7/lemu/pull/145)) | not in QEMU (LEMU origin, never proposed there) |
 | `0485-tests-qtest-test-the-flags-a-task-switch-saves` | New `x86-task-switch-flags-test`: a task switch by each of the three, right after an instruction that sets the flags | ours | not in QEMU (tests LEMU code) |
+| `0486-target-sparc-raise-fp_disabled-for-MOVcc-on-a-floati` | sparc64: `movcc` on `%fcc` with the FPU off raises `fp_disabled`. QEMU ran it with the condition codes of the program that used the FPU last ("Floating point under Linux: `movcc` and `alignaddr` with the FPU off") | ours | not in QEMU |
+| `0487-target-sparc-raise-fp_disabled-for-ALIGNADDRESS-and-` | sparc64: `alignaddr`, `alignaddrl` and `bmask`, which write `%gsr`, do the same (lost in QEMU 8.2) | ours | not in QEMU |
+| `0488-tests-qtest-test-fp_disabled-of-integer-instructions` | qtest `sun4u-fp-disabled-test`: `movfcc-alignaddr` (fails without either of 0486 and 0487) and `bmask` (fails without 0487); `movcc` on `%icc`, `edge8` and `array8` must not trap | ours | not in QEMU |
 
 The ESCC, cg3, SunOS idle, `%fsr` (0026) and CS4231 sound (0028-0029) patches are by Antoni Sawicki, from [LEMU](https://github.com/tenox7/lemu), a QEMU
 fork for vintage machines (GPLv2, like QEMU). LEMU states that its code won't be sent to QEMU, so we
@@ -10409,6 +10412,68 @@ bridges' addresses as peers, 1000-byte pings both ways):
 
 Not tested: anything through PVE (the MAC filter, a live migration between nodes), and more than two
 NICs in a guest (three at `ok` and in the qtest).
+
+### Floating point under Linux: `movcc` and `alignaddr` with the FPU off (`wsh/0486`-`0488`, 2026-12-26)
+
+**Seen.** Debian 13: `awk 'BEGIN { for (i = 0; i < 2000000; i++) x += i; print x }'` printed too little
+during a `ping -f` (11 of 12 sums). Each wrong sum was exactly 0 + 1 + ... + n for a smaller n
+(6303025 is the sum up to 3550): the loop ended early, and no FP register was wrong.
+
+**Cause.** A `movcc` on a floating-point condition code (`movg %fcc2, 1, %i1`) raises `fp_disabled` when
+the FPU is off (`FPRS.FEF` or `PSTATE.PEF` clear; UltraSPARC Architecture 2005, "Move Integer Register
+on Condition"). QEMU's `trans_MOVfcc()` didn't check, though `fb<cond>` and `fmovcc` do, and used the
+condition codes in the CPU. When Linux switches from a program that used the FPU it saves the registers
+and `%fsr`, clears `%fprs`, and returns to the program later with the FPU off; the `fp_disabled` handler
+(`do_fpdis`) loads them at the next FP instruction. mawk compares with `fcmped`, `fbl`, then `movg`; a
+switch between them made `movg` read the condition of the program that used the FPU last. `ping`
+compares round-trip times in floating point, so a flood of replies did both: the switches and the other
+condition. A load that uses no floating point (TCP by `cat`, the disk) leaves the right value in the CPU,
+and two programs that compare floating-point numbers hit it without any network. NetBSD and OpenBSD are
+hit the same way; FreeBSD 12.4 and Solaris 9 and 10 were not in these runs (not looked into; probably
+they load the FPU state before they return to the program). Linux is right by the manual; this is QEMU's
+fault, in every release looked at from 0.9.1 on, and not from a wsh patch.
+
+`alignaddr`, `alignaddrl` and `bmask` had the same fault: they write `%gsr`, which `do_fpdis` replaces.
+QEMU checked them until 8.1 and lost it in 8.2's conversion to decodetree. glibc's `memcpy` for these
+CPUs aligns with `alignaddr`/`faligndata`; there an FP instruction right before `alignaddr` turns the
+FPU on, so only a switch between the two hits it. That was not seen in a real program, only in the test
+below. The edge and array instructions use no FPU state and rightly don't trap.
+
+**Fix.** `wsh/0486` and `wsh/0487`: the missing checks. They are made when code is translated, so the
+code that runs with the FPU on is the same as before. `wsh/0488`: qtest `sun4u-fp-disabled-test`, which
+runs each instruction with the FPU off by each bit and a handler that loads the right `%fsr` and `%gsr`.
+
+**Results** (lab, sunhme, OpenBIOS, one CPU, each guest from an overlay of its stored disk; the series up
+to `wsh/0472` with and without the fix, and Debian once more with the series up to `0485` and the fix). `sums`: awk sums of 0 to 499999 that came out wrong. `fcc`: two
+programs at the same time for 15 s, one comparing less and one greater, hundreds of millions of
+comparisons each; wrong `movg %fcc0` results of both. `align`: one program for 4-10 s; wrong
+`alignaddr`/`faligndata` results. The load is `ping -f -s 1400` to the gateway, on Solaris a TCP send.
+
+| Guest | Test | Unfixed: idle | Unfixed: load | Fixed: idle | Fixed: load |
+| --- | --- | --- | --- | --- | --- |
+| Debian 13 (Linux 7.0.12) | sums | 0 of 65 | 37 of 60 | 0 of 65 | 0 of 200 |
+| | fcc | 2092 | 1149 and 1163 (2 runs) | 0 | 0 |
+| | align | 39 | 473 | 0 | 0 |
+| NetBSD 11.1 | sums | 0 of 15 | 0 of 40 | 0 of 15 | 0 of 40 |
+| | fcc | 68 | 41 | 0 | 0 |
+| | align | 0 | 16 | 0 | 0 |
+| OpenBSD 8.0 | sums | 0 of 15 | 0 of 40 | 0 of 15 | 0 of 40 |
+| | fcc | 151 | 93 | 0 | 0 |
+| | align | 0 | 42 | 0 | 0 |
+| FreeBSD 12.4, Solaris 9, Solaris 10 | all three | 0 | 0 | 0 | 0 |
+
+Plain QEMU 11.1.3 with Debian 13: 21 of 40 sums wrong under the ping, align 22 idle and 545 under it.
+Sums with TCP sent or received by `cat` were right on every build (20 each), align was not (Debian,
+unfixed: 410 and 308).
+
+`fbg` was never wrong, and a program holding known values in `%f0`-`%f62`, `%fsr` and `%gsr` never found
+one changed, on any build.
+
+Speed, Debian 13, five times ten awk sums, user time: 8.20-8.59 s unfixed, 7.84-8.58 s fixed.
+
+sparc32 is not affected: V8 has no `movcc` and no VIS, and its FP branches check. sun4v
+(`sun4v-ldom`, `niagara`) has the same translator, so it should have had the same fault; not run. Not changed: VIS 3's
+`cmask8/16/32`, which has no check either and no guest here uses.
 
 ### NetBSD's early tick panic on sun4u (OpenBIOS 0049, 2026-12-18)
 
