@@ -27,11 +27,11 @@
 # snapshot scripts both read.
 #
 # The display modes (phase 2: a canvas, web/patches/emscripten-display.patch) add wisp's
-# framebuffer kernels (kernel-fb) for the SS-5, sun4u and the PC, and a games disk for them: fbDOOM
-# for sun4u and the PC, built from the pinned source with e2e/wisp/doom/'s patches (with Debian's
+# framebuffer kernels (kernel-fb) for the four machines, and a games disk for them: fbDOOM
+# for sun4u, the PC and Arm virt, built from the pinned source with e2e/wisp/doom/'s patches (with Debian's
 # glibc compilers: the uClibc-ng toolchains of the wisp-fb release are images of their own) and
 # Freedoom 0.13.0, both fetched and checked against e2e/wisp/doom/fetch.py's pinned SHA-256, and
-# wshdemo (e2e/3dfx/demo) for all three, laid out by e2e/wisp/games.py.
+# wshdemo (e2e/3dfx/demo) for all four, laid out by e2e/wisp/games.py.
 ARG DEBIAN=debian:13
 ARG SID_SNAPSHOT=20261124T150000Z
 
@@ -49,13 +49,14 @@ RUN sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/debian.s
         libglib2.0-dev zlib1g-dev libfdt-dev device-tree-compiler dpkg-dev xz-utils ca-certificates \
     && emcc --version | head -n 1
 
+# JOBS, here and in the stages below: the parallel jobs (default: every processor).
 FROM toolchain AS deps
+ARG JOBS
 COPY web/scripts/build-deps.sh /usr/local/bin/
-RUN build-deps.sh /work/deps && rm -rf /work/deps
+RUN JOBS=${JOBS:-$(nproc)} build-deps.sh /work/deps && rm -rf /work/deps
 
 # TCG: the WebAssembly build's TCG backend, tci (the interpreter) or wasm (web/patches/wasm-tcg/,
-# the WebAssembly-emitting backend; the files keep their names, so a build is one or the other);
-# JOBS: ninja's parallel jobs (default: every processor).
+# the WebAssembly-emitting backend; the files keep their names, so a build is one or the other).
 FROM deps AS qemu
 ARG TCG=tci
 ARG JOBS
@@ -63,13 +64,17 @@ COPY web/scripts/build-qemu.sh /usr/local/bin/
 COPY submodules/pve-qemu.patch /src/pve-qemu.patch
 COPY submodules/pve-qemu/debian/patches/ /src/pve-patches/
 COPY web/patches/ /src/web-patches/
+COPY web/devices/ /src/web-devices/
 RUN TCG=$TCG JOBS=${JOBS:-$(nproc)} build-qemu.sh /work/qemu /src/pve-qemu.patch /out /native && rm -rf /work/qemu
 
 # wisp's kernels with its interactive shell (e2e/wisp) for the four machines, as e2e/wisp/Dockerfile
 # builds them: tier 1 for the serial shell, and kernel-fb (TIER_FB=1, without tier 2's own image)
-# for the display modes of the machines that have one in machines.json. The SS-5's is uniprocessor
+# for the display modes. The SS-5's is uniprocessor
 # (TIER_FB_UP=1): the SMP one's ticks overflow its stack under the interpreter in a browser.
+# Arm virt's has a 100 Hz tick instead of 250 (TIER_FB_HZ100=1): there the interpreter spends nearly
+# all its time on the ticks otherwise.
 FROM ${DEBIAN} AS kernel
+ARG JOBS
 ENV DEBIAN_FRONTEND=noninteractive
 RUN echo 'deb http://deb.debian.org/debian trixie-backports main' > /etc/apt/sources.list.d/backports.list \
     && apt-get update \
@@ -77,15 +82,15 @@ RUN echo 'deb http://deb.debian.org/debian trixie-backports main' > /etc/apt/sou
         libelf-dev libssl-dev gcc libc6-dev gcc-sparc64-linux-gnu gcc-aarch64-linux-gnu patch \
     && apt-get install --no-install-recommends --assume-yes -t trixie-backports linux-source-7.3
 COPY e2e/wisp/ /wisp/
-RUN cd /wisp && TIER2=0 TIER_FB=1 TIER_FB_UP=1 JOBS=$(nproc) ./build.sh sparc32 sparc64 x86_64 aarch64 \
+RUN cd /wisp && TIER2=0 TIER_FB=1 TIER_FB_UP=1 TIER_FB_HZ100=1 JOBS=${JOBS:-$(nproc)} ./build.sh sparc32 sparc64 x86_64 aarch64 \
     && mkdir /kernels && for a in sparc32 sparc64 x86_64 aarch64; do \
         cp "out/$a/kernel" "/kernels/wisp-$a-kernel" && echo "wisp $a kernel: $(cat "out/$a/sizes")"; \
     done > /kernels-versions.txt \
-    && for fb in sparc32 sparc64 x86_64; do cp "out/$fb/kernel-fb" "/kernels/wisp-$fb-kernel-fb"; done
+    && for fb in sparc32 sparc64 x86_64 aarch64; do cp "out/$fb/kernel-fb" "/kernels/wisp-$fb-kernel-fb"; done
 
 # wshdemo (e2e/3dfx/demo: the lit cube, the tunnel and the plasma through the software renderer
-# e2e/3dfx/soft, with its frame rate on the screen and on the serial console) for the machines with
-# a display, built by e2e/3dfx/demo/build-wisp.sh static against the nolibc and UAPI headers each
+# e2e/3dfx/soft, with its frame rate on the screen and on the serial console) for the four machines,
+# built by e2e/3dfx/demo/build-wisp.sh static against the nolibc and UAPI headers each
 # wisp kernel's init was built with (out/<arch>/sysroot.tar.xz), with the kernel stage's compilers.
 # The x86_64 build also runs `wshdemo -headless -check` here.
 FROM kernel AS wshdemo
@@ -93,28 +98,31 @@ COPY e2e/3dfx/demo/ /src/e2e/3dfx/demo/
 COPY e2e/3dfx/soft/ /src/e2e/3dfx/soft/
 COPY e2e/3dfx/audio/ /src/e2e/3dfx/audio/
 COPY e2e/wisp/audiosig.h /src/e2e/wisp/audiosig.h
-RUN for d in sparc32 sparc64 x86_64; do \
+RUN for d in sparc32 sparc64 x86_64 aarch64; do \
         sh /src/e2e/3dfx/demo/build-wisp.sh "$d" /wshdemo "/wisp/out/$d/sysroot.tar.xz" || exit 1; \
     done
 
-# The games disk for the display modes: fbdoom for sun4u and the PC (static, glibc; the SS-5 would
-# need the uClibc-ng toolchain), both Freedoom WADs with Freedoom's licence and wshdemo for the SS-5,
-# sun4u and the PC, laid out by e2e/wisp/games.py as for wsh-lab wisp-vm; fbdoom-source.tar.gz is
+# The games disk for the display modes: fbdoom for sun4u, the PC and Arm virt (static, glibc; the SS-5
+# would need the uClibc-ng toolchain), both Freedoom WADs with Freedoom's licence and wshdemo for all
+# four machines, laid out by e2e/wisp/games.py as for wsh-lab wisp-vm; fbdoom-source.tar.gz is
 # the corresponding source of the GPL-2.0 executables (the pinned archive, the patches, build.sh), as
 # in the wisp-fb release. wshdemo's source is this repository's e2e/3dfx (GPL-3).
 FROM ${DEBIAN} AS games
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
     && apt-get install --no-install-recommends --assume-yes python3 make patch gcc libc6-dev \
-        gcc-sparc64-linux-gnu libc6-dev-sparc64-cross squashfs-tools ca-certificates
+        gcc-sparc64-linux-gnu libc6-dev-sparc64-cross gcc-aarch64-linux-gnu libc6-dev-arm64-cross \
+        squashfs-tools ca-certificates
 COPY e2e/wisp/ /wisp/
 COPY --from=wshdemo /wshdemo/ /inputs/wshdemo/
 RUN mkdir -p /inputs /games /tmp/src/fbdoom-source && python3 /wisp/doom/fetch.py /inputs \
     && FBDOOM_CROSS=x86_64-linux-gnu- sh /wisp/doom/build.sh x86_64 /inputs/fbDOOM-*.tar.gz /inputs/fbdoom-x86_64 \
     && sh /wisp/doom/build.sh sparc64 /inputs/fbDOOM-*.tar.gz /inputs/fbdoom-sparc64 \
+    && FBDOOM_CROSS=aarch64-linux-gnu- sh /wisp/doom/build.sh aarch64 /inputs/fbDOOM-*.tar.gz /inputs/fbdoom-aarch64 \
     && cd /wisp && python3 games.py --binary x86_64=/inputs/fbdoom-x86_64 \
-        --binary sparc64=/inputs/fbdoom-sparc64 --wshdemo sparc32=/inputs/wshdemo/wshdemo-sparc32 \
-        --wshdemo sparc64=/inputs/wshdemo/wshdemo-sparc64 --wshdemo x86_64=/inputs/wshdemo/wshdemo-x86_64 \
+        --binary sparc64=/inputs/fbdoom-sparc64 --binary aarch64=/inputs/fbdoom-aarch64 \
+        --wshdemo sparc32=/inputs/wshdemo/wshdemo-sparc32 --wshdemo sparc64=/inputs/wshdemo/wshdemo-sparc64 \
+        --wshdemo x86_64=/inputs/wshdemo/wshdemo-x86_64 --wshdemo aarch64=/inputs/wshdemo/wshdemo-aarch64 \
         --cache /inputs --output /games/wisp-games.squashfs \
     && cp /inputs/fbDOOM-*.tar.gz /wisp/doom/build.sh /wisp/doom/README.md /tmp/src/fbdoom-source/ \
     && cp -r /wisp/doom/patches /tmp/src/fbdoom-source/ \
@@ -127,7 +135,8 @@ RUN mkdir -p /inputs /games /tmp/src/fbdoom-source && python3 /wisp/doom/fetch.p
 # (linuxboot_dma.bin) and always (kvmvapic.bin); the Arm virt machine boots its kernel directly. The
 # displays have a ROM each: the cg3's and the Creator3D's FCode (QEMU,cgthree.bin and QEMU,ffb.bin,
 # without the comma here because release assets can't have one; OpenBIOS runs the Creator3D's since
-# its patch 0054) and the std VGA's BIOS, without which QEMU doesn't start. And xterm.js from
+# its patch 0054) and the std VGA's BIOS, without which QEMU doesn't start (virt's bochs-display runs
+# without one, romfile=: there is no firmware to run it). And xterm.js from
 # Debian's libjs-xterm. Unpacked from the .debs without installing them.
 FROM ${DEBIAN} AS files
 ARG SID_SNAPSHOT

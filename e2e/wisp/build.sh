@@ -16,6 +16,7 @@
 # build/), BUILD (default build/), OUT (default out/), JOBS (default 4), TIER2 (default 1; 0 skips
 # kernel-t2), TIER_FB (default 0; 1 adds kernel-fb on SS-5, sun4u, x86_64 pc and aarch64 virt),
 # TIER_FB_UP (default 0; 1 makes sparc32's kernel-fb uniprocessor: config/tier-fb/sparc32-up.config),
+# TIER_FB_HZ100 (default 0; 1 gives aarch64's kernel-fb a 100 Hz tick: config/tier-fb/hz100.config),
 # TIER_NET (default 0; 1 adds kernel-net with the tier-2 drivers and IPv4).
 set -eu
 
@@ -141,6 +142,9 @@ EOF
 		fi
 		if [ "$arch" = sparc32 ] && [ "${TIER_FB_UP:-0}" = 1 ]; then
 			set -- "$@" "$HERE/config/tier-fb/sparc32-up.config"
+		fi
+		if [ "$arch" = aarch64 ] && [ "${TIER_FB_HZ100:-0}" = 1 ]; then
+			set -- "$@" "$HERE/config/tier-fb/hz100.config"
 		fi
 		build_kernel "$B/kbuild-t2" kernel-fb config-fb "$c1" "$c2" \
 			"$HERE/config/tier2/common.config" "$HERE/config/tier2/$arch.config" \

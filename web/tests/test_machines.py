@@ -94,16 +94,18 @@ DISPLAYS = {arch: m["display"] for arch, m in MACHINES.items() if "display" in m
 
 class DisplayModes(unittest.TestCase):
     def test_which(self):
-        # the PC first, then the SS-5 and sun4u; Arm virt's minimal device set has no display yet
-        self.assertEqual(tuple(DISPLAYS), ("sparc32", "sparc64", "x86_64"))
+        self.assertEqual(tuple(DISPLAYS), ARCHES)
         self.assertEqual(tuple(DISPLAYS["x86_64"]["modes"]), ("fb", "doom", "wshdemo"))
         self.assertEqual(tuple(DISPLAYS["sparc64"]["modes"]),
                          ("fb", "doom", "wshdemo", "ffb", "ffb-doom", "ffb-wshdemo"))
         self.assertEqual(tuple(DISPLAYS["sparc32"]["modes"]), ("fb", "wshdemo"))
+        self.assertEqual(tuple(DISPLAYS["aarch64"]["modes"]), ("fb", "doom", "wshdemo"))
 
     def test_fields(self):
         for arch, d in DISPLAYS.items():
             with self.subTest(arch=arch):
+                # the games disk as wisp sees it: IDE and SCSI disks are sd*, virt's virtio-blk is vd*
+                data = "wisp_data=/dev/vda" if d["disk"]["drive"].startswith("if=virtio") else "wisp_data=/dev/sda"
                 for key in ("name", "width", "height", "keyboard", "kernel", "memory", "args", "files", "modes"):
                     self.assertIn(key, d)
                 self.assertEqual(d["kernel"], f"wisp-{arch}-kernel-fb")
@@ -114,10 +116,15 @@ class DisplayModes(unittest.TestCase):
                     for opt in ("-serial", "-chardev", "-m", "-kernel", "-append", "-display", "-drive"):
                         self.assertNotIn(opt, shown["args"])
                     self.assertIn(f"{shown['width']} x {shown['height']}", shown["name"])
-                    # the display's ROM: QEMU looks it up by name in -L
+                    # the display's ROM: QEMU looks it up by name in -L. virt has no firmware to run
+                    # one, so its bochs-display goes without
                     args = MACHINES[arch]["args"] + shown["args"]
-                    self.assertEqual(args[args.index("-L") + 1], "/fw")
-                    self.assertEqual(len(shown["files"]), 1)
+                    if arch == "aarch64":
+                        self.assertIn("romfile=", args[args.index("-device") + 1].split(","))
+                        self.assertEqual(shown["files"], {})
+                    else:
+                        self.assertEqual(args[args.index("-L") + 1], "/fw")
+                        self.assertEqual(len(shown["files"]), 1)
                     for name, path in shown["files"].items():
                         self.assertNotIn(",", name)  # GitHub renames such release assets
                         self.assertEqual(os.path.dirname(path), "/fw")
@@ -136,7 +143,7 @@ class DisplayModes(unittest.TestCase):
                         self.assertNotEqual(e.get("disk"), False)
                         words = e["append"].split()
                         self.assertIn(f"wisp_run=/data/wshdemo-{arch}", words)
-                        self.assertIn("wisp_data=/dev/sda", words)
+                        self.assertIn(data, words)
                         self.assertIn("wisp_after=shell", words)
                         # -nosound in a response file: the SS-5's OpenBIOS stops on that word on
                         # the command line (e2e/wisp/gamesdisk.py, WSHDEMO_RSP)
@@ -145,7 +152,7 @@ class DisplayModes(unittest.TestCase):
                     else:
                         self.assertIn("disk", d)
                         self.assertIn(f"wisp_run=/data/fbdoom-{arch}", e["append"].split())
-                        self.assertIn("wisp_data=/dev/sda", e["append"].split())
+                        self.assertIn(data, e["append"].split())
                         self.assertIn("fbdoom: frame 70", e["ready"])
 
     def test_pc_doom_command(self):
@@ -164,8 +171,32 @@ class DisplayModes(unittest.TestCase):
         self.assertEqual(snap.snapshot_name(MACHINES["x86_64"]), "wisp-pc-128m")
         self.assertEqual(snap.snapshot_name(MACHINES["x86_64"], 64, "fb"), "wisp-pc-fb-256m")
         self.assertEqual(snap.modes(MACHINES["x86_64"]), ["serial", "fb", "doom", "wshdemo"])
-        self.assertEqual(snap.modes(MACHINES["aarch64"]), ["serial"])
         self.assertEqual(snap.ready("x86_64", MACHINES["x86_64"], "doom"), "fbdoom: frame 70")
+
+    def test_virt_wshdemo_command(self):
+        # bochs-display and the virtio keyboard and mouse on PCI Express, the games disk on virtio-blk
+        self.assertEqual(snap.machine_args(MACHINES["aarch64"], mode="wshdemo"), [
+            "-M", "virt", "-cpu", "cortex-a57", "-device", "bochs-display,xres=640,yres=480,romfile=",
+            "-device", "virtio-keyboard-pci", "-device", "virtio-mouse-pci",
+            "-m", "256", "-nodefaults", "-display", "none", "-monitor", "none",
+            "-serial", "chardev:console",
+            "-drive", "file=/disk/wisp-games.squashfs,format=raw,if=virtio,index=0",
+            "-kernel", "/wisp/wisp-aarch64-kernel-fb", "-append",
+            "console=ttyAMA0 quiet wisp=run wisp_after=shell wisp_data=/dev/vda "
+            "wisp_run=/data/wshdemo-aarch64 -- @/data/wshdemo.rsp",
+        ])
+        self.assertEqual(snap.snapshot_name(MACHINES["aarch64"], mode="fb"), "wisp-virt-fb-256m")
+
+    def test_virt_devices_are_built(self):
+        # build-qemu.sh configures the Arm target with web/devices/aarch64-softmmu.mak only, so every
+        # device of its display has to be named there
+        built = set(re.findall(r"^CONFIG_(\w+)=y$", read("web", "devices", "aarch64-softmmu.mak"), re.M))
+        self.assertEqual(built, {"BOCHS_DISPLAY", "VIRTIO_PCI", "VIRTIO_INPUT", "VIRTIO_BLK"})
+        build = read("web", "scripts", "build-qemu.sh")
+        self.assertIn('cp "$WEB_DEVICES/$t.mak" "$WORK/qemu/src/configs/devices/$t/wsh-web.mak"', build)
+        self.assertIn("=wsh-web", build)
+        self.assertIn("COPY web/devices/ /src/web-devices/\n", read("web", "Dockerfile"))
+        self.assertIn("!web/devices/", read("web", "Dockerfile.dockerignore").split())
 
     def test_sun4u_ffb_command(self):
         # the Creator3D in place of the standard VGA, with the Sun keyboard and mouse, and the same
@@ -223,7 +254,7 @@ class DisplayModes(unittest.TestCase):
         # every snapshot at wisp's prompt; nothing answers `info` while fbDOOM runs
         self.assertEqual({a: clock.shell_modes(a, m) for a, m in MACHINES.items()}, {
             "sparc32": ["serial", "fb"], "sparc64": ["serial", "fb", "ffb"], "x86_64": ["serial", "fb"],
-            "aarch64": ["serial"],
+            "aarch64": ["serial", "fb"],
         })
         self.assertIn('clock-check.py /src/machines.json "$a/all"', read("web", "Dockerfile"))
 
@@ -309,6 +340,8 @@ class BuildCoversTable(unittest.TestCase):
         self.assertIn("TIER_FB=1", text)
         # the SS-5's has one CPU: the SMP kernel's ticks overflow its stack in a browser
         self.assertIn("TIER_FB_UP=1", text)
+        # Arm virt's ticks at 100 Hz: 250 a second leave the interpreter no time for anything else
+        self.assertIn("TIER_FB_HZ100=1", text)
         self.assertIn('make-snapshot.py /src/machines.json "$a/all"', text)
         self.assertIn("wisp-games.squashfs", bundle)
         self.assertIn("fbdoom-source.tar.gz", bundle)

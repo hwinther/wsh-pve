@@ -10,8 +10,9 @@
 #
 # Environment: TARGET (as build-deps.sh), JOBS, TARGETS (QEMU targets built with their default
 # devices, default sparc-softmmu,sparc64-softmmu,x86_64-softmmu), MINIMAL_TARGETS (targets built in
-# a tree of their own with only their configs/devices/<target>/minimal.mak, default
-# aarch64-softmmu: the virt board alone), QEMU (source package spec, default qemu=1:11.1.3+ds-2),
+# a tree of their own with only the devices in web/devices/<target>.mak, default aarch64-softmmu:
+# the virt board and its display modes' devices), WEB_DEVICES (the directory of
+# web/devices/*.mak, default /src/web-devices), QEMU (source package spec, default qemu=1:11.1.3+ds-2),
 # QEMU_VERSION (the upstream version the tree must have, default 11.1.3), WEB_PATCHES (the directory
 # of web/patches/*.patch, default /src/web-patches), PVE_PATCHES (pve-qemu's debian/patches at the
 # submodule's commit, default /src/pve-patches), TCG (the TCG backend of the WebAssembly
@@ -28,6 +29,7 @@ JOBS=${JOBS:-$(nproc)}
 QEMU=${QEMU:-qemu=1:11.1.3+ds-2}
 QEMU_VERSION=${QEMU_VERSION:-11.1.3}
 WEB_PATCHES=${WEB_PATCHES:-/src/web-patches}
+WEB_DEVICES=${WEB_DEVICES:-/src/web-devices}
 PVE_PATCHES=${PVE_PATCHES:-/src/pve-patches}
 TCG=${TCG:-tci}
 case $TCG in
@@ -135,9 +137,9 @@ sed -i 's/^\( *unpack_edk2_blobs = \)bzip2\.found()$/\1false/' meson.build
 # beyond the defaults the build needs) but libfdt, which the Arm virt machine needs. Each target
 # links into a module of its own, so a machine's page loads only its own. The targets with their
 # default devices share one tree; MINIMAL_TARGETS get one of their own with only the boards and
-# devices of their minimal.mak (--without-default-devices applies to every target of a tree): the
-# Arm target's default set is every Arm board QEMU has, 52 MB of WebAssembly against 26.5 with
-# the virt board alone. No firmware blobs: Debian's +ds tarball has none, and the page brings its
+# devices of web/devices/<target>.mak (--without-default-devices applies to every target of a
+# tree): the Arm target's default set is every Arm board QEMU has, 52 MB of WebAssembly against 26.5
+# with the virt board alone (2026-11). No firmware blobs: Debian's +ds tarball has none, and the page brings its
 # own.
 #
 # QEMU tests EMSCRIPTEN (in configure and the sources); Emscripten 4.0.10, which QEMU's CI uses,
@@ -149,9 +151,12 @@ sed -i 's/^\( *unpack_edk2_blobs = \)bzip2\.found()$/\1false/' meson.build
 tree_flags() {
 	if [ "$1" = minimal ]; then
 		echo "--without-default-devices"
-		for t in $(echo "$MINIMAL_TARGETS" | tr , ' '); do echo "--with-devices-${t%-softmmu}=minimal"; done
+		for t in $(echo "$MINIMAL_TARGETS" | tr , ' '); do echo "--with-devices-${t%-softmmu}=wsh-web"; done
 	fi
 }
+for t in $(echo "$MINIMAL_TARGETS" | tr , ' '); do
+	cp "$WEB_DEVICES/$t.mak" "$WORK/qemu/src/configs/devices/$t/wsh-web.mak"
+done
 export EMCC_CFLAGS="-DEMSCRIPTEN=1"
 for tree in default minimal; do
 	targets=$TARGETS
