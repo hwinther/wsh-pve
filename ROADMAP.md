@@ -1334,6 +1334,20 @@ merged; what is left of them is item 2 under "Next".
     published).
   Generic Wasm pieces (display and audio backends) are written against plain upstream QEMU;
   LEMU-derived code stays in wsh-pve.
+- **A separate LEMU-based QEMU package for new architectures (owner, 2026-12-26).** x86 and SPARC stay
+  as patches in the pve-qemu series, with our work sent to LEMU first and LEMU's changes fetched back by
+  a regular, scripted sync. A new architecture comes from a second package built from LEMU instead, beside
+  pve-qemu-kvm. qemu-server already picks a binary per architecture and display
+  (`get_command_for_arch()`), so only the legacy guests run on it.
+  - **Why:** the series has 389 patches of ours on Proxmox's 97; MIPS or Alpha would add 15,000 to
+    27,000 lines each. LEMU as the base for everything was turned down: it follows QEMU's master, not
+    the stable releases, doesn't aim at KVM, and three CVE fixes in pve-qemu were not found in it.
+  - **Pilot: PA-RISC** (HP-UX, open firmware), the smallest step. It needs the package with its own
+    firmware directory, Proxmox's backup and snapshot patches on LEMU (in a trial apply without a build,
+    15 of the 97 didn't apply), and qemu-server and the web UI knowing `hppa`. Not started; the owner says when.
+  - **After the pilot:** if it holds through two or three LEMU syncs, MIPS (the Indy below) goes the
+    same way, and moving SPARC there can be looked at again.
+  - The two Sun PROMs in LEMU's `pc-bios` stay out of the package. LEMU's code never goes to QEMU.
 - **More architectures.** In order of fit: HP-UX on PA-RISC (`qemu-system-hppa`, open firmware,
   upstream), PowerPC (AIX 5.1 on `40p`, AIX 7 on `pseries`, Mac OS), Quadra 800 with A/UX. AIX 3.2.5
   needs LEMU's MCA machine, which is a large out-of-tree model. DG/UX is not feasible in QEMU today.
@@ -1341,8 +1355,8 @@ merged; what is left of them is item 2 under "Next".
   `-M indy` for `qemu-system-mips64`: an IP24 with an R4400SC or an R5000 and Newport (XL)
   graphics, with IRIX 5.3 and 6.5 running their desktop, OpenGL, sound and network. Its device
   models are C ports of those in IRIS (Dominik Behr, BSD-3-Clause). Taking it into wsh-pve means:
-  the machine and its devices into the pve-qemu series (LEMU-derived, so it stays in wsh-pve and
-  never goes to QEMU), `qemu-system-mips64` in the package, qemu-server knowing `arch: mips64` and
+  the LEMU-based package above with `qemu-system-mips64` in it (LEMU-derived, so it stays in
+  wsh-pve and never goes to QEMU), qemu-server knowing `arch: mips64` and
   the machine's options (`nvram=`, `graphics=`, `host-gl=`, `irix-idle=`, the PROM with `-bios`,
   the CD-ROM at SCSI ID 4), the PVE UI's machine and OS choices, and lab targets. The PROM
   (`ip24prom.bin`) and IRIX media are never published: the owner supplies them, as with Sun's
