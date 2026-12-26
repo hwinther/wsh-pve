@@ -1,0 +1,113 @@
+tcg/wasm64: Instantiate TBs earlier
+
+wsh-pve's own change, on top of Kohei Tokunaga's series (README.md, "Our own patches").
+
+The backend ran a TB in its interpreter 1500 times before it compiled it to WebAssembly. An
+interpreted execution costs several microseconds, compiling and instantiating a TB's module about
+100, so a TB pays for its module after a few tens of executions. In wshdemo's cube on the PC the
+interpreter still ran 45,000 TBs a second half a minute after the start, nearly all of them the
+kernel's, next to 2.6 million module entries a second, and cost about a quarter of the time.
+
+Compile after 50 executions. That makes more modules (a cold boot of the PC to wisp's prompt 8200
+instead of 1800), and only 12000 may exist at a time, so the threshold rises from 50 to the old
+1500 as the second half of them fills up: a guest that runs a lot of different code ends up where it
+was before.
+
+A TB with a module now has a counter of -1, which inc_counter() already takes as "enter the module",
+so that a threshold that has risen since doesn't send it back to the interpreter.
+
+--- a/tcg/wasm64.c
++++ b/tcg/wasm64.c
+@@ -26,8 +26,15 @@
+ #include <emscripten.h>
+ #include "wasm64.h"
+ 
+-/* TBs executed more than this value will be compiled to wasm */
+-#define INSTANTIATE_NUM 1500
++/*
++ * TBs executed this many times are compiled to Wasm: INSTANTIATE_MIN while
++ * few instances exist, rising to INSTANTIATE_MAX as they near MAX_INSTANCES.
++ */
++#define INSTANTIATE_MIN 50
++#define INSTANTIATE_MAX 1500
++
++/* The counter of a TB that has a Wasm instance */
++#define COUNTER_INSTANTIATED -1
+ 
+ #define EM_JS_PRE(ret, name, args, body...) EM_JS(ret, name, args, body)
+ 
+@@ -316,13 +323,39 @@
+ }
+ 
+ /*
++ * The maximum number of instances that can exist simultaneously
++ *
++ * If this limit is reached and a new instance is required, older instances are
++ * removed to allow creation of new ones without exceeding the browser's limit.
++ */
++#define MAX_INSTANCES 12000
++
++static int instances_global;
++
++/*
++ * An interpreted execution costs several microseconds and an instantiation
++ * about 100, so a TB is worth compiling early. Instances are limited, though:
++ * keep the second half of them for the TBs that run the most.
++ */
++static inline int instantiate_num(void)
++{
++    int over = qatomic_read(&instances_global) - MAX_INSTANCES / 2;
++
++    if (over <= 0) {
++        return INSTANTIATE_MIN;
++    }
++    return INSTANTIATE_MIN + (int64_t)(INSTANTIATE_MAX - INSTANTIATE_MIN) *
++        MIN(over, MAX_INSTANCES / 2) / (MAX_INSTANCES / 2);
++}
++
++/*
+  * inc_counter increments the execution counter in the specified TB.
+  * If the counter reaches the limit, it returns true otherwise returns false.
+  */
+ static inline bool inc_counter(void *tb_ptr)
+ {
+     int32_t counter = get_counter_local(tb_ptr);
+-    if ((counter >= 0) && (counter < INSTANTIATE_NUM)) {
++    if ((counter >= 0) && (counter < instantiate_num())) {
+         set_counter_local(tb_ptr, counter + 1);
+     } else {
+         return true; /* enter to wasm TB */
+@@ -686,16 +719,6 @@
+     }
+ }
+ 
+-/*
+- * The maximum number of instances that can exist simultaneously
+- *
+- * If this limit is reached and a new instance is required, older instances are
+- * removed to allow creation of new ones without exceeding the browser's limit.
+- */
+-#define MAX_INSTANCES 12000
+-
+-static int instances_global;
+-
+ /* Avoid overwrapping of begin/end pointers */
+ #define INSTANCES_BUF_MAX (MAX_INSTANCES + 1)
+ 
+@@ -708,6 +731,7 @@
+     instances[instances_end].tb_func = tb_func;
+     instances[instances_end].tb_ptr = tb_ptr;
+     set_info_local(tb_ptr, &(instances[instances_end]));
++    set_counter_local(tb_ptr, COUNTER_INSTANTIATED);
+     instances_end  = (instances_end + 1) % INSTANCES_BUF_MAX;
+ 
+     qatomic_inc(&instances_global);
+@@ -753,7 +777,7 @@
+          * This TB was instantiated before, but has been removed. Set counter to
+          * the max value so that this will be instantiated.
+          */
+-        set_counter_local(tb_ptr, INSTANTIATE_NUM);
++        set_counter_local(tb_ptr, INSTANTIATE_MAX);
+         set_info_local(tb_ptr, NULL);
+         return NULL;
+     }
