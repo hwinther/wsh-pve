@@ -43,8 +43,9 @@ esac
 # Canadian cross: binutils + GCC that run on Solaris (host = target = $T), built
 # with the cross toolchain in /w/tc/$XTC; relocatable (no sysroot, found relative to bin/).
 # usage: build.sh native VER XTC NAME [extra configure args, e.g. --disable-tls for Solaris 2.6 to 8]
+# PREFIX: where it is to be installed (default /opt/NAME); the files are in tc/NAME-destdir/PREFIX.
 if [ "$1" = native ]; then
-  V=$2; XTC=$3; P=/opt/$4; D=$W/tc/$4-destdir; EXTRA=${5:-}
+  V=$2; XTC=$3; P=${PREFIX:-/opt/$4}; D=$W/tc/$4-destdir; EXTRA=${5:-}
   export PATH=$W/tc/$XTC/bin:$PATH
   rm -rf $D; mkdir -p $D
   cd $B && rm -rf nbu && mkdir nbu && cd nbu

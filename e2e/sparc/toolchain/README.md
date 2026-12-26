@@ -20,13 +20,15 @@ toolchains stay on the lab host.
 | File | What it does |
 |---|---|
 | `mksysroot.sh` | Builds the sysroot. Runtime libraries come from the installed SS-20 disk (`install-sol9-ss20.raw`, or `install-sol8-ss20.raw`, `install-sol7-ss20.raw` and `install-sol26-ss20.raw` with `REL=8`, `7` and `26`; the root and, where it is a slice of its own, `/usr` UFS mounted read-only at the offsets in the Sun label). Headers and development files come from the install media's SVR4 packages (`SUNWhea`, `SUNWarc`, `SUNWlibm`, `SUNWlibms`, `SUNWcsl`, `SUNWtoo`, `SUNWbtool`): bzip2 cpio archives on the Solaris 9 DVD, zip archives on the Solaris 8 1/01 software CDs 1 and 2 and on the Solaris 7 3/99 CD, `reloc.cpio.Z` on the Solaris 2.6 5/98 CD, plus the symlinks from `pkgmap`. The End User install has no headers. `REL=8`, `7` and `26` write `sysroot-sol8`, `sysroot-sol7` and `sysroot-sol26`. Runs as root on the lab host, or in a `--privileged` container with `/dev/loop*` nodes. |
-| `build.sh` | Runs in a Debian container with gcc 14, with the work directory mounted on `/w`. `binutils NAME` builds binutils 2.29.1. `gcc VER NAME [args]` builds GCC with gmp 6.1.2, mpfr 3.1.6 and mpc 1.0.3 in-tree, and applies `gcc-VER-solaris*.patch` when one exists. `native VER CROSS NAME` is a Canadian cross: binutils and GCC that run on Solaris, installed under `/opt/NAME` in `tc/NAME-destdir`. The target is `sparc-sun-solaris2.9` unless `T` says otherwise, and the sysroot `/w/sysroot` unless `S` does. |
+| `build.sh` | Runs in a Debian container with gcc 14, with the work directory mounted on `/w`. `binutils NAME` builds binutils 2.29.1. `gcc VER NAME [args]` builds GCC with gmp 6.1.2, mpfr 3.1.6 and mpc 1.0.3 in-tree, and applies `gcc-VER-solaris*.patch` when one exists. `native VER CROSS NAME` is a Canadian cross: binutils and GCC that run on Solaris, for `/opt/NAME` (or `PREFIX`), in `tc/NAME-destdir`. The target is `sparc-sun-solaris2.9` unless `T` says otherwise, and the sysroot `/w/sysroot` unless `S` does. |
 | `gcc-7.5.0-solaris.patch` | The GCC 7.5.0 patch for Solaris 2.6 to 9. See below. |
 | `gcc-5.5.0-solaris.patch` | The GCC 5.5.0 patch for Solaris 2.6 to 9, applied with `patch -p1`. See below. |
 | `port-fixincl.py` | Copies the 5 Solaris 9 fixincludes hacks from GCC 4.9.4 into 5.5.0's `inclhack.def` and its generated `fixincl.x`, because autogen is not in the build image. The patch already contains its output. |
 | `tests.sh`, `tests/` | Build `hello.c`, `cxx11.cc` and, with GCC 7 or later, `cxx17.cc` with a toolchain (`T` picks the target). Each C++ test is built twice: once with shared libstdc++, libgcc_s and libatomic (rpath to the CD and `$ORIGIN/lib`, with the libraries copied to `lib/`), once linked statically. |
 | `mkiso.sh` | Builds the test CD (`iso/gcctest.iso`) from the test builds of the toolchains it is given. |
 | `native-test.sh` | Puts the Canadian-cross GCC on a CD with an empty `include-fixed` (`strip-fixed.sh`), along with the sysroot and the test sources (the lab disks are End User installs, with no headers). A sun4u Solaris guest (9 unless `T`, `SYSROOT` and `V` say otherwise) copies the toolchain to `/var/tmp`, puts the sysroot's headers in `/usr/include`, runs `mkheaders`, then compiles and runs the tests with it. |
+| `mknativepkg.sh` | Makes an SVR4 package of a native toolchain for the `wsh-sol-apps` CD: stripped, `include-fixed` emptied, `mkheaders` set to `/bin/ksh`, licences and the patch added. See "Packages for the CD". |
+| `mkpkg.py` | Writes the package datastream (what `pkgadd -d` takes) from a directory, without Solaris's `pkgmk`. |
 | `strip-fixed.sh` | Empties a native toolchain's `include-fixed`, keeping GCC's own `limits.h`, `syslimits.h` and `README`, before it goes on a CD for others. |
 | `guest.sh`, `guest64.sh` | Boot a copy of a stored Solaris 2.6, 7, 8 or 9 disk with the test CD and run every test. `guest.sh` uses `solaris-boot-disk.py` (sun4m, `--var MACHINE=SS-20`). `guest64.sh` uses `sparc64-boot-disk.py` (sun4u). vold mounts the CD at `/cdrom/cdrom0`. The lab image is `$LAB` (default `wsh-sparc-lab`). |
 
@@ -77,7 +79,8 @@ $G/scripts/guest.sh s7 /mnt/os/disks/install-sol7-ss20.raw x75s7 --var MACHINE=S
 $G/scripts/guest64.sh u7 /mnt/os/disks/install-sol7-sun4u.raw x75s7   # and x75s26 with install-sol26-*.raw
 ```
 
-`usrperf-base:1` is any Debian 13 image with gcc, g++, make, bison, flex, m4, perl, bzip2 and xz. The
+`usrperf-base:1` is any Debian 13 image with gcc, g++, make, bison, flex, m4, perl, bzip2, xz and patch
+(for `mknativepkg.sh` also python3). The
 build sets `MAKEINFO=true`, so makeinfo is not needed. With 6 CPUs, binutils takes under 1 min and
 each GCC (C and C++) about 6-7 min.
 
@@ -211,6 +214,9 @@ What Solaris 2.6 needed on top:
 | cross `x75s26` (solaris2.6) | Solaris 2.6 5/98 on sun4u | the same: pass |
 | native GCC 7.5.0 (`gcc-7.5.0-sol7`) | Solaris 7 3/99 on sun4u | `mkheaders` 8 s, then `hello.c` 2.0 s, the C++11 test 1 min 39 s and the C++17 test 1 min 55 s to compile; all pass |
 | native GCC 7.5.0 (`gcc-7.5.0-sol26`) | Solaris 2.6 5/98 on sun4u | `mkheaders` 7 s, then `hello.c` 2.0 s, the C++11 test 1 min 29 s and the C++17 test 1 min 35 s to compile; all pass |
+| native GCC 7.5.0 (package `WSHg75s26`) | Solaris 2.6 5/98 on SS-5 (256 MB), OpenBIOS | `mkheaders` 21 s, then `hello.c` 1.6 s, the C++11 test 41 s and the C++17 test 52 s to compile, the C++11 test with static libstdc++ 1 min 10 s; all pass |
+| native GCC 7.5.0 (package `WSHg75s26`) | Solaris 2.6 5/98 on SS-20 (512 MB), OpenBIOS | `hello.c` 1.3 s, the C++11 test 32 s and the C++17 test 40 s to compile; all pass |
+| native GCC 7.5.0 (package `WSHg75s7`) | Solaris 7 3/99 on sun4u | `hello.c` 2.8 s, the C++11 test 3 min 10 s and the C++17 test 2 min 4 s to compile (a busier host than above); all pass |
 
 With the static constructor check added to `tests/cxx11.cc`, all of these were run again: the
 2.6 and 7 toolchains and `x75s8` as built now (`--disable-initfini-array`), and `x75` and `x55` rebuilt
@@ -335,7 +341,42 @@ mount the CD, and on Solaris 7 sometimes never does, so `guest64.sh` and `native
 2 min for `/cdrom/cdrom0` and then mount it by hand.
 
 Both pass `native-test.sh` on sun4u (table above). The first build had no working static
-constructors and its `cc1` crashed on every function; see `--disable-initfini-array` above. The
-stripped toolchains are `toolchains/native-gcc-7.5.0-sparc-sun-solaris2.{6,7}.tar.xz` on the lab
-host, and `iso/gcc-old-solaris.iso` holds both (`gcc-7.5.0-sol7`, `gcc-7.5.0-sol26`), the test
-sources and a `README.TXT` with these steps, to mount in a guest.
+constructors and its `cc1` crashed on every function; see `--disable-initfini-array` above.
+
+The first builds (the 2.6 and 7 cross toolchains, the two native tarballs and
+`iso/gcc-old-solaris.iso`) were no longer on the lab host on 2026-12-26, nor were their sysroots. They
+were rebuilt from the same sources with the commands above, in `/mnt/runs/claude-gcc75`: the cross
+toolchains are in its `toolchains/`, the native ones are the packages below (`pkgs/`, and on the CD in
+`cd/`). `/mnt/runs/gcc/toolchains` still has the Solaris 8 and 9 cross toolchains and the Solaris 9
+native ones. GCC 5.5.0 for 2.6 and 7 wasn't rebuilt.
+
+### Packages for the CD
+
+The `wsh-sol-apps` CD (`../README.md`, "GCC 7.5.0 in wsh-sol-apps") has the native GCC 7.5.0 as one SVR4
+package per release, both in `/usr/local/gcc-7.5.0`:
+
+| Datastream | Package | For |
+|---|---|---|
+| `gcc75-7.5.0-sol26-sparc-wsh` | `WSHg75s26` | SunOS 5.6 |
+| `gcc75-7.5.0-sol7-sparc-wsh` | `WSHg75s7` | SunOS 5.7 |
+
+```sh
+export PREFIX=/usr/local/gcc-7.5.0   # compiled in, and where the package goes
+T=sparc-sun-solaris2.7 S=/w/sysroot-sol7 ./build.sh native 7.5.0 x75s7 gcc-7.5.0-sol7 --disable-tls
+T=sparc-sun-solaris2.7 ./mknativepkg.sh 7.5.0 x75s7 gcc-7.5.0-sol7 WSHg75s7 /w/pkgs/gcc75-7.5.0-sol7-sparc-wsh
+```
+
+- **The place.** `BASEDIR` is `/usr/local`, as for everything else on that CD: with `--post-install` it is
+  the data disk, and `/opt` would be on the small root file system. The prefix compiled in is the real
+  path, so no link is needed. A guest only ever gets its own release's package, so both can have
+  the same path, and commands and documentation don't differ.
+- **The contents.** Everything is stripped (the libraries of debug information only). Left out: libtool's
+  `.la` files (they name the build directory), the plugin headers and the info directory. `include-fixed` is
+  an empty directory, so no Sun header is in the package, and `pkgchk` has nothing to compare there after
+  `mkheaders` (it replaces GCC's own `limits.h`, `syslimits.h` and `README` as well). `share/doc/gcc-7.5.0` has the licences, the patch
+  and `build.sh`.
+- **`mkheaders`** in the package runs with `/bin/ksh`, so the `sed` step above isn't needed. It must run
+  once, as root, after `SUNWhea` and the other two packages are in:
+  `/usr/local/gcc-7.5.0/libexec/gcc/*/7.5.0/install-tools/mkheaders /usr/local/gcc-7.5.0`.
+- **`mkpkg.py`** writes the datastream directly (a text header, then two cpio archives with
+  `pkginfo`, `pkgmap` and the files, padded to 512 bytes), as `pkgtrans -s` does.
