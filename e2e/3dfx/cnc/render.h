@@ -381,29 +381,47 @@ static void hud_line(float x0, float y0, float x1, float y1, float w, uint32_t a
 	batch[n_batch++] = v[0], batch[n_batch++] = v[2], batch[n_batch++] = v[3];
 }
 
+/*
+ * The font is point sampled, so a glyph pixel has to be a whole number of screen pixels, on whole
+ * pixels: scaled by anything else, strokes are doubled, and below 1 dropped. sc is the size a text
+ * should have (1: 6 pixels a character); it is drawn in the widest face at a whole scale that is at
+ * most an eighth wider: 5x7 (6 pixels a character) or 4x7 (5 pixels), which is also the smallest.
+ */
+struct text_face {
+	int narrow, k, adv; /* the 4x7 face; screen pixels a glyph pixel and a character */
+};
+
+static struct text_face text_face(float sc)
+{
+	int lim = (int)(6.0f * 1.12f * sc);
+	int w = lim / 6, n = lim / 5;
+	if (w * 6 >= n * 5 && w > 0)
+		return (struct text_face){0, w, w * 6};
+	if (n < 1)
+		n = 1;
+	return (struct text_face){1, n, n * 5};
+}
+
 static void hud_text(float x, float y, float sc, uint32_t argb, const char *s)
 {
 	set_state(TEX_FONT, BLEND_ALPHA, DEPTH_OFF, 0, 0, CLAMP_ALL, 1);
 	float a = (float)((argb >> 24) & 0xff), r = (float)((argb >> 16) & 0xff);
 	float g = (float)((argb >> 8) & 0xff), b = (float)(argb & 0xff);
-	float cx = x;
+	struct text_face f = text_face(sc);
+	float w = 7.0f * f.k, h = 10.0f * f.k;
+	float cx = (float)(int)(x + 0.5f);
+	y = (float)(int)(y + 0.5f);
 	for (; *s; s++) {
 		int c = (unsigned char)*s;
-		if (c == '\n') {
-			cx = x;
-			y += 11.0f * sc;
-			continue;
-		}
 		if (c >= 'a' && c <= 'z')
 			c -= 'a' - 'A';
 		if (c == '|')
 			c = '!';
 		if (c < 32 || c > 95)
 			c = '?';
-		int idx = c - 32;
+		int idx = c - 32 + (f.narrow ? 64 : 0);
 		float u0 = ((idx & 15) * 8) * (1.0f / 128.0f), u1 = u0 + 7.0f / 128.0f;
 		float v0 = ((idx >> 4) * 16 + 1) * (1.0f / 128.0f), v1 = v0 + 10.0f / 128.0f;
-		float w = 7.0f * sc, h = 10.0f * sc;
 		if (n_batch + 6 > (int)(sizeof(batch) / sizeof(batch[0])))
 			flush();
 		struct dvtx q[4] = {
@@ -414,7 +432,7 @@ static void hud_text(float x, float y, float sc, uint32_t argb, const char *s)
 		};
 		batch[n_batch++] = q[0], batch[n_batch++] = q[1], batch[n_batch++] = q[2];
 		batch[n_batch++] = q[0], batch[n_batch++] = q[2], batch[n_batch++] = q[3];
-		cx += 6.0f * sc;
+		cx += f.adv;
 	}
 }
 
@@ -423,7 +441,7 @@ static float text_w(const char *s, float sc)
 	int n = 0;
 	while (s[n])
 		n++;
-	return n * 6.0f * sc;
+	return (float)(n * text_face(sc).adv);
 }
 
 #endif

@@ -361,7 +361,7 @@ The guest drivers are not included. Install the ones for the host binary's revis
 
 On **Linux**, install `libglide.so.2` as in [Linux guests](#linux-guests) and run the program as root from a text console. `-hostgl` runs the Windows programs on the system's own OpenGL in a window, with no drivers and no 3DFX/Mesa option.
 
-A new build with the same qemu-3dfx pin replaces the files in the release. The `README` at the top of each asset has the wsh-pve commit it was built from. `make 3dfx-games 3dfx-games-package` builds them in a checkout into `build/wshgames`. Run `make 3dfx-linux-glide` first to link the Linux programs against that library, as CI does.
+A new build with the same qemu-3dfx pin replaces the files in the release. The `README` at the top of each asset has the wsh-pve commit it was built from. `make 3dfx-games 3dfx-games-package` builds them in a checkout into `build/wshgames`. Run `make 3dfx-linux-glide` first to link the Linux programs against that library, as CI does. wshcnc's Linux build script also runs `e2e/3dfx/cnc/campaign-test.c`, which wins every campaign mission by its objective and by elimination, loses it, and checks what that unlocks.
 
 ## How the host binary is built
 

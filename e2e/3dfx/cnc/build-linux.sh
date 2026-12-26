@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Builds Commit Wars (wshcnc) for i386 Linux guests (Glide 2 through libglide.so.2) with
 # gcc-multilib into OUTDIR/wshcnc: i586 (-march=pentium, x87, no P6/CMOV/SSE), custom _start
-# requiring nothing newer than GLIBC_2.0, needing only libc.so.6 and libglide.so.2.
+# requiring nothing newer than GLIBC_2.0, needing only libc.so.6 and libglide.so.2. Then
+# campaign-test.c wins and loses the campaign's missions, built for the i386 and for the host.
 #
 #   e2e/3dfx/cnc/build-linux.sh OUTDIR [GLIDE_LIB_DIR]
 # Copyright 2026 WsHosting ENK, GPL-3.
@@ -44,3 +45,13 @@ p6=$(objdump -d --no-show-raw-insn "$bin" | grep -cE $'\t(cmov|fcmov|fcomi|fucom
 "$top/scripts/check-3dfx-drivers-isa.sh" --no-p6 "$bin"
 size=$(wc -c < "$bin")
 echo "build-linux.sh: ok $bin ($size bytes, needs $needed, newest GLIBC_$newest)"
+
+# The campaign on the host, with the C library: campaign-test.c wins each mission by its objective and
+# by elimination, loses it, and checks what that unlocks
+for arch in "-m32 -march=pentium -mfpmath=387" ""; do
+	# shellcheck disable=SC2086 # arch is a list
+	"$CC" $arch -O2 -Wall -Wextra -Wno-unused-parameter -std=gnu99 -I"$top/e2e/wisp" \
+		-o "$work/campaign-test" "$here/campaign-test.c" -lm
+	"$work/campaign-test" > "$work/campaign-test.log" || { cat "$work/campaign-test.log"; fail "campaign-test${arch:+ ($arch)}"; }
+done
+echo "build-linux.sh: ok campaign-test ($(grep -c '^ok ' "$work/campaign-test.log") checks, on the i386 and the host)"
