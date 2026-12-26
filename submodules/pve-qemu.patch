@@ -70,10 +70,10 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index 542c06b..d4f3f36 100644
+index 542c06b..3dd09cc 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
-@@ -95,3 +95,423 @@ extra/0026-vhost-only-start-enabled-queues-and-only-stop-starte.patch
+@@ -95,3 +95,425 @@ extra/0026-vhost-only-start-enabled-queues-and-only-stop-starte.patch
  extra/0027-vhost-net-do-not-attach-the-backend-to-a-queue-that-.patch
  extra/0028-vhost-refuse-rings-outside-of-guest-RAM.patch
  extra/0029-vhost-use-the-started-state-for-dirty-logging-and-ri.patch
@@ -497,6 +497,8 @@ index 542c06b..d4f3f36 100644
 +wsh/0496-tests-qtest-test-the-LSI-53C895A-s-table-address.patch
 +wsh/0497-hw-scsi-lsi53c895a-sfbr-operand-in-move-to-sfbr.patch
 +wsh/0498-tests-qtest-test-the-LSI-53C895A-s-move-to-SFBR.patch
++wsh/0499-hw-scsi-lsi53c895a-reject-SDTR.patch
++wsh/0500-tests-qtest-test-SDTR-on-the-LSI-53C895A.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -121329,6 +121331,102 @@ index 0000000..33f6c95
 +         qtest_add_func("/lsi53c895a/reset-in-transfer", test_reset_in_transfer);
 +         qtest_add_func("/lsi53c895a/table-address", test_table_address);
 ++        qtest_add_func("/lsi53c895a/move-to-sfbr", test_move_to_sfbr);
++     }
++     return g_test_run();
++ }
+diff --git a/debian/patches/wsh/0499-hw-scsi-lsi53c895a-reject-SDTR.patch b/debian/patches/wsh/0499-hw-scsi-lsi53c895a-reject-SDTR.patch
+new file mode 100644
+index 0000000..a232f72
+--- /dev/null
++++ b/debian/patches/wsh/0499-hw-scsi-lsi53c895a-reject-SDTR.patch
+@@ -0,0 +1,27 @@
++From: Antoni Sawicki <as@tenoware.com>
++Subject: [PATCH] hw/scsi/lsi53c895a: reject SDTR
++
++The RS/6000 7006 firmware sends SDTR when it selects a device and waits
++for the reply, but the message was skipped without one, so it could not
++boot from the CD-ROM. The emulated targets are asynchronous: answer
++with MESSAGE REJECT.
++
++Origin: https://github.com/tenox7/lemu/commit/8be9a9ad465065b961c9d175d137db70897c5c6e
++---
++diff --git a/hw/scsi/lsi53c895a.c b/hw/scsi/lsi53c895a.c
++index 11b6e46..d0aa328 100644
++--- a/hw/scsi/lsi53c895a.c
+++++ b/hw/scsi/lsi53c895a.c
++@@ -1059,8 +1059,12 @@ static void lsi_do_msgout(LSIState *s)
++             trace_lsi_do_msgout_extended(msg, len);
++             switch (msg) {
++             case 1:
+++                /* targets are asynchronous: reject the negotiation */
++                 trace_lsi_do_msgout_ignored("SDTR");
++                 lsi_skip_msgbytes(s, 2);
+++                lsi_set_phase(s, PHASE_MI);
+++                lsi_add_msg_byte(s, 7); /* MESSAGE REJECT */
+++                s->msg_action = LSI_MSG_ACTION_COMMAND;
++                 break;
++             case 3:
++                 trace_lsi_do_msgout_ignored("WDTR");
+diff --git a/debian/patches/wsh/0500-tests-qtest-test-SDTR-on-the-LSI-53C895A.patch b/debian/patches/wsh/0500-tests-qtest-test-SDTR-on-the-LSI-53C895A.patch
+new file mode 100644
+index 0000000..391b928
+--- /dev/null
++++ b/debian/patches/wsh/0500-tests-qtest-test-SDTR-on-the-LSI-53C895A.patch
+@@ -0,0 +1,57 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test SDTR on the LSI 53C895A
++
++lsi53c895a-test sdtr: SDTR after IDENTIFY gets MESSAGE REJECT, and the
++INQUIRY after it works.
++
++Signed-off-by: Hans Christian Winther-Sorensen <hc@wsh.no>
++---
++diff --git a/tests/qtest/lsi53c895a-test.c b/tests/qtest/lsi53c895a-test.c
++index 8315fe0..ecb568a 100644
++--- a/tests/qtest/lsi53c895a-test.c
+++++ b/tests/qtest/lsi53c895a-test.c
++@@ -271,6 +271,36 @@ static void test_move_to_sfbr(void)
++     hba_stop(&h);
++ }
++ 
+++/*
+++ * SDTR after IDENTIFY: the target is asynchronous and answers MESSAGE
+++ * REJECT, and then takes the command.
+++ */
+++static void test_sdtr(void)
+++{
+++    static const uint8_t msg[6] = { 0x80, 0x01, 0x03, 0x01, 0x19, 0x08 };
+++    static const uint8_t inquiry[6] = { 0x12, 0, 0, 0, 36, 0 };
+++    Hba h;
+++
+++    hba_start(&h, "-blockdev null-co,node-name=d,size=1048576 "
+++                  "-device scsi-hd,drive=d,scsi-id=0");
+++    qtest_memwrite(h.qts, MSG_PA, msg, sizeof(msg));
+++    qtest_memwrite(h.qts, CDB_PA, inquiry, 6);
+++
+++    script_new(&h);
+++    script(&h, SELECT_ATN(0), SCRIPT_PA + 0x800);
+++    script(&h, MOVE(PHASE_MO, 6), MSG_PA);
+++    script(&h, MOVE(PHASE_MI, 1), MSGIN_PA + 8);
+++    script(&h, MOVE(PHASE_CMD, 6), CDB_PA);
+++    script(&h, MOVE(PHASE_DI, 36), DATA_PA);
+++    script_status(&h);
+++
+++    g_assert_cmphex(script_run(&h), ==, 0);
+++    g_assert_cmphex(qtest_readb(h.qts, MSGIN_PA + 8), ==, 0x07);
+++    g_assert_cmphex(qtest_readb(h.qts, STATUS_PA), ==, 0);
+++    g_assert_cmphex(qtest_readb(h.qts, MSGIN_PA), ==, 0);
+++    hba_stop(&h);
+++}
+++
++ int main(int argc, char **argv)
++ {
++     g_test_init(&argc, &argv, NULL);
++@@ -279,6 +309,7 @@ int main(int argc, char **argv)
++         qtest_add_func("/lsi53c895a/reset-in-transfer", test_reset_in_transfer);
++         qtest_add_func("/lsi53c895a/table-address", test_table_address);
++         qtest_add_func("/lsi53c895a/move-to-sfbr", test_move_to_sfbr);
+++        qtest_add_func("/lsi53c895a/sdtr", test_sdtr);
 +     }
 +     return g_test_run();
 + }
