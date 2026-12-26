@@ -1,8 +1,14 @@
 diff --git a/debian/changelog b/debian/changelog
-index 573abf11..30d717a7 100644
+index 573abf11..fcdca144 100644
 --- a/debian/changelog
 +++ b/debian/changelog
-@@ -1,10 +1,110 @@
+@@ -1,10 +1,116 @@
++qemu-server (9.2.26+wsh16) trixie; urgency=medium
++
++  * feat(sun4u): make a second sunhme work under OpenBoot (#880)
++
++ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Sat, 26 Dec 2026 16:49:01 +0000
++
 +qemu-server (9.2.26+wsh15) trixie; urgency=medium
 +
 +  * feat(isdn): HDLC B channels on the HFC-S PCI A and an isdn0 VM
