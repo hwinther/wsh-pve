@@ -74,6 +74,10 @@ pve-qemu patches `wsh/0223`-`0226` (not in a published package yet), taken from
 - **PS/2 mouse**: a click while the 16-byte queue was full was merged into the next event, so it was
   lost or its release stuck until the mouse moved (`wsh/0224`-`0225`), and a reset command left the
   mouse in wrap mode, echoing every byte (`wsh/0226`).
+- **LSI 53C895A and 53C810** (PVE's controller when a VM has no `scsihw`): a SCSI bus reset while the
+  disk was busy left the controller stuck until the VM was reset (`wsh/0493`, Windows NT 4.0 in LEMU), and
+  four smaller faults that OpenVMS Alpha, HP-UX, RS/6000 firmware and OS/2 for PowerPC hit
+  (`wsh/0495`-`0502`). Live migration to and from older packages works as before.
 
 ## Graphical and audio forwarding
 
