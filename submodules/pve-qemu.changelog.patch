@@ -1,8 +1,14 @@
 diff --git a/debian/changelog b/debian/changelog
-index 97b459f..445d95a 100644
+index 97b459f..a4cfd60 100644
 --- a/debian/changelog
 +++ b/debian/changelog
-@@ -1,10 +1,24 @@
+@@ -1,10 +1,30 @@
++pve-qemu-kvm (11.1.3-7+wsh3) trixie; urgency=medium
++
++  * feat(sun4u): make a second sunhme work under OpenBoot (#880)
++
++ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Sat, 26 Dec 2026 17:01:42 +0000
++
 +pve-qemu-kvm (11.1.3-7+wsh2) trixie; urgency=medium
 +
 +  * fix(pve-qemu): pace the SAB 82532's receiver at the line's character
