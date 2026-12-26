@@ -45,8 +45,9 @@ TARGETS: per target
              with --check) logs in and runs its "commands" (default: Solaris's). "unattended": the
              installer reads its own answer file from a CD made on the node (answer_media.py) that
              is in install "answers" `drive` for the install phase only (`format`: "kickstart",
-             "preseed"); the install scenario answers what that leaves on the screen, first boot
-             and check as "scripted" (Red Hat 6.2, Debian 4.0). DOS targets: targets_dos.py.
+             "preseed", "sysinstall4": on a floppy); the install scenario answers what that leaves on
+             the screen, first boot and check as "scripted" (Red Hat 6.2, Debian 4.0, FreeBSD 4.11).
+             DOS targets: targets_dos.py.
              install may have `memory` (MB for the install phase only; the profile's afterwards) and
              `prom_env` (OpenBIOS variables for the install phase only); check may have `commands`
              (what the check boot runs and records; default: Solaris's)
@@ -57,6 +58,8 @@ TARGETS: per target
   network    how the guest's network is set up (the VM's notes say what one install got)
   nic        the guest's interface name in the notes and the marker (le0 unless given)
   dhcp_note  what the guest takes from a DHCP server, for the notes (Solaris 2.6's unless given)
+  net_default  {"ip", "gateway"}: the static address without --ip, instead of install.DEFAULT_IP (the
+             retro net's ISP: its place in the gateway's subnet)
   net_modes  the --ip modes tested for an automated target: "static" (an address, with --netmask,
              --gateway, --dns, --domain) and/or "dhcp"; `lab.py install` refuses the others.
              ["none"]: the guest configures no network (DOS); only --bridge/--vlan apply
@@ -1875,7 +1878,7 @@ def problems():
             out.append(f"{name}: method {t.get('method')!r}")
         if t.get("method") == "unattended":
             ans = t.get("install", {}).get("answers") or {}
-            if not ans.get("format") or not re.fullmatch(r"(scsi|ide|sata)\d+", ans.get("drive", "")):
+            if not ans.get("format") or not re.fullmatch(r"(scsi|ide|sata|floppy)\d+", ans.get("drive", "")):
                 out.append(f"{name}: unattended without install answers (format, drive)")
             elif ans["drive"] in drives | {t.get("disk", {}).get("bus")}:
                 out.append(f"{name}: the answer CD's drive {ans['drive']} is taken")

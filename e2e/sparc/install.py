@@ -479,8 +479,10 @@ def network_choice(t, a):
         if a.netmask or a.gateway:
             raise SystemExit("--netmask and --gateway come from the DHCP server with --ip dhcp")
         return net
+    default = {} if a.ip else t.get("net_default") or {}
+    gateway = a.gateway or default.get("gateway")
     try:
-        iface = ipaddress.IPv4Interface(f"{a.ip or DEFAULT_IP}/{a.netmask or DEFAULT_NETMASK}")
+        iface = ipaddress.IPv4Interface(f"{a.ip or default.get('ip') or DEFAULT_IP}/{a.netmask or DEFAULT_NETMASK}")
     except ValueError as e:
         raise SystemExit(f"--ip/--netmask: {e}")
     if iface.ip in (iface.network.network_address, iface.network.broadcast_address) and iface.network.prefixlen < 31:
@@ -495,9 +497,9 @@ def network_choice(t, a):
         if not getattr(a, opt, None) and not local_proxy and not getattr(a, "boot_test", False):
             raise SystemExit(f"--{opt}: {a.target} needs it with a static address (its installer fetches packages),"
                              " unless --apt-proxy is an address on the guest's network")
-    if a.gateway:
+    if gateway:
         try:
-            gw = ipaddress.IPv4Address(a.gateway)
+            gw = ipaddress.IPv4Address(gateway)
         except ValueError as e:
             raise SystemExit(f"--gateway: {e}")
         if gw not in iface.network or gw == iface.ip:
@@ -1022,16 +1024,18 @@ class Scripted:
 
 class Unattended(Scripted):
     """The installer reads its answers from a medium made on the node (answer_media.py: never from vendor
-    files, nothing secret on it): written to the media storage as wsh-lab-answers-<vmid>.iso, put
+    files, nothing secret on it): written to the media storage as wsh-lab-answers-<vmid>.iso (.img for
+    a floppy drive: FreeBSD 4.11's sysinstall), put
     into the target's install "answers" drive for the install phase only, then the drive is removed
     and the image deleted, whatever the install did. The install scenario types the boot line and
     answers what the answer file leaves on the screen; first boot and check are Scripted's."""
 
     def install(self, job):
         a, ans = job.a, job.target["install"]["answers"]
-        if "iso" not in (storage_content(a.media_storage) or {"iso"}):
-            raise InstallFailed(f"storage {a.media_storage} has no iso content for the answer CD")
-        volid = f"{a.media_storage}:iso/wsh-lab-answers-{a.vmid}.iso"
+        content, ext = ("floppy", "img") if ans["drive"].startswith("floppy") else ("iso", "iso")
+        if content not in (storage_content(a.media_storage) or {content}):
+            raise InstallFailed(f"storage {a.media_storage} has no {content} content for the answer medium")
+        volid = f"{a.media_storage}:{content}/wsh-lab-answers-{a.vmid}.{ext}"
         path = run("pvesm", "path", volid)
         if os.path.exists(path):
             raise InstallFailed(f"{path} exists already (another install of VM {a.vmid}?)")
@@ -1042,15 +1046,15 @@ class Unattended(Scripted):
         try:
             with open(path, "wb") as f:
                 f.write(data)
-            job.log(f"answer CD ({ans['format']}): {volid}, {len(data)} bytes, in {ans['drive']}")
-            run("qm", "set", a.vmid, f"--{ans['drive']}", f"{volid},media=cdrom")
+            job.log(f"answer medium ({ans['format']}): {volid}, {len(data)} bytes, in {ans['drive']}")
+            run("qm", "set", a.vmid, f"--{ans['drive']}", drive_volume(ans["drive"], volid))
             save_config(a.vmid, a.out)
             super().install(job)
         finally:
             run("qm", "set", a.vmid, "--delete", ans["drive"], check=False)
             if os.path.exists(path):
                 os.unlink(path)
-            job.log(f"answer CD removed ({ans['drive']}, {volid})")
+            job.log(f"answer medium removed ({ans['drive']}, {volid})")
 
 
 class PostInstall:
