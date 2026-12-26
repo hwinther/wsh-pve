@@ -366,6 +366,14 @@ MEDIA = {
         "title": "Solaris 2.6 GNU package collection (the owner's local CD image)", "content": "iso",
         "size": 287309824, "sha256": "7630cbd8866bdf644c931c599b64b467ed88b58836073d84ca13a16d5b80c366",
         "lab": "sun26gnu.iso", "local_only": True},
+    # A larger CD of the same kind, made in the lab from Sunfreeware's Solaris 2.6 datastreams (112
+    # packages, free software only): `lab.py install --post-install wsh-sol-apps`. Local only as well.
+    # ORDER (dependency order, UltraSPARC-only packages marked), README.TXT, MANIFEST.TXT (each
+    # package's source and sha256) and install.sh, for use by hand, are next to its pkgs directory.
+    "wsh-sol-apps.iso": {
+        "title": "Free software packages for Solaris 2.6 and 7 (a CD made in the lab, local only)", "content": "iso",
+        "size": 1138624512, "sha256": "8ce0b861901a2c573875ea4ab9b63ad22d094f3ec864477a0df03471974469c0",
+        "lab": "wsh-sol-apps.iso", "local_only": True},
     "debian-40r9-sparc-netinst.iso": {
         "title": "Debian GNU/Linux 4.0r9 (etch) sparc netinst CD", "content": "iso", "size": 146124800,
         "sha256": "91aeb8639d53252215c99b69fa07ef1ae0e2bafec1c3c77fdfb9094327dd3afd",
@@ -416,7 +424,11 @@ MEDIA = {
 # `drive` for that phase only, every datastream in `dir` goes through `pkgadd -n -a <admin file>`
 # onto `basedir`, which must be the data disk (--data-disk, mounted there; /usr has ~70 MB free on
 # the 3G and 9G layouts). `targets`: where it was tested; `shell`: what --local-env makes the user's
-# login shell; `check`: (command, regex) pairs the --check boot runs and expects.
+# login shell; `check`: (command, regex) pairs the --check boot runs and expects. Optional: `order`, a
+# file on the CD with one `<datastream> <package> any|ultra` line per package, in dependency order
+# (without it: every file of `dir`, by name), whose "ultra" packages are left out unless the machine
+# is sun4u, and whose datastreams pkgadd unpacks on `basedir`; `ide_drive`: the CD's drive on the
+# targets with IDE disks (sun4u), for a bundle that is offered there.
 POST_INSTALL = {
     "sun26gnu": {
         "title": "GNU and other free tools for Solaris 2.6 (bash, coreutils, vim, wget, ...) under /usr/local",
@@ -427,7 +439,30 @@ POST_INSTALL = {
                   ("/usr/local/bin/vim --version | head -1", r"VIM - Vi IMproved \d"),
                   ("/usr/local/bin/wget --version | head -1", r"GNU Wget \d")],
     },
+    "wsh-sol-apps": {
+        "title": "Free software for Solaris 2.6 and 7 (shells, GNU tools, gcc, perl, python, openssh, ...) under /usr/local",
+        "medium": "wsh-sol-apps.iso", "drive": "scsi5", "ide_drive": "ide3", "dir": "pkgs", "order": "ORDER",
+        "basedir": "/usr/local", "min_data_disk": 2, "timeout": 14400, "shell": "/usr/local/bin/bash",
+        "targets": ["sol26-ss5", "sol26-ss20", "sol7-sun4u"],  # 2026-12-26 (README.md, "wsh-sol-apps")
+        "check": [("/usr/local/bin/bash --version | head -1", r"GNU bash, version \d"),
+                  ("/usr/local/bin/gcc --version | head -1", r"gcc \(GCC\) \d"),
+                  ("/usr/local/bin/perl -v | head -2", r"This is perl, v\d"),
+                  ("/usr/local/bin/python -V 2>&1", r"Python \d"),
+                  # openssl's own RPATH lacks /usr/local/lib (libgcc_s)
+                  ("LD_LIBRARY_PATH=/usr/local/lib /usr/local/ssl/bin/openssl version", r"OpenSSL \d"),
+                  ("/usr/local/bin/ssh -V 2>&1", r"OpenSSH_\d"),
+                  ("/usr/local/bin/irc -v", r"ircII version \d"),
+                  ("/usr/local/bin/links -version", r"Links \d"),
+                  ("/usr/local/bin/hexedit --help 2>&1", r"usage: hexedit \[")],
+    },
 }
+
+
+def bundle_drive(bundle, target):
+    """The drive of a POST_INSTALL bundle's CD on a target: `ide_drive` where the disks are IDE (sun4u),
+    None when the bundle has none."""
+    return bundle.get("ide_drive") if target["disk"]["bus"].startswith("ide") else bundle.get("drive")
+
 
 # The geometry of the lab's SUN2.9G disk template (sparc-SUN2.9G.raw.template.xz, the sparc guide's
 # "Disks"): `sunlabel.label(**SUN29G)` writes the same label sector. Slices as the template has them;
@@ -1857,8 +1892,13 @@ def problems():
         for tname in b.get("targets", []):
             if tname not in TARGETS or TARGETS[tname].get("firstboot", {}).get("scenario") != "solaris-firstboot.py":
                 out.append(f"post-install {bname}: {tname} isn't a Solaris target with solaris-firstboot.py")
-            elif b.get("drive") in {m["drive"] for m in TARGETS[tname]["media"]} | {TARGETS[tname]["disk"]["bus"], "scsi4"}:
-                out.append(f"post-install {bname}: drive {b.get('drive')} is taken on {tname}")
+                continue
+            drive = bundle_drive(b, TARGETS[tname])
+            if not drive:
+                out.append(f"post-install {bname}: no ide_drive for {tname}")
+            # scsi4, ide1: --data-disk (install.data_disk_bus)
+            elif drive in {m["drive"] for m in TARGETS[tname]["media"]} | {TARGETS[tname]["disk"]["bus"], "scsi4", "ide1"}:
+                out.append(f"post-install {bname}: drive {drive} is taken on {tname}")
     for fname, med in MEDIA.items():
         if med.get("local_only") and med.get("url"):
             out.append(f"{fname}: a local-only medium has no URL")

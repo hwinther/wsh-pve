@@ -10,6 +10,7 @@ import importlib.util
 import io
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import threading
@@ -2354,7 +2355,8 @@ class PostInstall(unittest.TestCase):
         class Job:
             volids = {"sun26gnu.iso": "local:iso/sun26gnu.iso"}
             root_password = "wshlab"
-            a = types.SimpleNamespace(vmid="9300", out="/x", post_install="sun26gnu", local_env=True, user="lab")
+            a = types.SimpleNamespace(target="sol26-ss20", vmid="9300", out="/x", post_install="sun26gnu", local_env=True,
+                                      user="lab")
 
             def __init__(self, fail=False):
                 self.fail = fail
@@ -2375,12 +2377,22 @@ class PostInstall(unittest.TestCase):
             self.assertEqual((name, scenario, timeout), ("postinstall", "solaris-post-install.py", 5400))
             self.assertEqual((v["CD"], v["DIR"], v["DATA_DISK"], v["BASEDIR"], v["LOCAL_ENV"], v["USER"], v["LOGIN_SHELL"]),
                              ("c0t5d0", "gnu/pkgs", "c0t4d0", "/usr/local", "1", "lab", "/usr/local/bin/bash"))
+            self.assertEqual(v["ORDER"], "")
             self.assertEqual(calls[0], ("qm", "set", "9300", "--scsi5", "local:iso/sun26gnu.iso,media=cdrom"))
             self.assertEqual(calls[-1], ("qm", "set", "9300", "--delete", "scsi5"))
             calls.clear()
             with self.assertRaises(install.InstallFailed):
                 install.PostInstall().run(Job(fail=True))
             self.assertEqual(calls[-1], ("qm", "set", "9300", "--delete", "scsi5"))
+            # sun4u: IDE only (qemu-server refuses scsiN there), the data disk on ide1 and the CD in ide3
+            job = Job()
+            job.volids = {"wsh-sol-apps.iso": "local:iso/wsh-sol-apps.iso"}
+            job.a = types.SimpleNamespace(**{**vars(Job.a), "target": "sol7-sun4u", "post_install": "wsh-sol-apps"})
+            install.PostInstall().run(job)
+            v = phases[-1][2]
+            self.assertEqual((v["CD"], v["DIR"], v["ORDER"], v["DATA_DISK"]), ("c0t3d0", "pkgs", "ORDER", "c0t1d0"))
+            self.assertEqual(calls[-2], ("qm", "set", "9300", "--ide3", "local:iso/wsh-sol-apps.iso,media=cdrom"))
+            self.assertEqual(calls[-1], ("qm", "set", "9300", "--delete", "ide3"))
         finally:
             install.run, install.save_config = saved
 
@@ -2411,6 +2423,8 @@ class PostInstall(unittest.TestCase):
     def test_post_install_scenario(self):
         sc = lab.load_scenario(os.path.join(HERE, "scenarios", "solaris-post-install.py"))
         lines = sc.pkgadd_script({"BUNDLE": "sun26gnu", "DIR": "gnu/pkgs"})
+        self.assertIn("for d in /mnt/gnu/pkgs/*; do", lines)  # no ORDER: every file, by name
+        self.assertNotIn("TMPDIR", "\n".join(lines))
         self.assertTrue(all(len(line) <= 200 for line in lines + sc.ADMIN_LINES))
         self.assertIn("pkgadd -n -a /var/sadm/wsh-lab-admin -d $d all >> $L 2>&1; rc=$?", "\n".join(lines))
         admin = dict(line.split("=", 1) for line in sc.ADMIN_LINES)
@@ -2419,6 +2433,74 @@ class PostInstall(unittest.TestCase):
         self.assertEqual(admin["mail"], "")
         for key in ("partial", "runlevel", "idepend", "rdepend", "space", "setuid", "conflict", "action"):
             self.assertEqual(admin[key], "nocheck", key)
+
+    def test_sol_apps_bundle(self):
+        """The second bundle: a local-only CD like sun26gnu's, in no target's media, with its order file."""
+        b, med = targets.POST_INSTALL["wsh-sol-apps"], targets.MEDIA["wsh-sol-apps.iso"]
+        self.assertTrue(med.get("local_only"))
+        self.assertNotIn("url", med)
+        self.assertFalse([n for n, t in targets.TARGETS.items() if any(m["name"] == b["medium"] for m in t["media"])])
+        self.assertEqual((b["medium"], b["dir"], b["order"], b["basedir"]), ("wsh-sol-apps.iso", "pkgs", "ORDER", "/usr/local"))
+        for name in b["targets"]:
+            with self.subTest(target=name):
+                install.check_post_install(post_args(target=name, post_install="wsh-sol-apps", local_env=True))
+                with self.assertRaises(SystemExit) as e:  # 1.1 GB of packages
+                    install.check_post_install(post_args(target=name, post_install="wsh-sol-apps", data_disk=1))
+                self.assertIn("--data-disk 2 GiB or more", str(e.exception))
+        for cmd, rx in b["check"]:
+            with self.subTest(cmd=cmd):
+                self.assertLess(len(cmd), 200)
+                self.assertFalse(re.search(rx, "# " + cmd + "\n", re.M))  # not the echoed command line
+
+    def test_drives_by_disk_bus(self):
+        """--data-disk and the bundle's CD: SCSI on sun4m, IDE on sun4u; a bundle without ide_drive isn't
+        for sun4u."""
+        for name, bus, device, cd in (("sol26-ss20", "scsi4", "c0t4d0", "scsi5"), ("sol7-sun4u", "ide1", "c0t1d0", "ide3")):
+            t = targets.TARGETS[name]
+            self.assertEqual((install.data_disk_bus(t), install.data_disk_device(t)), (bus, device))
+            self.assertEqual(targets.bundle_drive(targets.POST_INSTALL["wsh-sol-apps"], t), cd)
+        v = install.post_install_checks(types.SimpleNamespace(a=post_args(target="sol7-sun4u", post_install="wsh-sol-apps")))
+        self.assertTrue(re.search(v["MORE_EXPECT"].split("\n")[0], "df: /dev/dsk/c0t1d0s0 2 1 1 50% /usr/local\n", re.M))
+        saved = dict(targets.POST_INSTALL)
+        try:
+            targets.POST_INSTALL["x"] = {**self.b, "targets": ["sol7-sun4u"]}
+            self.assertIn("no ide_drive for sol7-sun4u", " ".join(targets.problems()))
+            targets.POST_INSTALL["x"] = {**self.b, "ide_drive": "ide1", "targets": ["sol7-sun4u"]}
+            self.assertIn("drive ide1 is taken on sol7-sun4u", " ".join(targets.problems()))
+        finally:
+            targets.POST_INSTALL.clear()
+            targets.POST_INSTALL.update(saved)
+
+    def run_pkgadd_script(self, d, order, machine, fail=""):
+        """The ORDER script run by sh with stand-ins for uname and pkgadd; returns its output lines."""
+        sc = lab.load_scenario(os.path.join(HERE, "scenarios", "solaris-post-install.py"))
+        text = "\n".join(sc.pkgadd_script({"BUNDLE": "b", "DIR": "pkgs", "ORDER": "ORDER", "BASEDIR": f"{d}/local"}))
+        for path in ("/mnt/", "/var/sadm/", "/etc/"):
+            text = text.replace(path, f"{d}/")
+        with open(f"{d}/ORDER", "w") as f:
+            f.write(order)
+        stubs = (f"uname() {{ echo {machine}; }}\n"
+                 f'pkgadd() {{ echo "$TMPDIR $5"; test -d "$TMPDIR" || return 9; case $5 in *{fail or "nothing"}*) return 1;; esac; }}\n')
+        r = subprocess.run(["sh"], input=stubs + text, capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.stderr, "")
+        return r.stdout.splitlines()
+
+    def test_order_script(self):
+        """ORDER: the listed order, "ultra" packages only on sun4u, pkgadd's TMPDIR on BASEDIR and gone
+        afterwards, a failed package counted."""
+        order = "zlib-1 SMCzlib any\ngmp-4 SMCgmp ultra\nbash-4 SMCbash any\n"
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(self.run_pkgadd_script(d, order, "sun4m"),
+                             ["pkgadd ok: SMCzlib", "pkgadd skipped (needs UltraSPARC, this is sun4m): SMCgmp", "pkgadd ok: SMCbash",
+                              "post-install b: 2 installed, 1 skipped, 0 failed"])
+            with open(f"{d}/wsh-lab-b.pkgs") as f:
+                self.assertEqual(f.read().split(), ["SMCzlib", "SMCbash"])
+            with open(f"{d}/wsh-lab-b.log") as f:
+                self.assertIn(f"{d}/local/.wsh-lab-tmp {d}/pkgs/bash-4", f.read())
+            self.assertFalse(os.path.exists(f"{d}/local/.wsh-lab-tmp"))
+            self.assertEqual(self.run_pkgadd_script(d, order, "sun4u", fail="gmp"),
+                             ["pkgadd ok: SMCzlib", "pkgadd FAILED (exit 1): SMCgmp from gmp-4", "pkgadd ok: SMCbash",
+                              "post-install b: 2 installed, 0 skipped, 1 failed"])
 
     def test_boot_disk_more_commands(self):
         """solaris-boot-disk.py types MORE_COMMANDS one per line and expects MORE_EXPECT for each."""

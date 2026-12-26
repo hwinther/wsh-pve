@@ -3335,7 +3335,7 @@ Three options for the Solaris targets, after the first boot:
   tested and documented with, and an empty `/usr/local` on its own disk only pays off once something
   installs there, which is what `--post-install` does (it picks `/usr/local` by itself).
 - `--post-install BUNDLE` (`targets.POST_INSTALL`): a CD of SVR4 packages goes into its own drive
-  (`scsi5`, `c0t5d0`) for one more boot only, and is removed again whatever that boot did, as the
+  (`scsi5`, `c0t5d0`; `ide3`, `c0t3d0`, on sun4u) for one more boot only, and is removed again whatever that boot did, as the
   Red Hat answer CD is (`install.PostInstall`). `solaris-post-install.py` checks that the bundle's
   `basedir` is the data disk in `df -k`, makes the drive's device nodes (`drvconfig; disks`), stops
   vold, mounts the CD (`mount -F hsfs -o ro`), writes an admin file (`mail=`,
@@ -3346,7 +3346,7 @@ Three options for the Solaris targets, after the first boot:
   instances in `/etc/wsh-lab-<bundle>.pkgs`. Exit codes 0, 10 and 20 count as added; the phase fails
   when one package fails or none was added. A bundle needs `--data-disk` (its packages go to
   `/usr/local`; `/usr` has about 70 MB free on the 3G and 9G layouts) and is offered only on the
-  targets it was tested on: Solaris 2.6 and 7 on SS-5 and SS-20 (the 2.6 packages run on 7).
+  targets it was tested on (the 2.6 packages run on 7).
 - `--local-env` (with `--post-install`): `/usr/local/bin` and `/usr/local/sbin` at the end of `PATH`
   and `MANPATH` in `/etc/profile` and in the `--user` account's `~/.profile`, and that account's login
   shell the bundle's bash (`usermod -s`). Root keeps `/sbin/sh`: single-user mode mounts only the root
@@ -3360,7 +3360,7 @@ post-install added and, with `--local-env`, root's `PATH`, root's shell and the 
 `which bash` (`MORE_COMMANDS`/`MORE_EXPECT` in `solaris-boot-disk.py`, one console line per command:
 the tty takes 256 characters a line).
 
-The one bundle, `sun26gnu`, is the owner's own CD image of free software packages for Solaris 2.6
+The first bundle, `sun26gnu` (Solaris 2.6 and 7 on SS-5 and SS-20), is the owner's own CD image of free software packages for Solaris 2.6
 (`sun26gnu.iso` in `MEDIA`, `local_only`: no URL, in no target's media, so neither CI nor the
 matrices ever ask for it). Only its `gnu/pkgs` directory is used: 34 package datastreams (bash 4.1,
 coreutils, vim 7.3, wget, curl, less, screen, sudo, rsync, openssl, ncurses, libgcc and others), all
@@ -3391,6 +3391,62 @@ nor `~/.profile` was read (now `su - lab -c '$SHELL -l -c "which bash"'`). Not t
 disk with the post-install (the data disk is the same either way), DHCP, and a reboot of the
 finished VM by hand beyond the post-install and check boots, which both mount `/usr/local` from
 `/etc/vfstab`.
+
+#### wsh-sol-apps
+
+The second bundle is a larger CD of the same kind, made in the lab and also `local_only`
+(`wsh-sol-apps.iso`, volume `WSH_SOL_APPS`): 112 unmodified Sunfreeware datastreams for Solaris 2.6,
+free software only. Next to its `pkgs` directory are `ORDER`, `README.TXT` (versions, sizes, what
+needs what), `MANIFEST.TXT` (each package's source and sha256) and `install.sh` for use by hand. It
+differs from `sun26gnu` in what the scenario has to handle, all driven by the bundle's `order` key
+(`ORDER` in `solaris-post-install.py`; a bundle without it gets the same script as before):
+
+- **Order.** `ORDER` has one `<datastream> <package> any|ultra` line per package, dependencies first.
+- **UltraSPARC-only packages.** gmp and mpfr are SPARC V8+ (`ld.so.1`: "bad ELF flags value: 0x300" on
+  sun4m), so `ultra` lines are skipped unless `uname -m` is `sun4u`. A skipped package isn't a failure and
+  isn't in the list that `--check` compares with `pkginfo`.
+- **Staging.** pkgadd copies a datastream to `/var/tmp` before it unpacks it, and the root file system
+  has about 80 MB; gcc, emacs and python are over 100 MB each. `TMPDIR` points to a directory on the
+  data disk, removed at the end.
+
+The scenario does this itself, rather than calling the CD's `install.sh`: the per-package console lines,
+the log, the package list for `--check` and the exit codes then stay the same for both bundles, and
+the CD only supplies data.
+
+sun4u takes IDE disks only in qemu-server, so there `--data-disk` is `ide1` (`c0t1d0`) and the bundle's CD
+`ide3` (`ide_drive`), next to the install CD's empty drive in `ide2` (without a drive in `ide2`, Solaris 7
+didn't find the CD: `mount: No such device`). Before this, `--data-disk` on a sun4u target asked for `scsi4`, which qemu-server
+refuses.
+
+Tested 2026-12-26 with install.py's own first boot, post-install and check (`qm` stubbed, the drives
+passed to QEMU) on the lab's stored installs: `--data-disk 2 --post-install wsh-sol-apps --local-env
+--user lab --check`, on a host shared with other work:
+
+| Target | Result | Time |
+| --- | --- | --- |
+| `sol26-ss20` | passed; 110 installed, 2 skipped (gmp, mpfr), 0 failed; `/usr/local` 1112114 of 2030575 KB used (57%); `pkginfo knows 110 of 110 packages` | first boot 284 s, post-install 722 s, check 144 s |
+| `sol26-ss5` | passed; the same counts and space | 193 s, 1094 s, 162 s |
+| `sol7-sun4u` | passed; 112 installed, 0 skipped, 0 failed; 1118849 KB used (57%); `pkginfo knows 112 of 112 packages` | 195 s, 2020 s, 176 s |
+| `sol26-ss20` with `sun26gnu` (unchanged behaviour) | passed; 34 installed, 0 failed, 168050 KB used as before | 193 s, 325 s, 133 s |
+
+The check runs bash, gcc, perl, python, openssl, ssh, ircii, links and hexedit. On sun4m
+`/usr/local/bin/expr` fails (`libgmp.so.3: open failed`), and `which expr` is `/usr/bin/expr` with
+`--local-env`; `links -dump` renders a local page. QEMU was a local pve-qemu-kvm 11.1.3-4 build
+(wsh46 for the SS-20's first boot, post-install and first check, wsh55 for the rest).
+
+Then the same day as whole installs on a PVE node, from the OS CD to the check with the real `qm`
+(pve-qemu-kvm 11.1.3-7+wsh1 and its OpenBIOS, qemu-server 9.2.26+wsh15), with the same options:
+
+| Target | Result | Time |
+| --- | --- | --- |
+| `sol7-sun4u` | passed; 112 installed, 0 skipped, 0 failed; 1118849 KB used (57%); `pkginfo knows 112 of 112 packages` | 28.5 min (install 408 s, first boot 261 s, post-install 865 s, check 150 s) |
+| `sol26-ss5` | passed; 110 installed, 2 skipped, 0 failed; 1112114 KB used (57%); `pkginfo knows 110 of 110 packages` | 23.2 min (318 s, 263 s, 640 s, 147 s) |
+| `sol9-sun4u`, only `--data-disk 2 --check` | passed; the disk on `ide1` is `c0t1d0`, newfs'd in the first boot and mounted on `/data` in both boots | 38.8 min (install 1910 s, first boot 286 s, check 82 s) |
+
+In the `sol7-sun4u` run the CD's kernel panicked once, before the installer (`BAD TRAP occurred in
+module "ksyms" due to a NULL pointer dereference`, trap type 0x31), rebooted by itself and then
+installed normally; not diagnosed. Not tried: Solaris 7 on sun4m, Solaris 2.6 on sun4u, a session
+with an X display.
 
 ### Packages from the install CD
 

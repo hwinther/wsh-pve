@@ -105,6 +105,7 @@ come after that, not before.
 | sun4u system MAC from `net0` (pve-qemu `wsh/0034`, qtest `wsh/0035`): QEMU wrote its default `52:54:00:12:34:56` into the IDPROM unless the NIC was the onboard `-nic`, and NetBSD and Solaris use the IDPROM's MAC for `hme0`; now it is the first `sunhme`'s (else the first NIC's), so the guest sends from the MAC in the VM config (NetBSD `hme`/`wm`, Solaris 10 `hme`). No qemu-server change; upstream note written. The Solaris host id follows the MAC (`80123456` on every VM before), so it changes on existing VMs. Solaris 10 boots 10 of 10 with it and OpenBIOS 0013-0017 (the earlier `BAD TRAP: type=4e` in 2 of 5 was the firmware bug 0016 fixes) | merged | #321 |
 | sun4u with more than 3 GB: OpenBIOS patches 0013-0015 (heap above 4 GB, `claim` against the firmware's virtual range, the whole address in `phys.lo`); NetBSD 11.1 and Solaris 10 run with up to 8 GB in the lab, an upstream note; the sparc64 profile's cap in qemu-server and the UI goes from 3072 to 8192 MB | merged | #309 |
 | Install targets, Solaris post-install: the data disk on `/usr/local` (`--data-mount`), `--post-install sun26gnu` (34 GNU packages from the owner's local CD with `pkgadd -n` and an admin file, the CD in `scsi5` for that boot only) and `--local-env` (`PATH`, `MANPATH`, bash for `--user`; root keeps `/sbin/sh`), checked by `--check`; Solaris 2.6 and 7 on SS-5 and SS-20 (the 2.6 packages run on 7) | merged | #322 |
+| Install targets, a larger package CD for Solaris 2.6 and 7: `--post-install wsh-sol-apps` (112 free software packages from a local CD in dependency order, UltraSPARC-only ones skipped on sun4m) on `sol26-ss5`, `sol26-ss20` and `sol7-sun4u`; `--data-disk` on sun4u (`ide1`) | open | #605 |
 | Older Sun releases on sun4m: install targets for Solaris 2.3 Edition II (`sol23-ss5` with `ss5.bin`, `sol23-ss20` with `ss20_v2.25_rom`; sysidtool's older screens and Quick Install), Solaris 2.5 HW 1/96 (`sol25-ss5`, `sol25-ss20`, OpenBIOS) and SunOS 4.1.3_U1B (`sunos413u1b-ss5`, `sunos413u1b-ss20`, the 4.1.4 install unchanged), all with `cd_as_disk` where Solaris needs it, 6-11 min each through PVE; Solaris 2.1/2.2 and SunOS 4.1.3 (SS-10 era) and 4.1.2 on SS-600MP measured: they don't boot (`submodules/SPARC.md`, "Older Sun releases on sun4m") | merged | #331 |
 | Solaris 2.1-2.4 under OpenBIOS on sun4m: openbios 0019-0022 (the FCode boot block's OBP 2.x words, the Forth heap inside the firmware's range, node 0 as the root, romvec calls with interrupts masked); 2.2 on SS-10, 2.3 and 2.4 on SS-5 install and boot in the lab (CD as a disk), 2.1 stops in QEMU (`Trap 0x21`: its kernel flushes a new context before it has filled its level 1 table; pve-qemu `wsh/0047`, with the qtest `wsh/0048`, lets it install and boot in the lab, `upstream/qemu-sparc32-context-switch-ifetch.md`; target `sol21-ss10` since 11.1.3-2+wsh29, below); SunOS 4.1.3's `type=29` diagnosed (a probe of `0xd.0108_0000`); openbios 0023 (client interface: no catch result over the stack with `nret` 0) lets OpenBSD 8.0's installed sun4u kernel boot | merged | #334 |
 | Install targets: Solaris 8 and 9 on the SS-5 (`sol8-ss5` from 8 2/02, `sol9-ss5` from 9 9/05, 256 MB, Web Start through PVE); Web Start's screens of the later updates answered (9 9/05's license question, 8 2/02's CD prompts); 8 2/02 and 9 9/05 on sun4u measured: they stop at the same `pp is NULL or free` panic as 8 1/01 and 9 (OpenBIOS's physical allocation, `submodules/SPARC.md`) | merged | #342 |
@@ -1270,12 +1271,10 @@ merged; what is left of them is item 2 under "Next".
   works); rename and link on a storage with a description file by writing its entries (refused now;
   `wsh-lab mirror` edits the file); a rename or link run on a CIFS storage without `mfsymlinks` (not
   tested).
-- **A larger package CD for Solaris 2.6/7.** `sun26gnu.iso` (34 packages) came from the sunfreeware
-  collection now on the lab host (521 packages for `sol26-sparc`); four of its packages have newer
-  builds there (ddrescue, openssl, sed, top) and many useful ones are missing (openssh with prngd,
-  gcc/binutils/make/gdb and the autotools, tar/findutils/grep/gawk, tcsh/zsh/emacs, perl, python,
-  ntp, cvs/subversion). A second local-only CD and `--post-install` bundle, with dependencies in
-  order and a bigger data disk. The owner will choose the set.
+- **gcc on the Solaris 2.6/7 package CD.** `--post-install wsh-sol-apps` (issue #605; Done, see the
+  table) installs gcc 3.4.6 and binutils, but the End User installs lack Sun's headers and start files
+  (`SUNWhea`, `SUNWbtool`, `SUNWsprot`), so it can't compile yet. They are on the install CD
+  (`--packages`).
 - **Extra OS packages and a framebuffer, beyond Solaris 2.6 and 7.** `--packages` and `--vga cg3|tcx`
   (Done, see the table) are offered on the Solaris 2.6 and 7 targets they were tested on (SS-5, SS-10
   and SS-20). Left: a run through PVE on a node (the lab tests drove install.py's flow against the

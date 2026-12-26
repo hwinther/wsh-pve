@@ -654,7 +654,7 @@ Options: `--storage` (the VM's disk, `local`), `--media-storage` (`local`), `--b
 `--vlan`, `--ip` (an address or `dhcp`), `--netmask`, `--gateway`, `--dns`, `--domain` (see "Network"),
 `--name`, `--hostname`, `--disk-size` (`3G`, the default, or `9G`: see "Disk size"), `--data-disk GIB`
 (a second disk, mounted on `/data`, or `/usr/local` with `--data-mount /usr/local`; Solaris only),
-`--post-install sun26gnu` and `--local-env` (Solaris 2.6 and 7: see "Packages under /usr/local"),
+`--post-install sun26gnu` or `wsh-sol-apps` and `--local-env` (Solaris 2.6 and 7: see "Packages under /usr/local"),
 `--packages PKG[,PKG...]` (Solaris 2.6 and 7, and 8 on sun4u: see "Packages from the install CD"),
 `--vga cg3` or `tcx` and `--dbus-display` (Solaris 2.6 and 7), `--vga ati` (Solaris 8 on sun4u; see "A
 framebuffer after the install"), `--root-password`, `--user NAME` (and `--user-password`; a non-root
@@ -750,7 +750,7 @@ or `/usr` needs a layout of its own (the installer's Customize) or a link into `
 
 ### A second disk
 
-`--data-disk GIB` (1-32) adds a second disk on `scsi4` (`c0t4d0` in Solaris) after the install,
+`--data-disk GIB` (1-32) adds a second disk on `scsi4` (`c0t4d0` in Solaris; `ide1`, `c0t1d0`, on sun4u) after the install,
 with a Sun label whose slice 0 is the whole disk; the first boot makes its device nodes, puts a UFS
 on it and mounts it on `/data` from `/etc/vfstab`. The same by hand for a VM that exists (powered
 off), as root on the node and then in the guest:
@@ -789,7 +789,7 @@ and sha256 like the install media) or leave the option out.
 wsh-lab install sol26-ss20 --vmid 120 --data-disk 2 --post-install sun26gnu --local-env --user lab --check
 ```
 
-- `--post-install` needs `--data-disk` (1 GiB or more), which is then mounted on `/usr/local`:
+- `--post-install sun26gnu` needs `--data-disk` (1 GiB or more), which is then mounted on `/usr/local`:
   `/usr` has about 70 MB free on the 3G and 9G layouts, too little for the packages (164 MB
   installed). The CD goes into a drive of its own (`scsi5`) for one more boot and is removed again,
   also when that boot fails. Every package is added with `pkgadd -n` and an admin file, so nothing
@@ -808,6 +808,27 @@ Measured (2026-11-18, the PVE test container, other installs running at the same
 post-install boot took 6 to 7.5 minutes, 4 to 5 of them adding the packages; with `--check` the whole
 `sol26-ss20` install took 24.6 minutes, `sol26-ss5` 23.8, `sol7-ss20` 23.2 and `sol7-ss5` 21.7. `/usr/local` then
 holds 164 MB (`df -k`: 168050 KB used).
+
+`--post-install wsh-sol-apps` (`sol26-ss5`, `sol26-ss20`, `sol7-sun4u`) does the same with a larger
+CD, `wsh-sol-apps.iso`: 112 free software packages for Solaris 2.6 (shells, the GNU tools, gcc,
+binutils, make and gdb, the autotools, perl, python, vim, emacs, openssh with prngd, openssl, wget,
+curl, lynx, links, ircii, hexedit and the libraries they need). It is a local medium as well: not
+published, not downloaded.
+
+```sh
+wsh-lab install sol26-ss20 --vmid 120 --data-disk 2 --post-install wsh-sol-apps --local-env --user lab --check
+```
+
+- It needs a data disk of 2 GiB or more (1.1 GB installed) and takes the packages in the order the CD
+  lists. gmp and mpfr are built for UltraSPARC: they are added on sun4u and skipped on sun4m, where
+  coreutils' `expr` and `factor` (in `/usr/local/bin`) therefore fail. Keep `/usr/bin` before
+  `/usr/local/bin` in `PATH`, as `--local-env` does.
+- `openssl` (`/usr/local/ssl/bin`), `gimp` and `gv` need `LD_LIBRARY_PATH=/usr/local/lib`. `ssh` needs
+  `prngd` running, since Solaris 2.6 and 7 have no `/dev/random`. python's `bz2` module doesn't load.
+- gcc runs but can't compile on these installs: End User System Support has neither Sun's headers nor
+  the linker's start files.
+- Measured on the lab host (2026-12-26, shared with other work): the post-install boot took 12 minutes on
+  `sol26-ss20`, 18 on `sol26-ss5` and 34 on `sol7-sun4u`. `/usr/local` then holds 1.1 GB.
 
 ### Packages from the install CD
 
