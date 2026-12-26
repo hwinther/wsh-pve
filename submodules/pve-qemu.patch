@@ -70,10 +70,10 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index 542c06b..68919d7 100644
+index 542c06b..c6376cc 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
-@@ -95,3 +95,417 @@ extra/0026-vhost-only-start-enabled-queues-and-only-stop-starte.patch
+@@ -95,3 +95,427 @@ extra/0026-vhost-only-start-enabled-queues-and-only-stop-starte.patch
  extra/0027-vhost-net-do-not-attach-the-backend-to-a-queue-that-.patch
  extra/0028-vhost-refuse-rings-outside-of-guest-RAM.patch
  extra/0029-vhost-use-the-started-state-for-dirty-logging-and-ri.patch
@@ -491,6 +491,16 @@ index 542c06b..68919d7 100644
 +wsh/0490-tests-qtest-test-80-bit-loads-and-stores-that-cross.patch
 +wsh/0491-target-i386-keep-o-s-a-and-p-flags-in-bt-bts-btr-and.patch
 +wsh/0492-tests-qtest-test-the-flags-after-bt-bts-btr-and-btc.patch
++wsh/0493-hw-scsi-lsi53c895a-let-go-of-the-bus-on-a-scsi-bus-r.patch
++wsh/0494-tests-qtest-test-a-bus-reset-of-the-LSI-53C895A-in-a.patch
++wsh/0495-hw-scsi-lsi53c895a-ignore-the-low-bits-of-a-table-ad.patch
++wsh/0496-tests-qtest-test-the-LSI-53C895A-s-table-address.patch
++wsh/0497-hw-scsi-lsi53c895a-sfbr-operand-in-move-to-sfbr.patch
++wsh/0498-tests-qtest-test-the-LSI-53C895A-s-move-to-SFBR.patch
++wsh/0499-hw-scsi-lsi53c895a-reject-SDTR.patch
++wsh/0500-tests-qtest-test-SDTR-on-the-LSI-53C895A.patch
++wsh/0501-hw-scsi-lsi53c895a-keep-SIP-set-until-SIST0-and-SIST.patch
++wsh/0502-tests-qtest-test-SIP-of-the-LSI-53C895A-also-in-a-mi.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -120803,6 +120813,931 @@ index 0000000..df1feae
 ++    }
 ++    return g_test_run();
 ++}
+diff --git a/debian/patches/wsh/0493-hw-scsi-lsi53c895a-let-go-of-the-bus-on-a-scsi-bus-r.patch b/debian/patches/wsh/0493-hw-scsi-lsi53c895a-let-go-of-the-bus-on-a-scsi-bus-r.patch
+new file mode 100644
+index 0000000..a52ebc2
+--- /dev/null
++++ b/debian/patches/wsh/0493-hw-scsi-lsi53c895a-let-go-of-the-bus-on-a-scsi-bus-r.patch
+@@ -0,0 +1,39 @@
++From: Antoni Sawicki <as@tenoware.com>
++Subject: [PATCH] hw/scsi/lsi53c895a: let go of the bus on a scsi bus reset
++
++A guest that reset the bus while a transfer waited for the disk lost the
++controller: the request was cancelled, but the chip stayed connected and
++went on waiting for it, so every later selection took the alternate
++address and stopped there. NT 4.0 on LEMU's RM200 then hung at its blue
++boot screen. It happened when the first write took the host long: with
++8 seconds always, and now and then on a busy host.
++
++The real chip releases all bus signals. Do that, and stop waiting.
++
++Without LEMU's sto_pending and lsi_discard_completed_requests(), which
++belong to changes that are not carried here.
++
++Origin: https://github.com/tenox7/lemu/commit/9ed682c7b969c1928232904927719ed9f7e72268
++---
++diff --git a/hw/scsi/lsi53c895a.c b/hw/scsi/lsi53c895a.c
++index 2e97f99..0bca281 100644
++--- a/hw/scsi/lsi53c895a.c
+++++ b/hw/scsi/lsi53c895a.c
++@@ -1948,6 +1948,17 @@ static void lsi_reg_writeb(LSIState *s, int offset, uint8_t val)
++         if (val & LSI_SCNTL1_RST) {
++             if (!(s->sstat0 & LSI_SSTAT0_RST)) {
++                 bus_cold_reset(BUS(&s->bus));
+++                /*
+++                 * Nobody is on the bus now.  SCRIPTS that waited for the
+++                 * end of a transfer or for a reselection would wait for
+++                 * ever, and with CON set the next selection would fail.
+++                 */
+++                timer_del(s->scripts_timer);
+++                s->waiting = LSI_NOWAIT;
+++                s->command_complete = 0;
+++                s->msg_action = LSI_MSG_ACTION_COMMAND;
+++                s->msg_len = 0;
+++                lsi_disconnect(s);
++                 s->sstat0 |= LSI_SSTAT0_RST;
++                 lsi_script_scsi_interrupt(s, LSI_SIST0_RST, 0);
++             }
+diff --git a/debian/patches/wsh/0494-tests-qtest-test-a-bus-reset-of-the-LSI-53C895A-in-a.patch b/debian/patches/wsh/0494-tests-qtest-test-a-bus-reset-of-the-LSI-53C895A-in-a.patch
+new file mode 100644
+index 0000000..97df293
+--- /dev/null
++++ b/debian/patches/wsh/0494-tests-qtest-test-a-bus-reset-of-the-LSI-53C895A-in-a.patch
+@@ -0,0 +1,247 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test a bus reset of the LSI 53C895A in a transfer
++
++New lsi53c895a-test, reset-in-transfer: SCRIPTS send a WRITE to a disk
++that takes 300 ms, the bus is reset meanwhile, and the next command must
++select the disk again. Without the fix the chip is still connected.
++
++Signed-off-by: Hans Christian Winther-Sorensen <hc@wsh.no>
++---
++diff --git a/tests/qtest/lsi53c895a-test.c b/tests/qtest/lsi53c895a-test.c
++new file mode 100644
++index 0000000..4ecffec
++--- /dev/null
+++++ b/tests/qtest/lsi53c895a-test.c
++@@ -0,0 +1,220 @@
+++/*
+++ * QTest: SCRIPTS and SCSI interrupts of the LSI 53C895A
+++ *
+++ * The CPU is not used: the test puts SCRIPTS programs in RAM, as a driver
+++ * would, and starts them.
+++ *
+++ * SPDX-License-Identifier: GPL-2.0-or-later
+++ */
+++
+++#include "qemu/osdep.h"
+++#include "libqtest.h"
+++#include "libqos/pci-pc.h"
+++
+++#define DEVFN           QPCI_DEVFN(4, 0)
+++
+++/* Registers in BAR 1 */
+++#define SCNTL1          0x01
+++#define  SCNTL1_RST     0x08
+++#define  SCNTL1_CON     0x10
+++#define SDID            0x06
+++#define SFBR            0x08    /* the revision when the CPU reads it */
+++#define DSTAT           0x0c
+++#define  DSTAT_SIR      0x04
+++#define SSTAT1          0x0e
+++#define DSA             0x10
+++#define ISTAT0          0x14
+++#define  ISTAT0_DIP     0x01
+++#define  ISTAT0_SIP     0x02
+++#define DSP             0x2c
+++#define DSPS            0x30
+++#define SCRATCHA        0x34
+++#define SIST0           0x42
+++#define  SIST0_RST      0x02
+++#define SIST1           0x43
+++
+++/* SCRIPTS instructions, first word */
+++#define PHASE_DO        0
+++#define PHASE_DI        1
+++#define PHASE_CMD       2
+++#define PHASE_ST        3
+++#define PHASE_MO        6
+++#define PHASE_MI        7
+++#define MOVE(phase, n)  (0x08000000 | (phase) << 24 | (n))
+++#define MOVE_TBL(phase) (0x18000000 | (phase) << 24)
+++#define SELECT_ATN(id)  (0x41000008 | (id) << 16)
+++#define SELECT_TBL(off) (0x43000000 | (off))
+++#define DISCONNECT      0x48000000
+++#define DATA_TO_SFBR(d) (0x70000000 | (d) << 8)
+++#define SFBR_TO_REG(r)  (0x6a000000 | (r) << 16)        /* OR 0 */
+++#define INT             0x98080000
+++
+++#define SCRIPT_PA       0x10000
+++#define TABLE_PA        0x11000
+++#define MSG_PA          0x12000
+++#define CDB_PA          0x12100
+++#define STATUS_PA       0x12200
+++#define MSGIN_PA        0x12300
+++#define DATA_PA         0x13000
+++
+++typedef struct {
+++    QTestState *qts;
+++    QPCIBus *bus;
+++    QPCIDevice *dev;
+++    QPCIBar bar;
+++    uint32_t end;       /* of the program */
+++} Hba;
+++
+++static uint8_t reg_read(Hba *h, int reg)
+++{
+++    return qpci_io_readb(h->dev, h->bar, reg);
+++}
+++
+++static void reg_write(Hba *h, int reg, uint8_t val)
+++{
+++    qpci_io_writeb(h->dev, h->bar, reg, val);
+++}
+++
+++static void hba_find(Hba *h)
+++{
+++    h->bus = qpci_new_pc(h->qts, NULL);
+++    h->dev = qpci_device_find(h->bus, DEVFN);
+++    g_assert_nonnull(h->dev);
+++    qpci_device_enable(h->dev);
+++    h->bar = qpci_iomap(h->dev, 1, NULL);
+++}
+++
+++static void hba_start(Hba *h, const char *disks)
+++{
+++    h->qts = qtest_initf("-machine pc -m 16 -nodefaults "
+++                         "-device lsi53c895a,id=scsi,addr=4 %s", disks);
+++    hba_find(h);
+++}
+++
+++static void hba_stop(Hba *h)
+++{
+++    g_free(h->dev);
+++    qpci_free_pc(h->bus);
+++    qtest_quit(h->qts);
+++}
+++
+++static void script(Hba *h, uint32_t insn, uint32_t arg)
+++{
+++    qtest_writel(h->qts, h->end, insn);
+++    qtest_writel(h->qts, h->end + 4, arg);
+++    h->end += 8;
+++}
+++
+++static void script_new(Hba *h)
+++{
+++    h->end = SCRIPT_PA;
+++}
+++
+++static void script_start(Hba *h)
+++{
+++    qpci_io_writel(h->dev, h->bar, DSP, SCRIPT_PA);
+++}
+++
+++/* Run to an INT instruction and return its argument */
+++static uint32_t script_run(Hba *h)
+++{
+++    int i;
+++
+++    script_start(h);
+++    for (i = 0; i < 500 && !(reg_read(h, ISTAT0) &
+++                             (ISTAT0_DIP | ISTAT0_SIP)); i++) {
+++        g_usleep(10 * 1000);
+++    }
+++    g_assert_cmphex(reg_read(h, ISTAT0) & (ISTAT0_DIP | ISTAT0_SIP), ==,
+++                    ISTAT0_DIP);
+++    g_assert_cmphex(reg_read(h, DSTAT) & DSTAT_SIR, ==, DSTAT_SIR);
+++    return qpci_io_readl(h->dev, h->bar, DSPS);
+++}
+++
+++/* SELECT a target with ATN, send the message bytes, then the command */
+++static void script_command(Hba *h, int id, const uint8_t *cdb)
+++{
+++    qtest_writeb(h->qts, MSG_PA, 0x80);                 /* IDENTIFY */
+++    qtest_memwrite(h->qts, CDB_PA, cdb, 6);
+++
+++    script_new(h);
+++    script(h, SELECT_ATN(id), SCRIPT_PA + 0x800);
+++    script(h, MOVE(PHASE_MO, 1), MSG_PA);
+++    script(h, MOVE(PHASE_CMD, 6), CDB_PA);
+++}
+++
+++/* The end of a command: status, COMMAND COMPLETE, bus free */
+++static void script_status(Hba *h)
+++{
+++    script(h, MOVE(PHASE_ST, 1), STATUS_PA);
+++    script(h, MOVE(PHASE_MI, 1), MSGIN_PA);
+++    script(h, DISCONNECT, 0);
+++    script(h, INT, 0);
+++
+++    /* where SELECT goes when the chip is connected already */
+++    h->end = SCRIPT_PA + 0x800;
+++    script(h, INT, 0xbad);
+++}
+++
+++static void test_unit_ready(Hba *h, int id)
+++{
+++    static const uint8_t cdb[6] = { 0x00 };
+++    int i;
+++
+++    /* CHECK CONDITION at first: there was a reset */
+++    for (i = 0; i < 3; i++) {
+++        script_command(h, id, cdb);
+++        script_status(h);
+++        g_assert_cmphex(script_run(h), ==, 0);
+++        g_assert_cmphex(qtest_readb(h->qts, MSGIN_PA), ==, 0);
+++        if (qtest_readb(h->qts, STATUS_PA) == 0) {
+++            return;
+++        }
+++    }
+++    g_assert_not_reached();
+++}
+++
+++static void bus_reset(Hba *h)
+++{
+++    reg_write(h, SCNTL1, reg_read(h, SCNTL1) | SCNTL1_RST);
+++    reg_write(h, SCNTL1, reg_read(h, SCNTL1) & ~SCNTL1_RST);
+++}
+++
+++/*
+++ * A bus reset while the disk writes the data it was sent: every signal is
+++ * released, and the next selection finds a free bus. The chip stayed
+++ * connected and took the alternate address of every later SELECT.
+++ */
+++static void test_reset_in_transfer(void)
+++{
+++    static const uint8_t write6[6] = { 0x0a, 0, 0, 0, 1, 0 };
+++    Hba h;
+++
+++    hba_start(&h, "-blockdev null-co,node-name=slow,size=1048576,"
+++                  "latency-ns=300000000 -device scsi-hd,drive=slow,scsi-id=0");
+++    test_unit_ready(&h, 0);
+++
+++    script_command(&h, 0, write6);
+++    script(&h, MOVE(PHASE_DO, 512), DATA_PA);
+++    script_status(&h);
+++    script_start(&h);
+++    g_assert_cmphex(reg_read(&h, SCNTL1) & SCNTL1_CON, ==, SCNTL1_CON);
+++
+++    bus_reset(&h);
+++    g_assert_cmphex(reg_read(&h, SIST0) & SIST0_RST, ==, SIST0_RST);
+++    reg_read(&h, SIST1);
+++    g_assert_cmphex(reg_read(&h, SCNTL1) & SCNTL1_CON, ==, 0);
+++
+++    test_unit_ready(&h, 0);
+++    hba_stop(&h);
+++}
+++
+++int main(int argc, char **argv)
+++{
+++    g_test_init(&argc, &argv, NULL);
+++
+++    if (qtest_has_device("lsi53c895a")) {
+++        qtest_add_func("/lsi53c895a/reset-in-transfer", test_reset_in_transfer);
+++    }
+++    return g_test_run();
+++}
++diff --git a/tests/qtest/meson.build b/tests/qtest/meson.build
++index 907a521..05c5516 100644
++--- a/tests/qtest/meson.build
+++++ b/tests/qtest/meson.build
++@@ -102,6 +102,7 @@ qtests_i386 = \
++   (config_all_devices.has_key('CONFIG_E1000E_PCI_EXPRESS') ? ['fuzz-e1000e-test'] : []) +   \
++   (config_all_devices.has_key('CONFIG_MEGASAS_SCSI_PCI') ? ['fuzz-megasas-test'] : []) +    \
++   (config_all_devices.has_key('CONFIG_LSI_SCSI_PCI') ? ['fuzz-lsi53c895a-test'] : []) +     \
+++  (config_all_devices.has_key('CONFIG_LSI_SCSI_PCI') ? ['lsi53c895a-test'] : []) +          \
++   (config_all_devices.has_key('CONFIG_VIRTIO_SCSI') ? ['fuzz-virtio-scsi-test'] : []) +     \
++   (config_all_devices.has_key('CONFIG_VIRTIO_BALLOON') ? ['virtio-balloon-test'] : []) + \
++   (config_all_devices.has_key('CONFIG_Q35') ? ['q35-test'] : []) +                          \
+diff --git a/debian/patches/wsh/0495-hw-scsi-lsi53c895a-ignore-the-low-bits-of-a-table-ad.patch b/debian/patches/wsh/0495-hw-scsi-lsi53c895a-ignore-the-low-bits-of-a-table-ad.patch
+new file mode 100644
+index 0000000..fc8fa0b
+--- /dev/null
++++ b/debian/patches/wsh/0495-hw-scsi-lsi53c895a-ignore-the-low-bits-of-a-table-ad.patch
+@@ -0,0 +1,58 @@
++From: Antoni Sawicki <as@tenoware.com>
++Subject: [PATCH] hw/scsi/lsi53c895a: ignore the low bits of a table address
++
++A table indirect SELECT or block move reads its entry at DSA plus an
++offset. The chip fetches whole dwords there and does not look at the low
++two address bits.
++
++The 53C810 driver of OpenVMS Alpha 8.4 keeps a flag in bit 0 of DSA while
++it selects a target. The entry was then read one byte off, so the driver
++selected target 3 for its disk 0, and the boot stopped after
++"%DECnet-W-NOOPEN".
++
++Origin: https://github.com/tenox7/lemu/commit/596fa30b0ded4c8f09ef76882f357e7e80ed3ddb
++---
++diff --git a/hw/scsi/lsi53c895a.c b/hw/scsi/lsi53c895a.c
++index 0bca281..2fe7fcf 100644
++--- a/hw/scsi/lsi53c895a.c
+++++ b/hw/scsi/lsi53c895a.c
++@@ -477,6 +477,16 @@ static inline uint32_t read_dword(LSIState *s, uint32_t addr)
++     return cpu_to_le32(buf);
++ }
++ 
+++/*
+++ * The address of an entry in the table that DSA points to.  The chip fetches
+++ * whole dwords and does not look at the low two bits: the 53C810 driver of
+++ * OpenVMS Alpha keeps flags there while it selects a target.
+++ */
+++static inline uint32_t lsi_table_addr(LSIState *s, uint32_t offset)
+++{
+++    return (s->dsa + sextract32(offset, 0, 24)) & ~3;
+++}
+++
++ static void lsi_stop_script(LSIState *s)
++ {
++     s->istat1 &= ~LSI_ISTAT1_SRUN;
++@@ -1257,12 +1267,10 @@ again:
++             addr = read_dword(s, addr);
++         } else if (insn & (1 << 28)) {
++             uint32_t buf[2];
++-            int32_t offset;
++             /* Table indirect addressing.  */
++ 
++             /* 32-bit Table indirect */
++-            offset = sextract32(addr, 0, 24);
++-            pci_dma_read(pci_dev, s->dsa + offset, buf, 8);
+++            pci_dma_read(pci_dev, lsi_table_addr(s, addr), buf, 8);
++             /* byte count is stored in bits 0:23 only */
++             s->dbc = cpu_to_le32(buf[0]) & 0xffffff;
++             s->rbc = s->dbc;
++@@ -1363,7 +1371,7 @@ again:
++             uint32_t id;
++ 
++             if (insn & (1 << 25)) {
++-                id = read_dword(s, s->dsa + sextract32(insn, 0, 24));
+++                id = read_dword(s, lsi_table_addr(s, insn));
++             } else {
++                 id = insn;
++             }
+diff --git a/debian/patches/wsh/0496-tests-qtest-test-the-LSI-53C895A-s-table-address.patch b/debian/patches/wsh/0496-tests-qtest-test-the-LSI-53C895A-s-table-address.patch
+new file mode 100644
+index 0000000..87b6f4b
+--- /dev/null
++++ b/debian/patches/wsh/0496-tests-qtest-test-the-LSI-53C895A-s-table-address.patch
+@@ -0,0 +1,61 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test the LSI 53C895A's table address
++
++lsi53c895a-test table-address: a table indirect SELECT and block move with
++each value of the low two bits of DSA.
++
++Signed-off-by: Hans Christian Winther-Sorensen <hc@wsh.no>
++---
++diff --git a/tests/qtest/lsi53c895a-test.c b/tests/qtest/lsi53c895a-test.c
++index 4ecffec..8531ca1 100644
++--- a/tests/qtest/lsi53c895a-test.c
+++++ b/tests/qtest/lsi53c895a-test.c
++@@ -209,12 +209,48 @@ static void test_reset_in_transfer(void)
++     hba_stop(&h);
++ }
++ 
+++/*
+++ * A table indirect SELECT and block move, with each value of the low two
+++ * bits of DSA. The chip fetches dwords and ignores them.
+++ */
+++static void test_table_address(void)
+++{
+++    Hba h;
+++    int low;
+++
+++    hba_start(&h, "-blockdev null-co,node-name=d,size=1048576 "
+++                  "-device scsi-hd,drive=d,scsi-id=2");
+++    qtest_writeb(h.qts, MSG_PA, 0x80);
+++    qtest_writel(h.qts, TABLE_PA + 0x08, 0x00020000);   /* target 2 */
+++    qtest_writel(h.qts, TABLE_PA + 0x0c, 0);
+++    qtest_writel(h.qts, TABLE_PA + 0x10, 1);
+++    qtest_writel(h.qts, TABLE_PA + 0x14, MSG_PA);
+++    qtest_writel(h.qts, TABLE_PA + 0x18, 0);
+++
+++    script_new(&h);
+++    script(&h, SELECT_TBL(0x08), 0);
+++    script(&h, MOVE_TBL(PHASE_MO), 0x10);
+++    script(&h, DISCONNECT, 0);
+++    script(&h, DATA_TO_SFBR(0x5a), 0);
+++    script(&h, INT, 0x600d);
+++
+++    for (low = 0; low < 4; low++) {
+++        reg_write(&h, SDID, 0);
+++        qpci_io_writel(h.dev, h.bar, DSA, TABLE_PA | low);
+++        g_assert_cmphex(script_run(&h), ==, 0x600d);
+++        g_assert_cmphex(reg_read(&h, SDID), ==, 2);
+++        g_assert_cmphex(reg_read(&h, SSTAT1) & 7, ==, PHASE_CMD);
+++    }
+++    hba_stop(&h);
+++}
+++
++ int main(int argc, char **argv)
++ {
++     g_test_init(&argc, &argv, NULL);
++ 
++     if (qtest_has_device("lsi53c895a")) {
++         qtest_add_func("/lsi53c895a/reset-in-transfer", test_reset_in_transfer);
+++        qtest_add_func("/lsi53c895a/table-address", test_table_address);
++     }
++     return g_test_run();
++ }
+diff --git a/debian/patches/wsh/0497-hw-scsi-lsi53c895a-sfbr-operand-in-move-to-sfbr.patch b/debian/patches/wsh/0497-hw-scsi-lsi53c895a-sfbr-operand-in-move-to-sfbr.patch
+new file mode 100644
+index 0000000..dbc6da5
+--- /dev/null
++++ b/debian/patches/wsh/0497-hw-scsi-lsi53c895a-sfbr-operand-in-move-to-sfbr.patch
+@@ -0,0 +1,28 @@
++From: Antoni Sawicki <as@tenoware.com>
++Subject: [PATCH] hw/scsi/lsi53c895a: sfbr operand in move to sfbr
++
++A read/write instruction that moves a register to SFBR ignored bit 23,
++so "reg OP SFBR TO SFBR" used the data byte instead of SFBR. The
++HP-UX 11.23 c8xx SCRIPTS use it in their idle loop and then took an
++empty job for target 0.
++
++Origin: https://github.com/tenox7/lemu/commit/7d5051e526ec216d8fc117ca2ab85dee54a61f9d
++---
++diff --git a/hw/scsi/lsi53c895a.c b/hw/scsi/lsi53c895a.c
++index 2fe7fcf..11b6e46 100644
++--- a/hw/scsi/lsi53c895a.c
+++++ b/hw/scsi/lsi53c895a.c
++@@ -1503,7 +1503,12 @@ again:
++             case 6: /* To SFBR */
++                 if (operator)
++                     op0 = lsi_reg_readb(s, reg);
++-                op1 = data8;
+++                /* reg OP SFBR TO SFBR, as HP-UX 11.23 c8xx uses */
+++                if (insn & (1 << 23)) {
+++                    op1 = s->sfbr;
+++                } else {
+++                    op1 = data8;
+++                }
++                 break;
++             case 7: /* Read-modify-write */
++                 if (operator)
+diff --git a/debian/patches/wsh/0498-tests-qtest-test-the-LSI-53C895A-s-move-to-SFBR.patch b/debian/patches/wsh/0498-tests-qtest-test-the-LSI-53C895A-s-move-to-SFBR.patch
+new file mode 100644
+index 0000000..33f6c95
+--- /dev/null
++++ b/debian/patches/wsh/0498-tests-qtest-test-the-LSI-53C895A-s-move-to-SFBR.patch
+@@ -0,0 +1,54 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test the LSI 53C895A's move to SFBR
++
++lsi53c895a-test move-to-sfbr: "register AND x TO SFBR" with x the data
++byte and with x SFBR.
++
++Signed-off-by: Hans Christian Winther-Sorensen <hc@wsh.no>
++---
++diff --git a/tests/qtest/lsi53c895a-test.c b/tests/qtest/lsi53c895a-test.c
++index 8531ca1..8315fe0 100644
++--- a/tests/qtest/lsi53c895a-test.c
+++++ b/tests/qtest/lsi53c895a-test.c
++@@ -244,6 +244,33 @@ static void test_table_address(void)
++     hba_stop(&h);
++ }
++ 
+++/* "reg AND x TO SFBR", where bit 23 makes x SFBR and not the data byte */
+++static void test_move_to_sfbr(void)
+++{
+++    static const struct {
+++        uint32_t bits;
+++        uint8_t want;
+++    } cases[] = {
+++        { 0x0f << 8, 0xf5 & 0x0f },
+++        { 1 << 23 | 0x0f << 8, 0xf5 & 0x3c },
+++    };
+++    Hba h;
+++    int i;
+++
+++    hba_start(&h, "");
+++    for (i = 0; i < ARRAY_SIZE(cases); i++) {
+++        reg_write(&h, SCRATCHA, 0xf5);
+++        script_new(&h);
+++        script(&h, DATA_TO_SFBR(0x3c), 0);
+++        script(&h, 0x74000000 | SCRATCHA << 16 | cases[i].bits, 0);
+++        script(&h, SFBR_TO_REG(SCRATCHA + 1), 0);
+++        script(&h, INT, 0);
+++        g_assert_cmphex(script_run(&h), ==, 0);
+++        g_assert_cmphex(reg_read(&h, SCRATCHA + 1), ==, cases[i].want);
+++    }
+++    hba_stop(&h);
+++}
+++
++ int main(int argc, char **argv)
++ {
++     g_test_init(&argc, &argv, NULL);
++@@ -251,6 +278,7 @@ int main(int argc, char **argv)
++     if (qtest_has_device("lsi53c895a")) {
++         qtest_add_func("/lsi53c895a/reset-in-transfer", test_reset_in_transfer);
++         qtest_add_func("/lsi53c895a/table-address", test_table_address);
+++        qtest_add_func("/lsi53c895a/move-to-sfbr", test_move_to_sfbr);
++     }
++     return g_test_run();
++ }
+diff --git a/debian/patches/wsh/0499-hw-scsi-lsi53c895a-reject-SDTR.patch b/debian/patches/wsh/0499-hw-scsi-lsi53c895a-reject-SDTR.patch
+new file mode 100644
+index 0000000..a232f72
+--- /dev/null
++++ b/debian/patches/wsh/0499-hw-scsi-lsi53c895a-reject-SDTR.patch
+@@ -0,0 +1,27 @@
++From: Antoni Sawicki <as@tenoware.com>
++Subject: [PATCH] hw/scsi/lsi53c895a: reject SDTR
++
++The RS/6000 7006 firmware sends SDTR when it selects a device and waits
++for the reply, but the message was skipped without one, so it could not
++boot from the CD-ROM. The emulated targets are asynchronous: answer
++with MESSAGE REJECT.
++
++Origin: https://github.com/tenox7/lemu/commit/8be9a9ad465065b961c9d175d137db70897c5c6e
++---
++diff --git a/hw/scsi/lsi53c895a.c b/hw/scsi/lsi53c895a.c
++index 11b6e46..d0aa328 100644
++--- a/hw/scsi/lsi53c895a.c
+++++ b/hw/scsi/lsi53c895a.c
++@@ -1059,8 +1059,12 @@ static void lsi_do_msgout(LSIState *s)
++             trace_lsi_do_msgout_extended(msg, len);
++             switch (msg) {
++             case 1:
+++                /* targets are asynchronous: reject the negotiation */
++                 trace_lsi_do_msgout_ignored("SDTR");
++                 lsi_skip_msgbytes(s, 2);
+++                lsi_set_phase(s, PHASE_MI);
+++                lsi_add_msg_byte(s, 7); /* MESSAGE REJECT */
+++                s->msg_action = LSI_MSG_ACTION_COMMAND;
++                 break;
++             case 3:
++                 trace_lsi_do_msgout_ignored("WDTR");
+diff --git a/debian/patches/wsh/0500-tests-qtest-test-SDTR-on-the-LSI-53C895A.patch b/debian/patches/wsh/0500-tests-qtest-test-SDTR-on-the-LSI-53C895A.patch
+new file mode 100644
+index 0000000..391b928
+--- /dev/null
++++ b/debian/patches/wsh/0500-tests-qtest-test-SDTR-on-the-LSI-53C895A.patch
+@@ -0,0 +1,57 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test SDTR on the LSI 53C895A
++
++lsi53c895a-test sdtr: SDTR after IDENTIFY gets MESSAGE REJECT, and the
++INQUIRY after it works.
++
++Signed-off-by: Hans Christian Winther-Sorensen <hc@wsh.no>
++---
++diff --git a/tests/qtest/lsi53c895a-test.c b/tests/qtest/lsi53c895a-test.c
++index 8315fe0..ecb568a 100644
++--- a/tests/qtest/lsi53c895a-test.c
+++++ b/tests/qtest/lsi53c895a-test.c
++@@ -271,6 +271,36 @@ static void test_move_to_sfbr(void)
++     hba_stop(&h);
++ }
++ 
+++/*
+++ * SDTR after IDENTIFY: the target is asynchronous and answers MESSAGE
+++ * REJECT, and then takes the command.
+++ */
+++static void test_sdtr(void)
+++{
+++    static const uint8_t msg[6] = { 0x80, 0x01, 0x03, 0x01, 0x19, 0x08 };
+++    static const uint8_t inquiry[6] = { 0x12, 0, 0, 0, 36, 0 };
+++    Hba h;
+++
+++    hba_start(&h, "-blockdev null-co,node-name=d,size=1048576 "
+++                  "-device scsi-hd,drive=d,scsi-id=0");
+++    qtest_memwrite(h.qts, MSG_PA, msg, sizeof(msg));
+++    qtest_memwrite(h.qts, CDB_PA, inquiry, 6);
+++
+++    script_new(&h);
+++    script(&h, SELECT_ATN(0), SCRIPT_PA + 0x800);
+++    script(&h, MOVE(PHASE_MO, 6), MSG_PA);
+++    script(&h, MOVE(PHASE_MI, 1), MSGIN_PA + 8);
+++    script(&h, MOVE(PHASE_CMD, 6), CDB_PA);
+++    script(&h, MOVE(PHASE_DI, 36), DATA_PA);
+++    script_status(&h);
+++
+++    g_assert_cmphex(script_run(&h), ==, 0);
+++    g_assert_cmphex(qtest_readb(h.qts, MSGIN_PA + 8), ==, 0x07);
+++    g_assert_cmphex(qtest_readb(h.qts, STATUS_PA), ==, 0);
+++    g_assert_cmphex(qtest_readb(h.qts, MSGIN_PA), ==, 0);
+++    hba_stop(&h);
+++}
+++
++ int main(int argc, char **argv)
++ {
++     g_test_init(&argc, &argv, NULL);
++@@ -279,6 +309,7 @@ int main(int argc, char **argv)
++         qtest_add_func("/lsi53c895a/reset-in-transfer", test_reset_in_transfer);
++         qtest_add_func("/lsi53c895a/table-address", test_table_address);
++         qtest_add_func("/lsi53c895a/move-to-sfbr", test_move_to_sfbr);
+++        qtest_add_func("/lsi53c895a/sdtr", test_sdtr);
++     }
++     return g_test_run();
++ }
+diff --git a/debian/patches/wsh/0501-hw-scsi-lsi53c895a-keep-SIP-set-until-SIST0-and-SIST.patch b/debian/patches/wsh/0501-hw-scsi-lsi53c895a-keep-SIP-set-until-SIST0-and-SIST.patch
+new file mode 100644
+index 0000000..1e20295
+--- /dev/null
++++ b/debian/patches/wsh/0501-hw-scsi-lsi53c895a-keep-SIP-set-until-SIST0-and-SIST.patch
+@@ -0,0 +1,157 @@
++From: Antoni Sawicki <as@tenoware.com>
++Subject: [PATCH] hw/scsi/lsi53c895a: keep SIP set until SIST0 and SIST1 are both read
++
++After a SCSI bus reset the OS/2 for PowerPC driver reads SIST0 alone
++and then polls ISTAT, SIST0, SIST1 and DSTAT until any of them shows
++something. SIP went away with the SIST0 read, so the loop ran its full
++count, about 40 minutes.
++
++LEMU raises the version of the saved state for the new field, and a VM
++could then not be migrated to an older pve-qemu-kvm. Here it goes in the
++subsection "lsiscsi/sist-unread", which is sent only between the reads of
++SIST0 and SIST1. Without it, nothing has been read of an interrupt that
++is still pending; an older QEMU knows no other state.
++
++Origin: https://github.com/tenox7/lemu/commit/a2b72d2e974cc91be0e32d0d3f54058a03240788
++---
++diff --git a/hw/scsi/lsi53c895a.c b/hw/scsi/lsi53c895a.c
++index d0aa328..2456f22 100644
++--- a/hw/scsi/lsi53c895a.c
+++++ b/hw/scsi/lsi53c895a.c
++@@ -216,6 +216,9 @@ enum {
++     LSI_MSG_ACTION_DIN = 3,
++ };
++ 
+++/* sist_unread while loading, until the subsection comes */
+++#define LSI_SIST_UNREAD_NONE 0xff
+++
++ struct LSIState {
++     /*< private >*/
++     PCIDevice parent_obj;
++@@ -253,6 +256,11 @@ struct LSIState {
++     uint8_t dien;
++     uint8_t sist0;
++     uint8_t sist1;
+++    /*
+++     * SIP stays set until SIST0 (bit 0) and SIST1 (bit 1) have both been
+++     * read
+++     */
+++    uint8_t sist_unread;
++     uint8_t sien0;
++     uint8_t sien1;
++     uint8_t mbox0;
++@@ -367,6 +375,7 @@ static void lsi_soft_reset(LSIState *s)
++     s->dien = 0;
++     s->sist0 = 0;
++     s->sist1 = 0;
+++    s->sist_unread = 0;
++     s->sien0 = 0;
++     s->sien1 = 0;
++     s->mbox0 = 0;
++@@ -520,7 +529,7 @@ static void lsi_update_irq(LSIState *s)
++         s->istat0 &= ~LSI_ISTAT0_DIP;
++     }
++ 
++-    if (s->sist0 || s->sist1) {
+++    if (s->sist0 || s->sist1 || s->sist_unread) {
++         if ((s->sist0 & s->sien0) || (s->sist1 & s->sien1))
++             level = 1;
++         s->istat0 |= LSI_ISTAT0_SIP;
++@@ -556,6 +565,7 @@ static void lsi_script_scsi_interrupt(LSIState *s, int stat0, int stat1)
++     trace_lsi_script_scsi_interrupt(stat1, stat0, s->sist1, s->sist0);
++     s->sist0 |= stat0;
++     s->sist1 |= stat1;
+++    s->sist_unread = 3;
++     /* Stop processor on fatal or unmasked interrupt.  As a special hack
++        we don't stop processing when raising STO.  Instead continue
++        execution and stop at the next insn that accesses the SCSI bus.  */
++@@ -1834,11 +1844,13 @@ static uint8_t lsi_reg_readb(LSIState *s, int offset)
++     case 0x42: /* SIST0 */
++         ret = s->sist0;
++         s->sist0 = 0;
+++        s->sist_unread &= ~1;
++         lsi_update_irq(s);
++         break;
++     case 0x43: /* SIST1 */
++         ret = s->sist1;
++         s->sist1 = 0;
+++        s->sist_unread &= ~2;
++         lsi_update_irq(s);
++         break;
++     case 0x46: /* MACNTL */
++@@ -2285,10 +2297,33 @@ static int lsi_pre_save(void *opaque)
++     return 0;
++ }
++ 
+++/*
+++ * What sist_unread is when it is not in the stream: nothing has been read of
+++ * an interrupt that is still there. An older QEMU knows no other state.
+++ */
+++static uint8_t lsi_sist_unread_default(LSIState *s)
+++{
+++    return s->sist0 || s->sist1 ? 3 : 0;
+++}
+++
+++static int lsi_pre_load(void *opaque)
+++{
+++    LSIState *s = opaque;
+++
+++    s->sist_unread = LSI_SIST_UNREAD_NONE;
+++    return 0;
+++}
+++
++ static int lsi_post_load(void *opaque, int version_id)
++ {
++     LSIState *s = opaque;
++ 
+++    if (s->sist_unread == LSI_SIST_UNREAD_NONE) {
+++        s->sist_unread = lsi_sist_unread_default(s);
+++    } else if (s->sist_unread > 3) {
+++        return -EINVAL;
+++    }
+++
++     if (s->msg_len < 0 || s->msg_len > LSI_MAX_MSGIN_LEN) {
++         return -EINVAL;
++     }
++@@ -2299,11 +2334,30 @@ static int lsi_post_load(void *opaque, int version_id)
++     return 0;
++ }
++ 
+++static bool lsi_sist_unread_needed(void *opaque)
+++{
+++    LSIState *s = opaque;
+++
+++    return s->sist_unread != lsi_sist_unread_default(s);
+++}
+++
+++static const VMStateDescription vmstate_lsi_sist_unread = {
+++    .name = "lsiscsi/sist-unread",
+++    .version_id = 1,
+++    .minimum_version_id = 1,
+++    .needed = lsi_sist_unread_needed,
+++    .fields = (const VMStateField[]) {
+++        VMSTATE_UINT8(sist_unread, LSIState),
+++        VMSTATE_END_OF_LIST()
+++    }
+++};
+++
++ static const VMStateDescription vmstate_lsi_scsi = {
++     .name = "lsiscsi",
++     .version_id = 1,
++     .minimum_version_id = 0,
++     .pre_save = lsi_pre_save,
+++    .pre_load = lsi_pre_load,
++     .post_load = lsi_post_load,
++     .fields = (const VMStateField[]) {
++         VMSTATE_PCI_DEVICE(parent_obj, LSIState),
++@@ -2380,6 +2434,10 @@ static const VMStateDescription vmstate_lsi_scsi = {
++ 
++         VMSTATE_BUFFER_UNSAFE(script_ram, LSIState, 0, 8192),
++         VMSTATE_END_OF_LIST()
+++    },
+++    .subsections = (const VMStateDescription * const []) {
+++        &vmstate_lsi_sist_unread,
+++        NULL
++     }
++ };
++ 
+diff --git a/debian/patches/wsh/0502-tests-qtest-test-SIP-of-the-LSI-53C895A-also-in-a-mi.patch b/debian/patches/wsh/0502-tests-qtest-test-SIP-of-the-LSI-53C895A-also-in-a-mi.patch
+new file mode 100644
+index 0000000..26ca112
+--- /dev/null
++++ b/debian/patches/wsh/0502-tests-qtest-test-SIP-of-the-LSI-53C895A-also-in-a-mi.patch
+@@ -0,0 +1,137 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test SIP of the LSI 53C895A, also in a migration
++
++lsi53c895a-test sip and sip/migrate: SIP after a bus reset until SIST0 and
++SIST1 are read, in both orders, and over a migration when idle, before the
++reads and between them. The subsection is in the stream only in the last
++case.
++
++Signed-off-by: Hans Christian Winther-Sorensen <hc@wsh.no>
++---
++diff --git a/tests/qtest/lsi53c895a-test.c b/tests/qtest/lsi53c895a-test.c
++index ecb568a..3841eed 100644
++--- a/tests/qtest/lsi53c895a-test.c
+++++ b/tests/qtest/lsi53c895a-test.c
++@@ -10,6 +10,7 @@
++ #include "qemu/osdep.h"
++ #include "libqtest.h"
++ #include "libqos/pci-pc.h"
+++#include "qobject/qdict.h"
++ 
++ #define DEVFN           QPCI_DEVFN(4, 0)
++ 
++@@ -301,6 +302,105 @@ static void test_sdtr(void)
++     hba_stop(&h);
++ }
++ 
+++/* SIP goes away when both SIST0 and SIST1 have been read, in any order */
+++static void test_sip(void)
+++{
+++    Hba h;
+++
+++    hba_start(&h, "");
+++    bus_reset(&h);
+++    g_assert_cmphex(reg_read(&h, ISTAT0) & ISTAT0_SIP, ==, ISTAT0_SIP);
+++    g_assert_cmphex(reg_read(&h, SIST0), ==, SIST0_RST);
+++    g_assert_cmphex(reg_read(&h, ISTAT0) & ISTAT0_SIP, ==, ISTAT0_SIP);
+++    g_assert_cmphex(reg_read(&h, SIST1), ==, 0);
+++    g_assert_cmphex(reg_read(&h, ISTAT0) & ISTAT0_SIP, ==, 0);
+++
+++    bus_reset(&h);
+++    g_assert_cmphex(reg_read(&h, SIST1), ==, 0);
+++    g_assert_cmphex(reg_read(&h, ISTAT0) & ISTAT0_SIP, ==, ISTAT0_SIP);
+++    g_assert_cmphex(reg_read(&h, SIST0), ==, SIST0_RST);
+++    g_assert_cmphex(reg_read(&h, ISTAT0) & ISTAT0_SIP, ==, 0);
+++    hba_stop(&h);
+++}
+++
+++static void wait_status(QTestState *qts, const char *cmd, const char *want)
+++{
+++    int i;
+++
+++    for (i = 0; i < 3000; i++) {
+++        QDict *rsp = qtest_qmp_assert_success_ref(qts, "{'execute': %s}", cmd);
+++        const char *status = qdict_get_try_str(rsp, "status");
+++        bool done = !g_strcmp0(status, want);
+++
+++        g_assert_cmpstr(status, !=, "failed");
+++        qobject_unref(rsp);
+++        if (done) {
+++            return;
+++        }
+++        g_usleep(10 * 1000);
+++    }
+++    g_assert_not_reached();
+++}
+++
+++/*
+++ * Migration with nothing pending, with an interrupt that nobody has read and
+++ * between the reads of SIST0 and SIST1. Only the last is new state: the
+++ * others must stay readable for a QEMU without the "sist-unread" subsection.
+++ */
+++static void test_sip_migrate(void)
+++{
+++    enum { IDLE, PENDING, HALF_READ, N_CASES };
+++    int i;
+++
+++    for (i = 0; i < N_CASES; i++) {
+++        g_autofree char *path = NULL;
+++        g_autofree char *uri = NULL;
+++        g_autofree char *stream = NULL;
+++        g_autofree char *incoming = NULL;
+++        gsize len;
+++        Hba h;
+++        int fd;
+++
+++        fd = g_file_open_tmp("lsi53c895a-XXXXXX.mig", &path, NULL);
+++        g_assert_cmpint(fd, >=, 0);
+++        close(fd);
+++        uri = g_strdup_printf("file:%s", path);
+++
+++        hba_start(&h, "");
+++        if (i != IDLE) {
+++            bus_reset(&h);
+++        }
+++        if (i == HALF_READ) {
+++            g_assert_cmphex(reg_read(&h, SIST0), ==, SIST0_RST);
+++        }
+++        qtest_qmp_assert_success(h.qts, "{'execute': 'migrate',"
+++                                 " 'arguments': {'uri': %s}}", uri);
+++        wait_status(h.qts, "query-migrate", "completed");
+++        hba_stop(&h);
+++
+++        g_assert_true(g_file_get_contents(path, &stream, &len, NULL));
+++        g_assert_true(!!memmem(stream, len, "lsiscsi/sist-unread", 19) ==
+++                      (i == HALF_READ));
+++
+++        incoming = g_strdup_printf("-incoming %s", uri);
+++        h.qts = qtest_initf("-machine pc -m 16 -nodefaults "
+++                            "-device lsi53c895a,id=scsi,addr=4 %s", incoming);
+++        wait_status(h.qts, "query-status", "running");
+++        hba_find(&h);
+++
+++        g_assert_cmphex(reg_read(&h, ISTAT0) & ISTAT0_SIP, ==,
+++                        i == IDLE ? 0 : ISTAT0_SIP);
+++        if (i == PENDING) {
+++            g_assert_cmphex(reg_read(&h, SIST0), ==, SIST0_RST);
+++            g_assert_cmphex(reg_read(&h, ISTAT0) & ISTAT0_SIP, ==, ISTAT0_SIP);
+++        }
+++        g_assert_cmphex(reg_read(&h, SIST1), ==, 0);
+++        g_assert_cmphex(reg_read(&h, ISTAT0) & ISTAT0_SIP, ==, 0);
+++        hba_stop(&h);
+++        unlink(path);
+++    }
+++}
+++
++ int main(int argc, char **argv)
++ {
++     g_test_init(&argc, &argv, NULL);
++@@ -310,6 +410,8 @@ int main(int argc, char **argv)
++         qtest_add_func("/lsi53c895a/table-address", test_table_address);
++         qtest_add_func("/lsi53c895a/move-to-sfbr", test_move_to_sfbr);
++         qtest_add_func("/lsi53c895a/sdtr", test_sdtr);
+++        qtest_add_func("/lsi53c895a/sip", test_sip);
+++        qtest_add_func("/lsi53c895a/sip/migrate", test_sip_migrate);
++     }
++     return g_test_run();
++ }
 diff --git a/debian/pve-qemu-kvm.lintian-overrides b/debian/pve-qemu-kvm.lintian-overrides
 index 6fb5116..799c744 100644
 --- a/debian/pve-qemu-kvm.lintian-overrides

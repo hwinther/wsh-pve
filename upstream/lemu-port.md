@@ -503,6 +503,22 @@ patch of our own, `wsh/0051`-`0052`, is in the table above.
 second; the qtests here run the same instructions under TCG and, by hand, under KVM (Core i9-9900K), where
 both pass without the fixes. Alpine 3.19 x86 under TCG: before, 398 of 511 stores over a page boundary went
 to the wrong page and 750 of 1000 `bt` changed a flag; after, none.
+| wsh/0493-hw-scsi-lsi53c895a-let-go-of-the-bus-on-a-scsi-bus-r | LEMU origin | hw/scsi/lsi53c895a: let go of the bus on a scsi bus reset | [`9ed682c7b9`](https://github.com/tenox7/lemu/commit/9ed682c7b969c1928232904927719ed9f7e72268) | master | without LEMU's `sto_pending` and `lsi_discard_completed_requests()` (parts of changes not carried here) |
+| wsh/0494-tests-qtest-test-a-bus-reset-of-the-LSI-53C895A-in-a | built on LEMU | - | none | none | not in LEMU; tests the patch before it |
+| wsh/0495-hw-scsi-lsi53c895a-ignore-the-low-bits-of-a-table-ad | LEMU origin | hw/scsi/lsi53c895a: ignore the low bits of a table address | [`596fa30b0d`](https://github.com/tenox7/lemu/commit/596fa30b0ded4c8f09ef76882f357e7e80ed3ddb) | master | pair only: same code |
+| wsh/0496-tests-qtest-test-the-LSI-53C895A-s-table-address | built on LEMU | - | none | none | not in LEMU; tests the patch before it |
+| wsh/0497-hw-scsi-lsi53c895a-sfbr-operand-in-move-to-sfbr | LEMU origin | hw/scsi/lsi53c895a: sfbr operand in move to sfbr | [`7d5051e526`](https://github.com/tenox7/lemu/commit/7d5051e526ec216d8fc117ca2ab85dee54a61f9d) | master | pair only: same code |
+| wsh/0498-tests-qtest-test-the-LSI-53C895A-s-move-to-SFBR | built on LEMU | - | none | none | not in LEMU; tests the patch before it |
+| wsh/0499-hw-scsi-lsi53c895a-reject-SDTR | LEMU origin | hw/scsi/lsi53c895a: reject SDTR | [`8be9a9ad46`](https://github.com/tenox7/lemu/commit/8be9a9ad465065b961c9d175d137db70897c5c6e) | master | pair only: same code |
+| wsh/0500-tests-qtest-test-SDTR-on-the-LSI-53C895A | built on LEMU | - | none | none | not in LEMU; tests the patch before it |
+| wsh/0501-hw-scsi-lsi53c895a-keep-SIP-set-until-SIST0-and-SIST | LEMU origin | hw/scsi/lsi53c895a: keep SIP set until SIST0 and SIST1 are both read | [`a2b72d2e97`](https://github.com/tenox7/lemu/commit/a2b72d2e974cc91be0e32d0d3f54058a03240788) | master | **differs:** LEMU raises the saved state's version (to 3); here the state goes in a subsection, sent only when it is needed, so migration to and from older packages works |
+| wsh/0502-tests-qtest-test-SIP-of-the-LSI-53C895A-also-in-a-mi | built on LEMU | - | none | none | not in LEMU; tests the patch before it |
+
+`wsh/0493`-`0502` (2026-12-26): `0501` is not LEMU's code as it stands. LEMU raises the version of
+`lsiscsi`'s saved state, and a VM could then no longer be migrated to an older `pve-qemu-kvm`. Here the new
+state goes in the subsection `lsiscsi/sist-unread`, sent only when a guest has read one of SIST0 and SIST1
+and not the other; in that moment, and only then, a migration to an older package fails and the VM goes on
+where it is.
 
 Looked at and not taken:
 
