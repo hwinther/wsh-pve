@@ -321,6 +321,8 @@ jobs:
       node_modules_cache_enabled: true
       # setup-node's registry-url defaults to GitHub Packages; the e2e deps are public npm.
       npm_registry_url: https://registry.npmjs.org
+      # The results are a section of the one PR report comment (pr-report.yml), not a comment of their own
+      pr_report_enabled: true
       compose_up_timeout_seconds: 300
       image_artifacts_json: |
         {"PVE_IMAGE":"pve-e2e-image"}

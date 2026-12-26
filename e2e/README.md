@@ -364,8 +364,13 @@ build before the merge releases it.
 
 `e2e-required`, the required check, is unchanged: it runs on every pull request and passes when the
 e2e job (whichever suite was due) and the boot job passed or were skipped, and fails when one of them
-failed or was cancelled. Both suites upload the same `playwright-report` artifact and post the same
-PR comment.
+failed or was cancelled. Both suites upload the same `playwright-report` artifact.
+
+On a pull request the Playwright results are the "E2E (Playwright)" section of the "PR status"
+comment, next to the docs build and Semgrep from `ci.yml`. `pr-report.yml` writes that one comment
+for the pull request's head commit each time `CI` or `E2E` finishes, from the sections the two add
+(`pr_report_enabled`). There is no E2E section when the suite was skipped or a job before it failed;
+the boot job reports in its job summary only.
 
 ## Running
 

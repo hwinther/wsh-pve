@@ -28,3 +28,6 @@ jobs:
     with:
       node_enabled: true
       node_working_directory: "docs"
+      # The build and Semgrep are sections of the one PR report comment (pr-report.yml), not comments
+      # of their own.
+      pr_report_enabled: true
