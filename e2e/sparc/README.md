@@ -3448,6 +3448,42 @@ module "ksyms" due to a NULL pointer dereference`, trap type 0x31), rebooted by 
 installed normally; not diagnosed. Not tried: Solaris 7 on sun4m, Solaris 2.6 on sun4u, a session
 with an X display.
 
+#### gcc in wsh-sol-apps
+
+With `--packages SUNWhea,SUNWarc,SUNWlibm` in the same install, gcc 3.4.6 compiles and links. The bundle's
+`compile` key in `targets.py` has the list, the extra commands for Solaris 7 and the two compile checks;
+`install.bundle_compile()` turns them on when all the listed packages are asked for.
+
+- **Packages**, found by removing and adding them one at a time on Solaris 2.6 and 7. Without `SUNWhea`
+  nothing compiles; without `SUNWarc` nothing links (`ld: fatal: file values-Xa.o`); without `SUNWlibm`
+  `<math.h>` fails. `SUNWsprot` and `SUNWbtool` aren't needed: gcc is configured with
+  `/usr/ccs/bin/as` but falls back to the bundle's GNU `as`, `ar` is binutils', and `ld` is always
+  `/usr/ccs/bin/ld` (`SUNWtoo`, in the End User install).
+- **Solaris 7's headers.** The package's "fixed" headers are copies of 2.6's, so on 7 `<sys/stat.h>`,
+  `<fcntl.h>`, `<wchar.h>`, `<curses.h>` and `<rpc/rpc.h>` fail, and with them all of C++ and most
+  configure scripts. The `after` commands run gcc's `mkheaders` (which deletes f77's `g2c.h`, so that is
+  kept), then make 7's `mbstate_t` the type libstdc++ was built with: 2.6 has none, so libstdc++
+  defines its own, of the same size and layout but another name, and the name is part of the C++ symbols.
+- **Tested in the lab** on `sol26-ss5` and `sol7-sun4u`: C, C++ (iostream, fstream, locale), sockets and
+  threads, a static library, `-static`; and `configure`, `make` and `make check` of GNU hello 1.3, gzip
+  1.2.4 and m4 1.4. About 65 system headers one by one, in C and C++: what still fails is
+  `<varargs.h>` (gcc 3.4 dropped it), parts of `<rpc/rpc.h>` such as `<rpc/clnt.h>` included on their own,
+  and with `-ansi` `<ucontext.h>` and (on 7) `<wchar.h>`.
+- **Space.** The three take about 16 MB in `/usr`; on the 3G layout it goes from 73% to about 80% on 2.6
+  and to 77% on 7.
+
+Whole installs on a PVE node from the OS CD to the check, 2026-12-26: `--data-disk 2 --post-install
+wsh-sol-apps --local-env --user lab --packages SUNWhea,SUNWarc,SUNWlibm --check`. The check printed `cc-42` and
+`cxx-42`, and `pkginfo` and `pkgchk` passed 3 of 3:
+
+| Target | Result | Time |
+| --- | --- | --- |
+| `sol7-sun4u` | passed; `/usr` 284332 of 412907 KB used (77%) | 32.6 min (install 379 s, first boot 266 s, post-install 865 s, packages 231 s, check 188 s) |
+| `sol26-ss5` | passed; `/usr` 168640 of 234583 KB used (80%) | 27.4 min (318 s, 267 s, 641 s, 200 s, 187 s) |
+| `sol26-ss20` | passed; `/usr` 168640 of 234583 KB used (80%) | 28.5 min (353 s, 269 s, 678 s, 199 s, 187 s) |
+
+Not tried: Solaris 7 on sun4m, compiling f77 or the source packages on the node, a gcc bootstrap.
+
 ### Packages from the install CD
 
 `--packages PKG[,PKG...]` adds packages from the target's own install CD on top of its software
@@ -3455,7 +3491,7 @@ group (End User System Support leaves out, among others, `SUNWaudmo`, the audio 
 sounds, and `SUNWxwoft`, the optional X fonts). Targets offer it through `os_packages` in
 `targets.py` (the medium, its product directory `Solaris_2.x/Product`, the TCX packages for `--vga
 tcx`, the packages for `--vga ati`, the phase's timeout); the Solaris 2.6 and 7 targets on the SS-5,
-SS-10 and SS-20 have it, and `sol8-sun4u` (`Solaris_8/Product` on Software 1 of 2); the others refuse
+SS-10 and SS-20 have it, `sol7-sun4u` (`ide2`, no TCX), and `sol8-sun4u` (`Solaris_8/Product` on Software 1 of 2); the others refuse
 the option before a VM is made. `install.package_choice()` checks the names (package directory names, at most
 32, each once).
 
@@ -3469,7 +3505,8 @@ on the CD (`<pkg>/pkgmap`), runs `pkgadd -n -a <admin> -d <product> <pkg>` per p
 post-install's admin file (`_sparc32.PKGADD_ADMIN`, `basedir=default`: the package's own
 BASEDIR, so `SUNWaudmo` (BASEDIR `/`) lands in `/usr/demo` and `SUNWxwoft` in `/usr/openwin`), and
 `pkginfo -q` for each afterwards. Exit codes 0, 10 and 20 count as added; pkgadd's output is in
-`/var/sadm/wsh-lab-packages.log`. The marker gets `packages=<list> (from <product>)`, and `--check`
+`/var/sadm/wsh-lab-packages.log`. `AFTER` holds commands to run once all packages are added (used by
+`wsh-sol-apps`' gcc, above). The marker gets `packages=<list> (from <product>)`, and `--check`
 runs `pkginfo -q` and `pkgchk -n` over the list (`install.media_package_checks()`, one console line
 each).
 
