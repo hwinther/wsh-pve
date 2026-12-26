@@ -13,8 +13,9 @@ each package, optionally sets up the user's environment (LOCAL_ENV), and shuts d
   CD             the CD-ROM with the bundle, as Solaris names it (scsi5: c0t5d0)       (none)
   DIR            the directory on the CD with the datastreams                         (none)
   ORDER          a file on the CD that lists the datastreams in dependency order, one  (none)
-                 `<file> <package> any|ultra` per line; none: every file in DIR, by
-                 name. "ultra" packages are left out unless `uname -m` is sun4u, and
+                 `<file> <package> any|ultra|5.N` per line; none: every file in DIR, by
+                 name. "ultra" packages are left out unless `uname -m` is sun4u, those
+                 with a SunOS release (5.6, 5.7) unless `uname -r` says that one, and
                  pkgadd unpacks on BASEDIR (TMPDIR): it copies each datastream to
                  /var/tmp first, and the root file system is too small for some
   DATA_DISK      the data disk (c0t4d0; c0t1d0 on sun4u): BASEDIR must be its slice 0  (none)
@@ -75,14 +76,17 @@ def pkgadd_script(v):
     if order:
         tmp = f"{v['BASEDIR']}/.wsh-lab-tmp"
         # `set --` and not `while read < ORDER`: sh runs a redirected loop in a subshell (no counters)
-        loop = ["skip=0; m=`uname -m`",
+        loop = ["skip=0; m=`uname -m`; r=`uname -r`",
                 f"TMPDIR={tmp}; export TMPDIR; mkdir -p $TMPDIR",
                 f"set -- `cat /mnt/{order}`",
                 "while [ $# -ge 3 ]; do",
                 f"  d=/mnt/{v['DIR']}/$1; p=$2; cpu=$3; shift; shift; shift",
                 "  if [ $cpu = ultra -a $m != sun4u ]; then",
                 "    skip=`expr $skip + 1`; echo \"pkgadd skipped (needs UltraSPARC, this is $m): $p\"; continue",
-                "  fi"]
+                "  fi",
+                "  case $cpu in 5.*) if [ $cpu != $r ]; then",
+                "    skip=`expr $skip + 1`; echo \"pkgadd skipped (for SunOS $cpu, this is $r): $p\"; continue",
+                "  fi ;; esac"]
         end = [f"rm -rf {tmp}", f"echo \"post-install {b}: $ok installed, $skip skipped, $bad failed\""]
     else:
         loop = [f"for d in /mnt/{v['DIR']}/*; do",

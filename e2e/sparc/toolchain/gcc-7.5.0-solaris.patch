@@ -1029,3 +1029,58 @@
    _M_table(__table ? __table : classic_table())
    {
      memset(_M_widen, 0, sizeof(_M_widen));
+--- a/gcc/config/host-solaris.c
++++ b/gcc/config/host-solaris.c
+@@ -122,4 +122,52 @@
+ }
+ 
+ 
++/* qsort for the compiler itself, in place of libc's (the asm name overrides it in cc1 and cc1plus,
++   which always link this file).  Some of GCC's comparison functions are not transitive, e.g.
++   compare_assert_loc in tree-vrp.c (it returns the difference of two hashes as an int).  glibc's
++   merge sort only gives some order then, but the qsort of Solaris 2.6 runs past the end of the
++   array: cc1 -O2 died with a bus error.  GCC 9 has its own qsort for such reasons.  This one is a
++   stable merge sort that reads and writes inside the array whatever CMP returns.  */
++
++extern "C" void sol_host_qsort (void *, size_t, size_t,
++				int (*) (const void *, const void *))
++  __asm__ ("qsort");
++
++void
++sol_host_qsort (void *base, size_t n, size_t size,
++		int (*cmp) (const void *, const void *))
++{
++  if (n < 2 || size == 0)
++    return;
++
++  char *tmp = XNEWVEC (char, n * size);
++  char *from = (char *) base, *to = tmp;
++
++  for (size_t width = 1; width < n; width *= 2)
++    {
++      for (size_t lo = 0; lo < n; lo += 2 * width)
++	{
++	  size_t mid = MIN (lo + width, n), hi = MIN (mid + width, n);
++	  size_t i = lo, j = mid;
++	  for (size_t k = lo; k < hi; k++)
++	    {
++	      size_t s;
++	      if (i < mid
++		  && (j >= hi || cmp (from + i * size, from + j * size) <= 0))
++		s = i++;
++	      else
++		s = j++;
++	      memcpy (to + k * size, from + s * size, size);
++	    }
++	}
++      char *t = from;
++      from = to;
++      to = t;
++    }
++
++  if (from != (char *) base)
++    memcpy (base, from, n * size);
++  free (tmp);
++}
++
+ const struct host_hooks host_hooks = HOST_HOOKS_INITIALIZER;

@@ -3428,16 +3428,18 @@ finished VM by hand beyond the post-install and check boots, which both mount `/
 #### wsh-sol-apps
 
 The second bundle is a larger CD of the same kind, made in the lab and also `local_only`
-(`wsh-sol-apps.iso`, volume `WSH_SOL_APPS`): 112 unmodified Sunfreeware datastreams for Solaris 2.6,
-free software only. Next to its `pkgs` directory are `ORDER`, `README.TXT` (versions, sizes, what
+(`wsh-sol-apps.iso`, volume `WSH_SOL_APPS`): 112 unmodified Sunfreeware datastreams for Solaris 2.6
+and the lab's own GCC 7.5.0 for each of 2.6 and 7 (below), free software only. Next to its `pkgs` directory are `ORDER`, `README.TXT` (versions, sizes, what
 needs what), `MANIFEST.TXT` (each package's source and sha256) and `install.sh` for use by hand. It
 differs from `sun26gnu` in what the scenario has to handle, all driven by the bundle's `order` key
 (`ORDER` in `solaris-post-install.py`; a bundle without it gets the same script as before):
 
-- **Order.** `ORDER` has one `<datastream> <package> any|ultra` line per package, dependencies first.
+- **Order.** `ORDER` has one `<datastream> <package> any|ultra|5.N` line per package, dependencies first.
 - **UltraSPARC-only packages.** gmp and mpfr are SPARC V8+ (`ld.so.1`: "bad ELF flags value: 0x300" on
   sun4m), so `ultra` lines are skipped unless `uname -m` is `sun4u`. A skipped package isn't a failure and
   isn't in the list that `--check` compares with `pkginfo`.
+- **Packages for one release.** A SunOS release in the third field (`5.6`, `5.7`) skips the line unless
+  `uname -r` says that one. An `ORDER` without such lines (the CD before GCC 7.5.0) works as before.
 - **Staging.** pkgadd copies a datastream to `/var/tmp` before it unpacks it, and the root file system
   has about 80 MB; gcc, emacs and python are over 100 MB each. `TMPDIR` points to a directory on the
   data disk, removed at the end.
@@ -3451,7 +3453,7 @@ sun4u takes IDE disks only in qemu-server, so there `--data-disk` is `ide1` (`c0
 didn't find the CD: `mount: No such device`). Before this, `--data-disk` on a sun4u target asked for `scsi4`, which qemu-server
 refuses.
 
-Tested 2026-12-26 with install.py's own first boot, post-install and check (`qm` stubbed, the drives
+Tested 2026-12-26, with the CD before GCC 7.5.0, with install.py's own first boot, post-install and check (`qm` stubbed, the drives
 passed to QEMU) on the lab's stored installs: `--data-disk 2 --post-install wsh-sol-apps --local-env
 --user lab --check`, on a host shared with other work:
 
@@ -3484,7 +3486,7 @@ with an X display.
 #### gcc in wsh-sol-apps
 
 With `--packages SUNWhea,SUNWarc,SUNWlibm` in the same install, gcc 3.4.6 compiles and links. The bundle's
-`compile` key in `targets.py` has the list, the extra commands for Solaris 7 and the two compile checks;
+`compile` key in `targets.py` has the list, the extra commands per release and the compile checks;
 `install.bundle_compile()` turns them on when all the listed packages are asked for.
 
 - **Packages**, found by removing and adding them one at a time on Solaris 2.6 and 7. Without `SUNWhea`
@@ -3516,6 +3518,52 @@ wsh-sol-apps --local-env --user lab --packages SUNWhea,SUNWarc,SUNWlibm --check`
 | `sol26-ss20` | passed; `/usr` 168640 of 234583 KB used (80%) | 28.5 min (353 s, 269 s, 678 s, 199 s, 187 s) |
 
 Not tried: Solaris 7 on sun4m, compiling f77 or the source packages on the node, a gcc bootstrap.
+
+#### GCC 7.5.0 in wsh-sol-apps
+
+Since 2026-12-26 the CD also has the lab's native GCC 7.5.0 with binutils 2.29.1 (C and C++, up to C++17;
+how it is built and packaged: `toolchain/README.md`, "Packages for the CD"). `gcc` on `PATH` stays 3.4.6.
+
+- **One package per release**, `WSHg75s26` and `WSHg75s7`, both in `/usr/local/gcc-7.5.0`; `ORDER` marks them
+  `5.6` and `5.7`, so a guest gets its own. They are plain SPARC V8, for sun4m and sun4u.
+- **Headers.** With the three `--packages`, the `after` commands run the package's `mkheaders` once
+  (`targets.GCC75_AFTER`; on 7 after gcc 3.4.6's own), log `/var/sadm/wsh-lab-mkheaders75.log`.
+- **Checks.** `--check` then also compiles and runs a C program, a C++11 one (`std::cout`, `std::thread`)
+  and a C++17 one (`std::optional`, structured bindings) with it: `c75-42`, `cxx11-42`, `cxx17-42`. They are small
+  on purpose; `toolchain/tests` has the thorough ones.
+- **An older CD image** (1138624512 bytes, without GCC 7.5.0) fails the media check before a VM is
+  made. With `--allow-untested-media` it still installs; together with the three `--packages` the packages
+  phase fails and names the reason (`no GCC 7.5.0: an older wsh-sol-apps.iso`).
+
+Complete installs through PVE on 2026-12-26 (a nested test node, pve-qemu-kvm 11.1.3-7+wsh1, one VM at a
+time), with `--data-disk 2 --post-install wsh-sol-apps --local-env --user lab --packages
+SUNWhea,SUNWarc,SUNWlibm --check`:
+
+| Target | Result | Whole install | install | first boot | post-install | packages | check |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `sol26-ss5` (256 MB) | passed; 111 installed, 3 skipped (gmp, mpfr, `WSHg75s7`), 0 failed; `/usr/local` 61% of 2 GB, `/usr` 80% | 30.3 min | 339 s | 270 s | 715 s | 220 s | 240 s |
+| `sol26-ss20` (512 MB) | passed; the same counts and space | 29.5 min | 332 s | 270 s | 680 s | 219 s | 236 s |
+| `sol7-sun4u` (2 GB) | passed; 113 installed, 1 skipped (`WSHg75s26`), 0 failed; `/usr/local` 62%, `/usr` 77% | 37.8 min | 389 s | 269 s | 1059 s | 259 s | 260 s |
+
+All five compile checks pass on each, and in one more boot `pkgchk` finds the GCC package clean after
+`mkheaders`. The thorough tests (`toolchain/tests`), compiled in the guest with 7.5.0 and run there, passed in
+the lab on all three with the build before the qsort fix (`toolchain/README.md`, "The compiler's own qsort"):
+
+| Target | `hello.c` | C++11 | C++17 | C++11, static libstdc++ |
+| --- | --- | --- | --- | --- |
+| `sol26-ss5` | 1.6 s | 41 s | 52 s | 70 s |
+| `sol26-ss20` | 1.3 s | 32 s | 40 s | 30 s |
+| `sol7-sun4u` | 2.8 s | 190 s | 124 s | 80 s |
+
+Without `-R` a C++ program doesn't start (`libstdc++.so.6: open failed`). `pkgadd` unpacks on the data disk;
+the root file system, with the package database, is at 40% on `sol7-sun4u` afterwards.
+
+A larger program, GMP 6.1.2 (`--enable-cxx --disable-shared`), built with it on the `sol26-ss20` VM: configure 3.5
+min, `make` 14 min, `make check` 27 min; all 189 tests that build pass. `tests/cxx/t-ops2` doesn't build: it
+wants `trunc()`, which Solaris 2.6 doesn't have. Keep `/usr/bin` before `/usr/local/bin` in `PATH` for this (coreutils'
+`expr` fails on sun4m, and configure then uses up the memory), and set `TMPDIR` to a directory on the data disk.
+
+Not tried: Solaris 7 on sun4m, 128 MB of memory, a bootstrap.
 
 ### Packages from the install CD
 

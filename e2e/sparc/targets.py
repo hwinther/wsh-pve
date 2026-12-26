@@ -370,12 +370,13 @@ MEDIA = {
         "size": 287309824, "sha256": "7630cbd8866bdf644c931c599b64b467ed88b58836073d84ca13a16d5b80c366",
         "lab": "sun26gnu.iso", "local_only": True},
     # A larger CD of the same kind, made in the lab from Sunfreeware's Solaris 2.6 datastreams (112
-    # packages, free software only): `lab.py install --post-install wsh-sol-apps`. Local only as well.
-    # ORDER (dependency order, UltraSPARC-only packages marked), README.TXT, MANIFEST.TXT (each
+    # packages) and the lab's own GCC 7.5.0 (toolchain/README.md, one package per release), free
+    # software only: `lab.py install --post-install wsh-sol-apps`. Local only as well. ORDER (dependency
+    # order; UltraSPARC-only and one-release packages marked), README.TXT, MANIFEST.TXT (each
     # package's source and sha256) and install.sh, for use by hand, are next to its pkgs directory.
     "wsh-sol-apps.iso": {
         "title": "Free software packages for Solaris 2.6 and 7 (a CD made in the lab, local only)", "content": "iso",
-        "size": 1138624512, "sha256": "8ce0b861901a2c573875ea4ab9b63ad22d094f3ec864477a0df03471974469c0",
+        "size": 1302458368, "sha256": "bbda41578a7ed74b575019412412733fee187c600d2eae292bd0d3e764e9d4c4",
         "lab": "wsh-sol-apps.iso", "local_only": True},
     "debian-40r9-sparc-netinst.iso": {
         "title": "Debian GNU/Linux 4.0r9 (etch) sparc netinst CD", "content": "iso", "size": 146124800,
@@ -428,13 +429,20 @@ MEDIA = {
 # onto `basedir`, which must be the data disk (--data-disk, mounted there; /usr has ~70 MB free on
 # the 3G and 9G layouts). `targets`: where it was tested; `shell`: what --local-env makes the user's
 # login shell; `check`: (command, regex) pairs the --check boot runs and expects. Optional: `order`, a
-# file on the CD with one `<datastream> <package> any|ultra` line per package, in dependency order
+# file on the CD with one `<datastream> <package> any|ultra|5.N` line per package, in dependency order
 # (without it: every file of `dir`, by name), whose "ultra" packages are left out unless the machine
-# is sun4u, and whose datastreams pkgadd unpacks on `basedir`; `ide_drive`: the CD's drive on the
+# is sun4u, those with a SunOS release (5.6) unless the guest runs that one, and whose datastreams pkgadd unpacks on `basedir`; `ide_drive`: the CD's drive on the
 # targets with IDE disks (sun4u), for a bundle that is offered there; `compile`: the `packages` of the
 # target's own install CD (--packages) that the bundle's compiler needs; when all of them are asked for,
 # the packages boot also runs the `after` commands of the CD's product directory (one console line
 # each, in one shell; each must exit 0) and --check adds the `check` pairs.
+# The CD's GCC 7.5.0 (toolchain/README.md, "Packages for the CD"): one package per release, both here
+GCC75 = "/usr/local/gcc-7.5.0"
+# its include-fixed made from the guest's own headers. An older image of the CD (only with
+# --allow-untested-media) has no 7.5.0: the scenario's error then shows this command
+GCC75_AFTER = [f"test -x {GCC75}/bin/gcc || (echo 'no GCC 7.5.0: an older wsh-sol-apps.iso'; exit 1)",
+               f"{GCC75}/libexec/gcc/*/7.5.0/install-tools/mkheaders {GCC75} > /var/sadm/wsh-lab-mkheaders75.log 2>&1"]
+
 POST_INSTALL = {
     "sun26gnu": {
         "title": "GNU and other free tools for Solaris 2.6 (bash, coreutils, vim, wget, ...) under /usr/local",
@@ -467,19 +475,29 @@ POST_INSTALL = {
             # The gcc package's "fixed" headers and libstdc++ are 2.6's. On 7: mkheaders makes the headers
             # again from /usr/include (it drops f77's g2c.h); 7's wchar.h has an mbstate_t (2.6's has
             # none), which must be the one, by name, that libstdc++ was built with
-            "after": {"Solaris_2.7/Product": [
+            "after": {"Solaris_2.6/Product": GCC75_AFTER, "Solaris_2.7/Product": [
                 "V=sparc-sun-solaris2.6/3.4.6; I=/usr/local/lib/gcc/$V/include; C=/usr/local/include/c++/3.4.6",
                 "cp $I/g2c.h /tmp/g2c.h",
                 "SHELL=/sbin/sh /sbin/sh /usr/local/libexec/gcc/$V/install-tools/mkheaders > /var/sadm/wsh-lab-mkheaders.log 2>&1",
                 "mv /tmp/g2c.h $I/g2c.h",
                 "(echo '#ifdef __cplusplus'; echo '#define __mbstate_t mbstate_t'; echo '#endif'; cat $I/wchar.h) > /tmp/wchar.h",
                 "mv /tmp/wchar.h $I/wchar.h",
-                "echo '#define _GLIBCXX_HAVE_MBSTATE_T 1' >> $C/sparc-sun-solaris2.6/bits/c++config.h"]},
+                "echo '#define _GLIBCXX_HAVE_MBSTATE_T 1' >> $C/sparc-sun-solaris2.6/bits/c++config.h", *GCC75_AFTER]},
             # sh's echo expands \n, so none in the sources; 6*7 keeps the result out of the echoed command
             "check": [("""cd /tmp; (echo '#include <stdio.h>'; echo 'int main(){printf("cc-%d",6*7);puts("");return 0;}') > cc.c;"""
                        " /usr/local/bin/gcc -o cc.x cc.c && ./cc.x; rm -f cc.*", r"cc-42"),
                       ("""cd /tmp; (echo '#include <iostream>'; echo 'int main(){std::cout<<"cxx-"<<6*7<<std::endl;}') > cc.cc;"""
-                       " /usr/local/bin/g++ -Wl,-R/usr/local/lib -o cc.x cc.cc && ./cc.x; rm -f cc.*", r"cxx-42")]},
+                       " /usr/local/bin/g++ -Wl,-R/usr/local/lib -o cc.x cc.cc && ./cc.x; rm -f cc.*", r"cxx-42"),
+                      # GCC 7.5.0. C++11: std::cout (needs libstdc++'s static constructors run), a thread, a lambda;
+                      # C++17: optional, class template deduction, structured bindings. Each source in a line of its own
+                      ("cd /tmp; (echo '#include <stdio.h>'; echo 'int main(){printf(\"c75-%d\",6*7);puts(\"\");return 0;}') > cc.c;"
+                       f" {GCC75}/bin/gcc -o cc.x cc.c && ./cc.x", r"c75-42"),
+                      ("(echo '#include <iostream>'; echo '#include <thread>'; echo 'int main(){int x=6;std::thread t([&]{x*=7;});"
+                       "t.join();std::cout<<\"cxx11-\"<<x<<std::endl;}') > cc.cc; echo source-$?", r"source-0"),
+                      (f"G={GCC75}; $G/bin/g++ -std=c++11 -pthreads -Wl,-R$G/lib -o cc.x cc.cc && ./cc.x", r"cxx11-42"),
+                      ("(echo '#include <optional>'; echo '#include <cstdio>'; echo 'int main(){std::optional<int> o{42};"
+                       "if(auto [a,b]=std::pair{*o,1};b)std::printf(\"cxx17-%d%c\",a,10);}') > cc.cc; echo source-$?", r"source-0"),
+                      ("$G/bin/g++ -std=c++17 -Wl,-R$G/lib -o cc.x cc.cc && ./cc.x; rm -f cc.*; cd /", r"cxx17-42")]},
     },
 }
 

@@ -825,16 +825,16 @@ post-install boot took 6 to 7.5 minutes, 4 to 5 of them adding the packages; wit
 holds 164 MB (`df -k`: 168050 KB used).
 
 `--post-install wsh-sol-apps` (`sol26-ss5`, `sol26-ss20`, `sol7-sun4u`) does the same with a larger
-CD, `wsh-sol-apps.iso`: 112 free software packages for Solaris 2.6 (shells, the GNU tools, gcc,
+CD, `wsh-sol-apps.iso`: 112 free software packages for Solaris 2.6 (shells, the GNU tools, gcc 3.4.6,
 binutils, make and gdb, the autotools, perl, python, vim, emacs, openssh with prngd, openssl, wget,
-curl, lynx, links, ircii, hexedit and the libraries they need). It is a local medium as well: not
-published, not downloaded.
+curl, lynx, links, ircii, hexedit and the libraries they need), and GCC 7.5.0 for each of the two
+releases. It is a local medium as well: not published, not downloaded.
 
 ```sh
 wsh-lab install sol26-ss20 --vmid 120 --data-disk 2 --post-install wsh-sol-apps --local-env --user lab --check
 ```
 
-- It needs a data disk of 2 GiB or more (1.1 GB installed) and takes the packages in the order the CD
+- It needs a data disk of 2 GiB or more (1.2 GB installed) and takes the packages in the order the CD
   lists. gmp and mpfr are built for UltraSPARC: they are added on sun4u and skipped on sun4m, where
   coreutils' `expr` and `factor` (in `/usr/local/bin`) therefore fail. Keep `/usr/bin` before
   `/usr/local/bin` in `PATH`, as `--local-env` does.
@@ -844,7 +844,9 @@ wsh-lab install sol26-ss20 --vmid 120 --data-disk 2 --post-install wsh-sol-apps 
   neither Sun's headers nor the linker's start files. Add them in the same install with `--packages
   SUNWhea,SUNWarc,SUNWlibm` (see below).
 - Measured on the lab host (2026-12-26, shared with other work): the post-install boot took 12 minutes on
-  `sol26-ss20`, 18 on `sol26-ss5` and 34 on `sol7-sun4u`. `/usr/local` then holds 1.1 GB.
+  `sol26-ss20`, 18 on `sol26-ss5` and 34 on `sol7-sun4u`; with GCC 7.5.0 on the CD 15, 12 and 20 minutes.
+  `/usr/local` then holds 1.2 GB. Whole installs through Proxmox VE with that CD, the three `--packages` below
+  and `--check` took 30, 30 and 38 minutes.
 
 #### Compiling with gcc
 
@@ -865,6 +867,30 @@ wsh-lab install sol7-sun4u --vmid 120 --data-disk 2 --post-install wsh-sol-apps 
   `<sys/stat.h>` then fail to compile.
 - Link C++ programs with `-Wl,-R/usr/local/lib`, or run them with `LD_LIBRARY_PATH=/usr/local/lib`;
   otherwise they don't find `libstdc++.so.6`.
+
+#### GCC 7.5.0
+
+`gcc` and `g++` on `PATH` are 3.4.6. For C++11, C++14 and C++17 the CD also has GCC 7.5.0 (C and C++, with
+its own `as` and `ld`) in `/usr/local/gcc-7.5.0`; the install adds the package for the guest's own
+release. It needs the same three packages from the install CD, and with all three the install also
+makes its adapted headers and `--check` compiles and runs a C, a C++11 and a C++17 program with it.
+
+```sh
+PATH=/usr/local/gcc-7.5.0/bin:$PATH; export PATH
+g++ -std=c++17 -Wl,-R/usr/local/gcc-7.5.0/lib -o prog prog.cc
+```
+
+- Always give g++ that `-R` (or `-static-libstdc++ -static-libgcc`): without it the program finds no
+  `libstdc++.so.6`, or with `LD_LIBRARY_PATH=/usr/local/lib` the older one of 3.4.6. Add `-pthreads` for
+  threads and `-latomic` for `std::atomic`. Don't mix C++ objects of the two compilers.
+- Programs built on Solaris 2.6 or 7 are plain SPARC V8 and run on sun4m and sun4u.
+- On Solaris 2.6 libstdc++ has no `wstring` or other `wchar_t` support, and `std::to_string` is missing on
+  both releases.
+- If you add `SUNWhea`, `SUNWarc` and `SUNWlibm` by hand later, run this once as root:
+  `/usr/local/gcc-7.5.0/libexec/gcc/*/7.5.0/install-tools/mkheaders /usr/local/gcc-7.5.0`.
+- An older `wsh-sol-apps.iso` without GCC 7.5.0 is refused before the VM is made, because its size is
+  another. With `--allow-untested-media` it still installs, but not together with the three
+  `--packages`: that step then fails with `no GCC 7.5.0: an older wsh-sol-apps.iso`.
 
 ### Packages from the install CD
 
