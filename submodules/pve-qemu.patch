@@ -70,10 +70,10 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index 542c06b..d0348c2 100644
+index 542c06b..388cce3 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
-@@ -95,3 +95,419 @@ extra/0026-vhost-only-start-enabled-queues-and-only-stop-starte.patch
+@@ -95,3 +95,421 @@ extra/0026-vhost-only-start-enabled-queues-and-only-stop-starte.patch
  extra/0027-vhost-net-do-not-attach-the-backend-to-a-queue-that-.patch
  extra/0028-vhost-refuse-rings-outside-of-guest-RAM.patch
  extra/0029-vhost-use-the-started-state-for-dirty-logging-and-ri.patch
@@ -493,6 +493,8 @@ index 542c06b..d0348c2 100644
 +wsh/0492-tests-qtest-test-the-flags-after-bt-bts-btr-and-btc.patch
 +wsh/0493-hw-scsi-lsi53c895a-let-go-of-the-bus-on-a-scsi-bus-r.patch
 +wsh/0494-tests-qtest-test-a-bus-reset-of-the-LSI-53C895A-in-a.patch
++wsh/0495-hw-scsi-lsi53c895a-ignore-the-low-bits-of-a-table-ad.patch
++wsh/0496-tests-qtest-test-the-LSI-53C895A-s-table-address.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -121103,6 +121105,137 @@ index 0000000..97df293
 +   (config_all_devices.has_key('CONFIG_VIRTIO_SCSI') ? ['fuzz-virtio-scsi-test'] : []) +     \
 +   (config_all_devices.has_key('CONFIG_VIRTIO_BALLOON') ? ['virtio-balloon-test'] : []) + \
 +   (config_all_devices.has_key('CONFIG_Q35') ? ['q35-test'] : []) +                          \
+diff --git a/debian/patches/wsh/0495-hw-scsi-lsi53c895a-ignore-the-low-bits-of-a-table-ad.patch b/debian/patches/wsh/0495-hw-scsi-lsi53c895a-ignore-the-low-bits-of-a-table-ad.patch
+new file mode 100644
+index 0000000..fc8fa0b
+--- /dev/null
++++ b/debian/patches/wsh/0495-hw-scsi-lsi53c895a-ignore-the-low-bits-of-a-table-ad.patch
+@@ -0,0 +1,58 @@
++From: Antoni Sawicki <as@tenoware.com>
++Subject: [PATCH] hw/scsi/lsi53c895a: ignore the low bits of a table address
++
++A table indirect SELECT or block move reads its entry at DSA plus an
++offset. The chip fetches whole dwords there and does not look at the low
++two address bits.
++
++The 53C810 driver of OpenVMS Alpha 8.4 keeps a flag in bit 0 of DSA while
++it selects a target. The entry was then read one byte off, so the driver
++selected target 3 for its disk 0, and the boot stopped after
++"%DECnet-W-NOOPEN".
++
++Origin: https://github.com/tenox7/lemu/commit/596fa30b0ded4c8f09ef76882f357e7e80ed3ddb
++---
++diff --git a/hw/scsi/lsi53c895a.c b/hw/scsi/lsi53c895a.c
++index 0bca281..2fe7fcf 100644
++--- a/hw/scsi/lsi53c895a.c
+++++ b/hw/scsi/lsi53c895a.c
++@@ -477,6 +477,16 @@ static inline uint32_t read_dword(LSIState *s, uint32_t addr)
++     return cpu_to_le32(buf);
++ }
++ 
+++/*
+++ * The address of an entry in the table that DSA points to.  The chip fetches
+++ * whole dwords and does not look at the low two bits: the 53C810 driver of
+++ * OpenVMS Alpha keeps flags there while it selects a target.
+++ */
+++static inline uint32_t lsi_table_addr(LSIState *s, uint32_t offset)
+++{
+++    return (s->dsa + sextract32(offset, 0, 24)) & ~3;
+++}
+++
++ static void lsi_stop_script(LSIState *s)
++ {
++     s->istat1 &= ~LSI_ISTAT1_SRUN;
++@@ -1257,12 +1267,10 @@ again:
++             addr = read_dword(s, addr);
++         } else if (insn & (1 << 28)) {
++             uint32_t buf[2];
++-            int32_t offset;
++             /* Table indirect addressing.  */
++ 
++             /* 32-bit Table indirect */
++-            offset = sextract32(addr, 0, 24);
++-            pci_dma_read(pci_dev, s->dsa + offset, buf, 8);
+++            pci_dma_read(pci_dev, lsi_table_addr(s, addr), buf, 8);
++             /* byte count is stored in bits 0:23 only */
++             s->dbc = cpu_to_le32(buf[0]) & 0xffffff;
++             s->rbc = s->dbc;
++@@ -1363,7 +1371,7 @@ again:
++             uint32_t id;
++ 
++             if (insn & (1 << 25)) {
++-                id = read_dword(s, s->dsa + sextract32(insn, 0, 24));
+++                id = read_dword(s, lsi_table_addr(s, insn));
++             } else {
++                 id = insn;
++             }
+diff --git a/debian/patches/wsh/0496-tests-qtest-test-the-LSI-53C895A-s-table-address.patch b/debian/patches/wsh/0496-tests-qtest-test-the-LSI-53C895A-s-table-address.patch
+new file mode 100644
+index 0000000..87b6f4b
+--- /dev/null
++++ b/debian/patches/wsh/0496-tests-qtest-test-the-LSI-53C895A-s-table-address.patch
+@@ -0,0 +1,61 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test the LSI 53C895A's table address
++
++lsi53c895a-test table-address: a table indirect SELECT and block move with
++each value of the low two bits of DSA.
++
++Signed-off-by: Hans Christian Winther-Sorensen <hc@wsh.no>
++---
++diff --git a/tests/qtest/lsi53c895a-test.c b/tests/qtest/lsi53c895a-test.c
++index 4ecffec..8531ca1 100644
++--- a/tests/qtest/lsi53c895a-test.c
+++++ b/tests/qtest/lsi53c895a-test.c
++@@ -209,12 +209,48 @@ static void test_reset_in_transfer(void)
++     hba_stop(&h);
++ }
++ 
+++/*
+++ * A table indirect SELECT and block move, with each value of the low two
+++ * bits of DSA. The chip fetches dwords and ignores them.
+++ */
+++static void test_table_address(void)
+++{
+++    Hba h;
+++    int low;
+++
+++    hba_start(&h, "-blockdev null-co,node-name=d,size=1048576 "
+++                  "-device scsi-hd,drive=d,scsi-id=2");
+++    qtest_writeb(h.qts, MSG_PA, 0x80);
+++    qtest_writel(h.qts, TABLE_PA + 0x08, 0x00020000);   /* target 2 */
+++    qtest_writel(h.qts, TABLE_PA + 0x0c, 0);
+++    qtest_writel(h.qts, TABLE_PA + 0x10, 1);
+++    qtest_writel(h.qts, TABLE_PA + 0x14, MSG_PA);
+++    qtest_writel(h.qts, TABLE_PA + 0x18, 0);
+++
+++    script_new(&h);
+++    script(&h, SELECT_TBL(0x08), 0);
+++    script(&h, MOVE_TBL(PHASE_MO), 0x10);
+++    script(&h, DISCONNECT, 0);
+++    script(&h, DATA_TO_SFBR(0x5a), 0);
+++    script(&h, INT, 0x600d);
+++
+++    for (low = 0; low < 4; low++) {
+++        reg_write(&h, SDID, 0);
+++        qpci_io_writel(h.dev, h.bar, DSA, TABLE_PA | low);
+++        g_assert_cmphex(script_run(&h), ==, 0x600d);
+++        g_assert_cmphex(reg_read(&h, SDID), ==, 2);
+++        g_assert_cmphex(reg_read(&h, SSTAT1) & 7, ==, PHASE_CMD);
+++    }
+++    hba_stop(&h);
+++}
+++
++ int main(int argc, char **argv)
++ {
++     g_test_init(&argc, &argv, NULL);
++ 
++     if (qtest_has_device("lsi53c895a")) {
++         qtest_add_func("/lsi53c895a/reset-in-transfer", test_reset_in_transfer);
+++        qtest_add_func("/lsi53c895a/table-address", test_table_address);
++     }
++     return g_test_run();
++ }
 diff --git a/debian/pve-qemu-kvm.lintian-overrides b/debian/pve-qemu-kvm.lintian-overrides
 index 6fb5116..799c744 100644
 --- a/debian/pve-qemu-kvm.lintian-overrides
