@@ -1,11 +1,13 @@
 #!/bin/bash
 # The caller's half of the ISP test (stage 5, "The ISP era"): a machine with a modem line to the
-# gateway dials the stand-in ISP (test/isp.sh) on its number, which rings the ISP's answering lines.
+# gateway dials the ISP (the stand-in, test/isp.sh, or the FreeBSD guest) on its number, which rings the ISP's answering lines.
 # A terminal call logs in to a shell account; PPP calls get the ISP's addresses, its home page, and
 # the archived web through the ISP's route to the gateway. This container has no network: everything
 # goes over the calls. Prints TAP-style lines; exit 1 when any check fails.
 set -u
 MODEM_SOCK=${MODEM_SOCK:?} NUMBER=${ISP_NUMBER:?} ISP_ADDR=${ISP_ADDR:?} GW=${GW:?} CANARY=${CANARY:?}
+# the name server the ISP gives its callers: the gateway (the stand-in), or its own (the FreeBSD ISP)
+ISP_DNS=${ISP_DNS:-$GW}
 read -r -a POOL <<<"${ISP_POOL:?}"
 UA="Mozilla/4.0 (compatible; MSIE 5.0; Windows 98)"
 n=0 failed=0
@@ -60,7 +62,7 @@ else
 fi
 check "call A has an address of the ISP's pool ($(addr_of A))" in_pool "$(addr_of A)"
 check "call A's peer is the ISP ($ISP_ADDR), not the gateway" test "$(peer_of A)" = "$ISP_ADDR"
-check "the ISP's DNS server for the call is the gateway's ($GW)" grep -q "$GW" /etc/ppp/resolv.conf
+check "the ISP's DNS server for the call is $ISP_DNS" grep -q "^nameserver $ISP_DNS\$" /etc/ppp/resolv.conf
 ip -4 route replace default dev "$(if_of A)"
 cp /etc/ppp/resolv.conf /etc/resolv.conf
 check "the ISP's home page" has RETRO-ISP-HOMEPAGE "$(curl -0 -sS -m 20 -A "$UA" "http://$ISP_ADDR/" 2>&1)"
