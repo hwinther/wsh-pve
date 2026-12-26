@@ -510,7 +510,7 @@ MEDIA.update({
 # std VGA, no USB tablet, no balloon. KVM works, and is what it was tested with.
 X86_FREEBSD4 = {"ostype": "other", "machine": "pc", "cpu": "pentium3", "memory": 256, "balloon": 0, "tablet": 0,
                 "vga": "std", "scsihw": "lsi", "net0": "i82557b", "serial0": "socket", "boot": "order=ide2;scsi0"}
-FREEBSD4_SKIP = "its media are not in the lab's ISO directory yet, and it has not run through PVE"
+FREEBSD4_SKIP = "its media are not in the lab's ISO directory yet"
 
 TARGETS["freebsd411"] = {
     "title": "FreeBSD 4.11 i386, base system (i440fx, LSI SCSI disk, i82557B, console on COM1)",

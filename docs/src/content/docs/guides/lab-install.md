@@ -357,8 +357,9 @@ only medium its Load Config takes: the whole disk, `/` 256 MB, swap 256 MB, `/va
 `/usr`. The first boot sets root's password, the marker, the network and `apm(4)` for the power-off;
 the ISP's also installs the packages and the ISP's setup, and moves the console to the screen, since
 COM1 and COM2 become dial-in lines. FreeBSD 4.11 has no ACPI: `qm shutdown` does nothing, use
-`shutdown -p now` in the guest. Neither target has run through
-Proxmox VE yet (`matrix_skip`); both were installed and checked in the lab's own QEMU.
+`shutdown -p now` in the guest. Both targets were installed and checked through Proxmox VE
+(2026-12-26, about 5 and 6 minutes); the weekly install matrix skips them until their media are in
+the lab's ISO directory (`matrix_skip`).
 
 **OpenBSD 8.0** (`openbsd80-sun4u`) boots the install CD's `bsd.rd` and answers the installer's
 questions on the serial console by what they ask, not by their order: the host name, `hme0` with the
