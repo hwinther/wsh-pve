@@ -1216,12 +1216,9 @@ merged; what is left of them is item 2 under "Next".
   - step 3 of the plan (the arm that gave up and the idle arm on another machine, the SS-5 first).
 - **Sun's OpenBoot on sun4u, what is left** (`submodules/SPARC.md`, "Sun's OpenBoot 3.31 on sun4u";
   `e2e/sparc/matrix.py openboot-known`):
-  - NetBSD's ddb on ttya (polled `sabtty_cngetc()`) frees the whole receive FIFO after each
-    character, and the SAB 82532 model takes a chardev write of several bytes at once, so a pasted
-    line loses all but its first character there. Pacing the receiver at the line's character time
-    would fix it (a timer and its state in the vmstate). (NetBSD and OpenBSD on ttya and a BREAK on
-    ttya: fixed by `wsh/0264`; FreeBSD 12.4 and OpenBSD with the board's sunhme: fixed by
-    `wsh/0266`-`0267`.)
+  - (NetBSD and OpenBSD on ttya and a BREAK on ttya: fixed by `wsh/0264`; FreeBSD 12.4 and OpenBSD
+    with the board's sunhme: fixed by `wsh/0266`-`0267`; lines pasted into NetBSD's ddb on ttya:
+    fixed by `wsh/0468`.)
   - `nvram0` for sparc64 with OpenBoot (the M48T59; the lab showed `setenv` persists in a file):
     the profile, `-global sysbus-m48t59.drive=`, the qdev path for snapshots and backups, the UI,
     and leaving `boot-device` alone when the boot order hasn't changed. Owner decides.

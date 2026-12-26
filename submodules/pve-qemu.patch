@@ -70,10 +70,10 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index 542c06b..e9e48ba 100644
+index 542c06b..b8bc739 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
-@@ -95,3 +95,392 @@ extra/0026-vhost-only-start-enabled-queues-and-only-stop-starte.patch
+@@ -95,3 +95,394 @@ extra/0026-vhost-only-start-enabled-queues-and-only-stop-starte.patch
  extra/0027-vhost-net-do-not-attach-the-backend-to-a-queue-that-.patch
  extra/0028-vhost-refuse-rings-outside-of-guest-RAM.patch
  extra/0029-vhost-use-the-started-state-for-dirty-logging-and-ri.patch
@@ -466,6 +466,8 @@ index 542c06b..e9e48ba 100644
 +wsh/0465-tests-qtest-test-the-HFC-S-PCI-A-ISDN-card.patch
 +wsh/0466-hw-net-hfc-s-pci-HDLC-on-a-transparent-B-channel.patch
 +wsh/0467-tests-qtest-test-HDLC-on-a-transparent-HFC-S-B-chann.patch
++wsh/0468-hw-char-sab82532-take-one-character-per-character-ti.patch
++wsh/0469-tests-qtest-test-the-pace-of-the-SAB-82532-s-receive.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -116754,6 +116756,529 @@ index 0000000..0738e20
 +     qtest_add_func("/hfc-s-pci/d-channel", test_d_channel);
 +     qtest_add_func("/hfc-s-pci/b-transparent", test_b_trans);
 ++    qtest_add_func("/hfc-s-pci/b-hdlc-line", test_b_hdlc_line);
++     return g_test_run();
++ }
+diff --git a/debian/patches/wsh/0468-hw-char-sab82532-take-one-character-per-character-ti.patch b/debian/patches/wsh/0468-hw-char-sab82532-take-one-character-per-character-ti.patch
+new file mode 100644
+index 0000000..4105aeb
+--- /dev/null
++++ b/debian/patches/wsh/0468-hw-char-sab82532-take-one-character-per-character-ti.patch
+@@ -0,0 +1,263 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] hw/char/sab82532: take one character per character time
++
++The model took all that a chardev write brought at once, as many bytes as
++the receive FIFO had room for. A real port gets one character per
++character time.
++
++NetBSD's polled console, sabtty_cngetc(), which ddb uses, relies on it: it
++gives RFRD, takes the first byte of the FIFO and then gives RMC, which
++frees everything that RFRD handed over ("Blow away everything left in the
++FIFO"). A line pasted into ddb on ttya lost all but its first character.
++
++After a character the receiver now takes the next one only when the time
++that a character takes has passed: start bit, data bits, parity and stop
++bits (DAFO) at the rate of the baud rate generator (BGR, CCR2, CCR4 and
++CCR1, with the 29.4912 MHz crystal of Sun's boards), and 9600 baud while
++the chip is not set up. The first character after a pause still comes at
++once. What the chardev has beyond that waits there, so nothing is lost,
++and a guest whose console is interrupt-driven gets it at the line's rate.
++The transmitter is not paced.
++
++The timer goes into a subsection of the channel's state, only while a
++character is on the line. A state without it loads as before.
++
++Signed-off-by: Hans Christian Winther-Sorensen <hc@wsh.no>
++---
++ hw/char/sab82532.c         | 108 +++++++++++++++++++++++++++++++++----
++ include/hw/char/sab82532.h |   1 +
++ 2 files changed, 100 insertions(+), 9 deletions(-)
++
++diff --git a/hw/char/sab82532.c b/hw/char/sab82532.c
++index 4cec68d8..10f55b86 100644
++--- a/hw/char/sab82532.c
+++++ b/hw/char/sab82532.c
++@@ -13,9 +13,14 @@
++  * The model sends a frame as soon as XF is given. Received bytes go to
++  * the receive FIFO: at the threshold of RFC it gives RPF (OpenBoot uses
++  * a threshold of 1), with fewer bytes a timeout (TIME) at once; RFRD then
++- * gives TCD with the count in RBCL. RMC frees the bytes. Baud rates, flow
++- * control and the modem lines do not matter to a chardev; CTS reads as
++- * asserted.
+++ * gives TCD with the count in RBCL. RMC frees the bytes. Flow control and
+++ * the modem lines do not matter to a chardev; CTS reads as asserted.
+++ *
+++ * The receiver takes one character per character time at the programmed
+++ * rate, however many the chardev has waiting. NetBSD's polled console
+++ * (sabtty_cngetc(), in ddb) takes one character and frees all that the
+++ * FIFO holds: with a whole pasted line there at once it lost all but the
+++ * first character. The transmitter is not paced.
++  *
++  * A masked interrupt is held, not lost: unless VIS is set in IPC, ISR0
++  * and ISR1 show only the unmasked bits and a read clears only those, and
++@@ -35,15 +40,20 @@
++ #include "migration/vmstate.h"
++ #include "qemu/log.h"
++ #include "qemu/module.h"
+++#include "qemu/timer.h"
++ #include "trace.h"
++ 
++ /* register offsets in a channel (read / write) */
++ #define R_FIFO   0x00   /* RFIFO / XFIFO, 0x20 bytes */
++ #define R_STAR   0x20   /* status / CMDR command */
++ #define R_MODE   0x22
+++#define R_DAFO   0x27   /* data format */
++ #define R_RFC    0x28   /* receive frame configuration */
++ #define R_RBCL   0x2a   /* receive byte count / XBCL */
++ #define R_RBCH   0x2b
+++#define R_CCR0   0x2c   /* channel configuration */
+++#define R_CCR1   0x2d
+++#define R_CCR2   0x2e
++ #define R_VSTR   0x34   /* version / BGR baud rate */
++ #define W_TIC    0x35   /* transmit immediate character */
++ #define R_GIS    0x38   /* global interrupt status / IVA */
++@@ -53,6 +63,7 @@
++ #define R_PVR    0x3c
++ #define R_PIS    0x3d   /* port interrupt status / PIM mask */
++ #define R_PCR    0x3e
+++#define R_CCR4   0x3f
++ 
++ /* STAR */
++ #define STAR_XFW   0x40 /* XFIFO write enable */
++@@ -72,6 +83,19 @@
++ #define ISR0_TIME  0x40
++ #define ISR0_RPF   0x01 /* receive pool full */
++ 
+++/* DAFO */
+++#define DAFO_STOP  0x20 /* two stop bits */
+++#define DAFO_PARE  0x04 /* parity bit */
+++#define DAFO_CHL   0x03 /* 8 data bits less this */
+++
+++/* CCR0, CCR1, CCR2, CCR4: the clock */
+++#define CCR0_PU    0x80 /* power up */
+++#define CCR1_BCR   0x08 /* 16 clocks a bit */
+++#define CCR1_CM    0x07 /* clock mode; 7: the baud rate generator */
+++#define CCR2_BR    0xc0 /* BR9 and BR8, over BGR */
+++#define CCR2_BDF   0x20 /* the generator divides by BGR, not by 1 */
+++#define CCR4_EBRG  0x40 /* BR is a mantissa (6 bits) and an exponent (4) */
+++
++ /* RFC */
++ #define RFC_RFDF   0x10 /* a status byte after each character */
++ #define RFC_RFTH   0x0c /* threshold: 1, 4, 16 or 32 bytes */
++@@ -93,6 +117,8 @@
++ 
++ #define SAB82532_VERSION 0x02   /* V3.2 */
++ 
+++#define SAB82532_XTAL    29491200       /* Hz, on Sun's boards */
+++
++ static void sab82532_update_irq(SAB82532State *s)
++ {
++     int level = 0;
++@@ -134,6 +160,38 @@ static uint8_t sab82532_gis(SAB82532State *s)
++     return gis;
++ }
++ 
+++/* How long a character takes on the line at the programmed rate */
+++static int64_t sab82532_char_time_ns(SAB82532State *s, SAB82532Channel *c)
+++{
+++    uint8_t dafo = c->reg[R_DAFO], ccr1 = c->reg[R_CCR1];
+++    unsigned int bits = 1 + 8 - (dafo & DAFO_CHL) + !!(dafo & DAFO_PARE) +
+++                        (dafo & DAFO_STOP ? 2 : 1);
+++    unsigned int br = c->reg[R_VSTR] | (c->reg[R_CCR2] & CCR2_BR) << 2;
+++    uint64_t clocks = 1;        /* of the crystal, for a bit */
+++
+++    if (!(c->reg[R_CCR0] & CCR0_PU) || (ccr1 & CCR1_CM) != CCR1_CM) {
+++        /* no rate that we know */
+++        return muldiv64(bits, NANOSECONDS_PER_SECOND, 9600);
+++    }
+++    if (c->reg[R_CCR4] & CCR4_EBRG) {
+++        clocks = ((br & 0x3f) + 1ULL) << (br >> 6);
+++    } else if (c->reg[R_CCR2] & CCR2_BDF) {
+++        clocks = (br + 1) * 2;
+++    }
+++    if (ccr1 & CCR1_BCR) {
+++        clocks *= 16;
+++    }
+++    return muldiv64(bits * clocks, NANOSECONDS_PER_SECOND, SAB82532_XTAL);
+++}
+++
+++/* The next character may arrive */
+++static void sab82532_rx_timer(void *opaque)
+++{
+++    SAB82532Channel *c = opaque;
+++
+++    qemu_chr_fe_accept_input(&c->chr);
+++}
+++
++ static void sab82532_rx_reset(SAB82532Channel *c)
++ {
++     c->rcount = 0;
++@@ -337,10 +395,14 @@ static int sab82532_can_receive(SAB82532Channel *c)
++ {
++     int room = SAB82532_FIFO_SIZE - c->rcount;
++ 
++-    return c->reg[R_RFC] & RFC_RFDF ? room / 2 : room;
+++    if (timer_pending(c->rx_timer)) {
+++        return 0;               /* a character is on the line */
+++    }
+++    return room >= (c->reg[R_RFC] & RFC_RFDF ? 2 : 1);
++ }
++ 
++-static void sab82532_receive(SAB82532Channel *c, const uint8_t *buf, int size)
+++static void sab82532_receive(SAB82532State *s, SAB82532Channel *c,
+++                             const uint8_t *buf, int size)
++ {
++     bool status = c->reg[R_RFC] & RFC_RFDF;
++ 
++@@ -353,24 +415,25 @@ static void sab82532_receive(SAB82532Channel *c, const uint8_t *buf, int size)
++             c->rfifo[c->rcount++] = 0;  /* no parity or framing error */
++         }
++     }
+++    timer_mod(c->rx_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) +
+++                           sab82532_char_time_ns(s, c));
++     c->rtime = false;
++     sab82532_rx_update(c);
+++    sab82532_update_irq(s);
++ }
++ 
++ static void sab82532_receive_a(void *opaque, const uint8_t *buf, int size)
++ {
++     SAB82532State *s = opaque;
++ 
++-    sab82532_receive(&s->chn[0], buf, size);
++-    sab82532_update_irq(s);
+++    sab82532_receive(s, &s->chn[0], buf, size);
++ }
++ 
++ static void sab82532_receive_b(void *opaque, const uint8_t *buf, int size)
++ {
++     SAB82532State *s = opaque;
++ 
++-    sab82532_receive(&s->chn[1], buf, size);
++-    sab82532_update_irq(s);
+++    sab82532_receive(s, &s->chn[1], buf, size);
++ }
++ 
++ static void sab82532_break(SAB82532State *s, int n, QEMUChrEvent event)
++@@ -413,6 +476,7 @@ static void sab82532_reset(DeviceState *dev)
++     for (int i = 0; i < 2; i++) {
++         SAB82532Channel *c = &s->chn[i];
++ 
+++        timer_del(c->rx_timer);
++         memset(c->reg, 0, sizeof(c->reg));
++         c->imr0 = c->imr1 = 0xff;
++         c->isr0 = c->isr1 = 0;
++@@ -428,6 +492,10 @@ static void sab82532_realize(DeviceState *dev, Error **errp)
++ {
++     SAB82532State *s = SAB82532(dev);
++ 
+++    for (int i = 0; i < 2; i++) {
+++        s->chn[i].rx_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL,
+++                                          sab82532_rx_timer, &s->chn[i]);
+++    }
++     qemu_chr_fe_set_handlers(&s->chn[0].chr, sab82532_can_receive_a,
++                              sab82532_receive_a, sab82532_event_a, NULL, s,
++                              NULL, true);
++@@ -446,6 +514,24 @@ static void sab82532_init(Object *obj)
++     sysbus_init_irq(sbd, &s->irq);
++ }
++ 
+++static bool sab82532_rx_timer_needed(void *opaque)
+++{
+++    SAB82532Channel *c = opaque;
+++
+++    return timer_pending(c->rx_timer);
+++}
+++
+++static const VMStateDescription vmstate_sab82532_rx_timer = {
+++    .name = "sab82532_chn/rx_timer",
+++    .version_id = 1,
+++    .minimum_version_id = 1,
+++    .needed = sab82532_rx_timer_needed,
+++    .fields = (const VMStateField[]) {
+++        VMSTATE_TIMER_PTR(rx_timer, SAB82532Channel),
+++        VMSTATE_END_OF_LIST()
+++    }
+++};
+++
++ static const VMStateDescription vmstate_sab82532_chn = {
++     .name = "sab82532_chn",
++     .version_id = 1,
++@@ -465,6 +551,10 @@ static const VMStateDescription vmstate_sab82532_chn = {
++         VMSTATE_UINT8(imr1, SAB82532Channel),
++         VMSTATE_UINT8_ARRAY(reg, SAB82532Channel, 0x40),
++         VMSTATE_END_OF_LIST()
+++    },
+++    .subsections = (const VMStateDescription * const []) {
+++        &vmstate_sab82532_rx_timer,
+++        NULL
++     }
++ };
++ 
++diff --git a/include/hw/char/sab82532.h b/include/hw/char/sab82532.h
++index 95d16727..04b7ee2f 100644
++--- a/include/hw/char/sab82532.h
+++++ b/include/hw/char/sab82532.h
++@@ -31,6 +31,7 @@ typedef struct SAB82532Channel {
++     uint8_t isr0, isr1;
++     uint8_t imr0, imr1;
++     uint8_t reg[0x40];          /* written values, by offset */
+++    QEMUTimer *rx_timer;        /* pending: a character is on the line */
++ } SAB82532Channel;
++ 
++ struct SAB82532State {
+diff --git a/debian/patches/wsh/0469-tests-qtest-test-the-pace-of-the-SAB-82532-s-receive.patch b/debian/patches/wsh/0469-tests-qtest-test-the-pace-of-the-SAB-82532-s-receive.patch
+new file mode 100644
+index 0000000..02b6dfc
+--- /dev/null
++++ b/debian/patches/wsh/0469-tests-qtest-test-the-pace-of-the-SAB-82532-s-receive.patch
+@@ -0,0 +1,248 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test the pace of the SAB 82532's receiver
++
++sun4u-sab82532-test gets two cases:
++
++- rx-pace: a line written to the chardev at once comes in one character
++  per character time, read as NetBSD's sabtty_cngetc() does (one
++  character, then the whole FIFO freed), with the chip not set up, at 9600
++  baud as NetBSD programs it, with 7 data bits, parity and two stop bits,
++  at 300 baud and without the enhanced baud rate mode;
++- rx-pace-migrate: the rest of a character's time goes with the state.
++
++rx-pace fails without wsh/0468: the FIFO has two characters.
++
++Signed-off-by: Hans Christian Winther-Sorensen <hc@wsh.no>
++---
++ tests/qtest/sun4u-sab82532-test.c | 178 +++++++++++++++++++++++++++++-
++ 1 file changed, 177 insertions(+), 1 deletion(-)
++
++diff --git a/tests/qtest/sun4u-sab82532-test.c b/tests/qtest/sun4u-sab82532-test.c
++index 8fa77ffa..f132271c 100644
++--- a/tests/qtest/sun4u-sab82532-test.c
+++++ b/tests/qtest/sun4u-sab82532-test.c
++@@ -1,5 +1,6 @@
++ /*
++- * QTest: held interrupts and BREAK on the Ultra 5's SAB 82532 (se ports)
+++ * QTest: held interrupts, BREAK and the receiver's pace on the Ultra 5's
+++ * SAB 82532 (se ports)
++  *
++  * The SAB 82532 holds an interrupt whose bit is masked in IMR0/IMR1: unless
++  * VIS is set in IPC, a read of ISR0/ISR1 shows only the unmasked bits and
++@@ -16,6 +17,10 @@
++  * A BREAK on the chardev (telnet's BRK here) gives BRK and BRKT, which
++  * NetBSD takes as its console's magic (into ddb) and Solaris as Stop-A.
++  *
+++ * The receiver takes one character per character time at the programmed
+++ * rate. NetBSD's polled console takes one character and frees all that the
+++ * FIFO holds, so a line that arrived at once lost the rest.
+++ *
++  * A PROM file that starts with OpenBoot's magic gives the machine the
++  * Ultra 5 layout with the chip on the ebus; the CPU never runs it. The
++  * ebus's BAR1 is also where OpenBoot finds it before it sets up PCI, at
++@@ -29,20 +34,34 @@
++ #include "libqtest.h"
++ #include "qapi/error.h"
++ #include "qemu/sockets.h"
+++#include "qemu/timer.h"
++ #include "qobject/qdict.h"
++ 
++ #define SAB             (0x1ff00000000ULL + 0xf1000000 + 0x400000)
++ #define XFIFO           (SAB + 0x00)
++ #define CMDR            (SAB + 0x20)
+++#define STAR            (SAB + 0x20)
+++#define DAFO            (SAB + 0x27)
+++#define RFC             (SAB + 0x28)
+++#define RBCL            (SAB + 0x2a)
+++#define CCR0            (SAB + 0x2c)
+++#define CCR1            (SAB + 0x2d)
+++#define CCR2            (SAB + 0x2e)
+++#define BGR             (SAB + 0x34)
+++#define CCR4            (SAB + 0x3f)
++ #define IPC             (SAB + 0x39)
++ #define ISR0            (SAB + 0x3a)    /* write: IMR0 */
++ #define ISR1            (SAB + 0x3b)    /* write: IMR1 */
++ #define GIS             (SAB + 0x38)
++ 
+++#define STAR_RFNE       0x20
+++#define CMDR_RMC        0x80
+++#define CMDR_RFRD       0x20
++ #define CMDR_XF         0x08
++ #define CMDR_XRES       0x01
++ #define IPC_VIS         0x80
++ #define IPC_ICPL        0x01
+++#define ISR0_TCD        0x80
++ #define ISR1_BRK        0x80
++ #define ISR1_BRKT       0x40
++ #define ISR1_ALLS       0x20
++@@ -223,6 +242,161 @@ static void test_break(void)
++     teardown(qts);
++ }
++ 
+++/* Let the main loop see the socket, with the virtual clock standing still */
+++static bool rx_ready(QTestState *qts, bool want)
+++{
+++    int i;
+++
+++    for (i = 0; i < (want ? 500 : 20); i++) {
+++        if (qtest_readb(qts, STAR) & STAR_RFNE) {
+++            return true;
+++        }
+++        g_usleep(10000);
+++    }
+++    return false;
+++}
+++
+++/* NetBSD's sabtty_cnpollc(): masked bits visible, a threshold of 32 bytes */
+++static void cnpollc(QTestState *qts)
+++{
+++    qtest_writeb(qts, IPC, IPC_VIS | IPC_ICPL);
+++    qtest_writeb(qts, RFC, 0x4c);
+++}
+++
+++/* NetBSD's sabtty_cngetc(): one character, then the whole FIFO freed */
+++static char cngetc(QTestState *qts, int *count)
+++{
+++    char ch;
+++
+++    qtest_writeb(qts, CMDR, CMDR_RFRD);
+++    g_assert_cmphex(qtest_readb(qts, ISR0) & ISR0_TCD, ==, ISR0_TCD);
+++    *count = qtest_readb(qts, RBCL);
+++    ch = qtest_readb(qts, XFIFO);
+++    qtest_writeb(qts, CMDR, CMDR_RMC);
+++    return ch;
+++}
+++
+++/*
+++ * A line written to the chardev at once arrives a character at a time, at
+++ * the rate that the guest programmed: @char_ns, less 1% is too early
+++ */
+++static void check_pace(QTestState *qts, int fd, const char *line,
+++                       int64_t char_ns)
+++{
+++    const char *p;
+++    int count;
+++
+++    g_assert_cmpint(write(fd, line, strlen(line)), ==, strlen(line));
+++    for (p = line; *p; p++) {
+++        g_assert_true(rx_ready(qts, true));
+++        g_assert_cmpint(cngetc(qts, &count), ==, *p);
+++        g_assert_cmpint(count, ==, 1);
+++        qtest_clock_step(qts, char_ns * 99 / 100);
+++        g_assert_false(rx_ready(qts, false));
+++        qtest_clock_step(qts, char_ns * 2 / 100);
+++    }
+++    g_assert_false(rx_ready(qts, false));
+++}
+++
+++static void test_rx_pace(void)
+++{
+++    QTestState *qts = setup();
+++    int fd = unix_connect(sock_path, &error_abort);
+++
+++    g_assert_cmpint(fd, >=, 0);
+++    cnpollc(qts);
+++
+++    /* The chip not set up: 9600 baud, 8 data bits, no parity, 1 stop bit */
+++    check_pace(qts, fd, "c\r", 10 * NANOSECONDS_PER_SECOND / 9600);
+++
+++    /* 9600 as sabtty_reset() and sabttyparam() program it: 47, 2 */
+++    qtest_writeb(qts, CCR0, 0xc3);
+++    qtest_writeb(qts, CCR1, 0x1f);
+++    qtest_writeb(qts, CCR2, 0x38);
+++    qtest_writeb(qts, CCR4, 0xd0);
+++    qtest_writeb(qts, BGR, 47 | 2 << 6);
+++    check_pace(qts, fd, "bt\r", 10 * NANOSECONDS_PER_SECOND / 9600);
+++
+++    /* 7 data bits, parity, 2 stop bits */
+++    qtest_writeb(qts, DAFO, 0x20 | 0x04 | 0x01);
+++    check_pace(qts, fd, "x\r", 11 * NANOSECONDS_PER_SECOND / 9600);
+++    qtest_writeb(qts, DAFO, 0);
+++
+++    /* 300 baud: 47, 7, with BR8 in CCR2 */
+++    qtest_writeb(qts, BGR, (47 | 7 << 6) & 0xff);
+++    qtest_writeb(qts, CCR2, 0x38 | 0x40);
+++    check_pace(qts, fd, "x\r", 10 * NANOSECONDS_PER_SECOND / 300);
+++
+++    /* 9600 without the enhanced mode: 29491200 / 16 / 2 / (95 + 1) */
+++    qtest_writeb(qts, CCR4, 0x90);
+++    qtest_writeb(qts, CCR2, 0x38);
+++    qtest_writeb(qts, BGR, 95);
+++    check_pace(qts, fd, "x\r", 10 * NANOSECONDS_PER_SECOND / 9600);
+++
+++    close(fd);
+++    teardown(qts);
+++}
+++
+++/* The time left of a character on the line goes with a snapshot's state */
+++static void test_rx_pace_migrate(void)
+++{
+++    const int64_t char_ns = 10 * NANOSECONDS_PER_SECOND / 9600;
+++    QTestState *qts = setup();
+++    g_autofree char *state = g_strdup_printf("%s/state", sock_dir);
+++    g_autofree char *uri = g_strdup_printf("file:%s", state);
+++    g_autofree char *sock2 = g_strdup_printf("%s/ttya2.sock", sock_dir);
+++    QTestState *to;
+++    int fd = unix_connect(sock_path, &error_abort), count;
+++
+++    g_assert_cmpint(fd, >=, 0);
+++    cnpollc(qts);
+++    g_assert_cmpint(write(fd, "a", 1), ==, 1);
+++    g_assert_true(rx_ready(qts, true));
+++    g_assert_cmpint(cngetc(qts, &count), ==, 'a');
+++    qtest_clock_step(qts, char_ns / 2);
+++
+++    qtest_qmp_assert_success(qts, "{ 'execute': 'migrate',"
+++                             " 'arguments': { 'uri': %s } }", uri);
+++    qtest_qmp_eventwait(qts, "STOP");
+++    while (true) {
+++        QDict *rsp = qtest_qmp_assert_success_ref(qts,
+++                                         "{ 'execute': 'query-migrate' }");
+++        const char *status = qdict_get_try_str(rsp, "status");
+++        bool done = status && !strcmp(status, "completed");
+++
+++        g_assert_false(status && !strcmp(status, "failed"));
+++        qobject_unref(rsp);
+++        if (done) {
+++            break;
+++        }
+++        g_usleep(10000);
+++    }
+++
+++    to = qtest_initf("-machine sun4u -nodefaults -bios %s "
+++                     "-chardev socket,id=ttya,path=%s,server=on,wait=off "
+++                     "-serial chardev:ttya -incoming defer", obp_file, sock2);
+++    /* qtest's virtual clock does not migrate */
+++    qtest_clock_step(to, char_ns / 2);
+++    qtest_qmp_assert_success(to, "{ 'execute': 'migrate-incoming',"
+++                             " 'arguments': { 'uri': %s } }", uri);
+++    qtest_qmp_eventwait(to, "RESUME");
+++    close(fd);
+++    fd = unix_connect(sock2, &error_abort);
+++    g_assert_cmpint(fd, >=, 0);
+++    g_assert_cmpint(write(fd, "b", 1), ==, 1);
+++    g_assert_false(rx_ready(to, false));
+++    qtest_clock_step(to, char_ns * 49 / 100);
+++    g_assert_false(rx_ready(to, false));
+++    qtest_clock_step(to, char_ns * 2 / 100);
+++    g_assert_true(rx_ready(to, true));
+++    g_assert_cmpint(cngetc(to, &count), ==, 'b');
+++    close(fd);
+++    qtest_quit(to);
+++    unlink(sock2);
+++    unlink(state);
+++    teardown(qts);
+++}
+++
++ int main(int argc, char **argv)
++ {
++     g_test_init(&argc, &argv, NULL);
++@@ -230,6 +404,8 @@ int main(int argc, char **argv)
++     qtest_add_func("sun4u-sab82532/held-xpr", test_held_xpr);
++     qtest_add_func("sun4u-sab82532/vis", test_vis);
++     qtest_add_func("sun4u-sab82532/break", test_break);
+++    qtest_add_func("sun4u-sab82532/rx-pace", test_rx_pace);
+++    qtest_add_func("sun4u-sab82532/rx-pace-migrate", test_rx_pace_migrate);
++ 
 +     return g_test_run();
 + }
 diff --git a/debian/pve-qemu-kvm.lintian-overrides b/debian/pve-qemu-kvm.lintian-overrides
