@@ -67,6 +67,10 @@ pve-qemu patches `wsh/0223`-`0226` (not in a published package yet), taken from
   masked, so the countdown stopped and keys did nothing. `wsh/0223` shows the APIC in CPUID again
   after a reset (qtest `apic-reset-test`). Under KVM this didn't happen and nothing changes: the
   in-kernel APIC keeps the CPUID bit itself.
+- **Without KVM only (TCG)**: a program that stored a `long double` over the end of a page overwrote
+  up to 9 bytes of some other page of the guest's memory (`wsh/0489`), and `bt`, `bts`, `btr` and `btc`
+  changed flags that a processor leaves alone (`wsh/0491`). The first can hit any 32-bit guest or program
+  that uses the x87; the second is known from OpenVMS x86-64.
 - **PS/2 mouse**: a click while the 16-byte queue was full was merged into the next event, so it was
   lost or its release stuck until the mouse moved (`wsh/0224`-`0225`), and a reset command left the
   mouse in wrap mode, echoing every byte (`wsh/0226`).

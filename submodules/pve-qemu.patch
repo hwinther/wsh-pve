@@ -70,10 +70,10 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index 542c06b..1fdb344 100644
+index 542c06b..68919d7 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
-@@ -95,3 +95,413 @@ extra/0026-vhost-only-start-enabled-queues-and-only-stop-starte.patch
+@@ -95,3 +95,417 @@ extra/0026-vhost-only-start-enabled-queues-and-only-stop-starte.patch
  extra/0027-vhost-net-do-not-attach-the-backend-to-a-queue-that-.patch
  extra/0028-vhost-refuse-rings-outside-of-guest-RAM.patch
  extra/0029-vhost-use-the-started-state-for-dirty-logging-and-ri.patch
@@ -487,6 +487,10 @@ index 542c06b..1fdb344 100644
 +wsh/0486-target-sparc-raise-fp_disabled-for-MOVcc-on-a-floati.patch
 +wsh/0487-target-sparc-raise-fp_disabled-for-ALIGNADDRESS-and-.patch
 +wsh/0488-tests-qtest-test-fp_disabled-of-integer-instructions.patch
++wsh/0489-target-i386-fix-80-bit-loads-and-stores-that-cross-a.patch
++wsh/0490-tests-qtest-test-80-bit-loads-and-stores-that-cross.patch
++wsh/0491-target-i386-keep-o-s-a-and-p-flags-in-bt-bts-btr-and.patch
++wsh/0492-tests-qtest-test-the-flags-after-bt-bts-btr-and-btc.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -120273,6 +120277,529 @@ index 0000000..a825c62
 ++    if (qtest_has_accel("tcg")) {
 ++        qtest_add_func("/sun4u/fp-disabled/movfcc-alignaddr", test_vis1);
 ++        qtest_add_func("/sun4u/fp-disabled/bmask", test_vis2);
+++    }
+++    return g_test_run();
+++}
+diff --git a/debian/patches/wsh/0489-target-i386-fix-80-bit-loads-and-stores-that-cross-a.patch b/debian/patches/wsh/0489-target-i386-fix-80-bit-loads-and-stores-that-cross-a.patch
+new file mode 100644
+index 0000000..7b177b4
+--- /dev/null
++++ b/debian/patches/wsh/0489-target-i386-fix-80-bit-loads-and-stores-that-cross-a.patch
+@@ -0,0 +1,43 @@
++From: Antoni Sawicki <as@tenoware.com>
++Subject: [PATCH] target/i386: fix 80-bit loads and stores that cross a page
++
++access_ptr() checks "offset <= size1 - len", where size1 is how much of
++the access is in the first page. With fewer bytes there than len, the
++unsigned subtraction wraps, so the check passes and the helper returns a
++host pointer that runs past the end of the first page. An fstpt with 1 to
++7 bytes in the first page then wrote the rest of its mantissa to the
++physical page after that one, whatever it held, and fldt read it back
++from there.
++
++DYNIX/ptx shows it well: its printf saves a zero with fstpt, 4 bytes
++before a page boundary in the stack. That put 4 zero bytes at the start
++of some other page, often one of the page cache, so the C compiler
++crashed now and then.
++
++Compare offset + len instead, also in the two assertions.
++
++LEMU's test is for tests/tcg; the next patch has a qtest instead.
++
++Origin: https://github.com/tenox7/lemu/commit/614cd9c49ffe4bd323873b65ac1beaac77ad1604
++---
++diff --git a/target/i386/tcg/access.c b/target/i386/tcg/access.c
++index 97e3f0e..9430a9d 100644
++--- a/target/i386/tcg/access.c
+++++ b/target/i386/tcg/access.c
++@@ -65,13 +65,13 @@ static void *access_ptr(X86Access *ac, vaddr addr, unsigned len)
++     }
++ 
++ #ifdef CONFIG_USER_ONLY
++-    assert(offset <= ac->size1 - len);
+++    assert(offset + len <= ac->size1);
++     return ac->haddr1 + offset;
++ #else
++-    if (likely(offset <= ac->size1 - len)) {
+++    if (likely(offset + len <= ac->size1)) {
++         return ac->haddr1 + offset;
++     }
++-    assert(offset <= ac->size - len);
+++    assert(offset + len <= ac->size);
++     /*
++      * If the address is not naturally aligned, it might span both pages.
++      * Only return ac->haddr2 if the area is entirely within the second page,
+diff --git a/debian/patches/wsh/0490-tests-qtest-test-80-bit-loads-and-stores-that-cross.patch b/debian/patches/wsh/0490-tests-qtest-test-80-bit-loads-and-stores-that-cross.patch
+new file mode 100644
+index 0000000..202bf5c
+--- /dev/null
++++ b/debian/patches/wsh/0490-tests-qtest-test-80-bit-loads-and-stores-that-cross.patch
+@@ -0,0 +1,201 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test 80-bit loads and stores that cross a page
++
++New x86-fpu-page-cross-test: a program with paging on stores and loads pi
++over a page boundary, in all nine ways to split the ten bytes. The two
++pages are not next to each other in physical memory. Without the fix the
++store overwrites the physical page after the first one.
++
++Signed-off-by: Hans Christian Winther-Sorensen <hc@wsh.no>
++---
++diff --git a/tests/qtest/meson.build b/tests/qtest/meson.build
++index 907a521..5a2f764 100644
++--- a/tests/qtest/meson.build
+++++ b/tests/qtest/meson.build
++@@ -59,6 +59,7 @@ qtests_i386 = \
++   (config_all_devices.has_key('CONFIG_AHCI_ICH9') ? ['tco-test'] : []) +                    \
++   (config_all_devices.has_key('CONFIG_FDC_ISA') ? ['fdc-test'] : []) +                      \
++   (config_all_devices.has_key('CONFIG_I440FX') ? ['fw_cfg-test'] : []) +                    \
+++  (config_all_devices.has_key('CONFIG_I440FX') ? ['x86-fpu-page-cross-test'] : []) +        \
++   (config_all_devices.has_key('CONFIG_Q35') ? ['e820-test'] : []) +                          \
++   (config_all_devices.has_key('CONFIG_FW_CFG_DMA') ? ['vmcoreinfo-test'] : []) +            \
++   (config_all_devices.has_key('CONFIG_Q35') ? ['dump-test'] : []) +                         \
++diff --git a/tests/qtest/x86-fpu-page-cross-test.c b/tests/qtest/x86-fpu-page-cross-test.c
++new file mode 100644
++index 0000000..6e34361
++--- /dev/null
+++++ b/tests/qtest/x86-fpu-page-cross-test.c
++@@ -0,0 +1,173 @@
+++/*
+++ * QTest: 80-bit x87 loads and stores that cross a page (x86, TCG)
+++ *
+++ * The part of the ten bytes after the page boundary belongs to the page that
+++ * is mapped there. The TCG helper used the physical page after the first one
+++ * instead when 1 to 7 bytes were in the first page: fstpt overwrote a page
+++ * the program had not named, and fldt read from it.
+++ *
+++ * The program runs in protected mode with paging. For each of the nine ways
+++ * to split the ten bytes it stores pi across a boundary, and loads pi across
+++ * another boundary where the test put it, then stores that in one piece. The
+++ * two pages at a boundary are never next to each other in physical memory,
+++ * and the page after the first one is filled with a marker.
+++ *
+++ * SPDX-License-Identifier: GPL-2.0-or-later
+++ */
+++
+++#include "qemu/osdep.h"
+++#include "qemu/units.h"
+++#include "libqtest.h"
+++
+++#define PROG_PA         0x1000
+++#define GDT_PA          0x5000
+++#define DONE_PA         0x7000
+++#define LOADED_PA(n)    (0x7000 + 0x10 * (n))
+++#define PDIR_PA         0x10000
+++#define PTAB0_PA        0x11000         /* the first 4 MB, identity */
+++#define PTAB1_PA        0x12000         /* 4 MB to 8 MB */
+++
+++/* n bytes in the first page; the pages for the load are 1 MB further on */
+++#define PAGE_SIZE       0x1000
+++#define STORE_VPN(n)    (2 * ((n) - 1))
+++#define LOAD_VPN(n)     (0x100 + STORE_VPN(n))
+++#define STORE_PA(n)     (0x200000 + 0x4000 * (n))
+++#define LOAD_PA(n)      (0x280000 + 0x4000 * (n))
+++#define SECOND(pa)      ((pa) + 2 * PAGE_SIZE)
+++
+++#define MARK            0xa5
+++#define LEN             10
+++
+++/* what fldpi and fstpt give in the default rounding mode */
+++static const uint8_t pi[LEN] = {
+++    0x35, 0xc2, 0x68, 0x21, 0xa2, 0xda, 0x0f, 0xc9, 0x00, 0x40
+++};
+++
+++static const uint8_t prog[] = {
+++    /* 16 bit: to protected mode, flat segments */
+++    0xfa,                                       /* cli */
+++    0x31, 0xc0,                                 /* xor  %ax, %ax */
+++    0x8e, 0xd8,                                 /* mov  %ax, %ds */
+++    0x66, 0x0f, 0x01, 0x16, 0x1c, 0x10,         /* lgdtl 0x101c */
+++    0x66, 0xb8, 0x01, 0x00, 0x00, 0x00,         /* mov  $1, %eax */
+++    0x0f, 0x22, 0xc0,                           /* mov  %eax, %cr0 */
+++    0x66, 0xea, 0x22, 0x10, 0x00, 0x00, 0x08, 0x00, /* ljmpl $8, $0x1022 */
+++    /* 0x101c: the GDT's limit and address */
+++    0x17, 0x00, 0x00, 0x50, 0x00, 0x00,
+++    /* 0x1022, 32 bit */
+++    0x66, 0xb8, 0x10, 0x00,                     /* mov  $0x10, %ax */
+++    0x8e, 0xd8,                                 /* mov  %ax, %ds */
+++    0x8e, 0xd0,                                 /* mov  %ax, %ss */
+++    0xb8, 0x00, 0x00, 0x01, 0x00,               /* mov  $PDIR, %eax */
+++    0x0f, 0x22, 0xd8,                           /* mov  %eax, %cr3 */
+++    0xb8, 0x01, 0x00, 0x00, 0x80,               /* mov  $PG | PE, %eax */
+++    0x0f, 0x22, 0xc0,                           /* mov  %eax, %cr0 */
+++    0xdb, 0xe3,                                 /* fninit */
+++    0xbb, 0x01, 0x00, 0x00, 0x00,               /* mov  $1, %ebx */
+++    0xba, 0xff, 0x0f, 0x40, 0x00,               /* mov  $0x400fff, %edx */
+++    0xbf, 0x10, 0x70, 0x00, 0x00,               /* mov  $LOADED(1), %edi */
+++    0xd9, 0xeb,                                 /* 1: fldpi */
+++    0xdb, 0x3a,                                 /* fstpt (%edx) */
+++    0xdb, 0xaa, 0x00, 0x00, 0x10, 0x00,         /* fldt 0x100000(%edx) */
+++    0xdb, 0x3f,                                 /* fstpt (%edi) */
+++    0x81, 0xc2, 0xff, 0x1f, 0x00, 0x00,         /* add  $0x1fff, %edx */
+++    0x83, 0xc7, 0x10,                           /* add  $0x10, %edi */
+++    0x43,                                       /* inc  %ebx */
+++    0x83, 0xfb, 0x0a,                           /* cmp  $10, %ebx */
+++    0x75, 0xe5,                                 /* jne  1b */
+++    0xc7, 0x05, 0x00, 0x70, 0x00, 0x00,
+++    0x01, 0x00, 0x00, 0x00,                     /* movl $1, DONE */
+++    0xf4,                                       /* 2: hlt */
+++    0xeb, 0xfd,                                 /* jmp  2b */
+++};
+++
+++/* ROM: the reset vector jumps to 0000:PROG_PA */
+++static char *write_rom(void)
+++{
+++    g_autofree uint8_t *rom = g_malloc0(64 * KiB);
+++    char *path = NULL;
+++    int fd;
+++
+++    rom[0xfff0] = 0xea;
+++    rom[0xfff1] = PROG_PA & 0xff;
+++    rom[0xfff2] = PROG_PA >> 8;
+++    fd = g_file_open_tmp("x86-fpu-page-cross-XXXXXX.bin", &path, NULL);
+++    g_assert_cmpint(fd, >=, 0);
+++    g_assert_cmpint(write(fd, rom, 64 * KiB), ==, 64 * KiB);
+++    close(fd);
+++    return path;
+++}
+++
+++static void map(QTestState *qts, int vpn, uint32_t pa)
+++{
+++    qtest_writel(qts, PTAB1_PA + 4 * vpn, pa | 3);
+++}
+++
+++static void test_page_cross(void)
+++{
+++    g_autofree char *rom = write_rom();
+++    QTestState *qts = qtest_initf("-machine pc -accel tcg -m 16 -nodefaults "
+++                                  "-bios %s -S", rom);
+++    uint8_t want[LEN], got[LEN], mark[LEN];
+++    int i, n;
+++
+++    memset(mark, MARK, LEN);
+++    qtest_memwrite(qts, PROG_PA, prog, sizeof(prog));
+++    qtest_writeq(qts, GDT_PA, 0);
+++    qtest_writeq(qts, GDT_PA + 0x08, 0x00cf9b000000ffffull);    /* code */
+++    qtest_writeq(qts, GDT_PA + 0x10, 0x00cf93000000ffffull);    /* data */
+++
+++    qtest_memset(qts, PDIR_PA, 0, 3 * PAGE_SIZE);
+++    qtest_writel(qts, PDIR_PA, PTAB0_PA | 3);
+++    qtest_writel(qts, PDIR_PA + 4, PTAB1_PA | 3);
+++    for (i = 0; i < 1024; i++) {
+++        qtest_writel(qts, PTAB0_PA + 4 * i, (i * PAGE_SIZE) | 3);
+++    }
+++    for (n = 1; n < LEN; n++) {
+++        map(qts, STORE_VPN(n), STORE_PA(n));
+++        map(qts, STORE_VPN(n) + 1, SECOND(STORE_PA(n)));
+++        qtest_memset(qts, STORE_PA(n), MARK, 3 * PAGE_SIZE);
+++
+++        map(qts, LOAD_VPN(n), LOAD_PA(n));
+++        map(qts, LOAD_VPN(n) + 1, SECOND(LOAD_PA(n)));
+++        qtest_memset(qts, LOAD_PA(n), MARK, 3 * PAGE_SIZE);
+++        qtest_memwrite(qts, LOAD_PA(n) + PAGE_SIZE - n, pi, n);
+++        qtest_memwrite(qts, SECOND(LOAD_PA(n)), pi + n, LEN - n);
+++    }
+++
+++    qtest_qmp_assert_success(qts, "{'execute': 'cont'}");
+++    for (i = 0; i < 500 && qtest_readl(qts, DONE_PA) != 1; i++) {
+++        g_usleep(10 * 1000);
+++    }
+++    g_assert_cmphex(qtest_readl(qts, DONE_PA), ==, 1);
+++
+++    for (n = 1; n < LEN; n++) {
+++        g_test_message("%d of the %d bytes in the first page", n, LEN);
+++
+++        /* the page after the first one is not the program's */
+++        qtest_memread(qts, STORE_PA(n) + PAGE_SIZE, got, LEN);
+++        g_assert_cmpmem(got, LEN, mark, LEN);
+++
+++        qtest_memread(qts, STORE_PA(n) + PAGE_SIZE - n, got, n);
+++        g_assert_cmpmem(got, n, pi, n);
+++        memcpy(want, mark, LEN);
+++        memcpy(want, pi + n, LEN - n);
+++        qtest_memread(qts, SECOND(STORE_PA(n)), got, LEN);
+++        g_assert_cmpmem(got, LEN, want, LEN);
+++
+++        qtest_memread(qts, LOADED_PA(n), got, LEN);
+++        g_assert_cmpmem(got, LEN, pi, LEN);
+++    }
+++    qtest_quit(qts);
+++    unlink(rom);
+++}
+++
+++int main(int argc, char **argv)
+++{
+++    g_test_init(&argc, &argv, NULL);
+++
+++    if (qtest_has_accel("tcg") && qtest_has_machine("pc")) {
+++        qtest_add_func("/x86/fpu/page-cross", test_page_cross);
+++    }
+++    return g_test_run();
+++}
+diff --git a/debian/patches/wsh/0491-target-i386-keep-o-s-a-and-p-flags-in-bt-bts-btr-and.patch b/debian/patches/wsh/0491-target-i386-keep-o-s-a-and-p-flags-in-bt-bts-btr-and.patch
+new file mode 100644
+index 0000000..4d9f5f5
+--- /dev/null
++++ b/debian/patches/wsh/0491-target-i386-keep-o-s-a-and-p-flags-in-bt-bts-btr-and.patch
+@@ -0,0 +1,56 @@
++From: Antoni Sawicki <as@tenoware.com>
++Subject: [PATCH] target/i386: keep o, s, a and p flags in bt, bts, btr and btc
++
++BT and its friends set CF and leave ZF alone. The SDM calls OF, SF,
++AF and PF undefined, but processors leave them unchanged as well, and
++compiled code relies on that. TCG switched to a SAR cc_op, which gave
++a new OF from the shifted value.
++
++OpenVMS x86-64 V9.2-3 does "dec; bt; lahf; jg" in RMS and needs OF
++from the DEC. With the wrong OF the loop never ended, RMS made
++buffers until it failed with RMS-F-BUG, and the boot crashed. Now
++OpenVMS boots and installs under TCG.
++
++Origin: https://github.com/tenox7/lemu/commit/1e65be3fb43f88ec4316093a292e5432b302dfda
++---
++diff --git a/target/i386/tcg/emit.c.inc b/target/i386/tcg/emit.c.inc
++index 19b66da..83a39ae 100644
++--- a/target/i386/tcg/emit.c.inc
+++++ b/target/i386/tcg/emit.c.inc
++@@ -1458,29 +1458,16 @@ static TCGv gen_bt_mask(DisasContext *s, X86DecodedInsn *decode)
++ static void gen_bt_flags(DisasContext *s, X86DecodedInsn *decode, TCGv src,
++                          TCGv count, TCGv mask)
++ {
++-    TCGv cf;
+++    TCGv cf = tcg_temp_new();
++ 
++     /*
++-     * C is the result of the test, Z is unchanged, and the others
++-     * are all undefined.
+++     * C is the result of the test, Z is unchanged.  The SDM calls O, S, A
+++     * and P undefined, but real processors leave them unchanged too, and
+++     * code relies on that: OpenVMS x86-64 does "dec; bt; lahf; jg" and
+++     * expects O from the DEC.  So keep every flag but C.
++      */
++-    if (s->cc_op == CC_OP_DYNAMIC || CC_OP_HAS_EFLAGS(s->cc_op)) {
++-        /* Generate EFLAGS and replace the C bit.  */
++-        cf = tcg_temp_new();
++-        tcg_gen_setcond_tl(TCG_COND_TSTNE, cf, src, mask);
++-        prepare_update_cf(decode, s, cf);
++-    } else {
++-        /*
++-         * Z was going to be computed from the non-zero status of CC_DST.
++-         * We can get that same Z value (and the new C value) by leaving
++-         * CC_DST alone, setting CC_SRC, and using a CC_OP_SAR of the
++-         * same width.
++-         */
++-        decode->cc_src = tcg_temp_new();
++-        decode->cc_dst = cpu_cc_dst;
++-        decode->cc_op = CC_OP_SARB + cc_op_size(s->cc_op);
++-        tcg_gen_shr_tl(decode->cc_src, src, count);
++-    }
+++    tcg_gen_setcond_tl(TCG_COND_TSTNE, cf, src, mask);
+++    prepare_update_cf(decode, s, cf);
++ }
++ 
++ static void gen_BT(DisasContext *s, X86DecodedInsn *decode)
+diff --git a/debian/patches/wsh/0492-tests-qtest-test-the-flags-after-bt-bts-btr-and-btc.patch b/debian/patches/wsh/0492-tests-qtest-test-the-flags-after-bt-bts-btr-and-btc.patch
+new file mode 100644
+index 0000000..df1feae
+--- /dev/null
++++ b/debian/patches/wsh/0492-tests-qtest-test-the-flags-after-bt-bts-btr-and-btc.patch
+@@ -0,0 +1,199 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test the flags after bt, bts, btr and btc
++
++New x86-bt-flags-test: each of the four, with the bit number in a register
++and as an immediate, after eight instructions that set the flags. Only CF
++may change. An Intel Core i9-9900K gives the same flags under KVM.
++
++Signed-off-by: Hans Christian Winther-Sorensen <hc@wsh.no>
++---
++diff --git a/tests/qtest/meson.build b/tests/qtest/meson.build
++index 5a2f764..cdddbf0 100644
++--- a/tests/qtest/meson.build
+++++ b/tests/qtest/meson.build
++@@ -60,6 +60,7 @@ qtests_i386 = \
++   (config_all_devices.has_key('CONFIG_FDC_ISA') ? ['fdc-test'] : []) +                      \
++   (config_all_devices.has_key('CONFIG_I440FX') ? ['fw_cfg-test'] : []) +                    \
++   (config_all_devices.has_key('CONFIG_I440FX') ? ['x86-fpu-page-cross-test'] : []) +        \
+++  (config_all_devices.has_key('CONFIG_I440FX') ? ['x86-bt-flags-test'] : []) +              \
++   (config_all_devices.has_key('CONFIG_Q35') ? ['e820-test'] : []) +                          \
++   (config_all_devices.has_key('CONFIG_FW_CFG_DMA') ? ['vmcoreinfo-test'] : []) +            \
++   (config_all_devices.has_key('CONFIG_Q35') ? ['dump-test'] : []) +                         \
++diff --git a/tests/qtest/x86-bt-flags-test.c b/tests/qtest/x86-bt-flags-test.c
++new file mode 100644
++index 0000000..65256bb
++--- /dev/null
+++++ b/tests/qtest/x86-bt-flags-test.c
++@@ -0,0 +1,172 @@
+++/*
+++ * QTest: the flags after bt, bts, btr and btc (x86, TCG)
+++ *
+++ * The four set CF to the bit and leave ZF alone. The manuals call OF, SF, AF
+++ * and PF undefined, but processors leave them alone too, and compiled code
+++ * relies on it: OpenVMS x86-64 does "dec; bt; lahf; jg". The translator gave
+++ * a new OF, SF, AF and PF whenever the flags came from an instruction whose
+++ * condition codes it still kept aside.
+++ *
+++ * The program runs in real mode. For each case it executes an instruction
+++ * that sets the flags and saves them, then executes it again with one of the
+++ * four after it and saves the flags again. Only CF may differ.
+++ *
+++ * SPDX-License-Identifier: GPL-2.0-or-later
+++ */
+++
+++#include "qemu/osdep.h"
+++#include "qemu/units.h"
+++#include "libqtest.h"
+++
+++#define PROG_PA         0x1000
+++#define STACK_TOP       0x7000
+++#define RES_PA          0x7000
+++#define DONE_PA         0x7ffc
+++
+++#define CF              0x001
+++#define STATUS_FLAGS    0x8d5   /* OF, SF, ZF, AF, PF and CF */
+++
+++#define BX_VALUE        0x5a5a
+++
+++/* What sets the flags: on %ax, 16 bits */
+++static const struct {
+++    const char *name;
+++    uint16_t ax;
+++    uint8_t insn[3];
+++    int len;
+++} setters[] = {
+++    { "dec",  0x8000, { 0x48 }, 1 },
+++    { "inc",  0x7fff, { 0x40 }, 1 },
+++    { "add",  0x7fff, { 0x05, 0x01, 0x00 }, 3 },        /* add $1, %ax */
+++    { "sub",  0x8000, { 0x2d, 0x01, 0x00 }, 3 },        /* sub $1, %ax */
+++    { "cmp",  0x1234, { 0x39, 0xc0 }, 2 },              /* cmp %ax, %ax */
+++    { "and",  0x8001, { 0x21, 0xc0 }, 2 },              /* and %ax, %ax */
+++    { "shl",  0x4000, { 0xd1, 0xe0 }, 2 },              /* shl $1, %ax */
+++    { "neg",  0x8000, { 0xf7, 0xd8 }, 2 },
+++};
+++
+++/* On %bx; the bit number is in %cx or an immediate */
+++static const struct {
+++    const char *name;
+++    uint8_t reg_op;
+++    uint8_t imm_modrm;
+++} bit_ops[] = {
+++    { "bt",  0xa3, 0xe3 },
+++    { "bts", 0xab, 0xeb },
+++    { "btr", 0xb3, 0xf3 },
+++    { "btc", 0xbb, 0xfb },
+++};
+++
+++static void emit(GByteArray *prog, const uint8_t *insn, int len)
+++{
+++    g_byte_array_append(prog, insn, len);
+++}
+++
+++#define EMIT(prog, ...) do {                            \
+++    const uint8_t insn_[] = { __VA_ARGS__ };            \
+++    emit(prog, insn_, sizeof(insn_));                   \
+++} while (0)
+++
+++static void emit_set_flags(GByteArray *prog, int i, int bit)
+++{
+++    EMIT(prog, 0xb8, setters[i].ax & 0xff, setters[i].ax >> 8); /* mov ax */
+++    EMIT(prog, 0xbb, BX_VALUE & 0xff, BX_VALUE >> 8);           /* mov bx */
+++    EMIT(prog, 0xb9, bit, 0x00);                                /* mov cx */
+++    emit(prog, setters[i].insn, setters[i].len);
+++}
+++
+++static void emit_save_flags(GByteArray *prog, int addr)
+++{
+++    EMIT(prog, 0x9c);                                   /* pushf */
+++    EMIT(prog, 0x8f, 0x06, addr & 0xff, addr >> 8);     /* popw addr */
+++}
+++
+++/* ROM: the reset vector jumps to 0000:PROG_PA */
+++static char *write_rom(void)
+++{
+++    g_autofree uint8_t *rom = g_malloc0(64 * KiB);
+++    char *path = NULL;
+++    int fd;
+++
+++    rom[0xfff0] = 0xea;
+++    rom[0xfff1] = PROG_PA & 0xff;
+++    rom[0xfff2] = PROG_PA >> 8;
+++    fd = g_file_open_tmp("x86-bt-flags-XXXXXX.bin", &path, NULL);
+++    g_assert_cmpint(fd, >=, 0);
+++    g_assert_cmpint(write(fd, rom, 64 * KiB), ==, 64 * KiB);
+++    close(fd);
+++    return path;
+++}
+++
+++static void test_flags(void)
+++{
+++    g_autofree char *rom = write_rom();
+++    g_autoptr(GByteArray) prog = g_byte_array_new();
+++    QTestState *qts = qtest_initf("-machine pc -accel tcg -nodefaults "
+++                                  "-bios %s -S", rom);
+++    int i, op, imm, bit, res = RES_PA;
+++
+++    EMIT(prog, 0xfa, 0x31, 0xc0, 0x8e, 0xd8, 0x8e, 0xd0); /* cli; ds, ss = 0 */
+++    EMIT(prog, 0xbc, STACK_TOP & 0xff, STACK_TOP >> 8);   /* mov $.., %sp */
+++    for (i = 0; i < ARRAY_SIZE(setters); i++) {
+++        for (op = 0; op < ARRAY_SIZE(bit_ops); op++) {
+++            for (imm = 0; imm < 2; imm++) {
+++                for (bit = 0; bit < 2; bit++) {
+++                    emit_set_flags(prog, i, bit);
+++                    emit_save_flags(prog, res);
+++                    emit_set_flags(prog, i, bit);
+++                    if (imm) {
+++                        EMIT(prog, 0x0f, 0xba, bit_ops[op].imm_modrm, bit);
+++                    } else {
+++                        EMIT(prog, 0x0f, bit_ops[op].reg_op, 0xcb);
+++                    }
+++                    emit_save_flags(prog, res + 2);
+++                    res += 4;
+++                }
+++            }
+++        }
+++    }
+++    EMIT(prog, 0xc7, 0x06, DONE_PA & 0xff, DONE_PA >> 8, 0x01, 0x00);
+++    EMIT(prog, 0xf4, 0xeb, 0xfd);                       /* 1: hlt; jmp 1b */
+++    g_assert_cmpint(PROG_PA + prog->len, <, STACK_TOP - 0x100);
+++    g_assert_cmpint(res, <=, DONE_PA);
+++    qtest_memwrite(qts, PROG_PA, prog->data, prog->len);
+++    qtest_writew(qts, DONE_PA, 0);
+++
+++    qtest_qmp_assert_success(qts, "{'execute': 'cont'}");
+++    for (i = 0; i < 500 && qtest_readw(qts, DONE_PA) != 1; i++) {
+++        g_usleep(10 * 1000);
+++    }
+++    g_assert_cmphex(qtest_readw(qts, DONE_PA), ==, 1);
+++
+++    res = RES_PA;
+++    for (i = 0; i < ARRAY_SIZE(setters); i++) {
+++        for (op = 0; op < ARRAY_SIZE(bit_ops); op++) {
+++            for (imm = 0; imm < 2; imm++) {
+++                for (bit = 0; bit < 2; bit++) {
+++                    uint16_t before = qtest_readw(qts, res) & STATUS_FLAGS;
+++                    uint16_t after = qtest_readw(qts, res + 2) & STATUS_FLAGS;
+++
+++                    g_test_message("%s, %s %s, bit %d: 0x%03x -> 0x%03x",
+++                                   setters[i].name, bit_ops[op].name,
+++                                   imm ? "imm" : "reg", bit, before, after);
+++                    g_assert_cmphex(after, ==, (before & ~CF) |
+++                                    ((BX_VALUE >> bit) & 1));
+++                    res += 4;
+++                }
+++            }
+++        }
+++    }
+++    qtest_quit(qts);
+++    unlink(rom);
+++}
+++
+++int main(int argc, char **argv)
+++{
+++    g_test_init(&argc, &argv, NULL);
+++
+++    if (qtest_has_accel("tcg") && qtest_has_machine("pc")) {
+++        qtest_add_func("/x86/bt/flags", test_flags);
 ++    }
 ++    return g_test_run();
 ++}
