@@ -135,6 +135,14 @@ async function installedHas(file: string, text: string): Promise<boolean> {
 }
 
 /**
+ * Whether a line of the file in the container matches the extended regular expression: for a probe of a
+ * list that later packages may add to, which its whole text would miss.
+ */
+async function installedMatches(file: string, regex: string): Promise<boolean> {
+  return (await pveExec(['grep', '-qE', '--', regex, file])).code === 0
+}
+
+/**
  * Whether the installed qemu-server refuses efidisk0 and tpmstate0 on sparc32 (up to 9.2.20+wsh3 it
  * took a tpmstate0, and the VM then failed to start: qemu-system-sparc has no tpm-tis).
  * TODO: remove with its test.fail() once a qemu-server with it is published.
@@ -165,7 +173,7 @@ export async function pveManagerHidesSparcFwDisks(): Promise<boolean> {
  * `sun-keyboard=on` on the machine). TODO: remove with the skips once a qemu-server with it is published.
  */
 export async function qemuServerHasSparc64Ati(): Promise<boolean> {
-  return installedHas('/usr/share/perl5/PVE/QemuServer/Machine.pm', 'vga => [qw(std ati serial0 none)]')
+  return installedMatches('/usr/share/perl5/PVE/QemuServer/Machine.pm', String.raw`vga => \[qw\(([^)]* )?ati[ )]`)
 }
 
 /**
@@ -215,7 +223,7 @@ export async function pveManagerHasSparc64Ati(): Promise<boolean> {
  * 8 MiB, `-global ati-rage-pro.vram-mb`). TODO: remove with the skips once a qemu-server with it is published.
  */
 export async function qemuServerHasSparc64AtiMemory(): Promise<boolean> {
-  return installedHas('/usr/share/perl5/PVE/QemuServer/Machine.pm', "'ati-memory' => [4, 6, 8]")
+  return installedHas('/usr/share/perl5/PVE/QemuServer/Machine.pm', "'ati-memory' =>")
 }
 
 /**
