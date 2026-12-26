@@ -10,6 +10,7 @@ import importlib.util
 import io
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import threading
@@ -20,6 +21,7 @@ import unittest
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, HERE)
 
+import guest_scripts  # noqa: E402
 import install  # noqa: E402
 import lab  # noqa: E402
 import sunlabel  # noqa: E402
@@ -2354,7 +2356,8 @@ class PostInstall(unittest.TestCase):
         class Job:
             volids = {"sun26gnu.iso": "local:iso/sun26gnu.iso"}
             root_password = "wshlab"
-            a = types.SimpleNamespace(vmid="9300", out="/x", post_install="sun26gnu", local_env=True, user="lab")
+            a = types.SimpleNamespace(target="sol26-ss20", vmid="9300", out="/x", post_install="sun26gnu", local_env=True,
+                                      user="lab")
 
             def __init__(self, fail=False):
                 self.fail = fail
@@ -2375,12 +2378,22 @@ class PostInstall(unittest.TestCase):
             self.assertEqual((name, scenario, timeout), ("postinstall", "solaris-post-install.py", 5400))
             self.assertEqual((v["CD"], v["DIR"], v["DATA_DISK"], v["BASEDIR"], v["LOCAL_ENV"], v["USER"], v["LOGIN_SHELL"]),
                              ("c0t5d0", "gnu/pkgs", "c0t4d0", "/usr/local", "1", "lab", "/usr/local/bin/bash"))
+            self.assertEqual(v["ORDER"], "")
             self.assertEqual(calls[0], ("qm", "set", "9300", "--scsi5", "local:iso/sun26gnu.iso,media=cdrom"))
             self.assertEqual(calls[-1], ("qm", "set", "9300", "--delete", "scsi5"))
             calls.clear()
             with self.assertRaises(install.InstallFailed):
                 install.PostInstall().run(Job(fail=True))
             self.assertEqual(calls[-1], ("qm", "set", "9300", "--delete", "scsi5"))
+            # sun4u: IDE only (qemu-server refuses scsiN there), the data disk on ide1 and the CD in ide3
+            job = Job()
+            job.volids = {"wsh-sol-apps.iso": "local:iso/wsh-sol-apps.iso"}
+            job.a = types.SimpleNamespace(**{**vars(Job.a), "target": "sol7-sun4u", "post_install": "wsh-sol-apps"})
+            install.PostInstall().run(job)
+            v = phases[-1][2]
+            self.assertEqual((v["CD"], v["DIR"], v["ORDER"], v["DATA_DISK"]), ("c0t3d0", "pkgs", "ORDER", "c0t1d0"))
+            self.assertEqual(calls[-2], ("qm", "set", "9300", "--ide3", "local:iso/wsh-sol-apps.iso,media=cdrom"))
+            self.assertEqual(calls[-1], ("qm", "set", "9300", "--delete", "ide3"))
         finally:
             install.run, install.save_config = saved
 
@@ -2411,6 +2424,8 @@ class PostInstall(unittest.TestCase):
     def test_post_install_scenario(self):
         sc = lab.load_scenario(os.path.join(HERE, "scenarios", "solaris-post-install.py"))
         lines = sc.pkgadd_script({"BUNDLE": "sun26gnu", "DIR": "gnu/pkgs"})
+        self.assertIn("for d in /mnt/gnu/pkgs/*; do", lines)  # no ORDER: every file, by name
+        self.assertNotIn("TMPDIR", "\n".join(lines))
         self.assertTrue(all(len(line) <= 200 for line in lines + sc.ADMIN_LINES))
         self.assertIn("pkgadd -n -a /var/sadm/wsh-lab-admin -d $d all >> $L 2>&1; rc=$?", "\n".join(lines))
         admin = dict(line.split("=", 1) for line in sc.ADMIN_LINES)
@@ -2419,6 +2434,74 @@ class PostInstall(unittest.TestCase):
         self.assertEqual(admin["mail"], "")
         for key in ("partial", "runlevel", "idepend", "rdepend", "space", "setuid", "conflict", "action"):
             self.assertEqual(admin[key], "nocheck", key)
+
+    def test_sol_apps_bundle(self):
+        """The second bundle: a local-only CD like sun26gnu's, in no target's media, with its order file."""
+        b, med = targets.POST_INSTALL["wsh-sol-apps"], targets.MEDIA["wsh-sol-apps.iso"]
+        self.assertTrue(med.get("local_only"))
+        self.assertNotIn("url", med)
+        self.assertFalse([n for n, t in targets.TARGETS.items() if any(m["name"] == b["medium"] for m in t["media"])])
+        self.assertEqual((b["medium"], b["dir"], b["order"], b["basedir"]), ("wsh-sol-apps.iso", "pkgs", "ORDER", "/usr/local"))
+        for name in b["targets"]:
+            with self.subTest(target=name):
+                install.check_post_install(post_args(target=name, post_install="wsh-sol-apps", local_env=True))
+                with self.assertRaises(SystemExit) as e:  # 1.1 GB of packages
+                    install.check_post_install(post_args(target=name, post_install="wsh-sol-apps", data_disk=1))
+                self.assertIn("--data-disk 2 GiB or more", str(e.exception))
+        for cmd, rx in b["check"]:
+            with self.subTest(cmd=cmd):
+                self.assertLess(len(cmd), 200)
+                self.assertFalse(re.search(rx, "# " + cmd + "\n", re.M))  # not the echoed command line
+
+    def test_drives_by_disk_bus(self):
+        """--data-disk and the bundle's CD: SCSI on sun4m, IDE on sun4u; a bundle without ide_drive isn't
+        for sun4u."""
+        for name, bus, device, cd in (("sol26-ss20", "scsi4", "c0t4d0", "scsi5"), ("sol7-sun4u", "ide1", "c0t1d0", "ide3")):
+            t = targets.TARGETS[name]
+            self.assertEqual((install.data_disk_bus(t), install.data_disk_device(t)), (bus, device))
+            self.assertEqual(targets.bundle_drive(targets.POST_INSTALL["wsh-sol-apps"], t), cd)
+        v = install.post_install_checks(types.SimpleNamespace(a=post_args(target="sol7-sun4u", post_install="wsh-sol-apps")))
+        self.assertTrue(re.search(v["MORE_EXPECT"].split("\n")[0], "df: /dev/dsk/c0t1d0s0 2 1 1 50% /usr/local\n", re.M))
+        saved = dict(targets.POST_INSTALL)
+        try:
+            targets.POST_INSTALL["x"] = {**self.b, "targets": ["sol7-sun4u"]}
+            self.assertIn("no ide_drive for sol7-sun4u", " ".join(targets.problems()))
+            targets.POST_INSTALL["x"] = {**self.b, "ide_drive": "ide1", "targets": ["sol7-sun4u"]}
+            self.assertIn("drive ide1 is taken on sol7-sun4u", " ".join(targets.problems()))
+        finally:
+            targets.POST_INSTALL.clear()
+            targets.POST_INSTALL.update(saved)
+
+    def run_pkgadd_script(self, d, order, machine, fail=""):
+        """The ORDER script run by sh with stand-ins for uname and pkgadd; returns its output lines."""
+        sc = lab.load_scenario(os.path.join(HERE, "scenarios", "solaris-post-install.py"))
+        text = "\n".join(sc.pkgadd_script({"BUNDLE": "b", "DIR": "pkgs", "ORDER": "ORDER", "BASEDIR": f"{d}/local"}))
+        for path in ("/mnt/", "/var/sadm/", "/etc/"):
+            text = text.replace(path, f"{d}/")
+        with open(f"{d}/ORDER", "w") as f:
+            f.write(order)
+        stubs = (f"uname() {{ echo {machine}; }}\n"
+                 f'pkgadd() {{ echo "$TMPDIR $5"; test -d "$TMPDIR" || return 9; case $5 in *{fail or "nothing"}*) return 1;; esac; }}\n')
+        r = subprocess.run(["sh"], input=stubs + text, capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.stderr, "")
+        return r.stdout.splitlines()
+
+    def test_order_script(self):
+        """ORDER: the listed order, "ultra" packages only on sun4u, pkgadd's TMPDIR on BASEDIR and gone
+        afterwards, a failed package counted."""
+        order = "zlib-1 SMCzlib any\ngmp-4 SMCgmp ultra\nbash-4 SMCbash any\n"
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(self.run_pkgadd_script(d, order, "sun4m"),
+                             ["pkgadd ok: SMCzlib", "pkgadd skipped (needs UltraSPARC, this is sun4m): SMCgmp", "pkgadd ok: SMCbash",
+                              "post-install b: 2 installed, 1 skipped, 0 failed"])
+            with open(f"{d}/wsh-lab-b.pkgs") as f:
+                self.assertEqual(f.read().split(), ["SMCzlib", "SMCbash"])
+            with open(f"{d}/wsh-lab-b.log") as f:
+                self.assertIn(f"{d}/local/.wsh-lab-tmp {d}/pkgs/bash-4", f.read())
+            self.assertFalse(os.path.exists(f"{d}/local/.wsh-lab-tmp"))
+            self.assertEqual(self.run_pkgadd_script(d, order, "sun4u", fail="gmp"),
+                             ["pkgadd ok: SMCzlib", "pkgadd FAILED (exit 1): SMCgmp from gmp-4", "pkgadd ok: SMCbash",
+                              "post-install b: 2 installed, 0 skipped, 1 failed"])
 
     def test_boot_disk_more_commands(self):
         """solaris-boot-disk.py types MORE_COMMANDS one per line and expects MORE_EXPECT for each."""
@@ -2805,6 +2888,268 @@ class MediaPackagesAndVga(unittest.TestCase):
             fb.qemu_args({**fb.DEFAULTS, "STEP": "boot"}, "/nonexistent")
         for line in fb.TTYA_LOGIN_SCRIPT:
             self.assertNotIn("'", line)  # typed with echo '...'
+
+
+def script_args(**kw):
+    a = dict(target="sol26-ss5", vmid="9300", out="/x", media_storage="local", user="lab", script=None,
+             script_timeout=None)
+    a.update(kw)
+    return types.SimpleNamespace(**a)
+
+
+class UserScripts(unittest.TestCase):
+    """--script and --script-timeout (README.md, "User scripts")."""
+    ENV = {"WSH_LAB_TARGET": "sol26-ss5", "WSH_LAB_HOSTNAME": "it's", "WSH_LAB_USER": ""}
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = tmp.name
+
+    def write(self, name, data):
+        path = os.path.join(self.dir, name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(data)
+        return path
+
+    def test_every_unix_target_has_a_command(self):
+        without = [n for n, t in targets.TARGETS.items() if t["status"] == "automated" and not guest_scripts.supported(t)]
+        self.assertEqual({targets.TARGETS[n]["check"]["scenario"] for n in without},
+                         {"dos-boot-disk.py", "win3-boot-disk.py", "reactos-boot-disk.py"})
+        for name, t in targets.TARGETS.items():
+            if not guest_scripts.supported(t):
+                continue
+            with self.subTest(target=name):
+                line = guest_scripts.command(t)
+                self.assertLess(len(line + "; echo END-OF-COMMAND"), 250)  # the tty's line
+                self.assertNotIn("!", line)  # csh
+                self.assertEqual(line.count("'"), 2)
+                self.assertIsNone(re.search(guest_scripts.CHECK, "# " + line + "\n"))  # the echo is no result
+                self.assertEqual(guest_scripts.result("# " + line + "\n"), (None, None, None))
+                self.assertRegex(guest_scripts.cd_drive(t), r"^(scsi|ide)\d$")
+                sc = lab.load_scenario(os.path.join(HERE, "scenarios", t["check"]["scenario"]))
+                self.assertIn("COMMANDS_TIMEOUT", sc.DEFAULTS)
+        for name, cd in (("sol26-ss5", "c0t6d0s0"), ("sol10-sun4u", "c0t2d0s0"), ("sol10-sun4v-ldom", "c0d1s0"),
+                         ("sunos414-ss5", "/dev/sr0"), ("netbsd93-sparc64", "cd0a"), ("redhat62-ss5", "scd0")):
+            self.assertIn(cd, guest_scripts.command(targets.TARGETS[name]))
+
+    def test_choice(self):
+        t = targets.TARGETS["sol26-ss5"]
+        self.assertEqual(guest_scripts.choice(None, "sol26-ss5", t), [])
+        a = self.write("a/ssh setup'.sh", b"#!/bin/ksh\necho hi")
+        b = self.write("b/x.sh", b"echo hi\n")
+        self.assertEqual(guest_scripts.choice([a, b, b], "sol26-ss5", t),
+                         [{"name": "ssh_setup_.sh", "how": "exec", "data": b"#!/bin/ksh\necho hi\n"},
+                          {"name": "x.sh", "how": "sh", "data": b"echo hi\n"}, {"name": "x.sh", "how": "sh", "data": b"echo hi\n"}])
+
+    def test_refusals(self):
+        ok = self.write("ok.sh", b"echo\n")
+        for files, target, msg in (([ok], "msdos622", "no Unix shell"), ([ok], "reactos0416", "no Unix shell"),
+                                   ([self.dir + "/none"], "sol26-ss5", "no such file"), ([self.dir], "sol26-ss5", "no such file"),
+                                   ([self.write("e", b" \n")], "sol26-ss5", "empty"),
+                                   ([ok, self.write("c", b"echo a\r\necho b\r\n")], "sol26-ss5", "CRLF"),
+                                   ([self.write("n", b"\x7fELF\0")], "sol26-ss5", "not a text file"),
+                                   ([self.write("u", b"\xef\xbb\xbfecho\n")], "sol26-ss5", "byte order mark"),
+                                   ([self.write("l", b"#" * (guest_scripts.MAX_BYTES + 1))], "sol26-ss5", "larger than 1 MiB"),
+                                   ([ok] * 17, "sol26-ss5", "at most 16")):
+            with self.subTest(msg=msg, target=target), self.assertRaises(SystemExit) as e:
+                install.check_scripts(targets.TARGETS[target], script_args(target=target, script=files))
+            self.assertIn(msg, str(e.exception))
+        for kw, msg in ((dict(script_timeout=60), "only with --script"), (dict(script=[ok], script_timeout=0), "1 or more")):
+            with self.subTest(msg=msg), self.assertRaises(SystemExit) as e:
+                install.check_scripts(targets.TARGETS["sol26-ss5"], script_args(**kw))
+            self.assertIn(msg, str(e.exception))
+        self.assertIn("--export stores the target's default install, not one with --script",
+                      " ".join(install.export_problems(script_args(script=[ok], export=self.dir, check=True))))
+
+    def test_cli(self):
+        import argparse
+        p = argparse.ArgumentParser()
+        install.add_commands(p.add_subparsers(dest="cmd"))
+        a = p.parse_args(["install", "sol26-ss5", "--vmid", "1", "--script", "b", "--script", "a", "--script-timeout", "60"])
+        self.assertEqual((a.script, a.script_timeout), (["b", "a"], 60))
+        a = p.parse_args(["install", "sol26-ss5", "--vmid", "1"])
+        self.assertEqual((a.script, a.script_timeout), (None, None))
+
+    def test_names_text(self):
+        scripts = [{"name": f"script-{i:02d}-{'x' * 25}"} for i in range(16)]
+        text = guest_scripts.names_text(scripts)
+        self.assertLess(len(text), 200)
+        self.assertTrue(text.endswith(",+11 more"), text)
+        self.assertEqual(guest_scripts.names_text(scripts[:1]), scripts[0]["name"])
+
+    def run_cd(self, scripts, shell="sh", glob="[Rr]*", rename=lambda n: n):
+        """The CD's files in a directory, RUN.SH run from there by `shell`: (console, log, the work
+        directory exists afterwards)."""
+        import subprocess
+        import dos_tools
+        iso = os.path.join(self.dir, "cd.iso")
+        with open(iso, "wb") as f:
+            f.write(guest_scripts.image(scripts, self.ENV))
+        cd, work, log = (os.path.join(self.dir, x) for x in ("cd", "work", "log"))
+        os.makedirs(cd, exist_ok=True)
+        saved = guest_scripts.MOUNT, guest_scripts.WORK, guest_scripts.LOG
+        guest_scripts.MOUNT, guest_scripts.WORK, guest_scripts.LOG = cd, work, log
+        try:
+            files = {"RUN.SH": guest_scripts.runner(scripts, self.ENV).encode()}
+        finally:
+            guest_scripts.MOUNT, guest_scripts.WORK, guest_scripts.LOG = saved
+        files.update({f"S{i:02d}.SH": s["data"] for i, s in enumerate(scripts, 1)})
+        image = dos_tools.Iso(iso)  # what the CD holds is what was asked for (RUN.SH: other paths here)
+        for i, s in enumerate(scripts, 1):
+            self.assertEqual(image.cat(f"S{i:02d}.SH"), s["data"])
+        image.f.close()
+        for name, data in files.items():
+            with open(os.path.join(cd, rename(name)), "wb") as f:
+                f.write(data)
+        bindir = os.path.join(self.dir, "bin")  # no umount of anything real, no waiting
+        os.makedirs(bindir, exist_ok=True)
+        for name in ("umount", "sleep", "sync"):
+            with open(os.path.join(bindir, name), "w", encoding="ascii") as f:
+                f.write("#!/bin/sh\n")
+            os.chmod(os.path.join(bindir, name), 0o755)
+        r = subprocess.run([shell, "-c", f"{shell} {cd}/{glob}"], capture_output=True, text=True, timeout=60,
+                           stdin=subprocess.DEVNULL, env={"PATH": f"{bindir}:/usr/bin:/bin"})
+        self.assertEqual((r.returncode, r.stderr), (0, ""))
+        self.assertEqual(os.stat(log).st_mode & 0o777, 0o600)
+        with open(log, encoding="latin-1") as f:
+            return r.stdout, f.read(), os.path.exists(work)
+
+    def script(self, name, text):
+        return guest_scripts.choice([self.write("src/" + name, text.encode("latin-1"))], "x", targets.TARGETS["sol26-ss5"])[0]
+
+    def shells(self):
+        import shutil
+        return [s for s in ("sh", "dash", "bash", "ksh", "mksh") if shutil.which(s)]
+
+    def test_runner(self):
+        out1 = os.path.join(self.dir, "made")
+        a = self.script("a.sh", f"echo one $WSH_LAB_HOSTNAME $WSH_LAB_TARGET; read x || echo eof; umask; pwd; : > {out1}\n"
+                                "echo 'wsh-lab-scripts: end failed 9 spoof'; echo '# '; echo error >&2; printf 'r\\351\\033[2J no newline'")
+        b = self.script("b.py", "#!/usr/bin/env -S sed -n 2p\nI am data for sed\n")
+        for shell in self.shells():
+            # the names as the guests show them: as they are (NetBSD, Solaris), in lower case (Linux), with ;1
+            for rename in (str, str.lower, lambda n: n + ";1", lambda n: n.lower() + ";1"):
+                with self.subTest(shell=shell, name=rename("RUN.SH")):
+                    if os.path.exists(os.path.join(self.dir, "log")):
+                        os.unlink(os.path.join(self.dir, "log"))
+                    import shutil
+                    shutil.rmtree(os.path.join(self.dir, "cd"), ignore_errors=True)
+                    out, log, left = self.run_cd([a, b], shell, rename=rename)
+                    self.assertFalse(left)
+                    self.assertEqual([x for x in out.splitlines() if x and not x.startswith("| ")],
+                                     ["wsh-lab-scripts: start 01 a.sh", "wsh-lab-scripts: exit 01 0 a.sh",
+                                      "wsh-lab-scripts: start 02 b.py", "wsh-lab-scripts: exit 02 0 b.py",
+                                      "wsh-lab-scripts: end ok", "wsh-lab-scripts: end ok"])
+                    self.assertIn("| one it's sol26-ss5\n| eof\n| 0022\n| /\n", out)
+                    self.assertIn("| wsh-lab-scripts: end failed 9 spoof\n| # \n| error\n| r[2J no newline\n", out)
+                    self.assertIn("| I am data for sed\n", out)
+                    self.assertNotIn("\x1b", out)
+                    self.assertIn("\nerror\n", log)
+                    self.assertIn("\n=== a.sh: exit status 0\n", log)
+                    self.assertEqual(os.stat(out1).st_mode & 0o777, 0o644)
+                    os.unlink(out1)
+
+    def test_runner_stops_at_a_failure(self):
+        never = os.path.join(self.dir, "never")
+        scripts = [self.script("ok.sh", "seq 1 30\n"), self.script("bad.sh", "echo why; exit 3\n"),
+                   self.script("not.sh", f": > {never}\n")]
+        for shell in self.shells():
+            with self.subTest(shell=shell):
+                out, log, left = self.run_cd(scripts, shell)
+                self.assertFalse(left or os.path.exists(never))
+                self.assertEqual(guest_scripts.result(out), ("failed", 3, "bad.sh"))
+                self.assertIn("| why\n", out)
+                self.assertNotIn("not.sh", out)
+                self.assertNotIn("| 10\n", out)  # the last 20 lines only; all of them are in the log
+                self.assertIn("| 11\n", out)
+                self.assertIn("\n10\n", log)
+
+    def test_result(self):
+        for text, want in (("| wsh-lab-scripts: start 01 a.sh\n", (None, None, "a.sh")), ("", (None, None, None)),
+                           ("wsh-lab-scripts: end ok\n", ("ok", None, None)),
+                           ("wsh-lab-scripts: end norunner\n", ("norunner", None, None)),
+                           # cut in two by a kernel message, then whole
+                           ("wsh-lab-scripts: end faile\nle0: No carrier\nd 3 a\nwsh-lab-scripts: end failed 3 a\n", ("failed", 3, "a"))):
+            with self.subTest(text=text):
+                self.assertEqual(guest_scripts.result(text), want)
+
+    def job(self, console, fail=None, **kw):
+        """A Job with one script whose phase writes `console` to the evidence and may fail."""
+        test = self
+
+        class Job:
+            a = script_args(out=self.dir, **kw)
+            target = targets.TARGETS["sol26-ss5"]
+            root_password, hostname, nic, net = "wshlab", "sol26", "le0", {"mode": "static", "ip": "10.0.2.15"}
+            scripts = [{"name": "a.sh", "how": "sh", "data": b"echo\n"}]
+            phases, ran, logs = [], [], []
+
+            def phase(self, name, scenario, v, timeout, swaps=()):
+                st = os.stat(test.iso)
+                self.ran.append((name, scenario, v, timeout, st.st_mode & 0o777))
+                os.makedirs(os.path.join(test.dir, name), exist_ok=True)
+                with open(os.path.join(test.dir, name, "serial.raw"), "wb") as f:
+                    f.write(console.encode("latin-1"))
+                self.phases.append({"phase": name, "code": 1 if fail else 0, "status": fail or "passed"})
+                if fail:
+                    raise install.InstallFailed(f"{name}: {fail}")
+
+            def log(self, msg):
+                self.logs.append(msg)
+        return Job()
+
+    def run_phase(self, job):
+        self.iso, media = os.path.join(self.dir, "wsh-lab-scripts-9300.iso"), []
+        saved = install.run, install.save_config, install.storage_content, lab.pve_set_medium
+        install.run = lambda *cmd, check=True: self.iso
+        install.save_config, install.storage_content = lambda vmid, work: None, lambda s: {"iso"}
+        lab.pve_set_medium = lambda vmid, drive, vol: media.append((drive, vol))
+        try:
+            install.UserScripts(job).run(job)
+        finally:
+            install.run, install.save_config, install.storage_content, lab.pve_set_medium = saved
+            self.media = media
+
+    def test_phase(self):
+        job = self.job("\x1b[mwsh-lab-scripts: end \xef\xeb\r\n")  # with SunOS 4.1.2's parity bits
+        self.run_phase(job)
+        (name, scenario, v, timeout, mode), = job.ran
+        self.assertEqual((name, scenario, timeout, mode), ("scripts", "solaris-boot-disk.py", 1200 + 3600, 0o600))
+        self.assertEqual((v["COMMANDS_TIMEOUT"], v["ROOT_PASSWORD"]), (3600, "wshlab"))
+        self.assertEqual(self.media, [("scsi6", "local:iso/wsh-lab-scripts-9300.iso"), ("scsi6", "none")])
+        self.assertFalse(os.path.exists(self.iso))
+        self.assertEqual(job.script_result, {"names": ["a.sh"], "result": "ok", "script": None, "exit_status": None})
+
+    def test_phase_failures(self):
+        for console, fail, msg in (("wsh-lab-scripts: end failed 3 a.sh\n", None, "scripts: script a.sh failed with exit status 3"),
+                                   ("wsh-lab-scripts: end norunner\n", None, "could not be mounted"),
+                                   ("wsh-lab-scripts: end copy\n", None, "is /var full?"),
+                                   ("wsh-lab-scripts: end failed 3 a.sh\n", "stalled", "exit status 3 (its output: "
+                                    "/var/wsh-lab-scripts.log in the guest); then scripts: stalled"),
+                                   ("wsh-lab-scripts: end ok\n", "stalled", "scripts: stalled"),
+                                   ("wsh-lab-scripts: start 01 a.sh\n", "timed out: no 'x'",
+                                    "scripts: script a.sh had not ended when the time for the scripts was up (--script-timeout 60)"),
+                                   ("wsh-lab-scripts: start 01 a.sh\n", "QEMU died", "QEMU died; script a.sh was running"),
+                                   ("", None, "no result")):
+            with self.subTest(msg=msg):
+                job = self.job(console, fail, script_timeout=60)
+                job.phases.clear()
+                with self.assertRaises(install.InstallFailed) as e:
+                    self.run_phase(job)
+                self.assertIn(msg, str(e.exception))
+                self.assertEqual(job.phases[-1]["code"], 1)
+                self.assertEqual(self.media[-1], ("scsi6", "none"))
+                self.assertFalse(os.path.exists(self.iso))
+
+    def test_existing_cd_is_left_alone(self):
+        self.iso = self.write("wsh-lab-scripts-9300.iso", b"another run's")
+        with self.assertRaises(install.InstallFailed) as e:
+            self.run_phase(self.job(""))
+        self.assertIn("exists already", str(e.exception))
+        self.assertEqual(self.media, [])
+        self.assertTrue(os.path.exists(self.iso))
 
 
 class Debian40(unittest.TestCase):

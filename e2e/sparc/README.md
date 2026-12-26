@@ -1174,7 +1174,7 @@ again only when asked:
   checksums (and `lab_commit` from `WSH_LAB_COMMIT` when set). Both are written to temporary names
   and renamed when complete, so the previous disk stays until a new install has passed. `--export`
   takes only the target's default install: it refuses `--root-password`, `--user`,
-  `--user-password`, `--data-disk`, `--post-install` and `--template` (the boot test logs in with
+  `--user-password`, `--data-disk`, `--post-install`, `--script` and `--template` (the boot test logs in with
   the default password and checks the first disk), needs `--check` and a writable `DIR`, and
   refuses before installing anything when a file under the stored disk's name has no sidecar of its
   own (it never replaces a disk it didn't write). The `install-` prefix keeps the stored disks apart
@@ -3335,7 +3335,7 @@ Three options for the Solaris targets, after the first boot:
   tested and documented with, and an empty `/usr/local` on its own disk only pays off once something
   installs there, which is what `--post-install` does (it picks `/usr/local` by itself).
 - `--post-install BUNDLE` (`targets.POST_INSTALL`): a CD of SVR4 packages goes into its own drive
-  (`scsi5`, `c0t5d0`) for one more boot only, and is removed again whatever that boot did, as the
+  (`scsi5`, `c0t5d0`; `ide3`, `c0t3d0`, on sun4u) for one more boot only, and is removed again whatever that boot did, as the
   Red Hat answer CD is (`install.PostInstall`). `solaris-post-install.py` checks that the bundle's
   `basedir` is the data disk in `df -k`, makes the drive's device nodes (`drvconfig; disks`), stops
   vold, mounts the CD (`mount -F hsfs -o ro`), writes an admin file (`mail=`,
@@ -3346,7 +3346,7 @@ Three options for the Solaris targets, after the first boot:
   instances in `/etc/wsh-lab-<bundle>.pkgs`. Exit codes 0, 10 and 20 count as added; the phase fails
   when one package fails or none was added. A bundle needs `--data-disk` (its packages go to
   `/usr/local`; `/usr` has about 70 MB free on the 3G and 9G layouts) and is offered only on the
-  targets it was tested on: Solaris 2.6 and 7 on SS-5 and SS-20 (the 2.6 packages run on 7).
+  targets it was tested on (the 2.6 packages run on 7).
 - `--local-env` (with `--post-install`): `/usr/local/bin` and `/usr/local/sbin` at the end of `PATH`
   and `MANPATH` in `/etc/profile` and in the `--user` account's `~/.profile`, and that account's login
   shell the bundle's bash (`usermod -s`). Root keeps `/sbin/sh`: single-user mode mounts only the root
@@ -3360,7 +3360,7 @@ post-install added and, with `--local-env`, root's `PATH`, root's shell and the 
 `which bash` (`MORE_COMMANDS`/`MORE_EXPECT` in `solaris-boot-disk.py`, one console line per command:
 the tty takes 256 characters a line).
 
-The one bundle, `sun26gnu`, is the owner's own CD image of free software packages for Solaris 2.6
+The first bundle, `sun26gnu` (Solaris 2.6 and 7 on SS-5 and SS-20), is the owner's own CD image of free software packages for Solaris 2.6
 (`sun26gnu.iso` in `MEDIA`, `local_only`: no URL, in no target's media, so neither CI nor the
 matrices ever ask for it). Only its `gnu/pkgs` directory is used: 34 package datastreams (bash 4.1,
 coreutils, vim 7.3, wget, curl, less, screen, sudo, rsync, openssl, ncurses, libgcc and others), all
@@ -3392,6 +3392,62 @@ disk with the post-install (the data disk is the same either way), DHCP, and a r
 finished VM by hand beyond the post-install and check boots, which both mount `/usr/local` from
 `/etc/vfstab`.
 
+#### wsh-sol-apps
+
+The second bundle is a larger CD of the same kind, made in the lab and also `local_only`
+(`wsh-sol-apps.iso`, volume `WSH_SOL_APPS`): 112 unmodified Sunfreeware datastreams for Solaris 2.6,
+free software only. Next to its `pkgs` directory are `ORDER`, `README.TXT` (versions, sizes, what
+needs what), `MANIFEST.TXT` (each package's source and sha256) and `install.sh` for use by hand. It
+differs from `sun26gnu` in what the scenario has to handle, all driven by the bundle's `order` key
+(`ORDER` in `solaris-post-install.py`; a bundle without it gets the same script as before):
+
+- **Order.** `ORDER` has one `<datastream> <package> any|ultra` line per package, dependencies first.
+- **UltraSPARC-only packages.** gmp and mpfr are SPARC V8+ (`ld.so.1`: "bad ELF flags value: 0x300" on
+  sun4m), so `ultra` lines are skipped unless `uname -m` is `sun4u`. A skipped package isn't a failure and
+  isn't in the list that `--check` compares with `pkginfo`.
+- **Staging.** pkgadd copies a datastream to `/var/tmp` before it unpacks it, and the root file system
+  has about 80 MB; gcc, emacs and python are over 100 MB each. `TMPDIR` points to a directory on the
+  data disk, removed at the end.
+
+The scenario does this itself, rather than calling the CD's `install.sh`: the per-package console lines,
+the log, the package list for `--check` and the exit codes then stay the same for both bundles, and
+the CD only supplies data.
+
+sun4u takes IDE disks only in qemu-server, so there `--data-disk` is `ide1` (`c0t1d0`) and the bundle's CD
+`ide3` (`ide_drive`), next to the install CD's empty drive in `ide2` (without a drive in `ide2`, Solaris 7
+didn't find the CD: `mount: No such device`). Before this, `--data-disk` on a sun4u target asked for `scsi4`, which qemu-server
+refuses.
+
+Tested 2026-12-26 with install.py's own first boot, post-install and check (`qm` stubbed, the drives
+passed to QEMU) on the lab's stored installs: `--data-disk 2 --post-install wsh-sol-apps --local-env
+--user lab --check`, on a host shared with other work:
+
+| Target | Result | Time |
+| --- | --- | --- |
+| `sol26-ss20` | passed; 110 installed, 2 skipped (gmp, mpfr), 0 failed; `/usr/local` 1112114 of 2030575 KB used (57%); `pkginfo knows 110 of 110 packages` | first boot 284 s, post-install 722 s, check 144 s |
+| `sol26-ss5` | passed; the same counts and space | 193 s, 1094 s, 162 s |
+| `sol7-sun4u` | passed; 112 installed, 0 skipped, 0 failed; 1118849 KB used (57%); `pkginfo knows 112 of 112 packages` | 195 s, 2020 s, 176 s |
+| `sol26-ss20` with `sun26gnu` (unchanged behaviour) | passed; 34 installed, 0 failed, 168050 KB used as before | 193 s, 325 s, 133 s |
+
+The check runs bash, gcc, perl, python, openssl, ssh, ircii, links and hexedit. On sun4m
+`/usr/local/bin/expr` fails (`libgmp.so.3: open failed`), and `which expr` is `/usr/bin/expr` with
+`--local-env`; `links -dump` renders a local page. QEMU was a local pve-qemu-kvm 11.1.3-4 build
+(wsh46 for the SS-20's first boot, post-install and first check, wsh55 for the rest).
+
+Then the same day as whole installs on a PVE node, from the OS CD to the check with the real `qm`
+(pve-qemu-kvm 11.1.3-7+wsh1 and its OpenBIOS, qemu-server 9.2.26+wsh15), with the same options:
+
+| Target | Result | Time |
+| --- | --- | --- |
+| `sol7-sun4u` | passed; 112 installed, 0 skipped, 0 failed; 1118849 KB used (57%); `pkginfo knows 112 of 112 packages` | 28.5 min (install 408 s, first boot 261 s, post-install 865 s, check 150 s) |
+| `sol26-ss5` | passed; 110 installed, 2 skipped, 0 failed; 1112114 KB used (57%); `pkginfo knows 110 of 110 packages` | 23.2 min (318 s, 263 s, 640 s, 147 s) |
+| `sol9-sun4u`, only `--data-disk 2 --check` | passed; the disk on `ide1` is `c0t1d0`, newfs'd in the first boot and mounted on `/data` in both boots | 38.8 min (install 1910 s, first boot 286 s, check 82 s) |
+
+In the `sol7-sun4u` run the CD's kernel panicked once, before the installer (`BAD TRAP occurred in
+module "ksyms" due to a NULL pointer dereference`, trap type 0x31), rebooted by itself and then
+installed normally; not diagnosed. Not tried: Solaris 7 on sun4m, Solaris 2.6 on sun4u, a session
+with an X display.
+
 ### Packages from the install CD
 
 `--packages PKG[,PKG...]` adds packages from the target's own install CD on top of its software
@@ -3416,6 +3472,58 @@ BASEDIR, so `SUNWaudmo` (BASEDIR `/`) lands in `/usr/demo` and `SUNWxwoft` in `/
 `/var/sadm/wsh-lab-packages.log`. The marker gets `packages=<list> (from <product>)`, and `--check`
 runs `pkginfo -q` and `pkgchk -n` over the list (`install.media_package_checks()`, one console line
 each).
+
+### User scripts
+
+`--script FILE` (repeatable) runs the user's own scripts in the installed guest as root, once, in one
+boot after the first boot, `--post-install` and `--packages` and before `--check` and `--vga` (the
+user guide: `docs/src/content/docs/guides/lab-install.md`, "Your own scripts after the install"). The
+parts that need no node are in `guest_scripts.py`, the phase is `install.UserScripts`:
+
+- **Which targets:** those whose check scenario has an entry in `guest_scripts.MOUNTS`, which is every
+  automated Unix target (`tests/test_targets.py` fails when a new check scenario has none).
+- **The files** are read before the VM is made (`guest_scripts.choice()`: at most 16, 1 MiB each, no
+  CRLF, NUL bytes or byte order mark), so editing them during an install changes nothing.
+- **The CD** (`answer_media.iso9660`): `RUN.SH`, the runner made for this install, and the scripts as
+  `S01.SH`, `S02.SH` ... It is written to the media storage as `wsh-lab-scripts-<vmid>.iso` with mode
+  0600 (a script may hold a password), refused when it exists already (looked at before the VM is
+  made and again before it is written), put into the target's own CD-ROM drive and deleted after the
+  boot, with the drive emptied, whatever the boot did.
+- **The boot** is the target's check scenario with `COMMANDS` = one line (`guest_scripts.command()`)
+  that mounts the CD on `/mnt` and starts `RUN.SH`, and `COMMANDS_TIMEOUT` = `--script-timeout`; the
+  phase may take the check's own time on top. Solaris: the drive's device nodes first, then the volume
+  manager stopped. It isn't started again before the shutdown: it would mount the CD, with the
+  scripts readable by everyone, under `/cdrom`.
+- **The runner** keeps to what SunOS 4's and Solaris 2.x's `/bin/sh` know. It copies the CD to
+  `/var/wsh-lab-scripts.d` (mode 0700), goes on from the copy, unmounts the CD, and runs each script
+  with standard input from `/dev/null` and its output appended to `/var/wsh-lab-scripts.log` (0600).
+  The console gets the last 20 lines of each, printable characters only, each behind `| `, and lines
+  that start with `wsh-lab-scripts:` (`start`, `exit`, `end`), so that no script output can look like a
+  prompt or a result. The copies are removed at the end.
+- **The result** is the `end` line (`end ok`, `end failed <status> <name>`), printed twice since a kernel
+  message can cut a console line in two. The scenario's `CHECK` only wants an `end` line, so the guest
+  shuts down in the normal way also after a failed script; `UserScripts.verdict()` then reads the
+  phase's `serial.raw` and fails the install. A CD that can't be mounted gives `end norunner` at once
+  instead of a timeout. `result.json` has it as `scripts` (`names`, `result`, `script`, `exit_status`).
+
+Tested 2026-12-26 on a PVE node (pve-qemu-kvm 11.1.3-7+wsh1, qemu-server 9.2.26+wsh15), complete
+`lab.py install` runs, each disk booted once more afterwards to read the guest's log and marker:
+
+| Run | Result | Time |
+| --- | --- | --- |
+| `sol26-ss5 --user lab --script 10-setup.sh --script 20-env.sh --check` | passed: a file, `/etc/default/login` and `inetd.conf` changed and still so after a reboot; the environment, network and closed standard input as documented | 13.7 min (scripts 115 s) |
+| `netbsd93-sparc64`, the same scripts, `--check` | passed | 15.0 min (scripts 54 s) |
+| `redhat62-ss5 --user lab`, the same scripts, `--check` | passed | 6.5 min (scripts 59 s) |
+| `sol26-ss5 --script 10-setup.sh --script 30-fail.sh --script 40-never.sh --check --keep-on-failure` | failed as it should: `script 30-fail.sh failed with exit status 3`, the third script not run, a normal shutdown, the VM kept with `FAILED` in its notes | 12.7 min (scripts 118 s) |
+| `sol9-sun4u --script 50-ssh.sh --script 60-ssh-test.sh --script 20-env.sh --check` | passed: the guide's `ssh-key.sh`, then a root login over ssh with a throw-away key against the guest's own sshd | 48.3 min (scripts 146 s) |
+| `sol10-sun4u --user lab`, the same three scripts, `--check` | passed, with the same ssh login | 71.2 min (scripts 402 s) |
+| `sol10-sun4v-ldom`, the same three scripts, `--check` | passed, with the same ssh login | 51.5 min (scripts 260 s) |
+| `sol24-ss5`, the first run's scripts, `--check` | passed | 9.7 min (scripts 81 s) |
+| `redhat62-ss5 --script settings.sh --script 70-settings-test.sh --check` | passed: the guide's `settings.sh` | 6.5 min (scripts 62 s) |
+| `sol26-ss5 --script 80-hang.sh --script-timeout 60` (`sleep 100000`) | failed as it should, 60 s after the script started; the VM destroyed, the scripts CD gone | 12.3 min (scripts 129 s) |
+
+The mount commands of the other check scenarios (Tribblix, SunOS 4, OpenBSD, FreeBSD, Debian) are
+covered by the unit tests only.
 
 ### A framebuffer after the install
 

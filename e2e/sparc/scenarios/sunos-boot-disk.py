@@ -7,6 +7,7 @@ power off with `halt`. `lab.py install sunos414-ss5 --check` runs it (ROOT_PASSW
   ROOT_PASSWORD  root's password                                             (required)
   COMMANDS       run at /bin/sh's root prompt and recorded                   (uname, df, ifconfig)
   CHECK          a regex their output must contain, else the run fails       (none)
+  COMMANDS_TIMEOUT  seconds CHECK may take to show up                        (120)
   LOGIN_TIMEOUT  seconds from the kernel banner to the login prompt          (900)
   SOUND          1 = then play a 3 s 400 Hz tone to /dev/audio and check      (none)
                  audio.wav after the power-off (_sound.py; the SS-5's CS4231, or the
@@ -23,7 +24,7 @@ from _sparc32 import DEFAULTS as BASE, power_off, prom_boot, qemu_args as sparc3
 from _sunos4 import login
 
 DEFAULTS = {**BASE, "VGA": "none", "BOOT": "c", "NO_CD": "1", "ROOT_PASSWORD": "", "CHECK": "",
-            "COMMANDS": "uname -a; df; ifconfig -a", "LOGIN_TIMEOUT": "900"}
+            "COMMANDS": "uname -a; df; ifconfig -a", "COMMANDS_TIMEOUT": "120", "LOGIN_TIMEOUT": "900"}
 
 
 def qemu_args(v, out):
@@ -38,7 +39,7 @@ def run(m, v):
     login(m, v["ROOT_PASSWORD"], timeout=int(v["LOGIN_TIMEOUT"]))
     m.send(v["COMMANDS"] + "\r")
     if v["CHECK"]:
-        m.expect(v["CHECK"], 120)
+        m.expect(v["CHECK"], int(v["COMMANDS_TIMEOUT"]))
     m.quiet(5, 120)
     m.snap("system state")
     played = _sound.play(m, v, "sunos") if _sound.enabled(v) else None

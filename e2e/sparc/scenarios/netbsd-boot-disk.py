@@ -8,6 +8,7 @@ system state, then power off with `halt -p`. `lab.py install` checks the NetBSD 
   ROOT_PASSWORD  root's password                                          (none)
   COMMANDS       run at the root prompt and recorded                     (uname, df, ifconfig)
   CHECK          a regex their output must contain, else the run fails   (none)
+  COMMANDS_TIMEOUT  seconds COMMANDS may take                            (300)
   RECORD         1 = record the lab's tone through the CS4231 (sparc: the SS-5's; sparc64: the
                  Ultra 5/10's, pve-qemu's sun4u with an audiodev) and measure it in the
                  guest before the power-off (_sound.py)                       (none)
@@ -22,7 +23,7 @@ import _netbsd
 import _sound
 
 DEFAULTS = {**_netbsd.defaults("sparc64"), "BOOT": "c", "NO_CD": "1", "ROOT_PASSWORD": "", "CHECK": "",
-            "COMMANDS": "uname -a; df -k; ifconfig -a"}
+            "COMMANDS": "uname -a; df -k; ifconfig -a", "COMMANDS_TIMEOUT": "300"}
 
 
 def qemu_args(v, out):
@@ -35,7 +36,7 @@ def run(m, v):
     m.expect(r"NetBSD [\d.]+ \(GENERIC", 600)
     m.snap("kernel banner")
     _netbsd.login(m, v["ROOT_PASSWORD"])
-    out = _netbsd.shell(m, v["COMMANDS"], 300)
+    out = _netbsd.shell(m, v["COMMANDS"], int(v["COMMANDS_TIMEOUT"]))
     m.snap("system state")
     if v["CHECK"] and not re.search(v["CHECK"], out):
         raise AssertionError(f"no {v['CHECK']!r} in the output of {v['COMMANDS']!r}")

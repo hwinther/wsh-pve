@@ -654,8 +654,9 @@ Options: `--storage` (the VM's disk, `local`), `--media-storage` (`local`), `--b
 `--vlan`, `--ip` (an address or `dhcp`), `--netmask`, `--gateway`, `--dns`, `--domain` (see "Network"),
 `--name`, `--hostname`, `--disk-size` (`3G`, the default, or `9G`: see "Disk size"), `--data-disk GIB`
 (a second disk, mounted on `/data`, or `/usr/local` with `--data-mount /usr/local`; Solaris only),
-`--post-install sun26gnu` and `--local-env` (Solaris 2.6 and 7: see "Packages under /usr/local"),
+`--post-install sun26gnu` or `wsh-sol-apps` and `--local-env` (Solaris 2.6 and 7: see "Packages under /usr/local"),
 `--packages PKG[,PKG...]` (Solaris 2.6 and 7, and 8 on sun4u: see "Packages from the install CD"),
+`--script FILE` and `--script-timeout` (the Unix targets: see "Your own scripts after the install"),
 `--vga cg3` or `tcx` and `--dbus-display` (Solaris 2.6 and 7), `--vga ati` (Solaris 8 on sun4u; see "A
 framebuffer after the install"), `--root-password`, `--user NAME` (and `--user-password`; a non-root
 user with its home under `/export/home`; SunOS 4.1.4: `/home/<host>`; NetBSD, Red Hat and Debian: `/home`), `--apt-proxy URL` (Debian 4.0: an HTTP proxy for the packages the installer fetches; also
@@ -682,7 +683,8 @@ What it does:
    packages to the data disk (and with `--local-env` sets up `PATH` and the user's shell), shuts
    down and removes the drive (see "Packages under /usr/local"). With `--packages`, boots once more
    with the install CD back in its drive and adds those packages from it (see "Packages from the
-   install CD").
+   install CD"). With `--script`, boots once more and runs your scripts as root (see "Your own
+   scripts after the install").
 7. With `--check`, boots again, logs in as root with the password and checks the marker (and the
    packages).
 8. With `--vga`, moves the console from the serial port to the framebuffer: one boot to prepare, the
@@ -713,7 +715,7 @@ wsh-lab boot-test tribblix-m34-sun4u --disk /mnt/os/disks/install-tribblix-m34-s
 ```
 
 `--export` stores only the target's default install (it refuses `--root-password`, `--user`,
-`--data-disk`, `--post-install`, `--packages`, `--vga` and `--template`) and never replaces a file it didn't write itself.
+`--data-disk`, `--post-install`, `--packages`, `--script`, `--vga` and `--template`) and never replaces a file it didn't write itself.
 `boot-test` takes `--storage`, `--bridge`, `--name`, `--out` and `--keep` (keep the VM, stopped).
 
 ## Disk size
@@ -750,7 +752,7 @@ or `/usr` needs a layout of its own (the installer's Customize) or a link into `
 
 ### A second disk
 
-`--data-disk GIB` (1-32) adds a second disk on `scsi4` (`c0t4d0` in Solaris) after the install,
+`--data-disk GIB` (1-32) adds a second disk on `scsi4` (`c0t4d0` in Solaris; `ide1`, `c0t1d0`, on sun4u) after the install,
 with a Sun label whose slice 0 is the whole disk; the first boot makes its device nodes, puts a UFS
 on it and mounts it on `/data` from `/etc/vfstab`. The same by hand for a VM that exists (powered
 off), as root on the node and then in the guest:
@@ -789,7 +791,7 @@ and sha256 like the install media) or leave the option out.
 wsh-lab install sol26-ss20 --vmid 120 --data-disk 2 --post-install sun26gnu --local-env --user lab --check
 ```
 
-- `--post-install` needs `--data-disk` (1 GiB or more), which is then mounted on `/usr/local`:
+- `--post-install sun26gnu` needs `--data-disk` (1 GiB or more), which is then mounted on `/usr/local`:
   `/usr` has about 70 MB free on the 3G and 9G layouts, too little for the packages (164 MB
   installed). The CD goes into a drive of its own (`scsi5`) for one more boot and is removed again,
   also when that boot fails. Every package is added with `pkgadd -n` and an admin file, so nothing
@@ -808,6 +810,27 @@ Measured (2026-11-18, the PVE test container, other installs running at the same
 post-install boot took 6 to 7.5 minutes, 4 to 5 of them adding the packages; with `--check` the whole
 `sol26-ss20` install took 24.6 minutes, `sol26-ss5` 23.8, `sol7-ss20` 23.2 and `sol7-ss5` 21.7. `/usr/local` then
 holds 164 MB (`df -k`: 168050 KB used).
+
+`--post-install wsh-sol-apps` (`sol26-ss5`, `sol26-ss20`, `sol7-sun4u`) does the same with a larger
+CD, `wsh-sol-apps.iso`: 112 free software packages for Solaris 2.6 (shells, the GNU tools, gcc,
+binutils, make and gdb, the autotools, perl, python, vim, emacs, openssh with prngd, openssl, wget,
+curl, lynx, links, ircii, hexedit and the libraries they need). It is a local medium as well: not
+published, not downloaded.
+
+```sh
+wsh-lab install sol26-ss20 --vmid 120 --data-disk 2 --post-install wsh-sol-apps --local-env --user lab --check
+```
+
+- It needs a data disk of 2 GiB or more (1.1 GB installed) and takes the packages in the order the CD
+  lists. gmp and mpfr are built for UltraSPARC: they are added on sun4u and skipped on sun4m, where
+  coreutils' `expr` and `factor` (in `/usr/local/bin`) therefore fail. Keep `/usr/bin` before
+  `/usr/local/bin` in `PATH`, as `--local-env` does.
+- `openssl` (`/usr/local/ssl/bin`), `gimp` and `gv` need `LD_LIBRARY_PATH=/usr/local/lib`. `ssh` needs
+  `prngd` running, since Solaris 2.6 and 7 have no `/dev/random`. python's `bz2` module doesn't load.
+- gcc runs but can't compile on these installs: End User System Support has neither Sun's headers nor
+  the linker's start files.
+- Measured on the lab host (2026-12-26, shared with other work): the post-install boot took 12 minutes on
+  `sol26-ss20`, 18 on `sol26-ss5` and 34 on `sol7-sun4u`. `/usr/local` then holds 1.1 GB.
 
 ### Packages from the install CD
 
@@ -840,6 +863,83 @@ wsh-lab install sol26-ss5 --vmid 120 --disk-size 9G --packages SUNWaudmo,SUNWxwo
 Measured in the lab (2026-11-30, the lab's own QEMU with the published `pve-qemu-kvm` 11.1.3-4+wsh39,
 not through PVE): the packages boot for `SUNWaudmo,SUNWxwoft` took 2.5 to 3 minutes on `sol7-ss5` and
 `sol26-ss5`; afterwards `/usr/demo/SOUND/sounds` holds 37 `.au` files.
+
+### Your own scripts after the install
+
+`--script FILE` runs a script of yours in the installed guest as root, once, without anyone logging
+in: ssh keys, extra packages, settings, users. Give it more than once for more scripts; they run in
+the order given:
+
+```sh
+wsh-lab install sol9-sun4u --vmid 120 --script ssh-key.sh --script my-packages.sh --check
+```
+
+It works on every Unix target (Solaris, SunOS, NetBSD, OpenBSD, FreeBSD, Red Hat, Debian, Tribblix).
+The DOS, Windows and ReactOS targets refuse it before a VM is made, and so does the tool for a file
+that is missing, empty, not text, larger than 1 MiB or saved with Windows (CRLF) line ends, and for
+more than 16 scripts.
+
+- **When.** In one extra boot after the first boot (and after `--post-install` and `--packages`), with
+  the network set up as `--ip`, `--gateway` and `--dns` say, before `--check` and `--vga`.
+- **How.** The scripts go into the guest on a small CD in the VM's own drive, which is emptied again
+  and the CD image deleted afterwards, whatever happened. A script with a `#!` line is run by that
+  interpreter, any other by `/bin/sh`, which on the old systems is a real Bourne shell (no `$(...)`).
+  It starts in `/` with umask 022 and nothing on its standard input, so it can't ask questions: use
+  `pkgadd -n` with an admin file, `apt-get -y` and the like. Don't reboot or shut down in a script;
+  the tool shuts the guest down after the last one.
+- **What it can use.** `WSH_LAB_TARGET` (the target's name), `WSH_LAB_HOSTNAME`, `WSH_LAB_USER`
+  (`--user`, or empty), `WSH_LAB_NIC` (`le0`, `eth0`, ...) and `WSH_LAB_IP` (the address, or `dhcp`).
+- **The network** is what you asked for: without `--gateway` and `--dns` the guest reaches nothing
+  outside its own network, and a script that fetches packages fails.
+- **Output** goes to `/var/wsh-lab-scripts.log` in the guest (readable by root only). The last 20 lines
+  of each script also go to the console, and so into the evidence directory: don't print secrets.
+- **Failure.** A script that ends with anything but exit status 0 stops the ones after it, and the
+  install fails with its name and exit status, after a normal shutdown. With `--keep-on-failure` the VM
+  is kept for a look at the log. A script's exit status is its last command's: put `exit 1` where it
+  should fail, or `set -e` at the top.
+- **Time.** All the scripts together may take an hour, or `--script-timeout SECONDS`; then the VM is
+  stopped and the install fails.
+- A script that changes root's password, root's shell or prompt, or the console's login breaks
+  `--check` and `--vga`, which log in as root on the console: use `--root-password` for the password.
+
+The marker file and the VM's notes name the scripts that ran.
+
+For example, `ssh-key.sh`: root's ssh login with a key, on Solaris 9 and 10 and on Linux systems with
+an ssh server (Solaris 9's and 10's is on by default, and refuses root until told otherwise):
+
+```sh
+key='ssh-rsa AAAA... you@example.com'
+conf=/etc/ssh/sshd_config
+home=/root
+[ -d $home ] || home=/     # Solaris: root's home is /
+[ -f $conf ] || { echo "no ssh server here"; exit 1; }
+mkdir -p $home/.ssh
+echo "$key" >> $home/.ssh/authorized_keys
+chmod 700 $home/.ssh
+chmod 600 $home/.ssh/authorized_keys
+cp $conf $conf.orig
+sed 's/^#*PermitRootLogin.*/PermitRootLogin without-password/' $conf.orig > $conf
+```
+
+These ssh servers are as old as the systems: a current ssh client needs old algorithms turned on
+for them (`-o HostKeyAlgorithms=+ssh-rsa -o PubkeyAcceptedAlgorithms=+ssh-rsa -o
+KexAlgorithms=+diffie-hellman-group1-sha1`, and an old cipher).
+
+And `settings.sh` for Red Hat 6.2 (`wsh-lab install redhat62-ss5 --vmid 121 --script settings.sh`):
+the time zone, mail off at boot, and a name for the file server:
+
+```sh
+#!/bin/bash
+ln -sf ../usr/share/zoneinfo/Europe/Oslo /etc/localtime
+/sbin/chkconfig sendmail off
+echo "10.0.2.2 fileserver" >> /etc/hosts
+```
+
+Tested on a PVE node (2026-12-26): `sol24-ss5`, `sol26-ss5`, `sol9-sun4u`, `sol10-sun4u`,
+`sol10-sun4v-ldom`, `redhat62-ss5` and `netbsd93-sparc64`, with `ssh-key.sh` on Solaris 9 and 10 and `settings.sh` on Red
+Hat 6.2. The boot that runs the scripts adds one to three minutes, on Solaris 10 four to seven. The other
+targets use the same runner, but their mount commands (Tribblix, SunOS 4, OpenBSD, FreeBSD, Debian)
+have not been run in a guest yet.
 
 ### A framebuffer after the install
 
@@ -965,7 +1065,7 @@ Two things to know about Solaris 2.6 under DHCP:
   ```
 
 - The evidence directory: `install.log`, `result.json` (phases, times, media checksums), `vm.conf`
-  and one directory per phase (`install/`, `firstboot/`, `check/`), each with the serial log, a
+  and one directory per phase (`install/`, `firstboot/`, `scripts/`, `check/`), each with the serial log, a
   step-by-step `index.html` with screenshots of the console, and the console recording. Passwords
   are masked in the `result.json` files and aren't echoed on the console, so they are in no log or
   recording (except the VM's notes, on purpose).

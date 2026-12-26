@@ -7,6 +7,7 @@ record the system state, then power off. `lab.py install` checks the Red Hat tar
   ROOT_PASSWORD  root's password                                          (none)
   COMMANDS       run at the root prompt and recorded                     (uname, df, ifconfig)
   CHECK          a regex their output must contain, else the run fails   (none)
+  COMMANDS_TIMEOUT  seconds COMMANDS may take                            (300)
   SOUND          1 = load SOUND_MODULE, play the 3 s 400 Hz tone with `cat > /dev/audio` and check
                  audio.wav after the power-off (_sound.py)                    (none)
   RECORD         1 = load SOUND_MODULE, record 3 s of the lab's 400 Hz tone with `dd` from
@@ -17,7 +18,7 @@ import _redhat
 import _sound
 
 DEFAULTS = {**_redhat.DEFAULTS, "NO_CD": "1", "ROOT_PASSWORD": "", "CHECK": "",
-            "COMMANDS": "uname -a; df -k; /sbin/ifconfig -a", "SOUND_MODULE": "dbri"}
+            "COMMANDS": "uname -a; df -k; /sbin/ifconfig -a", "COMMANDS_TIMEOUT": "300", "SOUND_MODULE": "dbri"}
 
 
 def qemu_args(v, out):
@@ -28,7 +29,7 @@ def qemu_args(v, out):
 def run(m, v):
     _redhat.boot_disk(m, v)
     _redhat.login(m, v["ROOT_PASSWORD"])
-    out = _redhat.shell(m, v["COMMANDS"], 300)
+    out = _redhat.shell(m, v["COMMANDS"], int(v["COMMANDS_TIMEOUT"]))
     m.snap("system state")
     _redhat.check_output(out, v["CHECK"], v["COMMANDS"])
     played = recorded = None
