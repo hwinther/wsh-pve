@@ -402,6 +402,10 @@ This page is about sending our patches *to LEMU*. What may go to QEMU is decided
 | wsh/0378-hw-sparc64-sun4v_ldom-hwcap-list-from-the-CPU-model- | LEMU origin | hw/sparc64/sun4v_ldom: hwcap-list from the CPU model, T2 has vis2 and popc | [`fa87423ac2`](https://github.com/tenox7/lemu/commit/fa87423ac2653ff3650c90ac109f69fc750ee61e) | master | pair only; taken in r6. qemu-server passes no `-cpu` for sun4v-ldom, so PVE guests keep the T1's `vis` |
 | wsh/0379-target-sparc-the-sun4v-MMU-takes-the-context-0-index | built on LEMU | - | none | none | not in LEMU: a fix of LEMU's `hv_native.c` (`wsh/0325`) for this repository's context 0 softmmu indexes (`wsh/0238`, not in LEMU), so it goes with `0238` if that is offered; LEMU itself is not affected |
 | wsh/0380-tests-qtest-test-the-sun4v-ldom-console-without-a-cl | built on LEMU | - | none | none | not in LEMU; `console-no-client` tests LEMU's `2e8b309db1` (`wsh/0376`) and would apply to LEMU's `master` with its own `meson.build` line (not checked yet); `ctx0-indexes` needs `wsh/0238` and `0379` |
+| wsh/0473-target-sparc-pil-keeps-4-bits | LEMU origin | target/sparc: %pil keeps 4 bits | [`1c188f5476`](https://github.com/tenox7/lemu/commit/1c188f54769e4c7e3d9ea180aa1d7884b1b760c9) | [#150](https://github.com/tenox7/lemu/pull/150), open | pair only: by Jade Nekotenshi, as 0475; same code |
+| wsh/0474-tests-qtest-test-that-sun4u-s-pil-keeps-4-bits | built on LEMU | - | none | none | not in LEMU; tests the patch before it |
+| wsh/0475-target-sparc-only-PSTATE.IE-and-PIL-hold-a-sun4u-int | LEMU origin | target/sparc: only PSTATE.IE and PIL hold a sun4u interrupt back | [`e9f7e92413`](https://github.com/tenox7/lemu/commit/e9f7e924134a89eb41de15fbd5ed35bb8d20a642) | [#150](https://github.com/tenox7/lemu/pull/150), open | pair only: same code |
+| wsh/0476-tests-qtest-test-what-holds-a-sun4u-interrupt-back | built on LEMU | - | none | none | not in LEMU; tests the patch before it |
 
 | OpenBIOS patch | class | LEMU side (file, commit subject) | hash | branch | status |
 |---|---|---|---|---|---|

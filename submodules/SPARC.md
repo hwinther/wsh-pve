@@ -373,6 +373,10 @@ maintains the patches.
 | `0470-hw-sparc64-sun4u-FCode-for-a-sunhme-in-a-PCI-slot-un` | A sunhme on pciB has a 64 KiB expansion ROM under OpenBoot: `QEMU,hme.bin` (`openbios/hme`, ours) as its romfile and the card's VPD, with the NIC's address, behind it at 0x800. The node becomes `SUNW,hme`, device_type `network`, with `local-mac-address`; before, it was a bare `ethernet` that Solaris has no driver for. Machine-scoped defaults of the device, so `romfile=` leaves the ROM out; no ROM under OpenBIOS, on the board's hme and on other machines ("A second NIC under OpenBoot") | ours, on 0254, 0267 | not in QEMU (0254 is not) |
 | `0471-hw-sparc64-sun4u-local-mac-address-for-OpenBoot-from` | `-prom-env local-mac-address?=true` sets OpenBoot 3.31's variable (NVRAM 0x2c9, 0xff). It is false by default, and Solaris and NetBSD then use the IDPROM's address on every NIC | ours, on 0254 | not in QEMU |
 | `0472-tests-qtest-test-the-ROM-of-a-sunhme-in-a-PCI-slot-u` | qtest `sun4u-hme-rom-test`: `cards` (two cards' ROM size and VPD, also after a reset; none on the board's hme), `no-rom` (OpenBIOS, `romfile=`), `old-state` (a state saved without the ROM loads), `local-mac-address`. `cards` and `local-mac-address` fail without 0470 and 0471 | ours | not in QEMU |
+| `0473-target-sparc-pil-keeps-4-bits` | sun4u: a write of `%pil` kept the whole value, not 4 bits. Solaris's boot loader writes 0x100 and means 0; `%pil` read back 0x100 and held every interrupt back until the next write | [LEMU `1c188f54`](https://github.com/tenox7/lemu/commit/1c188f54769e4c7e3d9ea180aa1d7884b1b760c9) ([#150](https://github.com/tenox7/lemu/pull/150)) | not in QEMU (LEMU origin, never proposed there) |
+| `0474-tests-qtest-test-that-sun4u-s-pil-keeps-4-bits` | New `sun4u-pil-test`: a RAM program writes 0x100, 0x105 and 0x104, reads `%pil` back and posts soft interrupt 5 | ours | not in QEMU (tests LEMU code) |
+| `0475-target-sparc-only-PSTATE.IE-and-PIL-hold-a-sun4u-int` | sun4u: an interrupt also waited while `%tt` of the current trap level was that of a higher interrupt level, done or not. FreeBSD runs its kernel at TL 1, so after a tick interrupt from a process lower interrupts waited until the kernel went back to a process. Now only PSTATE.IE and `%pil` hold one back ("What holds a sun4u interrupt back") | [LEMU `e9f7e924`](https://github.com/tenox7/lemu/commit/e9f7e924134a89eb41de15fbd5ed35bb8d20a642) ([#150](https://github.com/tenox7/lemu/pull/150)) | not in QEMU (LEMU origin, never proposed there) |
+| `0476-tests-qtest-test-what-holds-a-sun4u-interrupt-back` | New `sun4u-irq-level-test`: in a level 14 handler at TL 1, soft interrupt 5 waits for `%pil` 5 and for PSTATE.IE off, and is taken at TL 2 with neither | ours | not in QEMU (tests LEMU code) |
 
 The ESCC, cg3, SunOS idle, `%fsr` (0026) and CS4231 sound (0028-0029) patches are by Antoni Sawicki, from [LEMU](https://github.com/tenox7/lemu), a QEMU
 fork for vintage machines (GPLv2, like QEMU). LEMU states that its code won't be sent to QEMU, so we
@@ -3850,6 +3854,31 @@ the Creator3D timed out in about one run of six and the SS-5 lost the test's mov
 with the moves and main's QEMU sun4u still got nothing, and with the fix and no moves Linux lost the
 test's events on both. The browser-sparc check was not run locally. Solaris was not run again in a guest; its qtest
 cases pass unchanged.
+
+### What holds a sun4u interrupt back (pve-qemu `wsh/0473`-`0476`, 2026-12-26)
+
+The CPU takes an interrupt level when PSTATE.IE is set and the level is above `%pil`. QEMU had two
+more conditions by mistake:
+
+- `%pil` kept every bit that was written (0473). Solaris's boot loader writes 0x100.
+- `cpu_check_irqs()` also looked at the trap type of the current trap level: at TL > 0, with `%tt` of a
+  higher interrupt level, a lower interrupt waited (0475). `%tt` stays after the interrupt is done, and
+  FreeBSD's kernel runs at TL 1.
+
+Seen on the unfixed build: in the first three minutes of a Solaris 9 boot `%pil` was written with 0x100 and
+0x600 thousands of times (`-trace win_helper_wrpil`), and in one FreeBSD 12.4 boot with load the second gate held
+levels 3 and 11 back 6117 times behind a done tick interrupt (`-trace sparc64_cpu_check_irqs_noset_irq`;
+Solaris 9 and Debian 13: never). The two qtests fail before and pass after.
+
+Lab (2026-12-26, OpenBIOS, IDE disk, sunhme, 1024 MB; 64 MB written and read back, 6 MB fetched twice over
+TFTP (Debian 13: 5000 pings of 1400 bytes instead), an awk loop and the serial console at the same time,
+then a power-off): FreeBSD 12.4, NetBSD 11.1, OpenBSD 8.0, Solaris 9 and Debian 13 all came through with the
+right checksums. The unfixed build ran three of them, in about the same time (one run each: FreeBSD 73 s with
+the fix and 72 s without, Solaris 9 83 and 98 s, Debian 13 112 and 116 s). Not run: Solaris 10, sun4v-ldom.
+
+Found on the way, on both builds: Debian 13's awk loop gives wrong sums while pings arrive (ROADMAP.md, "Known and
+not fixed").
+
 ### Late QEMU timers on the CS4231 (pve-qemu `wsh/0431`-`0433`, 2026-12-23)
 
 After 0426 the owner's Solaris 10 VM (D-Bus audio, streamed to a remote client) played Tidal Lock
@@ -11913,7 +11942,8 @@ Tested in the e2e container (`e2e/tests/sparc-profiles.spec.ts`), without a gues
   `sun4m-cs4231-test` (0033), `sun4m-esp-test` (0039), `sun4m-nvram-test` (0060),
   `sun4m-ledma-test` (0062),
   `sun4u-cmd646-test` (0022), `sun4u-idprom-test` (0035), `sun4u-softint-test` (0037),
-  `sun4u-idle-test` (0044) and `am53c974-test` with 0007;
+  `sun4u-idle-test` (0044), `sun4u-pil-test` (0474), `sun4u-irq-level-test` (0476)
+  and `am53c974-test` with 0007;
   they
   build in a QEMU tree with the series applied.
 - cg3 sizes: the lab's `display` matrix (`scenarios/cg3-display.py`).
