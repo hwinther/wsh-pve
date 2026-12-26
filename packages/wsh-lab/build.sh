@@ -37,8 +37,8 @@ cp "$SRC/e2e/audio/wavcheck.py" "$tree/lab/"
 cp "$sparc/tests/test_targets.py" "$sparc/tests/test_mirror.py" "$sparc/tests/test_wisp_vm.py" "$tree/lab/tests/"
 echo "$WSH_LAB_VERSION" > "$tree/lab/VERSION"
 chmod 755 "$tree/bin/"* "$tree/lab/lab.py" "$tree/lab/mcp_server.py" "$tree/lab/sunlabel.py" "$tree/debian/rules"
-chmod 644 "$tree/lab/scenarios/"*.py "$tree/lab/scenarios/"*.sh "$tree/lab/tests/"*.py "$tree/lab/"*.txt "$tree/sun-proms/manifest.json" "$tree/sun-proms/test_sun_proms.py"
-chmod 755 "$tree/sun-proms/sun_proms.py"
+chmod 644 "$tree/lab/scenarios/"*.py "$tree/lab/tests/"*.py "$tree/lab/"*.txt "$tree/sun-proms/manifest.json" "$tree/sun-proms/test_sun_proms.py"
+chmod 755 "$tree/sun-proms/sun_proms.py" "$tree/lab/scenarios/"*.sh
 for f in install.py recording.py targets.py targets_dos.py vgatext.py dos_tools.py dos_mem.py msdos4.py answer_media.py guest_scripts.py mirror.py wisp_vm.py gamesdisk.py wavcheck.py dbus_audio.py; do
 	chmod 644 "$tree/lab/$f"
 done
