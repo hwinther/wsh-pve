@@ -494,6 +494,15 @@ patch of our own, `wsh/0051`-`0052`, is in the table above.
 | wsh/0381-hw-i386-vmmouse-take-only-the-low-32-bits-of-the-bac | LEMU origin | hw/i386/vmmouse: take only the low 32 bits of the backdoor registers | [`de9862f98e`](https://github.com/tenox7/lemu/commit/de9862f98e50cf0a49a9108327bdb00c77eaf5e0) | master | pair only; taken in LEMU intake r6 (2026-12-22) from `master` at `07a854bca5`. PVE's x86 machines have the VMware port (qemu-server leaves `vmport` at its default), so a 64-bit guest's vmmouse driver (Solaris 11 seen in LEMU) gets the fix |
 | wsh/0484-target-i386-tcg-sync-the-flags-before-far-jumps-call | LEMU origin | target/i386/tcg: sync the flags before far jumps, calls and iret | [`3ae738c964`](https://github.com/tenox7/lemu/commit/3ae738c96450103db49b56ecf23c812b85dfcab7) | [#145](https://github.com/tenox7/lemu/pull/145), open | pair only: by Jade Nekotenshi; same code. NeXTSTEP not run here; the qtest fails before and passes after, and Windows 3.1 on MS-DOS 6.22 starts and ends under TCG |
 | wsh/0485-tests-qtest-test-the-flags-a-task-switch-saves | built on LEMU | - | none | none | not in LEMU; tests the patch before it |
+| wsh/0489-target-i386-fix-80-bit-loads-and-stores-that-cross-a | LEMU origin | target/i386: fix 80-bit loads and stores that cross a page | [`614cd9c49f`](https://github.com/tenox7/lemu/commit/614cd9c49ffe4bd323873b65ac1beaac77ad1604) | master | pair only: same code; LEMU tests it with `tests/tcg` |
+| wsh/0490-tests-qtest-test-80-bit-loads-and-stores-that-cross | built on LEMU | - | none | none | not in LEMU; tests the patch before it |
+| wsh/0491-target-i386-keep-o-s-a-and-p-flags-in-bt-bts-btr-and | LEMU origin | target/i386: keep o, s, a and p flags in bt, bts, btr and btc | [`1e65be3fb4`](https://github.com/tenox7/lemu/commit/1e65be3fb43f88ec4316093a292e5432b302dfda) | master | pair only: same code |
+| wsh/0492-tests-qtest-test-the-flags-after-bt-bts-btr-and-btc | built on LEMU | - | none | none | not in LEMU; tests the patch before it |
+
+`wsh/0489`-`0492` (2026-12-26): LEMU tests the first with a `tests/tcg` program and has no test for the
+second; the qtests here run the same instructions under TCG and, by hand, under KVM (Core i9-9900K), where
+both pass without the fixes. Alpine 3.19 x86 under TCG: before, 398 of 511 stores over a page boundary went
+to the wrong page and 750 of 1000 `bt` changed a flag; after, none.
 
 Looked at and not taken:
 
