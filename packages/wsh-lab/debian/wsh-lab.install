@@ -8,6 +8,7 @@ lab/*.py usr/share/wsh-lab
 lab/*.txt usr/share/wsh-lab
 lab/VERSION usr/share/wsh-lab
 lab/scenarios/*.py usr/share/wsh-lab/scenarios
+lab/scenarios/*.sh usr/share/wsh-lab/scenarios
 lab/tests/test_targets.py usr/share/wsh-lab/tests
 lab/tests/test_mirror.py usr/share/wsh-lab/tests
 lab/tests/test_wisp_vm.py usr/share/wsh-lab/tests

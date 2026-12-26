@@ -125,10 +125,45 @@ def image(fmt, ip, netmask, gateway=None, dns=(), domain=None, hostname=None, pr
     if fmt == "preseed-wheezy":
         return iso9660({"PRESEED.CFG": preseed_wheezy(ip, netmask, gateway, dns, domain, hostname, proxy).encode(),
                         "WSHLAB": PRESEED_LOADER_WHEEZY.encode()}, "WSH_LAB_PRESEED")
+    if fmt == "sysinstall4":
+        return sysinstall4()
     raise ValueError(f"answer format {fmt!r}")
 
 
-FORMATS = ("kickstart", "preseed", "preseed-ports", "preseed-wheezy")
+FORMATS = ("kickstart", "preseed", "preseed-ports", "preseed-wheezy", "sysinstall4")
+
+
+# --- FreeBSD 4.11's sysinstall ------------------------------------------------------------------------
+
+def sysinstall4():
+    """The answer floppy of FreeBSD 4.11's sysinstall (its scripted mode, sysinstall(8)): install.cfg on a
+    FAT floppy, which Load Config asks for (it takes a floppy only). The whole disk da0 for FreeBSD, the
+    base, crypto and manual page sets from the CD, a getty on COM1 (ttyd0), no network: the first boot
+    writes it. The sizes are in 512-byte blocks."""
+    return fat12_image({"INSTALL.CFG": b"""\
+debug=yes
+nonInteractive=yes
+noWarn=yes
+releaseName=4.11-RELEASE
+mediaSetCDROM
+dists=bin manpages crypto
+distSetCustom
+disk=da0
+partition=all
+bootManager=standard
+diskPartitionEditor
+da0s1-1=ufs 524288 /
+da0s1-2=swap 524288 none
+da0s1-3=ufs 1048576 /var 1
+da0s1-4=ufs 0 /usr 1
+diskLabelEditor
+installCommit
+command=/usr/bin/perl -pi -e 's/^(ttyd0\\s+"[^"]+"\\s+)\\S+\\s+off/${1}vt100 on/' /etc/ttys
+system
+command=/bin/echo 'autoboot_delay="3"' >> /boot/loader.conf
+system
+shutdown
+"""}, "WSHANSWERS")
 
 
 # --- OpenBSD 5.9 sets CD -----------------------------------------------------------------------------

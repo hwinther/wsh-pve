@@ -17,6 +17,7 @@ serial port (off by default), and an egress filter so the guests reach neither t
 | `compose.yml` | The gateway between a retro network and an uplink, for a trial by hand |
 | `compose.online.yml` | Adds the real internet to the trial |
 | `compose.test.yml`, `test/`, `test.sh` | The hermetic test |
+| `compose.freebsd-isp.yml`, `test/freebsd-isp/`, `test/isp-services.*`, `test-freebsd-isp.sh` | The ISP caller's checks against the FreeBSD ISP in QEMU, by hand |
 | `compose.wrp-test.yml`, `test/wrp-client.py`, `test/wrp/`, `test-wrp.sh` | WRP's hermetic test, with the image with WRP (the Dockerfile's stage `gateway-wrp`) |
 
 ## Test
@@ -45,6 +46,14 @@ server on the same fake internet (`live.example.net`, `test/wrp/`):
 
 ```sh
 retronet/test-wrp.sh      # KEEP=1 keeps the stack running
+```
+
+The FreeBSD ISP (RETRONET.md, "Stage 5: the FreeBSD ISP") in the stand-in ISP's place, with its services
+used over a call: not in CI, since it needs the installed disk (raw, an absolute path on the
+Docker host), the lab image (`e2e/sparc/Dockerfile`) and `/dev/kvm`. The disk is not changed.
+
+```sh
+ISP_DISK=/path/isp.raw LAB_IMAGE=wsh-sparc-lab retronet/test-freebsd-isp.sh
 ```
 
 The Docker host needs `/dev/ppp` (`modprobe ppp_generic ppp_async`); so does `compose.yml`.

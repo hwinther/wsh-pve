@@ -1,0 +1,26 @@
+# test-freebsd-isp.sh: the FreeBSD ISP guest in the stand-in ISP's place (compose.test.yml's isp), with
+# the same address, pool and number. ISP_DISK is the installed disk (raw), LAB_IMAGE the lab image.
+services:
+  isp:
+    image: retronet-freebsd-isp:${RETRONET_TAG:-local}
+    build: !override
+      context: test/freebsd-isp
+      args:
+        LAB_IMAGE: ${LAB_IMAGE:-wsh-sparc-lab}
+      additional_contexts:
+        relay: ../packages/wsh-retronet/lib
+    devices: !override
+      - /dev/net/tun
+      - /dev/kvm
+    networks: !override
+      # Docker's address for the container is unused: the guest behind it has 192.168.99.70 itself
+      retro: {}
+    volumes:
+      - ${ISP_DISK:?the installed disk of freebsd411-isp}:/disk.raw:ro
+    command: !override []
+
+  ispcaller:
+    environment:
+      # its callers ask the ISP's own BIND, which forwards to the gateway
+      ISP_DNS: 192.168.99.70
+      ISP_DOMAIN: retro-isp.lan

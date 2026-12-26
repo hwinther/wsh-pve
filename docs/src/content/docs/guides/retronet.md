@@ -442,7 +442,25 @@ getty reads `RING` and `CONNECT` as text, and a caller's hang-up reaches it as `
 
 Tested in the hermetic test (`retronet/test.sh`) with a stand-in ISP (Debian's mgetty and pppd,
 two lines): a terminal login to a shell account, PPP with the ISP's PAP login, its home page and the
-archived web through it, two calls at once, `BUSY` for a third. Not yet run with a VM on a node.
+archived web through it, two calls at once, `BUSY` for a third. The FreeBSD ISP
+below passed the same checks as a VM on a node.
+
+**A ready-made ISP.** With the FreeBSD 4.11 media in the media storage, the lab tool installs the ISP
+([Lab install targets](/guides/lab-install/)):
+
+```sh
+wsh-lab install freebsd411-isp --vmid 120 --bridge vmbr99 --check \
+  --ip 10.0.99.70 --gateway 10.0.99.1      # default: 192.168.99.70 and 192.168.99.1
+wsh-retronet answer 120 5570 --serial serial0,serial1
+```
+
+It has two lines, a shell and PPP for its users (`alice` / `alice-isp`, `bob` / `bob-isp`), mail (SMTP
+and POP3), home pages at `http://www.retro-isp.lan/~alice/` with FTP to publish them, news, its own
+name server, a web proxy (`proxy.retro-isp.lan:3128`) and chat (`irc.retro-isp.lan`). Its callers get the two
+addresses after its own. Everything is in `/etc/isp.conf`; after a change run `isp-setup config` and
+restart it. The passwords are public defaults: for an isolated retro net only. It was
+installed and called on a Proxmox VE node, by a Linux caller in a container; a VM or a period dialer has
+not called it yet.
 
 ## Requirements of every form
 

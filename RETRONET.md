@@ -748,8 +748,8 @@ beside the retro subnet.
 ### Stage 5: the line side
 
 Built 2026-12-25: everything between a caller's modem and the ISP's serial ports, tested with a
-stand-in ISP. The FreeBSD guest is not installed yet: no FreeBSD 3.x or 4.x i386 media is in the
-owner's software archive (only FreeBSD 12.4 for sparc64), and tests download no installers.
+stand-in ISP. The FreeBSD guest came after it ("Stage 5: the FreeBSD ISP", below): its media have been
+in the owner's software archive since 2026-12-25; tests download no installers.
 
 Decided:
 
@@ -830,26 +830,71 @@ stand-in watches no modem lines; a FreeBSD ISP without it uses the call-out devi
 which do not wait for DCD) and notices a caller's hang-up by `NO CARRIER` and LCP echo instead of
 DCD.
 
-Not verified: a QEMU guest on an answering line (the relay unit and `answer` on a node; the
-hermetic test's line is a pty); the FreeBSD ISP.
+Not verified: the relay unit and `answer` with a VM on a node (the hermetic test's line is a pty; the
+FreeBSD ISP's test, below, has a QEMU guest behind the same `modem-relay` in a container).
+
+### Stage 5: the FreeBSD ISP
+
+Built 2026-12-26: FreeBSD 4.11-RELEASE i386 as the ISP, installed by scripts into a disk that boots
+as a dial-in machine, and tested in the stand-in's place. Two lab targets (`e2e/sparc/targets_dos.py`):
+`freebsd411`, the base system with its console on COM1, and `freebsd411-isp`.
+
+- **Media** (the user's own; not in the repository, not in CI): FreeBSD's disc1 (its MD5 is the one
+  in the release's `CHECKSUM.MD5`), and a CD made from 46 unmodified packages of the release's
+  package tree (FreeBSD published no packages disc for 4.11, and no checksums for the tree).
+- **Install:** sysinstall's scripted mode over the serial console. Its Load Config takes
+  `install.cfg` from a floppy only, so the answers are a FAT floppy (`answer_media.sysinstall4`). The disk is
+  SCSI on an LSI 53C895A (`scsihw: lsi`): 4.11's `ata(4)` finds no bus-master DMA after SeaBIOS and
+  runs the IDE disk by PIO (the file systems of a 4 GB disk were not made after 4 minutes; on SCSI the
+  whole of sysinstall takes about 20 s).
+- **The ISP** is one shell script (`scenarios/freebsd4-isp.sh`), kept in the guest as `isp-setup`,
+  and its settings file, `/etc/isp.conf` (addresses, lines, pool, number, users): `isp-setup
+  config` writes every service's configuration again after a change, `isp-setup check` tests each.
+- **Console and lines:** both serial ports are lines, so the console is the screen. `isp-setup
+  console serial` gives COM1 back to the console and turns the lines off.
+- **Lines:** mgetty 1.1.31 on `cuaa0` and `cuaa1` from `/etc/ttys`; its AutoPPP starts `ppp -direct`
+  (user-level PPP; GENERIC has a single kernel `ppp0`) with PAP against the system's accounts
+  (`passwdauth`), one address of the pool per line, proxy ARP, and the ISP's own BIND as the
+  callers' name server.
+- **Services:** sendmail and qpopper, Apache 1.3 with `~user` pages, BIND 8 (the zone
+  `retro-isp.lan`, everything else from the gateway), INN with two local groups, the base system's
+  ftpd (users and anonymous), Squid 2.5 with the gateway behind it, and ircd-hybrid 7 (it needs
+  the gettext package's `libintl.so.6`, which its package does not say).
+- **Power:** 4.11 has no ACPI, so `qm shutdown` does nothing; `apm(4)`, off in GENERIC, is turned on
+  through `/boot/kernel.conf`, and `shutdown -p now` powers the VM off.
+
+Found on the way: 4.11's `ppp(8)` and today's Linux `pppd` agree on Deflate, and then `pppd` cannot
+decompress what FreeBSD sends (receive errors, no reply to anything after a login that looks
+fine). The ISP offers and takes no compression.
+
+Tested with `retronet/test-freebsd-isp.sh` (by hand on a Docker host with KVM, with the installed disk;
+not in CI): the guest in QEMU with `modemctl` and the carrier on both ports, each on the gateway's
+`line-5570.sock` through the node's `modem-relay`. Passed 2026-12-26: the
+stand-in's caller checks (15: the banner and a shell, a wrong password, PPP with PAP on both lines,
+the home page and the archived web through the ISP, `BUSY` for a third call, lines that come back,
+a wrong PAP password), the services over a PPP call (11: the ISP's names and forwarded ones, pages by
+name, mail from one user to another, a refused POP3 password, a page published by FTP, anonymous
+FTP, a news article posted and read, the archived web through Squid, two users chatting) and the
+tiny QEMU guest's call. The guest serves its home page about 40 s after power-on. In the lab without a gateway,
+`freebsd4-isp-check.py` passed too, with the lab as the modem on COM1.
+
+On a node (2026-12-26, pve-manager 9.3.1+wsh20, pve-qemu-kvm 11.1.3-7+wsh1, qemu-server
+9.2.26+wsh15, wsh-retronet 0.7): `install freebsd411-isp --check` passed in 6 min (install 77 s,
+first boot 161 s, check 100 s), and plain `freebsd411` in 5. With a gateway container of its own
+(this tree's template, `modem_lines = 5570`) and `wsh-retronet answer VMID 5570 --serial
+serial0,serial1`, the same 15 caller checks and 11 service checks passed against the VM. The caller
+was a Linux container with `pppd` on the gateway's `modem.sock`. A second gateway on the node needs
+its own modem directory, which the units don't know: a drop-in pointed them at it. wsh-retronet 0.7's
+`status` and `unanswer` did not see the two running answering lines, so `unanswer` left them
+enabled; this tree's `status` lists them (its `unanswer` was not run). A gateway with 512 MB instead
+of the default 1024 lost VintageHive to the memory limit.
 
 #### Stage 5: what is left
 
-1. **Install media.** FreeBSD 4.11-RELEASE i386 (the last 4.x, 2005: `4.11-RELEASE-i386-disc1.iso`,
-   with its packages disc; from memory, not checked: sendmail and BIND 8 are in the base system,
-   and mgetty+sendfax, Apache 1.3, INN, Squid 2 and wu-ftpd are packages of that release), or a FreeBSD 3.5.1 disc set for an earlier
-   year. The owner puts them into the software archive; then a scripted install over the serial
-   console (sysinstall's scripted mode or a hand-made disk from the `bin` distribution with
-   `fdisk`/`disklabel`/`newfs` from the fixit shell).
-2. **The ISP guest on a node:** a VM with `serial0` and `serial1` as answering lines (`wsh-retronet
-   answer VMID 5570 --serial serial0,serial1`), a NIC on the retro bridge with a fixed address,
-   `mgetty` on `cuaa0`/`cuaa1` from `/etc/ttys` (or getty with `ic`/`ac` chat entries in
-   `gettytab`), `ppp -direct` or `pppd` from mgetty's AutoPPP with PAP against `/etc/master.passwd`,
-   proxy ARP, a pool from the retro subnet, the gateway as the default route. Then the period
-   services in turn: sendmail and qpopper for the users' mail, Apache 1.3 with `~user` pages, BIND
-   8 as the ISP's own resolver (forwarding to the gateway), INN, wu-ftpd, Squid 2 as the users'
-   proxy, an ircd (stage 7's IRC network starts here). RADIUS (an Ascend/Livingston-style RADIUS
-   server on the ISP for its own `pppd`) only if a second access server comes.
+1. **A VM that calls the ISP:** the ISP guest answers on a node (see above), called by a container; a
+   VM on `wsh-retronet line` has not called it yet, nor has a period dialer (Windows 98).
+2. **Later services:** RADIUS (an Ascend/Livingston-style server on the ISP for its own access
+   lines) only if a second access server comes; stage 7's IRC network starts at the ISP's ircd.
 3. **More lines.** `sio2`/`sio3` at IRQ 5 and 9 (a custom kernel, or 4.x's `boot -c` user
    configuration) with qemu-server placing `serial2`/`serial3` there (qemu-server gives no IRQ per
    port today), or a multiport card that period FreeBSD knows: QEMU's `pci-serial-4x` with the IDs

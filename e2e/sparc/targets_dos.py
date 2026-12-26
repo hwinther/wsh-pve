@@ -1,4 +1,4 @@
-"""The x86 retro install targets (DOS from floppies, and ReactOS from its CD): merged into targets.MEDIA
+"""The x86 retro install targets (DOS from floppies, ReactOS and FreeBSD 4.11 from their CDs): merged into targets.MEDIA
 and targets.TARGETS by targets.py, kept here so the x86 profiles and their media live in one place. Data
 only, like targets.py.
 
@@ -485,4 +485,68 @@ TARGETS["reactos0416"] = {
     "net_modes": ["none"],
     "minutes": 17,  # 16.4 min: install 580 s, first boot 279 s (the marker typed at ~5 keys/s), --check 93 s
     "tested": {"date": "2026-11-27", "packages": PACKAGES_2026_11_27, "with": "--check"},
+}
+
+
+# FreeBSD 4.11-RELEASE (i386, January 2005: the last 4.x) and, on top of it, the retro net's dial-in ISP
+# (RETRONET.md, "Stage 5: the FreeBSD ISP"). disc1 is FreeBSD's (the published CHECKSUM.MD5 matches). The
+# packages disc is not an official one: FreeBSD published no packages CD for 4.11, so 46 packages of the
+# release's package tree were put on one, unmodified; FreeBSD published no checksums for that tree.
+# Both are user-provided media: not in the repository, not in CI.
+MEDIA.update({
+    "4.11-RELEASE-i386-disc1-gnome.iso": {
+        "title": "FreeBSD 4.11-RELEASE i386 disc1 (ftp-archive.freebsd.org)", "content": "iso", "size": 590147584,
+        "sha256": "826f63026bebed694c3d09eb6bf67cf7ecd0afaf9bff0f5dac43137987068f3d",
+        "lab": "other-os/freebsd4.11/4.11-RELEASE-i386-disc1-gnome.iso"},
+    "freebsd-4.11-i386-isp-packages.iso": {
+        "title": "FreeBSD 4.11 packages for the retro net's ISP (made from the release's package tree)",
+        "content": "iso", "size": 42975232,
+        "sha256": "ecfb3aa5cbd10676910b0eb2043b07526ced36140fa08a1b02172c7ca970b0cc",
+        "lab": "other-os/freebsd4.11/freebsd-4.11-i386-isp-packages.iso"},
+})
+
+# A PC of the time with drivers in 4.11's GENERIC kernel: i440fx, a SCSI disk on qemu-server's `lsi`
+# (53C895A, sym(4); the IDE disk works by PIO only, scenarios/_freebsd4.py), an i82557B NIC (fxp(4)),
+# std VGA, no USB tablet, no balloon. KVM works, and is what it was tested with.
+X86_FREEBSD4 = {"ostype": "other", "machine": "pc", "cpu": "pentium3", "memory": 256, "balloon": 0, "tablet": 0,
+                "vga": "std", "scsihw": "lsi", "net0": "i82557b", "serial0": "socket", "boot": "order=ide2;scsi0"}
+
+TARGETS["freebsd411"] = {
+    "title": "FreeBSD 4.11 i386, base system (i440fx, LSI SCSI disk, i82557B, console on COM1)",
+    "status": "automated",
+    "method": "unattended",  # sysinstall's scripted mode, install.cfg on a floppy
+    "profile": dict(X86_FREEBSD4),
+    "disk": {"bus": "scsi0", "size": 4, "label": None},
+    "media": [{"name": "4.11-RELEASE-i386-disc1-gnome.iso", "drive": "ide2"}],
+    "install": {"scenario": "freebsd4-install.py", "vars": {}, "timeout": 2400,
+                "answers": {"format": "sysinstall4", "drive": "floppy0"}},
+    "firstboot": {"scenario": "freebsd4-firstboot.py", "vars": {}, "timeout": 900},
+    "check": {"scenario": "freebsd4-boot-disk.py", "vars": {"IDLE_BELOW": "25"}, "timeout": 900,
+              "commands": "uname -a; cat /etc/wsh-lab-target; df -k; ifconfig fxp0; netstat -rn -f inet"},
+    "boot": "scsi0",
+    "login": {"user": "root", "console": "serial0 (qm terminal <vmid>)"},
+    "hostname": "freebsd411",
+    "nic": "fxp0",
+    "network": "fxp0: a static address (10.0.2.15/24 unless --ip/--netmask; --gateway, --dns, --domain)",
+    "net_modes": ["static"],
+    "minutes": 4,
+}
+
+# The ISP: the same install, then the packages disc and isp-setup in the first boot. Its console is the
+# screen; COM1 and COM2 are the dial-in lines (`wsh-retronet answer <vmid> 5570 --serial serial0,serial1`)
+TARGETS["freebsd411-isp"] = {
+    **TARGETS["freebsd411"],
+    "title": "FreeBSD 4.11 i386 as the dial-in ISP of the retro net (two lines on COM1 and COM2)",
+    "profile": {**X86_FREEBSD4, "serial1": "socket"},
+    "media": [{"name": "4.11-RELEASE-i386-disc1-gnome.iso", "drive": "ide2"},
+              {"name": "freebsd-4.11-i386-isp-packages.iso", "drive": "ide2", "at": "firstboot"}],
+    "firstboot": {"scenario": "freebsd4-firstboot.py", "vars": {"ISP": "yes"}, "timeout": 1200},
+    "check": {"scenario": "freebsd4-isp-check.py", "vars": {"IDLE_BELOW": "25"}, "timeout": 900,
+              "commands": "cat /etc/wsh-lab-target"},
+    "login": {"user": "root", "console": "VGA (noVNC console of VM <vmid>); serial0 and serial1 are the dial-in lines"},
+    "hostname": "isp",
+    "net_default": {"ip": "192.168.99.70", "gateway": "192.168.99.1"},  # the gateway's default subnet
+    "network": "fxp0: the ISP on the retro net, 192.168.99.70/24 with the gateway 192.168.99.1 unless"
+               " --ip/--netmask/--gateway; its callers get the next two addresses (/etc/isp.conf, isp-setup)",
+    "minutes": 6,  # in the lab: install 75 s, first boot 173 s, check 100 s
 }

@@ -28,7 +28,7 @@ for f in lab.py recording.py install.py targets.py targets_dos.py vgatext.py dos
 	answer_media.py guest_scripts.py mirror.py wisp_vm.py mcp_server.py dbus_audio.py lab-requirements.txt mcp-requirements.txt; do
 	cp "$sparc/$f" "$tree/lab/"
 done
-cp "$sparc"/scenarios/*.py "$tree/lab/scenarios/"
+cp "$sparc"/scenarios/*.py "$sparc"/scenarios/*.sh "$tree/lab/scenarios/"
 # wisp-vm's games disk: its layout, shared with e2e/wisp/games.py (standard library only)
 cp "$SRC/e2e/wisp/gamesdisk.py" "$tree/lab/"
 # the boot scenarios' SOUND=1 check (scenarios/_sound.py) and the MCP server's audio_capture (dbus_audio.py)
@@ -38,7 +38,7 @@ cp "$sparc/tests/test_targets.py" "$sparc/tests/test_mirror.py" "$sparc/tests/te
 echo "$WSH_LAB_VERSION" > "$tree/lab/VERSION"
 chmod 755 "$tree/bin/"* "$tree/lab/lab.py" "$tree/lab/mcp_server.py" "$tree/lab/sunlabel.py" "$tree/debian/rules"
 chmod 644 "$tree/lab/scenarios/"*.py "$tree/lab/tests/"*.py "$tree/lab/"*.txt "$tree/sun-proms/manifest.json" "$tree/sun-proms/test_sun_proms.py"
-chmod 755 "$tree/sun-proms/sun_proms.py"
+chmod 755 "$tree/sun-proms/sun_proms.py" "$tree/lab/scenarios/"*.sh
 for f in install.py recording.py targets.py targets_dos.py vgatext.py dos_tools.py dos_mem.py msdos4.py answer_media.py guest_scripts.py mirror.py wisp_vm.py gamesdisk.py wavcheck.py dbus_audio.py; do
 	chmod 644 "$tree/lab/$f"
 done

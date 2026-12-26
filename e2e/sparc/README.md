@@ -2279,6 +2279,39 @@ under TCG, and the halt stops it; the old kernel stays, and the next boot tries 
 through the tool: DHCP (`--ip dhcp` is refused; the lab's own runs got an address with `inet
 autoconf`), more memory, the VGA console.
 
+### The FreeBSD 4.11 install targets
+
+`freebsd411` and `freebsd411-isp` (in `targets_dos.py` with the other x86 targets) install FreeBSD
+4.11-RELEASE i386; the second is the retro net's dial-in ISP (RETRONET.md, "Stage 5: the FreeBSD
+ISP": what it runs and why). The media are the user's own; the lab has them in
+`other-os/freebsd4.11/` of its ISO directory, and both targets are in the weekly install matrix
+(`pve_matrix.py install`, 2026-12-26: installed in 342 and 419 s, the stored disks boot-tested in 93 and
+118 s).
+
+- **Install** (`freebsd4-install.py`, `_freebsd4.py`): the loader's prompt on the screen gets `set
+  console=comconsole` and `boot`; on COM1 the kernel configuration menu, the terminal type and
+  sysinstall's **L**oad Config, which reads `install.cfg` from the answer floppy
+  (`answer_media.sysinstall4`: FAT, in `floppy0` for the install only, so the media storage needs
+  `floppy` content). The disk is `scsi0` on `scsihw: lsi`.
+- **First boot** (`freebsd4-firstboot.py`): root's password, the marker, `rc.conf`, `apm(4)`; files go in
+  over the console (gzip, uuencode, checked with `cksum`). The ISP's also takes the packages disc
+  (`at: "firstboot"`), `freebsd4-isp.sh` as `isp-setup` and `/etc/isp.conf`, and ends with the console on the
+  screen.
+- **Check:** `freebsd4-boot-disk.py` on COM1; the ISP's is `freebsd4-isp-check.py`: a login on the VGA
+  console, `isp-setup check`, and a call on COM1 with the scenario as the modem (`RING`, `ATA`,
+  `CONNECT`, a user's login and shell, and mgetty's next modem init). syscons leaves the CRTC's cursor
+  elsewhere, so the scenarios look for a prompt on the last line with text.
+
+Without PVE, on the lab image (the answer floppy from Python, `answer_media.sysinstall4()`):
+
+```sh
+lab.py run scenarios/freebsd4-install.py --out /work/i --var ISO=/iso/4.11-RELEASE-i386-disc1-gnome.iso \
+    --var FLOPPY=/work/answers.img --var DISK=/work/isp.raw
+lab.py run scenarios/freebsd4-firstboot.py --out /work/f --var DISK=/work/isp.raw --var ROOT_PASSWORD=wshlab \
+    --var HOSTNAME=isp --var ISP=yes --var SWAPS=ide2=/iso/freebsd-4.11-i386-isp-packages.iso
+lab.py run scenarios/freebsd4-isp-check.py --out /work/c --var DISK=/work/copy.raw --var ROOT_PASSWORD=wshlab
+```
+
 ### The FreeBSD 12.4 install target
 
 `freebsd124-sun4u` (the sparc64 profile: sun4u, OpenBIOS, 512 MB, an 8 GiB blank disk on `ide0`, the

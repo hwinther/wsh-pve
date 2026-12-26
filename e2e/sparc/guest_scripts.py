@@ -50,6 +50,7 @@ MOUNTS = {
     "netbsd-boot-disk.py": _BSD,
     "openbsd-boot-disk.py": _BSD,
     "freebsd-boot-disk.py": "mount -t cd9660 -o ro /dev/cd0 " + MOUNT,
+    "freebsd4-boot-disk.py": "mount -t cd9660 -o ro /dev/acd0c " + MOUNT,
     "redhat-boot-disk.py": _LINUX,
     "debian-boot-disk.py": _LINUX,
     "debian13-boot-disk.py": _LINUX,

@@ -2948,7 +2948,8 @@ class UserScripts(unittest.TestCase):
     def test_every_unix_target_has_a_command(self):
         without = [n for n, t in targets.TARGETS.items() if t["status"] == "automated" and not guest_scripts.supported(t)]
         self.assertEqual({targets.TARGETS[n]["check"]["scenario"] for n in without},
-                         {"dos-boot-disk.py", "win3-boot-disk.py", "reactos-boot-disk.py"})
+                         {"dos-boot-disk.py", "win3-boot-disk.py", "reactos-boot-disk.py",
+                          "freebsd4-isp-check.py"})  # its console is the screen; COM1 is a dial-in line
         for name, t in targets.TARGETS.items():
             if not guest_scripts.supported(t):
                 continue

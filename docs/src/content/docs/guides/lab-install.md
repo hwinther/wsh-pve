@@ -72,6 +72,8 @@ enabled", which includes telnet; root logins are allowed on the console only).
 | `msdos71` | MS-DOS 7.1 (Windows 98 SE's DOS, 7.10.1999) from its CD with its own setup: FAT32, its IDE CD-ROM driver and MSCDEX | as `msdos622` with a 4 GiB disk (one FAT32 partition), the CD on `ide2`, `boot: order=ide2;ide0` while installing | `msdos71-cd.iso` (on `local:iso/`) | none (VGA console) | ~7 min |
 | `reactos0416` | ReactOS 0.4.16, unattended from its CD (the open-source NT 5.2 workalike; see the [ReactOS guide](/guides/reactos/)) | i440fx, SeaBIOS, `qemu64`, TCG, 1024 MB, `ostype: wxp` with `tdf: 0` (no `-rtc driftfix=slew`), std VGA (1024x768x32), 4 GiB IDE disk, the CD on `ide2`, `rtl8139` (DHCP by ReactOS), `serial0` for the logon report; `--root-password`, `--hostname` and `--user` are refused (the answer file on the CD sets them) | `reactos0416-wshlab.iso` (made from `ReactOS-0.4.16-i386.iso`, see "Media") | `Administrator` / `wshlab`, logs on by itself (VGA console) | ~17 min |
 | `openbsd80-sun4u` | OpenBSD 8.0, all sets but X11 (base, comp, man, game), ntpd off | sun4u, OpenBIOS, 512 MB, serial console, 8 GiB blank disk on `ide0`, CD on `ide2`, sunhme; needs `pve-qemu-kvm` 11.1.3-2+wsh22 or later (OpenBIOS patch 0023) | `install80.iso` | `root` / `wshlab` | ~19 min |
+| `freebsd411` | FreeBSD 4.11 i386 (the last 4.x), base system, manual pages and crypto | i440fx, SeaBIOS, `pentium3`, KVM, 256 MB, console on `serial0`, 4 GiB blank disk on `scsi0` with `scsihw: lsi` (the IDE disk works by PIO only, very slowly), CD on `ide2`, `i82557b` (`fxp0`); the media storage needs `floppy` content for the answer floppy | `4.11-RELEASE-i386-disc1-gnome.iso` | `root` / `wshlab` | ~4 min in the lab |
+| `freebsd411-isp` | The same as the retro net's dial-in ISP ([Retro net](/guides/retronet/)): two lines on COM1 and COM2, PPP, mail, web, news, FTP, a proxy and chat | as `freebsd411`, with `serial1`; the console is the screen | the same, and `freebsd-4.11-i386-isp-packages.iso` | `root` / `wshlab`; the ISP's users `alice` / `alice-isp`, `bob` / `bob-isp` | ~6 min in the lab |
 | `freebsd124-sun4u` | FreeBSD 12.4 (the last release with sparc64), kernel and base | sun4u, OpenBIOS, 512 MB, serial console, 8 GiB blank disk on `ide0`, CD on `ide2`, sunhme; needs OpenBIOS patches 0032 and 0033 (not in a package yet: reboot and power-off) | `FreeBSD-12.4-RELEASE-sparc64-disc1.iso` | `root` / `wshlab` | ~16 min |
 | `openbsd59-ss5` | OpenBSD 5.9 (the last release for 32-bit sparc), all sets but X11 (base, comp, man, game), checked against the release's signature by the installer, ntpd off | SS-5, OpenBIOS, 256 MB, serial console (needed: with a framebuffer the kernel panics), 8 GiB blank disk on `scsi3`, the boot CD on `scsi6`, the sets CD on `scsi5`, lance (`le0`) | `cd59.iso`, `openbsd59-sparc-sets.iso` (made on the node, below) | `root` / `wshlab` | ~10 min |
 | `openbsd59-ss20` | as `openbsd59-ss5` | SS-20, OpenBIOS, 512 MB, one CPU (OpenBSD/sparc has no multiprocessor kernel), otherwise as `openbsd59-ss5` | `cd59.iso`, `openbsd59-sparc-sets.iso` | `root` / `wshlab` | ~10 min |
@@ -349,6 +351,15 @@ on. The first boot sets root's password, the marker and the network (`--ip dhcp`
 need OpenBIOS patches 0032 and 0033, which no published package has yet; until then the weekly
 install matrix skips the target (`matrix_skip`).
 
+**FreeBSD 4.11** (`freebsd411`, `freebsd411-isp`) boots disc1 with the console moved to COM1 at the
+loader's prompt, and sysinstall reads its answers (`install.cfg`) from a floppy made on the node, the
+only medium its Load Config takes: the whole disk, `/` 256 MB, swap 256 MB, `/var` 512 MB, the rest
+`/usr`. The first boot sets root's password, the marker, the network and `apm(4)` for the power-off;
+the ISP's also installs the packages and the ISP's setup, and moves the console to the screen, since
+COM1 and COM2 become dial-in lines. FreeBSD 4.11 has no ACPI: `qm shutdown` does nothing, use
+`shutdown -p now` in the guest. Both targets were installed and checked through Proxmox VE
+(2026-12-26, about 5 and 6 minutes), and the weekly install matrix has them.
+
 **OpenBSD 8.0** (`openbsd80-sun4u`) boots the install CD's `bsd.rd` and answers the installer's
 questions on the serial console by what they ask, not by their order: the host name, `hme0` with the
 static address (`--ip`, `--netmask`; no IPv6), root's password, sshd on (root logins over ssh off),
@@ -430,6 +441,8 @@ software is never part of this project.
 | `debian-40r9-sparc-netinst.iso` | 146124800 | `91aeb8639d53252215c99b69fa07ef1ae0e2bafec1c3c77fdfb9094327dd3afd` |
 | `debian-7.11.0-sparc-CD-1.iso` | 679512064 | `1a895390dd946ac11060ee057c785f8d37bb6293bc60405782de8a782d40db8e` |
 | `install80.iso` (OpenBSD 8.0 sparc64) | 467599360 | `b8a80e5a10424ef32863d28dac7ae343666adfcfe0bbdfb4fc0230c130a560cb` |
+| `4.11-RELEASE-i386-disc1-gnome.iso` (FreeBSD 4.11 i386) | 590147584 | `826f63026bebed694c3d09eb6bf67cf7ecd0afaf9bff0f5dac43137987068f3d` |
+| `freebsd-4.11-i386-isp-packages.iso` (made from the 4.11 release's package tree, not an official disc) | 42975232 | `ecfb3aa5cbd10676910b0eb2043b07526ced36140fa08a1b02172c7ca970b0cc` |
 | `FreeBSD-12.4-RELEASE-sparc64-disc1.iso` | 640942080 | `72abeb51bae9680b8354a623fcddadf98c67ae706c15f7e80054e1ba7764aaa9` |
 | `cd59.iso` (OpenBSD 5.9 sparc) | 4048896 | `34fb9b618b8d36bd7425e4505f1604f1bd23e1795b41bb19dc2cb9958fccc330` |
 | `openbsd59-sparc-sets.iso` (made from the 5.9 release's files, below) | 116387840 | `d1bd7d02404299396b57c3ed39e4c1fc928d9c1743e6702e10c11dcd05d8c6af` |
