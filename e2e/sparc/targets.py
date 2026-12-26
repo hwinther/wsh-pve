@@ -428,7 +428,10 @@ MEDIA = {
 # file on the CD with one `<datastream> <package> any|ultra` line per package, in dependency order
 # (without it: every file of `dir`, by name), whose "ultra" packages are left out unless the machine
 # is sun4u, and whose datastreams pkgadd unpacks on `basedir`; `ide_drive`: the CD's drive on the
-# targets with IDE disks (sun4u), for a bundle that is offered there.
+# targets with IDE disks (sun4u), for a bundle that is offered there; `compile`: the `packages` of the
+# target's own install CD (--packages) that the bundle's compiler needs; when all of them are asked for,
+# the packages boot also runs the `after` commands of the CD's product directory (one console line
+# each, in one shell; each must exit 0) and --check adds the `check` pairs.
 POST_INSTALL = {
     "sun26gnu": {
         "title": "GNU and other free tools for Solaris 2.6 (bash, coreutils, vim, wget, ...) under /usr/local",
@@ -454,6 +457,26 @@ POST_INSTALL = {
                   ("/usr/local/bin/irc -v", r"ircII version \d"),
                   ("/usr/local/bin/links -version", r"Links \d"),
                   ("/usr/local/bin/hexedit --help 2>&1", r"usage: hexedit \[")],
+        "compile": {
+            # headers; values-Xa.o (every link needs it) and the static libraries; math.h's floatingpoint.h.
+            # as: the bundle's GNU as (SUNWsprot has Sun's, which gcc then takes); ld is Sun's (SUNWtoo)
+            "packages": ["SUNWhea", "SUNWarc", "SUNWlibm"],
+            # The gcc package's "fixed" headers and libstdc++ are 2.6's. On 7: mkheaders makes the headers
+            # again from /usr/include (it drops f77's g2c.h); 7's wchar.h has an mbstate_t (2.6's has
+            # none), which must be the one, by name, that libstdc++ was built with
+            "after": {"Solaris_2.7/Product": [
+                "V=sparc-sun-solaris2.6/3.4.6; I=/usr/local/lib/gcc/$V/include; C=/usr/local/include/c++/3.4.6",
+                "cp $I/g2c.h /tmp/g2c.h",
+                "SHELL=/sbin/sh /sbin/sh /usr/local/libexec/gcc/$V/install-tools/mkheaders > /var/sadm/wsh-lab-mkheaders.log 2>&1",
+                "mv /tmp/g2c.h $I/g2c.h",
+                "(echo '#ifdef __cplusplus'; echo '#define __mbstate_t mbstate_t'; echo '#endif'; cat $I/wchar.h) > /tmp/wchar.h",
+                "mv /tmp/wchar.h $I/wchar.h",
+                "echo '#define _GLIBCXX_HAVE_MBSTATE_T 1' >> $C/sparc-sun-solaris2.6/bits/c++config.h"]},
+            # sh's echo expands \n, so none in the sources; 6*7 keeps the result out of the echoed command
+            "check": [("""cd /tmp; (echo '#include <stdio.h>'; echo 'int main(){printf("cc-%d",6*7);puts("");return 0;}') > cc.c;"""
+                       " /usr/local/bin/gcc -o cc.x cc.c && ./cc.x; rm -f cc.*", r"cc-42"),
+                      ("""cd /tmp; (echo '#include <iostream>'; echo 'int main(){std::cout<<"cxx-"<<6*7<<std::endl;}') > cc.cc;"""
+                       " /usr/local/bin/g++ -Wl,-R/usr/local/lib -o cc.x cc.cc && ./cc.x; rm -f cc.*", r"cxx-42")]},
     },
 }
 
@@ -511,6 +534,7 @@ SUN4U_SOLARIS = {"arch": "sparc64", "machine": "sun4u", "bios": "openbios-sparc6
 SOL26_PACKAGES = {"medium": "solaris_2.6_598_sparc.iso", "product": "Solaris_2.6/Product",
                   "tcx": ["SUNWtcx.m", "SUNWtcxow", "SUNWtcxu"], "timeout": 2400}
 SOL7_PACKAGES = {**SOL26_PACKAGES, "medium": "Sol7.399InstallationSparc.iso", "product": "Solaris_2.7/Product"}
+SOL7_SUN4U_PACKAGES = {k: v for k, v in SOL7_PACKAGES.items() if k != "tcx"}  # sun4u has no TCX
 # Solaris 8 on sun4u: Software 1 of 2 (the End User install's second medium) has the packages; the
 # End User install has the m64's kernel driver (SUNWm64, SUNWm64x) but not its X module, which
 # --vga ati adds (without it Xsun stops: "The loadable module for the display device SUNWm64 is not
@@ -1308,6 +1332,7 @@ TARGETS = {
         "disk": sun_disk("3G", bus="ide0"),
         "device": "c0t0d0",
         "media": [{"name": "Sol7.399InstallationSparc.iso", "drive": "ide2"}],
+        "os_packages": SOL7_SUN4U_PACKAGES,
         "boot": "ide0",
         "hostname": "sol7-sun4u",
         "nic": "hme0",

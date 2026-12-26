@@ -2846,6 +2846,38 @@ class MediaPackagesAndVga(unittest.TestCase):
         self.assertEqual((len(cmds), len(rxs)), (5 + 2, 5 + 2))
         self.assertIn("pkginfo knows 1 of 1", rxs[-2])
 
+    def test_bundle_compiler(self):
+        """wsh-sol-apps' gcc: with every OS package it needs in --packages, the packages boot runs the
+        product's extra commands (Solaris 7's headers) and --check compiles C and C++."""
+        cc = targets.POST_INSTALL["wsh-sol-apps"]["compile"]
+        products = set()
+        for name in targets.POST_INSTALL["wsh-sol-apps"]["targets"]:
+            op = targets.TARGETS[name]["os_packages"]  # --packages is offered on each of them
+            products.add(op["product"])
+            args = post_args(target=name, post_install="wsh-sol-apps", packages=",".join(cc["packages"]), vga=None)
+            for packages, on in ((install.package_choice(targets.TARGETS[name], args), True), (cc["packages"][1:], False)):
+                with self.subTest(target=name, packages=packages):
+                    job = types.SimpleNamespace(a=args, packages=packages)
+                    self.assertIs(install.bundle_compile(job), cc if on else None)
+                    self.assertEqual("cxx-" in install.post_install_checks(job)["MORE_COMMANDS"], on)
+        self.assertLessEqual(set(cc["after"]), products)
+        self.assertIsNone(install.bundle_compile(types.SimpleNamespace(a=post_args(), packages=cc["packages"])))
+        for line in [c for cmds in cc["after"].values() for c in cmds] + [c for c, _ in cc["check"]]:
+            self.assertLess(len(line), 240)  # the tty's 256, less the scenario's own `; echo DONE-$?`
+        for (cmd, rx), out in zip(cc["check"], ("cc-42", "cxx-42"), strict=True):
+            self.assertTrue(re.search(rx, out))
+            self.assertFalse(re.search(rx, cmd))  # not the echoed command line
+        saved = lab.pve_set_medium, install.save_config
+        lab.pve_set_medium, install.save_config = lambda *a: None, lambda *a: None
+        try:
+            for name, lines in (("sol7-sun4u", cc["after"]["Solaris_2.7/Product"]), ("sol26-ss5", [])):
+                Job, phases, _ = self.fake_job(target=name, post_install="wsh-sol-apps")
+                Job.packages = cc["packages"]
+                install.MediaPackages().run(Job())
+                self.assertEqual(phases[0][2]["AFTER"], "\n".join(lines))
+        finally:
+            lab.pve_set_medium, install.save_config = saved
+
     def test_marker_and_notes(self):
         a = types.SimpleNamespace(target="sol26-ss5", root_password=None, user_password=None, user=None, hostname=None,
                                   disk_size=None, data_disk=None, data_mount=None, post_install=None, local_env=False,

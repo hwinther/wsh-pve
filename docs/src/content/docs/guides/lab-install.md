@@ -827,10 +827,31 @@ wsh-lab install sol26-ss20 --vmid 120 --data-disk 2 --post-install wsh-sol-apps 
   `/usr/local/bin` in `PATH`, as `--local-env` does.
 - `openssl` (`/usr/local/ssl/bin`), `gimp` and `gv` need `LD_LIBRARY_PATH=/usr/local/lib`. `ssh` needs
   `prngd` running, since Solaris 2.6 and 7 have no `/dev/random`. python's `bz2` module doesn't load.
-- gcc runs but can't compile on these installs: End User System Support has neither Sun's headers nor
-  the linker's start files.
+- gcc needs three packages from the install CD before it can compile: End User System Support has
+  neither Sun's headers nor the linker's start files. Add them in the same install with `--packages
+  SUNWhea,SUNWarc,SUNWlibm` (see below).
 - Measured on the lab host (2026-12-26, shared with other work): the post-install boot took 12 minutes on
   `sol26-ss20`, 18 on `sol26-ss5` and 34 on `sol7-sun4u`. `/usr/local` then holds 1.1 GB.
+
+#### Compiling with gcc
+
+```sh
+wsh-lab install sol7-sun4u --vmid 120 --data-disk 2 --post-install wsh-sol-apps --local-env --user lab \
+  --packages SUNWhea,SUNWarc,SUNWlibm --check
+```
+
+- `SUNWhea` has the headers, `SUNWarc` the `values-*.o` files that every link needs and the static
+  libraries, `SUNWlibm` what `<math.h>` includes. With all three, `--check` also compiles and runs a
+  C and a C++ program. They take about 16 MB in `/usr`.
+- gcc (3.4.6: C, C++ and Fortran 77) then uses GNU `as` from the CD and Sun's `ld`, which is already
+  there; `gmake` and `make` are GNU make. Add `SUNWsprot` if you want Sun's `make` and `as`; gcc takes
+  Sun's `as` when it is there. Both work.
+- The gcc package was built on Solaris 2.6 and carries adapted copies of its headers. On Solaris 7 the
+  install makes them again from the system's own headers with gcc's `mkheaders` and adjusts two lines
+  for C++. If you add the packages by hand later, that step is missing: C++ and everything that includes
+  `<sys/stat.h>` then fail to compile.
+- Link C++ programs with `-Wl,-R/usr/local/lib`, or run them with `LD_LIBRARY_PATH=/usr/local/lib`;
+  otherwise they don't find `libstdc++.so.6`.
 
 ### Packages from the install CD
 
@@ -845,7 +866,7 @@ wsh-lab install sol26-ss5 --vmid 120 --disk-size 9G --packages SUNWaudmo,SUNWxwo
 
 - Tested on the Solaris 2.6 targets `sol26-ss5`, `sol26-ss10` and `sol26-ss20` (from
   `Solaris_2.6/Product`) and the Solaris 7 targets `sol7-ss5`, `sol7-ss10` and `sol7-ss20`
-  (`Solaris_2.7/Product`), and `sol8-sun4u` (`Solaris_8/Product` on Software 1 of 2, the End
+  and `sol7-sun4u` (`Solaris_2.7/Product`), and `sol8-sun4u` (`Solaris_8/Product` on Software 1 of 2, the End
   User install's second CD, back in `ide2`); other targets refuse it before a VM is made. The names are the package directories on the CD (a
   per-platform package by its directory, for example `SUNWtcx.m`); `ls` the CD's `Product`
   directory to see what is there.

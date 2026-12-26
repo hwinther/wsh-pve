@@ -1085,6 +1085,7 @@ def post_install_checks(job):
     disk = data_disk_device(targets.TARGETS[a.target])
     pairs = [(f"df -k {base} | tail -1 | sed 's/^/df: /'", rf"df: /dev/dsk/{disk}s0\s.*\s{re.escape(base)}[ \t]*$")]
     pairs += list(b["check"])
+    pairs += (bundle_compile(job) or {}).get("check", [])
     pairs.append((f"n=0; for p in `cat {pkgs}`; do pkginfo -q $p && n=`expr $n + 1`; done;"
                   f" echo pkginfo knows $n of `cat {pkgs} | wc -w` packages", r"pkginfo knows ([1-9]\d*) of \1 packages"))
     if a.local_env:
@@ -1096,6 +1097,13 @@ def post_install_checks(job):
                       (f"su - {a.user} -c '$SHELL -l -c \"which bash\"' | sed 's/^/which: /'",
                        rf"which: {re.escape(b['shell'])}[ \t]*$")]
     return {"MORE_COMMANDS": "\n".join(c for c, _ in pairs), "MORE_EXPECT": "\n".join(rx for _, rx in pairs)}
+
+
+def bundle_compile(job):
+    """The --post-install bundle's "compile" entry when --packages has every package its compiler needs,
+    else None."""
+    cc = targets.POST_INSTALL.get(getattr(job.a, "post_install", None), {}).get("compile")
+    return cc if cc and set(cc["packages"]) <= set(getattr(job, "packages", None) or ()) else None
 
 
 class MediaPackages:
@@ -1114,7 +1122,8 @@ class MediaPackages:
             job.log(f"packages {','.join(job.packages)}: {volid} in {med['drive']}")
             save_config(a.vmid, a.out)
             v = {"ROOT_PASSWORD": job.root_password, "PKGS": " ".join(job.packages), "PRODUCT": op["product"],
-                 "CD": solaris_cd(med["drive"])}
+                 "CD": solaris_cd(med["drive"]),
+                 "AFTER": "\n".join((bundle_compile(job) or {}).get("after", {}).get(op["product"], []))}
             job.phase("packages", "solaris-packages.py", v, op["timeout"])
         finally:
             lab.pve_set_medium(a.vmid, med["drive"], "none")
@@ -1698,9 +1707,9 @@ def add_commands(sub):
                    help="with --post-install: /usr/local/bin and sbin on PATH (/etc/profile, the user's .profile), "
                         "MANPATH, and bash as --user's login shell (root keeps /sbin/sh)")
     i.add_argument("--packages", metavar="PKG[,PKG...]",
-                   help="Solaris 2.6 and 7 on sun4m, 8 on sun4u: after the first boot, add these packages from the"
+                   help="Solaris 2.6 and 7 on sun4m, 7 and 8 on sun4u: after the first boot, add these packages from the"
                         " target's own install CD (Solaris_2.x/Product, Solaris_8/Product) onto their own BASEDIR, e.g."
-                        " SUNWaudmo,SUNWxwoft; --check verifies them with pkginfo and pkgchk")
+                        " SUNWaudmo,SUNWxwoft, or SUNWhea,SUNWarc,SUNWlibm for wsh-sol-apps' gcc; --check verifies them with pkginfo and pkgchk")
     i.add_argument("--script", metavar="FILE", action="append",
                    help="Unix targets: after the first boot (and --post-install, --packages), boot once more and run"
                         " this script in the guest as root, once (its #! line is honoured, else /bin/sh); repeat for"
