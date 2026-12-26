@@ -1124,8 +1124,10 @@ at `hme0` with `data error type 32`), FreeBSD `wsh/0266`-`0267`.
 
 Not working yet with OpenBoot:
 
-- **NetBSD's ddb on ttya** takes keys one at a time: a line pasted in one go loses all but its first
-  character there (the shell and the installers are fine).
+- **NetBSD's ddb on ttya** with a pve-qemu-kvm without `wsh/0468` takes keys one at a time: a line
+  pasted in one go loses all but its first character there (the shell and the installers are fine).
+  With it, ttya takes characters at the speed the guest sets, 9600 baud by default: a long paste
+  arrives at about 960 characters a second.
 - **Network boot** isn't offered.
 
 ### Tribblix (illumos)

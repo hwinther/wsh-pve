@@ -882,6 +882,9 @@ MATRICES["openboot-features"] = [
     # configured by hand, and a ping of the gateway
     ("netbsd111-obp", "sparc64-boot-disk.py", "install-netbsd111-sparc64.raw", None,
      {"GUEST": "netbsd", **LEMU_PW, **OBP_FAIL, **OBP, "TIMEOUT": "600"}),
+    # NetBSD's ddb from a BREAK, its lines and `c` pasted in one write each: the SAB's receiver takes one
+    # character per character time (pve-qemu wsh/0468; without it ddb keeps only the first)
+    ("netbsd111-obp-ddb", "netbsd-ddb-paste.py", "install-netbsd111-sparc64.raw", None, {**LEMU_PW, **OBP}),
     ("openbsd80-obp", "sparc64-boot-disk.py", "install-openbsd80-sun4u.raw", None,
      {"GUEST": "openbsd", **LEMU_PW, **OBP_FAIL, **OBP, "NIC": "none", "TIMEOUT": "600"}),
     ("nb111-cd-obp", "sparc64-boot-cd.py", None, NB111_CD64, {"GUEST": "netbsd", **OBP, "TIMEOUT": "600"}),
@@ -954,7 +957,8 @@ MATRICES["sound-sun4u"] = [
 # has OpenBoot (wsh/0254-0255, e4822c91a6) but not wsh/0264-0268 (the SAB 82532's held interrupts and
 # BREAK, the Ultra 5's ebus BAR0 and on-board hme), so on master the BSDs on ttya, FreeBSD 12.4,
 # OpenBSD with the board's hme and the BREAK on ttya are expected to fail; feat/sun4u-openboot-bsd
-# (0aa0c67368) carries them. lemu_summary.py shows a row per case and ref (LEMU_PER_CASE).
+# (0aa0c67368) carries them. netbsd111-obp-ddb needs wsh/0468, which
+# LEMU does not have. lemu_summary.py shows a row per case and ref (LEMU_PER_CASE).
 MATRICES["lemu-openboot-disks"] = list(MATRICES["openboot-disks"])
 MATRICES["lemu-openboot-features"] = [c for c in MATRICES["openboot-features"] if c[3] is None]
 # The SS-5's CS4231 on a LEMU branch (suite sun4m-audio, for CS4231 branches such as the one of

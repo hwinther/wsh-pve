@@ -368,6 +368,8 @@ maintains the patches.
 | `0465-tests-qtest-test-the-HFC-S-PCI-A-ISDN-card` | `hfc-s-pci-test` (x86_64): `ids`, `reset-counters`, `timer`, `no-line`, `activation` (ACT_IND, DACT, ACT again with the test as the exchange), `d-channel` (a queued frame out as DATA_IND, a DATA_REQ into the receive FIFO with CRC and STAT) and `b-transparent` (B1 out, the last octet repeated, in at Z1). 7/7 pass five runs in a row | ours | not proposed yet |
 | `0466-hw-net-hfc-s-pci-HDLC-on-a-transparent-B-channel` | A B channel the driver runs in HDLC (mISDN's `ISDN_P_B_HDLC`, for PPP) on a line the exchange runs transparent, as osmo-cc-misdn-endpoint does for every call: the chip's HDLC bit by bit on the line (flags, bit stuffing, its CRC, least significant bit first); frames with a good CRC into the receive FIFO with CRC and STAT, bad ones dropped. A B transmit FIFO in HDLC mode is read as Linux's `hfcpci` fills it (from one past Z2 to the next entry's Z1), and the receive interrupt is raised again each tick while frames wait (hfcpci reads one per interrupt when one more is left). Tried with Linux 6.8's `hfcpci`: data calls, PPP into the retro net, calls to and from a SunISDN SS-10 (e2e/isdn/README.md, "x86 guests"). Numbers 0466-0467 provisional | ours | not proposed yet |
 | `0467-tests-qtest-test-HDLC-on-a-transparent-HFC-S-B-chann` | `hfc-s-pci-test` `b-hdlc-line`: flags on an idle line, a queued frame out as bits between flags with its CRC, and of a bad-CRC and a good frame from the exchange only the good one in the receive FIFO | ours | not proposed yet |
+| `0468-hw-char-sab82532-take-one-character-per-character-ti` | The SAB 82532 (0249) takes one received character per character time at the programmed rate (DAFO, BGR, CCR1, CCR2, CCR4, the boards' 29.4912 MHz crystal; 9600 baud while the chip is not set up). It took a whole chardev write at once, and NetBSD's polled `sabtty_cngetc()` (ddb) takes one character and frees the rest of the FIFO, so a pasted line lost all but its first character. The timer is in a vmstate subsection, only while a character is on the line ("Pasting into ddb on ttya") | ours, on 0249 | not in QEMU (0249 is not) |
+| `0469-tests-qtest-test-the-pace-of-the-SAB-82532-s-receive` | `sun4u-sab82532-test` `rx-pace` (NetBSD's polled read of a line written at once, at five settings of the rate and format) and `rx-pace-migrate` (the rest of a character's time goes with the state). `rx-pace` fails without 0468 (`count == 1: (2 == 1)`) | ours | not in QEMU |
 
 The ESCC, cg3, SunOS idle, `%fsr` (0026) and CS4231 sound (0028-0029) patches are by Antoni Sawicki, from [LEMU](https://github.com/tenox7/lemu), a QEMU
 fork for vintage machines (GPLv2, like QEMU). LEMU states that its code won't be sent to QEMU, so we
@@ -10108,8 +10110,8 @@ The times are single runs with seven VMs running side by side, not comparable wi
 - **Typing into ddb.** NetBSD's polled `sabtty_cngetc()` takes one character and then frees the
   whole receive FIFO (RMC). The model takes a chardev write of several bytes at once, so a line sent
   in one write (`c` and Enter together) loses all but its first character in ddb; typed one key at a
-  time it works. A real port gets one character per character time. Not changed; the lab types
-  slowly there.
+  time it works. A real port gets one character per character time. Fixed since by `wsh/0468`
+  ("Pasting into ddb on ttya" below).
 - **OpenBSD with the board's sunhme** (`-net nic,model=sunhme`, as qemu-server passes it under OpenBoot)
   stops at `hme0 at pci1 dev 1 function 1 "Sun HME" rev 0x00` with `data error type 32` over and over,
   before and after `wsh/0264` (the disk and the CD, two runs each). OpenBSD's `hme_pci_enaddr()` reads
@@ -10125,6 +10127,49 @@ The times are single runs with seven VMs running side by side, not comparable wi
 - **OpenBSD's ddb from a BREAK** needs `ddb.console=1`, which the stored disk can't set at its
   securelevel (`Operation not permitted`), so it was tried with the CD's kernel only, which calls
   the PROM.
+
+### Pasting into ddb on ttya (`wsh/0468`-`0469`, 2026-12-26)
+
+**Cause.** NetBSD's polled console read, `sabtty_cngetc()`, waits for a character, reads one byte of
+the receive FIFO and gives the whole FIFO back (RMC). That is right on the machine: at 9600 baud the
+next character is a millisecond away. The model took a chardev write whole, up to 32 characters at
+once, so ddb got the first character of a pasted line and threw the rest away. With `print 1234`
+sent in one write, `db{0}>` echoed `p` and waited.
+
+The same burst hurt the interrupt-driven consoles when the paste was long. The guests' drivers have
+buffers for a line that runs at its baud rate (NetBSD's `sab` 1024 bytes), and 8 KB arrived in a few
+milliseconds.
+
+**Fix.** `wsh/0468`: the receiver takes a character, then none until the time of that character has
+passed: start, data, parity and stop bits (DAFO) at the rate of the baud rate generator (BGR, CCR2,
+CCR4, CCR1, with the 29.4912 MHz crystal of Sun's boards), and 9600 baud 8N1 while the chip is not
+set up or takes its clock from elsewhere. What waits stays in the chardev. The transmitter is not
+paced, so console output is as fast as before. The timer is migrated in a subsection, only while a
+character is on the line; a state saved by an older QEMU loads. What still waits in the chardev does
+not go with the state: of 41 characters sent right before a save, the loaded guest got the first.
+`wsh/0469`: qtests `rx-pace` (fails
+without the fix) and `rx-pace-migrate`.
+
+**Results** (lab, QEMU built from the series, run directly, OpenBoot 3.31, 1024 MB, ttya, the stored
+disks; "whole" is `wc -c` and `sort -u` of what `cat` wrote):
+
+| Case | Before | With `wsh/0468` |
+| --- | --- | --- |
+| NetBSD 11.1, ddb: `print 1234`, `print 5a5a+1`, `show uvmexp` and `c`, one write each (`netbsd-ddb-paste.py`) | `p`, then nothing | all four whole, the shell answers after `c` (2 runs) |
+| NetBSD 11.1, shell: a 200-character line in one write | not reached | whole, 0.22 s |
+| Solaris 9: 7685 characters into `cat` | `se0: Buffer overrun`, the end missing | whole, 8.4 s (916 characters/s); then a BREAK to `ok`, `banner`, `go` |
+| NetBSD 11.1: the same | stops after 1 KB | whole, 8.3 s |
+| OpenBSD 8.0: the same | the end missing | whole, 8.3 s |
+| Debian 7: the same | whole, 0.16 s | whole, 8.3 s |
+| Boot to the login prompt, NetBSD 11.1 and Solaris 9 (single runs) | 49.9 s, 38.8 s | 53.7 s, 37.7 s |
+
+A long paste is slower than before where it worked at all: about 960 characters a second at 9600 baud,
+as on the machine. The pace runs on the virtual clock, which goes on while the host is busy: a vCPU
+without host CPU for some milliseconds finds more than one character in the FIFO, and ddb would still
+drop them. Only the SAB 82532 changes (sun4u under OpenBoot); under OpenBIOS the console is a 16550.
+
+Not tested: a guest that sets another rate than 9600 baud (the qtest covers the arithmetic), ttyb, and
+anything through PVE.
 
 ### FreeBSD 12.4 under OpenBoot (`wsh/0266`-`0268`, 2026-12-17)
 
