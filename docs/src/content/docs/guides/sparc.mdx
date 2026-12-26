@@ -348,7 +348,14 @@ As root, with every program and shell that uses the CD closed:
 
 1. `/etc/init.d/volmgt stop`
 2. Change the CD in PVE.
-3. `/etc/init.d/volmgt start`
+3. Wait about 10 seconds.
+4. `/etc/init.d/volmgt start`
+
+Don't skip the wait: with `volmgt start` right after the change, the new CD sometimes isn't mounted
+(4 of 36 tries through PVE; none of 24 with the wait).
+
+In CDE, `volmgt start` opens a File Manager window on the new CD by itself. Close it before the next
+change, as it keeps the CD busy.
 
 Don't rely on `eject cdrom` before the change and `volcheck` after it on an unpatched system: `eject`
 often ends with `vold` gone, and then nothing mounts the new CD. That crash is a bug in Solaris's
@@ -356,7 +363,7 @@ often ends with `vold` gone, and then nothing mounts the new CD. That crash is a
 with `patchadd` and reboot. With it, `eject cdrom` and then changing the CD in PVE mounted the new CD in
 35 of 36 lab runs, against 5 of 36 without it; in the remaining run `eject` hung. Always run
 `eject cdrom` before the change: without it, a patched guest still keeps the old mount. The patches are
-Sun's and aren't included here. The three steps above work without them.
+Sun's and aren't included here. The steps above work without them.
 
 If the CD is already wrong or missing, look for `vold` with
 `ps -ef | grep vold`:
@@ -396,10 +403,23 @@ by `e2e/sparc/scenarios/solaris-cd-swap.py`):
   same instruction in `dev_cdrom.so.1`: its CD thread uses the volume pointer it read when it started,
   after the eject has cleared it. No patched run crashed. The patched 2.6 run that didn't mount the CD
   hung in `eject`, like the hangs above, whose cause isn't known. 2.5.1 wasn't checked.
-- The three steps gave the right CD in 6 of 6 changes, and each of the two repairs in 3 of 3.
+- The steps, without the wait, gave the right CD in 6 of 6 changes, and each of the two repairs in 3 of 3.
 
-Not tested: PVE itself, CDE and its File Manager, a CD in use, the three steps and the repairs on
-other Solaris releases, real hardware.
+Through PVE (2026-12-26, Solaris 2.6 without patches on an SS-5, pve-qemu-kvm 11.1.3-7+wsh1, the CD
+changed with `qm set`, a file on each new CD checksummed):
+
+| `volmgt start` | Right CD and files |
+| -------------- | ------------------ |
+| 0 to 2 s after the change, from a root shell on the serial port | 32 of 36 |
+| 10 s after the change, from the same shell | 24 of 24 |
+| About 10 s after the change, from a terminal in CDE with File Manager closed | 12 of 12 |
+
+In the 4 failures `vold` was running and had recognised the new CD, but had mounted nothing 40 to 60 s
+later. After one of them, stopping and starting it once more didn't help at once. That suggests a timing
+problem in `vold` when it starts, which isn't proven.
+
+Not tested: a CD in use, the steps and the repairs on other Solaris releases, the repair for a `vold`
+that crashed on `eject` through PVE, real hardware.
 
 ## Installing SunOS / Solaris
 
