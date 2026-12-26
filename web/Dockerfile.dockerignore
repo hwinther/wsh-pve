@@ -3,6 +3,7 @@
 !web/scripts/
 !web/patches/
 !submodules/pve-qemu.patch
+!submodules/pve-qemu/debian/patches/
 !repo/conf/wsh-pve.gpg.key
 !e2e/wisp/
 !e2e/3dfx/demo/

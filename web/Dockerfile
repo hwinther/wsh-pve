@@ -4,7 +4,8 @@
 # (Debian's emscripten, Debian source packages for QEMU and its libraries, Debian's xterm.js and
 # kernel source) and from the project's own apt repository (OpenBIOS and SeaBIOS from pve-qemu-kvm).
 #
-# Build context: the repository root.
+# Build context: the repository root, with the pve-qemu submodule checked out (its patches):
+#   git submodule update --init submodules/pve-qemu
 #   docker build -f web/Dockerfile --target dist -o web/dist .
 # or web/build.sh, which also copies the result next to the page.
 #
@@ -60,6 +61,7 @@ ARG TCG=tci
 ARG JOBS
 COPY web/scripts/build-qemu.sh /usr/local/bin/
 COPY submodules/pve-qemu.patch /src/pve-qemu.patch
+COPY submodules/pve-qemu/debian/patches/ /src/pve-patches/
 COPY web/patches/ /src/web-patches/
 RUN TCG=$TCG JOBS=${JOBS:-$(nproc)} build-qemu.sh /work/qemu /src/pve-qemu.patch /out /native && rm -rf /work/qemu
 

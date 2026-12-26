@@ -10,6 +10,10 @@ set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 OUT=${1:-$ROOT/web/dist}
 
+# pve-qemu's own patches, which the build takes its extra/ ones from
+[ -f "$ROOT/submodules/pve-qemu/debian/patches/series" ] ||
+	git -C "$ROOT" submodule update --init --depth 1 submodules/pve-qemu
+
 # shellcheck disable=SC2086
 docker build -f "$ROOT/web/Dockerfile" --target dist -o "type=local,dest=$OUT" ${DOCKER_BUILD_ARGS:-} "$ROOT"
 cp "$OUT"/* "$ROOT/docs/public/browser-sparc/"

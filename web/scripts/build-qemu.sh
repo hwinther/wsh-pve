@@ -1,9 +1,10 @@
 #!/bin/sh
 # Builds QEMU's system emulators for the wasm64 Emscripten host with the TCG interpreter, one
 # WebAssembly module per target (qemu-system-sparc, -sparc64, -x86_64, -aarch64): upstream QEMU
-# from Debian's source package (the release tarball, Debian patches skipped) plus wsh-pve's sparc
-# patches (pve-qemu's debian/patches/wsh/, taken from submodules/pve-qemu.patch) and the page's own
-# patches in web/patches/, against the libraries build-deps.sh put in $TARGET.
+# from Debian's source package (the release tarball, Debian patches skipped) plus the upstream fixes
+# pve-qemu carries (its debian/patches/extra/, from the submodule), wsh-pve's sparc patches
+# (pve-qemu's debian/patches/wsh/, taken from submodules/pve-qemu.patch) and the page's own patches
+# in web/patches/, against the libraries build-deps.sh put in $TARGET.
 #
 #   build-qemu.sh <work dir> <pve-qemu.patch> <output dir> [native output dir]
 #
@@ -12,7 +13,8 @@
 # a tree of their own with only their configs/devices/<target>/minimal.mak, default
 # aarch64-softmmu: the virt board alone), QEMU (source package spec, default qemu=1:11.1.3+ds-2),
 # QEMU_VERSION (the upstream version the tree must have, default 11.1.3), WEB_PATCHES (the directory
-# of web/patches/*.patch, default /src/web-patches), TCG (the TCG backend of the WebAssembly
+# of web/patches/*.patch, default /src/web-patches), PVE_PATCHES (pve-qemu's debian/patches at the
+# submodule's commit, default /src/pve-patches), TCG (the TCG backend of the WebAssembly
 # build: tci, the interpreter, by default; wasm, the WebAssembly-emitting backend of
 # web/patches/wasm-tcg/, which runs a translation block in the interpreter until it has run often
 # enough and then as a WebAssembly module of its own).
@@ -26,6 +28,7 @@ JOBS=${JOBS:-$(nproc)}
 QEMU=${QEMU:-qemu=1:11.1.3+ds-2}
 QEMU_VERSION=${QEMU_VERSION:-11.1.3}
 WEB_PATCHES=${WEB_PATCHES:-/src/web-patches}
+PVE_PATCHES=${PVE_PATCHES:-/src/pve-patches}
 TCG=${TCG:-tci}
 case $TCG in
 tci) tcg_flags=--enable-tcg-interpreter ;;
@@ -63,8 +66,21 @@ ver=$(cat src/VERSION)
 [ "$ver" = "$QEMU_VERSION" ] || { log "source is QEMU $ver, want $QEMU_VERSION"; exit 1; }
 log "qemu $(sed -n 's/^Version: //p' "$dsc") (upstream $ver)"
 
-# The wsh patches, in the order of pve-qemu's series file (all of them apply to upstream with no
-# fuzz; the Proxmox ones before them in the package's series are left out).
+# pve-qemu's extra patches (fixes from upstream QEMU after its release), in the order of its series
+# file: the wsh patches are written against the package's tree and use what these add (the PCI
+# bridge and reentrancy guards of extra/0011-0025). pve-qemu's own pve/ and bitmap-mirror/ patches
+# (backup, PVE's defaults) are left out; the wsh patches don't touch what they change.
+[ -f "$PVE_PATCHES/series" ] || { log "no $PVE_PATCHES/series (git submodule update --init submodules/pve-qemu)"; exit 1; }
+x=0
+cd "$WORK/qemu/src"
+grep '^extra/' "$PVE_PATCHES/series" > "$WORK/extra-series" || :
+while read -r p; do
+	patch -p1 --fuzz=0 --no-backup-if-mismatch -s < "$PVE_PATCHES/$p" || { log "$p does not apply"; exit 1; }
+	x=$((x + 1))
+done < "$WORK/extra-series"
+log "$x pve-qemu extra patches applied"
+
+# The wsh patches after them, in the order of pve-qemu's series file, with no fuzz.
 rm -rf "$WORK/pve-qemu" "$WORK"/build-* "$WORK"/native-*
 mkdir -p "$WORK/pve-qemu"
 cd "$WORK/pve-qemu"
@@ -157,7 +173,7 @@ for tree in default minimal; do
 	done
 done
 {
-	echo "qemu $ver + $n wsh patches + $m web patches ($(sed -n 's/^Version: //p' "$WORK/qemu/$dsc"))"
+	echo "qemu $ver + $x pve-qemu extra patches + $n wsh patches + $m web patches ($(sed -n 's/^Version: //p' "$WORK/qemu/$dsc"))"
 	if [ "$TCG" = wasm ]; then echo "tcg: wasm (+ $w wasm-tcg patches)"; else echo "tcg: tci"; fi
 	echo "emscripten $(emcc --version | head -n 1 | sed 's/.*) \([0-9.]*\).*/\1/')"
 	cat "$TARGET/versions"
