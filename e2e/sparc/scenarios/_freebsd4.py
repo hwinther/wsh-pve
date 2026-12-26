@@ -143,9 +143,10 @@ def vga_shell(m, command, timeout=300):
 
 
 def power_off(m, vga=False, timeout=180):
-    """`shutdown -p now`, and the VM ends: by APM (the first boot turns apm(4) on), or, halted without
-    it, stopped by the lab once the kernel says so."""
-    command = "shutdown -p now"
+    """Power off, and the VM ends: by APM (the first boot turns apm(4) on), or, halted without it, stopped
+    by the lab once the kernel says so. `shutdown -p now` on the screen; `halt -p` on COM1, where a
+    shutdown from root's login once sat in rc.shutdown until init gave up on it (120 s)."""
+    command = "shutdown -p now" if vga else "halt -p"
     t0 = time.time()
     if vga:
         _dos.type_text(m, command + "\n")

@@ -1,5 +1,5 @@
 """Boot an installed FreeBSD 4.11 disk to its login prompt on COM1, log in as root and record the system
-state, then `shutdown -p now`. `lab.py install freebsd411 --check` and `boot-test` run it.
+state, then power off. `lab.py install freebsd411 --check` and `boot-test` run it.
 
     lab.py run scenarios/freebsd4-boot-disk.py --out /work/check --var DISK=/work/disk.raw --var ROOT_PASSWORD=wshlab
 

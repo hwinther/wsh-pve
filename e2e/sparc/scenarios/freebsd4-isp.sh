@@ -190,6 +190,12 @@ dns() { # BIND 8: the ISP's own zone, everything else from the gateway
 	IN NS	$ISP_FQDN.
 1	IN PTR	localhost.
 EOF
+	cat > /etc/namedb/localhost.zone <<EOF
+\$TTL 3600
+@	IN SOA	$ISP_FQDN. root.$ISP_FQDN. ( 1 10800 3600 604800 3600 )
+	IN NS	$ISP_FQDN.
+	IN A	127.0.0.1
+EOF
 	cat > /etc/namedb/named.conf <<EOF
 options {
 	directory "/etc/namedb";
@@ -198,6 +204,7 @@ options {
 };
 // forward only never asks the roots, but without them BIND 8 answers SERVFAIL and forwards nothing
 zone "." { type hint; file "named.root"; };
+zone "localhost" { type master; file "localhost.zone"; };
 zone "0.0.127.in-addr.arpa" { type master; file "localhost.rev"; };
 zone "$ISP_DOMAIN" { type master; file "isp.zone"; };
 EOF
@@ -212,11 +219,26 @@ EOF
 	for n in www mail pop smtp news ftp irc proxy; do
 		[ $n = $ISP_HOST ] || printf '%s\tIN CNAME\t%s.\n' $n $ISP_FQDN
 	done >> /etc/namedb/isp.zone
+	reverse $ISP_ADDR $ISP_FQDN
 	i=1
 	for a in $ISP_POOL; do
-		printf 'dialup%s\tIN A\t%s\n' $i $a
+		printf 'dialup%s\tIN A\t%s\n' $i $a >> /etc/namedb/isp.zone
+		reverse $a dialup$i.$ISP_DOMAIN
 		i=$(($i + 1))
-	done >> /etc/namedb/isp.zone
+	done
+}
+
+# reverse ADDRESS NAME: a zone of its own for one address, the rest of the subnet is the gateway's.
+# Without it ircd and sendmail wait for the gateway to name the ISP's own hosts.
+reverse() {
+	z=`echo $1 | awk -F. '{ print $4 "." $3 "." $2 "." $1 ".in-addr.arpa" }'`
+	echo "zone \"$z\" { type master; file \"$1.rev\"; };" >> /etc/namedb/named.conf
+	cat > /etc/namedb/$1.rev <<EOF
+\$TTL 3600
+@	IN SOA	$ISP_FQDN. root.$ISP_FQDN. ( 1 10800 3600 604800 3600 )
+	IN NS	$ISP_FQDN.
+	IN PTR	$2.
+EOF
 }
 
 mail() { # sendmail takes the domain's mail and relays the callers'; qpopper from inetd
