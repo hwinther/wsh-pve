@@ -159,6 +159,21 @@ account's login shell; root keeps
 .I /sbin/sh
 so that it can log in single-user, when the data disk isn't mounted.
 .PP
+.BI \-\-script " FILE"
+(the Unix targets; repeat it for more) runs a script of yours in the installed guest as root, once,
+in one more boot after the first one and before
+.BR \-\-check :
+by the interpreter its #! line names, else by
+.IR /bin/sh ,
+with nothing on its standard input and
+.BR WSH_LAB_TARGET ", " WSH_LAB_HOSTNAME ", " WSH_LAB_USER ", " WSH_LAB_NIC " and " WSH_LAB_IP
+in its environment. The first script with a non-zero exit status stops the rest and fails the
+install. All output is in
+.I /var/wsh\-lab\-scripts.log
+in the guest, its last lines also in the evidence directory: a script shouldn't print secrets.
+.BI \-\-script\-timeout " SECONDS"
+(3600) is what all the scripts together may take.
+.PP
 .BI \-\-export " DIR"
 (with
 .BR \-\-check ,

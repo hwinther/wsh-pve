@@ -8,6 +8,7 @@ come up.
   ROOT_PASSWORD  root's password, for the login and the first-boot questions  (none)
   COMMANDS       run at the root prompt and recorded                         (uname, prtconf, df, ifconfig)
   CHECK          a regex their output must contain, else the run fails       (none)
+  COMMANDS_TIMEOUT  seconds CHECK may take to show up                        (120)
   MORE_COMMANDS  more commands, one per line, each typed on its own line     (none)
                  after COMMANDS (the tty takes 256 characters a line)
   MORE_EXPECT    a regex per MORE_COMMANDS line, in the same order, that      (none)
@@ -39,8 +40,8 @@ import _sound
 from _sparc32 import DEFAULTS as BASE, login, power_off, prom_boot, qemu_args as sparc32_args
 
 DEFAULTS = {**BASE, "VGA": "none", "BOOT": "c", "NO_CD": "1", "ROOT_PASSWORD": "", "CHECK": "",
-            "COMMANDS": "uname -a; prtconf | head -3; df -k; ifconfig -a", "MORE_COMMANDS": "", "MORE_EXPECT": "",
-            "LOGIN_TIMEOUT": "1800", "SERIAL_FAIL": ""}
+            "COMMANDS": "uname -a; prtconf | head -3; df -k; ifconfig -a", "COMMANDS_TIMEOUT": "120",
+            "MORE_COMMANDS": "", "MORE_EXPECT": "", "LOGIN_TIMEOUT": "1800", "SERIAL_FAIL": ""}
 
 
 def qemu_args(v, out):
@@ -71,7 +72,7 @@ def run(m, v):
     login(m, password=v["ROOT_PASSWORD"], timeout=int(v["LOGIN_TIMEOUT"]))
     m.send(v["COMMANDS"] + "\r")
     if v["CHECK"]:
-        m.expect(v["CHECK"], 120)
+        m.expect(v["CHECK"], int(v["COMMANDS_TIMEOUT"]))
     m.quiet(5, 120)
     m.snap("system state")
     more = [c for c in v["MORE_COMMANDS"].split("\n") if c.strip()]

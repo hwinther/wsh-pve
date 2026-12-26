@@ -1174,7 +1174,7 @@ again only when asked:
   checksums (and `lab_commit` from `WSH_LAB_COMMIT` when set). Both are written to temporary names
   and renamed when complete, so the previous disk stays until a new install has passed. `--export`
   takes only the target's default install: it refuses `--root-password`, `--user`,
-  `--user-password`, `--data-disk`, `--post-install` and `--template` (the boot test logs in with
+  `--user-password`, `--data-disk`, `--post-install`, `--script` and `--template` (the boot test logs in with
   the default password and checks the first disk), needs `--check` and a writable `DIR`, and
   refuses before installing anything when a file under the stored disk's name has no sidecar of its
   own (it never replaces a disk it didn't write). The `install-` prefix keeps the stored disks apart
@@ -3416,6 +3416,58 @@ BASEDIR, so `SUNWaudmo` (BASEDIR `/`) lands in `/usr/demo` and `SUNWxwoft` in `/
 `/var/sadm/wsh-lab-packages.log`. The marker gets `packages=<list> (from <product>)`, and `--check`
 runs `pkginfo -q` and `pkgchk -n` over the list (`install.media_package_checks()`, one console line
 each).
+
+### User scripts
+
+`--script FILE` (repeatable) runs the user's own scripts in the installed guest as root, once, in one
+boot after the first boot, `--post-install` and `--packages` and before `--check` and `--vga` (the
+user guide: `docs/src/content/docs/guides/lab-install.md`, "Your own scripts after the install"). The
+parts that need no node are in `guest_scripts.py`, the phase is `install.UserScripts`:
+
+- **Which targets:** those whose check scenario has an entry in `guest_scripts.MOUNTS`, which is every
+  automated Unix target (`tests/test_targets.py` fails when a new check scenario has none).
+- **The files** are read before the VM is made (`guest_scripts.choice()`: at most 16, 1 MiB each, no
+  CRLF, NUL bytes or byte order mark), so editing them during an install changes nothing.
+- **The CD** (`answer_media.iso9660`): `RUN.SH`, the runner made for this install, and the scripts as
+  `S01.SH`, `S02.SH` ... It is written to the media storage as `wsh-lab-scripts-<vmid>.iso` with mode
+  0600 (a script may hold a password), refused when it exists already (looked at before the VM is
+  made and again before it is written), put into the target's own CD-ROM drive and deleted after the
+  boot, with the drive emptied, whatever the boot did.
+- **The boot** is the target's check scenario with `COMMANDS` = one line (`guest_scripts.command()`)
+  that mounts the CD on `/mnt` and starts `RUN.SH`, and `COMMANDS_TIMEOUT` = `--script-timeout`; the
+  phase may take the check's own time on top. Solaris: the drive's device nodes first, then the volume
+  manager stopped. It isn't started again before the shutdown: it would mount the CD, with the
+  scripts readable by everyone, under `/cdrom`.
+- **The runner** keeps to what SunOS 4's and Solaris 2.x's `/bin/sh` know. It copies the CD to
+  `/var/wsh-lab-scripts.d` (mode 0700), goes on from the copy, unmounts the CD, and runs each script
+  with standard input from `/dev/null` and its output appended to `/var/wsh-lab-scripts.log` (0600).
+  The console gets the last 20 lines of each, printable characters only, each behind `| `, and lines
+  that start with `wsh-lab-scripts:` (`start`, `exit`, `end`), so that no script output can look like a
+  prompt or a result. The copies are removed at the end.
+- **The result** is the `end` line (`end ok`, `end failed <status> <name>`), printed twice since a kernel
+  message can cut a console line in two. The scenario's `CHECK` only wants an `end` line, so the guest
+  shuts down in the normal way also after a failed script; `UserScripts.verdict()` then reads the
+  phase's `serial.raw` and fails the install. A CD that can't be mounted gives `end norunner` at once
+  instead of a timeout. `result.json` has it as `scripts` (`names`, `result`, `script`, `exit_status`).
+
+Tested 2026-12-26 on a PVE node (pve-qemu-kvm 11.1.3-7+wsh1, qemu-server 9.2.26+wsh15), complete
+`lab.py install` runs, each disk booted once more afterwards to read the guest's log and marker:
+
+| Run | Result | Time |
+| --- | --- | --- |
+| `sol26-ss5 --user lab --script 10-setup.sh --script 20-env.sh --check` | passed: a file, `/etc/default/login` and `inetd.conf` changed and still so after a reboot; the environment, network and closed standard input as documented | 13.7 min (scripts 115 s) |
+| `netbsd93-sparc64`, the same scripts, `--check` | passed | 15.0 min (scripts 54 s) |
+| `redhat62-ss5 --user lab`, the same scripts, `--check` | passed | 6.5 min (scripts 59 s) |
+| `sol26-ss5 --script 10-setup.sh --script 30-fail.sh --script 40-never.sh --check --keep-on-failure` | failed as it should: `script 30-fail.sh failed with exit status 3`, the third script not run, a normal shutdown, the VM kept with `FAILED` in its notes | 12.7 min (scripts 118 s) |
+| `sol9-sun4u --script 50-ssh.sh --script 60-ssh-test.sh --script 20-env.sh --check` | passed: the guide's `ssh-key.sh`, then a root login over ssh with a throw-away key against the guest's own sshd | 48.3 min (scripts 146 s) |
+| `sol10-sun4u --user lab`, the same three scripts, `--check` | passed, with the same ssh login | 71.2 min (scripts 402 s) |
+| `sol10-sun4v-ldom`, the same three scripts, `--check` | passed, with the same ssh login | 51.5 min (scripts 260 s) |
+| `sol24-ss5`, the first run's scripts, `--check` | passed | 9.7 min (scripts 81 s) |
+| `redhat62-ss5 --script settings.sh --script 70-settings-test.sh --check` | passed: the guide's `settings.sh` | 6.5 min (scripts 62 s) |
+| `sol26-ss5 --script 80-hang.sh --script-timeout 60` (`sleep 100000`) | failed as it should, 60 s after the script started; the VM destroyed, the scripts CD gone | 12.3 min (scripts 129 s) |
+
+The mount commands of the other check scenarios (Tribblix, SunOS 4, OpenBSD, FreeBSD, Debian) are
+covered by the unit tests only.
 
 ### A framebuffer after the install
 

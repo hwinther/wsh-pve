@@ -4,6 +4,7 @@
         [--name NAME] [--root-password PW] [--user NAME [--user-password PW]] [--hostname H] [--ip A]
         [--disk-size 3G|9G] [--data-disk GIB [--data-mount /data|/usr/local]]
         [--post-install BUNDLE [--local-env]] [--packages PKG[,PKG...]] [--vga cg3|tcx|cg6|cg14|ati [--dbus-display]]
+        [--script FILE [--script FILE ...] [--script-timeout S]]
         [--check [--export DIR]] [--template] [--keep-on-failure] [--allow-untested-media] [--timeout S] [--out DIR]
     lab.py boot-test sol26-ss5 --disk /mnt/os/disks/install-sol26-ss5.raw --vmid 121 [--keep] [--out DIR]
     lab.py targets [--json]
@@ -17,7 +18,8 @@ needs it) and the media in their drives, (4) runs the install method (targets.py
 it in attach mode (lab.run_scenario with --pve), (5) ejects the media, sets the boot order to the
 disk, boots once to set the root password, write /etc/wsh-lab-target and add the optional user, and
 powers off, (5a) with --post-install and --packages adds packages (--packages: the target's own
-install CD back in its drive for one boot, MediaPackages), (6) with --check boots again and logs in
+install CD back in its drive for one boot, MediaPackages), (5b) with --script runs the user's own
+scripts in the guest, once, as root (UserScripts, guest_scripts.py), (6) with --check boots again and logs in
 with the documented password and checks the marker, (6a) with --vga moves the console to a
 framebuffer (Framebuffer: a reconfigure boot, /dev/fb, dtlogin), (7) writes the login details and target metadata into the VM's description, (8) with
 --template converts it to a template, and prints a summary. The evidence of every phase (serial log,
@@ -44,9 +46,11 @@ import threading
 import time
 
 import answer_media
+import guest_scripts
 import lab
 import sunlabel
 import targets
+from guest_scripts import solaris_cd
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCENARIOS = os.path.join(HERE, "scenarios")
@@ -379,6 +383,17 @@ def vga_options(t, a):
     return opts
 
 
+def check_scripts(t, a):
+    """Refuses (SystemExit) --script files that can't be run on the target, and --script-timeout without
+    --script."""
+    timeout = getattr(a, "script_timeout", None)
+    if timeout is not None and not getattr(a, "script", None):
+        sys.exit("--script-timeout: only with --script")
+    if timeout is not None and timeout < 1:
+        sys.exit("--script-timeout takes seconds, 1 or more")
+    guest_scripts.choice(getattr(a, "script", None), a.target, t)
+
+
 def check_post_install(a):
     """Refuses (SystemExit) --data-mount, --post-install and --local-env where they don't apply: the
     bundle only on the targets it was tested on, onto a data disk mounted on its BASEDIR and big
@@ -633,7 +648,7 @@ STORED_BY = "lab.py install --check --export (wsh-pve e2e/sparc)"
 # the default password and the check needs nothing but the first disk
 EXPORT_REFUSED = {"root_password": "--root-password", "user": "--user", "user_password": "--user-password",
                   "data_disk": "--data-disk", "post_install": "--post-install", "packages": "--packages",
-                  "vga": "--vga", "template": "--template"}
+                  "vga": "--vga", "script": "--script", "template": "--template"}
 PACKAGES = ("pve-qemu-kvm", "qemu-server", "pve-manager", "wsh-lab")  # wsh-lab: None when run from a clone
 
 
@@ -811,7 +826,8 @@ def cmd_boot_test(a):
     for k, val in dict(root_password=None, user_password=None, user=None, hostname=meta.get("hostname"), ip=None,
                        netmask=None, gateway=None, dns=None, domain=None, vlan=None, apt_proxy=None, disk_size=None,
                        data_disk=None, data_mount=None, post_install=None, local_env=False, keyboard=None,
-                       timeout=None, packages=None, vga=None, dbus_display=False).items():
+                       timeout=None, packages=None, vga=None, dbus_display=False, script=None,
+                       script_timeout=None).items():
         setattr(a, k, getattr(a, k, val))
     a.boot_test = True  # no install: the Debian targets' net_require doesn't apply
     job = Job(a)
@@ -1097,13 +1113,105 @@ class MediaPackages:
             job.log(f"packages: {med['drive']} emptied again")
 
 
-def solaris_cd(drive):
-    """What Solaris calls the CD-ROM in a PVE drive: scsi6 (sun4m's ESP target 6) c0t6d0, ide2 (sun4u's
-    secondary master) c0t2d0."""
-    m = re.fullmatch(r"(?:scsi|ide)(\d)", drive)
-    if not m:
-        raise ValueError(f"no Solaris name for a CD-ROM in {drive}")
-    return f"c0t{m[1]}d0"
+class UserScripts:
+    """--script FILE (repeatable): after the first boot, --post-install and --packages, one more boot in
+    which root runs the user's scripts, in order, up to the first that fails (guest_scripts.py: the CD
+    with them, the runner and the line that starts it). The CD is written to the media storage as
+    wsh-lab-scripts-<vmid>.iso, readable by root only (a script may hold a password), sits in the
+    target's own CD-ROM drive for this boot only, and is deleted whatever the boot did. The target's
+    check scenario drives the boot; its CHECK only says that the runner ended, so the guest is shut
+    down in the normal way also when a script failed, and the result is read from the console log."""
+
+    def __init__(self, job):
+        a = job.a
+        self.volid = f"{a.media_storage}:iso/wsh-lab-scripts-{a.vmid}.iso"
+        self.timeout = getattr(a, "script_timeout", None) or guest_scripts.TIMEOUT
+
+    def path(self, job):
+        """The CD's path; refuses a storage that can't hold it and a CD that is there already. Called
+        before the VM is made too: neither may cost an install first."""
+        if "iso" not in (storage_content(job.a.media_storage) or {"iso"}):
+            raise InstallFailed(f"storage {job.a.media_storage} has no iso content for the scripts CD")
+        path = run("pvesm", "path", self.volid)
+        if os.path.exists(path):
+            raise InstallFailed(f"{path} exists already: another install of VM {job.a.vmid} is running, or one was"
+                                " killed (then delete the file)")
+        return path
+
+    def env(self, job):
+        """What the scripts find in their environment."""
+        a, n = job.a, job.net
+        return {"WSH_LAB_TARGET": a.target, "WSH_LAB_HOSTNAME": job.hostname, "WSH_LAB_USER": a.user or "",
+                "WSH_LAB_NIC": job.nic, "WSH_LAB_IP": n["ip"] or n["mode"]}
+
+    def run(self, job):
+        a, t, path = job.a, job.target, self.path(job)
+        drive = guest_scripts.cd_drive(t)
+        data = guest_scripts.image(job.scripts, self.env(job))
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            with os.fdopen(fd, "wb") as f:
+                f.write(data)
+            self.medium(a.vmid, drive, self.volid)
+            job.log(f"scripts {guest_scripts.names_text(job.scripts)}: {self.volid} in {drive}")
+            save_config(a.vmid, a.out)
+            v = {**t["check"].get("vars", {}), "ROOT_PASSWORD": job.root_password,
+                 "COMMANDS": guest_scripts.command(t), "COMMANDS_TIMEOUT": self.timeout,
+                 "CHECK": guest_scripts.CHECK}
+            failed = None
+            try:
+                # the boot and the shutdown have the check's own time on top
+                job.phase("scripts", t["check"]["scenario"], v, t["check"]["timeout"] + self.timeout)
+            except InstallFailed as e:
+                failed = str(e)
+            self.verdict(job, failed)
+        finally:
+            try:
+                self.medium(a.vmid, drive, "none")
+            finally:
+                os.unlink(path)
+                job.log(f"scripts CD removed ({drive}, {self.volid})")
+
+    @staticmethod
+    def medium(vmid, drive, volume):
+        try:
+            lab.pve_set_medium(vmid, drive, volume)
+        except RuntimeError as e:
+            raise InstallFailed(f"scripts: {e}")
+
+    def verdict(self, job, failed):
+        """Raises InstallFailed unless every script ran and ended with 0; `failed`: why the phase itself
+        failed, or None."""
+        how, status, name = guest_scripts.result(console_log(os.path.join(job.a.out, "scripts")))
+        why = {"failed": f"script {name} failed with exit status {status}"
+                         f" (its output: {guest_scripts.LOG} in the guest)",
+               "copy": f"the scripts could not be copied to {guest_scripts.WORK} in the guest (is /var full?)",
+               "norunner": f"the scripts CD could not be mounted on {guest_scripts.MOUNT} in the guest"}.get(how)
+        job.script_result = {"names": [s["name"] for s in job.scripts], "result": how or "unknown",
+                             "script": name, "exit_status": status}
+        if failed and name and how is None and re.search(r"timed out|stalled", failed):
+            why = (f"script {name} had not ended when the time for the scripts was up (--script-timeout"
+                   f" {self.timeout}); the VM was stopped")
+        elif failed and not why:
+            why = failed + (f"; script {name} was running" if name else "")
+        elif failed:
+            why += f"; then {failed}"
+        elif how is None:
+            why = "no result from the scripts on the console"
+        if why:
+            if job.phases and job.phases[-1]["phase"] == "scripts":
+                job.phases[-1].update(code=job.phases[-1]["code"] or 1, status=why[:300])
+            raise InstallFailed(why if why.startswith("scripts: ") else f"scripts: {why}")
+
+
+def console_log(out):
+    """A phase's serial console output as text: escape sequences, CRs and parity bits removed."""
+    try:
+        with open(os.path.join(out, "serial.raw"), "rb") as f:
+            data = f.read()
+    except OSError:
+        return ""
+    return bytes(b & 0x7F for b in lab.ANSI.sub(b"", data).replace(b"\r", b"")).decode("ascii")
 
 
 def media_package_checks(job):
@@ -1157,6 +1265,8 @@ class Job:
     """One `lab.py install` run."""
 
     packages = ()  # package_choice(); a Job made without __init__ (tests) has none
+    scripts = ()  # guest_scripts.choice(), likewise
+    script_result = None  # UserScripts.verdict()
 
     def __init__(self, a):
         self.a = a
@@ -1169,6 +1279,7 @@ class Job:
         self.net = network_choice(self.target, a)
         self.apt_proxy = apt_proxy_choice(self.target, getattr(a, "apt_proxy", None))
         self.packages = package_choice(self.target, a)
+        self.scripts = guest_scripts.choice(getattr(a, "script", None), a.target, self.target)
         self.started = datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0)
         self.t0 = time.time()
         self.phases = []
@@ -1203,6 +1314,8 @@ class Job:
             lines.append(f"post_install={self.a.post_install}" + (" local_env" if self.a.local_env else ""))
         if self.packages:
             lines.append(f"packages={','.join(self.packages)} (from {self.target['os_packages']['product']})")
+        if self.scripts:
+            lines.append(f"scripts={guest_scripts.names_text(self.scripts)} (log: {guest_scripts.LOG})")
         if getattr(self.a, "vga", None):
             lines.append(f"vga={vga_options(self.target, self.a)['vga']}")
         if self.a.user:
@@ -1294,6 +1407,9 @@ class Job:
             lines.append(f"Post-install: {a.post_install} ({targets.POST_INSTALL[a.post_install]['title']})"
                          + ("; PATH in /etc/profile, the user's login shell bash (root's stays /sbin/sh)"
                             if a.local_env else ""))
+        if self.scripts:
+            lines.append(f"Scripts: {guest_scripts.names_text(self.scripts, ', ')} (run once as root after the"
+                         f" install; log: {guest_scripts.LOG})")
         lines += [
             "Media: " + ", ".join(f"{m['name']} (sha256 {(m['sha256'] or 'unchecked')[:16]}...)" for m in self.media),
         ]
@@ -1335,6 +1451,7 @@ def cmd_install(a):
     check_post_install(a)
     check_vga(t, a)  # first: its refusal says which targets take the framebuffer
     package_choice(t, a)  # refuses --packages where there is no tested way
+    check_scripts(t, a)
     problems = export_problems(a)  # before the install: a refused export mustn't cost hours first
     if problems:
         sys.exit("\n".join(problems))
@@ -1371,6 +1488,9 @@ def cmd_install(a):
             raise InstallFailed("not the tested media (" + "; ".join(f"{r['name']}: {r['state']}" for r in bad)
                                 + "); --allow-untested-media to use them anyway")
         job.volids = {r["name"]: r["volid"] for r in job.media}
+        scripts = UserScripts(job) if job.scripts else None
+        if scripts:
+            scripts.path(job)
         create_vm(t, a, job.volids, a.out, job.disk)
         created = True
         job.log(f"created VM {a.vmid} ({a.name or a.target}) on {node()}")
@@ -1384,6 +1504,8 @@ def cmd_install(a):
             PostInstall().run(job)
         if job.packages:
             MediaPackages().run(job)
+        if scripts:
+            scripts.run(job)
         if a.check:
             method.check(job)
         if a.vga:
@@ -1408,7 +1530,7 @@ def cmd_install(a):
                 job.log(f"VM {a.vmid} destroyed (--keep-on-failure keeps it)")
     result.update(elapsed=round(time.time() - job.t0, 1), phases=job.phases,
                   media=[{k: r[k] for k in ("name", "volid", "size", "sha256", "state")} for r in job.media],
-                  packages=job.packages, vga=vga_options(t, a) or None)
+                  packages=job.packages, scripts=job.script_result, vga=vga_options(t, a) or None)
     with open(os.path.join(a.out, "result.json"), "w", encoding="utf-8") as f:
         json.dump(result, f, indent=2)
     print(summary(job, result))
@@ -1434,6 +1556,9 @@ def summary(job, result):
                   f"   console:  {job.console_text()}",
                   f"   hostname: {job.hostname}; marker {t.get('marker', '/etc/wsh-lab-target')}",
                   f"   network:  {job.net_text()}",
+                  *([f"   scripts:  {guest_scripts.names_text(job.scripts, ', ')}"
+                     f" (log: {guest_scripts.LOG} in the guest)"]
+                    if job.scripts else []),
                   f"   start:    qm start {a.vmid}" + ("  (a template: clone it first)" if a.template else "")]
     lines.append(f"   evidence: {a.out}")
     return "\n".join(lines)
@@ -1567,6 +1692,13 @@ def add_commands(sub):
                    help="Solaris 2.6 and 7 on sun4m, 8 on sun4u: after the first boot, add these packages from the"
                         " target's own install CD (Solaris_2.x/Product, Solaris_8/Product) onto their own BASEDIR, e.g."
                         " SUNWaudmo,SUNWxwoft; --check verifies them with pkginfo and pkgchk")
+    i.add_argument("--script", metavar="FILE", action="append",
+                   help="Unix targets: after the first boot (and --post-install, --packages), boot once more and run"
+                        " this script in the guest as root, once (its #! line is honoured, else /bin/sh); repeat for"
+                        " more, run in the given order until one fails, which fails the install. Their output:"
+                        f" {guest_scripts.LOG} in the guest")
+    i.add_argument("--script-timeout", type=int, metavar="SECONDS",
+                   help=f"what all the scripts together may take ({guest_scripts.TIMEOUT})")
     i.add_argument("--vga", choices=VGA_CHOICES,
                    help="Solaris 2.6 and 7 on sun4m (cg3, tcx), 8 on sun4u (ati); cg6 and cg14 where a target was"
                         " tested with them (its vga_after): install on the serial console,"
