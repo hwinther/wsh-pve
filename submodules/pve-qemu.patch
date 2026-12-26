@@ -70,10 +70,10 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index 542c06b..3dd09cc 100644
+index 542c06b..c6376cc 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
-@@ -95,3 +95,425 @@ extra/0026-vhost-only-start-enabled-queues-and-only-stop-starte.patch
+@@ -95,3 +95,427 @@ extra/0026-vhost-only-start-enabled-queues-and-only-stop-starte.patch
  extra/0027-vhost-net-do-not-attach-the-backend-to-a-queue-that-.patch
  extra/0028-vhost-refuse-rings-outside-of-guest-RAM.patch
  extra/0029-vhost-use-the-started-state-for-dirty-logging-and-ri.patch
@@ -499,6 +499,8 @@ index 542c06b..3dd09cc 100644
 +wsh/0498-tests-qtest-test-the-LSI-53C895A-s-move-to-SFBR.patch
 +wsh/0499-hw-scsi-lsi53c895a-reject-SDTR.patch
 +wsh/0500-tests-qtest-test-SDTR-on-the-LSI-53C895A.patch
++wsh/0501-hw-scsi-lsi53c895a-keep-SIP-set-until-SIST0-and-SIST.patch
++wsh/0502-tests-qtest-test-SIP-of-the-LSI-53C895A-also-in-a-mi.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -121427,6 +121429,312 @@ index 0000000..391b928
 +         qtest_add_func("/lsi53c895a/table-address", test_table_address);
 +         qtest_add_func("/lsi53c895a/move-to-sfbr", test_move_to_sfbr);
 ++        qtest_add_func("/lsi53c895a/sdtr", test_sdtr);
++     }
++     return g_test_run();
++ }
+diff --git a/debian/patches/wsh/0501-hw-scsi-lsi53c895a-keep-SIP-set-until-SIST0-and-SIST.patch b/debian/patches/wsh/0501-hw-scsi-lsi53c895a-keep-SIP-set-until-SIST0-and-SIST.patch
+new file mode 100644
+index 0000000..1e20295
+--- /dev/null
++++ b/debian/patches/wsh/0501-hw-scsi-lsi53c895a-keep-SIP-set-until-SIST0-and-SIST.patch
+@@ -0,0 +1,157 @@
++From: Antoni Sawicki <as@tenoware.com>
++Subject: [PATCH] hw/scsi/lsi53c895a: keep SIP set until SIST0 and SIST1 are both read
++
++After a SCSI bus reset the OS/2 for PowerPC driver reads SIST0 alone
++and then polls ISTAT, SIST0, SIST1 and DSTAT until any of them shows
++something. SIP went away with the SIST0 read, so the loop ran its full
++count, about 40 minutes.
++
++LEMU raises the version of the saved state for the new field, and a VM
++could then not be migrated to an older pve-qemu-kvm. Here it goes in the
++subsection "lsiscsi/sist-unread", which is sent only between the reads of
++SIST0 and SIST1. Without it, nothing has been read of an interrupt that
++is still pending; an older QEMU knows no other state.
++
++Origin: https://github.com/tenox7/lemu/commit/a2b72d2e974cc91be0e32d0d3f54058a03240788
++---
++diff --git a/hw/scsi/lsi53c895a.c b/hw/scsi/lsi53c895a.c
++index d0aa328..2456f22 100644
++--- a/hw/scsi/lsi53c895a.c
+++++ b/hw/scsi/lsi53c895a.c
++@@ -216,6 +216,9 @@ enum {
++     LSI_MSG_ACTION_DIN = 3,
++ };
++ 
+++/* sist_unread while loading, until the subsection comes */
+++#define LSI_SIST_UNREAD_NONE 0xff
+++
++ struct LSIState {
++     /*< private >*/
++     PCIDevice parent_obj;
++@@ -253,6 +256,11 @@ struct LSIState {
++     uint8_t dien;
++     uint8_t sist0;
++     uint8_t sist1;
+++    /*
+++     * SIP stays set until SIST0 (bit 0) and SIST1 (bit 1) have both been
+++     * read
+++     */
+++    uint8_t sist_unread;
++     uint8_t sien0;
++     uint8_t sien1;
++     uint8_t mbox0;
++@@ -367,6 +375,7 @@ static void lsi_soft_reset(LSIState *s)
++     s->dien = 0;
++     s->sist0 = 0;
++     s->sist1 = 0;
+++    s->sist_unread = 0;
++     s->sien0 = 0;
++     s->sien1 = 0;
++     s->mbox0 = 0;
++@@ -520,7 +529,7 @@ static void lsi_update_irq(LSIState *s)
++         s->istat0 &= ~LSI_ISTAT0_DIP;
++     }
++ 
++-    if (s->sist0 || s->sist1) {
+++    if (s->sist0 || s->sist1 || s->sist_unread) {
++         if ((s->sist0 & s->sien0) || (s->sist1 & s->sien1))
++             level = 1;
++         s->istat0 |= LSI_ISTAT0_SIP;
++@@ -556,6 +565,7 @@ static void lsi_script_scsi_interrupt(LSIState *s, int stat0, int stat1)
++     trace_lsi_script_scsi_interrupt(stat1, stat0, s->sist1, s->sist0);
++     s->sist0 |= stat0;
++     s->sist1 |= stat1;
+++    s->sist_unread = 3;
++     /* Stop processor on fatal or unmasked interrupt.  As a special hack
++        we don't stop processing when raising STO.  Instead continue
++        execution and stop at the next insn that accesses the SCSI bus.  */
++@@ -1834,11 +1844,13 @@ static uint8_t lsi_reg_readb(LSIState *s, int offset)
++     case 0x42: /* SIST0 */
++         ret = s->sist0;
++         s->sist0 = 0;
+++        s->sist_unread &= ~1;
++         lsi_update_irq(s);
++         break;
++     case 0x43: /* SIST1 */
++         ret = s->sist1;
++         s->sist1 = 0;
+++        s->sist_unread &= ~2;
++         lsi_update_irq(s);
++         break;
++     case 0x46: /* MACNTL */
++@@ -2285,10 +2297,33 @@ static int lsi_pre_save(void *opaque)
++     return 0;
++ }
++ 
+++/*
+++ * What sist_unread is when it is not in the stream: nothing has been read of
+++ * an interrupt that is still there. An older QEMU knows no other state.
+++ */
+++static uint8_t lsi_sist_unread_default(LSIState *s)
+++{
+++    return s->sist0 || s->sist1 ? 3 : 0;
+++}
+++
+++static int lsi_pre_load(void *opaque)
+++{
+++    LSIState *s = opaque;
+++
+++    s->sist_unread = LSI_SIST_UNREAD_NONE;
+++    return 0;
+++}
+++
++ static int lsi_post_load(void *opaque, int version_id)
++ {
++     LSIState *s = opaque;
++ 
+++    if (s->sist_unread == LSI_SIST_UNREAD_NONE) {
+++        s->sist_unread = lsi_sist_unread_default(s);
+++    } else if (s->sist_unread > 3) {
+++        return -EINVAL;
+++    }
+++
++     if (s->msg_len < 0 || s->msg_len > LSI_MAX_MSGIN_LEN) {
++         return -EINVAL;
++     }
++@@ -2299,11 +2334,30 @@ static int lsi_post_load(void *opaque, int version_id)
++     return 0;
++ }
++ 
+++static bool lsi_sist_unread_needed(void *opaque)
+++{
+++    LSIState *s = opaque;
+++
+++    return s->sist_unread != lsi_sist_unread_default(s);
+++}
+++
+++static const VMStateDescription vmstate_lsi_sist_unread = {
+++    .name = "lsiscsi/sist-unread",
+++    .version_id = 1,
+++    .minimum_version_id = 1,
+++    .needed = lsi_sist_unread_needed,
+++    .fields = (const VMStateField[]) {
+++        VMSTATE_UINT8(sist_unread, LSIState),
+++        VMSTATE_END_OF_LIST()
+++    }
+++};
+++
++ static const VMStateDescription vmstate_lsi_scsi = {
++     .name = "lsiscsi",
++     .version_id = 1,
++     .minimum_version_id = 0,
++     .pre_save = lsi_pre_save,
+++    .pre_load = lsi_pre_load,
++     .post_load = lsi_post_load,
++     .fields = (const VMStateField[]) {
++         VMSTATE_PCI_DEVICE(parent_obj, LSIState),
++@@ -2380,6 +2434,10 @@ static const VMStateDescription vmstate_lsi_scsi = {
++ 
++         VMSTATE_BUFFER_UNSAFE(script_ram, LSIState, 0, 8192),
++         VMSTATE_END_OF_LIST()
+++    },
+++    .subsections = (const VMStateDescription * const []) {
+++        &vmstate_lsi_sist_unread,
+++        NULL
++     }
++ };
++ 
+diff --git a/debian/patches/wsh/0502-tests-qtest-test-SIP-of-the-LSI-53C895A-also-in-a-mi.patch b/debian/patches/wsh/0502-tests-qtest-test-SIP-of-the-LSI-53C895A-also-in-a-mi.patch
+new file mode 100644
+index 0000000..26ca112
+--- /dev/null
++++ b/debian/patches/wsh/0502-tests-qtest-test-SIP-of-the-LSI-53C895A-also-in-a-mi.patch
+@@ -0,0 +1,137 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test SIP of the LSI 53C895A, also in a migration
++
++lsi53c895a-test sip and sip/migrate: SIP after a bus reset until SIST0 and
++SIST1 are read, in both orders, and over a migration when idle, before the
++reads and between them. The subsection is in the stream only in the last
++case.
++
++Signed-off-by: Hans Christian Winther-Sorensen <hc@wsh.no>
++---
++diff --git a/tests/qtest/lsi53c895a-test.c b/tests/qtest/lsi53c895a-test.c
++index ecb568a..3841eed 100644
++--- a/tests/qtest/lsi53c895a-test.c
+++++ b/tests/qtest/lsi53c895a-test.c
++@@ -10,6 +10,7 @@
++ #include "qemu/osdep.h"
++ #include "libqtest.h"
++ #include "libqos/pci-pc.h"
+++#include "qobject/qdict.h"
++ 
++ #define DEVFN           QPCI_DEVFN(4, 0)
++ 
++@@ -301,6 +302,105 @@ static void test_sdtr(void)
++     hba_stop(&h);
++ }
++ 
+++/* SIP goes away when both SIST0 and SIST1 have been read, in any order */
+++static void test_sip(void)
+++{
+++    Hba h;
+++
+++    hba_start(&h, "");
+++    bus_reset(&h);
+++    g_assert_cmphex(reg_read(&h, ISTAT0) & ISTAT0_SIP, ==, ISTAT0_SIP);
+++    g_assert_cmphex(reg_read(&h, SIST0), ==, SIST0_RST);
+++    g_assert_cmphex(reg_read(&h, ISTAT0) & ISTAT0_SIP, ==, ISTAT0_SIP);
+++    g_assert_cmphex(reg_read(&h, SIST1), ==, 0);
+++    g_assert_cmphex(reg_read(&h, ISTAT0) & ISTAT0_SIP, ==, 0);
+++
+++    bus_reset(&h);
+++    g_assert_cmphex(reg_read(&h, SIST1), ==, 0);
+++    g_assert_cmphex(reg_read(&h, ISTAT0) & ISTAT0_SIP, ==, ISTAT0_SIP);
+++    g_assert_cmphex(reg_read(&h, SIST0), ==, SIST0_RST);
+++    g_assert_cmphex(reg_read(&h, ISTAT0) & ISTAT0_SIP, ==, 0);
+++    hba_stop(&h);
+++}
+++
+++static void wait_status(QTestState *qts, const char *cmd, const char *want)
+++{
+++    int i;
+++
+++    for (i = 0; i < 3000; i++) {
+++        QDict *rsp = qtest_qmp_assert_success_ref(qts, "{'execute': %s}", cmd);
+++        const char *status = qdict_get_try_str(rsp, "status");
+++        bool done = !g_strcmp0(status, want);
+++
+++        g_assert_cmpstr(status, !=, "failed");
+++        qobject_unref(rsp);
+++        if (done) {
+++            return;
+++        }
+++        g_usleep(10 * 1000);
+++    }
+++    g_assert_not_reached();
+++}
+++
+++/*
+++ * Migration with nothing pending, with an interrupt that nobody has read and
+++ * between the reads of SIST0 and SIST1. Only the last is new state: the
+++ * others must stay readable for a QEMU without the "sist-unread" subsection.
+++ */
+++static void test_sip_migrate(void)
+++{
+++    enum { IDLE, PENDING, HALF_READ, N_CASES };
+++    int i;
+++
+++    for (i = 0; i < N_CASES; i++) {
+++        g_autofree char *path = NULL;
+++        g_autofree char *uri = NULL;
+++        g_autofree char *stream = NULL;
+++        g_autofree char *incoming = NULL;
+++        gsize len;
+++        Hba h;
+++        int fd;
+++
+++        fd = g_file_open_tmp("lsi53c895a-XXXXXX.mig", &path, NULL);
+++        g_assert_cmpint(fd, >=, 0);
+++        close(fd);
+++        uri = g_strdup_printf("file:%s", path);
+++
+++        hba_start(&h, "");
+++        if (i != IDLE) {
+++            bus_reset(&h);
+++        }
+++        if (i == HALF_READ) {
+++            g_assert_cmphex(reg_read(&h, SIST0), ==, SIST0_RST);
+++        }
+++        qtest_qmp_assert_success(h.qts, "{'execute': 'migrate',"
+++                                 " 'arguments': {'uri': %s}}", uri);
+++        wait_status(h.qts, "query-migrate", "completed");
+++        hba_stop(&h);
+++
+++        g_assert_true(g_file_get_contents(path, &stream, &len, NULL));
+++        g_assert_true(!!memmem(stream, len, "lsiscsi/sist-unread", 19) ==
+++                      (i == HALF_READ));
+++
+++        incoming = g_strdup_printf("-incoming %s", uri);
+++        h.qts = qtest_initf("-machine pc -m 16 -nodefaults "
+++                            "-device lsi53c895a,id=scsi,addr=4 %s", incoming);
+++        wait_status(h.qts, "query-status", "running");
+++        hba_find(&h);
+++
+++        g_assert_cmphex(reg_read(&h, ISTAT0) & ISTAT0_SIP, ==,
+++                        i == IDLE ? 0 : ISTAT0_SIP);
+++        if (i == PENDING) {
+++            g_assert_cmphex(reg_read(&h, SIST0), ==, SIST0_RST);
+++            g_assert_cmphex(reg_read(&h, ISTAT0) & ISTAT0_SIP, ==, ISTAT0_SIP);
+++        }
+++        g_assert_cmphex(reg_read(&h, SIST1), ==, 0);
+++        g_assert_cmphex(reg_read(&h, ISTAT0) & ISTAT0_SIP, ==, 0);
+++        hba_stop(&h);
+++        unlink(path);
+++    }
+++}
+++
++ int main(int argc, char **argv)
++ {
++     g_test_init(&argc, &argv, NULL);
++@@ -310,6 +410,8 @@ int main(int argc, char **argv)
++         qtest_add_func("/lsi53c895a/table-address", test_table_address);
++         qtest_add_func("/lsi53c895a/move-to-sfbr", test_move_to_sfbr);
++         qtest_add_func("/lsi53c895a/sdtr", test_sdtr);
+++        qtest_add_func("/lsi53c895a/sip", test_sip);
+++        qtest_add_func("/lsi53c895a/sip/migrate", test_sip_migrate);
 +     }
 +     return g_test_run();
 + }
