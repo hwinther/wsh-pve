@@ -2,13 +2,13 @@ name: CI
 
 on:
   workflow_dispatch:
+  # Every pull request, without a paths filter, as in the app repos: pr-build finds out itself whether
+  # docs/ changed, and says so in the PR report when it didn't. Not `labeled`: a label would cancel
+  # and restart the run on the same commit.
   pull_request:
     branches:
       - main
-    paths:
-      - "docs/**"
-      - ".github/workflows/ci.yml"
-    types: [opened, reopened, labeled, synchronize, ready_for_review]
+    types: [opened, reopened, synchronize, ready_for_review]
 
 permissions:
   contents: read
