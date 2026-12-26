@@ -376,7 +376,7 @@ MEDIA = {
     # package's source and sha256) and install.sh, for use by hand, are next to its pkgs directory.
     "wsh-sol-apps.iso": {
         "title": "Free software packages for Solaris 2.6 and 7 (a CD made in the lab, local only)", "content": "iso",
-        "size": 1302452224, "sha256": "c75105b3c8977ce10ee4b8a47b30c4c77a58407b2994f7a73f13087862eb7fe9",
+        "size": 1302458368, "sha256": "bbda41578a7ed74b575019412412733fee187c600d2eae292bd0d3e764e9d4c4",
         "lab": "wsh-sol-apps.iso", "local_only": True},
     "debian-40r9-sparc-netinst.iso": {
         "title": "Debian GNU/Linux 4.0r9 (etch) sparc netinst CD", "content": "iso", "size": 146124800,

@@ -141,6 +141,21 @@ libraries.
 Two build changes came with GCC 7: `--disable-libcilkrts` (its SPARC code uses V9 instructions, and
 it is gone in GCC 8), and `build.sh` now stops when a make step fails instead of printing `DONE`.
 
+### The compiler's own qsort
+
+`gcc/config/host-solaris.c` (only in a compiler that runs on Solaris) gets a merge sort that takes the
+place of libc's `qsort` in `cc1` and `cc1plus`. Without it the native 7.5.0 died on some ordinary code at
+`-O2`, `-O3` and `-Os` (`internal compiler error: Bus Error`, or a segmentation fault), on Solaris 2.6
+and 7 alike; GMP 6.1.2's `tests/misc/t-printf.c` did it every time. Under gdb the crash was in
+`compare_assert_loc` (`tree-vrp.c`), called from libc's `qsort` with a pointer past the array. That
+function returns the difference of two unsigned hashes as an `int`, so three elements can compare in a
+circle. glibc's merge sort then just gives some order, which is why the cross compilers never showed
+it; Solaris's `qsort` runs out of the array. GCC 9 has a sort of its own for the same reason. With the
+new one the native compilers write the same assembly for that file as the cross compiler.
+
+Not rebuilt with it: the native toolchains for Solaris 9 (7.5.0 and 5.5.0) and the older ones for 2.6 and 7.
+Whether Solaris 9's `qsort` does the same wasn't tried.
+
 ## What Solaris 2.6 and 7 needed
 
 Both patches (5.5.0 and 7.5.0 alike) now also take `sparc-sun-solaris2.7` and
