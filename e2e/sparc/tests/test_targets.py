@@ -2472,7 +2472,7 @@ class PostInstall(unittest.TestCase):
             targets.POST_INSTALL.clear()
             targets.POST_INSTALL.update(saved)
 
-    def run_pkgadd_script(self, d, order, machine, fail=""):
+    def run_pkgadd_script(self, d, order, machine, fail="", release="5.6"):
         """The ORDER script run by sh with stand-ins for uname and pkgadd; returns its output lines."""
         sc = lab.load_scenario(os.path.join(HERE, "scenarios", "solaris-post-install.py"))
         text = "\n".join(sc.pkgadd_script({"BUNDLE": "b", "DIR": "pkgs", "ORDER": "ORDER", "BASEDIR": f"{d}/local"}))
@@ -2480,7 +2480,7 @@ class PostInstall(unittest.TestCase):
             text = text.replace(path, f"{d}/")
         with open(f"{d}/ORDER", "w") as f:
             f.write(order)
-        stubs = (f"uname() {{ echo {machine}; }}\n"
+        stubs = (f"uname() {{ case $1 in -r) echo {release};; *) echo {machine};; esac; }}\n"
                  f'pkgadd() {{ echo "$TMPDIR $5"; test -d "$TMPDIR" || return 9; case $5 in *{fail or "nothing"}*) return 1;; esac; }}\n')
         r = subprocess.run(["sh"], input=stubs + text, capture_output=True, text=True, timeout=60)
         self.assertEqual(r.stderr, "")
@@ -2502,6 +2502,16 @@ class PostInstall(unittest.TestCase):
             self.assertEqual(self.run_pkgadd_script(d, order, "sun4u", fail="gmp"),
                              ["pkgadd ok: SMCzlib", "pkgadd FAILED (exit 1): SMCgmp from gmp-4", "pkgadd ok: SMCbash",
                               "post-install b: 2 installed, 0 skipped, 1 failed"])
+
+    def test_order_release(self):
+        """ORDER: a package for one SunOS release is skipped on the others."""
+        order = "a-1 WSHa any\ngcc-s26 WSHg75s26 5.6\ngcc-s7 WSHg75s7 5.7\n"
+        for release, other, mine, theirs in (("5.6", "5.7", "WSHg75s26", "WSHg75s7"), ("5.7", "5.6", "WSHg75s7", "WSHg75s26")):
+            with self.subTest(release=release), tempfile.TemporaryDirectory() as d:
+                lines = self.run_pkgadd_script(d, order, "sun4m", release=release)
+                self.assertEqual(sorted(lines[:-1]), sorted(
+                    ["pkgadd ok: WSHa", f"pkgadd ok: {mine}", f"pkgadd skipped (for SunOS {other}, this is {release}): {theirs}"]))
+                self.assertEqual(lines[-1], "post-install b: 2 installed, 1 skipped, 0 failed")
 
     def test_boot_disk_more_commands(self):
         """solaris-boot-disk.py types MORE_COMMANDS one per line and expects MORE_EXPECT for each."""
@@ -2860,17 +2870,24 @@ class MediaPackagesAndVga(unittest.TestCase):
                     job = types.SimpleNamespace(a=args, packages=packages)
                     self.assertIs(install.bundle_compile(job), cc if on else None)
                     self.assertEqual("cxx-" in install.post_install_checks(job)["MORE_COMMANDS"], on)
-        self.assertLessEqual(set(cc["after"]), products)
+        self.assertEqual(set(cc["after"]), products)
+        for lines in cc["after"].values():  # GCC 7.5.0's own headers on every release, after 3.4.6's
+            self.assertEqual(lines[-2:], targets.GCC75_AFTER)
+        # a CD image from before GCC 7.5.0 (--allow-untested-media): the failing command says so
+        old = subprocess.run(["sh", "-c", targets.GCC75_AFTER[0].replace(targets.GCC75, "/nonexistent")],
+                             capture_output=True, text=True)
+        self.assertEqual((old.returncode, old.stdout), (1, "no GCC 7.5.0: an older wsh-sol-apps.iso\n"))
         self.assertIsNone(install.bundle_compile(types.SimpleNamespace(a=post_args(), packages=cc["packages"])))
         for line in [c for cmds in cc["after"].values() for c in cmds] + [c for c, _ in cc["check"]]:
             self.assertLess(len(line), 240)  # the tty's 256, less the scenario's own `; echo DONE-$?`
-        for (cmd, rx), out in zip(cc["check"], ("cc-42", "cxx-42"), strict=True):
+        outs = ("cc-42", "cxx-42", "c75-42", "source-0", "cxx11-42", "source-0", "cxx17-42")
+        for (cmd, rx), out in zip(cc["check"], outs, strict=True):
             self.assertTrue(re.search(rx, out))
             self.assertFalse(re.search(rx, cmd))  # not the echoed command line
         saved = lab.pve_set_medium, install.save_config
         lab.pve_set_medium, install.save_config = lambda *a: None, lambda *a: None
         try:
-            for name, lines in (("sol7-sun4u", cc["after"]["Solaris_2.7/Product"]), ("sol26-ss5", [])):
+            for name, lines in (("sol7-sun4u", cc["after"]["Solaris_2.7/Product"]), ("sol26-ss5", targets.GCC75_AFTER)):
                 Job, phases, _ = self.fake_job(target=name, post_install="wsh-sol-apps")
                 Job.packages = cc["packages"]
                 install.MediaPackages().run(Job())
