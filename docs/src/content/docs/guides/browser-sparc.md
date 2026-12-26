@@ -29,10 +29,10 @@ A second row of buttons picks the mode (`?mode=`):
 | --- | --- | --- | --- |
 | Serial shell (the default) | | all four | The shell above, in the terminal alone |
 | Framebuffer | `fb` | all four | wisp's framebuffer kernel with a second shell on the machine's own screen, a canvas next to the terminal, and its own keyboard. Try `fbtest` (colour bars), `mandel fb` or `keytest` at either prompt |
-| Doom | `doom` | sun4u, PC, Arm virt | fbDOOM with Freedoom: Phase 1, resumed at its title screen. It runs, but far too slowly to play (see "How fast") |
+| Doom | `doom` | sun4u, PC, Arm virt | fbDOOM with Freedoom: Phase 1, resumed at its title screen, with its sound effects (see "How fast" for its speed) |
 | Creator3D | `ffb` | sun4u | The framebuffer mode on sun4u's Creator3D (FFB) in the UPA slot instead of the std VGA: 1152 x 900 in 24 bits, with the Sun keyboard and mouse |
 | Creator3D Doom | `ffb-doom` | sun4u | Doom on the Creator3D, at 3x (960 x 600) |
-| wshdemo | `wshdemo` | all four | wshdemo (`e2e/3dfx/demo`, the 3dfx guide's demo) through its software renderer: a lit cube, a tunnel and a plasma, 10 s each, round and round, drawn at 320 x 240 and shown at 2x (3x on the SS-5's cg3, through a 6x7x6 colour cube with a dither). Its frame rate is in the corner and on the serial console once a second: the speed test (see "How fast"). Space: next part, F: frame rate on or off, Esc: the shell |
+| wshdemo | `wshdemo` | all four | wshdemo (`e2e/3dfx/demo`, the 3dfx guide's demo) through its software renderer: a lit cube, a tunnel and a plasma, 10 s each, round and round, drawn at 320 x 240 and shown at 2x (3x on the SS-5's cg3, through a 6x7x6 colour cube with a dither). Its frame rate is in the corner and on the serial console once a second: the speed test (see "How fast"). Space: next part, F: frame rate on or off, M: music on or off, Esc: the shell |
 | Creator3D wshdemo | `ffb-wshdemo` | sun4u | wshdemo on the Creator3D, at 3x (960 x 720) |
 
 Click the screen to type on the machine's keyboard, and the terminal to type on the serial line.
@@ -65,11 +65,12 @@ Sun PROM, Sun disk or other Sun or Oracle software is part of it, and none ever 
 | `wisp-<arch>-kernel-fb` | 3.6, 4.9, 2.1, 4.9 MB | The framebuffer kernel for the display modes of the SS-5, sun4u, the PC and Arm virt: the display, keyboard, disk and sound drivers on top |
 | `wisp-games.squashfs` | 18.2 MB | The games disk (Doom and wshdemo modes only): fbDOOM for sun4u, the PC and Arm virt, Freedoom 0.13.0, and wshdemo for all four (`e2e/3dfx/demo`, GPL-3, about 0.2 MB each). `fbdoom-source.tar.gz` is fbDOOM's source (GPL-2.0) |
 | `wisp-ss5-128m`, `wisp-sun4u-256m`, `wisp-pc-128m`, `wisp-virt-256m` `.state` and `.log` | 4.8, 14.3, 12.9, 9.7 MB | Each machine saved at wisp's first prompt, and the console output up to there (see below) |
-| `wisp-ss5-fb-128m`, `wisp-sun4u-fb-256m`, `wisp-pc-fb-256m`, `wisp-virt-fb-256m`, `wisp-sun4u-ffb-256m` | 6.9, 18.6, 18.0, 13.6, 19.7 MB | The same for the framebuffer mode (the last on the Creator3D) |
-| `wisp-sun4u-doom-256m`, `wisp-pc-doom-256m`, `wisp-virt-doom-256m`, `wisp-sun4u-ffb-doom-256m` | 46.9, 44.0, 42.3, 64.3 MB | The machine with fbDOOM at its title screen (the last on the Creator3D) |
-| `wisp-ss5-wshdemo-128m`, `wisp-sun4u-wshdemo-256m`, `wisp-pc-wshdemo-256m`, `wisp-virt-wshdemo-256m` | 15.8, 27.6, 26.3, 23.4 MB | The machine with wshdemo running in its cube |
+| `wisp-ss5-fb-128m`, `wisp-sun4u-fb-256m`, `wisp-pc-fb-256m`, `wisp-virt-fb-256m`, `wisp-sun4u-ffb-256m` | 6.9, 18.6, 18.1, 13.5, 19.7 MB | The same for the framebuffer mode (the last on the Creator3D) |
+| `wisp-sun4u-doom-256m`, `wisp-pc-doom-256m`, `wisp-virt-doom-256m`, `wisp-sun4u-ffb-doom-256m` | 47.1, 44.1, 42.4, 64.3 MB | The machine with fbDOOM at its title screen (the last on the Creator3D) |
+| `wisp-ss5-wshdemo-128m`, `wisp-sun4u-wshdemo-256m`, `wisp-pc-wshdemo-256m`, `wisp-virt-wshdemo-256m` | 14.7, 28.4, 27.2, 24.7 MB | The machine with wshdemo running in its cube |
 | `machines.json` | 4 KB | The machines' QEMU options, firmware and kernel, read by the page and by the build's snapshot scripts |
 | `xterm.js`, `xterm.css` | 0.3 MB | The terminal, from Debian's `libjs-xterm` 5.5.0 |
+| `audio-worklet.js` | 6 KB | The sound's player on the browser's audio thread (see "The sound") |
 | `coi-sw.js` | 2 KB | A service worker that makes the page cross-origin isolated (see below) |
 
 The WebAssembly modules and the snapshots compress well: gzip takes the four modules to 4.9, 6.8,
@@ -133,6 +134,49 @@ rectangle to the canvas on every animation frame. The other way, the page writes
 codes), mouse motion and buttons into a ring that QEMU empties 33 times a second into the machine's
 own keyboard and mouse. The snapshots are taken with the same display devices and no display
 backend, which a migration stream doesn't record.
+
+**The sound.** The machines of the display modes have a sound card: the SS-5 its own CS4231, the other
+three an AC97, which wisp's framebuffer kernels have drivers for on all of them. The Sound button
+above the screen plays it; browsers allow sound only after a click, so it is off until then. QEMU
+runs with `-audiodev emscripten`, a small audio driver the page brings
+(`web/patches/emscripten-sound.patch`). It writes what the guest plays into a ring buffer in the
+module's shared memory, and an AudioWorklet (`audio-worklet.js`) on the browser's audio thread reads
+it from there and converts it from QEMU's 44,100 Hz to the browser's rate. Neither side ever waits for the other. The
+guest's card runs on QEMU's clock and what doesn't fit in the ring is dropped, so the machine runs
+the same with the sound on, off, or with an audio thread that has stopped. The two clocks drift
+apart, so the worklet bends the rate by up to half a per cent to keep 0.12 s in hand, more (up to
+0.4 s) once the ring has run dry.
+
+An emulated machine that takes 100 ms or more for a frame can't mix its sound once a frame, as games
+do: the sound would stop between the frames. So wshdemo mixes its music in a process of its own
+(`-player`) into 0.74 s of buffer, and fbDOOM (`-slowsnd`) keeps about two frames' time in its
+buffer. Doom's effects therefore come up to half a second late, and the music follows the picture by up to a second.
+On the SS-5 the music is at 11,025 Hz: Linux's driver for the CS4231 (`sun-cs4231`) can stop for good
+when the CPU serves its interrupts a buffer late, and a quarter of the rate makes its 32 KB last four times
+as long, 0.74 s. The player opens the device again when it happens all the same. `soundtest` in the SS-5's
+framebuffer shell has no such care: on a busy computer it can end with an error (`errno=5`), or hang when the
+tab is in the background.
+
+The interpreter's build (`TCG=tci`) has no sound: mixing the music takes nearly all of its time, and a
+frame of wshdemo on the PC then takes about a minute. `versions.txt` says `audiodev: emscripten` in
+a build with sound; without that line the page hides the button and starts the machines without
+their cards, which their snapshots don't have then either.
+
+Measured 2026-12-26 in headless Chromium on a quiet host, in two rounds of every check: the worklet's
+output has the signature at 22,050 and 44,100 Hz (11,025 and 22,050 on the SS-5) at 4.00 s for 4 s,
+with no gap over 0.2 ms, and the music plays without a silent stretch on every machine. The guest
+mixes the music whether the button is on or off, and that costs wshdemo frames, against the same build
+without sound:
+
+| Cube / tunnel / plasma, frames a second | Without sound | With sound (two runs) |
+| --- | --- | --- |
+| SS-5 | 4.7 / 1.9 / 3.3 | 2.1 / 1.6 / 3.1 and 4.1 / 1.5 / 3.1 |
+| sun4u | 3.6 / 1.8 / 2.8 | 3.4 / 1.8 / 2.9 and 3.5 / 1.8 / 2.8 |
+| PC | 6.8 / 3.1 / 5.1 | 6.2 / 2.7 / 4.6 and 5.0 / 2.4 / 3.8 |
+| Arm virt | 11.6 / 5.4 / 9.3 | 11.7 / 5.2 / 8.8 and 11.4 / 5.3 / 9.1 |
+
+In a tab in the background the browser runs the page's timers once a second, and QEMU's main loop with
+them. A program that waits for the sound card slows down with it then; wshdemo's frames don't.
 
 **Cross-origin isolation.** QEMU runs its threads (main loop, vCPU) as Web Workers sharing one
 `SharedArrayBuffer`, which browsers allow only in a page served with the
@@ -407,8 +451,8 @@ The two things from elsewhere are fbDOOM's source and Freedoom's release, checke
 SHA-256 sums. sid is taken from snapshot.debian.org at a fixed date, since sid itself drops the pinned
 versions within weeks.
 QEMU gets the upstream fixes pve-qemu carries (`debian/patches/extra/`), its `wsh/` patches and then
-the page's own in `web/patches/`, each with its reason at the top (the display and the SS-5 timer
-fix above); they go into the native QEMU that makes the snapshots too, since a migration stream only
+the page's own in `web/patches/`, each with its reason at the top (the display, the sound and the SS-5
+timer fix above); they go into the native QEMU that makes the snapshots too, since a migration stream only
 loads into the same device models.
 `--build-arg TCG=wasm` builds the emulators with the WebAssembly TCG backend of
 `web/patches/wasm-tcg/` instead of the interpreter (the files keep their names; the workflow's `tcg`
@@ -434,9 +478,12 @@ service worker is allowed without HTTPS. `python3 -m unittest discover -s web/te
 - Doom on the SS-5: fbDOOM for sparc32 needs the uClibc-ng toolchain, which this build doesn't have.
 - The SS-5's OpenBIOS stops with an illegal instruction trap after "switching to new context", before
   Linux starts, when the kernel command line has the word `-nosound` in it, at its end or at its
-  start (the same line with `--` and no `-nosound` boots). The wshdemo mode passes its `-nosound` in
-  `wshdemo.rsp` on the games disk instead; the cause in OpenBIOS is not looked into.
-- Sound (the CS4231 and the PC's sound cards through WebAudio) and networking (a WebSocket proxy).
+  start (the same line with `--` and no `-nosound` boots). The wshdemo mode takes its options
+  from a file on the games disk instead (`wshdemo-sound.rsp`, `wshdemo.rsp` for `-nosound`); the cause in OpenBIOS is not looked into.
+- Networking (a WebSocket proxy).
+- Doom's music (fbDOOM has sound effects only).
+- The SS-5's `soundtest` on a busy computer: Linux's `sun-cs4231` driver would have to go on after
+  late interrupts ("The sound" above).
 - A smaller PC module: like Arm's, it could leave out the boards and devices the `pc` machine
   doesn't use.
 - A local file picker for a user's own PROM or disk images, which never leave the browser.

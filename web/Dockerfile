@@ -171,13 +171,19 @@ COPY docs/public/browser-sparc/machines.json /src/machines.json
 COPY --from=kernel /kernels/ /page/
 COPY --from=files /files/ /page/
 COPY --from=games /games/wisp-games.squashfs /page/
-RUN for a in sparc32 sparc64 x86_64 aarch64; do \
+# The interpreter is too slow to mix sound (a frame of wshdemo would take a minute): no cards there.
+ARG TCG=tci
+RUN if [ "$TCG" = wasm ]; then export SOUND=1; else export SOUND=0; fi; \
+    for a in sparc32 sparc64 x86_64 aarch64; do \
         make-snapshot.py /src/machines.json "$a/all" /native /page /snap \
         && clock-check.py /src/machines.json "$a/all" /native /snap || exit 1; done
 
 # The page's binary files (the assets of the `browser-sparc` release, see docs/public/browser-sparc/)
-# and versions.txt with what went into them.
+# and versions.txt with what went into them. The page looks for its audiodev line
+# (web/patches/emscripten-sound.patch), which only a TCG=wasm build has: without it, it starts the
+# machines without their sound cards, as their snapshots are then.
 FROM ${DEBIAN} AS bundle
+ARG TCG=tci
 COPY --from=qemu /out/ /bundle/
 COPY --from=kernel /kernels/ /bundle/
 COPY --from=kernel /kernels-versions.txt /tmp/
@@ -187,6 +193,7 @@ COPY --from=games /games/wisp-games.squashfs /games/fbdoom-source.tar.gz /bundle
 COPY --from=games /games/versions-games.txt /tmp/
 RUN cd /tmp/files && cp openbios-sparc32 openbios-sparc64 bios-256k.bin linuxboot_dma.bin kvmvapic.bin \
         vgabios-stdvga.bin qemu-cgthree.bin qemu-ffb.bin xterm.js xterm.css /bundle/ \
+    && if [ "$TCG" = wasm ]; then echo 'audiodev: emscripten' >> /bundle/versions.txt; fi \
     && cat /tmp/kernels-versions.txt versions-files.txt /tmp/versions-games.txt >> /bundle/versions.txt \
     && cd /bundle && sha256sum qemu-system-* openbios-* *.bin wisp-* xterm.* fbdoom-* > SHA256SUMS \
     && ls -l /bundle && cat /bundle/versions.txt

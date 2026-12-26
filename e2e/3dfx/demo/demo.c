@@ -829,6 +829,22 @@ void demo_audio_mix(int16_t *pcm, int frames, int rate)
 		memset(pcm, 0, (size_t)frames * 4);
 }
 
+/* What the mixer needs from the demo, for a front end that mixes in another process (plat_wisp.c): the
+ * song's section and whether it is muted, in one byte */
+static int audio_section;
+
+int demo_audio_state(void)
+{
+	return audio_section | (muted ? 0x80 : 0);
+}
+
+void demo_audio_set_state(int state)
+{
+	muted = (state & 0x80) != 0;
+	if ((state & 0x7f) != audio_section)
+		music_section(audio_section = state & 0x7f);
+}
+
 /* -audiotest: the signature through the platform's backend, no display; done when all of it has been
  * mixed and 500 ms more played (what the device still had buffered) */
 static int run_audiotest(void)
@@ -954,7 +970,7 @@ static int run_demo(int secs_per_part, int total_secs, int show_hud, int start_p
 	if (sound) {
 		/* the song starts with the part (the intro with the title card) and follows the parts */
 		music_reset(1);
-		music_section(MUSIC_CUBE + part);
+		music_section(audio_section = MUSIC_CUBE + part);
 		plat_audio_init(1);
 	}
 	for (;;) {
@@ -969,7 +985,7 @@ static int run_demo(int secs_per_part, int total_secs, int show_hud, int start_p
 		if (key == ' ' || t > (part < 0 ? 4 : secs_per_part)) {
 			part = (part + 1) % NPARTS;
 			t_part = now, t = 0;
-			music_section(MUSIC_CUBE + part);
+			music_section(audio_section = MUSIC_CUBE + part);
 		}
 		if (key == 'f' || key == 'F')
 			show_hud = !show_hud;

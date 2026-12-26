@@ -4,8 +4,8 @@ e2e/wisp/games.py in the repository (which also fetches Freedoom and checks its 
 wisp-vm` (e2e/sparc/wisp_vm.py; the wsh-lab package ships this file next to it).
 
 On the disk: <program>-<arch> for each program and architecture given (fbdoom, wshdemo), both Freedoom
-WADs under their own names, fbDOOM's response files, with wshdemo its response file wshdemo.rsp,
-Freedoom's licence, games.txt and README.txt. PID 1's
+WADs under their own names, fbDOOM's response files, with wshdemo its response files wshdemo.rsp and
+wshdemo-sound.rsp, Freedoom's licence, games.txt and README.txt. PID 1's
 shell lists games.txt with `games` and starts an entry with `play <name>` (init.c, "Programs and games").
 
 Copyright (c) 2026 Hans Christian Winther-Sorensen
@@ -51,6 +51,10 @@ WSHDEMO_MODES = (
      "wshdemo -check: each part drawn once and its probe pixels checked, then it ends"),
 )
 WSHDEMO_RSP = "wshdemo.rsp"
+# The same for wshdemo with its music on a machine that draws only a few frames a second (the Browser
+# SPARC page): the music from a process of its own (plat_wisp.c, -player).
+WSHDEMO_SOUND_RSP = "wshdemo-sound.rsp"
+WSHDEMO_SOUND_ARGS = "-player"
 
 
 def fbdoom_response(game, sound=False, demo=False):
@@ -141,7 +145,8 @@ def about(root, header="wisp games disk", fbdoom_commit=None):
     if demo_archs:
         lines += ["", "wshdemo (play <name>):"]
         lines += [f"    {name:<15} {args or '(no arguments)'}" for name, args, _ in WSHDEMO_MODES]
-        lines += [f"{WSHDEMO_RSP} holds the first one's arguments for the kernel command line (-- @/data/{WSHDEMO_RSP}).",
+        lines += [f"{WSHDEMO_RSP} holds the first one's arguments for the kernel command line (-- @/data/{WSHDEMO_RSP}),",
+                  f"{WSHDEMO_SOUND_RSP} those for its music on a slow machine ({WSHDEMO_SOUND_ARGS}: from a process of its own).",
                   "Space goes to the next part, M toggles the music, Esc quits."]
     lines += [""]
     if doom_archs:
@@ -171,7 +176,7 @@ def write(path, text):
 def stage(root, fbdoom, wads, licence, wshdemo=None, header="wisp games disk", fbdoom_commit=None):
     """Lay the disk out in the new directory root: fbdoom-<arch> ({arch: path}), the WADs ({game: path},
     under their own names) with their response files, Freedoom's licence, wshdemo-<arch> ({arch: path})
-    with wshdemo.rsp, games.txt and README.txt; executables 0755, the rest 0644."""
+    with its response files, games.txt and README.txt; executables 0755, the rest 0644."""
     os.makedirs(root, mode=0o755)
     for program, binaries in ((FBDOOM, fbdoom), (WSHDEMO, wshdemo or {})):
         for arch, path in binaries.items():
@@ -180,6 +185,7 @@ def stage(root, fbdoom, wads, licence, wshdemo=None, header="wisp games disk", f
             shutil.copyfile(path, os.path.join(root, f"{program}-{arch}"))
     if wshdemo:
         write(os.path.join(root, WSHDEMO_RSP), WSHDEMO_MODES[0][1] + "\n")
+        write(os.path.join(root, WSHDEMO_SOUND_RSP), WSHDEMO_SOUND_ARGS + "\n")
     for game, path in wads.items():
         shutil.copyfile(path, os.path.join(root, GAMES[game][0]))
     for name, text in response_files(list(wads)).items():

@@ -137,34 +137,39 @@ class DisplayModes(unittest.TestCase):
                         self.assertEqual(e["ready"], [f"wisp:{arch}>"])
                         self.assertIn("wisp=shell", e["append"].split())
                     elif kind == "wshdemo":
-                        # wshdemo from the games disk, silent (the page has no sound device), with
-                        # the shell after it; saved in the cube, running once any part's FPS line comes
+                        # wshdemo from the games disk, with its music, and the shell after it; saved in
+                        # the cube, running once any part's FPS line comes
                         self.assertIn("disk", d)
                         self.assertNotEqual(e.get("disk"), False)
                         words = e["append"].split()
                         self.assertIn(f"wisp_run=/data/wshdemo-{arch}", words)
                         self.assertIn(data, words)
                         self.assertIn("wisp_after=shell", words)
-                        # -nosound in a response file: the SS-5's OpenBIOS stops on that word on
-                        # the command line (e2e/wisp/gamesdisk.py, WSHDEMO_RSP)
-                        self.assertEqual(words[words.index("--") + 1:], ["@/data/wshdemo.rsp"])
+                        # its options in a response file: the SS-5's OpenBIOS stops on some words
+                        # on the command line (e2e/wisp/gamesdisk.py, WSHDEMO_RSP)
+                        self.assertEqual(words[words.index("--") + 1:], ["@/data/wshdemo-sound.rsp"])
                         self.assertEqual(e["ready"], ["WSHDEMO: FPS part=cube", "WSHDEMO: FPS part="])
                     else:
                         self.assertIn("disk", d)
                         self.assertIn(f"wisp_run=/data/fbdoom-{arch}", e["append"].split())
                         self.assertIn(data, e["append"].split())
                         self.assertIn("fbdoom: frame 70", e["ready"])
+                        # with its effects, for a machine of a few frames a second
+                        words = e["append"].split()
+                        self.assertEqual(words[words.index("--") + 1:],
+                                         ["@/data/freedoom1-sound.rsp", "-fps", "-slowsnd"])
 
     def test_pc_doom_command(self):
         self.assertEqual(snap.machine_args(MACHINES["x86_64"], mode="doom"), [
             "-M", "pc", "-L", "/fw", "-bios", "/fw/bios-256k.bin",
             "-vga", "std", "-global", "VGA.xres=640", "-global", "VGA.yres=480",
+            "-audiodev", "none,id=snd0", "-device", "AC97,audiodev=snd0",
             "-m", "256", "-nodefaults", "-display", "none", "-monitor", "none",
             "-serial", "chardev:console",
             "-drive", "file=/disk/wisp-games.squashfs,format=raw,if=ide,index=0",
             "-kernel", "/wisp/wisp-x86_64-kernel-fb", "-append",
             "console=ttyS0 quiet wisp=run wisp_after=shell wisp_data=/dev/sda "
-            "wisp_run=/data/fbdoom-x86_64 -- @/data/freedoom1.rsp -fps",
+            "wisp_run=/data/fbdoom-x86_64 -- @/data/freedoom1-sound.rsp -fps -slowsnd",
         ])
         self.assertEqual(snap.snapshot_name(MACHINES["x86_64"], mode="doom"), "wisp-pc-doom-256m")
         # the serial shell is unchanged, and ?mem= does not apply to a display mode
@@ -178,12 +183,13 @@ class DisplayModes(unittest.TestCase):
         self.assertEqual(snap.machine_args(MACHINES["aarch64"], mode="wshdemo"), [
             "-M", "virt", "-cpu", "cortex-a57", "-device", "bochs-display,xres=640,yres=480,romfile=",
             "-device", "virtio-keyboard-pci", "-device", "virtio-mouse-pci",
+            "-audiodev", "none,id=snd0", "-device", "AC97,audiodev=snd0",
             "-m", "256", "-nodefaults", "-display", "none", "-monitor", "none",
             "-serial", "chardev:console",
             "-drive", "file=/disk/wisp-games.squashfs,format=raw,if=virtio,index=0",
             "-kernel", "/wisp/wisp-aarch64-kernel-fb", "-append",
             "console=ttyAMA0 quiet wisp=run wisp_after=shell wisp_data=/dev/vda "
-            "wisp_run=/data/wshdemo-aarch64 -- @/data/wshdemo.rsp",
+            "wisp_run=/data/wshdemo-aarch64 -- @/data/wshdemo-sound.rsp",
         ])
         self.assertEqual(snap.snapshot_name(MACHINES["aarch64"], mode="fb"), "wisp-virt-fb-256m")
 
@@ -191,7 +197,7 @@ class DisplayModes(unittest.TestCase):
         # build-qemu.sh configures the Arm target with web/devices/aarch64-softmmu.mak only, so every
         # device of its display has to be named there
         built = set(re.findall(r"^CONFIG_(\w+)=y$", read("web", "devices", "aarch64-softmmu.mak"), re.M))
-        self.assertEqual(built, {"BOCHS_DISPLAY", "VIRTIO_PCI", "VIRTIO_INPUT", "VIRTIO_BLK"})
+        self.assertEqual(built, {"BOCHS_DISPLAY", "VIRTIO_PCI", "VIRTIO_INPUT", "VIRTIO_BLK", "AC97"})
         build = read("web", "scripts", "build-qemu.sh")
         self.assertIn('cp "$WEB_DEVICES/$t.mak" "$WORK/qemu/src/configs/devices/$t/wsh-web.mak"', build)
         self.assertIn("=wsh-web", build)
@@ -208,7 +214,7 @@ class DisplayModes(unittest.TestCase):
                                              "-vga", "ffb", "-machine", "sun-keyboard=on"])
                 self.assertNotIn("ps2-mouse?=true", args)
                 std = snap.machine_args(MACHINES["sparc64"], mode=other)
-                self.assertEqual(args[10:], std[std.index("-m"):])
+                self.assertEqual(args[10:], std[std.index("-audiodev"):])
                 self.assertEqual(snap.page_files(MACHINES["sparc64"], mode), {
                     "openbios-sparc64": "/fw/openbios-sparc64", "qemu-ffb.bin": "/fw/QEMU,ffb.bin",
                     "wisp-sparc64-kernel-fb": "/wisp/wisp-sparc64-kernel-fb",
@@ -246,7 +252,7 @@ class DisplayModes(unittest.TestCase):
         ffb = snap.machine_args(MACHINES["sparc64"], mode="ffb-wshdemo")
         std = snap.machine_args(MACHINES["sparc64"], mode="wshdemo")
         self.assertEqual(ffb[6:10], ["-vga", "ffb", "-machine", "sun-keyboard=on"])
-        self.assertEqual(ffb[10:], std[std.index("-m"):])
+        self.assertEqual(ffb[10:], std[std.index("-audiodev"):])
         js = read("docs", "public", "browser-sparc", "browser-sparc.js")
         self.assertIn("entry.disk !== false", js)
 
@@ -288,6 +294,59 @@ class DisplayModes(unittest.TestCase):
         for word in ("LOCK: 2", "GENERATION: 5", "HEAD: 13", "HEADER: 16", "EVENTS: 256"):
             self.assertIn(word, js)
         self.assertIn("WD_EV_SIZE = 256", patch)
+
+
+class Sound(unittest.TestCase):
+    def test_cards(self):
+        # the SS-5's own CS4231, AC97 on the others; only wisp's framebuffer kernels have the drivers,
+        # so the serial shell's machine has no sound (and its snapshots are the same as without)
+        for arch, d in DISPLAYS.items():
+            with self.subTest(arch=arch):
+                card = ["-machine", "audiodev=snd0"] if arch == "sparc32" else ["-device", "AC97,audiodev=snd0"]
+                self.assertEqual(d["sound"]["args"], card)
+                self.assertNotIn("-audiodev", snap.machine_args(MACHINES[arch]))
+                for mode in d["modes"]:
+                    args = snap.machine_args(MACHINES[arch], mode=mode)
+                    at = args.index("-audiodev")
+                    self.assertEqual(args[at + 1:at + 4], ["none,id=snd0", *card])
+
+    def test_without(self):
+        # the interpreter's build, and the page with files from before the audio driver
+        silent = snap.load_machines(os.path.join(ROOT, "docs", "public", "browser-sparc", "machines.json"), sound=False)
+        for arch, m in silent.items():
+            for mode in m["display"]["modes"]:
+                with self.subTest(arch=arch, mode=mode):
+                    args = " ".join(snap.machine_args(m, mode=mode))
+                    self.assertNotRegex(args, "snd|sound|audiodev")
+        js = read("docs", "public", "browser-sparc", "browser-sparc.js")
+        self.assertIn('entry.append.replace("-sound.rsp", ".rsp").replace(" -slowsnd", "")', js)
+
+    def test_patch(self):
+        patch = read("web", "patches", "emscripten-sound.patch")
+        js = read("docs", "public", "browser-sparc", "browser-sparc.js")
+        worklet = read("docs", "public", "browser-sparc", "audio-worklet.js")
+        self.assertIn("+            { 'name': 'emscripten', 'if': 'CONFIG_EMSCRIPTEN' },", patch)
+        # the shared block's words: the C enum's order, and the page's and the worklet's numbers
+        enum = patch[patch.index("+enum {"):patch.index("+    WA_HEADER = 16,")]
+        words = {w: i for i, w in enumerate(re.findall(r"^\+    WA_(\w+),", enum, re.M))}
+        self.assertEqual(len(words), 12)
+        for text, all_words in ((worklet, True), (js, False)):
+            table = re.search(r"const WA = \{(.*?)\};", text, re.S).group(1)
+            got = {k: int(v) for k, v in re.findall(r"(\w+): (\d+)", table)}
+            self.assertEqual(got.pop("HEADER"), 16)
+            self.assertEqual(got, words if all_words else {k: words[k] for k in got})
+        # emscripten-display.patch brings CONFIG_EMSCRIPTEN, and build-qemu.sh applies them by name
+        self.assertLess("emscripten-display.patch", "emscripten-sound.patch")
+        self.assertIn('for p in "$WEB_PATCHES"/*.patch', read("web", "scripts", "build-qemu.sh"))
+
+    def test_page(self):
+        js = read("docs", "public", "browser-sparc", "browser-sparc.js")
+        self.assertIn('["-audiodev", "emscripten,id=snd0", ...display.sound.args]', js)
+        self.assertIn('addModule("audio-worklet.js")', js)
+        # only with files that have the audio driver, which the build says in versions.txt
+        self.assertIn("/^audiodev: emscripten$/m.test(versions)", js)
+        self.assertIn("""if [ "$TCG" = wasm ]; then echo 'audiodev: emscripten' >> /bundle/versions.txt; fi""", read("web", "Dockerfile"))
+        self.assertIn('id="sound"', read("docs", "public", "browser-sparc", "index.html"))
 
 
 class Drain(unittest.TestCase):

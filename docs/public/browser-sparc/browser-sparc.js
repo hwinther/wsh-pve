@@ -22,6 +22,12 @@
 // memory (a SharedArrayBuffer), and calls Module.wshDisplay.attach() here with their address; this
 // thread copies the updated rectangle to the canvas on every animation frame and puts keys (Linux
 // key codes), mouse motion and buttons into the ring.
+//
+// Sound: the display modes' machines have their sound card ("sound" in machines.json) on QEMU's
+// Emscripten audio driver (web/patches/emscripten-sound.patch), which writes what the guest plays into
+// a ring in the module's memory. The Sound button creates an AudioContext (browsers want a click for
+// that) with an AudioWorklet that plays the ring (audio-worklet.js). With the sound off, nothing reads
+// the ring and QEMU throws the samples away; the guest never waits for either.
 
 const params = new URLSearchParams(location.search);
 const DEVICE = "/dev/wsh-serial";
@@ -398,6 +404,103 @@ function displayClient(canvas) {
   };
 }
 
+// The page's side of QEMU's Emscripten audio driver. Words of the block it shares (keep in step with
+// audio/emscriptenaudio.c in web/patches/emscripten-sound.patch and with audio-worklet.js):
+const WA = { HEAD: 6, TAIL: 7, LISTEN: 8, ACTIVE: 9, DROPPED: 10, UNDERRUNS: 11, HEADER: 16 };
+
+function soundClient(button) {
+  let words = null;
+  let address = 0;
+  let context = null;
+  let node = null; // the worklet, once there is something to play
+  let wanted = false;
+  const info = (state.sound = { attached: false, on: false, context: "none", error: null });
+
+  // LISTEN is set only while the browser runs the worklet: QEMU fills the ring only then.
+  function update() {
+    const on = wanted && Boolean(node) && context.state === "running";
+    if (words && on !== info.on) {
+      if (on) node.port.postMessage({ restart: true });
+      Atomics.store(words, WA.LISTEN, on ? 1 : 0);
+    }
+    info.on = on;
+    info.context = context ? context.state : "none";
+    button.setAttribute("aria-pressed", String(wanted));
+    // "starting" for as long as the browser doesn't run the context (no sound card, or not yet)
+    const waiting = wanted && info.context !== "running";
+    button.textContent = info.error ? "Sound: not available" : `Sound: ${waiting ? "starting" : wanted ? "on" : "off"}`;
+    button.disabled = Boolean(info.error);
+  }
+
+  async function connect() {
+    if (node || !context || !words) return;
+    node = new AudioWorkletNode(context, "wsh-sound", {
+      numberOfInputs: 0,
+      outputChannelCount: [2],
+      processorOptions: { memory: words.buffer, address },
+    });
+    node.onprocessorerror = () => fail(new Error("the sound worklet stopped"));
+    node.connect(context.destination);
+  }
+
+  function fail(error) {
+    console.warn("sound:", error);
+    info.error = String(error.message || error);
+    wanted = false;
+    update();
+  }
+
+  async function toggle() {
+    wanted = !wanted;
+    update();
+    try {
+      if (!context) {
+        context = new AudioContext({ latencyHint: "playback" });
+        context.onstatechange = update;
+        await context.audioWorklet.addModule("audio-worklet.js");
+        connect();
+      }
+      // The last click counts, also when the one before is still being carried out.
+      if (wanted) await context.resume();
+      else await context.suspend();
+    } catch (error) {
+      fail(error);
+      return;
+    }
+    update();
+  }
+
+  button.hidden = false;
+  button.addEventListener("click", toggle);
+  update();
+  return {
+    // Called by QEMU (audio/emscriptenaudio.c) on this thread: the module's heap and the block's address.
+    attach(heapU8, at) {
+      words = new Int32Array(heapU8.buffer, at, WA.HEADER);
+      address = at;
+      info.attached = true;
+      if (context) connect();
+      update();
+    },
+    // For tests: the ring's counters, a listener that never reads, and what the worklet puts out, piece
+    // by piece.
+    pretend(listening) {
+      Atomics.store(words, WA.LISTEN, listening ? 1 : 0);
+    },
+    counters() {
+      if (!words) return null;
+      const at = (i) => Atomics.load(words, i) >>> 0;
+      return { written: at(WA.HEAD), read: at(WA.TAIL), listen: at(WA.LISTEN), active: at(WA.ACTIVE),
+        dropped: at(WA.DROPPED), underruns: at(WA.UNDERRUNS) };
+    },
+    tap(receive) {
+      node.port.onmessage = receive ? (e) => receive(e.data) : null;
+      node.port.postMessage({ tap: Boolean(receive) });
+      return context.sampleRate;
+    },
+  };
+}
+
 // Calls done() once QEMU has opened the snapshot and closed it again: the incoming migration is
 // then loaded and the machine runs (QEMU starts it by itself without -S). The file system runs on
 // this thread, so its open streams can be looked at directly.
@@ -507,6 +610,7 @@ async function main() {
   const disk = entry && entry.disk !== false && display.disk ? display.disk : null;
 
   let screen = null;
+  let sound = null;
   if (entry) {
     document.body.classList.add("with-display");
     document.getElementById("screen-wrap").hidden = false;
@@ -516,6 +620,19 @@ async function main() {
     screen.resize(display.width, display.height);
     document.getElementById("capture").addEventListener("click", () => screen.captureMouse());
     canvas.focus();
+    // Pages carries this page as soon as it changes, the files next to it only when they are published
+    // again (browser-sparc.yml): files from before the audio driver, and the interpreter's build, which
+    // is too slow to mix sound, run the machine without the card and its program silent, as their
+    // snapshots were taken. web/Dockerfile writes the line; load_machines() in make-snapshot.py does the same.
+    if (display.sound) {
+      const versions = await fetch("versions.txt").then((r) => (r.ok ? r.text() : "")).catch(() => "");
+      if (/^audiodev: emscripten$/m.test(versions)) {
+        sound = state.soundClient = soundClient(document.getElementById("sound"));
+        document.getElementById("machine").append(`, ${display.sound.name}`);
+      } else {
+        entry.append = entry.append.replace("-sound.rsp", ".rsp").replace(" -slowsnd", "");
+      }
+    }
   } else {
     term.focus();
   }
@@ -561,12 +678,13 @@ async function main() {
   mark("loaded");
 
   // Keep in step with machine_args() in web/scripts/make-snapshot.py: a snapshot only loads into
-  // the machine it was taken on. (Its display modes run there with -display none: the display
-  // backend has no migration state.)
+  // the machine it was taken on. (Its display modes run there with -display none and
+  // -audiodev none: the display and audio backends have no migration state.)
   const args = entry
     ? [
         ...machine.args,
         ...display.args,
+        ...(sound ? ["-audiodev", "emscripten,id=snd0", ...display.sound.args] : []),
         "-m", String(memoryMb),
         "-nodefaults",
         "-display", "emscripten",
@@ -612,6 +730,8 @@ async function main() {
     arguments: args,
     // ui/emscripten.c calls wshDisplay.attach() on this thread (display modes only)
     wshDisplay: screen,
+    // audio/emscriptenaudio.c calls wshAudio.attach() on it when the sound card opens its voice
+    wshAudio: sound,
     print: (text) => console.log("qemu:", text),
     printErr: (text) => {
       console.warn("qemu:", text);

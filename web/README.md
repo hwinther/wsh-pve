@@ -20,7 +20,7 @@ python3 -m unittest discover -s web/tests -v
 | `scripts/build-deps.sh`, `scripts/build-qemu.sh` | glib, pixman, libffi, pcre2, zlib, libfdt, then QEMU, for wasm64; `build-qemu.sh` also builds the native QEMUs the snapshots come from |
 | `scripts/make-snapshot.py` | boots each machine in each mode on a native QEMU and saves it as a migration stream at its prompt (or at fbDOOM's title, or in wshdemo's cube) |
 | `scripts/clock-check.py` | the guest's clock against the wall clock with QEMU held up (`SIGSTOP`), natively, in every mode with a shell |
-| `scripts/browser-check.mjs` | the page in a headless browser: `mandel`, the clock, and in the display modes the canvas, the keyboard, fbDOOM's frame rate and wshdemo's per part |
+| `scripts/browser-check.mjs` | the page in a headless browser: `mandel`, the clock, and in the display modes the canvas, the keyboard, fbDOOM's frame rate and wshdemo's per part, and the sound: what the page's audio worklet puts out is recorded, and a known signal in it checked by `e2e/audio/wavcheck.py` |
 | `tests/` | `machines.json`, the build and the page against each other |
 
 ## The patches
@@ -28,6 +28,7 @@ python3 -m unittest discover -s web/tests -v
 | Patch | Why |
 | --- | --- |
 | `emscripten-display.patch` | `-display emscripten`: the console's surface as RGBA in the module's shared memory for the page's canvas, and the page's keys (Linux key codes) and mouse into QEMU's input layer. Generic: written against plain upstream QEMU |
+| `emscripten-sound.patch` | `-audiodev emscripten`: what the machine plays, in a ring buffer in the module's shared memory for the page's audio worklet. The guest is paced by QEMU's clock, never by the reader. Generic: written against plain upstream QEMU, after the display patch, whose `CONFIG_EMSCRIPTEN` it uses |
 | `slavio-timer-missed-ticks.patch` | the SS-5's system timer makes up for ticks a late main loop missed, so the guest's clock keeps to the wall clock (the system timer only: an SMP kernel can't take a burst of the processors' own) |
 
 `build-qemu.sh` applies them with `patch --fuzz=0` after two series of pve-qemu's: its `extra/`
@@ -58,19 +59,20 @@ snapshot.debian.org at a fixed date (`SID_SNAPSHOT`); move the date and the pins
 `docs/public/browser-sparc/machines.json` describes each machine for the page and the snapshot
 scripts alike. A machine with a `display` has display modes next to the serial shell:
 
-| Machine | Display and keyboard | Modes |
+| Machine | Display, keyboard and sound | Modes |
 | --- | --- | --- |
-| SS-5 | cg3, 1024 x 768 at 8 bits; Sun keyboard and mouse on the ESCC | `fb`, `wshdemo` |
-| sun4u | std VGA at 640 x 480; PS/2 on the EBus 8042 (`-prom-env ps2-mouse?=true`) | `fb`, `doom`, `wshdemo` |
-| sun4u | Creator3D (`-vga ffb`, `QEMU,ffb.bin`) at 1152 x 900 in 24 bits; the Sun keyboard and mouse on the EBus su ports (`-machine sun-keyboard=on`) | `ffb`, `ffb-doom`, `ffb-wshdemo` |
-| PC | std VGA at 640 x 480; PS/2 on the i8042 | `fb`, `doom`, `wshdemo` |
-| Arm virt | `bochs-display` at 640 x 480 without its ROM (`romfile=`: there is no firmware to run it); `virtio-keyboard-pci` and `virtio-mouse-pci`; the games disk on `virtio-blk-pci` (`/dev/vda`) | `fb`, `doom`, `wshdemo` |
+| SS-5 | cg3, 1024 x 768 at 8 bits; Sun keyboard and mouse on the ESCC; its own CS4231 | `fb`, `wshdemo` |
+| sun4u | std VGA at 640 x 480; PS/2 on the EBus 8042 (`-prom-env ps2-mouse?=true`); AC97 | `fb`, `doom`, `wshdemo` |
+| sun4u | Creator3D (`-vga ffb`, `QEMU,ffb.bin`) at 1152 x 900 in 24 bits; the Sun keyboard and mouse on the EBus su ports (`-machine sun-keyboard=on`); AC97 | `ffb`, `ffb-doom`, `ffb-wshdemo` |
+| PC | std VGA at 640 x 480; PS/2 on the i8042; AC97 | `fb`, `doom`, `wshdemo` |
+| Arm virt | `bochs-display` at 640 x 480 without its ROM (`romfile=`: there is no firmware to run it); `virtio-keyboard-pci` and `virtio-mouse-pci`; the games disk on `virtio-blk-pci` (`/dev/vda`); AC97 | `fb`, `doom`, `wshdemo` |
 
 `fb` boots `kernel-fb` with `wisp=shell` (a shell on the serial console and one on the screen),
-`doom` starts fbDOOM from the games disk with `freedoom1.rsp -fps`, and `wshdemo` starts wshdemo
+`doom` starts fbDOOM from the games disk with `freedoom1-sound.rsp -fps -slowsnd`, and `wshdemo` starts wshdemo
 (`e2e/3dfx/demo`: the lit cube, the tunnel and the plasma through the software renderer
-`e2e/3dfx/soft`, 320 x 240 shown at the largest integer scale) with `@/data/wshdemo.rsp` (`-nosound`:
-a word the SS-5's OpenBIOS stops on when it is on the kernel command line itself): it goes through its
+`e2e/3dfx/soft`, 320 x 240 shown at the largest integer scale) with `@/data/wshdemo-sound.rsp`
+(`-player`; its options are in a file on the disk because the SS-5's OpenBIOS stops on some words,
+`-nosound` for one, when they are on the kernel command line itself): it goes through its
 three parts in turn for as long as it runs, shows its frame rate on the screen and prints
 `WSHDEMO: FPS part=... fps=... ms=...` on the serial console about once a second; Space switches the
 part, F hides the frame rate, Esc quits to the shell. sun4u's `ffb`, `ffb-doom` and `ffb-wshdemo`
@@ -99,3 +101,27 @@ the games disk here is built with Debian's glibc compilers (`FBDOOM_CROSS` in
 `e2e/wisp/doom/build.sh`). wshdemo is static against the kernel's nolibc, so it is on the disk for
 the SS-5 as well; its `wshdemo` mode has the games disk on the ESP's first target (`if=scsi`), and
 its `fb` mode keeps running without one (`"disk": false`).
+
+## Sound
+
+A display's `sound` in `machines.json` names its sound device and its options, which refer to the
+audiodev `snd0`. The page gives that `-audiodev emscripten`; `make-snapshot.py` gives it
+`-audiodev none`: a migration stream has the card's state and nothing of the backend, so the snapshots
+load either way. The serial shell has no sound (its kernel has no sound driver), so its machines and
+snapshots are as they were.
+
+`docs/public/browser-sparc/audio-worklet.js` plays the ring. Both sides only load and store shared
+words. QEMU drops what doesn't fit, so with the sound off, the context suspended or the worklet stuck,
+the machine runs as if it were played. (A tab in the background is slower with or without sound: the
+browser runs QEMU's main loop once a second there.) The worklet converts QEMU's 44,100 Hz to
+the browser's rate and bends that by up to 0.5% to follow QEMU's clock.
+
+`browser-check.mjs` records the worklet's own output (`SOUND_DIR` keeps the WAV files, `SOUND=0`
+leaves the sound checks out). wisp's `soundtest sig` has to pass `e2e/audio/wavcheck.py`: each
+500 ms segment's frequency on both channels, the length, no gap over 2 ms. On the SS-5 Linux's
+sun-cs4231 driver can stop on a busy host; the check then says `NOT CHECKED`, as it does for Doom on a
+machine that draws less than a frame in five seconds.
+
+Only `TCG=wasm` builds have sound: `versions.txt` then has the line `audiodev: emscripten`, which the
+page looks for. The interpreter is too slow to mix it, so its snapshots are made with `SOUND=0`
+(`make-snapshot.py`): no cards, wshdemo with `-nosound` and Doom silent.

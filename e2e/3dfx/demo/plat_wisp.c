@@ -15,6 +15,8 @@
  *   -scale N    show the frame at N times at most (default: the largest that fits)
  *   -point      point sampling everywhere (cheaper than bilinear)
  *   -headless   no framebuffer: draw, check and benchmark without showing anything
+ *   -player     the music in a process of its own (below), for a machine that takes longer to draw a
+ *               frame than /dev/dsp's buffer lasts
  *
  * Copyright (c) 2026 Hans Christian Winther-Sorensen
  * GPL-3.
@@ -227,7 +229,139 @@ int plat_key(void)
 #include <linux/soundcard.h>
 #define SND_MIX demo_audio_mix
 #define SND_OSS_MIXER
+/* snd_oss.h's backend under other names: plat_audio_* below pass on to it or to the player */
+#define plat_audio_init oss_audio_init
+#define plat_audio_tick oss_audio_tick
+#define plat_audio_close oss_audio_close
 #include "../audio/snd_oss.h"
+#undef plat_audio_init
+#undef plat_audio_tick
+#undef plat_audio_close
+
+/*
+ * The player (-player). Polled once a frame, snd_oss.h's 186 ms of buffer last for frames of up to
+ * about 45 ms (it mixes at most 1024 frames a poll). An emulated machine takes 80-500 ms for one, and
+ * seconds under QEMU's interpreter. So a child process mixes and write()s to /dev/dsp, blocking: it
+ * sleeps while the buffer is full and the kernel wakes it when a fragment has played, whatever the
+ * renderer is doing. The demo's state (demo_audio_state(): the song's section, mute) goes to it as
+ * single bytes through a pipe; the end of the pipe ends it. It runs at the highest nice level, so that
+ * the renderer doesn't take its turn. The section changes the buffer's length (0.74 s) later than
+ * on the screen at most.
+ *
+ * The fragments are long for the SS-5: Linux's sun-cs4231 driver ignores a buffer's interrupt when the
+ * codec has run dry by the time it reads it, and then loads no buffer again, so an interrupt served a
+ * fragment late ends the sound and write() fails with EIO. The player opens the device again then,
+ * which starts the driver afresh. That driver has 32 KB, two fragments: at 11,025 Hz, half the other
+ * machines' rate, each is 372 ms, and the mixing takes half the time.
+ */
+#include <sys/syscall.h>
+#include <sys/wait.h>
+
+#define PLAYER_FRAGS 4
+#define PLAYER_FRAG_SHIFT 14
+#if defined(__sparc__) && !defined(__arch64__)
+#define PLAYER_RATE 11025
+#else
+#define PLAYER_RATE 22050
+#endif
+#define PLAYER_CHUNK 512 /* frames mixed at a time */
+
+static int use_player, player_pid = -1, player_pipe = -1, player_state = -1;
+
+static void player_run(int commands)
+{
+	struct pollfd p = {commands, POLLIN, 0};
+	for (;;) {
+		while (poll(&p, 1, dsp_fd < 0 ? 200 : 0) > 0) {
+			unsigned char state;
+			if (read(commands, &state, 1) != 1)
+				return;
+			demo_audio_set_state(state);
+		}
+		if (dsp_fd < 0) {
+			oss_audio_init(1);
+			continue;
+		}
+		SND_MIX(dsp_buf, PLAYER_CHUNK, dsp_rate);
+#ifdef SND_OSS_BE
+		for (int i = 0; i < PLAYER_CHUNK * 2; i++)
+			dsp_buf[i] = (int16_t)(((uint16_t)dsp_buf[i] << 8) | ((uint16_t)dsp_buf[i] >> 8));
+#endif
+		const char *b = (const char *)dsp_buf;
+		for (int left = PLAYER_CHUNK * 4; left > 0;) {
+			ssize_t w = write(dsp_fd, b, (size_t)left);
+			if (w <= 0) {
+				ioctl(dsp_fd, SNDCTL_DSP_RESET, 0); /* else close() waits for the rest to play */
+				oss_audio_close();
+				break;
+			}
+			b += w, left -= (int)w;
+		}
+	}
+}
+
+void plat_audio_init(int enable)
+{
+	int ends[2];
+	if (!enable || !use_player) {
+		oss_audio_init(enable);
+		return;
+	}
+	if (player_pid > 0 || pipe(ends) < 0)
+		return;
+	dsp_frags = PLAYER_FRAGS;
+	dsp_frag_shift = PLAYER_FRAG_SHIFT;
+	dsp_want = PLAYER_RATE;
+	dsp_flags = O_WRONLY; /* write() waits for room */
+	oss_audio_init(1);
+	if (dsp_fd >= 0) {
+		player_state = demo_audio_state();
+		player_pid = fork();
+		if (player_pid == 0) {
+			close(ends[1]);
+			syscall(__NR_setpriority, 0 /* PRIO_PROCESS */, 0, -20); /* it may fail: no matter */
+			player_run(ends[0]);
+			_exit(0);
+		}
+		oss_audio_close(); /* the child has it */
+	}
+	close(ends[0]);
+	if (player_pid > 0)
+		player_pipe = ends[1];
+	else
+		close(ends[1]);
+}
+
+void plat_audio_tick(void)
+{
+	if (player_pipe < 0) {
+		oss_audio_tick();
+		return;
+	}
+	int state = demo_audio_state();
+	if (state != player_state) {
+		unsigned char b = (unsigned char)state;
+		struct pollfd p = {player_pipe, POLLOUT, 0};
+		if (poll(&p, 1, 0) > 0 && (p.revents & POLLERR)) {
+			close(player_pipe); /* the player is gone: writing would end the demo too (SIGPIPE) */
+			player_pipe = -1;
+			use_player = 0;
+		} else if (write(player_pipe, &b, 1) == 1)
+			player_state = state;
+	}
+}
+
+void plat_audio_close(void)
+{
+	if (player_pipe < 0) {
+		oss_audio_close();
+		return;
+	}
+	close(player_pipe);
+	player_pipe = -1;
+	waitpid(player_pid, 0, 0);
+	player_pid = -1;
+}
 
 /* --- arguments -------------------------------------------------------------------------------- */
 
@@ -290,6 +424,8 @@ int main(int argc, char **argv)
 			soft_force_point = 1;
 		else if (!strcmp(args[i], "-headless"))
 			headless = 1;
+		else if (!strcmp(args[i], "-player"))
+			use_player = 1;
 		else {
 			has_res |= !strcmp(args[i], "-res");
 			audiotest |= !strcmp(args[i], "-audiotest");
@@ -300,6 +436,8 @@ int main(int argc, char **argv)
 	if (!has_res)
 		args[m++] = res_opt, args[m++] = res_val;
 	args[m] = 0;
+	if (audiotest)
+		use_player = 0; /* it counts the frames it mixes, which the player would do elsewhere */
 	/* -audiotest opens no display */
 	if (!headless && !audiotest && fbdev_open(max_scale, demo_log) < 0)
 		return 2;

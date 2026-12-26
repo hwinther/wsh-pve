@@ -29,6 +29,9 @@
 #endif
 
 static int dsp_fd = -1, dsp_rate = 22050;
+static int dsp_want = 22050; /* the rate to ask for */
+static int dsp_flags = O_WRONLY | O_NONBLOCK;
+static int dsp_frags = 4, dsp_frag_shift = 12; /* 4 fragments of 4096 bytes, 46 ms each at 22050 Hz */
 static uint32_t dsp_last_us;
 static int16_t dsp_buf[1024 * 2];
 
@@ -36,13 +39,13 @@ void plat_audio_init(int enable)
 {
 	if (!enable || dsp_fd >= 0)
 		return;
-	dsp_fd = open("/dev/dsp", O_WRONLY | O_NONBLOCK);
+	dsp_fd = open("/dev/dsp", dsp_flags);
 	if (dsp_fd < 0)
 		return;
-	int frag = (4 << 16) | 12; /* 4 fragments of 4096 bytes */
+	int frag = (dsp_frags << 16) | dsp_frag_shift;
 	int fmt = 0x10;            /* AFMT_S16_LE */
 	int ch = 2;
-	int rate = 22050;
+	int rate = dsp_want;
 #ifdef SND_OSS_MIXER
 	int mixer = open("/dev/mixer", O_RDWR), level = 0x6464;
 	if (mixer >= 0) {

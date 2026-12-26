@@ -907,7 +907,9 @@ the response files and the machines against `doom.py`, `run.py` and `doom/fetch.
 | `<game>-sound.rsp` | the same with `-nomusic` (OSS sound effects) |
 | `<game>-demo.rsp` | the `DEMO1` timedemo at 1x, `-nosound` |
 
-wshdemo's three entries need no response file: their arguments are in `games.txt`.
+wshdemo's three entries need no response file: their arguments are in `games.txt`. Two are there for the
+kernel command line: `wshdemo.rsp` (`-nosound`) and `wshdemo-sound.rsp` (`-player`: the music from a
+process of its own, for a machine that draws only a few frames a second, as in the Browser SPARC page).
 
 | Entry | Arguments | Starts |
 | --- | --- | --- |
@@ -1143,7 +1145,8 @@ the renderer's shim (`-DSOFT_HEADER='"demo.h"'`), so the games can use the same 
 `e2e/3dfx/demo/plat_wisp.c` is the front end: keys from evdev and from the serial console (raw
 while the demo runs), the music through OSS (`e2e/3dfx/audio/snd_oss.h`, little-endian samples,
 swapped on sparc: without the OSS plugins `SETFMT` accepts `AFMT_S16_BE` on sun4u's AC97 and the
-device then plays it as little-endian), `@file` arguments, `-scale N`, `-point`, `-headless` and
+device then plays it as little-endian), or with `-player` from a forked process that blocks in
+`write()`, so that slow frames don't interrupt it, `@file` arguments, `-scale N`, `-point`, `-headless` and
 `-res 320x240` by default (64x48 to 640x480).
 
 `e2e/3dfx/demo/build-wisp.sh ARCH OUTDIR` builds `wshdemo-<arch>` static against the kernel's

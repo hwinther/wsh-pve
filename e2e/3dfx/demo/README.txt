@@ -96,6 +96,9 @@ wisp (the framebuffer tier of wsh-pve's tiny test system)
   -scale N        show the frame at N times at most (default: the largest that fits)
   -point          point sampling where the demo asks for bilinear filtering (faster)
   -headless       no framebuffer: -check and -bench on any Linux, nothing shown
+  -player         the music from a process of its own, which waits for the sound device: for a machine
+                  that draws only a few frames a second (the Browser SPARC page), where music mixed
+                  once a frame would stop between the frames
 
 Source and tests: e2e/3dfx/demo in https://github.com/hwinther/wsh-pve (GPL-3). The 3dfx guide
 there ("Demo") has example numbers.

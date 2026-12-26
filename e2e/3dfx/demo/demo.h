@@ -103,6 +103,10 @@ int demo_main(int argc, char **argv, const struct backend *be);
 /* The next frames of sound, 16-bit stereo at rate Hz: the music (silent when muted), or with
  * -audiotest the audio signature */
 void demo_audio_mix(int16_t *pcm, int frames, int rate);
+/* What demo_audio_mix() goes by (the song's section, mute) in one byte, for a front end that calls it in
+ * another process than the demo's */
+int demo_audio_state(void);
+void demo_audio_set_state(int state);
 /* Looks for qemu-3dfx's build string ("1234abc-12:34:56 Nov 24 2026 build") in buf */
 int demo_find_buildstr(const uint8_t *buf, uint32_t len, char *out, int n);
 /* printf-like into buf (%s %c %d %u %x with width and 0 flag, %.Nf for double); returns length */
