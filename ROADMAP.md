@@ -1346,6 +1346,18 @@ merged; what is left of them is item 2 under "Next".
   the CD-ROM at SCSI ID 4), the PVE UI's machine and OS choices, and lab targets. The PROM
   (`ip24prom.bin`) and IRIX media are never published: the owner supplies them, as with Sun's
   firmware.
+- **Sun Ultra 2 (sun4u with SBus) in PVE, after tenox7/lemu#150 is merged there.** The pull request
+  (open on 2026-12-26, read but not built or run here) adds `-M ultra2` to LEMU: the UPA-to-SBus
+  bridge (SYSIO), FAS366 SCSI, on-board SBus hme, CS4231, cg6 or a Creator3D, one or two
+  UltraSPARC-II and Sun's OpenBoot 3.25. It reports Solaris 2.6 to 10, NetBSD, OpenBSD, FreeBSD and
+  Debian booting from disk. Taking it in means:
+  - the machine and its devices into the pve-qemu series, with the LEMU commits as `Origin:`
+    (LEMU-derived, so it never goes to QEMU);
+  - our FFB (`hw/display/ffb.c`: 3D, stencil, video modes, vertical retrace) at UPA port 0x1e instead
+    of the PR's own model, which is 2D only and another card variant (check the DAC and board IDs that
+    OpenBoot 3.25 and the drivers expect);
+  - the PROM by the same route as the other Sun PROMs (never in this repository);
+  - the machine in qemu-server and the web UI, and lab targets.
 - **Host OpenGL for Solaris on the Creator3D and the cg14 (optional, off by default).** LEMU's
   `hw/display/hostgl/` (2026-12-23, GPL-2.0-or-later) runs a guest library's OpenGL calls on the
   host's OpenGL (EGL on Linux) in its own thread and puts finished frames into the display's
@@ -1554,6 +1566,11 @@ merged; what is left of them is item 2 under "Next".
     4. Proxmox: the profile's CPU limit, the wizard, e2e tests, a `sparc64-smp` lab matrix.
     5. Solaris 9/10 and Tribblix: the remaining PROM services and a sun4u port of the multiprocessor idle match (`wsh/0023`) per compiler layout (medium).
   - **Why parked:** on TCG more CPUs only help parallel CPU-bound work (sparc32 measured 1.6-2.7x throughput with 2-4 CPUs, `submodules/SPARC.md` "SMP"). Installs and interactive use, what the sparc64 profile serves, gain nothing, and the open sun4u items give more.
+  - **Prior art since:** tenox7/lemu#150 (open on 2026-12-26, "Sun Ultra 2" above) runs two CPUs on
+    its `ultra2` under Sun's OpenBoot: the MID in `ASI_UPA_CONFIG`, dispatch through 0x77/0x48, and a
+    queue of 16 vectors per CPU instead of an early NACK, which OpenBSD can miss. That is most of step 1,
+    and with Sun's PROM step 2 isn't needed. Idle halt is off there with two CPUs (step 3). Look at it
+    again when that is merged.
   - **If picked up:** a time-boxed proof of steps 1-3 with wisp and NetBSD; go on only if NetBSD shows `hw.ncpu = 2` and passes a 30-minute soak. SMP on sun4v/`niagara` stays out of scope: it has no mondo queues, disk or network.
 - **Linux idle on sun4m, what is left** (after `wsh/0215`-`0217` and their widening).
   - **Debian 2.1's optional 2.2.1:** neither its idle loop nor its `schedule()` is recognised
