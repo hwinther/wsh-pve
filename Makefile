@@ -242,8 +242,9 @@ restore-sparc:
 # own: the Dockerfile builds it in a step that may fail without taking the sparc32 files with it. So is
 # QEMU,m64B.bin, the Rage Pro's FCode ROM (openbios/m64), for -vga ati on sun4u. QEMU,cgsix.bin, the
 # cg6's FCode ROM (openbios/cgsix), for -vga cg6 on sun4m, and QEMU,ffb.bin, the Creator3D's FCode ROM
-# (openbios/ffb), for -vga ffb on sun4u, are built the same way; no extra checks them yet (the
-# Dockerfile prints a warning when one isn't built).
+# (openbios/ffb), for -vga ffb on sun4u, and QEMU,hme.bin (openbios/hme), the FCode of a sunhme in a
+# PCI slot under Sun's OpenBoot, are built the same way; no extra checks them yet (the Dockerfile
+# prints a warning when one isn't built).
 .PHONY: openbios-sparc32
 openbios-sparc32:
 	$(Q)$(ECHO) "INFO: Building openbios-sparc32, QEMU,cgthree.bin and openbios-sparc64"; \

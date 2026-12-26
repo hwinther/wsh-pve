@@ -370,6 +370,9 @@ maintains the patches.
 | `0467-tests-qtest-test-HDLC-on-a-transparent-HFC-S-B-chann` | `hfc-s-pci-test` `b-hdlc-line`: flags on an idle line, a queued frame out as bits between flags with its CRC, and of a bad-CRC and a good frame from the exchange only the good one in the receive FIFO | ours | not proposed yet |
 | `0468-hw-char-sab82532-take-one-character-per-character-ti` | The SAB 82532 (0249) takes one received character per character time at the programmed rate (DAFO, BGR, CCR1, CCR2, CCR4, the boards' 29.4912 MHz crystal; 9600 baud while the chip is not set up). It took a whole chardev write at once, and NetBSD's polled `sabtty_cngetc()` (ddb) takes one character and frees the rest of the FIFO, so a pasted line lost all but its first character. The timer is in a vmstate subsection, only while a character is on the line ("Pasting into ddb on ttya") | ours, on 0249 | not in QEMU (0249 is not) |
 | `0469-tests-qtest-test-the-pace-of-the-SAB-82532-s-receive` | `sun4u-sab82532-test` `rx-pace` (NetBSD's polled read of a line written at once, at five settings of the rate and format) and `rx-pace-migrate` (the rest of a character's time goes with the state). `rx-pace` fails without 0468 (`count == 1: (2 == 1)`) | ours | not in QEMU |
+| `0470-hw-sparc64-sun4u-FCode-for-a-sunhme-in-a-PCI-slot-un` | A sunhme on pciB has a 64 KiB expansion ROM under OpenBoot: `QEMU,hme.bin` (`openbios/hme`, ours) as its romfile and the card's VPD, with the NIC's address, behind it at 0x800. The node becomes `SUNW,hme`, device_type `network`, with `local-mac-address`; before, it was a bare `ethernet` that Solaris has no driver for. Machine-scoped defaults of the device, so `romfile=` leaves the ROM out; no ROM under OpenBIOS, on the board's hme and on other machines ("A second NIC under OpenBoot") | ours, on 0254, 0267 | not in QEMU (0254 is not) |
+| `0471-hw-sparc64-sun4u-local-mac-address-for-OpenBoot-from` | `-prom-env local-mac-address?=true` sets OpenBoot 3.31's variable (NVRAM 0x2c9, 0xff). It is false by default, and Solaris and NetBSD then use the IDPROM's address on every NIC | ours, on 0254 | not in QEMU |
+| `0472-tests-qtest-test-the-ROM-of-a-sunhme-in-a-PCI-slot-u` | qtest `sun4u-hme-rom-test`: `cards` (two cards' ROM size and VPD, also after a reset; none on the board's hme), `no-rom` (OpenBIOS, `romfile=`), `old-state` (a state saved without the ROM loads), `local-mac-address`. `cards` and `local-mac-address` fail without 0470 and 0471 | ours | not in QEMU |
 
 The ESCC, cg3, SunOS idle, `%fsr` (0026) and CS4231 sound (0028-0029) patches are by Antoni Sawicki, from [LEMU](https://github.com/tenox7/lemu), a QEMU
 fork for vintage machines (GPLv2, like QEMU). LEMU states that its code won't be sent to QEMU, so we
@@ -10253,6 +10256,57 @@ OpenBoot, Solaris 7, 8 and 10 with a BREAK, and NetBSD under OpenBIOS (all in "T
 and a BREAK under OpenBoot", on the same `wsh/0264`); the FreeBSD cases with NICs on pciB; anything
 through PVE.
 
+### A second NIC under OpenBoot (`wsh/0470`-`0472`, `openbios/hme`, 2026-12-26)
+
+**Cause.** OpenBoot 3.31 has a driver for the board's hme only. A Sun card brings its own FCode in its
+expansion ROM, with its Ethernet address in the Vital Product Data (VPD) there; QEMU's `sunhme` had no
+ROM. OpenBoot then made a bare node for it: name `ethernet`, compatible `pci108e,1001...`, no
+`device_type` and no `local-mac-address`. Solaris binds `hme` to `SUNW,hme`, so the card had no driver.
+NetBSD attached it with `no Ethernet address found`, 00:00:00:00:00:00, and `ivec 10` in place of the
+slot's 3010.
+
+**Fix.** `wsh/0470`: under OpenBoot a `sunhme` in a PCI slot has a 64 KiB ROM: `QEMU,hme.bin`
+(`openbios/hme/hme.fth`, written for this from the PCI bus binding and the open drivers, none of Sun's
+FCode) and, at 0x800, the VPD with the NIC's address, which QEMU writes at reset. The node becomes
+`SUNW,hme`, `device_type` `network`, with `local-mac-address` and the properties of the board's node.
+`wsh/0471`: `-prom-env local-mac-address?=true`. `wsh/0472`: the qtests.
+
+**Where the ROM is not.** The machine sets it as a default of the device, only when the PROM is
+OpenBoot: OpenBIOS, other machines, the board's hme and a device with `romfile=` have none and the same
+configuration space as before. Without the file QEMU starts with a warning.
+
+**`local-mac-address?`.** False by default, as on the machine. Solaris and NetBSD then give every NIC
+the address of the IDPROM, which is the first NIC's; with true each takes its own. Linux's `sunhme`
+takes the IDPROM's for every card but a Quattro, whatever the variable says. OpenBSD and FreeBSD read
+the card's own in the runs below (made with true). Two NICs with one address are fine on two networks,
+not on one, and the PVE firewall's MAC filter would drop the second one's frames.
+
+**Results** (lab, QEMU built from the series, run directly, OpenBoot 3.31, 1024 MB, ttya, the stored
+disks; the board's hme on 10.0.2.0/24, a `sunhme` with 52:54:00:aa:bb:02 on pciB on 10.0.3.0/24,
+`local-mac-address?` true unless noted):
+
+| Guest | Before | With the ROM |
+| --- | --- | --- |
+| Solaris 9 | no `hme2` | `hme2`, 52:54:0:aa:bb:2, 5 of 5 pings of 1400 bytes; the board's `hme1` too |
+| Solaris 8, Solaris 10 | not run | the same |
+| NetBSD 11.1 | `hme1` 00:00:00:00:00:00 | `hme1`, its own address, answers (1 of 3: the first two while the link came up) |
+| OpenBSD 8.0, FreeBSD 12.4 | not run | `hme1`, its own address, 3 of 3 |
+| Debian 7 | `eth1` with the first NIC's address; with its own set by hand 5 of 5 | the same (the driver doesn't read the property), 5 of 5 |
+| Solaris 9, the default (false) | | `hme2` has a driver and the first NIC's address; no traffic tried |
+| Solaris 9 and NetBSD 11.1 under OpenBIOS | | both cards have a driver, no ROM, the IDPROM's address on both; Solaris pings over the first; the second's traffic not tried |
+
+**Snapshots and migration.** NetBSD 11.1 saved and loaded: both NICs keep their addresses, the second pings after the load, and a reboot in the guest finds both again. A state from before the ROM loads into a QEMU that has it; the card
+stays as it was until QEMU is started again (NetBSD, also after a reboot in the guest). The other way
+round fails (`Unknown ramblock "pci:01.0:01.0/sunhme.rom"`): a live migration to a node with an older
+pve-qemu-kvm, or a rollback to a new snapshot there, for an OpenBoot VM with a second `sunhme`.
+
+**Differences from Sun's card.** That is a PCIO chip with two functions, the ebus and the hme; ours has
+the hme alone, with the ROM on it. The FCode has no `open` and `read`, so no network boot from the
+card.
+
+Not tested: anything through PVE, more than two NICs in a guest (three at `ok` and in the qtest), and
+two NICs on one network.
+
 ### NetBSD's early tick panic on sun4u (OpenBIOS 0049, 2026-12-18)
 
 Since `wsh/0240`-`0263` (published 11.1.3-4+wsh54), NetBSD 11.1 on sun4u under OpenBIOS sometimes
@@ -11886,9 +11940,9 @@ Tested in the e2e container (`e2e/tests/sparc-profiles.spec.ts`), without a gues
 
 ## Known gaps
 
-- **Sun's OpenBoot on sun4u:** NetBSD and OpenBSD on ttya, FreeBSD's loader and a BREAK on ttya
-  don't work yet; no `nvram0`; NICs after the first have no driver in Solaris ("Sun's OpenBoot 3.31
-  on sun4u").
+- **Sun's OpenBoot on sun4u:** no `nvram0`; NICs after the first share the first one's MAC address
+  in Solaris and NetBSD until `local-mac-address?` is true, and always in Linux ("A second NIC under
+  OpenBoot").
 - **Sound:** SS-5 only, playback only, and not in the web console ("Audio").
 - **CD as a disk in the web UI:** `cd_as_disk=1` (see "Supported profiles") has no field in the CD/DVD
   editor; the editor keeps it when the medium is changed or ejected.

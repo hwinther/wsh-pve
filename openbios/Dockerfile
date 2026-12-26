@@ -26,6 +26,10 @@
 # the card, MIT. Sun's OpenBoot 3.31 runs it from the card's UPA slot and draws its console with it,
 # and so does OpenBIOS on sparc64 with patch 0054 (0053 for its register access).
 #
+# QEMU,hme.bin, the expansion ROM of a sunhme in a PCI slot of sun4u under Sun's OpenBoot (pve-qemu
+# wsh/0470), is hme/hme.fth tokenized, also an optional extra: written for wsh-pve from the open
+# drivers, MIT.
+#
 #   docker build --output type=local,dest=build/openbios -f openbios/Dockerfile openbios
 #
 # OPENBIOS_REF must match roms/openbios in the QEMU that pve-qemu builds (11.1.3: e5ac46dd24).
@@ -83,6 +87,14 @@ RUN if toke -o ffb.rom ffb.fth; then \
       cp ffb.rom /out/QEMU,ffb.bin; \
     else \
       echo "WARNING: QEMU,ffb.bin not built, -vga ffb on sun4u has no FCode PROM"; \
+    fi
+COPY hme/ /hme/
+WORKDIR /hme
+# QEMU writes the card's VPD at 0x800, past the image
+RUN if toke -o hme.rom hme.fth && [ "$(stat -c %s hme.rom)" -le 2048 ]; then \
+      cp hme.rom /out/QEMU,hme.bin; \
+    else \
+      echo "WARNING: QEMU,hme.bin not built, a sunhme in a PCI slot has no FCode under OpenBoot"; \
     fi
 
 FROM scratch

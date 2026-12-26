@@ -70,10 +70,10 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index 542c06b..b8bc739 100644
+index 542c06b..96743b6 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
-@@ -95,3 +95,394 @@ extra/0026-vhost-only-start-enabled-queues-and-only-stop-starte.patch
+@@ -95,3 +95,397 @@ extra/0026-vhost-only-start-enabled-queues-and-only-stop-starte.patch
  extra/0027-vhost-net-do-not-attach-the-backend-to-a-queue-that-.patch
  extra/0028-vhost-refuse-rings-outside-of-guest-RAM.patch
  extra/0029-vhost-use-the-started-state-for-dirty-logging-and-ri.patch
@@ -468,6 +468,9 @@ index 542c06b..b8bc739 100644
 +wsh/0467-tests-qtest-test-HDLC-on-a-transparent-HFC-S-B-chann.patch
 +wsh/0468-hw-char-sab82532-take-one-character-per-character-ti.patch
 +wsh/0469-tests-qtest-test-the-pace-of-the-SAB-82532-s-receive.patch
++wsh/0470-hw-sparc64-sun4u-FCode-for-a-sunhme-in-a-PCI-slot-un.patch
++wsh/0471-hw-sparc64-sun4u-local-mac-address-for-OpenBoot-from.patch
++wsh/0472-tests-qtest-test-the-ROM-of-a-sunhme-in-a-PCI-slot-u.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -117281,6 +117284,575 @@ index 0000000..02b6dfc
 + 
 +     return g_test_run();
 + }
+diff --git a/debian/patches/wsh/0470-hw-sparc64-sun4u-FCode-for-a-sunhme-in-a-PCI-slot-un.patch b/debian/patches/wsh/0470-hw-sparc64-sun4u-FCode-for-a-sunhme-in-a-PCI-slot-un.patch
+new file mode 100644
+index 0000000..dd88d60
+--- /dev/null
++++ b/debian/patches/wsh/0470-hw-sparc64-sun4u-FCode-for-a-sunhme-in-a-PCI-slot-un.patch
+@@ -0,0 +1,188 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] hw/sparc64/sun4u: FCode for a sunhme in a PCI slot under
++ OpenBoot
++
++Sun's OpenBoot has a driver for the hme on the Ultra 5/10's board only. A
++sunhme on pciB was a plain PCI device to it: a node "ethernet" with the
++compatible names of its IDs, without device_type or local-mac-address.
++Solaris has no driver for that name, so the second NIC of a machine did
++not exist there, and NetBSD attached it as 00:00:00:00:00:00.
++
++Sun's cards bring their own FCode in their expansion ROM, with the card's
++Ethernet address in the Vital Product Data behind it. Under OpenBoot a
++sunhme on pciB now does the same: QEMU,hme.bin (written for this from the
++PCI bus binding and the open drivers, wsh-pve's openbios/hme) makes the
++node SUNW,hme with device_type network, the properties of the board's
++node and local-mac-address. QEMU loads the file as the romfile of the
++card and writes the card's VPD, with the NIC's address, past the image at
++reset. The FCode has properties only: no booting from the card.
++
++The machine sets romfile and romsize as defaults of the sunhme, so
++romfile= on a device still leaves the ROM out. The board's own hme has
++none, its FCode is OpenBoot's. With OpenBIOS, and on other machines,
++nothing changes: no ROM, the same configuration space, the same
++migration stream. Without the file sun4u warns and the cards are as
++before.
++
++A state from before the ROM loads into a machine that has it: the ROM's
++BAR reads 0 in both, and the ROM is only missing from the stream. The
++other way round the load fails, for a machine with such a card.
++
++Signed-off-by: Hans Christian Winther-Sorensen <hc@wsh.no>
++---
++ hw/net/sunhme-pci.c | 51 ++++++++++++++++++++++++++++++++++++++++++++-
++ hw/sparc64/sun4u.c  | 31 +++++++++++++++++++++++++++
++ 2 files changed, 81 insertions(+), 1 deletion(-)
++
++diff --git a/hw/net/sunhme-pci.c b/hw/net/sunhme-pci.c
++index 936e3da7..126fb46b 100644
++--- a/hw/net/sunhme-pci.c
+++++ b/hw/net/sunhme-pci.c
++@@ -27,8 +27,10 @@
++ #include "hw/core/qdev-properties.h"
++ #include "hw/net/sunhme.h"
++ #include "qemu/module.h"
+++#include "net/eth.h"
++ #include "system/system.h"
++ #include "qom/object.h"
+++#include "qemu/bswap.h"
++ 
++ #define TYPE_SUNHME "sunhme"
++ OBJECT_DECLARE_SIMPLE_TYPE(SunHMEPCIState, SUNHME)
++@@ -49,6 +51,49 @@ static void sunhme_pci_set_irq(void *opaque, int level)
++     pci_set_irq(PCI_DEVICE(opaque), level);
++ }
++ 
+++/*
+++ * A card in a PCI slot has its Ethernet address in the Vital Product Data
+++ * of its expansion ROM, where its FCode, and the drivers of systems without
+++ * Open Firmware, find it. The ROM's file is the same for every card, so put
+++ * the data past its image, and their offset into the PCI Data Structure:
+++ * one resource (0x90) with the keyword NA, whose length is big-endian on
+++ * Sun's cards. A ROM with VPD of its own is left alone.
+++ */
+++#define SUNHME_VPD_OFFSET 0x800
+++
+++static void sunhme_pci_write_vpd(SunHMEPCIState *s)
+++{
+++    PCIDevice *pci_dev = PCI_DEVICE(s);
+++    uint8_t vpd[] = { 0x90, 0x00, 0x09, 'N', 'A', 6, 0, 0, 0, 0, 0, 0, 0x79 };
+++    uint8_t *rom, *pcir;
+++    uint32_t size, off, len;
+++
+++    if (!pci_dev->has_rom) {
+++        return;
+++    }
+++    rom = memory_region_get_ram_ptr(&pci_dev->rom);
+++    size = memory_region_size(&pci_dev->rom);
+++    off = lduw_le_p(rom + 0x18);
+++    if (lduw_le_p(rom) != 0xaa55 || off + 0x18 > size ||
+++        size < SUNHME_VPD_OFFSET + sizeof(vpd)) {
+++        return;
+++    }
+++    pcir = rom + off;
+++    len = lduw_le_p(pcir + 0x10) * 512;
+++    off = lduw_le_p(pcir + 0x08);
+++    if (memcmp(pcir, "PCIR", 4) || len > SUNHME_VPD_OFFSET ||
+++        (off && off != SUNHME_VPD_OFFSET)) {
+++        return;
+++    }
+++
+++    memcpy(vpd + 6, s->hme.conf.macaddr.a, ETH_ALEN);
+++    if (memcmp(rom + SUNHME_VPD_OFFSET, vpd, sizeof(vpd)) || !off) {
+++        stw_le_p(pcir + 0x08, SUNHME_VPD_OFFSET);
+++        memcpy(rom + SUNHME_VPD_OFFSET, vpd, sizeof(vpd));
+++        memory_region_set_dirty(&pci_dev->rom, 0, size);
+++    }
+++}
+++
++ static void sunhme_pci_realize(PCIDevice *pci_dev, Error **errp)
++ {
++     SunHMEPCIState *s = SUNHME(pci_dev);
++@@ -72,7 +117,11 @@ static void sunhme_pci_instance_init(Object *obj)
++ 
++ static void sunhme_pci_reset(DeviceState *ds)
++ {
++-    sunhme_core_reset(&SUNHME(ds)->hme);
+++    SunHMEPCIState *s = SUNHME(ds);
+++
+++    sunhme_core_reset(&s->hme);
+++    /* the ROM's file is loaded after realize */
+++    sunhme_pci_write_vpd(s);
++ }
++ 
++ static const VMStateDescription vmstate_hme = {
++diff --git a/hw/sparc64/sun4u.c b/hw/sparc64/sun4u.c
++index 5b380003..365e3ee8 100644
++--- a/hw/sparc64/sun4u.c
+++++ b/hw/sparc64/sun4u.c
++@@ -64,6 +64,7 @@
++ #include "elf.h"
++ #include "trace.h"
++ #include "qom/object.h"
+++#include "qom/compat-properties.h"
++ 
++ #define KERNEL_LOAD_ADDR     0x00404000
++ #define CMDLINE_ADDR         0x003ff000
++@@ -77,6 +78,7 @@
++ #define PROM_FILENAME        "openbios-sparc64"
++ /* Sun's OpenBoot for the Ultra 5/10: the sun4u machine's default */
++ #define OBP_FILENAME         "ultra5-obp-3.31.bin"
+++#define HME_ROM_FILENAME     "QEMU,hme.bin"
++ #define NVRAM_SIZE           0x2000
++ #define BIOS_CFG_IOPORT      0x510
++ #define FW_CFG_SPARC64_WIDTH (FW_CFG_ARCH_LOCAL + 0x00)
++@@ -1311,6 +1313,12 @@ static void sun4u_obp_pci_dev(PCIBus *bus, PCIDevice *d, void *opaque)
++ {
++     uint8_t *c = d->config;
++ 
+++    if (object_dynamic_cast(OBJECT(d), "sunhme") && !d->romfile) {
+++        /* romfile= and the board's hme have an empty one */
+++        warn_report("no %s, OpenBoot does not know the sunhme in slot %d",
+++                    HME_ROM_FILENAME, PCI_SLOT(d->devfn));
+++    }
+++
++     if ((c[PCI_HEADER_TYPE] & ~PCI_HEADER_TYPE_MULTI_FUNCTION) !=
++         PCI_HEADER_TYPE_NORMAL ||
++         pci_get_word(c + PCI_SUBSYSTEM_VENDOR_ID) !=
++@@ -1558,10 +1566,32 @@ static void sun4uv_init(MemoryRegion *address_space_mem,
++     onboard_nic = false;
++     spare_nic = NULL;
++ 
+++    if (obp) {
+++        /*
+++         * OpenBoot has a driver for the board's hme only: a sunhme in a PCI
+++         * slot (-device, -nic) brings its own FCode, in its expansion ROM,
+++         * as Sun's cards do. OpenBIOS doesn't need it, and there the cards
+++         * stay as they were, without the ROM. It is 64 KiB, as on the cards,
+++         * whatever the size of the file: a migration needs the same size.
+++         */
+++        g_autofree char *rom = qemu_find_file(QEMU_FILE_TYPE_BIOS,
+++                                              HME_ROM_FILENAME);
+++
+++        /* without the file, see sun4u_obp_pci_dev() */
+++        if (rom) {
+++            object_register_sugar_prop(mc->default_nic, "romfile",
+++                                       HME_ROM_FILENAME, false);
+++            object_register_sugar_prop(mc->default_nic, "romsize", "65536",
+++                                       false);
+++        }
+++    }
+++
++     nd = qemu_find_nic_info(mc->default_nic, true, NULL);
++     if (nd) {
++         pci_dev = pci_new_multifunction(PCI_DEVFN(1, 1), mc->default_nic);
++         dev = &pci_dev->qdev;
+++        /* the board's hme has no ROM of its own */
+++        qdev_prop_set_string(dev, "romfile", "");
++         qdev_set_nic_properties(dev, nd);
++         pci_realize_and_unref(pci_dev, pci_busA, &error_fatal);
++ 
++@@ -1581,6 +1611,7 @@ static void sun4uv_init(MemoryRegion *address_space_mem,
++         qemu_macaddr_default_if_unset(&macaddr);
++         pci_dev = pci_new_multifunction(PCI_DEVFN(1, 1), mc->default_nic);
++         dev = &pci_dev->qdev;
+++        qdev_prop_set_string(dev, "romfile", "");
++         qdev_prop_set_macaddr(dev, "mac", macaddr.a);
++         pci_realize_and_unref(pci_dev, pci_busA, &error_fatal);
++         qemu_foreach_nic(sun4u_last_nic, &spare_nic);
+diff --git a/debian/patches/wsh/0471-hw-sparc64-sun4u-local-mac-address-for-OpenBoot-from.patch b/debian/patches/wsh/0471-hw-sparc64-sun4u-local-mac-address-for-OpenBoot-from.patch
+new file mode 100644
+index 0000000..5f2ef76
+--- /dev/null
++++ b/debian/patches/wsh/0471-hw-sparc64-sun4u-local-mac-address-for-OpenBoot-from.patch
+@@ -0,0 +1,41 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] hw/sparc64/sun4u: local-mac-address? for OpenBoot from
++ -prom-env
++
++Sun's OpenBoot has local-mac-address? false by default. Solaris and
++NetBSD then give every NIC the machine's address from the IDPROM, as on
++the real machine; with true each NIC takes its own. -prom-env can now set
++it, as the other variables, for a machine whose NICs are on one network.
++
++It is the byte before boot-device in OpenBoot 3.31's NVRAM, 0xff true
++(seen with setenv in a stored NVRAM).
++
++Signed-off-by: Hans Christian Winther-Sorensen <hc@wsh.no>
++---
++ hw/sparc64/sun4u.c | 6 ++++--
++ 1 file changed, 4 insertions(+), 2 deletions(-)
++
++diff --git a/hw/sparc64/sun4u.c b/hw/sparc64/sun4u.c
++index 365e3ee8..76a29a1c 100644
++--- a/hw/sparc64/sun4u.c
+++++ b/hw/sparc64/sun4u.c
++@@ -993,6 +993,7 @@ static const struct {
++     uint16_t max;
++ } sun4u_obp_vars[] = {
++     { "diag-switch?", 0x001, 0 },
+++    { "local-mac-address?", 0x2c9, 0 },
++     { "boot-device", 0x2ca, 256 },
++     { "boot-file", 0x3cc, 128 },
++     { "auto-boot?", 0x5d3, 0 },
++@@ -1016,8 +1017,9 @@ static void sun4u_obp_set_var(Nvram *nvram, const char *name,
++     }
++     if (i == ARRAY_SIZE(sun4u_obp_vars)) {
++         warn_report("OpenBoot: -prom-env %s is not supported; it takes "
++-                    "diag-switch?, auto-boot?, boot-device, boot-file, "
++-                    "input-device and output-device", name);
+++                    "diag-switch?, auto-boot?, local-mac-address?, "
+++                    "boot-device, boot-file, input-device and "
+++                    "output-device", name);
++         return;
++     }
++     if (!sun4u_obp_vars[i].max) {
+diff --git a/debian/patches/wsh/0472-tests-qtest-test-the-ROM-of-a-sunhme-in-a-PCI-slot-u.patch b/debian/patches/wsh/0472-tests-qtest-test-the-ROM-of-a-sunhme-in-a-PCI-slot-u.patch
+new file mode 100644
+index 0000000..5a1617e
+--- /dev/null
++++ b/debian/patches/wsh/0472-tests-qtest-test-the-ROM-of-a-sunhme-in-a-PCI-slot-u.patch
+@@ -0,0 +1,322 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test the ROM of a sunhme in a PCI slot under
++ OpenBoot
++
++sun4u-hme-rom-test, with a PROM file that has OpenBoot's magic and a ROM
++file with a PCI header only:
++
++- cards: two sunhme on pciB each have a 64 KiB ROM whose VPD holds the
++  card's own address, also after a system reset; the board's hme has
++  none, with -net nic and without;
++- no-rom: no ROM with OpenBIOS, nor with romfile=;
++- old-state: a state saved without the ROM loads into a machine with it;
++- local-mac-address: -prom-env sets the variable and the checksum.
++
++cards and local-mac-address fail without wsh/0470 and 0471.
++
++Signed-off-by: Hans Christian Winther-Sorensen <hc@wsh.no>
++---
++ tests/qtest/meson.build          |   1 +
++ tests/qtest/sun4u-hme-rom-test.c | 281 +++++++++++++++++++++++++++++++
++ 2 files changed, 282 insertions(+)
++ create mode 100644 tests/qtest/sun4u-hme-rom-test.c
++
++diff --git a/tests/qtest/meson.build b/tests/qtest/meson.build
++index 1a9df96d..6a920319 100644
++--- a/tests/qtest/meson.build
+++++ b/tests/qtest/meson.build
++@@ -250,6 +250,7 @@ qtests_sparc64 = \
++    'sun4u-wintrap-test', 'sun4u-trap-chain-test',
++    'sun4u-dirty-code-test', 'sun4u-mmu-trap-test',
++    'sun4u-ultra5-test', 'sun4u-tick-disable-test', 'sun4u-cs4231-test',
+++   'sun4u-hme-rom-test',
++    'sun4u-powerdown-test', 'sun4u-sunmouse-test', 'sun4u-ivec-inr-test'] +   (host_os != 'windows' ? ['sun4u-sunhme-reset-test', 'sun4u-sab82532-test'] : []) + \
++   (config_all_devices.has_key('CONFIG_SUN4V_LDOM') and host_os != 'windows' ? ['sun4v-ldom-test'] : [])
++ 
++diff --git a/tests/qtest/sun4u-hme-rom-test.c b/tests/qtest/sun4u-hme-rom-test.c
++new file mode 100644
++index 00000000..c89fdd2f
++--- /dev/null
+++++ b/tests/qtest/sun4u-hme-rom-test.c
++@@ -0,0 +1,281 @@
+++/*
+++ * QTest: the expansion ROM of a sunhme in a PCI slot of sun4u under Sun's
+++ * OpenBoot
+++ *
+++ * OpenBoot has a driver for the hme on the Ultra 5/10's board only. A
+++ * sunhme on pciB was a bare "ethernet" node to it, without an address:
+++ * Solaris had no driver for it, and NetBSD read 00:00:00:00:00:00. With
+++ * OpenBoot such a card has its FCode in an expansion ROM (QEMU,hme.bin),
+++ * and past the FCode the Vital Product Data with its own MAC address, in
+++ * the form that Sun's cards have them.
+++ *
+++ * The board's hme has no ROM, and with OpenBIOS no card has one: nothing
+++ * changes there. A state that was saved without the ROM loads into a
+++ * machine with it.
+++ *
+++ * A PROM file that starts with OpenBoot's magic gives the Ultra 5/10
+++ * layout; the CPU never runs it. The card's ROM file is made here too: a
+++ * PCI header and no FCode.
+++ *
+++ * Copyright (c) 2026 Hans Christian Winther-Sorensen
+++ *
+++ * SPDX-License-Identifier: GPL-2.0-or-later
+++ */
+++
+++#include "qemu/osdep.h"
+++#include "libqtest.h"
+++#include "hw/pci/pci_regs.h"
+++#include "qobject/qdict.h"
+++
+++#define PCI_CONFIG      0x1fe01000000ULL    /* PCI configuration space */
+++#define PCI_MEM         0x1ff00000000ULL    /* PCI memory space */
+++#define DEVFN_SIMBA_A   0x09                /* 00:01.1 */
+++#define DEVFN_SIMBA_B   0x08                /* 00:01.0 */
+++#define BUS_A           1
+++#define BUS_B           2
+++#define DEVFN_HME       0x09                /* 01:01.1 */
+++#define DEVFN_SLOT(n)   ((n) << 3)          /* 02:0n.0 */
+++#define ROM_ADDR        0x01000000
+++#define ROM_SIZE        0x10000
+++#define VPD_OFFSET      0x800
+++/* OpenBoot's NVRAM, at the start of the ebus' BAR1 */
+++#define NVRAM           (PCI_MEM + 0xf1000000)
+++
+++static char *dir, *obp_file, *rom_file;
+++
+++static uint64_t cfg_addr(int bus, int devfn, int reg)
+++{
+++    return PCI_CONFIG + (bus << 16) + (devfn << 8) + reg;
+++}
+++
+++/* Byte accesses only: configuration space is little-endian */
+++static void cfg_write(QTestState *qts, int bus, int devfn, int reg,
+++                      uint32_t val, int len)
+++{
+++    int i;
+++
+++    for (i = 0; i < len; i++) {
+++        qtest_writeb(qts, cfg_addr(bus, devfn, reg + i), val >> (8 * i));
+++    }
+++}
+++
+++static uint32_t cfg_read(QTestState *qts, int bus, int devfn, int reg)
+++{
+++    uint32_t val = 0;
+++    int i;
+++
+++    for (i = 0; i < 4; i++) {
+++        val |= qtest_readb(qts, cfg_addr(bus, devfn, reg + i)) << (8 * i);
+++    }
+++    return val;
+++}
+++
+++static void make_files(void)
+++{
+++    static const char obp[64] = "OBMD";
+++    uint8_t rom[512] = { 0x55, 0xaa, 0x34, [0x18] = 0x1c };
+++
+++    memcpy(rom + 0x1c, "PCIR\x8e\x10\x01\x10\0\0\x18\0\0\0\0\2\1\0\1\0\1\x80",
+++           22);
+++    dir = g_dir_make_tmp("sun4u-hme-XXXXXX", NULL);
+++    g_assert_nonnull(dir);
+++    obp_file = g_build_filename(dir, "obp.bin", NULL);
+++    rom_file = g_build_filename(dir, "QEMU,hme.bin", NULL);
+++    g_assert_true(g_file_set_contents(obp_file, obp, sizeof(obp), NULL));
+++    g_assert_true(g_file_set_contents(rom_file, (char *)rom, sizeof(rom),
+++                                      NULL));
+++}
+++
+++/* The buses behind the simbas, with pciB's memory window over ROM_ADDR */
+++static void buses(QTestState *qts)
+++{
+++    int a = DEVFN_SIMBA_A, b = DEVFN_SIMBA_B;
+++
+++    cfg_write(qts, 0, a, PCI_SECONDARY_BUS, BUS_A, 1);
+++    cfg_write(qts, 0, a, PCI_SUBORDINATE_BUS, BUS_A, 1);
+++    cfg_write(qts, 0, b, PCI_SECONDARY_BUS, BUS_B, 1);
+++    cfg_write(qts, 0, b, PCI_SUBORDINATE_BUS, BUS_B, 1);
+++    cfg_write(qts, 0, b, PCI_MEMORY_BASE, ROM_ADDR >> 16, 2);
+++    cfg_write(qts, 0, b, PCI_MEMORY_LIMIT, ROM_ADDR >> 16, 2);
+++    cfg_write(qts, 0, b, PCI_COMMAND, PCI_COMMAND_MEMORY, 2);
+++}
+++
+++/* The size of the ROM that a device decodes, 0 without one */
+++static uint32_t rom_size(QTestState *qts, int bus, int devfn)
+++{
+++    uint32_t mask;
+++
+++    g_assert_cmphex(cfg_read(qts, bus, devfn, PCI_VENDOR_ID), ==, 0x1001108e);
+++    cfg_write(qts, bus, devfn, PCI_ROM_ADDRESS, PCI_ROM_ADDRESS_MASK, 4);
+++    mask = cfg_read(qts, bus, devfn, PCI_ROM_ADDRESS);
+++    cfg_write(qts, bus, devfn, PCI_ROM_ADDRESS, 0, 4);
+++    return mask ? ~mask + 1 : 0;
+++}
+++
+++/* The ROM of the card in `slot` has `mac` where the drivers look for it */
+++static void check_vpd(QTestState *qts, int slot, const uint8_t *mac)
+++{
+++    static const uint8_t head[] = { 0x90, 0x00, 0x09, 'N', 'A', 6 };
+++    int devfn = DEVFN_SLOT(slot), i;
+++    uint64_t rom = PCI_MEM + ROM_ADDR, pcir;
+++
+++    g_assert_cmphex(rom_size(qts, BUS_B, devfn), ==, ROM_SIZE);
+++    cfg_write(qts, BUS_B, devfn, PCI_ROM_ADDRESS,
+++              ROM_ADDR | PCI_ROM_ADDRESS_ENABLE, 4);
+++    cfg_write(qts, BUS_B, devfn, PCI_COMMAND, PCI_COMMAND_MEMORY, 2);
+++
+++    g_assert_cmphex(qtest_readb(qts, rom), ==, 0x55);
+++    g_assert_cmphex(qtest_readb(qts, rom + 1), ==, 0xaa);
+++    pcir = rom + qtest_readb(qts, rom + 0x18);
+++    g_assert_cmphex(qtest_readb(qts, pcir + 8), ==, VPD_OFFSET & 0xff);
+++    g_assert_cmphex(qtest_readb(qts, pcir + 9), ==, VPD_OFFSET >> 8);
+++    for (i = 0; i < sizeof(head); i++) {
+++        g_assert_cmphex(qtest_readb(qts, rom + VPD_OFFSET + i), ==, head[i]);
+++    }
+++    for (i = 0; i < 6; i++) {
+++        g_assert_cmphex(qtest_readb(qts, rom + VPD_OFFSET + 6 + i), ==,
+++                        mac[i]);
+++    }
+++    g_assert_cmphex(qtest_readb(qts, rom + VPD_OFFSET + 12), ==, 0x79);
+++    cfg_write(qts, BUS_B, devfn, PCI_ROM_ADDRESS, 0, 4);
+++}
+++
+++static const uint8_t mac1[] = { 0xbc, 0x24, 0x11, 0x00, 0x00, 0x0b };
+++static const uint8_t mac2[] = { 0xbc, 0x24, 0x11, 0x00, 0x00, 0x0c };
+++#define CARDS "-device sunhme,mac=bc:24:11:00:00:0b,bus=pciB,addr=1%s " \
+++              "-device sunhme,mac=bc:24:11:00:00:0c,bus=pciB,addr=2%s"
+++
+++/* Each card has its own address; the board's hme has no ROM */
+++static void test_cards(void)
+++{
+++    QTestState *qts = qtest_initf("-L %s -machine sun4u -nodefaults -bios %s "
+++                                  "-net nic,model=sunhme " CARDS,
+++                                  dir, obp_file, "", "");
+++    int i;
+++
+++    for (i = 0; i < 2; i++) {
+++        buses(qts);
+++        check_vpd(qts, 1, mac1);
+++        check_vpd(qts, 2, mac2);
+++        g_assert_cmphex(rom_size(qts, BUS_A, DEVFN_HME), ==, 0);
+++        qtest_system_reset(qts);
+++    }
+++    qtest_quit(qts);
+++
+++    /* the board's hme without a -net nic */
+++    qts = qtest_initf("-L %s -machine sun4u -nodefaults -bios %s", dir,
+++                      obp_file);
+++    buses(qts);
+++    g_assert_cmphex(rom_size(qts, BUS_A, DEVFN_HME), ==, 0);
+++    qtest_quit(qts);
+++}
+++
+++/* With OpenBIOS nothing changes, and romfile= leaves the ROM out */
+++static void test_no_rom(void)
+++{
+++    QTestState *qts = qtest_initf("-L %s -machine sun4u -nodefaults "
+++                                  "-bios openbios-sparc64 " CARDS, dir, "",
+++                                  "");
+++
+++    buses(qts);
+++    g_assert_cmphex(rom_size(qts, BUS_B, DEVFN_SLOT(1)), ==, 0);
+++    qtest_quit(qts);
+++
+++    qts = qtest_initf("-L %s -machine sun4u -nodefaults -bios %s " CARDS,
+++                      dir, obp_file, ",romfile=", "");
+++    buses(qts);
+++    g_assert_cmphex(rom_size(qts, BUS_B, DEVFN_SLOT(1)), ==, 0);
+++    check_vpd(qts, 2, mac2);
+++    qtest_quit(qts);
+++}
+++
+++/* A snapshot from before the ROM loads into a machine that has it */
+++static void test_old_state(void)
+++{
+++    g_autofree char *state = g_build_filename(dir, "state", NULL);
+++    g_autofree char *uri = g_strdup_printf("file:%s", state);
+++    QTestState *qts;
+++
+++    qts = qtest_initf("-L %s -machine sun4u -nodefaults -bios %s " CARDS, dir,
+++                      obp_file, ",romfile=", ",romfile=");
+++    buses(qts);
+++    cfg_write(qts, BUS_B, DEVFN_SLOT(1), PCI_BASE_ADDRESS_0, 0x01008000, 4);
+++    qtest_qmp_assert_success(qts, "{ 'execute': 'migrate',"
+++                             " 'arguments': { 'uri': %s } }", uri);
+++    while (true) {
+++        QDict *rsp = qtest_qmp_assert_success_ref(qts,
+++                                         "{ 'execute': 'query-migrate' }");
+++        const char *status = qdict_get_try_str(rsp, "status");
+++        bool done = status && !strcmp(status, "completed");
+++
+++        g_assert_false(status && !strcmp(status, "failed"));
+++        qobject_unref(rsp);
+++        if (done) {
+++            break;
+++        }
+++        g_usleep(10000);
+++    }
+++    qtest_quit(qts);
+++
+++    qts = qtest_initf("-L %s -machine sun4u -nodefaults -bios %s "
+++                      "-incoming defer " CARDS, dir, obp_file, "", "");
+++    qtest_qmp_assert_success(qts, "{ 'execute': 'migrate-incoming',"
+++                             " 'arguments': { 'uri': %s } }", uri);
+++    qtest_qmp_eventwait(qts, "RESUME");
+++    g_assert_cmphex(cfg_read(qts, BUS_B, DEVFN_SLOT(1), PCI_BASE_ADDRESS_0),
+++                    ==, 0x01008000);
+++    g_assert_cmphex(cfg_read(qts, BUS_B, DEVFN_SLOT(1), PCI_ROM_ADDRESS), ==,
+++                    0);
+++    qtest_quit(qts);
+++    unlink(state);
+++}
+++
+++static uint8_t nvram_sum(QTestState *qts)
+++{
+++    uint8_t sum = 0x17;
+++    int i;
+++
+++    for (i = 0x10; i < 0x1fd8; i++) {
+++        sum ^= qtest_readb(qts, NVRAM + i);
+++    }
+++    return sum;
+++}
+++
+++/* -prom-env sets local-mac-address?, which tells Solaris to use them */
+++static void test_local_mac(void)
+++{
+++    static const char *val[] = { "false", "true" };
+++    int i;
+++
+++    for (i = 0; i < 2; i++) {
+++        QTestState *qts = qtest_initf("-machine sun4u -nodefaults -bios %s "
+++                                      "-prom-env local-mac-address?=%s",
+++                                      obp_file, val[i]);
+++
+++        g_assert_cmphex(qtest_readb(qts, NVRAM + 0x2c9), ==, i ? 0xff : 0);
+++        g_assert_cmphex(qtest_readb(qts, NVRAM), ==, nvram_sum(qts));
+++        qtest_quit(qts);
+++    }
+++}
+++
+++int main(int argc, char **argv)
+++{
+++    int ret;
+++
+++    g_test_init(&argc, &argv, NULL);
+++    make_files();
+++
+++    qtest_add_func("sun4u-hme-rom/cards", test_cards);
+++    qtest_add_func("sun4u-hme-rom/no-rom", test_no_rom);
+++    qtest_add_func("sun4u-hme-rom/old-state", test_old_state);
+++    qtest_add_func("sun4u-hme-rom/local-mac-address", test_local_mac);
+++
+++    ret = g_test_run();
+++    unlink(obp_file);
+++    unlink(rom_file);
+++    rmdir(dir);
+++    g_free(obp_file);
+++    g_free(rom_file);
+++    g_free(dir);
+++    return ret;
+++}
 diff --git a/debian/pve-qemu-kvm.lintian-overrides b/debian/pve-qemu-kvm.lintian-overrides
 index 6fb5116..799c744 100644
 --- a/debian/pve-qemu-kvm.lintian-overrides
@@ -117300,7 +117872,7 @@ index 6fb5116..799c744 100644
 +pve-qemu-kvm: statically-linked-binary [usr/share/kvm/openbios-sparc64]
  pve-qemu-kvm: unstripped-binary-or-object [usr/share/kvm/hppa-firmware.img]
 diff --git a/debian/rules b/debian/rules
-index a6b8745..6d61c97 100755
+index a6b8745..4c9771b 100755
 --- a/debian/rules
 +++ b/debian/rules
 @@ -13,6 +13,8 @@ flagfile := $(destdir)/usr/share/kvm/recognized-CPUID-flags-x86_64
@@ -117345,7 +117917,7 @@ index a6b8745..6d61c97 100755
  	    --disable-smartcard \
  	    --disable-strip \
  	    --disable-xen \
-@@ -126,6 +128,80 @@ install: build
+@@ -126,6 +128,87 @@ install: build
  	rm -f $(destdir)/usr/lib/kvm/qemu-bridge-helper
  	rm -f $(destdir)/usr/lib/kvm/virtfs-proxy-helper
  
@@ -117381,6 +117953,13 @@ index a6b8745..6d61c97 100755
 +# finds no card
 +ifneq ("$(wildcard ../../../build/openbios/QEMU,ffb.bin)", "")
 +	cp ../../../build/openbios/QEMU,ffb.bin $(destdir)/usr/share/kvm/QEMU,ffb.bin
++endif
++
++# The FCode ROM of a sunhme in a PCI slot from the same build (wsh/0470, sun4u under Sun's OpenBoot,
++# openbios/hme); QEMU has none, so without it OpenBoot gives such a card no MAC address, Solaris has
++# no driver for it, and QEMU starts with a warning
++ifneq ("$(wildcard ../../../build/openbios/QEMU,hme.bin)", "")
++	cp ../../../build/openbios/QEMU,hme.bin $(destdir)/usr/share/kvm/QEMU,hme.bin
 +endif
 +
 +# openbios-sparc64 from the same build (Solaris 10 on sun4u), over QEMU's prebuilt image; the
@@ -117426,7 +118005,7 @@ index a6b8745..6d61c97 100755
  	# CPU flags are static for QEMU version, allows avoiding more costly checks
  	./debian/parse-cpu-flags.pl $(destdir)/usr/bin/qemu-system-x86_64 max-x86_64-cpu > $(flagfile)
  	# NOTE: If the diff fails here after upgrading the QEMU submodule, check which new flags
-@@ -136,6 +212,8 @@ install: build
+@@ -136,6 +219,8 @@ install: build
  	# Supported machine versions are static for a given QEMU binary.
  	$(destdir)/usr/bin/qemu-system-x86_64 -machine help | ./debian/parse-machines.pl > $(machine_file_x86_64)
  	$(destdir)/usr/bin/qemu-system-aarch64 -machine help | ./debian/parse-machines.pl > $(machine_file_aarch64)
@@ -117435,7 +118014,7 @@ index a6b8745..6d61c97 100755
  
  	# Supported CPU models are static for a given QEMU binary.
  	$(destdir)/usr/bin/qemu-system-x86_64 -cpu help | ./debian/parse-cpu-models.pl > $(cpu_models_file_x86_64)
-@@ -170,7 +248,7 @@ binary-arch: build install
+@@ -170,7 +255,7 @@ binary-arch: build install
  #	dh_installinfo
  	dh_installman
  	dh_link
@@ -117444,7 +118023,7 @@ index a6b8745..6d61c97 100755
  	dh_compress
  	dh_fixperms
  #	dh_perl
-@@ -179,6 +257,14 @@ binary-arch: build install
+@@ -179,6 +264,14 @@ binary-arch: build install
  	# Debian >= Buster has libglusterfs0 and lots of libgfFOO, upstream has the libs in glusterfs-common
  	# pass -x to dpkg-shlibdeps and specify dependencies in d/control instead
  	dh_shlibdeps -- -xlibglusterfs0 -xlibgfxdr0 -xlibgfrpc0 -xlibgfdb0 -xlibgfchangelog0 -xlibgfapi0

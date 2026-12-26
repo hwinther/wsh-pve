@@ -810,6 +810,15 @@ MATRICES["openboot-features"] = [
      {"GUEST": "solaris", **LEMU_PW, **OBP_FAIL, **OBP, "NET": "user", "TIMEOUT": "1800",
       "COMMANDS": "ifconfig hme1 plumb 10.0.2.15 netmask 255.255.255.0 up 2>&1; sleep 3; ping 10.0.2.2 5",
       "CHECK": r"10\.0\.2\.2 is alive"}),
+    # a second sunhme, on pciB as qemu-server puts it: its FCode (pve-qemu wsh/0470, QEMU,hme.bin) gives
+    # it a driver and, with local-mac-address? true (wsh/0471), its own address; a ping of its gateway
+    ("sol9-obp-net2", "sparc64-boot-disk.py", "install-sol9-sun4u.raw", None,
+     {"GUEST": "solaris", **LEMU_PW, **OBP_FAIL, **OBP, "NET": "user", "TIMEOUT": "1800",
+      "PROM_ENV": "local-mac-address?=true",
+      "EXTRA": "-netdev user,id=net1,net=10.0.3.0/24 -device sunhme,mac=52:54:00:aa:bb:02,netdev=net1,bus=pciB",
+      "COMMANDS": "ifconfig hme2 plumb 10.0.3.15 netmask 255.255.255.0 up 2>&1; sleep 4; ifconfig hme2"
+                  " ;; ping 10.0.3.2 5",
+      "CHECK": r"ether 52:54:0:aa:bb:2 ;; 10\.0\.3\.2 is alive"}),
     # FreeBSD 12.4 with no NIC: the board's hme is there all the same (pve-qemu wsh/0267; without it
     # the loader stops at `Memory Address not Aligned`, OpenBoot's net alias naming a missing device)
     ("freebsd124-obp-nonic", "sparc64-boot-disk.py", "install-freebsd124-sun4u.raw", None,
@@ -957,8 +966,8 @@ MATRICES["sound-sun4u"] = [
 # has OpenBoot (wsh/0254-0255, e4822c91a6) but not wsh/0264-0268 (the SAB 82532's held interrupts and
 # BREAK, the Ultra 5's ebus BAR0 and on-board hme), so on master the BSDs on ttya, FreeBSD 12.4,
 # OpenBSD with the board's hme and the BREAK on ttya are expected to fail; feat/sun4u-openboot-bsd
-# (0aa0c67368) carries them. netbsd111-obp-ddb needs wsh/0468, which
-# LEMU does not have. lemu_summary.py shows a row per case and ref (LEMU_PER_CASE).
+# (0aa0c67368) carries them. netbsd111-obp-ddb needs wsh/0468 and
+# sol9-obp-net2 wsh/0470-0471, which LEMU does not have. lemu_summary.py shows a row per case and ref (LEMU_PER_CASE).
 MATRICES["lemu-openboot-disks"] = list(MATRICES["openboot-disks"])
 MATRICES["lemu-openboot-features"] = [c for c in MATRICES["openboot-features"] if c[3] is None]
 # The SS-5's CS4231 on a LEMU branch (suite sun4m-audio, for CS4231 branches such as the one of
