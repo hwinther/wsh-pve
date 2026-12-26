@@ -1326,11 +1326,14 @@ merged; what is left of them is item 2 under "Next".
     helper call each under TCG) and 26 / 40 / 56% bilinear texture sampling. Done
     (2026-12-26): (1) blocks become modules after 50 runs, rising to 1500 as the 12,000 modules
     fill up (`wasm-tcg/wsh-0001`; nearly all interpreted runs were the kernel's): the PC's cube
-    +30%, tunnel +13%, plasma +25% in Chrome, the SPARC machines about as before. Next, in order:
-    (2) fixed point for the edges, row set-up and perspective steps in
-    `e2e/3dfx/soft/soft.c` (the tunnel, 10-15%); (3) `mmap` of linear framebuffers in
-    `e2e/3dfx/soft/fbdev.c` in place of the row band and `write()`, next to #863's dfb32 path (not
-    measured); (4) chaining blocks between modules (the dispatch share);
+    +30%, tunnel +13%, plasma +25% in Chrome, the SPARC machines about as before. (2) fixed
+    point for the edges, row set-up and perspective steps in `e2e/3dfx/soft/soft.c`, and (3) the cg3
+    mapped in `e2e/3dfx/soft/fbdev.c`, not the std VGA, where the DRM driver's deferred I/O makes a
+    mapping slower than `write()`. All three in Chrome: SS-5 +51 / +20 / +34%, PC +30 / +12 / +29%
+    (nearly all from (1)), sun4u +8 / +8 / +1%, Creator3D +9 / +8 / +1%. Left: (4) chaining blocks
+    between modules, at most the 7-8% dispatch share: a module would end in a tail call through the
+    function table, but Asyncify rewinds through the first module entered, not the chained one, so it
+    needs a trampoline, and the loop's checks between blocks would be skipped;
   - networking (a WebSocket proxy), a NetBSD/sparc disk fetched in ranges (the sun4u IOMMU's
     migration state is in pve-qemu `wsh/0133`), and a local-only picker
     for a user's `ss5.bin` and Sun disks (Sun firmware and installed Sun systems are never

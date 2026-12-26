@@ -1,8 +1,8 @@
 /*
  * Showing the software renderer's frames (soft.h) on Linux's plain framebuffer, /dev/fb0: 8-bit
  * pseudocolour (SS-5 cg3 and tcx) through a fixed 6x7x6 colour cube and a 4x4 ordered dither,
- * 16- and 32-bit truecolour (bochs DRM on the pc and sun4u, virtio-gpu on virt; sun4u's Creator3D
- * through its mapped 32-bit view, fbdev.c). The frame is shown at the largest integer scale that
+ * 16- and 32-bit truecolour (bochs DRM on the pc and sun4u, virtio-gpu on virt; the cg3 and
+ * sun4u's Creator3D through their mapped memory, fbdev.c). The frame is shown at the largest integer scale that
  * fits the screen (or less, fbdev_open's max_scale), centred, as fbDOOM does. For a Linux front
  * end such as wshdemo's plat_wisp.c (static, the kernel's nolibc).
  *

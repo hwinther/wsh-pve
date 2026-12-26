@@ -1132,8 +1132,10 @@ hardware: `e2e/3dfx/soft/soft.c` is a software renderer behind the demo's back-e
 (`struct backend`) with what the demo uses of Glide (a 1/w depth buffer, perspective-correct
 textures exact every 16 pixels, Gouraud colour times texture, point or bilinear sampling with one
 mipmap level per triangle, wrap and clamp, linear fog, the three blend modes; integer per-pixel
-loops, one copy per render state), and `e2e/3dfx/soft/fbdev.c` shows its frames on `/dev/fb0` at
-the largest integer scale that fits, centred: a 6x7x6 colour cube with a 4x4 ordered dither on the
+loops, one copy per render state; `build-wisp.sh` builds it with fixed-point edge, row and
+perspective steps, `-DSOFT_FIXED=1`), and `e2e/3dfx/soft/fbdev.c` shows its frames on `/dev/fb0`
+(written, or stored into the mapped framebuffer on the cg3 and the Creator3D) at the largest integer
+scale that fits, centred: a 6x7x6 colour cube with a 4x4 ordered dither on the
 SS-5's 8-bit cg3 and tcx, 16- and 32-bit truecolour on bochs and virtio. The program's header is
 the renderer's shim (`-DSOFT_HEADER='"demo.h"'`), so the games can use the same files later.
 `e2e/3dfx/demo/plat_wisp.c` is the front end: keys from evdev and from the serial console (raw

@@ -12,6 +12,11 @@
  * floating point through helper calls, and the SS-5's FPU is slow) and the compiler makes one copy
  * of them per render state. No C library beyond memset and memcpy.
  *
+ * With SOFT_FIXED=1 the triangle set-up stays in floating point, but the edges, the start of each
+ * row and the perspective and fog steps along it are fixed point as well, without a division: under
+ * TCG each of those float operations is a helper call. Its frames differ from the float version's by
+ * rounding only (build-wisp.sh, which turns it on, has the numbers).
+ *
  * Copyright (c) 2026 Hans Christian Winther-Sorensen
  * GPL-3.
  */
@@ -22,6 +27,10 @@
 #endif
 #include SOFT_HEADER
 #include "soft.h"
+
+#ifndef SOFT_FIXED
+#define SOFT_FIXED 0
+#endif
 
 void *memset(void *d, int c, size_t n);
 void *memcpy(void *d, const void *s, size_t n);
@@ -45,6 +54,9 @@ static struct {
 static struct rstate st;
 static float fog_start = 1, fog_end = 2;
 static uint32_t fog_rgb;
+#if SOFT_FIXED
+static int64_t fog_s, fog_k; /* the start and 65536 / (end - start), see fogfix() */
+#endif
 
 /* 1/w in fixed point: 2^28 is w = 1 (the programs keep w >= 0.5 and 2D at w = 1) */
 #define ZONE 268435456.0f
@@ -60,6 +72,76 @@ static inline int32_t sat(float x)
 	return (int32_t)x;
 }
 
+#if SOFT_FIXED
+/* x * 2^q, rounded to nearest, from the float's bits: no float operations. |x * 2^q| is limited to
+ * 2^46, so that sums of a few of these stay inside 64 bits */
+static int64_t fx(float x, int q)
+{
+	union {
+		float f;
+		uint32_t u;
+	} v = {.f = x};
+	int e = (int)((v.u >> 23) & 0xff) - 150 + q;
+	uint64_t m = (v.u & 0x7fffff) | 0x800000;
+	if (e < -24 || !(v.u & 0x7f800000))
+		return 0;
+	if (e < 0)
+		m = (m + (1ULL << (-e - 1))) >> -e;
+	else
+		m = e > 22 ? 1ULL << 46 : m << e;
+	return v.u >> 31 ? -(int64_t)m : (int64_t)m;
+}
+
+/* a * b for values whose product can only leave 64 bits on a sliver: it wraps, and the callers clamp
+ * what they use of it */
+static inline int64_t mul(int64_t a, int64_t b)
+{
+	return (int64_t)((uint64_t)a * (uint64_t)b);
+}
+
+static inline int nlz(uint32_t x)
+{
+#if defined(__sparc__)
+	/* no such instruction before UltraSPARC T4, and a libgcc call in its place */
+	int n = 0;
+	if (!(x >> 16))
+		n += 16, x <<= 16;
+	if (!(x >> 24))
+		n += 8, x <<= 8;
+	if (!(x >> 28))
+		n += 4, x <<= 4;
+	if (!(x >> 30))
+		n += 2, x <<= 2;
+	return n + !(x >> 31);
+#else
+	return __builtin_clz(x);
+#endif
+}
+
+/* 2^48 / z for a 1/w in ZONE units: w with 20 bits of fraction. A table of the first 9 bits and one
+ * Newton-Raphson step, good to about 18 bits. Beyond w = 16384 it stays there */
+#define WSHIFT 20
+static uint32_t rcp[256];
+static inline int64_t wfix(int64_t z)
+{
+	z = z < 1 << 14 ? 1 << 14 : z > 1 << 30 ? 1 << 30 : z;
+	int sh = nlz((uint32_t)z);
+	uint32_t m = (uint32_t)z << sh; /* 2^31..2^32 */
+	uint32_t r0 = rcp[(m >> 23) & 0xff]; /* 2^48 / m */
+	int64_t e = (int64_t)((1ULL << 48) - (uint64_t)m * r0);
+	uint64_t r = ((uint64_t)r0 << 16) + (uint64_t)(((int64_t)r0 * (e >> 16)) >> 16); /* 2^64 / m */
+	return sh > 16 ? (int64_t)(r << (sh - 16)) : (int64_t)(r >> (16 - sh));
+}
+
+/* d / len for the steps of a segment (len 1..SEG) */
+static const uint32_t seg_inv[17] = {0,    65536, 32768, 21845, 16384, 13107, 10923, 9362, 8192,
+				     7282, 6554,  5958,  5461,  5041,  4681,  4369,  4096};
+static inline int32_t seg_div(int32_t d, int len)
+{
+	return len == 16 ? d >> 4 : (int32_t)(((int64_t)d * seg_inv[len]) >> 16);
+}
+#endif
+
 static int soft_res_ok(int w, int h)
 {
 	return w >= 64 && h >= 48 && w <= SOFT_MAX_W && h <= SOFT_MAX_H;
@@ -70,6 +152,10 @@ static int soft_open(int w, int h)
 	if (!soft_res_ok(w, h))
 		return -1;
 	W = w, H = h;
+#if SOFT_FIXED
+	for (uint32_t i = 0; i < 256; i++)
+		rcp[i] = (1U << 26) / (513 + 2 * i);
+#endif
 	return 0;
 }
 
@@ -131,6 +217,9 @@ static void soft_fog(float start, float end, uint32_t rgb)
 {
 	fog_start = start, fog_end = end > start ? end : start + 1;
 	fog_rgb = rgb & 0xffffff;
+#if SOFT_FIXED
+	fog_s = fx(fog_start, WSHIFT), fog_k = fx(65536.0f / (fog_end - fog_start), 32 - WSHIFT);
+#endif
 }
 
 /* --- spans ------------------------------------------------------------------------------------ */
@@ -144,8 +233,13 @@ struct span {
 	int32_t r, g, b, a, dr, dg, db, da;
 	int32_t z, dz;       /* 1/w, ZONE = 1 */
 	/* perspective: the values at the span's start and their x gradients, texels of this level */
+#if SOFT_FIXED
+	int64_t uow, vow, duow, dvow; /* UVSHIFT bits of fraction; 1/w is z */
+#else
 	float oow, uow, vow, doow, duow, dvow;
+#endif
 };
+#define UVSHIFT 24
 
 static inline uint32_t texel(const uint32_t *t, int sh, uint32_t m, int clamp, int32_t iu, int32_t iv)
 {
@@ -183,14 +277,40 @@ static inline uint32_t sample(const struct span *p, int filt, int clamp, int32_t
 /* Perspective is exact at every SEG-th pixel and linear between */
 #define SEG 16
 
+#if SOFT_FIXED
+/* The fog's share, 0..256 with 8 bits of fraction, at w (WSHIFT) */
+static inline int32_t fogfix(int64_t w)
+{
+	int64_t k = mul(w - fog_s, fog_k) >> 32;
+	return k < 0 ? 0 : k > 65536 ? 65536 : (int32_t)k;
+}
+#endif
+
 /* One span of n pixels; every flag is a compile-time constant in the copies span_any() makes */
 static inline __attribute__((always_inline)) void span_t(struct span *p, uint32_t *c, int32_t *z, int n, const int TEX,
 							 const int FILT, const int CLAMP, const int BL, const int DEP,
 							 const int FOG, const int PERSP)
 {
 	int32_t r = p->r, g = p->g, b = p->b, a = p->a, zz = p->z;
-	float oow = p->oow, uow = p->uow, vow = p->vow;
 	int32_t u = 0, v = 0, du = 0, dv = 0, f = 0, df = 0;
+#if SOFT_FIXED
+	int64_t ze = p->z; /* 1/w at the segment's end */
+	int64_t uow = p->uow, vow = p->vow;
+	int f1 = 0;
+	/* texels / w (UVSHIFT) times w (WSHIFT) to 16.16 */
+#define TEXFIX(ow, w) ((int32_t)(mul(ow, w) >> (UVSHIFT + WSHIFT - 16)))
+	if (TEX || FOG) {
+		int64_t w0 = wfix(ze);
+		if (TEX) {
+			u = TEXFIX(uow, w0), v = TEXFIX(vow, w0);
+			if (!PERSP)
+				du = TEXFIX(p->duow, w0), dv = TEXFIX(p->dvow, w0);
+		}
+		if (FOG)
+			f1 = fogfix(w0);
+	}
+#else
+	float oow = p->oow, uow = p->uow, vow = p->vow;
 	float w0 = 0;
 	if (TEX || FOG) {
 		w0 = 1.0f / oow;
@@ -201,8 +321,26 @@ static inline __attribute__((always_inline)) void span_t(struct span *p, uint32_
 		}
 	}
 	float fs = fog_start, fk = FOG ? 256.0f / (fog_end - fog_start) : 0;
+#endif
 	while (n > 0) {
 		int len = n;
+#if SOFT_FIXED
+		if (PERSP || FOG) {
+			len = n < SEG ? n : SEG;
+			ze += (int64_t)p->dz * len;
+			int64_t w1 = wfix(ze);
+			if (TEX && PERSP) {
+				uow += p->duow * len, vow += p->dvow * len;
+				int32_t u1 = TEXFIX(uow, w1), v1 = TEXFIX(vow, w1);
+				du = seg_div((int32_t)((uint32_t)u1 - (uint32_t)u), len);
+				dv = seg_div((int32_t)((uint32_t)v1 - (uint32_t)v), len);
+			}
+			if (FOG) {
+				f = f1, f1 = fogfix(w1);
+				df = seg_div(f1 - f, len);
+			}
+		}
+#else
 		if (PERSP || FOG) {
 			len = n < SEG ? n : SEG;
 			oow += p->doow * len, uow += p->duow * len, vow += p->dvow * len;
@@ -219,6 +357,7 @@ static inline __attribute__((always_inline)) void span_t(struct span *p, uint32_
 			}
 			w0 = w1;
 		}
+#endif
 		n -= len;
 		for (; len > 0; len--, c++, z++) {
 			if (DEP && zz <= *z)
@@ -336,6 +475,15 @@ static void chan(int32_t *v, int32_t *d, int n)
 	}
 }
 
+#if SOFT_FIXED
+static inline void chan_at(int32_t *v, int32_t *d, int64_t at, int32_t step, int n)
+{
+	*v = at < 0 ? 0 : at > 0xffffff ? 0xffffff : (int32_t)at;
+	*d = step;
+	chan(v, d, n);
+}
+#endif
+
 static void tri(const struct dvtx *v0, const struct dvtx *v1, const struct dvtx *v2)
 {
 	float x0 = v0->x, y0 = v0->y, x1 = v1->x, y1 = v1->y, x2 = v2->x, y2 = v2->y;
@@ -394,7 +542,9 @@ static void tri(const struct dvtx *v0, const struct dvtx *v1, const struct dvtx 
 #undef GRAD
 	int32_t dr = sat(rx * 65536), dg = sat(gx * 65536), db = sat(bx * 65536), da = sat(ax * 65536);
 	p.dz = sat(zx * ZONE);
+#if !SOFT_FIXED
 	p.doow = zx, p.duow = ux, p.dvow = vx;
+#endif
 	int key = (t ? K_TEX : 0) | (filt ? K_FILT : 0) | (st.clamp ? K_CLAMP : 0) | (st.blend & 3) << 3 | (st.depth ? K_DEP : 0) |
 		  (st.fog ? K_FOG : 0) | (persp ? K_PERSP : 0);
 	if (!t)
@@ -414,6 +564,80 @@ static void tri(const struct dvtx *v0, const struct dvtx *v1, const struct dvtx 
 		ys = 0;
 	if (ye > H)
 		ye = H;
+#if SOFT_FIXED
+	if (ys >= ye)
+		return;
+	/* The edges: x at a row's pixel centre and its step a row, EDGE bits of fraction. Each starts at
+	 * its own first row (or the screen's) from its upper end, so that the triangles on both sides of
+	 * an edge get the same x in every row */
+#define EDGE 24
+	struct edge {
+		int64_t x, dx;
+	} lng, sht;
+	int ym = iceil(b->y - 0.5f);
+#define EDGE_FROM(E, P, Q, Y)                                              \
+	do {                                                               \
+		float k_ = ((Q)->x - (P)->x) / ((Q)->y - (P)->y);          \
+		(E).x = fx((P)->x + k_ * ((Y) + 0.5f - (P)->y), EDGE);     \
+		(E).dx = fx(k_, EDGE);                                     \
+	} while (0)
+	EDGE_FROM(lng, a, c, ys);
+	if (ys < ym)
+		EDGE_FROM(sht, a, b, ys);
+	else
+		EDGE_FROM(sht, b, c, ys);
+	/* The planes at the centre of the first row's pixel 0, and their steps a row, Q bits of fraction */
+	int64_t fdx = 0x8000 - fx(x0, 16), fdy = ((int64_t)ys << 16) + 0x8000 - fx(y0, 16);
+	struct plane {
+		int64_t v, dx, dy;
+	} pz, pu = {0, 0, 0}, pv = {0, 0, 0}, pr, pg, pb, pa;
+#define PLANE(P, A0, GX, GY, Q)                                                  \
+	do {                                                                     \
+		(P).dx = fx(GX, Q), (P).dy = fx(GY, Q);                          \
+		(P).v = fx(A0, Q) + ((mul((P).dx, fdx) + mul((P).dy, fdy)) >> 16); \
+	} while (0)
+	PLANE(pz, v0->oow, zx, zy, 28);
+	PLANE(pr, v0->r, rx, ry, 16);
+	PLANE(pg, v0->g, gx, gy, 16);
+	PLANE(pb, v0->b, bx, by, 16);
+	PLANE(pa, v0->a, ax, ay, 16);
+	if (t) {
+		PLANE(pu, u0, ux, uy, UVSHIFT);
+		PLANE(pv, w0, vx, vy, UVSHIFT);
+		p.duow = pu.dx, p.dvow = pv.dx;
+	}
+	for (int y = ys; y < ye; y++) {
+		if (y == ym && y != ys)
+			EDGE_FROM(sht, b, c, ym);
+		int64_t xl = lng.x, xr = sht.x;
+		if (xr < xl)
+			xl = sht.x, xr = lng.x;
+		/* the pixel centres x + 0.5 in [xl, xr) */
+		int64_t half = (1 << (EDGE - 1)) - 1;
+		int64_t xs = (xl + half) >> EDGE, xe = (xr + half) >> EDGE;
+		if (xs < 0)
+			xs = 0;
+		if (xe > W)
+			xe = W;
+		if (xs < xe) {
+			int x = (int)xs, n = (int)xe - x;
+#define AT(P) ((P).v + (P).dx * x)
+			int64_t zv = AT(pz);
+			p.z = zv > 1073741824 ? 1073741824 : zv < -1073741824 ? -1073741824 : (int32_t)zv;
+			chan_at(&p.r, &p.dr, AT(pr), dr, n);
+			chan_at(&p.g, &p.dg, AT(pg), dg, n);
+			chan_at(&p.b, &p.db, AT(pb), db, n);
+			chan_at(&p.a, &p.da, AT(pa), da, n);
+			if (t)
+				p.uow = AT(pu), p.vow = AT(pv);
+			span_any(key, &p, cbuf + y * W + x, zbuf + y * W + x, n);
+		}
+		lng.x += lng.dx, sht.x += sht.dx;
+		pz.v += pz.dy;
+		pr.v += pr.dy, pg.v += pg.dy, pb.v += pb.dy, pa.v += pa.dy;
+		pu.v += pu.dy, pv.v += pv.dy;
+	}
+#else
 	/* the long edge a-c, the short edges a-b then b-c */
 	float lx = c->x - a->x, ly = c->y - a->y;
 	for (int y = ys; y < ye; y++) {
@@ -454,6 +678,7 @@ static void tri(const struct dvtx *v0, const struct dvtx *v1, const struct dvtx 
 		}
 		span_any(key, &p, cbuf + y * W + xs, zbuf + y * W + xs, n);
 	}
+#endif
 }
 
 static void soft_tris(const struct dvtx *v, int n)

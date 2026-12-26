@@ -68,13 +68,17 @@ esac
 # compiler has it. -O2: the rasterizer's loops want speed more than size. -fno-math-errno makes
 # __builtin_sqrt one instruction; -ffp-contract=off keeps aarch64 from fusing into FMA, so every
 # architecture computes the same frame.
+# SOFT_FIXED: the fixed-point set-up of soft.c, for an emulated CPU. Against the float version, over
+# 600 frames of each part at 320x240 (-bench 600), 99.9% of the cube's pixels are identical, 99.3% of the
+# tunnel's and 97.9% of the plasma's, and nearly all the others differ by one step of 255 in a channel;
+# 0.0007% of the tunnel's differ by more than 8 (pixels on triangle edges, 13 in the worst frame).
 libgcc=$($cc $cflags -print-libgcc-file-name 2>/dev/null || true)
 [ -f "$libgcc" ] || libgcc=
 bin=$out/wshdemo-$arch
 # shellcheck disable=SC2086
 $cc $cflags -O2 -std=gnu99 -static -nostdlib -nostdinc -s -fno-asynchronous-unwind-tables -fno-ident \
 	-fno-stack-protector -fno-math-errno -ffp-contract=off -Wall -Wextra -Wno-unused-parameter \
-	-DSOFT_HEADER='"demo.h"' -I"$here" -I"$inc" -o "$bin" \
+	-DSOFT_HEADER='"demo.h"' -DSOFT_FIXED=1 -I"$here" -I"$inc" -o "$bin" \
 	"$here/demo.c" "$here/music.c" "$here/plat_wisp.c" "$top/e2e/3dfx/soft/soft.c" "$top/e2e/3dfx/soft/fbdev.c" $libgcc
 
 # static, no interpreter: the ELF program headers have no PT_INTERP (3) and no PT_DYNAMIC (2)

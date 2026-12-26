@@ -352,6 +352,24 @@ these three runs were all on the slower one (two runs before, one after):
 Doom in a game went from 4.5-4.6 to 5.1 frames a second on the PC and from 2.2-2.3 to 2.3 on sun4u's
 std VGA. So the PC gains 13-30%; the SPARC machines stay about where they were.
 
+**A fixed-point renderer and a mapped cg3 (2026-12-26).** wshdemo's renderer now sets up edges, rows
+and perspective steps in fixed point instead of floating point, which TCG computes in helper calls,
+and on the SS-5 each frame goes straight into the mapped cg3 instead of through `write()`. The
+filtering is the same, and nearly every pixel that differs does so by one step of 255. With this and
+the earlier compiling together, in Chrome with `TCG=wasm`, all on the faster kind of the workflow's
+runner (two runs before, one of them without the Creator3D mode, and two after):
+
+| Cube / tunnel / plasma | Before both | After both |
+| --- | --- | --- |
+| PC | 3.86-3.88 / 2.38-2.39 / 3.00-3.01 | 4.92-5.12 / 2.62-2.71 / 3.86-3.89 |
+| SS-5 | 3.02-3.12 / 1.59-1.68 / 2.43-2.46 | 4.57-4.69 / 1.94-1.98 / 3.24-3.30 |
+| sun4u, std VGA | 3.12-3.20 / 1.76-1.77 / 2.64-2.68 | 3.38-3.44 / 1.87-1.94 / 2.63-2.74 |
+| sun4u, Creator3D | 2.93 / 1.72 / 2.55 | 3.15-3.23 / 1.86 / 2.56-2.58 |
+
+The SS-5 gains most, 51 / 20 / 34%, nearly all of it from the renderer and the mapping. The PC's
+30 / 12 / 29% is about what the earlier compiling gave alone, so the renderer adds little there. sun4u gains
+8-9% in the cube and the tunnel, and nothing in the plasma beyond the runs' spread.
+
 ## Building it
 
 `web/Dockerfile` builds the files from Debian packages only: Emscripten 6.0.5 from Debian sid,
