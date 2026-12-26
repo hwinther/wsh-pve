@@ -845,7 +845,8 @@ wsh-lab install sol26-ss20 --vmid 120 --data-disk 2 --post-install wsh-sol-apps 
   SUNWhea,SUNWarc,SUNWlibm` (see below).
 - Measured on the lab host (2026-12-26, shared with other work): the post-install boot took 12 minutes on
   `sol26-ss20`, 18 on `sol26-ss5` and 34 on `sol7-sun4u`; with GCC 7.5.0 on the CD 15, 12 and 20 minutes.
-  `/usr/local` then holds 1.2 GB.
+  `/usr/local` then holds 1.2 GB. Whole installs through Proxmox VE with that CD, the three `--packages` below
+  and `--check` took 30, 30 and 38 minutes.
 
 #### Compiling with gcc
 

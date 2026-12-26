@@ -3535,18 +3535,19 @@ how it is built and packaged: `toolchain/README.md`, "Packages for the CD"). `gc
   made. With `--allow-untested-media` it still installs; together with the three `--packages` the packages
   phase fails and names the reason (`no GCC 7.5.0: an older wsh-sol-apps.iso`).
 
-Tested in the lab on 2026-12-26 the same way as the CD before it (`qm` stubbed, install.py's own phases on
-copies of the stored installs, pve-qemu-kvm 11.1.3-4+wsh56), with `--data-disk 2 --post-install wsh-sol-apps
---local-env --user lab --packages SUNWhea,SUNWarc,SUNWlibm --check`:
+Complete installs through PVE on 2026-12-26 (a nested test node, pve-qemu-kvm 11.1.3-7+wsh1, one VM at a
+time), with `--data-disk 2 --post-install wsh-sol-apps --local-env --user lab --packages
+SUNWhea,SUNWarc,SUNWlibm --check`:
 
-| Target | Result | Time |
-| --- | --- | --- |
-| `sol26-ss5` (256 MB) | passed; 111 installed, 3 skipped (gmp, mpfr, `WSHg75s7`), 0 failed; `/usr/local` 1190972 of 2030575 KB used (61%), `/usr` 80%; `pkginfo knows 111 of 111 packages`; all five compile checks; `pkgchk WSHg75s26` clean after `mkheaders` | post-install 712 s, packages 221 s, check 239 s |
-| `sol26-ss20` (512 MB) | passed; the same counts, space and checks (with a first build of the package that differed only in three files of `include-fixed`) | 871 s, 224 s, 239 s |
-| `sol7-sun4u` (2 GB) | passed; 113 installed, 1 skipped (`WSHg75s26`), 0 failed; 1201848 KB used (62%), `/usr` 77%; `pkginfo knows 113 of 113 packages`; the same checks; `pkgchk WSHg75s7` clean | 1182 s, 251 s, 255 s |
+| Target | Result | Whole install | install | first boot | post-install | packages | check |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `sol26-ss5` (256 MB) | passed; 111 installed, 3 skipped (gmp, mpfr, `WSHg75s7`), 0 failed; `/usr/local` 61% of 2 GB, `/usr` 80% | 30.3 min | 339 s | 270 s | 715 s | 220 s | 240 s |
+| `sol26-ss20` (512 MB) | passed; the same counts and space | 29.5 min | 332 s | 270 s | 680 s | 219 s | 236 s |
+| `sol7-sun4u` (2 GB) | passed; 113 installed, 1 skipped (`WSHg75s26`), 0 failed; `/usr/local` 62%, `/usr` 77% | 37.8 min | 389 s | 269 s | 1059 s | 259 s | 260 s |
 
-The three compile checks with 7.5.0 add about 50 s to the check on the SS-20. The thorough tests
-(`toolchain/tests`), compiled in the guest with 7.5.0 and run there, pass on all three targets:
+All five compile checks pass on each, and in one more boot `pkgchk` finds the GCC package clean after
+`mkheaders`. The thorough tests (`toolchain/tests`), compiled in the guest with 7.5.0 and run there, passed in
+the lab on all three with the build before the qsort fix (`toolchain/README.md`, "The compiler's own qsort"):
 
 | Target | `hello.c` | C++11 | C++17 | C++11, static libstdc++ |
 | --- | --- | --- | --- | --- |
@@ -3555,8 +3556,14 @@ The three compile checks with 7.5.0 add about 50 s to the check on the SS-20. Th
 | `sol7-sun4u` | 2.8 s | 190 s | 124 s | 80 s |
 
 Without `-R` a C++ program doesn't start (`libstdc++.so.6: open failed`). `pkgadd` unpacks on the data disk;
-the root file system, with the package database, is at 40% on `sol7-sun4u` afterwards. Not tried: a whole install through
-PVE with this CD, Solaris 7 on sun4m, 128 MB of memory, larger programs, a bootstrap.
+the root file system, with the package database, is at 40% on `sol7-sun4u` afterwards.
+
+A larger program, GMP 6.1.2 (`--enable-cxx --disable-shared`), built with it on the `sol26-ss20` VM: configure 3.5
+min, `make` 14 min, `make check` 27 min; all 189 tests that build pass. `tests/cxx/t-ops2` doesn't build: it
+wants `trunc()`, which Solaris 2.6 doesn't have. Keep `/usr/bin` before `/usr/local/bin` in `PATH` for this (coreutils'
+`expr` fails on sun4m, and configure then uses up the memory), and set `TMPDIR` to a directory on the data disk.
+
+Not tried: Solaris 7 on sun4m, 128 MB of memory, a bootstrap.
 
 ### Packages from the install CD
 
