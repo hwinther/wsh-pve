@@ -70,10 +70,10 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index 542c06b..388cce3 100644
+index 542c06b..d4f3f36 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
-@@ -95,3 +95,421 @@ extra/0026-vhost-only-start-enabled-queues-and-only-stop-starte.patch
+@@ -95,3 +95,423 @@ extra/0026-vhost-only-start-enabled-queues-and-only-stop-starte.patch
  extra/0027-vhost-net-do-not-attach-the-backend-to-a-queue-that-.patch
  extra/0028-vhost-refuse-rings-outside-of-guest-RAM.patch
  extra/0029-vhost-use-the-started-state-for-dirty-logging-and-ri.patch
@@ -495,6 +495,8 @@ index 542c06b..388cce3 100644
 +wsh/0494-tests-qtest-test-a-bus-reset-of-the-LSI-53C895A-in-a.patch
 +wsh/0495-hw-scsi-lsi53c895a-ignore-the-low-bits-of-a-table-ad.patch
 +wsh/0496-tests-qtest-test-the-LSI-53C895A-s-table-address.patch
++wsh/0497-hw-scsi-lsi53c895a-sfbr-operand-in-move-to-sfbr.patch
++wsh/0498-tests-qtest-test-the-LSI-53C895A-s-move-to-SFBR.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -121233,6 +121235,100 @@ index 0000000..87b6f4b
 +     if (qtest_has_device("lsi53c895a")) {
 +         qtest_add_func("/lsi53c895a/reset-in-transfer", test_reset_in_transfer);
 ++        qtest_add_func("/lsi53c895a/table-address", test_table_address);
++     }
++     return g_test_run();
++ }
+diff --git a/debian/patches/wsh/0497-hw-scsi-lsi53c895a-sfbr-operand-in-move-to-sfbr.patch b/debian/patches/wsh/0497-hw-scsi-lsi53c895a-sfbr-operand-in-move-to-sfbr.patch
+new file mode 100644
+index 0000000..dbc6da5
+--- /dev/null
++++ b/debian/patches/wsh/0497-hw-scsi-lsi53c895a-sfbr-operand-in-move-to-sfbr.patch
+@@ -0,0 +1,28 @@
++From: Antoni Sawicki <as@tenoware.com>
++Subject: [PATCH] hw/scsi/lsi53c895a: sfbr operand in move to sfbr
++
++A read/write instruction that moves a register to SFBR ignored bit 23,
++so "reg OP SFBR TO SFBR" used the data byte instead of SFBR. The
++HP-UX 11.23 c8xx SCRIPTS use it in their idle loop and then took an
++empty job for target 0.
++
++Origin: https://github.com/tenox7/lemu/commit/7d5051e526ec216d8fc117ca2ab85dee54a61f9d
++---
++diff --git a/hw/scsi/lsi53c895a.c b/hw/scsi/lsi53c895a.c
++index 2fe7fcf..11b6e46 100644
++--- a/hw/scsi/lsi53c895a.c
+++++ b/hw/scsi/lsi53c895a.c
++@@ -1503,7 +1503,12 @@ again:
++             case 6: /* To SFBR */
++                 if (operator)
++                     op0 = lsi_reg_readb(s, reg);
++-                op1 = data8;
+++                /* reg OP SFBR TO SFBR, as HP-UX 11.23 c8xx uses */
+++                if (insn & (1 << 23)) {
+++                    op1 = s->sfbr;
+++                } else {
+++                    op1 = data8;
+++                }
++                 break;
++             case 7: /* Read-modify-write */
++                 if (operator)
+diff --git a/debian/patches/wsh/0498-tests-qtest-test-the-LSI-53C895A-s-move-to-SFBR.patch b/debian/patches/wsh/0498-tests-qtest-test-the-LSI-53C895A-s-move-to-SFBR.patch
+new file mode 100644
+index 0000000..33f6c95
+--- /dev/null
++++ b/debian/patches/wsh/0498-tests-qtest-test-the-LSI-53C895A-s-move-to-SFBR.patch
+@@ -0,0 +1,54 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test the LSI 53C895A's move to SFBR
++
++lsi53c895a-test move-to-sfbr: "register AND x TO SFBR" with x the data
++byte and with x SFBR.
++
++Signed-off-by: Hans Christian Winther-Sorensen <hc@wsh.no>
++---
++diff --git a/tests/qtest/lsi53c895a-test.c b/tests/qtest/lsi53c895a-test.c
++index 8531ca1..8315fe0 100644
++--- a/tests/qtest/lsi53c895a-test.c
+++++ b/tests/qtest/lsi53c895a-test.c
++@@ -244,6 +244,33 @@ static void test_table_address(void)
++     hba_stop(&h);
++ }
++ 
+++/* "reg AND x TO SFBR", where bit 23 makes x SFBR and not the data byte */
+++static void test_move_to_sfbr(void)
+++{
+++    static const struct {
+++        uint32_t bits;
+++        uint8_t want;
+++    } cases[] = {
+++        { 0x0f << 8, 0xf5 & 0x0f },
+++        { 1 << 23 | 0x0f << 8, 0xf5 & 0x3c },
+++    };
+++    Hba h;
+++    int i;
+++
+++    hba_start(&h, "");
+++    for (i = 0; i < ARRAY_SIZE(cases); i++) {
+++        reg_write(&h, SCRATCHA, 0xf5);
+++        script_new(&h);
+++        script(&h, DATA_TO_SFBR(0x3c), 0);
+++        script(&h, 0x74000000 | SCRATCHA << 16 | cases[i].bits, 0);
+++        script(&h, SFBR_TO_REG(SCRATCHA + 1), 0);
+++        script(&h, INT, 0);
+++        g_assert_cmphex(script_run(&h), ==, 0);
+++        g_assert_cmphex(reg_read(&h, SCRATCHA + 1), ==, cases[i].want);
+++    }
+++    hba_stop(&h);
+++}
+++
++ int main(int argc, char **argv)
++ {
++     g_test_init(&argc, &argv, NULL);
++@@ -251,6 +278,7 @@ int main(int argc, char **argv)
++     if (qtest_has_device("lsi53c895a")) {
++         qtest_add_func("/lsi53c895a/reset-in-transfer", test_reset_in_transfer);
++         qtest_add_func("/lsi53c895a/table-address", test_table_address);
+++        qtest_add_func("/lsi53c895a/move-to-sfbr", test_move_to_sfbr);
 +     }
 +     return g_test_run();
 + }
