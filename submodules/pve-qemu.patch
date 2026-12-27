@@ -70,10 +70,10 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index 542c06b..fe71ab0 100644
+index 542c06b..44c73bc 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
-@@ -95,3 +95,436 @@ extra/0026-vhost-only-start-enabled-queues-and-only-stop-starte.patch
+@@ -95,3 +95,437 @@ extra/0026-vhost-only-start-enabled-queues-and-only-stop-starte.patch
  extra/0027-vhost-net-do-not-attach-the-backend-to-a-queue-that-.patch
  extra/0028-vhost-refuse-rings-outside-of-guest-RAM.patch
  extra/0029-vhost-use-the-started-state-for-dirty-logging-and-ri.patch
@@ -510,6 +510,7 @@ index 542c06b..fe71ab0 100644
 +wsh/0509-hw-net-pcnet-take-CSR76-and-CSR78-as-two-s-complemen.patch
 +wsh/0510-tests-qtest-test-the-PCnet-s-ring-length-registers.patch
 +wsh/0511-hw-net-pcnet-let-a-board-clear-txon-on-stop.patch
++wsh/0512-hw-net-pcnet-lance-loopback-for-boards-that-ask-for.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -122694,6 +122695,103 @@ index 0000000..8821974
 +     int looptest;
 ++    /* STOP clears TXON, as on the chip; the DE422 self-test checks it */
 ++    bool stop_clears_txon;
++     /*
++      * Receive as the Am7990 (the sysbus lance's am7990 property): it
++      * doesn't check the reserved bits of a receive descriptor's message
+diff --git a/debian/patches/wsh/0512-hw-net-pcnet-lance-loopback-for-boards-that-ask-for.patch b/debian/patches/wsh/0512-hw-net-pcnet-lance-loopback-for-boards-that-ask-for.patch
+new file mode 100644
+index 0000000..d766130
+--- /dev/null
++++ b/debian/patches/wsh/0512-hw-net-pcnet-lance-loopback-for-boards-that-ask-for.patch
+@@ -0,0 +1,91 @@
++From: Antoni Sawicki <as@tenoware.com>
++Subject: [PATCH] hw/net/pcnet: lance loopback for boards that ask for it
++
++With the new lance_loop flag, loopback works as on the AM7990: the
++FCS is added unless DXMTFCS is set and stored as it goes on the wire,
++short frames are not padded to 60 bytes, and COLL (forced collision)
++ends the transmit in a retry error. HP's 98643 LAN card checks all of
++this in its ROM and kernel self-tests. Other boards do not set the
++flag and are not changed.
++
++No board here sets it. Taken so that the receive and transmit code stays
++the same as LEMU's.
++
++Origin: https://github.com/tenox7/lemu/commit/ff4ca3dfa3a1cf46f643b6a23ee07b3a46d7b0ad
++---
++diff --git a/hw/net/pcnet.c b/hw/net/pcnet.c
++index 048c24a..3f306bf 100644
++--- a/hw/net/pcnet.c
+++++ b/hw/net/pcnet.c
++@@ -1149,6 +1149,25 @@ ssize_t pcnet_receive(NetClientState *nc, const uint8_t *buf, size_t size_)
++                 src[size + 2] = 0;
++                 src[size + 3] = 0;
++                 size += 4;
+++            } else if (s->lance_loop) {
+++                /*
+++                 * The FCS as it goes on the wire: the chip's own, or the
+++                 * last 4 bytes of what was sent
+++                 */
+++                uint32_t fcs = ~0;
+++                uint8_t *p = src;
+++
+++                memmove(src, buf, size);    /* buf is usually s->buffer */
+++                if (s->looptest == PCNET_LOOPTEST_CRC) {
+++                    while (p != &src[size])
+++                        CRC(fcs, *p++);
+++                    stl_le_p(p, ~fcs);
+++                    size += 4;
+++                } else if (size >= 4) {
+++                    while (p != &src[size - 4])
+++                        CRC(fcs, *p++);
+++                    crc_err = ldl_le_p(p) != ~fcs;
+++                }
++             } else if (s->looptest == PCNET_LOOPTEST_CRC ||
++                        !CSR_DXMTFCS(s) || size < MIN_BUF_SIZE+4) {
++                 uint32_t fcs = ~0;
++@@ -1343,8 +1362,25 @@ txagain:
++         if (CSR_LOOP(s)) {
++             if (BCR_SWSTYLE(s) == 1)
++                 add_crc = !GET_FIELD(tmd.status, TMDS, NOFCS);
+++            else if (s->lance_loop && !CSR_DXMTFCS(s))
+++                add_crc = 1;
++             s->looptest = add_crc ? PCNET_LOOPTEST_CRC : PCNET_LOOPTEST_NOCRC;
++-            qemu_receive_packet(qemu_get_queue(s->nic), s->buffer, s->xmit_pos);
+++            if (s->lance_loop && (s->csr[15] & 0x0010)) {
+++                /* COLL: every try collides; after 16 the chip gives up */
+++                SET_FIELD(&tmd.misc, TMDM, RTRY, 1);
+++                SET_FIELD(&tmd.status, TMDS, ERR, 1);
+++            } else if (s->lance_loop) {
+++                /* qemu_receive_packet pads unless the NIC says not to */
+++                NetClientState *nc = qemu_get_queue(s->nic);
+++                bool pad = nc->do_not_pad;
+++
+++                nc->do_not_pad = true;
+++                qemu_receive_packet(nc, s->buffer, s->xmit_pos);
+++                nc->do_not_pad = pad;
+++            } else {
+++                qemu_receive_packet(qemu_get_queue(s->nic), s->buffer,
+++                                    s->xmit_pos);
+++            }
++             s->looptest = 0;
++         } else {
++             if (s->nic) {
++diff --git a/hw/net/pcnet.h b/hw/net/pcnet.h
++index e048334..018da8f 100644
++--- a/hw/net/pcnet.h
+++++ b/hw/net/pcnet.h
++@@ -58,6 +58,14 @@ struct PCNetState_st {
++     int looptest;
++     /* STOP clears TXON, as on the chip; the DE422 self-test checks it */
++     bool stop_clears_txon;
+++    /*
+++     * Loopback as the LANCE does it: the FCS is added unless DXMTFCS is
+++     * set (with SWSTYLE 0 QEMU otherwise adds it only for ADD_FCS), as
+++     * it goes on the wire, and a short frame comes back as short as it
+++     * went; COLL (forced collision) ends in a retry error. HP's 98643
+++     * self-test checks all three.
+++     */
+++    bool lance_loop;
 +     /*
 +      * Receive as the Am7990 (the sysbus lance's am7990 property): it
 +      * doesn't check the reserved bits of a receive descriptor's message
