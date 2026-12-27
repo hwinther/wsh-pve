@@ -70,10 +70,10 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index 542c06b..44c73bc 100644
+index 542c06b..7e727ec 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
-@@ -95,3 +95,437 @@ extra/0026-vhost-only-start-enabled-queues-and-only-stop-starte.patch
+@@ -95,3 +95,439 @@ extra/0026-vhost-only-start-enabled-queues-and-only-stop-starte.patch
  extra/0027-vhost-net-do-not-attach-the-backend-to-a-queue-that-.patch
  extra/0028-vhost-refuse-rings-outside-of-guest-RAM.patch
  extra/0029-vhost-use-the-started-state-for-dirty-logging-and-ri.patch
@@ -511,6 +511,8 @@ index 542c06b..44c73bc 100644
 +wsh/0510-tests-qtest-test-the-PCnet-s-ring-length-registers.patch
 +wsh/0511-hw-net-pcnet-let-a-board-clear-txon-on-stop.patch
 +wsh/0512-hw-net-pcnet-lance-loopback-for-boards-that-ask-for.patch
++wsh/0513-block-backend-let-blk_lock_medium-and-blk_eject-run.patch
++wsh/0514-tests-qtest-test-CD-ROM-commands-of-the-LSI-53C895A.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -122795,6 +122797,172 @@ index 0000000..d766130
 +     /*
 +      * Receive as the Am7990 (the sysbus lance's am7990 property): it
 +      * doesn't check the reserved bits of a receive descriptor's message
+diff --git a/debian/patches/wsh/0513-block-backend-let-blk_lock_medium-and-blk_eject-run.patch b/debian/patches/wsh/0513-block-backend-let-blk_lock_medium-and-blk_eject-run.patch
+new file mode 100644
+index 0000000..9fb260f
+--- /dev/null
++++ b/debian/patches/wsh/0513-block-backend-let-blk_lock_medium-and-blk_eject-run.patch
+@@ -0,0 +1,43 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] block-backend: let blk_lock_medium() and blk_eject() run in a coroutine
++
++Both are co_wrapper functions, which must not be called in a coroutine.
++scsi-disk calls them for PREVENT ALLOW MEDIUM REMOVAL and START STOP UNIT,
++and a controller can start a command in one: the LSI 53C895A goes on with
++its SCRIPTS when a transfer ends, in the callback of the disk's
++blk_aio_preadv(), and the next command in the driver's queue starts there.
++Any Linux guest that opened a SCSI CD-ROM while a disk on the same
++controller was busy ended QEMU:
++
++  blk_lock_medium: Assertion `!qemu_in_coroutine()' failed.
++
++Make them co_wrapper_mixed, as blk_is_inserted(), blk_getlength(),
++blk_ioctl() and the others that device models call from both sides
++already are. In a coroutine they call the coroutine function directly.
++
++To start the next command outside the coroutine instead would change the
++order in which every guest's commands run, and leave the same trap for the
++next controller.
++
++The bug is in plain QEMU, see upstream/qemu-lsi53c895a-cdrom-assert.md.
++LEMU has the same two words changed, in its import of the IA-64 target.
++
++Signed-off-by: Hans Christian Winther-Sorensen <hc@wsh.no>
++---
++diff --git a/include/system/block-backend-io.h b/include/system/block-backend-io.h
++index fd84723..7368ad5 100644
++--- a/include/system/block-backend-io.h
+++++ b/include/system/block-backend-io.h
++@@ -81,10 +81,10 @@ bool coroutine_fn GRAPH_RDLOCK blk_co_is_available(BlockBackend *blk);
++ bool co_wrapper_mixed_bdrv_rdlock blk_is_available(BlockBackend *blk);
++ 
++ void coroutine_fn blk_co_lock_medium(BlockBackend *blk, bool locked);
++-void co_wrapper blk_lock_medium(BlockBackend *blk, bool locked);
+++void co_wrapper_mixed blk_lock_medium(BlockBackend *blk, bool locked);
++ 
++ void coroutine_fn blk_co_eject(BlockBackend *blk, bool eject_flag);
++-void co_wrapper blk_eject(BlockBackend *blk, bool eject_flag);
+++void co_wrapper_mixed blk_eject(BlockBackend *blk, bool eject_flag);
++ 
++ int64_t coroutine_fn blk_co_getlength(BlockBackend *blk);
++ int64_t co_wrapper_mixed blk_getlength(BlockBackend *blk);
+diff --git a/debian/patches/wsh/0514-tests-qtest-test-CD-ROM-commands-of-the-LSI-53C895A.patch b/debian/patches/wsh/0514-tests-qtest-test-CD-ROM-commands-of-the-LSI-53C895A.patch
+new file mode 100644
+index 0000000..d74290e
+--- /dev/null
++++ b/debian/patches/wsh/0514-tests-qtest-test-CD-ROM-commands-of-the-LSI-53C895A.patch
+@@ -0,0 +1,111 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test CD-ROM commands of the LSI 53C895A after a disk's I/O
++
++lsi53c895a-test cd-after-io: a program with a read from a disk and then
++PREVENT, ALLOW, eject or load for a CD-ROM. Without the fix QEMU ends with
++the assertion.
++
++Signed-off-by: Hans Christian Winther-Sorensen <hc@wsh.no>
++---
++diff --git a/tests/qtest/lsi53c895a-test.c b/tests/qtest/lsi53c895a-test.c
++index 3841eed..e3513f6 100644
++--- a/tests/qtest/lsi53c895a-test.c
+++++ b/tests/qtest/lsi53c895a-test.c
++@@ -46,6 +46,7 @@
++ #define SELECT_ATN(id)  (0x41000008 | (id) << 16)
++ #define SELECT_TBL(off) (0x43000000 | (off))
++ #define DISCONNECT      0x48000000
+++#define WAIT_RESELECT   0x50000000
++ #define DATA_TO_SFBR(d) (0x70000000 | (d) << 8)
++ #define SFBR_TO_REG(r)  (0x6a000000 | (r) << 16)        /* OR 0 */
++ #define INT             0x98080000
++@@ -144,6 +145,28 @@ static void script_command(Hba *h, int id, const uint8_t *cdb)
++     script(h, MOVE(PHASE_CMD, 6), CDB_PA);
++ }
++ 
+++/* SELECT, message and command of one more command in the same program */
+++static void script_next_command(Hba *h, int id, const uint8_t *cdb)
+++{
+++    qtest_memwrite(h->qts, CDB_PA + 0x10, cdb, 6);
+++    script(h, SELECT_ATN(id), SCRIPT_PA + 0x800);
+++    script(h, MOVE(PHASE_MO, 1), MSG_PA);
+++    script(h, MOVE(PHASE_CMD, 6), CDB_PA + 0x10);
+++}
+++
+++/*
+++ * The data of a read: the target disconnects while the disk works, and
+++ * reselects when it has the data
+++ */
+++static void script_read_data(Hba *h, int len)
+++{
+++    script(h, MOVE(PHASE_MI, 2), MSGIN_PA);     /* SAVE POINTERS, DISCONNECT */
+++    script(h, DISCONNECT, 0);
+++    script(h, WAIT_RESELECT, SCRIPT_PA + 0x800);
+++    script(h, MOVE(PHASE_MI, 1), MSGIN_PA);     /* IDENTIFY */
+++    script(h, MOVE(PHASE_DI, len), DATA_PA);
+++}
+++
++ /* The end of a command: status, COMMAND COMPLETE, bus free */
++ static void script_status(Hba *h)
++ {
++@@ -302,6 +325,52 @@ static void test_sdtr(void)
++     hba_stop(&h);
++ }
++ 
+++/*
+++ * A command that starts from the end of another one, as in a driver's queue:
+++ * the disk's I/O ends in a coroutine, the SCRIPTS go on there with status and
+++ * bus free, and then select the CD-ROM. PREVENT ALLOW MEDIUM REMOVAL and an
+++ * eject ended QEMU then.
+++ */
+++static void test_cd_after_io(void)
+++{
+++    static const uint8_t read6[6] = { 0x08, 0, 0, 0, 1, 0 };
+++    static const uint8_t cd[][6] = {
+++        { 0x1e, 0, 0, 0, 1, 0 },        /* prevent medium removal */
+++        { 0x1e, 0, 0, 0, 0, 0 },        /* allow it */
+++        { 0x1b, 0, 0, 0, 2, 0 },        /* eject */
+++        { 0x1b, 0, 0, 0, 3, 0 },        /* load */
+++    };
+++    Hba h;
+++    int i;
+++
+++    hba_start(&h, "-blockdev null-co,node-name=d,size=1048576,"
+++                  "latency-ns=20000000 -device scsi-hd,drive=d,scsi-id=0 "
+++                  "-blockdev null-co,node-name=c,size=1048576,read-only=on "
+++                  "-device scsi-cd,drive=c,scsi-id=2");
+++    test_unit_ready(&h, 0);
+++    test_unit_ready(&h, 2);
+++
+++    for (i = 0; i < ARRAY_SIZE(cd); i++) {
+++        script_command(&h, 0, read6);
+++        script_read_data(&h, 512);
+++        script(&h, MOVE(PHASE_ST, 1), STATUS_PA);
+++        script(&h, MOVE(PHASE_MI, 1), MSGIN_PA);
+++        script(&h, DISCONNECT, 0);
+++
+++        qtest_writeb(h.qts, STATUS_PA + 1, 0xff);
+++        script_next_command(&h, 2, cd[i]);
+++        script(&h, MOVE(PHASE_ST, 1), STATUS_PA + 1);
+++        script(&h, MOVE(PHASE_MI, 1), MSGIN_PA);
+++        script(&h, DISCONNECT, 0);
+++        script(&h, INT, 0x600d);
+++
+++        g_assert_cmphex(script_run(&h), ==, 0x600d);
+++        g_assert_cmphex(qtest_readb(h.qts, STATUS_PA), ==, 0);
+++        g_assert_cmphex(qtest_readb(h.qts, STATUS_PA + 1), ==, 0);
+++    }
+++    hba_stop(&h);
+++}
+++
++ /* SIP goes away when both SIST0 and SIST1 have been read, in any order */
++ static void test_sip(void)
++ {
++@@ -410,6 +479,7 @@ int main(int argc, char **argv)
++         qtest_add_func("/lsi53c895a/table-address", test_table_address);
++         qtest_add_func("/lsi53c895a/move-to-sfbr", test_move_to_sfbr);
++         qtest_add_func("/lsi53c895a/sdtr", test_sdtr);
+++        qtest_add_func("/lsi53c895a/cd-after-io", test_cd_after_io);
++         qtest_add_func("/lsi53c895a/sip", test_sip);
++         qtest_add_func("/lsi53c895a/sip/migrate", test_sip_migrate);
++     }
 diff --git a/debian/pve-qemu-kvm.lintian-overrides b/debian/pve-qemu-kvm.lintian-overrides
 index 6fb5116..799c744 100644
 --- a/debian/pve-qemu-kvm.lintian-overrides
