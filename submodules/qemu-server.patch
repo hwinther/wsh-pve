@@ -365,7 +365,7 @@ index 466517da..c5fd0cb8 100644
      }
  
 diff --git a/src/PVE/QemuServer.pm b/src/PVE/QemuServer.pm
-index c17e309c..08630721 100644
+index c17e309c..126d5a7a 100644
 --- a/src/PVE/QemuServer.pm
 +++ b/src/PVE/QemuServer.pm
 @@ -99,11 +99,13 @@ use PVE::QemuServer::QMPHelpers
@@ -1179,14 +1179,14 @@ index c17e309c..08630721 100644
 +    if ($arch eq 'sparc64' && PVE::QemuServer::Machine::sparc64_is_openboot($conf)) {
 +        my $boot_device = PVE::QemuServer::Machine::sparc64_obp_boot_device($conf, $bootorder);
 +        push @$cmd, '-prom-env', "boot-device=$boot_device" if $boot_device;
-+        push @$cmd, '-prom-env', 'local-mac-address?=true'
-+            if PVE::QemuServer::Machine::sparc64_obp_needs_local_mac($conf);
 +    } elsif ($arch eq 'sparc64' && !PVE::QemuServer::Machine::sparc64_is_ldom($conf)) {
 +        # (sun4v-ldom: its firmware boots `disk` and stops at its prompt when that has nothing to
 +        # boot, where `boot cdrom` starts the CD-ROM)
 +        my $letter = PVE::QemuServer::Machine::sparc64_boot_device($conf, $bootorder);
 +        $boot_opts = "order=$letter,$boot_opts" if $letter;
 +    }
++    push @$cmd, '-prom-env', 'local-mac-address?=true'
++        if $arch eq 'sparc64' && PVE::QemuServer::Machine::sparc64_needs_local_mac($conf);
 +    push @$cmd, '-boot', $boot_opts;
  
      push $machineFlags->@*, 'acpi=off' if defined($conf->{acpi}) && $conf->{acpi} == 0;
@@ -2525,7 +2525,7 @@ index 644287bc..2a103888 100644
      my $cachedmtime = $kvm_mtime->{$binary} // -1;
      return $kvm_user_version->{$binary}
 diff --git a/src/PVE/QemuServer/Machine.pm b/src/PVE/QemuServer/Machine.pm
-index 960af5a9..a61195ea 100644
+index 960af5a9..0b762776 100644
 --- a/src/PVE/QemuServer/Machine.pm
 +++ b/src/PVE/QemuServer/Machine.pm
 @@ -5,9 +5,13 @@ use warnings;
@@ -2592,7 +2592,7 @@ index 960af5a9..a61195ea 100644
  };
  
  sub default_machine_for_arch {
-@@ -135,6 +166,1064 @@ sub default_machine_for_arch {
+@@ -135,6 +166,1068 @@ sub default_machine_for_arch {
      return $machine;
  }
  
@@ -3627,22 +3627,26 @@ index 960af5a9..a61195ea 100644
 +    return @devices ? join(' ', @devices) : undef;
 +}
 +
-+=head3 sparc64_obp_needs_local_mac
++=head3 sparc64_needs_local_mac
 +
-+    my $needs_local_mac = sparc64_obp_needs_local_mac($conf);
++    my $needs_local_mac = sparc64_needs_local_mac($conf);
 +
-+True if the sparc64 VM config C<$conf>, one with Sun's OpenBoot, has more than one C<sunhme>. While
-+OpenBoot's C<local-mac-address?> is false, its default, Solaris and NetBSD give every C<sunhme> the
-+machine's MAC address, the first one's, so the others would not have the address of their C<netX>.
++True if the sparc64 VM config C<$conf> has more than one C<sunhme>. While the firmware's
++C<local-mac-address?> is false, its default in Sun's OpenBoot and in OpenBIOS, Solaris and NetBSD give
++every C<sunhme> the machine's MAC address, the first one's, so the others would not have the address of
++their C<netX>.
 +
-+QEMU knows the variable since pve-qemu C<wsh/0471>; before, it warns and starts the VM without it. The
-+option changes no migrated device state: a VM that was started without it and comes in by migration (or
-+from a snapshot with RAM) runs on with the MAC addresses it has, and gets the new ones when the guest
-+reboots. A C<-prom-env> in C<args> comes later and wins.
++OpenBoot knows the variable since pve-qemu C<wsh/0471>; before, QEMU warns and starts the VM without it.
++OpenBIOS took it before too, but the cards' nodes have the address it asks for only since pve-qemu
++C<wsh/0522> and OpenBIOS patch 0057: with an older pve-qemu-kvm it changes nothing. The option changes
++no migrated device state: a VM that was started without it and comes in by migration (or from a snapshot
++with RAM) runs on with the MAC addresses it has. It gets the new ones when the guest reboots under
++OpenBoot, and when the VM is stopped and started under OpenBIOS. A C<-prom-env> in C<args> comes later
++and wins.
 +
 +=cut
 +
-+sub sparc64_obp_needs_local_mac {
++sub sparc64_needs_local_mac {
 +    my ($conf) = @_;
 +
 +    my $count = 0;
@@ -3657,7 +3661,7 @@ index 960af5a9..a61195ea 100644
  sub assert_valid_machine_property {
      my ($machine_conf) = @_;
      if ($machine_conf->{viommu} && $machine_conf->{viommu} eq "intel") {
-@@ -169,6 +1258,7 @@ my sub machine_base_type {
+@@ -169,6 +1262,7 @@ my sub machine_base_type {
      return 'q35' if $machine_type =~ m/q35/;
      return 'i440fx' if $machine_type =~ m/^pc/;
      return 'virt' if $machine_type =~ m/^virt/;
@@ -3665,7 +3669,7 @@ index 960af5a9..a61195ea 100644
  
      die "unable to determine machine base type '$machine_type'\n";
  }
-@@ -305,11 +1395,44 @@ sub machine_version_cmp {
+@@ -305,11 +1399,44 @@ sub machine_version_cmp {
      );
  }
  
@@ -3712,7 +3716,7 @@ index 960af5a9..a61195ea 100644
  }
  
  sub get_machine_pve_revisions {
-@@ -319,18 +1442,15 @@ sub get_machine_pve_revisions {
+@@ -319,18 +1446,15 @@ sub get_machine_pve_revisions {
          return $PVE_MACHINE_VERSION->{$1};
      }
  
@@ -3735,7 +3739,7 @@ index 960af5a9..a61195ea 100644
  }
  
  sub can_run_pve_machine_version {
-@@ -508,6 +1628,7 @@ sub get_power_state_flags {
+@@ -508,6 +1632,7 @@ sub get_power_state_flags {
  
      my $options = [];
  
@@ -3743,7 +3747,7 @@ index 960af5a9..a61195ea 100644
      # they're enabled by default in QEMU, so only add the flags to disable them
      if (!$s3) {
          push $options->@*, '-global', "${object}.disable_s3=1";
-@@ -515,6 +1636,7 @@ sub get_power_state_flags {
+@@ -515,6 +1640,7 @@ sub get_power_state_flags {
      if (!$s4) {
          push $options->@*, '-global', "${object}.disable_s4=1";
      }
@@ -8590,11 +8594,11 @@ index 00000000..9acde3c6
 +memory: 512
 diff --git a/src/test/cfg2cmd/sparc64-two-sunhme.conf b/src/test/cfg2cmd/sparc64-two-sunhme.conf
 new file mode 100644
-index 00000000..757701d8
+index 00000000..11f84be4
 --- /dev/null
 +++ b/src/test/cfg2cmd/sparc64-two-sunhme.conf
 @@ -0,0 +1,12 @@
-+# TEST: sparc64 with OpenBIOS and two sunhme NICs: both on pciB, no -prom-env
++# TEST: sparc64 with OpenBIOS and two sunhme NICs: both on pciB, local-mac-address? true as with OpenBoot
 +arch: sparc64
 +boot: order=ide1;ide0
 +ide0: local:iso/zero.iso,media=cdrom,size=112M
@@ -8608,10 +8612,10 @@ index 00000000..757701d8
 +vga: serial0
 diff --git a/src/test/cfg2cmd/sparc64-two-sunhme.conf.cmd b/src/test/cfg2cmd/sparc64-two-sunhme.conf.cmd
 new file mode 100644
-index 00000000..37b574b7
+index 00000000..5746cf9f
 --- /dev/null
 +++ b/src/test/cfg2cmd/sparc64-two-sunhme.conf.cmd
-@@ -0,0 +1,30 @@
+@@ -0,0 +1,31 @@
 +/usr/bin/qemu-system-sparc64 \
 +  -id 8006 \
 +  -name solaris7-openboot \
@@ -8625,6 +8629,7 @@ index 00000000..37b574b7
 +  -bios openbios-sparc64 \
 +  -smp '1,sockets=1,cores=1,maxcpus=1' \
 +  -nodefaults \
++  -prom-env 'local-mac-address?=true' \
 +  -boot 'order=c,menu=on,strict=on,reboot-timeout=1000,splash=/usr/share/qemu-server/bootsplash.jpg' \
 +  -nographic \
 +  -m 256 \
