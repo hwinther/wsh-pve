@@ -13,7 +13,7 @@
 # amd64 only: VintageHive is published self-contained for linux-x64.
 
 # VintageHive, built from a pinned commit (https://github.com/FoxCouncil/VintageHive, MIT).
-FROM mcr.microsoft.com/dotnet/sdk:11.0@sha256:2a660309f71c98a08ed4f643fa97af262918c1ceb692121c05b08ad9b5e36e01 AS vintagehive
+FROM mcr.microsoft.com/dotnet/sdk:11.0@sha256:d50f6bd1a60bcc7a16eb0ea542e5663a7ddba5308a35f106c53e5c4465873831 AS vintagehive
 ARG VINTAGEHIVE_COMMIT=5c2d4f0e8526d54f5f4da3542344d11b7cd49285
 WORKDIR /src
 RUN git init -q . \
@@ -57,7 +57,7 @@ RUN git init -q . \
 # commit for the stage gateway-wrp only, with one local change (gateway/patches: its proxy refuses
 # addresses that are not http or https, such as file://). Its Go modules come through the Go module
 # proxy, checked against go.sum; their licence files go into the image with the program.
-FROM golang:1.26-trixie@sha256:b2c8c53becd3d01a624909c470eb30447fd04bbdd6785b24dfc6ec9842f73045 AS wrp
+FROM golang:1.27-trixie@sha256:9e90ede802d84ae4c908cea5ebd9751386bd5c925d94e51c45b38844341e4e50 AS wrp
 ARG WRP_COMMIT=df6efb1a3bd89d23ab269f411ad8b4a72023bc79
 ENV CGO_ENABLED=0 GOFLAGS=-mod=readonly GOTOOLCHAIN=local
 WORKDIR /src
