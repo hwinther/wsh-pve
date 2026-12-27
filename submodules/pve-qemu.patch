@@ -70,10 +70,10 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index 542c06b..2acd41d 100644
+index 542c06b..7320a42 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
-@@ -95,3 +95,428 @@ extra/0026-vhost-only-start-enabled-queues-and-only-stop-starte.patch
+@@ -95,3 +95,429 @@ extra/0026-vhost-only-start-enabled-queues-and-only-stop-starte.patch
  extra/0027-vhost-net-do-not-attach-the-backend-to-a-queue-that-.patch
  extra/0028-vhost-refuse-rings-outside-of-guest-RAM.patch
  extra/0029-vhost-use-the-started-state-for-dirty-logging-and-ri.patch
@@ -502,6 +502,7 @@ index 542c06b..2acd41d 100644
 +wsh/0501-hw-scsi-lsi53c895a-keep-SIP-set-until-SIST0-and-SIST.patch
 +wsh/0502-tests-qtest-test-SIP-of-the-LSI-53C895A-also-in-a-mi.patch
 +wsh/0503-hw-net-pcnet-hold-received-packets-while-the-RX-ring.patch
++wsh/0504-hw-net-pcnet-chain-a-received-frame-through-as-many.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -121810,6 +121811,121 @@ index 0000000..103a998
 +         return;
 +     case 1:
 +     case 2:
+diff --git a/debian/patches/wsh/0504-hw-net-pcnet-chain-a-received-frame-through-as-many.patch b/debian/patches/wsh/0504-hw-net-pcnet-chain-a-received-frame-through-as-many.patch
+new file mode 100644
+index 0000000..ffbe95a
+--- /dev/null
++++ b/debian/patches/wsh/0504-hw-net-pcnet-chain-a-received-frame-through-as-many.patch
+@@ -0,0 +1,109 @@
++From: Antoni Sawicki <as@tenoware.com>
++Subject: [PATCH] hw/net/pcnet: chain a received frame through as many buffers as it needs
++
++pcnet_receive() stored a frame in at most three receive buffers: the
++current descriptor and the two it looks ahead to (NRDA, NNRD). The rest
++was dropped with OFLO and BUFF set. The chip chains through as many
++buffers as the frame needs. Solaris 2.5.1 for PowerPC gives its pcn
++driver 128-byte buffers, so every frame over 384 bytes was lost: ping
++-s 340 failed and NFS reads hung.
++
++Chain on through the ring. While the free buffers can't take the whole
++frame yet, hold the packet, as for a full ring.
++
++Origin: https://github.com/tenox7/lemu/commit/054a40a025445a507e9898319a0746bd4b47453d
++---
++diff --git a/hw/net/pcnet.c b/hw/net/pcnet.c
++index 754501d..b3cfafb 100644
++--- a/hw/net/pcnet.c
+++++ b/hw/net/pcnet.c
++@@ -1017,6 +1017,29 @@ static int pcnet_tdte_poll(PCNetState *s)
++ 
++ #define MIN_BUF_SIZE 60
++ 
+++/*
+++ * Whether the receive buffers the card owns, from the current descriptor
+++ * on, hold len bytes. The chip chains a frame through as many as it needs.
+++ * If even the whole ring is too small, say yes and let the frame overflow.
+++ */
+++static bool pcnet_rx_room(PCNetState *s, int len)
+++{
+++    struct pcnet_RMD rmd;
+++    int i;
+++
+++    for (i = 0; i < CSR_RCVRL(s); i++) {
+++        RMDLOAD(&rmd, PHYSADDR(s, pcnet_rdra_addr(s, CSR_RCVRC(s) - i)));
+++        if (!GET_FIELD(rmd.status, RMDS, OWN)) {
+++            return false;
+++        }
+++        len -= 4096 - GET_FIELD(rmd.buf_length, RMDL, BCNT);
+++        if (len <= 0) {
+++            return true;
+++        }
+++    }
+++    return true;
+++}
+++
++ ssize_t pcnet_receive(NetClientState *nc, const uint8_t *buf, size_t size_)
++ {
++     PCNetState *s = qemu_get_nic_opaque(nc);
++@@ -1067,14 +1090,16 @@ ssize_t pcnet_receive(NetClientState *nc, const uint8_t *buf, size_t size_)
++             }
++         }
++ 
++-        if (!(CSR_CRST(s) & 0x8000)) {
+++        if (!(CSR_CRST(s) & 0x8000) ||
+++            (!s->looptest && !pcnet_rx_room(s, MIN(size, 4092) + 4))) {
++ #ifdef PCNET_DEBUG_RMD
++             printf("pcnet - no buffer: RCVRC=%d\n", CSR_RCVRC(s));
++ #endif
++             /*
++-             * Ring full: hold the packet until the guest returns buffers.
++-             * Host backends burst far faster than a wire, so dropping it
++-             * stalls NFS and TCP on retransmit timeouts.
+++             * Ring full, or too few free buffers for this frame: hold the
+++             * packet until the guest returns buffers. Host backends burst
+++             * far faster than a wire, so dropping it stalls NFS and TCP on
+++             * retransmit timeouts.
++              */
++             if (!s->looptest) {
++                 if (!timer_pending(s->poll_timer)) {
++@@ -1153,26 +1178,23 @@ ssize_t pcnet_receive(NetClientState *nc, const uint8_t *buf, size_t size_)
++ 
++             remaining = size;
++             PCNET_RECV_STORE();
++-            if ((remaining > 0) && CSR_NRDA(s)) {
++-                hwaddr nrda = CSR_NRDA(s);
+++            /*
+++             * Chain on through as many buffers as the frame needs, as the
+++             * chip does, not just the two it looks ahead to (NRDA, NNRD).
+++             * Solaris's pcn driver gives it 128-byte buffers.
+++             */
+++            while (remaining > 0 && pktcount < CSR_RCVRL(s)) {
+++                hwaddr nrda = pcnet_rdra_addr(s, CSR_RCVRC(s) - pktcount);
+++
++ #ifdef PCNET_DEBUG_RMD
++                 PRINT_RMD(&rmd);
++ #endif
++                 RMDLOAD(&rmd, PHYSADDR(s,nrda));
++-                if (GET_FIELD(rmd.status, RMDS, OWN)) {
++-                    crda = nrda;
++-                    PCNET_RECV_STORE();
++-#ifdef PCNET_DEBUG_RMD
++-                    PRINT_RMD(&rmd);
++-#endif
++-                    if ((remaining > 0) && (nrda=CSR_NNRD(s))) {
++-                        RMDLOAD(&rmd, PHYSADDR(s,nrda));
++-                        if (GET_FIELD(rmd.status, RMDS, OWN)) {
++-                            crda = nrda;
++-                            PCNET_RECV_STORE();
++-                        }
++-                    }
+++                if (!GET_FIELD(rmd.status, RMDS, OWN)) {
+++                    break;
++                 }
+++                crda = nrda;
+++                PCNET_RECV_STORE();
++             }
++ 
++ #undef PCNET_RECV_STORE
 diff --git a/debian/pve-qemu-kvm.lintian-overrides b/debian/pve-qemu-kvm.lintian-overrides
 index 6fb5116..799c744 100644
 --- a/debian/pve-qemu-kvm.lintian-overrides
