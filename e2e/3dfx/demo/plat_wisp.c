@@ -240,8 +240,8 @@ int plat_key(void)
 
 /*
  * The player (-player). Polled once a frame, snd_oss.h's 186 ms of buffer last for frames of up to
- * about 45 ms (it mixes at most 1024 frames a poll). An emulated machine takes 80-500 ms for one, and
- * seconds under QEMU's interpreter. So a child process mixes and write()s to /dev/dsp, blocking: it
+ * about 90 ms. An emulated machine takes 80-500 ms for one, and seconds under QEMU's interpreter.
+ * So a child process mixes and write()s to /dev/dsp, blocking: it
  * sleeps while the buffer is full and the kernel wakes it when a fragment has played, whatever the
  * renderer is doing. The demo's state (demo_audio_state(): the song's section, mute) goes to it as
  * single bytes through a pipe; the end of the pipe ends it. It runs at the highest nice level, so that
