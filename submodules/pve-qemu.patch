@@ -70,10 +70,10 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index 542c06b..3f59805 100644
+index 542c06b..574425d 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
-@@ -95,3 +95,452 @@ extra/0026-vhost-only-start-enabled-queues-and-only-stop-starte.patch
+@@ -95,3 +95,454 @@ extra/0026-vhost-only-start-enabled-queues-and-only-stop-starte.patch
  extra/0027-vhost-net-do-not-attach-the-backend-to-a-queue-that-.patch
  extra/0028-vhost-refuse-rings-outside-of-guest-RAM.patch
  extra/0029-vhost-use-the-started-state-for-dirty-logging-and-ri.patch
@@ -526,6 +526,8 @@ index 542c06b..3f59805 100644
 +wsh/0525-tests-qtest-test-read-errors-of-disconnected-LSI-53C.patch
 +wsh/0526-hw-scsi-lsi53c895a-stop-SCRIPTS-while-the-disks-are.patch
 +wsh/0527-tests-qtest-test-resets-of-the-LSI-53C895A-with-busy.patch
++wsh/0528-hw-scsi-lsi53c895a-clear-DSTAT-when-it-is-read-also.patch
++wsh/0529-tests-qtest-test-DSTAT-of-the-LSI-53C895A-with-INTF.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -125476,6 +125478,114 @@ index 0000000..d69a70d
 +         qtest_add_func("/lsi53c895a/sip", test_sip);
 +         qtest_add_func("/lsi53c895a/sip/migrate", test_sip_migrate);
 +     }
+diff --git a/debian/patches/wsh/0528-hw-scsi-lsi53c895a-clear-DSTAT-when-it-is-read-also.patch b/debian/patches/wsh/0528-hw-scsi-lsi53c895a-clear-DSTAT-when-it-is-read-also.patch
+new file mode 100644
+index 0000000..a3e1bfb
+--- /dev/null
++++ b/debian/patches/wsh/0528-hw-scsi-lsi53c895a-clear-DSTAT-when-it-is-read-also.patch
+@@ -0,0 +1,28 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] hw/scsi/lsi53c895a: clear DSTAT when it is read, also with INTF set
++
++SCRIPTS go on after an interrupt on the fly, so an INT can come before the
++driver has cleared INTF. DSTAT was not cleared by a read then, and DIP
++stayed set. Linux's handler clears INTF once and then reads DSTAT until DIP
++is gone: it never came out of that loop, and the guest hung. It needs a
++command that ends well and one that doesn't right after it, which busy
++disks with a bad sector have within seconds.
++
++The chip clears DSTAT when it is read, whatever INTF is.
++
++Signed-off-by: Hans Christian Winther-Sorensen <hc@wsh.no>
++---
++diff --git a/hw/scsi/lsi53c895a.c b/hw/scsi/lsi53c895a.c
++index fc3572a..9c7e28c 100644
++--- a/hw/scsi/lsi53c895a.c
+++++ b/hw/scsi/lsi53c895a.c
++@@ -1971,8 +1971,7 @@ static uint8_t lsi_reg_readb(LSIState *s, int offset)
++         break;
++     case 0xc: /* DSTAT */
++         ret = s->dstat | LSI_DSTAT_DFE;
++-        if ((s->istat0 & LSI_ISTAT0_INTF) == 0)
++-            s->dstat = 0;
+++        s->dstat = 0;
++         lsi_update_irq(s);
++         break;
++     case 0x0d: /* SSTAT0 */
+diff --git a/debian/patches/wsh/0529-tests-qtest-test-DSTAT-of-the-LSI-53C895A-with-INTF.patch b/debian/patches/wsh/0529-tests-qtest-test-DSTAT-of-the-LSI-53C895A-with-INTF.patch
+new file mode 100644
+index 0000000..8a8444d
+--- /dev/null
++++ b/debian/patches/wsh/0529-tests-qtest-test-DSTAT-of-the-LSI-53C895A-with-INTF.patch
+@@ -0,0 +1,68 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test DSTAT of the LSI 53C895A with INTF set
++
++lsi53c895a-test dstat-intf: INTFLY and then INT. The first read of DSTAT
++clears it and DIP, and INTF stays until it is written.
++
++Signed-off-by: Hans Christian Winther-Sorensen <hc@wsh.no>
++---
++diff --git a/tests/qtest/lsi53c895a-test.c b/tests/qtest/lsi53c895a-test.c
++index ceca64d..cbbf315 100644
++--- a/tests/qtest/lsi53c895a-test.c
+++++ b/tests/qtest/lsi53c895a-test.c
++@@ -30,6 +30,7 @@
++ #define ISTAT0          0x14
++ #define  ISTAT0_DIP     0x01
++ #define  ISTAT0_SIP     0x02
+++#define  ISTAT0_INTF    0x04
++ #define  ISTAT0_SRST    0x40
++ #define DSP             0x2c
++ #define DSPS            0x30
++@@ -56,6 +57,7 @@
++ #define DATA_TO_SFBR(d) (0x70000000 | (d) << 8)
++ #define SFBR_TO_REG(r)  (0x6a000000 | (r) << 16)        /* OR 0 */
++ #define INT             0x98080000
+++#define INTFLY          0x98180000
++ 
++ #define SCRIPT_PA       0x10000
++ #define TABLE_PA        0x11000
++@@ -472,6 +474,31 @@ static void test_sip(void)
++     hba_stop(&h);
++ }
++ 
+++/*
+++ * An interrupt on the fly, and an INT before the driver has seen it: a read of
+++ * DSTAT clears DSTAT and DIP. Linux's handler reads until DIP is gone, and
+++ * clears INTF only the next time.
+++ */
+++static void test_dstat_intf(void)
+++{
+++    Hba h;
+++
+++    hba_start(&h, "");
+++    script_new(&h);
+++    script(&h, INTFLY, 0);
+++    script(&h, INT, 0x600d);
+++    script_start(&h);
+++    g_assert_cmphex(reg_read(&h, ISTAT0) & (ISTAT0_INTF | ISTAT0_DIP), ==,
+++                    ISTAT0_INTF | ISTAT0_DIP);
+++    g_assert_cmphex(reg_read(&h, DSTAT) & DSTAT_SIR, ==, DSTAT_SIR);
+++    g_assert_cmphex(reg_read(&h, ISTAT0) & (ISTAT0_INTF | ISTAT0_DIP), ==,
+++                    ISTAT0_INTF);
+++    g_assert_cmphex(reg_read(&h, DSTAT) & DSTAT_SIR, ==, 0);
+++    reg_write(&h, ISTAT0, ISTAT0_INTF);
+++    g_assert_cmphex(reg_read(&h, ISTAT0) & (ISTAT0_INTF | ISTAT0_DIP), ==, 0);
+++    hba_stop(&h);
+++}
+++
++ static void wait_status(QTestState *qts, const char *cmd, const char *want)
++ {
++     int i;
++@@ -1245,6 +1272,7 @@ int main(int argc, char **argv)
++         qtest_add_func("/lsi53c895a/error/stop", test_error_stop);
++         qtest_add_func("/lsi53c895a/reset-busy", test_reset_busy);
++         qtest_add_func("/lsi53c895a/sip", test_sip);
+++        qtest_add_func("/lsi53c895a/dstat-intf", test_dstat_intf);
++         qtest_add_func("/lsi53c895a/sip/migrate", test_sip_migrate);
++     }
++     return g_test_run();
 diff --git a/debian/pve-qemu-kvm.lintian-overrides b/debian/pve-qemu-kvm.lintian-overrides
 index 6fb5116..799c744 100644
 --- a/debian/pve-qemu-kvm.lintian-overrides
