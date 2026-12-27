@@ -513,12 +513,28 @@ to the wrong page and 750 of 1000 `bt` changed a flag; after, none.
 | wsh/0500-tests-qtest-test-SDTR-on-the-LSI-53C895A | built on LEMU | - | none | none | not in LEMU; tests the patch before it |
 | wsh/0501-hw-scsi-lsi53c895a-keep-SIP-set-until-SIST0-and-SIST | LEMU origin | hw/scsi/lsi53c895a: keep SIP set until SIST0 and SIST1 are both read | [`a2b72d2e97`](https://github.com/tenox7/lemu/commit/a2b72d2e974cc91be0e32d0d3f54058a03240788) | master | **differs:** LEMU raises the saved state's version (to 3); here the state goes in a subsection, sent only when it is needed, so migration to and from older packages works |
 | wsh/0502-tests-qtest-test-SIP-of-the-LSI-53C895A-also-in-a-mi | built on LEMU | - | none | none | not in LEMU; tests the patch before it |
+| wsh/0503-hw-net-pcnet-hold-received-packets-while-the-RX-ring | LEMU origin | hw/net/pcnet: hold received packets while the RX ring is full | [`529d2dd756`](https://github.com/tenox7/lemu/commit/529d2dd7568673351d7390a921450c46d964c814) | master | pair only: same code. Not safe without `0505` and `0506` |
+| wsh/0504-hw-net-pcnet-chain-a-received-frame-through-as-many | LEMU origin | hw/net/pcnet: chain a received frame through as many buffers as it needs | [`054a40a025`](https://github.com/tenox7/lemu/commit/054a40a025445a507e9898319a0746bd4b47453d) | master | pair only: same code |
+| wsh/0505-hw-net-pcnet-write-a-finished-receive-descriptor-onc | LEMU origin | hw/net/pcnet: write a finished receive descriptor once | [`f48d39af01`](https://github.com/hwinther/lemu/commit/f48d39af010d42794b497de0fc23170aaccb46a8) | branch `fix/pcnet-rx-descriptor-once` of the fork, no pull request yet | pair only: same code; written for LEMU after it was found here |
+| wsh/0506-hw-net-pcnet-let-a-waiting-frame-not-jump-over-a-buf | LEMU origin | hw/net/pcnet: let a waiting frame not jump over a buffer | [`87aea69fae`](https://github.com/hwinther/lemu/commit/87aea69fae46ed8ecf1b037d2f7d569fc303a109) | branch `fix/pcnet-rx-descriptor-once` of the fork, no pull request yet | pair only: same code; written for LEMU after it was found here |
+| wsh/0507-tests-qtest-test-the-pcnet-s-receive-ring | LEMU origin | tests/qtest: test the pcnet's receive ring | [`62db20122e`](https://github.com/hwinther/lemu/commit/62db20122e34aa05d579869fa4bbda3366b826e6) | branch `fix/pcnet-rx-descriptor-once` of the fork, no pull request yet | pair only: same test |
+| wsh/0508-tests-qtest-test-a-frame-in-many-receive-buffers-of | built on LEMU | - | none | none | not in LEMU; tests `0504` |
+| wsh/0509-hw-net-pcnet-take-CSR76-and-CSR78-as-two-s-complemen | LEMU origin | hw/net/pcnet: take CSR76 and CSR78 as two's complements | [`53a6bebc74`](https://github.com/tenox7/lemu/commit/53a6bebc740a3cd532d4d621e54714d9e72b98a0) | [#149](https://github.com/tenox7/lemu/pull/149), open | pair only: by Jade Nekotenshi; same code |
+| wsh/0510-tests-qtest-test-the-PCnet-s-ring-length-registers | built on LEMU | - | none | none | not in LEMU; tests the patch before it |
+| wsh/0511-hw-net-pcnet-let-a-board-clear-txon-on-stop | LEMU origin | hw/net/pcnet: let a board clear txon on stop | [`0022c238a9`](https://github.com/tenox7/lemu/commit/0022c238a9e64c54763d5abff99406637a6152d3) | master | pair only: same code, no user here (LEMU's Jensen sets it) |
+| wsh/0512-hw-net-pcnet-lance-loopback-for-boards-that-ask-for | LEMU origin | hw/net/pcnet: lance loopback for boards that ask for it | [`ff4ca3dfa3`](https://github.com/tenox7/lemu/commit/ff4ca3dfa3a1cf46f643b6a23ee07b3a46d7b0ad) | master | pair only: same code, no user here (LEMU's HP 98643 sets it) |
 
 `wsh/0493`-`0502` (2026-12-26): `0501` is not LEMU's code as it stands. LEMU raises the version of
 `lsiscsi`'s saved state, and a VM could then no longer be migrated to an older `pve-qemu-kvm`. Here the new
 state goes in the subsection `lsiscsi/sist-unread`, sent only when a guest has read one of SIST0 and SIST1
 and not the other; in that moment, and only then, a migration to an older package fails and the VM goes on
 where it is.
+
+`wsh/0503`-`0512` (2026-12-26): `pcnet_receive()`, `pcnet_transmit()` and `lance.c` are the same as on LEMU's
+branch `fix/pcnet-rx-descriptor-once` (`62db20122e`, on `master` at `a90cf450c1`). What still differs in
+`pcnet.c`, `pcnet.h` and `pcnet-pci.c`: LEMU's Am79C971 (`fast`), `dword-decode`, `x-pci-vendor-id` and BCR19
+reset value, not carried here; CSR76 and CSR78 (`0509`), not on LEMU's `master` yet; and the poll timer's
+re-entrancy guard, from pve-qemu.
 
 Looked at and not taken:
 

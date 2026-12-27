@@ -403,6 +403,16 @@ maintains the patches.
 | `0500-tests-qtest-test-SDTR-on-the-LSI-53C895A` | `lsi53c895a-test` `sdtr` | ours | not in QEMU (tests LEMU code) |
 | `0501-hw-scsi-lsi53c895a-keep-SIP-set-until-SIST0-and-SIST` | LSI: ISTAT's SIP stays set until SIST0 and SIST1 are both read; the first read cleared it. The state is migrated in a subsection that is sent only between the two reads, so VMs still move to and from older packages | [LEMU `a2b72d2e`](https://github.com/tenox7/lemu/commit/a2b72d2e974cc91be0e32d0d3f54058a03240788) | not in QEMU (LEMU origin, never proposed there) |
 | `0502-tests-qtest-test-SIP-of-the-LSI-53C895A-also-in-a-mi` | `lsi53c895a-test` `sip` and `sip/migrate`: both orders, and migration when idle, before the reads and between them | ours | not in QEMU (tests LEMU code) |
+| `0503-hw-net-pcnet-hold-received-packets-while-the-RX-ring` | PCnet and the sun4m lance: a frame that finds the receive ring full waits until the driver gives a descriptor back; it was dropped (MISS), so NFS over UDP waited for its retransmit timer ("Packets that wait for the lance's receive ring") | [LEMU `529d2dd7`](https://github.com/tenox7/lemu/commit/529d2dd7568673351d7390a921450c46d964c814) | not in QEMU (LEMU origin, never proposed there) |
+| `0504-hw-net-pcnet-chain-a-received-frame-through-as-many` | PCnet and lance: a frame goes through as many receive buffers as it needs; it stopped after three and the rest was lost (OFLO, BUFF) | [LEMU `054a40a0`](https://github.com/tenox7/lemu/commit/054a40a025445a507e9898319a0746bd4b47453d) | not in QEMU (LEMU origin, never proposed there) |
+| `0505-hw-net-pcnet-write-a-finished-receive-descriptor-onc` | PCnet and lance: a finished receive descriptor is written once, with OWN last. It was written twice, and a driver that gave the buffer back in between lost it to the second write; then driver and card waited for each other | [LEMU `f48d39af`](https://github.com/hwinther/lemu/commit/f48d39af010d42794b497de0fc23170aaccb46a8) | not in QEMU (written for LEMU by us) |
+| `0506-hw-net-pcnet-let-a-waiting-frame-not-jump-over-a-buf` | PCnet and lance: a frame that waits doesn't look for a free buffer further on in the ring. It could go past the one the driver was just giving back; the driver then waited there and saw nothing until the ring had come round | [LEMU `87aea69f`](https://github.com/hwinther/lemu/commit/87aea69fae46ed8ecf1b037d2f7d569fc303a109) | not in QEMU (written for LEMU by us) |
+| `0507-tests-qtest-test-the-pcnet-s-receive-ring` | New `pcnet-rx-ring-test` `rx-ring-full`: eight frames for four buffers, with and without a write to CSR0; a buffer given back out of order; and the descriptor watched in shared memory while the card writes it | [LEMU `62db2012`](https://github.com/hwinther/lemu/commit/62db20122e34aa05d579869fa4bbda3366b826e6) | not in QEMU (written for LEMU by us) |
+| `0508-tests-qtest-test-a-frame-in-many-receive-buffers-of` | `pcnet-rx-ring-test` `rx-chain`: 300, 1000 and 1500 bytes in 128-byte buffers | ours | not in QEMU (tests LEMU code) |
+| `0509-hw-net-pcnet-take-CSR76-and-CSR78-as-two-s-complemen` | PCnet: CSR76 and CSR78 (ring lengths) are two's complements, also when the driver writes them. NEXTSTEP 3.3's PCnet driver does (seen in LEMU) | [LEMU `53a6bebc`](https://github.com/tenox7/lemu/commit/53a6bebc740a3cd532d4d621e54714d9e72b98a0) ([#149](https://github.com/tenox7/lemu/pull/149)) | not in QEMU (LEMU origin, never proposed there) |
+| `0510-tests-qtest-test-the-PCnet-s-ring-length-registers` | `pcnet-rx-ring-test` `ring-length`: both registers written after INIT, and frames round the ring both ways | ours | not in QEMU (tests LEMU code) |
+| `0511-hw-net-pcnet-let-a-board-clear-txon-on-stop` | PCnet: a flag for boards whose LANCE clears TXON on STOP. No machine here sets it, so nothing changes; kept so that `pcnet.c` stays close to LEMU's | [LEMU `0022c238`](https://github.com/tenox7/lemu/commit/0022c238a9e64c54763d5abff99406637a6152d3) | not in QEMU (LEMU origin, never proposed there) |
+| `0512-hw-net-pcnet-lance-loopback-for-boards-that-ask-for` | PCnet: a flag for loopback as on the AM7990. No machine here sets it, so nothing changes; with it `pcnet_receive()` and `pcnet_transmit()` are the same as LEMU's | [LEMU `ff4ca3df`](https://github.com/tenox7/lemu/commit/ff4ca3dfa3a1cf46f643b6a23ee07b3a46d7b0ad) | not in QEMU (LEMU origin, never proposed there) |
 
 The ESCC, cg3, SunOS idle, `%fsr` (0026) and CS4231 sound (0028-0029) patches are by Antoni Sawicki, from [LEMU](https://github.com/tenox7/lemu), a QEMU
 fork for vintage machines (GPLv2, like QEMU). LEMU states that its code won't be sent to QEMU, so we
@@ -7267,6 +7277,64 @@ or the screen's shape); the Installer's end panel ("Restart") reads fine. The po
 (100,100) on both systems, and 40 HMP `mouse_move 10 10` plus 16 `mouse_move 10 0` put it on Save.
 After `ss5.bin` restarts itself at the first `boot disk`, NeXT's 10-second `boot:` countdown can start
 more than 30 s later: typing `-v` for 30 s was too short twice, 60-90 s worked.
+
+### Packets that wait for the lance's receive ring (pve-qemu `wsh/0503`-`0512`, 2026-12-26)
+
+**Cause.** The model of the PCnet, also the sun4m lance, dropped a frame when the guest had no free
+receive buffer (CSR0 MISS). On a wire at 10 Mbit/s a frame takes a millisecond; a host sends a burst in
+microseconds. An 8 KB NFS block over UDP is six frames, the reads ahead make it dozens, and NetBSD's
+`le` has eight buffers. Each lost fragment costs the whole block and a retransmit timer of a second or more.
+
+**Fix.** `wsh/0503` (LEMU `529d2dd7`): the frame waits in QEMU's queue and the backend isn't read until the
+guest gives a buffer back, seen at a write to CSR0 or by the chip's own poll timer. MISS is no longer
+raised for a full ring. Two smaller ones: a frame takes as many buffers as it needs, not at most three
+(`0504`), and CSR76 and CSR78 are two's complements (`0509`). `0511` and `0512` are flags that no machine
+here sets; they keep the code the same as LEMU's.
+
+**Two older faults**, found here and fixed on LEMU's branch `fix/pcnet-rx-descriptor-once`:
+
+- A finished descriptor was written twice, first with OWN clear and then again with ENP and the length. A
+  driver on another CPU that gave the buffer back in between lost it to the second write. `0505` writes it
+  once, OWN last.
+- When the current buffer was not free, the card looked for a free one further on in the ring. It could go
+  past a buffer that the guest was just giving back, and then the driver waited there while the card filled
+  the ones after it. `0506`: a frame that can wait doesn't look ahead.
+
+Alpine 3.19 x86 with `pcnet` under KVM, 64 MB TCP into the guest and 32 MB UDP each way per round
+(8 KiB blocks; 2026-12-26 and 27, host with 14 CPUs, load 0.2-5.6, for the build before 3.4-5.1):
+
+| Build | TCP in, s | TCP retransmits | UDP blocks lost per 32 MB | Standstills |
+| --- | --- | --- | --- | --- |
+| before | 1.0-2.0 | 550-839 | 0-1 | 1 in 8 rounds |
+| `0503` and `0504`, LEMU's `master` | 1.1-1.8 | 0-72 | 0-5 | 2 in 13 rounds |
+| the same with `0506`, without `0505` | 1.3, then 15.0-15.5 in four of five rounds | 1, then 3090 | 2-3 | 0 in 5 rounds |
+| the same with `0505`, without `0506` | 1.0-1.2 | 0-1 | 0 | 0 in 20 rounds |
+| all | 1.0-1.5 | 0-2, at a load above 2.8 up to 124 | 0 | 0 in 20 rounds |
+
+A standstill means that no traffic gets through but a ping now and then. In the two with LEMU's code the
+ring was read out: the driver's packet counter stood still, 20 and 27 finished frames lay untaken, and each
+ping filled one more. The driver waited at a buffer that the card had gone past, and only the look ahead
+takes the card past one. It was seen only in builds that also write twice; how that sets it off is not
+proven, and for the standstill before the patches the ring was not read. With `0505` in, the look ahead did
+no harm in 20 rounds, but `rx-ring-full/order` shows that it can.
+
+**Results on sun4m** (16 MB files over NFS and TCP, three rounds, before → after, load below 2):
+
+| Guest | NFS read, s | NFS blocks asked for again | TCP into the guest, s | TCP retransmits |
+| --- | --- | --- | --- | --- |
+| NetBSD 11.1, SS-5 | 2.2-3.4 → 1.4-2.3 | 59-71 → 7-8 | 1.8-1.9 → 1.6-1.8 | 600-673 → 0-1 |
+| NetBSD 11.1, SS-20 | 2.0-3.3 → 1.3-2.3 | 56-60 → 6-13 | 1.6-1.9 → 1.5-1.6 | 554-644 → 0 |
+| Debian 4.0, SS-5 | 1.8-2.0 → 1.1 | 7-9 → 0 | 0.9-1.0 → 1.0 | 3-4 → 0-2 |
+| Solaris 2.6, SS-5 | 1.4-1.5 → 1.4-1.5 | 0 → 0 | 0.6-0.7 → 0.6-0.7 | 0 → 0 |
+
+On a busy host the loss cost far more: the unfixed NetBSD SS-5 then took 12 to 41 s for the same NFS read.
+Every file and block had the right checksum on both builds.
+
+**Live migration** (x86, KVM): eight moves between the build before and after, four each way, while the
+guest fetched 64 MB files: 30 of 30 files right, ping answered after each move. Not tested for sun4m.
+
+qtest `pcnet-rx-ring-test` (`0507`, `0508`, `0510`), six cases, all fail without the fixes; `once` fails
+without `0505` alone and `order` without `0506` alone.
 
 ## sparc64 (sun4u)
 

@@ -70,10 +70,10 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index 542c06b..c6376cc 100644
+index 542c06b..44c73bc 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
-@@ -95,3 +95,427 @@ extra/0026-vhost-only-start-enabled-queues-and-only-stop-starte.patch
+@@ -95,3 +95,437 @@ extra/0026-vhost-only-start-enabled-queues-and-only-stop-starte.patch
  extra/0027-vhost-net-do-not-attach-the-backend-to-a-queue-that-.patch
  extra/0028-vhost-refuse-rings-outside-of-guest-RAM.patch
  extra/0029-vhost-use-the-started-state-for-dirty-logging-and-ri.patch
@@ -501,6 +501,16 @@ index 542c06b..c6376cc 100644
 +wsh/0500-tests-qtest-test-SDTR-on-the-LSI-53C895A.patch
 +wsh/0501-hw-scsi-lsi53c895a-keep-SIP-set-until-SIST0-and-SIST.patch
 +wsh/0502-tests-qtest-test-SIP-of-the-LSI-53C895A-also-in-a-mi.patch
++wsh/0503-hw-net-pcnet-hold-received-packets-while-the-RX-ring.patch
++wsh/0504-hw-net-pcnet-chain-a-received-frame-through-as-many.patch
++wsh/0505-hw-net-pcnet-write-a-finished-receive-descriptor-onc.patch
++wsh/0506-hw-net-pcnet-let-a-waiting-frame-not-jump-over-a-buf.patch
++wsh/0507-tests-qtest-test-the-pcnet-s-receive-ring.patch
++wsh/0508-tests-qtest-test-a-frame-in-many-receive-buffers-of.patch
++wsh/0509-hw-net-pcnet-take-CSR76-and-CSR78-as-two-s-complemen.patch
++wsh/0510-tests-qtest-test-the-PCnet-s-ring-length-registers.patch
++wsh/0511-hw-net-pcnet-let-a-board-clear-txon-on-stop.patch
++wsh/0512-hw-net-pcnet-lance-loopback-for-boards-that-ask-for.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -121738,6 +121748,1053 @@ index 0000000..26ca112
 +     }
 +     return g_test_run();
 + }
+diff --git a/debian/patches/wsh/0503-hw-net-pcnet-hold-received-packets-while-the-RX-ring.patch b/debian/patches/wsh/0503-hw-net-pcnet-hold-received-packets-while-the-RX-ring.patch
+new file mode 100644
+index 0000000..103a998
+--- /dev/null
++++ b/debian/patches/wsh/0503-hw-net-pcnet-hold-received-packets-while-the-RX-ring.patch
+@@ -0,0 +1,65 @@
++From: Antoni Sawicki <as@tenoware.com>
++Subject: [PATCH] hw/net/pcnet: hold received packets while the RX ring is full
++
++Host backends burst far faster than a wire and every frame that found no
++free descriptor was dropped, stalling NFS and SMB on retransmit timeouts.
++Queue it instead and flush on CSR0 writes and from the poll timer.
++
++Origin: https://github.com/tenox7/lemu/commit/529d2dd7568673351d7390a921450c46d964c814
++---
++diff --git a/hw/net/pcnet.c b/hw/net/pcnet.c
++index bf53627..754501d 100644
++--- a/hw/net/pcnet.c
+++++ b/hw/net/pcnet.c
++@@ -1071,6 +1071,18 @@ ssize_t pcnet_receive(NetClientState *nc, const uint8_t *buf, size_t size_)
++ #ifdef PCNET_DEBUG_RMD
++             printf("pcnet - no buffer: RCVRC=%d\n", CSR_RCVRC(s));
++ #endif
+++            /*
+++             * Ring full: hold the packet until the guest returns buffers.
+++             * Host backends burst far faster than a wire, so dropping it
+++             * stalls NFS and TCP on retransmit timeouts.
+++             */
+++            if (!s->looptest) {
+++                if (!timer_pending(s->poll_timer)) {
+++                    timer_mod(s->poll_timer, pcnet_get_next_poll_time(s,
+++                              qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL)));
+++                }
+++                return 0;
+++            }
++             s->csr[0] |= 0x1000; /* Set MISS flag */
++             CSR_MISSC(s)++;
++         } else {
++@@ -1355,6 +1367,16 @@ static void pcnet_poll(PCNetState *s)
++     }
++ }
++ 
+++/* Retry packets pcnet_receive() held back while the RX ring was full */
+++static void pcnet_rx_flush(PCNetState *s)
+++{
+++    NetClientState *nc = qemu_get_queue(s->nic);
+++
+++    if (nc->receive_disabled) {
+++        qemu_flush_queued_packets(nc);
+++    }
+++}
+++
++ static void pcnet_poll_timer(void *opaque)
++ {
++     PCNetState *s = opaque;
++@@ -1383,6 +1405,7 @@ static void pcnet_poll_timer(void *opaque)
++         timer_mod(s->poll_timer,
++             pcnet_get_next_poll_time(s,qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL)));
++     }
+++    pcnet_rx_flush(s);
++ }
++ 
++ 
++@@ -1416,6 +1439,7 @@ static void pcnet_csr_writew(PCNetState *s, uint32_t rap, uint32_t new_value)
++         if (CSR_TDMD(s)) {
++             pcnet_transmit(s);
++         }
+++        pcnet_rx_flush(s);
++         return;
++     case 1:
++     case 2:
+diff --git a/debian/patches/wsh/0504-hw-net-pcnet-chain-a-received-frame-through-as-many.patch b/debian/patches/wsh/0504-hw-net-pcnet-chain-a-received-frame-through-as-many.patch
+new file mode 100644
+index 0000000..ffbe95a
+--- /dev/null
++++ b/debian/patches/wsh/0504-hw-net-pcnet-chain-a-received-frame-through-as-many.patch
+@@ -0,0 +1,109 @@
++From: Antoni Sawicki <as@tenoware.com>
++Subject: [PATCH] hw/net/pcnet: chain a received frame through as many buffers as it needs
++
++pcnet_receive() stored a frame in at most three receive buffers: the
++current descriptor and the two it looks ahead to (NRDA, NNRD). The rest
++was dropped with OFLO and BUFF set. The chip chains through as many
++buffers as the frame needs. Solaris 2.5.1 for PowerPC gives its pcn
++driver 128-byte buffers, so every frame over 384 bytes was lost: ping
++-s 340 failed and NFS reads hung.
++
++Chain on through the ring. While the free buffers can't take the whole
++frame yet, hold the packet, as for a full ring.
++
++Origin: https://github.com/tenox7/lemu/commit/054a40a025445a507e9898319a0746bd4b47453d
++---
++diff --git a/hw/net/pcnet.c b/hw/net/pcnet.c
++index 754501d..b3cfafb 100644
++--- a/hw/net/pcnet.c
+++++ b/hw/net/pcnet.c
++@@ -1017,6 +1017,29 @@ static int pcnet_tdte_poll(PCNetState *s)
++ 
++ #define MIN_BUF_SIZE 60
++ 
+++/*
+++ * Whether the receive buffers the card owns, from the current descriptor
+++ * on, hold len bytes. The chip chains a frame through as many as it needs.
+++ * If even the whole ring is too small, say yes and let the frame overflow.
+++ */
+++static bool pcnet_rx_room(PCNetState *s, int len)
+++{
+++    struct pcnet_RMD rmd;
+++    int i;
+++
+++    for (i = 0; i < CSR_RCVRL(s); i++) {
+++        RMDLOAD(&rmd, PHYSADDR(s, pcnet_rdra_addr(s, CSR_RCVRC(s) - i)));
+++        if (!GET_FIELD(rmd.status, RMDS, OWN)) {
+++            return false;
+++        }
+++        len -= 4096 - GET_FIELD(rmd.buf_length, RMDL, BCNT);
+++        if (len <= 0) {
+++            return true;
+++        }
+++    }
+++    return true;
+++}
+++
++ ssize_t pcnet_receive(NetClientState *nc, const uint8_t *buf, size_t size_)
++ {
++     PCNetState *s = qemu_get_nic_opaque(nc);
++@@ -1067,14 +1090,16 @@ ssize_t pcnet_receive(NetClientState *nc, const uint8_t *buf, size_t size_)
++             }
++         }
++ 
++-        if (!(CSR_CRST(s) & 0x8000)) {
+++        if (!(CSR_CRST(s) & 0x8000) ||
+++            (!s->looptest && !pcnet_rx_room(s, MIN(size, 4092) + 4))) {
++ #ifdef PCNET_DEBUG_RMD
++             printf("pcnet - no buffer: RCVRC=%d\n", CSR_RCVRC(s));
++ #endif
++             /*
++-             * Ring full: hold the packet until the guest returns buffers.
++-             * Host backends burst far faster than a wire, so dropping it
++-             * stalls NFS and TCP on retransmit timeouts.
+++             * Ring full, or too few free buffers for this frame: hold the
+++             * packet until the guest returns buffers. Host backends burst
+++             * far faster than a wire, so dropping it stalls NFS and TCP on
+++             * retransmit timeouts.
++              */
++             if (!s->looptest) {
++                 if (!timer_pending(s->poll_timer)) {
++@@ -1153,26 +1178,23 @@ ssize_t pcnet_receive(NetClientState *nc, const uint8_t *buf, size_t size_)
++ 
++             remaining = size;
++             PCNET_RECV_STORE();
++-            if ((remaining > 0) && CSR_NRDA(s)) {
++-                hwaddr nrda = CSR_NRDA(s);
+++            /*
+++             * Chain on through as many buffers as the frame needs, as the
+++             * chip does, not just the two it looks ahead to (NRDA, NNRD).
+++             * Solaris's pcn driver gives it 128-byte buffers.
+++             */
+++            while (remaining > 0 && pktcount < CSR_RCVRL(s)) {
+++                hwaddr nrda = pcnet_rdra_addr(s, CSR_RCVRC(s) - pktcount);
+++
++ #ifdef PCNET_DEBUG_RMD
++                 PRINT_RMD(&rmd);
++ #endif
++                 RMDLOAD(&rmd, PHYSADDR(s,nrda));
++-                if (GET_FIELD(rmd.status, RMDS, OWN)) {
++-                    crda = nrda;
++-                    PCNET_RECV_STORE();
++-#ifdef PCNET_DEBUG_RMD
++-                    PRINT_RMD(&rmd);
++-#endif
++-                    if ((remaining > 0) && (nrda=CSR_NNRD(s))) {
++-                        RMDLOAD(&rmd, PHYSADDR(s,nrda));
++-                        if (GET_FIELD(rmd.status, RMDS, OWN)) {
++-                            crda = nrda;
++-                            PCNET_RECV_STORE();
++-                        }
++-                    }
+++                if (!GET_FIELD(rmd.status, RMDS, OWN)) {
+++                    break;
++                 }
+++                crda = nrda;
+++                PCNET_RECV_STORE();
++             }
++ 
++ #undef PCNET_RECV_STORE
+diff --git a/debian/patches/wsh/0505-hw-net-pcnet-write-a-finished-receive-descriptor-onc.patch b/debian/patches/wsh/0505-hw-net-pcnet-write-a-finished-receive-descriptor-onc.patch
+new file mode 100644
+index 0000000..4335fe3
+--- /dev/null
++++ b/debian/patches/wsh/0505-hw-net-pcnet-write-a-finished-receive-descriptor-onc.patch
+@@ -0,0 +1,72 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] hw/net/pcnet: write a finished receive descriptor once
++
++pcnet_receive() cleared OWN in the last descriptor of a frame, read the
++descriptor back, and wrote it a second time with ENP and the length. The
++guest's CPUs run meanwhile. A driver that saw OWN clear in between took
++the buffer without ENP, and if it gave the buffer back at once, the
++second write took it away from the card again. The driver then waited
++for the card at this descriptor, and the card for the driver.
++
++It always was so, but a full ring hid it: the card dropped frames and
++went on. Now that a frame waits for its buffer, the wait can last until
++the driver gives up.
++
++Write everything else first, and OWN with the last write. In a frame
++that takes more than one buffer, each descriptor before the last is
++still written once, when the frame goes on in the next one.
++
++Tested: the new pcnet-rx-ring-test, rx-ring-full/once, sees OWN clear
++with ENP not yet set on every run without this change and passes with
++it, 3 runs each.
++
++Origin: https://github.com/hwinther/lemu/commit/f48d39af010d42794b497de0fc23170aaccb46a8
++---
++diff --git a/hw/net/pcnet.c b/hw/net/pcnet.c
++index b3cfafb..a5b459a 100644
++--- a/hw/net/pcnet.c
+++++ b/hw/net/pcnet.c
++@@ -1171,8 +1171,6 @@ ssize_t pcnet_receive(NetClientState *nc, const uint8_t *buf, size_t size_)
++     hwaddr rbadr = PHYSADDR(s, rmd.rbadr);          \
++     pcnet_dma_write(s, rbadr, src, count, CSR_BSWP(s)); \
++     src += count; remaining -= count;                           \
++-    SET_FIELD(&rmd.status, RMDS, OWN, 0);                       \
++-    RMDSTORE(&rmd, PHYSADDR(s,crda));                           \
++     pktcount++;                                                 \
++ } while (0)
++ 
++@@ -1185,21 +1183,31 @@ ssize_t pcnet_receive(NetClientState *nc, const uint8_t *buf, size_t size_)
++              */
++             while (remaining > 0 && pktcount < CSR_RCVRL(s)) {
++                 hwaddr nrda = pcnet_rdra_addr(s, CSR_RCVRC(s) - pktcount);
+++                struct pcnet_RMD next;
++ 
++ #ifdef PCNET_DEBUG_RMD
++                 PRINT_RMD(&rmd);
++ #endif
++-                RMDLOAD(&rmd, PHYSADDR(s,nrda));
++-                if (!GET_FIELD(rmd.status, RMDS, OWN)) {
+++                RMDLOAD(&next, PHYSADDR(s, nrda));
+++                if (!GET_FIELD(next.status, RMDS, OWN)) {
++                     break;
++                 }
+++                /* give the full buffer back and go on in the next one */
+++                SET_FIELD(&rmd.status, RMDS, OWN, 0);
+++                RMDSTORE(&rmd, PHYSADDR(s, crda));
+++                rmd = next;
++                 crda = nrda;
++                 PCNET_RECV_STORE();
++             }
++ 
++ #undef PCNET_RECV_STORE
++ 
++-            RMDLOAD(&rmd, PHYSADDR(s,crda));
+++            /*
+++             * Give the last buffer back with one write, when everything else
+++             * is in the descriptor: the guest's CPUs run meanwhile, and a
+++             * driver takes the buffer as soon as OWN is clear.
+++             */
+++            SET_FIELD(&rmd.status, RMDS, OWN, 0);
++             if (remaining == 0) {
++                 SET_FIELD(&rmd.msg_length, RMDM, MCNT, size);
++                 if (s->am7990) {
+diff --git a/debian/patches/wsh/0506-hw-net-pcnet-let-a-waiting-frame-not-jump-over-a-buf.patch b/debian/patches/wsh/0506-hw-net-pcnet-let-a-waiting-frame-not-jump-over-a-buf.patch
+new file mode 100644
+index 0000000..5390934
+--- /dev/null
++++ b/debian/patches/wsh/0506-hw-net-pcnet-let-a-waiting-frame-not-jump-over-a-buf.patch
+@@ -0,0 +1,41 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] hw/net/pcnet: let a waiting frame not jump over a buffer
++
++When the current receive descriptor is not the card's, pcnet_receive()
++looks further on in the ring for one that is, and goes on there. While
++the guest gives its buffers back in order, the card can look between two
++of them, find the second free and not yet the first, and jump over the
++first. The guest then waits at the first until the ring has come round,
++and doesn't see what arrives in the others meanwhile.
++
++A frame from the net can wait since the card holds it while the ring is
++full, so it no longer looks ahead: it is delivered when the current
++buffer comes back. Loopback frames, which cannot wait, look ahead as
++before.
++
++Tested: the new pcnet-rx-ring-test, rx-ring-full/order, gives the second
++buffer back before the first; without this change the card fills the
++second, with it the card waits for the first, 3 runs each. Not measured
++in a guest: what the jump alone costs.
++
++Origin: https://github.com/hwinther/lemu/commit/87aea69fae46ed8ecf1b037d2f7d569fc303a109
++---
++diff --git a/hw/net/pcnet.c b/hw/net/pcnet.c
++index a5b459a..414c326 100644
++--- a/hw/net/pcnet.c
+++++ b/hw/net/pcnet.c
++@@ -1067,7 +1067,13 @@ ssize_t pcnet_receive(NetClientState *nc, const uint8_t *buf, size_t size_)
++ 
++         pcnet_rdte_poll(s);
++ 
++-        if (!(CSR_CRST(s) & 0x8000) && s->rdra) {
+++        /*
+++         * Not for a packet that can wait: while the guest gives buffers back,
+++         * this may see the next one before the current one and jump over it.
+++         * The guest then waits at that buffer until the ring has come round,
+++         * and doesn't see what arrives in the others meanwhile.
+++         */
+++        if (!(CSR_CRST(s) & 0x8000) && s->rdra && s->looptest) {
++             struct pcnet_RMD rmd;
++             int rcvrc = CSR_RCVRC(s)-1,i;
++             hwaddr nrda;
+diff --git a/debian/patches/wsh/0507-tests-qtest-test-the-pcnet-s-receive-ring.patch b/debian/patches/wsh/0507-tests-qtest-test-the-pcnet-s-receive-ring.patch
+new file mode 100644
+index 0000000..2f41b3e
+--- /dev/null
++++ b/debian/patches/wsh/0507-tests-qtest-test-the-pcnet-s-receive-ring.patch
+@@ -0,0 +1,353 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test the pcnet's receive ring
++
++New pcnet-rx-ring-test for the PCI card on the pc machine, with the
++rings set up in RAM as a driver would and frames from a socket netdev:
++
++- rx-ring-full/csr0 and /poll: eight frames for a ring of four buffers.
++  The last four arrive when the buffers are given back, with a write to
++  CSR0 and with the poll timer alone, and MISS stays clear.
++- rx-ring-full/order: the second buffer is given back before the first,
++  and the card waits for the first.
++- rx-ring-full/once: the test looks at the descriptor in shared memory
++  while the card writes it, 5000 frames, and gives each buffer back at
++  once. OWN must not be clear before ENP is set.
++
++Tested: 4 of 4 pass, 3 runs, in an ASan build. On master, order and
++once fail and the other two pass.
++
++Origin: https://github.com/hwinther/lemu/commit/62db20122e34aa05d579869fa4bbda3366b826e6
++---
++diff --git a/tests/qtest/meson.build b/tests/qtest/meson.build
++index 16baa12..1dd1f9b 100644
++--- a/tests/qtest/meson.build
+++++ b/tests/qtest/meson.build
++@@ -100,6 +100,7 @@ qtests_i386 = \
++   (config_all_devices.has_key('CONFIG_TPM_TIS_ISA') ? ['tpm-tis-test'] : []) +              \
++   (config_all_devices.has_key('CONFIG_TPM_TIS_ISA') ? ['tpm-tis-swtpm-test'] : []) +        \
++   (config_all_devices.has_key('CONFIG_RTL8139_PCI') ? ['rtl8139-test'] : []) +              \
+++  (config_all_devices.has_key('CONFIG_PCNET_PCI') ? ['pcnet-rx-ring-test'] : []) +          \
++   (config_all_devices.has_key('CONFIG_HFC_S_PCI') ? ['hfc-s-pci-test'] : []) +              \
++   (config_all_devices.has_key('CONFIG_E1000E_PCI_EXPRESS') ? ['fuzz-e1000e-test'] : []) +   \
++   (config_all_devices.has_key('CONFIG_MEGASAS_SCSI_PCI') ? ['fuzz-megasas-test'] : []) +    \
++diff --git a/tests/qtest/pcnet-rx-ring-test.c b/tests/qtest/pcnet-rx-ring-test.c
++new file mode 100644
++index 0000000..98e4538
++--- /dev/null
+++++ b/tests/qtest/pcnet-rx-ring-test.c
++@@ -0,0 +1,315 @@
+++/*
+++ * QTest: the receive ring of the PCnet
+++ *
+++ * A host backend hands over frames far faster than a wire does, so the card
+++ * holds a frame that finds no free receive buffer until the guest gives one
+++ * back, whether the guest then writes CSR0 or not. A driver on another CPU
+++ * takes a buffer as soon as OWN is clear, so the card writes OWN last.
+++ *
+++ * The CPU is not used. The test sets up the rings in RAM as a driver would,
+++ * and sends and receives frames on a socket netdev.
+++ *
+++ * SPDX-License-Identifier: GPL-2.0-or-later
+++ */
+++
+++#include "qemu/osdep.h"
+++#include "libqtest.h"
+++#include "libqos/pci-pc.h"
+++#include "qemu/bswap.h"
+++#include "qemu/sockets.h"
+++#include "qemu/atomic.h"
+++#include "qemu/units.h"
+++#include <sys/mman.h>
+++
+++#define DEVFN           QPCI_DEVFN(4, 0)
+++
+++/* Registers in BAR 0, 16 bit */
+++#define RDP             0x10
+++#define RAP             0x12
+++
+++#define CSR0_INIT       0x0001
+++#define CSR0_STRT       0x0002
+++#define CSR0_IDON       0x0100
+++#define CSR0_RINT       0x0400
+++#define CSR0_MISS       0x1000
+++#define CSR_MISSC       112
+++
+++#define MODE_PROM       0x8000
+++
+++/* The 16-bit structures, in RAM */
+++#define INIT_PA         0x10000
+++#define RX_RING_PA      0x11000
+++#define TX_RING_PA      0x12000
+++#define RX_BUF_PA       0x20000
+++#define RX_BUF(i)       (RX_BUF_PA + (i) * 0x800)
+++
+++#define MD_OWN          0x80000000u
+++#define MD_STP          0x02000000u
+++#define MD_ENP          0x01000000u
+++
+++#define FCS_LEN         4
+++
+++typedef struct {
+++    QTestState *qts;
+++    QPCIBus *bus;
+++    QPCIDevice *dev;
+++    QPCIBar bar;
+++    int sock;
+++} Card;
+++
+++static void csr_write(Card *c, int csr, uint16_t val)
+++{
+++    qpci_io_writew(c->dev, c->bar, RAP, csr);
+++    qpci_io_writew(c->dev, c->bar, RDP, val);
+++}
+++
+++static uint16_t csr_read(Card *c, int csr)
+++{
+++    qpci_io_writew(c->dev, c->bar, RAP, csr);
+++    return qpci_io_readw(c->dev, c->bar, RDP);
+++}
+++
+++static uint32_t rx_ring(int i)
+++{
+++    return RX_RING_PA + 8 * i;
+++}
+++
+++static void rx_give(Card *c, int i, int len)
+++{
+++    qtest_writel(c->qts, rx_ring(i) + 4, (uint16_t)-len);
+++    qtest_writel(c->qts, rx_ring(i), MD_OWN | RX_BUF(i));
+++}
+++
+++/*
+++ * Start the card with 1 << rx_log receive and 1 << tx_log send descriptors.
+++ * @opts: more options for QEMU
+++ */
+++static void card_start_opts(Card *c, int rx_log, int tx_log, const char *opts)
+++{
+++    int sv[2];
+++    int i;
+++
+++    g_assert_cmpint(socketpair(PF_UNIX, SOCK_STREAM, 0, sv), ==, 0);
+++    c->sock = sv[1];
+++    c->qts = qtest_initf("-machine pc -m 16 -nodefaults "
+++                         "-netdev socket,id=n0,fd=%d "
+++                         "-device pcnet,netdev=n0,addr=4 %s", sv[0], opts);
+++    close(sv[0]);
+++    c->bus = qpci_new_pc(c->qts, NULL);
+++    c->dev = qpci_device_find(c->bus, DEVFN);
+++    g_assert_nonnull(c->dev);
+++    qpci_device_enable(c->dev);
+++    c->bar = qpci_iomap(c->dev, 0, NULL);
+++
+++    qtest_memset(c->qts, INIT_PA, 0, 0x10000);
+++    qtest_writew(c->qts, INIT_PA, MODE_PROM);
+++    for (i = 0; i < 6; i++) {
+++        qtest_writeb(c->qts, INIT_PA + 2 + i, "\x52\x54\x00\x12\x34\x56"[i]);
+++    }
+++    qtest_writel(c->qts, INIT_PA + 16, ((uint32_t)rx_log << 29) | RX_RING_PA);
+++    qtest_writel(c->qts, INIT_PA + 20, ((uint32_t)tx_log << 29) | TX_RING_PA);
+++
+++    csr_write(c, 1, INIT_PA & 0xffff);
+++    csr_write(c, 2, INIT_PA >> 16);
+++    csr_write(c, 0, CSR0_INIT);
+++    g_assert_cmphex(csr_read(c, 0) & CSR0_IDON, ==, CSR0_IDON);
+++}
+++
+++static void card_start(Card *c, int rx_log, int tx_log)
+++{
+++    card_start_opts(c, rx_log, tx_log, "");
+++}
+++
+++static void card_stop(Card *c)
+++{
+++    g_free(c->dev);
+++    qpci_free_pc(c->bus);
+++    qtest_quit(c->qts);
+++    close(c->sock);
+++}
+++
+++static uint8_t pattern(int frame, int i)
+++{
+++    return i < 12 ? 0xff : frame * 37 + i + (i >> 8);
+++}
+++
+++static void send_frame(Card *c, int frame, int len)
+++{
+++    g_autofree uint8_t *buf = g_malloc(4 + len);
+++    int i;
+++
+++    stl_be_p(buf, len);
+++    for (i = 0; i < len; i++) {
+++        buf[4 + i] = pattern(frame, i);
+++    }
+++    g_assert_cmpint(qemu_send_full(c->sock, buf, 4 + len), ==, 4 + len);
+++}
+++
+++static bool rx_filled(Card *c, int i)
+++{
+++    return !(qtest_readl(c->qts, rx_ring(i)) & MD_OWN);
+++}
+++
+++static void rx_wait(Card *c, int i)
+++{
+++    int n;
+++
+++    for (n = 0; n < 500 && !rx_filled(c, i); n++) {
+++        g_usleep(10 * 1000);
+++    }
+++    g_assert_true(rx_filled(c, i));
+++}
+++
+++/* One frame in one buffer */
+++static void rx_check(Card *c, int i, int frame, int len)
+++{
+++    g_autofree uint8_t *buf = g_malloc(len);
+++    int n;
+++
+++    rx_wait(c, i);
+++    g_assert_cmphex(qtest_readl(c->qts, rx_ring(i)) & 0xff000000, ==,
+++                    MD_STP | MD_ENP);
+++    g_assert_cmpint(qtest_readw(c->qts, rx_ring(i) + 6), ==, len + FCS_LEN);
+++    qtest_memread(c->qts, RX_BUF(i), buf, len);
+++    for (n = 0; n < len; n++) {
+++        g_assert_cmphex(buf[n], ==, pattern(frame, n));
+++    }
+++}
+++
+++/*
+++ * Twice as many frames as the ring has buffers. With @poll the guest gives
+++ * the buffers back without a write to CSR0, and only the card's poll timer
+++ * can find them.
+++ */
+++static void test_ring_full(const void *data)
+++{
+++    bool poll = GPOINTER_TO_INT(data);
+++    Card c;
+++    int i;
+++
+++    card_start(&c, 2, 0);
+++    for (i = 0; i < 4; i++) {
+++        rx_give(&c, i, 1536);
+++    }
+++    csr_write(&c, 0, CSR0_STRT);
+++    for (i = 0; i < 8; i++) {
+++        send_frame(&c, i, 200 + i);
+++    }
+++    rx_wait(&c, 3);
+++    /* the other four come at once: time for them to reach the card */
+++    g_usleep(200 * 1000);
+++    g_assert_cmphex(csr_read(&c, 0) & CSR0_MISS, ==, 0);
+++    g_assert_cmpint(csr_read(&c, CSR_MISSC), ==, 0);
+++
+++    for (i = 0; i < 4; i++) {
+++        rx_check(&c, i, i, 200 + i);
+++        rx_give(&c, i, 1536);
+++    }
+++    if (poll) {
+++        qtest_clock_step(c.qts, 100 * 1000 * 1000);
+++    } else {
+++        csr_write(&c, 0, CSR0_RINT);
+++    }
+++    for (i = 0; i < 4; i++) {
+++        rx_check(&c, i, 4 + i, 204 + i);
+++    }
+++    card_stop(&c);
+++}
+++
+++/*
+++ * The guest gives the buffers back in order, but the card may look between two
+++ * of them and find the second free and not yet the first. It must wait for
+++ * the first: a guest that waits there does not look at the second.
+++ */
+++static void test_ring_order(void)
+++{
+++    Card c;
+++    int i;
+++
+++    card_start(&c, 2, 0);
+++    for (i = 0; i < 4; i++) {
+++        rx_give(&c, i, 1536);
+++    }
+++    csr_write(&c, 0, CSR0_STRT);
+++    for (i = 0; i < 6; i++) {
+++        send_frame(&c, i, 200 + i);
+++    }
+++    rx_wait(&c, 3);
+++    g_usleep(200 * 1000);
+++    for (i = 0; i < 4; i++) {
+++        rx_check(&c, i, i, 200 + i);
+++    }
+++
+++    rx_give(&c, 1, 1536);
+++    csr_write(&c, 0, CSR0_RINT);
+++    qtest_clock_step(c.qts, 100 * 1000 * 1000);
+++    g_assert_false(rx_filled(&c, 1));
+++
+++    rx_give(&c, 0, 1536);
+++    csr_write(&c, 0, CSR0_RINT);
+++    rx_check(&c, 0, 4, 204);
+++    rx_check(&c, 1, 5, 205);
+++    card_stop(&c);
+++}
+++
+++/*
+++ * A driver on another CPU takes a buffer as soon as OWN is clear and gives it
+++ * back at once. So the card must clear OWN last, and not write the descriptor
+++ * again: that would take the buffer back from the card, and both would wait.
+++ * The test looks at the descriptor in shared memory, while the card writes it.
+++ */
+++static void test_ring_once(void)
+++{
+++    g_autofree char *path = NULL;
+++    g_autofree char *opts = NULL;
+++    Card c;
+++    uint8_t *ram;
+++    int fd, n;
+++
+++    fd = g_file_open_tmp("pcnet-rx-ring-XXXXXX", &path, NULL);
+++    g_assert_cmpint(fd, >=, 0);
+++    g_assert_cmpint(ftruncate(fd, 16 * MiB), ==, 0);
+++    ram = mmap(NULL, 16 * MiB, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+++    g_assert(ram != MAP_FAILED);
+++    close(fd);
+++
+++    opts = g_strdup_printf("-machine memory-backend=ram -object memory-backend-"
+++                           "file,id=ram,size=16M,share=on,mem-path=%s", path);
+++    card_start_opts(&c, 2, 0, opts);
+++    unlink(path);
+++    for (n = 0; n < 4; n++) {
+++        rx_give(&c, n, 1536);
+++    }
+++    csr_write(&c, 0, CSR0_STRT);
+++
+++    for (n = 0; n < 5000; n++) {
+++        uint32_t *rmd = (uint32_t *)(ram + rx_ring(n % 4));
+++        int64_t end = g_get_monotonic_time() + 5 * G_USEC_PER_SEC;
+++        uint32_t status;
+++
+++        send_frame(&c, n, 60);
+++        do {
+++            status = le32_to_cpu(qatomic_read(rmd));
+++        } while ((status & MD_OWN) && g_get_monotonic_time() < end);
+++        g_assert_cmphex(status & 0xff000000, ==, MD_STP | MD_ENP);
+++
+++        qatomic_set(rmd, cpu_to_le32(MD_OWN | RX_BUF(n % 4)));
+++    }
+++    munmap(ram, 16 * MiB);
+++    card_stop(&c);
+++}
+++
+++int main(int argc, char **argv)
+++{
+++    g_test_init(&argc, &argv, NULL);
+++
+++    if (qtest_has_device("pcnet")) {
+++        qtest_add_data_func("/pcnet/rx-ring-full/csr0", GINT_TO_POINTER(false),
+++                            test_ring_full);
+++        qtest_add_data_func("/pcnet/rx-ring-full/poll", GINT_TO_POINTER(true),
+++                            test_ring_full);
+++        qtest_add_func("/pcnet/rx-ring-full/order", test_ring_order);
+++        qtest_add_func("/pcnet/rx-ring-full/once", test_ring_once);
+++    }
+++    return g_test_run();
+++}
+diff --git a/debian/patches/wsh/0508-tests-qtest-test-a-frame-in-many-receive-buffers-of.patch b/debian/patches/wsh/0508-tests-qtest-test-a-frame-in-many-receive-buffers-of.patch
+new file mode 100644
+index 0000000..24480b6
+--- /dev/null
++++ b/debian/patches/wsh/0508-tests-qtest-test-a-frame-in-many-receive-buffers-of.patch
+@@ -0,0 +1,86 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test a frame in many receive buffers of the PCnet
++
++pcnet-rx-ring-test rx-chain: frames of 300, 1000 and 1500 bytes in buffers
++of 128 bytes, over the end of the ring too, and held while there are too
++few buffers.
++
++Signed-off-by: Hans Christian Winther-Sorensen <hc@wsh.no>
++---
++diff --git a/tests/qtest/pcnet-rx-ring-test.c b/tests/qtest/pcnet-rx-ring-test.c
++index 98e4538..b288f1a 100644
++--- a/tests/qtest/pcnet-rx-ring-test.c
+++++ b/tests/qtest/pcnet-rx-ring-test.c
++@@ -299,6 +299,64 @@ static void test_ring_once(void)
++     card_stop(&c);
++ }
++ 
+++#define SMALL_BUF       128
+++
+++/* A frame of @len bytes in SMALL_BUF buffers from descriptor @i on */
+++static void rx_check_chain(Card *c, int i, int ring, int frame, int len)
+++{
+++    g_autofree uint8_t *buf = g_malloc(len + FCS_LEN);
+++    int n = DIV_ROUND_UP(len + FCS_LEN, SMALL_BUF);
+++    int k;
+++
+++    rx_wait(c, (i + n - 1) % ring);
+++    for (k = 0; k < n; k++) {
+++        int d = (i + k) % ring;
+++
+++        g_assert_cmphex(qtest_readl(c->qts, rx_ring(d)) & 0xff000000, ==,
+++                        (k == 0 ? MD_STP : 0) | (k == n - 1 ? MD_ENP : 0));
+++        qtest_memread(c->qts, RX_BUF(d), buf + k * SMALL_BUF,
+++                      MIN(SMALL_BUF, len + FCS_LEN - k * SMALL_BUF));
+++    }
+++    g_assert_cmpint(qtest_readw(c->qts, rx_ring((i + n - 1) % ring) + 6), ==,
+++                    len + FCS_LEN);
+++    for (k = 0; k < len; k++) {
+++        g_assert_cmphex(buf[k], ==, pattern(frame, k));
+++    }
+++}
+++
+++/*
+++ * Buffers of 128 bytes, as the pcn driver of Solaris 2.5.1 for PowerPC has:
+++ * the card must chain a frame through as many as it needs, over the end of
+++ * the ring too, and hold it while there are too few.
+++ */
+++static void test_chain(void)
+++{
+++    Card c;
+++    int i;
+++
+++    card_start(&c, 4, 0);
+++    for (i = 0; i < 16; i++) {
+++        rx_give(&c, i, SMALL_BUF);
+++    }
+++    csr_write(&c, 0, CSR0_STRT);
+++
+++    send_frame(&c, 1, 300);                     /* 3 buffers: 0-2 */
+++    rx_check_chain(&c, 0, 16, 1, 300);
+++    send_frame(&c, 2, 1000);                    /* 8 buffers: 3-10 */
+++    rx_check_chain(&c, 3, 16, 2, 1000);
+++
+++    /* 11-15 are free: 12 buffers are needed */
+++    send_frame(&c, 3, 1500);
+++    g_usleep(200 * 1000);
+++    g_assert_false(rx_filled(&c, 11));
+++    for (i = 0; i < 11; i++) {
+++        rx_give(&c, i, SMALL_BUF);
+++    }
+++    csr_write(&c, 0, CSR0_RINT);
+++    rx_check_chain(&c, 11, 16, 3, 1500);
+++    card_stop(&c);
+++}
+++
++ int main(int argc, char **argv)
++ {
++     g_test_init(&argc, &argv, NULL);
++@@ -310,6 +368,7 @@ int main(int argc, char **argv)
++                             test_ring_full);
++         qtest_add_func("/pcnet/rx-ring-full/order", test_ring_order);
++         qtest_add_func("/pcnet/rx-ring-full/once", test_ring_once);
+++        qtest_add_func("/pcnet/rx-chain", test_chain);
++     }
++     return g_test_run();
++ }
+diff --git a/debian/patches/wsh/0509-hw-net-pcnet-take-CSR76-and-CSR78-as-two-s-complemen.patch b/debian/patches/wsh/0509-hw-net-pcnet-take-CSR76-and-CSR78-as-two-s-complemen.patch
+new file mode 100644
+index 0000000..a0b1921
+--- /dev/null
++++ b/debian/patches/wsh/0509-hw-net-pcnet-take-CSR76-and-CSR78-as-two-s-complemen.patch
+@@ -0,0 +1,37 @@
++From: Jade Nekotenshi <nekotenshi0@gmail.com>
++Subject: [PATCH] hw/net/pcnet: take CSR76 and CSR78 as two's complements
++
++The chip's ring length registers hold the two's complement of the length.
++pcnet took what was written as the length itself, so a driver that sets a
++ring of 64 with 0xffc0 got one of 65472, and the card looked for its
++descriptors far outside the ring. Reads returned the plain length too.
++
++NEXTSTEP 3.3's AMDPCnet32 driver sets both registers after INIT.
++
++Origin: https://github.com/tenox7/lemu/commit/53a6bebc740a3cd532d4d621e54714d9e72b98a0
++---
++diff --git a/hw/net/pcnet.c b/hw/net/pcnet.c
++index 414c326..f35501a 100644
++--- a/hw/net/pcnet.c
+++++ b/hw/net/pcnet.c
++@@ -1522,7 +1522,8 @@ static void pcnet_csr_writew(PCNetState *s, uint32_t rap, uint32_t new_value)
++         break;
++     case 76: /* RCVRL */
++     case 78: /* XMTRL */
++-        val = (val > 0) ? val : 512;
+++        /* the register holds the two's complement of the ring length */
+++        val = (val > 0) ? -val : 512;
++         break;
++     case 112:
++         if (CSR_STOP(s) || CSR_SPND(s)) {
++@@ -1569,6 +1570,10 @@ static uint32_t pcnet_csr_readw(PCNetState *s, uint32_t rap)
++         return pcnet_csr_readw(s,2);
++     case 58:
++         return pcnet_bcr_readw(s,BCR_SWS);
+++    case 76: /* RCVRL */
+++    case 78: /* XMTRL */
+++        val = (uint16_t)-s->csr[rap];
+++        break;
++     case 88:
++         val = s->csr[89];
++         val <<= 16;
+diff --git a/debian/patches/wsh/0510-tests-qtest-test-the-PCnet-s-ring-length-registers.patch b/debian/patches/wsh/0510-tests-qtest-test-the-PCnet-s-ring-length-registers.patch
+new file mode 100644
+index 0000000..70e1468
+--- /dev/null
++++ b/debian/patches/wsh/0510-tests-qtest-test-the-PCnet-s-ring-length-registers.patch
+@@ -0,0 +1,94 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test the PCnet's ring length registers
++
++pcnet-rx-ring-test ring-length: CSR76 and CSR78 written with -4 after INIT
++read back the same, and frames go round a ring of four both ways. Without
++the fix nothing is sent.
++
++Signed-off-by: Hans Christian Winther-Sorensen <hc@wsh.no>
++---
++diff --git a/tests/qtest/pcnet-rx-ring-test.c b/tests/qtest/pcnet-rx-ring-test.c
++index b288f1a..9f42a40 100644
++--- a/tests/qtest/pcnet-rx-ring-test.c
+++++ b/tests/qtest/pcnet-rx-ring-test.c
++@@ -29,6 +29,7 @@
++ 
++ #define CSR0_INIT       0x0001
++ #define CSR0_STRT       0x0002
+++#define CSR0_TDMD       0x0008
++ #define CSR0_IDON       0x0100
++ #define CSR0_RINT       0x0400
++ #define CSR0_MISS       0x1000
++@@ -40,10 +41,12 @@
++ #define INIT_PA         0x10000
++ #define RX_RING_PA      0x11000
++ #define TX_RING_PA      0x12000
+++#define TX_BUF_PA       0x13000
++ #define RX_BUF_PA       0x20000
++ #define RX_BUF(i)       (RX_BUF_PA + (i) * 0x800)
++ 
++ #define MD_OWN          0x80000000u
+++#define MD_ERR          0x40000000u
++ #define MD_STP          0x02000000u
++ #define MD_ENP          0x01000000u
++ 
++@@ -357,6 +360,51 @@ static void test_chain(void)
++     card_stop(&c);
++ }
++ 
+++/*
+++ * A driver that sets the lengths of its rings with CSR76 and CSR78 after
+++ * INIT, as NEXTSTEP's does. They hold the two's complement of the length;
+++ * the card took 0xfffc for 65532 descriptors and looked for the first one
+++ * to send far outside the ring.
+++ */
+++static void test_ring_length(void)
+++{
+++    uint8_t buf[4 + 100];
+++    uint32_t desc;
+++    Card c;
+++    int i, n;
+++
+++    card_start(&c, 2, 2);
+++    csr_write(&c, 76, -4);
+++    csr_write(&c, 78, -4);
+++    g_assert_cmphex(csr_read(&c, 76), ==, 0xfffc);
+++    g_assert_cmphex(csr_read(&c, 78), ==, 0xfffc);
+++    csr_write(&c, 0, CSR0_STRT);
+++
+++    /* more frames than descriptors, both ways */
+++    for (n = 0; n < 6; n++) {
+++        for (i = 0; i < 100; i++) {
+++            qtest_writeb(c.qts, TX_BUF_PA + i, pattern(n, i));
+++        }
+++        desc = TX_RING_PA + 8 * (n % 4);
+++        qtest_writel(c.qts, desc + 4, (uint16_t)-100);
+++        qtest_writel(c.qts, desc, MD_OWN | MD_STP | MD_ENP | TX_BUF_PA);
+++        csr_write(&c, 0, CSR0_TDMD);
+++        g_assert_cmphex(qtest_readl(c.qts, desc) & (MD_OWN | MD_ERR), ==, 0);
+++        g_assert_cmpint(recv(c.sock, buf, sizeof(buf), MSG_WAITALL), ==,
+++                        sizeof(buf));
+++        g_assert_cmpint(ldl_be_p(buf), ==, 100);
+++        for (i = 0; i < 100; i++) {
+++            g_assert_cmphex(buf[4 + i], ==, pattern(n, i));
+++        }
+++
+++        rx_give(&c, n % 4, 1536);
+++        send_frame(&c, n, 300);
+++        rx_check(&c, n % 4, n, 300);
+++        csr_write(&c, 0, CSR0_RINT);
+++    }
+++    card_stop(&c);
+++}
+++
++ int main(int argc, char **argv)
++ {
++     g_test_init(&argc, &argv, NULL);
++@@ -369,6 +417,7 @@ int main(int argc, char **argv)
++         qtest_add_func("/pcnet/rx-ring-full/order", test_ring_order);
++         qtest_add_func("/pcnet/rx-ring-full/once", test_ring_once);
++         qtest_add_func("/pcnet/rx-chain", test_chain);
+++        qtest_add_func("/pcnet/ring-length", test_ring_length);
++     }
++     return g_test_run();
++ }
+diff --git a/debian/patches/wsh/0511-hw-net-pcnet-let-a-board-clear-txon-on-stop.patch b/debian/patches/wsh/0511-hw-net-pcnet-let-a-board-clear-txon-on-stop.patch
+new file mode 100644
+index 0000000..8821974
+--- /dev/null
++++ b/debian/patches/wsh/0511-hw-net-pcnet-let-a-board-clear-txon-on-stop.patch
+@@ -0,0 +1,39 @@
++From: Antoni Sawicki <as@tenoware.com>
++Subject: [PATCH] hw/net/pcnet: let a board clear txon on stop
++
++The LANCE clears TXON when the driver sets STOP. QEMU's pcnet sets it
++instead. The DE422 self-test in the Jensen firmware checks this bit and
++fails with error 0174. A board can now set stop_clears_txon to get the
++chip's behaviour. Other boards are unchanged.
++
++No board here sets it.
++
++Origin: https://github.com/tenox7/lemu/commit/0022c238a9e64c54763d5abff99406637a6152d3
++---
++diff --git a/hw/net/pcnet.c b/hw/net/pcnet.c
++index f35501a..048c24a 100644
++--- a/hw/net/pcnet.c
+++++ b/hw/net/pcnet.c
++@@ -899,6 +899,9 @@ static void pcnet_stop(PCNetState *s)
++ #endif
++     s->csr[0] &= ~0xffeb;
++     s->csr[0] |= 0x0014;
+++    if (s->stop_clears_txon) {
+++        s->csr[0] &= ~0x0010;
+++    }
++     s->csr[4] &= ~0x02c2;
++     s->csr[5] &= ~0x0011;
++     pcnet_poll_timer(s);
++diff --git a/hw/net/pcnet.h b/hw/net/pcnet.h
++index 092abf5..e048334 100644
++--- a/hw/net/pcnet.h
+++++ b/hw/net/pcnet.h
++@@ -56,6 +56,8 @@ struct PCNetState_st {
++     bool lance_compat;
++     int tx_busy;
++     int looptest;
+++    /* STOP clears TXON, as on the chip; the DE422 self-test checks it */
+++    bool stop_clears_txon;
++     /*
++      * Receive as the Am7990 (the sysbus lance's am7990 property): it
++      * doesn't check the reserved bits of a receive descriptor's message
+diff --git a/debian/patches/wsh/0512-hw-net-pcnet-lance-loopback-for-boards-that-ask-for.patch b/debian/patches/wsh/0512-hw-net-pcnet-lance-loopback-for-boards-that-ask-for.patch
+new file mode 100644
+index 0000000..d766130
+--- /dev/null
++++ b/debian/patches/wsh/0512-hw-net-pcnet-lance-loopback-for-boards-that-ask-for.patch
+@@ -0,0 +1,91 @@
++From: Antoni Sawicki <as@tenoware.com>
++Subject: [PATCH] hw/net/pcnet: lance loopback for boards that ask for it
++
++With the new lance_loop flag, loopback works as on the AM7990: the
++FCS is added unless DXMTFCS is set and stored as it goes on the wire,
++short frames are not padded to 60 bytes, and COLL (forced collision)
++ends the transmit in a retry error. HP's 98643 LAN card checks all of
++this in its ROM and kernel self-tests. Other boards do not set the
++flag and are not changed.
++
++No board here sets it. Taken so that the receive and transmit code stays
++the same as LEMU's.
++
++Origin: https://github.com/tenox7/lemu/commit/ff4ca3dfa3a1cf46f643b6a23ee07b3a46d7b0ad
++---
++diff --git a/hw/net/pcnet.c b/hw/net/pcnet.c
++index 048c24a..3f306bf 100644
++--- a/hw/net/pcnet.c
+++++ b/hw/net/pcnet.c
++@@ -1149,6 +1149,25 @@ ssize_t pcnet_receive(NetClientState *nc, const uint8_t *buf, size_t size_)
++                 src[size + 2] = 0;
++                 src[size + 3] = 0;
++                 size += 4;
+++            } else if (s->lance_loop) {
+++                /*
+++                 * The FCS as it goes on the wire: the chip's own, or the
+++                 * last 4 bytes of what was sent
+++                 */
+++                uint32_t fcs = ~0;
+++                uint8_t *p = src;
+++
+++                memmove(src, buf, size);    /* buf is usually s->buffer */
+++                if (s->looptest == PCNET_LOOPTEST_CRC) {
+++                    while (p != &src[size])
+++                        CRC(fcs, *p++);
+++                    stl_le_p(p, ~fcs);
+++                    size += 4;
+++                } else if (size >= 4) {
+++                    while (p != &src[size - 4])
+++                        CRC(fcs, *p++);
+++                    crc_err = ldl_le_p(p) != ~fcs;
+++                }
++             } else if (s->looptest == PCNET_LOOPTEST_CRC ||
++                        !CSR_DXMTFCS(s) || size < MIN_BUF_SIZE+4) {
++                 uint32_t fcs = ~0;
++@@ -1343,8 +1362,25 @@ txagain:
++         if (CSR_LOOP(s)) {
++             if (BCR_SWSTYLE(s) == 1)
++                 add_crc = !GET_FIELD(tmd.status, TMDS, NOFCS);
+++            else if (s->lance_loop && !CSR_DXMTFCS(s))
+++                add_crc = 1;
++             s->looptest = add_crc ? PCNET_LOOPTEST_CRC : PCNET_LOOPTEST_NOCRC;
++-            qemu_receive_packet(qemu_get_queue(s->nic), s->buffer, s->xmit_pos);
+++            if (s->lance_loop && (s->csr[15] & 0x0010)) {
+++                /* COLL: every try collides; after 16 the chip gives up */
+++                SET_FIELD(&tmd.misc, TMDM, RTRY, 1);
+++                SET_FIELD(&tmd.status, TMDS, ERR, 1);
+++            } else if (s->lance_loop) {
+++                /* qemu_receive_packet pads unless the NIC says not to */
+++                NetClientState *nc = qemu_get_queue(s->nic);
+++                bool pad = nc->do_not_pad;
+++
+++                nc->do_not_pad = true;
+++                qemu_receive_packet(nc, s->buffer, s->xmit_pos);
+++                nc->do_not_pad = pad;
+++            } else {
+++                qemu_receive_packet(qemu_get_queue(s->nic), s->buffer,
+++                                    s->xmit_pos);
+++            }
++             s->looptest = 0;
++         } else {
++             if (s->nic) {
++diff --git a/hw/net/pcnet.h b/hw/net/pcnet.h
++index e048334..018da8f 100644
++--- a/hw/net/pcnet.h
+++++ b/hw/net/pcnet.h
++@@ -58,6 +58,14 @@ struct PCNetState_st {
++     int looptest;
++     /* STOP clears TXON, as on the chip; the DE422 self-test checks it */
++     bool stop_clears_txon;
+++    /*
+++     * Loopback as the LANCE does it: the FCS is added unless DXMTFCS is
+++     * set (with SWSTYLE 0 QEMU otherwise adds it only for ADD_FCS), as
+++     * it goes on the wire, and a short frame comes back as short as it
+++     * went; COLL (forced collision) ends in a retry error. HP's 98643
+++     * self-test checks all three.
+++     */
+++    bool lance_loop;
++     /*
++      * Receive as the Am7990 (the sysbus lance's am7990 property): it
++      * doesn't check the reserved bits of a receive descriptor's message
 diff --git a/debian/pve-qemu-kvm.lintian-overrides b/debian/pve-qemu-kvm.lintian-overrides
 index 6fb5116..799c744 100644
 --- a/debian/pve-qemu-kvm.lintian-overrides
