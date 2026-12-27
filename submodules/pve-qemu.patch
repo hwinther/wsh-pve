@@ -70,10 +70,10 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index 542c06b..7320a42 100644
+index 542c06b..8e20afc 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
-@@ -95,3 +95,429 @@ extra/0026-vhost-only-start-enabled-queues-and-only-stop-starte.patch
+@@ -95,3 +95,430 @@ extra/0026-vhost-only-start-enabled-queues-and-only-stop-starte.patch
  extra/0027-vhost-net-do-not-attach-the-backend-to-a-queue-that-.patch
  extra/0028-vhost-refuse-rings-outside-of-guest-RAM.patch
  extra/0029-vhost-use-the-started-state-for-dirty-logging-and-ri.patch
@@ -503,6 +503,7 @@ index 542c06b..7320a42 100644
 +wsh/0502-tests-qtest-test-SIP-of-the-LSI-53C895A-also-in-a-mi.patch
 +wsh/0503-hw-net-pcnet-hold-received-packets-while-the-RX-ring.patch
 +wsh/0504-hw-net-pcnet-chain-a-received-frame-through-as-many.patch
++wsh/0505-hw-net-pcnet-write-a-finished-receive-descriptor-onc.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -121926,6 +121927,84 @@ index 0000000..ffbe95a
 +             }
 + 
 + #undef PCNET_RECV_STORE
+diff --git a/debian/patches/wsh/0505-hw-net-pcnet-write-a-finished-receive-descriptor-onc.patch b/debian/patches/wsh/0505-hw-net-pcnet-write-a-finished-receive-descriptor-onc.patch
+new file mode 100644
+index 0000000..4335fe3
+--- /dev/null
++++ b/debian/patches/wsh/0505-hw-net-pcnet-write-a-finished-receive-descriptor-onc.patch
+@@ -0,0 +1,72 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] hw/net/pcnet: write a finished receive descriptor once
++
++pcnet_receive() cleared OWN in the last descriptor of a frame, read the
++descriptor back, and wrote it a second time with ENP and the length. The
++guest's CPUs run meanwhile. A driver that saw OWN clear in between took
++the buffer without ENP, and if it gave the buffer back at once, the
++second write took it away from the card again. The driver then waited
++for the card at this descriptor, and the card for the driver.
++
++It always was so, but a full ring hid it: the card dropped frames and
++went on. Now that a frame waits for its buffer, the wait can last until
++the driver gives up.
++
++Write everything else first, and OWN with the last write. In a frame
++that takes more than one buffer, each descriptor before the last is
++still written once, when the frame goes on in the next one.
++
++Tested: the new pcnet-rx-ring-test, rx-ring-full/once, sees OWN clear
++with ENP not yet set on every run without this change and passes with
++it, 3 runs each.
++
++Origin: https://github.com/hwinther/lemu/commit/f48d39af010d42794b497de0fc23170aaccb46a8
++---
++diff --git a/hw/net/pcnet.c b/hw/net/pcnet.c
++index b3cfafb..a5b459a 100644
++--- a/hw/net/pcnet.c
+++++ b/hw/net/pcnet.c
++@@ -1171,8 +1171,6 @@ ssize_t pcnet_receive(NetClientState *nc, const uint8_t *buf, size_t size_)
++     hwaddr rbadr = PHYSADDR(s, rmd.rbadr);          \
++     pcnet_dma_write(s, rbadr, src, count, CSR_BSWP(s)); \
++     src += count; remaining -= count;                           \
++-    SET_FIELD(&rmd.status, RMDS, OWN, 0);                       \
++-    RMDSTORE(&rmd, PHYSADDR(s,crda));                           \
++     pktcount++;                                                 \
++ } while (0)
++ 
++@@ -1185,21 +1183,31 @@ ssize_t pcnet_receive(NetClientState *nc, const uint8_t *buf, size_t size_)
++              */
++             while (remaining > 0 && pktcount < CSR_RCVRL(s)) {
++                 hwaddr nrda = pcnet_rdra_addr(s, CSR_RCVRC(s) - pktcount);
+++                struct pcnet_RMD next;
++ 
++ #ifdef PCNET_DEBUG_RMD
++                 PRINT_RMD(&rmd);
++ #endif
++-                RMDLOAD(&rmd, PHYSADDR(s,nrda));
++-                if (!GET_FIELD(rmd.status, RMDS, OWN)) {
+++                RMDLOAD(&next, PHYSADDR(s, nrda));
+++                if (!GET_FIELD(next.status, RMDS, OWN)) {
++                     break;
++                 }
+++                /* give the full buffer back and go on in the next one */
+++                SET_FIELD(&rmd.status, RMDS, OWN, 0);
+++                RMDSTORE(&rmd, PHYSADDR(s, crda));
+++                rmd = next;
++                 crda = nrda;
++                 PCNET_RECV_STORE();
++             }
++ 
++ #undef PCNET_RECV_STORE
++ 
++-            RMDLOAD(&rmd, PHYSADDR(s,crda));
+++            /*
+++             * Give the last buffer back with one write, when everything else
+++             * is in the descriptor: the guest's CPUs run meanwhile, and a
+++             * driver takes the buffer as soon as OWN is clear.
+++             */
+++            SET_FIELD(&rmd.status, RMDS, OWN, 0);
++             if (remaining == 0) {
++                 SET_FIELD(&rmd.msg_length, RMDM, MCNT, size);
++                 if (s->am7990) {
 diff --git a/debian/pve-qemu-kvm.lintian-overrides b/debian/pve-qemu-kvm.lintian-overrides
 index 6fb5116..799c744 100644
 --- a/debian/pve-qemu-kvm.lintian-overrides
