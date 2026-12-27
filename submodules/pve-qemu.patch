@@ -70,10 +70,10 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index 542c06b..c6376cc 100644
+index 542c06b..2acd41d 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
-@@ -95,3 +95,427 @@ extra/0026-vhost-only-start-enabled-queues-and-only-stop-starte.patch
+@@ -95,3 +95,428 @@ extra/0026-vhost-only-start-enabled-queues-and-only-stop-starte.patch
  extra/0027-vhost-net-do-not-attach-the-backend-to-a-queue-that-.patch
  extra/0028-vhost-refuse-rings-outside-of-guest-RAM.patch
  extra/0029-vhost-use-the-started-state-for-dirty-logging-and-ri.patch
@@ -501,6 +501,7 @@ index 542c06b..c6376cc 100644
 +wsh/0500-tests-qtest-test-SDTR-on-the-LSI-53C895A.patch
 +wsh/0501-hw-scsi-lsi53c895a-keep-SIP-set-until-SIST0-and-SIST.patch
 +wsh/0502-tests-qtest-test-SIP-of-the-LSI-53C895A-also-in-a-mi.patch
++wsh/0503-hw-net-pcnet-hold-received-packets-while-the-RX-ring.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -121738,6 +121739,77 @@ index 0000000..26ca112
 +     }
 +     return g_test_run();
 + }
+diff --git a/debian/patches/wsh/0503-hw-net-pcnet-hold-received-packets-while-the-RX-ring.patch b/debian/patches/wsh/0503-hw-net-pcnet-hold-received-packets-while-the-RX-ring.patch
+new file mode 100644
+index 0000000..103a998
+--- /dev/null
++++ b/debian/patches/wsh/0503-hw-net-pcnet-hold-received-packets-while-the-RX-ring.patch
+@@ -0,0 +1,65 @@
++From: Antoni Sawicki <as@tenoware.com>
++Subject: [PATCH] hw/net/pcnet: hold received packets while the RX ring is full
++
++Host backends burst far faster than a wire and every frame that found no
++free descriptor was dropped, stalling NFS and SMB on retransmit timeouts.
++Queue it instead and flush on CSR0 writes and from the poll timer.
++
++Origin: https://github.com/tenox7/lemu/commit/529d2dd7568673351d7390a921450c46d964c814
++---
++diff --git a/hw/net/pcnet.c b/hw/net/pcnet.c
++index bf53627..754501d 100644
++--- a/hw/net/pcnet.c
+++++ b/hw/net/pcnet.c
++@@ -1071,6 +1071,18 @@ ssize_t pcnet_receive(NetClientState *nc, const uint8_t *buf, size_t size_)
++ #ifdef PCNET_DEBUG_RMD
++             printf("pcnet - no buffer: RCVRC=%d\n", CSR_RCVRC(s));
++ #endif
+++            /*
+++             * Ring full: hold the packet until the guest returns buffers.
+++             * Host backends burst far faster than a wire, so dropping it
+++             * stalls NFS and TCP on retransmit timeouts.
+++             */
+++            if (!s->looptest) {
+++                if (!timer_pending(s->poll_timer)) {
+++                    timer_mod(s->poll_timer, pcnet_get_next_poll_time(s,
+++                              qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL)));
+++                }
+++                return 0;
+++            }
++             s->csr[0] |= 0x1000; /* Set MISS flag */
++             CSR_MISSC(s)++;
++         } else {
++@@ -1355,6 +1367,16 @@ static void pcnet_poll(PCNetState *s)
++     }
++ }
++ 
+++/* Retry packets pcnet_receive() held back while the RX ring was full */
+++static void pcnet_rx_flush(PCNetState *s)
+++{
+++    NetClientState *nc = qemu_get_queue(s->nic);
+++
+++    if (nc->receive_disabled) {
+++        qemu_flush_queued_packets(nc);
+++    }
+++}
+++
++ static void pcnet_poll_timer(void *opaque)
++ {
++     PCNetState *s = opaque;
++@@ -1383,6 +1405,7 @@ static void pcnet_poll_timer(void *opaque)
++         timer_mod(s->poll_timer,
++             pcnet_get_next_poll_time(s,qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL)));
++     }
+++    pcnet_rx_flush(s);
++ }
++ 
++ 
++@@ -1416,6 +1439,7 @@ static void pcnet_csr_writew(PCNetState *s, uint32_t rap, uint32_t new_value)
++         if (CSR_TDMD(s)) {
++             pcnet_transmit(s);
++         }
+++        pcnet_rx_flush(s);
++         return;
++     case 1:
++     case 2:
 diff --git a/debian/pve-qemu-kvm.lintian-overrides b/debian/pve-qemu-kvm.lintian-overrides
 index 6fb5116..799c744 100644
 --- a/debian/pve-qemu-kvm.lintian-overrides
