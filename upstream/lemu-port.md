@@ -547,6 +547,11 @@ seen on plain QEMU 11.1.3. LEMU has two of the three crashes covered another way
   VM (`0516`) and doesn't take a command that arrives without the controller's part (`0520`); from the code,
   not tried there.
 
+`wsh/0524` (2026-12-27) takes from the same import how a command that ends while disconnected gives its status: the
+target reselects. LEMU does it with `task-attributes=on` only, so by the code its default still has the crash. Two things
+that LEMU has as QEMU has them, from the code, not tried there: SCRIPTS go on while the disks are reset
+(`0526`), and a read of DSTAT doesn't clear it while INTF is set (`0528`). Both may be offered to LEMU.
+
 Looked at and not taken:
 
 - [`16020a652e`](https://github.com/tenox7/lemu/commit/16020a652e) (a command byte ends the wait after F8): QEMU 11.1.3 has no wait after F8. It
