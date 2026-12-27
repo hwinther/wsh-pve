@@ -422,6 +422,8 @@ maintains the patches.
 | `0519-tests-qtest-test-a-migration-of-the-LSI-53C895A-with` | `lsi53c895a-test` `migrate/open`, `migrate/busy` and `migrate/refused`: open reads with a part taken, 1 MB transfers under way, and a flush that can't be saved | ours | not in QEMU; with the fix |
 | `0520-hw-scsi-lsi53c895a-go-on-with-a-command-from-an-olde` | LSI: a command that an older QEMU sent without the controller's part goes on, or is reported as aborted. It never ended, and the guest's bus reset then ended QEMU (`lsi_request_cancelled()`) | ours | not in QEMU; as above |
 | `0521-tests-qtest-test-a-command-of-the-LSI-53C895A-from-a` | `lsi53c895a-test` `migrate/from-old`: streams as an older QEMU sends them | ours | not in QEMU; with the fix |
+| `0522-hw-net-sunhme-the-card-s-own-address-in-its-MAC-ad` | The PCI `sunhme` has its own MAC address in its MAC address registers after a reset, as the sungem model has. OpenBIOS 0057 makes each card's `local-mac-address` from them; under OpenBIOS nothing else tells it the address of a card ("Two sunhme under OpenBIOS"). The SBus card is as before (its FCode has the address) | ours | not proposed yet |
+| `0523-tests-qtest-test-the-MAC-address-registers-of-a-su` | New `sun4u-sunhme-mac-test`: two cards' registers at the start, and after a system reset when the guest had written the first one's address into both. Fails without 0522 (the registers are 0) | ours | not proposed yet |
 
 The ESCC, cg3, SunOS idle, `%fsr` (0026) and CS4231 sound (0028-0029) patches are by Antoni Sawicki, from [LEMU](https://github.com/tenox7/lemu), a QEMU
 fork for vintage machines (GPLv2, like QEMU). LEMU states that its code won't be sent to QEMU, so we
@@ -707,6 +709,7 @@ build date (within two days of the package's `qemu-system-sparc64`; QEMU 11.1.3'
 | `0054-sparc64-probe-the-upa-graphics-slot-for-a-card-with-fcode` | OpenBIOS didn't look at the UPA graphics slot (port 0x1e, `0x1fc.0000.0000`), so `-vga ffb` had no node and no console. After the PCI scan it now reads byte 0 there, as OpenBoot does, and runs a card's FCode in a new node under the root (`Probing UPA slot at 1e,0`): `/SUNW,ffb@1e,0` with the node OpenBoot builds from the same FCode, the console and the `screen` alias on it. An empty slot is a bus error (trap 0x32), which a new handler skips while the probe reads; the root gets `map-in`/`map-out` for the card's FCode. See "The Creator3D under OpenBIOS" | not reported |
 | `0055-sparc64-boot-past-an-empty-cd-rom-instead-of-trapping` | `-boot d` with no disc stopped at `Trying cdrom:f...` with `Unhandled Exception 0x34`: the REQUEST SENSE after the failed TEST UNIT READY read into `cmd->sense`, at an odd offset of `struct atapi_command`, with 16-bit stores. A buffer at an odd address now goes a word at a time. Then `Trying cdrom...` took 0x30: `ob_ide_open` had opened the deblocker and interposed the disk-label before it failed; it now fails first. The retry in `ob_ide_atapi_packet` sent REQUEST SENSE again rather than the command (both share the channel's command block): it keeps the command, and retries after a UNIT ATTENTION too. With no disc the firmware now tries each boot device and stops at `0 >` | not reported (OpenBIOS code, may send) |
 | `0056-sparc64-give-options-the-size-of-the-console-fb8-install-sets-up` | GRUB (Debian 12's CD) sizes its menu by `/options` `screen-#columns` and `screen-#rows`, which `setup_video()` set from QEMU's width and height over an 8x8 cell (128 x 96 at the default 1024x768); the console `fb8-install` sets up had other numbers (the Creator3D's FCode: 80 x 34; OpenBIOS's VGA: 128 x 76 with its 8x10 cell). On the Creator3D GRUB drew a 126-column box into an 80 x 34 console, the lines wrapped and scrolled, and the menu went off the top: a white screen with the cursor. `fb8-install` now sets both to the `#columns` and `#lines` it installs, as OpenBoot's are the size of its console (80 and 34). See "GRUB's menu on the Creator3D under OpenBIOS" | not reported (OpenBIOS code, may send) |
+| `0057-sparc64-give-each-sunhme-its-local-mac-address` | The `sunhme` nodes had no `local-mac-address`, so Solaris and NetBSD gave every card the machine's address, the first card's, also with `-prom-env local-mac-address?=true`. Each node now has the property, read from the card's MAC address registers (pve-qemu `wsh/0522`; with an older QEMU they are 0 and the node stays without it), and `/options` has `local-mac-address?`, false by default as on a real Ultra 5/10. See "Two sunhme under OpenBIOS" | not reported (OpenBIOS code, may send) |
 
 `0043-sun4v-add-the-sun4v-ldom-architecture` is the firmware of `-M sun4v-ldom` (`wsh/0325`; Tiago
 Costa's sun4v port of OpenBIOS, taken by LEMU in [LEMU `ad9980b6`](https://github.com/tenox7/lemu/commit/ad9980b6a1)). The Dockerfile builds it on its
@@ -8656,7 +8659,7 @@ transport failed`, so DMA didn't fail in these runs. Whether Solaris used DMA or
 **The sun4u system MAC (pve-qemu `wsh/0034`-`0035`, in review, 2026-11-18).** OpenBIOS gives the
 guest the IDPROM's MAC address as the system's, and its `sunhme` node has no `local-mac-address`.
 NetBSD's `hme` and `wm` and Solaris's `hme` (OBP's default `local-mac-address?=false`) program that
-address into the NIC. QEMU's sun4u filled the IDPROM from the onboard `-nic` only; qemu-server and
+address into the NIC. (Since OpenBIOS 0057 the node has one; "Two sunhme under OpenBIOS".) QEMU's sun4u filled the IDPROM from the onboard `-nic` only; qemu-server and
 the lab add the NIC with `-device`, which doesn't exist yet when the NVRAM is written, so the IDPROM
 had `52:54:00:12:34:56` for every VM. With 0034, sun4u writes the IDPROM again once the machine is
 complete: from the first `sunhme`, else from the first NIC of any model; with an onboard `-nic`, or
@@ -10457,8 +10460,8 @@ the card's own in the runs below (made with true). Two NICs with one address are
 not on one, and the PVE firewall's MAC filter should drop the second one's frames.
 
 **qemu-server** passes `-prom-env local-mac-address?=true` for a VM with OpenBoot and more than one
-`sunhme`, whatever else it has; one `sunhme`, OpenBIOS and the other machines have the command line
-they had. `args` comes last and QEMU takes the last value, so a `-prom-env local-mac-address?=...`
+`sunhme`, whatever else it has (under OpenBIOS too since "Two sunhme under OpenBIOS"); one `sunhme` and
+the other machines have the command line they had. `args` comes last and QEMU takes the last value, so a `-prom-env local-mac-address?=...`
 there wins. A pve-qemu-kvm without `wsh/0471` warns (`OpenBoot: -prom-env local-mac-address? is not
 supported`) and starts the VM. cfg2cmd: `sparc64-openboot-serial` (two `sunhme`),
 `sparc64-openboot-local-mac-args`, `sparc64-openboot-one-sunhme` (and an e1000) and
@@ -10503,6 +10506,73 @@ bridges' addresses as peers, 1000-byte pings both ways):
 
 Not tested: anything through PVE (the MAC filter, a live migration between nodes), and more than two
 NICs in a guest (three at `ok` and in the qtest).
+
+### Two sunhme under OpenBIOS (pve-qemu `wsh/0522`-`0523`, OpenBIOS `0057`, qemu-server, 2026-12-27)
+
+**Seen.** On a PVE node, OpenBIOS, two `sunhme` with `firewall=1`: Solaris 9 and NetBSD 11.1 gave both
+cards net0's address, and the firewall's MAC filter dropped everything from net1. Under OpenBoot the
+same VM was right ("A second NIC under OpenBoot").
+
+**Cause.** Both drivers take a card's own address only if `/options` `local-mac-address?` is `true` and
+the card's node has `local-mac-address`; else the machine's, from `/idprom`. OpenBIOS had neither.
+`-prom-env` did set the variable, as OpenBIOS takes any name, but its `sunhme` node never had the
+property. The firmware also had nowhere to read it: the cards have no expansion ROM under OpenBIOS, and
+the MAC address registers were 0 after a reset. Shown on the unchanged build with NetBSD 11.1, with the
+property typed at OpenBIOS's prompt before `boot`:
+
+| Unchanged QEMU and OpenBIOS | hme1 |
+| --- | --- |
+| nothing | hme0's address |
+| `-prom-env local-mac-address?=true` | hme0's |
+| `local-mac-address` in both nodes by hand | hme0's |
+| both | its own |
+
+**Fix.** `wsh/0522`: the PCI card's MAC address registers hold its `mac` after a reset, as the sungem
+model does it. OpenBIOS `0057`: each `sunhme` node gets `local-mac-address` from them, and `/options` has
+`local-mac-address?`, false by default. qemu-server passes `-prom-env local-mac-address?=true` for a VM
+with more than one `sunhme`, now under both firmwares. The real chip has no address in its registers
+before the firmware or a driver writes one; a ROM with VPD, as under OpenBoot, would be closer to a real
+card, but would add a BAR and a migrated memory block to every OpenBIOS VM with a `sunhme`. One card,
+and every VM with the variable false, uses the machine's address as before.
+
+**Results** (lab, QEMU run directly, each NIC a tap device on its own bridge, 1024 MB, ttya, the stored disks;
+the address the guest shows, and the source addresses of its frames in a capture on each netdev;
+three pings from the host to each card were answered in every row):
+
+| Guest, firmware | Cards | `local-mac-address?` | Before | With the fix |
+| --- | --- | --- | --- | --- |
+| NetBSD 11.1, OpenBIOS | 2 | true | hme1 has hme0's address, 18 of 18 frames | its own, 18 of 18 |
+| NetBSD 11.1, OpenBIOS | 2 | not set, or false | hme0's (not set) | hme0's in both, as meant |
+| NetBSD 11.1, OpenBIOS | 4 | true | not run | all four their own |
+| NetBSD 11.1, OpenBIOS | 1 | not set | its own | its own |
+| NetBSD 11.1, OpenBIOS | 2 and an `e1000` | true | not run | both `sunhme` their own; `wm0` has hme0's |
+| NetBSD 11.1, OpenBoot 3.31 | 2 | true | both their own | both their own |
+| Solaris 9, OpenBIOS | 2 | true | hme0's, 13 of 13 | its own, 14 of 14 |
+| Solaris 9, OpenBIOS | 2 | not set | hme0's, 13 of 13 | hme0's, as meant |
+| Solaris 9, OpenBIOS | 1 | not set | not run | its own |
+| Solaris 9, OpenBoot 3.31 | 2 | true | not run | both their own |
+| Solaris 10, OpenBIOS | 2 | true | hme0's, 22 of 22 | its own, 23 of 23 |
+| Solaris 2.6, 7 and 8, OpenBIOS | 2 | true | not run | both their own |
+| OpenBSD 8.0, OpenBIOS | 2 | not set before, true with the fix | hme0's, 9 of 9 | its own, 9 of 9 |
+| FreeBSD 12.4, OpenBIOS | 2 | not set before, true with the fix | hme0's, 9 of 9 | its own, 9 of 9 |
+| Debian 13, OpenBIOS | 2 | true | not run | the first one's (the driver ignores the firmware); its own after `ip link set` down, address, up |
+
+"Before" is the build without `wsh/0522` and `0057`. Either half alone changes nothing (new QEMU with the
+old OpenBIOS, and the other way round, NetBSD).
+
+**Snapshots and migration** (NetBSD 11.1, saved to a file and loaded): from the old build into the new one
+with the variable true, hme1 keeps hme0's address, also after a reboot in the guest: NVRAM and firmware
+come with the state. It gets its own when the VM is stopped and started. New to new, and new to the old
+build, load and keep each card's own address, also after a reboot.
+
+**Not fixed: `e1000` in NetBSD.** `wm` takes the machine's address too, so an `e1000` next to a `sunhme`
+sends from the `sunhme`'s address (one `sunhme`, the variable not set: before and after this; two, true: after). `rtl8139` uses its own.
+
+**Tests.** qtest `sun4u-sunhme-mac-test` (`wsh/0523`; fails without `wsh/0522`); lab cases
+`nb111-net2-sparc64`, `nb111-net2-default-sparc64` and `sol9-openbios-net2`; cfg2cmd
+`sparc64-two-sunhme`.
+
+Not tested: through PVE with the packages (the MAC filter itself, a live migration between nodes).
 
 ### Floating point under Linux: `movcc` and `alignaddr` with the FPU off (`wsh/0486`-`0488`, 2026-12-26)
 
@@ -12201,7 +12271,7 @@ Tested in the e2e container (`e2e/tests/sparc-profiles.spec.ts`), without a gues
 ## Known gaps
 
 - **Sun's OpenBoot on sun4u:** no `nvram0`; in Linux a second `sunhme` has the first one's MAC
-  address until it gets its own in the guest ("A second NIC under OpenBoot").
+  address until it gets its own in the guest, under OpenBIOS too ("A second NIC under OpenBoot").
 - **Sound:** SS-5 only, playback only, and not in the web console ("Audio").
 - **CD as a disk in the web UI:** `cd_as_disk=1` (see "Supported profiles") has no field in the CD/DVD
   editor; the editor keeps it when the medium is changed or ejected.

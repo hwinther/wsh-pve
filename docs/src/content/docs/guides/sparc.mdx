@@ -962,6 +962,38 @@ every sun4u guest had 52:54:00:12:34:56 and Solaris host id `80123456`; after th
 existing VM comes up with its own MAC and a new host id (intended, but software licensed to the old
 host id needs a new key). Details: `submodules/SPARC.md`, "The sun4u system MAC".
 
+### Two or more NICs on sun4u
+
+With two or more `sunhme` each card has the MAC address of its `netX`, so traffic from all of them
+passes the firewall's MAC filter. Solaris and NetBSD use the cards' own addresses only when the
+firmware's `local-mac-address?` is true. It is false by default, as on a real Ultra 5/10, and every
+card then has the first one's address. qemu-server sets it to true for a VM with more than one
+`sunhme`, and only then. To go back to the real machine's way:
+
+```bash
+qm set <vmid> --args '-prom-env local-mac-address?=false'
+```
+
+- **Versions.** Under OpenBoot this needs a pve-qemu-kvm with `wsh/0471` (an older one starts the VM
+  with a warning). Under OpenBIOS it needs `wsh/0522` and OpenBIOS patch 0057 in pve-qemu-kvm, and the
+  qemu-server that came with them; with an older package of either, the cards keep the first one's
+  address.
+- **After the update** the second card gets a new address in Solaris and the BSDs the next time the VM is
+  stopped and started: check DHCP reservations and firewall rules made for the old one. A VM that is
+  migrated live, or goes back to a snapshot with RAM, keeps the addresses it has, under OpenBoot until
+  the guest reboots, under OpenBIOS until the VM is stopped and started.
+- **NetBSD** gives an `e1000` the first `sunhme`'s address too, whatever the firmware says. Use
+  `sunhme` for every NIC, or `rtl8139`, which keeps its own.
+- **Linux** always takes the first card's address for every `sunhme`, whatever the firmware says. Give
+  the second card its own in the guest, with the link down (the driver refuses it while the link is up);
+  it lasts until the guest reboots:
+
+  ```bash
+  ip link set <if> down
+  ip link set <if> address <the MAC address of net1>
+  ip link set <if> up
+  ```
+
 ### Solaris 8 and 9 on sun4u
 
 Solaris 9 9/05 (the DVD) and Solaris 8 2/02 (the Installation CD, then Software 1 of 2) install with
@@ -1113,14 +1145,8 @@ qm set <vmid> --bios ultra5-obp-3.31.bin --memory 1024   # back: qm set <vmid> -
   OpenBoot gives them no MAC address, and Solaris has no driver for them. Without a `sunhme` (no NIC,
   or only virtio, e1000 or rtl8139) the board still has its own one, with no network behind it, as
   a real Ultra 5/10 does: FreeBSD's loader needs it.
-- **MAC addresses with two or more `sunhme`.** Each has the address of its `netX`: qemu-server sets
-  OpenBoot's `local-mac-address?` to true for such a VM. It is false by default, as on a real Ultra
-  5/10, and Solaris and NetBSD then use the first NIC's address on all of them;
-  `qm set <vmid> --args '-prom-env local-mac-address?=false'` brings that back. With a pve-qemu-kvm
-  without `wsh/0471` the VM starts with a warning and the NICs are as before. A VM that is migrated
-  live to an updated node keeps its addresses until the guest reboots. Linux's `sunhme` driver always
-  takes the first NIC's address; give the second its own in the guest
-  (`ip link set eth1 address ...`).
+- **MAC addresses with two or more `sunhme`.** Each has the address of its `netX`, in Linux only once
+  you set it in the guest: [Two or more NICs on sun4u](#two-or-more-nics-on-sun4u).
 - **Settings don't persist yet.** No NVRAM volume on sparc64: a `setenv` at the `ok` prompt lasts
   until the VM stops, and qemu-server sets `boot-device` at every start.
 - **Solaris installed under OpenBIOS boots under OpenBoot** (and back) without changes, but its NIC

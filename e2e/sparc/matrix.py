@@ -539,6 +539,10 @@ NB_NET64 = {"NET": "user",
             "COMMANDS": "dhcpcd -w -1 2>&1 | tail -1; ifconfig -a | grep 'inet ' ;; ftp -4 -o /tmp/r "
                         "http://cdn.netbsd.org/pub/NetBSD/README >/dev/null 2>&1; test -s /tmp/r && echo FETCHED",
             "CHECK": r"inet 10\.0\.2\.15 ;; FETCHED"}
+HME2_64 = {"NET": "user",
+           "EXTRA": "-netdev user,id=net1,net=10.0.3.0/24 -device sunhme,mac=52:54:00:aa:bb:02,netdev=net1,bus=pciB",
+           "COMMANDS": "ifconfig hme0 | grep address:; ifconfig hme1 | grep address: ;; pkill dhcpcd; sleep 2; "
+                       "ifconfig hme1 inet 10.0.3.15 netmask 255.255.255.0 up; sleep 4; ping -c 3 10.0.3.2"}
 MATRICES["sparc64"] = [
     ("nb111-cd-sparc64", "sparc64-boot-cd.py", None, NB111_CD64, {"GUEST": "netbsd"}),
     ("nb93-cd-sparc64", "sparc64-boot-cd.py", None, NB93_CD64, {"GUEST": "netbsd"}),
@@ -565,6 +569,15 @@ MATRICES["sparc64"] = [
       "DI_ARGS": "debian-installer/framebuffer=false", "EXPECT": r"Select a language|Choose a language"}),
     ("nb111-install-sparc64", "netbsd-install-sparc64.py", None, NB111_CD64, {}),
     ("nb111-disk-sparc64", "sparc64-boot-disk.py", NB111_64, None, {"GUEST": "netbsd", "BOOTS": "2", **NB_NET64}),
+    # two sunhme with local-mac-address? true, as qemu-server passes it for more than one: each has its
+    # own address (openbios patch 0057 with pve-qemu wsh/0522; without either hme1 has hme0's), and
+    # without it both have the first one's, as on a real Ultra 5/10. A ping of the second one's gateway
+    ("nb111-net2-sparc64", "sparc64-boot-disk.py", NB111_64, None,
+     {"GUEST": "netbsd", **HME2_64, "PROM_ENV": "local-mac-address?=true",
+      "CHECK": r"address: 52:54:00:12:34:56\s+address: 52:54:00:aa:bb:02 ;; [1-3] packets received"}),
+    ("nb111-net2-default-sparc64", "sparc64-boot-disk.py", NB111_64, None,
+     {"GUEST": "netbsd", **HME2_64,
+      "CHECK": r"address: 52:54:00:12:34:56\s+address: 52:54:00:12:34:56 ;; [1-3] packets received"}),
     # virtio-net-pci as the NIC and a virtio-blk disk (the CD as a read-only disk): NetBSD drives both;
     # OpenBIOS doesn't boot from virtio-blk, so the system disk stays on IDE
     ("nb111-virtio-sparc64", "sparc64-boot-disk.py", NB111_64, NB111_CD64,
@@ -817,6 +830,14 @@ MATRICES["openboot-features"] = [
       "PROM_ENV": "local-mac-address?=true",
       "EXTRA": "-netdev user,id=net1,net=10.0.3.0/24 -device sunhme,mac=52:54:00:aa:bb:02,netdev=net1,bus=pciB",
       "COMMANDS": "ifconfig hme2 plumb 10.0.3.15 netmask 255.255.255.0 up 2>&1; sleep 4; ifconfig hme2"
+                  " ;; ping 10.0.3.2 5",
+      "CHECK": r"ether 52:54:0:aa:bb:2 ;; 10\.0\.3\.2 is alive"}),
+    # the same under OpenBIOS (patch 0057 with pve-qemu wsh/0522), both cards on pciB
+    ("sol9-openbios-net2", "sparc64-boot-disk.py", "install-sol9-sun4u.raw", None,
+     {"GUEST": "solaris", **LEMU_PW, **OBP_FAIL, "MEM": "1024", "NET": "user", "TIMEOUT": "1800",
+      "PROM_ENV": "local-mac-address?=true",
+      "EXTRA": "-netdev user,id=net1,net=10.0.3.0/24 -device sunhme,mac=52:54:00:aa:bb:02,netdev=net1,bus=pciB",
+      "COMMANDS": "ifconfig hme1 plumb 10.0.3.15 netmask 255.255.255.0 up 2>&1; sleep 4; ifconfig hme1"
                   " ;; ping 10.0.3.2 5",
       "CHECK": r"ether 52:54:0:aa:bb:2 ;; 10\.0\.3\.2 is alive"}),
     # FreeBSD 12.4 with no NIC: the board's hme is there all the same (pve-qemu wsh/0267; without it
