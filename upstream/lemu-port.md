@@ -536,6 +536,17 @@ branch `fix/pcnet-rx-descriptor-once` (`62db20122e`, on `master` at `a90cf450c1`
 reset value, not carried here; CSR76 and CSR78 (`0509`), not on LEMU's `master` yet; and the poll timer's
 re-entrancy guard, from pve-qemu.
 
+`wsh/0513`-`0521` (2026-12-26) are fixes of our own for the LSI 53C895A, written from QEMU's code and
+seen on plain QEMU 11.1.3. LEMU has two of the three crashes covered another way:
+
+- `0513`, `blk_lock_medium()` and `blk_eject()` as `co_wrapper_mixed`: the same two words are changed in LEMU's
+  import of the IA-64 target ([`9921aba710`](https://github.com/tenox7/lemu/commit/9921aba710)). QEMU's rules for
+  these functions leave little choice; the reason and the test are ours.
+- `0518`, open commands in a migration: LEMU refuses with `-EBUSY`. Here they go with the VM, because a guest with
+  busy disks nearly always has some, and LEMU's way it could not be migrated. LEMU also starts I/O in the stopped
+  VM (`0516`) and doesn't take a command that arrives without the controller's part (`0520`); from the code,
+  not tried there.
+
 Looked at and not taken:
 
 - [`16020a652e`](https://github.com/tenox7/lemu/commit/16020a652e) (a command byte ends the wait after F8): QEMU 11.1.3 has no wait after F8. It
