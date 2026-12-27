@@ -10572,7 +10572,26 @@ sends from the `sunhme`'s address (one `sunhme`, the variable not set: before an
 `nb111-net2-sparc64`, `nb111-net2-default-sparc64` and `sol9-openbios-net2`; cfg2cmd
 `sparc64-two-sunhme`.
 
-Not tested: through PVE with the packages (the MAC filter itself, a live migration between nodes).
+**Through PVE** (2026-12-27, one node, pve-qemu-kvm 11.1.3-7+wsh11 and qemu-server 9.2.26+wsh17, two `sunhme`
+with `firewall=1`, OpenBIOS): Solaris 9 and NetBSD 11.1 have their own address on both cards, and both nets
+pass the MAC filter. With 11.1.3-7+wsh8 and 9.2.26+wsh16 everything from net1 was dropped.
+
+Not tested: a live migration between two nodes.
+
+### The LSI 53C895A with busy disks, through PVE (`wsh/0513`-`0521`, 2026-12-27)
+
+One node, Alpine 3.24.4 on `scsihw: lsi` with three busy disks, pve-qemu-kvm 11.1.3-7+wsh8 and
+qemu-server 9.2.26+wsh16 against 11.1.3-7+wsh11 and 9.2.26+wsh17:
+
+| | Old packages | New packages |
+| --- | --- | --- |
+| open the SCSI CD-ROM | QEMU ended, 6 of 6 | 6 of 6 runs of 60 s fine |
+| `qm snapshot --vmstate 1` | QEMU ended, 2 of 11 | 12 of 12 fine |
+| `qm rollback` | failed, 1 of 4 | 12 of 12 fine |
+| `qm suspend --todisk 1`, then start | failed, 2 of 2 | 5 of 5 fine |
+| snapshots that the old package took under load, loaded by the new one | | 5 of 5 fine |
+
+Not tested: a live migration between two nodes.
 
 ### Floating point under Linux: `movcc` and `alignaddr` with the FPU off (`wsh/0486`-`0488`, 2026-12-26)
 
