@@ -70,10 +70,10 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index 542c06b..f308776 100644
+index 542c06b..fe71ab0 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
-@@ -95,3 +95,435 @@ extra/0026-vhost-only-start-enabled-queues-and-only-stop-starte.patch
+@@ -95,3 +95,436 @@ extra/0026-vhost-only-start-enabled-queues-and-only-stop-starte.patch
  extra/0027-vhost-net-do-not-attach-the-backend-to-a-queue-that-.patch
  extra/0028-vhost-refuse-rings-outside-of-guest-RAM.patch
  extra/0029-vhost-use-the-started-state-for-dirty-logging-and-ri.patch
@@ -509,6 +509,7 @@ index 542c06b..f308776 100644
 +wsh/0508-tests-qtest-test-a-frame-in-many-receive-buffers-of.patch
 +wsh/0509-hw-net-pcnet-take-CSR76-and-CSR78-as-two-s-complemen.patch
 +wsh/0510-tests-qtest-test-the-PCnet-s-ring-length-registers.patch
++wsh/0511-hw-net-pcnet-let-a-board-clear-txon-on-stop.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -122651,6 +122652,51 @@ index 0000000..70e1468
 +     }
 +     return g_test_run();
 + }
+diff --git a/debian/patches/wsh/0511-hw-net-pcnet-let-a-board-clear-txon-on-stop.patch b/debian/patches/wsh/0511-hw-net-pcnet-let-a-board-clear-txon-on-stop.patch
+new file mode 100644
+index 0000000..8821974
+--- /dev/null
++++ b/debian/patches/wsh/0511-hw-net-pcnet-let-a-board-clear-txon-on-stop.patch
+@@ -0,0 +1,39 @@
++From: Antoni Sawicki <as@tenoware.com>
++Subject: [PATCH] hw/net/pcnet: let a board clear txon on stop
++
++The LANCE clears TXON when the driver sets STOP. QEMU's pcnet sets it
++instead. The DE422 self-test in the Jensen firmware checks this bit and
++fails with error 0174. A board can now set stop_clears_txon to get the
++chip's behaviour. Other boards are unchanged.
++
++No board here sets it.
++
++Origin: https://github.com/tenox7/lemu/commit/0022c238a9e64c54763d5abff99406637a6152d3
++---
++diff --git a/hw/net/pcnet.c b/hw/net/pcnet.c
++index f35501a..048c24a 100644
++--- a/hw/net/pcnet.c
+++++ b/hw/net/pcnet.c
++@@ -899,6 +899,9 @@ static void pcnet_stop(PCNetState *s)
++ #endif
++     s->csr[0] &= ~0xffeb;
++     s->csr[0] |= 0x0014;
+++    if (s->stop_clears_txon) {
+++        s->csr[0] &= ~0x0010;
+++    }
++     s->csr[4] &= ~0x02c2;
++     s->csr[5] &= ~0x0011;
++     pcnet_poll_timer(s);
++diff --git a/hw/net/pcnet.h b/hw/net/pcnet.h
++index 092abf5..e048334 100644
++--- a/hw/net/pcnet.h
+++++ b/hw/net/pcnet.h
++@@ -56,6 +56,8 @@ struct PCNetState_st {
++     bool lance_compat;
++     int tx_busy;
++     int looptest;
+++    /* STOP clears TXON, as on the chip; the DE422 self-test checks it */
+++    bool stop_clears_txon;
++     /*
++      * Receive as the Am7990 (the sysbus lance's am7990 property): it
++      * doesn't check the reserved bits of a receive descriptor's message
 diff --git a/debian/pve-qemu-kvm.lintian-overrides b/debian/pve-qemu-kvm.lintian-overrides
 index 6fb5116..799c744 100644
 --- a/debian/pve-qemu-kvm.lintian-overrides
