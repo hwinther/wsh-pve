@@ -70,10 +70,10 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index 542c06b..1634617 100644
+index 542c06b..f308776 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
-@@ -95,3 +95,433 @@ extra/0026-vhost-only-start-enabled-queues-and-only-stop-starte.patch
+@@ -95,3 +95,435 @@ extra/0026-vhost-only-start-enabled-queues-and-only-stop-starte.patch
  extra/0027-vhost-net-do-not-attach-the-backend-to-a-queue-that-.patch
  extra/0028-vhost-refuse-rings-outside-of-guest-RAM.patch
  extra/0029-vhost-use-the-started-state-for-dirty-logging-and-ri.patch
@@ -507,6 +507,8 @@ index 542c06b..1634617 100644
 +wsh/0506-hw-net-pcnet-let-a-waiting-frame-not-jump-over-a-buf.patch
 +wsh/0507-tests-qtest-test-the-pcnet-s-receive-ring.patch
 +wsh/0508-tests-qtest-test-a-frame-in-many-receive-buffers-of.patch
++wsh/0509-hw-net-pcnet-take-CSR76-and-CSR78-as-two-s-complemen.patch
++wsh/0510-tests-qtest-test-the-PCnet-s-ring-length-registers.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -122503,6 +122505,149 @@ index 0000000..24480b6
 +         qtest_add_func("/pcnet/rx-ring-full/order", test_ring_order);
 +         qtest_add_func("/pcnet/rx-ring-full/once", test_ring_once);
 ++        qtest_add_func("/pcnet/rx-chain", test_chain);
++     }
++     return g_test_run();
++ }
+diff --git a/debian/patches/wsh/0509-hw-net-pcnet-take-CSR76-and-CSR78-as-two-s-complemen.patch b/debian/patches/wsh/0509-hw-net-pcnet-take-CSR76-and-CSR78-as-two-s-complemen.patch
+new file mode 100644
+index 0000000..a0b1921
+--- /dev/null
++++ b/debian/patches/wsh/0509-hw-net-pcnet-take-CSR76-and-CSR78-as-two-s-complemen.patch
+@@ -0,0 +1,37 @@
++From: Jade Nekotenshi <nekotenshi0@gmail.com>
++Subject: [PATCH] hw/net/pcnet: take CSR76 and CSR78 as two's complements
++
++The chip's ring length registers hold the two's complement of the length.
++pcnet took what was written as the length itself, so a driver that sets a
++ring of 64 with 0xffc0 got one of 65472, and the card looked for its
++descriptors far outside the ring. Reads returned the plain length too.
++
++NEXTSTEP 3.3's AMDPCnet32 driver sets both registers after INIT.
++
++Origin: https://github.com/tenox7/lemu/commit/53a6bebc740a3cd532d4d621e54714d9e72b98a0
++---
++diff --git a/hw/net/pcnet.c b/hw/net/pcnet.c
++index 414c326..f35501a 100644
++--- a/hw/net/pcnet.c
+++++ b/hw/net/pcnet.c
++@@ -1522,7 +1522,8 @@ static void pcnet_csr_writew(PCNetState *s, uint32_t rap, uint32_t new_value)
++         break;
++     case 76: /* RCVRL */
++     case 78: /* XMTRL */
++-        val = (val > 0) ? val : 512;
+++        /* the register holds the two's complement of the ring length */
+++        val = (val > 0) ? -val : 512;
++         break;
++     case 112:
++         if (CSR_STOP(s) || CSR_SPND(s)) {
++@@ -1569,6 +1570,10 @@ static uint32_t pcnet_csr_readw(PCNetState *s, uint32_t rap)
++         return pcnet_csr_readw(s,2);
++     case 58:
++         return pcnet_bcr_readw(s,BCR_SWS);
+++    case 76: /* RCVRL */
+++    case 78: /* XMTRL */
+++        val = (uint16_t)-s->csr[rap];
+++        break;
++     case 88:
++         val = s->csr[89];
++         val <<= 16;
+diff --git a/debian/patches/wsh/0510-tests-qtest-test-the-PCnet-s-ring-length-registers.patch b/debian/patches/wsh/0510-tests-qtest-test-the-PCnet-s-ring-length-registers.patch
+new file mode 100644
+index 0000000..70e1468
+--- /dev/null
++++ b/debian/patches/wsh/0510-tests-qtest-test-the-PCnet-s-ring-length-registers.patch
+@@ -0,0 +1,94 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test the PCnet's ring length registers
++
++pcnet-rx-ring-test ring-length: CSR76 and CSR78 written with -4 after INIT
++read back the same, and frames go round a ring of four both ways. Without
++the fix nothing is sent.
++
++Signed-off-by: Hans Christian Winther-Sorensen <hc@wsh.no>
++---
++diff --git a/tests/qtest/pcnet-rx-ring-test.c b/tests/qtest/pcnet-rx-ring-test.c
++index b288f1a..9f42a40 100644
++--- a/tests/qtest/pcnet-rx-ring-test.c
+++++ b/tests/qtest/pcnet-rx-ring-test.c
++@@ -29,6 +29,7 @@
++ 
++ #define CSR0_INIT       0x0001
++ #define CSR0_STRT       0x0002
+++#define CSR0_TDMD       0x0008
++ #define CSR0_IDON       0x0100
++ #define CSR0_RINT       0x0400
++ #define CSR0_MISS       0x1000
++@@ -40,10 +41,12 @@
++ #define INIT_PA         0x10000
++ #define RX_RING_PA      0x11000
++ #define TX_RING_PA      0x12000
+++#define TX_BUF_PA       0x13000
++ #define RX_BUF_PA       0x20000
++ #define RX_BUF(i)       (RX_BUF_PA + (i) * 0x800)
++ 
++ #define MD_OWN          0x80000000u
+++#define MD_ERR          0x40000000u
++ #define MD_STP          0x02000000u
++ #define MD_ENP          0x01000000u
++ 
++@@ -357,6 +360,51 @@ static void test_chain(void)
++     card_stop(&c);
++ }
++ 
+++/*
+++ * A driver that sets the lengths of its rings with CSR76 and CSR78 after
+++ * INIT, as NEXTSTEP's does. They hold the two's complement of the length;
+++ * the card took 0xfffc for 65532 descriptors and looked for the first one
+++ * to send far outside the ring.
+++ */
+++static void test_ring_length(void)
+++{
+++    uint8_t buf[4 + 100];
+++    uint32_t desc;
+++    Card c;
+++    int i, n;
+++
+++    card_start(&c, 2, 2);
+++    csr_write(&c, 76, -4);
+++    csr_write(&c, 78, -4);
+++    g_assert_cmphex(csr_read(&c, 76), ==, 0xfffc);
+++    g_assert_cmphex(csr_read(&c, 78), ==, 0xfffc);
+++    csr_write(&c, 0, CSR0_STRT);
+++
+++    /* more frames than descriptors, both ways */
+++    for (n = 0; n < 6; n++) {
+++        for (i = 0; i < 100; i++) {
+++            qtest_writeb(c.qts, TX_BUF_PA + i, pattern(n, i));
+++        }
+++        desc = TX_RING_PA + 8 * (n % 4);
+++        qtest_writel(c.qts, desc + 4, (uint16_t)-100);
+++        qtest_writel(c.qts, desc, MD_OWN | MD_STP | MD_ENP | TX_BUF_PA);
+++        csr_write(&c, 0, CSR0_TDMD);
+++        g_assert_cmphex(qtest_readl(c.qts, desc) & (MD_OWN | MD_ERR), ==, 0);
+++        g_assert_cmpint(recv(c.sock, buf, sizeof(buf), MSG_WAITALL), ==,
+++                        sizeof(buf));
+++        g_assert_cmpint(ldl_be_p(buf), ==, 100);
+++        for (i = 0; i < 100; i++) {
+++            g_assert_cmphex(buf[4 + i], ==, pattern(n, i));
+++        }
+++
+++        rx_give(&c, n % 4, 1536);
+++        send_frame(&c, n, 300);
+++        rx_check(&c, n % 4, n, 300);
+++        csr_write(&c, 0, CSR0_RINT);
+++    }
+++    card_stop(&c);
+++}
+++
++ int main(int argc, char **argv)
++ {
++     g_test_init(&argc, &argv, NULL);
++@@ -369,6 +417,7 @@ int main(int argc, char **argv)
++         qtest_add_func("/pcnet/rx-ring-full/order", test_ring_order);
++         qtest_add_func("/pcnet/rx-ring-full/once", test_ring_once);
++         qtest_add_func("/pcnet/rx-chain", test_chain);
+++        qtest_add_func("/pcnet/ring-length", test_ring_length);
 +     }
 +     return g_test_run();
 + }
