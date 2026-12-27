@@ -70,10 +70,10 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index 542c06b..29d6e2a 100644
+index 542c06b..3f59805 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
-@@ -95,3 +95,450 @@ extra/0026-vhost-only-start-enabled-queues-and-only-stop-starte.patch
+@@ -95,3 +95,452 @@ extra/0026-vhost-only-start-enabled-queues-and-only-stop-starte.patch
  extra/0027-vhost-net-do-not-attach-the-backend-to-a-queue-that-.patch
  extra/0028-vhost-refuse-rings-outside-of-guest-RAM.patch
  extra/0029-vhost-use-the-started-state-for-dirty-logging-and-ri.patch
@@ -524,6 +524,8 @@ index 542c06b..29d6e2a 100644
 +wsh/0523-tests-qtest-test-the-MAC-address-registers-of-a-su.patch
 +wsh/0524-hw-scsi-lsi53c895a-let-a-command-that-fails-while-di.patch
 +wsh/0525-tests-qtest-test-read-errors-of-disconnected-LSI-53C.patch
++wsh/0526-hw-scsi-lsi53c895a-stop-SCRIPTS-while-the-disks-are.patch
++wsh/0527-tests-qtest-test-resets-of-the-LSI-53C895A-with-busy.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -125250,6 +125252,227 @@ index 0000000..6118859
 ++        qtest_add_func("/lsi53c895a/error/reset", test_error_reset);
 ++        qtest_add_func("/lsi53c895a/error/migrate", test_error_migrate);
 ++        qtest_add_func("/lsi53c895a/error/stop", test_error_stop);
++         qtest_add_func("/lsi53c895a/sip", test_sip);
++         qtest_add_func("/lsi53c895a/sip/migrate", test_sip_migrate);
++     }
+diff --git a/debian/patches/wsh/0526-hw-scsi-lsi53c895a-stop-SCRIPTS-while-the-disks-are.patch b/debian/patches/wsh/0526-hw-scsi-lsi53c895a-stop-SCRIPTS-while-the-disks-are.patch
+new file mode 100644
+index 0000000..3c9a1fb
+--- /dev/null
++++ b/debian/patches/wsh/0526-hw-scsi-lsi53c895a-stop-SCRIPTS-while-the-disks-are.patch
+@@ -0,0 +1,116 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] hw/scsi/lsi53c895a: stop SCRIPTS while the disks are reset
++
++A reset of the chip or the machine first resets the devices on the bus,
++one after the other, and each waits for its I/O. Meanwhile another disk's
++I/O can end, and SCRIPTS went on with it to the next command in the
++driver's queue. When that was for a disk that had had its reset, the
++command was still there when the controller's turn came:
++
++  lsi_soft_reset: Assertion `QTAILQ_EMPTY(&s->queue)' failed.
++
++So a VM with two busy disks could end when it was reset. In a bus reset the
++command stayed open instead, and nobody waited for it.
++
++Stop SCRIPTS before the devices are reset, in the enter phase of the
++reset, and don't let them run before it is done.
++
++Signed-off-by: Hans Christian Winther-Sorensen <hc@wsh.no>
++---
++diff --git a/hw/scsi/lsi53c895a.c b/hw/scsi/lsi53c895a.c
++index 9dc0de0..fc3572a 100644
++--- a/hw/scsi/lsi53c895a.c
+++++ b/hw/scsi/lsi53c895a.c
++@@ -261,6 +261,7 @@ struct LSIState {
++     QEMUTimer *scripts_timer;
++     VMChangeStateEntry *vmstate;
++     bool vm_stopped;
+++    bool in_reset;      /* the devices are being reset: SCRIPTS don't run */
++ 
++     int carry; /* ??? Should this be in a visible register somewhere?  */
++     int status;
++@@ -1424,6 +1425,9 @@ static void lsi_execute_script(LSIState *s)
++     int insn_processed = 0;
++     static int reentrancy_level;
++ 
+++    if (s->in_reset) {
+++        return;
+++    }
++     if (s->waiting == LSI_WAIT_SCRIPTS) {
++         timer_del(s->scripts_timer);
++         s->waiting = LSI_NOWAIT;
++@@ -2153,6 +2157,18 @@ static uint8_t lsi_reg_readb(LSIState *s, int offset)
++     return ret;
++ }
++ 
+++/*
+++ * Before the devices on the bus are reset, one after the other. Each waits for
+++ * its I/O, and what another one ends meanwhile must not make SCRIPTS go on:
+++ * they would send the next command to a device that has had its reset.
+++ */
+++static void lsi_reset_begin(LSIState *s)
+++{
+++    s->in_reset = true;
+++    timer_del(s->scripts_timer);
+++    s->waiting = LSI_NOWAIT;
+++}
+++
++ static void lsi_reg_writeb(LSIState *s, int offset, uint8_t val)
++ {
++ #define CASE_SET_REG24(name, addr) \
++@@ -2185,15 +2201,15 @@ static void lsi_reg_writeb(LSIState *s, int offset, uint8_t val)
++         }
++         if (val & LSI_SCNTL1_RST) {
++             if (!(s->sstat0 & LSI_SSTAT0_RST)) {
++-                bus_cold_reset(BUS(&s->bus));
++-                lsi_free_all_done(s);
++                 /*
++-                 * Nobody is on the bus now.  SCRIPTS that waited for the
++-                 * end of a transfer or for a reselection would wait for
+++                 * Nobody is on the bus after this.  SCRIPTS that waited for
+++                 * the end of a transfer or for a reselection would wait for
++                  * ever, and with CON set the next selection would fail.
++                  */
++-                timer_del(s->scripts_timer);
++-                s->waiting = LSI_NOWAIT;
+++                lsi_reset_begin(s);
+++                bus_cold_reset(BUS(&s->bus));
+++                s->in_reset = false;
+++                lsi_free_all_done(s);
++                 s->command_complete = 0;
++                 s->msg_action = LSI_MSG_ACTION_COMMAND;
++                 s->msg_len = 0;
++@@ -2487,10 +2503,17 @@ static const MemoryRegionOps lsi_io_ops = {
++     },
++ };
++ 
+++/* The devices on the bus have their reset between this and lsi_scsi_reset() */
+++static void lsi_scsi_reset_enter(Object *obj, ResetType type)
+++{
+++    lsi_reset_begin(LSI53C895A(obj));
+++}
+++
++ static void lsi_scsi_reset(DeviceState *dev)
++ {
++     LSIState *s = LSI53C895A(dev);
++ 
+++    s->in_reset = false;
++     lsi_soft_reset(s);
++ }
++ 
++@@ -2905,6 +2928,7 @@ static void lsi_class_init(ObjectClass *klass, const void *data)
++ {
++     DeviceClass *dc = DEVICE_CLASS(klass);
++     PCIDeviceClass *k = PCI_DEVICE_CLASS(klass);
+++    ResettableClass *rc = RESETTABLE_CLASS(klass);
++ 
++     k->realize = lsi_scsi_realize;
++     k->exit = lsi_scsi_exit;
++@@ -2913,6 +2937,7 @@ static void lsi_class_init(ObjectClass *klass, const void *data)
++     k->class_id = PCI_CLASS_STORAGE_SCSI;
++     k->subsystem_id = 0x1000;
++     device_class_set_legacy_reset(dc, lsi_scsi_reset);
+++    rc->phases.enter = lsi_scsi_reset_enter;
++     dc->vmsd = &vmstate_lsi_scsi;
++     set_bit(DEVICE_CATEGORY_STORAGE, dc->categories);
++ }
+diff --git a/debian/patches/wsh/0527-tests-qtest-test-resets-of-the-LSI-53C895A-with-busy.patch b/debian/patches/wsh/0527-tests-qtest-test-resets-of-the-LSI-53C895A-with-busy.patch
+new file mode 100644
+index 0000000..d69a70d
+--- /dev/null
++++ b/debian/patches/wsh/0527-tests-qtest-test-resets-of-the-LSI-53C895A-with-busy.patch
+@@ -0,0 +1,93 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test resets of the LSI 53C895A with busy disks
++
++lsi53c895a-test reset-busy: a program with a read from each of two disks
++and one more command after the first that ends, and a reset of the chip,
++the machine or the bus while both disks work. With either disk the faster
++one, as the order of the resets matters.
++
++Signed-off-by: Hans Christian Winther-Sorensen <hc@wsh.no>
++---
++diff --git a/tests/qtest/lsi53c895a-test.c b/tests/qtest/lsi53c895a-test.c
++index 0a5315f..ceca64d 100644
++--- a/tests/qtest/lsi53c895a-test.c
+++++ b/tests/qtest/lsi53c895a-test.c
++@@ -1026,6 +1026,70 @@ static void test_error_stop(void)
++     }
++ }
++ 
+++/*
+++ * Two busy disks and a reset. While a disk is reset, the other one's read
+++ * ends, and the program would go on with a new command, for one that has had
+++ * its reset. A reset of the chip or the machine ended QEMU then.
+++ */
+++static void test_reset_busy(void)
+++{
+++    enum { CHIP, MACHINE, BUS, N_CASES };
+++    static const uint8_t read6[6] = { 0x08, 0, 0, 0, 1, 0 };
+++    static const char *disks[] = {
+++        "-blockdev null-co,node-name=d0,size=1048576,latency-ns=50000000 "
+++        "-blockdev null-co,node-name=d1,size=1048576,latency-ns=200000000 "
+++        "-device scsi-hd,drive=d0,scsi-id=0 -device scsi-hd,drive=d1,scsi-id=1",
+++        "-blockdev null-co,node-name=d0,size=1048576,latency-ns=200000000 "
+++        "-blockdev null-co,node-name=d1,size=1048576,latency-ns=50000000 "
+++        "-device scsi-hd,drive=d0,scsi-id=0 -device scsi-hd,drive=d1,scsi-id=1",
+++    };
+++    int i;
+++
+++    for (i = 0; i < N_CASES * ARRAY_SIZE(disks); i++) {
+++        int fast = i % ARRAY_SIZE(disks);
+++        Hba h;
+++
+++        hba_start(&h, disks[fast]);
+++        test_unit_ready(&h, 0);
+++        test_unit_ready(&h, 1);
+++
+++        script_command(&h, 0, read6);
+++        script(&h, MOVE(PHASE_MI, 2), MSGIN_PA);
+++        script(&h, DISCONNECT, 0);
+++        script_next_command(&h, 1, read6);
+++        script_read_data(&h, 512);
+++        script(&h, MOVE(PHASE_ST, 1), STATUS_PA);
+++        script(&h, MOVE(PHASE_MI, 1), MSGIN_PA);
+++        script(&h, DISCONNECT, 0);
+++        script_next_command(&h, !fast, read6);
+++        script(&h, MOVE(PHASE_MI, 2), MSGIN_PA);
+++        script(&h, DISCONNECT, 0);
+++        script(&h, INT, 0x600d);
+++        script_start(&h);
+++
+++        switch (i / ARRAY_SIZE(disks)) {
+++        case BUS:
+++            bus_reset(&h);
+++            reg_read(&h, SIST0);
+++            reg_read(&h, SIST1);
+++            reg_read(&h, DSTAT);        /* if the program was faster */
+++            break;
+++        case CHIP:
+++            chip_reset(&h);
+++            break;
+++        case MACHINE:
+++            qtest_system_reset(h.qts);
+++            g_free(h.dev);
+++            qpci_free_pc(h.bus);
+++            hba_find(&h);
+++            break;
+++        }
+++        test_unit_ready(&h, 0);
+++        test_unit_ready(&h, 1);
+++        hba_stop(&h);
+++    }
+++}
+++
++ /*
++  * What a QEMU without the "requests" subsection sends when the disk works on
++  * the command that holds the bus: here made from a new stream. The command is
++@@ -1179,6 +1243,7 @@ int main(int argc, char **argv)
++         qtest_add_func("/lsi53c895a/error/reset", test_error_reset);
++         qtest_add_func("/lsi53c895a/error/migrate", test_error_migrate);
++         qtest_add_func("/lsi53c895a/error/stop", test_error_stop);
+++        qtest_add_func("/lsi53c895a/reset-busy", test_reset_busy);
 +         qtest_add_func("/lsi53c895a/sip", test_sip);
 +         qtest_add_func("/lsi53c895a/sip/migrate", test_sip_migrate);
 +     }
