@@ -854,16 +854,18 @@ static int run_audiotest(void)
 	plat_audio_init(1);
 	uint32_t t0 = plat_us(), done = 0;
 	int status = 1;
+	/* signed: DJGPP's uclock() can step back by 55 ms, and an unsigned "500 ms have passed" was then
+	 * true at once: the program closed the card with the last 160 ms still to play */
 	for (;;) {
 		plat_audio_tick();
 		uint32_t now = plat_us();
 		if (!done && atest.rate && atest.frames >= (uint32_t)AUDIOSIG_FRAMES(atest.rate))
 			done = now ? now : 1;
-		if (done && (uint32_t)(now - done) >= 500000U) {
+		if (done && (int32_t)(now - done) >= 500000) {
 			status = 0;
 			break;
 		}
-		if ((!atest.rate && now - t0 > 2000000U) || now - t0 > 20000000U || plat_key() == 27)
+		if ((!atest.rate && (int32_t)(now - t0) > 2000000) || (int32_t)(now - t0) > 20000000 || plat_key() == 27)
 			break;
 		plat_sleep(5);
 	}
