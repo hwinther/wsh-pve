@@ -82,7 +82,7 @@ jobs:
     steps:
       - name: Changed files
         id: changed
-        uses: hwinther/reusable-workflows/.github/actions/changed-files@a06a4e2c50c67c1c7e8cef8985971b07d5b3479e # v2.54.0
+        uses: hwinther/reusable-workflows/.github/actions/changed-files@b20bce796228e47553df24b095b149fd8d53e7b9 # v2.55.0
         with:
           patterns: |
             ^e2e/
@@ -97,7 +97,7 @@ jobs:
       # this workflow. Keep in step with what the tests read and with the changed step above.
       - name: Changed files (full suite)
         id: full
-        uses: hwinther/reusable-workflows/.github/actions/changed-files@a06a4e2c50c67c1c7e8cef8985971b07d5b3479e # v2.54.0
+        uses: hwinther/reusable-workflows/.github/actions/changed-files@b20bce796228e47553df24b095b149fd8d53e7b9 # v2.55.0
         with:
           patterns: |
             ^submodules/qemu-server\.patch$
@@ -139,7 +139,7 @@ jobs:
 
       - name: Changed files (boot)
         id: boot
-        uses: hwinther/reusable-workflows/.github/actions/changed-files@a06a4e2c50c67c1c7e8cef8985971b07d5b3479e # v2.54.0
+        uses: hwinther/reusable-workflows/.github/actions/changed-files@b20bce796228e47553df24b095b149fd8d53e7b9 # v2.55.0
         with:
           patterns: |
             ^submodules/qemu-server\.patch$
@@ -153,7 +153,7 @@ jobs:
 
       - name: Changed files (boot, pve-manager)
         id: manager
-        uses: hwinther/reusable-workflows/.github/actions/changed-files@a06a4e2c50c67c1c7e8cef8985971b07d5b3479e # v2.54.0
+        uses: hwinther/reusable-workflows/.github/actions/changed-files@b20bce796228e47553df24b095b149fd8d53e7b9 # v2.55.0
         with:
           patterns: |
             ^submodules/pve-manager\.patch$
@@ -161,7 +161,7 @@ jobs:
 
       - name: Changed files (boot, QEMU)
         id: qemu
-        uses: hwinther/reusable-workflows/.github/actions/changed-files@a06a4e2c50c67c1c7e8cef8985971b07d5b3479e # v2.54.0
+        uses: hwinther/reusable-workflows/.github/actions/changed-files@b20bce796228e47553df24b095b149fd8d53e7b9 # v2.55.0
         with:
           patterns: |
             ^submodules/pve-qemu\.patch$
@@ -170,7 +170,7 @@ jobs:
 
       - name: Changed files (qemu-server)
         id: server
-        uses: hwinther/reusable-workflows/.github/actions/changed-files@a06a4e2c50c67c1c7e8cef8985971b07d5b3479e # v2.54.0
+        uses: hwinther/reusable-workflows/.github/actions/changed-files@b20bce796228e47553df24b095b149fd8d53e7b9 # v2.55.0
         with:
           patterns: |
             ^submodules/qemu-server\.patch$
@@ -313,7 +313,7 @@ jobs:
       # The reusable workflow asks for `actions: read` (gh run download of the image artifact); a
       # caller has to grant at least what the called job asks for.
       actions: read
-    uses: hwinther/reusable-workflows/.github/workflows/playwright-e2e.yml@a06a4e2c50c67c1c7e8cef8985971b07d5b3479e # v2.54.0
+    uses: hwinther/reusable-workflows/.github/workflows/playwright-e2e.yml@b20bce796228e47553df24b095b149fd8d53e7b9 # v2.55.0
     with:
       compose_file: e2e/docker-compose.e2e.yml
       playwright_working_directory: e2e
@@ -521,7 +521,7 @@ jobs:
       contents: read
       packages: write
       id-token: write
-    uses: hwinther/reusable-workflows/.github/workflows/quality-artifact.yml@a06a4e2c50c67c1c7e8cef8985971b07d5b3479e # v2.54.0
+    uses: hwinther/reusable-workflows/.github/workflows/quality-artifact.yml@b20bce796228e47553df24b095b149fd8d53e7b9 # v2.55.0
     with:
       tags: |
         main-${{ github.sha }}
