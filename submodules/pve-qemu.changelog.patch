@@ -1,8 +1,15 @@
 diff --git a/debian/changelog b/debian/changelog
-index 97b459f..883749b 100644
+index 97b459f..709e1a1 100644
 --- a/debian/changelog
 +++ b/debian/changelog
-@@ -1,10 +1,79 @@
+@@ -1,10 +1,86 @@
++pve-qemu-kvm (11.1.3-7+wsh11) trixie; urgency=medium
++
++  * fix(pve-qemu): give each sunhme its own MAC address on sun4u under
++    OpenBIOS (#900)
++
++ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Sun, 27 Dec 2026 12:59:33 +0000
++
 +pve-qemu-kvm (11.1.3-7+wsh10) trixie; urgency=medium
 +
 +  * fix(pve-qemu): three crashes of the LSI 53C895A with busy disks
