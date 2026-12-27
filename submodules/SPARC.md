@@ -424,6 +424,12 @@ maintains the patches.
 | `0521-tests-qtest-test-a-command-of-the-LSI-53C895A-from-a` | `lsi53c895a-test` `migrate/from-old`: streams as an older QEMU sends them | ours | not in QEMU; with the fix |
 | `0522-hw-net-sunhme-the-card-s-own-address-in-its-MAC-ad` | The PCI `sunhme` has its own MAC address in its MAC address registers after a reset, as the sungem model has. OpenBIOS 0057 makes each card's `local-mac-address` from them; under OpenBIOS nothing else tells it the address of a card ("Two sunhme under OpenBIOS"). The SBus card is as before (its FCode has the address) | ours | not proposed yet |
 | `0523-tests-qtest-test-the-MAC-address-registers-of-a-su` | New `sun4u-sunhme-mac-test`: two cards' registers at the start, and after a system reset when the guest had written the first one's address into both. Fails without 0522 (the registers are 0) | ours | not proposed yet |
+| `0524-hw-scsi-lsi53c895a-let-a-command-that-fails-while-di` | LSI: a command that fails on the host after its target has left the bus (`rerror=report`) makes the target reselect and give the status. It stayed in the controller's queue, the driver saw a status from nobody or another target's command got it, and the next reset ended QEMU (`lsi_soft_reset()`). It moves with the VM, in a form that a package from `wsh/0518` on loads: that one drops the command and the guest sends it again | [LEMU `9921aba7`](https://github.com/tenox7/lemu/commit/9921aba710), the way only, not the option around it; the saved state is ours | not for QEMU; the bug may be reported: [write-up](../upstream/qemu-lsi53c895a-error-while-disconnected.md) |
+| `0525-tests-qtest-test-read-errors-of-disconnected-LSI-53C` | `lsi53c895a-test` `error/*`: the status after a reselection, also with another target in its data phase; every reset and abort message; a migration; `rerror=stop` | ours | not in QEMU (tests LEMU code) |
+| `0526-hw-scsi-lsi53c895a-stop-SCRIPTS-while-the-disks-are` | LSI: SCRIPTS stand still while the disks are reset. Another disk's I/O could end meanwhile and start a command for a disk that had had its reset; a reset of the chip or the VM then ended QEMU with the same assertion, without any I/O error | ours | not in QEMU; may send: [write-up](../upstream/qemu-lsi53c895a-reset-busy-disks.md) |
+| `0527-tests-qtest-test-resets-of-the-LSI-53C895A-with-busy` | `lsi53c895a-test` `reset-busy`: a reset of the chip, the machine and the bus with two disks at work | ours | not in QEMU; with the fix |
+| `0528-hw-scsi-lsi53c895a-clear-DSTAT-when-it-is-read-also` | LSI: a read of DSTAT clears it also while an interrupt on the fly is pending. Linux's interrupt handler never came out of its loop when a failed command followed a good one closely, and the guest hung | ours | not in QEMU; may send: [write-up](../upstream/qemu-lsi53c895a-dstat-intf.md) |
+| `0529-tests-qtest-test-DSTAT-of-the-LSI-53C895A-with-INTF` | `lsi53c895a-test` `dstat-intf`: INTFLY, then INT | ours | not in QEMU; with the fix |
 
 The ESCC, cg3, SunOS idle, `%fsr` (0026) and CS4231 sound (0028-0029) patches are by Antoni Sawicki, from [LEMU](https://github.com/tenox7/lemu), a QEMU
 fork for vintage machines (GPLv2, like QEMU). LEMU states that its code won't be sent to QEMU, so we
@@ -10572,7 +10578,69 @@ sends from the `sunhme`'s address (one `sunhme`, the variable not set: before an
 `nb111-net2-sparc64`, `nb111-net2-default-sparc64` and `sol9-openbios-net2`; cfg2cmd
 `sparc64-two-sunhme`.
 
-Not tested: through PVE with the packages (the MAC filter itself, a live migration between nodes).
+**Through PVE** (2026-12-27, one node, pve-qemu-kvm 11.1.3-7+wsh11 and qemu-server 9.2.26+wsh17, two `sunhme`
+with `firewall=1`, OpenBIOS): Solaris 9 and NetBSD 11.1 have their own address on both cards, and both nets
+pass the MAC filter. With 11.1.3-7+wsh8 and 9.2.26+wsh16 everything from net1 was dropped.
+
+Not tested: a live migration between two nodes.
+
+### A disk error on the LSI 53C895A (`wsh/0524`-`0529`, 2026-12-27)
+
+**Seen.** First in a qtest, then with a guest: Alpine 3.24.4 under KVM, three busy disks on the LSI, each with a
+bad sector on the host (`blkdebug`). Linux panicked in `sym_interrupt()` within a minute, and
+its reboot 120 s later ended QEMU: `lsi_soft_reset: Assertion 'QTAILQ_EMPTY(&s->queue)' failed`.
+
+**Cause.** The target of a read leaves the bus while the disk works. When the read failed, `lsi_command_complete()`
+took it for the command on the bus. The driver got a status from a target that had not reselected, or another
+target's command got it, and the request stayed in the queue until a reset.
+
+**Fix.** `wsh/0524`: the target reselects and gives its status, the way LEMU does it with `task-attributes=on`.
+Two more faults came up on the way:
+
+- `wsh/0528`: with 0524 alone the guest hung in 3 of 3 runs. A read of DSTAT did not clear it while an interrupt
+  on the fly was pending, and Linux's handler reads until it is clear. In QEMU since 2006.
+- `wsh/0526`: a reset of the controller with two busy disks reached the same assertion without any error,
+  because SCRIPTS started a new command while the disks were reset one by one. An Alpine guest reached it too, with `!s->current` in place of the queue's assertion.
+
+**Results** (lab, QEMU run directly, KVM; "before" is 11.1.3-7+wsh11):
+
+| | Before | After |
+| --- | --- | --- |
+| bad sectors, 60 s | QEMU ended, 3 of 3 | 3 of 3 fine |
+| the same with a SCSI bus reset every 5 s | not run | 3 of 3 fine |
+| the same with live migrations | not run | 24 of 24 |
+| the same with snapshots with RAM, loaded again | not run | 10 of 10 |
+| no errors: `system_reset` with busy disks | QEMU ended in 1 of 49 resets | 60 of 60 fine (rare before, so the qtest is the proof) |
+| no errors: live migrations | not run again | 30 of 30, and 16 of 16 between the two builds, both ways |
+| no errors: snapshots with RAM, loaded again | not run again | 15 of 15, and 8 of 8 between the two builds |
+
+In ten of the eleven runs with errors the program that read over the bad sectors got 1,486 errors, each after
+exactly the data before the bad sector (the first run didn't check that). In all eleven the data written and read
+elsewhere was right.
+
+**Saved state.** A command that has failed and waits to give its status is saved in `lsiscsi/requests` with a
+value that was not used before. A package with `wsh/0518`-`0521` loads the VM and drops the command; the guest
+misses one answer, and its driver has to time out and reset (qtest, both builds). In the other direction
+nothing changes.
+
+**Not tested.** Through PVE with the packages, a real disk with errors, passed-through disks (a failed read of
+one takes the same path, by the code), disk errors with guests other than Linux. Windows 98 SE without errors was
+fine, with 8 live migrations while it copied files.
+
+### The LSI 53C895A with busy disks, through PVE (`wsh/0513`-`0521`, 2026-12-27)
+
+One node, Alpine 3.24.4 on `scsihw: lsi` with three busy disks, pve-qemu-kvm 11.1.3-7+wsh8 and
+qemu-server 9.2.26+wsh16 against 11.1.3-7+wsh11 and 9.2.26+wsh17:
+
+| | Old packages | New packages |
+| --- | --- | --- |
+| open the SCSI CD-ROM | QEMU ended, 6 of 6 | 6 of 6 runs of 60 s fine |
+| `qm snapshot --vmstate 1` | QEMU ended, 2 of 11 | 12 of 12 fine |
+| `qm rollback` | failed, 1 of 4 | 12 of 12 fine |
+| `qm suspend --todisk 1`, then start | failed, 2 of 2 | 5 of 5 fine |
+| snapshots that the old package took under load, loaded by the new one | | 5 of 5 fine |
+
+Not tested: a live migration between two nodes.
 
 ### Floating point under Linux: `movcc` and `alignaddr` with the FPU off (`wsh/0486`-`0488`, 2026-12-26)
 

@@ -85,6 +85,9 @@ pve-qemu patches `wsh/0223`-`0226` (not in a published package yet), taken from
   that failed and waits, anything to a passed-through disk): then the migration or snapshot fails with
   `SCSI command 0x35 to target 1 can't be saved before it ends`, the VM goes on, and a new attempt helps.
   A snapshot with RAM that an older package took under load can still leave the guest without its disks; restart it then.
+- **Read errors on the host with the same controller** (a bad sector, storage that fails): the guest now gets the
+  error and goes on with its other I/O (`wsh/0524`, `wsh/0528`). Linux panicked, and the VM ended when it restarted.
+  A reset of a VM with busy disks could end it too (`wsh/0526`).
 
 ## Graphical and audio forwarding
 

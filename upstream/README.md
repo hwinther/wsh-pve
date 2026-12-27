@@ -178,6 +178,9 @@ the x86 patches from LEMU (0223-0237) are in [lemu-port.md](lemu-port.md) ("x86"
 | 0486-0488 | sparc64: `movcc` on `%fcc` (since 0.9.1 or before) and `alignaddr`, `alignaddrl`, `bmask` (since 8.2) don't raise `fp_disabled` with the FPU off; Linux programs that use the FPU at the same time take each other's condition codes | wsh-pve | may send | not searched (added 2026-12-26) | [qemu-sparc64-fp-disabled.md](qemu-sparc64-fp-disabled.md) |
 | 0513-0514 | a SCSI CD-ROM opened by the guest while a disk on the same LSI 53C895A is busy ends QEMU (`blk_lock_medium()` in a coroutine); with a qtest | wsh-pve; LEMU changed the same two words before | bug report only, not the patch | none found (2026-12-26) | [qemu-lsi53c895a-cdrom-assert.md](qemu-lsi53c895a-cdrom-assert.md) |
 | 0515-0521 | LSI 53C895A: live migration or a snapshot with RAM with busy disks ends QEMU, or loses a command and ends QEMU at the guest's next bus reset; with qtests | wsh-pve | may send | none found (2026-12-26) | [qemu-lsi53c895a-migration-open-commands.md](qemu-lsi53c895a-migration-open-commands.md) |
+| 0524-0525 | LSI 53C895A: a read that fails on the host after its target has left the bus gives its status to nobody or to another command, and the next reset of the controller ends QEMU; with qtests | wsh-pve, the way from syunnPC's IA-64 target in [LEMU `9921aba7`](https://github.com/tenox7/lemu/commit/9921aba710) | bug report only, not the patch | not searched | [qemu-lsi53c895a-error-while-disconnected.md](qemu-lsi53c895a-error-while-disconnected.md) |
+| 0526-0527 | LSI 53C895A: a reset of the chip or the machine with two busy disks ends QEMU: SCRIPTS start a command while the disks are reset; with a qtest | wsh-pve | may send | not searched | [qemu-lsi53c895a-reset-busy-disks.md](qemu-lsi53c895a-reset-busy-disks.md) |
+| 0528-0529 | LSI 53C895A: a read of DSTAT doesn't clear it while INTF is set, and Linux's interrupt handler loops for good (since 2006); with a qtest | wsh-pve | may send | not searched | [qemu-lsi53c895a-dstat-intf.md](qemu-lsi53c895a-dstat-intf.md) |
 
 Counts: may send 91 (0001, 0007, 0011, 0017-0022, 0034-0041, 0045-0056, 0058, 0061-0065, 0068-0069, 0112-0113,
 0120-0121, 0130-0138, 0143-0161, 0170-0187, 0190-0193); LEMU origin 54 (0002-0006, 0008-0010,
@@ -188,10 +191,6 @@ Not carried, write-up only: the sparc64 TTE page-size bits (32 MB and 256 MB pag
 `niagara` above 1 GB; the patch is by the unix0.cc author
 ([unix0cc/qemu-experimental-patches](https://github.com/unix0cc/qemu-experimental-patches)).
 [qemu-sparc64-tte-page-size.md](qemu-sparc64-tte-page-size.md).
-
-Not fixed, write-up only (may send): a disk error for a command that the LSI 53C895A has disconnected, and then
-a reset of the controller, ends QEMU. Reproduced on plain v11.1.3 with a qtest.
-[qemu-lsi53c895a-error-while-disconnected.md](qemu-lsi53c895a-error-while-disconnected.md).
 
 Not carried, write-up only (may send): the `wav` audiodev never writes its header's RIFF and data
 sizes, however QEMU ends, because the voices' references keep the backend from being finalized at
