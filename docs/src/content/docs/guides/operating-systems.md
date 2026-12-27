@@ -78,6 +78,13 @@ pve-qemu patches `wsh/0223`-`0226` (not in a published package yet), taken from
   disk was busy left the controller stuck until the VM was reset (`wsh/0493`, Windows NT 4.0 in LEMU), and
   four smaller faults that OpenVMS Alpha, HP-UX, RS/6000 firmware and OS/2 for PowerPC hit
   (`wsh/0495`-`0502`). Live migration to and from older packages works as before.
+- **The same controller with busy disks** ended the VM in three ways, all fixed: a Linux guest that opened a
+  SCSI CD-ROM while a disk worked (`wsh/0513`), live migration or a snapshot with RAM (`wsh/0515`-`0519`), and,
+  minutes after a migration from an older package, the guest's bus reset for a command that got lost on
+  the way (`wsh/0520`). Open reads and writes now move with the VM. Some other commands can't (a flush
+  that failed and waits, anything to a passed-through disk): then the migration or snapshot fails with
+  `SCSI command 0x35 to target 1 can't be saved before it ends`, the VM goes on, and a new attempt helps.
+  A snapshot with RAM that an older package took under load can still leave the guest without its disks; restart it then.
 
 ## Graphical and audio forwarding
 

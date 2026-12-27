@@ -70,10 +70,10 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index 542c06b..44c73bc 100644
+index 542c06b..0d10df8 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
-@@ -95,3 +95,437 @@ extra/0026-vhost-only-start-enabled-queues-and-only-stop-starte.patch
+@@ -95,3 +95,446 @@ extra/0026-vhost-only-start-enabled-queues-and-only-stop-starte.patch
  extra/0027-vhost-net-do-not-attach-the-backend-to-a-queue-that-.patch
  extra/0028-vhost-refuse-rings-outside-of-guest-RAM.patch
  extra/0029-vhost-use-the-started-state-for-dirty-logging-and-ri.patch
@@ -511,6 +511,15 @@ index 542c06b..44c73bc 100644
 +wsh/0510-tests-qtest-test-the-PCnet-s-ring-length-registers.patch
 +wsh/0511-hw-net-pcnet-let-a-board-clear-txon-on-stop.patch
 +wsh/0512-hw-net-pcnet-lance-loopback-for-boards-that-ask-for.patch
++wsh/0513-block-backend-let-blk_lock_medium-and-blk_eject-run.patch
++wsh/0514-tests-qtest-test-CD-ROM-commands-of-the-LSI-53C895A.patch
++wsh/0515-hw-scsi-scsi-disk-keep-FUA-for-a-write-that-comes-wi.patch
++wsh/0516-hw-scsi-lsi53c895a-start-no-I-O-while-the-VM-is-stop.patch
++wsh/0517-tests-qtest-test-the-LSI-53C895A-in-a-stopped-VM.patch
++wsh/0518-hw-scsi-lsi53c895a-save-the-open-reads-and-writes-wi.patch
++wsh/0519-tests-qtest-test-a-migration-of-the-LSI-53C895A-with.patch
++wsh/0520-hw-scsi-lsi53c895a-go-on-with-a-command-from-an-olde.patch
++wsh/0521-tests-qtest-test-a-command-of-the-LSI-53C895A-from-a.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -122795,6 +122804,1464 @@ index 0000000..d766130
 +     /*
 +      * Receive as the Am7990 (the sysbus lance's am7990 property): it
 +      * doesn't check the reserved bits of a receive descriptor's message
+diff --git a/debian/patches/wsh/0513-block-backend-let-blk_lock_medium-and-blk_eject-run.patch b/debian/patches/wsh/0513-block-backend-let-blk_lock_medium-and-blk_eject-run.patch
+new file mode 100644
+index 0000000..9fb260f
+--- /dev/null
++++ b/debian/patches/wsh/0513-block-backend-let-blk_lock_medium-and-blk_eject-run.patch
+@@ -0,0 +1,43 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] block-backend: let blk_lock_medium() and blk_eject() run in a coroutine
++
++Both are co_wrapper functions, which must not be called in a coroutine.
++scsi-disk calls them for PREVENT ALLOW MEDIUM REMOVAL and START STOP UNIT,
++and a controller can start a command in one: the LSI 53C895A goes on with
++its SCRIPTS when a transfer ends, in the callback of the disk's
++blk_aio_preadv(), and the next command in the driver's queue starts there.
++Any Linux guest that opened a SCSI CD-ROM while a disk on the same
++controller was busy ended QEMU:
++
++  blk_lock_medium: Assertion `!qemu_in_coroutine()' failed.
++
++Make them co_wrapper_mixed, as blk_is_inserted(), blk_getlength(),
++blk_ioctl() and the others that device models call from both sides
++already are. In a coroutine they call the coroutine function directly.
++
++To start the next command outside the coroutine instead would change the
++order in which every guest's commands run, and leave the same trap for the
++next controller.
++
++The bug is in plain QEMU, see upstream/qemu-lsi53c895a-cdrom-assert.md.
++LEMU has the same two words changed, in its import of the IA-64 target.
++
++Signed-off-by: Hans Christian Winther-Sorensen <hc@wsh.no>
++---
++diff --git a/include/system/block-backend-io.h b/include/system/block-backend-io.h
++index fd84723..7368ad5 100644
++--- a/include/system/block-backend-io.h
+++++ b/include/system/block-backend-io.h
++@@ -81,10 +81,10 @@ bool coroutine_fn GRAPH_RDLOCK blk_co_is_available(BlockBackend *blk);
++ bool co_wrapper_mixed_bdrv_rdlock blk_is_available(BlockBackend *blk);
++ 
++ void coroutine_fn blk_co_lock_medium(BlockBackend *blk, bool locked);
++-void co_wrapper blk_lock_medium(BlockBackend *blk, bool locked);
+++void co_wrapper_mixed blk_lock_medium(BlockBackend *blk, bool locked);
++ 
++ void coroutine_fn blk_co_eject(BlockBackend *blk, bool eject_flag);
++-void co_wrapper blk_eject(BlockBackend *blk, bool eject_flag);
+++void co_wrapper_mixed blk_eject(BlockBackend *blk, bool eject_flag);
++ 
++ int64_t coroutine_fn blk_co_getlength(BlockBackend *blk);
++ int64_t co_wrapper_mixed blk_getlength(BlockBackend *blk);
+diff --git a/debian/patches/wsh/0514-tests-qtest-test-CD-ROM-commands-of-the-LSI-53C895A.patch b/debian/patches/wsh/0514-tests-qtest-test-CD-ROM-commands-of-the-LSI-53C895A.patch
+new file mode 100644
+index 0000000..d74290e
+--- /dev/null
++++ b/debian/patches/wsh/0514-tests-qtest-test-CD-ROM-commands-of-the-LSI-53C895A.patch
+@@ -0,0 +1,111 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test CD-ROM commands of the LSI 53C895A after a disk's I/O
++
++lsi53c895a-test cd-after-io: a program with a read from a disk and then
++PREVENT, ALLOW, eject or load for a CD-ROM. Without the fix QEMU ends with
++the assertion.
++
++Signed-off-by: Hans Christian Winther-Sorensen <hc@wsh.no>
++---
++diff --git a/tests/qtest/lsi53c895a-test.c b/tests/qtest/lsi53c895a-test.c
++index 3841eed..e3513f6 100644
++--- a/tests/qtest/lsi53c895a-test.c
+++++ b/tests/qtest/lsi53c895a-test.c
++@@ -46,6 +46,7 @@
++ #define SELECT_ATN(id)  (0x41000008 | (id) << 16)
++ #define SELECT_TBL(off) (0x43000000 | (off))
++ #define DISCONNECT      0x48000000
+++#define WAIT_RESELECT   0x50000000
++ #define DATA_TO_SFBR(d) (0x70000000 | (d) << 8)
++ #define SFBR_TO_REG(r)  (0x6a000000 | (r) << 16)        /* OR 0 */
++ #define INT             0x98080000
++@@ -144,6 +145,28 @@ static void script_command(Hba *h, int id, const uint8_t *cdb)
++     script(h, MOVE(PHASE_CMD, 6), CDB_PA);
++ }
++ 
+++/* SELECT, message and command of one more command in the same program */
+++static void script_next_command(Hba *h, int id, const uint8_t *cdb)
+++{
+++    qtest_memwrite(h->qts, CDB_PA + 0x10, cdb, 6);
+++    script(h, SELECT_ATN(id), SCRIPT_PA + 0x800);
+++    script(h, MOVE(PHASE_MO, 1), MSG_PA);
+++    script(h, MOVE(PHASE_CMD, 6), CDB_PA + 0x10);
+++}
+++
+++/*
+++ * The data of a read: the target disconnects while the disk works, and
+++ * reselects when it has the data
+++ */
+++static void script_read_data(Hba *h, int len)
+++{
+++    script(h, MOVE(PHASE_MI, 2), MSGIN_PA);     /* SAVE POINTERS, DISCONNECT */
+++    script(h, DISCONNECT, 0);
+++    script(h, WAIT_RESELECT, SCRIPT_PA + 0x800);
+++    script(h, MOVE(PHASE_MI, 1), MSGIN_PA);     /* IDENTIFY */
+++    script(h, MOVE(PHASE_DI, len), DATA_PA);
+++}
+++
++ /* The end of a command: status, COMMAND COMPLETE, bus free */
++ static void script_status(Hba *h)
++ {
++@@ -302,6 +325,52 @@ static void test_sdtr(void)
++     hba_stop(&h);
++ }
++ 
+++/*
+++ * A command that starts from the end of another one, as in a driver's queue:
+++ * the disk's I/O ends in a coroutine, the SCRIPTS go on there with status and
+++ * bus free, and then select the CD-ROM. PREVENT ALLOW MEDIUM REMOVAL and an
+++ * eject ended QEMU then.
+++ */
+++static void test_cd_after_io(void)
+++{
+++    static const uint8_t read6[6] = { 0x08, 0, 0, 0, 1, 0 };
+++    static const uint8_t cd[][6] = {
+++        { 0x1e, 0, 0, 0, 1, 0 },        /* prevent medium removal */
+++        { 0x1e, 0, 0, 0, 0, 0 },        /* allow it */
+++        { 0x1b, 0, 0, 0, 2, 0 },        /* eject */
+++        { 0x1b, 0, 0, 0, 3, 0 },        /* load */
+++    };
+++    Hba h;
+++    int i;
+++
+++    hba_start(&h, "-blockdev null-co,node-name=d,size=1048576,"
+++                  "latency-ns=20000000 -device scsi-hd,drive=d,scsi-id=0 "
+++                  "-blockdev null-co,node-name=c,size=1048576,read-only=on "
+++                  "-device scsi-cd,drive=c,scsi-id=2");
+++    test_unit_ready(&h, 0);
+++    test_unit_ready(&h, 2);
+++
+++    for (i = 0; i < ARRAY_SIZE(cd); i++) {
+++        script_command(&h, 0, read6);
+++        script_read_data(&h, 512);
+++        script(&h, MOVE(PHASE_ST, 1), STATUS_PA);
+++        script(&h, MOVE(PHASE_MI, 1), MSGIN_PA);
+++        script(&h, DISCONNECT, 0);
+++
+++        qtest_writeb(h.qts, STATUS_PA + 1, 0xff);
+++        script_next_command(&h, 2, cd[i]);
+++        script(&h, MOVE(PHASE_ST, 1), STATUS_PA + 1);
+++        script(&h, MOVE(PHASE_MI, 1), MSGIN_PA);
+++        script(&h, DISCONNECT, 0);
+++        script(&h, INT, 0x600d);
+++
+++        g_assert_cmphex(script_run(&h), ==, 0x600d);
+++        g_assert_cmphex(qtest_readb(h.qts, STATUS_PA), ==, 0);
+++        g_assert_cmphex(qtest_readb(h.qts, STATUS_PA + 1), ==, 0);
+++    }
+++    hba_stop(&h);
+++}
+++
++ /* SIP goes away when both SIST0 and SIST1 have been read, in any order */
++ static void test_sip(void)
++ {
++@@ -410,6 +479,7 @@ int main(int argc, char **argv)
++         qtest_add_func("/lsi53c895a/table-address", test_table_address);
++         qtest_add_func("/lsi53c895a/move-to-sfbr", test_move_to_sfbr);
++         qtest_add_func("/lsi53c895a/sdtr", test_sdtr);
+++        qtest_add_func("/lsi53c895a/cd-after-io", test_cd_after_io);
++         qtest_add_func("/lsi53c895a/sip", test_sip);
++         qtest_add_func("/lsi53c895a/sip/migrate", test_sip_migrate);
++     }
+diff --git a/debian/patches/wsh/0515-hw-scsi-scsi-disk-keep-FUA-for-a-write-that-comes-wi.patch b/debian/patches/wsh/0515-hw-scsi-scsi-disk-keep-FUA-for-a-write-that-comes-wi.patch
+new file mode 100644
+index 0000000..e9b4332
+--- /dev/null
++++ b/debian/patches/wsh/0515-hw-scsi-scsi-disk-keep-FUA-for-a-write-that-comes-wi.patch
+@@ -0,0 +1,35 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] hw/scsi/scsi-disk: keep FUA for a write that comes with a VM
++
++need_fua is set when a command starts, and isn't in the saved state. A FUA
++write that came with the VM, so far only one that had failed and is done
++again (werror=stop), went on without it: the guest was told that the data
++is on the disk when it could still be in the host's cache. Set it from the
++command on load.
++
++The LSI 53C895A saves such writes in the next patches.
++
++Signed-off-by: Hans Christian Winther-Sorensen <hc@wsh.no>
++---
++diff --git a/hw/scsi/scsi-disk.c b/hw/scsi/scsi-disk.c
++index f2ca6f0..809c3d5 100644
++--- a/hw/scsi/scsi-disk.c
+++++ b/hw/scsi/scsi-disk.c
++@@ -184,6 +184,7 @@ static void scsi_disk_emulate_save_request(QEMUFile *f, SCSIRequest *req)
++ static void scsi_disk_load_request(QEMUFile *f, SCSIRequest *req)
++ {
++     SCSIDiskReq *r = DO_UPCAST(SCSIDiskReq, req, req);
+++    SCSIDiskClass *sdc = (SCSIDiskClass *) object_get_class(OBJECT(req->dev));
++ 
++     qemu_get_be64s(f, &r->sector);
++     qemu_get_be32s(f, &r->sector_count);
++@@ -202,6 +203,9 @@ static void scsi_disk_load_request(QEMUFile *f, SCSIRequest *req)
++     }
++ 
++     qemu_iovec_init_external(&r->qiov, &r->iov, 1);
+++
+++    /* Not in the stream, and only set when a command starts */
+++    r->need_fua = sdc->need_fua(&req->cmd);
++ }
++ 
++ static void scsi_disk_emulate_load_request(QEMUFile *f, SCSIRequest *req)
+diff --git a/debian/patches/wsh/0516-hw-scsi-lsi53c895a-start-no-I-O-while-the-VM-is-stop.patch b/debian/patches/wsh/0516-hw-scsi-lsi53c895a-start-no-I-O-while-the-VM-is-stop.patch
+new file mode 100644
+index 0000000..b7484a5
+--- /dev/null
++++ b/debian/patches/wsh/0516-hw-scsi-lsi53c895a-start-no-I-O-while-the-VM-is-stop.patch
+@@ -0,0 +1,227 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] hw/scsi/lsi53c895a: start no I/O while the VM is stopped
++
++When the VM stops, for a migration or a snapshot, the disks finish what
++they have. The controller went on with its SCRIPTS then, and those started
++the next command of the driver's queue, or the next 128 KB of a long one.
++The block layer holds that back until its drain ends, and then lets it go,
++in the middle of the migration. On a busy guest
++
++- a write reached an image that had been given up already, and QEMU ended:
++  bdrv_co_write_req_prepare: Assertion
++  `!(bs->open_flags & BDRV_O_INACTIVE)' failed;
++- or the VM was saved with a command that the disk still worked on.
++  Nobody ends that command in the new QEMU.
++
++SCRIPTS still go on in the stopped VM, up to the interrupt for the guest,
++but nothing new starts. A SELECT waits: it runs again from the timer that
++SCRIPTS have for long loops, which is part of the saved state in older
++versions too. A write waits before its data is fetched, and a long read is
++marked for the SCSI layer to go on with, as after an I/O error that stops
++the VM.
++
++Signed-off-by: Hans Christian Winther-Sorensen <hc@wsh.no>
++---
++diff --git a/hw/scsi/lsi53c895a.c b/hw/scsi/lsi53c895a.c
++index 2456f22..20a7acd 100644
++--- a/hw/scsi/lsi53c895a.c
+++++ b/hw/scsi/lsi53c895a.c
++@@ -18,8 +18,11 @@
++ #include "hw/core/irq.h"
++ #include "hw/pci/pci_device.h"
++ #include "hw/scsi/scsi.h"
+++#include "scsi/constants.h"
++ #include "migration/vmstate.h"
+++#include "system/block-backend.h"
++ #include "system/dma.h"
+++#include "system/runstate.h"
++ #include "qemu/log.h"
++ #include "qemu/module.h"
++ #include "trace.h"
++@@ -230,6 +233,8 @@ struct LSIState {
++     MemoryRegion io_io;
++     AddressSpace pci_io_as;
++     QEMUTimer *scripts_timer;
+++    VMChangeStateEntry *vmstate;
+++    bool vm_stopped;
++ 
++     int carry; /* ??? Should this be in a visible register somewhere?  */
++     int status;
++@@ -512,6 +517,40 @@ static void lsi_set_irq(LSIState *s, int level)
++     }
++ }
++ 
+++/*
+++ * A read or write of an emulated disk or CD-ROM: what the controller can hold
+++ * while the VM is stopped. (Commands for a passed-through device are not: the
+++ * host's device has state that is not saved.)
+++ */
+++static bool lsi_is_disk_io(SCSIRequest *req)
+++{
+++    switch (req->cmd.buf[0]) {
+++    case READ_6:
+++    case READ_10:
+++    case READ_12:
+++    case READ_16:
+++    case WRITE_6:
+++    case WRITE_10:
+++    case WRITE_12:
+++    case WRITE_16:
+++    case WRITE_VERIFY_10:
+++    case WRITE_VERIFY_12:
+++    case WRITE_VERIFY_16:
+++        break;
+++    default:
+++        return false;
+++    }
+++    return req->ops->save_request && req->ops != &scsi_generic_req_ops &&
+++           !blk_is_sg(req->dev->conf.blk);
+++}
+++
+++/* The VM was stopped before a SELECT: lsi_execute_script() waits there */
+++static bool lsi_select_held(LSIState *s)
+++{
+++    return s->waiting == LSI_WAIT_SCRIPTS && (s->dcmd & 0xf8) == 0x40 &&
+++           !(s->scntl1 & LSI_SCNTL1_CON) && !(s->sist1 & LSI_SIST1_STO);
+++}
+++
++ static void lsi_update_irq(LSIState *s)
++ {
++     int level;
++@@ -545,7 +584,8 @@ static void lsi_update_irq(LSIState *s)
++     }
++     lsi_set_irq(s, level);
++ 
++-    if (!s->current && !level && lsi_irq_on_rsl(s) && !(s->scntl1 & LSI_SCNTL1_CON)) {
+++    if (!s->current && !level && lsi_irq_on_rsl(s) &&
+++        !(s->scntl1 & LSI_SCNTL1_CON) && !lsi_select_held(s)) {
++         lsi_request *p;
++ 
++         trace_lsi_update_irq_disconnected();
++@@ -662,6 +702,12 @@ static void lsi_do_dma(LSIState *s, int out)
++     dev = req->dev;
++     assert(dev);
++ 
+++    if (out && s->vm_stopped && lsi_is_disk_io(req)) {
+++        /* The write would start: lsi_vm_state_change() goes on here */
+++        scsi_req_unref(req);
+++        return;
+++    }
+++
++     count = s->dbc;
++     if (count > p->dma_len)
++         count = p->dma_len;
++@@ -720,7 +766,12 @@ static void lsi_do_dma(LSIState *s, int out)
++     p->dma_len -= count;
++     if (p->dma_len == 0) {
++         p->dma_buf = NULL;
++-        scsi_req_continue(req);
+++        if (s->vm_stopped && !out && req->residual && lsi_is_disk_io(req)) {
+++            /* The next part would be read: the SCSI layer does it later */
+++            scsi_req_retry(req);
+++        } else {
+++            scsi_req_continue(req);
+++        }
++     } else {
++         p->dma_buf += count;
++         lsi_resume_script(s);
++@@ -839,6 +890,7 @@ static int lsi_queue_req(LSIState *s, SCSIRequest *req, uint32_t len)
++        for service from the device driver. */
++     if (s->waiting == LSI_WAIT_RESELECT ||
++         (lsi_irq_on_rsl(s) && !(s->scntl1 & LSI_SCNTL1_CON) &&
+++         !lsi_select_held(s) &&
++          !(s->istat0 & (LSI_ISTAT0_SIP | LSI_ISTAT0_DIP)))) {
++         /* Reselect device.  */
++         lsi_reselect(s, p);
++@@ -878,12 +930,38 @@ static void lsi_command_complete(SCSIRequest *req, size_t resid)
++     }
++ }
++ 
+++/* The current command has data, or room for it, and SCRIPTS can go on */
+++static void lsi_data_ready(LSIState *s)
+++{
+++    if (s->waiting == LSI_WAIT_RESELECT || s->dbc == 0) {
+++        lsi_resume_script(s);
+++    } else {
+++        lsi_do_dma(s, (s->sstat1 & PHASE_MASK) == PHASE_DO);
+++    }
+++}
+++
+++/*
+++ * While the VM is stopped, for a migration or a snapshot say, the disks finish
+++ * what they have, and SCRIPTS go on with it to the interrupt for the guest. But
+++ * they must not start anything new: nobody waits for it, the images may
+++ * already belong to another QEMU, and the VM can't be saved with it.
+++ */
+++static void lsi_vm_state_change(void *opaque, bool running, RunState state)
+++{
+++    LSIState *s = opaque;
+++
+++    s->vm_stopped = !running;
+++    if (running && s->waiting == LSI_DMA_IN_PROGRESS &&
+++        s->current && s->current->dma_len) {
+++        lsi_data_ready(s);
+++    }
+++}
+++
++  /* Callback to indicate that the SCSI layer has completed a transfer.  */
++ static void lsi_transfer_data(SCSIRequest *req, uint32_t len)
++ {
++     LSIState *s = LSI53C895A(req->bus->qbus.parent);
++     lsi_request *p = req->hba_private;
++-    int out;
++ 
++     assert(!p->orphan);
++     if (s->waiting == LSI_WAIT_RESELECT || p != s->current ||
++@@ -893,18 +971,12 @@ static void lsi_transfer_data(SCSIRequest *req, uint32_t len)
++         }
++     }
++ 
++-    out = (s->sstat1 & PHASE_MASK) == PHASE_DO;
++-
++     /* host adapter (re)connected */
++     trace_lsi_transfer_data(req->tag, len);
++     s->current->dma_len = len;
++     s->command_complete = 1;
++     if (s->waiting) {
++-        if (s->waiting == LSI_WAIT_RESELECT || s->dbc == 0) {
++-            lsi_resume_script(s);
++-        } else {
++-            lsi_do_dma(s, out);
++-        }
+++        lsi_data_ready(s);
++     }
++ }
++ 
++@@ -1402,6 +1474,15 @@ again:
++                     s->dsp = s->dnad;
++                     break;
++                 }
+++                if (s->vm_stopped) {
+++                    /* A new command: run this instruction again later */
+++                    s->dsp -= 8;
+++                    s->waiting = LSI_WAIT_SCRIPTS;
+++                    lsi_scripts_timer_start(s);
+++                    reentrancy_level--;
+++                    object_unref(s);
+++                    return;
+++                }
++                 s->sstat0 |= LSI_SSTAT0_WOA;
++                 s->scntl1 &= ~LSI_SCNTL1_IARB;
++                 if (!scsi_device_find(&s->bus, 0, id, 0)) {
++@@ -2498,12 +2579,15 @@ static void lsi_scsi_realize(PCIDevice *dev, Error **errp)
++     QTAILQ_INIT(&s->queue);
++ 
++     scsi_bus_init(&s->bus, sizeof(s->bus), d, &lsi_scsi_info);
+++    s->vmstate = qdev_add_vm_change_state_handler(d, lsi_vm_state_change,
+++                                                  NULL, s);
++ }
++ 
++ static void lsi_scsi_exit(PCIDevice *dev)
++ {
++     LSIState *s = LSI53C895A(dev);
++ 
+++    qemu_del_vm_change_state_handler(s->vmstate);
++     address_space_destroy(&s->pci_io_as);
++     timer_free(s->scripts_timer);
++ }
+diff --git a/debian/patches/wsh/0517-tests-qtest-test-the-LSI-53C895A-in-a-stopped-VM.patch b/debian/patches/wsh/0517-tests-qtest-test-the-LSI-53C895A-in-a-stopped-VM.patch
+new file mode 100644
+index 0000000..85a6cf7
+--- /dev/null
++++ b/debian/patches/wsh/0517-tests-qtest-test-the-LSI-53C895A-in-a-stopped-VM.patch
+@@ -0,0 +1,124 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test the LSI 53C895A in a stopped VM
++
++lsi53c895a-test stop: the VM stops during the first of two writes. Without
++the fix the second one starts in the stopped VM.
++
++Signed-off-by: Hans Christian Winther-Sorensen <hc@wsh.no>
++---
++diff --git a/tests/qtest/lsi53c895a-test.c b/tests/qtest/lsi53c895a-test.c
++index e3513f6..69299d4 100644
++--- a/tests/qtest/lsi53c895a-test.c
+++++ b/tests/qtest/lsi53c895a-test.c
++@@ -11,6 +11,7 @@
++ #include "libqtest.h"
++ #include "libqos/pci-pc.h"
++ #include "qobject/qdict.h"
+++#include "qobject/qlist.h"
++ 
++ #define DEVFN           QPCI_DEVFN(4, 0)
++ 
++@@ -117,15 +118,15 @@ static void script_start(Hba *h)
++     qpci_io_writel(h->dev, h->bar, DSP, SCRIPT_PA);
++ }
++ 
++-/* Run to an INT instruction and return its argument */
++-static uint32_t script_run(Hba *h)
+++/* Wait for an INT instruction and return its argument */
+++static uint32_t script_wait(Hba *h)
++ {
++     int i;
++ 
++-    script_start(h);
++     for (i = 0; i < 500 && !(reg_read(h, ISTAT0) &
++                              (ISTAT0_DIP | ISTAT0_SIP)); i++) {
++         g_usleep(10 * 1000);
+++        qtest_clock_step(h->qts, 1000 * 1000);     /* the SCRIPTS' timer */
++     }
++     g_assert_cmphex(reg_read(h, ISTAT0) & (ISTAT0_DIP | ISTAT0_SIP), ==,
++                     ISTAT0_DIP);
++@@ -133,6 +134,12 @@ static uint32_t script_run(Hba *h)
++     return qpci_io_readl(h->dev, h->bar, DSPS);
++ }
++ 
+++static uint32_t script_run(Hba *h)
+++{
+++    script_start(h);
+++    return script_wait(h);
+++}
+++
++ /* SELECT a target with ATN, send the message bytes, then the command */
++ static void script_command(Hba *h, int id, const uint8_t *cdb)
++ {
++@@ -371,6 +378,63 @@ static void test_cd_after_io(void)
++     hba_stop(&h);
++ }
++ 
+++static uint64_t writes_done(Hba *h, const char *node)
+++{
+++    QDict *rsp = qtest_qmp(h->qts, "{'execute': 'query-blockstats'}");
+++    const QListEntry *e;
+++    uint64_t n = UINT64_MAX;
+++
+++    QLIST_FOREACH_ENTRY(qdict_get_qlist(rsp, "return"), e) {
+++        QDict *d = qobject_to(QDict, qlist_entry_obj(e));
+++
+++        if (!g_strcmp0(qdict_get_try_str(d, "node-name"), node)) {
+++            n = qdict_get_int(qdict_get_qdict(d, "stats"), "wr_operations");
+++        }
+++    }
+++    qobject_unref(rsp);
+++    g_assert_cmpuint(n, !=, UINT64_MAX);
+++    return n;
+++}
+++
+++/*
+++ * The VM stops while a disk writes, and a second write is next in the
+++ * program. The first one ends; the second must not start before the VM
+++ * goes on.
+++ */
+++static void test_stop(void)
+++{
+++    static const uint8_t write6[6] = { 0x0a, 0, 0, 0, 1, 0 };
+++    Hba h;
+++    uint64_t n;
+++
+++    hba_start(&h, "-blockdev null-co,node-name=slow,size=1048576,"
+++                  "latency-ns=100000000 -device scsi-hd,drive=slow,scsi-id=0");
+++    test_unit_ready(&h, 0);
+++    n = writes_done(&h, "slow");
+++
+++    script_command(&h, 0, write6);
+++    script(&h, MOVE(PHASE_DO, 512), DATA_PA);
+++    script(&h, MOVE(PHASE_ST, 1), STATUS_PA);
+++    script(&h, MOVE(PHASE_MI, 1), MSGIN_PA);
+++    script(&h, DISCONNECT, 0);
+++    script_next_command(&h, 0, write6);
+++    script(&h, MOVE(PHASE_DO, 512), DATA_PA);
+++    script_status(&h);
+++    script_start(&h);
+++
+++    qtest_qmp_assert_success(h.qts, "{'execute': 'stop'}");
+++    g_usleep(300 * 1000);
+++    g_assert_cmpuint(writes_done(&h, "slow"), ==, n + 1);
+++    g_assert_cmphex(reg_read(&h, ISTAT0) & (ISTAT0_DIP | ISTAT0_SIP), ==, 0);
+++
+++    qtest_writeb(h.qts, STATUS_PA, 0xff);
+++    qtest_qmp_assert_success(h.qts, "{'execute': 'cont'}");
+++    g_assert_cmphex(script_wait(&h), ==, 0);
+++    g_assert_cmphex(qtest_readb(h.qts, STATUS_PA), ==, 0);
+++    g_assert_cmpuint(writes_done(&h, "slow"), ==, n + 2);
+++    hba_stop(&h);
+++}
+++
++ /* SIP goes away when both SIST0 and SIST1 have been read, in any order */
++ static void test_sip(void)
++ {
++@@ -480,6 +544,7 @@ int main(int argc, char **argv)
++         qtest_add_func("/lsi53c895a/move-to-sfbr", test_move_to_sfbr);
++         qtest_add_func("/lsi53c895a/sdtr", test_sdtr);
++         qtest_add_func("/lsi53c895a/cd-after-io", test_cd_after_io);
+++        qtest_add_func("/lsi53c895a/stop", test_stop);
++         qtest_add_func("/lsi53c895a/sip", test_sip);
++         qtest_add_func("/lsi53c895a/sip/migrate", test_sip_migrate);
++     }
+diff --git a/debian/patches/wsh/0518-hw-scsi-lsi53c895a-save-the-open-reads-and-writes-wi.patch b/debian/patches/wsh/0518-hw-scsi-lsi53c895a-save-the-open-reads-and-writes-wi.patch
+new file mode 100644
+index 0000000..609e56e
+--- /dev/null
++++ b/debian/patches/wsh/0518-hw-scsi-lsi53c895a-save-the-open-reads-and-writes-wi.patch
+@@ -0,0 +1,327 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] hw/scsi/lsi53c895a: save the open reads and writes with the VM
++
++The controller could not save commands that wait for the bus with their
++data, or the one that is on it, and an assertion ended the VM:
++
++  lsi_pre_save: Assertion `QTAILQ_EMPTY(&s->queue)' failed.
++
++A guest with several busy disks is nearly always in that state, so
++refusing to migrate would only turn the crash into a VM that can't be
++moved: 6 of 8 attempts failed so in the lab.
++
++The disks save their part of a request already. Add the controller's part,
++in the subsection "lsiscsi/requests", which is sent only when there are
++such commands. An older QEMU never got that far with one, and all other
++states still go both ways.
++
++Only reads and writes of emulated disks and CD-ROMs that no I/O is under
++way for can go on elsewhere. With any other command open (a flush that
++failed and waits, a passed-through device) saving fails with a message that
++names it, and the VM goes on where it is.
++
++Signed-off-by: Hans Christian Winther-Sorensen <hc@wsh.no>
++---
++diff --git a/hw/scsi/lsi53c895a.c b/hw/scsi/lsi53c895a.c
++index 20a7acd..6e20e60 100644
++--- a/hw/scsi/lsi53c895a.c
+++++ b/hw/scsi/lsi53c895a.c
++@@ -14,10 +14,12 @@
++  */
++ 
++ #include "qemu/osdep.h"
+++#include "qemu/units.h"
++ 
++ #include "hw/core/irq.h"
++ #include "hw/pci/pci_device.h"
++ #include "hw/scsi/scsi.h"
+++#include "qapi/error.h"
++ #include "scsi/constants.h"
++ #include "migration/vmstate.h"
++ #include "system/block-backend.h"
++@@ -198,12 +200,26 @@ typedef struct lsi_request {
++     uint32_t tag;
++     uint32_t dma_len;
++     uint8_t *dma_buf;
+++    uint32_t dma_skip;  /* dma_buf is NULL: where it starts in the buffer */
++     uint32_t pending;
++     int out;
++     bool orphan;
++     QTAILQ_ENTRY(lsi_request) next;
++ } lsi_request;
++ 
+++/* What is saved of an lsi_request. The devices save the SCSIRequests. */
+++typedef struct LSISavedRequest {
+++    uint32_t tag;
+++    uint32_t pending;
+++    uint32_t dma_len;
+++    uint32_t dma_skip;
+++    bool out;
+++    bool current;
+++} LSISavedRequest;
+++
+++/* The most data that a disk moves at a time */
+++#define LSI_SAVED_MAX_LEN (128 * KiB)
+++
++ enum {
++     LSI_NOWAIT, /* SCRIPTS are running or stopped */
++     LSI_WAIT_RESELECT, /* Wait Reselect instruction has been issued */
++@@ -249,6 +265,8 @@ struct LSIState {
++     int command_complete;
++     QTAILQ_HEAD(, lsi_request) queue;
++     lsi_request *current;
+++    LSISavedRequest *saved;     /* only while the VM is saved or loaded */
+++    int32_t n_saved;
++ 
++     uint32_t dsa;
++     uint32_t temp;
++@@ -728,7 +746,8 @@ static void lsi_do_dma(LSIState *s, int out)
++     s->dnad += count;
++     s->dbc -= count;
++     if (p->dma_buf == NULL) {
++-        p->dma_buf = scsi_req_get_buf(req);
+++        p->dma_buf = scsi_req_get_buf(req) + p->dma_skip;
+++        p->dma_skip = 0;
++     }
++     /* ??? Set SFBR to first data byte.  */
++     if (out) {
++@@ -949,6 +968,20 @@ static void lsi_data_ready(LSIState *s)
++ static void lsi_vm_state_change(void *opaque, bool running, RunState state)
++ {
++     LSIState *s = opaque;
+++    lsi_request *p, *p_next;
+++
+++    if (running) {
+++        /* Saved commands that no device had: the stream was wrong */
+++        if (s->current && !s->current->req) {
+++            g_clear_pointer(&s->current, g_free);
+++        }
+++        QTAILQ_FOREACH_SAFE(p, &s->queue, next, p_next) {
+++            if (!p->req) {
+++                QTAILQ_REMOVE(&s->queue, p, next);
+++                g_free(p);
+++            }
+++        }
+++    }
++ 
++     s->vm_stopped = !running;
++     if (running && s->waiting == LSI_DMA_IN_PROGRESS &&
++@@ -2365,17 +2398,37 @@ static void lsi_scsi_reset(DeviceState *dev)
++     lsi_soft_reset(s);
++ }
++ 
++-static int lsi_pre_save(void *opaque)
+++/*
+++ * Can this command go on in another QEMU? Not while the disk works on it, and
+++ * reads and writes are the only ones whose data the device saves.
+++ */
+++static bool lsi_can_save(lsi_request *p)
+++{
+++    SCSIRequest *req = p->req;
+++
+++    return req->enqueued && !req->io_canceled && !req->aiocb &&
+++           req->status == -1 && lsi_is_disk_io(req);
+++}
+++
+++static bool lsi_pre_save(void *opaque, Error **errp)
++ {
++     LSIState *s = opaque;
+++    lsi_request *p = s->current;
++ 
++-    if (s->current) {
++-        assert(s->current->dma_buf == NULL);
++-        assert(s->current->dma_len == 0);
+++    if (!p || lsi_can_save(p)) {
+++        QTAILQ_FOREACH(p, &s->queue, next) {
+++            if (!lsi_can_save(p)) {
+++                break;
+++            }
+++        }
++     }
++-    assert(QTAILQ_EMPTY(&s->queue));
++-
++-    return 0;
+++    if (p) {
+++        error_setg(errp, "SCSI command 0x%02x to target %u can't be saved "
+++                   "before it ends; the VM can be saved or migrated later",
+++                   p->req->cmd.buf[0], p->req->dev->id);
+++        return false;
+++    }
+++    return true;
++ }
++ 
++ /*
++@@ -2433,11 +2486,129 @@ static const VMStateDescription vmstate_lsi_sist_unread = {
++     }
++ };
++ 
+++/*
+++ * The open commands. An older QEMU could not be saved with any, so it doesn't
+++ * know this subsection and refuses the VM.
+++ */
+++static bool lsi_requests_needed(void *opaque)
+++{
+++    LSIState *s = opaque;
+++
+++    return s->current || !QTAILQ_EMPTY(&s->queue);
+++}
+++
+++static void lsi_save_request(LSIState *s, lsi_request *p)
+++{
+++    LSISavedRequest *r = &s->saved[s->n_saved++];
+++
+++    r->tag = p->tag;
+++    r->pending = p->pending;
+++    r->dma_len = p->dma_len;
+++    r->dma_skip = p->dma_buf ? p->dma_buf - scsi_req_get_buf(p->req)
+++                             : p->dma_skip;
+++    r->out = p->out;
+++    r->current = p == s->current;
+++}
+++
+++static int lsi_requests_pre_save(void *opaque)
+++{
+++    LSIState *s = opaque;
+++    lsi_request *p;
+++    int n = 1;
+++
+++    QTAILQ_FOREACH(p, &s->queue, next) {
+++        n++;
+++    }
+++    g_free(s->saved);
+++    s->saved = g_new0(LSISavedRequest, n);
+++    s->n_saved = 0;
+++    if (s->current) {
+++        lsi_save_request(s, s->current);
+++    }
+++    QTAILQ_FOREACH(p, &s->queue, next) {
+++        lsi_save_request(s, p);
+++    }
+++    return 0;
+++}
+++
+++static void lsi_requests_post_save(void *opaque)
+++{
+++    LSIState *s = opaque;
+++
+++    g_clear_pointer(&s->saved, g_free);
+++    s->n_saved = 0;
+++}
+++
+++/* lsi_load_request() adds the SCSIRequests, when the devices are loaded */
+++static int lsi_requests_post_load(void *opaque, int version_id)
+++{
+++    LSIState *s = opaque;
+++    int i;
+++
+++    if (s->current || !QTAILQ_EMPTY(&s->queue)) {
+++        return -EINVAL;
+++    }
+++    for (i = 0; i < s->n_saved; i++) {
+++        LSISavedRequest *r = &s->saved[i];
+++        lsi_request *p;
+++
+++        if (r->pending > LSI_SAVED_MAX_LEN || r->dma_len > LSI_SAVED_MAX_LEN ||
+++            r->dma_skip > LSI_SAVED_MAX_LEN - r->dma_len ||
+++            (r->current && s->current)) {
+++            return -EINVAL;
+++        }
+++        p = g_new0(lsi_request, 1);
+++        p->tag = r->tag;
+++        p->pending = r->pending;
+++        p->dma_len = r->dma_len;
+++        p->dma_skip = r->dma_skip;
+++        p->out = r->out;
+++        if (r->current) {
+++            s->current = p;
+++        } else {
+++            QTAILQ_INSERT_TAIL(&s->queue, p, next);
+++        }
+++    }
+++    lsi_requests_post_save(s);
+++    return 0;
+++}
+++
+++static const VMStateDescription vmstate_lsi_request = {
+++    .name = "lsiscsi/request",
+++    .version_id = 1,
+++    .minimum_version_id = 1,
+++    .fields = (const VMStateField[]) {
+++        VMSTATE_UINT32(tag, LSISavedRequest),
+++        VMSTATE_UINT32(pending, LSISavedRequest),
+++        VMSTATE_UINT32(dma_len, LSISavedRequest),
+++        VMSTATE_UINT32(dma_skip, LSISavedRequest),
+++        VMSTATE_BOOL(out, LSISavedRequest),
+++        VMSTATE_BOOL(current, LSISavedRequest),
+++        VMSTATE_END_OF_LIST()
+++    }
+++};
+++
+++static const VMStateDescription vmstate_lsi_requests = {
+++    .name = "lsiscsi/requests",
+++    .version_id = 1,
+++    .minimum_version_id = 1,
+++    .needed = lsi_requests_needed,
+++    .pre_save = lsi_requests_pre_save,
+++    .post_save = lsi_requests_post_save,
+++    .post_load = lsi_requests_post_load,
+++    .fields = (const VMStateField[]) {
+++        VMSTATE_INT32(n_saved, LSIState),
+++        VMSTATE_STRUCT_VARRAY_ALLOC(saved, LSIState, n_saved, 1,
+++                                    vmstate_lsi_request, LSISavedRequest),
+++        VMSTATE_END_OF_LIST()
+++    }
+++};
+++
++ static const VMStateDescription vmstate_lsi_scsi = {
++     .name = "lsiscsi",
++     .version_id = 1,
++     .minimum_version_id = 0,
++-    .pre_save = lsi_pre_save,
+++    .pre_save_errp = lsi_pre_save,
++     .pre_load = lsi_pre_load,
++     .post_load = lsi_post_load,
++     .fields = (const VMStateField[]) {
++@@ -2518,10 +2689,34 @@ static const VMStateDescription vmstate_lsi_scsi = {
++     },
++     .subsections = (const VMStateDescription * const []) {
++         &vmstate_lsi_sist_unread,
+++        &vmstate_lsi_requests,
++         NULL
++     }
++ };
++ 
+++/* A device was saved with this command: find the controller's part of it */
+++static void *lsi_load_request(QEMUFile *f, SCSIRequest *req)
+++{
+++    LSIState *s = LSI53C895A(req->bus->qbus.parent);
+++    lsi_request *p = s->current;
+++
+++    if (!p || p->req || p->tag != req->tag) {
+++        QTAILQ_FOREACH(p, &s->queue, next) {
+++            if (!p->req && p->tag == req->tag) {
+++                break;
+++            }
+++        }
+++    }
+++    if (!p) {
+++        p = g_new0(lsi_request, 1);
+++        p->tag = req->tag;
+++        p->out = req->cmd.mode == SCSI_XFER_TO_DEV;
+++        QTAILQ_INSERT_TAIL(&s->queue, p, next);
+++    }
+++    p->req = scsi_req_ref(req);
+++    return p;
+++}
+++
++ static const struct SCSIBusInfo lsi_scsi_info = {
++     .tcq = true,
++     .max_target = LSI_MAX_DEVS,
++@@ -2530,6 +2725,7 @@ static const struct SCSIBusInfo lsi_scsi_info = {
++     .transfer_data = lsi_transfer_data,
++     .complete = lsi_command_complete,
++     .cancel = lsi_request_cancelled,
+++    .load_request = lsi_load_request,
++     .free_request = lsi_free_request,
++ };
++ 
+diff --git a/debian/patches/wsh/0519-tests-qtest-test-a-migration-of-the-LSI-53C895A-with.patch b/debian/patches/wsh/0519-tests-qtest-test-a-migration-of-the-LSI-53C895A-with.patch
+new file mode 100644
+index 0000000..afb2df3
+--- /dev/null
++++ b/debian/patches/wsh/0519-tests-qtest-test-a-migration-of-the-LSI-53C895A-with.patch
+@@ -0,0 +1,322 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test a migration of the LSI 53C895A with open commands
++
++lsi53c895a-test migrate/open: two reads, one on the bus with a part of its
++data taken, one that waits; the data must be right in the new QEMU. Without
++the fix the assertion ends the old one.
++
++migrate/busy: migration while the disk works on a read, a write and a FUA
++write of 1 MB. Before "start no I/O while the VM is stopped" the command
++never ended.
++
++migrate/refused: a flush that failed can't be saved. The migration fails
++with a message, the VM goes on, and the next attempt works.
++
++Signed-off-by: Hans Christian Winther-Sorensen <hc@wsh.no>
++---
++diff --git a/tests/qtest/lsi53c895a-test.c b/tests/qtest/lsi53c895a-test.c
++index 69299d4..85ce3ad 100644
++--- a/tests/qtest/lsi53c895a-test.c
+++++ b/tests/qtest/lsi53c895a-test.c
++@@ -21,6 +21,7 @@
++ #define  SCNTL1_CON     0x10
++ #define SDID            0x06
++ #define SFBR            0x08    /* the revision when the CPU reads it */
+++#define SSID            0x0a
++ #define DSTAT           0x0c
++ #define  DSTAT_SIR      0x04
++ #define SSTAT1          0x0e
++@@ -33,6 +34,7 @@
++ #define SCRATCHA        0x34
++ #define SIST0           0x42
++ #define  SIST0_RST      0x02
+++#define  SIST0_MA       0x80
++ #define SIST1           0x43
++ 
++ /* SCRIPTS instructions, first word */
++@@ -59,6 +61,7 @@
++ #define STATUS_PA       0x12200
++ #define MSGIN_PA        0x12300
++ #define DATA_PA         0x13000
+++#define DATA2_PA        0x40000
++ 
++ typedef struct {
++     QTestState *qts;
++@@ -141,15 +144,20 @@ static uint32_t script_run(Hba *h)
++ }
++ 
++ /* SELECT a target with ATN, send the message bytes, then the command */
++-static void script_command(Hba *h, int id, const uint8_t *cdb)
+++static void script_command_len(Hba *h, int id, const uint8_t *cdb, int len)
++ {
++     qtest_writeb(h->qts, MSG_PA, 0x80);                 /* IDENTIFY */
++-    qtest_memwrite(h->qts, CDB_PA, cdb, 6);
+++    qtest_memwrite(h->qts, CDB_PA, cdb, len);
++ 
++     script_new(h);
++     script(h, SELECT_ATN(id), SCRIPT_PA + 0x800);
++     script(h, MOVE(PHASE_MO, 1), MSG_PA);
++-    script(h, MOVE(PHASE_CMD, 6), CDB_PA);
+++    script(h, MOVE(PHASE_CMD, len), CDB_PA);
+++}
+++
+++static void script_command(Hba *h, int id, const uint8_t *cdb)
+++{
+++    script_command_len(h, id, cdb, 6);
++ }
++ 
++ /* SELECT, message and command of one more command in the same program */
++@@ -465,7 +473,7 @@ static void wait_status(QTestState *qts, const char *cmd, const char *want)
++         const char *status = qdict_get_try_str(rsp, "status");
++         bool done = !g_strcmp0(status, want);
++ 
++-        g_assert_cmpstr(status, !=, "failed");
+++        g_assert_true(done || g_strcmp0(status, "failed"));
++         qobject_unref(rsp);
++         if (done) {
++             return;
++@@ -475,6 +483,234 @@ static void wait_status(QTestState *qts, const char *cmd, const char *want)
++     g_assert_not_reached();
++ }
++ 
+++static char *migrate_to_file(Hba *h)
+++{
+++    g_autofree char *uri = NULL;
+++    char *path;
+++    int fd = g_file_open_tmp("lsi53c895a-XXXXXX.mig", &path, NULL);
+++
+++    g_assert_cmpint(fd, >=, 0);
+++    close(fd);
+++    uri = g_strdup_printf("file:%s", path);
+++    qtest_qmp_assert_success(h->qts, "{'execute': 'migrate',"
+++                             " 'arguments': {'uri': %s}}", uri);
+++    wait_status(h->qts, "query-migrate", "completed");
+++    hba_stop(h);
+++    return path;
+++}
+++
+++static void migrate_from_file(Hba *h, const char *disks, const char *path)
+++{
+++    g_autofree char *args = g_strdup_printf("%s -incoming file:%s", disks,
+++                                            path);
+++
+++    h->qts = qtest_initf("-machine pc -m 16 -nodefaults "
+++                         "-device lsi53c895a,id=scsi,addr=4 %s", args);
+++    wait_status(h->qts, "query-status", "running");
+++    hba_find(h);
+++}
+++
+++/* 300 sectors: the disk moves the first 256, and then the rest */
+++#define PART1           (256 * 512)
+++#define PART2           (44 * 512)
+++static const uint8_t read300[10] = { 0x28, 0, 0, 0, 0, 0, 0, 300 >> 8,
+++                                     300 & 0xff, 0 };
+++
+++/*
+++ * Migration with two reads open. One holds the bus, and the guest has taken
+++ * the first 1000 bytes; the other waits with its data. The new QEMU goes on
+++ * with both.
+++ */
+++static void test_migrate_open(void)
+++{
+++    g_autofree char *disks = NULL, *path = NULL;
+++    g_autofree uint8_t *want = g_malloc(PART1 + PART2);
+++    g_autofree uint8_t *got = g_malloc(PART1 + PART2);
+++    char *img[2];
+++    Hba h;
+++    int i, j, first;
+++
+++    for (i = 0; i < 2; i++) {
+++        int fd = g_file_open_tmp("lsi53c895a-XXXXXX.img", &img[i], NULL);
+++
+++        for (j = 0; j < PART1 + PART2; j++) {
+++            want[j] = (j >> 9) + j + i * 0x55;
+++        }
+++        g_assert_cmpint(write(fd, want, PART1 + PART2), ==, PART1 + PART2);
+++        g_assert_cmpint(ftruncate(fd, 1 << 20), ==, 0);
+++        close(fd);
+++    }
+++    disks = g_strdup_printf("-blockdev file,node-name=d0,filename=%s "
+++                            "-device scsi-hd,drive=d0,scsi-id=0 "
+++                            "-blockdev file,node-name=d1,filename=%s "
+++                            "-device scsi-hd,drive=d1,scsi-id=1",
+++                            img[0], img[1]);
+++    hba_start(&h, disks);
+++    test_unit_ready(&h, 0);
+++    test_unit_ready(&h, 1);
+++
+++    script_command_len(&h, 0, read300, 10);
+++    script(&h, MOVE(PHASE_MI, 2), MSGIN_PA);
+++    script(&h, DISCONNECT, 0);
+++    script(&h, SELECT_ATN(1), SCRIPT_PA + 0x800);
+++    script(&h, MOVE(PHASE_MO, 1), MSG_PA);
+++    script(&h, MOVE(PHASE_CMD, 10), CDB_PA);
+++    script(&h, MOVE(PHASE_MI, 2), MSGIN_PA);
+++    script(&h, DISCONNECT, 0);
+++    script(&h, WAIT_RESELECT, SCRIPT_PA + 0x800);
+++    script(&h, MOVE(PHASE_MI, 1), MSGIN_PA);
+++    script(&h, MOVE(PHASE_DI, 1000), DATA_PA);
+++    script(&h, INT, 0x600d);
+++    g_assert_cmphex(script_run(&h), ==, 0x600d);
+++    first = reg_read(&h, SSID) & 7;
+++    g_assert_cmpint(first, <, 2);
+++
+++    path = migrate_to_file(&h);
+++    migrate_from_file(&h, disks, path);
+++
+++    script_new(&h);
+++    script(&h, MOVE(PHASE_DI, PART1 - 1000), DATA_PA + 1000);
+++    script(&h, MOVE(PHASE_DI, PART2), DATA_PA + PART1);
+++    script(&h, MOVE(PHASE_ST, 1), STATUS_PA);
+++    script(&h, MOVE(PHASE_MI, 1), MSGIN_PA);
+++    script(&h, DISCONNECT, 0);
+++    script(&h, WAIT_RESELECT, SCRIPT_PA + 0x800);
+++    script(&h, MOVE(PHASE_MI, 1), MSGIN_PA);
+++    script(&h, MOVE(PHASE_DI, PART1), DATA2_PA);
+++    script(&h, MOVE(PHASE_DI, PART2), DATA2_PA + PART1);
+++    script(&h, MOVE(PHASE_ST, 1), STATUS_PA + 1);
+++    script(&h, MOVE(PHASE_MI, 1), MSGIN_PA);
+++    script(&h, DISCONNECT, 0);
+++    script(&h, INT, 0);
+++    g_assert_cmphex(script_run(&h), ==, 0);
+++    g_assert_cmphex(qtest_readw(h.qts, STATUS_PA), ==, 0);
+++
+++    for (i = 0; i < 2; i++) {
+++        for (j = 0; j < PART1 + PART2; j++) {
+++            want[j] = (j >> 9) + j + i * 0x55;
+++        }
+++        qtest_memread(h.qts, i == first ? DATA_PA : DATA2_PA, got,
+++                      PART1 + PART2);
+++        g_assert_cmpmem(got, PART1 + PART2, want, PART1 + PART2);
+++        unlink(img[i]);
+++        g_free(img[i]);
+++    }
+++    test_unit_ready(&h, first);
+++    hba_stop(&h);
+++    unlink(path);
+++}
+++
+++#define SLOW_DISK "-blockdev null-co,node-name=slow,size=1048576," \
+++                  "latency-ns=100000000 -device scsi-hd,drive=slow,scsi-id=0"
+++
+++#define PARTS           8
+++static const uint8_t read_parts[10] = { 0x28, 0, 0, 0, 0, 0, 0, PARTS };
+++static const uint8_t write_parts[10] = { 0x2a, 0, 0, 0, 0, 0, 0, PARTS };
+++static const uint8_t write_fua_parts[10] = { 0x2a, 8, 0, 0, 0, 0, 0, PARTS };
+++
+++/* A read or write in several parts: the disk works on the first at the end */
+++static void start_parts(Hba *h, const uint8_t *cdb)
+++{
+++    bool out = cdb[0] == 0x2a;
+++    int i;
+++
+++    hba_start(h, SLOW_DISK);
+++    test_unit_ready(h, 0);
+++    script_command_len(h, 0, cdb, 10);
+++    if (!out) {
+++        script_read_data(h, PART1);
+++    }
+++    for (i = out ? 0 : 1; i < PARTS; i++) {
+++        script(h, MOVE(out ? PHASE_DO : PHASE_DI, PART1), DATA_PA);
+++    }
+++    script_status(h);
+++    qtest_writeb(h->qts, STATUS_PA, 0xff);
+++    script_start(h);
+++}
+++
+++/* Migration while the disk works on a part of a read or write */
+++static void test_migrate_busy(void)
+++{
+++    static const uint8_t *cdbs[] = { read_parts, write_parts, write_fua_parts };
+++    int i;
+++
+++    for (i = 0; i < ARRAY_SIZE(cdbs); i++) {
+++        g_autofree char *path = NULL;
+++        Hba h;
+++
+++        start_parts(&h, cdbs[i]);
+++        path = migrate_to_file(&h);
+++        migrate_from_file(&h, SLOW_DISK, path);
+++        g_assert_cmphex(script_wait(&h), ==, 0);
+++        g_assert_cmphex(qtest_readb(h.qts, STATUS_PA), ==, 0);
+++        test_unit_ready(&h, 0);
+++        hba_stop(&h);
+++        unlink(path);
+++    }
+++}
+++
+++/* The command ended instead of moving data: get its status */
+++static uint8_t status_after_mismatch(Hba *h)
+++{
+++    int i;
+++
+++    for (i = 0; i < 500 && !(reg_read(h, ISTAT0) & ISTAT0_SIP); i++) {
+++        g_usleep(10 * 1000);
+++    }
+++    g_assert_cmphex(reg_read(h, SIST0), ==, SIST0_MA);
+++    reg_read(h, SIST1);
+++    script_new(h);
+++    script_status(h);
+++    g_assert_cmphex(script_run(h), ==, 0);
+++    return qtest_readb(h->qts, STATUS_PA);
+++}
+++
+++/*
+++ * A flush that failed and is to be done again can't be saved: the migration
+++ * fails with a message, the VM goes on, and the next attempt works.
+++ */
+++static void test_migrate_refused(void)
+++{
+++    static const uint8_t write6[6] = { 0x0a, 0, 0, 0, 1, 0 };
+++    static const uint8_t sync_cache[10] = { 0x35 };
+++    const char *disks = "-blockdev null-co,node-name=null0,size=1048576 "
+++                        "-blockdev driver=blkdebug,node-name=d,image=null0,"
+++                        "inject-error.0.event=none,inject-error.0.iotype=flush,"
+++                        "inject-error.0.errno=28,inject-error.0.once=on "
+++                        "-device scsi-hd,drive=d,scsi-id=0,werror=stop";
+++    g_autofree char *path = NULL;
+++    QDict *rsp;
+++    Hba h;
+++
+++    hba_start(&h, disks);
+++    test_unit_ready(&h, 0);
+++    script_command(&h, 0, write6);
+++    script(&h, MOVE(PHASE_DO, 512), DATA_PA);
+++    script_status(&h);
+++    g_assert_cmphex(script_run(&h), ==, 0);
+++    script_command_len(&h, 0, sync_cache, 10);
+++    script(&h, MOVE(PHASE_DI, 1), DATA_PA);
+++    script_start(&h);
+++    wait_status(h.qts, "query-status", "io-error");
+++
+++    qtest_qmp_assert_success(h.qts, "{'execute': 'migrate',"
+++                             " 'arguments': {'uri': 'exec:cat > /dev/null'}}");
+++    wait_status(h.qts, "query-migrate", "failed");
+++    rsp = qtest_qmp_assert_success_ref(h.qts, "{'execute': 'query-migrate'}");
+++    g_assert_nonnull(strstr(qdict_get_str(rsp, "error-desc"),
+++                            "SCSI command 0x35 to target 0 can't be saved"));
+++    qobject_unref(rsp);
+++
+++    qtest_qmp_assert_success(h.qts, "{'execute': 'cont'}");
+++    g_assert_cmphex(status_after_mismatch(&h), ==, 0);
+++
+++    path = migrate_to_file(&h);
+++    migrate_from_file(&h, disks, path);
+++    test_unit_ready(&h, 0);
+++    hba_stop(&h);
+++    unlink(path);
+++}
+++
++ /*
++  * Migration with nothing pending, with an interrupt that nobody has read and
++  * between the reads of SIST0 and SIST1. Only the last is new state: the
++@@ -545,6 +781,9 @@ int main(int argc, char **argv)
++         qtest_add_func("/lsi53c895a/sdtr", test_sdtr);
++         qtest_add_func("/lsi53c895a/cd-after-io", test_cd_after_io);
++         qtest_add_func("/lsi53c895a/stop", test_stop);
+++        qtest_add_func("/lsi53c895a/migrate/open", test_migrate_open);
+++        qtest_add_func("/lsi53c895a/migrate/busy", test_migrate_busy);
+++        qtest_add_func("/lsi53c895a/migrate/refused", test_migrate_refused);
++         qtest_add_func("/lsi53c895a/sip", test_sip);
++         qtest_add_func("/lsi53c895a/sip/migrate", test_sip_migrate);
++     }
+diff --git a/debian/patches/wsh/0520-hw-scsi-lsi53c895a-go-on-with-a-command-from-an-olde.patch b/debian/patches/wsh/0520-hw-scsi-lsi53c895a-go-on-with-a-command-from-an-olde.patch
+new file mode 100644
+index 0000000..a0c1f0a
+--- /dev/null
++++ b/debian/patches/wsh/0520-hw-scsi-lsi53c895a-go-on-with-a-command-from-an-olde.patch
+@@ -0,0 +1,105 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] hw/scsi/lsi53c895a: go on with a command from an older QEMU
++
++A QEMU without the two changes before this one could save a VM while a disk
++worked on the command that held the bus. All that arrives is the disk's
++part. The controller did not know the command, so it never ended, and when
++the guest gave up after its timeout and reset the bus,
++lsi_request_cancelled() wrote through a NULL pointer. In the lab a guest
++with three busy disks died so within three minutes of moving.
++
++Take the command back as the one that holds the bus. A read or write
++starts again, which is safe: the guest got no answer yet, and the saved
++state has the data. Other commands end with ABORTED COMMAND, and the guest
++sends them again.
++
++This can't repair all of it. The old QEMU also let the controller finish
++commands after the RAM was saved, and the guest never hears of those: Linux
++gives up on the command later. Of 9 snapshots with RAM taken under load by
++the old build, 6 went on, in one the guest lost its disks, and in two Linux
++panicked in its driver. QEMU stayed up in all of them.
++
++Signed-off-by: Hans Christian Winther-Sorensen <hc@wsh.no>
++---
++diff --git a/hw/scsi/lsi53c895a.c b/hw/scsi/lsi53c895a.c
++index 6e20e60..6aca5a9 100644
++--- a/hw/scsi/lsi53c895a.c
+++++ b/hw/scsi/lsi53c895a.c
++@@ -204,6 +204,7 @@ typedef struct lsi_request {
++     uint32_t pending;
++     int out;
++     bool orphan;
+++    bool stalled;       /* came without its I/O, see lsi_restart() */
++     QTAILQ_ENTRY(lsi_request) next;
++ } lsi_request;
++ 
++@@ -959,6 +960,29 @@ static void lsi_data_ready(LSIState *s)
++     }
++ }
++ 
+++/*
+++ * An older QEMU also saves the VM while a disk works on the command that holds
+++ * the bus, and sends the request without a word about the I/O. Nobody would
+++ * end it here. Do a read or write again; other commands are aborted, and the
+++ * guest sends them again.
+++ */
+++static void lsi_restart(LSIState *s)
+++{
+++    lsi_request *p = s->current;
+++
+++    if (!p || !p->stalled) {
+++        return;
+++    }
+++    p->stalled = false;
+++    trace_lsi_restart(p->tag, p->req->cmd.buf[0]);
+++    if (lsi_is_disk_io(p->req)) {
+++        scsi_req_continue(p->req);
+++    } else {
+++        scsi_req_build_sense(p->req, SENSE_CODE(IO_ERROR));
+++        scsi_req_complete(p->req, CHECK_CONDITION);
+++    }
+++}
+++
++ /*
++  * While the VM is stopped, for a migration or a snapshot say, the disks finish
++  * what they have, and SCRIPTS go on with it to the interrupt for the guest. But
++@@ -984,6 +1008,9 @@ static void lsi_vm_state_change(void *opaque, bool running, RunState state)
++     }
++ 
++     s->vm_stopped = !running;
+++    if (running) {
+++        lsi_restart(s);
+++    }
++     if (running && s->waiting == LSI_DMA_IN_PROGRESS &&
++         s->current && s->current->dma_len) {
++         lsi_data_ready(s);
++@@ -2708,10 +2735,16 @@ static void *lsi_load_request(QEMUFile *f, SCSIRequest *req)
++         }
++     }
++     if (!p) {
+++        /* An older QEMU sends nothing for the command that holds the bus */
++         p = g_new0(lsi_request, 1);
++         p->tag = req->tag;
++         p->out = req->cmd.mode == SCSI_XFER_TO_DEV;
++-        QTAILQ_INSERT_TAIL(&s->queue, p, next);
+++        if (!s->current && (s->scntl1 & LSI_SCNTL1_CON)) {
+++            s->current = p;
+++            p->stalled = !req->retry;
+++        } else {
+++            QTAILQ_INSERT_TAIL(&s->queue, p, next);
+++        }
++     }
++     p->req = scsi_req_ref(req);
++     return p;
++diff --git a/hw/scsi/trace-events b/hw/scsi/trace-events
++index f461910..9617110 100644
++--- a/hw/scsi/trace-events
+++++ b/hw/scsi/trace-events
++@@ -308,6 +308,7 @@ lsi_reg_read(const char *name, int offset, uint8_t ret) "Read reg %s 0x%x = 0x%0
++ lsi_reg_write(const char *name, int offset, uint8_t val) "Write reg %s 0x%x = 0x%02x"
++ lsi_scripts_timer_triggered(void) "SCRIPTS timer triggered"
++ lsi_scripts_timer_start(void) "SCRIPTS timer started"
+++lsi_restart(uint32_t tag, uint8_t op) "tag=0x%"PRIx32" command=0x%02x"
++ 
++ # ncr53c710.c
++ ncr710_reset(void) "Reset"
+diff --git a/debian/patches/wsh/0521-tests-qtest-test-a-command-of-the-LSI-53C895A-from-a.patch b/debian/patches/wsh/0521-tests-qtest-test-a-command-of-the-LSI-53C895A-from-a.patch
+new file mode 100644
+index 0000000..5594977
+--- /dev/null
++++ b/debian/patches/wsh/0521-tests-qtest-test-a-command-of-the-LSI-53C895A-from-a.patch
+@@ -0,0 +1,110 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test a command of the LSI 53C895A from an older QEMU
++
++lsi53c895a-test migrate/from-old: streams as an older QEMU sends them, made
++from a new one, with a read that waits after an I/O error, one whose I/O was
++lost, and a flush, which can't be started again. Without the fix the command
++never ends.
++
++Signed-off-by: Hans Christian Winther-Sorensen <hc@wsh.no>
++---
++diff --git a/tests/qtest/lsi53c895a-test.c b/tests/qtest/lsi53c895a-test.c
++index 85ce3ad..4b24506 100644
++--- a/tests/qtest/lsi53c895a-test.c
+++++ b/tests/qtest/lsi53c895a-test.c
++@@ -12,6 +12,7 @@
++ #include "libqos/pci-pc.h"
++ #include "qobject/qdict.h"
++ #include "qobject/qlist.h"
+++#include "qemu/bswap.h"
++ 
++ #define DEVFN           QPCI_DEVFN(4, 0)
++ 
++@@ -711,6 +712,79 @@ static void test_migrate_refused(void)
++     unlink(path);
++ }
++ 
+++/*
+++ * What a QEMU without the "requests" subsection sends when the disk works on
+++ * the command that holds the bus: here made from a new stream. The command is
+++ * a read of which the first part is done:
+++ *   RETRY    the I/O had failed, and the VM stopped for it
+++ *   IN_WORK  the I/O was under way, and is lost
+++ *   NO_REDO  so it was, for a command that can't be started again
+++ */
+++static void test_migrate_from_old(void)
+++{
+++    enum { RETRY, IN_WORK, NO_REDO, N_CASES };
+++    int i;
+++
+++    for (i = 0; i < N_CASES; i++) {
+++        g_autofree char *path = NULL;
+++        g_autofree char *buf = NULL;
+++        g_autofree char *zero = g_malloc0(PART1);
+++        g_autoptr(GByteArray) a = g_byte_array_new();
+++        uint32_t len_be = cpu_to_be32(PART1);
+++        uint8_t *sub, *cdb;
+++        gsize len;
+++        Hba h;
+++
+++        start_parts(&h, read_parts);
+++        path = migrate_to_file(&h);
+++        g_assert_true(g_file_get_contents(path, &buf, &len, NULL));
+++
+++        /* one request: type, length and name, version, count, 18 bytes */
+++        sub = memmem(buf, len, "\x05\x10lsiscsi/requests", 18);
+++        g_assert_nonnull(sub);
+++        g_assert_cmpuint(ldl_be_p(sub + 18 + 4), ==, 1);
+++        g_byte_array_append(a, (uint8_t *)buf, len);
+++        g_byte_array_remove_range(a, sub - (uint8_t *)buf, 18 + 4 + 4 + 18);
+++
+++        /* the disk's request: 1 (retry) or 2, 16 bytes of CDB, 24 bytes */
+++        cdb = memmem(a->data, a->len, read_parts, 10);
+++        while (cdb && cdb[-1] != 1) {
+++            cdb = memmem(cdb + 1, a->data + a->len - cdb - 1,
+++                         read_parts, 10);
+++        }
+++        g_assert_nonnull(cdb);
+++        if (i != RETRY) {
+++            guint at = cdb + 16 + 24 - a->data;
+++            guint rest = a->len - at;
+++
+++            cdb[-1] = 2;
+++            if (i == NO_REDO) {
+++                cdb[0] = 0x35;          /* SYNCHRONIZE CACHE */
+++            }
+++            /* the buffer follows then */
+++            g_byte_array_set_size(a, a->len + 4 + PART1);
+++            memmove(a->data + at + 4 + PART1, a->data + at, rest);
+++            memcpy(a->data + at, &len_be, 4);
+++            memcpy(a->data + at + 4, zero, PART1);
+++        }
+++        g_assert_true(g_file_set_contents(path, (char *)a->data, a->len, NULL));
+++
+++        migrate_from_file(&h, SLOW_DISK, path);
+++        if (i == NO_REDO) {
+++            g_assert_cmphex(status_after_mismatch(&h), ==, 2);
+++        } else {
+++            g_assert_cmphex(script_wait(&h), ==, 0);
+++            g_assert_cmphex(qtest_readb(h.qts, STATUS_PA), ==, 0);
+++        }
+++        bus_reset(&h);
+++        reg_read(&h, SIST0);
+++        reg_read(&h, SIST1);
+++        test_unit_ready(&h, 0);
+++        hba_stop(&h);
+++        unlink(path);
+++    }
+++}
+++
++ /*
++  * Migration with nothing pending, with an interrupt that nobody has read and
++  * between the reads of SIST0 and SIST1. Only the last is new state: the
++@@ -784,6 +858,7 @@ int main(int argc, char **argv)
++         qtest_add_func("/lsi53c895a/migrate/open", test_migrate_open);
++         qtest_add_func("/lsi53c895a/migrate/busy", test_migrate_busy);
++         qtest_add_func("/lsi53c895a/migrate/refused", test_migrate_refused);
+++        qtest_add_func("/lsi53c895a/migrate/from-old", test_migrate_from_old);
++         qtest_add_func("/lsi53c895a/sip", test_sip);
++         qtest_add_func("/lsi53c895a/sip/migrate", test_sip_migrate);
++     }
 diff --git a/debian/pve-qemu-kvm.lintian-overrides b/debian/pve-qemu-kvm.lintian-overrides
 index 6fb5116..799c744 100644
 --- a/debian/pve-qemu-kvm.lintian-overrides
