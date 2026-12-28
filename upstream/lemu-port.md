@@ -515,9 +515,9 @@ to the wrong page and 750 of 1000 `bt` changed a flag; after, none.
 | wsh/0502-tests-qtest-test-SIP-of-the-LSI-53C895A-also-in-a-mi | built on LEMU | - | none | none | not in LEMU; tests the patch before it |
 | wsh/0503-hw-net-pcnet-hold-received-packets-while-the-RX-ring | LEMU origin | hw/net/pcnet: hold received packets while the RX ring is full | [`529d2dd756`](https://github.com/tenox7/lemu/commit/529d2dd7568673351d7390a921450c46d964c814) | master | pair only: same code. Not safe without `0505` and `0506` |
 | wsh/0504-hw-net-pcnet-chain-a-received-frame-through-as-many | LEMU origin | hw/net/pcnet: chain a received frame through as many buffers as it needs | [`054a40a025`](https://github.com/tenox7/lemu/commit/054a40a025445a507e9898319a0746bd4b47453d) | master | pair only: same code |
-| wsh/0505-hw-net-pcnet-write-a-finished-receive-descriptor-onc | LEMU origin | hw/net/pcnet: write a finished receive descriptor once | [`f48d39af01`](https://github.com/hwinther/lemu/commit/f48d39af010d42794b497de0fc23170aaccb46a8) | branch `fix/pcnet-rx-descriptor-once` of the fork, no pull request yet | pair only: same code; written for LEMU after it was found here |
-| wsh/0506-hw-net-pcnet-let-a-waiting-frame-not-jump-over-a-buf | LEMU origin | hw/net/pcnet: let a waiting frame not jump over a buffer | [`87aea69fae`](https://github.com/hwinther/lemu/commit/87aea69fae46ed8ecf1b037d2f7d569fc303a109) | branch `fix/pcnet-rx-descriptor-once` of the fork, no pull request yet | pair only: same code; written for LEMU after it was found here |
-| wsh/0507-tests-qtest-test-the-pcnet-s-receive-ring | LEMU origin | tests/qtest: test the pcnet's receive ring | [`62db20122e`](https://github.com/hwinther/lemu/commit/62db20122e34aa05d579869fa4bbda3366b826e6) | branch `fix/pcnet-rx-descriptor-once` of the fork, no pull request yet | pair only: same test |
+| wsh/0505-hw-net-pcnet-write-a-finished-receive-descriptor-onc | LEMU origin | hw/net/pcnet: write a finished receive descriptor once | [`28e320927e`](https://github.com/hwinther/lemu/commit/28e320927ef5f65a2d422066bdbbe54f369d1478) | branch `fix/pcnet-rx-descriptor-once` of the fork, no pull request yet | pair only: same code; written for LEMU after it was found here |
+| wsh/0506-hw-net-pcnet-let-a-waiting-frame-not-jump-over-a-buf | LEMU origin | hw/net/pcnet: let a waiting frame not jump over a buffer | [`7a0fa5859f`](https://github.com/hwinther/lemu/commit/7a0fa5859f0fc27d8fb9d83eaa0c83fc24e9259e) | branch `fix/pcnet-rx-descriptor-once` of the fork, no pull request yet | pair only: same code; written for LEMU after it was found here |
+| wsh/0507-tests-qtest-test-the-pcnet-s-receive-ring | LEMU origin | tests/qtest: test the pcnet's receive ring | [`53c62c89c5`](https://github.com/hwinther/lemu/commit/53c62c89c549707c070e9359e0c8ba76d730b4d7) | branch `fix/pcnet-rx-descriptor-once` of the fork, no pull request yet | pair only: same test |
 | wsh/0508-tests-qtest-test-a-frame-in-many-receive-buffers-of | built on LEMU | - | none | none | not in LEMU; tests `0504` |
 | wsh/0509-hw-net-pcnet-take-CSR76-and-CSR78-as-two-s-complemen | LEMU origin | hw/net/pcnet: take CSR76 and CSR78 as two's complements | [`53a6bebc74`](https://github.com/tenox7/lemu/commit/53a6bebc740a3cd532d4d621e54714d9e72b98a0) | [#149](https://github.com/tenox7/lemu/pull/149), open | pair only: by Jade Nekotenshi; same code |
 | wsh/0510-tests-qtest-test-the-PCnet-s-ring-length-registers | built on LEMU | - | none | none | not in LEMU; tests the patch before it |
@@ -531,7 +531,7 @@ and not the other; in that moment, and only then, a migration to an older packag
 where it is.
 
 `wsh/0503`-`0512` (2026-12-26): `pcnet_receive()`, `pcnet_transmit()` and `lance.c` are the same as on LEMU's
-branch `fix/pcnet-rx-descriptor-once` (`62db20122e`, on `master` at `a90cf450c1`). What still differs in
+branch `fix/pcnet-rx-descriptor-once` (`53c62c89c5`, on `master` at `a90cf450c1`). What still differs in
 `pcnet.c`, `pcnet.h` and `pcnet-pci.c`: LEMU's Am79C971 (`fast`), `dword-decode`, `x-pci-vendor-id` and BCR19
 reset value, not carried here; CSR76 and CSR78 (`0509`), not on LEMU's `master` yet; and the poll timer's
 re-entrancy guard, from pve-qemu.
@@ -548,9 +548,19 @@ seen on plain QEMU 11.1.3. LEMU has two of the three crashes covered another way
   not tried there.
 
 `wsh/0524` (2026-12-27) takes from the same import how a command that ends while disconnected gives its status: the
-target reselects. LEMU does it with `task-attributes=on` only, so by the code its default still has the crash. Two things
-that LEMU has as QEMU has them, from the code, not tried there: SCRIPTS go on while the disks are reset
-(`0526`), and a read of DSTAT doesn't clear it while INTF is set (`0528`). Both may be offered to LEMU.
+target reselects. LEMU's `master` does it with `task-attributes=on` only, which its IA-64 machines set.
+
+All three faults are in LEMU too, tried there on 2026-12-27 with our qtests (`master` at `2b3a70451b`, i386, three runs
+each). LEMU's controller disconnects a data command only when IDENTIFY grants it (bit 6), which QEMU's doesn't look at:
+
+| Case on LEMU's `master` | default, no disconnect | default, disconnect granted | `task-attributes=on` |
+| --- | --- | --- | --- |
+| a failed read of a disconnected command, then a reset (`0524`) | fine, never disconnected | QEMU ends | fine |
+| a reset with two busy disks (`0526`) | fine | QEMU ends | QEMU ends |
+| a read of DSTAT while INTF is set (`0528`) | not cleared | not cleared | not cleared |
+
+LEMU's branch `fix/lsi-reset-with-pending-requests` (`8eaad9147c`, no pull request yet) has all three fixes, without the
+saved state of `0524`, because LEMU refuses a migration with commands in the queue. Its qtests pass; no guest was run on it.
 
 Looked at and not taken:
 
