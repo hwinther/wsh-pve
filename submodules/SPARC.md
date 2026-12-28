@@ -405,9 +405,9 @@ maintains the patches.
 | `0502-tests-qtest-test-SIP-of-the-LSI-53C895A-also-in-a-mi` | `lsi53c895a-test` `sip` and `sip/migrate`: both orders, and migration when idle, before the reads and between them | ours | not in QEMU (tests LEMU code) |
 | `0503-hw-net-pcnet-hold-received-packets-while-the-RX-ring` | PCnet and the sun4m lance: a frame that finds the receive ring full waits until the driver gives a descriptor back; it was dropped (MISS), so NFS over UDP waited for its retransmit timer ("Packets that wait for the lance's receive ring") | [LEMU `529d2dd7`](https://github.com/tenox7/lemu/commit/529d2dd7568673351d7390a921450c46d964c814) | not in QEMU (LEMU origin, never proposed there) |
 | `0504-hw-net-pcnet-chain-a-received-frame-through-as-many` | PCnet and lance: a frame goes through as many receive buffers as it needs; it stopped after three and the rest was lost (OFLO, BUFF) | [LEMU `054a40a0`](https://github.com/tenox7/lemu/commit/054a40a025445a507e9898319a0746bd4b47453d) | not in QEMU (LEMU origin, never proposed there) |
-| `0505-hw-net-pcnet-write-a-finished-receive-descriptor-onc` | PCnet and lance: a finished receive descriptor is written once, with OWN last. It was written twice, and a driver that gave the buffer back in between lost it to the second write; then driver and card waited for each other | [LEMU `f48d39af`](https://github.com/hwinther/lemu/commit/f48d39af010d42794b497de0fc23170aaccb46a8) | not in QEMU (written for LEMU by us) |
-| `0506-hw-net-pcnet-let-a-waiting-frame-not-jump-over-a-buf` | PCnet and lance: a frame that waits doesn't look for a free buffer further on in the ring. It could go past the one the driver was just giving back; the driver then waited there and saw nothing until the ring had come round | [LEMU `87aea69f`](https://github.com/hwinther/lemu/commit/87aea69fae46ed8ecf1b037d2f7d569fc303a109) | not in QEMU (written for LEMU by us) |
-| `0507-tests-qtest-test-the-pcnet-s-receive-ring` | New `pcnet-rx-ring-test` `rx-ring-full`: eight frames for four buffers, with and without a write to CSR0; a buffer given back out of order; and the descriptor watched in shared memory while the card writes it | [LEMU `62db2012`](https://github.com/hwinther/lemu/commit/62db20122e34aa05d579869fa4bbda3366b826e6) | not in QEMU (written for LEMU by us) |
+| `0505-hw-net-pcnet-write-a-finished-receive-descriptor-onc` | PCnet and lance: a finished receive descriptor is written once, with OWN last. It was written twice, and a driver that gave the buffer back in between lost it to the second write; then driver and card waited for each other | [LEMU `28e32092`](https://github.com/hwinther/lemu/commit/28e320927ef5f65a2d422066bdbbe54f369d1478) | not in QEMU (written for LEMU by us) |
+| `0506-hw-net-pcnet-let-a-waiting-frame-not-jump-over-a-buf` | PCnet and lance: a frame that waits doesn't look for a free buffer further on in the ring. It could go past the one the driver was just giving back; the driver then waited there and saw nothing until the ring had come round | [LEMU `7a0fa585`](https://github.com/hwinther/lemu/commit/7a0fa5859f0fc27d8fb9d83eaa0c83fc24e9259e) | not in QEMU (written for LEMU by us) |
+| `0507-tests-qtest-test-the-pcnet-s-receive-ring` | New `pcnet-rx-ring-test` `rx-ring-full`: eight frames for four buffers, with and without a write to CSR0; a buffer given back out of order; and the descriptor watched in shared memory while the card writes it | [LEMU `53c62c89`](https://github.com/hwinther/lemu/commit/53c62c89c549707c070e9359e0c8ba76d730b4d7) | not in QEMU (written for LEMU by us) |
 | `0508-tests-qtest-test-a-frame-in-many-receive-buffers-of` | `pcnet-rx-ring-test` `rx-chain`: 300, 1000 and 1500 bytes in 128-byte buffers | ours | not in QEMU (tests LEMU code) |
 | `0509-hw-net-pcnet-take-CSR76-and-CSR78-as-two-s-complemen` | PCnet: CSR76 and CSR78 (ring lengths) are two's complements, also when the driver writes them. NEXTSTEP 3.3's PCnet driver does (seen in LEMU) | [LEMU `53a6bebc`](https://github.com/tenox7/lemu/commit/53a6bebc740a3cd532d4d621e54714d9e72b98a0) ([#149](https://github.com/tenox7/lemu/pull/149)) | not in QEMU (LEMU origin, never proposed there) |
 | `0510-tests-qtest-test-the-PCnet-s-ring-length-registers` | `pcnet-rx-ring-test` `ring-length`: both registers written after INIT, and frames round the ring both ways | ours | not in QEMU (tests LEMU code) |
@@ -10623,7 +10623,30 @@ value that was not used before. A package with `wsh/0518`-`0521` loads the VM an
 misses one answer, and its driver has to time out and reset (qtest, both builds). In the other direction
 nothing changes.
 
-**Not tested.** Through PVE with the packages, a real disk with errors, passed-through disks (a failed read of
+**Through PVE** (2026-12-28, one node, pve-qemu-kvm 11.1.3-7+wsh12, qemu-server 9.2.26+wsh17, Alpine 3.24.4 on
+`scsihw: lsi`, three busy disks). Each disk had a bad 4 KB on the host, from device-mapper's `error` target: under a
+raw disk given by its `/dev/mapper` path, or under a qcow2 image on `local`. qemu-server sets no `rerror`, so the guest
+gets the error. "Errors" are the reads over a bad sector that the guest program checked.
+
+| | Rounds fine | Errors |
+| --- | --- | --- |
+| bad sectors, 60 s | 5 of 5 | 1,586 |
+| the same with SCSI bus resets (4 in each run) | 4 of 4 | 540 |
+| `qm reset` while errors come | 16 of 16 | 670 |
+| `qm reboot` while errors come | 6 of 6 | 270 |
+| `qm reboot` that the guest doesn't answer: timeout after 90 s, the guest goes on | 2 of 2 | 894 |
+| `qm snapshot --vmstate 1`, then `qm rollback` (qcow2) | 10 of 10 | 898 |
+| `qm suspend --todisk 1`, then start | 9 of 9 | 986 |
+| no errors: `qm reset` with direct I/O on all disks | 50 of 50 | |
+| no errors: open the SCSI CD-ROM, 60 s | 5 of 5 | |
+| no errors: snapshot with RAM and rollback | 5 of 5 | |
+| no errors: suspend to disk, then start | 5 of 5 | |
+
+All 5,844 errors came after exactly the data before the bad sector, and the data after it was right too. No QEMU ended,
+no core dump, no guest panic. qemu-server refuses a snapshot of a VM with a raw `/dev` disk ("snapshot feature is not
+available"), as it should; suspend to disk works with one. The old package was not run again here.
+
+**Not tested.** A real disk with errors, a live migration between two nodes, passed-through disks (a failed read of
 one takes the same path, by the code), disk errors with guests other than Linux. Windows 98 SE without errors was
 fine, with 8 live migrations while it copied files.
 
@@ -10639,6 +10662,8 @@ qemu-server 9.2.26+wsh16 against 11.1.3-7+wsh11 and 9.2.26+wsh17:
 | `qm rollback` | failed, 1 of 4 | 12 of 12 fine |
 | `qm suspend --todisk 1`, then start | failed, 2 of 2 | 5 of 5 fine |
 | snapshots that the old package took under load, loaded by the new one | | 5 of 5 fine |
+
+11.1.3-7+wsh12 (2026-12-28) gave the same: 5 of 5 each for the CD-ROM, snapshot with rollback, and suspend to disk.
 
 Not tested: a live migration between two nodes.
 
