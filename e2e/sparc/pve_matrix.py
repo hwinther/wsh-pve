@@ -18,9 +18,9 @@ install-<target>.json, lab.py install --export) and per target either
   - skips it: a target with `matrix_skip` (too slow for the sparc lab job, or it needs more than the
     published packages) is installed only when --reinstall names it, and boot-tested once its disk exists;
     a target with `matrix_needs: apt_cache` (Debian's netinst) is installed only with --apt-cache;
-    a target whose firmware is a Sun PROM that isn't in FIRMWARE_DIR (ss600mp.bin, which no package
-    has: sparc-lab.yml installs it with wsh-sun-proms from WSH_LAB_PROM_DIR) is neither installed
-    nor boot-tested.
+    a target whose firmware is a Sun PROM that isn't in FIRMWARE_DIR (ss600mp.bin or
+    ultra2-obp-3.25.bin, which no package has: sparc-lab.yml installs them with wsh-sun-proms from
+    WSH_LAB_PROM_DIR) is neither installed nor boot-tested.
 A file under the stored disk's name that lab.py install didn't write fails the case (it is never replaced).
 
 --apt-cache HOST:PORT (or WSH_LAB_APT_CACHE): an apt cache (apt-cacher-ng) the node reaches. The guests
@@ -164,8 +164,8 @@ FIRMWARE_DIR = "/usr/share/kvm"
 
 def missing_prom(target, firmware_dir=FIRMWARE_DIR):
     """The target's firmware when it is a Sun PROM (any `bios` but OpenBIOS) that isn't in firmware_dir,
-    else None. pve-qemu-kvm has ss5.bin, ss10_v2.25_rom, ss20_v2.25_rom and lx.bin; ss600mp.bin comes
-    only from wsh-sun-proms, and without it `qm start` fails ("could not load prom")."""
+    else None. pve-qemu-kvm has ss5.bin, ss10_v2.25_rom, ss20_v2.25_rom and lx.bin; ss600mp.bin
+    and ultra2-obp-3.25.bin come only from wsh-sun-proms, and without them `qm start` fails."""
     bios = targets.TARGETS[target].get("profile", {}).get("bios")
     if not bios or bios.startswith("openbios-") or os.path.isfile(os.path.join(firmware_dir, bios)):
         return None

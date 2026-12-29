@@ -87,6 +87,49 @@ def is_ldom(v):
     return v["MACHINE"].split(",")[0] == "sun4v-ldom"
 
 
+def is_ultra2(v):
+    """pve-qemu's Sun Ultra 2 (`-M ultra2`: SBus, a FAS366 and OpenBoot 3.25 only) rather than sun4u"""
+    return v["MACHINE"].split(",")[0] == "ultra2"
+
+
+# What the console shows when the machine (re)starts: OpenBIOS's banner, or OpenBoot's second line
+# ("OpenBoot 3.25, 1024 MB memory installed, ...")
+FIRMWARE_BANNER = r"Welcome to OpenBIOS|OpenBIOS for Sparc64|OpenBoot \d\.\d+, \d+ MB"
+
+
+def ultra2_args(v, out):
+    """The Ultra 2's command line as qemu-server builds it: the disk at SCSI ID 0 (OpenBoot's `disk`), the
+    CD-ROM at ID 6 (`cdrom`), both on the board's FAS366, and the board's NIC. BOOT c or d: the disk or
+    the CD-ROM first."""
+    fw = os.environ.get("LAB_FIRMWARE", "/usr/share/kvm")
+    bios = v["BIOS"] if is_openboot(v) else "ultra2-obp-3.25.bin"
+    args = [v["QEMU"], "-L", fw, "-nodefaults", "-machine", f"accel=tcg,type={v['MACHINE']}",
+            "-m", v["MEM"], "-bios", bios, "-vga", v["VGA"] or "none"]
+    if v["CONSOLE"] == "serial" and v["VGA"] not in ("", "none"):
+        args += ["-prom-env", "input-device=ttya", "-prom-env", "output-device=ttya"]
+    first = "cdrom disk" if v["ISO"] and v.get("BOOT") == "d" else "disk cdrom"
+    args += ["-prom-env", f"boot-device={first}"]
+    for env in v.get("PROM_ENV", "").split():
+        args += ["-prom-env", env]
+    args += ["-drive", f"file={prepare_disk(v, out)},if=none,id=drive-disk,format=raw,cache=unsafe",
+             "-device", "scsi-hd,channel=0,scsi-id=0,lun=0,drive=drive-disk,id=scsi0"]
+    if v["ISO"]:
+        args += ["-drive", f"file={v['ISO']},if=none,id=drive-cd,format=raw,readonly=on,media=cdrom",
+                 "-device", "scsi-cd,channel=0,scsi-id=6,lun=0,drive=drive-cd,id=scsi6"]
+    if v["NIC"] != "none":
+        net = "user,id=net0" if v.get("NET") == "user" else "user,id=net0,restrict=on"
+        mac = v.get("MAC") or DEFAULTS["MAC"]
+        args += ["-netdev", net, "-net", f"nic,model=sunhme,macaddr={mac},netdev=net0"]
+    for ev in filter(None, v.get("TRACE", "").split(",")):
+        args += ["-trace", ev]
+    if v.get("TRACE"):
+        args += ["-D", os.path.join(out, "trace.log")]
+    if v.get("AUDIO") == "wav":
+        args += ["-audiodev", f"wav,id=snd0,path={os.path.join(out, 'audio.wav')}", "-machine", "audiodev=snd0"]
+    args += shlex.split(v.get("EXTRA", ""))
+    return args
+
+
 def ldom_args(v, out):
     """The sun4v-ldom command line: sun4v-vdisk for the disk and the CD-ROM (cfg-handle 0 and 1, as
     qemu-server numbers scsi0 and scsi1), sun4v-vnet for the NIC, the console on the serial port."""
@@ -157,6 +200,8 @@ def _drive(bus, node, file, cd, unit, bootidx, bootindex):
 def qemu_args(v, out):
     if is_ldom(v):
         return ldom_args(v, out)
+    if is_ultra2(v):
+        return ultra2_args(v, out)
     pve = v.get("LAYOUT") == "pve"
     bootidx = pve or bool(v.get("BOOTINDEX"))
     disk_bus = v["DISK_BUS"] or ("lsi" if pve else "ide")

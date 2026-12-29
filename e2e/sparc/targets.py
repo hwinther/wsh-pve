@@ -184,6 +184,11 @@ PACKAGES_2026_11_24_SOL4U_WSH15 = {"pve-qemu-kvm": "11.1.3-4+wsh15", "qemu-serve
 # Debian 7 on sun4u (published packages; the install needs none of the sparc64 patches after them)
 PACKAGES_2026_11_22_DEB7 = {"pve-qemu-kvm": "11.1.3-4+wsh4", "qemu-server": "9.2.20+wsh7",
                             "pve-manager": "9.2.32+wsh11", "libpve-storage-perl": "9.1.18+wsh2"}
+# The Sun Ultra 2 targets: qemu-server and QEMU built from this repository in a one-node container, with the
+# published pve-manager
+PACKAGES_2026_12_29_ULTRA2 = {"pve-qemu-kvm": "11.1.3 + wsh/0001-0539, 0544-0557 (lab build)",
+                              "qemu-server": "9.2.26 + the Ultra 2 profile (lab build)",
+                              "pve-manager": "9.3.1", "libpve-storage-perl": "9.1.26 (lab build)"}
 
 MEDIA = {
     "solaris_2.6_598_sparc.iso": {
@@ -549,6 +554,9 @@ SPARC32 = {"arch": "sparc", "bios": "openbios-sparc32", "ostype": "solaris", "ne
 # The sparc64 profile for Solaris on sun4u (sol10-sun4u's): 1 GB, sunhme, the console on ttya
 SUN4U_SOLARIS = {"arch": "sparc64", "machine": "sun4u", "bios": "openbios-sparc64", "memory": 1024,
                  "ostype": "solaris", "net0": "sunhme", "serial0": "socket", "vga": "serial0"}
+# The Sun Ultra 2: one CPU, its own NIC, the console on ttya; bios is Sun's OpenBoot 3.25, the only one it takes
+ULTRA2 = {"arch": "sparc64", "machine": "ultra2", "bios": "ultra2-obp-3.25.bin", "memory": 1024,
+          "net0": "sunhme", "serial0": "socket", "vga": "serial0"}
 
 # --packages from the install CD (os_packages): the product directory of each release's Software CD
 # and its TCX packages (SUNWtcx is per platform, SUNWtcx.m: solaris-tcx-packages.py)
@@ -1589,6 +1597,50 @@ TARGETS = {
     # deb.debian.org/debian-ports (or --apt-proxy). partman's "atomic" recipe on a Sun label it writes
     # (/boot ext2, / ext4, swap), the SSH server, GRUB (sparc64-ieee1275) on the disk, which OpenBIOS
     # boots. README.md, "Debian 13 on sun4u"
+    # The three installs on the Sun Ultra 2 (pve-qemu wsh/0553-0557, submodules/SPARC.md, "The Sun Ultra 2"):
+    # the same media and answers as on sun4u with the disk at SCSI ID 0 and the CD at ID 6. They need Sun's
+    # OpenBoot 3.25 on the node (wsh-sun-proms install --source ... ultra2-obp-3.25.bin): qemu-server
+    # refuses to start the VM without it. The guests are shut down from inside (none of the three
+    # answers the machine's power button).
+    "sol9-ultra2": {
+        **SOLARIS_SCRIPTED,
+        "title": "Solaris 9 9/05 End User on a Sun Ultra 2 (OpenBoot 3.25)",
+        "status": "automated",
+        "install": {"scenario": "solaris-webstart-serial.py",
+                    "vars": {"TIMEZONE": "MET", "SOFTWARE": "4", "DISK": "c0t0d0", "PROMPT_TIMEOUT": "5400"},
+                    "timeout": 9000, "root_password": True},
+        "firstboot": {**SOLARIS_SCRIPTED["firstboot"], "timeout": 3600},
+        "check": {**SOLARIS_SCRIPTED["check"], "timeout": 2400},
+        "profile": {**ULTRA2, "ostype": "solaris"},
+        # Sun-labelled, as on sun4m: Web Start says "No Disks found." to a blank SCSI disk (a blank IDE
+        # disk, as sol9-sun4u's, it labels itself)
+        "disk": {**sun_disk("9G"), "bus": "scsi0"},
+        "device": "c0t0d0",
+        "media": [{"name": "solaris-2.9-sparc.iso", "drive": "scsi6"}],
+        "boot": "scsi0",
+        "minutes": 38,
+        "tested": {"date": "2026-12-29", "packages": PACKAGES_2026_12_29_ULTRA2, "with": "--check"},
+        "hostname": "sol9-ultra2",
+        "nic": "hme0",
+        "network": "hme0: a static address (10.0.2.15/24 unless --ip/--netmask; --gateway, --dns, --domain)",
+        "net_modes": ["static"],
+    },
+    "netbsd111-ultra2": {
+        **NETBSD_SCRIPTED,
+        "title": "NetBSD 11.1 sparc64 without X11 on a Sun Ultra 2 (OpenBoot 3.25)",
+        "status": "automated",
+        "profile": {**ULTRA2, "memory": 512, "ostype": "other"},
+        "disk": {"bus": "scsi0", "size": 8, "label": None},
+        "media": [{"name": "NetBSD-11.1-sparc64.iso", "drive": "scsi6"}],
+        "install": {"scenario": "netbsd-install-sparc64.py", "vars": {"SETS": "b"}, "timeout": 2400},
+        "check": netbsd_check("sd0"),
+        "boot": "scsi0",
+        "nic": "hme0",
+        "hostname": "netbsd111-ultra2",
+        "minutes": 10,
+        "tested": {"date": "2026-12-29", "packages": PACKAGES_2026_12_29_ULTRA2, "with": "--check"},
+        "network": "hme0: a static address (10.0.2.15/24 unless --ip/--netmask; --gateway, --dns, --domain) or DHCP",
+    },
     "debian13-sun4u": {
         **DEBIAN_UNATTENDED,
         "title": "Debian 13 (debian-ports sparc64, sid) with the SSH server on sun4u (OpenBIOS, IDE disk)",
@@ -1619,6 +1671,33 @@ TARGETS = {
                        " its stored disk boot-tested otherwise (~5 min)",
         "tested": {"date": "2026-11-22", "packages": PACKAGES_2026_11_22_DEB13,
                    "with": "--check --gateway --dns --export; boot-test of the stored disk"},
+    },
+    # sr0 is the netinst at ID 6, sr1 the answer CD at ID 8 (Linux scans the IDs in order)
+    "debian13-ultra2": {
+        **DEBIAN_UNATTENDED,
+        "title": "Debian 13 (debian-ports sparc64, sid) with the SSH server on a Sun Ultra 2 (OpenBoot 3.25)",
+        "status": "automated",
+        "profile": {**ULTRA2, "ostype": "l26"},
+        "disk": {"bus": "scsi0", "size": 8, "label": None},  # partman writes its own Sun label
+        "media": [{"name": "debian-13.0.0-sparc64-NETINST-1-2026-06-11.iso", "drive": "scsi6"}],
+        "install": {"scenario": "debian13-install-sparc64.py", "vars": {}, "timeout": 14400,
+                    "answers": {"format": "preseed-ports", "drive": "scsi8"}},
+        "firstboot": {"scenario": "debian13-firstboot.py", "vars": {}, "timeout": 3600},
+        "check": {"scenario": "debian13-boot-disk.py", "vars": {}, "timeout": 3600,
+                  "commands": "uname -a; hostname; cat /etc/wsh-lab-target; cat /etc/debian_version; df -k;"
+                              " lsblk -o NAME,SIZE,FSTYPE,MOUNTPOINT; ip -br addr; ip route; cat /etc/resolv.conf;"
+                              " cat /etc/apt/sources.list; systemctl is-active ssh"},
+        "boot": "scsi0",
+        "hostname": "debian13-ultra2",
+        "nic": "eth0",
+        "network": "eth0 (sunhme): a static address (10.0.2.15/24 unless --ip/--netmask) with --gateway and"
+                   " --dns, which must reach deb.debian.org (or --apt-proxy), or only --apt-proxy at an address"
+                   " on the guest's network (no router, no name server); --domain",
+        "minutes": 52,
+        "matrix_skip": "installs the base system over the network under TCG: installed on request (--reinstall),"
+                       " its stored disk boot-tested otherwise",
+        "tested": {"date": "2026-12-29", "packages": PACKAGES_2026_12_29_ULTRA2,
+                   "with": "--gateway --dns; first boot and check run after it on their own"},
     },
     "debian40-ss20": {
         **DEBIAN_UNATTENDED,

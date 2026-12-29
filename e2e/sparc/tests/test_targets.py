@@ -72,6 +72,14 @@ def qemu_server_profiles():
                    "max-disks": int(re.search(r"'max-disks' => (\d+)", block)[1]),
                    "vga": re.search(r"vga => \[qw\(([^)]*)\)\]", block)[1].split(),
                    "nic": re.search(r"nic => \[qw\(([^)]*)\)\]", block)[1].split()}
+    block = perl_block(text, "+our $SPARC64_ULTRA2_PROFILE = {")
+    s64["ultra2"] = {"machine": re.search(r"machine => '(\w+)'", block)[1],
+                     "firmware": re.search(r"firmware => '([\w.-]+)'", block)[1],
+                     "memory": [int(x) for x in re.search(r"memory => \[([\d, ]+)\]", block)[1].split(",")],
+                     "vga": re.search(r"vga => \[qw\(([^)]*)\)\]", block)[1].split(),
+                     "nic": re.search(r"nic => '(\w+)'", block)[1],
+                     "max-scsi": int(re.search(r"'max-scsi' => (\d+)", block)[1]),
+                     "scsi-host-id": int(re.search(r"'scsi-host-id' => (\d+)", block)[1])}
     return s32, vga32, s64
 
 
@@ -148,6 +156,18 @@ class Catalogue(unittest.TestCase):
                     drives = [disk["bus"]] + [m["drive"] for m in t["media"]]
                     for d in drives:
                         self.assertTrue(re.fullmatch(r"scsi\d+", d) and int(d[4:]) < ldom["max-disks"], d)
+                elif p["machine"] == s64["ultra2"]["machine"]:  # the Ultra 2: the board's SCSI, OpenBoot
+                    u2 = s64["ultra2"]
+                    self.assertEqual(p["arch"], "sparc64")
+                    self.assertEqual(p.get("bios", u2["firmware"]), u2["firmware"])
+                    self.assertIn(int(p["memory"]), u2["memory"])
+                    self.assertEqual(cpus, 1)
+                    self.assertIn(p["vga"], u2["vga"])
+                    self.assertEqual(p["net0"], u2["nic"])
+                    # OpenBoot's `disk` and `cdrom`; the answer CD on a free ID after them
+                    self.assertEqual((disk["bus"], t["media"][0]["drive"]), ("scsi0", "scsi6"))
+                    answers = t["install"].get("answers", {}).get("drive", "scsi8")
+                    self.assertTrue(8 <= int(answers.removeprefix("scsi")) <= u2["max-scsi"], answers)
                 else:
                     self.assertEqual(p["arch"], "sparc64")
                     self.assertEqual(p["machine"], s64["machine"])
@@ -3376,6 +3396,18 @@ class Debian13(unittest.TestCase):
         self.assertIn("ide-cd,bus=ide.1,unit=1,drive=drive-ide3", args)
         self.assertIn("ide-cd,bus=ide.1,unit=0,drive=drive-cd", args)
 
+    def test_answers_drive_ultra2(self):
+        """The Ultra 2: the netinst at ID 6, the answer CD at ID 8, so sr0 and sr1 as on sun4u."""
+        sys.path.insert(0, os.path.join(HERE, "scenarios"))
+        import _debian13
+        self.assertEqual(targets.TARGETS["debian13-ultra2"]["install"]["answers"]["drive"], "scsi8")
+        v = {**_debian13.DEFAULTS, "ISO": "/x.iso", "DISK": "/dev/null", "ANSWERS_ISO": "/a.iso", "MACHINE": "ultra2"}
+        args = " ".join(_debian13.qemu_args(v, "/tmp", answers=True))
+        self.assertIn("scsi-cd,channel=0,scsi-id=6,lun=0,drive=drive-cd", args)
+        self.assertIn("scsi-cd,channel=0,scsi-id=8,lun=0,drive=drive-scsi8", args)
+        self.assertIn("modprobe sun_esp;modprobe sr_mod", _debian13.boot_options(ultra2=True))
+        self.assertNotIn("pata", _debian13.boot_options(ultra2=True))
+
     def test_boot_options(self):
         sys.path.insert(0, os.path.join(HERE, "scenarios"))
         import _debian13
@@ -3579,6 +3611,45 @@ class Debian7(unittest.TestCase):
         self.assertNotIn(".", line.split("early_command=")[1])  # d-i reads a.b=c as a module parameter
         self.assertEqual(_debian.ANSWERS_DEV64, "/dev/sr1")
         self.assertEqual(targets.TARGETS["debian7-sun4u"]["install"]["answers"]["drive"], "ide3")
+
+
+class Ultra2(unittest.TestCase):
+    """The Sun Ultra 2: the lab's own command line, what a PVE VM's config tells the scenarios, and the
+    firmware's banner they wait for (the start of the console of a VM through PVE, OpenBoot 3.25)."""
+
+    CONSOLE = ("screen not found.\nCan't open input device.\nKeyboard not present.  Using ttya for input and output.\n"
+               "\nSun Ultra 2 UPA/SBus (UltraSPARC-II 302MHz), No Keyboard\n"
+               "OpenBoot 3.25, 1024 MB memory installed, Serial #1193046.\n")
+
+    def setUp(self):
+        sys.path.insert(0, os.path.join(HERE, "scenarios"))
+        import _sparc64
+        self.s = _sparc64
+
+    def args(self, **v):
+        return " ".join(self.s.qemu_args({**self.s.DEFAULTS, "MACHINE": "ultra2", "DISK": "/dev/null", **v}, "/tmp"))
+
+    def test_command_line(self):
+        a = self.args(ISO="/x.iso", BOOT="d", AUDIO="wav")
+        self.assertIn("-bios ultra2-obp-3.25.bin -vga none", a)  # not the DEFAULTS' OpenBIOS
+        self.assertIn("-prom-env boot-device=cdrom disk", a)
+        self.assertIn("scsi-hd,channel=0,scsi-id=0,lun=0", a)
+        self.assertIn("scsi-cd,channel=0,scsi-id=6,lun=0", a)
+        self.assertIn("-net nic,model=sunhme", a)
+        self.assertIn("-machine audiodev=snd0", a)
+        self.assertNotIn("pciB", a)
+        self.assertIn("-prom-env boot-device=disk cdrom", self.args())
+
+    def test_firmware_banner(self):
+        self.assertRegex(self.CONSOLE, self.s.FIRMWARE_BANNER)
+        self.assertRegex("OpenBIOS for Sparc64\n", self.s.FIRMWARE_BANNER)
+        self.assertNotRegex("OpenBoot is mentioned", self.s.FIRMWARE_BANNER)
+
+    def test_pve_vars(self):
+        conf = {"arch": "sparc64", "machine": "ultra2", "memory": "1024", "vga": "serial0", "serial0": "socket"}
+        v = lab.pve_vars(900, conf)
+        self.assertEqual((v["MACHINE"], v["BIOS"], v["CONSOLE"]), ("ultra2", "ultra2-obp-3.25.bin", "serial"))
+        self.assertNotIn("MACHINE", lab.pve_vars(900, {**conf, "machine": "sun4u"}))  # as before
 
 
 if __name__ == "__main__":
