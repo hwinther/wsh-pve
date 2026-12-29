@@ -14,6 +14,7 @@ The Processors panel controls the number of vCPUs and the emulated CPU model. Wh
 | sparc        | SS-5            | Not configurable — follows the machine and BIOS |
 | sparc64      | sun4u           | Not configurable — the machine provides a fixed CPU |
 | sparc64      | sun4v-ldom      | Not configurable — UltraSPARC T1; up to 4 CPUs (sockets × cores) |
+| sparc64      | ultra2          | Not configurable — one UltraSPARC II; memory 512, 1024, 1536 or 2048 MB |
 
 For sparc32 the CPU follows the [profile](/guides/sparc/#supported-sparc32-profiles): no `-cpu`
 argument (the machine's own CPU), except `-cpu TI-SuperSparc-50` for SS-20 with the Sun PROM. The CPU

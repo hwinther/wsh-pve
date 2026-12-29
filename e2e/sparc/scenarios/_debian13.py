@@ -51,20 +51,24 @@ def qemu_args(v, out, answers=False):
                 f.write(answer_media.image("preseed-ports", v["IP"], v["NETMASK"], v["GATEWAY"] or None,
                                            v["DNS"].split(), v["DOMAIN"] or None, v["HOSTNAME"] or None,
                                            v.get("APT_PROXY") or None))
-        args += ["-drive", f"file={iso},if=none,id=drive-ide3,format=raw,readonly=on,media=cdrom",
-                 "-device", "ide-cd,bus=ide.1,unit=1,drive=drive-ide3,id=ide3"]
+        # the Ultra 2: ID 8, as `lab.py install` does it (Linux scans the IDs in order: sr1 after ID 6)
+        drive, device = (("scsi8", "scsi-cd,channel=0,scsi-id=8,lun=0") if _sparc64.is_ultra2(v)
+                         else ("ide3", "ide-cd,bus=ide.1,unit=1"))
+        args += ["-drive", f"file={iso},if=none,id=drive-{drive},format=raw,readonly=on,media=cdrom",
+                 "-device", f"{device},drive=drive-{drive},id={drive}"]
     return args
 
 
-def boot_options(dev=ANSWERS_DEV):
+def boot_options(dev=ANSWERS_DEV, ultra2=False):
     """The kernel options the install scenario types on GRUB's `linux` line for the netinst's kernel:
     priority critical in English with a US keymap, and preseed/early_command, which debian-installer
     runs at start-up (S33preseed_early_command, after env2debconf has read the kernel's environment
-    into its database) before any question: load the IDE and CD drivers itself (hw-detect hasn't run
-    yet), mount the answer CD read-only and run `wshlab` from it (answer_media.PRESEED_PORTS_LOADER).
-    The mount is retried until the drive is there. GRUB's script quoting takes the double quotes, and
+    into its database) before any question: load the disk controller's driver (sun4u's IDE, or the
+    Ultra 2's FAS366: `ultra2`) and the CD's itself (hw-detect hasn't run yet), mount the answer CD
+    read-only and run `wshlab` from it (answer_media.PRESEED_PORTS_LOADER). The mount is retried until the drive is there. GRUB's script quoting takes the double quotes, and
     GRUB hands the kernel the word with its spaces in quotes, which the kernel strips again."""
-    return ('priority=critical locale=en_US.UTF-8 keymap=us preseed/early_command="modprobe pata_cmd64x;'
+    return ('priority=critical locale=en_US.UTF-8 keymap=us preseed/early_command="modprobe '
+            f'{"sun_esp" if ultra2 else "pata_cmd64x"};'
             f'modprobe sr_mod;modprobe isofs;until mount -r -t iso9660 {dev} /mnt;do sleep 1;done;sh /mnt/wshlab"')
 
 

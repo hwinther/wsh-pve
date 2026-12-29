@@ -41,6 +41,9 @@ In addition to `i440fx` and `q35` (x86_64), the WSH patches expose machine types
   the wizard and the Hardware editors to what it takes: virtual disks on SCSI `scsi0`-`scsi15`, the
   `vnet` NIC, the hypervisor console on `serial0` (see
   [sun4v-ldom](/guides/sparc/#sun4v-ldom-a-logical-domain)).
+- **Sun Ultra 2** (`ultra2`) — a `sparc64` workstation with SBus. It needs Sun's OpenBoot 3.25 PROM, which
+  you supply, and takes one CPU, SCSI disks and one `sunhme` (see
+  [The Sun Ultra 2](/guides/sparc/#the-sun-ultra-2)).
 
 The available machine types are filtered by the guest's [architecture](/reference/architecture/); selecting a non-default architecture switches the machine list accordingly.
 

@@ -42,6 +42,8 @@ CD on the IDE) the same answers, with three differences:
     (lab.PveMachine.power_cycle(): `qm stop`, `qm start`; `reset-all` wasn't enough, the boot
     program's bss kept the old RAM contents and the mini-root's kernel panicked in `page_free`) and
     stopped at `0 >` at the end, as solaris10-install-sparc64.py does;
+  - on the Ultra 2 (sol9-ultra2) the disk is SCSI, at the same c0t0d0, and a reboot ends at OpenBoot's
+    banner, where the VM is stopped as well;
   - with auto-boot? false the CD is booted at `0 >` (`cdrom:f`, _sparc32.prom_boot); without it the
     VM's boot order boots it.
 
@@ -63,6 +65,7 @@ import re
 import time
 
 from _sparc32 import DEFAULTS as BASE, ESP, prom_boot, qemu_args as sparc32_args
+from _sparc64 import FIRMWARE_BANNER
 
 DEFAULTS = {**BASE, "VGA": "none", "HOSTNAME": "solaris", "IP": "10.0.2.15", "NETMASK": "255.255.255.0",
             "TIMEZONE": "MET", "ROOT_PASSWORD": "", "SOFTWARE": "2", "SWAPS": "", "DISK": "c0t3d0",
@@ -70,8 +73,8 @@ DEFAULTS = {**BASE, "VGA": "none", "HOSTNAME": "solaris", "IP": "10.0.2.15", "NE
 # Solaris's reboot on sun4u with openbios-sparc64 before patch 0030: the firmware's `boot` service
 # returns, the kernel panics and exits to `0 >`
 REBOOT_RETURNED = r"reboot call returned"
-# ... and with 0030 the machine resets: the firmware's banner
-SUN4U_BANNER = r"OpenBIOS for Sparc64"
+# ... and with 0030 the machine resets: the firmware's banner (the Ultra 2's is OpenBoot's)
+SUN4U_BANNER = FIRMWARE_BANNER
 # ... and with 0041 and auto-boot? true it boots the reboot's boot string: "Rebooting with command:
 # boot /pci@1f,0/.../disk@0,0:b"
 REBOOT_BOOTSPEC = r"Rebooting with command: boot \S+"
@@ -215,6 +218,9 @@ def prompts(inst, v):
         (r"Do you want to use this date and time \(y/n\) \[y\]\?$", "y", None),
         (r"Enter the root password again \[\]:$", v["ROOT_PASSWORD"], None),  # doesn't echo
         (r"Enter the root password \[\]:$", v["ROOT_PASSWORD"], None),
+        # an Energy Star machine (the Ultra 2, not QEMU's sun4u): with y Solaris may shut the machine down
+        # when it is idle
+        (r"Power Management.*\(y/n\) \[[yn]\]\?$", "n", "no power management"),
         (r"Enter 'y' to apply these values .*\(y/n\):$", "y", "system identification"),
         # the installer
         (r"<Press ENTER to continue>$", "", None),

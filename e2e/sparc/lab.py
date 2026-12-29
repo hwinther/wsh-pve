@@ -841,7 +841,7 @@ def pve_cdrom_as(drive):
 def pve_vars(vmid, conf=None):
     """The scenario variables that the VM's PVE config decides, so they needn't be repeated with --var:
     ARCH, MEM, SERIAL, CONSOLE (serial without a display, else fb) and, for sparc32, what _sparc32.py's
-    helpers read (MACHINE, BIOS, VGA, BOOT, CDROM_AS, REFRESH). The VM's hardware itself comes from its
+    helpers read (MACHINE, BIOS, VGA, BOOT, CDROM_AS, REFRESH); MACHINE and BIOS for the Ultra 2 too. The VM's hardware itself comes from its
     config; qemu_args() isn't used. `conf`: the config if the caller has it already."""
     c = pve_config(vmid) if conf is None else conf
     vga = c.get("vga", "").split(",")[0]
@@ -849,6 +849,9 @@ def pve_vars(vmid, conf=None):
     nofb = vga == "none" or vga.startswith("serial")
     v = {"PVE_VMID": str(vmid), "ARCH": c.get("arch", "x86_64"), "MEM": c.get("memory", ""),
          "SERIAL": "" if serial is None else str(serial), "CONSOLE": "serial" if nofb else "fb"}
+    if v["ARCH"] == "sparc64" and c.get("machine", "").split("+")[0] == "ultra2":
+        # the scenarios' firmware (always OpenBoot) and device names differ from sun4u's
+        v.update(MACHINE="ultra2", BIOS=c.get("bios", "ultra2-obp-3.25.bin"))
     if v["ARCH"] == "sparc":
         # qemu-server passes no -prom-env: OpenBIOS puts its console on ttya only without a framebuffer
         v.update(MACHINE=c.get("machine", "SS-5"), BIOS=c.get("bios", "openbios-sparc32"), MEM=c.get("memory", "256"),

@@ -2864,6 +2864,33 @@ Fixed by pve-qemu `wsh/0135` (`submodules/SPARC.md`, "The lost IDE interrupt at 
 
 Not tried: `--apt-proxy` (the pinhole), DHCP (`--ip dhcp` is refused; the hand install used it and got
 its lease), `--user` through PVE (the lab run added one), the VGA console.
+### The Sun Ultra 2
+
+`sol9-ultra2`, `netbsd111-ultra2` and `debian13-ultra2` are the sun4u targets' media and answers on the Ultra 2
+(`machine: ultra2`): the disk on `scsi0`, the CD on `scsi6`, `sunhme`, `vga: serial0`, 1024 MB (NetBSD 512). They need Sun's
+OpenBoot 3.25 on the node (`wsh-sun-proms install --source <your source> ultra2-obp-3.25.bin`); without it
+`pve_matrix.py` skips them and `qm start` says what is missing. What differs from sun4u:
+
+- **Firmware:** the scenarios wait for OpenBoot's banner instead of OpenBIOS's (`_sparc64.FIRMWARE_BANNER`), and
+  nothing is typed at `ok`: qemu-server's `boot-device` starts the CD, then the disk.
+- **Solaris 9** asks about power management on this machine (it is an Energy Star one). The answer is no: with
+  yes, Solaris may shut an idle machine down.
+- **Solaris 9's disk** gets a Sun label first, as on sun4m. To a blank SCSI disk Web Start says `No Disks found.`; a blank
+  IDE disk on sun4u it labels itself.
+- **Debian:** the answer CD is on `scsi8`, `sr1` behind the netinst's `sr0`, and the early command loads `sun_esp`
+  instead of the IDE driver. `matrix_skip`, as on sun4u.
+- **Shutdown** is done in the guest: none of the three answers the power button.
+
+Installed on 2026-12-29 (Debian's first boot and check in a second run):
+
+| Guest | Installation | First boot | Check | Total |
+| --- | --- | --- | --- | --- |
+| Solaris 9 9/05, End User, Sun-labelled 9G disk | 1853 s | 279 s | 93 s | 37.4 min |
+| NetBSD 11.1, without X11, blank 8 GiB disk | 326 s | 140 s | 86 s | 9.5 min |
+| Debian 13 (sid), blank 8 GiB disk | 2700 s | 198 s | 191 s | 52 min |
+
+More results: `submodules/SPARC.md`, "The Sun Ultra 2 through PVE".
+
 ### Debian GNU/Linux 7 on sun4u
 
 `debian7-sun4u` installs Debian GNU/Linux 7.11 "wheezy", the last official Debian release for sparc

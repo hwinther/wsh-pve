@@ -306,7 +306,11 @@ def prom_boot(m, v, target):
     A sun4u VM through PVE (ARCH sparc64, from lab.pve_vars; the Solaris 8/9 sun4u targets share these
     scenarios): qemu-server passes the boot device as `-boot order=c|d` and OpenBIOS boots it by
     itself ("Trying disk:a..."); with `auto-boot?` false (an install's prom_env) it stops at `0 >`,
-    where the `cdrom:f` or `disk:a` alias is booted."""
+    where the `cdrom:f` or `disk:a` alias is booted. The Ultra 2's OpenBoot (MACHINE ultra2) boots what
+    qemu-server's `boot-device` says and prints no "Trying": past its banner there is nothing to do."""
+    if v.get("ARCH") == "sparc64" and v.get("MACHINE") == "ultra2":
+        m.expect(r"OpenBoot \d\.\d+, \d+ MB", 300)
+        return
     if v.get("ARCH") == "sparc64":
         if m.expect_any([r"0 >", r"Trying \S+\.\.\."], 300) == 0:
             m.snap("OpenBIOS prompt")

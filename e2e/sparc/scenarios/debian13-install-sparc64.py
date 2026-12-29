@@ -20,6 +20,7 @@ then debian13-firstboot.py.
 import time
 
 import _debian13
+import _sparc64
 
 DEFAULTS = {**_debian13.DEFAULTS, "BOOT": "d", "IP": "10.0.2.15", "NETMASK": "255.255.255.0", "GATEWAY": "",
             "DNS": "", "DOMAIN": "", "HOSTNAME": "", "APT_PROXY": "", "TIMEOUT": "10800"}
@@ -36,21 +37,21 @@ def qemu_args(v, out):
 
 
 def run(m, v):
-    _debian13.grub_boot_cd(m, _debian13.boot_options())
+    _debian13.grub_boot_cd(m, _debian13.boot_options(ultra2=_sparc64.is_ultra2(v)))
     t0 = time.time()
     # `quiet`: the kernel prints nothing; the installer's init starts its syslog first
     m.expect(r"Starting system log daemon", 600)
     m.snap("installer started")
     # finish-install's last step (after the file systems are unmounted), then the machine resets
-    # (OpenBIOS 0030); a question or an error box fails the run
+    # (OpenBIOS 0030, OpenBoot); a question or an error box fails the run
     if m.expect_any([r"Rebooting into your new system|Requesting system reboot|reboot: Restarting system",
                      QUESTION], int(v["TIMEOUT"]), screen=True) == 1:
         m.quiet(3, 60)
         m.snap("question")
         raise AssertionError("debian-installer stopped at a question or an error (the last snapshot)")
     m.snap("rebooting")
-    m.expect(r"Welcome to OpenBIOS|OpenBIOS for Sparc64", 600)
+    m.expect(_sparc64.FIRMWARE_BANNER, 600)
     m.metrics["install_s"] = round(time.time() - t0, 1)
     m.snap("reboot")
-    m.log("the install rebooted (OpenBIOS): stopping the VM")
+    m.log("the install rebooted (the firmware's banner): stopping the VM")
     m.stop()
