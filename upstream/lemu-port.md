@@ -601,6 +601,12 @@ each). LEMU's controller disconnects a data command only when IDENTIFY grants it
 LEMU's branch `fix/lsi-reset-with-pending-requests` (`49ec85e65f`, [#154](https://github.com/tenox7/lemu/pull/154), open) has all three fixes, without the
 saved state of `0524`, because LEMU refuses a migration with commands in the queue. Its qtests pass; no guest was run on it.
 
+`wsh/0540` (2026-12-29) is the test of LEMU's [`3590e84227`](https://github.com/tenox7/lemu/commit/3590e84227) (Jade Nekotenshi), `pmi-chain`, with one change: it
+counts the PMIs, not the PIs. With `wsh/0372` there are two PIs a buffer for a driver that loads on the PMI, and
+OpenBSD, which the test stands for, counts the PMIs only. The device part of that commit is not taken: `wsh/0451` does the
+same another way. `wsh/0541` is ours. LEMU's branch for the CS4231 (`89e0ce2c07`) needs both tests with `wsh/0372`; tried on it,
+`sun4m-cs4231-test` 36/36, `sun4u-cs4231-test` 10/10 and `ultra2-test` 25/25 pass. Not offered yet.
+
 Looked at and not taken:
 
 - [`16020a652e`](https://github.com/tenox7/lemu/commit/16020a652e) (a command byte ends the wait after F8): QEMU 11.1.3 has no wait after F8. It

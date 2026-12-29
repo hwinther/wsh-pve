@@ -440,6 +440,8 @@ maintains the patches.
 | `0537-hw-display-ffb-the-FBC-s-device-ID` | Creator3D: the FBC's device ID reads 0x3241906d, as on a real card; `ffbconfig -prconf` gave version 0x0 | ours; the value from LEMU's FCode | not proposed yet |
 | `0538-hw-pci-host-sabre-the-guest-numbers-the-graphics-int` | sun4u: Xsun hung on the Creator3D in Solaris 2.6 and 7. The Sabre sent the retrace interrupt with another number than the driver had written. qtest `sun4u-ivec-inr-test` `inr-only-gfx` | ours | not proposed yet |
 | `0539-hw-display-ffb-a-statement-per-line-as-checkpatch-wa` | `ffb.c`: checkpatch's 18 errors. Style only, the same machine code | ours | not proposed yet |
+| `0540-tests-qtest-test-a-CS4231-stream-loaded-on-the-PMI-o` | `sun4m-cs4231-test` `pmi-chain`: OpenBSD's way, each buffer loaded only on the PMI of the one before; 20 buffers of 5 ms without a gap. Changed: it counts the PMIs, not the PIs ("Two PIs around an empty pipe") | [LEMU `3590e842`](https://github.com/tenox7/lemu/commit/3590e84227) by Jade Nekotenshi, its test only | not in QEMU (tests LEMU code) |
+| `0541-tests-qtest-test-the-CS4231-with-each-driver-s-way-t` | `sun4m-cs4231-test` `driver-pmi`, `driver-pi`, `driver-pi-no-pmi`: the interrupt handlers of OpenBSD, NetBSD and Linux play 20 buffers, once with an answer 12 ms late; every buffer loaded and counted once. 35 cases in all | ours | not in QEMU (tests LEMU code) |
 
 The ESCC, cg3, SunOS idle, `%fsr` (0026) and CS4231 sound (0028-0029) patches are by Antoni Sawicki, from [LEMU](https://github.com/tenox7/lemu), a QEMU
 fork for vintage machines (GPLv2, like QEMU). LEMU states that its code won't be sent to QEMU, so we
@@ -3668,10 +3670,66 @@ guest's `date`), the trace shows one interrupt with PI and PMI (CSR `0x00cdfc08`
 as 0 and the stop; `audioplay` of a 4 s file and `cat file > /dev/audio` took 4 s each; the wav held
 21.0 s, the sum of the four sounds. The same command with the installed package (`count=3`) hung.
 
-Not checked: the D-Bus backend with the fix (no package built), SunOS 4.1.4, Solaris 2.5.1 and 7,
-Red Hat 6.2 and NetBSD with 0372. Solaris 8 and 9 (`apc_intr` acts on PI or PMI alike), NetBSD and
+Not checked then: the D-Bus backend with the fix (no package built), SunOS 4.1.4, Solaris 2.5.1 and 7,
+Red Hat 6.2 and NetBSD with 0372 (the last two since: "Two PIs around an empty pipe"). Solaris 8 and 9 (`apc_intr` acts on PI or PMI alike), NetBSD and
 Linux (rings reloaded at each PI) and Linux 2.2 (its empty pair already gives the end PI) are not
 expected to notice the extra PI; SunOS 4.1.4's `audio_4231` looks like the same code (see 0122).
+
+### Two PIs around an empty pipe (pve-qemu `wsh/0540`-`0541`, 2026-12-29)
+
+LEMU's qtest `pmi-chain` failed with 0372: 40 PIs for 20 buffers. When a driver loads a buffer only on the PMI of
+the one before, the APC raises a PI with that PMI (the end of a buffer, 0372) and another when the codec starts the
+buffer loaded after it. The question was whether a driver counts both. None that was read does, and the model stays
+as it is.
+
+**What the drivers take for a played buffer** (read in their source; Solaris 2.6 as disassembled for 0372):
+
+| Driver | A buffer has played | Loads the next one |
+| --- | --- | --- |
+| OpenBSD/sparc 5.9 (`arch/sparc/dev/cs4231.c`), OpenBSD/sparc64 (`dev/sbus/cs4231.c`) | PMI | on PMI only; a PI is just cleared |
+| FreeBSD 12 sparc64 (`sbus/cs4231.c`) | PMI | on PMI only, after two at the start |
+| NetBSD (`cs4231_sbus.c`) | PI with PD | on that PI |
+| Linux 6.6 (`snd_cs4231_sbus_interrupt()`) | PI with PD and **without** PMI | on that PI, while PD |
+| Linux 2.2 (as traced for 0339) | PI with PD and without PMI | on PI |
+| Solaris 2.6 | PI with the count at 0 for the last buffer | on PI |
+
+**Why no PI can be left out.** The idea was to raise no PI at a load when one has just come with the PMI. Tried in a
+build, next to one with 0372's PI switched off:
+
+| `sun4m-cs4231-test` | before 0372 (PMI alone) | shipped | no PI at the load |
+| --- | --- | --- | --- |
+| `end-pi` (Solaris 2.6's `close()`) | fails | passes | passes |
+| LEMU's count, one PI a buffer | 20 | 40 | 21, still not 20 |
+| `driver-pmi` (OpenBSD) | 20 of 20 played | 20 of 20 | 20 of 20 |
+| `driver-pi` (NetBSD), one answer late | 20 counted (no PI at the end) | 21, with the one at the end | 20, one lost |
+| `driver-pi-no-pmi` (Linux), one answer late | 20 of 20 loaded | 20 of 20 | stops at 11 |
+| `underrun-resume` (0452) | passes | passes | fails |
+
+One PI a buffer cannot hold with Solaris 2.6: a single buffer already has two, its start and its end (`end-pi`).
+No APC document was found, so what the chip does at such a load is not known; the rule is the one that every driver
+read here works with.
+
+**Guests** on the SS-5 under OpenBIOS, a 3 s tone of 400 Hz into a wav file:
+
+| Guest | Shipped | Without the PI at the end (as before 0372) |
+| --- | --- | --- |
+| OpenBSD 5.9, `cat`, load 3-21 | 3 of 3 runs whole: 2.995-2.999 s, 150 PMIs and 151 loads each | 3 of 3 whole: 2.993-2.996 s, the same counts |
+| Same, load 31-44 at the end | one 20 ms gap | one 20 ms gap |
+| Solaris 2.6, `cat` | 3.000 s, back after 3.4 s | `close()` hangs (stopped after 120 s) |
+| Solaris 2.6, `audioplay` | 3.000 s | not run |
+| Solaris 9, `audioplay` | 3.000 s | 3.000 s |
+| Debian 4.0 (Linux 2.6.18, ALSA's OSS), `cat` | 3.000 s | 3.000 s |
+| Red Hat 6.2 (Linux 2.2.14), `cat` | 3.000 s | 3.000 s |
+| NetBSD 11.1, `cat`, 4 runs each | 3.00, 3.00, 2.96, 2.88 s | 3.00, 2.96, 2.96, 2.89 s |
+
+All sound was 400 Hz, with no gap but those named. The two gaps came on a host busy with other jobs. NetBSD's
+`cat` often loses up to 0.12 s, on both builds; its pipe never ran empty in these runs, so the PI in question was
+never raised. Why it loses it was not looked into.
+
+**Seen on the way, not changed.** Linux still stops for good when the interrupt after a late answer is itself
+answered more than 1 ms late: the PI of the new buffer then arrives together with the PMI, and Linux ignores it. A
+qtest with both answers late stops at 11 of 20 buffers, with 0372 and without it. This may be the stop of fbDOOM and
+of wisp's `soundtest` in `ROADMAP.md`. Holding that PI until the PMI is cleared might help; not tried.
 
 ### The codecs' internal paths (pve-qemu `wsh/0412`-`0415`, 2026-12-23)
 
