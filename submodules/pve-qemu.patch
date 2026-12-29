@@ -70,10 +70,10 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index 542c06b..574425d 100644
+index 542c06b..fb1407a 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
-@@ -95,3 +95,454 @@ extra/0026-vhost-only-start-enabled-queues-and-only-stop-starte.patch
+@@ -95,3 +95,457 @@ extra/0026-vhost-only-start-enabled-queues-and-only-stop-starte.patch
  extra/0027-vhost-net-do-not-attach-the-backend-to-a-queue-that-.patch
  extra/0028-vhost-refuse-rings-outside-of-guest-RAM.patch
  extra/0029-vhost-use-the-started-state-for-dirty-logging-and-ri.patch
@@ -528,6 +528,9 @@ index 542c06b..574425d 100644
 +wsh/0527-tests-qtest-test-resets-of-the-LSI-53C895A-with-busy.patch
 +wsh/0528-hw-scsi-lsi53c895a-clear-DSTAT-when-it-is-read-also.patch
 +wsh/0529-tests-qtest-test-DSTAT-of-the-LSI-53C895A-with-INTF.patch
++wsh/0530-hw-display-ffb-mark-buffers-B-and-C-dirty-too.patch
++wsh/0531-tests-qtest-test-what-the-FFB-draws-during-a-migrati.patch
++wsh/0532-hw-char-escc-keep-a-Tx-interrupt-the-guest-has-not-r.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -125586,6 +125589,904 @@ index 0000000..8a8444d
 +         qtest_add_func("/lsi53c895a/sip/migrate", test_sip_migrate);
 +     }
 +     return g_test_run();
+diff --git a/debian/patches/wsh/0530-hw-display-ffb-mark-buffers-B-and-C-dirty-too.patch b/debian/patches/wsh/0530-hw-display-ffb-mark-buffers-B-and-C-dirty-too.patch
+new file mode 100644
+index 0000000..e3242ab
+--- /dev/null
++++ b/debian/patches/wsh/0530-hw-display-ffb-mark-buffers-B-and-C-dirty-too.patch
+@@ -0,0 +1,377 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] hw/display/ffb: mark buffers B and C dirty too
++
++A migration and a snapshot with RAM send a page again only when it has been
++marked dirty. The FFB marked the lines it drew in buffer A, also when it
++drew in B or C: what a 3D program drew in the hidden buffer or in Z after
++the page was sent was old, or missing, in the VM at the other end, until
++the program drew it again.
++
++Mark the buffers a drawing operation can change: B and C, and A only when
++its colour or the X bytes can change. So drawing in the hidden buffer no
++longer makes the display redraw lines of A, and a fill marks the clipped box
++only. The display also looks at B's marks while a window shows B. C is
++marked only while a migration keeps track: nothing shows it, and the first
++pass sends every page. That keeps the cost of a single pixel with Z low.
++
++The saved state is as it was; an older QEMU loads it and the other way
++round.
++
++The header comment said that stencil operations are not modelled; they are.
++
++Signed-off-by: Hans Christian Winther-Sorensen <hc@wsh.no>
++---
++diff --git a/hw/display/ffb.c b/hw/display/ffb.c
++index 4d0e7f4..24c43b9 100644
++--- a/hw/display/ffb.c
+++++ b/hw/display/ffb.c
++@@ -16,8 +16,9 @@
++  * draws Gouraud shaded triangles (strips and fans) and lines (DDLINE) with
++  * a Z test into the three buffers of a Creator3D: A and B (colour, double
++  * buffered) and C (28 bits of Z and 4 of Y). AALINE and AADOT apply
++- * subpixel coverage. The 3D primitives support depth cueing. Line
++- * patterns and stencil operations are not modelled.
+++ * subpixel coverage. The 3D primitives support depth cueing and FFB2+'s
+++ * stencil test and operations on buffer C's Y bits. Line patterns are not
+++ * modelled.
++  * Triangles support additive blending with source-alpha factors.
++  * A pixel's X byte holds its window ID (the buffers
++  * share it), which picks the active window lookup table entry: true
++@@ -492,22 +493,41 @@ static inline void ffb_put(FFBState *s, uint32_t idx, uint32_t val)
++     stl_be_p(ffb_pix(s, idx), val);
++ }
++ 
++-/* Pixels the device changed: for the display and for migration */
++-static void ffb_dirty(FFBState *s, uint32_t idx, uint32_t n)
+++/*
+++ * Pixels the device changed, in the buffers named by FBC's write buffer
+++ * bits: for the display (A and B) and for migration, which sends a page
+++ * again only when it is marked. The X bytes are in buffer A.
+++ */
+++static void ffb_dirty(FFBState *s, uint32_t bufs, uint32_t idx, uint32_t n)
++ {
+++    hwaddr off, len;
+++
++     idx &= FFB_STRIDE * FFB_LINES - 1;
++     n = MIN(n, FFB_STRIDE * FFB_LINES - idx);
++-    memory_region_set_dirty(&s->vram, (hwaddr)idx * 4, (hwaddr)n * 4);
+++    off = (hwaddr)idx * 4;
+++    len = (hwaddr)n * 4;
+++    if (bufs & FBCR_WB_A) {
+++        memory_region_set_dirty(&s->vram, off, len);
+++    }
+++    if (bufs & FBCR_WB_B) {
+++        memory_region_set_dirty(&s->vram_b, off, len);
+++    }
+++    /* nothing shows C, and a migration sends every page once first */
+++    if ((bufs & FBCR_WB_C) && (memory_region_get_dirty_log_mask(&s->vram_c) &
+++                               (1 << DIRTY_MEMORY_MIGRATION))) {
+++        memory_region_set_dirty(&s->vram_c, off, len);
+++    }
++ }
++ 
++-static void ffb_dirty_lines(FFBState *s, int y, int h)
+++static void ffb_dirty_lines(FFBState *s, uint32_t bufs, int y, int h)
++ {
++     if (y < 0) {
++         h += y;
++         y = 0;
++     }
++     if (h > 0 && y < FFB_LINES) {
++-        ffb_dirty(s, y * FFB_STRIDE, MIN(h, FFB_LINES - y) * FFB_STRIDE);
+++        ffb_dirty(s, bufs, y * FFB_STRIDE,
+++                  MIN(h, FFB_LINES - y) * FFB_STRIDE);
++     }
++ }
++ 
++@@ -653,6 +673,7 @@ typedef struct FFBPP {
++     uint32_t rop, wb, rgbm, xm, y, cmp, magnc, matchc, cmask;
++     uint32_t xs, wid, fgx, constz, blendc;
++     uint32_t stencilctl, stencil_mask;
+++    uint32_t bufs;              /* the buffers it can change, for ffb_dirty() */
++     bool zconst, yvar, test, b_on;
++     const FFBDepthCue *cue;
++ } FFBPP;
++@@ -703,6 +724,11 @@ static void ffb_pp_prepare(FFBState *s, FFBPP *p)
++             p->cmask |= (s->fbc_regs[FBC_YPMASK / 4] & 0xf) << FFB_Y_SHIFT;
++         }
++     }
+++    p->bufs = (p->b_on ? FBCR_WB_B : 0) | (p->cmask ? FBCR_WB_C : 0);
+++    if (((p->wb & FBCR_WB_A) && (p->rop & ROP_EDIT) && p->rgbm) ||
+++        (((p->rop >> 8) & ROP_EDIT) && p->xm)) {
+++        p->bufs |= FBCR_WB_A;
+++    }
++     for (ab = p->cmp & 0xffff; p->test && ab; ab >>= 8) {
++         if ((ab & 0x80) && (ab & 0x0f)) {
++             qemu_log_mask(LOG_UNIMP, "ffb: buffer A/B compare 0x%x not "
++@@ -952,18 +978,20 @@ static inline void ffb_pp_put(FFBState *s, const FFBPP *p, uint32_t idx,
++     ffb_pp_put_coverage(s, p, idx, src, z, 255);
++ }
++ 
++-static void ffb_pp_write_z(FFBState *s, uint32_t idx, uint32_t src,
++-                           uint32_t z)
+++/* One pixel by itself; returns the buffers for the caller to mark dirty */
+++static uint32_t ffb_pp_write_z(FFBState *s, uint32_t idx, uint32_t src,
+++                               uint32_t z)
++ {
++     FFBPP p;
++ 
++     ffb_pp_prepare(s, &p);
++     ffb_pp_put(s, &p, idx, src, z);
+++    return p.bufs;
++ }
++ 
++-static void ffb_pp_write(FFBState *s, uint32_t idx, uint32_t src)
+++static uint32_t ffb_pp_write(FFBState *s, uint32_t idx, uint32_t src)
++ {
++-    ffb_pp_write_z(s, idx, src, s->fbc_regs[FBC_CONSTZ / 4]);
+++    return ffb_pp_write_z(s, idx, src, s->fbc_regs[FBC_CONSTZ / 4]);
++ }
++ 
++ static bool ffb_aux_enabled(FFBState *s)
++@@ -1061,8 +1089,8 @@ static void ffb_fill_rect(FFBState *s, int x0, int y0, int w, int h)
++                 }
++             }
++         }
+++        ffb_dirty_lines(s, pp.bufs, cy0, cy1 - cy0 + 1);
++     }
++-    ffb_dirty_lines(s, y0, h);
++ }
++ 
++ static void ffb_fill(FFBState *s)
++@@ -1122,7 +1150,7 @@ static void ffb_copy(FFBState *s)
++     uint32_t d, old;
++     int i, j, ystep, xstep, ys, xs;
++ 
++-    if (h <= 0 || w <= 0) {
+++    if (h <= 0 || w <= 0 || !mask) {
++         return;
++     }
++     ystep = dy > sy ? -1 : 1;
++@@ -1141,15 +1169,19 @@ static void ffb_copy(FFBState *s)
++                     (ffb_get(s, (sy + ys) * FFB_STRIDE + sx + xs) & mask));
++         }
++     }
++-    ffb_dirty_lines(s, dy, h);
+++    ffb_dirty_lines(s, FBCR_WB_A, dy, h);
++ }
++ 
++-/* One pixel in the foreground colour, through the clip */
++-static void ffb_dot(FFBState *s, int x, int y)
+++/*
+++ * One pixel in the foreground colour, through the clip; returns the buffers
+++ * for the caller to mark dirty
+++ */
+++static uint32_t ffb_dot(FFBState *s, int x, int y)
++ {
++-    if (!ffb_clipped(s, x, y)) {
++-        ffb_pp_write(s, y * FFB_STRIDE + x, s->fbc_regs[FBC_FG / 4]);
+++    if (ffb_clipped(s, x, y)) {
+++        return 0;
++     }
+++    return ffb_pp_write(s, y * FFB_STRIDE + x, s->fbc_regs[FBC_FG / 4]);
++ }
++ 
++ /*
++@@ -1169,6 +1201,7 @@ static void ffb_line(FFBState *s, bool cap)
++     int sx = x1 < x0 ? -1 : 1, sy = y1 < y0 ? -1 : 1;
++     int n = MAX(dx, dy) + (cap ? 1 : 0);
++     int err, i, x = x0, y = y0;
+++    uint32_t bufs = 0;
++ 
++     if (s->fbc_regs[FBC_LPAT / 4]) {
++         qemu_log_mask(LOG_UNIMP, "ffb: line pattern 0x%x not implemented\n",
++@@ -1177,7 +1210,7 @@ static void ffb_line(FFBState *s, bool cap)
++     if (dx >= dy) {
++         err = 2 * dy - dx;
++         for (i = 0; i < n; i++) {
++-            ffb_dot(s, x, y);
+++            bufs |= ffb_dot(s, x, y);
++             if (err > 0 || (err == 0 && sx > 0)) {
++                 y += sy;
++                 err -= 2 * dx;
++@@ -1188,7 +1221,7 @@ static void ffb_line(FFBState *s, bool cap)
++     } else {
++         err = 2 * dx - dy;
++         for (i = 0; i < n; i++) {
++-            ffb_dot(s, x, y);
+++            bufs |= ffb_dot(s, x, y);
++             if (err > 0 || (err == 0 && sy > 0)) {
++                 x += sx;
++                 err -= 2 * dy;
++@@ -1197,7 +1230,7 @@ static void ffb_line(FFBState *s, bool cap)
++             y += sy;
++         }
++     }
++-    ffb_dirty_lines(s, MIN(y0, y1), dy + 1);
+++    ffb_dirty_lines(s, bufs, MIN(y0, y1), dy + 1);
++     s->fbc_regs[FBC_BX / 4] = s->fbc_regs[FBC_BW / 4];
++     s->fbc_regs[FBC_BY / 4] = s->fbc_regs[FBC_BH / 4];
++ }
++@@ -1229,6 +1262,7 @@ static void ffb_polygon(FFBState *s)
++ {
++     int n = s->poly_n, ymin = INT_MAX, ymax = INT_MIN, i, j, y, x;
++     int xs[FFB_POLY_MAX];
+++    uint32_t bufs = 0;
++ 
++     s->poly_n = 0;
++     if (n < 3) {
++@@ -1269,12 +1303,12 @@ static void ffb_polygon(FFBState *s)
++         qsort(xs, k, sizeof(int), ffb_cmp_int);
++         for (i = 0; i + 1 < k; i += 2) {
++             for (x = MAX(xs[i], 0); x < MIN(xs[i + 1], FFB_STRIDE); x++) {
++-                ffb_dot(s, x, y);
+++                bufs |= ffb_dot(s, x, y);
++             }
++         }
++     }
++     if (ymax > ymin) {
++-        ffb_dirty_lines(s, ymin, ymax - ymin);
+++        ffb_dirty_lines(s, bufs, ymin, ymax - ymin);
++     }
++ }
++ 
++@@ -1469,7 +1503,7 @@ static void ffb_triangle(FFBState *s)
++             e[2] -= step[2];
++         }
++     }
++-    ffb_dirty_lines(s, ymin, ymax - ymin + 1);
+++    ffb_dirty_lines(s, pp.bufs, ymin, ymax - ymin + 1);
++ }
++ 
++ /*
++@@ -1506,7 +1540,7 @@ static void ffb_aadot(FFBState *s, int32_t x, int32_t y)
++         ffb_aa_pixel(s, &pp, px + 1, py + row, src, z,
++                      ((uint64_t)fx * wy) >> 16);
++     }
++-    ffb_dirty_lines(s, py, 2);
+++    ffb_dirty_lines(s, pp.bufs, py, 2);
++ }
++ 
++ /*
++@@ -1606,7 +1640,7 @@ static void ffb_3dline(FFBState *s, bool aa)
++         yhi = MAX(yhi, py + (aa && xmajor));
++     }
++     if (yhi >= ylo) {
++-        ffb_dirty_lines(s, ylo, yhi - ylo + 1);
+++        ffb_dirty_lines(s, pp.bufs, ylo, yhi - ylo + 1);
++     }
++ }
++ 
++@@ -1635,7 +1669,7 @@ static void ffb_font(FFBState *s, uint32_t val)
++                        s->fbc_regs[(on ? FBC_FG : FBC_BG) / 4], pp.constz);
++         }
++     }
++-    ffb_dirty_lines(s, y, 1);
+++    ffb_dirty_lines(s, pp.bufs, y, 1);
++     y += (int16_t)(inc >> 16);
++     x += (int16_t)inc;
++     s->fbc_regs[FBC_FONTXY / 4] = ((uint32_t)(y & 0xffff) << 16) | (x & 0xffff);
++@@ -1815,8 +1849,9 @@ static void ffb_fbc_write(void *opaque, hwaddr addr, uint64_t val,
++                        s->fbc_regs[FBC_ROP / 4]);
++         switch (s->fbc_regs[FBC_DRAWOP / 4] & 0xff) {
++         case DRAWOP_DOT:
++-            ffb_dot(s, (int16_t)val, (int16_t)s->fbc_regs[FBC_BH / 4]);
++-            ffb_dirty_lines(s, (int16_t)s->fbc_regs[FBC_BH / 4], 1);
+++            ffb_dirty_lines(s, ffb_dot(s, (int16_t)val,
+++                                       (int16_t)s->fbc_regs[FBC_BH / 4]),
+++                            (int16_t)s->fbc_regs[FBC_BH / 4], 1);
++             break;
++         case DRAWOP_BRLINECAP:
++         case DRAWOP_BRLINEOPEN:
++@@ -2224,7 +2259,7 @@ static void ffb_fb8_write_common(FFBState *s, hwaddr addr, uint64_t val,
++             ffb_put(s, idx + i, new);
++         }
++     }
++-    ffb_dirty(s, idx, size);
+++    ffb_dirty(s, FBCR_WB_A, idx, size);
++ }
++ 
++ static void ffb_dfb8_write(void *opaque, hwaddr addr, uint64_t val,
++@@ -2285,7 +2320,7 @@ static void ffb_dfb24_write(void *opaque, hwaddr addr, uint64_t val,
++     trace_ffb_view_write("dfb24", addr, size, val);
++     if (new != old) {
++         ffb_put(s, addr / 4, new);
++-        ffb_dirty(s, addr / 4, 1);
+++        ffb_dirty(s, FBCR_WB_A, addr / 4, 1);
++     }
++ }
++ 
++@@ -2306,6 +2341,7 @@ static const MemoryRegionOps ffb_dfb24_ops = {
++ static void ffb_sfb_write(FFBState *s, uint32_t idx, uint32_t val)
++ {
++     uint32_t ppc = s->fbc_regs[FBC_PPC / 4];
+++    uint32_t bufs;
++ 
++     if ((ppc & PPC_ABE_MASK) == PPC_ABE_ENA &&
++         (ppc & PPC_CS_MASK) == PPC_CS_CONST) {
++@@ -2319,16 +2355,16 @@ static void ffb_sfb_write(FFBState *s, uint32_t idx, uint32_t val)
++ 
++             res |= ((f * a + d * (255 - a) + 127) / 255) << sh;
++         }
++-        ffb_pp_write(s, idx, res | (old & 0xff000000));
+++        bufs = ffb_pp_write(s, idx, res | (old & 0xff000000));
++     } else {
++         if ((ppc & PPC_CS_MASK) == PPC_CS_CONST) {
++             val = (val & 0xff000000) |
++                   (s->fbc_regs[FBC_FG / 4] & 0x00ffffff);
++         }
++         /* the data is also the Z written to buffer C, Z source variable */
++-        ffb_pp_write_z(s, idx, val, val);
+++        bufs = ffb_pp_write_z(s, idx, val, val);
++     }
++-    ffb_dirty(s, idx, 1);
+++    ffb_dirty(s, bufs, idx, 1);
++ }
++ 
++ static void ffb_sfb32_write(void *opaque, hwaddr addr, uint64_t val,
++@@ -2636,7 +2672,9 @@ static bool ffb_update_display(void *opaque)
++     bool video = s->dac_timing[0] & DAC_TGEN_VIDE;
++     bool cursor = (s->cur_ctrl & 3) != 3;
++     int cur_y = ffb_cursor_coord(s->cur_pos >> 16);
++-    DirtyBitmapSnapshot *snap;
+++    bool shows_b = s->buffer_b && !ffb_res_high(s);
+++    g_autofree DirtyBitmapSnapshot *snap = NULL;
+++    g_autofree DirtyBitmapSnapshot *snap_b = NULL;
++     int y, y0 = -1;
++ 
++     ffb_follow_timing(s);
++@@ -2648,13 +2686,20 @@ static bool ffb_update_display(void *opaque)
++     }
++     snap = memory_region_snapshot_and_clear_dirty(&s->vram, 0,
++                (hwaddr)FFB_STRIDE * 4 * s->height, DIRTY_MEMORY_VGA);
+++    if (shows_b) {
+++        snap_b = memory_region_snapshot_and_clear_dirty(&s->vram_b, 0,
+++                     (hwaddr)FFB_STRIDE * 4 * s->height, DIRTY_MEMORY_VGA);
+++    }
++     for (y = 0; y < s->height; y++) {
++         hwaddr off = (hwaddr)y * FFB_STRIDE * 4;
++         bool dirty = s->redraw ||
++             (cursor && y >= cur_y && y < cur_y + CUR_SIZE) ||
++             (y >= s->cur_y_drawn && y < s->cur_y_drawn + CUR_SIZE) ||
++             memory_region_snapshot_get_dirty(&s->vram, snap, off,
++-                                             s->width * 4);
+++                                             s->width * 4) ||
+++            (shows_b &&
+++             memory_region_snapshot_get_dirty(&s->vram_b, snap_b, off,
+++                                              s->width * 4));
++ 
++         if (dirty) {
++             uint32_t *p = (uint32_t *)(d + y * stride);
++@@ -2685,7 +2730,6 @@ static bool ffb_update_display(void *opaque)
++     }
++     s->redraw = false;
++     s->cur_y_drawn = cursor ? cur_y : INT_MIN / 2;
++-    g_free(snap);
++     return true;
++ }
++ 
++@@ -2812,6 +2856,8 @@ static void ffb_realize(DeviceState *dev, Error **errp)
++     if (*errp) {
++         return;
++     }
+++    /* what is drawn in it shows when a window lookup picks it */
+++    memory_region_set_log(&s->vram_b, true, DIRTY_MEMORY_VGA);
++     s->vb = memory_region_get_ram_ptr(&s->vram_b);
++     memory_region_init_ram(&s->vram_c, obj, "ffb.vram-c", FFB_VRAM_SIZE, errp);
++     if (*errp) {
+diff --git a/debian/patches/wsh/0531-tests-qtest-test-what-the-FFB-draws-during-a-migrati.patch b/debian/patches/wsh/0531-tests-qtest-test-what-the-FFB-draws-during-a-migrati.patch
+new file mode 100644
+index 0000000..f5a50ef
+--- /dev/null
++++ b/debian/patches/wsh/0531-tests-qtest-test-what-the-FFB-draws-during-a-migrati.patch
+@@ -0,0 +1,341 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test what the FFB draws during a migration
++
++sun4u-ffb-test migrate-buffers draws between the first pass of a migration
++and the switchover, with every drawing operation into each buffer and
++through the frame buffer views, and compares A, B and C at the other end.
++Before the fix nothing drawn in B or C arrived. buffers-shown looks at
++buffer B on the screen while it is drawn in; it passes without the fix too.
++
++Signed-off-by: Hans Christian Winther-Sorensen <hc@wsh.no>
++---
++diff --git a/tests/qtest/sun4u-ffb-test.c b/tests/qtest/sun4u-ffb-test.c
++index 4b1e757..c93447b 100644
++--- a/tests/qtest/sun4u-ffb-test.c
+++++ b/tests/qtest/sun4u-ffb-test.c
++@@ -17,12 +17,14 @@
++  * size following the timing generator, and the high resolution modes'
++  * physical and extended buffer layouts; the vertical retrace interrupt (kernel
++  * register 0x900, the Sabre's graphics ino 0x33) at the mode's refresh,
++- * and across a migration.
+++ * and across a migration; what is drawn into buffers A, B and C while a
+++ * migration runs.
++  *
++  * SPDX-License-Identifier: GPL-2.0-or-later
++  */
++ 
++ #include "qemu/osdep.h"
+++#include "qemu/bswap.h"
++ #include "libqtest.h"
++ #include "qobject/qdict.h"
++ 
++@@ -1319,6 +1321,39 @@ static void test_buffers(void)
++     qtest_quit(qts);
++ }
++ 
+++/* Drawing into the buffer the screen shows updates the screen, also B alone */
+++static void test_buffers_shown(void)
+++{
+++    QTestState *qts = start();
+++
+++    setup_2d(qts);
+++    fbc(qts, FBC_ROP, 0x83);
+++    g_assert_cmphex(screen_pixel(qts, 1, 1), ==, 0);
+++    fbc(qts, FBC_FG, 0x000000ff);
+++    rect(qts, 8, 0, 0, 4, 4);                   /* A red */
+++    g_assert_cmphex(screen_pixel(qts, 1, 1), ==, 0x0000ff);
+++    fbc(qts, FBC_FBC, 0x4000707f);              /* B green */
+++    fbc(qts, FBC_FG, 0x0000ff00);
+++    rect(qts, 8, 0, 0, 4, 4);
+++    g_assert_cmphex(screen_pixel(qts, 1, 1), ==, 0x0000ff);
+++    dac_write(qts, 0x3200, 0xc000);             /* WID 0: true colour, B */
+++    dac_write(qts, 0x3150, 2);
+++    g_assert_cmphex(screen_pixel(qts, 1, 1), ==, 0x00ff00);
+++    fbc(qts, FBC_FG, 0x00ff0000);
+++    rect(qts, 8, 0, 0, 4, 4);
+++    g_assert_cmphex(screen_pixel(qts, 1, 1), ==, 0xff0000);
+++    fbc(qts, FBC_FG, 0x00808080);
+++    qtest_writel(qts, SFB32 + (1 * 2048 + 1) * 4, 0);
+++    g_assert_cmphex(screen_pixel(qts, 1, 1), ==, 0x808080);
+++    /* and the window IDs, which are in A */
+++    dac_write(qts, 0x3201, 0x4000);             /* WID 1: true colour, A */
+++    dac_write(qts, 0x3150, 2);
+++    g_assert_cmphex(screen_pixel(qts, 1, 1), ==, 0x808080);
+++    qtest_writeb(qts, DFB8X + 1 * 2048 + 1, 1);
+++    g_assert_cmphex(screen_pixel(qts, 1, 1), ==, 0x0000ff);
+++    qtest_quit(qts);
+++}
+++
++ /*
++  * DDLINE: RYF, RXF starts a line, Y, X draws it (from vertex to vertex, the
++  * last pixel out), and Y, X again goes on from there; colour interpolated,
++@@ -1977,6 +2012,254 @@ static void test_vblank_migrate(void)
++     qtest_quit(dst);
++ }
++ 
+++/* What draws while the migration runs, each with its own eight lines */
+++#define MIG_LINES       8
+++#define MIG_WIDTH       64
+++#define MIG_COPY_FROM   1000
+++#define FBC_ALL         0xe0000a6a      /* A, B and C: RGB, Z and Y on */
+++
+++static const char *const mig_paths[] = {
+++    "rectangle", "fastfill", "dot", "line", "polygon", "triangle", "ddline",
+++    "aaline", "aadot", "font", "sfb32", "sfb64", "sfb32-blend",
+++    /* these reach only one buffer */
+++    "stencil-fail", "vscroll", "dfb8", "dfb24", "dfb32", "sfb8",
+++};
+++
+++#define MIG_PP_PATHS    13
+++
+++static void mig_draw(QTestState *qts, int path, uint32_t bufs, int y)
+++{
+++    fbc(qts, FBC_PPC, PPC_2D | 0xf0);           /* constant Y and Z too */
+++    fbc(qts, FBC_FBC, bufs | (FBC_ALL & 0x1fffffff));
+++    fbc(qts, FBC_FG, 0x00a0b0c0 + path);
+++    fbc(qts, FBC_CONSTZ, 0x0abcde0 + path);
+++    fbc(qts, FBC_CONSTY, 5);
+++    switch (path) {
+++    case 0:
+++        rect(qts, 8, 3, y, 9, 3);
+++        break;
+++    case 1:
+++        fbc(qts, FBC_DRAWOP, 9);
+++        fbc(qts, FBC_BY, 1);
+++        fbc(qts, FBC_DY, y);
+++        fbc(qts, FBC_DX, 0);
+++        fbc(qts, FBC_BH, 4);
+++        fbc(qts, FBC_BX, 32);
+++        break;
+++    case 2:
+++        fbc(qts, FBC_DRAWOP, 0);
+++        fbc(qts, FBC_BH, y);
+++        fbc(qts, FBC_BW, 5);
+++        break;
+++    case 3:
+++        rect(qts, 2, 3, y, 12, y + 4);
+++        break;
+++    case 4:
+++        fbc(qts, FBC_DRAWOP, 7);
+++        fbc(qts, FBC_BY, y);
+++        fbc(qts, FBC_BX, 2);
+++        fbc(qts, FBC_BH, y);
+++        fbc(qts, FBC_BW, 12);
+++        fbc(qts, FBC_EBY, y + 5);
+++        fbc(qts, FBC_EBX, 2);
+++        break;
+++    case 5:
+++        triangle(qts, 2, y, 12, y, 2, y + 5, 1, ONE / 4);
+++        break;
+++    case 6:
+++    case 7:
+++        fbc(qts, FBC_DRAWOP, path == 6 ? 4 : 5);
+++        vertex(qts, FBC_RYF, y + 1, 2, ONE, 0, 0, ONE / 4);
+++        vertex(qts, FBC_Y, y + 4, 12, ONE, 0, 0, ONE / 4);
+++        break;
+++    case 8:
+++        fbc(qts, FBC_DRAWOP, 1);
+++        fbc(qts, FBC_Y, (y << 16) + 0xa000);
+++        fbc(qts, FBC_X, (5 << 16) + 0x8000);
+++        break;
+++    case 9:
+++        fbc(qts, FBC_BG, 0x00010203);
+++        fbc(qts, FBC_FONTW, 16);
+++        fbc(qts, FBC_FONTINC, 0x10000);
+++        fbc(qts, FBC_FONTXY, (y << 16) | 3);
+++        fbc(qts, FBC_FONT, 0xa5a50000);
+++        fbc(qts, FBC_FONT, 0x5a5a0000);
+++        break;
+++    case 12:
+++        fbc(qts, FBC_PPC, PPC_BLEND);
+++        /* fall through */
+++    case 10:
+++        qtest_writel(qts, smart_pixel(4, y), 0x80112233);
+++        break;
+++    case 11:
+++        qtest_writeq(qts, SFB64 + ((uint64_t)y * 2048 + 4) * 8, 0x00112233);
+++        break;
+++    case 13:
+++        fbc(qts, FBC_FBC, 0x80000b55);          /* C: Z and stencil on */
+++        fbc(qts, FBC_RAWSTENCILCTL, 0x345c0000);   /* never; fail: replace */
+++        rect(qts, 8, 3, y, 9, 3);
+++        break;
+++    case 14:
+++        fbc(qts, FBC_FBC, FBC_RGB);
+++        fbc(qts, FBC_DRAWOP, 0x0b);
+++        fbc(qts, FBC_BY, MIG_COPY_FROM);
+++        fbc(qts, FBC_BX, 0);
+++        fbc(qts, FBC_DY, y);
+++        fbc(qts, FBC_DX, 0);
+++        fbc(qts, FBC_BH, 2);
+++        fbc(qts, FBC_BW, 8);
+++        break;
+++    case 15:
+++        qtest_writeb(qts, DFB8R + y * 2048 + 4, 0x77);
+++        break;
+++    case 16:
+++        qtest_writel(qts, DFB24 + (y * 2048 + 4) * 4, 0x00332211);
+++        break;
+++    case 17:
+++        set_pix(qts, 4, y, 0x00332211);
+++        break;
+++    case 18:
+++        qtest_writeb(qts, SFB8X + y * 2048 + 4, 0x77);
+++        break;
+++    }
+++}
+++
+++/* The left MIG_WIDTH pixels of the first n lines of buffers A, B and C */
+++static uint32_t *mig_read(QTestState *qts, int n)
+++{
+++    uint32_t *all = g_new(uint32_t, 3 * n * MIG_WIDTH);
+++
+++    for (int buf = 0; buf < 3; buf++) {
+++        fbc(qts, FBC_FBC, (buf + 1) << 14);
+++        for (int y = 0; y < n; y++) {
+++            uint32_t *line = all + (buf * n + y) * MIG_WIDTH;
+++
+++            qtest_memread(qts, smart_pixel(0, y), line, MIG_WIDTH * 4);
+++            for (int x = 0; x < MIG_WIDTH; x++) {
+++                /* B's X bytes are A's */
+++                line[x] = ldl_be_p(&line[x]) &
+++                          (buf == 1 ? 0x00ffffff : 0xffffffff);
+++            }
+++        }
+++    }
+++    return all;
+++}
+++
+++static bool mig_same(const uint32_t *a, const uint32_t *b, int n, int buf,
+++                     int slot)
+++{
+++    size_t off = (buf * n + slot * MIG_LINES) * MIG_WIDTH;
+++
+++    return !memcmp(a + off, b + off, MIG_LINES * MIG_WIDTH * 4);
+++}
+++
+++static void wait_migration(QTestState *qts, const char *wanted)
+++{
+++    for (int i = 0; i < 6000; i++) {
+++        QDict *rsp = qtest_qmp_assert_success_ref(qts,
+++                                             "{'execute': 'query-migrate'}");
+++        const char *status = qdict_get_try_str(rsp, "status");
+++        bool done = status && !strcmp(status, wanted);
+++
+++        g_assert_cmpstr(status, !=, "failed");
+++        qobject_unref(rsp);
+++        if (done) {
+++            return;
+++        }
+++        g_usleep(10 * 1000);
+++    }
+++    g_error("migration not %s after 60 s", wanted);
+++}
+++
+++/*
+++ * Every way to draw, into each buffer and into all three, after the
+++ * migration has sent all memory once: what was drawn must be sent again.
+++ * pause-before-switchover holds the migration at that point.
+++ */
+++static void test_migrate_buffers(void)
+++{
+++    static const uint32_t bufs[] = { 0x20000000, 0x40000000, 0x80000000,
+++                                     0xe0000000 };
+++    const int slots = MIG_PP_PATHS * ARRAY_SIZE(bufs) +
+++                      ARRAY_SIZE(mig_paths) - MIG_PP_PATHS;
+++    const int n = slots * MIG_LINES;
+++    g_autofree char *path = NULL, *uri = NULL;
+++    g_autofree uint32_t *before = NULL, *sent = NULL, *got = NULL;
+++    g_autoptr(GString) lost = g_string_new(NULL);
+++    QTestState *src = start(), *dst;
+++    int fd, slot;
+++
+++    /* something else everywhere first */
+++    setup_2d(src);
+++    fbc(src, FBC_PPC, PPC_2D | 0xf0);
+++    fbc(src, FBC_CMP, 0x80808080);
+++    fbc(src, FBC_ZPMASK, 0x0fffffff);
+++    fbc(src, FBC_YPMASK, 0xf);
+++    fbc(src, FBC_ROP, 0x00838383);
+++    fbc(src, FBC_FBC, FBC_ALL);
+++    fbc(src, FBC_FG, 0x00203040);
+++    fbc(src, FBC_CONSTZ, 0x01020304);
+++    rect(src, 8, 0, 0, MIG_WIDTH, n);
+++    fbc(src, FBC_FG, 0x00506070);
+++    rect(src, 8, 0, MIG_COPY_FROM, MIG_WIDTH, 2);
+++    before = mig_read(src, n);
+++
+++    fd = g_file_open_tmp("sun4u-ffb-XXXXXX.mig", &path, NULL);
+++    g_assert_cmpint(fd, >=, 0);
+++    close(fd);
+++    uri = g_strdup_printf("file:%s", path);
+++    qtest_qmp_assert_success(src, "{'execute': 'migrate-set-capabilities',"
+++                             " 'arguments': {'capabilities': [{"
+++                             " 'capability': 'pause-before-switchover',"
+++                             " 'state': true}]}}");
+++    qtest_qmp_assert_success(src, "{'execute': 'migrate',"
+++                             " 'arguments': {'uri': %s}}", uri);
+++    wait_migration(src, "pre-switchover");
+++
+++    for (slot = 0; slot < slots; slot++) {
+++        bool pp = slot < MIG_PP_PATHS * ARRAY_SIZE(bufs);
+++
+++        mig_draw(src, pp ? slot / ARRAY_SIZE(bufs) :
+++                           slot - MIG_PP_PATHS * (ARRAY_SIZE(bufs) - 1),
+++                 pp ? bufs[slot % ARRAY_SIZE(bufs)] : 0x20000000,
+++                 slot * MIG_LINES);
+++    }
+++    sent = mig_read(src, n);
+++    qtest_qmp_assert_success(src, "{'execute': 'migrate-continue',"
+++                             " 'arguments': {'state': 'pre-switchover'}}");
+++    wait_migration(src, "completed");
+++    qtest_quit(src);
+++
+++    dst = qtest_initf("-M sun4u -vga ffb -incoming %s", uri);
+++    wait_running(dst);
+++    unlink(path);
+++    got = mig_read(dst, n);
+++    qtest_quit(dst);
+++
+++    for (slot = 0; slot < slots; slot++) {
+++        bool pp = slot < MIG_PP_PATHS * ARRAY_SIZE(bufs);
+++        int p = pp ? slot / ARRAY_SIZE(bufs) :
+++                     slot - MIG_PP_PATHS * (ARRAY_SIZE(bufs) - 1);
+++        uint32_t wb = pp ? bufs[slot % ARRAY_SIZE(bufs)] :
+++                      p == MIG_PP_PATHS ? 0x80000000 : 0x20000000;
+++
+++        for (int buf = 0; buf < 3; buf++) {
+++            /* it drew where it should, and only there */
+++            if (mig_same(before, sent, n, buf, slot) ==
+++                !!(wb & (0x20000000u << buf))) {
+++                g_error("%s to buffers 0x%x: buffer %c is wrong here",
+++                        mig_paths[p], wb, 'A' + buf);
+++            }
+++            if (!mig_same(sent, got, n, buf, slot)) {
+++                g_string_append_printf(lost, " %s:%c%s", mig_paths[p],
+++                                       'A' + buf,
+++                                       wb == 0xe0000000 ? "(ABC)" : "");
+++            }
+++        }
+++    }
+++    g_assert_cmpstr(lost->str, ==, "");
+++}
+++
++ int main(int argc, char **argv)
++ {
++     g_test_init(&argc, &argv, NULL);
++@@ -2012,6 +2295,7 @@ int main(int argc, char **argv)
++     qtest_add_func("/sun4u/ffb/gouraud", test_gouraud);
++     qtest_add_func("/sun4u/ffb/strip-fan", test_strip_fan);
++     qtest_add_func("/sun4u/ffb/buffers", test_buffers);
+++    qtest_add_func("/sun4u/ffb/buffers-shown", test_buffers_shown);
++     qtest_add_func("/sun4u/ffb/fastfill-bw", test_fastfill_bw);
++     qtest_add_func("/sun4u/ffb/ddline", test_ddline);
++     qtest_add_func("/sun4u/ffb/aaline", test_aaline);
++@@ -2027,5 +2311,6 @@ int main(int argc, char **argv)
++     qtest_add_func("/sun4u/ffb/vblank", test_vblank);
++     qtest_add_func("/sun4u/ffb/vblank-rate", test_vblank_rate);
++     qtest_add_func("/sun4u/ffb/vblank-migrate", test_vblank_migrate);
+++    qtest_add_func("/sun4u/ffb/migrate-buffers", test_migrate_buffers);
++     return g_test_run();
++ }
+diff --git a/debian/patches/wsh/0532-hw-char-escc-keep-a-Tx-interrupt-the-guest-has-not-r.patch b/debian/patches/wsh/0532-hw-char-escc-keep-a-Tx-interrupt-the-guest-has-not-r.patch
+new file mode 100644
+index 0000000..4be1fa5
+--- /dev/null
++++ b/debian/patches/wsh/0532-hw-char-escc-keep-a-Tx-interrupt-the-guest-has-not-r.patch
+@@ -0,0 +1,162 @@
++From: Jade Nekotenshi <nekotenshi0@gmail.com>
++Subject: [PATCH] hw/char/escc: keep a Tx interrupt the guest has not read yet
++
++With two CPUs FreeBSD writes the next character on one while the other is
++between reading RR3 and resetting the Tx interrupt. Here that character is
++out at once, so the reset dropped its interrupt and the port stood still.
++A real one takes a millisecond. Reset only the interrupt the guest has read.
++
++The two new flags are not in the saved state, as in LEMU: after a migration
++in that moment the reset drops the interrupt, as it always did.
++
++Origin: https://github.com/tenox7/lemu/commit/6297443ae15945edea56ba293166923d14fdb79a
++---
++diff --git a/hw/char/escc.c b/hw/char/escc.c
++index f0198ef..bd0b405 100644
++--- a/hw/char/escc.c
+++++ b/hw/char/escc.c
++@@ -499,6 +499,7 @@ static void escc_reset_chn(ESCCChannelState *s)
++     s->rx = s->tx = 0;
++     s->rxint = s->txint = 0;
++     s->rxint_under_svc = s->txint_under_svc = 0;
+++    s->txint_seen = s->txint_unseen = false;
++     s->e0_mode = s->led_mode = 0;
++     bitmap_zero(s->sunkbd_down, ESCC_SUNKBD_KEYS);
++     memset(s->sunkbd_count, 0, sizeof(s->sunkbd_count));
++@@ -723,6 +724,31 @@ static int64_t escc_char_time_ns(ESCCChannelState *s)
++                     NANOSECONDS_PER_SECOND, ssp.speed);
++ }
++ 
+++/* The guest reads which interrupts are pending */
+++static void escc_txint_read(ESCCChannelState *s)
+++{
+++    if (escc_tx_ip(s)) {
+++        s->txint_seen = true;
+++        s->txint_unseen = false;
+++    }
+++}
+++
+++/*
+++ * Reset Tx Int Pending is for the interrupt the guest has read. With two
+++ * CPUs one can write a character between the other's read and its reset. On
+++ * the wire that takes a millisecond; here it is gone at once, and the reset
+++ * would drop its interrupt, which FreeBSD then waits for forever.
+++ */
+++static void escc_reset_txint(ESCCChannelState *s)
+++{
+++    bool keep = s->txint_seen && s->txint_unseen;
+++
+++    s->txint_seen = s->txint_unseen = false;
+++    if (!keep) {
+++        clr_txint(s);
+++    }
+++}
+++
++ /* The character has left the Tx buffer: it is empty, and asks for the next */
++ static void escc_tx_done(ESCCChannelState *s)
++ {
++@@ -764,7 +790,7 @@ static void escc_mem_write(void *opaque, hwaddr addr,
++                 escc_reset_ext(s);
++                 break;
++             case CMD_CLR_TXINT:
++-                clr_txint(s);
+++                escc_reset_txint(s);
++                 break;
++             case CMD_CLR_IUS:
++                 if (s->rxint_under_svc) {
++@@ -873,6 +899,7 @@ static void escc_mem_write(void *opaque, hwaddr addr,
++          * the Tx buffer becomes empty below.
++          */
++         s->txint = 0;
+++        s->txint_unseen = s->txint_seen;
++         escc_update_irq(s);
++         s->tx = val;
++         if (s->wregs[W_TXCTRL2] & TXCTRL2_TXEN) { /* tx enabled */
++@@ -932,6 +959,12 @@ static uint64_t escc_mem_read(void *opaque, hwaddr addr,
++         if (s->reg == R_IVEC || s->reg == R_INTR) {
++             /* The guest may have changed which interrupts are enabled */
++             escc_update_intr_regs(s);
+++            escc_txint_read(s);
+++            escc_txint_read(s->otherchn);
+++        } else if (s->reg == R_STATUS &&
+++                   (s->rregs[R_STATUS] & STATUS_TXEMPTY)) {
+++            /* it has seen that the last character is out */
+++            s->txint_unseen = false;
++         }
++         trace_escc_mem_readb_ctrl(CHN_C(s), s->reg, s->rregs[s->reg]);
++         ret = s->rregs[s->reg];
++diff --git a/include/hw/char/escc.h b/include/hw/char/escc.h
++index c136b4b..df07e16 100644
++--- a/include/hw/char/escc.h
+++++ b/include/hw/char/escc.h
++@@ -36,6 +36,8 @@ typedef struct {
++ typedef struct ESCCChannelState {
++     qemu_irq irq;
++     uint32_t rxint, txint, rxint_under_svc, txint_under_svc;
+++    bool txint_seen;            /* the guest read RR3 or the vector with it */
+++    bool txint_unseen;          /* and another character has gone out since */
++     struct ESCCChannelState *otherchn;
++     uint32_t reg;
++     uint8_t wregs[ESCC_SERIAL_REGS], rregs[ESCC_SERIAL_REGS];
++diff --git a/tests/qtest/sun4m-escc-tx-test.c b/tests/qtest/sun4m-escc-tx-test.c
++index 771014d..af30e51 100644
++--- a/tests/qtest/sun4m-escc-tx-test.c
+++++ b/tests/qtest/sun4m-escc-tx-test.c
++@@ -9,7 +9,8 @@
++  * then. A channel reset empties the buffer and drops the interrupt to come.
++  * Every byte the guest writes reaches the backend at once, also one written
++  * while the buffer is still full. The default (0) empties the buffer and
++- * interrupts at once, as before.
+++ * interrupts at once, as before. A reset of the Tx interrupt then leaves the
+++ * one of a character written after the guest last read RR3.
++  *
++  * SPDX-License-Identifier: GPL-2.0-or-later
++  */
++@@ -164,6 +165,39 @@ static void test_unpaced(void)
++     qtest_quit(qts);
++ }
++ 
+++/*
+++ * FreeBSD with two CPUs: one reads RR3 for the last character's interrupt, the
+++ * other writes the next character, then the first resets the interrupt.
+++ */
+++static void test_reset_after_write(void)
+++{
+++    QTestState *qts = start("");
+++
+++    qtest_writeb(qts, TTYA_DATA, 'a');
+++    g_assert_cmphex(rreg(qts, 3), ==, RR3_TXINTA);
+++    qtest_writeb(qts, TTYA_DATA, 'b');
+++    qtest_writeb(qts, TTYA_CTRL, WR0_RES_TXINT);
+++    g_assert_true(irq(qts));
+++
+++    /* this one it has read */
+++    g_assert_cmphex(rreg(qts, 3), ==, RR3_TXINTA);
+++    qtest_writeb(qts, TTYA_CTRL, WR0_RES_TXINT);
+++    g_assert_false(irq(qts));
+++    g_assert_cmphex(rreg(qts, 3), ==, 0);
+++
+++    /* so it has when it waited for the buffer to empty, or never read RR3 */
+++    qtest_writeb(qts, TTYA_DATA, 'c');
+++    g_assert_cmphex(rreg(qts, 3), ==, RR3_TXINTA);
+++    qtest_writeb(qts, TTYA_DATA, 'd');
+++    g_assert_true(rreg(qts, 0) & RR0_TXEMPTY);
+++    qtest_writeb(qts, TTYA_CTRL, WR0_RES_TXINT);
+++    g_assert_false(irq(qts));
+++    qtest_writeb(qts, TTYA_DATA, 'e');
+++    qtest_writeb(qts, TTYA_CTRL, WR0_RES_TXINT);
+++    g_assert_false(irq(qts));
+++    qtest_quit(qts);
+++}
+++
++ int main(int argc, char **argv)
++ {
++     g_test_init(&argc, &argv, NULL);
++@@ -172,6 +206,7 @@ int main(int argc, char **argv)
++     qtest_add_func("/sun4m/escc-tx/write-while-busy", test_write_while_busy);
++     qtest_add_func("/sun4m/escc-tx/reset-while-busy", test_reset_while_busy);
++     qtest_add_func("/sun4m/escc-tx/unpaced", test_unpaced);
+++    qtest_add_func("/sun4m/escc-tx/reset-after-write", test_reset_after_write);
++ 
++     return g_test_run();
++ }
 diff --git a/debian/pve-qemu-kvm.lintian-overrides b/debian/pve-qemu-kvm.lintian-overrides
 index 6fb5116..799c744 100644
 --- a/debian/pve-qemu-kvm.lintian-overrides
