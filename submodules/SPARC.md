@@ -444,6 +444,15 @@ maintains the patches.
 | `0541-tests-qtest-test-the-CS4231-with-each-driver-s-way-t` | `sun4m-cs4231-test` `driver-pmi`, `driver-pi`, `driver-pi-no-pmi`: the interrupt handlers of OpenBSD, NetBSD and Linux play 20 buffers, once with an answer 12 ms late; every buffer loaded and counted once. 35 cases in all | ours | not in QEMU (tests LEMU code) |
 | `0542-hw-audio-cs4231-hold-a-buffer-s-PI-back-while-a-PMI` | The PI of a buffer waits until the driver has cleared the PMI before it, and a write to I24 leaves the codec's INT set while the APC has a playback interrupt pending. Linux stopped playing for good at the first PI it answered later than a buffer lasts ("Linux stops after a late answer") | ours, on LEMU's CS4231 | not in QEMU (LEMU code) |
 | `0543-tests-qtest-test-the-CS4231-with-Linux-s-interrupt-h` | `sun4m-cs4231-test` `linux-in-time`, `linux-late`, `linux-late-twice`, `linux-late-often`, `linux-late-inside`: Linux's whole interrupt handler; `pi-after-pmi`: the order of the two, also over a migration. All but `linux-in-time` fail without 0542. 41 cases in all | ours | not in QEMU (tests LEMU code) |
+| `0544-hw-sparc64-move-the-code-for-OpenBoot-s-NVRAM-variab` | OpenBoot's NVRAM variables (`-prom-env`, `-boot`) move out of `sun4u.c`, for the Ultra 2's OpenBoot 3.25; the IOMMU gets a Kconfig symbol. No change for sun4u | [LEMU `f9f1bfdd`](https://github.com/tenox7/lemu/commit/f9f1bfdd3dd37276e07c9b07979e4ced53175ad1) ([#150](https://github.com/tenox7/lemu/pull/150)) | not in QEMU (LEMU origin, never proposed there) |
+| `0545-hw-sparc64-add-a-CPU-reset-and-an-interrupt-vector-s` | A CPU reset at a given address and a sender for UPA interrupt vectors that says when the CPU could not take one, for more than one machine. No change for sun4u | [LEMU `cb56cb64`](https://github.com/tenox7/lemu/commit/cb56cb649a318dba6ac9ee2886055545c539d3b6) ([#150](https://github.com/tenox7/lemu/pull/150)) | not in QEMU (LEMU origin, never proposed there) |
+| `0546-hw-audio-cs4231-take-the-DMA-address-space-as-a-memo` | CS4231: a `dma-mr` link that takes any memory region; the `iommu` link only takes sun4m's | [LEMU `5904624e`](https://github.com/tenox7/lemu/commit/5904624e2ef7bcde83eba0236ae78fd48a9bebfb) ([#150](https://github.com/tenox7/lemu/pull/150)) | not in QEMU (LEMU origin, never proposed there) |
+| `0547-hw-char-escc-options-for-the-length-of-a-break-and-t` | ESCC: `break-ms` (how long a break lasts) and `master-ie` (WR9's MIE gates the interrupts), both off by default | [LEMU `dc09cd8e`](https://github.com/tenox7/lemu/commit/dc09cd8ec729ef0d168319837974d27ad4fe5c8e), [LEMU `7e4fd94b`](https://github.com/tenox7/lemu/commit/7e4fd94bf2dac6c03a939864e6027cd6dc2a4446) ([#150](https://github.com/tenox7/lemu/pull/150)) | not in QEMU (LEMU origin, never proposed there) |
+| `0548-hw-block-fdc-options-for-the-floppy-drive-of-the-Ult` | Floppy: `reset-latency-us`, `dor-selects-drive`, `overrun-us`, `dor-ejects` and `chip-pio` for `sun-fdtwo`, all off by default. For all machines: the DMA bit without a DMA controller no longer ends QEMU | [LEMU `80474671`](https://github.com/tenox7/lemu/commit/8047467181d28d90d1d16fbfb97c15f0f221ff25), [LEMU `34b90162`](https://github.com/tenox7/lemu/commit/34b9016242bb8e9de1b5e10aeda183e53b684b67) ([#150](https://github.com/tenox7/lemu/pull/150)) | not in QEMU (LEMU origin, never proposed there) |
+| `0549-hw-char-sun-bpp-add-a-property-for-the-device-ID-bit` | Parallel port: a property for the device ID bits of its CSR | [LEMU `06664575`](https://github.com/tenox7/lemu/commit/066645753cc4519fac33d72646af0f278ad129a1) ([#150](https://github.com/tenox7/lemu/pull/150)) | not in QEMU (LEMU origin, never proposed there) |
+| `0550-hw-scsi-esp-the-FIFO-and-the-target-IDs-of-a-FAS366` | ESP: the 16-bit FIFO, the second status register and the 16 target IDs of a FAS366. Only the Ultra 2 turns them on | [LEMU `ab070bdf`](https://github.com/tenox7/lemu/commit/ab070bdf53486ccd6e0aa95904e5027b1f551b09), [LEMU `206cafbd`](https://github.com/tenox7/lemu/commit/206cafbd2846274e9c9a463893bf4e392f3cee35) ([#150](https://github.com/tenox7/lemu/pull/150)) | not in QEMU (LEMU origin, never proposed there) |
+| `0551-hw-display-cg6-a-slot-number-for-the-names-of-its-RA` | cg6: an optional slot number in the names of its RAM blocks; without it, as on sun4m, the names stay | [LEMU `a409b8ab`](https://github.com/tenox7/lemu/commit/a409b8abf8aff73ee35fce120b5f7ede8a31fbc1) ([#150](https://github.com/tenox7/lemu/pull/150)) | not in QEMU (LEMU origin, never proposed there) |
+| `0552-hw-scsi-scsi-disk-the-format-device-page-behind-an-o` | SCSI disk: the format device page (MODE SENSE page 3) behind `quirk_mode_page_format_device`, off by default | [LEMU `bc8698da`](https://github.com/tenox7/lemu/commit/bc8698da4f63060aff75497a7f24bbbfbdb36146), [LEMU `1b742441`](https://github.com/tenox7/lemu/commit/1b742441e4f56556d9b79ca197ba3ea48e320eb7) (the second is in [#150](https://github.com/tenox7/lemu/pull/150)) | not in QEMU (LEMU origin, never proposed there) |
 
 The ESCC, cg3, SunOS idle, `%fsr` (0026) and CS4231 sound (0028-0029) patches are by Antoni Sawicki, from [LEMU](https://github.com/tenox7/lemu), a QEMU
 fork for vintage machines (GPLv2, like QEMU). LEMU states that its code won't be sent to QEMU, so we
@@ -10726,6 +10735,42 @@ with `firewall=1`, OpenBIOS): Solaris 9 and NetBSD 11.1 have their own address o
 pass the MAC filter. With 11.1.3-7+wsh8 and 9.2.26+wsh16 everything from net1 was dropped.
 
 Not tested: a live migration between two nodes.
+
+### Shared devices for the Sun Ultra 2 (`wsh/0544`-`0552`, 2026-12-29)
+
+LEMU's Ultra 2 ([tenox7/lemu#150](https://github.com/tenox7/lemu/pull/150)) needs changes in files that our sun4m and
+sun4u machines use. They come first and on their own, so that a fault in an existing machine can be told from one in
+the new machine. Every new property is off by default and no existing machine sets one. Different from LEMU:
+
+- **Floppy.** LEMU ends a transfer on TC and answers DUMPREG from SPECIFY on every machine. Here both are behind
+  `chip-pio`, which only the Ultra 2 sets. For all machines there is one change: the DMA bit in the DOR is ignored when
+  the controller has no DMA; it ended QEMU before.
+- **SCSI disk.** The format device page is behind `quirk_mode_page_format_device`, as in LEMU today. When LEMU first gave
+  it to every disk, Solaris 2.5.1 on another machine no longer came up.
+- **CS4231.** Only the `dma-mr` link is taken. LEMU's rules for late buffers are not: `wsh/0372`, `0373` and `0452` have
+  what Solaris needs here.
+
+**Nothing changes for sun4m and sun4u.** Compared with the published 11.1.3-7+wsh12:
+
+- **qtests** (sparc, sparc64 and i386): 180 programs, 171 pass, 5 are skipped, 4 fail, with and without the patches. The
+  four are the same ones (`qmp-test` on each target, `migration-test` on i386).
+- **Saved state:** `vmstate-static-checker.py` finds no difference from the old to the new version. The other way it names
+  only optional parts (the floppy's two timers, the ESCC's master interrupt enable) that are sent when a new property is on.
+- **State moved between the versions**, just after the start and with no guest running: 36 combinations of machine, card
+  and firmware (SS-4, 5, 10, 20, 600MP and LX with tcx, cg3, cg6 or none, the SS-20 also with cg14 and two CPUs, sun4u with
+  std, ffb, ati or none under both firmwares, `sun4v-ldom`), all of them in both directions.
+- **Running guests**, live migration old, new, old and then the same with a RAM snapshot (`savevm`), a shell loop writing
+  the time to a file all along. It ran on in each of them:
+
+| Guest | Started on the old version | Started on the new one |
+| --- | --- | --- |
+| Solaris 9, SS-5 | passed | passed |
+| Solaris 2.6, SS-20 | passed | passed |
+| Solaris 9, sun4u, Creator3D | passed | passed |
+| NetBSD 11.1, sun4u, OpenBoot 3.31 | passed | passed |
+
+Not tested with a guest: a floppy on sun4m (Solaris 9 on the SS-5 did not read the test image with either version; the
+qtests pass), sun4m with a display while it moves, and a move between two PVE nodes.
 
 ### The Creator3D: overlays, moving windows and Solaris 2.6 and 7 (`wsh/0533`-`0539`, 2026-12-29)
 
