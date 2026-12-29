@@ -430,6 +430,9 @@ maintains the patches.
 | `0527-tests-qtest-test-resets-of-the-LSI-53C895A-with-busy` | `lsi53c895a-test` `reset-busy`: a reset of the chip, the machine and the bus with two disks at work | ours | not in QEMU; with the fix |
 | `0528-hw-scsi-lsi53c895a-clear-DSTAT-when-it-is-read-also` | LSI: a read of DSTAT clears it also while an interrupt on the fly is pending. Linux's interrupt handler never came out of its loop when a failed command followed a good one closely, and the guest hung | ours | not in QEMU; may send: [write-up](../upstream/qemu-lsi53c895a-dstat-intf.md) |
 | `0529-tests-qtest-test-DSTAT-of-the-LSI-53C895A-with-INTF` | `lsi53c895a-test` `dstat-intf`: INTFLY, then INT | ours | not in QEMU; with the fix |
+| `0530-hw-display-ffb-mark-buffers-B-and-C-dirty-too` | Creator3D: what the card draws in buffer B or C is marked dirty, as in A before. A live migration or a snapshot with RAM kept old pixels and old Z values of what a 3D program drew while it ran ("The Creator3D's buffers B and C in a migration"). Drawing in the hidden buffer no longer makes the display redraw lines of A | ours | not proposed yet |
+| `0531-tests-qtest-test-what-the-FFB-draws-during-a-migrati` | `sun4u-ffb-test` `migrate-buffers`: each drawing operation into each buffer between the first pass of a migration and the switchover; `buffers-shown`: buffer B on the screen while it is drawn in (passes without 0530 too) | ours | not proposed yet |
+| `0532-hw-char-escc-keep-a-Tx-interrupt-the-guest-has-not-r` | ESCC: a reset of the Tx interrupt leaves the interrupt of a character that another CPU wrote after the guest read RR3. The port stood still in FreeBSD with two CPUs on LEMU's Ultra 2. With LEMU's qtest `escc-tx/reset-after-write` | [LEMU `6297443a`](https://github.com/tenox7/lemu/commit/6297443ae15945edea56ba293166923d14fdb79a) ([#150](https://github.com/tenox7/lemu/pull/150)) | not in QEMU (LEMU origin, never proposed there) |
 
 The ESCC, cg3, SunOS idle, `%fsr` (0026) and CS4231 sound (0028-0029) patches are by Antoni Sawicki, from [LEMU](https://github.com/tenox7/lemu), a QEMU
 fork for vintage machines (GPLv2, like QEMU). LEMU states that its code won't be sent to QEMU, so we
@@ -10583,6 +10586,59 @@ with `firewall=1`, OpenBIOS): Solaris 9 and NetBSD 11.1 have their own address o
 pass the MAC filter. With 11.1.3-7+wsh8 and 9.2.26+wsh16 everything from net1 was dropped.
 
 Not tested: a live migration between two nodes.
+
+### The Creator3D's buffers B and C in a migration, and the ESCC's Tx interrupt (`wsh/0530`-`0532`, 2026-12-28)
+
+**The Creator3D: seen.** Found by reading `ffb_dirty()`, then with a qtest, then with a guest: Solaris 10 with Sun
+OpenGL turning gears. After a live migration or a snapshot with RAM, part of buffers B and C was as it had been when
+their pages were first sent. The window showed the gears at an older angle until the program drew them again. A
+program that draws once and waits would keep the wrong picture.
+
+**Cause.** QEMU sends a page again only when it is marked dirty. The card marked the lines it drew in buffer A, also
+when it drew in B (the hidden buffer of a double-buffered window) or C (Z and stencil). In A nothing was missing.
+
+**Fix.** `wsh/0530` marks the buffers a drawing operation can change, and no others. The display now also looks at
+B's marks while a window shows B; before, A's marks stood in for them. The saved state is the same.
+
+**Results** (lab, QEMU run directly; "before" is `main` with the series up to `wsh/0529`). After each move both
+sides stood still and their buffers were compared page by page. The gears' window takes 174 pages.
+
+| Solaris 10, OpenBoot 3.31, `gears` running | Before | After |
+| --- | --- | --- |
+| live migration on one host, 3 times | 165-174 wrong pages in B and 22-174 in C, 3 of 3 | none, 3 of 3 |
+| snapshot with RAM (`savevm-start`), loaded in a new QEMU, 3 times | wrong pages in 2 of 3 (B: 0, 0, 82; C: 174, 0, 64) | none, 3 of 3 |
+| the screen right after the move | another picture in 3 of 6 | the same in 6 of 6 |
+| qtest, 13 ways to draw into A, B and C, and the frame buffer views | all of B and C lost, A complete | all there |
+
+The guest went on after every move. Moves between the unfixed and the fixed build went well both ways (32 live
+migrations and 4 snapshots with RAM). A snapshot that the unfixed build took has the old pixels in it, also when the
+fixed one loads it.
+
+**Drawing speed.** One guest moved live between the two builds in turn. `gears` stops at the screen's 66 Hz with both,
+so a program that draws without swapping measured it. The host was busy and its rates varied by 30% and more, so the
+instructions of QEMU's CPU thread per drawing call were counted (8 runs of each build): triangles of 8 and 100 pixels,
+lines, clears and X rectangles and points are within 0.3% of the unfixed build; `glDrawPixels` with Z, one bus write
+per pixel, takes 4.6% more. Buffer C is marked only while a migration keeps track; without that it took 17% more.
+
+**The ESCC.** `wsh/0532` is LEMU's. With two CPUs, one can write a character while the other is between reading RR3
+and resetting the Tx interrupt. QEMU has the character out at once, and the reset then dropped its interrupt too;
+FreeBSD waited for it for good on LEMU's Ultra 2 (LEMU's account). Now the reset leaves an interrupt that the guest
+has not read.
+
+In guests the fault did not show. An SS-20 with two CPUs wrote 3 x 2.5 MB to its console from three programs at
+once, with and without the fix: NetBSD 11.1, Solaris 9 and Solaris 2.6, no stall and no lost end of a line of output.
+A build that counts the case saw it in NetBSD, 7 times in 7.4 million characters without the fix and 2 times with
+it, and never in Solaris 9. NetBSD went on without the interrupt. SunOS 4.1.3_U1B with one CPU never had it either,
+so this is probably not why SunOS 4.1.4 holds back output ("Known gaps"). Only the qtest shows the difference.
+
+The two new flags are not in the saved state, as in LEMU. After a migration in that short moment the reset drops the
+interrupt, as it always did. A subsection would stop a migration to an older package each time one was set.
+
+**Regressions.** The sparc, sparc64 and i386 qtest suites give the same results with and without the patches: 180
+programs, 171 pass, 5 are skipped, 4 fail as before (`qmp-test` on each target, `migration-test` on i386). Solaris 2.6 on
+an SS-20 with two CPUs and Solaris 10 on sun4u booted as before.
+
+**Not tested.** Through PVE, between two nodes, FreeBSD with two CPUs (no such guest here), other 3D programs.
 
 ### A disk error on the LSI 53C895A (`wsh/0524`-`0529`, 2026-12-27)
 
