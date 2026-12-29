@@ -86,6 +86,9 @@ devices (ROADMAP.md, "Sun Ultra 2"). `wsh/0532` is
 writes the next character: FreeBSD with two CPUs hits it on the Ultra 2; it did not show in a guest here
 (`submodules/SPARC.md`, "The Creator3D's buffers B and C in a migration").
 
+Left out of LEMU's FFB: the retrace interrupt's enable bits in the user UCSR ([`e9536ee8b0`](https://github.com/tenox7/lemu/commit/e9536ee8b0d9b40dccaea568b6287baa68f21699)). Solaris 2.6 and
+7 write them to the kernel register only, traced on sun4u; what hung X there was the interrupt's number (`wsh/0538`).
+
 ## LEMU's MCP
 
 LEMU's MCP server (`mcp/`, `ui/pointer.c`, the `screen-layout` QMP command and the `cursor_state` hooks of

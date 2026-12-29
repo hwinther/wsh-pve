@@ -132,7 +132,7 @@ SS-600MP series and OpenBIOS 0028 included (#35). `wsh/0073`, `0218`-`0222`, `02
 code. Not in LEMU: `wsh/0051`-`0052`, `0238`-`0239` (the sun4u context flush, 2026-12-12; not planned yet), `0243`-`0244` (that flush
 with LEMU's range flush of `0242`), `0190`-`0191` (left out of #35, see their rows), `0273`-`0274`,
 `0277`-`0278` (2026-12-18: the Solaris 2.2 idle halt, a TCG page-lock fix; not offered to LEMU
-yet), `0331`-`0369` but for those in #133-#136 (above), `0530`-`0531` (the FFB's dirty pages, see their rows),
+yet), `0331`-`0369` but for those in #133-#136 (above), `0530`-`0531`, `0535` and `0537`-`0539` (the FFB, see their rows),
 `0370`-`0375` (2026-12-22: explicit ASI_P/ASI_S at TL > 0 on sun4u, the CS4231's PI at the last
 buffer's end, the sun4u power button; not offered to LEMU yet) and `0379`-`0380` (r6, see their rows). The rest of 2026-12-17/18's work (`0196`-`0199`, `0215`-`0217`,
 `0263`-`0268`, `0275`-`0276`, `0279`-`0280`, `0315`-`0316`, `0320`-`0321`) is in LEMU since #123-#127, and
@@ -442,6 +442,13 @@ This page is about sending our patches *to LEMU*. What may go to QEMU is decided
 | wsh/0530-hw-display-ffb-mark-buffers-B-and-C-dirty-too | ours | - | none | none | not in LEMU, which has an FFB of its own (`hw/display/sun_ffb.c`, for the Ultra 2, #150). Read there on 2026-12-28, not tried: it keeps a list of its own for the display and marks no page of its RAM dirty (no `memory_region_set_dirty()`), so a migration or a snapshot with RAM would keep old pixels |
 | wsh/0531-tests-qtest-test-what-the-FFB-draws-during-a-migrati | ours | - | none | none | not in LEMU; tests the patch before it |
 | wsh/0532-hw-char-escc-keep-a-Tx-interrupt-the-guest-has-not-r | LEMU origin | hw/char/escc: keep a Tx interrupt the guest has not read yet | [`6297443ae1`](https://github.com/tenox7/lemu/commit/6297443ae15945edea56ba293166923d14fdb79a) | [#150](https://github.com/tenox7/lemu/pull/150), merged | pair only: by Jade Nekotenshi, with its qtest; same code, one comment put back above its function |
+| wsh/0533-hw-display-ffb-a-polygon-s-vertices-are-the-centres | LEMU origin | hw/display/sun_ffb: polygons, and the height of a fast fill | [`45a11fc873`](https://github.com/tenox7/lemu/commit/45a11fc873b6f9e4b2ae08d77d6d4daa99eae2c6) | [#150](https://github.com/tenox7/lemu/pull/150), merged | the rule is Jade Nekotenshi's, the code and the test are for our model. Never to QEMU |
+| wsh/0534-hw-display-ffb-the-DAC-s-blank-and-line-counter | LEMU origin | hw/display: add the Sun Creator3D, for the Ultra 2 | [`f719e6a6ad`](https://github.com/tenox7/lemu/commit/f719e6a6ad6c8374def984d9c900e8031a588ab8) | [#150](https://github.com/tenox7/lemu/pull/150), merged | two registers of it, by Jade Nekotenshi, with the time and the lines of the mode that is set. Never to QEMU |
+| wsh/0535-hw-display-ffb-show-the-overlay-in-buffer-A-s-own-X | ours | - | none | none | LEMU's `sun_ffb.c` has an overlay too; compared with it, no code taken |
+| wsh/0536-hw-display-ffb-do-not-show-a-window-that-is-half-mov | LEMU origin | hw/display/sun_ffb: do not show a window that is half moved | [`17375a8d87`](https://github.com/tenox7/lemu/commit/17375a8d871f6d98a797d84b07a0fdd16c4f3b4a) | [#150](https://github.com/tenox7/lemu/pull/150), merged | accepted deviation: window IDs written through the dumb view are not held; test ours. Never to QEMU |
+| wsh/0537-hw-display-ffb-the-FBC-s-device-ID | ours | - | none | none | the value is in LEMU's FCode, from a real card |
+| wsh/0538-hw-pci-host-sabre-the-guest-numbers-the-graphics-int | ours | - | none | none | not in LEMU's Sabre; its Ultra 2 keeps the whole number already |
+| wsh/0539-hw-display-ffb-a-statement-per-line-as-checkpatch-wa | ours | - | none | none | style only |
 
 | OpenBIOS patch | class | LEMU side (file, commit subject) | hash | branch | status |
 |---|---|---|---|---|---|
