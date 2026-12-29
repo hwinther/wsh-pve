@@ -100,9 +100,14 @@ class DemoSound(unittest.TestCase):
         path = self.capture([(6500, 100), (600, 300)] * 2 + [(600, 400)])
         self.assertEqual(check_effects(path, 1.2)[0], 2)
 
+    def test_effects_that_overlap(self):
+        # a fast host: no quiet between the effects, only louder and softer
+        path = self.capture([(12000, 100), (4000, 200)] * 4)
+        self.assertEqual(check_effects(path, 1.2)[0], 4)
+
     def test_reject_silence_continuous_sound_and_clicks(self):
-        for runs in ([(0, 1200)], [(6500, 1200)], [(30000, 1), (0, 399)] * 3,
-                     [(6500, 180), (0, 20)] * 6):
+        for runs in ([(0, 1200)], [(6500, 1200)], [(0, 200), (6500, 1000)], [(30000, 1), (0, 399)] * 3,
+                     [(6500, 180), (0, 20)] * 6, [(12000, 100), (8000, 100)] * 6):
             with self.subTest(runs=runs), self.assertRaisesRegex(ValueError, "bursts"):
                 check_effects(self.capture(runs), 1.2)
 
