@@ -6,6 +6,7 @@ its prompt on the framebuffer."""
 
 import argparse
 import asyncio
+import collections
 import importlib.util
 import json
 import os
@@ -170,28 +171,38 @@ async def check(proc, monitor, ppm, log, boot_time, want_scale=None, gametics=GA
 
 
 def check_effects(path, play_seconds):
-    """Count sustained loud bursts separated by quiet intervals in the stereo mix."""
+    """Count the times the stereo mix gets clearly louder: a sound effect starts, often over others."""
     rate, data = sound.read_pcm(path)
     duration = len(data) / (4 * rate)
     if not max(1, play_seconds / 2) <= duration <= play_seconds * 1.5 + 2:
         raise ValueError(f"unexpected WAV duration {duration:.2f} s for {play_seconds:.2f} s demo")
-    # Effects overlap in the accelerated demo. Use stereo RMS over 10 ms
-    # windows. Require a threefold rise from the quiet level to the loud level.
+    # The faster the host, the more the accelerated demo's effects overlap: there may be no quiet
+    # between them. So compare the level (RMS over the last 50 ms, every 10 ms) with itself: a burst
+    # starts when it is loud and twice the lowest level since the last one, which ended at half its peak.
+    # 50 ms hides clicks and the short gaps of an underrun.
     window = struct.Struct(f"<{2 * max(1, rate // 100)}h")
     usable = len(data) - len(data) % window.size
-    bursts = loud = quiet = 0
+    recent = collections.deque(maxlen=5)
+    bursts = low = peak = 0
     in_burst = False
     for samples in window.iter_unpack(memoryview(data)[:usable]):
-        power = sum(s * s for s in samples) // len(samples)
-        loud = loud + 1 if power >= 6144 ** 2 else 0
-        quiet = quiet + 1 if power <= 2048 ** 2 else 0
-        if quiet >= 3:
-            in_burst = False
-        elif loud >= 2 and not in_burst:
-            bursts += 1
-            in_burst = True
-    # Two is enough: on a fast runner the accelerated demo merges effects (2 seen on a
-    # GitHub runner, 4-5 on the lab); silence, one continuous sound and clicks give 0 or 1
+        recent.append(sum(s * s for s in samples) / len(samples))
+        if len(recent) < recent.maxlen:
+            continue
+        power = sum(recent) / len(recent)
+        if in_burst:
+            peak = max(peak, power)
+            if power * 4 <= peak:
+                in_burst = False
+                low = power
+        else:
+            low = min(low, power)
+            if power >= 6144 ** 2 and power >= low * 4:
+                in_burst = True
+                peak = power
+                bursts += 1
+    # Silence and clicks give 0; a tone or noise that never changes gives 1. A demo played at 500 FPS
+    # on a GitHub runner gives 8-9, at 200 FPS over 20.
     if bursts < 2:
         raise ValueError(f"expected several sound effects, found {bursts} bursts")
     return bursts, duration
