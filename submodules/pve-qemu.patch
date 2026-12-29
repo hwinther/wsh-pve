@@ -70,10 +70,10 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index 542c06b..ff87f5d 100644
+index 542c06b..8122824 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
-@@ -95,3 +95,477 @@ extra/0026-vhost-only-start-enabled-queues-and-only-stop-starte.patch
+@@ -95,3 +95,482 @@ extra/0026-vhost-only-start-enabled-queues-and-only-stop-starte.patch
  extra/0027-vhost-net-do-not-attach-the-backend-to-a-queue-that-.patch
  extra/0028-vhost-refuse-rings-outside-of-guest-RAM.patch
  extra/0029-vhost-use-the-started-state-for-dirty-logging-and-ri.patch
@@ -551,6 +551,11 @@ index 542c06b..ff87f5d 100644
 +wsh/0550-hw-scsi-esp-the-FIFO-and-the-target-IDs-of-a-FAS366.patch
 +wsh/0551-hw-display-cg6-a-slot-number-for-the-names-of-its-RA.patch
 +wsh/0552-hw-scsi-scsi-disk-the-format-device-page-behind-an-o.patch
++wsh/0553-hw-scsi-add-the-FAS366-with-its-SBus-DMA-engine.patch
++wsh/0554-hw-net-sunhme-add-the-on-board-HME-of-SBus-sun4u-mac.patch
++wsh/0555-hw-sparc64-add-the-Sun-Ultra-2-an-SBus-sun4u-machine.patch
++wsh/0556-hw-sparc64-ultra2-the-power-button.patch
++wsh/0557-tests-qtest-test-the-Ultra-2-s-own-devices.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -130176,6 +130181,2792 @@ index 0000000..98bbfe5
 + #define MODE_PAGE_HD_GEOMETRY                 0x04
 + #define MODE_PAGE_FLEXIBLE_DISK_GEOMETRY      0x05
 + #define MODE_PAGE_CACHING                     0x08
+diff --git a/debian/patches/wsh/0553-hw-scsi-add-the-FAS366-with-its-SBus-DMA-engine.patch b/debian/patches/wsh/0553-hw-scsi-add-the-FAS366-with-its-SBus-DMA-engine.patch
+new file mode 100644
+index 0000000..2299147
+--- /dev/null
++++ b/debian/patches/wsh/0553-hw-scsi-add-the-FAS366-with-its-SBus-DMA-engine.patch
+@@ -0,0 +1,404 @@
++From: Jade Nekotenshi <nekotenshi0@gmail.com>
++Subject: [PATCH] hw/scsi: add the FAS366 with its SBus DMA engine
++
++The wide SCSI controller of the Ultra 2: the ESP core with the FIFO and IDs of
++a FAS366, and next to it the DMA engine with its own registers, as in illumos'
++fasdma.h. Only the ultra2 machine has it.
++
++Origin: https://github.com/tenox7/lemu/commit/ab070bdf53486ccd6e0aa95904e5027b1f551b09
++---
++diff --git a/hw/scsi/Kconfig b/hw/scsi/Kconfig
++index 5743ee9..e9dfbbe 100644
++--- a/hw/scsi/Kconfig
+++++ b/hw/scsi/Kconfig
++@@ -34,6 +34,10 @@ config ESP
++     bool
++     select SCSI
++ 
+++config SUN_FAS366
+++    bool
+++    select ESP
+++
++ config ESP_PCI
++     bool
++     default y if PCI_DEVICES
++diff --git a/hw/scsi/fas366.c b/hw/scsi/fas366.c
++new file mode 100644
++index 0000000..488839b
++--- /dev/null
+++++ b/hw/scsi/fas366.c
++@@ -0,0 +1,304 @@
+++/*
+++ * FAS366 wide SCSI controller with the SBus DMA engine next to it ("SCSI
+++ * channel engine"), the SUNW,fas node of the Ultra 1 Creator and Ultra 2
+++ *
+++ * The FAS366 itself is the ESP core with 16 target IDs, a FIFO that counts
+++ * 16-bit words in wide mode and a second status register. The DMA engine's
+++ * registers are those in illumos' fasdma.h.
+++ *
+++ * SPDX-License-Identifier: GPL-2.0-or-later
+++ */
+++
+++#include "qemu/osdep.h"
+++#include "qapi/error.h"
+++#include "qemu/log.h"
+++#include "hw/core/irq.h"
+++#include "hw/core/qdev-properties.h"
+++#include "hw/scsi/fas366.h"
+++#include "migration/vmstate.h"
+++#include "system/dma.h"
+++#include "trace.h"
+++
+++#define DMA_CSR             0x0
+++#define DMA_ADDR            0x4
+++#define DMA_COUNT           0x8
+++#define DMA_TEST            0xc
+++#define DMA_REGS_SIZE       0x10
+++
+++#define CSR_INTPEND         0x00000001U
+++#define CSR_ERRPEND         0x00000002U
+++#define CSR_INTEN           0x00000010U
+++#define CSR_RESET           0x00000080U
+++#define CSR_WRITE           0x00000100U
+++#define CSR_ENDVMA          0x00000200U
+++#define CSR_REQPEND         0x00000400U
+++#define CSR_REV             0x00007800U
+++#define CSR_RESET_FAS       0x08000000U
+++#define CSR_DEV_ID          0xf0000000U
+++#define CSR_READ_ONLY       (CSR_INTPEND | CSR_ERRPEND | 4 | CSR_REQPEND | \
+++                             CSR_REV | CSR_DEV_ID)
+++#define CSR_ID              0xb0000000U
+++
+++#define FAS_REGS_SIZE       0x40
+++/* family 0x0a in bits 7-3, revision 5 */
+++#define FAS366_CHIP_ID      0x55
+++#define FAS366_TARGETS      16
+++
+++static void fas366_update_irq(SunFAS366State *s)
+++{
+++    qemu_set_irq(s->irq, (s->csr & CSR_INTEN) &&
+++                         (s->fas_irq || (s->csr & CSR_ERRPEND)));
+++}
+++
+++static void fas366_set_fas_irq(void *opaque, int n, int level)
+++{
+++    SunFAS366State *s = opaque;
+++
+++    s->fas_irq = level;
+++    fas366_update_irq(s);
+++}
+++
+++static void fas366_dma(SunFAS366State *s, uint8_t *buf, int len,
+++                       DMADirection dir)
+++{
+++    MemTxResult res;
+++
+++    trace_sun_fas366_dma(s->addr, len, dir == DMA_DIRECTION_FROM_DEVICE);
+++    res = dma_memory_rw(&s->dma_as, s->addr, buf, len, dir,
+++                        MEMTXATTRS_UNSPECIFIED);
+++    if (res != MEMTX_OK) {
+++        qemu_log_mask(LOG_GUEST_ERROR, "sun-fas366: DMA error, %d bytes at "
+++                      "0x%08x\n", len, s->addr);
+++        s->csr |= CSR_ERRPEND;
+++        fas366_update_irq(s);
+++    }
+++    s->addr += len;
+++    s->count -= MIN(s->count, len);
+++}
+++
+++static void fas366_dma_read(void *opaque, uint8_t *buf, int len)
+++{
+++    fas366_dma(opaque, buf, len, DMA_DIRECTION_TO_DEVICE);
+++}
+++
+++static void fas366_dma_write(void *opaque, uint8_t *buf, int len)
+++{
+++    fas366_dma(opaque, buf, len, DMA_DIRECTION_FROM_DEVICE);
+++}
+++
+++static uint64_t fas366_dma_regs_read(void *opaque, hwaddr addr, unsigned size)
+++{
+++    SunFAS366State *s = opaque;
+++    uint32_t val;
+++
+++    switch (addr) {
+++    case DMA_CSR:
+++        val = s->csr | CSR_ID | (s->fas_irq ? CSR_INTPEND : 0);
+++        break;
+++    case DMA_ADDR:
+++        val = s->addr;
+++        break;
+++    case DMA_COUNT:
+++        val = s->count;
+++        break;
+++    default:
+++        val = s->test;
+++        break;
+++    }
+++    trace_sun_fas366_dma_regs_read(addr, val);
+++    return val;
+++}
+++
+++static void fas366_dma_regs_write(void *opaque, hwaddr addr, uint64_t val,
+++                                  unsigned size)
+++{
+++    SunFAS366State *s = opaque;
+++
+++    trace_sun_fas366_dma_regs_write(addr, val);
+++    switch (addr) {
+++    case DMA_CSR:
+++        if (val & CSR_RESET_FAS) {
+++            esp_hard_reset(&s->esp);
+++            s->fas_irq = false;
+++        }
+++        if (val & CSR_RESET) {
+++            s->csr &= ~CSR_ERRPEND;
+++            s->esp.dma_cb = NULL;
+++            val &= ~CSR_ENDVMA;
+++        }
+++        s->csr = (s->csr & CSR_READ_ONLY) | (val & ~CSR_READ_ONLY);
+++        fas366_update_irq(s);
+++        /* the FAS may have got its command first: this goes on with it */
+++        esp_dma_enable(&s->esp, 0, !!(s->csr & CSR_ENDVMA));
+++        break;
+++    case DMA_ADDR:
+++        s->addr = val;
+++        break;
+++    case DMA_COUNT:
+++        s->count = val;
+++        break;
+++    default:
+++        s->test = val;
+++        break;
+++    }
+++}
+++
+++static const MemoryRegionOps fas366_dma_regs_ops = {
+++    .read = fas366_dma_regs_read,
+++    .write = fas366_dma_regs_write,
+++    .endianness = DEVICE_BIG_ENDIAN,
+++    .valid.min_access_size = 4,
+++    .valid.max_access_size = 4,
+++};
+++
+++static uint64_t fas366_regs_read(void *opaque, hwaddr addr, unsigned size)
+++{
+++    SunFAS366State *s = opaque;
+++
+++    return addr & 3 ? 0 : esp_reg_read(&s->esp, addr >> 2);
+++}
+++
+++static void fas366_regs_write(void *opaque, hwaddr addr, uint64_t val,
+++                              unsigned size)
+++{
+++    SunFAS366State *s = opaque;
+++
+++    if (!(addr & 3)) {
+++        esp_reg_write(&s->esp, addr >> 2, val);
+++    }
+++}
+++
+++static const MemoryRegionOps fas366_regs_ops = {
+++    .read = fas366_regs_read,
+++    .write = fas366_regs_write,
+++    .endianness = DEVICE_BIG_ENDIAN,
+++    .valid.min_access_size = 1,
+++    .valid.max_access_size = 1,
+++};
+++
+++static void *fas366_load_request(QEMUFile *f, SCSIRequest *req)
+++{
+++    ESPState *s = container_of(req->bus, ESPState, bus);
+++
+++    scsi_req_ref(req);
+++    s->current_req = req;
+++    return s;
+++}
+++
+++static const struct SCSIBusInfo fas366_scsi_info = {
+++    .tcq = false,
+++    .max_target = FAS366_TARGETS - 1,
+++    .max_lun = 7,
+++
+++    .load_request = fas366_load_request,
+++    .transfer_data = esp_transfer_data,
+++    .complete = esp_command_complete,
+++    .cancel = esp_request_cancelled,
+++};
+++
+++static void fas366_reset_hold(Object *obj, ResetType type)
+++{
+++    SunFAS366State *s = SUN_FAS366(obj);
+++
+++    esp_hard_reset(&s->esp);
+++    s->esp.dma_enabled = 0;
+++    s->fas_irq = false;
+++    s->csr = 0;
+++    s->addr = 0;
+++    s->count = 0;
+++    s->test = 0;
+++}
+++
+++static void fas366_realize(DeviceState *dev, Error **errp)
+++{
+++    SunFAS366State *s = SUN_FAS366(dev);
+++    SysBusDevice *sbd = SYS_BUS_DEVICE(dev);
+++    ESPState *esp = &s->esp;
+++
+++    if (!s->dma_mr) {
+++        error_setg(errp, TYPE_SUN_FAS366 ": 'dma-mr' link must be set");
+++        return;
+++    }
+++    if (!qdev_realize(DEVICE(esp), NULL, errp)) {
+++        return;
+++    }
+++    address_space_init(&s->dma_as, s->dma_mr, "sun-fas366-dma");
+++
+++    esp->chip_id = FAS366_CHIP_ID;
+++    esp->cfg2_mask = 0xff;
+++    esp->fas366 = true;
+++    esp->dma_memory_read = fas366_dma_read;
+++    esp->dma_memory_write = fas366_dma_write;
+++    esp->dma_opaque = s;
+++    esp->irq = qemu_allocate_irq(fas366_set_fas_irq, s, 0);
+++
+++    memory_region_init_io(&s->dma_regs, OBJECT(dev), &fas366_dma_regs_ops, s,
+++                          "sun-fas366.dma", DMA_REGS_SIZE);
+++    sysbus_init_mmio(sbd, &s->dma_regs);
+++    memory_region_init_io(&s->fas_regs, OBJECT(dev), &fas366_regs_ops, s,
+++                          "sun-fas366.regs", FAS_REGS_SIZE);
+++    sysbus_init_mmio(sbd, &s->fas_regs);
+++    sysbus_init_irq(sbd, &s->irq);
+++
+++    scsi_bus_init(&esp->bus, sizeof(esp->bus), dev, &fas366_scsi_info);
+++}
+++
+++static void fas366_instance_init(Object *obj)
+++{
+++    SunFAS366State *s = SUN_FAS366(obj);
+++
+++    object_initialize_child(obj, "esp", &s->esp, TYPE_ESP);
+++}
+++
+++static const Property fas366_properties[] = {
+++    DEFINE_PROP_LINK("dma-mr", SunFAS366State, dma_mr, TYPE_MEMORY_REGION,
+++                     MemoryRegion *),
+++};
+++
+++static const VMStateDescription vmstate_fas366 = {
+++    .name = TYPE_SUN_FAS366,
+++    .version_id = 1,
+++    .minimum_version_id = 1,
+++    .pre_save = esp_pre_save,
+++    .fields = (const VMStateField[]) {
+++        VMSTATE_BOOL(fas_irq, SunFAS366State),
+++        VMSTATE_UINT32(csr, SunFAS366State),
+++        VMSTATE_UINT32(addr, SunFAS366State),
+++        VMSTATE_UINT32(count, SunFAS366State),
+++        VMSTATE_UINT32(test, SunFAS366State),
+++        VMSTATE_BOOL(esp.fifo_wr_half, SunFAS366State),
+++        VMSTATE_BOOL(esp.fifo_rd_half, SunFAS366State),
+++        VMSTATE_UINT8(esp.mig_version_id, SunFAS366State),
+++        VMSTATE_STRUCT(esp, SunFAS366State, 0, vmstate_esp, ESPState),
+++        VMSTATE_END_OF_LIST()
+++    }
+++};
+++
+++static void fas366_class_init(ObjectClass *klass, const void *data)
+++{
+++    DeviceClass *dc = DEVICE_CLASS(klass);
+++    ResettableClass *rc = RESETTABLE_CLASS(klass);
+++
+++    dc->realize = fas366_realize;
+++    dc->vmsd = &vmstate_fas366;
+++    dc->desc = "FAS366 wide SCSI with SBus DMA";
+++    dc->user_creatable = false;
+++    device_class_set_props(dc, fas366_properties);
+++    set_bit(DEVICE_CATEGORY_STORAGE, dc->categories);
+++    rc->phases.hold = fas366_reset_hold;
+++}
+++
+++static const TypeInfo fas366_info = {
+++    .name          = TYPE_SUN_FAS366,
+++    .parent        = TYPE_SYS_BUS_DEVICE,
+++    .instance_size = sizeof(SunFAS366State),
+++    .instance_init = fas366_instance_init,
+++    .class_init    = fas366_class_init,
+++};
+++
+++static void fas366_register_types(void)
+++{
+++    type_register_static(&fas366_info);
+++}
+++
+++type_init(fas366_register_types)
++diff --git a/hw/scsi/meson.build b/hw/scsi/meson.build
++index 69fde0c..56d2f3a 100644
++--- a/hw/scsi/meson.build
+++++ b/hw/scsi/meson.build
++@@ -9,6 +9,7 @@ scsi_ss.add(files(
++   'scsi-generic.c',
++ ))
++ scsi_ss.add(when: 'CONFIG_ESP', if_true: files('esp.c'))
+++scsi_ss.add(when: 'CONFIG_SUN_FAS366', if_true: files('fas366.c'))
++ scsi_ss.add(when: 'CONFIG_ESP_PCI', if_true: files('esp-pci.c'))
++ scsi_ss.add(when: 'CONFIG_LSI_SCSI_PCI', if_true: files('lsi53c895a.c'))
++ scsi_ss.add(when: 'CONFIG_NCR710_SCSI', if_true: files('ncr53c710.c', 'lasi_ncr710.c'))
++diff --git a/hw/scsi/trace-events b/hw/scsi/trace-events
++index 9386b66..16bfc52 100644
++--- a/hw/scsi/trace-events
+++++ b/hw/scsi/trace-events
++@@ -397,3 +397,8 @@ scsi_generic_ioctl_sgio_command(uint8_t cmd, uint32_t timeout) "generic ioctl sg
++ scsi_generic_ioctl_sgio_done(uint8_t cmd, int ret, uint8_t status, uint8_t host_status) "generic ioctl sgio: cmd=0x%x ret=%d status=0x%x host_status=0x%x"
++ scsi_generic_persistent_reserve_out_reply(uint8_t service_action, uint8_t resv_type, uint64_t old_key, uint64_t new_key) "persistent reserve out reply service_action=%u resv_type=%u old_key=0x%" PRIx64 " new_key=0x%" PRIx64
++ scsi_generic_pr_state_preempt(uint64_t key, uint8_t resv_type) "key=0x%" PRIx64 " resv_type=%u"
+++
+++# fas366.c
+++sun_fas366_dma(uint32_t addr, int len, int to_memory) "addr 0x%08x len %d to memory %d"
+++sun_fas366_dma_regs_read(uint64_t addr, uint32_t val) "reg 0x%"PRIx64" -> 0x%08x"
+++sun_fas366_dma_regs_write(uint64_t addr, uint64_t val) "reg 0x%"PRIx64" <- 0x%08"PRIx64
++diff --git a/include/hw/scsi/fas366.h b/include/hw/scsi/fas366.h
++new file mode 100644
++index 0000000..d28720c
++--- /dev/null
+++++ b/include/hw/scsi/fas366.h
++@@ -0,0 +1,39 @@
+++/*
+++ * FAS366 wide SCSI controller with the SBus DMA engine next to it, as on
+++ * the Ultra 1 Creator and Ultra 2 boards and the SunSwift card
+++ *
+++ * SPDX-License-Identifier: GPL-2.0-or-later
+++ */
+++
+++#ifndef HW_SCSI_FAS366_H
+++#define HW_SCSI_FAS366_H
+++
+++#include "hw/core/sysbus.h"
+++#include "hw/scsi/esp.h"
+++#include "qom/object.h"
+++
+++#define TYPE_SUN_FAS366 "sun-fas366"
+++OBJECT_DECLARE_SIMPLE_TYPE(SunFAS366State, SUN_FAS366)
+++
+++/*
+++ * MMIO region 0: the DMA engine's four registers
+++ * MMIO region 1: the FAS366's registers, one byte in each word
+++ */
+++struct SunFAS366State {
+++    SysBusDevice parent_obj;
+++
+++    MemoryRegion dma_regs;
+++    MemoryRegion fas_regs;
+++    MemoryRegion *dma_mr;       /* what DMA addresses refer to */
+++    AddressSpace dma_as;
+++    qemu_irq irq;
+++
+++    ESPState esp;
+++    bool fas_irq;
+++    uint32_t csr;
+++    uint32_t addr;
+++    uint32_t count;
+++    uint32_t test;
+++};
+++
+++#endif
+diff --git a/debian/patches/wsh/0554-hw-net-sunhme-add-the-on-board-HME-of-SBus-sun4u-mac.patch b/debian/patches/wsh/0554-hw-net-sunhme-add-the-on-board-HME-of-SBus-sun4u-mac.patch
+new file mode 100644
+index 0000000..7d7149d
+--- /dev/null
++++ b/debian/patches/wsh/0554-hw-net-sunhme-add-the-on-board-HME-of-SBus-sun4u-mac.patch
+@@ -0,0 +1,145 @@
++From: Jade Nekotenshi <nekotenshi0@gmail.com>
++Subject: [PATCH] hw/net/sunhme: add the on-board HME of SBus sun4u machines
++
++The chip of the PCI card without the PCI part: a sysbus device whose DMA goes
++through the memory region that the machine gives it. It has no FCode; the
++machine's OpenBoot makes its node.
++
++Origin: https://github.com/tenox7/lemu/commit/18231580b706a92e3b0a4229b47be16ef127f118
++---
++diff --git a/hw/net/Kconfig b/hw/net/Kconfig
++index 5c84e35..2694967 100644
++--- a/hw/net/Kconfig
+++++ b/hw/net/Kconfig
++@@ -116,6 +116,10 @@ config SUNHME
++     bool
++     select SUNHME_CORE
++ 
+++config SUNHME_ONBOARD
+++    bool
+++    select SUNHME_CORE
+++
++ config SUNHME_SBUS
++     bool
++     select SUNHME_CORE
++diff --git a/hw/net/meson.build b/hw/net/meson.build
++index dd3750d..8aa5d40 100644
++--- a/hw/net/meson.build
+++++ b/hw/net/meson.build
++@@ -37,6 +37,7 @@ system_ss.add(when: 'CONFIG_LASI_82596', if_true: files('lasi_i82596.c'))
++ system_ss.add(when: 'CONFIG_I82596_COMMON', if_true: files('i82596.c'))
++ system_ss.add(when: 'CONFIG_SUNHME_CORE', if_true: files('sunhme.c'))
++ system_ss.add(when: 'CONFIG_SUNHME', if_true: files('sunhme-pci.c'))
+++system_ss.add(when: 'CONFIG_SUNHME_ONBOARD', if_true: files('sunhme-onboard.c'))
++ system_ss.add(when: 'CONFIG_SUNHME_SBUS', if_true: files('sunhme-sbus.c'))
++ system_ss.add(when: 'CONFIG_FTGMAC100', if_true: files('ftgmac100.c'))
++ system_ss.add(when: 'CONFIG_SUNGEM', if_true: files('sungem.c'))
++diff --git a/hw/net/sunhme-onboard.c b/hw/net/sunhme-onboard.c
++new file mode 100644
++index 0000000..2127ff2
++--- /dev/null
+++++ b/hw/net/sunhme-onboard.c
++@@ -0,0 +1,103 @@
+++/*
+++ * The HME Ethernet on the board of an SBus sun4u machine
+++ *
+++ * Unlike the SunSwift card (sunhme-sbus.c) it has no FCode PROM: the
+++ * machine's OpenBoot makes the SUNW,hme node.
+++ *
+++ * SPDX-License-Identifier: GPL-2.0-or-later
+++ */
+++
+++#include "qemu/osdep.h"
+++#include "qapi/error.h"
+++#include "hw/core/irq.h"
+++#include "hw/core/qdev-properties.h"
+++#include "hw/core/sysbus.h"
+++#include "migration/vmstate.h"
+++#include "net/net.h"
+++#include "hw/net/sunhme.h"
+++#include "system/address-spaces.h"
+++#include "qom/object.h"
+++
+++#define TYPE_SUN_HME_ONBOARD "sun-hme-onboard"
+++OBJECT_DECLARE_SIMPLE_TYPE(SunHMEOnboardState, SUN_HME_ONBOARD)
+++
+++struct SunHMEOnboardState {
+++    SysBusDevice parent_obj;
+++
+++    SunHMEState hme;
+++    MemoryRegion *dma_mr;       /* what DMA addresses refer to */
+++    AddressSpace dma_as;
+++    qemu_irq irq;
+++};
+++
+++static void sun_hme_onboard_set_irq(void *opaque, int level)
+++{
+++    SunHMEOnboardState *s = opaque;
+++
+++    qemu_set_irq(s->irq, level);
+++}
+++
+++static void sun_hme_onboard_realize(DeviceState *dev, Error **errp)
+++{
+++    SunHMEOnboardState *s = SUN_HME_ONBOARD(dev);
+++    SysBusDevice *sbd = SYS_BUS_DEVICE(dev);
+++
+++    if (!s->dma_mr) {
+++        error_setg(errp, TYPE_SUN_HME_ONBOARD ": 'dma-mr' link must be set");
+++        return;
+++    }
+++    address_space_init(&s->dma_as, s->dma_mr, "sun-hme-dma");
+++    sunhme_core_realize(&s->hme, OBJECT(dev), dev, &s->dma_as, true,
+++                        sun_hme_onboard_set_irq, s);
+++    sysbus_init_mmio(sbd, &s->hme.hme);
+++    sysbus_init_irq(sbd, &s->irq);
+++}
+++
+++static void sun_hme_onboard_reset_hold(Object *obj, ResetType type)
+++{
+++    sunhme_core_reset(&SUN_HME_ONBOARD(obj)->hme);
+++}
+++
+++static const Property sun_hme_onboard_properties[] = {
+++    DEFINE_NIC_PROPERTIES(SunHMEOnboardState, hme.conf),
+++    DEFINE_PROP_LINK("dma-mr", SunHMEOnboardState, dma_mr,
+++                     TYPE_MEMORY_REGION, MemoryRegion *),
+++};
+++
+++static const VMStateDescription vmstate_sun_hme_onboard = {
+++    .name = TYPE_SUN_HME_ONBOARD,
+++    .version_id = 1,
+++    .minimum_version_id = 1,
+++    .fields = (const VMStateField[]) {
+++        VMSTATE_SUNHME_CORE(hme, SunHMEOnboardState),
+++        VMSTATE_END_OF_LIST()
+++    }
+++};
+++
+++static void sun_hme_onboard_class_init(ObjectClass *klass, const void *data)
+++{
+++    DeviceClass *dc = DEVICE_CLASS(klass);
+++    ResettableClass *rc = RESETTABLE_CLASS(klass);
+++
+++    dc->realize = sun_hme_onboard_realize;
+++    dc->vmsd = &vmstate_sun_hme_onboard;
+++    dc->desc = "On-board HME FastEthernet";
+++    dc->user_creatable = false;
+++    device_class_set_props(dc, sun_hme_onboard_properties);
+++    set_bit(DEVICE_CATEGORY_NETWORK, dc->categories);
+++    rc->phases.hold = sun_hme_onboard_reset_hold;
+++}
+++
+++static const TypeInfo sun_hme_onboard_info = {
+++    .name          = TYPE_SUN_HME_ONBOARD,
+++    .parent        = TYPE_SYS_BUS_DEVICE,
+++    .instance_size = sizeof(SunHMEOnboardState),
+++    .class_init    = sun_hme_onboard_class_init,
+++};
+++
+++static void sun_hme_onboard_register_types(void)
+++{
+++    type_register_static(&sun_hme_onboard_info);
+++}
+++
+++type_init(sun_hme_onboard_register_types)
+diff --git a/debian/patches/wsh/0555-hw-sparc64-add-the-Sun-Ultra-2-an-SBus-sun4u-machine.patch b/debian/patches/wsh/0555-hw-sparc64-add-the-Sun-Ultra-2-an-SBus-sun4u-machine.patch
+new file mode 100644
+index 0000000..a37fa73
+--- /dev/null
++++ b/debian/patches/wsh/0555-hw-sparc64-add-the-Sun-Ultra-2-an-SBus-sun4u-machine.patch
+@@ -0,0 +1,1483 @@
++From: Jade Nekotenshi <nekotenshi0@gmail.com>
++Subject: [PATCH] hw/sparc64: add the Sun Ultra 2, an SBus sun4u machine
++
++-M ultra2 is the workstation with an UltraSPARC-II at 302 MHz, 512 to 2048 MB,
++the SYSIO (UPA to SBus bridge, IOMMU, streaming buffer, interrupts, timers),
++FAS366 SCSI, hme, CS4231 sound, a floppy drive, two serial ports, a parallel
++port and a cg6 in SBus slot 2. It needs Sun's OpenBoot 3.25 (-bios); OpenBIOS
++cannot start it.
++
++What is not as in LEMU:
++
++- One CPU: -smp 2 is refused by QEMU's own check of the machine's max_cpus.
++- No Creator3D, and no other SBus cards; the cg6 is on the board's bus itself.
++- idle-halt uses our target/sparc/sparc64_idle.c, as on sun4u.
++- The on-board NIC answers to -net nic,model=sunhme, as sun4u's does.
++- The saved state has the register of the CPUs' LEDs for two CPUs already.
++
++Origin: https://github.com/tenox7/lemu/commit/58e7ef91e65dc1037b243c512ab998a0db722471
++Origin: https://github.com/tenox7/lemu/commit/1ab40d946eb22cce4f3fbd974cbd7cedef8f7422
++Origin: https://github.com/tenox7/lemu/commit/66aac6343e6c4693cc6e275d833aec3f7231d633
++Origin: https://github.com/tenox7/lemu/commit/c741899c19ea6511178bd982b4459bb53345aef0
++Origin: https://github.com/tenox7/lemu/commit/001194f563878cfab9c0578baea0aa588f2d198b
++Origin: https://github.com/tenox7/lemu/commit/6cc30c57e46b9f204b492dca62324163f5ead18f
++Origin: https://github.com/tenox7/lemu/commit/e54b2d21a739f51380b76fec837657f7895cc005
++Origin: https://github.com/tenox7/lemu/commit/8047467181d28d90d1d16fbfb97c15f0f221ff25
++Origin: https://github.com/tenox7/lemu/commit/a409b8abf8aff73ee35fce120b5f7ede8a31fbc1
++---
++diff --git a/hw/sparc64/Kconfig b/hw/sparc64/Kconfig
++index 26d9825..5231a81 100644
++--- a/hw/sparc64/Kconfig
+++++ b/hw/sparc64/Kconfig
++@@ -38,3 +38,19 @@ config SUN4V_LDOM
++     default y
++     depends on SPARC64
++     select SUN4V_VDISK
+++
+++config ULTRA2
+++    bool
+++    default y
+++    depends on SPARC64
+++    select SUN4U_IOMMU
+++    select M48T59
+++    select ESCC
+++    select FDC_SYSBUS
+++    select CG6
+++    select CS4231
+++    select SUN_BPP
+++    select SUN_FAS366
+++    select SUNHME_ONBOARD
+++    select OR_IRQ
+++    select UNIMP
++diff --git a/hw/sparc64/meson.build b/hw/sparc64/meson.build
++index a93b031..bcce9a4 100644
++--- a/hw/sparc64/meson.build
+++++ b/hw/sparc64/meson.build
++@@ -7,6 +7,7 @@ sparc64_ss.add(when: 'CONFIG_SUN4V_LDOM', if_true: files('sun4v_ldom.c', 'sun4v_
++                                                                  'sun4v_vnet.c',
++                                                                  'sun4v_ds.c', 'sun4v_vars.c',
++                                                                  'sun4v_snmp.c', 'sun4v_null.c'))
+++sparc64_ss.add(when: 'CONFIG_ULTRA2', if_true: files('ultra2.c', 'sun4u_sysio.c'))
++ sparc64_ss.add(when: 'CONFIG_SUN4U_IOMMU', if_true: files('sun4u_iommu.c'))
++ sparc64_ss.add(when: 'CONFIG_SUN4U', if_true: files('sun4u.c'))
++ 
++diff --git a/hw/sparc64/sun4u_sysio.c b/hw/sparc64/sun4u_sysio.c
++new file mode 100644
++index 0000000..8c62423
++--- /dev/null
+++++ b/hw/sparc64/sun4u_sysio.c
++@@ -0,0 +1,542 @@
+++/*
+++ * Sun SYSIO: the UPA to SBus bridge of the SBus sun4u machines (Ultra 1,
+++ * Ultra 2)
+++ *
+++ * It holds the SBus control registers, the IOMMU and streaming buffer that
+++ * DVMA goes through, the interrupt mapping and clear registers that turn
+++ * interrupt lines into UPA interrupt vectors, and two 1 MHz counters.
+++ *
+++ * The register layout is in NetBSD's sys/arch/sparc64/dev/sbusreg.h, the
+++ * bits in illumos' sun4u/sys/sysioerr.h and sysiosbus.h, and the use of
+++ * both in Linux' arch/sparc/kernel/sbus.c.
+++ *
+++ * SPDX-License-Identifier: GPL-2.0-or-later
+++ */
+++
+++#include "qemu/osdep.h"
+++#include "qapi/error.h"
+++#include "qemu/log.h"
+++#include "qemu/module.h"
+++#include "qemu/timer.h"
+++#include "cpu.h"
+++#include "hw/core/qdev-properties.h"
+++#include "hw/sparc/sparc64.h"
+++#include "hw/sparc/sun4u_sysio.h"
+++#include "migration/vmstate.h"
+++#include "system/address-spaces.h"
+++#include "trace.h"
+++
+++#define UPA_PORTID          0x0000
+++#define UPA_CONFIG          0x0008
+++#define SYSIO_CSR           0x0010
+++#define ECC_CTRL            0x0020
+++#define UE_AFSR             0x0030
+++#define UE_AFAR             0x0038
+++#define CE_AFSR             0x0040
+++#define CE_AFAR             0x0048
+++#define SBUS_CR             0x2000
+++#define SBUS_AFSR           0x2010
+++#define SBUS_AFAR           0x2018
+++#define IOMMU_REGS          0x2400
+++#define STRBUF_CTRL         0x2800
+++#define STRBUF_PFLUSH       0x2808
+++#define STRBUF_FSYNC        0x2810
+++#define SLOT_IMAP           0x2c00  /* to 0x2c18 */
+++#define INTR_RETRY          0x2c20
+++#define OBIO_IMAP           0x3000  /* to 0x3098 */
+++#define GFX_IMAP            0x3090
+++#define SLOT_ICLR           0x3400  /* to 0x34f8 */
+++#define OBIO_ICLR           0x3800  /* to 0x3888 */
+++#define TIMER_REGS          0x3c00  /* to 0x3c18 */
+++#define SLOT_INT_DIAG       0x4800
+++#define OBIO_INT_DIAG       0x4808
+++
+++#define SYSIO_PORT          0x1fULL     /* its UPA port, and its IGN */
+++#define SYSIO_VERSION       1ULL
+++
+++#define IMAP_VALID          0x80000000U
+++#define IMAP_TID_SHIFT      26
+++#define IMAP_TID_MASK       0x7c000000U
+++#define IMAP_WMASK          (IMAP_VALID | IMAP_TID_MASK)
+++#define IMAP_VECTOR_MASK    0x7ff
+++
+++#define TIMER_IEN           0x80000000U
+++#define TIMER_RELOAD        0x40000000U
+++#define TIMER_PERIODIC      0x20000000U
+++#define TIMER_COUNT_MASK    0x1fffffffU
+++
+++/* the writable bits of the SBus control register: no error or version bits */
+++#define SBUS_CR_WMASK       0x73fULL
+++
+++/*
+++ * The on-board mapping and clear registers, in the order they have in the
+++ * register file, with the ino each stands for: 0 where there is none.
+++ */
+++static const uint8_t obio_ino[20] = {
+++    SYSIO_INO_SCSI, SYSIO_INO_ETH, SYSIO_INO_BPP, SYSIO_INO_AUDIO,
+++    SYSIO_INO_PFAIL, SYSIO_INO_ZS, SYSIO_INO_FLOPPY, SYSIO_INO_THERMAL,
+++    SYSIO_INO_KBD, SYSIO_INO_MOUSE, SYSIO_INO_SERIAL, 0,
+++    SYSIO_INO_TIMER0, SYSIO_INO_TIMER1, SYSIO_INO_UE, SYSIO_INO_CE,
+++    SYSIO_INO_SBERR, SYSIO_INO_PM,
+++    /* UPA graphics and the UPA expansion: whole vectors of the guest's */
+++    0, 0,
+++};
+++
+++static int sysio_obio_index(unsigned ino)
+++{
+++    for (int i = 0; i < ARRAY_SIZE(obio_ino); i++) {
+++        if (obio_ino[i] == ino) {
+++            return i;
+++        }
+++    }
+++    return -1;
+++}
+++
+++static uint32_t sysio_imap(SysioState *s, unsigned ino)
+++{
+++    int i;
+++
+++    if (ino < 0x20) {
+++        return s->regs[(SLOT_IMAP >> 3) + (ino >> 3)];
+++    }
+++    if (ino == SYSIO_INO_GFX) {
+++        return s->regs[GFX_IMAP >> 3];
+++    }
+++    i = sysio_obio_index(ino);
+++    return i < 0 ? 0 : s->regs[(OBIO_IMAP >> 3) + i];
+++}
+++
+++/*
+++ * Each ino is idle, received or pending. One that is up, idle and enabled
+++ * sends its vector to the CPU its mapping register names. A CPU that still
+++ * has a vector in its receive register refuses it, and the SYSIO tries
+++ * again once the CPU has taken that one. The ino then stays pending until
+++ * the guest writes its clear register. The UPA graphics card has no clear
+++ * register: each of its pulses is one vector.
+++ */
+++static void sysio_update_irqs(SysioState *s)
+++{
+++    uint64_t ready = (s->irq_in | s->latched) & ~s->pending;
+++
+++    for (unsigned n = 1; ready && n <= SYSIO_NUM_INO; n++) {
+++        unsigned ino = (s->last + n) % SYSIO_NUM_INO;
+++        uint32_t imap;
+++        unsigned tid, vector;
+++
+++        if (!(ready & (1ULL << ino))) {
+++            continue;
+++        }
+++        ready &= ~(1ULL << ino);
+++        imap = sysio_imap(s, ino);
+++        tid = (imap & IMAP_TID_MASK) >> IMAP_TID_SHIFT;
+++        if (!(imap & IMAP_VALID) || tid >= SYSIO_MAX_CPUS || !s->cpu[tid]) {
+++            continue;
+++        }
+++        vector = ino == SYSIO_INO_GFX ? imap & IMAP_VECTOR_MASK :
+++                                        (SYSIO_PORT << 6) | ino;
+++        if (sparc64_cpu_send_ivec(s->cpu[tid], vector, 0, 0)) {
+++            trace_sun4u_sysio_ivec(ino, tid);
+++            if (ino != SYSIO_INO_GFX) {
+++                s->pending |= 1ULL << ino;
+++            }
+++            s->latched &= ~(1ULL << ino);
+++            s->last = ino;
+++        }
+++    }
+++}
+++
+++static void sysio_set_irq(void *opaque, int ino, int level)
+++{
+++    SysioState *s = opaque;
+++
+++    if (ino != SYSIO_INO_GFX) {
+++        s->irq_in = deposit64(s->irq_in, ino, 1, !!level);
+++    } else if (level) {
+++        s->latched |= 1ULL << ino;
+++    }
+++    if (level) {
+++        sysio_update_irqs(s);
+++    }
+++}
+++
+++static void sysio_ivec_taken(void *opaque, int n, int level)
+++{
+++    if (level) {
+++        sysio_update_irqs(opaque);
+++    }
+++}
+++
+++static void sysio_clear_ino(SysioState *s, unsigned ino, uint64_t state)
+++{
+++    /* 0 idle, 1 received, 3 pending: OpenBoot and the kernels write 0 */
+++    if ((state & 3) == 3) {
+++        s->pending |= 1ULL << ino;
+++    } else {
+++        s->pending &= ~(1ULL << ino);
+++        s->latched = deposit64(s->latched, ino, 1, (state & 3) == 1);
+++    }
+++    sysio_update_irqs(s);
+++}
+++
+++static uint64_t sysio_ino_state(SysioState *s, unsigned ino)
+++{
+++    uint64_t bit = 1ULL << ino;
+++
+++    return s->pending & bit ? 3 : (s->irq_in | s->latched) & bit ? 1 : 0;
+++}
+++
+++/* The counters: 29 bits at 1 MHz, against a limit */
+++static uint32_t sysio_timer_period(SysioTimer *t)
+++{
+++    uint32_t limit = t->limit & TIMER_COUNT_MASK;
+++
+++    /* without PERIODIC the count goes past the limit, to its full width */
+++    if (!(t->limit & TIMER_PERIODIC) || !limit) {
+++        return TIMER_COUNT_MASK + 1;
+++    }
+++    return limit;
+++}
+++
+++static uint32_t sysio_timer_count(SysioTimer *t)
+++{
+++    int64_t us = (qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) - t->epoch) / 1000;
+++
+++    return us % sysio_timer_period(t);
+++}
+++
+++/*
+++ * OpenBoot has the CPU's clock from %tick over a wait of 64 ms, and Solaris
+++ * takes it from there. The main loop wakes up one or two ms late, some
+++ * percent of that. So wake up early from a long wait, and pass through the
+++ * main loop without sleeping for the last few ms.
+++ */
+++#define TIMER_LONG_WAIT_NS  (15 * SCALE_MS)
+++#define TIMER_EARLY_NS      (4 * SCALE_MS)
+++
+++static void sysio_timer_arm(SysioTimer *t)
+++{
+++    uint32_t limit = t->limit & TIMER_COUNT_MASK;
+++    uint32_t period = sysio_timer_period(t);
+++    int64_t us, next;
+++
+++    if (!(t->limit & TIMER_IEN) || !limit) {
+++        timer_del(t->timer);
+++        return;
+++    }
+++    us = (qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) - t->epoch) / 1000;
+++    next = us - us % period + limit;
+++    if (next <= us) {
+++        next += period;
+++    }
+++    t->due = t->epoch + next * 1000;
+++    if (t->due - qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) > TIMER_LONG_WAIT_NS) {
+++        timer_mod(t->timer, t->due - TIMER_EARLY_NS);
+++    } else {
+++        timer_mod(t->timer, t->due);
+++    }
+++}
+++
+++static void sysio_timer_cb(void *opaque)
+++{
+++    SysioTimer *t = opaque;
+++    SysioState *s = t->sysio;
+++
+++    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+++
+++    if (now < t->due) {
+++        timer_mod(t->timer, now);
+++        return;
+++    }
+++    s->latched |= 1ULL << (SYSIO_INO_TIMER0 + (t - s->timer));
+++    sysio_timer_arm(t);
+++    sysio_update_irqs(s);
+++}
+++
+++static uint64_t sysio_read_reg(SysioState *s, hwaddr addr)
+++{
+++    uint64_t val = s->regs[addr >> 3];
+++    unsigned ino;
+++
+++    switch (addr) {
+++    case SLOT_INT_DIAG:
+++        val = 0;
+++        for (ino = 0; ino < 0x20; ino++) {
+++            val |= sysio_ino_state(s, ino) << (ino * 2);
+++        }
+++        break;
+++    case OBIO_INT_DIAG:
+++        val = 0;
+++        for (int i = 0; i < 18; i++) {
+++            if (obio_ino[i]) {
+++                /* the register that is missing at 11 has no bits here */
+++                val |= sysio_ino_state(s, obio_ino[i]) <<
+++                       ((i < 11 ? i : i - 1) * 2);
+++            }
+++        }
+++        break;
+++    case TIMER_REGS:
+++    case TIMER_REGS + 0x10:
+++        val = sysio_timer_count(&s->timer[(addr - TIMER_REGS) >> 4]);
+++        break;
+++    case TIMER_REGS + 0x08:
+++    case TIMER_REGS + 0x18:
+++        val = s->timer[(addr - TIMER_REGS) >> 4].limit;
+++        break;
+++    default:
+++        break;
+++    }
+++    return val;
+++}
+++
+++/*
+++ * The registers have 64 bits. OpenBoot and Solaris 2.6 use some of them a
+++ * half at a time: the low half, which has all that matters, is at 4.
+++ */
+++static uint64_t sysio_read(void *opaque, hwaddr addr, unsigned size)
+++{
+++    uint64_t val = sysio_read_reg(opaque, addr & ~7ULL);
+++
+++    if (size == 4) {
+++        val = addr & 4 ? (uint32_t)val : val >> 32;
+++    }
+++    trace_sun4u_sysio_read(addr, val, size);
+++    return val;
+++}
+++
+++static void sysio_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
+++{
+++    SysioState *s = opaque;
+++    uint64_t *reg = &s->regs[addr >> 3];
+++
+++    trace_sun4u_sysio_write(addr, val, size);
+++    if (size == 4) {
+++        val = addr & 4 ? val : val << 32;
+++        addr &= ~7ULL;
+++    }
+++
+++    switch (addr) {
+++    case UPA_PORTID:
+++    case UE_AFAR:
+++    case CE_AFAR:
+++    case SBUS_AFAR:
+++    case SLOT_INT_DIAG:
+++    case OBIO_INT_DIAG:
+++        break;
+++    case SYSIO_CSR:
+++        *reg = (*reg & ~0xfULL) | (val & 0xf);
+++        break;
+++    case UE_AFSR:
+++    case CE_AFSR:
+++    case SBUS_AFSR:
+++        /* the six error bits are write-one-to-clear */
+++        *reg &= ~(val & 0xfc00000000000000ULL);
+++        break;
+++    case SBUS_CR:
+++        *reg = (*reg & ~SBUS_CR_WMASK) | (val & SBUS_CR_WMASK);
+++        break;
+++    case STRBUF_PFLUSH:
+++        /* DVMA writes reach memory at once: there is nothing to flush */
+++        break;
+++    case STRBUF_FSYNC:
+++        /*
+++         * The flush is done: say so where the guest waits for it. Solaris
+++         * has 32-bit flags at any such address; Linux and NetBSD look for
+++         * a nonzero 64-bit one.
+++         */
+++        address_space_stl_be(&address_space_memory, val & ~3ULL, 1,
+++                             MEMTXATTRS_UNSPECIFIED, NULL);
+++        break;
+++    case SLOT_IMAP ... SLOT_IMAP + 0x18:
+++    case OBIO_IMAP ... OBIO_IMAP + 0x88:
+++        *reg = (*reg & ~(uint64_t)IMAP_WMASK) | (val & IMAP_WMASK);
+++        sysio_update_irqs(s);
+++        break;
+++    case OBIO_IMAP + 0x90:
+++    case OBIO_IMAP + 0x98:
+++        /* the UPA slaves' own vectors: the guest sets all of them */
+++        *reg = val & (IMAP_WMASK | IMAP_VECTOR_MASK);
+++        sysio_update_irqs(s);
+++        break;
+++    case SLOT_ICLR ... SLOT_ICLR + 0xf8:
+++        sysio_clear_ino(s, (addr - SLOT_ICLR) >> 3, val);
+++        break;
+++    case OBIO_ICLR ... OBIO_ICLR + 0x88:
+++        if (obio_ino[(addr - OBIO_ICLR) >> 3]) {
+++            sysio_clear_ino(s, obio_ino[(addr - OBIO_ICLR) >> 3], val);
+++        }
+++        break;
+++    case TIMER_REGS:
+++    case TIMER_REGS + 0x10:
+++        {
+++            SysioTimer *t = &s->timer[(addr - TIMER_REGS) >> 4];
+++
+++            t->epoch = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) -
+++                       (int64_t)(val & TIMER_COUNT_MASK) * 1000;
+++            sysio_timer_arm(t);
+++        }
+++        break;
+++    case TIMER_REGS + 0x08:
+++    case TIMER_REGS + 0x18:
+++        {
+++            SysioTimer *t = &s->timer[(addr - TIMER_REGS) >> 4];
+++            uint32_t count = sysio_timer_count(t);
+++
+++            if (val & TIMER_RELOAD) {
+++                count = 0;
+++            }
+++            t->limit = val;
+++            t->epoch = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) -
+++                       (int64_t)count * 1000;
+++            sysio_timer_arm(t);
+++        }
+++        break;
+++    default:
+++        /* the slot configuration, the ECC control and the diagnostics */
+++        *reg = val;
+++        break;
+++    }
+++}
+++
+++static const MemoryRegionOps sysio_ops = {
+++    .read = sysio_read,
+++    .write = sysio_write,
+++    .endianness = DEVICE_BIG_ENDIAN,
+++    .valid = {
+++        .min_access_size = 4,
+++        .max_access_size = 8,
+++    },
+++    .impl = {
+++        .min_access_size = 4,
+++        .max_access_size = 8,
+++    },
+++};
+++
+++static void sysio_reset_hold(Object *obj, ResetType type)
+++{
+++    SysioState *s = SUN4U_SYSIO(obj);
+++
+++    memset(s->regs, 0, sizeof(s->regs));
+++    s->regs[UPA_PORTID >> 3] = 0xfc00000000000000ULL;
+++    s->regs[SYSIO_CSR >> 3] = (SYSIO_VERSION << 56) | (SYSIO_PORT << 51) |
+++                              (SYSIO_PORT << 46);
+++    s->regs[SBUS_CR >> 3] = SYSIO_VERSION << 56;
+++    for (int i = 0; i < 4; i++) {
+++        s->regs[(SLOT_IMAP >> 3) + i] = (SYSIO_PORT << 6) | (i << 3);
+++    }
+++    for (int i = 0; i < ARRAY_SIZE(obio_ino); i++) {
+++        if (obio_ino[i]) {
+++            s->regs[(OBIO_IMAP >> 3) + i] = (SYSIO_PORT << 6) | obio_ino[i];
+++        }
+++    }
+++    for (int i = 0; i < 2; i++) {
+++        s->timer[i].limit = 0;
+++        s->timer[i].epoch = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+++        timer_del(s->timer[i].timer);
+++    }
+++    /* the lines (irq_in) are the devices' own */
+++    s->latched = 0;
+++    s->pending = 0;
+++    s->last = SYSIO_NUM_INO - 1;
+++}
+++
+++static void sysio_realize(DeviceState *dev, Error **errp)
+++{
+++    SysioState *s = SUN4U_SYSIO(dev);
+++
+++    if (!s->iommu) {
+++        error_setg(errp, "sun4u-sysio: the 'iommu' link is not set");
+++        return;
+++    }
+++    memory_region_add_subregion_overlap(&s->mmio, IOMMU_REGS,
+++                    sysbus_mmio_get_region(SYS_BUS_DEVICE(s->iommu), 0), 1);
+++}
+++
+++static void sysio_init(Object *obj)
+++{
+++    SysioState *s = SUN4U_SYSIO(obj);
+++
+++    memory_region_init_io(&s->mmio, obj, &sysio_ops, s, "sun4u-sysio",
+++                          SYSIO_REGS_SIZE);
+++    sysbus_init_mmio(SYS_BUS_DEVICE(obj), &s->mmio);
+++    qdev_init_gpio_in(DEVICE(obj), sysio_set_irq, SYSIO_NUM_INO);
+++    qdev_init_gpio_in_named(DEVICE(obj), sysio_ivec_taken, "ivec-taken",
+++                            SYSIO_MAX_CPUS);
+++    for (int i = 0; i < 2; i++) {
+++        s->timer[i].sysio = s;
+++        s->timer[i].timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, sysio_timer_cb,
+++                                         &s->timer[i]);
+++    }
+++}
+++
+++static int sysio_post_load(void *opaque, int version_id)
+++{
+++    SysioState *s = opaque;
+++
+++    sysio_timer_arm(&s->timer[0]);
+++    sysio_timer_arm(&s->timer[1]);
+++    return 0;
+++}
+++
+++static const VMStateDescription vmstate_sysio_timer = {
+++    .name = "sun4u-sysio/timer",
+++    .version_id = 1,
+++    .minimum_version_id = 1,
+++    .fields = (const VMStateField[]) {
+++        VMSTATE_UINT32(limit, SysioTimer),
+++        VMSTATE_INT64(epoch, SysioTimer),
+++        VMSTATE_END_OF_LIST()
+++    }
+++};
+++
+++static const VMStateDescription vmstate_sysio = {
+++    .name = "sun4u-sysio",
+++    .version_id = 1,
+++    .minimum_version_id = 1,
+++    .post_load = sysio_post_load,
+++    .fields = (const VMStateField[]) {
+++        VMSTATE_UINT64_ARRAY(regs, SysioState, SYSIO_REGS_SIZE / 8),
+++        VMSTATE_STRUCT_ARRAY(timer, SysioState, 2, 1, vmstate_sysio_timer,
+++                             SysioTimer),
+++        VMSTATE_UINT64(irq_in, SysioState),
+++        VMSTATE_UINT64(latched, SysioState),
+++        VMSTATE_UINT64(pending, SysioState),
+++        VMSTATE_UINT32(last, SysioState),
+++        VMSTATE_END_OF_LIST()
+++    }
+++};
+++
+++static const Property sysio_properties[] = {
+++    DEFINE_PROP_LINK("iommu", SysioState, iommu, TYPE_SUN4U_IOMMU,
+++                     IOMMUState *),
+++    DEFINE_PROP_LINK("cpu0", SysioState, cpu[0], TYPE_SPARC_CPU, SPARCCPU *),
+++    DEFINE_PROP_LINK("cpu1", SysioState, cpu[1], TYPE_SPARC_CPU, SPARCCPU *),
+++};
+++
+++static void sysio_class_init(ObjectClass *klass, const void *data)
+++{
+++    DeviceClass *dc = DEVICE_CLASS(klass);
+++    ResettableClass *rc = RESETTABLE_CLASS(klass);
+++
+++    dc->desc = "Sun SYSIO UPA to SBus bridge";
+++    dc->realize = sysio_realize;
+++    dc->vmsd = &vmstate_sysio;
+++    dc->user_creatable = false;
+++    rc->phases.hold = sysio_reset_hold;
+++    device_class_set_props(dc, sysio_properties);
+++    set_bit(DEVICE_CATEGORY_BRIDGE, dc->categories);
+++}
+++
+++static const TypeInfo sysio_info = {
+++    .name          = TYPE_SUN4U_SYSIO,
+++    .parent        = TYPE_SYS_BUS_DEVICE,
+++    .instance_size = sizeof(SysioState),
+++    .instance_init = sysio_init,
+++    .class_init    = sysio_class_init,
+++};
+++
+++static void sysio_register_types(void)
+++{
+++    type_register_static(&sysio_info);
+++}
+++
+++type_init(sysio_register_types)
++diff --git a/hw/sparc64/trace-events b/hw/sparc64/trace-events
++index 48ddda7..f11dc50 100644
++--- a/hw/sparc64/trace-events
+++++ b/hw/sparc64/trace-events
++@@ -26,3 +26,15 @@ ebus_pc87332_read(uint64_t addr, uint8_t index, uint8_t val) "port %"PRIu64" ind
++ ebus_pc87332_write(uint64_t addr, uint8_t index, uint64_t val) "port %"PRIu64" index 0x%02x <- 0x%02"PRIx64
++ ebus_dma_read(int n, uint64_t reg, uint32_t val) "engine %d reg 0x%"PRIx64" -> 0x%08x"
++ ebus_dma_write(int n, uint64_t reg, uint64_t val) "engine %d reg 0x%"PRIx64" <- 0x%08"PRIx64
+++
+++# sun4u_sysio.c
+++sun4u_sysio_read(uint64_t addr, uint64_t val, unsigned size) "addr 0x%"PRIx64" val 0x%"PRIx64" size %u"
+++sun4u_sysio_write(uint64_t addr, uint64_t val, unsigned size) "addr 0x%"PRIx64" val 0x%"PRIx64" size %u"
+++sun4u_sysio_ivec(unsigned ino, unsigned cpu) "ino 0x%x to cpu %u"
+++
+++# ultra2.c
+++ultra2_sc_read(uint8_t index, uint32_t val) "0x%02x = 0x%08x"
+++ultra2_sc_write(uint8_t index, uint32_t val) "0x%02x <- 0x%08x"
+++ultra2_led_read(uint32_t val) "0x%02x"
+++ultra2_led_write(uint32_t val) "0x%02x"
+++ultra2_pll_write(uint64_t addr, uint64_t val) "0x%"PRIx64" <- 0x%"PRIx64
++diff --git a/hw/sparc64/ultra2.c b/hw/sparc64/ultra2.c
++new file mode 100644
++index 0000000..3dc00a5
++--- /dev/null
+++++ b/hw/sparc64/ultra2.c
++@@ -0,0 +1,770 @@
+++/*
+++ * Sun Ultra 2: the SBus workstation with UltraSPARC-I or II CPUs, here one
+++ * of the two it can have
+++ *
+++ * The addresses and interrupts are those of the device trees of two real
+++ * ones (git.kernel.org davem/prtconfs.git, ultra2 and ultra2_2).
+++ *
+++ * SPDX-License-Identifier: GPL-2.0-or-later
+++ */
+++
+++#include "qemu/osdep.h"
+++#include "qapi/error.h"
+++#include "qemu/datadir.h"
+++#include "qemu/error-report.h"
+++#include "qemu/log.h"
+++#include "qemu/units.h"
+++#include "cpu.h"
+++#include "exec/tb-flush.h"
+++#include "hw/block/fdc.h"
+++#include "hw/char/escc.h"
+++#include "hw/core/boards.h"
+++#include "hw/core/irq.h"
+++#include "hw/core/loader.h"
+++#include "hw/core/or-irq.h"
+++#include "hw/core/qdev-properties.h"
+++#include "hw/core/sysbus.h"
+++#include "hw/misc/unimp.h"
+++#include "hw/nvram/sun_nvram.h"
+++#include "hw/rtc/m48t59.h"
+++#include "hw/scsi/fas366.h"
+++#include "hw/sparc/sparc64.h"
+++#include "hw/sparc/sun4u_sysio.h"
+++#include "hw/sparc/sun_obp_nvram.h"
+++#include "migration/vmstate.h"
+++#include "net/net.h"
+++#include "system/qtest.h"
+++#include "system/address-spaces.h"
+++#include "system/blockdev.h"
+++#include "system/reset.h"
+++#include "system/runstate.h"
+++#include "system/system.h"
+++#include "trace.h"
+++
+++#define ULTRA2_OBP          "ultra2-obp-3.25.bin"
+++#define ULTRA2_PROM_HALF    (512 * KiB)
+++
+++#define SYSIO_BASE          0x1fe00000000ULL
+++#define SBUS_BASE           0x1ff00000000ULL
+++#define UPA_PORT(n)         (0x1c000000000ULL + (uint64_t)(n) * 0x200000000ULL)
+++/* PINT_RDQ 1, PREQ_RQ 1, UPACAP 0x1b */
+++#define UPA_PORTID_CPU      0xfc000000803b0000ULL
+++
+++#define SBUS_SLOT(n)        (SBUS_BASE + (uint64_t)(n) * 0x10000000ULL)
+++
+++#define AUDIO_BASE          (SBUS_SLOT(0xd) + 0xc000000)
+++#define BPP_BASE            (SBUS_SLOT(0xe) + 0xc800000)
+++#define FAS_DMA_BASE        (SBUS_SLOT(0xe) + 0x8800000)
+++#define FAS_BASE            (SBUS_SLOT(0xe) + 0x8810000)
+++#define HME_BASE            (SBUS_SLOT(0xe) + 0x8c00000)
+++
+++#define OBP_BASE            (SBUS_SLOT(0xf) + 0x0000000)
+++#define KBD_BASE            (SBUS_SLOT(0xf) + 0x1000000)
+++#define ZS_BASE             (SBUS_SLOT(0xf) + 0x1100000)
+++#define NVRAM_BASE          (SBUS_SLOT(0xf) + 0x1200000)
+++#define SC_BASE             (SBUS_SLOT(0xf) + 0x1300000)
+++#define PLL_BASE            (SBUS_SLOT(0xf) + 0x1304000)
+++#define FD_BASE             (SBUS_SLOT(0xf) + 0x1400000)
+++#define AUXIO_BASE          (SBUS_SLOT(0xf) + 0x1900000)
+++#define AUXIO2_BASE         (SBUS_SLOT(0xf) + 0x1910000)
+++#define LED_BASE            (SBUS_SLOT(0xf) + 0x1a00000)
+++#define POST_BASE           (SBUS_SLOT(0xf) + 0x1380000)
+++
+++#define ESCC_CLOCK          4915200
+++#define NVRAM_IDPROM        0x1fd8
+++#define MACHTYPE_SUN4U      0x80
+++
+++/* the SBus slot of the cg6, and the level its FCode says */
+++#define GFX_SLOT            2
+++#define GFX_LEVEL           5
+++
+++/* Four groups of DIMMs, each with 512 MB of the address space */
+++#define RAM_GROUP_SIZE      (512 * MiB)
+++#define RAM_MAX             (4 * RAM_GROUP_SIZE)
+++
+++#define CPU_CLOCK           300000000
+++
+++/*
+++ * The board's own registers in SBus slot f: the system controller (sc),
+++ * which has an index byte at 0 and a 32-bit data register at 4, the clock
+++ * synthesizer (SUNW,pll), auxio and the diagnostic LEDs.
+++ */
+++#define TYPE_ULTRA2_BOARD "ultra2-board"
+++OBJECT_DECLARE_SIMPLE_TYPE(Ultra2Board, ULTRA2_BOARD)
+++
+++#define AUXIO_FDENS         0x20    /* read only: high density floppy */
+++#define AUXIO_FTCNT         0x02    /* terminal count to the floppy */
+++#define AUXIO2_CLR_PFAIL    0x02
+++#define AUXIO2_POWER_OFF    0x01
+++
+++#define SC_CONTROL          0x00
+++#define SC_ID               0x04
+++
+++#define SC_CTRL_POR         0x80000000U
+++#define SC_CTRL_SOFT_POR    0x40000000U
+++#define SC_CTRL_SOFT_XIR_P0 0x20000000U
+++#define SC_CTRL_B_POR       0x10000000U
+++#define SC_CTRL_B_XIR       0x08000000U
+++#define SC_CTRL_WAKEUP      0x04000000U
+++#define SC_CTRL_FATAL       0x02000000U
+++#define SC_CTRL_REASONS     0xfe000000U
+++
+++#define TYPE_ULTRA2_MACHINE MACHINE_TYPE_NAME("ultra2")
+++OBJECT_DECLARE_SIMPLE_TYPE(Ultra2Machine, ULTRA2_MACHINE)
+++
+++struct Ultra2Machine {
+++    MachineState parent_obj;
+++
+++    bool idle_halt;
+++};
+++
+++struct Ultra2Board {
+++    SysBusDevice parent_obj;
+++
+++    MemoryRegion sc_mr;
+++    MemoryRegion pll_mr;
+++    MemoryRegion auxio_mr;
+++    MemoryRegion auxio2_mr;
+++    MemoryRegion led_mr;
+++    qemu_irq fd_tc;
+++    uint8_t sc_index;
+++    uint32_t sc[64];
+++    uint8_t pll[3];
+++    uint8_t auxio;
+++    uint8_t led;
+++    uint8_t led_cpus;           /* saved as LEMU does: 1 after LED_FREE */
+++    uint32_t reset_reason;  /* what SC_CONTROL says after the next reset */
+++};
+++
+++static uint64_t ultra2_sc_read(void *opaque, hwaddr addr, unsigned size)
+++{
+++    Ultra2Board *s = opaque;
+++    uint32_t val = s->sc[s->sc_index >> 2];
+++
+++    if (addr < 4) {
+++        return addr ? 0 : s->sc_index;
+++    }
+++    if (addr == 7) {
+++        trace_ultra2_sc_read(s->sc_index, val);
+++    }
+++    return extract32(val, (7 - addr) * 8, 8);
+++}
+++
+++static void ultra2_sc_write(void *opaque, hwaddr addr, uint64_t val,
+++                            unsigned size)
+++{
+++    Ultra2Board *s = opaque;
+++    uint32_t *reg = &s->sc[s->sc_index >> 2];
+++    uint32_t old = *reg;
+++
+++    if (addr < 4) {
+++        if (!addr) {
+++            s->sc_index = val & 0xfc;
+++        }
+++        return;
+++    }
+++    if (s->sc_index == SC_ID) {
+++        return;
+++    }
+++    *reg = deposit32(old, (7 - addr) * 8, 8, val);
+++    if (addr == 7) {
+++        trace_ultra2_sc_write(s->sc_index, *reg);
+++    }
+++    if (s->sc_index == SC_CONTROL && addr == 4 &&
+++        (val << 24) & (SC_CTRL_SOFT_POR | SC_CTRL_SOFT_XIR_P0)) {
+++        s->reset_reason = (val << 24) & (SC_CTRL_SOFT_POR |
+++                                         SC_CTRL_SOFT_XIR_P0);
+++        qemu_system_reset_request(SHUTDOWN_CAUSE_GUEST_RESET);
+++    }
+++}
+++
+++static const MemoryRegionOps ultra2_sc_ops = {
+++    .read = ultra2_sc_read,
+++    .write = ultra2_sc_write,
+++    .endianness = DEVICE_BIG_ENDIAN,
+++    .valid.min_access_size = 1,
+++    .valid.max_access_size = 8,
+++    .impl.min_access_size = 1,
+++    .impl.max_access_size = 1,
+++};
+++
+++/*
+++ * The LED register keeps what is written, and OpenBoot's CPUs talk through
+++ * it. To choose the master each writes 0xff and the first to find 0xff there
+++ * writes its number. The master then sends its commands to CPU 1, and gives
+++ * up on a CPU that does not answer the first one within 32 reads. With one
+++ * CPU no more is needed than that the register keeps its value.
+++ */
+++#define LED_FREE        0xff
+++
+++static uint64_t ultra2_led_read(void *opaque, hwaddr addr, unsigned size)
+++{
+++    Ultra2Board *s = opaque;
+++
+++    trace_ultra2_led_read(s->led);
+++    return s->led;
+++}
+++
+++static void ultra2_led_write(void *opaque, hwaddr addr, uint64_t val,
+++                             unsigned size)
+++{
+++    Ultra2Board *s = opaque;
+++
+++    trace_ultra2_led_write(val);
+++    if (val == LED_FREE) {
+++        s->led_cpus = 1;
+++    }
+++    s->led = val;
+++}
+++
+++static const MemoryRegionOps ultra2_led_ops = {
+++    .read = ultra2_led_read,
+++    .write = ultra2_led_write,
+++    .endianness = DEVICE_BIG_ENDIAN,
+++    .valid.min_access_size = 1,
+++    .valid.max_access_size = 1,
+++};
+++
+++/*
+++ * The clock synthesizer: 14 bits go into it serially through byte 2, and a
+++ * write to byte 0 loads them and resets the machine on the new clock.
+++ * OpenBoot does this when SC_CONTROL says power-on, and waits for the reset.
+++ */
+++static void ultra2_pll_write(void *opaque, hwaddr addr, uint64_t val,
+++                             unsigned size)
+++{
+++    Ultra2Board *s = opaque;
+++
+++    trace_ultra2_pll_write(addr, val);
+++    s->pll[addr] = val;
+++    if (addr == 0) {
+++        s->reset_reason = SC_CTRL_B_POR;
+++        qemu_system_reset_request(SHUTDOWN_CAUSE_GUEST_RESET);
+++    }
+++}
+++
+++static uint64_t ultra2_pll_read(void *opaque, hwaddr addr, unsigned size)
+++{
+++    Ultra2Board *s = opaque;
+++
+++    return s->pll[addr];
+++}
+++
+++static const MemoryRegionOps ultra2_pll_ops = {
+++    .read = ultra2_pll_read,
+++    .write = ultra2_pll_write,
+++    .endianness = DEVICE_BIG_ENDIAN,
+++    .valid.min_access_size = 1,
+++    .valid.max_access_size = 1,
+++};
+++
+++static uint64_t ultra2_auxio_read(void *opaque, hwaddr addr, unsigned size)
+++{
+++    Ultra2Board *s = opaque;
+++
+++    return s->auxio | AUXIO_FDENS;
+++}
+++
+++static void ultra2_auxio_write(void *opaque, hwaddr addr, uint64_t val,
+++                               unsigned size)
+++{
+++    Ultra2Board *s = opaque;
+++
+++    s->auxio = val & ~AUXIO_FDENS;
+++    qemu_set_irq(s->fd_tc, !!(val & AUXIO_FTCNT));
+++}
+++
+++static const MemoryRegionOps ultra2_auxio_ops = {
+++    .read = ultra2_auxio_read,
+++    .write = ultra2_auxio_write,
+++    .endianness = DEVICE_BIG_ENDIAN,
+++    .valid.min_access_size = 1,
+++    .valid.max_access_size = 1,
+++};
+++
+++static uint64_t ultra2_auxio2_read(void *opaque, hwaddr addr, unsigned size)
+++{
+++    return 0;
+++}
+++
+++static void ultra2_auxio2_write(void *opaque, hwaddr addr, uint64_t val,
+++                                unsigned size)
+++{
+++    if (val & AUXIO2_POWER_OFF) {
+++        qemu_system_shutdown_request(SHUTDOWN_CAUSE_GUEST_SHUTDOWN);
+++    }
+++}
+++
+++static const MemoryRegionOps ultra2_auxio2_ops = {
+++    .read = ultra2_auxio2_read,
+++    .write = ultra2_auxio2_write,
+++    .endianness = DEVICE_BIG_ENDIAN,
+++    .valid.min_access_size = 1,
+++    .valid.max_access_size = 1,
+++};
+++
+++static void ultra2_board_reset_hold(Object *obj, ResetType type)
+++{
+++    Ultra2Board *s = ULTRA2_BOARD(obj);
+++
+++    memset(s->sc, 0, sizeof(s->sc));
+++    s->sc_index = 0;
+++    s->sc[SC_CONTROL >> 2] = s->reset_reason;
+++    s->reset_reason = SC_CTRL_POR;
+++    s->auxio = 0;
+++    s->led = 0;
+++    s->led_cpus = 0;
+++}
+++
+++static void ultra2_board_init(Object *obj)
+++{
+++    Ultra2Board *s = ULTRA2_BOARD(obj);
+++    SysBusDevice *sbd = SYS_BUS_DEVICE(obj);
+++
+++    s->reset_reason = SC_CTRL_POR;
+++    memory_region_init_io(&s->sc_mr, obj, &ultra2_sc_ops, s, "ultra2.sc", 8);
+++    sysbus_init_mmio(sbd, &s->sc_mr);
+++    memory_region_init_io(&s->pll_mr, obj, &ultra2_pll_ops, s,
+++                          "ultra2.pll", 3);
+++    sysbus_init_mmio(sbd, &s->pll_mr);
+++    memory_region_init_io(&s->auxio_mr, obj, &ultra2_auxio_ops, s,
+++                          "ultra2.auxio", 1);
+++    sysbus_init_mmio(sbd, &s->auxio_mr);
+++    memory_region_init_io(&s->led_mr, obj, &ultra2_led_ops, s,
+++                          "ultra2.led", 1);
+++    sysbus_init_mmio(sbd, &s->led_mr);
+++    memory_region_init_io(&s->auxio2_mr, obj, &ultra2_auxio2_ops, s,
+++                          "ultra2.auxio2", 1);
+++    sysbus_init_mmio(sbd, &s->auxio2_mr);
+++    qdev_init_gpio_out_named(DEVICE(obj), &s->fd_tc, "fd-tc", 1);
+++}
+++
+++static const VMStateDescription vmstate_ultra2_board = {
+++    .name = "ultra2-board",
+++    .version_id = 1,
+++    .minimum_version_id = 1,
+++    .fields = (const VMStateField[]) {
+++        VMSTATE_UINT8(sc_index, Ultra2Board),
+++        VMSTATE_UINT32_ARRAY(sc, Ultra2Board, 64),
+++        VMSTATE_UINT8_ARRAY(pll, Ultra2Board, 3),
+++        VMSTATE_UINT8(auxio, Ultra2Board),
+++        VMSTATE_UINT8(led, Ultra2Board),
+++        VMSTATE_UINT8(led_cpus, Ultra2Board),
+++        VMSTATE_UINT32(reset_reason, Ultra2Board),
+++        VMSTATE_END_OF_LIST()
+++    }
+++};
+++
+++static void ultra2_board_class_init(ObjectClass *klass, const void *data)
+++{
+++    DeviceClass *dc = DEVICE_CLASS(klass);
+++    ResettableClass *rc = RESETTABLE_CLASS(klass);
+++
+++    dc->vmsd = &vmstate_ultra2_board;
+++    dc->user_creatable = false;
+++    rc->phases.hold = ultra2_board_reset_hold;
+++}
+++
+++static const TypeInfo ultra2_board_info = {
+++    .name          = TYPE_ULTRA2_BOARD,
+++    .parent        = TYPE_SYS_BUS_DEVICE,
+++    .instance_size = sizeof(Ultra2Board),
+++    .instance_init = ultra2_board_init,
+++    .class_init    = ultra2_board_class_init,
+++};
+++
+++static void ultra2_load_prom(const char *name)
+++{
+++    g_autofree char *filename = qemu_find_file(QEMU_FILE_TYPE_BIOS, name);
+++    g_autofree uint8_t *data = NULL;
+++    MemoryRegion *obp = g_new(MemoryRegion, 1);
+++    MemoryRegion *post = g_new(MemoryRegion, 1);
+++    gsize size;
+++
+++    memory_region_init_rom(obp, NULL, "ultra2.obp", ULTRA2_PROM_HALF,
+++                           &error_fatal);
+++    memory_region_init_rom(post, NULL, "ultra2.post", ULTRA2_PROM_HALF,
+++                           &error_fatal);
+++    memory_region_add_subregion(get_system_memory(), OBP_BASE, obp);
+++    memory_region_add_subregion(get_system_memory(), POST_BASE, post);
+++
+++    if (!filename || !g_file_get_contents(filename, (char **)&data, &size,
+++                                          NULL)) {
+++        if (qtest_enabled()) {
+++            return;
+++        }
+++        error_report("could not load the boot PROM '%s': the Ultra 2 needs "
+++                     "Sun's OpenBoot 3.25 for it (-bios)", name);
+++        exit(1);
+++    }
+++    if (size != 2 * ULTRA2_PROM_HALF || memcmp(data, "OBMD", 4)) {
+++        error_report("'%s' is not a 1 MB Ultra 2 flash image, OpenBoot "
+++                     "and then POST; OpenBIOS cannot start this machine",
+++                     name);
+++        exit(1);
+++    }
+++    rom_add_blob_fixed("ultra2.obp", data, ULTRA2_PROM_HALF, OBP_BASE);
+++    rom_add_blob_fixed("ultra2.post", data + ULTRA2_PROM_HALF,
+++                       ULTRA2_PROM_HALF, POST_BASE);
+++}
+++
+++static DeviceState *ultra2_zs(hwaddr base, qemu_irq irq, bool serial,
+++                              bool disabled)
+++{
+++    DeviceState *dev = qdev_new(TYPE_ESCC);
+++    DeviceState *orgate = qdev_new(TYPE_OR_IRQ);
+++    SysBusDevice *s = SYS_BUS_DEVICE(dev);
+++
+++    qdev_prop_set_uint32(dev, "disabled", disabled);
+++    qdev_prop_set_uint32(dev, "frequency", ESCC_CLOCK);
+++    qdev_prop_set_uint32(dev, "it_shift", 1);
+++    /* OpenBoot looks for a break every 10 ms */
+++    qdev_prop_set_uint32(dev, "break-ms", 100);
+++    /* NetBSD enables the interrupt at the SYSIO before it has a handler */
+++    qdev_prop_set_bit(dev, "master-ie", true);
+++    /* OpenBSD turns the Tx interrupt off with one pending */
+++    qdev_prop_set_bit(dev, "txint-follows-ie", true);
+++    qdev_prop_set_chr(dev, "chrB", serial ? serial_hd(1) : NULL);
+++    qdev_prop_set_chr(dev, "chrA", serial ? serial_hd(0) : NULL);
+++    qdev_prop_set_uint32(dev, "chnBtype", serial ? escc_serial : escc_mouse);
+++    qdev_prop_set_uint32(dev, "chnAtype", serial ? escc_serial : escc_kbd);
+++    sysbus_realize_and_unref(s, &error_fatal);
+++    sysbus_mmio_map(s, 0, base);
+++
+++    object_property_set_int(OBJECT(orgate), "num-lines", 2, &error_fatal);
+++    qdev_realize_and_unref(orgate, NULL, &error_fatal);
+++    sysbus_connect_irq(s, 0, qdev_get_gpio_in(orgate, 0));
+++    sysbus_connect_irq(s, 1, qdev_get_gpio_in(orgate, 1));
+++    qdev_connect_gpio_out(orgate, 0, irq);
+++    return dev;
+++}
+++
+++/*
+++ * OpenBoot sizes a DIMM group by writing and reading back patterns. Where
+++ * there is none it reads something else, with no error.
+++ */
+++static uint64_t ultra2_no_memory_read(void *opaque, hwaddr addr,
+++                                      unsigned size)
+++{
+++    return 0;
+++}
+++
+++static void ultra2_no_memory_write(void *opaque, hwaddr addr, uint64_t val,
+++                                   unsigned size)
+++{
+++}
+++
+++static const MemoryRegionOps ultra2_no_memory_ops = {
+++    .read = ultra2_no_memory_read,
+++    .write = ultra2_no_memory_write,
+++    .endianness = DEVICE_BIG_ENDIAN,
+++    .valid.min_access_size = 1,
+++    .valid.max_access_size = 8,
+++};
+++
+++/*
+++ * OpenBoot's variables as it saved them after "setenv diag-switch? false"
+++ * on an NVRAM it had set to its defaults. Without them it sets diag-switch?
+++ * to true and boots from the network.
+++ */
+++static const SunOBPNvramChunk ultra2_obp_nvram[] = {
+++    { 0x000, 3, (const uint8_t[]) { 0x78, 0x00, 0x40 } },
+++    { 0x00b, 1, (const uint8_t[]) { 0x01 } },
+++    { 0x2c3, 16, (const uint8_t[]) {
+++        0x22, 0x00, 0x00, 0x00, 0x50, 0xff, 0x00, 0x08, 0x64, 0x69, 0x73,
+++        0x6b, 0x20, 0x6e, 0x65, 0x74 } },
+++    { 0x44e, 4, (const uint8_t[]) { 0x03, 0x6e, 0x65, 0x74 } },
+++    { 0x5d3, 6, (const uint8_t[]) {
+++        0xff, 0x04, 0x62, 0x6f, 0x6f, 0x74 } },
+++    { 0x618, 11, (const uint8_t[]) {
+++        0x40, 0x00, 0x08, 0x6b, 0x65, 0x79, 0x62, 0x6f, 0x61, 0x72, 0x64 } },
+++    { 0x63c, 7, (const uint8_t[]) {
+++        0x06, 0x73, 0x63, 0x72, 0x65, 0x65, 0x6e } },
+++    { 0x65f, 13, (const uint8_t[]) {
+++        0x0c, 0x39, 0x36, 0x30, 0x30, 0x2c, 0x38, 0x2c, 0x6e, 0x2c, 0x31,
+++        0x2c, 0x2d } },
+++    { 0x671, 13, (const uint8_t[]) {
+++        0x0c, 0x39, 0x36, 0x30, 0x30, 0x2c, 0x38, 0x2c, 0x6e, 0x2c, 0x31,
+++        0x2c, 0x2d } },
+++    { 0x683, 10, (const uint8_t[]) {
+++        0xff, 0x00, 0xff, 0x00, 0x05, 0x65, 0x30, 0x31, 0x32, 0x33 } },
+++    { 0x818, 2, (const uint8_t[]) { 0x07, 0xff } },
+++};
+++
+++static void ultra2_cpu_reset(void *opaque)
+++{
+++    SPARCCPU *cpu = opaque;
+++
+++    /* every reset of the board is a power-on reset to the CPUs */
+++    sparc64_cpu_reset_at(cpu, OBP_BASE + 0x20);
+++    /* the PROM clears the RAM: drop the code translated from it */
+++    queue_tb_flush(CPU(cpu));
+++}
+++
+++/*
+++ * What a CPU answers to the others at its UPA port: only the ID, whose top
+++ * byte OpenBoot looks at. An empty port gives a bus error.
+++ */
+++static uint64_t ultra2_upa_port_read(void *opaque, hwaddr addr, unsigned size)
+++{
+++    return addr ? 0 : UPA_PORTID_CPU;
+++}
+++
+++static void ultra2_upa_port_write(void *opaque, hwaddr addr, uint64_t val,
+++                                  unsigned size)
+++{
+++}
+++
+++static const MemoryRegionOps ultra2_upa_port_ops = {
+++    .read = ultra2_upa_port_read,
+++    .write = ultra2_upa_port_write,
+++    .endianness = DEVICE_BIG_ENDIAN,
+++    .impl = { .min_access_size = 8, .max_access_size = 8 },
+++    .valid = { .min_access_size = 1, .max_access_size = 8 },
+++};
+++
+++static void ultra2_upa_port(MemoryRegion *sysmem, int port)
+++{
+++    MemoryRegion *mr = g_new(MemoryRegion, 1);
+++
+++    memory_region_init_io(mr, NULL, &ultra2_upa_port_ops, NULL,
+++                          "ultra2.cpu-port", 8 * KiB);
+++    memory_region_add_subregion(sysmem, UPA_PORT(port), mr);
+++}
+++
+++static void ultra2_init(MachineState *machine)
+++{
+++    Ultra2Machine *m = ULTRA2_MACHINE(machine);
+++    MemoryRegion *sysmem = get_system_memory();
+++    MemoryRegion *no_memory;
+++    /* without a display there is no keyboard: OpenBoot takes ttya */
+++    bool graphics = machine->enable_graphics &&
+++                    vga_interface_type != VGA_NONE;
+++    SPARCCPU *cpu;
+++    DeviceState *iommu, *sysio, *zs_or, *dev;
+++    DriveInfo *fd[MAX_FD];
+++    NICInfo *nd;
+++    MemoryRegion *dma_mr;
+++    qemu_irq fd_tc;
+++    MACAddr macaddr = { };
+++    struct Sun_nvram header;
+++    Nvram *nvram;
+++    NvramClass *k;
+++
+++    if (machine->ram_size > RAM_MAX ||
+++        machine->ram_size % RAM_GROUP_SIZE) {
+++        error_report("the Ultra 2 takes 512, 1024, 1536 or 2048 MB (-m)");
+++        exit(1);
+++    }
+++    memory_region_add_subregion(sysmem, 0, machine->ram);
+++    no_memory = g_new(MemoryRegion, 1);
+++    memory_region_init_io(no_memory, NULL, &ultra2_no_memory_ops, NULL,
+++                          "ultra2.no-memory", RAM_MAX);
+++    memory_region_add_subregion_overlap(sysmem, 0, no_memory, -1);
+++
+++    cpu = sparc64_cpu_create(machine->cpu_type);
+++    qemu_register_reset(ultra2_cpu_reset, cpu);
+++    cpu->env.idle_halt = m->idle_halt;      /* target/sparc/sparc64_idle.c */
+++    cpu->env.tick->frequency = CPU_CLOCK;
+++    ultra2_upa_port(sysmem, 0);
+++
+++    ultra2_load_prom(machine->firmware ?: ULTRA2_OBP);
+++
+++    iommu = qdev_new(TYPE_SUN4U_IOMMU);
+++    sysbus_realize_and_unref(SYS_BUS_DEVICE(iommu), &error_fatal);
+++
+++    sysio = qdev_new(TYPE_SUN4U_SYSIO);
+++    object_property_set_link(OBJECT(sysio), "iommu", OBJECT(iommu),
+++                             &error_abort);
+++    object_property_set_link(OBJECT(sysio), "cpu0", OBJECT(cpu),
+++                             &error_abort);
+++    sysbus_realize_and_unref(SYS_BUS_DEVICE(sysio), &error_fatal);
+++    sysbus_mmio_map(SYS_BUS_DEVICE(sysio), 0, SYSIO_BASE);
+++    qdev_connect_gpio_out_named(DEVICE(cpu), "ivec-taken", 0,
+++                                qdev_get_gpio_in_named(sysio, "ivec-taken", 0));
+++
+++    /* what has no model yet */
+++    create_unimplemented_device("ultra2.macio", SBUS_SLOT(0xe) + 0x8800000,
+++                                0x4100000);
+++    create_unimplemented_device("ultra2.slavio", SBUS_SLOT(0xf), 0x2000000);
+++
+++    dev = qdev_new(TYPE_ULTRA2_BOARD);
+++    sysbus_realize_and_unref(SYS_BUS_DEVICE(dev), &error_fatal);
+++    sysbus_mmio_map(SYS_BUS_DEVICE(dev), 0, SC_BASE);
+++    sysbus_mmio_map(SYS_BUS_DEVICE(dev), 1, PLL_BASE);
+++    sysbus_mmio_map(SYS_BUS_DEVICE(dev), 2, AUXIO_BASE);
+++    sysbus_mmio_map(SYS_BUS_DEVICE(dev), 3, LED_BASE);
+++    sysbus_mmio_map(SYS_BUS_DEVICE(dev), 4, AUXIO2_BASE);
+++
+++    for (int i = 0; i < MAX_FD; i++) {
+++        fd[i] = drive_get(IF_FLOPPY, 0, i);
+++    }
+++    sun4m_fdctrl_init(qdev_get_gpio_in(sysio, SYSIO_INO_FLOPPY), FD_BASE, fd,
+++                      &fd_tc);
+++    qdev_connect_gpio_out_named(dev, "fd-tc", 0, fd_tc);
+++
+++    dma_mr = MEMORY_REGION(&SUN4U_IOMMU(iommu)->iommu);
+++
+++    dev = qdev_new(TYPE_SUN_FAS366);
+++    object_property_set_link(OBJECT(dev), "dma-mr", OBJECT(dma_mr),
+++                             &error_abort);
+++    sysbus_realize_and_unref(SYS_BUS_DEVICE(dev), &error_fatal);
+++    sysbus_mmio_map(SYS_BUS_DEVICE(dev), 0, FAS_DMA_BASE);
+++    sysbus_mmio_map(SYS_BUS_DEVICE(dev), 1, FAS_BASE);
+++    sysbus_connect_irq(SYS_BUS_DEVICE(dev), 0,
+++                       qdev_get_gpio_in(sysio, SYSIO_INO_SCSI));
+++    scsi_bus_legacy_handle_cmdline(&SUN_FAS366(dev)->esp.bus);
+++
+++    dev = qdev_new("sun-hme-onboard");
+++    nd = qemu_find_nic_info("sun-hme-onboard", true, "sunhme");
+++    if (nd) {
+++        qdev_set_nic_properties(dev, nd);
+++        macaddr = nd->macaddr;
+++    }
+++    qemu_macaddr_default_if_unset(&macaddr);
+++    object_property_set_link(OBJECT(dev), "dma-mr", OBJECT(dma_mr),
+++                             &error_abort);
+++    qdev_prop_set_macaddr(dev, "mac", macaddr.a);
+++    sysbus_realize_and_unref(SYS_BUS_DEVICE(dev), &error_fatal);
+++    sysbus_mmio_map(SYS_BUS_DEVICE(dev), 0, HME_BASE);
+++    sysbus_connect_irq(SYS_BUS_DEVICE(dev), 0,
+++                       qdev_get_gpio_in(sysio, SYSIO_INO_ETH));
+++
+++    dev = qdev_new("sun-CS4231");
+++    if (machine->audiodev) {
+++        qdev_prop_set_string(dev, "audiodev", machine->audiodev);
+++    }
+++    object_property_set_link(OBJECT(dev), "dma-mr", OBJECT(dma_mr),
+++                             &error_abort);
+++    sysbus_realize_and_unref(SYS_BUS_DEVICE(dev), &error_fatal);
+++    sysbus_mmio_map(SYS_BUS_DEVICE(dev), 0, AUDIO_BASE);
+++    sysbus_connect_irq(SYS_BUS_DEVICE(dev), 0,
+++                       qdev_get_gpio_in(sysio, SYSIO_INO_AUDIO));
+++
+++    /*
+++     * OpenBoot takes the revision of the FEPS chip, which has the SCSI, the
+++     * Ethernet and this port, from here: 2.2, as in the two real machines.
+++     * Solaris 10 refuses the SCSI of a 1.0.
+++     */
+++    dev = qdev_new("sun-bpp");
+++    qdev_prop_set_uint32(dev, "dev-id", 0x20010000);
+++    sysbus_realize_and_unref(SYS_BUS_DEVICE(dev), &error_fatal);
+++    sysbus_mmio_map(SYS_BUS_DEVICE(dev), 0, BPP_BASE);
+++
+++    if (graphics && vga_interface_type == VGA_CG6) {
+++        dev = qdev_new("sun-cg6");
+++        qdev_prop_set_uint16(dev, "width", graphic_width ?: 1152);
+++        qdev_prop_set_uint16(dev, "height", graphic_height ?: 900);
+++        qdev_prop_set_uint32(dev, "slot", GFX_SLOT);
+++        sysbus_realize_and_unref(SYS_BUS_DEVICE(dev), &error_fatal);
+++        sysbus_mmio_map(SYS_BUS_DEVICE(dev), 0, SBUS_SLOT(GFX_SLOT));
+++        sysbus_connect_irq(SYS_BUS_DEVICE(dev), 0,
+++                           qdev_get_gpio_in(sysio, GFX_SLOT * 8 + GFX_LEVEL));
+++        vga_interface_created = true;
+++    } else if (graphics) {
+++        error_report("the Ultra 2 has -vga cg6 or none");
+++        exit(1);
+++    }
+++
+++    dev = qdev_new("sysbus-m48t59");
+++    qdev_prop_set_int32(dev, "base-year", 1968);
+++    object_property_add_child(OBJECT(machine), "nvram", OBJECT(dev));
+++    sysbus_realize_and_unref(SYS_BUS_DEVICE(dev), &error_fatal);
+++    sysbus_mmio_map(SYS_BUS_DEVICE(dev), 0, NVRAM_BASE);
+++    nvram = NVRAM(dev);
+++    k = NVRAM_GET_CLASS(nvram);
+++    Sun_init_header(&header, macaddr.a, MACHTYPE_SUN4U);
+++    if (!m48t59_nvram_restored(nvram)) {
+++        sun_obp_nvram_init(nvram, ultra2_obp_nvram,
+++                           ARRAY_SIZE(ultra2_obp_nvram));
+++    }
+++    sun_obp_nvram_env(nvram, machine->boot_config.order);
+++    for (int i = 0; i < sizeof(header); i++) {
+++        (k->write)(nvram, NVRAM_IDPROM + i, ((uint8_t *)&header)[i]);
+++    }
+++
+++    zs_or = qdev_new(TYPE_OR_IRQ);
+++    object_property_set_int(OBJECT(zs_or), "num-lines", 2, &error_fatal);
+++    qdev_realize_and_unref(zs_or, NULL, &error_fatal);
+++    qdev_connect_gpio_out(zs_or, 0, qdev_get_gpio_in(sysio, SYSIO_INO_ZS));
+++    ultra2_zs(KBD_BASE, qdev_get_gpio_in(zs_or, 0), false,
+++              !graphics);
+++    ultra2_zs(ZS_BASE, qdev_get_gpio_in(zs_or, 1), true, false);
+++}
+++
+++/*
+++ * Solaris' format takes the geometry of an unlabelled disk from this page.
+++ * The floppy driver of Solaris 2.6 resets the chip first and then goes to
+++ * sleep for the interrupt. OpenBoot calls the drive unit 1 in its commands,
+++ * and selects drive 0 in the DOR. It reads one sector and leaves the rest of
+++ * the track to an overrun. All of them can eject the disk.
+++ */
+++static GlobalProperty ultra2_props[] = {
+++    { "scsi-hd", "quirk_mode_page_format_device", "on" },
+++    { "sun-fdtwo", "reset-latency-us", "500" },
+++    { "sun-fdtwo", "dor-selects-drive", "on" },
+++    { "sun-fdtwo", "overrun-us", "20000" },
+++    { "sun-fdtwo", "dor-ejects", "on" },
+++    { "sun-fdtwo", "chip-pio", "on" },
+++};
+++
+++static bool ultra2_get_idle_halt(Object *obj, Error **errp)
+++{
+++    return ULTRA2_MACHINE(obj)->idle_halt;
+++}
+++
+++static void ultra2_set_idle_halt(Object *obj, bool value, Error **errp)
+++{
+++    ULTRA2_MACHINE(obj)->idle_halt = value;
+++}
+++
+++static void ultra2_machine_instance_init(Object *obj)
+++{
+++    ULTRA2_MACHINE(obj)->idle_halt = true;
+++}
+++
+++static void ultra2_class_init(ObjectClass *oc, const void *data)
+++{
+++    static const char * const cpu_types[] = {
+++        SPARC_CPU_TYPE_NAME("TI-UltraSparc-I"),
+++        SPARC_CPU_TYPE_NAME("TI-UltraSparc-II"),
+++        NULL
+++    };
+++    MachineClass *mc = MACHINE_CLASS(oc);
+++
+++    mc->desc = "Sun Ultra 2 (sun4u, SBus)";
+++    mc->init = ultra2_init;
+++    mc->block_default_type = IF_SCSI;
+++    mc->default_boot_order = "c";
+++    mc->max_cpus = 1;       /* the second CPU is not modelled yet */
+++    mc->default_cpu_type = SPARC_CPU_TYPE_NAME("TI-UltraSparc-II");
+++    mc->valid_cpu_types = cpu_types;
+++    mc->default_ram_size = 512 * MiB;
+++    mc->default_ram_id = "ultra2.ram";
+++    mc->no_parallel = 1;
+++    mc->default_display = "cg6";
+++    machine_add_audiodev_property(mc);
+++    object_class_property_add_bool(oc, "idle-halt", ultra2_get_idle_halt,
+++                                   ultra2_set_idle_halt);
+++    object_class_property_set_description(oc, "idle-halt",
+++        "Halt the CPU while a known guest kernel is idle, as on sun4u "
+++        "(default: on)");
+++    compat_props_add(mc->compat_props, ultra2_props,
+++                     G_N_ELEMENTS(ultra2_props));
+++}
+++
+++static const TypeInfo ultra2_type = {
+++    .name = TYPE_ULTRA2_MACHINE,
+++    .parent = TYPE_MACHINE,
+++    .instance_size = sizeof(Ultra2Machine),
+++    .instance_init = ultra2_machine_instance_init,
+++    .class_init = ultra2_class_init,
+++};
+++
+++static void ultra2_register_types(void)
+++{
+++    type_register_static(&ultra2_board_info);
+++    type_register_static(&ultra2_type);
+++}
+++
+++type_init(ultra2_register_types)
++diff --git a/include/hw/sparc/sun4u_sysio.h b/include/hw/sparc/sun4u_sysio.h
++new file mode 100644
++index 0000000..d454629
++--- /dev/null
+++++ b/include/hw/sparc/sun4u_sysio.h
++@@ -0,0 +1,70 @@
+++/*
+++ * Sun SYSIO: the UPA to SBus bridge of the SBus sun4u machines
+++ *
+++ * SPDX-License-Identifier: GPL-2.0-or-later
+++ */
+++
+++#ifndef HW_SPARC_SUN4U_SYSIO_H
+++#define HW_SPARC_SUN4U_SYSIO_H
+++
+++#include "hw/core/sysbus.h"
+++#include "hw/sparc/sun4u_iommu.h"
+++#include "target/sparc/cpu-qom.h"
+++#include "qom/object.h"
+++
+++#define TYPE_SUN4U_SYSIO "sun4u-sysio"
+++OBJECT_DECLARE_SIMPLE_TYPE(SysioState, SUN4U_SYSIO)
+++
+++#define SYSIO_REGS_SIZE     0x8000
+++#define SYSIO_NUM_INO       64
+++#define SYSIO_MAX_CPUS      2
+++
+++/* interrupt numbers of the on-board devices; the slots have slot * 8 + level */
+++#define SYSIO_INO_SCSI      0x20
+++#define SYSIO_INO_ETH       0x21
+++#define SYSIO_INO_BPP       0x22
+++#define SYSIO_INO_AUDIO     0x24
+++#define SYSIO_INO_PFAIL     0x25
+++#define SYSIO_INO_ZS        0x28
+++#define SYSIO_INO_FLOPPY    0x29
+++#define SYSIO_INO_THERMAL   0x2a
+++#define SYSIO_INO_KBD       0x2b
+++#define SYSIO_INO_MOUSE     0x2c
+++#define SYSIO_INO_SERIAL    0x2d
+++#define SYSIO_INO_TIMER0    0x30
+++#define SYSIO_INO_TIMER1    0x31
+++#define SYSIO_INO_UE        0x34
+++#define SYSIO_INO_CE        0x35
+++#define SYSIO_INO_SBERR     0x36
+++#define SYSIO_INO_PM        0x37
+++/*
+++ * Not a number of the chip's: the line of the graphics card in the UPA slot.
+++ * It is a pulse, and the guest sets the whole vector that it sends.
+++ */
+++#define SYSIO_INO_GFX       0x3f
+++
+++typedef struct SysioTimer {
+++    SysioState *sysio;
+++    QEMUTimer *timer;
+++    uint32_t limit;     /* with its flags, as written */
+++    int64_t epoch;      /* the virtual time the count was 0 */
+++    int64_t due;        /* when the interrupt is */
+++} SysioTimer;
+++
+++struct SysioState {
+++    SysBusDevice parent_obj;
+++
+++    MemoryRegion mmio;
+++    IOMMUState *iommu;
+++    SPARCCPU *cpu[SYSIO_MAX_CPUS];
+++
+++    uint64_t regs[SYSIO_REGS_SIZE / 8];
+++    SysioTimer timer[2];
+++
+++    uint64_t irq_in;        /* the interrupt lines that are up */
+++    uint64_t latched;       /* one-shot sources (the timers) not yet sent */
+++    uint64_t pending;       /* sent, and not yet cleared by the guest */
+++    uint32_t last;          /* the ino sent last, for a fair turn */
+++};
+++
+++#endif
+diff --git a/debian/patches/wsh/0556-hw-sparc64-ultra2-the-power-button.patch b/debian/patches/wsh/0556-hw-sparc64-ultra2-the-power-button.patch
+new file mode 100644
+index 0000000..2b3b8f9
+--- /dev/null
++++ b/debian/patches/wsh/0556-hw-sparc64-ultra2-the-power-button.patch
+@@ -0,0 +1,77 @@
++From: Hans Christian Winther-Sorensen <hc@wsh.no>
++Subject: [PATCH] hw/sparc64/ultra2: the power button
++
++system_powerdown raises the SYSIO's power fail interrupt, INO 0x25, which is
++how the button of the Ultra 2 reaches the kernel. The SYSIO keeps the press
++until the CPU has taken it, also when the guest has not enabled the interrupt
++yet, as the Sabre does on sun4u (wsh/0374).
++
++FreeBSD 12.4 shuts down on it. Solaris 9 and NetBSD 11.1 never enable the
++interrupt, so there it does nothing.
++
++Signed-off-by: Hans Christian Winther-Sorensen <hc@wsh.no>
++---
++diff --git a/hw/sparc64/sun4u_sysio.c b/hw/sparc64/sun4u_sysio.c
++index 8c62423..b057a99 100644
++--- a/hw/sparc64/sun4u_sysio.c
+++++ b/hw/sparc64/sun4u_sysio.c
++@@ -145,11 +145,16 @@ static void sysio_update_irqs(SysioState *s)
++     }
++ }
++ 
+++/*
+++ * The lines are levels, but for two: the graphics card's is a pulse, and the
+++ * press of the power button is kept until the CPU has taken it, also when the
+++ * guest has not enabled it yet.
+++ */
++ static void sysio_set_irq(void *opaque, int ino, int level)
++ {
++     SysioState *s = opaque;
++ 
++-    if (ino != SYSIO_INO_GFX) {
+++    if (ino != SYSIO_INO_GFX && ino != SYSIO_INO_PFAIL) {
++         s->irq_in = deposit64(s->irq_in, ino, 1, !!level);
++     } else if (level) {
++         s->latched |= 1ULL << ino;
++diff --git a/hw/sparc64/ultra2.c b/hw/sparc64/ultra2.c
++index 3dc00a5..efd292a 100644
++--- a/hw/sparc64/ultra2.c
+++++ b/hw/sparc64/ultra2.c
++@@ -116,6 +116,8 @@ struct Ultra2Machine {
++     MachineState parent_obj;
++ 
++     bool idle_halt;
+++    Notifier powerdown;
+++    qemu_irq power_button;
++ };
++ 
++ struct Ultra2Board {
++@@ -532,6 +534,17 @@ static void ultra2_upa_port(MemoryRegion *sysmem, int port)
++     memory_region_add_subregion(sysmem, UPA_PORT(port), mr);
++ }
++ 
+++/*
+++ * The power button raises the SYSIO's power fail interrupt. system_powerdown
+++ * (QMP, Proxmox's qm shutdown) presses it.
+++ */
+++static void ultra2_powerdown_req(Notifier *n, void *opaque)
+++{
+++    Ultra2Machine *m = container_of(n, Ultra2Machine, powerdown);
+++
+++    qemu_irq_pulse(m->power_button);
+++}
+++
++ static void ultra2_init(MachineState *machine)
++ {
++     Ultra2Machine *m = ULTRA2_MACHINE(machine);
++@@ -583,6 +596,10 @@ static void ultra2_init(MachineState *machine)
++     qdev_connect_gpio_out_named(DEVICE(cpu), "ivec-taken", 0,
++                                 qdev_get_gpio_in_named(sysio, "ivec-taken", 0));
++ 
+++    m->power_button = qdev_get_gpio_in(sysio, SYSIO_INO_PFAIL);
+++    m->powerdown.notify = ultra2_powerdown_req;
+++    qemu_register_powerdown_notifier(&m->powerdown);
+++
++     /* what has no model yet */
++     create_unimplemented_device("ultra2.macio", SBUS_SLOT(0xe) + 0x8800000,
++                                 0x4100000);
+diff --git a/debian/patches/wsh/0557-tests-qtest-test-the-Ultra-2-s-own-devices.patch b/debian/patches/wsh/0557-tests-qtest-test-the-Ultra-2-s-own-devices.patch
+new file mode 100644
+index 0000000..84d85f6
+--- /dev/null
++++ b/debian/patches/wsh/0557-tests-qtest-test-the-Ultra-2-s-own-devices.patch
+@@ -0,0 +1,647 @@
++From: Jade Nekotenshi <nekotenshi0@gmail.com>
++Subject: [PATCH] tests/qtest: test the Ultra 2's own devices
++
++The memory map, the reset reason, the NVRAM variables, the FEPS revision, the
++SYSIO's streaming buffer and timers, the FAS366, the serial chip's two options,
++the cg6 in slot 2 and the floppy drive. Not in LEMU: the cases for one CPU and
++the power button. The PROM is an empty image that the test
++makes, so Sun's is not needed.
++
++Origin: https://github.com/tenox7/lemu/commit/f44efc8ce97f5c55e262f675185ac908a884624c
++---
++diff --git a/tests/qtest/meson.build b/tests/qtest/meson.build
++index 7430395..9f88d4e 100644
++--- a/tests/qtest/meson.build
+++++ b/tests/qtest/meson.build
++@@ -260,6 +260,7 @@ qtests_sparc64 = \
++    'sun4u-sunhme-mac-test',
++    'sun4u-powerdown-test', 'sun4u-sunmouse-test', 'sun4u-ivec-inr-test',
++    'sun4u-pil-test', 'sun4u-irq-level-test'] +   (host_os != 'windows' ? ['sun4u-sunhme-reset-test', 'sun4u-sab82532-test'] : []) + \
+++  (config_all_devices.has_key('CONFIG_ULTRA2') ? ['ultra2-test'] : []) + \
++   (config_all_devices.has_key('CONFIG_SUN4V_LDOM') and host_os != 'windows' ? ['sun4v-ldom-test'] : [])
++ 
++ qtests_npcm7xx = \
++diff --git a/tests/qtest/ultra2-test.c b/tests/qtest/ultra2-test.c
++new file mode 100644
++index 0000000..20cd63f
++--- /dev/null
+++++ b/tests/qtest/ultra2-test.c
++@@ -0,0 +1,618 @@
+++/*
+++ * QTest: the Sun Ultra 2 machine's own devices
+++ *
+++ * Nothing runs on the CPU: the test drives the registers of the SYSIO
+++ * bridge, the system controller and the FAS366 itself. The boot PROM is
+++ * an empty image with no more than the header the machine asks for.
+++ *
+++ * SPDX-License-Identifier: GPL-2.0-or-later
+++ */
+++
+++#include "qemu/osdep.h"
+++#include "libqtest.h"
+++#include "qemu/bswap.h"
+++#include "qemu/units.h"
+++#include "qobject/qdict.h"
+++#include "qobject/qlist.h"
+++
+++#define SYSIO           0x1fe00000000ULL
+++#define IOMMU_CTRL      (SYSIO + 0x2400)
+++#define IOMMU_TSB       (SYSIO + 0x2408)
+++#define STRBUF_FSYNC    (SYSIO + 0x2810)
+++#define SCSI_IMAP       (SYSIO + 0x3000)
+++#define PFAIL_IMAP      (SYSIO + 0x3020)
+++#define TIMER0_IMAP     (SYSIO + 0x3060)
+++#define PFAIL_ICLR      (SYSIO + 0x3820)
+++#define TIMER0_ICLR     (SYSIO + 0x3860)
+++#define TIMER0_COUNT    (SYSIO + 0x3c00)
+++#define TIMER0_LIMIT    (SYSIO + 0x3c08)
+++#define OBIO_INT_DIAG   (SYSIO + 0x4808)
+++#define ZS_STATE_SHIFT  10
+++#define PFAIL_STATE_SHIFT 8
+++
+++#define IMAP_VALID      0x80000000U
+++#define TIMER_IEN       0x80000000U
+++#define TIMER_RELOAD    0x40000000U
+++
+++#define UPA_PORT(n)     (0x1c000000000ULL + (n) * 0x200000000ULL)
+++#define SBUS(slot, off) (0x1ff00000000ULL + (slot) * 0x10000000ULL + (off))
+++#define ZS_CTRL_A       SBUS(0xf, 0x1100004)
+++#define FAS_DMA         SBUS(0xe, 0x8800000)
+++#define FAS_REG(r)      (SBUS(0xe, 0x8810000) + (r) * 4)
+++#define BPP_CSR         SBUS(0xe, 0xc800000)
+++#define NVRAM           SBUS(0xf, 0x1200000)
+++#define SC_INDEX        SBUS(0xf, 0x1300000)
+++#define SC_DATA         SBUS(0xf, 0x1300004)
+++#define PLL             SBUS(0xf, 0x1304000)
+++
+++#define CG6_FBC(r)      SBUS(2, 0x700000 + (r))
+++#define CG6_RAM(x, y)   SBUS(2, 0x800000 + (y) * 1152 + (x))
+++
+++#define LED             SBUS(0xf, 0x1a00000)
+++#define AUXIO           SBUS(0xf, 0x1900000)
+++#define FD(r)           (SBUS(0xf, 0x1400000) + (r))
+++#define FD_SRA          0
+++#define FD_DOR          2
+++#define FD_MSR          4       /* the rate and reset register in writes */
+++#define FD_DATA         5
+++#define FD_SIZE         (2880 * 512)
+++
+++#define SC_CTRL_POR     0x80000000U
+++#define SC_CTRL_B_POR   0x10000000U
+++
+++#define DMA_INTPEND     0x00000001U
+++#define DMA_ERRPEND     0x00000002U
+++#define DMA_INTEN       0x00000010U
+++#define DMA_WRITE       0x00000100U
+++#define DMA_ENDVMA      0x00000200U
+++#define DMA_RESET       0x00000080U
+++
+++#define FAS_TCLO        0x0
+++#define FAS_TCMID       0x1
+++#define FAS_FIFO        0x2
+++#define FAS_CMD         0x3
+++#define FAS_STAT        0x4
+++#define FAS_INTR        0x5
+++#define FAS_FLAGS       0x7
+++#define FAS_STAT2       0x9
+++#define FAS_ID          0xe
+++
+++#define CMD_DMA         0x80
+++#define CMD_TI          0x10
+++#define CMD_ICCS        0x11
+++#define CMD_MSGACC      0x12
+++#define CMD_SELATN      0x42
+++
+++/* where the test keeps things in the RAM, and the DVMA address it uses */
+++#define TSB             0x100000
+++#define CMDBUF          0x200000
+++#define DATABUF         0x202000
+++#define DVMA            0xff800000U
+++#define DVMA_CMD        (DVMA + (CMDBUF - 0x200000))
+++#define DVMA_DATA       (DVMA + (DATABUF - 0x200000))
+++
+++#define PROM_SIZE       (1 * MiB)
+++
+++static char *prom;
+++
+++static QTestState *start(const char *args)
+++{
+++    return qtest_initf("-machine ultra2 -bios %s -nographic -serial null %s",
+++                       prom, args);
+++}
+++
+++static uint32_t sc_control(QTestState *qts)
+++{
+++    qtest_writeb(qts, SC_INDEX, 0);
+++    return qtest_readl(qts, SC_DATA);
+++}
+++
+++static void test_memory(void)
+++{
+++    QTestState *qts = start("-m 512");
+++
+++    qtest_writeq(qts, 0x1ffffff8, 0x0123456789abcdefULL);
+++    g_assert_cmphex(qtest_readq(qts, 0x1ffffff8), ==, 0x0123456789abcdefULL);
+++    /* an empty group of DIMMs keeps nothing, and gives no error */
+++    qtest_writeq(qts, 0x20000000, 0x0123456789abcdefULL);
+++    g_assert_cmphex(qtest_readq(qts, 0x20000000), ==, 0);
+++    qtest_quit(qts);
+++}
+++
+++/* Loading the clock synthesizer resets the machine, and SC_CONTROL says so */
+++static void test_reset_reason(void)
+++{
+++    QTestState *qts = start("");
+++
+++    g_assert_cmphex(sc_control(qts), ==, SC_CTRL_POR);
+++    qtest_writeb(qts, PLL, 0);
+++    qtest_qmp_eventwait(qts, "RESET");
+++    g_assert_cmphex(sc_control(qts), ==, SC_CTRL_B_POR);
+++    qtest_system_reset(qts);
+++    g_assert_cmphex(sc_control(qts), ==, SC_CTRL_POR);
+++    qtest_quit(qts);
+++}
+++
+++/* RR1 of ttya: OpenBoot waits for "all sent" when a guest restarts */
+++static void test_zs_all_sent(void)
+++{
+++    QTestState *qts = start("");
+++
+++    qtest_writeb(qts, ZS_CTRL_A, 1);
+++    g_assert_cmphex(qtest_readb(qts, ZS_CTRL_A), ==, 0x07);
+++    qtest_system_reset(qts);
+++    qtest_writeb(qts, ZS_CTRL_A, 1);
+++    g_assert_cmphex(qtest_readb(qts, ZS_CTRL_A), ==, 0x07);
+++    qtest_quit(qts);
+++}
+++
+++/* OpenBoot's variables: the defaults, and what -prom-env sets */
+++static void test_nvram(void)
+++{
+++    QTestState *qts = start("-prom-env auto-boot?=false "
+++                            "-prom-env boot-device=disk3");
+++    char dev[6] = { 0 };
+++
+++    g_assert_cmphex(qtest_readb(qts, NVRAM + 1), ==, 0);    /* diag-switch? */
+++    g_assert_cmphex(qtest_readb(qts, NVRAM + 0x5d3), ==, 0);
+++    g_assert_cmpint(qtest_readb(qts, NVRAM + 0x2ca), ==, 5);
+++    for (int i = 0; i < 5; i++) {
+++        dev[i] = qtest_readb(qts, NVRAM + 0x2cb + i);
+++    }
+++    g_assert_cmpstr(dev, ==, "disk3");
+++    /* the IDPROM: format 1, sun4u */
+++    g_assert_cmphex(qtest_readb(qts, NVRAM + 0x1fd8), ==, 0x01);
+++    g_assert_cmphex(qtest_readb(qts, NVRAM + 0x1fd9), ==, 0x80);
+++    qtest_quit(qts);
+++}
+++
+++/* OpenBoot makes hm-rev of this: 0x22, a FEPS that Solaris 10 takes */
+++static void test_feps_revision(void)
+++{
+++    QTestState *qts = start("");
+++    uint32_t csr = qtest_readl(qts, BPP_CSR);
+++
+++    g_assert_cmphex(((csr >> 28) << 4) | ((csr >> 15) & 7), ==, 0x22);
+++    qtest_quit(qts);
+++}
+++
+++/*
+++ * The flag that says a flush is done is 32 bits at any such address for
+++ * Solaris; its neighbours are other flags.
+++ */
+++static void test_strbuf_flush(void)
+++{
+++    QTestState *qts = start("");
+++
+++    qtest_writeq(qts, STRBUF_FSYNC, 0x300014);
+++    g_assert_cmphex(qtest_readl(qts, 0x300014), !=, 0);
+++    g_assert_cmphex(qtest_readl(qts, 0x300010), ==, 0);
+++    g_assert_cmphex(qtest_readl(qts, 0x300018), ==, 0);
+++    g_assert_cmphex(qtest_readl(qts, 0x300000), ==, 0);
+++    qtest_quit(qts);
+++}
+++
+++static void test_timer(void)
+++{
+++    QTestState *qts = start("");
+++
+++    qtest_writeq(qts, TIMER0_LIMIT, 0);
+++    qtest_writeq(qts, TIMER0_COUNT, 0);
+++    qtest_clock_step(qts, 5000 * 1000);
+++    g_assert_cmpint(qtest_readq(qts, TIMER0_COUNT), ==, 5000);
+++
+++    /* a reload zeroes the count, and the count starts over at the limit */
+++    qtest_writeq(qts, TIMER0_LIMIT, TIMER_IEN | TIMER_RELOAD | 1000);
+++    g_assert_cmpint(qtest_readq(qts, TIMER0_COUNT), ==, 0);
+++    qtest_clock_step(qts, 999 * 1000);
+++    g_assert_cmpint(qtest_readq(qts, TIMER0_COUNT), ==, 999);
+++    qtest_quit(qts);
+++}
+++
+++static void map_dvma(QTestState *qts)
+++{
+++    /* an 8 MB TSB: a page of commands, and a page of data */
+++    qtest_writeq(qts, TSB, 0x8000000000000002ULL | CMDBUF);
+++    qtest_writeq(qts, TSB + 8, 0x8000000000000002ULL | DATABUF);
+++    qtest_writeq(qts, IOMMU_TSB, TSB);
+++    qtest_writeq(qts, IOMMU_CTRL, 1);
+++}
+++
+++static void fas_wait_irq(QTestState *qts)
+++{
+++    for (int i = 0; i < 1000; i++) {
+++        if (qtest_readl(qts, FAS_DMA) & DMA_INTPEND) {
+++            return;
+++        }
+++        qtest_clock_step(qts, 100000);
+++        g_usleep(1000);
+++    }
+++    g_assert_not_reached();
+++}
+++
+++/*
+++ * As Sun's driver does: reset the DMA engine, which is still enabled from the
+++ * last transfer, then the count, the command, and the engine again.
+++ */
+++static void fas_dma_cmd(QTestState *qts, uint8_t cmd, uint32_t addr,
+++                        uint32_t len, bool to_memory)
+++{
+++    qtest_writel(qts, FAS_DMA, DMA_RESET);
+++    qtest_writel(qts, FAS_DMA, 0);
+++    qtest_writeb(qts, FAS_REG(FAS_TCLO), len);
+++    qtest_writeb(qts, FAS_REG(FAS_TCMID), len >> 8);
+++    qtest_writeb(qts, FAS_REG(FAS_ID), len >> 16);
+++    qtest_writeb(qts, FAS_REG(FAS_CMD), cmd | CMD_DMA);
+++    qtest_writel(qts, FAS_DMA + 8, len);
+++    qtest_writel(qts, FAS_DMA + 4, addr);
+++    qtest_writel(qts, FAS_DMA, DMA_INTEN | DMA_ENDVMA |
+++                               (to_memory ? DMA_WRITE : 0));
+++}
+++
+++static void test_fas366_inquiry(void)
+++{
+++    static const uint8_t cmd[] = { 0x80, 0x12, 0, 0, 0, 36, 0 };
+++    /* target 9: only a wide controller has it */
+++    QTestState *qts = start("-blockdev null-co,node-name=d0,size=1048576,"
+++                            "read-zeroes=on -device scsi-hd,drive=d0,"
+++                            "scsi-id=9,vendor=LEMU");
+++    char vendor[5] = { 0 };
+++
+++    map_dvma(qts);
+++    /* the family of the FAS366, which Linux looks for */
+++    g_assert_cmphex(qtest_readb(qts, FAS_REG(FAS_ID)) >> 3, ==, 0x0a);
+++    g_assert_cmphex(qtest_readb(qts, FAS_REG(FAS_STAT2)), ==, 0x80);
+++
+++    qtest_memwrite(qts, CMDBUF, cmd, sizeof(cmd));
+++    qtest_writeb(qts, FAS_REG(FAS_STAT), 9);
+++    fas_dma_cmd(qts, CMD_SELATN, DVMA_CMD, sizeof(cmd), false);
+++    fas_wait_irq(qts);
+++    g_assert_cmphex(qtest_readb(qts, FAS_REG(FAS_STAT)) & 7, ==, 1);
+++    g_assert_cmphex(qtest_readb(qts, FAS_REG(FAS_INTR)), ==, 0x18);
+++
+++    fas_dma_cmd(qts, CMD_TI, DVMA_DATA, 36, true);
+++    fas_wait_irq(qts);
+++    g_assert_cmphex(qtest_readb(qts, FAS_REG(FAS_STAT)) & 7, ==, 3);
+++    g_assert_cmphex(qtest_readb(qts, FAS_REG(FAS_INTR)), ==, 0x10);
+++    qtest_memread(qts, DATABUF + 8, vendor, 4);
+++    g_assert_cmpstr(vendor, ==, "LEMU");
+++    g_assert_cmphex(qtest_readl(qts, FAS_DMA) & DMA_ERRPEND, ==, 0);
+++    g_assert_cmphex(qtest_readl(qts, FAS_DMA + 4), ==, DVMA_DATA + 36);
+++
+++    /* the status and the message: two bytes, counted as such when narrow */
+++    qtest_writeb(qts, FAS_REG(FAS_CMD), CMD_ICCS);
+++    fas_wait_irq(qts);
+++    g_assert_cmphex(qtest_readb(qts, FAS_REG(FAS_INTR)), ==, 0x08);
+++    /* status and message are one word of the FIFO, also when half read */
+++    g_assert_cmpint(qtest_readb(qts, FAS_REG(FAS_FLAGS)), ==, 1);
+++    g_assert_cmphex(qtest_readb(qts, FAS_REG(FAS_STAT2)), ==, 0);
+++    g_assert_cmphex(qtest_readb(qts, FAS_REG(FAS_FIFO)), ==, 0);
+++    g_assert_cmpint(qtest_readb(qts, FAS_REG(FAS_FLAGS)), ==, 1);
+++    g_assert_cmphex(qtest_readb(qts, FAS_REG(FAS_FIFO)), ==, 0);
+++    qtest_writeb(qts, FAS_REG(FAS_CMD), CMD_MSGACC);
+++    g_assert_cmphex(qtest_readb(qts, FAS_REG(FAS_INTR)), ==, 0x20);
+++    qtest_quit(qts);
+++}
+++
+++/* the CPU writes the command to the FIFO, a pad byte after each byte */
+++static void test_fas366_fifo(void)
+++{
+++    static const uint8_t cmd[] = { 0x80, 0x12, 0, 0, 0, 36, 0 };
+++    QTestState *qts = start("-blockdev null-co,node-name=d0,size=1048576,"
+++                            "read-zeroes=on -device scsi-hd,drive=d0,"
+++                            "scsi-id=9");
+++
+++    qtest_writeb(qts, FAS_REG(FAS_STAT), 9);
+++    for (int i = 0; i < sizeof(cmd); i++) {
+++        qtest_writeb(qts, FAS_REG(FAS_FIFO), cmd[i]);
+++        qtest_writeb(qts, FAS_REG(FAS_FIFO), 0xff);
+++    }
+++    qtest_writeb(qts, FAS_REG(FAS_CMD), CMD_SELATN);
+++    fas_wait_irq(qts);
+++    /* data in: the INQUIRY was understood */
+++    g_assert_cmphex(qtest_readb(qts, FAS_REG(FAS_STAT)) & 7, ==, 1);
+++    g_assert_cmphex(qtest_readb(qts, FAS_REG(FAS_INTR)), ==, 0x18);
+++    qtest_quit(qts);
+++}
+++
+++/* DMA to a page the IOMMU doesn't map ends in an error, not in the RAM */
+++static void test_fas366_dma_error(void)
+++{
+++    QTestState *qts = start("");
+++
+++    map_dvma(qts);
+++    qtest_writeb(qts, FAS_REG(FAS_STAT), 0);
+++    fas_dma_cmd(qts, CMD_SELATN, DVMA + 0x10000, 7, false);
+++    /* no such target: the selection fails without DMA */
+++    g_assert_cmphex(qtest_readb(qts, FAS_REG(FAS_INTR)), ==, 0x20);
+++    g_assert_cmphex(qtest_readl(qts, FAS_DMA) & DMA_ERRPEND, ==, 0);
+++    qtest_quit(qts);
+++
+++    qts = start("-blockdev null-co,node-name=d0,size=1048576,read-zeroes=on "
+++                "-device scsi-hd,drive=d0,scsi-id=0");
+++    map_dvma(qts);
+++    qtest_writeb(qts, FAS_REG(FAS_STAT), 0);
+++    fas_dma_cmd(qts, CMD_SELATN, DVMA + 0x10000, 7, false);
+++    g_assert_cmphex(qtest_readl(qts, FAS_DMA) & DMA_ERRPEND, !=, 0);
+++    qtest_quit(qts);
+++}
+++
+++/* the serial chip is quiet until WR9 has the master interrupt enable */
+++static void test_zs_master_ie(void)
+++{
+++    QTestState *qts = start("");
+++
+++    qtest_writeb(qts, ZS_CTRL_A, 9);
+++    qtest_writeb(qts, ZS_CTRL_A, 0xc0);
+++    qtest_writeb(qts, ZS_CTRL_A, 5);
+++    qtest_writeb(qts, ZS_CTRL_A, 0x68);
+++    qtest_writeb(qts, ZS_CTRL_A, 1);
+++    qtest_writeb(qts, ZS_CTRL_A, 0x02);
+++    qtest_writeb(qts, ZS_CTRL_A + 2, 'a');
+++    g_assert_cmphex(qtest_readq(qts, OBIO_INT_DIAG) >> ZS_STATE_SHIFT & 3,
+++                    ==, 0);
+++    qtest_writeb(qts, ZS_CTRL_A, 9);
+++    qtest_writeb(qts, ZS_CTRL_A, 0x08);
+++    g_assert_cmphex(qtest_readq(qts, OBIO_INT_DIAG) >> ZS_STATE_SHIFT & 3,
+++                    ==, 1);
+++    qtest_quit(qts);
+++}
+++
+++static void cg6_fbc(QTestState *qts, unsigned reg, uint32_t val)
+++{
+++    qtest_writel(qts, CG6_FBC(reg), val);
+++}
+++
+++static void test_cg6(void)
+++{
+++    QTestState *qts = qtest_initf("-M ultra2 -bios %s -vga cg6", prom);
+++
+++    cg6_fbc(qts, 0x004, 0x00220000);
+++    cg6_fbc(qts, 0x100, 5);
+++    cg6_fbc(qts, 0x108, 0xea80ff00);
+++    cg6_fbc(qts, 0x10c, ~0);
+++    cg6_fbc(qts, 0x110, ~0);
+++
+++    cg6_fbc(qts, 0x904, 10);
+++    cg6_fbc(qts, 0x900, 10);
+++    cg6_fbc(qts, 0x904, 20);
+++    cg6_fbc(qts, 0x900, 20);
+++    for (int y = 10; y < 20; y += 6) {
+++        cg6_fbc(qts, 0x0e0, 0);
+++        cg6_fbc(qts, 0x0e4, y);
+++        cg6_fbc(qts, 0x0f0, 1151);
+++        cg6_fbc(qts, 0x0f4, y + 1);
+++        g_assert_cmphex(qtest_readb(qts, CG6_RAM(12, y)), ==, 0);
+++        qtest_readl(qts, CG6_FBC(0x014));
+++        g_assert_cmphex(qtest_readb(qts, CG6_RAM(12, y)), ==, 5);
+++        g_assert_cmphex(qtest_readb(qts, CG6_RAM(12, y + 2)), ==, 0);
+++    }
+++
+++    /* loaded, but never drawn */
+++    cg6_fbc(qts, 0x0e4, 0);
+++    cg6_fbc(qts, 0x0f4, 899);
+++    cg6_fbc(qts, 0x844, 30);
+++    cg6_fbc(qts, 0x840, 10);
+++    cg6_fbc(qts, 0x844, 30);
+++    cg6_fbc(qts, 0x840, 20);
+++    cg6_fbc(qts, 0x100, 6);
+++    g_assert_cmphex(qtest_readb(qts, CG6_RAM(15, 30)), ==, 0);
+++
+++    /* a point and an X are a span */
+++    cg6_fbc(qts, 0x108, 0xe980ff00);
+++    cg6_fbc(qts, 0x804, 40);
+++    cg6_fbc(qts, 0x800, 10);
+++    cg6_fbc(qts, 0x900, 13);
+++    qtest_readl(qts, CG6_FBC(0x014));
+++    g_assert_cmphex(qtest_readb(qts, CG6_RAM(10, 40)), ==, 6);
+++    g_assert_cmphex(qtest_readb(qts, CG6_RAM(13, 40)), ==, 6);
+++    g_assert_cmphex(qtest_readb(qts, CG6_RAM(14, 40)), ==, 0);
+++    g_assert_cmphex(qtest_readb(qts, CG6_RAM(10, 39)), ==, 0);
+++    g_assert_cmphex(qtest_readb(qts, CG6_RAM(15, 30)), ==, 0);
+++
+++    qtest_quit(qts);
+++}
+++
+++static void fd_cmd(QTestState *qts, const uint8_t *cmd, unsigned len)
+++{
+++    for (unsigned i = 0; i < len; i++) {
+++        g_assert_cmphex(qtest_readb(qts, FD(FD_MSR)) & 0xc0, ==, 0x80);
+++        qtest_writeb(qts, FD(FD_DATA), cmd[i]);
+++    }
+++}
+++
+++static void fd_result(QTestState *qts, uint8_t *res, unsigned len)
+++{
+++    for (unsigned i = 0; i < len; i++) {
+++        /* the result phase, not the data of a transfer (NDMA) */
+++        g_assert_cmphex(qtest_readb(qts, FD(FD_MSR)) & 0xf0, ==, 0xd0);
+++        res[i] = qtest_readb(qts, FD(FD_DATA));
+++    }
+++    g_assert_cmphex(qtest_readb(qts, FD(FD_MSR)) & 0xf0, ==, 0x80);
+++}
+++
+++static bool fd_inserted(QTestState *qts)
+++{
+++    QDict *rsp = qtest_qmp(qts, "{'execute': 'query-block'}");
+++    QListEntry *e;
+++    bool found = false, inserted = false;
+++
+++    QLIST_FOREACH_ENTRY(qdict_get_qlist(rsp, "return"), e) {
+++        QDict *d = qobject_to(QDict, qlist_entry_obj(e));
+++
+++        if (g_str_equal(qdict_get_str(d, "device"), "floppy0")) {
+++            found = true;
+++            inserted = qdict_haskey(d, "inserted");
+++        }
+++    }
+++    g_assert_true(found);
+++    qobject_unref(rsp);
+++    return inserted;
+++}
+++
+++static void test_floppy(void)
+++{
+++    static const uint8_t specify[] = { 0x03, 0xc2, 0x33 };
+++    static const uint8_t configure[] = { 0x13, 0x00, 0x58, 0x00 };
+++    static const uint8_t dumpreg[] = { 0x0e };
+++    static const uint8_t seek[] = { 0x0f, 0x01, 0x02 };
+++    static const uint8_t sensei[] = { 0x08 };
+++    static const uint8_t rd[] = { 0xe6, 0, 0, 0, 3, 2, 18, 0x1b, 0xff };
+++    static const uint8_t wr[] = { 0xc5, 0, 0, 0, 5, 2, 18, 0x1b, 0xff };
+++    g_autofree char *path = NULL;
+++    g_autofree uint8_t *img = g_malloc(FD_SIZE);
+++    uint8_t res[10], sector[1024];
+++    QTestState *qts;
+++    int fd = g_file_open_tmp("ultra2-fd-XXXXXX", &path, NULL);
+++
+++    /* bytes that would be an error if they were taken for a status */
+++    memset(img, 0xc5, FD_SIZE);
+++    g_assert_cmpint(fd, >=, 0);
+++    g_assert_cmpint(write(fd, img, FD_SIZE), ==, FD_SIZE);
+++
+++    qts = qtest_initf("-M ultra2 -bios %s "
+++                      "-drive file=%s,if=floppy,format=raw", prom, path);
+++
+++    /* the interrupt comes some time after a reset, for Solaris 2.6 */
+++    qtest_writeb(qts, FD(FD_DOR), 0x04);
+++    qtest_writeb(qts, FD(FD_MSR), 0x80);
+++    g_assert_cmphex(qtest_readb(qts, FD(FD_SRA)) & 0x80, ==, 0);
+++    qtest_clock_step(qts, 1000 * 1000);
+++    g_assert_cmphex(qtest_readb(qts, FD(FD_SRA)) & 0x80, ==, 0x80);
+++    qtest_writeb(qts, FD(FD_MSR), 0);
+++
+++    /* OpenBoot reads back what it wrote */
+++    fd_cmd(qts, specify, sizeof(specify));
+++    fd_cmd(qts, configure, sizeof(configure));
+++    fd_cmd(qts, dumpreg, sizeof(dumpreg));
+++    fd_result(qts, res, 10);
+++    g_assert_cmphex(res[4], ==, 0xc2);
+++    g_assert_cmphex(res[5], ==, 0x33);
+++    g_assert_cmphex(res[8], ==, 0x58);
+++
+++    /* one sector, then TC. The DMA bit is on, but there is no DMA */
+++    qtest_writeb(qts, FD(FD_DOR), 0x1c);
+++    fd_cmd(qts, rd, sizeof(rd));
+++    for (int i = 0; i < 512; i++) {
+++        g_assert_cmphex(qtest_readb(qts, FD(FD_DATA)), ==, 0xc5);
+++    }
+++    qtest_writeb(qts, AUXIO, 2);
+++    qtest_writeb(qts, AUXIO, 0);
+++    fd_result(qts, res, 7);
+++    g_assert_cmphex(res[0] & 0xc0, ==, 0);
+++    g_assert_cmphex(res[5], ==, 4);
+++
+++    /* OpenBoot takes one sector, and waits for the overrun */
+++    fd_cmd(qts, rd, sizeof(rd));
+++    for (int i = 0; i < 512; i++) {
+++        g_assert_cmphex(qtest_readb(qts, FD(FD_MSR)) & 0xf0, ==, 0xf0);
+++        qtest_readb(qts, FD(FD_DATA));
+++    }
+++    g_assert_cmphex(qtest_readb(qts, FD(FD_MSR)) & 0xf0, ==, 0xf0);
+++    qtest_clock_step(qts, 50 * 1000 * 1000);
+++    fd_result(qts, res, 7);
+++    g_assert_cmphex(res[0] & 0xc0, ==, 0x40);
+++    g_assert_cmphex(res[1], ==, 0x10);
+++
+++    /* OpenBoot's unit is 1, but the DOR has the drive: a seek to track 2 */
+++    fd_cmd(qts, seek, sizeof(seek));
+++    fd_cmd(qts, sensei, sizeof(sensei));
+++    fd_result(qts, res, 2);
+++    g_assert_cmphex(res[0], ==, 0x21);
+++    g_assert_cmphex(res[1], ==, 2);
+++
+++    /* TC in a sector that is written: the rest of it is zeros */
+++    fd_cmd(qts, wr, sizeof(wr));
+++    for (int i = 0; i < 100; i++) {
+++        qtest_writeb(qts, FD(FD_DATA), 0x11);
+++    }
+++    qtest_writeb(qts, AUXIO, 2);
+++    qtest_writeb(qts, AUXIO, 0);
+++    fd_result(qts, res, 7);
+++    g_assert_cmphex(res[0] & 0xc0, ==, 0);
+++    g_assert_cmphex(res[5], ==, 6);
+++
+++    /* the motor line of drive 3 ejects the disk, and QEMU lets go of it */
+++    g_assert_true(fd_inserted(qts));
+++    qtest_writeb(qts, FD(FD_DOR), 0x14);
+++    g_assert_true(fd_inserted(qts));
+++    qtest_writeb(qts, FD(FD_DOR), 0x94);
+++    qtest_writeb(qts, FD(FD_DOR), 0x14);
+++    g_assert_false(fd_inserted(qts));
+++    qtest_quit(qts);
+++
+++    g_assert_cmpint(pread(fd, sector, 1024, 4 * 512), ==, 1024);
+++    g_assert_cmphex(sector[99], ==, 0x11);
+++    g_assert_cmphex(sector[100], ==, 0);
+++    g_assert_cmphex(sector[511], ==, 0);
+++    g_assert_cmphex(sector[512], ==, 0xc5);
+++    close(fd);
+++    unlink(path);
+++}
+++
+++/* An empty UPA port for the second CPU, and the LED register keeps its value */
+++static void test_one_cpu(void)
+++{
+++    QTestState *qts = start("");
+++
+++    g_assert_cmphex(qtest_readq(qts, UPA_PORT(0)) >> 56, ==, 0xfc);
+++    g_assert_cmphex(qtest_readq(qts, UPA_PORT(1)) >> 56, !=, 0xfc);
+++    qtest_writeb(qts, LED, 0xff);
+++    g_assert_cmphex(qtest_readb(qts, LED), ==, 0xff);
+++    qtest_writeb(qts, LED, 0);
+++    g_assert_cmphex(qtest_readb(qts, LED), ==, 0);
+++    qtest_quit(qts);
+++}
+++
+++/*
+++ * system_powerdown presses the power button: the power fail interrupt, kept
+++ * until the guest enables it. It is sent once for each press.
+++ */
+++static void test_powerdown(void)
+++{
+++    QTestState *qts = start("");
+++
+++#define PFAIL_STATE (qtest_readq(qts, OBIO_INT_DIAG) >> PFAIL_STATE_SHIFT & 3)
+++    g_assert_cmphex(PFAIL_STATE, ==, 0);
+++    qtest_qmp_assert_success(qts, "{ 'execute': 'system_powerdown' }");
+++    g_assert_cmphex(PFAIL_STATE, ==, 1);
+++    qtest_writeq(qts, PFAIL_IMAP, IMAP_VALID);
+++    g_assert_cmphex(PFAIL_STATE, ==, 3);
+++    qtest_writeq(qts, PFAIL_ICLR, 0);
+++    g_assert_cmphex(PFAIL_STATE, ==, 0);
+++    qtest_quit(qts);
+++}
+++
+++int main(int argc, char **argv)
+++{
+++    int fd, ret;
+++
+++    g_test_init(&argc, &argv, NULL);
+++
+++    fd = g_file_open_tmp("ultra2-prom-XXXXXX", &prom, NULL);
+++    g_assert_cmpint(fd, >=, 0);
+++    g_assert_cmpint(write(fd, "OBMD", 4), ==, 4);
+++    g_assert_cmpint(ftruncate(fd, PROM_SIZE), ==, 0);
+++    close(fd);
+++
+++    qtest_add_func("/ultra2/memory", test_memory);
+++    qtest_add_func("/ultra2/reset-reason", test_reset_reason);
+++    qtest_add_func("/ultra2/nvram", test_nvram);
+++    qtest_add_func("/ultra2/feps-revision", test_feps_revision);
+++    qtest_add_func("/ultra2/sysio/strbuf-flush", test_strbuf_flush);
+++    qtest_add_func("/ultra2/sysio/timer", test_timer);
+++    qtest_add_func("/ultra2/fas366/inquiry", test_fas366_inquiry);
+++    qtest_add_func("/ultra2/fas366/fifo", test_fas366_fifo);
+++    qtest_add_func("/ultra2/fas366/dma-error", test_fas366_dma_error);
+++    qtest_add_func("/ultra2/zs-all-sent", test_zs_all_sent);
+++    qtest_add_func("/ultra2/zs-master-ie", test_zs_master_ie);
+++    qtest_add_func("/ultra2/one-cpu", test_one_cpu);
+++    qtest_add_func("/ultra2/powerdown", test_powerdown);
+++    qtest_add_func("/ultra2/cg6", test_cg6);
+++    qtest_add_func("/ultra2/floppy", test_floppy);
+++
+++    ret = g_test_run();
+++    unlink(prom);
+++    g_free(prom);
+++    return ret;
+++}
 diff --git a/debian/pve-qemu-kvm.lintian-overrides b/debian/pve-qemu-kvm.lintian-overrides
 index 6fb5116..799c744 100644
 --- a/debian/pve-qemu-kvm.lintian-overrides

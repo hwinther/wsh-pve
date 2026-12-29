@@ -1373,22 +1373,20 @@ merged; what is left of them is item 2 under "Next".
   the CD-ROM at SCSI ID 4), the PVE UI's machine and OS choices, and lab targets. The PROM
   (`ip24prom.bin`) and IRIX media are never published: the owner supplies them, as with Sun's
   firmware.
-- **Sun Ultra 2 (sun4u with SBus) in PVE.** tenox7/lemu#150, merged there on 2026-12-28
-  (read as of 2026-12-26, not built or run here), adds `-M ultra2` to LEMU: the UPA-to-SBus
-  bridge (SYSIO), FAS366 SCSI, on-board SBus hme, CS4231, cg6 or a Creator3D, one or two
-  UltraSPARC-II and Sun's OpenBoot 3.25. It reports Solaris 2.6 to 10, NetBSD, OpenBSD, FreeBSD and
-  Debian booting from disk. Taking it in means:
-  - the machine and its devices into the pve-qemu series, with the LEMU commits as `Origin:`
-    (LEMU-derived, so it never goes to QEMU);
-  - our FFB (`hw/display/ffb.c`: 3D, stencil, video modes, vertical retrace) at UPA port 0x1e instead
-    of the PR's own model, which is 2D only and another card variant (check the DAC and board IDs that
-    OpenBoot 3.25 and the drivers expect);
+- **Sun Ultra 2 (sun4u with SBus) in PVE.** The machine is in the pve-qemu series since 2026-12-29 (`wsh/0544`-`0557`, from
+  tenox7/lemu#150): one CPU, FAS366 SCSI, on-board hme, CS4231, cg6, Sun's OpenBoot 3.25. Solaris 9, NetBSD 11.1, Debian 13
+  and FreeBSD 12.4 boot from disk (`submodules/SPARC.md`, "The Sun Ultra 2"). Open:
+  - qemu-server and the web UI: a sparc64 profile for `ultra2` with 512, 1024, 1536 or 2048 MB, SCSI only (disk at ID 0, CD at
+    ID 6), one `sunhme`, `vga` cg6, none or serial, one socket and core, and the PROM required. `debian/parse-machines.pl` in
+    pve-qemu lists only `sun4*` and `SS-*`, so the machine isn't in PVE's list yet. `qm shutdown` reaches
+    FreeBSD, but Solaris 9 and NetBSD ignore the power button (`wsh/0556`);
   - the PROM by the same route as the other Sun PROMs (never in this repository);
-  - the machine in qemu-server and the web UI, and lab targets.
-
-  The pull request's fixes to code we already have (`%pil`, interrupts at TL 1, the cg6's text and
-  shapes, the Sun mouse, the ESCC's RR1) are taken ahead of it, `wsh/0473`-`0483`; drop them from the
-  intake.
+  - lab targets with an installation from CD to login on the machine itself;
+  - the second CPU: LEMU's queue of interrupt vectors in `target/sparc`, a CPU number in `ASI_UPA_CONFIG`, idle halt with two
+    CPUs. The queue touches every sun4u guest, so with its own before and after tests;
+  - the Creator3D at UPA port 0x1e with our model (`hw/display/ffb.c`) instead of LEMU's 2D one; check what OpenBoot 3.25 and
+    the drivers expect of its IDs;
+  - OpenBIOS has no driver for the SYSIO or the FAS366; nothing planned.
 - **Host OpenGL for Solaris on the Creator3D and the cg14 (optional, off by default).** LEMU's
   `hw/display/hostgl/` (2026-12-23, GPL-2.0-or-later) runs a guest library's OpenGL calls on the
   host's OpenGL (EGL on Linux) in its own thread and puts finished frames into the display's

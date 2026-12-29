@@ -453,6 +453,11 @@ maintains the patches.
 | `0550-hw-scsi-esp-the-FIFO-and-the-target-IDs-of-a-FAS366` | ESP: the 16-bit FIFO, the second status register and the 16 target IDs of a FAS366. Only the Ultra 2 turns them on | [LEMU `ab070bdf`](https://github.com/tenox7/lemu/commit/ab070bdf53486ccd6e0aa95904e5027b1f551b09), [LEMU `206cafbd`](https://github.com/tenox7/lemu/commit/206cafbd2846274e9c9a463893bf4e392f3cee35) ([#150](https://github.com/tenox7/lemu/pull/150)) | not in QEMU (LEMU origin, never proposed there) |
 | `0551-hw-display-cg6-a-slot-number-for-the-names-of-its-RA` | cg6: an optional slot number in the names of its RAM blocks; without it, as on sun4m, the names stay | [LEMU `a409b8ab`](https://github.com/tenox7/lemu/commit/a409b8abf8aff73ee35fce120b5f7ede8a31fbc1) ([#150](https://github.com/tenox7/lemu/pull/150)) | not in QEMU (LEMU origin, never proposed there) |
 | `0552-hw-scsi-scsi-disk-the-format-device-page-behind-an-o` | SCSI disk: the format device page (MODE SENSE page 3) behind `quirk_mode_page_format_device`, off by default | [LEMU `bc8698da`](https://github.com/tenox7/lemu/commit/bc8698da4f63060aff75497a7f24bbbfbdb36146), [LEMU `1b742441`](https://github.com/tenox7/lemu/commit/1b742441e4f56556d9b79ca197ba3ea48e320eb7) (the second is in [#150](https://github.com/tenox7/lemu/pull/150)) | not in QEMU (LEMU origin, never proposed there) |
+| `0553-hw-scsi-add-the-FAS366-with-its-SBus-DMA-engine` | The Ultra 2's SCSI controller: a FAS366 and its SBus DMA engine | [LEMU `ab070bdf`](https://github.com/tenox7/lemu/commit/ab070bdf53486ccd6e0aa95904e5027b1f551b09) ([#150](https://github.com/tenox7/lemu/pull/150)) | not in QEMU (LEMU origin, never proposed there) |
+| `0554-hw-net-sunhme-add-the-on-board-HME-of-SBus-sun4u-mac` | The on-board HME of an SBus sun4u: the chip without the PCI card | [LEMU `18231580`](https://github.com/tenox7/lemu/commit/18231580b706a92e3b0a4229b47be16ef127f118) ([#150](https://github.com/tenox7/lemu/pull/150)) | not in QEMU (LEMU origin, never proposed there) |
+| `0555-hw-sparc64-add-the-Sun-Ultra-2-an-SBus-sun4u-machine` | `-M ultra2`: the SYSIO and the machine, one CPU, needs Sun's OpenBoot 3.25 ("The Sun Ultra 2") | [LEMU `58e7ef91`](https://github.com/tenox7/lemu/commit/58e7ef91e65dc1037b243c512ab998a0db722471), [LEMU `1ab40d94`](https://github.com/tenox7/lemu/commit/1ab40d946eb22cce4f3fbd974cbd7cedef8f7422), [LEMU `66aac634`](https://github.com/tenox7/lemu/commit/66aac6343e6c4693cc6e275d833aec3f7231d633), [LEMU `c741899c`](https://github.com/tenox7/lemu/commit/c741899c19ea6511178bd982b4459bb53345aef0), [LEMU `001194f5`](https://github.com/tenox7/lemu/commit/001194f563878cfab9c0578baea0aa588f2d198b), [LEMU `6cc30c57`](https://github.com/tenox7/lemu/commit/6cc30c57e46b9f204b492dca62324163f5ead18f), [LEMU `e54b2d21`](https://github.com/tenox7/lemu/commit/e54b2d21a739f51380b76fec837657f7895cc005), [LEMU `80474671`](https://github.com/tenox7/lemu/commit/8047467181d28d90d1d16fbfb97c15f0f221ff25), [LEMU `a409b8ab`](https://github.com/tenox7/lemu/commit/a409b8abf8aff73ee35fce120b5f7ede8a31fbc1) ([#150](https://github.com/tenox7/lemu/pull/150)) | not in QEMU (LEMU origin, never proposed there) |
+| `0556-hw-sparc64-ultra2-the-power-button` | Ultra 2: `system_powerdown` raises the SYSIO's power fail interrupt, as the button does. FreeBSD 12.4 shuts down on it; Solaris 9 and NetBSD 11.1 don't enable the interrupt | ours, for the LEMU-derived machine | not proposed: the machine is never sent to QEMU |
+| `0557-tests-qtest-test-the-Ultra-2-s-own-devices` | qtest `ultra2-test`, 15 cases, with an empty image as PROM | [LEMU `f44efc8c`](https://github.com/tenox7/lemu/commit/f44efc8ce97f5c55e262f675185ac908a884624c) ([#150](https://github.com/tenox7/lemu/pull/150)) | not in QEMU (LEMU origin, never proposed there) |
 
 The ESCC, cg3, SunOS idle, `%fsr` (0026) and CS4231 sound (0028-0029) patches are by Antoni Sawicki, from [LEMU](https://github.com/tenox7/lemu), a QEMU
 fork for vintage machines (GPLv2, like QEMU). LEMU states that its code won't be sent to QEMU, so we
@@ -10735,6 +10740,67 @@ with `firewall=1`, OpenBIOS): Solaris 9 and NetBSD 11.1 have their own address o
 pass the MAC filter. With 11.1.3-7+wsh8 and 9.2.26+wsh16 everything from net1 was dropped.
 
 Not tested: a live migration between two nodes.
+
+### The Sun Ultra 2, `-M ultra2` (`wsh/0553`-`0557`, `openbios/cgsix`, 2026-12-29)
+
+LEMU's Ultra 2 with one CPU: a sun4u machine with SBus instead of PCI. qemu-server and the web UI don't offer it yet
+(ROADMAP.md, "Sun Ultra 2").
+
+| Part | Model |
+| --- | --- |
+| CPU, memory | one UltraSPARC-II at 302 MHz; 512, 1024, 1536 or 2048 MB |
+| Bridge | SYSIO: UPA to SBus, IOMMU, streaming buffer, interrupts, two timers (`hw/sparc64/sun4u_sysio.c`) |
+| Disks | FAS366, wide SCSI, IDs 0-15, 7 is the controller; OpenBoot boots `disk` at ID 0 and `cdrom` at ID 6 |
+| Network | the on-board HME, `-net nic,model=sunhme` |
+| Display | `-vga cg6` in SBus slot 2, or `-vga none` with a serial console |
+| Sound | CS4231, playback |
+| Other | two serial ports, keyboard and mouse, floppy, parallel port |
+
+**Firmware.** Only Sun's OpenBoot 3.25 (`-bios ultra2-obp-3.25.bin`, 1 MB) starts it. It is Sun's and not in the package; the
+machine ends with a message without it, and with another file. OpenBIOS has nothing for the SYSIO or the FAS366, and the
+machine does not take it.
+
+**Different from LEMU.**
+
+- One CPU. `-smp 2` ends with `Invalid SMP CPUs 2. The max CPUs supported by machine 'ultra2' is 1`. The second CPU needs the
+  vector queue in `target/sparc`, which every sun4u guest would get.
+- No Creator3D and no other SBus cards. The cg6 sits on the board's bus, not in a slot that `-device` can use.
+- The idle halt is ours (`target/sparc/sparc64_idle.c`), as on sun4u. OpenBoot's `ok` prompt still takes a whole core.
+- `system_powerdown` raises the SYSIO's power fail interrupt (`wsh/0556`), as the button does. FreeBSD 12.4
+  logs `Power failure detected` and is off 12 s later. Solaris 9 (with `powerd` running) and NetBSD 11.1 did nothing in
+  240 s: they never enable that interrupt (its mapping register reads 0x7e5, in FreeBSD 0x800007e5). Shut those down in the
+  guest. Not tried in Debian.
+- The cg6's FCode gives `interrupts` 5 on this machine. On sun4m it still gives `intr`; on an SS-20 with Sun's PROM the
+  card's properties and the screen are the same as before.
+
+**Guests**, on disks installed on sun4u and moved over (new device paths in the `vfstab`, `fstab` or boot loader; Linux needs
+`sun_esp` and `sunhme` in its initramfs):
+
+| | Solaris 9 9/05 | NetBSD 11.1 | Debian 13 (7.0.12) | FreeBSD 12.4 |
+| --- | --- | --- | --- | --- |
+| Boot from disk to login | 45-70 s | 49-60 s | 152 s | 63 s |
+| Boot from CD | shell of `boot cdrom -s` | installer after 35 s | installer's first question after 52 s | not tried |
+| Idle, of one host core | 3.1% | 3.5% | 5.6% | not measured |
+| File written, read back, same checksum | 64 MB | 48 MB | 48 MB, page cache dropped | not tried |
+| Raw read from the disk | 188 MB in 1.0 s | 57 MB/s | 300 MB in 0.6 s | not tried |
+| Floppy | 1.44 MB read, same checksum; `eject` empties the drive | not tried | not tried | no driver |
+| Ping to the gateway | 5 of 5 | 5 of 5 | 5 of 5 | not tried |
+| A 400 Hz tone of 3 s, recorded | 400.0 Hz, 3.0 s, no gap | the same | the same | not tried |
+| Snapshot with RAM, then rollback | passed | passed | passed | not tried |
+| Live migration, then start from a RAM snapshot | passed | passed | not tried | not tried |
+| Shut down in the guest | 28 s | 8 s | 7 s | by the button, 12 s |
+
+**Screen.** With `-vga cg6` OpenBoot's banner and Solaris 9's boot are on the card (1152x900), up to `console login:`. This
+Solaris says `Can't find driver for console framebuffer`: the disk was installed on another card, so OpenBoot draws its
+console. NetBSD 11.1's own driver takes the card (`cgsix0 at sbus0 slot 2 offset 0x0 vector 5 ipl 5`), and a login
+with the keyboard works there.
+
+**Not tested:** an installation on this machine from start to end, writing a floppy, recording, the parallel port, anything through PVE, X on
+the cg6, OpenBSD, Solaris 2.6 to 8 and 10 (LEMU reports them working), more than 1024 MB, and a
+long run. In OpenBoot `test net` and `probe-scsi` pass; `test floppy` passes with a disk in the drive
+and fails without one.
+
+`tests/qtest/ultra2-test` has 15 cases. They use an empty image as PROM, so no build and no CI needs Sun's.
 
 ### Shared devices for the Sun Ultra 2 (`wsh/0544`-`0552`, 2026-12-29)
 
