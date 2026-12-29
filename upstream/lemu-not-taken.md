@@ -80,8 +80,17 @@ section "x86".
 merged too (2026-12-18); the patches in it now have `Applied-Upstream:`. Details in lemu-port.md.
 
 [#150](https://github.com/tenox7/lemu/pull/150) (the Ultra 2) and [#145](https://github.com/tenox7/lemu/pull/145) were merged on 2026-12-28. Their small
-fixes that also apply here are carried: `wsh/0473`-`0485` and `0532` (lemu-port.md). Left out: the machine and its
-devices (ROADMAP.md, "Sun Ultra 2"). `wsh/0532` is
+fixes that also apply here are carried: `wsh/0473`-`0485` and `0532` (lemu-port.md). The machine with one CPU is carried
+since 2026-12-29, `wsh/0544`-`0557`. Left out of it (ROADMAP.md, "Sun Ultra 2"):
+
+- the second CPU: the queue of 16 interrupt vectors per CPU in `target/sparc`, the CPU number in `ASI_UPA_CONFIG` and the
+  arbitration of the CPUs' LEDs;
+- the Creator3D and its FCode, and the SBus slots with their cards;
+- `hw/sparc64`'s own idle halt: ours (`target/sparc/sparc64_idle.c`) finds the same loops;
+- the CS4231's rules for late buffers: ours are `wsh/0372`, `0373` and `0452`;
+- the floppy's TC and DUMPREG on every machine: only the Ultra 2 has them here (`chip-pio`).
+
+`wsh/0532` is
 [`6297443ae1`](https://github.com/tenox7/lemu/commit/6297443ae15945edea56ba293166923d14fdb79a), an ESCC Tx interrupt kept when one CPU resets it while another
 writes the next character: FreeBSD with two CPUs hits it on the Ultra 2; it did not show in a guest here
 (`submodules/SPARC.md`, "The Creator3D's buffers B and C in a migration").
