@@ -442,6 +442,8 @@ maintains the patches.
 | `0539-hw-display-ffb-a-statement-per-line-as-checkpatch-wa` | `ffb.c`: checkpatch's 18 errors. Style only, the same machine code | ours | not proposed yet |
 | `0540-tests-qtest-test-a-CS4231-stream-loaded-on-the-PMI-o` | `sun4m-cs4231-test` `pmi-chain`: OpenBSD's way, each buffer loaded only on the PMI of the one before; 20 buffers of 5 ms without a gap. Changed: it counts the PMIs, not the PIs ("Two PIs around an empty pipe") | [LEMU `3590e842`](https://github.com/tenox7/lemu/commit/3590e84227) by Jade Nekotenshi, its test only | not in QEMU (tests LEMU code) |
 | `0541-tests-qtest-test-the-CS4231-with-each-driver-s-way-t` | `sun4m-cs4231-test` `driver-pmi`, `driver-pi`, `driver-pi-no-pmi`: the interrupt handlers of OpenBSD, NetBSD and Linux play 20 buffers, once with an answer 12 ms late; every buffer loaded and counted once. 35 cases in all | ours | not in QEMU (tests LEMU code) |
+| `0542-hw-audio-cs4231-hold-a-buffer-s-PI-back-while-a-PMI` | The PI of a buffer waits until the driver has cleared the PMI before it, and a write to I24 leaves the codec's INT set while the APC has a playback interrupt pending. Linux stopped playing for good at the first PI it answered later than a buffer lasts ("Linux stops after a late answer") | ours, on LEMU's CS4231 | not in QEMU (LEMU code) |
+| `0543-tests-qtest-test-the-CS4231-with-Linux-s-interrupt-h` | `sun4m-cs4231-test` `linux-in-time`, `linux-late`, `linux-late-twice`, `linux-late-often`, `linux-late-inside`: Linux's whole interrupt handler; `pi-after-pmi`: the order of the two, also over a migration. All but `linux-in-time` fail without 0542. 41 cases in all | ours | not in QEMU (tests LEMU code) |
 
 The ESCC, cg3, SunOS idle, `%fsr` (0026) and CS4231 sound (0028-0029) patches are by Antoni Sawicki, from [LEMU](https://github.com/tenox7/lemu), a QEMU
 fork for vintage machines (GPLv2, like QEMU). LEMU states that its code won't be sent to QEMU, so we
@@ -3726,10 +3728,83 @@ All sound was 400 Hz, with no gap but those named. The two gaps came on a host b
 `cat` often loses up to 0.12 s, on both builds; its pipe never ran empty in these runs, so the PI in question was
 never raised. Why it loses it was not looked into.
 
-**Seen on the way, not changed.** Linux still stops for good when the interrupt after a late answer is itself
-answered more than 1 ms late: the PI of the new buffer then arrives together with the PMI, and Linux ignores it. A
-qtest with both answers late stops at 11 of 20 buffers, with 0372 and without it. This may be the stop of fbDOOM and
-of wisp's `soundtest` in `ROADMAP.md`. Holding that PI until the PMI is cleared might help; not tried.
+**Seen on the way.** A qtest with two late answers in a row stopped Linux at 11 of 20 buffers, with 0372 and without
+it. That was fixed next (0542, below); in a real guest one late answer was enough.
+
+### Linux stops after a late answer (pve-qemu `wsh/0542`-`0543`, 2026-12-29)
+
+Linux's sound on the SS-5 stopped for good at the first PI that Linux answered later than a buffer lasts. A busy host
+is enough for that when the buffers are short: fbDOOM's have 1024 bytes, 5.8 ms. The program gets `EIO` (`errno=5`)
+after ALSA's timeout.
+
+**What happened,** from the trace of Debian 4.0 (2.6.18) on the model before 0542 (the first two times are
+calculated from the start of buffer 1):
+
+| Time | Event |
+| --- | --- |
+| 0 | the codec starts buffer 2: PI |
+| 5.8 ms | buffer 2 has ended; its PMI waits, as the PI is not cleared yet (0122, for SunOS) |
+| 6.0 ms | Linux writes the CSR back, which clears the PI. The PMI comes at once, in the middle of the handler |
+| 6.3 ms | the same handler loads buffer 3 and at its end clears I24, and the codec's INT with it |
+| to 7.3 ms | the line stays up for the PMI, but Linux ignores an interrupt without INT and clears nothing |
+| 7.3 ms | buffer 3 starts: its PI, with INT, joins the PMI in the CSR |
+| 7.4 ms | Linux reads PI and PMI together, ignores both and loads nothing. Nothing comes after that |
+
+The qtest `driver-pi-no-pmi` (0541) has no INT and no I24, so there one late answer did no harm.
+
+**The fix** has two halves:
+
+- the PI of a buffer waits until the driver has cleared the PMI before it, as the PMI already waited for a PI. PD
+  stays clear until that PI;
+- a write to I24 leaves INT and PI set while the APC has an enabled playback interrupt pending. A write to the
+  codec's status register still clears them all (0126).
+
+| `sun4m-cs4231-test` | before | PI waits only | INT stays only | both (0542) |
+| --- | --- | --- | --- | --- |
+| `linux-late`: one answer 12 ms late | 11 of 20 | 11 of 20, line up for ever | 20 of 20 | 20 of 20 |
+| `linux-late-twice`: the next one late too | 11 | 11, line up | 11 | 20 |
+| `linux-late-often`: every answer late | 11 | 11, line up | 11 | 20 |
+| `linux-late-inside`: held up in the handler | 11, line up | 11, line up | 11 (20 when only the handler is held up) | 20 |
+| all cases | 36 of 41 | 36 | 37 | 41 |
+
+**In guests.** QEMU was held up with `SIGSTOP` for the given time about every 150 ms, as a busy host does:
+
+| Guest | Buffers | Held up | Before | With 0542 |
+| --- | --- | --- | --- | --- |
+| Debian 4.0 (Linux 2.6.18), 6 s of 44.1 kHz stereo to `/dev/dsp` | 1024 bytes, 5.8 ms (fbDOOM's) | not at all | stops after 0.04 s | whole |
+| | | 8 ms; 13 ms; 8 and 2 ms in turns; 20 ms | stops after 0.45-0.56 s, 4 of 4 | whole, 4 of 4 |
+| wisp's `soundtest 440 5000` (Linux 7.3.8) | 4096 bytes, 23 ms | not at all, twice | whole | whole |
+| | | 13, 20, 30, 20 and 2, 40 ms | `errno=5` at 13, 30 and 40 ms | whole, 5 of 5 |
+
+"Whole" is every sample played: 6.0 s of sound in the wav file for each play in Debian. The time QEMU was held up is
+still heard as gaps, 17 ms at most. The host's load was 3 to 9 on 14 CPUs in these runs.
+
+**Is it Linux's fault?** Partly: it ignores a PI that comes with a PMI. A real SS-5 could stop the same way if an
+interrupt waited longer than a buffer, but its CPU answers in microseconds, and no APC document was found that says
+what the chip shows then. The stop here came from two things of the model: it brought the PMI that it had held back
+itself in the middle of the handler, and lost its INT.
+
+**Other guests,** a 3 s tone of 400 Hz into a wav file, before and with 0542:
+
+| Guest | Before | With 0542 |
+| --- | --- | --- |
+| Debian 4.0 (Linux 2.6.18), `cat` | 3.000 s | 3.000 s |
+| Red Hat 6.2 (Linux 2.2.14), `cat` | 3.000 s | 3.000 s |
+| Solaris 2.6, `cat`; `close()` returns | 3.000 s, back after 3.3 s | 3.000 s, back after 3.2 s |
+| Solaris 2.6, `audioplay` | 3.000 s | 3.000 s |
+| Solaris 9, `audioplay` | 3.000 s | 3.000 s |
+| NetBSD 11.1, `cat` | 3.000 s | 3.000 s |
+| OpenBSD 5.9, `cat` | 2.996 s, 150 PMIs, 151 loads | 2.996 s, the same counts |
+| SunOS 4.1.4, `cat` after a play stopped with Ctrl-C | 3.000 s | 3.000 s, the same counts |
+
+One run each, 400 Hz without a gap.
+
+The saved state is the same as in the published 11.1.3-7+wsh12 (`-dump-vmstate` of the SS-4 and SS-5 identical).
+Debian played 40 s without an error while it moved between a build of that version and one with 0542, both ways,
+by live migration and by PVE's RAM snapshot.
+
+Not covered: the same loss of INT for a capture interrupt (Linux recording), fbDOOM itself (its programs are not in
+the lab) and the browser's build, which needs a new QEMU.
 
 ### The codecs' internal paths (pve-qemu `wsh/0412`-`0415`, 2026-12-23)
 
