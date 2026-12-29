@@ -79,11 +79,12 @@ section "x86".
 `wsh/0256` (2026-12-17); its DBRI replaced our wsh/0057, 0066-0067 and 0210. #35 (our SS-600MP series) is
 merged too (2026-12-18); the patches in it now have `Applied-Upstream:`. Details in lemu-port.md.
 
-[#150](https://github.com/tenox7/lemu/pull/150) (the Ultra 2) and [#145](https://github.com/tenox7/lemu/pull/145) are open (2026-12-26). Their small
-fixes that also apply here are carried: `wsh/0473`-`0485` (lemu-port.md). Left out: the machine and its
-devices (ROADMAP.md, "Sun Ultra 2"), and
+[#150](https://github.com/tenox7/lemu/pull/150) (the Ultra 2) and [#145](https://github.com/tenox7/lemu/pull/145) were merged on 2026-12-28. Their small
+fixes that also apply here are carried: `wsh/0473`-`0485` and `0532` (lemu-port.md). Left out: the machine and its
+devices (ROADMAP.md, "Sun Ultra 2"). `wsh/0532` is
 [`6297443ae1`](https://github.com/tenox7/lemu/commit/6297443ae15945edea56ba293166923d14fdb79a), an ESCC Tx interrupt kept when one CPU resets it while another
-writes the next character: FreeBSD with two CPUs hits it on the Ultra 2; no guest here is known to.
+writes the next character: FreeBSD with two CPUs hits it on the Ultra 2; it did not show in a guest here
+(`submodules/SPARC.md`, "The Creator3D's buffers B and C in a migration").
 
 ## LEMU's MCP
 
@@ -103,7 +104,7 @@ one to look at again for a dial-in line in the retro network work.
 
 ## Elsewhere
 
-- MW0MWZ/UltraViolet (source of the Rage Pro) also models an FFB (Creator3D) and an EBus CS4231 for sun4u. Not
-  in LEMU. wsh-pve now has both, written from the open drivers instead: the Ultra 5/10's CS4231 on the EBus
-  (#755) and the Creator3D (#757).
+- MW0MWZ/UltraViolet (source of the Rage Pro) also models an FFB (Creator3D) and an EBus CS4231 for sun4u.
+  LEMU's `master` has another FFB since #150 (`hw/display/sun_ffb.c`, for the Ultra 2). wsh-pve has both,
+  written from the open drivers instead: the Ultra 5/10's CS4231 on the EBus (#755) and the Creator3D (#757).
 - jadenekotenshi/qemu branch `cs4231-audio`: CS4231 ADPCM and companded capture (`608ef3fb6f`), left out of LEMU #22.
