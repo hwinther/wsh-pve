@@ -1,8 +1,15 @@
 diff --git a/debian/changelog b/debian/changelog
-index 97b459f..ff691fa 100644
+index 97b459f..d774a13 100644
 --- a/debian/changelog
 +++ b/debian/changelog
-@@ -1,10 +1,93 @@
+@@ -1,10 +1,100 @@
++pve-qemu-kvm (11.1.3-7+wsh13) trixie; urgency=medium
++
++  * fix(pve-qemu): migrate all of what the Creator3D draws, and keep a
++    serial Tx interrupt with two CPUs (#906)
++
++ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Tue, 29 Dec 2026 08:26:46 +0000
++
 +pve-qemu-kvm (11.1.3-7+wsh12) trixie; urgency=medium
 +
 +  * fix(pve-qemu): survive read errors and resets with busy disks on the
