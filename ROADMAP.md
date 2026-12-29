@@ -1376,12 +1376,9 @@ merged; what is left of them is item 2 under "Next".
 - **Sun Ultra 2 (sun4u with SBus) in PVE.** The machine is in the pve-qemu series since 2026-12-29 (`wsh/0544`-`0557`, from
   tenox7/lemu#150): one CPU, FAS366 SCSI, on-board hme, CS4231, cg6, Sun's OpenBoot 3.25. Solaris 9, NetBSD 11.1, Debian 13
   and FreeBSD 12.4 boot from disk (`submodules/SPARC.md`, "The Sun Ultra 2"). Open:
-  - qemu-server and the web UI: a sparc64 profile for `ultra2` with 512, 1024, 1536 or 2048 MB, SCSI only (disk at ID 0, CD at
-    ID 6), one `sunhme`, `vga` cg6, none or serial, one socket and core, and the PROM required. `debian/parse-machines.pl` in
-    pve-qemu lists only `sun4*` and `SS-*`, so the machine isn't in PVE's list yet. `qm shutdown` reaches
-    FreeBSD, but Solaris 9 and NetBSD ignore the power button (`wsh/0556`);
-  - the PROM by the same route as the other Sun PROMs (never in this repository);
-  - lab targets with an installation from CD to login on the machine itself;
+  - a test on a real node: a live migration between two nodes, backup and restore;
+  - `qm shutdown` in Solaris 9, NetBSD and Debian, which ignore the power button (`wsh/0556`): no fix planned, PVE says to shut down
+    in the guest;
   - the second CPU: LEMU's queue of interrupt vectors in `target/sparc`, a CPU number in `ASI_UPA_CONFIG`, idle halt with two
     CPUs. The queue touches every sun4u guest, so with its own before and after tests;
   - the Creator3D at UPA port 0x1e with our model (`hw/display/ffb.c`) instead of LEMU's 2D one; check what OpenBoot 3.25 and

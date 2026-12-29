@@ -10743,8 +10743,8 @@ Not tested: a live migration between two nodes.
 
 ### The Sun Ultra 2, `-M ultra2` (`wsh/0553`-`0557`, `openbios/cgsix`, 2026-12-29)
 
-LEMU's Ultra 2 with one CPU: a sun4u machine with SBus instead of PCI. qemu-server and the web UI don't offer it yet
-(ROADMAP.md, "Sun Ultra 2").
+LEMU's Ultra 2 with one CPU: a sun4u machine with SBus instead of PCI. Through PVE: "The Sun Ultra 2 through
+PVE" below.
 
 | Part | Model |
 | --- | --- |
@@ -10769,7 +10769,7 @@ machine does not take it.
 - `system_powerdown` raises the SYSIO's power fail interrupt (`wsh/0556`), as the button does. FreeBSD 12.4
   logs `Power failure detected` and is off 12 s later. Solaris 9 (with `powerd` running) and NetBSD 11.1 did nothing in
   240 s: they never enable that interrupt (its mapping register reads 0x7e5, in FreeBSD 0x800007e5). Shut those down in the
-  guest. Not tried in Debian.
+  guest. Debian 13 the same, tested later through PVE.
 - The cg6's FCode gives `interrupts` 5 on this machine. On sun4m it still gives `intr`; on an SS-20 with Sun's PROM the
   card's properties and the screen are the same as before.
 
@@ -10795,12 +10795,101 @@ Solaris says `Can't find driver for console framebuffer`: the disk was installed
 console. NetBSD 11.1's own driver takes the card (`cgsix0 at sbus0 slot 2 offset 0x0 vector 5 ipl 5`), and a login
 with the keyboard works there.
 
-**Not tested:** an installation on this machine from start to end, writing a floppy, recording, the parallel port, anything through PVE, X on
+**Not tested:** writing a floppy, recording, the parallel port, X on
 the cg6, OpenBSD, Solaris 2.6 to 8 and 10 (LEMU reports them working), more than 1024 MB, and a
 long run. In OpenBoot `test net` and `probe-scsi` pass; `test floppy` passes with a disk in the drive
 and fails without one.
 
 `tests/qtest/ultra2-test` has 15 cases. They use an empty image as PROM, so no build and no CI needs Sun's.
+
+### The Sun Ultra 2 through PVE (qemu-server, pve-manager, 2026-12-29)
+
+`arch: sparc64`, `machine: ultra2`. qemu-server holds the profile as `$SPARC64_ULTRA2_PROFILE` in
+`PVE::QemuServer::Machine`; pve-manager mirrors it in `PVE.qemu.Architecture.sparc64Ultra2Profile`.
+
+| Setting | Takes |
+| --- | --- |
+| `bios` | `ultra2-obp-3.25.bin` only, also when unset |
+| CPU, memory | one CPU; 512, 1024, 1536 or 2048 MB (1024 in the wizard) |
+| Disks, CD-ROMs | `scsi0` to `scsi15`, `scsiN` is SCSI ID N; not `scsi7`, the controller. Disk on `scsi0`, CD on `scsi6` in the wizard |
+| `net0` | one `sunhme` |
+| `vga` | `cg6` (default), `serial0`, `none` |
+| `audio0` | `device=cs4231`, with the drivers of the other Sun machines |
+| Other | `serial0`, `serial1`, one floppy drive (`floppy0`) |
+
+Everything else is refused on create, change and start, with a message that names what the machine takes: more CPUs, `cpu`,
+other memory sizes, displays and NICs, IDE, SATA and VirtIO disks, USB, PCI, RNG, virtiofs, watchdog, NUMA, balloon,
+CPU and memory hotplug, cloud-init, the guest agent, EFI and TPM disks. The machine of a VM can't be changed to or from
+`ultra2`. sun4u, sun4v-ldom and all other machines get the same command lines as before (qemu-server's
+`cfg2cmd` tests, none of the existing results changed).
+
+**The command line** for the wizard's layout with a serial console (shortened to what is special here):
+
+```
+/usr/bin/qemu-system-sparc64 ... -bios ultra2-obp-3.25.bin -smp 1,sockets=1,cores=1,maxcpus=1 -nodefaults
+  -prom-env boot-device=disk -nographic -m 1024 -serial chardev:serial0
+  -device scsi-hd,channel=0,scsi-id=0,lun=0,drive=drive-scsi0,id=scsi0,...
+  -device scsi-cd,channel=0,scsi-id=6,lun=0,id=scsi6,...
+  -netdev type=tap,id=net0,... -net nic,model=sunhme,macaddr=...,netdev=net0
+  -machine accel=tcg,type=ultra2+pve0
+```
+
+**Boot order.** `boot: order=` becomes OpenBoot's `boot-device`: `disk` for `scsi0`, `cdrom` for `scsi6`, the
+device path for other IDs (`/sbus@1f,0/SUNW,fas@e,8800000/sd@a,0` for `scsi10`). OpenBoot tries them in order, so an empty disk
+in front of the CD falls through to the CD.
+
+**An empty CD-ROM drive is left out.** To open one, OpenBoot 3.25 repeats READ CAPACITY for as long as the drive answers
+"no medium" (sense 2/3a/00): `boot cdrom` with an empty drive was not back at `ok` after 300 s. Debian's GRUB opens every
+drive when it looks for its disk, so an installed Debian hung at `Booting a command list` once the CD was ejected. Whether a real Ultra 2
+does the same is not known. qemu-server therefore starts the VM without an empty drive, as it does for sun4v-ldom. Ejecting a CD, and putting one into an
+empty drive, are pending until the next start. Changing one CD for another works on the running VM.
+
+**The PROM** is Sun's and in no package. `wsh-sun-proms install --source <your source> ultra2-obp-3.25.bin` puts it in
+`/usr/share/kvm` and checks its SHA-256. A VM can be created without it; its start ends with a message that names the file and
+this command.
+
+**`qm shutdown`** presses the power button (`wsh/0556`), as on the real machine. FreeBSD 12.4 shuts down on it (`wsh/0556`,
+tested without PVE). Solaris 9, NetBSD 11.1 and Debian 13 never enable the button's interrupt (Debian's `/proc/interrupts` has no
+line for it), so nothing happens in them, and we add no hardware the machine doesn't have. The task then ends after its timeout with
+`ultra2: the guest did not react to the power button. Solaris, NetBSD and Linux ignore it on this machine: shut down inside the
+guest (init 5, shutdown -p now, poweroff)`, and the guest runs on. Inside the guest the power-off works, and the VM stops.
+`vzdump --mode stop` uses the same command, so it fails after `stopwait` and leaves the VM running; `--mode snapshot` works.
+
+**The `ok` prompt takes a whole host core.** OpenBoot polls the keyboard and the serial port in a loop and never halts the CPU.
+Stop a VM that stands there, or boot it.
+
+**Installed from CD to disk** by the lab (`e2e/sparc`, `sol9-ultra2`, `netbsd111-ultra2`, `debian13-ultra2`) on this machine, with
+qemu-server's command line, in a one-node PVE container under TCG:
+
+| Guest | Installation | First boot | Check | Total |
+| --- | --- | --- | --- | --- |
+| Solaris 9 9/05, End User, Sun-labelled 9G disk | 1853 s | 279 s | 93 s | 37.4 min |
+| NetBSD 11.1, without X11, blank 8 GiB disk | 326 s | 140 s | 86 s | 9.5 min |
+| Debian 13 (sid), blank 8 GiB disk | 2700 s | 198 s | 191 s | 52 min |
+
+Debian's first boot failed at first, on the empty CD-ROM drive above; first boot and check ran again with the change.
+
+Then on the same disks, with 2048 MB and the disk as qcow2:
+
+| | Solaris 9 | NetBSD 11.1 | Debian 13 |
+| --- | --- | --- | --- |
+| Start to login | 50 s | 57 s | 155 s |
+| `ping`, 5 packets | 5/5 | 5/5 | 5/5 |
+| 3 s of 400 Hz through `audio0` (`driver=wav`) | 400.0 Hz, 3.0 s, no gap | 400.0 Hz, 3.0 s, no gap | the same, after the PCM volume is set (Linux starts muted) |
+| `qm snapshot --vmstate 1`, `qm rollback`: shell and file as before, network | yes | yes | yes |
+| `qm shutdown --timeout 40` | warning, guest runs on | the same | the same |
+| Power-off in the guest | VM stopped | VM stopped | VM stopped |
+| The disk as `scsi10` | OpenBoot starts it; stops at `fsck`, its `vfstab` names `c0t0d0` | boots | boots |
+
+Also NetBSD: backup in snapshot mode, restore to another VM, and that VM boots. NetBSD's CD on the cg6 with a floppy drive: the installer's
+first screen.
+
+Two answers differ from sun4u. Solaris 9 asks `Do you want Power Management turned on`; the lab says no, because with yes Solaris
+may shut an idle machine down. And its Web Start says `No Disks found.` to a blank SCSI disk, as on sun4m, so the disk needs a Sun label
+first (a blank IDE disk on sun4u it labels itself).
+
+**Not tested through PVE:** a real node, live migration between two nodes, a backup to PBS, FreeBSD, X
+on the cg6.
 
 ### Shared devices for the Sun Ultra 2 (`wsh/0544`-`0552`, 2026-12-29)
 
@@ -12489,13 +12578,14 @@ and builds the command from it; pve-manager mirrors it in `PVE.qemu.Architecture
 - CPUs: sockets x cores, one by default. 2-4 only on SS-10/SS-20 with OpenBIOS and only with
   `pve-qemu-kvm` 11.1.3-2+wsh10 or later (patch 0019; Solaris hangs without it); details, cost and
   why the Sun PROM stays at one under "SMP".
-- sparc64 has one profile, `$SPARC64_PROFILE` in `PVE::QemuServer::Machine` (mirrored in
+- sun4u has one profile, `$SPARC64_PROFILE` in `PVE::QemuServer::Machine` (mirrored in
   `PVE.qemu.Architecture.sparc64Profile`): `sun4u`, `openbios-sparc64` (or Sun's OpenBoot,
   `ultra5-obp-3.31.bin`, with 256, 512, 768 or 1024 MB: "Sun's OpenBoot 3.31 on sun4u"), one CPU, up to 8192 MB, disks
   and CD-ROMs on the built-in IDE, `-boot order=c|d` instead of `bootindex`, no balloon, at most four
   NICs (`sunhme`, `virtio`, `e1000`, `rtl8139`, `ne2k_pci`), displays `std`, `ati` (which adds
   `sun-keyboard=on` to the machine), `serial0`, `none`. Details
-  under "sparc64 (sun4u)".
+  under "sparc64 (sun4u)". The two other sparc64 machines have a profile each: "sparc64: sun4v-ldom" and "The Sun
+  Ultra 2 through PVE".
 
 ## qemu-server
 
