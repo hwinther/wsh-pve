@@ -1,8 +1,14 @@
 diff --git a/debian/changelog b/debian/changelog
-index 97b459f..a7e188d 100644
+index 97b459f..62a9d9f 100644
 --- a/debian/changelog
 +++ b/debian/changelog
-@@ -1,10 +1,114 @@
+@@ -1,10 +1,120 @@
++pve-qemu-kvm (11.1.3-7+wsh16) trixie; urgency=medium
++
++  * feat(sparc): groundwork in shared devices for the Sun Ultra 2 (#910)
++
++ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Tue, 29 Dec 2026 20:41:58 +0000
++
 +pve-qemu-kvm (11.1.3-7+wsh15) trixie; urgency=medium
 +
 +  * fix(pve-qemu): keep Linux's sound on the SS-5 after a late answer
