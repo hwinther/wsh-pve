@@ -70,10 +70,10 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index 542c06b..fb1407a 100644
+index 542c06b..298ed99 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
-@@ -95,3 +95,457 @@ extra/0026-vhost-only-start-enabled-queues-and-only-stop-starte.patch
+@@ -95,3 +95,464 @@ extra/0026-vhost-only-start-enabled-queues-and-only-stop-starte.patch
  extra/0027-vhost-net-do-not-attach-the-backend-to-a-queue-that-.patch
  extra/0028-vhost-refuse-rings-outside-of-guest-RAM.patch
  extra/0029-vhost-use-the-started-state-for-dirty-logging-and-ri.patch
@@ -531,6 +531,13 @@ index 542c06b..fb1407a 100644
 +wsh/0530-hw-display-ffb-mark-buffers-B-and-C-dirty-too.patch
 +wsh/0531-tests-qtest-test-what-the-FFB-draws-during-a-migrati.patch
 +wsh/0532-hw-char-escc-keep-a-Tx-interrupt-the-guest-has-not-r.patch
++wsh/0533-hw-display-ffb-a-polygon-s-vertices-are-the-centres.patch
++wsh/0534-hw-display-ffb-the-DAC-s-blank-and-line-counter.patch
++wsh/0535-hw-display-ffb-show-the-overlay-in-buffer-A-s-own-X.patch
++wsh/0536-hw-display-ffb-do-not-show-a-window-that-is-half-mov.patch
++wsh/0537-hw-display-ffb-the-FBC-s-device-ID.patch
++wsh/0538-hw-pci-host-sabre-the-guest-numbers-the-graphics-int.patch
++wsh/0539-hw-display-ffb-a-statement-per-line-as-checkpatch-wa.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -126487,6 +126494,1464 @@ index 0000000..4be1fa5
 + 
 +     return g_test_run();
 + }
+diff --git a/debian/patches/wsh/0533-hw-display-ffb-a-polygon-s-vertices-are-the-centres.patch b/debian/patches/wsh/0533-hw-display-ffb-a-polygon-s-vertices-are-the-centres.patch
+new file mode 100644
+index 0000000..31d8505
+--- /dev/null
++++ b/debian/patches/wsh/0533-hw-display-ffb-a-polygon-s-vertices-are-the-centres.patch
+@@ -0,0 +1,100 @@
++From: Jade Nekotenshi <nekotenshi0@gmail.com>
++Subject: [PATCH] hw/display/ffb: a polygon's vertices are the centres of their pixels
++
++POLYGON took the vertices as the corners of their pixels and sampled each
++line half a pixel below them. X11's coordinates are the centres of the
++pixels: a line is sampled at its vertices' height, with the pixels on the
++left and top edges in the polygon and those on the right and bottom edges
++not. Xsun hands the coordinates to the card as the client gave them.
++
++So polygons with slanted edges were up to a pixel off, such as the
++diamonds CDE draws for its option marks. Compared on Solaris 10 with the
++same shape drawn in a pixmap, which the X server does in software: 140 of
++314 polygons differed at depth 8 and 146 at depth 24, now none.
++
++The rule is that of Jade Nekotenshi's FFB model for LEMU; the test is new.
++
++Origin: https://github.com/tenox7/lemu/commit/45a11fc873b6f9e4b2ae08d77d6d4daa99eae2c6
++---
++diff --git a/hw/display/ffb.c b/hw/display/ffb.c
++index 24c43b9..db74585 100644
++--- a/hw/display/ffb.c
+++++ b/hw/display/ffb.c
++@@ -1238,8 +1238,9 @@ static void ffb_line(FFBState *s, bool cap)
++ /*
++  * POLYGON: the vertices in order around it, each a Y then an X written to
++  * BY and BX, BH and BW or EBY and EBX; the X adds the vertex, and the one
++- * in EBX is the last and draws the polygon, filled as X11 fills one (a
++- * pixel whose centre is inside, edges on the left and top included).
+++ * in EBX is the last and draws the polygon, filled as X11 fills one: a
+++ * vertex is the centre of its pixel, and the pixels on the left and top
+++ * edges are in it, those on the right and bottom edges are not.
++  */
++ static void ffb_poly_vertex(FFBState *s, uint32_t yreg, uint32_t x)
++ {
++@@ -1278,26 +1279,22 @@ static void ffb_polygon(FFBState *s)
++     for (y = ymin; y < ymax; y++) {
++         int k = 0;
++ 
++-        /* where each edge crosses the line through the pixel centres */
+++        /* where each edge crosses the line */
++         for (i = 0, j = n - 1; i < n; j = i++) {
++             int ya = s->poly_y[j], yb = s->poly_y[i];
++             int xa = s->poly_x[j], xb = s->poly_x[i];
++ 
++             if ((ya <= y && yb > y) || (yb <= y && ya > y)) {
++-                /* x at y + 1/2, in halves; the first pixel is ceil(x - 1/2) */
++-                int64_t num = (int64_t)(2 * xa) * (2 * (yb - ya)) +
++-                              (int64_t)(2 * (xb - xa)) * (2 * y + 1 - 2 * ya);
++-                int64_t den = 2 * (yb - ya);
++-                int64_t h = num - den;       /* 2x - 1, times den */
+++                /* the first pixel at or after the edge on this line */
+++                int64_t den = yb - ya;
+++                int64_t num = (int64_t)(xb - xa) * (y - ya);
++ 
++                 if (den < 0) {
++                     num = -num;
++-                    h = -h;
++                     den = -den;
++                 }
++-                /* ceil(h / (2 * den)) */
++-                xs[k++] = (int)(h >= 0 ? (h + 2 * den - 1) / (2 * den)
++-                                       : -((-h) / (2 * den)));
+++                xs[k++] = xa + (int)(num >= 0 ? (num + den - 1) / den
+++                                              : -((-num) / den));
++             }
++         }
++         qsort(xs, k, sizeof(int), ffb_cmp_int);
++diff --git a/tests/qtest/sun4u-ffb-test.c b/tests/qtest/sun4u-ffb-test.c
++index c93447b..46287d6 100644
++--- a/tests/qtest/sun4u-ffb-test.c
+++++ b/tests/qtest/sun4u-ffb-test.c
++@@ -655,6 +655,28 @@ static void test_polygon(void)
++     g_assert_cmphex(pix(qts, 30, 18), ==, 0x00010203);
++     g_assert_cmphex(pix(qts, 38, 18), ==, 0);
++     g_assert_cmphex(pix(qts, 38, 19), ==, 0x00010203);
+++
+++    /*
+++     * A diamond, as CDE's toggles are: the vertices are the centres of their
+++     * pixels, so line y is as wide as line 94 - y
+++     */
+++    fbc(qts, FBC_BY, 40);
+++    fbc(qts, FBC_BX, 47);
+++    fbc(qts, FBC_BH, 47);
+++    fbc(qts, FBC_BW, 54);
+++    fbc(qts, FBC_BY, 54);
+++    fbc(qts, FBC_BX, 47);
+++    fbc(qts, FBC_EBY, 47);
+++    fbc(qts, FBC_EBX, 40);
+++    for (int y = 38; y < 57; y++) {
+++        int half = 7 - ABS(y - 47);
+++
+++        for (int x = 38; x < 57; x++) {
+++            bool in = x >= 47 - half && x < 47 + half;
+++
+++            g_assert_cmphex(pix(qts, x, y), ==, in ? 0x00010203 : 0);
+++        }
+++    }
++     qtest_quit(qts);
++ }
++ 
+diff --git a/debian/patches/wsh/0534-hw-display-ffb-the-DAC-s-blank-and-line-counter.patch b/debian/patches/wsh/0534-hw-display-ffb-the-DAC-s-blank-and-line-counter.patch
+new file mode 100644
+index 0000000..6cc556e
+--- /dev/null
++++ b/debian/patches/wsh/0534-hw-display-ffb-the-DAC-s-blank-and-line-counter.patch
+@@ -0,0 +1,103 @@
++From: Jade Nekotenshi <nekotenshi0@gmail.com>
++Subject: [PATCH] hw/display/ffb: the DAC's blank and line counter
++
++Bit 1 of the DAC's user control (0x1001), the asynchronous blank, now
++blanks the picture and leaves the buffers alone. Register 0x600f, the
++timing generator's vertical counter, reads the line the picture is at; it
++read 0. NetBSD's driver and XFree86's wait on it for the vertical blank,
++which starts at 0, and give up after 100000 and a million reads.
++
++By Jade Nekotenshi for LEMU's FFB model, here with the frame's time and
++the lines of the mode that is set.
++
++Origin: https://github.com/tenox7/lemu/commit/f719e6a6ad6c8374def984d9c900e8031a588ab8
++---
++diff --git a/hw/display/ffb.c b/hw/display/ffb.c
++index db74585..234faac 100644
++--- a/hw/display/ffb.c
+++++ b/hw/display/ffb.c
++@@ -144,6 +144,7 @@ OBJECT_DECLARE_SIMPLE_TYPE(FFBState, SUN_FFB)
++ 
++ #define DAC_DID_PAC2        0xa236e1ad      /* rev 10, part 0x236e, Brooktree */
++ #define DAC_UCTRL_MANREV    0x00000300      /* manufacturing revision 3 */
+++#define DAC_UCTRL_ABLANK    0x02            /* the picture is blanked */
++ #define DAC_UCTRL_DOUBLE    0x04            /* double buffering */
++ #define DAC_UCTRL_OVERLAY   0x08
++ #define DAC_UCTRL_WMODE_S8  0x20            /* window mode separate 8 */
++@@ -2078,6 +2079,12 @@ static uint64_t ffb_dac_read(void *opaque, hwaddr addr, unsigned size)
++         } else if (s->dac_addr == DAC_MPSENSE) {
++             /* nothing on the monitor's DDC lines but our own levels */
++             val = s->dac_mpdata & 3;
+++        } else if (s->dac_addr == DAC_TGEN + TG_TVC) {
+++            /* the line, for who waits for the vertical blank */
+++            int64_t frame = ffb_frame_ns(s);
+++            int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) % frame;
+++
+++            val = now * ((uint64_t)s->dac_timing[TG_VSS] + 1) / frame;
++         } else if ((r = ffb_dac_reg(s, s->dac_addr))) {
++             val = *r;
++             if (s->dac_addr == DAC_UCTRL) {
++@@ -2666,7 +2673,8 @@ static bool ffb_update_display(void *opaque)
++     DisplaySurface *surface;
++     uint8_t *d;
++     int stride;
++-    bool video = s->dac_timing[0] & DAC_TGEN_VIDE;
+++    bool video = (s->dac_timing[0] & DAC_TGEN_VIDE) &&
+++                 !(s->dac_uctrl & DAC_UCTRL_ABLANK);
++     bool cursor = (s->cur_ctrl & 3) != 3;
++     int cur_y = ffb_cursor_coord(s->cur_pos >> 16);
++     bool shows_b = s->buffer_b && !ffb_res_high(s);
++diff --git a/tests/qtest/sun4u-ffb-test.c b/tests/qtest/sun4u-ffb-test.c
++index 46287d6..deac158 100644
++--- a/tests/qtest/sun4u-ffb-test.c
+++++ b/tests/qtest/sun4u-ffb-test.c
++@@ -1308,6 +1308,41 @@ static void test_cursor(void)
++                             "-global sun-ffb.hires-3d=on"), 1856, 1136);
++ }
++ 
+++/*
+++ * The DAC's asynchronous blank (user control, bit 1) blanks the picture and
+++ * leaves the buffer alone. The timing generator's vertical counter is the
+++ * line the picture is at, for a driver that waits for the vertical blank
+++ * without the interrupt.
+++ */
+++static void test_blank_line(void)
+++{
+++    QTestState *qts = start();
+++    uint32_t uctrl, total, a, b;
+++
+++    setup_2d(qts);
+++    fbc(qts, FBC_ROP, 0x83);
+++    fbc(qts, FBC_FG, 0x000000ff);
+++    rect(qts, 8, 0, 0, 4, 4);
+++    g_assert_cmphex(screen_pixel(qts, 1, 1), ==, 0xff);
+++    uctrl = dac_read(qts, 0x1001) & 0xff;
+++    dac_write(qts, 0x1001, uctrl | 2);
+++    g_assert_cmphex(screen_pixel(qts, 1, 1), ==, 0);
+++    g_assert_cmphex(pix(qts, 1, 1) & 0xffffff, ==, 0xff);
+++    dac_write(qts, 0x1001, uctrl);
+++    g_assert_cmphex(screen_pixel(qts, 1, 1), ==, 0xff);
+++
+++    /* 1152x900 at 66 Hz: a frame is a little over 15 ms */
+++    total = dac_read(qts, 0x6004) + 1;
+++    a = dac_read(qts, 0x600f);
+++    qtest_clock_step(qts, 5 * 1000 * 1000);
+++    b = dac_read(qts, 0x600f);
+++    g_assert_cmpuint(a, <, total);
+++    g_assert_cmpuint(b, <, total);
+++    g_assert_cmpuint((b + total - a) % total, >, total / 4);
+++    g_assert_cmpuint((b + total - a) % total, <, total / 2);
+++    qtest_quit(qts);
+++}
+++
++ /*
++  * Buffer B: written with WB B (the X byte, shared, goes to A's), read back
++  * with RB B; the screen shows it where the pixel's window lookup entry has
++@@ -2306,6 +2341,7 @@ int main(int argc, char **argv)
++     qtest_add_func("/sun4u/ffb/polygon", test_polygon);
++     qtest_add_func("/sun4u/ffb/fields", test_fields);
++     qtest_add_func("/sun4u/ffb/sfb8-wid", test_sfb8_wid);
+++    qtest_add_func("/sun4u/ffb/blank-line", test_blank_line);
++     qtest_add_func("/sun4u/ffb/rgb-mask", test_rgb_mask);
++     qtest_add_func("/sun4u/ffb/triangle-z", test_triangle_z);
++     qtest_add_func("/sun4u/ffb/triangle-blend", test_triangle_blend);
+diff --git a/debian/patches/wsh/0535-hw-display-ffb-show-the-overlay-in-buffer-A-s-own-X.patch b/debian/patches/wsh/0535-hw-display-ffb-show-the-overlay-in-buffer-A-s-own-X.patch
+new file mode 100644
+index 0000000..ec96fa4
+--- /dev/null
++++ b/debian/patches/wsh/0535-hw-display-ffb-show-the-overlay-in-buffer-A-s-own-X.patch
+@@ -0,0 +1,573 @@
++From: Hans Christian Winther-Sørensen <hc@wsh.no>
++Subject: [PATCH] hw/display/ffb: show the overlay, in buffer A's own X planes
++
++In window mode separate, which Solaris's X server uses at the standard
++resolutions, the X planes of the two buffers are two things: buffer B's
++are the window IDs, buffer A's the pixels of an 8-bit overlay. The model
++had one X byte for both, and the DAC's overlay lookups, its colour key and
++its key mask were kept but not used. So a window with an overlay visual,
++which Solaris 9 and 10 offer by default (SERVER_OVERLAY_VISUALS), showed
++nothing of what was drawn in it.
++
++Keep the overlay apart, and show it where the lookup that the top two bits
++of the window ID pick says opaque, or transparent and the pixel is not the
++key. What a write or a read through the pixel processor, a copy and the
++smart views reach follows the FBC's window mode and buffer. The dumb
++views' X byte stays the window ID. Not modelled: an overlay in window mode
++separate 4 or combined, so none at the high resolutions.
++
++The saved state has the same format. The overlay is in buffer B's memory,
++in the top byte that was always 0, inverted: what comes from an older QEMU
++is 0xff everywhere, the pixel Solaris uses for transparent. An older QEMU
++loads a state from this one and ignores the overlay, as it always did.
++
++Signed-off-by: Hans Christian Winther-Sorensen <hc@wsh.no>
++---
++diff --git a/hw/display/ffb.c b/hw/display/ffb.c
++index 234faac..c75547e 100644
++--- a/hw/display/ffb.c
+++++ b/hw/display/ffb.c
++@@ -20,11 +20,15 @@
++  * stencil test and operations on buffer C's Y bits. Line patterns are not
++  * modelled.
++  * Triangles support additive blending with source-alpha factors.
++- * A pixel's X byte holds its window ID (the buffers
++- * share it), which picks the active window lookup table entry: true
+++ * A pixel's window ID (the X byte, buffer B's when the FBC's window mode is
+++ * separate) picks the active window lookup table entry: true
++  * colour, or pseudo colour through one of the four colour tables from one
++  * of the bytes, and the buffer shown, A or B. At reset every entry is true
++- * colour from buffer A.
+++ * colour from buffer A. With window mode separate buffer A's X byte is a
+++ * pixel of the overlay, shown over that where one of four more lookups,
+++ * picked by the top bits of the window ID, says so. Not modelled: an
+++ * overlay in window modes separate 4 and combined (so none at high
+++ * resolution).
++  *
++  * The board is a Creator3D Series 3 (501-4788: FFB2+, three 3D-RAM buffers
++  * of 5 MB sized for 1280x1024). Its video modes are the ones Sun lists for
++@@ -147,6 +151,7 @@ OBJECT_DECLARE_SIMPLE_TYPE(FFBState, SUN_FFB)
++ #define DAC_UCTRL_ABLANK    0x02            /* the picture is blanked */
++ #define DAC_UCTRL_DOUBLE    0x04            /* double buffering */
++ #define DAC_UCTRL_OVERLAY   0x08
+++#define DAC_UCTRL_WMODE     0x30
++ #define DAC_UCTRL_WMODE_S8  0x20            /* window mode separate 8 */
++ #define DAC_PFC_421         0x02            /* pixel format 4/2:1 */
++ #define DAC_PFC_821         0x03            /* 8/2:1: high resolution */
++@@ -178,6 +183,9 @@ OBJECT_DECLARE_SIMPLE_TYPE(FFBState, SUN_FFB)
++ #define WLUT_PCS(e)         (((e) >> 12) & 3)
++ #define WLUT_TRUECOLOR      0x4000
++ #define WLUT_BUFFER_B       0x8000
+++#define OVWLUT_TYPE         0x0c00          /* overlay lookups: 0 no overlay */
+++#define OVWLUT_TRANSPARENT  0x0400          /* the colour key shows through */
+++#define OVWLUT_OPAQUE       0x0800
++ 
++ /* The cursor's registers, through the second port */
++ #define DAC_CUR_BITS        0x000           /* 2 planes of 64x64, 0x80 each */
++@@ -286,6 +294,8 @@ OBJECT_DECLARE_SIMPLE_TYPE(FFBState, SUN_FFB)
++ #define FBCR_YE_SHIFT       8
++ #define FBCR_YE_STENCIL     (3u << FBCR_YE_SHIFT)
++ #define FFB_STENCIL_LOAD    (1u << 19)
+++#define FBCR_WM_MASK        0x000c0000      /* 10 combined, 11 separate */
+++#define FBCR_WM_SEPARATE    0x000c0000
++ #define FBCR_XE_MASK        0x000000c0
++ #define FBCR_XE_OFF         0x00000040
++ #define FBCR_XE_WIDPMASK    0x000000c0
++@@ -411,8 +421,8 @@ struct FFBState {
++     MemoryRegion prom, exp, dac, fbc, kreg;
++     MemoryRegion dfb8, dfb24, dfb32, sfb8, sfb32, sfb64;
++     MemoryRegion vram, vram_b, vram_c;
++-    uint8_t *v;                 /* the pixels: buffer A with the X bytes */
++-    uint8_t *vb;                /* buffer B's colours */
+++    uint8_t *v;                 /* buffer A's colours, the window IDs */
+++    uint8_t *vb;                /* buffer B's colours, the overlay (~) */
++     uint8_t *vc;                /* buffer C: Z and Y */
++     uint8_t *rom;
++     uint32_t rom_len;
++@@ -457,6 +467,7 @@ struct FFBState {
++     /* display */
++     bool truecolor;             /* every active window lookup is true colour */
++     bool buffer_b;              /* and some show buffer B */
+++    bool overlay;               /* the picture drawn last could have one */
++     bool redraw;
++     int cur_y_drawn;            /* top line of the cursor last drawn */
++ };
++@@ -497,7 +508,9 @@ static inline void ffb_put(FFBState *s, uint32_t idx, uint32_t val)
++ /*
++  * Pixels the device changed, in the buffers named by FBC's write buffer
++  * bits: for the display (A and B) and for migration, which sends a page
++- * again only when it is marked. The X bytes are in buffer A.
+++ * again only when it is marked. The window IDs are in A's memory; the
+++ * overlay is in B's, and its writers name A too, whose marks the display
+++ * looks at.
++  */
++ static void ffb_dirty(FFBState *s, uint32_t bufs, uint32_t idx, uint32_t n)
++ {
++@@ -560,6 +573,21 @@ static inline uint32_t *ffb_pix_b(FFBState *s, uint32_t idx)
++     return (uint32_t *)(s->vb + (idx & (FFB_STRIDE * FFB_LINES - 1)) * 4);
++ }
++ 
+++/* The overlay's pixel, in the top byte */
+++static inline uint32_t ffb_get_overlay(FFBState *s, uint32_t idx)
+++{
+++    return ~ldl_be_p(ffb_pix_b(s, idx)) & 0xff000000;
+++}
+++
+++static inline void ffb_put_overlay(FFBState *s, uint32_t idx, uint32_t val,
+++                                   uint32_t mask)
+++{
+++    uint32_t *pb = ffb_pix_b(s, idx);
+++    uint32_t old = ldl_be_p(pb);
+++
+++    stl_be_p(pb, (old & ~mask) | (~val & mask));
+++}
+++
++ static inline uint32_t *ffb_pix_c(FFBState *s, uint32_t idx)
++ {
++     return (uint32_t *)(s->vc + (idx & (FFB_STRIDE * FFB_LINES - 1)) * 4);
++@@ -605,7 +633,25 @@ static inline uint32_t ffb_rgb_mask(FFBState *s)
++ }
++ 
++ /*
++- * The X channel (the window IDs, which the buffers share): its plane mask,
+++ * With separate window mode the X planes of the two buffers are two things:
+++ * the window IDs are in B's, and A's are the pixels of the overlay. With
+++ * combined window mode, and at high resolution, where A and B are one
+++ * buffer, there are only window IDs.
+++ *
+++ * The memory is laid out otherwise: a window ID is the X byte of vram,
+++ * whichever buffer the guest wrote it to, and the overlay is that of
+++ * vram_b, inverted. There it is out of the way of a machine without this
+++ * (a migration to one loses the overlay, no more), and the zeroes of a
+++ * migration from one are 0xff, which Solaris uses as the transparent pixel.
+++ */
+++static inline bool ffb_x_separate(FFBState *s)
+++{
+++    return (s->fbc_regs[FBC_FBC / 4] & FBCR_WM_MASK) == FBCR_WM_SEPARATE &&
+++           !ffb_res_high(s);
+++}
+++
+++/*
+++ * The X channel as window IDs: its plane mask,
++  * with 11 the WID plane mask instead, but at high resolution, where A and
++  * B are one buffer, the X plane mask: Solaris's X server writes window IDs
++  * there with XE 11, the WID plane mask 0 and the X plane mask 0xff. At
++@@ -618,6 +664,9 @@ static inline uint32_t ffb_x_mask(FFBState *s)
++     uint32_t fbc = s->fbc_regs[FBC_FBC / 4];
++     uint32_t xm = 0;
++ 
+++    if (ffb_x_separate(s) && !(ffb_write_buffers(s) & FBCR_WB_B)) {
+++        return 0;
+++    }
++     if ((fbc & FBCR_XE_MASK) == FBCR_XE_WIDPMASK && !ffb_res_high(s)) {
++         xm = s->fbc_regs[FBC_WIDPMASK / 4] & 0xff;
++     } else if ((fbc & FBCR_XE_MASK) && (fbc & FBCR_XE_MASK) != FBCR_XE_OFF) {
++@@ -626,6 +675,22 @@ static inline uint32_t ffb_x_mask(FFBState *s)
++     return xm << 24;
++ }
++ 
+++/*
+++ * The X channel as the overlay's pixels: they go through the X plane mask
+++ * with XE 11 too, for which Solaris sets it to 0xff while the WID plane
+++ * mask still is what the last window IDs wanted.
+++ */
+++static inline uint32_t ffb_overlay_mask(FFBState *s)
+++{
+++    uint32_t xe = s->fbc_regs[FBC_FBC / 4] & FBCR_XE_MASK;
+++
+++    if (!ffb_x_separate(s) || !(ffb_write_buffers(s) & FBCR_WB_A) ||
+++        !xe || xe == FBCR_XE_OFF) {
+++        return 0;
+++    }
+++    return s->fbc_regs[FBC_XPMASK / 4] << 24;
+++}
+++
++ /*
++  * What a write through the pixel processor changes in buffer A (the X byte
++  * included): the dfb views and the copies use it as it is.
++@@ -671,7 +736,7 @@ typedef struct FFBDepthCue {
++  * registers, which don't change while the FBC draws it.
++  */
++ typedef struct FFBPP {
++-    uint32_t rop, wb, rgbm, xm, y, cmp, magnc, matchc, cmask;
+++    uint32_t rop, wb, rgbm, xm, om, y, cmp, magnc, matchc, cmask;
++     uint32_t xs, wid, fgx, constz, blendc;
++     uint32_t stencilctl, stencil_mask;
++     uint32_t bufs;              /* the buffers it can change, for ffb_dirty() */
++@@ -690,6 +755,7 @@ static void ffb_pp_prepare(FFBState *s, FFBPP *p)
++     p->wb = ffb_write_buffers(s);
++     p->rgbm = ffb_rgb_mask(s);
++     p->xm = ffb_x_mask(s);
+++    p->om = ((p->rop >> 8) & ROP_EDIT) ? ffb_overlay_mask(s) : 0;
++     p->y = s->fbc_regs[FBC_CONSTY / 4] & 0xf;
++     p->cmp = s->fbc_regs[FBC_CMP / 4];
++     p->magnc = s->fbc_regs[FBC_MAGNC / 4];
++@@ -730,6 +796,9 @@ static void ffb_pp_prepare(FFBState *s, FFBPP *p)
++         (((p->rop >> 8) & ROP_EDIT) && p->xm)) {
++         p->bufs |= FBCR_WB_A;
++     }
+++    if (p->om) {
+++        p->bufs |= FBCR_WB_A | FBCR_WB_B;
+++    }
++     for (ab = p->cmp & 0xffff; p->test && ab; ab >>= 8) {
++         if ((ab & 0x80) && (ab & 0x0f)) {
++             qemu_log_mask(LOG_UNIMP, "ffb: buffer A/B compare 0x%x not "
++@@ -942,7 +1011,7 @@ static inline void ffb_pp_put_coverage(FFBState *s, const FFBPP *p,
++         src = (src & 0x00ffffff) | p->fgx;
++     }
++ 
++-    /* buffer A, and the X byte whichever buffer is written */
+++    /* buffer A, and the window ID whichever buffer is written */
++     old = ffb_get(s, idx);
++     res = old;
++     if ((p->wb & FBCR_WB_A) && (p->rop & ROP_EDIT)) {
++@@ -960,6 +1029,11 @@ static inline void ffb_pp_put_coverage(FFBState *s, const FFBPP *p,
++         ffb_put(s, idx, res);
++     }
++ 
+++    if (p->om) {
+++        ffb_put_overlay(s, idx, ffb_rop4(p->rop >> 8, src,
+++                                         ffb_get_overlay(s, idx)), p->om);
+++    }
+++
++     if (p->b_on) {
++         uint32_t *pb = ffb_pix_b(s, idx);
++ 
++@@ -1148,10 +1222,11 @@ static void ffb_copy(FFBState *s)
++     int h = s->fbc_regs[FBC_BH / 4] & 0xfff;
++     int w = s->fbc_regs[FBC_BW / 4] & 0xfff;
++     uint32_t mask = ffb_write_mask(s);
++-    uint32_t d, old;
+++    uint32_t om = ffb_overlay_mask(s);
+++    uint32_t d, from, old;
++     int i, j, ystep, xstep, ys, xs;
++ 
++-    if (h <= 0 || w <= 0 || !mask) {
+++    if (h <= 0 || w <= 0 || !(mask | om)) {
++         return;
++     }
++     ystep = dy > sy ? -1 : 1;
++@@ -1165,12 +1240,15 @@ static void ffb_copy(FFBState *s)
++                 continue;
++             }
++             d = (dy + ys) * FFB_STRIDE + dx + xs;
+++            from = (sy + ys) * FFB_STRIDE + sx + xs;
++             old = ffb_get(s, d);
++-            ffb_put(s, d, (old & ~mask) |
++-                    (ffb_get(s, (sy + ys) * FFB_STRIDE + sx + xs) & mask));
+++            ffb_put(s, d, (old & ~mask) | (ffb_get(s, from) & mask));
+++            if (om) {
+++                ffb_put_overlay(s, d, ffb_get_overlay(s, from), om);
+++            }
++         }
++     }
++-    ffb_dirty_lines(s, FBCR_WB_A, dy, h);
+++    ffb_dirty_lines(s, FBCR_WB_A | (om ? FBCR_WB_B : 0), dy, h);
++ }
++ 
++ /*
++@@ -2141,7 +2219,8 @@ static void ffb_dac_write(void *opaque, hwaddr addr, uint64_t val,
++             if (s->dac_addr >= DAC_APWLUT && s->dac_addr < DAC_APWLUT + 64) {
++                 ffb_dac_check_truecolor(s);
++             } else if (s->dac_addr < DAC_SOVWLUT ||
++-                       s->dac_addr == DAC_WAMASK ||
+++                       (s->dac_addr >= DAC_TMCTRL &&
+++                        s->dac_addr <= DAC_WAMASK) ||
++                        s->dac_addr == DAC_TGEN) {
++                 s->redraw = true;
++             }
++@@ -2218,30 +2297,57 @@ static const MemoryRegionOps ffb_exp_ops = {
++ 
++ /* ---- the frame buffer views -------------------------------------------- */
++ 
++-/* dfb8 and sfb8: one byte per pixel; which byte is the lane */
+++/*
+++ * dfb8 and sfb8: one byte per pixel; which byte is the lane. The X lane of
+++ * sfb8 is the overlay where FBC's window mode and buffer say so; that of
+++ * dfb8, the dumb view, is always the window IDs here.
+++ */
++ static const int ffb_lane_shift[4] = { 0, 8, 16, 24 };   /* r, g, b, x */
++ 
++-static uint64_t ffb_fb8_read(void *opaque, hwaddr addr, unsigned size)
+++/* Reads through the smart views see the overlay, not the window IDs */
+++static bool ffb_reads_overlay(FFBState *s)
+++{
+++    unsigned rb = (s->fbc_regs[FBC_FBC / 4] >> FBCR_RB_SHIFT) & 3;
+++
+++    return rb <= 1 && ffb_x_separate(s);
+++}
+++
+++static uint64_t ffb_fb8_read_common(FFBState *s, hwaddr addr, unsigned size,
+++                                    bool smart)
++ {
++-    FFBState *s = opaque;
++     int shift = ffb_lane_shift[addr / FFB_LANE_SIZE];
++     uint32_t idx = addr % FFB_LANE_SIZE;
+++    bool overlay = smart && shift == 24 && ffb_reads_overlay(s);
++     uint64_t val = 0;
++     unsigned i;
++ 
++     for (i = 0; i < size; i++) {
++-        val = (val << 8) | ((ffb_get(s, idx + i) >> shift) & 0xff);
+++        uint32_t p = overlay ? ffb_get_overlay(s, idx + i)
+++                             : ffb_get(s, idx + i);
+++
+++        val = (val << 8) | ((p >> shift) & 0xff);
++     }
++-    trace_ffb_view_read("fb8", addr, size, val);
+++    trace_ffb_view_read(smart ? "sfb8" : "dfb8", addr, size, val);
++     return val;
++ }
++ 
+++static uint64_t ffb_dfb8_read(void *opaque, hwaddr addr, unsigned size)
+++{
+++    return ffb_fb8_read_common(opaque, addr, size, false);
+++}
+++
+++static uint64_t ffb_sfb8_read(void *opaque, hwaddr addr, unsigned size)
+++{
+++    return ffb_fb8_read_common(opaque, addr, size, true);
+++}
+++
++ static void ffb_fb8_write_common(FFBState *s, hwaddr addr, uint64_t val,
++                                  unsigned size, bool smart)
++ {
++     int shift = ffb_lane_shift[addr / FFB_LANE_SIZE];
++     uint32_t idx = addr % FFB_LANE_SIZE;
++     uint32_t mask = 0xffu << shift;
+++    uint32_t om = 0;
++     unsigned i;
++ 
++     trace_ffb_view_write(smart ? "sfb8" : "dfb8", addr, size, val);
++@@ -2252,6 +2358,14 @@ static void ffb_fb8_write_common(FFBState *s, hwaddr addr, uint64_t val,
++         if ((s->fbc_regs[FBC_FBC / 4] & FBCR_XE_MASK) == FBCR_XE_WIDPMASK) {
++             xm = ffb_x_mask(s);
++         }
+++        if (shift == 24 && ffb_x_separate(s)) {
+++            if (ffb_write_buffers(s) & FBCR_WB_A) {
+++                om = s->fbc_regs[FBC_XPMASK / 4] << 24;
+++            }
+++            if (!(ffb_write_buffers(s) & FBCR_WB_B)) {
+++                xm = 0;
+++            }
+++        }
++         mask &= (s->fbc_regs[FBC_PMASK / 4] & 0x00ffffff) | xm;
++     }
++     for (i = 0; i < size; i++) {
++@@ -2262,8 +2376,11 @@ static void ffb_fb8_write_common(FFBState *s, hwaddr addr, uint64_t val,
++         if (new != old) {
++             ffb_put(s, idx + i, new);
++         }
+++        if (om) {
+++            ffb_put_overlay(s, idx + i, b << 24, om);
+++        }
++     }
++-    ffb_dirty(s, FBCR_WB_A, idx, size);
+++    ffb_dirty(s, FBCR_WB_A | (om ? FBCR_WB_B : 0), idx, size);
++ }
++ 
++ static void ffb_dfb8_write(void *opaque, hwaddr addr, uint64_t val,
++@@ -2279,7 +2396,7 @@ static void ffb_sfb8_write(void *opaque, hwaddr addr, uint64_t val,
++ }
++ 
++ static const MemoryRegionOps ffb_dfb8_ops = {
++-    .read = ffb_fb8_read,
+++    .read = ffb_dfb8_read,
++     .write = ffb_dfb8_write,
++     .endianness = DEVICE_BIG_ENDIAN,
++     .valid = { .min_access_size = 1, .max_access_size = 8 },
++@@ -2287,7 +2404,7 @@ static const MemoryRegionOps ffb_dfb8_ops = {
++ };
++ 
++ static const MemoryRegionOps ffb_sfb8_ops = {
++-    .read = ffb_fb8_read,
+++    .read = ffb_sfb8_read,
++     .write = ffb_sfb8_write,
++     .endianness = DEVICE_BIG_ENDIAN,
++     .valid = { .min_access_size = 1, .max_access_size = 8 },
++@@ -2401,6 +2518,9 @@ static uint32_t ffb_sfb_read(FFBState *s, uint32_t idx)
++         break;
++     default:
++         val = ffb_get(s, idx);
+++        if (ffb_reads_overlay(s)) {
+++            val = (val & 0x00ffffff) | ffb_get_overlay(s, idx);
+++        }
++         break;
++     }
++     return val;
++@@ -2492,6 +2612,17 @@ static uint32_t ffb_color(FFBState *s, uint32_t p, uint32_t idx)
++ {
++     uint32_t e, c;
++ 
+++    if (s->overlay) {
+++        uint32_t x = PIX_X(ffb_get_overlay(s, idx));
+++
+++        e = s->dac_aovwlut[(PIX_X(p) >> 6) & (s->dac_wamask >> 8) & 3];
+++        if ((e & OVWLUT_TYPE) == OVWLUT_OPAQUE ||
+++            ((e & OVWLUT_TYPE) == OVWLUT_TRANSPARENT &&
+++             ((x ^ s->dac_tcolorkey) & s->dac_tmctrl & 0xff))) {
+++            c = s->dac_clut[WLUT_PTBL(e) * 256 + x];
+++            return rgb_to_pixel32(PIX_R(c), PIX_G(c), PIX_B(c));
+++        }
+++    }
++     if (!s->truecolor || s->buffer_b) {
++         e = s->dac_apwlut[PIX_X(p) & s->dac_wamask & 0x3f];
++         if ((e & WLUT_BUFFER_B) && !ffb_res_high(s)) {
++@@ -2667,6 +2798,23 @@ static void ffb_follow_timing(FFBState *s)
++     }
++ }
++ 
+++/*
+++ * Whether some window can have an overlay: the DAC has it on, in window
+++ * mode separate 8, and one of its four lookups, which the top two bits of
+++ * the window ID choose, shows it
+++ */
+++static bool ffb_overlay_on(FFBState *s)
+++{
+++    bool on = false;
+++
+++    for (int i = 0; i < ARRAY_SIZE(s->dac_aovwlut); i++) {
+++        on |= s->dac_aovwlut[i] & OVWLUT_TYPE;
+++    }
+++    return on && (s->dac_uctrl & DAC_UCTRL_OVERLAY) &&
+++           (s->dac_uctrl & DAC_UCTRL_WMODE) == DAC_UCTRL_WMODE_S8 &&
+++           !ffb_res_high(s);
+++}
+++
++ static bool ffb_update_display(void *opaque)
++ {
++     FFBState *s = opaque;
++@@ -2689,6 +2837,7 @@ static bool ffb_update_display(void *opaque)
++     if (surface_bits_per_pixel(surface) != 32) {
++         return true;
++     }
+++    s->overlay = ffb_overlay_on(s);
++     snap = memory_region_snapshot_and_clear_dirty(&s->vram, 0,
++                (hwaddr)FFB_STRIDE * 4 * s->height, DIRTY_MEMORY_VGA);
++     if (shows_b) {
++diff --git a/tests/qtest/sun4u-ffb-test.c b/tests/qtest/sun4u-ffb-test.c
++index deac158..8dbaaad 100644
++--- a/tests/qtest/sun4u-ffb-test.c
+++++ b/tests/qtest/sun4u-ffb-test.c
++@@ -478,7 +478,7 @@ static void test_fastfill(void)
++     qtest_quit(qts);
++ }
++ 
++-/* The right margin of the Solaris 9 greeter, including its WID. */
+++/* The right margin of the Solaris 9 greeter, including its overlay. */
++ static void test_fastfill_edges(void)
++ {
++     QTestState *qts = start();
++@@ -497,8 +497,10 @@ static void test_fastfill_edges(void)
++     fbc(qts, FBC_BX, 22);
++     g_assert_cmphex(pix(qts, 1478, 477), ==, 0);
++     g_assert_cmphex(pix(qts, 1479, 476), ==, 0);
++-    g_assert_cmphex(pix(qts, 1479, 477), ==, 0x01020304);
++-    g_assert_cmphex(pix(qts, 1493, 721), ==, 0x01020304);
+++    g_assert_cmphex(pix(qts, 1479, 477), ==, 0x00020304);
+++    g_assert_cmphex(pix(qts, 1493, 721), ==, 0x00020304);
+++    g_assert_cmphex(qtest_readl(qts, SFB32 + (477 * 2048 + 1479) * 4), ==,
+++                    0x01020304);
++     g_assert_cmphex(pix(qts, 1494, 721), ==, 0);
++     g_assert_cmphex(pix(qts, 1493, 722), ==, 0);
++     qtest_quit(qts);
++@@ -1411,6 +1413,91 @@ static void test_buffers_shown(void)
++     qtest_quit(qts);
++ }
++ 
+++/*
+++ * The overlay, as Solaris's X server has it for its overlay visuals: with
+++ * window mode separate the X planes of buffer A are its pixels, those of
+++ * buffer B the window IDs, whose top two bits choose the overlay's lookup:
+++ * none, opaque or with a transparent pixel. The registers are Solaris 10's.
+++ */
+++static void test_overlay(void)
+++{
+++    QTestState *qts = start();
+++    const uint32_t ids = 0x403cb5d5, ovl = 0x201c75d5;
+++    int i;
+++
+++    setup_2d(qts);
+++    fbc(qts, FBC_ROP, 0x8383);
+++    fbc(qts, FBC_FG, 0x000000ff);
+++    rect(qts, 8, 0, 0, 16, 4);                  /* red under it all */
+++
+++    dac_write(qts, 0x3153, 0x33f);              /* window address mask */
+++    dac_write(qts, 0x3151, 0xff);               /* transparent: 0xff */
+++    dac_write(qts, 0x3152, 0xff);
+++    dac_write(qts, 0x3101, 0x900);              /* 0x40: opaque, table 0 */
+++    dac_write(qts, 0x3102, 0x510);              /* 0x80: 0xff transparent */
+++    dac_write(qts, 0x3150, 2);
+++    dac_write(qts, 0x2005, 0x00ff00);
+++    dac_write(qts, 0x20ff, 0x808080);
+++    dac_write(qts, 0x2105, 0xff0000);
+++
+++    fbc(qts, FBC_PPC, 0x0000000c);              /* X from FG */
+++    fbc(qts, FBC_FBC, ids);
+++    fbc(qts, FBC_WIDPMASK, 0xff);
+++    for (i = 0; i < 3; i++) {
+++        fbc(qts, FBC_FG, i << 30);              /* 0, 0x40, 0x80 */
+++        rect(qts, 8, i * 4, 0, 4, 4);
+++    }
+++
+++    /* 5 and 0xff in each window; the WID plane mask is not for them */
+++    fbc(qts, FBC_FBC, ovl);
+++    fbc(qts, FBC_WIDPMASK, 0xc0);
+++    fbc(qts, FBC_XPMASK, 0xff);
+++    for (i = 0; i < 3; i++) {
+++        fbc(qts, FBC_FG, 0x05000000);
+++        rect(qts, 8, i * 4, 0, 2, 4);
+++        fbc(qts, FBC_FG, 0xff000000);
+++        rect(qts, 8, i * 4 + 2, 0, 2, 4);
+++    }
+++    g_assert_cmphex(pix(qts, 0, 1), ==, 0x000000ff);
+++    g_assert_cmphex(pix(qts, 4, 1), ==, 0x400000ff);
+++    g_assert_cmphex(pix(qts, 10, 1), ==, 0x800000ff);
+++    g_assert_cmphex(screen_pixel(qts, 0, 1), ==, 0x0000ff);
+++    g_assert_cmphex(screen_pixel(qts, 2, 1), ==, 0x0000ff);
+++    g_assert_cmphex(screen_pixel(qts, 4, 1), ==, 0x00ff00);
+++    g_assert_cmphex(screen_pixel(qts, 6, 1), ==, 0x808080);
+++    g_assert_cmphex(screen_pixel(qts, 8, 1), ==, 0xff0000);
+++    g_assert_cmphex(screen_pixel(qts, 10, 1), ==, 0x0000ff);
+++
+++    /* the read buffer says which X planes are read */
+++    g_assert_cmphex(qtest_readl(qts, SFB8X + 2048 + 8), ==, 0x0505ffff);
+++    g_assert_cmphex(qtest_readl(qts, SFB32 + (2048 + 8) * 4), ==, 0x050000ff);
+++    fbc(qts, FBC_FBC, ids);
+++    g_assert_cmphex(qtest_readl(qts, SFB8X + 2048 + 8), ==, 0x80808080);
+++    g_assert_cmphex(qtest_readl(qts, SFB32 + (2048 + 8) * 4) >> 24, ==, 0x80);
+++
+++    /* and the write buffer, through sfb8 */
+++    fbc(qts, FBC_FBC, ovl);
+++    qtest_writeb(qts, SFB8X + 2048 + 10, 5);
+++    g_assert_cmphex(pix(qts, 10, 1), ==, 0x800000ff);
+++    g_assert_cmphex(screen_pixel(qts, 10, 1), ==, 0xff0000);
+++
+++    /* a copy takes the overlay along */
+++    fbc(qts, FBC_DRAWOP, 0x0b);
+++    fbc(qts, FBC_BY, 0);
+++    fbc(qts, FBC_BX, 10);
+++    fbc(qts, FBC_DY, 2);
+++    fbc(qts, FBC_DX, 10);
+++    fbc(qts, FBC_BH, 2);
+++    fbc(qts, FBC_BW, 1);
+++    g_assert_cmphex(screen_pixel(qts, 10, 2), ==, 0x0000ff);
+++    g_assert_cmphex(screen_pixel(qts, 10, 3), ==, 0xff0000);
+++
+++    /* no overlay in window mode combined */
+++    dac_write(qts, 0x1001, 0x0c);
+++    g_assert_cmphex(screen_pixel(qts, 4, 1), ==, 0x0000ff);
+++    qtest_quit(qts);
+++}
+++
++ /*
++  * DDLINE: RYF, RXF starts a line, Y, X draws it (from vertex to vertex, the
++  * last pixel out), and Y, X again goes on from there; colour interpolated,
++@@ -2354,6 +2441,7 @@ int main(int argc, char **argv)
++     qtest_add_func("/sun4u/ffb/strip-fan", test_strip_fan);
++     qtest_add_func("/sun4u/ffb/buffers", test_buffers);
++     qtest_add_func("/sun4u/ffb/buffers-shown", test_buffers_shown);
+++    qtest_add_func("/sun4u/ffb/overlay", test_overlay);
++     qtest_add_func("/sun4u/ffb/fastfill-bw", test_fastfill_bw);
++     qtest_add_func("/sun4u/ffb/ddline", test_ddline);
++     qtest_add_func("/sun4u/ffb/aaline", test_aaline);
+diff --git a/debian/patches/wsh/0536-hw-display-ffb-do-not-show-a-window-that-is-half-mov.patch b/debian/patches/wsh/0536-hw-display-ffb-do-not-show-a-window-that-is-half-mov.patch
+new file mode 100644
+index 0000000..4bd3c70
+--- /dev/null
++++ b/debian/patches/wsh/0536-hw-display-ffb-do-not-show-a-window-that-is-half-mov.patch
+@@ -0,0 +1,341 @@
++From: Jade Nekotenshi <nekotenshi0@gmail.com>
++Subject: [PATCH] hw/display/ffb: do not show a window that is half moved
++
++To move a window, Solaris's X server writes the window IDs of all of it
++and then the colours. The CPU does that, which takes longer here than on a
++real machine: a few refreshes, in which the old pixels showed in the
++colours of the new window IDs. Solaris 10, CDE, a 24-bit window moved over
++others, 25 pictures a second: 11 of 200 had such colours in up to 17000
++pixels.
++
++Keep the picture as it was before the window IDs until each line with a
++new one has got colours, or until none came for 100 ms of virtual time.
++Only the display waits: the guest reads what it wrote, and the saved state
++does not have it. Now no picture of the 200 has wrong colours.
++
++By Jade Nekotenshi for LEMU's FFB model. Unlike there, a window ID written
++through the dumb view (dfb8x) shows at once: the X servers move windows
++with the smart view and the FBC only.
++
++Origin: https://github.com/tenox7/lemu/commit/17375a8d871f6d98a797d84b07a0fdd16c4f3b4a
++---
++diff --git a/hw/display/ffb.c b/hw/display/ffb.c
++index c75547e..eb14bd2 100644
++--- a/hw/display/ffb.c
+++++ b/hw/display/ffb.c
++@@ -68,6 +68,7 @@
++ #include "qemu/log.h"
++ #include "qemu/datadir.h"
++ #include "qemu/bitops.h"
+++#include "qemu/bitmap.h"
++ #include "qemu/error-report.h"
++ #include "qemu/timer.h"
++ #include "qapi/error.h"
++@@ -177,6 +178,8 @@ OBJECT_DECLARE_SIMPLE_TYPE(FFBState, SUN_FFB)
++ 
++ /* The PLL: 13.5 MHz times M (bits 0-6), divided by D (7-10) and P (11-13) */
++ #define FFB_PLL_REF         13500000
+++/* how long a window that is being moved may wait for its colours */
+++#define FFB_HOLD_NS         (100 * SCALE_MS)
++ #define FFB_PLL_ENABLE      0x4000
++ 
++ #define WLUT_PTBL(e)        (((e) >> 4) & 3)
++@@ -470,6 +473,13 @@ struct FFBState {
++     bool overlay;               /* the picture drawn last could have one */
++     bool redraw;
++     int cur_y_drawn;            /* top line of the cursor last drawn */
+++    /* a window that is being moved: see ffb_drawn() */
+++    DECLARE_BITMAP(held, FFB_LINES);    /* new window IDs, no colours yet */
+++    DECLARE_BITMAP(rendered, FFB_LINES);
+++    uint32_t n_held;
+++    int64_t held_until;
+++    bool new_wid;               /* what the drawing since ffb_drawn() did */
+++    bool new_color;
++ };
++ 
++ /* High resolution: buffers A and B are one buffer, there is no buffer C */
++@@ -505,6 +515,69 @@ static inline void ffb_put(FFBState *s, uint32_t idx, uint32_t val)
++     stl_be_p(ffb_pix(s, idx), val);
++ }
++ 
+++static void ffb_render(FFBState *s);
+++
+++/*
+++ * A pixel of buffer A with what the pixel processor, a copy or a view made
+++ * of it. COLOR says that the write had colour planes or went to buffer A;
+++ * one that had neither and changes the pixel is a new window ID. Before the
+++ * first of those the picture is brought up to date: it is what stays on the
+++ * screen while the window moves.
+++ */
+++static inline void ffb_store(FFBState *s, uint32_t idx, uint32_t old,
+++                             uint32_t val, bool color)
+++{
+++    if (color) {
+++        s->new_color = true;
+++    } else if (val != old && !s->new_wid &&
+++               (s->dac_uctrl & DAC_UCTRL_WMODE) == DAC_UCTRL_WMODE_S8) {
+++        s->new_wid = true;
+++        if (!s->n_held) {
+++            ffb_render(s);
+++        }
+++    }
+++    if (val != old) {
+++        ffb_put(s, idx, val);
+++    }
+++}
+++
+++/*
+++ * After drawing. To move a window, Solaris writes the window IDs of all of
+++ * it, and then the colours. The CPU does that, which takes a card a moment
+++ * and us a few refreshes: what was there before would show in the wrong
+++ * colours, such as the index of an 8-bit pixel as a shade of red, and lines
+++ * of the old and the new place side by side. So the picture as it was before
+++ * the window IDs stays on the screen until each line with a new one has got
+++ * colours, or until none did for FFB_HOLD_NS. The guest sees none of this.
+++ */
+++static void ffb_drawn(FFBState *s, uint32_t y, uint32_t end)
+++{
+++    if (s->new_color && s->n_held) {
+++        for (uint32_t i = y; i < end; i++) {
+++            if (test_and_clear_bit(i, s->held)) {
+++                s->n_held--;
+++                s->held_until = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) +
+++                                FFB_HOLD_NS;
+++            }
+++        }
+++    } else if (s->new_wid && !s->new_color) {
+++        if (!s->n_held) {
+++            s->held_until = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) +
+++                            FFB_HOLD_NS;
+++        }
+++        for (uint32_t i = y; i < end; i++) {
+++            s->n_held += !test_and_set_bit(i, s->held);
+++        }
+++    }
+++    s->new_wid = s->new_color = false;
+++}
+++
+++static void ffb_unhold(FFBState *s)
+++{
+++    bitmap_zero(s->held, FFB_LINES);
+++    s->n_held = 0;
+++}
+++
++ /*
++  * Pixels the device changed, in the buffers named by FBC's write buffer
++  * bits: for the display (A and B) and for migration, which sends a page
++@@ -531,6 +604,9 @@ static void ffb_dirty(FFBState *s, uint32_t bufs, uint32_t idx, uint32_t n)
++                                (1 << DIRTY_MEMORY_MIGRATION))) {
++         memory_region_set_dirty(&s->vram_c, off, len);
++     }
+++    if ((s->new_wid || s->new_color) && n) {
+++        ffb_drawn(s, idx / FFB_STRIDE, (idx + n - 1) / FFB_STRIDE + 1);
+++    }
++ }
++ 
++ static void ffb_dirty_lines(FFBState *s, uint32_t bufs, int y, int h)
++@@ -1025,9 +1101,7 @@ static inline void ffb_pp_put_coverage(FFBState *s, const FFBPP *p,
++     }
++     mask = ((p->wb & FBCR_WB_A) ? p->rgbm : 0) | p->xm;
++     res = (old & ~mask) | (res & mask);
++-    if (res != old) {
++-        ffb_put(s, idx, res);
++-    }
+++    ffb_store(s, idx, old, res, (p->wb & FBCR_WB_A) || p->b_on);
++ 
++     if (p->om) {
++         ffb_put_overlay(s, idx, ffb_rop4(p->rop >> 8, src,
++@@ -1242,7 +1316,8 @@ static void ffb_copy(FFBState *s)
++             d = (dy + ys) * FFB_STRIDE + dx + xs;
++             from = (sy + ys) * FFB_STRIDE + sx + xs;
++             old = ffb_get(s, d);
++-            ffb_put(s, d, (old & ~mask) | (ffb_get(s, from) & mask));
+++            ffb_store(s, d, old, (old & ~mask) | (ffb_get(s, from) & mask),
+++                      mask & 0x00ffffff);
++             if (om) {
++                 ffb_put_overlay(s, d, ffb_get_overlay(s, from), om);
++             }
++@@ -2373,7 +2448,10 @@ static void ffb_fb8_write_common(FFBState *s, hwaddr addr, uint64_t val,
++         uint32_t old = ffb_get(s, idx + i);
++         uint32_t new = (old & ~mask) | ((b << shift) & mask);
++ 
++-        if (new != old) {
+++        if (smart) {
+++            ffb_store(s, idx + i, old, new, mask & 0x00ffffff);
+++        } else if (new != old) {
+++            /* the dumb view: no server moves a window with it */
++             ffb_put(s, idx + i, new);
++         }
++         if (om) {
++@@ -2795,6 +2873,7 @@ static void ffb_follow_timing(FFBState *s)
++         s->height = h;
++         qemu_console_resize(s->con, w, h);
++         s->redraw = true;
+++        ffb_unhold(s);
++     }
++ }
++ 
++@@ -2815,12 +2894,12 @@ static bool ffb_overlay_on(FFBState *s)
++            !ffb_res_high(s);
++ }
++ 
++-static bool ffb_update_display(void *opaque)
+++/* Bring the surface up to date; ffb_update_display() tells the console */
+++static void ffb_render(FFBState *s)
++ {
++-    FFBState *s = opaque;
++-    DisplaySurface *surface;
++-    uint8_t *d;
++-    int stride;
+++    DisplaySurface *surface = qemu_console_surface(s->con);
+++    uint8_t *d = surface_data(surface);
+++    int stride = surface_stride(surface);
++     bool video = (s->dac_timing[0] & DAC_TGEN_VIDE) &&
++                  !(s->dac_uctrl & DAC_UCTRL_ABLANK);
++     bool cursor = (s->cur_ctrl & 3) != 3;
++@@ -2828,14 +2907,12 @@ static bool ffb_update_display(void *opaque)
++     bool shows_b = s->buffer_b && !ffb_res_high(s);
++     g_autofree DirtyBitmapSnapshot *snap = NULL;
++     g_autofree DirtyBitmapSnapshot *snap_b = NULL;
++-    int y, y0 = -1;
+++    int y;
++ 
++-    ffb_follow_timing(s);
++-    surface = qemu_console_surface(s->con);
++-    d = surface_data(surface);
++-    stride = surface_stride(surface);
++-    if (surface_bits_per_pixel(surface) != 32) {
++-        return true;
+++    if (surface_bits_per_pixel(surface) != 32 ||
+++        surface_width(surface) != s->width ||
+++        surface_height(surface) != s->height) {
+++        return;
++     }
++     s->overlay = ffb_overlay_on(s);
++     snap = memory_region_snapshot_and_clear_dirty(&s->vram, 0,
++@@ -2868,22 +2945,35 @@ static bool ffb_update_display(void *opaque)
++                                      y * FFB_STRIDE + x);
++                 }
++             }
++-            if (y0 < 0) {
++-                y0 = y;
++-            }
++-        } else if (y0 >= 0) {
++-            qemu_console_update(s->con, 0, y0, s->width, y - y0);
++-            y0 = -1;
+++            set_bit(y, s->rendered);
++         }
++     }
++     if (video) {
++         ffb_draw_cursor(s, d, stride);
++     }
++-    if (y0 >= 0) {
++-        qemu_console_update(s->con, 0, y0, s->width, y - y0);
++-    }
++     s->redraw = false;
++     s->cur_y_drawn = cursor ? cur_y : INT_MIN / 2;
+++}
+++
+++static bool ffb_update_display(void *opaque)
+++{
+++    FFBState *s = opaque;
+++    int y, end;
+++
+++    ffb_follow_timing(s);
+++    if (s->n_held &&
+++        qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) >= s->held_until) {
+++        ffb_unhold(s);
+++    }
+++    if (!s->n_held) {
+++        ffb_render(s);
+++    }
+++    for (y = find_first_bit(s->rendered, s->height); y < s->height;
+++         y = find_next_bit(s->rendered, s->height, end)) {
+++        end = find_next_zero_bit(s->rendered, s->height, y);
+++        qemu_console_update(s->con, 0, y, s->width, end - y);
+++    }
+++    bitmap_zero(s->rendered, FFB_LINES);
++     return true;
++ }
++ 
++@@ -2892,6 +2982,8 @@ static void ffb_invalidate_display(void *opaque)
++     FFBState *s = opaque;
++ 
++     s->redraw = true;
+++    /* the surface has the picture, if it waits for colours */
+++    bitmap_fill(s->rendered, FFB_LINES);
++ }
++ 
++ static const GraphicHwOps ffb_gfx_ops = {
++@@ -3104,6 +3196,8 @@ static void ffb_reset(DeviceState *dev)
++     s->buffer_b = false;
++     s->redraw = true;
++     s->cur_y_drawn = INT_MIN / 2;
+++    ffb_unhold(s);
+++    s->new_wid = s->new_color = false;
++ }
++ 
++ static int ffb_pre_load(void *opaque)
++diff --git a/tests/qtest/sun4u-ffb-test.c b/tests/qtest/sun4u-ffb-test.c
++index 8dbaaad..239226b 100644
++--- a/tests/qtest/sun4u-ffb-test.c
+++++ b/tests/qtest/sun4u-ffb-test.c
++@@ -1413,6 +1413,50 @@ static void test_buffers_shown(void)
++     qtest_quit(qts);
++ }
++ 
+++/*
+++ * A window that moves, as Solaris's X server does it: the window IDs through
+++ * sfb8's X lane, then the colours. The screen keeps the old picture until
+++ * the colours are there, or for 100 ms if none come. A window ID through
+++ * the dumb view shows at once.
+++ */
+++static void test_window_moved(void)
+++{
+++    QTestState *qts = start();
+++    const uint32_t ids = 0x403cb5d5;
+++
+++    setup_2d(qts);
+++    fbc(qts, FBC_ROP, 0x83);
+++    fbc(qts, FBC_FG, 0x000000ff);
+++    rect(qts, 8, 0, 0, 16, 4);                  /* red */
+++    dac_write(qts, 0x3201, 0x1000);             /* WID 1: table 0, by R */
+++    dac_write(qts, 0x3150, 2);
+++    dac_write(qts, 0x20ff, 0xffff00);
+++    dac_write(qts, 0x2005, 0x808080);
+++    g_assert_cmphex(screen_pixel(qts, 1, 1), ==, 0x0000ff);
+++
+++    fbc(qts, FBC_FBC, ids);
+++    fbc(qts, FBC_WIDPMASK, 0x3f);
+++    qtest_writel(qts, SFB8X + 2048, 0x01010101);
+++    g_assert_cmphex(qtest_readl(qts, DFB8X + 2048), ==, 0x01010101);
+++    g_assert_cmphex(screen_pixel(qts, 1, 1), ==, 0x0000ff);
+++    fbc(qts, FBC_FBC, 0x2000707f);
+++    fbc(qts, FBC_FG, 5);
+++    rect(qts, 8, 0, 0, 4, 4);
+++    g_assert_cmphex(screen_pixel(qts, 1, 1), ==, 0x808080);
+++    g_assert_cmphex(screen_pixel(qts, 5, 1), ==, 0x0000ff);
+++
+++    /* window IDs alone */
+++    fbc(qts, FBC_FBC, ids);
+++    qtest_writel(qts, SFB8X + 2048 + 4, 0x01010101);
+++    g_assert_cmphex(screen_pixel(qts, 5, 1), ==, 0x0000ff);
+++    qtest_clock_step(qts, 100 * 1000 * 1000);
+++    g_assert_cmphex(screen_pixel(qts, 5, 1), ==, 0xffff00);
+++
+++    qtest_writeb(qts, DFB8X + 2048 + 9, 1);
+++    g_assert_cmphex(screen_pixel(qts, 9, 1), ==, 0xffff00);
+++    qtest_quit(qts);
+++}
+++
++ /*
++  * The overlay, as Solaris's X server has it for its overlay visuals: with
++  * window mode separate the X planes of buffer A are its pixels, those of
++@@ -2441,6 +2485,7 @@ int main(int argc, char **argv)
++     qtest_add_func("/sun4u/ffb/strip-fan", test_strip_fan);
++     qtest_add_func("/sun4u/ffb/buffers", test_buffers);
++     qtest_add_func("/sun4u/ffb/buffers-shown", test_buffers_shown);
+++    qtest_add_func("/sun4u/ffb/window-moved", test_window_moved);
++     qtest_add_func("/sun4u/ffb/overlay", test_overlay);
++     qtest_add_func("/sun4u/ffb/fastfill-bw", test_fastfill_bw);
++     qtest_add_func("/sun4u/ffb/ddline", test_ddline);
+diff --git a/debian/patches/wsh/0537-hw-display-ffb-the-FBC-s-device-ID.patch b/debian/patches/wsh/0537-hw-display-ffb-the-FBC-s-device-ID.patch
+new file mode 100644
+index 0000000..0600e16
+--- /dev/null
++++ b/debian/patches/wsh/0537-hw-display-ffb-the-FBC-s-device-ID.patch
+@@ -0,0 +1,54 @@
++From: Hans Christian Winther-Sørensen <hc@wsh.no>
++Subject: [PATCH] hw/display/ffb: the FBC's device ID
++
++Register 0x800 read 0. Solaris's driver reads it at attach and ffbconfig
++-prconf prints its version, "FBC: version 0x0". Give the value of a real
++card, a 501-4788 in an Ultra 60, as LEMU's FCode for the Creator has it
++from that card's properties: 0x3241906d, a JTAG ID with version 3. No
++driver seen does anything else with it.
++
++Signed-off-by: Hans Christian Winther-Sorensen <hc@wsh.no>
++---
++diff --git a/hw/display/ffb.c b/hw/display/ffb.c
++index eb14bd2..73b4f8a 100644
++--- a/hw/display/ffb.c
+++++ b/hw/display/ffb.c
++@@ -147,6 +147,8 @@ OBJECT_DECLARE_SIMPLE_TYPE(FFBState, SUN_FFB)
++ #define DAC_MPDATA          0x8001
++ #define DAC_MPSENSE         0x8002
++ 
+++/* the JTAG ID of an FFB2+'s FBC, as a 501-4788's PROM has it: revision 3 */
+++#define FBC_DEVID_FFB2P     0x3241906d
++ #define DAC_DID_PAC2        0xa236e1ad      /* rev 10, part 0x236e, Brooktree */
++ #define DAC_UCTRL_MANREV    0x00000300      /* manufacturing revision 3 */
++ #define DAC_UCTRL_ABLANK    0x02            /* the picture is blanked */
++@@ -1838,6 +1840,9 @@ static uint64_t ffb_fbc_read(void *opaque, hwaddr addr, unsigned size)
++     case FBC_AFB_FEM:
++         val = 0;
++         break;
+++    case FBC_DEVID:
+++        val = FBC_DEVID_FFB2P;
+++        break;
++     default:
++         val = s->fbc_regs[(addr & (FFB_REGS_SIZE - 1)) / 4];
++         break;
++diff --git a/tests/qtest/sun4u-ffb-test.c b/tests/qtest/sun4u-ffb-test.c
++index 239226b..56d63f9 100644
++--- a/tests/qtest/sun4u-ffb-test.c
+++++ b/tests/qtest/sun4u-ffb-test.c
++@@ -184,13 +184,14 @@ static void test_dac(void)
++     qtest_quit(qts);
++ }
++ 
++-/* The strapping bits (a Creator3D) and a FIFO that always has room */
+++/* The strapping bits (a Creator3D), the FBC's ID and a FIFO with room */
++ static void test_status(void)
++ {
++     QTestState *qts = start();
++     uint32_t ucsr;
++ 
++     g_assert_cmphex(qtest_readb(qts, EXP), ==, 0x33);
+++    g_assert_cmphex(qtest_readl(qts, FBC + 0x800), ==, 0x3241906d);
++     ucsr = qtest_readl(qts, FBC + FBC_UCSR);
++     g_assert_cmphex(ucsr & 0xfff, >, 8);
++     g_assert_cmphex(ucsr & 0x03000000, ==, 0);
+diff --git a/debian/patches/wsh/0538-hw-pci-host-sabre-the-guest-numbers-the-graphics-int.patch b/debian/patches/wsh/0538-hw-pci-host-sabre-the-guest-numbers-the-graphics-int.patch
+new file mode 100644
+index 0000000..efac1a6
+--- /dev/null
++++ b/debian/patches/wsh/0538-hw-pci-host-sabre-the-guest-numbers-the-graphics-int.patch
+@@ -0,0 +1,136 @@
++From: Hans Christian Winther-Sørensen <hc@wsh.no>
++Subject: [PATCH] hw/pci-host/sabre: the guest numbers the graphics interrupts
++
++Xsun hung on the Creator3D in Solaris 2.6 and 7. Their driver maps the
++card's retrace interrupt to the number they give it, the card's UPA port
++id and its "interrupts" property (0x781), and registers its handler there.
++The Sabre kept the interrupt group that the guest wrote (wsh/0457) but not
++the ino, and sent 0x7b3, for which there is no handler; the driver waited
++for the retrace for good.
++
++Keep the whole number for the two graphics inos. Solaris 8 (0x7b3), 9 and
++10 (0x7f3) write their ino there, so nothing changes for them. That the
++register's ino can be written is what these drivers need, not something
++read in the UltraSPARC-IIi's manual.
++
++A guest that writes the number 0 gets no interrupt; vblank in
++sun4u-ffb-test did, and now writes 0x7f3 as Solaris 9 does.
++
++Signed-off-by: Hans Christian Winther-Sorensen <hc@wsh.no>
++---
++diff --git a/hw/pci-host/sabre.c b/hw/pci-host/sabre.c
++index 8580e45..5e2c103 100644
++--- a/hw/pci-host/sabre.c
+++++ b/hw/pci-host/sabre.c
++@@ -98,14 +98,16 @@
++ /*
++  * The vector an ino sends carries the interrupt number (INR) of its
++  * mapping register: the interrupt group (IGN, bits 10:6) and the ino.
++- * The IGN is the Sabre's own (0x1f) and read-only, but for the two
+++ * Both are read-only (the IGN is the Sabre's own, 0x1f), but for the two
++  * graphics inos, which stand in for the UPA64S card: there the guest
++- * writes it. Solaris 8 gives the Creator3D's interrupt the card's UPA
++- * port id (IGN 0x1e, INR 0x7b3) and registers its handler there; Solaris
++- * 9 and 10 use the Sabre's (0x7f3).
+++ * writes the whole number, and registers its handler for it. Solaris 2.6
+++ * and 7 make it of the card's UPA port id and its "interrupts" property
+++ * (0x781 with 1), Solaris 8 of the port id and the ino (0x7b3), and
+++ * Solaris 9 and 10 use the Sabre's group (0x7f3).
+++ * A graphics ino with the number 0 sends nothing: the line's level is the
+++ * number.
++  */
++ #define SABRE_GFX_INOS      ((1ULL << 0x32) | (1ULL << 0x33))
++-#define PBM_IMR_IGN         0x7c0
++ #define PBM_IMR_INR         0x7ff
++ #define SABRE_OBIO_INR(i)   (((0x1f << 6) | 0x20) + (i))
++ 
++@@ -253,8 +255,8 @@ static void sabre_config_write(void *opaque, hwaddr addr,
++             s->obio_irq_map[ino] &= PBM_PCI_IMR_MASK;
++             s->obio_irq_map[ino] |= val & ~PBM_PCI_IMR_MASK;
++             if (SABRE_GFX_INOS & (1ULL << (ino | 0x20))) {
++-                s->obio_irq_map[ino] &= ~PBM_IMR_IGN;
++-                s->obio_irq_map[ino] |= val & PBM_IMR_IGN;
+++                s->obio_irq_map[ino] &= ~PBM_IMR_INR;
+++                s->obio_irq_map[ino] |= val & PBM_IMR_INR;
++             }
++             if (sabre_ino_waiting(s, ino | 0x20)
++                  && !(val & ~PBM_PCI_IMR_MASK)) {
++@@ -492,7 +494,7 @@ static void sabre_reset(DeviceState *d)
++         s->pci_irq_map[i] &= PBM_PCI_IMR_MASK;
++     }
++     for (i = 0; i < 32; i++) {
++-        /* disabled; the graphics inos' IGN back to the Sabre's */
+++        /* disabled; the graphics inos' INR back to the Sabre's */
++         s->obio_irq_map[i] = SABRE_OBIO_INR(i);
++     }
++ 
++diff --git a/tests/qtest/sun4u-ffb-test.c b/tests/qtest/sun4u-ffb-test.c
++index 56d63f9..aa1fa4c 100644
++--- a/tests/qtest/sun4u-ffb-test.c
+++++ b/tests/qtest/sun4u-ffb-test.c
++@@ -2050,7 +2050,7 @@ static void test_vblank(void)
++     int64_t frame = frame_ns(qts);
++ 
++     qtest_irq_intercept_out_named(qts, sabre, "ivec-irq");
++-    qtest_writel(qts, IMR_GFX, IMR_ENABLED);
+++    qtest_writel(qts, IMR_GFX, IMR_ENABLED | 0x7f3);    /* as Solaris 9 */
++     g_assert_cmphex(qtest_readl(qts, IMR_GFX) & IMR_ENABLED, ==, IMR_ENABLED);
++ 
++     /* nothing until it is enabled */
++diff --git a/tests/qtest/sun4u-ivec-inr-test.c b/tests/qtest/sun4u-ivec-inr-test.c
++index 80d96f2..61b6321 100644
++--- a/tests/qtest/sun4u-ivec-inr-test.c
+++++ b/tests/qtest/sun4u-ivec-inr-test.c
++@@ -2,12 +2,13 @@
++  * QTest: the interrupt number a sun4u interrupt vector carries
++  *
++  * The Sabre sends each ino's vector with the interrupt number (INR) of its
++- * mapping register: the interrupt group (IGN, bits 10:6) and the ino. The
++- * IGN is the Sabre's (0x1f) and read-only, but for the two graphics inos
+++ * mapping register: the interrupt group (IGN, bits 10:6) and the ino. It is
+++ * the Sabre's own (IGN 0x1f) and read-only, but for the two graphics inos
++  * (0x32, 0x33), which stand in for the card in the UPA64S slot: there the
++  * guest writes it. Solaris 8 gives the Creator3D's retrace interrupt the
++- * card's UPA port id, 0x1e: it writes 0x800007b3 to the
++- * mapping register at 0x1098 and registers its handler for vector 0x7b3.
+++ * card's UPA port id, 0x1e: it writes 0x800007b3 to the mapping register at
+++ * 0x1098 and registers its handler for vector 0x7b3. Solaris 2.6 and 7 write
+++ * 0x80000781.
++  * The CPU got (0x1f << 6) | ino, 0x7f3, for every vector, so Solaris 8
++  * found no handler ("invalid vector intr: number 0x7f3, pil 0x0") and Xsun
++  * on its ffb driver waited for the retrace for good. Solaris 9 writes the
++@@ -166,18 +167,19 @@ static void test_gfx_sabre_ign(void)
++ }
++ 
++ /*
++- * Only the IGN is the guest's: the ino stays the register's, and the
++- * other OBIO inos' IGN is the Sabre's whatever the guest writes
+++ * Solaris 2.6 and 7: the card's UPA port id and its own interrupt number, 1.
+++ * Only the graphics inos have that: the number of the other OBIO inos is the
+++ * Sabre's whatever the guest writes.
++  */
++-static void test_ign_only_gfx(void)
+++static void test_inr_only_gfx(void)
++ {
++     Run r;
++ 
++     run_start(&r);
++-    qtest_writel(r.qts, IMR(INO_GFX), IMR_ENABLED | (0x1e << 6) | 0x05);
+++    qtest_writel(r.qts, IMR(INO_GFX), IMR_ENABLED | (0x1e << 6) | 1);
++     g_assert_cmphex(qtest_readl(r.qts, IMR(INO_GFX)), ==,
++-                    IMR_ENABLED | 0x7b3);
++-    g_assert_cmphex(vector(&r, INO_GFX), ==, 0x7b3);
+++                    IMR_ENABLED | 0x781);
+++    g_assert_cmphex(vector(&r, INO_GFX), ==, 0x781);
++ 
++     qtest_writel(r.qts, IMR(INO_SERIAL), IMR_ENABLED | (0x1e << 6) | 0x2b);
++     g_assert_cmphex(qtest_readl(r.qts, IMR(INO_SERIAL)), ==,
++@@ -205,7 +207,7 @@ int main(int argc, char **argv)
++     if (qtest_has_accel("tcg")) {
++         qtest_add_func("sun4u-ivec-inr/gfx-card-ign", test_gfx_card_ign);
++         qtest_add_func("sun4u-ivec-inr/gfx-sabre-ign", test_gfx_sabre_ign);
++-        qtest_add_func("sun4u-ivec-inr/ign-only-gfx", test_ign_only_gfx);
+++        qtest_add_func("sun4u-ivec-inr/inr-only-gfx", test_inr_only_gfx);
++         qtest_add_func("sun4u-ivec-inr/gfx-reset", test_gfx_reset);
++     }
++ 
+diff --git a/debian/patches/wsh/0539-hw-display-ffb-a-statement-per-line-as-checkpatch-wa.patch b/debian/patches/wsh/0539-hw-display-ffb-a-statement-per-line-as-checkpatch-wa.patch
+new file mode 100644
+index 0000000..b1c5846
+--- /dev/null
++++ b/debian/patches/wsh/0539-hw-display-ffb-a-statement-per-line-as-checkpatch-wa.patch
+@@ -0,0 +1,109 @@
++From: Hans Christian Winther-Sørensen <hc@wsh.no>
++Subject: [PATCH] hw/display/ffb: a statement per line, as checkpatch wants it
++
++The 18 errors checkpatch had for this file: case labels with statements on
++their line, and assignments in conditions. The machine code is the same
++but for the line number of an assertion.
++
++Signed-off-by: Hans Christian Winther-Sorensen <hc@wsh.no>
++---
++diff --git a/hw/display/ffb.c b/hw/display/ffb.c
++index 73b4f8a..12919c7 100644
++--- a/hw/display/ffb.c
+++++ b/hw/display/ffb.c
++@@ -978,8 +978,16 @@ static inline bool ffb_cmp_pass(const FFBPP *p, uint32_t cnew, uint32_t cold)
++ 
++         switch (mc & 3) {
++         case 1: return false;
++-        case 2: if (!eq) return false; break;
++-        case 3: if (eq) return false; break;
+++        case 2:
+++            if (!eq) {
+++                return false;
+++            }
+++            break;
+++        case 3:
+++            if (eq) {
+++                return false;
+++            }
+++            break;
++         }
++     }
++     return true;
++@@ -2232,6 +2240,7 @@ static uint64_t ffb_dac_read(void *opaque, hwaddr addr, unsigned size)
++     case DAC_TYPE2:
++         return s->dac_addr2;
++     case DAC_VALUE:
+++        r = ffb_dac_reg(s, s->dac_addr);
++         if (s->dac_addr == DAC_DID) {
++             val = DAC_DID_PAC2;
++         } else if (s->dac_addr == DAC_MPSENSE) {
++@@ -2243,7 +2252,7 @@ static uint64_t ffb_dac_read(void *opaque, hwaddr addr, unsigned size)
++             int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) % frame;
++ 
++             val = now * ((uint64_t)s->dac_timing[TG_VSS] + 1) / frame;
++-        } else if ((r = ffb_dac_reg(s, s->dac_addr))) {
+++        } else if (r) {
++             val = *r;
++             if (s->dac_addr == DAC_UCTRL) {
++                 val |= DAC_UCTRL_MANREV;
++@@ -2253,7 +2262,8 @@ static uint64_t ffb_dac_read(void *opaque, hwaddr addr, unsigned size)
++         s->dac_addr = (s->dac_addr + 1) & 0xffff;
++         return val;
++     case DAC_VALUE2:
++-        if ((r = ffb_cur_reg(s, s->dac_addr2))) {
+++        r = ffb_cur_reg(s, s->dac_addr2);
+++        if (r) {
++             val = *r;
++         }
++         trace_ffb_cursor_read(s->dac_addr2, val);
++@@ -2278,6 +2288,7 @@ static void ffb_dac_write(void *opaque, hwaddr addr, uint64_t val,
++         return;
++     case DAC_VALUE:
++         trace_ffb_dac_write(s->dac_addr, val);
+++        r = ffb_dac_reg(s, s->dac_addr);
++         if (s->dac_addr == DAC_WTCTRL) {
++             if (val & DAC_WTCTRL_TCMD) {
++                 /* the shadow window lookups become the active ones */
++@@ -2287,7 +2298,7 @@ static void ffb_dac_write(void *opaque, hwaddr addr, uint64_t val,
++                 ffb_dac_check_truecolor(s);
++             }
++             s->dac_wtctrl = val & ~(DAC_WTCTRL_TCMD | 1);
++-        } else if ((r = ffb_dac_reg(s, s->dac_addr))) {
+++        } else if (r) {
++             *r = val;
++             if (timer_pending(s->vbl_timer) &&
++                 (r == &s->dac_ppll || r == &s->dac_pfctrl ||
++@@ -2309,7 +2320,8 @@ static void ffb_dac_write(void *opaque, hwaddr addr, uint64_t val,
++         return;
++     case DAC_VALUE2:
++         trace_ffb_cursor_write(s->dac_addr2, val);
++-        if ((r = ffb_cur_reg(s, s->dac_addr2))) {
+++        r = ffb_cur_reg(s, s->dac_addr2);
+++        if (r) {
++             *r = val;
++         }
++         s->dac_addr2 = (s->dac_addr2 + 1) & 0xfff;
++@@ -2715,10 +2727,18 @@ static uint32_t ffb_color(FFBState *s, uint32_t p, uint32_t idx)
++             uint8_t ci;
++ 
++             switch (WLUT_PCS(e)) {
++-            case 0:  ci = PIX_X(p); break;
++-            case 1:  ci = PIX_R(p); break;
++-            case 2:  ci = PIX_G(p); break;
++-            default: ci = PIX_B(p); break;
+++            case 0:
+++                ci = PIX_X(p);
+++                break;
+++            case 1:
+++                ci = PIX_R(p);
+++                break;
+++            case 2:
+++                ci = PIX_G(p);
+++                break;
+++            default:
+++                ci = PIX_B(p);
+++                break;
++             }
++             c = s->dac_clut[WLUT_PTBL(e) * 256 + ci];
++             return rgb_to_pixel32(PIX_R(c), PIX_G(c), PIX_B(c));
 diff --git a/debian/pve-qemu-kvm.lintian-overrides b/debian/pve-qemu-kvm.lintian-overrides
 index 6fb5116..799c744 100644
 --- a/debian/pve-qemu-kvm.lintian-overrides
