@@ -637,7 +637,8 @@ test.describe('sound on the SS-5 and sun4u (audio0: device=cs4231)', () => {
     },
     {
       message:
-        "audio0: device 'cs4231' is the built-in sound chip of the SPARCstation 5 and the Ultra 5/10, only on arch sparc (machine SS-5) and sparc64 (machine sun4u), not on x86_64",
+        // up to here the same in the published package; since the Ultra 2 it names that machine too
+        "audio0: device 'cs4231' is the built-in sound chip of the SPARCstation 5",
       name: 'the CS4231 on x86_64',
       old: UNKNOWN,
       params: { audio0: 'device=cs4231,driver=none', memory: 512 },

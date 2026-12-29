@@ -17,6 +17,7 @@ import {
   pveManagerHasSparc64Ffb,
   pveManagerHasSparc64OpenBoot,
   pveManagerHasSun4vLdom,
+  pveManagerHasUltra2,
   pveManagerHidesLdomExtras,
   pveManagerHidesSparcFwDisks,
   qemuAccepts,
@@ -28,6 +29,7 @@ import {
   qemuServerHasSparc64FfbRes,
   qemuServerHasSparc64OpenBoot,
   qemuServerHasSun4vLdom,
+  qemuServerHasUltra2,
   qemuServerRefusesLdomExtras,
   showcmd,
   SMOKE,
@@ -46,6 +48,10 @@ import {
 // The sparc64 logical domain profile (submodules/SPARC.md, "sun4v-ldom"): machine sun4v-ldom with
 // openbios-sun4v, up to 4 CPUs and 4096 MB, disks and CD-ROMs as virtual disks on scsi0 to scsi15,
 // NICs as virtual network devices (model vnet), the hypervisor console on serial0 and no display.
+//
+// The Sun Ultra 2 profile (submodules/SPARC.md, "The Sun Ultra 2 through PVE"): machine ultra2 with
+// Sun's OpenBoot 3.25 only (no package has it, so these tests start no Ultra 2), one CPU, four memory
+// sizes, disks and CD-ROMs on the board's SCSI (scsi0 to scsi15 without scsi7), one sunhme, the cg6.
 
 const ISO_NAME = 'e2e-sparc64.iso'
 const ISO = `local:iso/${ISO_NAME}`
@@ -380,8 +386,8 @@ test.describe('refused combinations', () => {
       params: { memory: 9216 },
     },
     {
-      // sun4v-ldom listed since the qemu-server that offers it
-      message: /sparc64: machine 'sun4v' is not supported, use sun4u( or sun4v-ldom)?/,
+      // sun4v-ldom and ultra2 listed since the qemu-servers that offer them
+      message: /sparc64: machine 'sun4v' is not supported, use (one of: )?sun4u(, sun4v-ldom, ultra2| or sun4v-ldom)?/,
       name: 'sun4v',
       params: { machine: 'sun4v' },
     },
@@ -657,6 +663,84 @@ test.describe('sparc64 sun4v-ldom (a logical domain), created through the API', 
     expect(
       (await pve.refused('POST', `/nodes/${NODE}/qemu/${vmid}/snapshot`, { snapname: 'ram', vmstate: 1 })).message,
     ).toContain('Cannot live-migrate, snapshot (with RAM), or hibernate a VM with: machine sun4v-ldom')
+  })
+})
+
+/** An Ultra 2 as the create wizard submits it: the disk at SCSI ID 0, the CD-ROM at ID 6. */
+const ULTRA2_LAYOUT = {
+  arch: 'sparc64',
+  machine: 'ultra2',
+  memory: 1024,
+  name: 'sparc64-ultra2',
+  net0: 'sunhme,bridge=vmbr0',
+  ostype: 'solaris',
+  scsi0: 'local:0.0625,format=raw',
+  scsi6: `${ISO},media=cdrom`,
+}
+
+test.describe('sparc64 ultra2 (the Sun Ultra 2), created through the API', () => {
+  test.beforeEach(async () => {
+    test.skip(!(await qemuServerHasUltra2()), 'the installed qemu-server has no ultra2 profile yet')
+  })
+
+  test("the board's own SCSI, NIC, sound and cg6, and OpenBoot's boot-device", SMOKE, async () => {
+    const vmid = await createVm({ ...ULTRA2_LAYOUT, audio0: 'device=cs4231,driver=none' })
+
+    const cmd = await showcmd(vmid)
+    expect(cmd).toContain("-machine 'accel=tcg,type=ultra2+pve0'")
+    expect(cmd).toContain('-bios ultra2-obp-3.25.bin')
+    expect(cmd).toContain("-smp '1,sockets=1,cores=1,maxcpus=1'")
+    expect(cmd).toContain('-m 1024')
+    expect(cmd).toContain('-vga cg6')
+    expect(cmd).toContain("-machine 'audiodev=none-backend0'")
+    expect(cmd).toMatch(/-prom-env 'boot-device=(cdrom disk|disk cdrom)'/)
+    expect(cmd).toContain("-device 'scsi-hd,channel=0,scsi-id=0,lun=0,drive=drive-scsi0,id=scsi0,")
+    expect(cmd).toContain("-device 'scsi-cd,channel=0,scsi-id=6,lun=0,drive=drive-scsi6,id=scsi6,")
+    expect(cmd).toMatch(/-net 'nic,model=sunhme,macaddr=[\dA-F:]+,netdev=net0'/)
+    // no PCI, and nothing that needs it
+    for (const absent of ['lsi', 'bus=pciB', 'virtio-balloon', 'bootindex', 'usb', '-cpu']) expect(cmd).not.toContain(absent)
+
+    // the CD ejected: the empty drive is left out (OpenBoot 3.25 would wait for minutes for a CD)
+    await pve.put(`/nodes/${NODE}/qemu/${vmid}/config`, { scsi6: 'none,media=cdrom' })
+    const ejected = await showcmd(vmid)
+    expect(ejected).toContain("-prom-env 'boot-device=disk'")
+    expect(ejected).not.toContain('scsi-cd')
+  })
+
+  test("refused: more CPUs, other memory sizes, displays, NICs, buses and firmware", async () => {
+    const vmid = await createVm(ULTRA2_LAYOUT)
+    const config = `/nodes/${NODE}/qemu/${vmid}/config`
+    const noBus = 'ultra2 has no PCI, USB or ISA bus'
+    for (const [params, message] of [
+      [{ cores: 2 }, 'sparc64: ultra2 takes one CPU (sockets 1, cores 1), not 2'],
+      [{ memory: 768 }, 'sparc64: ultra2 takes 512, 1024, 1536, 2048 MB of memory, not 768'],
+      [{ vga: 'ffb' }, "sparc64: display (vga) 'ffb' is not supported on ultra2, use one of: cg6, serial0, none"],
+      [{ net1: 'sunhme,bridge=vmbr0' }, 'sparc64: ultra2 takes one network device (the built-in sunhme), not 2 (net0, net1)'],
+      [
+        { net0: 'virtio,bridge=vmbr0' },
+        "sparc64: network device model 'virtio' is not supported on ultra2, use sunhme (built in)",
+      ],
+      [{ ide0: 'local:0.0625,format=raw' }, "sparc64: ide0 can't be used, ultra2 takes disks and CD-ROMs only on its built-in SCSI"],
+      [{ virtio0: 'local:0.0625,format=raw' }, "sparc64: virtio0 can't be used, ultra2 takes disks"],
+      [{ scsi7: 'local:0.0625,format=raw' }, "sparc64: scsi7 can't be used, SCSI ID 7 is the controller of ultra2 itself"],
+      [
+        { bios: 'openbios-sparc64' },
+        "sparc64: ultra2 takes the firmware (bios) ultra2-obp-3.25.bin, Sun's OpenBoot 3.25, not 'openbios-sparc64'",
+      ],
+      [{ usb0: 'spice' }, `sparc64: usb0 can't be used, ${noBus}`],
+      [{ machine: 'sun4u' }, "sparc64: the machine can't be changed from ultra2 to sun4u"],
+    ] as const)
+      expect((await pve.refused('PUT', config, params)).message).toContain(message)
+  })
+
+  test("without Sun's PROM on the node the VM doesn't start, and says why", async () => {
+    const prom = '/usr/share/kvm/ultra2-obp-3.25.bin'
+    test.skip((await pveExec(['test', '-e', prom])).code === 0, 'the PROM is on this node')
+    const vmid = await createVm(ULTRA2_LAYOUT)
+    const { code, output } = await pveExec(['qm', 'start', String(vmid)])
+    expect(code).not.toBe(0)
+    expect(output).toContain(`the boot PROM of the Ultra 2, ${prom}, is not on this node`)
+    expect(output).toContain('wsh-sun-proms install')
   })
 })
 
@@ -1204,6 +1288,113 @@ test.describe('web UI: sun4v-ldom', () => {
       'Intel TDX',
     ])
       await expect(optionRow(row)).toHaveCount(0)
+  })
+})
+
+test.describe('web UI: the Sun Ultra 2', () => {
+  test.beforeEach(async ({ page }) => {
+    test.skip(!(await qemuServerHasUltra2()), 'the installed qemu-server has no ultra2 profile yet')
+    test.skip(!(await pveManagerHasUltra2()), 'the installed pve-manager has no Ultra 2 yet')
+    await login(page)
+  })
+
+  test('create wizard: disk on scsi0, CD-ROM on scsi6, sunhme, cg6, one CPU, 1024 MB', SMOKE, async ({ page }) => {
+    const vmid = Number(await pve.get<string>('/cluster/nextid'))
+    const wizard = await openWizard(page, 'sparc64-ultra2-ui')
+
+    await pickCombo(page, wizard, 'vCPU Architecture', 'SPARC (64-bit)')
+    await next(wizard)
+    await wizard.getByRole('combobox', { disabled: false, name: 'ISO image:' }).click()
+    await page.getByRole('gridcell', { exact: true, name: ISO_NAME }).click()
+    await pickCombo(page, wizard, 'Type', 'Solaris Kernel')
+    await next(wizard)
+
+    // System: the machine, then only its firmware and displays; no agent, no SCSI controller to pick
+    await pickCombo(page, wizard, 'Machine', 'Sun Ultra 2')
+    expect(await comboOptions(page, wizard, 'Graphic card')).toEqual([
+      'Default (CG6 (GX/TurboGX))',
+      'Serial terminal 0',
+      'none',
+    ])
+    expect(await comboOptions(page, wizard, 'BIOS')).toEqual(['Default (Ultra 2 OpenBoot 3.25)', 'Ultra 2 OpenBoot 3.25'])
+    await expect(wizard.getByLabel(fieldLabel('Qemu Agent'))).toBeHidden()
+    await expect(wizard.locator('input[name=scsihw]')).toBeHidden()
+    await next(wizard)
+
+    // Disks: scsi0, on SCSI only
+    await expect(wizard.getByText('scsi0', { exact: true })).toBeVisible()
+    await wizard.locator('input[name=controller]').click()
+    await expect(page.locator('.x-boundlist:visible li')).toHaveText(['SCSI'])
+    await page.keyboard.press('Escape')
+    await next(wizard)
+
+    // CPU: one
+    await expect(wizard.getByLabel(fieldLabel('Cores'))).toBeDisabled()
+    await next(wizard)
+
+    // Memory: 1024 MB, only the four sizes
+    const memory = wizard.getByLabel(fieldLabel('Memory (MiB)'))
+    await expect(memory).toHaveValue('1024')
+    await memory.fill('768')
+    await expect(wizard.getByRole('button', { name: 'Next' })).toBeDisabled()
+    await memory.fill('1024')
+    await next(wizard)
+
+    // Network: the board's
+    expect(await comboOptions(page, wizard, 'Model')).toEqual(['Sun Happy Meal (sparc64 only)'])
+    await next(wizard)
+
+    await wizard.getByRole('button', { name: 'Finish' }).click()
+    await expect.poll(async () => (await pveExec(['test', '-e', `/etc/pve/qemu-server/${vmid}.conf`])).code).toBe(0)
+    await expect.poll(async () => (await vmConfFile(vmid)).includes('lock: create'), { timeout: 30_000 }).toBe(false)
+
+    const conf = await vmConfFile(vmid)
+    expect(conf).toMatch(/^machine: ultra2$/m)
+    expect(conf).toMatch(/^scsi0: local:\d+\/vm-\d+-disk-0/m)
+    expect(conf).toContain(`scsi6: ${ISO},media=cdrom`)
+    expect(conf).toMatch(/^net0: sunhme=/m)
+    expect(conf).toMatch(/^memory: 1024$/m)
+    for (const key of ['ide\\d+', 'cpu', 'scsihw', 'agent', 'balloon'])
+      expect(conf).not.toMatch(new RegExp(`^${key}:`, 'm'))
+  })
+
+  test("Hardware: the editors and the Add menu offer only the Ultra 2's choices", async ({ page }) => {
+    // IDs 0 to 6 taken: the next disk goes to 8, 7 is the controller's
+    const disks = Object.fromEntries([1, 2, 3, 4, 5].map((n) => [`scsi${n}`, 'none,media=cdrom']))
+    const vmid = await createVm({ ...ULTRA2_LAYOUT, ...disks })
+    await page.goto(`/#v1:0:=qemu%2F${vmid}:4:=hardware`)
+    await page.reload() // the resource tree learns about VMs created after login only on a reload
+    await page.locator('.x-panel').getByText('Hardware', { exact: true }).first().click()
+    const editor = (title: string) => page.locator('.x-window').filter({ hasText: title })
+
+    await expect(page.getByText('Default (Ultra 2 OpenBoot 3.25)', { exact: true })).toBeVisible()
+    await expect(page.getByText('Default (FAS366)', { exact: true })).toBeVisible()
+
+    await addHardware(page, 'Hard Disk')
+    const add = editor('Add: Hard Disk')
+    const slot = add.locator('input[name=deviceid]')
+    await expect(slot).toHaveValue('8')
+    for (const [id, invalid] of [
+      ['7', 'true'],
+      ['15', 'false'],
+      ['16', 'true'],
+    ] as const) {
+      await slot.fill(id)
+      await expect(slot).toHaveAttribute('aria-invalid', invalid)
+    }
+    await closeWindow(add)
+
+    const menu = await openAddMenu(page)
+    for (const item of ['USB Device', 'PCI Device', 'VirtIO RNG', 'Virtiofs', 'CloudInit Drive'])
+      await expect(menu.getByRole('menuitem', { name: new RegExp(`^${item}`) })).toHaveCount(0)
+    await expect(menu.getByRole('menuitem', { name: 'Network Device' })).toBeDisabled() // it has one
+    for (const item of ['Audio Device', 'Floppy Drive'])
+      await expect(menu.getByRole('menuitem', { name: item })).toBeVisible()
+    await closeAddMenu(page)
+
+    await page.getByText(/^Machine$/).dblclick()
+    expect(await comboOptions(page, editor('Edit: Machine'), 'Machine')).toEqual(['Sun Ultra 2'])
+    await closeWindow(editor('Edit: Machine'))
   })
 })
 
