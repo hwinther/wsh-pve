@@ -70,10 +70,10 @@ index a6c0e8d..f30c684 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index 542c06b..8917ddb 100644
+index 542c06b..ff87f5d 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
-@@ -95,3 +95,468 @@ extra/0026-vhost-only-start-enabled-queues-and-only-stop-starte.patch
+@@ -95,3 +95,477 @@ extra/0026-vhost-only-start-enabled-queues-and-only-stop-starte.patch
  extra/0027-vhost-net-do-not-attach-the-backend-to-a-queue-that-.patch
  extra/0028-vhost-refuse-rings-outside-of-guest-RAM.patch
  extra/0029-vhost-use-the-started-state-for-dirty-logging-and-ri.patch
@@ -542,6 +542,15 @@ index 542c06b..8917ddb 100644
 +wsh/0541-tests-qtest-test-the-CS4231-with-each-driver-s-way-t.patch
 +wsh/0542-hw-audio-cs4231-hold-a-buffer-s-PI-back-while-a-PMI.patch
 +wsh/0543-tests-qtest-test-the-CS4231-with-Linux-s-interrupt-h.patch
++wsh/0544-hw-sparc64-move-the-code-for-OpenBoot-s-NVRAM-variab.patch
++wsh/0545-hw-sparc64-add-a-CPU-reset-and-an-interrupt-vector-s.patch
++wsh/0546-hw-audio-cs4231-take-the-DMA-address-space-as-a-memo.patch
++wsh/0547-hw-char-escc-options-for-the-length-of-a-break-and-t.patch
++wsh/0548-hw-block-fdc-options-for-the-floppy-drive-of-the-Ult.patch
++wsh/0549-hw-char-sun-bpp-add-a-property-for-the-device-ID-bit.patch
++wsh/0550-hw-scsi-esp-the-FIFO-and-the-target-IDs-of-a-FAS366.patch
++wsh/0551-hw-display-cg6-a-slot-number-for-the-names-of-its-RA.patch
++wsh/0552-hw-scsi-scsi-disk-the-format-device-page-behind-an-o.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -128598,6 +128607,1575 @@ index 0000000..acead06
 +     qtest_add_func("sun4m-cs4231/migrate", test_migrate);
 +     qtest_add_func("sun4m-cs4231/codec-int", test_codec_int);
 +     qtest_add_func("sun4m-cs4231/mid-stop", test_mid_stop);
+diff --git a/debian/patches/wsh/0544-hw-sparc64-move-the-code-for-OpenBoot-s-NVRAM-variab.patch b/debian/patches/wsh/0544-hw-sparc64-move-the-code-for-OpenBoot-s-NVRAM-variab.patch
+new file mode 100644
+index 0000000..2db90fe
+--- /dev/null
++++ b/debian/patches/wsh/0544-hw-sparc64-move-the-code-for-OpenBoot-s-NVRAM-variab.patch
+@@ -0,0 +1,361 @@
++From: Jade Nekotenshi <nekotenshi0@gmail.com>
++Subject: [PATCH] hw/sparc64: move the code for OpenBoot's NVRAM variables out of sun4u.c
++
++OpenBoot 3.25 of the Ultra 2 keeps the variables that -prom-env and -boot set
++where 3.31 of the Ultra 5 does, so both machines can use it. The table is the
++one of wsh/0471, with local-mac-address?. The IOMMU gets a Kconfig symbol of
++its own for the same reason. No change for sun4u.
++
++Origin: https://github.com/tenox7/lemu/commit/f9f1bfdd3dd37276e07c9b07979e4ced53175ad1
++---
++diff --git a/hw/sparc64/Kconfig b/hw/sparc64/Kconfig
++index 4c1c1ed..26d9825 100644
++--- a/hw/sparc64/Kconfig
+++++ b/hw/sparc64/Kconfig
++@@ -1,3 +1,6 @@
+++config SUN4U_IOMMU
+++    bool
+++
++ config SUN4U
++     bool
++     default y
++@@ -6,6 +9,7 @@ config SUN4U
++     imply SUNHME
++     imply TEST_DEVICES
++     imply PARALLEL
+++    select SUN4U_IOMMU
++     select M48T59
++     select ATI_RAGE_PRO
++     select FFB
++diff --git a/hw/sparc64/meson.build b/hw/sparc64/meson.build
++index b1b2531..a93b031 100644
++--- a/hw/sparc64/meson.build
+++++ b/hw/sparc64/meson.build
++@@ -1,5 +1,5 @@
++ sparc64_ss = ss.source_set()
++-sparc64_ss.add(files('sparc64.c'))
+++sparc64_ss.add(files('sparc64.c', 'sun_obp_nvram.c'))
++ sparc64_ss.add(when: 'CONFIG_NIAGARA', if_true: files('niagara.c'))
++ sparc64_ss.add(when: 'CONFIG_SUN4V_LDOM', if_true: files('sun4v_ldom.c', 'sun4v_ldom_md.c',
++                                                                  'sun4v_md.c', 'sun4v_hv.c',
++@@ -7,6 +7,7 @@ sparc64_ss.add(when: 'CONFIG_SUN4V_LDOM', if_true: files('sun4v_ldom.c', 'sun4v_
++                                                                  'sun4v_vnet.c',
++                                                                  'sun4v_ds.c', 'sun4v_vars.c',
++                                                                  'sun4v_snmp.c', 'sun4v_null.c'))
++-sparc64_ss.add(when: 'CONFIG_SUN4U', if_true: files('sun4u.c', 'sun4u_iommu.c'))
+++sparc64_ss.add(when: 'CONFIG_SUN4U_IOMMU', if_true: files('sun4u_iommu.c'))
+++sparc64_ss.add(when: 'CONFIG_SUN4U', if_true: files('sun4u.c'))
++ 
++ hw_arch += {'sparc64': sparc64_ss}
++diff --git a/hw/sparc64/sun4u.c b/hw/sparc64/sun4u.c
++index 76a29a1..ddb0647 100644
++--- a/hw/sparc64/sun4u.c
+++++ b/hw/sparc64/sun4u.c
++@@ -53,6 +53,7 @@
++ #include "system/system.h"
++ #include "hw/core/boards.h"
++ #include "hw/nvram/sun_nvram.h"
+++#include "hw/sparc/sun_obp_nvram.h"
++ #include "hw/nvram/chrp_nvram.h"
++ #include "hw/sparc/sparc64.h"
++ #include "hw/nvram/fw_cfg.h"
++@@ -939,11 +940,7 @@ static uint64_t translate_prom_address(void *opaque, uint64_t addr)
++  * "disk net". Without them (no NVRAM file, or a new empty one) it sets
++  * diag-switch? to true and boots from the network.
++  */
++-static const struct {
++-    uint16_t offset;
++-    uint8_t len;
++-    const uint8_t *data;
++-} sun4u_obp_nvram[] = {
+++static const SunOBPNvramChunk sun4u_obp_nvram[] = {
++     { 0x000, 3, (const uint8_t[]) { 0xe4, 0x00, 0x40 } },
++     { 0x00b, 1, (const uint8_t[]) { 0x01 } },
++     { 0x2c3, 16, (const uint8_t[]) {
++@@ -966,116 +963,6 @@ static const struct {
++     { 0x832, 2, (const uint8_t[]) { 0x07, 0xff } },
++ };
++ 
++-static void sun4u_obp_nvram_init(Nvram *nvram)
++-{
++-    NvramClass *k = NVRAM_GET_CLASS(nvram);
++-    int i, j;
++-
++-    for (i = 0; i < ARRAY_SIZE(sun4u_obp_nvram); i++) {
++-        for (j = 0; j < sun4u_obp_nvram[i].len; j++) {
++-            (k->write)(nvram, sun4u_obp_nvram[i].offset + j,
++-                       sun4u_obp_nvram[i].data[j]);
++-        }
++-    }
++-}
++-
++-/*
++- * OpenBoot's variables that -prom-env and -boot set, where OpenBoot 3.31
++- * keeps them: a string is a length byte, its text and a zero; max is its
++- * longest text, 0 for a boolean (0xff true). Byte 0 is a checksum, 0x17
++- * XOR every byte from 0x10 on; diag-switch? (byte 1) is outside it.
++- */
++-#define SUN4U_OBP_NVRAM_SUM_START 0x10
++-
++-static const struct {
++-    const char *name;
++-    uint16_t offset;
++-    uint16_t max;
++-} sun4u_obp_vars[] = {
++-    { "diag-switch?", 0x001, 0 },
++-    { "local-mac-address?", 0x2c9, 0 },
++-    { "boot-device", 0x2ca, 256 },
++-    { "boot-file", 0x3cc, 128 },
++-    { "auto-boot?", 0x5d3, 0 },
++-    { "input-device", 0x61a, 32 },
++-    { "output-device", 0x63c, 32 },
++-};
++-
++-static void sun4u_obp_set_var(Nvram *nvram, const char *name,
++-                              const char *value)
++-{
++-    NvramClass *k = NVRAM_GET_CLASS(nvram);
++-    uint8_t field[1 + 256 + 1] = { 0 };
++-    size_t len = strlen(value);
++-    int i, j, size;
++-    uint8_t sum;
++-
++-    for (i = 0; i < ARRAY_SIZE(sun4u_obp_vars); i++) {
++-        if (!strcmp(sun4u_obp_vars[i].name, name)) {
++-            break;
++-        }
++-    }
++-    if (i == ARRAY_SIZE(sun4u_obp_vars)) {
++-        warn_report("OpenBoot: -prom-env %s is not supported; it takes "
++-                    "diag-switch?, auto-boot?, local-mac-address?, "
++-                    "boot-device, boot-file, input-device and "
++-                    "output-device", name);
++-        return;
++-    }
++-    if (!sun4u_obp_vars[i].max) {
++-        if (strcmp(value, "true") && strcmp(value, "false")) {
++-            warn_report("OpenBoot: %s is true or false", name);
++-            return;
++-        }
++-        field[0] = strcmp(value, "true") ? 0 : 0xff;
++-        size = 1;
++-    } else {
++-        if (len > sun4u_obp_vars[i].max) {
++-            warn_report("OpenBoot: %s takes at most %d characters", name,
++-                        sun4u_obp_vars[i].max);
++-            return;
++-        }
++-        field[0] = len;
++-        memcpy(field + 1, value, len);
++-        size = sun4u_obp_vars[i].max + 2;
++-    }
++-
++-    /* the checksum changes by what the field changes */
++-    sum = (k->read)(nvram, 0);
++-    for (j = 0; j < size; j++) {
++-        uint32_t addr = sun4u_obp_vars[i].offset + j;
++-
++-        if (addr >= SUN4U_OBP_NVRAM_SUM_START) {
++-            sum ^= (k->read)(nvram, addr) ^ field[j];
++-        }
++-        (k->write)(nvram, addr, field[j]);
++-    }
++-    (k->write)(nvram, 0, sum);
++-}
++-
++-/* -prom-env, and -boot d (cdrom) or n (net) as the boot-device */
++-static void sun4u_obp_nvram_env(Nvram *nvram, const char *boot_order)
++-{
++-    int i;
++-
++-    for (i = 0; i < nb_prom_envs; i++) {
++-        g_autofree char *name = g_strdup(prom_envs[i]);
++-        char *value = strchr(name, '=');
++-
++-        if (!value) {
++-            warn_report("OpenBoot: -prom-env %s has no value", name);
++-            continue;
++-        }
++-        *value++ = 0;
++-        sun4u_obp_set_var(nvram, name, value);
++-    }
++-    if (boot_order[0] == 'd') {
++-        sun4u_obp_set_var(nvram, "boot-device", "cdrom");
++-    } else if (boot_order[0] == 'n') {
++-        sun4u_obp_set_var(nvram, "boot-device", "net");
++-    }
++-}
++-
++ static bool prom_is_sun_obp(const char *filename)
++ {
++     FILE *f = fopen(filename, "rb");
++@@ -1725,9 +1612,10 @@ static void sun4uv_init(MemoryRegion *address_space_mem,
++         struct Sun_nvram header;
++ 
++         if (!m48t59_nvram_restored(nvram)) {
++-            sun4u_obp_nvram_init(nvram);
+++            sun_obp_nvram_init(nvram, sun4u_obp_nvram,
+++                               ARRAY_SIZE(sun4u_obp_nvram));
++         }
++-        sun4u_obp_nvram_env(nvram, machine->boot_config.order);
+++        sun_obp_nvram_env(nvram, machine->boot_config.order);
++         Sun_init_header(&header, (uint8_t *)&macaddr, 0x80);
++         for (i = 0; i < sizeof(header); i++) {
++             (k->write)(nvram, 0x1fd8 + i, ((uint8_t *)&header)[i]);
++diff --git a/hw/sparc64/sun_obp_nvram.c b/hw/sparc64/sun_obp_nvram.c
++new file mode 100644
++index 0000000..1424e39
++--- /dev/null
+++++ b/hw/sparc64/sun_obp_nvram.c
++@@ -0,0 +1,122 @@
+++/*
+++ * The NVRAM variables of Sun's own OpenBoot 3 on sun4u
+++ *
+++ * SPDX-License-Identifier: GPL-2.0-or-later
+++ */
+++
+++#include "qemu/osdep.h"
+++#include "qemu/error-report.h"
+++#include "hw/sparc/sun_obp_nvram.h"
+++#include "system/system.h"
+++
+++void sun_obp_nvram_init(Nvram *nvram, const SunOBPNvramChunk *chunks,
+++                        int n)
+++{
+++    NvramClass *k = NVRAM_GET_CLASS(nvram);
+++    int i, j;
+++
+++    for (i = 0; i < n; i++) {
+++        for (j = 0; j < chunks[i].len; j++) {
+++            (k->write)(nvram, chunks[i].offset + j,
+++                       chunks[i].data[j]);
+++        }
+++    }
+++}
+++
+++/*
+++ * OpenBoot's variables that -prom-env and -boot set, where OpenBoot 3.31
+++ * (Ultra 5) and 3.25 (Ultra 2) keep them: a string is a length byte, its
+++ * text and a zero; max is its longest text, 0 for a boolean (0xff true).
+++ * Byte 0 is a checksum that XORs in every byte from 0x10 on; diag-switch?
+++ * (byte 1) is outside it.
+++ */
+++#define SUN_OBP_NVRAM_SUM_START 0x10
+++
+++static const struct {
+++    const char *name;
+++    uint16_t offset;
+++    uint16_t max;
+++} sun_obp_vars[] = {
+++    { "diag-switch?", 0x001, 0 },
+++    { "local-mac-address?", 0x2c9, 0 },
+++    { "boot-device", 0x2ca, 256 },
+++    { "boot-file", 0x3cc, 128 },
+++    { "auto-boot?", 0x5d3, 0 },
+++    { "input-device", 0x61a, 32 },
+++    { "output-device", 0x63c, 32 },
+++};
+++
+++static void sun_obp_set_var(Nvram *nvram, const char *name,
+++                              const char *value)
+++{
+++    NvramClass *k = NVRAM_GET_CLASS(nvram);
+++    uint8_t field[1 + 256 + 1] = { 0 };
+++    size_t len = strlen(value);
+++    int i, j, size;
+++    uint8_t sum;
+++
+++    for (i = 0; i < ARRAY_SIZE(sun_obp_vars); i++) {
+++        if (!strcmp(sun_obp_vars[i].name, name)) {
+++            break;
+++        }
+++    }
+++    if (i == ARRAY_SIZE(sun_obp_vars)) {
+++        warn_report("OpenBoot: -prom-env %s is not supported; it takes "
+++                    "diag-switch?, auto-boot?, local-mac-address?, "
+++                    "boot-device, boot-file, input-device and "
+++                    "output-device", name);
+++        return;
+++    }
+++    if (!sun_obp_vars[i].max) {
+++        if (strcmp(value, "true") && strcmp(value, "false")) {
+++            warn_report("OpenBoot: %s is true or false", name);
+++            return;
+++        }
+++        field[0] = strcmp(value, "true") ? 0 : 0xff;
+++        size = 1;
+++    } else {
+++        if (len > sun_obp_vars[i].max) {
+++            warn_report("OpenBoot: %s takes at most %d characters", name,
+++                        sun_obp_vars[i].max);
+++            return;
+++        }
+++        field[0] = len;
+++        memcpy(field + 1, value, len);
+++        size = sun_obp_vars[i].max + 2;
+++    }
+++
+++    /* the checksum changes by what the field changes */
+++    sum = (k->read)(nvram, 0);
+++    for (j = 0; j < size; j++) {
+++        uint32_t addr = sun_obp_vars[i].offset + j;
+++
+++        if (addr >= SUN_OBP_NVRAM_SUM_START) {
+++            sum ^= (k->read)(nvram, addr) ^ field[j];
+++        }
+++        (k->write)(nvram, addr, field[j]);
+++    }
+++    (k->write)(nvram, 0, sum);
+++}
+++
+++/* -prom-env, and -boot d (cdrom) or n (net) as the boot-device */
+++void sun_obp_nvram_env(Nvram *nvram, const char *boot_order)
+++{
+++    int i;
+++
+++    for (i = 0; i < nb_prom_envs; i++) {
+++        g_autofree char *name = g_strdup(prom_envs[i]);
+++        char *value = strchr(name, '=');
+++
+++        if (!value) {
+++            warn_report("OpenBoot: -prom-env %s has no value", name);
+++            continue;
+++        }
+++        *value++ = 0;
+++        sun_obp_set_var(nvram, name, value);
+++    }
+++    if (boot_order[0] == 'd') {
+++        sun_obp_set_var(nvram, "boot-device", "cdrom");
+++    } else if (boot_order[0] == 'n') {
+++        sun_obp_set_var(nvram, "boot-device", "net");
+++    }
+++}
++diff --git a/include/hw/sparc/sun_obp_nvram.h b/include/hw/sparc/sun_obp_nvram.h
++new file mode 100644
++index 0000000..98920e6
++--- /dev/null
+++++ b/include/hw/sparc/sun_obp_nvram.h
++@@ -0,0 +1,23 @@
+++/*
+++ * The NVRAM variables of Sun's own OpenBoot 3 on sun4u
+++ *
+++ * SPDX-License-Identifier: GPL-2.0-or-later
+++ */
+++
+++#ifndef HW_SPARC_SUN_OBP_NVRAM_H
+++#define HW_SPARC_SUN_OBP_NVRAM_H
+++
+++#include "hw/rtc/m48t59.h"
+++
+++/* a run of bytes in an image of the variables */
+++typedef struct SunOBPNvramChunk {
+++    uint16_t offset;
+++    uint8_t len;
+++    const uint8_t *data;
+++} SunOBPNvramChunk;
+++
+++void sun_obp_nvram_init(Nvram *nvram, const SunOBPNvramChunk *chunks, int n);
+++/* -prom-env, and -boot d (cdrom) or n (net) as the boot-device */
+++void sun_obp_nvram_env(Nvram *nvram, const char *boot_order);
+++
+++#endif
+diff --git a/debian/patches/wsh/0545-hw-sparc64-add-a-CPU-reset-and-an-interrupt-vector-s.patch b/debian/patches/wsh/0545-hw-sparc64-add-a-CPU-reset-and-an-interrupt-vector-s.patch
+new file mode 100644
+index 0000000..5b39c6c
+--- /dev/null
++++ b/debian/patches/wsh/0545-hw-sparc64-add-a-CPU-reset-and-an-interrupt-vector-s.patch
+@@ -0,0 +1,120 @@
++From: Jade Nekotenshi <nekotenshi0@gmail.com>
++Subject: [PATCH] hw/sparc64: add a CPU reset and an interrupt vector sender to share
++
++sparc64_cpu_reset_at() is what sun4u's reset did, with the address as an
++argument. sparc64_cpu_send_ivec() delivers a UPA interrupt vector and says if
++the CPU could not take it yet. The Sabre keeps sparc64_cpu_set_ivec_irq(). No
++change for the existing machines.
++
++Origin: https://github.com/tenox7/lemu/commit/cb56cb649a318dba6ac9ee2886055545c539d3b6
++---
++diff --git a/hw/sparc64/sparc64.c b/hw/sparc64/sparc64.c
++index f72242f..26cb34b 100644
++--- a/hw/sparc64/sparc64.c
+++++ b/hw/sparc64/sparc64.c
++@@ -89,6 +89,31 @@ void sparc64_cpu_set_ivec_irq(void *opaque, int irq, int level)
++     }
++ }
++ 
+++/*
+++ * A UPA interrupt vector: three data words into the CPU's receive register.
+++ * False if it still holds one the guest hasn't taken, which a UPA sender
+++ * is told too (NACK), to send again later.
+++ */
+++bool sparc64_cpu_send_ivec(SPARCCPU *cpu, uint64_t data0, uint64_t data1,
+++                           uint64_t data2)
+++{
+++    CPUSPARCState *env = &cpu->env;
+++    CPUState *cs = CPU(cpu);
+++
+++    if (env->ivec_status & 0x20) {
+++        return false;
+++    }
+++    trace_sparc64_cpu_ivec_raise_irq(data0);
+++    cs->halted = 0;
+++    env->interrupt_index = TT_IVEC;
+++    env->ivec_status |= 0x20;
+++    env->ivec_data[0] = data0;
+++    env->ivec_data[1] = data1;
+++    env->ivec_data[2] = data2;
+++    cpu_interrupt(cs, CPU_INTERRUPT_HARD);
+++    return true;
+++}
+++
++ typedef struct ResetData {
++     SPARCCPU *cpu;
++     uint64_t prom_addr;
++@@ -160,15 +185,14 @@ void sparc64_cpu_reset_timers(SPARCCPU *cpu)
++     cpu_timer_reset(env->hstick);
++ }
++ 
++-static void main_cpu_reset(void *opaque)
+++/* Reset a CPU with its timers and pending interrupts, to start at pc */
+++void sparc64_cpu_reset_at(SPARCCPU *cpu, uint64_t pc)
++ {
++-    ResetData *s = (ResetData *)opaque;
++-    CPUSPARCState *env = &s->cpu->env;
++-    static unsigned int nr_resets;
+++    CPUSPARCState *env = &cpu->env;
++ 
++-    cpu_reset(CPU(s->cpu));
+++    cpu_reset(CPU(cpu));
++ 
++-    sparc64_cpu_reset_timers(s->cpu);
+++    sparc64_cpu_reset_timers(cpu);
++ 
++     /*
++      * Pending interrupt state lives after end_reset_fields, so cpu_reset()
++@@ -181,14 +205,23 @@ static void main_cpu_reset(void *opaque)
++     env->ivec_status = 0;
++     memset(env->ivec_data, 0, sizeof(env->ivec_data));
++ 
+++    env->pc = pc;
+++    env->npc = pc + 4;
+++}
+++
+++static void main_cpu_reset(void *opaque)
+++{
+++    ResetData *s = (ResetData *)opaque;
+++    CPUSPARCState *env = &s->cpu->env;
+++    static unsigned int nr_resets;
+++    bool power_on = nr_resets++ == 0;
+++
+++    sparc64_cpu_reset_at(s->cpu, s->prom_addr + (power_on ? 0x20 : 0x40));
+++
++     env->gregs[1] = 0; /* Memory start */
++     env->gregs[2] = current_machine->ram_size; /* Memory size */
++     env->gregs[3] = 0; /* Machine description XXX */
++-    if (nr_resets++ == 0) {
++-        /* Power on reset */
++-        env->pc = s->prom_addr + 0x20ULL;
++-    } else {
++-        env->pc = s->prom_addr + 0x40ULL;
+++    if (!power_on) {
++         /*
++          * Drop the code translated for the system before. The firmware
++          * clears the RAM after a reset, and a store to a page that still
++@@ -198,7 +231,6 @@ static void main_cpu_reset(void *opaque)
++          */
++         queue_tb_flush(CPU(s->cpu));
++     }
++-    env->npc = env->pc + 4;
++ }
++ 
++ static void tick_irq(void *opaque)
++diff --git a/include/hw/sparc/sparc64.h b/include/hw/sparc/sparc64.h
++index 1130f9f..564be92 100644
++--- a/include/hw/sparc/sparc64.h
+++++ b/include/hw/sparc/sparc64.h
++@@ -16,8 +16,11 @@ int64_t sparc64_cpu_tick_irq_due(void *opaque);
++  */
++ SPARCCPU *sparc64_cpu_create(const char *cpu_type);
++ void sparc64_cpu_reset_timers(SPARCCPU *cpu);
+++void sparc64_cpu_reset_at(SPARCCPU *cpu, uint64_t pc);
++ void sparc64_cpu_stop_timers(SPARCCPU *cpu);
++ 
++ void sparc64_cpu_set_ivec_irq(void *opaque, int irq, int level);
+++bool sparc64_cpu_send_ivec(SPARCCPU *cpu, uint64_t data0, uint64_t data1,
+++                           uint64_t data2);
++ 
++ #endif
+diff --git a/debian/patches/wsh/0546-hw-audio-cs4231-take-the-DMA-address-space-as-a-memo.patch b/debian/patches/wsh/0546-hw-audio-cs4231-take-the-DMA-address-space-as-a-memo.patch
+new file mode 100644
+index 0000000..4395217
+--- /dev/null
++++ b/debian/patches/wsh/0546-hw-audio-cs4231-take-the-DMA-address-space-as-a-memo.patch
+@@ -0,0 +1,55 @@
++From: Jade Nekotenshi <nekotenshi0@gmail.com>
++Subject: [PATCH] hw/audio/cs4231: take the DMA address space as a memory region too
++
++The iommu link only takes sun4m's IOMMU. A dma-mr link takes any memory
++region, for the Ultra 2.
++
++Origin: https://github.com/tenox7/lemu/commit/5904624e2ef7bcde83eba0236ae78fd48a9bebfb
++---
++diff --git a/hw/audio/cs4231.c b/hw/audio/cs4231.c
++index 4c27fb3..81eae90 100644
++--- a/hw/audio/cs4231.c
+++++ b/hw/audio/cs4231.c
++@@ -201,7 +201,9 @@ struct CSState {
++ 
++     MemoryRegion iomem;
++     qemu_irq irq;
++-    IOMMUState *iommu;
+++    IOMMUState *iommu;      /* sun4m: what DMA addresses refer to */
+++    MemoryRegion *dma_mr;   /* the same as a memory region, elsewhere */
+++    AddressSpace dma_as;
++     CS4231Codec codec;
++     uint32_t regs[CS_REGS]; /* the APC's; 0-3 are in the codec */
++     bool play_next;         /* the next playback registers are loaded */
++@@ -229,6 +231,9 @@ struct CSState {
++ 
++ static AddressSpace *cs_dma_as(CSState *s)
++ {
+++    if (s->dma_mr) {
+++        return &s->dma_as;
+++    }
++     return s->iommu ? &s->iommu->iommu_as : &address_space_memory;
++ }
++ 
++@@ -1066,13 +1071,20 @@ static void cs4231_finalize(Object *obj)
++ 
++ static void cs4231_realize(DeviceState *dev, Error **errp)
++ {
++-    cs4231_codec_realize(&CS4231(dev)->codec);
+++    CSState *s = CS4231(dev);
+++
+++    if (s->dma_mr) {
+++        address_space_init(&s->dma_as, s->dma_mr, "cs4231-dma");
+++    }
+++    cs4231_codec_realize(&s->codec);
++ }
++ 
++ static const Property cs4231_properties[] = {
++     DEFINE_AUDIO_PROPERTIES(CSState, codec.audio_be),
++     DEFINE_PROP_LINK("iommu", CSState, iommu, TYPE_SUN4M_IOMMU,
++                      IOMMUState *),
+++    DEFINE_PROP_LINK("dma-mr", CSState, dma_mr, TYPE_MEMORY_REGION,
+++                     MemoryRegion *),
++ };
++ 
++ static void cs4231_class_init(ObjectClass *klass, const void *data)
+diff --git a/debian/patches/wsh/0547-hw-char-escc-options-for-the-length-of-a-break-and-t.patch b/debian/patches/wsh/0547-hw-char-escc-options-for-the-length-of-a-break-and-t.patch
+new file mode 100644
+index 0000000..1705513
+--- /dev/null
++++ b/debian/patches/wsh/0547-hw-char-escc-options-for-the-length-of-a-break-and-t.patch
+@@ -0,0 +1,163 @@
++From: Jade Nekotenshi <nekotenshi0@gmail.com>
++Subject: [PATCH] hw/char/escc: options for the length of a break and the master interrupt enable
++
++Two properties for the Ultra 2, both off by default:
++
++- break-ms: a break lasted one character time. Firmware that looks at the
++  break bit only every 10 ms, like the Ultra 2's OpenBoot, missed it.
++- master-ie: WR9's MIE gates all interrupts of the chip, and with it the line
++  stays low without that bit. NetBSD enables the interrupt at the SYSIO before
++  it has a handler for it, lost the first one and with it the console. Only
++  then is the bit in the saved state.
++
++Origin: https://github.com/tenox7/lemu/commit/dc09cd8ec729ef0d168319837974d27ad4fe5c8e
++Origin: https://github.com/tenox7/lemu/commit/7e4fd94bf2dac6c03a939864e6027cd6dc2a4446
++---
++diff --git a/hw/char/escc.c b/hw/char/escc.c
++index bd0b405..30dcf9b 100644
++--- a/hw/char/escc.c
+++++ b/hw/char/escc.c
++@@ -128,6 +128,7 @@
++ #define MINTR_NV       0x02
++ #define MINTR_STATUSHI 0x10
++ #define MINTR_SOFTIACK 0x20
+++#define MINTR_MIE      0x08
++ #define MINTR_RST_MASK 0xc0
++ #define MINTR_RST_B    0x40
++ #define MINTR_RST_A    0x80
++@@ -394,11 +395,15 @@ static void escc_update_intr_regs(ESCCChannelState *s)
++  */
++ static void escc_update_irq(ESCCChannelState *s)
++ {
+++    /* channel B is the first of the two */
+++    ESCCState *serial = s->chn == escc_chn_a ?
+++                        container_of(s, ESCCState, chn[1]) :
+++                        container_of(s, ESCCState, chn[0]);
++     int irq;
++ 
++     escc_update_intr_regs(s);
++ 
++-    irq = escc_update_irq_chn(s);
+++    irq = escc_update_irq_chn(s) && (serial->mie || !serial->master_ie);
++ 
++     trace_escc_update_irq(irq);
++     qemu_set_irq(s->irq, irq);
++@@ -432,7 +437,8 @@ static void escc_update_ext(ESCCChannelState *s)
++ 
++ /*
++  * A break ends one character time after it began (the chardev gives no
++- * length), but not before RR0 has shown its start and the guest has
+++ * length), or the time the property break-ms says for a guest that polls
+++ * for it now and then, but not before RR0 has shown its start and the guest has
++  * reset the interrupt that showed it, if one did: the guest must see the
++  * bit go to 1 and back to 0. A start that shows only when the guest resets
++  * an earlier change, with the interrupt off by then (Linux's zs driver
++@@ -567,6 +573,8 @@ static void escc_reset(DeviceState *d)
++     ESCCState *s = ESCC(d);
++     int i, j;
++ 
+++    s->mie = false;
+++
++     for (i = 0; i < 2; i++) {
++         ESCCChannelState *cs = &s->chn[i];
++ 
++@@ -863,6 +871,12 @@ static void escc_mem_write(void *opaque, hwaddr addr,
++             escc_update_parameters(s);
++             break;
++         case W_MINTR:
+++            serial->mie = (val & MINTR_MIE) &&
+++                          (val & MINTR_RST_MASK) != MINTR_RST_ALL;
+++            if (serial->master_ie) {
+++                escc_update_irq(&serial->chn[0]);
+++                escc_update_irq(&serial->chn[1]);
+++            }
++             switch (val & MINTR_RST_MASK) {
++             case 0:
++             default:
++@@ -1035,7 +1049,8 @@ static void serial_receive_break(ESCCChannelState *s)
++         escc_update_ext(s);
++     }
++     timer_mod(s->brk_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) +
++-                            escc_char_time_ns(s));
+++                            (s->brk_ms ? s->brk_ms * (int64_t)SCALE_MS :
+++                                         escc_char_time_ns(s)));
++ }
++ 
++ static void serial_receive1(void *opaque, const uint8_t *buf, int size)
++@@ -1115,6 +1130,24 @@ static const VMStateDescription vmstate_escc_chn = {
++     }
++ };
++ 
+++static bool escc_mie_needed(void *opaque)
+++{
+++    ESCCState *s = opaque;
+++
+++    return s->master_ie;
+++}
+++
+++static const VMStateDescription vmstate_escc_mie = {
+++    .name = "escc/mie",
+++    .version_id = 1,
+++    .minimum_version_id = 1,
+++    .needed = escc_mie_needed,
+++    .fields = (const VMStateField[]) {
+++        VMSTATE_BOOL(mie, ESCCState),
+++        VMSTATE_END_OF_LIST()
+++    }
+++};
+++
++ static const VMStateDescription vmstate_escc = {
++     .name = "escc",
++     .version_id = 2,
++@@ -1123,6 +1156,10 @@ static const VMStateDescription vmstate_escc = {
++         VMSTATE_STRUCT_ARRAY(chn, ESCCState, 2, 2, vmstate_escc_chn,
++                              ESCCChannelState),
++         VMSTATE_END_OF_LIST()
+++    },
+++    .subsections = (const VMStateDescription * const []) {
+++        &vmstate_escc_mie,
+++        NULL
++     }
++ };
++ 
++@@ -1476,6 +1513,8 @@ static void escc_realize(DeviceState *dev, Error **errp)
++ 
++     s->chn[0].disabled = s->disabled;
++     s->chn[1].disabled = s->disabled;
+++    s->chn[0].brk_ms = s->break_ms;
+++    s->chn[1].brk_ms = s->break_ms;
++ 
++     memory_region_init_io(&s->mmio, OBJECT(dev), &escc_mem_ops, s, "escc",
++                           ESCC_SIZE << s->it_shift);
++@@ -1514,6 +1553,8 @@ static const Property escc_properties[] = {
++     DEFINE_PROP_BOOL("bit_swap",    ESCCState, bit_swap,    false),
++     DEFINE_PROP_UINT32("disabled",  ESCCState, disabled,    0),
++     DEFINE_PROP_BOOL("txint-follows-ie", ESCCState, txint_follows_ie, false),
+++    DEFINE_PROP_BOOL("master-ie", ESCCState, master_ie, false),
+++    DEFINE_PROP_UINT32("break-ms",  ESCCState, break_ms, 0),
++     DEFINE_PROP_UINT64("tx-pace-ns", ESCCState, tx_pace_ns, 0),
++     DEFINE_PROP_UINT32("chnBtype",  ESCCState, chn[0].type, 0),
++     DEFINE_PROP_UINT32("chnAtype",  ESCCState, chn[1].type, 0),
++diff --git a/include/hw/char/escc.h b/include/hw/char/escc.h
++index df07e16..7875c82 100644
++--- a/include/hw/char/escc.h
+++++ b/include/hw/char/escc.h
++@@ -64,6 +64,7 @@ typedef struct ESCCChannelState {
++     /* a break on the line, and the latched external/status interrupt */
++     bool brk;
++     bool brk_wait;
+++    uint32_t brk_ms;        /* how long a break lasts, 0: one character */
++     bool ext_ip;
++     QEMUTimer *brk_timer;
++     QEMUTimer *kbd_timer;
++@@ -83,7 +84,10 @@ struct ESCCState {
++     MemoryRegion mmio;
++     uint32_t disabled;
++     uint32_t frequency;
+++    uint32_t break_ms;
++     bool txint_follows_ie;      /* clearing WR1 Tx IE drops a pending one */
+++    bool master_ie;             /* no interrupts without WR9's MIE */
+++    bool mie;                   /* that bit, the same for both channels */
++     uint64_t tx_pace_ns;        /* serial Tx buffer busy this long, 0: never */
++ };
++ 
+diff --git a/debian/patches/wsh/0548-hw-block-fdc-options-for-the-floppy-drive-of-the-Ult.patch b/debian/patches/wsh/0548-hw-block-fdc-options-for-the-floppy-drive-of-the-Ult.patch
+new file mode 100644
+index 0000000..5f22622
+--- /dev/null
++++ b/debian/patches/wsh/0548-hw-block-fdc-options-for-the-floppy-drive-of-the-Ult.patch
+@@ -0,0 +1,420 @@
++From: Jade Nekotenshi <nekotenshi0@gmail.com>
++Subject: [PATCH] hw/block/fdc: options for the floppy drive of the Ultra 2
++
++Properties of sun-fdtwo, off by default:
++
++- reset-latency-us: Solaris 2.6 resets the chip and then goes to sleep for the
++  interrupt, which came too early.
++- dor-selects-drive: OpenBoot calls the drive unit 1 in its commands and
++  selects drive 0 in the DOR.
++- overrun-us: OpenBoot reads one sector of a track and waits for the overrun.
++- dor-ejects: the drives of Suns have a motor that ejects the disk. The line
++  of the motor of drive 3 in the DOR starts it. The drive is then empty and
++  the image closed.
++- chip-pio: TC ends a transfer through the FIFO; it did nothing, so Solaris
++  took the next byte of the disk for the status. DUMPREG gives back what
++  SPECIFY set. LEMU does both on all machines; here the existing ones stay as
++  they were.
++
++The timers are in the saved state only while they run.
++
++For all machines, one crash less: without a DMA controller the DMA bit in the
++DOR is ignored. NetBSD, OpenBSD and Linux set it on the Ultra 2.
++
++Origin: https://github.com/tenox7/lemu/commit/8047467181d28d90d1d16fbfb97c15f0f221ff25
++Origin: https://github.com/tenox7/lemu/commit/34b9016242bb8e9de1b5e10aeda183e53b684b67
++---
++diff --git a/hw/block/fdc-internal.h b/hw/block/fdc-internal.h
++index e219623..2c2712b 100644
++--- a/hw/block/fdc-internal.h
+++++ b/hw/block/fdc-internal.h
++@@ -93,9 +93,33 @@ struct FDCtrl {
++     qemu_irq irq;
++     /* Controller state */
++     QEMUTimer *result_timer;
+++    /* the interrupt after a reset comes this much later */
+++    QEMUTimer *reset_timer;
+++    uint32_t reset_latency_us;
+++    /*
+++     * ends a transfer through the FIFO with an overrun when the guest stops
+++     * between two sectors for this long; 0 waits for ever
+++     */
+++    QEMUTimer *overrun_timer;
+++    uint32_t overrun_us;
++     int dma_chann;
++     uint8_t phase;
++     IsaDma *dma;
+++    /*
+++     * The DOR alone selects the drive, as on the chip: the unit in a command
+++     * only comes back in the status. Off, the unit in the command does.
+++     */
+++    bool dor_selects_drive;
+++    /*
+++     * Suns have a drive with a motor that ejects the disk. The line of the
+++     * motor of drive 3 in the DOR starts it, for the drive that is selected.
+++     */
+++    bool dor_ejects;
+++    /*
+++     * TC ends a transfer through the FIFO, and DUMPREG gives back what
+++     * SPECIFY set. Off, TC does nothing without DMA.
+++     */
+++    bool chip_pio;
++     /* Controller's identification */
++     uint8_t version;
++     /* HW */
++@@ -147,6 +171,7 @@ void fdctrl_write(void *opaque, uint32_t reg, uint32_t value);
++ void fdctrl_reset(FDCtrl *fdctrl, int do_irq);
++ void fdctrl_realize_common(DeviceState *dev, FDCtrl *fdctrl, Error **errp);
++ 
+++void fdctrl_terminal_count(FDCtrl *fdctrl);
++ int fdctrl_transfer_handler(void *opaque, int nchan, int dma_pos, int dma_len);
++ 
++ void fdctrl_init_drives(FloppyBus *bus, DriveInfo **fds);
++diff --git a/hw/block/fdc-sysbus.c b/hw/block/fdc-sysbus.c
++index ab57dfd..ddd166c 100644
++--- a/hw/block/fdc-sysbus.c
+++++ b/hw/block/fdc-sysbus.c
++@@ -93,7 +93,12 @@ static void fdctrl_external_reset_sysbus(DeviceState *d)
++ 
++ static void fdctrl_handle_tc(void *opaque, int irq, int level)
++ {
+++    FDCtrlSysBus *sys = SYSBUS_FDC(opaque);
+++
++     trace_fdctrl_tc_pulse(level);
+++    if (level && sys->state.chip_pio) {
+++        fdctrl_terminal_count(&sys->state);
+++    }
++ }
++ 
++ void fdctrl_init_sysbus(qemu_irq irq, hwaddr mmio_base, DriveInfo **fds)
++@@ -229,6 +234,13 @@ static const Property sun4m_fdc_properties[] = {
++     DEFINE_PROP_SIGNED("fallback", FDCtrlSysBus, state.fallback,
++                         FLOPPY_DRIVE_TYPE_144, qdev_prop_fdc_drive_type,
++                         FloppyDriveType),
+++    DEFINE_PROP_UINT32("reset-latency-us", FDCtrlSysBus,
+++                       state.reset_latency_us, 0),
+++    DEFINE_PROP_UINT32("overrun-us", FDCtrlSysBus, state.overrun_us, 0),
+++    DEFINE_PROP_BOOL("dor-selects-drive", FDCtrlSysBus,
+++                     state.dor_selects_drive, false),
+++    DEFINE_PROP_BOOL("dor-ejects", FDCtrlSysBus, state.dor_ejects, false),
+++    DEFINE_PROP_BOOL("chip-pio", FDCtrlSysBus, state.chip_pio, false),
++ };
++ 
++ static void sun4m_fdc_class_init(ObjectClass *klass, const void *data)
++diff --git a/hw/block/fdc.c b/hw/block/fdc.c
++index 1178b95..2329866 100644
++--- a/hw/block/fdc.c
+++++ b/hw/block/fdc.c
++@@ -678,6 +678,7 @@ enum {
++ enum {
++     FD_SR1_MA       = 0x01, /* Missing address mark */
++     FD_SR1_NW       = 0x02, /* Not writable */
+++    FD_SR1_OR       = 0x10, /* Overrun */
++     FD_SR1_EC       = 0x80, /* End of cylinder */
++ };
++ 
++@@ -945,7 +946,10 @@ static int fdc_pre_save(void *opaque)
++ {
++     FDCtrl *s = opaque;
++ 
++-    s->dor_vmstate = s->dor | GET_CUR_DRV(s);
+++    s->dor_vmstate = s->dor;
+++    if (!s->dor_selects_drive) {
+++        s->dor_vmstate |= GET_CUR_DRV(s);
+++    }
++ 
++     return 0;
++ }
++@@ -962,7 +966,10 @@ static int fdc_post_load(void *opaque, int version_id)
++     FDCtrl *s = opaque;
++ 
++     SET_CUR_DRV(s, s->dor_vmstate & FD_DOR_SELMASK);
++-    s->dor = s->dor_vmstate & ~FD_DOR_SELMASK;
+++    s->dor = s->dor_vmstate;
+++    if (!s->dor_selects_drive) {
+++        s->dor &= ~FD_DOR_SELMASK;
+++    }
++ 
++     if (s->phase == FD_PHASE_RECONSTRUCT) {
++         s->phase = reconstruct_phase(s);
++@@ -1007,6 +1014,42 @@ static const VMStateDescription vmstate_fdc_result_timer = {
++     }
++ };
++ 
+++static bool fdc_reset_timer_needed(void *opaque)
+++{
+++    FDCtrl *s = opaque;
+++
+++    return timer_pending(s->reset_timer);
+++}
+++
+++static const VMStateDescription vmstate_fdc_reset_timer = {
+++    .name = "fdc/reset_timer",
+++    .version_id = 1,
+++    .minimum_version_id = 1,
+++    .needed = fdc_reset_timer_needed,
+++    .fields = (const VMStateField[]) {
+++        VMSTATE_TIMER_PTR(reset_timer, FDCtrl),
+++        VMSTATE_END_OF_LIST()
+++    }
+++};
+++
+++static bool fdc_overrun_timer_needed(void *opaque)
+++{
+++    FDCtrl *s = opaque;
+++
+++    return timer_pending(s->overrun_timer);
+++}
+++
+++static const VMStateDescription vmstate_fdc_overrun_timer = {
+++    .name = "fdc/overrun_timer",
+++    .version_id = 1,
+++    .minimum_version_id = 1,
+++    .needed = fdc_overrun_timer_needed,
+++    .fields = (const VMStateField[]) {
+++        VMSTATE_TIMER_PTR(overrun_timer, FDCtrl),
+++        VMSTATE_END_OF_LIST()
+++    }
+++};
+++
++ static bool fdc_phase_needed(void *opaque)
++ {
++     FDCtrl *fdctrl = opaque;
++@@ -1066,6 +1109,8 @@ const VMStateDescription vmstate_fdc = {
++     .subsections = (const VMStateDescription * const []) {
++         &vmstate_fdc_reset_sensei,
++         &vmstate_fdc_result_timer,
+++        &vmstate_fdc_reset_timer,
+++        &vmstate_fdc_overrun_timer,
++         &vmstate_fdc_phase,
++         NULL
++     }
++@@ -1093,6 +1138,18 @@ static void fdctrl_raise_irq(FDCtrl *fdctrl)
++     FLOPPY_DPRINTF("Set interrupt status to 0x%02x\n", fdctrl->status0);
++ }
++ 
+++static void fdctrl_reset_timer(void *opaque)
+++{
+++    FDCtrl *fdctrl = opaque;
+++    uint8_t sensei = fdctrl->reset_sensei;
+++
+++    /* a guest that polls may have sensed all four drives already */
+++    if (sensei) {
+++        fdctrl_raise_irq(fdctrl);
+++        fdctrl->reset_sensei = sensei;
+++    }
+++}
+++
++ /* Reset controller */
++ void fdctrl_reset(FDCtrl *fdctrl, int do_irq)
++ {
++@@ -1112,6 +1169,8 @@ void fdctrl_reset(FDCtrl *fdctrl, int do_irq)
++     fdctrl->msr = FD_MSR_RQM;
++     fdctrl->reset_sensei = 0;
++     timer_del(fdctrl->result_timer);
+++    timer_del(fdctrl->reset_timer);
+++    timer_del(fdctrl->overrun_timer);
++     /* FIFO state */
++     fdctrl->data_pos = 0;
++     fdctrl->data_len = 0;
++@@ -1122,7 +1181,13 @@ void fdctrl_reset(FDCtrl *fdctrl, int do_irq)
++     fdctrl_to_command_phase(fdctrl);
++     if (do_irq) {
++         fdctrl->status0 |= FD_SR0_RDYCHG;
++-        fdctrl_raise_irq(fdctrl);
+++        if (fdctrl->reset_latency_us) {
+++            timer_mod(fdctrl->reset_timer,
+++                      qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) +
+++                      fdctrl->reset_latency_us * SCALE_US);
+++        } else {
+++            fdctrl_raise_irq(fdctrl);
+++        }
++         fdctrl->reset_sensei = FD_RESET_SENSEI_COUNT;
++     }
++ }
++@@ -1173,7 +1238,8 @@ static FDrive *get_drv(FDCtrl *fdctrl, int unit)
++ 
++ static FDrive *get_cur_drv(FDCtrl *fdctrl)
++ {
++-    FDrive *cur_drv = get_drv(fdctrl, fdctrl->cur_drv);
+++    FDrive *cur_drv = get_drv(fdctrl, fdctrl->dor_selects_drive ?
+++                              fdctrl->dor & FD_DOR_SELMASK : fdctrl->cur_drv);
++ 
++     if (!cur_drv->blk) {
++         /*
++@@ -1214,12 +1280,27 @@ static uint32_t fdctrl_read_dor(FDCtrl *fdctrl)
++     uint32_t retval = fdctrl->dor;
++ 
++     /* Selected drive */
++-    retval |= fdctrl->cur_drv;
+++    if (!fdctrl->dor_selects_drive) {
+++        retval |= fdctrl->cur_drv;
+++    }
++     FLOPPY_DPRINTF("digital output register: 0x%02x\n", retval);
++ 
++     return retval;
++ }
++ 
+++/* The disk comes out of the drive: let go of the image too */
+++static void fdctrl_eject(FDCtrl *fdctrl, unsigned unit)
+++{
+++    FDrive *drv = get_drv(fdctrl, unit);
+++
+++    if (drv && drv->blk && blk_is_inserted(drv->blk)) {
+++        trace_fdctrl_eject(unit);
+++        blk_eject(drv->blk, true);
+++        blk_remove_bs(drv->blk);
+++        fd_change_cb(drv, false, &error_abort);
+++    }
+++}
+++
++ static void fdctrl_write_dor(FDCtrl *fdctrl, uint32_t value)
++ {
++     FLOPPY_DPRINTF("digital output register set to 0x%02x\n", value);
++@@ -1255,6 +1336,10 @@ static void fdctrl_write_dor(FDCtrl *fdctrl, uint32_t value)
++     /* Selected drive */
++     fdctrl->cur_drv = value & FD_DOR_SELMASK;
++ 
+++    if (fdctrl->dor_ejects && (value & ~fdctrl->dor & FD_DOR_MOTEN3)) {
+++        fdctrl_eject(fdctrl, fdctrl->cur_drv);
+++    }
+++
++     fdctrl->dor = value;
++ }
++ 
++@@ -1559,7 +1644,7 @@ static void fdctrl_start_transfer(FDCtrl *fdctrl, int direction)
++         fdctrl->data_len *= tmp;
++     }
++     fdctrl->eot = fdctrl->fifo[6];
++-    if (fdctrl->dor & FD_DOR_DMAEN) {
+++    if ((fdctrl->dor & FD_DOR_DMAEN) && fdctrl->dma_chann != -1) {
++         /* DMA transfer is enabled. */
++         IsaDmaClass *k = ISADMA_GET_CLASS(fdctrl->dma);
++ 
++@@ -1602,6 +1687,66 @@ static void fdctrl_start_transfer_del(FDCtrl *fdctrl, int direction)
++     fdctrl_stop_transfer(fdctrl, FD_SR0_ABNTERM | FD_SR0_SEEK, 0x00, 0x00);
++ }
++ 
+++/*
+++ * The TC pin during a transfer through the FIFO: the guest has the sectors it
+++ * wants before EOT. The chip fills the rest of a sector it writes with zeros,
+++ * and the result names the sector after the last one, as with DMA.
+++ */
+++void fdctrl_terminal_count(FDCtrl *fdctrl)
+++{
+++    FDrive *cur_drv;
+++    uint32_t pos = fdctrl->data_pos % FD_SECTOR_LEN;
+++
+++    if (fdctrl->phase != FD_PHASE_EXECUTION ||
+++        !(fdctrl->msr & FD_MSR_NONDMA)) {
+++        return;
+++    }
+++    cur_drv = get_cur_drv(fdctrl);
+++    timer_del(fdctrl->overrun_timer);
+++
+++    if (fdctrl->data_dir == FD_DIR_WRITE) {
+++        /* a full sector is already written, and the next one sought */
+++        if (pos) {
+++            memset(fdctrl->fifo + pos, 0, FD_SECTOR_LEN - pos);
+++            if (blk_pwrite(cur_drv->blk, fd_offset(cur_drv), BDRV_SECTOR_SIZE,
+++                           fdctrl->fifo, 0) < 0) {
+++                fdctrl_stop_transfer(fdctrl, FD_SR0_ABNTERM, 0x00, 0x00);
+++                return;
+++            }
+++            fdctrl_seek_to_next_sect(fdctrl, cur_drv);
+++        }
+++    } else if (fdctrl->data_pos) {
+++        fdctrl_seek_to_next_sect(fdctrl, cur_drv);
+++    }
+++    fdctrl_stop_transfer(fdctrl, 0x00, 0x00, 0x00);
+++}
+++
+++static void fdctrl_overrun_timer(void *opaque)
+++{
+++    FDCtrl *fdctrl = opaque;
+++
+++    if (fdctrl->phase == FD_PHASE_EXECUTION &&
+++        (fdctrl->msr & FD_MSR_NONDMA)) {
+++        fdctrl_stop_transfer(fdctrl, FD_SR0_ABNTERM, FD_SR1_OR, 0x00);
+++    }
+++}
+++
+++/* After each byte through the FIFO */
+++static void fdctrl_check_overrun(FDCtrl *fdctrl)
+++{
+++    if (!fdctrl->overrun_us) {
+++        return;
+++    }
+++    if (fdctrl->phase == FD_PHASE_EXECUTION &&
+++        fdctrl->data_pos % FD_SECTOR_LEN == 0) {
+++        timer_mod(fdctrl->overrun_timer,
+++                  qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) +
+++                  fdctrl->overrun_us * (int64_t)SCALE_US);
+++    } else {
+++        timer_del(fdctrl->overrun_timer);
+++    }
+++}
+++
++ /* handlers for DMA transfers */
++ int fdctrl_transfer_handler(void *opaque, int nchan, int dma_pos, int dma_len)
++ {
++@@ -1770,6 +1915,7 @@ static uint32_t fdctrl_read_data(FDCtrl *fdctrl)
++             fdctrl->msr &= ~FD_MSR_RQM;
++             fdctrl_stop_transfer(fdctrl, 0x00, 0x00, 0x00);
++         }
+++        fdctrl_check_overrun(fdctrl);
++         break;
++ 
++     case FD_PHASE_RESULT:
++@@ -1883,7 +2029,9 @@ static void fdctrl_handle_dumpreg(FDCtrl *fdctrl, int direction)
++ #endif
++     /* timers */
++     fdctrl->fifo[4] = fdctrl->timer0;
++-    fdctrl->fifo[5] = (fdctrl->timer1 << 1) | (fdctrl->dor & FD_DOR_DMAEN ? 1 : 0);
+++    /* bit 0 is ND, as in SPECIFY: set without DMA */
+++    fdctrl->fifo[5] = (fdctrl->timer1 << 1) |
+++        (!!(fdctrl->dor & FD_DOR_DMAEN) != fdctrl->chip_pio);
++     fdctrl->fifo[6] = cur_drv->last_sect;
++     fdctrl->fifo[7] = (fdctrl->lock << 7) |
++         (cur_drv->perpendicular << 2);
++@@ -2000,7 +2148,8 @@ static void fdctrl_handle_format_track(FDCtrl *fdctrl, int direction)
++ 
++ static void fdctrl_handle_specify(FDCtrl *fdctrl, int direction)
++ {
++-    fdctrl->timer0 = (fdctrl->fifo[1] >> 4) & 0xF;
+++    fdctrl->timer0 = fdctrl->chip_pio ? fdctrl->fifo[1] :
+++                                        (fdctrl->fifo[1] >> 4) & 0xF;
++     fdctrl->timer1 = fdctrl->fifo[2] >> 1;
++     if (fdctrl->fifo[2] & 1)
++         fdctrl->dor &= ~FD_DOR_DMAEN;
++@@ -2287,6 +2436,7 @@ static void fdctrl_write_data(FDCtrl *fdctrl, uint32_t value)
++         if (fdctrl->data_pos == fdctrl->data_len) {
++             fdctrl_stop_transfer(fdctrl, 0x00, 0x00, 0x00);
++         }
+++        fdctrl_check_overrun(fdctrl);
++         break;
++ 
++     case FD_PHASE_COMMAND:
++@@ -2405,6 +2555,10 @@ void fdctrl_realize_common(DeviceState *dev, FDCtrl *fdctrl, Error **errp)
++     fdctrl->fifo = qemu_memalign(512, FD_SECTOR_LEN);
++     memset(fdctrl->fifo, 0, FD_SECTOR_LEN);
++     fdctrl->fifo_size = 512;
+++    fdctrl->reset_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, fdctrl_reset_timer,
+++                                       fdctrl);
+++    fdctrl->overrun_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL,
+++                                         fdctrl_overrun_timer, fdctrl);
++     fdctrl->result_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL,
++                                              fdctrl_result_timer, fdctrl);
++ 
++diff --git a/hw/block/trace-events b/hw/block/trace-events
++index dbaa5ca..30312b3 100644
++--- a/hw/block/trace-events
+++++ b/hw/block/trace-events
++@@ -3,6 +3,7 @@
++ # fdc.c
++ fdc_ioport_read(uint8_t reg, uint8_t value) "read reg 0x%02x val 0x%02x"
++ fdc_ioport_write(uint8_t reg, uint8_t value) "write reg 0x%02x val 0x%02x"
+++fdctrl_eject(unsigned unit) "drive %u"
++ 
++ # fdc-sysbus.c
++ fdctrl_tc_pulse(int level) "TC pulse: %u"
+diff --git a/debian/patches/wsh/0549-hw-char-sun-bpp-add-a-property-for-the-device-ID-bit.patch b/debian/patches/wsh/0549-hw-char-sun-bpp-add-a-property-for-the-device-ID-bit.patch
+new file mode 100644
+index 0000000..aa27da1
+--- /dev/null
++++ b/debian/patches/wsh/0549-hw-char-sun-bpp-add-a-property-for-the-device-ID-bit.patch
+@@ -0,0 +1,68 @@
++From: Jade Nekotenshi <nekotenshi0@gmail.com>
++Subject: [PATCH] hw/char/sun-bpp: add a property for the device ID bits
++
++The port is part of the FEPS chip on the Ultra 2, and its CSR then has the
++revision of the chip. The default is as before.
++
++Origin: https://github.com/tenox7/lemu/commit/066645753cc4519fac33d72646af0f278ad129a1
++---
++diff --git a/hw/char/sun-bpp.c b/hw/char/sun-bpp.c
++index 2abb106..2ed7c73 100644
++--- a/hw/char/sun-bpp.c
+++++ b/hw/char/sun-bpp.c
++@@ -15,6 +15,7 @@
++ 
++ #include "qemu/osdep.h"
++ #include "qemu/log.h"
+++#include "hw/core/qdev-properties.h"
++ #include "hw/core/sysbus.h"
++ #include "migration/vmstate.h"
++ #include "qom/object.h"
++@@ -46,6 +47,7 @@ struct SunBPPState {
++     SysBusDevice parent_obj;
++ 
++     MemoryRegion iomem;
+++    uint32_t dev_id;
++     uint32_t csr, addr, cnt;
++     uint16_t hcr, ocr, icr;
++     uint8_t dr, tcr, or;
++@@ -55,7 +57,7 @@ static void sun_bpp_reset(DeviceState *dev)
++ {
++     SunBPPState *s = SUN_BPP(dev);
++ 
++-    s->csr = P_DEV_ID;
+++    s->csr = s->dev_id;
++     s->addr = 0;
++     s->cnt = 0;
++     s->hcr = 0;
++@@ -106,7 +108,7 @@ static void sun_bpp_write(void *opaque, hwaddr addr, uint64_t val,
++         if (val & P_RESET) {
++             sun_bpp_reset(DEVICE(s));
++         } else {
++-            s->csr = P_DEV_ID | (val & P_CSR_WRITABLE);
+++            s->csr = s->dev_id | (val & P_CSR_WRITABLE);
++         }
++         break;
++     case BPP_REG_ADDR:
++@@ -177,12 +179,21 @@ static const VMStateDescription vmstate_sun_bpp = {
++     }
++ };
++ 
+++static const Property sun_bpp_properties[] = {
+++    /*
+++     * The read-only bits of the CSR: the device ID in bits 31-28, and the
+++     * revision in bits 17-15 where the port is part of a FEPS chip.
+++     */
+++    DEFINE_PROP_UINT32("dev-id", SunBPPState, dev_id, P_DEV_ID),
+++};
+++
++ static void sun_bpp_class_init(ObjectClass *klass, const void *data)
++ {
++     DeviceClass *dc = DEVICE_CLASS(klass);
++ 
++     dc->desc = "Sun SBus parallel port (SUNW,bpp)";
++     dc->vmsd = &vmstate_sun_bpp;
+++    device_class_set_props(dc, sun_bpp_properties);
++     device_class_set_legacy_reset(dc, sun_bpp_reset);
++     set_bit(DEVICE_CATEGORY_MISC, dc->categories);
++ }
+diff --git a/debian/patches/wsh/0550-hw-scsi-esp-the-FIFO-and-the-target-IDs-of-a-FAS366.patch b/debian/patches/wsh/0550-hw-scsi-esp-the-FIFO-and-the-target-IDs-of-a-FAS366.patch
+new file mode 100644
+index 0000000..9aba015
+--- /dev/null
++++ b/debian/patches/wsh/0550-hw-scsi-esp-the-FIFO-and-the-target-IDs-of-a-FAS366.patch
+@@ -0,0 +1,127 @@
++From: Jade Nekotenshi <nekotenshi0@gmail.com>
++Subject: [PATCH] hw/scsi/esp: the FIFO and the target IDs of a FAS366
++
++The wide SCSI chip of the Ultra 2 is the ESP core with 16 target IDs, a second
++status register, and a FIFO whose CPU side is 16 bits wide: each byte the CPU
++writes has a pad byte after it, and the FIFO flags count words, with narrow
++targets too. NetBSD and OpenBSD write commands that way. Only the FAS366, which
++comes with the machine, turns it on.
++
++Origin: https://github.com/tenox7/lemu/commit/ab070bdf53486ccd6e0aa95904e5027b1f551b09
++Origin: https://github.com/tenox7/lemu/commit/206cafbd2846274e9c9a463893bf4e392f3cee35
++---
++diff --git a/hw/scsi/esp.c b/hw/scsi/esp.c
++index c05b653..34cc7cf 100644
++--- a/hw/scsi/esp.c
+++++ b/hw/scsi/esp.c
++@@ -224,6 +224,17 @@ static void esp_fifo_push_buf(ESPState *s, uint8_t *buf, int len)
++     esp_update_drq(s);
++ }
++ 
+++/*
+++ * The FAS366's FIFO holds 16-bit words. The CPU writes each byte with a pad
+++ * byte after it, which does not go into s->fifo; what comes from the bus is
+++ * packed, and a last odd byte waits in the "shuttle". A word that the CPU
+++ * has read half of still counts.
+++ */
+++static uint32_t fas366_fifo_bytes(ESPState *s)
+++{
+++    return fifo8_num_used(&s->fifo) + s->fifo_rd_half;
+++}
+++
++ static uint8_t esp_fifo_pop(ESPState *s)
++ {
++     uint8_t val;
++@@ -302,7 +313,7 @@ static int esp_select(ESPState *s)
++ {
++     int target;
++ 
++-    target = s->wregs[ESP_WBUSID] & BUSID_DID;
+++    target = s->wregs[ESP_WBUSID] & (s->fas366 ? BUSID_DID_WIDE : BUSID_DID);
++ 
++     s->ti_size = 0;
++     s->rregs[ESP_RSEQ] = SEQ_0;
++@@ -1161,6 +1172,8 @@ void esp_hard_reset(ESPState *s)
++     s->ti_size = 0;
++     s->async_len = 0;
++     fifo8_reset(&s->fifo);
+++    s->fifo_wr_half = false;
+++    s->fifo_rd_half = false;
++     fifo8_reset(&s->cmdfifo);
++     s->dma = 0;
++     s->dma_cb = NULL;
++@@ -1364,6 +1377,8 @@ uint64_t esp_reg_read(ESPState *s, uint32_t saddr)
++     switch (saddr) {
++     case ESP_FIFO:
++         s->rregs[ESP_FIFO] = esp_fifo_pop(s);
+++        s->fifo_rd_half = s->fas366 && !s->fifo_rd_half &&
+++                          !fifo8_is_empty(&s->fifo);
++         val = s->rregs[ESP_FIFO];
++         break;
++     case ESP_RINTR:
++@@ -1395,7 +1410,16 @@ uint64_t esp_reg_read(ESPState *s, uint32_t saddr)
++         break;
++      case ESP_RFLAGS:
++         /* Bottom 5 bits indicate number of bytes in FIFO */
++-        val = fifo8_num_used(&s->fifo);
+++        val = s->fas366 ? fas366_fifo_bytes(s) / 2 : fifo8_num_used(&s->fifo);
+++        break;
+++    case ESP_RRES1:
+++        val = s->rregs[saddr];
+++        if (s->fas366) {
+++            uint32_t used = fas366_fifo_bytes(s);
+++
+++            val = (used < 2 ? STAT2_EMPTY : 0) |
+++                  (used & 1 ? STAT2_ISHUTTLE : 0);
+++        }
++         break;
++     default:
++         val = s->rregs[saddr];
++@@ -1418,6 +1442,12 @@ void esp_reg_write(ESPState *s, uint32_t saddr, uint64_t val)
++         s->rregs[ESP_RSTAT] &= ~STAT_TC;
++         break;
++     case ESP_FIFO:
+++        if (s->fas366) {
+++            s->fifo_wr_half = !s->fifo_wr_half;
+++            if (!s->fifo_wr_half) {
+++                break;
+++            }
+++        }
++         if (!fifo8_is_full(&s->fifo)) {
++             esp_fifo_push(s, val);
++         }
++@@ -1425,6 +1455,8 @@ void esp_reg_write(ESPState *s, uint32_t saddr, uint64_t val)
++         break;
++     case ESP_CMD:
++         s->rregs[saddr] = val;
+++        s->fifo_wr_half = false;
+++        s->fifo_rd_half = false;
++         if (esp_target_test(s) && esp_run_target_test_cmd(s, val)) {
++             break;
++         }
++diff --git a/include/hw/scsi/esp.h b/include/hw/scsi/esp.h
++index 63601e5..ca83b51 100644
++--- a/include/hw/scsi/esp.h
+++++ b/include/hw/scsi/esp.h
++@@ -39,6 +39,9 @@ struct ESPState {
++     uint8_t cfg2_mask;      /* the bits configuration register 2 keeps */
++     bool target_test;       /* target data commands in chip test mode */
++     bool cdb_lun;           /* no IDENTIFY: the LUN from the CDB */
+++    bool fas366;            /* 16 IDs, a FIFO of words, a second status */
+++    bool fifo_wr_half;      /* FAS366: the CPU's next write is a pad byte */
+++    bool fifo_rd_half;      /* FAS366: the CPU has read half a word */
++     bool lun_from_cdb;      /* this selection had no IDENTIFY */
++     bool tchi_written;
++     int32_t ti_size;
++@@ -160,6 +163,11 @@ struct SysBusESPState {
++ #define STAT_INT 0x80
++ 
++ #define BUSID_DID 0x07
+++#define BUSID_DID_WIDE 0x0f
+++
+++/* the second status register of the FAS366, read at ESP_RRES1 */
+++#define STAT2_ISHUTTLE 0x20     /* one byte more than the FIFO words */
+++#define STAT2_EMPTY    0x80
++ 
++ #define INTR_FC 0x08
++ #define INTR_BS 0x10
+diff --git a/debian/patches/wsh/0551-hw-display-cg6-a-slot-number-for-the-names-of-its-RA.patch b/debian/patches/wsh/0551-hw-display-cg6-a-slot-number-for-the-names-of-its-RA.patch
+new file mode 100644
+index 0000000..2395348
+--- /dev/null
++++ b/debian/patches/wsh/0551-hw-display-cg6-a-slot-number-for-the-names-of-its-RA.patch
+@@ -0,0 +1,105 @@
++From: Jade Nekotenshi <nekotenshi0@gmail.com>
++Subject: [PATCH] hw/display/cg6: a slot number for the names of its RAM
++
++On a machine with several SBus slots the RAM blocks are named after the slot,
++as in LEMU, so that a second card can come later. Without the property, as on
++sun4m, the names stay as they were.
++
++Origin: https://github.com/tenox7/lemu/commit/a409b8abf8aff73ee35fce120b5f7ede8a31fbc1
++---
++diff --git a/hw/display/cg6.c b/hw/display/cg6.c
++index 7b1a3a0..4ce109d 100644
++--- a/hw/display/cg6.c
+++++ b/hw/display/cg6.c
++@@ -150,6 +150,7 @@ enum {
++ #define FBC_MODE_VBLANK     0x00080000  /* latched at each retrace, write 1 to clear */
++ 
++ #define TYPE_CG6 "sun-cg6"
+++#define CG6_NO_SLOT         UINT32_MAX
++ OBJECT_DECLARE_SIMPLE_TYPE(CG6State, CG6)
++ 
++ struct CG6State {
++@@ -186,6 +187,7 @@ struct CG6State {
++     bool redraw;
++ 
++     qemu_irq irq;
+++    uint32_t slot_nr;           /* names the RAM blocks */
++     QEMUTimer *vsync_timer;
++     uint32_t draw_status;           /* FBC_DRAW: how the last primitive fared against the clip */
++     uint32_t blit_status;           /* FBC_BLIT: the same for the last blit */
++@@ -1109,11 +1111,28 @@ static void cg6_vsync(void *opaque)
++               qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + CG6_VSYNC_PERIOD_NS);
++ }
++ 
+++static void cg6_init_rom(MemoryRegion *mr, Object *obj, const char *card,
+++                         const char *part, uint64_t size, Error **errp)
+++{
+++    g_autofree char *name = g_strdup_printf("%s.%s", card, part);
+++
+++    memory_region_init_rom(mr, obj, name, size, errp);
+++}
+++
+++static void cg6_init_ram(MemoryRegion *mr, Object *obj, const char *card,
+++                         const char *part, uint64_t size, Error **errp)
+++{
+++    g_autofree char *name = g_strdup_printf("%s.%s", card, part);
+++
+++    memory_region_init_ram(mr, obj, name, size, errp);
+++}
+++
++ static void cg6_realize(DeviceState *dev, Error **errp)
++ {
++     CG6State *s = CG6(dev);
++     SysBusDevice *sbd = SYS_BUS_DEVICE(dev);
++     Object *obj = OBJECT(dev);
+++    g_autofree char *name = NULL;
++     char *fcode;
++ 
++     if (s->width != 1024 && s->width != 1152 && s->width != 1280 &&
++@@ -1140,9 +1159,12 @@ static void cg6_realize(DeviceState *dev, Error **errp)
++         return;
++     }
++ 
+++    /* a machine with several slots names the RAM blocks after the card's */
+++    name = s->slot_nr == CG6_NO_SLOT ? g_strdup("cg6") :
+++                                       g_strdup_printf("cg6-%u", s->slot_nr);
++     memory_region_init(&s->slot, obj, "cg6", CG6_SLOT_SIZE);
++ 
++-    memory_region_init_rom(&s->rom, obj, "cg6.prom", CG6_ROM_SIZE, errp);
+++    cg6_init_rom(&s->rom, obj, name, "prom", CG6_ROM_SIZE, errp);
++     memory_region_add_subregion(&s->slot, 0, &s->rom);
++     fcode = qemu_find_file(QEMU_FILE_TYPE_BIOS, CG6_ROM_FILE);
++     if (fcode) {
++@@ -1164,9 +1186,9 @@ static void cg6_realize(DeviceState *dev, Error **errp)
++ 
++     memory_region_init_io(&s->bt_mem, obj, &cg6_bt_ops, s, "cg6.bt", 0x1000);
++     memory_region_add_subregion(&s->slot, CG6_BT_OFFSET, &s->bt_mem);
++-    memory_region_init_ram(&s->dhc_mem, obj, "cg6.dhc", 0x1000, errp);
+++    cg6_init_ram(&s->dhc_mem, obj, name, "dhc", 0x1000, errp);
++     memory_region_add_subregion(&s->slot, CG6_DHC_OFFSET, &s->dhc_mem);
++-    memory_region_init_ram(&s->alt_mem, obj, "cg6.alt", 0x1000, errp);
+++    cg6_init_ram(&s->alt_mem, obj, name, "alt", 0x1000, errp);
++     memory_region_add_subregion(&s->slot, CG6_ALT_OFFSET, &s->alt_mem);
++     memory_region_init_io(&s->fhc_mem, obj, &cg6_fhc_ops, s, "cg6.fhc", 0x1000);
++     memory_region_add_subregion(&s->slot, CG6_FHC_OFFSET, &s->fhc_mem);
++@@ -1174,10 +1196,10 @@ static void cg6_realize(DeviceState *dev, Error **errp)
++     memory_region_add_subregion(&s->slot, CG6_THC_OFFSET, &s->thc_mem);
++     memory_region_init_io(&s->fbc_mem, obj, &cg6_fbc_ops, s, "cg6.fbc", 0x1000);
++     memory_region_add_subregion(&s->slot, CG6_FBC_OFFSET, &s->fbc_mem);
++-    memory_region_init_ram(&s->tec_mem, obj, "cg6.tec", 0x1000, errp);
+++    cg6_init_ram(&s->tec_mem, obj, name, "tec", 0x1000, errp);
++     memory_region_add_subregion(&s->slot, CG6_TEC_OFFSET, &s->tec_mem);
++ 
++-    memory_region_init_ram(&s->vram_mem, obj, "cg6.vram", s->vram_size, errp);
+++    cg6_init_ram(&s->vram_mem, obj, name, "vram", s->vram_size, errp);
++     memory_region_set_log(&s->vram_mem, true, DIRTY_MEMORY_VGA);
++     memory_region_add_subregion(&s->slot, CG6_RAM_OFFSET, &s->vram_mem);
++ 
++@@ -1271,6 +1293,7 @@ static const Property cg6_properties[] = {
++     DEFINE_PROP_UINT32("vram-size", CG6State, vram_size, 0),
++     DEFINE_PROP_UINT8("fhc-rev", CG6State, fhc_rev, CG6_FHC_REV),
++     DEFINE_PROP_UINT8("fhc-id", CG6State, fhc_id, 0),
+++    DEFINE_PROP_UINT32("slot", CG6State, slot_nr, CG6_NO_SLOT),
++ };
++ 
++ static void cg6_class_init(ObjectClass *klass, const void *data)
+diff --git a/debian/patches/wsh/0552-hw-scsi-scsi-disk-the-format-device-page-behind-an-o.patch b/debian/patches/wsh/0552-hw-scsi-scsi-disk-the-format-device-page-behind-an-o.patch
+new file mode 100644
+index 0000000..98bbfe5
+--- /dev/null
++++ b/debian/patches/wsh/0552-hw-scsi-scsi-disk-the-format-device-page-behind-an-o.patch
+@@ -0,0 +1,96 @@
++From: Antoni Sawicki <as@tenoware.com>
++Subject: [PATCH] hw/scsi/scsi-disk: the format device page, behind an option
++
++MODE SENSE page 3 tells a disk's sectors per track. A real disk of the Ultra
++2's age has it, and Solaris and its format read it. It is off by default, so
++the disks of every other machine answer as before: on LEMU, Solaris 2.5.1 on
++another machine went on to a request it did not survive when page 3 was
++there.
++
++Origin: https://github.com/tenox7/lemu/commit/bc8698da4f63060aff75497a7f24bbbfbdb36146
++Origin: https://github.com/tenox7/lemu/commit/1b742441e4f56556d9b79ca197ba3ea48e320eb7
++---
++diff --git a/hw/scsi/scsi-disk.c b/hw/scsi/scsi-disk.c
++index 809c3d5..35152b0 100644
++--- a/hw/scsi/scsi-disk.c
+++++ b/hw/scsi/scsi-disk.c
++@@ -1136,6 +1136,7 @@ static int mode_sense_page(SCSIDiskState *s, int page, uint8_t **p_outbuf,
++ {
++     static const int mode_sense_valid[0x3f] = {
++         [MODE_PAGE_VENDOR_SPECIFIC]        = (1 << TYPE_DISK) | (1 << TYPE_ROM),
+++        [MODE_PAGE_FORMAT_DEVICE]          = (1 << TYPE_DISK),
++         [MODE_PAGE_HD_GEOMETRY]            = (1 << TYPE_DISK),
++         [MODE_PAGE_FLEXIBLE_DISK_GEOMETRY] = (1 << TYPE_DISK),
++         [MODE_PAGE_CACHING]                = (1 << TYPE_DISK) | (1 << TYPE_ROM),
++@@ -1153,6 +1154,11 @@ static int mode_sense_page(SCSIDiskState *s, int page, uint8_t **p_outbuf,
++         return -1;
++     }
++ 
+++    if (page == MODE_PAGE_FORMAT_DEVICE &&
+++        !(s->quirks & (1 << SCSI_DISK_QUIRK_MODE_PAGE_FORMAT_DEVICE))) {
+++        return -1;
+++    }
+++
++     /*
++      * If Changeable Values are requested, a mask denoting those mode parameters
++      * that are changeable shall be returned. As we currently don't support
++@@ -1166,6 +1172,26 @@ static int mode_sense_page(SCSIDiskState *s, int page, uint8_t **p_outbuf,
++      * 2-byte and 4-byte headers.
++      */
++     switch (page) {
+++    case MODE_PAGE_FORMAT_DEVICE:
+++        length = 0x16;
+++        if (page_control == 1) { /* Changeable Values */
+++            break;
+++        }
+++        /* Tracks per zone: one zone per cylinder */
+++        p[0] = (s->qdev.conf.heads >> 8) & 0xff;
+++        p[1] = s->qdev.conf.heads & 0xff;
+++        /* Sectors per track */
+++        p[8] = (s->qdev.conf.secs >> 8) & 0xff;
+++        p[9] = s->qdev.conf.secs & 0xff;
+++        /* Data bytes per physical sector */
+++        p[10] = (s->qdev.blocksize >> 8) & 0xff;
+++        p[11] = s->qdev.blocksize & 0xff;
+++        /* Interleave 1 */
+++        p[13] = 1;
+++        /* Hard sectored */
+++        p[18] = 0x40;
+++        break;
+++
++     case MODE_PAGE_HD_GEOMETRY:
++         length = 0x16;
++         if (page_control == 1) { /* Changeable Values */
++@@ -3267,6 +3293,8 @@ static const Property scsi_hd_properties[] = {
++                     0),
++     DEFINE_PROP_BIT("quirk_mode_page_set_block_size", SCSIDiskState,
++                     quirks, SCSI_DISK_QUIRK_MODE_PAGE_SET_BLOCK_SIZE, 0),
+++    DEFINE_PROP_BIT("quirk_mode_page_format_device", SCSIDiskState, quirks,
+++                    SCSI_DISK_QUIRK_MODE_PAGE_FORMAT_DEVICE, 0),
++     DEFINE_BLOCK_CHS_PROPERTIES(SCSIDiskState, qdev.conf),
++ };
++ 
++diff --git a/include/hw/scsi/scsi.h b/include/hw/scsi/scsi.h
++index f7da2af..24ec81f 100644
++--- a/include/hw/scsi/scsi.h
+++++ b/include/hw/scsi/scsi.h
++@@ -264,6 +264,7 @@ bool scsi_generic_pr_state_preempt(SCSIDevice *s, Error **errp);
++ #define SCSI_DISK_QUIRK_MODE_PAGE_TRUNCATED                3
++ #define SCSI_DISK_QUIRK_MODE_PAGE_SET_BLOCK_SIZE           4
++ #define SCSI_DISK_QUIRK_MODE_SELECT_IGNORE                 6
+++#define SCSI_DISK_QUIRK_MODE_PAGE_FORMAT_DEVICE            7
++ #define SCSI_DISK_QUIRK_MODE_PAGE_VENDOR_SPECIFIC_EMPTY    10
++ 
++ #endif
++diff --git a/include/scsi/constants.h b/include/scsi/constants.h
++index 717e470..f9242f7 100644
++--- a/include/scsi/constants.h
+++++ b/include/scsi/constants.h
++@@ -227,6 +227,7 @@
++ /* Mode page codes for mode sense/set */
++ #define MODE_PAGE_VENDOR_SPECIFIC             0x00
++ #define MODE_PAGE_R_W_ERROR                   0x01
+++#define MODE_PAGE_FORMAT_DEVICE               0x03
++ #define MODE_PAGE_HD_GEOMETRY                 0x04
++ #define MODE_PAGE_FLEXIBLE_DISK_GEOMETRY      0x05
++ #define MODE_PAGE_CACHING                     0x08
 diff --git a/debian/pve-qemu-kvm.lintian-overrides b/debian/pve-qemu-kvm.lintian-overrides
 index 6fb5116..799c744 100644
 --- a/debian/pve-qemu-kvm.lintian-overrides
