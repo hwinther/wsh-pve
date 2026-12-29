@@ -205,7 +205,7 @@ index 2fea13e4..f653038e 100644
 +    comboItems: Proxmox.Utils.theme_array(),
 +});
 diff --git a/www/manager6/Utils.js b/www/manager6/Utils.js
-index fc3667f5..a6728f8b 100644
+index fc3667f5..a9a6fa2f 100644
 --- a/www/manager6/Utils.js
 +++ b/www/manager6/Utils.js
 @@ -145,7 +145,7 @@ Ext.define('PVE.Utils', {
@@ -230,7 +230,7 @@ index fc3667f5..a6728f8b 100644
              return value;
          },
  
-+        // arch may also be a firmware category ('sparc:SS-20', 'sparc64:sun4v-ldom')
++        // arch may also be a firmware category ('sparc:SS-20', 'sparc64:sun4v-ldom', 'sparc64:ultra2')
          render_qemu_bios: function (value, arch = 'x86_64') {
 +            let names = PVE.qemu.Architecture.firmwareNames;
              if (!value) {
@@ -261,25 +261,27 @@ index fc3667f5..a6728f8b 100644
          },
  
          render_dc_ha_opts: function (value) {
-@@ -588,9 +599,15 @@ Ext.define('PVE.Utils', {
+@@ -588,9 +599,17 @@ Ext.define('PVE.Utils', {
          render_as_property_string: (v) =>
              !v ? Proxmox.Utils.defaultText : PVE.Parser.printPropertyString(v),
  
 -        render_scsihw: function (value) {
-+        // arch may also be the sun4v-ldom category ('sparc64:sun4v-ldom'), which has no controller
++        // arch may also be the sun4v-ldom category ('sparc64:sun4v-ldom'), which has no controller, or
++        // the Ultra 2's ('sparc64:ultra2'), which has its built-in one
 +        render_scsihw: function (value, arch) {
 +            if (arch === PVE.qemu.Architecture.ldomCategory) {
 +                return `${Proxmox.Utils.noneText} (${gettext('virtual disks')})`;
 +            }
              if (!value || value === '__default__') {
 -                return Proxmox.Utils.defaultText + ' (LSI 53C895A)';
-+                // sparc32 has its built-in ESP controller
-+                let controller = arch === 'sparc' ? 'ESP' : 'LSI 53C895A';
++                // sparc32 has its built-in ESP controller, the Ultra 2 its FAS366
++                let builtIn = { sparc: 'ESP', [PVE.qemu.Architecture.ultra2Category]: 'FAS366' };
++                let controller = builtIn[arch] ?? 'LSI 53C895A';
 +                return `${Proxmox.Utils.defaultText} (${controller})`;
              } else if (value === 'lsi') {
                  return 'LSI 53C895A';
              } else if (value === 'lsi53c810') {
-@@ -624,6 +641,24 @@ Ext.define('PVE.Utils', {
+@@ -624,6 +643,24 @@ Ext.define('PVE.Utils', {
              return output.join(', ');
          },
  
@@ -304,7 +306,7 @@ index fc3667f5..a6728f8b 100644
          // fixme: auto-generate this
          // for now, please keep in sync with PVE::Tools::kvmkeymaps
          kvm_keymaps: {
-@@ -666,6 +701,13 @@ Ext.define('PVE.Utils', {
+@@ -666,6 +703,13 @@ Ext.define('PVE.Utils', {
          kvm_vga_drivers: {
              __default__: Proxmox.Utils.defaultText,
              std: gettext('Standard VGA'),
@@ -318,7 +320,7 @@ index fc3667f5..a6728f8b 100644
              vmware: gettext('VMware compatible'),
              qxl: 'SPICE',
              qxl2: 'SPICE dual monitor',
-@@ -758,6 +800,7 @@ Ext.define('PVE.Utils', {
+@@ -758,6 +802,7 @@ Ext.define('PVE.Utils', {
              backup: gettext('Backup'),
              vztmpl: gettext('Container template'),
              iso: gettext('ISO image'),
@@ -326,7 +328,7 @@ index fc3667f5..a6728f8b 100644
              rootdir: gettext('Container'),
              snippets: gettext('Snippets'),
              import: gettext('Import'),
-@@ -1162,6 +1205,160 @@ Ext.define('PVE.Utils', {
+@@ -1162,6 +1207,160 @@ Ext.define('PVE.Utils', {
              }
          },
  
@@ -487,7 +489,7 @@ index fc3667f5..a6728f8b 100644
          render_serverity: function (value) {
              return PVE.Utils.log_severity_hash[value] || value;
          },
-@@ -1845,7 +2042,9 @@ Ext.define('PVE.Utils', {
+@@ -1845,7 +2044,9 @@ Ext.define('PVE.Utils', {
              serial: 4,
              rng: 1,
              tpmstate: 1,
@@ -497,7 +499,7 @@ index fc3667f5..a6728f8b 100644
          },
  
          // we can have usb6 and up only for specific machine/ostypes
-@@ -1987,8 +2186,8 @@ Ext.define('PVE.Utils', {
+@@ -1987,8 +2188,8 @@ Ext.define('PVE.Utils', {
                      container.mask(
                          Ext.String.format(
                              gettext('{0} not installed.') +
@@ -508,12 +510,12 @@ index fc3667f5..a6728f8b 100644
                              'Ceph',
                          ),
                          ['pve-static-mask'],
-@@ -2102,7 +2301,12 @@ Ext.define('PVE.Utils', {
+@@ -2102,7 +2303,12 @@ Ext.define('PVE.Utils', {
              }
  
              let arch = PVE.qemu.Architecture.getGuestArchitecture(vmconfig.arch, nodename);
 -            let sortPriority = PVE.qemu.OSDefaults.getDefaults(vmconfig.ostype, arch).busPriority;
-+            // (a sun4v-ldom VM has its own bus priority: virtual disks on scsiN)
++            // (a sun4v-ldom or ultra2 VM has its own bus priority: disks on scsiN)
 +            let category = PVE.qemu.Architecture.getDeviceCategory(arch, vmconfig.machine);
 +            let sortPriority = PVE.qemu.OSDefaults.getDefaults(
 +                vmconfig.ostype,
@@ -522,7 +524,7 @@ index fc3667f5..a6728f8b 100644
  
              let sortedList = Ext.clone(controllerList);
              sortedList.sort(function (a, b) {
-@@ -2308,6 +2512,11 @@ Ext.define('PVE.Utils', {
+@@ -2308,6 +2514,11 @@ Ext.define('PVE.Utils', {
              suspendall: ['', gettext('Suspend all VMs')],
              unknownimgdel: ['', gettext('Destroy image from unknown guest')],
              wipedisk: ['Device', gettext('Wipe Disk')],
@@ -576,17 +578,34 @@ index 874bb3b6..3901af67 100644
  
          me.comboItems = me.comboItemsFor(me.showVolumeTypes || me.usesVolumeType(me.value));
 diff --git a/www/manager6/form/ControllerSelector.js b/www/manager6/form/ControllerSelector.js
-index ceba1561..ba2032b9 100644
+index ceba1561..55472b23 100644
 --- a/www/manager6/form/ControllerSelector.js
 +++ b/www/manager6/form/ControllerSelector.js
-@@ -32,10 +32,58 @@ Ext.define('PVE.form.ControllerSelector', {
+@@ -16,7 +16,14 @@ Ext.define('PVE.form.ControllerSelector', {
+ 
+     setToFree: function (controllers, busField, deviceIDField) {
+         let me = this;
+-        let freeId = PVE.Utils.nextFreeDisk(controllers, me.vmconfig);
++        // an ID the machine can't use counts as taken (the Ultra 2's SCSI controller has ID 7)
++        let taken = Ext.apply({}, me.vmconfig);
++        for (const controller of controllers) {
++            for (const id of PVE.qemu.Architecture.getReservedDiskIds(me.category, controller)) {
++                taken[`${controller}${id}`] ??= 'reserved';
++            }
++        }
++        let freeId = PVE.Utils.nextFreeDisk(controllers, taken);
+ 
+         if (freeId !== undefined) {
+             busField?.setValue(freeId.controller);
+@@ -32,10 +39,59 @@ Ext.define('PVE.form.ControllerSelector', {
          return clist.filter((controller) => allowedList.indexOf(controller) !== -1);
      },
  
 +    // the device category (PVE.qemu.Architecture.getDeviceCategory) the buses are filtered for
 +    category: undefined,
 +
-+    // sun4v-ldom: only its buses, and only as many disks as it takes (scsi0 to scsi15)
++    // sun4v-ldom and the Ultra 2: only their buses, and only as many disks as they take (scsi0 to
++    // scsi15)
 +    setCategory: function (category) {
 +        let me = this;
 +        me.category = category;
@@ -614,20 +633,20 @@ index ceba1561..ba2032b9 100644
 +            me.vmconfig.machine,
 +        );
 +        let category = PVE.qemu.Architecture.getDeviceCategory(vmconfig.arch, vmconfig.machine);
-+        let ldom = PVE.qemu.Architecture.ldomCategory;
-+        let ldomChanged = oldCategory !== category && (oldCategory === ldom || category === ldom);
++        let machineChanged = PVE.qemu.Architecture.isMachineCategoryChange(oldCategory, category);
          me.vmconfig = Ext.apply({}, vmconfig);
  
-+        // the wizard's disks: the buses of sun4v-ldom, picked on the System tab, or back from it
-+        if (ldomChanged) {
++        // the wizard's disks: the buses of sun4v-ldom or the Ultra 2, picked on the System tab, or
++        // back from it
++        if (machineChanged) {
 +            me.setCategory(category);
 +        }
 +
 +        // the wizard's first disk follows a new architecture's default (a Sun's is on SCSI target
-+        // 3) or machine's (sun4v-ldom: scsi0)
++        // 3) or machine's (sun4v-ldom, the Ultra 2: scsi0)
 +        let [controller, id] = PVE.qemu.Architecture.defaultDiskDrive[category] ?? [];
 +        if (
-+            (archChanged || ldomChanged) &&
++            (archChanged || machineChanged) &&
 +            controller &&
 +            !Ext.isDefined(me.vmconfig[`${controller}${id}`])
 +        ) {
@@ -638,12 +657,12 @@ index ceba1561..ba2032b9 100644
          me.down('field[name=deviceid]').validate();
      },
  
-@@ -49,9 +97,11 @@ Ext.define('PVE.form.ControllerSelector', {
+@@ -49,9 +105,11 @@ Ext.define('PVE.form.ControllerSelector', {
  
          let clist;
          let arch = PVE.qemu.Architecture.getGuestArchitecture(vmconfig.arch, me.nodename);
 -        bussel.setCategory(arch);
-+        // the architecture, or sun4v-ldom's own buses (virtual disks on scsi0 to scsi15)
++        // the architecture, or the buses of sun4v-ldom or the Ultra 2 (scsi0 to scsi15)
 +        let category = PVE.qemu.Architecture.getDeviceCategory(arch, vmconfig.machine);
 +        me.setCategory(category);
          if (autoSelect === 'cdrom') {
@@ -652,7 +671,7 @@ index ceba1561..ba2032b9 100644
              if (!Ext.isDefined(me.vmconfig[`${controller}${id}`])) {
                  bussel.setValue(controller);
                  deviceid.setValue(id);
-@@ -59,11 +109,18 @@ Ext.define('PVE.form.ControllerSelector', {
+@@ -59,11 +117,18 @@ Ext.define('PVE.form.ControllerSelector', {
              }
              clist = ['ide', 'scsi', 'sata'];
          } else {
@@ -672,7 +691,7 @@ index ceba1561..ba2032b9 100644
  
          me.setToFree(clist, bussel, deviceid);
  
-@@ -104,7 +161,7 @@ Ext.define('PVE.form.ControllerSelector', {
+@@ -104,7 +169,7 @@ Ext.define('PVE.form.ControllerSelector', {
                              }
                              let field = me.down('field[name=deviceid]');
                              me.setToFree([value], undefined, field);
@@ -681,6 +700,21 @@ index ceba1561..ba2032b9 100644
                              field.validate();
                          },
                      },
+@@ -127,6 +192,14 @@ Ext.define('PVE.form.ControllerSelector', {
+                         if (Ext.isDefined(me.vmconfig[confid])) {
+                             return 'This device is already in use.';
+                         }
++                        if (
++                            PVE.qemu.Architecture.getReservedDiskIds(
++                                me.category,
++                                controller,
++                            ).includes(Number(value))
++                        ) {
++                            return gettext("This ID is the SCSI controller's own.");
++                        }
+                         return true;
+                     },
+                 },
 diff --git a/www/manager6/form/FileSelector.js b/www/manager6/form/FileSelector.js
 index d42fd19a..e3fab0a5 100644
 --- a/www/manager6/form/FileSelector.js
@@ -973,7 +1007,7 @@ index b2d94ed3..db4dffca 100644
              xtype: 'pveStorageSelector',
              reference: 'storage',
 diff --git a/www/manager6/form/NetworkCardSelector.js b/www/manager6/form/NetworkCardSelector.js
-index a6630418..3bceb26b 100644
+index a6630418..c178e942 100644
 --- a/www/manager6/form/NetworkCardSelector.js
 +++ b/www/manager6/form/NetworkCardSelector.js
 @@ -1,5 +1,5 @@
@@ -983,7 +1017,7 @@ index a6630418..3bceb26b 100644
      alias: 'widget.pveNetworkCardSelector',
      comboItems: [
          ['e1000', 'Intel E1000'],
-@@ -7,5 +7,19 @@ Ext.define('PVE.form.NetworkCardSelector', {
+@@ -7,5 +7,20 @@ Ext.define('PVE.form.NetworkCardSelector', {
          ['virtio', 'VirtIO (' + gettext('paravirtualized') + ')'],
          ['rtl8139', 'Realtek RTL8139'],
          ['vmxnet3', 'VMware vmxnet3'],
@@ -995,19 +1029,20 @@ index a6630418..3bceb26b 100644
      ],
 +
 +    // sparc32 has only its built-in lance; sparc64 the models NetBSD drives (sunhme is the default;
-+    // pcnet has no NetBSD driver), its sun4v-ldom machine only its virtual network device (vnet); the
-+    // other architectures are not filtered
++    // pcnet has no NetBSD driver), its sun4v-ldom machine only its virtual network device (vnet), the
++    // Ultra 2 only its built-in sunhme; the other architectures are not filtered
 +    allowedValuesPerCategory: {
 +        sparc: ['lance'],
 +        sparc64: ['sunhme', 'virtio', 'e1000', 'rtl8139', 'ne2k_pci'],
 +        'sparc64:sun4v-ldom': ['vnet'],
++        'sparc64:ultra2': ['sunhme'],
 +    },
  });
 diff --git a/www/manager6/form/QemuBiosSelector.js b/www/manager6/form/QemuBiosSelector.js
-index 40abb589..543bfd2a 100644
+index 40abb589..1f1681e2 100644
 --- a/www/manager6/form/QemuBiosSelector.js
 +++ b/www/manager6/form/QemuBiosSelector.js
-@@ -4,8 +4,17 @@ Ext.define('PVE.form.QemuBiosSelector', {
+@@ -4,8 +4,18 @@ Ext.define('PVE.form.QemuBiosSelector', {
  
      comboItems: [
          ['__default__', PVE.Utils.render_qemu_bios('')],
@@ -1023,15 +1058,16 @@ index 40abb589..543bfd2a 100644
 +            'lx.bin',
 +            'ss600mp.bin',
 +            'ultra5-obp-3.31.bin',
++            'ultra2-obp-3.25.bin',
 +        ].map((bios) => [bios, PVE.Utils.render_qemu_bios(bios)]),
      ],
  
      allowedValuesPerCategory: PVE.qemu.Architecture.allowedFirmware,
 diff --git a/www/manager6/form/QemuMachineSelector.js b/www/manager6/form/QemuMachineSelector.js
-index faeb530a..25129378 100644
+index faeb530a..887a4e87 100644
 --- a/www/manager6/form/QemuMachineSelector.js
 +++ b/www/manager6/form/QemuMachineSelector.js
-@@ -5,6 +5,13 @@ Ext.define('PVE.form.QemuMachineSelector', {
+@@ -5,6 +5,14 @@ Ext.define('PVE.form.QemuMachineSelector', {
      comboItems: [
          ['__default__', PVE.Utils.render_qemu_machine('')],
          ['q35', 'q35'],
@@ -1041,6 +1077,7 @@ index faeb530a..25129378 100644
 +        ['SS-600MP', 'SS-600MP'],
 +        ['LX', 'LX'],
 +        ['sun', 'sparc64 (sun)'],
++        ['ultra2', 'Sun Ultra 2'],
 +        ['sun4v-ldom', 'sun4v-ldom (logical domain)'],
      ],
  
@@ -1689,7 +1726,7 @@ index 00000000..d1e092f2
 +    },
 +});
 diff --git a/www/manager6/qemu/Architecture.js b/www/manager6/qemu/Architecture.js
-index b8412b6f..2338cb7f 100644
+index b8412b6f..b12fe939 100644
 --- a/www/manager6/qemu/Architecture.js
 +++ b/www/manager6/qemu/Architecture.js
 @@ -10,6 +10,8 @@ Ext.define('PVE.qemu.Architecture', {
@@ -1716,7 +1753,7 @@ index b8412b6f..2338cb7f 100644
      },
  
      defaultProcessorModel: {
-@@ -32,11 +42,318 @@ Ext.define('PVE.qemu.Architecture', {
+@@ -32,11 +42,403 @@ Ext.define('PVE.qemu.Architecture', {
      defaultMachines: {
          x86_64: 'pc',
          aarch64: 'virt',
@@ -1725,20 +1762,23 @@ index b8412b6f..2338cb7f 100644
      },
  
 +    // the CD-ROM and the first disk: SCSI targets 6 and 3 on a SPARCstation, the built-in IDE's
-+    // secondary and primary master on sun4u, the guest's disks 1 and 0 on sun4v-ldom (a device
-+    // category, see getDeviceCategory)
++    // secondary and primary master on sun4u, the guest's disks 1 and 0 on sun4v-ldom, and SCSI
++    // targets 6 and 0 on the Ultra 2 (OpenBoot's `cdrom` and `disk`); the last two are device
++    // categories, see getDeviceCategory
      defaultCDDrive: {
          x86_64: ['ide', 2],
          aarch64: ['scsi', 2],
 +        sparc: ['scsi', 6],
 +        sparc64: ['ide', 2],
 +        'sparc64:sun4v-ldom': ['scsi', 1],
++        'sparc64:ultra2': ['scsi', 6],
 +    },
 +
 +    defaultDiskDrive: {
 +        sparc: ['scsi', 3],
 +        sparc64: ['ide', 0],
 +        'sparc64:sun4v-ldom': ['scsi', 0],
++        'sparc64:ultra2': ['scsi', 0],
 +    },
 +
 +    // The sparc32 profiles: the machine, firmware and memory combinations that were tested to run,
@@ -1793,8 +1833,8 @@ index b8412b6f..2338cb7f 100644
 +    },
 +
 +    // the most CPUs (sockets x cores) a sparc VM takes, or undefined for the other architectures:
-+    // per machine and firmware on sparc32 ('__default__' or empty: SS-5, OpenBIOS), one on sun4u,
-+    // the sun4v-ldom profile's most on sun4v-ldom
++    // per machine and firmware on sparc32 ('__default__' or empty: SS-5, OpenBIOS), one on sun4u and
++    // the Ultra 2, the sun4v-ldom profile's most on sun4v-ldom
 +    getSparcMaxCpus: function (arch, machine, bios) {
 +        let me = PVE.qemu.Architecture;
 +        if (arch === 'sparc') {
@@ -1844,9 +1884,27 @@ index b8412b6f..2338cb7f 100644
 +        maxDisks: 16,
 +    },
 +
-+    // the device category of the sun4v-ldom machine: its own buses, NIC models, displays and firmware
-+    // in the per-architecture lists below
++    // The Sun Ultra 2 profile (machine: ultra2), mirrored from $SPARC64_ULTRA2_PROFILE in qemu-server
++    // (PVE::QemuServer::Machine), which validates it: one UltraSPARC-II on SBus. Only Sun's OpenBoot
++    // 3.25 starts it; the PROM is in no package, and the VM doesn't start on a node without it
++    // (wsh-sun-proms). Four memory sizes, disks and CD-ROMs on the built-in wide SCSI (scsi0 to
++    // scsi15, not scsi7, the controller's own ID; OpenBoot boots a disk on scsi0 and a CD-ROM on
++    // scsi6), one NIC (the built-in sunhme), the cg6 or a serial console, the CS4231, one floppy drive.
++    sparc64Ultra2Profile: {
++        machine: 'ultra2',
++        firmware: 'ultra2-obp-3.25.bin',
++        memory: [512, 1024, 1536, 2048],
++        defaultMemory: 1024,
++        maxNics: 1,
++        maxDisks: 16,
++        reservedDiskIds: [7],
++        audio: 'cs4231',
++    },
++
++    // the device categories of the sun4v-ldom and ultra2 machines: their own buses, NIC models,
++    // displays and firmware in the per-architecture lists below
 +    ldomCategory: 'sparc64:sun4v-ldom',
++    ultra2Category: 'sparc64:ultra2',
 +
 +    // What sun4v-ldom doesn't have (submodules/SPARC.md, "sun4v-ldom in the web UI"): the Hardware
 +    // view's Add menu items it hides (qemu-server refuses USB, PCI, RNG, Virtiofs and cloud-init
@@ -1866,42 +1924,99 @@ index b8412b6f..2338cb7f 100644
 +    ],
 +    ldomRefusedOptions: ['hotplug', 'acpi', 'localtime', 'startdate', 'amd-sev', 'intel-tdx'],
 +
-+    // true for a sparc64 VM with machine sun4v-ldom; machine as in the config ('sun4v-ldom',
-+    // 'type=sun4v-ldom,...', a snapshot's 'sun4v-ldom+pve0') or the selector's value
-+    isSparc64Ldom: function (arch, machine) {
++    // The same for the Ultra 2: SBus only, so no USB, PCI, RNG, Virtiofs or cloud-init, no USB
++    // tablet and no KVM. Its boot order and its saved state work, so those rows stay.
++    ultra2HiddenHardware: ['addUsb', 'addPci', 'addRng', 'addVirtiofs', 'addCloudinitDrive'],
++    ultra2IgnoredOptions: ['tablet', 'kvm', 'smbios1', 'spice_enhancements'],
++    ultra2RefusedOptions: ['acpi', 'amd-sev', 'intel-tdx'],
++
++    // what a device category hides: { hardware, ignored, refused }, empty lists for the others
++    getHiddenItems: function (category) {
++        let me = PVE.qemu.Architecture;
++        if (category === me.ldomCategory) {
++            return {
++                hardware: me.ldomHiddenHardware,
++                ignored: me.ldomIgnoredOptions,
++                refused: me.ldomRefusedOptions,
++            };
++        } else if (category === me.ultra2Category) {
++            return {
++                hardware: me.ultra2HiddenHardware,
++                ignored: me.ultra2IgnoredOptions,
++                refused: me.ultra2RefusedOptions,
++            };
++        }
++        return { hardware: [], ignored: [], refused: [] };
++    },
++
++    // the machine type of a sparc64 VM, '' for the default or another architecture; machine as in
++    // the config ('sun4v-ldom', 'type=ultra2,...', a snapshot's 'ultra2+pve0') or the selector's value
++    getSparc64Machine: function (arch, machine) {
 +        if (arch !== 'sparc64' || !machine) {
-+            return false;
++            return '';
 +        }
 +        let type = String(machine)
 +            .split(',')
 +            .map((part) => part.replace(/^type=/, ''))
 +            .find((part) => !part.includes('='));
-+        return (type ?? '').replace(/\+pve\d+$/, '') === 'sun4v-ldom';
++        return (type ?? '').replace(/\+pve\d+$/, '');
 +    },
++
++    // true for a sparc64 VM with machine sun4v-ldom
++    isSparc64Ldom: (arch, machine) =>
++        PVE.qemu.Architecture.getSparc64Machine(arch, machine) === 'sun4v-ldom',
++
++    // true for a sparc64 VM with machine ultra2
++    isSparc64Ultra2: (arch, machine) =>
++        PVE.qemu.Architecture.getSparc64Machine(arch, machine) === 'ultra2',
 +
 +    // the key of the per-architecture lists (buses, NIC models, OS defaults, CD-ROM and disk slots)
-+    // for a VM: the architecture, or the sun4v-ldom category for a sparc64 logical domain
++    // for a VM: the architecture, or the category of a sparc64 logical domain or Ultra 2
 +    getDeviceCategory: function (arch, machine) {
 +        let me = PVE.qemu.Architecture;
-+        return me.isSparc64Ldom(arch, machine) ? me.ldomCategory : arch;
++        if (me.isSparc64Ldom(arch, machine)) {
++            return me.ldomCategory;
++        }
++        return me.isSparc64Ultra2(arch, machine) ? me.ultra2Category : arch;
 +    },
 +
-+    // the most disks a bus takes in a device category (sun4v-ldom: 16 virtual disks), or undefined
-+    // for PVE.Utils.diskControllerMaxIDs
++    // whether going from one device category to the other is a change of the machine to or from one
++    // that has a category of its own: the wizard's disks, NIC and CD-ROM follow it
++    isMachineCategoryChange: function (from, to) {
++        let me = PVE.qemu.Architecture;
++        let own = [me.ldomCategory, me.ultra2Category];
++        return from !== to && (own.includes(from) || own.includes(to));
++    },
++
++    // the device IDs of a bus a category can't use (the Ultra 2's SCSI controller has ID 7)
++    getReservedDiskIds: function (category, bus) {
++        let me = PVE.qemu.Architecture;
++        return category === me.ultra2Category && bus === 'scsi'
++            ? me.sparc64Ultra2Profile.reservedDiskIds
++            : [];
++    },
++
++    // the most disks a bus takes in a device category (sun4v-ldom: 16 virtual disks, the Ultra 2:
++    // IDs 0 to 15), or undefined for PVE.Utils.diskControllerMaxIDs
 +    getMaxDiskIds: function (category, bus) {
 +        let me = PVE.qemu.Architecture;
 +        if (category === me.ldomCategory && bus === 'scsi') {
 +            return me.sparc64LdomProfile.maxDisks;
++        } else if (category === me.ultra2Category && bus === 'scsi') {
++            return me.sparc64Ultra2Profile.maxDisks;
 +        }
 +        return undefined;
 +    },
 +
 +    // the most NICs a sparc64 VM takes (sun4u: PCI bus B's four slots; sun4v-ldom: four virtual
-+    // network devices), undefined for the other architectures
++    // network devices; the Ultra 2: its built-in one), undefined for the other architectures
 +    getSparc64MaxNics: function (arch, machine) {
 +        let me = PVE.qemu.Architecture;
 +        if (arch !== 'sparc64') {
 +            return undefined;
++        }
++        if (me.isSparc64Ultra2(arch, machine)) {
++            return me.sparc64Ultra2Profile.maxNics;
 +        }
 +        return me.isSparc64Ldom(arch, machine)
 +            ? me.sparc64LdomProfile.maxNics
@@ -1910,7 +2025,8 @@ index b8412b6f..2338cb7f 100644
 +
 +    // the memory a sparc VM is preset to in the wizard and capped at: { preset, max }, or undefined
 +    // for the other architectures; on sparc32 per machine and firmware ('__default__' or empty:
-+    // OpenBIOS). sizes: the only sizes the firmware takes, where it has a list (OpenBoot on sparc64)
++    // OpenBIOS). sizes: the only sizes the firmware or machine takes, where it has a list (OpenBoot on
++    // sun4u, the Ultra 2)
 +    getSparcMemory: function (arch, machine, bios) {
 +        let me = PVE.qemu.Architecture;
 +        if (arch === 'sparc') {
@@ -1923,6 +2039,9 @@ index b8412b6f..2338cb7f 100644
 +        } else if (me.isSparc64Ldom(arch, machine)) {
 +            let p = me.sparc64LdomProfile;
 +            return { preset: p.defaultMemory, max: p.maxMemory };
++        } else if (me.isSparc64Ultra2(arch, machine)) {
++            let { defaultMemory: preset, memory: sizes } = me.sparc64Ultra2Profile;
++            return { preset, max: sizes[sizes.length - 1], sizes };
 +        } else if (arch === 'sparc64') {
 +            let p = me.sparc64Profile;
 +            let sizes = p.firmwareMemory[bios];
@@ -1935,8 +2054,8 @@ index b8412b6f..2338cb7f 100644
 +        return undefined;
 +    },
 +
-+    // the firmware selector's category: per machine for sparc32 ('sparc:SS-20'), the sun4v-ldom
-+    // category for a sparc64 logical domain, else the arch
++    // the firmware selector's category: per machine for sparc32 ('sparc:SS-20'), the device category
++    // of sparc64's sun4v-ldom and ultra2, else the arch
 +    getFirmwareCategory: function (arch, machine) {
 +        if (arch !== 'sparc') {
 +            return PVE.qemu.Architecture.getDeviceCategory(arch, machine);
@@ -1991,7 +2110,7 @@ index b8412b6f..2338cb7f 100644
 +        };
 +    },
 +
-+    // the firmware and display a sparc64 VM starts with when its machine (sun4u or sun4v-ldom) is
++    // the firmware and display a sparc64 VM starts with when its machine (sun4u, sun4v-ldom, ultra2) is
 +    // picked: the current ones where the machine takes them, else its first (undefined values:
 +    // nothing to change)
 +    getSparc64Fallbacks: function (machine, bios, vga) {
@@ -2017,6 +2136,7 @@ index b8412b6f..2338cb7f 100644
 +        'lx.bin': 'SPARCstation LX PROM',
 +        'ss600mp.bin': 'SPARCserver 600MP PROM',
 +        'ultra5-obp-3.31.bin': 'Ultra 5/10 OpenBoot 3.31',
++        'ultra2-obp-3.25.bin': 'Ultra 2 OpenBoot 3.25',
 +        'openbios-sun4v': 'OpenBIOS (sun4v)',
 +    },
 +
@@ -2026,16 +2146,18 @@ index b8412b6f..2338cb7f 100644
 +        sparc: 'openbios-sparc32',
 +        sparc64: 'openbios-sparc64',
 +        'sparc64:sun4v-ldom': 'openbios-sun4v',
++        'sparc64:ultra2': 'ultra2-obp-3.25.bin',
 +    },
 +
 +    defaultDisplay: {
 +        sparc: 'cg3',
 +        sparc64: 'std',
 +        'sparc64:sun4v-ldom': 'serial0',
++        'sparc64:ultra2': 'cg6',
      },
  
      allowedScsiHw: {
-@@ -50,21 +367,69 @@ Ext.define('PVE.qemu.Architecture', {
+@@ -50,21 +452,73 @@ Ext.define('PVE.qemu.Architecture', {
              'pvscsi',
          ],
          aarch64: ['virtio-scsi-pci', 'virtio-scsi-single'],
@@ -2048,11 +2170,12 @@ index b8412b6f..2338cb7f 100644
 -        aarch64: ['__default__'], // __default__ is virt
 +        aarch64: ['__default__', 'virt'],
 +        sparc: ['__default__', 'SS-10', 'SS-20', 'SS-600MP', 'LX'], // __default__ is SS-5
-+        sparc64: ['__default__', 'sun', 'sun4v-ldom'],
++        sparc64: ['__default__', 'sun', 'ultra2', 'sun4v-ldom'],
 +        // an existing sparc64 VM keeps its machine family: qemu-server refuses a change between
-+        // sun4u and sun4v-ldom (their disks, NICs, displays, firmware and CPUs differ)
++        // sun4u, sun4v-ldom and ultra2 (their disks, NICs, displays, firmware and CPUs differ)
 +        'sparc64:sun4u': ['__default__', 'sun'],
 +        'sparc64:sun4v-ldom': ['sun4v-ldom'],
++        'sparc64:ultra2': ['ultra2'],
      },
  
      allowedBusses: {
@@ -2061,6 +2184,7 @@ index b8412b6f..2338cb7f 100644
 +        sparc: ['scsi', 'unused'],
 +        sparc64: ['ide', 'unused'], // OpenBIOS boots neither SCSI nor virtio on sun4u
 +        'sparc64:sun4v-ldom': ['scsi', 'unused'], // virtual disks on scsi0 to scsi15
++        'sparc64:ultra2': ['scsi', 'unused'], // the built-in FAS366: IDs 0 to 15 without 7
      },
  
 +    // sparc32 also has one category per machine, 'sparc:<machine>', added from the profiles below
@@ -2078,6 +2202,7 @@ index b8412b6f..2338cb7f 100644
 +        ],
 +        sparc64: ['__default__', 'openbios-sparc64', 'ultra5-obp-3.31.bin'],
 +        'sparc64:sun4v-ldom': ['__default__'], // openbios-sun4v, which qemu-server picks
++        'sparc64:ultra2': ['__default__', 'ultra2-obp-3.25.bin'], // Sun's OpenBoot 3.25, the default
 +    },
 +
 +    // displays per architecture (PVE.Utils.kvm_vga_drivers), and per machine for sparc32
@@ -2091,6 +2216,7 @@ index b8412b6f..2338cb7f 100644
 +        sparc64: ['__default__', 'ati', 'ffb', 'serial0', 'none'], // default is std
 +        // no '__default__': picking the machine in the wizard sets serial0, so it gets its socket
 +        'sparc64:sun4v-ldom': ['serial0', 'none'],
++        'sparc64:ultra2': ['__default__', 'serial0', 'none'], // default is the cg6
 +    },
 +
 +    // x86_64 and aarch64 get every display except the sparc ones (PVE.Utils is defined after this
@@ -2106,7 +2232,7 @@ index b8412b6f..2338cb7f 100644
      },
  
      allowedTPMVersions: {
-@@ -79,6 +444,10 @@ Ext.define('PVE.qemu.Architecture', {
+@@ -79,6 +533,10 @@ Ext.define('PVE.qemu.Architecture', {
                  return gettext('x86 (64-bit)');
              case 'aarch64':
                  return gettext('ARM (64-bit)');
@@ -2117,7 +2243,7 @@ index b8412b6f..2338cb7f 100644
              default:
                  return Proxmox.Utils.unknownText;
          }
-@@ -103,9 +472,51 @@ Ext.define('PVE.qemu.Architecture', {
+@@ -103,9 +561,51 @@ Ext.define('PVE.qemu.Architecture', {
      },
  
      // returns if the given architecture is the native host architecture of the given nodename
@@ -2170,7 +2296,7 @@ index b8412b6f..2338cb7f 100644
 +    }
 +}
 diff --git a/www/manager6/qemu/AudioEdit.js b/www/manager6/qemu/AudioEdit.js
-index ba588edc..91cb6e49 100644
+index ba588edc..42681751 100644
 --- a/www/manager6/qemu/AudioEdit.js
 +++ b/www/manager6/qemu/AudioEdit.js
 @@ -16,6 +16,12 @@ Ext.define('PVE.qemu.AudioInputPanel', {
@@ -2236,12 +2362,12 @@ index ba588edc..91cb6e49 100644
          },
      ],
  });
-@@ -63,6 +103,35 @@ Ext.define('PVE.qemu.AudioEdit', {
+@@ -63,6 +103,36 @@ Ext.define('PVE.qemu.AudioEdit', {
              success: function (response) {
                  me.vmconfig = response.result.data;
  
 +                // sparc32 and sparc64: only the machine's built-in chip (the SS-5's CS4231, the
-+                // DBRI of the SS-10, SS-20 and LX, the Ultra 5/10's CS4231 on sun4u), and no SPICE
++                // DBRI of the SS-10, SS-20 and LX, the CS4231 of sun4u and the Ultra 2), and no SPICE
 +                // (no SPICE display); qemu-server refuses audio on the SS-600MP (no sound chip),
 +                // which still gets the CS4231 here, for qemu-server's message.
 +                let arch = me.vmconfig.arch;
@@ -2251,6 +2377,7 @@ index ba588edc..91cb6e49 100644
 +                    let machine = me.vmconfig.machine
 +                        ? PVE.Parser.parsePropertyString(me.vmconfig.machine, 'type').type
 +                        : undefined;
++                    let ultra2 = PVE.qemu.Architecture.isSparc64Ultra2(arch, machine);
 +                    let chip =
 +                        arch === 'sparc64'
 +                            ? PVE.qemu.Architecture.sparc64Profile.audio
@@ -2259,7 +2386,7 @@ index ba588edc..91cb6e49 100644
 +                        dbri: [['dbri', 'DBRI (SS-10, SS-20, LX; built in)']],
 +                        cs4231:
 +                            arch === 'sparc64'
-+                                ? [['cs4231', 'CS4231 (Ultra 5/10, built in)']]
++                                ? [['cs4231', `CS4231 (Ultra ${ultra2 ? '2' : '5/10'}, built in)`]]
 +                                : [['cs4231', 'CS4231 (SS-5, built in)']],
 +                    };
 +                    device.setComboItems(items[chip] ?? items.cs4231);
@@ -2322,7 +2449,7 @@ index 842d35de..bef638b9 100644
              consoleBtn.setDisabled(template);
  
 diff --git a/www/manager6/qemu/CreateWizard.js b/www/manager6/qemu/CreateWizard.js
-index 5eb784c4..8de0d64f 100644
+index 5eb784c4..4d9544a1 100644
 --- a/www/manager6/qemu/CreateWizard.js
 +++ b/www/manager6/qemu/CreateWizard.js
 @@ -9,6 +9,8 @@ Ext.define('PVE.qemu.CreateWizard', {
@@ -2338,8 +2465,8 @@ index 5eb784c4..8de0d64f 100644
                  );
                  return nodeInfo ? nodeInfo['cgroup-mode'] : 2;
              },
-+            // the architecture, or the sun4v-ldom category once that machine is picked on the
-+            // System tab: its own buses, NIC models and CD-ROM slot (PVE.qemu.Architecture)
++            // the architecture, or the category of sun4v-ldom or ultra2 once that machine is picked
++            // on the System tab: its own buses, NIC models and CD-ROM slot (PVE.qemu.Architecture)
 +            deviceCategory: (get) =>
 +                PVE.qemu.Architecture.getDeviceCategory(
 +                    get('current.architecture'),
@@ -2889,32 +3016,39 @@ index 00000000..39eb1788
 +    },
 +});
 diff --git a/www/manager6/qemu/HDEdit.js b/www/manager6/qemu/HDEdit.js
-index 33411cdd..51017c51 100644
+index 33411cdd..a8225c41 100644
 --- a/www/manager6/qemu/HDEdit.js
 +++ b/www/manager6/qemu/HDEdit.js
-@@ -18,6 +18,11 @@ Ext.define('PVE.qemu.HDInputPanel', {
+@@ -18,6 +18,13 @@ Ext.define('PVE.qemu.HDInputPanel', {
              isSCSI: false,
              isVirtIO: false,
              isSCSISingle: false,
 +            isLdom: false,
++            isUltra2: false,
 +        },
 +        formulas: {
-+            // sun4v-ldom's scsiN are virtual disks, with no SCSI controller to show
-+            showScsiController: (get) => !!get('isSCSI') && !get('isLdom'),
++            // sun4v-ldom's scsiN are virtual disks, with no SCSI controller to show; the Ultra 2's
++            // is built in, whatever scsihw says
++            showScsiController: (get) => !!get('isSCSI') && !get('isLdom') && !get('isUltra2'),
          },
      },
  
-@@ -108,9 +113,20 @@ Ext.define('PVE.qemu.HDInputPanel', {
+@@ -108,9 +115,25 @@ Ext.define('PVE.qemu.HDInputPanel', {
          return params;
      },
  
-+    // sun4v-ldom (PVE.qemu.Architecture.isSparc64Ldom): virtual disks, no SCSI controller
++    // sun4v-ldom (PVE.qemu.Architecture.isSparc64Ldom): virtual disks, no SCSI controller; the
++    // Ultra 2 (isSparc64Ultra2): its own controller
 +    setLdom: function (vmconfig) {
 +        let me = this;
 +        let arch = PVE.qemu.Architecture.getGuestArchitecture(vmconfig.arch, me.nodename);
 +        me.getViewModel().set(
 +            'isLdom',
 +            PVE.qemu.Architecture.isSparc64Ldom(arch, vmconfig.machine),
++        );
++        me.getViewModel().set(
++            'isUltra2',
++            PVE.qemu.Architecture.isSparc64Ultra2(arch, vmconfig.machine),
 +        );
 +    },
 +
@@ -2925,7 +3059,7 @@ index 33411cdd..51017c51 100644
          me.bussel?.updateVMConfig(vmconfig);
      },
  
-@@ -118,6 +134,7 @@ Ext.define('PVE.qemu.HDInputPanel', {
+@@ -118,6 +141,7 @@ Ext.define('PVE.qemu.HDInputPanel', {
          var me = this;
  
          me.vmconfig = vmconfig;
@@ -2933,7 +3067,7 @@ index 33411cdd..51017c51 100644
  
          if (me.bussel) {
              me.bussel.setVMConfig(vmconfig);
-@@ -210,10 +227,10 @@ Ext.define('PVE.qemu.HDInputPanel', {
+@@ -210,10 +234,10 @@ Ext.define('PVE.qemu.HDInputPanel', {
                  bind: me.insideWizard
                      ? {
                            value: '{current.scsihw}',
@@ -2946,7 +3080,7 @@ index 33411cdd..51017c51 100644
                        },
                  renderer: PVE.Utils.render_scsihw,
                  submitValue: false,
-@@ -312,10 +329,16 @@ Ext.define('PVE.qemu.HDInputPanel', {
+@@ -312,10 +336,16 @@ Ext.define('PVE.qemu.HDInputPanel', {
                  fieldLabel: gettext('Cache'),
              },
              {
@@ -2963,7 +3097,7 @@ index 33411cdd..51017c51 100644
              },
              {
                  xtype: 'proxmoxcheckbox',
-@@ -325,12 +348,14 @@ Ext.define('PVE.qemu.HDInputPanel', {
+@@ -325,12 +355,14 @@ Ext.define('PVE.qemu.HDInputPanel', {
                  bind:
                      me.insideWizard || me.isCreate
                          ? {
@@ -2981,7 +3115,7 @@ index 33411cdd..51017c51 100644
                            },
              },
          );
-@@ -342,7 +367,8 @@ Ext.define('PVE.qemu.HDInputPanel', {
+@@ -342,7 +374,8 @@ Ext.define('PVE.qemu.HDInputPanel', {
                  name: 'ssd',
                  clearOnDisable: true,
                  bind: {
@@ -2992,24 +3126,26 @@ index 33411cdd..51017c51 100644
              },
              {
 diff --git a/www/manager6/qemu/HardwareView.js b/www/manager6/qemu/HardwareView.js
-index fdb1802c..628f4840 100644
+index fdb1802c..1781c834 100644
 --- a/www/manager6/qemu/HardwareView.js
 +++ b/www/manager6/qemu/HardwareView.js
-@@ -65,6 +65,13 @@ Ext.define('PVE.qemu.HardwareView', {
+@@ -65,6 +65,15 @@ Ext.define('PVE.qemu.HardwareView', {
              cgroupMode: nodeInfo['cgroup-mode'],
          };
  
 +        // the defaults some rows show depend on the architecture
 +        let guestArch = () =>
 +            PVE.qemu.Architecture.getGuestArchitecture(me.getObjectValue('arch'), nodename);
-+        // sparc64's sun4v-ldom (a logical domain) has devices of its own
++        // sparc64's sun4v-ldom (a logical domain) and ultra2 have devices of their own
 +        let isLdom = () =>
 +            PVE.qemu.Architecture.isSparc64Ldom(guestArch(), me.getObjectValue('machine'));
++        let isUltra2 = () =>
++            PVE.qemu.Architecture.isSparc64Ultra2(guestArch(), me.getObjectValue('machine'));
 +
          let rows = {
              arch: {
                  header: gettext('vCPU Architecture'),
-@@ -173,7 +180,14 @@ Ext.define('PVE.qemu.HardwareView', {
+@@ -173,7 +182,14 @@ Ext.define('PVE.qemu.HardwareView', {
                  editor: caps.vms['VM.Config.Options'] ? 'PVE.qemu.BiosEdit' : undefined,
                  defaultValue: '',
                  iconCls: 'microchip',
@@ -3025,7 +3161,7 @@ index fdb1802c..628f4840 100644
              },
              vga: {
                  header: gettext('Display'),
-@@ -231,7 +245,15 @@ Ext.define('PVE.qemu.HardwareView', {
+@@ -231,7 +247,15 @@ Ext.define('PVE.qemu.HardwareView', {
                  header: gettext('SCSI Controller'),
                  iconCls: 'database',
                  editor: caps.vms['VM.Config.Options'] ? 'PVE.qemu.ScsiHwEdit' : undefined,
@@ -3042,7 +3178,7 @@ index fdb1802c..628f4840 100644
                  group: 7,
                  never_delete: true,
                  defaultValue: '',
-@@ -323,6 +345,28 @@ Ext.define('PVE.qemu.HardwareView', {
+@@ -323,6 +347,28 @@ Ext.define('PVE.qemu.HardwareView', {
              header: gettext('TPM State'),
              renderer: Ext.htmlEncode,
          };
@@ -3071,7 +3207,7 @@ index fdb1802c..628f4840 100644
          for (let i = 0; i < PVE.Utils.hardware_counts.usb; i++) {
              let confid = 'usb' + i.toString();
              rows[confid] = {
-@@ -743,15 +787,41 @@ Ext.define('PVE.qemu.HardwareView', {
+@@ -743,15 +789,51 @@ Ext.define('PVE.qemu.HardwareView', {
              me.down('#addUsb').setDisabled(noVMConfigHWTypePerm || isAtUsbLimit());
              me.down('#addPci').setDisabled(noVMConfigHWTypePerm || isAtLimit('hostpci'));
              me.down('#addAudio').setDisabled(noVMConfigHWTypePerm || isAtLimit('audio'));
@@ -3081,10 +3217,13 @@ index fdb1802c..628f4840 100644
 +            me.down('#addAudio').setHidden(isLdom());
 +            me.down('#addFloppy').setHidden(isLdom());
 +            me.down('#addSerial').setDisabled(
-+                noVMConfigHWTypePerm || isAtLimit('serial') || (isLdom() && counts.serial >= 1),
++                noVMConfigHWTypePerm ||
++                    isAtLimit('serial') ||
++                    (isLdom() && counts.serial >= 1) ||
++                    (isUltra2() && counts.serial >= 2),
 +            );
-+            // sparc64 puts every NIC on PCI bus B, which has four slots (sun4u), or takes four
-+            // virtual network devices (sun4v-ldom)
++            // sparc64 puts every NIC on PCI bus B, which has four slots (sun4u), takes four
++            // virtual network devices (sun4v-ldom), or has one built in (the Ultra 2)
 +            let sparc64MaxNics = PVE.qemu.Architecture.getSparc64MaxNics(
 +                guestArch(),
 +                me.getObjectValue('machine'),
@@ -3107,15 +3246,22 @@ index fdb1802c..628f4840 100644
              me.down('#addCloudinitDrive').setDisabled(
                  noVMConfigCDROMPerm || noVMConfigCloudinitPerm || hasCloudInit,
              );
-+            // sun4v-ldom has no PCI, USB or ISA bus and no cloud-init (qemu-server refuses them)
++            // sun4v-ldom and the Ultra 2 have no PCI, USB or ISA bus and no cloud-init (qemu-server
++            // refuses them)
++            let hiddenHardware = PVE.qemu.Architecture.getHiddenItems(
++                PVE.qemu.Architecture.getDeviceCategory(guestArch(), me.getObjectValue('machine')),
++            ).hardware;
 +            for (const item of PVE.qemu.Architecture.ldomHiddenHardware) {
-+                me.down(`#${item}`).setHidden(isLdom());
++                me.down(`#${item}`).setHidden(hiddenHardware.includes(item));
 +            }
-+            me.down('#addFloppy').setDisabled(noVMConfigCDROMPerm || isAtLimit('floppy'));
++            // (the Ultra 2 has one floppy drive)
++            me.down('#addFloppy').setDisabled(
++                noVMConfigCDROMPerm || isAtLimit('floppy') || (isUltra2() && counts.floppy >= 1),
++            );
  
              if (!rec) {
                  remove_btn.disable();
-@@ -775,6 +845,7 @@ Ext.define('PVE.qemu.HardwareView', {
+@@ -775,6 +857,7 @@ Ext.define('PVE.qemu.HardwareView', {
              const isDisk = isUnusedDisk || isUsedDisk;
              const isEfi = key === 'efidisk0';
              const tpmMoveable = key === 'tpmstate0' && !isRunning;
@@ -3123,7 +3269,7 @@ index fdb1802c..628f4840 100644
  
              let cannotDelete = deleted || row.never_delete;
              cannotDelete ||= isCDRom && !cdromCap;
-@@ -800,10 +871,10 @@ Ext.define('PVE.qemu.HardwareView', {
+@@ -800,10 +883,10 @@ Ext.define('PVE.qemu.HardwareView', {
  
              edit_btn.setDisabled(
                  deleted ||
@@ -3138,7 +3284,7 @@ index fdb1802c..628f4840 100644
              );
  
              edit_btn.setText(
-@@ -811,9 +882,12 @@ Ext.define('PVE.qemu.HardwareView', {
+@@ -811,9 +894,12 @@ Ext.define('PVE.qemu.HardwareView', {
              );
  
              diskaction_btn.setDisabled(
@@ -3153,7 +3299,7 @@ index fdb1802c..628f4840 100644
              resize_menuitem.setDisabled(pending || !isUsedDisk);
  
              revert_btn.setDisabled(!pending);
-@@ -864,6 +938,13 @@ Ext.define('PVE.qemu.HardwareView', {
+@@ -864,6 +950,13 @@ Ext.define('PVE.qemu.HardwareView', {
                                  disabled: !caps.vms['VM.Config.CDROM'],
                                  handler: editorFactory('CDEdit'),
                              },
@@ -3167,7 +3313,7 @@ index fdb1802c..628f4840 100644
                              {
                                  text: gettext('Network Device'),
                                  itemId: 'addNet',
-@@ -885,6 +966,14 @@ Ext.define('PVE.qemu.HardwareView', {
+@@ -885,6 +978,14 @@ Ext.define('PVE.qemu.HardwareView', {
                                          ),
                                      })(),
                              },
@@ -3183,27 +3329,25 @@ index fdb1802c..628f4840 100644
                                  text: gettext('USB Device'),
                                  itemId: 'addUsb',
 diff --git a/www/manager6/qemu/MachineEdit.js b/www/manager6/qemu/MachineEdit.js
-index cd759703..c7a10b05 100644
+index cd759703..b3c39ca5 100644
 --- a/www/manager6/qemu/MachineEdit.js
 +++ b/www/manager6/qemu/MachineEdit.js
-@@ -9,6 +9,16 @@ Ext.define('PVE.qemu.MachineInputPanel', {
+@@ -9,6 +9,14 @@ Ext.define('PVE.qemu.MachineInputPanel', {
          },
          formulas: {
              q35: (get) => get('type') === 'q35',
 +            sparc32: (get) => get('arch') === 'sparc',
 +            x86: (get) => !get('arch') || get('arch') === 'x86_64',
-+            // a sparc64 VM keeps its machine family (sun4u or sun4v-ldom): qemu-server refuses
-+            // the change, their devices differ
++            // a sparc64 VM keeps its machine family (sun4u, sun4v-ldom or ultra2): qemu-server
++            // refuses the change, their devices differ
 +            machineCategory: (get) =>
 +                get('arch') === 'sparc64'
-+                    ? get('ldomVm')
-+                        ? PVE.qemu.Architecture.ldomCategory
-+                        : 'sparc64:sun4u'
++                    ? (get('ownCategory') ?? 'sparc64:sun4u')
 +                    : get('arch'),
          },
      },
  
-@@ -51,7 +61,18 @@ Ext.define('PVE.qemu.MachineInputPanel', {
+@@ -51,7 +59,18 @@ Ext.define('PVE.qemu.MachineInputPanel', {
              if (defaultMachine === 'pc') {
                  defaultMachine = 'i440fx'; // the default in the backend is 'pc' which means 'i440fx' for the qemu machinetype
              }
@@ -3215,15 +3359,15 @@ index cd759703..c7a10b05 100644
 +                type = 'virt';
 +            } else if (machineType === 'sun') {
 +                type = 'sun';
-+            } else if (arch === 'sparc' || machineType === 'sun4v-ldom') {
-+                type = 'none'; // the sparc32 machines and sun4v-ldom have no versions to pin
++            } else if (arch === 'sparc' || ['sun4v-ldom', 'ultra2'].includes(machineType)) {
++                type = 'none'; // the sparc32 machines, sun4v-ldom and ultra2 have no versions to pin
 +            } else {
 +                type = defaultMachine;
 +            }
              let store = me.lookup('version').getStore();
              store.clearFilter();
              store.addFilter((val) => val.data.id === 'latest' || val.data.type === type);
-@@ -72,7 +93,14 @@ Ext.define('PVE.qemu.MachineInputPanel', {
+@@ -72,7 +91,14 @@ Ext.define('PVE.qemu.MachineInputPanel', {
          // arch is a hidden field used only for the machine-default lookup; do not submit it.
          let arch = values.arch;
          delete values.arch;
@@ -3239,7 +3383,7 @@ index cd759703..c7a10b05 100644
              delete values.delete;
              values.machine = PVE.qemu.Architecture.defaultMachines[arch];
          }
-@@ -80,8 +108,13 @@ Ext.define('PVE.qemu.MachineInputPanel', {
+@@ -80,8 +106,13 @@ Ext.define('PVE.qemu.MachineInputPanel', {
              values.machine = values.version;
              delete values.delete;
          }
@@ -3254,7 +3398,7 @@ index cd759703..c7a10b05 100644
              return values;
          }
          let ret = {};
-@@ -91,6 +124,7 @@ Ext.define('PVE.qemu.MachineInputPanel', {
+@@ -91,6 +122,7 @@ Ext.define('PVE.qemu.MachineInputPanel', {
  
      setValues: function (values) {
          let me = this;
@@ -3262,7 +3406,7 @@ index cd759703..c7a10b05 100644
  
          let machineConf = PVE.Parser.parsePropertyString(values.machine, 'type');
          values.machine = machineConf.type;
-@@ -116,15 +150,47 @@ Ext.define('PVE.qemu.MachineInputPanel', {
+@@ -116,15 +148,48 @@ Ext.define('PVE.qemu.MachineInputPanel', {
          }
  
          values.viommu = machineConf.viommu || '__default__';
@@ -3274,11 +3418,12 @@ index cd759703..c7a10b05 100644
  
 -        if (values.machine !== '__default__' && values.machine !== 'q35') {
 +        // sparc32: SS-5 (the default), SS-10, SS-20, SS-600MP or LX, without versions; sparc64's
-+        // sun4v-ldom (a logical domain, PVE.qemu.Architecture.sparc64LdomProfile) has none either
-+        let ldomVm = PVE.qemu.Architecture.isSparc64Ldom(values.arch, values.machine);
-+        me.getViewModel().set('ldomVm', ldomVm);
-+        if (ldomVm) {
-+            values.machine = PVE.qemu.Architecture.sparc64LdomProfile.machine;
++        // sun4v-ldom and ultra2 (machines with a device category of their own) have none either
++        let category = PVE.qemu.Architecture.getDeviceCategory(values.arch, values.machine);
++        let ownCategory = category !== values.arch ? category : null;
++        me.getViewModel().set('ownCategory', ownCategory);
++        if (ownCategory) {
++            values.machine = PVE.qemu.Architecture.getSparc64Machine(values.arch, values.machine);
 +        } else if (values.arch === 'sparc') {
 +            values.machine = values.machine.replace(/\+pve\d+$/, '');
 +            if (values.machine === defaultMachine) {
@@ -3312,7 +3457,7 @@ index cd759703..c7a10b05 100644
          this.callParent(arguments);
          this.getController().setVersionFilter(values.machine);
          this.getController().setArch(values.arch);
-@@ -139,7 +205,7 @@ Ext.define('PVE.qemu.MachineInputPanel', {
+@@ -139,7 +204,7 @@ Ext.define('PVE.qemu.MachineInputPanel', {
              value: '__default__',
              bind: {
                  value: '{type}',
@@ -3321,7 +3466,7 @@ index cd759703..c7a10b05 100644
              },
          },
          {
-@@ -240,6 +306,54 @@ Ext.define('PVE.qemu.MachineInputPanel', {
+@@ -240,6 +305,54 @@ Ext.define('PVE.qemu.MachineInputPanel', {
                  disabled: '{q35}',
              },
          },
@@ -3377,10 +3522,10 @@ index cd759703..c7a10b05 100644
  });
  
 diff --git a/www/manager6/qemu/MemoryEdit.js b/www/manager6/qemu/MemoryEdit.js
-index 0f6bd656..5b743956 100644
+index 0f6bd656..51aa9dbd 100644
 --- a/www/manager6/qemu/MemoryEdit.js
 +++ b/www/manager6/qemu/MemoryEdit.js
-@@ -16,6 +16,55 @@ Ext.define('PVE.qemu.MemoryInputPanel', {
+@@ -16,6 +16,52 @@ Ext.define('PVE.qemu.MemoryInputPanel', {
              },
          },
  
@@ -3426,17 +3571,14 @@ index 0f6bd656..5b743956 100644
 +            me.sparcPreset = sparc?.preset;
 +            let vm = me.getViewModel();
 +            me.getView().setBalloonHidden(
-+                PVE.qemu.Architecture.isSparc64Ldom(
-+                    vm.get('current.architecture'),
-+                    vm.get('current.machine'),
-+                ),
++                me.getView().noBalloon(vm.get('current.architecture'), vm.get('current.machine')),
 +            );
 +        },
 +
          setMemory: function () {
              let me = this;
              let view = me.getView(),
-@@ -23,15 +72,52 @@ Ext.define('PVE.qemu.MemoryInputPanel', {
+@@ -23,15 +69,56 @@ Ext.define('PVE.qemu.MemoryInputPanel', {
              if (view.insideWizard) {
                  let memory = view.down('pveMemoryField[name=memory]');
                  // NOTE: we only set memory but that then sets balloon in its change handler
@@ -3473,8 +3615,12 @@ index 0f6bd656..5b743956 100644
 +        memory.validate();
 +    },
 +
-+    // sun4v-ldom has no balloon device (qemu-server refuses balloon there): no ballooning fields;
-+    // the minimum memory then follows the memory and is left out of the config
++    // sun4v-ldom and the Ultra 2 have no balloon device (qemu-server refuses balloon there)
++    noBalloon: (arch, machine) =>
++        PVE.qemu.Architecture.isSparc64Ldom(arch, machine) ||
++        PVE.qemu.Architecture.isSparc64Ultra2(arch, machine),
++
++    // no ballooning fields; the minimum memory then follows the memory and is left out of the config
 +    setBalloonHidden: function (hidden) {
 +        let me = this;
 +        for (const name of ['balloon', 'shares', 'ballooning']) {
@@ -3490,7 +3636,7 @@ index 0f6bd656..5b743956 100644
      onGetValues: function (values) {
          let res = {};
  
-@@ -219,6 +305,15 @@ Ext.define('PVE.qemu.MemoryEdit', {
+@@ -219,6 +306,15 @@ Ext.define('PVE.qemu.MemoryEdit', {
                  };
  
                  ipanel.setValues(values);
@@ -3502,12 +3648,12 @@ index 0f6bd656..5b743956 100644
 +                if (sparc) {
 +                    ipanel.setMaxMemory(sparc.max, sparc.sizes);
 +                }
-+                ipanel.setBalloonHidden(PVE.qemu.Architecture.isSparc64Ldom(arch, machine));
++                ipanel.setBalloonHidden(ipanel.noBalloon(arch, machine));
              },
          });
      },
 diff --git a/www/manager6/qemu/MultiHDEdit.js b/www/manager6/qemu/MultiHDEdit.js
-index f6b35121..266cbc83 100644
+index f6b35121..e87821f7 100644
 --- a/www/manager6/qemu/MultiHDEdit.js
 +++ b/www/manager6/qemu/MultiHDEdit.js
 @@ -9,6 +9,14 @@ Ext.define('PVE.qemu.MultiHDPanel', {
@@ -3517,7 +3663,7 @@ index f6b35121..266cbc83 100644
 +        init: function () {
 +            let me = this;
 +            // the disks' buses (and a Sun's first disk on target 3) follow the architecture, and
-+            // the machine (sun4v-ldom: virtual disks on scsiN)
++            // the machine (sun4v-ldom, the Ultra 2: disks on scsiN)
 +            me.getViewModel().bind('{current.architecture}', () => me.updateVMConfig());
 +            me.getViewModel().bind('{current.machine}', () => me.updateVMConfig());
 +        },
@@ -3534,7 +3680,7 @@ index f6b35121..266cbc83 100644
                  ostype: vm.get('current.ostype'),
              };
 diff --git a/www/manager6/qemu/NetworkEdit.js b/www/manager6/qemu/NetworkEdit.js
-index 9f992d1d..c728d8f9 100644
+index 9f992d1d..c90e5cb7 100644
 --- a/www/manager6/qemu/NetworkEdit.js
 +++ b/www/manager6/qemu/NetworkEdit.js
 @@ -40,7 +40,10 @@ Ext.define('PVE.qemu.NetworkInputPanel', {
@@ -3608,7 +3754,7 @@ index 9f992d1d..c728d8f9 100644
              success: function (response, options) {
                  var i, confid;
                  me.vmconfig = response.result.data;
-+                // the architecture's NIC models, or sun4v-ldom's (vnet)
++                // the architecture's NIC models, or sun4v-ldom's (vnet) or the Ultra 2's (sunhme)
 +                ipanel
 +                    .down('field[name=model]')
 +                    .setCategory(
@@ -3719,10 +3865,10 @@ index 00000000..547000bb
 +    },
 +});
 diff --git a/www/manager6/qemu/OSDefaults.js b/www/manager6/qemu/OSDefaults.js
-index df5ad8aa..53eea99c 100644
+index df5ad8aa..17919bda 100644
 --- a/www/manager6/qemu/OSDefaults.js
 +++ b/www/manager6/qemu/OSDefaults.js
-@@ -67,6 +67,29 @@ Ext.define('PVE.qemu.OSDefaults', {
+@@ -67,6 +67,36 @@ Ext.define('PVE.qemu.OSDefaults', {
                  scsihw: 'virtio-scsi-single',
                  bios: 'ovmf',
              },
@@ -3749,10 +3895,17 @@ index df5ad8aa..53eea99c 100644
 +                busPriority: { scsi: 1 },
 +                scsihw: '',
 +            },
++            // the Ultra 2: its built-in SCSI controller and NIC
++            'sparc64:ultra2': {
++                busType: 'scsi',
++                networkCard: 'sunhme',
++                busPriority: { scsi: 1 },
++                scsihw: '',
++            },
          };
  
          // virtio-net is in kernel since 2.6.25
-@@ -125,6 +148,9 @@ Ext.define('PVE.qemu.OSDefaults', {
+@@ -125,6 +155,9 @@ Ext.define('PVE.qemu.OSDefaults', {
              if (os[arch]) {
                  return os[arch];
              }
@@ -3763,10 +3916,10 @@ index df5ad8aa..53eea99c 100644
              // default
              return os.x86_64;
 diff --git a/www/manager6/qemu/OSPanel.js b/www/manager6/qemu/OSPanel.js
-index 556ad4c3..d11c0b21 100644
+index 556ad4c3..e1d17e56 100644
 --- a/www/manager6/qemu/OSPanel.js
 +++ b/www/manager6/qemu/OSPanel.js
-@@ -12,17 +12,34 @@ Ext.define('PVE.qemu.OSPanel', {
+@@ -12,17 +12,33 @@ Ext.define('PVE.qemu.OSPanel', {
  
      setArch: function (arch) {
          let me = this;
@@ -3774,7 +3927,8 @@ index 556ad4c3..d11c0b21 100644
 -        let [controller, id] = defaultCD[arch] ?? defaultCD.x86_64;
 +        me.arch = arch;
          let vm = me.getController().getViewModel();
-+        // the machine picked on the System tab may have its own CD-ROM slot (sun4v-ldom: scsi1)
++        // the machine picked on the System tab may have its own CD-ROM slot (sun4v-ldom:
++        // scsi1, the Ultra 2: scsi6)
 +        let category = PVE.qemu.Architecture.getDeviceCategory(arch, vm.get('current.machine'));
 +        let defaultCD = PVE.qemu.Architecture.defaultCDDrive;
 +        let [controller, id] = defaultCD[category] ?? defaultCD[arch] ?? defaultCD.x86_64;
@@ -3783,11 +3937,9 @@ index 556ad4c3..d11c0b21 100644
          me.lookup('cdSelector').confid = conf;
          // TODO change confid for second cd if windows is allowed for other architectures
 +
-+        // sun4v-ldom picked (or left) after the OS: the disk's bus and the NIC model follow the
-+        // machine, as they follow the OS type
-+        let ldom = PVE.qemu.Architecture.ldomCategory;
-+        let changed =
-+            me.deviceCategory !== category && (me.deviceCategory === ldom || category === ldom);
++        // sun4v-ldom or the Ultra 2 picked (or left) after the OS: the disk's bus and the NIC model
++        // follow the machine, as they follow the OS type
++        let changed = PVE.qemu.Architecture.isMachineCategoryChange(me.deviceCategory, category);
 +        me.deviceCategory = category;
 +        if (changed && me.rendered) {
 +            me.getController().onOSTypeChange(me.down('combobox[name=ostype]'));
@@ -3797,20 +3949,20 @@ index 556ad4c3..d11c0b21 100644
      controller: {
          xclass: 'Ext.app.ViewController',
 +        init: function (view) {
-+            // the CD-ROM's slot follows the machine too (sun4v-ldom)
++            // the CD-ROM's slot follows the machine too (sun4v-ldom, the Ultra 2)
 +            this.getViewModel().bind('{current.machine}', () => view.setArch(view.arch));
 +        },
          control: {
              'combobox[name=osbase]': {
                  change: 'onOSBaseChange',
-@@ -48,8 +65,13 @@ Ext.define('PVE.qemu.OSPanel', {
+@@ -48,8 +64,13 @@ Ext.define('PVE.qemu.OSPanel', {
              var me = this,
                  ostype = field.getValue();
  
 -            let arch = me.getViewModel().get('current.architecture');
 -            var targetValues = PVE.qemu.OSDefaults.getDefaults(ostype, arch);
 +            let vm = me.getViewModel();
-+            // the architecture, or the sun4v-ldom category (its virtual disks and NICs)
++            // the architecture, or the machine's own category (sun4v-ldom's or the Ultra 2's devices)
 +            let category = PVE.qemu.Architecture.getDeviceCategory(
 +                vm.get('current.architecture'),
 +                vm.get('current.machine'),
@@ -3819,7 +3971,7 @@ index 556ad4c3..d11c0b21 100644
  
              me.setWidget('pveBusSelector', targetValues.busType);
              me.setWidget('pveNetworkCardSelector', targetValues.networkCard);
-@@ -90,8 +112,11 @@ Ext.define('PVE.qemu.OSPanel', {
+@@ -90,8 +111,11 @@ Ext.define('PVE.qemu.OSPanel', {
                  updateVMConfig();
                  me.setWidget('pveBusSelector', 'scsi');
                  let ostype = me.getView().down('[name=ostype]').getValue();
@@ -3834,7 +3986,7 @@ index 556ad4c3..d11c0b21 100644
              }
          },
 diff --git a/www/manager6/qemu/Options.js b/www/manager6/qemu/Options.js
-index fa0dac3a..2ee4bfa8 100644
+index fa0dac3a..43cddae3 100644
 --- a/www/manager6/qemu/Options.js
 +++ b/www/manager6/qemu/Options.js
 @@ -400,8 +400,13 @@ Ext.define('PVE.qemu.Options', {
@@ -3853,22 +4005,24 @@ index fa0dac3a..2ee4bfa8 100644
              },
          };
  
-@@ -455,7 +460,43 @@ Ext.define('PVE.qemu.Options', {
+@@ -455,7 +460,46 @@ Ext.define('PVE.qemu.Options', {
          me.on('destroy', () => me.rstore.stopUpdate());
          me.on('deactivate', () => me.rstore.stopUpdate());
  
 -        me.mon(me.getStore(), 'datachanged', function () {
-+        // Rows a SPARC machine has no use for: no SPARC machine has a guest agent, and sun4v-ldom
-+        // ignores or refuses more (PVE.qemu.Architecture.ldomIgnoredOptions, ldomRefusedOptions).
++        // Rows a SPARC machine has no use for: no SPARC machine has a guest agent, and sun4v-ldom and
++        // the Ultra 2 ignore or refuse more (PVE.qemu.Architecture.getHiddenItems).
 +        // A refused option that is set stays shown, so that it can be removed.
 +        me.mon(me.getStore(), 'datachanged', function (store) {
 +            let arch = PVE.qemu.Architecture.getGuestArchitecture(
 +                me.getObjectValue('arch', undefined, true),
 +                nodename,
 +            );
-+            let ldom = PVE.qemu.Architecture.isSparc64Ldom(
-+                arch,
-+                me.getObjectValue('machine', undefined, true),
++            let { ignored, refused } = PVE.qemu.Architecture.getHiddenItems(
++                PVE.qemu.Architecture.getDeviceCategory(
++                    arch,
++                    me.getObjectValue('machine', undefined, true),
++                ),
 +            );
 +            // the store gives an option that isn't set its row's defaultValue
 +            let unset = (key) =>
@@ -3879,11 +4033,12 @@ index fa0dac3a..2ee4bfa8 100644
 +            let hidden = {
 +                agent: !!arch?.startsWith('sparc') && unset('agent'),
 +            };
-+            for (const key of PVE.qemu.Architecture.ldomIgnoredOptions) {
-+                hidden[key] = ldom;
-+            }
-+            for (const key of PVE.qemu.Architecture.ldomRefusedOptions) {
-+                hidden[key] = ldom && unset(key);
++            // the rows any machine hides: shown again where this one doesn't
++            for (const key of [
++                ...PVE.qemu.Architecture.ldomIgnoredOptions,
++                ...PVE.qemu.Architecture.ldomRefusedOptions,
++            ]) {
++                hidden[key] = ignored.includes(key) || (refused.includes(key) && unset(key));
 +            }
 +            let changed = false;
 +            for (const [key, hide] of Object.entries(hidden)) {
@@ -3899,7 +4054,7 @@ index fa0dac3a..2ee4bfa8 100644
          });
      },
 diff --git a/www/manager6/qemu/ProcessorEdit.js b/www/manager6/qemu/ProcessorEdit.js
-index bc8e4723..87416a64 100644
+index bc8e4723..ae7d2afb 100644
 --- a/www/manager6/qemu/ProcessorEdit.js
 +++ b/www/manager6/qemu/ProcessorEdit.js
 @@ -23,11 +23,19 @@ Ext.define('PVE.qemu.ProcessorInputPanel', {
@@ -3923,7 +4078,7 @@ index bc8e4723..87416a64 100644
          },
      },
  
-@@ -115,6 +123,118 @@ Ext.define('PVE.qemu.ProcessorInputPanel', {
+@@ -115,6 +123,122 @@ Ext.define('PVE.qemu.ProcessorInputPanel', {
          me.arch = arch;
          me.lookup('cputype').setArch(arch);
          me.lookup('cpuFlags').setArch(arch);
@@ -3959,6 +4114,7 @@ index bc8e4723..87416a64 100644
 +        let sparc = arch === 'sparc' || arch === 'sparc64';
 +        // sparc64's sun4v-ldom: up to 4 UltraSPARC T1 CPUs (PVE.qemu.Architecture.sparc64LdomProfile)
 +        let ldom = PVE.qemu.Architecture.isSparc64Ldom(arch, machine);
++        let ultra2 = PVE.qemu.Architecture.isSparc64Ultra2(arch, machine);
 +        let maxCpus = PVE.qemu.Architecture.getSparcMaxCpus(arch, machine, bios);
 +        me.maxCpus = maxCpus;
 +        let oneCpu = sparc && maxCpus <= 1;
@@ -3966,6 +4122,8 @@ index bc8e4723..87416a64 100644
 +            let model = arch === 'sparc' ? gettext('from machine and firmware') : 'UltraSPARC IIi';
 +            if (ldom) {
 +                model = 'UltraSPARC T1';
++            } else if (ultra2) {
++                model = 'UltraSPARC II';
 +            }
 +            me.lookup('cputype').setEmptyText(`${Proxmox.Utils.defaultText} (${model})`);
 +            let total =
@@ -3997,9 +4155,9 @@ index bc8e4723..87416a64 100644
 +        for (const ref of ['cputype', 'cpuFlags', 'vcpus']) {
 +            me.lookup(ref)?.setDisabled(sparc);
 +        }
-+        // sun4v-ldom has no NUMA (QEMU refuses -numa there, and so does qemu-server)
-+        me.lookup('numa')?.setHidden(ldom);
-+        me.lookup('numa')?.setDisabled(ldom);
++        // sun4v-ldom and the Ultra 2 have no NUMA (qemu-server refuses it there)
++        me.lookup('numa')?.setHidden(ldom || ultra2);
++        me.lookup('numa')?.setDisabled(ldom || ultra2);
 +        me.lookup('sparc32Hint')?.setHidden(!(arch === 'sparc' && oneCpu));
 +        let smpHint = me.lookup('sparc32SmpHint');
 +        if (smpHint) {
@@ -4013,7 +4171,8 @@ index bc8e4723..87416a64 100644
 +                ),
 +            );
 +        }
-+        me.lookup('sparc64Hint')?.setHidden(arch !== 'sparc64' || ldom);
++        me.lookup('sparc64Hint')?.setHidden(arch !== 'sparc64' || ldom || ultra2);
++        me.lookup('sparc64Ultra2Hint')?.setHidden(!ultra2);
 +        me.lookup('sparc64LdomHint')?.setHidden(!ldom);
 +        me.validateSparcCpus();
 +    },
@@ -4042,7 +4201,7 @@ index bc8e4723..87416a64 100644
      },
  
      setKvm: function (kvm) {
-@@ -129,10 +249,14 @@ Ext.define('PVE.qemu.ProcessorInputPanel', {
+@@ -129,10 +253,14 @@ Ext.define('PVE.qemu.ProcessorInputPanel', {
          {
              xtype: 'proxmoxintegerfield',
              name: 'sockets',
@@ -4057,7 +4216,7 @@ index bc8e4723..87416a64 100644
              bind: {
                  value: '{socketCount}',
              },
-@@ -140,11 +264,15 @@ Ext.define('PVE.qemu.ProcessorInputPanel', {
+@@ -140,11 +268,15 @@ Ext.define('PVE.qemu.ProcessorInputPanel', {
          {
              xtype: 'proxmoxintegerfield',
              name: 'cores',
@@ -4073,7 +4232,7 @@ index bc8e4723..87416a64 100644
              bind: {
                  value: '{coreCount}',
              },
-@@ -170,6 +298,37 @@ Ext.define('PVE.qemu.ProcessorInputPanel', {
+@@ -170,6 +302,46 @@ Ext.define('PVE.qemu.ProcessorInputPanel', {
      ],
  
      columnB: [
@@ -4101,6 +4260,15 @@ index bc8e4723..87416a64 100644
 +        },
 +        {
 +            xtype: 'displayfield',
++            reference: 'sparc64Ultra2Hint',
++            userCls: 'pmx-hint',
++            hidden: true,
++            value: gettext(
++                "Ultra 2: one CPU, an UltraSPARC II. While the VM waits at OpenBoot's ok prompt it keeps a host core busy.",
++            ),
++        },
++        {
++            xtype: 'displayfield',
 +            reference: 'sparc64LdomHint',
 +            userCls: 'pmx-hint',
 +            hidden: true,
@@ -4111,7 +4279,7 @@ index bc8e4723..87416a64 100644
          {
              xtype: 'displayfield',
              userCls: 'pmx-hint',
-@@ -187,6 +346,7 @@ Ext.define('PVE.qemu.ProcessorInputPanel', {
+@@ -187,6 +359,7 @@ Ext.define('PVE.qemu.ProcessorInputPanel', {
          {
              xtype: 'proxmoxintegerfield',
              name: 'vcpus',
@@ -4119,7 +4287,7 @@ index bc8e4723..87416a64 100644
              minValue: 1,
              maxValue: 1,
              value: '',
-@@ -246,6 +406,7 @@ Ext.define('PVE.qemu.ProcessorInputPanel', {
+@@ -246,6 +419,7 @@ Ext.define('PVE.qemu.ProcessorInputPanel', {
              xtype: 'proxmoxcheckbox',
              fieldLabel: gettext('Enable NUMA'),
              name: 'numa',
@@ -4127,7 +4295,7 @@ index bc8e4723..87416a64 100644
              uncheckedValue: 0,
          },
      ],
-@@ -329,6 +490,8 @@ Ext.define('PVE.qemu.ProcessorEdit', {
+@@ -329,6 +503,8 @@ Ext.define('PVE.qemu.ProcessorEdit', {
                      }
                  }
                  me.setValues(data);
@@ -4137,15 +4305,16 @@ index bc8e4723..87416a64 100644
                  ipanel.setKvm(data.kvm);
              },
 diff --git a/www/manager6/qemu/QemuBiosEdit.js b/www/manager6/qemu/QemuBiosEdit.js
-index a637ed25..4aabaa2c 100644
+index a637ed25..a6d90e8b 100644
 --- a/www/manager6/qemu/QemuBiosEdit.js
 +++ b/www/manager6/qemu/QemuBiosEdit.js
-@@ -62,7 +62,10 @@ Ext.define('PVE.qemu.BiosEdit', {
+@@ -62,7 +62,11 @@ Ext.define('PVE.qemu.BiosEdit', {
                      let values = result.data;
                      let arch = PVE.qemu.Architecture.getGuestArchitecture(values.arch, me.nodename);
                      me.setValues(values);
 -                    me.down('pveQemuBiosSelector').setCategory(arch);
-+                    // sun4v-ldom: only its own firmware (openbios-sun4v, the default)
++                    // sun4v-ldom and the Ultra 2: only their own firmware (openbios-sun4v, OpenBoot
++                    // 3.25), the default
 +                    me.down('pveQemuBiosSelector').setCategory(
 +                        PVE.qemu.Architecture.getDeviceCategory(arch, values.machine),
 +                    );
@@ -4153,10 +4322,10 @@ index a637ed25..4aabaa2c 100644
              });
          }
 diff --git a/www/manager6/qemu/SystemEdit.js b/www/manager6/qemu/SystemEdit.js
-index 8d01c0c4..b6b92a45 100644
+index 8d01c0c4..898dd1df 100644
 --- a/www/manager6/qemu/SystemEdit.js
 +++ b/www/manager6/qemu/SystemEdit.js
-@@ -14,10 +14,39 @@ Ext.define('PVE.qemu.SystemInputPanel', {
+@@ -14,10 +14,40 @@ Ext.define('PVE.qemu.SystemInputPanel', {
              efidisk: function (get) {
                  return get('efi') && get('addefi');
              },
@@ -4165,12 +4334,13 @@ index 8d01c0c4..b6b92a45 100644
 +            tpm: (get) => get('addtpm') && get('tpmSupported'),
 +            // no SPARC machine has a guest agent (qemu-server refuses it on sparc and sparc64)
 +            sparc: (get) => (get('current.architecture') ?? '').startsWith('sparc'),
-+            // sun4v-ldom has no SCSI controller (its scsiN are virtual disks)
-+            ldom: (get) =>
-+                PVE.qemu.Architecture.isSparc64Ldom(
++            // sun4v-ldom has no SCSI controller (its scsiN are virtual disks), the Ultra 2 only
++            // its built-in one
++            noScsiHw: (get) =>
++                PVE.qemu.Architecture.getDeviceCategory(
 +                    get('current.architecture'),
 +                    get('current.machine'),
-+                ),
++                ) !== get('current.architecture'),
 +            // sparc32 machines each run their own firmware and take their own displays
 +            // (PVE.qemu.Architecture.sparc32Profiles)
 +            firmwareCategory: (get) =>
@@ -4196,7 +4366,7 @@ index 8d01c0c4..b6b92a45 100644
          if (values.vga && values.vga.substr(0, 6) === 'serial') {
              values['serial' + values.vga.substr(6, 1)] = 'socket';
          }
-@@ -42,10 +71,94 @@ Ext.define('PVE.qemu.SystemInputPanel', {
+@@ -42,10 +72,96 @@ Ext.define('PVE.qemu.SystemInputPanel', {
              }
          },
  
@@ -4231,32 +4401,34 @@ index 8d01c0c4..b6b92a45 100644
 +                    vga.setValue(fallback.vga);
 +                }
 +            } else if (me.getViewModel().get('current.architecture') === 'sparc64') {
-+                // sun4u and sun4v-ldom take different firmware and displays: sun4v-ldom only its
-+                // own firmware and the hypervisor console (serial0, so it gets its socket) or none
++                // sun4u, sun4v-ldom and the Ultra 2 take different firmware and displays: sun4v-ldom
++                // only its own firmware and the hypervisor console (serial0, so it gets its socket)
++                // or none, the Ultra 2 Sun's OpenBoot 3.25 and the cg6, serial0 or none
 +                let bios = me.lookup('bios');
 +                let vga = me.lookup('vga');
 +                let arch = PVE.qemu.Architecture;
 +                bios.setCategory(arch.getFirmwareCategory('sparc64', value));
 +                vga.setCategory(arch.getDisplayCategory('sparc64', value, bios.getValue()));
 +                let fallback = arch.getSparc64Fallbacks(value, bios.getValue(), vga.getValue());
-+                let ldom = arch.isSparc64Ldom('sparc64', value);
-+                // back from sun4v-ldom: the firmware and display picked before, if unchanged
-+                let before = me.beforeLdom;
-+                if (!ldom && before) {
-+                    if (bios.getValue() === before.ldomBios) {
++                let own = arch.getDeviceCategory('sparc64', value) !== 'sparc64';
++                // back from sun4v-ldom or the Ultra 2: the firmware and display picked before, if
++                // unchanged
++                let before = me.beforeOwn;
++                if (!own && before) {
++                    if (bios.getValue() === before.ownBios) {
 +                        bios.setValue(before.bios);
 +                    }
-+                    if (vga.getValue() === before.ldomVga) {
++                    if (vga.getValue() === before.ownVga) {
 +                        vga.setValue(before.vga);
 +                    }
-+                    me.beforeLdom = undefined;
++                    me.beforeOwn = undefined;
 +                }
-+                if (ldom && !before) {
-+                    me.beforeLdom = {
-+                        bios: bios.getValue(),
-+                        vga: vga.getValue(),
-+                        ldomBios: fallback.bios ?? bios.getValue(),
-+                        ldomVga: fallback.vga ?? vga.getValue(),
++                if (own) {
++                    me.beforeOwn = {
++                        bios: before ? before.bios : bios.getValue(),
++                        vga: before ? before.vga : vga.getValue(),
++                        ownBios: fallback.bios ?? bios.getValue(),
++                        ownVga: fallback.vga ?? vga.getValue(),
 +                    };
 +                }
 +                if (fallback.bios) {
@@ -4291,7 +4463,7 @@ index 8d01c0c4..b6b92a45 100644
              }
          },
  
-@@ -56,6 +169,9 @@ Ext.define('PVE.qemu.SystemInputPanel', {
+@@ -56,6 +172,9 @@ Ext.define('PVE.qemu.SystemInputPanel', {
              pveQemuBiosSelector: {
                  change: 'biosChange',
              },
@@ -4301,7 +4473,7 @@ index 8d01c0c4..b6b92a45 100644
              '#': {
                  afterrender: 'setDefaults',
              },
-@@ -80,12 +196,18 @@ Ext.define('PVE.qemu.SystemInputPanel', {
+@@ -80,12 +199,18 @@ Ext.define('PVE.qemu.SystemInputPanel', {
  
      column1: [
          {
@@ -4321,7 +4493,7 @@ index 8d01c0c4..b6b92a45 100644
          },
          {
              xtype: 'pveQemuMachineSelector',
-@@ -108,7 +230,7 @@ Ext.define('PVE.qemu.SystemInputPanel', {
+@@ -108,7 +233,7 @@ Ext.define('PVE.qemu.SystemInputPanel', {
              value: '__default__',
              fieldLabel: 'BIOS',
              bind: {
@@ -4330,17 +4502,18 @@ index 8d01c0c4..b6b92a45 100644
              },
          },
          {
-@@ -149,6 +271,9 @@ Ext.define('PVE.qemu.SystemInputPanel', {
+@@ -149,6 +274,10 @@ Ext.define('PVE.qemu.SystemInputPanel', {
              bind: {
                  category: '{current.architecture}',
                  value: '{current.scsihw}',
 +                // sun4v-ldom's scsiN are virtual disks, without a controller
-+                hidden: '{ldom}',
-+                disabled: '{ldom}',
++                // and the Ultra 2's controller is built in
++                hidden: '{noScsiHw}',
++                disabled: '{noScsiHw}',
              },
              fieldLabel: gettext('SCSI Controller'),
          },
-@@ -159,6 +284,10 @@ Ext.define('PVE.qemu.SystemInputPanel', {
+@@ -159,6 +288,10 @@ Ext.define('PVE.qemu.SystemInputPanel', {
              defaultValue: 0,
              deleteDefaultValue: true,
              fieldLabel: gettext('Qemu Agent'),
@@ -4351,7 +4524,7 @@ index 8d01c0c4..b6b92a45 100644
          },
          {
              // fake for spacing
-@@ -170,6 +299,7 @@ Ext.define('PVE.qemu.SystemInputPanel', {
+@@ -170,6 +303,7 @@ Ext.define('PVE.qemu.SystemInputPanel', {
              reference: 'addtpmbox',
              bind: {
                  value: '{addtpm}',
@@ -4359,7 +4532,7 @@ index 8d01c0c4..b6b92a45 100644
              },
              submitValue: false,
              fieldLabel: gettext('Add TPM'),
-@@ -181,8 +311,8 @@ Ext.define('PVE.qemu.SystemInputPanel', {
+@@ -181,8 +315,8 @@ Ext.define('PVE.qemu.SystemInputPanel', {
              bind: {
                  nodename: '{nodename}',
                  arch: '{current.architecture}',
