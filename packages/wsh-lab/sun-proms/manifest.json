@@ -42,6 +42,13 @@
       "size": 1048576,
       "sha256": "fa3fafed624d19562af2ff488154a8bf3bf16b77aecf305cb077800398abe616",
       "description": "Ultra 5/10 OpenBoot 3.31 with POST (flash patch 106121-18): bios: ultra5-obp-3.31.bin on an arch: sparc64 VM (256, 512, 768 or 1024 MB; pve-qemu-kvm with wsh patches 0254-0255)"
+    },
+    {
+      "name": "ultra2-obp-3.25.bin",
+      "machine": "ultra2",
+      "size": 1048576,
+      "sha256": "292427adf6743c8d556204ba56e29ae65797d5d523e61e7b4d2c24e686187fd9",
+      "description": "Ultra 2 OpenBoot 3.25: bios: ultra2-obp-3.25.bin on machine ultra2 (arch: sparc64), the only firmware it takes (one CPU; 512, 1024, 1536 or 2048 MB)"
     }
   ]
 }

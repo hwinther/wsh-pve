@@ -25,10 +25,10 @@ index ea9871d..5a1eb84 100644
           ${shlibs:Depends},
  Recommends: numactl,
 diff --git a/debian/parse-machines.pl b/debian/parse-machines.pl
-index a6c0e8d..f30c684 100755
+index a6c0e8d..50cf1d1 100755
 --- a/debian/parse-machines.pl
 +++ b/debian/parse-machines.pl
-@@ -14,12 +14,34 @@ while (<STDIN>) {
+@@ -14,12 +14,41 @@ while (<STDIN>) {
  
      s/^\s+//;
      my @machine = split(/\s+/);
@@ -63,6 +63,13 @@ index a6c0e8d..f30c684 100755
 +        push @$machines, {
 +            'id' => $machine[0],
 +            'type' => 'sun',
++            'version' => $1,
++        };
++    }
++    elsif ($machine[0] =~ m/^(ultra2)$/) {
++        push @$machines, {
++            'id' => $machine[0],
++            'type' => $1,
 +            'version' => $1,
 +        };
 +    }

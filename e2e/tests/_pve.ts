@@ -286,6 +286,19 @@ export async function pveManagerHasSun4vLdom(): Promise<boolean> {
 }
 
 /**
+ * Whether the installed qemu-server has the Sun Ultra 2 profile (sparc64, machine: ultra2).
+ * TODO: remove with the skips once a qemu-server with it is published.
+ */
+export async function qemuServerHasUltra2(): Promise<boolean> {
+  return installedHas('/usr/share/perl5/PVE/QemuServer/Machine.pm', "machine => 'ultra2'")
+}
+
+/** Whether the installed pve-manager offers it. TODO: remove with the skip once a pve-manager with it is published. */
+export async function pveManagerHasUltra2(): Promise<boolean> {
+  return installedHas('/usr/share/pve-manager/js/pvemanagerlib.js', "ultra2Category: 'sparc64:ultra2'")
+}
+
+/**
  * Whether the installed qemu-server refuses what sun4v-ldom lacks beyond its first profile (USB, PCI, RNG,
  * NUMA, hotplug, balloon, -rtc, ACPI off, cloud-init, a vnet MTU QEMU refuses, saved state, a change of
  * machine family). TODO: remove with the skips once a qemu-server with it is published.
