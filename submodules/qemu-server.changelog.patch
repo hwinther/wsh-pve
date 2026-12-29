@@ -1,8 +1,14 @@
 diff --git a/debian/changelog b/debian/changelog
-index 573abf11..1f4325b0 100644
+index 573abf11..07dfb280 100644
 --- a/debian/changelog
 +++ b/debian/changelog
-@@ -1,10 +1,123 @@
+@@ -1,10 +1,129 @@
++qemu-server (9.2.26+wsh18) trixie; urgency=medium
++
++  * feat(sparc): the Sun Ultra 2 in PVE (#912)
++
++ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Tue, 29 Dec 2026 23:33:39 +0000
++
 +qemu-server (9.2.26+wsh17) trixie; urgency=medium
 +
 +  * fix(pve-qemu): give each sunhme its own MAC address on sun4u under
