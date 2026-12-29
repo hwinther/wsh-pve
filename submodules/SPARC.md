@@ -433,6 +433,13 @@ maintains the patches.
 | `0530-hw-display-ffb-mark-buffers-B-and-C-dirty-too` | Creator3D: what the card draws in buffer B or C is marked dirty, as in A before. A live migration or a snapshot with RAM kept old pixels and old Z values of what a 3D program drew while it ran ("The Creator3D's buffers B and C in a migration"). Drawing in the hidden buffer no longer makes the display redraw lines of A | ours | not proposed yet |
 | `0531-tests-qtest-test-what-the-FFB-draws-during-a-migrati` | `sun4u-ffb-test` `migrate-buffers`: each drawing operation into each buffer between the first pass of a migration and the switchover; `buffers-shown`: buffer B on the screen while it is drawn in (passes without 0530 too) | ours | not proposed yet |
 | `0532-hw-char-escc-keep-a-Tx-interrupt-the-guest-has-not-r` | ESCC: a reset of the Tx interrupt leaves the interrupt of a character that another CPU wrote after the guest read RR3. The port stood still in FreeBSD with two CPUs on LEMU's Ultra 2. With LEMU's qtest `escc-tx/reset-after-write` | [LEMU `6297443a`](https://github.com/tenox7/lemu/commit/6297443ae15945edea56ba293166923d14fdb79a) ([#150](https://github.com/tenox7/lemu/pull/150)) | not in QEMU (LEMU origin, never proposed there) |
+| `0533-hw-display-ffb-a-polygon-s-vertices-are-the-centres` | Creator3D: a polygon's vertices are the centres of their pixels, as in X11. Slanted edges were up to a pixel off, such as in CDE's diamond marks ("The Creator3D: overlays, moving windows and Solaris 2.6 and 7") | [LEMU `45a11fc8`](https://github.com/tenox7/lemu/commit/45a11fc873b6f9e4b2ae08d77d6d4daa99eae2c6) (the rule; our own rounding and test) | not in QEMU (LEMU origin, never proposed there) |
+| `0534-hw-display-ffb-the-DAC-s-blank-and-line-counter` | Creator3D: the DAC's asynchronous blank, and the line the picture is at in register 0x600f. No guest here blanks with it. qtest `blank-line` | [LEMU `f719e6a6`](https://github.com/tenox7/lemu/commit/f719e6a6ad6c8374def984d9c900e8031a588ab8) (adapted) | not in QEMU (LEMU origin, never proposed there) |
+| `0535-hw-display-ffb-show-the-overlay-in-buffer-A-s-own-X` | Creator3D: windows with an overlay visual (Solaris 9 and 10) showed nothing of what was drawn in them. Buffer A's X planes are the overlay, buffer B's the window IDs. The saved state has the same format. qtest `overlay` | ours | not proposed yet |
+| `0536-hw-display-ffb-do-not-show-a-window-that-is-half-mov` | Creator3D: the screen waits until a window that moves has its colours, 100 ms at most; before, some pictures showed it in wrong colours. qtest `window-moved` | [LEMU `17375a8d`](https://github.com/tenox7/lemu/commit/17375a8d871f6d98a797d84b07a0fdd16c4f3b4a) (without the hold for the dumb views; our test) | not in QEMU (LEMU origin, never proposed there) |
+| `0537-hw-display-ffb-the-FBC-s-device-ID` | Creator3D: the FBC's device ID reads 0x3241906d, as on a real card; `ffbconfig -prconf` gave version 0x0 | ours; the value from LEMU's FCode | not proposed yet |
+| `0538-hw-pci-host-sabre-the-guest-numbers-the-graphics-int` | sun4u: Xsun hung on the Creator3D in Solaris 2.6 and 7. The Sabre sent the retrace interrupt with another number than the driver had written. qtest `sun4u-ivec-inr-test` `inr-only-gfx` | ours | not proposed yet |
+| `0539-hw-display-ffb-a-statement-per-line-as-checkpatch-wa` | `ffb.c`: checkpatch's 18 errors. Style only, the same machine code | ours | not proposed yet |
 
 The ESCC, cg3, SunOS idle, `%fsr` (0026) and CS4231 sound (0028-0029) patches are by Antoni Sawicki, from [LEMU](https://github.com/tenox7/lemu), a QEMU
 fork for vintage machines (GPLv2, like QEMU). LEMU states that its code won't be sent to QEMU, so we
@@ -10587,6 +10594,70 @@ pass the MAC filter. With 11.1.3-7+wsh8 and 9.2.26+wsh16 everything from net1 wa
 
 Not tested: a live migration between two nodes.
 
+### The Creator3D: overlays, moving windows and Solaris 2.6 and 7 (`wsh/0533`-`0539`, 2026-12-29)
+
+LEMU wants this model of the card for its Ultra 2 too. Four differences between it and the one LEMU had were tried
+one by one in guests; three are taken, two of them changed. Three faults of our own turned up on the way.
+
+| | Seen before | Now |
+| --- | --- | --- |
+| Solaris 2.6 and 7, `Xsun` | never comes up | X, X clients and CDE run |
+| Solaris 10, a window with an overlay visual | what is drawn in it is not shown | shown; the transparent pixel shows the window below |
+| Solaris 10, 314 polygons drawn by the card and by the X server in software | 140 differ at depth 8, 146 at depth 24 | none |
+| Solaris 10, CDE, a 24-bit window moved over others, 200 pictures at 25 a second | 11 with wrong colours, up to 17193 pixels | none |
+| the same with an 8-bit window | 3 | none |
+| Solaris 9, the same 24-bit move | 13 | none |
+
+**Solaris 2.6 and 7** (`wsh/0538`). Their `ffb` driver writes `0x80000781` to the mapping register of the graphics
+INO 0x33 (0x1098): the card's UPA port id, 0x1e, and 1, its `interrupts` property. It registers its handler for that
+number. `wsh/0457` kept only the group of what the guest wrote, so the CPU got 0x7b3 and the driver waited for the
+retrace for good. Now the Sabre keeps the whole number for the two graphics INOs. LEMU's test of its Ultra 2 has
+Solaris 2.6 write `0x80000785` there, with the 5 its FCode has as `interrupts`. The UltraSPARC-IIi's manual was not at
+hand to check that the INO bits can be written. A driver that was attached before the update has the old number in the
+register; it takes a reboot.
+
+**Overlays** (`wsh/0535`). At the standard resolutions Xsun uses window mode separate: window IDs go to buffer B's X
+planes (FBC `0x403cb5d5`), overlay pixels to buffer A's (`0x201c75d5`), with the X plane mask 0xff while the WID plane
+mask is still 0xc0. The window ID's top two bits pick one of four overlay lookups (`0x3100`: none, opaque, or
+transparent with the key in `0x3152`). The model had one X byte. The overlay is now in the top byte of buffer B's
+memory, which was always 0, inverted, so that a state from an older package has 0xff there: Solaris's transparent
+pixel. Not modelled: overlays in window modes separate 4 and combined, so none at the high resolutions.
+
+**Moving windows** (`wsh/0536`, LEMU's). Xsun writes the window IDs of all of a window and then its colours, and the
+screen showed what was between. It now waits until each line has its colours, 100 ms at most. This is about the
+picture only: a card shows a new window ID at its next refresh, but the CPU is through with a window sooner there.
+LEMU also held window IDs written through the dumb view (`dfb8x`). No server seen moves windows with it, so they show
+at once here.
+
+**Polygons** (`wsh/0533`, after LEMU's). X11's coordinates are the centres of pixels; the model took them as corners.
+
+**Blank and line counter** (`wsh/0534`, LEMU's). No guest here uses either to blank: Solaris 9 and 10 turn the
+timing generator's video off for the screen saver and DPMS, which already worked. NetBSD 11.1 sets the blank for a
+moment while it reads the monitor's EDID. Its driver and XFree86's poll the counter for the vertical blank.
+
+**Device ID** (`wsh/0537`). Only Solaris's driver reads it, and only `ffbconfig -prconf` shows it: "FBC: version
+0x3241906d", 0x0 before. The value is a real card's, from LEMU's FCode. FBRAMID (`0x2fc`) still reads 0.
+
+**Not taken: the retrace interrupt through the user registers.** LEMU's model takes the enable bits through the user
+UCSR as well, for Solaris 2.6 and 7. Traced here, both write 9 (on) and 5 (off) to the kernel register only, and
+nothing but 0 to the user one. Our model did the right thing with these already.
+
+**Saved states.** The format is the same. Solaris 10 with an overlay window and `gears` went twelve times between
+this build and 11.1.3-7+wsh12, six in each direction, by live migration and by snapshots with RAM, and ran on each
+time. The older build does not show overlays: such a window looks empty there, and is right again after the way back.
+A state from the older build can still hold old pixels of buffers B and C, as before (`wsh/0530`).
+
+**Tests.** `sun4u-ffb-test` has 51 cases (48 before): `polygon` (a diamond), `blank-line`, `overlay`,
+`window-moved` and `status` fail without their patch, and `sun4u-ivec-inr-test` `inr-only-gfx` without `wsh/0538`. The
+sparc64 qtest suite gives the same result before and after: 45 programs, 42 pass, 2 are skipped, `qmp-test` fails as
+before. `wsh/0539` is style only: the machine code differs in one number, the line of an assertion.
+
+**Open.** Zero-width lines differ from the X server's own in 46 of 314 cases, before and after (X11 leaves their pixels
+to the device).
+
+**Not tested.** Through PVE, between two nodes, the high resolutions in a guest, a Linux guest with X on the card,
+drawing speed but for `gears` (at the screen's 66 Hz with both).
+
 ### The Creator3D's buffers B and C in a migration, and the ESCC's Tx interrupt (`wsh/0530`-`0532`, 2026-12-28)
 
 **The Creator3D: seen.** Found by reading `ffb_dirty()`, then with a qtest, then with a guest: Solaris 10 with Sun
@@ -10931,7 +11002,7 @@ packages (the installer adds them only when it finds an FFB). From the Solaris 9
 /dvd/Solaris_9/Product SUNWffb.u SUNWffbx.u SUNWffbcf SUNWffbw` (the 32- and 64-bit driver, its
 configuration, the X server's `ddxSUNWffb`), then `devfsadm -i ffb`. The driver attached to the
 tier (a) card unchanged: at attach it reads the strapping (`+0x200000`, 0x33), writes 5 to the
-kernel UCSR (`+0x610900`), reads the FBC's device ID (`+0x800`) and FBRAMID (`+0x2fc`, both 0
+kernel UCSR (`+0x610900`), reads the FBC's device ID (`+0x800`, 0 until `wsh/0537`) and FBRAMID (`+0x2fc`, 0
 here), reads and writes the DAC's user control (`0x1001`), reads its device ID (`0x8000`) and the
 timing generator (`0x6000`), reads kernel FBCFG0 (`+0x610270`) and hides the cursor. Xsun then drew
 next to nothing (a black screen with the cursor): it uses what the consoles don't, and `wsh/0347`
@@ -10944,7 +11015,8 @@ on the screen:
 - window IDs: on this double-buffered card it keeps them in buffer B's X planes, writing them with
   FASTFILL with FBC `0x403cb0d5` (buffer B, XE 11) through the WID plane mask (`0x35c`, `0x3f`
   or `0xc0`). The model had one buffer then, the one on screen (A), whose X byte is the window
-  ID: a write to B or C alone changed only that byte (`wsh/0349` keeps B and C). The 8-bit root window is window ID 1, whose
+  ID: a write to B or C alone changed only that byte (`wsh/0349` keeps B and C, `wsh/0535` A's X
+  planes, the overlay). The 8-bit root window is window ID 1, whose
   window lookup entry (`0x1100`) is pseudo colour from the red byte through colour table 0;
 - FASTFILL clears and paints windows: BY = 3 (COLOR_BLK, 4x32, draws nothing), then BY = 2 (BLOCK),
   DY, DX, BH and BX, which starts it; the root window's weave is FASTFILL through the area pattern
@@ -11223,7 +11295,7 @@ reference; no Sun code was read or copied:
   pixel drawn only when both pass. `sfb32` reads the buffer RB picks;
 - buffer B and the swap: the window is drawn into the buffer not shown, and the swap writes its
   window ID's lookup entry (`0x3203`) as `0x4130` (A) or `0xc130` (B: bit 15), then the transfer
-  (`0x3150`). B shares A's X byte (the window ID);
+  (`0x3150`). B shared A's X byte (the window ID) until `wsh/0535`: A's is the overlay;
 - FASTFILL BLOCK also started by BW: the window's unaligned edges when it clears (Mesa's driver
   does the same). BW and BH count from the 8×4 block boundary, as with BX (corrected later
   in `0422`).
@@ -11681,8 +11753,8 @@ cause: the 2/02 driver programs the same vector.
 **The fix.** pve-qemu `wsh/0457`: the Sabre raises the CPU's interrupt vector line with the
 mapping register's INR as its level, and the CPU puts that in the vector's first data word (level
 1, as before, still means `(0x1f << 6) | ino`). The two graphics INOs (0x32, 0x33) keep the IGN
-the guest writes. Their INO and the IGN of the other INOs stay read-only, so those vectors are
-unchanged. A reset gives the graphics INOs the Sabre's group again. The mapping registers are
+the guest writes. The other INOs' numbers stay read-only, so those vectors are unchanged. The graphics
+INOs' own INO was read-only too until `wsh/0538`, which hung Solaris 2.6 and 7. A reset gives the graphics INOs the Sabre's group again. The mapping registers are
 already in the Sabre's migration state. qtest `sun4u-ivec-inr-test` (`wsh/0458`, 4 cases, TCG: a
 boot PROM reads the CPU's incoming vector data and stores it in RAM): `gfx-card-ign` and
 `ign-only-gfx` fail without 0457 (vector 0x7f3, the register reads `0x800007f3`).
