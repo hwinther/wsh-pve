@@ -601,6 +601,17 @@ each). LEMU's controller disconnects a data command only when IDENTIFY grants it
 LEMU's branch `fix/lsi-reset-with-pending-requests` (`49ec85e65f`, [#154](https://github.com/tenox7/lemu/pull/154), open) has all three fixes, without the
 saved state of `0524`, because LEMU refuses a migration with commands in the queue. Its qtests pass; no guest was run on it.
 
+`wsh/0540` (2026-12-29) is the test of LEMU's [`3590e84227`](https://github.com/tenox7/lemu/commit/3590e84227) (Jade Nekotenshi), `pmi-chain`, with one change: it
+counts the PMIs, not the PIs. With `wsh/0372` there are two PIs a buffer for a driver that loads on the PMI, and
+OpenBSD, which the test stands for, counts the PMIs only. The device part of that commit is not taken: `wsh/0451` does the
+same another way. `wsh/0541` is ours. LEMU's branch for the CS4231 (`89e0ce2c07`) needs both tests with `wsh/0372`; tried on it,
+`sun4m-cs4231-test` 36/36, `sun4u-cs4231-test` 10/10 and `ultra2-test` 25/25 pass. Not offered yet.
+
+`wsh/0542` and `wsh/0543` (2026-12-29) are ours, on LEMU's CS4231: Linux's sound stopped for good at the first late answer
+(`submodules/SPARC.md`, "Linux stops after a late answer"). LEMU's branch `feat/cs4231-sound-series` (`e0de3096d2`) has the same fault: with
+the new tests `sun4m-cs4231-test` gives 37/42 there, and 42/42 with the fix; `sun4u-cs4231-test` 10/10 and `ultra2-test` 25/25 pass.
+Debian 4.0 on that branch with the fix played fbDOOM's buffers whole, 5 plays of 5. Not offered yet.
+
 Looked at and not taken:
 
 - [`16020a652e`](https://github.com/tenox7/lemu/commit/16020a652e) (a command byte ends the wait after F8): QEMU 11.1.3 has no wait after F8. It
