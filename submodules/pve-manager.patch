@@ -1886,8 +1886,8 @@ index b8412b6f..b12fe939 100644
 +
 +    // The Sun Ultra 2 profile (machine: ultra2), mirrored from $SPARC64_ULTRA2_PROFILE in qemu-server
 +    // (PVE::QemuServer::Machine), which validates it: one UltraSPARC-II on SBus. Only Sun's OpenBoot
-+    // 3.25 starts it; the PROM is in no package, and the VM doesn't start on a node without it
-+    // (wsh-sun-proms). Four memory sizes, disks and CD-ROMs on the built-in wide SCSI (scsi0 to
++    // 3.25 starts it; the VM doesn't start on a node without that PROM (in wsh-pve's pve-qemu-kvm, or
++    // from wsh-sun-proms). Four memory sizes, disks and CD-ROMs on the built-in wide SCSI (scsi0 to
 +    // scsi15, not scsi7, the controller's own ID; OpenBoot boots a disk on scsi0 and a CD-ROM on
 +    // scsi6), one NIC (the built-in sunhme), the cg6 or a serial console, the CS4231, one floppy drive.
 +    sparc64Ultra2Profile: {

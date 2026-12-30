@@ -50,7 +50,7 @@ import {
 // NICs as virtual network devices (model vnet), the hypervisor console on serial0 and no display.
 //
 // The Sun Ultra 2 profile (submodules/SPARC.md, "The Sun Ultra 2 through PVE"): machine ultra2 with
-// Sun's OpenBoot 3.25 only (no package has it, so these tests start no Ultra 2), one CPU, four memory
+// Sun's OpenBoot 3.25 only (these tests start no Ultra 2 with it), one CPU, four memory
 // sizes, disks and CD-ROMs on the board's SCSI (scsi0 to scsi15 without scsi7), one sunhme, the cg6.
 
 const ISO_NAME = 'e2e-sparc64.iso'
@@ -735,12 +735,17 @@ test.describe('sparc64 ultra2 (the Sun Ultra 2), created through the API', () =>
 
   test("without Sun's PROM on the node the VM doesn't start, and says why", async () => {
     const prom = '/usr/share/kvm/ultra2-obp-3.25.bin'
-    test.skip((await pveExec(['test', '-e', prom])).code === 0, 'the PROM is on this node')
     const vmid = await createVm(ULTRA2_LAYOUT)
-    const { code, output } = await pveExec(['qm', 'start', String(vmid)])
-    expect(code).not.toBe(0)
-    expect(output).toContain(`the boot PROM of the Ultra 2, ${prom}, is not on this node`)
-    expect(output).toContain('wsh-sun-proms install')
+    // pve-qemu-kvm has the PROM: it is away for this one start
+    expect((await pveExec(['sh', '-c', `[ ! -e ${prom} ] || mv ${prom} ${prom}.e2e`])).code).toBe(0)
+    try {
+      const { code, output } = await pveExec(['qm', 'start', String(vmid)])
+      expect(code).not.toBe(0)
+      expect(output).toContain(`the boot PROM of the Ultra 2, ${prom}, is not on this node`)
+      expect(output).toContain('wsh-sun-proms install')
+    } finally {
+      await pveExec(['sh', '-c', `[ ! -e ${prom}.e2e ] || mv ${prom}.e2e ${prom}`])
+    }
   })
 })
 
