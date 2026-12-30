@@ -6148,7 +6148,7 @@ What it would take for the rest:
        the miniroot menu). The PROM needs 256 MB or more: with 64 or 128 MB it loops early in its self
        test (progress `0x02`), with an image of either kind, so not because of the NVRAM.
      - *Through PVE:* qemu-server's SS-600MP profile takes `bios: ss600mp.bin` (one CPU, up to 1024 MB;
-       the image isn't in any package: `wsh-sun-proms` knows its hash, or copy it to `/usr/share/kvm`).
+       `pve-qemu-kvm` has the image when `submodules/sparc` was fetched, and `wsh-sun-proms` knows its hash).
        The new lab target `sunos412-ss600mp-prom` is `sunos412-ss600mp`'s install under the PROM, with
        256 MB in every phase and no `-prom-env`: `boot cdrom` at the first `ok`, the miniroot booted by
        the PROM from its reboot string, suninstall's Quick install, `boot disk` for the first boot and
@@ -10821,7 +10821,7 @@ PVE" below.
 | Sound | CS4231, playback |
 | Other | two serial ports, keyboard and mouse, floppy, parallel port |
 
-**Firmware.** Only Sun's OpenBoot 3.25 (`-bios ultra2-obp-3.25.bin`, 1 MB) starts it. It is Sun's and not in the package; the
+**Firmware.** Only Sun's OpenBoot 3.25 (`-bios ultra2-obp-3.25.bin`, 1 MB) starts it. `pve-qemu-kvm` has it ("The PROM" below); the
 machine ends with a message without it, and with another file. OpenBIOS has nothing for the SYSIO or the FAS366, and the
 machine does not take it.
 
@@ -10909,9 +10909,10 @@ drive when it looks for its disk, so an installed Debian hung at `Booting a comm
 does the same is not known. qemu-server therefore starts the VM without an empty drive, as it does for sun4v-ldom. Ejecting a CD, and putting one into an
 empty drive, are pending until the next start. Changing one CD for another works on the running VM.
 
-**The PROM** is Sun's and in no package. `wsh-sun-proms install --source <your source> ultra2-obp-3.25.bin` puts it in
-`/usr/share/kvm` and checks its SHA-256. A VM can be created without it; its start ends with a message that names the file and
-this command.
+**The PROM** is in `submodules/sparc` since `dc69c39` (1048576 bytes, SHA-256 `292427ad...6187fd9`), and `debian/rules` installs
+it into `/usr/share/kvm` when the build has it, as `ultra5-obp-3.31.bin`: in `pve-qemu-kvm` after 11.1.3-7+wsh20. On a node without
+it `wsh-sun-proms install --source <your source> ultra2-obp-3.25.bin` puts your own copy there and checks its SHA-256; a later
+package takes the file over. A VM can be created without it; its start ends with a message that names the file and both ways.
 
 **`qm shutdown`** presses the power button (`wsh/0556`), as on the real machine. FreeBSD 12.4 shuts down on it (`wsh/0556`,
 tested without PVE). Solaris 9, NetBSD 11.1 and Debian 13 never enable the button's interrupt (Debian's `/proc/interrupts` has no

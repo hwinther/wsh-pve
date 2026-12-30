@@ -172,7 +172,7 @@ and the Hardware editors offer only the layout of the machine picked.
 | ------- | ---- | --- | --- | ----------------- | ------- | ------- |
 | `sun4u` | OpenBIOS (default), or Sun's OpenBoot 3.31 (`ultra5-obp-3.31.bin`, [below](#suns-openboot-331-ultra-510)) | one, the machine's UltraSPARC IIi | up to 8192 MB (512 MB in the wizard); 256, 512, 768 or 1024 MB with OpenBoot | the built-in IDE: `ide0` to `ide3` (wizard: disk `ide0`, CD-ROM `ide2`) | `sunhme` (default), `virtio`, `e1000`, `rtl8139`, `ne2k_pci`; at most four | `std` (VGA, default), `ati` (the ATI Rage Pro, with a Sun keyboard and mouse), `serial0`, none |
 | `sun4v-ldom` | its own, the sun4v OpenBIOS (`openbios-sun4v`, the default; nothing to pick) | up to 4 UltraSPARC T1 (sockets × cores; 2 in the wizard) | up to 4096 MB (2048 MB in the wizard) | virtual disks on SCSI, `scsi0` to `scsi15`, the guest's disk N being `scsiN` (wizard: disk `scsi0`, CD-ROM `scsi1`) | `vnet` (the only model); at most four | `serial0` (the hypervisor console, default) or none |
-| `ultra2` | Sun's OpenBoot 3.25 (`ultra2-obp-3.25.bin`), which you supply | one, the machine's UltraSPARC II | 512, 1024, 1536 or 2048 MB (1024 MB in the wizard) | the built-in SCSI: `scsi0` to `scsi15`, not `scsi7` (wizard: disk `scsi0`, CD-ROM `scsi6`) | `sunhme`, one | `cg6` (default), `serial0`, none |
+| `ultra2` | Sun's OpenBoot 3.25 (`ultra2-obp-3.25.bin`) | one, the machine's UltraSPARC II | 512, 1024, 1536 or 2048 MB (1024 MB in the wizard) | the built-in SCSI: `scsi0` to `scsi15`, not `scsi7` (wizard: disk `scsi0`, CD-ROM `scsi6`) | `sunhme`, one | `cg6` (default), `serial0`, none |
 
 - **Boot device:** OpenBIOS boots one device and doesn't try the next, and it can't follow the boot
   paths x86 VMs get. qemu-server therefore passes the first drive of the boot order that holds
@@ -267,14 +267,16 @@ Machine `Sun Ultra 2` (`ultra2`; System → Machine, after picking SPARC (64-bit
 Architecture) is a sun4u workstation with SBus instead of PCI. Solaris 9, NetBSD 11.1 and Debian 13
 install on it from CD, with everything on its own controllers.
 
-**It needs Sun's PROM.** OpenBIOS can't start this machine, and OpenBoot 3.25 is Sun's, so no
-package has it. Install your own copy on every node that runs the VM:
+**It needs Sun's PROM.** OpenBIOS can't start this machine, only Sun's OpenBoot 3.25 can. `pve-qemu-kvm` from this
+repository has it in versions after 11.1.3-7+wsh20: upgrade every node that runs the VM. With an older version or another
+build, install your own copy instead:
 
 ```sh
 wsh-sun-proms install --source <your PROM source> ultra2-obp-3.25.bin
 ```
 
-Without it the VM can be created, but its start fails with a message that names the file and this command.
+Without it the VM can be created, but its start fails with a message that names the file and both ways to get it.
+A later upgrade of `pve-qemu-kvm` takes over a copy you installed.
 
 - **Disks and CD-ROMs:** SCSI only, `scsiN` is SCSI ID N. The PROM's `disk` is `scsi0` and its
   `cdrom` is `scsi6`; `scsi7` is the controller itself. The boot order works: the PROM tries its drives in

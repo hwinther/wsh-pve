@@ -143,8 +143,8 @@ the serial console.
 
 ### SunOS 4.1.2 and Solaris 2.1 to 2.5.1 on SPARCserver 600MP with the Sun PROM
 
-The same machine under Sun's own 600MP boot PROM (`bios: ss600mp.bin`, ROM Rev. 2.14; no package
-has the image, see [The SPARCserver 600MP](/guides/sparc/#the-sparcserver-600mp)). QEMU gives the
+The same machine under Sun's own 600MP boot PROM (`bios: ss600mp.bin`, ROM Rev. 2.14; in
+`pve-qemu-kvm` from this repository, see [The SPARCserver 600MP](/guides/sparc/#the-sparcserver-600mp)). QEMU gives the
 PROM a configuration with `auto-boot?` false, so each start stops at `ok` on the serial console: the
 install types `boot cdrom`, and the first boot and the check `boot disk`. SunOS 4.1.2 installs as
 under OpenBIOS (the PROM boots the miniroot from its reboot string by itself). Solaris 2.1 to 2.5.1

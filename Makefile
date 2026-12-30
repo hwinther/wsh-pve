@@ -222,8 +222,9 @@ restore-pve-qemu:
 	git -C submodules/pve-qemu submodule update --recursive
 
 # The Sun PROMs (submodules/sparc, the public hwinther/sparc): when it can't be fetched, pve-qemu is
-# built without them. ss600mp.bin (SS-600MP) and ultra5-obp-3.31.bin (Sun's OpenBoot 3.31 for sun4u)
-# are optional extras on top: a sparc checkout from before they were added still counts as complete.
+# built without them. ss600mp.bin (SS-600MP), ultra5-obp-3.31.bin (Sun's OpenBoot 3.31 for sun4u) and
+# ultra2-obp-3.25.bin (Sun's OpenBoot 3.25 for the Ultra 2) are optional extras on top: a sparc
+# checkout from before they were added still counts as complete.
 restore-sparc:
 	$(ECHO) "INFO: Restoring sparc submodule"; \
 	$(WARN_EXTRA_MISSING); \
@@ -233,7 +234,7 @@ restore-sparc:
 	if [ -n "$$missing" ]; then \
 		warn_extra_missing sun-proms "not in submodules/sparc (not fetched?):$$missing"; \
 	fi; \
-	for f in ss600mp.bin ultra5-obp-3.31.bin; do \
+	for f in ss600mp.bin ultra5-obp-3.31.bin ultra2-obp-3.25.bin; do \
 		[ -s "submodules/sparc/$$f" ] || echo "INFO: $$f is not in submodules/sparc, pve-qemu is built without it"; \
 	done
 
