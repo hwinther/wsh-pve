@@ -465,6 +465,8 @@ This page is about sending our patches *to LEMU*. What may go to QEMU is decided
 | wsh/0557-tests-qtest-test-the-Ultra-2-s-own-devices | LEMU origin | tests/qtest: test the Ultra 2's own devices | [`f44efc8ce9`](https://github.com/tenox7/lemu/commit/f44efc8ce97f5c55e262f675185ac908a884624c) | [#150](https://github.com/tenox7/lemu/pull/150), merged | our cases for one CPU and the button. Never to QEMU |
 | wsh/0558-hw-sparc64-sun4v_vds-do-not-run-a-request-a-second-t | ours | - | none | none | on LEMU's virtual disk server (`wsh/0325`), which is the same file on LEMU's `master` and has the fault. Not offered yet |
 | wsh/0559-tests-qtest-test-sun4v-ldom-s-virtual-disk-with-a-la | ours | - | none | none | the test for `wsh/0558`. Not offered yet |
+| wsh/0560-hw-audio-cs4231-no-gaps-in-recordings-while-the-code | ours, on LEMU's CS4231 | - | none | none | fixes our 0412; LEMU's `feat/cs4231-sound-series` has the same fault. Not offered yet |
+| wsh/0561-tests-qtest-test-what-the-CS4231-records-of-its-inpu | ours | - | none | none | not offered yet |
 
 | OpenBIOS patch | class | LEMU side (file, commit subject) | hash | branch | status |
 |---|---|---|---|---|---|
@@ -627,6 +629,11 @@ same another way. `wsh/0541` is ours. LEMU's branch for the CS4231 (`89e0ce2c07`
 (`submodules/SPARC.md`, "Linux stops after a late answer"). LEMU's branch `feat/cs4231-sound-series` (`e0de3096d2`) has the same fault: with
 the new tests `sun4m-cs4231-test` gives 37/42 there, and 42/42 with the fix; `sun4u-cs4231-test` 10/10 and `ultra2-test` 25/25 pass.
 Debian 4.0 on that branch with the fix played fbDOOM's buffers whole, 5 plays of 5. Not offered yet.
+
+`wsh/0560` and `wsh/0561` (2026-12-30) are ours: silence in recordings while the CS4231 mixes (`submodules/SPARC.md`, "Recordings
+with gaps while the CS4231 mixes"). LEMU's branch `feat/cs4231-sound-series` (`59d745719a`) has the same fault, its `master` doesn't
+(no mixer): with the new test the branch gives 9/11, and 11/11 with the fix; `sun4m-cs4231-test` 42/42, `sun4u-cs4231-test` 10/10 and
+`ultra2-test` 25/25 pass. Not offered yet.
 
 Looked at and not taken:
 

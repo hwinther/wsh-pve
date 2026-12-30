@@ -460,6 +460,8 @@ maintains the patches.
 | `0557-tests-qtest-test-the-Ultra-2-s-own-devices` | qtest `ultra2-test`, 15 cases, with an empty image as PROM | [LEMU `f44efc8c`](https://github.com/tenox7/lemu/commit/f44efc8ce97f5c55e262f675185ac908a884624c) ([#150](https://github.com/tenox7/lemu/pull/150)) | not in QEMU (LEMU origin, never proposed there) |
 | `0558-hw-sparc64-sun4v_vds-do-not-run-a-request-a-second-t` | sun4v-ldom: QEMU crashed when Solaris read the disk's label (`prtvtoc`) while other processes read from the disk. The virtual disk server ran the label request a second time from inside itself and used it after it was freed ("Crash with label requests under load") | ours, on LEMU's 0325; LEMU has the same code | not in QEMU (the machine is LEMU's) |
 | `0559-tests-qtest-test-sun4v-ldom-s-virtual-disk-with-a-la` | `sun4v-ldom-test`: `vdisk-label-op` and `vdisk-label-op-nack` for 0558, with the test as the client of the disk's channel; both crash QEMU without it | ours | not in QEMU |
+| `0560-hw-audio-cs4231-no-gaps-in-recordings-while-the-code` | While the CS4231 mixes its output itself (AUX1, LINE or the digital loopback on), a recording had silence in it when the host was busy: the ADC's samples came from the mixer, which follows the time, and the input doesn't. Capture of the inputs now reads the input at its own clock past the mixer, as on the chip, and capture of the mixed source takes every frame the mixer makes. NetBSD leaves AUX1 and LINE on ("Recordings with gaps while the CS4231 mixes") | ours, on `0412` | not in QEMU (on LEMU's CS4231) |
+| `0561-tests-qtest-test-what-the-CS4231-records-of-its-inpu` | qtest `sun4m-cs4231-record-test`, 11 cases: a steady value into the audiodev's input through the D-Bus display, recorded in time and with QEMU held up. Five fail without `0560` | ours | not in QEMU |
 
 The ESCC, cg3, SunOS idle, `%fsr` (0026) and CS4231 sound (0028-0029) patches are by Antoni Sawicki, from [LEMU](https://github.com/tenox7/lemu), a QEMU
 fork for vintage machines (GPLv2, like QEMU). LEMU states that its code won't be sent to QEMU, so we
@@ -3859,7 +3861,7 @@ one with less gives silence for the rest. (The first build read all the input th
 and trimmed it to 50 ms: the lab's D-Bus tone source answers every read in full, and Solaris 10's
 monitor dropped 25 ms of input about nine times a second, `cs4231_mix_input_drop`.) The ADC's
 samples go into a second ring stamped with the mixer's frame number, and capture (APC, ebus, the
-DBRI's receive pipe) takes them by that number, so recording and playback cannot drift apart and a
+DBRI's receive pipe; the CS4231 only until `wsh/0560`, see the next section) takes them by that number, so recording and playback cannot drift apart and a
 late capture tick loses nothing. A capture that starts while the mixer runs starts at the frame due
 then. Capture records silence only for frames the mixer skipped, or once the mixer has made nothing
 for a second (it stopped). (The first build also padded with silence when the mixer was two capture
@@ -3920,6 +3922,67 @@ further. The monitor's sound itself was not measured: the lab's D-Bus display ha
 - The monitor and the loopback were heard by no one: the guest check measured recordings only.
 - Solaris 2.6 (no `perl`) was not given a monitor gain; NetBSD and Linux were not run (Linux sends
   MA 15).
+
+### Recordings with gaps while the CS4231 mixes (pve-qemu `wsh/0560`-`0561`, 2026-12-30)
+
+NetBSD's recordings on the SS-5 had silence in them on a busy host: the lab's 400 Hz tone came out
+as 222 Hz with 45% silence in one LEMU lab run of two (LEMU's `feat/cs4231-sound-series` has the
+same codec file as our `0412`). An idle host doesn't show it.
+
+**Cause.** NetBSD unmutes AUX1 and LINE when it finds the codec (traces: `cs4231_mixer_input`, then
+`the codec mixes its output: 1`), so everything it records went through the codec's mixer. Capture
+took its samples from there, and the mixer's frames follow the time. The input doesn't: a backend
+whose timer comes late has one period for the longer time. Two ways to silence:
+
+- the mixer filled what the input lacked with silence, and capture recorded it. No trace event
+  shows this one (`cs4231_capture_silence` stays at 0);
+- behind a backend that takes less than the mixer has to give, the mixer fell up to a second behind
+  and then skipped frames; capture recorded silence for each.
+
+**Fix.** On the chip the ADC takes its inputs ahead of the output mixer. Capture of them now reads
+the input voice at its own clock whether the codec mixes or not, and the mixer gets what capture has
+read. Capture of the mixed source takes each frame the mixer makes once and in order, with no
+silence for skipped ones. What the mixer plays of the input can still have gaps when the ticks come
+late. The CS4215's monitor path on the DBRI (`0414`) has the same design and was not changed or tested.
+
+**qtest (`0561`).** 0.4 s of a steady value through the D-Bus display's input; samples of 5600
+(mono 2800) that are silent:
+
+| Case | without `0560` | with it |
+| --- | --- | --- |
+| `plain`, `plain-late`, `plain-late-mono`, `aux1`, `loopback`, `mixed` | 0 | 0 |
+| `aux1-late`, `loopback-late` | 264 | 0 |
+| `aux1-late-mono` | 132 | 0 |
+| `aux1-behind`, `mixed-behind` | 2544 | 0 |
+
+**NetBSD 11.1 in the lab** (SS-5 under OpenBIOS, u-law, the lab's 400 Hz tone for 3 s; one guest at a time). "Held up":
+from the login prompt on QEMU is stopped for 5-30 ms and runs for 10-15 ms, the same way for every build.
+
+| Build | Held up | Recording |
+| --- | --- | --- |
+| the series to `0557` | no (host load 13) | 373.67 Hz, 93% loud |
+| the series to `0557` | yes, 3 runs | 148.77, 164.94 and 162.37 Hz; 36, 40 and 39% loud |
+| the same, the mixer never on | yes, 2 runs | 399.83 Hz, 100% |
+| with `0560` | no (host load 21), and yes in 3 runs | 400.0 Hz, 100% each time |
+| LEMU `feat/cs4231-sound-series` (`59d745719a`) | yes | 185.2 Hz, 46% loud, starts at 0.62 s, 141 `cs4231_capture_silence` |
+| the same with this fix | yes | 400.0 Hz, 100% |
+| LEMU `master` (`078035a618`, no mixer) | yes, 2 runs | 399.83 Hz, 100% |
+
+With `0560`, one run each and not held up, the SS-5 records the tone right in NetBSD (u-law, A-law, linear), Solaris 2.6
+(OpenBIOS, `ss5.bin`, `-v 0`, `-v 100`), 8 and 9 (u-law, A-law, linear), SunOS 4.1.4 and Red Hat 6.2, and plays it right in
+Solaris 2.6 and 9, NetBSD and SunOS.
+
+Red Hat 6.2's play passed 5 runs of 6 with `0560` and 5 of 5 without. In the sixth one 8 KiB buffer was heard twice (4.02 s
+instead of 3 s). The codec's mixer was off and nothing was recorded in that run, so none of `0560`'s code was in use. The
+probable cause is Linux 2.2's second write of the same buffer coming late (`0451`): with that write 5 ms late, `zero-reload`
+fails without `0560` as well. Not looked into further.
+
+**Not the mixer: Solaris 2.6 with `-v 0`.** `record-sol26-openbios-ss5-v0` failed in the same LEMU lab run with a peak of
+-0.2 dBFS instead of -5.8. The peak was the loudest sample of the whole recording. Solaris 2.6 enables capture (I9) and
+writes the gain (I0, I1) after that, 3 to 5 ms later when all goes well. When the host starves the guest's CPU, one or two 10 ms
+ticks are recorded first, at the device's own gain; the chip would do the same. With QEMU's CPU thread on about a seventh of
+a host CPU it failed in 5 runs of 5: 2 of the series to `0557`, 2 of LEMU's `master` and 1 with `0560`, with 80 or 160
+samples at the old gain. The lab's check now measures the level from 0.5 s on, and passed in the same conditions.
 
 ### Late TC answers on sun4u's CS4231 (pve-qemu `wsh/0426`-`0427`, 2026-12-23)
 
