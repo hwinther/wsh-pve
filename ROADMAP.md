@@ -1599,6 +1599,48 @@ merged; what is left of them is item 2 under "Next".
     queue of 16 vectors per CPU instead of an early NACK, which OpenBSD can miss. That is most of step 1,
     and with Sun's PROM step 2 isn't needed. Idle halt is off there with two CPUs (step 3).
   - **If picked up:** a time-boxed proof of steps 1-3 with wisp and NetBSD; go on only if NetBSD shows `hw.ncpu = 2` and passes a 30-minute soak. SMP on sun4v/`niagara` stays out of scope: it has no mondo queues, disk or network.
+- **A Sun Fire V480 (UltraSPARC III): an idea for a quiet period, not started** (#902, 2026-12-30).
+  Asked for: Solaris 8 and 9, 64-bit, up to 4 CPUs, on a Sun Fire V440 or V480. Nothing is promised.
+  - **First the cheaper way to the same goal:** the Ultra 2's second CPU, then 2-4 CPUs on the PCI
+    `sun4u` ("SMP on sparc64" above). If Solaris 8 and 9 accept that, a V480 adds only fidelity. The
+    CPU start, cross-calls and idle halt made there are needed here too.
+  - **The V480 rather than the V440.** Both need a new CPU generation and a new PCI bridge. Around
+    them the V480 is closer to what is emulated already:
+
+    | | Sun Fire V480 | Sun Fire V440 |
+    | --- | --- | --- |
+    | CPU | UltraSPARC III Cu | UltraSPARC IIIi |
+    | PCI bridge | two Schizo | Tomatillo, a later relative (OpenBSD's `schizo` drives both) |
+    | IDE | CMD 646U2 (`cmd646-ide` is there) | probably ALi M5229, as on the V240 (no model) |
+    | Serial | SAB 82532 (there, `wsh/0249`) and 16550 | probably 16550s behind an ALi bridge, as on the V240 |
+    | Disks | FC-AL on a QLogic 2200 (no model) | SCSI (controller not checked) |
+    | Network | Cassini (no model) | Cassini (not checked; no model) |
+    | Oldest Solaris 8 | 2/02 (media at hand) | HW 7/03 (media at hand, not tried) |
+
+    The V480's devices are from a [FreeBSD 7.2 boot log](https://lists.freebsd.org/pipermail/freebsd-sparc64/2009-May/006357.html).
+    No boot log of a V440 was found, so its column is partly the V240's.
+  - **What can be left out at first:** Fibre Channel and Cassini. A disk on the CMD 646 and a `sunhme` card
+    should do, as on the Ultra 5/10. Also the RSC card, the I2C sensors and graphics: serial console only.
+  - **What is missing:**
+    1. The CPU. QEMU accepts `-cpu Sun-UltraSparc-III-Cu`, but it is the UltraSPARC II with another
+       version number: `mmu_us_3` is read nowhere. Missing are the large TLBs, the III's own control
+       registers and ASIs, and its cross-call status for several targets.
+    2. The Schizo: PCI configuration space, interrupts and an IOMMU, all laid out differently from the sabre.
+    3. Firmware. Either Sun's own OpenBoot for the V480, supplied by the user (whether it gets
+       through its self test on a partial machine is unknown), or OpenBIOS taught a new CPU, bridge
+       and machine name.
+  - **Steps, each a place to stop:**
+    1. The CPU and one Schizo with OpenBIOS, one CPU: OpenBSD or NetBSD to a login prompt on the serial console.
+    2. Solaris 9, then 8 2/02, installed from CD on one CPU.
+    3. 2-4 CPUs, with the parts from the SMP item.
+    4. Proxmox: profile, wizard, `wsh-lab` targets, docs.
+  - **Size:** large, more than the Ultra 2 was: that one came from LEMU with Sun's PROM and a CPU that
+    was there. No emulation of the V440, the V480 or a Schizo is in QEMU or LEMU, and a short web search found none.
+  - **unix0.cc is a different track.** That work is sun4v (QEMU's `niagara`, an UltraSPARC T1), for
+    Solaris 10 and 11. Solaris 8 and 9 have no sun4v kernel, and the V440 and V480 are sun4u, so its hypervisor, machine
+    descriptions and PCIe work can't be used here.
+  - **Start when** the SMP item is done and Solaris 8 or 9 refuses more CPUs there, or someone needs the
+    V480 itself; or when LEMU or QEMU gets an UltraSPARC III or a Schizo.
 - **Linux idle on sun4m, what is left** (after `wsh/0215`-`0217` and their widening).
   - **Debian 2.1's optional 2.2.1:** neither its idle loop nor its `schedule()` is recognised
     (`submodules/SPARC.md`, "Not matched, and why"), so it spins at 100% of a core. It is one kernel,
