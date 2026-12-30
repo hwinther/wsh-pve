@@ -137,8 +137,10 @@ def wav_seconds(path):
 
 
 def shell(m, command, timeout=120):
-    """Type a command, wait for the prompt after it and return what it printed."""
-    m.send(command + "\r")
+    """Type a command, wait for the prompt after it and return what it printed. The space in front is
+    for NetBSD's sh: it prints the prompt before its line editor has the tty, and the first character
+    typed then can get lost ("c -c < /tmp/rec.u" on a busy host)."""
+    m.send(" " + command + "\r")
     return m.expect(r"([\s\S]*?)" + PROMPT, timeout).group(1)
 
 
