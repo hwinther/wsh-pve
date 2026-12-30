@@ -119,5 +119,29 @@ class RecordMeasure(unittest.TestCase):
                                   str(peak[enc])])
 
 
+class CommandEnd(unittest.TestCase):
+    """end_reasons(): when the play command may end, for a 3 s tone and the default limit."""
+
+    @staticmethod
+    def end(host_s, guest_s, late=1.5):
+        return _sound.end_reasons({"host_s": host_s, "guest_s": guest_s}, 2.9999, late)
+
+    def test_in_time(self):
+        for host_s, guest_s in ((3.49, 3.4), (4.48, 4.1), (3.1, None)):
+            self.assertEqual(self.end(host_s, guest_s), [])
+
+    def test_slow_runner(self):
+        # Solaris 8 on a busy GitHub runner: the whole tone, the prompt 0.56 s after `time`
+        self.assertEqual(self.end(4.76, 4.2), [])
+
+    def test_late(self):
+        for host_s, guest_s in ((4.8, 4.6), (6.0, 5.9), (4.76, None), (5.6, 3.2)):
+            self.assertRegex(self.end(host_s, guest_s)[0], r"ended [\d.]+ s after the sound")
+        self.assertEqual(self.end(6.0, 5.9, 3.5), [])
+
+    def test_too_soon(self):
+        self.assertRegex(self.end(2.5, 2.4)[0], "before the 2.9999 s of sound")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -4086,7 +4086,7 @@ after the login and checks what QEMU recorded (`scenarios/_sound.py`; the codec 
   dBFS (SunOS -45: it plays at its default play gain, -35.3 dBFS; Solaris -26: `audioplay -v 100`
   plays the samples' own level on 2.5.1-7, -12.3 dBFS, and -20.0 dBFS through the audio mixer of 8
   and 9), the command back no sooner than 0.1 s before the end of the sound and no later than
-  `SOUND_LATE_S` (1.5 s) after it, and at least the tone less 0.1 s in the file at the prompt. The
+  `SOUND_LATE_S` (1.5 s) after it by the guest's `time` (by the host's, 1 s more), and at least the tone less 0.1 s in the file at the prompt. The
   numbers go to `result.json` (`metrics`, `sound_*`).
 - **With a framebuffer** (`fb-display.py SOUND=1`, OpenBIOS): with a cg3 or TCX the firmware hands
   Solaris the screen as its console, so the boot scenarios see nothing on ttya after `switching to
