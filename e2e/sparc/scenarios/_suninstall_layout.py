@@ -7,14 +7,33 @@ import disk_layout
 
 # "Customize Disk": "     0   /                                6843", "     3                       0"
 SLICE_ROW = r"^ +([0-7])   (\S*) +(\d+) *$"
-# "File System and Disk Layout": "      /export/home       c0t0d0s7                 8515    MB"
-SUMMARY_ROW = r"^ +(\S+) +c\S+s([0-7]) +(\d+) +MB *$"
+# "File System and Disk Layout": "      /export/home       c0t0d0s7                 8515    MB", and "Profile":
+# "        File System and Disk Layout: /                   c0d0s0 6876 MB"
+SUMMARY_ROW = r"(?<!\S)(\S+) +c\w+s([0-7]) +(\d+) +MB *$"
 ROUNDING = 40  # MB: a cylinder of sun4v-ldom's disk is 36 MB
 
 
 def slice_table(screen):
     """{slice: (mount point or "", MB)} of the "Customize Disk" screen."""
     return {int(i): (name, int(size)) for i, name, size in re.findall(SLICE_ROW, screen, re.M)}
+
+
+def auto_layout(m, v):
+    """"Automatically Layout File Systems": with LAYOUT, on to the summary and customize_disk() from here.
+    The installer writes "Please wait ..." on this screen first; taken for a new screen it gets another F2,
+    which then accepts the summary unseen (sol10-sun4v-ldom, 2026-12-30)."""
+    if v["LAYOUT"]:
+        m.key("f2")
+        m.expect(r"File System and Disk Layout", 600, screen=True)
+        m.quiet(2, 60)
+        customize_disk(m, v)
+
+
+def check_profile(m, v):
+    """The last screen before the installation has LAYOUT's file systems."""
+    screen = m.screen_text()
+    if v["LAYOUT"] and differs(summary(screen), disk_layout.loads(v["LAYOUT"])):
+        raise AssertionError(f"the profile isn't the layout {v['LAYOUT']}:\n{screen}")
 
 
 def customize_disk(m, v):
@@ -75,7 +94,7 @@ def customize_disk(m, v):
 
 
 def summary(screen):
-    """{mount point: (slice, MB)} of the "File System and Disk Layout" screen."""
+    """{mount point: (slice, MB)} of the "File System and Disk Layout" or "Profile" screen."""
     return {name: (int(i), int(size)) for name, i, size in re.findall(SUMMARY_ROW, screen, re.M)}
 
 

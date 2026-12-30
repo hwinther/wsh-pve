@@ -39,7 +39,7 @@ import re
 import time
 
 from _sparc64 import DEFAULTS as BASE, is_ldom, qemu_args as sparc64_args
-from _suninstall_layout import customize_disk, layout_refused
+from _suninstall_layout import auto_layout, check_profile, customize_disk, layout_refused
 
 DEFAULTS = {**BASE, "MEM": "1024", "NET": "user", "DISK_GB": "16", "HOSTNAME": "sol10", "DHCP": "yes",
             "IP": "10.0.2.15", "NETMASK": "255.255.255.0", "ROOT_PASSWORD": "", "ROOTPW": "lab12345",
@@ -142,7 +142,9 @@ SCREENS = [
     (r"^IPv6 for", lambda m, v: select(m, "No")),
     # the first boot writes /etc/defaultrouter (lab.py install), so no route from the installer
     (r"Default Route", lambda m, v: select(m, "None")),
+    (r"^Automatically Layout File Systems$", auto_layout),
     (r"^File System and Disk Layout$", customize_disk),
+    (r"^Profile$", check_profile),
     (r"^Warning$|Error$", layout_refused),
     (r"^Confirm Information for (hme|eri|bge|vnet)\d", confirm_network),
 ]

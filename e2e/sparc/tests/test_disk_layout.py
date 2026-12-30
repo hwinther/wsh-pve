@@ -501,6 +501,34 @@ class TextInstallerLayout(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, "isn't the layout"):
             self.rows("swap=1024 /=9000", m)
 
+    def test_from_the_automatic_layout(self):
+        """The summary is waited for, not left to the loop over the screens: its F2 on "Please wait ..." went
+        past the summary once."""
+        old = lab.load_scenario(os.path.join(HERE, "scenarios", "solaris-install-serial.py"))
+        title = "Automatically Layout File Systems"
+        for action in (next(a for rx, a in self.sc.SCREENS if re.search(rx, title)),
+                       next(a for rx, a in old.SCREENS if re.search(rx, f"─ {title} ────", re.M))):
+            m = CustomizeDisk()
+            action(m, {"LAYOUT": "swap=1024 /=rest"})
+            self.assertEqual((m.screen, m.rows[0], m.rows[7]), ("summary", ["/", "15358"], ["", "0"]))
+            m.key = lambda *names: self.fail(f"typed {names}")
+            action(m, {"LAYOUT": ""})
+        self.assertFalse([a for rx, a in self.sc.SCREENS if re.search(rx, title + "?")])
+
+    def test_the_profile(self):
+        """As recorded on sol10-sun4v-ldom, where the layout had been skipped."""
+        old = lab.load_scenario(os.path.join(HERE, "scenarios", "solaris-install-serial.py"))
+        m = types.SimpleNamespace(screen_text=lambda: (
+            "─ Profile ────\n\n        File System and Disk Layout: /                   c0d0s0 6876 MB\n"
+            "                                     swap                c0d0s1 1044 MB\n"
+            "                                     /export/home        c0d0s7 8388 MB\n"))
+        for action in (next(a for rx, a in self.sc.SCREENS if re.search(rx, "Profile")),
+                       next(a for rx, a in old.SCREENS if re.search(rx, m.screen_text(), re.M))):
+            action(m, {"LAYOUT": ""})
+            action(m, {"LAYOUT": "swap=1024 /=6850 /export/home=rest"})
+            with self.assertRaisesRegex(AssertionError, "the profile isn't the layout"):
+                action(m, {"LAYOUT": "swap=1024 /=8192 /var=1024 /export/home=rest"})
+
     def test_warnings(self):
         """Solaris 10 looks a screen up by its title, 2.6 and 7 by the whole screen."""
         old = lab.load_scenario(os.path.join(HERE, "scenarios", "solaris-install-serial.py"))

@@ -33,7 +33,7 @@ import re
 import time
 
 from _sparc32 import DEFAULTS as BASE, power_off, prom_boot, qemu_args as sparc32_args
-from _suninstall_layout import customize_disk, layout_refused
+from _suninstall_layout import auto_layout, check_profile, customize_disk, layout_refused
 from lab import Timeout
 
 DEFAULTS = {**BASE, "VGA": "none", "HOSTNAME": "solaris", "IP": "10.0.2.15",
@@ -121,7 +121,9 @@ SCREENS = [
     (r"Select Software|^\S Software [q─]", software),
     (r"Select Disks|^\S Disks [q─]", disks),
     (r"^\S Date and Time [q─]", date),
+    (r"^\S Automatically Layout File Systems [q─]", auto_layout),
     (r"^\S File System and Disk Layout [q─]", customize_disk),
+    (r"^\S Profile [q─]", check_profile),
     (r"^\S (?:Warning|[\w ]+ Error) [q─]", layout_refused),
     (r"Reboot After Installation|Begin Installing Solaris", no_auto_reboot),
     # Everything else: the defaults are what we want (Networked yes, subnet no, date, system type
