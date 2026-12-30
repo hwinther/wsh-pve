@@ -297,6 +297,23 @@ class Matrices(unittest.TestCase):
         self.assertTrue(lemu_summary.per_case("sun-mouse"))
         self.assertIn("expected to fail", matrix.LEMU_PER_CASE["sun-mouse"])
 
+    def test_linux_cd_suite(self):
+        """Debian 3.1's and 4.0's CDs idle with the halt on (its own loop traced) and off, and 3.1's CD on ide.1."""
+        cases = {name: rest for name, *rest in matrix.MATRICES["lemu-linux-cd"]}
+        self.assertEqual(list(cases), ["debian31-sun4u-cd-idle", "debian31-sun4u-cd-noidle", "debian40-sun4u-cd-idle",
+                                       "debian40-sun4u-cd-noidle", "debian31-sun4u-cd-ide1"])
+        for name, (scenario, disk, iso, variables) in cases.items():
+            self.assertEqual((scenario, disk), ("sparc64-linux-cd.py", None))
+            self.assertIn({"debian31": "debian-31r8", "debian40": "debian-40r9"}[name.split("-")[0]], iso)
+            self.assertNotIn("CD_BUS", variables)  # _sparc64's default: ide.1
+        for guest, loop, other in (("debian31", "Linux 2.4", "Linux 2.6.18"), ("debian40", "Linux 2.6.18", "Linux 2.4")):
+            idle, noidle = (cases[f"{guest}-sun4u-cd-{k}"][3] for k in ("idle", "noidle"))
+            self.assertRegex(loop + " idle loop: call at", idle["TRACE_EXPECT"])
+            self.assertNotRegex(other + " idle loop: call at", idle["TRACE_EXPECT"])
+            self.assertIn("idle-halt=off", noidle["MACHINE"])
+        self.assertEqual(cases["debian31-sun4u-cd-ide1"][3]["FIND_CD"], "1")
+        self.assertTrue(lemu_summary.per_case("linux-cd"))
+
     def test_workflow_options(self):
         """Every lemu-* matrix is a choice of the workflow's suite input, and nothing else is."""
         path = os.path.join(HERE, "..", "..", ".github", "workflows", "sparc-lab-lemu.yml")

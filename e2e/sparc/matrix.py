@@ -783,8 +783,8 @@ MATRICES["lemu-sun4u"] += LEMU_SUN4M_BOOTS
 # SS-10. A suite of its own: the idle cases fail on master, at ~100% of a core, and lemu-sun4u is long
 # already. The trace must name the kernel's own layout ("Solaris 2.6", "Solaris 2.5.1", "2.2 Generic"; the
 # layouts LEMU has log "Solaris" and "Solaris 7/8"). OpenBIOS patches 0036-0039, which the two sun4u
-# kernels need, are in LEMU master's machines/openbios/patches, so neither is in LEMU_NEEDS. Red Hat's and
-# Debian's Linux 2.4 and 2.6.18 on sun4u, which wsh/0388 halts, have no stored disk.
+# kernels need, are in LEMU master's machines/openbios/patches, so neither is in LEMU_NEEDS. Linux 2.4
+# and 2.6 on sun4u, which wsh/0388 halts, are in lemu-linux-cd (Debian's install CDs).
 LEMU_SUN4U_OLD = [
     ("sol26-sun4u", "install-sol26-sun4u.raw", "solaris", {"MEM": "1024"}, {}, r"Solaris 2\.6"),
     ("sol251-sun4u", "install-sol251-sun4u.raw", "solaris", {"MEM": "1024"}, {}, r"Solaris 2\.5\.1"),
@@ -1242,6 +1242,25 @@ MATRICES["lemu-sun-mouse"] = [
     ("debian7-sun4u-mouse-pairs", "sparc64-mouse-pairs.py", "install-debian7-sun4u.raw", None,
      {"GUEST": "debian", "MACHINE": "sun4u,sun-keyboard=on", **LEMU_PW, **LEMU_FAIL}),
 ]
+# Linux 2.4 and 2.6 on sun4u on a LEMU branch (suite linux-cd, for branches with pve-qemu wsh/0388 and
+# 0408), from Debian's install CDs, without a disk: 3.1r8 (2.4.27) and 4.0r9 (2.6.18) at the installer's
+# first question, with the idle halt on and off
+LEMU_LINUX_CDS = [("debian31", "other-os/debian-31r8-sparc-netinst.iso", "2.4.27", "Linux 2.4"),
+                  ("debian40", "other-os/debian-40r9-sparc-netinst.iso", "2.6.18", "Linux 2.6.18")]
+MATRICES["lemu-linux-cd"] = [
+    case
+    for guest, iso, kernel, loop in LEMU_LINUX_CDS
+    for case in [
+        (f"{guest}-sun4u-cd-idle", "sparc64-linux-cd.py", None, iso,
+         {"KERNEL": kernel, "CPU_BELOW": "10", "TRACE": "sparc64_idle_match",
+          "TRACE_EXPECT": re.escape(loop) + " idle loop"}),
+        (f"{guest}-sun4u-cd-noidle", "sparc64-linux-cd.py", None, iso,
+         {"KERNEL": kernel, "MACHINE": "sun4u,idle-halt=off", "CPU_ABOVE": "80"}),
+    ]
+] + [
+    ("debian31-sun4u-cd-ide1", "sparc64-linux-cd.py", None, LEMU_LINUX_CDS[0][1],
+     {"KERNEL": "2.4.27", "SECONDS": "0", "FIND_CD": "1"}),
+]
 # What a suite shown per guest expects of LEMU master, added to the text above its table
 LEMU_EXPECT = {
     "idle-old": ("Expected on a ref without wsh-pve's pve-qemu `wsh/0273` (Solaris 2.2 Generic, SS-10) and "
@@ -1252,6 +1271,14 @@ LEMU_EXPECT = {
                  "The cases with the halt off pass on every ref."),
 }
 LEMU_PER_CASE = {
+    "linux-cd": ("Debian 3.1r8 (Linux 2.4.27) and 4.0r9 (2.6.18) from their netinst CDs on sun4u, 512 MB, no disk, the "
+                 "ref's own OpenBIOS. `-idle` and `-noidle`: QEMU's host CPU over 30 s at the installer's first "
+                 "question with the idle halt on (below 10% of a core, the kernel's own loop traced) and off (above "
+                 "80%). `-ide1`: the installer goes on until it has read its CD on `ide.1`. Expected to fail: the "
+                 "`-idle` cases at about 100% on a ref without wsh-pve's pve-qemu `wsh/0388`, and `-ide1` on a ref "
+                 "without `wsh/0408` (2.4.27 never probes the cmd646's secondary channel and the installer can't "
+                 "mount the CD); LEMU master has neither. All `debian31` cases need `wsh/0370`, in LEMU master since "
+                 "tenox7/lemu#160: without it Linux 2.4 stops before the first question."),
     "sun-mouse": ("Solaris 2.6 at dtlogin on the SS-20 under Sun's SS-20 PROM (from the lab image), the pointer moved "
                   "40 pixels right and left in 8 rounds of 10 packets and checked on the screen. The cg3 and cg6 "
                   "`-mouse` cases send 56 small packets first, so they pass on LEMU master too and only show that "
