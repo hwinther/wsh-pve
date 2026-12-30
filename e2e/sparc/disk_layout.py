@@ -104,7 +104,7 @@ def plan(text, spec, disk_mib):
                               + (" for this install" if name != SWAP else ""))
     top, swap = spec.get("swap_max"), left if layout[SWAP] is None else layout[SWAP]
     if top and swap > top:
-        raise LayoutError(f"swap would get {swap} MB; this release uses only the first {top} MB of a swap slice")
+        raise LayoutError(f"swap would get {swap} MB; Solaris uses only the first {top} MB of a swap slice here")
     top = spec.get("root_end")
     end = (left if layout["/"] is None else layout["/"]) + (layout[SWAP] if swap_first else 0)
     if top and end > top:

@@ -75,6 +75,9 @@ class Plan(unittest.TestCase):
         for text in ("/=2G,swap=3G", "/=2G,swap=rest"):
             with self.assertRaisesRegex(disk_layout.LayoutError, "uses only the first 2048 MB of a swap slice"):
                 self.plan(text, swap_max=2048)
+        for name, limit in (("sol7-sun4u", 2048), ("sol8-ss5", 2048), ("sol9-ss20", 2048), ("sol8-sun4u", None),
+                            ("sol10-sun4u", None)):
+            self.assertEqual(targets.TARGETS[name]["layout"].get("swap_max"), limit, name)
         with self.assertRaisesRegex(disk_layout.LayoutError, "swap can't be `rest` here"):
             self.plan("/=2G,swap=rest", swap_first=True)
 

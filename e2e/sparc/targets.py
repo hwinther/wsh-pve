@@ -580,7 +580,8 @@ SOL8_SUN4U_PACKAGES = {"medium": "Sol8.0202.Sparc-Software_1of2.iso", "product":
 # 2026-12-30), and the swap of its automatic layout. Together they are the automatic layout's /.
 # A target with an older release or a smaller software group has the same values: more than it needs.
 # 2.6 and 7: the "Customize Disk" screen's Minimum. Their own swap follows the memory (148 MB with 256).
-# Of a 2500 MB swap slice Solaris 7 used 2048 (`swap -l`, 32-bit kernel).
+# Of a 2500 MB swap slice Solaris 7 and 8 on sun4m used 2048 (`swap -l`); the same limit for 2.6, 7 on sun4u and
+# Solaris 9 on sun4m.
 # Solaris 8 makes the swap slice before the rest and takes no less than `swap_min` (352 on the SS-20).
 # On sun4m Solaris 9's installation refuses a / that ends beyond 4 GB ("exceeds allowable cylinder for this
 # system"). 2.6, 7 and 8 say nothing; the same limit for them.
@@ -588,7 +589,7 @@ SOL7_LAYOUT = {"swap": 256, "swap_max": 2048, "min": {"/": 21, "/usr": 222, "/va
 SOL8_LAYOUT = {"swap": 512, "swap_first": True, "swap_min": 384,
                "min": {"/": 82, "/usr": 1118, "/var": 32, "/opt": 17}}  # 2/02, Entire
 SOL9_LAYOUT = {"swap": 512, "min": {"/": 113, "/usr": 973, "/var": 36, "/opt": 15}}  # 9/05, End User
-SUN4M_ROOT = {"root_end": 4096}
+SUN4M = {"root_end": 4096, "swap_max": 2048}
 SOL10_LAYOUT = {"swap": 1024, "min": {"/": 602, "/usr": 4392, "/var": 158, "/opt": 158}}  # 1/13, Entire
 
 SOLARIS_SCRIPTED = {
@@ -728,7 +729,7 @@ TARGETS = {
         "status": "automated",
         "profile": {**SPARC32, "machine": "SS-5", "memory": 256},
         "disk": sun_disk("3G", "9G"),  # 9G: tested 2026-11-17 (README.md, "Disk sizes")
-        "layout": {**SOL7_LAYOUT, **SUN4M_ROOT},
+        "layout": {**SOL7_LAYOUT, **SUN4M},
         "media": [{"name": "solaris_2.6_598_sparc.iso", "drive": "scsi6"}],
         "boot": "scsi3",
         "hostname": "sol26-ss5",
@@ -746,7 +747,7 @@ TARGETS = {
         "status": "automated",
         "profile": {**SPARC32, "machine": "SS-20", "memory": 512},
         "disk": sun_disk("3G", "9G"),
-        "layout": {**SOL7_LAYOUT, **SUN4M_ROOT},
+        "layout": {**SOL7_LAYOUT, **SUN4M},
         "media": [{"name": "solaris_2.6_598_sparc.iso", "drive": "scsi6"}],
         "boot": "scsi3",
         "hostname": "sol26-ss20",
@@ -763,7 +764,7 @@ TARGETS = {
         "status": "automated",
         "profile": {**SPARC32, "machine": "SS-10", "memory": 512},
         "disk": sun_disk("3G"),
-        "layout": {**SOL7_LAYOUT, **SUN4M_ROOT},
+        "layout": {**SOL7_LAYOUT, **SUN4M},
         "media": [{"name": "solaris_2.6_598_sparc.iso", "drive": "scsi6"}],
         "boot": "scsi3",
         "hostname": "sol26-ss10",
@@ -923,7 +924,7 @@ TARGETS = {
         "status": "automated",
         "profile": {**SPARC32, "machine": "SS-5", "memory": 256},
         "disk": sun_disk("3G", "9G"),  # 9G: tested 2026-11-18 (README.md, "Disk sizes")
-        "layout": {**SOL7_LAYOUT, **SUN4M_ROOT},
+        "layout": {**SOL7_LAYOUT, **SUN4M},
         "media": [{"name": "Sol7.399InstallationSparc.iso", "drive": "scsi6"}],
         "boot": "scsi3",
         "hostname": "sol7-ss5",
@@ -940,7 +941,7 @@ TARGETS = {
         "status": "automated",
         "profile": {**SPARC32, "machine": "SS-20", "memory": 512},
         "disk": sun_disk("3G", "9G"),  # 9G: tested 2026-11-18 (README.md, "Disk sizes")
-        "layout": {**SOL7_LAYOUT, **SUN4M_ROOT},
+        "layout": {**SOL7_LAYOUT, **SUN4M},
         "media": [{"name": "Sol7.399InstallationSparc.iso", "drive": "scsi6"}],
         "boot": "scsi3",
         "hostname": "sol7-ss20",
@@ -957,7 +958,7 @@ TARGETS = {
         "status": "automated",
         "profile": {**SPARC32, "machine": "SS-10", "memory": 512},
         "disk": sun_disk("3G"),
-        "layout": {**SOL7_LAYOUT, **SUN4M_ROOT},
+        "layout": {**SOL7_LAYOUT, **SUN4M},
         "media": [{"name": "Sol7.399InstallationSparc.iso", "drive": "scsi6"}],
         "boot": "scsi3",
         "hostname": "sol7-ss10",
@@ -986,7 +987,7 @@ TARGETS = {
                     "prom_env": {"auto-boot?": "false"}},
         "profile": {**SPARC32, "machine": "SS-20", "memory": 512},
         "disk": sun_disk("9G"),
-        "layout": {**SOL8_LAYOUT, **SUN4M_ROOT},
+        "layout": {**SOL8_LAYOUT, **SUN4M},
         "media": [{"name": "sun-solaris-8-0101-installation-sparc.iso", "drive": "scsi6"},
                   {"name": "sun-solaris-8-0101-software-cd1-sparc.iso", "drive": "scsi6", "at": "scenario"},
                   {"name": "sun-solaris-8-0101-software-cd2-sparc.iso", "drive": "scsi6", "at": "scenario"}],
@@ -1007,7 +1008,7 @@ TARGETS = {
                     "timeout": 7200, "root_password": True, "prom_env": {"auto-boot?": "false"}},
         "profile": {**SPARC32, "machine": "SS-20", "memory": 512},
         "disk": sun_disk("9G"),
-        "layout": {**SOL9_LAYOUT, **SUN4M_ROOT},
+        "layout": {**SOL9_LAYOUT, **SUN4M},
         "media": [{"name": "SOL_9_SPARC_DVD.iso", "drive": "scsi6"}],
         "boot": "scsi3",
         "hostname": "sol9-ss20",
@@ -1026,7 +1027,7 @@ TARGETS = {
                     "timeout": 7200, "root_password": True, "prom_env": {"auto-boot?": "false"}},
         "profile": {**SPARC32, "machine": "SS-5", "memory": 256},
         "disk": sun_disk("9G"),
-        "layout": {**SOL8_LAYOUT, **SUN4M_ROOT},
+        "layout": {**SOL8_LAYOUT, **SUN4M},
         "media": [{"name": "Sol8.0202.Sparc.iso", "drive": "scsi6"},
                   {"name": "Sol8.0202.Sparc-Software_1of2.iso", "drive": "scsi6", "at": "scenario"},
                   {"name": "Sol8.0202.Sparc-Software_2of2.iso", "drive": "scsi6", "at": "scenario"}],
@@ -1047,7 +1048,7 @@ TARGETS = {
                     "timeout": 7200, "root_password": True},
         "profile": {**SPARC32, "machine": "SS-5", "bios": "ss5.bin", "memory": 256},
         "disk": sun_disk("9G"),
-        "layout": {**SOL8_LAYOUT, **SUN4M_ROOT},
+        "layout": {**SOL8_LAYOUT, **SUN4M},
         "media": [{"name": "Sol8.0202.Sparc.iso", "drive": "scsi6"},
                   {"name": "Sol8.0202.Sparc-Software_1of2.iso", "drive": "scsi6", "at": "scenario"},
                   {"name": "Sol8.0202.Sparc-Software_2of2.iso", "drive": "scsi6", "at": "scenario"}],
@@ -1070,7 +1071,7 @@ TARGETS = {
                     "timeout": 7200, "root_password": True, "prom_env": {"auto-boot?": "false"}},
         "profile": {**SPARC32, "machine": "SS-5", "memory": 256},
         "disk": sun_disk("9G"),
-        "layout": {**SOL9_LAYOUT, **SUN4M_ROOT},
+        "layout": {**SOL9_LAYOUT, **SUN4M},
         "media": [{"name": "solaris-2.9-sparc.iso", "drive": "scsi6"}],
         "boot": "scsi3",
         "hostname": "sol9-ss5",

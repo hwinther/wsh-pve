@@ -3433,6 +3433,7 @@ Tested in the PVE test container on the lab host (published pve-qemu-kvm 11.1.3-
 | `sol26-ss5 --layout "/=1G,/usr=600M,/export/home=rest"` (the 3G disk) | `/` 1016070 KB (22293 used) on `s0`, swap `s1` 525976 blocks, `/usr` 578663 KB (152500) on `s6`, `/export/home` 860183 KB on `s7` | 12.0 min |
 | `sol7-sun4u --layout single` (the 3G disk) | `/` 2525317 KB (307261 used) on `s0`, swap `s1` 525968 blocks; no `/usr` or `/export/home` slice | 16.3 min |
 | `sol10-sun4v-ldom --layout "/=8G,/var=1G,/export/home=rest"` (36 MB cylinders) | `/` 8277749 KB (4373419 used) on `s0`, swap `s1` 2138096 blocks, `/var` 1036655 KB on `s3`, `/export/home` 6062526 KB on `s7` | 100.6 min (busy host) |
+| `sol8-ss5 --layout "/=1.5G,swap=2500M,/export/home=rest"` | swap `s1` 5120640 blocks, of which `swap -l` has 4194288, `/` 1523022 KB (713402 used) on `s0`, `/export/home` 3585678 KB on `s7`; so `swap_max` is 2048 on every sun4m target too | 40.8 min |
 | Solaris 9 on the SS-20 with a 5000 MB `/`, past the check (the lab's own QEMU) | the run fails with the installer's `exceeds allowable cylinder for this system (8739)` right after the last question | 9.5 min |
 
 Two boots of Solaris 9 on sun4m hung at the kernel's banner with the CPU at 100% (the DVD on the SS-20; the first

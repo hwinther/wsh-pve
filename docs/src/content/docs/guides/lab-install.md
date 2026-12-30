@@ -788,7 +788,8 @@ wsh-lab install sol8-ss5 --vmid 122 --layout "/=2G,/var=1G,/opt=rest"
 - **Sizes** are in `G` or `M` (`4G`, `1.5G`, `512M`); the installer rounds them to whole cylinders. One entry
   can be `rest`. Without one, what is left of the disk stays unused.
 - **Swap** without an entry has the size in the table. Solaris 8 makes the swap slice first and runs its installer
-  from it, so there it needs a size (384 MB or more), not `rest`. Solaris 2.6 and 7 use at most 2 GB of it.
+  from it, so there it needs a size (384 MB or more), not `rest`. It can be 2 GB at most on
+  SPARCstations and with Solaris 2.6 and 7: they don't use more of the slice.
 - **SPARCstations: `/` ends within the first 4 GB of the disk.** Solaris 9's installer refuses it otherwise, so
   the 9G disk can't have `single` there: use `"/=4G,/export/home=rest"`. On Solaris 8 the swap slice comes
   before `/` on the disk and counts too: `/` and swap have 4 GB together. `/usr`, `/opt` and the others can be anywhere.
