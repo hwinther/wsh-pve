@@ -702,18 +702,25 @@ LEMU_SUN4U = [
     ("sol10-sun4u", "install-sol10-sun4u.raw", "solaris10", {"MEM": "1024", "TIMEOUT": "1800"}, {}, "Solaris"),
     ("sol9-sun4u", "install-sol9-sun4u.raw", "solaris", {"MEM": "1024", "TIMEOUT": "1800"}, {}, "Solaris"),
 ]
-MATRICES["lemu-sun4u"] = [
-    case
-    for guest, disk, kind, every, idle, kernel in LEMU_SUN4U
-    for case in [
-        (f"{guest}-boot", "sparc64-boot-disk.py", disk, None, {"GUEST": kind, **LEMU_PW, **LEMU_FAIL, **every}),
-        (f"{guest}-idle", "sparc64-idle.py", disk, None,
-         {"GUEST": kind, **LEMU_PW, **LEMU_FAIL, **every, **idle, "CPU_BELOW": "10", "TRACE": "sparc64_idle_match",
-          "TRACE_EXPECT": f"{kernel} idle loop"}),
-        (f"{guest}-noidle", "sparc64-idle.py", disk, None,
-         {"GUEST": kind, **LEMU_PW, **LEMU_FAIL, **every, **idle, "MACHINE": "sun4u,idle-halt=off", "CPU_ABOVE": "80"}),
+
+
+def lemu_sun4u_cases(guests):
+    """The boot, idle and noidle case of each guest (a list like LEMU_SUN4U)."""
+    return [
+        case
+        for guest, disk, kind, every, idle, kernel in guests
+        for case in [
+            (f"{guest}-boot", "sparc64-boot-disk.py", disk, None, {"GUEST": kind, **LEMU_PW, **LEMU_FAIL, **every}),
+            (f"{guest}-idle", "sparc64-idle.py", disk, None,
+             {"GUEST": kind, **LEMU_PW, **LEMU_FAIL, **every, **idle, "CPU_BELOW": "10", "TRACE": "sparc64_idle_match",
+              "TRACE_EXPECT": f"{kernel} idle loop"}),
+            (f"{guest}-noidle", "sparc64-idle.py", disk, None,
+             {"GUEST": kind, **LEMU_PW, **LEMU_FAIL, **every, **idle, "MACHINE": "sun4u,idle-halt=off", "CPU_ABOVE": "80"}),
+        ]
     ]
-]
+
+
+MATRICES["lemu-sun4u"] = lemu_sun4u_cases(LEMU_SUN4U)
 # SS-5 with OpenBIOS (LEMU's stock one, no Sun PROM): boot to the login prompt, log in, power off.
 # Solaris 2.5.1 (installed under ss5.bin, boots under OpenBIOS as in the sound matrix), 2.6, 7, 8 (the
 # OpenBIOS install, not -prom) and 9, 256 MB, no CD. None of them needs one of our sparc32 OpenBIOS
@@ -770,6 +777,22 @@ MATRICES["lemu-sun4m"] += LEMU_SUN4M_MORE
 # the Solaris boots on the SS-5 as a "sun4m regression" group (~12 min a ref; lemu_summary.py labels it)
 LEMU_REGRESSION = {"sun4u": ("sun4m regression", LEMU_SUN4M_BOOTS)}
 MATRICES["lemu-sun4u"] += LEMU_SUN4M_BOOTS
+# The older Solaris kernels whose idle loops LEMU master doesn't know (suite idle-old, for branches with
+# pve-qemu wsh/0273 and wsh/0387): Solaris 2.6 5/98 and 2.5.1 11/97 on sun4u (32-bit kernels, the stored
+# disks of sol26-sun4u and sol251-sun4u) and the `idle` matrix's two cases of Solaris 2.2 Generic on the
+# SS-10. A suite of its own: the idle cases fail on master, at ~100% of a core, and lemu-sun4u is long
+# already. The trace must name the kernel's own layout ("Solaris 2.6", "Solaris 2.5.1", "2.2 Generic"; the
+# layouts LEMU has log "Solaris" and "Solaris 7/8"). OpenBIOS patches 0036-0039, which the two sun4u
+# kernels need, are in LEMU master's machines/openbios/patches, so neither is in LEMU_NEEDS. Red Hat's and
+# Debian's Linux 2.4 and 2.6.18 on sun4u, which wsh/0388 halts, have no stored disk.
+LEMU_SUN4U_OLD = [
+    ("sol26-sun4u", "install-sol26-sun4u.raw", "solaris", {"MEM": "1024"}, {}, r"Solaris 2\.6"),
+    ("sol251-sun4u", "install-sol251-sun4u.raw", "solaris", {"MEM": "1024"}, {}, r"Solaris 2\.5\.1"),
+]
+LEMU_SOL22_IDLE = {"sol22-idle-ss10": "sol22-ss10-idle", "sol22-noidle-spins-ss10": "sol22-ss10-noidle"}
+MATRICES["lemu-idle-old"] = lemu_sun4u_cases(LEMU_SUN4U_OLD) + [
+    (LEMU_SOL22_IDLE[name], *rest) for name, *rest in MATRICES["idle"] if name in LEMU_SOL22_IDLE
+]
 
 # Sun's OpenBoot 3.31 on sun4u (bios: ultra5-obp-3.31.bin, pve-qemu wsh/0254-0255; the image comes in
 # pve-qemu-kvm from submodules/sparc): the install targets' stored disks (installed under OpenBIOS)
@@ -1202,7 +1225,44 @@ MATRICES["lemu-sun4u-tick"] = [
      {"GUEST": "netbsd", **LEMU_PW, **LEMU_TICK_FAIL})
     for n in range(1, LEMU_TICK_BOOTS + 1)
 ]
+# The Sun mouse on a LEMU branch (suite sun-mouse, for branches with pve-qemu wsh/0429 and the sun4u half
+# of wsh/0480; LEMU master has the sun4m half). The first two are the `display` matrix's cases (Solaris 2.6
+# at dtlogin on the SS-20 under its PROM, cg3 and cg6): their 56 wake-up packets hide the 48 that Solaris
+# throws away from a mouse with clean bytes at any rate, and Solaris adds up the two pairs of a packet, so
+# they pass with or without the patches and only show that the mouse still works. The -nowake case shows
+# wsh/0429 on the escc: no wake-up packets, and the pointer must follow from the fourth round of 10 packets
+# on (the 49th packet is in the fifth round on LEMU master, the 15th in the second with the patch). The
+# pairs case shows wsh/0480 on sun4u: Debian 7's kernel reports no step back in a movement down. Nothing
+# here shows wsh/0429 on sun4u; the qtests of wsh/0430 and 0481 cover the rest.
+LEMU_MOUSE = {name: rest for name, *rest in MATRICES["display"] if rest[0] == "sun-mouse.py"}
+MATRICES["lemu-sun-mouse"] = [
+    *[(name, *rest) for name, rest in LEMU_MOUSE.items()],
+    ("sol26-disk-cg3-ss20prom-ss20-mouse-nowake", *LEMU_MOUSE["sol26-disk-cg3-ss20prom-ss20-mouse"][:3],
+     {**LEMU_MOUSE["sol26-disk-cg3-ss20prom-ss20-mouse"][3], "WAKE": "0", "LOST_FIRST": "3"}),
+    ("debian7-sun4u-mouse-pairs", "sparc64-mouse-pairs.py", "install-debian7-sun4u.raw", None,
+     {"GUEST": "debian", "MACHINE": "sun4u,sun-keyboard=on", **LEMU_PW, **LEMU_FAIL}),
+]
+# What a suite shown per guest expects of LEMU master, added to the text above its table
+LEMU_EXPECT = {
+    "idle-old": ("Expected on a ref without wsh-pve's pve-qemu `wsh/0273` (Solaris 2.2 Generic, SS-10) and "
+                 "`wsh/0387` (Solaris 2.6 and 2.5.1 on sun4u), LEMU master among them: the guest boots and logs in, "
+                 "but its loop isn't recognised, so its idle case fails at about 100% of a core. The trace must name "
+                 "the kernel's own loop (`Solaris 2.6`, `Solaris 2.5.1`; `Solaris 2.2 Generic` in "
+                 "`sparc_solaris_early_idle_match`), not just `Solaris`. "
+                 "The cases with the halt off pass on every ref."),
+}
 LEMU_PER_CASE = {
+    "sun-mouse": ("Solaris 2.6 at dtlogin on the SS-20 under Sun's SS-20 PROM (from the lab image), the pointer moved "
+                  "40 pixels right and left in 8 rounds of 10 packets and checked on the screen. The cg3 and cg6 "
+                  "`-mouse` cases send 56 small packets first, so they pass on LEMU master too and only show that "
+                  "the mouse works. `-mouse-nowake` sends none and wants the pointer to follow from the fourth "
+                  "round on: Solaris throws away the first 48 packets of a mouse that sends clean bytes at any "
+                  "rate, about 14 of one at 1200 baud (wsh-pve's pve-qemu `wsh/0429`), so it is expected to fail on "
+                  "a ref without that, LEMU master among them. `debian7-sun4u-mouse-pairs`: Debian 7 on "
+                  "`sun4u,sun-keyboard=on` gets five movements of 30 straight down and reads its event device; an "
+                  "event the other way fails it. It is expected to fail on a ref whose sun4u mouse sends all motion "
+                  "in a packet's first pair (without the sun4u half of `wsh/0480`), LEMU master among them. No case "
+                  "shows the 1200 baud line on sun4u."),
     "plan9-cg3": ("Each case boots Plan 9 2nd Edition on the SS-10 under Sun's PROM (kernel by `boot net`, root from "
                   "the CD) and starts 8 1/2 on the frame buffer at 1152x900: the console and login on the screen, a "
                   "window swept with the mouse, a command typed into it and read back by OCR. The cg3 case needs the "

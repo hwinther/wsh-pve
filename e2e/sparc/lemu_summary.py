@@ -14,7 +14,7 @@ line, "" when none). The label is the ref's name. Guests in matrix.LEMU_NEEDS sa
 first line of a failed case's status goes into the table, as in matrix.py's. A passed case whose
 first login was refused and retried (`login_retried` in its metrics, scenarios/_login.py) is named in
 the notes. The suites in matrix.LEMU_PER_CASE (sun4m-sound, sun4m-stopa, openboot-disks,
-openboot-features, sun4m-escc-pace, sun4u-linktoggle, sun4m-record, sun4m-dbri, ss10-bpp, plan9: cases that aren't one guest's boot/idle set) get a row per case and ref instead: pass or FAIL and the first status line, and
+openboot-features, sun4m-escc-pace, sun4u-linktoggle, sun4m-record, sun4m-dbri, ss10-bpp, plan9, sun-mouse: cases that aren't one guest's boot/idle set) get a row per case and ref instead: pass or FAIL and the first status line, and
 for a passed play the seconds its command took.
 
 `report`: the whole summary: a warning first when the fork's master isn't tenox7/lemu's (the
@@ -44,7 +44,8 @@ CAVEAT = ("**Firmware:** every guest ran with the ref's own `pc-bios` images (it
           "master rows (the fork's master, its own firmware) show whether a failure happens without the "
           "branch too.")
 IDLE_OFF = {"sun4u": "`-M sun4u,idle-halt=off`", "sun4m": "`-M SS-5,solaris-idle=off`",
-            "sun4m-linux-idle": "`-M <machine>,linux-idle=off`"}
+            "sun4m-linux-idle": "`-M <machine>,linux-idle=off`",
+            "idle-old": "`-M sun4u,idle-halt=off` or `-M SS-10,solaris-idle=off`"}
 KINDS = r"^(.+)-(boot|idle|noidle|audio)$"
 AUDIO_TEXT = ("Boot: reached the login prompt; Login: logged in and ran its commands. Audio open: the case opened "
               "`/dev/audio` once (no samples) and looked for Solaris 8/9's `audiocs0:Couldn't set value` on the "
@@ -260,6 +261,8 @@ def report(a):
                 "in % of one core over 60 s of an idle guest; with the halt on the case also checks that the "
                 "guest's idle loop was recognised (trace event `sparc64_idle_match` or "
                 "`sparc_solaris_idle_match`).")
+        if a.suite in matrix.LEMU_EXPECT:
+            text += " " + matrix.LEMU_EXPECT[a.suite]
         out += [f"### Installed guests ({a.suite}, stored disks, TCG)", "", text, "", lab, ""]
     if a.free:
         out += ["### Free guests (GitHub-hosted runners, official media)", "", free_table(a.free, labels), ""]
