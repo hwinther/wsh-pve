@@ -6,6 +6,7 @@ u-law, A-law and 16-bit linear (run through od and awk when both are on the path
 """
 # SPDX-License-Identifier: MIT
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -97,11 +98,11 @@ class RecordCommand(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("od") and shutil.which("awk"), "needs od and awk")
 class RecordMeasure(unittest.TestCase):
-    def measure(self, enc):
+    def measure(self, enc, head=b""):
         with tempfile.TemporaryDirectory() as d:
             raw, prog = os.path.join(d, "rec.u"), os.path.join(d, "rec.awk")
             with open(raw, "wb") as f:
-                f.write(square(enc))
+                f.write(head + square(enc)[len(head):])
             with open(prog, "w") as f:
                 f.write("\n".join(_sound.rec_awk(enc)) + "\n")
             od = subprocess.run(["od", "-b", raw], capture_output=True, check=True).stdout
@@ -117,6 +118,12 @@ class RecordMeasure(unittest.TestCase):
                 self.assertEqual(self.measure(enc),
                                  ["REC-RESULT", str(LEAD), str(LEAD + n - 1), str(n // HALF - 1), str(n),
                                   str(peak[enc])])
+
+    def test_the_peak_leaves_out_the_start(self):
+        """The guest sets the gain after capture has started: its first samples can be louder."""
+        for enc, head, peak in (("ulaw", b"\x80" * 160, 0x20), ("linear", b"\x7f\xff" * 160, 8000)):
+            with self.subTest(enc=enc):
+                self.assertEqual(self.measure(enc, head)[-1], str(peak))
 
 
 class CommandEnd(unittest.TestCase):
@@ -141,6 +148,21 @@ class CommandEnd(unittest.TestCase):
 
     def test_too_soon(self):
         self.assertRegex(self.end(2.5, 2.4)[0], "before the 2.9999 s of sound")
+
+
+class Shell(unittest.TestCase):
+    def test_a_lost_first_character_does_no_harm(self):
+        """NetBSD's sh can lose the first character typed after its prompt."""
+        class Guest:
+            def send(self, text):
+                self.ran = text[1:].strip()
+
+            def expect(self, pattern, timeout):
+                return re.search(pattern, f" {self.ran}\n   24000\n# ")
+
+        m = Guest()
+        self.assertIn("24000", _sound.shell(m, "wc -c < /tmp/rec.u"))
+        self.assertEqual(m.ran, "wc -c < /tmp/rec.u")
 
 
 if __name__ == "__main__":
