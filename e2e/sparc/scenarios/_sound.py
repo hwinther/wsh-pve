@@ -28,7 +28,8 @@ Variables:
                   SunOS plays at its default play gain (-35 dBFS peak); audioplay -v 100 plays at
                   the samples' own level on 2.5.1-7 (-12.3 dBFS) and through the audio mixer of
                   8 and 9 (16-bit stereo at 48 kHz) at -20.0 dBFS; `cat` on Solaris at its default gain
-  SOUND_LATE_S    how long after the tone's end the prompt may come back, s       (1.5)
+  SOUND_LATE_S    how long after the tone's end the command may end, s, by the guest's
+                  `time`; by the host's 1 s more, or as much without a `time`     (1.5)
   SOUND_ABORT     1 = SunOS only: before the tone, play 12 s of it (four copies) with
                   `cat > /dev/audio` and interrupt that with Ctrl-C after SOUND_ABORT_S;
                   the prompt must come back within 20 s; then 0.5 s of silence plays, and the
@@ -105,6 +106,7 @@ MIN_PEAK = {"sunos": -45.0, "solaris": -26.0, "solaris-cat": -45.0, "netbsd": -4
 # Linux (Red Hat 6.2: kernel 2.2, the Sun audio API's /dev/audio): `cat` with no /usr/bin/time
 CAT_LINUX = "sh -c 'cat /tmp/tone.u > /dev/audio'"
 WAV_HEADER = 44
+HOST_SLACK_S = 1.0  # end_reasons()
 
 
 def enabled(v):
@@ -448,6 +450,23 @@ def interrupts(m, guest=None):
     return {d: int(n) for d, n in re.findall(r"^\s*(\w+)\s+(\d+)\s+\d+\s*$", out, re.M) if d.lower() != "total"}
 
 
+def end_reasons(played, duration_s, late):
+    """What is wrong with when the play command ended, as a list. The host's time also has the
+    serial console and the prompt in it, up to 0.6 s on a busy runner, so the guest's own `time`
+    decides when there is one; the host's may be HOST_SLACK_S more (a guest clock that stood still,
+    or a prompt that never came back in time)."""
+    host, guest = played["host_s"], played.get("guest_s")
+    if host < duration_s - 0.1:
+        return [f"the command ended after {host} s, before the {duration_s} s of sound"]
+    if guest is None:
+        return [f"the command ended {host - duration_s:.2f} s after the sound"] if host > duration_s + late else []
+    if guest > duration_s + late:
+        return [f"the command ended {guest - duration_s:.2f} s after the sound (the guest's time)"]
+    if host > duration_s + late + HOST_SLACK_S:
+        return [f"the command ended {host - duration_s:.2f} s after the sound (the host's time)"]
+    return []
+
+
 def check(m, v, played):
     """After the guest has powered off: measure audio.wav and fail the run on a problem."""
     wav = os.path.join(m.out, "audio.wav")
@@ -466,10 +485,7 @@ def check(m, v, played):
     late = float(v.get("SOUND_LATE_S") or 1.5)
     w = r.get("wave") or {}
     if w:
-        if played["host_s"] < w["duration_s"] - 0.1:
-            reasons.append(f"the command ended after {played['host_s']} s, before the {w['duration_s']} s of sound")
-        elif played["host_s"] > w["duration_s"] + late:
-            reasons.append(f"the command ended {played['host_s'] - w['duration_s']:.2f} s after the sound")
+        reasons += end_reasons(played, w["duration_s"], late)
         if played["wav_at_prompt_s"] < w["duration_s"] - 0.1:
             reasons.append(f"only {played['wav_at_prompt_s']} s of sound in the file at the prompt")
     m.metrics.update({"sound_seconds": w.get("duration_s"), "sound_hz": w.get("freq_hz"),
