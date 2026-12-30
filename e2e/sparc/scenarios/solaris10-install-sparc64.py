@@ -13,6 +13,8 @@ boots with sparc64-boot-disk.py GUEST=solaris10 (the first boot asks for the key
   NETMASK    its netmask with DHCP=no                                   (255.255.255.0)
   ROOT_PASSWORD  root password (`lab.py install` sets it; masked in result.json)  (ROOTPW)
   ROOTPW     root password when ROOT_PASSWORD is empty                  (lab12345)
+  LAYOUT     the slices instead of the automatic layout, as disk_layout.dumps() writes them:
+             "swap=1024 /=8192 /export/home=rest" (MB)                  (none)
   DISK_GB    size of the blank disk; the default software group needs ~5.3 GB  (16)
   MEM        MiB                                                        (1024)
 
@@ -25,6 +27,8 @@ and the scenario stops the VM itself at the installer's reboot: at the firmware'
 with patch 0030 resets the machine) or, with older firmware, where Solaris says the reboot call returned;
 `install` then ejects the DVD, boots the disk and runs solaris10-firstboot.py.
 
+LAYOUT is typed into the installer's "Customize Disk" screen (_suninstall_layout.py).
+
 Needs pve-qemu-kvm with openbios-sparc64 from openbios/ (patches 0003-0011) and the cmd646 fix
 (wsh/0021). About 80 min on one host core: ~13 min to the first installer screens, ~60 min of package
 copying. The installer is driven by screen title (curses, terminal type DEC VT100): Esc-2 is F2, Ctrl-N/
@@ -35,10 +39,11 @@ import re
 import time
 
 from _sparc64 import DEFAULTS as BASE, is_ldom, qemu_args as sparc64_args
+from _suninstall_layout import customize_disk, layout_refused
 
 DEFAULTS = {**BASE, "MEM": "1024", "NET": "user", "DISK_GB": "16", "HOSTNAME": "sol10", "DHCP": "yes",
             "IP": "10.0.2.15", "NETMASK": "255.255.255.0", "ROOT_PASSWORD": "", "ROOTPW": "lab12345",
-            "TIMEOUT": "1200", "INSTALL_TIMEOUT": "10800", "MAX_SCREENS": "80"}
+            "TIMEOUT": "1200", "INSTALL_TIMEOUT": "10800", "MAX_SCREENS": "80", "LAYOUT": ""}
 
 EARLY_PANIC = "before the installer"  # in the status of a panic before anything is written to the disk
 TITLE = r"^\S? ?(\S.+?) (?:─{4}|q{4})"  # a screen's title line: "─ Time Zone ────"
@@ -137,6 +142,8 @@ SCREENS = [
     (r"^IPv6 for", lambda m, v: select(m, "No")),
     # the first boot writes /etc/defaultrouter (lab.py install), so no route from the installer
     (r"Default Route", lambda m, v: select(m, "None")),
+    (r"^File System and Disk Layout$", customize_disk),
+    (r"^Warning$|Error$", layout_refused),
     (r"^Confirm Information for (hme|eri|bge|vnet)\d", confirm_network),
 ]
 

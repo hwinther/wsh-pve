@@ -23,6 +23,9 @@ DISK=c0t0d0 (Sun-labelled too), F2 again on a screen that doesn't move on (KEY_R
 The installer is driven by screen title, not by a fixed sequence, because the releases ask different
 questions in a different order (2.5.1 has no language/locale prompt but asks for a system type).
 
+LAYOUT (2.6 and 7; disk_layout.dumps(), "/=1024 swap=256 /export/home=rest" in MB) sets the slices instead of the
+automatic layout, on the installer's "Customize Disk" screen (_suninstall_layout.py).
+
 Keys on the installer's curses screens (terminal type DEC VT100): Esc-<n> for F<n>, Ctrl-N / Ctrl-P to
 move (the arrow keys only beep), Return to mark [X].
 """
@@ -30,6 +33,7 @@ import re
 import time
 
 from _sparc32 import DEFAULTS as BASE, power_off, prom_boot, qemu_args as sparc32_args
+from _suninstall_layout import customize_disk, layout_refused
 from lab import Timeout
 
 DEFAULTS = {**BASE, "VGA": "none", "HOSTNAME": "solaris", "IP": "10.0.2.15",
@@ -41,6 +45,7 @@ DEFAULTS = {**BASE, "VGA": "none", "HOSTNAME": "solaris", "IP": "10.0.2.15",
             # there (QEMU's ESP deadlock: the CPU spins, no more disk I/O) fails with EARLY_HANG
             "FIRST_PROMPT_TIMEOUT": "300",
             "DISK": "c0t3d0",  # the boot disk as Solaris names it (sun4u's IDE disk: c0t0d0)
+            "LAYOUT": "",
             "KEY_RETRY": "0"}  # s on an unchanged screen before F2 goes again (press_on); 0 = never
 # In the status of a boot that never reached the installer: nothing is on the disk yet, and
 # `lab.py install` boots once more (the targets' install "retry_on")
@@ -116,6 +121,8 @@ SCREENS = [
     (r"Select Software|^\S Software [q─]", software),
     (r"Select Disks|^\S Disks [q─]", disks),
     (r"^\S Date and Time [q─]", date),
+    (r"^\S File System and Disk Layout [q─]", customize_disk),
+    (r"^\S (?:Warning|[\w ]+ Error) [q─]", layout_refused),
     (r"Reboot After Installation|Begin Installing Solaris", no_auto_reboot),
     # Everything else: the defaults are what we want (Networked yes, subnet no, date, system type
     # standalone, no client services, English only, don't preserve data, auto-layout, no remote
