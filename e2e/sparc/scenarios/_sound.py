@@ -66,7 +66,8 @@ Variables:
                   checks                                                         (none)
   RECORD_MIN_PEAK, RECORD_MAX_PEAK  the range the recorded tone's peak must be in, dBFS
                   (u-law and linear; the lab's tone is a quarter of full scale, which
-                  Solaris 2.6 records on the DBRI at -5.8 dBFS at gain 0)        (none)
+                  Solaris 2.6 records on the DBRI at -5.8 dBFS at gain 0),
+                  from 0.5 s into the recording on                              (none)
   SOUND_VOLUME    Solaris: audioplay's -v, the play gain 0-100                    (100)
   SOUND_MAX_PEAK  the highest peak level the tone may have, dBFS (with SOUND_VOLUME: the
                   gain must lower it)                                             (none)
@@ -268,12 +269,14 @@ WHOLE_BLOCKS = ("netbsd",)
 # A-law: bit 7 is the sign as in u-law, the rest is XORed with 0x55: 0x55 and 0x54 (and 0xd5,
 # 0xd4) are about zero. Linear: two bytes a sample, big-endian, signed; louder than +-64 counts, the
 # offsets are in samples. The peak (g): u-law's loudest code (the lowest of its low 7 bits),
-# linear's largest magnitude; not measured for A-law (-1).
+# linear's largest magnitude; not measured for A-law (-1). It is taken from 0.5 s (4000 samples) on:
+# Solaris 2.6 starts capture and then sets audiorecord's -v, so on a busy host the first 10 ms or
+# more are recorded at the device's gain.
 REC_LOUD = {
-    "ulaw": "if(b%128<126){q++;n=o+i-2;if(g<0||b%128<g)g=b%128;",
+    "ulaw": "if(b%128<126){q++;n=o+i-2;if(n>=4000&&(g<0||b%128<g))g=b%128;",
     "alaw": "m=b%128;if(m!=85&&m!=84){q++;n=o+i-2;",
     "linear": "n=o+i-2;if(n%2==0){h=b;continue};v=h*256+b;if(v>=32768)v-=65536;"
-              "p=(v>=0);if(v>64||v<-64){q++;n=(n-1)/2;a=v;if(a<0)a=-a;if(a>g)g=a;",
+              "p=(v>=0);if(v>64||v<-64){q++;n=(n-1)/2;a=v;if(a<0)a=-a;if(n>=4000&&a>g)g=a;",
 }
 
 

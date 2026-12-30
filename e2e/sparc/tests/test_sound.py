@@ -98,11 +98,11 @@ class RecordCommand(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("od") and shutil.which("awk"), "needs od and awk")
 class RecordMeasure(unittest.TestCase):
-    def measure(self, enc):
+    def measure(self, enc, head=b""):
         with tempfile.TemporaryDirectory() as d:
             raw, prog = os.path.join(d, "rec.u"), os.path.join(d, "rec.awk")
             with open(raw, "wb") as f:
-                f.write(square(enc))
+                f.write(head + square(enc)[len(head):])
             with open(prog, "w") as f:
                 f.write("\n".join(_sound.rec_awk(enc)) + "\n")
             od = subprocess.run(["od", "-b", raw], capture_output=True, check=True).stdout
@@ -118,6 +118,12 @@ class RecordMeasure(unittest.TestCase):
                 self.assertEqual(self.measure(enc),
                                  ["REC-RESULT", str(LEAD), str(LEAD + n - 1), str(n // HALF - 1), str(n),
                                   str(peak[enc])])
+
+    def test_the_peak_leaves_out_the_start(self):
+        """The guest sets the gain after capture has started: its first samples can be louder."""
+        for enc, head, peak in (("ulaw", b"\x80" * 160, 0x20), ("linear", b"\x7f\xff" * 160, 8000)):
+            with self.subTest(enc=enc):
+                self.assertEqual(self.measure(enc, head)[-1], str(peak))
 
 
 class CommandEnd(unittest.TestCase):

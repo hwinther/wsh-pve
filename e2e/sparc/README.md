@@ -4125,7 +4125,7 @@ after the login and checks what QEMU recorded (`scenarios/_sound.py`; the codec 
   `wsh/0339`, without it `cat` never returns.
 - **Inputs** (`submodules/SPARC.md`, "Audio inputs"): `RECORD_VOLUME` is Solaris's `audiorecord -v`
   and `RECORD_PORT` its `-p` (`mic` or `line`); `RECORD_MIN_PEAK` and `RECORD_MAX_PEAK` bound the
-  recorded peak (dBFS). `RECORD_SILENT=1` wants silence instead of the tone: 24,000 bytes and not one
+  recorded peak (dBFS), measured from 0.5 s on, because the guest sets its gain after capture has started. `RECORD_SILENT=1` wants silence instead of the tone: 24,000 bytes and not one
   sample louder than silence, for an input with nothing plugged in (the DBRI's `line-in` and `mic-in`
   properties, through `EXTRA`). Solaris 8, 9 and 10 apply `-v` in their audio mixer, not in the codec,
   unless it is off (`mixerctl -o`); Solaris 2.6 under OpenBIOS on the SS-20 ignores `-p line`.
