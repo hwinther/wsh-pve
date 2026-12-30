@@ -1766,7 +1766,7 @@ then the ones that installed got targets:
   in every phase (the PROM's self test loops with 64 or 128 MB) and no `prom_env`. It needs pve-qemu
   `wsh/0188` (QEMU gives the PROM a configuration with `auto-boot?` and `diag-switch?` false, so every
   start stops at `ok` on ttya without a keyboard), qemu-server with `ss600mp.bin` in the SS-600MP
-  profile and the image in `/usr/share/kvm` (no package has it; `wsh-sun-proms` knows its hash).
+  profile and the image in `/usr/share/kvm` (in pve-qemu-kvm; `wsh-sun-proms` knows its hash).
   sunos-install-serial.py's Sun PROM path unchanged: `boot cdrom`, the miniroot booted by the PROM from
   its reboot string, `boot disk` for the first boot and the check. Results through PVE below.
 - **`sol21-ss600mp-prom`, `sol22-`, `sol23-`, `sol24-`, `sol25-` and `sol251-ss600mp-prom`**
@@ -2913,8 +2913,9 @@ its lease), `--user` through PVE (the lab run added one), the VGA console.
 
 `sol9-ultra2`, `netbsd111-ultra2` and `debian13-ultra2` are the sun4u targets' media and answers on the Ultra 2
 (`machine: ultra2`): the disk on `scsi0`, the CD on `scsi6`, `sunhme`, `vga: serial0`, 1024 MB (NetBSD 512). They need Sun's
-OpenBoot 3.25 on the node (`wsh-sun-proms install --source <your source> ultra2-obp-3.25.bin`); without it
-`pve_matrix.py` skips them and `qm start` says what is missing. What differs from sun4u:
+OpenBoot 3.25 on the node (in newer versions of pve-qemu-kvm, else `wsh-sun-proms install --source <your source>
+ultra2-obp-3.25.bin`); without it `pve_matrix.py` skips them and `lab.py install` stops
+before it creates the VM. What differs from sun4u:
 
 - **Firmware:** the scenarios wait for OpenBoot's banner instead of OpenBIOS's (`_sparc64.FIRMWARE_BANNER`), and
   nothing is typed at `ok`: qemu-server's `boot-device` starts the CD, then the disk.

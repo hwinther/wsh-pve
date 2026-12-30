@@ -24,7 +24,7 @@ COPY e2e/sparc/ /lab/
 # wavcheck.py (e2e/audio) next to lab.py, as in the wsh-lab package and the lab image (Dockerfile): the
 # boot scenarios import it through scenarios/_sound.py, so without it every Solaris and SunOS check fails
 COPY e2e/audio/wavcheck.py /lab/wavcheck.py
-# wsh-sun-proms (packages/wsh-lab/sun-proms): installs a Sun PROM that no package has (ss600mp.bin) into
+# wsh-sun-proms (packages/wsh-lab/sun-proms): installs a Sun PROM the node's pve-qemu-kvm lacks into
 # /usr/share/kvm from a directory mounted into the node, checked against its manifest (sparc-lab.yml,
 # WSH_LAB_PROM_DIR)
 COPY packages/wsh-lab/sun-proms/sun_proms.py packages/wsh-lab/sun-proms/manifest.json /opt/wsh-sun-proms/

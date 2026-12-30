@@ -1637,7 +1637,7 @@ TARGETS = {
     # boots. README.md, "Debian 13 on sun4u"
     # The three installs on the Sun Ultra 2 (pve-qemu wsh/0553-0557, submodules/SPARC.md, "The Sun Ultra 2"):
     # the same media and answers as on sun4u with the disk at SCSI ID 0 and the CD at ID 6. They need Sun's
-    # OpenBoot 3.25 on the node (wsh-sun-proms install --source ... ultra2-obp-3.25.bin): qemu-server
+    # OpenBoot 3.25 on the node (pve-qemu-kvm has it, or wsh-sun-proms installs it): qemu-server
     # refuses to start the VM without it. The guests are shut down from inside (none of the three
     # answers the machine's power button).
     "sol9-ultra2": {
@@ -1842,8 +1842,8 @@ TARGETS["sunos412-ss600mp"] = {
     "tested": {"date": "2026-11-22", "packages": PACKAGES_2026_11_22_SS600MP, "with": "--check"},
 }
 
-# The same install under Sun's own 600MP PROM (ss600mp.bin, ROM Rev. 2.14; wsh-sun-proms knows its hash,
-# the image itself isn't in any package). It needs pve-qemu wsh/0120-0188: the PROM's self test, the
+# The same install under Sun's own 600MP PROM (ss600mp.bin, ROM Rev. 2.14; in pve-qemu-kvm;
+# wsh-sun-proms knows its hash). It needs pve-qemu wsh/0120-0188: the PROM's self test, the
 # monitor's probing and an NVRAM configuration it accepts (wsh/0188: QEMU's blank NVRAM had made it boot
 # from the network forever; now it stops at `ok` on ttya without a keyboard), and qemu-server with
 # ss600mp.bin in the SS-600MP profile. sunos-install-serial.py's Sun PROM path: `boot cdrom`, the PROM
