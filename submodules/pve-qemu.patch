@@ -77,10 +77,10 @@ index a6c0e8d..50cf1d1 100755
  
  die "no QEMU machine types detected from STDIN input" if scalar (@$machines) <= 0;
 diff --git a/debian/patches/series b/debian/patches/series
-index 542c06b..8122824 100644
+index 542c06b..9b6ebf9 100644
 --- a/debian/patches/series
 +++ b/debian/patches/series
-@@ -95,3 +95,482 @@ extra/0026-vhost-only-start-enabled-queues-and-only-stop-starte.patch
+@@ -95,3 +95,484 @@ extra/0026-vhost-only-start-enabled-queues-and-only-stop-starte.patch
  extra/0027-vhost-net-do-not-attach-the-backend-to-a-queue-that-.patch
  extra/0028-vhost-refuse-rings-outside-of-guest-RAM.patch
  extra/0029-vhost-use-the-started-state-for-dirty-logging-and-ri.patch
@@ -563,6 +563,8 @@ index 542c06b..8122824 100644
 +wsh/0555-hw-sparc64-add-the-Sun-Ultra-2-an-SBus-sun4u-machine.patch
 +wsh/0556-hw-sparc64-ultra2-the-power-button.patch
 +wsh/0557-tests-qtest-test-the-Ultra-2-s-own-devices.patch
++wsh/0558-hw-sparc64-sun4v_vds-do-not-run-a-request-a-second-t.patch
++wsh/0559-tests-qtest-test-sun4v-ldom-s-virtual-disk-with-a-la.patch
 diff --git a/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch b/debian/patches/wsh/0001-esp.c-return-to-disconnected-mode-on-SCSI-bus-reset.patch
 new file mode 100644
 index 0000000..a269638
@@ -132974,6 +132976,806 @@ index 0000000..84d85f6
 ++    g_free(prom);
 ++    return ret;
 ++}
+diff --git a/debian/patches/wsh/0558-hw-sparc64-sun4v_vds-do-not-run-a-request-a-second-t.patch b/debian/patches/wsh/0558-hw-sparc64-sun4v_vds-do-not-run-a-request-a-second-t.patch
+new file mode 100644
+index 0000000..0f025e7
+--- /dev/null
++++ b/debian/patches/wsh/0558-hw-sparc64-sun4v_vds-do-not-run-a-request-a-second-t.patch
+@@ -0,0 +1,174 @@
++From: Hans Christian Winther-Sørensen <hc@wsh.no>
++Subject: [PATCH] hw/sparc64/sun4v_vds: do not run a request a second time from inside itself
++
++QEMU crashed with a Solaris 10 guest on sun4v-ldom that read its disk's
++label (prtvtoc) while other processes read from the disk: a use after free
++in the virtual disk server, in its main thread, usually within a minute.
++
++The server runs a label or geometry request on the spot, in vds_pump(),
++once the transfers in front of it are over. Such a request reads the image
++with blk_pread(), and that lets other work in before it returns:
++
++- called from the server's bottom half, it polls the main AioContext;
++- called when a transfer finishes, it is in the block layer's coroutine and
++  yields to the main loop.
++
++If another message of the guest came in at that moment, vds_pump() was
++entered again for it. The request was still marked as waiting for its turn,
++so it ran a second time, and when one of the two runs was over it was
++answered and freed. The other run went on with the freed request: it wrote
++the label through the freed cookie list, and vds_pump() then went on from
++the freed list element.
++
++Keep the job that is being run in v->running. vds_pump() starts nothing
++while there is one: the call that runs it goes on with the jobs that came in
++meanwhile, in order. A reset of the connection, which a NACK can cause at
++that moment too, no longer frees that job; vds_pump() does when it is
++over. A block request that has to read the label first is covered as well.
++
++vds_pump() can now finish jobs of another caller, so each caller drains the
++list after it, also the completion of a transfer from before a reset.
++
++The virtual network device, the console and the domain services have no such
++queue and never wait for I/O in a handler.
++
++Signed-off-by: Hans Christian Winther-Sorensen <hc@wsh.no>
++---
++diff --git a/hw/sparc64/sun4v_vds.c b/hw/sparc64/sun4v_vds.c
++index e48f2e1..ec5d23d 100644
++--- a/hw/sparc64/sun4v_vds.c
+++++ b/hw/sparc64/sun4v_vds.c
++@@ -210,6 +210,8 @@ typedef struct VdsLabel {
++     uint64_t efi_resv_start;    /* ... starting at this block */
++ } VdsLabel;
++ 
+++typedef struct VdsJob VdsJob;
+++
++ struct Sun4vVds {
++     Sun4vHv *hv;
++     Sun4vVdisk *disk;
++@@ -218,6 +220,7 @@ struct Sun4vVds {
++     GQueue *work;               /* DRING_DATA messages waiting for the bottom half */
++     GQueue *jobs;               /* the ring elements taken, in arrival order */
++     unsigned inflight;          /* of them, the transfers in the block layer */
+++    VdsJob *running;            /* the one vds_pump() is at */
++ 
++     uint32_t bs;                /* block size of the vdisk */
++     bool cdrom;
++@@ -1088,6 +1091,15 @@ static int vds_ring_rw(Sun4vVds *v, uint64_t off, void *buf, size_t len,
++  * accepts the acknowledgements in sequence number order
++  * (vdc_verify_seq_num); the real vds does the same with its single
++  * completion thread.
+++ *
+++ * Running a job on the spot takes time too: the label is read and written
+++ * with blk_pread() and blk_pwrite(), and a block request may have to read it
+++ * first.  These poll the main AioContext, or, below vds_job_io_done(), which
+++ * the block layer calls in a coroutine, yield to the main loop.  Until they
+++ * return, new messages and finished transfers come in as at any other time,
+++ * and the guest or a NACK can reset the connection.  v->running is the job
+++ * this happens to: vds_pump() starts nothing while there is one, and a reset
+++ * leaves it to the vds_pump() that runs it.
++  */
++ #define VDS_MAX_INFLIGHT    8
++ 
++@@ -1104,19 +1116,20 @@ typedef enum VdsJobState {
++     JOB_DONE,                   /* result known, waiting to be drained */
++ } VdsJobState;
++ 
++-typedef struct VdsJob {
+++struct VdsJob {
++     Sun4vVds *v;
++     VdsMsg *m;
++     uint32_t idx;               /* ring index */
++     VdsJobState state;
++     bool nack;                  /* the element could not be taken: NACK */
++-    bool orphan;                /* the link was reset while it was in I/O */
+++    bool orphan;                /* the link was reset while it was in I/O
+++                                 * or running */
++     bool write;
++     VdsReq r;
++     uint8_t *e;                 /* the ring element (r.cookies points into it) */
++     uint8_t *buf;               /* bounce buffer of the transfer */
++     uint64_t off, len;
++-} VdsJob;
+++};
++ 
++ static void vds_reply(Sun4vVds *v, uint8_t *msg, size_t len, uint8_t subtype);
++ static void vds_reset_state(Sun4vVds *v);
++@@ -1137,8 +1150,8 @@ static void vds_jobs_drop(Sun4vVds *v)
++     VdsJob *j;
++ 
++     while ((j = g_queue_pop_head(v->jobs))) {
++-        if (j->state == JOB_IO) {
++-            j->orphan = true;           /* its completion frees it */
+++        if (j->state == JOB_IO || j == v->running) {
+++            j->orphan = true;           /* its completion or vds_pump frees it */
++         } else {
++             vds_job_free(j);
++         }
++@@ -1208,6 +1221,7 @@ static void vds_job_io_done(void *opaque, int ret)
++     if (j->orphan) {
++         vds_job_free(j);
++         vds_pump(v);
+++        vds_drain(v);
++         return;
++     }
++     if (ret < 0) {
++@@ -1234,7 +1248,7 @@ static void vds_job_start_bio(VdsJob *j)
++ 
++     VDS_TRACE(v, "%s slice %u block %" PRIu64 " %" PRIu64 " bytes",
++               j->write ? "BWRITE" : "BREAD", r->slice, r->addr, r->nbytes);
++-    if (!vds_bio_prepare(v, r, j->write, &j->off, &j->len)) {
+++    if (!vds_bio_prepare(v, r, j->write, &j->off, &j->len) || j->orphan) {
++         j->state = JOB_DONE;
++         return;
++     }
++@@ -1270,28 +1284,45 @@ static void vds_job_run(VdsJob *j)
++     j->state = JOB_DONE;
++ }
++ 
++-/* start the jobs that can run, in order */
+++/*
+++ * Start the jobs that can run, in order.  When a job is running already, the
+++ * vds_pump() that runs it goes on with the others: every caller calls
+++ * vds_drain() next, as it may have finished jobs that are not its own.
+++ */
++ static void vds_pump(Sun4vVds *v)
++ {
++-    GList *l;
+++    GList *l, *next;
++ 
++-    for (l = v->jobs->head; l; l = l->next) {
+++    if (v->running) {
+++        return;
+++    }
+++    for (l = v->jobs->head; l; l = next) {
++         VdsJob *j = l->data;
++ 
++         if (j->state != JOB_NEW) {
+++            next = l->next;
++             continue;
++         }
++         if (vds_op_is_bio(j->r.op)) {
++             if (v->inflight >= VDS_MAX_INFLIGHT) {
++                 break;
++             }
+++            v->running = j;
++             vds_job_start_bio(j);
++         } else {
++             if (v->inflight) {
++                 break;                  /* wait for the I/O before it */
++             }
+++            v->running = j;
++             vds_job_run(j);
++         }
+++        v->running = NULL;
+++        if (j->orphan) {
+++            vds_job_free(j);            /* and @l went with the old list */
+++            next = v->jobs->head;
+++        } else {
+++            next = l->next;             /* jobs may have come in meanwhile */
+++        }
++     }
++ }
++ 
+diff --git a/debian/patches/wsh/0559-tests-qtest-test-sun4v-ldom-s-virtual-disk-with-a-la.patch b/debian/patches/wsh/0559-tests-qtest-test-sun4v-ldom-s-virtual-disk-with-a-la.patch
+new file mode 100644
+index 0000000..651af63
+--- /dev/null
++++ b/debian/patches/wsh/0559-tests-qtest-test-sun4v-ldom-s-virtual-disk-with-a-la.patch
+@@ -0,0 +1,614 @@
++From: Hans Christian Winther-Sørensen <hc@wsh.no>
++Subject: [PATCH] tests/qtest: test sun4v-ldom's virtual disk with a label request behind a read
++
++sun4v-ldom-test gets a firmware that makes the hypervisor calls the test
++asks for, so the test is the client of the disk's channel: queues, link and
++VIO handshake, then requests in a descriptor ring.
++
++vdisk-label-op: a 1 MB read, a GET_VTOC behind it, and one more message
++that arrives just before the read finishes. vdisk-label-op-nack: the same
++with a refused message in between, which resets the connection while the
++GET_VTOC runs. 50 rounds each, with the answers, their order and the data
++checked.
++
++Without the previous patch QEMU crashes in both, nearly always in the
++first rounds; with ASan always, with a heap-use-after-free in vds_ioctl().
++
++Signed-off-by: Hans Christian Winther-Sorensen <hc@wsh.no>
++---
++diff --git a/tests/qtest/sun4v-ldom-test.c b/tests/qtest/sun4v-ldom-test.c
++index 557895b..a1aed77 100644
++--- a/tests/qtest/sun4v-ldom-test.c
+++++ b/tests/qtest/sun4v-ldom-test.c
++@@ -1,5 +1,5 @@
++ /*
++- * QTest: the sun4v-ldom machine's hypervisor console and MMU
+++ * QTest: the sun4v-ldom machine's hypervisor console, MMU and virtual disk
++  *
++  * Each case boots a small firmware of its own (an ELF file linked where
++  * openbios-sun4v is) that calls the hypervisor and stores what it gets
++@@ -19,6 +19,16 @@
++  * load of a privileged page takes a data access exception (privilege
++  * violation, fault type 5).
++  *
+++ * vdisk-*: the firmware makes the hypervisor calls the test puts in its
+++ * mailbox, so the test is the client of a virtual disk's channel. The disk
+++ * server answers GET_VTOC by reading the image synchronously, which polls the
+++ * main loop's bottom halves. Each round has such a request wait for a read
+++ * in flight, and sends one more message while the read finishes: the
+++ * server's bottom half for that message then runs inside the GET_VTOC. It
+++ * must not run that request a second time or free it (vdisk-label-op), not
+++ * even when it refuses a message and the connection starts over
+++ * (vdisk-label-op-nack).
+++ *
++  * SPDX-License-Identifier: GPL-2.0-or-later
++  */
++ 
++@@ -40,6 +50,21 @@
++ #define RAM_DONE        0x300
++ #define RAM_FA          0x400           /* MMU fault status area */
++ #define RAM_BUF         0x500           /* cons_write's buffer */
+++#define RAM_MB          0x600           /* the mailbox */
+++
+++/*
+++ * The mailbox: MB_GO starts the calls and is 0 when they are over. A call
+++ * with function 0 is skipped; one with an address in MB_WAIT is made when the
+++ * doubleword there no longer is MB_WAITVAL.
+++ */
+++#define MB_GO           (RAM_MB + 0x00)
+++#define MB_CALLS        2
+++#define MB_CALL(k)      (RAM_MB + 0x80 + 0x80 * (k))
+++#define MB_FN           0x00
+++#define MB_WAIT         0x08
+++#define MB_WAITVAL      0x10
+++#define MB_ARG          0x20            /* four */
+++#define MB_RES          0x40            /* two */
++ 
++ /* Pages of the MMU case, each holding its value at its start */
++ #define PAGE_P          0x100000        /* privileged, context 0 */
++@@ -56,6 +81,8 @@
++ #define G0  0
++ #define G1  1
++ #define G2  2
+++#define G3  3
+++#define G4  4
++ #define G5  5
++ #define O0  8
++ #define O1  9
++@@ -85,6 +112,13 @@
++ #define MMU_ENABLE      0x27
++ #define CONS_PUTCHAR    0x61
++ #define CONS_WRITE      0x63
+++#define LDC_TX_QCONF    0xe0
+++#define LDC_TX_SET_QTAIL 0xe3
+++#define LDC_RX_QCONF    0xe4
+++#define LDC_RX_GET_STATE 0xe6
+++#define LDC_RX_SET_QHEAD 0xe7
+++#define LDC_SET_MAP_TABLE 0xea
+++#define GRP_LDC         0x101
++ #define MAP_D           1
++ #define MAP_ID          3
++ 
++@@ -102,6 +136,12 @@
++ #define DONE            0x81f00000
++ #define BA_SELF         0x10800000
++ 
+++typedef enum FwKind {
+++    FW_CONSOLE,
+++    FW_MMU,
+++    FW_MAILBOX,
+++} FwKind;
+++
++ static uint32_t sethi(uint32_t v, int rd)
++ {
++     return (rd << 25) | (4 << 22) | (v >> 10);
++@@ -128,6 +168,24 @@ static uint32_t sllx(int rs1, int cnt, int rd)
++            (1 << 12) | cnt;
++ }
++ 
+++static uint32_t sub_reg(int rs1, int rs2, int rd)
+++{
+++    return (2u << 30) | (rd << 25) | (0x04 << 19) | (rs1 << 14) | rs2;
+++}
+++
+++/* brz rs1, . + 4 * disp */
+++static uint32_t brz(int rs1, int disp)
+++{
+++    return (1 << 25) | (3 << 22) | (((disp >> 14) & 3) << 20) | (1 << 19) |
+++           (rs1 << 14) | (disp & 0x3fff);
+++}
+++
+++/* ba . + 4 * disp */
+++static uint32_t ba(int disp)
+++{
+++    return (8 << 25) | (2 << 22) | (disp & 0x3fffff);
+++}
+++
++ /* wrpr rs1, 0, %pr */
++ static uint32_t wrpr(int rs1, int pr)
++ {
++@@ -182,6 +240,13 @@ static void store_ram(Prog *p, int reg, int off)
++     emit(p, stxa(reg, G5, ASI_REAL));
++ }
++ 
+++/* load reg from RAM_BASE + off */
+++static void load_ram(Prog *p, int off, int reg)
+++{
+++    emit(p, add_imm(L1, off, G5));
+++    emit(p, ldxa(G5, ASI_REAL, reg));
+++}
+++
++ /* rd = 1 << 63 | page | bits */
++ static void tte(Prog *p, uint32_t page, int bits, int rd)
++ {
++@@ -217,7 +282,54 @@ static void map_perm(Prog *p, uint32_t va, uint32_t page, int bits, int flags,
++     fast_trap(p, MMU_MAP_PERM, k);
++ }
++ 
++-static char *write_fw(bool mmu)
+++/* Make the calls of the mailbox, for ever */
+++static void mailbox(Prog *p)
+++{
+++    int loop, skip, go, k, i;
+++
+++    /* api_set_version(LDC, 1, 0) */
+++    emit(p, mov_imm(GRP_LDC, O0));
+++    emit(p, mov_imm(1, O1));
+++    emit(p, mov_imm(0, O2));
+++    emit(p, mov_imm(API_SET_VERSION, O5));
+++    emit(p, ta(CORE_TRAP));
+++    store_ram(p, O0, RAM_STATUS + 8 * 2);
+++    emit(p, mov_imm(1, G1));
+++    store_ram(p, G1, RAM_DONE);
+++
+++    loop = p->n;
+++    load_ram(p, MB_GO, G1);
+++    emit(p, brz(G1, loop - p->n));
+++    emit(p, NOP);
+++    for (k = 0; k < MB_CALLS; k++) {
+++        load_ram(p, MB_CALL(k) + MB_FN, O5);
+++        skip = p->n;
+++        emit(p, NOP);                           /* brz O5, the next call */
+++        emit(p, NOP);
+++        for (i = 0; i < 4; i++) {
+++            load_ram(p, MB_CALL(k) + MB_ARG + 8 * i, O0 + i);
+++        }
+++        load_ram(p, MB_CALL(k) + MB_WAITVAL, G3);
+++        load_ram(p, MB_CALL(k) + MB_WAIT, G2);
+++        go = p->n;
+++        emit(p, NOP);                           /* brz G2, the trap */
+++        emit(p, NOP);
+++        emit(p, ldxa(G2, ASI_REAL, G4));
+++        emit(p, sub_reg(G4, G3, G4));
+++        emit(p, brz(G4, -2));
+++        emit(p, NOP);
+++        p->w[go] = brz(G2, p->n - go);
+++        emit(p, ta(FAST_TRAP));
+++        store_ram(p, O0, MB_CALL(k) + MB_RES);
+++        store_ram(p, O1, MB_CALL(k) + MB_RES + 8);
+++        p->w[skip] = brz(O5, p->n - skip);
+++    }
+++    store_ram(p, G0, MB_GO);
+++    emit(p, ba(loop - p->n));
+++    emit(p, NOP);
+++}
+++
+++static char *write_fw(FwKind kind)
++ {
++     g_autofree uint32_t *w = g_new0(uint32_t, FW_SIZE / 4);
++     Prog p = { w, CODE };
++@@ -245,7 +357,9 @@ static char *write_fw(bool mmu)
++     emit(&p, add_imm(L1, RAM_FA, O0));
++     fast_trap(&p, MMU_FA_CONF, 1);
++ 
++-    if (!mmu) {
+++    if (kind == FW_MAILBOX) {
+++        mailbox(&p);
+++    } else if (kind == FW_CONSOLE) {
++         /* cons_putchar('A') */
++         emit(&p, mov_imm('A', O0));
++         fast_trap(&p, CONS_PUTCHAR, 2);
++@@ -411,7 +525,7 @@ static uint64_t traplog(QTestState *qts, int k)
++  */
++ static void test_console_no_client(void)
++ {
++-    g_autofree char *fw = write_fw(false);
+++    g_autofree char *fw = write_fw(FW_CONSOLE);
++     g_autofree char *tmpdir = g_dir_make_tmp("sun4v-ldom-test-XXXXXX", NULL);
++     g_autofree char *sock = g_strdup_printf("%s/console", tmpdir);
++     QTestState *qts;
++@@ -436,7 +550,7 @@ static void test_console_no_client(void)
++ /* The context 0 indexes: ASI_SNF through the secondary context, AIUP */
++ static void test_ctx0_indexes(void)
++ {
++-    g_autofree char *fw = write_fw(true);
+++    g_autofree char *fw = write_fw(FW_MMU);
++     QTestState *qts = qtest_initf("-machine sun4v-ldom -accel tcg -nodefaults "
++                                   "-m 256 -bios %s", fw);
++     int k;
++@@ -464,6 +578,377 @@ static void test_ctx0_indexes(void)
++     unlink(fw);
++ }
++ 
+++/* ---- the virtual disk --------------------------------------------------- */
+++
+++/* Real addresses of what the client shares with the disk server */
+++#define TXQ             0x400000
+++#define TXQ_ENTRIES     8192
+++#define RXQ             0x500000
+++#define RXQ_ENTRIES     64
+++#define MAP_TABLE       0x600000
+++#define MAP_ENTRIES     256             /* of 8 KB pages from SHM */
+++#define SHM             0x800000
+++#define PKT             64
+++
+++/* Cookies: byte offsets in the pages from SHM */
+++#define RING            0
+++#define RING_LEN        8
+++#define DSIZE           64
+++#define VTOC_BUF        0x4000
+++#define VTOC_LEN        336
+++#define DATA_BUF        0x10000
+++#define DATA_LEN        0x100000        /* the most a request may ask for */
+++
+++#define VDISK_LDC       1               /* the channel of the first disk */
+++#define VDISK_SIZE      (16 * 1024 * 1024)
+++#define VDISK_ROUNDS    50
+++/* Empty packets behind a message, to keep the hypervisor call busy */
+++#define FILLER          (TXQ_ENTRIES - 16)
+++
+++#define VD_OP_BREAD     1
+++#define VD_OP_GET_VTOC  6
+++#define DESC_READY      2
+++#define DESC_DONE       4
+++#define VIO_ACK         2
+++#define VIO_NACK        4
+++#define VIO_DRING_DATA  0x42
+++
+++typedef struct Vdisk {
+++    QTestState *qts;
+++    char *fw, *img;
+++    uint32_t tx, rx;                    /* our ends of the queues, in bytes */
+++    uint32_t pktseq;
+++    uint64_t seq;                       /* of the last DRING_DATA sent ... */
+++    uint64_t acked;                     /* ... and of the last one answered */
+++} Vdisk;
+++
+++/* the mailbox's call k */
+++static void mb_call(QTestState *qts, int k, int fn, uint64_t a0, uint64_t a1,
+++                    uint64_t a2)
+++{
+++    uint64_t base = RAM_BASE + MB_CALL(k);
+++
+++    qtest_writeq(qts, base + MB_WAIT, 0);
+++    qtest_writeq(qts, base + MB_ARG, a0);
+++    qtest_writeq(qts, base + MB_ARG + 8, a1);
+++    qtest_writeq(qts, base + MB_ARG + 16, a2);
+++    qtest_writeq(qts, base + MB_FN, fn);
+++}
+++
+++/* have the firmware make the calls, and wait for up to 30 s */
+++static void mb_go(QTestState *qts)
+++{
+++    int i, k;
+++
+++    qtest_writeq(qts, RAM_BASE + MB_GO, 1);
+++    for (i = 0; qtest_readq(qts, RAM_BASE + MB_GO); i++) {
+++        g_assert_cmpint(i, <, 300000);
+++        g_usleep(100);
+++    }
+++    for (k = 0; k < MB_CALLS; k++) {
+++        if (qtest_readq(qts, RAM_BASE + MB_CALL(k) + MB_FN)) {
+++            g_assert_cmphex(qtest_readq(qts, RAM_BASE + MB_CALL(k) + MB_RES),
+++                            ==, HV_EOK);
+++            qtest_writeq(qts, RAM_BASE + MB_CALL(k) + MB_FN, 0);
+++        }
+++    }
+++}
+++
+++static void hcall(QTestState *qts, int fn, uint64_t a0, uint64_t a1,
+++                  uint64_t a2)
+++{
+++    mb_call(qts, 0, fn, a0, a1, a2);
+++    mb_go(qts);
+++}
+++
+++/* put a packet in the transmit queue; the tail is set later */
+++static void tx_put(Vdisk *d, uint8_t type, uint8_t ctrl, uint8_t env,
+++                   const uint8_t *data, size_t len)
+++{
+++    uint8_t pkt[PKT] = { type, 1, ctrl, env };
+++
+++    if (type == 2) {
+++        stl_be_p(pkt + 4, ++d->pktseq);
+++    }
+++    memcpy(pkt + 8, data, len);
+++    qtest_memwrite(d->qts, TXQ + d->tx, pkt, PKT);
+++    d->tx = (d->tx + PKT) % (TXQ_ENTRIES * PKT);
+++}
+++
+++/* a VIO message, in one packet */
+++static void tx_msg(Vdisk *d, const uint8_t *msg, size_t len)
+++{
+++    tx_put(d, 2, 0, len | 0xc0, msg, len);
+++}
+++
+++/* the next packet from the server, waited for up to 30 s */
+++static void rx_get(Vdisk *d, uint8_t pkt[PKT])
+++{
+++    int i;
+++
+++    for (i = 0; ; i++) {
+++        hcall(d->qts, LDC_RX_GET_STATE, VDISK_LDC, 0, 0);
+++        /* the queue is empty as long as the entry at our head is */
+++        qtest_memread(d->qts, RXQ + d->rx, pkt, PKT);
+++        if (pkt[0]) {
+++            break;
+++        }
+++        g_assert_cmpint(i, <, 30000);
+++        g_usleep(1000);
+++    }
+++    qtest_memset(d->qts, RXQ + d->rx, 0, PKT);
+++    d->rx = (d->rx + PKT) % (RXQ_ENTRIES * PKT);
+++    hcall(d->qts, LDC_RX_SET_QHEAD, VDISK_LDC, d->rx, 0);
+++}
+++
+++/* a control message of the VIO handshake and its ACK */
+++static void vio_ctrl(Vdisk *d, uint16_t env, uint8_t *msg, size_t len)
+++{
+++    uint8_t pkt[PKT];
+++
+++    msg[0] = 1;
+++    msg[1] = 1;
+++    stw_be_p(msg + 2, env);
+++    stl_be_p(msg + 4, 0x1234);
+++    tx_msg(d, msg, len);
+++    hcall(d->qts, LDC_TX_SET_QTAIL, VDISK_LDC, d->tx, 0);
+++    rx_get(d, pkt);
+++    g_assert_cmpint(pkt[8], ==, 1);
+++    g_assert_cmpint(pkt[9], ==, VIO_ACK);
+++    g_assert_cmphex(lduw_be_p(pkt + 10), ==, env);
+++}
+++
+++/* queues, link and VIO handshake: the server is then ready for requests */
+++static void vdisk_connect(Vdisk *d)
+++{
+++    uint8_t ver[8] = { 0, 1, 0, 0 }, none[1] = { 0 }, pkt[PKT];
+++    uint8_t m[56];
+++
+++    d->tx = d->rx = d->pktseq = 0;
+++    d->seq = d->acked = 0;
+++    qtest_memset(d->qts, TXQ, 0, TXQ_ENTRIES * PKT);
+++    qtest_memset(d->qts, RXQ, 0, RXQ_ENTRIES * PKT);
+++    hcall(d->qts, LDC_TX_QCONF, VDISK_LDC, TXQ, TXQ_ENTRIES);
+++    hcall(d->qts, LDC_RX_QCONF, VDISK_LDC, RXQ, RXQ_ENTRIES);
+++    hcall(d->qts, LDC_SET_MAP_TABLE, VDISK_LDC, MAP_TABLE, MAP_ENTRIES);
+++
+++    tx_put(d, 1, 1, 0, ver, sizeof(ver));       /* VER 1.0 */
+++    tx_put(d, 1, 2, 1, none, 0);                /* RTS, unreliable mode */
+++    tx_put(d, 1, 4, 1, none, 0);                /* RDX */
+++    hcall(d->qts, LDC_TX_SET_QTAIL, VDISK_LDC, d->tx, 0);
+++    rx_get(d, pkt);
+++    g_assert_cmpint(pkt[1], ==, 2);             /* VER ACK */
+++    rx_get(d, pkt);
+++    g_assert_cmpint(pkt[2], ==, 3);             /* RTR */
+++
+++    memset(m, 0, sizeof(m));                    /* VER 1.1, a disk */
+++    stw_be_p(m + 8, 1);
+++    stw_be_p(m + 10, 1);
+++    m[12] = 3;
+++    vio_ctrl(d, 1, m, 56);
+++    memset(m, 0, sizeof(m));                    /* ATTR: descriptor rings */
+++    m[8] = 3;
+++    stl_be_p(m + 12, 512);
+++    stq_be_p(m + 32, DATA_LEN / 512);
+++    vio_ctrl(d, 2, m, 56);
+++    memset(m, 0, sizeof(m));                    /* DRING_REG */
+++    stl_be_p(m + 16, RING_LEN);
+++    stl_be_p(m + 20, DSIZE);
+++    stl_be_p(m + 28, 1);
+++    stq_be_p(m + 32, RING);
+++    stq_be_p(m + 40, RING_LEN * DSIZE);
+++    vio_ctrl(d, 3, m, 48);
+++    memset(m, 0, sizeof(m));                    /* RDX */
+++    vio_ctrl(d, 5, m, 56);
+++    qtest_memset(d->qts, TXQ, 0, d->tx);        /* empty packets again */
+++}
+++
+++/* ring element i: a request with its buffer */
+++static void desc_ready(Vdisk *d, int i, uint8_t op, uint64_t buf, uint64_t len)
+++{
+++    uint8_t e[DSIZE] = { DESC_READY };
+++
+++    e[0x10] = op;
+++    e[0x11] = 0xff;                             /* the whole disk */
+++    stl_be_p(e + 0x14, 0xffffffff);             /* status, to be written */
+++    stq_be_p(e + 0x20, len);
+++    stl_be_p(e + 0x28, 1);
+++    stq_be_p(e + 0x30, buf);
+++    stq_be_p(e + 0x38, len);
+++    qtest_memwrite(d->qts, SHM + RING + i * DSIZE, e, DSIZE);
+++}
+++
+++/* the elements from start to end are ready */
+++static void tx_dring_data(Vdisk *d, uint32_t start, uint32_t end)
+++{
+++    uint8_t m[56] = { 2, 1, 0, VIO_DRING_DATA };
+++
+++    stl_be_p(m + 4, 0x1234);
+++    stq_be_p(m + 8, ++d->seq);
+++    stq_be_p(m + 16, 1);
+++    stl_be_p(m + 24, start);
+++    stl_be_p(m + 28, end);
+++    tx_msg(d, m, sizeof(m));
+++}
+++
+++/* the answer to the next DRING_DATA in order */
+++static void rx_dring_data(Vdisk *d, uint8_t subtype)
+++{
+++    uint8_t pkt[PKT];
+++
+++    rx_get(d, pkt);
+++    g_assert_cmpint(pkt[8], ==, 2);
+++    g_assert_cmpint(pkt[9], ==, subtype);
+++    g_assert_cmphex(ldq_be_p(pkt + 16), ==, ++d->acked);
+++}
+++
+++static void check_done(Vdisk *d, int i, uint64_t len)
+++{
+++    uint8_t e[DSIZE];
+++
+++    qtest_memread(d->qts, SHM + RING + i * DSIZE, e, DSIZE);
+++    g_assert_cmpint(e[0], ==, DESC_DONE);
+++    g_assert_cmpint(ldl_be_p(e + 0x14), ==, 0);
+++    g_assert_cmpint(ldq_be_p(e + 0x20), ==, len);
+++}
+++
+++/* block n starts with its number */
+++static void check_data(Vdisk *d)
+++{
+++    int i;
+++
+++    for (i = 0; i < DATA_LEN; i += DATA_LEN / 8) {
+++        g_assert_cmphex(qtest_readq(d->qts, SHM + DATA_BUF + i), ==,
+++                        0x5600000000000000ULL + i / 512);
+++        qtest_writeq(d->qts, SHM + DATA_BUF + i, 0);
+++    }
+++}
+++
+++/*
+++ * Two calls in a row: the messages up to the transmit tail @first, and, as
+++ * soon as the server has taken ring element @elem, the rest with FILLER
+++ * empty packets behind it. The server's thread starts the read of the first
+++ * call and then cannot get the BQL before the second call is through its
+++ * packets. By then the read has finished, after the bottom half for the
+++ * second call's message was scheduled.
+++ */
+++static void send_pair(Vdisk *d, uint32_t first, int elem)
+++{
+++    uint32_t size = TXQ_ENTRIES * PKT, last = d->tx;
+++
+++    d->tx = (d->tx + FILLER * PKT) % size;
+++    mb_call(d->qts, 0, LDC_TX_SET_QTAIL, VDISK_LDC, first, 0);
+++    mb_call(d->qts, 1, LDC_TX_SET_QTAIL, VDISK_LDC, d->tx, 0);
+++    qtest_writeq(d->qts, RAM_BASE + MB_CALL(1) + MB_WAITVAL,
+++                 (uint64_t)DESC_READY << 56);
+++    qtest_writeq(d->qts, RAM_BASE + MB_CALL(1) + MB_WAIT,
+++                 SHM + RING + elem * DSIZE);
+++    mb_go(d->qts);
+++    /* the queue is all empty packets again: at most 4 messages, before last */
+++    if (last >= 4 * PKT) {
+++        qtest_memset(d->qts, TXQ + last - 4 * PKT, 0, 4 * PKT);
+++    } else {
+++        qtest_memset(d->qts, TXQ, 0, 4 * PKT);
+++        qtest_memset(d->qts, TXQ + size - 4 * PKT, 0, 4 * PKT);
+++    }
+++}
+++
+++static void vdisk_start(Vdisk *d)
+++{
+++    g_autofree uint8_t *buf = g_malloc0(VDISK_SIZE);
+++    int fd, i;
+++
+++    memset(d, 0, sizeof(*d));
+++    for (i = 0; i < VDISK_SIZE / 512; i++) {
+++        stq_be_p(buf + 512 * i, 0x5600000000000000ULL + i);
+++    }
+++    fd = g_file_open_tmp("sun4v-ldom-disk-XXXXXX", &d->img, NULL);
+++    g_assert_cmpint(fd, >=, 0);
+++    g_assert_cmpint(write(fd, buf, VDISK_SIZE), ==, VDISK_SIZE);
+++    close(fd);
+++
+++    d->fw = write_fw(FW_MAILBOX);
+++    d->qts = qtest_initf("-machine sun4v-ldom -accel tcg -nodefaults -m 256 "
+++                         "-bios %s -blockdev driver=file,node-name=d0,"
+++                         "filename=%s -device sun4v-vdisk,drive=d0,"
+++                         "cfg-handle=0", d->fw, d->img);
+++    wait_done(d->qts);
+++    for (i = 0; i <= 2; i++) {
+++        g_assert_cmphex(status(d->qts, i), ==, HV_EOK);
+++    }
+++    for (i = 0; i < MAP_ENTRIES; i++) {         /* every permission, 8 KB */
+++        qtest_writeq(d->qts, MAP_TABLE + 16 * i, (SHM + 0x2000 * i) | 0x7f0);
+++        qtest_writeq(d->qts, MAP_TABLE + 16 * i + 8, 0);
+++    }
+++}
+++
+++static void vdisk_end(Vdisk *d)
+++{
+++    qtest_quit(d->qts);
+++    unlink(d->fw);
+++    unlink(d->img);
+++    g_free(d->fw);
+++    g_free(d->img);
+++}
+++
+++/* a message arrives while the server runs a GET_VTOC behind a read */
+++static void test_vdisk_label_op(void)
+++{
+++    Vdisk d;
+++    uint32_t first;
+++    int i;
+++
+++    vdisk_start(&d);
+++    vdisk_connect(&d);
+++    for (i = 0; i < VDISK_ROUNDS; i++) {
+++        desc_ready(&d, 0, VD_OP_BREAD, DATA_BUF, DATA_LEN);
+++        desc_ready(&d, 1, VD_OP_GET_VTOC, VTOC_BUF, VTOC_LEN);
+++        desc_ready(&d, 2, VD_OP_GET_VTOC, VTOC_BUF + 0x200, VTOC_LEN);
+++        tx_dring_data(&d, 0, 1);
+++        first = d.tx;
+++        tx_dring_data(&d, 2, 2);
+++        send_pair(&d, first, 1);
+++        rx_dring_data(&d, VIO_ACK);
+++        rx_dring_data(&d, VIO_ACK);
+++        check_done(&d, 0, DATA_LEN);
+++        check_done(&d, 1, VTOC_LEN);
+++        check_done(&d, 2, VTOC_LEN);
+++        check_data(&d);
+++    }
+++    vdisk_end(&d);
+++}
+++
+++/*
+++ * The same with a message in front of the GET_VTOC that names an element
+++ * which is not ready: its NACK, sent inside the GET_VTOC, ends the connection
+++ */
+++static void test_vdisk_label_op_nack(void)
+++{
+++    Vdisk d;
+++    uint32_t first;
+++    int i;
+++
+++    vdisk_start(&d);
+++    for (i = 0; i < VDISK_ROUNDS; i++) {
+++        vdisk_connect(&d);
+++        desc_ready(&d, 0, VD_OP_BREAD, DATA_BUF, DATA_LEN);
+++        qtest_memset(d.qts, SHM + RING + 1 * DSIZE, 0, DSIZE);
+++        desc_ready(&d, 2, VD_OP_GET_VTOC, VTOC_BUF, VTOC_LEN);
+++        desc_ready(&d, 3, VD_OP_GET_VTOC, VTOC_BUF + 0x200, VTOC_LEN);
+++        tx_dring_data(&d, 0, 0);
+++        tx_dring_data(&d, 1, 1);
+++        tx_dring_data(&d, 2, 2);
+++        first = d.tx;
+++        tx_dring_data(&d, 3, 3);
+++        send_pair(&d, first, 2);
+++        rx_dring_data(&d, VIO_ACK);
+++        rx_dring_data(&d, VIO_NACK);
+++        check_done(&d, 0, DATA_LEN);
+++        check_data(&d);
+++    }
+++    vdisk_end(&d);
+++}
+++
++ int main(int argc, char **argv)
++ {
++     g_test_init(&argc, &argv, NULL);
++@@ -474,5 +959,7 @@ int main(int argc, char **argv)
++     }
++     qtest_add_func("sun4v-ldom/console-no-client", test_console_no_client);
++     qtest_add_func("sun4v-ldom/ctx0-indexes", test_ctx0_indexes);
+++    qtest_add_func("sun4v-ldom/vdisk-label-op", test_vdisk_label_op);
+++    qtest_add_func("sun4v-ldom/vdisk-label-op-nack", test_vdisk_label_op_nack);
++     return g_test_run();
++ }
 diff --git a/debian/pve-qemu-kvm.lintian-overrides b/debian/pve-qemu-kvm.lintian-overrides
 index 6fb5116..799c744 100644
 --- a/debian/pve-qemu-kvm.lintian-overrides
