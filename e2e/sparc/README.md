@@ -3385,6 +3385,65 @@ Not done: a 9G install of Solaris 2.5.1 (Solaris 8 and 9 are tested with the 9G 
 a 3G one not tried); the in-guest `format` route for a
 blank second disk.
 
+### Disk layout (`--layout`)
+
+`install --layout "/=4G,swap=1G,/export/home=rest"` or `--layout single` (#903) sets the slices of a
+Solaris 2.6, 7, 8, 9 or 10 install; the option is described in the lab install guide, "Disk layout".
+`disk_layout.py` reads and checks it, a target's `layout` key has the installer's minimums and default swap,
+and the install scenario gets it as `LAYOUT` and types it into the installer's own menus. Without the
+option `LAYOUT` is empty and the answers are the same as before.
+
+What the menus do, seen in the installers (2026-12-30):
+
+- **Web Start (8 and 9):** `2 Modify a disk's partition table` at the layout menu, then a disk, the unit and a slice. In
+  megabytes the installer places a changed slice itself, once `/` behind `/export/home` at cylinder 7464, so
+  the scenario types start and size in cylinders. An empty name frees a slice. Nothing is checked before
+  `Done`: then it lists sizes over the disk, `must be at least N MB` and overlaps, and the scenario fails with
+  that text. It also compares the table and the last summary with the layout.
+- **Solaris 8's swap** is asked for before the menus (`Enter a swap slice size between 352MB and 7593MB` on
+  the SS-20), since the mini-root is copied to it; slice 1 can't be changed afterwards.
+- **Solaris 2.6, 7 and 10** (`scenarios/_suninstall_layout.py`): `F4` (Customize) at "File System and Disk Layout": mount point and size per slice, in MB. The
+  installer places the slices without gaps: `/` and swap (10: swap and `/`), then by number. The mount point may be changed only to
+  something valid, and the sizes must fit at every step, so the scenario empties the table first. A size below
+  the installer's minimum only gives a Warning after the summary; with `LAYOUT` it fails the run. The Warning about unused disk space (a layout without `rest`) is fine.
+  The scenario waits for the summary by itself (`Please wait ...` on the screen before it once got an extra F2, which
+  accepted the automatic layout), and compares the "Profile" screen with the layout before the installation.
+- **sun4m and 4 GB (Solaris 9):** Web Start takes a `/` beyond 4 GB in its menus, and the installation then ends in a root shell
+  without a message; `/tmp/install_log` has `cylinder range (1093-16202) for filesystem / exceeds allowable
+  cylinder for this system (8739)`. 8739 cylinders of 480 KB are the first 4 GB of the disk. `pfinstall -D` (a
+  dry run) in that shell: a `/` that ends at 8739 is taken, at 8740 refused; swap, `/usr`, `/var` and `/export/home`
+  can be beyond it. Solaris 7's and 8's installers start the installation with a `/` beyond 4 GB (5000 MB, the whole 9G disk) without
+  a word; whether such a system boots was not tried. So `root_end` is 4096 for all sun4m targets, `disk_layout.py` refuses more, and the
+  scenario now fails at that shell with the log's `ERROR` lines instead of waiting for its timeout.
+- **Order on the disk:** `/`, swap, then the others, so that `/` can have the whole 4 GB; the automatic layout has
+  swap first. Solaris 8 makes swap first, and Solaris 10's installer places it there by itself.
+
+Tested in the PVE test container on the lab host (published pve-qemu-kvm 11.1.3-7+wsh14, one guest at a time),
+2026-12-30, each with `--check` (sizes from `df -k` in KB, slices from `prtvtoc` in sectors):
+
+| Run | In the installed guest | Time |
+| --- | --- | --- |
+| `sol9-ss20 --layout "/=4G,swap=1G,/export/home=rest"` | `/` 4126710 KB (439816 used) on `s0` (0-8388479), swap `s1` 2097592 blocks (8388480-10486079), `/export/home` 2480118 KB on `s7` | 47.5 min |
+| `sol9-sun4u --layout single` | `/` 7737573 KB (791378 used) on `s0` (0-15725807), swap `s1` 1049312 blocks; no `/export/home` slice | 46.5 min |
+| `sol8-ss5 --layout "/=3G,/var=1G,/export/home=rest"` | swap `s1` 1049272 blocks (0-1049279), `/` 3078678 KB (706845 used) on `s0` (1049280-7340159), `/var` 984733 KB on `s3`, `/export/home` 2993742 KB on `s7` | 51.2 min |
+| `sol8-sun4u --layout "/=1G,swap=1G,/usr=2G,/var=500M,/export/home=rest"` | swap `s1` 2097632 blocks, `/` 1015542 KB (45660 used) on `s0`, `/usr` 2031101 KB (435347) on `s6`, `/var` 480311 KB on `s3`, `/export/home` 3622766 KB on `s7` | 43.8 min |
+| `sol10-sun4u --layout "/=8G,swap=2G,/var=1G,/export/home=rest"` | swap `s1` 4195280 blocks, `/` 8261837 KB (4402716 used) on `s0`, `/var` 1016423 KB on `s3`, `/export/home` 5160966 KB on `s7` | 84.4 min |
+| `sol7-ss20 --disk-size 9G --layout "/=1G,swap=2500M,/opt=500M,/export/home=rest"` | `/` 1015662 KB (205308 used) on `s0`, `/opt` 481054 KB on `s3`, `/export/home` 3597198 KB on `s7`; `swap -l` has 4194288 blocks of the 5120640 of `s1`: Solaris 7 uses 2 GB, so 2.6 and 7 refuse more (`swap_max`) | 20.9 min |
+| `sol9-ss5` without the option | the automatic layout: swap `s1` 0-1048319, `/` 1126542 KB on `s0` (1048320-3374399), `/export/home` 5992301 KB on `s7`; the label sector is byte for byte that of the disk stored before this change | 45.1 min |
+| `sol26-ss5 --layout "/=1G,/usr=600M,/export/home=rest"` (the 3G disk) | `/` 1016070 KB (22293 used) on `s0`, swap `s1` 525976 blocks, `/usr` 578663 KB (152500) on `s6`, `/export/home` 860183 KB on `s7` | 12.0 min |
+| `sol7-sun4u --layout single` (the 3G disk) | `/` 2525317 KB (307261 used) on `s0`, swap `s1` 525968 blocks; no `/usr` or `/export/home` slice | 16.3 min |
+| `sol10-sun4v-ldom --layout "/=8G,/var=1G,/export/home=rest"` (36 MB cylinders) | `/` 8277749 KB (4373419 used) on `s0`, swap `s1` 2138096 blocks, `/var` 1036655 KB on `s3`, `/export/home` 6062526 KB on `s7` | 100.6 min (busy host) |
+| `sol8-ss5 --layout "/=1.5G,swap=2500M,/export/home=rest"` | swap `s1` 5120640 blocks, of which `swap -l` has 4194288, `/` 1523022 KB (713402 used) on `s0`, `/export/home` 3585678 KB on `s7`; so `swap_max` is 2048 on every sun4m target too | 40.8 min |
+| Solaris 9 on the SS-20 with a 5000 MB `/`, past the check (the lab's own QEMU) | the run fails with the installer's `exceeds allowable cylinder for this system (8739)` right after the last question | 9.5 min |
+
+Two boots of Solaris 9 on sun4m hung at the kernel's banner with the CPU at 100% (the DVD on the SS-20; the first
+boot of an SS-5 install without `--layout`); the next try of each went through.
+
+Not run with `--layout`: `sol26-ss20`, `sol26-ss10`, `sol26-sun4u`, `sol7-ss5`, `sol7-ss10`, `sol8-ss20` and
+`sol9-ultra2`, which have the same installers as the targets above, and `sol8-ss5-prom`: its install stopped before
+the CD (Sun's PROM waited for a RARP reply; `sun_prom_ok` in `_sparc32.py`: Stop-A needs a keyboard, and
+`vga: serial0` has none).
+
 ### Solaris post-install
 
 Three options for the Solaris targets, after the first boot:

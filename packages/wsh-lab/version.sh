@@ -24,6 +24,7 @@ e2e/sparc/vgatext.py
 e2e/sparc/dos_tools.py
 e2e/sparc/dos_mem.py
 e2e/sparc/sunlabel.py
+e2e/sparc/disk_layout.py
 e2e/sparc/mcp_server.py
 e2e/sparc/dbus_audio.py
 e2e/sparc/scenarios

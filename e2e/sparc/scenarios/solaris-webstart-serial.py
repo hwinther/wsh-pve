@@ -56,7 +56,17 @@ Variables:
   SWAPS                   "scsi6=local:iso/<Software 1 of 2> scsi6=local:iso/<Software 2 of 2>": the
                           CDs, in order, for the "Please insert" prompts (install.py passes them)
   DISK                    the boot disk as Solaris names it         (c0t3d0; sun4u's IDE disk: c0t0d0)
+  LAYOUT                  the slices instead of the automatic layout, as disk_layout.dumps() writes them:
+                          "swap=512 /=4096 /export/home=rest" (MB)  (none)
   PROMPT_TIMEOUT          seconds to wait for the next prompt      (3600: package installation)
+
+LAYOUT goes into the installer's own menu, "Modify a disk's partition table" (set_layout): by cylinders,
+because there the start of a slice is asked for too; by MB the installer places a changed slice where it
+finds room, / behind /export/home in one try. The slices go on the disk in LAYOUT's order. Solaris 8's swap
+slice is made before the mini-root is copied to it, and can't be changed afterwards: its size is the answer to
+that question. The installer checks a layout only at Done, and Solaris 9's summary before the installation is
+compared with LAYOUT. Even then the installation can refuse it (on sun4m a / that ends beyond 4 GB) and leave a
+root shell without a word: gave_up().
 
 Prompts are matched on the last lines of the screen, in the order of prompts(); an unknown prompt
 fails the run with the screen in the evidence rather than guessing.
@@ -64,12 +74,13 @@ fails the run with the screen in the evidence rather than guessing.
 import re
 import time
 
+import disk_layout
 from _sparc32 import DEFAULTS as BASE, ESP, prom_boot, qemu_args as sparc32_args
 from _sparc64 import FIRMWARE_BANNER
 
 DEFAULTS = {**BASE, "VGA": "none", "HOSTNAME": "solaris", "IP": "10.0.2.15", "NETMASK": "255.255.255.0",
             "TIMEZONE": "MET", "ROOT_PASSWORD": "", "SOFTWARE": "2", "SWAPS": "", "DISK": "c0t3d0",
-            "PROMPT_TIMEOUT": "3600"}
+            "LAYOUT": "", "PROMPT_TIMEOUT": "3600"}
 # Solaris's reboot on sun4u with openbios-sparc64 before patch 0030: the firmware's `boot` service
 # returns, the kernel panics and exits to `0 >`
 REBOOT_RETURNED = r"reboot call returned"
@@ -90,7 +101,8 @@ HINT = r'\s*\{"[^{}]*\}'
 PROMPT_END = r"(?:[:?\]>]|\[[^\]]*\]|\([a-z]+(?:/[a-z]+)+\))(?:" + HINT + r")?\s*$"
 # Prompts without such an ending: Solaris 9 9/05's license question ("Enter 'y' to accept the license
 # agreement. Enter 'n' to decline the license agreement and exit the install.")
-PROMPT_END_BARE = r"exit the install\.\s*$"
+# and the root shell an installation that failed leaves
+PROMPT_END_BARE = r"exit the install\.\s*$|^#\s*$"
 # "Please insert the Solaris 8 Software 1 of 2 CD." (before the install), "Please insert the CD for
 # Solaris 8 Software 2 of 2 (SPARC Platform Edition)." (after the first CD's packages); 8 2/02 asks
 # for the first one as "Please insert the first Solaris Software disc from which you will install ...",
@@ -117,17 +129,19 @@ def waits_for_input(screen):
     return bool(re.search(PROMPT_END, last) or re.search(PROMPT_END_BARE, last))
 
 
-def wait_prompt(m, since, timeout):
-    """Wait until output came after serial cursor `since` and the console settled on a prompt."""
+def wait_prompt(m, since, timeout, expect="", settle=3):
+    """Wait until output came after serial cursor `since` and the console settled on a prompt (the one
+    `expect` matches, if given)."""
     end = time.time() + timeout
     while True:
-        m.quiet(3, timeout)
+        m.quiet(settle, timeout)
         screen = m.screen_text()
-        if m.serial_cursor() > since and waits_for_input(screen):
+        if m.serial_cursor() > since and waits_for_input(screen) and re.search(expect, tail(screen)):
             return screen
         if time.time() > end:
-            raise RuntimeError(f"no prompt within {timeout}s; the screen:\n{screen}")
-        time.sleep(2)
+            raise RuntimeError(f"no prompt {expect!r} within {timeout}s; the screen:\n{screen}" if expect else
+                               f"no prompt within {timeout}s; the screen:\n{screen}")
+        time.sleep(min(settle, 2))
 
 
 def answer(m, text, title=None):
@@ -140,9 +154,35 @@ def answer(m, text, title=None):
     return cursor + len(text) + 6
 
 
+# The partition menu ("Modify a disk's partition table")
+MENU = r"'Done' to proceed with the install \[\d\]:$"
+PICK_DISK = r"Select a disk to modify, .* \[\d\]:$"
+PICK_UNIT = r"Configure using Megabytes or Cylinders \[\d\]:$"
+PICK_SLICE = r"Select a slice to modify, .* \[8\]:$"
+# " 0.  /             1136 MB  1136 MB", " 3.  Unused"; by cylinders " 0.  /  1092 Cyl  8738 Cyls  2346 Cyls"
+SLICE_ROW = r"^ *([0-7])\.  (\S+)(?: +(\d+) (?:MB|Cyls?))?(?: +(\d+) (?:MB|Cyls?))?(?: +(\d+) Cyls?)? *$"
+# the summary before the installation: "c0t3d0s0 / 4096 MB"; its sizes may be off by the rounding to cylinders
+SUMMARY_SLACK = 2  # MB
+SUMMARY_ROW = r"^\W*{disk}s(\d) +(\S+) +(\d+) MB *$"
+
+
+def slice_table(screen):
+    """(the disk's size, {slice: (name, [numbers])}) of the last slice table on the screen, in the
+    table's unit (MB or cylinders)."""
+    table = screen[screen.rfind("Disk Name"):]
+    total = re.search(r"TotalSpace(?:Cyl)? +(\d+)", table)
+    if not total:
+        raise RuntimeError(f"no slice table on the screen:\n{screen}")
+    rows = {int(row[0]): (row[1], [int(x) for x in row[2:] if x]) for row in re.findall(SLICE_ROW, table, re.M)}
+    return int(total[1]), rows
+
+
 class Installer:
     def __init__(self, m, v):
         self.m, self.v = m, v
+        self.layout = disk_layout.loads(v.get("LAYOUT", ""))
+        self.laid_out = False
+        self.mini_root = False  # the installer runs from the swap slice mini_root() made
         self.swaps = [tuple(x.split("=", 1)) for x in v["SWAPS"].split()]
         self.cd, self.mark = None, None  # the CD whose products are on screen, and its [X]/[-]/[ ]
 
@@ -189,6 +229,81 @@ class Installer:
             if rows:
                 self.mark = rows[-1]
 
+    def ask(self, text, expect):
+        """Type `text` and wait for the prompt `expect`; the screen."""
+        return wait_prompt(self.m, answer(self.m, text), 300, expect, settle=1)
+
+    def set_layout(self, screen):
+        """At the file system menu: LAYOUT's slices into the installer's table, back to the menu, and its
+        default, Done. Without LAYOUT only the default: the automatic layout."""
+        if not self.layout:
+            return ""
+        if self.laid_out:
+            raise RuntimeError(f"the installer is back at the layout menu:\n{screen}")
+        self.laid_out = True
+        self.m.snap("automatic file system layout")
+        disks = self.ask("2", PICK_DISK)
+        found = re.search(rf"^ *(\d+)\. +{re.escape(self.v['DISK'])} *$", disks, re.M)
+        if not found:
+            raise RuntimeError(f"no {self.v['DISK']} in the list of disks:\n{disks}")
+        self.ask(found[1], PICK_UNIT)
+        total_mib, _ = slice_table(self.ask("1", PICK_SLICE))
+        self.ask("8", PICK_DISK)
+        self.ask(found[1], PICK_UNIT)
+        total_cyl, rows = slice_table(self.ask("2", PICK_SLICE))
+        # Solaris 8: the swap slice stays as mini_root() made it
+        keep = {disk_layout.SWAP: rows[1][1][1]} if self.mini_root else {}
+        want = disk_layout.cylinders(self.layout, total_mib, total_cyl, keep)
+        numbers = disk_layout.slices(self.layout)
+        for i, (name, _) in rows.items():  # what the automatic layout has and LAYOUT hasn't
+            if name != "Unused" and i not in numbers.values():
+                self.ask(str(i), r"Enter new slice name:$")
+                self.ask("", PICK_SLICE)
+        for name, (start, size) in want.items():
+            if name in keep:
+                continue
+            self.ask(str(numbers[name]), r"Enter new slice name:$")
+            self.ask(name, r"Enter new start cylinder \[\d*\]:$")
+            self.ask(str(start), r"Enter new slice size \(in Cyls\) \[\d*\]:$")
+            screen = self.ask(str(size), PICK_SLICE)
+        self.check_table(screen, want, numbers)
+        self.m.snap("file system layout as asked for")
+        self.ask("8", PICK_DISK)
+        self.ask("", MENU)
+        return ""
+
+    def check_table(self, screen, want, numbers):
+        """The installer's table has the wanted slices and no others, none below its minimum size."""
+        _, rows = slice_table(screen)
+        got = {name: (i, *n[:2]) for i, (name, n) in rows.items() if name != "Unused"}
+        if got != {name: (numbers[name], *want[name]) for name in want}:
+            raise RuntimeError(f"the installer's table isn't the layout {want}:\n{screen}")
+        small = [f"{name} ({n[1]} of {n[2]} cylinders)" for name, n in rows.values() if len(n) > 2 and n[1] < n[2]]
+        if small:
+            raise RuntimeError(f"too small for this install: {', '.join(small)}\n{screen}")
+
+    def gave_up(self, screen):
+        """The root shell instead of the package installation: the reason is only in the installer's log."""
+        self.m.snap("the installation failed")
+        since = answer(self.m, "grep ERROR /tmp/install_log")
+        raise RuntimeError(f"the installation failed:\n{wait_prompt(self.m, since, 60)}")
+
+    def layout_errors(self, screen):
+        raise RuntimeError(f"the installer refuses the layout:\n{screen}")
+
+    def confirm(self, screen):
+        """The summary before the installation: with LAYOUT, its file systems are the ones asked for (Solaris
+        9's; Solaris 8's lists none, there check_table() saw them last)."""
+        if self.layout and "File Systems:" in screen:
+            row = SUMMARY_ROW.format(disk=re.escape(self.v["DISK"]))
+            got = {name: (int(i), int(size)) for i, name, size in re.findall(row, screen, re.M)}
+            numbers = disk_layout.slices(self.layout)
+            wrong = [n for n, size in self.layout.items() if n not in got or got[n][0] != numbers[n]
+                     or (size is not None and abs(got[n][1] - size) > SUMMARY_SLACK)]
+            if wrong or len(got) != len(numbers):
+                raise RuntimeError(f"the summary isn't the layout {disk_layout.text(self.layout)}:\n{screen}")
+        return "y"
+
     def locale(self, screen, what):
         rx = r"(\d+)\s+POSIX\b" if what == "region" else r"(\d+)\.\s+English \(POSIX C\)"
         found = re.search(rx, screen)
@@ -223,7 +338,10 @@ def prompts(inst, v):
         (r"Power Management.*\(y/n\) \[[yn]\]\?$", "n", "no power management"),
         (r"Enter 'y' to apply these values .*\(y/n\):$", "y", "system identification"),
         # the installer
+        (r"(?:check your disk\(s\)|enter a larger value|disk's capacity|errors were detected in your disk layout).*"
+         r"<Press ENTER to continue>$", inst.layout_errors, None),
         (r"<Press ENTER to continue>$", "", None),
+        (r" #$", inst.gave_up, None),
         # Solaris 9's installer options: no reboot (it ends at a prompt instead) and no eject
         (r"Reboot automatically after software installation \[y\]\?$", "n", None),
         (r"Eject a CD/DVD automatically after software installation \[y\]\?$", "n", None),
@@ -250,8 +368,9 @@ def prompts(inst, v):
         (r"Default Packages or Custom Packages \[1\]$", "1", None),
         (rf"Layout file systems on disk {re.escape(v['DISK'])} \(bootdisk\) \(y/n\) \[y\]\?$", "y", None),
         (r"Enter y to preserve data or n to skip data preservation\. \[n\]$", "n", None),  # Solaris 9
-        (r"or 'Done' to proceed with the install \[\d\]:$", "", "file system layout"),  # Done: 3 (8), 4 (9)
-        (r"Enter 'y' to accept these values and start the installation.*\(y/n\):$", "y", "start the installation"),
+        (r"or 'Done' to proceed with the install \[\d\]:$", inst.set_layout, "file system layout"),  # Done: 3 (8), 4 (9)
+        (r"Enter 'y' to accept these values and start the installation.*\(y/n\):$", inst.confirm,
+         "start the installation"),
         # after each CD's packages (the default is Done), the media for Software 2 of 2 ("Media [1]:"
         # above), and the end
         (r"information, or enter \d to continue \[\d\]:$", "", "installation details"),
@@ -279,10 +398,14 @@ def mini_root(m, v):
     false), where the mini-root's slice is booted by path. On sun4u with firmware before openbios 0030
     the reboot ends in a panic at `0 >`, and the VM is power-cycled first (the docstring)."""
     answer(m, "y", "format the boot disk")
-    for rx, reply, title in [(r"Enter a swap slice size between .*\[\?\]", "", "swap slice size"),
+    swap = disk_layout.loads(v.get("LAYOUT", "")).get(disk_layout.SWAP) or ""
+    for rx, reply, title in [(r"Enter a swap slice size between .*\[\?\]", str(swap), "swap slice size"),
                              (r"Can the swap slice start at the beginning of the disk\s+\[y,n,\?,q\]", "y", None),
                              (r"Is this OK\s+\[y,n,\?,q\]", "y", "swap slice")]:
-        m.expect(rx, 900)
+        seen = m.expect(rx, 900)
+        limits = re.search(r"between (\d+)MB and (\d+)MB", seen.group(0)) if reply and reply != "y" else None
+        if limits and not int(limits[1]) <= int(reply) <= int(limits[2]):
+            raise RuntimeError(f"swap {reply} MB: the installer takes {limits[1]}-{limits[2]} MB")
         m.quiet(1, 60)
         answer(m, reply, title)
     m.expect(r"Rebooting to continue the installation", 1800)
@@ -321,6 +444,7 @@ def run(m, v):
     # Up to command line mode: the Solaris 8 Installation CD's mini-root first; the Solaris 9 DVD
     # runs Web Start from the DVD after asking for the language, the locale (a paged list, 0 is
     # English C) and the terminal type
+    from_swap = False
     while True:
         # 8 1/01 asks "... c0t3d0? [y,n,?,q]", 8 2/02 without the question mark
         i = m.expect_any([rf"Do you want to format /dev/dsk/{re.escape(v['DISK'])}\??\s+\[y,n,\?,q\]",
@@ -329,6 +453,7 @@ def run(m, v):
         m.quiet(1, 60)
         if i == 0:
             mini_root(m, v)
+            from_swap = True
         elif i in (1, 2):
             answer(m, "0", ["", "language", "locale"][i])
         elif i == 3:
@@ -337,6 +462,7 @@ def run(m, v):
             break
 
     inst = Installer(m, v)
+    inst.mini_root = from_swap
     table = prompts(inst, v)
     since = m.serial_cursor()
     timeout = int(v["PROMPT_TIMEOUT"])

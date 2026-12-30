@@ -79,6 +79,10 @@ TARGETS: per target
   matrix_needs  "apt_cache": `pve_matrix.py install` installs it only with an apt cache (--apt-cache /
              WSH_LAB_APT_CACHE), which it hands the guest as --apt-proxy through a pinhole on its
              node's vmbr0; without one it skips it as it would a matrix_skip target
+  layout     `lab.py install --layout`: {swap: the automatic layout's (MB), min: {file system: MB}, disk (MB for
+             slices, where install.disk_mib() can't tell), swap_max, swap_first (the installer makes swap before
+             the rest) and swap_min, root_end (MB from the start of the disk / may reach)}; only the
+             targets whose install scenario answers the installer's layout menus (disk_layout.py)
   os_packages  {medium, product, tcx, ati, timeout}: `lab.py install --packages` adds packages from
              the target's own install CD (`medium`, back in its drive for one boot after the first boot)
              out of `product` (the package directory on its slice 0: Solaris_2.x/Product, or
@@ -571,6 +575,23 @@ SOL7_SUN4U_PACKAGES = {k: v for k, v in SOL7_PACKAGES.items() if k != "tcx"}  # 
 SOL8_SUN4U_PACKAGES = {"medium": "Sol8.0202.Sparc-Software_1of2.iso", "product": "Solaris_8/Product",
                        "ati": ["SUNWm64w", "SUNWm64cf"], "timeout": 2400}
 
+# --layout: what the installer wants per file system (`min`, MB, for the target's software group; / as it is
+# with the others in slices of their own: Web Start's "Minimum Size", read in its layout menu on
+# 2026-12-30), and the swap of its automatic layout. Together they are the automatic layout's /.
+# A target with an older release or a smaller software group has the same values: more than it needs.
+# 2.6 and 7: the "Customize Disk" screen's Minimum. Their own swap follows the memory (148 MB with 256).
+# Of a 2500 MB swap slice Solaris 7 and 8 on sun4m used 2048 (`swap -l`); the same limit for 2.6, 7 on sun4u and
+# Solaris 9 on sun4m.
+# Solaris 8 makes the swap slice before the rest and takes no less than `swap_min` (352 on the SS-20).
+# On sun4m Solaris 9's installation refuses a / that ends beyond 4 GB ("exceeds allowable cylinder for this
+# system"). 2.6, 7 and 8 say nothing; the same limit for them.
+SOL7_LAYOUT = {"swap": 256, "swap_max": 2048, "min": {"/": 21, "/usr": 222, "/var": 6, "/opt": 8}}  # End User
+SOL8_LAYOUT = {"swap": 512, "swap_first": True, "swap_min": 384,
+               "min": {"/": 82, "/usr": 1118, "/var": 32, "/opt": 17}}  # 2/02, Entire
+SOL9_LAYOUT = {"swap": 512, "min": {"/": 113, "/usr": 973, "/var": 36, "/opt": 15}}  # 9/05, End User
+SUN4M = {"root_end": 4096, "swap_max": 2048}
+SOL10_LAYOUT = {"swap": 1024, "min": {"/": 602, "/usr": 4392, "/var": 158, "/opt": 158}}  # 1/13, Entire
+
 SOLARIS_SCRIPTED = {
     "method": "scripted",
     # solaris-install-serial.py's defaults: End User System Support, auto-layout, Networked with a
@@ -708,6 +729,7 @@ TARGETS = {
         "status": "automated",
         "profile": {**SPARC32, "machine": "SS-5", "memory": 256},
         "disk": sun_disk("3G", "9G"),  # 9G: tested 2026-11-17 (README.md, "Disk sizes")
+        "layout": {**SOL7_LAYOUT, **SUN4M},
         "media": [{"name": "solaris_2.6_598_sparc.iso", "drive": "scsi6"}],
         "boot": "scsi3",
         "hostname": "sol26-ss5",
@@ -725,6 +747,7 @@ TARGETS = {
         "status": "automated",
         "profile": {**SPARC32, "machine": "SS-20", "memory": 512},
         "disk": sun_disk("3G", "9G"),
+        "layout": {**SOL7_LAYOUT, **SUN4M},
         "media": [{"name": "solaris_2.6_598_sparc.iso", "drive": "scsi6"}],
         "boot": "scsi3",
         "hostname": "sol26-ss20",
@@ -741,6 +764,7 @@ TARGETS = {
         "status": "automated",
         "profile": {**SPARC32, "machine": "SS-10", "memory": 512},
         "disk": sun_disk("3G"),
+        "layout": {**SOL7_LAYOUT, **SUN4M},
         "media": [{"name": "solaris_2.6_598_sparc.iso", "drive": "scsi6"}],
         "boot": "scsi3",
         "hostname": "sol26-ss10",
@@ -900,6 +924,7 @@ TARGETS = {
         "status": "automated",
         "profile": {**SPARC32, "machine": "SS-5", "memory": 256},
         "disk": sun_disk("3G", "9G"),  # 9G: tested 2026-11-18 (README.md, "Disk sizes")
+        "layout": {**SOL7_LAYOUT, **SUN4M},
         "media": [{"name": "Sol7.399InstallationSparc.iso", "drive": "scsi6"}],
         "boot": "scsi3",
         "hostname": "sol7-ss5",
@@ -916,6 +941,7 @@ TARGETS = {
         "status": "automated",
         "profile": {**SPARC32, "machine": "SS-20", "memory": 512},
         "disk": sun_disk("3G", "9G"),  # 9G: tested 2026-11-18 (README.md, "Disk sizes")
+        "layout": {**SOL7_LAYOUT, **SUN4M},
         "media": [{"name": "Sol7.399InstallationSparc.iso", "drive": "scsi6"}],
         "boot": "scsi3",
         "hostname": "sol7-ss20",
@@ -932,6 +958,7 @@ TARGETS = {
         "status": "automated",
         "profile": {**SPARC32, "machine": "SS-10", "memory": 512},
         "disk": sun_disk("3G"),
+        "layout": {**SOL7_LAYOUT, **SUN4M},
         "media": [{"name": "Sol7.399InstallationSparc.iso", "drive": "scsi6"}],
         "boot": "scsi3",
         "hostname": "sol7-ss10",
@@ -960,6 +987,7 @@ TARGETS = {
                     "prom_env": {"auto-boot?": "false"}},
         "profile": {**SPARC32, "machine": "SS-20", "memory": 512},
         "disk": sun_disk("9G"),
+        "layout": {**SOL8_LAYOUT, **SUN4M},
         "media": [{"name": "sun-solaris-8-0101-installation-sparc.iso", "drive": "scsi6"},
                   {"name": "sun-solaris-8-0101-software-cd1-sparc.iso", "drive": "scsi6", "at": "scenario"},
                   {"name": "sun-solaris-8-0101-software-cd2-sparc.iso", "drive": "scsi6", "at": "scenario"}],
@@ -980,6 +1008,7 @@ TARGETS = {
                     "timeout": 7200, "root_password": True, "prom_env": {"auto-boot?": "false"}},
         "profile": {**SPARC32, "machine": "SS-20", "memory": 512},
         "disk": sun_disk("9G"),
+        "layout": {**SOL9_LAYOUT, **SUN4M},
         "media": [{"name": "SOL_9_SPARC_DVD.iso", "drive": "scsi6"}],
         "boot": "scsi3",
         "hostname": "sol9-ss20",
@@ -998,6 +1027,7 @@ TARGETS = {
                     "timeout": 7200, "root_password": True, "prom_env": {"auto-boot?": "false"}},
         "profile": {**SPARC32, "machine": "SS-5", "memory": 256},
         "disk": sun_disk("9G"),
+        "layout": {**SOL8_LAYOUT, **SUN4M},
         "media": [{"name": "Sol8.0202.Sparc.iso", "drive": "scsi6"},
                   {"name": "Sol8.0202.Sparc-Software_1of2.iso", "drive": "scsi6", "at": "scenario"},
                   {"name": "Sol8.0202.Sparc-Software_2of2.iso", "drive": "scsi6", "at": "scenario"}],
@@ -1018,6 +1048,7 @@ TARGETS = {
                     "timeout": 7200, "root_password": True},
         "profile": {**SPARC32, "machine": "SS-5", "bios": "ss5.bin", "memory": 256},
         "disk": sun_disk("9G"),
+        "layout": {**SOL8_LAYOUT, **SUN4M},
         "media": [{"name": "Sol8.0202.Sparc.iso", "drive": "scsi6"},
                   {"name": "Sol8.0202.Sparc-Software_1of2.iso", "drive": "scsi6", "at": "scenario"},
                   {"name": "Sol8.0202.Sparc-Software_2of2.iso", "drive": "scsi6", "at": "scenario"}],
@@ -1040,6 +1071,7 @@ TARGETS = {
                     "timeout": 7200, "root_password": True, "prom_env": {"auto-boot?": "false"}},
         "profile": {**SPARC32, "machine": "SS-5", "memory": 256},
         "disk": sun_disk("9G"),
+        "layout": {**SOL9_LAYOUT, **SUN4M},
         "media": [{"name": "solaris-2.9-sparc.iso", "drive": "scsi6"}],
         "boot": "scsi3",
         "hostname": "sol9-ss5",
@@ -1205,6 +1237,7 @@ TARGETS = {
         # a blank image: the installer labels it (a plain image, not one of DISKS)
         "disk": {"bus": "ide0", "size": 16, "label": None},
         "device": "c0t0d0",  # the IDE disk as Solaris names it (the check's prtvtoc)
+        "layout": SOL10_LAYOUT,
         "media": [{"name": "sol-10-u11-ga-sparc-dvd.iso", "drive": "ide2"}],
         # The text installer on ttya with a static address (DHCP=no; `install` sets DHCP=yes for
         # --ip dhcp), root's password asked by the installer (root_password); at its reboot at the
@@ -1251,6 +1284,7 @@ TARGETS = {
                     "ostype": "solaris", "net0": "vnet", "serial0": "socket", "vga": "serial0"},
         "disk": {"bus": "scsi0", "size": 16, "label": None},  # a blank image: the installer labels it
         "device": "c0d0",  # the virtual disk as Solaris names it (vdc0)
+        "layout": {**SOL10_LAYOUT, "disk": 16308},  # its label: 453 cylinders of 36 MB
         "media": [{"name": "sol-10-u11-ga-sparc-dvd.iso", "drive": "scsi1"}],
         "install": {"scenario": "solaris10-install-sparc64.py",
                     "vars": {"MACHINE": "sun4v-ldom", "BOOT": "", "DHCP": "no"},
@@ -1295,6 +1329,7 @@ TARGETS = {
         "profile": {**SUN4U_SOLARIS},
         "disk": {"bus": "ide0", "size": 8, "label": None},  # a blank image: Web Start labels it
         "device": "c0t0d0",
+        "layout": SOL9_LAYOUT,
         "media": [{"name": "solaris-2.9-sparc.iso", "drive": "ide2"}],
         "boot": "ide0",
         "hostname": "sol9-sun4u",
@@ -1324,6 +1359,7 @@ TARGETS = {
         "profile": {**SUN4U_SOLARIS},
         "disk": {"bus": "ide0", "size": 8, "label": None},  # the Installation CD labels it
         "device": "c0t0d0",
+        "layout": SOL8_LAYOUT,
         "media": [{"name": "Sol8.0202.Sparc.iso", "drive": "ide2"},
                   {"name": "Sol8.0202.Sparc-Software_1of2.iso", "drive": "ide2", "at": "scenario"}],
         # --vga ati: the m64 X packages from Software 1 of 2 (back in ide2 for one boot), then the
@@ -1360,6 +1396,7 @@ TARGETS = {
         "profile": {**SUN4U_SOLARIS, "memory": 2048},
         "disk": sun_disk("3G", bus="ide0"),
         "device": "c0t0d0",
+        "layout": SOL7_LAYOUT,
         "media": [{"name": "Sol7.399InstallationSparc.iso", "drive": "ide2"}],
         "os_packages": SOL7_SUN4U_PACKAGES,
         "boot": "ide0",
@@ -1388,6 +1425,7 @@ TARGETS = {
         "profile": {**SUN4U_SOLARIS},
         "disk": sun_disk("3G", bus="ide0"),
         "device": "c0t0d0",
+        "layout": SOL7_LAYOUT,
         "media": [{"name": "solaris_2.6_598_sparc.iso", "drive": "ide2"}],
         "boot": "ide0",
         "hostname": "sol26-sun4u",
@@ -1616,6 +1654,7 @@ TARGETS = {
         # disk, as sol9-sun4u's, it labels itself)
         "disk": {**sun_disk("9G"), "bus": "scsi0"},
         "device": "c0t0d0",
+        "layout": SOL9_LAYOUT,
         "media": [{"name": "solaris-2.9-sparc.iso", "drive": "scsi6"}],
         "boot": "scsi0",
         "minutes": 38,

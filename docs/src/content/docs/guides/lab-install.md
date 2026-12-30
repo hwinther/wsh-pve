@@ -656,7 +656,7 @@ hash-checked dependencies:
 uv venv /opt/wsh-lab --python /usr/bin/python3
 uv pip install --python /opt/wsh-lab/bin/python --require-hashes -r e2e/sparc/lab-requirements.txt
 install -d /opt/wsh-lab/lab/scenarios
-install -m 644 e2e/sparc/{lab,recording,install,targets,targets_dos,vgatext,sunlabel,answer_media}.py /opt/wsh-lab/lab/
+install -m 644 e2e/sparc/{lab,recording,install,targets,targets_dos,vgatext,sunlabel,disk_layout,answer_media,guest_scripts,mirror,wisp_vm}.py /opt/wsh-lab/lab/
 install -m 644 e2e/sparc/scenarios/*.py /opt/wsh-lab/lab/scenarios/
 alias wsh-lab='/opt/wsh-lab/bin/python /opt/wsh-lab/lab/lab.py'
 ```
@@ -672,7 +672,7 @@ wsh-lab install sol26-ss5 --vmid 120 --check    # ~12 min
 
 Options: `--storage` (the VM's disk, `local`), `--media-storage` (`local`), `--bridge` (`vmbr0`),
 `--vlan`, `--ip` (an address or `dhcp`), `--netmask`, `--gateway`, `--dns`, `--domain` (see "Network"),
-`--name`, `--hostname`, `--disk-size` (`3G`, the default, or `9G`: see "Disk size"), `--data-disk GIB`
+`--name`, `--hostname`, `--disk-size` (`3G`, the default, or `9G`: see "Disk size"), `--layout` (the slices of a Solaris 2.6 to 10 install: see "Disk layout"), `--data-disk GIB`
 (a second disk, mounted on `/data`, or `/usr/local` with `--data-mount /usr/local`; Solaris only),
 `--post-install sun26gnu` or `wsh-sol-apps` and `--local-env` (Solaris 2.6 and 7: see "Packages under /usr/local"),
 `--packages PKG[,PKG...]` (Solaris 2.6 and 7, and 8 on sun4u: see "Packages from the install CD"),
@@ -735,7 +735,7 @@ wsh-lab boot-test tribblix-m34-sun4u --disk /mnt/os/disks/install-tribblix-m34-s
 ```
 
 `--export` stores only the target's default install (it refuses `--root-password`, `--user`,
-`--data-disk`, `--post-install`, `--packages`, `--script`, `--vga` and `--template`) and never replaces a file it didn't write itself.
+`--data-disk`, `--layout`, `--post-install`, `--packages`, `--script`, `--vga` and `--template`) and never replaces a file it didn't write itself.
 `boot-test` takes `--storage`, `--bridge`, `--name`, `--out` and `--keep` (keep the VM, stopped).
 
 ## Disk size
@@ -767,8 +767,45 @@ On `sol26-ss20` (512 MB of memory) swap is 295 MB and `/export/home` 6973 MB. So
 3G stays the default for Solaris 2.6 and 7 (End User fits it); Solaris 8 and 9 have only the 9G
 disk. `/` and `/usr` are as small as on the 3G disk (auto-layout sizes them for the software, End User
 System Support), so the extra space is all in `/export/home`. Software that installs under `/opt`
-or `/usr` needs a layout of its own (the installer's Customize) or a link into `/export/home`
+or `/usr` needs a layout of its own ("Disk layout" below) or a link into `/export/home`
 (for example `/usr/local` as a link to `/export/home/local`), or a `--data-disk` mounted there.
+
+### Disk layout
+
+Without an option every install takes the layout its installer suggests. On Solaris 8 and 9 that is `/`
+just big enough for the software (0.8 to 1.2 GB), 512 MB of swap and the rest on `/export/home`, too
+tight for OpenCSW or a compiler. `--layout` sets the slices instead:
+
+```sh
+wsh-lab install sol9-ss5 --vmid 120 --layout "/=4G,swap=1G,/export/home=rest"
+wsh-lab install sol9-sun4u --vmid 121 --layout single        # everything on / apart from swap
+wsh-lab install sol8-ss5 --vmid 122 --layout "/=2G,/var=1G,/opt=rest"
+```
+
+- **Names:** `/` (always needed), `swap`, `/usr`, `/var`, `/opt`, `/usr/local`, `/export` and
+  `/export/home`, at most six file systems and swap. A directory without a slice of its own is on the one
+  above it: with `single`, `/export/home` is a directory on `/`.
+- **Sizes** are in `G` or `M` (`4G`, `1.5G`, `512M`); the installer rounds them to whole cylinders. One entry
+  can be `rest`. Without one, what is left of the disk stays unused.
+- **Swap** without an entry has the size in the table. Solaris 8 makes the swap slice first and runs its installer
+  from it, so there it needs a size (384 MB or more), not `rest`. It can be 2 GB at most on
+  SPARCstations and with Solaris 2.6 and 7: they don't use more of the slice.
+- **SPARCstations: `/` ends within the first 4 GB of the disk.** Solaris 9's installer refuses it otherwise, so
+  the 9G disk can't have `single` there: use `"/=4G,/export/home=rest"`. On Solaris 8 the swap slice comes
+  before `/` on the disk and counts too: `/` and swap have 4 GB together. `/usr`, `/opt` and the others can be anywhere.
+
+| Target | swap without an entry | `/` with everything on it, at least |
+| --- | --- | --- |
+| Solaris 2.6 and 7 (`sol26-*`, `sol7-*`) | 256 MB | 257 MB |
+| Solaris 8 (`sol8-*`) | 512 MB | 1249 MB |
+| Solaris 9 (`sol9-*`) | 512 MB | 1137 MB |
+| Solaris 10 (`sol10-*`) | 1024 MB | 5310 MB |
+
+The layout is checked before a VM is made: the names, each size against what that release's installer
+wants for it, the total against the disk. The sizes go into the installer's own menus, which check them
+again before anything is copied. The VM's notes and `/etc/wsh-lab-target` have the layout, and `--check`
+looks at each mount point and swap in the installed guest. Other targets refuse the option and name
+those that take it. `--layout` can't be combined with `--export`.
 
 ### A second disk
 

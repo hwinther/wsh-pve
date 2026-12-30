@@ -9,6 +9,8 @@ same variables as solaris-boot-disk.py, the sparc32 one).
   COMMANDS       run at the root prompt and recorded                      (uname, prtconf, df, ifconfig)
   CHECK          a regex their output must contain, else the run fails    (none)
   COMMANDS_TIMEOUT  seconds COMMANDS may take                             (300)
+  MORE_COMMANDS  more commands, one per line                              (none)
+  MORE_EXPECT    a regex per MORE_COMMANDS line that its output must have (none)
   TIMEOUT        seconds from the start to the login prompt               (1200)
 
 A keyboard layout question on the way (a disk that never finished its first boot) is answered with F2.
@@ -18,7 +20,8 @@ import re
 from _sparc64 import DEFAULTS as BASE, GUESTS, login, power_off, qemu_args as sparc64_args, shell
 
 DEFAULTS = {**BASE, "MEM": "1024", "BOOT": "c", "ROOT_PASSWORD": "", "CHECK": "", "TIMEOUT": "1200",
-            "COMMANDS": "uname -a; prtconf | head -3; df -k; ifconfig -a", "COMMANDS_TIMEOUT": "300"}
+            "COMMANDS": "uname -a; prtconf | head -3; df -k; ifconfig -a", "COMMANDS_TIMEOUT": "300",
+            "MORE_COMMANDS": "", "MORE_EXPECT": ""}
 
 
 def qemu_args(v, out):
@@ -35,4 +38,12 @@ def run(m, v):
     m.snap("system state")
     if v["CHECK"] and not re.search(v["CHECK"], out):
         raise AssertionError(f"no {v['CHECK']!r} in the output of the commands:\n{out}")
+    for command, expect in zip(v["MORE_COMMANDS"].split("\n"), v["MORE_EXPECT"].split("\n")):
+        if not command:
+            continue
+        out, _ = shell(m, command, 300)
+        if not re.search(expect, out, re.M):
+            raise AssertionError(f"no {expect!r} in the output of `{command}`:\n{out}")
+    if v["MORE_COMMANDS"]:
+        m.snap("more checks")
     m.metrics["poweroff_s"] = round(power_off(m, g), 1)

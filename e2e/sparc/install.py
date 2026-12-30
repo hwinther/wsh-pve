@@ -2,7 +2,7 @@
 
     lab.py install sol26-ss5 --vmid 120 [--storage local] [--media-storage local] [--bridge vmbr0]
         [--name NAME] [--root-password PW] [--user NAME [--user-password PW]] [--hostname H] [--ip A]
-        [--disk-size 3G|9G] [--data-disk GIB [--data-mount /data|/usr/local]]
+        [--disk-size 3G|9G] [--layout NAME=SIZE,...|single] [--data-disk GIB [--data-mount /data|/usr/local]]
         [--post-install BUNDLE [--local-env]] [--packages PKG[,PKG...]] [--vga cg3|tcx|cg6|cg14|ati [--dbus-display]]
         [--script FILE [--script FILE ...] [--script-timeout S]]
         [--check [--export DIR]] [--template] [--keep-on-failure] [--allow-untested-media] [--timeout S] [--out DIR]
@@ -46,6 +46,7 @@ import threading
 import time
 
 import answer_media
+import disk_layout
 import guest_scripts
 import lab
 import sunlabel
@@ -300,6 +301,34 @@ def disk_choice(t, name):
         tested = f"tested with {', '.join(sizes)}" if sizes else "tested with its one disk only"
         raise SystemExit(f"--disk-size {name}: {t.get('title', 'this target')} is {tested}")
     return {**disk, "size": targets.DISKS[name]["size"], "geometry": targets.DISKS[name]["geometry"], "name": name}
+
+
+def disk_mib(disk):
+    """What a Solaris label leaves for slices on the target's first disk: the cylinders of its Sun label, or a
+    blank image less the 2 alternate cylinders of the label the installer writes (16 x 63 sectors each)."""
+    g = disk.get("geometry")
+    if g:
+        return g["ncyl"] * g["heads"] * g["sectors"] >> 11
+    return (disk["size"] << 10) - 2
+
+
+def layout_choice(t, a, disk):
+    """--layout as disk_layout.plan() checks it for the target ({name: MiB or None}), None without it.
+    Refuses (SystemExit) a target whose installer isn't driven through its layout menus (no "layout")."""
+    given = getattr(a, "layout", None)
+    if given is None:
+        return None
+    if not t.get("layout"):
+        have = ", ".join(n for n, x in targets.TARGETS.items() if x.get("layout"))
+        raise SystemExit(f"--layout: {a.target} always gets its installer's automatic layout (targets that take one: {have})")
+    try:
+        layout = disk_layout.plan(given, t["layout"], t["layout"].get("disk") or disk_mib(disk))
+    except disk_layout.LayoutError as e:
+        raise SystemExit(f"--layout: {e}")
+    mount = data_mount(a) if getattr(a, "data_disk", None) else None
+    if mount in layout:
+        raise SystemExit(f"--layout: {mount} is where --data-disk is mounted")
+    return layout
 
 
 def data_disk_bus(t):
@@ -656,7 +685,7 @@ STORED_BY = "lab.py install --check --export (wsh-pve e2e/sparc)"
 # What the stored disk must be: the target's default install, so that the boot test can log in with
 # the default password and the check needs nothing but the first disk
 EXPORT_REFUSED = {"root_password": "--root-password", "user": "--user", "user_password": "--user-password",
-                  "data_disk": "--data-disk", "post_install": "--post-install", "packages": "--packages",
+                  "data_disk": "--data-disk", "layout": "--layout", "post_install": "--post-install", "packages": "--packages",
                   "vga": "--vga", "script": "--script", "template": "--template"}
 PACKAGES = ("pve-qemu-kvm", "qemu-server", "pve-manager", "wsh-lab")  # wsh-lab: None when run from a clone
 
@@ -834,7 +863,7 @@ def cmd_boot_test(a):
     # the defaults of `install` (the stored disk is the target's default install: export_problems)
     for k, val in dict(root_password=None, user_password=None, user=None, hostname=meta.get("hostname"), ip=None,
                        netmask=None, gateway=None, dns=None, domain=None, vlan=None, apt_proxy=None, disk_size=None,
-                       data_disk=None, data_mount=None, post_install=None, local_env=False, keyboard=None,
+                       layout=None, data_disk=None, data_mount=None, post_install=None, local_env=False, keyboard=None,
                        timeout=None, packages=None, vga=None, dbus_display=False, script=None,
                        script_timeout=None).items():
         setattr(a, k, getattr(a, k, val))
@@ -959,6 +988,8 @@ class Scripted:
         # --ip dhcp there
         if "DHCP" in v and job.net.get("mode") == "dhcp":
             v["DHCP"] = "yes"
+        if getattr(job, "layout", None):
+            v["LAYOUT"] = disk_layout.dumps(job.layout)
         if t["install"].get("root_password"):  # the installer sets it (Web Start), not the first boot
             v["ROOT_PASSWORD"] = job.root_password
         if t["install"].get("prom_env"):
@@ -1014,11 +1045,13 @@ class Scripted:
             v["COMMANDS"] += f"; grep '^{job.a.user}:' /etc/passwd | cut -d: -f1,3-"
         if job.a.data_disk:
             v["COMMANDS"] += f"; prtvtoc /dev/rdsk/{data_disk_device(t)}s2; df -k {job.data_mount}"
-        more = post_install_checks(job) if getattr(job.a, "post_install", None) else {}
+        more = [post_install_checks(job)] if getattr(job.a, "post_install", None) else []
         if getattr(job, "packages", None):
-            pk = media_package_checks(job)
-            more = {k: "\n".join(x for x in (more.get(k), pk[k]) if x) for k in ("MORE_COMMANDS", "MORE_EXPECT")}
-        v.update(more)
+            more.append(media_package_checks(job))
+        if getattr(job, "layout", None):
+            more.append(layout_checks(job))
+        if more:
+            v.update({k: "\n".join(x[k] for x in more) for k in ("MORE_COMMANDS", "MORE_EXPECT")})
         job.phase("check", t["check"]["scenario"], v, t["check"]["timeout"])
 
 
@@ -1235,6 +1268,20 @@ def console_log(out):
     return bytes(b & 0x7F for b in lab.ANSI.sub(b"", data).replace(b"\r", b"")).decode("ascii")
 
 
+def layout_checks(job):
+    """The --check boot's commands for --layout: every file system is mounted from the slice it was given
+    and swap is on its own (the sizes: `df -k` and `prtvtoc` in the check's own commands)."""
+    device = job.target.get("device", "c0t3d0")
+    pairs = []
+    for name, i in disk_layout.slices(job.layout).items():
+        if name == disk_layout.SWAP:
+            pairs.append(("swap -l | sed 's/^/swap: /'", rf"swap: /dev/dsk/{device}s{i}\s"))
+        else:
+            pairs.append((f"df -k {name} | tail -1 | sed 's/^/slice: /'",
+                          rf"slice: /dev/dsk/{device}s{i}\s.*\s{re.escape(name)}[ \t]*$"))
+    return {"MORE_COMMANDS": "\n".join(c for c, _ in pairs), "MORE_EXPECT": "\n".join(rx for _, rx in pairs)}
+
+
 def media_package_checks(job):
     """The --check boot's commands for --packages: pkginfo knows every package (by its instance name:
     SUNWtcx.m is SUNWtcx) and pkgchk finds their files as the packages list them (editable files
@@ -1288,6 +1335,7 @@ class Job:
     packages = ()  # package_choice(); a Job made without __init__ (tests) has none
     scripts = ()  # guest_scripts.choice(), likewise
     script_result = None  # UserScripts.verdict()
+    layout = None  # layout_choice(), likewise
 
     def __init__(self, a):
         self.a = a
@@ -1296,6 +1344,7 @@ class Job:
         self.user_password = a.user_password or self.root_password
         self.hostname = a.hostname or self.target["hostname"]
         self.disk = disk_choice(self.target, a.disk_size)
+        self.layout = layout_choice(self.target, a, self.disk)
         self.data_mount = data_mount(a)
         self.net = network_choice(self.target, a)
         self.apt_proxy = apt_proxy_choice(self.target, getattr(a, "apt_proxy", None))
@@ -1329,6 +1378,8 @@ class Job:
         lines += [f"medium={m['name']} sha256={m['sha256'] or 'unchecked'}" for m in self.media]
         lines.append(f"network={self.net_text()}")
         lines.append(f"disk={self.disk_text()}")
+        if self.layout:
+            lines.append(f"layout={disk_layout.text(self.layout)}")
         if self.a.data_disk:
             lines.append(f"data_disk={data_disk_device(t)} {self.a.data_disk}G on {self.data_mount}")
         if getattr(self.a, "post_install", None):
@@ -1420,6 +1471,7 @@ class Job:
             f"Network: {self.net_text()}",
             f"Disk: {self.disk_text()}" + (f"; data disk {data_disk_device(t)} ({data_disk_bus(t)}) {a.data_disk} GiB on"
                                          f" {self.data_mount}" if a.data_disk else ""),
+            *([f"Layout: {disk_layout.text(self.layout)}"] if self.layout else []),
             f"Marker: {t.get('marker', '/etc/wsh-lab-target')}",
         ]
         if self.packages:
@@ -1456,7 +1508,8 @@ def cmd_install(a):
     t = targets.TARGETS[a.target]
     if t["status"] != "automated":
         sys.exit(f"{a.target} is in the catalogue only, not automated: {t['blocked']}")
-    disk_choice(t, a.disk_size)  # refuses a size the target wasn't tested with
+    disk = disk_choice(t, a.disk_size)  # refuses a size the target wasn't tested with
+    layout_choice(t, a, disk)
     network_choice(t, a)  # refuses a network setting the target doesn't support
     # settings the target's media fix (ReactOS: the answer file on its CD); their own value is accepted
     own = {"root_password": targets.DEFAULT_ROOT_PASSWORD, "hostname": t.get("hostname")}
@@ -1598,6 +1651,10 @@ def cmd_targets(a):
         if t["status"] == "automated":
             sizes = t["disk"].get("sizes") or [f"{t['disk']['size']}G"]
             print(f"{'':20} --disk-size {' | '.join(sizes)} (tested; default {sizes[0]})")
+            if t.get("layout"):
+                spec = t["layout"]
+                end = f", within the first {spec['root_end']} MB of the disk" if spec.get("root_end") else ""
+                print(f"{'':20} --layout NAME=SIZE,...|single (/ with everything on it: {sum(spec['min'].values())} MB or more{end})")
             bundles = [b for b, p in targets.POST_INSTALL.items() if name in p["targets"]]
             if bundles:
                 print(f"{'':20} --post-install {' | '.join(bundles)} (with --data-disk; local media)")
@@ -1698,6 +1755,10 @@ def add_commands(sub):
     i.add_argument("--disk-size", metavar="SIZE",
                    help="the first disk: one of the sizes the target was tested with (`targets` lists them; "
                         "Solaris 2.6: 3G, the default, or 9G)")
+    i.add_argument("--layout", metavar="NAME=SIZE,...|single",
+                   help="Solaris 2.6 to 10: the slices of the first disk instead of the installer's automatic layout,"
+                        ' e.g. "/=4G,swap=1G,/export/home=rest" (sizes in G or M, `rest` for one of them; known names: '
+                        + ", ".join(disk_layout.MOUNTS) + "), or `single`: all of it on / apart from swap")
     i.add_argument("--data-disk", type=int, metavar="GIB",
                    help="also a second, Sun-labelled disk of 1-32 GiB on scsi4 (ide1 on sun4u), newfs'd and "
                         "mounted on /data (or --data-mount)")
