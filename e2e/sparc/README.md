@@ -88,7 +88,7 @@ run. `tests/test_login.py` checks this on a scripted console.
 | `solaris-boot-cd.py` | boots an install CD to the installer's first question (language or terminal type) and stops; `IDLE` measures QEMU's host CPU use there | ~1 min |
 | `cg3-display.py` | the cg3 at the size `RES` gives, console on the framebuffer: the PROM banner and, with `DISK`, Solaris to `console login:` (first-boot questions answered by OCR), each screenshot checked for that size and for not being blank | banner: seconds; disk: ~4 min |
 | `fb-display.py` | cg3, TCX, cg6 or cg14 (`VGA`, `RES=1024x768x24` for TCX's 24-bit mode, `RES=` for the size QEMU gives the card without `-g`, as qemu-server starts it), console on the framebuffer (a Sun PROM's network boot ended with Stop-A, then `boot disk`): the banner, Solaris to its login prompt and, with `X=1`, dtlogin, a root login into CDE, the depth (`DEPTH`), the keyboard (`INPUT`), idle CPU (`IDLE`), a drawing benchmark (`BENCH`, `ACCEL` counts TCX's blitter writes) and a soak (`SOAK`); `EXPECT=console` checks why X doesn't start instead. Its checks run on a ttya shell, so the disk needs `PREPARE=1` (or `solaris-tcx-packages.py TTYA_LOGIN=1` first) | X: ~4-5 min; `BENCH=3`: ~8 min |
-| `sun-mouse.py` | the Sun mouse under X: the 2.6 disk to dtlogin on the framebuffer (`VGA`), `lab.sun_mouse_wake`'s wiggle (`WAKE=1`), then `ROUNDS` moves of `DX` pixels in `STEP`-pixel `input-send-event`s, right and left; each must move the pointer on the screen. `WAKE=0` shows Solaris throwing away the first packets (48 before pve-qemu `wsh/0440`, about 10-14 since; MCP server, "The Sun mouse and Solaris") | ~4 min |
+| `sun-mouse.py` | the Sun mouse under X: the 2.6 disk to dtlogin on the framebuffer (`VGA`), `lab.sun_mouse_wake`'s wiggle (`WAKE=1`), then `ROUNDS` moves of `DX` pixels in `STEP`-pixel `input-send-event`s, right and left; each must move the pointer on the screen. `WAKE=0` shows Solaris throwing away the first packets (48 with clean bytes at any rate, about 10-14 since pve-qemu `wsh/0429`; MCP server, "The Sun mouse and Solaris"); `LOST_FIRST=N` allows that for the first N rounds only, so `WAKE=0 LOST_FIRST=3` fails without `wsh/0429` | ~4 min |
 | `fb-bell.py` | BEL on the cg3 console (keyboard and framebuffer): `7 emit` at the OpenBIOS prompt, then `GUEST` (`solaris`/`sunos4`: `boot disk:a -s`; `netbsd`: a root login) echoes a BEL in its shell, then three; the screenshots show whether the screen inverted and came back, OCR whether the shell answered. `EXPECT=hang` shows the hang of firmware without openbios 0026 (with `info registers`, `$tbr` and the firmware's tick count, `TICKS_SYM`); `LOOP=1` times the firmware's wait loop. Not in a matrix | ~2 min |
 | `solaris-packages.py` | adds `PKGS` from the install CD's `PRODUCT` directory to an installed Solaris (`pkgadd -n` with an admin file, each package's own BASEDIR), checks each with `pkginfo -q`, shuts down; `lab.py install --packages` | ~3 min for two small packages |
 | `solaris-framebuffer.py` | `STEP=prepare`: a temporary root login on ttya and `/reconfigure` on an installed Solaris (on ttya); `STEP=boot` (`VGA`/`CONSOLE=fb`): the reconfigure boot on the framebuffer, `/dev/fb` checked (linked by hand when missing), dtlogin on the screen, the temporary login removed; `lab.py install --vga` | ~2 min each |
@@ -245,6 +245,8 @@ docker run --rm -v /mnt/os/iso:/mnt/os/iso:ro -v /mnt/os/disks:/mnt/os/disks:ro 
 | `lemu-sun4u-linktoggle` | A LEMU branch's build: the Solaris 10 DVD (`--iso`) on `sun4u` to the installer's language menu, then eight QMP `set_link` off/on rounds, the console answering after each (`sparc64-link-toggle.py`), under OpenBoot 3.31 (`-obp`) and OpenBIOS (`-openbios`); see "LEMU branches" | ~10 min (estimated) |
 | `lemu-sun4m-record`, `lemu-sun4m-dbri` | A LEMU branch's build: the `record-*` cases of `sound` and Red Hat 6.2's play and record (the SS-5's CS4231); the `sound-dbri` cases under Sun's SS-10 and SS-20 PROMs (none under OpenBIOS: they need OpenBIOS 0052); see "LEMU branches" | ~40 min, ~80 min (estimated) |
 | `lemu-ss10-bpp`, `lemu-plan9` | A LEMU branch's build: NetBSD 11.1 and Solaris 2.6 on the SS-10 under its PROM (the bpp); Plan 9 2nd Edition on the SS-10 from the CD and the kfs disk, and its awk case (no framebuffer cases); see "LEMU branches" | ~8 min, ~6 min (estimated) |
+| `lemu-idle-old`, `lemu-sun-mouse` | A LEMU branch's build: Solaris 2.6 and 2.5.1 on `sun4u` and Solaris 2.2 on the SS-10 idle with the halt on and off; the Sun mouse under Solaris 2.6 on the SS-20 (cg3, cg6, and cg3 without wake-up packets) and under Debian 7 on `sun4u`; see "LEMU branches" | ~25 min, ~14-20 min |
+| `lemu-linux-cd` | A LEMU branch's build: Debian 3.1's and 4.0's install CDs on `sun4u` (Linux 2.4.27 and 2.6.18) idle at the first question with the halt on and off, and 3.1's installer finding its CD on `ide.1`; see "LEMU branches" | ~6 min |
 | `openboot` (= `openboot-disks` + `openboot-features`, which can run side by side), `openboot-known` | Sun's OpenBoot 3.31 on `sun4u` (`BIOS=ultra5-obp-3.31.bin`, needs a package with the image and pve-qemu `wsh/0254`): the install targets' stored disks (Solaris 7-10, Debian 7, FreeBSD 12.4) to login under OpenBoot and, for the times, under OpenBIOS with the same 1024 MB; Solaris 9 with 256, 512 and 768 MB (`Memory size`) and its network over the board's sunhme (`hme1`, a ping) and over a second one on `pciB` (`hme2`, its own MAC address, a ping; pve-qemu `wsh/0470`-`0471`; under OpenBIOS too, `hme1`, patch 0057 and `wsh/0522`); the Solaris 7 and Debian 12 CDs with `-boot d` on ttya and NetBSD 11.1's on the Rage Pro and the Creator3D (also at its largest mode, 1920x1200); Solaris 9's `ffb` driver and X (Xsun, CDE) on the Creator3D, its packages from the Solaris 9 DVD (`sol9-obp-ffb-x`, and at 1920x1200 `sol9-obp-ffb-x-max`); FreeBSD 12.4 with no NIC (the board's hme, pve-qemu `wsh/0267`); NetBSD 11.1 and OpenBSD 8.0 on ttya from their disks and CDs, lines pasted into NetBSD's ddb (`wsh/0468`), and OpenBSD with a ping over the board's hme (`wsh/0264`-`wsh/0267`); and `openboot-prompt.py` on ttya and on the Rage Pro with Stop-A, and a BREAK on ttya. `openboot-known` holds what fails under OpenBoot today, each until its cause is fixed (empty since the BSD fixes). Needs `--disks /mnt/os/disks` | ~25 min side by side |
 
 `display` needs a `pve-qemu-kvm` with the cg3 patches (`submodules/SPARC.md`); with an older one
@@ -289,7 +291,8 @@ request can say how Linux, Solaris and NetBSD boot on it. It is started by hand 
   **sun4m-sound and sun4m-stopa** below), `openboot-disks`, `openboot-features`,
   `sun4m-linux-idle`, `sun4m-escc-pace` (see **sun4m-linux-idle and sun4m-escc-pace** below),
   `sun4u-linktoggle` (see **sun4u-linktoggle** below), `sun4m-record`, `sun4m-dbri`, `ss10-bpp` or
-  `plan9` (see **sun4m-record, sun4m-dbri, ss10-bpp and plan9** below).
+  `plan9` (see **sun4m-record, sun4m-dbri, ss10-bpp and plan9** below), `idle-old`, `sun-mouse` or
+  `linux-cd` (see **idle-old**, **sun-mouse** and **linux-cd** below).
 
 **The baseline.** Every run builds and tests two refs of hwinther/lemu, each with its own `pc-bios`
 images: the branch, and the fork's `master`. The summary has a row for each next to the other, so it
@@ -439,6 +442,48 @@ The jobs:
    0050, which puts "cgthree" where the kernel looks) and the cg6 case: LEMU's own `QEMU,cgsix.bin`
    has "cgsix" at byte 390, not in the first 32 bytes the kernel reads, and `lemu.sh` doesn't take it,
    so the case would run on the lab image's `openbios/cgsix` ROM rather than the ref's.
+   **idle-old** (`matrix.py lemu-idle-old`, chosen by hand) is for branches with our pve-qemu `wsh/0273`
+   and `wsh/0387`: older Solaris kernels whose idle loops LEMU master doesn't recognise. Solaris 2.6 5/98
+   and 2.5.1 11/97 on sun4u (`install-sol26-sun4u.raw`, `install-sol251-sun4u.raw`, 1024 MB) each with
+   the boot, idle and noidle cases of the `sun4u` suite, and Solaris 2.2 Generic on the SS-10
+   (`install-sol22-ss10.raw`) with the `idle` matrix's two, named `sol22-ss10-idle` and
+   `sol22-ss10-noidle`. The trace must name the kernel's own loop (`Solaris 2.6`, `Solaris 2.5.1`,
+   `Solaris 2.2 Generic`). On LEMU master the three idle cases are expected to fail at about 100% of a
+   core, and the summary says so (`matrix.LEMU_EXPECT`); everything else passes there. It is a suite of its own
+   so that the `sun4u` and `sun4m` suites stay green on master and within the job's time. The firmware is
+   the ref's OpenBIOS: Solaris 2.6 and 2.5.1 on sun4u need OpenBIOS patches 0036-0039, which LEMU master
+   has (`machines/openbios/patches`). Linux 2.4 and 2.6 on sun4u (`wsh/0388`) are in **linux-cd**.
+   **sun-mouse** (`matrix.py lemu-sun-mouse`, chosen by hand) is for branches with our pve-qemu `wsh/0429`
+   (the Sun mouse sends at 1200 baud) and the sun4u half of `wsh/0480` (a movement split over both pairs
+   of a packet; LEMU master has it for the escc). A row per case and ref. What each case shows:
+   - `sol26-disk-cg3-ss20prom-ss20-mouse` and `-cg6-` (the `display` matrix's `sun-mouse.py` cases): that
+     the pointer follows the mouse under X. They pass on LEMU master too: their 56 wake-up packets hide
+     the packets Solaris throws away, and Solaris adds up the two pairs. The cg6 runs the FCode of the
+     lab image (`lemu.sh` doesn't take the ref's `QEMU,cgsix.bin`).
+   - `sol26-disk-cg3-ss20prom-ss20-mouse-nowake` (`WAKE=0 LOST_FIRST=3`): `wsh/0429` on the escc. Solaris
+     throws away the first 48 packets of a mouse with clean bytes at any rate, so on LEMU master the fourth
+     round of 10 packets goes nowhere and the case is expected to fail.
+   - `debian7-sun4u-mouse-pairs` (`sparc64-mouse-pairs.py`): `wsh/0480` on sun4u. On LEMU master Linux
+     moves the pointer half as far again and back, and the case is expected to fail.
+
+   No case shows `wsh/0429` on sun4u, nor the breaks and register details in the qtests (`wsh/0430`,
+   `0481`), which LEMU runs itself.
+
+   **linux-cd** (`matrix.py lemu-linux-cd`, chosen by hand) is for branches with our pve-qemu `wsh/0388`
+   (the idle loops of Linux 2.4 and 2.6 on sun4u) and `wsh/0408` (Linux 2.4 finds a CD on `ide.1`). It
+   boots the netinst CDs of Debian 3.1r8 (2.4.27) and 4.0r9 (2.6.18) from `/mnt/os/iso/other-os`
+   (`sparc64-linux-cd.py`, 512 MB, no disk, no install) with the ref's OpenBIOS. A row per case and ref:
+   - `debian31-sun4u-cd-idle`, `debian40-sun4u-cd-idle`: the host CPU over 30 s at the installer's first
+     question, below 10% with the kernel's own loop in the trace (`Linux 2.4`, `Linux 2.6.18`). Expected
+     to fail at about 100% on a ref without `wsh/0388`, LEMU master among them. `-noidle`: the same with
+     `-M sun4u,idle-halt=off`, above 80% on every ref.
+   - `debian31-sun4u-cd-ide1`: on with Return until the installer has read the CD, which the kernel must
+     have named `hdc`. Without `wsh/0408` 2.4.27 never probes `ide1` and the installer asks "Try again to
+     mount the CD-ROM?", so it is expected to fail on a ref without it, LEMU master among them.
+
+   Linux 2.4 needs `wsh/0370` to start its first program on sun4u: LEMU master has it since
+   tenox7/lemu#160; on an older ref the three `debian31` cases fail before the first question. The two
+   patches are on two LEMU branches, so on each of them the other's cases fail as on master.
 5. **summary** (GitHub-hosted): `lemu_summary.py report` writes one Markdown report into the run
    summary and the `lemu-summary` artifact, for the owner to paste into the LEMU pull request: the
    drift warning when there is one, a row per lab guest and ref (boot, login, idle host CPU with the
@@ -4526,6 +4571,8 @@ works: disk on the built-in IDE's primary master, CD-ROM on its secondary master
 | `openboot-prompt.py` | Sun's OpenBoot 3.31 on `sun4u`: stops at `ok` (`auto-boot?=false` through `PROM_ENV`), runs `COMMANDS` there (default `banner`, `probe-ide`, `show-devs` with its pager answered, `devalias`, `printenv boot-device`), each output checked against `CHECK`; then `BOOT_CMD` (`boot disk`) to `EXPECT`, and with `STOPA=keys` (Stop-A on the Sun keyboard, `VGA=ati CONSOLE=fb`) or `STOPA=break` (a BREAK on ttya) back to `ok` (`Type 'go' to resume`) and `go` to the guest again. Metrics `ok_s`, `boot_s`, `stopa_s` | ~1.5 min |
 | `netbsd-ddb-paste.py` | NetBSD on `sun4u` under OpenBoot: a BREAK on ttya into ddb, three ddb commands and `c` each sent in one write (pve-qemu `wsh/0468`: without it ddb gets only the first character), then a 200-character line pasted into the shell | ~1 min |
 | `sparc64-reboot.py` | boots an installed disk (`GUEST=netbsd`, `openbsd`, `solaris10`, `solaris` for 7/8/9, `tribblix`), logs in and reboots from the guest (`REBOOT`, default `reboot`; `init 6` works too) `REBOOTS` times in the same QEMU process: each time the firmware's banner must come back and the disk boot to the login prompt again; a returned reboot call, `0 >` or no banner fails it (with `info registers` in the step log). `EXPECT` is a regex the console must show after each banner (with OpenBIOS 0041 and a boot string, `Rebooting with command: boot <bootspec>`), `CHECK` one that `COMMANDS` must print after the last login. Needs openbios-sparc64 with patch 0030 (`submodules/SPARC.md`, "The firmware reboot on sun4u"). The `sparc64` matrix runs it on the NetBSD 11.1 disk (`nb111-reboot-sparc64`, `nb111-reboot-bootstr-sparc64` with `REBOOT=reboot -- netbsd` and `EXPECT` for `Rebooting with command: boot netbsd`, passed on 2026-12-22 with 11.1.3-4+wsh91: login again 33 s after the command) | NetBSD ~1.5 min a reboot, Solaris 3-8 min, Tribblix 16-17 min (`reboot`) to 29 min (`init 6`) |
+| `sparc64-mouse-pairs.py` | the Sun mouse on `sun4u,sun-keyboard=on`: Debian 7 logged in on ttya, five movements of 30 straight down by `input-send-event`, and the `REL_Y` events its kernel makes of them read from `/dev/input/event*`; an event against the movement fails the run (all motion in a packet's first pair, before pve-qemu `wsh/0480`: 30, 15, -15; since: 20, 10). LEMU suite `sun-mouse` | ~4 min |
+| `sparc64-linux-cd.py` | an old Debian install CD on sun4u without a disk (3.1's Linux 2.4.27, 4.0's 2.6.18): SILO, the kernel (`KERNEL`), debian-installer's first question on ttya, and there QEMU's host CPU over `SECONDS` (`CPU_BELOW`, `CPU_ABOVE`, `TRACE_EXPECT`); with `FIND_CD=1` on with Return until the installer reads the CD, or fails when it says it found none |
 | `sparc64-idle.py` | the sparc64 `idle.py`: QEMU's host CPU use at the shell, the guest clock, ten `sleep 1`, the time of an `awk` loop (`JOB`), and `LOAD` seconds of CPU and file load; `WAIT` first ends or waits out what the guest does after boot; NetBSD, OpenBSD, FreeBSD, Solaris 9/10 and Tribblix (see "Idle") | ~4 min (Solaris ~15, Tribblix ~35) |
 | `debian-install-sparc.py`, `debian-firstboot.py`, `debian-boot-disk.py` with `ARCH=sparc64` | Debian 7.11 on sun4u from CD 1 with a preseed answer CD on the secondary IDE slave, its first boot and check ("Debian GNU/Linux 7 on sun4u") | install ~85 min, first boot ~3.5 min, check ~3 min |
 | `debian13-install-sparc64.py` | Debian 13 (debian-ports sid) from the sparc64 netinst with a preseed file on an answer CD (IDE secondary slave, `sr1`): the kernel options typed on the netinst's GRUB `linux` line, preseed/early_command loads the file; stops the VM when the install reboots, fails at the first question box ("Debian 13 on sun4u") | ~2.5 h |

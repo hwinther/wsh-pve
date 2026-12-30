@@ -245,6 +245,85 @@ class Matrices(unittest.TestCase):
             self.assertTrue(lemu_summary.per_case(suite), suite)
             self.assertFalse(lemu_summary.audio(suite), suite)
 
+    def test_idle_old_suite(self):
+        """Solaris 2.6 and 2.5.1 on sun4u and 2.2 Generic on the SS-10, idle with the halt on and off, on the ref's
+        own firmware; the trace must name the kernel's own loop. The summary says what master is expected to do,
+        and the sun4u and sun4m suites don't have these guests."""
+        cases = {name: rest for name, *rest in matrix.MATRICES["lemu-idle-old"]}
+        self.assertEqual(list(cases), ["sol26-sun4u-boot", "sol26-sun4u-idle", "sol26-sun4u-noidle",
+                                       "sol251-sun4u-boot", "sol251-sun4u-idle", "sol251-sun4u-noidle",
+                                       "sol22-ss10-idle", "sol22-ss10-noidle"])
+        traced = {"sol26-sun4u": "Solaris 2.6", "sol251-sun4u": "Solaris 2.5.1", "sol22-ss10": "Solaris 2.2 Generic"}
+        for guest, kernel in traced.items():
+            scenario, disk, iso, on = cases[f"{guest}-idle"]
+            self.assertEqual((disk, iso), (f"install-{guest}.raw", None))
+            self.assertEqual(on["CPU_BELOW"], "10")
+            self.assertRegex(f"{kernel} idle loop: call at 0x100378f4", on["TRACE_EXPECT"])
+            for other in ("Solaris", "Solaris 7/8", "Solaris 2.2", "Solaris 2x6", *(set(traced.values()) - {kernel})):
+                self.assertNotRegex(f"{other} idle loop: call at 0x100378f4", on["TRACE_EXPECT"])
+            off = cases[f"{guest}-noidle"][3]
+            self.assertIn("-halt=off" if guest.endswith("sun4u") else "solaris-idle=off", off["MACHINE"])
+            self.assertEqual(off["CPU_ABOVE"], "80")
+        for name, (_, _, _, variables) in cases.items():
+            self.assertNotIn("BIOS", variables, name)  # the ref's OpenBIOS
+            self.assertNotIn("XFAIL", variables, name)  # master's failure is the baseline, not a pass
+        lab = {name: rest for name, *rest in matrix.MATRICES["idle"]}
+        self.assertEqual(cases["sol22-ss10-idle"], lab["sol22-idle-ss10"])
+        self.assertEqual(cases["sol22-ss10-noidle"], lab["sol22-noidle-spins-ss10"])
+        others = {name for suite in ("sun4u", "sun4m") for name, *_ in matrix.MATRICES[f"lemu-{suite}"]}
+        self.assertFalse(others & set(cases))
+        self.assertFalse(lemu_summary.per_case("idle-old"))
+        with tempfile.TemporaryDirectory() as d:
+            case(d, "sol22-ss10-idle", 0, metrics={"cpu_pct": 3.1}, steps=LOGIN)
+            table = lemu_summary.lab_table("idle-old", [("feat/x", d)])
+        self.assertIn("`-M sun4u,idle-halt=off` or `-M SS-10,solaris-idle=off`", table.splitlines()[0])
+        self.assertIn("| sol22-ss10 | `feat/x` | yes | yes | 3.1% | - |  |", table)
+
+    def test_sun_mouse_suite(self):
+        """The display matrix's two Sun mouse cases unchanged, one without the wake-up packets that must follow
+        from the fourth round on, and the two pairs on sun4u; a row per case."""
+        cases = {name: rest for name, *rest in matrix.MATRICES["lemu-sun-mouse"]}
+        lab = {name: rest for name, *rest in matrix.MATRICES["display"] if rest[0] == "sun-mouse.py"}
+        self.assertEqual(list(cases), ["sol26-disk-cg3-ss20prom-ss20-mouse", "sol26-disk-cg6-ss20prom-ss20-mouse",
+                                       "sol26-disk-cg3-ss20prom-ss20-mouse-nowake", "debian7-sun4u-mouse-pairs"])
+        for name, rest in lab.items():
+            self.assertEqual(cases[name], rest)
+        nowake = cases["sol26-disk-cg3-ss20prom-ss20-mouse-nowake"]
+        self.assertEqual(nowake[:3], lab["sol26-disk-cg3-ss20prom-ss20-mouse"][:3])
+        self.assertEqual((nowake[3]["WAKE"], nowake[3]["LOST_FIRST"], nowake[3]["ROUNDS"]), ("0", "3", "8"))
+        scenario, disk, iso, variables = cases["debian7-sun4u-mouse-pairs"]
+        self.assertEqual((scenario, disk, iso), ("sparc64-mouse-pairs.py", "install-debian7-sun4u.raw", None))
+        self.assertIn("sun-keyboard=on", variables["MACHINE"])
+        self.assertTrue(lemu_summary.per_case("sun-mouse"))
+        self.assertIn("expected to fail", matrix.LEMU_PER_CASE["sun-mouse"])
+
+    def test_linux_cd_suite(self):
+        """Debian 3.1's and 4.0's CDs idle with the halt on (its own loop traced) and off, and 3.1's CD on ide.1."""
+        cases = {name: rest for name, *rest in matrix.MATRICES["lemu-linux-cd"]}
+        self.assertEqual(list(cases), ["debian31-sun4u-cd-idle", "debian31-sun4u-cd-noidle", "debian40-sun4u-cd-idle",
+                                       "debian40-sun4u-cd-noidle", "debian31-sun4u-cd-ide1"])
+        for name, (scenario, disk, iso, variables) in cases.items():
+            self.assertEqual((scenario, disk), ("sparc64-linux-cd.py", None))
+            self.assertIn({"debian31": "debian-31r8", "debian40": "debian-40r9"}[name.split("-")[0]], iso)
+            self.assertNotIn("CD_BUS", variables)  # _sparc64's default: ide.1
+        for guest, loop, other in (("debian31", "Linux 2.4", "Linux 2.6.18"), ("debian40", "Linux 2.6.18", "Linux 2.4")):
+            idle, noidle = (cases[f"{guest}-sun4u-cd-{k}"][3] for k in ("idle", "noidle"))
+            self.assertRegex(loop + " idle loop: call at", idle["TRACE_EXPECT"])
+            self.assertNotRegex(other + " idle loop: call at", idle["TRACE_EXPECT"])
+            self.assertIn("idle-halt=off", noidle["MACHINE"])
+        self.assertEqual(cases["debian31-sun4u-cd-ide1"][3]["FIND_CD"], "1")
+        self.assertTrue(lemu_summary.per_case("linux-cd"))
+
+    def test_workflow_options(self):
+        """Every lemu-* matrix is a choice of the workflow's suite input, and nothing else is."""
+        path = os.path.join(HERE, "..", "..", ".github", "workflows", "sparc-lab-lemu.yml")
+        if not os.path.exists(path):
+            self.skipTest("no .github next to e2e (the lab image)")
+        with open(path, encoding="utf-8") as f:
+            options = re.search(r"\n +options:\n((?: +- \S+\n)+)", f.read()).group(1)
+        self.assertEqual(set(re.findall(r"- (\S+)", options)),
+                         {m[len("lemu-"):] for m in matrix.MATRICES if m.startswith("lemu-")})
+
     def test_expected_failure(self):
         xfail = matrix.ESCC_TRAP
         trap = {"code": 1, "status": "QEMU exited with 1: Trap 0x29 (Data Access Error) while interrupts disabled"}
@@ -485,6 +564,13 @@ class Report(unittest.TestCase):
         self.assertIn("Audio open: the case opened `/dev/audio` once", out)
         self.assertNotIn("Idle: QEMU's host CPU", out)
         self.assertIn("Idle: QEMU's host CPU", self.report(files, suite="sun4m"))
+
+    def test_expected_on_master_text(self):
+        files = {"versions-master.txt": versions("master", "master", "1" * 40)}
+        out = self.report(files, suite="idle-old")
+        self.assertIn("Idle: QEMU's host CPU", out)
+        self.assertIn("LEMU master among them", out)
+        self.assertNotIn("LEMU master among them", self.report(files, suite="sun4u"))
 
     def test_per_case_text(self):
         files = {"versions-master.txt": versions("master", "master", "1" * 40)}
