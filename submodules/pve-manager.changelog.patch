@@ -1,8 +1,15 @@
 diff --git a/debian/changelog b/debian/changelog
-index 8040ad36..a7dc08be 100644
+index 8040ad36..9ded5825 100644
 --- a/debian/changelog
 +++ b/debian/changelog
-@@ -1,10 +1,156 @@
+@@ -1,10 +1,163 @@
++pve-manager (9.3.1+wsh23) trixie; urgency=medium
++
++  * fix(sparc): ship the Ultra 2's PROM in pve-qemu-kvm and check for it
++    before wsh-lab creates the VM (#921)
++
++ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Wed, 30 Dec 2026 22:43:24 +0000
++
 +pve-manager (9.3.1+wsh22) trixie; urgency=medium
 +
 +  * feat(sparc): the Sun Ultra 2 in PVE (#912)
