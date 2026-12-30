@@ -50,7 +50,7 @@ import {
 // NICs as virtual network devices (model vnet), the hypervisor console on serial0 and no display.
 //
 // The Sun Ultra 2 profile (submodules/SPARC.md, "The Sun Ultra 2 through PVE"): machine ultra2 with
-// Sun's OpenBoot 3.25 only (these tests start no Ultra 2 with it), one CPU, four memory
+// Sun's OpenBoot 3.25 only (these tests start no Ultra 2 with it), one CPU or two, four memory
 // sizes, disks and CD-ROMs on the board's SCSI (scsi0 to scsi15 without scsi7), one sunhme, the cg6.
 
 const ISO_NAME = 'e2e-sparc64.iso'
@@ -707,12 +707,20 @@ test.describe('sparc64 ultra2 (the Sun Ultra 2), created through the API', () =>
     expect(ejected).not.toContain('scsi-cd')
   })
 
+  test('two CPUs, as cores or as sockets', async () => {
+    const vmid = await createVm({ ...ULTRA2_LAYOUT, cores: 2 })
+    expect(await showcmd(vmid)).toContain("-smp '2,sockets=1,cores=2,maxcpus=2'")
+    await pve.put(`/nodes/${NODE}/qemu/${vmid}/config`, { cores: 1, sockets: 2 })
+    expect(await showcmd(vmid)).toContain("-smp '2,sockets=2,cores=1,maxcpus=2'")
+  })
+
   test("refused: more CPUs, other memory sizes, displays, NICs, buses and firmware", async () => {
     const vmid = await createVm(ULTRA2_LAYOUT)
     const config = `/nodes/${NODE}/qemu/${vmid}/config`
     const noBus = 'ultra2 has no PCI, USB or ISA bus'
     for (const [params, message] of [
-      [{ cores: 2 }, 'sparc64: ultra2 takes one CPU (sockets 1, cores 1), not 2'],
+      [{ cores: 3 }, 'sparc64: ultra2 takes at most 2 CPUs (sockets x cores), not 3'],
+      [{ cores: 2, sockets: 2 }, 'sparc64: ultra2 takes at most 2 CPUs (sockets x cores), not 4'],
       [{ memory: 768 }, 'sparc64: ultra2 takes 512, 1024, 1536, 2048 MB of memory, not 768'],
       [{ vga: 'ffb' }, "sparc64: display (vga) 'ffb' is not supported on ultra2, use one of: cg6, serial0, none"],
       [{ net1: 'sunhme,bridge=vmbr0' }, 'sparc64: ultra2 takes one network device (the built-in sunhme), not 2 (net0, net1)'],
@@ -1333,8 +1341,14 @@ test.describe('web UI: the Sun Ultra 2', () => {
     await page.keyboard.press('Escape')
     await next(wizard)
 
-    // CPU: one
-    await expect(wizard.getByLabel(fieldLabel('Cores'))).toBeDisabled()
+    // CPU: one, or two at most
+    const cores = wizard.getByLabel(fieldLabel('Cores'))
+    await expect(cores).toHaveValue('1')
+    await cores.fill('3')
+    await expect(wizard.getByRole('button', { name: 'Next' })).toBeDisabled()
+    await cores.fill('2')
+    await expect(wizard.getByRole('button', { name: 'Next' })).toBeEnabled()
+    await cores.fill('1')
     await next(wizard)
 
     // Memory: 1024 MB, only the four sizes
