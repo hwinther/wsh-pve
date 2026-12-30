@@ -5,12 +5,15 @@ the refusals and what the matrix decides per target. Standard library only:
     cd e2e/sparc && python3 -m unittest -v tests/test_stored_disks.py
 """
 import argparse
+import contextlib
+import io
 import json
 import os
 import sys
 import tempfile
 import types
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, HERE)
@@ -210,14 +213,14 @@ class MatrixPlan(unittest.TestCase):
             self.assertEqual(pve_matrix.plan(deb, d, {"all"}, cache)[0], "install")
 
     def test_plan_missing_prom(self):
-        """A target under a Sun PROM that isn't in the firmware directory (ss600mp.bin: no package has it)
+        """A target under a Sun PROM that isn't in the firmware directory (an older pve-qemu-kvm)
         is skipped, stored disk or not, also when --reinstall names it; OpenBIOS targets never are."""
         prom = "sol22-ss600mp-prom"
         self.assertEqual(targets.TARGETS[prom]["profile"]["bios"], "ss600mp.bin")
         with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as fw:
-            self.assertEqual(pve_matrix.missing_prom(prom, fw), "ss600mp.bin")
-            self.assertIsNone(pve_matrix.missing_prom("sol26-ss5", fw))  # openbios-sparc32
-            self.assertIsNone(pve_matrix.missing_prom("msdos622", fw))  # no bios
+            self.assertEqual(install.missing_prom(prom, fw), "ss600mp.bin")
+            self.assertIsNone(install.missing_prom("sol26-ss5", fw))  # openbios-sparc32
+            self.assertIsNone(install.missing_prom("msdos622", fw))  # no bios
             action, why = pve_matrix.plan(prom, d, firmware_dir=fw)
             self.assertEqual(action, "skip")
             self.assertIn("ss600mp.bin", why)
@@ -227,8 +230,63 @@ class MatrixPlan(unittest.TestCase):
             store(d, prom)
             self.assertEqual(pve_matrix.plan(prom, d, firmware_dir=fw)[0], "skip")
             open(os.path.join(fw, "ss600mp.bin"), "wb").close()
-            self.assertIsNone(pve_matrix.missing_prom(prom, fw))
+            self.assertIsNone(install.missing_prom(prom, fw))
             self.assertEqual(pve_matrix.plan(prom, d, firmware_dir=fw)[0], "boot-test")
+
+    def test_every_sun_prom_is_checked(self):
+        """check_prom names the file, both ways to get it and the targets that need none, for every target
+        with a Sun PROM, and passes once the file is there; the other targets pass without any file."""
+        proms = 0
+        for name, t in targets.TARGETS.items():
+            bios = t.get("profile", {}).get("bios")
+            with self.subTest(target=name), tempfile.TemporaryDirectory() as fw:
+                if not bios or bios.startswith("openbios-"):
+                    self.assertIsNone(install.check_prom(name, fw))
+                    continue
+                proms += 1
+                with self.assertRaises(install.InstallFailed) as e:
+                    install.check_prom(name, fw)
+                self.assertIn(os.path.join(fw, bios), str(e.exception))
+                self.assertIn("upgrade pve-qemu-kvm", str(e.exception))
+                self.assertIn(f"wsh-sun-proms install --source <your PROM source> {bios}", str(e.exception))
+                open(os.path.join(fw, bios), "wb").close()
+                self.assertIsNone(install.check_prom(name, fw))
+        self.assertGreater(proms, 10)
+        self.assertEqual(install.without_prom("sol9-ultra2"), ["sol9-sun4u"])
+        self.assertEqual(install.without_prom("sol8-ss5-prom"), ["sol8-ss5"])
+        self.assertEqual(install.without_prom("sunos412-ss600mp-prom"), ["sunos412-ss600mp"])
+        for name in targets.automated():  # the same media under another architecture is no way around it
+            for other in install.without_prom(name):
+                self.assertEqual(targets.TARGETS[other]["profile"]["arch"], targets.TARGETS[name]["profile"]["arch"])
+
+    def test_missing_prom_stops_before_the_vm(self):
+        """install and boot-test end with check_prom's message and create no VM; install before it reads
+        the media."""
+        with tempfile.TemporaryDirectory() as d:
+            fw = os.path.join(d, "fw")
+            os.mkdir(fw)
+            store(d, "sol9-ultra2")
+            runs = {
+                "install": ["install", "sol9-ultra2", "--vmid", "9952"],
+                "boot-test": ["boot-test", "sol9-ultra2", "--vmid", "9952", "--disk",
+                              install.stored_disk(d, "sol9-ultra2")[0]],
+            }
+            for name, args in runs.items():
+                out = os.path.join(d, name)
+                with self.subTest(command=name), mock.patch.object(install, "FIRMWARE_DIR", fw), \
+                        mock.patch.object(install.shutil, "which", lambda cmd: f"/usr/sbin/{cmd}"), \
+                        mock.patch.object(install, "vm_exists", lambda vmid: False), \
+                        mock.patch.object(install, "check_media") as media, \
+                        mock.patch.object(install, "run") as run, \
+                        contextlib.redirect_stdout(io.StringIO()):
+                    a = parser().parse_args([*args, "--out", out])
+                    self.assertEqual(install.COMMANDS[name](a), 1)
+                    media.assert_not_called()
+                    run.assert_not_called()
+                    with open(os.path.join(out, "result.json"), encoding="utf-8") as f:
+                        status = json.load(f)["status"]
+                    self.assertIn("ultra2-obp-3.25.bin is not on this node", status)
+                    self.assertIn("as sol9-sun4u", status)
 
     def test_no_result_status_names_the_error(self):
         """When lab.py dies before result.json (a traceback), the status carries lab.log's last line."""

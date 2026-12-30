@@ -52,14 +52,14 @@ enabled", which includes telnet; root logins are allowed on the console only).
 | `sol10-sun4u` | Solaris 10 1/13, the default software group | sparc64 (sun4u), OpenBIOS, 1024 MB, serial console, a blank 16 GiB disk on `ide0`, the DVD on `ide2`, `sunhme`; needs `pve-qemu-kvm` 11.1.3-2+wsh13 or later | `sol-10-u11-ga-sparc-dvd.iso` | `root` / `wshlab` | ~110 min |
 | `sol10-sun4v-ldom` | Solaris 10 1/13, the default software group | sparc64 `sun4v-ldom` (a logical domain), `openbios-sun4v`, 2 CPUs, 2048 MB, serial console (the hypervisor console), a blank 16 GiB virtual disk on `scsi0`, the DVD as a virtual disk on `scsi1`, `vnet`; needs `pve-qemu-kvm` with `wsh/0325` and a `qemu-server` that leaves the ejected (empty) CD-ROM off the command line (wsh-pve#798) | `sol-10-u11-ga-sparc-dvd.iso` | `root` / `wshlab` | ~50 min |
 | `sol9-sun4u` | Solaris 9 9/05, End User (64-bit), Web Start from the DVD | sparc64 (sun4u), OpenBIOS, 1024 MB, serial console, a blank 8 GiB disk on `ide0`, the DVD on `ide2`, `sunhme`; needs `pve-qemu-kvm` 11.1.3-2+wsh25 or later (OpenBIOS patches 0024 and 0025) | `solaris-2.9-sparc.iso` | `root` / `wshlab` | ~70 min |
-| `sol9-ultra2` | as `sol9-sun4u` | Sun Ultra 2 (`ultra2`), Sun's OpenBoot 3.25 (your own copy on the node), 1024 MB, serial console, a Sun-labelled 9G disk on `scsi0`, the DVD on `scsi6`, `sunhme` | `solaris-2.9-sparc.iso` | `root` / `wshlab` | ~38 min |
+| `sol9-ultra2` | as `sol9-sun4u` | Sun Ultra 2 (`ultra2`), Sun's OpenBoot 3.25 (`ultra2-obp-3.25.bin`), 1024 MB, serial console, a Sun-labelled 9G disk on `scsi0`, the DVD on `scsi6`, `sunhme` | `solaris-2.9-sparc.iso` | `root` / `wshlab` | ~38 min |
 | `sol8-sun4u` | Solaris 8 2/02, End User (64-bit), Web Start from the Installation CD and Software 1 of 2 (swapped by the install) | as `sol9-sun4u`; needs `pve-qemu-kvm` 11.1.3-2+wsh23 or later (OpenBIOS patch 0024) | `Sol8.0202.Sparc.iso`, `Sol8.0202.Sparc-Software_1of2.iso` | `root` / `wshlab` | ~55 min |
 | `sol7-sun4u` | Solaris 7 3/99, End User (64-bit), suninstall from the Installation CD | sparc64 (sun4u), OpenBIOS, 2048 MB, serial console, a Sun-labelled 3G disk on `ide0`, the CD on `ide2`, `sunhme`; needs `pve-qemu-kvm` 11.1.3-2+wsh23 or later (OpenBIOS patch 0024) | `Sol7.399InstallationSparc.iso` | `root` / `wshlab` | ~25 min |
 | `sol26-sun4u` | Solaris 2.6 5/98, End User, suninstall from the CD | as `sol7-sun4u` with 1024 MB; needs pve-qemu-kvm 11.1.3-4+wsh15 or later (OpenBIOS patches 0036-0039) | `solaris_2.6_598_sparc.iso` | `root` / `wshlab` | ~28 min |
 | `sol251-sun4u` | Solaris 2.5.1 11/97, End User, suninstall from the CD | as `sol26-sun4u` (static address only) | `solaris_2.5.1_1197.iso` | `root` / `wshlab` | ~67 min |
 | `tribblix-m34-sun4u` | Tribblix m34 for SPARC (illumos), the base system on a ZFS root | sparc64 (sun4u), OpenBIOS, 2048 MB, serial console, a blank 8 GiB disk on `ide0`, the live CD on `ide2`, `sunhme`; needs pve-qemu-kvm 11.1.3-2+wsh20 or later (OpenBIOS patches 0016 and 0017, QEMU `wsh/0036`) | `tribblix-sparc-0m34.iso` | `root` / `wshlab` | ~4.3 h |
 | `debian13-sun4u` | Debian 13 (debian-ports sparc64, sid) with the SSH server | sparc64 (sun4u), OpenBIOS, 1024 MB, serial console, a blank 8 GiB disk on `ide0`, the netinst on `ide2` (the answer CD on `ide3` while it installs), `sunhme`; needs pve-qemu-kvm 11.1.3-4+wsh4 or later and `--gateway`/`--dns` that reach deb.debian.org (or `--apt-proxy`) | `debian-13.0.0-sparc64-NETINST-1-2026-06-11.iso` | `root` / `wshlab` | ~3 h |
-| `debian13-ultra2` | as `debian13-sun4u` | Sun Ultra 2 (`ultra2`), Sun's OpenBoot 3.25 (your own copy on the node), 1024 MB, serial console, a blank 8 GiB disk on `scsi0`, the netinst on `scsi6` (the answer CD on `scsi8` while it installs), `sunhme`; needs `--gateway`/`--dns` that reach deb.debian.org (or `--apt-proxy`) | `debian-13.0.0-sparc64-NETINST-1-2026-06-11.iso` | `root` / `wshlab` | ~52 min |
+| `debian13-ultra2` | as `debian13-sun4u` | Sun Ultra 2 (`ultra2`), Sun's OpenBoot 3.25 (`ultra2-obp-3.25.bin`), 1024 MB, serial console, a blank 8 GiB disk on `scsi0`, the netinst on `scsi6` (the answer CD on `scsi8` while it installs), `sunhme`; needs `--gateway`/`--dns` that reach deb.debian.org (or `--apt-proxy`) | `debian-13.0.0-sparc64-NETINST-1-2026-06-11.iso` | `root` / `wshlab` | ~52 min |
 | `sunos414-ss5` | SunOS 4.1.4 (Solaris 1.1.2), Programmer, suninstall's Quick install | SS-5, OpenBIOS, 256 MB (64 MB during the install), serial console, 3 GiB disk on `scsi3` (SUN2.9G label, `/usr` slice cut to 1 GB), lance | `sunos414-cd.iso` (made from the CD's raw BIN, see "Media") | `root` / `wshlab` | ~6 min |
 | `sunos413u1b-ss5` | SunOS 4.1.3_U1B (Solaris 1.1.1B), Programmer, suninstall's Quick install | as `sunos414-ss5` | `sunos_4.1.3U1B.iso` | `root` / `wshlab` | ~6 min |
 | `sunos413u1b-ss20` | SunOS 4.1.3_U1B (Solaris 1.1.1B), Programmer, suninstall's Quick install | SS-20, OpenBIOS, 512 MB (64 MB during the install), one CPU, otherwise as `sunos414-ss5` | `sunos_4.1.3U1B.iso` | `root` / `wshlab` | ~6 min |
@@ -80,7 +80,7 @@ enabled", which includes telnet; root logins are allowed on the console only).
 | `openbsd59-ss5` | OpenBSD 5.9 (the last release for 32-bit sparc), all sets but X11 (base, comp, man, game), checked against the release's signature by the installer, ntpd off | SS-5, OpenBIOS, 256 MB, serial console (needed: with a framebuffer the kernel panics), 8 GiB blank disk on `scsi3`, the boot CD on `scsi6`, the sets CD on `scsi5`, lance (`le0`) | `cd59.iso`, `openbsd59-sparc-sets.iso` (made on the node, below) | `root` / `wshlab` | ~10 min |
 | `openbsd59-ss20` | as `openbsd59-ss5` | SS-20, OpenBIOS, 512 MB, one CPU (OpenBSD/sparc has no multiprocessor kernel), otherwise as `openbsd59-ss5` | `cd59.iso`, `openbsd59-sparc-sets.iso` | `root` / `wshlab` | ~10 min |
 | `netbsd111-sparc64` | NetBSD 11.1, without X11 | sun4u, OpenBIOS, 512 MB, serial console, 8 GiB blank disk on `ide0`, CD on `ide2`, sunhme | `NetBSD-11.1-sparc64.iso` | `root` / `wshlab` | ~11 min |
-| `netbsd111-ultra2` | NetBSD 11.1, without X11 | Sun Ultra 2 (`ultra2`), Sun's OpenBoot 3.25 (your own copy on the node), 512 MB, serial console, 8 GiB blank disk on `scsi0`, CD on `scsi6`, sunhme | `NetBSD-11.1-sparc64.iso` | `root` / `wshlab` | ~10 min |
+| `netbsd111-ultra2` | NetBSD 11.1, without X11 | Sun Ultra 2 (`ultra2`), Sun's OpenBoot 3.25 (`ultra2-obp-3.25.bin`), 512 MB, serial console, 8 GiB blank disk on `scsi0`, CD on `scsi6`, sunhme | `NetBSD-11.1-sparc64.iso` | `root` / `wshlab` | ~10 min |
 | `netbsd111-sparc` | NetBSD 11.1, Minimal | SS-5, OpenBIOS, 256 MB, serial console, 3 GiB blank disk on `scsi3`, lance | `NetBSD-11.1-sparc.iso` | `root` / `wshlab` | ~7 min |
 | `netbsd111-sparc-ss20` | NetBSD 11.1, Minimal | SS-20, OpenBIOS, 512 MB, one CPU, otherwise as `netbsd111-sparc` | `NetBSD-11.1-sparc.iso` | `root` / `wshlab` | ~7 min |
 | `netbsd93-sparc64` | NetBSD 9.3, without X11 | as `netbsd111-sparc64` | `NetBSD-9.3-sparc64.iso` | `root` / `wshlab` | ~18 min |
@@ -112,8 +112,8 @@ same CD, disk, answers and login, 256 MB in every phase (the PROM's self test lo
 the serial console: the install types `boot cdrom` there, the PROM boots the miniroot from its reboot
 string by itself, and the first boot and the check type `boot disk`. It needs a `pve-qemu-kvm` with
 pve-qemu patches up to `wsh/0188`, a qemu-server with `ss600mp.bin` in the SS-600MP profile and the
-PROM image in `/usr/share/kvm/` on the node, which no package has (see [The SPARCserver
-600MP](/guides/sparc/#the-sparcserver-600mp)); about 6.5 minutes through PVE.
+PROM image in `/usr/share/kvm/` on the node, where `pve-qemu-kvm` from this repository puts it (see
+[The SPARCserver 600MP](/guides/sparc/#the-sparcserver-600mp)); about 6.5 minutes through PVE.
 **Solaris on the SPARCserver 600MP** (`sol21-ss600mp-prom` to `sol251-ss600mp-prom`): Solaris 2.1,
 2.2, 2.3, 2.4, 2.5 and 2.5.1 install under the same PROM, each with the install of its SS-5 or SS-10
 target unchanged (the CD as a disk, the same screens and answers, End User), 256 MB and one CPU. At
@@ -170,9 +170,10 @@ floppy driver with an `openbios-sparc64` without patch 0025 (OpenBIOS's floppy n
 sun4u can't back); `pve-qemu-kvm` 11.1.3-2+wsh25 and later have it. `reboot` and `init 6` in these
 guests need patch 0030; before it, stop and start the VM.
 
-The three `*-ultra2` targets install on the [Sun Ultra 2](/guides/sparc/#the-sun-ultra-2). Put its PROM on the node
-first (`wsh-sun-proms install --source <your PROM source> ultra2-obp-3.25.bin`); without it the VM doesn't start and the message
-says so. Shut the guests down from inside: they don't answer `qm shutdown`.
+The three `*-ultra2` targets install on the [Sun Ultra 2](/guides/sparc/#the-sun-ultra-2). They need its PROM on
+the node: upgrade `pve-qemu-kvm` from this repository, whose newer versions have it, or install your own copy
+(`wsh-sun-proms install --source <your PROM source> ultra2-obp-3.25.bin`). Without it the install stops
+before it creates the VM. Shut the guests down from inside: they don't answer `qm shutdown`.
 
 `sol7-sun4u` runs the interactive installer of Solaris 2.6 and 7 (suninstall) on sun4u with the
 sun4m targets' answers: a static address on `hme0`, no name service, time zone MET, End User with

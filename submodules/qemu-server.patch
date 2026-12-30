@@ -2555,7 +2555,7 @@ index 644287bc..2a103888 100644
      my $cachedmtime = $kvm_mtime->{$binary} // -1;
      return $kvm_user_version->{$binary}
 diff --git a/src/PVE/QemuServer/Machine.pm b/src/PVE/QemuServer/Machine.pm
-index 960af5a9..c5385d56 100644
+index 960af5a9..fae4407a 100644
 --- a/src/PVE/QemuServer/Machine.pm
 +++ b/src/PVE/QemuServer/Machine.pm
 @@ -5,9 +5,13 @@ use warnings;
@@ -2622,7 +2622,7 @@ index 960af5a9..c5385d56 100644
  };
  
  sub default_machine_for_arch {
-@@ -135,6 +166,1307 @@ sub default_machine_for_arch {
+@@ -135,6 +166,1308 @@ sub default_machine_for_arch {
      return $machine;
  }
  
@@ -3258,7 +3258,7 @@ index 960af5a9..c5385d56 100644
 +
 +# The sparc64 Ultra 2 profile (arch: sparc64, machine: ultra2): pve-qemu's Sun Ultra 2, a sun4u machine
 +# with SBus instead of PCI, taken from LEMU (wsh-pve submodules/SPARC.md, "The Sun Ultra 2"). Only
-+# Sun's OpenBoot 3.25 starts it, which no package has (wsh-sun-proms installs it from a source of the
++# Sun's OpenBoot 3.25 starts it (in wsh-pve's pve-qemu-kvm, or from wsh-sun-proms and a source of the
 +# operator's). Everything is on the board: the FAS366 SCSI controller with scsiN as target N (OpenBoot's
 +# `disk` is target 0, its `cdrom` target 6), one hme, the CS4231, one floppy drive.
 +# pve-manager mirrors it in PVE.qemu.Architecture.sparc64Ultra2Profile (www/manager6/qemu/Architecture.js).
@@ -3451,8 +3451,9 @@ index 960af5a9..c5385d56 100644
 +    assert_sparc64_firmware_installed($conf, $dir);
 +
 +Dies if the sparc64 VM config C<$conf> has C<machine: ultra2> and its boot PROM isn't in C<$dir>
-+(default: QEMU's C</usr/share/kvm>), naming the file and the tool that installs it: no package has it,
-+and the machine has no other firmware. For the start of a VM; the configuration of one is fine without.
++(default: QEMU's C</usr/share/kvm>), naming the file and the ways to get it: a pve-qemu-kvm built
++without the Sun PROMs, or before it had this one, lacks it, and the machine has no other firmware.
++For the start of a VM; the configuration of one is fine without.
 +The other machines are left to QEMU, as before.
 +
 +=cut
@@ -3465,9 +3466,9 @@ index 960af5a9..c5385d56 100644
 +
 +    $dir //= '/usr/share/kvm';
 +    my $bios = $SPARC64_ULTRA2_PROFILE->{firmware};
-+    die "sparc64: the boot PROM of the Ultra 2, $dir/$bios, is not on this node. It is Sun's and in"
-+        . " no package: install your own copy with 'wsh-sun-proms install --source <your source>"
-+        . " $bios' (package wsh-lab)\n"
++    die "sparc64: the boot PROM of the Ultra 2, $dir/$bios, is not on this node. Upgrade"
++        . " pve-qemu-kvm (wsh-pve's has it in newer versions), or install your own copy with"
++        . " 'wsh-sun-proms install --source <your source> $bios' (package wsh-lab)\n"
 +        if !-e "$dir/$bios";
 +
 +    return;
@@ -3930,7 +3931,7 @@ index 960af5a9..c5385d56 100644
  sub assert_valid_machine_property {
      my ($machine_conf) = @_;
      if ($machine_conf->{viommu} && $machine_conf->{viommu} eq "intel") {
-@@ -169,6 +1501,7 @@ my sub machine_base_type {
+@@ -169,6 +1502,7 @@ my sub machine_base_type {
      return 'q35' if $machine_type =~ m/q35/;
      return 'i440fx' if $machine_type =~ m/^pc/;
      return 'virt' if $machine_type =~ m/^virt/;
@@ -3938,7 +3939,7 @@ index 960af5a9..c5385d56 100644
  
      die "unable to determine machine base type '$machine_type'\n";
  }
-@@ -305,11 +1638,44 @@ sub machine_version_cmp {
+@@ -305,11 +1639,44 @@ sub machine_version_cmp {
      );
  }
  
@@ -3985,7 +3986,7 @@ index 960af5a9..c5385d56 100644
  }
  
  sub get_machine_pve_revisions {
-@@ -319,18 +1685,15 @@ sub get_machine_pve_revisions {
+@@ -319,18 +1686,15 @@ sub get_machine_pve_revisions {
          return $PVE_MACHINE_VERSION->{$1};
      }
  
@@ -4008,7 +4009,7 @@ index 960af5a9..c5385d56 100644
  }
  
  sub can_run_pve_machine_version {
-@@ -508,6 +1871,7 @@ sub get_power_state_flags {
+@@ -508,6 +1872,7 @@ sub get_power_state_flags {
  
      my $options = [];
  
@@ -4016,7 +4017,7 @@ index 960af5a9..c5385d56 100644
      # they're enabled by default in QEMU, so only add the flags to disable them
      if (!$s3) {
          push $options->@*, '-global', "${object}.disable_s3=1";
-@@ -515,6 +1879,7 @@ sub get_power_state_flags {
+@@ -515,6 +1880,7 @@ sub get_power_state_flags {
      if (!$s4) {
          push $options->@*, '-global', "${object}.disable_s4=1";
      }
@@ -11475,7 +11476,7 @@ index 00000000..e052528c
 +done_testing();
 diff --git a/src/test/run_machine_version_tests.pl b/src/test/run_machine_version_tests.pl
 new file mode 100755
-index 00000000..3e3c10f2
+index 00000000..6d31da63
 --- /dev/null
 +++ b/src/test/run_machine_version_tests.pl
 @@ -0,0 +1,166 @@
@@ -11607,7 +11608,7 @@ index 00000000..3e3c10f2
 +    }
 +}
 +
-+# only the Ultra 2, whose PROM is in no package, is checked for its firmware before the start
++# only the Ultra 2, which has no other firmware than its PROM, is checked for it before the start
 +{
 +    my $dir = tempdir(CLEANUP => 1);
 +    my $check = sub {
@@ -11618,7 +11619,7 @@ index 00000000..3e3c10f2
 +
 +    like(
 +        $check->($ultra2),
-+        qr!^sparc64: the boot PROM of the Ultra 2, \Q$dir\E/ultra2-obp-3\.25\.bin, is not on this node\..*wsh-sun-proms install!,
++        qr!^sparc64: the boot PROM of the Ultra 2, \Q$dir\E/ultra2-obp-3\.25\.bin, is not on this node\. Upgrade pve-qemu-kvm .*wsh-sun-proms install!,
 +        'ultra2 without its PROM',
 +    );
 +    is($check->({ arch => 'sparc64' }), '', 'sun4u is left to QEMU');

@@ -12,7 +12,8 @@
     lab.py media <target> --convert SOURCE [--storage local | --dir DIR]
 
 `install` (1) checks that the target's media are on the storage under their expected names with the
-tested size and sha256, (2) refuses a VMID that exists anywhere in the cluster, (3) creates the VM
+tested size and sha256 and that the target's Sun boot PROM, if it has one, is on the node, (2)
+refuses a VMID that exists anywhere in the cluster, (3) creates the VM
 through the API (`pvesh create`) with the target's profile, a disk (Sun-labelled where the installer
 needs it) and the media in their drives, (4) runs the install method (targets.py, "method") against
 it in attach mode (lab.run_scenario with --pve), (5) ejects the media, sets the boot order to the
@@ -186,6 +187,48 @@ def check_media(names, storage=None, directory=None, checksum=True):
                 row["state"] = "ok" if row["ok"] else "checksum differs"
         rows.append(row)
     return rows
+
+
+# --- the Sun boot PROM --------------------------------------------------------------------------------
+
+# Where QEMU on the node looks for firmware (pve-qemu-kvm's data directory)
+FIRMWARE_DIR = "/usr/share/kvm"
+
+
+def missing_prom(target, firmware_dir=FIRMWARE_DIR):
+    """The target's firmware when it is a Sun PROM (any `bios` but OpenBIOS) that isn't in firmware_dir,
+    else None. pve-qemu-kvm has them, but not a build without submodules/sparc or one from before it had
+    this PROM, and without it `qm start` fails."""
+    bios = targets.TARGETS[target].get("profile", {}).get("bios")
+    if not bios or bios.startswith("openbios-") or os.path.isfile(os.path.join(firmware_dir, bios)):
+        return None
+    return bios
+
+
+def without_prom(target):
+    """The automated targets that install the same media on the same architecture without a Sun PROM."""
+    def key(t):
+        return t.get("profile", {}).get("arch"), [m["name"] for m in t.get("media", [])]
+
+    def openbios(t):
+        return t.get("profile", {}).get("bios", "").startswith("openbios-")
+
+    return [name for name, t in targets.TARGETS.items()
+            if t["status"] == "automated" and openbios(t) and key(t) == key(targets.TARGETS[target])]
+
+
+def check_prom(target, firmware_dir=None):
+    """Refuses a target whose Sun PROM isn't on the node, before a VM is created that can't start."""
+    firmware_dir = firmware_dir or FIRMWARE_DIR
+    prom = missing_prom(target, firmware_dir)
+    if not prom:
+        return
+    others = without_prom(target)
+    raise InstallFailed(
+        f"{target} starts with the Sun boot PROM {prom}, and {firmware_dir}/{prom} is not on this node: upgrade"
+        " pve-qemu-kvm (wsh-pve's has it in newer versions), or install your own copy with"
+        f" `wsh-sun-proms install --source <your PROM source> {prom}`"
+        + (f"; the same media install without a Sun PROM as {' or '.join(others)}" if others else ""))
 
 
 def convert_medium(name, source, dest, checksum=True):
@@ -875,6 +918,7 @@ def cmd_boot_test(a):
     try:
         if vm_exists(a.vmid):
             raise InstallFailed(f"VM {a.vmid} exists already: lab.py boot-test never overwrites a VM")
+        check_prom(a.target)
         params = boot_test_vm_params(t, a, os.path.abspath(a.disk))
         job.log(f"creating VM {a.vmid} from a copy of {a.disk} (installed {meta.get('installed')})")
         run("pvesh", "create", f"/nodes/{node()}/qemu", *[x for k, val in params.items() for x in (f"--{k}", val)])
@@ -1546,6 +1590,7 @@ def cmd_install(a):
     try:
         if vm_exists(a.vmid):
             raise InstallFailed(f"VM {a.vmid} exists already: lab.py install never overwrites a VM")
+        check_prom(a.target)  # before the media: their checksums take minutes
         names = [m["name"] for m in t["media"]]
         if a.post_install:  # checked up front with the target's: a missing CD fails before the install
             names.append(targets.POST_INSTALL[a.post_install]["medium"])

@@ -196,10 +196,11 @@ jobs:
           # (a variable works too, but the step's env shows its value); unset: the Debian targets
           # are skipped
           WSH_LAB_APT_CACHE: ${{ secrets.WSH_LAB_APT_CACHE || vars.WSH_LAB_APT_CACHE }}
-          # install: a directory on the runner host with Sun PROMs that no package has (ss600mp.bin, for
-          # the *-ss600mp-prom targets). Mounted read only into the node, where wsh-sun-proms installs
-          # the ones its manifest knows into /usr/share/kvm; unset or missing: those targets are skipped
-          # (pve_matrix.py). A secret like the apt cache, to keep the host's layout out of the log.
+          # install: a directory on the runner host with Sun PROMs for a node whose pve-qemu-kvm lacks
+          # some (one from before it had ss600mp.bin or ultra2-obp-3.25.bin). Mounted read only into the
+          # node, where wsh-sun-proms installs the ones its manifest knows into /usr/share/kvm; unset or
+          # missing: targets whose PROM the node doesn't have are skipped (pve_matrix.py). A secret
+          # like the apt cache, to keep the host's layout out of the log.
           WSH_LAB_PROM_DIR: ${{ secrets.WSH_LAB_PROM_DIR || vars.WSH_LAB_PROM_DIR }}
         run: |
           # The bench disk's directory, only when it exists (the sol26-ss20-smp2 case imports it)
@@ -212,7 +213,7 @@ jobs:
           if [ -d "$FLOPPY_DIR" ]; then
             bench+=(-v "$FLOPPY_DIR:$FLOPPY_DIR:ro")
           fi
-          # The Sun PROMs no package has, only when the directory exists
+          # The Sun PROMs of WSH_LAB_PROM_DIR, only when the directory exists
           proms=false
           if [ -n "$WSH_LAB_PROM_DIR" ] && [ -d "$WSH_LAB_PROM_DIR" ]; then
             bench+=(-v "$WSH_LAB_PROM_DIR:/mnt/sun-proms:ro")
