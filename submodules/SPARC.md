@@ -458,6 +458,8 @@ maintains the patches.
 | `0555-hw-sparc64-add-the-Sun-Ultra-2-an-SBus-sun4u-machine` | `-M ultra2`: the SYSIO and the machine, one CPU, needs Sun's OpenBoot 3.25 ("The Sun Ultra 2") | [LEMU `58e7ef91`](https://github.com/tenox7/lemu/commit/58e7ef91e65dc1037b243c512ab998a0db722471), [LEMU `1ab40d94`](https://github.com/tenox7/lemu/commit/1ab40d946eb22cce4f3fbd974cbd7cedef8f7422), [LEMU `66aac634`](https://github.com/tenox7/lemu/commit/66aac6343e6c4693cc6e275d833aec3f7231d633), [LEMU `c741899c`](https://github.com/tenox7/lemu/commit/c741899c19ea6511178bd982b4459bb53345aef0), [LEMU `001194f5`](https://github.com/tenox7/lemu/commit/001194f563878cfab9c0578baea0aa588f2d198b), [LEMU `6cc30c57`](https://github.com/tenox7/lemu/commit/6cc30c57e46b9f204b492dca62324163f5ead18f), [LEMU `e54b2d21`](https://github.com/tenox7/lemu/commit/e54b2d21a739f51380b76fec837657f7895cc005), [LEMU `80474671`](https://github.com/tenox7/lemu/commit/8047467181d28d90d1d16fbfb97c15f0f221ff25), [LEMU `a409b8ab`](https://github.com/tenox7/lemu/commit/a409b8abf8aff73ee35fce120b5f7ede8a31fbc1) ([#150](https://github.com/tenox7/lemu/pull/150)) | not in QEMU (LEMU origin, never proposed there) |
 | `0556-hw-sparc64-ultra2-the-power-button` | Ultra 2: `system_powerdown` raises the SYSIO's power fail interrupt, as the button does. FreeBSD 12.4 shuts down on it; Solaris 9 and NetBSD 11.1 don't enable the interrupt | ours, for the LEMU-derived machine | not proposed: the machine is never sent to QEMU |
 | `0557-tests-qtest-test-the-Ultra-2-s-own-devices` | qtest `ultra2-test`, 15 cases, with an empty image as PROM | [LEMU `f44efc8c`](https://github.com/tenox7/lemu/commit/f44efc8ce97f5c55e262f675185ac908a884624c) ([#150](https://github.com/tenox7/lemu/pull/150)) | not in QEMU (LEMU origin, never proposed there) |
+| `0558-hw-sparc64-sun4v_vds-do-not-run-a-request-a-second-t` | sun4v-ldom: QEMU crashed when Solaris read the disk's label (`prtvtoc`) while other processes read from the disk. The virtual disk server ran the label request a second time from inside itself and used it after it was freed ("Crash with label requests under load") | ours, on LEMU's 0325; LEMU has the same code | not in QEMU (the machine is LEMU's) |
+| `0559-tests-qtest-test-sun4v-ldom-s-virtual-disk-with-a-la` | `sun4v-ldom-test`: `vdisk-label-op` and `vdisk-label-op-nack` for 0558, with the test as the client of the disk's channel; both crash QEMU without it | ours | not in QEMU |
 
 The ESCC, cg3, SunOS idle, `%fsr` (0026) and CS4231 sound (0028-0029) patches are by Antoni Sawicki, from [LEMU](https://github.com/tenox7/lemu), a QEMU
 fork for vintage machines (GPLv2, like QEMU). LEMU states that its code won't be sent to QEMU, so we
@@ -12412,6 +12414,22 @@ console): with 11.1.3-4+wsh89 (`qm start`, and by hand with the same options) th
 stuck, it reached `console login:` and went idle after about 150 s, the firmware's first 40-50 s at
 one busy core; with `wsh/0376` built in, by hand, it went idle after about 140 s, the firmware's
 part about 10 s shorter. A stall until `qm terminal` connects was not reproduced there.
+
+**Crash with label requests under load** (pve-qemu `wsh/0558`, 2026-12-30): QEMU ended with a
+segmentation fault when Solaris 10 read the raw disk in two processes and ran `prtvtoc` in a loop. All
+releases with the machine have the fault, pve-qemu-kvm 11.1.3-4+wsh71 to 11.1.3-7+wsh18. The virtual
+disk server (`hw/sparc64/sun4v_vds.c`) takes the guest's requests into a list of jobs. Reads and writes
+run in the block layer; the rest (label, geometry, device id) runs on the spot, in `vds_pump()`, and reads
+the label with `blk_pread()`. That call lets other work in before it returns: it polls the main loop's
+bottom halves, or yields when `vds_pump()` was called from a finished transfer, which runs in a coroutine.
+A message that came in then entered `vds_pump()` again, which ran the same job a second time; the
+first of the two to finish freed it under the other. Now one job runs at a time and the call that runs
+it goes on with the jobs that came in meanwhile. The same crash was possible when a refused message
+reset the connection at that moment. `sun4v-ldom-test` has a case for each. Measured in the lab with the
+installed Solaris 10 1/13 disk, 4 CPUs, 2048 MB, two `dd` readers and `prtvtoc` in a loop: without 0558
+QEMU crashed 4 and 5 s after the start of the load (two runs); with it the load ran for 35 minutes (21,731
+`prtvtoc`), 218 checksums of 30 MB of the disk taken under it were right, and `reboot` with the
+load running came back to the login prompt.
 
 Not done here: Solaris 11 (not tried; LEMU installs 11.4 with `-cpu Sun-UltraSparc-T2`, which
 qemu-server doesn't pass, see `wsh/0378`).
