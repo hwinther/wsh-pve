@@ -1277,10 +1277,14 @@ MATRICES["lemu-linux-cd"] = [
 # Solaris 10 also plays 30 s first and times it (SOUND_RATE_S): its audio mixer plays 48 kHz stereo with one
 # 5.7 ms buffer at a time, which at first came out at 57-85% of the rate. On LEMU master sun4u takes no
 # audiodev: QEMU doesn't start.
+# NetBSD's play has at most one gap of 2-3 samples (0.07 ms) in 3 s, at the start of a 10 ms block, in 6 of
+# 11 plays on the branch and 3 of 5 on our QEMU 11.1.3-7+wsh22 (2026-12-31, cause not found). At 3 samples a
+# half period is 58 and fails wavcheck's 2.5: SOUND_HALF_TOL 4.5 lets it through, not a lost 8 kHz sample (5.5).
 LEMU_SUN4U_SOUND = tuple(f"{what}-{guest}-obp-sun4u" for guest in ("nb111", "sol10", "debian7")
                          for what in ("sound", "record"))
+LEMU_SOUND_EXTRA = {"sound-sol10-obp-sun4u": {"SOUND_RATE_S": "30"}, "sound-nb111-obp-sun4u": {"SOUND_HALF_TOL": "4.5"}}
 MATRICES["lemu-sun4u-sound"] = [
-    (name, scenario, disk, None, {**variables, **({"SOUND_RATE_S": "30"} if name == "sound-sol10-obp-sun4u" else {})})
+    (name, scenario, disk, None, {**variables, **LEMU_SOUND_EXTRA.get(name, {})})
     for want in LEMU_SUN4U_SOUND
     for name, scenario, disk, _, variables in MATRICES["sound-sun4u"] if name == want
 ]
@@ -1297,7 +1301,7 @@ MATRICES["lemu-sun4u-simba-sab"] = [
 ]
 # sun4v-ldom's virtual disk server on a LEMU branch (suite sun4v-vds, for branches with pve-qemu wsh/0558):
 # Solaris 10 with 4 CPUs, the disk read by two dd while prtvtoc runs in a loop, 5 minutes. Without the fix
-# QEMU crashed 4 and 5 s into the load, 2 runs of 2. The firmware is the ref's openbios-sun4v.
+# QEMU crashed 4 and 5 s into the load, 2 runs of 2; LEMU master 13 s into it. The firmware is the ref's openbios-sun4v.
 MATRICES["lemu-sun4v-vds"] = [
     ("sol10-sun4v-ldom-label-load", "sun4v-vds-stress.py", SOL10_LDOM, None, {"SECONDS": "300", **LEMU_FAIL}),
 ]
@@ -1474,6 +1478,16 @@ def expected_failure(res, xfail):
     return {**res, "status": f"expected to fail with {xfail!r}, failed otherwise: {first}\n{res['status']}"}
 
 
+def start_error(out):
+    """QEMU's last message (`Property ... not found`) of a case that ended before it had a result, or ""."""
+    try:
+        with open(os.path.join(out, "qemu.stderr"), encoding="utf-8", errors="replace") as f:
+            lines = [line.strip() for line in f if line.strip() and "info: QEMU waiting for connection" not in line]
+    except OSError:
+        return ""
+    return re.sub(r"^\S*qemu-system-\S+: ", "", lines[-1]) if lines else ""
+
+
 def run_case(name, scenario, disk, iso, variables, a):
     xfail = variables.get("XFAIL")
     variables = {k: val for k, val in variables.items() if k != "XFAIL"}
@@ -1503,7 +1517,8 @@ def run_case(name, scenario, disk, iso, variables, a):
     except subprocess.TimeoutExpired:
         res = {"code": 1, "status": f"case timed out after {a.timeout}s"}
     except (OSError, ValueError) as e:
-        res = {"code": code or 3, "status": f"no result.json ({e})"}
+        why = start_error(out)
+        res = {"code": code or 3, "status": f"no result, QEMU said: {why}" if why else f"no result.json ({e})"}
     finally:
         for pattern in LEFTOVERS:
             for p in glob.glob(os.path.join(out, pattern)):

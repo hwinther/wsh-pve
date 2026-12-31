@@ -43,6 +43,8 @@ Variables:
                   file can't show that: the backend leaves out the time in which nothing plays.
                   Then 0.5 s of silence and the tone, as with SOUND_ABORT          (none)
   SOUND_RATE_MIN  the lowest sound_rate_pct that passes                            (90)
+  SOUND_HALF_TOL  how many samples a half period may be off (wavcheck's 2.5). A sample
+                  lost or repeated at the guest's 8 kHz moves one by 5.5             (none)
   RECORD          1 = record instead (sets AUDIO=dbus; not with SOUND): a 400 Hz square wave
                   from the lab goes into QEMU's audio input (dbus_audio.ToneSource on the
                   D-Bus display, peer to peer), the guest records 3 s of 8 kHz u-law (the
@@ -528,7 +530,8 @@ def check(m, v, played):
     r = wavcheck.square_wave(wav, FREQ)
     key = "solaris-cat" if played["guest"] == "solaris" and played["player"] == "cat" else played["guest"]
     min_peak = float(v.get("SOUND_MIN_PEAK") or MIN_PEAK[key])
-    ok, reasons = wavcheck.square_check(r, SECONDS, min_peak)
+    half_tol = float(v.get("SOUND_HALF_TOL") or wavcheck.SQ_HALF_TOL)
+    ok, reasons = wavcheck.square_check(r, SECONDS, min_peak, half_tol=half_tol)
     max_peak = v.get("SOUND_MAX_PEAK")
     if max_peak and r.get("wave") and r["wave"]["peak_dbfs"] > float(max_peak):
         reasons.append(f"the tone peaks at {r['wave']['peak_dbfs']} dBFS, above {max_peak}")

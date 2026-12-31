@@ -164,8 +164,9 @@ def case_rows(suite, label, runs):
     rows = []
     for name, *_ in matrix.MATRICES[f"lemu-{suite}"]:
         res = load_case(runs, name)
-        if res is None:
-            result, note = "-", ""
+        if res is None:  # QEMU that refused its command line left its message and no result.json
+            why = matrix.start_error(os.path.join(runs, name))
+            result, note = ("**FAIL**", first_line(why)) if why else ("-", "")
         elif res.get("code") == 0:
             metrics = res.get("metrics") or {}
             secs, pct = metrics.get("sound_cmd_s"), metrics.get("sound_rate_pct")

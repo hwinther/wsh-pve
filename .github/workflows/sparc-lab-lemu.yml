@@ -98,12 +98,12 @@ name: sparc lab LEMU
 # ~6 min a ref; a row per case and ref.
 # sun4u-sound: the Ultra 5/10's CS4231 (wsh/0331 and the late answer fixes) under OpenBoot 3.31: NetBSD 11.1,
 # Solaris 10 and Debian 7 play and record, Solaris 10 also against the clock. LEMU master has no such device:
-# QEMU doesn't start there. ~27 min a ref (estimated), ~1 on master.
+# QEMU doesn't start there. ~23 min a ref, ~1 on master.
 # sun4u-simba-sab: wsh/0419 (the Simba's prefetchable range) and 0468 (the SAB 82532's receiver), NetBSD 11.1:
 # the running machine saved and loaded in a new QEMU under OpenBoot and OpenBIOS, and lines pasted into ddb;
-# all three are expected to fail on master. ~8 min a ref (estimated).
+# all three fail on master. ~5 min a ref.
 # sun4v-vds: wsh/0558: Solaris 10 on sun4v-ldom reads its disk's label in a loop under disk load; on master
-# QEMU is expected to crash within seconds. ~12 min a ref (estimated), ~5 on master.
+# QEMU crashes within seconds. ~12 min a ref, ~6 on master.
 # A deliberate exception to "the sparc-lab runner
 # never runs pull request code" (sparc-lab.yml): the code is the owner's own fork, the run is started
 # by hand, and the job runs only when the owner started it (github.actor and github.triggering_actor).
@@ -467,7 +467,7 @@ jobs:
     # hangs), sun4m-dbri ~80, ss10-bpp ~8 (~25 on master), plan9 ~6 (~20 on master), plan9-cg3 ~8,
     # sun4m-dbri-openbios ~80, sun4u-tick ~45 (estimated, from the cases' waits and the lab's plan9
     # matrix runs); idle-old ~25, sun-mouse ~14-20 and linux-cd ~6 (the cases timed one by one on 2026-12-30);
-    # sun4u-sound ~27, sun4u-simba-sab ~8 and sun4v-vds ~12 (estimated from the same guests' other runs)
+    # sun4u-sound ~23, sun4u-simba-sab ~5 and sun4v-vds ~12 (the cases timed one by one on 2026-12-31)
     timeout-minutes: 240
     permissions:
       contents: read

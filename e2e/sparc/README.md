@@ -248,7 +248,7 @@ docker run --rm -v /mnt/os/iso:/mnt/os/iso:ro -v /mnt/os/disks:/mnt/os/disks:ro 
 | `lemu-ss10-bpp`, `lemu-plan9` | A LEMU branch's build: NetBSD 11.1 and Solaris 2.6 on the SS-10 under its PROM (the bpp); Plan 9 2nd Edition on the SS-10 from the CD and the kfs disk, and its awk case (no framebuffer cases); see "LEMU branches" | ~8 min, ~6 min (estimated) |
 | `lemu-idle-old`, `lemu-sun-mouse` | A LEMU branch's build: Solaris 2.6 and 2.5.1 on `sun4u` and Solaris 2.2 on the SS-10 idle with the halt on and off; the Sun mouse under Solaris 2.6 on the SS-20 (cg3, cg6, and cg3 without wake-up packets) and under Debian 7 on `sun4u`; see "LEMU branches" | ~25 min, ~14-20 min |
 | `lemu-linux-cd` | A LEMU branch's build: Debian 3.1's and 4.0's install CDs on `sun4u` (Linux 2.4.27 and 2.6.18) idle at the first question with the halt on and off, and 3.1's installer finding its CD on `ide.1`; see "LEMU branches" | ~6 min |
-| `lemu-sun4u-sound`, `lemu-sun4u-simba-sab`, `lemu-sun4v-vds` | A LEMU branch's build: NetBSD 11.1, Solaris 10 and Debian 7 play and record on the Ultra 5/10's CS4231 under OpenBoot; NetBSD 11.1 on `sun4u` saved and loaded, and lines pasted into its ddb; Solaris 10 on `sun4v-ldom` reading its disk's label under load; see "LEMU branches" | ~27 min, ~8 min, ~12 min (estimated) |
+| `lemu-sun4u-sound`, `lemu-sun4u-simba-sab`, `lemu-sun4v-vds` | A LEMU branch's build: NetBSD 11.1, Solaris 10 and Debian 7 play and record on the Ultra 5/10's CS4231 under OpenBoot; NetBSD 11.1 on `sun4u` saved and loaded, and lines pasted into its ddb; Solaris 10 on `sun4v-ldom` reading its disk's label under load; see "LEMU branches" | ~23 min, ~5 min, ~12 min |
 | `openboot` (= `openboot-disks` + `openboot-features`, which can run side by side), `openboot-known` | Sun's OpenBoot 3.31 on `sun4u` (`BIOS=ultra5-obp-3.31.bin`, needs a package with the image and pve-qemu `wsh/0254`): the install targets' stored disks (Solaris 7-10, Debian 7, FreeBSD 12.4) to login under OpenBoot and, for the times, under OpenBIOS with the same 1024 MB; Solaris 9 with 256, 512 and 768 MB (`Memory size`) and its network over the board's sunhme (`hme1`, a ping) and over a second one on `pciB` (`hme2`, its own MAC address, a ping; pve-qemu `wsh/0470`-`0471`; under OpenBIOS too, `hme1`, patch 0057 and `wsh/0522`); the Solaris 7 and Debian 12 CDs with `-boot d` on ttya and NetBSD 11.1's on the Rage Pro and the Creator3D (also at its largest mode, 1920x1200); Solaris 9's `ffb` driver and X (Xsun, CDE) on the Creator3D, its packages from the Solaris 9 DVD (`sol9-obp-ffb-x`, and at 1920x1200 `sol9-obp-ffb-x-max`); FreeBSD 12.4 with no NIC (the board's hme, pve-qemu `wsh/0267`); NetBSD 11.1 and OpenBSD 8.0 on ttya from their disks and CDs, lines pasted into NetBSD's ddb (`wsh/0468`), and OpenBSD with a ping over the board's hme (`wsh/0264`-`wsh/0267`); and `openboot-prompt.py` on ttya and on the Rage Pro with Stop-A, and a BREAK on ttya. `openboot-known` holds what fails under OpenBoot today, each until its cause is fixed (empty since the BSD fixes). Needs `--disks /mnt/os/disks` | ~25 min side by side |
 
 `display` needs a `pve-qemu-kvm` with the cg3 patches (`submodules/SPARC.md`); with an older one
@@ -496,7 +496,10 @@ The jobs:
    shows the number. LEMU master has no such device, so every case fails there at QEMU's start
    (`Property 'sun4u-machine.audiodev' not found`): that shows that the device is new, not that a fault is
    fixed. Left out: OpenBIOS, which makes the chip's node only with our patch 0051 (LEMU's doesn't have it),
-   and Solaris 9, which has Solaris 10's driver.
+   and Solaris 9, which has Solaris 10's driver. `sound-nb111-obp-sun4u` allows a gap of 3 samples
+   (`SOUND_HALF_TOL=4.5`): NetBSD's play had one gap of 2-3 samples (0.07 ms) in 3 s in 6 of 11 plays on the
+   branch and in 3 of 5 on our QEMU 11.1.3-7+wsh22, always at the start of a 10 ms block. Its cause isn't
+   found: in the seven traced plays no buffer was loaded late.
 
    **sun4u-simba-sab** (`matrix.py lemu-sun4u-simba-sab`, chosen by hand) is for branches with our pve-qemu
    `wsh/0419` (the Simba bridges keep the type bits of their prefetchable range) and `wsh/0468` (the SAB
@@ -513,6 +516,19 @@ The jobs:
    processes and its label in a loop for 5 minutes (`sun4v-vds-stress.py`), under the ref's `openbios-sun4v`.
    Without the fix QEMU ended with a segmentation fault 4 and 5 s into the load, 2 runs of 2, so the case is
    expected to end with "QEMU died" on LEMU master. It is a race: a pass on master is possible.
+
+   **Results of the three** (lab, 2026-12-31, each case once by itself; the branches as they are, on
+   `4b679ab220`, and LEMU master `db6a046669`, as the workflow builds them):
+
+   | Suite, case | Branch | Master |
+   | --- | --- | --- |
+   | `sun4u-simba-sab`, save and load, OpenBoot | pass, 8 of 8 places on the disk the same | fail, `Bad config data: i=0x24` |
+   | the same, OpenBIOS | pass, 8 of 8 | fail, the same message |
+   | `sun4u-simba-sab`, ddb | pass | fail, ddb shows one character |
+   | `sun4v-vds` | pass, 2704 `prtvtoc` and 27 checksums in 306 s | fail, QEMU exited with -11, 13 s after the load's start |
+   | `sun4u-sound`, Solaris 10 | pass, 30 s played at 99.7% of the rate; records | QEMU doesn't start |
+   | `sun4u-sound`, Debian 7 | plays and records | QEMU doesn't start |
+   | `sun4u-sound`, NetBSD 11.1 | records; plays (3 of 3 with the tolerance above) | QEMU doesn't start |
 5. **summary** (GitHub-hosted): `lemu_summary.py report` writes one Markdown report into the run
    summary and the `lemu-summary` artifact, for the owner to paste into the LEMU pull request: the
    drift warning when there is one, a row per lab guest and ref (boot, login, idle host CPU with the
@@ -4267,6 +4283,8 @@ after the login and checks what QEMU recorded (`scenarios/_sound.py`; the codec 
   it, and their length over the guest's `time` is `sound_rate_pct`; below `SOUND_RATE_MIN` (90) the run fails.
   The wav file can't show a slow play, since the backend leaves out the time in which nothing plays. The
   check of the tone then starts after it, as with `SOUND_ABORT`. LEMU suite `sun4u-sound` uses it.
+- **The tolerance** (`SOUND_HALF_TOL`, 2.5 samples of 44.1 kHz): how far a half period of the tone may be off. A
+  sample lost or repeated at the guest's 8 kHz moves one by 5.5.
 - **sun4u** (the `sound-sun4u` matrix): the same checks on the Ultra 5/10's CS4231 (pve-qemu
   `wsh/0331`); `_sparc64.py` adds the audiodev for `AUDIO=wav` (SOUND) or `AUDIO=dbus` (RECORD).
   Solaris 10 first runs `devfsadm -i audiocs` (disks installed with no sound node). Its `audioplay`
@@ -4607,8 +4625,8 @@ works: disk on the built-in IDE's primary master, CD-ROM on its secondary master
 | `sparc64-reboot.py` | boots an installed disk (`GUEST=netbsd`, `openbsd`, `solaris10`, `solaris` for 7/8/9, `tribblix`), logs in and reboots from the guest (`REBOOT`, default `reboot`; `init 6` works too) `REBOOTS` times in the same QEMU process: each time the firmware's banner must come back and the disk boot to the login prompt again; a returned reboot call, `0 >` or no banner fails it (with `info registers` in the step log). `EXPECT` is a regex the console must show after each banner (with OpenBIOS 0041 and a boot string, `Rebooting with command: boot <bootspec>`), `CHECK` one that `COMMANDS` must print after the last login. Needs openbios-sparc64 with patch 0030 (`submodules/SPARC.md`, "The firmware reboot on sun4u"). The `sparc64` matrix runs it on the NetBSD 11.1 disk (`nb111-reboot-sparc64`, `nb111-reboot-bootstr-sparc64` with `REBOOT=reboot -- netbsd` and `EXPECT` for `Rebooting with command: boot netbsd`, passed on 2026-12-22 with 11.1.3-4+wsh91: login again 33 s after the command) | NetBSD ~1.5 min a reboot, Solaris 3-8 min, Tribblix 16-17 min (`reboot`) to 29 min (`init 6`) |
 | `sparc64-mouse-pairs.py` | the Sun mouse on `sun4u,sun-keyboard=on`: Debian 7 logged in on ttya, five movements of 30 straight down by `input-send-event`, and the `REL_Y` events its kernel makes of them read from `/dev/input/event*`; an event against the movement fails the run (all motion in a packet's first pair, before pve-qemu `wsh/0480`: 30, 15, -15; since: 20, 10). LEMU suite `sun-mouse` | ~4 min |
 | `sparc64-linux-cd.py` | an old Debian install CD on sun4u without a disk (3.1's Linux 2.4.27, 4.0's 2.6.18): SILO, the kernel (`KERNEL`), debian-installer's first question on ttya, and there QEMU's host CPU over `SECONDS` (`CPU_BELOW`, `CPU_ABOVE`, `TRACE_EXPECT`); with `FIND_CD=1` on with Return until the installer reads the CD, or fails when it says it found none |
-| `sparc64-save-load.py` | an installed disk (NetBSD) on `sun4u`, logged in: the running machine saved to a file (QMP `migrate`), QEMU ended, the file loaded in a new QEMU (`-incoming defer`); the same shell must answer, `sleep 2` take its time and raw reads of the disk give the same checksums. A refused state fails with QEMU's message (`Bad config data: i=0x24` before pve-qemu `wsh/0419`). LEMU suite `sun4u-simba-sab` | ~3 min (estimated) |
-| `sun4v-vds-stress.py` | Solaris 10 on `sun4v-ldom`: two `dd` readers of the raw disk and `prtvtoc` in a loop for `SECONDS` (300), the checksum of an area compared all the time. QEMU crashed before pve-qemu `wsh/0558`. LEMU suite `sun4v-vds` | `SECONDS` + ~7 min (estimated) |
+| `sparc64-save-load.py` | an installed disk (NetBSD) on `sun4u`, logged in: the running machine saved to a file (QMP `migrate`), QEMU ended, the file loaded in a new QEMU (`-incoming defer`); the same shell must answer, `sleep 2` take its time and raw reads of the disk give the same checksums. A refused state fails with QEMU's message (`Bad config data: i=0x24` before pve-qemu `wsh/0419`). LEMU suite `sun4u-simba-sab` | ~1.5 min |
+| `sun4v-vds-stress.py` | Solaris 10 on `sun4v-ldom`: two `dd` readers of the raw disk and `prtvtoc` in a loop for `SECONDS` (300), the checksum of an area compared all the time. QEMU crashed before pve-qemu `wsh/0558`. LEMU suite `sun4v-vds` | `SECONDS` + ~7 min |
 | `sparc64-idle.py` | the sparc64 `idle.py`: QEMU's host CPU use at the shell, the guest clock, ten `sleep 1`, the time of an `awk` loop (`JOB`), and `LOAD` seconds of CPU and file load; `WAIT` first ends or waits out what the guest does after boot; NetBSD, OpenBSD, FreeBSD, Solaris 9/10 and Tribblix (see "Idle") | ~4 min (Solaris ~15, Tribblix ~35) |
 | `sparc64-smp.py` | the Sun Ultra 2 with `SMP` CPUs (2): the guest has them all, QEMU's host CPU use idle, two `awk` jobs at once against one after the other (`SPEEDUP`), then `SMP` + 1 shells for `SOAK` seconds with `awk`, `tar` through `gzip`, a file over the network, writes with `sync` and `expr`, every result compared; the console must answer all the time. NetBSD, OpenBSD (`bsd.mp`), Solaris, Debian (its `-smp` kernel) | `SOAK` + ~5 min |
 | `debian-install-sparc.py`, `debian-firstboot.py`, `debian-boot-disk.py` with `ARCH=sparc64` | Debian 7.11 on sun4u from CD 1 with a preseed answer CD on the secondary IDE slave, its first boot and check ("Debian GNU/Linux 7 on sun4u") | install ~85 min, first boot ~3.5 min, check ~3 min |

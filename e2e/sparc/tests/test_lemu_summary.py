@@ -324,11 +324,10 @@ class Matrices(unittest.TestCase):
             self.assertEqual((scenario, disk, iso), tuple(lab[name][:3]))
             self.assertIsNone(iso)
             self.assertEqual(variables["BIOS"], "ultra5-obp-3.31.bin")
-            rate = variables.pop("SOUND_RATE_S", None) if name.startswith("sound-sol10") else None
-            self.assertEqual(rate, "30" if name.startswith("sound-sol10") else None)
-            self.assertEqual(variables, lab[name][3])
-            if rate:
-                variables["SOUND_RATE_S"] = rate
+            extra = {k: val for k, val in variables.items() if k not in lab[name][3]}
+            self.assertEqual({**lab[name][3], **extra}, variables)
+            self.assertEqual(extra, {"sound-sol10-obp-sun4u": {"SOUND_RATE_S": "30"},
+                                     "sound-nb111-obp-sun4u": {"SOUND_HALF_TOL": "4.5"}}.get(name, {}))
         self.assertTrue(lemu_summary.per_case("sun4u-sound"))
         self.assertIn("missing there, not broken", matrix.LEMU_PER_CASE["sun4u-sound"])
 
@@ -552,6 +551,16 @@ class LabTable(unittest.TestCase):
             case(d, "sound-sol10-obp-sun4u", 0, metrics={"sound_cmd_s": 3.3, "sound_rate_pct": 98.9}, steps=LOGIN)
             table = lemu_summary.lab_table("sun4u-sound", [("feat/x", d)])
         self.assertIn("| sound-sol10-obp-sun4u | `feat/x` | pass | play 3.3 s, rate 98.9% |", table)
+
+    def test_qemu_that_did_not_start(self):
+        """sun4u-sound on LEMU master: no result.json, only QEMU's message (seen on 2026-12-31)."""
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "sound-nb111-obp-sun4u"))
+            with open(os.path.join(d, "sound-nb111-obp-sun4u", "qemu.stderr"), "w", encoding="utf-8") as f:
+                f.write("qemu-system-sparc64: Property 'sun4u-machine.audiodev' not found\n")
+            table = lemu_summary.lab_table("sun4u-sound", [("master", d)])
+        self.assertIn("| sound-nb111-obp-sun4u | `master` | **FAIL** | Property 'sun4u-machine.audiodev' not found |", table)
+        self.assertIn("| record-nb111-obp-sun4u | `master` | - |  |", table)
 
     def test_login_retried_note(self):
         with tempfile.TemporaryDirectory() as d:

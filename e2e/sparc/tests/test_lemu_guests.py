@@ -11,6 +11,7 @@ HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path[:0] = [HERE, os.path.join(HERE, "scenarios")]
 
 import lab  # noqa: E402
+import matrix  # noqa: E402
 
 SL = importlib.import_module("sparc64-save-load")
 VDS = importlib.import_module("sun4v-vds-stress")
@@ -161,6 +162,21 @@ class LabelLoad(unittest.TestCase):
         """The crash shows as a broken pipe at the next key: the status must say that QEMU died."""
         with self.assertRaisesRegex(lab.QemuDied, "exited with -11"):
             self.go(3000, send_error=BrokenPipeError(32, "Broken pipe"))
+
+
+class NoStart(unittest.TestCase):
+    def test_reason(self):
+        """sun4u-sound on LEMU master (its qemu.stderr of 2026-12-31): the property, not a missing file."""
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(matrix.start_error(d), "")
+            path = os.path.join(d, "qemu.stderr")
+            wait = "qemu-system-sparc64: -chardev socket,id=ttya: info: QEMU waiting for connection on: unix:x\n"
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(wait)
+            self.assertEqual(matrix.start_error(d), "")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(wait + "qemu-system-sparc64: Property 'sun4u-machine.audiodev' not found\n")
+            self.assertEqual(matrix.start_error(d), "Property 'sun4u-machine.audiodev' not found")
 
 
 if __name__ == "__main__":
