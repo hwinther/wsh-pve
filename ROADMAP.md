@@ -1586,33 +1586,33 @@ merged; what is left of them is item 2 under "Next".
       NetBSD's `module_cypress` as the readable reference.
   - **Cheaper lead for 4.1.2's second CPU:** the kernel skips its module ID check when bits 15-16 of the MMU control register read all ones (AC and TC on the SuperSPARC). Try OpenBIOS setting them on machine ID 66 on the installed GENERIC kernel with `-smp 2`: small if it holds, not tested.
   - **Unlocks:** Sun's PROM only when its POST passes. No older SunOS (4.1.2 is the first sun4m release). Solaris 2.6's refusal is the kernel refusing the machine by name (any firmware); 2.1-2.5.1 run (6g).
-- **SMP on sparc64 (sun4u): scoped, parked** (2026-11-22). Today `sun4u` refuses more than one CPU.
-  - **What is missing in QEMU 11.1.3:**
-    - `hw/sparc64/sun4u.c` sets `max_cpus = 1` ("XXX for now"; niagara is the same) and creates one CPU.
-    - `main_cpu_reset()` keeps a single static reset count.
-    - `ASI_UPA_CONFIG` reads 0, so every CPU would see MID 0.
-    - The interrupt dispatch registers (`ASI_INTR_W`, 0x77) are not handled: a guest's cross-call raises an MMU fault. The dispatch status (0x48) always reads "delivered".
-  - **What is missing in OpenBIOS:** it builds one CPU node, and `start-cpu` is unimplemented. There is no `SUNW,start-cpu`, `SUNW,start-cpu-by-cpuid` or `SUNW,stop-self`, and no parking for a second CPU in `entry.S`.
-  - **Already in place:** MTTCG, TSO ordering and TCG atomics for sparc64 are upstream; tick and stick are per CPU.
-  - **Machine model:** NetBSD, OpenBSD, Linux and Solaris start CPUs through those client-interface services and cross-call through 0x77/0x48 with the BUSY/NACK protocol. So a 2-4 CPU `sun4u` with the sabre (a machine that never existed) is likely enough. An Ultra 60/E450 model with a Psycho bridge isn't needed.
-  - **Steps:**
-    1. QEMU: N CPUs (the others start powered off), MID in `ASI_UPA_CONFIG`, dispatch with NACK, reset per CPU, a qtest (small to medium).
-    2. OpenBIOS: CPU nodes, parking, the start/stop services, a client interface entered from any CPU (medium, new firmware assembly, the risky part). Steps 1 and 2 together are the smallest useful step: wisp tier 2 and NetBSD 11.1 with `-smp 2`/`4`.
-    3. Idle halt on every CPU (the BSDs, Linux).
-    4. Proxmox: the profile's CPU limit, the wizard, e2e tests, a `sparc64-smp` lab matrix.
-    5. Solaris 9/10 and Tribblix: the remaining PROM services and a sun4u port of the multiprocessor idle match (`wsh/0023`) per compiler layout (medium).
-  - **Why parked:** on TCG more CPUs only help parallel CPU-bound work (sparc32 measured 1.6-2.7x throughput with 2-4 CPUs, `submodules/SPARC.md` "SMP"). Installs and interactive use, what the sparc64 profile serves, gain nothing, and the open sun4u items give more.
-  - **Prior art since:** tenox7/lemu#150 (merged on 2026-12-28, "Sun Ultra 2" above) runs two CPUs on
-    its `ultra2` under Sun's OpenBoot: the MID in `ASI_UPA_CONFIG`, dispatch through 0x77/0x48, and a
-    queue of 16 vectors per CPU instead of an early NACK, which OpenBSD can miss. That is most of step 1,
-    and with Sun's PROM step 2 isn't needed. Idle halt is off there with two CPUs (step 3). Our `ultra2` has it
-    since 2026-12-30 (`wsh/0562`-`0566`); a plain `sun4u` would set the same flag (`upa_mp`).
-  - **If picked up:** a time-boxed proof of steps 1-3 with wisp and NetBSD; go on only if NetBSD shows `hw.ncpu = 2` and passes a 30-minute soak. SMP on sun4v/`niagara` stays out of scope: it has no mondo queues, disk or network.
-- **A Sun Fire V480 (UltraSPARC III): an idea for a quiet period, not started** (#902, 2026-12-30).
+- **Sun Ultra 80 (sun4u, up to four CPUs) in PVE: the next Sun machine, waiting for LEMU** (#902, 2026-12-31).
+  tenox7/lemu#186 adds `-M ultra80`, an Ultra 80 / Enterprise 420R. It builds on tenox7/lemu#176 (idle halt
+  with two CPUs). Both are open; nothing is taken in before they are merged there.
+  - **What it brings:** 1-4 UltraSPARC-II, up to 4 GB, the Psycho PCI bridge, two 53C875 SCSI channels, `hme`,
+    CS4231 sound, one or two Creators and/or a PGX64, and Sun's OpenBoot 3.31.
+  - **Tested by its author, not by us:** Solaris 8, 9 and 10 with four CPUs, on an Apple M-series Mac. Solaris 8
+    only with the smallest package set on the serial console. BSD and Linux were not tried, and idle CPUs
+    are halted for Solaris only.
+  - **Steps after the merge:**
+    1. The patches. #186 overlaps our Creator model and our CS4231 for the Ultra 5/10, so those need fitting together.
+    2. The PROM, through the `submodules/sparc` pin like the other Sun PROMs.
+    3. `wsh-lab`: Solaris 8 and 9 with one and four CPUs, a 30-minute load test as on the Ultra 2, then NetBSD, OpenBSD and Linux.
+    4. Proxmox: profile, CPU limit, wizard, e2e tests, docs. Then an answer on #902.
+  - **Related machines:** the Ultra 60 (two CPUs) is close to it, should anyone need one.
+- **SMP on QEMU's `-M sun4u`: dropped** (2026-12-31, scoped 2026-11-22). The plan was 2-4 CPUs on the Ultra 5/10
+  model with its sabre bridge. No such Sun machine existed, so it was open whether Solaris 8 and 9 would accept it. The
+  Ultra 2 has two CPUs since 2026-12-30, and the Ultra 80 above has four, both under Sun's own OpenBoot.
+  - **What it would have needed:** `max_cpus` above 1 with a reset per CPU in `hw/sparc64/sun4u.c`, and in OpenBIOS
+    CPU nodes, parking for the other CPUs and the `SUNW,start-cpu` services (`start-cpu` is unimplemented there).
+  - **What more CPUs give:** on TCG they only help parallel CPU-bound work (sparc32 measured 1.6-2.7x throughput
+    with 2-4 CPUs, `submodules/SPARC.md` "SMP"). Installs and interactive use gain nothing.
+  - SMP on sun4v/`niagara` stays out of scope: it has no mondo queues, disk or network.
+- **A Sun Fire V480 (UltraSPARC III): an idea, only if someone needs that machine** (#902, 2026-12-30).
   Asked for: Solaris 8 and 9, 64-bit, up to 4 CPUs, on a Sun Fire V440 or V480. Nothing is promised.
-  - **First the cheaper way to the same goal:** the Ultra 2's second CPU, then 2-4 CPUs on the PCI
-    `sun4u` ("SMP on sparc64" above). If Solaris 8 and 9 accept that, a V480 adds only fidelity. The
-    CPU start, cross-calls and idle halt made there are needed here too.
+  - **The Ultra 80 above should cover the request:** 64-bit Solaris 8 and 9 with up to 4 CPUs. A V480 adds an
+    UltraSPARC III and a newer model, so it is only worth it for software that needs those. The CPU start,
+    cross-calls and idle halt made for the Ultra 2 and Ultra 80 can be used again here.
   - **The V480 rather than the V440.** Both need a new CPU generation and a new PCI bridge. Around
     them the V480 is closer to what is emulated already:
 
@@ -1641,15 +1641,15 @@ merged; what is left of them is item 2 under "Next".
   - **Steps, each a place to stop:**
     1. The CPU and one Schizo with OpenBIOS, one CPU: OpenBSD or NetBSD to a login prompt on the serial console.
     2. Solaris 9, then 8 2/02, installed from CD on one CPU.
-    3. 2-4 CPUs, with the parts from the SMP item.
+    3. 2-4 CPUs, with the parts from the Ultra 80.
     4. Proxmox: profile, wizard, `wsh-lab` targets, docs.
   - **Size:** large, more than the Ultra 2 was: that one came from LEMU with Sun's PROM and a CPU that
     was there. No emulation of the V440, the V480 or a Schizo is in QEMU or LEMU, and a short web search found none.
   - **unix0.cc is a different track.** That work is sun4v (QEMU's `niagara`, an UltraSPARC T1), for
     Solaris 10 and 11. Solaris 8 and 9 have no sun4v kernel, and the V440 and V480 are sun4u, so its hypervisor, machine
     descriptions and PCIe work can't be used here.
-  - **Start when** the SMP item is done and Solaris 8 or 9 refuses more CPUs there, or someone needs the
-    V480 itself; or when LEMU or QEMU gets an UltraSPARC III or a Schizo.
+  - **Start when** someone needs an UltraSPARC III or the V480 itself, or when LEMU or QEMU gets an
+    UltraSPARC III or a Schizo.
 - **Linux idle on sun4m, what is left** (after `wsh/0215`-`0217` and their widening).
   - **Debian 2.1's optional 2.2.1:** neither its idle loop nor its `schedule()` is recognised
     (`submodules/SPARC.md`, "Not matched, and why"), so it spins at 100% of a core. It is one kernel,
