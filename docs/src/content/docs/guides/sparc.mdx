@@ -172,7 +172,7 @@ and the Hardware editors offer only the layout of the machine picked.
 | ------- | ---- | --- | --- | ----------------- | ------- | ------- |
 | `sun4u` | OpenBIOS (default), or Sun's OpenBoot 3.31 (`ultra5-obp-3.31.bin`, [below](#suns-openboot-331-ultra-510)) | one, the machine's UltraSPARC IIi | up to 8192 MB (512 MB in the wizard); 256, 512, 768 or 1024 MB with OpenBoot | the built-in IDE: `ide0` to `ide3` (wizard: disk `ide0`, CD-ROM `ide2`) | `sunhme` (default), `virtio`, `e1000`, `rtl8139`, `ne2k_pci`; at most four | `std` (VGA, default), `ati` (the ATI Rage Pro, with a Sun keyboard and mouse), `serial0`, none |
 | `sun4v-ldom` | its own, the sun4v OpenBIOS (`openbios-sun4v`, the default; nothing to pick) | up to 4 UltraSPARC T1 (sockets × cores; 2 in the wizard) | up to 4096 MB (2048 MB in the wizard) | virtual disks on SCSI, `scsi0` to `scsi15`, the guest's disk N being `scsiN` (wizard: disk `scsi0`, CD-ROM `scsi1`) | `vnet` (the only model); at most four | `serial0` (the hypervisor console, default) or none |
-| `ultra2` | Sun's OpenBoot 3.25 (`ultra2-obp-3.25.bin`) | one, the machine's UltraSPARC II | 512, 1024, 1536 or 2048 MB (1024 MB in the wizard) | the built-in SCSI: `scsi0` to `scsi15`, not `scsi7` (wizard: disk `scsi0`, CD-ROM `scsi6`) | `sunhme`, one | `cg6` (default), `serial0`, none |
+| `ultra2` | Sun's OpenBoot 3.25 (`ultra2-obp-3.25.bin`) | one or two UltraSPARC II (sockets × cores; 1 in the wizard) | 512, 1024, 1536 or 2048 MB (1024 MB in the wizard) | the built-in SCSI: `scsi0` to `scsi15`, not `scsi7` (wizard: disk `scsi0`, CD-ROM `scsi6`) | `sunhme`, one | `cg6` (default), `serial0`, none |
 
 - **Boot device:** OpenBIOS boots one device and doesn't try the next, and it can't follow the boot
   paths x86 VMs get. qemu-server therefore passes the first drive of the boot order that holds
@@ -289,7 +289,10 @@ A later upgrade of `pve-qemu-kvm` takes over a copy you installed.
   NetBSD and Debian label a blank disk themselves. Answer no when Solaris asks about power management, or it may shut an idle machine down.
 - **Also built in:** the network device, the CS4231 sound chip (Add → Audio Device), one floppy drive and two serial
   ports.
-- **Refused, with a message:** more than one CPU, other memory sizes, other displays (`std`, `ffb`), a second
+- **A second CPU** (Hardware → Processors, 2 cores or 2 sockets) makes parallel work up to twice as fast. An idle guest with
+  two CPUs keeps two host cores busy, with one CPU a few percent of one, so take it only for work that uses it. OpenBSD needs its
+  `bsd.mp` kernel and Debian its `-smp` kernel; Solaris and NetBSD use both CPUs as installed.
+- **Refused, with a message:** more than two CPUs, other memory sizes, other displays (`std`, `ffb`), a second
   network device or another model, IDE, SATA and VirtIO disks, PCI and USB devices, the guest agent. The machine of an existing
   VM can't be changed to or from `ultra2`: create a new one.
 - **Shut down inside the guest.** Shutdown (`qm shutdown`) presses the machine's power button. FreeBSD
@@ -298,7 +301,7 @@ A later upgrade of `pve-qemu-kvm` takes over a copy you installed.
   A backup in stop mode uses the same button and fails when the time is up (the VM keeps running): use snapshot mode, or
   shut the guest down first. Do that before a node's shutdown too, which stops the VM hard after the timeout.
 - **Don't leave it at the `ok` prompt.** The PROM waits for a key in a loop there, which takes a
-  whole host core. A guest that is idle takes a few percent.
+  whole host core (two with two CPUs). A guest that is idle takes a few percent, but only with one CPU, and not with Debian's `-smp` kernel, which takes a whole core.
 
 `wsh-lab install sol9-ultra2`, `netbsd111-ultra2` and `debian13-ultra2` install the three guests
 ([Lab installs](/guides/lab-install/)). Measurements and what isn't tested: `submodules/SPARC.md`, "The Sun Ultra 2

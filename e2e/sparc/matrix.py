@@ -159,6 +159,15 @@ MATRICES = {
            "other-os/NetBSD-11.1-sparc.iso", {"ROOT_PASSWORD": "wshlab", "SMP": str(n), "SOAK": "600",
             "CPU_BELOW": below}) for n, below in ((2, "10"), (4, "20"))],
     ],
+    # sparc64-smp.py: the Sun Ultra 2 with both of its CPUs (pve-qemu wsh/0562-0566, submodules/SPARC.md,
+    # "The second CPU"), from the stored disks of the install targets, and with one to compare. Needs Sun's
+    # OpenBoot 3.25. With two CPUs there is no idle halt, so no CPU_BELOW.
+    "smp-ultra2": [
+        (f"smp-{disk}-{n}cpu", "sparc64-smp.py", f"install-{disk}.raw", None,
+         {"GUEST": guest, "PASSWORD": "wshlab", "MEM": "1024", "SMP": str(n), "SOAK": "1800" if n == 2 else "600",
+          **({} if n == 2 else {"CPU_BELOW": "20"})})
+        for guest, disk in (("netbsd", "netbsd111-ultra2"), ("solaris", "sol9-ultra2")) for n in (2, 1)
+    ],
     # cg3 sizes (needs a package with the cg3 patches): OpenBIOS banner and the 2.6 disk to its login
     # prompt with the console on the framebuffer, each screenshot checked for the size; the Sun PROM
     # stays at 1024x768.
