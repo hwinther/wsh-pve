@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, HERE)
@@ -148,6 +149,53 @@ class CommandEnd(unittest.TestCase):
 
     def test_too_soon(self):
         self.assertRegex(self.end(2.5, 2.4)[0], "before the 2.9999 s of sound")
+
+
+class Rate(unittest.TestCase):
+    """SOUND_RATE_S: the long .au file's header, and the rate from the guest's `time`."""
+
+    class Guest:
+        """A shell that answers the play with `real` and the size with that of 30 s."""
+        def __init__(self, out, real, size=240024):
+            self.out, self.metrics, self.ran = out, {}, []
+            self.answers = {"time": f"real       {real}\nuser        0.0\n", "wc": f"  {size}\n"}
+
+        def send(self, text):
+            self.ran.append(text.strip())
+
+        def expect(self, pattern, timeout):
+            said = next((a for k, a in self.answers.items() if re.search(rf"\b{k}\b", self.ran[-1])), "")
+            return re.search(pattern, f" {self.ran[-1]}\n{said}# ")
+
+        def snap(self, title):
+            pass
+
+        log = snap
+
+    def test_header(self):
+        """The same bytes as the tone's own header, which has been played, with the size filled in."""
+        def octets(text):
+            return b"".join(bytes([int(o or "0", 8)]) if not c else c.encode()
+                            for o, c in re.findall(r"\\0([0-7]{0,3})|(.)", text.removesuffix(r"\c")))
+        self.assertEqual(octets(_sound.au_header(_sound.BYTES)), octets(_sound.AU_HEADER))
+        self.assertEqual(octets(_sound.au_header(240000))[8:12], (240000).to_bytes(4, "big"))
+
+    def test_rate(self):
+        with mock.patch.object(_sound.time, "sleep"):
+            m = self.Guest("/nowhere", "30.3")
+            _sound.play_rate(m, {"SOUND_RATE_S": "30"})
+            self.assertEqual(m.metrics["sound_rate_pct"], 99.0)
+            self.assertTrue(all(len(c) < 250 for c in m.ran))  # the tty's line
+            self.assertIn("quiet.u > /dev/audio", m.ran[-1])
+            with self.assertRaisesRegex(RuntimeError, r"85\.0% of the rate"):
+                _sound.play_rate(self.Guest("/nowhere", "35.3"), {"SOUND_RATE_S": "30"})
+            with self.assertRaisesRegex(RuntimeError, "isn't 240024 bytes"):
+                _sound.play_rate(self.Guest("/nowhere", "30.3", size=24), {"SOUND_RATE_S": "30"})
+
+    def test_real_seconds(self):
+        self.assertEqual(_sound.real_seconds("\nreal     1:05.2\nuser 0.0"), 65.2)
+        self.assertEqual(_sound.real_seconds("        3.2 real         0.0 user"), 3.2)
+        self.assertIsNone(_sound.real_seconds("audioplay: cannot open"))
 
 
 class Shell(unittest.TestCase):
