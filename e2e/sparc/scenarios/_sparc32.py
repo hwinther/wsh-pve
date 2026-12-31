@@ -203,7 +203,8 @@ def esp(v):
 # Detected" warning, which it prints before the banner even with a keyboard.
 SUN_PROM_KEYBOARD = r",[ \t]*Keyboard Present"
 SUN_PROM_NO_KEYBOARD = r",[ \t]*No Keyboard"
-SUN_PROM_OK = r"\nok "
+# With several CPUs the SS-10 and SS-20 PROMs name the current one before the prompt: `<#0> ok `.
+SUN_PROM_OK = r"\n(?:<#\d+> )?ok "
 # The PROM's default boot device is the network: `Boot device: /iommu/sbus/ledma@.../le@...`.
 SUN_PROM_NET_BOOT = r"Boot device: \S*\ble@"
 SUN_PROM_RARP_TIMEOUT = r"Timeout waiting for ARP/RARP packet"
@@ -361,7 +362,7 @@ def fb_prom_ok(m, timeout=300):
     RARP reply forever: Stop-A takes it to `ok`, as sun_prom_ok does with the console on ttya."""
     end = time.monotonic() + timeout
     while True:
-        i = m.fb_expect_any([r"^\s*ok\b", SUN_PROM_RARP_TIMEOUT], max(1, end - time.monotonic()), tail=2)
+        i = m.fb_expect_any([r"^\s*(?:<#\d+> )?ok\b", SUN_PROM_RARP_TIMEOUT], max(1, end - time.monotonic()), tail=2)
         if i == 0:
             return
         m.snap("network boot: Stop-A")
@@ -472,7 +473,7 @@ def power_off(m, command):
             return
         raise
     if i == 1:
-        m.expect(r"\nok |Welcome to OpenBIOS|Enter filename \[", 300)
+        m.expect(SUN_PROM_OK + r"|Welcome to OpenBIOS|Enter filename \[", 300)
         m.snap("PROM prompt after shutdown")
         m.stop()
         return
