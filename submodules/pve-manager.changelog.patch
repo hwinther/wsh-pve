@@ -1,8 +1,14 @@
 diff --git a/debian/changelog b/debian/changelog
-index 8040ad36..9ded5825 100644
+index 8040ad36..fdb485af 100644
 --- a/debian/changelog
 +++ b/debian/changelog
-@@ -1,10 +1,163 @@
+@@ -1,10 +1,169 @@
++pve-manager (9.3.1+wsh24) trixie; urgency=medium
++
++  * feat(ultra2): a second CPU for the Sun Ultra 2 (#922)
++
++ -- Hans Christian Winther-Sorensen <hc@wsh.no>  Thu, 31 Dec 2026 12:30:14 +0000
++
 +pve-manager (9.3.1+wsh23) trixie; urgency=medium
 +
 +  * fix(sparc): ship the Ultra 2's PROM in pve-qemu-kvm and check for it
