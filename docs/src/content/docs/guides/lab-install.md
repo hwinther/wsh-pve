@@ -673,7 +673,7 @@ wsh-lab install sol26-ss5 --vmid 120 --check    # ~12 min
 
 Options: `--storage` (the VM's disk, `local`), `--media-storage` (`local`), `--bridge` (`vmbr0`),
 `--vlan`, `--ip` (an address or `dhcp`), `--netmask`, `--gateway`, `--dns`, `--domain` (see "Network"),
-`--name`, `--hostname`, `--disk-size` (`3G`, the default, or `9G`: see "Disk size"), `--layout` (the slices of a Solaris 2.6 to 10 install: see "Disk layout"), `--data-disk GIB`
+`--name`, `--hostname`, `--disk-size` (`3G`, the default, or `9G`; Solaris 7 to 10 also any other size, like `100G`: see "Disk size"), `--layout` (the slices of a Solaris 2.6 to 10 install: see "Disk layout"), `--data-disk GIB`
 (a second disk, mounted on `/data`, or `/usr/local` with `--data-mount /usr/local`; Solaris only),
 `--post-install sun26gnu` or `wsh-sol-apps` and `--local-env` (Solaris 2.6 and 7: see "Packages under /usr/local"),
 `--packages PKG[,PKG...]` (Solaris 2.6 and 7, and 8 on sun4u: see "Packages from the install CD"),
@@ -741,8 +741,9 @@ wsh-lab boot-test tribblix-m34-sun4u --disk /mnt/os/disks/install-tribblix-m34-s
 
 ## Disk size
 
-The first disk comes in the sizes a target was tested with; `wsh-lab targets` lists them, and any
-other `--disk-size` is refused with the tested ones named. Both are the lab's disk templates byte for
+The first disk comes in the sizes a target was tested with; `wsh-lab targets` lists them. Solaris 7 to 10
+also take any other size ("Larger disks" below); on the other targets any other `--disk-size` is refused with
+the tested ones named. Both named sizes are the lab's disk templates byte for
 byte (the label and its backup copies), written by the tool, so no template is needed:
 
 | `--disk-size` | Image | Label (as `format` names it) | Template |
@@ -770,6 +771,32 @@ disk. `/` and `/usr` are as small as on the 3G disk (auto-layout sizes them for 
 System Support), so the extra space is all in `/export/home`. Software that installs under `/opt`
 or `/usr` needs a layout of its own ("Disk layout" below) or a link into `/export/home`
 (for example `/usr/local` as a link to `/export/home/local`), or a `--data-disk` mounted there.
+
+### Larger disks
+
+Solaris 7, 8, 9 and 10 take any whole number of GiB:
+
+```sh
+wsh-lab install sol9-ultra2 --vmid 120 --disk-size 100G --layout "/=rest,swap=2G" --check
+wsh-lab install sol10-sun4v-ldom --vmid 121 --disk-size 100G
+```
+
+| Targets | Sizes |
+| --- | --- |
+| Solaris 7, 8 and 9 on SPARCstations, `sol9-ultra2`, `sol10-sun4v-ldom` | up to `1023G` |
+| `sol8-sun4u`, `sol9-sun4u`, `sol10-sun4u` (IDE) | up to `127G` |
+| `sol7-sun4u` (IDE) | up to `31G` |
+
+The smallest is the target's default. These are the limits of the Solaris release and its disk driver, and a larger size is
+refused. A size that nobody has tested installs with a note in the log. Without `--layout` the
+installer puts the extra space on `/export/home`. On SPARCstations `/` must still end within the first 4 GB.
+
+**Use a storage with thin disks**, so that the disk takes only what the guest writes: a directory storage,
+LVM-thin, Ceph, or ZFS with **Thin provision** set on the storage. There a 100G disk takes about 3 GB on the host after
+Solaris 9 and 7 GB after Solaris 10. About 1.6% of the disk is for the file system's inode tables, which
+`newfs` writes when it is made. Plain LVM, ZFS without thin provisioning and a directory storage with
+`preallocation=full` set the whole 100 GB aside: `wsh-lab` warns, or refuses if there isn't room, before it makes the VM. Keep an eye
+on the storage afterwards: the guest can fill the disk to its full size, and space of files it deletes isn't given back.
 
 ### Disk layout
 
@@ -830,7 +857,8 @@ mount /data
 A blank disk (`qm set 120 --scsi4 local:4`) instead needs a label from `format` in the guest
 (`format c0t4d0`, then `type`, `Other` and the geometry, then `label`), since 2.6 can't work out an
 emulated disk's geometry by itself; the labelled image avoids that. `python3
-/usr/share/wsh-lab/sunlabel.py disk 9G <image>` writes the install targets' 9G disk the same way.
+/usr/share/wsh-lab/sunlabel.py disk 9G <image>` writes the install targets' 9G disk the same way, and
+`disk 100G` one of any other size up to 1023G.
 
 `--data-mount /usr/local` mounts the data disk on `/usr/local` instead (whatever was in `/usr/local`
 is copied onto it first). `/data` stays the default; `--post-install` below picks `/usr/local` by

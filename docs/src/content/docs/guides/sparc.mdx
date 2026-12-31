@@ -494,6 +494,11 @@ and qcow2). Unpack the raw template (`xz -d`) and import it as the VM's disk on 
 instead, use `format` with the SUN1.3G, SUN2.1G or SUN2.9G type on a 2, 2.1 or 3 GB disk, or for 8 GB a
 custom type: data cylinders 16200, alternate 2, physical 16202, heads 16, sectors 60, rpm 3600.
 
+For another size, `python3 /usr/share/wsh-lab/sunlabel.py disk 100G disk.raw` (the `wsh-lab` package) writes
+a labelled image of 1 to 1023 GiB that takes a few KB on the host. `wsh-lab install` takes such sizes for Solaris 7
+to 10 with `--disk-size 100G`; the limits per release and the storages that keep the disk thin are in the
+[install guide](/guides/lab-install/#larger-disks).
+
 ### CD-ROM
 
 - Disk on SCSI target 3, CD-ROM on target 6 (the SPARCstation 5 convention).
