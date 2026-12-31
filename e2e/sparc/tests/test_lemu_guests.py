@@ -1,0 +1,167 @@
+"""sparc64-save-load.py and sun4v-vds-stress.py against a scripted guest and monitor (no QEMU): what fails a
+run and with which words, since a LEMU summary shows only the first line."""
+import importlib
+import os
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path[:0] = [HERE, os.path.join(HERE, "scenarios")]
+
+import lab  # noqa: E402
+
+SL = importlib.import_module("sparc64-save-load")
+VDS = importlib.import_module("sun4v-vds-stress")
+SUM, OTHER = "3f6d52a10effdecc43f280ec96b789f3", "0" * 32
+SUM8 = [f"{n:032x}" for n in range(8)]
+# What QEMU printed at the load without pve-qemu wsh/0419 (the patch's message)
+STDERR = """qemu-system-sparc64: get_pci_config_device: Bad config data: i=0x24 read: f0 device: 1 cmask: f wmask: f0 w1cmask:0
+qemu-system-sparc64: error while loading state for instance 0x0 of device 'pci:01.0/PCIDevice'
+"""
+
+
+class Qmp:
+    """query-migrate gives `states` one after another; the save writes the file."""
+    def __init__(self, states):
+        self.states, self.ran = list(states), []
+
+    def cmd(self, name, **args):
+        self.ran.append((name, args))
+        if name == "migrate":
+            with open(args["uri"].removeprefix("file:"), "wb") as f:
+                f.write(bytes(3 << 20))
+        return self.states.pop(0) if name == "query-migrate" else {"status": "running"}
+
+
+class Machine:
+    """A Machine without QEMU: its arguments as lab.Machine leaves them."""
+    def __init__(self, out, args, ocr=True, states=({"status": "completed"},), stderr=""):
+        self.out, self.args, self.ocr, self.t0 = out, [*args, *["x"] * 8], ocr, 0
+        self.qmp, self.steps, self.metrics, self.stopped = Qmp(states), [], {}, False
+        self.raw = open(os.path.join(out, "serial.raw"), "wb")
+        with open(os.path.join(out, "qemu.stderr"), "w", encoding="utf-8") as f:
+            f.write(stderr)
+        self.proc = mock.Mock(poll=lambda: 0 if self.stopped else None)
+
+    def stop(self):
+        self.stopped = True
+
+    def log(self, *_):
+        pass
+
+    snap = send = _check_alive = log
+
+
+class SaveLoad(unittest.TestCase):
+    def go(self, load, stderr="", after=SUM8, slept=2.1):
+        """A whole run: the save completes, the new machine's load gives `load`."""
+        made, loaded = [], []
+
+        def new(out, args, ocr):
+            made.append(Machine(out, args, states=load, stderr=stderr))
+            return made[-1]
+
+        def shell(m, command, timeout=0):
+            loaded[:] = made
+            if command == "sleep 2":
+                return "", slept
+            if "MARK" in command:
+                return SL.MARK + "\n", 0.1
+            return "\n".join(after if loaded else SUM8) + "\n", 0.1
+
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(lab, "Machine", new), \
+                mock.patch.object(SL, "shell", shell), mock.patch.object(SL, "login"), \
+                mock.patch.object(SL, "power_off", lambda m, v: 5), mock.patch.object(SL.time, "sleep"):
+            m = Machine(d, ["qemu", "-M", "sun4u"])
+            try:
+                SL.run(m, dict(SL.DEFAULTS))
+            finally:
+                self.new = made[0]
+                self.new.raw.close()
+                self.assertTrue(m.stopped)  # before the new one opens the same disk
+                self.assertTrue(self.new.stopped)
+                self.assertFalse(os.path.exists(os.path.join(d, "machine.state")))
+            return m.metrics
+
+    def test_loaded(self):
+        metrics = self.go([{"status": "active"}, {"status": "completed"}])
+        self.assertEqual((metrics["state_mb"], metrics["sleep_s"]), (3, 2.1))
+        self.assertEqual(self.new.args[:5], ["qemu", "-M", "sun4u", "-incoming", "defer"])
+        self.assertIn(("migrate-incoming", mock.ANY), self.new.qmp.ran)
+
+    def test_refused_state(self):
+        """LEMU master: the first line of the status names the register."""
+        with self.assertRaisesRegex(AssertionError, r"^load failed: get_pci_config_device: Bad config data: i=0x24"):
+            self.go([{"status": "failed", "error-desc": "load of migration failed: Invalid argument"}], STDERR)
+
+    def test_guest_that_does_not_go_on(self):
+        with self.assertRaisesRegex(AssertionError, "only 0 of 8 places"):
+            self.go([{"status": "completed"}], after=SUM8[::-1])
+        with self.assertRaisesRegex(AssertionError, "no different checksums"):
+            self.go([{"status": "completed"}], after=[OTHER] * 8)
+        # a file system in use: a log written between the two reads is no fault
+        self.assertEqual(self.go([{"status": "completed"}], after=[OTHER[:-1] + "f", *SUM8[1:]])["disk_same"], "7 of 8")
+        with self.assertRaisesRegex(AssertionError, "sleep 2 took 40.0 s"):
+            self.go([{"status": "completed"}], slept=40.0)
+
+    def test_load_error(self):
+        self.assertEqual(SL.load_error("", "load of migration failed:\n Invalid argument"),
+                         "load of migration failed: Invalid argument")
+        self.assertEqual(SL.load_error("one\ntwo\n"), "two")
+        self.assertEqual(SL.load_error(""), "no message")
+
+
+class LabelLoad(unittest.TestCase):
+    def test_labels(self):
+        """The first command's echo and the shell's prompts can be in the output (seen on 2026-12-30)."""
+        self.assertEqual(VDS.labels("# cat /tmp/n; cat /tmp/bad\n1234\n"), (1234, False))
+        self.assertEqual(VDS.labels("17\nprtvtoc\n"), (17, True))
+        self.assertEqual(VDS.labels(""), (0, False))
+
+    def test_lines_fit_the_console(self):
+        for line in VDS.LOAD:
+            self.assertLess(len(f"echo '{line}' >>/tmp/load.sh; echo END-OF-COMMAND"), 250)
+            self.assertNotIn("'", line)
+
+    def go(self, count, sums=(SUM,), send_error=None):
+        """run() with a clock that goes on 100 s a checksum."""
+        clock, given = [0.0], list(sums)
+
+        def shell(m, command, timeout=0):
+            if send_error and "load.sh; " not in command and command.startswith("cat"):
+                raise send_error
+            if "digest" in command:
+                clock[0] += 100
+                return (given.pop(0) if len(given) > 1 else given[0]) + "\n", 1
+            return (f"{count}\n" if command.startswith("cat /tmp/n") else ""), 0.1
+
+        m = mock.Mock(metrics={}, t0=0)
+        m._check_alive.side_effect = lab.QemuDied("QEMU exited with -11: ") if send_error else None
+        with mock.patch.object(VDS, "shell", shell), mock.patch.object(VDS, "login"), \
+                mock.patch.object(VDS, "power_off", lambda m, v: 60), \
+                mock.patch.object(VDS, "time", mock.Mock(time=lambda: clock[0])):
+            VDS.run(m, dict(VDS.DEFAULTS))
+        return m.metrics
+
+    def test_passes(self):
+        metrics = self.go(3000)
+        self.assertEqual((metrics["checksums"], metrics["labels"], metrics["load_s"]), (3, 3000, 300.0))
+
+    def test_no_load(self):
+        with self.assertRaisesRegex(AssertionError, "only 3 prtvtoc"):
+            self.go(3)
+
+    def test_wrong_data(self):
+        with self.assertRaisesRegex(AssertionError, "under the load"):
+            self.go(3000, (SUM, OTHER))
+
+    def test_qemu_died_while_typing(self):
+        """The crash shows as a broken pipe at the next key: the status must say that QEMU died."""
+        with self.assertRaisesRegex(lab.QemuDied, "exited with -11"):
+            self.go(3000, send_error=BrokenPipeError(32, "Broken pipe"))
+
+
+if __name__ == "__main__":
+    unittest.main()

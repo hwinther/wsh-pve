@@ -1020,7 +1020,8 @@ MATRICES["sound-sun4u"] = [
 # BREAK, the Ultra 5's ebus BAR0 and on-board hme), so on master the BSDs on ttya, FreeBSD 12.4,
 # OpenBSD with the board's hme and the BREAK on ttya are expected to fail; feat/sun4u-openboot-bsd
 # (0aa0c67368) carries them. netbsd111-obp-ddb needs wsh/0468 and
-# sol9-obp-net2 wsh/0470-0471, which LEMU does not have. lemu_summary.py shows a row per case and ref (LEMU_PER_CASE).
+# sol9-obp-net2 wsh/0470-0471, which LEMU does not have (0468 has a suite of its own, sun4u-simba-sab, below).
+# lemu_summary.py shows a row per case and ref (LEMU_PER_CASE).
 MATRICES["lemu-openboot-disks"] = list(MATRICES["openboot-disks"])
 MATRICES["lemu-openboot-features"] = [c for c in MATRICES["openboot-features"] if c[3] is None]
 # The SS-5's CS4231 on a LEMU branch (suite sun4m-audio, for CS4231 branches such as the one of
@@ -1270,6 +1271,37 @@ MATRICES["lemu-linux-cd"] = [
     ("debian31-sun4u-cd-ide1", "sparc64-linux-cd.py", None, LEMU_LINUX_CDS[0][1],
      {"KERNEL": "2.4.27", "SECONDS": "0", "FIND_CD": "1"}),
 ]
+# The Ultra 5/10's CS4231 on a LEMU branch (suite sun4u-sound, for branches with LEMU's version of pve-qemu
+# wsh/0331 and the late answer fixes after it): six of the `sound-sun4u` cases, played and recorded by the
+# three drivers (NetBSD 11.1, Solaris 10, Debian 7's Linux 3.2), under Sun's OpenBoot 3.31 only, whose own
+# node the guest finds. LEMU's OpenBIOS lacks our patch 0051, which makes that node, so no -openbios- case.
+# Solaris 10 also plays 30 s first and times it (SOUND_RATE_S): its audio mixer plays 48 kHz stereo with one
+# 5.7 ms buffer at a time, which at first came out at 57-85% of the rate. On LEMU master sun4u takes no
+# audiodev: QEMU doesn't start.
+LEMU_SUN4U_SOUND = tuple(f"{what}-{guest}-obp-sun4u" for guest in ("nb111", "sol10", "debian7")
+                         for what in ("sound", "record"))
+MATRICES["lemu-sun4u-sound"] = [
+    (name, scenario, disk, None, {**variables, **({"SOUND_RATE_S": "30"} if name == "sound-sol10-obp-sun4u" else {})})
+    for want in LEMU_SUN4U_SOUND
+    for name, scenario, disk, _, variables in MATRICES["sound-sun4u"] if name == want
+]
+# The Simba bridges and the SAB 82532 on a LEMU branch (suite sun4u-simba-sab, for branches with pve-qemu
+# wsh/0419 and 0468), NetBSD 11.1: the running machine saved and loaded in a new QEMU, under OpenBoot (which
+# sets the bridges' maps) and under the ref's OpenBIOS (wsh/0419 was found there, with the Browser SPARC
+# page's wisp), and the lines pasted into ddb of `openboot-features`
+MATRICES["lemu-sun4u-simba-sab"] = [
+    ("netbsd111-obp-save-load", "sparc64-save-load.py", "install-netbsd111-sparc64.raw", None,
+     {"GUEST": "netbsd", **LEMU_PW, **OBP_FAIL, **OBP}),
+    ("netbsd111-openbios-save-load", "sparc64-save-load.py", "install-netbsd111-sparc64.raw", None,
+     {"GUEST": "netbsd", **LEMU_PW, **LEMU_FAIL, "MEM": "1024"}),
+    *[c for c in MATRICES["openboot-features"] if c[0] == "netbsd111-obp-ddb"],
+]
+# sun4v-ldom's virtual disk server on a LEMU branch (suite sun4v-vds, for branches with pve-qemu wsh/0558):
+# Solaris 10 with 4 CPUs, the disk read by two dd while prtvtoc runs in a loop, 5 minutes. Without the fix
+# QEMU crashed 4 and 5 s into the load, 2 runs of 2. The firmware is the ref's openbios-sun4v.
+MATRICES["lemu-sun4v-vds"] = [
+    ("sol10-sun4v-ldom-label-load", "sun4v-vds-stress.py", SOL10_LDOM, None, {"SECONDS": "300", **LEMU_FAIL}),
+]
 # What a suite shown per guest expects of LEMU master, added to the text above its table
 LEMU_EXPECT = {
     "idle-old": ("Expected on a ref without wsh-pve's pve-qemu `wsh/0273` (Solaris 2.2 Generic, SS-10) and "
@@ -1280,6 +1312,27 @@ LEMU_EXPECT = {
                  "The cases with the halt off pass on every ref."),
 }
 LEMU_PER_CASE = {
+    "sun4u-sound": ("NetBSD 11.1, Solaris 10 and Debian 7 (Linux 3.2) on sun4u under Sun's OpenBoot 3.31, 1024 MB, "
+                    "serial console. `sound-*` plays a 3 s 400 Hz tone through the Ultra 5/10's CS4231 into a `wav` "
+                    "audiodev, checked after the power-off: 400 Hz, no sample lost or repeated and no gap. "
+                    "`record-*` records 3 s of the lab's tone fed through the D-Bus display and measures it in the "
+                    "guest. `sound-sol10` first plays 30 s and compares that with the guest's clock (\"rate\", at "
+                    "least 90%; a busy host lowers it). A ref whose sun4u has no CS4231, LEMU master among them, is "
+                    "expected to fail every case at QEMU's start (`Property 'sun4u-machine.audiodev' not found`): "
+                    "the device is missing there, not broken. Not run under OpenBIOS, which makes no node for the "
+                    "chip without wsh-pve's OpenBIOS patch 0051."),
+    "sun4u-simba-sab": ("NetBSD 11.1 on sun4u, 1024 MB, serial console. `-save-load`: the running machine is saved to "
+                        "a file and loaded in a new QEMU, where the same shell must answer, `sleep 2` take its time "
+                        "and raw reads of the disk give the same checksums. Expected to fail on a ref without "
+                        "wsh-pve's pve-qemu `wsh/0419`, LEMU master among them: the load stops at `Bad config data: "
+                        "i=0x24` (the Simba's prefetchable range). `-ddb`: a BREAK into ddb, three commands each sent "
+                        "in one write, then a 200-character line pasted into the shell. Expected to fail on a ref "
+                        "without `wsh/0468`, LEMU master among them: ddb gets only the first character of a line."),
+    "sun4v-vds": ("Solaris 10 on `sun4v-ldom` with 4 CPUs and 2048 MB under the ref's `openbios-sun4v`: two `dd` "
+                  "readers of the raw disk and `prtvtoc` in a loop for 5 minutes, with a checksum of an area of the "
+                  "disk taken again and again. Expected on a ref without wsh-pve's pve-qemu `wsh/0558`, LEMU master "
+                  "among them: QEMU ends with a segmentation fault (`QEMU exited with -11`) within seconds of the "
+                  "load's start. It is a race, so a pass there is possible and says nothing about the fix."),
     "linux-cd": ("Debian 3.1r8 (Linux 2.4.27) and 4.0r9 (2.6.18) from their netinst CDs on sun4u, 512 MB, no disk, the "
                  "ref's own OpenBIOS. `-idle` and `-noidle`: QEMU's host CPU over 30 s at the installer's first "
                  "question with the idle halt on (below 10% of a core, the kernel's own loop traced) and off (above "
@@ -1398,7 +1451,7 @@ SKIP = {f"{g}-{kind}": reason for g, reason in LEMU_NEEDS.items() for kind in ("
 # kernel and ramdisk redhat-old-installer.py takes out of the tree ISO and fpu.py's CD (media, not evidence). The
 # recordings (serial.cast, serial.fast.cast, fb.webm, fb.vtt) are evidence and stay.
 LEFTOVERS = ("disk.raw", "*.sock", "_refresh.ppm", "_fb_poll.png", "_fb_ocr.png", "_frames", "redhat-kernel",
-             "redhat-initrd", "redhat-tftp", "fpu.iso", "fpu-cd")
+             "redhat-initrd", "redhat-tftp", "fpu.iso", "fpu-cd", "machine.state")
 
 # A failure of these scenarios that matches gets one more run, its evidence in <case>-retry1/.
 # solaris-boot-cd.py: the boot that never reaches the installer's first question. In Solaris 2.6

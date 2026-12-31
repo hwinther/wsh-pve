@@ -314,6 +314,42 @@ class Matrices(unittest.TestCase):
         self.assertEqual(cases["debian31-sun4u-cd-ide1"][3]["FIND_CD"], "1")
         self.assertTrue(lemu_summary.per_case("linux-cd"))
 
+    def test_sun4u_sound_suite(self):
+        """Three guests play and record under OpenBoot, as in the lab's matrix; Solaris 10 also for the rate."""
+        cases = {name: rest for name, *rest in matrix.MATRICES["lemu-sun4u-sound"]}
+        lab = {name: rest for name, *rest in matrix.MATRICES["sound-sun4u"]}
+        self.assertEqual(list(cases), [f"{what}-{guest}-obp-sun4u" for guest in ("nb111", "sol10", "debian7")
+                                       for what in ("sound", "record")])
+        for name, (scenario, disk, iso, variables) in cases.items():
+            self.assertEqual((scenario, disk, iso), tuple(lab[name][:3]))
+            self.assertIsNone(iso)
+            self.assertEqual(variables["BIOS"], "ultra5-obp-3.31.bin")
+            rate = variables.pop("SOUND_RATE_S", None) if name.startswith("sound-sol10") else None
+            self.assertEqual(rate, "30" if name.startswith("sound-sol10") else None)
+            self.assertEqual(variables, lab[name][3])
+            if rate:
+                variables["SOUND_RATE_S"] = rate
+        self.assertTrue(lemu_summary.per_case("sun4u-sound"))
+        self.assertIn("missing there, not broken", matrix.LEMU_PER_CASE["sun4u-sound"])
+
+    def test_simba_sab_suite(self):
+        cases = {name: rest for name, *rest in matrix.MATRICES["lemu-sun4u-simba-sab"]}
+        self.assertEqual(list(cases), ["netbsd111-obp-save-load", "netbsd111-openbios-save-load", "netbsd111-obp-ddb"])
+        self.assertEqual(cases["netbsd111-obp-save-load"][3]["BIOS"], "ultra5-obp-3.31.bin")
+        self.assertNotIn("BIOS", cases["netbsd111-openbios-save-load"][3])  # _sparc64's default, the ref's OpenBIOS
+        lab = {name: rest for name, *rest in matrix.MATRICES["openboot-features"]}
+        self.assertEqual(cases["netbsd111-obp-ddb"], lab["netbsd111-obp-ddb"])
+        self.assertTrue(lemu_summary.per_case("sun4u-simba-sab"))
+
+    def test_sun4v_vds_suite(self):
+        """The disk's own password is the scenario's default (solaris10-install-sparc64.py's), not the lab's."""
+        (_, scenario, disk, iso, variables), = matrix.MATRICES["lemu-sun4v-vds"]
+        self.assertEqual((scenario, disk, iso), ("sun4v-vds-stress.py", matrix.SOL10_LDOM, None))
+        self.assertNotIn("PASSWORD", variables)
+        with open(os.path.join(HERE, "lemu.sh"), encoding="utf-8") as f:
+            self.assertRegex(f.read(), r'FIRMWARE_OPTIONAL="[^"]*\bopenbios-sun4v\b')
+        self.assertIn("race", matrix.LEMU_PER_CASE["sun4v-vds"])
+
     def test_workflow_options(self):
         """Every lemu-* matrix is a choice of the workflow's suite input, and nothing else is."""
         path = os.path.join(HERE, "..", "..", ".github", "workflows", "sparc-lab-lemu.yml")
@@ -510,6 +546,12 @@ class LabTable(unittest.TestCase):
         self.assertIn("| sound-sol8-openbios-ss5 | `feat/example-openbios` | pass | play 4.1 s |", body)
         self.assertIn("| sound-sol8-openbios-ss5 | `master` | **FAIL** | timed out: no prompt within 120s |", body)
         self.assertNotIn("screen", table)
+
+    def test_rate_note(self):
+        with tempfile.TemporaryDirectory() as d:
+            case(d, "sound-sol10-obp-sun4u", 0, metrics={"sound_cmd_s": 3.3, "sound_rate_pct": 98.9}, steps=LOGIN)
+            table = lemu_summary.lab_table("sun4u-sound", [("feat/x", d)])
+        self.assertIn("| sound-sol10-obp-sun4u | `feat/x` | pass | play 3.3 s, rate 98.9% |", table)
 
     def test_login_retried_note(self):
         with tempfile.TemporaryDirectory() as d:
