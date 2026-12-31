@@ -145,7 +145,7 @@ def ocr(png):
 SUN_MICE = ("QEMU Sun Mouse", "Sun mouse")
 # Solaris's ms module (the Sun mouse under X, ms.c MS_HOLD_BAUD_STUP) opens the mouse at 9600 baud and
 # after each rate change holds back motion or button packets, then throws them away as garbage, so the
-# first moves after X (re)opens /dev/mouse go nowhere: 48 with QEMU's mouse before pve-qemu wsh/0440
+# first moves after X (re)opens /dev/mouse go nowhere: 48 with QEMU's mouse before pve-qemu wsh/0429
 # (clean bytes at any rate: a 9600 baud mouse to ms), about 10-14 since (1200 baud, found from the
 # breaks). A real mouse sends that many within its first swipe; scripted moves of a few packets don't.
 # Packets that change nothing don't count.

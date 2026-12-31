@@ -4826,10 +4826,10 @@ motion, release (the button is released even when the motion fails). Lab VMs get
 **The Sun mouse and Solaris:** Solaris's `ms` module, the Sun mouse under X, opens the mouse at 9600
 baud and finds a 1200 baud mouse from the breaks it gets at 9600 and 4800; after each rate change it
 holds back packets and throws them away as garbage (`MS_HOLD_BAUD_STUP` in `ms.c`), each time X opens
-the mouse (dtlogin, a login, an X restart). Before pve-qemu `wsh/0440` QEMU's mouse sent clean bytes at
+the mouse (dtlogin, a login, an X restart). Before pve-qemu `wsh/0429` QEMU's mouse sent clean bytes at
 any rate, so `ms` took it for a 9600 baud mouse and threw away the first 48 packets: a scripted move of
 10 packets went nowhere, and the first four such moves after dtlogin did (`sun-mouse.py WAKE=0`). Since
-0440 the mouse sends at 1200 baud as a real one does: `ms` finds the rate in two packets and throws away
+0429 the mouse sends at 1200 baud as a real one does: `ms` finds the rate in two packets and throws away
 about 10-14 (the first two moves of 10). So on a Sun mouse (sparc32's ESCC, sun4u's
 `sun-keyboard=on`) the tool first wiggles the pointer a pixel right and left 56 times (`wake`, on by
 default, ~0.6 s; `lab.sun_mouse_wake`): it ends where it started, Solaris counts the wiggle off its 48,
