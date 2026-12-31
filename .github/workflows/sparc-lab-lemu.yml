@@ -47,9 +47,8 @@ name: sparc lab LEMU
 # openboot-features without its CD cases) under Sun's OpenBoot 3.31 from the ref's pc-bios: the install
 # targets' stored disks under OpenBoot and the ref's OpenBIOS, and the BSDs on ttya, FreeBSD and
 # OpenBSD with the board's hme, the `ok` prompt and a BREAK on ttya. For branches that touch the Ultra
-# 5 board, the SAB 82532 or the ebus (wsh-pve's pve-qemu wsh/0264-0268, on feat/sun4u-openboot-bsd);
-# on LEMU master, which has OpenBoot but not those, the BSD and BREAK cases are expected to fail. A row
-# per case and ref.
+# 5 board, the SAB 82532 or the ebus (wsh-pve's pve-qemu wsh/0264-0268, in LEMU since tenox7/lemu#124;
+# on an older ref the BSD and BREAK cases fail). A row per case and ref.
 # sun4m-linux-idle: Linux's idle loop on the SS-5 (`-M SS-5,linux-idle=on|off`, wsh-pve's pve-qemu
 # wsh/0215-0217, 0315-0316, 0320-0321): Red Hat 5.2 (2.0.35), 6.0 (2.2.5), 6.2 (2.2.14) on the SS-5 and
 # Debian 4.0 (2.6.18, apc=noidle at SILO) on the SS-20 idle with the option on (below 10% of a core, the match traced) and

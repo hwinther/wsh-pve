@@ -533,9 +533,9 @@ fails at once instead of waiting 30 min.
 chosen by hand): the lab's `openboot-disks` and `openboot-features` matrices on the ref's build, under
 Sun's OpenBoot 3.31 (`BIOS=ultra5-obp-3.31.bin`, found through `-L "$LAB_FIRMWARE"`, where
 `lemu.Dockerfile` puts the ref's copy), less the CD cases (the job mounts only the disks). For branches
-that change the Ultra 5 board, the SAB 82532 or the ebus, such as `feat/sun4u-openboot-bsd` with
-pve-qemu `wsh/0264`-`0268`; on LEMU master the BSDs on ttya, FreeBSD 12.4, OpenBSD with the board's hme
-and the BREAK on ttya are expected to fail. A row per case and ref (`matrix.LEMU_PER_CASE`).
+that change the Ultra 5 board, the SAB 82532 or the ebus. LEMU has our pve-qemu `wsh/0264`-`0268` since
+tenox7/lemu#124; on an older ref the BSDs on ttya, FreeBSD 12.4, OpenBSD with the board's hme and the
+BREAK on ttya fail. A row per case and ref (`matrix.LEMU_PER_CASE`).
 
 **The sparc-lab runner and code from outside main.** `sparc-lab.yml` never runs pull request code on
 the self-hosted runner. The lab job here is a deliberate exception: the code is the owner's own fork,

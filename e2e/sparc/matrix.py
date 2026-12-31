@@ -1015,11 +1015,10 @@ MATRICES["sound-sun4u"] = [
 # The same on a LEMU branch (suites openboot-disks and openboot-features of sparc-lab-lemu.yml, chosen by
 # hand): the ref's qemu-system-sparc64, its openbios-sparc64 for the -openbios cases and its own copy of
 # ultra5-obp-3.31.bin (LEMU's pc-bios, the same image as the package's: lemu.sh, lemu.Dockerfile). Only
-# the stored-disk cases: the lab job mounts only the disks, so the CD cases are left out. LEMU master
-# has OpenBoot (wsh/0254-0255, e4822c91a6) but not wsh/0264-0268 (the SAB 82532's held interrupts and
-# BREAK, the Ultra 5's ebus BAR0 and on-board hme), so on master the BSDs on ttya, FreeBSD 12.4,
-# OpenBSD with the board's hme and the BREAK on ttya are expected to fail; feat/sun4u-openboot-bsd
-# (0aa0c67368) carries them. netbsd111-obp-ddb needs wsh/0468 and
+# the stored-disk cases: the lab job mounts only the disks, so the CD cases are left out. LEMU has
+# OpenBoot (wsh/0254-0255, e4822c91a6) and, since tenox7/lemu#124, wsh/0264-0268 (the SAB 82532's held
+# interrupts and BREAK, the Ultra 5's ebus BAR0 and on-board hme); on an older ref the BSDs on ttya,
+# FreeBSD 12.4, OpenBSD with the board's hme and the BREAK on ttya fail. netbsd111-obp-ddb needs wsh/0468 and
 # sol9-obp-net2 wsh/0470-0471, which LEMU does not have (0468 has a suite of its own, sun4u-simba-sab, below).
 # lemu_summary.py shows a row per case and ref (LEMU_PER_CASE).
 MATRICES["lemu-openboot-disks"] = list(MATRICES["openboot-disks"])
