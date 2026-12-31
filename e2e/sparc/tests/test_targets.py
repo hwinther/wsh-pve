@@ -884,13 +884,15 @@ class WebStartSun4u(unittest.TestCase):
         cls.sparc32 = _sparc32
 
     def test_targets(self):
-        for name, medium in (("sol9-sun4u", "solaris-2.9-sparc.iso"), ("sol8-sun4u", "Sol8.0202.Sparc.iso")):
+        for name, medium, tested in (("sol9-sun4u", "solaris-2.9-sparc.iso", {"tested": ["127G"]}),
+                                     ("sol8-sun4u", "Sol8.0202.Sparc.iso", {})):
             t = targets.TARGETS[name]
             with self.subTest(target=name):
                 self.assertEqual(t["status"], "automated")
                 self.assertEqual(t["profile"], targets.SUN4U_SOLARIS)
                 self.assertEqual(t["profile"]["memory"], 1024)
-                self.assertEqual(t["disk"], {"bus": "ide0", "size": 8, "label": None, "free": targets.FREE_IDE})
+                self.assertEqual(t["disk"], {"bus": "ide0", "size": 8, "label": None,
+                                             "free": {**targets.FREE_IDE, **tested}})
                 self.assertEqual((t["device"], t["boot"], t["nic"]), ("c0t0d0", "ide0", "hme0"))
                 self.assertEqual(t["media"][0], {"name": medium, "drive": "ide2"})
                 self.assertEqual(t["install"]["scenario"], "solaris-webstart-serial.py")

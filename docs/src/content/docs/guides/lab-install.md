@@ -792,8 +792,8 @@ refused. A size that nobody has tested installs with a note in the log. Without 
 installer puts the extra space on `/export/home`. On SPARCstations `/` must still end within the first 4 GB.
 
 **Use a storage with thin disks**, so that the disk takes only what the guest writes: a directory storage,
-LVM-thin, Ceph, or ZFS with **Thin provision** set on the storage. There a 100G disk takes about 3 GB on the host after
-Solaris 9 and 7 GB after Solaris 10. About 1.6% of the disk is for the file system's inode tables, which
+LVM-thin, Ceph, or ZFS with **Thin provision** set on the storage. There a 100G disk takes about 2.5 GB on the host after
+Solaris 9 and 6 GB after Solaris 10. About 1.5% of the disk is for the file system's inode tables, which
 `newfs` writes when it is made. Plain LVM, ZFS without thin provisioning and a directory storage with
 `preallocation=full` set the whole 100 GB aside: `wsh-lab` warns, or refuses if there isn't room, before it makes the VM. Keep an eye
 on the storage afterwards: the guest can fill the disk to its full size, and space of files it deletes isn't given back.

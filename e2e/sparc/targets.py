@@ -544,7 +544,8 @@ DISKS = {
     "9G": {"size": 8, "geometry": QEMU8G, "template": "sparc-Qemu9G.raw.template.xz"},
 }
 
-# How far --disk-size goes where any size is taken (README.md, "Free disk sizes", has the sources).
+# How far --disk-size goes where any size is taken (README.md, "Free disk sizes", has the sources). A
+# target's own "tested" in it: the sizes that were installed in a guest; others get a note in the log.
 FREE_SCSI = {"max": 1023, "why": "a Sun label and ufs end at 1 TB"}
 FREE_VDISK = {**FREE_SCSI, "blank": "vdisk"}
 FREE_IDE = {"max": 127, "why": "Solaris's IDE driver has 28-bit block numbers, 128 GiB", "blank": "ide"}
@@ -1291,7 +1292,7 @@ TARGETS = {
         "method": "scripted",
         "profile": {"arch": "sparc64", "machine": "sun4v-ldom", "memory": 2048, "cores": 2,
                     "ostype": "solaris", "net0": "vnet", "serial0": "socket", "vga": "serial0"},
-        "disk": {"bus": "scsi0", "size": 16, "label": None, "free": FREE_VDISK},  # a blank image: the installer labels it
+        "disk": {"bus": "scsi0", "size": 16, "label": None, "free": {**FREE_VDISK, "tested": ["100G"]}},  # a blank image: the installer labels it
         "device": "c0d0",  # the virtual disk as Solaris names it (vdc0)
         "layout": {**SOL10_LAYOUT, "disk": 16308},  # its label: 453 cylinders of 36 MB
         "media": [{"name": "sol-10-u11-ga-sparc-dvd.iso", "drive": "scsi1"}],
@@ -1336,7 +1337,7 @@ TARGETS = {
         "firstboot": {**SOLARIS_SCRIPTED["firstboot"], "timeout": 3600},
         "check": {**SOLARIS_SCRIPTED["check"], "timeout": 2400},
         "profile": {**SUN4U_SOLARIS},
-        "disk": {"bus": "ide0", "size": 8, "label": None, "free": FREE_IDE},  # a blank image: Web Start labels it
+        "disk": {"bus": "ide0", "size": 8, "label": None, "free": {**FREE_IDE, "tested": ["127G"]}},  # a blank image: Web Start labels it
         "device": "c0t0d0",
         "layout": SOL9_LAYOUT,
         "media": [{"name": "solaris-2.9-sparc.iso", "drive": "ide2"}],
@@ -1661,7 +1662,7 @@ TARGETS = {
         "profile": {**ULTRA2, "ostype": "solaris"},
         # Sun-labelled, as on sun4m: Web Start says "No Disks found." to a blank SCSI disk (a blank IDE
         # disk, as sol9-sun4u's, it labels itself)
-        "disk": sun_disk("9G", bus="scsi0", free=FREE_SCSI),
+        "disk": sun_disk("9G", bus="scsi0", free={**FREE_SCSI, "tested": ["100G"]}),
         "device": "c0t0d0",
         "layout": SOL9_LAYOUT,
         "media": [{"name": "solaris-2.9-sparc.iso", "drive": "scsi6"}],

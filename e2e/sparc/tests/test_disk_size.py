@@ -135,6 +135,13 @@ class Choice(unittest.TestCase):
         self.refused("sunos414-ss5", "100G", "its one disk only")
         self.refused("netbsd111-sparc64", "100G", "its one disk only")
 
+    def test_tested_sizes(self):
+        """Every size called tested is one of the target's free ones."""
+        for name, t in T.items():
+            for size in (t["disk"].get("free") or {}).get("tested", []):
+                self.assertEqual(install.disk_choice(t, size)["name"], size, name)
+                self.assertTrue(install.disk_choice(t, size)["free_size"], name)
+
     def test_free_sizes(self):
         disk = install.disk_choice(T["sol9-ultra2"], "100g")
         self.assertEqual((disk["name"], disk["size"], disk["free_size"], disk["bus"]), ("100G", 100, True, "scsi0"))

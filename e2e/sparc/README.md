@@ -3448,8 +3448,8 @@ defaults are as before, byte for byte (`tests/test_disk_size.py`, `tests/test_ta
 
 - **The firmware is no limit.** OpenBIOS counts a partition's place in 64 bits and reads IDE with 28- and
   48-bit commands (`packages/sun-parts.c`, `drivers/ide.c`). On sun4m `/` must end within 4 GB as before
-  (`root_end`), so there a large disk is for `/export/home` and the like. OpenBoot 3.25 on the Ultra 2 reading
-  a `/` far beyond 8 GB is not tested yet.
+  (`root_end`), so there a large disk is for `/export/home` and the like. OpenBoot 3.25 on the Ultra 2
+  boots from anywhere on a 100G disk (below).
 - **The label** where the target has a Sun-labelled disk is `sunlabel.disk_geometry()`: cylinders of 1 MiB up to
   32 GiB, 2 up to 64, 4 up to 128 (100G: `WSH100G cyl 25598 alt 2 hd 64 sec 128`), 8 and 16 above, so that the
   count fits 16 bits. Sun's own large disks had cylinders of 5 to 10 MB.
@@ -3457,7 +3457,8 @@ defaults are as before, byte for byte (`tests/test_disk_size.py`, `tests/test_ta
   labels them. `sunlabel.installer_mib()` works out what that leaves, for `--layout`: `dad` takes 16 heads and 63
   sectors, above 31.5 GiB 255 sectors; `sun4v-ldom`'s disk server 96 heads and 768 sectors.
 - **Time:** newfs writes all over the disk, so each GiB above the default adds 20 s to the install's time limits
-  (`DISK_TIME`); a 6 GiB larger `/export/home` took about a minute more on sun4m.
+  (`DISK_TIME`). That is generous: on the lab host newfs of 100 GiB took under half a minute, and all of
+  `install --check` 49 minutes on `sol9-ultra2` instead of 42.
 
 **The room on the host.** The disk must be thin, or 100G takes 100 GiB. Before the VM is made `check_space()`
 reads the storage's configuration and free space:
@@ -3486,15 +3487,35 @@ Measured on the lab host (2026-12-31, no guest: PVE's own `qemu-img convert -n` 
 | A full copy of that (qcow2) | 1.65 GB |
 | `--export` of that | 1.6 GB in 3 s (3.7 GB before: holes were 1 MiB or nothing, now 64 KB) |
 
-newfs can't be told to write less: none of the installers asks for its options. In the lab's stored disks the inode
+newfs can't be told to write less: none of the installers asks for its options. The inode
 tables take 1.5-1.6% of a slice of 6 GB or more (3-6% of a small one), all of it allocated since `fsirand` fills
-them with random numbers. So a 100G disk takes about 3 GB after Solaris 9 and 7 GB after Solaris 10.
+them with random numbers. So a 100G disk takes about 2.5 GB after Solaris 9 and 6 GB after Solaris 10.
 
 `--export` takes a free size too (it replaces the target's stored disk, whatever its size), checks the
 directory's room first, and `boot-test` reads the size from the sidecar. `--template` only renames a raw file;
 PVE has no templates on LVM.
 
-Not tested yet: an install with a free size in a guest.
+Installed in guests on a PVE node (2026-12-31, directory storage, raw; `install --check` with a script that writes
+the test file, then one more cold boot). Used on the host:
+
+| Install | Import | After newfs | After the install and `--check` | `install --check` |
+| --- | --- | --- | --- | --- |
+| `sol9-ultra2 --disk-size 100G --layout "/=rest,swap=2G"` | 12 KB | 1.5 GiB | 2.5 GiB | 49 min |
+| `sol10-sun4v-ldom`, the same options | 4 KB | 1.5 GiB | 5.9 GiB | 58 min |
+| `sol9-sun4u --disk-size 127G` | 4 KB | 2.0 GiB | 2.8 GiB | 44 min |
+| `sol9-ultra2` (the default 8 GiB) | 12 KB | 0.2 GiB | 0.9 GiB | 42 min |
+
+- **The whole disk is used.** `tunefs -e 1` makes ufs go to the next cylinder group after every block, so one file of
+  32 MB is all over the file system: from 0.4 to 97.9 GiB on the Ultra 2, 5.0 to 99.8 on sun4v, 1.7 to 126.9 on
+  sun4u's IDE disk. Its checksum was right after a cold boot, and in the image no block was in two places (an
+  address that wraps). New directories don't spread like that: ufs fills a group's inodes first.
+- **Booting from far out.** sun4v booted a `boot_archive` spread over 4.4 to 99.8 GiB; the Ultra 2 a `ufsboot` and
+  `unix` with blocks up to 16 and 25 GiB. A copy of the Ultra 2's system on slice 1, the last 2 GB of the disk, booted
+  with OpenBoot 3.25's `boot <disk>:b`: boot block, `ufsboot`, kernel and `/` all from beyond 98 GiB.
+- **A copy as `--export` makes it** of the Ultra 2's disk (3.4 GiB used by then): 3.7 GiB in 7 s, the same content.
+
+Not tested in a guest: Solaris 7 and 8, sizes above 127G, 100G on sun4m, a free size with `sol10-sun4u`, and the
+import to LVM, LVM-thin, ZFS or Ceph.
 
 ### Disk layout (`--layout`)
 

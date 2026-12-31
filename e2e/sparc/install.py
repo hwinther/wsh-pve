@@ -455,7 +455,7 @@ def log_allocated(job, when):
     """For a free size: the disk's allocation in the log."""
     use = allocated(job.a.vmid, job.disk["bus"]) if job.disk.get("free_size") else None
     if use:
-        job.log(f"disk {when}: {use[1] / 2**30:.2f} GiB used on the host, {job.disk['size']} GiB in the guest")
+        job.log(f"disk {when}: {use[1] / 2**20:.1f} MiB used on the host, {job.disk['size']} GiB in the guest")
 
 
 def data_disk_bus(t):
@@ -1830,7 +1830,8 @@ def cmd_targets(a):
             print(f"{'':20} --disk-size {' | '.join(sizes)} (tested; default {sizes[0]})")
             free = t["disk"].get("free")
             if free:
-                print(f"{'':20} --disk-size {t['disk']['size']}G to {free['max']}G, any whole number ({free['why']})")
+                tested = f"; tested: {', '.join(free['tested'])}" if free.get("tested") else ""
+                print(f"{'':20} --disk-size {t['disk']['size']}G to {free['max']}G, any whole number ({free['why']}{tested})")
             if t.get("layout"):
                 spec = t["layout"]
                 end = f", within the first {spec['root_end']} MB of the disk" if spec.get("root_end") else ""
